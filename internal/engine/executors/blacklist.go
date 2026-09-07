@@ -8,7 +8,7 @@ import (
 )
 
 type blacklistRule struct {
-	re    *regexp.Regexp
+	re     *regexp.Regexp
 	reason string
 }
 

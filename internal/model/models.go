@@ -11,18 +11,20 @@ import (
 // Session 会话（一次运维交互，含多轮输入）。表 bq_session。
 // Phase① 一次会话对应一个案例：CaseID 由服务层生成（<MMDD>-<4rand>），环节/审批/事件共用。
 type Session struct {
-	ID          uint64    `json:"id,omitempty"`
-	SessionID   string    `json:"session_id,omitempty"`
-	CaseID      string    `json:"case_id,omitempty"`
-	Entry       string    `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
-	Host        string    `json:"host,omitempty"`
-	Status      string    `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled
-	CurrentStep string    `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
-	Title       string    `json:"title,omitempty"`
-	FinalReport string    `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
-	TraceID     string    `json:"trace_id,omitempty"`
-	CreatedAt   time.Time `json:"created_at,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at,omitempty"`
+	ID           uint64    `json:"id,omitempty"`
+	SessionID    string    `json:"session_id,omitempty"`
+	CaseID       string    `json:"case_id,omitempty"`
+	Owner        string    `gorm:"size:64" json:"owner,omitempty"`           // 认领副本（worker 拉起语义）
+	PendingInput string    `gorm:"type:text" json:"pending_input,omitempty"` // 待编排输入（dispatcher 认领后消费）
+	Entry        string    `gorm:"size:16" json:"entry,omitempty"`           // incident|patrol|query
+	Host         string    `json:"host,omitempty"`
+	Status       string    `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled
+	CurrentStep  string    `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
+	Title        string    `json:"title,omitempty"`
+	FinalReport  string    `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	TraceID      string    `json:"trace_id,omitempty"`
+	CreatedAt    time.Time `json:"created_at,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at,omitempty"`
 }
 
 // CaseStep 案例环节（状态机节点；层级编排 = ParentStepID 树）。表 bq_case_step。
@@ -76,6 +78,13 @@ type Event struct {
 	Level     string          `json:"level,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	CreatedAt time.Time       `json:"created_at,omitempty"`
+}
+
+// Lease 选主租约（worker.LeaseStore PG 实现）。表 bq_lease。
+type Lease struct {
+	Key       string    `gorm:"column:key;primaryKey;size:64" json:"key"`
+	Holder    string    `gorm:"size:128" json:"holder"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 func (Session) TableName() string  { return "bq_session" }

@@ -204,6 +204,30 @@ func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint
 	return out, err
 }
 
+// ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
+// SELECT created 且未认领/本副本认领 的会话 → 条件 UPDATE 打 owner 标记。
+// 方言中立：先 SELECT 后逐行条件 UPDATE（SQLite/PG 同语义），HandleTask 的
+// created→running 条件迁移再兜底一次。认领的会话由调用方编排。
+func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
+	var candidates []model.Session
+	if err := db.WithContext(ctx).
+		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", "created", owner).
+		Order("id ASC").Limit(limit).Find(&candidates).Error; err != nil {
+		return nil, err
+	}
+	var claimed []model.Session
+	for _, s := range candidates {
+		res := db.WithContext(ctx).Model(&model.Session{}).
+			Where("id = ? AND status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", s.ID, "created", owner).
+			Update("owner", owner)
+		if res.Error == nil && res.RowsAffected > 0 {
+			s.Owner = owner
+			claimed = append(claimed, s)
+		}
+	}
+	return claimed, nil
+}
+
 // ─── 辅助 ───
 
 // MustPayload 任意值转 JSON（失败回退为字符串值），事件载荷兜底。

@@ -1,35 +1,21 @@
-# bianque cluster（Phase③ 实现，契约先行）——PostgreSQL + Redis + Nacos
+# bianque cluster（Phase③）：PostgreSQL + Redis + 双副本
 mode: cluster
 
 server:
   host: 0.0.0.0
-  port: 8900
+  port: 8900              # 副本 B 启动时覆盖为 8901（-env 区分配置文件）
 
 storage:
   mode: postgres
   postgres:
-    dsn: "postgres://bianque:CHANGE_ME@localhost:5432/bianque?sslmode=disable"
+    dsn: "postgres://bianque:bianque@127.0.0.1:54329/bianque?sslmode=disable"
 
 redis:
-  addr: "127.0.0.1:6379"   # timertask RedisBackend + data/distlock 分布式锁
-
-nacos:
-  addr: "127.0.0.1:8848"
-  namespace_id: "dev"
-  group: "DEFAULT_GROUP"
-  service_name: "bianque"
-
-mcp:
-  servers: {}              # 与 config-local.yaml 同构
-
-llm:
-  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-  api_key_env: BAILIAN_API_KEY
-  model: ""
-  strong_model: ""
+  addr: "127.0.0.1:6379"
 
 approval:
   timeout: 30m
+  secret: "bianque-cluster-secret"   # HMAC 跨副本共享（生产从环境注入）
 
-scheduler:
-  max_depth: 5
+cluster:
+  instance_id: ""          # 留空=hostname；同机双副本冒烟时需各自指定

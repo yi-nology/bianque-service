@@ -53,6 +53,14 @@ type Config struct {
 		Addr string `yaml:"addr"` // cluster 模式：timertask RedisBackend / distlock（Phase③）
 	} `yaml:"redis"`
 
+	NATS struct {
+		URL string `yaml:"url"` // 事件外发（可选；空=仅 PG+SSE）
+	} `yaml:"nats"`
+
+	Cluster struct {
+		InstanceID string `yaml:"instance_id"` // 副本标识（默认 hostname）；选主 holder 与会话认领
+	} `yaml:"cluster"`
+
 	Knowledge struct {
 		Dir string `yaml:"dir"` // 本地知识库目录（rag.Local TF-IDF 检索；空=禁用）
 	} `yaml:"knowledge"`
@@ -73,7 +81,7 @@ type Config struct {
 
 	Approval struct {
 		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
-		Secret  string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；空=每次启动随机（重启即失效，安全默认）
+		Secret  string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
 	} `yaml:"approval"`
 
 	Scheduler struct {
@@ -150,6 +158,17 @@ func (c *Config) validate() error {
 	case "standalone", "cluster":
 	default:
 		return fmt.Errorf("mode 非法: %q（standalone|cluster）", c.Mode)
+	}
+	if c.Mode == "cluster" {
+		if c.Storage.Mode != "postgres" {
+			return fmt.Errorf("cluster 模式要求 storage.mode=postgres")
+		}
+		if c.Redis.Addr == "" {
+			return fmt.Errorf("cluster 模式要求 redis.addr（timertask/distlock）")
+		}
+		if c.Approval.Secret == "" {
+			return fmt.Errorf("cluster 模式要求 approval.secret（HMAC 跨副本共享）")
+		}
 	}
 	switch c.Storage.Mode {
 	case "sqlite":

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
@@ -16,7 +17,10 @@ import (
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	einomodel "github.com/cloudwego/eino/components/model"
 
+	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+
+	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -148,7 +152,29 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				component, model, stage, prompt, completion)
 		},
 	})
+	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
+	instanceID := cfg.Cluster.InstanceID
+	if instanceID == "" {
+		instanceID, _ = os.Hostname()
+	}
+	var elector *agentkitworker.LeaderElector
+	isLeader := func() bool { return true }
+	if cfg.Mode == "cluster" {
+		ls := cluster.NewPGLeaseStore(sqlDB)
+		if err := ls.Migrate(rootCtx); err != nil {
+			return fmt.Errorf("租约表迁移失败: %w", err)
+		}
+		elector = agentkitworker.NewLeaderElector(ls, "bianque-leader", instanceID, 10*time.Second, 3*time.Second,
+			agentkitworker.WithOnGained(func() { log.Infof("已获得 leader（instance=%s）", instanceID) }),
+			agentkitworker.WithOnLost(func() { log.Warnf("leader 失去（instance=%s）", instanceID) }),
+		)
+		elector.Start(rootCtx)
+		app.AddResource("leader-elector", func(ctx context.Context) error { elector.Stop(); return nil })
+		isLeader = elector.IsLeader
+	}
+
 	sessions := service.NewSessionSvc(db, sched, obsCtx)
+	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader)
 
 	// ── HTTP ──
 	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))
@@ -171,6 +197,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 
 	// 后台任务：审批到期扫描（与会话级 AfterFunc 双保险）+ 事件落库（bq_event 单写者）。
+	app.GoBackground("dispatcher", dispatcher.Loop)
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()

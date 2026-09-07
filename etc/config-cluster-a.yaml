@@ -1,0 +1,21 @@
+mode: cluster
+server: {host: 0.0.0.0, port: 8900}
+storage:
+  mode: postgres
+  postgres: {dsn: "postgres://bianque:bianque@127.0.0.1:54329/bianque?sslmode=disable"}
+redis: {addr: "127.0.0.1:6379"}
+approval: {timeout: 30m, secret: "bianque-cluster-secret"}
+cluster: {instance_id: "replica-a"}
+llm:
+  base_url: https://token-plan-cn.xiaomimimo.com/v1
+  api_key_env: OPENAI_API_KEY
+  model: mimo-v2.5-pro
+  strong_model: mimo-v2.5-pro
+knowledge: {dir: knowledge}
+mcp:
+  servers:
+    ask-ops:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops
+      timeout: 2m

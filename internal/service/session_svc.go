@@ -94,16 +94,12 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string) (*
 	if sess.Status != "succeeded" && sess.Status != "failed" {
 		return nil, fmt.Errorf("%w: 会话运行中（status=%s），暂不接受注入", ErrConflict, sess.Status)
 	}
-	sess.Title = truncate(text, 80)
 	if err := s.db.WithContext(ctx).Model(&model.Session{}).
 		Where("session_id = ? AND status IN ?", sessionID, []string{"succeeded", "failed"}).
-		Updates(map[string]any{"status": "created", "title": sess.Title}).Error; err != nil {
+		Updates(map[string]any{"status": "created", "title": truncate(text, 80), "pending_input": text, "owner": ""}).Error; err != nil {
 		return nil, err
 	}
-	go func() {
-		_, _ = s.sched.HandleTask(s.baseCtx, sess, text)
-	}()
-	return sess, nil
+	return repo.GetSession(ctx, s.db, sessionID)
 }
 
 // ReportByCase 案例最终报告（Markdown）。

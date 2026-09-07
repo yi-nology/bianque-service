@@ -8,6 +8,7 @@ import (
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/agentkit/obsx"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
 	"git.enjoye.top/enjoydream/ekit/hertz/health"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
@@ -131,7 +132,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 	})
-	sessions := service.NewSessionSvc(db, sched)
+	obsCtx := obsx.InitLLMObservability(rootCtx, log, obsx.Options{
+		SlowThreshold: 30 * time.Second,
+		OnUsage: func(component, model, stage string, prompt, completion int) {
+			log.Infof("llm usage: component=%s model=%s stage=%s prompt=%d completion=%d",
+				component, model, stage, prompt, completion)
+		},
+	})
+	sessions := service.NewSessionSvc(db, sched, obsCtx)
 
 	// ── HTTP ──
 	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))

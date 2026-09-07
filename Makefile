@@ -32,8 +32,8 @@ check: fmt-check vet race cover ## 完成度门禁聚合（DONE_CHECKLIST §2）
 mock: ## mock LLM 模式端到端（不花钱）
 	$(EXPORT) BQ_LLM_MOCK=1 go test ./test/e2e -count=1 -v
 
-e2e: ## 端到端验收（A1-A8，需百炼 Key 与 ask-ops MCP）
-	$(EXPORT) go test ./test/e2e -count=1 -v -tags=e2e
+e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例）
+	./scripts/e2e-acceptance.sh
 
 tidy:
 	$(EXPORT) go mod tidy

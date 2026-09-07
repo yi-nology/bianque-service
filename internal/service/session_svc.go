@@ -19,13 +19,14 @@ var ErrConflict = errors.New("service: 状态冲突")
 
 // SessionSvc 会话管理：创建（派发后台编排）、查询、注入输入（多轮续跑）。
 type SessionSvc struct {
-	db    *gorm.DB
-	sched *scheduler.Scheduler
+	db      *gorm.DB
+	sched   *scheduler.Scheduler
+	baseCtx context.Context // 后台编排根上下文（携带可观测 callbacks）
 }
 
 // NewSessionSvc 构造。
-func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler) *SessionSvc {
-	return &SessionSvc{db: db, sched: sched}
+func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, baseCtx context.Context) *SessionSvc {
+	return &SessionSvc{db: db, sched: sched, baseCtx: baseCtx}
 }
 
 func randChars(n int) string {
@@ -63,8 +64,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host string) (*mo
 	}
 	// 后台编排：脱离请求 ctx（请求即返；生命周期由会话终态收敛）。
 	go func() {
-		bg := context.Background()
-		_, _ = s.sched.HandleTask(bg, sess, input)
+		_, _ = s.sched.HandleTask(s.baseCtx, sess, input)
 	}()
 	return sess, nil
 }
@@ -101,8 +101,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string) (*
 		return nil, err
 	}
 	go func() {
-		bg := context.Background()
-		_, _ = s.sched.HandleTask(bg, sess, text)
+		_, _ = s.sched.HandleTask(s.baseCtx, sess, text)
 	}()
 	return sess, nil
 }

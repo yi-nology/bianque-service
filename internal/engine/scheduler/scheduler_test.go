@@ -75,7 +75,7 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 		Intent: mustIntent(t),
 		Gate:   gate,
 	})
-	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: service.NewSessionSvc(db, sched)}
+	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: service.NewSessionSvc(db, sched, context.Background())}
 }
 
 func mustIntent(t *testing.T) *scheduler.IntentRouter {

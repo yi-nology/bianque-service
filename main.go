@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -20,7 +21,10 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 
 	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
+	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -45,6 +49,25 @@ var version = "dev"
 
 func main() {
 	log := logx.NewSlogLogger("bianque")
+
+	// -mint <user>：签发 JWT 后退出（dev 便利；生产由 passport 签发）。
+	if len(os.Args) > 2 && os.Args[1] == "-mint" {
+		cfg, err := conf.LoadFrom(envFlagValue())
+		if err != nil {
+			log.Errorf("配置加载失败: %v", err)
+			return
+		}
+		a := bianqueauth.New(bianqueauth.Config{
+			Enabled: true, JWTSecret: cfg.Auth.JWTSecret, TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
+		})
+		tok, err := a.Mint(os.Args[2])
+		if err != nil {
+			log.Errorf("签发失败: %v", err)
+			return
+		}
+		fmt.Println(tok)
+		return
+	}
 
 	cfg, err := conf.Load()
 	if err != nil {
@@ -191,6 +214,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		isLeader = elector.IsLeader
 	}
 
+	authCfg := bianqueauth.Config{
+		Enabled: cfg.Auth.Enabled, JWTSecret: cfg.Auth.JWTSecret,
+		TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
+	}
+	authn := bianqueauth.New(authCfg)
+
 	sessions := service.NewSessionSvc(db, sched, obsCtx)
 	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader)
 
@@ -198,10 +227,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))
 	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
 		ServiceName: "bianque",
-		SkipPaths:   []string{"/metrics", "/ping", "/health"},
+		SkipPaths:   []string{"/metrics", "/ping", "/health", "/console"},
 	}) {
 		h.Use(m)
 	}
+	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面本身可匿名打开）。
+	h.Use(authn.Middleware())
+	bianqueconsole.Register(h)
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	handlers.Register(h, handlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus})
 
@@ -263,6 +295,18 @@ func intentModel(models *llm.ModelRouter) einomodel.BaseChatModel {
 		return nil
 	}
 	return models.For("intent")
+}
+
+func envFlagValue() string {
+	for i, a := range os.Args {
+		if a == "-env" && i+1 < len(os.Args) {
+			return os.Args[i+1]
+		}
+		if strings.HasPrefix(a, "-env=") {
+			return strings.TrimPrefix(a, "-env=")
+		}
+	}
+	return "local"
 }
 
 func joinArgs(args []string) string {

@@ -228,6 +228,13 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 	return claimed, nil
 }
 
+// ListSessions 最近会话列表。
+func ListSessions(ctx context.Context, db *gorm.DB, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).Order("id DESC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
 // ─── 辅助 ───
 
 // MustPayload 任意值转 JSON（失败回退为字符串值），事件载荷兜底。

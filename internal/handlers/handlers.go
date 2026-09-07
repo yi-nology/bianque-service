@@ -30,6 +30,7 @@ type Deps struct {
 // Register 注册全部 API 路由（PHASE1_PLAN §4.4 七端点）。
 func Register(h *server.Hertz, d Deps) {
 	g := h.Group("/api/v1")
+	g.GET("/sessions", listSessions(d))
 	g.POST("/sessions", createSession(d))
 	g.GET("/sessions/:id", getSession(d))
 	g.POST("/sessions/:id/input", injectInput(d))
@@ -69,6 +70,17 @@ type createReq struct {
 	Entry string `json:"entry"`
 	Input string `json:"input"`
 	Host  string `json:"host"`
+}
+
+func listSessions(d Deps) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		list, err := repo.ListSessions(ctx, d.DB, 20)
+		if err != nil {
+			mapErr(c, err)
+			return
+		}
+		ok(c, map[string]any{"sessions": list})
+	}
 }
 
 func createSession(d Deps) app.HandlerFunc {

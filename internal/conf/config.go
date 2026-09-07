@@ -87,6 +87,13 @@ type Config struct {
 	Scheduler struct {
 		MaxDepth int `yaml:"max_depth"` // 派发深度上限（对应 subagent_depth=5）
 	} `yaml:"scheduler"`
+
+	Auth struct {
+		Enabled   bool     `yaml:"enabled"`    // true=API 强制 Bearer JWT
+		JWTSecret string   `yaml:"jwt_secret"` // HS256 签名密钥（enabled 时必填）
+		TokenTTL  Duration `yaml:"token_ttl"`  // 默认 12h
+		User      string   `yaml:"user"`       // mint 默认用户
+	} `yaml:"auth"`
 }
 
 // MCPServer 对应 agentkit mcp.ServerConfig 的装配输入。
@@ -101,12 +108,16 @@ type MCPServer struct {
 // IsEnabled 缺省启用。
 func (m MCPServer) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
 
-// Load 解析 -env 并加载 etc/config-<env>.yaml，缺省值兜底。
+// Load 解析 -env（flag）并加载配置。
 func Load() (*Config, error) {
 	env := flag.String("env", "local", "运行环境：读取 etc/config-<env>.yaml")
 	flag.Parse()
+	return LoadFrom(*env)
+}
 
-	path := fmt.Sprintf("etc/config-%s.yaml", *env)
+// LoadFrom 按环境名加载 etc/config-<env>.yaml。
+func LoadFrom(env string) (*Config, error) {
+	path := fmt.Sprintf("etc/config-%s.yaml", env)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取配置 %s 失败: %w", path, err)
@@ -151,6 +162,12 @@ func applyDefaults(c *Config) {
 	if c.Knowledge.Dir == "" {
 		c.Knowledge.Dir = "knowledge"
 	}
+	if c.Auth.TokenTTL == 0 {
+		c.Auth.TokenTTL = Duration(12 * time.Hour)
+	}
+	if c.Auth.User == "" {
+		c.Auth.User = "operator"
+	}
 }
 
 func (c *Config) validate() error {
@@ -158,6 +175,9 @@ func (c *Config) validate() error {
 	case "standalone", "cluster":
 	default:
 		return fmt.Errorf("mode 非法: %q（standalone|cluster）", c.Mode)
+	}
+	if c.Auth.Enabled && c.Auth.JWTSecret == "" {
+		return fmt.Errorf("auth.enabled=true 需要 auth.jwt_secret")
 	}
 	if c.Mode == "cluster" {
 		if c.Storage.Mode != "postgres" {

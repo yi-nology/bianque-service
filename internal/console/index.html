@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><title>bianque 控制台</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:960px;margin:24px auto;padding:0 12px;color:#222}
+h1{font-size:20px}h2{font-size:15px;margin:16px 0 6px;color:#444}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{border:1px solid #ddd;padding:4px 8px;text-align:left}
+button{padding:4px 10px;cursor:pointer}
+input,textarea,select{padding:4px;box-sizing:border-box;margin:2px 0}
+#events{background:#111;color:#9f9;font:12px monospace;padding:8px;height:220px;overflow:auto;white-space:pre-wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>*{flex:0 0 auto}
+.row input,.row textarea{flex:1}
+#msg{color:#c33;font-size:13px;min-height:16px}
+</style></head><body>
+<h1>bianque 控制台</h1>
+<h2>1. 创建会话</h2>
+<textarea id="input" rows="2">系统出现内存OOM告警，排查一下</textarea>
+<div class="row">入口: <select id="entry"><option value="incident">报障</option><option value="patrol">巡检</option></select>
+主机: <input id="host" value="localhost" style="width:140px">
+<button onclick="createSession()">创建</button> <span id="msg"></span></div>
+<h2>2. 会话列表 <button onclick="refresh()">刷新</button></h2>
+<table id="tbl"><tr><th>session</th><th>case</th><th>status</th><th>title</th><th>查看</th></tr></table>
+<h2>3. 事件流（选中会话）</h2>
+<div>session: <select id="evsid" onchange="tail(this.value)"></select></div>
+<div id="events">（选择会话后显示）</div>
+<h2>4. 审批</h2>
+<div class="row">approval_id: <input id="aid" style="width:280px">
+短语(L4): <input id="phrase" style="width:160px">
+<button onclick="decide('approved')">批准</button>
+<button onclick="decide('rejected')">驳回</button></div>
+<script>
+const BASE='/api/v1';
+const $=id=>document.getElementById(id);
+async function j(url,opt){const r=await fetch(url,opt);const d=await r.json();
+  if(d.code!==0)throw new Error(d.message||('HTTP '+r.status));return d.data}
+async function createSession(){
+  try{await j(BASE+'/sessions',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({entry:$('entry').value,input:$('input').value,host:$('host').value})});
+    $('msg').textContent='已创建';refresh()}catch(e){$('msg').textContent=e.message}}
+async function refresh(){
+  const d=await j(BASE+'/sessions');
+  const tbl=$('tbl');tbl.innerHTML='<tr><th>session</th><th>case</th><th>status</th><th>title</th><th>查看</th></tr>';
+  const sel=$('evsid');sel.innerHTML='<option value="">--选择--</option>';
+  (d.sessions||[]).forEach(s=>{
+    tbl.insertAdjacentHTML('beforeend',`<tr><td>${s.session_id}</td><td>${s.case_id}</td><td>${s.status}</td><td>${s.title||''}</td>
+      <td><a href="#" onclick="tail('${s.session_id}');return false">事件</a></td></tr>`);
+    sel.insertAdjacentHTML('beforeend',`<option value="${s.session_id}">${s.session_id} (${s.status})</option>`)})}
+async function tail(sid){
+  const d=await j(BASE+'/sessions/'+sid);
+  $('events').textContent='status: '+d.session.status+'\n';
+  (d.steps||[]).forEach(s=>{$('events').textContent+=`[step] ${s.agent_slug} ${s.status}\n`});
+  // SSE 实时追加
+  if(window._es)window._es.close();
+  const es=new EventSource(BASE+'/sessions/'+sid+'/events');window._es=es;
+  es.onmessage=m=>{const e=JSON.parse(m.data);
+    $('events').textContent+=`${e.type} ${JSON.stringify(e.payload||{})}\n`}}
+async function decide(dec){
+  const aid=$('aid').value;if(!aid){alert('填 approval_id');return}
+  try{await j(BASE+'/approvals/'+aid+'/decide',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({decision:dec,operator:'console',confirm_phrase:$('phrase').value})});
+    alert('已 '+dec);refresh()}catch(e){alert('失败: '+e.message)}}
+refresh();
+</script></body></html>

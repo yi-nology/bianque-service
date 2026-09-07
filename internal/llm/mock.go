@@ -89,3 +89,6 @@ func WithProseReply() *MockChatModel {
 		return "结论是系统正常。以上。" + strings.Repeat(" ", 0)
 	}}
 }
+
+// MockReplyText 返回当前 mock 回复文本（测试组装自定义 Reply 时复用默认内容）。
+func MockReplyText() string { return mockReply }

@@ -188,9 +188,10 @@ func getApproval(d Deps) app.HandlerFunc {
 func decide(d Deps) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		var req struct {
-			Decision string `json:"decision"`
-			Operator string `json:"operator"`
-			Note     string `json:"note"`
+			Decision      string `json:"decision"`
+			Operator      string `json:"operator"`
+			Note          string `json:"note"`
+			ConfirmPhrase string `json:"confirm_phrase"` // L4 双确认短语
 		}
 		if err := c.BindJSON(&req); err != nil {
 			fail(c, 400, "请求体非法: "+err.Error())
@@ -199,7 +200,7 @@ func decide(d Deps) app.HandlerFunc {
 		if req.Operator == "" {
 			req.Operator = "interactive-user"
 		}
-		okDecided, err := d.Approvals.Decide(ctx, c.Param("id"), req.Decision, req.Operator, req.Note)
+		okDecided, err := d.Approvals.Decide(ctx, c.Param("id"), req.Decision, req.Operator, req.Note, req.ConfirmPhrase)
 		if err != nil {
 			mapErr(c, err)
 			return

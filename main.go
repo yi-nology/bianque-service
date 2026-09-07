@@ -137,7 +137,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("意图路由装配失败: %w", err)
 	}
 
-	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std())
+	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret)
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 	})

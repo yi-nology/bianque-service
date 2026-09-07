@@ -1,0 +1,122 @@
+package protocol
+
+// 容错解码路径的定向覆盖（StringList/Evidence/walkNormalize/coerceString）。
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+// C1 StringList 解码全形态：null/[]/[str]/[obj]/[num+bool]/非法。
+func TestStringListAllForms(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{`null`, nil},
+		{`[]`, []string{}},
+		{`"single"`, []string{"single"}},
+		{`""`, nil},
+		{`["a","b"]`, []string{"a", "b"}},
+		{`[1,true]`, []string{"1", "true"}},
+		{`[{"step":1,"description":"清理"}]`, []string{`{"description":"清理","step":1}`}},
+	}
+	for _, c := range cases {
+		var s StringList
+		if err := json.Unmarshal([]byte(c.in), &s); err != nil {
+			t.Errorf("解码 %s 失败: %v", c.in, err)
+			continue
+		}
+		if len(s) != len(c.want) {
+			t.Errorf("%s → %v, 期望长度 %d", c.in, s, len(c.want))
+		}
+	}
+	var bad StringList
+	if err := bad.UnmarshalJSON([]byte(`[nope`)); err == nil {
+		t.Error("非法 JSON 应报错")
+	}
+}
+
+// C2 StringList 编码：nil → []；非 nil → 数组；Std 转换。
+func TestStringListMarshal(t *testing.T) {
+	var nilList StringList
+	out, _ := json.Marshal(nilList)
+	if string(out) != "[]" {
+		t.Fatalf("nil 应编码为 []: %s", out)
+	}
+	l := StringList{"a"}
+	out, _ = json.Marshal(l)
+	if string(out) != `["a"]` {
+		t.Fatalf("编码异常: %s", out)
+	}
+	if l.Std()[0] != "a" {
+		t.Fatal("Std 异常")
+	}
+}
+
+// C3 Evidence 键名回退链：tool > type > item > name > source。
+func TestEvidenceKeyFallback(t *testing.T) {
+	var e Evidence
+	if err := json.Unmarshal([]byte(`{"type":"perf","snippet":"load=9","interpretation":"i"}`), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Tool != "perf" {
+		t.Fatalf("type 回退失败: %q", e.Tool)
+	}
+	var e2 Evidence
+	_ = e2
+	var e3 Evidence
+	if err := json.Unmarshal([]byte(`{"item":"proc","snippet":"s"}`), &e3); err != nil {
+		t.Fatal(err)
+	}
+	if e3.Tool != "proc" {
+		t.Fatalf("item 回退失败: %q", e3.Tool)
+	}
+}
+
+// C4 walkNormalize 深层路径：evidence 项的 bool/数字字段、recommendation.action 归一、
+// scope 对象形态、decision 对象形态。
+func TestWalkNormalizeDeep(t *testing.T) {
+	raw := `{"agent_name":"X","confidence":"low","conclusion":"c","summary":"s","scope":{"host":"kylin"},` +
+		`"decision":{"state":"none"},"evidence":[{"tool":true,"snippet":123,"interpretation":"采不到"}],` +
+		`"recommendation":{"action":"tune","steps":["a"],"requires_execution":"true","requires_approval":1}}`
+	r, err := ParseReport(raw)
+	if err != nil {
+		t.Fatalf("深层归一化失败: %v", err)
+	}
+	if r.Evidence[0].Tool != "true" || r.Evidence[0].Snippet != "123" {
+		t.Fatalf("evidence 标量未归一: %+v", r.Evidence[0])
+	}
+	if r.Scope != "in" {
+		t.Fatalf("scope 对象应规整为 in: %q", r.Scope)
+	}
+	if r.Decision != "" {
+		t.Fatalf("decision 对象应删除: %q", r.Decision)
+	}
+	if r.Recommendation.RequiresExecution != true || r.Recommendation.RequiresApproval != true {
+		t.Fatalf("布尔字段字符串/数字未归一: %+v", r.Recommendation)
+	}
+}
+
+// C5 决策枚举保留：合法 decision 通过归一化后原样保留。
+func TestDecisionEnumPreserved(t *testing.T) {
+	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","decision":"pending_approval","scope":"in"}`
+	r, err := ParseReport(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Decision != DecisionPending {
+		t.Fatalf("合法枚举应保留: %q", r.Decision)
+	}
+}
+
+// C6 ParseReport 空输入/非对象顶层。
+func TestParseReportEdge(t *testing.T) {
+	if _, err := ParseReport("   "); err == nil {
+		t.Fatal("空输入应报错")
+	}
+	// 数组内嵌报告对象 → 提取通道救回（与散文包裹同语义）。
+	if r, err := ParseReport(`[{"agent_name":"X","confidence":"high"}]`); err != nil || r.AgentName != "X" {
+		t.Fatalf("数组内嵌报告应被提取: %v", err)
+	}
+}

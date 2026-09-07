@@ -7,6 +7,7 @@ package mcpclient_test
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,4 +69,38 @@ func TestAskOpsRealSmoke(t *testing.T) {
 		t.Fatalf("调用失败: %v", err)
 	}
 	t.Logf("get_performance_snapshot 输出（截断）: %.900s", out)
+}
+
+// 安全门实弹：危险命令必须被 terminal-assistant server 端 BLACKLISTED 拦截（不执行）。
+func TestTerminalSafetyGate(t *testing.T) {
+	taBin := "/Users/zhangyi/my_project/lacus/kyaiops-tools/terminal-assistant/.venv/bin/python"
+	taDir := "/Users/zhangyi/my_project/lacus/kyaiops-tools/terminal-assistant"
+	if _, err := os.Stat(taBin); err != nil {
+		t.Skip("本机无 terminal-assistant venv，跳过")
+	}
+	pool := agentkitmcp.NewPool(agentkitmcp.ServerConfig{
+		Name:    "terminal-assistant",
+		Command: []string{"/bin/sh", "-c", "cd " + taDir + " && exec .venv/bin/python server.py"},
+		Timeout: 30 * time.Second,
+	})
+	defer pool.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: "terminal-assistant", Allow: []string{"shell_execute"}}})
+	if err != nil || len(tools) == 0 {
+		t.Fatalf("shell_execute 绑定失败: %v", err)
+	}
+	inv, ok := tools[0].(tool.InvokableTool)
+	if !ok {
+		t.Fatal("shell_execute 不是 InvokableTool")
+	}
+	out, err := inv.InvokableRun(ctx, `{"host":"localhost","command":"rm -rf /"}`)
+	if err != nil {
+		t.Fatalf("调用失败（安全门应返回 JSON 而非错误）: %v", err)
+	}
+	if !strings.Contains(out, "BLACKLISTED") {
+		t.Fatalf("危险命令未被 BLACKLISTED 拦截: %.200s", out)
+	}
+	t.Logf("BLACKLISTED 拦截验证通过: %.120s", out)
 }

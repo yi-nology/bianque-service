@@ -57,6 +57,7 @@ type Approval struct {
 	LLMRiskAssessment json.RawMessage `json:"llm_risk_assessment,omitempty"`
 	Status            string          `gorm:"size:16;index:idx_bq_approval_status_expires" json:"status,omitempty"` // pending|approved|rejected|expired|cancelled
 	DecideTokenHash   string          `gorm:"size:64" json:"decide_token_hash,omitempty"`                           // sha256(token)；token 明文只在批准响应与引擎内存中
+	L4FirstAt         *time.Time      `json:"l4_first_at,omitempty"`                                                // L4 双确认：首次批准时间（第二次批准才签发 token）
 	TokenUsedAt       *time.Time      `json:"token_used_at,omitempty"`
 	DecidedBy         string          `json:"decided_by,omitempty"`
 	DecisionNote      string          `json:"decision_note,omitempty"`

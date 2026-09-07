@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,16 +27,24 @@ type ApprovalSvc struct {
 	db      *gorm.DB
 	bus     *eventbus.Bus
 	timeout time.Duration
+	secret  []byte // HMAC 密钥（执行凭据签发/校验）
 
 	mu      sync.Mutex
 	waiters map[string][]chan struct{}
 	tokens  map[string]string // approvalID → 明文 token（引擎内存）
 }
 
+// l4Phrase L4 双确认短语格式（签名校验语义）：确认执行 <request_type>。
+func l4Phrase(requestType string) string { return "确认执行 " + requestType }
+
 // NewApprovalSvc 构造。
-func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration) *ApprovalSvc {
+func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secret string) *ApprovalSvc {
+	if secret == "" {
+		// 未配置时每次启动随机——重启后未消费凭据校验必然失败（deny by default，安全默认）
+		secret = randToken()
+	}
 	return &ApprovalSvc{
-		db: db, bus: bus, timeout: timeout,
+		db: db, bus: bus, timeout: timeout, secret: []byte(secret),
 		waiters: map[string][]chan struct{}{},
 		tokens:  map[string]string{},
 	}
@@ -46,10 +55,28 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func randHex(n int) string {
+	const alphabet = "0123456789abcdef"
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return string(b)
+}
+
 func randToken() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// signToken HMAC 确定性执行凭据：可由审批行字段无状态复验（Phase③ 多副本共享 secret 即跨副本有效）。
+func (s *ApprovalSvc) signToken(a *model.Approval) string {
+	payload := fmt.Sprintf("%s|%s|%s|%d", a.ApprovalID, a.CaseID, a.PlanHash, a.ExpiresAt.Unix())
+	mac := hmac.New(sha256.New, s.secret)
+	mac.Write([]byte(payload))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func mustJSON(v any) json.RawMessage {
@@ -65,8 +92,9 @@ func mustJSON(v any) json.RawMessage {
 func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (string, error) {
 	now := time.Now()
 	planJSON := mustJSON(plan)
+	// approval_id 含随机后缀：驳回重提是新审批单（同 id 会让状态更新串单）。
 	a := &model.Approval{
-		ApprovalID:  fmt.Sprintf("appr-%s-%d", sess.CaseID, step.Seq),
+		ApprovalID:  fmt.Sprintf("appr-%s-%s", sess.CaseID, randHex(4)),
 		CaseID:      sess.CaseID,
 		SessionID:   sess.SessionID,
 		StepID:      step.ID,
@@ -94,13 +122,36 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 
 // Decide 审批决策（API 入口）：仅 pending 可迁移（条件 UPDATE，§5.3）；
 // approve 时签发一次性执行 token（明文仅入引擎内存）。
-func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note string) (bool, error) {
+func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string) (bool, error) {
 	if decision != "approved" && decision != "rejected" {
 		return false, fmt.Errorf("decision 非法: %q（approved|rejected）", decision)
 	}
+	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	if err != nil {
+		return false, err
+	}
 	token, tokenHash := "", ""
 	if decision == "approved" {
-		token = randToken()
+		// L4 双确认：首次批准只记 L4FirstAt 并保持 pending，等待携带正确短语的第二次批准。
+		if a.RiskLevel >= 4 {
+			if a.L4FirstAt == nil {
+				if confirmPhrase != l4Phrase(a.RequestType) {
+					return false, fmt.Errorf("L4 高危变更需二次确认：请携带短语 %q 再次提交", l4Phrase(a.RequestType))
+				}
+				if uerr := s.db.WithContext(ctx).Model(&model.Approval{}).
+					Where("approval_id = ? AND status = ? AND l4_first_at IS NULL", approvalID, "pending").
+					Update("l4_first_at", time.Now()).Error; uerr != nil {
+					return false, uerr
+				}
+				s.notify(approvalID)
+				return true, nil // 首次确认受理（非终态）
+			}
+			// 已有首次确认：第二次批准必须精确携带确认短语（错误短语一律拒绝）。
+			if confirmPhrase != l4Phrase(a.RequestType) {
+				return false, fmt.Errorf("L4 高危变更二次确认短语不匹配")
+			}
+		}
+		token = s.signToken(a)
 		tokenHash = sha256Hex(token)
 	}
 	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, by, note, tokenHash)
@@ -152,8 +203,15 @@ func (s *ApprovalSvc) AwaitDecision(ctx context.Context, approvalID string) (sta
 	}
 }
 
-// ConsumeToken 一次性核销执行凭据。
+// ConsumeToken 一次性核销执行凭据：先 HMAC 无状态复验，再 DB 一次性核销。
 func (s *ApprovalSvc) ConsumeToken(ctx context.Context, approvalID, token string) (bool, error) {
+	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	if err != nil {
+		return false, err
+	}
+	if a.Status != "approved" || token != s.signToken(a) {
+		return false, nil
+	}
 	return repo.ConsumeToken(ctx, s.db, approvalID, sha256Hex(token))
 }
 

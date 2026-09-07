@@ -33,6 +33,20 @@ type fixture struct {
 	sessions *service.SessionSvc
 }
 
+// newSchedWithMock 以自定义 mock 模型重建调度器（其余依赖复用 fixture）。
+func (f fixture) newSchedWithMock(t *testing.T, mock *llm.MockChatModel) *scheduler.Scheduler {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched := scheduler.New(scheduler.Deps{
+		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5),
+		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(mock)),
+		Bus:    f.bus, Intent: mustIntent(t), Gate: f.gate,
+	})
+	return sched
+}
+
 func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -65,7 +79,7 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	}()
 	t.Cleanup(stop)
 
-	gate := service.NewApprovalSvc(db, bus, approvalTimeout)
+	gate := service.NewApprovalSvc(db, bus, approvalTimeout, "")
 	sched := scheduler.New(scheduler.Deps{
 		DB:     db,
 		Reg:    reg,
@@ -163,7 +177,7 @@ func TestA2ApprovalFullChain(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			var a model.Approval
 			if err := f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").First(&a).Error; err == nil {
-				if ok, _ := f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "同意"); ok {
+				if ok, _ := f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "同意", ""); ok {
 					return
 				}
 			}
@@ -300,7 +314,7 @@ func TestConcurrentDecide(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			ok, err := f.gate.Decide(context.Background(), approvalID, "approved", "user", "n")
+			ok, err := f.gate.Decide(context.Background(), approvalID, "approved", "user", "n", "")
 			if err == nil && ok {
 				mu.Lock()
 				success++

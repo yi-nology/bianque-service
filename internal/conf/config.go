@@ -73,6 +73,7 @@ type Config struct {
 
 	Approval struct {
 		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
+		Secret  string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；空=每次启动随机（重启即失效，安全默认）
 	} `yaml:"approval"`
 
 	Scheduler struct {

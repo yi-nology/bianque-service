@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/agentkit/obsx"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
@@ -120,6 +121,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("script_validate 装配失败: %w", err)
 	}
 	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
+
+	// 知识检索（本机 rag.Local，TF-IDF；无外部依赖——替代 RAGFlow，A11）。
+	if kbLocal, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
+		builtin["platform/knowledge-base"] = []tool.BaseTool{kbLocal.AsTool()}
+		log.Infof("知识库已索引: dir=%s", cfg.Knowledge.Dir)
+	} else {
+		log.Warnf("知识库目录不可用（%s），knowledge-base 将走降级: %v", cfg.Knowledge.Dir, err)
+	}
 
 	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
 

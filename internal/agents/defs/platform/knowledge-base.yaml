@@ -7,7 +7,7 @@ status: active
 temperature: 0.1
 max_iterations: 10
 prompt_file: platform/knowledge-base.md
-tools:
-  - server: knowledge-base
-    allow: [retrieve, health]
+# 检索工具由引擎内置注入（agentkit rag.Local，knowledge/*.md TF-IDF）；
+# Phase③ 可切 Milvus 向量后端或远端 RAG 服务（接口 KnowledgeService 可插拔）。
+tools: []
 dispatch_allow: []

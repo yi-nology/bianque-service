@@ -41,6 +41,9 @@ mcp:
       timeout: 1m
       env: [KB_API_KEY, KB_BASE_URL]
 
+knowledge:
+  dir: knowledge            # 本地知识库（markdown，rag.Local TF-IDF 检索）
+
 llm:
   base_url: https://token-plan-cn.xiaomimimo.com/v1   # 小米 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
   api_key_env: OPENAI_API_KEY

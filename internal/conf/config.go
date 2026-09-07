@@ -53,6 +53,10 @@ type Config struct {
 		Addr string `yaml:"addr"` // cluster 模式：timertask RedisBackend / distlock（Phase③）
 	} `yaml:"redis"`
 
+	Knowledge struct {
+		Dir string `yaml:"dir"` // 本地知识库目录（rag.Local TF-IDF 检索；空=禁用）
+	} `yaml:"knowledge"`
+
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
@@ -134,6 +138,9 @@ func applyDefaults(c *Config) {
 	}
 	if c.Scheduler.MaxDepth == 0 {
 		c.Scheduler.MaxDepth = 5
+	}
+	if c.Knowledge.Dir == "" {
+		c.Knowledge.Dir = "knowledge"
 	}
 }
 

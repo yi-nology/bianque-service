@@ -413,6 +413,15 @@ func walkNormalize(m map[string]any) {
 		}
 		if sub, ok := v.(map[string]any); ok {
 			walkNormalize(sub)
+			// recommendation 特判：steps 非空而 action=none 是语义矛盾——
+			// 有可运行步骤就必须走审批（action 规整为 tune），杜绝"带步骤却免审"。
+			if _, hasSteps := sub["steps"]; hasSteps {
+				if arr, isArr := sub["steps"].([]any); isArr && len(arr) > 0 {
+					if a, hasAction := sub["action"]; !hasAction || a == "none" {
+						sub["action"] = "tune"
+					}
+				}
+			}
 		}
 		if arr, ok := v.([]any); ok {
 			for _, item := range arr {

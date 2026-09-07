@@ -1,0 +1,38 @@
+// Package executors Phase② 真执行前置：灾难命令黑名单（宿主侧，MCP server 端另有 safety 门）。
+// 黑名单语义移植自 kyaiops script-validator DANGEROUS_PATTERNS + 运维高危动作。
+package executors
+
+import (
+	"fmt"
+	"regexp"
+)
+
+type blacklistRule struct {
+	re    *regexp.Regexp
+	reason string
+}
+
+var blacklist = []blacklistRule{
+	{regexp.MustCompile(`rm\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*[rf][a-zA-Z]*\s+(/|/~|\*|/\*)(\s|$)`), "递归强制删除根/家目录/通配"},
+	{regexp.MustCompile(`rm\s+-[a-zA-Z]*r[a-zA-Z]*f?[a-zA-Z]*\s+--no-preserve-root`), "no-preserve-root 删除"},
+	{regexp.MustCompile(`mkfs(\.\w+)?\s`), "格式化文件系统"},
+	{regexp.MustCompile(`dd\s+[^\n]*of=/dev/(sd|nvme|vd|hd|disk)`), "dd 覆写块设备"},
+	{regexp.MustCompile(`>\s*/dev/(sd|nvme|vd|hd)`), "重定向覆写块设备"},
+	{regexp.MustCompile(`chmod\s+-R\s+777\s+/(\s|$)`), "全盘 777"},
+	{regexp.MustCompile(`:\s*\(\s*\)\s*\{.*\};?\s*:`), "fork bomb"},
+	{regexp.MustCompile(`kill\s+-[A-Za-z]*9[A-Za-z]*\s+(-1|--\s*-1|1\b)`), "kill 全部进程"},
+	{regexp.MustCompile(`(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
+}
+
+// ScreenSteps 逐步骤扫描方案命令；返回命中的灾难命令列表（非空 = 必须拒绝执行）。
+func ScreenSteps(steps []string) (dangerous []string) {
+	for _, s := range steps {
+		for _, rule := range blacklist {
+			if rule.re.MatchString(s) {
+				dangerous = append(dangerous, fmt.Sprintf("%s（%s）", s, rule.reason))
+				break
+			}
+		}
+	}
+	return dangerous
+}

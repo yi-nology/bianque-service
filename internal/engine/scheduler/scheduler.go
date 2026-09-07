@@ -24,7 +24,7 @@ import (
 // ApprovalGate 审批闸门抽象（service/approval_svc 实现，PHASE1_PLAN §5）。
 type ApprovalGate interface {
 	// Submit 创建审批单并注册超时撤销任务（token 在 approve 时才签发，§5.2）。
-	Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report) (approvalID string, err error)
+	Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (approvalID string, err error)
 	// AwaitDecision 阻塞等待决策（含超时置 expired）；返回终态（approved|rejected|expired）、token 与决策备注。
 	AwaitDecision(ctx context.Context, approvalID string) (status, token, note string, err error)
 	// ConsumeToken 一次性核销执行凭据；false = 凭据不可信，调用方必须拒绝执行。
@@ -74,6 +74,8 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	switch dec.Target {
 	case TargetAskOps:
 		final, err = s.simpleAgentFlow(ctx, sess, "platform/ask-ops", input)
+	case TargetPatrol:
+		final, err = s.patrolFlow(ctx, sess, input)
 	case TargetLogAnalysis:
 		final, err = s.simpleAgentFlow(ctx, sess, "workflow/log-analysis", input)
 	case TargetScriptAssistant:
@@ -305,16 +307,28 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 			}
 		}
 
-		// 审批环节（compliance/change-control 引擎节点）：created→running→waiting_approval→终态。
+		// ② 风险评估环节（compliance/change-control LLM：独立评估，只升不降）。
+		_, ccReport, ccErr := s.runAgentStep(ctx, sess, &planStep.ID, 3, "ops-scheduler",
+			"compliance/change-control", "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
+		if ccErr != nil || ccReport == nil {
+			return nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
+		}
+		llmRisk := riskFromText(ccReport.Risk)
+		if engineBase := riskLevel(plan); engineBase > llmRisk {
+			llmRisk = engineBase // 只升不降
+		}
+		llmAssessment, _ := json.Marshal(ccReport)
+
+		// ③ 审批环节（引擎）：created→running→waiting_approval→终态。
 		apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-			ParentStepID: &planStep.ID, Seq: 3, AgentSlug: "compliance/change-control",
+			ParentStepID: &planStep.ID, Seq: 4, AgentSlug: "compliance/change-control",
 			StepType: "approval", Depth: 1, Status: "created"}
 		if err := repo.CreateStep(ctx, s.deps.DB, apStep); err != nil {
 			return nil, err
 		}
 		_, _ = repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "created", "running")
 		_, _ = repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "running", "waiting_approval")
-		approvalID, err := s.deps.Gate.Submit(ctx, sess, apStep, plan)
+		approvalID, err := s.deps.Gate.Submit(ctx, sess, apStep, plan, llmRisk, llmAssessment)
 		if err != nil {
 			return nil, fmt.Errorf("提交审批失败: %w", err)
 		}
@@ -362,25 +376,29 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		return nil, fmt.Errorf("执行凭据核销失败（拒绝执行）: %v", err)
 	}
 
+	// 灾难命令黑名单前置（宿主侧；MCP server 端 safety 门为第二层）。
+	if dangerous := executors.ScreenSteps(plan.Recommendation.Steps.Std()); len(dangerous) > 0 {
+		return nil, fmt.Errorf("方案包含被禁止的命令，拒绝执行: %v", dangerous)
+	}
+
+	// 真执行：heal-execute（LLM + terminal-assistant MCP shell_execute/service_manager）。
 	execStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStepID, Seq: 4, AgentSlug: "workflow/heal-execute",
 		StepType: "execute", Depth: 2, Status: "created"}
 	if err := repo.CreateStep(ctx, s.deps.DB, execStep); err != nil {
 		return nil, err
 	}
-	_, _ = repo.TransitionStep(ctx, s.deps.DB, execStep.ID, "created", "running")
-	pub := func(typ, level string, payload map[string]any) {
-		s.pub(sess.SessionID, sess.CaseID, &execStep.ID, typ, level, payload)
-	}
-	exec, err := executors.DryRun(ctx, plan, pub)
+	_, exec, err := s.runAgentStep(ctx, sess, &planStepID, 4, "compliance/change-control",
+		"workflow/heal-execute", "execute",
+		"执行已批准方案。逐步骤执行，MCP 返回 confirmation_required 时携带返回的 confirm_token 原样重试一次",
+		2, []protocol.Report{*plan})
 	if err != nil {
-		_, _ = repo.SetStepError(ctx, s.deps.DB, execStep.ID, err.Error())
+		_, _ = repo.SetStepError(ctx, s.deps.DB, execStep.ID, fmt.Sprint(err))
 		return nil, fmt.Errorf("执行失败: %w", err)
 	}
-	if raw, err := json.Marshal(exec); err == nil {
-		_ = repo.SetStepReport(ctx, s.deps.DB, execStep.ID, raw)
+	if exec == nil {
+		return nil, fmt.Errorf("执行无报告")
 	}
-	_, _ = repo.TransitionStep(ctx, s.deps.DB, execStep.ID, "running", "succeeded")
 
 	// 验证环节：change-control → post-verify。
 	if err := s.deps.Guard.Assert("compliance/change-control", "compliance/post-verify", 2); err != nil {
@@ -415,4 +433,52 @@ func stubDomain(slug string) string {
 	default:
 		return "未知"
 	}
+}
+
+// patrolFlow 巡检编排（P1 第二入口）：并行多域只读采集 → 异常项聚合。
+func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
+	patrolStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
+		Seq: 1, AgentSlug: "workflow/system-patrol", StepType: "readonly", Depth: 1, Status: "created"}
+	if err := repo.CreateStep(ctx, s.deps.DB, patrolStep); err != nil {
+		return nil, fmt.Errorf("创建巡检环节失败: %w", err)
+	}
+	patrolID := patrolStep.ID
+	_, _ = repo.TransitionStep(ctx, s.deps.DB, patrolID, "created", "running")
+	s.pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info", map[string]any{"agent": "workflow/system-patrol"})
+
+	type child struct{ slug, instruction string }
+	children := []child{
+		{"platform/ask-ops", "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input},
+		{"specialists/security-assistant", "安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
+		{"specialists/memory-analysis", "内存维度巡检"},
+		{"specialists/io-analysis", "IO 与存储维度巡检"},
+		{"specialists/network-analysis", "网络维度巡检"},
+	}
+	results := make([]protocol.Report, len(children))
+	var wg sync.WaitGroup
+	for i, c := range children {
+		wg.Add(1)
+		go func(i int, c child) {
+			defer wg.Done()
+			_, rep, err := s.runAgentStep(ctx, sess, &patrolID, i+1,
+				"workflow/system-patrol", c.slug, "readonly", c.instruction, 2, nil)
+			if err != nil || rep == nil {
+				results[i] = degradedReport(c.slug, fmt.Errorf("子环节失败: %v", err))
+				return
+			}
+			results[i] = *rep
+		}(i, c)
+	}
+	wg.Wait()
+
+	report := Aggregate("workflow/system-patrol", results)
+	report.Symptom = "检测对象：" + sess.Host + "。" + input
+	report.Domain = "巡检"
+	if raw, err := json.Marshal(report); err == nil {
+		_ = repo.SetStepReport(ctx, s.deps.DB, patrolID, raw)
+	}
+	_, _ = repo.TransitionStep(ctx, s.deps.DB, patrolID, "running", "succeeded")
+	s.pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventReportValidated, "info",
+		map[string]any{"confidence": report.Confidence, "anomalies": len(report.Evidence)})
+	return &report, nil
 }

@@ -15,7 +15,6 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -62,7 +61,8 @@ func mustJSON(v any) json.RawMessage {
 }
 
 // Submit 创建审批单（pending + expires_at）并注册超时撤销任务。
-func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report) (string, error) {
+// riskLevel 由调度器传入（llm 评估与引擎基准合成后的终值，只升不降）。
+func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (string, error) {
 	now := time.Now()
 	planJSON := mustJSON(plan)
 	a := &model.Approval{
@@ -73,11 +73,13 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 		PlanReport:  planJSON,
 		PlanHash:    sha256Hex(string(planJSON)),
 		RequestType: plan.RequestType,
-		RiskLevel:   scheduler.RiskLevel(plan),
-		LLMRiskAssessment: mustJSON(map[string]any{
-			"base_risk": scheduler.RiskLevel(plan),
-			"note":      "Phase① 引擎基准档（只升不降）；变更管控 LLM 风险评估 Phase② 接入",
-		}),
+		RiskLevel:   riskLevel, // 已合成终值（engine 基准 vs change-control LLM 评估取大）
+		LLMRiskAssessment: func() json.RawMessage {
+			if len(llmAssessment) > 0 {
+				return llmAssessment
+			}
+			return json.RawMessage("{}")
+		}(),
 		Status:    "pending",
 		ExpiresAt: now.Add(s.timeout),
 		CreatedAt: now,

@@ -175,9 +175,8 @@ func TestA2ApprovalFullChain(t *testing.T) {
 	if err != nil || status != "succeeded" {
 		t.Fatalf("期望 succeeded, got %s err=%v", status, err)
 	}
-	if n := countEvents(t, f, "execution_dryrun"); n < 2 {
-		t.Fatalf("期望 ≥2 条 dry-run 留痕, got %d", n)
-	}
+	// 真执行语义：执行环节由 LLM agent（heal-execute）完成，不再有 dry-run 事件；
+	// 断言执行环节成功且报告落库。
 	// 执行与验证环节应存在且成功；审批环节终态为 approved。
 	var steps []model.CaseStep
 	f.db.Where("session_id = ?", sess.SessionID).Find(&steps)
@@ -274,7 +273,8 @@ func TestConcurrentDecide(t *testing.T) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		AgentSlug: "compliance/change-control", StepType: "approval", Depth: 1, Status: "running"}
 	f.db.Create(step)
-	approvalID, err := f.gate.Submit(context.Background(), sess, step, testPlan())
+	plan := testPlan()
+	approvalID, err := f.gate.Submit(context.Background(), sess, step, plan, 2, []byte("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}

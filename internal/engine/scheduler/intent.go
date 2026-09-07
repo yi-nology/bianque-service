@@ -16,6 +16,7 @@ var errFallback = errors.New("intent: 低置信或解析失败，落关键词兜
 
 // 路由目标（Phase① 拓扑内存在的节点）。
 const (
+	TargetPatrol            = "workflow/system-patrol"
 	TargetSecurity          = "specialists/security-assistant"
 	TargetFault             = "workflow/fault-diagnosis"
 	TargetLogAnalysis       = "workflow/log-analysis"
@@ -50,6 +51,8 @@ var keywordRules = []keywordRule{
 	{[]string{"安全", "等保", "cis", "合规", "入侵", "暴力破解", "后门", "挖矿", "漏洞", "root登录", "基线"}, "P0", TargetSecurity, false, "安全专属任务，直派安全检测"},
 	// P3/P1 方案与执行意图（链路内含诊断→方案→审批）。
 	{[]string{"修复方案", "自愈", "恢复方案", "给方案", "处理方案", "kill", "重启", "隔离", "扩容"}, "P1", TargetFault, true, "处置意图，走故障链（诊断→方案→审批）"},
+	// P1 巡检（"检查"+安全/合规 已被 P0 先命中）。
+	{[]string{"巡检", "检查", "健康", "变更前", "变更后"}, "P1", TargetPatrol, false, "例行巡检，只读编排"},
 	// P2 日志/根因直达。
 	{[]string{"日志", "dmesg", "journal", "时间线"}, "P2", TargetLogAnalysis, false, "日志时间线分析"},
 	{[]string{"为什么", "根因", "原因"}, "P2", TargetRootCause, false, "根因定论"},
@@ -79,7 +82,8 @@ func NewIntentRouter(chatModel model.BaseChatModel) (*IntentRouter, error) {
 		{Name: "fault", Description: "告警/故障/排障/服务不可用/报错，或需要修复方案、执行处置的任务"},
 		{Name: "log", Description: "针对系统日志/报错记录/dmesg/journal 的专门分析任务"},
 		{Name: "rootcause", Description: "追问故障根因/为什么出问题的定论任务"},
-		{Name: "query", Description: "查询主机当前状态/配置/资源占用等事实性问题"},
+		{Name: "patrol", Description: "例行巡检/变更前后的全面健康体检：需要并行检查性能、安全、服务、日志等多个维度并输出巡检报告"},
+		{Name: "query", Description: "查询单项即时事实（如：现在负载多少、磁盘还剩多少空间、装的什么版本）——单一维度的快速问答，不需要多维度体检"},
 		{Name: "script", Description: "生成运维脚本/自动化代码/清理脚本的交付任务（产出物是脚本）"},
 		{Name: "terminal", Description: "解释某条命令含义，或把自然语言转成一条命令"},
 		{Name: "knowledge", Description: "检索历史案例/处理手册/知识库文档"},
@@ -109,8 +113,22 @@ func NewIntentRouter(chatModel model.BaseChatModel) (*IntentRouter, error) {
 	return &IntentRouter{router: r}, nil
 }
 
-// Classify 意图分类：LLM 可用则先 LLM（低置信/失败落关键词表），否则关键词直判。
+// hardRules 硬规则：处置/执行意图不咨询 LLM——治理敏感意图必须确定性命中。
+var hardRules = []keywordRule{
+	{[]string{"执行", "kill ", "提交运行", "立即运行"}, "P1", TargetFault, true, "明确处置/执行意图（硬规则）"},
+}
+
+// Classify 意图分类：硬规则 → LLM（低置信落兜底表）→ 关键词表。
 func (r *IntentRouter) Classify(input string) Decision {
+	lower := strings.ToLower(input)
+	for _, rule := range hardRules {
+		for _, kw := range rule.keywords {
+			if strings.Contains(lower, strings.ToLower(kw)) {
+				return Decision{Priority: rule.priority, Target: rule.target, WantPlan: true,
+					Reason: "硬规则命中「" + kw + "」", Source: "keyword-hard"}
+			}
+		}
+	}
 	if r.router != nil {
 		dec, err := r.router.Classify(context.Background(), input)
 		if err == nil {
@@ -124,6 +142,7 @@ func (r *IntentRouter) Classify(input string) Decision {
 
 func mapLLMRoute(route string, confidence float64, reason string) (Decision, bool) {
 	m := map[string]Decision{
+		"patrol":    {Priority: "P1", Target: TargetPatrol},
 		"security":  {Priority: "P0", Target: TargetSecurity},
 		"fault":     {Priority: "P1", Target: TargetFault, WantPlan: true},
 		"log":       {Priority: "P2", Target: TargetLogAnalysis},

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 )
@@ -71,5 +72,19 @@ func approvalToStep(status string) string {
 		return "rejected"
 	default:
 		return "expired"
+	}
+}
+
+// riskFromText LLM 风险评估文本 → 等级（只升不降策略中的 llm 侧值）。
+func riskFromText(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	default:
+		return 1
 	}
 }

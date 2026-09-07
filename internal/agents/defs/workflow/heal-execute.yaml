@@ -1,9 +1,17 @@
-# 自愈执行（引擎节点）：Phase① 为 dry-run 执行器（executors/dryrun.go）——
-# 校验步骤结构、生成执行事件留痕，不真实调用写工具。仅 change-control 审批后可达。
+# 自愈执行（LLM，WP6 起真执行）：逐步骤执行已批准方案、逆序回退、失败即停。
+# 治理三重门：① 仅 change-control 审批后可达 ② approve 时签发的执行凭据 ③ MCP server 端
+# 安全门（黑名单/风险评级/确认令牌，terminal-assistant safety.py）。
 slug: workflow/heal-execute
 name: 自愈执行Agent
 layer: flow
-kind: engine
+kind: llm
+status: active
 temperature: 0.1
 max_iterations: 14
+prompt_file: workflow/heal-execute.md
+tools:
+  - server: terminal-assistant
+    allow:
+      - shell_execute
+      - service_manager
 dispatch_allow: []

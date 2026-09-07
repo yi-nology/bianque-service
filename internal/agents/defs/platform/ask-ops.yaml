@@ -1,0 +1,13 @@
+# 智能问答（LLM）：实时状态/配置事实采集与判读（ask-ops MCP 8 个只读工具）。
+slug: platform/ask-ops
+name: 智能问答Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.1
+max_iterations: 10
+prompt_file: platform/ask-ops.md
+tools:
+  - server: ask-ops
+    allow: []          # 空 = 该 server 全部工具（8 个只读采集）
+dispatch_allow: []

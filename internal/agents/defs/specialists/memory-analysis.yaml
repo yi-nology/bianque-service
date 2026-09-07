@@ -1,0 +1,8 @@
+# 内存分析（stub 占位专家）：固定低置信报告，验证派发与协议往返；Phase② 替换真实实现。
+slug: specialists/memory-analysis
+name: 内存分析Agent
+layer: expert
+kind: stub
+temperature: 0.1
+max_iterations: 12
+dispatch_allow: []

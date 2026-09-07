@@ -1,0 +1,14 @@
+# 故障诊断总编排（引擎节点）：并行派专业层 → N→1 聚合回传。
+# Phase① 聚合为确定性合并（evidence 透传不二次提炼）；流程层之间不互调。
+slug: workflow/fault-diagnosis
+name: 故障诊断Agent
+layer: flow
+kind: engine
+temperature: 0.1
+max_iterations: 18
+dispatch_allow:
+  - specialists/memory-analysis
+  - specialists/io-analysis
+  - specialists/network-analysis
+  - platform/ask-ops
+  - specialists/security-assistant

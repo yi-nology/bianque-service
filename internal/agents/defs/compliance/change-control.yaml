@@ -1,0 +1,11 @@
+# 变更管控（引擎节点，Phase①）：审批闸门由引擎代码 + DB 审批状态机扮演（service/approval_svc）。
+# LLM 只产风险评估、人批准；批准后本节点是全拓扑唯一持有 heal-execute allow 边的节点。
+slug: compliance/change-control
+name: 变更管控Agent
+layer: governance
+kind: engine
+temperature: 0.1
+max_iterations: 15
+dispatch_allow:
+  - workflow/heal-execute
+  - compliance/post-verify

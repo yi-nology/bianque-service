@@ -1,0 +1,9 @@
+# 处置验证（引擎节点，Phase①）：读取诊断基线 + 变更后快照对比（dry-run 链路为 stub 对比）。
+# 输出恒 action=none、requires_approval=false。
+slug: compliance/post-verify
+name: 处置验证Agent
+layer: governance
+kind: engine
+temperature: 0.1
+max_iterations: 12
+dispatch_allow: []

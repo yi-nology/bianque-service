@@ -1,0 +1,9 @@
+# 自愈执行（引擎节点）：Phase① 为 dry-run 执行器（executors/dryrun.go）——
+# 校验步骤结构、生成执行事件留痕，不真实调用写工具。仅 change-control 审批后可达。
+slug: workflow/heal-execute
+name: 自愈执行Agent
+layer: flow
+kind: engine
+temperature: 0.1
+max_iterations: 14
+dispatch_allow: []

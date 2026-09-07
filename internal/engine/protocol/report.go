@@ -1,0 +1,587 @@
+// Package protocol 统一报告协议（PHASE1_PLAN §4.1）——类型即协议。
+// Validate 的白名单语义与被替代的 kyaiops-filter.js 完全对齐：
+// 执行类动作缺 requires_approval → 拦截；snippet 超长 → warn 放行（证据保真）；
+// snippet 质量启发式判据与 check_consistency.py F 节同源。
+// 本包只依赖标准库，保持引擎内零外部耦合。
+package protocol
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// SnippetMax evidence.snippet 长度上限；超长仅 warn 不截断（证据保真）。
+const SnippetMax = 200
+
+// recommendation.action 白名单（粗粒度枚举，hook/校验用）。
+const (
+	ActionKillAndRestart = "kill_and_restart"
+	ActionTune           = "tune"
+	ActionNone           = "none"
+)
+
+// 决策与置信枚举。
+const (
+	DecisionPending  = "pending_approval"
+	DecisionApproved = "approved"
+	DecisionRejected = "rejected"
+
+	ConfidenceHigh   = "high"
+	ConfidenceMedium = "medium"
+	ConfidenceLow    = "low"
+)
+
+var (
+	// ErrNotReport 输出不是统一报告 JSON（调用方降级读 markdown 主体，不阻塞）。
+	ErrNotReport = errors.New("protocol: 输出不是统一报告 JSON")
+	// ErrViolation schema 白名单违规（必须拦截，违规项经 errors.Join 附带）。
+	ErrViolation = errors.New("protocol: 报告未通过 schema 白名单校验")
+)
+
+// StringList 容错字符串列表：真实 LLM 常把数组字段写成字符串（""/"单步描述"）。
+// 解码容忍 string/array/null，编码输出标准数组——宽容留给格式、拦截留给白名单规则。
+type StringList []string
+
+func (s *StringList) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*s = nil
+		return nil
+	}
+	if trimmed[0] == '[' {
+		// 元素可能是对象/数字/布尔（模型常把步骤写成 {"step":1,"description":...}）——
+		// 非字符串元素规整为文本（对象压缩为 JSON 文本，数据不丢）。
+		var out []any
+		if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+			return err
+		}
+		list := make([]string, 0, len(out))
+		for _, item := range out {
+			switch t := item.(type) {
+			case string:
+				list = append(list, t)
+			case bool:
+				list = append(list, fmt.Sprintf("%t", t))
+			case float64:
+				list = append(list, strconv.FormatFloat(t, 'f', -1, 64))
+			default:
+				b, _ := json.Marshal(t)
+				list = append(list, string(b))
+			}
+		}
+		*s = list
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
+		return err
+	}
+	if single == "" {
+		*s = nil
+		return nil
+	}
+	*s = []string{single}
+	return nil
+}
+
+func (s StringList) MarshalJSON() ([]byte, error) {
+	if s == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]string(s))
+}
+
+// Std 转标准 []string（strings.Join 等调用点用）。
+func (s StringList) Std() []string { return []string(s) }
+
+// Evidence 蒸馏后的单项证据：发现 + 关键行（snippet ≤200 且须含具体数据点）。
+// 模型常把工具名写在 type/item/name/source 键下——解码时回退到 tool。
+type Evidence struct {
+	Tool           string `json:"tool"`
+	Snippet        string `json:"snippet"`
+	Interpretation string `json:"interpretation"`
+}
+
+func (e *Evidence) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Tool           *string `json:"tool"`
+		Type           *string `json:"type"`
+		Item           *string `json:"item"`
+		Name           *string `json:"name"`
+		Source         *string `json:"source"`
+		Snippet        *string `json:"snippet"`
+		Interpretation *string `json:"interpretation"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for _, p := range []*string{raw.Tool, raw.Type, raw.Item, raw.Name, raw.Source} {
+		if p != nil && *p != "" {
+			e.Tool = *p
+			break
+		}
+	}
+	if raw.Snippet != nil {
+		e.Snippet = *raw.Snippet
+	}
+	if raw.Interpretation != nil {
+		e.Interpretation = *raw.Interpretation
+	}
+	return nil
+}
+
+// Rec recommendation 子结构。
+type Rec struct {
+	Action            string     `json:"action"` // kill_and_restart|tune|none
+	Steps             StringList `json:"steps"`
+	RequiresExecution bool       `json:"requires_execution"`
+	RequiresApproval  bool       `json:"requires_approval"`
+}
+
+// Report 统一报告协议（所有专业/流程/治理层 agent 的最终消息）。
+type Report struct {
+	AgentName      string     `json:"agent_name"`
+	Domain         string     `json:"domain"`
+	Symptom        string     `json:"symptom"` // 首句须含「检测对象：」标注
+	Conclusion     string     `json:"conclusion"`
+	Evidence       []Evidence `json:"evidence,omitempty"`
+	Impact         string     `json:"impact,omitempty"`
+	Recommendation *Rec       `json:"recommendation,omitempty"`
+	RequestType    string     `json:"request_type,omitempty"` // 细粒度动作类别（风险分级用）
+	Risk           string     `json:"risk,omitempty"`
+	Rollback       string     `json:"rollback,omitempty"`
+	RollbackSteps  StringList `json:"rollback_steps,omitempty"`
+	NeedsFollowup  StringList `json:"needs_followup,omitempty"`
+	Confidence     string     `json:"confidence"` // high|medium|low
+	Summary        string     `json:"summary"`
+	Scope          string     `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
+	Redirect       string     `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
+	Decision       string     `json:"decision,omitempty"` // pending_approval|approved|rejected
+	ExecutedSteps  StringList `json:"executed_steps,omitempty"`
+}
+
+var (
+	fenceRe = regexp.MustCompile("(?s)^```(?:json)?\\s*(.*?)```\\s*$")
+	// reportKeyRe 形如统一报告的快速判定（与 kyaiops-filter.js 同判据）。
+	reportKeyRe = regexp.MustCompile(`"(agent_name|domain|conclusion|recommendation|confidence)"`)
+
+	actionWhitelist = map[string]bool{ActionKillAndRestart: true, ActionTune: true, ActionNone: true}
+	confidenceAll   = map[string]bool{ConfidenceHigh: true, ConfidenceMedium: true, ConfidenceLow: true}
+	decisionAll     = map[string]bool{DecisionPending: true, DecisionApproved: true, DecisionRejected: true}
+	scopeAll        = map[string]bool{"in": true, "out": true}
+
+	// slugRe executed_steps 须为纯 slug（禁 ✓/✗/(命中) 等符号标记——AGENTS.md 协议规则）。
+	slugRe = regexp.MustCompile(`^(workflow|specialists|platform|compliance)/[\w-]+$`)
+)
+
+// snippet 质量启发式：任一命中即视为含具体数据点（模式集与 kyaiops-filter.js / check_consistency.py 同源）。
+var snippetQuality = []*regexp.Regexp{
+	regexp.MustCompile(`\d`),                                // 数字（92%、503、pid 1234）
+	regexp.MustCompile(`\d{4}[-/]`),                         // 时间戳前缀
+	regexp.MustCompile(`\b[A-Z]{2,}\b`),                     // 全大写错误码（ENOMEM/OOM/SEGV）
+	regexp.MustCompile(`(?i)error|err|fail|fault|oom|segv`), // 错误关键字
+	regexp.MustCompile(`(?i)pid|proc|进程`),                   // 进程标识
+	regexp.MustCompile(`[=<>≥≤]|@T\d|:\s*\d`),               // 结构化标记
+}
+
+// ParseReport 解析模型输出为报告：
+//  1. trim；2) 若整体被 ```json 栅栏包裹则剥离；3) 快速判定形如报告；
+//  4. 标量归一化（真实 LLM 会在字符串位输出 bool/数字——统一转文本）；5) JSON 反序列化。
+//     任何一步失败返回 ErrNotReport——调用方按失败兜底降级读 markdown 主体，不阻塞聚合。
+func ParseReport(raw string) (*Report, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, ErrNotReport
+	}
+	candidate := trimmed
+	if m := fenceRe.FindStringSubmatch(trimmed); m != nil {
+		candidate = strings.TrimSpace(m[1])
+	}
+	if !reportKeyRe.MatchString(candidate) {
+		return nil, ErrNotReport
+	}
+	tryParse := func(candidate string) (Report, bool) {
+		normalized, nerr := normalizeScalars(json.RawMessage(candidate))
+		if nerr == nil {
+			candidate = normalized
+		}
+		var r Report
+		if err := json.Unmarshal([]byte(candidate), &r); err != nil {
+			return Report{}, false
+		}
+		return r, true
+	}
+	if r, ok := tryParse(candidate); ok {
+		return &r, nil
+	}
+	// 修复通道：模型常见语法损坏（无效转义 \|、尾逗号、未闭合括号）——修复后重试。
+	if repaired := repairJSON(candidate); repaired != candidate {
+		if r, ok := tryParse(repaired); ok {
+			return &r, nil
+		}
+	}
+	// 提取通道：前缀散文/后缀散文包裹的 JSON 对象（"基于以上数据，输出统一报告：{...}供参考"）。
+	if extracted := extractJSONObject(candidate); extracted != "" {
+		if r, ok2 := tryParse(extracted); ok2 {
+			return &r, nil
+		}
+		if r, ok2 := tryParse(repairJSON(extracted)); ok2 {
+			return &r, nil
+		}
+	}
+	return nil, ErrNotReport
+}
+
+// extractJSONObject 提取文本中第一个平衡的 JSON 对象（字符串字面量感知；
+// 未闭合则返回剩余文本由 repairJSON 补全括号）。无对象返回 ""。
+func extractJSONObject(s string) string {
+	start := strings.Index(s, "{")
+	if start < 0 {
+		return ""
+	}
+	depth, inStr, esc := 0, false, false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return s[start : i+1]
+			}
+		}
+	}
+	// 未闭合（截断）：剪掉最后一个 '}' 之后的垃圾，剩余缺口交 repairJSON 补全。
+	tail := s[start:]
+	if i := strings.LastIndex(tail, "}"); i >= 0 {
+		tail = tail[:i+1]
+	}
+	return tail
+}
+
+var (
+	invalidEscapeRe = regexp.MustCompile(`\\([^"\\/bfnrtu])`)
+	trailingCommaRe = regexp.MustCompile(`,\s*([}\]])`)
+)
+
+// repairJSON 轻量 JSON 修复：剥离非法转义（如 \| → |）、清除尾逗号。
+// 只处理语法级损坏；语义归一化仍由 normalizeScalars 承担。
+func repairJSON(s string) string {
+	s = invalidEscapeRe.ReplaceAllString(s, "$1")
+	s = trailingCommaRe.ReplaceAllString(s, "$1")
+	// 补全未闭合括号（模型输出被截断的常见形态）；跳过字符串字面量内部。
+	var stack []byte
+	inStr, esc := false, false
+	for _, c := range s {
+		switch {
+		case esc:
+			esc = false
+		case c == '\\' && inStr:
+			esc = true
+		case c == '"':
+			inStr = !inStr
+		case !inStr && (c == '{' || c == '['):
+			stack = append(stack, byte(c))
+		case !inStr && (c == '}' || c == ']'):
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	for i := len(stack) - 1; i >= 0; i-- {
+		if stack[i] == '{' {
+			s += "}"
+		} else {
+			s += "]"
+		}
+	}
+	return s
+}
+
+// stringKeys / stringItemKeys / listKeys：已知字符串键、字符串项列表键（标量容错归一化的作用范围）。
+var (
+	stringKeys = map[string]bool{
+		"agent_name": true, "domain": true, "symptom": true, "conclusion": true, "impact": true,
+		"request_type": true, "risk": true, "rollback": true, "summary": true,
+		"redirect": true, "confidence": true, // scope/decision 有专属归一化分支
+		"tool": true, "snippet": true, "interpretation": true, "action": true,
+	}
+	listKeys = map[string]bool{
+		"steps": true, "rollback_steps": true, "needs_followup": true, "executed_steps": true,
+	}
+)
+
+// normalizeScalars 把字符串位的 bool/数字统一转成文本（宽容留给格式，拦截留给白名单）。
+func normalizeScalars(raw json.RawMessage) (string, error) {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", err // 非法 JSON 原样返回，走后续 Unmarshal 的标准报错
+	}
+	walkNormalize(m)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return string(raw), nil
+	}
+	return string(out), nil
+}
+
+func walkNormalize(m map[string]any) {
+	for k, v := range m {
+		switch {
+		case stringKeys[k]:
+			if s, ok := coerceString(v); ok {
+				m[k] = s
+			}
+		case listKeys[k]:
+			// 标量形态的列表字段：needs_followup 布尔（无目标语义）→ 空数组；其余标量 → 单元素数组。
+			if _, isArr := v.([]any); !isArr {
+				if s, ok := coerceString(v); ok {
+					if k == "needs_followup" && (s == "true" || s == "false") {
+						m[k] = []any{}
+					} else if s != "" {
+						m[k] = []any{s}
+					} else {
+						m[k] = []any{}
+					}
+				}
+				continue
+			}
+			if arr, ok := v.([]any); ok {
+				for i, item := range arr {
+					if s, ok := coerceString(item); ok {
+						arr[i] = s
+					}
+				}
+			}
+		case k == "scope":
+			// scope 只认 in|out：枚举保留；其余任意形态（主机名/对象/数组）→ in（模型给出了检测对象）。
+			if s, ok := v.(string); ok && (s == "in" || s == "out") {
+				m[k] = s
+			} else {
+				m[k] = "in"
+			}
+		case k == "decision":
+			// decision 只在审批语境有意义；非枚举值（模型常写成散文/对象）→ 视为未填写。
+			// 安全门不在 decision：执行拦截由 requires_approval 白名单承担。
+			if s, ok := v.(string); ok && (s == "pending_approval" || s == "approved" || s == "rejected") {
+				m[k] = s
+			} else {
+				delete(m, k)
+			}
+		case k == "requires_execution" || k == "requires_approval":
+			// 布尔字段：字符串 "true"/"false"、1/0 → bool（模型常见形态漂移）。
+			if s, ok := v.(string); ok {
+				if s == "true" {
+					m[k] = true
+				} else if s == "false" {
+					m[k] = false
+				}
+			} else if f, ok := v.(float64); ok {
+				m[k] = f != 0
+			}
+		case k == "evidence":
+			// 模型常用 "type" 键承载工具名 → 回退映射到 tool（tool 优先）。
+			if arr, ok := v.([]any); ok {
+				for _, item := range arr {
+					if em, ok := item.(map[string]any); ok {
+						if _, hasTool := em["tool"]; !hasTool {
+							if t, hasType := em["type"]; hasType {
+								em["tool"] = t
+							}
+						}
+					}
+				}
+			}
+		}
+		if sub, ok := v.(map[string]any); ok {
+			walkNormalize(sub)
+		}
+		if arr, ok := v.([]any); ok {
+			for _, item := range arr {
+				if sub, ok := item.(map[string]any); ok {
+					walkNormalize(sub)
+				}
+			}
+		}
+	}
+}
+
+// coerceString bool/数字 → 文本；字符串原样；其余（nil/对象/数组）不处理。
+func coerceString(v any) (string, bool) {
+	switch t := v.(type) {
+	case string:
+		return t, true
+	case bool:
+		return fmt.Sprintf("%t", t), true
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64), true
+	}
+	return "", false
+}
+
+// Validate schema 白名单校验。
+// 返回 warn 列表（snippet 超长/缺数据点/executed_steps 符号标记——放行，仅留痕）；
+// 存在 critical 违规时返回包 joined error 的 ErrViolation（调用方必须拦截不传递）。
+func (r *Report) Validate() ([]string, error) {
+	var critical []string
+	var warns []string
+
+	// —— 必填与枚举 ——
+	if strings.TrimSpace(r.Confidence) == "" {
+		critical = append(critical, "confidence 缺失")
+	} else if !confidenceAll[r.Confidence] {
+		critical = append(critical, fmt.Sprintf("confidence 不在白名单: %q", r.Confidence))
+	}
+	if r.Decision != "" && !decisionAll[r.Decision] {
+		critical = append(critical, fmt.Sprintf("decision 不在白名单: %q", r.Decision))
+	}
+	if r.Scope != "" && !scopeAll[r.Scope] {
+		critical = append(critical, fmt.Sprintf("scope 不在白名单: %q", r.Scope))
+	}
+	if r.Scope == "out" && strings.TrimSpace(r.Redirect) == "" {
+		critical = append(critical, "scope=out 时 redirect 必填")
+	}
+
+	// —— recommendation 白名单与治理铁律 ——
+	if rec := r.Recommendation; rec != nil {
+		isExec := rec.RequiresExecution || (rec.Action != "" && rec.Action != ActionNone)
+		switch {
+		case rec.Action != "" && !actionWhitelist[rec.Action]:
+			critical = append(critical, fmt.Sprintf("action 不在白名单: %q", rec.Action))
+		case isExec && !rec.RequiresApproval:
+			critical = append(critical, "执行类动作 requires_approval 必须为 true")
+		}
+	}
+
+	// —— 审批决策一致性 ——
+	if r.Decision == DecisionPending {
+		if r.Recommendation == nil || !r.Recommendation.RequiresApproval {
+			critical = append(critical, "decision=pending_approval 时 requires_approval 必须为 true")
+		}
+	}
+
+	// —— evidence 蒸馏（warn 级：放行，留痕） ——
+	// 长度按字符（rune）计——与 kyaiops-filter.js 的 JS length 同判据，AGENTS.md「snippet ≤200 字符」。
+	for i, ev := range r.Evidence {
+		if ev.Snippet == "" {
+			continue
+		}
+		rlen := len([]rune(ev.Snippet))
+		if rlen > SnippetMax {
+			warns = append(warns, fmt.Sprintf(
+				"evidence[%d].snippet 超长（%d 字符 > %d），agent 未充分蒸馏，原样保留", i, rlen, SnippetMax))
+		}
+		if rlen > 20 && !hasConcreteData(ev.Snippet) {
+			warns = append(warns, fmt.Sprintf(
+				"evidence[%d].snippet 可能缺少具体数据点（无数值/时间戳/错误码/进程名）: %.60q", i, ev.Snippet))
+		}
+	}
+
+	// —— executed_steps 纯 slug（warn 级） ——
+	for _, s := range r.ExecutedSteps {
+		if !slugRe.MatchString(s) {
+			warns = append(warns, fmt.Sprintf("executed_steps 含非 slug 项（禁符号标记）: %q", s))
+		}
+	}
+
+	if len(critical) > 0 {
+		return warns, fmt.Errorf("%w: %s", ErrViolation, strings.Join(critical, "；"))
+	}
+	return warns, nil
+}
+
+func hasConcreteData(s string) bool {
+	for _, re := range snippetQuality {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// Render 用户可见 Markdown（大纲：标题→结论→证据要点→影响范围→方案与下一步→风险与回退→未决项与置信度）。
+// JSON 仅内部协议——渲染结果禁止出现原始 JSON dump。
+func Render(r *Report) string {
+	var b strings.Builder
+	title := r.AgentName
+	if title == "" {
+		title = "运维诊断报告"
+	}
+	fmt.Fprintf(&b, "## %s\n\n", title)
+	if r.Symptom != "" {
+		fmt.Fprintf(&b, "**现象**：%s\n\n", r.Symptom)
+	}
+
+	fmt.Fprintf(&b, "**结论**：%s\n\n", r.Conclusion)
+
+	if len(r.Evidence) > 0 {
+		b.WriteString("**证据要点**：\n\n")
+		for _, ev := range r.Evidence {
+			b.WriteString(fmt.Sprintf("- [%s] %s", ev.Tool, ev.Interpretation))
+			if ev.Snippet != "" {
+				fmt.Fprintf(&b, "（关键行：%s）", ev.Snippet)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+
+	if r.Impact != "" {
+		fmt.Fprintf(&b, "**影响范围**：%s\n\n", r.Impact)
+	}
+
+	if rec := r.Recommendation; rec != nil && rec.Action != ActionNone {
+		fmt.Fprintf(&b, "**方案与下一步**（动作：%s）\n\n", rec.Action)
+		for i, step := range rec.Steps {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, step)
+		}
+		b.WriteString("\n")
+		switch r.Decision {
+		case DecisionPending:
+			b.WriteString("⏸ 该方案待审批确认后执行。\n\n")
+		case DecisionApproved:
+			b.WriteString("✅ 该方案已审批通过并进入执行。\n\n")
+		case DecisionRejected:
+			b.WriteString("❌ 该方案已驳回，需修订后重提。\n\n")
+		}
+	}
+
+	if r.Risk != "" || r.Rollback != "" {
+		b.WriteString("**风险与回退**：\n\n")
+		if r.Risk != "" {
+			fmt.Fprintf(&b, "- 风险：%s\n", r.Risk)
+		}
+		if r.Rollback != "" {
+			fmt.Fprintf(&b, "- 回退：%s\n", r.Rollback)
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("**未决项与置信度**：\n\n")
+	if len(r.NeedsFollowup) > 0 {
+		fmt.Fprintf(&b, "- 待追加域：%s\n", strings.Join(r.NeedsFollowup, "、"))
+	}
+	fmt.Fprintf(&b, "- 置信度：%s\n", r.Confidence)
+	if r.Summary != "" {
+		fmt.Fprintf(&b, "- 小结：%s\n", r.Summary)
+	}
+	return b.String()
+}

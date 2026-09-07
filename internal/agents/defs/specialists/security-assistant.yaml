@@ -1,0 +1,30 @@
+# 安全检测（LLM）：只读采集 + 检测判读；无任何处置（manage_*）工具。
+# Phase① 仅 2 个 skill + 复用 ask-ops 安全采集面；Phase② 平移 security-assistant MCP 与全部 13 skill。
+slug: specialists/security-assistant
+name: 安全检测Agent
+layer: expert
+kind: llm
+status: active
+temperature: 0.1
+max_iterations: 11
+prompt_file: specialists/security-assistant.md
+skills:
+  - security-ssh-attack
+  - security-process-detection
+  - security-root-login-detection
+  - security-sudo-detection
+tools:
+  - server: security-assistant   # 实际 MCP 工具名无前缀（collect_*/read_file/grep_file/...，Allow 精确匹配）
+    allow:
+      - security_inspection
+      - collect_security_logs
+      - collect_system_info
+      - collect_process_info
+      - collect_network_status
+      - collect_service_info
+      - collect_filesystem
+      - grep_file
+      - read_file
+      - tail_file
+      - list_directory
+dispatch_allow: []

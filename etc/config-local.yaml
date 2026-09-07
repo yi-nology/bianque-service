@@ -1,0 +1,38 @@
+# bianque standalone（默认）——SQLite + 零外部依赖（无 MySQL/PG/Redis/Nacos/docker）
+mode: standalone
+
+server:
+  host: 0.0.0.0
+  port: 8900
+
+storage:
+  mode: sqlite
+  sqlite:
+    path: data/bianque.db   # 开库 pragma：WAL + busy_timeout=5000 + foreign_keys=ON（repo.Open 注入）
+
+# nacos / redis / postgres 段缺省 = 不装配
+
+mcp:
+  servers:
+    ask-ops:                # kyaiops-tools 仓库的采集 server（venv 已建：python3.13 + mcp/paramiko）
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops
+      timeout: 2m
+    security-assistant:       # 只读安全采集（12 工具；venv 已建 python3.13）
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant
+      timeout: 2m
+
+llm:
+  base_url: https://token-plan-cn.xiaomimimo.com/v1   # 小米 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
+  api_key_env: OPENAI_API_KEY
+  model: mimo-v2.5-pro           # 缺省快链
+  strong_model: mimo-v2.5-pro    # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
+
+approval:
+  timeout: 30m                   # 超时 deny by default；联调可临时改 30s
+
+scheduler:
+  max_depth: 5                   # 总控(0)→流程(1)→流程(2)→专业(3)→叶(4) + 1 冗余

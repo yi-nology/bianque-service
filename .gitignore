@@ -1,0 +1,14 @@
+# 二进制与构建产物
+/bin/
+/dist/
+
+# 运行时数据（standalone SQLite 落盘）
+/data/
+
+# IDE / 编辑器
+*.swp
+*.swo
+.DS_Store
+
+# 本地环境覆盖
+etc/config-local-*.yaml

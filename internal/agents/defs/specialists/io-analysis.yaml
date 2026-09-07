@@ -1,0 +1,8 @@
+# IO 与存储分析（stub 占位专家）。
+slug: specialists/io-analysis
+name: IO与存储分析Agent
+layer: expert
+kind: stub
+temperature: 0.1
+max_iterations: 12
+dispatch_allow: []

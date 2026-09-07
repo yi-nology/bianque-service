@@ -1,0 +1,156 @@
+// Package conf 提供 bianque 配置加载：-env 选择 etc/config-<env>.yaml。
+package conf
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"git.enjoye.top/enjoydream/ekit/nacos"
+	"gopkg.in/yaml.v3"
+)
+
+// Duration 支持 yaml 中 "30m"/"45s" 形式（yaml.v3 原生不解析 time.Duration）。
+type Duration time.Duration
+
+func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
+	var s string
+	if err := value.Decode(&s); err != nil {
+		return err
+	}
+	parsed, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("非法时长 %q: %w", s, err)
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
+func (d Duration) Std() time.Duration { return time.Duration(d) }
+
+// Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。
+type Config struct {
+	// Mode 运行模式：standalone（默认，SQLite 零依赖）| cluster（Phase③，契约先行）。
+	Mode string `yaml:"mode"`
+
+	Server struct {
+		Host string `yaml:"host"`
+		Port int    `yaml:"port"`
+	} `yaml:"server"`
+
+	Storage struct {
+		Mode   string `yaml:"mode"` // sqlite | postgres
+		SQLite struct {
+			Path string `yaml:"path"`
+		} `yaml:"sqlite"`
+		Postgres struct {
+			DSN string `yaml:"dsn"`
+		} `yaml:"postgres"`
+	} `yaml:"storage"`
+
+	Redis struct {
+		Addr string `yaml:"addr"` // cluster 模式：timertask RedisBackend / distlock（Phase③）
+	} `yaml:"redis"`
+
+	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
+	Nacos nacos.Bootstrap `yaml:"nacos"`
+
+	MCP struct {
+		Servers map[string]MCPServer `yaml:"servers"`
+	} `yaml:"mcp"`
+
+	LLM struct {
+		BaseURL     string `yaml:"base_url"`     // OpenAI 兼容端点（百炼）
+		APIKeyEnv   string `yaml:"api_key_env"`  // 从环境变量读 API Key，不落配置文件
+		Model       string `yaml:"model"`        // 缺省链（快模型）：意图/聚合/stub
+		StrongModel string `yaml:"strong_model"` // 强模型链：heal-plan / security-assistant（StageRouter 前缀注册）
+	} `yaml:"llm"`
+
+	Approval struct {
+		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
+	} `yaml:"approval"`
+
+	Scheduler struct {
+		MaxDepth int `yaml:"max_depth"` // 派发深度上限（对应 subagent_depth=5）
+	} `yaml:"scheduler"`
+}
+
+// MCPServer 对应 agentkit mcp.ServerConfig 的装配输入。
+type MCPServer struct {
+	Enabled *bool    `yaml:"enabled"` // 缺省 true；本机未部署该 server 时置 false
+	Command []string `yaml:"command"`
+	CWD     string   `yaml:"cwd"`
+	Env     []string `yaml:"env"`     // 纯名=透传进程 env，KEY=VALUE=字面注入
+	Timeout Duration `yaml:"timeout"` // 建连/调用超时
+}
+
+// IsEnabled 缺省启用。
+func (m MCPServer) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
+
+// Load 解析 -env 并加载 etc/config-<env>.yaml，缺省值兜底。
+func Load() (*Config, error) {
+	env := flag.String("env", "local", "运行环境：读取 etc/config-<env>.yaml")
+	flag.Parse()
+
+	path := fmt.Sprintf("etc/config-%s.yaml", *env)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取配置 %s 失败: %w", path, err)
+	}
+
+	cfg := &Config{}
+	if err := yaml.Unmarshal(data, cfg); err != nil {
+		return nil, fmt.Errorf("解析配置 %s 失败: %w", path, err)
+	}
+	applyDefaults(cfg)
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func applyDefaults(c *Config) {
+	if c.Mode == "" {
+		c.Mode = "standalone"
+	}
+	if c.Server.Host == "" {
+		c.Server.Host = "0.0.0.0"
+	}
+	if c.Server.Port == 0 {
+		c.Server.Port = 8900
+	}
+	if c.Storage.Mode == "" {
+		c.Storage.Mode = "sqlite"
+	}
+	if c.Storage.SQLite.Path == "" {
+		c.Storage.SQLite.Path = "data/bianque.db"
+	}
+	if c.LLM.APIKeyEnv == "" {
+		c.LLM.APIKeyEnv = "BAILIAN_API_KEY"
+	}
+	if c.Approval.Timeout == 0 {
+		c.Approval.Timeout = Duration(30 * time.Minute)
+	}
+	if c.Scheduler.MaxDepth == 0 {
+		c.Scheduler.MaxDepth = 5
+	}
+}
+
+func (c *Config) validate() error {
+	switch c.Mode {
+	case "standalone", "cluster":
+	default:
+		return fmt.Errorf("mode 非法: %q（standalone|cluster）", c.Mode)
+	}
+	switch c.Storage.Mode {
+	case "sqlite":
+	case "postgres":
+		if c.Storage.Postgres.DSN == "" {
+			return fmt.Errorf("storage.mode=postgres 需要 storage.postgres.dsn")
+		}
+	default:
+		return fmt.Errorf("storage.mode 非法: %q（sqlite|postgres）", c.Storage.Mode)
+	}
+	return nil
+}

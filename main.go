@@ -1,0 +1,204 @@
+// bianque —— 麒麟智能运维多智能体平台（Phase① 骨架，见 docs/PHASE1_PLAN.md）。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/ekit/bootstrap"
+	"git.enjoye.top/enjoydream/ekit/hertz/health"
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	einomodel "github.com/cloudwego/eino/components/model"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/handlers"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
+
+	"github.com/cloudwego/hertz/pkg/app/server"
+)
+
+// version 由构建注入：-ldflags "-X main.version=$(VERSION)"。
+var version = "dev"
+
+func main() {
+	log := logx.NewSlogLogger("bianque")
+
+	cfg, err := conf.Load()
+	if err != nil {
+		log.Errorf("配置加载失败: %v", err)
+		return
+	}
+
+	// Nacos.ServiceName 为空 → bootstrap 跳过注册（standalone 零依赖的关键）。
+	if err := bootstrap.Run(bootstrap.Config{
+		ServiceName: "bianque",
+		Port:        cfg.Server.Port,
+		Nacos:       cfg.Nacos,
+	}, func(app *bootstrap.App) error {
+		return runApp(cfg, app, log)
+	}); err != nil {
+		log.Errorf("bootstrap failed: %v", err)
+	}
+}
+
+func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
+	rootCtx := app.Context()
+
+	// ── 存储层 ──
+	db, err := repo.Open(cfg)
+	if err != nil {
+		return fmt.Errorf("open db: %w", err)
+	}
+	if err := repo.Migrate(rootCtx, db); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return fmt.Errorf("acquire sql.DB: %w", err)
+	}
+
+	// ── 引擎装配 ──
+	reg, err := agents.LoadFS(cfg.Scheduler.MaxDepth)
+	if err != nil {
+		return fmt.Errorf("agent 注册表校验失败: %w", err)
+	}
+	grd := dispatch.NewGuard(reg, cfg.Scheduler.MaxDepth)
+
+	models, err := llm.NewModelRouter(rootCtx, cfg)
+	if err != nil {
+		return fmt.Errorf("模型链装配失败: %w", err)
+	}
+	if models.Mock() {
+		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
+	}
+
+	var pool *agentkitmcp.Pool
+	if len(cfg.MCP.Servers) > 0 {
+		var cfgs []agentkitmcp.ServerConfig
+		for name, sc := range cfg.MCP.Servers {
+			if !sc.IsEnabled() {
+				log.Warnf("MCP server %s 已禁用（enabled=false），相关 agent 将走降级路径", name)
+				continue
+			}
+			command := sc.Command
+			if sc.CWD != "" && len(command) > 0 { // agentkit ServerConfig 无 CWD：用 sh -c 包装
+				joined := fmt.Sprintf("cd %s && exec %s", sc.CWD, joinArgs(command))
+				command = []string{"/bin/sh", "-c", joined}
+			}
+			cfgs = append(cfgs, agentkitmcp.ServerConfig{
+				Name: name, Command: command, Env: sc.Env, Timeout: sc.Timeout.Std(),
+			})
+		}
+		if len(cfgs) > 0 {
+			pool = agentkitmcp.NewPool(cfgs...)
+		}
+	}
+
+	bus := eventbus.New()
+	skillLib, err := skills.Load()
+	if err != nil {
+		return fmt.Errorf("技能库加载失败: %w", err)
+	}
+	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib)
+
+	intent, err := scheduler.NewIntentRouter(intentModel(models))
+	if err != nil {
+		return fmt.Errorf("意图路由装配失败: %w", err)
+	}
+
+	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std())
+	sched := scheduler.New(scheduler.Deps{
+		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals,
+	})
+	sessions := service.NewSessionSvc(db, sched)
+
+	// ── HTTP ──
+	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))
+	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
+		ServiceName: "bianque",
+		SkipPaths:   []string{"/metrics", "/ping", "/health"},
+	}) {
+		h.Use(m)
+	}
+	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
+	handlers.Register(h, handlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus})
+
+	app.AddResource("hertz", func(ctx context.Context) error { return h.Shutdown(ctx) })
+	app.AddResource("db", func(ctx context.Context) error { return sqlDB.Close() })
+	app.AddResource("mcp-pool", func(ctx context.Context) error {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil
+	})
+
+	// 后台任务：审批到期扫描（与会话级 AfterFunc 双保险）+ 事件落库（bq_event 单写者）。
+	app.GoBackground("approval-sweep", func(ctx context.Context) {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				approvals.SweepExpired(ctx)
+			}
+		}
+	})
+	app.GoBackground("event-writer", func(ctx context.Context) {
+		ch, stop := bus.Subscribe(ctx)
+		defer stop()
+		for ev := range ch {
+			stepID := ev.StepID
+			_ = repo.InsertEvent(ctx, db, &model.Event{
+				SessionID: ev.SessionID, CaseID: ev.CaseID, StepID: stepID,
+				Type: ev.Type, Level: ev.Level, Payload: mustJSON(ev.Payload), CreatedAt: ev.OccurredAt,
+			})
+		}
+	})
+
+	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",
+		version, cfg.Mode, cfg.Storage.Mode, len(reg.Slugs()), cfg.Server.Host, cfg.Server.Port, models.Mock())
+	h.Spin()
+	return nil
+}
+
+// intentModel mock 模式下意图走关键词表（nil），真实模式用缺省链。
+func intentModel(models *llm.ModelRouter) einomodel.BaseChatModel {
+	if models.Mock() {
+		return nil
+	}
+	return models.For("intent")
+}
+
+func joinArgs(args []string) string {
+	out := ""
+	for i, a := range args {
+		if i > 0 {
+			out += " "
+		}
+		out += "'" + a + "'"
+	}
+	return out
+}
+
+func mustJSON(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return data
+}

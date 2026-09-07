@@ -1,0 +1,35 @@
+# bianque cluster（Phase③ 实现，契约先行）——PostgreSQL + Redis + Nacos
+mode: cluster
+
+server:
+  host: 0.0.0.0
+  port: 8900
+
+storage:
+  mode: postgres
+  postgres:
+    dsn: "postgres://bianque:CHANGE_ME@localhost:5432/bianque?sslmode=disable"
+
+redis:
+  addr: "127.0.0.1:6379"   # timertask RedisBackend + data/distlock 分布式锁
+
+nacos:
+  addr: "127.0.0.1:8848"
+  namespace_id: "dev"
+  group: "DEFAULT_GROUP"
+  service_name: "bianque"
+
+mcp:
+  servers: {}              # 与 config-local.yaml 同构
+
+llm:
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  api_key_env: BAILIAN_API_KEY
+  model: ""
+  strong_model: ""
+
+approval:
+  timeout: 30m
+
+scheduler:
+  max_depth: 5

@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/cloudwego/eino/components/model"
@@ -10,7 +11,16 @@ import (
 )
 
 // mockReply 单条 mock 回复内容（可用 SetMockReply 覆写）。
-var mockReply = defaultReply()
+// BQ_MOCK_PLAN env：mock 模式下的固定方案报告（A16 真执行链路验收夹具——
+// 方案文本固定后，审批/黑名单/真执行全部走真实路径）。
+var mockReply = mockPlanFromEnv()
+
+func mockPlanFromEnv() string {
+	if plan := os.Getenv("BQ_MOCK_PLAN"); plan != "" {
+		return plan
+	}
+	return defaultReply()
+}
 
 // SetMockReply 覆写 mock 回复（测试用；并发场景调用方自行串行化）。
 func SetMockReply(format string, args ...any) { mockReply = fmt.Sprintf(format, args...) }

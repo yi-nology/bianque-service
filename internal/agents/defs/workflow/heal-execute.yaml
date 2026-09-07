@@ -4,14 +4,9 @@
 slug: workflow/heal-execute
 name: 自愈执行Agent
 layer: flow
-kind: llm
+kind: engine
 status: active
 temperature: 0.1
 max_iterations: 14
-prompt_file: workflow/heal-execute.md
-tools:
-  - server: terminal-assistant
-    allow:
-      - shell_execute
-      - service_manager
+# 执行器由引擎直驱（executors.RealRun），工具经 MCP pool 显式获取——不经 LLM。
 dispatch_allow: []

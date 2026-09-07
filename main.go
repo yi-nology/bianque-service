@@ -129,7 +129,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std())
 	sched := scheduler.New(scheduler.Deps{
-		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals,
+		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 	})
 	sessions := service.NewSessionSvc(db, sched)
 

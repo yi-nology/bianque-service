@@ -173,13 +173,26 @@ func TestA2ApprovalFullChain(t *testing.T) {
 
 	status, err := f.sched.HandleTask(context.Background(), sess, "需要 kill 占内存进程X，给修复方案")
 	if err != nil || status != "succeeded" {
+		var steps []model.CaseStep
+		f.db.Where("session_id = ?", sess.SessionID).Order("id").Find(&steps)
+		for _, s := range steps {
+			t.Logf("DEBUG step %s [%s] err=%s", s.AgentSlug, s.Status, s.Error)
+		}
+		var evs []model.Event
+		f.db.Where("session_id = ?", sess.SessionID).Order("id").Find(&evs)
+		for _, e := range evs {
+			t.Logf("DEBUG event %s %s", e.Type, string(e.Payload))
+		}
 		t.Fatalf("期望 succeeded, got %s err=%v", status, err)
 	}
 	// 真执行语义：执行环节由 LLM agent（heal-execute）完成，不再有 dry-run 事件；
 	// 断言执行环节成功且报告落库。
 	// 执行与验证环节应存在且成功；审批环节终态为 approved。
 	var steps []model.CaseStep
-	f.db.Where("session_id = ?", sess.SessionID).Find(&steps)
+	f.db.Where("session_id = ?", sess.SessionID).Order("id").Find(&steps)
+	for _, s := range steps {
+		t.Logf("DEBUG step %s [%s] %s", s.AgentSlug, s.Status, s.Error)
+	}
 	seen := map[string]bool{}
 	for _, s := range steps {
 		switch s.AgentSlug {

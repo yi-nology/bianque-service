@@ -9,6 +9,9 @@ import (
 
 	"gorm.io/gorm"
 
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"github.com/cloudwego/eino/components/tool"
+
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -42,6 +45,7 @@ type Deps struct {
 	Bus    *eventbus.Bus
 	Intent *IntentRouter
 	Gate   ApprovalGate
+	Pool   *agentkitmcp.Pool // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
@@ -381,24 +385,45 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		return nil, fmt.Errorf("方案包含被禁止的命令，拒绝执行: %v", dangerous)
 	}
 
-	// 真执行：heal-execute（LLM + terminal-assistant MCP shell_execute/service_manager）。
+	// 真执行：确定性执行器逐步骤调 shell_execute（不经 LLM——步骤文本已审批固化）。
 	execStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStepID, Seq: 4, AgentSlug: "workflow/heal-execute",
 		StepType: "execute", Depth: 2, Status: "created"}
 	if err := repo.CreateStep(ctx, s.deps.DB, execStep); err != nil {
 		return nil, err
 	}
-	_, exec, err := s.runAgentStep(ctx, sess, &planStepID, 4, "compliance/change-control",
-		"workflow/heal-execute", "execute",
-		"执行已批准方案。逐步骤执行，MCP 返回 confirmation_required 时携带返回的 confirm_token 原样重试一次",
-		2, []protocol.Report{*plan})
+	_, _ = repo.TransitionStep(ctx, s.deps.DB, execStep.ID, "created", "running")
+	pub := func(typ, level string, payload map[string]any) {
+		s.pub(sess.SessionID, sess.CaseID, &execStep.ID, typ, level, payload)
+	}
+	var exec *protocol.Report
+	if s.deps.Pool != nil {
+		shellTool, terr := s.toolsForServer(ctx, "terminal-assistant", []string{"shell_execute"})
+		if terr != nil {
+			_, _ = repo.SetStepError(ctx, s.deps.DB, execStep.ID, terr.Error())
+			return nil, fmt.Errorf("取执行工具失败: %w", terr)
+		}
+		inv, iok := shellTool.(tool.InvokableTool)
+		if !iok {
+			return nil, fmt.Errorf("shell_execute 不是可调用工具")
+		}
+		exec, err = executors.RealRun(ctx, plan, executors.RealRunDeps{
+			Host: sess.Host, ShellTool: inv,
+			Publish: func(typ, level string, payload map[string]any) { pub(typ, level, payload) },
+		})
+	} else {
+		exec, err = executors.DryRun(ctx, plan, func(typ, level string, payload map[string]any) {
+			pub(typ, level, payload)
+		})
+	}
 	if err != nil {
-		_, _ = repo.SetStepError(ctx, s.deps.DB, execStep.ID, fmt.Sprint(err))
+		_, _ = repo.SetStepError(ctx, s.deps.DB, execStep.ID, err.Error())
 		return nil, fmt.Errorf("执行失败: %w", err)
 	}
-	if exec == nil {
-		return nil, fmt.Errorf("执行无报告")
+	if raw, jerr := json.Marshal(exec); jerr == nil {
+		_ = repo.SetStepReport(ctx, s.deps.DB, execStep.ID, raw)
 	}
+	_, _ = repo.TransitionStep(ctx, s.deps.DB, execStep.ID, "running", "succeeded")
 
 	// 验证环节：change-control → post-verify。
 	if err := s.deps.Guard.Assert("compliance/change-control", "compliance/post-verify", 2); err != nil {
@@ -416,6 +441,22 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	}
 	_, _ = repo.TransitionStep(ctx, s.deps.DB, vStep.ID, "created", "succeeded")
 	return verify, nil
+}
+
+// toolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
+func (s *Scheduler) toolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
+	if s.deps.Pool == nil {
+		return nil, fmt.Errorf("MCP 池未装配")
+	}
+	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: allow}}
+	tools, err := s.deps.Pool.Tools(ctx, specs)
+	if err != nil {
+		return nil, err
+	}
+	if len(tools) == 0 {
+		return nil, fmt.Errorf("server %q 未返回工具", server)
+	}
+	return tools[0], nil
 }
 
 // asDeny errors.As 别名（避免测试外重复样板）。

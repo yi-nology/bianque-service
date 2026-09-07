@@ -8,6 +8,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/agentkit/obsx"
@@ -141,6 +143,22 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("意图路由装配失败: %w", err)
 	}
 
+	// NATS 事件外发（可选）：cluster 模式配置 nats.url 时，bq_event 全量镜像到 NATS。
+	var nc *nats.Conn
+	if cfg.NATS.URL != "" {
+		var err error
+		nc, err = nats.Connect(cfg.NATS.URL, nats.Timeout(5*time.Second))
+		if err != nil {
+			return fmt.Errorf("NATS 连接失败: %w", err)
+		}
+		app.AddResource("nats", func(ctx context.Context) error {
+			nc.Flush()
+			nc.Close()
+			return nil
+		})
+		log.Infof("NATS 已连接: %s（事件外发启用）", cfg.NATS.URL)
+	}
+
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret)
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
@@ -215,10 +233,21 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		defer stop()
 		for ev := range ch {
 			stepID := ev.StepID
-			_ = repo.InsertEvent(ctx, db, &model.Event{
+			if err := repo.InsertEvent(ctx, db, &model.Event{
 				SessionID: ev.SessionID, CaseID: ev.CaseID, StepID: stepID,
 				Type: ev.Type, Level: ev.Level, Payload: mustJSON(ev.Payload), CreatedAt: ev.OccurredAt,
-			})
+			}); err != nil {
+				log.Errorf("事件落库失败: %v", err)
+			}
+			// NATS 外发（跨副本/外部订阅者）：subject 按会话分区，事件 ID 单调。
+			if nc != nil {
+				if data, err := json.Marshal(map[string]any{
+					"id": ev.ID, "type": ev.Type, "level": ev.Level,
+					"case_id": ev.CaseID, "payload": ev.Payload, "occurred_at": ev.OccurredAt,
+				}); err == nil {
+					_ = nc.Publish(fmt.Sprintf("bianque.session.%s", ev.SessionID), data)
+				}
+			}
 		}
 	})
 

@@ -4,6 +4,7 @@ storage:
   mode: postgres
   postgres: {dsn: "postgres://bianque:bianque@127.0.0.1:54329/bianque?sslmode=disable"}
 redis: {addr: "127.0.0.1:6379"}
+nats: {url: "nats://127.0.0.1:4222"}
 approval: {timeout: 30m, secret: "bianque-cluster-secret"}
 cluster: {instance_id: "replica-b"}
 llm:

@@ -16,10 +16,15 @@ var errFallback = errors.New("intent: 低置信或解析失败，落关键词兜
 
 // 路由目标（Phase① 拓扑内存在的节点）。
 const (
-	TargetSecurity = "specialists/security-assistant"
-	TargetFault    = "workflow/fault-diagnosis"
-	TargetAskOps   = "platform/ask-ops"
-	TargetSelf     = "self" // 调度自答（P5 概念类）——Phase① 给引导话术
+	TargetSecurity          = "specialists/security-assistant"
+	TargetFault             = "workflow/fault-diagnosis"
+	TargetLogAnalysis       = "workflow/log-analysis"
+	TargetRootCause         = "workflow/rootcause-analysis"
+	TargetAskOps            = "platform/ask-ops"
+	TargetScriptAssistant   = "platform/script-assistant"
+	TargetTerminalAssistant = "platform/terminal-assistant"
+	TargetKnowledgeBase     = "platform/knowledge-base"
+	TargetSelf              = "self" // 调度自答（P5 概念类）——Phase① 给引导话术
 )
 
 // Decision 意图决策（对齐 agentkit router.Decision 形态，全量落 bq_event）。
@@ -45,10 +50,17 @@ var keywordRules = []keywordRule{
 	{[]string{"安全", "等保", "cis", "合规", "入侵", "暴力破解", "后门", "挖矿", "漏洞", "root登录", "基线"}, "P0", TargetSecurity, false, "安全专属任务，直派安全检测"},
 	// P3/P1 方案与执行意图（链路内含诊断→方案→审批）。
 	{[]string{"修复方案", "自愈", "恢复方案", "给方案", "处理方案", "kill", "重启", "隔离", "扩容"}, "P1", TargetFault, true, "处置意图，走故障链（诊断→方案→审批）"},
+	// P2 日志/根因直达。
+	{[]string{"日志", "dmesg", "journal", "时间线"}, "P2", TargetLogAnalysis, false, "日志时间线分析"},
+	{[]string{"为什么", "根因", "原因"}, "P2", TargetRootCause, false, "根因定论"},
 	// P1 故障。
 	{[]string{"告警", "故障", "排障", "不可用", "报错", "oom", "挂了", "异常", "宕机", "卡顿"}, "P1", TargetFault, false, "故障链"},
 	// P4 事实查询。
 	{[]string{"什么配置", "内存够不够", "当前负载", "现在状态", "磁盘使用", "cpu", "内存", "进程", "端口", "日志"}, "P4", TargetAskOps, false, "事实查询，直派问答"},
+	// P4 工具类：脚本生成 / 命令解释 / 知识检索。
+	{[]string{"写脚本", "脚本", "自动化脚本", "批量脚本"}, "P4", TargetScriptAssistant, false, "脚本生成，只生成不执行"},
+	{[]string{"解释命令", "怎么写命令", "命令是什么", "命令解释"}, "P4", TargetTerminalAssistant, false, "命令解释/生成"},
+	{[]string{"查案例", "历史案例", "手册", "知识库"}, "P4", TargetKnowledgeBase, false, "知识库检索"},
 }
 
 // IntentRouter 意图路由：LLM 选路（agentkit router）+ 关键词 Fallback。
@@ -65,8 +77,13 @@ func NewIntentRouter(chatModel model.BaseChatModel) (*IntentRouter, error) {
 	routes := []agentkitrouter.Route{
 		{Name: "security", Description: "安全基线/安全审计/等保/CIS/入侵检测/漏洞风险类任务"},
 		{Name: "fault", Description: "告警/故障/排障/服务不可用/报错，或需要修复方案、执行处置的任务"},
+		{Name: "log", Description: "针对系统日志/报错记录/dmesg/journal 的专门分析任务"},
+		{Name: "rootcause", Description: "追问故障根因/为什么出问题的定论任务"},
 		{Name: "query", Description: "查询主机当前状态/配置/资源占用等事实性问题"},
-		{Name: "concept", Description: "纯概念/操作方法咨询，不涉及任何具体主机"},
+		{Name: "script", Description: "生成运维脚本/自动化代码/清理脚本的交付任务（产出物是脚本）"},
+		{Name: "terminal", Description: "解释某条命令含义，或把自然语言转成一条命令"},
+		{Name: "knowledge", Description: "检索历史案例/处理手册/知识库文档"},
+		{Name: "concept", Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机"},
 	}
 	// router.New 强制每条 Route 带 Handle；本编排器只取 Classify 的 Decision（执行由状态机接管），
 	// Handle 永不触发——统一给占位实现。
@@ -107,10 +124,15 @@ func (r *IntentRouter) Classify(input string) Decision {
 
 func mapLLMRoute(route string, confidence float64, reason string) (Decision, bool) {
 	m := map[string]Decision{
-		"security": {Priority: "P0", Target: TargetSecurity},
-		"fault":    {Priority: "P1", Target: TargetFault, WantPlan: true},
-		"query":    {Priority: "P4", Target: TargetAskOps},
-		"concept":  {Priority: "P5", Target: TargetSelf},
+		"security":  {Priority: "P0", Target: TargetSecurity},
+		"fault":     {Priority: "P1", Target: TargetFault, WantPlan: true},
+		"log":       {Priority: "P2", Target: TargetLogAnalysis},
+		"rootcause": {Priority: "P2", Target: TargetRootCause},
+		"query":     {Priority: "P4", Target: TargetAskOps},
+		"script":    {Priority: "P4", Target: TargetScriptAssistant},
+		"terminal":  {Priority: "P4", Target: TargetTerminalAssistant},
+		"knowledge": {Priority: "P4", Target: TargetKnowledgeBase},
+		"concept":   {Priority: "P5", Target: TargetSelf},
 	}
 	if d, ok := m[route]; ok {
 		d.Source = "llm"

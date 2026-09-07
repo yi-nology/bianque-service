@@ -9,4 +9,5 @@ temperature: 0.2
 max_iterations: 14
 prompt_file: workflow/heal-plan.md
 approval_subject: true
-dispatch_allow: []
+dispatch_allow:
+  - platform/knowledge-base

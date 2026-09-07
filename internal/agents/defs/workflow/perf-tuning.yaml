@@ -1,0 +1,18 @@
+# 性能调优（LLM）：建议模式——给出动作即需审批（approval_subject）。
+slug: workflow/perf-tuning
+name: 性能调优Agent
+layer: flow
+kind: llm
+status: active
+temperature: 0.1
+max_iterations: 15
+prompt_file: workflow/perf-tuning.md
+approval_subject: true
+tools:
+  - server: ask-ops
+    allow: [get_performance_snapshot, get_processes]
+dispatch_allow:
+  - specialists/memory-analysis
+  - specialists/io-analysis
+  - specialists/network-analysis
+  - platform/ask-ops

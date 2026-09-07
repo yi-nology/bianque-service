@@ -7,6 +7,8 @@ kind: engine
 temperature: 0.1
 max_iterations: 18
 dispatch_allow:
+  - workflow/log-analysis
+  - workflow/rootcause-analysis
   - specialists/memory-analysis
   - specialists/io-analysis
   - specialists/network-analysis

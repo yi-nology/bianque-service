@@ -74,6 +74,16 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	switch dec.Target {
 	case TargetAskOps:
 		final, err = s.simpleAgentFlow(ctx, sess, "platform/ask-ops", input)
+	case TargetLogAnalysis:
+		final, err = s.simpleAgentFlow(ctx, sess, "workflow/log-analysis", input)
+	case TargetScriptAssistant:
+		final, err = s.simpleAgentFlow(ctx, sess, "platform/script-assistant", input)
+	case TargetTerminalAssistant:
+		final, err = s.simpleAgentFlow(ctx, sess, "platform/terminal-assistant", input)
+	case TargetKnowledgeBase:
+		final, err = s.simpleAgentFlow(ctx, sess, "platform/knowledge-base", input)
+	case TargetRootCause:
+		final, err = s.simpleAgentFlow(ctx, sess, "workflow/rootcause-analysis", input)
 	case TargetSecurity:
 		final, err = s.simpleAgentFlow(ctx, sess, "specialists/security-assistant", input)
 	case TargetFault:
@@ -240,16 +250,31 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	s.pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventReportValidated, "info",
 		map[string]any{"confidence": diagReport.Confidence, "evidence": len(diagReport.Evidence)})
 
-	// ② 进入方案环节的判据 = 用户意图（wantPlan）或诊断给出可执行建议；只读分诊直接汇总。
+	// ② 日志时间线环节（故障链标配：时间线证据是根因/方案的公共输入）。
+	chain := []protocol.Report{diagReport}
+	if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 5, "workflow/fault-diagnosis",
+		"workflow/log-analysis", "readonly", "重建本案例相关事件时间线，提取错误级日志关键证据", 2, []protocol.Report{diagReport}); err == nil && rep != nil {
+		chain = append(chain, *rep)
+	}
+	// ③ 根因环节（wantPlan 或已有可执行建议时执行：假设→证伪→定论）。
+	hasExec0 := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
+	if wantPlan || hasExec0 {
+		if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 6, "workflow/fault-diagnosis",
+			"workflow/rootcause-analysis", "readonly", "基于诊断聚合与事件时间线定论根因（假设→证伪→定论）", 2, chain); err == nil && rep != nil {
+			chain = append(chain, *rep)
+		}
+	}
+
+	// ④ 方案环节判据 = 用户意图（wantPlan）或诊断给出可执行建议；只读分诊直接汇总。
 	hasExec := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
 	if !wantPlan && !hasExec {
 		return &diagReport, nil
 	}
-	plan, err := s.planAndApprove(ctx, sess, input, &diagReport)
+	plan, err := s.planAndApprove(ctx, sess, input, chain)
 	if err != nil {
 		return nil, err
 	}
-	// ③ 汇总：以方案为中心，附诊断证据。
+	// ⑤ 汇总：以方案为中心，附诊断证据。
 	final := *plan
 	final.Evidence = append(append([]protocol.Evidence{}, diagReport.Evidence...), plan.Evidence...)
 	final.ExecutedSteps = append(diagReport.ExecutedSteps, plan.ExecutedSteps...)
@@ -257,7 +282,7 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 }
 
 // planAndApprove 方案 → 审批 → 执行 → 验证（治理闭环；驳回修订最多 1 次）。
-func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, input string, diag *protocol.Report) (*protocol.Report, error) {
+func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, input string, artifacts []protocol.Report) (*protocol.Report, error) {
 	const maxAttempts = 2
 	reviseNote := ""
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -266,7 +291,7 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 			instruction += "。上一版方案被驳回，驳回意见：" + reviseNote + "；必须实质修订，不得原样重提"
 		}
 		planStep, plan, err := s.runAgentStep(ctx, sess, nil, 2, "ops-scheduler",
-			"workflow/heal-plan", "plan", instruction, 1, []protocol.Report{*diag})
+			"workflow/heal-plan", "plan", instruction, 1, artifacts)
 		if err != nil {
 			return nil, fmt.Errorf("方案环节失败: %w", err)
 		}

@@ -20,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/handlers"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -27,6 +28,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 
+	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/hertz/pkg/app/server"
 )
 
@@ -112,7 +114,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err != nil {
 		return fmt.Errorf("技能库加载失败: %w", err)
 	}
-	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib)
+	scriptValidate, err := enginetools.NewScriptValidate()
+	if err != nil {
+		return fmt.Errorf("script_validate 装配失败: %w", err)
+	}
+	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
+
+	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
 
 	intent, err := scheduler.NewIntentRouter(intentModel(models))
 	if err != nil {

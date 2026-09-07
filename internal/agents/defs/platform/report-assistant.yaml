@@ -1,0 +1,10 @@
+# 报告与工单（LLM）：整理归档产物；5 条脱敏规则（IP/主机名/用户名/密钥/路径）。
+slug: platform/report-assistant
+name: 报告与工单Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 10
+prompt_file: platform/report-assistant.md
+dispatch_allow: []

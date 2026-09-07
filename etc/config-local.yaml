@@ -24,6 +24,17 @@ mcp:
       command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant/.venv/bin/python", "server.py"]
       cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant
       timeout: 2m
+    script-assistant:         # 脚本环境信息/只读文件读取（脚本本体由 LLM 生成+内置校验工具）
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/script-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/script-assistant
+      timeout: 2m
+    knowledge-base:           # RAGFlow 检索；无 KB_API_KEY 时 health 如实报未配置
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/knowledge-base/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/knowledge-base
+      timeout: 1m
+      env: [KB_API_KEY, KB_BASE_URL]
 
 llm:
   base_url: https://token-plan-cn.xiaomimimo.com/v1   # 小米 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）

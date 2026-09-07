@@ -40,10 +40,11 @@ type RunRequest struct {
 
 // Runner agent 运行时。
 type Runner struct {
-	reg    *agents.Registry
-	pool   *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
-	models *llm.ModelRouter
-	skills *skills.Library // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	reg     *agents.Registry
+	pool    *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
+	models  *llm.ModelRouter
+	skills  *skills.Library            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	builtin map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
 }
 
 // NewRunner 构造。
@@ -54,6 +55,12 @@ func NewRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRo
 // WithSkills 注入技能库（链式）。
 func (r *Runner) WithSkills(lib *skills.Library) *Runner {
 	r.skills = lib
+	return r
+}
+
+// WithBuiltinTools 注入内置工具（key=agent slug，value=该 agent 可用的非 MCP 工具）。
+func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
+	r.builtin = m
 	return r
 }
 
@@ -175,14 +182,18 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.BaseTool, error) {
-	if r.pool == nil || len(def.Tools) == 0 {
-		return nil, nil
+	if r.pool == nil && len(r.builtin[def.Slug]) == 0 || len(def.Tools) == 0 && len(r.builtin[def.Slug]) == 0 {
+		return r.builtin[def.Slug], nil
 	}
 	specs := make([]agentkitmcp.ToolSpec, 0, len(def.Tools))
 	for _, t := range def.Tools {
 		specs = append(specs, agentkitmcp.ToolSpec{Server: t.Server, Allow: t.Allow})
 	}
-	return r.pool.Tools(ctx, specs)
+	mcpTools, err := r.pool.Tools(ctx, specs)
+	if err != nil {
+		return nil, err
+	}
+	return append(mcpTools, r.builtin[def.Slug]...), nil
 }
 
 func retryQuery(_ string) string {

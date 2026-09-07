@@ -8,8 +8,15 @@ temperature: 0.2
 max_iterations: 25
 dispatch_allow:
   - workflow/fault-diagnosis
+  - workflow/log-analysis
+  - workflow/rootcause-analysis
+  - workflow/perf-tuning
   - workflow/heal-plan
   - platform/ask-ops
+  - platform/knowledge-base
+  - platform/terminal-assistant
+  - platform/script-assistant
+  - platform/report-assistant
   - specialists/security-assistant
   - specialists/memory-analysis
   - specialists/io-analysis

@@ -31,7 +31,6 @@ type ApprovalSvc struct {
 
 	mu      sync.Mutex
 	waiters map[string][]chan struct{}
-	tokens  map[string]string // approvalID → 明文 token（引擎内存）
 }
 
 // l4Phrase L4 双确认短语格式（签名校验语义）：确认执行 <request_type>。
@@ -46,7 +45,6 @@ func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secre
 	return &ApprovalSvc{
 		db: db, bus: bus, timeout: timeout, secret: []byte(secret),
 		waiters: map[string][]chan struct{}{},
-		tokens:  map[string]string{},
 	}
 }
 
@@ -158,11 +156,6 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	if err != nil || !ok {
 		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 409
 	}
-	if token != "" {
-		s.mu.Lock()
-		s.tokens[approvalID] = token
-		s.mu.Unlock()
-	}
 	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
 		stepID := a.StepID
 		s.bus.Publish(a.SessionID, a.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
@@ -189,9 +182,11 @@ func (s *ApprovalSvc) AwaitDecision(ctx context.Context, approvalID string) (sta
 			continue
 		}
 		if a.Status != "pending" {
-			s.mu.Lock()
-			token := s.tokens[approvalID]
-			s.mu.Unlock()
+			// token 由审批行字段 HMAC 确定性推导——跨副本可用（不依赖 Decide 所在副本内存）。
+			token := ""
+			if a.Status == "approved" {
+				token = s.signToken(a)
+			}
 			return a.Status, token, a.DecisionNote, nil
 		}
 		select {

@@ -23,10 +23,10 @@
 
 | WP | 内容 | 关键点 |
 |---|---|---|
-| **WP-C1 集群存储与选主** | PG 主存储切默认（cluster profile）；Redis：timertask RedisBackend（审批超时跨副本）+ distlock；**agentkit worker 选主**——仅 leader 跑编排循环，follower 拒绝新会话并重定向；approval.secret 必填（HMAC 跨副本） | 依赖：docker compose（PG+Redis+NACS） |
+| **WP-C1 集群存储与选主** | PG 主存储切默认（cluster profile）；Redis：timertask RedisBackend（审批超时跨副本）+ distlock；**agentkit worker.LeaderElector 选主**——follower 可写会话（PG 共享），**编排由 leader 轮询待处理会话拉起**（worker 拉起语义）；approval.secret 必填；**凭据去内存化**（token=HMAC(审批行字段)，任何副本可复验——已实现）；**PG 迁移互斥**（advisory lock 或 leader-only migrate，防多副本并发 AutoMigrate 竞态）；审批唤醒改轮询兜底（waiters 进程内通知仅作加速） | 依赖：docker compose（PG+Redis+NATS） |
 | **WP-C2 事件外发** | bq_event 双写第三订阅者：NATS JetStream（subject: bianque.session.<id>）；SSE 与 NATS 共存 | 断线重连语义不变 |
-| **WP-C3 MCP 集中部署** | MCP server stdio→streamable http 模式（agentkit mcp 双传输已支持）；副本不再各自起 stdio 子进程；ask-ops/security/terminal/script/knowledge 五 server 容器化交付 | 解耦副本与采集机 |
-| **WP-D1 Web 控制台** | Vue3：会话列表/环节树/SSE 进度/审批卡片（含 L4 短语输入框）/巡检报告渲染/知识检索页 | 复用 fuxi_fe 物料与统一响应壳 |
+| **WP-C3 MCP 集中部署** | MCP server stdio→streamable http 模式（agentkit mcp 双传输已支持，ServerConfig.URL）；副本不再各自起 stdio 子进程；ask-ops/security/terminal/script/knowledge 五 server 容器化交付。⚠️ **MCP server 单实例部署**——terminal-assistant 的 confirm_token store 在进程内存，多副本会失效 | 解耦副本与采集机 |
+| **WP-D1 Web 控制台** | Vue3：会话列表/环节树/SSE 进度/审批卡片（含 L4 短语输入框）/巡检报告渲染/知识检索页。**跨副本事件读取**：SSE 改为 PG after-id 轮询（事件已落 PG）+ NATS 订阅加速——进程内 eventbus 不跨副本 | 复用 fuxi_fe 物料与统一响应壳 |
 | **WP-D2 鉴权** | zeus passport JWT 接入；operator 取自 token claims；审批记录留操作者强身份 | X-Operator 头退役 |
 | **WP-N1 通知与快速通道** | octopus 模板推送审批单（企微/钉钉/飞书 webhook）；决策回链 API；快速通道（低风险 5min 超时档，策略可配） | octopus 已有模板引擎 |
 | **WP-K1 知识飞轮** | 会话 succeeded 后 report-assistant 归档自动写入 knowledge/（rag.Rescan 增量）；案例指纹去重；Milvus 后端可插拔（KnowledgeService 换绑，embedding 走 token plan/百炼） | 知识来源脱敏沿用 report 规则 |
@@ -39,10 +39,10 @@
 
 | # | 用例 | 通过标准 |
 |---|---|---|
-| C-1 | 双副本起 cluster 模式 | 选主收敛：同一时刻仅 leader 处理新会话；follower 健康检查正常且 API 返回 307/提示主副本 |
+| C-1 | 双副本起 cluster 模式 | 选主收敛：follower 可受理会话创建（写 PG），**编排由 leader 轮询拉起**；follower 健康检查正常 |
 | C-2 | leader 故障转移 | kill leader 后 ≤15s follower 接管；**进行中的审批单不丢失**（PG 持久态+Redis 超时任务接管） |
 | C-3 | 审批超时跨副本 | 副本 A 提交审批 → 副本 B 的 timertask 到期撤销 → expired 语义与单机一致 |
-| C-4 | HMAC 跨副本 | 副本 A 批准签发的凭据在副本 B 核销通过（共享 secret）；篡改 token 两副本均拒 |
+| C-4 | HMAC 跨副本 | 副本 A 批准后，**副本 B 上 AwaitDecision 返回的 token 与 RealRun 核销通过**（HMAC 从审批行推导，无副本内存依赖）；篡改 token 两副本均拒 |
 | C-5 | NATS 事件外发 | bq_event 全量镜像到 NATS；外部订阅者收到的顺序与事件 ID 单调一致 |
 | C-6 | MCP HTTP 化 | 五 server 以 streamable http 部署；bianque 三副本共享；采集/执行行为与 stdio 等价（对照用例） |
 

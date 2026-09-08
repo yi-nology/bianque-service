@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -349,6 +350,9 @@ func walkNormalize(m map[string]any) {
 		case stringKeys[k]:
 			if s, ok := coerceString(v); ok {
 				m[k] = s
+			} else if flat, ok := flattenObject(v); ok {
+				// 对象形态的字符串字段（真实 LLM 会输出 redirect:{"to":..,"reason":..}）→ 扁平化文本。
+				m[k] = flat
 			}
 		case listKeys[k]:
 			// 标量形态的列表字段：needs_followup 布尔（无目标语义）→ 空数组；其余标量 → 单元素数组。
@@ -444,6 +448,31 @@ func coerceString(v any) (string, bool) {
 		return strconv.FormatFloat(t, 'f', -1, 64), true
 	}
 	return "", false
+}
+
+// flattenObject 已知字符串字段收到对象形态时的兜底归一化（宽容解析）：
+// 按 key 字典序取各标量值拼为「v1；v2」文本（如 redirect:{"to":..,"reason":..}）。
+// 全空对象返回 false（保持原样走标准报错）。
+func flattenObject(v any) (string, bool) {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) == 0 {
+		return "", false
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if s, ok := coerceString(m[k]); ok && strings.TrimSpace(s) != "" {
+			parts = append(parts, s)
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, "；"), true
 }
 
 // Validate schema 白名单校验。

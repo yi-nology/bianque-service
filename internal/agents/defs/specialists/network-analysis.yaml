@@ -1,8 +1,13 @@
-# 网络分析（stub 占位专家）。
+# 网络分析专家（LLM）：网络域只读采集与判读——连接态、监听端口、重传/丢包、异常外连。无任何处置工具。
 slug: specialists/network-analysis
 name: 网络分析Agent
 layer: expert
-kind: stub
+kind: llm
+status: active
 temperature: 0.1
-max_iterations: 12
+max_iterations: 10
+prompt_file: specialists/network-analysis.md
+tools:
+  - server: ask-ops
+    allow: []
 dispatch_allow: []

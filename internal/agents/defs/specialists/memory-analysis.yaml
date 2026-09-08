@@ -1,8 +1,13 @@
-# 内存分析（stub 占位专家）：固定低置信报告，验证派发与协议往返；Phase② 替换真实实现。
+# 内存分析专家（LLM）：内存域只读采集与判读——OOM 归因、内存压力、泄漏 vs 缓存判别。无任何处置工具。
 slug: specialists/memory-analysis
 name: 内存分析Agent
 layer: expert
-kind: stub
+kind: llm
+status: active
 temperature: 0.1
-max_iterations: 12
+max_iterations: 10
+prompt_file: specialists/memory-analysis.md
+tools:
+  - server: ask-ops
+    allow: []          # 空 = ask-ops 全部只读采集工具
 dispatch_allow: []

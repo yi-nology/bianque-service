@@ -1,8 +1,13 @@
-# IO 与存储分析（stub 占位专家）。
+# IO 与存储分析专家（LLM）：磁盘/文件系统域只读采集与判读——IO 瓶颈、容量与 inode、挂载健康。无任何处置工具。
 slug: specialists/io-analysis
 name: IO与存储分析Agent
 layer: expert
-kind: stub
+kind: llm
+status: active
 temperature: 0.1
-max_iterations: 12
+max_iterations: 10
+prompt_file: specialists/io-analysis.md
+tools:
+  - server: ask-ops
+    allow: []
 dispatch_allow: []

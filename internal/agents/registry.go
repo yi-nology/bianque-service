@@ -48,9 +48,13 @@ type AgentDef struct {
 
 // Registry 编译期 agent 拓扑（只读，并发安全）。
 type Registry struct {
-	bySlug map[string]*AgentDef
-	order  []string
+	bySlug  map[string]*AgentDef
+	order   []string
+	routing *RoutingTable
 }
+
+// Routing 返回路由注册表（agents.yaml；LoadFS 启动时已通过校验矩阵）。
+func (r *Registry) Routing() *RoutingTable { return r.routing }
 
 // LoadFS 从内嵌 defs/**.yaml 加载并校验注册表；maxDepth 为派发深度上限（静态最深链校验）。
 func LoadFS(maxDepth int) (*Registry, error) {
@@ -89,6 +93,12 @@ func LoadFS(maxDepth int) (*Registry, error) {
 			}
 		}
 	}
+	// 路由注册表（agents.yaml 唯一事实源）：与 defs 交叉校验，配错即启动失败。
+	routing, err := loadEmbeddedRouting(reg)
+	if err != nil {
+		return nil, err
+	}
+	reg.routing = routing
 	return reg, nil
 }
 

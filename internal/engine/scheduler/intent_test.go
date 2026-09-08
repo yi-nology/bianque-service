@@ -4,11 +4,15 @@ package scheduler_test
 // 直接使用内嵌 agents.yaml 真实路由表（数据+算法一体验证）；nil 模型 = 确定性路径，可重放。
 
 import (
+	"context"
+	"strings"
 	"testing"
+
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )
 
 func testRouter(t *testing.T) *scheduler.IntentRouter {
@@ -22,6 +26,45 @@ func testRouter(t *testing.T) *scheduler.IntentRouter {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// routeStubModel 意图分类桩：按脚本回复固定 JSON（改 reply 字段切换用例），
+// 同时捕获分类调用的完整消息——供断言"LLM 看到的路由列表"确由 agents.yaml 同源生成。
+type routeStubModel struct {
+	reply string
+	got   []*schema.Message
+}
+
+func (m *routeStubModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	m.got = input
+	return &schema.Message{Role: schema.Assistant, Content: m.reply}, nil
+}
+
+// Stream 桩必须提供（agentkit 已知坑：模型桩缺 Stream 会让内部路径失真）。
+func (m *routeStubModel) Stream(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(&schema.Message{Role: schema.Assistant, Content: m.reply}, nil)
+	sw.Close()
+	return sr, nil
+}
+
+// systemPrompt 返回分类调用的 system 消息（路由列表所在）。
+func (m *routeStubModel) systemPrompt() string {
+	if len(m.got) == 0 {
+		return ""
+	}
+	return m.got[0].Content
+}
+
+// lastUserInput 返回分类调用的用户输入（最后一条 user 消息）。
+func (m *routeStubModel) lastUserInput() string {
+	last := ""
+	for _, msg := range m.got {
+		if msg.Role == schema.User {
+			last = msg.Content
+		}
+	}
+	return last
 }
 
 func TestClassifyDisambiguation(t *testing.T) {
@@ -129,37 +172,63 @@ func TestClassifyMismatch(t *testing.T) {
 	}
 }
 
-// TestClassifyLLMPath LLM 语义面：路由表同源生成的 routes 实际可被分类命中并映射回目标；
-// 低置信走 errFallback 落确定性路径。
+// TestClassifyLLMPath LLM 语义面：路由表同源生成的分类提示词与映射。
+// stub 模型捕获分类提示词——除验证三条决策路径外，还锁死"LLM 看到的路由列表
+// 确实由 agents.yaml 生成"（生成逻辑回归时测试变红，mock 全局应答做不到这点）。
 func TestClassifyLLMPath(t *testing.T) {
 	reg, err := agents.LoadFS(5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := scheduler.NewIntentRouter(llm.NewMockChatModel(), reg.Routing())
+	stub := &routeStubModel{}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer llm.ResetMockReply()
 
-	// ① 分类命中专家路由名（slug 尾段）→ 映射回 slug + 表内优先级。
-	llm.SetMockReply(`{"route":"security-assistant","confidence":0.92,"reason":"安全审计诉求"}`)
+	// ① 同源映射：分类命中专家路由名（slug 尾段）→ 映射回 slug + 表内优先级。
+	stub.reply = `{"route":"security-assistant","confidence":0.92,"reason":"安全审计诉求"}`
 	dec := r.Classify("主机好像被入侵了")
 	if dec.Target != "specialists/security-assistant" || dec.Priority != "P0" || dec.Source != "llm" {
 		t.Fatalf("LLM 命中映射失败: %+v", dec)
 	}
 
+	// 同源生成面校验：分类提示词必须含注册表全部条目生成的路由行 + concept 固定路由。
+	prompt := stub.systemPrompt()
+	for _, name := range []string{
+		"security-assistant", "system-patrol", "fault-diagnosis", "log-analysis",
+		"rootcause-analysis", "perf-tuning", "heal-plan", "script-assistant",
+		"terminal-assistant", "knowledge-base", "report-assistant", "ask-ops",
+		"memory-analysis", "io-analysis", "network-analysis", "concept",
+	} {
+		if !strings.Contains(prompt, "- "+name+": ") {
+			t.Errorf("分类提示词缺路由 %q（agents.yaml 同源生成断裂）", name)
+		}
+	}
+	// route_desc 覆盖（heal-plan：无关键词仅描述——验证描述-only 条目也进 LLM 面）。
+	if !strings.Contains(prompt, "仅生成文字修复方案") {
+		t.Error("route_desc 覆盖未生效（heal-plan）")
+	}
+	// 缺省描述生成：domain（触发词：kws）。
+	if !strings.Contains(prompt, "内存（触发词：内存泄漏") {
+		t.Error("缺省描述生成断裂（memory-analysis 应为 domain（触发词：kws））")
+	}
+	// 用户输入透传给分类调用。
+	if stub.lastUserInput() != "主机好像被入侵了" {
+		t.Errorf("用户输入未透传: %q", stub.lastUserInput())
+	}
+
 	// ② concept 固定路由 → P5 self。
-	llm.SetMockReply(`{"route":"concept","confidence":0.88,"reason":"纯概念"}`)
+	stub.reply = `{"route":"concept","confidence":0.88,"reason":"纯概念"}`
 	dec = r.Classify("什么是KVM虚拟化")
 	if dec.Target != scheduler.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
 		t.Fatalf("concept 路由失败: %+v", dec)
 	}
 
-	// ③ 低置信 → Fallback → 落确定性关键词层（仍能正确路由）。
-	llm.SetMockReply(`{"route":"patrol","confidence":0.30,"reason":"不确定"}`)
+	// ③ 低置信 → agentkit Classify 库侧门槛拦截 → 落确定性关键词层。
+	stub.reply = `{"route":"patrol","confidence":0.30,"reason":"不确定"}`
 	dec = r.Classify("帮我做一次巡检")
 	if dec.Target != "workflow/system-patrol" || dec.Source != "keyword" {
-		t.Fatalf("低置信应落关键词兜底: %+v", dec)
+		t.Fatalf("低置信应被库门槛拒绝并落关键词兜底: %+v", dec)
 	}
 }

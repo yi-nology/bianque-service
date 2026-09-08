@@ -42,7 +42,7 @@ func (f fixture) newSchedWithMock(t *testing.T, mock *llm.MockChatModel) *schedu
 	sched := scheduler.New(scheduler.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5),
 		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(mock)),
-		Bus:    f.bus, Intent: mustIntent(t), Gate: f.gate,
+		Bus:    f.bus, Intent: mustIntent(t, reg), Gate: f.gate,
 	})
 	return sched
 }
@@ -86,15 +86,15 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 		Guard:  dispatch.NewGuard(reg, 5),
 		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
 		Bus:    bus,
-		Intent: mustIntent(t),
+		Intent: mustIntent(t, reg),
 		Gate:   gate,
 	})
 	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: service.NewSessionSvc(db, sched, context.Background())}
 }
 
-func mustIntent(t *testing.T) *scheduler.IntentRouter {
+func mustIntent(t *testing.T, reg *agents.Registry) *scheduler.IntentRouter {
 	t.Helper()
-	r, err := scheduler.NewIntentRouter(nil) // nil = 关键词直判（确定性）
+	r, err := scheduler.NewIntentRouter(nil, reg.Routing()) // nil = 确定性路径直判（可重放）
 	if err != nil {
 		t.Fatal(err)
 	}

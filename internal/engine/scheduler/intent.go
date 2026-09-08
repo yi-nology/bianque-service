@@ -1,4 +1,7 @@
 // Package scheduler 调度器：意图路由（混合双面之智能面）+ 环节编排（确定性代码，PHASE1_PLAN §4.2）。
+// 路由算法实现《路由表设计规范》三层匹配：① 消歧（二阶）→ ② 优先级 P0→P6（一阶关键词）→ ③ P6 分组兜底
+// （symptoms 细分）→ 降级自答。路由数据全部来自 agents.RoutingTable（agents.yaml 唯一事实源），
+// 新增专家只改注册表，本文件无需变更；仅治理硬规则（处置/执行意图确定性命中）留在代码。
 package scheduler
 
 import (
@@ -9,12 +12,14 @@ import (
 
 	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
 	"github.com/cloudwego/eino/components/model"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// errFallback router 低置信/解析失败信号——由 Classify 捕获后落关键词表。
+// errFallback router 低置信/解析失败信号——由 Classify 捕获后落关键词兜底。
 var errFallback = errors.New("intent: 低置信或解析失败，落关键词兜底")
 
-// 路由目标（Phase① 拓扑内存在的节点）。
+// 路由目标（Phase① 拓扑内存在的节点；其余目标由路由表驱动、调度器通用直派）。
 const (
 	TargetPatrol            = "workflow/system-patrol"
 	TargetSecurity          = "specialists/security-assistant"
@@ -30,64 +35,69 @@ const (
 
 // Decision 意图决策（对齐 agentkit router.Decision 形态，全量落 bq_event）。
 type Decision struct {
-	Priority string `json:"priority"`  // P0|P1|P4|P5
-	Target   string `json:"target"`    // agent slug 或 self
-	WantPlan bool   `json:"want_plan"` // 用户明确要方案/处置 → 故障链必进方案环节
+	Priority string `json:"priority"`           // P0-P6
+	Target   string `json:"target"`             // agent slug 或 self
+	WantPlan bool   `json:"want_plan"`          // 用户明确要方案/处置 → 故障链必进方案环节
+	Action   string `json:"action,omitempty"`   // 空=路由；clarify=消歧失败，需向用户澄清
+	Question string `json:"question,omitempty"` // clarify 时的澄清话术
 	Reason   string `json:"reason"`
-	Source   string `json:"source"` // keyword|llm
+	Source   string `json:"source"` // keyword|keyword-hard|disambig|fallback|llm
 }
 
-// keywordRule 关键词兜底规则（有序，先命中先得；表源自 kyaiops ops-scheduler §1.1 原表裁剪至 Phase① 拓扑）。
+// keywordRule 硬规则（治理铁律）：处置/执行意图不咨询 LLM/消歧/关键词表——必须确定性命中。
 type keywordRule struct {
 	keywords []string
 	priority string
 	target   string
-	plan     bool // 用户明确要方案/处置
 	reason   string
 }
 
-var keywordRules = []keywordRule{
-	// P0 安全优先（"检查"+"安全/合规"、"审计"+"安全/等保"归安全，不绕巡检）。
-	{[]string{"安全", "等保", "cis", "合规", "入侵", "暴力破解", "后门", "挖矿", "漏洞", "root登录", "基线"}, "P0", TargetSecurity, false, "安全专属任务，直派安全检测"},
-	// P3/P1 方案与执行意图（链路内含诊断→方案→审批）。
-	{[]string{"修复方案", "自愈", "恢复方案", "给方案", "处理方案", "kill", "重启", "隔离", "扩容"}, "P1", TargetFault, true, "处置意图，走故障链（诊断→方案→审批）"},
-	// P1 巡检（"检查"+安全/合规 已被 P0 先命中）。
-	{[]string{"巡检", "检查", "健康", "变更前", "变更后"}, "P1", TargetPatrol, false, "例行巡检，只读编排"},
-	// P2 日志/根因直达。
-	{[]string{"日志", "dmesg", "journal", "时间线"}, "P2", TargetLogAnalysis, false, "日志时间线分析"},
-	{[]string{"为什么", "根因", "原因"}, "P2", TargetRootCause, false, "根因定论"},
-	// P1 故障。
-	{[]string{"告警", "故障", "排障", "不可用", "报错", "oom", "挂了", "异常", "宕机", "卡顿"}, "P1", TargetFault, false, "故障链"},
-	// P4 事实查询。
-	{[]string{"什么配置", "内存够不够", "当前负载", "现在状态", "磁盘使用", "cpu", "内存", "进程", "端口", "日志"}, "P4", TargetAskOps, false, "事实查询，直派问答"},
-	// P4 工具类：脚本生成 / 命令解释 / 知识检索。
-	{[]string{"写脚本", "脚本", "自动化脚本", "批量脚本"}, "P4", TargetScriptAssistant, false, "脚本生成，只生成不执行"},
-	{[]string{"解释命令", "怎么写命令", "命令是什么", "命令解释"}, "P4", TargetTerminalAssistant, false, "命令解释/生成"},
-	{[]string{"查案例", "历史案例", "手册", "知识库"}, "P4", TargetKnowledgeBase, false, "知识库检索"},
+var hardRules = []keywordRule{
+	{[]string{"执行", "kill ", "提交运行", "立即运行"}, "P1", TargetFault, "明确处置/执行意图（硬规则）"},
 }
 
-// IntentRouter 意图路由：LLM 选路（agentkit router）+ 关键词 Fallback。
-// mock/无 LLM 时直接走关键词（确定性，测试可重放）。
+// llmTarget LLM 路由名 → 表条目映射（同源生成，Classify 时回查）。
+type llmTarget struct {
+	slug     string
+	priority string
+}
+
+// IntentRouter 意图路由：消歧（确定性）→ LLM 选路（agentkit router，路由描述同源生成）→
+// 优先级关键词 → P6 分组兜底。mock/无 LLM 时直接走确定性路径（测试可重放）。
 type IntentRouter struct {
-	router *agentkitrouter.Router
+	router    *agentkitrouter.Router
+	table     *agents.RoutingTable
+	llmByPath map[string]llmTarget
 }
 
-// NewIntentRouter 构造；chatModel 为 nil 时关键词直判。
-func NewIntentRouter(chatModel model.BaseChatModel) (*IntentRouter, error) {
-	if chatModel == nil {
-		return &IntentRouter{}, nil
+// NewIntentRouter 构造；chatModel 为 nil 时确定性路径直判。
+// 路由表由 registry 启动校验过（目标已注册、调度可达、stub 不直路由等）。
+func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*IntentRouter, error) {
+	if tbl == nil {
+		return nil, errors.New("intent: 缺少路由表（registry 未加载 agents.yaml）")
 	}
-	routes := []agentkitrouter.Route{
-		{Name: "security", Description: "安全基线/安全审计/等保/CIS/入侵检测/漏洞风险类任务"},
-		{Name: "fault", Description: "告警/故障/排障/服务不可用/报错，或需要修复方案、执行处置的任务"},
-		{Name: "log", Description: "针对系统日志/报错记录/dmesg/journal 的专门分析任务"},
-		{Name: "rootcause", Description: "追问故障根因/为什么出问题的定论任务"},
-		{Name: "patrol", Description: "例行巡检/变更前后的全面健康体检：需要并行检查性能、安全、服务、日志等多个维度并输出巡检报告"},
-		{Name: "query", Description: "查询单项即时事实（如：现在负载多少、磁盘还剩多少空间、装的什么版本）——单一维度的快速问答，不需要多维度体检"},
-		{Name: "script", Description: "生成运维脚本/自动化代码/清理脚本的交付任务（产出物是脚本）"},
-		{Name: "terminal", Description: "解释某条命令含义，或把自然语言转成一条命令"},
-		{Name: "knowledge", Description: "检索历史案例/处理手册/知识库文档"},
-		{Name: "concept", Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机"},
+	ir := &IntentRouter{table: tbl, llmByPath: map[string]llmTarget{}}
+	// LLM 路由面同源生成：条目有路由词或描述即生成一条 Route（名称=slug 尾段，唯一性已在表校验保证）。
+	var routes []agentkitrouter.Route
+	for _, e := range tbl.Entries() {
+		if len(e.RouteKeywords) == 0 && e.RouteDesc == "" {
+			continue
+		}
+		desc := e.RouteDesc
+		if desc == "" {
+			desc = fmt.Sprintf("%s（触发词：%s）", strings.Join(e.Domain, "/"), strings.Join(e.RouteKeywords, "/"))
+		}
+		name := routeTail(e.Slug)
+		ir.llmByPath[name] = llmTarget{slug: e.Slug, priority: e.RoutePriority}
+		routes = append(routes, agentkitrouter.Route{Name: name, Description: desc})
+	}
+	// concept：P5 概念自答（无 agent），不属于路由表条目。
+	routes = append(routes, agentkitrouter.Route{
+		Name:        "concept",
+		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
+	})
+	if chatModel == nil {
+		return ir, nil
 	}
 	// router.New 强制每条 Route 带 Handle；本编排器只取 Classify 的 Decision（执行由状态机接管），
 	// Handle 永不触发——统一给占位实现。
@@ -102,7 +112,7 @@ func NewIntentRouter(chatModel model.BaseChatModel) (*IntentRouter, error) {
 		ModelName:     "intent",
 		Routes:        routes,
 		MinConfidence: 0.6,
-		// 低置信/解析失败：返回 errFallback，由 Classify 落关键词兜底表。
+		// 低置信/解析失败：返回 errFallback，由 Classify 落确定性兜底路径。
 		Fallback: func(ctx context.Context, input string, reason string) (string, error) {
 			return "", errFallback
 		},
@@ -110,17 +120,14 @@ func NewIntentRouter(chatModel model.BaseChatModel) (*IntentRouter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &IntentRouter{router: r}, nil
+	ir.router = r
+	return ir, nil
 }
 
-// hardRules 硬规则：处置/执行意图不咨询 LLM——治理敏感意图必须确定性命中。
-var hardRules = []keywordRule{
-	{[]string{"执行", "kill ", "提交运行", "立即运行"}, "P1", TargetFault, true, "明确处置/执行意图（硬规则）"},
-}
-
-// Classify 意图分类：硬规则 → LLM（低置信落兜底表）→ 关键词表。
+// Classify 意图分类（三层递进，规范 §3）：治理硬规则 → ① 消歧 → LLM → ② 优先级 → ③ P6 兜底 → 降级。
 func (r *IntentRouter) Classify(input string) Decision {
 	lower := strings.ToLower(input)
+	// 0 硬规则：处置/执行意图确定性命中（不咨询 LLM）。
 	for _, rule := range hardRules {
 		for _, kw := range rule.keywords {
 			if strings.Contains(lower, strings.ToLower(kw)) {
@@ -129,48 +136,97 @@ func (r *IntentRouter) Classify(input string) Decision {
 			}
 		}
 	}
+	// ① 消歧匹配（二阶，优先级最高）。
+	if d, ok := r.classifyDisambig(lower); ok {
+		return d
+	}
+	// LLM 语义选路（低置信落确定性兜底）。
 	if r.router != nil {
 		dec, err := r.router.Classify(context.Background(), input)
 		if err == nil {
-			if d, ok := mapLLMRoute(dec.Route, dec.Confidence, dec.Reason); ok {
-				return d
+			if t, ok := r.llmByPath[dec.Route]; ok {
+				return Decision{Priority: t.priority, Target: t.slug,
+					Reason: fmt.Sprintf("llm 分类 conf=%.2f %s", dec.Confidence, dec.Reason), Source: "llm"}
+			}
+			if dec.Route == "concept" {
+				return Decision{Priority: "P5", Target: TargetSelf,
+					Reason: fmt.Sprintf("llm 概念类 conf=%.2f", dec.Confidence), Source: "llm"}
 			}
 		}
 	}
-	return classifyKeyword(input)
-}
-
-func mapLLMRoute(route string, confidence float64, reason string) (Decision, bool) {
-	m := map[string]Decision{
-		"patrol":    {Priority: "P1", Target: TargetPatrol},
-		"security":  {Priority: "P0", Target: TargetSecurity},
-		"fault":     {Priority: "P1", Target: TargetFault, WantPlan: true},
-		"log":       {Priority: "P2", Target: TargetLogAnalysis},
-		"rootcause": {Priority: "P2", Target: TargetRootCause},
-		"query":     {Priority: "P4", Target: TargetAskOps},
-		"script":    {Priority: "P4", Target: TargetScriptAssistant},
-		"terminal":  {Priority: "P4", Target: TargetTerminalAssistant},
-		"knowledge": {Priority: "P4", Target: TargetKnowledgeBase},
-		"concept":   {Priority: "P5", Target: TargetSelf},
-	}
-	if d, ok := m[route]; ok {
-		d.Source = "llm"
-		d.Reason = fmt.Sprintf("llm 分类 conf=%.2f %s", confidence, reason)
-		return d, true
-	}
-	return Decision{}, false
-}
-
-// classifyKeyword 有序关键词表（kyaiops 生产验证过的原表裁剪版）。
-func classifyKeyword(input string) Decision {
-	lower := strings.ToLower(input)
-	for _, rule := range keywordRules {
-		for _, kw := range rule.keywords {
+	// ② 优先级路由：P0→P6 遍历条目关键词（want_plan_keywords 命中即带方案意图）。
+	for _, e := range r.table.Entries() {
+		for _, kw := range e.RouteKeywords {
 			if strings.Contains(lower, strings.ToLower(kw)) {
-				return Decision{Priority: rule.priority, Target: rule.target, WantPlan: rule.plan,
-					Reason: "关键词命中「" + kw + "」", Source: "keyword"}
+				return Decision{Priority: e.RoutePriority, Target: e.Slug,
+					Reason: "关键词命中「" + kw + "」（" + e.RoutePriority + "）", Source: "keyword"}
+			}
+		}
+		for _, kw := range e.WantPlanKeywords {
+			if strings.Contains(lower, strings.ToLower(kw)) {
+				return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: true,
+					Reason: "方案/处置意图命中「" + kw + "」（" + e.RoutePriority + "）", Source: "keyword"}
+			}
+		}
+	}
+	// ③ P6 分组兜底：route_keywords 未中时按 symptoms 组内细分（symptoms 允许泛词）。
+	for _, e := range r.table.Entries() {
+		if e.RoutePriority != "P6" {
+			continue
+		}
+		for _, s := range e.Symptoms {
+			if strings.Contains(lower, strings.ToLower(s)) {
+				return Decision{Priority: "P6", Target: e.Slug,
+					Reason: "P6 兜底命中症状「" + s + "」（组:" + e.RouteGroup + "）", Source: "fallback"}
 			}
 		}
 	}
 	return Decision{Priority: "P5", Target: TargetSelf, Reason: "无匹配规则，按概念类自答", Source: "keyword"}
+}
+
+// classifyDisambig 消歧层：命中 keyword 后按 rules 顺序取 context 交集非空者；
+// "*" 兜底；action=clarify 时返回澄清决策。
+func (r *IntentRouter) classifyDisambig(lower string) (Decision, bool) {
+	for _, rule := range r.table.DisambigRules() {
+		if !strings.Contains(lower, strings.ToLower(rule.Keyword)) {
+			continue
+		}
+		for _, c := range rule.Rules {
+			if !matchContext(lower, c.Context) {
+				continue
+			}
+			if c.Action == "clarify" {
+				return Decision{Priority: "P5", Target: TargetSelf, Action: "clarify", Question: c.Note,
+					Reason: "消歧「" + rule.Keyword + "」无法判定：" + c.Note, Source: "disambig"}, true
+			}
+			priority := "-"
+			if e, ok := r.table.BySlug(c.Target); ok {
+				priority = e.RoutePriority
+			}
+			return Decision{Priority: priority, Target: c.Target,
+				Reason: "消歧命中「" + rule.Keyword + "」（" + c.Note + "）", Source: "disambig"}, true
+		}
+	}
+	return Decision{}, false
+}
+
+// matchContext context 与输入取交集非空即命中；"*" 为兜底。
+func matchContext(lower string, context []string) bool {
+	if len(context) == 1 && context[0] == "*" {
+		return true
+	}
+	for _, w := range context {
+		if strings.Contains(lower, strings.ToLower(w)) {
+			return true
+		}
+	}
+	return false
+}
+
+// routeTail slug 尾段（LLM 路由名）。
+func routeTail(slug string) string {
+	if i := strings.LastIndex(slug, "/"); i >= 0 {
+		return slug[i+1:]
+	}
+	return slug
 }

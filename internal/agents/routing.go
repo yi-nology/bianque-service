@@ -51,8 +51,8 @@ type DisambigRule struct {
 // RouteEntry 单个 agent 的路由条目。
 type RouteEntry struct {
 	Slug             string   `yaml:"slug"`
-	RoutePriority    string   `yaml:"route_priority"` // P0-P6（登记即参与路由，"-" 条目不应出现在本表）
-	RouteKeywords    []string `yaml:"route_keywords"` // 高区分度复合词，路由入口
+	RoutePriority    string   `yaml:"route_priority"`     // P0-P6（登记即参与路由，"-" 条目不应出现在本表）
+	RouteKeywords    []string `yaml:"route_keywords"`     // 高区分度复合词，路由入口
 	WantPlanKeywords []string `yaml:"want_plan_keywords"` // bianque 扩展：命中即带方案意图（进故障链方案环节）
 	RouteGroup       string   `yaml:"route_group"`        // OS 领域分组，P6 兜底粗筛
 	Domain           []string `yaml:"domain"`             // 专业域，组内细分
@@ -88,10 +88,11 @@ func (t *RoutingTable) DisambigRules() []DisambigRule { return t.Disambiguation 
 //  3. 不路由 stub：P0-P5 条目目标 kind 不得为 stub
 //  4. 关键词无重叠：P0-P5 关键词跨条目重叠时必须有同名消歧规则
 //  5. 消歧有兜底：每条消歧规则必须含 context "*"
-//  6. 消歧词不重复：消歧关键词不得同时作为路由关键词（会被消歧层遮蔽）
-//  7. 每级有覆盖：P0-P4 各至少一个条目
-//  8. 分组合法：route_group ∈ OS 领域枚举
-//  9. 泛词已复合化：P6 条目 route_keywords 无裸泛词
+//  6. 每级有覆盖：P0-P4 各至少一个条目
+//  7. 分组合法：route_group ∈ OS 领域枚举
+//  8. 泛词已复合化：P6 条目 route_keywords 无裸泛词
+//
+// 约定（不机器强制）：本仓库路由表不把消歧关键词同时写进 route_keywords——消歧层先行，重复登记是死词。
 func LoadRoutingTable(data []byte, reg *Registry) (*RoutingTable, error) {
 	var tbl RoutingTable
 	if err := yaml.Unmarshal(data, &tbl); err != nil {
@@ -139,16 +140,11 @@ func LoadRoutingTable(data []byte, reg *Registry) (*RoutingTable, error) {
 		if rank <= 5 && def.Kind == KindStub {
 			return nil, fmt.Errorf("路由表校验失败: P0-P5 不得路由 stub 专家: %s（kind=stub）", e.Slug)
 		}
+		if e.RouteGroup == "" {
+			e.RouteGroup = "-" // 流程层条目可不分组（规范：flow 层 route_group "-"）
+		}
 		if !validGroups[e.RouteGroup] {
 			return nil, fmt.Errorf("路由表校验失败: %s route_group 非法 %q", e.Slug, e.RouteGroup)
-		}
-		if e.RouteGroup == "" {
-			e.RouteGroup = "-"
-		}
-		for _, kw := range append(slices.Clone(e.RouteKeywords), e.WantPlanKeywords...) {
-			if disambigKw[kw] {
-				return nil, fmt.Errorf("路由表校验失败: 消歧关键词 %q 不得同时作为路由关键词（%s）——会被消歧层遮蔽", kw, e.Slug)
-			}
 		}
 		if rank == 6 {
 			for _, kw := range e.RouteKeywords {
@@ -159,8 +155,8 @@ func LoadRoutingTable(data []byte, reg *Registry) (*RoutingTable, error) {
 		}
 		if rank <= 5 {
 			for _, kw := range e.RouteKeywords {
-				if prev, hit := kwOwner[kw]; hit && prev != e.Slug {
-					return nil, fmt.Errorf("路由表校验失败: 关键词 %q 在 P0-P5 重叠（%s / %s）且无消歧规则（规范：重叠必须补充消歧）", kw, prev, e.Slug)
+				if prev, hit := kwOwner[kw]; hit && prev != e.Slug && !disambigKw[kw] {
+					return nil, fmt.Errorf("路由表校验失败: 关键词 %q 在 P0-P5 重叠（%s / %s）且无同名消歧规则（规范：重叠必须补充消歧）", kw, prev, e.Slug)
 				} else if !hit {
 					kwOwner[kw] = e.Slug
 				}

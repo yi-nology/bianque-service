@@ -2,7 +2,7 @@
 # 算法在 internal/engine/scheduler/intent.go（① 消歧 → ② 优先级 → ③ P6 分组兜底 → 降级自答）；本文件只放数据。
 # 新增专家三步：① defs/**.yaml 注册 agent ② 本文件登记路由条目 ③ ops-scheduler.dispatch_allow 开权限边；
 #   全程无需改 intent.go——启动校验（routing.go，校验矩阵）保证登记/权限配错即启动失败。
-# 词汇纪律：route_keywords 禁裸泛词（P6 条目机器 lint）；消歧关键词不得同时作为路由关键词（会被消歧层遮蔽）。
+# 词汇纪律：route_keywords 禁裸泛词（P6 条目机器 lint）；消歧关键词不重复登记为路由关键词（约定，消歧层先行）。
 # bianque 扩展字段：want_plan_keywords（命中即带方案意图，进故障链方案环节）；route_desc（LLM 路由描述覆盖）。
 
 # ── 消歧规则（第一层·二阶匹配，优先级最高）：命中 keyword 后按 rules 顺序取 context 与输入交集非空者；

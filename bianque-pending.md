@@ -13,6 +13,7 @@
 | e2e | start_bianque 自建自启修复（调试残留短路），13/13 复绿 | 2035549 |
 | E1④⑤ | config_manager/system_manager 灰度：治理评审文档×2 + ScreenSteps 灾难模式×7 + 测试补齐（含 mv /etc 规则收紧） | 6a1e9af |
 | E2 | Prometheus（/metrics + 会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ logredact 日志脱敏（URL 凭据/键值对/Bearer，落点 NATS 日志）+ auth 匿名前缀（console/metrics 放行） | 6a1e9af |
+| R1 | 专家路由数据化（对齐 kyaiops《路由表设计规范》）：`internal/agents/agents.yaml` 唯一路由事实源（消歧/P0-P6 优先级/P6 分组兜底 + want_plan_keywords/route_desc 扩展）+ 校验矩阵启动强制（悬空/权限边/stub 直路由/重叠无消歧/兜底缺失/P0-P4 覆盖/分组合法/裸泛词 lint）+ clarify 反问通道（Decision.Action + 调度器渲染）；新增专家只改注册表不改调度器；顺手修复 ops-scheduler→system-patrol 缺失 allow 边（守卫盲区）；e2e 13/13 复绿 | 本次 |
 | chore | 知识飞轮运行时归档（knowledge/cases/）不入库 | f0021de |
 
 此前已完成（M1/M2/M3 部分，见 git log）：C1 集群选主/认领/故障转移、C2 NATS 外发、D2 JWT、K1 知识飞轮、obsx stage、E1②③ 治理文档+黑名单、真机交付物（systemd+DEPLOY.md）、IDL 契约漂移测试。
@@ -36,6 +37,9 @@
 
 6. **K-2 Milvus 可插拔（可延后）**
    案例量 >500 再启用（R5）；KnowledgeService 换绑 Milvus 后端 + 检索不回退对照用例集。控制台知识检索页随此项（需后端检索 API）。
+
+7. **R-2 P6 专家按需落地（路由表已就位，可延后）**
+   kernel-vmcore/cpu-scheduler/filesystem/ha-cluster/database/jvm/container-virt/compatibility/migration/package/hardware-ras/gpu-npu/sosreport 等 14 个领域专家：按三步注册（defs def → agents.yaml 路由条目 → 权限边），消歧规则随冲突域补充（磁盘满/延迟/死锁/cgroup 等 v2 已梳理）；stub 期只允许登记 P6。规范见 `docs/ROUTING_DESIGN.md`。
 
 ## 门禁速查
 

@@ -69,32 +69,32 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "created", "running")
 
 	dec := s.deps.Intent.Classify(input)
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
+	payload := map[string]any{
 		"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
-	})
+	}
+	if dec.Question != "" {
+		payload["question"] = dec.Question
+	}
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
 
 	var final *protocol.Report
 	var err error
-	switch dec.Target {
-	case TargetAskOps:
-		final, err = s.simpleAgentFlow(ctx, sess, "platform/ask-ops", input)
-	case TargetPatrol:
-		final, err = s.patrolFlow(ctx, sess, input)
-	case TargetLogAnalysis:
-		final, err = s.simpleAgentFlow(ctx, sess, "workflow/log-analysis", input)
-	case TargetScriptAssistant:
-		final, err = s.simpleAgentFlow(ctx, sess, "platform/script-assistant", input)
-	case TargetTerminalAssistant:
-		final, err = s.simpleAgentFlow(ctx, sess, "platform/terminal-assistant", input)
-	case TargetKnowledgeBase:
-		final, err = s.simpleAgentFlow(ctx, sess, "platform/knowledge-base", input)
-	case TargetRootCause:
-		final, err = s.simpleAgentFlow(ctx, sess, "workflow/rootcause-analysis", input)
-	case TargetSecurity:
-		final, err = s.simpleAgentFlow(ctx, sess, "specialists/security-assistant", input)
-	case TargetFault:
+	switch {
+	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发
+		final = &protocol.Report{
+			AgentName:  "运维任务调度Agent",
+			Domain:     "调度",
+			Symptom:    "检测对象：" + sess.Host + "。" + input,
+			Conclusion: dec.Question,
+			Confidence: protocol.ConfidenceMedium,
+			Summary:    "意图消歧：需澄清后继续",
+			Scope:      "in",
+		}
+	case dec.Target == TargetFault:
 		final, err = s.faultChain(ctx, sess, input, dec.WantPlan)
-	default: // TargetSelf（P5 概念类）：骨架给引导话术，Phase② 接 websearch 兜底
+	case dec.Target == TargetPatrol:
+		final, err = s.patrolFlow(ctx, sess, input)
+	case dec.Target == TargetSelf: // P5 概念类：骨架给引导话术，Phase② 接 websearch 兜底
 		final = &protocol.Report{
 			AgentName:  "运维任务调度Agent",
 			Domain:     "调度",
@@ -104,6 +104,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			Summary:    "P5 自答：引导话术",
 			Scope:      "in",
 		}
+	default:
+		// 路由数据驱动：其余已注册目标一律单 agent 直派。allow 边已在路由表启动校验期保证，
+		// 新增专家只改注册表，此处无需新增分支。
+		final, err = s.simpleAgentFlow(ctx, sess, dec.Target, input)
 	}
 	if err != nil {
 		_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error())

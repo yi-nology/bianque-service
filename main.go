@@ -168,7 +168,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
 
-	intent, err := scheduler.NewIntentRouter(intentModel(models))
+	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
 	if err != nil {
 		return fmt.Errorf("意图路由装配失败: %w", err)
 	}

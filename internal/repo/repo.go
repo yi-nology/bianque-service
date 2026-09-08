@@ -43,11 +43,13 @@ func UpdateSessionStatus(ctx context.Context, db *gorm.DB, sessionID, from, to s
 	return res.RowsAffected > 0, res.Error
 }
 
-// SetSessionFinalReport 落最终报告并置 succeeded。
+// SetSessionFinalReport 只写报告文本，不动 status（实弹修复 2026-09-08：
+// 原实现顺带硬写 status='succeeded'，导致所有"失败报告"路径把失败会话标成 succeeded，
+// 紧随的 running→failed 条件更新 0 行落空——终态语义由调用方 UpdateSessionStatus 显式迁移）。
 func SetSessionFinalReport(ctx context.Context, db *gorm.DB, sessionID, report string) error {
 	return db.WithContext(ctx).Model(&model.Session{}).
 		Where("session_id = ?", sessionID).
-		Updates(map[string]any{"final_report": report, "status": "succeeded"}).Error
+		Update("final_report", report).Error
 }
 
 // ─── CaseStep ───
@@ -148,6 +150,24 @@ func ExpireApproval(ctx context.Context, db *gorm.DB, approvalID string) (bool, 
 		Where("approval_id = ? AND status = ?", approvalID, "pending").
 		Update("status", "expired")
 	return res.RowsAffected > 0, res.Error
+}
+
+// ListSessionsByStatus 按状态列会话（审批中断恢复扫描用）。
+func ListSessionsByStatus(ctx context.Context, db *gorm.DB, status string, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).Where("status = ?", status).Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// LatestApprovalForSession 会话最近一张审批单（无单据返回 ErrNotFound）。
+func LatestApprovalForSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Approval, error) {
+	var a model.Approval
+	err := db.WithContext(ctx).Where("session_id = ?", sessionID).
+		Order("id DESC").First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	return &a, err
 }
 
 // ExpireDueApprovals 扫描全部到期待批单置 expired，返回被撤销的 approval_id 列表（供事件/唤醒）。

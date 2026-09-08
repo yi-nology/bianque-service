@@ -294,6 +294,22 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 	})
+	// 审批中断恢复（实弹缺口）：approved 未核销的单据重入执行尾段；
+	// 条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
+	app.GoBackground("approval-recovery", func(ctx context.Context) {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := sched.RecoverApproved(ctx); err != nil {
+					log.Errorf("审批恢复扫描失败: %v", err)
+				}
+			}
+		}
+	})
 	// K1 知识飞轮：会话 succeeded 后归档进 knowledge/cases/（rag.Rescan 增量索引）。
 	if cfg.IsFlywheel() {
 		if err := os.MkdirAll(cfg.Knowledge.Dir+"/cases", 0o755); err != nil {

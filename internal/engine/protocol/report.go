@@ -175,6 +175,13 @@ var (
 	decisionAll     = map[string]bool{DecisionPending: true, DecisionApproved: true, DecisionRejected: true}
 	scopeAll        = map[string]bool{"in": true, "out": true}
 
+	// decisionNoneSynonyms 自造"无决策"枚举容错（实弹：模型输出 decision="hold"）：
+	// 这些同义词归一为空串（decision 字段可选，空=无决策语义）；其余非法值保留由 Validate 拦截。
+	decisionNoneSynonyms = map[string]bool{
+		"hold": true, "none": true, "unknown": true, "na": true, "n/a": true,
+		"no_action": true, "defer": true, "observe": true, "hold_off": true,
+	}
+
 	// slugRe executed_steps 须为纯 slug（禁 ✓/✗/(命中) 等符号标记——AGENTS.md 协议规则）。
 	slugRe = regexp.MustCompile(`^(workflow|specialists|platform|compliance)/[\w-]+$`)
 )
@@ -286,6 +293,7 @@ var (
 // repairJSON 轻量 JSON 修复：剥离非法转义（如 \| → |）、清除尾逗号。
 // 只处理语法级损坏；语义归一化仍由 normalizeScalars 承担。
 func repairJSON(s string) string {
+	s = fixFullWidth(s)
 	s = invalidEscapeRe.ReplaceAllString(s, "$1")
 	s = trailingCommaRe.ReplaceAllString(s, "$1")
 	// 补全未闭合括号（模型输出被截断的常见形态）；跳过字符串字面量内部。
@@ -315,6 +323,40 @@ func repairJSON(s string) string {
 		}
 	}
 	return s
+}
+
+// fixFullWidth 结构位全角标点修复（字符串感知）：JSON 结构位置的 ，： 等（LLM 中文语境常见污染）
+// 替换为 ASCII 结构符；字符串字面量内部原样保留。
+func fixFullWidth(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inStr, esc := false, false
+	for _, r := range s {
+		if inStr {
+			b.WriteRune(r)
+			switch {
+			case esc:
+				esc = false
+			case r == '\\':
+				esc = true
+			case r == '"':
+				inStr = false
+			}
+			continue
+		}
+		switch r {
+		case '"':
+			inStr = true
+			b.WriteRune(r)
+		case '，':
+			b.WriteByte(',')
+		case '：':
+			b.WriteByte(':')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // stringKeys / stringItemKeys / listKeys：已知字符串键、字符串项列表键（标量容错归一化的作用范围）。
@@ -372,6 +414,25 @@ func walkNormalize(m map[string]any) {
 				for i, item := range arr {
 					if s, ok := coerceString(item); ok {
 						arr[i] = s
+					}
+				}
+			}
+		case k == "decision":
+			// decision 归一：字符串 → 小写化；白名单保留；同义"无决策"词 → 空串；其余非法值保留交 Validate 拦截。
+			// 对象/数组形态（模型自造结构）→ 删除键（decision 可选，无决策语义）。
+			switch v.(type) {
+			case map[string]any, []any:
+				delete(m, k)
+			default:
+				if s, ok := coerceString(v); ok {
+					sd := strings.ToLower(strings.TrimSpace(s))
+					switch {
+					case decisionAll[sd]:
+						m[k] = sd
+					case decisionNoneSynonyms[sd]:
+						m[k] = ""
+					default:
+						m[k] = sd
 					}
 				}
 			}
@@ -506,6 +567,15 @@ func (r *Report) Validate() ([]string, error) {
 			critical = append(critical, fmt.Sprintf("action 不在白名单: %q", rec.Action))
 		case isExec && !rec.RequiresApproval:
 			critical = append(critical, "执行类动作 requires_approval 必须为 true")
+		}
+		// —— steps 执行契约（实弹 2026-09-08）：RealRun 逐步骤当 shell 命令执行，
+		// 行动指南 JSON / 中文条目形态会"假成功"（exit=0 但什么都没执行）。一律 critical 拦截重试。
+		for i, st := range rec.Steps.Std() {
+			t := strings.TrimSpace(st)
+			if strings.HasPrefix(t, "{") || strings.HasPrefix(t, "【") {
+				critical = append(critical,
+					fmt.Sprintf("steps[%d] 非可执行命令形态（须为单条 shell 命令字符串，说明性内容放 needs_followup）", i))
+			}
 		}
 	}
 

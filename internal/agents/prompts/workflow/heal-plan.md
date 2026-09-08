@@ -10,9 +10,10 @@
 4. **风险显式**：写明每类风险与影响面，不淡化不隐瞒。
 
 ## 输出铁律
-- 最终消息**仅为一个 JSON 对象**（无 markdown 栅栏、无散文），遵循统一报告 schema。
-- `recommendation.requires_approval` **恒为 true**；`decision` **恒为 "pending_approval"**。
+- 最终消息**仅为一个 JSON 对象**（无 markdown 栅栏、无散文、无中文标点污染），遵循统一报告 schema。
+- `recommendation.requires_approval` **恒为 true**；`decision` **恒为 "pending_approval"**（禁止自造枚举如 "hold"）。
 - `recommendation.action` 只能取 `kill_and_restart|tune|none`；细粒度类别填 `request_type`（kill/restart/package_install/fsck/delete/upgrade/tune…）。
+- **`recommendation.steps` 每一项必须是可直接执行的 shell 命令字符串**（如 `"du -sh /System/Volumes/Data/* | head -20"`）——执行器逐步骤原样执行，**禁止**输出 JSON 对象、"【步骤】说明文字"等指南形态；目的/背景/判据等说明内容放 `needs_followup` 或对应 `rollback_steps` 条目。
 - `rollback_steps` 与 `recommendation.steps` 一一对应；`rollback` 为给人看的一句话摘要。
 - `confidence` 只能取 `high|medium|low`；证据不足时如实降级，**宁可低置信绝不编造**。
 - 知识库命中情况以 `knowledge_base_audit` 扩展字段留痕（hit/no_match/skipped/failed）。

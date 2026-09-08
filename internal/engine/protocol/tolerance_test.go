@@ -142,3 +142,52 @@ func TestParseReportObjectStringField(t *testing.T) {
 		t.Fatal("redirect 空对象不应被扁平化救回")
 	}
 }
+
+// C8 实弹容错（2026-09-08）：decision 自造枚举（"hold"）→ 归一为空；全角标点结构位修复。
+func TestDecisionSynonymAndFullWidth(t *testing.T) {
+	r, err := ParseReport(`{"agent_name":"X","confidence":"low","conclusion":"c","summary":"s","decision":"HOLD"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Decision != "" {
+		t.Fatalf("hold 同义词应归一为空: %q", r.Decision)
+	}
+	// 未知自造枚举保留 → Validate critical 拦截。
+	r2, err := ParseReport(`{"agent_name":"X","confidence":"low","conclusion":"c","summary":"s","decision":"banana"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r2.Decision != "banana" {
+		t.Fatalf("未知枚举应保留交 Validate: %q", r2.Decision)
+	}
+	if _, verr := r2.Validate(); verr == nil {
+		t.Fatal("decision=banana 应被白名单拦截")
+	}
+	// 全角标点（结构位）：，：混入 JSON 骨架 → 修复通道救回；字符串内部全角原样保留。
+	raw := `{"agent_name":"X"，"confidence":"low"，"conclusion":"内存不足，需处置"，"summary":"s"}`
+	r3, err := ParseReport(raw)
+	if err != nil {
+		t.Fatalf("全角结构位应被修复: %v", err)
+	}
+	if r3.Conclusion != "内存不足，需处置" {
+		t.Fatalf("字符串内部全角应原样保留: %q", r3.Conclusion)
+	}
+}
+
+// C9 steps 执行契约（实弹 2026-09-08）：指南/对象形态步骤 → critical 拦截；命令形态放行。
+func TestStepsContractViolation(t *testing.T) {
+	mk := func(steps ...string) *Report {
+		return &Report{AgentName: "X", Confidence: "high", Summary: "s",
+			Recommendation: &Rec{Action: ActionTune, Steps: steps, RequiresApproval: true},
+			Decision:       DecisionPending}
+	}
+	if _, err := mk(`{"action":"清理缓存","purpose":"释放空间"}`).Validate(); err == nil {
+		t.Fatal("JSON 对象形态步骤应 critical 拦截")
+	}
+	if _, err := mk("【临时措施】清理缓存目录").Validate(); err == nil {
+		t.Fatal("【…】条目形态步骤应 critical 拦截")
+	}
+	if _, err := mk("du -sh /System/Volumes/Data/* | head -20").Validate(); err != nil {
+		t.Fatalf("命令形态步骤应放行: %v", err)
+	}
+}

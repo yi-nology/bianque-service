@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -445,6 +446,101 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	}
 	_, _ = repo.TransitionStep(ctx, s.deps.DB, vStep.ID, "created", "succeeded")
 	return verify, nil
+}
+
+// recoverGrace 恢复宽限期：批准/驳回/过期的判定时间在该窗口内视为"活流程可能仍在处理"，不介入
+// （活流程从决策到状态迁移是毫秒级；多副本下也以此避免与存活副本碰撞）。
+const recoverGrace = 30 * time.Second
+
+// RecoverApproved 审批中断恢复（实弹缺口 2026-09-08）：编排进程死亡后，waiting_approval 会话永久搁浅——
+// 审批行不会自行推进，dispatcher 只认领 created 会话。按会话扫描收敛：
+//   - 最新审批 approved 且 token 未核销（执行未开始）→ 重入执行尾段（executeAndVerify + 收敛）；
+//   - 最新审批 expired/cancelled/rejected → deny by default 收敛为 failed（审计补事件）；
+//   - pending → 活流程正在等待，跳过；token 已核销（执行中被打断）→ 不自动重跑（可能已有副作用），留人工。
+//
+// 恢复前有宽限期判定 + 会话状态条件迁移（waiting_approval→running 零行即放弃），多副本安全。
+func (s *Scheduler) RecoverApproved(ctx context.Context) error {
+	db := s.deps.DB
+	sessions, err := repo.ListSessionsByStatus(ctx, db, "waiting_approval", 50)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for i := range sessions {
+		sess := &sessions[i]
+		a, err := repo.LatestApprovalForSession(ctx, db, sess.SessionID)
+		if err != nil || a == nil {
+			continue
+		}
+		decided := now
+		if a.DecidedAt != nil {
+			decided = *a.DecidedAt
+		} else {
+			decided = a.ExpiresAt // expired/cancelled 无决策时间：以截止时间锚定
+		}
+		if now.Sub(decided) < recoverGrace {
+			continue // 宽限期内：活流程可能仍在处理
+		}
+		switch a.Status {
+		case "approved":
+			if a.TokenUsedAt != nil {
+				continue // 执行中被打断：不自动重跑
+			}
+			s.resumeApproved(ctx, db, sess, a)
+		case "expired", "cancelled", "rejected":
+			ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "running")
+			if err != nil || !ok { // 他方已处理
+				continue
+			}
+			_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", approvalToStep(a.Status))
+			s.finishSessionFailed(ctx, sess, fmt.Errorf(
+				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
+		default: // pending：活流程等待中
+		}
+	}
+	return nil
+}
+
+// resumeApproved 已批准未核销审批单的重入：条件迁移认领 → 审批环节补账 → 执行尾段 → 收敛。
+func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.Session, a *model.Approval) {
+	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "running")
+	if err != nil || !ok { // 他方已处理（多副本/重入竞争）
+		return
+	}
+	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
+	_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", "approved")
+	s.pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
+		map[string]any{"approval_id": a.ApprovalID, "status": "approved", "by": "recovery"})
+
+	var plan protocol.Report
+	if err := json.Unmarshal(a.PlanReport, &plan); err != nil {
+		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：方案快照解析: %w", err))
+		return
+	}
+	planStepID := uint64(0)
+	if apStep, err := repo.GetStep(ctx, db, a.StepID); err == nil && apStep.ParentStepID != nil {
+		planStepID = *apStep.ParentStepID // 执行环节挂在 heal-plan 步之下
+	}
+	status, token, _, err := s.deps.Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
+	if err != nil || status != "approved" {
+		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
+		return
+	}
+	final, xerr := s.executeAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
+	if xerr != nil {
+		s.finishSessionFailed(ctx, sess, xerr)
+		return
+	}
+	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, protocol.Render(final))
+	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "succeeded")
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": "succeeded"})
+}
+
+// finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义）。
+func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
+	_ = repo.SetSessionFinalReport(ctx, s.deps.DB, sess.SessionID, "## 会话失败\n\n"+err.Error())
+	_, _ = repo.UpdateSessionStatus(ctx, s.deps.DB, sess.SessionID, "running", "failed")
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }
 
 // toolsForServer 从 MCP 池取指定 server 的工具（真执行用）。

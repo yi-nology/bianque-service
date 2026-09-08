@@ -1,6 +1,14 @@
 package executors
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
+)
 
 // 灾难黑名单用例（灰度②③④⑤ 各段规则逐条覆盖；治理评审见 docs/governance/）。
 func TestScreenSteps(t *testing.T) {
@@ -55,5 +63,36 @@ func TestScreenSteps(t *testing.T) {
 		if hit := ScreenSteps([]string{cmd}); len(hit) != 0 {
 			t.Errorf("安全命令误拦: %s → %v", cmd, hit)
 		}
+	}
+}
+
+// fakeShell 最小 InvokableTool 桩：记录调用并返回固定输出。
+type fakeShell struct{ calls *int }
+
+func (f fakeShell) Info(_ context.Context) (*schema.ToolInfo, error) { return nil, nil }
+func (f fakeShell) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (string, error) {
+	*f.calls++
+	return "ok", nil
+}
+
+// RealRun fail-fast：非命令形态步骤（指南 JSON/【条目】）拒绝执行且不触碰 shell（实弹：假成功教训）。
+func TestRealRunRejectsNonCommandSteps(t *testing.T) {
+	calls := 0
+	plan := &protocol.Report{Recommendation: &protocol.Rec{Action: protocol.ActionTune,
+		Steps: protocol.StringList{`{"action":"清理缓存","purpose":"释放空间"}`}}}
+	if _, err := RealRun(context.Background(), plan, RealRunDeps{Host: "h", ShellTool: fakeShell{calls: &calls}}); err == nil {
+		t.Fatal("指南形态步骤应被拒绝")
+	}
+	if calls != 0 {
+		t.Fatal("拒绝路径不应调用 shell")
+	}
+	// 命令形态正常执行。
+	planOK := &protocol.Report{Recommendation: &protocol.Rec{Action: protocol.ActionTune,
+		Steps: protocol.StringList{"echo BIANQUE-HEALTH-OK"}}}
+	if _, err := RealRun(context.Background(), planOK, RealRunDeps{Host: "h", ShellTool: fakeShell{calls: &calls}}); err != nil {
+		t.Fatalf("命令形态应执行: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("shell 应被调用 1 次: %d", calls)
 	}
 }

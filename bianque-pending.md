@@ -1,0 +1,47 @@
+# bianque 待办清单（Phase③ 收尾）
+
+> 恢复于 2026-09-08 会话：原文档缺失，按 git 进度 + 代码现状重建。
+> 计划基准：`docs/PHASE3_PLAN.md`（v3.0）｜完成度门禁：`docs/DONE_CHECKLIST.md`。
+> 红线（不回退即通过）：执行单点边、token 一次性、超时 deny by default、巡检/注入零执行、L4 双确认。
+
+## 已完成（本次恢复会话，2026-09-08）
+
+| 项 | 内容 | 提交 |
+|---|---|---|
+| D1 | 控制台 React 版收尾：App.tsx（会话列表/环节树/SSE/审批卡片含 L4 短语框/报告渲染/多轮续跑/鉴权设置/决策深链）；SSE 历史回放补 payload；embedded_console 构建标签嵌入 web/dist（`make build-console`/`release-standalone`） | 2035549 |
+| N1/N2 | 审批 IM 卡片推送四通道（wecom/dingtalk/feishu/raw，octopus 走 raw）+ 决策回链（/console#approval=）+ 快速通道（risk≤max_risk 短超时档，缺省关）+ 单测×4 | 2035549 |
+| e2e | start_bianque 自建自启修复（调试残留短路），13/13 复绿 | 2035549 |
+| E1④⑤ | config_manager/system_manager 灰度：治理评审文档×2 + ScreenSteps 灾难模式×7 + 测试补齐（含 mv /etc 规则收紧） | 6a1e9af |
+| E2 | Prometheus（/metrics + 会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ logredact 日志脱敏（URL 凭据/键值对/Bearer，落点 NATS 日志）+ auth 匿名前缀（console/metrics 放行） | 6a1e9af |
+| chore | 知识飞轮运行时归档（knowledge/cases/）不入库 | f0021de |
+
+此前已完成（M1/M2/M3 部分，见 git log）：C1 集群选主/认领/故障转移、C2 NATS 外发、D2 JWT、K1 知识飞轮、obsx stage、E1②③ 治理文档+黑名单、真机交付物（systemd+DEPLOY.md）、IDL 契约漂移测试。
+
+## 待办（按优先级）
+
+1. **C-3/C-4 双副本审批语义实弹记录**
+   副本 A 提交审批 → 副本 B timertask 到期撤销（expired 语义一致）；副本 A 批准 → 副本 B AwaitDecision/RealRun HMAC 核销通过；篡改 token 双副本均拒。设计已就位（HMAC 行内推导），缺双副本实弹记录。
+
+2. **C3/C-6 MCP 集中部署（HTTP 化）**
+   agentkit v0.8.2 `ServerConfig.URL`（streamable http）已支持；bianque 侧缺口：`conf.MCPServer` 加 `url` 字段 + main.go 装配 URL 分支（stdio/URL 二选一）；五 server 容器化交付；stdio↔http 等价对照用例（C-6）。⚠️ terminal-assistant confirm_token 在进程内存——HTTP 化后必须单实例部署。
+
+3. **N-1 真实 IM 实弹联调**
+   结构已落地（卡片/回链/决策后状态卡），需真实企微/钉钉/飞书 webhook（或 octopus raw 网关）验证：L2+ 审批单 5s 内收卡、点决策链接深链直达、决策后收状态卡。
+
+4. **E-1 四工具实弹绑定（麒麟目标机）**
+   灰度②③④⑤（file/package/config/system_manager）当前为"治理就绪"形态：宿主侧黑名单 + 评审文档齐；实弹绑定需 (a) kyaiops-tools 侧 `_safety_gate` 对应分级落地（config 认证面 HIGH、system mask/账户 HIGH），(b) 麒麟机复验后勾选治理文档"实弹记录"。
+
+5. **E-3 真机交付验收记录**
+   systemd unit + DEPLOY.md 已备（5568dfa）；缺麒麟实机上 A1/A12/A16 三用例 + 资源门槛（空载 RSS<150MB）的执行记录。
+
+6. **K-2 Milvus 可插拔（可延后）**
+   案例量 >500 再启用（R5）；KnowledgeService 换绑 Milvus 后端 + 检索不回退对照用例集。控制台知识检索页随此项（需后端检索 API）。
+
+## 门禁速查
+
+```bash
+make check          # gofmt + vet + race + cover
+make e2e            # A 用例一键验收（当前 13/13）
+make build-console  # 本机二进制（内嵌 React 控制台）
+make release-standalone  # 双平台交叉编译（内嵌控制台）+ sha256
+```

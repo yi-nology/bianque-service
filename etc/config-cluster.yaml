@@ -16,6 +16,15 @@ redis:
 approval:
   timeout: 30m
   secret: "bianque-cluster-secret"   # HMAC 跨副本共享（生产从环境注入）
+  fast_track:                        # 快速通道（N2）；关闭=Phase② 语义
+    enabled: false
+    timeout: 5m
+    max_risk: 1
+
+notify:                              # 审批 IM 推送（N1）；url 空 = 不推送
+  url: ""
+  channel: wecom                     # wecom|dingtalk|feishu|raw（octopus 网关用 raw）
+  base_url: ""                       # 控制台外网前缀（决策回链）；如 http://bianque-lb.example.com
 
 cluster:
   instance_id: ""          # 留空=hostname；同机双副本冒烟时需各自指定

@@ -26,9 +26,9 @@
 | **WP-C1 集群存储与选主** | PG 主存储切默认（cluster profile）；Redis：timertask RedisBackend（审批超时跨副本）+ distlock；**agentkit worker.LeaderElector 选主**——follower 可写会话（PG 共享），**编排由 leader 轮询待处理会话拉起**（worker 拉起语义）；approval.secret 必填；**凭据去内存化**（token=HMAC(审批行字段)，任何副本可复验——已实现）；**PG 迁移互斥**（advisory lock 或 leader-only migrate，防多副本并发 AutoMigrate 竞态）；审批唤醒改轮询兜底（waiters 进程内通知仅作加速） | 依赖：docker compose（PG+Redis+NATS） |
 | **WP-C2 事件外发** | bq_event 双写第三订阅者：NATS JetStream（subject: bianque.session.<id>）；SSE 与 NATS 共存 | 断线重连语义不变 |
 | **WP-C3 MCP 集中部署** | MCP server stdio→streamable http 模式（agentkit mcp 双传输已支持，ServerConfig.URL）；副本不再各自起 stdio 子进程；ask-ops/security/terminal/script/knowledge 五 server 容器化交付。⚠️ **MCP server 单实例部署**——terminal-assistant 的 confirm_token store 在进程内存，多副本会失效 | 解耦副本与采集机 |
-| **WP-D1 Web 控制台** | Vue3：会话列表/环节树/SSE 进度/审批卡片（含 L4 短语输入框）/巡检报告渲染/知识检索页。**跨副本事件读取**：SSE 改为 PG after-id 轮询（事件已落 PG）+ NATS 订阅加速——进程内 eventbus 不跨副本 | 复用 fuxi_fe 物料与统一响应壳 |
+| **WP-D1 Web 控制台** | Vue3：会话列表/环节树/SSE 进度/审批卡片（含 L4 短语输入框）/巡检报告渲染/知识检索页。**跨副本事件读取**：SSE 改为 PG after-id 轮询（事件已落 PG）+ NATS 订阅加速——进程内 eventbus 不跨副本 | 复用 fuxi_fe 物料与统一响应壳。〔偏差回写 2026-09-08〕实现为 **React18+antd5+@ant-design/x**（fuxi_fe 物料同源，团队既有栈）；知识检索页随 K2 检索 API 一并做 |
 | **WP-D2 鉴权** | zeus passport JWT 接入；operator 取自 token claims；审批记录留操作者强身份 | X-Operator 头退役 |
-| **WP-N1 通知与快速通道** | octopus 模板推送审批单（企微/钉钉/飞书 webhook）；决策回链 API；快速通道（低风险 5min 超时档，策略可配） | octopus 已有模板引擎 |
+| **WP-N1 通知与快速通道** | octopus 模板推送审批单（企微/钉钉/飞书 webhook）；决策回链 API；快速通道（低风险 5min 超时档，策略可配） | octopus 已有模板引擎。〔偏差回写 2026-09-08〕直连群机器人四通道（wecom/dingtalk/feishu/raw），octopus 网关走 raw 透传、模板渲染 Phase④；决策回链=控制台深链 /console#approval=<id>；快速通道只改超时档，deny by default 不变，缺省关 |
 | **WP-K1 知识飞轮** | 会话 succeeded 后 report-assistant 归档自动写入 knowledge/（rag.Rescan 增量）；案例指纹去重；Milvus 后端可插拔（KnowledgeService 换绑，embedding 走 token plan/百炼） | 知识来源脱敏沿用 report 规则 |
 | **WP-E1 执行面扩展** | file/config/package/system_manager 四工具开放，每工具：黑名单规则评审 + 治理用例 + 实弹；L4 双确认与其联动验证 | 逐工具灰度，一次一个 |
 | **WP-E2 可观测运维** | obsx stage 注入（runner 按 agent slug 标注）；Prometheus 指标（会话/审批/LLM tokens）；日志脱敏中间件 | WP-C1 后做 |

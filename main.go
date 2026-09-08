@@ -184,7 +184,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("NATS 已连接: %s（事件外发启用）", cfg.NATS.URL)
 	}
 
-	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret)
+	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
+		WithNotifier(service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL))
+	if cfg.Approval.FastTrack.Enabled { // N2：低风险短超时档；关闭时保持 Phase② 语义
+		approvals = approvals.WithFastTrack(cfg.Approval.FastTrack.Timeout.Std(), cfg.Approval.FastTrack.MaxRisk)
+		log.Infof("审批快速通道已启用: max_risk=%d timeout=%s",
+			cfg.Approval.FastTrack.MaxRisk, cfg.Approval.FastTrack.Timeout.Std())
+	}
+	if cfg.Notify.URL != "" {
+		log.Infof("审批 IM 推送已启用: channel=%s", cfg.Notify.Channel)
+	}
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 	})
@@ -235,7 +244,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面本身可匿名打开）。
 	h.Use(authn.Middleware())
-	bianqueconsole.Register(h)
+	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	handlers.Register(h, handlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus})
 

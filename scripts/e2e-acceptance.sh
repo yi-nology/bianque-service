@@ -35,7 +35,6 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN）
   pkill -f "bin/bianque" 2>/dev/null; sleep 1; rm -rf data
   export BQ_LLM_MOCK=1
   [ -n "$1" ] && export "$1"
-  return 0
   go build -o bin/bianque . || { echo "build 失败"; exit 1; }
   (./bin/bianque -env local > /tmp/bianque-e2e.log 2>&1 &)
   sleep 4

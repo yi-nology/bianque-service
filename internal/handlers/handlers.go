@@ -141,11 +141,13 @@ func events(d Deps) app.HandlerFunc {
 			data, _ := json.Marshal(ev)
 			_ = sink.Emit(ctx, streamx.Event{ID: strconv.FormatUint(ev.ID, 10), Type: ev.Type, Data: json.RawMessage(data)})
 		}
-		// 回放历史事件。
+		// 回放历史事件（含 payload：刷新后审批卡片可由历史 approval_requested 恢复）。
 		if history, err := repo.ListEvents(ctx, d.DB, sessionID, after, 500); err == nil {
 			for _, e := range history {
+				var payload map[string]any
+				_ = json.Unmarshal(e.Payload, &payload)
 				emit(eventbus.Event{ID: e.ID, SessionID: e.SessionID, CaseID: e.CaseID,
-					Type: e.Type, Level: e.Level, OccurredAt: e.CreatedAt})
+					Type: e.Type, Level: e.Level, Payload: payload, OccurredAt: e.CreatedAt})
 			}
 		}
 		// 实时订阅（过滤本会话）。
@@ -186,12 +188,13 @@ func getApproval(d Deps) app.HandlerFunc {
 			mapErr(c, err)
 			return
 		}
-		// 不回显 decide_token_hash（安全）。
+		// 不回显 decide_token_hash（安全）。session_id 供 IM 卡片决策回链定位会话。
 		ok(c, map[string]any{
-			"approval_id": a.ApprovalID, "case_id": a.CaseID, "status": a.Status,
+			"approval_id": a.ApprovalID, "case_id": a.CaseID, "session_id": a.SessionID, "status": a.Status,
 			"request_type": a.RequestType, "risk_level": a.RiskLevel,
 			"llm_risk_assessment": a.LLMRiskAssessment, "plan_report": a.PlanReport,
-			"expires_at": a.ExpiresAt, "decided_by": a.DecidedBy, "decision_note": a.DecisionNote,
+			"expires_at": a.ExpiresAt, "l4_first_at": a.L4FirstAt,
+			"decided_by": a.DecidedBy, "decision_note": a.DecisionNote,
 			"decided_at": a.DecidedAt,
 		})
 	}

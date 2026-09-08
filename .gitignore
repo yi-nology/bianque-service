@@ -12,3 +12,7 @@
 
 # 本地环境覆盖
 etc/config-local-*.yaml
+
+# 控制台前端（构建产物嵌入二进制，源码在 web/）
+web/node_modules/
+web/dist/

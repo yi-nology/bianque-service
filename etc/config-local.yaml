@@ -52,6 +52,15 @@ llm:
 
 approval:
   timeout: 30m                   # 超时 deny by default；联调可临时改 30s
+  fast_track:                    # 快速通道（N2）：低风险短超时档；enabled 缺省 false=Phase② 语义
+    enabled: false
+    timeout: 5m                  # 快速档超时（超时仍 deny by default）
+    max_risk: 1                  # 仅 L1 走快速档
+
+notify:                          # 审批 IM 推送（N1）；url 空 = 不推送
+  url: ""                        # 企微/钉钉/飞书群机器人 webhook；octopus 网关配 raw
+  channel: wecom                 # wecom|dingtalk|feishu|raw
+  base_url: ""                   # 控制台外网前缀（决策回链 <base_url>/console#approval=<id>）；本地留空
 
 scheduler:
   max_depth: 5                   # 总控(0)→流程(1)→流程(2)→专业(3)→叶(4) + 1 冗余

@@ -81,9 +81,22 @@ type Config struct {
 	} `yaml:"llm"`
 
 	Approval struct {
-		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
-		Secret  string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
+		Timeout   Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
+		Secret    string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
+		FastTrack struct {
+			Enabled bool     `yaml:"enabled"`  // 快速通道（WP-N2）：低风险短超时档；默认关（保持 Phase② 语义）
+			Timeout Duration `yaml:"timeout"`  // 快速档超时（默认 5m）；超时仍 deny by default
+			MaxRisk int      `yaml:"max_risk"` // 走快速档的最高风险等级（默认 1=仅 LOW）
+		} `yaml:"fast_track"`
 	} `yaml:"approval"`
+
+	// Notify 审批 IM 推送（WP-N1）：url 空 = 不推送。channel 对应群机器人契约
+	// （wecom|dingtalk|feishu|raw）；octopus 网关走 raw，模板渲染 Phase④ 接。
+	Notify struct {
+		URL     string `yaml:"url"`
+		Channel string `yaml:"channel"`
+		BaseURL string `yaml:"base_url"` // 控制台外网前缀，决策回链（<base_url>/console#approval=<id>）
+	} `yaml:"notify"`
 
 	Scheduler struct {
 		MaxDepth int `yaml:"max_depth"` // 派发深度上限（对应 subagent_depth=5）
@@ -156,6 +169,15 @@ func applyDefaults(c *Config) {
 	}
 	if c.Approval.Timeout == 0 {
 		c.Approval.Timeout = Duration(30 * time.Minute)
+	}
+	if c.Approval.FastTrack.Timeout == 0 {
+		c.Approval.FastTrack.Timeout = Duration(5 * time.Minute)
+	}
+	if c.Approval.FastTrack.MaxRisk == 0 {
+		c.Approval.FastTrack.MaxRisk = 1
+	}
+	if c.Notify.Channel == "" {
+		c.Notify.Channel = "wecom"
 	}
 	if c.Scheduler.MaxDepth == 0 {
 		c.Scheduler.MaxDepth = 5

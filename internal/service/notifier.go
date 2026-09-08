@@ -1,33 +1,132 @@
 package service
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
-// Notifier 审批事件通知（PHASE3_PLAN N1）：默认日志后端；webhook URL 配置后转 HTTP POST。
-// octopus 模板适配 Phase④；本实现只负责"审批请求发生"这一事实的推送。
+// Notifier 审批事件 IM 推送（PHASE3_PLAN WP-N1）：审批单创建/决策/超时向 webhook 发卡片。
+// channel 决定封装格式——企微/钉钉/飞书群机器人 JSON 契约各不相同；octopus 模板网关走 raw 透传
+// （模板渲染 Phase④ 接）。url 为空 = 不推送（Phase② 行为）。fire-and-forget：通知失败不阻塞审批主流程，
+// 5s 超时（N-1 验收口径：L2+ 审批单 5s 内可见）。
 type Notifier struct {
-	url string // 空 = 仅日志
+	url     string
+	channel string // wecom|dingtalk|feishu|raw
+	baseURL string // 控制台外网前缀（决策回链）；空则卡片不含链接
+	client  *http.Client
 }
 
-// NewNotifier 构造。
-func NewNotifier(url string) *Notifier { return &Notifier{url: url} }
+// NewNotifier 构造；channel 空 = wecom。
+func NewNotifier(url, channel, baseURL string) *Notifier {
+	if channel == "" {
+		channel = "wecom"
+	}
+	return &Notifier{url: url, channel: channel, baseURL: baseURL, client: &http.Client{Timeout: 5 * time.Second}}
+}
 
-// NotifyApprovalRequested 审批请求通知（fire-and-forget，5s 超时，不阻塞审批主流程）。
-func (n *Notifier) NotifyApprovalRequested(approvalID, caseID, requestType string, riskLevel int) {
-	if n == nil || n.url == "" {
+// ApprovalRequested 审批单创建推送（N-1：含风险等级/回退方案/决策链接）。
+func (n *Notifier) ApprovalRequested(a *model.Approval) {
+	if n == nil || a == nil {
 		return
 	}
-	body := fmt.Sprintf(`{"type":"approval_requested","approval_id":%q,"case_id":%q,"request_type":%q,"risk_level":%d}`,
-		approvalID, caseID, requestType, riskLevel)
-	client := &http.Client{Timeout: 5 * time.Second}
+	md := fmt.Sprintf("**扁鹊审批单待决策**\n> %s（案例 %s）\n> 类型：%s ｜ 风险：%s\n> 回退：%s\n> 截止：%s\n%s",
+		a.ApprovalID, a.CaseID, a.RequestType, riskText(a.RiskLevel), rollbackOf(a),
+		a.ExpiresAt.Format("15:04:05"), n.decisionLink(a.ApprovalID))
+	n.send(md, plain(md))
+}
+
+// ApprovalDecided 决策/超时推送（N-1：决策后卡片状态更新——以新消息在群内闭环）。
+func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) {
+	if n == nil || a == nil {
+		return
+	}
+	md := fmt.Sprintf("**扁鹊审批单已决策**\n> %s（案例 %s）\n> 结果：%s（by %s）\n%s",
+		a.ApprovalID, a.CaseID, status, by, n.decisionLink(a.ApprovalID))
+	n.send(md, plain(md))
+}
+
+func (n *Notifier) decisionLink(approvalID string) string {
+	if n.baseURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("[去决策](%s/console#approval=%s)", n.baseURL, approvalID)
+}
+
+// send 组装 channel 对应的机器人 JSON 并异步 POST。
+func (n *Notifier) send(md, text string) {
+	if n.url == "" {
+		return
+	}
+	var body any
+	switch n.channel {
+	case "wecom": // 企业微信群机器人
+		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": md}}
+	case "dingtalk": // 钉钉群机器人
+		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": "扁鹊审批", "text": md}}
+	case "feishu": // 飞书自定义机器人（text 简版；交互卡片经 octopus 模板）
+		body = map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
+	default: // raw：octopus 网关透传（Phase④ 模板渲染）
+		body = map[string]any{"title": "扁鹊审批", "markdown": md, "text": text}
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
 	go func() {
-		resp, err := client.Post(n.url, "application/json", strings.NewReader(body))
+		resp, err := n.client.Post(n.url, "application/json", bytes.NewReader(data))
 		if err == nil {
 			resp.Body.Close()
 		}
 	}()
+}
+
+func riskText(level int) string {
+	if level >= 4 {
+		return fmt.Sprintf("L%d 高危", level)
+	}
+	if level >= 3 {
+		return fmt.Sprintf("L%d 中危", level)
+	}
+	return fmt.Sprintf("L%d 低危", level)
+}
+
+// rollbackOf 从方案快照提取回退方案（N-1 卡片要求）。
+func rollbackOf(a *model.Approval) string {
+	var plan struct {
+		Rollback      string   `json:"rollback"`
+		RollbackSteps []string `json:"rollback_steps"`
+	}
+	if err := json.Unmarshal(a.PlanReport, &plan); err != nil {
+		return "见方案详情"
+	}
+	if plan.Rollback != "" {
+		return plan.Rollback
+	}
+	if len(plan.RollbackSteps) > 0 {
+		return strings.Join(plan.RollbackSteps, "；")
+	}
+	return "见方案详情"
+}
+
+// plain markdown → 纯文本（飞书 text / raw text 用）：剥标记符号、压空行。
+func plain(md string) string {
+	var b strings.Builder
+	for _, c := range md {
+		switch c {
+		case '*', '>', '#', '`':
+			continue
+		case '\n':
+			if strings.HasSuffix(b.String(), "\n") {
+				continue
+			}
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }

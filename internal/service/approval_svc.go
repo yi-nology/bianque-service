@@ -24,13 +24,22 @@ import (
 // 安全语义（§5.2）：token 明文只在 approve 内部生成与引擎内存中传递；库存 sha256 哈希；
 // ConsumeToken 一次性核销；超时 deny by default。
 type ApprovalSvc struct {
-	db      *gorm.DB
-	bus     *eventbus.Bus
-	timeout time.Duration
-	secret  []byte // HMAC 密钥（执行凭据签发/校验）
+	db       *gorm.DB
+	bus      *eventbus.Bus
+	timeout  time.Duration
+	secret   []byte     // HMAC 密钥（执行凭据签发/校验）
+	notifier *Notifier  // IM 推送（WP-N1；可 nil=不推送）
+	fast     *fastTrack // 快速通道（可 nil=关闭，Phase② 语义）
 
 	mu      sync.Mutex
 	waiters map[string][]chan struct{}
+}
+
+// fastTrack 快速通道（WP-N1）：风险 ≤ maxRisk 的审批单改走短超时档。
+// 只改超时档，不改决策语义——超时仍 deny by default（红线不回退）。
+type fastTrack struct {
+	timeout time.Duration
+	maxRisk int
 }
 
 // l4Phrase L4 双确认短语格式（签名校验语义）：确认执行 <request_type>。
@@ -46,6 +55,21 @@ func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secre
 		db: db, bus: bus, timeout: timeout, secret: []byte(secret),
 		waiters: map[string][]chan struct{}{},
 	}
+}
+
+// WithNotifier 挂 IM 推送（WP-N1）。
+func (s *ApprovalSvc) WithNotifier(n *Notifier) *ApprovalSvc { s.notifier = n; return s }
+
+// WithFastTrack 启用快速通道：risk≤maxRisk 走 fastTimeout 档（WP-N2；缺省 maxRisk=1 仅 LOW）。
+func (s *ApprovalSvc) WithFastTrack(fastTimeout time.Duration, maxRisk int) *ApprovalSvc {
+	if fastTimeout <= 0 {
+		fastTimeout = 5 * time.Minute
+	}
+	if maxRisk <= 0 {
+		maxRisk = 1
+	}
+	s.fast = &fastTrack{timeout: fastTimeout, maxRisk: maxRisk}
+	return s
 }
 
 func sha256Hex(s string) string {
@@ -89,6 +113,11 @@ func mustJSON(v any) json.RawMessage {
 // riskLevel 由调度器传入（llm 评估与引擎基准合成后的终值，只升不降）。
 func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (string, error) {
 	now := time.Now()
+	// 快速通道（N-2）：低风险走短超时档；关闭时全部用默认档（Phase② 语义）。
+	timeout := s.timeout
+	if s.fast != nil && riskLevel <= s.fast.maxRisk {
+		timeout = s.fast.timeout
+	}
 	planJSON := mustJSON(plan)
 	// approval_id 含随机后缀：驳回重提是新审批单（同 id 会让状态更新串单）。
 	a := &model.Approval{
@@ -107,14 +136,15 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 			return json.RawMessage("{}")
 		}(),
 		Status:    "pending",
-		ExpiresAt: now.Add(s.timeout),
+		ExpiresAt: now.Add(timeout),
 		CreatedAt: now,
 	}
 	if err := repo.CreateApproval(ctx, s.db, a); err != nil {
 		return "", err
 	}
 	// 超时撤销任务：Phase① 单实例 AfterFunc + 惰性扫描双保险；Phase③ 换 timertask RedisBackend。
-	time.AfterFunc(s.timeout, func() { s.expireOne(context.Background(), a.ApprovalID) })
+	time.AfterFunc(timeout, func() { s.expireOne(context.Background(), a.ApprovalID) })
+	s.notifier.ApprovalRequested(a) // N-1：卡片推送（fire-and-forget）
 	return a.ApprovalID, nil
 }
 
@@ -160,6 +190,7 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 		stepID := a.StepID
 		s.bus.Publish(a.SessionID, a.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
 			map[string]any{"approval_id": approvalID, "status": decision, "by": by})
+		s.notifier.ApprovalDecided(a, decision, by) // N-1：决策结果推送
 	}
 	s.notify(approvalID)
 	return true, nil
@@ -235,6 +266,7 @@ func (s *ApprovalSvc) expireOne(ctx context.Context, approvalID string) {
 		stepID := a.StepID
 		s.bus.Publish(a.SessionID, a.CaseID, &stepID, eventbus.EventApprovalExpired, "warn",
 			map[string]any{"approval_id": approvalID, "policy": "超时未批一律不执行"})
+		s.notifier.ApprovalDecided(a, "expired", "system") // N-1：超时结果推送
 	}
 	s.notify(approvalID)
 }

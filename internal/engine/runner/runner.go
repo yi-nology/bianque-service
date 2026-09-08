@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
@@ -183,6 +184,21 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 	return system, b.String()
 }
 
+// mcpToolTimeout 单次 MCP 工具调用超时（实弹教训：stdio server 串行处理 + 请求层无超时，
+// 远端命令挂起会冻结整个 agent——采集类调用 120s 足够覆盖跳板两跳 + 慢命令）。
+const mcpToolTimeout = 120 * time.Second
+
+// timeoutTool MCP 工具调用超时包装：超时返回错误（agent 可如实降级），不永久阻塞。
+type timeoutTool struct {
+	tool.InvokableTool
+}
+
+func (t timeoutTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, mcpToolTimeout)
+	defer cancel()
+	return t.InvokableTool.InvokableRun(ctx, args, opts...)
+}
+
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.BaseTool, error) {
 	if r.pool == nil && len(r.builtin[def.Slug]) == 0 || len(def.Tools) == 0 && len(r.builtin[def.Slug]) == 0 {
@@ -195,6 +211,11 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 	mcpTools, err := r.pool.Tools(ctx, specs)
 	if err != nil {
 		return nil, err
+	}
+	for i, t := range mcpTools {
+		if it, ok := t.(tool.InvokableTool); ok {
+			mcpTools[i] = timeoutTool{InvokableTool: it} // 请求级超时兜底（Pool.Timeout 只管建连）
+		}
 	}
 	return append(mcpTools, r.builtin[def.Slug]...), nil
 }

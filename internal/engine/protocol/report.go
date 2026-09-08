@@ -429,6 +429,8 @@ func walkNormalize(m map[string]any) {
 					switch {
 					case decisionAll[sd]:
 						m[k] = sd
+					case sd == "pending": // 常见缩写（实弹：模型输出 "pending"）→ 规范枚举
+						m[k] = DecisionPending
 					case decisionNoneSynonyms[sd]:
 						m[k] = ""
 					default:

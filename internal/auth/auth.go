@@ -1,10 +1,12 @@
 // Package auth D2 鉴权：JWT（HS256，复用 ekit middleware JWTAuth）。
 // enabled=false（默认）时全部放行、operator=anonymous——Phase② 兼容；
 // enabled=true 时 API 强制 Bearer token，审批 operator 取自 token 的 sub claim。
+// /console /assets（控制台页面）、/health /ping /metrics（探活/抓取）匿名放行。
 package auth
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -12,6 +14,9 @@ import (
 
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 )
+
+// anonymousPrefixes 免鉴权前缀（控制台页面与静态资源匿名；探活/指标供基础设施抓取）。
+var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics"}
 
 // Config 鉴权配置。
 type Config struct {
@@ -47,10 +52,20 @@ func (a *Authenticator) Mint(user string) (string, error) {
 	return mw.JWTGenerateToken(jwt.MapClaims{"sub": user})
 }
 
-// Middleware 返回认证中间件（disabled 时透传）。
+// Middleware 返回认证中间件（disabled 时透传；enabled 时匿名前缀放行）。
 func (a *Authenticator) Middleware() app.HandlerFunc {
 	if !a.enabled {
 		return func(ctx context.Context, c *app.RequestContext) {}
 	}
-	return mw.JWTAuth()
+	inner := mw.JWTAuth()
+	return func(ctx context.Context, c *app.RequestContext) {
+		p := string(c.Request.URI().Path())
+		for _, pre := range anonymousPrefixes {
+			if strings.HasPrefix(p, pre) {
+				c.Next(ctx)
+				return
+			}
+		}
+		inner(ctx, c)
+	}
 }

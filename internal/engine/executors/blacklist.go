@@ -22,9 +22,18 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`:\s*\(\s*\)\s*\{.*\};?\s*:`), "fork bomb"},
 	{regexp.MustCompile(`kill\s+-[A-Za-z]*9[A-Za-z]*\s+(-1|--\s*-1|1\b)`), "kill 全部进程"},
 	{regexp.MustCompile(`(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
-	{regexp.MustCompile(`mv\s+[^\n]*\s/etc(\s|/|$)`), "整体挪动 /etc"},
+	{regexp.MustCompile(`mv\s+([^\n]*\s)?/etc(\s|/|$)`), "整体挪动 /etc（源或目标）"},
 	{regexp.MustCompile(`(yum|dnf)\s+(remove|erase)\s+[^\n]*(openssh|kernel|systemd|glibc)`), "卸载系统关键包"},
 	{regexp.MustCompile(`find\s+/\s+[^\n]*-delete`), "全盘 find -delete"},
+	// E1 灰度④（config_manager）：配置面灾难模式——认证/启动挂载面整体毁伤。
+	{regexp.MustCompile(`(>|>>)\s*/etc/(fstab|passwd|shadow|sudoers|ssh/sshd_config)(\s|$)`), "重定向覆写关键配置"},
+	{regexp.MustCompile(`sed\s+[^|;\n]*-i[^|;\n]*\s/etc/(fstab|sudoers|ssh/sshd_config)(\s|$)`), "就地改写关键配置"},
+	{regexp.MustCompile(`chmod\s+000\s+/etc(/|\s|$)`), "配置文件权限清零"},
+	// E1 灰度⑤（system_manager）：系统面灾难模式——失联/不可救援动作。
+	{regexp.MustCompile(`systemctl\s+(mask|disable)\s+[^\n]*\b(sshd|ssh|dbus|systemd-journald)\b`), "mask/禁用关键服务"},
+	{regexp.MustCompile(`userdel\s+[^\n]*\broot\b`), "删除 root 账户"},
+	{regexp.MustCompile(`(passwd\s+-l|usermod\s+-L)\s+[^\n]*\broot\b`), "锁定 root 登录"},
+	{regexp.MustCompile(`crontab\s+-r\b`), "清空定时任务"},
 }
 
 // ScreenSteps 逐步骤扫描方案命令；返回命中的灾难命令列表（非空 = 必须拒绝执行）。

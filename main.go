@@ -9,7 +9,10 @@ import (
 	"strings"
 	"time"
 
+	hertzapp "github.com/cloudwego/hertz/pkg/app"
 	"github.com/nats-io/nats.go"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/common/expfmt"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
@@ -35,6 +38,8 @@ import (
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/handlers"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/logredact"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -181,7 +186,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			nc.Close()
 			return nil
 		})
-		log.Infof("NATS 已连接: %s（事件外发启用）", cfg.NATS.URL)
+		log.Infof("NATS 已连接: %s（事件外发启用）", logredact.Redact(cfg.NATS.URL))
 	}
 
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
@@ -202,6 +207,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		OnUsage: func(component, model, stage string, prompt, completion int) {
 			log.Infof("llm usage: component=%s model=%s stage=%s prompt=%d completion=%d",
 				component, model, stage, prompt, completion)
+			metrics.ObserveLLM(model, stage, prompt, completion) // E2: tokens 指标（单案例成本可核算）
 		},
 	})
 	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
@@ -242,11 +248,28 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}) {
 		h.Use(m)
 	}
-	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面本身可匿名打开）。
+	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
 	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	handlers.Register(h, handlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus})
+
+	// E2 Prometheus 抓取端点（文本协议直出；DefaultMiddleware SkipPaths 已对其免日志）。
+	h.GET("/metrics", func(ctx context.Context, c *hertzapp.RequestContext) {
+		mfs, err := prometheus.DefaultGatherer.Gather()
+		if err != nil {
+			c.JSON(500, map[string]any{"code": 500, "message": "metrics gather: " + err.Error()})
+			return
+		}
+		format := expfmt.NewFormat(expfmt.TypeTextPlain)
+		c.Header("Content-Type", string(format))
+		enc := expfmt.NewEncoder(c, format)
+		for _, mf := range mfs {
+			if err := enc.Encode(mf); err != nil {
+				break
+			}
+		}
+	})
 
 	app.AddResource("hertz", func(ctx context.Context) error { return h.Shutdown(ctx) })
 	app.AddResource("db", func(ctx context.Context) error { return sqlDB.Close() })
@@ -320,6 +343,31 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				}); err == nil {
 					_ = nc.Publish(fmt.Sprintf("bianque.session.%s", ev.SessionID), data)
 				}
+			}
+		}
+	})
+
+	// E2 指标采集：事件订阅驱动（会话终态/审批生命周期），引擎零侵入。
+	app.GoBackground("metrics-writer", func(ctx context.Context) {
+		ch, stop := bus.Subscribe(ctx)
+		defer stop()
+		for ev := range ch {
+			switch ev.Type {
+			case eventbus.EventSessionFinished:
+				status, _ := ev.Payload["status"].(string)
+				entry := "unknown"
+				var sess model.Session
+				if err := db.WithContext(ctx).Select("entry").Where("session_id = ?", ev.SessionID).First(&sess).Error; err == nil {
+					entry = sess.Entry
+				}
+				metrics.ObserveSession(entry, status)
+			case eventbus.EventApprovalRequested:
+				metrics.ObserveApproval("requested", "")
+			case eventbus.EventApprovalDecided:
+				status, _ := ev.Payload["status"].(string)
+				metrics.ObserveApproval("decided", status)
+			case eventbus.EventApprovalExpired:
+				metrics.ObserveApproval("expired", "expired")
 			}
 		}
 	})

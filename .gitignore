@@ -16,3 +16,6 @@ etc/config-local-*.yaml
 # 控制台前端（构建产物嵌入二进制，源码在 web/）
 web/node_modules/
 web/dist/
+
+# 知识飞轮运行时归档（会话成功后自动写入，属运行时数据）
+knowledge/cases/

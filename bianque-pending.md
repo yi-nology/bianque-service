@@ -21,6 +21,12 @@
 
 ## 待办（按优先级）
 
+0. **【2026-09-08 真实模式实弹测试发现】**（真实 LLM 端到端 4 轮：2 轮审批闭环 succeeded、1 轮 action=none 直接收敛、1 轮审批通过后实例被并行 e2e 的 pkill 中断）
+   - **崩溃恢复缺口（建议高优）**：审批通过后编排进程若死掉，会话永久卡 waiting_approval——审批行已 approved 不会过期，dispatcher 只认领 created 会话（复现：sess-0908-56qq99/h5bk9g）。恢复语义建议：启动时扫描 approved 未核销（token_used_at IS NULL）审批单 → 重新进入 executeAndVerify。
+   - **plan steps 执行契约错位（建议高优）**：heal-plan 实弹把"行动指南 JSON"（{action,purpose,...}）当 steps 项输出，RealRun 契约是"每步一条可直接执行的命令"。实弹中 shell 拿到 JSON 文本仍报 exit=0、post-verify 照过——实际什么都没执行（假成功）。修复方向：heal-plan prompt/协议约束 steps 必须为单条可执行命令（advisory 内容进 description/needs_followup），且 RealRun 对非命令形态步骤 fail-fast。
+   - **协议健壮性 backlog**：真实 LLM 会把散文粘进 JSON 结构（`invalid character '内' after object key:value pair`，现修复通道只管栅栏/散文包裹/标量归一/非法转义/尾逗号/未闭合），另见 decision 自造枚举（"hold"）。方向：repairJSON 增结构位全角标点修复 + 解析失败把逐字错误位置回喂重试；专家 prompt 增"输出前自检 JSON 合法性"。
+   - 观察项：同输入真实 LLM 方案形态不稳定（action=none 直接收敛 vs 要求执行），审批门命中率约 50%——真实模型行为，非缺陷。
+
 1. **C-3/C-4 双副本审批语义实弹记录**
    副本 A 提交审批 → 副本 B timertask 到期撤销（expired 语义一致）；副本 A 批准 → 副本 B AwaitDecision/RealRun HMAC 核销通过；篡改 token 双副本均拒。设计已就位（HMAC 行内推导），缺双副本实弹记录。
 

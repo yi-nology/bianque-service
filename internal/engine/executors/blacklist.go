@@ -22,6 +22,9 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`:\s*\(\s*\)\s*\{.*\};?\s*:`), "fork bomb"},
 	{regexp.MustCompile(`kill\s+-[A-Za-z]*9[A-Za-z]*\s+(-1|--\s*-1|1\b)`), "kill 全部进程"},
 	{regexp.MustCompile(`(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
+	{regexp.MustCompile(`mv\s+[^\n]*\s/etc(\s|/|$)`), "整体挪动 /etc"},
+	{regexp.MustCompile(`(yum|dnf)\s+(remove|erase)\s+[^\n]*(openssh|kernel|systemd|glibc)`), "卸载系统关键包"},
+	{regexp.MustCompile(`find\s+/\s+[^\n]*-delete`), "全盘 find -delete"},
 }
 
 // ScreenSteps 逐步骤扫描方案命令；返回命中的灾难命令列表（非空 = 必须拒绝执行）。

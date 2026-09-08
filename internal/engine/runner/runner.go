@@ -15,6 +15,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+
+	"git.enjoye.top/enjoydream/agentkit/obsx"
 )
 
 // defensePrompt 引擎强制注入的防线段（对齐被替代项目 kyaiops-filter.js 的 DEFENSE_PROMPT）——
@@ -67,6 +69,7 @@ func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 // Run 执行单个 agent：prompt 组装 → 工具绑定 → agentrun（事件回调透传）→ ParseReport + Validate。
 // 协议违规/非报告输出：重试 1 次（回喂反馈），仍失败返回错误（拦截不传递，标失败）。
 func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, error) {
+	ctx = obsx.WithStage(ctx, req.AgentSlug) // E2: usage/trace 日志按 agent 归段
 	def, ok := r.reg.Get(req.AgentSlug)
 	if !ok {
 		return nil, fmt.Errorf("未注册的 agent: %s", req.AgentSlug)

@@ -152,7 +152,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
 
 	// 知识检索（本机 rag.Local，TF-IDF；无外部依赖——替代 RAGFlow，A11）。
-	if kbLocal, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
+	var kbLocal *rag.Local
+	if l, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
+		kbLocal = l
 		builtin["platform/knowledge-base"] = []tool.BaseTool{kbLocal.AsTool()}
 		log.Infof("知识库已索引: dir=%s", cfg.Knowledge.Dir)
 	} else {
@@ -260,6 +262,36 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 	})
+	// K1 知识飞轮：会话 succeeded 后归档进 knowledge/cases/（rag.Rescan 增量索引）。
+	if cfg.IsFlywheel() {
+		if err := os.MkdirAll(cfg.Knowledge.Dir+"/cases", 0o755); err != nil {
+			log.Warnf("知识 cases 目录创建失败: %v", err)
+		}
+		app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
+			ch, stop := bus.Subscribe(ctx)
+			defer stop()
+			for ev := range ch {
+				if ev.Type != eventbus.EventSessionFinished {
+					continue
+				}
+				if ev.Payload["status"] != "succeeded" {
+					continue
+				}
+				var sess model.Session
+				if err := db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil ||
+					sess.FinalReport == "" || sess.CaseID == "" {
+					continue
+				}
+				doc := fmt.Sprintf("# 案例 %s：%s\n\n- 会话：%s（入口 %s，主机 %s）\n- 状态：%s\n\n## 处理报告\n\n%s\n",
+					sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, sess.FinalReport)
+				if werr := os.WriteFile(cfg.Knowledge.Dir+"/cases/"+sess.CaseID+".md", []byte(doc), 0o644); werr == nil && kbLocal != nil {
+					kbLocal.Rescan()
+					log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
+				}
+			}
+		})
+	}
+
 	app.GoBackground("event-writer", func(ctx context.Context) {
 		ch, stop := bus.Subscribe(ctx)
 		defer stop()

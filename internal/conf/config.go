@@ -62,7 +62,8 @@ type Config struct {
 	} `yaml:"cluster"`
 
 	Knowledge struct {
-		Dir string `yaml:"dir"` // 本地知识库目录（rag.Local TF-IDF 检索；空=禁用）
+		Dir      string `yaml:"dir"`      // 本地知识库目录（rag.Local TF-IDF 检索；空=禁用）
+		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
 	} `yaml:"knowledge"`
 
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
@@ -168,6 +169,10 @@ func applyDefaults(c *Config) {
 	if c.Auth.User == "" {
 		c.Auth.User = "operator"
 	}
+	if c.Knowledge.Flywheel == nil {
+		t := true
+		c.Knowledge.Flywheel = &t
+	}
 }
 
 func (c *Config) validate() error {
@@ -201,3 +206,6 @@ func (c *Config) validate() error {
 	}
 	return nil
 }
+
+// IsFlywheel 知识飞轮缺省启用（config Knowledge.Flywheel 未显式 false 时）。
+func (c *Config) IsFlywheel() bool { return c.Knowledge.Flywheel == nil || *c.Knowledge.Flywheel }

@@ -13,7 +13,8 @@
 | e2e | start_bianque 自建自启修复（调试残留短路），13/13 复绿 | 2035549 |
 | E1④⑤ | config_manager/system_manager 灰度：治理评审文档×2 + ScreenSteps 灾难模式×7 + 测试补齐（含 mv /etc 规则收紧） | 6a1e9af |
 | E2 | Prometheus（/metrics + 会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ logredact 日志脱敏（URL 凭据/键值对/Bearer，落点 NATS 日志）+ auth 匿名前缀（console/metrics 放行） | 6a1e9af |
-| R1 | 专家路由数据化（对齐 kyaiops《路由表设计规范》）：`internal/agents/agents.yaml` 唯一路由事实源（消歧/P0-P6 优先级/P6 分组兜底 + want_plan_keywords/route_desc 扩展）+ 校验矩阵启动强制（悬空/权限边/stub 直路由/重叠无消歧/兜底缺失/P0-P4 覆盖/分组合法/裸泛词 lint）+ clarify 反问通道（Decision.Action + 调度器渲染）；新增专家只改注册表不改调度器；顺手修复 ops-scheduler→system-patrol 缺失 allow 边（守卫盲区）；e2e 13/13 复绿 | 本次 |
+| R1 | 专家路由数据化（对齐 kyaiops《路由表设计规范》）：`internal/agents/agents.yaml` 唯一路由事实源（消歧/P0-P6 优先级/P6 分组兜底 + want_plan_keywords/route_desc 扩展）+ 校验矩阵启动强制（悬空/权限边/stub 直路由/重叠无消歧/兜底缺失/P0-P4 覆盖/分组合法/裸泛词 lint）+ clarify 反问通道（Decision.Action + 调度器渲染）；新增专家只改注册表不改调度器；顺手修复 ops-scheduler→system-patrol 缺失 allow 边（守卫盲区）；e2e 复绿 | 4312180/f606253 |
+| R1+ | 路由完善：LLM 语义面单测（mock 喂路由 JSON：同源映射/concept/低置信兜底）；**修复 LLM 置信度门槛死配置**（agentkit 门槛在 Do()，只取 Classify 时需自守 ≥0.6，低置信此前会被直接采信）；路由指标 `bianque_intents_total{source,priority,target}`（intent_routed 事件订阅，零侵入）；e2e 新增 A18 消歧澄清/A19 消歧分流/A20 P6 专家直达（19/19）；SYSTEM_INTRO §3.2 同步新路由架构 | 本次 |
 | chore | 知识飞轮运行时归档（knowledge/cases/）不入库 | f0021de |
 
 此前已完成（M1/M2/M3 部分，见 git log）：C1 集群选主/认领/故障转移、C2 NATS 外发、D2 JWT、K1 知识飞轮、obsx stage、E1②③ 治理文档+黑名单、真机交付物（systemd+DEPLOY.md）、IDL 契约漂移测试。
@@ -45,7 +46,7 @@
 
 ```bash
 make check          # gofmt + vet + race + cover
-make e2e            # A 用例一键验收（当前 13/13）
+make e2e            # A 用例一键验收（当前 19/19）
 make build-console  # 本机二进制（内嵌 React 控制台）
 make release-standalone  # 双平台交叉编译（内嵌控制台）+ sha256
 ```

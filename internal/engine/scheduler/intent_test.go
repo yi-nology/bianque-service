@@ -8,6 +8,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )
 
 func testRouter(t *testing.T) *scheduler.IntentRouter {
@@ -125,5 +126,40 @@ func TestClassifyMismatch(t *testing.T) {
 	dec := r.Classify("内存OOM，帮我检查")
 	if dec.Target != "workflow/system-patrol" {
 		t.Fatalf("「检查」应经消歧兜底归巡检，实际 %+v", dec)
+	}
+}
+
+// TestClassifyLLMPath LLM 语义面：路由表同源生成的 routes 实际可被分类命中并映射回目标；
+// 低置信走 errFallback 落确定性路径。
+func TestClassifyLLMPath(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := scheduler.NewIntentRouter(llm.NewMockChatModel(), reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer llm.ResetMockReply()
+
+	// ① 分类命中专家路由名（slug 尾段）→ 映射回 slug + 表内优先级。
+	llm.SetMockReply(`{"route":"security-assistant","confidence":0.92,"reason":"安全审计诉求"}`)
+	dec := r.Classify("主机好像被入侵了")
+	if dec.Target != "specialists/security-assistant" || dec.Priority != "P0" || dec.Source != "llm" {
+		t.Fatalf("LLM 命中映射失败: %+v", dec)
+	}
+
+	// ② concept 固定路由 → P5 self。
+	llm.SetMockReply(`{"route":"concept","confidence":0.88,"reason":"纯概念"}`)
+	dec = r.Classify("什么是KVM虚拟化")
+	if dec.Target != scheduler.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
+		t.Fatalf("concept 路由失败: %+v", dec)
+	}
+
+	// ③ 低置信 → Fallback → 落确定性关键词层（仍能正确路由）。
+	llm.SetMockReply(`{"route":"patrol","confidence":0.30,"reason":"不确定"}`)
+	dec = r.Classify("帮我做一次巡检")
+	if dec.Target != "workflow/system-patrol" || dec.Source != "keyword" {
+		t.Fatalf("低置信应落关键词兜底: %+v", dec)
 	}
 }

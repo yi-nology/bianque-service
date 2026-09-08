@@ -89,7 +89,7 @@ flowchart TB
     end
 
     subgraph Eng["编排引擎 internal/engine"]
-        INT["IntentRouter 意图路由<br/>硬规则 → LLM → 关键词兜底"]
+        INT["IntentRouter 意图路由<br/>硬规则 → 消歧 → LLM → 路由表三层匹配"]
         SCH["Scheduler 确定性编排<br/>故障链 / 巡检流 / 单 agent 直派"]
         GRD["Guard 派发守卫<br/>allow 矩阵 + 深度上限（deny by default）"]
         RUN["Runner LLM 运行时<br/>prompt 组装/工具绑定/ReAct/自纠重试"]
@@ -190,19 +190,24 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 - **primary 总控（1）**：`ops-scheduler`（engine）——意图路由+编排+汇总。治理关键：**它对 heal-execute 没有 allow 边**，调度器自己不能执行任何东西。
 - **workflow 工作流层（7）**：`fault-diagnosis`（engine，并行派专家+聚合）、`log-analysis`、`rootcause-analysis`、`heal-plan`（approval_subject）、`perf-tuning`（approval_subject）、`heal-execute`（**engine：执行器由代码直驱，不经 LLM**）、`system-patrol`（engine，并行巡检）。
-- **specialists 专家层（4）**：`security-assistant`（llm，4 个安全技能+11 个只读采集工具）；`memory/io/network-analysis`（stub 占位，验证派发协议往返）。
+- **specialists 专家层（4）**：`security-assistant`（llm，4 个安全技能+11 个只读采集工具）；`memory/io/network-analysis`（llm，ask-ops 只读采集面+领域判读 prompt，M3 真实化）。
 - **platform 平台层（5）**：`ask-ops`（8 个只读采集工具）、`knowledge-base`（内置 TF-IDF 检索工具）、`report-assistant`（脱敏规则）、`terminal-assistant`（**治理：只绑只读工具，永不绑 shell_execute**）、`script-assistant`（内置 script_validate 静态校验，只验不跑）。
 - **governance 合规层（2）**：`change-control`（独立风险评估，只产分数无批准权；**全拓扑唯一持有 heal-execute allow 边的节点**）、`post-verify`（engine：变更前后快照对比，输出恒 action=none）。
 
 **启动期校验（`agents/registry.go`）**：slug 唯一、枚举合法、prompt 存在、**悬空 allow 引用检查**、**静态最深派发链 DFS ≤ MaxDepth**——配置错了根本起不来（fail-fast），这承接了旧项目 `check_consistency.py` 的一致性断言。
 
-### 3.2 确定性编排与三级漏斗意图路由
+### 3.2 确定性编排与注册表驱动的意图路由
 
-**意图路由（`scheduler/intent.go`）——三级漏斗：**
+**路由数据与算法分离**：路由条目全部在 `internal/agents/agents.yaml`（唯一路由事实源：`route_priority`/`route_keywords`/`route_group`/`domain`/`symptoms` + 顶层消歧规则），算法在 `scheduler/intent.go`——**新增专家只改注册表，不改调度器**。启动期校验矩阵（`agents/routing.go`）强制：目标已注册、调度可达（allow 边）、stub 不直路由（P0-P5）、关键词重叠必须有消歧、消歧必须有 `*` 兜底、P0-P4 层级覆盖、分组合法、P6 禁裸泛词。
+
+**意图匹配（`scheduler/intent.go`）——四层递进：**
 
 1. **硬规则**：处置/执行类意图（"执行"、"kill"、"立即运行"）**不咨询 LLM**，确定性命中故障链+wantPlan——治理敏感路径绝不交给概率模型。
-2. **LLM 选路**：10 条路由描述（security/fault/log/rootcause/patrol/query/script/terminal/knowledge/concept），置信度阈值 0.6。
-3. **关键词兜底**：有序关键词表（P0 安全 → P1 巡检/故障 → P2 日志/根因 → P4 事实/工具 → 兜底自答）。LLM 低置信/解析失败/mock 模式都落这张表——**确定性、测试可重放**。
+2. **消歧（二阶匹配，优先级最高）**：多域共用词（审计/报错/检查/切换）按上下文分流（"安全审计"→安全，"审计日志"→日志）；判不了走 `clarify` **反问用户**（渲染澄清话术，不臆测派发）。
+3. **LLM 选路**：路由描述从注册表同源生成（名称=slug 尾段），置信度阈值 0.6 **自守校验**，低置信/未知名落确定性兜底。
+4. **路由表关键词兜底**：P0→P6 逐层遍历条目 `route_keywords`（want_plan_keywords 命中带方案意图），P6 未中再按 `symptoms` 组内细分，全落空→P5 概念自答。**确定性、测试可重放**。
+
+路由决策全量落 `bq_event`（intent_routed）+ Prometheus `bianque_intents_total{source,priority,target}`——路由面运营可观测（哪层命中多、哪些专家高频）。
 
 **编排主循环（`scheduler.HandleTask`）**：发 `session_created` → 条件 UPDATE 置 running → 意图分类 → 按 target 分派：
 
@@ -447,7 +452,7 @@ sequenceDiagram
     API->>SS: Create（立即返回 session_id/case_id）
     SS->>BUS: session_created
     SS-->>SCH: 后台 goroutine HandleTask
-    SCH->>SCH: 意图路由（硬规则→LLM→关键词）
+    SCH->>SCH: 意图路由（硬规则→消歧→LLM→路由表）
     SCH->>EXP: Guard 校验后并行派发 memory/io/network/ask-ops
     EXP-->>SCH: 各自报告（协议五级解析+白名单校验）
     SCH->>SCH: Aggregate 聚合（证据透传、置信度取最低）
@@ -621,7 +626,8 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 |---|---|
 | 装配全景 | `main.go:90`（runApp：存储→引擎→闸门→集群→HTTP→后台任务） |
 | 编排主循环/故障链/审批闭环 | `internal/engine/scheduler/scheduler.go:65/215/291` |
-| 意图三级漏斗 | `internal/engine/scheduler/intent.go:122` |
+| 路由注册表/校验矩阵 | `internal/agents/agents.yaml` + `routing.go:71` |
+| 意图四层匹配算法 | `internal/engine/scheduler/intent.go:131` |
 | Guard 三重校验 | `internal/engine/dispatch/guard.go:44` |
 | 报告协议容错+校验 | `internal/engine/protocol/report.go:195/452` |
 | Runner 组装与防线 | `internal/engine/runner/runner.go:71/152` |

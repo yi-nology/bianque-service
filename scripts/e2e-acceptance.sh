@@ -63,6 +63,29 @@ SID=$(curl -s -m 5 -X POST "$BASE/api/v1/sessions" -d '{"entry":"incident","inpu
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A13 会话 succeeded" || fail "A13 会话终态"
 steps_of "$SID" | grep -q "platform/script-assistant succeeded" && pass "A13 脚本环节成功" || fail "A13 脚本环节"
 
+# A18 消歧澄清（「审计」无上下文 → 反问，不臆测派发）
+say "A18 消歧澄清"
+SID=$(curl -s -m 5 -X POST "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"帮我审计一下","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$SID" 60)" = "succeeded" ] && pass "A18 会话 succeeded" || fail "A18 会话终态"
+REPORT=$(curl -s -m 5 "$BASE/api/v1/sessions/$SID" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session'].get('final_report',''))")
+echo "$REPORT" | grep -q "安全审计还是日志审计" && pass "A18 澄清话术" || fail "A18 澄清话术（应反问安全/日志）"
+[ "$(steps_of "$SID" | wc -l | tr -d ' ')" = "0" ] && pass "A18 零臆测派发" || fail "A18 澄清前派发了环节"
+
+# A19 消歧分流（审计+安全 → 安全专家；审计+日志 → 日志分析）
+say "A19 消歧分流"
+SID=$(curl -s -m 5 -X POST "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"对主机做一次安全审计","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+wait_session "$SID" 120 >/dev/null
+steps_of "$SID" | grep -q "specialists/security-assistant succeeded" && pass "A19 安全审计→安全专家" || fail "A19 安全审计分流"
+SID=$(curl -s -m 5 -X POST "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"分析一下审计日志里的异常","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+wait_session "$SID" 120 >/dev/null
+steps_of "$SID" | grep -q "workflow/log-analysis succeeded" && pass "A19 审计日志→日志分析" || fail "A19 日志审计分流"
+
+# A20 P6 专家直达（复合症状词直达领域专家）
+say "A20 P6 专家直达"
+SID=$(curl -s -m 5 -X POST "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"磁盘满了怎么清理","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+wait_session "$SID" 120 >/dev/null
+steps_of "$SID" | grep -q "specialists/io-analysis succeeded" && pass "A20 磁盘满→IO存储专家" || fail "A20 P6 直达"
+
 # A16 真执行（mock 方案夹具 + 真实 MCP shell_execute）——重启服务带夹具
 say "A16 审批真执行"
 pkill -f "bin/bianque" 2>/dev/null; sleep 1; rm -rf data

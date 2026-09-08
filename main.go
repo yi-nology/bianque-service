@@ -353,6 +353,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		defer stop()
 		for ev := range ch {
 			switch ev.Type {
+			case eventbus.EventIntentRouted:
+				source, _ := ev.Payload["source"].(string)
+				priority, _ := ev.Payload["priority"].(string)
+				target, _ := ev.Payload["target"].(string)
+				metrics.ObserveIntent(source, priority, target)
 			case eventbus.EventSessionFinished:
 				status, _ := ev.Payload["status"].(string)
 				entry := "unknown"

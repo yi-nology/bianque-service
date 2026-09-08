@@ -28,7 +28,18 @@ var (
 		Name: "bianque_llm_calls_total",
 		Help: "LLM 调用次数（按模型与 stage）",
 	}, []string{"model", "stage"})
+
+	intentTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intents_total",
+		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm；priority=P0-P6；target=agent slug 或 self）",
+	}, []string{"source", "priority", "target"})
 )
+
+// ObserveIntent 意图路由决策（intent_routed 事件驱动）——路由面运营观测：
+// 哪层命中多（关键词/LLM/兜底）、哪些专家高频被路由。
+func ObserveIntent(source, priority, target string) {
+	intentTotal.WithLabelValues(source, priority, target).Inc()
+}
 
 // ObserveSession 会话终态（session_finished 事件驱动）。
 func ObserveSession(entry, status string) {

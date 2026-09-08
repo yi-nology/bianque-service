@@ -56,3 +56,25 @@ make e2e            # A 用例一键验收（当前 19/19）
 make build-console  # 本机二进制（内嵌 React 控制台）
 make release-standalone  # 双平台交叉编译（内嵌控制台）+ sha256
 ```
+
+## 未实现 / 未接线清单（2026-09-08 代码盘点）
+
+| 项 | 现状 | 归属 |
+|---|---|---|
+| 会话取消 API | 状态机有 cancelled 终态，但无任何 HTTP 端点能取消 running/waiting_approval 会话（用户只能等超时） | 建议补：POST /sessions/:id/cancel |
+| running 搁浅恢复 | RecoverApproved 只管 waiting_approval；进程死于 running 的会话重启后无人认领 | 恢复语义扩展 |
+| 审批 pending 期间崩溃 | 恢复不介入 pending（正确）；但重启后用户补批准 → 恢复循环 30s 宽限后会自动接管执行 ✅ 已实测闭环 | 已验证 |
+| E1 四工具实弹绑定 | file/config/package/system_manager 在执行路径零引用——RealRun 只用 shell_execute；灰度=治理就绪而非已开放 | 待麒麟机 + _safety_gate |
+| C3 MCP HTTP 化 | conf.MCPServer 无 url 字段；stdio server 串行阻塞（多 agent 共享一 server 互相拖慢）为架构级限制 | Phase③ 后段 |
+| K2 Milvus 可插拔 | 零代码 | 案例量 >500 再启 |
+| 知识检索 API + 控制台知识页 | 知识库仅 agent 工具可用，无 HTTP 端点 | 随 K2 |
+| P5 概念类 websearch 兜底 | 返回引导话术（降级符合设计），公开资料检索未接 | Phase④ 候选 |
+| octopus 模板渲染 | raw 透传已通，模板渲染 Phase④ | Phase④ |
+
+## 实弹回归②（2026-09-08 晚，kylin-39 跳板实弹）
+
+- **ask-ops 跳板拓扑修复**（lacus/kyaiops-tools）：probe_host 裸 TCP 不认 ProxyJump 误判不可达 → 走 ssh 探测；paramiko 经跳板连接无硬超时冻结单线程 MCP server → ProxyCommand + ConnectTimeout/KeepAlive + 线程硬超时兜底。
+- **MCP 工具调用请求级超时**（c73faa7）：Pool.Timeout 只管建连，工具请求无超时——远端命令挂起冻结整个 agent（两 agent 共享一 stdio server 互相拖死）。runner.toolsFor 包 120s 超时装饰器。
+- **decision 'pending' 缩写归一**（c73faa7，实弹：memory-analysis 重试轮被白名单误拦）。
+- **崩溃恢复全链路实弹闭环**：审批挂起时杀进程 → 重启 → API 补批准 → 恢复循环（by=recovery 补审计）→ RealRun 真执行 → 步骤失败诚实收敛 failed。方案 steps 已是新契约形态（可执行命令，精准锁定注入进程 PID）。
+- 多轮续跑（终态会话注入重触发）、P5 概念类降级话术、真实模式 A5 注入负例均实测通过。

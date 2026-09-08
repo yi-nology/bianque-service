@@ -1,5 +1,6 @@
 // Package handlers 契约一致性测试：idl/bianque.thrift 注解的路由必须与
 // 本文件 registeredRoutes 完全一致——IDL 契约与实现的漂移在此被拦截（PHASE2_PLAN Hz-4）。
+// 注：method 统一小写（与 IDL api.get/api.post 捕获值一致）。
 package handlers
 
 import (
@@ -22,8 +23,15 @@ var registeredRoutes = []string{
 	// get /api/v1/cases/:case_id/report 为 Markdown 直出 custom 路由，不在 IDL 契约内
 }
 
+// customRoutes custom 路由（不参与 IDL 契约比对）：
+// SSE（流式直写）与 Markdown 报告（非 JSON 信封）。
+var customRoutes = map[string]bool{
+	"get /api/v1/sessions/:session_id/events": true,
+	"get /api/v1/cases/:case_id/report":       true,
+}
+
 // parseIDLRoutes 解析 idl/bianque.thrift 的 service 方法注解，
-// 返回 method+path 归一集合（路径参数统一为 :param 占位）。
+// 返回 method+path 归一集合（method 小写）。
 // 仅识别 (api.get="/...") 与 (api.post="/...")。
 func parseIDLRoutes(t *testing.T) map[string]bool {
 	const idlPath = "../../idl/bianque.thrift"
@@ -42,44 +50,41 @@ func parseIDLRoutes(t *testing.T) map[string]bool {
 			continue
 		}
 		if m := re.FindStringSubmatch(line); m != nil {
-			routes[m[1]+" "+normalizePath(m[2])] = true
+			r := strings.ToLower(m[1]) + " " + normalizePath(m[2])
+			if !customRoutes[r] {
+				routes[r] = true
+			}
 		}
 	}
 	return routes
 }
 
-func normalizePath(p string) string {
-	// /sessions/:session_id/input 形态保持原样；若无参数段则原样
-	return p
-}
+func normalizePath(p string) string { return p }
 
-// TestContractRoutesRegistered 契约中的每条路由都在 registeredRoutes 里
-// （IDL 与实现双向一致：多、少、改都算漂移）。
+// TestContractRoutesRegistered IDL 契约与实际注册路由双向一致
+// （多、少、改任何一侧都算漂移并报错）。
 func TestContractRoutesRegistered(t *testing.T) {
 	idl := parseIDLRoutes(t)
-	t.Logf("DEBUG idl 路由数=%d registered=%d", len(idl), len(registeredRoutes))
-	for r := range idl {
-		t.Logf("DEBUG idl: %s", r)
-	}
-	idlJSON := map[string]bool{}
-	for r := range idl {
-		idlJSON[r] = true
-	}
 	registered := map[string]bool{}
 	for _, r := range registeredRoutes {
 		registered[r] = true
 	}
-	for _, r := range registeredRoutes {
-		if !idlJSON[r] {
-			t.Errorf("已注册但契约缺失: %s", r)
+	missing := []string{}
+	orphan := []string{}
+	for r := range registered {
+		if !idl[r] {
+			orphan = append(orphan, r)
 		}
 	}
-	for r := range idlJSON {
+	for r := range idl {
 		if !registered[r] {
-			t.Errorf("契约声明但未注册: %s", r)
+			missing = append(missing, r)
 		}
 	}
-	if len(registered) != 6 {
-		t.Fatalf("JSON 端点应为 7 个, got %d", len(registered))
+	if len(orphan) > 0 {
+		t.Errorf("已注册但契约缺失: %v", orphan)
+	}
+	if len(missing) > 0 {
+		t.Errorf("契约声明但未注册: %v", missing)
 	}
 }

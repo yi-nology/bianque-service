@@ -339,13 +339,17 @@ stateDiagram-v2
     approved --> [*]
 ```
 
+**审批中断恢复（`RecoverApproved`，15s 周期扫描）**：编排进程死亡会让 waiting_approval 会话永久搁浅（审批行不推进、dispatcher 只认领 created）。恢复扫描按会话最新审批单收敛：**approved 且凭据未核销**（执行未开始）→ 条件认领后重入执行尾段；**expired/cancelled/rejected 搁浅** → deny by default 收敛 failed（审计补事件）；pending → 活流程等待中跳过。30s 宽限 + 会话状态条件迁移（waiting_approval→running 零行即放弃）保证多副本与活流程安全；token 已核销（执行中被打断）不自动重跑——步骤可能已有副作用，留人工。
+
 ### 3.8 执行器与"三重门"
 
 `planAndApprove` 通过后进入 `executeAndVerify`（`scheduler.go:368`），**执行前过三道门，缺一不可**：
 
 1. **治理边断言**：`Guard.Assert("compliance/change-control", "workflow/heal-execute", 2)`——把"只有审批后才能执行"做成图上唯一一条边的物理校验；
 2. **凭据核销**：`Gate.ConsumeToken` HMAC 复验 + DB 原子一次性核销，失败即拒绝并留 `report_violation` 事件；
-3. **黑名单前置扫描**：12 条正则（`rm -rf /`、`mkfs`、`dd of=/dev/sd*`、fork bomb、`chmod -R 777 /`、关机重启、卸载 openssh/kernel/systemd/glibc…），命中任意一条**必须拒绝**。
+3. **黑名单前置扫描**：19 条正则（`rm -rf /`、`mkfs`、`dd of=/dev/sd*`、fork bomb、`chmod -R 777 /`、关机重启、卸载 openssh/kernel/systemd/glibc、挪 /etc、覆写/就地改写 fstab·sudoers·sshd_config、/etc 权限清零、mask/disable 关键服务、删/锁 root、`crontab -r`…），命中任意一条**必须拒绝**。
+
+   另有 **steps 执行形态门**（实弹教训）：协议 Validate 对"行动指南 JSON/【条目】"形态的步骤 critical 拦截（回喂重试），RealRun 执行前 `stepExecutable` 再拒一次——逐步骤原样进 shell 的契约下，指南文本会 exit=127 却被包装成"成功"，**假成功比失败更危险，fail-fast 优于容错**。
 
 此外还有第四层：MCP server 端 safety 门（黑名单/风险评级/确认令牌）——宿主侧与工具侧双层防御（`mcpclient/smoke_test.go` 实弹验证：对 shell_execute 发 `rm -rf /`，断言返回 `BLACKLISTED`）。
 
@@ -410,20 +414,22 @@ flowchart LR
 
 基于 Eino callbacks 体系的 LLM 追踪：每次 agent 运行前 `obsx.WithStage(ctx, agentSlug)` 把业务阶段写进 context——于是每条 usage/trace 日志的 stage 字段=agent slug，**LLM 成本可以按 agent 精确归段核算**（哪些 agent 烧钱一目了然）。慢调用（>30s）告警；token 用量优先取真实 usage；消息内容默认不落盘（防凭证泄漏）。
 
+**Prometheus（`/metrics`）**：`internal/metrics` 以事件订阅 + obsx OnUsage 回调驱动，**引擎与审批逻辑零侵入**——`bianque_sessions_total{entry,status}`、`bianque_approvals_total{type,status}`、`bianque_llm_tokens_total{stage,kind}`、`bianque_llm_calls_total{model,stage}`；抓取端点 expfmt 文本协议直出，SkipPaths 免日志免鉴权。日志侧 `internal/logredact` 模式化打码（URL 内嵌凭据/键值对/Bearer），落点如 NATS 连接串日志。
+
 ### 3.14 Web 控制台与 JWT 鉴权
 
 - 控制台：React 18 + antd 5 + Vite。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
-- 鉴权：HS256 JWT（复用 ekit 中间件）。`enabled=false`（默认）全放行保持 Phase② 兼容；开启后 API 强制 Bearer；`bianque -mint <user>` dev 签发便利入口，生产由 passport 签发；operator 取自 token sub claim 进审批留痕。
+- 鉴权：HS256 JWT（复用 ekit 中间件）。`enabled=false`（默认）全放行保持 Phase② 兼容；开启后 API 强制 Bearer，`/console` `/assets` `/health` `/ping` `/metrics` 匿名前缀放行（控制台页面匿名 + 基础设施抓取免 token）；`bianque -mint <user>` dev 签发便利入口，生产由 passport 签发；operator 取自 token sub claim 进审批留痕。前端鉴权设置（localStorage 存 token/操作者名）+ 401 自动弹窗。
 
 ### 3.15 IDL 契约与漂移测试
 
-`idl/bianque.thrift` 是 **API 契约唯一事实源**（字段用 `api.json` 注解描述 HTTP JSON 契约，非真 thrift 序列化）。变更流程：改 IDL → `hz update` → git diff 即评审材料。**契约漂移测试**（`handlers/contract_test.go`）：运行时正则解析 IDL 注解路由，与实际注册路由**双向比对**——实现多注册（orphan）或契约多声明（missing）都让 `go test` 变红。前端 `api.ts` 自称"IDL 契约的 TS 映射，一一对应"。
+`idl/bianque.thrift` 是 **API 契约唯一事实源**（字段用 `api.json` 注解描述 HTTP JSON 契约，非真 thrift 序列化），并**全量生成 biz 三层**：`make idl-gen`（hz update）产出 `biz/model`（视图/请求类型）、`biz/router`（路由接线），handler 在 `biz/handler/handlers` 填肉——hz update 只增量追加新方法、不覆盖已有方法体；统一响应信封与依赖注入在手写 `common.go`/`views.go`（生成器不触碰）。SSE 与 Markdown 报告两个端点路由照常生成，仅方法体直写不经 resp 序列化。**契约漂移测试**（`biz/handler/handlers/contract_test.go`）：正则解析 IDL 注解路由，与生成 router 的**运行时注册路由双向比对**——实现多注册（orphan）或契约多声明（missing）都让 `go test` 变红。前端 `api.ts` 自称"IDL 契约的 TS 映射，一一对应"。
 
 ### 3.16 配置与交付
 
 - `-env <name>` 选 `etc/config-<name>.yaml`；validate 启动期强制约束（cluster⇒PG+Redis+secret；auth.enabled⇒jwt_secret）。
-- `make check` = fmt + vet + **race** + cover 完成度门禁；`make mock` 不花 LLM 钱跑端到端；`make release-standalone` = CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进麒麟即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
+- `make check` = fmt + vet + **race** + cover 完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进麒麟即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
 
 ---
 
@@ -507,7 +513,7 @@ sequenceDiagram
 | `approval_l4/n1_test.go` | L4 双确认三分支、FastTrack 分档、IM 卡片内容断言 |
 | `mcpclient/smoke_test.go` | 实弹：`rm -rf /` → server 端返回 `BLACKLISTED` |
 
-工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make mock` 零成本端到端；`make e2e` 一键验收；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -635,8 +641,11 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 | IM 推送卡片 | `internal/service/notifier.go:62` |
 | 集群租约选主 | `internal/cluster/leasestore.go:23` |
 | 会话认领 | `internal/repo/repo.go:211` + `internal/service/dispatcher.go:30` |
-| SSE 断线续看 | `internal/handlers/handlers.go:132` |
-| 契约漂移测试 | `internal/handlers/contract_test.go:66` |
+| SSE 断线续看 | `biz/handler/handlers/bianque_api.go:92` |
+| 契约漂移测试 | `biz/handler/handlers/contract_test.go:46` |
 | 知识飞轮 | `main.go:274-302` |
 | 治理断言测试 | `internal/engine/dispatch/guard_test.go:22`、`internal/engine/scheduler/scheduler_test.go`（A1-A5） |
 | Agent 资产 | `internal/agents/defs/**/*.yaml` + `internal/agents/registry.go:56` |
+| 审批中断恢复 | `internal/engine/scheduler/scheduler.go`（RecoverApproved/resumeApproved） |
+| Prometheus 指标 / 日志脱敏 | `internal/metrics/metrics.go` + `internal/logredact/logredact.go` |
+| steps 执行形态门 | `internal/engine/executors/realrun.go`（stepExecutable）+ 协议 Validate steps 契约 |

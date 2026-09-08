@@ -1,15 +1,16 @@
 # bianque 部署（麒麟 standalone）
 
 ## 1. 产物
-`make release-standalone` 产出 bin/release/{bianque-linux-arm64,amd64}.tar.gz 形态文件
-（二进制 + etc/ + sha256sums.txt）。**免 CGO、静态链接**，拷入麒麟即可运行。
+`make release-standalone` 产出 bin/release/{bianque-linux-arm64,amd64}（**内嵌 React 控制台**，
+构建前置：本机 pnpm，Makefile 自动执行 console-build）+ sha256sums.txt。**免 CGO、静态链接**，
+拷入麒麟即可运行。无 node 环境时 `go build` 亦可编译（控制台回退单文件页）。
 
 ## 2. 目录约定（/opt/bianque）
 ```
 /opt/bianque/
-├── bianque                 # 二进制
+├── bianque                 # 二进制（内嵌控制台）
 ├── etc/config-prod.yaml    # 配置
-├── knowledge/              # 知识库（飞轮自动归档 cases/）
+├── knowledge/              # 知识库（飞轮自动归档 cases/，运行时数据不入库）
 ├── data/                   # SQLite（自动创建）
 └── bin/                    # （可选）辅助脚本
 ```
@@ -22,15 +23,27 @@ journalctl -u bianque -f
 ```
 加固项（NoNewPrivileges/ProtectSystem/ReadWritePaths）已内置 unit。
 
-## 4. 健康与验收
-- `curl 127.0.0.1:8900/health` → {"status":"ok"}
-- 控制台：`http://<host>:8900/console`（创建会话/审批/事件流）
-- 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端）
+## 4. 配置要点（etc/config-prod.yaml）
+- `approval.secret`：执行凭据 HMAC 密钥，**务必显式配置**（空=每次启动随机，重启后未核销凭据全部失效）。
+- `notify`：审批 IM 推送（url=企微/钉钉/飞书机器人 webhook 或 octopus 网关，channel=wecom|dingtalk|feishu|raw，
+  base_url=控制台外网前缀，决策回链 `<base_url>/console#approval=<id>`）。url 空=不推送。
+- `approval.fast_track`：低风险快速通道（enabled 缺省 false；只改超时档，超时仍 deny by default）。
+- `nats.url`：事件外发（可选，跨副本/外部订阅者）。
+- `auth`：JWT 鉴权（enabled=true 时 API 强制 Bearer；/console、/metrics、/health 匿名放行；
+  dev 签发 `./bianque -mint <user>`）。
 
-## 5. cluster 形态（Phase③ 后段）
+## 5. 健康与验收
+- `curl 127.0.0.1:8900/health` → {"status":"ok"}
+- 控制台：`http://<host>:8900/console`（创建会话/审批/事件流/报告渲染）
+- 指标：`curl :8900/metrics`（bianque_sessions_total / bianque_approvals_total / bianque_llm_tokens_total 等）
+- 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端；会 pkill 本机 bianque 并重置 data/，勿在生产跑）
+
+## 6. cluster 形态（Phase③）
 compose 参考 deploy/docker-compose.yml（PG+Redis+NATS）；
 systemd 同理多副本：各自 -env cluster-a/cluster-b（不同端口与 instance_id）。
+双副本下审批中断恢复与过期收敛由各副本 15s 周期扫描接手（条件迁移保证不双跑）。
 
-## 6. 升级
+## 7. 升级
 停服务 → 替换二进制 → 起服务（AutoMigrate 只增不改，数据天然兼容；
-跨版本 schema 变更见 CHANGELOG 迁移说明）。
+跨版本 schema 变更见 CHANGELOG 迁移说明）。重启后审批中断恢复自动接管：
+已批准未核销的审批单重入执行；审批已终态的搁浅会话按 deny by default 收敛 failed。

@@ -104,3 +104,15 @@ Phase② 全部红线继续有效：执行单点边、审批 token 一次性、�
 | R3 | 控制台范围蔓延 | D1 只做三页（会话/审批/知识），图表与报表进 Phase④ |
 | R4 | 新工具治理不足 | E1 每工具独立 PR + 黑名单评审文档 + 实弹记录，缺一不合入 |
 | R5 | Milvus 运维成本 | K1 默认 Local；Milvus 仅在案例量 >500 时启用（docker compose 已备） |
+
+---
+
+## 7. 实现偏差与实弹回写（持续更新）
+
+| 日期 | 项 | 回写内容 |
+|---|---|---|
+| 2026-09-08 | WP-D1 | 技术栈落地为 React18+antd5+@ant-design/x（fuxi_fe 物料同源）；知识检索页随 K2 检索 API 一并做 |
+| 2026-09-08 | WP-N1 | 直连群机器人四通道（wecom/dingtalk/feishu/raw），octopus 走 raw 透传、模板渲染 Phase④；决策回链=控制台深链；快速通道只改超时档、缺省关 |
+| 2026-09-08 | 实弹回归 | 真实 LLM 端到端 4 轮暴露并修复：①审批中断恢复缺口 → `RecoverApproved` 周期扫描（approved 未核销重入 / 终态搁浅 deny by default 收敛，§3.1 红线不回退）；②plan steps 契约错位（行动指南 JSON 假成功）→ Validate critical + RealRun fail-fast + heal-plan prompt 三层收紧；③协议容错补口（decision 自造枚举归一、结构位全角标点、对象形态字符串字段扁平化）；④存量 bug：`SetSessionFinalReport` 硬写 succeeded 使失败会话标成成功——已改只写报告。验收标准不新增，以上均为既有验收项的实现修正 |
+| 2026-09-08 | WP-E2 | obsx stage + `/metrics`（会话/审批/LLM tokens，事件订阅驱动零侵入）+ logredact 日志脱敏落地；Prometheus 抓取与指标命名以 `internal/metrics` 为准 |
+| 2026-09-08 | WP-E1 | 四工具灰度②③④⑤均为"治理就绪"形态（评审文档+宿主侧灾难黑名单+用例齐）；实弹绑定需 kyaiops-tools 侧 `_safety_gate` 分级落地与麒麟机复验（E-1 验收的实弹记录部分） |

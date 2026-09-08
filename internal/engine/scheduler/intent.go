@@ -16,10 +16,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// errFallback router 低置信/解析失败信号——由 Classify 捕获后落关键词兜底。
-var errFallback = errors.New("intent: 低置信或解析失败，落关键词兜底")
-
-// minLLMConfidence LLM 分类置信度门槛（与 agentkit Config.MinConfidence 保持一致）。
+// minLLMConfidence LLM 分类置信度门槛（由 agentkit Classify 自守：未达门槛返回错误）。
 const minLLMConfidence = 0.6
 
 // 路由目标（Phase① 拓扑内存在的节点；其余目标由路由表驱动、调度器通用直派）。
@@ -71,7 +68,6 @@ type IntentRouter struct {
 	router    *agentkitrouter.Router
 	table     *agents.RoutingTable
 	llmByPath map[string]llmTarget
-	minConf   float64 // LLM 分类置信度门槛（只取 Classify 时不经过 router.Do 的门槛，需自守）
 }
 
 // NewIntentRouter 构造；chatModel 为 nil 时确定性路径直判。
@@ -80,7 +76,7 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 	if tbl == nil {
 		return nil, errors.New("intent: 缺少路由表（registry 未加载 agents.yaml）")
 	}
-	ir := &IntentRouter{table: tbl, llmByPath: map[string]llmTarget{}, minConf: minLLMConfidence}
+	ir := &IntentRouter{table: tbl, llmByPath: map[string]llmTarget{}}
 	// LLM 路由面同源生成：条目有路由词或描述即生成一条 Route（名称=slug 尾段，唯一性已在表校验保证）。
 	var routes []agentkitrouter.Route
 	for _, e := range tbl.Entries() {
@@ -115,11 +111,7 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 		Model:         chatModel,
 		ModelName:     "intent",
 		Routes:        routes,
-		MinConfidence: minLLMConfidence,
-		// 低置信/解析失败：返回 errFallback，由 Classify 落确定性兜底路径。
-		Fallback: func(ctx context.Context, input string, reason string) (string, error) {
-			return "", errFallback
-		},
+		MinConfidence: minLLMConfidence, // 门槛由 Classify 自守（低置信/未知名返回错误）
 	})
 	if err != nil {
 		return nil, err
@@ -144,11 +136,11 @@ func (r *IntentRouter) Classify(input string) Decision {
 	if d, ok := r.classifyDisambig(lower); ok {
 		return d
 	}
-	// LLM 语义选路：门槛自守（agentkit 的置信度门槛在 Do()，我们只取 Classify）；
-	// 未达门槛/解析失败/未知名 → 落确定性兜底。
+	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
+	// 错误，此处 err != nil 一律落确定性兜底路径。
 	if r.router != nil {
 		dec, err := r.router.Classify(context.Background(), input)
-		if err == nil && dec.Confidence >= r.minConf {
+		if err == nil {
 			if t, ok := r.llmByPath[dec.Route]; ok {
 				return Decision{Priority: t.priority, Target: t.slug,
 					Reason: fmt.Sprintf("llm 分类 conf=%.2f %s", dec.Confidence, dec.Reason), Source: "llm"}

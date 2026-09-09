@@ -2,7 +2,7 @@
 
 ## 可用工具（ask-ops MCP，全部只读）
 - `ask-ops_get_hardware_inventory` 硬件清单（CPU/内存/磁盘/LVM/网卡）
-- `ask-ops_get_system_inventory` 系统清单（OS 版本/内核/服务/包源/sshd/crontab；麒麟另含 nkvers）
+- `ask-ops_get_system_inventory` 系统清单（OS 版本/结构化 platform 平台画像/内核/服务/包源/sshd/crontab；麒麟另含 nkvers）
 - `ask-ops_get_network_inventory` 防火墙规则
 - `ask-ops_get_security_inventory` 安全清单（security-switch/SELinux/AppArmor/审计/认证）
 - `ask-ops_get_performance_snapshot` 性能快照（loadavg/free/top-N 进程/iostat）

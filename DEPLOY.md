@@ -1,9 +1,10 @@
-# bianque 部署（麒麟 standalone）
+# bianque 部署（Linux standalone）
 
 ## 1. 产物
 `make release-standalone` 产出 bin/release/{bianque-linux-arm64,amd64}（**内嵌 React 控制台**，
 构建前置：本机 pnpm，Makefile 自动执行 console-build）+ sha256sums.txt。**免 CGO、静态链接**，
-拷入麒麟即可运行。无 node 环境时 `go build` 亦可编译（控制台回退单文件页）。
+拷入目标 Linux 主机（Ubuntu/CentOS/麒麟 V10/openEuler 等，x86_64/aarch64）即可运行。
+无 node 环境时 `go build` 亦可编译（控制台回退单文件页）。
 
 ## 2. 目录约定（/opt/bianque）
 ```

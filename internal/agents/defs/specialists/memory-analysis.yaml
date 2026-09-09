@@ -7,6 +7,7 @@ status: active
 temperature: 0.1
 max_iterations: 10
 prompt_file: specialists/memory-analysis.md
+prompt_includes: [shared/platform-matrix.md]
 tools:
   - server: ask-ops
     allow: []          # 空 = ask-ops 全部只读采集工具

@@ -7,6 +7,7 @@ status: active
 temperature: 0.1
 max_iterations: 15
 prompt_file: workflow/perf-tuning.md
+prompt_includes: [shared/platform-matrix.md]
 approval_subject: true
 tools:
   - server: ask-ops

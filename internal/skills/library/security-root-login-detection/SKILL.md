@@ -1,6 +1,6 @@
 ---
 name: security-root-login-detection
-description: 检测银河麒麟(Kylin Linux)服务器中Root账户登录行为，识别Root远程登录、异常时间登录、未知来源IP登录及违反安全策略的登录风险，并提供风险分析与处置建议。
+description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中Root账户登录行为，识别Root远程登录、异常时间登录、未知来源IP登录及违反安全策略的登录风险，并提供风险分析与处置建议。
 compatibility: opencode
 ---
 
@@ -15,7 +15,7 @@ compatibility: opencode
 
 ## 技能描述
 
-负责分析麒麟服务器 Root 账户登录情况，识别 Root 远程登录、异常时间登录、未知来源 IP 登录及违反安全策略的登录行为，并完成风险评估。
+负责分析 Linux 服务器（Ubuntu/CentOS/麒麟 V10/openEuler 等）的 Root 账户登录情况，识别 Root 远程登录、异常时间登录、未知来源 IP 登录及违反安全策略的登录行为，并完成风险评估。分析前先按 /etc/os-release 判定目标平台。
 
 ---
 
@@ -59,7 +59,7 @@ compatibility: opencode
 - `read_file(path="/etc/ssh/sshd_config")` → 完整 SSH 配置（LoginGraceTime、MaxAuthTries 等）
 - `collect_filesystem(path="/etc/ssh")` → sshd_config 权限/属主
 - `collect_service_info(service_name="sshd.service")` → sshd 是否 active/enabled
-- **麒麟 security-switch 上下文核查**：麒麟 V10 为 KYSEC 安全架构（security-switch 执行控制）。`list_directory` 探测 /etc/kylin-security、/etc/security 等目录，`read_file`/`grep_file` 检视 security-switch 相关配置，识别 strict/custom/selinux 等安全模式；strict 模式下认证与写操作受 KYSEC 管控，Root 登录判定需结合该上下文
+- **安全模块上下文核查（按目标平台）**：麒麟 V10 为 KYSEC 安全架构（security-switch 执行控制）——`list_directory` 探测 /etc/kylin-security、/etc/security 等目录，`read_file`/`grep_file` 检视 security-switch 相关配置，识别 strict/custom/selinux 等安全模式；CentOS/openEuler 以 `getenforce` 取 SELinux 状态；Ubuntu 以 `aa-status` 取 AppArmor 状态。受管控（如 KYSEC strict）时认证与写操作受安全模块管控，Root 登录判定需结合该上下文；无法确认模块状态时标注"需人工核查"
 
 提取：登录时间、登录来源 IP、登录方式（密码/密钥）、登录结果（成功/失败）。
 
@@ -77,7 +77,7 @@ compatibility: opencode
 
 识别：
 
-- Root 远程登录（PermitRootLogin=yes/prohibit-password 且有远程登录记录）——**先结合 security-switch 模式**：strict 模式下 Root 登录受 KYSEC 管控，评分可适度降级并标注"KYSEC 严格模式管控中"；无法确认 security-switch 模式时标注"需人工核查"
+- Root 远程登录（PermitRootLogin=yes/prohibit-password 且有远程登录记录）——**先结合目标平台安全模块状态**：受管控（如 KYSEC strict 模式）时 Root 登录受安全模块管控，评分可适度降级并标注管控来源（如"KYSEC 严格模式管控中"）；无法确认安全模块状态时标注"需人工核查"
 - 未知来源登录
 - 异常时间登录
 - 公网登录
@@ -93,7 +93,7 @@ compatibility: opencode
 - 登录方式
 - 登录时间
 - 登录频率
-- 麒麟 security-switch 安全模式（strict/custom/selinux 等，KYSEC 管控情况）
+- 目标平台安全模块状态（SELinux/KYSEC/AppArmor 管控情况）
 
 ---
 

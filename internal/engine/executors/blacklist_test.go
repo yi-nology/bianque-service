@@ -27,6 +27,18 @@ func TestScreenSteps(t *testing.T) {
 		"yum remove openssh-server",
 		"dnf erase kernel-core",
 		"find / -name '*.log' -delete",
+		// 包灾难 Debian 系 + rpm -e（多平台补口）
+		"apt-get remove openssh-server",
+		"apt purge systemd",
+		"apt-get -y remove libc6",
+		"dpkg -r openssh-server",
+		"dpkg --purge sudo",
+		"rpm -e --nodeps systemd",
+		// 防火墙失防（两族）
+		"iptables -F",
+		"iptables --flush",
+		"nft flush ruleset",
+		"ufw disable",
 		// 灰度④（config_manager）：配置面灾难
 		"echo 'tmpfs /tmp tmpfs defaults 0 0' > /etc/fstab",
 		"cp /etc/fstab /etc/fstab.bak && sed -i 's/^/#/' /etc/ssh/sshd_config",
@@ -58,6 +70,15 @@ func TestScreenSteps(t *testing.T) {
 		"systemctl status dbus",
 		"crontab -l",
 		"id root",
+		// 多平台补口的误拦面：常规安装/查询/单链路操作不拦
+		"apt-get update && apt-get install -y curl",
+		"apt autoremove -y",
+		"dpkg -i ./foo.deb",
+		"dpkg --remove-architecture i386",
+		"rpm -qa | grep openssh",
+		"iptables -L -n",
+		"ufw status",
+		"firewall-cmd --list-all",
 	}
 	for _, cmd := range safe {
 		if hit := ScreenSteps([]string{cmd}); len(hit) != 0 {
@@ -72,7 +93,8 @@ type fakeShell struct{ calls *int }
 func (f fakeShell) Info(_ context.Context) (*schema.ToolInfo, error) { return nil, nil }
 func (f fakeShell) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (string, error) {
 	*f.calls++
-	return "ok", nil
+	// 契约形态返回：RealRun 以 success/exit_code 判定成败，纯文本视为不可解析（防假成功）
+	return `{"content":[{"type":"text","text":"{\"success\": true, \"data\": {\"stdout\": \"ok\", \"exit_code\": 0}}"}]}`, nil
 }
 
 // RealRun fail-fast：非命令形态步骤（指南 JSON/【条目】）拒绝执行且不触碰 shell（实弹：假成功教训）。

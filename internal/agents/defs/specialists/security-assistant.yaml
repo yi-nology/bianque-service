@@ -8,6 +8,7 @@ status: active
 temperature: 0.1
 max_iterations: 11
 prompt_file: specialists/security-assistant.md
+prompt_includes: [shared/platform-matrix.md]
 skills:
   - security-ssh-attack
   - security-process-detection

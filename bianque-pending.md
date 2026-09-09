@@ -4,7 +4,57 @@
 > 计划基准：`docs/PHASE3_PLAN.md`（v3.0）｜完成度门禁：`docs/DONE_CHECKLIST.md`。
 > 红线（不回退即通过）：执行单点边、token 一次性、超时 deny by default、巡检/注入零执行、L4 双确认。
 
-## 已完成（本次恢复会话，2026-09-08）
+## 已完成（2026-09-08 深夜 · 全面整改批次：审查发现项全部修复，e2e 33/33 + make check 全绿）
+
+| 项 | 内容 |
+|---|---|
+| 双跑竞态 | Create 不再直起编排 goroutine（输入落 PendingInput，dispatcher 唯一拉起）；HandleTask 入口 created→running 迁移结果必查（零行即退出）——认领与迁移双互斥 |
+| panic 兜底 | HandleTask 顶层 recover→失败收敛（报告/状态/审计事件落盘，进程存活）；notifier 推送 goroutine 同样 recover |
+| 真执行超时 | runner.WithTimeout 导出并套用到 toolsForServer（shell_execute 120s 请求级超时）；runner 池未装配时不再 nil 解引用 |
+| 审批身份（D-2） | auth 中间件重写：自校验 Bearer JWT（JWTParse，缺 exp 400 拒），sub 注入 `bianque.operator` 上下文；Decide/Cancel 的 operator 一律取 token（请求体字段废弃）；`interactive-user` 假身份退役 |
+| statemachine 接线 | repo.TransitionStep 前置 MustTransition 硬守卫；修 created→succeeded 非法转移（verify 环节改两段）；审批环节迁移失败落 failed 终态；AwaitDecision 失败不再发布伪造 decided 事件；新增 cancelled 状态与 waiting_approval→cancelled 转移 |
+| 恢复语义 | 新增 RecoverInterrupted：running 会话事件静默 >10min（owner 空/本副本）→ 事务化收敛 failed（deny by default，不自动重跑）；终结路径 FinalizeSession 单事务（报告+状态） |
+| 会话取消 API | POST /sessions/:id/cancel（IDL→hz 生成）：created/waiting_approval 直接 cancelled（审批单同步取消）、running 协作式（编排 ctx 中止）；cluster 他副本 409；cancelled 可注入续跑（A22/A23 实弹） |
+| 事件管道 | 发布点同步落库拿 bq_event 自增 ID→Broadcast（唯一游标空间，跨重启/跨副本成立）；NewWithSeq 播种机制与 event-writer 订阅者退役；SSE 先订阅后回放（补窗口缺口）+ 1s PG 轮询兜底（跨副本可读）；落库失败响亮告警并放弃广播 |
+| 密钥治理 | conf 支持 BQ_APPROVAL_SECRET/BQ_PG_DSN/BQ_JWT_SECRET/BQ_NATS_URL 环境覆盖；启动时对仓库示例 secret 告警 |
+| scriptvalidate | 修复 py/python 通道错位（python 脚本此前 100% fail）；已知绕过面（旗标换序/引号/变量间接/base64 管道）登记未修——正则黑名单本就是第二层防线 |
+| 工程化 | ekit 本地 replace 撤除（v0.27.2 版本化拉取）；agentkit replace 暂留（依赖未提交的 EventReasoning/Args，待其打标 v0.8.4 后撤）；.golangci.yml（v2）+ make lint（0 issues）；cover-gate（internal ≥58%，现 60.2%）；Makefile check 聚合 lint+gate；.gitea/workflows/ci.yml（需配 PRIVATE_MODULE_NETRC secret） |
+| 测试补齐 | scriptvalidate 22 子测/auth 100% 覆盖/eventbus 100% 覆盖（-race 干净）；e2e 新增 A21 错误路径/A22 取消/A23 取消续跑/A24 鉴权；修复脚本 `\$` 转义导致的空转断言；DONE_CHECKLIST §1 漂移勘误 |
+| 杂项 | intent Classify 接会话 ctx+60s 超时；审批 AfterFunc 决策后 Stop；randChars 拒绝采样消模偏差；joinArgs 单引号转义；truncate/mustJSON 收敛 strutil/repo；死代码清理（Lease/EventStepFinished/walkNormalize 不可达分支/aggregate seen）；CaseStep json tag 修复；bus Dropped 指标暴露；前端 ErrorBoundary/色表唯一出处/getText 401/决策 note/vitest 6 用例 |
+
+## 遗留（本次整改明确不做，按优先级）
+
+1. **agentkit replace 撤除**：需先把 EventReasoning/Args 提交并打标（建议 v0.8.4），撤 replace 后改版本化依赖。
+2. **cluster 跨副本 running 恢复**：RecoverInterrupted 只回收 owner 空/本副本的会话；他副本死亡遗留的 running 会话需租约级回收（随 C3/C-6 后段）。
+3. **scriptvalidate 黑名单绕过面**：正则逐行扫描可被旗标换序/引号包裹/变量间接/base64 管道绕过——产品定位为第二层防线（server 端 safety 门为主），如需收紧改语义解析。
+4. **e2e 脚本工程性**：仍是 sleep 同步 + 端口/路径硬编码，未上 shellcheck；CI runner 需 python3/sqlite3。
+5. **前端 eslint**：vitest 已接（pnpm test），lint 未接。
+6. 巨函数拆分（walkNormalize/LoadRoutingTable）、biz handler 直连 repo 的分层收敛：低优。
+
+## 已完成（2026-09-09 凌晨 · 第二轮深挖：自审上轮改动 + 薄弱面加固，e2e 36/36 + make check 全绿）
+
+| 项 | 内容 |
+|---|---|
+| 取消语义竞态（自审发现） | 上一轮取消 API"先改库再发信号"留有"状态已 cancelled 但流程仍在执行"窗口（恰逢审批刚被批准时执行段会照常跑完）——改为信号先行；并用 `WithCancelCause` + `ErrUserCancelled` 区分用户取消与进程停机：用户取消落 cancelled 终态，**停机不落终态**留给恢复循环按搁浅语义收敛（此前停机会被误标失败） |
+| LastEventAt PG 方言 bug（自审发现） | COALESCE 哨兵 `'0000-00-00 00:00:00'` 在 PostgreSQL 非法——cluster 模式恢复扫描会直接报错；改 `sql.NullTime` 承接 NULL |
+| 输入校验 | input ≤ 8000 字节（此前超大请求体直落 PendingInput 文本列并进 prompt）、entry ∈ incident\|patrol\|query、host 主机名/IP 字符集白名单（host 未约束即下发 MCP 工具参数）；e2e A21 补 3 个负例 |
+| scriptvalidate 危险扫描收紧 | 此前可绕过形态已覆盖：旗标换序（`-fr`/`--recursive`）、分写旗标（`-f -r`）、引号包裹目标、关键系统子目录（/etc /usr /var 等）、任意来源管道进 shell（base64 解码执行/curl\|bash 特例泛化）；良性边界（sha256sum/awk/非关键目录）测试锁定 |
+| llm mock 并发安全 | mockReply 全局变量加 RWMutex（e2e 与单测并发场景）；顺手修掉自引入的 MockReply 递归（stress 测试抓到的真 FAIL，非 flake） |
+| 死代码清理 | repo.MaxEventID（NewWithSeq 撤除后无引用）删除 |
+| e2e 加固 | EXIT trap 进程回收兜底（此前中途失败泄漏后台服务）；`-mint` 参数位置无关化 |
+| 文档同步 | README（取消端点/operator 语义/入参约束/BQ_* 环境变量）；CHANGELOG 整改批次条目；PHASE3_PLAN §7 偏差回写 |
+
+## 已完成（2026-09-09 晨 · 第三轮深挖：性能索引 + 取消时序残余漏洞 + 审计脱敏，e2e 36/36 + make check 全绿，覆盖率 59.5%→62.5%）
+
+| 项 | 内容 |
+|---|---|
+| 热查询列补索引 | 四张表此前只有 status/type 有索引——bq_event.session_id（SSE 每连接每秒轮询的唯一过滤键，表只增不减）、bq_case_step.session_id、bq_approval.session_id、session.case_id（报告查询）、approval(case_id,plan_hash) 复合（防重提查询）；gorm tag 声明，AutoMigrate 双方言自动建 |
+| 取消时序残余漏洞（单测抓到） | 取消发生在最后一个 LLM 调用之后时流程"成功"返回——降级占位报告会覆盖取消报告、succeeded 事件误导审计：成功尾段补 ErrUserCancelled 检查。**连带发现并修复：取消收敛路径用已取消的编排 ctx 写库，GORM 直接中止查询，终态根本写不进去**（生产表现为用户取消后会话卡 running 10 分钟）——终态写入改 detachedCtx（recoverPanic 同步加固） |
+| 审计载荷脱敏 | tool_call 参数/tool_result 文本常含连接串、webhook key、Bearer——此前直接落 bq_event 并推 SSE。logredact 新增 RedactValue 递归脱敏，接入 scheduler.pub 与 approval_svc.emit 两个发布点（审计面与日志同一标准，§3.7） |
+| 测试补齐 | console 路径穿越守卫钉住（穿越形态绝不 200，双层防御：路由清洗 404 + handler 守卫）；conf.validate 表驱动（cluster 三要素/auth secret/方言分支）+ env 覆盖测试；scheduler 取消时序单测（blocking model，正是它抓到 ctx 写库 bug） |
+| 小项 | approval mustJSON 收敛到 repo.MustPayload；ListSessions handler 改走 service 层（不再直连 repo） |
+
+## 已完成（2026-09-08 早·恢复会话）
 
 | 项 | 内容 | 提交 |
 |---|---|---|
@@ -36,11 +86,11 @@
 3. **N-1 真实 IM 实弹联调**
    结构已落地（卡片/回链/决策后状态卡），需真实企微/钉钉/飞书 webhook（或 octopus raw 网关）验证：L2+ 审批单 5s 内收卡、点决策链接深链直达、决策后收状态卡。
 
-4. **E-1 四工具实弹绑定（麒麟目标机）**
-   灰度②③④⑤（file/package/config/system_manager）当前为"治理就绪"形态：宿主侧黑名单 + 评审文档齐；实弹绑定需 (a) kyaiops-tools 侧 `_safety_gate` 对应分级落地（config 认证面 HIGH、system mask/账户 HIGH），(b) 麒麟机复验后勾选治理文档"实弹记录"。
+4. **E-1 四工具实弹绑定（目标 Linux 机）**
+   灰度②③④⑤（file/package/config/system_manager）当前为"治理就绪"形态：宿主侧黑名单 + 评审文档齐；实弹绑定需 (a) kyaiops-tools 侧 `_safety_gate` 对应分级落地（config 认证面 HIGH、system mask/账户 HIGH），(b) 目标机复验后勾选治理文档"实弹记录"。
 
 5. **E-3 真机交付验收记录**
-   systemd unit + DEPLOY.md 已备（5568dfa）；缺麒麟实机上 A1/A12/A16 三用例 + 资源门槛（空载 RSS<150MB）的执行记录。
+   systemd unit + DEPLOY.md 已备（5568dfa）；缺目标 Linux 实机上 A1/A12/A16 三用例 + 资源门槛（空载 RSS<150MB）的执行记录。
 
 6. **K-2 Milvus 可插拔（可延后）**
    案例量 >500 再启用（R5）；KnowledgeService 换绑 Milvus 后端 + 检索不回退对照用例集。控制台知识检索页随此项（需后端检索 API）。
@@ -64,7 +114,7 @@ make release-standalone  # 双平台交叉编译（内嵌控制台）+ sha256
 | 会话取消 API | 状态机有 cancelled 终态，但无任何 HTTP 端点能取消 running/waiting_approval 会话（用户只能等超时） | 建议补：POST /sessions/:id/cancel |
 | running 搁浅恢复 | RecoverApproved 只管 waiting_approval；进程死于 running 的会话重启后无人认领 | 恢复语义扩展 |
 | 审批 pending 期间崩溃 | 恢复不介入 pending（正确）；但重启后用户补批准 → 恢复循环 30s 宽限后会自动接管执行 ✅ 已实测闭环 | 已验证 |
-| E1 四工具实弹绑定 | file/config/package/system_manager 在执行路径零引用——RealRun 只用 shell_execute；灰度=治理就绪而非已开放 | 待麒麟机 + _safety_gate |
+| E1 四工具实弹绑定 | file/config/package/system_manager 在执行路径零引用——RealRun 只用 shell_execute；灰度=治理就绪而非已开放 | 待目标机 + _safety_gate |
 | C3 MCP HTTP 化 | conf.MCPServer 无 url 字段；stdio server 串行阻塞（多 agent 共享一 server 互相拖慢）为架构级限制 | Phase③ 后段 |
 | K2 Milvus 可插拔 | 零代码 | 案例量 >500 再启 |
 | 知识检索 API + 控制台知识页 | 知识库仅 agent 工具可用，无 HTTP 端点 | 随 K2 |

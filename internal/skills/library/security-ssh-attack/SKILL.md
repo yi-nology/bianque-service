@@ -1,6 +1,6 @@
 ---
 name: security-ssh-attack
-description: 检测银河麒麟(Kylin Linux)服务器中的SSH暴力破解、密码猜测、凭据填充等攻击行为，识别异常登录模式及持续攻击，并提供风险分析与处置建议。
+description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中的SSH暴力破解、密码猜测、凭据填充等攻击行为，识别异常登录模式及持续攻击，并提供风险分析与处置建议。
 compatibility: opencode
 ---
 
@@ -15,7 +15,7 @@ compatibility: opencode
 
 ## 技能描述
 
-负责检测银河麒麟（Kylin Linux）服务器是否存在 SSH 暴力破解、密码猜测、凭据填充等攻击行为。
+负责检测 Linux 服务器（Ubuntu/CentOS/麒麟 V10/openEuler 等）是否存在 SSH 暴力破解、密码猜测、凭据填充等攻击行为。分析前先按 /etc/os-release 判定目标平台。
 
 通过分析 SSH 认证日志，识别异常登录模式、攻击来源及持续攻击行为，结合 Rule Engine 与大模型完成风险分析，并在获得用户确认后执行自动化安全处置。
 
@@ -65,7 +65,7 @@ compatibility: opencode
 
 如需要，`grep_file(path="/etc/ssh/sshd_config", keyword="MaxAuthTries")` 获取 SSH 加固配置。
 
-**麒麟 security-switch 上下文核查**：麒麟 V10 为 KYSEC 安全架构（security-switch 执行控制）。`list_directory` 探测 /etc/kylin-security、/etc/security 等目录，`read_file`/`grep_file` 检视 security-switch 相关配置，识别 strict/custom/selinux 等安全模式；strict 模式下认证与写操作受 KYSEC 管控，攻击判定需结合该上下文。
+**安全模块上下文核查（按目标平台）**：麒麟 V10 为 KYSEC 安全架构（security-switch 执行控制）——`list_directory` 探测 /etc/kylin-security、/etc/security 等目录，`read_file`/`grep_file` 检视 security-switch 相关配置，识别 strict/custom/selinux 等安全模式；CentOS/openEuler 以 `getenforce` 取 SELinux 状态；Ubuntu 以 `aa-status` 取 AppArmor 状态。受管控（如 KYSEC strict）时认证与写操作受安全模块管控，攻击判定需结合该上下文；无法确认模块状态时标注"需人工核查"。
 
 ---
 
@@ -84,7 +84,7 @@ compatibility: opencode
 - 高频失败登录
 - 多账户攻击
 - 多来源攻击
-- 攻击成功前的大量失败记录——**先结合 security-switch 模式**：strict 模式下认证受 KYSEC 管控，登录失败/锁定行为可能由 KYSEC 策略产生，评分可适度降级并标注"KYSEC 严格模式管控中"；无法确认 security-switch 模式时标注"需人工核查"
+- 攻击成功前的大量失败记录——**先结合目标平台安全模块状态**：受管控（如 KYSEC strict 模式）时认证行为可能由安全模块策略产生，评分可适度降级并标注管控来源（如"KYSEC 严格模式管控中"）；无法确认安全模块状态时标注"需人工核查"
 
 ---
 
@@ -99,7 +99,7 @@ compatibility: opencode
 - 是否涉及多个账户
 - 是否存在成功登录
 - 来源 IP 风险
-- 麒麟 security-switch 安全模式（strict/custom/selinux 等，KYSEC 管控情况）
+- 目标平台安全模块状态（SELinux/KYSEC/AppArmor 管控情况）
 
 ---
 

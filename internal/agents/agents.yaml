@@ -35,10 +35,10 @@ agents:
   # P0 安全红线
   - slug: specialists/security-assistant
     route_priority: P0
-    route_keywords: [安全, 等保, CIS, 合规, 入侵, 暴力破解, 后门, 挖矿, 漏洞, root登录, 基线, 安全基线, 安全巡检, 安全检测, 风险评估, 弱口令, sudo提权, SELinux]
+    route_keywords: [安全, 等保, CIS, 合规, 入侵, 暴力破解, 后门, 挖矿, 漏洞, root登录, 基线, 安全基线, 安全巡检, 安全检测, 风险评估, 弱口令, sudo提权, SELinux, KYSEC, AppArmor]
     route_group: security
     domain: [安全, CVE, 等保, CIS]
-    symptoms: [入侵, 异常登录, 漏洞, 弱口令, 暴力破解, sudo, SELinux, PAM, SSH]
+    symptoms: [入侵, 异常登录, 漏洞, 弱口令, 暴力破解, sudo, SELinux, KYSEC, AppArmor, PAM, SSH]
 
   # P1 主流程入口
   - slug: workflow/system-patrol

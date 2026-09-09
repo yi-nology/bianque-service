@@ -10,4 +10,4 @@ file_manager 提供受控的文件读取/写入/移动。与 shell_execute 不�
 3. 仅 heal-execute 在审批通过后调用；写入范围限业务目录，/etc /boot /boot/efi 禁写。
 
 ## 实弹记录
-- [ ] 待麒麟目标机复验（容器环境文件系统语义受限）
+- [ ] 待目标 Linux 机复验（容器环境文件系统语义受限）

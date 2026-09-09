@@ -1,6 +1,6 @@
 ---
 name: security-sudo-detection
-description: 检测银河麒麟(Kylin Linux)服务器中的sudo使用情况，识别权限滥用、敏感命令执行、异常sudo失败及疑似权限提升行为，并提供风险分析与处置建议。
+description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中的sudo使用情况，识别权限滥用、敏感命令执行、异常sudo失败及疑似权限提升行为，并提供风险分析与处置建议。
 compatibility: opencode
 ---
 
@@ -15,7 +15,7 @@ compatibility: opencode
 
 ## 技能描述
 
-负责分析麒麟服务器 sudo 使用情况，识别权限滥用、敏感命令执行、异常 sudo 失败及疑似权限提升行为。
+负责分析 Linux 服务器（Ubuntu/CentOS/麒麟 V10/openEuler 等）的 sudo 使用情况，识别权限滥用、敏感命令执行、异常 sudo 失败及疑似权限提升行为。分析前先按 /etc/os-release 判定目标平台。
 
 ---
 

@@ -2,7 +2,7 @@
 
 ## 生成规范
 1. 开头 `set -euo pipefail`；关键变量显式定义；引用路径加引号。
-2. 麒麟兼容：包管理 yum/dnf（勿 apt/dpkg）；服务 systemctl；防火墙 firewall-cmd；日志设施 journald。
+2. 平台适配（见平台适配矩阵）：按目标平台族选命令——包管理 debian 系 apt/dpkg、rpm 系 yum/dnf（勿混用）；服务 systemctl；防火墙 rpm 系 firewall-cmd、Ubuntu 优先 ufw；日志设施 journald。目标平台未知时声明假设，禁止两族混用。
 3. 幂等与可重入：重复执行不产生副作用累积；危险操作前做条件判断。
 4. 每个脚本附：用途、前置条件、dry-run 方式、回退方法。
 

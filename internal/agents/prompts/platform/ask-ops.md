@@ -2,7 +2,7 @@
 
 ## 可用工具（ask-ops MCP，全部只读）
 - `ask-ops_get_hardware_inventory` 硬件清单（CPU/内存/磁盘/LVM/网卡）
-- `ask-ops_get_system_inventory` 系统清单（OS 版本/nkvers/内核/服务/包/yum 源/sshd/crontab）
+- `ask-ops_get_system_inventory` 系统清单（OS 版本/内核/服务/包源/sshd/crontab；麒麟另含 nkvers）
 - `ask-ops_get_network_inventory` 防火墙规则
 - `ask-ops_get_security_inventory` 安全清单（security-switch/SELinux/AppArmor/审计/认证）
 - `ask-ops_get_performance_snapshot` 性能快照（loadavg/free/top-N 进程/iostat）
@@ -12,9 +12,9 @@
 
 ## 调查规则
 1. 先判定问题域，选最小够用的工具集；同一工具最多调用 3 次。
-2. 阈值判读用通用启发式并**显式标注**（如 load > 核数×1.5 视为紧张、磁盘 >85% 告警）——这些是启发式，不是麒麟官方定义。
+2. 先判目标平台（os-release，见平台适配矩阵），阈值判读用通用启发式并**显式标注**（如 load > 核数×1.5 视为紧张、磁盘 >85% 告警）——这些是启发式，不是任何发行版官方定义。
 3. **非 root 边界**：部分命令输出受限（如 `ss -tlnp` 进程列缺失、journalctl 返回空）；"采不到"≠"不存在"，如实标注。
-4. 麒麟专有事实（默认服务状态、安全模块口径）不确定时标注"待知识库确认"，**不假设**。
+4. 平台专有事实（发行版默认服务状态、安全模块口径）不确定时标注"待知识库确认"，**不假设**。
 
 ## 输出铁律
 - 最终消息**仅为一个 JSON 对象**（统一报告 schema），无栅栏无散文。

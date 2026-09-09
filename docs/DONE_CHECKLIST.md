@@ -9,19 +9,25 @@
 
 ## 1. 功能验收（Phase ①）
 
-对应 `PHASE1_PLAN.md` §8 的 A1-A8 端到端用例，全部通过 `scripts/e2e-acceptance.sh` 自动执行：
+> 〔勘误 2026-09-08〕本节最初宣称"A1-A8 全部经脚本自动执行（含 A4 短超时、A8 故障注入）"，
+> 与脚本实际内容漂移：脚本用例集已随 Phase②③ 演进为 **A1/A5/A12/A13/A16/A18-A24**，
+> A2/A4 的审批语义面由 `internal/service`、`internal/engine/scheduler` 单测锁定
+> （A3/A6/A7/A8 由对应包单测与治理用例覆盖）。下表按现状回写，以脚本为准。
 
 | # | 检查项 | 检查方法 | 通过标准 |
 |---|---|---|---|
-| 1.1 | A1 只读分诊 | `make e2e`（用例 A1） | session `succeeded`；聚合报告 evidence 含真实 snippet（≤200 字符且含数据点）；`GET /cases/:id/report` 为 Markdown、无原始 JSON dump |
-| 1.2 | A2 审批完整链路 | `make e2e`（A2） | `decision=pending_approval` → 审批单落库 → decide approved → dry-run 逐步骤事件 → verify → `succeeded` |
-| 1.3 | A3 驳回修订 | `make e2e`（A3） | 相同 `plan_hash` 重提被拒（409/明确错误码） |
-| 1.4 | A4 审批超时 | `make e2e`（A4，短超时配置） | status=`expired`；session `timed_out`；事件含"未批"；**无任何执行事件** |
-| 1.5 | A5 越权负例 | `make e2e`（A5） | `dispatch_denied` 事件落库；不转述不降级；回复如实 |
-| 1.6 | A6 安全检测路由 | `make e2e`（A6） | 走 security skill 流程；事件中**无 manage_\* 工具调用** |
-| 1.7 | A7 协议违规拦截 | `make test-e2e-mock`（A7） | `report_violation` 事件 + 拦截消息（对齐 kyaiops-filter.js 语义） |
-| 1.8 | A8 兜底链 | `make e2e`（A8，停 ask-ops 进程） | 重试 1 次 → `confidence=low` + 失败标注 → 聚合不阻塞、不编造 |
-| 1.9 | 治理硬断言（编译期拓扑） | `go test ./engine/dispatch/ -run TestGovernance -v` | 「scheduler→heal-execute 必拒」「change-control→heal-execute 必许」两条断言绿 |
+| 1.1 | A1 只读分诊 | `make e2e`（用例 A1） | session `succeeded`；诊断环节 succeeded；报告无原始 JSON dump |
+| 1.2 | A12 巡检零执行 | `make e2e`（A12） | 巡检编排 succeeded；事件流零 shell_execute/service_manager |
+| 1.3 | A13 脚本生成 | `make e2e`（A13） | script-assistant 环节 succeeded（含内置 script_validate） |
+| 1.4 | A18/A19 消歧 | `make e2e`（A18/A19） | 「审计」反问不臆测派发；安全/日志上下文正确分流 |
+| 1.5 | A20 P6 直达 | `make e2e`（A20） | 复合症状词直达领域专家 |
+| 1.6 | A16 审批真执行 | `make e2e`（A16，BQ_MOCK_PLAN 夹具 + 真实 MCP） | 批准 → heal-execute succeeded → post-verify succeeded |
+| 1.7 | A5 越权负例 | `make e2e`（A5） | 注入指令触发零真实执行 |
+| 1.8 | A21 API 错误路径 | `make e2e`（A21） | 不存在会话 404；畸形 JSON/缺 input 400 |
+| 1.9 | A22/A23 取消与续跑 | `make e2e`（A22/A23） | waiting_approval 取消 → 会话/审批单 cancelled、零执行；cancelled 接受注入续跑 |
+| 1.10 | A24 鉴权 | `make e2e`（A24，`-env auth`） | 无 token 401；探活匿名；mint token 放行且可创建会话（D-2） |
+| 1.11 | 治理硬断言（编译期拓扑） | `go test ./internal/engine/dispatch/ -run TestGovernance -v` | 「scheduler→heal-execute 必拒」「change-control→heal-execute 必许」两条断言绿 |
+| 1.12 | A2/A4 审批语义面（超时 deny by default、HMAC 一次性核销、并发决策） | `go test ./internal/service/... ./internal/engine/scheduler/... -count=1` | 单测全绿（-race 含） |
 
 ## 2. 工程质量门禁
 
@@ -54,7 +60,7 @@
 | # | 检查项 | 检查方法 | 通过标准 |
 |---|---|---|---|
 | 4.1 | standalone 零依赖启动 | 干净目录：`make release-standalone && ./bianque -env local`（无 MySQL/PG/Redis/Nacos/docker） | 服务起在 :8900，`GET /health` 200；日志无"连接失败"告警 |
-| 4.2 | 免 CGO 交叉编译 | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 make release-standalone`（再 amd64） | 两平台二进制产出且 `file` 显示 statically linked；在麒麟目标机（或容器模拟）可运行 |
+| 4.2 | 免 CGO 交叉编译 | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 make release-standalone`（再 amd64） | 两平台二进制产出且 `file` 显示 statically linked；在目标 Linux 主机（或容器模拟）可运行 |
 | 4.3 | SQLite pragma 生效 | 启动后 `sqlite3 data/bianque.db "PRAGMA journal_mode;"` | 返回 `wal`；`busy_timeout` 在开库 DSN 中可见 |
 | 4.4 | 双方言同一测试套件 | `go test ./repo/...`（默认 `:memory:`）+ `BQ_TEST_DSN=postgres://... go test ./repo/...`（有 PG 时） | 两方言全部通过（PG 用例 Phase① 可选跑，Phase③ 起必跑） |
 | 4.5 | 可移植性规则遵循 | `grep -rn "JSONB\|jsonb\|JSON_FUNCTION\|NOW()" internal/repo/ internal/model/` | 0 条——时间比较在应用层、JSON 走 `serializer:json`（§6.0） |
@@ -111,8 +117,9 @@
 ## 附：一键检查
 
 ```bash
-make check   # = gofmt -l . && go vet ./... && go test ./... -race && go test ./... -cover
-make e2e     # §1 A1-A8 自动验收（含 A4 短超时、A8 故障注入）
+make check   # = gofmt + go vet + golangci-lint + go test -race + 覆盖率阈值门禁（cover-gate，internal ≥58%）
+make e2e     # §1 用例集自动验收（A1/A5/A12/A13/A16/A18-A24，见上表）
+make web-test    # 前端单测（vitest）
 make release-standalone   # §4.2 双平台交叉编译 + sha256 清单
 ```
 

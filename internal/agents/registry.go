@@ -38,8 +38,9 @@ type AgentDef struct {
 	Layer           string      `yaml:"layer"` // primary|flow|expert|support|governance
 	Kind            string      `yaml:"kind"`  // engine|llm|stub
 	Temperature     float64     `yaml:"temperature"`
-	MaxIterations   int         `yaml:"max_iterations"` // agentrun.MaxIterations（原 steps 预算）
-	PromptFile      string      `yaml:"prompt_file"`    // kind=llm 必填（embed 内相对路径）
+	MaxIterations   int         `yaml:"max_iterations"`  // agentrun.MaxIterations（原 steps 预算）
+	PromptFile      string      `yaml:"prompt_file"`     // kind=llm 必填（embed 内相对路径）
+	PromptIncludes  []string    `yaml:"prompt_includes"` // 共享 prompt 段（embed 内相对路径，按序拼于主文件之后）
 	Skills          []string    `yaml:"skills"`
 	Tools           []ToolGrant `yaml:"tools"`
 	DispatchAllow   []string    `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
@@ -84,12 +85,17 @@ func LoadFS(maxDepth int) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	// kind=llm 的 prompt 必须存在于内嵌资产（缺失=启动失败）。
+	// kind=llm 的 prompt 及其 includes 必须存在于内嵌资产（缺失=启动失败）。
 	for slug := range reg.bySlug {
 		def := reg.bySlug[slug]
 		if def.Kind == KindLLM {
 			if _, err := fs.Stat(promptsFS, path.Join("prompts", def.PromptFile)); err != nil {
 				return nil, fmt.Errorf("%s: prompt_file 不存在: %s", def.Slug, def.PromptFile)
+			}
+			for _, inc := range def.PromptIncludes {
+				if _, err := fs.Stat(promptsFS, path.Join("prompts", inc)); err != nil {
+					return nil, fmt.Errorf("%s: prompt_includes 不存在: %s", def.Slug, inc)
+				}
 			}
 		}
 	}
@@ -116,6 +122,9 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 		}
 		if def.Kind == KindLLM && def.PromptFile == "" {
 			return nil, fmt.Errorf("%s: kind=llm 必须声明 prompt_file", def.Slug)
+		}
+		if def.Kind != KindLLM && len(def.PromptIncludes) > 0 {
+			return nil, fmt.Errorf("%s: prompt_includes 仅 kind=llm 支持", def.Slug)
 		}
 		if def.Kind == KindLLM && def.MaxIterations <= 0 {
 			return nil, fmt.Errorf("%s: kind=llm 必须声明正整数 max_iterations", def.Slug)
@@ -187,5 +196,13 @@ func (r *Registry) Prompt(slug string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取 prompt %s: %w", def.PromptFile, err)
 	}
-	return string(data), nil
+	prompt := string(data)
+	for _, inc := range def.PromptIncludes {
+		idata, err := promptsFS.ReadFile(path.Join("prompts", inc))
+		if err != nil {
+			return "", fmt.Errorf("读取 prompt include %s: %w", inc, err)
+		}
+		prompt += "\n\n---\n\n" + string(idata)
+	}
+	return prompt, nil
 }

@@ -1,6 +1,6 @@
 ---
 name: security-process-detection
-description: 检测银河麒麟(Kylin Linux)服务器中的疑似恶意进程、异常运行行为、疑似挖矿程序及后门行为，并提供风险分析与处置建议。
+description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中的疑似恶意进程、异常运行行为、疑似挖矿程序及后门行为，并提供风险分析与处置建议。
 compatibility: opencode
 ---
 
@@ -15,7 +15,7 @@ compatibility: opencode
 
 ## Skill职责
 
-负责分析银河麒麟（Kylin Linux）服务器当前运行进程，结合进程属性、资源占用、启动路径、父子进程关系、网络连接等信息，识别疑似恶意进程、疑似挖矿程序、疑似后门行为及其他异常运行行为。
+负责分析 Linux 服务器（Ubuntu/CentOS/麒麟 V10/openEuler 等）当前运行进程，结合进程属性、资源占用、启动路径、父子进程关系、网络连接等信息，识别疑似恶意进程、疑似挖矿程序、疑似后门行为及其他异常运行行为。分析前先按 /etc/os-release 判定目标平台。
 
 本 Skill 基于规则引擎（Rule Engine）与大模型（LLM）联合分析，不依赖病毒特征库，不得直接认定某进程为木马程序，而应依据检测证据进行综合判断。
 

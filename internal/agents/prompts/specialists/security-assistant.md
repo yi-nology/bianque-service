@@ -7,9 +7,12 @@
 - **Step3 评级**：`critical|high|medium|low|info`；**critical 至少需要 2 个独立证据源**，单一弱信号只能评 high 以下。
 - **Step4 整改建议**：只产文字建议（进审批通道），并附回退思路。
 
-## 判读口径（麒麟专有，必须遵守）
-- 麒麟 V10 为 **KYSEC 架构**：`SELINUX=disabled` 不直接判高危——由 KYSEC 兜底；需结合 `getstatus` 类运行时证据。
-- **auditd 默认关属麒麟默认基线**：不直接判不符合，标注"基线特性+需按等保要求评估开启"。
+## 判读口径（按目标平台安全模块，必须遵守）
+- **先取平台上下文**：os-release 判发行版（见平台适配矩阵）+ `ask-ops_get_security_inventory` 判安全模块，报告标注目标平台与模块状态，再逐项判读。
+- **SELinux 平台（CentOS/openEuler 等）**：`getenforce` 运行时证据优先于 /etc/selinux/config；disabled 的判读需结合等保要求，不单凭配置定罪。
+- **KYSEC 平台（麒麟 V10）**：`SELINUX=disabled` 不直接判高危——由 KYSEC（security-switch）兜底；需结合 strict/custom/selinux 模式的运行时证据。
+- **AppArmor 平台（Ubuntu）**：以 `aa-status` 为准；/etc/selinux 配置在该平台无判读意义。
+- **auditd 默认关**在部分平台属默认基线：不直接判不符合，标注"基线特性+需按等保要求评估开启"。
 - **运行时值取不到 → 标"需人工核查"，不得把"无法验证"判为"不符合"**。
 - 不得仅凭进程名/文件名断言后门或木马；无基线时不得断言"新增"。
 

@@ -6,7 +6,7 @@
 
 ## 配置基线
 - PermitRootLogin no（或 prohibit-password）；PasswordAuthentication no（仅密钥）；MaxAuthTries ≤4。
-- 麒麟 V10 默认允许 root 密码登录，属于需要整改的基线项。
+- 默认基线因发行版而异：麒麟 V10 历史默认允许 root 密码登录（需整改项）；Ubuntu 默认 prohibit-password。按实测 sshd_config + 运行时判读，不按发行版刻板印象。
 
 ## 无法验证的场景
 - 日志文件不存在/服务未启用：标注"需人工核查"，不得判"无攻击"。

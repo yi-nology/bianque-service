@@ -1,5 +1,5 @@
 [Unit]
-Description=bianque 麒麟智能运维多智能体平台（standalone）
+Description=bianque Linux 智能运维多智能体平台（standalone）
 After=network-online.target
 Wants=network-online.target
 

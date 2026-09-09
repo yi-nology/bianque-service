@@ -8,6 +8,7 @@ status: active
 temperature: 0.2
 max_iterations: 15
 prompt_file: platform/script-assistant.md
+prompt_includes: [shared/platform-matrix.md]
 tools:
   - server: script-assistant
     allow: [get_system_env, read_files]

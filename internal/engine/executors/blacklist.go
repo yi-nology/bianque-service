@@ -23,7 +23,13 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`kill\s+-[A-Za-z]*9[A-Za-z]*\s+(-1|--\s*-1|1\b)`), "kill 全部进程"},
 	{regexp.MustCompile(`(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
 	{regexp.MustCompile(`mv\s+([^\n]*\s)?/etc(\s|/|$)`), "整体挪动 /etc（源或目标）"},
-	{regexp.MustCompile(`(yum|dnf)\s+(remove|erase)\s+[^\n]*(openssh|kernel|systemd|glibc)`), "卸载系统关键包"},
+	// 包灾难两族覆盖：RPM 系（yum/dnf/rpm -e）与 Debian 系（apt/apt-get/dpkg）——
+	// 关键包集为两族并集，名字本身按族匹配（kernel/linux-image 等不会误伤对方族）。
+	// 中段选项组（`-y` 等）必须可选——`dpkg --purge x`/`rpm -e x` 直跟旗标形态也要命中。
+	{regexp.MustCompile(`((yum|dnf)\s+(remove|erase)\s|rpm\s+([^;|\n]*\s)?(-e|--erase)\s)[^\n]*(openssh|kernel|linux-image|systemd|glibc|dbus|sudo)\b`), "卸载系统关键包（RPM 系）"},
+	{regexp.MustCompile(`((apt|apt-get)\s+([^;|\n]*\s)?(remove|purge)\s|dpkg\s+([^;|\n]*\s)?(-r|--remove|-P|--purge)\s)[^\n]*(openssh|kernel|linux-image|systemd|glibc|libc6|dbus|sudo)\b`), "卸载系统关键包（Debian 系）"},
+	// 防火墙失防（两族）：清空/关闭规则使暴露面全开且历史规则难恢复。
+	{regexp.MustCompile(`iptables\s+([^;|\n]*\s)?(-F|--flush)(\s|$)|nft\s+flush\s+ruleset|ufw\s+(disable|reset)\b`), "清空/关闭防火墙（暴露面失防）"},
 	{regexp.MustCompile(`find\s+/\s+[^\n]*-delete`), "全盘 find -delete"},
 	// E1 灰度④（config_manager）：配置面灾难模式——认证/启动挂载面整体毁伤。
 	{regexp.MustCompile(`(>|>>)\s*/etc/(fstab|passwd|shadow|sudoers|ssh/sshd_config)(\s|$)`), "重定向覆写关键配置"},

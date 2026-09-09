@@ -1,0 +1,59 @@
+# bianque e2e 鉴权用例环境（A24）：standalone + auth.enabled=true，端口 8901、独立 SQLite。
+# 与 config-local.yaml 唯一差异：auth 段 + server.port + storage.sqlite.path——MCP 段保持一致。
+mode: standalone
+
+server:
+  host: 0.0.0.0
+  port: 8901
+
+storage:
+  mode: sqlite
+  sqlite:
+    path: data-auth/bianque.db
+
+mcp:
+  servers:
+    ask-ops:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops
+      timeout: 2m
+    security-assistant:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant
+      timeout: 2m
+    terminal-assistant:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/terminal-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/terminal-assistant
+      timeout: 2m
+    script-assistant:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/script-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/script-assistant
+      timeout: 2m
+    knowledge-base:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/knowledge-base/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/knowledge-base
+      timeout: 1m
+      env: [KB_API_KEY, KB_BASE_URL]
+
+knowledge:
+  dir: knowledge
+
+llm:
+  base_url: https://token-plan-cn.xiaomimimo.com/v1
+  api_key_env: OPENAI_API_KEY
+  model: mimo-v2.5-pro
+  strong_model: mimo-v2.5-pro
+
+approval:
+  timeout: 30m
+
+auth:
+  enabled: true
+  jwt_secret: "e2e-only-jwt-secret-0123456789abcdef"   # 仅供自动化测试；生产必须经 BQ_JWT_SECRET 注入
+  token_ttl: 12h
+  user: operator

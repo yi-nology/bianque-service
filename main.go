@@ -1,4 +1,4 @@
-// bianque —— 麒麟智能运维多智能体平台（Phase① 骨架，见 docs/PHASE1_PLAN.md）。
+// bianque —— Linux 智能运维多智能体平台（Ubuntu/CentOS/麒麟/openEuler 等，见 docs/PHASE1_PLAN.md）。
 package main
 
 import (
@@ -9,10 +9,9 @@ import (
 	"strings"
 	"time"
 
-	hertzapp "github.com/cloudwego/hertz/pkg/app"
 	"github.com/nats-io/nats.go"
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/common/expfmt"
+
+	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
@@ -29,6 +28,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 
+	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/handlers"
+	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
@@ -36,7 +37,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
-	"git.enjoye.top/enjoydream/bianque/internal/handlers"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -55,8 +55,8 @@ var version = "dev"
 func main() {
 	log := logx.NewSlogLogger("bianque")
 
-	// -mint <user>：签发 JWT 后退出（dev 便利；生产由 passport 签发）。
-	if len(os.Args) > 2 && os.Args[1] == "-mint" {
+	// -mint <user>：签发 JWT 后退出（dev 便利；生产由 passport 签发）。参数位置无关。
+	if mintUser := mintFlagValue(); mintUser != "" {
 		cfg, err := conf.LoadFrom(envFlagValue())
 		if err != nil {
 			log.Errorf("配置加载失败: %v", err)
@@ -65,7 +65,7 @@ func main() {
 		a := bianqueauth.New(bianqueauth.Config{
 			Enabled: true, JWTSecret: cfg.Auth.JWTSecret, TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
 		})
-		tok, err := a.Mint(os.Args[2])
+		tok, err := a.Mint(mintUser)
 		if err != nil {
 			log.Errorf("签发失败: %v", err)
 			return
@@ -145,6 +145,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 	}
 
+	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /
+	// approval_svc.emit），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
 	skillLib, err := skills.Load()
 	if err != nil {
@@ -182,7 +184,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return fmt.Errorf("NATS 连接失败: %w", err)
 		}
 		app.AddResource("nats", func(ctx context.Context) error {
-			nc.Flush()
+			_ = nc.Flush()
 			nc.Close()
 			return nil
 		})
@@ -199,8 +201,17 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if cfg.Notify.URL != "" {
 		log.Infof("审批 IM 推送已启用: channel=%s", cfg.Notify.Channel)
 	}
+	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
+	instanceID := cfg.Cluster.InstanceID
+	if instanceID == "" {
+		instanceID, _ = os.Hostname()
+	}
+	if cfg.Approval.Secret == "bianque-cluster-secret" {
+		log.Warnf("approval.secret 使用仓库示例值：仅限本机联调；生产部署必须经 BQ_APPROVAL_SECRET 环境变量注入真实密钥")
+	}
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
+		Log: log, InstanceID: instanceID,
 	})
 	obsCtx := obsx.InitLLMObservability(rootCtx, log, obsx.Options{
 		SlowThreshold: 30 * time.Second,
@@ -210,11 +221,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			metrics.ObserveLLM(model, stage, prompt, completion) // E2: tokens 指标（单案例成本可核算）
 		},
 	})
-	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
-	instanceID := cfg.Cluster.InstanceID
-	if instanceID == "" {
-		instanceID, _ = os.Hostname()
-	}
 	var elector *agentkitworker.LeaderElector
 	isLeader := func() bool { return true }
 	if cfg.Mode == "cluster" {
@@ -237,8 +243,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	authn := bianqueauth.New(authCfg)
 
-	sessions := service.NewSessionSvc(db, sched, obsCtx)
-	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader)
+	sessions := service.NewSessionSvc(db, sched, approvals)
+	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
+	// 见下方 GoBackground("dispatcher", ...) 处传入 obsCtx。
+	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log)
 
 	// ── HTTP ──
 	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))
@@ -252,24 +260,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	h.Use(authn.Middleware())
 	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
-	handlers.Register(h, handlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus})
+	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus, Log: log})
+	bianqueapi.GeneratedRegister(h)
 
-	// E2 Prometheus 抓取端点（文本协议直出；DefaultMiddleware SkipPaths 已对其免日志）。
-	h.GET("/metrics", func(ctx context.Context, c *hertzapp.RequestContext) {
-		mfs, err := prometheus.DefaultGatherer.Gather()
-		if err != nil {
-			c.JSON(500, map[string]any{"code": 500, "message": "metrics gather: " + err.Error()})
-			return
-		}
-		format := expfmt.NewFormat(expfmt.TypeTextPlain)
-		c.Header("Content-Type", string(format))
-		enc := expfmt.NewEncoder(c, format)
-		for _, mf := range mfs {
-			if err := enc.Encode(mf); err != nil {
-				break
-			}
-		}
-	})
+	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics
+	// 业务指标 + Init 注册的 Go/Process 运行时指标同源暴露；SkipPaths 已对其免日志免鉴权）。
+	hmetrics.InitAndRegister("bianque", h)
 
 	app.AddResource("hertz", func(ctx context.Context) error { return h.Shutdown(ctx) })
 	app.AddResource("db", func(ctx context.Context) error { return sqlDB.Close() })
@@ -280,8 +277,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return nil
 	})
 
-	// 后台任务：审批到期扫描（与会话级 AfterFunc 双保险）+ 事件落库（bq_event 单写者）。
-	app.GoBackground("dispatcher", dispatcher.Loop)
+	// 后台任务：派发（obsCtx 携带可观测 callbacks）+ 审批到期扫描 + 中断恢复。
+	app.GoBackground("dispatcher", func(context.Context) { dispatcher.Loop(obsCtx) })
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
@@ -294,7 +291,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 	})
-	// 审批中断恢复（实弹缺口）：approved 未核销的单据重入执行尾段；
+	// 中断恢复（实弹缺口）：①approved 未核销的单据重入执行尾段；②running 搁浅（编排进程
+	// 死于执行中，重启后无人认领）按事件静默超阈收敛 failed——deny by default，不自动重跑。
 	// 条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
 	app.GoBackground("approval-recovery", func(ctx context.Context) {
 		t := time.NewTicker(15 * time.Second)
@@ -306,6 +304,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			case <-t.C:
 				if err := sched.RecoverApproved(ctx); err != nil {
 					log.Errorf("审批恢复扫描失败: %v", err)
+				}
+				if err := sched.RecoverInterrupted(ctx); err != nil {
+					log.Errorf("中断会话恢复扫描失败: %v", err)
 				}
 			}
 		}
@@ -332,7 +333,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				}
 				doc := fmt.Sprintf("# 案例 %s：%s\n\n- 会话：%s（入口 %s，主机 %s）\n- 状态：%s\n\n## 处理报告\n\n%s\n",
 					sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, sess.FinalReport)
-				if werr := os.WriteFile(cfg.Knowledge.Dir+"/cases/"+sess.CaseID+".md", []byte(doc), 0o644); werr == nil && kbLocal != nil {
+				if werr := os.WriteFile(cfg.Knowledge.Dir+"/cases/"+sess.CaseID+".md", []byte(doc), 0o644); werr != nil {
+					log.Warnf("知识飞轮归档失败: case=%s err=%v", sess.CaseID, werr)
+				} else if kbLocal != nil {
 					kbLocal.Rescan()
 					log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
 				}
@@ -340,55 +343,60 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		})
 	}
 
-	app.GoBackground("event-writer", func(ctx context.Context) {
-		ch, stop := bus.Subscribe(ctx)
-		defer stop()
-		for ev := range ch {
-			stepID := ev.StepID
-			if err := repo.InsertEvent(ctx, db, &model.Event{
-				SessionID: ev.SessionID, CaseID: ev.CaseID, StepID: stepID,
-				Type: ev.Type, Level: ev.Level, Payload: mustJSON(ev.Payload), CreatedAt: ev.OccurredAt,
-			}); err != nil {
-				log.Errorf("事件落库失败: %v", err)
-			}
-			// NATS 外发（跨副本/外部订阅者）：subject 按会话分区，事件 ID 单调。
-			if nc != nil {
+	// NATS 外发（可选）：bq_event 的实时镜像已由发布点同步落库，这里只订阅总线转发——
+	// 事件 ID 即 bq_event 自增主键，外部订阅者的顺序与回放一致。
+	if nc != nil {
+		app.GoBackground("nats-mirror", func(ctx context.Context) {
+			ch, stop := bus.Subscribe(ctx)
+			defer stop()
+			for ev := range ch {
 				if data, err := json.Marshal(map[string]any{
 					"id": ev.ID, "type": ev.Type, "level": ev.Level,
 					"case_id": ev.CaseID, "payload": ev.Payload, "occurred_at": ev.OccurredAt,
 				}); err == nil {
-					_ = nc.Publish(fmt.Sprintf("bianque.session.%s", ev.SessionID), data)
+					if perr := nc.Publish(fmt.Sprintf("bianque.session.%s", ev.SessionID), data); perr != nil {
+						log.Warnf("NATS 事件外发失败: session=%s err=%v", ev.SessionID, perr)
+					}
 				}
 			}
-		}
-	})
+		})
+	}
 
 	// E2 指标采集：事件订阅驱动（会话终态/审批生命周期），引擎零侵入。
 	app.GoBackground("metrics-writer", func(ctx context.Context) {
 		ch, stop := bus.Subscribe(ctx)
 		defer stop()
-		for ev := range ch {
-			switch ev.Type {
-			case eventbus.EventIntentRouted:
-				source, _ := ev.Payload["source"].(string)
-				priority, _ := ev.Payload["priority"].(string)
-				target, _ := ev.Payload["target"].(string)
-				metrics.ObserveIntent(source, priority, target)
-			case eventbus.EventSessionFinished:
-				status, _ := ev.Payload["status"].(string)
-				entry := "unknown"
-				var sess model.Session
-				if err := db.WithContext(ctx).Select("entry").Where("session_id = ?", ev.SessionID).First(&sess).Error; err == nil {
-					entry = sess.Entry
+		drop := time.NewTicker(30 * time.Second)
+		defer drop.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-drop.C:
+				metrics.SetBusDropped(bus.Dropped()) // 慢订阅丢帧可观测（此前无消费点）
+			case ev := <-ch:
+				switch ev.Type {
+				case eventbus.EventIntentRouted:
+					source, _ := ev.Payload["source"].(string)
+					priority, _ := ev.Payload["priority"].(string)
+					target, _ := ev.Payload["target"].(string)
+					metrics.ObserveIntent(source, priority, target)
+				case eventbus.EventSessionFinished:
+					status, _ := ev.Payload["status"].(string)
+					entry := "unknown"
+					var sess model.Session
+					if err := db.WithContext(ctx).Select("entry").Where("session_id = ?", ev.SessionID).First(&sess).Error; err == nil {
+						entry = sess.Entry
+					}
+					metrics.ObserveSession(entry, status)
+				case eventbus.EventApprovalRequested:
+					metrics.ObserveApproval("requested", "")
+				case eventbus.EventApprovalDecided:
+					status, _ := ev.Payload["status"].(string)
+					metrics.ObserveApproval("decided", status)
+				case eventbus.EventApprovalExpired:
+					metrics.ObserveApproval("expired", "expired")
 				}
-				metrics.ObserveSession(entry, status)
-			case eventbus.EventApprovalRequested:
-				metrics.ObserveApproval("requested", "")
-			case eventbus.EventApprovalDecided:
-				status, _ := ev.Payload["status"].(string)
-				metrics.ObserveApproval("decided", status)
-			case eventbus.EventApprovalExpired:
-				metrics.ObserveApproval("expired", "expired")
 			}
 		}
 	})
@@ -419,21 +427,27 @@ func envFlagValue() string {
 	return "local"
 }
 
+// mintFlagValue 扫描 -mint <user>（参数位置无关；空 = 非 mint 模式）。
+func mintFlagValue() string {
+	for i, a := range os.Args {
+		if a == "-mint" && i+1 < len(os.Args) {
+			return os.Args[i+1]
+		}
+		if strings.HasPrefix(a, "-mint=") {
+			return strings.TrimPrefix(a, "-mint=")
+		}
+	}
+	return ""
+}
+
 func joinArgs(args []string) string {
 	out := ""
 	for i, a := range args {
 		if i > 0 {
 			out += " "
 		}
-		out += "'" + a + "'"
+		// 单引号包裹 + 内嵌单引号转义（'\''），防 CWD/参数含引号时逃逸 sh -c 包装。
+		out += "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 	}
 	return out
-}
-
-func mustJSON(v any) json.RawMessage {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return json.RawMessage("{}")
-	}
-	return data
 }

@@ -199,10 +199,20 @@ func (t timeoutTool) InvokableRun(ctx context.Context, args string, opts ...tool
 	return t.InvokableTool.InvokableRun(ctx, args, opts...)
 }
 
+// WithTimeout 给工具套请求级超时（导出给调度器真执行路径复用——远端命令挂起不冻结调用协程）。
+func WithTimeout(t tool.InvokableTool) tool.InvokableTool { return timeoutTool{InvokableTool: t} }
+
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.BaseTool, error) {
-	if r.pool == nil && len(r.builtin[def.Slug]) == 0 || len(def.Tools) == 0 && len(r.builtin[def.Slug]) == 0 {
-		return r.builtin[def.Slug], nil
+	builtins := r.builtin[def.Slug]
+	if len(def.Tools) == 0 {
+		return builtins, nil
+	}
+	if r.pool == nil {
+		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
+		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
+		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
+		return builtins, nil
 	}
 	specs := make([]agentkitmcp.ToolSpec, 0, len(def.Tools))
 	for _, t := range def.Tools {
@@ -217,7 +227,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 			mcpTools[i] = timeoutTool{InvokableTool: it} // 请求级超时兜底（Pool.Timeout 只管建连）
 		}
 	}
-	return append(mcpTools, r.builtin[def.Slug]...), nil
+	return append(mcpTools, builtins...), nil
 }
 
 func retryQuery(_ string) string {

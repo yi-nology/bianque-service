@@ -1,0 +1,112 @@
+package executors
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
+)
+
+// fakeShellTool 固定返回的 shell_execute 测试桩。
+type fakeShellTool struct{ resp string }
+
+func (f *fakeShellTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "shell_execute"}, nil
+}
+
+func (f *fakeShellTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
+	return f.resp, nil
+}
+
+func runPlan(t *testing.T, resp string) (*protocol.Report, []map[string]any, error) {
+	t.Helper()
+	var published []map[string]any
+	plan := &protocol.Report{
+		Recommendation: &protocol.Rec{
+			Action:            protocol.ActionKillAndRestart,
+			Steps:             protocol.StringList{"systemctl restart tomcat"},
+			RequiresExecution: true,
+		},
+		Symptom: "检测对象：web-2。测试。",
+	}
+	report, err := RealRun(context.Background(), plan, RealRunDeps{
+		Host:      "web-2",
+		ShellTool: &fakeShellTool{resp: resp},
+		Publish:   func(typ, level string, payload map[string]any) { published = append(published, payload) },
+	})
+	return report, published, err
+}
+
+func envelope(inner string) string {
+	b, _ := json.Marshal(map[string]any{
+		"content": []map[string]any{{"type": "text", "text": inner}},
+	})
+	return string(b)
+}
+
+// 成功（MCP 信封形态）：exit=0 → execution_result + 证据。
+func TestRealRunSuccess(t *testing.T) {
+	resp := envelope(`{"success": true, "data": {"stdout": "ok\n", "stderr": "", "exit_code": 0}}`)
+	report, published, err := runPlan(t, resp)
+	if err != nil {
+		t.Fatalf("期望成功，得到错误: %v", err)
+	}
+	if len(report.Evidence) != 1 {
+		t.Fatalf("期望 1 条证据，得到 %d", len(report.Evidence))
+	}
+	if !strings.Contains(report.Evidence[0].Snippet, "exit=0") {
+		t.Fatalf("证据应含真实 exit=0: %q", report.Evidence[0].Snippet)
+	}
+	if len(published) != 1 || published[0]["output"] != "ok" {
+		t.Fatalf("事件应为 execution_result 且 output=ok: %v", published)
+	}
+}
+
+// 成功（直接内层 JSON 形态，无信封）。
+func TestRealSuccessDirectInner(t *testing.T) {
+	resp := `{"success": true, "data": {"stdout": "done", "exit_code": 0}}`
+	if _, _, err := runPlan(t, resp); err != nil {
+		t.Fatalf("期望成功，得到错误: %v", err)
+	}
+}
+
+// 命令真跑但失败：exit_code!=0 → execution_error，不产出证据。
+func TestRealRunNonZeroExit(t *testing.T) {
+	resp := envelope(`{"success": false, "data": {"stdout": "", "stderr": "unit not found", "exit_code": 1}}`)
+	_, published, err := runPlan(t, resp)
+	if err == nil || !strings.Contains(err.Error(), "执行失败") {
+		t.Fatalf("期望执行失败，得到: %v", err)
+	}
+	if len(published) != 1 || published[0]["error"] == nil {
+		t.Fatalf("应发布 execution_error: %v", published)
+	}
+	if !strings.Contains(published[0]["error"].(string), "exit=1") {
+		t.Fatalf("错误应含 exit=1: %v", published[0])
+	}
+}
+
+// 远端不可达：工具调用本身成功返回文本，但 success=false + HOST_UNREACHABLE ——
+// 不解析就记成假成功的回归用例。
+func TestRealRunHostUnreachable(t *testing.T) {
+	resp := envelope(`{"success": false, "error": {"code": "HOST_UNREACHABLE", "message": "host web-2 不可达: SSH 端口 22 连接失败 (timed out)"}}`)
+	_, _, err := runPlan(t, resp)
+	if err == nil || !strings.Contains(err.Error(), "HOST_UNREACHABLE") {
+		t.Fatalf("期望 HOST_UNREACHABLE 失败收口，得到: %v", err)
+	}
+}
+
+// 无结构化结果（纯文本假返回）：无法证实成败 → 按失败收口，绝不假成功。
+func TestRealRunUnparseable(t *testing.T) {
+	_, published, err := runPlan(t, "ok")
+	if err == nil || !strings.Contains(err.Error(), "无法解析为结构化结果") {
+		t.Fatalf("期望不可解析按失败收口，得到: %v", err)
+	}
+	if len(published) != 1 || published[0]["error"] == nil {
+		t.Fatalf("应发布 execution_error: %v", published)
+	}
+}

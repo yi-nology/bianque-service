@@ -5,15 +5,19 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
-// mockReply 单条 mock 回复内容（可用 SetMockReply 覆写）。
+// mockReply 单条 mock 回复内容（可用 SetMockReply 覆写；mu 保护——e2e 与单测并发场景）。
 // BQ_MOCK_PLAN env：mock 模式下的固定方案报告（A16 真执行链路验收夹具——
 // 方案文本固定后，审批/黑名单/真执行全部走真实路径）。
-var mockReply = mockPlanFromEnv()
+var (
+	mu        sync.RWMutex
+	mockReply = mockPlanFromEnv()
+)
 
 func mockPlanFromEnv() string {
 	if plan := os.Getenv("BQ_MOCK_PLAN"); plan != "" {
@@ -22,11 +26,19 @@ func mockPlanFromEnv() string {
 	return defaultReply()
 }
 
-// SetMockReply 覆写 mock 回复（测试用；并发场景调用方自行串行化）。
-func SetMockReply(format string, args ...any) { mockReply = fmt.Sprintf(format, args...) }
+// SetMockReply 覆写 mock 回复（测试用；并发安全）。
+func SetMockReply(format string, args ...any) {
+	mu.Lock()
+	defer mu.Unlock()
+	mockReply = fmt.Sprintf(format, args...)
+}
 
 // ResetMockReply 恢复默认 mock 回复。
-func ResetMockReply() { mockReply = defaultReply() }
+func ResetMockReply() {
+	mu.Lock()
+	defer mu.Unlock()
+	mockReply = defaultReply()
+}
 
 func defaultReply() string {
 	return fmt.Sprintf(
@@ -46,7 +58,7 @@ type MockChatModel struct {
 
 // NewMockChatModel 构造默认 mock（回复固定合规报告 JSON）。
 func NewMockChatModel() *MockChatModel {
-	return &MockChatModel{Reply: func(string) string { return mockReply }}
+	return &MockChatModel{Reply: func(string) string { return MockReplyText() }}
 }
 
 // Generate 实现 BaseChatModel.Generate。
@@ -73,7 +85,7 @@ func (m *MockChatModel) render(input []*schema.Message) string {
 		}
 		return m.Reply(last)
 	}
-	return mockReply
+	return MockReplyText()
 }
 
 // WithViolationReply 返回一个恒定回复违规 JSON 的 mock（协议拦截测试用）。
@@ -90,5 +102,9 @@ func WithProseReply() *MockChatModel {
 	}}
 }
 
-// MockReplyText 返回当前 mock 回复文本（测试组装自定义 Reply 时复用默认内容）。
-func MockReplyText() string { return mockReply }
+// MockReplyText 返回当前 mock 回复文本（测试组装自定义 Reply 时复用默认内容；并发安全）。
+func MockReplyText() string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return mockReply
+}

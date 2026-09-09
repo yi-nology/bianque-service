@@ -13,15 +13,31 @@ import sys
 
 SCRIPT_DIR = "/tmp/kyaiops"
 
+# rm 递归旗标（容忍旗标序/分写/长选项）：-rf / -fr / -r / -r -f / -f -r / --recursive [--force|-f]
+_RM_RFLAG = (
+    r"(?:"
+    r"-[A-Za-z]*r[A-Za-z]*"
+    r"|-[A-Za-z]*f[A-Za-z]*\s+-[A-Za-z]*r[A-Za-z]*"
+    r"|-[A-Za-z]*r[A-Za-z]*\s+-[A-Za-z]*f[A-Za-z]*"
+    r"|--recursive\b(?:\s+--force\b|\s+-f\b)?"
+    r")"
+)
+# 关键系统目录（一级，rm -rf /etc 与 rm -rf / 同级灾难）
+_RM_CRIT_DIR = r"(?:etc|usr|var|boot|bin|sbin|lib(?:64)?|opt|root|home|dev|proc|sys|run)\b"
+
+# 定位说明：逐行字面正则，仍属"建议性第二层防线"（server 端 safety 门 + 宿主黑名单为主门）。
+# 已覆盖此前可绕过形态：旗标换序（-fr/--recursive）、引号包裹目标、关键子目录、
+# 任意命令管道进 shell（curl|bash 只是特例）、base64 解码执行。
 DANGEROUS_PATTERNS = [
-    (r"rm\s+-rf?\s+/(?:\s|$|[*])", "rm -rf root path"),
-    (r"rm\s+-rf?\s+(?:~|\$HOME)(?:\s|$|/(?:\s|$|\*))", "rm -rf home path"),
-    (r"dd\s+.*of=/dev/(?:sd|nvme|vd|disk)", "dd to raw device"),
-    (r"mkfs\.\w+\s+/dev/", "format raw device"),
-    (r"chmod\s+-R\s+777\s+/(?:\s|$|[*])", "chmod 777 root path"),
-    (r"(?:curl|wget)\s+[^|]*\|\s*(?:bash|sh)\b", "pipe to shell"),
+    (rf"rm\s+{_RM_RFLAG}\s+[\"']?/(?:[\"']*(?:\s|$)|\*)", "rm -rf root path"),
+    (rf"rm\s+{_RM_RFLAG}\s+[\"']?/{_RM_CRIT_DIR}", "rm -rf critical system dir"),
+    (rf"rm\s+{_RM_RFLAG}\s+[\"']?(?:~|\$HOME)[\"']?(?:\s|$|/(?:\s|$|\*))", "rm -rf home path"),
+    (r"dd\s+[^|;&]*of=/dev/(?:sd|nvme|vd|disk|mapper)", "dd to raw device"),
+    (r"mkfs(?:\.\w+)?\s+/dev/", "format raw device"),
+    (r"chmod\s+(?:-[A-Za-z]*R[A-Za-z]*\s+)?777\s+(?:-[A-Za-z]*R[A-Za-z]*\s+)?/[\"']?(?:\s|$|[*])", "chmod 777 root path"),
+    (r"\|\s*(?:/\w+/)*(?:ba|z|da|k)?sh\b", "pipe to shell"),
     (r"kill\s+-9\s+-1\b", "kill all processes"),
-    (r">\s*/dev/(?:sd|nvme|vd|disk)", "redirect to raw device"),
+    (r">{1,2}\s*/dev/(?:sd|nvme|vd|disk)", "redirect to raw device"),
 ]
 
 FORK_BOMB_RE = re.compile(r":\s*\(\)\s*\{[\s\S]*?:\s*\|\s*:&")

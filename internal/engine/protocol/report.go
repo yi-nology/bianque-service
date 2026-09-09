@@ -445,20 +445,13 @@ func walkNormalize(m map[string]any) {
 			} else {
 				m[k] = "in"
 			}
-		case k == "decision":
-			// decision 只在审批语境有意义；非枚举值（模型常写成散文/对象）→ 视为未填写。
-			// 安全门不在 decision：执行拦截由 requires_approval 白名单承担。
-			if s, ok := v.(string); ok && (s == "pending_approval" || s == "approved" || s == "rejected") {
-				m[k] = s
-			} else {
-				delete(m, k)
-			}
 		case k == "requires_execution" || k == "requires_approval":
 			// 布尔字段：字符串 "true"/"false"、1/0 → bool（模型常见形态漂移）。
 			if s, ok := v.(string); ok {
-				if s == "true" {
+				switch s {
+				case "true":
 					m[k] = true
-				} else if s == "false" {
+				case "false":
 					m[k] = false
 				}
 			} else if f, ok := v.(float64); ok {
@@ -645,7 +638,7 @@ func Render(r *Report) string {
 	if len(r.Evidence) > 0 {
 		b.WriteString("**证据要点**：\n\n")
 		for _, ev := range r.Evidence {
-			b.WriteString(fmt.Sprintf("- [%s] %s", ev.Tool, ev.Interpretation))
+			fmt.Fprintf(&b, "- [%s] %s", ev.Tool, ev.Interpretation)
 			if ev.Snippet != "" {
 				fmt.Fprintf(&b, "（关键行：%s）", ev.Snippet)
 			}

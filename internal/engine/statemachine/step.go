@@ -18,6 +18,7 @@ const (
 	StatusFailed          StepStatus = "failed"
 	StatusRolledBack      StepStatus = "rolled_back"
 	StatusSkipped         StepStatus = "skipped"
+	StatusCancelled       StepStatus = "cancelled"
 )
 
 // StepType 环节类别；plan/execute 必经审批态，readonly 裁剪审批（AGENTS 治理闸门）。
@@ -35,10 +36,10 @@ const (
 var transitions = map[StepStatus][]StepStatus{
 	StatusCreated:         {StatusRunning, StatusSkipped},
 	StatusRunning:         {StatusSucceeded, StatusFailed, StatusWaitingApproval},
-	StatusWaitingApproval: {StatusApproved, StatusRejected, StatusExpired},
+	StatusWaitingApproval: {StatusApproved, StatusRejected, StatusExpired, StatusCancelled},
 	StatusApproved:        {StatusRunning},
 	StatusFailed:          {StatusRolledBack},
-	// rejected/expired/succeeded/skipped/rolled_back 为终态
+	// rejected/expired/succeeded/skipped/rolled_back/cancelled 为终态
 }
 
 // CanTransition 判定 from→to 是否合法。
@@ -67,5 +68,5 @@ func RequiresApproval(t StepType) bool {
 // IsTerminal 是否终态。
 func IsTerminal(s StepStatus) bool {
 	return s == StatusRejected || s == StatusExpired || s == StatusSucceeded ||
-		s == StatusSkipped || s == StatusRolledBack
+		s == StatusSkipped || s == StatusRolledBack || s == StatusCancelled
 }

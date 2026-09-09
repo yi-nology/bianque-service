@@ -1,0 +1,45 @@
+// common.go — handler 依赖注入（手写文件，hz update 不触碰）。
+// 响应信封统一用 ekit mw.SuccessResp/ErrorResp/Fail：main 的 mw.DefaultMiddleware
+// 栈已内置 TraceID + ResponseMiddleware（裸 JSON 自动包壳），wire 格式
+// {code,data,message,trace_id} 与本项目原手写信封逐字段一致。
+package handlers
+
+import (
+	"encoding/json"
+
+	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+)
+
+// Deps handler 依赖；main 启动时经 Init 注入（生成 router 只做路由接线）。
+type Deps struct {
+	DB        *gorm.DB
+	Sessions  *service.SessionSvc
+	Approvals *service.ApprovalSvc
+	Bus       *eventbus.Bus
+	Log       logx.Logger
+}
+
+// deps 包级依赖；Init 必须在任何请求到达前调用（main 里先于 router 注册）。
+var deps Deps
+
+// Init 注入 handler 依赖。
+func Init(d Deps) { deps = d }
+
+// warnf nil 安全日志（测试场景 Log 可缺省）。
+func (d Deps) warnf(format string, args ...any) {
+	if d.Log != nil {
+		d.Log.Warnf(format, args...)
+	}
+}
+
+func mustJSON(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return data
+}

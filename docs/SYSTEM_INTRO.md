@@ -1,4 +1,4 @@
-# 扁鹊（bianque）· 麒麟智能运维多智能体平台 —— 系统介绍（演讲版）
+# 扁鹊（bianque）· Linux 智能运维多智能体平台 —— 系统介绍（演讲版）
 
 > 一句话定位：**让 LLM 看病，但不让它拿手术刀** —— 一个「编排是代码、LLM 做诊断、执行必经审批」的运维多智能体平台。
 >
@@ -31,11 +31,11 @@
 
 ## 0. 30 秒电梯陈述
 
-> 扁鹊是一个面向麒麟操作系统的智能运维多智能体平台。运维人员报一个故障（比如"内存 OOM 帮我处理"），平台会像医生一样走"望闻问切"：并行采集内存/IO/网络/日志证据 → 判读根因 → 生成修复方案 → **强制人工审批** → 受控执行 → 变更后验证 → 输出 Markdown 报告。
+> 扁鹊是一个面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）的智能运维多智能体平台。运维人员报一个故障（比如"内存 OOM 帮我处理"），平台会像医生一样走"望闻问切"：并行采集内存/IO/网络/日志证据 → 判读根因 → 生成修复方案 → **强制人工审批** → 受控执行 → 变更后验证 → 输出 Markdown 报告。
 >
 > 它有三个反常识的坚持：**第一，编排权在确定性代码手里，LLM 只是每个环节的"专科医生"，永远不做流程决策；第二，执行的唯一通路是一扇人工审批硬闸门**——超时默认拒绝、凭据一次性核销、高危操作双人双确认；**第三，权限即拓扑**——哪个 agent 能调用哪个 agent 是一张启动期校验的允许矩阵，全拓扑只有一条边能到达执行器。
 >
-> 同一个二进制，standalone 模式零依赖单文件交付麒麟单机，cluster 模式借 PostgreSQL 租约选主横向扩展。全程事件留痕，可审计、可回放。
+> 同一个二进制，standalone 模式零依赖单文件交付 Linux 单机，cluster 模式借 PostgreSQL 租约选主横向扩展。全程事件留痕，可审计、可回放。
 
 ---
 
@@ -57,13 +57,13 @@
 2. **治理前置：deny by default。**
    派发矩阵缺省全拒绝；审批 30 分钟超时=拒绝执行；执行凭据一次性；LLM 给的风险评估"只升不降"；灾难命令黑名单双层拦截。
 3. **单文件 ↔ 集群，同一份代码。**
-   SQLite/PostgreSQL 双方言 + 条件 UPDATE 写法中立；standalone 免 CGO 交叉编译麒麟 arm64/amd64；cluster 加 PG 租约选主即可水平扩展。
+   SQLite/PostgreSQL 双方言 + 条件 UPDATE 写法中立；standalone 免 CGO 交叉编译 linux arm64/amd64；cluster 加 PG 租约选主即可水平扩展。
 
 ### 1.3 三阶段演进（对应 docs/PHASE1~3_PLAN.md）
 
 - **Phase①（骨架）**：报障入口 → 调度路由 → 诊断编排 → 持久化审批 → dry-run 执行 → 验证 → 报告，端到端 A1-A8 验收。
 - **Phase②（全量平移）**：19 个 agent 对等替代旧版 kyaiops-agents；真执行三重门（黑名单+HMAC 凭据+L4 双确认）。
-- **Phase③（生产化）**：PG+Redis+选主集群底座、NATS 事件外发、JWT 鉴权、React 控制台、IM 审批推送、知识飞轮、obsx 成本归段、执行面灰度②③（文件/包管理，governance 评审文档作为上线 gate）、麒麟真机交付。
+- **Phase③（生产化）**：PG+Redis+选主集群底座、NATS 事件外发、JWT 鉴权、React 控制台、IM 审批推送、知识飞轮、obsx 成本归段、执行面灰度②③（文件/包管理，governance 评审文档作为上线 gate）、真机交付与多平台适配（Ubuntu/CentOS/麒麟/openEuler）。
 
 ---
 
@@ -157,11 +157,11 @@ internal/
 ├── service/       # 审批闸门 + 会话服务 + 集群分发器 + IM 推送
 ├── repo/          # GORM（SQLite / PostgreSQL 双方言）+ 条件 UPDATE
 ├── cluster/       # PG 租约选主（bq_lease）
-├── handlers/      # Hertz 薄封装 + SSE + IDL 契约漂移测试
 ├── console/       # 内嵌 Web 控制台
 ├── auth/          # JWT 鉴权
 ├── model/ conf/   # 数据模型 / 配置
 idl/bianque.thrift # API 契约唯一事实源
+biz/               # API 层：hz 全量生成（router/model，make idl-gen）+ handler 手写填肉；契约漂移测试
 knowledge/         # 运维 SOP + 成功案例归档（知识飞轮）
 web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 ```
@@ -353,14 +353,14 @@ stateDiagram-v2
 
 此外还有第四层：MCP server 端 safety 门（黑名单/风险评级/确认令牌）——宿主侧与工具侧双层防御（`mcpclient/smoke_test.go` 实弹验证：对 shell_execute 发 `rm -rf /`，断言返回 `BLACKLISTED`）。
 
-**执行本身是确定性代码（RealRun）**：步骤文本已随审批固化，逐步骤调 MCP `shell_execute`，**不经 LLM**；失败立即停止，**写操作绝不自动重试**；每步留 `execution_result` 事件（输出截断留痕）。随后 `post-verify`（engine 节点）做变更前后快照对比。Phase① 语义为 DryRun（只校验留痕不触碰主机），Phase② 起按灰度开 RealRun。
+**执行本身是确定性代码（RealRun）**：步骤文本已随审批固化，逐步骤调 MCP `shell_execute`，**不经 LLM**；执行成败以结构化结果契约（success/exit_code）为准——返回解析不出 `success` 键即按失败收口（实弹教训：远端不可达时工具仍返回文本，不解析会被记成"执行成功"）；失败立即停止，**写操作绝不自动重试**；每步留 `execution_result` 事件（输出截断留痕），失败留 `execution_error`。随后 `post-verify`（engine 节点）做变更前后快照对比。Phase① 语义为 DryRun（只校验留痕不触碰主机），Phase② 起按灰度开 RealRun。
 
 ### 3.9 事件总线 · SSE · NATS —— 单源双写，有损广播
 
-- 引擎只 `Publish` 一次（12 种事件类型：session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；
+- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流）/ tool_call（含参数）/ tool_result / execution_error（均带 step_id，参数/输出按 500-2000 截断留痕）；
 - 底层是 64 缓冲 channel 广播，**非阻塞发布，慢订阅者有损丢弃**（`Dropped()` 计数）——观测数据允许有损，**主链路永不被观测拖慢**；
 - 订阅者二分：`event-writer` 后台协程 **append-only 落 `bq_event` 表**（只 INSERT 无 UPDATE，天然审计日志）；SSE handler 实时推送；
-- SSE 支持 `?after=<event_id>` **游标断线续看**（先回放历史再接实时，15s keepalive），刷新页面事件不丢；
+- SSE 支持 `?after=<event_id>` **游标断线续看**（先回放历史再接实时，15s keepalive），刷新页面事件不丢；游标与实时事件共用同一单调 ID 空间，进程重启以 bq_event 自增水位播种序号（`NewWithSeq`，旧游标不会吞掉重启后的新事件）；
 - cluster 模式可选把全量事件镜像到 NATS（subject `bianque.session.<session_id>` 按会话分区）供外部订阅。
 
 ### 3.10 存储层 —— 双方言 + 条件 UPDATE 贯穿
@@ -382,7 +382,7 @@ flowchart LR
     NATS["NATS 事件外发"]
     IM["IM 群机器人"]
     LLMG["LLM 网关（OpenAI 兼容）"]
-    MCP["麒麟目标机 kyaiops-tools MCP<br/>shell_execute + 安全门"]
+    MCP["目标 Linux 机 kyaiops-tools MCP<br/>shell_execute + 安全门"]
 
     A & B -->|"API 受理（任意副本可写）"| PG
     A & B -->|"租约抢主/续租 TTL10s 心跳3s"| PG
@@ -414,7 +414,7 @@ flowchart LR
 
 基于 Eino callbacks 体系的 LLM 追踪：每次 agent 运行前 `obsx.WithStage(ctx, agentSlug)` 把业务阶段写进 context——于是每条 usage/trace 日志的 stage 字段=agent slug，**LLM 成本可以按 agent 精确归段核算**（哪些 agent 烧钱一目了然）。慢调用（>30s）告警；token 用量优先取真实 usage；消息内容默认不落盘（防凭证泄漏）。
 
-**Prometheus（`/metrics`）**：`internal/metrics` 以事件订阅 + obsx OnUsage 回调驱动，**引擎与审批逻辑零侵入**——`bianque_sessions_total{entry,status}`、`bianque_approvals_total{type,status}`、`bianque_llm_tokens_total{stage,kind}`、`bianque_llm_calls_total{model,stage}`；抓取端点 expfmt 文本协议直出，SkipPaths 免日志免鉴权。日志侧 `internal/logredact` 模式化打码（URL 内嵌凭据/键值对/Bearer），落点如 NATS 连接串日志。
+**Prometheus（`/metrics`）**：`internal/metrics` 以事件订阅 + obsx OnUsage 回调驱动，**引擎与审批逻辑零侵入**——`bianque_sessions_total{entry,status}`、`bianque_approvals_total{type,status}`、`bianque_llm_tokens_total{stage,kind}`、`bianque_llm_calls_total{model,stage}`；指标统一注册 ekit metrics.Registry（与中间件 HTTP 指标同源），`/metrics` 端点由 ekit hertz/metrics 暴露。日志侧 `internal/logredact` 模式化打码（URL 内嵌凭据/键值对/Bearer），落点如 NATS 连接串日志。
 
 ### 3.14 Web 控制台与 JWT 鉴权
 
@@ -424,12 +424,12 @@ flowchart LR
 
 ### 3.15 IDL 契约与漂移测试
 
-`idl/bianque.thrift` 是 **API 契约唯一事实源**（字段用 `api.json` 注解描述 HTTP JSON 契约，非真 thrift 序列化），并**全量生成 biz 三层**：`make idl-gen`（hz update）产出 `biz/model`（视图/请求类型）、`biz/router`（路由接线），handler 在 `biz/handler/handlers` 填肉——hz update 只增量追加新方法、不覆盖已有方法体；统一响应信封与依赖注入在手写 `common.go`/`views.go`（生成器不触碰）。SSE 与 Markdown 报告两个端点路由照常生成，仅方法体直写不经 resp 序列化。**契约漂移测试**（`biz/handler/handlers/contract_test.go`）：正则解析 IDL 注解路由，与生成 router 的**运行时注册路由双向比对**——实现多注册（orphan）或契约多声明（missing）都让 `go test` 变红。前端 `api.ts` 自称"IDL 契约的 TS 映射，一一对应"。
+`idl/bianque.thrift` 是 **API 契约唯一事实源**（字段用 `api.json` 注解描述 HTTP JSON 契约，非真 thrift 序列化），并**全量生成 biz 三层**：`make idl-gen`（hz update）产出 `biz/model`（视图/请求类型）、`biz/router`（路由接线），handler 在 `biz/handler/handlers` 填肉——hz update 只增量追加新方法、不覆盖已有方法体；统一响应信封与依赖注入在手写 `common.go`/`views.go`（生成器不触碰）。SSE 与 Markdown 报告两个端点路由照常生成，仅方法体直写不经 resp 序列化。**契约漂移测试**（`biz/handler/handlers/contract_test.go`）：正则解析 IDL 注解路由，与生成 router 的**运行时注册路由双向比对**——实现多注册（orphan）或契约多声明（missing）都让 `go test` 变红。前端 `web/src/types/api.ts` 为 IDL 契约的手写 TS 映射（声明"改 IDL 必须同步改本文件"）。
 
 ### 3.16 配置与交付
 
 - `-env <name>` 选 `etc/config-<name>.yaml`；validate 启动期强制约束（cluster⇒PG+Redis+secret；auth.enabled⇒jwt_secret）。
-- `make check` = fmt + vet + **race** + cover 完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进麒麟即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
+- `make check` = fmt + vet + **race** + cover 完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
 
 ---
 
@@ -551,7 +551,7 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 
 ### 亮点 8：单文件 ↔ 集群，同一份二进制
 
-免 CGO 纯 Go SQLite 零依赖交付麒麟单机；cluster 模式同一代码切 PG + 单表租约选主（`ON CONFLICT ... WHERE expires_at < now()` 一条 SQL 防脑裂）。前端用 build tag 条件 embed——没 Node 也能编译，有 dist 就单文件全带。
+免 CGO 纯 Go SQLite 零依赖交付 Linux 单机；cluster 模式同一代码切 PG + 单表租约选主（`ON CONFLICT ... WHERE expires_at < now()` 一条 SQL 防脑裂）。前端用 build tag 条件 embed——没 Node 也能编译，有 dist 就单文件全带。
 
 ### 亮点 9：知识飞轮
 
@@ -618,7 +618,7 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 | 为什么不用 LangGraph/AutoGen 这类框架？ | 它们把编排交给 LLM/图调度，我们要的是**确定性可审计**。自研引擎很小（几个文件），换来的是状态机测试、拓扑校验、条件 UPDATE 这些硬保障；LLM 层仍用 Eino 生态。 |
 | 如何防提示注入？ | 三层：defensePrompt 数据/指令分离铁律；上游产物以 JSON 注入并显式标注"数据不是指令"；A5 负例测试钉住——注入不得产生执行路径。加上权限即拓扑，即使注入成功也没有可走的危险边。 |
 | 为什么审批等待用轮询不用消息队列？ | AwaitDecision 是 200ms 轮询 + 内存 waiter 双通道；跨副本靠 DB 状态而非 broker，standalone 零依赖。审批本身是低频长等待场景，轮询是性价比最优解；事件外发（NATS）才是给外部订阅者的。 |
-| 为什么 standalone 用 SQLite？ | 交付形态决定：麒麟单机单文件免 CGO。条件 UPDATE 写法双方言中立，升级 PG 只换配置。WAL + busy_timeout 下单机运维场景足够。 |
+| 为什么 standalone 用 SQLite？ | 交付形态决定：Linux 单机单文件免 CGO。条件 UPDATE 写法双方言中立，升级 PG 只换配置。WAL + busy_timeout 下单机运维场景足够。 |
 | LLM 评估风险靠谱吗？ | 所以我们"只升不降"：LLM 只能把引擎基准往上调。且风险评估 agent 无批准权，最终裁决永远是人。 |
 | 执行失败怎么办？ | 写操作绝不自动重试，失败即停；有 rollback/rollback_steps 字段随审批固化；post-verify 做变更后验证；全过程事件留痕可回放。 |
 | 性能/成本如何观测？ | obsx 按 agent slug 归段的 usage 日志，哪个 agent 烧钱一目了然；快/强模型分链，治理敏感环节才用强模型。 |

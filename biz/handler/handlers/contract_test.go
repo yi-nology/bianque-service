@@ -1,0 +1,76 @@
+// Package handlers_test 契约一致性测试：idl/bianque.thrift 声明的全部路由必须与
+// 生成 router 实际注册的运行时路由完全一致——hz update 漏跑、router 接线被误删
+// （含 SSE / Markdown 直出两个体直写端点）在此被拦截（PHASE2_PLAN Hz-4 延续）。
+// 路由本身由 hz 从 IDL 生成，漂移面收敛为「IDL ↔ 生成产物」。
+// 注：method 统一小写（与 IDL api.get/api.post 捕获值一致）。
+package handlers_test
+
+import (
+	"bufio"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/hertz/pkg/app/server"
+
+	router "git.enjoye.top/enjoydream/bianque/biz/router/handlers"
+)
+
+// parseIDLRoutes 解析 idl/bianque.thrift 的 service 方法注解，
+// 返回 method+path 归一集合（method 小写）。
+// 仅识别 (api.get="/...") 与 (api.post="/...")。
+func parseIDLRoutes(t *testing.T) map[string]bool {
+	t.Helper()
+	const idlPath = "../../../idl/bianque.thrift"
+	f, err := os.Open(idlPath)
+	if err != nil {
+		t.Skipf("IDL 不存在（%v），跳过契约一致性检查", err)
+	}
+	defer func() { _ = f.Close() }()
+
+	routes := map[string]bool{}
+	scanner := bufio.NewScanner(f)
+	re := regexp.MustCompile(`\(api\.(get|post)="(/[^"]+)"\)`)
+	for scanner.Scan() {
+		if m := re.FindStringSubmatch(strings.TrimSpace(scanner.Text())); m != nil {
+			routes[strings.ToLower(m[1])+" "+m[2]] = true
+		}
+	}
+	return routes
+}
+
+// TestContractRoutesRegistered IDL 契约与生成 router 运行时注册路由双向一致
+// （多、少、改任何一侧都算漂移并报错）。
+func TestContractRoutesRegistered(t *testing.T) {
+	idl := parseIDLRoutes(t)
+	if len(idl) == 0 {
+		t.Fatal("IDL 解析到 0 条路由，解析逻辑或 IDL 格式异常")
+	}
+
+	h := server.New()
+	router.Register(h)
+	registered := map[string]bool{}
+	for _, r := range h.Routes() {
+		registered[strings.ToLower(r.Method)+" "+r.Path] = true
+	}
+
+	missing := []string{} // 契约声明但未注册
+	orphan := []string{}  // 已注册但契约缺失
+	for r := range registered {
+		if !idl[r] {
+			orphan = append(orphan, r)
+		}
+	}
+	for r := range idl {
+		if !registered[r] {
+			missing = append(missing, r)
+		}
+	}
+	if len(orphan) > 0 || len(missing) > 0 {
+		sort.Strings(orphan)
+		sort.Strings(missing)
+		t.Errorf("契约漂移：已注册但契约缺失 %v；契约声明但未注册 %v", orphan, missing)
+	}
+}

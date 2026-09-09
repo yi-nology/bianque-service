@@ -1,6 +1,8 @@
-// Package auth D2 鉴权：JWT（HS256，复用 ekit middleware JWTAuth）。
+// Package auth D2 鉴权：JWT（HS256）。
 // enabled=false（默认）时全部放行、operator=anonymous——Phase② 兼容；
-// enabled=true 时 API 强制 Bearer token，审批 operator 取自 token 的 sub claim。
+// enabled=true 时 API 强制 Bearer token，校验通过后把 sub claim 注入请求上下文
+// （c.Get(OperatorContextKey)）——审批 operator 自此取自 token 而非请求体（D-2：
+// 审计身份不可由调用方自报）。
 // /console /assets（控制台页面）、/health /ping /metrics（探活/抓取）匿名放行。
 package auth
 
@@ -14,6 +16,9 @@ import (
 
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 )
+
+// OperatorContextKey 中间件注入操作者身份（JWT sub）的上下文键。
+const OperatorContextKey = "bianque.operator"
 
 // anonymousPrefixes 免鉴权前缀（控制台页面与静态资源匿名；探活/指标供基础设施抓取）。
 var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics"}
@@ -30,11 +35,12 @@ type Config struct {
 type Authenticator struct {
 	enabled bool
 	user    string
+	secret  []byte
 }
 
-// New 构造并初始化 ekit 全局 JWT 状态（签发/校验共用同一 secret）。
+// New 构造并初始化 ekit 全局 JWT 状态（签发与中间件校验共用同一 secret）。
 func New(cfg Config) *Authenticator {
-	a := &Authenticator{enabled: cfg.Enabled, user: cfg.User}
+	a := &Authenticator{enabled: cfg.Enabled, user: cfg.User, secret: []byte(cfg.JWTSecret)}
 	if cfg.Enabled {
 		mw.JWTAuth(
 			mw.WithJWTSecret([]byte(cfg.JWTSecret)),
@@ -52,20 +58,48 @@ func (a *Authenticator) Mint(user string) (string, error) {
 	return mw.JWTGenerateToken(jwt.MapClaims{"sub": user})
 }
 
-// Middleware 返回认证中间件（disabled 时透传；enabled 时匿名前缀放行）。
+// Middleware 返回认证中间件（disabled 时透传；enabled 时匿名前缀放行，其余强制 Bearer JWT）。
+// 校验在 bianque 侧自行完成（ekit JWTParse 同一 secret 同一语义）：校验通过即把 sub 注入
+// 上下文，handler 不再依赖 hertz-contrib 中间件的内部存储取身份。
 func (a *Authenticator) Middleware() app.HandlerFunc {
 	if !a.enabled {
 		return func(ctx context.Context, c *app.RequestContext) {}
 	}
-	inner := mw.JWTAuth()
 	return func(ctx context.Context, c *app.RequestContext) {
 		p := string(c.Request.URI().Path())
 		for _, pre := range anonymousPrefixes {
-			if strings.HasPrefix(p, pre) {
+			// 精确匹配或目录前缀：HasPrefix 会把 /consolefoo、/healthz 等碰撞路径误放行。
+			if p == pre || strings.HasPrefix(p, pre+"/") {
 				c.Next(ctx)
 				return
 			}
 		}
-		inner(ctx, c)
+		authHeader := string(c.GetHeader("Authorization"))
+		token, ok := strings.CutPrefix(authHeader, "Bearer ")
+		if !ok || token == "" {
+			unauthorized(c, "缺少 Bearer token")
+			return
+		}
+		claims, err := mw.JWTParse(token)
+		if err != nil {
+			unauthorized(c, "token 无效: "+err.Error())
+			return
+		}
+		if _, hasExp := claims["exp"]; !hasExp {
+			// 无过期时间的 token 一律拒绝（fail-closed；Mint 签发会自动注入 exp）。
+			mw.ErrorResp(c, 400, "token 缺少 exp claim")
+			return
+		}
+		sub, _ := claims["sub"].(string)
+		if sub == "" {
+			sub = a.user
+		}
+		c.Set(OperatorContextKey, sub)
+		c.Next(ctx)
 	}
+}
+
+// unauthorized 401 落地（与业务响应同一 ekit 信封）；不调 c.Next 即终止后续链路。
+func unauthorized(c *app.RequestContext, msg string) {
+	mw.ErrorResp(c, 401, msg)
 }

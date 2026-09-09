@@ -54,15 +54,6 @@ func degradedReport(defName string, err error) protocol.Report {
 	}
 }
 
-// truncateStr rune 安全截断（事件载荷用）。
-func truncateStr(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
-
 // approvalToStep 审批终态 → 审批环节状态。
 func approvalToStep(status string) string {
 	switch status {
@@ -70,6 +61,8 @@ func approvalToStep(status string) string {
 		return "approved"
 	case "rejected":
 		return "rejected"
+	case "cancelled":
+		return "cancelled"
 	default:
 		return "expired"
 	}

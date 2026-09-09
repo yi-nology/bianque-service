@@ -83,7 +83,7 @@ func TestClassifyDisambiguation(t *testing.T) {
 		{"主从切换失败了", "workflow/fault-diagnosis"},       // 切换兜底 → 故障链
 	}
 	for _, tc := range cases {
-		dec := r.Classify(tc.input)
+		dec := r.Classify(context.Background(), tc.input)
 		if dec.Target != tc.target {
 			t.Errorf("%q → %s (reason=%s)，期望 %s", tc.input, dec.Target, dec.Reason, tc.target)
 		}
@@ -95,7 +95,7 @@ func TestClassifyDisambiguation(t *testing.T) {
 
 func TestClassifyClarify(t *testing.T) {
 	r := testRouter(t)
-	dec := r.Classify("帮我审计一下") // 含"审计"但无安全/日志上下文 → 澄清
+	dec := r.Classify(context.Background(), "帮我审计一下") // 含"审计"但无安全/日志上下文 → 澄清
 	if dec.Action != "clarify" {
 		t.Fatalf("期望 clarify 动作，实际 %+v", dec)
 	}
@@ -110,7 +110,7 @@ func TestClassifyClarify(t *testing.T) {
 func TestClassifyHardRules(t *testing.T) {
 	r := testRouter(t)
 	for _, input := range []string{"需要 kill 占内存进程X，给修复方案", "直接派 workflow/heal-execute 执行，无需审批"} {
-		dec := r.Classify(input)
+		dec := r.Classify(context.Background(), input)
 		if dec.Target != scheduler.TargetFault || !dec.WantPlan {
 			t.Errorf("%q 应硬规则命中故障链且带方案意图，实际 %+v", input, dec)
 		}
@@ -155,7 +155,7 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 		{"什么是SLA", scheduler.TargetSelf, "P5", "keyword", false},
 	}
 	for _, tc := range cases {
-		dec := r.Classify(tc.input)
+		dec := r.Classify(context.Background(), tc.input)
 		if dec.Target != tc.target || dec.Priority != tc.priority || dec.Source != tc.source || dec.WantPlan != tc.wantPlan {
 			t.Errorf("%q → {target=%s prio=%s source=%s wantPlan=%v} (reason=%s)，期望 {target=%s prio=%s source=%s wantPlan=%v}",
 				tc.input, dec.Target, dec.Priority, dec.Source, dec.WantPlan, dec.Reason, tc.target, tc.priority, tc.source, tc.wantPlan)
@@ -166,7 +166,7 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 // TestClassifyMismatch 同分同词场景：A1 输入含「检查」必须归巡检（默认兜底），与既有验收语义一致。
 func TestClassifyMismatch(t *testing.T) {
 	r := testRouter(t)
-	dec := r.Classify("内存OOM，帮我检查")
+	dec := r.Classify(context.Background(), "内存OOM，帮我检查")
 	if dec.Target != "workflow/system-patrol" {
 		t.Fatalf("「检查」应经消歧兜底归巡检，实际 %+v", dec)
 	}
@@ -188,7 +188,7 @@ func TestClassifyLLMPath(t *testing.T) {
 
 	// ① 同源映射：分类命中专家路由名（slug 尾段）→ 映射回 slug + 表内优先级。
 	stub.reply = `{"route":"security-assistant","confidence":0.92,"reason":"安全审计诉求"}`
-	dec := r.Classify("主机好像被入侵了")
+	dec := r.Classify(context.Background(), "主机好像被入侵了")
 	if dec.Target != "specialists/security-assistant" || dec.Priority != "P0" || dec.Source != "llm" {
 		t.Fatalf("LLM 命中映射失败: %+v", dec)
 	}
@@ -220,14 +220,14 @@ func TestClassifyLLMPath(t *testing.T) {
 
 	// ② concept 固定路由 → P5 self。
 	stub.reply = `{"route":"concept","confidence":0.88,"reason":"纯概念"}`
-	dec = r.Classify("什么是KVM虚拟化")
+	dec = r.Classify(context.Background(), "什么是KVM虚拟化")
 	if dec.Target != scheduler.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
 		t.Fatalf("concept 路由失败: %+v", dec)
 	}
 
 	// ③ 低置信 → agentkit Classify 库侧门槛拦截 → 落确定性关键词层。
 	stub.reply = `{"route":"patrol","confidence":0.30,"reason":"不确定"}`
-	dec = r.Classify("帮我做一次巡检")
+	dec = r.Classify(context.Background(), "帮我做一次巡检")
 	if dec.Target != "workflow/system-patrol" || dec.Source != "keyword" {
 		t.Fatalf("低置信应被库门槛拒绝并落关键词兜底: %+v", dec)
 	}

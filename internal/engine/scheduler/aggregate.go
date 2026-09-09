@@ -21,16 +21,12 @@ func Aggregate(parentSlug string, reports []protocol.Report) protocol.Report {
 	}
 	var conclusions, impacts, summaries []string
 	rank := map[string]int{protocol.ConfidenceHigh: 3, protocol.ConfidenceMedium: 2, protocol.ConfidenceLow: 1}
-	seen := map[string]bool{}
 
 	for _, r := range reports {
 		// evidence 透传（不二次提炼）。
 		agg.Evidence = append(agg.Evidence, r.Evidence...)
 		// executed_steps 汇总（含子 agent 自身 slug）。
 		agg.ExecutedSteps = append(agg.ExecutedSteps, r.ExecutedSteps...)
-		if r.AgentName != "" && !seen[r.AgentName] {
-			seen[r.AgentName] = true
-		}
 		if r.Conclusion != "" {
 			conclusions = append(conclusions, fmt.Sprintf("[%s] %s", r.AgentName, r.Conclusion))
 		}
@@ -56,7 +52,6 @@ func Aggregate(parentSlug string, reports []protocol.Report) protocol.Report {
 			agg.RollbackSteps = r.RollbackSteps
 		}
 	}
-	_ = seen
 	agg.Conclusion = strings.Join(conclusions, "；")
 	agg.Impact = strings.Join(impacts, "；")
 	agg.Summary = strings.Join(summaries, "；")

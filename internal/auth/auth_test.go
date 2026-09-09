@@ -1,0 +1,193 @@
+package auth
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/golang-jwt/jwt/v4"
+
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
+)
+
+// testSecret 全文件共用同一 secret：ekit JWT 全局状态只懒构造一次 instance
+// （重复调用 JWTAuth 换 secret 不会重建 Key），多 secret 会让签发/校验错位。
+const testSecret = "bianque-test-secret-0123456789abcdef"
+
+// newAuth 构造启用鉴权的 Authenticator（全局 JWT 状态以 testSecret 初始化）。
+func newAuth(t *testing.T) *Authenticator {
+	t.Helper()
+	return New(Config{
+		Enabled:   true,
+		JWTSecret: testSecret,
+		TokenTTL:  time.Hour,
+		User:      "operator",
+	})
+}
+
+// doReq 构造请求并过中间件，返回响应码与注入的操作者身份（校验成功的标记是
+// OperatorContextKey 被写入 JWT sub）。
+func doReq(t *testing.T, h app.HandlerFunc, path, authHeader string) (int, any) {
+	t.Helper()
+	c := &app.RequestContext{}
+	if authHeader != "" {
+		c.Request.Header.Set("Authorization", authHeader)
+	}
+	c.Request.URI().SetPath(path)
+	h(context.Background(), c)
+	op, _ := c.Get(OperatorContextKey)
+	if _, ok := op.(string); !ok {
+		return c.Response.StatusCode(), nil // 未注入=校验未通过/未走鉴权分支
+	}
+	return c.Response.StatusCode(), op
+}
+
+// sign 用指定密钥/claims 手工签 HS256 token（构造过期/错钥/缺 exp 等畸形样本）。
+func sign(t *testing.T, claims jwt.MapClaims, secret string) string {
+	t.Helper()
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatalf("签发测试 token 失败: %v", err)
+	}
+	return tok
+}
+
+// T1 disabled（默认）→ 中间件透传：任意路径无 token 也 200、无拦截。
+func TestDisabledMiddlewarePassthrough(t *testing.T) {
+	a := New(Config{})
+	if a.Enabled() {
+		t.Fatal("默认配置不应启用鉴权")
+	}
+	h := a.Middleware()
+	for _, path := range []string{"/api/sessions", "/console", "/"} {
+		code, op := doReq(t, h, path, "")
+		if code != 200 {
+			t.Fatalf("disabled 时 %s 应透传 200, got %d", path, code)
+		}
+		if op != nil {
+			t.Fatalf("disabled 时不应注入 operator: %s", path)
+		}
+	}
+}
+
+// T2 签发 → 校验成功：sub 注入 operator；exp/iat 由 Mint 注入（JWTParse 复核）。
+func TestMintAndVerify(t *testing.T) {
+	a := newAuth(t)
+	tok, err := a.Mint("alice")
+	if err != nil {
+		t.Fatalf("Mint 失败: %v", err)
+	}
+	claims, err := mw.JWTParse(tok)
+	if err != nil {
+		t.Fatalf("Mint 产物应可解析: %v", err)
+	}
+	exp, ok := claims["exp"].(float64)
+	if !ok || int64(exp) <= time.Now().Unix() {
+		t.Fatalf("exp 应为未来时间戳(TTL 注入), got %v", claims["exp"])
+	}
+	if _, ok := claims["iat"]; !ok {
+		t.Fatalf("iat 缺失: %v", claims)
+	}
+
+	h := a.Middleware()
+	code, op := doReq(t, h, "/api/sessions", "Bearer "+tok)
+	if code != 200 {
+		t.Fatalf("合法 token 应放行 200, got %d", code)
+	}
+	if op != "alice" {
+		t.Fatalf("operator 应注入 sub=alice, got %v", op)
+	}
+}
+
+// T3 拒绝面：过期/篡改/错钥/缺 Bearer/格式错误/缺 exp → 一律拦下且不写 claims。
+func TestRejectBadTokens(t *testing.T) {
+	a := newAuth(t)
+	valid, err := a.Mint("bob")
+	if err != nil {
+		t.Fatalf("Mint 失败: %v", err)
+	}
+	tampered := valid[:len(valid)-1] + "A" // 篡改签名末位（保持 base64 合法）
+	if tampered == valid {
+		tampered = valid[:len(valid)-1] + "B"
+	}
+	expired := sign(t, jwt.MapClaims{"sub": "bob", "exp": time.Now().Add(-time.Minute).Unix()}, testSecret)
+	wrongKey := sign(t, jwt.MapClaims{"sub": "bob", "exp": time.Now().Add(time.Hour).Unix()}, "another-secret")
+	noExp := sign(t, jwt.MapClaims{"sub": "bob"}, testSecret)
+
+	cases := []struct {
+		name       string
+		path       string
+		authHeader string
+		wantCode   int
+	}{
+		{"缺 Authorization 头", "/api/sessions", "", 401},
+		{"非 Bearer scheme", "/api/sessions", "Basic dXNlcjpwYXNz", 401},
+		{"Bearer 无 token", "/api/sessions", "Bearer ", 401},
+		{"Bearer 畸形 token", "/api/sessions", "Bearer not-a-jwt", 401},
+		{"签名篡改", "/api/sessions", "Bearer " + tampered, 401},
+		{"过期 token", "/api/sessions", "Bearer " + expired, 401},
+		{"错误密钥签发", "/api/sessions", "Bearer " + wrongKey, 401},
+		{"缺 exp claim", "/api/sessions", "Bearer " + noExp, 400},
+		{"匿名位拼接 token 也应走校验拒绝", "/consolefoo", "Bearer not-a-jwt", 401},
+	}
+	for _, tc := range cases {
+		code, op := doReq(t, a.Middleware(), tc.path, tc.authHeader)
+		if code != tc.wantCode {
+			t.Fatalf("%s: 期望 %d, got %d", tc.name, tc.wantCode, code)
+		}
+		if op != nil {
+			t.Fatalf("%s: 被拒请求不应注入 operator", tc.name)
+		}
+	}
+}
+
+// T4 匿名前缀放行面：控制台/静态资源/探活/指标匿名，/console 深路径同样放行。
+func TestAnonymousPrefixAllow(t *testing.T) {
+	a := newAuth(t)
+	h := a.Middleware()
+	for _, path := range []string{
+		"/console", "/console/", "/console/session/1", "/console/assets/app.js",
+		"/assets/app.js", "/health", "/ping", "/metrics",
+	} {
+		code, op := doReq(t, h, path, "")
+		if code != 200 {
+			t.Fatalf("匿名路径 %s 应放行 200, got %d", path, code)
+		}
+		if op != nil {
+			t.Fatalf("匿名路径 %s 未走放行分支（注入了 operator）", path)
+		}
+	}
+}
+
+// T5 前缀碰撞回归：/consolefoo、/healthz、/metricsX 不是匿名资源，
+// 必须落回 JWT 校验（修复前 HasPrefix 误放行——防控制台路径伪造绕过）。
+func TestAnonymousPrefixCollisionReject(t *testing.T) {
+	a := newAuth(t)
+	h := a.Middleware()
+	for _, path := range []string{"/consolefoo", "/consoleEvil", "/healthz", "/pingpong", "/metricsfoo"} {
+		code, op := doReq(t, h, path, "")
+		if code != 401 {
+			t.Fatalf("碰撞路径 %s 应被拒绝 401, got %d", path, code)
+		}
+		if op != nil {
+			t.Fatalf("碰撞路径 %s 不应注入 operator", path)
+		}
+	}
+	// 反证：同前缀真实匿名路径仍放行（修复未扩大拦截面）。
+	if code, _ := doReq(t, h, "/console/", ""); code != 200 {
+		t.Fatalf("/console/ 应仍放行, got %d", code)
+	}
+}
+
+// T6 匿名放行不该误伤 API：非匿名前缀的普通 API 仍强制鉴权。
+func TestAPIPathsStillRequireAuth(t *testing.T) {
+	a := newAuth(t)
+	h := a.Middleware()
+	for _, path := range []string{"/api/sessions", "/api/console-mirror", "/console-api/x", "/"} {
+		code, _ := doReq(t, h, path, "")
+		if code != 401 {
+			t.Fatalf("API 路径 %s 无 token 应 401, got %d", path, code)
+		}
+	}
+}

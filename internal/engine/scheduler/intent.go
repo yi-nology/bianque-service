@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
 	"github.com/cloudwego/eino/components/model"
@@ -120,8 +121,12 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 	return ir, nil
 }
 
+// llmClassifyTimeout 单次意图分类的 LLM 调用上限（会话取消随之生效；挂起的分类不冻结编排）。
+const llmClassifyTimeout = 60 * time.Second
+
 // Classify 意图分类（三层递进，规范 §3）：治理硬规则 → ① 消歧 → LLM → ② 优先级 → ③ P6 兜底 → 降级。
-func (r *IntentRouter) Classify(input string) Decision {
+// ctx 来自会话编排协程：取消/超时随之传播（此前用 context.Background()，LLM 挂起即会话挂起）。
+func (r *IntentRouter) Classify(ctx context.Context, input string) Decision {
 	lower := strings.ToLower(input)
 	// 0 硬规则：处置/执行意图确定性命中（不咨询 LLM）。
 	for _, rule := range hardRules {
@@ -139,7 +144,9 @@ func (r *IntentRouter) Classify(input string) Decision {
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。
 	if r.router != nil {
-		dec, err := r.router.Classify(context.Background(), input)
+		lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
+		dec, err := r.router.Classify(lctx, input)
+		cancel()
 		if err == nil {
 			if t, ok := r.llmByPath[dec.Route]; ok {
 				return Decision{Priority: t.priority, Target: t.slug,

@@ -1,9 +1,11 @@
 # 二进制与构建产物
 /bin/
 /dist/
+/coverage.out
 
-# 运行时数据（standalone SQLite 落盘）
+# 运行时数据（standalone SQLite 落盘；data-auth 为 e2e 鉴权用例库）
 /data/
+/data-auth/
 
 # IDE / 编辑器
 *.swp

@@ -16,8 +16,10 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 )
 
 // ApprovalSvc 审批闸门（实现 scheduler.ApprovalGate）。
@@ -32,7 +34,8 @@ type ApprovalSvc struct {
 	fast     *fastTrack // 快速通道（可 nil=关闭，Phase② 语义）
 
 	mu      sync.Mutex
-	waiters map[string][]chan struct{}
+	waiters map[string][]chan struct{} // 决策唤醒
+	timers  map[string]*time.Timer     // 超时撤销任务（决策后 Stop，不再空转到期）
 }
 
 // fastTrack 快速通道（WP-N1）：风险 ≤ maxRisk 的审批单改走短超时档。
@@ -54,6 +57,7 @@ func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secre
 	return &ApprovalSvc{
 		db: db, bus: bus, timeout: timeout, secret: []byte(secret),
 		waiters: map[string][]chan struct{}{},
+		timers:  map[string]*time.Timer{},
 	}
 }
 
@@ -101,12 +105,23 @@ func (s *ApprovalSvc) signToken(a *model.Approval) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func mustJSON(v any) json.RawMessage {
-	data, err := json.Marshal(v)
-	if err != nil {
-		data, _ = json.Marshal(map[string]string{"error": fmt.Sprintf("marshal: %v", err)})
+// emit 审批侧事件出口：与调度器 pub 同语义——先同步落库拿 bq_event 自增 ID（SSE 游标唯一
+// 单调空间），再广播实时面。落库失败放弃广播（宁可 SSE 少一帧，不伪造游标 ID）。
+func (s *ApprovalSvc) emit(a *model.Approval, stepID uint64, typ, level string, payload map[string]any) {
+	payload, _ = logredact.RedactValue(payload).(map[string]any) // 与调度器发布点同一脱敏标准
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	row := model.Event{
+		SessionID: a.SessionID, CaseID: a.CaseID, StepID: &stepID,
+		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
 	}
-	return data
+	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
+		return // 静默降级：审批闸门的主语义（决策/核销）不受审计广播失败影响
+	}
+	s.bus.Broadcast(eventbus.Event{
+		ID: row.ID, SessionID: a.SessionID, CaseID: a.CaseID, StepID: &stepID,
+		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+	})
 }
 
 // Submit 创建审批单（pending + expires_at）并注册超时撤销任务。
@@ -118,7 +133,7 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 	if s.fast != nil && riskLevel <= s.fast.maxRisk {
 		timeout = s.fast.timeout
 	}
-	planJSON := mustJSON(plan)
+	planJSON := repo.MustPayload(plan)
 	// approval_id 含随机后缀：驳回重提是新审批单（同 id 会让状态更新串单）。
 	a := &model.Approval{
 		ApprovalID:  fmt.Sprintf("appr-%s-%s", sess.CaseID, randHex(4)),
@@ -142,17 +157,31 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 	if err := repo.CreateApproval(ctx, s.db, a); err != nil {
 		return "", err
 	}
-	// 超时撤销任务：Phase① 单实例 AfterFunc + 惰性扫描双保险；Phase③ 换 timertask RedisBackend。
-	time.AfterFunc(timeout, func() { s.expireOne(context.Background(), a.ApprovalID) })
+	// 超时撤销任务：登记后可 Stop（决策后不再空转到期）；Phase① 单实例 AfterFunc + 惰性扫描
+	// 双保险；Phase③ 换 timertask RedisBackend。
+	timer := time.AfterFunc(timeout, func() { s.expireOne(context.Background(), a.ApprovalID) })
+	s.mu.Lock()
+	s.timers[a.ApprovalID] = timer
+	s.mu.Unlock()
 	s.notifier.ApprovalRequested(a) // N-1：卡片推送（fire-and-forget）
 	return a.ApprovalID, nil
+}
+
+// stopTimer 决策/过期后撤销超时任务。
+func (s *ApprovalSvc) stopTimer(approvalID string) {
+	s.mu.Lock()
+	if t, ok := s.timers[approvalID]; ok {
+		t.Stop()
+		delete(s.timers, approvalID)
+	}
+	s.mu.Unlock()
 }
 
 // Decide 审批决策（API 入口）：仅 pending 可迁移（条件 UPDATE，§5.3）；
 // approve 时签发一次性执行 token（明文仅入引擎内存）。
 func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string) (bool, error) {
 	if decision != "approved" && decision != "rejected" {
-		return false, fmt.Errorf("decision 非法: %q（approved|rejected）", decision)
+		return false, ekiterrors.NewBadRequestError(fmt.Sprintf("decision 非法: %q（approved|rejected）", decision))
 	}
 	a, err := repo.GetApproval(ctx, s.db, approvalID)
 	if err != nil {
@@ -164,7 +193,7 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 		if a.RiskLevel >= 4 {
 			if a.L4FirstAt == nil {
 				if confirmPhrase != l4Phrase(a.RequestType) {
-					return false, fmt.Errorf("L4 高危变更需二次确认：请携带短语 %q 再次提交", l4Phrase(a.RequestType))
+					return false, ekiterrors.NewBadRequestError(fmt.Sprintf("L4 高危变更需二次确认：请携带短语 %q 再次提交", l4Phrase(a.RequestType)))
 				}
 				if uerr := s.db.WithContext(ctx).Model(&model.Approval{}).
 					Where("approval_id = ? AND status = ? AND l4_first_at IS NULL", approvalID, "pending").
@@ -176,7 +205,7 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 			}
 			// 已有首次确认：第二次批准必须精确携带确认短语（错误短语一律拒绝）。
 			if confirmPhrase != l4Phrase(a.RequestType) {
-				return false, fmt.Errorf("L4 高危变更二次确认短语不匹配")
+				return false, ekiterrors.NewBadRequestError("L4 高危变更二次确认短语不匹配")
 			}
 		}
 		token = s.signToken(a)
@@ -186,11 +215,27 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	if err != nil || !ok {
 		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 409
 	}
+	s.stopTimer(approvalID)
 	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
-		stepID := a.StepID
-		s.bus.Publish(a.SessionID, a.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
+		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "info",
 			map[string]any{"approval_id": approvalID, "status": decision, "by": by})
 		s.notifier.ApprovalDecided(a, decision, by) // N-1：决策结果推送
+	}
+	s.notify(approvalID)
+	return true, nil
+}
+
+// CancelPending 用户取消待批审批单（会话取消 API 的 waiting_approval 分支）。
+func (s *ApprovalSvc) CancelPending(ctx context.Context, approvalID, by, note string) (bool, error) {
+	ok, err := repo.CancelPendingApproval(ctx, s.db, approvalID, by, note)
+	if err != nil || !ok {
+		return ok, err
+	}
+	s.stopTimer(approvalID)
+	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
+		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "warn",
+			map[string]any{"approval_id": approvalID, "status": "cancelled", "by": by})
+		s.notifier.ApprovalDecided(a, "cancelled", by)
 	}
 	s.notify(approvalID)
 	return true, nil
@@ -262,9 +307,9 @@ func (s *ApprovalSvc) expireOne(ctx context.Context, approvalID string) {
 	if err != nil || !ok {
 		return
 	}
+	s.stopTimer(approvalID)
 	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
-		stepID := a.StepID
-		s.bus.Publish(a.SessionID, a.CaseID, &stepID, eventbus.EventApprovalExpired, "warn",
+		s.emit(a, a.StepID, eventbus.EventApprovalExpired, "warn",
 			map[string]any{"approval_id": approvalID, "policy": "超时未批一律不执行"})
 		s.notifier.ApprovalDecided(a, "expired", "system") // N-1：超时结果推送
 	}

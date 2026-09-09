@@ -41,7 +41,7 @@ func run(ctx context.Context, script string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	py := filepath.Join(dir, "validate.py")
 	if err := os.WriteFile(py, []byte(validatePy), 0o644); err != nil {
@@ -53,10 +53,12 @@ func run(ctx context.Context, script string) (string, error) {
 	}
 
 	// validate.py 用法：<script_path> <script_type>——类型从内容推断（shebang/特征）。
+	// 类型名必须与 validate.py 的通道名精确一致（"python"，不是 "py"——此前错位导致
+	// 所有 python 脚本落 unsupported 分支 fail，python 通道整体不可用）。
 	scriptType := "bash"
 	switch {
 	case strings.Contains(script, "python") || strings.Contains(script, "import "):
-		scriptType = "py"
+		scriptType = "python"
 	case strings.Contains(script, "hosts:") || strings.Contains(script, "tasks:"):
 		scriptType = "ansible"
 	}

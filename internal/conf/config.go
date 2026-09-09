@@ -141,11 +141,33 @@ func LoadFrom(env string) (*Config, error) {
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("解析配置 %s 失败: %w", path, err)
 	}
+	applyEnvOverrides(cfg)
 	applyDefaults(cfg)
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// applyEnvOverrides 敏感项环境变量覆盖（优先级高于 yaml）：etc/*.yaml 里的密钥值只作为
+// 本机联调缺省，生产一律经环境注入，避免真实密钥跟着配置文件入库。
+//   - BQ_APPROVAL_SECRET → approval.secret（审批 HMAC 跨副本密钥）
+//   - BQ_PG_DSN          → storage.postgres.dsn（PG 连接串，含口令）
+//   - BQ_JWT_SECRET      → auth.jwt_secret
+//   - BQ_NATS_URL        → nats.url
+func applyEnvOverrides(c *Config) {
+	if v := os.Getenv("BQ_APPROVAL_SECRET"); v != "" {
+		c.Approval.Secret = v
+	}
+	if v := os.Getenv("BQ_PG_DSN"); v != "" {
+		c.Storage.Postgres.DSN = v
+	}
+	if v := os.Getenv("BQ_JWT_SECRET"); v != "" {
+		c.Auth.JWTSecret = v
+	}
+	if v := os.Getenv("BQ_NATS_URL"); v != "" {
+		c.NATS.URL = v
+	}
 }
 
 func applyDefaults(c *Config) {

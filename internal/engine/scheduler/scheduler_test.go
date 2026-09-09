@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
@@ -22,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
@@ -35,13 +38,19 @@ type fixture struct {
 
 // newSchedWithMock 以自定义 mock 模型重建调度器（其余依赖复用 fixture）。
 func (f fixture) newSchedWithMock(t *testing.T, mock *llm.MockChatModel) *scheduler.Scheduler {
+	return f.newSchedWithModel(t, mock)
+}
+
+// newSchedWithModel 以任意 eino 模型桩重建调度器（取消时序等需自定义模型行为的测试用）。
+func (f fixture) newSchedWithModel(t *testing.T, m einomodel.BaseChatModel) *scheduler.Scheduler {
+	t.Helper()
 	reg, err := agents.LoadFS(5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sched := scheduler.New(scheduler.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5),
-		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(mock)),
+		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
 		Bus:    f.bus, Intent: mustIntent(t, reg), Gate: f.gate,
 	})
 	return sched
@@ -65,20 +74,7 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	}
 	bus := eventbus.New()
 
-	// 事件落库订阅者（对齐 main.go 的 event-writer）——测试断言读 bq_event。
-	ctx := context.Background()
-	ch, stop := bus.Subscribe(ctx)
-	go func() {
-		for ev := range ch {
-			stepID := ev.StepID
-			_ = db.WithContext(ctx).Create(&model.Event{
-				SessionID: ev.SessionID, CaseID: ev.CaseID, StepID: stepID,
-				Type: ev.Type, Level: ev.Level, CreatedAt: ev.OccurredAt,
-			}).Error
-		}
-	}()
-	t.Cleanup(stop)
-
+	// 事件持久化已内置在发布点（scheduler.pub 同步落库），测试断言直接读 bq_event。
 	gate := service.NewApprovalSvc(db, bus, approvalTimeout, "")
 	sched := scheduler.New(scheduler.Deps{
 		DB:     db,
@@ -89,7 +85,7 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 		Intent: mustIntent(t, reg),
 		Gate:   gate,
 	})
-	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: service.NewSessionSvc(db, sched, context.Background())}
+	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: service.NewSessionSvc(db, sched, gate)}
 }
 
 func mustIntent(t *testing.T, reg *agents.Registry) *scheduler.IntentRouter {
@@ -329,5 +325,79 @@ func TestConcurrentDecide(t *testing.T) {
 	final, err := f.gate.Get(context.Background(), approvalID)
 	if err != nil || final.Status != "approved" || final.TokenUsedAt != nil {
 		t.Fatalf("终态异常: %+v err=%v", final, err)
+	}
+}
+
+// blockingModel 进入 Generate 后阻塞至 ctx 取消（取消时序单测用；
+// 桩必须同时实现 Generate 与 Stream——agentkit 已知坑）。
+type blockingModel struct{ entered chan struct{} }
+
+func (b *blockingModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+	select {
+	case <-b.entered:
+	default:
+		close(b.entered)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (b *blockingModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := b.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(msg, nil)
+	sw.Close()
+	return sr, nil
+}
+
+// TestCancelDuringAgentRun 用户取消发生在 LLM 调用进行中：会话必须收敛 cancelled——
+// 即便 runner 走降级占位（无 error 返回），成功尾段也不得覆盖取消语义
+// （此前降级路径会把已取消的会话写成 succeeded + 降级报告）。
+func TestCancelDuringAgentRun(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	bm := &blockingModel{entered: make(chan struct{})}
+	sched := f.newSchedWithModel(t, bm)
+
+	sess := &model.Session{SessionID: "sess-cancel-1", CaseID: "cancel-1",
+		Entry: "incident", Host: "localhost", Status: "created"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	var status string
+	var err error
+	go func() {
+		defer close(done)
+		status, err = sched.HandleTask(context.Background(), sess, "对主机做一次安全审计")
+	}()
+
+	<-bm.entered // LLM 调用已进入
+	if ok := sched.Cancel(sess.SessionID); !ok {
+		t.Fatal("取消应命中本副本注册表")
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("取消后编排未退出")
+	}
+	if err != nil {
+		t.Fatalf("用户取消不应以 error 收敛（err=%v）", err)
+	}
+	if status != "cancelled" {
+		t.Fatalf("终态应为 cancelled, got %q", status)
+	}
+	got, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if got.Status != "cancelled" {
+		t.Fatalf("会话状态应 cancelled, got %s", got.Status)
+	}
+	if !strings.Contains(got.FinalReport, "会话已取消") {
+		t.Fatalf("报告应为取消语义, got: %s", got.FinalReport)
+	}
+	if strings.Contains(got.FinalReport, "低置信") {
+		t.Fatalf("降级占位报告不应覆盖取消报告: %s", got.FinalReport)
 	}
 }

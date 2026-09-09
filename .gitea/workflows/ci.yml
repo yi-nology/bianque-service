@@ -1,0 +1,47 @@
+# bianque CI（Gitea Actions / act 兼容）。
+# 前置：仓库需配置 secret PRIVATE_MODULE_NETRC（机器账号 netrc：machine git.enjoye.top login <user> password <token>）
+# 用于拉取私有模块 ekit/agentkit；agentkit 的 replace 撤除后此 secret 仍需保留（ekit 为私有模块）。
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - name: 私有模块凭据
+        run: |
+          if [ -n "${{ secrets.PRIVATE_MODULE_NETRC }}" ]; then
+            echo "${{ secrets.PRIVATE_MODULE_NETRC }}" > ~/.netrc
+            chmod 600 ~/.netrc
+          fi
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: vet
+        run: go vet ./...
+      - name: lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          args: --timeout 5m
+      - name: test (race)
+        run: go test ./... -race -count=1
+      - name: coverage gate
+        run: |
+          go test ./internal/... -coverprofile=coverage.out -count=1 >/dev/null
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print substr($3, 1, length($3)-1)}')
+          echo "internal 覆盖率: $total%"
+          awk -v t="$total" -v m="58" 'BEGIN { exit (t+0 >= m+0) ? 0 : 1 }'
+      - name: e2e
+        run: |
+          if command -v python3 >/dev/null && command -v sqlite3 >/dev/null; then
+            ./scripts/e2e-acceptance.sh
+          else
+            echo "::warning::缺 python3/sqlite3，e2e 跳过（建议在 runner 镜像补齐）"
+          fi

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -19,6 +20,90 @@ func stepExecutable(step string) error {
 		return fmt.Errorf("非命令形态步骤（须为单条 shell 命令字符串；说明性内容应放 needs_followup）")
 	}
 	return nil
+}
+
+// shellResult shell_execute 的结构化返回契约（terminal-assistant MCP：
+// 信封 content[0].text 的内层 JSON；兼容直接返回内层形态）。
+// 执行成败以 success/exit_code 为准，不以"工具调用有没有返回文本"为准——
+// 实弹教训：远端不可达时工具仍返回文本（success=false, error=HOST_UNREACHABLE），
+// 不解析就会记成"执行成功"，会话假成功收敛。
+type shellResult struct {
+	Success bool `json:"success"`
+	Data    struct {
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+		ExitCode int    `json:"exit_code"`
+	} `json:"data"`
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// parseShellResult 解析执行器返回；要求结果带 success 键（对契约形态精确识别），
+// 纯文本/其他 JSON 一律视为不可解析（返回 false，由调用方按失败收口）。
+func parseShellResult(raw string) (shellResult, bool) {
+	try := func(s string) (shellResult, bool) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			return shellResult{}, false
+		}
+		if _, has := m["success"]; !has {
+			return shellResult{}, false
+		}
+		var r shellResult
+		if err := json.Unmarshal([]byte(s), &r); err != nil {
+			return shellResult{}, false
+		}
+		return r, true
+	}
+	if r, ok := try(raw); ok {
+		return r, true
+	}
+	var env struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err == nil {
+		for _, c := range env.Content {
+			if c.Text == "" {
+				continue
+			}
+			if r, ok := try(c.Text); ok {
+				return r, true
+			}
+		}
+	}
+	return shellResult{}, false
+}
+
+func (r shellResult) failed() bool {
+	return !r.Success || r.Data.ExitCode != 0
+}
+
+func (r shellResult) errText() string {
+	if r.Error != nil {
+		if r.Error.Code != "" {
+			return fmt.Sprintf("%s: %s", r.Error.Code, r.Error.Message)
+		}
+		return r.Error.Message
+	}
+	if r.Data.ExitCode != 0 {
+		return fmt.Sprintf("exit=%d stderr=%s", r.Data.ExitCode, firstLineN(r.Data.Stderr, 200))
+	}
+	return "执行器返回 success=false"
+}
+
+func (r shellResult) outputText() string {
+	out := strings.TrimRight(r.Data.Stdout, "\n")
+	if strings.TrimSpace(r.Data.Stderr) != "" {
+		if out != "" {
+			out += "\n"
+		}
+		out += "[stderr] " + strings.TrimRight(r.Data.Stderr, "\n")
+	}
+	return out
 }
 
 // RealRunDeps 真执行依赖。
@@ -58,14 +143,36 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 			}
 			return nil, fmt.Errorf("第 %d 步执行失败: %w", i+1, err)
 		}
+		res, ok := parseShellResult(raw)
+		if !ok {
+			// 无结构化结果无法证实成败：按失败收口（宁可误报失败，不做假成功）
+			if d.Publish != nil {
+				d.Publish("execution_error", "error", map[string]any{
+					"seq": i + 1, "cmd": step,
+					"error":  "执行器返回缺少结构化结果（success/exit_code），无法证实执行成败",
+					"output": firstLineN(raw, 300),
+				})
+			}
+			return nil, fmt.Errorf("第 %d 步执行失败: 执行器返回无法解析为结构化结果", i+1)
+		}
+		if res.failed() {
+			if d.Publish != nil {
+				d.Publish("execution_error", "error", map[string]any{
+					"seq": i + 1, "cmd": step,
+					"error":  res.errText(),
+					"output": firstLineN(res.outputText(), 300),
+				})
+			}
+			return nil, fmt.Errorf("第 %d 步执行失败: %s", i+1, res.errText())
+		}
 		if d.Publish != nil {
 			d.Publish("execution_result", "info", map[string]any{
-				"seq": i + 1, "cmd": step, "output": firstLineN(raw, 300),
+				"seq": i + 1, "cmd": step, "output": firstLineN(res.outputText(), 300),
 			})
 		}
 		evidence = append(evidence, protocol.Evidence{
 			Tool:           "shell_execute",
-			Snippet:        truncate(fmt.Sprintf("cmd=%q exit=0 out=%q", step, firstLineN(raw, 80)), 200),
+			Snippet:        strutil.Truncate(fmt.Sprintf("cmd=%q exit=%d out=%q", step, res.Data.ExitCode, firstLineN(res.outputText(), 80)), 200),
 			Interpretation: fmt.Sprintf("第 %d 步真实执行成功", i+1),
 		})
 	}
@@ -103,12 +210,4 @@ func indexByte(s string, c byte) int {
 		}
 	}
 	return -1
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }

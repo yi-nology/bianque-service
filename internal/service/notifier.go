@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -79,10 +80,13 @@ func (n *Notifier) send(md, text string) {
 		return
 	}
 	go func() {
+		defer func() { _ = recover() }() // fire-and-forget：推送 panic 不允许炸掉审批主流程
 		resp, err := n.client.Post(n.url, "application/json", bytes.NewReader(data))
-		if err == nil {
-			resp.Body.Close()
+		if err != nil {
+			return
 		}
+		_, _ = io.Copy(io.Discard, resp.Body) // 排空 body：底层连接才能复用
+		_ = resp.Body.Close()
 	}()
 }
 

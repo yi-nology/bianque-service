@@ -1,0 +1,27 @@
+# golangci-lint 门禁配置（make lint / CI 共用；v2 格式）。
+# 选题原则：抓真问题（吞错、可疑逻辑、无效赋值），不开格式类 linter（gofmt 已在 fmt-check）。
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck      # 未检查的错误返回（_ = 显式忽略不算；裸调用算）
+    - govet         # 官方 vet 全集
+    - staticcheck   # 可疑结构/废弃 API
+    - ineffassign   # 无效赋值（赋值后未使用）
+    - misspell      # 拼写
+
+issues:
+  # 生成物不检查（hz 生成三层；handler 体手写但以样板为主）。
+  exclude-dirs:
+    - biz/model
+    - biz/router
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - errcheck
+  max-issues-per-linter: 50
+  max-same-issues: 0

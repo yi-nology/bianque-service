@@ -3,15 +3,15 @@ module git.enjoye.top/enjoydream/bianque
 go 1.26.0
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.8.2
+	git.enjoye.top/enjoydream/agentkit v0.8.3
 	git.enjoye.top/enjoydream/ekit v0.27.2
+	github.com/apache/thrift v0.13.0
 	github.com/cloudwego/eino v0.9.19
 	github.com/cloudwego/hertz v0.10.6
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
 	github.com/nats-io/nats.go v1.53.1
 	github.com/prometheus/client_golang v1.24.1
-	github.com/prometheus/common v0.70.1
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/driver/postgres v1.6.2
 	gorm.io/gorm v1.31.2
@@ -141,6 +141,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.0.9 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/client_model v0.6.2 // indirect
+	github.com/prometheus/common v0.70.1 // indirect
 	github.com/prometheus/procfs v0.21.1 // indirect
 	github.com/redis/go-redis/v9 v9.22.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -204,6 +205,6 @@ require (
 	modernc.org/sqlite v1.23.1 // indirect
 )
 
-replace git.enjoye.top/enjoydream/ekit => ../ekit
-
+// agentkit replace 暂留：bianque 依赖其未提交的 EventReasoning/Args（过程可观测增强）。
+// 待 agentkit 提交并打标（建议 v0.8.4）后删除本 replace，改用版本化依赖。
 replace git.enjoye.top/enjoydream/agentkit => ../lacus/agentkit

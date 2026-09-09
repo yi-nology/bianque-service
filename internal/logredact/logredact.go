@@ -27,3 +27,27 @@ func Redact(s string) string {
 	}
 	return s
 }
+
+// RedactValue 递归脱敏任意 JSON 形态值：map/slice 逐字段下探，字符串过 Redact，其余原样。
+// 事件载荷入库前的统一出口——tool_call 参数与 tool_result 文本常含连接串、webhook key、
+// Bearer 头（DONE_CHECKLIST §3.7：审计面与日志同一脱敏标准）。
+func RedactValue(v any) any {
+	switch t := v.(type) {
+	case string:
+		return Redact(t)
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, vv := range t {
+			out[k] = RedactValue(vv)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, vv := range t {
+			out[i] = RedactValue(vv)
+		}
+		return out
+	default:
+		return v
+	}
+}

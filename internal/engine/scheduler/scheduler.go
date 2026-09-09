@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -21,9 +22,17 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
+
+// Logger 调度器最小日志面（logx.Logger 的子集；nil = 静默）。
+type Logger interface {
+	Errorf(format string, args ...any)
+	Warnf(format string, args ...any)
+}
 
 // ApprovalGate 审批闸门抽象（service/approval_svc 实现，PHASE1_PLAN §5）。
 type ApprovalGate interface {
@@ -39,37 +48,104 @@ type ApprovalGate interface {
 
 // Deps 调度器依赖。
 type Deps struct {
-	DB     *gorm.DB
-	Reg    *agents.Registry
-	Guard  *dispatch.Guard
-	Runner *runner.Runner
-	Bus    *eventbus.Bus
-	Intent *IntentRouter
-	Gate   ApprovalGate
-	Pool   *agentkitmcp.Pool // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	DB         *gorm.DB
+	Reg        *agents.Registry
+	Guard      *dispatch.Guard
+	Runner     *runner.Runner
+	Bus        *eventbus.Bus
+	Intent     *IntentRouter
+	Gate       ApprovalGate
+	Pool       *agentkitmcp.Pool // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Log        Logger            // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID string            // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
 type Scheduler struct {
 	deps Deps
+
+	mu      sync.Mutex
+	cancels map[string]context.CancelCauseFunc // 运行中会话的协作式取消句柄（Cancel API 用，带取消原因）
 }
 
 // New 构造。
-func New(deps Deps) *Scheduler { return &Scheduler{deps: deps} }
-
-func (s *Scheduler) pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
-	s.deps.Bus.Publish(sessionID, caseID, stepID, typ, level, payload)
+func New(deps Deps) *Scheduler {
+	return &Scheduler{deps: deps, cancels: map[string]context.CancelCauseFunc{}}
 }
 
+func (s *Scheduler) logf(format string, args ...any) {
+	if s.deps.Log != nil {
+		s.deps.Log.Errorf(format, args...)
+	}
+}
+
+func (s *Scheduler) instanceID() string { return s.deps.InstanceID }
+
+// detachedCtx 与编排生命周期无关的短超时写入上下文（取消/停机收敛路径的终态落库专用）。
+func detachedCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 5*time.Second)
+}
+
+// pub 引擎事件唯一出口：先同步落库 bq_event（拿自增 ID 作 SSE after 游标的唯一单调空间，
+// 跨重启/跨副本成立），再广播到进程内总线（SSE/NATS/指标实时面）。
+// 落库失败=审计事件丢失：响亮告警并放弃广播——宁可 SSE 少一帧，不可游标出现伪造 ID。
+func (s *Scheduler) pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
+	// 载荷脱敏（落库与 SSE 同一出口）：工具参数/返回文本可能携带凭据。
+	payload, _ = logredact.RedactValue(payload).(map[string]any)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	row := model.Event{
+		SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
+	}
+	if err := repo.InsertEvent(ctx, s.deps.DB, &row); err != nil {
+		s.logf("事件落库失败（已丢弃，不进 SSE/审计）: type=%s session=%s err=%v", typ, sessionID, err)
+		return
+	}
+	s.deps.Bus.Broadcast(eventbus.Event{
+		ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+	})
+}
+
+// ErrUserCancelled 用户经取消 API 触发的取消原因（WithCancelCause 区分于进程停机的 ctx 取消——
+// 停机不落终态，running/waiting_approval 留给恢复循环按搁浅语义收敛）。
+var ErrUserCancelled = errors.New("会话被用户取消")
+
 // HandleTask 会话主循环：意图 → 路由 → 环节编排 → 审批等待 → 汇总渲染。
-// 返回会话终态（succeeded|failed）。
-func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input string) (string, error) {
+// 返回会话终态（succeeded|failed；"" = 未接手——会话已被他路认领或已取消）。
+// panic 就地转失败收敛（进程存活）：编排代码 panic 此前会杀死整个服务，
+// 正是"running 会话搁浅"的产生源之一。
+func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input string) (finalStatus string, err error) {
+	defer s.recoverPanic(ctx, sess)
+
+	// 协作式取消：注册句柄（带取消原因）。用户取消与进程停机都表现为 ctx 中止，
+	// 靠 Cause 区分收敛语义（见错误尾段）。
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	s.mu.Lock()
+	s.cancels[sess.SessionID] = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.cancels, sess.SessionID)
+		s.mu.Unlock()
+	}()
+
 	db := s.deps.DB
+	// 认领迁移：零行 = 已被他路接手（dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
+	// 同一会话可能并发产出两套环节/审批单）或已被取消。未接手者不产出任何环节与事件。
+	started, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "created", "running")
+	if err != nil {
+		return "failed", err
+	}
+	if !started {
+		return "", nil
+	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
 		map[string]any{"entry": sess.Entry, "host": sess.Host, "case_id": sess.CaseID})
-	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "created", "running")
 
-	dec := s.deps.Intent.Classify(input)
+	dec := s.deps.Intent.Classify(ctx, input)
 	payload := map[string]any{
 		"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 	}
@@ -79,7 +155,6 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
 
 	var final *protocol.Report
-	var err error
 	switch {
 	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发
 		final = &protocol.Report{
@@ -111,15 +186,75 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		final, err = s.simpleAgentFlow(ctx, sess, dec.Target, input)
 	}
 	if err != nil {
+		switch {
+		case context.Cause(ctx) == ErrUserCancelled:
+			// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
+			// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
+			dctx, dcancel := detachedCtx()
+			defer dcancel()
+			_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
+			_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
+				"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
+			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+				map[string]any{"status": "cancelled", "error": err.Error()})
+			return "cancelled", ctx.Err()
+		case ctx.Err() != nil:
+			// 进程停机：不落终态、不写"失败"报告——running/waiting_approval 留给
+			// RecoverInterrupted / RecoverApproved 按恢复语义收敛（恢复循环以事件静默判死）。
+			return "", ctx.Err()
+		}
 		_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error())
 		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "failed")
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 		return "failed", err
 	}
+	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
+	// 语义上已取消，不写成功报告/成功事件（降级内容会覆盖取消报告，succeeded 事件误导审计）。
+	if context.Cause(ctx) == ErrUserCancelled {
+		dctx, dcancel := detachedCtx()
+		defer dcancel()
+		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
+		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
+			"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+			map[string]any{"status": "cancelled"})
+		return "cancelled", nil
+	}
 	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, protocol.Render(final))
 	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "succeeded")
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": "succeeded"})
 	return "succeeded", nil
+}
+
+// recoverPanic 编排 panic 的就地收敛：报告/状态落终态 + 补审计事件，进程存活。
+// 状态无条件迁 failed（from=""）：panic 点可能在任何迁移之前。
+func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	perr := fmt.Errorf("编排内部错误(panic): %v", r)
+	s.logf("session=%s %v\n%s", sess.SessionID, perr, debug.Stack())
+	// panic 点 ctx 可能已取消（如工具层 panic 于取消竞态中）——终态写入用脱离 ctx 保证落库。
+	dctx, dcancel := detachedCtx()
+	defer dcancel()
+	_ = repo.SetSessionFinalReport(dctx, s.deps.DB, sess.SessionID, "## 会话失败\n\n"+perr.Error())
+	_, _ = repo.UpdateSessionStatus(dctx, s.deps.DB, sess.SessionID, "", "failed")
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
+}
+
+// Cancel 协作式取消运行中的会话：以 ErrUserCancelled 原因触发编排 ctx 中止
+// （本副本注册表命中才算数）。返回 false = 会话不在本副本执行
+// （cluster 下他副本编排中，或已结束/非运行态）。
+func (s *Scheduler) Cancel(sessionID string) bool {
+	s.mu.Lock()
+	cancel := s.cancels[sessionID]
+	s.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel(ErrUserCancelled)
+	return true
 }
 
 // simpleAgentFlow 单 agent 直派（ask-ops / security-assistant，P0/P4）。
@@ -182,14 +317,17 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth,
 			Instruction: instruction, Host: sess.Host, Artifacts: artifacts,
 			OnEvent: func(ev agentrun.Event) {
-				// 工具调用过程可观测（bq_event / SSE）：tool_call / tool_result。
+				// 执行过程全量可观测（bq_event / SSE）：思考 / 工具调用（含参数）/ 工具返回。
 				switch ev.Type {
+				case agentrun.EventReasoning:
+					s.pub(sid, cid, &stepID, "reasoning", "info",
+						map[string]any{"agent": slug, "text": strutil.Truncate(ev.Text, 2000)})
 				case agentrun.EventToolCall:
 					s.pub(sid, cid, &stepID, "tool_call", "info",
-						map[string]any{"agent": slug, "tool": ev.Tool, "args": truncateStr(ev.Text, 200)})
+						map[string]any{"agent": slug, "tool": ev.Tool, "args": strutil.Truncate(ev.Args, 500)})
 				case agentrun.EventToolResult:
 					s.pub(sid, cid, &stepID, "tool_result", "info",
-						map[string]any{"agent": slug, "tool": ev.Tool, "result": truncateStr(ev.Text, 200)})
+						map[string]any{"agent": slug, "tool": ev.Tool, "result": strutil.Truncate(ev.Text, 2000)})
 				}
 			},
 			OnWarn: func(warns []string) {
@@ -268,8 +406,8 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 		chain = append(chain, *rep)
 	}
 	// ③ 根因环节（wantPlan 或已有可执行建议时执行：假设→证伪→定论）。
-	hasExec0 := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
-	if wantPlan || hasExec0 {
+	hasExec := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
+	if wantPlan || hasExec {
 		if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 6, "workflow/fault-diagnosis",
 			"workflow/rootcause-analysis", "readonly", "基于诊断聚合与事件时间线定论根因（假设→证伪→定论）", 2, chain); err == nil && rep != nil {
 			chain = append(chain, *rep)
@@ -277,7 +415,7 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	}
 
 	// ④ 方案环节判据 = 用户意图（wantPlan）或诊断给出可执行建议；只读分诊直接汇总。
-	hasExec := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
+	// （diagReport 自 ③ 起未再变化，hasExec 判据沿用。）
 	if !wantPlan && !hasExec {
 		return &diagReport, nil
 	}
@@ -328,15 +466,20 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 		}
 		llmAssessment, _ := json.Marshal(ccReport)
 
-		// ③ 审批环节（引擎）：created→running→waiting_approval→终态。
+		// ③ 审批环节（引擎）：created→running→waiting_approval→终态。迁移失败落终态，不留搁浅环节。
 		apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 			ParentStepID: &planStep.ID, Seq: 4, AgentSlug: "compliance/change-control",
 			StepType: "approval", Depth: 1, Status: "created"}
 		if err := repo.CreateStep(ctx, s.deps.DB, apStep); err != nil {
 			return nil, err
 		}
-		_, _ = repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "created", "running")
-		_, _ = repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "running", "waiting_approval")
+		if _, err := repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "created", "running"); err != nil {
+			return nil, fmt.Errorf("审批环节启动失败: %w", err)
+		}
+		if ok, err := repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "running", "waiting_approval"); err != nil || !ok {
+			_, _ = repo.SetStepError(ctx, s.deps.DB, apStep.ID, "进入等待审批态失败")
+			return nil, fmt.Errorf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
+		}
 		approvalID, err := s.deps.Gate.Submit(ctx, sess, apStep, plan, llmRisk, llmAssessment)
 		if err != nil {
 			return nil, fmt.Errorf("提交审批失败: %w", err)
@@ -347,12 +490,16 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 
 		status, execToken, note, err := s.deps.Gate.AwaitDecision(ctx, approvalID)
 		_, _ = repo.UpdateSessionStatus(ctx, s.deps.DB, sess.SessionID, "waiting_approval", "running")
-		_, _ = repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "waiting_approval", approvalToStep(status))
-		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalDecided, "info",
-			map[string]any{"approval_id": approvalID, "status": status, "by": note})
 		if err != nil {
+			// 决策读取失败：环节落 failed 终态（防搁浅），不发布携带空状态的伪造 decided 事件。
+			_, _ = repo.SetStepError(ctx, s.deps.DB, apStep.ID, "等待审批失败: "+err.Error())
 			return nil, fmt.Errorf("等待审批失败: %w", err)
 		}
+		if _, err := repo.TransitionStep(ctx, s.deps.DB, apStep.ID, "waiting_approval", approvalToStep(status)); err != nil {
+			s.logf("审批环节终态迁移失败: approval=%s status=%s err=%v", approvalID, status, err)
+		}
+		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalDecided, "info",
+			map[string]any{"approval_id": approvalID, "status": status, "by": note})
 
 		switch status {
 		case "approved":
@@ -360,6 +507,8 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 		case "rejected":
 			reviseNote = note
 			continue // 修订后重提
+		case "cancelled": // 用户取消：会话已由取消 API 置 cancelled 终态
+			return nil, fmt.Errorf("审批单已被用户取消，会话终止")
 		default: // expired：超时 deny by default
 			s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",
 				map[string]any{"approval_id": approvalID, "policy": "超时未批一律不执行"})
@@ -412,6 +561,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		if !iok {
 			return nil, fmt.Errorf("shell_execute 不是可调用工具")
 		}
+		inv = runner.WithTimeout(inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程
 		exec, err = executors.RealRun(ctx, plan, executors.RealRunDeps{
 			Host: sess.Host, ShellTool: inv,
 			Publish: func(typ, level string, payload map[string]any) { pub(typ, level, payload) },
@@ -444,7 +594,14 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	if raw, err := json.Marshal(verify); err == nil {
 		_ = repo.SetStepReport(ctx, s.deps.DB, vStep.ID, raw)
 	}
-	_, _ = repo.TransitionStep(ctx, s.deps.DB, vStep.ID, "created", "succeeded")
+	// created→succeeded 是转移表非法转移（守卫接线后会 0 行落空，环节永远停在 created）：
+	// 走 created→running→succeeded 标准两段。
+	if _, err := repo.TransitionStep(ctx, s.deps.DB, vStep.ID, "created", "running"); err != nil {
+		return nil, fmt.Errorf("验证环节启动失败: %w", err)
+	}
+	if _, err := repo.TransitionStep(ctx, s.deps.DB, vStep.ID, "running", "succeeded"); err != nil {
+		return nil, fmt.Errorf("验证环节收敛失败: %w", err)
+	}
 	return verify, nil
 }
 
@@ -472,11 +629,10 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 		if err != nil || a == nil {
 			continue
 		}
-		decided := now
+		// 锚定时间：有决策时间用决策时间；expired/cancelled 无决策时间以截止时间锚定。
+		decided := a.ExpiresAt
 		if a.DecidedAt != nil {
 			decided = *a.DecidedAt
-		} else {
-			decided = a.ExpiresAt // expired/cancelled 无决策时间：以截止时间锚定
 		}
 		if now.Sub(decided) < recoverGrace {
 			continue // 宽限期内：活流程可能仍在处理
@@ -497,6 +653,45 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
 		default: // pending：活流程等待中
 		}
+	}
+	return nil
+}
+
+// recoverStall 事件静默阈值：running 会话超过该时长无任何 bq_event（活跃编排即使在长步骤
+// 期间，reasoning/tool_call/执行进度事件也在持续产生），判定编排已死。
+const recoverStall = 10 * time.Minute
+
+// RecoverInterrupted running 搁浅回收（缺口补齐：RecoverApproved 只管 waiting_approval——
+// 编排进程死于 running 的会话此前重启后无人认领，永久搁浅）。语义取 deny by default：
+// 不做步骤级重放（诊断链重跑会产生重复环节与二次审批，执行段可能有副作用），而是收敛为
+// failed 并写明恢复路径（用户可注入新输入续跑）。仅回收 owner 为空/本副本的会话，
+// 不碰其他存活副本正在编排的会话（跨副本租约级回收见 PHASE3_PLAN 后段）。
+func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
+	db := s.deps.DB
+	sessions, err := repo.ListRunningSessions(ctx, db, s.instanceID(), 50)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for i := range sessions {
+		sess := &sessions[i]
+		last, err := repo.LastEventAt(ctx, db, sess.SessionID)
+		if err != nil {
+			continue
+		}
+		if last.IsZero() {
+			last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
+		}
+		if now.Sub(last) < recoverStall {
+			continue
+		}
+		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, "running", "failed",
+			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", recoverStall))
+		if err != nil || !ok { // 他方已处理
+			continue
+		}
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
+			map[string]any{"error": "编排中断恢复：事件静默超阈，会话按失败收敛（by=recovery）"})
 	}
 	return nil
 }
@@ -531,15 +726,13 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 		s.finishSessionFailed(ctx, sess, xerr)
 		return
 	}
-	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, protocol.Render(final))
-	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "succeeded")
+	_, _ = repo.FinalizeSession(ctx, db, sess.SessionID, "running", "succeeded", protocol.Render(final))
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": "succeeded"})
 }
 
-// finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义）。
+// finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
 func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
-	_ = repo.SetSessionFinalReport(ctx, s.deps.DB, sess.SessionID, "## 会话失败\n\n"+err.Error())
-	_, _ = repo.UpdateSessionStatus(ctx, s.deps.DB, sess.SessionID, "running", "failed")
+	_, _ = repo.FinalizeSession(ctx, s.deps.DB, sess.SessionID, "running", "failed", "## 会话失败\n\n"+err.Error())
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }
 

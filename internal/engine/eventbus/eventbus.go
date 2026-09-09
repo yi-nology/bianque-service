@@ -28,7 +28,6 @@ const (
 	EventIntentRouted      = "intent_routed"
 	EventDispatchDenied    = "dispatch_denied"
 	EventStepStarted       = "step_started"
-	EventStepFinished      = "step_finished"
 	EventReportValidated   = "report_validated"
 	EventReportViolation   = "report_violation"
 	EventApprovalRequested = "approval_requested"
@@ -36,6 +35,15 @@ const (
 	EventApprovalExpired   = "approval_expired"
 	EventExecutionDryrun   = "execution_dryrun"
 	EventSessionFinished   = "session_finished"
+
+	// 过程可观测事件（此前是调度器里的字符串字面量，收编进词表同源管理）：
+	// reasoning/text 为 agent 过程思考与中间答复；tool_call/tool_result 经 call_id 配对；
+	// llm_usage 为单次 LLM 调用真实用量（DeepSeek harness 式 token 面板的数据源）。
+	EventReasoning  = "reasoning"
+	EventAgentText  = "text"
+	EventToolCall   = "tool_call"
+	EventToolResult = "tool_result"
+	EventLLMUsage   = "llm_usage"
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。
@@ -44,12 +52,22 @@ type Bus struct {
 	seq   atomic.Uint64
 }
 
-// New 构造。
+// New 构造（序号从 0 起；仅测试或全新库使用）。
 func New() *Bus {
 	return &Bus{inner: progress.NewBus[Event]()}
 }
 
-// Publish 赋 ID/时间戳后广播（引擎唯一出口）。
+// Broadcast 广播一个已构建事件（发布路径先 repo.InsertEvent 落库拿 bq_event 自增 ID，再由此广播）。
+// SSE after 游标从此只有 bq_event ID 一个单调空间——跨重启、跨副本（PG 序列全局唯一）都成立，
+// 取代旧的 NewWithSeq 启动播种方案（bus 内部序号与回放 ID 是两个空间，多副本下必然错位）。
+func (b *Bus) Broadcast(e Event) {
+	if e.Level == "" {
+		e.Level = "info"
+	}
+	b.inner.Publish(e)
+}
+
+// Publish 赋 ID/时间戳后广播（未落库的临时序号；生产路径改用 InsertEvent+Broadcast）。
 func (b *Bus) Publish(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) Event {
 	e := Event{
 		ID:         b.seq.Add(1),

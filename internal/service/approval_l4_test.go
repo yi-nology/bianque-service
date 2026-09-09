@@ -114,7 +114,7 @@ func TestHMACConsumeOnce(t *testing.T) {
 	if ok1 || err != nil {
 		t.Fatalf("错误 token 应拒绝: ok=%v err=%v", ok1, err)
 	}
-	ok2, err := svc.ConsumeToken(context.Background(), a.ApprovalID, "also-wrong")
+	ok2, _ := svc.ConsumeToken(context.Background(), a.ApprovalID, "also-wrong")
 	if ok2 {
 		t.Fatal("错误 token 二次应拒绝")
 	}

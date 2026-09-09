@@ -1,0 +1,89 @@
+// fetch 统一封装：信封解包、ApiError、401 全局回调、超时、强制 JSON POST。
+const BASE = '/api/v1';
+const TIMEOUT_MS = 10_000;
+
+export { BASE };
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// 401 全局解耦：任意层请求未鉴权时弹鉴权框，调用方无需逐点 instanceof 判断。
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(cb: () => void): void {
+  unauthorizedHandler = cb;
+}
+
+export function token(): string {
+  return localStorage.getItem('bianque_token') ?? '';
+}
+
+export function operator(): string {
+  return localStorage.getItem('bianque_operator') || 'interactive-user';
+}
+
+export function setToken(v: string): void {
+  const t = v.trim();
+  if (t) localStorage.setItem('bianque_token', t);
+  else localStorage.removeItem('bianque_token');
+}
+
+export function setOperator(v: string): void {
+  const op = v.trim();
+  if (op) localStorage.setItem('bianque_operator', op);
+  else localStorage.removeItem('bianque_operator');
+}
+
+function authHeaders(): Record<string, string> {
+  const h: Record<string, string> = {};
+  const t = token();
+  if (t) h['Authorization'] = `Bearer ${t}`;
+  const op = localStorage.getItem('bianque_operator');
+  if (op) h['X-Operator'] = op;
+  return h;
+}
+
+// 401 全局处理唯一路径：触发回调并抛统一 ApiError（request/getText 共用）。
+function throwIfUnauthorized(r: Response): void {
+  if (r.status === 401) {
+    unauthorizedHandler?.();
+    throw new ApiError(401, '未鉴权：请先配置 JWT（bianque -mint <user>）');
+  }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, {
+    ...init,
+    headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  throwIfUnauthorized(r);
+  const body = await r.json().catch(() => ({ code: r.status, message: r.statusText }));
+  if (body.code !== 0) throw new ApiError(body.code ?? r.status, body.message ?? '请求失败');
+  return body.data as T;
+}
+
+export function get<T>(url: string): Promise<T> {
+  return request<T>(url);
+}
+
+// POST 必须带 JSON Content-Type（hz 绑定层依赖）。
+export function post<T>(url: string, body: unknown): Promise<T> {
+  return request<T>(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+// GET /cases/:id/report 为 Markdown 直出，不走信封。
+export async function getText(url: string): Promise<string> {
+  const r = await fetch(url, { headers: authHeaders(), signal: AbortSignal.timeout(TIMEOUT_MS) });
+  throwIfUnauthorized(r); // 与 request() 同一 401 路径：报告端点未鉴权时也要弹鉴权框
+  if (!r.ok) throw new ApiError(r.status, `请求失败（HTTP ${r.status}）`);
+  return r.text();
+}

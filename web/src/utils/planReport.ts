@@ -1,0 +1,112 @@
+// plan_report / llm_risk_assessment 安全解析：后端契约是 JSON 串（thrift 无透传类型），
+// 兼容历史对象形态与 ```json 围栏（与后端 fenceRe 同语义）；解不出返回 null 由调用方回退原文。
+import type { EvidenceVM, PlanReport, RecVM } from '../types/domain';
+
+const fenceRe = /^\s*```(?:json)?\s*([\s\S]*?)```\s*$/;
+
+function looseParse(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const m = fenceRe.exec(raw);
+    if (m) {
+      try {
+        return JSON.parse(m[1]);
+      } catch {
+        /* fallthrough */
+      }
+    }
+  }
+  return null;
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+function strOrUndef(v: unknown): string | undefined {
+  return typeof v === 'string' && v !== '' ? v : undefined;
+}
+
+function strListOrUndef(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter((x): x is string => typeof x === 'string' && x !== '');
+  return out.length > 0 ? out : undefined;
+}
+
+function evidenceList(v: unknown): EvidenceVM[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object')
+    .map((x) => ({ tool: str(x.tool), snippet: str(x.snippet), interpretation: str(x.interpretation) }))
+    .filter((x) => x.tool || x.snippet || x.interpretation);
+  return out.length > 0 ? out : undefined;
+}
+
+function recVM(v: unknown): RecVM | undefined {
+  if (v === null || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  const steps = strListOrUndef(o.steps) ?? [];
+  return {
+    action: str(o.action),
+    steps,
+    requires_execution: o.requires_execution === true,
+    requires_approval: o.requires_approval === true,
+  };
+}
+
+// 判定"像一份报告"：至少有结论/摘要/agent 名之一，避免把任意 JSON 硬解成空壳。
+function looksLikeReport(o: Record<string, unknown>): boolean {
+  return Boolean(o.conclusion || o.summary || o.agent_name);
+}
+
+export function parsePlanReport(raw: unknown): PlanReport | null {
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return null;
+    obj = looseParse(raw);
+  }
+  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const o = obj as Record<string, unknown>;
+  if (!looksLikeReport(o)) return null;
+  return {
+    agent_name: str(o.agent_name),
+    domain: str(o.domain),
+    symptom: str(o.symptom),
+    conclusion: str(o.conclusion),
+    evidence: evidenceList(o.evidence),
+    impact: strOrUndef(o.impact),
+    recommendation: recVM(o.recommendation),
+    request_type: strOrUndef(o.request_type),
+    risk: strOrUndef(o.risk),
+    rollback: strOrUndef(o.rollback),
+    rollback_steps: strListOrUndef(o.rollback_steps),
+    needs_followup: strListOrUndef(o.needs_followup),
+    confidence: str(o.confidence),
+    summary: str(o.summary),
+  };
+}
+
+// 解析失败时的原文兜底：字符串若是 JSON 先美化（风控报告等常为单行串），对象美化打印。
+export function rawText(raw: unknown): string {
+  if (typeof raw === 'string') {
+    const parsed = looseParse(raw);
+    if (parsed !== null && typeof parsed === 'object') return JSON.stringify(parsed, null, 2);
+    return raw;
+  }
+  try {
+    return JSON.stringify(raw ?? {}, null, 2);
+  } catch {
+    return String(raw);
+  }
+}
+
+export function parseLlmAssessment(raw: unknown): Record<string, unknown> | null {
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return null;
+    obj = looseParse(raw);
+  }
+  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  return obj as Record<string, unknown>;
+}

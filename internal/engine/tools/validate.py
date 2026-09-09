@@ -24,6 +24,8 @@ _RM_RFLAG = (
 )
 # 关键系统目录（一级，rm -rf /etc 与 rm -rf / 同级灾难）
 _RM_CRIT_DIR = r"(?:etc|usr|var|boot|bin|sbin|lib(?:64)?|opt|root|home|dev|proc|sys|run)\b"
+# 关键包集（RPM/Debian 两族并集，对齐 internal/engine/executors/blacklist.go 多发行版补口）
+_CRIT_PKGS = r"(?:openssh|kernel|linux-image|systemd|glibc|libc6|dbus|sudo)\b"
 
 # 定位说明：逐行字面正则，仍属"建议性第二层防线"（server 端 safety 门 + 宿主黑名单为主门）。
 # 已覆盖此前可绕过形态：旗标换序（-fr/--recursive）、引号包裹目标、关键子目录、
@@ -38,6 +40,13 @@ DANGEROUS_PATTERNS = [
     (r"\|\s*(?:/\w+/)*(?:ba|z|da|k)?sh\b", "pipe to shell"),
     (r"kill\s+-9\s+-1\b", "kill all processes"),
     (r">{1,2}\s*/dev/(?:sd|nvme|vd|disk)", "redirect to raw device"),
+    # 包灾难两族（RPM 系 yum/dnf/rpm -e；Debian 系 apt/apt-get/dpkg）与防火墙失防——
+    # 卸载关键包不可远程恢复；清空/关闭防火墙使暴露面全开。
+    (rf"(?:yum|dnf)\s+(?:remove|erase)\s[^#;\n]*{_CRIT_PKGS}", "remove critical system package (rpm)"),
+    (rf"(?:apt|apt-get)\s+(?:[^#;\n]*\s)?(?:remove|purge)\s[^#;\n]*{_CRIT_PKGS}", "remove critical system package (deb)"),
+    (rf"dpkg\s+(?:[^#;\n]*\s)?(?:-r|--remove|-P|--purge)\s[^#;\n]*{_CRIT_PKGS}", "remove critical system package (deb)"),
+    (rf"rpm\s+(?:[^#;\n]*\s)?(?:-e|--erase)\s[^#;\n]*{_CRIT_PKGS}", "remove critical system package (rpm)"),
+    (r"iptables\s+(?:[^#;\n]*\s)?(?:-F|--flush)(?:\s|$)|nft\s+flush\s+ruleset|ufw\s+(?:disable|reset)\b", "flush/disable firewall"),
 ]
 
 FORK_BOMB_RE = re.compile(r":\s*\(\)\s*\{[\s\S]*?:\s*\|\s*:&")
@@ -108,7 +117,7 @@ def validate(script_path, script_type):
             if not sc:
                 # shellcheck 为默认必装依赖，缺失即 fail（不降级 bash -n）：语法/规范校验完整性是硬要求
                 status = "fail"
-                errors.append("shellcheck 未安装（默认必装依赖），bash 校验无法完成；请先安装：sudo apt-get install shellcheck（麒麟 V10 源内 0.7.0）")
+                errors.append("shellcheck 未安装（默认必装依赖），bash 校验无法完成；请先安装：Ubuntu/Debian 用 sudo apt-get install shellcheck；RPM 系（麒麟/CentOS/openEuler）用 yum/dnf install shellcheck（麒麟 V10 源内 0.7.0）")
             else:
                 # shellcheck 默认主检：-f json 按 level 分流。
                 # 注意：shellcheck 0.7.0 的退出码不区分语法错误与非语法告警（info/warning 级也返回 1），

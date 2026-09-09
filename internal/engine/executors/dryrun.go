@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 )
 
@@ -19,7 +20,7 @@ func DryRun(ctx context.Context, plan *protocol.Report, publish PublishFn) (*pro
 	}
 	for i, step := range plan.Recommendation.Steps {
 		if publish != nil {
-			publish("execution_dryrun", "warn", map[string]any{
+			publish(eventbus.EventExecutionDryrun, "warn", map[string]any{
 				"seq":  i + 1,
 				"cmd":  step,
 				"mode": "dry-run",

@@ -3,6 +3,7 @@ import { Badge, Button, Empty, List, Segmented, Space, Typography } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import { useSessionStore } from '../../store/sessionStore';
+import { formatTokens } from '../../utils/usage';
 import { SessionStatusTag } from '../shared/StatusTag';
 
 type FilterKey = 'all' | 'waiting' | 'active' | 'done';
@@ -72,6 +73,7 @@ export function SessionList(props: { refresh: () => void; onCreate: () => void }
           dataSource={filtered}
           renderItem={(s) => (
             <List.Item
+              className="fade-up"
               onClick={() => selectSession(s.session_id)}
               style={{
                 cursor: 'pointer',
@@ -87,11 +89,25 @@ export function SessionList(props: { refresh: () => void; onCreate: () => void }
                   )}
                   {s.title || s.case_id}
                 </div>
-                <Space size={6}>
+                <Space size={6} wrap>
                   <SessionStatusTag status={s.status} />
-                  <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
+                  {s.host && (
+                    <Typography.Text
+                      className="mono"
+                      style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}
+                    >
+                      {s.host}
+                    </Typography.Text>
+                  )}
+                  <Typography.Text type="secondary" className="mono" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
                     {s.case_id}
                   </Typography.Text>
+                  {s.llm_calls > 0 && (
+                    <Typography.Text type="secondary" className="mono" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
+                      ⚡{formatTokens(s.prompt_tokens + s.completion_tokens)} tok
+                      {s.cost_usd > 0 && ` · ≈$${s.cost_usd < 0.01 ? s.cost_usd.toFixed(4) : s.cost_usd.toFixed(2)}`}
+                    </Typography.Text>
+                  )}
                 </Space>
               </div>
             </List.Item>

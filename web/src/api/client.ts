@@ -18,6 +18,11 @@ export function setUnauthorizedHandler(cb: () => void): void {
   unauthorizedHandler = cb;
 }
 
+// 绕过 request() 封装的调用方（SSE fetch 流）上报 401 用：触发同一全局鉴权框。
+export function notifyUnauthorized(): void {
+  unauthorizedHandler?.();
+}
+
 export function token(): string {
   return localStorage.getItem('bianque_token') ?? '';
 }

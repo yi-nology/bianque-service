@@ -1,4 +1,6 @@
-// antd 主题 token 唯一出处：暗色为默认（运维控制台气质 + 演示投影效果）。
+// antd 主题 token 唯一出处：亮/暗两套（暗色为默认——运维控制台气质 + 演示投影效果）。
+// 页面级颜色走 styles.css 的 CSS 变量层（--border 等，data-theme 切换）；
+// 这里只管 antd 组件的 algorithm 与 token。
 import { theme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import type { CSSProperties } from 'react';
@@ -15,6 +17,22 @@ export const darkTheme: ThemeConfig = {
     Layout: {
       headerBg: 'rgba(255,255,255,0.04)',
       siderBg: 'rgba(255,255,255,0.02)',
+    },
+  },
+};
+
+export const lightTheme: ThemeConfig = {
+  algorithm: theme.defaultAlgorithm,
+  token: {
+    colorPrimary: '#5b8ff6',
+    borderRadius: 6,
+    colorBgLayout: '#f5f5f5',
+    fontSize: 13,
+  },
+  components: {
+    Layout: {
+      headerBg: 'rgba(0,0,0,0.02)',
+      siderBg: 'rgba(0,0,0,0.02)',
     },
   },
 };

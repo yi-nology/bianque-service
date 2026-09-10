@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTimeline } from './timeline';
 import type { ApprovalView, SessionView, StepView } from '../types/api';
-import type { WireEvent } from '../types/domain';
+import type { TimelineItem, WireEvent } from '../types/domain';
 
 const session: SessionView = {
   session_id: 's1',
@@ -16,10 +16,25 @@ const session: SessionView = {
   title: '测试会话',
   final_report: '',
   trace_id: 't1',
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  llm_calls: 0,
+  cost_usd: 0,
 };
 
 function step(id: number, status: StepView['status'] = 'succeeded', agent = 'specialists/diag'): StepView {
-  return { id, agent_slug: agent, step_type: 'diagnose', status, error: '' };
+  return {
+    id,
+    agent_slug: agent,
+    step_type: 'diagnose',
+    status,
+    error: '',
+    parent_step_id: 0,
+    seq: id,
+    depth: 1,
+    started_at: '',
+    finished_at: '',
+  };
 }
 
 function ev(init: Partial<WireEvent> & { id: number; type: string }): WireEvent {
@@ -61,7 +76,7 @@ describe('buildTimeline', () => {
     expect(withView.kind === 'approval' && withView.approval.plan_report).toBe('## 方案');
   });
 
-  it('连续两个 depth=2 步骤折叠为专家会诊组，depth=1 保持独立节点', () => {
+  it('连续两个 depth=2 步骤折叠为专家会诊组，depth=1 保持独立节点（缺详情骨架时回退专家会诊）', () => {
     const events = [
       ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'planner' } }),
       ev({ id: 2, type: 'step_started', step_id: 2, payload: { depth: 2, agent: 'specialists/a' } }),
@@ -72,6 +87,28 @@ describe('buildTimeline', () => {
     const grp = items[1];
     expect(grp.kind === 'step-group' && grp.title).toBe('专家会诊');
     expect(grp.kind === 'step-group' && grp.steps.map((n) => n.step.id)).toEqual([2, 3]);
+  });
+
+  it('巡检父环节的并行组标题为「巡检采集」，非巡检父环节仍为「专家会诊」', () => {
+    const patrol = { ...step(1, 'running', 'workflow/system-patrol') };
+    const childA = { ...step(2, 'running', 'specialists/io-analysis'), parent_step_id: 1, depth: 2 };
+    const childB = { ...step(3, 'running', 'specialists/ask-ops'), parent_step_id: 1, depth: 2 };
+    const faultParent = { ...step(4, 'running', 'workflow/fault-diagnosis') };
+    const childC = { ...step(5, 'running', 'specialists/memory-analysis'), parent_step_id: 4, depth: 2 };
+    const childD = { ...step(6, 'running', 'specialists/network-analysis'), parent_step_id: 4, depth: 2 };
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'workflow/system-patrol' } }),
+      ev({ id: 2, type: 'step_started', step_id: 2, payload: { depth: 2, agent: 'specialists/io-analysis' } }),
+      ev({ id: 3, type: 'step_started', step_id: 3, payload: { depth: 2, agent: 'specialists/ask-ops' } }),
+      ev({ id: 4, type: 'step_started', step_id: 4, payload: { depth: 1, agent: 'workflow/fault-diagnosis' } }),
+      ev({ id: 5, type: 'step_started', step_id: 5, payload: { depth: 2, agent: 'specialists/memory-analysis' } }),
+      ev({ id: 6, type: 'step_started', step_id: 6, payload: { depth: 2, agent: 'specialists/network-analysis' } }),
+    ];
+    const items = buildTimeline(session, [patrol, childA, childB, faultParent, childC, childD], events, {}, null);
+    const groups = items.filter((i) => i.kind === 'step-group');
+    expect(groups).toHaveLength(2);
+    expect(groups[0].kind === 'step-group' && groups[0].title).toBe('巡检采集');
+    expect(groups[1].kind === 'step-group' && groups[1].title).toBe('专家会诊');
   });
 
   it('单成员 depth=2 组不折叠，按普通步骤渲染', () => {
@@ -122,5 +159,212 @@ describe('buildTimeline', () => {
     expect(buildTimeline(done, [], [], {}, '# 报告')).toEqual([{ kind: 'report', markdown: '# 报告' }]);
     expect(buildTimeline(done, [], [], {}, null)).toHaveLength(0); // 报告未拉到
     expect(buildTimeline(session, [], [], {}, '# 报告')).toHaveLength(0); // 非 succeeded 不出报告
+  });
+
+  it('step_finished 立即置非 running 并补终态（不等详情重拉）', () => {
+    const steps = [step(5, 'running')];
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 5, payload: { depth: 1, agent: 'specialists/diag' } }),
+      ev({ id: 2, type: 'step_finished', step_id: 5, payload: { agent: 'specialists/diag', status: 'succeeded' } }),
+    ];
+    const items = buildTimeline(session, steps, events, {}, null);
+    expect(items).toHaveLength(1);
+    if (items[0].kind !== 'step') return fail('应产出 step 节点');
+    expect(items[0].node.running).toBe(false);
+    expect(items[0].node.step.status).toBe('succeeded');
+  });
+
+  it('llm_usage 按 step_id 归附节点用量；text 事件产出中间答复观测', () => {
+    const steps = [step(5)];
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 5, payload: { depth: 1, agent: 'specialists/diag' } }),
+      ev({
+        id: 2,
+        type: 'llm_usage',
+        step_id: 5,
+        payload: { agent: 'specialists/diag', model: 'glm-5', prompt_tokens: 1200, completion_tokens: 300, iteration: 1 },
+      }),
+      ev({
+        id: 3,
+        type: 'llm_usage',
+        step_id: 5,
+        payload: { agent: 'specialists/diag', model: 'glm-5', prompt_tokens: 800, completion_tokens: 200, iteration: 2 },
+      }),
+      ev({ id: 4, type: 'text', step_id: 5, payload: { agent: 'specialists/diag', text: '初步判断内存压力偏高', iteration: 2 } }),
+    ];
+    const items = buildTimeline(session, steps, events, {}, null);
+    expect(items).toHaveLength(1);
+    if (items[0].kind !== 'step') return fail('应产出 step 节点');
+    expect(items[0].node.usage).toEqual({ prompt: 2000, completion: 500, calls: 2 });
+    expect(items[0].node.roundUsage?.[1]).toEqual({ prompt: 1200, completion: 300, calls: 1 });
+    expect(items[0].node.roundUsage?.[2]).toEqual({ prompt: 800, completion: 200, calls: 1 });
+    expect(items[0].node.observations).toEqual([
+      { type: 'reply', agent: 'specialists/diag', text: '初步判断内存压力偏高', iteration: 2 },
+    ]);
+  });
+
+  it('execution 事件携带 host：目标机标注进入执行观测', () => {
+    const steps = [step(5, 'running', 'workflow/heal-execute')];
+    const events = [
+      ev({
+        id: 1,
+        type: 'execution_result',
+        step_id: 5,
+        payload: { seq: 1, cmd: 'systemctl restart nginx', host: 'ubuntu-lab', output: 'ok' },
+      }),
+      ev({
+        id: 2,
+        type: 'execution_error',
+        step_id: 5,
+        payload: { seq: 2, cmd: 'reboot', host: 'prod-web-1', error: 'permission denied' },
+      }),
+      // 旧事件（后端未升级）无 host 字段：安全降级为 undefined。
+      ev({ id: 3, type: 'execution_result', step_id: 5, payload: { seq: 3, cmd: 'df -h', output: '' } }),
+    ];
+    const items = buildTimeline(session, steps, events, {}, null);
+    expect(items).toHaveLength(1);
+    if (items[0].kind !== 'step') return fail('应产出 step 节点');
+    const execs = items[0].node.observations.filter((o) => o.type === 'execution');
+    expect(execs).toEqual([
+      { type: 'execution', seq: 1, cmd: 'systemctl restart nginx', output: 'ok', error: '', host: 'ubuntu-lab' },
+      { type: 'execution', seq: 2, cmd: 'reboot', output: '', error: 'permission denied', host: 'prod-web-1' },
+      { type: 'execution', seq: 3, cmd: 'df -h', output: '', error: '', host: undefined },
+    ]);
+  });
+
+  function fail(msg: string): never {
+    throw new Error(msg);
+  }
+});
+
+describe('buildTimeline user_input', () => {
+  const userMsgs = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'user-msg' }> => i.kind === 'user-msg');
+
+  it('用户输入渲染为聊天气泡：普通注入无标签，排队注入标「排队中」', () => {
+    const plain = ev({ id: 1, type: 'user_input', payload: { text: '内存OOM' } });
+    const queued = ev({ id: 2, type: 'user_input', payload: { text: '顺便看下磁盘 IO', queued: true } });
+
+    const msgs = userMsgs(buildTimeline(session, [], [plain, queued], {}, null));
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]).toMatchObject({ text: '内存OOM', queued: false, consumed: false });
+    expect(msgs[1]).toMatchObject({ text: '顺便看下磁盘 IO', queued: true, consumed: false });
+  });
+
+  it('排队注入其后出现新一轮 session_created → 标签翻「已续跑」', () => {
+    const queued = ev({ id: 2, type: 'user_input', payload: { text: '顺便看下磁盘 IO', queued: true } });
+    const restart = ev({ id: 3, type: 'session_created', payload: { entry: 'incident', host: 'localhost' } });
+
+    const msgs = userMsgs(buildTimeline(session, [], [queued, restart], {}, null));
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].consumed).toBe(true);
+  });
+});
+
+describe('buildTimeline intent_routed 决策树', () => {
+  const intentItems = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'intent' }> => i.kind === 'intent');
+
+  it('payload.trace 合法 → 决策树视图模型（winner 标记与 detail 保留）', () => {
+    const routed = ev({
+      id: 1,
+      type: 'intent_routed',
+      payload: {
+        target: 'specialists/io-analysis',
+        priority: 'P6',
+        source: 'disambig',
+        reason: '消歧命中「检查」',
+        trace: [
+          { layer: 'hard', label: '硬规则（执行/kill）', hit: false, detail: '无处置/执行意图词' },
+          { layer: 'disambig', label: '消歧「检查」', hit: true, detail: '命中消歧关键词' },
+          { layer: 'disambig', label: '「检查」→ specialists/io-analysis', hit: true, winner: true, detail: 'IO/存储域内检查' },
+        ],
+      },
+    });
+
+    const [item] = intentItems(buildTimeline(session, [], [routed], {}, null));
+    expect(item.trace).toHaveLength(3);
+    expect(item.trace![0]).toMatchObject({ layer: 'hard', hit: false, winner: undefined });
+    expect(item.trace![2]).toMatchObject({ layer: 'disambig', hit: true, winner: true, detail: 'IO/存储域内检查' });
+    expect(item.trace!.filter((n) => n.winner)).toHaveLength(1);
+  });
+
+  it('LLM 胜出且词表命中被抢跑 → 琥珀分歧节点原样保留（路由复盘取证）', () => {
+    const routed = ev({
+      id: 1,
+      type: 'intent_routed',
+      payload: {
+        target: 'workflow/system-patrol',
+        source: 'llm',
+        trace: [
+          { layer: 'llm', label: 'LLM → system-patrol', hit: true, winner: true, detail: 'conf=0.90 健康检查' },
+          { layer: 'keyword', label: '「内存泄漏」→ specialists/memory-analysis', hit: true, detail: '被 LLM 抢跑（P6）' },
+        ],
+      },
+    });
+
+    const [item] = intentItems(buildTimeline(session, [], [routed], {}, null));
+    expect(item.trace).toBeDefined();
+    const suppressed = item.trace!.find((n) => n.layer === 'keyword');
+    expect(suppressed).toMatchObject({ hit: true, winner: undefined, detail: '被 LLM 抢跑（P6）' });
+  });
+
+  it('异常 trace 形态不炸：非数组/条目缺 label → 无树退化', () => {
+    const bad1 = ev({ id: 1, type: 'intent_routed', payload: { target: 'self', trace: 'oops' } });
+    const bad2 = ev({ id: 2, type: 'intent_routed', payload: { target: 'self', trace: [{ hit: true }, 'x', null] } });
+    const bad3 = ev({ id: 3, type: 'intent_routed', payload: { target: 'self', trace: [] } });
+
+    const items = intentItems(buildTimeline(session, [], [bad1, bad2, bad3], {}, null));
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      expect(item.trace).toBeUndefined();
+      expect(item.target).toBe('self'); // 卡面其余字段不受影响
+    }
+  });
+});
+
+// MCP 信封剥壳：tool_result 转义串 → 内层 JSON 美化；非契约形态原样。
+describe('unwrapToolResult', () => {
+  it('信封形态剥壳并美化内层 JSON', async () => {
+    const { unwrapToolResult } = await import('./timeline');
+    const raw = '{"content":[{"type":"text","text":"{\\n  \\"local\\": true,\\n  \\"reachable\\": true,\\n  \\"host\\": \\"localhost\\"\\n}"}]}';
+    const out = unwrapToolResult(raw);
+    expect(out).toBe('{\n  "local": true,\n  "reachable": true,\n  "host": "localhost"\n}');
+  });
+  it('内层非 JSON（纯文本错误）剥壳保留原文', async () => {
+    const { unwrapToolResult } = await import('./timeline');
+    const raw = '{"content":[{"type":"text","text":"host 不可达: 连接超时"}]}';
+    expect(unwrapToolResult(raw)).toBe('host 不可达: 连接超时');
+  });
+  it('整体非 JSON 与已是干净 JSON 的原样/透传', async () => {
+    const { unwrapToolResult } = await import('./timeline');
+    expect(unwrapToolResult('不是 JSON')).toBe('不是 JSON');
+    expect(unwrapToolResult('{"local":true}')).toBe('{\n  "local": true\n}');
+  });
+});
+
+describe('unwrapToolResult 多行值还原', () => {
+  it('字符串值内的 \\n 还原为真实换行（运维多行输出可读）', async () => {
+    const { unwrapToolResult } = await import('./timeline');
+    const raw = '{"content":[{"type":"text","text":"{\\"firewall\\": \\"no iptables\\\\n===\\\\nno firewalld\\\\n\\"}"}]}';
+    const out = unwrapToolResult(raw);
+    expect(out).not.toContain('\\n');
+    expect(out).toContain('no iptables\n===\nno firewalld');
+  });
+});
+
+describe('isReportShaped / text 事件去噪', () => {
+  it('统一报告形态的 text 事件不产出中间答复观测', async () => {
+    const mod = await import('./timeline');
+    const reportText = '{"agent_name":"IO Agent","domain":"IO","conclusion":"磁盘健康","confidence":"high","summary":"s"}';
+    expect(mod.isReportShaped(reportText)).toBe(true);
+    const ev = { id: 9, type: 'text', level: 'info', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z', payload: { agent: 'specialists/io', text: reportText } } as Parameters<typeof mod.obsFromEvent>[0];
+    expect(mod.obsFromEvent(ev)).toBeNull();
+  });
+  it('普通中间答复（散文）不受影响', async () => {
+    const mod = await import('./timeline');
+    const ev = { id: 10, type: 'text', level: 'info', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z', payload: { agent: 'specialists/io', text: '正在并行采集网络与磁盘信息' } } as Parameters<typeof mod.obsFromEvent>[0];
+    const obs = mod.obsFromEvent(ev);
+    expect(obs?.type).toBe('reply');
   });
 });

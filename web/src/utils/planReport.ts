@@ -1,6 +1,7 @@
 // plan_report / llm_risk_assessment 安全解析：后端契约是 JSON 串（thrift 无透传类型），
 // 兼容历史对象形态与 ```json 围栏（与后端 fenceRe 同语义）；解不出返回 null 由调用方回退原文。
 import type { EvidenceVM, PlanReport, RecVM } from '../types/domain';
+import { normalizeCharts } from './charts';
 
 const fenceRe = /^\s*```(?:json)?\s*([\s\S]*?)```\s*$/;
 
@@ -75,6 +76,7 @@ export function parsePlanReport(raw: unknown): PlanReport | null {
     symptom: str(o.symptom),
     conclusion: str(o.conclusion),
     evidence: evidenceList(o.evidence),
+    charts: normalizeCharts(o.charts),
     impact: strOrUndef(o.impact),
     recommendation: recVM(o.recommendation),
     request_type: strOrUndef(o.request_type),

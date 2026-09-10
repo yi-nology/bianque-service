@@ -12,7 +12,7 @@ export interface Envelope<T> {
   data: T;
 }
 
-// IDL L11-22
+// IDL L11-22 + L11-13 用量汇总（llm_usage 事件累加列）
 export interface SessionView {
   session_id: string;
   case_id: string;
@@ -24,9 +24,13 @@ export interface SessionView {
   title: string;
   final_report: string;
   trace_id: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  llm_calls: number;
+  cost_usd: number; // 成本估算（conf llm.pricing；未配价=0）
 }
 
-// IDL L24-30 + report 字段（protocol.Report JSON 串；空=未产出）
+// IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
 export interface StepView {
   id: number;
   agent_slug: string;
@@ -34,20 +38,30 @@ export interface StepView {
   status: StepStatus;
   error: string;
   report?: string;
+  parent_step_id: number; // 0 = 顶层环节
+  seq: number;
+  depth: number;
+  started_at: string; // RFC3339；空=未开始
+  finished_at: string; // RFC3339；空=未结束
 }
 
-// IDL L32-35
+// IDL L33-36
 export interface SessionDetail {
   session: SessionView;
   steps: StepView[];
 }
 
-// IDL L37-42
+// IDL L38-46（用量列与成本估算供列表页摘要展示）
 export interface SessionSummary {
   session_id: string;
   case_id: string;
   status: SessionStatus;
   title: string;
+  host: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  llm_calls: number;
+  cost_usd: number;
 }
 
 // IDL L44-46
@@ -87,4 +101,37 @@ export interface ApprovalView {
 // IDL L103-105
 export interface DecideResult {
   status: string;
+}
+
+// ── 平台化：专家名册（spec 2026-09-10 §5/§6）──
+export interface ExpertView {
+  slug: string;
+  name: string;
+  pack: string; // 来源领域包（"_shared"=平台级）
+  layer: string;
+  kind: string;
+  route_priority: string; // 未登记路由为空串
+  route_group: string;
+  route_keywords: string[];
+  domain: string[];
+  symptoms: string[];
+  route_desc: string;
+  enabled: boolean;
+  locked: boolean; // 基座锁定（启停接口 403）
+  extras?: Record<string, string>; // ui.yaml extra_fields（卡片增强）
+}
+
+export interface ListExpertsResult {
+  experts: ExpertView[];
+  groups: string[];
+}
+
+export interface ExpertToggleResult {
+  slug: string;
+  enabled: boolean;
+}
+
+export interface ReloadExpertsResult {
+  expert_count: number;
+  warnings?: string[];
 }

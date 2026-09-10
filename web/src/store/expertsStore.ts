@@ -1,0 +1,57 @@
+// 专家名册 store（平台化）：拉取名册 / 启停（乐观更新，失败回滚重拉）/ 重载（错误清单留痕）。
+import { create } from 'zustand';
+import * as expertsApi from '../api/experts';
+import type { ExpertView } from '../types/api';
+
+interface ExpertsState {
+  experts: ExpertView[];
+  groups: string[];
+  loading: boolean;
+  loaded: boolean;
+  reloadWarnings: string[];
+  fetch: () => Promise<void>;
+  toggle: (slug: string, enabled: boolean) => Promise<boolean>;
+  reload: () => Promise<boolean>;
+}
+
+export const useExpertsStore = create<ExpertsState>((set, get) => ({
+  experts: [],
+  groups: [],
+  loading: false,
+  loaded: false,
+  reloadWarnings: [],
+
+  fetch: async () => {
+    set({ loading: true });
+    try {
+      const r = await expertsApi.listExperts();
+      set({ experts: r.experts, groups: r.groups, loading: false, loaded: true });
+    } catch {
+      set({ loading: false });
+    }
+  },
+
+  // 启停：先改本地视图（开关即时反馈），失败时重拉对齐服务端真值。
+  toggle: async (slug, enabled) => {
+    const prev = get().experts;
+    set({ experts: prev.map((e) => (e.slug === slug ? { ...e, enabled } : e)) });
+    try {
+      await expertsApi.setExpertEnabled(slug, enabled);
+      return true;
+    } catch {
+      await get().fetch();
+      return false;
+    }
+  },
+
+  reload: async () => {
+    try {
+      const r = await expertsApi.reloadExperts();
+      set({ reloadWarnings: r.warnings ?? [] });
+      await get().fetch();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+}));

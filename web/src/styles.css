@@ -28,4 +28,134 @@ body {
 .report-md h1, .report-md h2 { font-size: 16px; margin: 8px 0 4px; }
 .report-md p, .report-md li { font-size: 13px; line-height: 1.7; }
 .report-md table { border-collapse: collapse; }
-.report-md td, .report-md th { border: 1px solid #444; padding: 2px 8px; }
+.report-md td, .report-md th { border: 1px solid var(--border); padding: 2px 8px; }
+
+/* ── 双主题变量层：暗色为默认（:root），[data-theme='light'] 覆盖 ──
+   只变量化"深色底/浅灰字/深边框"这类在亮模式下失效的值；
+   品牌色（蓝/绿/金/红）及其淡底两模式共用，不进变量。 */
+:root {
+  --border: #2c3245;
+  --bg-terminal: rgba(0, 0, 0, 0.35);
+  --bg-panel: rgba(255, 255, 255, 0.04);
+  --bg-panel-soft: rgba(255, 255, 255, 0.02);
+  --bg-hover: rgba(255, 255, 255, 0.08);
+  --bg-chart-tip: rgba(20, 20, 20, 0.92);
+  --grid-line: rgba(255, 255, 255, 0.08);
+  --grid-line-strong: rgba(255, 255, 255, 0.25);
+  --chart-bg: #141414; /* 饼图扇区间隙描边：与页面底色同源 */
+  --text-secondary: #8c8c8c;
+  --text-arg: #bfbfbf;
+  --text-strong: #d9d9d9;
+}
+
+[data-theme='light'] {
+  --border: #d9d9d9;
+  --bg-terminal: rgba(0, 0, 0, 0.04);
+  --bg-panel: rgba(0, 0, 0, 0.03);
+  --bg-panel-soft: rgba(0, 0, 0, 0.02);
+  --bg-hover: rgba(0, 0, 0, 0.05);
+  --bg-chart-tip: rgba(255, 255, 255, 0.95);
+  --grid-line: rgba(0, 0, 0, 0.1);
+  --grid-line-strong: rgba(0, 0, 0, 0.25);
+  --chart-bg: #ffffff;
+  --text-secondary: #595959;
+  --text-arg: #595959;
+  --text-strong: #262626;
+}
+
+/* ── 扁鹊图标：主题配色 + 心跳动效 ──
+   电流沿心电线"扫描→保持→淡出"循环（bq-ecg-cycle，配合 pathLength=100 归一化）：
+   空态待机慢扫（.bq-ecg-anim，3.6s），运行中快跳（.bq-live，1.15s），葫芦本体随
+   .bq-live 双搏动缩放。头部光点位移走 SMIL animateMotion，dur 必须与对应 CSS 周期一致。 */
+:root {
+  --bq-gourd-a: #5a5f67;
+  --bq-gourd-b: #454a51;
+  --bq-fitting: #4b5057;
+  --bq-shadow: #26282c;
+  --bq-sheen: rgba(255, 255, 255, 0.08);
+}
+[data-theme='light'] {
+  --bq-gourd-a: #d8dce3;
+  --bq-gourd-b: #b9c1cb;
+  --bq-fitting: #aab2bd;
+  --bq-shadow: rgba(0, 0, 0, 0.12);
+  --bq-sheen: rgba(255, 255, 255, 0.55);
+}
+
+@keyframes bq-ecg-cycle {
+  0% { stroke-dashoffset: 100; opacity: 1; }
+  45% { stroke-dashoffset: 0; opacity: 1; }
+  70% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes bq-ecg-head {
+  0%, 44% { opacity: 1; }
+  46%, 100% { opacity: 0; }
+}
+@keyframes bq-heartbeat {
+  0%, 100% { transform: scale(1); }
+  12% { transform: scale(1.07); }
+  24% { transform: scale(1); }
+  36% { transform: scale(1.045); }
+  50% { transform: scale(1); }
+}
+
+.bq-ecg-run { stroke-dasharray: 100; }
+.bq-ecg-anim .bq-ecg-run { animation: bq-ecg-cycle 3.6s linear infinite; }
+.bq-live .bq-ecg-run { animation: bq-ecg-cycle 1.15s linear infinite; }
+.bq-ecg-head { opacity: 0; filter: drop-shadow(0 0 3px rgba(64, 150, 255, 0.9)); }
+.bq-ecg-anim .bq-ecg-head { animation: bq-ecg-head 3.6s linear infinite; }
+.bq-beat {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bq-heartbeat 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bq-ecg-anim .bq-ecg-run,
+  .bq-live .bq-ecg-run,
+  .bq-ecg-anim .bq-ecg-head,
+  .bq-beat {
+    animation: none;
+  }
+  .bq-ecg-head { display: none; }
+}
+
+/* ── 过程动画层：新节点挂载淡入（CSS animation 挂载即播、稳定节点不重播），
+   状态跃迁（running→succeeded/failed）由组件状态类触发一次性闪光。 ── */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-up { animation: fade-up 0.28s ease-out both; }
+
+/* 运行中卡片：蓝色光晕呼吸（1.8s 循环），传达"这步正在跑" */
+@keyframes running-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(91, 143, 246, 0); }
+  50% { box-shadow: 0 0 0 5px rgba(91, 143, 246, 0.13); }
+}
+.step-running { animation: running-glow 1.8s ease-in-out infinite; }
+
+/* 跃迁闪光：完成绿光 / 失败红光，各播一次即止 */
+@keyframes flash-success {
+  0% { box-shadow: 0 0 0 0 rgba(82, 196, 26, 0.55); }
+  100% { box-shadow: 0 0 0 10px rgba(82, 196, 26, 0); }
+}
+@keyframes flash-error {
+  0% { box-shadow: 0 0 0 0 rgba(255, 77, 79, 0.5); }
+  100% { box-shadow: 0 0 0 10px rgba(255, 77, 79, 0); }
+}
+.step-flash-success { animation: flash-success 0.9s ease-out 1; }
+.step-flash-error { animation: flash-error 0.9s ease-out 1; }
+
+/* 主题亮暗切换：容器底色/文字色平滑过渡（antd 组件由 cssinjs 即时切换） */
+body {
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* 无障碍：用户偏好减少动效时全部关停 */
+@media (prefers-reduced-motion: reduce) {
+  .fade-up, .step-running, .step-flash-success, .step-flash-error {
+    animation: none;
+  }
+}

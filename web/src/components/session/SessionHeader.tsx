@@ -1,21 +1,99 @@
-// 会话元信息条：状态 + 标题 + case_id / 入口 / 主机（不可滚动区）。
-import { Space, Typography } from 'antd';
+// 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
+// 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
+// "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
+import { Space, Tag, Tooltip, Typography } from 'antd';
+import { DesktopOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { SessionView } from '../../types/api';
+import { useSessionStore } from '../../store/sessionStore';
+import { displayUsage, formatTokens } from '../../utils/usage';
 import { SessionStatusTag } from '../shared/StatusTag';
+import { BianquePulse } from '../shared/BianqueMark';
+
+function TokenBar({ session }: { session: SessionView }) {
+  const events = useSessionStore((s) => s.usage);
+  const server = useSessionStore((s) => s.serverUsage);
+  const usage = displayUsage(events, server);
+  const total = usage.promptTokens + usage.completionTokens;
+  if (usage.llmCalls === 0 && session.llm_calls === 0) return null;
+
+  const agents = Object.entries(usage.byAgent);
+  const models = Object.entries(usage.byModel);
+  const cachedLabel =
+    usage.cachedTokens > 0
+      ? `缓存命中 ${formatTokens(usage.cachedTokens)}（${Math.round((usage.cachedTokens / Math.max(usage.promptTokens, 1)) * 100)}%）`
+      : null;
+  const tip = (
+    <div style={{ maxHeight: 240, overflowY: 'auto', minWidth: 200 }}>
+      <div className="mono">
+        prompt {formatTokens(usage.promptTokens)} · completion {formatTokens(usage.completionTokens)}
+        {cachedLabel && <div>{cachedLabel}</div>}
+      </div>
+      {usage.costUsd > 0 && <div className="mono" style={{ marginTop: 4 }}>成本 ≈ ${usage.costUsd.toFixed(4)}</div>}
+      {models.length > 1 && (
+        <div style={{ marginTop: 6 }}>
+          <div style={{ color: 'var(--text-secondary)' }}>按模型</div>
+          {models.map(([model, u]) => (
+            <div key={model} className="mono">
+              {model}: {formatTokens(u.prompt)}+{formatTokens(u.completion)} tok × {u.calls}
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: 6 }}>
+        <div style={{ color: 'var(--text-secondary)' }}>按环节</div>
+        {agents.map(([agent, u]) => (
+          <div key={agent} className="mono">
+            {agent}: {formatTokens(u.prompt)}+{formatTokens(u.completion)} tok × {u.calls}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <Tooltip title={tip} styles={{ root: { maxWidth: 340 } }}>
+      <Tag icon={<ThunderboltOutlined />} className="mono" style={{ cursor: 'default' }}>
+        {formatTokens(total)} tok · {usage.llmCalls} 次调用
+        {usage.costUsd > 0 && ` · ≈$${usage.costUsd < 0.01 ? usage.costUsd.toFixed(4) : usage.costUsd.toFixed(2)}`}
+      </Tag>
+    </Tooltip>
+  );
+}
 
 export function SessionHeader({ session }: { session: SessionView }) {
+  const needsReview = useSessionStore((s) => s.needsReview);
   return (
-    <div style={{ padding: '10px 16px', borderBottom: '1px solid #2c3245' }}>
-      <Space wrap>
-        <SessionStatusTag status={session.status} />
-        <b>{session.title || session.case_id}</b>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
-            {session.case_id}
-          </Typography.Text>{' '}
-          · 入口 {session.entry} · 主机 {session.host || '—'}
-        </Typography.Text>
-      </Space>
+    <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
+        <Space wrap>
+          <SessionStatusTag status={session.status} />
+          {needsReview && (
+            <Tooltip title="处置验证未通过或未确认（post-verify 低置信）：方案已执行，结果需人工复核后再采信">
+              <Tag color="orange" style={{ cursor: 'default' }}>
+                待人工复核
+              </Tag>
+            </Tooltip>
+          )}
+          {session.status === 'running' && (
+            <Tooltip title="任务在诊 · 事件实时推送中">
+              <BianquePulse />
+            </Tooltip>
+          )}
+          <b>{session.title || session.case_id}</b>
+          {session.host && (
+            <Tooltip title="目标主机：采集与执行命令的作用机器（localhost = bianque 服务本机）">
+              <Tag icon={<DesktopOutlined />} color="gold" style={{ cursor: 'default' }} className="mono">
+                {session.host}
+              </Tag>
+            </Tooltip>
+          )}
+          <TokenBar session={session} />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
+              {session.case_id}
+            </Typography.Text>{' '}
+            · 入口 {session.entry}
+            {!session.host && ' · 主机 —'}
+          </Typography.Text>
+        </Space>
     </div>
   );
 }

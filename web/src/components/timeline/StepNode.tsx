@@ -1,4 +1,4 @@
-// 单步骤节点：agent 名 + 状态图标/Tag + 置信度/证据数 + 错误 + 执行过程/本步报告折叠。
+// 单步骤节点：agent 名 + 状态图标/Tag + 置信度/证据数/耗时/用量 + 错误 + 执行过程（轮次视图）/本步报告折叠。
 import { Card, Collapse, Space, Tag, Typography } from 'antd';
 import {
   CheckCircleFilled,
@@ -6,12 +6,15 @@ import {
   ExclamationCircleFilled,
   LoadingOutlined,
   MinusCircleOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
 import type { StepNodeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
 import { PlanReportView } from './PlanReportView';
-import { ObservationFeed } from './ObservationFeed';
+import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
+import { formatTokens } from '../../utils/usage';
 
 function StatusIcon({ node }: { node: StepNodeVM }) {
   const s = node.step.status;
@@ -23,13 +26,38 @@ function StatusIcon({ node }: { node: StepNodeVM }) {
   return <LoadingOutlined style={{ color }} />;
 }
 
+// 环节耗时（起止时间来自详情骨架；进行中不显示）。
+function durationText(node: StepNodeVM): string | null {
+  const { started_at, finished_at } = node.step;
+  if (!started_at || !finished_at) return null;
+  const start = new Date(started_at).getTime();
+  const end = new Date(finished_at).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  const sec = (end - start) / 1000;
+  return sec >= 60 ? `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s` : `${sec.toFixed(1)}s`;
+}
+
 export function StepNode({ node }: { node: StepNodeVM }) {
   const s = node.step;
+  const duration = durationText(node);
+
+  // 状态跃迁反馈：running → 终态时卡片闪一次绿/红光（CSS animation 播完自动停，超时兜底清理）。
+  const prevStatus = useRef(s.status);
+  const [flashCls, setFlashCls] = useState('');
+  useEffect(() => {
+    const prev = prevStatus.current;
+    prevStatus.current = s.status;
+    if (prev !== 'running' || (s.status !== 'succeeded' && s.status !== 'failed')) return;
+    setFlashCls(s.status === 'succeeded' ? 'step-flash-success' : 'step-flash-error');
+    const t = setTimeout(() => setFlashCls(''), 950);
+    return () => clearTimeout(t);
+  }, [s.status]);
+  const cardCls = [s.status === 'running' && 'step-running', flashCls].filter(Boolean).join(' ');
   const collapseItems = [
     node.observations.length > 0 && {
       key: 'obs',
       label: `执行过程（${node.observations.length}）`,
-      children: <ObservationFeed items={node.observations} />,
+      children: <RoundFeed items={node.observations} roundUsage={node.roundUsage} />,
     },
     s.report && {
       key: 'report',
@@ -39,7 +67,7 @@ export function StepNode({ node }: { node: StepNodeVM }) {
   ].filter(Boolean) as { key: string; label: string; children: React.ReactNode }[];
 
   return (
-    <Card size="small">
+    <Card size="small" className={cardCls || undefined}>
       <Space direction="vertical" size={4} style={{ width: '100%' }}>
         <Space wrap size={6}>
           <StatusIcon node={node} />
@@ -54,6 +82,17 @@ export function StepNode({ node }: { node: StepNodeVM }) {
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               证据 {node.evidenceCount} 条
             </Typography.Text>
+          )}
+          {duration && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              耗时 {duration}
+            </Typography.Text>
+          )}
+          {node.usage && (node.usage.prompt > 0 || node.usage.completion > 0 || node.usage.calls > 0) && (
+            <Tag style={{ marginRight: 0 }} icon={<ThunderboltOutlined />} className="mono">
+              {formatTokens(node.usage.prompt)}+{formatTokens(node.usage.completion)} tok · {node.usage.calls} 次调用
+              {node.usage.costUsd !== undefined && node.usage.costUsd > 0 && ` · ≈$${node.usage.costUsd.toFixed(4)}`}
+            </Tag>
           )}
         </Space>
         {s.error && (

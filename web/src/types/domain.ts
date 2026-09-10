@@ -40,10 +40,12 @@ export const EVENT_TYPES = [
   'execution_dryrun',
   'session_finished',
   'reasoning',
+  'text',
   'tool_call',
   'tool_result',
   'execution_result',
   'execution_error',
+  'llm_usage',
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number] | (string & {});
@@ -75,12 +77,34 @@ export interface RecVM {
   requires_approval: boolean;
 }
 
+// ── 报告图表（protocol.Report.charts；utils/charts.ts 归一后的干净形态，组件只画）──
+
+export interface ChartItemVM {
+  label: string;
+  value: number;
+}
+
+export interface ChartPointVM {
+  t: string;
+  v: number;
+}
+
+export interface ChartSeriesVM {
+  label: string;
+  points: ChartPointVM[];
+}
+
+export type ChartSpecVM =
+  | { kind: 'pie'; title: string; unit?: string; items: ChartItemVM[] }
+  | { kind: 'line'; title: string; unit?: string; series: ChartSeriesVM[] };
+
 export interface PlanReport {
   agent_name: string;
   domain: string;
   symptom: string;
   conclusion: string;
   evidence?: EvidenceVM[];
+  charts?: ChartSpecVM[];
   impact?: string;
   recommendation?: RecVM;
   request_type?: string;
@@ -94,24 +118,66 @@ export interface PlanReport {
 
 // ── 时间线视图模型（utils/timeline.ts 的产物）──
 
-// 步骤执行过程的观测记录（思考/工具/执行命令），归附到所属步骤或专家组。
+// 步骤执行过程的观测记录（思考/中间答复/工具/执行命令），归附到所属步骤或专家组。
+// iteration = LLM 轮次（后端 reasoning/tool_call/text payload 携带）；call_id/latency_ms 配对工具调用。
 export type ObservationVM =
-  | { type: 'thought'; agent: string; text: string }
-  | { type: 'tool-call'; agent: string; tool: string; args: string }
-  | { type: 'tool-result'; agent: string; tool: string; output: string }
-  | { type: 'execution'; seq: number; cmd: string; output: string; error: string };
+  | { type: 'thought'; agent: string; text: string; iteration?: number }
+  | { type: 'reply'; agent: string; text: string; iteration?: number }
+  | { type: 'tool-call'; agent: string; tool: string; args: string; iteration?: number; callId?: string }
+  | { type: 'tool-result'; agent: string; tool: string; output: string; callId?: string; latencyMs?: number }
+  | { type: 'execution'; seq: number; cmd: string; output: string; error: string; host?: string };
 
-// 步骤节点：steps[] 提供权威骨架，SSE 补 confidence/证据数/执行过程等运行时语义。
+// 单次 LLM 调用用量摘要（llm_usage 事件 payload 的类型化子集）。
+export interface UsageDigest {
+  prompt: number;
+  completion: number;
+  calls: number;
+  cached?: number; // prompt 缓存命中 token（未上报缺省）
+  costUsd?: number; // conf llm.pricing 计价；未配价缺省
+}
+
+// 会话用量账本（store 增量累计——事件窗口 MAX_EVENTS 会丢老事件，统计不能事后聚合）。
+export interface UsageTally {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  llmCalls: number;
+  costUsd: number;
+  byAgent: Record<string, UsageDigest>;
+  byModel: Record<string, UsageDigest>; // 按实际模型名分解（定价/缓存画像用）
+}
+
+// 步骤节点：steps[] 提供权威骨架，SSE 补 confidence/证据数/执行过程/用量等运行时语义。
 export interface StepNodeVM {
   step: StepView;
   running: boolean;
   confidence?: string;
   evidenceCount?: number;
   observations: ObservationVM[];
+  usage?: UsageDigest; // 本环节 LLM 用量（llm_usage 按 step_id 归附）
+  roundUsage?: Record<number, UsageDigest>; // 按 LLM 轮次的用量细目（轮次卡显示）
+}
+
+// 意图路由决策树节点（intent_routed payload.trace[] 元素，后端 scheduler.TraceNode 镜像）：
+// 路由决策链每层的 tried/hit/miss。hit=true 且 winner=false = 被 LLM 抢跑的词表命中
+// （语义面与词表面的分歧，路由复盘取证用）；winner 恰一个，与路由落点一致。
+export interface RouteTraceNode {
+  layer: string; // hard|disambig|p0|llm|keyword|fallback|self|dispatch|plug
+  label: string;
+  hit: boolean;
+  winner?: boolean;
+  detail?: string;
 }
 
 export type TimelineItem =
   | { kind: 'session-start'; entry: string; host: string; ev: WireEvent }
+  | {
+      kind: 'user-msg'; // 用户输入气泡（多轮对话用户侧显性回显）
+      text: string;
+      queued: boolean; // 运行中注入排队（本轮不消费，收尾自动续跑）
+      consumed: boolean; // 排队消息其后已开启新一轮 → 已续跑
+      ev: WireEvent;
+    }
   | {
       kind: 'intent';
       target: string;
@@ -119,6 +185,7 @@ export type TimelineItem =
       source: string;
       reason: string;
       question: string;
+      trace?: RouteTraceNode[]; // 决策树留痕（老事件/异常 payload 无树，卡面退化）
       ev: WireEvent;
     }
   | {
@@ -138,3 +205,18 @@ export type TimelineItem =
       ev: WireEvent;
     }
   | { kind: 'report'; markdown: string };
+
+// 树形视图节点（buildStepTree 产物）：按 parent_step_id 嵌套，观测/用量归附各自环节。
+export interface StepTreeVM {
+  node: StepNodeVM;
+  children: StepTreeVM[];
+}
+
+// LLM 轮次（buildRounds 产物）：思考 → 0..n 个工具调用/返回 → 可选中间答复。
+export interface RoundVM {
+  iteration: number;
+  thought?: string;
+  reply?: string;
+  calls: { tool: string; args?: string; output?: string; latencyMs?: number; callId?: string }[];
+  usage?: UsageDigest; // 本轮 LLM 用量（llm_usage 按 iteration 归附）
+}

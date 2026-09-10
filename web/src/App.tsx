@@ -1,6 +1,6 @@
 // 扁鹊控制台布局壳：顶栏 / 会话列表 / 元信息条 / 事件时间线 / 输入条。
 // 业务状态全部在 store，本文件只做组装与全局副作用（深链、401 回调）。
-import { App as AntApp, Button, Empty, Layout, Spin } from 'antd';
+import { App as AntApp, Button, Empty, Layout } from 'antd';
 import { useEffect, useState } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import { getApproval } from './api/approvals';
@@ -13,6 +13,8 @@ import { Composer } from './components/session/Composer';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
+import { BianqueEmpty } from './components/shared/BianqueEmpty';
+import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
 import { useSessionEvents } from './hooks/useSessionEvents';
 import { useSessionPolling } from './hooks/useSessionPolling';
@@ -24,10 +26,14 @@ export default function App() {
   const { message } = AntApp.useApp();
   const selectedId = useSessionStore((s) => s.selectedId);
   const session = useSessionStore((s) => s.session);
+  const detailError = useSessionStore((s) => s.detailError);
+  const retryDetail = useSessionStore((s) => s.retryDetail);
+  const beginAwaitReply = useSessionStore((s) => s.beginAwaitReply);
   const selectSession = useSessionStore((s) => s.selectSession);
   const refreshSessions = useSessionStore((s) => s.refreshSessions);
   const [authOpen, setAuthOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [view, setView] = useState<'sessions' | 'experts'>('sessions');
 
   useSessionEvents(selectedId);
   const { refresh } = useSessionPolling();
@@ -49,27 +55,42 @@ export default function App() {
     history.replaceState(null, '', window.location.pathname);
   }, [selectSession]);
 
-  const submitInput = async (text: string) => {
-    if (!selectedId || !text.trim()) return;
+  // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）
+  const submitInput = async (text: string): Promise<boolean> => {
+    if (!selectedId || !text.trim()) return false;
     try {
-      await injectInput(selectedId, text.trim());
-      message.success('已注入，等待编排');
+      const r = await injectInput(selectedId, text.trim());
+      // 回包 status 是注入后的会话状态：created=终态已重开一轮；running/waiting_approval=运行中排队
+      if (r.status === 'created') {
+        message.success('已注入，新一轮编排已排入');
+        beginAwaitReply(); // 空窗期等待指示（状态翻转后由诊断等待屏接管）
+      } else {
+        message.success('已收到，本轮结束后自动续跑');
+      }
+      return true;
     } catch (e) {
       message.error(e instanceof Error ? e.message : '注入失败');
+      return false;
     }
   };
 
   return (
     <Layout style={{ height: '100vh' }}>
-      <AppHeader onOpenAuth={() => setAuthOpen(true)} />
+      <AppHeader view={view} onViewChange={setView} onOpenAuth={() => setAuthOpen(true)} />
       <Layout>
-        <Sider width={300} style={{ overflowY: 'auto' }}>
-          <SessionList refresh={refresh} onCreate={() => setCreateOpen(true)} />
-        </Sider>
+        {view === 'sessions' && (
+          <Sider width={300} style={{ overflowY: 'auto' }}>
+            <SessionList refresh={refresh} onCreate={() => setCreateOpen(true)} />
+          </Sider>
+        )}
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {!selectedId ? (
+          {view === 'experts' ? (
+            <ExpertsView />
+          ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty
+                image={<BianqueEmpty />}
+                imageStyle={{ height: 'auto' }}
                 description={
                   <span>
                     左侧选择会话，或
@@ -83,7 +104,18 @@ export default function App() {
             </div>
           ) : !session ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
-              <Spin tip="加载会话详情…" />
+              {detailError ? (
+                <Empty description="会话详情加载失败（服务不可达或会话已删除）">
+                  <Button type="primary" onClick={() => retryDetail()}>
+                    重试
+                  </Button>
+                </Empty>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                  <BianqueEmpty />
+                  <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>加载会话详情…</div>
+                </div>
+              )}
             </div>
           ) : (
             <>

@@ -1,6 +1,7 @@
 // 审批卡：批准/驳回 + L4 双确认短语 + 截止倒计时 + 方案详情结构化渲染。
 // 决策成功后拉全量视图回写 store；L4 首次批准仍 pending 时提示二次确认。
 import { App as AntApp, Badge, Button, Card, Collapse, Input, Space, Tag, Typography } from 'antd';
+import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
 import { operator } from '../../api/client';
@@ -32,6 +33,7 @@ function useCountdown(expiresAt: string, active: boolean): number | null {
 export function ApprovalCard({ approval: a }: { approval: ApprovalView }) {
   const { message } = AntApp.useApp();
   const upsertApproval = useSessionStore((s) => s.upsertApproval);
+  const sessionHost = useSessionStore((s) => s.session?.host || '');
   const [phrase, setPhrase] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -83,6 +85,11 @@ export function ApprovalCard({ approval: a }: { approval: ApprovalView }) {
           <Badge status={st.color as 'warning'} text={<b>{st.text}</b>} />
           <RiskTag level={a.risk_level} />
           {a.request_type && <Tag style={{ marginRight: 0 }}>{a.request_type}</Tag>}
+          {sessionHost && (
+            <Tag icon={<DesktopOutlined />} color="gold" style={{ marginRight: 0 }}>
+              将在 {sessionHost} 执行
+            </Tag>
+          )}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             <Typography.Text copyable={{ tooltips: ['复制审批单号', '已复制'] }} className="mono">
               {a.approval_id}

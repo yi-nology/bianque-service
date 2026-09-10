@@ -11,10 +11,23 @@ import type {
   SessionView,
   StepView,
 } from '../types/api';
-import type { WireEvent } from '../types/domain';
+import type { UsageTally, WireEvent } from '../types/domain';
+import { accumulateUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
 
 // 事件累积上限：超出后丢最老的（回放场景防御长会话内存膨胀）。
 const MAX_EVENTS = 1000;
+// 轮次锚点事件：user-msg 气泡与轮次边界判定（buildTimeline）的数据源，截断时豁免——
+// 观测事件密集的长会话轻松破千，无豁免会把多轮对话气泡整体裁掉、诊断等待屏判定失真。
+// 锚点量级 = 轮次数 × 2，豁免不破坏内存上界语义。
+const ANCHOR_TYPES = new Set(['user_input', 'session_created']);
+
+// 头部裁剪：被裁掉段里的锚点事件保序保留（重新拼回头部，buildTimeline 会按 id 重排）。
+function capEvents(next: WireEvent[]): WireEvent[] {
+  if (next.length <= MAX_EVENTS) return next;
+  const overflow = next.length - MAX_EVENTS;
+  const anchors = next.slice(0, overflow).filter((e) => ANCHOR_TYPES.has(e.type));
+  return anchors.length > 0 ? [...anchors, ...next.slice(overflow)] : next.slice(overflow);
+}
 // 详情重拉合并窗口：一批并发事件只触发一次 GET /sessions/:id。
 const REFETCH_DEBOUNCE_MS = 200;
 
@@ -27,23 +40,34 @@ interface SessionState {
   approvals: Record<string, ApprovalView>;
   report: string | null; // null=未拉取/待重试（拉取失败也置回 null 以便下次重试）
   connected: boolean;
+  detailError: boolean; // 详情拉取失败（服务不可达/会话消失）——显式错误态替代永远转圈的加载态
+  awaitingReply: boolean; // 终态追问已发出、新一轮尚未可见：send→session_created 空窗的等待指示
+  needsReview: boolean; // 处置验证未通过（session_finished needs_review）——链路完成但结果待人工复核
+  usage: UsageTally; // 事件账本：llm_usage 事件纯增量累计（与事件窗口解耦，回放重建）
+  serverUsage: UsageTally | null; // 服务端账本：详情回包的汇总列独立记账；展示层 displayUsage 取 max，两源相加会重复计费
 
   setSessions(list: SessionSummary[]): void;
   refreshSessions(): void;
   selectSession(id: string | null): void;
+  retryDetail(): void;
+  beginAwaitReply(): void;
   setConnected(v: boolean): void;
   upsertApproval(a: ApprovalView): void;
   setReport(md: string | null): void;
   applyEvent(ev: WireEvent): void;
 }
-
 // 详情重拉去抖（模块级：不参与渲染）。
 let refetchTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useSessionStore = create<SessionState>((set, get) => {
   // 详情落库 + 报告联动：succeeded 且有 case_id 时拉渲染版 Markdown。
   function applyDetail(d: SessionDetail): void {
-    set({ session: d.session, steps: d.steps });
+    set((s) => ({
+      session: d.session,
+      steps: d.steps,
+      // 服务端汇总独立记账（覆盖式：最新回包即权威），不并入事件账本——回放事件会在事件账本里再记一遍
+      serverUsage: sessionUsageTally(d.session),
+    }));
     if (d.session.status === 'succeeded' && d.session.case_id && get().report === null) {
       void fetchReport(d.session.case_id);
     }
@@ -76,6 +100,22 @@ export const useSessionStore = create<SessionState>((set, get) => {
     }, REFETCH_DEBOUNCE_MS);
   }
 
+  // 详情拉取（selectSession 首载与 retryDetail 重试共用）：失败落显式错误态——
+  // 此前静默留 null，主区永远停在「加载会话详情」转圈（服务重启后页面无任何出口）。
+  function fetchDetail(id: string): void {
+    sessionsApi
+      .getSession(id)
+      .then((d) => {
+        if (get().selectedId === id) {
+          applyDetail(d);
+          set({ detailError: false });
+        }
+      })
+      .catch(() => {
+        if (get().selectedId === id) set({ detailError: true });
+      });
+  }
+
   return {
     sessions: [],
     selectedId: null,
@@ -85,6 +125,11 @@ export const useSessionStore = create<SessionState>((set, get) => {
     approvals: {},
     report: null,
     connected: false,
+    detailError: false,
+    awaitingReply: false,
+    needsReview: false,
+    usage: emptyUsage(),
+    serverUsage: null,
 
     setSessions: (sessions) => set({ sessions }),
 
@@ -104,16 +149,37 @@ export const useSessionStore = create<SessionState>((set, get) => {
         clearTimeout(refetchTimer);
         refetchTimer = null;
       }
-      set({ selectedId: id, session: null, steps: [], events: [], approvals: {}, report: null });
+      set({
+        selectedId: id,
+        session: null,
+        steps: [],
+        events: [],
+        approvals: {},
+        report: null,
+        connected: false,
+        detailError: false,
+        awaitingReply: false,
+        needsReview: false,
+        usage: emptyUsage(),
+        serverUsage: null,
+      });
       if (!id) return;
-      sessionsApi
-        .getSession(id)
-        .then((d) => {
-          if (get().selectedId === id) applyDetail(d);
-        })
-        .catch(() => {
-          /* 详情拉取失败留空态 */
-        });
+      fetchDetail(id);
+    },
+
+    retryDetail: () => {
+      const id = get().selectedId;
+      if (!id) return;
+      set({ detailError: false });
+      fetchDetail(id);
+    },
+
+    // 终态追问发出后的等待态：立即重拉详情让状态翻 created/running（诊断等待屏接管
+    // 后续动画），本轮 session_created 到达时清除。仅终态注入路径使用——运行中排队
+    // 路径由气泡「排队中」标签承担反馈。
+    beginAwaitReply: () => {
+      set({ awaitingReply: true });
+      refetchDetail();
     },
 
     setConnected: (connected) => set({ connected }),
@@ -123,18 +189,33 @@ export const useSessionStore = create<SessionState>((set, get) => {
     setReport: (report) => set({ report }),
 
     applyEvent: (ev) => {
+      // 会话守卫：切会话瞬间旧会话已 resolve 的帧会晚于 state reset 到达（abort 只中止
+      // 后续 read），不校验会把旧会话事件串进新会话时间线与用量账本（审批拉取分支
+      // 原有同款守卫，此处上提为全事件统一语义）。
+      if (ev.session_id !== get().selectedId) return;
       const prev = get().events;
       const last = prev[prev.length - 1];
       if (last && ev.id > last.id) {
         // 快路径：SSE 事件 id 单调递增，直接尾部追加，免去每帧线性去重 + 全量排序
-        set({ events: [...prev, ev].slice(-MAX_EVENTS) });
+        set({ events: capEvents([...prev, ev]) });
       } else {
         // 慢路径兜底：重复帧/乱序回放才做线性去重 + 全量排序
         if (prev.some((x) => x.id === ev.id)) return;
-        set({ events: [...prev, ev].sort((a, b) => a.id - b.id).slice(-MAX_EVENTS) });
+        set({ events: capEvents([...prev, ev].sort((a, b) => a.id - b.id)) });
+      }
+
+      // 用量账本增量累计（在去重之后：重复帧不重复计费）
+      if (ev.type === 'llm_usage') {
+        set((s) => ({ usage: accumulateUsage(s.usage, ev) }));
       }
 
       switch (ev.type) {
+        case 'session_created':
+          // 新一轮编排开始（多轮续跑）：上一轮报告卡作废（否则终态后仍挂旧报告），
+          // 详情重拉把状态从终态切回 created/running；等待响应指示同步解除。
+          set({ report: null, awaitingReply: false });
+          refetchDetail();
+          break;
         case 'approval_requested':
         case 'approval_decided':
         case 'approval_expired': {
@@ -157,6 +238,10 @@ export const useSessionStore = create<SessionState>((set, get) => {
         case 'step_started':
         case 'step_finished':
         case 'session_finished':
+          // 处置验证未通过：链路完成但结果存疑，会话头部标"待人工复核"（后端 needs_review）
+          if (ev.type === 'session_finished' && ev.payload?.needs_review === true) {
+            set({ needsReview: true });
+          }
           refetchDetail();
           break;
         default:

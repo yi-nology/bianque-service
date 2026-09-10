@@ -1,10 +1,11 @@
-// plan_report 结构化渲染：结论 → 执行步骤 → 证据 → 回滚预案 → 元信息 Tag；
+// plan_report 结构化渲染：结论 → 图表 → 执行步骤 → 证据 → 回滚预案 → 元信息 Tag；
 // 解析失败回退原文 <pre>（兼容旧对象/异常串形态）。
 import { Alert, Collapse, Space, Tag, Typography } from 'antd';
 import { useMemo } from 'react';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { PlanReport } from '../../types/domain';
 import { parsePlanReport, rawText } from '../../utils/planReport';
+import { ChartBlock } from '../charts/ChartBlock';
 
 const PRE_STYLE: React.CSSProperties = {
   margin: 0,
@@ -26,7 +27,7 @@ function EvidenceList({ plan }: { plan: PlanReport }) {
             </div>
           )}
           {e.snippet && (
-            <pre className="mono" style={{ ...PRE_STYLE, background: 'rgba(255,255,255,0.04)', borderRadius: 4, padding: 6 }}>
+            <pre className="mono" style={{ ...PRE_STYLE, background: 'var(--bg-panel)', borderRadius: 4, padding: 6 }}>
               {e.snippet}
             </pre>
           )}
@@ -52,6 +53,13 @@ export function PlanReportView({ raw }: { raw: unknown }) {
         <Typography.Text type="warning" style={{ fontSize: 12 }}>
           影响：{parsed.impact}
         </Typography.Text>
+      )}
+      {parsed.charts && parsed.charts.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
+          {parsed.charts.map((c, i) => (
+            <ChartBlock key={i} spec={c} />
+          ))}
+        </div>
       )}
       {rec && rec.steps.length > 0 && (
         <div>

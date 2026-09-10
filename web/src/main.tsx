@@ -1,18 +1,30 @@
 // 扁鹊 · Linux 智能运维 — Web 控制台入口
+// 主题：亮/暗由 themeStore 驱动（localStorage 持久化，缺省跟随系统）；
+// data-theme 需在首帧前落到 <html> 上（CSS 变量层），避免首屏闪烁。
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App as AntApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import App from './App';
-import { darkTheme } from './theme';
+import { darkTheme, lightTheme } from './theme';
+import { applyTheme, resolveInitialMode, useThemeStore } from './store/themeStore';
 import './styles.css';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <ConfigProvider locale={zhCN} theme={darkTheme}>
+applyTheme(resolveInitialMode());
+
+function ThemedApp() {
+  const mode = useThemeStore((s) => s.mode);
+  return (
+    <ConfigProvider locale={zhCN} theme={mode === 'dark' ? darkTheme : lightTheme}>
       <AntApp>
         <App />
       </AntApp>
     </ConfigProvider>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <ThemedApp />
   </React.StrictMode>,
 );

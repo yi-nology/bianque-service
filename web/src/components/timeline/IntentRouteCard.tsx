@@ -1,6 +1,59 @@
-// 意图路由卡：target/priority/source + 路由理由；clarify 路径突出反问。
+// 意图路由卡：target/priority/source + 路由理由 + 决策树（路由链每层 tried/hit/miss 留痕）；
+// clarify 路径突出反问。树默认折叠——排查路由问题时展开：winner 绿、被抢跑分支琥珀
+// （语义面与词表面的分歧取证）、miss 灰，路由为何这么走一目了然。
+import { useState } from 'react';
 import { Card, Space, Tag, Typography } from 'antd';
-import { AimOutlined } from '@ant-design/icons';
+import {
+  AimOutlined,
+  CheckCircleFilled,
+  DownOutlined,
+  MinusCircleOutlined,
+  RightOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
+import type { RouteTraceNode } from '../../types/domain';
+
+// 层名中文化（与后端 TraceNode.Layer 词表同源）；未知层原样展示。
+const LAYER_NAMES: Record<string, string> = {
+  hard: '硬规则',
+  disambig: '消歧',
+  p0: 'P0 红线',
+  llm: 'LLM 语义面',
+  keyword: '关键词',
+  fallback: 'P6 兜底',
+  self: '降级自答',
+  dispatch: '派发调整',
+  clarify: '澄清衔接',
+  plug: '插拔闸门',
+};
+
+function TraceRow(props: { node: RouteTraceNode; prevLayer?: string; last: boolean }) {
+  const { node, prevLayer, last } = props;
+  const glyph = last ? '└─' : '├─';
+  return (
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, fontSize: 12, lineHeight: '20px' }}>
+      <span className="mono" style={{ width: 72, flexShrink: 0, fontSize: 11, color: 'var(--text-secondary)' }}>
+        {node.layer !== prevLayer ? LAYER_NAMES[node.layer] ?? node.layer : ''}
+      </span>
+      <span className="mono" style={{ flexShrink: 0, fontSize: 11, color: 'var(--text-secondary)' }}>{glyph}</span>
+      <span style={{ flexShrink: 0 }}>
+        {node.winner ? (
+          <CheckCircleFilled style={{ color: '#52c41a', fontSize: 12 }} />
+        ) : node.hit ? (
+          <WarningOutlined style={{ color: '#faad14', fontSize: 12 }} />
+        ) : (
+          <MinusCircleOutlined style={{ color: 'var(--text-secondary)', fontSize: 12 }} />
+        )}
+      </span>
+      <span style={{ fontWeight: node.winner ? 600 : 400 }}>
+        {node.label}
+        {node.detail && (
+          <span style={{ color: 'var(--text-secondary)', marginLeft: 6, fontSize: 11 }}>{node.detail}</span>
+        )}
+      </span>
+    </div>
+  );
+}
 
 export function IntentRouteCard(props: {
   target: string;
@@ -8,8 +61,11 @@ export function IntentRouteCard(props: {
   source: string;
   reason: string;
   question: string;
+  trace?: RouteTraceNode[];
 }) {
-  const { target, priority, source, reason, question } = props;
+  const { target, priority, source, reason, question, trace } = props;
+  const [open, setOpen] = useState(false);
+  const hasTrace = !!trace && trace.length > 0;
   return (
     <Card size="small">
       <Space direction="vertical" size={2} style={{ width: '100%' }}>
@@ -33,6 +89,21 @@ export function IntentRouteCard(props: {
           <Typography.Paragraph style={{ marginBottom: 0, fontSize: 13 }}>
             需要澄清：{question}
           </Typography.Paragraph>
+        )}
+        {hasTrace && (
+          <div style={{ marginTop: 4 }}>
+            <Typography.Link style={{ fontSize: 12 }} onClick={() => setOpen(!open)}>
+              {open ? <RightOutlined style={{ fontSize: 10 }} /> : <DownOutlined style={{ fontSize: 10 }} />} 决策树
+              <span style={{ marginLeft: 4 }}>（{trace!.length} 节点）</span>
+            </Typography.Link>
+            {open && (
+              <div style={{ marginTop: 6 }}>
+                {trace!.map((n, i) => (
+                  <TraceRow key={i} node={n} prevLayer={i > 0 ? trace![i - 1].layer : undefined} last={i === trace!.length - 1} />
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </Space>
     </Card>

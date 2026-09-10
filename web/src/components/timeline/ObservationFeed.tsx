@@ -1,14 +1,20 @@
-// 执行过程观测流：思考气泡 / 工具调用与返回 / 执行命令终端块。
+// 执行过程观测流：思考气泡 / 中间答复 / 工具调用与返回 / 执行命令终端块。
 // 由 StepNode（单步骤）与 SpecialistGroup（专家组合并流）共用。
+// RoundFeed 是 DeepSeek 式"LLM 轮次"视图（思考→工具→答复为一轮），StepNode 专用。
+// 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
+// 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
+import { memo, useMemo } from 'react';
 import { Typography } from 'antd';
-import { BulbOutlined, CodeOutlined, ToolOutlined } from '@ant-design/icons';
+import { BulbOutlined, CodeOutlined, MessageOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
-import type { ObservationVM } from '../../types/domain';
+import type { ObservationVM, RoundVM } from '../../types/domain';
+import { buildRounds } from '../../utils/rounds';
+import { formatTokens } from '../../utils/usage';
 
 const PRE_STYLE: React.CSSProperties = {
   margin: '4px 0 0',
   fontSize: 11,
-  color: '#8c8c8c',
+  color: 'var(--text-secondary)',
   ...PRE_TEXT_STYLE,
 };
 
@@ -33,11 +39,35 @@ function ThoughtRow({ obs }: { obs: Extract<ObservationVM, { type: 'thought' }> 
     >
       <Typography.Text type="secondary" style={{ fontSize: 11 }}>
         <BulbOutlined style={{ marginRight: 4 }} />
-        {obs.agent || 'agent'} · 思考
+        {obs.agent ? `${obs.agent} · ` : ''}思考
       </Typography.Text>
       <Typography.Paragraph
         italic
         type="secondary"
+        style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
+        ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
+      >
+        {obs.text}
+      </Typography.Paragraph>
+    </div>
+  );
+}
+
+function ReplyRow({ obs }: { obs: Extract<ObservationVM, { type: 'reply' }> }) {
+  return (
+    <div
+      style={{
+        borderLeft: '3px solid #3fb950',
+        padding: '4px 10px',
+        background: 'rgba(63,185,80,0.06)',
+        borderRadius: 4,
+      }}
+    >
+      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+        <MessageOutlined style={{ marginRight: 4 }} />
+        {obs.agent ? `${obs.agent} · ` : ''}中间答复
+      </Typography.Text>
+      <Typography.Paragraph
         style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
         ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
       >
@@ -53,9 +83,9 @@ function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' 
       <Typography.Text className="mono" style={{ fontSize: 12 }}>
         <ToolOutlined style={{ color: '#5b8ff6', marginRight: 4 }} />
         {obs.tool || 'tool'}
-        {obs.agent && <span style={{ color: '#8c8c8c' }}> · {obs.agent}</span>}
+        {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
       </Typography.Text>
-      {obs.args && <pre className="mono" style={{ ...PRE_STYLE, color: '#bfbfbf' }}>{prettyJson(obs.args)}</pre>}
+      {obs.args && <pre className="mono" style={{ ...PRE_STYLE, color: 'var(--text-arg)' }}>{prettyJson(obs.args)}</pre>}
     </div>
   );
 }
@@ -74,11 +104,14 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
 
 function ExecutionRow({ obs }: { obs: Extract<ObservationVM, { type: 'execution' }> }) {
   return (
-    <div style={{ background: 'rgba(0,0,0,0.35)', border: '1px solid #2c3245', borderRadius: 6, padding: '6px 10px' }}>
+    <div style={{ background: 'var(--bg-terminal)', border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px' }}>
       <div className="mono" style={{ fontSize: 12 }}>
         <CodeOutlined style={{ color: '#3fb950', marginRight: 6 }} />
         <span style={{ color: '#3fb950' }}>$</span> {obs.cmd}
-        {obs.seq > 0 && <span style={{ color: '#8c8c8c' }}> · 第 {obs.seq} 步</span>}
+        {obs.host && (
+          <span style={{ color: '#d48806' }}> @ {obs.host}</span>
+        )}
+        {obs.seq > 0 && <span style={{ color: 'var(--text-secondary)' }}> · 第 {obs.seq} 步</span>}
       </div>
       {obs.output && <pre className="mono" style={PRE_STYLE}>{obs.output}</pre>}
       {obs.error && (
@@ -94,6 +127,8 @@ function ObservationRow({ obs }: { obs: ObservationVM }) {
   switch (obs.type) {
     case 'thought':
       return <ThoughtRow obs={obs} />;
+    case 'reply':
+      return <ReplyRow obs={obs} />;
     case 'tool-call':
       return <ToolCallRow obs={obs} />;
     case 'tool-result':
@@ -103,12 +138,111 @@ function ObservationRow({ obs }: { obs: ObservationVM }) {
   }
 }
 
+// 值相等判定：VM 每次重建引用全变，按展示字段的值比较才能真正跳过未变行。
+function obsEqual(x: ObservationVM, y: ObservationVM): boolean {
+  if (x.type !== y.type) return false;
+  switch (x.type) {
+    case 'thought':
+    case 'reply':
+      return y.type === x.type && x.text === y.text && x.iteration === y.iteration;
+    case 'tool-call':
+      return y.type === x.type && x.tool === y.tool && x.args === y.args && x.callId === y.callId;
+    case 'tool-result':
+      return y.type === x.type && x.output === y.output && x.callId === y.callId;
+    case 'execution':
+      return (
+        y.type === x.type && x.seq === y.seq && x.cmd === y.cmd &&
+        x.output === y.output && x.error === y.error && x.host === y.host
+      );
+  }
+  return false;
+}
+
+const ObservationRowMemo = memo(ObservationRow, (a, b) => obsEqual(a.obs, b.obs));
+
+// 观测行入场：SSE 新行挂载时淡入一次（历史回放首次渲染整批淡入，250ms 内完成不拖沓）。
+function FadeRow({ children }: { children: React.ReactNode }) {
+  return <div className="fade-up">{children}</div>;
+}
+
 export function ObservationFeed({ items }: { items: ObservationVM[] }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {items.map((o, i) => (
-        <ObservationRow key={i} obs={o} />
+        <FadeRow key={i}>
+          <ObservationRowMemo obs={o} />
+        </FadeRow>
       ))}
+    </div>
+  );
+}
+
+// ── 轮次视图（DeepSeek 思维链形态）：思考 → 工具调用/返回 → 中间答复 为一轮 ──
+
+function formatLatency(ms?: number): string | null {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return null;
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
+
+function RoundBlock({ round }: { round: RoundVM }) {
+  return (
+    <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: round.thought || round.calls.length > 0 || round.reply ? 6 : 0 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          第 {round.iteration} 轮
+        </Typography.Text>
+        {round.calls.length > 0 && (
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            <ToolOutlined style={{ marginRight: 2 }} />
+            {round.calls.length} 次工具
+          </Typography.Text>
+        )}
+        {round.usage && (
+          <Typography.Text type="secondary" style={{ fontSize: 11 }} className="mono">
+            {formatTokens(round.usage.prompt)}+{formatTokens(round.usage.completion)} tok
+            {round.usage.costUsd !== undefined && round.usage.costUsd > 0 && ` · ≈$${round.usage.costUsd.toFixed(4)}`}
+          </Typography.Text>
+        )}
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {round.thought && <ThoughtRow obs={{ type: 'thought', agent: '', text: round.thought }} />}
+        {round.calls.map((c, i) => (
+          <div key={i}>
+            <Typography.Text className="mono" style={{ fontSize: 12 }}>
+              <ToolOutlined style={{ color: '#5b8ff6', marginRight: 4 }} />
+              {c.tool}
+              {c.latencyMs !== undefined && (
+                <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}> · {formatLatency(c.latencyMs)}</span>
+              )}
+            </Typography.Text>
+            {c.args && <pre className="mono" style={{ ...PRE_STYLE, color: 'var(--text-arg)' }}>{prettyJson(c.args)}</pre>}
+            {c.output && <pre className="mono" style={PRE_STYLE}>{c.output}</pre>}
+          </div>
+        ))}
+        {round.reply && <ReplyRow obs={{ type: 'reply', agent: '', text: round.reply }} />}
+      </div>
+    </div>
+  );
+}
+
+export function RoundFeed({
+  items,
+  roundUsage,
+}: {
+  items: ObservationVM[];
+  roundUsage?: Record<number, { prompt: number; completion: number; calls: number }>;
+}) {
+  const { rounds, others } = useMemo(() => buildRounds(items, roundUsage), [items, roundUsage]);
+  if (rounds.length === 0) {
+    // 无轮次语义（纯执行器观测/老事件）：退回平铺流
+    return <ObservationFeed items={items} />;
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {rounds.map((r) => (
+        <RoundBlock key={r.iteration} round={r} />
+      ))}
+      {others.length > 0 && <ObservationFeed items={others} />}
     </div>
   );
 }

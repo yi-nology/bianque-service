@@ -1,0 +1,206 @@
+// sessionStore.applyEvent 直测：事件追加与去重 / llm_usage 账本增量累计 / 事件窗口上限 /
+// REST 详情与 SSE 回放的用量竞态（服务端汇总与事件账本分账，展示取 max 不相加）。
+import { describe, expect, it, vi } from 'vitest';
+import * as sessionsApi from '../api/sessions';
+import { useSessionStore } from './sessionStore';
+import { displayUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
+import type { SessionDetail, SessionView } from '../types/api';
+import type { WireEvent } from '../types/domain';
+
+vi.mock('../api/sessions', () => ({
+  getSession: vi.fn(),
+  listSessions: vi.fn(),
+}));
+
+function ev(init: Partial<WireEvent> & { id: number; type: string }): WireEvent {
+  return { level: 'info', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z', ...init };
+}
+
+function detail(over: Partial<SessionView>): SessionDetail {
+  return {
+    session: {
+      session_id: 's1', case_id: 'c1', owner: '', entry: '', host: '', status: 'running',
+      current_step: '', title: '', final_report: '', trace_id: '',
+      prompt_tokens: 0, completion_tokens: 0, llm_calls: 0, cost_usd: 0,
+      ...over,
+    },
+    steps: [],
+  };
+}
+
+function reset(): void {
+  useSessionStore.setState({
+    selectedId: 's1',
+    session: null,
+    steps: [],
+    events: [],
+    approvals: {},
+    report: null,
+    connected: false,
+    detailError: false,
+    awaitingReply: false,
+    usage: emptyUsage(),
+    serverUsage: null,
+  });
+}
+
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('sessionStore.applyEvent', () => {
+  it('事件尾部追加，llm_usage 同帧增量累计账本', () => {
+    reset();
+    const s = useSessionStore.getState();
+    s.applyEvent(ev({ id: 1, type: 'reasoning', payload: { agent: 'a', text: '想一下' } }));
+    s.applyEvent(ev({ id: 2, type: 'llm_usage', payload: { agent: 'a', prompt_tokens: 100, completion_tokens: 10, cost_usd: 0.001 } }));
+    const st = useSessionStore.getState();
+    expect(st.events.map((e) => e.id)).toEqual([1, 2]);
+    expect(st.usage.llmCalls).toBe(1);
+    expect(st.usage.promptTokens).toBe(100);
+    expect(st.usage.costUsd).toBeCloseTo(0.001, 10);
+    expect(st.usage.byAgent['a']).toEqual({ prompt: 100, completion: 10, calls: 1, cached: 0, costUsd: 0.001 });
+  });
+
+  it('重复帧幂等：事件不重复入列，账本不重复计费', () => {
+    reset();
+    const s = useSessionStore.getState();
+    const e = ev({ id: 7, type: 'llm_usage', payload: { agent: 'a', prompt_tokens: 50, completion_tokens: 5 } });
+    s.applyEvent(e);
+    s.applyEvent(e); // SSE 重连回放同帧
+    const st = useSessionStore.getState();
+    expect(st.events).toHaveLength(1);
+    expect(st.usage.llmCalls).toBe(1);
+    expect(st.usage.promptTokens).toBe(50);
+  });
+
+  it('事件窗口上限：超出 MAX_EVENTS 丢最老事件，账本累计不受影响', () => {
+    reset();
+    // 上限常量未导出，以行为验证——灌 1200 条，事件数收敛且账本记满 1200 次
+    const s = useSessionStore.getState();
+    for (let i = 1; i <= 1200; i++) {
+      s.applyEvent(ev({ id: i, type: 'llm_usage', payload: { agent: 'a', prompt_tokens: 1, completion_tokens: 0 } }));
+    }
+    const st = useSessionStore.getState();
+    expect(st.events.length).toBeLessThanOrEqual(1000);
+    expect(st.events[0].id).toBeGreaterThan(1); // 最老的已被挤掉
+    expect(st.usage.llmCalls).toBe(1200); // 账本与事件窗口解耦
+    expect(st.usage.promptTokens).toBe(1200);
+  });
+
+  it('窗口截断豁免轮次锚点：user_input/session_created 不随头部裁剪丢失（多轮气泡依赖）', () => {
+    reset();
+    const s = useSessionStore.getState();
+    // 第 1 轮锚点 + 大量观测事件把它挤到窗口外
+    s.applyEvent(ev({ id: 1, type: 'user_input', payload: { text: '第一轮提问' } }));
+    s.applyEvent(ev({ id: 2, type: 'session_created', payload: { entry: 'incident' } }));
+    for (let i = 3; i <= 1200; i++) {
+      s.applyEvent(ev({ id: i, type: 'tool_result', payload: { result: 'x' } }));
+    }
+    const st = useSessionStore.getState();
+    const anchors = st.events.filter((e) => e.type === 'user_input' || e.type === 'session_created');
+    expect(anchors.map((e) => e.id)).toEqual([1, 2]); // 被裁段的锚点保序保留
+    expect(st.events.some((e) => e.id === 3)).toBe(false); // 普通事件仍正常裁剪
+    expect(st.events.length).toBeLessThanOrEqual(1000 + anchors.length);
+  });
+
+  it('applyEvent 会话守卫：非当前选中会话的事件帧整帧丢弃（切会话瞬间旧帧晚到不串台）', () => {
+    reset();
+    const s = useSessionStore.getState();
+    s.applyEvent(ev({ id: 1, type: 'user_input', payload: { text: '本会话' } }));
+    s.applyEvent({ id: 2, type: 'user_input', level: 'info', session_id: 'OTHER', occurred_at: '2026-01-01T00:00:00Z', payload: { text: '别会话' } });
+    const st = useSessionStore.getState();
+    expect(st.events).toHaveLength(1);
+    expect(st.events[0].id).toBe(1);
+  });
+
+  it('用量竞态回归：REST 详情先并入服务端汇总，SSE 全量回放不得再叠一遍（实弹 2× 翻倍）', async () => {
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(
+      detail({ prompt_tokens: 25600, completion_tokens: 400, llm_calls: 16, cost_usd: 0.03 }),
+    );
+    reset();
+    await useSessionStore.getState().selectSession('s1');
+    await flushMicrotasks(); // 详情回包 → serverUsage 采纳服务端汇总
+
+    // SSE 从 after=0 全量回放 16 条 llm_usage（打开已结束会话的固定路径）
+    const s = useSessionStore.getState();
+    for (let i = 1; i <= 16; i++) {
+      s.applyEvent(ev({ id: i, type: 'llm_usage', payload: { agent: 'a', prompt_tokens: 1600, completion_tokens: 25 } }));
+    }
+    const st = useSessionStore.getState();
+    expect(st.serverUsage?.llmCalls).toBe(16); // 服务端账本独立存在
+    expect(st.usage.llmCalls).toBe(16); // 事件账本只记事件本身，不得叠上服务端汇总
+    const shown = displayUsage(st.usage, st.serverUsage);
+    expect(shown.llmCalls).toBe(16); // TokenBar 展示值：修复前为 32
+    expect(shown.promptTokens).toBe(25600);
+  });
+
+  it('切换会话重置双账本', async () => {
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(
+      detail({ prompt_tokens: 100, completion_tokens: 10, llm_calls: 1 }),
+    );
+    reset();
+    useSessionStore.setState({
+      usage: sessionUsageTally(detail({}).session),
+      serverUsage: sessionUsageTally(detail({}).session),
+    });
+    await useSessionStore.getState().selectSession('s1');
+    await flushMicrotasks();
+    const st = useSessionStore.getState();
+    expect(st.usage.llmCalls).toBe(0); // 事件账本清空后由回放重建
+    expect(st.serverUsage?.llmCalls).toBe(1); // 服务端账本来自新详情
+  });
+});
+
+describe('sessionStore 详情拉取失败态', () => {
+  it('详情拉取失败落 detailError，重试成功清除（修复前永远转圈无出口）', async () => {
+    vi.mocked(sessionsApi.getSession).mockRejectedValueOnce(new Error('server down'));
+    reset();
+    useSessionStore.getState().selectSession('s1');
+    await flushMicrotasks();
+    expect(useSessionStore.getState().detailError).toBe(true);
+    expect(useSessionStore.getState().session).toBeNull();
+
+    vi.mocked(sessionsApi.getSession).mockResolvedValueOnce(detail({}));
+    useSessionStore.getState().retryDetail();
+    await flushMicrotasks();
+    const st = useSessionStore.getState();
+    expect(st.detailError).toBe(false);
+    expect(st.session?.session_id).toBe('s1');
+  });
+
+  it('切换会话重置错误态：上一会话的失败不污染下一个', async () => {
+    vi.mocked(sessionsApi.getSession).mockRejectedValueOnce(new Error('server down'));
+    reset();
+    useSessionStore.getState().selectSession('s1');
+    await flushMicrotasks();
+    expect(useSessionStore.getState().detailError).toBe(true);
+
+    vi.mocked(sessionsApi.getSession).mockResolvedValueOnce(detail({}));
+    useSessionStore.getState().selectSession('s1');
+    expect(useSessionStore.getState().detailError).toBe(false);
+    await flushMicrotasks();
+  });
+});
+
+describe('sessionStore 等待响应态', () => {
+  it('beginAwaitReply 置等待态并重拉详情（状态翻 created），session_created 到达解除', async () => {
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(detail({ status: 'created' }));
+    reset();
+    useSessionStore.getState().beginAwaitReply();
+    expect(useSessionStore.getState().awaitingReply).toBe(true);
+    await new Promise((r) => setTimeout(r, 260)); // refetchDetail 200ms 去抖
+    expect(useSessionStore.getState().session?.status).toBe('created');
+
+    useSessionStore.getState().applyEvent(ev({ id: 10, type: 'session_created', payload: {} }));
+    expect(useSessionStore.getState().awaitingReply).toBe(false);
+  });
+
+  it('切换会话复位等待态', async () => {
+    reset();
+    useSessionStore.setState({ awaitingReply: true });
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(detail({}));
+    useSessionStore.getState().selectSession('s1');
+    expect(useSessionStore.getState().awaitingReply).toBe(false);
+  });
+});

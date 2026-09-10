@@ -1,28 +1,77 @@
 // 时间线主视图：buildTimeline 产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
-import { Timeline } from 'antd';
+// 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
+import { Segmented, Timeline } from 'antd';
 import type { TimelineItemProps } from 'antd';
-import { Empty, Spin, Typography } from 'antd';
-import { useEffect, useMemo, useRef } from 'react';
+import { Empty, Typography } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { stepTone } from '../../theme';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useSessionStore } from '../../store/sessionStore';
 import type { TimelineItem, WireEvent } from '../../types/domain';
 import { buildTimeline } from '../../utils/timeline';
+import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { BianquePulse } from '../shared/BianqueMark';
 import { IntentRouteCard } from './IntentRouteCard';
 import { NoticeNode } from './NoticeNode';
 import { PlanReportView } from './PlanReportView';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
 import { StepNode } from './StepNode';
+import { StepTree } from './StepTree';
+import { ThoughtStream } from './ThoughtStream';
+import { UserMessage } from './UserMessage';
 
 function timeOf(ev: WireEvent): string {
   const d = new Date(ev.occurred_at);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
 }
 
+// 时间线条目入场：新节点（实时推送或首次回放）挂载时淡入上移一次；
+// 已渲染节点因 key 稳定不重挂、不会重播。
+function fadeUp(node: React.ReactNode): React.ReactNode {
+  return <div className="fade-up">{node}</div>;
+}
+
+
 function noticeColor(level: 'info' | 'warn' | 'error'): string {
   return level === 'error' ? 'red' : level === 'warn' ? 'gold' : 'blue';
+}
+
+// ── 诊断等待屏：会话已开跑但首个实质事件（意图路由/步骤）尚未到达的空窗期，
+// 用品牌心电动画 + 轮换阶段文案 + 等待计时告诉用户"引擎在工作"，杜绝假死观感。
+const DIAGNOSING_HINTS = [
+  '正在分诊…',
+  '意图路由中…',
+  '正在编排诊断流程…',
+  '专家即将就位，开始采集…',
+];
+
+function DiagnosingPane({ since }: { since: number }) {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 2200);
+    return () => clearInterval(t);
+  }, []);
+  const elapsed = Math.max(0, Math.round((Date.now() - since) / 1000));
+  return (
+    <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '26px 0 10px' }}>
+      <BianqueEmpty />
+      <Typography.Text type="secondary" style={{ marginTop: 10, fontSize: 13 }}>
+        {DIAGNOSING_HINTS[Math.floor(tick / 2) % DIAGNOSING_HINTS.length]}
+      </Typography.Text>
+      <Typography.Text type="secondary" className="mono" style={{ fontSize: 11, marginTop: 2 }}>
+        已等待 {elapsed}s
+      </Typography.Text>
+    </div>
+  );
+}
+
+// 等待屏节点（纯函数，不持状态——since 由调用方传入稳定基准，
+// 计时/轮换状态在 DiagnosingPane 内部以真实组件身份渲染）。
+function diagnosingItem(since: number): TimelineItemProps {
+  return { color: 'blue', children: <DiagnosingPane since={since} /> };
 }
 
 function toTimelineItem(item: TimelineItem): TimelineItemProps {
@@ -30,17 +79,17 @@ function toTimelineItem(item: TimelineItem): TimelineItemProps {
     case 'session-start':
       return {
         color: 'gray',
-        children: (
+        children: fadeUp(
           <span style={{ fontSize: 12 }}>
             会话起点 · 入口 {item.entry || '—'} · 主机 {item.host || '—'}
-            <span className="mono" style={{ marginLeft: 8, color: '#8c8c8c' }}>{timeOf(item.ev)}</span>
-          </span>
+            <span className="mono" style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>{timeOf(item.ev)}</span>
+          </span>,
         ),
       };
     case 'intent':
       return {
         color: 'blue',
-        children: (
+        children: fadeUp(
           <>
             <IntentRouteCard
               target={item.target}
@@ -48,18 +97,19 @@ function toTimelineItem(item: TimelineItem): TimelineItemProps {
               source={item.source}
               reason={item.reason}
               question={item.question}
+              trace={item.trace}
             />
-            <span className="mono" style={{ fontSize: 11, color: '#8c8c8c' }}>{timeOf(item.ev)}</span>
-          </>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{timeOf(item.ev)}</span>
+          </>,
         ),
       };
     case 'step-group':
       return {
         color: 'blue',
-        children: <SpecialistGroup title={item.title} steps={item.steps} observations={item.observations} />,
+        children: fadeUp(<SpecialistGroup title={item.title} steps={item.steps} observations={item.observations} />),
       };
     case 'step':
-      return { color: stepTone(item.node.step.status).preset, children: <StepNode node={item.node} /> };
+      return { color: stepTone(item.node.step.status).preset, children: fadeUp(<StepNode node={item.node} />) };
     case 'approval':
       return {
         color:
@@ -70,17 +120,24 @@ function toTimelineItem(item: TimelineItem): TimelineItemProps {
               : 'red',
         children: (
           <div data-pending-approval={item.approval.status === 'pending' || undefined}>
-            <ApprovalCard approval={item.approval} />
+            <div className="fade-up">
+              <ApprovalCard approval={item.approval} />
+            </div>
           </div>
         ),
+      };
+    case 'user-msg':
+      return {
+        color: 'blue',
+        children: fadeUp(<UserMessage text={item.text} queued={item.queued} consumed={item.consumed} ev={item.ev} />),
       };
     case 'notice':
       return {
         color: noticeColor(item.level),
-        children: <NoticeNode level={item.level} text={item.text} subtle={item.subtle} />,
+        children: fadeUp(<NoticeNode level={item.level} text={item.text} subtle={item.subtle} />),
       };
     case 'report':
-      return { color: 'green', children: <ReportCard markdown={item.markdown} /> };
+      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} />) };
   }
 }
 
@@ -90,12 +147,18 @@ export function EventTimeline() {
   const events = useSessionStore((s) => s.events);
   const approvals = useSessionStore((s) => s.approvals);
   const report = useSessionStore((s) => s.report);
+  const awaitingReply = useSessionStore((s) => s.awaitingReply);
+  const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>('stream');
 
   const items = useMemo(
     () => (session ? buildTimeline(session, steps, events, approvals, report) : []),
     [session, steps, events, approvals, report],
   );
-  const scrollRef = useAutoScroll<HTMLDivElement>(items);
+  const treeRoots = useMemo(
+    () => (view === 'tree' ? buildStepTree(steps, events) : []),
+    [view, steps, events],
+  );
+  const scrollRef = useAutoScroll<HTMLDivElement>(view === 'stream' ? items : treeRoots);
 
   // 打开待审批会话：首个待审批卡就绪后自动滚到它并高亮一次（不用到底部翻找）
   const sessionId = session?.session_id ?? null;
@@ -115,35 +178,99 @@ export function EventTimeline() {
     return () => clearTimeout(t);
   }, [sessionId, session?.status, hasPendingApproval, scrollRef]);
 
+  // 诊断等待屏：会话推进中但「本轮」尚无实质节点（意图路由/步骤/审批/报告——
+  // 会话起点与"用户输入"回显不算）→ 插入心电动画节点告知引擎在工作。
+  // 多轮续跑时按轮次边界判断：只看最后一个会话起点/用户消息之后的节点，
+  // 否则上一轮的意图/步骤会永久压住等待屏（续跑轮意图分类 10s+ 全程干等）。
+  const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report']);
+  const kinds = items.map((i) => i.kind);
+  const roundBoundary = Math.max(kinds.lastIndexOf('session-start'), kinds.lastIndexOf('user-msg'));
+  const roundTail = roundBoundary < 0 ? items : items.slice(roundBoundary + 1);
+  const diagnosing =
+    session && (session.status === 'running' || session.status === 'created') &&
+    !roundTail.some((i) => SUBSTANTIVE.has(i.kind));
+  // 计时基准：会话起点事件时间（稳定，不随重渲染漂移）。
+  const waitingSince = useMemo(() => {
+    const first = items.find((i) => i.kind === 'session-start');
+    if (first) {
+      const t = new Date(first.ev.occurred_at).getTime();
+      if (!Number.isNaN(t)) return t;
+    }
+    return Date.now();
+  }, [items]);
+  const diagnosingNode: TimelineItemProps | null = diagnosing ? diagnosingItem(waitingSince) : null;
+
   // 报告占位节点放行尾：succeeded 但报告未拉到时不突兀
   const pendingReport: TimelineItemProps | null =
     session?.status === 'succeeded' && report === null
       ? {
           color: 'gray',
           children: (
-            <span style={{ fontSize: 12 }}>
-              <Spin size="small" style={{ marginRight: 8 }} />
+            <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <BianquePulse />
               正在生成处理报告…
             </span>
           ),
         }
       : null;
 
+  // 等待响应指示：终态追问已发出（awaitingReply）但状态尚未翻转为 created/running 的
+  // 空窗（SSE 重连最长 8s+）——时间线尾部的心电跳动提示「输入已被接收」；状态一翻转
+  // 即由诊断等待屏接管，本轮 session_created 到达时彻底解除。
+  const awaitingTail: TimelineItemProps | null =
+    awaitingReply && session !== null && ['succeeded', 'failed', 'cancelled'].includes(session.status)
+      ? {
+          color: 'blue',
+          children: (
+            <div className="fade-up">
+              <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8, color: '#1677ff' }}>
+                <BianquePulse />
+                已接收你的输入，正在唤醒新一轮编排…
+              </span>
+            </div>
+          ),
+        }
+      : null;
+
   return (
     <div ref={scrollRef} className="chat-scroll">
-      {items.length === 0 ? (
-        session?.status === 'running' ? (
-          <div style={{ marginTop: 72, textAlign: 'center' }}>
-            <Spin />
-            <div style={{ marginTop: 12 }}>
-              <Typography.Text type="secondary">引擎编排中，等待事件…</Typography.Text>
-            </div>
-          </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
+        <Segmented
+          size="small"
+          value={view}
+          onChange={(v) => setView(v as 'stream' | 'tree' | 'thoughts')}
+          options={[
+            { label: '流式', value: 'stream' },
+            { label: '树形', value: 'tree' },
+            { label: '思维流', value: 'thoughts' },
+          ]}
+        />
+      </div>
+      {view === 'tree' ? (
+        items.length === 0 && treeRoots.length === 0 ? (
+          <Empty description="暂无环节：等待编排推进或 SSE 回放" style={{ marginTop: 48 }} />
+        ) : (
+          <>
+            <StepTree roots={treeRoots} />
+            {session?.status === 'succeeded' && report && <ReportCard markdown={report} />}
+          </>
+        )
+      ) : view === 'thoughts' ? (
+        <ThoughtStream />
+      ) : items.length === 0 ? (
+        diagnosing ? (
+          <Timeline items={[diagnosingItem(waitingSince)]} />
         ) : (
           <Empty description="暂无事件：等待引擎推进或 SSE 回放" style={{ marginTop: 48 }} />
         )
       ) : (
-        <Timeline items={items.map(toTimelineItem).concat(pendingReport ? [pendingReport] : [])} />
+        <Timeline
+          items={items
+            .map(toTimelineItem)
+            .concat(awaitingTail ? [awaitingTail] : [])
+            .concat(diagnosingNode ? [diagnosingNode] : [])
+            .concat(pendingReport ? [pendingReport] : [])}
+        />
       )}
     </div>
   );

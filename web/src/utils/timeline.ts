@@ -1,11 +1,13 @@
 // buildTimeline：steps[]（权威骨架）+ SSE 事件流（实时语义）→ 纯视图模型时间线。
 // 纯函数、无副作用：同一输入必得同一输出，组件层只负责渲染分派。
 import type { ApprovalView, SessionView, StepView } from '../types/api';
-import type { ObservationVM, StepNodeVM, TimelineItem, WireEvent } from '../types/domain';
+import type { ObservationVM, RouteTraceNode, StepNodeVM, TimelineItem, UsageDigest, WireEvent } from '../types/domain';
 
 // depth≥2 的连续 step_started 折叠为并行专家组（fault-chain 的 4 路子诊断 depth=2；
-// workflow 主链步骤 depth=1 保持独立节点）。
+// workflow 主链步骤 depth=1 保持独立节点）。组标题按父环节语义区分：
+// 巡检的并行子采集叫「巡检采集」，故障链子诊断才是「专家会诊」。
 const GROUP_MIN_DEPTH = 2;
+const PATROL_SLUG = 'workflow/system-patrol';
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';
@@ -19,12 +21,56 @@ function levelOf(ev: WireEvent): 'info' | 'warn' | 'error' {
   return ev.level === 'error' ? 'error' : ev.level === 'warn' ? 'warn' : 'info';
 }
 
-// 观测类事件（思考/工具/执行命令）→ 视图模型；与调度器 payload 词表同源。
-function obsFromEvent(ev: WireEvent): ObservationVM | null {
+// MCP 工具返回信封归一：{"content":[{"type":"text","text":"<内层JSON>"}]} → 剥壳并美化
+// 内层 JSON（与后端 executors.parseShellResult / service.parseProbeResult 同族契约）。
+// 实弹 2026-09-10：信封转义串直出观测流完全不可读。非契约形态/内层非 JSON 原样返回。
+// JSON 美化 + 字符串值内换行还原：JSON.stringify 会把字符串值里的换行转义为字面 \n，
+// 运维多行输出（journal 片段/防火墙规则/df 表格）这样展示完全不可读——展示层还原为
+// 真实换行（观感优先，不再严格 JSON 语法；真实换行的缩进由调用方容器样式承接）。
+function prettyMultiline(obj: unknown): string {
+  return JSON.stringify(obj, null, 2).replace(/\\n/g, '\n');
+}
+
+export function unwrapToolResult(raw: string): string {
+  if (!raw || raw[0] !== '{') return raw;
+  try {
+    const outer = JSON.parse(raw) as { content?: { text?: unknown }[] };
+    const text = outer?.content?.[0]?.text;
+    if (typeof text === 'string' && text) {
+      try {
+        return prettyMultiline(JSON.parse(text));
+      } catch {
+        return text; // 内层是纯文本（错误说明等）：剥壳保留原文
+      }
+    }
+    return prettyMultiline(outer); // 无信封的合法 JSON：美化透传
+  } catch {
+    return raw; // 整体非 JSON：原样
+  }
+}
+
+// 统一报告形态判定（与后端 protocol.reportKeyRe 快速判据同族）：agent 的最终答复就是
+// 报告 JSON 本身，引擎会把它作为 text 事件再发一遍——观测流里原样展示只是 JSON dump
+// 噪音（实弹 2026-09-10），报告卡/专家报告已结构化渲染，这里跳过。
+export function isReportShaped(text: string): boolean {
+  const t = text.trimStart();
+  return t.startsWith('{') && t.includes('"agent_name"') && t.includes('"conclusion"') && t.includes('"confidence"');
+}
+
+// 观测类事件（思考/中间答复/工具/执行命令）→ 视图模型；与调度器 payload 词表同源。
+// 导出给 stepTree 复用（树/流两视图同一语义）。
+export function obsFromEvent(ev: WireEvent): ObservationVM | null {
   switch (ev.type) {
     case 'reasoning': {
       const text = str(ev.payload?.text);
-      return text ? { type: 'thought', agent: str(ev.payload?.agent), text } : null;
+      return text
+        ? { type: 'thought', agent: str(ev.payload?.agent), text, iteration: num(ev.payload?.iteration) }
+        : null;
+    }
+    case 'text': {
+      const text = str(ev.payload?.text);
+      if (!text || isReportShaped(text)) return null;
+      return { type: 'reply', agent: str(ev.payload?.agent), text, iteration: num(ev.payload?.iteration) };
     }
     case 'tool_call':
       return {
@@ -32,13 +78,17 @@ function obsFromEvent(ev: WireEvent): ObservationVM | null {
         agent: str(ev.payload?.agent),
         tool: str(ev.payload?.tool),
         args: str(ev.payload?.args),
+        iteration: num(ev.payload?.iteration),
+        callId: str(ev.payload?.call_id) || undefined,
       };
     case 'tool_result':
       return {
         type: 'tool-result',
         agent: str(ev.payload?.agent),
         tool: str(ev.payload?.tool),
-        output: str(ev.payload?.result),
+        output: unwrapToolResult(str(ev.payload?.result)),
+        callId: str(ev.payload?.call_id) || undefined,
+        latencyMs: num(ev.payload?.latency_ms),
       };
     case 'execution_dryrun':
     case 'execution_result':
@@ -49,10 +99,29 @@ function obsFromEvent(ev: WireEvent): ObservationVM | null {
         cmd: str(ev.payload?.cmd),
         output: str(ev.payload?.output),
         error: str(ev.payload?.error),
+        host: str(ev.payload?.host) || undefined,
       };
     default:
       return null;
   }
+}
+
+// llm_usage 事件 → 步骤级用量摘要累加（导出给 stepTree 复用）。
+export function usageDigestFromEvent(prev: UsageDigest | undefined, ev: WireEvent): UsageDigest {
+  const cost = num(ev.payload?.cost_usd) ?? 0;
+  const cached = num(ev.payload?.cached_tokens) ?? 0;
+  const d: UsageDigest = {
+    prompt: (prev?.prompt ?? 0) + (num(ev.payload?.prompt_tokens) ?? 0),
+    completion: (prev?.completion ?? 0) + (num(ev.payload?.completion_tokens) ?? 0),
+    calls: (prev?.calls ?? 0) + 1,
+  };
+  if (cached > 0 || (prev?.cached ?? 0) > 0) {
+    d.cached = (prev?.cached ?? 0) + cached;
+  }
+  if (cost > 0 || (prev?.costUsd ?? 0) > 0) {
+    d.costUsd = (prev?.costUsd ?? 0) + cost;
+  }
+  return d;
 }
 
 // 归附失败的孤儿观测（缺 step_started 场景）降级为弱化单行。
@@ -60,6 +129,8 @@ function obsText(o: ObservationVM): string {
   switch (o.type) {
     case 'thought':
       return `${o.agent || 'agent'} · 思考：${o.text}`;
+    case 'reply':
+      return `${o.agent || 'agent'} · 中间答复：${o.text}`;
     case 'tool-call':
       return `调用 ${o.tool}${o.args ? `(${o.args})` : ''}${o.agent ? ` · ${o.agent}` : ''}`;
     case 'tool-result':
@@ -77,6 +148,11 @@ function stubStep(ev: WireEvent): StepView {
     step_type: 'unknown',
     status: 'running',
     error: '',
+    parent_step_id: 0,
+    seq: 0,
+    depth: num(ev.payload?.depth) ?? 0,
+    started_at: '',
+    finished_at: '',
   };
 }
 // approval_requested 的即时占位卡：payload 提供 risk/request_type，全量视图异步补齐。
@@ -98,6 +174,26 @@ function placeholderApproval(ev: WireEvent, session: SessionView): ApprovalView 
   };
 }
 
+// intent_routed payload.trace[] → 决策树视图模型（后端 scheduler.TraceNode 镜像）。
+// 异常形态（非数组/条目缺 label）整棵丢弃——路由卡退化为无树形态，不让坏 payload 炸卡。
+function routeTraceFrom(raw: unknown): RouteTraceNode[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const nodes: RouteTraceNode[] = [];
+  for (const n of raw) {
+    if (typeof n !== 'object' || n === null) continue;
+    const o = n as Record<string, unknown>;
+    if (typeof o.label !== 'string' || !o.label) continue;
+    nodes.push({
+      layer: str(o.layer),
+      label: o.label,
+      hit: o.hit === true,
+      winner: o.winner === true || undefined,
+      detail: str(o.detail) || undefined,
+    });
+  }
+  return nodes.length > 0 ? nodes : undefined;
+}
+
 export function buildTimeline(
   session: SessionView,
   steps: StepView[],
@@ -115,7 +211,10 @@ export function buildTimeline(
   const flushGroup = () => {
     if (!group) return;
     if (group.steps.length >= 2) {
-      items.push({ kind: 'step-group', title: '专家会诊', depth: group.depth, steps: group.steps, observations: groupObs });
+      // 父环节取详情骨架（缺骨架时 parent_step_id=0 → 回退「专家会诊」）。
+      const parent = stepById.get(group.steps[0].step.parent_step_id);
+      const title = parent?.agent_slug === PATROL_SLUG ? '巡检采集' : '专家会诊';
+      items.push({ kind: 'step-group', title, depth: group.depth, steps: group.steps, observations: groupObs });
     } else {
       // 单成员组：观测并入该节点，按普通步骤渲染
       const single = group.steps[0];
@@ -141,7 +240,13 @@ export function buildTimeline(
     if (!node && sid !== undefined) {
       const step = stepById.get(sid);
       if (step) {
-        node = { step, running: step.status === 'running' || step.status === 'created', observations: [] };
+        node = {
+          step,
+          running: step.status === 'running' || step.status === 'created',
+          observations: [],
+          usage: usageOf(sid),
+          roundUsage: roundUsageByStep.get(sid),
+        };
         nodesByStepId.set(sid, node);
         flushGroup();
         items.push({ kind: 'step', node });
@@ -157,12 +262,40 @@ export function buildTimeline(
 
   const sorted = [...events].sort((a, b) => a.id - b.id);
 
+  // 用量预扫（llm_usage 按 step_id 汇总，含按 iteration 的轮次细目）：
+  // 节点可能在事件循环中晚于 llm_usage 创建（详情骨架建卡），预扫保证任何创建路径都拿得到。
+  const usageByStep = new Map<number, UsageDigest>();
+  const roundUsageByStep = new Map<number, Record<number, UsageDigest>>();
+  for (const ev of sorted) {
+    if (ev.type !== 'llm_usage' || ev.step_id === undefined) continue;
+    const d = usageDigestFromEvent(usageByStep.get(ev.step_id), ev);
+    usageByStep.set(ev.step_id, d);
+    const it = num(ev.payload?.iteration);
+    if (it !== undefined && it > 0) {
+      const m = roundUsageByStep.get(ev.step_id) ?? {};
+      m[it] = usageDigestFromEvent(m[it], ev);
+      roundUsageByStep.set(ev.step_id, m);
+    }
+  }
+  const usageOf = (sid: number | undefined) =>
+    sid !== undefined ? usageByStep.get(sid) : undefined;
+
   for (const ev of sorted) {
     const sid = ev.step_id;
     switch (ev.type) {
       case 'session_created':
         items.push({ kind: 'session-start', entry: str(ev.payload?.entry), host: str(ev.payload?.host), ev });
         break;
+
+      case 'user_input': {
+        // 用户消息气泡（多轮对话用户侧显性回显）：queued=运行中注入排队。
+        // queued 且其后出现新一轮 session_created → 排队已被续跑消费，标签翻「已续跑」。
+        flushGroup();
+        const queued = ev.payload?.queued === true;
+        const consumed = queued && sorted.some((e) => e.type === 'session_created' && e.id > ev.id);
+        items.push({ kind: 'user-msg', text: str(ev.payload?.text), queued, consumed, ev });
+        break;
+      }
 
       case 'intent_routed':
         flushGroup();
@@ -173,6 +306,7 @@ export function buildTimeline(
           source: str(ev.payload?.source),
           reason: str(ev.payload?.reason),
           question: str(ev.payload?.question),
+          trace: routeTraceFrom(ev.payload?.trace),
           ev,
         });
         break;
@@ -185,6 +319,8 @@ export function buildTimeline(
           step: step ?? stubStep(ev),
           running: step ? step.status === 'running' || step.status === 'created' : true,
           observations: [],
+          usage: usageOf(sid),
+          roundUsage: roundUsageByStep.get(sid),
         };
         nodesByStepId.set(sid, node);
         if (depth >= GROUP_MIN_DEPTH) {
@@ -201,7 +337,19 @@ export function buildTimeline(
         break;
       }
 
+      case 'step_finished': {
+        // 环节收口：立即置非 running 并补终态（详情重拉 200ms 去抖前 UI 先行收敛）
+        if (sid === undefined) break;
+        const node = nodesByStepId.get(sid);
+        if (!node) break;
+        const st = str(ev.payload?.status);
+        if (st) node.step = { ...node.step, status: st as StepView['status'] };
+        node.running = false;
+        break;
+      }
+
       case 'reasoning':
+      case 'text':
       case 'tool_call':
       case 'tool_result':
       case 'execution_dryrun':
@@ -285,7 +433,13 @@ export function buildTimeline(
   for (const s of missing) {
     items.push({
       kind: 'step',
-      node: { step: s, running: s.status === 'running' || s.status === 'created', observations: [] },
+      node: {
+        step: s,
+        running: s.status === 'running' || s.status === 'created',
+        observations: [],
+        usage: usageOf(s.id),
+        roundUsage: roundUsageByStep.get(s.id),
+      },
     });
   }
 

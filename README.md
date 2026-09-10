@@ -67,14 +67,14 @@ curl :8900/metrics
 ```
 
 入参约束：`input` ≤ 8000 字节；`entry` ∈ `incident|patrol|query`；`host` 仅主机名/IP 字符集。
-敏感配置可经环境变量覆盖（优先级高于 yaml）：`BQ_APPROVAL_SECRET` / `BQ_PG_DSN` / `BQ_JWT_SECRET` / `BQ_NATS_URL`。
+敏感配置可经环境变量覆盖（优先级高于 yaml）：`BQ_APPROVAL_SECRET` / `BQ_PG_DSN` / `BQ_JWT_SECRET` / `BQ_NATS_URL` / `BQ_SERVER_PORT`。
 
 ## 双运行模式
 
 | 模式 | 存储 | 定时任务 | 依赖 | 状态 |
 |---|---|---|---|---|
 | `standalone`（默认） | SQLite（glebarez 纯 Go，无 CGO） | 进程内 | **零依赖**，单文件交叉编译 linux arm64/amd64 | **已实现** |
-| `cluster` | PostgreSQL | timertask RedisBackend + distlock | PG / Redis / NATS（可选）/ worker 选主 | **Phase③ 已实现**（C1/C2 实弹通过；双副本审批语义实弹记录待补） |
+| `cluster` | PostgreSQL | timertask RedisBackend + distlock | PG / Redis / NATS（可选）/ worker 选主 | **Phase③ 已实现**（C1/C2 实弹通过；双副本审批语义已单测锁住，进程级实弹记录待补） |
 
 ## Phase③ 已落地能力（详见 [`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md) 与 [`bianque-pending.md`](bianque-pending.md)）
 
@@ -89,7 +89,7 @@ curl :8900/metrics
 | 专家面 | 20 agent 全真实现（15 LLM 专家 prompt/MCP 工具名/技能库全量核对对齐，无 stub）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
 | P5 概念类兜底 | 配置 `websearch.base_url`（SearXNG 自建实例，免 API key）后，概念/方法论类问题派发 `platform/websearch` 调研——检索公开资料、带源作答（多源一致才 high 置信）；未配置保持引导话术如实降级（零环节零 LLM 调用）。检索接口可插拔（`internal/search.Service`） |
 | 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例；实弹绑定待目标机） |
-| 审批中断恢复 | 周期扫描搁浅会话：approved 未核销重入执行；expired/rejected 按 deny by default 收敛；running 搁浅（事件静默超阈）收敛 failed（多副本安全） |
+| 审批中断恢复 | 周期扫描搁浅会话：approved 未核销重入执行；expired/rejected 按 deny by default 收敛；running 搁浅收敛 failed——**两档阈值**（本副本/孤儿 10min；他副本死主 30min，跨副本不再永久搁浅） |
 | 会话取消 | `POST /sessions/:id/cancel`：审批挂起即取消审批单；执行中协作式中止编排；取消后可注入续跑 |
 | 工程门禁 | `make check` = gofmt + vet + golangci-lint + race + 覆盖率阈值门禁；Gitea Actions CI（`.gitea/workflows/ci.yml`）；前端 vitest |
 
@@ -97,7 +97,7 @@ curl :8900/metrics
 
 ```
 internal/
-├── engine/        # 编排引擎核心（协议/派发守卫/运行时/调度器/状态机/事件总线/执行器）
+├── engine/        # 编排引擎核心（protocol 报告协议 / dispatch 守卫 / runner 运行时 / scheduler 编排：core+dialogue+usage+steps+flows+plan+recovery / eventbus / executors）
 ├── agents/        # 领域包加载器 packs.go（experts/ 扫描+校验矩阵）+ registry/routing + snapshot/plugboard（原子快照/插拔视图）+ seed/（内嵌种子包，首次启动落盘）
 ├── skills/        # 技能库加载（SKILL.md 随领域包外置）+ DecisionProvider（static / on_demand 渐进披露）
 ├── llm/           # 模型链路由（缺省快链 + 强模型前缀链）+ 用量采集 callbacks（llm_usage）+ mock 桩

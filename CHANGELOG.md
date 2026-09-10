@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-10 · 批次五：工程可维护性整改（五项）
+
+背景：自审指出五处短板——依赖不可复现、核心上帝对象、生产闭环缺口、底座测试空洞、文档叙事漂移。本批次一次收口。
+
+### Changed（变更）
+- **依赖可复现**：agentkit 升级 **v0.8.4** 并删除本地 `replace => ../lacus/agentkit`；clone 即可 `go build`，CI 不再依赖邻仓在位。
+- **scheduler/report 拆分**（同包、API 零变化）：`scheduler.go` 1323→378，按职责分出 `dialogue.go` / `usage.go` / `steps.go` / `flows.go` / `plan.go` / `recovery.go`；`report.go` 948→42 hub，分出 `report_types` / `report_repair` / `report_validate` / `report_render`。
+- **跨副本死主恢复**：`RecoverInterrupted` 改扫全部 running（`ListAllRunningSessions`）；本副本/孤儿仍 10min 静默收敛，**他副本 owner 30min**（`recoverDeadOwner`）——此前他副本死亡遗留的 running 会话永久搁浅。
+- **e2e 工程性**：`BQ_E2E_PORT` / `BQ_E2E_AUTH_PORT` 可配；`wait_health` / `wait_approval` 轮询替代固定 `sleep`；conf 新增 `BQ_SERVER_PORT` 环境覆盖。
+- **文档**：`bianque-pending.md` 重写为「仅开放项」清单，已完成批次归档进 CHANGELOG；README 同步 replace 撤除与两档恢复语义。
+
+### Added（新增测试）
+- **repo 恢复/认领语义**：双认领零行、owner 过滤、`LastEventAt` SQLite string MAX 回归、`FinalizeSession` 单事务、条件迁移竞态。
+- **双副本审批语义**（共享 DB+secret）：A 决策 → B 无状态推导并核销一次；secret 漂移拒绝；并发 Decide 恰一成功。
+- **PGLeaseStore**：`BQ_PG_DSN` 门控的原子获取/续约/释放 + 并发单 winner。
+
+### 补提交
+- `internal/search`（SearXNG 检索）此前 HEAD 已引用却未入库，clone 即编译失败——随本批次入库。
+
 ## [Phase③] - 2026-09-10 · 批次四：技能正文编辑器 + MCP 清单提速 + MCP 运行时启停
 
 背景：收尾技能/MCP 管理页。技能页全文 Drawer 从只读升级为可编辑；MCP 清单去掉懒建连的性能坑；此前「运行时启停不做（agentkit Pool 无断连 API）」的决定翻案——不改 Pool 进程模型，把启停落在派发面上。

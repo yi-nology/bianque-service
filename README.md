@@ -1,7 +1,7 @@
 # bianque（扁鹊）· Linux 智能运维多智能体平台
 
 基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
-面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等，平台画像见 `internal/agents/prompts/shared/platform-matrix.md`）。
+面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家」页可启停/重载。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
 
 - 设计文档：[`docs/PHASE1_PLAN.md`](docs/PHASE1_PLAN.md)（v1.3，双模式设计）｜Phase③：[`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md)
@@ -31,12 +31,19 @@ make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build 
 
 开发热更：`cd web && pnpm dev`（vite :5173，`/api` 代理到 :8900）。
 
+## 专家可插拔（平台化）
+
+- 专家定义外置于 `experts/` 领域包（文件管定义、页面管状态）；改包文件后控制台「专家」页点重载即热生效
+- 启停立即生效：路由 miss 留痕（决策树「插拔闸门」节点）、扇出剔除、链内兜底拦截；基座/安全红线锁定不可禁用
+- API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/reload`
+
 ## API 速览（统一响应 `{code,data,message,trace_id}`）
 
 ```bash
 # 创建会话（报障入口；POST 须显式 JSON Content-Type）
+# 输入决定路由：域词+「检查」直派对应专家单域检查；故障/告警词走故障链；「巡检/健康/体检」走全量巡检
 curl -X POST -H 'Content-Type: application/json' :8900/api/v1/sessions \
-  -d '{"entry":"incident","input":"内存OOM，帮我检查","host":"localhost"}'
+  -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}'
 
 # 会话详情（状态机 + 环节树） / SSE 事件流（断线续看 ?after=<event_id>，历史回放含 payload）
 curl :8900/api/v1/sessions/<sid>
@@ -71,10 +78,13 @@ curl :8900/metrics
 | 能力 | 说明 |
 |---|---|
 | Web 控制台 | 会话列表/环节树/SSE 实时进度/审批卡片（L4 短语框）/报告渲染/多轮续跑/决策深链（`/console#approval=<id>`） |
+| 控制台可观测性 | DeepSeek harness 式过程透出：SessionHeader token/成本栏（按 agent 分解）；执行过程按"LLM 轮次"卡片（思考→工具调用/返回+耗时→中间答复，每轮挂 token 小计）；时间线"流式/树形/思维流"三视图（树形按 parent_step_id 真实拓扑，思维流跨步骤聚合 reasoning 按 agent 过滤）。后端配套：`llm_usage` 事件全量落 bq_event（prompt/completion/cached/reasoning tokens+finish_reason+耗时）、会话用量汇总三列+`cost_usd`（`conf llm.pricing` 定价计价）、tool_call/tool_result 按 call_id 配对防并行专家张冠李戴 |
 | 集群底座 | PG 主存储 + 选主（worker 拉起语义）+ NATS 事件外发 + JWT 鉴权（`bianque -mint <user>`） |
 | 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default） |
 | 知识飞轮 | 会话成功后自动归档 `knowledge/cases/`，rag.Rescan 增量索引 |
 | 可观测 | obsx stage 贯穿 + `/metrics`（会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ 日志脱敏（logredact） |
+| 专家面 | 20 agent 全真实现（15 LLM 专家 prompt/MCP 工具名/技能库全量核对对齐，无 stub）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| P5 概念类兜底 | 配置 `websearch.base_url`（SearXNG 自建实例，免 API key）后，概念/方法论类问题派发 `platform/websearch` 调研——检索公开资料、带源作答（多源一致才 high 置信）；未配置保持引导话术如实降级（零环节零 LLM 调用）。检索接口可插拔（`internal/search.Service`） |
 | 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例；实弹绑定待目标机） |
 | 审批中断恢复 | 周期扫描搁浅会话：approved 未核销重入执行；expired/rejected 按 deny by default 收敛；running 搁浅（事件静默超阈）收敛 failed（多副本安全） |
 | 会话取消 | `POST /sessions/:id/cancel`：审批挂起即取消审批单；执行中协作式中止编排；取消后可注入续跑 |
@@ -86,7 +96,8 @@ curl :8900/metrics
 internal/
 ├── engine/        # 编排引擎核心（协议/派发守卫/运行时/调度器/状态机/事件总线/执行器）
 ├── agents/        # agent 声明式定义（defs/*.yaml + agents.yaml 路由表）+ prompt 资产（go:embed）
-├── llm/           # 模型链路由（缺省快链 + 强模型前缀链）+ mock 桩
+├── llm/           # 模型链路由（缺省快链 + 强模型前缀链）+ 用量采集 callbacks（llm_usage）+ mock 桩
+├── search/        # 公开资料检索抽象（Service 接口 + SearXNG 实现 + web_search 内置工具）
 ├── service/       # 审批闸门（含 IM 推送/快速通道）+ 会话管理
 ├── repo/          # GORM（SQLite / PostgreSQL 双方言）
 ├── auth/          # JWT 鉴权（console/metrics 匿名前缀放行）
@@ -105,4 +116,5 @@ web/               # React 控制台源码（pnpm + vite + antd + zustand，分�
 3. 审批凭据一次性核销（`decide_token`），超时 deny by default（快速通道只改超时档，不改语义）。
 4. L4 高危变更双确认：两次批准均须精确携带确认短语（`确认执行 <request_type>`）。
 5. 真执行逐步骤原样执行已批准方案；非命令形态步骤 fail-fast 拒绝；执行成败以 shell 结果结构化契约（success/exit_code）为准，解析不出即按失败收口（杜绝"假成功"）。
-6. 中断恢复不改治理语义：仅重入"已批准未核销"的执行；终态审批按 deny by default 收敛。
+6. 处置验证步骤级：`post-verify` 按已批准方案逐步骤比对执行留痕，任一步骤缺留痕/非零退出即**未通过**（不以"留痕非空"整体放行）；执行前后性能快照作对比证据，处置后负载翻倍自动降级+跟进提示（只降级不翻转成功判定）。
+7. 中断恢复不改治理语义：仅重入"已批准未核销"的执行；终态审批按 deny by default 收敛。

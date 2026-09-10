@@ -1,0 +1,84 @@
+# 领域包编写指南（平台扩展点契约）
+
+bianque 是通用诊断平台：核心=引擎（路由/编排/审批/报告）+ 控制台 + 工具底座（MCP），
+**专家=外置内容包**。新领域（k8s、MySQL、中间件……）接入 = 放一个领域包目录 + 挂 MCP
+工具服务，平台代码零改动。本指南是包格式的对外契约（spec：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`）。
+
+## 1. 目录布局
+
+```
+experts/                        # 领域包根（experts.dir 配置，默认 ./experts）
+  _shared/                      # 平台级（随种子分发，一般不改）
+    agents.yaml                 #   api_version + route_groups 合法组清单
+    scheduler.yaml 等           #   平台链条成员/治理节点 def（fault-diagnosis/heal-plan/ask-ops…）
+    prompts/*.md                #   跨包共享 prompt 段
+  os-basics/                    # 一个领域包一个目录
+    pack.yaml                   # 包清单
+    disambiguation.yaml         # 本包消歧规则（删包即连同卸载）
+    io-analysis/                # 一个专家一个目录（目录名=slug 尾段）
+      agent.yaml                # def + 路由条目合并声明
+      prompt.md
+      ui.yaml                   # 可选：extra_fields（名册卡片键值增强）
+```
+
+首次启动目录缺失/为空时自动落盘内嵌种子参考包（幂等，只补缺不覆盖已有文件）。
+改了包文件后无需重启：控制台「专家」页点**重载**即热生效（校验失败 400 带逐条清单，
+旧视图继续服务）。
+
+## 2. 包清单 pack.yaml
+
+```yaml
+api_version: 1        # 契约版本门：与平台不兼容主版本 → 校验失败
+name: k8s
+version: 0.1.0
+description: K8s 诊断领域包
+```
+
+## 3. 专家声明 agent.yaml
+
+def 字段与路由条目字段合并在一个文件：
+
+```yaml
+slug: specialists/k8s-analysis     # 专家 slug（<layer-dir>/<name> 命名惯例）
+name: K8s 分析专家
+layer: expert                      # expert|flow|primary|support|governance（平台固定枚举）
+kind: llm                          # llm|stub|engine（平台固定枚举）
+pluggable: true                    # 缺省 true；false=基座锁定（页面 403）
+temperature: 0.1
+max_iterations: 10
+prompt_file: prompt.md             # 包内相对路径；_shared/ 前缀=根相对（跨包引用仅允许 _shared/）
+prompt_includes: [_shared/prompts/platform-matrix.md]
+tools: [{server: kyaiops-tools, allow: []}]   # allow 空=该 MCP server 全部工具
+dispatch_allow: []                 # 派发白名单（缺省=全部 deny；叶子专家保持空）
+route_priority: P6                 # P0-P6（平台固定枚举）
+route_group: middleware            # 合法清单见 _shared/agents.yaml route_groups（可扩）
+route_keywords: [k8s, pod重启]     # 高区分度复合词；P6 禁裸泛词（"pod"不行，"pod重启"可以）
+symptoms: [节点NotReady, 调度失败] # 允许泛词，P6 分组兜底判据 + 消歧派生源
+domain: [kubernetes]
+route_desc: ""                     # 可选：LLM 路由描述覆盖
+```
+
+**注册即授权**：路由条目登记后自动获得主调度器的派发权限边，无需改平台文件。
+
+## 4. 硬性校验（配错 = 启动/重载失败，错误清单逐条定位）
+
+| 规则 | 说明 |
+|---|---|
+| api_version 门 | 主版本不匹配失败 |
+| 同层冲突 | route_keywords/symptoms 与其他包**同优先级**重复 → 失败 |
+| 跨层警告 | 跨优先级重复 → 警告，高优先级胜出（决策链本就分层） |
+| 消歧 keyword | 跨包重复一律失败（无优先级可仲裁） |
+| workflow/ 保留 | 包内仅允许白名单 `workflow/system-patrol`、`workflow/perf-tuning`；编排链是平台内置，包只挂叶子专家 |
+| 路径安全 | prompt_file/includes/ui.yaml 禁 `..`/绝对路径；交叉引用仅 `_shared/` 前缀 |
+| 闭包锁 | `workflow/fault-diagnosis`（硬规则处置链入口）必须存在且锁定 |
+| P0 锁定 | P0 红线条目必须显式 `pluggable: false`（安全红线不插拔） |
+| 每级覆盖 | P0-P4 每级至少一个路由条目（全量包合并计算） |
+
+## 5. 能力边界（v1）
+
+- 包扩展点=**叶子专家**（单 agent 多轮工具迭代自主诊断）。巡检/故障/审批三种编排链与
+  巡检扇出成员是平台内置（scheduler 代码），包专家以独立意图入口形态工作。
+- 页面管**启停+重载**，文件管**定义**：禁用落库跨重启持久；重装同名包=重置启用；
+  禁用立即生效（路由 miss 留痕、扇出剔除、链内兜底拦截），已运行会话不中断。
+- 工具接入：在 `etc/config-*.yaml` 的 `mcp.servers` 挂新 MCP 服务（command/args 任意进程），
+  专家 `tools.server` 引用即可。

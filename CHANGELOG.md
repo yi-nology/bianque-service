@@ -3,6 +3,215 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-10 · 平台化批次：专家可插拔体系（外置领域包 + 页面启停 + 通用诊断平台化）
+
+背景：把 bianque 从「自带专家天团的产品」升级为「通用诊断平台」——专家=外置内容包（experts/ 领域包目录，二进制零专家），平台核心=引擎+控制台+工具底座。后续 k8s/MySQL 等领域以包接入（放包 + 挂 MCP 工具），平台代码零改动。设计 spec：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`（含两轮代码级审查修正），实施计划与验收：`docs/superpowers/plans/2026-09-10-pluggable-experts.md`。
+
+### Added（新增）
+- **领域包加载器 `agents.LoadExperts`**（packs.go）：experts/ 目录扫描 + pack.yaml（api_version 门）+ 专家 agent.yaml（def 与路由条目合并声明）+ 消歧规则包内化（disambiguation.yaml，删包即连同卸载）；校验矩阵扩展：api_version 门、跨包冲突分层判定（同优先级重复=失败、跨层=警告高优先级胜出、消歧 keyword 跨包重复一律失败）、workflow/ 保留命名空间白名单（system-patrol/perf-tuning）、路径逃逸拦截（fs.ValidPath，FS 化新增攻击面）、引用闭包锁（硬规则 target=fault-diagnosis 必须存在且锁定）、P0 红线条目强制锁定、route_group 合法清单数据化到 _shared/agents.yaml、跨包同层多命中按（包名字典序,声明序）确定性排序。**注册即授权**：路由条目自动获得主调度器派发权限边。
+- **运行时纯外置 + init 种子**：二进制不内置专家（旧 defs/prompts/agents.yaml embed 移除）；`experts.dir` 配置（默认 ./experts），首次启动自动落盘内嵌种子参考包（幂等只补缺不覆盖）；只读 FS 落盘失败显式报错。`agents.LoadFS` 变 seed 加载兼容壳（all:seed embed 修 _shared 下划线目录排除坑）。
+- **页面启停（完整插拔语义）**：新表 `bq_expert_toggle`（落库跨重启持久，启动以 DB 为准）；`agents.Plugboard` 原子插拔视图 + `agents.SnapshotStore`；四个闸门点——IntentRouter 决策链各层命中前查视图（miss 留痕 layer=plug）、消歧被禁分支跳过落 "*" 兜底、巡检/故障链扇出过滤（报告标注"已停用跳过"）、runAgentStep 统一兜底闸（覆盖 clarify 衔接旁路与竞态窗口，dispatch_denied reason=disabled_by_operator）。**LLM 候选面随启停重建**（被禁专家 route_desc 不进 LLM 面，重建失败保留旧面）。
+- **专家 API 三端点**（hz 三层）：GET /api/v1/experts（名册：包归属+路由元数据+启停态+锁标记+extras）、POST /api/v1/experts/enabled（slug 进 body——两段式 slug 放路径参数会与路由段数冲突；基座 403、未注册 404）、POST /api/v1/experts/reload（重扫→校验→原子热替换，失败 400 逐条清单且旧视图继续服务）。插拔审计事件（expert_toggled/experts_reloaded 落 bq_event 台账）。
+- **控制台「专家」页**：顶栏会话/专家视图切换（Segmented）；route_group 分组名册（卡片=名称+slug+包徽标+层级+优先级+路由词+启停开关；基座 🔒 不可停用；停用二次确认）；重载按钮+警告清单；决策树渲染插拔闸门节点；专家专属 UI 注册表 `expertUIRegistry[slug]`（三层递进：通用卡片→ui.yaml extra_fields 声明式→注册表组件未登记回退通用）。thrift list 零值 nil 归一空数组（修复前端 .length 崩溃）。
+- **e2e P 段插拔验收 13 项**：名册/锁定标记/禁用路由 miss+plug 留痕/被禁零派发/基座 403/**拷 mock 包→reload→名册出现→路由可达→删包→消失**（零编译插拔闭环）。全量 PASS=67 FAIL=0。
+
+### Changed（变更）
+- **seed 领域包内容迁移**：defs+agents.yaml+prompts 重组为 `internal/agents/seed/`（os-basics 包=6 领域专家：4 specialists+system-patrol+perf-tuning；_shared/=平台链条成员与治理节点：fault-diagnosis/heal-plan/log-analysis/rootcause-analysis/heal-execute/ask-ops/knowledge-base/script-assistant/terminal-assistant/report-assistant/websearch/change-control/post-verify/ops-scheduler）。切分依据：被 scheduler 硬编码引用的链条成员必须随平台常在（纯 k8s 部署卸载 OS 包不受影响）；迁移脚本 `scripts/migrate-seed.py`。
+- **闭包锁收窄（设计修正）**：消歧 target 不闭锁——闸门 2 对被禁分支跳过落 "*" 兜底已自洽（禁用=接受兜底语义，trace 可查）；锁死它们会让「巡检 5 域禁 2 域跑 3 域」落空。闭包锁定=硬规则 target（处置意图必须进审批链，无兜底替代）。
+- Registry/RoutingTable 资产源 fs.FS 化（embed.FS 与 os.DirFS 同接口）；Scheduler deps 原子化（Swap 热替换，运行中会话持旧值跑完）；`docs/PACK_GUIDE.md` 领域包编写指南（平台扩展点对外契约）。
+
+## [Phase③] - 2026-09-10 · 批次三：clarify 有状态化 + decision 误标归一 + 空 host 执行防线
+
+背景：清账三个此前明确挂起的项。clarify 有状态化是最后一个多轮体验缺口：消歧反问后用户的回答（「安全审计」「第一种」）在确定性模式下没有任何分支匹配手段，直接降级自答，多轮澄清断链。
+
+### Added（新增）
+- **clarify 有状态化（消歧反问的跨轮确定性衔接）**：路由反问时把消歧关键词挂起到会话（`bq_session.pending_clarify` 新列，AutoMigrate 自动迁移）；下一轮输入先按该关键词的消歧规则做确定性分支匹配——命中即直派对应专家（`intent_routed` 带 `source=clarify` + 决策树 `clarify` 层节点），不再赌语义面；回答不含任何分支上下文（用户换话题）则清掉挂起态走正常分类。`IntentRouter.ResolveClarify` 承接匹配（跳过 "*" 澄清兜底分支）；反问同时把关键词写进 `intent_routed` payload。控制台决策树层名同步。冒烟实测：「帮我审计一下」→ 反问挂起 → 「安全审计」→ 直派安全专家、挂起清除。
+- **空 host 执行防线**：引擎路径上 Host 为空的会话提交执行类方案（requires_execution=true）在提审前拒绝——空 host 参数会被远端工具按"本机"处理，处置动作静默落在 bianque 服务所在机器（黑盒）。API 路径不受影响（服务层本就把空 host 默认为 localhost，§5.4 单机语义且 UI 可见），此防线保护绕过服务层的内部路径。测试：`TestEmptyHostRejectsExecutionPlan`（SetMockReply 夹具，断言提审前零审批单）。
+
+### Fixed（修复）
+- **只读检查 decision 误标 pending_approval 被整份拦截（实弹 2026-09-10 macOS）**：模型把 `pending_approval` 当"待处理"用在只读检查报告上，而 requires_approval 缺失 → 撞 Validate 一致性红线，诚实的检查报告按违约拦截。现 ParseReport 归一层处理：decision=pending_approval 而无 requires_approval 真值（bool/字符串 "true" 双形态，原始 map 直读不依赖归一顺序）→ 归一为无决策，与自造枚举同待遇；decision 无治理语义（真正闸门在 action+requires_approval），Validate 红线保留作直构报告的后备防线。测试：`TestDecisionEnumPreserved` 扩充三形态。
+- **clarify 决策在配置检索时被误改道**：`TargetSelf && Search != nil` 的派发改写未排除 clarify——反问的 target 在事件台账里被写成 websearch，与实际派发（澄清报告）不一致。现排除 clarify。
+
+### Fixed（实弹追加，2026-09-10 ubuntu-lab 实弹发现）
+- **「检查」消歧安全分支缺「入侵」类词汇，安全意图被兜底吞掉**：「疑似被入侵，帮我检查一下」命中「检查」消歧后，安全分支 context（安全/合规/等保/基线/暴力破解/弱口令）不含「入侵」，"*" 兜底落巡检——P0 守门（消歧之后）永远没机会。现安全分支 `context_from_symptoms: specialists/security-assistant` 派生（symptoms+route_keywords 自动含 入侵/漏洞/后门/异常登录/root登录 等），与 P0 词条同源不再漂移。测试：`TestClassifySecurityCheckIntent`。
+- **否定守门误伤疑问构式**：「有没有/是不是/要不要」字面包含「没有/不是/不要」——「检查有没有后门」被误判否定落入巡检兜底。现 `negatedAt` 回看窗口先剥离疑问构式再判否定，剥离窗口向前扩 1 个汉字（构式可能横跨窗口边界：「要不要做一次弱口令检测」）。测试：`TestKeywordHitInterrogative`。
+
+### Tests（测试）
+- Go：新增 `TestResolveClarify`（命中安全/日志分支、无关回答放弃、未知关键词放弃）、`TestClarifyPendingRoundTrip`（两轮全链：反问挂起→衔接直派+清挂起；无关回答→正常分类+清挂起）、`TestEmptyHostRejectsExecutionPlan`；全包全绿。前端 vitest 64/64；console 构建通过。
+
+## [Phase③] - 2026-09-10 · 安全与可靠性修复批次二（取消搁浅/恢复阻塞/黑名单误伤/失败语义/前端四修）
+
+背景：三路审查（引擎/服务 API/前端）剩余项全部清账。含两个此前「待拍板」项的落地：黑名单拦截点前移、失败语义显性化（语义取最小影响面方案，见下）。
+
+### Fixed（修复）
+- **waiting_approval 期间取消 → 审批环节行永久搁浅**：`AwaitDecision` 因取消返回后，`SetStepError`/迁移用的都是已取消的编排 ctx——GORM 直接丢写，环节行停在 waiting_approval 与「已取消」事件流自相矛盾，且会话终态后不再被恢复循环扫描。现收尾写库走 `detachedCtx`，用户取消落 `cancelled`（状态机合法迁移）+ 补收尾事件。冒烟实测：取消后审批环节 `cancelled`。
+- **取消句柄注册竞态 → 运行中会话不可取消**：句柄注册在认领迁移之前，且 defer 无条件 delete——并发重入时败者（认领零行退出）会把胜者的句柄删掉。现注册移到认领成功之后。
+- **resumeApproved 阻塞恢复循环**：已批准会话的重入执行在循环内同步跑（单步 120s 超时 × N 步 + 前后快照，最长数分钟），饿死其余搁浅会话收敛；若恢复 ctx 带超时还会掐断执行中的 RealRun。现认领后投独立 goroutine 执行（条件迁移保证多副本/重入安全；停机走 running→RecoverInterrupted 收敛）。恢复测试改最终一致轮询。
+- **shell_execute 类型断言失败漏环节收尾**：直接 return 无 `SetStepError`/收尾事件——环节行永久僵尸 running。补齐。
+- **黑名单 `reboot` 无锚定误伤只读诊断**：`(shutdown|halt|poweroff|reboot|init 0/6)\b` 会命中 `last reboot`、`journalctl|grep reboot`、`ausearch` 等词含 reboot 的诊断命令。现动词锚定到命令段首（串首/`&&`/`;`/`|`/换行后，允许 sudo/nohup/env 前缀），`systemctl reboot/halt/poweroff` 独立规则保持无锚定（无歧义）。测试：`TestScreenStepsShutdownAnchoring` 十组正反例。
+- **ScreenSteps 拦截点前移到提审前**：此前在审批通过、凭据核销之后才拦——整轮审批白费、修订机会丢失。现移入 `planAndApprove` 方案生成后立即拦截（会话失败并写明被拦命令）；MCP server 端 safety 门仍为执行侧第二层。冒烟实测正常审批链不受影响。
+- **前端 SSE 401/404 无限静默重试**：fetch 流不走全局 401 回调也不设上限——JWT 过期后时间线静默断流数小时、鉴权框永不弹；已删会话永久轮询。现 401 触发 `notifyUnauthorized()`（弹鉴权框）并终止重连，404 停止重连。
+- **前端切会话竞态串数据**：`applyEvent` 缺会话守卫——切会话瞬间旧会话已 resolve 的帧（abort 只中止后续 read）会写进新会话的时间线与用量账本。现非 `selectedId` 的事件帧整帧丢弃。
+- **前端发送即清空丢文本**：注入失败（超时/断网）后长故障描述不可恢复。现 `submitInput` 返回成败，Composer 仅成功清空、失败保留原文。
+
+### Changed（优化/语义）
+- **失败语义显性化（最小影响面方案）**：处置验证未通过/未验证（post-verify 低置信）时 verify 环节落 `failed`（环节树红叉可见），不再一律 succeeded；`session_finished` 事件带 `needs_review: true`，会话头部显示「待人工复核」标签。会话终态仍 succeeded——执行链路本身完成、报告正文如实，是否返工交人工判断；不引入新状态机状态。测试冒烟覆盖。
+- **前端事件窗口锚点豁免**：MAX_EVENTS 截断时保序保留被裁段的 `user_input`/`session_created`——否则长会话把多轮对话气泡整体裁掉、诊断等待屏轮次判定失真。锚点量级 = 轮次数 × 2，不破坏内存上界。测试：窗口截断/守卫两新用例。
+- **前端观测行值相等 memo**：每条 SSE 事件全量重建时间线 VM（引用全变），观测行按展示字段值比较跳过未变行——高频观测流下长会话渲染卡顿的主要缓解。
+
+### Tests（测试）
+- Go：恢复测试改并行收敛轮询；新增黑名单锚定用例；全包全绿。前端 vitest 64/64（窗口豁免、会话守卫两新用例）；console 构建通过。
+- 实弹冒烟（/tmp 隔离环境 8914 + BQ_MOCK_PLAN）：审批等待期取消 → 审批环节 `cancelled`、会话 `cancelled`；正常审批链 decide→succeeded 全通。
+
+## [Phase③] - 2026-09-10 · 安全与可靠性修复批次一（审批过期洞 + probe 注入面 + 扇出 panic + 长命令假失败）
+
+背景：全库审查（引擎/服务 API/前端三路）按严重度修第一批。五个问题里三个是红线级：过期审批单仍可被批准、host 探测接口完全绕过白名单、扇出子协程 panic 杀进程。
+
+### Fixed（修复）
+- **过期审批单仍可被批准（deny by default 红线洞）**：`DecideApproval` 条件更新只查 `status='pending'` 不查 `expires_at`，超时拒绝完全依赖进程内定时器（重启即丢）+ 周期 Sweep（有窗口）——窗口期内操作者可批准一张策略上应被超时拒绝的 L4 高危单。现双层防线：服务层 `Decide` 入口检查过期即拒（409）并惰性收敛为 expired（补事件/唤醒 waiter）；repo 层 approve（带 tokenHash）WHERE 强制 `expires_at > now`（并发窗口兜底）。reject 是安全方向恒允许。测试：`TestExpiredApprovalNotApprovable`/`TestExpiredApprovalRejectable`。
+- **`/hosts/probe` 完全绕过 host 白名单（注入面）**：创建/注入会话路径有 `hostRe` 拒绝空白符/shell 元字符（host 作为 MCP 工具目标参数下发），probe 接口却零校验原样下发——任意认证用户可驱动服务端向内网任意字符串目标发起探测。现 `HostSvc.Probe` 入口校验（`ValidHost`，空串=本机语义恒允许），且校验先于 nil-pool 降级（防护不依赖 MCP 是否装配）。测试：`TestValidHost` 十组正反例。
+- **L4 双确认对自动化退化**：首次批准短语不符时 400 错误体直接回显正确短语（`确认执行 <request_type>`）——脚本读到答案回填重发必然二次通过，双确认形同虚设。现错误提示不再回显（前端本就按审批详情的 request_type 自拼短语，UX 不变）。连带修 `Decide` 响应回显请求参数而非真实状态：L4 首次批准受理成功但单据仍 pending，响应却报 `approved`——外部集成会误判终态不再发起二次确认，高危单据僵到超时。现返回重读后的真实 status。测试：`TestL4PhraseNotEchoed`。
+- **扇出子协程 panic 杀死整个进程**：faultChain 4 路子诊断与 patrolFlow 并行采集的 goroutine 只有 `defer wg.Done()`，`recoverPanic` 只护 HandleTask 主协程——任一专家 SDK 回调 panic 即全进程崩溃，所有在编会话（含 waiting_approval）同时搁浅（正是历史上 running 会话搁浅的产生源）。现统一走 `runFanoutChild`：失败降级 + panic 就地收敛为该子域 degradedReport（带堆栈日志），进程存活、其余域不阻塞。测试：`TestRunFanoutChildRecoversPanic`（内部包测试）。
+- **长命令执行成功被判"未通过"（假失败）**：RealRun 留痕 `cmd=... exit=... out=...` 整体 `Truncate(200)`，而 post-verify 按前缀 `"cmd=<quote> exit="` 精确配对——命令超 ~187 字符（带长路径的 journalctl/find 很常见）`exit=` 被截掉，全部步骤真实成功也判"缺留痕→未通过、建议人工复检"。现 cmd/exit 段永不截断（仅 out 段截断；snippet 超协议上限只 warn 放行）。测试：`TestRealRunLongCommandVerifyPairing`。
+
+### Tests（测试）
+- Go 新增 6 用例（过期批准/过期 reject/短语不回显/ValidHost/长命令配对/扇出 panic 收敛），全包全绿；实弹冒烟（/tmp 隔离环境 8913 + BQ_MOCK_PLAN 夹具）：非法 host 探测被拒、合法 host 正常降级、审批链 waiting_approval→decide（响应回真实 approved）→会话 succeeded→token 签发全通。
+
+## [Phase③] - 2026-09-10 · 意图路由决策树（全链路留痕 + P0 守门 + 否定守门 + 消歧词表派生）
+
+背景：意图路由出错只能看结果反推——`Classify` 只返回胜者，消歧试了哪些分支、LLM 给了什么置信度、关键词层哪些词会命中但被 LLM 抢跑，全部不可见（实弹复盘「负载曲线进巡检」只能靠猜）。顺带修三个确定性缺口：P0 安全面可被 LLM 抢跑、子串匹配无否定语义、消歧上下文词表与专家 symptoms 双份维护。
+
+### Added（新增）
+- **路由决策树留痕**：`IntentRouter.Classify` 每层 tried/hit/miss 记入 `Decision.Trace`（`TraceNode`：layer/label/hit/winner/detail），随 `intent_routed` payload 落 `bq_event`——硬规则 → 消歧 → P0 守门 → LLM → 关键词 → P6 兜底 → 自答，每层为什么没走/为什么走一目了然。LLM 胜出时全量扫词表层留痕**被抢跑的确定性命中**（hit=true、winner=false）——语义面与词表面的分歧直接可见，路由复盘从猜变成看（实弹「负载曲线」场景：词表层本会命中 ask-ops 的「负载」）。概念类改派 websearch 时补 `dispatch` 调整节点，决策树落点与台账一致。控制台 `IntentRouteCard` 折叠渲染决策树：winner 绿、被抢跑琥珀、miss 灰（`RouteTraceNode` 视图模型 + `routeTraceFrom` 防御解析，老事件/坏 payload 无树退化）。
+- **P0 红线确定性守门**：安全域 `route_keywords`（入侵/挖矿/弱口令…）命中即直派 security-assistant，**先于 LLM**——LLM 把安全诉求判给低优先级专家或概念自答时红线不失守。仅 P0 提前；P1-P6 仍居 LLM 之后（LLM 面优先于词表层的既定拍板不变）。守门命中不发起分类调用（stub 捕获断言）。
+
+### Fixed（修复）
+- **词表匹配否定语义缺失**：全部命中判定统一走 `agents.KeywordHit`（子串 + 否定前置守门）——关键词紧前方 15 字节窗口内出现否定短语（没有/不是/并非/不存在/未发现/不要/不用…）该处命中作废：「主机没有被入侵」不再误进安全专家、「先不要执行」不再触发处置硬规则、「磁盘没有问题」不再把 IO 域强留进巡检裁剪。只收复合短语不收单字（「无网络时看磁盘」不误伤）；否定在后不回看（中文否定习惯前置）；多处出现任一处未否定即命中。硬规则/消歧/关键词/P6 症状/巡检裁剪全层生效。
+
+### Changed（优化）
+- **消歧上下文词表派生（单一事实源）**：`DisambigContext` 新增 `context_from_symptoms`——加载期展开为专家条目的 symptoms+route_keywords，显式 `context` 仅作补充（NUMA 等派生覆盖不到的词）。「检查」消歧三条域词表改派生引用：专家补症状词时消歧自动跟上，不再双份维护；启动校验矩阵新增第 9 条「派生源必须在表」。网络分支派生结果与旧显式词表逐词等价；IO/内存为严格超集（「检查 io 慢」此前落巡检兜底，现直派 IO 专家）。
+- **巡检域裁剪留痕**：裁剪后的实际子域清单随 patrol `step_started` payload（`domains`）落台账——审计时看得出巡检为何只有 N 个子环节。
+
+### Tests（测试）
+- Go：新增 `TestClassifyP0Guard`（守门命中且 stub 零调用）、`TestClassifyTrace`（决策树 winner 恰一/层序/末节点）、`TestClassifySuppressedTrace`（LLM 胜出后被抢跑词留痕）、`TestClassifyNegationGuard`、`TestKeywordHit`（否定前置/在后/多处出现）、`TestDisambigContextDerivation`（派生+显式补充共存）、校验矩阵补「消歧派生源不在表」坏例；`TestClassifyLLMPath` 用例①改非 P0 输入（原「入侵」样例现被守门确定性拦截——行为即断言）。全包全绿。
+- 前端：vitest 新增决策树三用例（合法 trace 解析+winner 唯一、被抢跑分歧节点保留、非数组/缺 label/空数组退化无树）。62/62 绿；console 构建通过。
+- 实弹冒烟（/tmp 隔离环境 8912 独立端口/库 + mock）：五场景全符合——「检查一下磁盘」消歧→IO、「主机好像被入侵了」P0 守门、「这个任务先不要执行」否定守门→P5 自答、「变更前巡检」→巡检全量 5 域留痕、「近三分钟的负载曲线」→ask-ops（当初实弹复盘场景的确定性路径已正确）。
+
+## [Phase③] - 2026-09-10 · 多轮持续对话（运行中注入排队 + 跨轮历史 + 自动续跑）
+
+背景：控制台无法持续对话——运行中/审批等待期注入被 409 拒绝（「会话运行中，暂不接受注入」），而输入框 placeholder 却写着「补充信息 / 多轮续跑」；即便终态注入能重开一轮，新一轮也只有新文本，路由与专家都看不到上一轮问答（失忆），澄清反问后用户的回答无法衔接。
+
+### Added（新增）
+- **运行中注入排队（去掉 409）**：`InjectInput` 对 created/running/waiting_approval 会话不再冲突拒绝，改把文本原子追加到 `pending_input`（`repo.QueueSessionInput`，SQLite/PG `||` 串接同语义，状态守卫防与终态收敛竞态）；本轮成功收尾后 `HandleTask` 检查存量排队自动续跑下一轮（收尾发 `session_finished{continued:true}` 后回 created 交 dispatcher 认领）。仅成功路径自动续跑——失败路径落 failed 由用户显式重试，避免坏场景无限重跑。取消路径不自动续跑（排队文本保留，可手动续）。
+- **跨轮对话历史**：`HandleTask` 组装 `dialogueHistory`（近 8 条用户输入截 300 字 + 上一轮结论截 1600 字）喂 LLM 面——专家 prompt 与 `IntentRouter.Classify` 语义选路（新增可选 history 参数）都能看到前情；确定性词表层（硬规则/消歧/关键词）仍只匹配本轮原始输入，防历史文本里的「执行」「检查」污染路由。
+- **user_input 事件（用户侧对话留痕）**：创建/注入统一由 `SessionSvc` 经新出口 `Scheduler.PublishUserInput` 发布（排队注入带 `queued:true`），时间线可见，且是下一轮历史的数据源（`repo.ListEventsByType`）；`HandleTask` 不重复发布。
+
+### Fixed（修复）
+- **会话标题被追问覆盖漂移（实弹反馈 2026-09-10）**：`InjectInput` 每次注入都用最新输入覆写 title——多轮会话标题从「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认。现标题只在 Create 时定死（话题锚点语义），注入不再触碰；存量漂移标题按首条 user_input 事件一次性还原；测试补注入不改标题断言。
+- **恢复循环完全失效（实弹 2026-09-10）**：`LastEventAt` 用 `Scan(*time.Time)` 承接 `MAX(created_at)`——SQLite 聚合函数绕过驱动时间转换、以字符串返回，Scan 直接报 unsupported Scan → `RecoverInterrupted` 每 15s 扫描全部 `continue` 跳过，**被打断的会话永不收敛**（存量观察：两僵尸会话静默 2 小时+ 仍挂 running）。改 Raw+Row 按 driver.Value 原样承接 + 手工解析（PG time.Time / SQLite text 双方言同构）；补 `TestRecoverInterruptedConvergesStalledSession` 回归（修复前必现失败）。
+- **console 壳页面禁缓存（发版钉死旧包，2026-09-10）**：`/console` 的 index.html 此前无 Cache-Control，浏览器启发式缓存旧 HTML——发新版后用户持续加载旧 bundle（实弹复现：面板页面引用两版前的脚本）。现 `Cache-Control: no-cache` 强制再验证；assets 带内容哈希不受影响。
+- **详情拉取失败显式错误态（实弹复盘 2026-09-10 凌晨）**：`selectSession` 详情请求失败（服务不可达/会话已删除）此前静默留 null——主区永远停在「加载会话详情」转圈，服务重启后页面无任何出口。现落 `detailError` 错误态：Empty「会话详情加载失败（服务不可达或会话已删除）」+ 重试按钮（`retryDetail` 复用拉取逻辑），切换会话自动复位；vitest 补失败→重试成功、切换复位两用例。
+- **pending_input 认领即消费**：`HandleTask` 认领迁移成功后清列（`repo.ClearSessionPendingInput`）——此前消费后残留，收尾自动续跑会把本轮输入误判为新增补充（存量陷阱）。
+- **前端报告卡轮次刷新**：`session_created` 事件重置 report 并重拉详情——此前 `report===null` 才拉取，第二轮完成后报告卡仍挂第一轮旧报告。
+- **注入 toast 语义**：按回包状态区分「新一轮编排已排入」（终态）与「已收到，本轮结束后自动续跑」（运行中）；Composer placeholder 同步（「补充信息（本轮结束后自动续跑）」）。
+
+### Changed（优化）
+- **追问等待响应动画（实弹反馈 2026-09-10）**：终态追问发出 → 新一轮可见之间的空窗（SSE 重连最长 8s+）此前无任何反馈。新增 `awaitingReply` 等待态（`beginAwaitReply` 触发即重拉详情翻状态）：时间线尾部先显示心电跳动的「已接收你的输入，正在唤醒新一轮编排…」（`BianquePulse` 品牌心电条，不用通用 Spin），状态翻转后由诊断等待屏（扁鹊葫芦心电）接管，本轮 `session_created` 到达解除；运行中排队路径仍由气泡「排队中」标签承担。「正在生成处理报告…」与 App 级「加载会话详情」等待同步换心电视觉。仪表实测（8911 mock）：发送后 ~90ms 指示出现 → ~280ms 诊断屏接管 → 实质内容到达撤除。
+- **诊断等待屏按轮次边界判断**：此前检查整个时间线有无实质节点——续跑轮被上一轮的意图/步骤永久压住（真实轮次意图分类 10s+ 全程干等）。现只看最后一个会话起点/用户消息之后的节点。
+- **用户输入显性气泡（实弹反馈 2026-09-10）**：注入的用户消息从灰色小字 notice 升级为右侧聊天气泡（品牌蓝底 + 「你」标识 + 时间戳）——排队注入带状态标签：未消费时「排队中 · 本轮结束后续跑」，其后出现新一轮 `session_created` 自动翻「已续跑」（buildTimeline 纯函数推导，不依赖新事件），让用户明确感知输入被接收并生效。新 `UserMessage` 组件 + `user-msg` 视图模型；vitest 覆盖普通/排队/已续跑三态。
+
+### Tests（测试）
+- 新增 `TestMultiTurnQueueAndAutoContinue`（gatedModel 时序夹具：运行中注入排队→收尾自动续跑→第二轮消费排队输入收敛，断言专家 prompt 携带跨轮历史、user_input 恰 2 条）、`TestInjectTerminalRestartsRound`（终态注入续跑回归）；vitest 新增 user_input 时间线渲染用例。Go 全包全绿；前端 vitest 48/48、console 构建通过。实弹冒烟（8911 独立端口/库 + mock）：终态追问与审批等待期注入→批准→自动续跑全链路通过（`continued:true` 收尾、pending_input 消费、事件留痕齐全）。
+
+## [Phase③] - 2026-09-10 · 实弹复盘修复批次（巡检域裁剪 + host 硬约束 + 决策出口）
+
+背景：用户连 ubuntu-lab 问「近三分钟的负载曲线」仍被真实 LLM 以 conf=0.80 判进巡检入口（"负载曲线是健康检查指标"），5 域全量采集 237k tok；专家把 host 省成 localhost 在 bianque 所在 macOS 上采集后自报"平台不匹配"；5 份诚实报告因 decision 自造枚举全被拦截成违约。
+
+### Fixed（修复）
+- **巡检域裁剪（治本）**：`patrolFlow` 扇出前按 agents.yaml symptoms 词表对输入做确定性匹配（新 `RoutingTable.SymptomsHit`），命中哪些域只巡哪些域 + ask-ops 常开；无命中（真全身体检）或全域命中保持全量。LLM 误判进巡检也不再 5 连发。测试锁定「巡检磁盘 → 3 环节」「变更前巡检 → 6 环节」。
+- **host 硬约束**：`runAgentStep` 对非本机/回环会话在指令尾部追加「目标主机：X——所有工具调用必须显式带 host=X，禁止 localhost/本机替代」——此前仅靠 runner「目标机」一行约束不住真实模型，专家曾在服务本机（macOS）采集。localhost 会话不注入（语义本就正确）。
+- **kyaiops-tools security-assistant 别名回退死代码**：`_ssh_config_for` 曾只以 SSHPool 类方法存在，`validate_host` 的 `globals()` 守卫永远取不到 → ubuntu-lab 明明配了 ssh_config 别名仍报"无法解析且无别名"。修：提为模块级函数（类方法委托）；连带修 `probe_host` 不用映射 hostname/port、`_build_client` 用裸主机名直连（paramiko 不读 ssh_config）两处。实弹验证：validate/probe/真实 SSH exec 全通；新增 4 个别名回退回归测试（全套 196 过）。
+- **协议 decision 增加"无法决策"合法出口**：`decisionNoneSynonyms` 扩充环境受限类自造枚举（host_unreachable/platform_mismatch_stop/degraded/awaiting_input/clarification_needed 等 17 词）+ 新增散文判据（含空白/中文/标点的取值归"无决策"）——诚实信号不再变 5 连违约；枚举空间未知 ASCII 词仍拦截（T7 语义不变）。
+- **巡检/查询单项的入口引导**：system-patrol 补 `route_desc`（明确本入口是全身体检，单项问题走 ask-ops）；ask-ops symptoms 补「负载」——mock/确定性路径下「负载曲线」现在落 ask-ops 单专家（探针实测），真实模式靠 route_desc 引导 LLM。
+
+### Tests（测试）
+- bianque 全量 19 包全绿：新增 `TestSymptomsHit`（内嵌表）、`TestPatrolTrimsDomains`（裁剪/全量双断言）、`TestDecisionEnvironmentSynonyms`（自造枚举+散文归一）；kyaiops security-assistant 196 tests 全绿（含 4 个新别名回退回归）。
+
+## [Phase③] - 2026-09-09 · 域内检查路由 + 巡检组标题纠正
+
+### Fixed（修复）
+- **「检查+域词」不再整场 5 路巡检**（用户复盘：问「检查本机器磁盘空间分布」被消歧 `"*"` 兜底拉起 system-patrol 全量 5 域并行，248k tok / 1m39s 换一份 IO 报告，memory-analysis 还失败挂红叉）。`agents.yaml`「检查」消歧规则在 `"*"` 兜底前插入三条域 context（词表对齐各专家 symptoms）：磁盘/空间/容量/iowait/存储等 → io-analysis，内存/swap/oom 等 → memory-analysis，网络/丢包/防火墙等 → network-analysis——带明确域词的检查直派对应专家单域检查；无域词仍归巡检（保守默认不变），安全词保持最高优先。消歧目标均已在 ops-scheduler dispatch_allow 权限边内，启动校验通过。
+- **控制台并行组标题按父环节语义区分**：`timeline.ts` 折叠组标题不再写死「专家会诊」——父环节为 `workflow/system-patrol` 时显示「巡检采集」（巡检的并行子采集本就不是会诊），故障链子诊断保持「专家会诊」；详情骨架缺失（parent_step_id=0）回退「专家会诊」。`FRONTEND_DESIGN.md` 融合规则同步。
+
+### Changed（优化）
+- 语义变更连带：`TestClassifyMismatch`（「检查必归巡检」锁定用例）重写为 `TestClassifyCheckDomain`（域词→域专家 + 无域词→巡检兜底双断言）；`TestA1ReadOnlyTriage` 输入改回 `docs/PHASE1_PLAN.md` A1 DoD 原输入「内存OOM」（不带「检查」，回归故障链本意——此前被「检查」消歧兜底实际走的是巡检流）；README 创建会话示例输入改为故障链语义并补路由速记。
+
+### Tests（测试）
+- `intent_test.go` 消歧用例扩充：检查+磁盘/内存/网络直派对应专家，含复盘原始 case「检查本机器磁盘空间分布」回归锁定；`scheduler_test.go` A1 输入同步；vitest `timeline.test.ts` 新增巡检/故障链双组标题断言（缺骨架回退不变）。Go 侧 agents+scheduler 全绿；前端 vitest 47/47、`tsc --noEmit` 通过。
+
+## [Phase③] - 2026-09-09 · 报告数据可视化（charts 饼图/折线图）
+
+### Added（新增）
+- **统一报告协议新增可选 `charts` 字段（`protocol.Report.Charts []ChartSpec`）**：专家在报告 JSON 里结构化给出图表定义——占比类（磁盘用量、内存分布）`type=pie` 用 `items`，时序类（一段时间网络流量）`type=line` 用 `series`（4–12 采样点）。容错解码（`ChartSpec.UnmarshalJSON`）对齐 StringList 哲学「宽容留给格式」：type 漂移归一（donut→pie、line_chart/trend/timeseries→line，缺省按 items/series 形态推断）、数值字符串化容忍（`"62.4%"`）、键名回退（percent/v/name/time）、无效点丢弃；charts 单对象包数组、字符串等无结构形态删除——**任何图表畸形只损失该图表本身，绝不让整份报告解析失败**。`Validate` 不校验 charts（展示性字段无治理语义）；`Render`（markdown 分享文本）不含图表。设计 spec：`docs/superpowers/specs/2026-09-09-report-charts-design.md`。
+- **控制台图表渲染（纯 SVG 零新依赖）**：`web/src/utils/charts.ts` `normalizeCharts` 二次归一（与 Go 侧同语义，产出判别联合 `ChartSpecVM`，无有效数据的 spec 剔除宁缺毋滥）；`components/charts/` `PieChart`（donut+图例 label/value/百分比+扇区 hover 高亮与 `<title>` 提示，value 降序从 12 点起画）、`LineChart`（多系列+y 轴网格刻度+x 标签抽稀≤6+数据点+hover 最近采样点竖线与提示框）、`ChartBlock` 容器；`PlanReportView` 在结论/影响之后网格排布（深色主题 8 色调色板）。
+- **四个专家 prompt 增「数据可视化（可选字段 charts）」节**：io-analysis（各挂载点已用容量 pie / 利用率采样 line）、network-analysis（`/proc/net/dev` 两次采样差值或 `sar -n DEV` 流量 line，4–12 点 / 端口连接数 pie）、memory-analysis（free 内存分布 pie / 可用内存趋势 line）、security-assistant（风险等级/端口分布 pie、失败登录时序 line）。统一铁律：**只画真实采集到的数据严禁编造，无合适图表省略该字段**。
+- **mock 默认报告自带图表样例**（磁盘用量 pie + eth0 流量双系列 line），`BQ_LLM_MOCK=1` 演示开箱见图。
+
+### Tests（测试）
+- `protocol/report_test.go` 三个用例：pie+line 正常解析；donut/line_chart/字符串数值/单对象 charts 漂移归一；charts 字符串、items 畸形、value 非数、nan 点等畸形只降级不炸报告。
+- vitest `charts.test.ts` 七组：数组/对象/垃圾输入兜底、type 归一与推断、键名回退与字符串数值、负值/零/单点系列剔除、降序排列、`fmtNum` 智能小数；`pnpm exec tsc --noEmit` + 全量 vitest 通过；mock 模式起服务浏览器实测饼图/折线图渲染（图例、坐标轴、扇区/波峰形状与数据一致）。
+
+## [Phase③] - 2026-09-09 · P5 概念类 websearch 兜底
+
+### Added（新增）
+- **公开资料检索层（`internal/search`）**：`Service` 接口（Search/Result，可插拔）+ 缺省实现 SearXNG 自建实例客户端（GET /search?format=json，零 API key 零调用成本；实例需开启 JSON 输出）；`AsTool()` 包装成 `web_search` 内置工具（与 rag.AsTool 同形态，schema 自动推导）。商业检索后端后续按同接口接入。
+- **`platform/websearch` 调研专家（第 20 个 agent）**：kind=llm，只读检索面（无任何主机工具），职责是用 web_search 回答概念/方法论类问题——query 提炼（可中英各一次，≤3 次调用）、交叉判读（两源一致才"主流做法"，单源标注）、来源进 evidence（URL+要点）、检索为空如实告知不编造。权限边：ops-scheduler→platform/websearch（websearch 自身 dispatch_allow 空，无下游）。路由表无需登记——仅由调度器 P5 兜底分支内部直达（与 heal-execute 仅治理边可达同构）。
+- **P5 概念类双分支**（scheduler TargetSelf）：配置 `websearch.base_url` → 派发 websearch 调研；未配置 → 保持引导话术如实降级（零环节零 LLM 调用，报告注明未接入与启用方式）。配置项 `conf websearch`（base_url/top_k=5/timeout=10s），etc/config-local.yaml 留模板注释。
+
+### Tests（测试）
+- `internal/search`：SearXNG 响应解析/截断、空结果 nil error、HTML 响应报错（提示检查 format=json）、HTTP 500、空 query 拒绝、web_search 工具输出形态；**实弹测试 `live_test.go`**（mcpclient smoke 同模式：`BQ_LIVE_SEARXNG=<base_url>` 门控，缺省 skip）——本地 docker SearXNG 实例实测命中 5 条、字段齐全。
+- `scheduler_selfanswer_test.go`：检索未配置→零环节+降级话术；已配置→恰一个 platform/websearch 环节成功（mock 模型下真实检索零调用）。
+- `protocol/mcp_test.go`：`UnwrapMCPText` 信封剥离五例（单条/多条取首个非空/非信封/纯文本/全空回原样）。
+- e2e 新增 **A27 概念类降级**（3 断言）：概念输入 succeeded + 零环节零派发 + 报告含"未接入公开资料检索"（websearch 缺省关闭路径）。
+
+### Changed（优化）
+- **概念类路由对账**：配了 websearch 后 `intent_routed` 事件的 `target` 如实报 `platform/websearch`（原报 `self` 与实际派发环节对不上账）——路由台账与环节树/用量归因一致。
+- `unwrapMCPText` 从 scheduler 上移为 `protocol.UnwrapMCPText` 导出（executors/调度器共用 MCP 信封剥离语义），补单测。
+
+### Fixed（修复）
+- e2e 独占性缺口：`go run .` 起的演示服务进程名不匹配 `pkill -f "bin/bianque"`，端口占用会让整轮 e2e 打到旧版本服务假失败——`start_bianque` 补 `lsof -ti:8900 | xargs kill` 根治。
+
+## [Phase③] - 2026-09-09 · 专家完整性核查批次（prompt 工具名对齐 + post-verify 升级）
+
+### Fixed（修复）
+- **专家 prompt 工具名与 MCP 实际注册名错位**：ask-ops server 实际注册名为无前缀 `get_*`（8 个），但 5 处 prompt/skill 按带前缀或早期名引用——按名调用必失败（真实运行靠 ReAct 上下文自纠，浪费迭代轮次）。修正：`ask-ops.md`（8 个工具名全错，并对齐 `section` 子集参数）、`memory-analysis.md`（`ask-ops_mem_summary`/`ask-ops_top_mem_procs`/`ask-ops_process_list` 均不存在）、`io-analysis.md`、`network-analysis.md`、`security-assistant.md`（引用了未授予的 ask-ops 工具，改为自家 `security_inspection`）、`knowledge-base.md`（`kb_search`→`search_knowledge`，RAGFlow 表述对齐 rag.Local 现状）、共享 `platform-matrix.md`（被 7 个专家 include）、`log-analyzer-diag` skill。注册表/技能库/security-* skill 其余工具名逐一核对无错。
+- **post-verify 从 stub 对比升级为步骤级验证 + 前后快照对比 + 负载自动判定**：`VerifyReport`（executors）此前仅判"执行留痕非空"即整体放行（evidence tool 名为 `stub-compare`）。现按方案步骤逐条比对 RealRun 留痕（`cmd=<步骤> exit=<码>` 前缀精确配对，%q 引号形态一致）：任一步骤缺留痕或非零退出即未通过（low 置信+明细），全部 exit=0 才 high 通过；dry-run 链路保留 medium 留痕核验并显式标注未真实执行。真执行链路（Pool 装配时）执行前后各采一次 ask-ops `get_performance_snapshot`（`collectSnapshot`，解 MCP 信封取内层文本，失败不阻塞执行链）：快照以 ask-ops 证据条目透出供人工复核，缺 before 如实标注"无对照"；负载自动判定（限此一维、阈值保守）——处置后 1 分钟 load 较前翻倍且涨幅 >1.0 时置信降 medium + `needs_followup` 跟进提示（只降级不翻转成功判定，可能是服务重启预热等预期副作用）。补 verify_test.go 九个用例。
+- **e2e 直达专家全覆盖（A25）**：新增 8 个直达用例覆盖此前无断言的专家——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory-analysis/network-analysis（关键词层确定性路由，输入避开消歧词/硬规则词/上游优先词）。
+- **def 过时注释清理**：`security-assistant.yaml`（"Phase① 仅 2 个 skill"→现状 4 skill+11 工具，注明 collect_storage 有意不授予）、`knowledge-base.yaml`（RAGFlow/KB_API_KEY 表述对齐 rag.Local）、`post-verify.yaml`（对齐新验证语义）、executors 包注释（dry-run 一律→双模式）。
+
+## [Phase③] - 2026-09-09 · 控制台可观测性（DeepSeek harness 式：token 消耗 / 思维过程 / 调用关系）
+
+设计定稿与取舍记录见 `docs/superpowers/specs/2026-09-09-console-observability-design.md`。
+
+### Added（新增）
+- **LLM 用量全链采集（不改 agentkit）**：`internal/llm/obs.go` 自定义 eino callbacks.Handler——单次 ChatModel 调用取完整 TokenUsage（含 cached/reasoning tokens、finish_reason、request 级耗时），归因（session/step/agent）由 `HandleTask`（会话级）/`Runner.Run`（环节级+轮次计数）经 ctx 注入，无归因调用静默跳过；compose/adk 嵌套包装的杂散 OnEnd（无 RunInfo）跳过——防 token 双计（mock 冒烟实测抓到）。mock 模型附带 chars/4 模拟用量，演示模式 token 面板同样有数据。
+- **`llm_usage` 事件**：单次 LLM 调用用量入 bq_event 事件流（agent/model/iteration/prompt/completion/cached/reasoning tokens/duration_ms/finish_reason），走 `pub()` 同步落库→SSE 管道，断线回放天然不丢；`Scheduler.PublishUsage` 先累加会话汇总列再广播（明细以事件流为准）。
+- **会话用量汇总列（C2）**：`bq_session` 增 `prompt_tokens/completion_tokens/llm_calls`（GORM AutoMigrate 自动补列），`AddSessionUsage` gorm.Expr 原子自增（并行专家并发累加由行锁串行化）；会话列表/详情 API 同步透出。
+- **思维过程轮次化**：`reasoning` 截断 2000→16K 并携带 `iteration`（LLM 轮次，assistant 消息去重计数）；此前被丢弃的 agentrun `text` 事件（中间答复）现以 `text` 事件转发（同带 iteration）；两者词表收编进 eventbus 常量。
+- **工具调用配对**：`toolPairer`（单环节 FIFO，按工具名配对）——`tool_call` 发 `call_id`，`tool_result` 带回 `call_id` + `latency_ms`，并行专家场景不再靠相邻顺序错配。
+- **调用树透出**：`ListStepsBySession` 补列，`StepView` 新增 `parent_step_id/seq/depth/started_at/finished_at`（DB 早已落库、纯 API 补口；parent=0 表顶层）。
+- **控制台三视图**：① SessionHeader token 栏（总 token/调用次数，Tooltip 按 agent 分解；列表页同样显示用量摘要）；② StepNode 执行过程升级为"LLM 轮次"卡片（思考→工具调用/返回+耗时→中间答复，每轮挂 token 小计），store 增量累计 usage 账本（绕开 MAX_EVENTS 事后聚合丢数据）+ 服务端汇总列单调合并；③ 时间线"流式/树形"切换——树形按 parent_step_id 真实拓扑嵌套渲染（buildStepTree，孤儿提升为根）。纯函数（usage/rounds/stepTree）全部 vitest 覆盖（用例 6→20）。
+- **成本估算（P2）**：`conf llm.pricing` 单模型定价表（USD/1M tokens，键=模型名精确匹配；etc/config-local.yaml 留模板注释）→ `Scheduler.PublishUsage` 落库时计价（`priceOf`，未配价=0 不阻塞）→ 会话 `cost_usd` 列累加，事件 payload/SessionView/列表摘要同步透出；模型名归因取自 `ModelRouter.ModelName(slug)`（与选链同源——eino `RunInfo.Type` 只给组件类型拿不到模型名），mock 链定名 `mock-model`。控制台 Header/列表/轮次卡在成本>0 时显示 `≈$`（mock 冒烟实测：列累加值与事件流单价求和精确一致）。
+- **全局思维流（P2）**：时间线第三视图"思维流"——跨步骤聚合全部 `reasoning`（buildThoughtStream 纯函数：id 升序、骨架 agent_slug 归附、孤儿保留 payload agent），Segmented 按 agent 过滤，卡片带轮次与发生时间。
+- **`step_finished` 事件补齐（存量缺口）**：前端词表与 `applyEvent` 早已备好监听、后端却从不发布——环节完成后状态标签/耗时一直停在 running，要等会话结束才收敛。现所有环节终态迁移点（runAgentStep 成败/派发拒绝、诊断与巡检聚合环节、审批环节决策/异常、执行与验证环节、恢复补账）统一经 `pubStepFinished` 发 `{agent, status}`；前端 timeline 收到即置非 running 并补终态（不等 200ms 详情重拉）。e2e 新增 A26：校验 llm_usage 轮次归因、text 事件、step_finished 与环节数一致、会话汇总列与事件数一致。store 直测补齐 applyEvent 路径（前端 vitest 用例 23→27）。
+- **专家会诊组升级**：合并观测流按 agent 切分（`groupByAgent`——并行专家 iteration 序列相互独立，先切分再轮次分组才不串轮），各专家独立渲染轮次卡并挂各自的 roundUsage；组头新增墙钟耗时（成员起止包络）与组级 token/成本汇总（成员 digest 求和）。
+- **token 栏画像增强**：Tooltip 增缓存命中行（命中 token + 占 prompt 百分比）与"按模型"分解（byModel 维度，多模型链时可见强/快模型各自的用量）；账本扩 `cachedTokens/byModel`（本地累计维度，服务端汇总列 max 合并不覆盖）。附带审查结论：SSE 断线回放的分页经 1s 轮询续排（500 条/批、游标随发射推进），长会话重连不丢帧仅追赶——非 bug，未改。
+- **实弹回归通过（mimo-v2.5-pro 真实模式，只读采集会话）**：真模型 thinking 轮次化（iter 1→5 连续，ReAct 多轮全捕获）；tool_call/tool_result 经 call_id 精确配对（含同轮并行双工具声明 t1/t2）+ 真实 latency；llm_usage 真实用量/耗时/finish_reason（tool_calls→stop 轨迹正确）；**提供商侧 prompt 缓存命中真实可见**（cached 3.6k~4.9k，约占 prompt 70-80%——缓存画像面板数据源实锤）；会话汇总列与事件流求和精确一致。附带修复：意图路由的 llm_usage 此前 agent/model 缺归因（落 unknown/组件类型 "OpenAI"）——`Deps.IntentModel` 注入模型名、HandleTask 归因补 `Agent:"intent"`；`priceOf` 未命中定价键时回落最长前缀匹配（模型名带版本后缀场景）。
+- **质量门禁收口**：`internal/llm` 新包补 obs 单测 6 用例（杂散 OnEnd 去重、无归因/无用量跳过、ResponseMeta.Usage 兜底、iteration 递增与嵌套 OnStart 不覆盖起点、计数器并发）——覆盖回调链最易回归的判定逻辑，内部覆盖率 63.2%（门槛 58%），`make check` 全绿；`-race` 过 llm/scheduler/runner/service/repo（handler 回调在 LLM 调用 goroutine 上同步做 DB 写）。ThoughtStream 的 agent 过滤在切会话后失效时自动回落"全部"（此前残留旧选择会得到空列表且无选中态）；toolPairer 已知边界显式化（同轮同名工具乱序返回可能互换输出——agentrun 不透传 ToolCallID，根治需动 agentkit）。
+- **鉴权模式控制台实时流修复（存量缺陷）**：auth 中间件只认 `Authorization: Bearer` 头，浏览器原生 `EventSource` 无法设置请求头——D-2 开启时控制台 SSE 永远 401 重连、时间线冻结（D2 与控制台同期落地但从未在鉴权下联调）。前端 `useSessionEvents` 改为 fetch 流式读取 SSE（可带 Bearer 头，服务端安全面不动——拒绝 query 传 token 方案，JWT 会进访问日志）；帧解析提为纯函数 `parseSSEFrame`（event:/data: 多行拼接/keepalive 忽略）并实测线缆格式（纯 LF、`\n\n` 分帧、`data: ` 带前导空格）。实测三态：无 token 401 / Bearer 放行正常推流 / 错误 token 401。
+- **e2e `--real` 参数落地**：头注释自始声称支持 `--real` 但从未解析参数（无条件 BQ_LLM_MOCK=1）。现真实解析：`--real` 时 unset mock 开关并强制要求 OPENAI_API_KEY（缺失即失败），注释注明文案类断言（如 A18 话术）在真实模式下可能不成立。
+- **浏览器端到端实测（Playwright，鉴权模式）**：注入 JWT → 控制台加载 → "SSE 已连接" → 时间线从回放完整渲染（意图路由/步骤状态收敛/专家会诊组组级耗时+用量 13.4k+580 tok/头部 token 栏 14.0k tok · 5 次调用）→ 流式/树形/思维流三视图切换无运行时错误。附带修复：`/favicon.ico` 鉴权 401 浏览器控制台报错——auth 匿名前缀豁免 + 两个 index.html（React 源与回退页）声明空图标（`rel="icon" href="data:,"`）使浏览器不再发起请求，控制台 0 console error。
+
 ## [Phase③] - 2026-09-08/09 · 正确性与工程化整改批次
 
 ### Fixed（修复）

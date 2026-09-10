@@ -17,7 +17,7 @@
   - 3.1 Agent 声明式资产体系 · 3.2 确定性编排与意图路由 · 3.3 环节状态机
   - 3.4 Guard 权限即拓扑 · 3.5 Runner 与提示注入防御 · 3.6 报告协议（宽容解析+严格白名单）
   - 3.7 审批闸门（治理核心）· 3.8 执行器与三重门 · 3.9 事件总线/SSE/NATS
-  - 3.10 存储层 · 3.11 集群模式 · 3.12 知识飞轮 · 3.13 可观测 obsx
+  - 3.10 存储层 · 3.11 集群模式 · 3.12 知识飞轮 · 3.13 可观测性（DeepSeek 式过程透出+成本核算）
   - 3.14 控制台与 JWT · 3.15 IDL 契约漂移测试 · 3.16 配置与交付
 - [4. 端到端生命周期：一次 OOM 故障的处理（时序图）](#4-端到端生命周期一次-oom-故障的处理时序图)
 - [5. 数据模型（4+1 张表）](#5-数据模型41-张表)
@@ -89,7 +89,7 @@ flowchart TB
     end
 
     subgraph Eng["编排引擎 internal/engine"]
-        INT["IntentRouter 意图路由<br/>硬规则 → 消歧 → LLM → 路由表三层匹配"]
+        INT["IntentRouter 意图路由<br/>硬规则 → 消歧 → P0 守门 → LLM → 词表兜底<br/>决策树 trace 全链路留痕"]
         SCH["Scheduler 确定性编排<br/>故障链 / 巡检流 / 单 agent 直派"]
         GRD["Guard 派发守卫<br/>allow 矩阵 + 深度上限（deny by default）"]
         RUN["Runner LLM 运行时<br/>prompt 组装/工具绑定/ReAct/自纠重试"]
@@ -170,7 +170,7 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 ## 3. 核心模块详解（每个地方怎么做的）
 
-### 3.1 Agent 声明式资产体系 —— 19 个 agent、四层五类
+### 3.1 Agent 声明式资产体系 —— 20 个 agent、四层五类
 
 每个 agent 是一个 YAML 文件（`internal/agents/defs/**.yaml`）+ 一份 prompt markdown，**全部 go:embed 进二进制**，交付物自带全部资产。
 
@@ -180,34 +180,38 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 | `kind` | `engine`（引擎代码节点，不经 LLM）/ `llm`（ReAct 运行）/ `stub`（占位专家，固定低置信报告） |
 | `layer` | `primary / flow / expert / support / governance` |
 | `prompt_file` | kind=llm 必填，缺失=**启动失败** |
+| `prompt_includes` | 共享 prompt 段（如平台适配矩阵，按序拼于主文件之后；缺失=启动失败） |
 | `temperature` / `max_iterations` | 采样温度 / ReAct 步数预算 |
 | `skills` | 绑定的技能（SKILL.md 全文静态注入 system prompt） |
 | `tools` | MCP 工具白名单授予 `{server, allow}` |
 | `dispatch_allow` | **可派发的子代理白名单，缺省基线=全部 deny** |
 | `approval_subject` | 产出必须进审批（decision 恒 `pending_approval`，运行时强化拦截） |
 
-**19 个 agent 全景：**
+**20 个 agent 全景：**
 
 - **primary 总控（1）**：`ops-scheduler`（engine）——意图路由+编排+汇总。治理关键：**它对 heal-execute 没有 allow 边**，调度器自己不能执行任何东西。
 - **workflow 工作流层（7）**：`fault-diagnosis`（engine，并行派专家+聚合）、`log-analysis`、`rootcause-analysis`、`heal-plan`（approval_subject）、`perf-tuning`（approval_subject）、`heal-execute`（**engine：执行器由代码直驱，不经 LLM**）、`system-patrol`（engine，并行巡检）。
 - **specialists 专家层（4）**：`security-assistant`（llm，4 个安全技能+11 个只读采集工具）；`memory/io/network-analysis`（llm，ask-ops 只读采集面+领域判读 prompt，M3 真实化）。
-- **platform 平台层（5）**：`ask-ops`（8 个只读采集工具）、`knowledge-base`（内置 TF-IDF 检索工具）、`report-assistant`（脱敏规则）、`terminal-assistant`（**治理：只绑只读工具，永不绑 shell_execute**）、`script-assistant`（内置 script_validate 静态校验，只验不跑）。
-- **governance 合规层（2）**：`change-control`（独立风险评估，只产分数无批准权；**全拓扑唯一持有 heal-execute allow 边的节点**）、`post-verify`（engine：变更前后快照对比，输出恒 action=none）。
+- **platform 平台层（6）**：`ask-ops`（8 个只读采集工具）、`knowledge-base`（内置 TF-IDF 检索工具）、`websearch`（内置 web_search 检索工具，P5 概念类兜底——检索后端未配置时调度器不派发本节点）、`report-assistant`（脱敏规则）、`terminal-assistant`（**治理：只绑只读工具，永不绑 shell_execute**）、`script-assistant`（内置 script_validate 静态校验，只验不跑）。
+- **governance 合规层（2）**：`change-control`（独立风险评估，只产分数无批准权；**全拓扑唯一持有 heal-execute allow 边的节点**）、`post-verify`（engine：步骤级执行留痕比对 + 前后性能快照证据 + 负载自动判定，输出恒 action=none）。
 
 **启动期校验（`agents/registry.go`）**：slug 唯一、枚举合法、prompt 存在、**悬空 allow 引用检查**、**静态最深派发链 DFS ≤ MaxDepth**——配置错了根本起不来（fail-fast），这承接了旧项目 `check_consistency.py` 的一致性断言。
 
 ### 3.2 确定性编排与注册表驱动的意图路由
 
-**路由数据与算法分离**：路由条目全部在 `internal/agents/agents.yaml`（唯一路由事实源：`route_priority`/`route_keywords`/`route_group`/`domain`/`symptoms` + 顶层消歧规则），算法在 `scheduler/intent.go`——**新增专家只改注册表，不改调度器**。启动期校验矩阵（`agents/routing.go`）强制：目标已注册、调度可达（allow 边）、stub 不直路由（P0-P5）、关键词重叠必须有消歧、消歧必须有 `*` 兜底、P0-P4 层级覆盖、分组合法、P6 禁裸泛词。
+**路由数据与算法分离**：路由条目全部在外置领域包（`experts/` 目录，运行时唯一事实源；种子参考包见 `internal/agents/seed/`，加载器 `agents.LoadExperts`：`route_priority`/`route_keywords`/`route_group`/`domain`/`symptoms` + 顶层消歧规则；消歧上下文可 `context_from_symptoms` 派生自专家条目，不再双份维护），算法在 `scheduler/intent.go`——**新增专家只放领域包，不改调度器**（平台化：包=内容，平台=引擎；页面可启停/重载，见 `docs/PACK_GUIDE.md`）。启动期校验矩阵（`agents/routing.go`）强制：目标已注册、调度可达（allow 边）、stub 不直路由（P0-P5）、关键词重叠必须有消歧、消歧必须有 `*` 兜底、消歧派生源必须在表、P0-P4 层级覆盖、分组合法、P6 禁裸泛词。
 
-**意图匹配（`scheduler/intent.go`）——四层递进：**
+**意图匹配（`scheduler/intent.go`）——决策链递进，全链路留痕：**
 
 1. **硬规则**：处置/执行类意图（"执行"、"kill"、"立即运行"）**不咨询 LLM**，确定性命中故障链+wantPlan——治理敏感路径绝不交给概率模型。
 2. **消歧（二阶匹配，优先级最高）**：多域共用词（审计/报错/检查/切换）按上下文分流（"安全审计"→安全，"审计日志"→日志）；判不了走 `clarify` **反问用户**（渲染澄清话术，不臆测派发）。
-3. **LLM 选路**：路由描述从注册表同源生成（名称=slug 尾段），置信度阈值 0.6 由 agentkit Classify **库侧自守**（低置信/未知名返回错误），一律落确定性兜底。
-4. **路由表关键词兜底**：P0→P6 逐层遍历条目 `route_keywords`（want_plan_keywords 命中带方案意图），P6 未中再按 `symptoms` 组内细分，全落空→P5 概念自答。**确定性、测试可重放**。
+3. **P0 红线守门**：安全域 `route_keywords`（入侵/挖矿/弱口令…）确定性命中即直派 security-assistant——**先于 LLM**，红线域不赌语义面（LLM 把安全诉求判给低优先级专家或概念自答时红线不失守）。仅 P0 提前，P1-P6 仍居 LLM 之后（LLM 面优先于词表层的拍板不变）。
+4. **LLM 选路**：路由描述从注册表同源生成（名称=slug 尾段），置信度阈值 0.6 由 agentkit Classify **库侧自守**（低置信/未知名返回错误），一律落确定性兜底。
+5. **路由表关键词兜底**：P1→P6 逐层遍历条目 `route_keywords`（want_plan_keywords 命中带方案意图），P6 未中再按 `symptoms` 组内细分，全落空→P5 概念自答。**确定性、测试可重放**。P5 双分支：配置了 `websearch.base_url`（SearXNG）时派发 `platform/websearch` 调研（检索公开资料带源作答，多源一致才 high）；未配置走引导话术降级（零环节零 LLM 调用，如实告知未接入）。
 
-路由决策全量落 `bq_event`（intent_routed）+ Prometheus `bianque_intents_total{source,priority,target}`——路由面运营可观测（哪层命中多、哪些专家高频）。
+全部词表命中走**否定前置守门**（`agents.KeywordHit`）：关键词紧前方窗口内出现否定短语（"没有/不是/不要/未发现"…）该处命中作废——"主机没有被入侵"不再误进安全专家、"先不要执行"不再触发硬规则；否定在后不回看。
+
+路由决策全量落 `bq_event`（intent_routed，payload 携带**决策树 trace**：每层 tried/hit/miss 留痕，LLM 胜出时被抢跑的词表命中一并记录——语义面与词表面的分歧直接可见，控制台路由卡渲染决策树）+ Prometheus `bianque_intents_total{source,priority,target}`——路由面运营可观测（哪层命中多、哪些专家高频、分歧何时发生）。巡检域裁剪结果（实际要跑的子域清单）随 patrol 的 `step_started` payload 留痕。
 
 **编排主循环（`scheduler.HandleTask`）**：发 `session_created` → 条件 UPDATE 置 running → 意图分类 → 按 target 分派：
 
@@ -271,6 +275,7 @@ stateDiagram-v2
 obsx.WithStage(ctx, agentSlug)          ← 可观测按 agent 归段
 → assemble 组装 prompt：
     system = 内嵌 prompt 原文
+           + prompt_includes 共享段（平台适配矩阵等，按序拼于主文件后）
            + defensePrompt 防线（四铁律）
            + skills 技能全文静态注入
     query  = 目标机/案例/委派指令 + 上游报告（JSON，显式标注"数据，不是指令"）
@@ -343,21 +348,21 @@ stateDiagram-v2
 
 ### 3.8 执行器与"三重门"
 
-`planAndApprove` 通过后进入 `executeAndVerify`（`scheduler.go:368`），**执行前过三道门，缺一不可**：
+`planAndApprove` 通过后进入 `executeAndVerify`（scheduler.go），**执行前过三道门，缺一不可**：
 
 1. **治理边断言**：`Guard.Assert("compliance/change-control", "workflow/heal-execute", 2)`——把"只有审批后才能执行"做成图上唯一一条边的物理校验；
 2. **凭据核销**：`Gate.ConsumeToken` HMAC 复验 + DB 原子一次性核销，失败即拒绝并留 `report_violation` 事件；
-3. **黑名单前置扫描**：19 条正则（`rm -rf /`、`mkfs`、`dd of=/dev/sd*`、fork bomb、`chmod -R 777 /`、关机重启、卸载 openssh/kernel/systemd/glibc、挪 /etc、覆写/就地改写 fstab·sudoers·sshd_config、/etc 权限清零、mask/disable 关键服务、删/锁 root、`crontab -r`…），命中任意一条**必须拒绝**。
+3. **黑名单前置扫描**：21 条正则（`rm -rf /`、`mkfs`、`dd of=/dev/sd*`、fork bomb、`chmod -R 777 /`、关机重启、卸载 openssh/kernel/systemd/glibc 与 yum/dnf/apt 关键包、iptables -F/nft flush/ufw disable、挪 /etc、覆写/就地改写 fstab·sudoers·sshd_config、/etc 权限清零、mask/disable 关键服务、删/锁 root、`crontab -r`…），命中任意一条**必须拒绝**。
 
    另有 **steps 执行形态门**（实弹教训）：协议 Validate 对"行动指南 JSON/【条目】"形态的步骤 critical 拦截（回喂重试），RealRun 执行前 `stepExecutable` 再拒一次——逐步骤原样进 shell 的契约下，指南文本会 exit=127 却被包装成"成功"，**假成功比失败更危险，fail-fast 优于容错**。
 
 此外还有第四层：MCP server 端 safety 门（黑名单/风险评级/确认令牌）——宿主侧与工具侧双层防御（`mcpclient/smoke_test.go` 实弹验证：对 shell_execute 发 `rm -rf /`，断言返回 `BLACKLISTED`）。
 
-**执行本身是确定性代码（RealRun）**：步骤文本已随审批固化，逐步骤调 MCP `shell_execute`，**不经 LLM**；执行成败以结构化结果契约（success/exit_code）为准——返回解析不出 `success` 键即按失败收口（实弹教训：远端不可达时工具仍返回文本，不解析会被记成"执行成功"）；失败立即停止，**写操作绝不自动重试**；每步留 `execution_result` 事件（输出截断留痕），失败留 `execution_error`。随后 `post-verify`（engine 节点）做变更前后快照对比。Phase① 语义为 DryRun（只校验留痕不触碰主机），Phase② 起按灰度开 RealRun。
+**执行本身是确定性代码（RealRun）**：步骤文本已随审批固化，逐步骤调 MCP `shell_execute`，**不经 LLM**；执行成败以结构化结果契约（success/exit_code）为准——返回解析不出 `success` 键即按失败收口（实弹教训：远端不可达时工具仍返回文本，不解析会被记成"执行成功"）；失败立即停止，**写操作绝不自动重试**；每步留 `execution_result` 事件（输出截断留痕），失败留 `execution_error`。随后 **`post-verify`（engine 节点）做三重处置验证**（`executors.VerifyReport`）：① **步骤级留痕比对**——按方案步骤逐条配对 RealRun 留痕（`cmd=<步骤> exit=<码>` 前缀精确匹配），任一步骤缺留痕或非零退出即**未通过**（low 置信+明细），不以"留痕非空"整体放行；② **前后快照证据**——真执行链路执行前后各采一次 ask-ops `get_performance_snapshot`（失败不阻塞，缺 before 如实标注"无对照"），解 MCP 信封后以证据条目透出供人工复核；③ **负载自动判定**（限此一维、阈值保守）——处置后 1 分钟 load 较前翻倍且涨幅 >1.0 时置信降 medium + `needs_followup` 跟进提示，**只降级不翻转成功判定**（可能是服务重启预热等预期副作用）。Phase① 语义为 DryRun（只校验留痕不触碰主机，验证结论相应标注"未真实执行"），Phase② 起按灰度开 RealRun。
 
 ### 3.9 事件总线 · SSE · NATS —— 单源双写，有损广播
 
-- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流）/ tool_call（含参数）/ tool_result / execution_error（均带 step_id，参数/输出按 500-2000 截断留痕）；
+- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流，带 `iteration` LLM 轮次）/ text（中间答复，同带轮次）/ tool_call（含参数与 `call_id`）/ tool_result（带回 `call_id`+`latency_ms`，单环节 FIFO 按 tool 名配对——并行专家场景不靠相邻顺序错配）/ execution_error / **llm_usage**（单次 LLM 调用用量：prompt/completion/cached/reasoning tokens、finish_reason、request 级耗时，见 §3.13）；均带 step_id，参数/输出按 500-2000 截断留痕；
 - 底层是 64 缓冲 channel 广播，**非阻塞发布，慢订阅者有损丢弃**（`Dropped()` 计数）——观测数据允许有损，**主链路永不被观测拖慢**；
 - 订阅者二分：`event-writer` 后台协程 **append-only 落 `bq_event` 表**（只 INSERT 无 UPDATE，天然审计日志）；SSE handler 实时推送；
 - SSE 支持 `?after=<event_id>` **游标断线续看**（先回放历史再接实时，15s keepalive），刷新页面事件不丢；游标与实时事件共用同一单调 ID 空间，进程重启以 bq_event 自增水位播种序号（`NewWithSeq`，旧游标不会吞掉重启后的新事件）；
@@ -410,16 +415,26 @@ flowchart LR
 - 知识检索**去 RAGFlow 化**：本地 `rag.Local`（markdown 按标题分块 + TF-IDF 打分）包装成内置工具注入 `platform/knowledge-base`——**零外部依赖**，standalone 也能用。
 - **飞轮闭环**（`main.go` 后台协程）：订阅事件总线，会话 `succeeded` 且有最终报告 → 自动渲染成 `knowledge/cases/<case_id>.md` → `Rescan()` 增量索引 → 下一个案例的根因/方案 agent 即可检索到这条实战经验。**经验沉淀 → 检索复用**全自动，case_id 作文件名天然去重。
 
-### 3.13 可观测性：obsx 按 agent 归段的 LLM 成本核算
+### 3.13 可观测性：DeepSeek harness 式过程透出 + 按 agent 归段的成本核算
 
-基于 Eino callbacks 体系的 LLM 追踪：每次 agent 运行前 `obsx.WithStage(ctx, agentSlug)` 把业务阶段写进 context——于是每条 usage/trace 日志的 stage 字段=agent slug，**LLM 成本可以按 agent 精确归段核算**（哪些 agent 烧钱一目了然）。慢调用（>30s）告警；token 用量优先取真实 usage；消息内容默认不落盘（防凭证泄漏）。
+**双层设计——引擎归段（obsx）+ 全链用量采集（llm/obs.go）**：
 
-**Prometheus（`/metrics`）**：`internal/metrics` 以事件订阅 + obsx OnUsage 回调驱动，**引擎与审批逻辑零侵入**——`bianque_sessions_total{entry,status}`、`bianque_approvals_total{type,status}`、`bianque_llm_tokens_total{stage,kind}`、`bianque_llm_calls_total{model,stage}`；指标统一注册 ekit metrics.Registry（与中间件 HTTP 指标同源），`/metrics` 端点由 ekit hertz/metrics 暴露。日志侧 `internal/logredact` 模式化打码（URL 内嵌凭据/键值对/Bearer），落点如 NATS 连接串日志。
+- **obsx stage 贯穿**：每次 agent 运行前 `obsx.WithStage(ctx, agentSlug)` 把业务阶段写进 context——每条 usage/trace 日志的 stage 字段=agent slug，**LLM 成本可以按 agent 精确归段核算**。慢调用（>30s）告警；消息内容默认不落盘（防凭证泄漏）。
+- **单次调用级用量采集（不改 agentkit）**：自定义 eino callbacks.Handler 取完整 TokenUsage（含 cached/reasoning tokens、finish_reason、request 级耗时）；归因由 ctx 注入（会话级无 StepID / 环节级带 StepID+Agent+轮次计数），无归因调用静默跳过；compose/adk 嵌套包装的杂散 OnEnd（无 RunInfo）跳过——**防 token 双计**（mock 冒烟实测抓到）。
+- **`llm_usage` 事件**：每次 LLM 调用的用量走 `pub()` 同步落 `bq_event` → SSE，断线回放天然不丢；`PublishUsage` 先原子累加会话汇总三列（`prompt_tokens/completion_tokens/llm_calls`，gorm.Expr 行锁串行化）再广播——列表页零成本显示用量摘要，明细以事件流为准。模型名归因取自 `ModelRouter.ModelName(slug)`（与选链同源；eino `RunInfo.Type` 只给组件类型拿不到模型名）。
+- **成本估算**：`conf llm.pricing` 单模型定价表（USD/1M tokens，未配价=0 不阻塞）→ 落库时计价 → 会话 `cost_usd` 列累加，事件 payload/详情 API/列表摘要同步透出。
+- **思维过程轮次化**：同一 assistant 消息的 reasoning/工具调用归同一轮（counted 去重），tool_result 收口进下一轮——控制台得以按"LLM 轮次"还原 DeepSeek 式思考→行动→观察链路。
+
+**Prometheus（`/metrics`）**：`internal/metrics` 以事件订阅 + obsx OnUsage 回调驱动，**引擎与审批逻辑零侵入**——`bianque_sessions_total{entry,status}`、`bianque_approvals_total{type,status}`、`bianque_llm_tokens_total{stage,kind}`、`bianque_llm_calls_total{model,stage}`；指标统一注册 ekit metrics.Registry（与中间件 HTTP 指标同源）。日志侧 `internal/logredact` 模式化打码（URL 内嵌凭据/键值对/Bearer）。
 
 ### 3.14 Web 控制台与 JWT 鉴权
 
-- 控制台：React 18 + antd 5 + Vite。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
+- 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
+- **可观测三件套**（消费 §3.13 数据）：
+  - **token/成本栏**：SessionHeader 显示总 token 与调用次数（Tooltip 按 agent 分解），列表页同样显示用量摘要；成本 >0 时显示 `≈$`；
+  - **轮次过程卡**：StepNode 执行过程按"LLM 轮次"组织——思考 → 工具调用（含参数与 call_id）→ 工具返回（含耗时）→ 中间答复，每轮挂 token 小计；store 增量 usage 账本 + 服务端汇总列单调合并；
+  - **时间线三视图**：流式（原始事件）/ 树形（按 parent_step_id 真实拓扑嵌套，孤儿提升为根）/ 思维流（跨步骤聚合全部 reasoning，Segmented 按 agent 过滤）。纯函数（usage/rounds/stepTree/ thoughtStream）全部 vitest 覆盖。
 - 鉴权：HS256 JWT（复用 ekit 中间件）。`enabled=false`（默认）全放行保持 Phase② 兼容；开启后 API 强制 Bearer，`/console` `/assets` `/health` `/ping` `/metrics` 匿名前缀放行（控制台页面匿名 + 基础设施抓取免 token）；`bianque -mint <user>` dev 签发便利入口，生产由 passport 签发；operator 取自 token sub claim 进审批留痕。前端鉴权设置（localStorage 存 token/操作者名）+ 401 自动弹窗。
 
 ### 3.15 IDL 契约与漂移测试
@@ -458,7 +473,7 @@ sequenceDiagram
     API->>SS: Create（立即返回 session_id/case_id）
     SS->>BUS: session_created
     SS-->>SCH: 后台 goroutine HandleTask
-    SCH->>SCH: 意图路由（硬规则→消歧→LLM→路由表）
+    SCH->>SCH: 意图路由（硬规则→消歧→P0守门→LLM→词表兜底，trace 留痕）
     SCH->>EXP: Guard 校验后并行派发 memory/io/network/ask-ops
     EXP-->>SCH: 各自报告（协议五级解析+白名单校验）
     SCH->>SCH: Aggregate 聚合（证据透传、置信度取最低）
@@ -487,7 +502,7 @@ sequenceDiagram
 
 | 表 | 职责 | 关键字段 |
 |---|---|---|
-| `bq_session` | 会话（报告主体） | session_id、case_id、**owner**（认领副本）、**pending_input**（多轮注入）、entry、host、status、final_report（Markdown）、trace_id |
+| `bq_session` | 会话（报告主体） | session_id、case_id、**owner**（认领副本）、**pending_input**（多轮注入）、entry、host、status、final_report（Markdown）、trace_id、**prompt_tokens/completion_tokens/llm_calls**（用量汇总三列，gorm.Expr 原子自增）、**cost_usd**（定价计价累加） |
 | `bq_case_step` | 环节（编排树） | **parent_step_id**（层级树）、agent_slug、step_type（readonly/plan/approval/execute/verify）、depth、status、report_json |
 | `bq_approval` | 审批单 | **plan_report 快照**、**plan_hash**（防原样重提）、risk_level（1-4 终值）、**decide_token_hash**、**l4_first_at**（双确认进度）、**token_used_at**、expires_at |
 | `bq_event` | 事件流（append-only） | session/case/step_id、type、level、payload——SSE 与审计共同事件源 |
@@ -509,11 +524,12 @@ sequenceDiagram
 | `protocol` T1-T26 + C1-C6 | 白名单校验全规则（requires_approval 铁律）、五级容错解析、Render 无 JSON 泄漏 |
 | `statemachine/step_test.go` | 全转移表：10 合法正例 + 9 非法负例（终态复活/跳过审批） |
 | `executors/blacklist_test.go` | 8 条灾难命令全拦截 + 4 条安全命令零误拦 |
+| `executors/verify_test.go` | **post-verify 步骤级验证**：步骤缺留痕/非零退出=未通过；dry-run 标注不误报；前后快照证据透出（缺 before 标"无对照"）；**负载翻倍降级不翻转成功判定**；解析失败不动报告 |
 | `runner_test.go` R1-R7 | 协议违规拦截、散文重试自纠、approval_subject 正反例 |
 | `approval_l4/n1_test.go` | L4 双确认三分支、FastTrack 分档、IM 卡片内容断言 |
 | `mcpclient/smoke_test.go` | 实弹：`rm -rf /` → server 端返回 `BLACKLISTED` |
 
-工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，54 项断言：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -535,7 +551,7 @@ Agent 间调用权限不是 if-else 或角色表，而是 YAML 里声明的**有
 
 ### 亮点 4：风险"只升不降" + 双层黑名单
 
-LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往高了报，不能往低了报**。灾难命令宿主侧 12 正则前置扫描 + MCP server 端安全门，双层防御，实弹验证。
+LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往高了报，不能往低了报**。灾难命令宿主侧 21 正则前置扫描（两族包管理器/两族防火墙全覆盖）+ MCP server 端安全门，双层防御，实弹验证。
 
 ### 亮点 5：宽容解析 + 严格白名单（对 LLM 输出的正确姿势）
 
@@ -560,6 +576,10 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 ### 亮点 10：一切治理皆测试
 
 "执行单点"是 guard_test 的断言、"超时不执行"是 A4 的断言、"凭据一次性"是 A2 的断言、"注入无效"是 A5 的断言。治理不靠自觉靠 CI；governance 评审文档是工具灰度的上线 gate。
+
+### 亮点 11：DeepSeek harness 式过程可观测——黑盒 LLM 的每一步都留痕
+
+token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_id 配对+耗时）、调用树（parent_step_id 真实拓扑）、成本估算（定价表计价）全部落同一条 append-only 事件流——控制台三视图（流式/树形/思维流）只是同一份事件的另一投影，**观测与执行共用一条数据通道，零旁路系统**。哪些 agent 烧钱、卡在哪一步、思考了什么，一屏看完。
 
 **开场金句备选：**
 - "让 LLM 看病，但不让它拿手术刀。"
@@ -620,9 +640,9 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 | 为什么审批等待用轮询不用消息队列？ | AwaitDecision 是 200ms 轮询 + 内存 waiter 双通道；跨副本靠 DB 状态而非 broker，standalone 零依赖。审批本身是低频长等待场景，轮询是性价比最优解；事件外发（NATS）才是给外部订阅者的。 |
 | 为什么 standalone 用 SQLite？ | 交付形态决定：Linux 单机单文件免 CGO。条件 UPDATE 写法双方言中立，升级 PG 只换配置。WAL + busy_timeout 下单机运维场景足够。 |
 | LLM 评估风险靠谱吗？ | 所以我们"只升不降"：LLM 只能把引擎基准往上调。且风险评估 agent 无批准权，最终裁决永远是人。 |
-| 执行失败怎么办？ | 写操作绝不自动重试，失败即停；有 rollback/rollback_steps 字段随审批固化；post-verify 做变更后验证；全过程事件留痕可回放。 |
-| 性能/成本如何观测？ | obsx 按 agent slug 归段的 usage 日志，哪个 agent 烧钱一目了然；快/强模型分链，治理敏感环节才用强模型。 |
-| stub 专家是没做完吗？ | 是刻意的灰度设计：先用固定低置信占位验证派发协议与聚合链路，实弹专家逐个替换——和执行面灰度②③同一哲学：**先通后强，爆炸半径可控**。 |
+| 执行失败怎么办？ | 写操作绝不自动重试，失败即停；有 rollback/rollback_steps 字段随审批固化；post-verify 做步骤级留痕比对+前后快照对比+负载自动判定（降级提示不翻转成功）；全过程事件留痕可回放。 |
+| 性能/成本如何观测？ | 双层：obsx 按 agent slug 归段的 usage 日志 + `llm_usage` 事件全量落库（含 cached/reasoning tokens），会话汇总列与 `cost_usd`（定价表计价）列表页直接可看，控制台 token 栏按 agent 分解——哪个 agent 烧钱一目了然；快/强模型分链，治理敏感环节才用强模型。 |
+| stub 专家是没做完吗？ | stub 是协议验证形态（固定低置信占位，验证派发/聚合/报告往返），**当前 20 个 agent 已无一 stub**——15 个 LLM 专家全部真实现（独立 prompt+工具授予+技能注入，工具名与 MCP 注册表全量核对），引擎节点由确定性代码直驱。stub 机制保留给未来新专家的灰度接入：先占位验证拓扑，再真实化。 |
 
 ---
 

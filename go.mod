@@ -3,7 +3,7 @@ module git.enjoye.top/enjoydream/bianque
 go 1.26.0
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.8.3
+	git.enjoye.top/enjoydream/agentkit v0.8.4
 	git.enjoye.top/enjoydream/ekit v0.27.2
 	github.com/apache/thrift v0.13.0
 	github.com/cloudwego/eino v0.9.19
@@ -204,7 +204,3 @@ require (
 	modernc.org/memory v1.5.0 // indirect
 	modernc.org/sqlite v1.23.1 // indirect
 )
-
-// agentkit replace 暂留：bianque 依赖其未提交的 EventReasoning/Args（过程可观测增强）。
-// 待 agentkit 提交并打标（建议 v0.8.4）后删除本 replace，改用版本化依赖。
-replace git.enjoye.top/enjoydream/agentkit => ../lacus/agentkit

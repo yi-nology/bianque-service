@@ -90,6 +90,20 @@ func optTimeString(t *time.Time) string {
 
 // toExpertView 名册行 → thrift 视图（spec 2026-09-10 §5）。
 func toExpertView(r service.ExpertRow) *handlers.ExpertView {
+	// thrift list 零值 nil 会序列化为 null，前端 .length 直接炸——统一归一空数组。
+	keywords, domain, symptoms := r.Keywords, r.Domain, r.Symptoms
+	if keywords == nil {
+		keywords = []string{}
+	}
+	if domain == nil {
+		domain = []string{}
+	}
+	if symptoms == nil {
+		symptoms = []string{}
+	}
+	if r.Extras == nil {
+		r.Extras = map[string]string{}
+	}
 	return &handlers.ExpertView{
 		Slug:          r.Slug,
 		Name:          r.Name,
@@ -98,9 +112,9 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		Kind:          r.Kind,
 		RoutePriority: r.Priority,
 		RouteGroup:    r.Group,
-		RouteKeywords: r.Keywords,
-		Domain:        r.Domain,
-		Symptoms:      r.Symptoms,
+		RouteKeywords: keywords,
+		Domain:        domain,
+		Symptoms:      symptoms,
 		RouteDesc:     r.RouteDesc,
 		Enabled:       r.Enabled,
 		Locked:        r.Locked,

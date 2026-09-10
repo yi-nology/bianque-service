@@ -29,6 +29,12 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 
 func (d Duration) Std() time.Duration { return time.Duration(d) }
 
+// ModelPricing 单模型定价（USD / 1M tokens；yaml llm.pricing 键值对值）。
+type ModelPricing struct {
+	InputPerM  float64 `yaml:"input_per_m"`
+	OutputPerM float64 `yaml:"output_per_m"`
+}
+
 // Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。
 type Config struct {
 	// Mode 运行模式：standalone（默认，SQLite 零依赖）| cluster（Phase③，契约先行）。
@@ -66,6 +72,20 @@ type Config struct {
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
 	} `yaml:"knowledge"`
 
+	// Experts 领域包根目录（平台化，spec §3）：专家定义外置唯一事实源；缺失或为空时
+	// 首次启动从内嵌 seed 模板自动落盘（只补缺不覆盖）。默认 ./experts（相对工作目录）。
+	Experts struct {
+		Dir string `yaml:"dir"`
+	} `yaml:"experts"`
+
+	// WebSearch P5 概念类兜底的公开资料检索（SearXNG 自建实例）。base_url 空=关闭：
+	// 概念类问题走引导话术如实降级（不派发环节、不产生 LLM 调用）。
+	WebSearch struct {
+		BaseURL string   `yaml:"base_url"` // SearXNG 实例（如 http://127.0.0.1:8888；实例需开启 format=json）
+		TopK    int      `yaml:"top_k"`    // 每次检索条数（默认 5）
+		Timeout Duration `yaml:"timeout"`  // 单次检索超时（默认 10s）
+	} `yaml:"websearch"`
+
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
@@ -78,6 +98,9 @@ type Config struct {
 		APIKeyEnv   string `yaml:"api_key_env"`  // 从环境变量读 API Key，不落配置文件
 		Model       string `yaml:"model"`        // 缺省链（快模型）：意图/聚合/stub
 		StrongModel string `yaml:"strong_model"` // 强模型链：heal-plan / security-assistant（StageRouter 前缀注册）
+		// Pricing 单模型定价（USD / 1M tokens，键=模型名精确匹配）：配了控制台才显示成本估算。
+		// llm_usage 落库时计价并累加会话 cost_usd 列；未配价的调用成本记 0（不阻塞）。
+		Pricing map[string]ModelPricing `yaml:"pricing"`
 	} `yaml:"llm"`
 
 	Approval struct {
@@ -186,6 +209,9 @@ func applyDefaults(c *Config) {
 	if c.Storage.SQLite.Path == "" {
 		c.Storage.SQLite.Path = "data/bianque.db"
 	}
+	if c.Experts.Dir == "" {
+		c.Experts.Dir = "./experts"
+	}
 	if c.LLM.APIKeyEnv == "" {
 		c.LLM.APIKeyEnv = "BAILIAN_API_KEY"
 	}
@@ -206,6 +232,12 @@ func applyDefaults(c *Config) {
 	}
 	if c.Knowledge.Dir == "" {
 		c.Knowledge.Dir = "knowledge"
+	}
+	if c.WebSearch.TopK == 0 {
+		c.WebSearch.TopK = 5
+	}
+	if c.WebSearch.Timeout == 0 {
+		c.WebSearch.Timeout = Duration(10 * time.Second)
 	}
 	if c.Auth.TokenTTL == 0 {
 		c.Auth.TokenTTL = Duration(12 * time.Hour)

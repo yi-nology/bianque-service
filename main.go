@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
 
 	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
+	"github.com/cloudwego/eino/callbacks"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
@@ -42,6 +45,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/search"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 
@@ -51,6 +55,43 @@ import (
 
 // version 由构建注入：-ldflags "-X main.version=$(VERSION)"。
 var version = "dev"
+
+// snapStore 引擎快照持有点（专家包热替换的唯一写入点；读侧 atomic 无锁）。
+var snapStore agents.SnapshotStore
+
+// seedExperts 首次启动把内嵌种子模板落盘到 experts 目录（spec §3 init 种子）：
+// 目录缺失或为空才落盘；逐文件只补缺、绝不覆盖已存在的包（用户改过的包不被冲掉）。
+// 只读文件系统（容器镜像）落盘失败必须清晰报错，不静默降级为空名册。
+func seedExperts(dir string, log logx.Logger) error {
+	empty := true
+	if entries, err := os.ReadDir(dir); err == nil {
+		empty = len(entries) == 0
+	}
+	if !empty {
+		return nil
+	}
+	log.Infof("experts 目录为空，落盘内嵌种子参考包到 %s（幂等：只补缺不覆盖已有文件）", dir)
+	return fs.WalkDir(agents.SeedFS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dir, p), 0o755)
+		}
+		target := filepath.Join(dir, p)
+		if _, err := os.Stat(target); err == nil {
+			return nil // 已存在：绝不覆盖
+		}
+		data, err := agents.SeedFS().(fs.ReadFileFS).ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
 
 func main() {
 	log := logx.NewSlogLogger("bianque")
@@ -108,11 +149,28 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("acquire sql.DB: %w", err)
 	}
 
-	// ── 引擎装配 ──
-	reg, err := agents.LoadFS(cfg.Scheduler.MaxDepth)
-	if err != nil {
-		return fmt.Errorf("agent 注册表校验失败: %w", err)
+	// ── 领域包装配（平台化：文件管定义、DB 管状态；spec §3/§4）──
+	if err := seedExperts(cfg.Experts.Dir, log); err != nil {
+		return fmt.Errorf("seed 专家包落盘失败: %w", err)
 	}
+	packWarns, err := func() ([]string, error) {
+		reg, tbl, metas, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
+		if err != nil {
+			return nil, err
+		}
+		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas})
+		return warns, nil
+	}()
+	if err != nil {
+		return fmt.Errorf("领域包校验失败: %w", err)
+	}
+	for _, w := range packWarns {
+		log.Warnf("领域包警告: %s", w)
+	}
+	snap := snapStore.Load()
+	reg := snap.Reg
+
+	// ── 引擎装配 ──
 	grd := dispatch.NewGuard(reg, cfg.Scheduler.MaxDepth)
 
 	models, err := llm.NewModelRouter(rootCtx, cfg)
@@ -168,6 +226,17 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Warnf("知识库目录不可用（%s），knowledge-base 将走降级: %v", cfg.Knowledge.Dir, err)
 	}
 
+	// P5 概念类兜底检索（SearXNG 自建实例；base_url 空=关闭，概念类走引导话术降级——
+	// 不注入工具、不派发节点）。必须在 WithBuiltinTools 之前装配。
+	var websearchSvc search.Service
+	if cfg.WebSearch.BaseURL != "" {
+		ws := search.NewSearxng(cfg.WebSearch.BaseURL, cfg.WebSearch.Timeout.Std())
+		ws.DefaultTopK = cfg.WebSearch.TopK
+		builtin["platform/websearch"] = []tool.BaseTool{ws.AsTool()}
+		websearchSvc = ws
+		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
+	}
+
 	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
 
 	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
@@ -209,18 +278,49 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if cfg.Approval.Secret == "bianque-cluster-secret" {
 		log.Warnf("approval.secret 使用仓库示例值：仅限本机联调；生产部署必须经 BQ_APPROVAL_SECRET 环境变量注入真实密钥")
 	}
+	// 定价表（可选）：conf llm.pricing → llm_usage 落库时计价并累加会话 cost_usd。
+	pricing := make(map[string]scheduler.ModelPricing, len(cfg.LLM.Pricing))
+	for name, p := range cfg.LLM.Pricing {
+		pricing[name] = scheduler.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
+	}
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
-		Log: log, InstanceID: instanceID,
+		Search: websearchSvc, Plug: snap.Plug,
+		Log:    log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 	})
-	obsCtx := obsx.InitLLMObservability(rootCtx, log, obsx.Options{
-		SlowThreshold: 30 * time.Second,
-		OnUsage: func(component, model, stage string, prompt, completion int) {
-			log.Infof("llm usage: component=%s model=%s stage=%s prompt=%d completion=%d",
-				component, model, stage, prompt, completion)
-			metrics.ObserveLLM(model, stage, prompt, completion) // E2: tokens 指标（单案例成本可核算）
-		},
+
+	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
+	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
+	experts.SetRebuild(func(next *agents.Snapshot) error {
+	ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
+		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
+		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
+		if err != nil {
+			return err
+		}
+		if err := nintent.SetPlug(next.Plug); err != nil {
+			return err
+		}
+		old := sched.Deps()
+		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug = next.Reg, ngrd, nrnr, nintent, next.Plug
+		sched.Swap(old)
+		log.Infof("引擎已热替换：experts=%d packs=%d", len(next.Reg.Slugs()), len(next.Metas))
+		return nil
 	})
+	// 可观测 callbacks（单次注册，InitCallbacks 会整体替换 ctx 上的 handler 集）：
+	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），
+	//    经 sched.PublishUsage 发 llm_usage 事件并累加会话汇总列（归因 ctx 由 runner/调度链注入）；
+	// ② obsx TracingHandler——调用日志 + Prometheus 指标（保留原有 E2 面）。
+	obsCtx := callbacks.InitCallbacks(rootCtx, nil,
+		llm.NewUsageHandler(sched.PublishUsage),
+		obsx.NewTracingHandler(log, obsx.Options{
+			SlowThreshold: 30 * time.Second,
+			OnUsage: func(component, model, stage string, prompt, completion int) {
+				log.Infof("llm usage: component=%s model=%s stage=%s prompt=%d completion=%d",
+					component, model, stage, prompt, completion)
+				metrics.ObserveLLM(model, stage, prompt, completion) // E2: tokens 指标（单案例成本可核算）
+			},
+		}))
 	var elector *agentkitworker.LeaderElector
 	isLeader := func() bool { return true }
 	if cfg.Mode == "cluster" {
@@ -261,7 +361,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics

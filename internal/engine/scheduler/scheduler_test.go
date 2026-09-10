@@ -6,8 +6,10 @@ import (
 	"context"
 	cryptoRand "crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,10 +129,11 @@ func countEvents(t *testing.T, f fixture, typ string) int64 {
 }
 
 // A1 只读分诊：OOM 输入 → 故障链（3 stub + ask-ops mock）→ 聚合无执行建议 → succeeded。
+// 输入不带「检查」（消歧域内检查语义会把带域词的检查直派单专家，见 intent_test）；对齐 PHASE1_PLAN A1 DoD 原输入。
 func TestA1ReadOnlyTriage(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
-	sess := newSession(t, f, "内存OOM，帮我检查")
-	status, err := f.sched.HandleTask(context.Background(), sess, "内存OOM，帮我检查")
+	sess := newSession(t, f, "内存OOM")
+	status, err := f.sched.HandleTask(context.Background(), sess, "内存OOM")
 	if err != nil || status != "succeeded" {
 		t.Fatalf("期望 succeeded, got %s err=%v", status, err)
 	}
@@ -399,5 +402,328 @@ func TestCancelDuringAgentRun(t *testing.T) {
 	}
 	if strings.Contains(got.FinalReport, "低置信") {
 		t.Fatalf("降级占位报告不应覆盖取消报告: %s", got.FinalReport)
+	}
+}
+
+// 巡检域裁剪（实弹复盘 2026-09-09）：带域词的巡检只扇出命中域 + ask-ops 常开；
+// 无域词（真全身体检）保持 5 域全量。词表 = agents.yaml symptoms（SymptomsHit）。
+func TestPatrolTrimsDomains(t *testing.T) {
+	f := newFixture(t, 60*time.Second)
+	slugsOf := func(steps []model.CaseStep) []string {
+		out := make([]string, 0, len(steps))
+		for _, s := range steps {
+			out = append(out, s.AgentSlug)
+		}
+		return out
+	}
+	has := func(slugs []string, want string) bool {
+		for _, s := range slugs {
+			if s == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 域词巡检：磁盘 → ask-ops + io-analysis，不再 5 域全量。
+	sess := newSession(t, f, "帮我巡检磁盘")
+	if status, err := f.sched.HandleTask(context.Background(), sess, "帮我巡检磁盘"); err != nil || status != "succeeded" {
+		t.Fatalf("域词巡检失败: %s %v", status, err)
+	}
+	_, steps, err := f.sessions.Get(context.Background(), sess.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slugs := slugsOf(steps)
+	if !has(slugs, "platform/ask-ops") || !has(slugs, "specialists/io-analysis") {
+		t.Fatalf("裁剪巡检应含 ask-ops+io-analysis: %v", slugs)
+	}
+	for _, gone := range []string{"specialists/memory-analysis", "specialists/network-analysis", "specialists/security-assistant"} {
+		if has(slugs, gone) {
+			t.Fatalf("域词巡检不应扇出 %s: %v", gone, slugs)
+		}
+	}
+
+	// 无域词巡检：全量不变（父环节 + 5 域）。
+	sess2 := newSession(t, f, "变更前巡检")
+	if status, err := f.sched.HandleTask(context.Background(), sess2, "变更前巡检"); err != nil || status != "succeeded" {
+		t.Fatalf("全量巡检失败: %s %v", status, err)
+	}
+	_, steps2, err := f.sessions.Get(context.Background(), sess2.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(steps2); got != 6 {
+		t.Fatalf("无域词巡检应 6 环节（父+5 域）, got %d: %v", got, slugsOf(steps2))
+	}
+}
+
+// gatedModel 进入后挂起直至 release 关闭，随后委托 inner——编排中注入（多轮排队）的时序夹具。
+type gatedModel struct {
+	entered chan struct{}
+	release chan struct{}
+	inner   *llm.MockChatModel
+}
+
+func (g *gatedModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+	select {
+	case <-g.entered:
+	default:
+		close(g.entered)
+	}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return g.inner.Generate(ctx, msgs, opts...)
+}
+
+func (g *gatedModel) Stream(ctx context.Context, msgs []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	msg, err := g.Generate(ctx, msgs, opts...)
+	if err != nil {
+		return nil, err
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(msg, nil)
+	sw.Close()
+	return sr, nil
+}
+
+// 多轮续跑（运行中注入排队 → 成功收尾自动续跑 → 第二轮消费排队输入收敛终态）：
+// InjectInput 运行中不再 409，编排期间用户可随时补充；历史对话进第二轮 LLM 面。
+func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+
+	var gotPrompt atomic.Value // 专家收到的最后一条 prompt（历史断言用）
+	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
+	gm.inner.Reply = func(lastUser string) string {
+		gotPrompt.Store(lastUser)
+		return llm.MockReplyText()
+	}
+	sched := f.newSchedWithModel(t, gm)
+
+	// 经 svc 创建（Create 发布 user_input 事件——首轮对话留痕）。
+	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	var status string
+	go func() {
+		defer close(done)
+		status, _ = sched.HandleTask(context.Background(), sess, "内存OOM")
+	}()
+	select {
+	case <-gm.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("编排未进入 LLM 调用")
+	}
+
+	// 编排运行中注入：应排队接受（状态不变），而非 409 拒绝。
+	got, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO")
+	if err != nil {
+		t.Fatalf("运行中注入应排队而非拒绝: %v", err)
+	}
+	if got.Status != "running" {
+		t.Fatalf("排队注入不应改变状态, got %s", got.Status)
+	}
+	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if !strings.Contains(row.PendingInput, "顺便看下磁盘 IO") {
+		t.Fatalf("注入应落 pending_input 排队, got %q", row.PendingInput)
+	}
+	var ev model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess.SessionID, "user_input").
+		Order("id DESC").First(&ev).Error; err != nil {
+		t.Fatalf("user_input 事件缺失: %v", err)
+	}
+	if !strings.Contains(string(ev.Payload), `"queued":true`) {
+		t.Fatalf("运行中注入事件应带 queued=true, got %s", ev.Payload)
+	}
+
+	close(gm.release) // 放行本轮编排
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("编排未收尾")
+	}
+	if status != "created" {
+		t.Fatalf("编排期间注入应在成功收尾后自动续跑（返回 created）, got %q", status)
+	}
+	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if row.Status != "created" {
+		t.Fatalf("收尾应回到 created 待认领, got %s", row.Status)
+	}
+	if row.FinalReport == "" {
+		t.Fatal("本轮报告应已落库（续跑不丢上一轮结论）")
+	}
+
+	// 第二轮（dispatcher 视角）：消费排队输入，历史对话进入专家 prompt，正常收敛。
+	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	status2, err := sched.HandleTask(context.Background(), row, "顺便看下磁盘 IO")
+	if err != nil || status2 != "succeeded" {
+		t.Fatalf("第二轮应收敛 succeeded: %s %v", status2, err)
+	}
+	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if row.PendingInput != "" {
+		t.Fatalf("排队输入应在本轮认领时消费, got %q", row.PendingInput)
+	}
+	p, _ := gotPrompt.Load().(string)
+	if !strings.Contains(p, "历史对话") || !strings.Contains(p, "内存OOM") {
+		t.Fatalf("第二轮专家 prompt 应携带跨轮历史, got: %.200s", p)
+	}
+	// user_input 事件仅 svc 发布（Create 1 条 + 排队注入 1 条），HandleTask 不重复发。
+	var n int64
+	f.db.Model(&model.Event{}).Where("session_id = ? AND type = ?", sess.SessionID, "user_input").Count(&n)
+	if n != 2 {
+		t.Fatalf("user_input 事件应恰 2 条, got %d", n)
+	}
+}
+
+// 终态会话注入：重置 created 续跑新一轮（存量语义回归），user_input 事件留痕。
+func TestInjectTerminalRestartsRound(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, err := f.sched.HandleTask(context.Background(), sess, "检查SSH暴力破解风险"); err != nil || status != "succeeded" {
+		t.Fatalf("首轮应成功: %s %v", status, err)
+	}
+
+	got, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下")
+	if err != nil {
+		t.Fatalf("终态注入不应拒绝: %v", err)
+	}
+	if got.Status != "created" {
+		t.Fatalf("终态注入应重置 created, got %s", got.Status)
+	}
+	// 标题是话题锚点：注入不覆盖（否则「检查SSH…」漂成「那内存呢，也查一下」）
+	if got.Title != "检查SSH暴力破解风险" {
+		t.Fatalf("注入不应改标题, got %q", got.Title)
+	}
+
+	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if status, err := f.sched.HandleTask(context.Background(), row, "那内存呢，也查一下"); err != nil || status != "succeeded" {
+		t.Fatalf("续跑轮应成功: %s %v", status, err)
+	}
+	var n int64
+	f.db.Model(&model.Event{}).Where("session_id = ? AND type = ?", sess.SessionID, "user_input").Count(&n)
+	if n != 2 {
+		t.Fatalf("user_input 事件应恰 2 条（首轮+注入）, got %d", n)
+	}
+}
+
+func eventPayloadField(t *testing.T, raw json.RawMessage, key string) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("事件 payload 解析失败: %v", err)
+	}
+	v, _ := m[key].(string)
+	return v
+}
+
+// clarify 有状态化全链：反问轮挂起消歧关键词 → 回答轮确定性衔接直派专家并清挂起；
+// 无关回答放弃衔接走正常分类。此前用户的澄清回答在确定性模式下直接降级自答（多轮断链）。
+func TestClarifyPendingRoundTrip(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	sess := &model.Session{SessionID: "sess-cla-" + randHex(4), CaseID: "0910-cla1",
+		Entry: "incident", Host: "localhost", Status: "created"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 轮 1：「帮我审计一下」→ 消歧失败反问，挂起关键词「审计」。
+	if _, err := f.sched.HandleTask(context.Background(), sess, "帮我审计一下"); err != nil {
+		t.Fatalf("反问轮失败: %v", err)
+	}
+	var after1 model.Session
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after1.PendingClarify != "审计" {
+		t.Fatalf("反问轮应挂起消歧关键词「审计」: %q", after1.PendingClarify)
+	}
+	// 轮 2：回答「安全审计」→ 确定性衔接直派安全专家，挂起态清除。
+	if err := f.db.Model(&model.Session{}).Where("session_id = ?", sess.SessionID).
+		Update("status", "created").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sched.HandleTask(context.Background(), &after1, "安全审计"); err != nil {
+		t.Fatalf("衔接轮失败: %v", err)
+	}
+	var ev model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess.SessionID, "intent_routed").
+		Order("id desc").First(&ev).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := eventPayloadField(t, ev.Payload, "target"); got != "specialists/security-assistant" {
+		t.Fatalf("澄清回答应直派安全专家: %s", got)
+	}
+	if got := eventPayloadField(t, ev.Payload, "source"); got != "clarify" {
+		t.Fatalf("衔接轮 source 应为 clarify: %s", got)
+	}
+	var after2 model.Session
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after2.PendingClarify != "" {
+		t.Fatalf("衔接后挂起态应清除: %q", after2.PendingClarify)
+	}
+
+	// 场景二：无关回答 → 放弃衔接走正常分类（负载查询 → ask-ops），挂起态同样清除。
+	sess2 := &model.Session{SessionID: "sess-cla-" + randHex(4), CaseID: "0910-cla2",
+		Entry: "incident", Host: "localhost", Status: "created", PendingClarify: "审计"}
+	if err := f.db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sched.HandleTask(context.Background(), sess2, "当前负载多少"); err != nil {
+		t.Fatalf("无关回答轮失败: %v", err)
+	}
+	var ev2 model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess2.SessionID, "intent_routed").
+		Order("id desc").First(&ev2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := eventPayloadField(t, ev2.Payload, "target"); got != "platform/ask-ops" {
+		t.Fatalf("无关回答应走正常分类落 ask-ops: %s", got)
+	}
+	var after3 model.Session
+	if err := f.db.Where("session_id = ?", sess2.SessionID).First(&after3).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after3.PendingClarify != "" {
+		t.Fatalf("放弃衔接后挂起态应清除: %q", after3.PendingClarify)
+	}
+}
+
+// 空 host + 执行类方案防线：Host 为空的会话（引擎内部路径可能绕过服务层 localhost
+// 默认）提交执行类方案必须在提审前拒绝——空 host 参数会被远端工具按"本机"处理，
+// 处置动作静默落在 bianque 服务所在机器（黑盒）。
+func TestEmptyHostRejectsExecutionPlan(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	// 通用 mock 方案无执行语义（Recommendation 缺失到不了防线）——夹具方案与 e2e A16
+	// 同源（requires_execution=true），SetMockReply 覆写（mockReply 在包 init 时读 env）。
+	llm.SetMockReply(`{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK"],"requires_execution":true,"requires_approval":true},"request_type":"tune","risk":"只读","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"方案","decision":"pending_approval","scope":"in"}`)
+	defer llm.ResetMockReply()
+	sess := &model.Session{SessionID: "sess-nohost-" + randHex(4), CaseID: "0910-noh1",
+		Entry: "incident", Host: "", Status: "created"} // Host 空：模拟绕过服务层默认的路径
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	// HandleTask 会把方案失败的错误一并返回（编排已先行收敛会话终态）——断言看会话终态。
+	_, _ = f.sched.HandleTask(context.Background(), sess, "执行健康自检两步命令")
+	var after model.Session
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "failed" || !strings.Contains(after.FinalReport, "目标主机") {
+		t.Fatalf("空 host 执行类方案应在提审前拒绝: status=%s report=%q", after.Status, after.FinalReport)
+	}
+	var approvals int64
+	f.db.Model(&model.Approval{}).Where("session_id = ?", sess.SessionID).Count(&approvals)
+	if approvals != 0 {
+		t.Fatal("拦截必须发生在提审前（不创建审批单）")
 	}
 }

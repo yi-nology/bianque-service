@@ -77,7 +77,10 @@ func TestClassifyDisambiguation(t *testing.T) {
 		{"审计日志里有什么异常", "workflow/log-analysis"},       // 二阶：审计+日志 → 日志
 		{"接口总报错", "workflow/fault-diagnosis"},         // 报错兜底 → 故障
 		{"dmesg里有报错", "workflow/log-analysis"},        // 报错+日志 → 日志
-		{"检查一下磁盘", "workflow/system-patrol"},          // 检查兜底 → 巡检
+		{"检查一下磁盘", "specialists/io-analysis"},         // 检查+磁盘 → IO 专家域内检查
+		{"检查本机器磁盘空间分布", "specialists/io-analysis"},    // 复盘原始 case：磁盘空间问题不得再整场巡检
+		{"检查内存占用情况", "specialists/memory-analysis"},   // 检查+内存 → 内存专家域内检查
+		{"检查网络延迟", "specialists/network-analysis"},    // 检查+网络 → 网络专家域内检查
 		{"等保检查", "specialists/security-assistant"},    // 检查+等保 → 安全
 		{"切换前做对比", "workflow/system-patrol"},          // 切换+对比 → 巡检
 		{"主从切换失败了", "workflow/fault-diagnosis"},       // 切换兜底 → 故障链
@@ -163,12 +166,22 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 	}
 }
 
-// TestClassifyMismatch 同分同词场景：A1 输入含「检查」必须归巡检（默认兜底），与既有验收语义一致。
-func TestClassifyMismatch(t *testing.T) {
+// TestClassifyCheckDomain 域内检查语义（2026-09-09 复盘变更，原「检查必归巡检」已废）：
+// 带明确域词的「检查」直派对应专家单域检查；无域词仍经 "*" 兜底归巡检（保守默认不变）。
+func TestClassifyCheckDomain(t *testing.T) {
 	r := testRouter(t)
-	dec := r.Classify(context.Background(), "内存OOM，帮我检查")
-	if dec.Target != "workflow/system-patrol" {
-		t.Fatalf("「检查」应经消歧兜底归巡检，实际 %+v", dec)
+	cases := []struct {
+		input  string
+		target string
+	}{
+		{"内存OOM，帮我检查", "specialists/memory-analysis"}, // 检查+内存 → 内存专家
+		{"帮我检查一下", "workflow/system-patrol"},          // 检查无域词 → "*" 兜底巡检
+	}
+	for _, tc := range cases {
+		dec := r.Classify(context.Background(), tc.input)
+		if dec.Target != tc.target {
+			t.Errorf("%q → %s (reason=%s)，期望 %s", tc.input, dec.Target, dec.Reason, tc.target)
+		}
 	}
 }
 
@@ -187,10 +200,24 @@ func TestClassifyLLMPath(t *testing.T) {
 	}
 
 	// ① 同源映射：分类命中专家路由名（slug 尾段）→ 映射回 slug + 表内优先级。
+	// 输入不含任何 P0 红线词——红线词在 LLM 之前被确定性守门（见 TestClassifyP0Guard）。
 	stub.reply = `{"route":"security-assistant","confidence":0.92,"reason":"安全审计诉求"}`
-	dec := r.Classify(context.Background(), "主机好像被入侵了")
+	dec := r.Classify(context.Background(), "感觉这台机器被人动了手脚")
 	if dec.Target != "specialists/security-assistant" || dec.Priority != "P0" || dec.Source != "llm" {
 		t.Fatalf("LLM 命中映射失败: %+v", dec)
+	}
+	// 决策树留痕：LLM 胜出节点带置信度，且恰有一个 winner。
+	winners := 0
+	for _, n := range dec.Trace {
+		if n.Winner {
+			winners++
+			if n.Layer != "llm" || !strings.Contains(n.Detail, "conf=0.92") {
+				t.Errorf("LLM 胜出节点应为 llm 层且带置信度: %+v", n)
+			}
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("决策树应恰有一个 winner 节点，实际 %d（trace=%+v）", winners, dec.Trace)
 	}
 
 	// 同源生成面校验：分类提示词必须含注册表全部条目生成的路由行 + concept 固定路由。
@@ -214,7 +241,7 @@ func TestClassifyLLMPath(t *testing.T) {
 		t.Error("缺省描述生成断裂（memory-analysis 应为 domain（触发词：kws））")
 	}
 	// 用户输入透传给分类调用。
-	if stub.lastUserInput() != "主机好像被入侵了" {
+	if stub.lastUserInput() != "感觉这台机器被人动了手脚" {
 		t.Errorf("用户输入未透传: %q", stub.lastUserInput())
 	}
 
@@ -231,4 +258,230 @@ func TestClassifyLLMPath(t *testing.T) {
 	if dec.Target != "workflow/system-patrol" || dec.Source != "keyword" {
 		t.Fatalf("低置信应被库门槛拒绝并落关键词兜底: %+v", dec)
 	}
+}
+
+// TestClassifyP0Guard P0 红线确定性守门：红线词命中不咨询 LLM——LLM 把安全诉求判给
+// 低优先级专家或概念自答时红线失守，红线域不赌语义面。stub 未捕获任何调用即证。
+func TestClassifyP0Guard(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"concept","confidence":0.95,"reason":"概念问答"}`}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "主机好像被入侵了")
+	if dec.Target != "specialists/security-assistant" || dec.Priority != "P0" || dec.Source != "keyword" {
+		t.Fatalf("P0 红线词应确定性守门（先于 LLM）: %+v", dec)
+	}
+	if len(stub.got) != 0 {
+		t.Fatalf("P0 守门命中不得咨询 LLM，实际分类调用被触发: %d 条消息", len(stub.got))
+	}
+	p0 := false
+	for _, n := range dec.Trace {
+		if n.Layer == "p0" && n.Winner {
+			p0 = true
+		}
+	}
+	if !p0 {
+		t.Fatalf("决策树应有 p0 层 winner 节点: %+v", dec.Trace)
+	}
+}
+
+// TestClassifyTrace 决策树留痕（nil 模型确定性路径可重放）：全链路每层 tried/hit/miss
+// 都在 trace 里，winner 恰一个且与决策一致。
+func TestClassifyTrace(t *testing.T) {
+	r := testRouter(t)
+	cases := []struct {
+		input     string
+		source    string
+		winLayer  string
+		minLayers int
+	}{
+		{"检查一下磁盘", "disambig", "disambig", 2}, // 硬规则 miss + 消歧 winner
+		{"网络有点卡", "fallback", "fallback", 6},  // 硬规则/消歧/p0/llm/关键词全 miss + 兜底 winner
+		{"内存OOM了", "keyword", "keyword", 5},   // 硬规则/消歧/p0/llm miss + 关键词 winner
+		{"什么是SLA", "keyword", "self", 7},      // 全层 miss + 降级自答 winner
+	}
+	for _, tc := range cases {
+		dec := r.Classify(context.Background(), tc.input)
+		if dec.Source != tc.source {
+			t.Errorf("%q source=%s，期望 %s", tc.input, dec.Source, tc.source)
+		}
+		if len(dec.Trace) < tc.minLayers {
+			t.Errorf("%q trace 应≥%d 节点，实际 %d: %+v", tc.input, tc.minLayers, len(dec.Trace), dec.Trace)
+		}
+		winners := 0
+		last := dec.Trace[len(dec.Trace)-1]
+		for _, n := range dec.Trace {
+			if n.Winner {
+				winners++
+				if n.Layer != tc.winLayer {
+					t.Errorf("%q winner 应在 %s 层，实际 %s 层", tc.input, tc.winLayer, n.Layer)
+				}
+			}
+		}
+		if winners != 1 {
+			t.Errorf("%q winner 应恰 1 个，实际 %d", tc.input, winners)
+		}
+		if !last.Winner {
+			t.Errorf("%q 决策树末节点应为 winner（按时间序）: %+v", tc.input, last)
+		}
+	}
+}
+
+// TestClassifySuppressedTrace LLM 胜出后的被抢跑词留痕：语义面与词表面分歧直接可见
+// （实弹复盘「负载曲线进巡检」一类问题的取证入口）。
+func TestClassifySuppressedTrace(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"system-patrol","confidence":0.90,"reason":"健康检查"}`}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 「内存泄漏」是 memory-analysis 的 P6 关键词，词表层本会命中——被 LLM 判进巡检即抢跑。
+	dec := r.Classify(context.Background(), "内存泄漏了")
+	if dec.Source != "llm" || dec.Target != "workflow/system-patrol" {
+		t.Fatalf("LLM 应胜出: %+v", dec)
+	}
+	suppressed := false
+	for _, n := range dec.Trace {
+		if n.Layer == "keyword" && n.Hit && !n.Winner && strings.Contains(n.Label, "内存泄漏") {
+			suppressed = true
+			if !strings.Contains(n.Detail, "抢跑") {
+				t.Errorf("被抢跑节点应说明原因: %+v", n)
+			}
+		}
+	}
+	if !suppressed {
+		t.Fatalf("决策树应留痕被 LLM 抢跑的词表命中: %+v", dec.Trace)
+	}
+}
+
+// TestClassifyNegationGuard 否定前置守门（路由层）：「没有被入侵」「不要执行」不再因
+// 包含红线词/处置词而误命中；否定在后（「磁盘没有问题」的磁盘）不回看、仍命中。
+func TestClassifyNegationGuard(t *testing.T) {
+	r := testRouter(t)
+	cases := []struct {
+		input   string
+		target  string
+		source  string
+		notHard bool
+	}{
+		{"主机没有被入侵吧", scheduler.TargetSelf, "keyword", false}, // P0 词被否定 → 不守门
+		{"这个任务先不要执行", scheduler.TargetSelf, "keyword", true}, // 处置词被否定 → 硬规则不触发
+	}
+	for _, tc := range cases {
+		dec := r.Classify(context.Background(), tc.input)
+		if dec.Target != tc.target || dec.Source != tc.source {
+			t.Errorf("%q → %s(%s)，期望 %s(%s)", tc.input, dec.Target, dec.Source, tc.target, tc.source)
+		}
+		if tc.notHard && dec.Source == "keyword-hard" {
+			t.Errorf("%q 不应命中硬规则", tc.input)
+		}
+	}
+	// 否定在后不回看：症状词本身未被否定仍命中；后续无告警类词被否定（告警回看窗无否定词）。
+	dec := r.Classify(context.Background(), "内存泄漏没清干净，系统一直告警")
+	if dec.Target != "workflow/fault-diagnosis" {
+		t.Errorf("否定在后的「内存泄漏」+ 未否定的「告警」应归故障链: %+v", dec)
+	}
+}
+
+// TestResolveClarify 澄清回答的确定性衔接：按上一轮反问的关键词取消歧规则，
+// 回答命中分支上下文即返回目标；不命中（换了话题）返回 false。此前这类回答
+// 在 mock/确定性模式下直接降级自答，多轮澄清断链。
+func TestResolveClarify(t *testing.T) {
+	r := testRouter(t)
+	slug, prio, ok := r.ResolveClarify("审计", "帮我做一次安全审计")
+	if !ok || slug != "specialists/security-assistant" || prio != "P0" {
+		t.Fatalf("「安全审计」应衔接安全专家: ok=%v slug=%s prio=%s", ok, slug, prio)
+	}
+	slug, prio, ok = r.ResolveClarify("审计", "看看日志时间线")
+	if !ok || slug != "workflow/log-analysis" {
+		t.Fatalf("「日志」回答应衔接日志专家: ok=%v slug=%s", ok, slug)
+	}
+	if _, _, ok = r.ResolveClarify("审计", "现在磁盘还剩多少空间"); ok {
+		t.Fatal("无关回答应放弃衔接（走正常分类）")
+	}
+	if _, _, ok = r.ResolveClarify("不存在的关键词", "安全审计"); ok {
+		t.Fatal("未知关键词应放弃衔接（路由表已变更）")
+	}
+}
+
+// TestClassifySecurityCheckIntent 安全意图的检查不被消歧兜底吞掉（实弹 2026-09-10）：
+// 「疑似被入侵，帮我检查一下」曾因「检查」消歧安全分支无「入侵」而落 "*" 巡检兜底，
+// P0 守门（消歧之后）永远没机会。安全分支 context_from_symptoms 派生后与 P0 词条同源。
+func TestClassifySecurityCheckIntent(t *testing.T) {
+	r := testRouter(t)
+	cases := []struct {
+		input  string
+		target string
+	}{
+		{"ubuntu-lab 疑似被入侵，帮我检查一下", "specialists/security-assistant"},
+		{"检查一下有没有后门", "specialists/security-assistant"},
+		{"帮我检查暴力破解风险", "specialists/security-assistant"}, // 旧词表回归
+		{"检查一下磁盘", "specialists/io-analysis"},            // 域内检查不受影响
+	}
+	for _, tc := range cases {
+		dec := r.Classify(context.Background(), tc.input)
+		if dec.Target != tc.target {
+			t.Errorf("%q → %s (reason=%s)，期望 %s", tc.input, dec.Target, dec.Reason, tc.target)
+		}
+	}
+}
+
+// TestClassifyPlugGate 插拔闸门（平台化）：被禁专家在各层确定性 miss 并留痕 layer=plug，
+// 输入落到其他可用目标（兜底自答）；SetPlug 后 LLM 候选面重建（确定性模式无 LLM 面，仅闸门）。
+func TestClassifyPlugGate(t *testing.T) {
+	r := testRouter(t)
+
+	// 基线：磁盘类输入命中 io-analysis（词表/兜底层）。
+	base := r.Classify(context.Background(), "磁盘满了 磁盘io 高")
+	if base.Target != "specialists/io-analysis" {
+		t.Fatalf("基线用例应命中 io-analysis，实际 %s（%s）", base.Target, base.Reason)
+	}
+
+	// 禁用 io-analysis：同输入 miss → 落其他目标，且 trace 有 plug 节点。
+	plug := agents.NewPlugboard(regSlugs(t), map[string]bool{"specialists/io-analysis": true})
+	if err := r.SetPlug(plug); err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "磁盘满了 磁盘io 高")
+	if dec.Target == "specialists/io-analysis" {
+		t.Fatal("被禁专家仍被命中")
+	}
+	plugSeen := false
+	for _, n := range dec.Trace {
+		if n.Layer == "plug" {
+			plugSeen = true
+		}
+	}
+	if !plugSeen {
+		t.Fatal("trace 缺插拔闸门留痕")
+	}
+
+	// 消歧分支闸：检查类输入被禁目标分支跳过（落 "*" 兜底，不报错）。
+	_ = r.Classify(context.Background(), "检查磁盘空间分布")
+
+	// 恢复启用后重新命中。
+	if err := r.SetPlug(agents.NewPlugboard(regSlugs(t), nil)); err != nil {
+		t.Fatal(err)
+	}
+	if again := r.Classify(context.Background(), "磁盘满了 磁盘io 高"); again.Target != "specialists/io-analysis" {
+		t.Fatalf("恢复启用后应重新命中 io-analysis，实际 %s", again.Target)
+	}
+}
+
+func regSlugs(t *testing.T) []string {
+	t.Helper()
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg.Slugs()
 }

@@ -4,6 +4,7 @@ package scheduler_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,9 +75,18 @@ func TestRecoverApprovedResumesExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 重入执行已并行化（resumeApproved 在独立 goroutine 跑完执行+验证尾段，不再阻塞
+	// 恢复循环饿死其余搁浅会话）：RecoverApproved 返回只代表认领完成，收敛按最终一致轮询。
 	var sess model.Session
-	if err := f.db.Where("session_id = ?", a.SessionID).First(&sess).Error; err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := f.db.Where("session_id = ?", a.SessionID).First(&sess).Error; err != nil {
+			t.Fatal(err)
+		}
+		if sess.Status == "succeeded" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if sess.Status != "succeeded" {
 		t.Fatalf("恢复后会话应 succeeded: %s（final=%q）", sess.Status, sess.FinalReport)
@@ -152,5 +162,35 @@ func TestRecoverApprovedExpiredConverges(t *testing.T) {
 	}
 	if after.Status != "failed" {
 		t.Fatalf("过期搁浅会话应 deny by default 收敛 failed: %s", after.Status)
+	}
+}
+
+// running 搁浅回收回归（实弹 2026-09-10）：MAX(created_at) 聚合以字符串返回，
+// LastEventAt 直接 Scan *time.Time 报 unsupported Scan → 恢复循环永远 continue 跳过，
+// 搁浅会话永不收敛（存量 2 小时+ 僵尸会话的根因）。
+func TestRecoverInterruptedConvergesStalledSession(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	sess := newSession(t, f, "内存OOM")
+	if ok, err := repo.UpdateSessionStatus(context.Background(), f.db, sess.SessionID, "created", "running"); !ok || err != nil {
+		t.Fatalf("迁移失败: %v %v", ok, err)
+	}
+	stale := model.Event{SessionID: sess.SessionID, CaseID: sess.CaseID, Type: "session_created",
+		Level: "info", Payload: repo.MustPayload(map[string]any{"entry": "incident"}),
+		CreatedAt: time.Now().Add(-15 * time.Minute)} // > recoverStall(10m)
+	if err := f.db.Create(&stale).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sched.RecoverInterrupted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("搁浅会话应收敛 failed, got %s", got.Status)
+	}
+	if !strings.Contains(got.FinalReport, "编排中断") {
+		t.Fatalf("失败报告应写明恢复路径: %s", got.FinalReport)
 	}
 }

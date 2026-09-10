@@ -6,9 +6,48 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 )
+
+// toolPairer tool_call/tool_result 配对器（单环节一个）：agentrun 事件流不含原生调用 ID，
+// 按工具名 FIFO 队列配对，call_id 环节内单调递增；同时记调用起点，结果事件带回耗时。
+// 已知边界：同一轮内同名工具被并行调用且返回乱序时可能互换输出（同工具同参数场景影响可忽略）；
+// 根治需 agentrun.Event 透传 ToolCallID（agentkit 侧能力，暂不动）。
+// OnEvent 在 agentrun 的 drain 循环里顺序回调，无需加锁。
+type toolPairer struct {
+	seq  int
+	open map[string][]toolCallStart
+}
+
+type toolCallStart struct {
+	id    string
+	start time.Time
+}
+
+func newToolPairer() *toolPairer {
+	return &toolPairer{open: map[string][]toolCallStart{}}
+}
+
+// call 工具调用声明：分配 call_id 并入队。
+func (p *toolPairer) call(name string) string {
+	p.seq++
+	id := fmt.Sprintf("t%d", p.seq)
+	p.open[name] = append(p.open[name], toolCallStart{id: id, start: time.Now()})
+	return id
+}
+
+// result 工具返回：出队最早未配对的同工具调用；无匹配（重试边界等）返回空串。
+func (p *toolPairer) result(name string) (string, time.Time) {
+	q := p.open[name]
+	if len(q) == 0 {
+		return "", time.Time{}
+	}
+	c := q[0]
+	p.open[name] = q[1:]
+	return c.id, c.start
+}
 
 // planHash 方案快照哈希（防驳回后原样重提，§5.1）。
 func planHash(plan *protocol.Report) string {

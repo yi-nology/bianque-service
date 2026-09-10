@@ -41,22 +41,47 @@ seed_shared.mkdir(parents=True)
                       "security", "offline", "tooling", "knowledge", "status_query"]},
     allow_unicode=True, sort_keys=False))
 
-# 2) 平台级 def：ops-scheduler → _shared/scheduler.yaml；compliance/* → _shared/
-shutil.copy(AG / "defs" / "ops-scheduler.yaml", SEED / "_shared" / "scheduler.yaml")
-for n in ("change-control", "post-verify"):
-    src = AG / "defs" / "compliance" / f"{n}.yaml"
-    text = src.read_text().replace("prompt_file: compliance/", "prompt_file: _shared/prompts/")
-    (SEED / "_shared" / f"{n}.yaml").write_text(text)
-    pf = yaml.safe_load(text).get("prompt_file")
-    if pf:
-        shutil.copy(AG / "prompts" / "compliance" / f"{n}.md", SEED / pf)
+# 2) 平台级 def：链条成员/治理节点/域无关能力 → _shared/（spec §2.1：fault-diagnosis 是
+# 平台治理结构非 OS 内容；链条成员被 scheduler 硬编码引用，必须随平台常在）。
+# 领域包 os-basics 只装可随包卸载的领域内容：specialists×4 + system-patrol + perf-tuning。
+SHARED_DEFS = [
+    "ops-scheduler",                      # → _shared/scheduler.yaml（原名保留）
+    "compliance/change-control",
+    "compliance/post-verify",
+    "workflow/fault-diagnosis", "workflow/heal-plan", "workflow/heal-execute",
+    "workflow/log-analysis", "workflow/rootcause-analysis",
+    "platform/ask-ops", "platform/knowledge-base", "platform/script-assistant",
+    "platform/terminal-assistant", "platform/report-assistant", "platform/websearch",
+]
 
-# 3) 专家目录：agent.yaml = def + 路由条目合并；prompt 迁移 + 共享段路径改写
-LOCKED = {"specialists/security-assistant", "platform/ask-ops", "workflow/fault-diagnosis"}
+shutil.copy(AG / "defs" / "ops-scheduler.yaml", SEED / "_shared" / "scheduler.yaml")
+SHARED_LOCKED = {"platform/ask-ops", "workflow/fault-diagnosis"}  # 平台固定锁（spec §2.1）
+for ref in SHARED_DEFS[1:]:
+    src = AG / "defs" / f"{ref}.yaml"
+    d = yaml.safe_load(src.read_text())
+    slug = d["slug"]
+    if slug in routes:                      # 路由条目字段合并（与包内专家同构）
+        d.update(routes[slug])
+    if slug in SHARED_LOCKED:
+        d["pluggable"] = False
+    pf = d.get("prompt_file")
+    if pf:                                  # prompt 迁至 _shared/prompts/，路径改根相对
+        d["prompt_file"] = "_shared/prompts/" + pf.split("/")[-1]
+        shutil.copy(AG / "prompts" / pf, SEED / d["prompt_file"])
+        inc = d.get("prompt_includes") or []
+        if inc:
+            d["prompt_includes"] = [i.replace("shared/", "_shared/prompts/") for i in inc]
+    (SEED / "_shared" / f"{slug.split('/')[-1]}.yaml").write_text(
+        yaml.safe_dump(d, allow_unicode=True, sort_keys=False))
+
+# 3) 领域包专家目录：agent.yaml = def + 路由条目合并；prompt 迁移 + 共享段路径改写
+# 只装可随包卸载的领域内容；SHARED_DEFS 里的平台级 def 已在上面进 _shared/。
+LOCKED = {"specialists/security-assistant"}  # P0 安全红线显式锁定；其余缺省 true
 count = 0
 for f in sorted((AG / "defs").rglob("*.yaml")):
     rel = f.relative_to(AG / "defs")
-    if rel.parts[0] in ("compliance",) or f.name == "ops-scheduler.yaml":
+    stem = str(rel.with_suffix(""))
+    if stem in SHARED_DEFS:
         continue
     d = yaml.safe_load(f.read_text())
     slug = d["slug"]

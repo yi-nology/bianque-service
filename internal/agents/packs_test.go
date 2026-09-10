@@ -1,0 +1,214 @@
+package agents
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+// mf 构造 MapFS 文件项。
+func mf(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+
+// packFS 最小双包布局：os-basics（专家+1 消歧）+ k8s（1 专家），覆盖加载器主路径。
+// 校验矩阵要求 P0-P4 每级有覆盖且 P0-P5 不得路由 stub——覆盖条目用 kind=engine 桩。
+func packFS() fstest.MapFS {
+	return fstest.MapFS{
+		"_shared/agents.yaml":     mf("api_version: 1\nroute_groups: [storage, container, system, security, tooling, knowledge]\n"),
+		"_shared/scheduler.yaml":  mf("slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n"),
+		"_shared/fault-diagnosis.yaml": mf("slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/security-guard.yaml":  mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n"),
+		"os-basics/pack.yaml":     mf("api_version: 1\nname: os-basics\nversion: 1.0.0\n"),
+		"os-basics/disk/agent.yaml": mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: stub\npluggable: false\nroute_priority: P6\nroute_group: storage\nsymptoms: [磁盘满]\n"),
+		"os-basics/net/agent.yaml":  mf("slug: specialists/net\nname: 网络\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: system\nsymptoms: [断网]\n"),
+		"os-basics/patrol/agent.yaml": mf("slug: workflow/system-patrol\nname: 巡检\nlayer: flow\nkind: engine\npluggable: false\nroute_priority: P1\nroute_group: system\nroute_keywords: [全身体检]\n"),
+		"os-basics/tune/agent.yaml": mf("slug: specialists/tune\nname: 调优\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: system\nroute_keywords: [性能调优]\n"),
+		"os-basics/plan/agent.yaml": mf("slug: specialists/plan\nname: 方案\nlayer: expert\nkind: engine\nroute_priority: P3\nroute_group: tooling\nroute_keywords: [修复方案]\n"),
+		"os-basics/kb/agent.yaml": mf("slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\nroute_priority: P4\nroute_group: knowledge\nroute_keywords: [知识库检索]\n"),
+		"os-basics/disambiguation.yaml": mf("disambiguation:\n  - keyword: 检查\n    rules:\n      - {context: [\"*\"], target: specialists/disk, note: 兜底}\n"),
+		"k8s/pack.yaml":           mf("api_version: 1\nname: k8s\nversion: 0.1.0\n"),
+		"k8s/pod/agent.yaml":      mf("slug: specialists/pod\nname: Pod\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: container\nsymptoms: [pod重启]\n"),
+	}
+}
+
+func TestLoadExpertsHappyPath(t *testing.T) {
+	reg, tbl, metas, warns, err := LoadExperts(packFS(), 5)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("意外警告: %v", warns)
+	}
+	if len(metas) != 2 {
+		t.Fatalf("metas=%v", metas)
+	}
+	if reg.PackOf("specialists/pod") != "k8s" || reg.PackOf("specialists/disk") != "os-basics" {
+		t.Fatalf("PackOf 归属错误: pod=%v disk=%v", reg.PackOf("specialists/pod"), reg.PackOf("specialists/disk"))
+	}
+	if _, ok := tbl.BySlug("specialists/disk"); !ok {
+		t.Fatal("disk 未登记路由")
+	}
+	// 注册即授权：主调度器 dispatch_allow 自动并入全部路由条目。
+	sched, _ := reg.Get("workflow/ops-scheduler")
+	if len(sched.DispatchAllow) != 8 {
+		t.Fatalf("auto-grant 失败: %v", sched.DispatchAllow)
+	}
+	// 消歧闭包锁：disk 显式 pluggable:false。
+	d, _ := reg.Get("specialists/disk")
+	if !d.Locked() {
+		t.Fatal("disk 应为锁定（显式 pluggable:false）")
+	}
+	// 条目排序确定性：同优先级按（包名, 声明序）。
+	var order []string
+	for _, e := range tbl.Entries() {
+		order = append(order, e.Slug)
+	}
+	want := "specialists/security-guard,workflow/system-patrol,specialists/tune,specialists/plan,specialists/kb,specialists/pod,specialists/disk,specialists/net"
+	if strings.Join(order, ",") != want {
+		t.Fatalf("条目顺序非确定: %v", order)
+	}
+}
+
+func TestLoadExpertsAPIVersionGate(t *testing.T) {
+	bad := fstest.MapFS{
+		"_shared/agents.yaml": mf("api_version: 1\nroute_groups: [storage]\n"),
+		"p/pack.yaml":         mf("api_version: 2\nname: p\nversion: 1.0.0\n"),
+	}
+	if _, _, _, _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "api_version") {
+		t.Fatalf("api_version 门未拦截: %v", err)
+	}
+}
+
+func TestLoadExpertsWorkflowReserved(t *testing.T) {
+	bad := packFS()
+	bad["k8s/chain/agent.yaml"] = mf("slug: workflow/k8s-chain\nname: 链\nlayer: flow\nkind: engine\n")
+	_, _, _, _, err := LoadExperts(bad, 5)
+	if err == nil || !strings.Contains(err.Error(), "workflow/") {
+		t.Fatalf("workflow/ 保留命名空间未拦截: %v", err)
+	}
+}
+
+func TestLoadExpertsSameLayerConflict(t *testing.T) {
+	bad := packFS()
+	bad["k8s/dup/agent.yaml"] = mf("slug: specialists/dup\nname: 重\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: container\nsymptoms: [磁盘满]\n")
+	_, _, _, _, err := LoadExperts(bad, 5)
+	if err == nil || !strings.Contains(err.Error(), "磁盘满") {
+		t.Fatalf("同层 symptoms 跨包重复未拦截: %v", err)
+	}
+}
+
+func TestLoadExpertsCrossLayerWarn(t *testing.T) {
+	fs2 := packFS()
+	fs2["k8s/pod/agent.yaml"] = mf("slug: specialists/pod\nname: Pod\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: container\nroute_keywords: [磁盘满]\n")
+	_, _, _, warns, err := LoadExperts(fs2, 5)
+	if err != nil {
+		t.Fatalf("跨层重复不应失败: %v", err)
+	}
+	if len(warns) == 0 {
+		t.Fatal("跨层重复未产生警告")
+	}
+}
+
+func TestLoadExpertsDisambigKeywordCrossPack(t *testing.T) {
+	bad := packFS()
+	bad["k8s/disambiguation.yaml"] = mf("disambiguation:\n  - keyword: 检查\n    rules:\n      - {context: [\"*\"], target: specialists/pod, note: 兜底}\n")
+	if _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+		t.Fatal("消歧 keyword 跨包重复未拦截")
+	}
+}
+
+func TestLoadExpertsClosureAutoLock(t *testing.T) {
+	// 消歧引用未显式锁定的 def：自动闭锁 + 警告（不 fail——引用即基座语义）。
+	fs2 := packFS()
+	fs2["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: storage\nsymptoms: [磁盘满]\n")
+	reg, _, _, warns, err := LoadExperts(fs2, 5)
+	if err != nil {
+		t.Fatalf("自动闭锁不应失败: %v", err)
+	}
+	d, _ := reg.Get("specialists/disk")
+	if !d.Locked() {
+		t.Fatal("被消歧引用的 def 未自动闭锁")
+	}
+	found := false
+	for _, w := range warns {
+		if strings.Contains(w, "specialists/disk") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("自动闭锁未产生警告: %v", warns)
+	}
+}
+
+func TestLoadExpertsPathEscape(t *testing.T) {
+	bad := packFS()
+	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: llm\nprompt_file: ../../etc/passwd\nmax_iterations: 3\n")
+	if _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+		t.Fatal("prompt_file 路径逃逸未拦截")
+	}
+}
+
+func TestLoadExpertsMissingPrompt(t *testing.T) {
+	bad := packFS()
+	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: llm\nprompt_file: prompt.md\nmax_iterations: 3\n")
+	if _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+		t.Fatal("llm prompt 文件缺失未拦截")
+	}
+}
+
+// TestLoadExpertsSeedReal 真实 seed 全量加载守门：迁移内容与加载器契约的回归锚点。
+func TestLoadExpertsSeedReal(t *testing.T) {
+	reg, tbl, metas, _, err := LoadExperts(os.DirFS("seed"), 8)
+	if err != nil {
+		t.Fatalf("seed 加载失败: %v", err)
+	}
+	if len(reg.Slugs()) != 20 {
+		t.Fatalf("seed slug 数应为 20（17 领域专家 + 3 平台链/调度器之外的 _shared 补充按实际清点）: %d", len(reg.Slugs()))
+	}
+	if _, ok := tbl.BySlug("specialists/security-assistant"); !ok {
+		t.Fatal("security-assistant 未登记路由")
+	}
+	// 平台固定锁/闭包锁/红线锁抽查。
+	for _, slug := range []string{"platform/ask-ops", "workflow/fault-diagnosis", "specialists/security-assistant", "workflow/system-patrol"} {
+		def, ok := reg.Get(slug)
+		if !ok {
+			t.Fatalf("%s 未注册", slug)
+		}
+		if !def.Locked() {
+			t.Fatalf("%s 应为锁定", slug)
+		}
+	}
+	// prompt 资产可达（包内相对 + _shared 交叉引用）。
+	if _, err := reg.Prompt("specialists/io-analysis"); err != nil {
+		t.Fatalf("io-analysis prompt 读取失败: %v", err)
+	}
+	if _, err := reg.Prompt("platform/ask-ops"); err != nil {
+		t.Fatalf("ask-ops prompt 读取失败: %v", err)
+	}
+	found := false
+	for _, m := range metas {
+		if m.Name == "os-basics" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("os-basics 包元数据缺失")
+	}
+}
+
+func TestPlugboard(t *testing.T) {
+	p := NewPlugboard([]string{"a", "b"}, map[string]bool{"b": true, "ghost": true})
+	if !p.Enabled("a") || p.Enabled("b") {
+		t.Fatal("plug 启停语义错误")
+	}
+	if !p.Enabled("unknown") {
+		t.Fatal("未登记 slug 应视为启用（注册表是它的错误路径）")
+	}
+	if len(p.Disabled()) != 1 || p.Disabled()[0] != "b" {
+		t.Fatalf("Disabled 应剔除未登记项: %v", p.Disabled())
+	}
+	var nilPlug *Plugboard
+	if !nilPlug.Enabled("a") {
+		t.Fatal("nil plug 应全启用")
+	}
+}

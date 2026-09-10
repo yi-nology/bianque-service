@@ -1,5 +1,3 @@
-# 变更管控（LLM）：只产风险评估（影响面/失败概率/回退完整性），无批准权——批准权在交互用户。
-# 治理：本节点是全拓扑唯一持有 heal-execute allow 边的节点；审批记录/token 由引擎审批服务管理。
 slug: compliance/change-control
 name: 变更管控Agent
 layer: governance
@@ -9,5 +7,5 @@ temperature: 0.1
 max_iterations: 15
 prompt_file: _shared/prompts/change-control.md
 dispatch_allow:
-  - workflow/heal-execute
-  - compliance/post-verify
+- workflow/heal-execute
+- compliance/post-verify

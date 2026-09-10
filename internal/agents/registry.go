@@ -39,19 +39,28 @@ type AgentDef struct {
 	Kind            string      `yaml:"kind"`  // engine|llm|stub
 	Temperature     float64     `yaml:"temperature"`
 	MaxIterations   int         `yaml:"max_iterations"`  // agentrun.MaxIterations（原 steps 预算）
-	PromptFile      string      `yaml:"prompt_file"`     // kind=llm 必填（embed 内相对路径）
-	PromptIncludes  []string    `yaml:"prompt_includes"` // 共享 prompt 段（embed 内相对路径，按序拼于主文件之后）
+	PromptFile      string      `yaml:"prompt_file"`     // kind=llm 必填（包内相对路径；_shared/ 前缀=根相对）
+	PromptIncludes  []string    `yaml:"prompt_includes"` // 共享 prompt 段（路径语义同上，按序拼于主文件之后）
 	Skills          []string    `yaml:"skills"`
 	Tools           []ToolGrant `yaml:"tools"`
 	DispatchAllow   []string    `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
 	ApprovalSubject bool        `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
+	// Pluggable 插拔开关（平台化新字段）：nil=true；false=基座锁定（页面不可禁用）。
+	Pluggable *bool               `yaml:"pluggable"`
+	Extras    map[string]string   `yaml:"-"` // ui.yaml extra_fields（名册卡片增强，spec §6）
+	baseDir   string              `yaml:"-"` // 资产解析基目录（包内相对路径的根）
 }
+
+// Locked 是否基座锁定（引用闭包锁/平台固定锁/P0 红线均在加载期落到此字段）。
+func (d *AgentDef) Locked() bool { return d.Pluggable != nil && !*d.Pluggable }
 
 // Registry 编译期 agent 拓扑（只读，并发安全）。
 type Registry struct {
 	bySlug  map[string]*AgentDef
 	order   []string
 	routing *RoutingTable
+	assets  fs.FS             // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
+	packOf  map[string]string // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
 }
 
 // Routing 返回路由注册表（agents.yaml；LoadFS 启动时已通过校验矩阵）。
@@ -75,6 +84,7 @@ func LoadFS(maxDepth int) (*Registry, error) {
 		if err := yaml.Unmarshal(data, &def); err != nil {
 			return fmt.Errorf("解析 %s: %w", p, err)
 		}
+		def.baseDir = "prompts" // 旧 embed 布局：prompt 路径相对 prompts/ 根
 		defs = append(defs, &def)
 		return nil
 	})
@@ -85,6 +95,7 @@ func LoadFS(maxDepth int) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
+	reg.assets = promptsFS
 	// kind=llm 的 prompt 及其 includes 必须存在于内嵌资产（缺失=启动失败）。
 	for slug := range reg.bySlug {
 		def := reg.bySlug[slug]
@@ -180,10 +191,14 @@ func (r *Registry) Get(slug string) (*AgentDef, bool) {
 	return def, ok
 }
 
+// PackOf slug 来源包名（"_shared"=平台级 def；""=未知/旧装配路径）。
+func (r *Registry) PackOf(slug string) string { return r.packOf[slug] }
+
 // Slugs 返回全部 slug（注册顺序）。
 func (r *Registry) Slugs() []string { return r.order }
 
-// Prompt 读取 kind=llm agent 的内嵌 prompt 原文。
+// Prompt 读取 kind=llm agent 的 prompt 原文（主文件 + includes 按序拼接）。
+// 路径解析走 resolveAsset：_shared/ 前缀=根相对，其余相对包目录；逃逸已在加载期校验。
 func (r *Registry) Prompt(slug string) (string, error) {
 	def, ok := r.bySlug[slug]
 	if !ok {
@@ -192,13 +207,21 @@ func (r *Registry) Prompt(slug string) (string, error) {
 	if def.Kind != KindLLM {
 		return "", fmt.Errorf("%s: kind=%s 无 prompt", slug, def.Kind)
 	}
-	data, err := promptsFS.ReadFile(path.Join("prompts", def.PromptFile))
+	main, err := resolveAsset(r.assets, def, def.PromptFile)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", slug, err)
+	}
+	data, err := fs.ReadFile(r.assets, main)
 	if err != nil {
 		return "", fmt.Errorf("读取 prompt %s: %w", def.PromptFile, err)
 	}
 	prompt := string(data)
 	for _, inc := range def.PromptIncludes {
-		idata, err := promptsFS.ReadFile(path.Join("prompts", inc))
+		ip, err := resolveAsset(r.assets, def, inc)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", slug, err)
+		}
+		idata, err := fs.ReadFile(r.assets, ip)
 		if err != nil {
 			return "", fmt.Errorf("读取 prompt include %s: %w", inc, err)
 		}

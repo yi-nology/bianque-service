@@ -5,7 +5,7 @@ kind: llm
 status: active
 temperature: 0.1
 max_iterations: 18
-prompt_file: prompt.md
+prompt_file: _shared/prompts/rootcause-analysis.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
 tools:

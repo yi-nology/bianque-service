@@ -95,3 +95,38 @@ func _cancelsessionMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _hostsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _probehostMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _expertsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listexpertsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _reloadexpertsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _slugMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setexpertenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

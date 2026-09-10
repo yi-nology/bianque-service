@@ -19,6 +19,11 @@ struct SessionView {
     8: string title               (api.json="title")
     9: string final_report        (api.json="final_report")
     10: string trace_id           (api.json="trace_id")
+    // LLM 用量汇总（llm_usage 事件累加列；明细走 SSE 事件流）
+    11: i64 prompt_tokens         (api.json="prompt_tokens")
+    12: i64 completion_tokens     (api.json="completion_tokens")
+    13: i64 llm_calls             (api.json="llm_calls")
+    14: double cost_usd           (api.json="cost_usd")  // 成本估算（conf llm.pricing；未配价=0）
 }
 
 struct StepView {
@@ -28,6 +33,12 @@ struct StepView {
     4: string status              (api.json="status")
     5: string error               (api.json="error")
     6: string report              (api.json="report")  // protocol.Report JSON 串（本步结果；空=未产出）
+    // 调用树（DB bq_case_step 已有列，透出给控制台树形渲染；parent=0 表示顶层环节）
+    7: i64 parent_step_id         (api.json="parent_step_id")
+    8: i32 seq                    (api.json="seq")
+    9: i32 depth                  (api.json="depth")
+    10: string started_at         (api.json="started_at")   // RFC3339；空=未开始
+    11: string finished_at        (api.json="finished_at")  // RFC3339；空=未结束
 }
 
 struct SessionDetailView {
@@ -40,6 +51,11 @@ struct SessionSummaryView {
     2: string case_id             (api.json="case_id")
     3: string status              (api.json="status")
     4: string title               (api.json="title")
+    5: i64 prompt_tokens          (api.json="prompt_tokens")
+    6: i64 completion_tokens      (api.json="completion_tokens")
+    7: i64 llm_calls              (api.json="llm_calls")
+    8: double cost_usd            (api.json="cost_usd")
+    9: string host                (api.json="host")
 }
 
 struct ListSessionsView {
@@ -124,6 +140,57 @@ struct GetCaseReportReq {
 
 struct EmptyResp {}
 
+struct HostProbeReq {
+    1: string host                (api.query="host")
+}
+
+struct HostProbeView {
+    1: bool available             (api.json="available")  // 探测服务可用（ask-ops 启用且 probe_host 工具可达）
+    2: bool local                 (api.json="local")      // host 指向服务本机（采集走本地 subprocess）
+    3: bool reachable             (api.json="reachable")  // SSH 可达
+    4: string reason              (api.json="reason")     // 不可达/不可用原因（可达为空）
+    5: i64 latency_ms             (api.json="latency_ms")
+}
+
+// ── 平台化：专家名册/启停/重载（spec 2026-09-10 §5）──
+
+struct ExpertView {
+    1: string slug                (api.json="slug")
+    2: string name                (api.json="name")
+    3: string pack                (api.json="pack")            // 来源领域包（"_shared"=平台级）
+    4: string layer               (api.json="layer")
+    5: string kind                (api.json="kind")
+    6: string route_priority      (api.json="route_priority")  // 未登记路由为空
+    7: string route_group         (api.json="route_group")
+    8: list<string> route_keywords (api.json="route_keywords")
+    9: list<string> domain        (api.json="domain")
+    10: list<string> symptoms     (api.json="symptoms")
+    11: string route_desc         (api.json="route_desc")
+    12: bool enabled              (api.json="enabled")
+    13: bool locked               (api.json="locked")          // 基座锁定（页面 403）
+    14: map<string, string> extras (api.json="extras")         // ui.yaml extra_fields（卡片增强）
+}
+
+struct ListExpertsView {
+    1: list<ExpertView> experts   (api.json="experts")
+    2: list<string> groups        (api.json="groups")          // route_group 分组清单
+}
+
+struct SetExpertEnabledReq {
+    1: string slug                (api.json="slug")   // 两段式 slug（如 specialists/io-analysis），放 body 避免路径参数段数问题
+    2: bool enabled               (api.json="enabled")
+}
+
+struct ExpertToggleView {
+    1: string slug                (api.json="slug")
+    2: bool enabled               (api.json="enabled")
+}
+
+struct ReloadExpertsView {
+    1: i32 expert_count           (api.json="expert_count")
+    2: list<string> warnings      (api.json="warnings")        // 跨层重复词等非致命警告
+}
+
 service BianqueAPI {
     // 会话列表（最近 20 条）
     ListSessionsView ListSessions() (api.get="/api/v1/sessions")
@@ -151,4 +218,16 @@ service BianqueAPI {
 
     // 案例报告（Markdown 直出——custom handler 体）
     string GetCaseReport(1: GetCaseReportReq req) (api.get="/api/v1/cases/:case_id/report")
+
+    // 目标机连通性预检（创建会话前；经 ask-ops MCP probe_host，继承 ssh config 别名/跳板语义）
+    HostProbeView ProbeHost(1: HostProbeReq req) (api.get="/api/v1/hosts/probe")
+
+    // 专家名册（平台化：领域包元数据+路由元数据+启停态+锁标记）
+    ListExpertsView ListExperts() (api.get="/api/v1/experts")
+
+    // 专家启停（基座返回 403；落库+视图原子换+引擎热替换）
+    ExpertToggleView SetExpertEnabled(1: SetExpertEnabledReq req) (api.post="/api/v1/experts/enabled")
+
+    // 重扫 experts 目录→全量校验→原子热替换；校验失败 400 带逐条清单，旧视图继续服务
+    ReloadExpertsView ReloadExperts() (api.post="/api/v1/experts/reload")
 }

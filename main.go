@@ -158,7 +158,20 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		if err != nil {
 			return nil, err
 		}
-		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas})
+		// 初始插拔视图以 DB 为准（启停状态跨重启持久，spec §4）；残留已卸载 slug 的行顺手清理。
+		toggles, terr := repo.ListExpertToggles(rootCtx, db)
+		if terr != nil {
+			return nil, terr
+		}
+		disabled := map[string]bool{}
+		for _, t := range toggles {
+			if t.Disabled {
+				disabled[t.Slug] = true
+			}
+		}
+		_ = repo.DeleteExpertTogglesNotIn(rootCtx, db, reg.Slugs())
+		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas,
+			Plug: agents.NewPlugboard(reg.Slugs(), disabled)})
 		return warns, nil
 	}()
 	if err != nil {
@@ -242,6 +255,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
 	if err != nil {
 		return fmt.Errorf("意图路由装配失败: %w", err)
+	}
+	if err := intent.SetPlug(snap.Plug); err != nil { // 启动即注入插拔视图（路由各层闸门 + LLM 候选面）
+		return fmt.Errorf("意图路由插拔视图注入失败: %w", err)
 	}
 
 	// NATS 事件外发（可选）：cluster 模式配置 nats.url 时，bq_event 全量镜像到 NATS。
@@ -361,7 +377,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics

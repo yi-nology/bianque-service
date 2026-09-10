@@ -5,6 +5,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
 // 方法体填肉约定：hz update 只增量追加新方法，不覆盖以下已有方法体。
@@ -36,7 +38,9 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 	for i := range list {
 		s := &list[i]
 		resp.Sessions = append(resp.Sessions, &handlers.SessionSummaryView{
-			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title,
+			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
+			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
+			CostUsd: s.CostUSD,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -219,7 +223,14 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 409, "审批单已被决策或已过期（条件更新零行）")
 		return
 	}
-	mw.SuccessResp(c, &handlers.DecideView{Status: req.Decision})
+	// 回真实状态而非回显请求参数：L4 首次批准受理成功但单据仍 pending——回显
+	// req.Decision 会让调用方误以为已 approved，不再发起二次确认，高危单据僵到超时。
+	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.DecideView{Status: a.Status})
 }
 
 // GetCaseReport Markdown 直出（非 JSON 信封）。
@@ -258,4 +269,74 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &handlers.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status})
+}
+
+// ProbeHost .
+// @router /api/v1/hosts/probe [GET]
+func ProbeHost(ctx context.Context, c *app.RequestContext) {
+	var req handlers.HostProbeReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+
+	probe := deps.Hosts.Probe(ctx, req.Host)
+	mw.SuccessResp(c, &handlers.HostProbeView{
+		Available: probe.Available,
+		Local:     probe.Local,
+		Reachable: probe.Reachable,
+		Reason:    probe.Reason,
+		LatencyMs: probe.LatencyMS,
+	})
+}
+
+// ListExperts .
+// @router /api/v1/experts [GET]
+func ListExperts(ctx context.Context, c *app.RequestContext) {
+	rows, groups, err := deps.Experts.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &handlers.ListExpertsView{Groups: groups}
+	for i := range rows {
+		resp.Experts = append(resp.Experts, toExpertView(rows[i]))
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// SetExpertEnabled .
+// @router /api/v1/experts/:slug/enabled [POST]
+func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetExpertEnabledReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous" // 鉴权关闭（Phase② 兼容）时无身份可取
+	}
+	if err := deps.Experts.SetEnabled(ctx, req.Slug, req.Enabled, operator); err != nil {
+		if errors.Is(err, service.ErrLocked) {
+			mw.ErrorResp(c, 403, "该专家为链路基座/安全红线，不允许停用")
+			return
+		}
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.ExpertToggleView{Slug: req.Slug, Enabled: req.Enabled})
+}
+
+// ReloadExperts .
+// @router /api/v1/experts/reload [POST]
+func ReloadExperts(ctx context.Context, c *app.RequestContext) {
+	warns, err := deps.Experts.Reload(ctx)
+	if err != nil {
+		// 校验失败 400 + 逐条清单；旧专家视图继续服务（spec §7）
+		mw.ErrorResp(c, 400, "重载失败（旧视图继续服务）: "+err.Error())
+		return
+	}
+	snap := deps.Experts.Count()
+	mw.SuccessResp(c, &handlers.ReloadExpertsView{ExpertCount: int32(snap), Warnings: warns})
 }

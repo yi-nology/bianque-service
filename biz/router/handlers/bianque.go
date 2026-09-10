@@ -21,6 +21,10 @@ func Register(r *server.Hertz) {
 		_api := root.Group("/api", _apiMw()...)
 		{
 			_v1 := _api.Group("/v1", _v1Mw()...)
+			_v1.GET("/experts", append(_listexpertsMw(), handlers.ListExperts)...)
+			_experts := _v1.Group("/experts", _expertsMw()...)
+			_experts.POST("/enabled", append(_setexpertenabledMw(), handlers.SetExpertEnabled)...)
+			_experts.POST("/reload", append(_reloadexpertsMw(), handlers.ReloadExperts)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), handlers.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), handlers.GetSession)...)
@@ -41,6 +45,10 @@ func Register(r *server.Hertz) {
 					_case_id := _cases.Group("/:case_id", _case_idMw()...)
 					_case_id.GET("/report", append(_getcasereportMw(), handlers.GetCaseReport)...)
 				}
+			}
+			{
+				_hosts := _v1.Group("/hosts", _hostsMw()...)
+				_hosts.GET("/probe", append(_probehostMw(), handlers.ProbeHost)...)
 			}
 		}
 	}

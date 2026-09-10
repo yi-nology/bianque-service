@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 )
 
@@ -64,8 +65,7 @@ func NewExpertSvc(db *gorm.DB, bus *eventbus.Bus, store *agents.SnapshotStore, e
 func (s *ExpertSvc) SetRebuild(fn func(*agents.Snapshot) error) { s.rebuild = fn }
 
 // List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记。排序（包名, slug）稳定。
-func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, error) {
-	snap := s.store.Load()
+func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, error) {	snap := s.store.Load()
 	if snap == nil {
 		return nil, nil, fmt.Errorf("引擎快照未就绪")
 	}
@@ -112,7 +112,7 @@ func (s *ExpertSvc) SetEnabled(ctx context.Context, slug string, enabled bool, o
 	}
 	def, ok := snap.Reg.Get(slug)
 	if !ok {
-		return fmt.Errorf("未注册的专家: %s", slug)
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("未注册的专家: %s", slug)) // 404 业务错误（mw.Fail 直映 HTTPCode）
 	}
 	if def.Locked() {
 		return ErrLocked
@@ -157,6 +157,15 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, error) {
 // listToggles 当前插拔行（测试与漂移断言用）。
 func (s *ExpertSvc) listToggles() ([]model.ExpertToggle, error) {
 	return repo.ListExpertToggles(context.Background(), s.db)
+}
+
+// Count 当前注册专家数（reload 响应回显用）。
+func (s *ExpertSvc) Count() int {
+	snap := s.store.Load()
+	if snap == nil {
+		return 0
+	}
+	return len(snap.Reg.Slugs())
 }
 
 // swapPlugLocked 以 DB 为准重建 Plugboard 并整体换快照（须持 mu）。

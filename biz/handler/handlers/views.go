@@ -6,20 +6,25 @@ import (
 
 	handlers "git.enjoye.top/enjoydream/bianque/biz/model/handlers"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
 func toSessionView(s *model.Session) *handlers.SessionView {
 	return &handlers.SessionView{
-		SessionID:   s.SessionID,
-		CaseID:      s.CaseID,
-		Owner:       s.Owner,
-		Entry:       s.Entry,
-		Host:        s.Host,
-		Status:      s.Status,
-		CurrentStep: s.CurrentStep,
-		Title:       s.Title,
-		FinalReport: s.FinalReport,
-		TraceID:     s.TraceID,
+		SessionID:        s.SessionID,
+		CaseID:           s.CaseID,
+		Owner:            s.Owner,
+		Entry:            s.Entry,
+		Host:             s.Host,
+		Status:           s.Status,
+		CurrentStep:      s.CurrentStep,
+		Title:            s.Title,
+		FinalReport:      s.FinalReport,
+		TraceID:          s.TraceID,
+		PromptTokens:     s.PromptTokens,
+		CompletionTokens: s.CompletionTokens,
+		LlmCalls:         s.LLMCalls,
+		CostUsd:          s.CostUSD,
 	}
 }
 
@@ -27,13 +32,22 @@ func toStepViews(steps []model.CaseStep) []*handlers.StepView {
 	out := make([]*handlers.StepView, 0, len(steps))
 	for i := range steps {
 		st := &steps[i]
+		parent := int64(0) // 0 = 顶层环节
+		if st.ParentStepID != nil {
+			parent = int64(*st.ParentStepID)
+		}
 		out = append(out, &handlers.StepView{
-			ID:        int64(st.ID),
-			AgentSlug: st.AgentSlug,
-			StepType:  st.StepType,
-			Status:    st.Status,
-			Error:     st.Error,
-			Report:    string(st.ReportJSON), // protocol.Report JSON 串；空=未产出
+			ID:           int64(st.ID),
+			AgentSlug:    st.AgentSlug,
+			StepType:     st.StepType,
+			Status:       st.Status,
+			Error:        st.Error,
+			Report:       string(st.ReportJSON), // protocol.Report JSON 串；空=未产出
+			ParentStepID: parent,
+			Seq:          int32(st.Seq),
+			Depth:        int32(st.Depth),
+			StartedAt:    optTimeString(st.StartedAt),
+			FinishedAt:   optTimeString(st.FinishedAt),
 		})
 	}
 	return out
@@ -64,4 +78,32 @@ func optTime(t *time.Time) *string {
 	}
 	s := t.Format(time.RFC3339)
 	return &s
+}
+
+// optTimeString 可空时间 → RFC3339 串（nil 返回空串；StepView 起止时间用）。
+func optTimeString(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339)
+}
+
+// toExpertView 名册行 → thrift 视图（spec 2026-09-10 §5）。
+func toExpertView(r service.ExpertRow) *handlers.ExpertView {
+	return &handlers.ExpertView{
+		Slug:          r.Slug,
+		Name:          r.Name,
+		Pack:          r.Pack,
+		Layer:         r.Layer,
+		Kind:          r.Kind,
+		RoutePriority: r.Priority,
+		RouteGroup:    r.Group,
+		RouteKeywords: r.Keywords,
+		Domain:        r.Domain,
+		Symptoms:      r.Symptoms,
+		RouteDesc:     r.RouteDesc,
+		Enabled:       r.Enabled,
+		Locked:        r.Locked,
+		Extras:        r.Extras,
+	}
 }

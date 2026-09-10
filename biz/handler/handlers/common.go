@@ -19,6 +19,8 @@ type Deps struct {
 	DB        *gorm.DB
 	Sessions  *service.SessionSvc
 	Approvals *service.ApprovalSvc
+	Hosts     *service.HostSvc
+	Experts   *service.ExpertSvc
 	Bus       *eventbus.Bus
 	Log       logx.Logger
 }

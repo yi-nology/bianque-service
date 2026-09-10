@@ -135,3 +135,28 @@ func _setexpertskillsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _listmcpMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _skillsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listskillsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setskillmodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getskillcontentMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

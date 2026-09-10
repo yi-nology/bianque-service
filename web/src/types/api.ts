@@ -144,3 +144,33 @@ export interface ReloadExpertsResult {
   expert_count: number;
   warnings?: string[];
 }
+
+// ── 平台化：技能 / MCP 资产盘点（独立管理页）──
+export interface SkillView {
+  name: string;
+  description: string;
+  mode: 'static' | 'on_demand' | string;
+  source: string; // 来源领域包或 _shared
+  used_by: string[];
+}
+
+export interface ListSkillsResult {
+  skills: SkillView[];
+}
+
+export interface SkillModeResult {
+  name: string;
+  mode: string;
+}
+
+export interface McpServerView {
+  name: string;
+  command: string;
+  enabled: boolean;
+  tools: string[];
+  granted_by: string[];
+}
+
+export interface ListMcpResult {
+  servers: McpServerView[];
+}

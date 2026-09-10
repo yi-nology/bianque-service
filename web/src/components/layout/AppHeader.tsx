@@ -11,8 +11,8 @@ export function AppHeader({
   onViewChange,
   onOpenAuth,
 }: {
-  view: 'sessions' | 'experts';
-  onViewChange: (v: 'sessions' | 'experts') => void;
+  view: 'sessions' | 'experts' | 'skills' | 'mcp';
+  onViewChange: (v: 'sessions' | 'experts' | 'skills' | 'mcp') => void;
   onOpenAuth: () => void;
 }) {
   const connected = useSessionStore((s) => s.connected);
@@ -47,10 +47,12 @@ export function AppHeader({
         <Segmented
           size="small"
           value={view}
-          onChange={(v) => onViewChange(v as 'sessions' | 'experts')}
+          onChange={(v) => onViewChange(v as 'sessions' | 'experts' | 'skills' | 'mcp')}
           options={[
             { label: '会话', value: 'sessions' },
             { label: '专家', value: 'experts' },
+            { label: '技能', value: 'skills' },
+            { label: 'MCP', value: 'mcp' },
           ]}
         />
         <Badge

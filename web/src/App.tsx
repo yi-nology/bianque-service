@@ -14,6 +14,8 @@ import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { BianqueEmpty } from './components/shared/BianqueEmpty';
+import { McpView } from './components/mcp/McpView';
+import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
 import { useSessionEvents } from './hooks/useSessionEvents';
@@ -33,7 +35,7 @@ export default function App() {
   const refreshSessions = useSessionStore((s) => s.refreshSessions);
   const [authOpen, setAuthOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [view, setView] = useState<'sessions' | 'experts'>('sessions');
+  const [view, setView] = useState<'sessions' | 'experts' | 'skills' | 'mcp'>('sessions');
 
   useSessionEvents(selectedId);
   const { refresh } = useSessionPolling();
@@ -86,6 +88,10 @@ export default function App() {
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {view === 'experts' ? (
             <ExpertsView />
+          ) : view === 'skills' ? (
+            <SkillsView />
+          ) : view === 'mcp' ? (
+            <McpView />
           ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty

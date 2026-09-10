@@ -16,7 +16,9 @@ import (
 type SkillMeta struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	Mode        string `json:"mode"` // static（默认，全文注入）| on_demand（决策式：目录+use_skill 按需加载）
+	Mode        string `json:"mode"`  // static（默认，全文注入）| on_demand（决策式：目录+use_skill 按需加载）
+	Source      string `json:"source"` // 来源（领域包名或 _shared）
+	Path        string `json:"-"`      // SKILL.md 相对路径（mode 切换写回用；不外发）
 }
 
 const (
@@ -32,6 +34,7 @@ type entry struct {
 	full string
 	body string
 	meta SkillMeta
+	path string // SKILL.md 相对路径
 }
 
 // Library 技能库（只读；内容 + 元数据）。
@@ -43,6 +46,10 @@ type Library struct {
 // `<包>/skills/<名>/SKILL.md`（包自带）。名字取目录名，全局唯一。
 func LoadFromFS(fsys fs.FS) (*Library, error) {
 	lib := &Library{byName: map[string]entry{}}
+	// sourceOf 前缀 → 来源名（_shared/skills → _shared；<包>/skills → <包>）。
+	sourceOf := func(prefix string) string {
+		return strings.TrimSuffix(prefix, "/skills")
+	}
 	collect := func(prefix string) error {
 		sub, err := fs.ReadDir(fsys, prefix)
 		if err != nil {
@@ -65,7 +72,9 @@ func LoadFromFS(fsys fs.FS) (*Library, error) {
 			if err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
-			lib.byName[name] = entry{full: string(data), body: body, meta: meta}
+			meta.Source = sourceOf(prefix)
+			meta.Path = p
+			lib.byName[name] = entry{full: string(data), body: body, meta: meta, path: p}
 		}
 		return nil
 	}

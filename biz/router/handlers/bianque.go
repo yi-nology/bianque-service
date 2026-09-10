@@ -26,6 +26,7 @@ func Register(r *server.Hertz) {
 			_experts.POST("/enabled", append(_setexpertenabledMw(), handlers.SetExpertEnabled)...)
 			_experts.POST("/reload", append(_reloadexpertsMw(), handlers.ReloadExperts)...)
 			_experts.POST("/skills", append(_setexpertskillsMw(), handlers.SetExpertSkills)...)
+			_v1.GET("/mcp", append(_listmcpMw(), handlers.ListMcp)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), handlers.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), handlers.GetSession)...)
@@ -34,6 +35,10 @@ func Register(r *server.Hertz) {
 			_session_id.GET("/events", append(_getsessioneventsMw(), handlers.GetSessionEvents)...)
 			_session_id.POST("/input", append(_injectinputMw(), handlers.InjectInput)...)
 			_v1.POST("/sessions", append(_createsessionMw(), handlers.CreateSession)...)
+			_v1.GET("/skills", append(_listskillsMw(), handlers.ListSkills)...)
+			_skills := _v1.Group("/skills", _skillsMw()...)
+			_skills.GET("/content", append(_getskillcontentMw(), handlers.GetSkillContent)...)
+			_skills.POST("/mode", append(_setskillmodeMw(), handlers.SetSkillMode)...)
 			{
 				_approvals := _v1.Group("/approvals", _approvalsMw()...)
 				_approvals.GET("/:approval_id", append(_getapprovalMw(), handlers.GetApproval)...)

@@ -21,6 +21,7 @@ type Deps struct {
 	Approvals *service.ApprovalSvc
 	Hosts     *service.HostSvc
 	Experts   *service.ExpertSvc
+	Inventory *service.InventorySvc
 	Bus       *eventbus.Bus
 	Log       logx.Logger
 }

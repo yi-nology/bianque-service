@@ -1,0 +1,218 @@
+// 资产盘点服务（平台化）：技能独立管理 + MCP 工具底座清单。
+// 技能：名册（元数据+被引用专家）+ mode 切换（写回 SKILL.md frontmatter——文件管定义，
+// 页面触发写文件后自动 reload 热生效）。MCP：只读清单（conf 配置 + Pool 懒建连列工具 +
+// 授予关系反查）；运行时启停不做（agentkit Pool 无断连 API，启停仍走配置重启——页面明示）。
+package service
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
+)
+
+// SkillRow 技能名册行。
+type SkillRow struct {
+	Name        string
+	Description string
+	Mode        string
+	Source      string // 来源（领域包名或 _shared）
+	UsedBy      []string
+	Path        string // SKILL.md 相对路径（内部写回用）
+}
+
+// McpRow MCP server 清单行。
+type McpRow struct {
+	Name      string
+	Command   string
+	Enabled   bool
+	ToolNames []string
+	GrantedBy []string // 授予该 server 的专家（def.Tools 反查）
+}
+
+// InventorySvc 资产盘点（只读为主；唯一写操作=技能 mode 切换写回文件）。
+type InventorySvc struct {
+	store      *agents.SnapshotStore
+	pool       *agentkitmcp.Pool        // 启用时构建（可能 nil）
+	mcpServers map[string]conf.MCPServer // 配置全集（含 disabled）
+	expertsDir string
+	reload     func() error // main 注入（ExpertSvc.Reload 同款；mode 写回后热生效）
+}
+
+// NewInventorySvc 构造。
+func NewInventorySvc(store *agents.SnapshotStore, pool *agentkitmcp.Pool,
+	mcpServers map[string]conf.MCPServer, expertsDir string) *InventorySvc {
+	return &InventorySvc{store: store, pool: pool, mcpServers: mcpServers, expertsDir: expertsDir}
+}
+
+// SetReload 注入 reload 钩子（mode 写回后触发引擎热替换）。
+func (s *InventorySvc) SetReload(fn func() error) { s.reload = fn }
+
+// Skills 技能名册：库元数据 + 被引用专家反查（含页面挂摘覆盖的引用）。
+func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
+	snap := s.store.Load()
+	if snap == nil || snap.Skills == nil {
+		return nil, fmt.Errorf("引擎快照未就绪")
+	}
+	usedBy := map[string][]string{}
+	for _, slug := range snap.Reg.Slugs() {
+		def, _ := snap.Reg.Get(slug)
+		names := def.Skills
+		if snap.SkillsOverride != nil {
+			if list, ok := snap.SkillsOverride[slug]; ok {
+				names = list // 页面覆盖也算"被引用"
+			}
+		}
+		for _, n := range names {
+			usedBy[n] = append(usedBy[n], slug)
+		}
+	}
+	var out []SkillRow
+	for _, name := range snap.Skills.Names() {
+		meta := snap.Skills.Describe(name)
+		refs := usedBy[name]
+		sort.Strings(refs)
+		out = append(out, SkillRow{
+			Name: name, Description: meta.Description, Mode: meta.Mode,
+			Source: meta.Source, UsedBy: refs, Path: meta.Path,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// SkillContent 技能全文（查看用）。
+func (s *InventorySvc) SkillContent(name string) (string, error) {
+	snap := s.store.Load()
+	if snap == nil || snap.Skills == nil {
+		return "", fmt.Errorf("引擎快照未就绪")
+	}
+	content, ok := snap.Skills.Get(name)
+	if !ok {
+		return "", fmt.Errorf("技能 %q 不存在", name)
+	}
+	return content, nil
+}
+
+// SetSkillMode 切换注入模式（static|on_demand）：写回 SKILL.md frontmatter → 自动 reload。
+// 只读文件系统/写失败明确报错（定义层变更，不做 DB 覆盖）。
+func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode string) error {
+	if mode != skills.ModeStatic && mode != skills.ModeOnDemand {
+		return fmt.Errorf("mode 非法 %q（static|on_demand）", mode)
+	}
+	snap := s.store.Load()
+	if snap == nil || snap.Skills == nil {
+		return fmt.Errorf("引擎快照未就绪")
+	}
+	meta := snap.Skills.Describe(name)
+	if meta.Path == "" {
+		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
+	}
+	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
+	}
+	updated, err := rewriteFrontmatterMode(string(raw), mode)
+	if err != nil {
+		return fmt.Errorf("%s: %w", meta.Path, err)
+	}
+	if err := os.WriteFile(abs, []byte(updated), 0o644); err != nil {
+		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
+	}
+	if s.reload != nil {
+		if err := s.reload(); err != nil {
+			return fmt.Errorf("mode 已写入但重载失败（下次 reload 生效）: %w", err)
+		}
+	}
+	return nil
+}
+
+// rewriteFrontmatterMode 替换 frontmatter 里的 mode 行（无则插在 description 行后；
+// 无 frontmatter = 不支持，报错）。skills 包 parseFrontmatter 对非法 mode fail-fast，
+// 写坏会被 reload 拦下（旧视图继续服务）。
+func rewriteFrontmatterMode(content, mode string) (string, error) {
+	if !strings.HasPrefix(content, "---") {
+		return "", fmt.Errorf("SKILL.md 无 frontmatter，无法切换 mode")
+	}
+	lines := strings.Split(content, "\n")
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return "", fmt.Errorf("frontmatter 未闭合")
+	}
+	replaced := false
+	for i := 1; i < end; i++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "mode:") {
+			lines[i] = "mode: " + mode
+			replaced = true
+		}
+	}
+	if !replaced {
+		insert := end
+		for i := 1; i < end; i++ {
+			if strings.HasPrefix(strings.TrimSpace(lines[i]), "description:") {
+				insert = i + 1
+			}
+		}
+		lines = append(lines[:insert], append([]string{"mode: " + mode}, lines[insert:]...)...)
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// MCPServers MCP 工具底座清单（只读）：conf 配置 + 池内可达性 + 工具列举 + 授予关系。
+// enabled server 懒建连列工具（失败=空表，不阻塞清单）；运行时启停不做（Pool 无断连
+// API——启停仍走配置重启，页面明示）。
+func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
+	snap := s.store.Load()
+	if snap == nil {
+		return nil, fmt.Errorf("引擎快照未就绪")
+	}
+	granted := map[string][]string{}
+	for _, slug := range snap.Reg.Slugs() {
+		def, _ := snap.Reg.Get(slug)
+		for _, g := range def.Tools {
+			granted[g.Server] = append(granted[g.Server], slug)
+		}
+	}
+	names := make([]string, 0, len(s.mcpServers))
+	for n := range s.mcpServers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []McpRow
+	for _, n := range names {
+		cfg := s.mcpServers[n]
+		row := McpRow{
+			Name: n, Command: strings.Join(cfg.Command, " "), Enabled: cfg.IsEnabled(),
+			GrantedBy: granted[n],
+		}
+		if row.Enabled && s.pool != nil {
+			tools, err := s.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: n}}) // Allow 空=全量
+			if err == nil {
+				for _, t := range tools {
+					if info, ierr := t.Info(ctx); ierr == nil {
+						row.ToolNames = append(row.ToolNames, info.Name)
+					}
+				}
+			}
+		}
+		sort.Strings(row.ToolNames)
+		sort.Strings(row.GrantedBy)
+		out = append(out, row)
+	}
+	return out, nil
+}
+

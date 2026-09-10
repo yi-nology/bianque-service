@@ -207,6 +207,51 @@ struct ExpertToggleView {
     2: bool enabled               (api.json="enabled")
 }
 
+// ── 平台化：技能 / MCP 资产盘点（独立管理页）──
+
+struct SkillView {
+    1: string name        (api.json="name")
+    2: string description (api.json="description")
+    3: string mode        (api.json="mode")        // static|on_demand
+    4: string source      (api.json="source")      // 来源领域包或 _shared
+    5: list<string> used_by (api.json="used_by")   // 引用该技能的专家
+}
+
+struct ListSkillsView {
+    1: list<SkillView> skills (api.json="skills")
+}
+
+struct SetSkillModeReq {
+    1: string name (api.json="name")
+    2: string mode (api.json="mode") // static|on_demand
+}
+
+struct SkillModeView {
+    1: string name (api.json="name")
+    2: string mode (api.json="mode")
+}
+
+struct GetSkillContentReq {
+    1: string name (api.query="name")
+}
+
+struct SkillContentView {
+    1: string name    (api.json="name")
+    2: string content (api.json="content")
+}
+
+struct McpServerView {
+    1: string name        (api.json="name")
+    2: string command     (api.json="command")
+    3: bool enabled       (api.json="enabled")
+    4: list<string> tools (api.json="tools")
+    5: list<string> granted_by (api.json="granted_by") // 授予该 server 的专家
+}
+
+struct ListMcpView {
+    1: list<McpServerView> servers (api.json="servers")
+}
+
 struct ReloadExpertsView {
     1: i32 expert_count           (api.json="expert_count")
     2: list<string> warnings      (api.json="warnings")        // 跨层重复词等非致命警告
@@ -254,4 +299,16 @@ service BianqueAPI {
 
     // 技能挂摘（页面运行时组合专家：覆盖集写 DB，立即生效；reset=true 回文件基座）
     ExpertSkillsView SetExpertSkills(1: SetExpertSkillsReq req) (api.post="/api/v1/experts/skills")
+
+    // 技能名册（独立管理：元数据+mode+来源+被引用专家）
+    ListSkillsView ListSkills() (api.get="/api/v1/skills")
+
+    // 技能注入模式切换（写回 SKILL.md frontmatter + 自动重载）
+    SkillModeView SetSkillMode(1: SetSkillModeReq req) (api.post="/api/v1/skills/mode")
+
+    // 技能全文查看
+    SkillContentView GetSkillContent(1: GetSkillContentReq req) (api.get="/api/v1/skills/content")
+
+    // MCP 工具底座清单（配置+工具+授予关系；只读——启停走配置重启）
+    ListMcpView ListMcp() (api.get="/api/v1/mcp")
 }

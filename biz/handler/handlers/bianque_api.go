@@ -367,3 +367,81 @@ func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
 	skills, overridden := deps.Experts.EffectiveSkills(req.Slug)
 	mw.SuccessResp(c, &handlers.ExpertSkillsView{Slug: req.Slug, Skills: skills, Overridden: overridden})
 }
+
+// ListSkills .
+// @router /api/v1/skills [GET]
+func ListSkills(ctx context.Context, c *app.RequestContext) {
+	rows, err := deps.Inventory.Skills(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &handlers.ListSkillsView{}
+	for _, r := range rows {
+		ub := r.UsedBy
+		if ub == nil {
+			ub = []string{}
+		}
+		resp.Skills = append(resp.Skills, &handlers.SkillView{
+			Name: r.Name, Description: r.Description, Mode: r.Mode,
+			Source: r.Source, UsedBy: ub,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// SetSkillMode .
+// @router /api/v1/skills/mode [POST]
+func SetSkillMode(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetSkillModeReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	if err := deps.Inventory.SetSkillMode(ctx, req.Name, req.Mode); err != nil {
+		mw.ErrorResp(c, 400, err.Error())
+		return
+	}
+	mw.SuccessResp(c, &handlers.SkillModeView{Name: req.Name, Mode: req.Mode})
+}
+
+// GetSkillContent .
+// @router /api/v1/skills/content [GET]
+func GetSkillContent(ctx context.Context, c *app.RequestContext) {
+	var req handlers.GetSkillContentReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	content, err := deps.Inventory.SkillContent(req.Name)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.SkillContentView{Name: req.Name, Content: content})
+}
+
+// ListMcp .
+// @router /api/v1/mcp [GET]
+func ListMcp(ctx context.Context, c *app.RequestContext) {
+	rows, err := deps.Inventory.MCPServers(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &handlers.ListMcpView{}
+	for _, r := range rows {
+		tn, gb := r.ToolNames, r.GrantedBy
+		if tn == nil {
+			tn = []string{}
+		}
+		if gb == nil {
+			gb = []string{}
+		}
+		resp.Servers = append(resp.Servers, &handlers.McpServerView{
+			Name: r.Name, Command: r.Command, Enabled: r.Enabled,
+			Tools: tn, GrantedBy: gb,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}

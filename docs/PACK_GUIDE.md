@@ -84,6 +84,10 @@ _shared/skills/                 # 平台共享技能（如 diagnosis-sop 通用 
   - `static`（默认）：引用技能全文拼进系统提示——SOP/流程型技能适用
   - `on_demand`：系统提示只注入**技能清单**（名+描述），LLM 判断任务相关后经 `use_skill`
     工具按需取全文——检测/参考型技能适用，技能多/大时不撑爆系统提示（agentkit 渐进披露）
+- **独立管理页**：控制台「技能」Tab——名册（mode/来源/被引用专家）+ mode 切换
+  （写回 SKILL.md frontmatter + 自动重载）+ 全文查看；API：`GET /api/v1/skills`、
+  `POST /api/v1/skills/mode`。MCP 工具底座：「MCP」Tab 只读清单（命令/enabled/工具/授予
+  关系；`GET /api/v1/mcp`）——运行时启停不做（Pool 无断连 API），启停走配置重启。
 
 ## 5. 硬性校验（配错 = 启动/重载失败，错误清单逐条定位）
 

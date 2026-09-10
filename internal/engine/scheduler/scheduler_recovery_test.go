@@ -213,7 +213,7 @@ func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {
 		}
 		if err := f.db.Create(&model.Event{
 			SessionID: id, CaseID: "dead-owner", Type: "session_created", Level: "info",
-			Payload: repo.MustPayload(map[string]any{"entry": "incident"}),
+			Payload:   repo.MustPayload(map[string]any{"entry": "incident"}),
 			CreatedAt: time.Now().Add(-silent),
 		}).Error; err != nil {
 			t.Fatal(err)

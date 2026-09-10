@@ -3,6 +3,18 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-10 · 批次四：技能正文编辑器 + MCP 清单提速 + MCP 运行时启停
+
+背景：收尾技能/MCP 管理页。技能页全文 Drawer 从只读升级为可编辑；MCP 清单去掉懒建连的性能坑；此前「运行时启停不做（agentkit Pool 无断连 API）」的决定翻案——不改 Pool 进程模型，把启停落在派发面上。
+
+### Added（新增）
+- **技能正文编辑器**：控制台技能页全文 Drawer 可编辑（frontmatter 平台保留，编辑器只提交正文）；`POST /api/v1/skills/content` 服务端按技能名围栏定位正文段——围栏替换正文 + 自动 reload 热生效。
+- **MCP server 运行时启停（工具底座页面级管控）**：有效状态 = 配置启用 ∧ 运行时未禁用（两者取与）。禁用=派发时该 server 工具不可见（Runner `toolsFor` 剔除其授予，agent 会话内如实降级告知、环节不失败），**Pool 进程不杀**（零流量闲置；agentkit 无断连 API，进程模型不动）。新表 `bq_mcp_toggle`（server 主键，落库跨重启，启动以 DB 为准构建禁用集）；`Snapshot.MCPDisabled` 随快照热替换（Store 继承兜底，与技能库同哲学）；审计事件 `mcp_toggled` 落 bq_event 台账。conf 层 `enabled: false` 仍是硬关——运行时不可启用（400 明示「请改配置重启」）；未配置 server 404。API：`POST /api/v1/mcp/enabled` `{name,enabled}`；`GET /api/v1/mcp` 加 `overridden` 字段（配置启用但被运行时禁用）。控制台 MCP 页：server 卡片启停 Switch（conf 禁用的锁定不可开）+ 禁用二次确认（明示「工具即刻不可见、进程保留」）+ 状态 Tag 三态（已启用/运行时禁用/已禁用）。视图重建单一来源：`ExpertSvc.Resync` 导出（以 DB 为准重建插拔/技能覆盖/MCP 禁用三视图并热替换），InventorySvc 启停后共用同一重建路径，不双写。
+- **e2e P8 管理 API 七断言 + P8+ MCP 启停四断言**（禁用受理/overridden 标记/未配置 404/重新启用）。全量 PASS=88 FAIL=0。
+
+### Changed（变更）
+- **MCP 清单工具列改授予关系推导**：`GET /api/v1/mcp` 不再经 Pool.Tools 懒建连——慢 server 曾拖住清单 30s+ 且占锁；工具列现由专家 `tools` 授予关系推导（allow 空=全部工具）。
+
 ## [Phase③] - 2026-09-10 · 平台化批次：专家可插拔体系（外置领域包 + 页面启停 + 通用诊断平台化）
 
 背景：把 bianque 从「自带专家天团的产品」升级为「通用诊断平台」——专家=外置内容包（experts/ 领域包目录，二进制零专家），平台核心=引擎+控制台+工具底座。后续 k8s/MySQL 等领域以包接入（放包 + 挂 MCP 工具），平台代码零改动。设计 spec：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`（含两轮代码级审查修正），实施计划与验收：`docs/superpowers/plans/2026-09-10-pluggable-experts.md`。

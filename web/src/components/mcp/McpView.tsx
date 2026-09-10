@@ -1,5 +1,6 @@
-// MCP 工具底座管理页（只读 v1）：server 清单（命令/enabled/工具列表/授予关系）。
-// 运行时启停不做（agentkit Pool 无断连 API）——启停仍走配置重启，页面明示。
+// MCP 工具底座管理页：server 清单（命令/enabled/工具列表/授予关系）+ 运行时启停。
+// 启停语义：禁用=派发时工具不可见（Pool 进程保留，agentkit 无断连 API）；
+// conf 层 enabled=false 是硬关，运行时不可启用（需改配置重启）。
 import { App as AntApp, Alert, Card, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import * as invApi from '../../api/inventory';

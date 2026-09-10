@@ -1,8 +1,10 @@
 // 终态处理报告：Markdown 渲染（remark-gfm 支持表格）+ 一键复制原文（IM 分享）。
+// animate=true（实况追完一轮、报告刚到达）时打字机逐字揭示；回放/刷新秒出全文。
 import { App as AntApp, Button, Card } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { useTypewriter } from '../../hooks/useTypewriter';
 
 async function copyText(text: string): Promise<void> {
   try {
@@ -20,8 +22,9 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-export function ReportCard({ markdown }: { markdown: string }) {
+export function ReportCard({ markdown, animate }: { markdown: string; animate?: boolean }) {
   const { message } = AntApp.useApp();
+  const { text, typing } = useTypewriter(markdown, animate === true);
   return (
     <Card
       size="small"
@@ -38,8 +41,9 @@ export function ReportCard({ markdown }: { markdown: string }) {
         </Button>
       }
     >
-      <div className="report-md">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+      {/* 复制永远给全文；揭示未完成时容器挂 typing 类，行尾光标由 CSS ::after 接管（react-markdown 不渲染内联 HTML） */}
+      <div className={typing ? 'report-md report-md-typing' : 'report-md'}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
       </div>
     </Card>
   );

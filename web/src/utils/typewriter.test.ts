@@ -20,8 +20,8 @@ describe('typingCps', () => {
 });
 
 describe('advance', () => {
-  it('按 cps × 时长匀速推进', () => {
-    expect(advance(0, 100, 500, Infinity)).toBeCloseTo(50, 5);
+  it('按 cps × 时长匀速推进（钳制窗口内）', () => {
+    expect(advance(0, 100, 100, Infinity)).toBeCloseTo(10, 5);
   });
 
   it('封顶于 limit；limit≤0 直接归零', () => {

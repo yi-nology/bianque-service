@@ -28,6 +28,9 @@ function capEvents(next: WireEvent[]): WireEvent[] {
   const anchors = next.slice(0, overflow).filter((e) => ANCHOR_TYPES.has(e.type));
   return anchors.length > 0 ? [...anchors, ...next.slice(overflow)] : next.slice(overflow);
 }
+
+// 终态词表：进入终态即告别实况观看（打字机只在实况追完一轮后到达的报告上启用，回放秒出）。
+const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 // 详情重拉合并窗口：一批并发事件只触发一次 GET /sessions/:id。
 const REFETCH_DEBOUNCE_MS = 200;
 
@@ -45,6 +48,8 @@ interface SessionState {
   needsReview: boolean; // 处置验证未通过（session_finished needs_review）——链路完成但结果待人工复核
   usage: UsageTally; // 事件账本：llm_usage 事件纯增量累计（与事件窗口解耦，回放重建）
   serverUsage: UsageTally | null; // 服务端账本：详情回包的汇总列独立记账；展示层 displayUsage 取 max，两源相加会重复计费
+  liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
+  reportLive: boolean; // 报告到达瞬间的实况快照：true 时报告卡启用打字机揭示（回放/刷新秒出）
 
   setSessions(list: SessionSummary[]): void;
   refreshSessions(): void;
@@ -61,22 +66,25 @@ let refetchTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useSessionStore = create<SessionState>((set, get) => {
   // 详情落库 + 报告联动：succeeded 且有 case_id 时拉渲染版 Markdown。
+  // wasLive 在覆盖 liveWatch 前快照：终态回包本身会把它翻 false，报告联动要的是"翻之前在不在场"。
   function applyDetail(d: SessionDetail): void {
+    const wasLive = get().liveWatch;
     set((s) => ({
       session: d.session,
       steps: d.steps,
+      liveWatch: !TERMINAL_STATUSES.has(d.session.status),
       // 服务端汇总独立记账（覆盖式：最新回包即权威），不并入事件账本——回放事件会在事件账本里再记一遍
       serverUsage: sessionUsageTally(d.session),
     }));
     if (d.session.status === 'succeeded' && d.session.case_id && get().report === null) {
-      void fetchReport(d.session.case_id);
+      void fetchReport(d.session.case_id, wasLive);
     }
   }
 
-  async function fetchReport(caseId: string): Promise<void> {
+  async function fetchReport(caseId: string, live: boolean): Promise<void> {
     try {
       const md = await reportsApi.getCaseReport(caseId);
-      if (get().session?.case_id === caseId) set({ report: md });
+      if (get().session?.case_id === caseId) set({ report: md, reportLive: live });
     } catch {
       // 置回 null（而非 ''）：保留"未拉取"语义，下次 applyDetail 可重试，避免终态会话永远拉不到报告
       if (get().session?.case_id === caseId) set({ report: null });
@@ -130,6 +138,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
     needsReview: false,
     usage: emptyUsage(),
     serverUsage: null,
+    liveWatch: false,
+    reportLive: false,
 
     setSessions: (sessions) => set({ sessions }),
 
@@ -162,6 +172,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
         needsReview: false,
         usage: emptyUsage(),
         serverUsage: null,
+        liveWatch: false,
+        reportLive: false,
       });
       if (!id) return;
       fetchDetail(id);
@@ -213,7 +225,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         case 'session_created':
           // 新一轮编排开始（多轮续跑）：上一轮报告卡作废（否则终态后仍挂旧报告），
           // 详情重拉把状态从终态切回 created/running；等待响应指示同步解除。
-          set({ report: null, awaitingReply: false });
+          set({ report: null, awaitingReply: false, reportLive: false });
           refetchDetail();
           break;
         case 'approval_requested':

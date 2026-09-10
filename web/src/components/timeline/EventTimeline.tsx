@@ -74,7 +74,7 @@ function diagnosingItem(since: number): TimelineItemProps {
   return { color: 'blue', children: <DiagnosingPane since={since} /> };
 }
 
-function toTimelineItem(item: TimelineItem): TimelineItemProps {
+function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemProps {
   switch (item.kind) {
     case 'session-start':
       return {
@@ -137,7 +137,7 @@ function toTimelineItem(item: TimelineItem): TimelineItemProps {
         children: fadeUp(<NoticeNode level={item.level} text={item.text} subtle={item.subtle} />),
       };
     case 'report':
-      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} />) };
+      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} animate={reportLive} />) };
   }
 }
 
@@ -147,6 +147,7 @@ export function EventTimeline() {
   const events = useSessionStore((s) => s.events);
   const approvals = useSessionStore((s) => s.approvals);
   const report = useSessionStore((s) => s.report);
+  const reportLive = useSessionStore((s) => s.reportLive);
   const awaitingReply = useSessionStore((s) => s.awaitingReply);
   const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>('stream');
 
@@ -252,7 +253,7 @@ export function EventTimeline() {
         ) : (
           <>
             <StepTree roots={treeRoots} />
-            {session?.status === 'succeeded' && report && <ReportCard markdown={report} />}
+            {session?.status === 'succeeded' && report && <ReportCard markdown={report} animate={reportLive} />}
           </>
         )
       ) : view === 'thoughts' ? (
@@ -266,7 +267,7 @@ export function EventTimeline() {
       ) : (
         <Timeline
           items={items
-            .map(toTimelineItem)
+            .map((i) => toTimelineItem(i, reportLive))
             .concat(awaitingTail ? [awaitingTail] : [])
             .concat(diagnosingNode ? [diagnosingNode] : [])
             .concat(pendingReport ? [pendingReport] : [])}

@@ -8,18 +8,31 @@ export interface TypewriterState {
   typing: boolean; // 揭示进行中（光标显示的依据）
 }
 
+// 已揭示完毕的段落缓存：视图切换（流式↔树形）会重挂组件，打完的内容不重播动画。
+// 封顶防长会话膨胀（重开旧会话重播一次无伤大雅，反而有"回应感"）。
+const REVEALED_CAP = 32;
+const revealed = new Set<string>();
+
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 }
 
+function markRevealed(text: string): void {
+  revealed.delete(text); // 重插入维持插入序，淘汰最老的
+  revealed.add(text);
+  if (revealed.size > REVEALED_CAP) {
+    revealed.delete(revealed.values().next().value as string);
+  }
+}
+
 export function useTypewriter(full: string, enabled: boolean): TypewriterState {
-  const [count, setCount] = useState(() => (enabled ? 0 : full.length));
+  const [count, setCount] = useState(() => (enabled && !revealed.has(full) ? 0 : full.length));
   const progressF = useRef(0); // 小数进度：低帧率下不成整字跳变
   const prevFull = useRef('');
   const rafRef = useRef(0);
 
   useEffect(() => {
-    const active = enabled && !prefersReducedMotion();
+    const active = enabled && !revealed.has(full) && !prefersReducedMotion();
     // 流式增长（新 full 是已见前缀的延长）续打；换段/回退则从头揭
     if (!full.startsWith(prevFull.current)) progressF.current = 0;
     prevFull.current = full;
@@ -28,6 +41,7 @@ export function useTypewriter(full: string, enabled: boolean): TypewriterState {
       cancelAnimationFrame(rafRef.current);
       progressF.current = full.length;
       setCount(full.length);
+      if (active) markRevealed(full);
       return;
     }
 
@@ -37,7 +51,11 @@ export function useTypewriter(full: string, enabled: boolean): TypewriterState {
       progressF.current = advance(progressF.current, cps, ts - last, full.length);
       last = ts;
       setCount(Math.floor(progressF.current));
-      if (progressF.current < full.length) rafRef.current = requestAnimationFrame(tick);
+      if (progressF.current < full.length) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        markRevealed(full);
+      }
     };
     rafRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafRef.current);

@@ -30,6 +30,19 @@ body {
 .report-md table { border-collapse: collapse; }
 .report-md td, .report-md th { border: 1px solid var(--border); padding: 2px 8px; }
 
+/* 打字机光标：报告逐字揭示期间挂在最后一个块级元素的行尾闪烁（react-markdown 不渲染
+   内联 HTML，无法往文本流插 <span>，用容器 ::after 承接）；打完随 typing 类摘除。 */
+@keyframes type-cursor {
+  0%, 55% { opacity: 1; }
+  56%, 100% { opacity: 0; }
+}
+.report-md-typing > :last-child::after {
+  content: '▍';
+  color: #1677ff;
+  margin-left: 1px;
+  animation: type-cursor 0.9s steps(1) infinite;
+}
+
 /* ── 双主题变量层：暗色为默认（:root），[data-theme='light'] 覆盖 ──
    只变量化"深色底/浅灰字/深边框"这类在亮模式下失效的值；
    品牌色（蓝/绿/金/红）及其淡底两模式共用，不进变量。 */
@@ -156,6 +169,10 @@ body {
 /* 无障碍：用户偏好减少动效时全部关停 */
 @media (prefers-reduced-motion: reduce) {
   .fade-up, .step-running, .step-flash-success, .step-flash-error {
+    animation: none;
+  }
+  /* 打字机由 useTypewriter 直接跳过揭示，这里只让光标停稳不闪 */
+  .report-md-typing > :last-child::after {
     animation: none;
   }
 }

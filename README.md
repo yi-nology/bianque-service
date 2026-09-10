@@ -1,7 +1,7 @@
-# bianque（扁鹊）· Linux 智能运维多智能体平台
+# bianque（扁鹊）· 智能运维多智能体平台
 
 基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
-面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家」页可启停/重载。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
+面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家/技能/MCP」页可启停/重载/编辑。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
 
 - 设计文档：[`docs/PHASE1_PLAN.md`](docs/PHASE1_PLAN.md)（v1.3，双模式设计）｜Phase③：[`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md)
@@ -37,6 +37,8 @@ make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build 
 - 启停立即生效：路由 miss 留痕（决策树「插拔闸门」节点）、扇出剔除、链内兜底拦截；基座/安全红线锁定不可禁用
 - API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/skills` `{slug,skills,reset}`（页面挂摘技能，立即生效） · `POST /api/v1/experts/reload`
 - 技能组合：专家 `skills:` 跨包自由引用包内/`_shared` 技能，页面挂摘覆盖文件基座（`reset:true` 恢复）；`--init-experts` 可强制补缺种子文件（不覆盖已有）
+- 技能/MCP 管理页：技能 mode 切换 + 正文编辑（frontmatter 平台保留，保存即热生效）；MCP 清单（工具列=授予关系推导）+ server 运行时启停——禁用=派发时工具不可见（进程保留、agent 会话内如实降级），conf 层 `enabled: false` 仍是硬关
+- API：`GET /api/v1/skills` · `POST /api/v1/skills/mode` · `POST /api/v1/skills/content` · `GET /api/v1/mcp` · `POST /api/v1/mcp/enabled` `{name,enabled}`
 
 ## API 速览（统一响应 `{code,data,message,trace_id}`）
 
@@ -96,16 +98,18 @@ curl :8900/metrics
 ```
 internal/
 ├── engine/        # 编排引擎核心（协议/派发守卫/运行时/调度器/状态机/事件总线/执行器）
-├── agents/        # agent 声明式定义（defs/*.yaml + agents.yaml 路由表）+ prompt 资产（go:embed）
+├── agents/        # 领域包加载器 packs.go（experts/ 扫描+校验矩阵）+ registry/routing + snapshot/plugboard（原子快照/插拔视图）+ seed/（内嵌种子包，首次启动落盘）
+├── skills/        # 技能库加载（SKILL.md 随领域包外置）+ DecisionProvider（static / on_demand 渐进披露）
 ├── llm/           # 模型链路由（缺省快链 + 强模型前缀链）+ 用量采集 callbacks（llm_usage）+ mock 桩
 ├── search/        # 公开资料检索抽象（Service 接口 + SearXNG 实现 + web_search 内置工具）
-├── service/       # 审批闸门（含 IM 推送/快速通道）+ 会话管理
+├── service/       # 审批闸门（含 IM 推送/快速通道）+ 会话管理 + 专家/技能/MCP 管理（ExpertSvc / InventorySvc）
 ├── repo/          # GORM（SQLite / PostgreSQL 双方言）
 ├── auth/          # JWT 鉴权（console/metrics 匿名前缀放行）
 ├── metrics/       # Prometheus 指标（事件订阅驱动）
 ├── logredact/     # 日志脱敏（URL 凭据/键值对/Bearer 打码）
 ├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
 └── conf/          # 配置
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子）——专家的唯一事实源，格式见 docs/PACK_GUIDE.md
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
 web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）
 ```

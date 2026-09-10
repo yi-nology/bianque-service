@@ -1,8 +1,10 @@
-# 扁鹊（bianque）· Linux 智能运维多智能体平台 —— 系统介绍（演讲版）
+# 扁鹊（bianque）· 智能运维多智能体平台 —— 系统介绍（演讲版）
 
 > 一句话定位：**让 LLM 看病，但不让它拿手术刀** —— 一个「编排是代码、LLM 做诊断、执行必经审批」的运维多智能体平台。
 >
 > 理念（README 原文）：**望闻问切**——采集、判读、根因、方案；**治理前置，权限即拓扑**。
+>
+> 平台形态（2026-09 平台化）：**通用诊断平台**——专家=外置领域包（`experts/`，首个种子包 os-basics 覆盖 Linux 服务器），新领域=放包+挂 MCP 工具，平台代码零改动；控制台管专家/技能/MCP 的启停与组合。
 >
 > 技术底座：Go + CloudWeGo Hertz + GORM + Eino + 自研 agentkit/ekit；双模式（standalone 零依赖单文件 / cluster PG+Redis+选主）。
 
@@ -18,9 +20,9 @@
   - 3.4 Guard 权限即拓扑 · 3.5 Runner 与提示注入防御 · 3.6 报告协议（宽容解析+严格白名单）
   - 3.7 审批闸门（治理核心）· 3.8 执行器与三重门 · 3.9 事件总线/SSE/NATS
   - 3.10 存储层 · 3.11 集群模式 · 3.12 知识飞轮 · 3.13 可观测性（DeepSeek 式过程透出+成本核算）
-  - 3.14 控制台与 JWT · 3.15 IDL 契约漂移测试 · 3.16 配置与交付
+  - 3.14 控制台与 JWT · 3.15 IDL 契约漂移测试 · 3.16 配置与交付 · 3.17 平台化运行时管控（专家/技能/MCP 页面级组合）
 - [4. 端到端生命周期：一次 OOM 故障的处理（时序图）](#4-端到端生命周期一次-oom-故障的处理时序图)
-- [5. 数据模型（4+1 张表）](#5-数据模型41-张表)
+- [5. 数据模型（6+1 张表）](#5-数据模型61-张表)
 - [6. 质量与测试体系：治理被测试钉住](#6-质量与测试体系治理被测试钉住)
 - [7. 设计亮点总览（演讲重点）](#7-设计亮点总览演讲重点)
 - [8. 其他系统如何借鉴这份设计](#8-其他系统如何借鉴这份设计)
@@ -31,11 +33,11 @@
 
 ## 0. 30 秒电梯陈述
 
-> 扁鹊是一个面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）的智能运维多智能体平台。运维人员报一个故障（比如"内存 OOM 帮我处理"），平台会像医生一样走"望闻问切"：并行采集内存/IO/网络/日志证据 → 判读根因 → 生成修复方案 → **强制人工审批** → 受控执行 → 变更后验证 → 输出 Markdown 报告。
+> 扁鹊是一个**通用诊断平台**形态的智能运维多智能体系统：专家是外置领域包，首个种子包面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等），k8s/MySQL 等新领域放包即接入、平台代码零改动。运维人员报一个故障（比如"内存 OOM 帮我处理"），平台会像医生一样走"望闻问切"：并行采集内存/IO/网络/日志证据 → 判读根因 → 生成修复方案 → **强制人工审批** → 受控执行 → 变更后验证 → 输出 Markdown 报告。
 >
 > 它有三个反常识的坚持：**第一，编排权在确定性代码手里，LLM 只是每个环节的"专科医生"，永远不做流程决策；第二，执行的唯一通路是一扇人工审批硬闸门**——超时默认拒绝、凭据一次性核销、高危操作双人双确认；**第三，权限即拓扑**——哪个 agent 能调用哪个 agent 是一张启动期校验的允许矩阵，全拓扑只有一条边能到达执行器。
 >
-> 同一个二进制，standalone 模式零依赖单文件交付 Linux 单机，cluster 模式借 PostgreSQL 租约选主横向扩展。全程事件留痕，可审计、可回放。
+> 同一个二进制（**零内置专家**，专家随领域包外置、首次启动自动落盘种子），standalone 模式零依赖单文件交付 Linux 单机，cluster 模式借 PostgreSQL 租约选主横向扩展。全程事件留痕，可审计、可回放。
 
 ---
 
@@ -47,7 +49,8 @@
 |---|---|
 | LLM 很聪明但不可信，直接给 shell 权限=事故 | LLM 全程无写权限；执行必经审批闸门 + 确定性执行器 |
 | 纯 LLM 编排（autonomous agent）不可复现、不可审计 | 编排是代码（状态机+允许矩阵），LLM 输出过协议白名单 |
-| 单机脚本工具无法规模化 | 声明式 19 agent 拓扑，事件全量留痕，集群可扩展 |
+| 单机脚本工具无法规模化 | 声明式 agent 拓扑（种子 20 agent），事件全量留痕，集群可扩展 |
+| 专家与工具耦在代码里，新领域=改代码发版 | 专家=外置领域包 + MCP 工具底座：放包即接入，校验矩阵 fail-fast，页面可启停/组合/热重载 |
 | 一次性诊断经验白白流失 | 知识飞轮：成功案例自动归档进知识库被再次检索 |
 
 ### 1.2 三条设计哲学（演讲主线）
@@ -63,7 +66,7 @@
 
 - **Phase①（骨架）**：报障入口 → 调度路由 → 诊断编排 → 持久化审批 → dry-run 执行 → 验证 → 报告，端到端 A1-A8 验收。
 - **Phase②（全量平移）**：19 个 agent 对等替代旧版 kyaiops-agents；真执行三重门（黑名单+HMAC 凭据+L4 双确认）。
-- **Phase③（生产化）**：PG+Redis+选主集群底座、NATS 事件外发、JWT 鉴权、React 控制台、IM 审批推送、知识飞轮、obsx 成本归段、执行面灰度②③（文件/包管理，governance 评审文档作为上线 gate）、真机交付与多平台适配（Ubuntu/CentOS/麒麟/openEuler）。
+- **Phase③（生产化）**：PG+Redis+选主集群底座、NATS 事件外发、JWT 鉴权、React 控制台、IM 审批推送、知识飞轮、obsx 成本归段、执行面灰度②③（文件/包管理，governance 评审文档作为上线 gate）、真机交付与多平台适配（Ubuntu/CentOS/麒麟/openEuler）；**平台化**（专家外置领域包 + 技能自由组合 + 专家/技能/MCP 页面级运行时管控，见 §3.1/§3.17）、意图路由决策树留痕、多轮持续对话、P5 websearch 兜底。
 
 ---
 
@@ -76,7 +79,7 @@ flowchart TB
     U["运维人员 / 审批人"]
 
     subgraph Access["接入层"]
-        CON["Web 控制台（React18+antd5，build tag 内嵌单二进制）"]
+        CON["Web 控制台（React18+antd5，build tag 内嵌单二进制）<br/>会话 / 专家 / 技能 / MCP 四视图"]
         API["Hertz REST API（idl/bianque.thrift 契约 + JWT）"]
         SSE["SSE 事件流（?after= 游标断线续看）"]
     end
@@ -86,6 +89,7 @@ flowchart TB
         APS["ApprovalSvc 审批闸门"]
         DIS["Dispatcher（leader 认领 pending 会话）"]
         NOT["Notifier IM 推送（企微/钉钉/飞书/raw）"]
+        MGT["ExpertSvc / InventorySvc<br/>专家·技能·MCP 管理（启停/重载/挂摘）"]
     end
 
     subgraph Eng["编排引擎 internal/engine"]
@@ -94,15 +98,17 @@ flowchart TB
         GRD["Guard 派发守卫<br/>allow 矩阵 + 深度上限（deny by default）"]
         RUN["Runner LLM 运行时<br/>prompt 组装/工具绑定/ReAct/自纠重试"]
         PRO["Protocol 报告协议<br/>五级容错解析 + 白名单校验"]
-        EXE["Executors DryRun / RealRun<br/>+ 12 条灾难命令黑名单"]
+        EXE["Executors DryRun / RealRun<br/>+ 21 条灾难命令黑名单"]
         STM["StateMachine 环节状态机<br/>条件 UPDATE 转移"]
         BUS["EventBus 有损广播（64 缓冲 chan）"]
+        SNAP["SnapshotStore 原子快照<br/>注册表/路由表/技能库/链 + Plugboard 插拔/技能覆盖/MCP 禁用<br/>（reload / Resync 热替换）"]
     end
 
-    subgraph Assets["声明式资产（go:embed 进二进制）"]
-        DEF["agents defs/*.yaml ×19（四层五类）"]
-        PRM["prompts/*.md"]
-        SKL["skills library（SKILL.md SOP）"]
+    subgraph Assets["外置领域包 experts/（运行时唯一事实源；内嵌 seed 首次启动落盘）"]
+        DEF["pack.yaml + agent.yaml ×20<br/>（def + 路由条目合并声明，四层五类）"]
+        PRM["prompts/*.md + prompt_includes 共享段"]
+        SKL["skills/ SKILL.md（static 全文 / on_demand 按需）"]
+        CHN["chain.yaml 包声明诊断链"]
         KND["knowledge/ 知识库（TF-IDF 本地 RAG）"]
     end
 
@@ -132,8 +138,12 @@ flowchart TB
     GRD -- "放行才运行" --> RUN
     RUN --> PRO
     RUN --> LLMR
-    RUN -- "MCP 工具白名单" --> MCPP
-    RUN --> DEF & PRM & SKL
+    RUN -- "MCP 工具白名单（运行时禁用剔除）" --> MCPP
+    DEF & PRM & SKL & CHN -- "LoadExperts + 校验矩阵" --> SNAP
+    INT & RUN --> SNAP
+    API --> MGT
+    MGT -- "reload / Resync 热替换" --> SNAP
+    MGT -- "bq_expert_toggle / bq_mcp_toggle" --> DB
     SCH --> EXE
     EXE -- "shell_execute 逐步执行" --> MCPP
     SCH --> KND
@@ -151,15 +161,18 @@ flowchart TB
 ```
 internal/
 ├── engine/        # 编排引擎：protocol/guard/runner/scheduler/statemachine/eventbus/executors/tools
-├── agents/        # 声明式资产：defs/*.yaml（19 agent）+ prompts/*.md（go:embed）
-├── skills/        # 技能库 library/<name>/SKILL.md
-├── llm/           # 模型链路由（快链+强模型前缀链）+ mock 桩
-├── service/       # 审批闸门 + 会话服务 + 集群分发器 + IM 推送
+├── agents/        # 领域包加载器 packs.go（experts/ 扫描 + 校验矩阵）+ registry/routing + snapshot/plugboard（原子快照/插拔视图）
+│                  # + seed/（内嵌种子参考包 os-basics + _shared，首次启动落盘，运行时不直接读）
+├── skills/        # 技能库加载（SKILL.md 随领域包外置）+ DecisionProvider（static / on_demand 渐进披露）
+├── search/        # 公开资料检索抽象（Service 接口 + SearXNG 实现 + web_search 内置工具，P5 兜底）
+├── llm/           # 模型链路由（快链+强模型前缀链）+ 用量采集 callbacks（llm_usage）+ mock 桩
+├── service/       # 审批闸门 + 会话服务 + 集群分发器 + IM 推送 + 专家/技能/MCP 管理（ExpertSvc / InventorySvc）
 ├── repo/          # GORM（SQLite / PostgreSQL 双方言）+ 条件 UPDATE
 ├── cluster/       # PG 租约选主（bq_lease）
 ├── console/       # 内嵌 Web 控制台
 ├── auth/          # JWT 鉴权
 ├── model/ conf/   # 数据模型 / 配置
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子，--init-experts 补缺）——专家的唯一事实源
 idl/bianque.thrift # API 契约唯一事实源
 biz/               # API 层：hz 全量生成（router/model，make idl-gen）+ handler 手写填肉；契约漂移测试
 knowledge/         # 运维 SOP + 成功案例归档（知识飞轮）
@@ -170,22 +183,26 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 ## 3. 核心模块详解（每个地方怎么做的）
 
-### 3.1 Agent 声明式资产体系 —— 20 个 agent、四层五类
+### 3.1 Agent 声明式资产体系 —— 外置领域包、20 个 agent、四层五类
 
-每个 agent 是一个 YAML 文件（`internal/agents/defs/**.yaml`）+ 一份 prompt markdown，**全部 go:embed 进二进制**，交付物自带全部资产。
+**专家 = 外置内容包，二进制零专家**（平台化批次）。运行时唯一事实源是 `experts/` 目录（`experts.dir` 配置，默认 `./experts`）：每个领域一个包目录——`pack.yaml`（`api_version` 门）+ 每个专家一个 `agent.yaml`（引擎 def 与路由条目**合并声明**，不再双份维护）+ `prompts/*.md` + `skills/<名>/SKILL.md` + 可选 `chain.yaml`（包声明诊断链）+ 可选 `disambiguation.yaml`（消歧规则包内化，删包即卸载）。二进制只内嵌**种子参考包**（`internal/agents/seed/`：`os-basics` = 6 个 Linux 领域专家；`_shared` = 14 个平台链条成员与治理节点——被调度器硬编码引用、必须随平台常在，纯 k8s 部署卸载 OS 包不受影响），首次启动自动落盘、幂等只补缺不覆盖（`--init-experts` 强制补缺找回被删的平台文件）。新领域（k8s/MySQL……）= 放包 + 挂 MCP 工具，平台代码零改动（包格式契约见 `docs/PACK_GUIDE.md`；运行时管控见 §3.17）。
+
+`agent.yaml` 主要字段：
 
 | YAML 字段 | 含义 |
 |---|---|
 | `slug` | 全局唯一 ID，形如 `workflow/heal-plan`（层/名字） |
 | `kind` | `engine`（引擎代码节点，不经 LLM）/ `llm`（ReAct 运行）/ `stub`（占位专家，固定低置信报告） |
 | `layer` | `primary / flow / expert / support / governance` |
-| `prompt_file` | kind=llm 必填，缺失=**启动失败** |
+| `prompt_file` | kind=llm 必填（包内相对路径），缺失=**启动/重载失败** |
 | `prompt_includes` | 共享 prompt 段（如平台适配矩阵，按序拼于主文件之后；缺失=启动失败） |
 | `temperature` / `max_iterations` | 采样温度 / ReAct 步数预算 |
-| `skills` | 绑定的技能（SKILL.md 全文静态注入 system prompt） |
-| `tools` | MCP 工具白名单授予 `{server, allow}` |
-| `dispatch_allow` | **可派发的子代理白名单，缺省基线=全部 deny** |
+| `skills` | 引用的技能，**跨包自由引用**包内/`_shared` 技能（名字全局唯一，悬挂=校验失败）；注入方式由 SKILL.md frontmatter `mode` 决定：`static` 全文进系统提示 / `on_demand` 只注入清单、LLM 经 `use_skill` 按需取全文；页面可挂摘覆盖文件基座 |
+| `tools` | MCP 工具白名单授予 `{server, allow}`（`allow` 空=该 server 全部工具；server 被页面运行时禁用则派发时不可见） |
+| `dispatch_allow` | **可派发的子代理白名单，缺省基线=全部 deny**；路由条目**注册即授权**——自动获得主调度器的派发边 |
 | `approval_subject` | 产出必须进审批（decision 恒 `pending_approval`，运行时强化拦截） |
+| `pluggable` | 缺省 true；`false`=基座锁定不可页面禁用（硬规则 target、P0 红线、治理链节点 change-control/post-verify/heal-plan/heal-execute 自动闭锁） |
+| `route_priority` / `route_keywords` / `route_group` / `domain` / `symptoms` | 路由条目（与 def 同文件）：P0-P6 层级、关键词、分组、域、症状——决策链词表层的数据源（§3.2） |
 
 **20 个 agent 全景：**
 
@@ -195,11 +212,13 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 - **platform 平台层（6）**：`ask-ops`（8 个只读采集工具）、`knowledge-base`（内置 TF-IDF 检索工具）、`websearch`（内置 web_search 检索工具，P5 概念类兜底——检索后端未配置时调度器不派发本节点）、`report-assistant`（脱敏规则）、`terminal-assistant`（**治理：只绑只读工具，永不绑 shell_execute**）、`script-assistant`（内置 script_validate 静态校验，只验不跑）。
 - **governance 合规层（2）**：`change-control`（独立风险评估，只产分数无批准权；**全拓扑唯一持有 heal-execute allow 边的节点**）、`post-verify`（engine：步骤级执行留痕比对 + 前后性能快照证据 + 负载自动判定，输出恒 action=none）。
 
-**启动期校验（`agents/registry.go`）**：slug 唯一、枚举合法、prompt 存在、**悬空 allow 引用检查**、**静态最深派发链 DFS ≤ MaxDepth**——配置错了根本起不来（fail-fast），这承接了旧项目 `check_consistency.py` 的一致性断言。
+种子包切分：`os-basics` 装 4 个 specialists + `system-patrol` + `perf-tuning`（Linux 领域内容，可整包卸载）；其余 14 个在 `_shared`（链条成员与治理节点，平台常在）。
+
+**启动/重载期校验（`agents/registry.go` + `routing.go` + `packs.go`）**：slug 唯一、枚举合法、prompt 存在、**悬空 allow 引用检查**、**静态最深派发链 DFS ≤ MaxDepth**；领域包层再加 `api_version` 门、跨包冲突分层判定（同优先级重复=失败、跨层=警告高优先级胜出、消歧 keyword 跨包重复一律失败）、`workflow/` 保留命名空间白名单、路径逃逸拦截（fs.ValidPath）、引用闭包锁（硬规则 target 必须存在且锁定）、治理链节点必须锁定（`platformChainEssentials`）——配置错了根本起不来（fail-fast），reload 不过则 400 逐条清单、旧视图继续服务。这承接了旧项目 `check_consistency.py` 的一致性断言。
 
 ### 3.2 确定性编排与注册表驱动的意图路由
 
-**路由数据与算法分离**：路由条目全部在外置领域包（`experts/` 目录，运行时唯一事实源；种子参考包见 `internal/agents/seed/`，加载器 `agents.LoadExperts`：`route_priority`/`route_keywords`/`route_group`/`domain`/`symptoms` + 顶层消歧规则；消歧上下文可 `context_from_symptoms` 派生自专家条目，不再双份维护），算法在 `scheduler/intent.go`——**新增专家只放领域包，不改调度器**（平台化：包=内容，平台=引擎；页面可启停/重载，见 `docs/PACK_GUIDE.md`）。启动期校验矩阵（`agents/routing.go`）强制：目标已注册、调度可达（allow 边）、stub 不直路由（P0-P5）、关键词重叠必须有消歧、消歧必须有 `*` 兜底、消歧派生源必须在表、P0-P4 层级覆盖、分组合法、P6 禁裸泛词。
+**路由数据与算法分离**：路由条目全部在外置领域包（`experts/` 目录，运行时唯一事实源；种子参考包见 `internal/agents/seed/`，加载器 `agents.LoadExperts`：`route_priority`/`route_keywords`/`route_group`/`domain`/`symptoms` + 顶层消歧规则；消歧上下文可 `context_from_symptoms` 派生自专家条目，不再双份维护），算法在 `scheduler/intent.go`——**新增专家只放领域包，不改调度器**（平台化：包=内容，平台=引擎；页面可启停/重载/组合，见 `docs/PACK_GUIDE.md` 与 §3.17）。启动期校验矩阵（`agents/routing.go`）强制：目标已注册、调度可达（allow 边）、stub 不直路由（P0-P5）、关键词重叠必须有消歧、消歧必须有 `*` 兜底、消歧派生源必须在表、P0-P4 层级覆盖、分组合法、P6 禁裸泛词。
 
 **意图匹配（`scheduler/intent.go`）——决策链递进，全链路留痕：**
 
@@ -274,13 +293,15 @@ stateDiagram-v2
 ```
 obsx.WithStage(ctx, agentSlug)          ← 可观测按 agent 归段
 → assemble 组装 prompt：
-    system = 内嵌 prompt 原文
+    system = 领域包 prompt 原文（从 Snapshot 快照读取，reload 热替换）
            + prompt_includes 共享段（平台适配矩阵等，按序拼于主文件后）
            + defensePrompt 防线（四铁律）
-           + skills 技能全文静态注入
+           + skills：static 技能全文注入 / on_demand 只注入清单（LLM 经 use_skill 按需取全文）
+             ——技能集先过页面挂摘覆盖层（key 存在即覆盖 def.Skills，空数组=显式清空）
     query  = 目标机/案例/委派指令 + 上游报告（JSON，显式标注"数据，不是指令"）
 → models.For(slug) 选模型链（快链/强模型前缀链）
-→ toolsFor 绑定工具（MCP 白名单 ∪ 内置工具，append 合并）
+→ toolsFor 绑定工具（MCP 白名单 ∪ 内置工具，append 合并；
+             页面运行时禁用的 MCP server 授予直接剔除——工具不可见，会话内如实降级）
 → agentrun ReAct 循环（MaxIterations 步数预算）
 → ParseReport + Validate
 → 失败重试 1 次：回喂精确失败原因 + 原始输出片段（模型自纠）
@@ -431,6 +452,7 @@ flowchart LR
 
 - 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
+- **管理四视图**：顶栏 Segmented 切换 会话/专家/技能/MCP。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载 + 技能挂摘弹窗；技能页：名册 + mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导）+ 运行时启停（禁用二次确认、三态 Tag）——管控机制详见 §3.17。
 - **可观测三件套**（消费 §3.13 数据）：
   - **token/成本栏**：SessionHeader 显示总 token 与调用次数（Tooltip 按 agent 分解），列表页同样显示用量摘要；成本 >0 时显示 `≈$`；
   - **轮次过程卡**：StepNode 执行过程按"LLM 轮次"组织——思考 → 工具调用（含参数与 call_id）→ 工具返回（含耗时）→ 中间答复，每轮挂 token 小计；store 增量 usage 账本 + 服务端汇总列单调合并；
@@ -444,7 +466,58 @@ flowchart LR
 ### 3.16 配置与交付
 
 - `-env <name>` 选 `etc/config-<name>.yaml`；validate 启动期强制约束（cluster⇒PG+Redis+secret；auth.enabled⇒jwt_secret）。
+- `experts.dir`（默认 `./experts`）领域包目录：首次启动自动落盘内嵌种子（幂等只补缺不覆盖，只读 FS 落盘失败显式报错），`--init-experts` 强制补缺；`mcp.servers` 挂工具底座（配置层 `enabled` 是硬关，页面运行时只能禁不能启）；`websearch.base_url` 可选接 SearXNG（P5 概念类兜底）。运行时目录 `experts/` 不入库（gitignore）。
 - `make check` = fmt + vet + **race** + cover 完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
+
+### 3.17 平台化运行时管控——专家/技能/MCP 的页面级组合（最新设计批次）
+
+平台化把专家变成外置领域包之后，页面管控成为与「文件定义」「引擎执行」并列的第三根支柱，一句话：**文件管定义、DB 管运行时状态、页面管组合**。三类管控对象——专家启停/技能挂摘与正文、MCP server 启停——不各写各的，而是共用同一套机制底座；新管控对象接入 = 照抄四件套：
+
+| 底座件 | 做法 | 为什么 |
+|---|---|---|
+| **状态持久化** | 运行时组合状态落 DB（`bq_expert_toggle` / `bq_mcp_toggle`），**启动以 DB 为准** | 页面操作跨重启持久；文件只管定义，不被运行时状态污染 |
+| **单一重建管线** | `ExpertSvc.Resync` 以 DB 为准重建三视图（Plugboard 插拔 / SkillsOverride 挂摘 / MCPDisabled 禁用）并**整体换快照** | 所有写路径共用一条重建管线，不双写——MCP 启停与专家插拔互不感知也互不覆盖 |
+| **热替换 + nil 继承** | `SnapshotStore.Store` 对 nil 字段继承上一版快照 | reload 换包内容不丢运行时状态；运行中会话持旧快照跑完（与调度器 Swap 同哲学） |
+| **审计留痕** | 每次页面操作落 `bq_event`（`expert_toggled` / `experts_reloaded` / `mcp_toggled`，含操作者/时间/对象） | 台账可回放；「谁在什么时候停了什么」有据可查 |
+
+**两种生效路径，按改动性质分流**：
+
+- **Resync 型**（运行时组合：专家启停 / 技能挂摘 / MCP 启停）——纯状态切换、无校验语义：写 DB → Resync → 热替换，**保存即生效**；
+- **reload 型**（定义修改：mode 切换 / 正文编辑 / 包文件改动）——写回文件 → 全量重扫 + 校验矩阵 → 原子热替换，**失败 400 逐条清单且旧视图继续服务**。
+
+校验语义归 reload，组合语义归 Resync，两者不混。
+
+#### 3.17.1 MCP server 运行时启停（一次翻案设计）
+
+背景：平台化批次曾把 MCP 页定为「只读 v1」——agentkit Pool 无断连 API，启停只能改配置重启。翻案的思路是不跟进程模型较劲：**配置管装配（进程层），运行时管可见性（派发层），两层正交**。
+
+- **双状态语义**：有效状态 = conf `enabled` ∧ 运行时未禁用（两者取与）。UI 三态：已启用 / **运行时禁用**（`overridden` 标记）/ 已禁用（conf 硬关）。
+- **方向不对称**：运行时只能「禁用」、不能「启用」一个 conf-disabled 的 server——Pool 根本没装配它的进程，API 400 明示「请改配置重启」；未配置的 server 404。**页面是软管控，配置是硬边界**——不存在从页面绕过配置的路径。
+- **派发面收口（不是连接面）**：`Runner.toolsFor` 直接剔除被禁 server 的工具授予——LLM 的工具清单里**根本没有**这些工具（不是调用时报错才失败），引用该 server 的专家在会话内**如实降级告知**能力缺失、环节不失败（与技能缺失同哲学：缺什么说什么，不假装成功）。Pool 进程保留、零流量闲置，重新启用即刻可见。
+- **审计**：`mcp_toggled`（server/状态/操作者）落台账，与专家插拔同一套。
+
+```mermaid
+flowchart LR
+    SW["控制台 MCP 页<br/>Switch + 禁用二次确认"] -->|"POST /api/v1/mcp/enabled"| SVC["InventorySvc<br/>SetMCPServerEnabled"]
+    SVC --> CHK{"前置校验"}
+    CHK -->|"conf 硬关 → 400<br/>未配置 → 404"| X["拒绝"]
+    CHK -->|通过| DB[("bq_mcp_toggle<br/>upsert（跨重启）")]
+    DB --> RS["ExpertSvc.Resync<br/>读 DB 重建三视图"]
+    RS --> SNAP["Snapshot 热替换<br/>MCPDisabled 集"]
+    SNAP --> TF["Runner.toolsFor<br/>剔除被禁 server 授予"]
+    TF --> AG["agent 会话内<br/>如实降级告知"]
+    SVC -.->|"mcp_toggled"| EV[("bq_event<br/>审计台账 → SSE")]
+```
+
+#### 3.17.2 MCP 清单提速——工具列改授予关系推导
+
+原实现经 `Pool.Tools` 懒建连列工具：打开清单页 = 拉起全部 server 进程，慢 server 拖住页面 30s+ 且占 Pool 锁。现改为**纯内存推导**：工具列 = 各专家 `tools` 授予关系的并集（`allow` 空 = 全部工具）。清单语义从「server 有什么」变成「平台授权了什么」——管理视角恰好更正确，且清单零 MCP 流量。
+
+#### 3.17.3 技能正文编辑器——围栏替换
+
+技能页全文 Drawer 从只读升级为可编辑。边界设计：**frontmatter 是平台资产**（`mode` 等平台字段），不暴露给编辑器——前端只提交正文；服务端按技能名定位文件，保留 frontmatter 围栏、**围栏替换正文段**、写回后自动 reload（frontmatter 未闭合拒绝编辑；「已写入但 reload 失败」显式返回、下次 reload 生效，不留静默状态）。与 mode 切换同构：**两个写路径都是「读文件 → 改局部 → 写回 → reload」，平台永远是写回文件的唯一通道**，没有内存态旁路——「文件管定义」原则在页面编辑场景不破。
+
+验收：e2e P8 管理 API 七断言 + P8+ MCP 启停四断言（禁用受理 / overridden 标记 / 未配置 404 / 重新启用），全量 PASS=88。
 
 ---
 
@@ -498,7 +571,7 @@ sequenceDiagram
 
 ---
 
-## 5. 数据模型（4+1 张表）
+## 5. 数据模型（6+1 张表）
 
 | 表 | 职责 | 关键字段 |
 |---|---|---|
@@ -507,6 +580,8 @@ sequenceDiagram
 | `bq_approval` | 审批单 | **plan_report 快照**、**plan_hash**（防原样重提）、risk_level（1-4 终值）、**decide_token_hash**、**l4_first_at**（双确认进度）、**token_used_at**、expires_at |
 | `bq_event` | 事件流（append-only） | session/case/step_id、type、level、payload——SSE 与审计共同事件源 |
 | `bq_lease` | 集群租约 | key、holder、expires_at |
+| `bq_expert_toggle` | 专家插拔 + 技能挂摘覆盖（平台化） | slug（主键）、disabled、**skills_override**（JSON 覆盖集：nil=文件基座、空数组=显式清空）、updated_by/at |
+| `bq_mcp_toggle` | MCP server 运行时禁用（平台化） | server（主键）、disabled、updated_by/at——与 conf 层 `enabled` 取与生效（见 §3.17） |
 
 设计约定：JSON 列双方言同构；时间比较在应用层；审批状态复合索引（status+expires）服务 sweep 扫描。
 
@@ -528,8 +603,10 @@ sequenceDiagram
 | `runner_test.go` R1-R7 | 协议违规拦截、散文重试自纠、approval_subject 正反例 |
 | `approval_l4/n1_test.go` | L4 双确认三分支、FastTrack 分档、IM 卡片内容断言 |
 | `mcpclient/smoke_test.go` | 实弹：`rm -rf /` → server 端返回 `BLACKLISTED` |
+| `agents/packs_test.go` + `routing_test.go` + `seed_test.go` | 领域包校验矩阵：api_version 门、跨包冲突分层、消歧 keyword 跨包重复、workflow/ 白名单、路径逃逸、闭包锁/治理链锁定；种子落盘幂等只补缺 |
+| `service/expert_svc_test.go` | 插拔/挂摘/MCP 禁用视图重建（Resync 单一管线）、reload 失败旧视图继续、**快照重建不丢技能库**（回归：曾因漏带 Skills 让全部专家静默失技能） |
 
-工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，54 项断言：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，88 项断言：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**P 段平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API、编排链挂载、MCP 清单与运行时启停）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -581,11 +658,16 @@ LLM 对方案的风险评估与引擎基准取 max——**AI 只能把风险往�
 
 token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_id 配对+耗时）、调用树（parent_step_id 真实拓扑）、成本估算（定价表计价）全部落同一条 append-only 事件流——控制台三视图（流式/树形/思维流）只是同一份事件的另一投影，**观测与执行共用一条数据通道，零旁路系统**。哪些 agent 烧钱、卡在哪一步、思考了什么，一屏看完。
 
+### 亮点 12：专家是包、平台是引擎——外置领域包 + 运行时管控三层正交
+
+专家不再内置于二进制，而是外置领域包（def+路由+prompt+技能+链一体声明），加载期校验矩阵 fail-fast、原子快照热替换、失败旧视图继续服务——**新领域接入不改一行平台代码**。专家/技能/MCP 三类页面管控共用一套底座：状态落 DB（启动以 DB 为准，跨重启持久）、Resync 单一管线重建视图整体换快照（nil 继承，reload 不丢运行时状态）、操作全量审计落台账。边界画得很硬：**配置层是硬边界**（页面状态与配置取与，方向不对称——运行时能禁不能启）；**定义修改走 reload 全量校验**（失败 400 逐条清单、旧视图继续服务）；**运行时组合走 Resync 即时生效**。页面再怎么点，也绕不过文件校验、配置硬关与治理铁律（治理链节点基座锁定，不可禁用）。
+
 **开场金句备选：**
 - "让 LLM 看病，但不让它拿手术刀。"
 - "我们不是给模型权限，我们是给模型画了一张地图——图上没有通往生产环境的路。"
 - "AI 说这个操作是低风险？不好意思，风险只升不降。"
 - "审批超时 30 分钟，系统选择什么都不做——deny by default 是它唯一的默认值。"
+- "专家是包，平台是引擎——接入一个新领域，不改一行平台代码。"
 
 ---
 
@@ -607,6 +689,7 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 10 | **IDL 契约漂移测试** | thrift 注解路由与实际注册路由双向比对，漂移=测试红 | 任何"契约文件 + 手写 handler"的项目 | 测试期反解析契约文件；custom 路由白名单豁免机制 |
 | 11 | **mock 桩全链路可测** | BQ_LLM_MOCK 全链 mock（意图走关键词、报告走占位），e2e 零成本 | 一切依赖外部付费/不稳定服务的系统 | mock 桩要同时实现 Generate/Stream 全部接口面；关键夹具可用 env 注入 |
 | 12 | **治理文档=上线 gate** | governance/*.md 评审不勾选不合入 | 执行面灰度、破坏性功能发布 | 评审文档与代码同仓库同评审流；含"实弹记录"回填区 |
+| 13 | **外置内容包 + 校验矩阵 + 快照热替换** | experts/ 领域包（def+路由+prompt+技能+链），LoadExperts 加载期校验 fail-fast，SnapshotStore 原子换快照；运行时状态（启停/挂摘/MCP 禁用）落 DB 与文件定义分层 | 插件化/多租户内容平台、规则引擎、任何"内容频繁变、引擎稳定"的系统 | 内容=数据不是代码；校验放加载期、失败保留旧视图；运行时状态与定义分层存储，nil 继承避免热替换丢状态；治理节点锁定不随内容包插拔 |
 
 **给"做多 agent 系统"的同行一句话**：扁鹊最重要的一课是——**多智能体系统的难点不在让 agent 更聪明，而在让系统在 agent 蠢的时候依然安全**。拓扑约束、协议白名单、审批硬闸门、测试钉住，这四件事比 prompt 工程更值得投入。
 
@@ -622,7 +705,7 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 2-4 min | 全景：一张架构图讲分层与"一次 OOM 的旅程" | §2.1 图 + §4 时序图（挑主线讲） |
 | 4-8 min | 主角故事：故障链五步走，重点停在**审批闸门**（四件套） | §3.7 + 时序图 |
 | 8-11 min | 三个反常识坚持：编排是代码 / 权限即拓扑 / deny by default | §7 亮点 1-3 |
-| 11-13 min | 工程底座速览：条件 UPDATE、事件双写、单文件↔集群、知识飞轮 | §7 亮点 6-9 |
+| 11-13 min | 工程底座速览：条件 UPDATE、事件双写、单文件↔集群、知识飞轮、专家是包平台是引擎 | §7 亮点 6-9、12 |
 | 13-15 min | 收尾：治理皆测试 + 展望（向量知识库、执行面继续灰度、多主机编排） | §6 + §7 亮点 10 |
 
 ### 9.2 30 分钟版增补
@@ -643,6 +726,7 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 执行失败怎么办？ | 写操作绝不自动重试，失败即停；有 rollback/rollback_steps 字段随审批固化；post-verify 做步骤级留痕比对+前后快照对比+负载自动判定（降级提示不翻转成功）；全过程事件留痕可回放。 |
 | 性能/成本如何观测？ | 双层：obsx 按 agent slug 归段的 usage 日志 + `llm_usage` 事件全量落库（含 cached/reasoning tokens），会话汇总列与 `cost_usd`（定价表计价）列表页直接可看，控制台 token 栏按 agent 分解——哪个 agent 烧钱一目了然；快/强模型分链，治理敏感环节才用强模型。 |
 | stub 专家是没做完吗？ | stub 是协议验证形态（固定低置信占位，验证派发/聚合/报告往返），**当前 20 个 agent 已无一 stub**——15 个 LLM 专家全部真实现（独立 prompt+工具授予+技能注入，工具名与 MCP 注册表全量核对），引擎节点由确定性代码直驱。stub 机制保留给未来新专家的灰度接入：先占位验证拓扑，再真实化。 |
+| 新增一个领域（比如 k8s）要改多少平台代码？ | **零**。放一个领域包（pack.yaml + agent.yaml + prompts + skills，可带 chain.yaml 诊断链）+ 在配置挂该领域的 MCP 工具 server → 控制台「重载」→ 校验矩阵过即热生效，不过则 400 逐条清单、旧视图继续服务。治理不归包管：执行仍必经 change-control→heal-execute 唯一边，P0 红线/治理链节点基座锁定不可禁用——包只能决定"诊断什么、怎么读"，决定不了"能不能执行"。 |
 
 ---
 
@@ -652,11 +736,11 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 |---|---|
 | 装配全景 | `main.go:90`（runApp：存储→引擎→闸门→集群→HTTP→后台任务） |
 | 编排主循环/故障链/审批闭环 | `internal/engine/scheduler/scheduler.go:65/215/291` |
-| 路由注册表/校验矩阵 | `internal/agents/agents.yaml` + `routing.go:71` |
+| 领域包加载 / 路由校验矩阵 | `internal/agents/packs.go`（LoadExperts）+ `routing.go`（校验矩阵）；路由条目在 `experts/<包>/**/agent.yaml`（种子 `internal/agents/seed/`） |
 | 意图四层匹配算法 | `internal/engine/scheduler/intent.go:131` |
 | Guard 三重校验 | `internal/engine/dispatch/guard.go:44` |
 | 报告协议容错+校验 | `internal/engine/protocol/report.go:195/452` |
-| Runner 组装与防线 | `internal/engine/runner/runner.go:71/152` |
+| Runner 组装与防线 | `internal/engine/runner/runner.go`（assemble / toolsFor / defensePrompt；技能覆盖层与 MCP 禁用剔除） |
 | 审批闸门（凭据/L4/FastTrack） | `internal/service/approval_svc.go:114/153/200/233` |
 | IM 推送卡片 | `internal/service/notifier.go:62` |
 | 集群租约选主 | `internal/cluster/leasestore.go:23` |
@@ -665,7 +749,9 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 契约漂移测试 | `biz/handler/handlers/contract_test.go:46` |
 | 知识飞轮 | `main.go:274-302` |
 | 治理断言测试 | `internal/engine/dispatch/guard_test.go:22`、`internal/engine/scheduler/scheduler_test.go`（A1-A5） |
-| Agent 资产 | `internal/agents/defs/**/*.yaml` + `internal/agents/registry.go:56` |
+| Agent 资产（种子包） | `internal/agents/seed/{os-basics,_shared}/` + `internal/agents/registry.go`；运行时唯一事实源 `experts/` |
+| 平台化运行时管控 | `internal/service/expert_svc.go`（启停/挂摘/Reload/Resync）+ `inventory_svc.go`（技能 mode/正文、MCP 启停）+ `internal/agents/snapshot.go` / `plugboard.go` |
+| 领域包编写指南 | `docs/PACK_GUIDE.md`（扩展点契约：pack/agent/skills/chain/disambiguation + 硬性校验清单） |
 | 审批中断恢复 | `internal/engine/scheduler/scheduler.go`（RecoverApproved/resumeApproved） |
 | Prometheus 指标 / 日志脱敏 | `internal/metrics/metrics.go` + `internal/logredact/logredact.go` |
 | steps 执行形态门 | `internal/engine/executors/realrun.go`（stepExecutable）+ 协议 Validate steps 契约 |

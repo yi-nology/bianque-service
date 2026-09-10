@@ -54,6 +54,7 @@ const (
 	// 的操作者/时间/slug 落台账，与决策树留痕同一套台账哲学。
 	EventExpertToggled   = "expert_toggled"
 	EventExpertsReloaded = "experts_reloaded"
+	EventMcpToggled      = "mcp_toggled" // MCP server 运行时启停（页面管理）
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

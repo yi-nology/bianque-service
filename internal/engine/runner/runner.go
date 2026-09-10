@@ -10,6 +10,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	skill "git.enjoye.top/enjoydream/agentkit/skill"
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -96,11 +97,18 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		return nil, fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
 	}
 
-	system, query := r.assemble(def, req)
+	system, query, onDemandSkills := r.assemble(def, req)
 	model := r.models.For(def.Slug)
 	tools, err := r.toolsFor(ctx, def)
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
+	}
+	if len(onDemandSkills) > 0 { // 决策式技能：use_skill 按需加载全文（allowed 限定本专家名单）
+		st, terr := skill.AsSkillTool(skills.DecisionProvider{Lib: r.skills}, onDemandSkills)
+		if terr != nil {
+			return nil, fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
+		}
+		tools = append(tools, st)
 	}
 
 	cfg := agentrun.Config{
@@ -169,10 +177,12 @@ func (r *Runner) parseAndValidate(def *agents.AgentDef, out string, onWarn func(
 }
 
 // assemble 组装系统提示与委派 query。上游产物以 JSON 数据注入（防线声明其为数据）。
-func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query string) {
+// assemble 系统提示与用户查询组装。第三返回值=on_demand 技能名单（决策式加载：
+// 系统提示只注入清单，正文由 Run 注册的 use_skill 工具按需提供）。
+func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query string, onDemand []string) {
 	base, err := r.reg.Prompt(def.Slug)
 	if err != nil {
-		base = "" // 防御：LoadFS 已校验存在，不会走到
+		base = "" // 防御：加载器已校验存在，不会走到
 	}
 	system = strings.TrimSpace(base) + "\n\n" + defensePrompt
 	effectiveSkills := def.Skills
@@ -181,18 +191,26 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 			effectiveSkills = list // 覆盖（含显式清空）
 		}
 	}
-	if len(effectiveSkills) > 0 {
-		var loaded []string
-		for _, name := range effectiveSkills {
-			content, ok := r.skills.Get(name)
-			if !ok {
-				continue
-			}
-			loaded = append(loaded, fmt.Sprintf("## 技能：%s\n\n%s", name, strings.TrimSpace(content)))
+	// 技能注入分流（平台化决策式）：static 全文注入；on_demand 只注入清单——
+	// 技能多/大时不撑爆系统提示，LLM 判断任务相关后经 use_skill 取全文。
+	var staticLoaded []string
+	var onDemandMetas []skill.Meta
+	for _, name := range effectiveSkills {
+		meta := r.skills.Describe(name)
+		if meta.Mode == skills.ModeOnDemand {
+			onDemand = append(onDemand, name)
+			onDemandMetas = append(onDemandMetas, skill.Meta{Name: name, Title: meta.Name, Description: meta.Description})
+			continue
 		}
-		if len(loaded) > 0 {
-			system += "\n\n" + strings.Join(loaded, "\n\n")
+		if content, ok := r.skills.Get(name); ok {
+			staticLoaded = append(staticLoaded, fmt.Sprintf("## 技能：%s\n\n%s", name, strings.TrimSpace(content)))
 		}
+	}
+	if len(staticLoaded) > 0 {
+		system += "\n\n" + strings.Join(staticLoaded, "\n\n")
+	}
+	if len(onDemandMetas) > 0 {
+		system += "\n\n" + skill.ListPrompt(onDemandMetas)
 	}
 
 	var b strings.Builder
@@ -206,7 +224,7 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 		b.WriteString("\n")
 	}
 	b.WriteString("\n请按要求输出统一报告 JSON（仅一个 JSON 对象）。")
-	return system, b.String()
+	return system, b.String(), onDemand
 }
 
 // mcpToolTimeout 单次 MCP 工具调用超时（实弹教训：stdio server 串行处理 + 请求层无超时，

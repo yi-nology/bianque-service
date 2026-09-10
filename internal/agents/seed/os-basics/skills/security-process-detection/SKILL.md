@@ -1,6 +1,7 @@
 ---
 name: security-process-detection
 description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中的疑似恶意进程、异常运行行为、疑似挖矿程序及后门行为，并提供风险分析与处置建议。
+mode: on_demand
 compatibility: opencode
 ---
 

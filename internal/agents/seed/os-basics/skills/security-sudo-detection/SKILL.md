@@ -1,6 +1,7 @@
 ---
 name: security-sudo-detection
 description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中的sudo使用情况，识别权限滥用、敏感命令执行、异常sudo失败及疑似权限提升行为，并提供风险分析与处置建议。
+mode: on_demand
 compatibility: opencode
 ---
 

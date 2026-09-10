@@ -1,6 +1,7 @@
 ---
 name: security-ssh-attack
 description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中的SSH暴力破解、密码猜测、凭据填充等攻击行为，识别异常登录模式及持续攻击，并提供风险分析与处置建议。
+mode: on_demand
 compatibility: opencode
 ---
 

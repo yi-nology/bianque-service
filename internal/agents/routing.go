@@ -11,9 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed agents.yaml
-var routingYAML []byte
-
 // 路由优先级（规范 §4：P0 安全红线 … P5 概念自答，P6 专业层兜底）。
 var priorityRank = map[string]int{
 	"P0": 0, "P1": 1, "P2": 2, "P3": 3, "P4": 4, "P5": 5, "P6": 6,
@@ -333,9 +330,4 @@ func RouteTail(slug string) string {
 		return slug[i+1:]
 	}
 	return slug
-}
-
-// loadEmbeddedRouting 加载内嵌路由表并挂到注册表（LoadFS 启动路径）。
-func loadEmbeddedRouting(reg *Registry) (*RoutingTable, error) {
-	return LoadRoutingTable(routingYAML, reg)
 }

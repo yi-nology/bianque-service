@@ -1,22 +1,27 @@
-// Package agents 管理 agent 声明式定义（defs/*.yaml）与 prompt 资产（prompts/**，go:embed）。
+// Package agents 管理 agent 声明式定义（领域包 experts/ 布局）与 prompt 资产。
 // registry 的启动校验承接被替代项目 check_consistency.py 的 A/C/D 断言：
 // 悬空 allow 引用、slug 唯一性、静态最深链 ≤ MaxDepth——配置错了启动即失败。
+// 平台化（spec 2026-09-10）：专家定义全外置于 experts/ 目录，本包只内嵌 seed 种子模板
+//（init 落盘用，运行时不读）；LoadFS 为兼容壳，生产装配走 LoadExperts(os.DirFS(experts.dir))。
 package agents
 
 import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"path"
-
-	"gopkg.in/yaml.v3"
 )
 
-//go:embed defs
-var defsFS embed.FS
+//go:embed all:seed
+var seedFS embed.FS
 
-//go:embed prompts
-var promptsFS embed.FS
+// SeedFS 领域包种子模板（首次启动 init 落盘源；运行时装配不读它）。
+func SeedFS() fs.FS {
+	sub, err := fs.Sub(seedFS, "seed")
+	if err != nil {
+		panic(err) // embed 布局编译期保证，运行期不可能失败
+	}
+	return sub
+}
 
 // Kind agent 实现形态。
 const (
@@ -66,57 +71,11 @@ type Registry struct {
 // Routing 返回路由注册表（agents.yaml；LoadFS 启动时已通过校验矩阵）。
 func (r *Registry) Routing() *RoutingTable { return r.routing }
 
-// LoadFS 从内嵌 defs/**.yaml 加载并校验注册表；maxDepth 为派发深度上限（静态最深链校验）。
+// LoadFS 兼容壳：从内嵌 seed 领域包加载（与生产 LoadExperts(os.DirFS(experts.dir)) 同一
+// 机制、同一校验）。测试与旧装配路径用；主流程的外置目录装配见 packs.go。
 func LoadFS(maxDepth int) (*Registry, error) {
-	var defs []*AgentDef
-	err := fs.WalkDir(defsFS, "defs", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || path.Ext(p) != ".yaml" {
-			return nil
-		}
-		data, err := defsFS.ReadFile(p)
-		if err != nil {
-			return fmt.Errorf("读取 %s: %w", p, err)
-		}
-		var def AgentDef
-		if err := yaml.Unmarshal(data, &def); err != nil {
-			return fmt.Errorf("解析 %s: %w", p, err)
-		}
-		def.baseDir = "prompts" // 旧 embed 布局：prompt 路径相对 prompts/ 根
-		defs = append(defs, &def)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	reg, err := NewRegistry(defs, maxDepth)
-	if err != nil {
-		return nil, err
-	}
-	reg.assets = promptsFS
-	// kind=llm 的 prompt 及其 includes 必须存在于内嵌资产（缺失=启动失败）。
-	for slug := range reg.bySlug {
-		def := reg.bySlug[slug]
-		if def.Kind == KindLLM {
-			if _, err := fs.Stat(promptsFS, path.Join("prompts", def.PromptFile)); err != nil {
-				return nil, fmt.Errorf("%s: prompt_file 不存在: %s", def.Slug, def.PromptFile)
-			}
-			for _, inc := range def.PromptIncludes {
-				if _, err := fs.Stat(promptsFS, path.Join("prompts", inc)); err != nil {
-					return nil, fmt.Errorf("%s: prompt_includes 不存在: %s", def.Slug, inc)
-				}
-			}
-		}
-	}
-	// 路由注册表（agents.yaml 唯一事实源）：与 defs 交叉校验，配错即启动失败。
-	routing, err := loadEmbeddedRouting(reg)
-	if err != nil {
-		return nil, err
-	}
-	reg.routing = routing
-	return reg, nil
+	reg, _, _, _, err := LoadExperts(SeedFS(), maxDepth)
+	return reg, err
 }
 
 // NewRegistry 由 defs 构建并校验注册表（悬空引用/唯一性/静态深度）。

@@ -137,17 +137,12 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 	routes = append(routes, agentkitrouter.Route{
 		Name:        "concept",
 		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
+		Handle: func(ctx context.Context, input string) (string, error) {
+			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
+		},
 	})
 	if chatModel == nil {
 		return ir, nil
-	}
-	// router.New 强制每条 Route 带 Handle；本编排器只取 Classify 的 Decision（执行由状态机接管），
-	// Handle 永不触发——统一给占位实现。
-	for i := range routes {
-		r := routes[i]
-		routes[i].Handle = func(ctx context.Context, input string) (string, error) {
-			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", r.Name)
-		}
 	}
 	r, err := agentkitrouter.New(&agentkitrouter.Config{
 		Model:         chatModel,
@@ -164,6 +159,9 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 
 // buildRoutes LLM 路由面同源生成：条目有路由词或描述即生成一条 Route（名称=slug 尾段，
 // 唯一性已在表校验保证）。enabled 非 nil 时被禁条目不生成候选——LLM 看不见被禁专家。
+// Handle 统一给占位实现（agentkit router.New 强制每条 Route 带 Handle；本编排器只取
+// Classify 的 Decision，Handle 永不触发）——构造与 SwapPlug 重建两条路径共用，缺了
+// 占位真实模式下启动即失败（实弹 2026-09-10：SwapPlug 直喂无 Handle 路由被拒）。
 func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentkitrouter.Route, map[string]llmTarget) {
 	var routes []agentkitrouter.Route
 	byPath := map[string]llmTarget{}
@@ -180,7 +178,12 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 		}
 		name := agents.RouteTail(e.Slug)
 		byPath[name] = llmTarget{slug: e.Slug, priority: e.RoutePriority}
-		routes = append(routes, agentkitrouter.Route{Name: name, Description: desc})
+		routes = append(routes, agentkitrouter.Route{
+			Name: name, Description: desc,
+			Handle: func(ctx context.Context, input string) (string, error) {
+				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
+			},
+		})
 	}
 	return routes, byPath
 }

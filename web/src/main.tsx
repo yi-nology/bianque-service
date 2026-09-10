@@ -1,4 +1,4 @@
-// 扁鹊 · Linux 智能运维 — Web 控制台入口
+// 扁鹊 · 智能运维 — Web 控制台入口
 // 主题：亮/暗由 themeStore 驱动（localStorage 持久化，缺省跟随系统）；
 // data-theme 需在首帧前落到 <html> 上（CSS 变量层），避免首屏闪烁。
 import React from 'react';

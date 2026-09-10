@@ -188,7 +188,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("技能库加载失败: %w", err)
 	}
 	packWarns, err := func() ([]string, error) {
-		reg, tbl, metas, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
+		reg, tbl, metas, chains, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +204,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 		_ = repo.DeleteExpertTogglesNotIn(rootCtx, db, reg.Slugs())
-		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: skillLib,
+		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib,
 			Plug: agents.NewPlugboard(reg.Slugs(), disabled)})
 		return warns, nil
 	}()
@@ -331,7 +331,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
-		Search: websearchSvc, Plug: snap.Plug,
+		Search: websearchSvc, Plug: snap.Plug, Chains: snap.Chains,
 		Log:    log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 	})
 
@@ -348,7 +348,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return err
 		}
 		old := sched.Deps()
-		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug = next.Reg, ngrd, nrnr, nintent, next.Plug
+		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.Chains = next.Reg, ngrd, nrnr, nintent, next.Plug, next.Chains
 		sched.Swap(old)
 		log.Infof("引擎已热替换：experts=%d packs=%d", len(next.Reg.Slugs()), len(next.Metas))
 		return nil

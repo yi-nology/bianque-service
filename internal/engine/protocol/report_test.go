@@ -268,6 +268,27 @@ func TestRenderMarkdown(t *testing.T) {
 	}
 }
 
+// T25 Render：证据 snippet 含换行（模型回填多行 JSON 快照）时拍平为单行——
+// 列表项被换行打断会破坏 markdown 渲染且形似原始 JSON dump（实弹 2026-09-09）。
+func TestRenderEvidenceSnippetSingleLine(t *testing.T) {
+	r := validReport()
+	r.Evidence = []Evidence{{
+		Tool:           "ask-ops",
+		Interpretation: "处置前性能快照（对比参照）",
+		Snippet:        "before {\n  \"loadavg\": \"6.17 7.79\",\n  \"io_stat\": \"\"\n}",
+	}}
+	out := Render(r)
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "- ") && strings.Contains(line, "（关键行：") && !strings.HasSuffix(line, "）") {
+			t.Errorf("证据列表行被 snippet 换行打断（应单行收尾于右括号）:\n%s", line)
+		}
+	}
+	want := `before { "loadavg": "6.17 7.79", "io_stat": "" }`
+	if !strings.Contains(out, want) {
+		t.Errorf("snippet 应拍平为单行空格分隔 %q:\n%s", want, out)
+	}
+}
+
 // T23 容错解码：真实 LLM 常把数组字段写成字符串（mimo 实弹踩坑）——StringList 兼容。
 func TestStringListTolerance(t *testing.T) {
 	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",` +
@@ -345,5 +366,161 @@ func TestExtractFromProseAndTruncated(t *testing.T) {
 	}
 	if r2.Conclusion != "x" {
 		t.Fatalf("字段异常: %+v", r2)
+	}
+}
+
+// ── charts 可视化附件：解析、容错归一、畸形降级 ──
+
+// T-charts-1 正常 pie+line 完整解析。
+func TestChartsParse(t *testing.T) {
+	raw := `{"agent_name":"IO分析Agent","confidence":"high","conclusion":"c","summary":"s",
+		"charts":[
+			{"type":"pie","title":"磁盘用量分布","unit":"%","items":[{"label":"/ (sda1)","value":78.2},{"label":"/data","value":45.6}]},
+			{"type":"line","title":"eth0 流量","unit":"MB/s","series":[
+				{"label":"rx","points":[{"t":"14:00","v":12.4},{"t":"14:05","v":18.9}]},
+				{"label":"tx","points":[{"t":"14:00","v":3.1},{"t":"14:05","v":2.7}]}
+			]}
+		]}`
+	r := mustParse(t, raw)
+	if len(r.Charts) != 2 {
+		t.Fatalf("应解析出 2 个图表: %+v", r.Charts)
+	}
+	pie, line := r.Charts[0], r.Charts[1]
+	if pie.Type != "pie" || len(pie.Items) != 2 || pie.Items[0].Value != 78.2 {
+		t.Fatalf("饼图解析异常: %+v", pie)
+	}
+	if line.Type != "line" || len(line.Series) != 2 || len(line.Series[0].Points) != 2 || line.Series[0].Points[1].V != 18.9 {
+		t.Fatalf("折线图解析异常: %+v", line)
+	}
+}
+
+// T-charts-2 形态漂移：type 写成 donut/line_chart、数值写成 "62.4%"、单对象 charts。
+func TestChartsTolerance(t *testing.T) {
+	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",
+		"charts":{"type":"donut","items":[{"label":"used","value":"62.4%"},{"label":"free","value":"37.6"}]}}`
+	r := mustParse(t, raw)
+	if len(r.Charts) != 1 {
+		t.Fatalf("单对象 charts 应包一层数组: %+v", r.Charts)
+	}
+	c := r.Charts[0]
+	if c.Type != "pie" {
+		t.Fatalf("donut 应归一为 pie: %q", c.Type)
+	}
+	if len(c.Items) != 2 || c.Items[0].Value != 62.4 {
+		t.Fatalf("字符串数值应容错解析: %+v", c.Items)
+	}
+
+	raw2 := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",
+		"charts":[{"type":"line_chart","series":[{"label":"rx","points":[{"time":"14:00","v":"12.4"},{"t":"14:05","value":18.9}]}]}]}`
+	r2 := mustParse(t, raw2)
+	ln := r2.Charts[0]
+	if ln.Type != "line" || len(ln.Series) != 1 || len(ln.Series[0].Points) != 2 {
+		t.Fatalf("line_chart/time/value 漂移应归一: %+v", ln)
+	}
+	if ln.Series[0].Points[0].T != "14:00" || ln.Series[0].Points[0].V != 12.4 {
+		t.Fatalf("时间键回退与字符串数值异常: %+v", ln.Series[0].Points)
+	}
+}
+
+// T-charts-3 畸形 charts：字符串/坏元素只损失图表，绝不影响整份报告解析；
+// 缺 type 时按数据形态推断；无效点丢弃后空 spec 保位不炸。
+func TestChartsMalformedDegrade(t *testing.T) {
+	// charts 是字符串：报告仍解析成功，无图表。
+	r := mustParse(t, `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","charts":"磁盘 78%"}`)
+	if len(r.Charts) != 0 {
+		t.Fatalf("字符串 charts 不应产出图表: %+v", r.Charts)
+	}
+	// 元素畸形（items 是字符串、value 非数）：spec 置空/丢点，报告不炸。
+	r2 := mustParse(t, `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",
+		"charts":[{"items":"not-an-array"},{"type":"bar_chart","items":[{"label":"a","value":"abc"},{"label":"b","value":5}]},{"type":"","series":[{"label":"x","points":[{"v":"nan"},{"v":1},{"v":2}]}]}]}`)
+	if len(r2.Charts) != 3 {
+		t.Fatalf("畸形 spec 应保位: %+v", r2.Charts)
+	}
+	if r2.Charts[0].Type != "" {
+		t.Fatalf("items 畸形应置空: %+v", r2.Charts[0])
+	}
+	// bar_chart 未知类型但有 items → 推断 pie；value="abc" 的点丢弃，b=5 保留。
+	if r2.Charts[1].Type != "pie" || len(r2.Charts[1].Items) != 1 || r2.Charts[1].Items[0].Value != 5 {
+		t.Fatalf("未知类型应按 items 推断并丢无效点: %+v", r2.Charts[1])
+	}
+	// v="nan" 丢弃,剩余 2 点;缺 type 有 series → 推断 line。
+	if r2.Charts[2].Type != "line" || len(r2.Charts[2].Series) != 1 || len(r2.Charts[2].Series[0].Points) != 2 {
+		t.Fatalf("nan 点应丢弃且缺 type 按 series 推断: %+v", r2.Charts[2])
+	}
+	// 无 charts 字段。
+	r3 := mustParse(t, `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s"}`)
+	if r3.Charts != nil {
+		t.Fatalf("无 charts 应为 nil: %+v", r3.Charts)
+	}
+}
+
+// T27 conclusion 数组形态（mimo 实弹 2026-09-09）：结构化条目数组 → 序号拼接文本，
+// 不因类型错让整份报告 ErrNotReport。
+func TestConclusionListTolerance(t *testing.T) {
+	raw := `{"agent_name":"X","domain":"system","confidence":"high","summary":"s",` +
+		`"symptom":"检测对象：H。",` +
+		`"conclusion":[{"id":"RC-1","title":"stress-load 产生 CPU 压力","status":"confirmed",` +
+		`"detail":"三个子进程各占 ~98% CPU"},{"id":"RC-2","title":"metrics-agent 203/EXEC",` +
+		`"detail":"可执行文件缺失导致循环重启"}]}`
+	r, err := ParseReport(raw)
+	if err != nil {
+		t.Fatalf("结论数组应归一为文本: %v", err)
+	}
+	for _, want := range []string{"1. stress-load 产生 CPU 压力：三个子进程各占 ~98% CPU", "2. metrics-agent 203/EXEC"} {
+		if !strings.Contains(r.Conclusion, want) {
+			t.Fatalf("结论条目丢失 %q: %q", want, r.Conclusion)
+		}
+	}
+	// 字符串项数组同样拼接。
+	r2 := mustParse(t, `{"agent_name":"X","confidence":"medium","conclusion":["甲","乙"],"summary":"s"}`)
+	if r2.Conclusion != "1. 甲；2. 乙" {
+		t.Fatalf("标量数组应序号拼接: %q", r2.Conclusion)
+	}
+}
+
+// T28 decision="info"（实弹 2026-09-09：巡检 agent 用 info 表达"仅告知"）→ 归一空串放行。
+func TestDecisionInfoSynonym(t *testing.T) {
+	r, err := ParseReport(`{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",` +
+		`"decision":"info","recommendation":{"action":"none","requires_approval":false}}`)
+	if err != nil {
+		t.Fatalf("info 应归一为无决策: %v", err)
+	}
+	if _, verr := r.Validate(); verr != nil {
+		t.Fatalf("归一后应通过白名单校验: %v", verr)
+	}
+	if r.Decision != "" {
+		t.Fatalf("decision 应为空串: %q", r.Decision)
+	}
+}
+
+// T29 decision 环境受限自造枚举（实弹 2026-09-09 复盘：专家在目标机不可达/平台不匹配时
+// 自述无法给出决策，曾被全量拦截成 5 连违约）→ 归一空串放行；散文化取值（中文句子）同归；
+// 枚举空间的未知 ASCII 词仍拦截（T7 语义不变）。
+func TestDecisionEnvironmentSynonyms(t *testing.T) {
+	for _, d := range []string{"host_unreachable", "platform_mismatch_stop", "degraded",
+		"awaiting_input", "clarification_needed", "采集受限，需人工检查"} {
+		r, err := ParseReport(`{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",` +
+			`"decision":"` + d + `","recommendation":{"action":"none","requires_approval":false}}`)
+		if err != nil {
+			t.Fatalf("decision=%q 应归一为无决策: %v", d, err)
+		}
+		if r.Decision != "" {
+			t.Fatalf("decision=%q 应为空串: %q", d, r.Decision)
+		}
+		if _, verr := r.Validate(); verr != nil {
+			t.Fatalf("decision=%q 归一后应通过校验: %v", d, verr)
+		}
+	}
+}
+
+// T29 decision="escalate"（实弹 2026-09-10：平台无工具可用时模型表达"转人工"）→ 归一空串。
+func TestDecisionEscalateSynonym(t *testing.T) {
+	r, err := ParseReport(`{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",` +
+		`"decision":"escalate","recommendation":{"action":"none","requires_approval":false}}`)
+	if err != nil {
+		t.Fatalf("escalate 应归一为无决策: %v", err)
+	}
+	if _, verr := r.Validate(); verr != nil {
+		t.Fatalf("归一后应通过白名单校验: %v", verr)
 	}
 }

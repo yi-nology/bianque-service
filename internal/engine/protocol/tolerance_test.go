@@ -99,15 +99,38 @@ func TestWalkNormalizeDeep(t *testing.T) {
 	}
 }
 
-// C5 决策枚举保留：合法 decision 通过归一化后原样保留。
+// C5 决策枚举保留：合法 decision 且带审批语义（requires_approval=true）时原样保留；
+// pending_approval 而无审批语义（实弹 2026-09-10 macOS 只读检查把枚举当"待处理"用）
+// 归一为无决策——不撞 Validate 一致性红线，诚实报告不再被整份拦截。
 func TestDecisionEnumPreserved(t *testing.T) {
-	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","decision":"pending_approval","scope":"in"}`
+	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","scope":"in",` +
+		`"recommendation":{"action":"tune","steps":["uptime"],"requires_execution":true,"requires_approval":true},` +
+		`"decision":"pending_approval"}`
 	r, err := ParseReport(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.Decision != DecisionPending {
-		t.Fatalf("合法枚举应保留: %q", r.Decision)
+		t.Fatalf("带审批语义的合法枚举应保留: %q", r.Decision)
+	}
+
+	noApproval := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","decision":"pending_approval","scope":"in"}`
+	r2, err := ParseReport(noApproval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r2.Decision != "" {
+		t.Fatalf("pending_approval 无审批语义应归一为无决策: %q", r2.Decision)
+	}
+	// requires_approval 为字符串 "true"（标量容错归一前形态）同样视为有审批语义。
+	strForm := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","scope":"in",` +
+		`"recommendation":{"action":"tune","requires_approval":"true"},"decision":"pending_approval"}`
+	r3, err := ParseReport(strForm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r3.Decision != DecisionPending {
+		t.Fatalf("requires_approval 字符串真值应保留枚举: %q", r3.Decision)
 	}
 }
 

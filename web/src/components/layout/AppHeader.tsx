@@ -43,7 +43,7 @@ export function AppHeader({
     >
       <Space>
         <BianqueMark size={22} live={hasRunning} />
-        <b>扁鹊 · Linux 智能运维</b>
+        <b>扁鹊 · 智能运维</b>
         <Segmented
           size="small"
           value={view}

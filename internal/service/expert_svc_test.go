@@ -28,7 +28,7 @@ func svcFor(t *testing.T) (*ExpertSvc, *agents.SnapshotStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, tbl, metas, _, err := agents.LoadExperts(os.DirFS(seedDir), 8)
+	reg, tbl, metas, _, _, err := agents.LoadExperts(os.DirFS(seedDir), 8)
 	if err != nil {
 		t.Fatalf("seed 加载: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestReloadRefreshesSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(db.AutoMigrate(&model.ExpertToggle{}, &model.Event{}))
-	reg, tbl, metas, _, err := agents.LoadExperts(os.DirFS(root), 8)
+	reg, tbl, metas, _, _, err := agents.LoadExperts(os.DirFS(root), 8)
 	if err != nil {
 		t.Fatalf("加载: %v", err)
 	}

@@ -37,7 +37,7 @@ func packFS() fstest.MapFS {
 }
 
 func TestLoadExpertsHappyPath(t *testing.T) {
-	reg, tbl, metas, warns, err := LoadExperts(packFS(), 5)
+	reg, tbl, metas, _, warns, err := LoadExperts(packFS(), 5)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestLoadExpertsAPIVersionGate(t *testing.T) {
 		"_shared/agents.yaml": mf("api_version: 1\nroute_groups: [storage]\n"),
 		"p/pack.yaml":         mf("api_version: 2\nname: p\nversion: 1.0.0\n"),
 	}
-	if _, _, _, _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "api_version") {
+	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "api_version") {
 		t.Fatalf("api_version 门未拦截: %v", err)
 	}
 }
@@ -87,7 +87,7 @@ func TestLoadExpertsAPIVersionGate(t *testing.T) {
 func TestLoadExpertsWorkflowReserved(t *testing.T) {
 	bad := packFS()
 	bad["k8s/chain/agent.yaml"] = mf("slug: workflow/k8s-chain\nname: 链\nlayer: flow\nkind: engine\n")
-	_, _, _, _, err := LoadExperts(bad, 5)
+	_, _, _, _, _, err := LoadExperts(bad, 5)
 	if err == nil || !strings.Contains(err.Error(), "workflow/") {
 		t.Fatalf("workflow/ 保留命名空间未拦截: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestLoadExpertsWorkflowReserved(t *testing.T) {
 func TestLoadExpertsSameLayerConflict(t *testing.T) {
 	bad := packFS()
 	bad["k8s/dup/agent.yaml"] = mf("slug: specialists/dup\nname: 重\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: container\nsymptoms: [磁盘满]\n")
-	_, _, _, _, err := LoadExperts(bad, 5)
+	_, _, _, _, _, err := LoadExperts(bad, 5)
 	if err == nil || !strings.Contains(err.Error(), "磁盘满") {
 		t.Fatalf("同层 symptoms 跨包重复未拦截: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestLoadExpertsSameLayerConflict(t *testing.T) {
 func TestLoadExpertsCrossLayerWarn(t *testing.T) {
 	fs2 := packFS()
 	fs2["k8s/pod/agent.yaml"] = mf("slug: specialists/pod\nname: Pod\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: container\nroute_keywords: [磁盘满]\n")
-	_, _, _, warns, err := LoadExperts(fs2, 5)
+	_, _, _, _, warns, err := LoadExperts(fs2, 5)
 	if err != nil {
 		t.Fatalf("跨层重复不应失败: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestLoadExpertsCrossLayerWarn(t *testing.T) {
 func TestLoadExpertsDisambigKeywordCrossPack(t *testing.T) {
 	bad := packFS()
 	bad["k8s/disambiguation.yaml"] = mf("disambiguation:\n  - keyword: 检查\n    rules:\n      - {context: [\"*\"], target: specialists/pod, note: 兜底}\n")
-	if _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil {
 		t.Fatal("消歧 keyword 跨包重复未拦截")
 	}
 }
@@ -126,7 +126,7 @@ func TestLoadExpertsClosureAutoLock(t *testing.T) {
 	// 硬规则 target（fault-diagnosis）未显式锁定 → 自动闭锁 + 警告（不 fail 装包）。
 	fs2 := packFS()
 	fs2["_shared/fault-diagnosis.yaml"] = mf("slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\n")
-	reg, _, _, warns, err := LoadExperts(fs2, 8)
+	reg, _, _, _, warns, err := LoadExperts(fs2, 8)
 	if err != nil {
 		t.Fatalf("自动闭锁不应失败: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestLoadExpertsClosureAutoLock(t *testing.T) {
 	// P0 红线条目未锁定 → 校验失败。
 	fs3 := packFS()
 	fs3["_shared/security-guard.yaml"] = mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n")
-	if _, _, _, _, err := LoadExperts(fs3, 8); err == nil || !strings.Contains(err.Error(), "P0") {
+	if _, _, _, _, _, err := LoadExperts(fs3, 8); err == nil || !strings.Contains(err.Error(), "P0") {
 		t.Fatalf("P0 未锁定未拦截: %v", err)
 	}
 }
@@ -159,7 +159,7 @@ func TestLoadExpertsClosureAutoLock(t *testing.T) {
 func TestLoadExpertsPathEscape(t *testing.T) {
 	bad := packFS()
 	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: llm\nprompt_file: ../../etc/passwd\nmax_iterations: 3\n")
-	if _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil {
 		t.Fatal("prompt_file 路径逃逸未拦截")
 	}
 }
@@ -167,14 +167,14 @@ func TestLoadExpertsPathEscape(t *testing.T) {
 func TestLoadExpertsMissingPrompt(t *testing.T) {
 	bad := packFS()
 	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: llm\nprompt_file: prompt.md\nmax_iterations: 3\n")
-	if _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil {
 		t.Fatal("llm prompt 文件缺失未拦截")
 	}
 }
 
 // TestLoadExpertsSeedReal 真实 seed 全量加载守门：迁移内容与加载器契约的回归锚点。
 func TestLoadExpertsSeedReal(t *testing.T) {
-	reg, tbl, metas, _, err := LoadExperts(os.DirFS("seed"), 8)
+	reg, tbl, metas, _, _, err := LoadExperts(os.DirFS("seed"), 8)
 	if err != nil {
 		t.Fatalf("seed 加载失败: %v", err)
 	}

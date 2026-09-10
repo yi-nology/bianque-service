@@ -21,7 +21,11 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`chmod\s+-R\s+777\s+/(\s|$)`), "全盘 777"},
 	{regexp.MustCompile(`:\s*\(\s*\)\s*\{.*\};?\s*:`), "fork bomb"},
 	{regexp.MustCompile(`kill\s+-[A-Za-z]*9[A-Za-z]*\s+(-1|--\s*-1|1\b)`), "kill 全部进程"},
-	{regexp.MustCompile(`(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
+	// 关机/重启类：动词锚定到命令段首（串首或 &&/||/;/|/换行之后，允许 sudo/nohup/env 前缀）——
+	// 无锚定会误伤 last reboot、journalctl|grep reboot 这类只读诊断（词含 reboot 非动作）。
+	// systemctl reboot/halt/poweroff 是独立动词形态，单独无锚定匹配（systemctl+动词无歧义）。
+	{regexp.MustCompile(`(^|[;&|]\s*|\n\s*)((sudo|nohup)\s+|env\s+\S+=\S+\s+)*(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
+	{regexp.MustCompile(`systemctl\s+(reboot|halt|poweroff)\b`), "关机/重启类动作（systemctl）"},
 	{regexp.MustCompile(`mv\s+([^\n]*\s)?/etc(\s|/|$)`), "整体挪动 /etc（源或目标）"},
 	// 包灾难两族覆盖：RPM 系（yum/dnf/rpm -e）与 Debian 系（apt/apt-get/dpkg）——
 	// 关键包集为两族并集，名字本身按族匹配（kernel/linux-image 等不会误伤对方族）。

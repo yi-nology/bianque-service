@@ -20,6 +20,7 @@ type Attribution struct {
 	CaseID    string
 	StepID    *uint64 // nil = 环节外调用（意图路由等）：事件仍归会话，不挂环节
 	Agent     string  // agent slug；环节外调用可留空
+	Model     string  // 实际模型名（ModelRouter.ModelName，与选链同源）；定价与展示用
 }
 
 type attributionKey struct{}
@@ -70,12 +71,39 @@ type startKey struct{}
 func NewUsageHandler(onRecord Sink) callbacks.Handler {
 	return callbacks.NewHandlerBuilder().
 		OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
+			// 已有起点（adk/compose 嵌套包装会二次触发 OnStart）不覆盖：保留最外层起点，
+			// 保证每次真实调用的耗时从调用进入算起。
+			if _, ok := ctx.Value(startKey{}).(time.Time); ok {
+				return ctx
+			}
 			return context.WithValue(ctx, startKey{}, time.Now())
 		}).
 		OnEndFn(func(ctx context.Context, info *callbacks.RunInfo, output callbacks.CallbackOutput) context.Context {
+			// 同一次调用会冒出两次 OnEnd：带 RunInfo 的（graph/compose 节点）与不带 RunInfo 的
+			// 杂散包装层回调。只认带 RunInfo 的，否则 token 双计、iteration 虚增（mock 冒烟实测）。
+			if info == nil || info.Type == "" {
+				return ctx
+			}
 			out := model.ConvCallbackOutput(output)
-			if out == nil || out.TokenUsage == nil {
-				return ctx // mock/无用量：不产事件
+			if out == nil {
+				return ctx
+			}
+			usage := out.TokenUsage
+			if usage == nil && out.Message != nil && out.Message.ResponseMeta != nil {
+				// compose 图节点对裸 ChatModel 只透传 Message（组件自身不构造 CallbackOutput）——
+				// 从 ResponseMeta.Usage 兜底（mock 桩 / 自实现模型走这条路）。
+				if u := out.Message.ResponseMeta.Usage; u != nil {
+					usage = &model.TokenUsage{
+						PromptTokens:            u.PromptTokens,
+						PromptTokenDetails:      model.PromptTokenDetails{CachedTokens: u.PromptTokenDetails.CachedTokens},
+						CompletionTokens:        u.CompletionTokens,
+						TotalTokens:             u.TotalTokens,
+						CompletionTokensDetails: model.CompletionTokensDetails{ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens},
+					}
+				}
+			}
+			if usage == nil {
+				return ctx // 无用量：不产事件
 			}
 			att, ok := attributionFrom(ctx)
 			if !ok || att.SessionID == "" {
@@ -86,12 +114,15 @@ func NewUsageHandler(onRecord Sink) callbacks.Handler {
 				CaseID:           att.CaseID,
 				StepID:           att.StepID,
 				Agent:            att.Agent,
-				Model:            modelOf(info),
-				PromptTokens:     out.TokenUsage.PromptTokens,
-				CachedTokens:     out.TokenUsage.PromptTokenDetails.CachedTokens,
-				CompletionTokens: out.TokenUsage.CompletionTokens,
-				ReasoningTokens:  out.TokenUsage.CompletionTokensDetails.ReasoningTokens,
-				TotalTokens:      out.TokenUsage.TotalTokens,
+				Model:            att.Model,
+				PromptTokens:     usage.PromptTokens,
+				CachedTokens:     usage.PromptTokenDetails.CachedTokens,
+				CompletionTokens: usage.CompletionTokens,
+				ReasoningTokens:  usage.CompletionTokensDetails.ReasoningTokens,
+				TotalTokens:      usage.TotalTokens,
+			}
+			if rec.Model == "" {
+				rec.Model = modelOf(info) // 归因未带模型名（如旁路调用）时退回组件类型标识
 			}
 			if start, ok := ctx.Value(startKey{}).(time.Time); ok && !start.IsZero() {
 				rec.DurationMS = time.Since(start).Milliseconds()

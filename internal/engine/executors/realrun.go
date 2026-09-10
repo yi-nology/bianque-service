@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -128,7 +127,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		if err := stepExecutable(step); err != nil {
 			if d.Publish != nil {
 				d.Publish("execution_error", "error", map[string]any{
-					"seq": i + 1, "cmd": step, "error": err.Error(),
+					"seq": i + 1, "cmd": step, "host": d.Host, "error": err.Error(),
 				})
 			}
 			return nil, fmt.Errorf("第 %d 步拒绝执行: %w", i+1, err)
@@ -138,7 +137,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		if err != nil {
 			if d.Publish != nil {
 				d.Publish("execution_error", "error", map[string]any{
-					"seq": i + 1, "cmd": step, "error": err.Error(),
+					"seq": i + 1, "cmd": step, "host": d.Host, "error": err.Error(),
 				})
 			}
 			return nil, fmt.Errorf("第 %d 步执行失败: %w", i+1, err)
@@ -148,7 +147,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 			// 无结构化结果无法证实成败：按失败收口（宁可误报失败，不做假成功）
 			if d.Publish != nil {
 				d.Publish("execution_error", "error", map[string]any{
-					"seq": i + 1, "cmd": step,
+					"seq": i + 1, "cmd": step, "host": d.Host,
 					"error":  "执行器返回缺少结构化结果（success/exit_code），无法证实执行成败",
 					"output": firstLineN(raw, 300),
 				})
@@ -158,7 +157,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		if res.failed() {
 			if d.Publish != nil {
 				d.Publish("execution_error", "error", map[string]any{
-					"seq": i + 1, "cmd": step,
+					"seq": i + 1, "cmd": step, "host": d.Host,
 					"error":  res.errText(),
 					"output": firstLineN(res.outputText(), 300),
 				})
@@ -167,12 +166,15 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		}
 		if d.Publish != nil {
 			d.Publish("execution_result", "info", map[string]any{
-				"seq": i + 1, "cmd": step, "output": firstLineN(res.outputText(), 300),
+				"seq": i + 1, "cmd": step, "host": d.Host, "output": firstLineN(res.outputText(), 300),
 			})
 		}
 		evidence = append(evidence, protocol.Evidence{
-			Tool:           "shell_execute",
-			Snippet:        strutil.Truncate(fmt.Sprintf("cmd=%q exit=%d out=%q", step, res.Data.ExitCode, firstLineN(res.outputText(), 80)), 200),
+			Tool: "shell_execute",
+			// cmd/exit 段永不整体截断——VerifyReport 按 "cmd=<quote> exit=" 前缀精确配对，
+			// 截断会把执行成功的长命令判成"缺留痕→未通过"（超 187 字符的运维命令很常见）；
+			// 仅 out 段截断。snippet 超 SnippetMax 只 warn 放行（证据保真契约）。
+			Snippet:        fmt.Sprintf("cmd=%q exit=%d out=%q", step, res.Data.ExitCode, firstLineN(res.outputText(), 60)),
 			Interpretation: fmt.Sprintf("第 %d 步真实执行成功", i+1),
 		})
 	}

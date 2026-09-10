@@ -27,7 +27,10 @@
 
 ## 范围外（P2，按需另做）
 
-成本估算（需定价表）、`llm_call_started` 事件、跨会话思考全文检索、全局思维流独立视图。
+~~成本估算（需定价表）~~、~~全局思维流独立视图~~——此两项已于同日 P2 批次实施（定价表进
+`conf llm.pricing` 落库时计价累加 `cost_usd` 列；思维流为时间线第三视图，buildThoughtStream 纯函数）。
+`llm_call_started` 事件经评估不做：每调用多一帧事件噪音大，环节 running 态已足够表达"调用中"。
+跨会话思考全文检索仍不做（触发条件见决策 1）。
 
 ## 数据流
 
@@ -58,8 +61,8 @@ eino callbacks.Handler(onEnd)                 agentrun.OnEvent
 
 ## 已知取舍与风险
 
-- `llm_usage` 事件落库与会话三列累加非同一事务：进程在两者之间崩溃时汇总列可能略小于事件流 SUM。
-  接受：汇总列只是列表页加速视图，明细以事件流为准。
+- `llm_usage` 事件落库与会话三列累加非同一事务：PublishUsage 先累加列再 pub()（用量已真实发生，
+  先记账），进程在两写之间崩溃时汇总列可能略大于事件流 SUM——偏差至多一帧，明细以事件流为准。
 - 并行专家（faultChain 4 路）并发 UPDATE 同一 session 行：PG 行锁排队，微秒级，接受。
 - thinking 16K 上限 × SSE 回放 500 条的理论帧上界 8MB：实际一轮 thinking 多在 1~4K 字符，接受；
   前端 thinking 保持折叠懒渲染。

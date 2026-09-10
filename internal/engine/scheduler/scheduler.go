@@ -70,6 +70,7 @@ type Deps struct {
 	Log         Logger                  // 可选；事件落库失败/panic 等引擎侧告警出口
 	InstanceID  string                  // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
 	Plug        *agents.Plugboard       // 专家插拔视图（平台化）；nil=全启用
+	Chains      map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
 	Pricing     map[string]ModelPricing // 可选；配置后 llm_usage 计价并累加会话 cost_usd
 	IntentModel string                  // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
 }
@@ -101,6 +102,9 @@ func (s *Scheduler) d() *Deps {
 // Swap 原子换依赖集（ExpertSvc reload/启停的 rebuild 钩子回调此方法；须传入完整 Deps——
 // DB/Bus/Gate/Pool/Search 等不随包变化，调用方从旧值拷贝）。
 func (s *Scheduler) Swap(nd Deps) { s.deps.Store(&nd) }
+
+// Deps 当前依赖集快照拷贝（rebuild 派生新 Deps 的基准）。
+func (s *Scheduler) Deps() Deps { return *s.d() }
 
 func (s *Scheduler) logf(format string, args ...any) {
 	if s.d().Log != nil {
@@ -284,6 +288,22 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		final, err = s.faultChain(ctx, sess, flowInput, dec.WantPlan)
 	case dec.Target == TargetPatrol:
 		final, err = s.patrolFlow(ctx, sess, flowInput)
+	case s.d().Chains != nil && s.d().Chains[dec.Target] != nil:
+		// 包声明诊断链（平台化编排链数据化 v1）：链被禁（会话运行中被禁用场景）→
+		// 引导话术+插拔留痕，不跑半截链。
+		if !s.d().Plug.Enabled(dec.Target) {
+			dec.Trace = append(dec.Trace, TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
+				Detail: dec.Target + " 已停用，转引导话术"})
+			final = &protocol.Report{
+				AgentName: "运维任务调度Agent", Domain: "调度",
+				Symptom:    "检测对象：" + sess.Host + "。" + input,
+				Conclusion: "您要触发的诊断链「" + dec.Target + "」已被停用，请换一种问法或联系管理员启用。",
+				Confidence: protocol.ConfidenceMedium,
+				Summary:    "诊断链已停用", Scope: "in",
+			}
+		} else {
+			final, err = s.runPackChain(ctx, sess, flowInput, s.d().Chains[dec.Target], dec.WantPlan)
+		}
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
 		if s.d().Search != nil {
 			final, err = s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
@@ -1215,6 +1235,57 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 	s.pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventReportValidated, "info",
 		map[string]any{"confidence": report.Confidence, "anomalies": len(report.Evidence)})
 	return &report, nil
+}
+
+// runPackChain 包声明诊断链（编排链数据化 v1）：线性只读步骤 + 聚合报告；
+// wantPlan 或聚合建议执行时自动衔接平台治理闭环（planAndApprove：方案→风险评估→
+// 审批→执行→验证——治理环节不归包管）。失败/被禁步骤降级占位不阻塞（bottom gate
+// 已建行留痕），与扇出 degraded 同语义。
+func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input string,
+	ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error) {
+	top := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
+		Seq: 1, AgentSlug: ch.Slug, StepType: "readonly", Depth: 1, Status: "created"}
+	if err := repo.CreateStep(ctx, s.d().DB, top); err != nil {
+		return nil, fmt.Errorf("创建链环节失败: %w", err)
+	}
+	topID := top.ID
+	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "created", "running")
+	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
+		map[string]any{"agent": ch.Slug, "steps": len(ch.Steps)})
+
+	var chain []protocol.Report
+	for i, st := range ch.Steps {
+		instruction := strings.ReplaceAll(st.Instruction, "{{input}}", input)
+		_, rep, err := s.runAgentStep(ctx, sess, &topID, i+1, ch.Slug, st.Agent, "readonly", instruction, 2, chain)
+		if err != nil || rep == nil {
+			chain = append(chain, degradedReport(st.Agent, fmt.Errorf("步骤失败: %v", err)))
+			continue
+		}
+		chain = append(chain, *rep)
+	}
+
+	report := Aggregate(ch.Slug, chain)
+	report.Symptom = "检测对象：" + sess.Host + "。" + input
+	if raw, err := json.Marshal(report); err == nil {
+		_ = repo.SetStepReport(ctx, s.d().DB, topID, raw)
+	}
+	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "running", "succeeded")
+	s.pubStepFinished(sess.SessionID, sess.CaseID, topID, ch.Slug, "succeeded")
+	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventReportValidated, "info",
+		map[string]any{"confidence": report.Confidence, "evidence": len(report.Evidence)})
+
+	hasExec := report.Recommendation != nil && report.Recommendation.Action != protocol.ActionNone
+	if !wantPlan && !hasExec {
+		return &report, nil
+	}
+	plan, err := s.planAndApprove(ctx, sess, input, chain)
+	if err != nil {
+		return nil, err
+	}
+	final := *plan
+	final.Evidence = append(append([]protocol.Evidence{}, report.Evidence...), plan.Evidence...)
+	final.ExecutedSteps = append(report.ExecutedSteps, plan.ExecutedSteps...)
+	return &final, nil
 }
 
 // trimPatrolDomains 巡检域裁剪：输入命中哪些专家的症状词就只巡哪些域；

@@ -45,6 +45,28 @@ var packKnownChains = map[string]bool{
 	"workflow/perf-tuning":   true,
 }
 
+// ChainStep 链步骤（v1：线性只读诊断步骤；治理闭环由平台在链尾自动衔接）。
+type ChainStep struct {
+	Agent       string `yaml:"agent"`       // 叶子专家 slug（llm/stub；禁 engine 与 workflow/ 前缀）
+	Instruction string `yaml:"instruction"` // 委派指令模板，{{input}} 占位用户输入
+}
+
+// ChainDef 领域包声明的诊断链（chain.yaml；spec 编排链数据化 v1）。
+// 语义：链=诊断流水线（线性只读步骤 + 聚合报告）；wantPlan 或聚合建议执行时，
+// 平台自动衔接治理闭环（planAndApprove：方案→风险评估→审批→执行→验证）——治理不归包管。
+type ChainDef struct {
+	Slug          string      `yaml:"slug"`  // workflow/ 前缀（chain.yaml 声明即白名单）
+	Name          string      `yaml:"name"`
+	RoutePriority string      `yaml:"route_priority"` // 必填（链入口须可路由）；禁 P0（红线是专家域）
+	RouteGroup    string      `yaml:"route_group"`
+	RouteKeywords []string    `yaml:"route_keywords"`
+	Symptoms      []string    `yaml:"symptoms"`
+	RouteDesc     string      `yaml:"route_desc"`
+	Steps         []ChainStep `yaml:"steps"`
+	Dir           string      `yaml:"-"`
+	pack          string      `yaml:"-"`
+}
+
 // PackManifest 包清单（pack.yaml）。
 type PackManifest struct {
 	APIVersion  int    `yaml:"api_version"`
@@ -64,25 +86,25 @@ type PackMeta struct {
 
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建注册表+路由表（fail-fast）。
 // 返回 warnings=非致命问题（跨层重复词、闭包自动锁）。任何硬校验失败整体报错，旧快照不受影响。
-func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta, []string, error) {
+func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta, map[string]*ChainDef, []string, error) {
 	sharedRaw, err := fs.ReadFile(fsys, path.Join("_shared", "agents.yaml"))
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("读取 _shared/agents.yaml: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("读取 _shared/agents.yaml: %w", err)
 	}
 	var shared struct {
 		APIVersion  int      `yaml:"api_version"`
 		RouteGroups []string `yaml:"route_groups"`
 	}
 	if err := yaml.Unmarshal(sharedRaw, &shared); err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("_shared/agents.yaml 解析: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("_shared/agents.yaml 解析: %w", err)
 	}
 	if shared.APIVersion != PackAPIVersion {
-		return nil, nil, nil, nil, fmt.Errorf("_shared/agents.yaml api_version=%d 与平台 %d 不兼容", shared.APIVersion, PackAPIVersion)
+		return nil, nil, nil, nil, nil, fmt.Errorf("_shared/agents.yaml api_version=%d 与平台 %d 不兼容", shared.APIVersion, PackAPIVersion)
 	}
 
 	dirs, err := fs.ReadDir(fsys, ".")
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	var packs []string
 	for _, d := range dirs {
@@ -97,29 +119,50 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	var entries []*RouteEntry
 	var disamb []DisambigRule
 	var metas []PackMeta
+	chains := map[string]*ChainDef{}
 	packOf := map[string]string{}
-	kwOwner := map[string]kwFirst{}     // 关键词/症状 → 首登（优先级+包）
-	disambOwner := map[string]string{}  // 消歧 keyword → 首登包
+	kwOwner := map[string]kwFirst{}    // 关键词/症状 → 首登（优先级+包）
+	disambOwner := map[string]string{} // 消歧 keyword → 首登包
 	var warns []string
 
 	for _, pack := range packs {
-		meta, err := loadPack(fsys, pack, &defs, &entries, &disamb, packOf, kwOwner, disambOwner, &warns)
+		meta, err := loadPack(fsys, pack, &defs, &entries, &disamb, packOf, kwOwner, disambOwner, &warns, &chains)
 		if err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("包 %s: %w", pack, err)
+			return nil, nil, nil, nil, nil, fmt.Errorf("包 %s: %w", pack, err)
 		}
 		metas = append(metas, *meta)
 	}
 	// 平台级 def（_shared/）：scheduler/change-control/post-verify/链条成员等——不属于任何领域包。
 	sharedDefs, sharedEntries, err := loadSharedDefs(fsys, packOf, kwOwner, &warns)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	defs = append(defs, sharedDefs...)
 	entries = append(entries, sharedEntries...)
 
+	// 链 → 合成 def（engine/flow，页面可插拔）+ 路由条目；步骤叶子跨包解析。
+	for slug, ch := range chains {
+		if _, dup := packOf[slug]; dup {
+			return nil, nil, nil, nil, nil, fmt.Errorf("链 slug 与专家重复: %s", slug)
+		}
+		packOf[slug] = ch.pack
+		pluggable := true
+		allow := make([]string, 0, len(ch.Steps))
+		for _, st := range ch.Steps {
+			allow = append(allow, st.Agent) // 链→步骤叶子的派发权限边（Guard 校验用）
+		}
+		defs = append(defs, &AgentDef{Slug: slug, Name: ch.Name, Layer: "flow", Kind: KindEngine,
+			Pluggable: &pluggable, DispatchAllow: allow, baseDir: ch.Dir})
+		entries = append(entries, &RouteEntry{
+			Slug: slug, RoutePriority: ch.RoutePriority, RouteGroup: ch.RouteGroup,
+			RouteKeywords: ch.RouteKeywords, Symptoms: ch.Symptoms, RouteDesc: ch.RouteDesc,
+			pack: ch.pack,
+		})
+	}
+
 	reg, err := NewRegistry(defs, maxDepth)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	reg.assets = fsys
 	reg.packOf = packOf
@@ -128,12 +171,12 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	// 跨包引用合法（全局唯一名字空间），悬挂=失败（reload 400 旧视图继续）。
 	skillNames, err := collectSkillNames(fsys)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	for _, def := range defs {
 		for _, sn := range def.Skills {
 			if _, ok := skillNames[sn]; !ok {
-				return nil, nil, nil, nil, fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, sn, sn)
+				return nil, nil, nil, nil, nil, fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, sn, sn)
 			}
 		}
 	}
@@ -145,11 +188,11 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 			continue
 		}
 		if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("%s: %w", slug, err)
+			return nil, nil, nil, nil, nil, fmt.Errorf("%s: %w", slug, err)
 		}
 		for _, inc := range def.PromptIncludes {
 			if _, err := resolveAsset(fsys, def, inc); err != nil {
-				return nil, nil, nil, nil, fmt.Errorf("%s: %w", slug, err)
+				return nil, nil, nil, nil, nil, fmt.Errorf("%s: %w", slug, err)
 			}
 		}
 	}
@@ -164,16 +207,16 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	// 分支跳过落 "*" 兜底已自洽（禁用=接受兜底语义，trace 留痕可查）；锁死它们会让
 	// 「巡检 5 域禁 2 域」落空。
 	if err := closureLock(reg, &warns); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 
 	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries}
 	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, &warns)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	reg.routing = built // Routing() 消费方（patrolFlow 域裁剪）与旧装配路径同语义
-	return reg, built, metas, warns, nil
+	return reg, built, metas, chains, warns, nil
 }
 
 // kwFirst 关键词首登记录（跨包冲突分层判定用）。
@@ -182,7 +225,8 @@ type kwFirst struct{ prio, pack string }
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
 // → disambiguation.yaml。逐词做跨包冲突分层判定。
 func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry, disamb *[]DisambigRule,
-	packOf map[string]string, kwOwner map[string]kwFirst, disambOwner map[string]string, warns *[]string) (*PackMeta, error) {
+	packOf map[string]string, kwOwner map[string]kwFirst, disambOwner map[string]string, warns *[]string,
+	chains *map[string]*ChainDef) (*PackMeta, error) {
 	manifest, err := readYAML[PackManifest](fsys, path.Join(pack, "pack.yaml"))
 	if err != nil {
 		return nil, err
@@ -191,6 +235,37 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
 	meta := &PackMeta{Name: orDefault(manifest.Name, pack), Dir: pack, Description: manifest.Description, APIVersion: manifest.APIVersion}
+
+	// chain.yaml 可选：包声明的诊断链。workflow/ 保留命名空间的白名单=平台已知链 + 本包链声明。
+	var chain *ChainDef
+	if raw, err := fs.ReadFile(fsys, path.Join(pack, "chain.yaml")); err == nil {
+		chain = &ChainDef{}
+		if err := yaml.Unmarshal(raw, chain); err != nil {
+			return nil, fmt.Errorf("chain.yaml 解析: %w", err)
+		}
+		chain.Dir, chain.pack = pack, pack
+		if !strings.HasPrefix(chain.Slug, "workflow/") {
+			return nil, fmt.Errorf("chain slug %q 必须 workflow/ 前缀（链是编排入口，命名空间归平台）", chain.Slug)
+		}
+		if len(chain.Steps) == 0 {
+			return nil, fmt.Errorf("chain %s 无步骤", chain.Slug)
+		}
+		for _, st := range chain.Steps {
+			if strings.HasPrefix(st.Agent, "workflow/") {
+				return nil, fmt.Errorf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, st.Agent)
+			}
+		}
+		if chain.RoutePriority == "" {
+			return nil, fmt.Errorf("chain %s 缺 route_priority（链入口须可路由）", chain.Slug)
+		}
+		if chain.RoutePriority == "P0" {
+			return nil, fmt.Errorf("chain %s 禁用 P0（红线是专家域，链入口从 P1 起）", chain.Slug)
+		}
+		if (*chains)[chain.Slug] != nil {
+			return nil, fmt.Errorf("chain slug 跨包重复: %s", chain.Slug)
+		}
+		(*chains)[chain.Slug] = chain
+	}
 
 	subDirs, err := fs.ReadDir(fsys, pack)
 	if err != nil {
@@ -213,7 +288,9 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			return nil, fmt.Errorf("%s/agent.yaml 解析: %w", baseDir, err)
 		}
 		if strings.HasPrefix(def.Slug, "workflow/") && !packKnownChains[def.Slug] {
-			return nil, fmt.Errorf("%s: slug %q 触碰 workflow/ 保留命名空间（编排链为平台内置；包内仅允许平台已知链入口 %v）", baseDir, def.Slug, packKnownChains)
+			if chain == nil || def.Slug != chain.Slug {
+				return nil, fmt.Errorf("%s: slug %q 触碰 workflow/ 保留命名空间（包内仅允许平台已知链入口 %v 或本包 chain.yaml 声明的链）", baseDir, def.Slug, packKnownChains)
+			}
 		}
 		if def.Kind == KindLLM && def.PromptFile != "" {
 			if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {

@@ -19,9 +19,11 @@ const MockEnv = "BQ_LLM_MOCK"
 
 // ModelRouter 按 agent slug 选链：精确命中 → 最长前缀 → 缺省链。
 type ModelRouter struct {
-	def    einomodel.BaseChatModel
-	strong map[string]einomodel.BaseChatModel // 前缀 → 强模型链
-	mock   bool
+	def         einomodel.BaseChatModel
+	defName     string
+	strong      map[string]einomodel.BaseChatModel // 前缀 → 强模型链
+	strongNames map[string]string                  // 前缀 → 模型名（ModelName 归因/定价用）
+	mock        bool
 }
 
 // NewModelRouter 依据配置装配。mock 条件：BQ_LLM_MOCK=1，或 API Key/模型名未配置。
@@ -29,7 +31,8 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 	apiKey := os.Getenv(cfg.LLM.APIKeyEnv)
 	mock := os.Getenv(MockEnv) == "1" || apiKey == "" || cfg.LLM.Model == ""
 	if mock {
-		return &ModelRouter{def: NewMockChatModel(), mock: true}, nil
+		// defName 给稳定标识（定价表/事件展示用；RunInfo.Type 拿到的是 "MockChatModel" 组件类型）
+		return &ModelRouter{def: NewMockChatModel(), defName: "mock-model", mock: true}, nil
 	}
 
 	build := func(modelName string) (einomodel.BaseChatModel, error) {
@@ -48,7 +51,7 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 	if err != nil {
 		return nil, fmt.Errorf("装配缺省模型链: %w", err)
 	}
-	r := &ModelRouter{def: def}
+	r := &ModelRouter{def: def, defName: cfg.LLM.Model}
 	if cfg.LLM.StrongModel != "" && cfg.LLM.StrongModel != cfg.LLM.Model {
 		sm, err := build(cfg.LLM.StrongModel)
 		if err != nil {
@@ -59,13 +62,17 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 			"workflow/heal-plan":             sm,
 			"specialists/security-assistant": sm,
 		}
+		r.strongNames = map[string]string{
+			"workflow/heal-plan":             cfg.LLM.StrongModel,
+			"specialists/security-assistant": cfg.LLM.StrongModel,
+		}
 	}
 	return r, nil
 }
 
 // NewStaticRouter 测试装配：单一模型充当全部链。
 func NewStaticRouter(m einomodel.BaseChatModel) *ModelRouter {
-	return &ModelRouter{def: m}
+	return &ModelRouter{def: m, defName: "static"}
 }
 
 // For 按 slug 选模型链（精确 → 最长前缀 → 缺省）。
@@ -84,6 +91,25 @@ func (r *ModelRouter) For(slug string) einomodel.BaseChatModel {
 		return best
 	}
 	return r.def
+}
+
+// ModelName 按 slug 返回实际使用的模型名（与 For 同一选链逻辑）——llm_usage 归因与
+// 定价键用（eino RunInfo.Type 只给组件类型如 "OpenAI"，拿不到模型名）。
+func (r *ModelRouter) ModelName(slug string) string {
+	if name, ok := r.strongNames[slug]; ok {
+		return name
+	}
+	bestLen := 0
+	best := ""
+	for prefix, name := range r.strongNames {
+		if len(prefix) > bestLen && hasPrefix(slug, prefix) {
+			best, bestLen = name, len(prefix)
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return r.defName
 }
 
 // Mock 返回是否处于 mock 模式。

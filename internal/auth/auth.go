@@ -21,7 +21,8 @@ import (
 const OperatorContextKey = "bianque.operator"
 
 // anonymousPrefixes 免鉴权前缀（控制台页面与静态资源匿名；探活/指标供基础设施抓取）。
-var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics"}
+// /favicon.ico：浏览器隐式请求不带 JWT，401 只会在控制台刷噪音（控制台 HTML 未引用图标）。
+var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics", "/favicon.ico"}
 
 // Config 鉴权配置。
 type Config struct {

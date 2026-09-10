@@ -80,8 +80,10 @@ _shared/skills/                 # 平台共享技能（如 diagnosis-sop 通用 
      `reset` 回文件基座）。文件管定义、页面管运行时组合。
 - **校验**：引用存在性（悬挂=启动/重载失败，错误定位到 slug+技能名）；技能名全局唯一。
 - **生效**：改技能文件/改引用 → 控制台「重载」热生效（技能库随快照整体替换）；页面挂摘保存即生效。
-- **注入机制**：静态全文（引用几个拼几个，token 可控）；决策式加载（LLM 按需取全文，
-  agentkit use_skill）为 Phase② 规划方向。
+- **注入机制（frontmatter `mode:`，缺省 `static`）**：
+  - `static`（默认）：引用技能全文拼进系统提示——SOP/流程型技能适用
+  - `on_demand`：系统提示只注入**技能清单**（名+描述），LLM 判断任务相关后经 `use_skill`
+    工具按需取全文——检测/参考型技能适用，技能多/大时不撑爆系统提示（agentkit 渐进披露）
 
 ## 5. 硬性校验（配错 = 启动/重载失败，错误清单逐条定位）
 
@@ -97,10 +99,33 @@ _shared/skills/                 # 平台共享技能（如 diagnosis-sop 通用 
 | P0 锁定 | P0 红线条目必须显式 `pluggable: false`（安全红线不插拔） |
 | 每级覆盖 | P0-P4 每级至少一个路由条目（全量包合并计算） |
 
-## 6. 能力边界（v1）
+## 6. 诊断链（chain.yaml）——包可自带编排流水线
 
-- 包扩展点=**叶子专家**（单 agent 多轮工具迭代自主诊断）。巡检/故障/审批三种编排链与
-  巡检扇出成员是平台内置（scheduler 代码），包专家以独立意图入口形态工作。
+一个领域包可以声明**一条诊断链**（`<包>/chain.yaml`）：线性只读诊断步骤 + 聚合报告；
+`want_plan` 或聚合建议执行时，平台**自动衔接治理闭环**（方案→风险评估→审批→执行→验证，
+复用 fault 链同一套 planAndApprove）——治理环节不归包管，审批铁律不变。
+
+```yaml
+# <包>/chain.yaml
+slug: workflow/k8s-diagnosis      # workflow/ 前缀（chain.yaml 声明即白名单，跨包唯一）
+name: K8s诊断链
+route_priority: P1                # 链入口须可路由（禁 P0——红线是专家域）
+route_group: container
+route_keywords: [k8s诊断]
+steps:
+  - agent: specialists/k8s-collect     # 叶子专家（llm/stub；跨包引用合法；禁 engine）
+    instruction: "采集集群事实：{{input}}"   # {{input}} 占位用户输入
+  - agent: specialists/k8s-analysis
+    instruction: "基于采集分析：{{input}}"
+```
+
+- 步骤失败/被禁 → 降级占位不阻塞（bottom gate 留痕）；链被禁 → 入口 miss 落兜底
+- 校验：slug 跨包唯一、步骤叶子必须已注册、route_priority 必填且禁 P0
+
+## 7. 能力边界（v1）
+
+- 链=线性只读诊断流水线（v1）；扇出并行步骤、链嵌套暂不支持（后续按需扩展）。
+- 巡检扇出成员列表仍为平台内置（scheduler 代码），包专家以独立意图入口/链步骤形态工作。
 - 页面管**启停+重载**，文件管**定义**：禁用落库跨重启持久；重装同名包=重置启用；
   禁用立即生效（路由 miss 留痕、扇出剔除、链内兜底拦截），已运行会话不中断。
 - 工具接入：在 `etc/config-*.yaml` 的 `mcp.servers` 挂新 MCP 服务（command/args 任意进程），

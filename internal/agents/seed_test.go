@@ -19,7 +19,7 @@ func loadSeed(t *testing.T, maxDepth int) *agents.Registry {
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("seed 目录不可达: %v", err)
 	}
-	reg, tbl, _, _, err := agents.LoadExperts(os.DirFS(dir), maxDepth)
+	reg, tbl, _, _, _, err := agents.LoadExperts(os.DirFS(dir), maxDepth)
 	if err != nil {
 		t.Fatalf("seed 加载失败: %v", err)
 	}

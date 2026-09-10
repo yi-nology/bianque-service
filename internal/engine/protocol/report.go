@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -143,26 +144,173 @@ type Rec struct {
 	RequiresApproval  bool       `json:"requires_approval"`
 }
 
+// ChartItem 饼图扇区；ChartPoint/ChartSeries 折线图数据点与系列。
+// charts 是报告可选的可视化附件（type=pie 用 items，type=line 用 series），
+// 数据必须来自真实采集——协议层只管忠实承载，不做语义校验。
+type ChartItem struct {
+	Label string  `json:"label"`
+	Value float64 `json:"value"`
+}
+
+type ChartPoint struct {
+	T string  `json:"t,omitempty"`
+	V float64 `json:"v"`
+}
+
+type ChartSeries struct {
+	Label  string       `json:"label"`
+	Points []ChartPoint `json:"points"`
+}
+
+// ChartSpec 单个图表定义。真实 LLM 的形态漂移（type 写成 donut/bar_chart、
+// 数值写成 "62.4%"）在 UnmarshalJSON 内归一——畸形只损失该图表本身，
+// 绝不影响整份报告解析（宽容留给格式，拦截留给白名单）。
+type ChartSpec struct {
+	Type   string        `json:"type"` // pie|line（空=无效 spec，调用方跳过）
+	Title  string        `json:"title,omitempty"`
+	Unit   string        `json:"unit,omitempty"`
+	Items  []ChartItem   `json:"items,omitempty"`
+	Series []ChartSeries `json:"series,omitempty"`
+}
+
+// UnmarshalJSON 容错解码：type 漂移归一、数值字符串化容忍、无效数据点丢弃。
+// 解析失败一律返回 nil 并置空 spec——图表是锦上添花，不能成为报告的故障点。
+func (c *ChartSpec) UnmarshalJSON(data []byte) error {
+	*c = ChartSpec{}
+	var raw struct {
+		Type   *string          `json:"type"`
+		Title  *string          `json:"title"`
+		Unit   *string          `json:"unit"`
+		Items  []map[string]any `json:"items"`
+		Series []map[string]any `json:"series"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil
+	}
+	if raw.Title != nil {
+		c.Title = *raw.Title
+	}
+	if raw.Unit != nil {
+		c.Unit = *raw.Unit
+	}
+	c.Type = normalizeChartType(raw.Type, len(raw.Items) > 0, len(raw.Series) > 0)
+	switch c.Type {
+	case "pie":
+		for _, m := range raw.Items {
+			v, ok := chartFloat(chartField(m, "value", "percent", "v"))
+			if !ok {
+				continue
+			}
+			c.Items = append(c.Items, ChartItem{Label: chartText(chartField(m, "label", "name")), Value: v})
+		}
+	case "line":
+		for _, sm := range raw.Series {
+			s := ChartSeries{Label: chartText(chartField(sm, "label", "name"))}
+			points, _ := sm["points"].([]any)
+			for _, p := range points {
+				pm, ok := p.(map[string]any)
+				if !ok {
+					continue
+				}
+				pv, ok := chartFloat(chartField(pm, "v", "value"))
+				if !ok {
+					continue
+				}
+				s.Points = append(s.Points, ChartPoint{T: chartText(chartField(pm, "t", "time", "label")), V: pv})
+			}
+			if len(s.Points) > 0 {
+				c.Series = append(c.Series, s)
+			}
+		}
+	}
+	return nil
+}
+
+// normalizeChartType 类型归一：pie/donut→pie、line/trend/timeseries→line；
+// 缺失或未知时按数据形态推断（有 items→pie、有 series→line），全无为空。
+func normalizeChartType(t *string, hasItems, hasSeries bool) string {
+	s := strings.ToLower(strings.TrimSpace(pointerText(t)))
+	switch {
+	case strings.Contains(s, "pie") || strings.Contains(s, "donut"):
+		return "pie"
+	case strings.Contains(s, "line") || strings.Contains(s, "trend") ||
+		strings.Contains(s, "timeseries") || strings.Contains(s, "time_series"):
+		return "line"
+	case hasItems:
+		return "pie"
+	case hasSeries:
+		return "line"
+	}
+	return ""
+}
+
+func pointerText(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// chartField 键名回退取值（模型常把 value 写在 percent/v 等键下）。
+func chartField(m map[string]any, keys ...string) any {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			return v
+		}
+	}
+	return nil
+}
+
+func chartText(v any) string {
+	s, _ := coerceString(v)
+	return s
+}
+
+// chartFloat 数值容错：数字直接收；字符串剥 % 与空白后 ParseFloat；
+// 非有限值（NaN/Inf）视为无效。
+func chartFloat(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return t, isFiniteFloat(t)
+	case string:
+		s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(t), "%"))
+		if s == "" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, false
+		}
+		return f, isFiniteFloat(f)
+	}
+	return 0, false
+}
+
+func isFiniteFloat(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
 // Report 统一报告协议（所有专业/流程/治理层 agent 的最终消息）。
 type Report struct {
-	AgentName      string     `json:"agent_name"`
-	Domain         string     `json:"domain"`
-	Symptom        string     `json:"symptom"` // 首句须含「检测对象：」标注
-	Conclusion     string     `json:"conclusion"`
-	Evidence       []Evidence `json:"evidence,omitempty"`
-	Impact         string     `json:"impact,omitempty"`
-	Recommendation *Rec       `json:"recommendation,omitempty"`
-	RequestType    string     `json:"request_type,omitempty"` // 细粒度动作类别（风险分级用）
-	Risk           string     `json:"risk,omitempty"`
-	Rollback       string     `json:"rollback,omitempty"`
-	RollbackSteps  StringList `json:"rollback_steps,omitempty"`
-	NeedsFollowup  StringList `json:"needs_followup,omitempty"`
-	Confidence     string     `json:"confidence"` // high|medium|low
-	Summary        string     `json:"summary"`
-	Scope          string     `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
-	Redirect       string     `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
-	Decision       string     `json:"decision,omitempty"` // pending_approval|approved|rejected
-	ExecutedSteps  StringList `json:"executed_steps,omitempty"`
+	AgentName      string      `json:"agent_name"`
+	Domain         string      `json:"domain"`
+	Symptom        string      `json:"symptom"` // 首句须含「检测对象：」标注
+	Conclusion     string      `json:"conclusion"`
+	Evidence       []Evidence  `json:"evidence,omitempty"`
+	Charts         []ChartSpec `json:"charts,omitempty"` // 可视化附件（占比→pie、时序→line），畸形由 ChartSpec 容错
+	Impact         string      `json:"impact,omitempty"`
+	Recommendation *Rec        `json:"recommendation,omitempty"`
+	RequestType    string      `json:"request_type,omitempty"` // 细粒度动作类别（风险分级用）
+	Risk           string      `json:"risk,omitempty"`
+	Rollback       string      `json:"rollback,omitempty"`
+	RollbackSteps  StringList  `json:"rollback_steps,omitempty"`
+	NeedsFollowup  StringList  `json:"needs_followup,omitempty"`
+	Confidence     string      `json:"confidence"` // high|medium|low
+	Summary        string      `json:"summary"`
+	Scope          string      `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
+	Redirect       string      `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
+	Decision       string      `json:"decision,omitempty"` // pending_approval|approved|rejected
+	ExecutedSteps  StringList  `json:"executed_steps,omitempty"`
 }
 
 var (
@@ -176,15 +324,52 @@ var (
 	scopeAll        = map[string]bool{"in": true, "out": true}
 
 	// decisionNoneSynonyms 自造"无决策"枚举容错（实弹：模型输出 decision="hold"）：
-	// 这些同义词归一为空串（decision 字段可选，空=无决策语义）；其余非法值保留由 Validate 拦截。
+	// 这些同义词归一为空串（decision 可选，无决策语义）；其余非法值保留由 Validate 拦截。
+	// "info"（实弹 2026-09-09：巡检类 agent 用 info 表达"仅告知，无决策"）同此归一。
+	// 2026-09-09 复盘扩充：目标机不可达/平台不匹配时专家自述无法给出决策
+	// （host_unreachable/platform_mismatch_stop/degraded/awaiting_input…）——这些诚实信号
+	// 曾被全量拦截成"5 连违约"；decision 无治理语义，真正闸门在 action+requires_approval。
 	decisionNoneSynonyms = map[string]bool{
 		"hold": true, "none": true, "unknown": true, "na": true, "n/a": true,
 		"no_action": true, "defer": true, "observe": true, "hold_off": true,
+		"info": true, "informational": true,
+		"degraded": true, "blocked": true, "skipped": true, "not_applicable": true,
+		"host_unreachable": true, "unreachable": true, "host_unresolvable": true,
+		"platform_mismatch": true, "platform_mismatch_stop": true, "platform_unsupported": true,
+		"cannot_collect": true, "collection_blocked": true, "collection_failed": true,
+		"awaiting_input": true, "awaiting_info": true, "need_input": true,
+		"need_more_info": true, "clarification_needed": true, "needs_clarification": true,
+		"escalate": true, "escalated": true, "escalation": true, // 实弹 2026-09-10：平台无工具可用时表达"转人工升级"，无自动决策语义
 	}
 
 	// slugRe executed_steps 须为纯 slug（禁 ✓/✗/(命中) 等符号标记——AGENTS.md 协议规则）。
 	slugRe = regexp.MustCompile(`^(workflow|specialists|platform|compliance)/[\w-]+$`)
 )
+
+// decisionProse 散文判据：小写化后仍含 [a-z0-9_-] 之外字符（空格/中文/标点）即非枚举词。
+func decisionProse(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-'
+	}) >= 0
+}
+
+// rawRequiresApproval 从归一化前的 recommendation 原始 map 判定 requires_approval 真值
+// （bool / 字符串 "true" 双形态；结构缺失或不可判 → false）。decision 归一在字段游走期
+// 执行，map 迭代序不定，兄弟字段必须自带解析、不依赖先后的归一结果。
+func rawRequiresApproval(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	switch t := m["requires_approval"].(type) {
+	case bool:
+		return t
+	case string:
+		return strings.EqualFold(strings.TrimSpace(t), "true")
+	default:
+		return false
+	}
+}
 
 // snippet 质量启发式：任一命中即视为含具体数据点（模式集与 kyaiops-filter.js / check_consistency.py 同源）。
 var snippetQuality = []*regexp.Regexp{
@@ -395,6 +580,11 @@ func walkNormalize(m map[string]any) {
 			} else if flat, ok := flattenObject(v); ok {
 				// 对象形态的字符串字段（真实 LLM 会输出 redirect:{"to":..,"reason":..}）→ 扁平化文本。
 				m[k] = flat
+			} else if flat, ok := flattenList(v); ok {
+				// 数组形态的字符串字段（实弹 2026-09-09：conclusion 输出结构化条目数组
+				// [{id,title,detail},...]）→ 序号拼接为一段结论文本。类型错会让整份报告
+				// ErrNotReport，而内容本身完全成立——宁归一勿炸。
+				m[k] = flat
 			}
 		case listKeys[k]:
 			// 标量形态的列表字段：needs_followup 布尔（无目标语义）→ 空数组；其余标量 → 单元素数组。
@@ -433,8 +623,21 @@ func walkNormalize(m map[string]any) {
 						m[k] = DecisionPending
 					case decisionNoneSynonyms[sd]:
 						m[k] = ""
+					case decisionProse(sd):
+						// 散文化 decision（含空白/中文/标点等非枚举字符）→ 同归"无决策"
+						// （实弹："采集受限，需人工检查"）。枚举空间的未知 ASCII 词仍拦截。
+						m[k] = ""
 					default:
 						m[k] = sd
+					}
+					// 实弹 2026-09-10（macOS 只读检查）：模型把 pending_approval 当"待处理"用，
+					// 而报告无审批语义（requires_approval 缺失）→ 撞 Validate 一致性红线，
+					// 整份诚实的检查报告被拦。decision 本无治理语义（真正闸门在
+					// action+requires_approval）：pending_approval 而无 requires_approval
+					// 真值时归一为无决策，与自造枚举同待遇。Validate 的红线检查保留作
+					// 直构报告的后备防线。
+					if m[k] == DecisionPending && !rawRequiresApproval(m["recommendation"]) {
+						m[k] = ""
 					}
 				}
 			}
@@ -444,6 +647,17 @@ func walkNormalize(m map[string]any) {
 				m[k] = s
 			} else {
 				m[k] = "in"
+			}
+		case k == "charts":
+			// charts 非数组形态：单对象 → 包一层数组；字符串/数字等无结构数据 → 删除
+			// （图表可选，宁无勿炸——绝不能因附件形态让整份报告解析失败）。
+			switch v.(type) {
+			case []any:
+				// 数组保持，元素级漂移交给 ChartSpec.UnmarshalJSON。
+			case map[string]any:
+				m[k] = []any{v}
+			default:
+				delete(m, k)
 			}
 		case k == "requires_execution" || k == "requires_approval":
 			// 布尔字段：字符串 "true"/"false"、1/0 → bool（模型常见形态漂移）。
@@ -523,6 +737,44 @@ func flattenObject(v any) (string, bool) {
 	for _, k := range keys {
 		if s, ok := coerceString(m[k]); ok && strings.TrimSpace(s) != "" {
 			parts = append(parts, s)
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, "；"), true
+}
+
+// flattenList 已知字符串字段收到数组形态时的兜底归一化（宽容解析）：
+// 每项归一为文本后按「1. x；2. y」序号拼接为一段文字。结构化条目对象取
+// title/detail（id/status 等元数据键忽略），无 title/detail 退回 flattenObject。
+// 空数组/全空项返回 false（保持原样走标准报错）。
+func flattenList(v any) (string, bool) {
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(arr))
+	for _, item := range arr {
+		var s string
+		if m, isMap := item.(map[string]any); isMap {
+			title, _ := coerceString(m["title"])
+			detail, _ := coerceString(m["detail"])
+			switch {
+			case title != "" && detail != "":
+				s = title + "：" + detail
+			case title != "":
+				s = title
+			case detail != "":
+				s = detail
+			default:
+				s, _ = flattenObject(m)
+			}
+		} else {
+			s, _ = coerceString(item)
+		}
+		if strings.TrimSpace(s) != "" {
+			parts = append(parts, fmt.Sprintf("%d. %s", len(parts)+1, s))
 		}
 	}
 	if len(parts) == 0 {
@@ -620,6 +872,12 @@ func hasConcreteData(s string) bool {
 	return false
 }
 
+// flattenSnippet 把证据关键行拍平为单行（模型常把多行 JSON 快照回填进 snippet，
+// 原样内插会打断 markdown 列表且形似原始 JSON dump）；协议数据层保持原样（证据保真）。
+func flattenSnippet(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 // Render 用户可见 Markdown（大纲：标题→结论→证据要点→影响范围→方案与下一步→风险与回退→未决项与置信度）。
 // JSON 仅内部协议——渲染结果禁止出现原始 JSON dump。
 func Render(r *Report) string {
@@ -640,7 +898,7 @@ func Render(r *Report) string {
 		for _, ev := range r.Evidence {
 			fmt.Fprintf(&b, "- [%s] %s", ev.Tool, ev.Interpretation)
 			if ev.Snippet != "" {
-				fmt.Fprintf(&b, "（关键行：%s）", ev.Snippet)
+				fmt.Fprintf(&b, "（关键行：%s）", flattenSnippet(ev.Snippet))
 			}
 			b.WriteString("\n")
 		}

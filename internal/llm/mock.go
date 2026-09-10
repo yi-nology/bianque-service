@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -46,7 +47,16 @@ func defaultReply() string {
 			`"conclusion":"mock 模式占位结论：未见异常（数据点 pid=1 count=0）",` +
 			`"evidence":[{"tool":"mock","snippet":"mock snapshot ts=2026-09-07 err=0 pid=1","interpretation":"占位证据"}],` +
 			`"recommendation":{"action":"none","steps":[],"requires_execution":false,"requires_approval":false},` +
-			`"confidence":"high","summary":"mock 模式固定回复","scope":"in"}`)
+			// charts 演示样例：控制台报告卡片的饼图/折线图渲染（数据为固定占位，非真实采集）。
+			`"charts":[` +
+			`{"type":"pie","title":"磁盘用量分布","unit":"%%","items":[{"label":"/ (sda1)","value":78.2},{"label":"/data (sdb1)","value":45.6},{"label":"/boot (sda2)","value":12.4}]},` +
+			`{"type":"line","title":"eth0 流量","unit":"MB/s","series":[` +
+			`{"label":"rx","points":[{"t":"10:00","v":12.4},{"t":"10:05","v":18.9},{"t":"10:10","v":15.2},{"t":"10:15","v":22.8},{"t":"10:20","v":31.5},{"t":"10:25","v":27.3}]},` +
+			`{"label":"tx","points":[{"t":"10:00","v":3.1},{"t":"10:05","v":4.8},{"t":"10:10","v":4.2},{"t":"10:15","v":6.5},{"t":"10:20","v":9.2},{"t":"10:25","v":8.1}]}` +
+			// 闭合 series] + line} + charts]；报告对象保持开放，由末行 "scope":"in"} 收口
+			// （此前多写一个 }，confidence/summary/scope 被挤到对象外，Validate 报 confidence 缺失）。
+			`]}]` +
+			`,"confidence":"high","summary":"mock 模式固定回复","scope":"in"}`)
 }
 
 // MockChatModel 测试桩：实现 eino model.BaseChatModel。
@@ -63,16 +73,65 @@ func NewMockChatModel() *MockChatModel {
 
 // Generate 实现 BaseChatModel.Generate。
 func (m *MockChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	return &schema.Message{Role: schema.Assistant, Content: m.render(input)}, nil
+	return m.reply(input), nil
 }
 
 // Stream 实现 BaseChatModel.Stream（单条消息管道——桩必须提供，缺失会让 agentkit 内部路径失真）。
 func (m *MockChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	msg := &schema.Message{Role: schema.Assistant, Content: m.render(input)}
+	msg := m.reply(input)
 	sr, sw := schema.Pipe[*schema.Message](1)
 	sw.Send(msg, nil)
 	sw.Close()
 	return sr, nil
+}
+
+// reply 构造回复消息：内容之外附带模拟用量（chars/4 估算，对齐 agentkit client 缺失 usage 时的
+// 兜底口径）与仿真思考（agentrun 仅在消息携带 ReasoningContent 时发布 reasoning 事件，
+// 缺失会让 mock 模式下控制台"思维流"永远空态），让 llm_usage 与思维流在演示模式同样有数据。
+func (m *MockChatModel) reply(input []*schema.Message) *schema.Message {
+	last := ""
+	for _, msg := range input {
+		if msg.Role == schema.User {
+			last = msg.Content
+		}
+	}
+	out := &schema.Message{Role: schema.Assistant, Content: m.render(input), ReasoningContent: mockReasoning(last)}
+	prompt := 0
+	for _, msg := range input {
+		prompt += len(msg.Content)
+	}
+	out.ResponseMeta = &schema.ResponseMeta{
+		FinishReason: "stop",
+		Usage: &schema.TokenUsage{
+			PromptTokens:     prompt / 4,
+			CompletionTokens: len(out.Content) / 4,
+			TotalTokens:      (prompt + len(out.Content)) / 4,
+		},
+	}
+	return out
+}
+
+// mockRound 仿真思考的递进轮次（进程级；演示叙事各轮不同，非严格语义计数）。
+var mockRound atomic.Int64
+
+// mockReasoning 生成仿真思考文本：引用末条用户输入的首行做任务解析，轮次递进。
+// 仅演示观感用——正文才是协议解析对象，思考内容不参与。
+func mockReasoning(lastUser string) string {
+	n := mockRound.Add(1)
+	brief := strings.TrimSpace(lastUser)
+	if i := strings.IndexAny(brief, "\n"); i > 0 {
+		brief = brief[:i]
+	}
+	r := []rune(brief)
+	if len(r) > 80 {
+		brief = string(r[:80]) + "…"
+	}
+	return fmt.Sprintf(
+		"【任务解析】%s\n"+
+			"【取证路径】结合平台画像选择只读采集：先看负载与内存轮廓，再收敛到可疑子系统；不做改动性操作。\n"+
+			"【判据】负载均值是否显著高于核数、内存有无 OOM 痕迹、错误关键字（error/timeout/fail）是否聚集。\n"+
+			"【收敛】第 %d 次推理：证据须带具体数据点（snippet ≤200 字符），置信度与数据充分性对齐，按统一报告协议输出。",
+		brief, n)
 }
 
 func (m *MockChatModel) render(input []*schema.Message) string {

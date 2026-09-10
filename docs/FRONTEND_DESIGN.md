@@ -243,7 +243,7 @@ export function buildTimeline(
 
 融合规则：
 1. 以 `events` 为主序（含 `step_id`、`occurred_at`），`steps` 按 id 提供骨架与终态。
-2. `step_started {agent, depth}` 开节点；`depth` 相同的连续 specialist 步骤折叠进同一 `step-group`，渲染为并行网格——"多专家会诊"演示观感的关键。
+2. `step_started {agent, depth}` 开节点；`depth` 相同的连续 specialist 步骤折叠进同一 `step-group`，渲染为并行网格——"多专家会诊"演示观感的关键。组标题按父环节语义区分：巡检（`workflow/system-patrol`）的并行子采集为「巡检采集」，故障链子诊断才是「专家会诊」（详情骨架缺失时回退「专家会诊」）。
 3. `approval_requested {approval_id, risk_level, request_type}` **即时插卡**：先渲染占位（risk/type 来自 payload），`getApproval` 全量回来后补 plan/倒计时——SSE 一到就出卡，不等一次 RTT。
 4. 刷新页面场景：SSE `after=0` 从头回放，时间线可完整重建；steps 中存在但事件缺失的步骤按 id 序追加兜底。
 
@@ -282,7 +282,7 @@ export function parseLlmAssessment(raw: unknown): Record<string, unknown> | null
 
 ### 5.4 渲染分派
 
-`EventTimeline` 无 props、全部从 store selector 取；`buildTimeline` 结果 useMemo。antd `<Timeline>` 分派：intent→IntentRouteCard；step-group→SpecialistGroup（自绘 grid 小卡片：agent 名 + 状态图标 + confidence，边框色表达 running/success/error，不用 antd Steps——步骤语义不符）；approval→ApprovalCard；report→ReportCard；其余→NoticeNode。自动吸底：新事件且用户未上滚 → scrollIntoView。
+`EventTimeline` 无 props、全部从 store selector 取；`buildTimeline` 结果 useMemo。antd `<Timeline>` 分派：intent→IntentRouteCard（target/priority/source + 理由 + **决策树**：`payload.trace` 折叠展示，每层 tried/hit/miss——winner 绿、被 LLM 抢跑的词表命中琥珀、miss 灰；老事件/坏 payload 无树退化）；step-group→SpecialistGroup（自绘 grid 小卡片：agent 名 + 状态图标 + confidence，边框色表达 running/success/error，不用 antd Steps——步骤语义不符）；approval→ApprovalCard；report→ReportCard；其余→NoticeNode。自动吸底：新事件且用户未上滚 → scrollIntoView。
 
 ## 6. 视觉方向（antd 5 token，克制）
 

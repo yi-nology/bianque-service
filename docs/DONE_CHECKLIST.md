@@ -85,6 +85,10 @@
 | 6.3 | trace 贯穿 | 抽取一条 session 的全部日志/事件 | `trace_id` 从 API 入口贯穿到 LLM 调用（obsx） |
 | 6.4 | 事件 append-only | `grep -rn "Updates\|Save" internal/repo/event_repo.go` | 0 条 UPDATE 路径（只 INSERT） |
 | 6.5 | 审批全生命周期可回放 | 任选 1 审批单，仅凭 bq_event 还原时间线 | pending→decided/expired 每步有时间戳与操作者 |
+| 6.6 | LLM 用量可核算 | `SELECT prompt_tokens,completion_tokens,llm_calls,cost_usd FROM bq_session` | 有 LLM 调用的会话三列 >0；llm_calls 与 `type='llm_usage'` 事件数一致（e2e A26 钉住） |
+| 6.7 | 用量明细可回放 | `SELECT payload FROM bq_event WHERE type='llm_usage'` | 含 agent/model/iteration/prompt/completion/cached/reasoning tokens/duration_ms/finish_reason |
+| 6.8 | 思维过程可还原 | 控制台时间线切"思维流/树形"视图 | reasoning 带 `iteration` 轮次；树形按 parent_step_id 嵌套渲染无孤儿丢失 |
+| 6.9 | 处置验证步骤级 | A16 真执行后查 post-verify 环节报告 | 步骤级 verdict（verified/failed/missing 明细）+ 执行前后 ask-ops 快照证据条目 |
 
 ## 7. 文档与交付物
 

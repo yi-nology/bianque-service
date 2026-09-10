@@ -19,6 +19,9 @@ var indexFS embed.FS
 // Register 挂 /console 页面；dist 非 nil 时同时伺服 /assets/*（vite 产物）。
 func Register(h *server.Hertz, dist fs.FS) {
 	h.GET("/console", func(ctx context.Context, c *app.RequestContext) {
+		// 壳页面禁缓存：index.html 引用带 hash 的资产，旧壳会指向已不存在的构建产物
+		//（浏览器启发式缓存旧壳 → 白屏/旧版，实弹 2026-09-10）。
+		c.Header("Cache-Control", "no-cache")
 		if dist != nil {
 			if data, err := fs.ReadFile(dist, "index.html"); err == nil {
 				c.Data(200, "text/html; charset=utf-8", data)
@@ -43,6 +46,8 @@ func Register(h *server.Hertz, dist fs.FS) {
 			c.SetStatusCode(404)
 			return
 		}
+		// 文件名含内容 hash：可永久缓存（发布新版本即换文件名，壳页面负责指向新资产）。
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		c.Data(200, contentType(name), data)
 	})
 }

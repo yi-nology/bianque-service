@@ -110,3 +110,33 @@ func TestRealRunUnparseable(t *testing.T) {
 		t.Fatalf("应发布 execution_error: %v", published)
 	}
 }
+
+// 长命令执行成功不得因留痕截断被判"缺留痕→未通过"：VerifyReport 按
+// "cmd=<quote> exit=" 前缀精确配对，历史实现整体 Truncate(200) 会把超 ~187 字符
+// 命令的 exit= 段截掉（带长路径的 journalctl/find 很常见），三步全成功也报未通过。
+func TestRealRunLongCommandVerifyPairing(t *testing.T) {
+	long := "journalctl -u app.service --since '2 hours ago' | grep -i error | head -100 # " + strings.Repeat("ctx-", 40)
+	if len([]rune(long)) <= 187 {
+		t.Fatalf("测试步骤应超过旧截断阈值: %d", len([]rune(long)))
+	}
+	plan := &protocol.Report{
+		Recommendation: &protocol.Rec{
+			Action:            protocol.ActionNone,
+			Steps:             protocol.StringList{long},
+			RequiresExecution: true,
+		},
+		Symptom: "检测对象：web-2。测试。",
+	}
+	resp := envelope(`{"success": true, "data": {"stdout": "no error lines", "stderr": "", "exit_code": 0}}`)
+	exec, err := RealRun(context.Background(), plan, RealRunDeps{
+		Host:      "web-2",
+		ShellTool: &fakeShellTool{resp: resp},
+	})
+	if err != nil {
+		t.Fatalf("执行应成功: %v", err)
+	}
+	verdict := VerifyReport(plan, exec)
+	if verdict.Confidence != protocol.ConfidenceHigh || !strings.Contains(verdict.Conclusion, "通过") {
+		t.Fatalf("长命令执行成功应验证通过（high），实际: %s / %s", verdict.Conclusion, verdict.Confidence)
+	}
+}

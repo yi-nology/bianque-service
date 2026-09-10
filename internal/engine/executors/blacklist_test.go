@@ -118,3 +118,36 @@ func TestRealRunRejectsNonCommandSteps(t *testing.T) {
 		t.Fatalf("shell 应被调用 1 次: %d", calls)
 	}
 }
+
+// 关机/重启规则段首锚定回归：动词锚定到命令段首后，含 reboot 词汇的只读诊断不再误伤；
+// 真动作（直接/sudo/复合命令后段/systemctl 形态）仍全部拦截。
+func TestScreenStepsShutdownAnchoring(t *testing.T) {
+	allowed := []string{
+		"last reboot",
+		"journalctl | grep -i reboot",
+		"who -b && uptime",
+		"ausearch -m reboot | tail",
+		"echo 等待重启完成后检查",
+	}
+	for _, cmd := range allowed {
+		if d := ScreenSteps([]string{cmd}); len(d) > 0 {
+			t.Errorf("只读诊断不应被拦: %q → %v", cmd, d)
+		}
+	}
+	dangerous := []string{
+		"shutdown -h now",
+		"sudo shutdown -r now",
+		"reboot",
+		"sudo reboot",
+		"cd /tmp && shutdown -h now",
+		"uptime; init 6",
+		"systemctl reboot",
+		"systemctl poweroff",
+		"nohup halt",
+	}
+	for _, cmd := range dangerous {
+		if d := ScreenSteps([]string{cmd}); len(d) == 0 {
+			t.Errorf("关机/重启动作应被拦: %q", cmd)
+		}
+	}
+}

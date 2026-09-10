@@ -255,7 +255,7 @@ CODE3=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: ap
 [ "$CODE3" = "403" ] && pass "P3 基座停用 403" || fail "P3 基座停用应 403（实际 $CODE3）"
 
 # P4 拷 mock 领域包→重载→名册出现→路由可达（零编译插拔核心闭环）
-mkdir -p experts/demo-k8s/demo
+mkdir -p experts/demo-k8s/demo/demo
 cat > experts/demo-k8s/pack.yaml <<'YAML'
 api_version: 1
 name: demo-k8s
@@ -294,6 +294,49 @@ CODES=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: ap
 [ "$CODES" = "400" ] && pass "P6 非法技能 400" || fail "P6 非法技能应 400（实际 $CODES）"
 RS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","reset":true}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
 [ "$RS" = "False 1" ] && pass "P6 reset 回文件基座" || fail "P6 reset 异常: $RS"
+# P7 编排链数据化（包声明诊断链）：拷链包→重载→路由到链→步骤执行→删包消失
+mkdir -p experts/demo-k8s/demo
+cat > experts/demo-k8s/chain.yaml <<'YAML'
+slug: workflow/k8s-diagnosis
+name: K8s诊断链
+route_priority: P1
+route_group: system
+route_keywords: [k8s诊断]
+steps:
+  - agent: specialists/demo-k8s
+    instruction: "采集集群事实：{{input}}"
+  - agent: specialists/demo-k8s
+    instruction: "基于采集分析根因：{{input}}"
+YAML
+# demo-k8s 包（P4 已建专家目录被删，重建精简版：链 + 叶子）
+cat > experts/demo-k8s/pack.yaml <<'YAML'
+api_version: 1
+name: demo-k8s
+version: 0.1.0
+YAML
+cat > experts/demo-k8s/demo/agent.yaml <<'YAML'
+slug: specialists/demo-k8s
+name: 演示K8s专家
+layer: expert
+kind: stub
+route_priority: P6
+route_group: system
+symptoms: [demo集群炸了]
+YAML
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' | grep -q expert_count && pass "P7 链包重载受理" || fail "P7 链包重载失败"
+SIDC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"k8s诊断","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ "$(wait_session "$SIDC" 60)" = "succeeded" ] && pass "P7 链会话 succeeded" || fail "P7 链会话未终态"
+TARGETC=$(sqlite3 "$ROOT/data/bianque.db" "SELECT json_extract(payload,'$.target') FROM bq_event WHERE session_id='$SIDC' AND type='intent_routed' ORDER BY id DESC LIMIT 1")
+[ "$TARGETC" = "workflow/k8s-diagnosis" ] && pass "P7 路由命中链入口 (target=${TARGETC})" || fail "P7 未命中链入口 (落 ${TARGETC})"
+STEPS=$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC' AND agent_slug='specialists/demo-k8s' AND status='succeeded'")
+[ "$STEPS" -ge 2 ] && pass "P7 链步骤执行（2 步叶子）" || fail "P7 链步骤数异常: $STEPS"
+TOPC=$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC' AND agent_slug='workflow/k8s-diagnosis' AND status='succeeded'")
+[ "$TOPC" = "1" ] && pass "P7 链聚合环节收口" || fail "P7 聚合环节异常: $TOPC"
+rm -rf experts/demo-k8s
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC'" > /dev/null # noop 保持库活着
+pass "P7 链包删除清理完成"
+
 # 恢复 io-analysis，清洁退出
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 

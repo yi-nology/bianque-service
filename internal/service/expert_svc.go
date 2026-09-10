@@ -176,7 +176,7 @@ func (s *ExpertSvc) SetEnabled(ctx context.Context, slug string, enabled bool, o
 func (s *ExpertSvc) Reload(ctx context.Context) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	reg, tbl, metas, warns, err := agents.LoadExperts(os.DirFS(s.expertsDir), s.maxDepth)
+	reg, tbl, metas, chains, warns, err := agents.LoadExperts(os.DirFS(s.expertsDir), s.maxDepth)
 	if err != nil {
 		return nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
 	}
@@ -189,7 +189,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, error) {
 	if err := repo.DeleteExpertTogglesNotIn(ctx, s.db, reg.Slugs()); err != nil {
 		return warns, fmt.Errorf("清理漂移插拔状态失败: %w", err)
 	}
-	snap := &agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: skillLib}
+	snap := &agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib}
 	if err := s.swapPlugLocked(snap); err != nil {
 		return warns, err
 	}
@@ -234,6 +234,7 @@ func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 		}
 	}
 	next := &agents.Snapshot{Reg: snap.Reg, Table: snap.Table, Metas: snap.Metas, Skills: snap.Skills,
+		Chains:         snap.Chains,
 		SkillsOverride: overrides,
 		Plug:           agents.NewPlugboard(snap.Reg.Slugs(), disabled)}
 	s.store.Store(next)

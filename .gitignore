@@ -7,6 +7,9 @@
 /data/
 /data-auth/
 
+# 领域包根目录（运行时外置专家定义 + init 种子落盘；不随仓库分发）
+/experts/
+
 # IDE / 编辑器
 *.swp
 *.swo

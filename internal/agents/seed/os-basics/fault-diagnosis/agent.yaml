@@ -1,0 +1,47 @@
+slug: workflow/fault-diagnosis
+name: 故障诊断Agent
+layer: flow
+kind: engine
+temperature: 0.1
+max_iterations: 18
+dispatch_allow:
+- workflow/log-analysis
+- workflow/rootcause-analysis
+- specialists/memory-analysis
+- specialists/io-analysis
+- specialists/network-analysis
+- platform/ask-ops
+- specialists/security-assistant
+route_priority: P1
+route_keywords:
+- 故障
+- 告警
+- 排障
+- 不可用
+- 挂了
+- 崩了
+- 宕机
+- 死机
+- 起不来
+- 卡顿
+- oom
+- 异常
+want_plan_keywords:
+- 修复方案
+- 自愈
+- 恢复方案
+- 处理方案
+- 处置方案
+- 给方案
+- 重启
+- 隔离
+- 扩容
+route_desc: 告警/故障/服务不可用/报错，或需要修复方案、执行处置的任务（诊断→方案→审批链）
+domain:
+- 故障诊断
+symptoms:
+- 故障
+- 告警
+- 挂了
+- 不可用
+pluggable: false

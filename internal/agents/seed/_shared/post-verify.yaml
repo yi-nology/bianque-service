@@ -1,0 +1,11 @@
+# 处置验证（引擎节点）：按方案步骤逐条比对执行留痕（cmd+exit，executors.VerifyReport）——
+# 任一步骤缺留痕/非零退出即未通过；真执行链路执行前后各采一次 ask-ops 性能快照，
+# 负载自动判定（翻倍且涨>1 → 降级+跟进提示，不翻转成功）+其余维度证据透出。
+# 输出恒 action=none、requires_approval=false。
+slug: compliance/post-verify
+name: 处置验证Agent
+layer: governance
+kind: engine
+temperature: 0.1
+max_iterations: 12
+dispatch_allow: []

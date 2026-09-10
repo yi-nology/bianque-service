@@ -1,0 +1,10 @@
+slug: platform/websearch
+name: 公开资料调研Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 8
+prompt_file: prompt.md
+tools: []
+dispatch_allow: []

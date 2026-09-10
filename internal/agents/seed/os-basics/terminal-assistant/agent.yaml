@@ -1,0 +1,31 @@
+slug: platform/terminal-assistant
+name: 终端命令助手Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.1
+max_iterations: 8
+prompt_file: prompt.md
+prompt_includes:
+- _shared/prompts/platform-matrix.md
+tools:
+- server: ask-ops
+  allow:
+  - get_system_inventory
+  - get_processes
+  - get_listening_ports
+dispatch_allow: []
+route_priority: P4
+route_keywords:
+- 解释命令
+- 命令解释
+- 怎么写命令
+- 命令是什么
+- 自然语言转命令
+route_group: tooling
+domain:
+- 终端
+- 命令
+symptoms:
+- 命令
+- 参数含义

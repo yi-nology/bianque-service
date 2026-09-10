@@ -1,0 +1,26 @@
+# 总控（引擎节点）：意图路由 + 环节状态机 + 汇总渲染。
+# 治理铁律：本节点对 workflow/heal-execute 无 allow 边（执行必经审批闸门）。
+slug: ops-scheduler
+name: 运维任务调度Agent
+layer: primary
+kind: engine
+temperature: 0.2
+max_iterations: 25
+dispatch_allow:
+  - workflow/fault-diagnosis
+  - workflow/system-patrol
+  - workflow/log-analysis
+  - workflow/rootcause-analysis
+  - workflow/perf-tuning
+  - workflow/heal-plan
+  - platform/ask-ops
+  - platform/knowledge-base
+  - platform/terminal-assistant
+  - platform/script-assistant
+  - platform/report-assistant
+  - platform/websearch
+  - compliance/change-control
+  - specialists/security-assistant
+  - specialists/memory-analysis
+  - specialists/io-analysis
+  - specialists/network-analysis

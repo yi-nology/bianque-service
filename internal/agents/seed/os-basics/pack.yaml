@@ -1,0 +1,4 @@
+api_version: 1
+name: os-basics
+version: 1.0.0
+description: Linux/Unix 基础诊断参考包（bianque seed）

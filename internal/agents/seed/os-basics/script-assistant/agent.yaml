@@ -1,0 +1,32 @@
+slug: platform/script-assistant
+name: 脚本开发助手Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 15
+prompt_file: prompt.md
+prompt_includes:
+- _shared/prompts/platform-matrix.md
+tools:
+- server: script-assistant
+  allow:
+  - get_system_env
+  - read_files
+dispatch_allow: []
+route_priority: P4
+route_keywords:
+- 写脚本
+- 生成脚本
+- 批量脚本
+- 自动化脚本
+- 脚本
+route_group: tooling
+domain:
+- 脚本
+- 自动化
+symptoms:
+- 脚本
+- bash
+- python
+- ansible

@@ -1,0 +1,42 @@
+slug: platform/ask-ops
+name: 智能问答Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.1
+max_iterations: 10
+prompt_file: prompt.md
+prompt_includes:
+- _shared/prompts/platform-matrix.md
+tools:
+- server: ask-ops
+  allow: []
+dispatch_allow: []
+route_priority: P6
+route_group: status_query
+domain:
+- 现状查询
+- 事实查询
+route_keywords:
+- 什么配置
+- 内存够不够
+- 磁盘够不够
+- 现在状态
+- 当前负载
+- 磁盘使用
+- cpu使用率
+- 内存使用率
+- 端口占用
+symptoms:
+- 使用率
+- 占用
+- 多少
+- 够不够
+- 什么配置
+- 现在状态
+- 当前负载
+- 负载
+- 进程数
+- 版本
+route_desc: 查询单项即时事实（如：现在负载多少、磁盘还剩多少空间、装的什么版本）——单一维度的快速问答，不需要多维度体检
+pluggable: false

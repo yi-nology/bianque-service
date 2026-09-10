@@ -1,0 +1,8 @@
+slug: workflow/heal-execute
+name: 自愈执行Agent
+layer: flow
+kind: engine
+status: active
+temperature: 0.1
+max_iterations: 14
+dispatch_allow: []

@@ -1,0 +1,12 @@
+api_version: 1
+route_groups:
+- system
+- storage
+- network
+- middleware
+- infra
+- security
+- offline
+- tooling
+- knowledge
+- status_query

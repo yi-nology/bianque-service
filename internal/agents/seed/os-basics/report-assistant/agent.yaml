@@ -1,0 +1,25 @@
+slug: platform/report-assistant
+name: 报告与工单Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 10
+prompt_file: prompt.md
+dispatch_allow: []
+route_priority: P4
+route_keywords:
+- 报告
+- 工单
+- 复盘
+- 汇总
+route_group: tooling
+domain:
+- 报告
+- 工单
+symptoms:
+- 报告
+- 工单
+- 复盘
+- 汇总
+- 处理记录

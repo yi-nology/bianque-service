@@ -1,0 +1,25 @@
+slug: platform/knowledge-base
+name: 知识库维护Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.1
+max_iterations: 10
+prompt_file: prompt.md
+tools: []
+dispatch_allow: []
+route_priority: P4
+route_keywords:
+- 查案例
+- 历史案例
+- 手册
+- 知识库
+route_group: knowledge
+domain:
+- 知识库
+- 案例
+symptoms:
+- 案例
+- 手册
+- 知识库
+- 历史

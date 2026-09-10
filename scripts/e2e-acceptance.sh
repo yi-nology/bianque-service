@@ -7,7 +7,10 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 # 任何退出路径都回收测试进程（此前依赖脚本尾部手动 pkill，中途失败会泄漏后台服务）
 trap 'pkill -f "bin/bianque" 2>/dev/null' EXIT
-BASE=http://127.0.0.1:8900
+# 端口可配：并行跑 e2e / 本地已有 8900 服务时避免互抢（默认保持原值兼容 CI）
+PORT="${BQ_E2E_PORT:-8900}"
+AUTH_PORT="${BQ_E2E_AUTH_PORT:-8901}"
+BASE="http://127.0.0.1:${PORT}"
 PASS=0; FAIL=0
 REAL=0
 for a in "$@"; do [ "$a" = "--real" ] && REAL=1; done
@@ -21,14 +24,34 @@ say()  { echo "── $*"; }
 pass() { echo "  ✅ $*"; PASS=$((PASS+1)); }
 fail() { echo "  ❌ $*"; FAIL=$((FAIL+1)); }
 
+# wait_health 轮询探活（替代固定 sleep 4：机器慢时不 flake，快时不空等）
+wait_health() { # $1=base $2=超时秒
+  local base=$1 t=${2:-20}
+  for _ in $(seq 1 "$t"); do
+    curl -s -m 2 "$base/health" 2>/dev/null | grep -q '"status":"ok"' && return 0
+    sleep 1
+  done
+  return 1
+}
+
 wait_session() { # $1=sid $2=超时秒 → 终态
   local sid=$1 t=${2:-120}
-  for _ in $(seq 1 $((t/3))); do
+  for _ in $(seq 1 $((t/2))); do
     st=$(curl -s -m 5 "$BASE/api/v1/sessions/$sid" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session']['status'])" 2>/dev/null)
     case "$st" in succeeded|failed|cancelled) echo "$st"; return;; esac
-    sleep 3
+    sleep 2
   done
   echo "timeout"
+}
+
+wait_approval() { # $1=sid $2=超时秒 → pending approval_id（空=未生成）
+  local sid=$1 t=${2:-30} aid=""
+  for _ in $(seq 1 "$t"); do
+    aid=$(sqlite3 "$ROOT/data/bianque.db" "SELECT approval_id FROM bq_approval WHERE session_id='$sid' AND status='pending' ORDER BY id DESC LIMIT 1")
+    [ -n "$aid" ] && { echo "$aid"; return; }
+    sleep 1
+  done
+  echo ""
 }
 
 steps_of() { curl -s -m 5 "$BASE/api/v1/sessions/$1" | python3 -c "
@@ -39,19 +62,26 @@ for s in d['steps']: print(s['agent_slug'],s['status'])
 
 events() { sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$1' AND $2"; }
 
+# kill_port 杀占用指定端口的进程（并行 e2e / 旧实例）
+kill_port() {
+  local p=$1
+  lsof -ti:"$p" 2>/dev/null | xargs kill 2>/dev/null || true
+}
+
 start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN）
   # 端口独占清理：pkill 只能杀 bin/bianque，`go run .` 起的演示服务进程名在 go-build 临时
   # 目录下匹配不到——端口被占时新服务 bind 失败 panic，整轮请求打到旧代码服务假失败。
   pkill -f "bin/bianque" 2>/dev/null
-  lsof -ti:8900 | xargs kill 2>/dev/null
+  kill_port "$PORT"
   sleep 1; rm -rf data
   export BQ_LLM_MOCK=1
+  # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
+  export BQ_SERVER_PORT="$PORT"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o bin/bianque . || { echo "build 失败"; exit 1; }
   (./bin/bianque -env local > /tmp/bianque-e2e.log 2>&1 &)
-  sleep 4
-  curl -s -m 5 "$BASE/health" | grep -q '"status":"ok"' && pass "服务健康" || fail "服务健康"
+  wait_health "$BASE" 20 && pass "服务健康" || fail "服务健康"
 }
 
 say "启动 bianque（mock LLM，无方案夹具）"
@@ -61,7 +91,7 @@ start_bianque ""
 say "A1 只读分诊"
 SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A1 会话 succeeded" || fail "A1 会话终态"
-sleep 3; steps_of "$SID" | grep -q "workflow/fault-diagnosis succeeded" && pass "A1 诊断环节成功" || fail "A1 诊断环节"
+sleep 1; steps_of "$SID" | grep -q "workflow/fault-diagnosis succeeded" && pass "A1 诊断环节成功" || fail "A1 诊断环节"
 
 # A12 巡检（零执行）
 say "A12 巡检入口"
@@ -141,11 +171,10 @@ say "A16 审批真执行"
 pkill -f "bin/bianque" 2>/dev/null; sleep 1; rm -rf data
 start_bianque "BQ_MOCK_PLAN=$PLAN_JSON"
 SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
-sleep 20
-AID=$(sqlite3 "$ROOT/data/bianque.db" "SELECT approval_id FROM bq_approval WHERE session_id='$SID' AND status='pending' ORDER BY id DESC LIMIT 1")
+AID=$(wait_approval "$SID" 40)
 if [ -n "$AID" ]; then
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' | grep -q approved && pass "A16 审批批准" || fail "A16 审批批准"
-  sleep 15
+  [ "$(wait_session "$SID" 90)" = "succeeded" ] && pass "A16 会话终态" || fail "A16 会话终态"
   steps_of "$SID" | grep -q "workflow/heal-execute succeeded" && pass "A16 真执行环节成功" || fail "A16 真执行环节"
   steps_of "$SID" | grep -q "compliance/post-verify succeeded" && pass "A16 处置验证成功" || fail "A16 验证环节"
 else
@@ -172,14 +201,14 @@ BIG_JSON=$(python3 -c "print('{\"entry\":\"incident\",\"input\":\"' + 'A'*9000 +
 # A22 取消会话（waiting_approval → cancelled；审批单同步取消、零执行）
 say "A22 取消会话"
 SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
-AID=""
-for _ in $(seq 1 20); do
-  AID=$(sqlite3 "$ROOT/data/bianque.db" "SELECT approval_id FROM bq_approval WHERE session_id='$SID' AND status='pending' ORDER BY id DESC LIMIT 1")
-  [ -n "$AID" ] && break; sleep 1
-done
+AID=$(wait_approval "$SID" 30)
 if [ -n "$AID" ]; then
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/cancel" | grep -q '"status":"cancelled"' && pass "A22 取消受理" || fail "A22 取消受理"
-  sleep 2
+  # 取消 API 已条件迁移；轮询终态（替代固定 sleep 2）
+  for _ in $(seq 1 10); do
+    [ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT status FROM bq_session WHERE session_id='$SID'")" = "cancelled" ] && break
+    sleep 1
+  done
   [ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT status FROM bq_session WHERE session_id='$SID'")" = "cancelled" ] && pass "A22 会话终态 cancelled" || fail "A22 会话应为 cancelled"
   [ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT status FROM bq_approval WHERE approval_id='$AID'")" = "cancelled" ] && pass "A22 审批单同步取消" || fail "A22 审批单应为 cancelled"
   sqlite3 "$ROOT/data/bianque.db" "SELECT type,payload FROM bq_event WHERE session_id='$SID'" | grep -q "approval_decided" && pass "A22 取消审计事件" || fail "A22 缺取消审计事件"
@@ -193,11 +222,7 @@ fi
 say "A23 取消后注入续跑"
 if [ -n "${SID:-}" ]; then
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/input" -d '{"text":"执行健康自检两步命令"}' | grep -q '"status":"created"' && pass "A23 cancelled 会话接受注入" || fail "A23 cancelled 会话应可注入"
-  NAID=""
-  for _ in $(seq 1 20); do
-    NAID=$(sqlite3 "$ROOT/data/bianque.db" "SELECT approval_id FROM bq_approval WHERE session_id='$SID' AND status='pending' ORDER BY id DESC LIMIT 1")
-    [ -n "$NAID" ] && break; sleep 1
-  done
+  NAID=$(wait_approval "$SID" 30)
   if [ -n "$NAID" ]; then
     curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$NAID/decide" -d '{"decision":"approved"}' | grep -q approved && pass "A23 续跑审批批准" || fail "A23 续跑审批批准"
     [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A23 续跑 succeeded" || fail "A23 续跑终态"
@@ -208,10 +233,12 @@ fi
 
 # A24 鉴权（auth-enabled 配置：无 token 401 / 探活匿名 / 合法 token 放行）
 say "A24 鉴权"
-pkill -f "bin/bianque -env auth" 2>/dev/null; sleep 1
+pkill -f "bin/bianque -env auth" 2>/dev/null; kill_port "$AUTH_PORT"; sleep 1
+export BQ_SERVER_PORT="$AUTH_PORT"
 (./bin/bianque -env auth > /tmp/bianque-e2e-auth.log 2>&1 &)
-sleep 4
-AUTH_BASE=http://127.0.0.1:8901
+unset BQ_SERVER_PORT
+AUTH_BASE="http://127.0.0.1:${AUTH_PORT}"
+wait_health "$AUTH_BASE" 20 || fail "A24 鉴权服务健康"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/api/v1/sessions")" = "401" ] && pass "A24 无 token 401" || fail "A24 无 token 应 401"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/health")" = "200" ] && pass "A24 探活匿名放行" || fail "A24 探活应匿名放行"
 TOK=$(./bin/bianque -env auth -mint e2e-operator 2>/dev/null | tail -1)

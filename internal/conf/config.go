@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/nacos"
@@ -178,6 +179,7 @@ func LoadFrom(env string) (*Config, error) {
 //   - BQ_PG_DSN          → storage.postgres.dsn（PG 连接串，含口令）
 //   - BQ_JWT_SECRET      → auth.jwt_secret
 //   - BQ_NATS_URL        → nats.url
+//   - BQ_SERVER_PORT     → server.port（e2e/并行实例避开端口冲突）
 func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_APPROVAL_SECRET"); v != "" {
 		c.Approval.Secret = v
@@ -190,6 +192,11 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("BQ_NATS_URL"); v != "" {
 		c.NATS.URL = v
+	}
+	if v := os.Getenv("BQ_SERVER_PORT"); v != "" {
+		if p, err := strconv.Atoi(v); err == nil && p > 0 {
+			c.Server.Port = p
+		}
 	}
 }
 

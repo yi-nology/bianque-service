@@ -87,12 +87,14 @@ func TestApplyEnvOverrides(t *testing.T) {
 	t.Setenv("BQ_PG_DSN", "postgres://env:env@h/db")
 	t.Setenv("BQ_JWT_SECRET", "env-jwt")
 	t.Setenv("BQ_NATS_URL", "nats://env:4222")
+	t.Setenv("BQ_SERVER_PORT", "19000")
 
 	c := &Config{}
 	c.Approval.Timeout = Duration(time.Minute)
 	c.Storage.Postgres.DSN = "postgres://yaml:yaml@h/db"
 	c.Auth.JWTSecret = "yaml-jwt"
 	c.NATS.URL = "nats://yaml:4222"
+	c.Server.Port = 8900
 	applyEnvOverrides(c)
 
 	if c.Approval.Secret != "env-secret" {
@@ -106,6 +108,9 @@ func TestApplyEnvOverrides(t *testing.T) {
 	}
 	if c.NATS.URL != "nats://env:4222" {
 		t.Fatalf("nats url 应被 env 覆盖, got %q", c.NATS.URL)
+	}
+	if c.Server.Port != 19000 {
+		t.Fatalf("server.port 应被 BQ_SERVER_PORT 覆盖, got %d", c.Server.Port)
 	}
 
 	// env 未设置时保留 yaml 值

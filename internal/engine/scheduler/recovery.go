@@ -108,20 +108,32 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 // 期间，reasoning/tool_call/执行进度事件也在持续产生），判定编排已死。
 const recoverStall = 10 * time.Minute
 
-// RecoverInterrupted running 搁浅回收（缺口补齐：RecoverApproved 只管 waiting_approval——
-// 编排进程死于 running 的会话此前重启后无人认领，永久搁浅）。语义取 deny by default：
-// 不做步骤级重放（诊断链重跑会产生重复环节与二次审批，执行段可能有副作用），而是收敛为
-// failed 并写明恢复路径（用户可注入新输入续跑）。仅回收 owner 为空/本副本的会话，
-// 不碰其他存活副本正在编排的会话（跨副本租约级回收见 PHASE3_PLAN 后段）。
+// recoverDeadOwner 他副本死主回收阈值（跨副本）：owner 非本副本的 running 会话静默超过
+// 该时长才收敛。无实例心跳表时以事件静默近似存活——活跃副本会持续打事件，不会误伤；
+// 死副本静默超阈后由任一存活副本收敛。是 recoverStall 的 3 倍，给慢步骤与网络抖动留余量。
+const recoverDeadOwner = 30 * time.Minute
+
+// RecoverInterrupted running 搁浅回收。语义取 deny by default：不做步骤级重放（诊断链重跑
+// 会产生重复环节与二次审批，执行段可能有副作用），而是收敛为 failed 并写明恢复路径
+// （用户可注入新输入续跑）。
+// 两档阈值：
+//   - owner 空/本副本：recoverStall（孤儿与本进程死亡，快速回收）；
+//   - owner 为他副本：recoverDeadOwner（跨副本死主——此前永久搁浅，见 PHASE3_PLAN C-6 缺口）。
 func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 	db := s.d().DB
-	sessions, err := repo.ListRunningSessions(ctx, db, s.instanceID(), 50)
+	sessions, err := repo.ListAllRunningSessions(ctx, db, 50)
 	if err != nil {
 		return err
 	}
+	self := s.instanceID()
 	now := time.Now()
 	for i := range sessions {
 		sess := &sessions[i]
+		mine := sess.Owner == "" || sess.Owner == self
+		threshold := recoverStall
+		if !mine {
+			threshold = recoverDeadOwner
+		}
 		last, err := repo.LastEventAt(ctx, db, sess.SessionID)
 		if err != nil {
 			continue
@@ -129,16 +141,20 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		if last.IsZero() {
 			last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
 		}
-		if now.Sub(last) < recoverStall {
+		if now.Sub(last) < threshold {
 			continue
 		}
 		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, "running", "failed",
-			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", recoverStall))
+			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", threshold))
 		if err != nil || !ok { // 他方已处理
 			continue
 		}
+		by := "recovery"
+		if !mine {
+			by = "recovery:dead-owner"
+		}
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
-			map[string]any{"error": "编排中断恢复：事件静默超阈，会话按失败收敛（by=recovery）"})
+			map[string]any{"error": "编排中断恢复：事件静默超阈，会话按失败收敛（by=" + by + "）"})
 	}
 	return nil
 }

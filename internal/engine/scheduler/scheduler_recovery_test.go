@@ -194,3 +194,54 @@ func TestRecoverInterruptedConvergesStalledSession(t *testing.T) {
 		t.Fatalf("失败报告应写明恢复路径: %s", got.FinalReport)
 	}
 }
+
+// 跨副本死主回收：owner=他副本 的 running 会话，静默 <30m 不碰、>30m 收敛（两档阈值）。
+func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	ctx := context.Background()
+	// 给本副本一个身份（owner 判定用）
+	deps := f.sched.Deps()
+	deps.InstanceID = "replica-self"
+	f.sched.Swap(deps)
+
+	mk := func(id, owner string, silent time.Duration) {
+		if err := f.db.Create(&model.Session{
+			SessionID: id, CaseID: "dead-owner", Entry: "incident",
+			Host: "localhost", Status: "running", Owner: owner,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Create(&model.Event{
+			SessionID: id, CaseID: "dead-owner", Type: "session_created", Level: "info",
+			Payload: repo.MustPayload(map[string]any{"entry": "incident"}),
+			CreatedAt: time.Now().Add(-silent),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 静默 15m：本副本回收阈值内会收，他副本 30m 阈值内不收
+	mk("sess-dead-fresh", "replica-other", 15*time.Minute)
+	// 静默 35m：超过两档阈值，他副本死主也应收敛
+	mk("sess-dead-stale", "replica-other", 35*time.Minute)
+
+	if err := f.sched.RecoverInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var fresh, stale model.Session
+	if err := f.db.Where("session_id = ?", "sess-dead-fresh").First(&fresh).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Status != "running" {
+		t.Fatalf("他副本静默 15m 不应被回收（<30m 死主阈值）: %s", fresh.Status)
+	}
+	if err := f.db.Where("session_id = ?", "sess-dead-stale").First(&stale).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stale.Status != "failed" {
+		t.Fatalf("他副本静默 35m 应收敛 failed: %s", stale.Status)
+	}
+	if !strings.Contains(stale.FinalReport, "编排中断") {
+		t.Fatalf("失败报告应写明恢复路径: %s", stale.FinalReport)
+	}
+}

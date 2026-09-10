@@ -268,6 +268,16 @@ func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit i
 	return out, err
 }
 
+// ListAllRunningSessions 全部 running 会话（含他副本 owner）——跨副本死主回收扫描用。
+// 调用方须对 owner≠本副本的会话施加更长静默阈值，避免与存活副本碰撞。
+func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).
+		Where("status = ?", "running").
+		Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
 // LastEventAt 会话最近一条事件时间（无事件返回零值）。恢复扫描以事件静默判"编排已死"：
 // 活跃编排即便长步骤期间无状态写入，reasoning/tool_call/执行进度事件也在持续产生。
 // SQLite 聚合函数绕过驱动的时间转换，MAX(created_at) 以字符串返回——直接 Scan *time.Time

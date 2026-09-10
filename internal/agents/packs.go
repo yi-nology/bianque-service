@@ -153,11 +153,27 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 		}
 		defs = append(defs, &AgentDef{Slug: slug, Name: ch.Name, Layer: "flow", Kind: KindEngine,
 			Pluggable: &pluggable, DispatchAllow: allow, baseDir: ch.Dir})
-		entries = append(entries, &RouteEntry{
+		entry := &RouteEntry{
 			Slug: slug, RoutePriority: ch.RoutePriority, RouteGroup: ch.RouteGroup,
 			RouteKeywords: ch.RouteKeywords, Symptoms: ch.Symptoms, RouteDesc: ch.RouteDesc,
 			pack: ch.pack,
-		})
+		}
+		// 链路由词与专家同规则：跨包同层冲突失败/跨层警告（不能因链声明绕过冲突纪律）
+		for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
+			first, hit := kwOwner[kw]
+			if !hit {
+				kwOwner[kw] = kwFirst{prio: entry.RoutePriority, pack: ch.pack}
+				continue
+			}
+			if first.pack == ch.pack {
+				continue
+			}
+			if first.prio == entry.RoutePriority {
+				return nil, nil, nil, nil, nil, fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, ch.pack, entry.RoutePriority)
+			}
+			warns = append(warns, fmt.Sprintf("关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, first.pack, first.prio, ch.pack, entry.RoutePriority))
+		}
+		entries = append(entries, entry)
 	}
 
 	reg, err := NewRegistry(defs, maxDepth)

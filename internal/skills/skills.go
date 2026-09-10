@@ -179,26 +179,3 @@ func (l *Library) Names() []string {
 	return out
 }
 
-// Entries 全部技能条目（名字+元数据+正文；DecisionProvider 遍历用）。
-func (l *Library) Entries() []struct {
-	Name string
-	Meta SkillMeta
-	Body string
-} {
-	if l == nil {
-		return nil
-	}
-	out := make([]struct {
-		Name string
-		Meta SkillMeta
-		Body string
-	}, 0, len(l.byName))
-	for n, e := range l.byName {
-		out = append(out, struct {
-			Name string
-			Meta SkillMeta
-			Body string
-		}{n, e.meta, e.body})
-	}
-	return out
-}

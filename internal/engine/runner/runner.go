@@ -259,22 +259,29 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 		return builtins, nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
-	filtered := make([]agents.ToolGrant, 0, len(def.Tools))
-	for _, t := range def.Tools {
-		if r.mcpDisabled[t.Server] {
-			continue
+	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
+	// 后共享定义被永久截短，重新启用也无法恢复），过滤结果只走局部变量。
+	active := def.Tools
+	if len(r.mcpDisabled) > 0 {
+		filtered := make([]agents.ToolGrant, 0, len(active))
+		for _, t := range active {
+			if !r.mcpDisabled[t.Server] {
+				filtered = append(filtered, t)
+			}
 		}
-		filtered = append(filtered, t)
+		active = filtered
 	}
-	def.Tools = filtered
+	if len(active) == 0 {
+		return builtins, nil
+	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
 		return builtins, nil
 	}
-	specs := make([]agentkitmcp.ToolSpec, 0, len(def.Tools))
-	for _, t := range def.Tools {
+	specs := make([]agentkitmcp.ToolSpec, 0, len(active))
+	for _, t := range active {
 		specs = append(specs, agentkitmcp.ToolSpec{Server: t.Server, Allow: t.Allow})
 	}
 	mcpTools, err := r.pool.Tools(ctx, specs)

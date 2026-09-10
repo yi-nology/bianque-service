@@ -2,6 +2,7 @@ package agents
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -228,4 +229,29 @@ func TestPlugboard(t *testing.T) {
 	if !nilPlug.Enabled("a") {
 		t.Fatal("nil plug 应全启用")
 	}
+}
+
+// TestChainKeywordConflict 链路由词与专家关键词跨包同层重复 → 校验失败（链不能绕过冲突纪律）。
+func TestChainKeywordConflict(t *testing.T) {
+	bad := packFS()
+	bad["k8s/chain.yaml"] = mf("slug: workflow/k8s-diagnosis\nname: K8s链\nroute_priority: P0\nroute_group: container\nroute_keywords: [入侵检测]\nsteps:\n  - agent: specialists/pod\n    instruction: \"x {{input}}\"\n")
+	if _, _, _, _, _, err := LoadExperts(bad, 8); err == nil {
+		t.Fatal("链路由词与专家同层重复未拦截")
+	}
+	// 跨层重复（链词为 P2 独有词与专家 P0 词不同）→ 不失败即可路由
+	okfs := packFS()
+	okfs["k8s/chain.yaml"] = mf("slug: workflow/k8s-diagnosis\nname: K8s链\nroute_priority: P1\nroute_group: container\nroute_keywords: [k8s诊断]\nsteps:\n  - agent: specialists/pod\n    instruction: \"采集 {{input}}\"\n")
+	reg, tbl, _, _, warns, err := LoadExperts(okfs, 8)
+	if err != nil {
+		t.Fatalf("合法链被拒: %v", err)
+	}
+	if _, ok := tbl.BySlug("workflow/k8s-diagnosis"); !ok {
+		t.Fatal("链路由条目未登记")
+	}
+	// 链 def 合成：engine/flow + 步骤权限边
+	cd, _ := reg.Get("workflow/k8s-diagnosis")
+	if cd.Kind != KindEngine || !slices.Contains(cd.DispatchAllow, "specialists/pod") {
+		t.Fatalf("链合成 def 异常: %+v", cd)
+	}
+	_ = warns
 }

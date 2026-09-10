@@ -132,6 +132,8 @@ func (s *InventorySvc) SetSkillContent(name, body string) error {
 	if meta.Path == "" {
 		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
 	}
+	s.mu.Lock() // 与 mode 写回互斥：同文件并发写最后写赢不可接受
+	defer s.mu.Unlock()
 	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
 	raw, err := os.ReadFile(abs)
 	if err != nil {
@@ -179,6 +181,8 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode string) erro
 	if meta.Path == "" {
 		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
 	}
+	s.mu.Lock() // 与正文写回/MCP 启停互斥：同文件并发写最后写赢不可接受
+	defer s.mu.Unlock()
 	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
 	raw, err := os.ReadFile(abs)
 	if err != nil {

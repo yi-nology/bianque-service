@@ -293,12 +293,15 @@ func ProbeHost(ctx context.Context, c *app.RequestContext) {
 // ListExperts .
 // @router /api/v1/experts [GET]
 func ListExperts(ctx context.Context, c *app.RequestContext) {
-	rows, groups, err := deps.Experts.List(ctx)
+	rows, groups, allSkills, err := deps.Experts.List(ctx)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	resp := &handlers.ListExpertsView{Groups: groups}
+	for _, m := range allSkills {
+		resp.AllSkills = append(resp.AllSkills, &handlers.ExpertSkillView{Name: m.Name, Description: m.Description})
+	}
 	for i := range rows {
 		resp.Experts = append(resp.Experts, toExpertView(rows[i]))
 	}
@@ -339,4 +342,28 @@ func ReloadExperts(ctx context.Context, c *app.RequestContext) {
 	}
 	snap := deps.Experts.Count()
 	mw.SuccessResp(c, &handlers.ReloadExpertsView{ExpertCount: int32(snap), Warnings: warns})
+}
+
+// SetExpertSkills .
+// @router /api/v1/experts/skills [POST]
+func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetExpertSkillsReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	if err := deps.Experts.SetExpertSkills(ctx, req.Slug, req.Skills, req.Reset, operator); err != nil {
+		if errors.Is(err, service.ErrUnknownSkill) {
+			mw.ErrorResp(c, 400, err.Error())
+			return
+		}
+		mw.Fail(ctx, c, err)
+		return
+	}
+	skills, overridden := deps.Experts.EffectiveSkills(req.Slug)
+	mw.SuccessResp(c, &handlers.ExpertSkillsView{Slug: req.Slug, Skills: skills, Overridden: overridden})
 }

@@ -109,7 +109,7 @@ func TestReloadDriftCleanup(t *testing.T) {
 
 func TestListRosterShape(t *testing.T) {
 	svc, _ := svcFor(t)
-	rows, groups, err := svc.List(context.Background())
+	rows, groups, _, err := svc.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestReloadRefreshesSkills(t *testing.T) {
 		t.Fatal("reload 未刷新技能库")
 	}
 	// 名册 skills 元数据可见
-	rows, _, err := svc.List(context.Background())
+	rows, _, _, err := svc.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,4 +231,50 @@ func TestReloadRefreshesSkills(t *testing.T) {
 		}
 	}
 	t.Fatal("名册缺 disk 专家")
+}
+
+// TestSetExpertSkills 页面技能挂摘：覆盖生效（List 有效技能/overridden）、非法技能 400、
+// reset 回文件基座、nil 覆盖行从零建（审查修复的 panic 回归）。
+func TestSetExpertSkills(t *testing.T) {
+	svc, store := svcFor(t)
+	svc.SetRebuild(func(*agents.Snapshot) error { return nil })
+
+	// 给 log-analysis 挂共享库的 diagnosis-sop（文件基座原本只有 log-analyzer-diag）
+	if err := svc.SetExpertSkills(context.Background(), "workflow/log-analysis",
+		[]string{"log-analyzer-diag", "diagnosis-sop"}, false, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, _, _ := svc.List(context.Background())
+	for _, r := range rows {
+		if r.Slug == "workflow/log-analysis" {
+			if !r.Overridden || len(r.Skills) != 2 || r.Skills[1].Name != "diagnosis-sop" {
+				t.Fatalf("覆盖未生效: %+v", r.Skills)
+			}
+		}
+	}
+	if store.Load().SkillsOverride["workflow/log-analysis"] == nil {
+		t.Fatal("快照覆盖集缺失")
+	}
+
+	// 非法技能 → ErrUnknownSkill
+	if err := svc.SetExpertSkills(context.Background(), "workflow/log-analysis",
+		[]string{"不存在"}, false, "tester"); !errors.Is(err, ErrUnknownSkill) {
+		t.Fatalf("非法技能未拦截: %v", err)
+	}
+
+	// reset 回文件基座
+	if err := svc.SetExpertSkills(context.Background(), "workflow/log-analysis", nil, true, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	rows2, _, _, _ := svc.List(context.Background())
+	for _, r := range rows2 {
+		if r.Slug == "workflow/log-analysis" && (r.Overridden || len(r.Skills) != 1) {
+			t.Fatalf("reset 未回基座: overridden=%v skills=%d", r.Overridden, len(r.Skills))
+		}
+	}
+
+	// 未注册 slug 404
+	if err := svc.SetExpertSkills(context.Background(), "specialists/ghost", nil, true, "tester"); err == nil {
+		t.Fatal("未注册 slug 应报错")
+	}
 }

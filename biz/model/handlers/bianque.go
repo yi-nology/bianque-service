@@ -5608,8 +5608,12 @@ type ExpertView struct {
 	Locked bool `thrift:"locked,13" form:"locked" json:"locked" query:"locked"`
 	// ui.yaml extra_fields（卡片增强）
 	Extras map[string]string `thrift:"extras,14" form:"extras" json:"extras" query:"extras"`
-	// 引用的技能（名字+描述，跨包自由组合）
+	// 有效技能（页面挂摘 > 文件基座）
 	Skills []*ExpertSkillView `thrift:"skills,15,default,list<ExpertSkillView>" form:"skills" json:"skills" query:"skills"`
+	// 文件基座技能名（agent.yaml 原样）
+	FileSkills []string `thrift:"file_skills,16,default,list<string>" form:"file_skills" json:"file_skills" query:"file_skills"`
+	// 是否存在页面挂摘覆盖
+	Overridden bool `thrift:"overridden,17" form:"overridden" json:"overridden" query:"overridden"`
 }
 
 func NewExpertView() *ExpertView {
@@ -5679,6 +5683,14 @@ func (p *ExpertView) GetSkills() (v []*ExpertSkillView) {
 	return p.Skills
 }
 
+func (p *ExpertView) GetFileSkills() (v []string) {
+	return p.FileSkills
+}
+
+func (p *ExpertView) GetOverridden() (v bool) {
+	return p.Overridden
+}
+
 var fieldIDToName_ExpertView = map[int16]string{
 	1:  "slug",
 	2:  "name",
@@ -5695,6 +5707,8 @@ var fieldIDToName_ExpertView = map[int16]string{
 	13: "locked",
 	14: "extras",
 	15: "skills",
+	16: "file_skills",
+	17: "overridden",
 }
 
 func (p *ExpertView) Read(iprot thrift.TProtocol) (err error) {
@@ -5831,6 +5845,22 @@ func (p *ExpertView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField16(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 17:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField17(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -6096,6 +6126,40 @@ func (p *ExpertView) ReadField15(iprot thrift.TProtocol) error {
 	p.Skills = _field
 	return nil
 }
+func (p *ExpertView) ReadField16(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.FileSkills = _field
+	return nil
+}
+func (p *ExpertView) ReadField17(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Overridden = _field
+	return nil
+}
 
 func (p *ExpertView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -6161,6 +6225,14 @@ func (p *ExpertView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
+			goto WriteFieldError
+		}
+		if err = p.writeField17(oprot); err != nil {
+			fieldId = 17
 			goto WriteFieldError
 		}
 	}
@@ -6479,6 +6551,48 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
 }
 
+func (p *ExpertView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("file_skills", thrift.LIST, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.FileSkills)); err != nil {
+		return err
+	}
+	for _, v := range p.FileSkills {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
+}
+
+func (p *ExpertView) writeField17(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("overridden", thrift.BOOL, 17); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Overridden); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 end error: ", p), err)
+}
+
 func (p *ExpertView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -6677,6 +6791,8 @@ type ListExpertsView struct {
 	Experts []*ExpertView `thrift:"experts,1,default,list<ExpertView>" form:"experts" json:"experts" query:"experts"`
 	// route_group 分组清单
 	Groups []string `thrift:"groups,2,default,list<string>" form:"groups" json:"groups" query:"groups"`
+	// 全库技能清单（页面挂摘选择器）
+	AllSkills []*ExpertSkillView `thrift:"all_skills,3,default,list<ExpertSkillView>" form:"all_skills" json:"all_skills" query:"all_skills"`
 }
 
 func NewListExpertsView() *ListExpertsView {
@@ -6694,9 +6810,14 @@ func (p *ListExpertsView) GetGroups() (v []string) {
 	return p.Groups
 }
 
+func (p *ListExpertsView) GetAllSkills() (v []*ExpertSkillView) {
+	return p.AllSkills
+}
+
 var fieldIDToName_ListExpertsView = map[int16]string{
 	1: "experts",
 	2: "groups",
+	3: "all_skills",
 }
 
 func (p *ListExpertsView) Read(iprot thrift.TProtocol) (err error) {
@@ -6729,6 +6850,14 @@ func (p *ListExpertsView) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -6809,6 +6938,29 @@ func (p *ListExpertsView) ReadField2(iprot thrift.TProtocol) error {
 	p.Groups = _field
 	return nil
 }
+func (p *ListExpertsView) ReadField3(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*ExpertSkillView, 0, size)
+	values := make([]ExpertSkillView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.AllSkills = _field
+	return nil
+}
 
 func (p *ListExpertsView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -6822,6 +6974,10 @@ func (p *ListExpertsView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -6892,11 +7048,542 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
+func (p *ListExpertsView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("all_skills", thrift.LIST, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRUCT, len(p.AllSkills)); err != nil {
+		return err
+	}
+	for _, v := range p.AllSkills {
+		if err := v.Write(oprot); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
 func (p *ListExpertsView) String() string {
 	if p == nil {
 		return "<nil>"
 	}
 	return fmt.Sprintf("ListExpertsView(%+v)", *p)
+
+}
+
+type SetExpertSkillsReq struct {
+	Slug string `thrift:"slug,1" form:"slug" json:"slug" query:"slug"`
+	// 覆盖集（跨包自由组合）
+	Skills []string `thrift:"skills,2,default,list<string>" form:"skills" json:"skills" query:"skills"`
+	// true=清除覆盖回文件基座
+	Reset bool `thrift:"reset,3" form:"reset" json:"reset" query:"reset"`
+}
+
+func NewSetExpertSkillsReq() *SetExpertSkillsReq {
+	return &SetExpertSkillsReq{}
+}
+
+func (p *SetExpertSkillsReq) InitDefault() {
+}
+
+func (p *SetExpertSkillsReq) GetSlug() (v string) {
+	return p.Slug
+}
+
+func (p *SetExpertSkillsReq) GetSkills() (v []string) {
+	return p.Skills
+}
+
+func (p *SetExpertSkillsReq) GetReset() (v bool) {
+	return p.Reset
+}
+
+var fieldIDToName_SetExpertSkillsReq = map[int16]string{
+	1: "slug",
+	2: "skills",
+	3: "reset",
+}
+
+func (p *SetExpertSkillsReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetExpertSkillsReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetExpertSkillsReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Slug = _field
+	return nil
+}
+func (p *SetExpertSkillsReq) ReadField2(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Skills = _field
+	return nil
+}
+func (p *SetExpertSkillsReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Reset = _field
+	return nil
+}
+
+func (p *SetExpertSkillsReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetExpertSkillsReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetExpertSkillsReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("slug", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Slug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetExpertSkillsReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("skills", thrift.LIST, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Skills)); err != nil {
+		return err
+	}
+	for _, v := range p.Skills {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetExpertSkillsReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("reset", thrift.BOOL, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Reset); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *SetExpertSkillsReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetExpertSkillsReq(%+v)", *p)
+
+}
+
+type ExpertSkillsView struct {
+	Slug       string   `thrift:"slug,1" form:"slug" json:"slug" query:"slug"`
+	Skills     []string `thrift:"skills,2,default,list<string>" form:"skills" json:"skills" query:"skills"`
+	Overridden bool     `thrift:"overridden,3" form:"overridden" json:"overridden" query:"overridden"`
+}
+
+func NewExpertSkillsView() *ExpertSkillsView {
+	return &ExpertSkillsView{}
+}
+
+func (p *ExpertSkillsView) InitDefault() {
+}
+
+func (p *ExpertSkillsView) GetSlug() (v string) {
+	return p.Slug
+}
+
+func (p *ExpertSkillsView) GetSkills() (v []string) {
+	return p.Skills
+}
+
+func (p *ExpertSkillsView) GetOverridden() (v bool) {
+	return p.Overridden
+}
+
+var fieldIDToName_ExpertSkillsView = map[int16]string{
+	1: "slug",
+	2: "skills",
+	3: "overridden",
+}
+
+func (p *ExpertSkillsView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_ExpertSkillsView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *ExpertSkillsView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Slug = _field
+	return nil
+}
+func (p *ExpertSkillsView) ReadField2(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Skills = _field
+	return nil
+}
+func (p *ExpertSkillsView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Overridden = _field
+	return nil
+}
+
+func (p *ExpertSkillsView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ExpertSkillsView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *ExpertSkillsView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("slug", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Slug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ExpertSkillsView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("skills", thrift.LIST, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Skills)); err != nil {
+		return err
+	}
+	for _, v := range p.Skills {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ExpertSkillsView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("overridden", thrift.BOOL, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Overridden); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *ExpertSkillsView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("ExpertSkillsView(%+v)", *p)
 
 }
 
@@ -7507,6 +8194,8 @@ type BianqueAPI interface {
 	SetExpertEnabled(ctx context.Context, req *SetExpertEnabledReq) (r *ExpertToggleView, err error)
 	// 重扫 experts 目录→全量校验→原子热替换；校验失败 400 带逐条清单，旧视图继续服务
 	ReloadExperts(ctx context.Context) (r *ReloadExpertsView, err error)
+	// 技能挂摘（页面运行时组合专家：覆盖集写 DB，立即生效；reset=true 回文件基座）
+	SetExpertSkills(ctx context.Context, req *SetExpertSkillsReq) (r *ExpertSkillsView, err error)
 }
 
 type BianqueAPIClient struct {
@@ -7649,6 +8338,15 @@ func (p *BianqueAPIClient) ReloadExperts(ctx context.Context) (r *ReloadExpertsV
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) SetExpertSkills(ctx context.Context, req *SetExpertSkillsReq) (r *ExpertSkillsView, err error) {
+	var _args BianqueAPISetExpertSkillsArgs
+	_args.Req = req
+	var _result BianqueAPISetExpertSkillsResult
+	if err = p.Client_().Call(ctx, "SetExpertSkills", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 
 type BianqueAPIProcessor struct {
 	processorMap map[string]thrift.TProcessorFunction
@@ -7683,6 +8381,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("ListExperts", &bianqueAPIProcessorListExperts{handler: handler})
 	self.AddToProcessorMap("SetExpertEnabled", &bianqueAPIProcessorSetExpertEnabled{handler: handler})
 	self.AddToProcessorMap("ReloadExperts", &bianqueAPIProcessorReloadExperts{handler: handler})
+	self.AddToProcessorMap("SetExpertSkills", &bianqueAPIProcessorSetExpertSkills{handler: handler})
 	return self
 }
 func (p *BianqueAPIProcessor) Process(ctx context.Context, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
@@ -8310,6 +9009,54 @@ func (p *bianqueAPIProcessorReloadExperts) Process(ctx context.Context, seqId in
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("ReloadExperts", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorSetExpertSkills struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorSetExpertSkills) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPISetExpertSkillsArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("SetExpertSkills", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPISetExpertSkillsResult{}
+	var retval *ExpertSkillsView
+	if retval, err2 = p.handler.SetExpertSkills(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing SetExpertSkills: "+err2.Error())
+		oprot.WriteMessageBegin("SetExpertSkills", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("SetExpertSkills", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -11960,5 +12707,299 @@ func (p *BianqueAPIReloadExpertsResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIReloadExpertsResult(%+v)", *p)
+
+}
+
+type BianqueAPISetExpertSkillsArgs struct {
+	Req *SetExpertSkillsReq `thrift:"req,1"`
+}
+
+func NewBianqueAPISetExpertSkillsArgs() *BianqueAPISetExpertSkillsArgs {
+	return &BianqueAPISetExpertSkillsArgs{}
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) InitDefault() {
+}
+
+var BianqueAPISetExpertSkillsArgs_Req_DEFAULT *SetExpertSkillsReq
+
+func (p *BianqueAPISetExpertSkillsArgs) GetReq() (v *SetExpertSkillsReq) {
+	if !p.IsSetReq() {
+		return BianqueAPISetExpertSkillsArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPISetExpertSkillsArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetExpertSkillsArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := NewSetExpertSkillsReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetExpertSkills_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPISetExpertSkillsArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetExpertSkillsArgs(%+v)", *p)
+
+}
+
+type BianqueAPISetExpertSkillsResult struct {
+	Success *ExpertSkillsView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPISetExpertSkillsResult() *BianqueAPISetExpertSkillsResult {
+	return &BianqueAPISetExpertSkillsResult{}
+}
+
+func (p *BianqueAPISetExpertSkillsResult) InitDefault() {
+}
+
+var BianqueAPISetExpertSkillsResult_Success_DEFAULT *ExpertSkillsView
+
+func (p *BianqueAPISetExpertSkillsResult) GetSuccess() (v *ExpertSkillsView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPISetExpertSkillsResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPISetExpertSkillsResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPISetExpertSkillsResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPISetExpertSkillsResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetExpertSkillsResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetExpertSkillsResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := NewExpertSkillsView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPISetExpertSkillsResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetExpertSkills_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetExpertSkillsResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPISetExpertSkillsResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetExpertSkillsResult(%+v)", *p)
 
 }

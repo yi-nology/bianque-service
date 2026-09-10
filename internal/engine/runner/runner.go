@@ -34,6 +34,7 @@ type RunRequest struct {
 	CaseID      string
 	SessionID   string
 	Depth       int
+	StepID      uint64            // 归属环节（llm_usage 归因用）
 	Instruction string            // 上游蒸馏委派指令（数据字段）
 	Host        string            // 目标机
 	Artifacts   []protocol.Report // 上游蒸馏产物（数据）
@@ -47,6 +48,7 @@ type Runner struct {
 	pool    *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
 	models  *llm.ModelRouter
 	skills  *skills.Library            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skillOverrides map[string][]string // 页面挂摘覆盖（nil=无覆盖，用文件基座）
 	builtin map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
 }
 
@@ -61,6 +63,13 @@ func (r *Runner) WithSkills(lib *skills.Library) *Runner {
 	return r
 }
 
+// WithSkillOverrides 注入技能挂摘覆盖（链式；平台化：页面运行时组合，key=slug）。
+// key 存在即覆盖 def.Skills（空数组=显式清空该专家技能）；key 不存在=用文件基座。
+func (r *Runner) WithSkillOverrides(m map[string][]string) *Runner {
+	r.skillOverrides = m
+	return r
+}
+
 // WithBuiltinTools 注入内置工具（key=agent slug，value=该 agent 可用的非 MCP 工具）。
 func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 	r.builtin = m
@@ -71,6 +80,14 @@ func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 // 协议违规/非报告输出：重试 1 次（回喂反馈），仍失败返回错误（拦截不传递，标失败）。
 func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, error) {
 	ctx = obsx.WithStage(ctx, req.AgentSlug) // E2: usage/trace 日志按 agent 归段
+	// LLM 用量归因 + 轮次计数（obs.go）：本作用域内每次 LLM 调用（含重试）都带
+	// session/step/agent/model 归因，llm_usage 事件由 main 装配的 UsageHandler 经 sink 发布。
+	stepID := req.StepID
+	ctx = llm.WithAttribution(ctx, llm.Attribution{
+		SessionID: req.SessionID, CaseID: req.CaseID, StepID: &stepID,
+		Agent: req.AgentSlug, Model: r.models.ModelName(req.AgentSlug),
+	})
+	ctx = llm.WithCallCounter(ctx)
 	def, ok := r.reg.Get(req.AgentSlug)
 	if !ok {
 		return nil, fmt.Errorf("未注册的 agent: %s", req.AgentSlug)
@@ -119,7 +136,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 	report, perr := r.parseAndValidate(def, out2, req.OnWarn)
 	if perr != nil {
-		return nil, fmt.Errorf("%s: %w（已重试 1 次，拦截不传递；原始输出片段完成版：%s）", def.Slug, perr, out2)
+		// 原始输出仅截断示意——该错误会进 final_report/报告卡直接面向用户，
+		// 全量 JSON dump 是调试留痕不是用户信息（实弹 2026-09-09：千字 dump 刷屏报告卡）。
+		return nil, fmt.Errorf("%s: %w（已重试 1 次，拦截不传递；原始输出片段：%.600s…）", def.Slug, perr, out2)
 	}
 	return report, nil
 }
@@ -156,9 +175,15 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 		base = "" // 防御：LoadFS 已校验存在，不会走到
 	}
 	system = strings.TrimSpace(base) + "\n\n" + defensePrompt
-	if len(def.Skills) > 0 {
+	effectiveSkills := def.Skills
+	if r.skillOverrides != nil {
+		if list, ok := r.skillOverrides[req.AgentSlug]; ok {
+			effectiveSkills = list // 覆盖（含显式清空）
+		}
+	}
+	if len(effectiveSkills) > 0 {
 		var loaded []string
-		for _, name := range def.Skills {
+		for _, name := range effectiveSkills {
 			content, ok := r.skills.Get(name)
 			if !ok {
 				continue

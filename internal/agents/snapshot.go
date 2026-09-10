@@ -16,6 +16,9 @@ type Snapshot struct {
 	Plug   *Plugboard
 	Metas  []PackMeta
 	Skills *skills.Library // 技能库（reload 随包热替换；nil=无技能）
+	// SkillsOverride 技能挂摘覆盖（页面运行时组合；key=slug，key 存在即覆盖文件基座，
+	// 空数组=显式清空）。nil=无任何覆盖。
+	SkillsOverride map[string][]string
 }
 
 // SnapshotStore 全局唯一快照持有点。
@@ -35,6 +38,11 @@ func (s *SnapshotStore) Store(snap *Snapshot) {
 	if snap.Skills == nil {
 		if prev := s.v.Load(); prev != nil {
 			snap.Skills = prev.Skills
+		}
+	}
+	if snap.SkillsOverride == nil {
+		if prev := s.v.Load(); prev != nil {
+			snap.SkillsOverride = prev.SkillsOverride
 		}
 	}
 	s.v.Store(snap)

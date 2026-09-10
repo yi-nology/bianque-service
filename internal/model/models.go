@@ -102,6 +102,9 @@ type ExpertToggle struct {
 	Disabled  bool      `json:"disabled"`
 	UpdatedBy string    `gorm:"size:64" json:"updated_by,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// SkillsOverride 技能挂摘覆盖（页面运行时组合；spec 技能解耦）：nil=未覆盖（用文件基座）；
+	// JSON 字符串数组=覆盖集（空数组=显式清空该专家技能）。约定：JSON 列 serializer:json + type:text。
+	SkillsOverride json.RawMessage `gorm:"serializer:json;type:text" json:"skills_override,omitempty"`
 }
 
 func (ExpertToggle) TableName() string { return "bq_expert_toggle" }

@@ -20,4 +20,19 @@ export function reloadExperts(): Promise<ReloadExpertsResult> {
   return post(`${BASE}/experts/reload`, {});
 }
 
+export interface ExpertSkillsResult {
+  slug: string;
+  skills: string[];
+  overridden: boolean;
+}
+
+// 技能挂摘：reset=true 清除覆盖回文件基座；skills 为覆盖集（跨包自由组合）。
+export function setExpertSkills(
+  slug: string,
+  skills: string[],
+  reset = false,
+): Promise<ExpertSkillsResult> {
+  return post(`${BASE}/experts/skills`, { slug, skills, reset });
+}
+
 export type { ExpertView };

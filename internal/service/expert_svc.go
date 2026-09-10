@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -43,7 +44,9 @@ type ExpertRow struct {
 	Enabled       bool
 	Locked        bool
 	Extras        map[string]string
-	Skills        []skills.SkillMeta // 专家引用的技能（名字+描述；agent.yaml skills 跨包自由组合）
+	Skills        []skills.SkillMeta // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
+	FileSkills    []string           // 文件基座技能名（agent.yaml skills 原样）
+	Overridden    bool               // 是否存在页面挂摘覆盖
 }
 
 // ExpertSvc 专家插拔服务。
@@ -66,11 +69,16 @@ func NewExpertSvc(db *gorm.DB, bus *eventbus.Bus, store *agents.SnapshotStore, e
 // SetRebuild 注入引擎重建钩子（toggle/reload 换视图后同步重建 Guard/Runner/Intent）。
 func (s *ExpertSvc) SetRebuild(fn func(*agents.Snapshot) error) { s.rebuild = fn }
 
-// List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记。排序（包名, slug）稳定。
-func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, error) {	snap := s.store.Load()
+// List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记 + 有效技能。排序（包名, slug）稳定。
+func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.SkillMeta, error) {	snap := s.store.Load()
 	if snap == nil {
-		return nil, nil, fmt.Errorf("引擎快照未就绪")
+		return nil, nil, nil, fmt.Errorf("引擎快照未就绪")
 	}
+	allSkills := make([]skills.SkillMeta, 0, len(snap.Skills.Names()))
+	for _, n := range snap.Skills.Names() {
+		allSkills = append(allSkills, snap.Skills.Describe(n))
+	}
+	sort.Slice(allSkills, func(i, j int) bool { return allSkills[i].Name < allSkills[j].Name })
 	var out []ExpertRow
 	for _, slug := range snap.Reg.Slugs() {
 		def, _ := snap.Reg.Get(slug)
@@ -79,7 +87,16 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, error) {	s
 			Layer: def.Layer, Kind: def.Kind, Enabled: snap.Plug.Enabled(slug), Locked: def.Locked(),
 			Extras: def.Extras,
 		}
-		for _, sn := range def.Skills {
+		fileSkills := def.Skills
+		effective := fileSkills
+		if snap.SkillsOverride != nil {
+			if list, ok := snap.SkillsOverride[slug]; ok {
+				effective = list // 页面覆盖（含显式清空）
+				row.Overridden = true
+			}
+		}
+		row.FileSkills = fileSkills
+		for _, sn := range effective {
 			row.Skills = append(row.Skills, snap.Skills.Describe(sn))
 		}
 		if e, ok := snap.Table.BySlug(slug); ok {
@@ -104,7 +121,25 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, error) {	s
 		}
 	}
 	sort.Strings(groups)
-	return out, groups, nil
+	return out, groups, allSkills, nil
+}
+
+// EffectiveSkills 专家当前有效技能（覆盖感知；未知 slug 返回 404 错误）。
+func (s *ExpertSvc) EffectiveSkills(slug string) ([]string, bool) {
+	snap := s.store.Load()
+	if snap == nil {
+		return nil, false
+	}
+	def, ok := snap.Reg.Get(slug)
+	if !ok {
+		return nil, false
+	}
+	if snap.SkillsOverride != nil {
+		if list, ok := snap.SkillsOverride[slug]; ok {
+			return list, true
+		}
+	}
+	return def.Skills, false
 }
 
 // SetEnabled 页面启停：落库 → 重读 DB 重建插拔视图 → 原子换快照 → 重建引擎 → 审计事件。
@@ -178,24 +213,86 @@ func (s *ExpertSvc) Count() int {
 	return len(snap.Reg.Slugs())
 }
 
-// swapPlugLocked 以 DB 为准重建 Plugboard 并整体换快照（须持 mu）。
+// swapPlugLocked 以 DB 为准重建 Plugboard 与技能挂摘覆盖，并整体换快照（须持 mu）。
 func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 	toggles, err := repo.ListExpertToggles(context.Background(), s.db)
 	if err != nil {
 		return fmt.Errorf("读插拔状态失败: %w", err)
 	}
 	disabled := map[string]bool{}
+	overrides := map[string][]string{}
 	for _, t := range toggles {
 		if t.Disabled {
 			disabled[t.Slug] = true
 		}
+		if len(t.SkillsOverride) > 0 {
+			var list []string
+			if err := json.Unmarshal(t.SkillsOverride, &list); err != nil {
+				return fmt.Errorf("解析 %s 技能覆盖失败: %w", t.Slug, err)
+			}
+			overrides[t.Slug] = list
+		}
 	}
 	next := &agents.Snapshot{Reg: snap.Reg, Table: snap.Table, Metas: snap.Metas, Skills: snap.Skills,
-		Plug: agents.NewPlugboard(snap.Reg.Slugs(), disabled)}
+		SkillsOverride: overrides,
+		Plug:           agents.NewPlugboard(snap.Reg.Slugs(), disabled)}
 	s.store.Store(next)
 	if s.rebuild != nil {
 		return s.rebuild(next)
 	}
+	return nil
+}
+
+// ErrUnknownSkill 引用了技能库中不存在的技能（页面挂摘 400）。
+var ErrUnknownSkill = errors.New("unknown skill")
+
+// SetExpertSkills 页面技能挂摘：覆盖集写 DB（reset=true 清除覆盖回文件基座）→ 换快照 → 重建。
+// 技能名须在技能库中存在；非法 slug 404；基座锁定同样允许挂摘（技能组合与启停是两个维度）。
+func (s *ExpertSvc) SetExpertSkills(ctx context.Context, slug string, skillNames []string, reset bool, operator string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap := s.store.Load()
+	if snap == nil {
+		return fmt.Errorf("引擎快照未就绪")
+	}
+	if _, ok := snap.Reg.Get(slug); !ok {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("未注册的专家: %s", slug))
+	}
+	if !reset {
+		for _, sn := range skillNames {
+			if !snap.Skills.Has(sn) {
+				return fmt.Errorf("%w: %s", ErrUnknownSkill, sn)
+			}
+		}
+	}
+	row, err := repo.GetExpertToggle(ctx, s.db, slug)
+	if err != nil || row == nil { // 未命中覆盖行：从零建（nil row 是合法返回，不是错误）
+		row = &model.ExpertToggle{Slug: slug}
+	}
+	if reset {
+		row.SkillsOverride = nil
+	} else {
+		raw, jerr := json.Marshal(skillNames)
+		if jerr != nil {
+			return jerr
+		}
+		row.SkillsOverride = raw
+	}
+	if row.UpdatedAt.IsZero() {
+		row.UpdatedAt = time.Now()
+	} else {
+		row.UpdatedAt = time.Now()
+	}
+	row.UpdatedBy = operator
+	if err := repo.UpsertExpertToggle(ctx, s.db, row); err != nil {
+		return fmt.Errorf("写技能覆盖失败: %w", err)
+	}
+	if err := s.swapPlugLocked(snap); err != nil {
+		return err
+	}
+	s.emit(eventbus.EventExpertToggled, "info", map[string]any{
+		"slug": slug, "skills": skillNames, "reset": reset, "operator": operator, "kind": "skills",
+	})
 	return nil
 }
 

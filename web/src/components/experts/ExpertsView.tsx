@@ -1,8 +1,8 @@
 // 专家页（平台化包管理界面）：route_group 分组名册 + 启停开关 + 重载。
 // 启停带确认（停用改变路由语义）；基座锁定项开关禁用；重载失败弹错误清单（旧视图继续服务）。
-import { Alert, App as AntApp, Button, Collapse, Empty, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Modal, Space, Spin, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useExpertsStore } from '../../store/expertsStore';
 import type { ExpertView } from '../../types/api';
 import { ExpertCard } from './ExpertCard';
@@ -24,11 +24,30 @@ function sortGroups(groups: string[]): string[] {
 
 export function ExpertsView() {
   const { message, modal } = AntApp.useApp();
-  const { experts, groups, loading, loaded, reloadWarnings, fetch, toggle, reload } = useExpertsStore();
+  const { experts, groups, allSkills, loading, loaded, reloadWarnings, fetch, toggle, reload, setSkills } =
+    useExpertsStore();
+  // 技能挂摘弹窗状态：编辑目标 + 勾选集（覆盖集；「恢复文件默认」走 reset）
+  const [editing, setEditing] = useState<ExpertView | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
 
   useEffect(() => {
     if (!loaded) void fetch();
   }, [loaded, fetch]);
+
+  const openSkillsEditor = (expert: ExpertView) => {
+    setEditing(expert);
+    setChecked(expert.skills?.map((s) => s.name) ?? []);
+  };
+
+  const saveSkills = (reset: boolean) => {
+    if (!editing) return;
+    const slug = editing.slug;
+    void setSkills(slug, reset ? [] : checked, reset).then((ok) => {
+      if (ok) message.success(reset ? '已恢复文件默认技能组合' : '技能组合已生效（新会话即时使用）');
+      else message.error('保存失败，已回滚显示');
+      setEditing(null);
+    });
+  };
 
   const onToggle = (expert: ExpertView, enabled: boolean) => {
     const apply = () =>
@@ -84,7 +103,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {members.map((e) => (
-            <ExpertCard key={e.slug} expert={e} onToggle={(slug, enabled) => onToggle(e, enabled)} />
+            <ExpertCard key={e.slug} expert={e} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
           ))}
         </div>
       ),
@@ -106,7 +125,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {ungrouped.map((e) => (
-            <ExpertCard key={e.slug} expert={e} onToggle={(slug, enabled) => onToggle(e, enabled)} />
+            <ExpertCard key={e.slug} expert={e} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
           ))}
         </div>
       ),
@@ -143,6 +162,38 @@ export function ExpertsView() {
           </Typography.Text>
         )}
       </Space>
+      <Modal
+        open={!!editing}
+        title={`技能挂摘 · ${editing?.name ?? ''}`}
+        okText="保存组合"
+        cancelText="取消"
+        onOk={() => saveSkills(false)}
+        footer={[
+          <Button
+            key="reset"
+            onClick={() => saveSkills(true)}
+            disabled={!editing?.overridden}
+          >
+            恢复文件默认
+          </Button>,
+          <Button key="cancel" onClick={() => setEditing(null)}>
+            取消
+          </Button>,
+          <Button key="save" type="primary" onClick={() => saveSkills(false)}>
+            保存组合
+          </Button>,
+        ]}
+      >
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+          勾选即该专家的技能组合（跨包自由选取），保存后立即生效；「恢复文件默认」清除页面覆盖、回到 agent.yaml 声明。
+        </Typography.Paragraph>
+        <Checkbox.Group
+          style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+          value={checked}
+          onChange={(v) => setChecked(v as string[])}
+          options={allSkills.map((s) => ({ label: s.description ? `${s.name}（${s.description}）` : s.name, value: s.name }))}
+        />
+      </Modal>
     </div>
   );
 }

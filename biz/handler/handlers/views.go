@@ -124,5 +124,7 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		Locked:        r.Locked,
 		Extras:        r.Extras,
 		Skills:        skillViews,
+		FileSkills:    r.FileSkills,
+		Overridden:    r.Overridden,
 	}
 }

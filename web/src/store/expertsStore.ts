@@ -1,22 +1,25 @@
 // 专家名册 store（平台化）：拉取名册 / 启停（乐观更新，失败回滚重拉）/ 重载（错误清单留痕）。
 import { create } from 'zustand';
 import * as expertsApi from '../api/experts';
-import type { ExpertView } from '../types/api';
+import type { ExpertSkillView, ExpertView } from '../types/api';
 
 interface ExpertsState {
   experts: ExpertView[];
   groups: string[];
+  allSkills: ExpertSkillView[];
   loading: boolean;
   loaded: boolean;
   reloadWarnings: string[];
   fetch: () => Promise<void>;
   toggle: (slug: string, enabled: boolean) => Promise<boolean>;
   reload: () => Promise<boolean>;
+  setSkills: (slug: string, skills: string[], reset: boolean) => Promise<boolean>;
 }
 
 export const useExpertsStore = create<ExpertsState>((set, get) => ({
   experts: [],
   groups: [],
+  allSkills: [],
   loading: false,
   loaded: false,
   reloadWarnings: [],
@@ -25,7 +28,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
     set({ loading: true });
     try {
       const r = await expertsApi.listExperts();
-      set({ experts: r.experts, groups: r.groups, loading: false, loaded: true });
+      set({ experts: r.experts, groups: r.groups, allSkills: r.all_skills ?? [], loading: false, loaded: true });
     } catch {
       set({ loading: false });
     }
@@ -37,6 +40,29 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
     set({ experts: prev.map((e) => (e.slug === slug ? { ...e, enabled } : e)) });
     try {
       await expertsApi.setExpertEnabled(slug, enabled);
+      return true;
+    } catch {
+      await get().fetch();
+      return false;
+    }
+  },
+
+  // 技能挂摘：本地立即更新有效技能（乐观），失败重拉对齐。
+  setSkills: async (slug, skills, reset) => {
+    const prev = get().experts;
+    set({
+      experts: prev.map((e) =>
+        e.slug === slug
+          ? {
+              ...e,
+              skills: skills.map((n) => ({ name: n, description: get().allSkills.find((s) => s.name === n)?.description ?? '' })),
+              overridden: !reset,
+            }
+          : e,
+      ),
+    });
+    try {
+      await expertsApi.setExpertSkills(slug, skills, reset);
       return true;
     } catch {
       await get().fetch();

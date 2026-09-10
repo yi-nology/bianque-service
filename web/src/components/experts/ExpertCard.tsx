@@ -1,6 +1,6 @@
 // 专家卡片：元数据 + 启停开关（三层 UI 递进：注册表命中渲染专属组件，否则通用卡片；
 // extra_fields 声明式键值直接铺在卡片上，spec §6）。
-import { Card, Switch, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Switch, Tag, Tooltip, Typography } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 import type { ExpertView } from '../../types/api';
 import { expertUIRegistry } from './registry';
@@ -16,7 +16,15 @@ function LayerTag({ layer }: { layer: string }) {
   return <Tag style={{ marginRight: 0 }}>{names[layer] ?? layer}</Tag>;
 }
 
-function ExpertCardInner({ expert, onToggle }: { expert: ExpertView; onToggle: (slug: string, enabled: boolean) => void }) {
+function ExpertCardInner({
+  expert,
+  onToggle,
+  onEditSkills,
+}: {
+  expert: ExpertView;
+  onToggle: (slug: string, enabled: boolean) => void;
+  onEditSkills?: (expert: ExpertView) => void;
+}) {
   const stopped = !expert.enabled;
   return (
     <Card
@@ -63,17 +71,31 @@ function ExpertCardInner({ expert, onToggle }: { expert: ExpertView; onToggle: (
           路由词：{expert.route_keywords.join(' / ')}
         </Typography.Text>
       )}
-      {(expert.skills?.length ?? 0) > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
-          {expert.skills!.map((sk) => (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
+        {(expert.skills?.length ?? 0) > 0 ? (
+          expert.skills!.map((sk) => (
             <Tooltip key={sk.name} title={sk.description || sk.name}>
-              <Tag color="geekblue" style={{ marginRight: 0, fontSize: 11 }}>
+              <Tag
+                color="geekblue"
+                style={{ marginRight: 0, fontSize: 11, cursor: onEditSkills ? 'pointer' : undefined }}
+                onClick={() => onEditSkills?.(expert)}
+              >
                 ⚡{sk.name}
               </Tag>
             </Tooltip>
-          ))}
-        </div>
-      )}
+          ))
+        ) : (
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            无技能
+          </Typography.Text>
+        )}
+        {onEditSkills && (
+          <Button type="link" size="small" style={{ padding: 0, fontSize: 11 }} onClick={() => onEditSkills(expert)}>
+            挂摘技能
+            {expert.overridden ? '（已覆盖）' : ''}
+          </Button>
+        )}
+      </div>
       {Object.entries(expert.extras ?? {}).map(([k, v]) => (
         <Typography.Text key={k} type="secondary" style={{ fontSize: 11, display: 'block' }}>
           {k}：{v}
@@ -83,8 +105,12 @@ function ExpertCardInner({ expert, onToggle }: { expert: ExpertView; onToggle: (
   );
 }
 
-export function ExpertCard(props: { expert: ExpertView; onToggle: (slug: string, enabled: boolean) => void }) {
-  const { expert, onToggle } = props;
+export function ExpertCard(props: {
+  expert: ExpertView;
+  onToggle: (slug: string, enabled: boolean) => void;
+  onEditSkills?: (expert: ExpertView) => void;
+}) {
+  const { expert, onToggle, onEditSkills } = props;
   const Custom = expertUIRegistry[expert.slug];
   if (Custom) {
     return (
@@ -93,5 +119,5 @@ export function ExpertCard(props: { expert: ExpertView; onToggle: (slug: string,
       </div>
     );
   }
-  return <ExpertCardInner expert={expert} onToggle={onToggle} />;
+  return <ExpertCardInner expert={expert} onToggle={onToggle} onEditSkills={onEditSkills} />;
 }

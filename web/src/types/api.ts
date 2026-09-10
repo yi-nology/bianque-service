@@ -119,7 +119,9 @@ export interface ExpertView {
   enabled: boolean;
   locked: boolean; // 基座锁定（启停接口 403）
   extras?: Record<string, string>; // ui.yaml extra_fields（卡片增强）
-  skills?: ExpertSkillView[]; // 引用的技能（跨包自由组合）
+  skills?: ExpertSkillView[]; // 有效技能（页面挂摘 > 文件基座）
+  file_skills?: string[]; // 文件基座技能名
+  overridden?: boolean; // 是否存在页面挂摘覆盖
 }
 
 export interface ExpertSkillView {
@@ -130,6 +132,7 @@ export interface ExpertSkillView {
 export interface ListExpertsResult {
   experts: ExpertView[];
   groups: string[];
+  all_skills?: ExpertSkillView[]; // 全库技能清单（挂摘选择器）
 }
 
 export interface ExpertToggleResult {

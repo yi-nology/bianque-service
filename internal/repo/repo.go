@@ -462,12 +462,25 @@ func ListExpertToggles(ctx context.Context, db *gorm.DB) ([]model.ExpertToggle, 
 	return out, err
 }
 
-// UpsertExpertToggle 双方言 upsert（slug 冲突则更新状态/操作者/时间）。
+// UpsertExpertToggle 双方言 upsert（slug 冲突则更新状态/操作者/时间/技能覆盖）。
 func UpsertExpertToggle(ctx context.Context, db *gorm.DB, t *model.ExpertToggle) error {
 	return db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "slug"}},
-		DoUpdates: clause.AssignmentColumns([]string{"disabled", "updated_by", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"disabled", "updated_by", "updated_at", "skills_override"}),
 	}).Create(t).Error
+}
+
+// GetExpertToggle 取单个插拔行（不存在返回 nil, nil）。
+func GetExpertToggle(ctx context.Context, db *gorm.DB, slug string) (*model.ExpertToggle, error) {
+	var t model.ExpertToggle
+	err := db.WithContext(ctx).Where("slug = ?", slug).First(&t).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 // DeleteExpertTogglesNotIn 漂移清理：包卸载后残留的 toggle 行（重装同名包即重置启用）。

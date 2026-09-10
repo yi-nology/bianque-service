@@ -25,6 +25,7 @@ func Register(r *server.Hertz) {
 			_experts := _v1.Group("/experts", _expertsMw()...)
 			_experts.POST("/enabled", append(_setexpertenabledMw(), handlers.SetExpertEnabled)...)
 			_experts.POST("/reload", append(_reloadexpertsMw(), handlers.ReloadExperts)...)
+			_experts.POST("/skills", append(_setexpertskillsMw(), handlers.SetExpertSkills)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), handlers.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), handlers.GetSession)...)

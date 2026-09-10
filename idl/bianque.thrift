@@ -169,7 +169,9 @@ struct ExpertView {
     12: bool enabled              (api.json="enabled")
     13: bool locked               (api.json="locked")          // 基座锁定（页面 403）
     14: map<string, string> extras (api.json="extras")         // ui.yaml extra_fields（卡片增强）
-    15: list<ExpertSkillView> skills (api.json="skills")       // 引用的技能（名字+描述，跨包自由组合）
+    15: list<ExpertSkillView> skills (api.json="skills")       // 有效技能（页面挂摘 > 文件基座）
+    16: list<string> file_skills (api.json="file_skills")      // 文件基座技能名（agent.yaml 原样）
+    17: bool overridden (api.json="overridden")                // 是否存在页面挂摘覆盖
 }
 
 struct ExpertSkillView {
@@ -180,6 +182,19 @@ struct ExpertSkillView {
 struct ListExpertsView {
     1: list<ExpertView> experts   (api.json="experts")
     2: list<string> groups        (api.json="groups")          // route_group 分组清单
+    3: list<ExpertSkillView> all_skills (api.json="all_skills") // 全库技能清单（页面挂摘选择器）
+}
+
+struct SetExpertSkillsReq {
+    1: string slug                (api.json="slug")
+    2: list<string> skills        (api.json="skills")          // 覆盖集（跨包自由组合）
+    3: bool reset                 (api.json="reset")           // true=清除覆盖回文件基座
+}
+
+struct ExpertSkillsView {
+    1: string slug                (api.json="slug")
+    2: list<string> skills        (api.json="skills")
+    3: bool overridden            (api.json="overridden")
 }
 
 struct SetExpertEnabledReq {
@@ -236,4 +251,7 @@ service BianqueAPI {
 
     // 重扫 experts 目录→全量校验→原子热替换；校验失败 400 带逐条清单，旧视图继续服务
     ReloadExpertsView ReloadExperts() (api.post="/api/v1/experts/reload")
+
+    // 技能挂摘（页面运行时组合专家：覆盖集写 DB，立即生效；reset=true 回文件基座）
+    ExpertSkillsView SetExpertSkills(1: SetExpertSkillsReq req) (api.post="/api/v1/experts/skills")
 }

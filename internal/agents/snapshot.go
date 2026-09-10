@@ -26,10 +26,16 @@ type SnapshotStore struct {
 // Load 当前快照（可能为 nil——启动装配完成前）。
 func (s *SnapshotStore) Load() *Snapshot { return s.v.Load() }
 
-// Store 原子换新。Plug 为 nil 时按全启用兜底（未接插拔的装配路径零成本兼容）。
+// Store 原子换新。Plug 为 nil 时按全启用兜底；Skills 为 nil 时继承旧库
+// （快照重建路径漏带字段时的兜底——技能注入不该因启停而静默丢失）。
 func (s *SnapshotStore) Store(snap *Snapshot) {
 	if snap.Plug == nil {
 		snap.Plug = NewPlugboard(snap.Reg.Slugs(), nil)
+	}
+	if snap.Skills == nil {
+		if prev := s.v.Load(); prev != nil {
+			snap.Skills = prev.Skills
+		}
 	}
 	s.v.Store(snap)
 }

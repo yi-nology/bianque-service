@@ -145,11 +145,16 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
 	}
+	// 技能库同步刷新：改技能内容/改 skills 组合 → reload 即生效（引用存在性已由 LoadExperts 校验）。
+	skillLib, err := skills.LoadFromFS(os.DirFS(s.expertsDir))
+	if err != nil {
+		return nil, fmt.Errorf("技能库加载失败（旧视图继续服务）: %w", err)
+	}
 	// 漂移清理：卸载包残留的 toggle 行（重装同名包 = 重置启用，spec §4）。
 	if err := repo.DeleteExpertTogglesNotIn(ctx, s.db, reg.Slugs()); err != nil {
 		return warns, fmt.Errorf("清理漂移插拔状态失败: %w", err)
 	}
-	snap := &agents.Snapshot{Reg: reg, Table: tbl, Metas: metas}
+	snap := &agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: skillLib}
 	if err := s.swapPlugLocked(snap); err != nil {
 		return warns, err
 	}
@@ -185,7 +190,7 @@ func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 			disabled[t.Slug] = true
 		}
 	}
-	next := &agents.Snapshot{Reg: snap.Reg, Table: snap.Table, Metas: snap.Metas,
+	next := &agents.Snapshot{Reg: snap.Reg, Table: snap.Table, Metas: snap.Metas, Skills: snap.Skills,
 		Plug: agents.NewPlugboard(snap.Reg.Slugs(), disabled)}
 	s.store.Store(next)
 	if s.rebuild != nil {

@@ -9,6 +9,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -31,8 +32,12 @@ func svcFor(t *testing.T) (*ExpertSvc, *agents.SnapshotStore) {
 	if err != nil {
 		t.Fatalf("seed 加载: %v", err)
 	}
+	slib, err := skills.LoadFromFS(os.DirFS(seedDir))
+	if err != nil {
+		t.Fatalf("seed 技能库: %v", err)
+	}
 	store := &agents.SnapshotStore{}
-	store.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas})
+	store.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: slib})
 	return NewExpertSvc(db, nil, store, seedDir, 8), store
 }
 
@@ -129,4 +134,101 @@ func TestListRosterShape(t *testing.T) {
 	if disk == nil || disk.Locked || !disk.Enabled || disk.Pack != "os-basics" {
 		t.Fatalf("io-analysis 名册行异常: %+v", disk)
 	}
+}
+
+// TestTogglePreservesSkills 回归（审查发现）：swapPlugLocked 漏带 Skills 曾致任何一次
+// 启停后 Runner 重建为空技能库——所有专家静默失去技能注入直到重启。
+func TestTogglePreservesSkills(t *testing.T) {
+	svc, store := svcFor(t)
+	svc.SetRebuild(func(*agents.Snapshot) error { return nil })
+	if err := svc.SetEnabled(context.Background(), "specialists/io-analysis", false, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	lib := store.Load().Skills
+	if lib == nil {
+		t.Fatal("启停后快照 Skills 丢失")
+	}
+	if !lib.Has("security-ssh-attack") {
+		t.Fatal("启停后技能库内容缺失")
+	}
+}
+
+// TestReloadRefreshesSkills 技能内容/组合变更随 reload 生效：临时 experts 目录加技能后
+// reload，新技能在快照库可见（此前 Reload 从不重载技能库）。
+func TestReloadRefreshesSkills(t *testing.T) {
+	root := t.TempDir()
+	// 最小领域包布局：_shared（agents.yaml+执行链必需成员）+ 一个含技能的包
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(root, "_shared"), 0o755))
+	must(os.MkdirAll(filepath.Join(root, "os-basics", "disk"), 0o755))
+	must(os.MkdirAll(filepath.Join(root, "os-basics", "skills", "demo-skill"), 0o755))
+	write := func(rel, content string) {
+		must(os.WriteFile(filepath.Join(root, rel), []byte(content), 0o644))
+	}
+	write("_shared/agents.yaml", "api_version: 1\nroute_groups: [storage]\n")
+	write("_shared/scheduler.yaml", "slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n")
+	write("_shared/fault-diagnosis.yaml", "slug: workflow/fault-diagnosis\nname: 故障\nlayer: flow\nkind: engine\npluggable: false\n")
+	write("_shared/heal-plan.yaml", "slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n")
+	write("_shared/heal-execute.yaml", "slug: workflow/heal-execute\nname: 执行器\nlayer: flow\nkind: engine\npluggable: false\n")
+	write("_shared/change-control.yaml", "slug: compliance/change-control\nname: 管控\nlayer: governance\nkind: engine\npluggable: false\n")
+	write("_shared/post-verify.yaml", "slug: compliance/post-verify\nname: 验证\nlayer: governance\nkind: engine\npluggable: false\n")
+	write("_shared/ask-ops.yaml", "slug: platform/ask-ops\nname: 采集\nlayer: support\nkind: engine\npluggable: false\n")
+	write("_shared/security-guard.yaml", "slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: storage\nroute_keywords: [入侵检测]\n")
+	write("_shared/patrol.yaml", "slug: workflow/system-patrol\nname: 巡检\nlayer: flow\nkind: engine\npluggable: false\nroute_priority: P1\nroute_group: storage\nroute_keywords: [全身体检]\n")
+	write("_shared/p2.yaml", "slug: specialists/p2\nname: P2\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: storage\nroute_keywords: [日志分析]\n")
+	write("_shared/p3.yaml", "slug: specialists/p3\nname: P3\nlayer: expert\nkind: engine\nroute_priority: P3\nroute_group: storage\nroute_keywords: []\n")
+	write("_shared/p4.yaml", "slug: specialists/p4\nname: P4\nlayer: expert\nkind: engine\nroute_priority: P4\nroute_group: storage\nroute_keywords: [写脚本]\n")
+	write("os-basics/pack.yaml", "api_version: 1\nname: os-basics\nversion: 1.0.0\n")
+	write("os-basics/disk/agent.yaml", "slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: storage\nskills: [demo-skill]\nsymptoms: [磁盘满]\n")
+	write("os-basics/skills/demo-skill/SKILL.md", "---\nname: demo-skill\ndescription: 演示技能\n---\n\n# 演示\n")
+
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(db.AutoMigrate(&model.ExpertToggle{}, &model.Event{}))
+	reg, tbl, metas, _, err := agents.LoadExperts(os.DirFS(root), 8)
+	if err != nil {
+		t.Fatalf("加载: %v", err)
+	}
+	lib, err := skills.LoadFromFS(os.DirFS(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &agents.SnapshotStore{}
+	store.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: lib})
+	svc := NewExpertSvc(db, nil, store, root, 8)
+	if !store.Load().Skills.Has("demo-skill") {
+		t.Fatal("初始技能库缺 demo-skill")
+	}
+
+	// 追加一个新技能文件 → reload → 快照库可见
+	must(os.MkdirAll(filepath.Join(root, "os-basics", "skills", "skill-2"), 0o755))
+	write("os-basics/skills/skill-2/SKILL.md", "---\nname: skill-2\ndescription: 第二个技能\n---\n内容")
+	if _, err := svc.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Load().Skills.Has("skill-2") {
+		t.Fatal("reload 未刷新技能库")
+	}
+	// 名册 skills 元数据可见
+	rows, _, err := svc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Slug == "specialists/disk" {
+			// 名册展示的是专家「引用」的技能（库里有 skill-2 但未被引用）——
+			// 库刷新已由上方 Has("skill-2") 断言覆盖。
+			if len(r.Skills) != 1 || r.Skills[0].Description != "演示技能" {
+				t.Fatalf("名册技能元数据异常: %+v", r.Skills)
+			}
+			return
+		}
+	}
+	t.Fatal("名册缺 disk 专家")
 }

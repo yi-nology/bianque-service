@@ -64,7 +64,8 @@ func TestSetEnabledPersistsAndSwaps(t *testing.T) {
 
 func TestSetEnabledLockedRejected(t *testing.T) {
 	svc, store := svcFor(t)
-	for _, slug := range []string{"platform/ask-ops", "workflow/fault-diagnosis", "specialists/security-assistant"} {
+	for _, slug := range []string{"platform/ask-ops", "workflow/fault-diagnosis", "specialists/security-assistant",
+		"compliance/change-control", "compliance/post-verify", "workflow/heal-plan", "workflow/heal-execute"} {
 		if err := svc.SetEnabled(context.Background(), slug, false, "tester"); !errors.Is(err, ErrLocked) {
 			t.Fatalf("%s 未被锁定拦截: %v", slug, err)
 		}

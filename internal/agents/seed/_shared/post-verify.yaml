@@ -5,3 +5,4 @@ kind: engine
 temperature: 0.1
 max_iterations: 12
 dispatch_allow: []
+pluggable: false

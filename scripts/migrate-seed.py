@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""defs+agents.yaml+prompts → seed/os-basics 领域包。一次性迁移，幂等（先清 seed/ 再生成）。
+"""[历史存档·已不可运行] 一次性迁移脚本：源数据 defs/agents.yaml/prompts 已随平台化切换删除，seed/ 现为唯一源头（直接编辑；脚本会 rmtree seed，勿再执行）。保留迁移规则供溯源。
 
 对应设计：docs/superpowers/specs/2026-09-10-pluggable-experts-design.md §2/§9。
 - 专家一目录：agent.yaml = 原 def 字段 + agents.yaml 路由条目字段合并；prompt.md 迁入同目录。
@@ -55,7 +55,11 @@ SHARED_DEFS = [
 ]
 
 shutil.copy(AG / "defs" / "ops-scheduler.yaml", SEED / "_shared" / "scheduler.yaml")
-SHARED_LOCKED = {"platform/ask-ops", "workflow/fault-diagnosis"}  # 平台固定锁（spec §2.1）
+# 平台固定锁（spec §2.1）：ask-ops=兜底自答/工具底座；fault-diagnosis=硬规则处置链入口；
+# heal-plan/heal-execute/change-control/post-verify=执行审批链的方案/执行器/风险评估/处置验证
+# 环节（scheduler 硬编码直派，禁用即断链或执行无验证——治理铁律组成部分，不是可插拔专家）。
+SHARED_LOCKED = {"platform/ask-ops", "workflow/fault-diagnosis", "workflow/heal-plan",
+                 "workflow/heal-execute", "compliance/change-control", "compliance/post-verify"}
 for ref in SHARED_DEFS[1:]:
     src = AG / "defs" / f"{ref}.yaml"
     d = yaml.safe_load(src.read_text())

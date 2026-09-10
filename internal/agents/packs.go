@@ -23,6 +23,18 @@ const PackAPIVersion = 1
 // ——引用闭包锁定的锚点之一（spec §2.1）。
 const HardRuleTarget = "workflow/fault-diagnosis"
 
+// platformChainEssentials 平台执行/审批链必需成员（scheduler 代码硬编码直派，spec §2.1）：
+// 禁用即断链（风险评估/方案/执行器）或执行无验证（post-verify fail-open）——治理铁律的
+// 组成部分，不是可插拔专家。缺失=启动失败（执行链会运行时断）；未锁定=自动闭锁+警告。
+var platformChainEssentials = []string{
+	HardRuleTarget, // workflow/fault-diagnosis（硬规则处置意图入口）
+	"workflow/heal-plan",         // 方案环节（失败即链断）
+	"workflow/heal-execute",      // 执行器（engine，代码直驱）
+	"compliance/change-control",  // 风险评估（只升不降）+ 审批/验证治理边 caller
+	"compliance/post-verify",     // 处置验证（前后快照对比，fail-open 防线）
+	"platform/ask-ops",           // 兜底自答 + 工具服务底座 + 采集扇出成员
+}
+
 // packKnownChains 包内允许声明的 workflow/ 白名单：编排实现在 scheduler 硬编码，包声明
 // 其它 workflow/ slug 会落通用直派语义错位——workflow/ 前缀保留命名空间，白名单制（spec §2.2）。
 // - system-patrol：平台已知链入口（patrolFlow）；
@@ -134,9 +146,9 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	// 由 MaxDepth 闸门在运行时兜底。
 	autoGrantPrimary(reg, entries)
 
-	// 引用闭包锁（spec §2.1）：硬规则 target（处置/执行意图必须进审批链，无兜底替代）
-	// 必须存在且锁定。消歧 target 不闭锁——闸门 2 对被禁分支跳过落 "*" 兜底已自洽
-	// （禁用=接受兜底语义，trace 留痕可查）；锁死它们会让「巡检 5 域禁 2 域」落空。
+	// 引用闭包锁 + 平台执行链必需校验（spec §2.1）：消歧 target 不闭锁——闸门 2 对被禁
+	// 分支跳过落 "*" 兜底已自洽（禁用=接受兜底语义，trace 留痕可查）；锁死它们会让
+	// 「巡检 5 域禁 2 域」落空。
 	if err := closureLock(reg, &warns); err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -324,18 +336,21 @@ func autoGrantPrimary(reg *Registry, entries []*RouteEntry) {
 	}
 }
 
-// closureLock 引用闭包锁：硬规则 target 必须存在且锁定（处置/执行意图必须进审批链——
-// 平台治理结构，spec §2.1）。未显式声明 pluggable:false 的自动闭锁+警告（不 fail 装包）。
+// closureLock 引用闭包锁 + 平台执行链必需校验：
+//   - platformChainEssentials 成员缺失=失败（执行/审批链硬引用，缺了运行时必断）；
+//     存在但未显式锁定=自动闭锁+警告（治理铁律不被静默插拔，spec §2.1）。
+//   - 消歧 target 不闭锁——闸门 2 对被禁分支跳过落 "*" 兜底已自洽。
 func closureLock(reg *Registry, warns *[]string) error {
-	target := HardRuleTarget
-	def, ok := reg.Get(target)
-	if !ok {
-		return fmt.Errorf("引用闭包校验失败: 硬规则（处置/执行意图）引用的 %s 未注册（处置意图必须进审批链）", target)
-	}
-	if !def.Locked() {
-		f := false
-		def.Pluggable = &f
-		*warns = append(*warns, fmt.Sprintf("引用闭包自动锁定 %s（被硬规则引用，未显式声明 pluggable:false）", target))
+	for _, target := range platformChainEssentials {
+		def, ok := reg.Get(target)
+		if !ok {
+			return fmt.Errorf("平台执行链校验失败: 必需成员 %s 未注册（scheduler 硬编码直派，缺了链路必断；检查 _shared/ 包内容）", target)
+		}
+		if !def.Locked() {
+			f := false
+			def.Pluggable = &f
+			*warns = append(*warns, fmt.Sprintf("平台治理节点自动锁定 %s（执行/审批链必需，未显式声明 pluggable:false）", target))
+		}
 	}
 	return nil
 }

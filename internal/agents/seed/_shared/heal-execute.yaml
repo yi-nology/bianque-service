@@ -6,3 +6,4 @@ status: active
 temperature: 0.1
 max_iterations: 14
 dispatch_allow: []
+pluggable: false

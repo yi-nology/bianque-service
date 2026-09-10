@@ -17,6 +17,11 @@ func packFS() fstest.MapFS {
 		"_shared/agents.yaml":     mf("api_version: 1\nroute_groups: [storage, container, system, security, tooling, knowledge]\n"),
 		"_shared/scheduler.yaml":  mf("slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n"),
 		"_shared/fault-diagnosis.yaml": mf("slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-plan.yaml":       mf("slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-execute.yaml":    mf("slug: workflow/heal-execute\nname: 执行器\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/change-control.yaml":  mf("slug: compliance/change-control\nname: 变更管控\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/post-verify.yaml":     mf("slug: compliance/post-verify\nname: 处置验证\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/ask-ops.yaml":         mf("slug: platform/ask-ops\nname: 采集问答\nlayer: support\nkind: engine\npluggable: false\n"),
 		"_shared/security-guard.yaml":  mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n"),
 		"os-basics/pack.yaml":     mf("api_version: 1\nname: os-basics\nversion: 1.0.0\n"),
 		"os-basics/disk/agent.yaml": mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: stub\npluggable: false\nroute_priority: P6\nroute_group: storage\nsymptoms: [磁盘满]\n"),
@@ -180,7 +185,8 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 		t.Fatal("security-assistant 未登记路由")
 	}
 	// 平台固定锁/闭包锁/红线锁抽查。
-	for _, slug := range []string{"platform/ask-ops", "workflow/fault-diagnosis", "specialists/security-assistant", "workflow/system-patrol"} {
+	for _, slug := range []string{"platform/ask-ops", "workflow/fault-diagnosis", "specialists/security-assistant",
+		"workflow/system-patrol", "workflow/heal-plan", "workflow/heal-execute", "compliance/change-control", "compliance/post-verify"} {
 		def, ok := reg.Get(slug)
 		if !ok {
 			t.Fatalf("%s 未注册", slug)

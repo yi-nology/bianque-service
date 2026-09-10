@@ -9,3 +9,4 @@ prompt_file: _shared/prompts/change-control.md
 dispatch_allow:
 - workflow/heal-execute
 - compliance/post-verify
+pluggable: false

@@ -19,3 +19,4 @@ domain:
 - 修复方案
 symptoms:
 - 方案
+pluggable: false

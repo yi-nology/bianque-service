@@ -1,0 +1,185 @@
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"runtime/debug"
+	"time"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// 中断恢复（审批中断 / running 搁浅）、协作式取消、panic 就地收敛。
+
+// recoverPanic 编排 panic 的就地收敛：报告/状态落终态 + 补审计事件，进程存活。
+// 状态无条件迁 failed（from=""）：panic 点可能在任何迁移之前。
+func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	perr := fmt.Errorf("编排内部错误(panic): %v", r)
+	s.logf("session=%s %v\n%s", sess.SessionID, perr, debug.Stack())
+	// panic 点 ctx 可能已取消（如工具层 panic 于取消竞态中）——终态写入用脱离 ctx 保证落库。
+	dctx, dcancel := detachedCtx()
+	defer dcancel()
+	_ = repo.SetSessionFinalReport(dctx, s.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error())
+	_, _ = repo.UpdateSessionStatus(dctx, s.d().DB, sess.SessionID, "", "failed")
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
+}
+
+// Cancel 协作式取消运行中的会话：以 ErrUserCancelled 原因触发编排 ctx 中止
+// （本副本注册表命中才算数）。返回 false = 会话不在本副本执行
+// （cluster 下他副本编排中，或已结束/非运行态）。
+func (s *Scheduler) Cancel(sessionID string) bool {
+	s.mu.Lock()
+	cancel := s.cancels[sessionID]
+	s.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel(ErrUserCancelled)
+	return true
+}
+
+// recoverGrace 恢复宽限期：批准/驳回/过期的判定时间在该窗口内视为"活流程可能仍在处理"，不介入
+// （活流程从决策到状态迁移是毫秒级；多副本下也以此避免与存活副本碰撞）。
+const recoverGrace = 30 * time.Second
+
+// RecoverApproved 审批中断恢复（实弹缺口 2026-09-08）：编排进程死亡后，waiting_approval 会话永久搁浅——
+// 审批行不会自行推进，dispatcher 只认领 created 会话。按会话扫描收敛：
+//   - 最新审批 approved 且 token 未核销（执行未开始）→ 重入执行尾段（executeAndVerify + 收敛）；
+//   - 最新审批 expired/cancelled/rejected → deny by default 收敛为 failed（审计补事件）；
+//   - pending → 活流程正在等待，跳过；token 已核销（执行中被打断）→ 不自动重跑（可能已有副作用），留人工。
+//
+// 恢复前有宽限期判定 + 会话状态条件迁移（waiting_approval→running 零行即放弃），多副本安全。
+func (s *Scheduler) RecoverApproved(ctx context.Context) error {
+	db := s.d().DB
+	sessions, err := repo.ListSessionsByStatus(ctx, db, "waiting_approval", 50)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for i := range sessions {
+		sess := &sessions[i]
+		a, err := repo.LatestApprovalForSession(ctx, db, sess.SessionID)
+		if err != nil || a == nil {
+			continue
+		}
+		// 锚定时间：有决策时间用决策时间；expired/cancelled 无决策时间以截止时间锚定。
+		decided := a.ExpiresAt
+		if a.DecidedAt != nil {
+			decided = *a.DecidedAt
+		}
+		if now.Sub(decided) < recoverGrace {
+			continue // 宽限期内：活流程可能仍在处理
+		}
+		switch a.Status {
+		case "approved":
+			if a.TokenUsedAt != nil {
+				continue // 执行中被打断：不自动重跑
+			}
+			// 并行重入执行尾段：同步跑完一个会话的执行+验证（单步 120s 超时 × N 步 + 前后
+			// 快照）会独占恢复循环数分钟，饿死其余搁浅会话的收敛。认领（条件迁移）在
+			// resumeApproved 内完成，多副本/重入安全；停机时 goroutine 随 ctx 中止，
+			// running 会话留给 RecoverInterrupted 按事件静默收敛。
+			go s.resumeApproved(ctx, db, sess, a)
+		case "expired", "cancelled", "rejected":
+			ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "running")
+			if err != nil || !ok { // 他方已处理
+				continue
+			}
+			_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", approvalToStep(a.Status))
+			s.finishSessionFailed(ctx, sess, fmt.Errorf(
+				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
+		default: // pending：活流程等待中
+		}
+	}
+	return nil
+}
+
+// recoverStall 事件静默阈值：running 会话超过该时长无任何 bq_event（活跃编排即使在长步骤
+// 期间，reasoning/tool_call/执行进度事件也在持续产生），判定编排已死。
+const recoverStall = 10 * time.Minute
+
+// RecoverInterrupted running 搁浅回收（缺口补齐：RecoverApproved 只管 waiting_approval——
+// 编排进程死于 running 的会话此前重启后无人认领，永久搁浅）。语义取 deny by default：
+// 不做步骤级重放（诊断链重跑会产生重复环节与二次审批，执行段可能有副作用），而是收敛为
+// failed 并写明恢复路径（用户可注入新输入续跑）。仅回收 owner 为空/本副本的会话，
+// 不碰其他存活副本正在编排的会话（跨副本租约级回收见 PHASE3_PLAN 后段）。
+func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
+	db := s.d().DB
+	sessions, err := repo.ListRunningSessions(ctx, db, s.instanceID(), 50)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for i := range sessions {
+		sess := &sessions[i]
+		last, err := repo.LastEventAt(ctx, db, sess.SessionID)
+		if err != nil {
+			continue
+		}
+		if last.IsZero() {
+			last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
+		}
+		if now.Sub(last) < recoverStall {
+			continue
+		}
+		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, "running", "failed",
+			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", recoverStall))
+		if err != nil || !ok { // 他方已处理
+			continue
+		}
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
+			map[string]any{"error": "编排中断恢复：事件静默超阈，会话按失败收敛（by=recovery）"})
+	}
+	return nil
+}
+
+// resumeApproved 已批准未核销审批单的重入：条件迁移认领 → 审批环节补账 → 执行尾段 → 收敛。
+func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.Session, a *model.Approval) {
+	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "running")
+	if err != nil || !ok { // 他方已处理（多副本/重入竞争）
+		return
+	}
+	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
+	_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", "approved")
+	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, "compliance/change-control", "approved")
+	s.pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
+		map[string]any{"approval_id": a.ApprovalID, "status": "approved", "by": "recovery"})
+
+	var plan protocol.Report
+	if err := json.Unmarshal(a.PlanReport, &plan); err != nil {
+		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：方案快照解析: %w", err))
+		return
+	}
+	planStepID := uint64(0)
+	if apStep, err := repo.GetStep(ctx, db, a.StepID); err == nil && apStep.ParentStepID != nil {
+		planStepID = *apStep.ParentStepID // 执行环节挂在 heal-plan 步之下
+	}
+	status, token, _, err := s.d().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
+	if err != nil || status != "approved" {
+		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
+		return
+	}
+	final, xerr := s.executeAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
+	if xerr != nil {
+		s.finishSessionFailed(ctx, sess, xerr)
+		return
+	}
+	_, _ = repo.FinalizeSession(ctx, db, sess.SessionID, "running", "succeeded", protocol.Render(final))
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": "succeeded"})
+}
+
+// finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
+func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
+	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, "running", "failed", "## 会话失败\n\n"+err.Error())
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
+}

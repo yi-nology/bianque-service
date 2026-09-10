@@ -1,0 +1,81 @@
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/strutil"
+)
+
+// 跨轮对话记忆面：历史组装 + 用户输入事件出口（多轮续跑）。
+
+// 对话历史组装上限：近 8 条用户输入（单条截 300 字）+ 上一轮结论（截 1600 字）。
+const (
+	histMaxTurns   = 8
+	histMaxTurnLen = 300
+	histMaxReport  = 1600
+)
+
+// dialogueHistory 跨轮对话历史（多轮续跑的记忆面）：此前各轮用户输入 + 上一轮系统结论。
+// 只喂 LLM 面；确定性词表匹配仍用原始输入（历史文本里的「执行」「检查」等词进词表层
+// 会把任意追问误判成处置/巡检意图）。首轮（无 FinalReport）返回空。
+func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, curInput string) string {
+	if sess.FinalReport == "" {
+		return ""
+	}
+	evs, err := repo.ListEventsByType(ctx, s.d().DB, sess.SessionID, eventbus.EventUserInput, histMaxTurns+1)
+	if err != nil {
+		return ""
+	}
+	// 末一条即本轮输入（svc 在注入时发布恰好一次）：历史只保留此前各轮。
+	if n := len(evs); n > 0 && userInputText(evs[n-1]) == strings.TrimSpace(curInput) {
+		evs = evs[:n-1]
+	}
+	if len(evs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("【历史对话】")
+	for _, ev := range evs {
+		b.WriteString("\n用户：")
+		b.WriteString(strutil.Truncate(userInputText(ev), histMaxTurnLen))
+	}
+	b.WriteString("\n上一轮系统结论：")
+	b.WriteString(strutil.Truncate(strings.TrimSpace(sess.FinalReport), histMaxReport))
+	return b.String()
+}
+
+// userInputText 从 user_input 事件 payload 取文本。
+func userInputText(ev model.Event) string {
+	var p struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Text)
+}
+
+// queuedInput 编排期间新排队的注入文本（收尾自动续跑判定用）。
+func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
+	got, err := repo.GetSession(ctx, s.d().DB, sessionID)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(got.PendingInput)
+}
+
+// PublishUserInput 用户输入事件出口（SessionSvc 创建/注入时调用）：用户侧对话留痕——
+// 时间线可见，且是下一轮跨轮历史（dialogueHistory）的数据源。queued=true 表示运行中
+// 注入排队（本轮不消费，本轮成功收尾后自动续跑）。
+func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued bool) {
+	payload := map[string]any{"text": strutil.Truncate(text, 2000)}
+	if queued {
+		payload["queued"] = true
+	}
+	s.pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
+}

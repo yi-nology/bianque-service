@@ -252,7 +252,7 @@ NSTEP=$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE
 
 # P3 基座停用 403
 CODE3=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"workflow/fault-diagnosis","enabled":false}')
-[ "$CODE3" = "403" ] && pass "P3 基座停用 403" || fail "P3 基座停用应 403（实际 $CODE3）"
+[ "$CODE3" = "403" ] && pass "P3 基座停用 403" || fail "P3 基座停用应 403（实际 ${CODE3}）"
 
 # P4 拷 mock 领域包→重载→名册出现→路由可达（零编译插拔核心闭环）
 mkdir -p experts/demo-k8s/demo/demo
@@ -291,7 +291,7 @@ d=json.load(sys.stdin)['data']
 print(','.join(e['slug'] for e in d['experts'] if e['overridden']))" 2>/dev/null)
 echo "$OV" | grep -q "workflow/log-analysis" && pass "P6 名册 overridden 标记" || fail "P6 名册缺覆盖标记"
 CODES=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["不存在"]}')
-[ "$CODES" = "400" ] && pass "P6 非法技能 400" || fail "P6 非法技能应 400（实际 $CODES）"
+[ "$CODES" = "400" ] && pass "P6 非法技能 400" || fail "P6 非法技能应 400（实际 ${CODES}）"
 RS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","reset":true}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
 [ "$RS" = "False 1" ] && pass "P6 reset 回文件基座" || fail "P6 reset 异常: $RS"
 # P7 编排链数据化（包声明诊断链）：拷链包→重载→路由到链→步骤执行→删包消失
@@ -337,7 +337,26 @@ curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/
 sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC'" > /dev/null # noop 保持库活着
 pass "P7 链包删除清理完成"
 
-# 恢复 io-analysis，清洁退出
+# P8 技能/MCP 独立管理 API
+SKN=$(curl -s -m 5 "$BASE/api/v1/skills" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(len(d['skills']), ','.join(s['name'] for s in d['skills'] if s['mode']=='on_demand'))" 2>/dev/null)
+echo "$SKN" | grep -q "^6 " && pass "P8 技能名册 6 条" || fail "P8 名册异常: $SKN"
+echo "$SKN" | grep -q "security-ssh-attack" && pass "P8 on_demand 标记（security-ssh-attack）" || fail "P8 缺 on_demand 标记"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills/mode" -d '{"name":"security-ssh-attack","mode":"static"}' | grep -q '"mode":"static"' && pass "P8 mode 切换受理" || fail "P8 mode 切换失败"
+BODY=$(curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['data']['body']))" 2>/dev/null)
+[ "$BODY" -ge 10 ] && pass "P8 正文查看（${BODY} 字符）" || fail "P8 正文查看异常: $BODY"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills/content" -d '{"name":"security-ssh-attack","body":"# 检测方法论\n\ne2e 编辑标记 P8-MARK"}' | grep -q P8-MARK && pass "P8 正文保存受理" || fail "P8 正文保存失败"
+curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | grep -q "P8-MARK" && pass "P8 保存后读取可见" || fail "P8 保存后读取缺失"
+MCPC=$(curl -s -m 8 "$BASE/api/v1/mcp" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(len(d['servers']), ','.join(s['name'] for s in d['servers'] if s['granted_by']))" 2>/dev/null)
+echo "$MCPC" | grep -q "ask-ops" && pass "P8 MCP 清单+授予关系（${MCPC}）" || fail "P8 MCP 清单异常: $MCPC"
+# 恢复正文（e2e 编辑会写库/文件，清洁退出）与 io-analysis
+cp "$ROOT/internal/agents/seed/os-basics/skills/security-ssh-attack/SKILL.md" experts/os-basics/skills/security-ssh-attack/SKILL.md
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 
 pkill -f "bin/bianque" 2>/dev/null

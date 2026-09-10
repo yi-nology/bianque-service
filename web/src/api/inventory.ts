@@ -14,6 +14,18 @@ export function listMcp(): Promise<ListMcpResult> {
   return get(`${BASE}/mcp`);
 }
 
-export function getSkillContent(name: string): Promise<{ name: string; content: string }> {
+export interface SkillContentResult {
+  name: string;
+  description: string;
+  mode: string;
+  body: string;
+}
+
+export function getSkillContent(name: string): Promise<SkillContentResult> {
   return get(`${BASE}/skills/content?name=${encodeURIComponent(name)}`);
+}
+
+// 保存技能正文：frontmatter 由平台保留，编辑器只提交正文；保存后自动 reload 热生效。
+export function setSkillContent(name: string, body: string): Promise<SkillContentResult> {
+  return post(`${BASE}/skills/content`, { name, body });
 }

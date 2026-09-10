@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -38,18 +37,19 @@ type McpRow struct {
 }
 
 // InventorySvc 资产盘点（只读为主；唯一写操作=技能 mode 切换写回文件）。
+// MCP 工具列不建连——Pool.Tools 懒建连可能被慢 server 拖住（实测 30s+），清单页必须即时；
+// 工具列从 def.Tools 授予关系推导（allow 空=全部工具）。
 type InventorySvc struct {
 	store      *agents.SnapshotStore
-	pool       *agentkitmcp.Pool        // 启用时构建（可能 nil）
 	mcpServers map[string]conf.MCPServer // 配置全集（含 disabled）
 	expertsDir string
 	reload     func() error // main 注入（ExpertSvc.Reload 同款；mode 写回后热生效）
 }
 
 // NewInventorySvc 构造。
-func NewInventorySvc(store *agents.SnapshotStore, pool *agentkitmcp.Pool,
+func NewInventorySvc(store *agents.SnapshotStore,
 	mcpServers map[string]conf.MCPServer, expertsDir string) *InventorySvc {
-	return &InventorySvc{store: store, pool: pool, mcpServers: mcpServers, expertsDir: expertsDir}
+	return &InventorySvc{store: store, mcpServers: mcpServers, expertsDir: expertsDir}
 }
 
 // SetReload 注入 reload 钩子（mode 写回后触发引擎热替换）。
@@ -88,17 +88,62 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 	return out, nil
 }
 
-// SkillContent 技能全文（查看用）。
-func (s *InventorySvc) SkillContent(name string) (string, error) {
+// SkillParts 技能拆解：元数据 + 可编辑正文（frontmatter 之外的 body；frontmatter 由
+// mode 切换管理，编辑器不触碰）。
+func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error) {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
-		return "", fmt.Errorf("引擎快照未就绪")
+		return skills.SkillMeta{}, "", fmt.Errorf("引擎快照未就绪")
 	}
-	content, ok := snap.Skills.Get(name)
+	body, ok := snap.Skills.Body(name)
 	if !ok {
-		return "", fmt.Errorf("技能 %q 不存在", name)
+		return skills.SkillMeta{}, "", fmt.Errorf("技能 %q 不存在", name)
 	}
-	return content, nil
+	return snap.Skills.Describe(name), body, nil
+}
+
+// SetSkillContent 保存技能正文：读原文件保留 frontmatter 块，替换其后正文 → 写回 → 自动
+// reload 热生效。正文改动即时反映（库随快照重建）。
+func (s *InventorySvc) SetSkillContent(name, body string) error {
+	snap := s.store.Load()
+	if snap == nil || snap.Skills == nil {
+		return fmt.Errorf("引擎快照未就绪")
+	}
+	meta := snap.Skills.Describe(name)
+	if meta.Path == "" {
+		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
+	}
+	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
+	}
+	content := string(raw)
+	var kept []string
+	if strings.HasPrefix(content, "---") {
+		lines := strings.Split(content, "\n")
+		end := -1
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				end = i
+				break
+			}
+		}
+		if end < 0 {
+			return fmt.Errorf("frontmatter 未闭合，拒绝编辑")
+		}
+		kept = lines[:end+1] // 保留 frontmatter 围栏
+	}
+	out := strings.Join(kept, "\n") + "\n\n" + strings.TrimRight(body, "\n") + "\n"
+	if err := os.WriteFile(abs, []byte(out), 0o644); err != nil {
+		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
+	}
+	if s.reload != nil {
+		if err := s.reload(); err != nil {
+			return fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
+		}
+	}
+	return nil
 }
 
 // SetSkillMode 切换注入模式（static|on_demand）：写回 SKILL.md frontmatter → 自动 reload。
@@ -172,19 +217,32 @@ func rewriteFrontmatterMode(content, mode string) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// MCPServers MCP 工具底座清单（只读）：conf 配置 + 池内可达性 + 工具列举 + 授予关系。
-// enabled server 懒建连列工具（失败=空表，不阻塞清单）；运行时启停不做（Pool 无断连
-// API——启停仍走配置重启，页面明示）。
-func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
+// McpToolUnlimited 授予关系里 allow 空的标记（该 server 全部工具对该专家可用）。
+const McpToolUnlimited = "(全部工具)"
+
+// MCPServers MCP 工具底座清单（只读，不建连）：conf 配置 + 授予关系推导的工具列 +
+// 授予专家。运行时启停不做（Pool 无断连 API——启停仍走配置重启，页面明示）。
+func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 	snap := s.store.Load()
 	if snap == nil {
 		return nil, fmt.Errorf("引擎快照未就绪")
 	}
 	granted := map[string][]string{}
+	toolSet := map[string]map[string]bool{}
+	unlimited := map[string]bool{}
 	for _, slug := range snap.Reg.Slugs() {
 		def, _ := snap.Reg.Get(slug)
 		for _, g := range def.Tools {
 			granted[g.Server] = append(granted[g.Server], slug)
+			if toolSet[g.Server] == nil {
+				toolSet[g.Server] = map[string]bool{}
+			}
+			if len(g.Allow) == 0 {
+				unlimited[g.Server] = true // allow 空=全部工具
+			}
+			for _, t := range g.Allow {
+				toolSet[g.Server][t] = true
+			}
 		}
 	}
 	names := make([]string, 0, len(s.mcpServers))
@@ -199,17 +257,13 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 			Name: n, Command: strings.Join(cfg.Command, " "), Enabled: cfg.IsEnabled(),
 			GrantedBy: granted[n],
 		}
-		if row.Enabled && s.pool != nil {
-			tools, err := s.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: n}}) // Allow 空=全量
-			if err == nil {
-				for _, t := range tools {
-					if info, ierr := t.Info(ctx); ierr == nil {
-						row.ToolNames = append(row.ToolNames, info.Name)
-					}
-				}
-			}
+		for t := range toolSet[n] {
+			row.ToolNames = append(row.ToolNames, t)
 		}
 		sort.Strings(row.ToolNames)
+		if unlimited[n] {
+			row.ToolNames = append(row.ToolNames, McpToolUnlimited)
+		}
 		sort.Strings(row.GrantedBy)
 		out = append(out, row)
 	}

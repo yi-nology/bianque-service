@@ -236,8 +236,15 @@ struct GetSkillContentReq {
 }
 
 struct SkillContentView {
-    1: string name    (api.json="name")
-    2: string content (api.json="content")
+    1: string name        (api.json="name")
+    2: string description (api.json="description")
+    3: string mode        (api.json="mode")
+    4: string body        (api.json="body") // frontmatter 之后的可编辑正文
+}
+
+struct SetSkillContentReq {
+    1: string name (api.json="name")
+    2: string body (api.json="body") // frontmatter 由平台保留，编辑器只提交正文
 }
 
 struct McpServerView {
@@ -306,8 +313,11 @@ service BianqueAPI {
     // 技能注入模式切换（写回 SKILL.md frontmatter + 自动重载）
     SkillModeView SetSkillMode(1: SetSkillModeReq req) (api.post="/api/v1/skills/mode")
 
-    // 技能全文查看
+    // 技能正文查看（frontmatter 元数据单列；编辑器只改正文）
     SkillContentView GetSkillContent(1: GetSkillContentReq req) (api.get="/api/v1/skills/content")
+
+    // 技能正文保存（frontmatter 保留 + 自动 reload 热生效）
+    SkillContentView SetSkillContent(1: SetSkillContentReq req) (api.post="/api/v1/skills/content")
 
     // MCP 工具底座清单（配置+工具+授予关系；只读——启停走配置重启）
     ListMcpView ListMcp() (api.get="/api/v1/mcp")

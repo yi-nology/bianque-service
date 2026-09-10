@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"strconv"
 	"time"
 
@@ -413,12 +414,14 @@ func GetSkillContent(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
 		return
 	}
-	content, err := deps.Inventory.SkillContent(req.Name)
+	meta, body, err := deps.Inventory.SkillParts(req.Name)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &handlers.SkillContentView{Name: req.Name, Content: content})
+	mw.SuccessResp(c, &handlers.SkillContentView{
+		Name: req.Name, Description: meta.Description, Mode: meta.Mode, Body: body,
+	})
 }
 
 // ListMcp .
@@ -444,4 +447,23 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// SetSkillContent .
+// @router /api/v1/skills/content [POST]
+func SetSkillContent(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetSkillContentReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Body) == "" {
+		mw.ErrorResp(c, 400, "技能正文不能为空")
+		return
+	}
+	if err := deps.Inventory.SetSkillContent(req.Name, req.Body); err != nil {
+		mw.ErrorResp(c, 400, err.Error())
+		return
+	}
+	mw.SuccessResp(c, &handlers.SkillContentView{Name: req.Name, Body: req.Body})
 }

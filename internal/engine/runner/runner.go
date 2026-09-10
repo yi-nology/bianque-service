@@ -50,6 +50,7 @@ type Runner struct {
 	models  *llm.ModelRouter
 	skills  *skills.Library            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides map[string][]string // 页面挂摘覆盖（nil=无覆盖，用文件基座）
+	mcpDisabled    map[string]bool    // 页面禁用的 MCP server（nil=无；命中即工具不可见）
 	builtin map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
 }
 
@@ -61,6 +62,12 @@ func NewRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRo
 // WithSkills 注入技能库（链式）。
 func (r *Runner) WithSkills(lib *skills.Library) *Runner {
 	r.skills = lib
+	return r
+}
+
+// WithMCPDisabled 注入运行时禁用的 MCP server 集（链式；页面启停）。
+func (r *Runner) WithMCPDisabled(m map[string]bool) *Runner {
+	r.mcpDisabled = m
 	return r
 }
 
@@ -251,6 +258,15 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 	if len(def.Tools) == 0 {
 		return builtins, nil
 	}
+	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
+	filtered := make([]agents.ToolGrant, 0, len(def.Tools))
+	for _, t := range def.Tools {
+		if r.mcpDisabled[t.Server] {
+			continue
+		}
+		filtered = append(filtered, t)
+	}
+	def.Tools = filtered
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。

@@ -166,7 +166,8 @@ export interface SkillModeResult {
 export interface McpServerView {
   name: string;
   command: string;
-  enabled: boolean;
+  enabled: boolean; // 有效状态 = 配置启用 ∧ 运行时未禁用
+  overridden?: boolean; // 配置启用但被运行时禁用
   tools: string[];
   granted_by: string[];
 }

@@ -204,8 +204,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 		_ = repo.DeleteExpertTogglesNotIn(rootCtx, db, reg.Slugs())
+		mcpToggles, terr := repo.ListMcpToggles(rootCtx, db)
+		if terr != nil {
+			return nil, terr
+		}
+		mcpOff := map[string]bool{}
+		for _, t := range mcpToggles {
+			if t.Disabled {
+				mcpOff[t.Server] = true
+			}
+		}
 		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib,
-			Plug: agents.NewPlugboard(reg.Slugs(), disabled)})
+			Plug: agents.NewPlugboard(reg.Slugs(), disabled), MCPDisabled: mcpOff})
 		return warns, nil
 	}()
 	if err != nil {
@@ -348,15 +358,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return err
 		}
 		old := sched.Deps()
-		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.Chains = next.Reg, ngrd, nrnr, nintent, next.Plug, next.Chains
+		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.Chains, old.MCPDisabled = next.Reg, ngrd, nrnr, nintent, next.Plug, next.Chains, next.MCPDisabled
 		sched.Swap(old)
 		log.Infof("引擎已热替换：experts=%d packs=%d", len(next.Reg.Slugs()), len(next.Metas))
 		return nil
 	})
 
 	// ── 资产盘点（技能/MCP 独立管理页；mode 写回后走 experts.Reload 热生效）──
-	inventory := service.NewInventorySvc(&snapStore, pool, cfg.MCP.Servers, cfg.Experts.Dir)
+	inventory := service.NewInventorySvc(&snapStore, cfg.MCP.Servers, cfg.Experts.Dir, db, bus)
 	inventory.SetReload(func() error { _, err := experts.Reload(rootCtx); return err })
+	inventory.SetResync(experts.Resync)
 	// 可观测 callbacks（单次注册，InitCallbacks 会整体替换 ctx 上的 handler 集）：
 	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），
 	//    经 sched.PublishUsage 发 llm_usage 事件并累加会话汇总列（归因 ctx 由 runner/调度链注入）；

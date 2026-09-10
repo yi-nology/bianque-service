@@ -213,7 +213,15 @@ func (s *ExpertSvc) Count() int {
 	return len(snap.Reg.Slugs())
 }
 
-// swapPlugLocked 以 DB 为准重建 Plugboard 与技能挂摘覆盖，并整体换快照（须持 mu）。
+// Resync 以 DB 为准在当前快照资产上重建运行时视图（插拔/技能覆盖/MCP 禁用）并热替换。
+// 导出给 InventorySvc：MCP 启停后共用同一重建路径（视图单一来源，不双写）。
+func (s *ExpertSvc) Resync() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.swapPlugLocked(s.store.Load())
+}
+
+// swapPlugLocked 以 DB 为准重建 Plugboard/技能覆盖/MCP 禁用集，并整体换快照（须持 mu）。
 func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 	toggles, err := repo.ListExpertToggles(context.Background(), s.db)
 	if err != nil {
@@ -233,9 +241,21 @@ func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 			overrides[t.Slug] = list
 		}
 	}
+	// MCP 运行时禁用集（bq_mcp_toggle；同一 DB 视图重建路径，启停与插拔不互斥）
+	mcpToggles, err := repo.ListMcpToggles(context.Background(), s.db)
+	if err != nil {
+		return fmt.Errorf("读 MCP 启停状态失败: %w", err)
+	}
+	mcpDisabled := map[string]bool{}
+	for _, t := range mcpToggles {
+		if t.Disabled {
+			mcpDisabled[t.Server] = true
+		}
+	}
 	next := &agents.Snapshot{Reg: snap.Reg, Table: snap.Table, Metas: snap.Metas, Skills: snap.Skills,
 		Chains:         snap.Chains,
 		SkillsOverride: overrides,
+		MCPDisabled:    mcpDisabled,
 		Plug:           agents.NewPlugboard(snap.Reg.Slugs(), disabled)}
 	s.store.Store(next)
 	if s.rebuild != nil {

@@ -25,6 +25,11 @@ export function getSkillContent(name: string): Promise<SkillContentResult> {
   return get(`${BASE}/skills/content?name=${encodeURIComponent(name)}`);
 }
 
+// MCP server 运行时启停：禁用=派发时工具不可见（Pool 进程不杀）；conf 层禁用不可运行时启用。
+export function setMcpEnabled(name: string, enabled: boolean): Promise<{ name: string; enabled: boolean }> {
+  return post(`${BASE}/mcp/enabled`, { name, enabled });
+}
+
 // 保存技能正文：frontmatter 由平台保留，编辑器只提交正文；保存后自动 reload 热生效。
 export function setSkillContent(name: string, body: string): Promise<SkillContentResult> {
   return post(`${BASE}/skills/content`, { name, body });

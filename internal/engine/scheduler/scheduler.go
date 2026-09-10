@@ -71,6 +71,7 @@ type Deps struct {
 	InstanceID  string                  // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
 	Plug        *agents.Plugboard       // 专家插拔视图（平台化）；nil=全启用
 	Chains      map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
 	Pricing     map[string]ModelPricing // 可选；配置后 llm_usage 计价并累加会话 cost_usd
 	IntentModel string                  // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
 }

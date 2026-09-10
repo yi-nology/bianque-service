@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"strconv"
+	"strings"
 	"time"
 
 	handlers "git.enjoye.top/enjoydream/bianque/biz/model/handlers"
@@ -443,7 +443,7 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 		}
 		resp.Servers = append(resp.Servers, &handlers.McpServerView{
 			Name: r.Name, Command: r.Command, Enabled: r.Enabled,
-			Tools: tn, GrantedBy: gb,
+			Overridden: r.Overridden, Tools: tn, GrantedBy: gb,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -466,4 +466,27 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &handlers.SkillContentView{Name: req.Name, Body: req.Body})
+}
+
+// SetMcpEnabled .
+// @router /api/v1/mcp/enabled [POST]
+func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetMcpEnabledReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	if err := deps.Inventory.SetMCPServerEnabled(ctx, req.Name, req.Enabled, operator); err != nil {
+		if errors.Is(err, service.ErrConfDisabled) {
+			mw.ErrorResp(c, 400, err.Error())
+			return
+		}
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.McpToggleView{Name: req.Name, Enabled: req.Enabled})
 }

@@ -250,9 +250,20 @@ struct SetSkillContentReq {
 struct McpServerView {
     1: string name        (api.json="name")
     2: string command     (api.json="command")
-    3: bool enabled       (api.json="enabled")
-    4: list<string> tools (api.json="tools")
-    5: list<string> granted_by (api.json="granted_by") // 授予该 server 的专家
+    3: bool enabled       (api.json="enabled")     // 有效状态 = 配置启用 ∧ 运行时未禁用
+    4: list<string> tools (api.json="tools")       // 授予关系推导（allow 空=全部工具）
+    5: list<string> granted_by (api.json="granted_by")
+    6: bool overridden    (api.json="overridden")  // 配置启用但被运行时禁用
+}
+
+struct SetMcpEnabledReq {
+    1: string name    (api.json="name")
+    2: bool enabled   (api.json="enabled")
+}
+
+struct McpToggleView {
+    1: string name    (api.json="name")
+    2: bool enabled   (api.json="enabled")
 }
 
 struct ListMcpView {
@@ -319,6 +330,9 @@ service BianqueAPI {
     // 技能正文保存（frontmatter 保留 + 自动 reload 热生效）
     SkillContentView SetSkillContent(1: SetSkillContentReq req) (api.post="/api/v1/skills/content")
 
-    // MCP 工具底座清单（配置+工具+授予关系；只读——启停走配置重启）
+    // MCP 工具底座清单（配置+授予关系推导工具列+运行时启停态）
     ListMcpView ListMcp() (api.get="/api/v1/mcp")
+
+    // MCP server 运行时启停（派发时工具不可见，Pool 进程不杀；conf 层禁用不可运行时启用）
+    McpToggleView SetMcpEnabled(1: SetMcpEnabledReq req) (api.post="/api/v1/mcp/enabled")
 }

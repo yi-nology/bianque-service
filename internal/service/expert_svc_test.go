@@ -9,6 +9,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -21,7 +23,7 @@ func svcFor(t *testing.T) (*ExpertSvc, *agents.SnapshotStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.ExpertToggle{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	seedDir, err := filepath.Abs(filepath.Join("..", "agents", "seed"))
@@ -190,7 +192,7 @@ func TestReloadRefreshesSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	must(db.AutoMigrate(&model.ExpertToggle{}, &model.Event{}))
+	must(db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Event{}))
 	reg, tbl, metas, _, _, err := agents.LoadExperts(os.DirFS(root), 8)
 	if err != nil {
 		t.Fatalf("加载: %v", err)
@@ -278,3 +280,51 @@ func TestSetExpertSkills(t *testing.T) {
 		t.Fatal("未注册 slug 应报错")
 	}
 }
+
+// TestSetMCPServerEnabled MCP 运行时启停：写 DB→Resync 快照（MCPDisabled 视图）；
+// conf 层禁用的 server 不可运行时启用；未配置 server 404。
+func TestSetMCPServerEnabled(t *testing.T) {
+	base, store := svcFor(t)
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.McpToggle{}, &model.Event{}); err != nil {
+		t.Fatal(err)
+	}
+	mcpConf := map[string]conf.MCPServer{
+		"ask-ops": {Enabled: boolPtr(true), Command: []string{"echo"}},
+		"kb":      {Enabled: boolPtr(false), Command: []string{"echo"}},
+	}
+	_ = base
+	inv := NewInventorySvc(store, mcpConf, ".", db, nil)
+	inv.SetResync(func() error { return nil })
+	_ = store
+
+	// 运行时禁用（conf 启用）
+	if err := inv.SetMCPServerEnabled(context.Background(), "ask-ops", false, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := repo.ListMcpToggles(context.Background(), db)
+	if len(rows) != 1 || !rows[0].Disabled {
+		t.Fatalf("toggle 行未落库: %+v", rows)
+	}
+	// conf 层禁用的 server 不可运行时启用
+	if err := inv.SetMCPServerEnabled(context.Background(), "kb", true, "tester"); !errors.Is(err, ErrConfDisabled) {
+		t.Fatalf("conf-disabled 应拦截: %v", err)
+	}
+	// 未配置 server 404
+	if err := inv.SetMCPServerEnabled(context.Background(), "ghost", false, "tester"); err == nil {
+		t.Fatal("未配置 server 应报错")
+	}
+	// 重新启用
+	if err := inv.SetMCPServerEnabled(context.Background(), "ask-ops", true, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = repo.ListMcpToggles(context.Background(), db)
+	if rows[0].Disabled {
+		t.Fatal("重新启用未落库")
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }

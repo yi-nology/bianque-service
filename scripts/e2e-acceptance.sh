@@ -354,6 +354,19 @@ import sys,json
 d=json.load(sys.stdin)['data']
 print(len(d['servers']), ','.join(s['name'] for s in d['servers'] if s['granted_by']))" 2>/dev/null)
 echo "$MCPC" | grep -q "ask-ops" && pass "P8 MCP 清单+授予关系（${MCPC}）" || fail "P8 MCP 清单异常: $MCPC"
+# P8+ MCP 运行时启停（禁用=派发工具不可见；conf 层硬关不可运行时启用）
+MCPT=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ask-ops","enabled":false}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['enabled'])" 2>/dev/null)
+[ "$MCPT" = "False" ] && pass "P8+ ask-ops 运行时禁用受理" || fail "P8+ 禁用失败: ${MCPT}"
+OV=$(curl -s -m 5 "$BASE/api/v1/mcp" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(','.join(s['name'] for s in d['servers'] if s['overridden']))" 2>/dev/null)
+echo "$OV" | grep -q "ask-ops" && pass "P8+ overridden 标记" || fail "P8+ 缺覆盖标记: ${OV}"
+CODEM=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ghost-server","enabled":false}')
+[ "$CODEM" = "404" ] && pass "P8+ 未配置 server 404" || fail "P8+ 应 404 (实际 ${CODEM})"
+EN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ask-ops","enabled":true}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['enabled'])" 2>/dev/null)
+[ "$EN" = "True" ] && pass "P8+ 重新启用" || fail "P8+ 重新启用失败: ${EN}"
+
 # 恢复正文（e2e 编辑会写库/文件，清洁退出）与 io-analysis
 cp "$ROOT/internal/agents/seed/os-basics/skills/security-ssh-attack/SKILL.md" experts/os-basics/skills/security-ssh-attack/SKILL.md
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null

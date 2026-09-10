@@ -108,3 +108,15 @@ type ExpertToggle struct {
 }
 
 func (ExpertToggle) TableName() string { return "bq_expert_toggle" }
+
+// McpToggle MCP server 运行时启停（页面管理；配置层 enabled 仍是硬关——两者取与）。
+// 表 bq_mcp_toggle。运行时禁用=派发时工具不可见（agent 会话内如实降级告知），
+// Pool 进程不杀（零流量闲置，agentkit 无断连 API）。
+type McpToggle struct {
+	Server    string    `gorm:"primaryKey;size:128" json:"server"`
+	Disabled  bool      `json:"disabled"`
+	UpdatedBy string    `gorm:"size:64" json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (McpToggle) TableName() string { return "bq_mcp_toggle" }

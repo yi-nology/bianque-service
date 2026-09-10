@@ -1,20 +1,29 @@
-// 资产盘点服务（平台化）：技能独立管理 + MCP 工具底座清单。
+// 资产盘点服务（平台化）：技能独立管理 + MCP 工具底座清单与运行时启停。
 // 技能：名册（元数据+被引用专家）+ mode 切换（写回 SKILL.md frontmatter——文件管定义，
-// 页面触发写文件后自动 reload 热生效）。MCP：只读清单（conf 配置 + Pool 懒建连列工具 +
-// 授予关系反查）；运行时启停不做（agentkit Pool 无断连 API，启停仍走配置重启——页面明示）。
+// 页面触发写文件后自动 reload 热生效）+ 全文查看/编辑。MCP：清单（conf 配置 + 授予关系
+// 反查 + 运行时启停——禁用=派发时工具不可见，Pool 进程不杀；配置层 enabled 仍是硬关）。
 package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/logredact"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	"gorm.io/gorm"
 )
 
 // SkillRow 技能名册行。
@@ -29,11 +38,12 @@ type SkillRow struct {
 
 // McpRow MCP server 清单行。
 type McpRow struct {
-	Name      string
-	Command   string
-	Enabled   bool
-	ToolNames []string
-	GrantedBy []string // 授予该 server 的专家（def.Tools 反查）
+	Name       string
+	Command    string
+	Enabled    bool   // 有效状态 = 配置启用 ∧ 运行时未禁用
+	Overridden bool   // 配置启用但被运行时禁用（页面标记"运行时禁用"）
+	ToolNames  []string
+	GrantedBy  []string // 授予该 server 的专家（def.Tools 反查）
 }
 
 // InventorySvc 资产盘点（只读为主；唯一写操作=技能 mode 切换写回文件）。
@@ -43,17 +53,26 @@ type InventorySvc struct {
 	store      *agents.SnapshotStore
 	mcpServers map[string]conf.MCPServer // 配置全集（含 disabled）
 	expertsDir string
-	reload     func() error // main 注入（ExpertSvc.Reload 同款；mode 写回后热生效）
+	db         *gorm.DB
+	bus        *eventbus.Bus
+
+	mu       sync.Mutex    // 写操作串行（与 ExpertSvc 各自为政——跨服务并发由
+	// DB 行级 upsert 保证最终一致，视图 Resync 读 DB 全量，无丢写窗口）
+	reload   func() error            // main 注入（mode/正文写回后热生效）
+	resync   func() error            // main 注入（= experts.Resync；MCP 启停后重建视图）
 }
 
 // NewInventorySvc 构造。
 func NewInventorySvc(store *agents.SnapshotStore,
-	mcpServers map[string]conf.MCPServer, expertsDir string) *InventorySvc {
-	return &InventorySvc{store: store, mcpServers: mcpServers, expertsDir: expertsDir}
+	mcpServers map[string]conf.MCPServer, expertsDir string, db *gorm.DB, bus *eventbus.Bus) *InventorySvc {
+	return &InventorySvc{store: store, mcpServers: mcpServers, expertsDir: expertsDir, db: db, bus: bus}
 }
 
-// SetReload 注入 reload 钩子（mode 写回后触发引擎热替换）。
+// SetReload 注入 reload 钩子（mode/正文写回后触发引擎热替换）。
 func (s *InventorySvc) SetReload(fn func() error) { s.reload = fn }
+
+// SetResync 注入视图重建钩子（MCP 启停后重读 DB 换快照；main 绑 experts.Resync）。
+func (s *InventorySvc) SetResync(fn func() error) { s.resync = fn }
 
 // Skills 技能名册：库元数据 + 被引用专家反查（含页面挂摘覆盖的引用）。
 func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
@@ -217,6 +236,63 @@ func rewriteFrontmatterMode(content, mode string) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
+// ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。
+var ErrConfDisabled = errors.New("mcp server conf-disabled")
+
+// SetMCPServerEnabled MCP server 运行时启停：写 DB → Resync（快照/Runner 热替换）→ 审计。
+// 仅能禁用配置层已启用的 server（运行时启用 conf-disabled 不可行——Pool 未装配）。
+func (s *InventorySvc) SetMCPServerEnabled(ctx context.Context, server string, enabled bool, operator string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, ok := s.mcpServers[server]
+	if !ok {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("未配置的 MCP server: %s", server))
+	}
+	if enabled && !cfg.IsEnabled() {
+		return fmt.Errorf("%w: %s 配置层 enabled=false，运行时无法启用（请改配置重启）", ErrConfDisabled, server)
+	}
+	row, err := repo.GetMcpToggle(ctx, s.db, server)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		row = &model.McpToggle{Server: server}
+	}
+	row.Disabled = !enabled
+	row.UpdatedBy = operator
+	row.UpdatedAt = time.Now()
+	if err := repo.UpsertMcpToggle(ctx, s.db, row); err != nil {
+		return fmt.Errorf("写启停状态失败: %w", err)
+	}
+	if s.resync != nil {
+		if err := s.resync(); err != nil {
+			return err
+		}
+	}
+	s.emit("mcp_toggled", "info", map[string]any{
+		"server": server, "enabled": enabled, "operator": operator,
+	})
+	return nil
+}
+
+// emit 系统级审计事件（无会话归属；与 ExpertSvc.emit 同语义）。
+func (s *InventorySvc) emit(typ, level string, payload map[string]any) {
+	if s.bus == nil {
+		return
+	}
+	payload, _ = logredact.RedactValue(payload).(map[string]any)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	row := model.Event{SessionID: "", Type: typ, Level: level,
+		Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
+	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
+		return
+	}
+	s.bus.Broadcast(eventbus.Event{
+		ID: row.ID, Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+	})
+}
+
 // McpToolUnlimited 授予关系里 allow 空的标记（该 server 全部工具对该专家可用）。
 const McpToolUnlimited = "(全部工具)"
 
@@ -253,9 +329,12 @@ func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 	var out []McpRow
 	for _, n := range names {
 		cfg := s.mcpServers[n]
+		runtimeOff := snap.MCPDisabled[n]
 		row := McpRow{
-			Name: n, Command: strings.Join(cfg.Command, " "), Enabled: cfg.IsEnabled(),
-			GrantedBy: granted[n],
+			Name: n, Command: strings.Join(cfg.Command, " "),
+			Enabled:    cfg.IsEnabled() && !runtimeOff, // 有效=配置启用 ∧ 运行时未禁用
+			Overridden: cfg.IsEnabled() && runtimeOff, // 运行时禁用覆盖了配置启用
+			GrantedBy:  granted[n],
 		}
 		for t := range toolSet[n] {
 			row.ToolNames = append(row.ToolNames, t)

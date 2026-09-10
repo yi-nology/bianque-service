@@ -160,3 +160,18 @@ func _getskillcontentMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _setskillcontentMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _mcpMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setmcpenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

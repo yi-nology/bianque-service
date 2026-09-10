@@ -20,6 +20,8 @@ type Snapshot struct {
 	// SkillsOverride 技能挂摘覆盖（页面运行时组合；key=slug，key 存在即覆盖文件基座，
 	// 空数组=显式清空）。nil=无任何覆盖。
 	SkillsOverride map[string][]string
+	// MCPDisabled MCP server 运行时禁用集（页面启停；派发时工具不可见）。nil=无禁用。
+	MCPDisabled map[string]bool
 }
 
 // SnapshotStore 全局唯一快照持有点。
@@ -49,6 +51,11 @@ func (s *SnapshotStore) Store(snap *Snapshot) {
 	if snap.Chains == nil {
 		if prev := s.v.Load(); prev != nil {
 			snap.Chains = prev.Chains
+		}
+	}
+	if snap.MCPDisabled == nil {
+		if prev := s.v.Load(); prev != nil {
+			snap.MCPDisabled = prev.MCPDisabled
 		}
 	}
 	s.v.Store(snap)

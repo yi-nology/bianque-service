@@ -35,7 +35,8 @@ make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build 
 
 - 专家定义外置于 `experts/` 领域包（文件管定义、页面管状态）；改包文件后控制台「专家」页点重载即热生效
 - 启停立即生效：路由 miss 留痕（决策树「插拔闸门」节点）、扇出剔除、链内兜底拦截；基座/安全红线锁定不可禁用
-- API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/reload`
+- API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/skills` `{slug,skills,reset}`（页面挂摘技能，立即生效） · `POST /api/v1/experts/reload`
+- 技能组合：专家 `skills:` 跨包自由引用包内/`_shared` 技能，页面挂摘覆盖文件基座（`reset:true` 恢复）；`--init-experts` 可强制补缺种子文件（不覆盖已有）
 
 ## API 速览（统一响应 `{code,data,message,trace_id}`）
 

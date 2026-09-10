@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -59,19 +60,21 @@ var version = "dev"
 // snapStore 引擎快照持有点（专家包热替换的唯一写入点；读侧 atomic 无锁）。
 var snapStore agents.SnapshotStore
 
-// seedExperts 首次启动把内嵌种子模板落盘到 experts 目录（spec §3 init 种子）：
-// 目录缺失或为空才落盘；逐文件只补缺、绝不覆盖已存在的包（用户改过的包不被冲掉）。
+// seedExperts 把内嵌种子模板落盘到 experts 目录（spec §3 init 种子）：
+// 自动模式=目录缺失或为空才落盘；force（--init-experts）=非空目录也补缺（升级后找回
+// 被删掉的平台文件）。任何模式都只补缺、绝不覆盖已存在的文件（用户改过的包不被冲掉）。
 // 只读文件系统（容器镜像）落盘失败必须清晰报错，不静默降级为空名册。
-func seedExperts(dir string, log logx.Logger) error {
+func seedExperts(dir string, force bool, log logx.Logger) error {
 	empty := true
 	if entries, err := os.ReadDir(dir); err == nil {
 		empty = len(entries) == 0
 	}
-	if !empty {
+	if !empty && !force {
 		return nil
 	}
-	log.Infof("experts 目录为空，落盘内嵌种子参考包到 %s（幂等：只补缺不覆盖已有文件）", dir)
-	return fs.WalkDir(agents.SeedFS(), ".", func(p string, d fs.DirEntry, err error) error {
+	log.Infof("落盘内嵌种子参考包到 %s（幂等：只补缺不覆盖已有文件；force=%v）", dir, force)
+	restored := 0
+	err := fs.WalkDir(agents.SeedFS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -82,19 +85,45 @@ func seedExperts(dir string, log logx.Logger) error {
 		if _, err := os.Stat(target); err == nil {
 			return nil // 已存在：绝不覆盖
 		}
-		data, err := agents.SeedFS().(fs.ReadFileFS).ReadFile(p)
+		data, err := fs.ReadFile(agents.SeedFS(), p)
 		if err != nil {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			return err
+		}
+		restored++
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if restored > 0 {
+		log.Infof("种子补齐 %d 个文件（read-only FS 部署请挂载可写卷或预置 experts 目录）", restored)
+	}
+	return nil
+}
+
+// initExpertsFlag 扫描 --init-experts（参数位置无关；与 -mint 同款手工扫描——flag 包归 conf.Load）：
+// 强制对非空 experts 目录补缺种子文件（平台升级后找回被删的平台文件，如 _shared/scheduler.yaml）。
+func initExpertsFlag() bool {
+	for _, a := range os.Args[1:] {
+		if a == "--init-experts" || a == "-init-experts" {
+			return true
+		}
+	}
+	return false
 }
 
 func main() {
 	log := logx.NewSlogLogger("bianque")
+
+	// --init-experts：注册进 flag 集（conf.Load 的 flag.Parse 才不会因未知参数退出）；
+	// 值由 runApp 里的 initExpertsFlag() 手工扫描读取（与 -mint/-env 同款约定）。
+	flag.Bool("init-experts", false, "强制补缺 experts 种子文件（不覆盖已有）")
 
 	// -mint <user>：签发 JWT 后退出（dev 便利；生产由 passport 签发）。参数位置无关。
 	if mintUser := mintFlagValue(); mintUser != "" {
@@ -150,7 +179,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 
 	// ── 领域包装配（平台化：文件管定义、DB 管状态；spec §3/§4）──
-	if err := seedExperts(cfg.Experts.Dir, log); err != nil {
+	if err := seedExperts(cfg.Experts.Dir, initExpertsFlag(), log); err != nil {
 		return fmt.Errorf("seed 专家包落盘失败: %w", err)
 	}
 	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）
@@ -310,7 +339,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 	ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
-		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithBuiltinTools(builtin)
+		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).WithBuiltinTools(builtin)
 		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
 		if err != nil {
 			return err

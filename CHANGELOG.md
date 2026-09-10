@@ -14,6 +14,8 @@
 - **专家 API 三端点**（hz 三层）：GET /api/v1/experts（名册：包归属+路由元数据+启停态+锁标记+extras）、POST /api/v1/experts/enabled（slug 进 body——两段式 slug 放路径参数会与路由段数冲突；基座 403、未注册 404）、POST /api/v1/experts/reload（重扫→校验→原子热替换，失败 400 逐条清单且旧视图继续服务）。插拔审计事件（expert_toggled/experts_reloaded 落 bq_event 台账）。
 - **控制台「专家」页**：顶栏会话/专家视图切换（Segmented）；route_group 分组名册（卡片=名称+slug+包徽标+层级+优先级+路由词+启停开关；基座 🔒 不可停用；停用二次确认）；重载按钮+警告清单；决策树渲染插拔闸门节点；专家专属 UI 注册表 `expertUIRegistry[slug]`（三层递进：通用卡片→ui.yaml extra_fields 声明式→注册表组件未登记回退通用）。thrift list 零值 nil 归一空数组（修复前端 .length 崩溃）。
 - **技能解耦（技能=自由组合单元）**：SKILL.md 随领域包外置（`<包>/skills/<名>/` 包自带 + `_shared/skills/` 平台共享，名字全局唯一），旧 `internal/skills/library` embed 删除；专家 `agent.yaml` 的 `skills:` 跨包自由引用（"技能当积木组装专家"），引用存在性校验（悬挂=启动/重载失败，错误定位 slug+技能名）；技能库进 Snapshot 随 reload 热替换；名册 `skills` 字段（名字+frontmatter 描述）+ 前端卡片技能 Tag。注入维持静态全文（agentkit use_skill 决策式为 Phase② 方向）。`diagnosis-sop` 迁为 _shared 共享储备技能（此前无专家引用）。
+- **页面技能挂摘（自由组合闭环）**：`POST /api/v1/experts/skills` `{slug,skills,reset}`——覆盖集写 `bq_expert_toggle.skills_override`（JSON 列；nil=文件基座、空数组=显式清空），Runner 技能覆盖层（key 存在即覆盖 def.Skills），快照热替换**保存即生效**；名册区分 有效技能/file_skills/overridden + `all_skills` 全库清单；前端专家卡片「挂摘技能」弹窗（跨包勾选+恢复默认）；基座锁定的专家同样可挂摘（启停与技能组合是两个维度）。修复 `GetExpertToggle` 未命中返回 (nil,nil) 的解引用 panic。
+- **`--init-experts` 标志**：非空 experts 目录也补缺种子文件（平台升级后找回被删的平台文件），只补缺绝不覆盖；auto-init 语义不变（目录为空自动落盘）。
 - **e2e P 段插拔验收 13 项**：名册/锁定标记/禁用路由 miss+plug 留痕/被禁零派发/基座 403/**拷 mock 包→reload→名册出现→路由可达→删包→消失**（零编译插拔闭环）。全量 PASS=67 FAIL=0。
 
 ### Changed（变更）

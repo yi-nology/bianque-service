@@ -282,6 +282,18 @@ TARGETK=$(sqlite3 "$ROOT/data/bianque.db" "SELECT json_extract(payload,'$.target
 rm -rf experts/demo-k8s
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 experts_of | grep -q "specialists/demo-k8s" && fail "P5 删包后仍在名册" || pass "P5 删包后名册移除"
+# P6 技能挂摘（页面运行时组合）：覆盖生效→名册 overridden→非法技能 400→reset 回基座
+SK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["log-analyzer-diag","diagnosis-sop"]}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
+[ "$SK" = "True 2" ] && pass "P6 技能挂摘覆盖生效（2 技能 overridden）" || fail "P6 挂摘异常: $SK"
+OV=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(','.join(e['slug'] for e in d['experts'] if e['overridden']))" 2>/dev/null)
+echo "$OV" | grep -q "workflow/log-analysis" && pass "P6 名册 overridden 标记" || fail "P6 名册缺覆盖标记"
+CODES=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["不存在"]}')
+[ "$CODES" = "400" ] && pass "P6 非法技能 400" || fail "P6 非法技能应 400（实际 $CODES）"
+RS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","reset":true}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
+[ "$RS" = "False 1" ] && pass "P6 reset 回文件基座" || fail "P6 reset 异常: $RS"
 # 恢复 io-analysis，清洁退出
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 

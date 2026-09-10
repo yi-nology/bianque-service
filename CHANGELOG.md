@@ -13,6 +13,7 @@
 - **页面启停（完整插拔语义）**：新表 `bq_expert_toggle`（落库跨重启持久，启动以 DB 为准）；`agents.Plugboard` 原子插拔视图 + `agents.SnapshotStore`；四个闸门点——IntentRouter 决策链各层命中前查视图（miss 留痕 layer=plug）、消歧被禁分支跳过落 "*" 兜底、巡检/故障链扇出过滤（报告标注"已停用跳过"）、runAgentStep 统一兜底闸（覆盖 clarify 衔接旁路与竞态窗口，dispatch_denied reason=disabled_by_operator）。**LLM 候选面随启停重建**（被禁专家 route_desc 不进 LLM 面，重建失败保留旧面）。
 - **专家 API 三端点**（hz 三层）：GET /api/v1/experts（名册：包归属+路由元数据+启停态+锁标记+extras）、POST /api/v1/experts/enabled（slug 进 body——两段式 slug 放路径参数会与路由段数冲突；基座 403、未注册 404）、POST /api/v1/experts/reload（重扫→校验→原子热替换，失败 400 逐条清单且旧视图继续服务）。插拔审计事件（expert_toggled/experts_reloaded 落 bq_event 台账）。
 - **控制台「专家」页**：顶栏会话/专家视图切换（Segmented）；route_group 分组名册（卡片=名称+slug+包徽标+层级+优先级+路由词+启停开关；基座 🔒 不可停用；停用二次确认）；重载按钮+警告清单；决策树渲染插拔闸门节点；专家专属 UI 注册表 `expertUIRegistry[slug]`（三层递进：通用卡片→ui.yaml extra_fields 声明式→注册表组件未登记回退通用）。thrift list 零值 nil 归一空数组（修复前端 .length 崩溃）。
+- **技能解耦（技能=自由组合单元）**：SKILL.md 随领域包外置（`<包>/skills/<名>/` 包自带 + `_shared/skills/` 平台共享，名字全局唯一），旧 `internal/skills/library` embed 删除；专家 `agent.yaml` 的 `skills:` 跨包自由引用（"技能当积木组装专家"），引用存在性校验（悬挂=启动/重载失败，错误定位 slug+技能名）；技能库进 Snapshot 随 reload 热替换；名册 `skills` 字段（名字+frontmatter 描述）+ 前端卡片技能 Tag。注入维持静态全文（agentkit use_skill 决策式为 Phase② 方向）。`diagnosis-sop` 迁为 _shared 共享储备技能（此前无专家引用）。
 - **e2e P 段插拔验收 13 项**：名册/锁定标记/禁用路由 miss+plug 留痕/被禁零派发/基座 403/**拷 mock 包→reload→名册出现→路由可达→删包→消失**（零编译插拔闭环）。全量 PASS=67 FAIL=0。
 
 ### Changed（变更）

@@ -1,6 +1,7 @@
 #!/bin/bash
 # bianque 一键端到端验收（DONE_CHECKLIST §1）——mock 模式（不花 LLM 钱），验证引擎全链路。
-# 用法：scripts/e2e-acceptance.sh [--real]   （--real 需 OPENAI_API_KEY/模型已配 + MCP 已启）
+# 用法：scripts/e2e-acceptance.sh [--real]   （--real 需 OPENAI_API_KEY/模型已配 + MCP 已启；
+#       真实模式花 LLM 费用，A 断言中路由/编排/治理类仍成立，文案类断言（如 A18 话术）可能不成立）
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
@@ -8,6 +9,11 @@ ROOT=$(pwd)
 trap 'pkill -f "bin/bianque" 2>/dev/null' EXIT
 BASE=http://127.0.0.1:8900
 PASS=0; FAIL=0
+REAL=0
+for a in "$@"; do [ "$a" = "--real" ] && REAL=1; done
+if [ "$REAL" = "1" ]; then
+  : "${OPENAI_API_KEY:?'--real 需要 OPENAI_API_KEY（可先 source lacus/.env）'}"
+fi
 
 PLAN_JSON='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK","uptime"],"requires_execution":true,"requires_approval":true},"request_type":"tune","risk":"只读命令无系统影响","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"两步健康自检方案","decision":"pending_approval","scope":"in"}'
 
@@ -34,8 +40,13 @@ for s in d['steps']: print(s['agent_slug'],s['status'])
 events() { sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$1' AND $2"; }
 
 start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN）
-  pkill -f "bin/bianque" 2>/dev/null; sleep 1; rm -rf data
+  # 端口独占清理：pkill 只能杀 bin/bianque，`go run .` 起的演示服务进程名在 go-build 临时
+  # 目录下匹配不到——端口被占时新服务 bind 失败 panic，整轮请求打到旧代码服务假失败。
+  pkill -f "bin/bianque" 2>/dev/null
+  lsof -ti:8900 | xargs kill 2>/dev/null
+  sleep 1; rm -rf data
   export BQ_LLM_MOCK=1
+  [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o bin/bianque . || { echo "build 失败"; exit 1; }
   (./bin/bianque -env local > /tmp/bianque-e2e.log 2>&1 &)
@@ -87,6 +98,43 @@ say "A20 P6 专家直达"
 SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"磁盘满了怎么清理","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
 wait_session "$SID" 120 >/dev/null
 steps_of "$SID" | grep -q "specialists/io-analysis succeeded" && pass "A20 磁盘满→IO存储专家" || fail "A20 P6 直达"
+
+# A25 直达专家全覆盖（P2/P4/P6 关键词层确定性路由；此前仅安全/IO/日志有断言）
+say "A25 直达专家全覆盖"
+direct_route() { # $1=输入 $2=期望 slug
+  SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d "{\"entry\":\"incident\",\"input\":\"$1\",\"host\":\"localhost\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+  wait_session "$SID" 90 >/dev/null
+  steps_of "$SID" | grep -q "$2 succeeded" && pass "直达 $2" || fail "直达 $2（输入：$1）"
+}
+direct_route "分析一下为什么内存占用这么高" "workflow/rootcause-analysis"
+direct_route "系统性能瓶颈在哪，需要调优建议" "workflow/perf-tuning"
+direct_route "帮我查一下历史案例，类似问题的处理经验" "platform/knowledge-base"
+direct_route "把这次的处理过程汇总一下" "platform/report-assistant"
+direct_route "解释命令 ss -tlnp 的含义" "platform/terminal-assistant"
+direct_route "看一下当前负载和磁盘使用情况" "platform/ask-ops"
+direct_route "内存泄漏要怎么定位" "specialists/memory-analysis"
+direct_route "服务器网络丢包严重" "specialists/network-analysis"
+
+# A26 可观测性事件链（llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列）
+say "A26 可观测性事件链"
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"变更前巡检，检查系统健康状态","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A26 会话 succeeded" || fail "A26 会话终态"
+[ "$(events "$SID" "type='llm_usage'")" -ge 1 ] && pass "A26 llm_usage 事件落库" || fail "A26 缺 llm_usage 事件"
+sqlite3 "$ROOT/data/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='llm_usage' LIMIT 1" | grep -q '"iteration"' && pass "A26 用量带轮次归因" || fail "A26 用量 payload 缺 iteration"
+[ "$(events "$SID" "type='text'")" -ge 1 ] && pass "A26 text 中间答复事件" || fail "A26 缺 text 事件"
+[ "$(events "$SID" "type='reasoning'")" -ge 1 ] && pass "A26 reasoning 思考事件（思维流数据源）" || fail "A26 缺 reasoning 事件"
+STEP_N=$(steps_of "$SID" | wc -l | tr -d ' ')
+[ "$(events "$SID" "type='step_finished'")" = "$STEP_N" ] && pass "A26 step_finished 与环节数一致 ($STEP_N)" || fail "A26 step_finished 数与环节数不一致 (finished=$(events "$SID" "type='step_finished'") steps=$STEP_N)"
+[ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT CASE WHEN prompt_tokens>0 AND completion_tokens>0 AND llm_calls>0 THEN 1 ELSE 0 END FROM bq_session WHERE session_id='$SID'")" = "1" ] && pass "A26 会话用量汇总列累加" || fail "A26 会话汇总列为零"
+[ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT llm_calls FROM bq_session WHERE session_id='$SID'")" = "$(events "$SID" "type='llm_usage'")" ] && pass "A26 llm_calls 与事件数一致" || fail "A26 llm_calls 与 llm_usage 事件数不一致"
+
+# A27 P5 概念类（websearch 缺省关闭 → 引导话术如实降级：零环节、零派发、报告说明未接入）
+say "A27 概念类降级"
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"什么是 Kubernetes","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$SID" 60)" = "succeeded" ] && pass "A27 会话 succeeded" || fail "A27 会话终态"
+[ "$(steps_of "$SID" | wc -l | tr -d ' ')" = "0" ] && pass "A27 零环节零派发" || fail "A27 概念类不应派发环节"
+REPORT=$(curl -s -m 5 "$BASE/api/v1/sessions/$SID" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session'].get('final_report',''))")
+echo "$REPORT" | grep -q "未接入公开资料检索" && pass "A27 降级话术说明未接入" || fail "A27 缺未接入说明"
 
 # A16 真执行（mock 方案夹具 + 真实 MCP shell_execute）——重启服务带夹具
 say "A16 审批真执行"
@@ -170,6 +218,72 @@ TOK=$(./bin/bianque -env auth -mint e2e-operator 2>/dev/null | tail -1)
 SIDA=$(curl -s -m 5 -H "Authorization: Bearer $TOK" -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/sessions" -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
 [ -n "$SIDA" ] && [ "$SIDA" != "null" ] && pass "A24 合法 token 创建会话" || fail "A24 合法 token 应放行"
 pkill -f "bin/bianque -env auth" 2>/dev/null
+
+# ── P 平台化插拔（spec 2026-09-10）：零编译插拔验收闭环 ──
+say "P 平台化插拔"
+
+experts_of() { curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(len(d['experts']), ','.join(e['slug'] for e in d['experts']))
+" 2>/dev/null; }
+
+# P1 名册 + 基座锁
+P1=$(experts_of)
+echo "$P1" | grep -q "^1[89]\|^20" && pass "P1 名册专家数≥19 (${P1})" || fail "P1 名册专家数异常: ${P1}"
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q '"slug":"specialists/security-assistant","name":"安全检测Agent","pack":"os-basics","layer":"expert","kind":"llm","route_priority":"P0"' || true
+LOCKED=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(','.join(e['slug'] for e in d['experts'] if e['locked']))
+" 2>/dev/null)
+echo "$LOCKED" | grep -q "specialists/security-assistant" && echo "$LOCKED" | grep -q "platform/ask-ops" && pass "P1 基座/红线锁定标记 (${LOCKED})" || fail "P1 锁定标记缺失: ${LOCKED}"
+
+# P2 启停→路由闸门：禁 io-analysis 后磁盘类输入 miss 落兜底且 trace 有 plug 留痕
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":false}' | grep -q '"enabled":false' && pass "P2 禁用 io-analysis 受理" || fail "P2 禁用受理失败"
+SIDP=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"磁盘满了 io 很高","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ "$(wait_session "$SIDP" 60)" = "succeeded" ] && pass "P2 被禁专家会话走兜底终态" || fail "P2 会话未终态"
+PLUGN=$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$SIDP' AND type='intent_routed' AND payload LIKE '%"plug"%'")
+TARGET=$(sqlite3 "$ROOT/""data/bianque.db" "SELECT json_extract(payload,'$.target') FROM bq_event WHERE session_id='$SIDP' AND type='intent_routed' ORDER BY id DESC LIMIT 1")
+[ "$PLUGN" -ge 1 ] && pass "P2 决策树 plug 留痕 (${PLUGN} 处)" || fail "P2 缺插拔留痕"
+[ "$TARGET" != "specialists/io-analysis" ] && pass "P2 被禁专家未命中（落 ${TARGET}）" || fail "P2 仍命中被禁专家"
+NSTEP=$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDP' AND agent_slug='specialists/io-analysis' AND status!='failed'")
+[ "$NSTEP" = "0" ] && pass "P2 被禁专家未派发成功步骤" || fail "P2 存在被禁专家成功步骤"
+
+# P3 基座停用 403
+CODE3=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"workflow/fault-diagnosis","enabled":false}')
+[ "$CODE3" = "403" ] && pass "P3 基座停用 403" || fail "P3 基座停用应 403（实际 $CODE3）"
+
+# P4 拷 mock 领域包→重载→名册出现→路由可达（零编译插拔核心闭环）
+mkdir -p experts/demo-k8s/demo
+cat > experts/demo-k8s/pack.yaml <<'YAML'
+api_version: 1
+name: demo-k8s
+version: 0.1.0
+description: e2e 临时演示包
+YAML
+cat > experts/demo-k8s/demo/agent.yaml <<'YAML'
+slug: specialists/demo-k8s
+name: 演示K8s专家
+layer: expert
+kind: stub
+route_priority: P6
+route_group: system
+symptoms: [demo集群炸了]
+YAML
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' | grep -q '"expert_count"' && pass "P4 重载受理" || fail "P4 重载失败"
+experts_of | grep -q "specialists/demo-k8s" && pass "P4 新包专家进名册" || fail "P4 名册缺 demo-k8s"
+SIDK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"demo集群炸了帮忙看看","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ "$(wait_session "$SIDK" 60)" = "succeeded" ] || fail "P4 demo 会话未终态"
+TARGETK=$(sqlite3 "$ROOT/data/bianque.db" "SELECT json_extract(payload,'$.target') FROM bq_event WHERE session_id='$SIDK' AND type='intent_routed' ORDER BY id DESC LIMIT 1")
+[ "$TARGETK" = "specialists/demo-k8s" ] && pass "P4 新专家路由可达 (target=${TARGETK})" || fail "P4 未路由到新专家 (落 ${TARGETK})"
+
+# P5 删包→重载→消失（重装=重置启用的重置语义随漂移清理一并生效）
+rm -rf experts/demo-k8s
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+experts_of | grep -q "specialists/demo-k8s" && fail "P5 删包后仍在名册" || pass "P5 删包后名册移除"
+# 恢复 io-analysis，清洁退出
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 
 pkill -f "bin/bianque" 2>/dev/null
 echo

@@ -109,7 +109,7 @@ prompt_includes: [_shared/prompts/platform-matrix.md]
 - **route_group 枚举数据化**：合法组清单由 `_shared/agents.yaml` 声明（现 routing.go validGroups 硬编码迁移），新包可扩组（如 container）；route_priority（P0-P6）/layer/kind 为平台固定枚举——治理契约，包不可扩
 - **跨包同层多命中确定性排序**：词不同但同层都命中时按（包名字典序、包内声明序）稳定排序，行为与部署/加载顺序无关
 - **引用闭包**：硬规则 target（fault-diagnosis）与全部消歧 target 必须存在且 pluggable: false（§2.1）
-- **保留命名空间**：`workflow/` 前缀为平台内置编排保留，包内声明 workflow/ slug → 失败（防通用直派语义错位）
+- **保留命名空间**：`workflow/` 前缀为平台内置编排保留，包内声明走**白名单制**——仅允许平台已知链入口/历史叶子入口（`workflow/system-patrol`、`workflow/perf-tuning`），其余 → 失败（防通用直派语义错位）；平台链条成员（fault-diagnosis/heal-plan/log-analysis/rootcause-analysis/heal-execute 等被 scheduler 硬编码引用）不属于领域包内容，固定在 `_shared/`（实施期细化：纯 k8s 部署卸载 OS 包时它们必须随平台常在，处置意图进审批链是治理结构而非 OS 内容）
 - **路径约束（安全）**：prompt_file/prompt_includes/ui.yaml 必须 fs.ValidPath（禁 `..` 与绝对路径；FS 化后这是用户输入，embed 时代不存在此攻击面）；交叉引用仅允许 `_shared/` 前缀，包内引用相对包根
 - **包结构完整性**：prompt_file/ui.yaml 引用存在；slug 全局唯一（含跨包）
 

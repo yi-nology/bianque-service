@@ -120,3 +120,51 @@ func TestHMACConsumeOnce(t *testing.T) {
 	}
 	_ = after
 }
+
+// 过期审批单不可批准（deny by default 红线）：超时定时器重启即丢、Sweep 周期窗口内
+// pending 行仍在——此窗口内 approve 必须被拒，且行惰性收敛为 expired（补事件/唤醒 waiter）。
+func TestExpiredApprovalNotApprovable(t *testing.T) {
+	svc, db, a := l4Fixture(t)
+	db.Model(&model.Approval{}).Where("approval_id = ?", a.ApprovalID).
+		Update("expires_at", time.Now().Add(-time.Second))
+
+	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", l4Phrase(a.RequestType))
+	if ok || err == nil || !strings.Contains(err.Error(), "过期") {
+		t.Fatalf("过期单批准应被拒: ok=%v err=%v", ok, err)
+	}
+	var after model.Approval
+	db.Where("approval_id = ?", a.ApprovalID).First(&after)
+	if after.Status != "expired" {
+		t.Fatalf("被拒后应惰性收敛为 expired: %+v", after)
+	}
+}
+
+// 过期单 reject 恒允许（安全方向的显式操作，不签 token、无过期约束）。
+func TestExpiredApprovalRejectable(t *testing.T) {
+	svc, db, a := l4Fixture(t)
+	db.Model(&model.Approval{}).Where("approval_id = ?", a.ApprovalID).
+		Update("expires_at", time.Now().Add(-time.Second))
+
+	ok, err := svc.Decide(context.Background(), a.ApprovalID, "rejected", "user1", "已人工处置", "")
+	if err != nil || !ok {
+		t.Fatalf("过期单 reject 应允许: ok=%v err=%v", ok, err)
+	}
+	var after model.Approval
+	db.Where("approval_id = ?", a.ApprovalID).First(&after)
+	if after.Status != "rejected" || after.DecideTokenHash != "" {
+		t.Fatalf("reject 后应为 rejected 且无 token: %+v", after)
+	}
+}
+
+// L4 双确认的错误提示不得回显正确短语——短语经审批详情本就可见（前端按 request_type
+// 自拼），自动重试逻辑若能从 400 错误体读到答案回填重发，双确认对任何脚本退化为虚设。
+func TestL4PhraseNotEchoed(t *testing.T) {
+	svc, _, a := l4Fixture(t)
+	_, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "u1", "", "")
+	if err == nil {
+		t.Fatal("无短语批准应被拒")
+	}
+	if strings.Contains(err.Error(), l4Phrase(a.RequestType)) {
+		t.Fatalf("错误信息不得回显正确短语: %v", err)
+	}
+}

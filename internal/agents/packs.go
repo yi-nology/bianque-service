@@ -134,17 +134,20 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	// 由 MaxDepth 闸门在运行时兜底。
 	autoGrantPrimary(reg, entries)
 
-	// 引用闭包锁（spec §2.1）：硬规则 target + 全部消歧 target 必须存在且锁定；
-	// 未显式声明 pluggable:false 的自动闭锁并警告（引用即基座，不 fail 装包）。
-	if err := closureLock(reg, entries, disamb, &warns); err != nil {
+	// 引用闭包锁（spec §2.1）：硬规则 target（处置/执行意图必须进审批链，无兜底替代）
+	// 必须存在且锁定。消歧 target 不闭锁——闸门 2 对被禁分支跳过落 "*" 兜底已自洽
+	// （禁用=接受兜底语义，trace 留痕可查）；锁死它们会让「巡检 5 域禁 2 域」落空。
+	if err := closureLock(reg, &warns); err != nil {
 		return nil, nil, nil, nil, err
 	}
 
 	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries}
-	if _, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, &warns); err != nil {
+	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, &warns)
+	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	return reg, tbl, metas, warns, nil
+	reg.routing = built // Routing() 消费方（patrolFlow 域裁剪）与旧装配路径同语义
+	return reg, built, metas, warns, nil
 }
 
 // kwFirst 关键词首登记录（跨包冲突分层判定用）。
@@ -321,44 +324,19 @@ func autoGrantPrimary(reg *Registry, entries []*RouteEntry) {
 	}
 }
 
-// closureLock 引用闭包锁：硬规则 target 与全部消歧 target 必须存在且锁定；
-// 未显式锁定的自动闭锁+警告（数据迁移容错，语义="被引用即基座"）。
-func closureLock(reg *Registry, entries []*RouteEntry, disamb []DisambigRule, warns *[]string) error {
-	lock := func(target, why string) error {
-		def, ok := reg.Get(target)
-		if !ok {
-			return fmt.Errorf("引用闭包校验失败: %s 引用的 %s 未注册", why, target)
-		}
-		if !def.Locked() {
-			f := false
-			def.Pluggable = &f
-			*warns = append(*warns, fmt.Sprintf("引用闭包自动锁定 %s（被%s引用，未显式声明 pluggable:false）", target, why))
-		}
-		return nil
+// closureLock 引用闭包锁：硬规则 target 必须存在且锁定（处置/执行意图必须进审批链——
+// 平台治理结构，spec §2.1）。未显式声明 pluggable:false 的自动闭锁+警告（不 fail 装包）。
+func closureLock(reg *Registry, warns *[]string) error {
+	target := HardRuleTarget
+	def, ok := reg.Get(target)
+	if !ok {
+		return fmt.Errorf("引用闭包校验失败: 硬规则（处置/执行意图）引用的 %s 未注册（处置意图必须进审批链）", target)
 	}
-	if err := lock(HardRuleTarget, "硬规则（处置/执行意图）"); err != nil {
-		return err
+	if !def.Locked() {
+		f := false
+		def.Pluggable = &f
+		*warns = append(*warns, fmt.Sprintf("引用闭包自动锁定 %s（被硬规则引用，未显式声明 pluggable:false）", target))
 	}
-	for _, d := range disamb {
-		for _, r := range d.Rules {
-			if r.Target != "" {
-				if err := lock(r.Target, "消歧规则「"+d.Keyword+"」"); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	// P0 红线条目必须锁定（安全语义不静默弱化，spec §2.1）。
-	for _, e := range entries {
-		if e.RoutePriority != "P0" {
-			continue
-		}
-		def, ok := reg.Get(e.Slug)
-		if !ok || !def.Locked() {
-			return fmt.Errorf("P0 红线条目 %s 必须声明 pluggable: false（安全红线不插拔）", e.Slug)
-		}
-	}
-	_ = entries
 	return nil
 }
 

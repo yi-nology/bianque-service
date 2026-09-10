@@ -11,20 +11,30 @@ import (
 // Session 会话（一次运维交互，含多轮输入）。表 bq_session。
 // Phase① 一次会话对应一个案例：CaseID 由服务层生成（<MMDD>-<4rand>），环节/审批/事件共用。
 type Session struct {
-	ID           uint64    `json:"id,omitempty"`
-	SessionID    string    `json:"session_id,omitempty"`
-	CaseID       string    `gorm:"index" json:"case_id,omitempty"`
-	Owner        string    `gorm:"size:64" json:"owner,omitempty"`           // 认领副本（worker 拉起语义）
-	PendingInput string    `gorm:"type:text" json:"pending_input,omitempty"` // 待编排输入（dispatcher 认领后消费）
-	Entry        string    `gorm:"size:16" json:"entry,omitempty"`           // incident|patrol|query
-	Host         string    `json:"host,omitempty"`
-	Status       string    `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled
-	CurrentStep  string    `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
-	Title        string    `json:"title,omitempty"`
-	FinalReport  string    `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
-	TraceID      string    `json:"trace_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at,omitempty"`
+	ID           uint64 `json:"id,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
+	CaseID       string `gorm:"index" json:"case_id,omitempty"`
+	Owner        string `gorm:"size:64" json:"owner,omitempty"`           // 认领副本（worker 拉起语义）
+	PendingInput string `gorm:"type:text" json:"pending_input,omitempty"` // 待编排输入（dispatcher 认领后消费）
+	// PendingClarify 消歧澄清挂起态：上一轮路由反问的消歧关键词（如「审计」）。下一轮输入
+	// 先按该关键词的消歧规则做确定性分支匹配（澄清衔接），命中即直派、不赌语义面；空 = 无挂起。
+	PendingClarify string `gorm:"size:64" json:"pending_clarify,omitempty"`
+	Entry          string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
+	Host           string `json:"host,omitempty"`
+	Status         string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled
+	CurrentStep    string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
+	Title          string `json:"title,omitempty"`
+	FinalReport    string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	TraceID        string `json:"trace_id,omitempty"`
+
+	// LLM 用量汇总（C2 加速列：PublishUsage 收到 llm_usage 时同步累加；明细以 bq_event 事件流为准）。
+	PromptTokens     int64   `json:"prompt_tokens,omitempty"`
+	CompletionTokens int64   `json:"completion_tokens,omitempty"`
+	LLMCalls         int64   `json:"llm_calls,omitempty"`
+	CostUSD          float64 `json:"cost_usd,omitempty"` // 成本估算（conf llm.pricing 计价；未配价=0）
+
+	CreatedAt time.Time `json:"created_at,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
 }
 
 // CaseStep 案例环节（状态机节点；层级编排 = ParentStepID 树）。表 bq_case_step。
@@ -84,3 +94,14 @@ func (Session) TableName() string  { return "bq_session" }
 func (CaseStep) TableName() string { return "bq_case_step" }
 func (Approval) TableName() string { return "bq_approval" }
 func (Event) TableName() string    { return "bq_event" }
+
+// ExpertToggle 专家插拔开关（平台化：文件管定义、DB 管状态——spec §4）。表 bq_expert_toggle。
+// 包卸载后的残留行由 reload 漂移清理删除；重装同名包 = 重置为启用。
+type ExpertToggle struct {
+	Slug      string    `gorm:"primaryKey;size:128" json:"slug"`
+	Disabled  bool      `json:"disabled"`
+	UpdatedBy string    `gorm:"size:64" json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (ExpertToggle) TableName() string { return "bq_expert_toggle" }

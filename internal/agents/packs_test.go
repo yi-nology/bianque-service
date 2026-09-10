@@ -118,25 +118,36 @@ func TestLoadExpertsDisambigKeywordCrossPack(t *testing.T) {
 }
 
 func TestLoadExpertsClosureAutoLock(t *testing.T) {
-	// 消歧引用未显式锁定的 def：自动闭锁 + 警告（不 fail——引用即基座语义）。
+	// 硬规则 target（fault-diagnosis）未显式锁定 → 自动闭锁 + 警告（不 fail 装包）。
 	fs2 := packFS()
-	fs2["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: storage\nsymptoms: [磁盘满]\n")
-	reg, _, _, warns, err := LoadExperts(fs2, 5)
+	fs2["_shared/fault-diagnosis.yaml"] = mf("slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\n")
+	reg, _, _, warns, err := LoadExperts(fs2, 8)
 	if err != nil {
 		t.Fatalf("自动闭锁不应失败: %v", err)
 	}
-	d, _ := reg.Get("specialists/disk")
+	d, _ := reg.Get(HardRuleTarget)
 	if !d.Locked() {
-		t.Fatal("被消歧引用的 def 未自动闭锁")
+		t.Fatal("被硬规则引用的 def 未自动闭锁")
 	}
 	found := false
 	for _, w := range warns {
-		if strings.Contains(w, "specialists/disk") {
+		if strings.Contains(w, HardRuleTarget) {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatalf("自动闭锁未产生警告: %v", warns)
+	}
+	// 消歧 target 不闭锁（闸门 2 跳过落兜底已自洽）——disk 显式 false 之外，net 未被锁。
+	net, _ := reg.Get("specialists/net")
+	if net.Locked() {
+		t.Fatal("消歧 target 不应被闭包锁定（禁用=接受兜底语义）")
+	}
+	// P0 红线条目未锁定 → 校验失败。
+	fs3 := packFS()
+	fs3["_shared/security-guard.yaml"] = mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n")
+	if _, _, _, _, err := LoadExperts(fs3, 8); err == nil || !strings.Contains(err.Error(), "P0") {
+		t.Fatalf("P0 未锁定未拦截: %v", err)
 	}
 }
 

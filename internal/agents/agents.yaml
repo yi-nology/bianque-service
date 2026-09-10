@@ -1,8 +1,12 @@
 # bianque 路由注册表——唯一路由事实源（对齐《路由表设计规范》：路由数据与路由算法分离）。
-# 算法在 internal/engine/scheduler/intent.go（① 消歧 → ② 优先级 → ③ P6 分组兜底 → 降级自答）；本文件只放数据。
+# 算法在 internal/engine/scheduler/intent.go（决策链：硬规则 → 消歧 → P0 红线守门（确定性，
+# 先于 LLM）→ LLM → 优先级关键词 → P6 分组兜底 → 降级自答；全链路 tried/hit/miss 留痕进
+# intent_routed 事件 payload.trace，控制台渲染决策树）；本文件只放数据。
 # 新增专家三步：① defs/**.yaml 注册 agent ② 本文件登记路由条目 ③ ops-scheduler.dispatch_allow 开权限边；
 #   全程无需改 intent.go——启动校验（routing.go，校验矩阵）保证登记/权限配错即启动失败。
-# 词汇纪律：route_keywords 禁裸泛词（P6 条目机器 lint）；消歧关键词不重复登记为路由关键词（约定，消歧层先行）。
+# 词汇纪律：route_keywords 禁裸泛词（P6 条目机器 lint）；消歧关键词不重复登记为路由关键词（约定，消歧层先行）；
+#   消歧上下文词表优先 context_from_symptoms 派生（专家 symptoms+route_keywords 加载期展开），显式 context 仅作补充；
+#   全部词表命中走否定守门（agents.KeywordHit：「磁盘没有问题」「不要执行」不命中）。
 # bianque 扩展字段：want_plan_keywords（命中即带方案意图，进故障链方案环节）；route_desc（LLM 路由描述覆盖）。
 
 # ── 消歧规则（第一层·二阶匹配，优先级最高）：命中 keyword 后按 rules 顺序取 context 与输入交集非空者；
@@ -21,7 +25,17 @@ disambiguation:
 
   - keyword: 检查
     rules:
-      - { context: [安全, 合规, 等保, CIS, 基线, 暴力破解, 弱口令], target: specialists/security-assistant, note: 安全检查 }
+      # 安全分支派生自 security-assistant（含 入侵/漏洞/后门类 symptoms+route_keywords）——
+      # 实弹 2026-09-10：「疑似被入侵，帮我检查一下」曾因本分支无「入侵」而落 "*" 兜底巡检，
+      # P0 守门（排在消歧后）永远没机会。派生让安全词汇与 P0 条目自动同源。
+      - { context_from_symptoms: specialists/security-assistant, context: [安全, 合规, 等保, CIS, 基线], target: specialists/security-assistant, note: 安全检查 }
+      # 域内检查：明确域词 → 对应专家单域检查，不再落 5 路全量巡检（2026-09-09 复盘：
+      # 「检查磁盘空间分布」曾因 "*" 兜底整场巡检，248k tok 换一份 IO 报告）。
+      # 词表 context_from_symptoms 派生自各专家条目（symptoms+route_keywords 加载期展开）——
+      # 专家补症状词时消歧自动跟上，不再双份维护；context 显式词仅作派生覆盖不到的补充。
+      - { context_from_symptoms: specialists/io-analysis, context: [空间, 容量, 存储, 挂载, inode], target: specialists/io-analysis, note: IO/存储域内检查 }
+      - { context_from_symptoms: specialists/memory-analysis, context: [NUMA], target: specialists/memory-analysis, note: 内存域内检查 }
+      - { context_from_symptoms: specialists/network-analysis, target: specialists/network-analysis, note: 网络域内检查 }
       - { context: [资源, 服务, 硬件, 健康, 状态, 巡检], target: workflow/system-patrol, note: 例行巡检 }
       - { context: ["*"], target: workflow/system-patrol, note: 默认归巡检 }
 
@@ -44,6 +58,9 @@ agents:
   - slug: workflow/system-patrol
     route_priority: P1
     route_keywords: [巡检, 健康, 体检, 变更前, 变更后, 巡检报告]
+    # route_desc 引导 LLM 面（实弹：负载曲线查询被 LLM 以"健康检查指标"理由判进巡检，
+    # 全量 5 域采集纯浪费）：明确本入口是全身体检，单项查询让给 ask-ops。
+    route_desc: 全面多域例行体检（CPU/内存/IO/网络/安全并行采集）与变更前后对比；单项指标或单一资源的问题不进本入口（单项即时事实走 ask-ops 快速问答）
     domain: [巡检, 健康检查, 变更前后]
     symptoms: [巡检, 健康, 变更前, 变更后]
 
@@ -119,7 +136,7 @@ agents:
     route_group: status_query
     domain: [现状查询, 事实查询]
     route_keywords: [什么配置, 内存够不够, 磁盘够不够, 现在状态, 当前负载, 磁盘使用, cpu使用率, 内存使用率, 端口占用]
-    symptoms: [使用率, 占用, 多少, 够不够, 什么配置, 现在状态, 当前负载, 进程数, 版本]
+    symptoms: [使用率, 占用, 多少, 够不够, 什么配置, 现在状态, 当前负载, 负载, 进程数, 版本]
     route_desc: 查询单项即时事实（如：现在负载多少、磁盘还剩多少空间、装的什么版本）——单一维度的快速问答，不需要多维度体检
 
   - slug: specialists/memory-analysis

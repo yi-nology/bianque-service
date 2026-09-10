@@ -1,0 +1,13 @@
+# 公开资料调研（LLM）：P5 概念类兜底——web_search 内置工具检索公开资料并带源作答。
+# 治理：只读检索面，无任何主机工具；websearch.base_url 未配置时调度器不派发本节点
+# （概念类走引导话术降级，不产生环节与 LLM 调用）。
+slug: platform/websearch
+name: 公开资料调研Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 8
+prompt_file: platform/websearch.md
+tools: []              # 检索工具由引擎内置注入（search.Searxng.AsTool）；未配置检索后端时本节点不被派发
+dispatch_allow: []

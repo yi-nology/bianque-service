@@ -28,6 +28,7 @@ const (
 	EventIntentRouted      = "intent_routed"
 	EventDispatchDenied    = "dispatch_denied"
 	EventStepStarted       = "step_started"
+	EventStepFinished      = "step_finished"
 	EventReportValidated   = "report_validated"
 	EventReportViolation   = "report_violation"
 	EventApprovalRequested = "approval_requested"
@@ -44,6 +45,15 @@ const (
 	EventToolCall   = "tool_call"
 	EventToolResult = "tool_result"
 	EventLLMUsage   = "llm_usage"
+
+	// 用户输入事件（多轮对话的用户侧留痕）：创建/注入时由 SessionSvc 经调度器出口发布，
+	// 时间线可见，同时是下一轮对话历史（ListEventsByType）的数据源。
+	EventUserInput = "user_input"
+
+	// 平台化插拔审计事件（spec §4 操作审计）：无会话归属的系统级事件——启停/重载
+	// 的操作者/时间/slug 落台账，与决策树留痕同一套台账哲学。
+	EventExpertToggled   = "expert_toggled"
+	EventExpertsReloaded = "experts_reloaded"
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

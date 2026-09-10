@@ -3,16 +3,17 @@ package repo
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // notFoundf 构造 404 业务错误（ekit BizError，handler 层 mw.Fail 直接按 HTTPCode 落 404）。
@@ -78,6 +79,50 @@ func SetSessionFinalReport(ctx context.Context, db *gorm.DB, sessionID, report s
 		Update("final_report", report).Error
 }
 
+// QueueSessionInput 运行中注入排队：pending_input 原子追加（并发注入不互相覆盖；
+// SQLite/PG 的 || 串接同语义）。fromStatuses 非空时作状态守卫——与编排终态收敛竞态时
+// 零行返回 false，调用方按新状态重判。输入在下一轮认领时消费（ClearSessionPendingInput）。
+func QueueSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string, fromStatuses []string) (bool, error) {
+	q := db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID)
+	if len(fromStatuses) > 0 {
+		q = q.Where("status IN ?", fromStatuses)
+	}
+	res := q.Update("pending_input", gorm.Expr(
+		"CASE WHEN pending_input = '' OR pending_input IS NULL THEN ? ELSE pending_input || ? || ? END",
+		text, "\n", text))
+	return res.RowsAffected > 0, res.Error
+}
+
+// ClearSessionPendingInput 消费待编排输入（HandleTask 认领迁移成功后调用）：
+// 输入已随参数进入本轮编排，不清列会让收尾的自动续跑把本轮输入误判为新增补充。
+func ClearSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("pending_input", "").Error
+}
+
+// SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。
+// 跨轮澄清衔接：上一轮路由反问的关键词存这里，下一轮输入先按它做确定性分支匹配。
+func SetSessionPendingClarify(ctx context.Context, db *gorm.DB, sessionID, keyword string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("pending_clarify", keyword).Error
+}
+
+// AddSessionUsage 会话用量汇总列累加（C2；调度进程是唯一写方）。gorm.Expr 原子自增，
+// faultChain 并行专家并发 UPDATE 同一行由 PG/SQLite 行锁排队串行化。costUSD 为按
+// conf llm.pricing 计价的单次成本（未配价=0）。
+func AddSessionUsage(ctx context.Context, db *gorm.DB, sessionID string, prompt, completion int64, costUSD float64) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{
+			"prompt_tokens":     gorm.Expr("prompt_tokens + ?", prompt),
+			"completion_tokens": gorm.Expr("completion_tokens + ?", completion),
+			"llm_calls":         gorm.Expr("llm_calls + ?", 1),
+			"cost_usd":          gorm.Expr("cost_usd + ?", costUSD),
+		}).Error
+}
+
 // ─── CaseStep ───
 
 // CreateStep 插入环节。
@@ -97,10 +142,12 @@ func GetStep(ctx context.Context, db *gorm.DB, id uint64) (*model.CaseStep, erro
 
 // ListStepsBySession 会话全部环节（seq 排序）。
 func ListStepsBySession(ctx context.Context, db *gorm.DB, sessionID string) ([]model.CaseStep, error) {
-	// 唯一调用方是 API 会话详情——report_json 是控制台"本步结果"展示面，其余大字段不取。
+	// 唯一调用方是 API 会话详情——report_json 是控制台"本步结果"展示面；
+	// parent/seq/depth/起止时间是控制台调用树与耗时展示的数据源（spec 2026-09-09 决策 5）。
 	var out []model.CaseStep
 	err := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Select("id", "agent_slug", "step_type", "status", "error", "report_json").
+		Select("id", "parent_step_id", "seq", "depth", "agent_slug", "step_type", "status",
+			"error", "report_json", "started_at", "finished_at").
 		Where("session_id = ?", sessionID).Order("seq ASC, id ASC").
 		Find(&out).Error
 	return out, err
@@ -163,6 +210,9 @@ func GetApproval(ctx context.Context, db *gorm.DB, approvalID string) (*model.Ap
 }
 
 // DecideApproval 条件决策（§5.3 并发守卫）：仅 pending 可迁移。
+// approve（带 tokenHash）强制未过期——服务层检查与并发窗口双保险，过期单放行是
+// deny by default 红线洞（超时定时器重启即丢、Sweep 周期窗口内 pending 行仍在）。
+// reject 不签 token，对过期单恒允许（安全方向的显式操作）。
 // 返回 false = 竞态失败（他方已决策/已过期，调用方回 409）。
 func DecideApproval(ctx context.Context, db *gorm.DB, approvalID, status, decidedBy, note, tokenHash string) (bool, error) {
 	now := time.Now()
@@ -175,9 +225,12 @@ func DecideApproval(ctx context.Context, db *gorm.DB, approvalID, status, decide
 	if tokenHash != "" {
 		updates["decide_token_hash"] = tokenHash
 	}
-	res := db.WithContext(ctx).Model(&model.Approval{}).
-		Where("approval_id = ? AND status = ?", approvalID, "pending").
-		Updates(updates)
+	q := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("approval_id = ? AND status = ?", approvalID, "pending")
+	if tokenHash != "" {
+		q = q.Where("expires_at > ?", now)
+	}
+	res := q.Updates(updates)
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -217,17 +270,44 @@ func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit i
 
 // LastEventAt 会话最近一条事件时间（无事件返回零值）。恢复扫描以事件静默判"编排已死"：
 // 活跃编排即便长步骤期间无状态写入，reasoning/tool_call/执行进度事件也在持续产生。
-// 用 NullTime 承接 NULL——双方言安全（PG 无 '0000-00-00' 字面量，硬编码哨兵日期会在
-// cluster 模式直接报错）。
+// SQLite 聚合函数绕过驱动的时间转换，MAX(created_at) 以字符串返回——直接 Scan *time.Time
+// 会 unsupported Scan（实弹 2026-09-10：恢复循环因此永远 continue 跳过，搁浅会话永不
+// 回收）。Raw+Row 按 driver.Value 原样承接（PG=time.Time，SQLite glebarez=string），
+// 双方言同构。
 func LastEventAt(ctx context.Context, db *gorm.DB, sessionID string) (time.Time, error) {
-	var last sql.NullTime
-	err := db.WithContext(ctx).Model(&model.Event{}).
-		Select("MAX(created_at)").
-		Where("session_id = ?", sessionID).Scan(&last).Error
-	if err != nil || !last.Valid {
+	var last any
+	err := db.WithContext(ctx).Raw(
+		"SELECT MAX(created_at) FROM "+model.Event{}.TableName()+" WHERE session_id = ?",
+		sessionID,
+	).Row().Scan(&last)
+	if err != nil || last == nil {
 		return time.Time{}, err
 	}
-	return last.Time, nil
+	switch v := last.(type) {
+	case time.Time:
+		return v, nil
+	case string:
+		return parseEventTime(v)
+	case []byte:
+		return parseEventTime(string(v))
+	default:
+		return time.Time{}, fmt.Errorf("LastEventAt: 未知的 MAX(created_at) 类型 %T", last)
+	}
+}
+
+func parseEventTime(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999-07:00", // GORM/glebarez 写入形如 2026-09-10 01:12:09.79612+08:00
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		time.RFC3339Nano,
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("LastEventAt: 无法解析事件时间 %q", s)
 }
 
 // LatestApprovalForSession 会话最近一张审批单（无单据返回 404 业务错误）。
@@ -295,6 +375,21 @@ func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint
 	return out, err
 }
 
+// ListEventsByType 最近 limit 条指定类型事件（id 升序返回；多轮对话历史构建用，
+// DESC 取尾再反转——ASC+Limit 只会拿到最早的 N 条）。
+func ListEventsByType(ctx context.Context, db *gorm.DB, sessionID, typ string, limit int) ([]model.Event, error) {
+	var out []model.Event
+	err := db.WithContext(ctx).Where("session_id = ? AND type = ?", sessionID, typ).
+		Order("id DESC").Limit(limit).Find(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
 // ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
 // SELECT created 且未认领/本副本认领 的会话 → 条件 UPDATE 打 owner 标记。
 // 方言中立：先 SELECT 后逐行条件 UPDATE（SQLite/PG 同语义），HandleTask 的
@@ -319,19 +414,26 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 	return claimed, nil
 }
 
-// SessionSummary 会话列表 API 的摘要投影——仅 4 列，避免拖 final_report/pending_input 大字段。
+// SessionSummary 会话列表 API 的摘要投影——避免拖 final_report/pending_input 大字段；
+// 用量三列与成本估算供列表页摘要展示。
 type SessionSummary struct {
-	SessionID string `json:"session_id"`
-	CaseID    string `json:"case_id"`
-	Status    string `json:"status"`
-	Title     string `json:"title"`
+	SessionID        string  `json:"session_id"`
+	CaseID           string  `json:"case_id"`
+	Status           string  `json:"status"`
+	Title            string  `json:"title"`
+	Host             string  `json:"host"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	LLMCalls         int64   `json:"llm_calls"`
+	CostUSD          float64 `json:"cost_usd"`
 }
 
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧）。
 func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int) ([]SessionSummary, error) {
 	var out []SessionSummary
 	err := db.WithContext(ctx).Model(&model.Session{}).
-		Select("session_id", "case_id", "status", "title").
+		Select("session_id", "case_id", "status", "title", "host",
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd").
 		Order("id DESC").Limit(limit).
 		Find(&out).Error
 	return out, err
@@ -349,4 +451,30 @@ func MustPayload(v any) json.RawMessage {
 		data, _ = json.Marshal(map[string]string{"error": fmt.Sprintf("marshal payload: %v", err)})
 	}
 	return data
+}
+
+// ─── ExpertToggle（平台化：专家插拔状态，spec §4）───
+
+// ListExpertToggles 全量插拔行。
+func ListExpertToggles(ctx context.Context, db *gorm.DB) ([]model.ExpertToggle, error) {
+	var out []model.ExpertToggle
+	err := db.WithContext(ctx).Find(&out).Error
+	return out, err
+}
+
+// UpsertExpertToggle 双方言 upsert（slug 冲突则更新状态/操作者/时间）。
+func UpsertExpertToggle(ctx context.Context, db *gorm.DB, t *model.ExpertToggle) error {
+	return db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "slug"}},
+		DoUpdates: clause.AssignmentColumns([]string{"disabled", "updated_by", "updated_at"}),
+	}).Create(t).Error
+}
+
+// DeleteExpertTogglesNotIn 漂移清理：包卸载后残留的 toggle 行（重装同名包即重置启用）。
+func DeleteExpertTogglesNotIn(ctx context.Context, db *gorm.DB, slugs []string) error {
+	q := db.WithContext(ctx).Where("1=1")
+	if len(slugs) > 0 {
+		q = q.Where("slug NOT IN ?", slugs)
+	}
+	return q.Delete(&model.ExpertToggle{}).Error
 }

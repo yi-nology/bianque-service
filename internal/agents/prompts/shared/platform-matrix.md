@@ -15,7 +15,7 @@
 
 ## 平台判定步骤（上机第一步）
 
-1. 优先采用 `ask-ops_get_system_inventory` 返回的结构化 `platform` 字段（distro_id/pretty_name/version/variant/family，family ∈ rpm|debian|unknown）；无该字段时再 `cat /etc/os-release` 自查，辅助 `uname -r`，麒麟可加 `nkvers`。
+1. 优先采用 `get_system_inventory` 返回的结构化 `platform` 字段（distro_id/pretty_name/version/variant/family，family ∈ rpm|debian|unknown）；无该字段时再 `cat /etc/os-release` 自查，辅助 `uname -r`，麒麟可加 `nkvers`。
 2. 未命中上表时按 ID_LIKE / platform.family 分族兜底（debian→apt；rhel/fedora/suse→yum/dnf），并在报告中标注「未验证平台，按族口径处理」。
 3. 报告中记录「目标平台：<PRETTY_NAME>」（symptom 首句或 evidence 均可），后续判读与建议都以此为口径。
 

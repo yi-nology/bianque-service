@@ -102,6 +102,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host string) (*mo
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {
 		return nil, err
 	}
+	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, false) // 用户侧留痕（时间线 + 下一轮历史）
 	return sess, nil
 }
 
@@ -178,7 +179,9 @@ func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session,
 	return sess, steps, nil
 }
 
-// InjectInput 多轮注入：终态会话接受新输入（续跑新一轮）；运行中返回冲突。
+// InjectInput 多轮注入：终态会话重置为 created 续跑新一轮；运行中（created/running/
+// waiting_approval）排队挂到 pending_input，本轮成功收尾后由 HandleTask 自动续跑下一轮。
+// 两种路径都发 user_input 事件——时间线用户侧留痕 + 下一轮对话历史（dialogueHistory）数据源。
 func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string) (*model.Session, error) {
 	if text == "" {
 		return nil, fmt.Errorf("text 必填")
@@ -186,19 +189,39 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string) (*
 	if len(text) > maxInputLen {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", maxInputLen))
 	}
-	sess, err := repo.GetSession(ctx, s.db, sessionID)
-	if err != nil {
-		return nil, err
+	// 状态在读写间隙可能被编排收敛（running→succeeded 等），两个状态集合恰补全值域：
+	// 一路零行就按新状态重判一次，两轮后仍落空再报冲突（正常调度节奏下不可达）。
+	for i := 0; i < 2; i++ {
+		sess, err := repo.GetSession(ctx, s.db, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		switch sess.Status {
+		case "succeeded", "failed", "cancelled":
+			// 终态续跑：直接以新输入开新一轮（pending_input 覆写，遗留排队作废）。
+			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
+			// 「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认会话。
+			if err := s.db.WithContext(ctx).Model(&model.Session{}).
+				Where("session_id = ? AND status IN ?", sessionID, []string{"succeeded", "failed", "cancelled"}).
+				Updates(map[string]any{"status": "created", "pending_input": text, "owner": ""}).Error; err != nil {
+				return nil, err
+			}
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false)
+			return repo.GetSession(ctx, s.db, sessionID)
+		default:
+			ok, err := repo.QueueSessionInput(ctx, s.db, sessionID, text,
+				[]string{"created", "running", "waiting_approval"})
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				s.sched.PublishUserInput(sessionID, sess.CaseID, text, true)
+				return repo.GetSession(ctx, s.db, sessionID)
+			}
+			// 恰好收敛进终态：重读后走终态续跑分支。
+		}
 	}
-	if sess.Status != "succeeded" && sess.Status != "failed" && sess.Status != "cancelled" {
-		return nil, ekiterrors.NewConflictError(fmt.Sprintf("会话运行中（status=%s），暂不接受注入", sess.Status))
-	}
-	if err := s.db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ? AND status IN ?", sessionID, []string{"succeeded", "failed", "cancelled"}).
-		Updates(map[string]any{"status": "created", "title": strutil.Truncate(text, 80), "pending_input": text, "owner": ""}).Error; err != nil {
-		return nil, err
-	}
-	return repo.GetSession(ctx, s.db, sessionID)
+	return nil, ekiterrors.NewConflictError("会话状态连续变化，请刷新后重试")
 }
 
 // ReportByCase 案例最终报告（Markdown）。

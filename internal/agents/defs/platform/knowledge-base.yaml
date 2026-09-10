@@ -1,4 +1,5 @@
-# 知识库（LLM）：RAGFlow 检索判读；KB_API_KEY 未配置时如实降级。
+# 知识库（LLM）：本机知识库检索判读（内置 search_knowledge 工具，agentkit rag.Local TF-IDF）；
+# 库不可用时如实降级标"知识库无匹配"。
 slug: platform/knowledge-base
 name: 知识库维护Agent
 layer: support

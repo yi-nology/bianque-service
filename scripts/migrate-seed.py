@@ -76,7 +76,7 @@ for ref in SHARED_DEFS[1:]:
 
 # 3) 领域包专家目录：agent.yaml = def + 路由条目合并；prompt 迁移 + 共享段路径改写
 # 只装可随包卸载的领域内容；SHARED_DEFS 里的平台级 def 已在上面进 _shared/。
-LOCKED = {"specialists/security-assistant"}  # P0 安全红线显式锁定；其余缺省 true
+LOCKED = {"specialists/security-assistant", "workflow/system-patrol"}  # P0 红线 + OS 包招牌 P1 入口显式锁定
 count = 0
 for f in sorted((AG / "defs").rglob("*.yaml")):
     rel = f.relative_to(AG / "defs")

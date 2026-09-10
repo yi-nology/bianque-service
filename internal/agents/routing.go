@@ -231,6 +231,9 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, warns *
 		if rank <= 5 && def.Kind == KindStub {
 			return nil, fmt.Errorf("路由表校验失败: P0-P5 不得路由 stub 专家: %s（kind=stub）", e.Slug)
 		}
+		if e.RoutePriority == "P0" && !def.Locked() {
+			return nil, fmt.Errorf("路由表校验失败: P0 红线条目 %s 必须声明 pluggable: false（安全红线不插拔）", e.Slug)
+		}
 		if e.RouteGroup == "" {
 			e.RouteGroup = "-" // 流程层条目可不分组（规范：flow 层 route_group "-"）
 		}

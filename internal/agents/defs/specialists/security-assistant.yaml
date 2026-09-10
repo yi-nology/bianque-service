@@ -1,5 +1,5 @@
 # 安全检测（LLM）：只读采集 + 检测判读；无任何处置（manage_*）工具。
-# Phase① 仅 2 个 skill + 复用 ask-ops 安全采集面；Phase② 平移 security-assistant MCP 与全部 13 skill。
+# 4 个 security-* skill 全文静态注入 + security-assistant MCP 只读采集面（11 工具；collect_storage 未授予，存储面归 IO 专家）。
 slug: specialists/security-assistant
 name: 安全检测Agent
 layer: expert

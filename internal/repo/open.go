@@ -43,5 +43,6 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 		&model.CaseStep{},
 		&model.Approval{},
 		&model.Event{},
+		&model.ExpertToggle{},
 	)
 }

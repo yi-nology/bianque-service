@@ -18,6 +18,7 @@ dispatch_allow:
   - platform/terminal-assistant
   - platform/script-assistant
   - platform/report-assistant
+  - platform/websearch
   - compliance/change-control
   - specialists/security-assistant
   - specialists/memory-analysis

@@ -11,10 +11,7 @@ import (
 )
 
 func TestPromptIncludesConcatenated(t *testing.T) {
-	reg, err := agents.LoadFS(8)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reg := loadSeed(t, 8)
 	p, err := reg.Prompt("platform/script-assistant")
 	if err != nil {
 		t.Fatal(err)

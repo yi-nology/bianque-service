@@ -187,13 +187,22 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	if err != nil {
 		return false, err
 	}
+	// deny by default 红线：过期单不得批准——超时撤销定时器重启即丢、Sweep 周期有窗口，
+	// 期间 pending 行仍在，若放行 approve 就是"策略上应被超时拒绝的变更照常执行"。
+	// 顺手把行收敛成 expired（补事件/唤醒 waiter），reject 是安全方向恒允许。
+	if decision == "approved" && !a.ExpiresAt.After(time.Now()) {
+		s.expireOne(ctx, approvalID)
+		return false, ekiterrors.NewConflictError("审批单已超时过期（deny by default），不可批准；可重新发起方案")
+	}
 	token, tokenHash := "", ""
 	if decision == "approved" {
 		// L4 双确认：首次批准只记 L4FirstAt 并保持 pending，等待携带正确短语的第二次批准。
+		// 短语本身经审批详情公开（前端按 request_type 自拼），错误提示不得回显正确短语——
+		// 否则自动重试读到答案回填，双确认对任何脚本退化为形同虚设。
 		if a.RiskLevel >= 4 {
 			if a.L4FirstAt == nil {
 				if confirmPhrase != l4Phrase(a.RequestType) {
-					return false, ekiterrors.NewBadRequestError(fmt.Sprintf("L4 高危变更需二次确认：请携带短语 %q 再次提交", l4Phrase(a.RequestType)))
+					return false, ekiterrors.NewBadRequestError("L4 高危变更需二次确认：请携带确认短语（见审批详情）再次提交")
 				}
 				if uerr := s.db.WithContext(ctx).Model(&model.Approval{}).
 					Where("approval_id = ? AND status = ? AND l4_first_at IS NULL", approvalID, "pending").

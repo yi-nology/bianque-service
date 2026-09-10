@@ -1,47 +1,99 @@
-// Package skills 技能资产加载（PHASE1_PLAN §8）：SKILL.md go:embed + 按 name 注入。
+// Package skills 技能资产加载（PHASE1_PLAN §8）：领域包内 SKILL.md + 按 name 注入。
+// 平台化（spec 2026-09-10）：技能资产外置于 experts FS——`<包>/skills/<名>/SKILL.md`
+// （包自带）与 `_shared/skills/<名>/SKILL.md`（平台共享），名字全局唯一；专家 agent.yaml
+// 的 skills 列表跨包自由引用（引用存在性由 agents.LoadExperts 校验）。
 // Phase① 采用静态注入（系统提示追加全文）；Phase② 接 agentkit skill 的 use_skill 决策式加载。
 package skills
 
 import (
-	"embed"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 )
 
-//go:embed library/*/SKILL.md
-var libraryFS embed.FS
-
-// Library 技能库（只读）。
-type Library struct {
-	byName map[string]string
+// SkillMeta 技能元数据（SKILL.md frontmatter，名册展示用）。
+type SkillMeta struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
-// Load 扫描 library/<name>/SKILL.md 构建技能库。
-func Load() (*Library, error) {
-	lib := &Library{byName: map[string]string{}}
-	err := fs.WalkDir(libraryFS, "library", func(p string, d fs.DirEntry, err error) error {
+// Library 技能库（只读；内容 + 元数据）。
+type Library struct {
+	byName map[string]string
+	metas  map[string]SkillMeta
+}
+
+// LoadFromFS 扫描领域包 FS 构建技能库：`_shared/skills/<名>/SKILL.md`（平台共享）与
+// `<包>/skills/<名>/SKILL.md`（包自带）。名字取目录名，全局唯一。
+func LoadFromFS(fsys fs.FS) (*Library, error) {
+	lib := &Library{byName: map[string]string{}, metas: map[string]SkillMeta{}}
+	collect := func(prefix string) error {
+		sub, err := fs.ReadDir(fsys, prefix)
 		if err != nil {
-			return err
+			return nil // 目录不存在=无技能，合法
 		}
-		if d.IsDir() || !strings.HasSuffix(p, "SKILL.md") {
-			return nil
+		for _, d := range sub {
+			if !d.IsDir() {
+				continue
+			}
+			name := d.Name()
+			p := path.Join(prefix, name, "SKILL.md")
+			data, err := fs.ReadFile(fsys, p)
+			if err != nil {
+				continue // 缺 SKILL.md 的目录不认作技能
+			}
+			if _, dup := lib.byName[name]; dup {
+				return fmt.Errorf("技能名重复: %s（%s）", name, p)
+			}
+			lib.byName[name] = string(data)
+			lib.metas[name] = parseFrontmatter(name, string(data))
 		}
-		data, err := libraryFS.ReadFile(p)
-		if err != nil {
-			return fmt.Errorf("读取 %s: %w", p, err)
-		}
-		parts := strings.Split(p, "/")
-		if len(parts) < 3 {
-			return nil
-		}
-		lib.byName[parts[1]] = string(data)
 		return nil
-	})
+	}
+	if err := collect(path.Join("_shared", "skills")); err != nil {
+		return nil, err
+	}
+	dirs, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
 	}
+	for _, d := range dirs {
+		if !d.IsDir() || strings.HasPrefix(d.Name(), "_") {
+			continue
+		}
+		if err := collect(path.Join(d.Name(), "skills")); err != nil {
+			return nil, err
+		}
+	}
 	return lib, nil
+}
+
+// parseFrontmatter 极简 frontmatter 解析（name/description 两键，行式 key: value）。
+func parseFrontmatter(name, content string) SkillMeta {
+	meta := SkillMeta{Name: name}
+	if !strings.HasPrefix(content, "---") {
+		return meta
+	}
+	body := content[3:]
+	if i := strings.Index(body, "---"); i >= 0 {
+		for _, line := range strings.Split(body[:i], "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+			if !ok {
+				continue
+			}
+			v = strings.TrimSpace(v)
+			switch strings.TrimSpace(k) {
+			case "name":
+				if v != "" {
+					meta.Name = v
+				}
+			case "description":
+				meta.Description = v
+			}
+		}
+	}
+	return meta
 }
 
 // Get 取技能全文。
@@ -51,6 +103,23 @@ func (l *Library) Get(name string) (string, bool) {
 	}
 	s, ok := l.byName[name]
 	return s, ok
+}
+
+// Has 技能是否存在。
+func (l *Library) Has(name string) bool {
+	if l == nil {
+		return false
+	}
+	_, ok := l.byName[name]
+	return ok
+}
+
+// Describe 技能元数据（名册展示；未知名字返回仅含名字的零值）。
+func (l *Library) Describe(name string) SkillMeta {
+	if l == nil {
+		return SkillMeta{Name: name}
+	}
+	return l.metas[name]
 }
 
 // Names 全部技能名。

@@ -3,14 +3,19 @@
 // 用旧快照跑完，新意图即时用新快照。
 package agents
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
+)
 
 // Snapshot 引擎可热替换的只读切片。
 type Snapshot struct {
-	Reg   *Registry
-	Table *RoutingTable
-	Plug  *Plugboard
-	Metas []PackMeta
+	Reg    *Registry
+	Table  *RoutingTable
+	Plug   *Plugboard
+	Metas  []PackMeta
+	Skills *skills.Library // 技能库（reload 随包热替换；nil=无技能）
 }
 
 // SnapshotStore 全局唯一快照持有点。

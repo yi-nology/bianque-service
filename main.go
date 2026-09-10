@@ -153,6 +153,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err := seedExperts(cfg.Experts.Dir, log); err != nil {
 		return fmt.Errorf("seed 专家包落盘失败: %w", err)
 	}
+	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）
+	skillLib, err := skills.LoadFromFS(os.DirFS(cfg.Experts.Dir))
+	if err != nil {
+		return fmt.Errorf("技能库加载失败: %w", err)
+	}
 	packWarns, err := func() ([]string, error) {
 		reg, tbl, metas, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
 		if err != nil {
@@ -170,7 +175,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 		_ = repo.DeleteExpertTogglesNotIn(rootCtx, db, reg.Slugs())
-		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas,
+		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: skillLib,
 			Plug: agents.NewPlugboard(reg.Slugs(), disabled)})
 		return warns, nil
 	}()
@@ -219,10 +224,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /
 	// approval_svc.emit），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
-	skillLib, err := skills.Load()
-	if err != nil {
-		return fmt.Errorf("技能库加载失败: %w", err)
-	}
 	scriptValidate, err := enginetools.NewScriptValidate()
 	if err != nil {
 		return fmt.Errorf("script_validate 装配失败: %w", err)
@@ -309,7 +310,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 	ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
-		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
+		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithBuiltinTools(builtin)
 		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
 		if err != nil {
 			return err

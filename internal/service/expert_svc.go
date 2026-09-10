@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 )
@@ -42,6 +43,7 @@ type ExpertRow struct {
 	Enabled       bool
 	Locked        bool
 	Extras        map[string]string
+	Skills        []skills.SkillMeta // 专家引用的技能（名字+描述；agent.yaml skills 跨包自由组合）
 }
 
 // ExpertSvc 专家插拔服务。
@@ -76,6 +78,9 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, error) {	s
 			Slug: slug, Name: def.Name, Pack: snap.Reg.PackOf(slug),
 			Layer: def.Layer, Kind: def.Kind, Enabled: snap.Plug.Enabled(slug), Locked: def.Locked(),
 			Extras: def.Extras,
+		}
+		for _, sn := range def.Skills {
+			row.Skills = append(row.Skills, snap.Skills.Describe(sn))
 		}
 		if e, ok := snap.Table.BySlug(slug); ok {
 			row.Priority, row.Group = e.RoutePriority, e.RouteGroup

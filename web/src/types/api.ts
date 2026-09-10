@@ -119,6 +119,12 @@ export interface ExpertView {
   enabled: boolean;
   locked: boolean; // 基座锁定（启停接口 403）
   extras?: Record<string, string>; // ui.yaml extra_fields（卡片增强）
+  skills?: ExpertSkillView[]; // 引用的技能（跨包自由组合）
+}
+
+export interface ExpertSkillView {
+  name: string;
+  description: string;
 }
 
 export interface ListExpertsResult {

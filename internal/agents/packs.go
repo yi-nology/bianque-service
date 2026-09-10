@@ -124,6 +124,20 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	reg.assets = fsys
 	reg.packOf = packOf
 
+	// 技能引用校验（spec 技能解耦）：def.Skills 引用的技能必须存在于包内/_shared 技能库；
+	// 跨包引用合法（全局唯一名字空间），悬挂=失败（reload 400 旧视图继续）。
+	skillNames, err := collectSkillNames(fsys)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	for _, def := range defs {
+		for _, sn := range def.Skills {
+			if _, ok := skillNames[sn]; !ok {
+				return nil, nil, nil, nil, fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, sn, sn)
+			}
+		}
+	}
+
 	// kind=llm 的 prompt 及其 includes 必须存在（缺失=启动失败；路径已被逃逸校验约束在包内）。
 	for _, slug := range reg.Slugs() {
 		def, _ := reg.Get(slug)
@@ -184,6 +198,9 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	}
 	for _, d := range subDirs {
 		if !d.IsDir() {
+			continue
+		}
+		if d.Name() == "skills" { // 包内技能资产目录（<包>/skills/<名>/SKILL.md），非专家
 			continue
 		}
 		baseDir := path.Join(pack, d.Name())
@@ -353,6 +370,53 @@ func closureLock(reg *Registry, warns *[]string) error {
 		}
 	}
 	return nil
+}
+
+// collectSkillNames 收集领域包 FS 中全部技能名（<...>/skills/<名>/SKILL.md；名=目录名，
+// 全局唯一）。与 skills.LoadFromFS 同一扫描契约——这里只做引用存在性校验，内容加载在
+// skills 包（agents 不依赖 skills 包，避免构建耦合）。
+func collectSkillNames(fsys fs.FS) (map[string]bool, error) {
+	out := map[string]bool{}
+	dup := func(name, p string) error {
+		return fmt.Errorf("技能名重复: %s（%s）", name, p)
+	}
+	collect := func(prefix string) error {
+		sub, err := fs.ReadDir(fsys, prefix)
+		if err != nil {
+			return nil // 目录不存在=无技能，合法
+		}
+		for _, d := range sub {
+			if !d.IsDir() {
+				continue
+			}
+			name := d.Name()
+			p := path.Join(prefix, name, "SKILL.md")
+			if _, err := fs.Stat(fsys, p); err != nil {
+				continue // 缺 SKILL.md 的目录不认作技能
+			}
+			if _, exists := out[name]; exists {
+				return dup(name, p)
+			}
+			out[name] = true
+		}
+		return nil
+	}
+	if err := collect(path.Join("_shared", "skills")); err != nil {
+		return nil, err
+	}
+	dirs, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range dirs {
+		if !d.IsDir() || strings.HasPrefix(d.Name(), "_") {
+			continue
+		}
+		if err := collect(path.Join(d.Name(), "skills")); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // readYAML 读取并解析 YAML 文件的泛型小工具。

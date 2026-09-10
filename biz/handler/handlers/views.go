@@ -104,6 +104,10 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 	if r.Extras == nil {
 		r.Extras = map[string]string{}
 	}
+	skillViews := make([]*handlers.ExpertSkillView, 0, len(r.Skills))
+	for _, m := range r.Skills {
+		skillViews = append(skillViews, &handlers.ExpertSkillView{Name: m.Name, Description: m.Description})
+	}
 	return &handlers.ExpertView{
 		Slug:          r.Slug,
 		Name:          r.Name,
@@ -119,5 +123,6 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		Enabled:       r.Enabled,
 		Locked:        r.Locked,
 		Extras:        r.Extras,
+		Skills:        skillViews,
 	}
 }

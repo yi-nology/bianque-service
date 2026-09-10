@@ -63,6 +63,17 @@ function ExpertCardInner({ expert, onToggle }: { expert: ExpertView; onToggle: (
           路由词：{expert.route_keywords.join(' / ')}
         </Typography.Text>
       )}
+      {(expert.skills?.length ?? 0) > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
+          {expert.skills!.map((sk) => (
+            <Tooltip key={sk.name} title={sk.description || sk.name}>
+              <Tag color="geekblue" style={{ marginRight: 0, fontSize: 11 }}>
+                ⚡{sk.name}
+              </Tag>
+            </Tooltip>
+          ))}
+        </div>
+      )}
       {Object.entries(expert.extras ?? {}).map(([k, v]) => (
         <Typography.Text key={k} type="secondary" style={{ fontSize: 11, display: 'block' }}>
           {k}：{v}

@@ -169,6 +169,12 @@ struct ExpertView {
     12: bool enabled              (api.json="enabled")
     13: bool locked               (api.json="locked")          // 基座锁定（页面 403）
     14: map<string, string> extras (api.json="extras")         // ui.yaml extra_fields（卡片增强）
+    15: list<ExpertSkillView> skills (api.json="skills")       // 引用的技能（名字+描述，跨包自由组合）
+}
+
+struct ExpertSkillView {
+    1: string name        (api.json="name")
+    2: string description (api.json="description")
 }
 
 struct ListExpertsView {

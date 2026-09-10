@@ -1,14 +1,14 @@
 ---
 name: log-analyzer-diag
-description: 日志深度分析诊断 playbook。指导 log-analyzer agent 用 ask-ops_get_logs 采集日志（按级别/时间/服务过滤），进行日志筛选与人工判读、结果融合。
+description: 日志深度分析诊断 playbook。指导 log-analyzer agent 用 get_logs 采集日志（按级别/时间/服务过滤），进行日志筛选与人工判读、结果融合。
 ---
 
 ## 数据来源
 
-日志采集统一走 **platform/ask-ops 的 `ask-ops_get_logs` 工具**（MCP，非本机 bash）：
+日志采集统一走 **ask-ops MCP 的 `get_logs` 工具**（非本机 bash）：
 
 ```
-ask-ops_get_logs(host, service="", level="err", since="1 hour ago")
+get_logs(host, service="", level="err", since="1 hour ago")
 ```
 
 - `host`：目标主机（未指定默认本机 localhost）
@@ -45,7 +45,7 @@ ask-ops_get_logs(host, service="", level="err", since="1 hour ago")
 2. 有错误但证据不足 → confidence=medium
    根因标"基于日志推断"，靠证据行解读
 3. 无 err 日志 且 用户坚持有问题 → confidence=low
-   建议：扩大时间范围（since 拉长）/换服务/换级别重查（均在 `ask-ops_get_logs` 参数内重试）
+   建议：扩大时间范围（since 拉长）/换服务/换级别重查（均在 `get_logs` 参数内重试）
 ```
 
 ## 复用约束

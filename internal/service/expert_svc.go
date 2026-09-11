@@ -294,6 +294,17 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 		}
 	}
 	warns = append(warns, providesDupWarn(skillLib)...)
+	// 技能级 requires_config（集成平面 P2）：声明类型缺 enabled 实例 → 警告（复用凭证检查器）。
+	if s.credCheck != nil {
+		for _, n := range skillLib.Names() {
+			meta := skillLib.Describe(n)
+			for _, typ := range meta.RequiresConfig {
+				if len(s.credCheck([]string{typ})) > 0 {
+					warns = append(warns, fmt.Sprintf("技能 %s requires_config 类型 %q 无 enabled 实例", n, typ))
+				}
+			}
+		}
+	}
 	warns = append(warns, reconcileToolContracts(reg, skillLib, manifests, s.mcpConf())...)
 	// 漂移清理：卸载包残留的 toggle 行（重装同名包 = 重置启用，spec §4）。
 	if err := repo.DeleteExpertTogglesNotIn(ctx, s.db, reg.Slugs()); err != nil {

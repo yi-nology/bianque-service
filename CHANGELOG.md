@@ -3,6 +3,19 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-11 · 批次十四：集成平面（配置中心化）一期
+
+背景：用户提出把配置管理从「凭据」泛化为「集成」（ssh/k8s/rag/s3/jumpserver...，skill/mcp/专家声明依赖 xxx 配置）。评审结论：合理且 70% 机制现成——凭证平面本质是类型化集成配置引擎，本期做升维+产品化+首批扩展。边界共识：插件化的是类型声明与实例管理，运行时消费点仍是代码；「RAG 版本选择」是服务指向而非部署编排。
+
+### Added
+- **类型 category 分组（P1）**：CredentialType `metadata.category: credential|connection|service`（缺省 connection）；配置中心页按分组筛选（Segmented）+ 卡片分类 Tag；导航「凭证」更名「配置」。
+- **HTTP 探测型 test（P2）**：TestSpec 新增 `http: {url, expect_status, body_contains, insecure_skip_verify}`（引擎直连，不依赖 MCP server）；`when` 前置守卫（同 files 语义，字段为空=不适用，TestResult.skipped）；expect_status 缺省 any=任意响应即可达（自建服务根路径常 403/301）。SkipByWhen 导出复用。
+- **skill 级 `requires_config`（P2，跨仓库）**：agentkit skill frontmatter 新增字段（LibMeta+解析+写回保留）；bianque reload 警告「技能 X requires_config 类型 Y 无 enabled 实例」（复用凭证检查器）。**go.mod 暂用本地 replace（../lacus/agentkit），agentkit 打标 v0.9.3 后须撤除**。
+- **首批服务类类型（P3）**：`rag`（mode enum local/remote+base_url/api_key/topk，local 时 test 自动 skipped；env 注入 KB_BASE_URL/KB_API_KEY/BQ_RAG_TOPK 喂 knowledge-base server）、`s3`（endpoint/region/bucket/AK/SK+可达探活）、`jumpserver`（url/token+健康探活）。消费点边界：rag=knowledge-base 指向（已通）、s3/jumpserver=配置管理+探活闭环，行为随特性落地。
+
+### 验证
+- e2e 全量 **143/143**（新增 P26 http 探测+skipped 守卫、P27 category 分组、P28 skill 级前提警告闭环）；agentkit skill 包测试通过；console 构建通过。
+
 ## [Phase③] - 2026-09-11 · 批次十三：通用件沉淀 agentkit v0.9.2（框架回填）
 
 背景：完整版契约批次（A–F）落地后，按「生产项目提炼」定位把平台通用件回填 agentkit（v0.9.2 已打标推送，commit a4f0eb3），bianque 转为消费框架单一源，消除 v0.9.0 抽取后双实现的漂移面。

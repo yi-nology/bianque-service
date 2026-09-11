@@ -170,7 +170,7 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 		for _, fs := range t.Spec.Inject.Files {
 			content := ""
 			if fs.ContentFrom != "" {
-				if skipByWhen(fs.When, fields) {
+				if SkipByWhen(fs.When, fields) {
 					continue
 				}
 				content = fields[fs.ContentFrom]
@@ -346,7 +346,7 @@ func perInstanceTemplate(tpl string) bool {
 	return strings.Contains(strings.ReplaceAll(tpl, "${staging_dir}", ""), "${")
 }
 
-func skipByWhen(when string, fields map[string]string) bool {
+func SkipByWhen(when string, fields map[string]string) bool {
 	if when == "" {
 		return false
 	}

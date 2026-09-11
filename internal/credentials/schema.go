@@ -33,6 +33,15 @@ type TypeName struct {
 	Name     string `yaml:"name"`
 	Title    string `yaml:"title"`
 	Maturity string `yaml:"maturity"` // 对齐领域包词表：experimental|stable|frozen|deprecated
+	Category string `yaml:"category"` // 配置中心分组：credential(凭据)|connection(连接)|service(服务)；缺省 connection
+}
+
+// Category 分组（缺省 connection）。
+func (t *CredentialType) Category() string {
+	if t.Metadata.Category == "" {
+		return "connection"
+	}
+	return t.Metadata.Category
 }
 
 // FieldDef 字段定义：控制台动态表单与引擎校验的单一事实源。
@@ -49,13 +58,24 @@ type FieldDef struct {
 	Mask        string   `yaml:"mask"`     // hidden（缺省）| fingerprint
 }
 
-// TestSpec 连通性测试声明：委托给某个 MCP 工具，取信封内层 JSON 一层路径比较。
+// HTTPTestSpec HTTP 探测型测试（集成平面 P2）：不依赖 MCP server，引擎直接探测。
+type HTTPTestSpec struct {
+	URL          string `yaml:"url"`                  // ${name}/${field}/${staging_dir} 插值
+	ExpectStatus string `yaml:"expect_status"`        // 缺省 any=收到任意 HTTP 响应即可达；或逗号分隔如 "200,301"
+	BodyContains string `yaml:"body_contains"`        // 可选：响应体子串
+	InsecureSkip bool   `yaml:"insecure_skip_verify"` // 自签证书场景
+}
+
+// TestSpec 连通性测试声明：MCP 工具委托（tool）或 HTTP 探测（http）二选一；
+// When 可选前置守卫（同 files 的 "<field> != ”" 形态，字段为空=该实例不适用测试）。
 type TestSpec struct {
 	Server       string            `yaml:"server"`
 	Tool         string            `yaml:"tool"`
 	Args         map[string]string `yaml:"args"` // ${name}/${field} 插值
 	SuccessPath  string            `yaml:"success_path"`
 	SuccessValue string            `yaml:"success_value"`
+	HTTP         *HTTPTestSpec     `yaml:"http"`
+	When         string            `yaml:"when"`
 }
 
 // FileSpec staging 文件条目：ContentFrom 空=由 renderer 生成（每类型至多一个）。
@@ -94,9 +114,16 @@ type CredentialType struct {
 	Spec       TypeSpec `yaml:"spec"`
 }
 
-// Testable 是否声明了可执行的连通性测试。
+// Testable 是否声明了可执行的连通性测试（MCP 工具委托或 HTTP 探测任一）。
 func (t *CredentialType) Testable() bool {
-	return t.Spec.Test != nil && t.Spec.Test.Server != "" && t.Spec.Test.Tool != ""
+	ts := t.Spec.Test
+	if ts == nil {
+		return false
+	}
+	if ts.Server != "" && ts.Tool != "" {
+		return true
+	}
+	return ts.HTTP != nil && ts.HTTP.URL != ""
 }
 
 // Validate 校验矩阵（spec §4.3）。allNames=已解析类型名全集（ref 引用检查，Registry 两轮加载后传入）；
@@ -170,11 +197,16 @@ func (t *CredentialType) Validate(allNames map[string]bool, renderers map[string
 		}
 	}
 	if ts := t.Spec.Test; ts != nil {
-		if ts.Server == "" || ts.Tool == "" {
-			errf("test 声明缺 server/tool")
+		toolForm := ts.Server != "" && ts.Tool != ""
+		httpForm := ts.HTTP != nil && ts.HTTP.URL != ""
+		if !toolForm && !httpForm {
+			errf("test 需声明 server/tool（委托）或 http.url（探测）二者之一")
 		}
-		if ts.SuccessPath == "" {
-			errf("test 缺 success_path")
+		if toolForm && ts.SuccessPath == "" {
+			errf("tool 型 test 缺 success_path")
+		}
+		if ts.When != "" && !strings.Contains(ts.When, " != ") {
+			errf("test when 非法（仅支持 \"<field> != ''\"）")
 		}
 	}
 	return errs

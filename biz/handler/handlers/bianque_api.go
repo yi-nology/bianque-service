@@ -647,6 +647,7 @@ func ListCredentialTypes(ctx context.Context, c *app.RequestContext) {
 		}
 		resp.Types = append(resp.Types, &handlers.CredentialTypeView{
 			Name: t.Name, Title: t.Title, Maturity: t.Maturity, Fields: flds, Testable: t.Testable,
+			Category: t.Category,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -768,7 +769,7 @@ func TestCredential(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &handlers.CredentialTestView{
-		Supported: res.Supported, Ok: res.OK, Reason: res.Reason, LatencyMs: res.LatencyMS,
+		Supported: res.Supported, Skipped: res.Skipped, Ok: res.OK, Reason: res.Reason, LatencyMs: res.LatencyMS,
 	})
 }
 

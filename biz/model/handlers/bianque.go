@@ -14007,6 +14007,8 @@ type CredentialTypeView struct {
 	Maturity string          `thrift:"maturity,3" form:"maturity" json:"maturity" query:"maturity"`
 	Fields   []*FieldDefView `thrift:"fields,4,default,list<FieldDefView>" form:"fields" json:"fields" query:"fields"`
 	Testable bool            `thrift:"testable,5" form:"testable" json:"testable" query:"testable"`
+	// credential|connection|service（配置中心分组）
+	Category string `thrift:"category,6" form:"category" json:"category" query:"category"`
 }
 
 func NewCredentialTypeView() *CredentialTypeView {
@@ -14036,12 +14038,17 @@ func (p *CredentialTypeView) GetTestable() (v bool) {
 	return p.Testable
 }
 
+func (p *CredentialTypeView) GetCategory() (v string) {
+	return p.Category
+}
+
 var fieldIDToName_CredentialTypeView = map[int16]string{
 	1: "name",
 	2: "title",
 	3: "maturity",
 	4: "fields",
 	5: "testable",
+	6: "category",
 }
 
 func (p *CredentialTypeView) Read(iprot thrift.TProtocol) (err error) {
@@ -14098,6 +14105,14 @@ func (p *CredentialTypeView) Read(iprot thrift.TProtocol) (err error) {
 		case 5:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -14199,6 +14214,17 @@ func (p *CredentialTypeView) ReadField5(iprot thrift.TProtocol) error {
 	p.Testable = _field
 	return nil
 }
+func (p *CredentialTypeView) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Category = _field
+	return nil
+}
 
 func (p *CredentialTypeView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -14224,6 +14250,10 @@ func (p *CredentialTypeView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField5(oprot); err != nil {
 			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
 			goto WriteFieldError
 		}
 	}
@@ -14335,6 +14365,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *CredentialTypeView) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("category", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Category); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
 }
 
 func (p *CredentialTypeView) String() string {
@@ -17231,10 +17278,12 @@ func (p *TestCredentialReq) String() string {
 
 type CredentialTestView struct {
 	// 类型未声明测试=false
-	Supported bool   `thrift:"supported,1" form:"supported" json:"supported" query:"supported"`
-	Ok        bool   `thrift:"ok,2" form:"ok" json:"ok" query:"ok"`
-	Reason    string `thrift:"reason,3" form:"reason" json:"reason" query:"reason"`
-	LatencyMs int64  `thrift:"latency_ms,4" form:"latency_ms" json:"latency_ms" query:"latency_ms"`
+	Supported bool `thrift:"supported,1" form:"supported" json:"supported" query:"supported"`
+	// 前置守卫不满足（如 mode=local）
+	Skipped   bool   `thrift:"skipped,2" form:"skipped" json:"skipped" query:"skipped"`
+	Ok        bool   `thrift:"ok,3" form:"ok" json:"ok" query:"ok"`
+	Reason    string `thrift:"reason,4" form:"reason" json:"reason" query:"reason"`
+	LatencyMs int64  `thrift:"latency_ms,5" form:"latency_ms" json:"latency_ms" query:"latency_ms"`
 }
 
 func NewCredentialTestView() *CredentialTestView {
@@ -17246,6 +17295,10 @@ func (p *CredentialTestView) InitDefault() {
 
 func (p *CredentialTestView) GetSupported() (v bool) {
 	return p.Supported
+}
+
+func (p *CredentialTestView) GetSkipped() (v bool) {
+	return p.Skipped
 }
 
 func (p *CredentialTestView) GetOk() (v bool) {
@@ -17262,9 +17315,10 @@ func (p *CredentialTestView) GetLatencyMs() (v int64) {
 
 var fieldIDToName_CredentialTestView = map[int16]string{
 	1: "supported",
-	2: "ok",
-	3: "reason",
-	4: "latency_ms",
+	2: "skipped",
+	3: "ok",
+	4: "reason",
+	5: "latency_ms",
 }
 
 func (p *CredentialTestView) Read(iprot thrift.TProtocol) (err error) {
@@ -17303,7 +17357,7 @@ func (p *CredentialTestView) Read(iprot thrift.TProtocol) (err error) {
 				goto SkipFieldError
 			}
 		case 3:
-			if fieldTypeId == thrift.STRING {
+			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
@@ -17311,8 +17365,16 @@ func (p *CredentialTestView) Read(iprot thrift.TProtocol) (err error) {
 				goto SkipFieldError
 			}
 		case 4:
-			if fieldTypeId == thrift.I64 {
+			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -17366,10 +17428,21 @@ func (p *CredentialTestView) ReadField2(iprot thrift.TProtocol) error {
 	} else {
 		_field = v
 	}
-	p.Ok = _field
+	p.Skipped = _field
 	return nil
 }
 func (p *CredentialTestView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Ok = _field
+	return nil
+}
+func (p *CredentialTestView) ReadField4(iprot thrift.TProtocol) error {
 
 	var _field string
 	if v, err := iprot.ReadString(); err != nil {
@@ -17380,7 +17453,7 @@ func (p *CredentialTestView) ReadField3(iprot thrift.TProtocol) error {
 	p.Reason = _field
 	return nil
 }
-func (p *CredentialTestView) ReadField4(iprot thrift.TProtocol) error {
+func (p *CredentialTestView) ReadField5(iprot thrift.TProtocol) error {
 
 	var _field int64
 	if v, err := iprot.ReadI64(); err != nil {
@@ -17412,6 +17485,10 @@ func (p *CredentialTestView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -17450,10 +17527,10 @@ WriteFieldEndError:
 }
 
 func (p *CredentialTestView) writeField2(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("ok", thrift.BOOL, 2); err != nil {
+	if err = oprot.WriteFieldBegin("skipped", thrift.BOOL, 2); err != nil {
 		goto WriteFieldBeginError
 	}
-	if err := oprot.WriteBool(p.Ok); err != nil {
+	if err := oprot.WriteBool(p.Skipped); err != nil {
 		return err
 	}
 	if err = oprot.WriteFieldEnd(); err != nil {
@@ -17467,10 +17544,10 @@ WriteFieldEndError:
 }
 
 func (p *CredentialTestView) writeField3(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("reason", thrift.STRING, 3); err != nil {
+	if err = oprot.WriteFieldBegin("ok", thrift.BOOL, 3); err != nil {
 		goto WriteFieldBeginError
 	}
-	if err := oprot.WriteString(p.Reason); err != nil {
+	if err := oprot.WriteBool(p.Ok); err != nil {
 		return err
 	}
 	if err = oprot.WriteFieldEnd(); err != nil {
@@ -17484,10 +17561,10 @@ WriteFieldEndError:
 }
 
 func (p *CredentialTestView) writeField4(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("latency_ms", thrift.I64, 4); err != nil {
+	if err = oprot.WriteFieldBegin("reason", thrift.STRING, 4); err != nil {
 		goto WriteFieldBeginError
 	}
-	if err := oprot.WriteI64(p.LatencyMs); err != nil {
+	if err := oprot.WriteString(p.Reason); err != nil {
 		return err
 	}
 	if err = oprot.WriteFieldEnd(); err != nil {
@@ -17498,6 +17575,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *CredentialTestView) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("latency_ms", thrift.I64, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.LatencyMs); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *CredentialTestView) String() string {

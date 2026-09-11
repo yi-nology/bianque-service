@@ -4,9 +4,13 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +33,7 @@ type TypeMeta struct {
 	Name     string                 `json:"name"`
 	Title    string                 `json:"title"`
 	Maturity string                 `json:"maturity"`
+	Category string                 `json:"category"` // credential(凭据)|connection(连接)|service(服务)
 	Fields   []credentials.FieldDef `json:"fields"`
 	Testable bool                   `json:"testable"`
 }
@@ -49,9 +54,11 @@ type CredentialRow struct {
 	UsedByPacks    []string          `json:"used_by_packs"`  // requires_credentials 引用该类型的领域包
 }
 
-// TestResult 连通性测试结论：Supported=false 表示类型未声明测试；设施不可用 ≠ 凭证坏（spec §8）。
+// TestResult 连通性测试结论：Supported=false 表示类型未声明测试；Skipped=true 表示
+// 前置守卫不满足（如 mode=local 无远程端点）；设施不可用 ≠ 凭证坏（spec §8）。
 type TestResult struct {
 	Supported bool   `json:"supported"`
+	Skipped   bool   `json:"skipped"`
 	OK        bool   `json:"ok"`
 	Reason    string `json:"reason"`
 	LatencyMS int64  `json:"latency_ms"`
@@ -135,7 +142,7 @@ func (s *CredentialSvc) Types(ctx context.Context) []TypeMeta {
 	for _, t := range s.reg.List() {
 		out = append(out, TypeMeta{
 			Name: t.Metadata.Name, Title: t.Metadata.Title, Maturity: t.Metadata.Maturity,
-			Fields: t.Spec.Fields, Testable: t.Testable(),
+			Category: t.Category(), Fields: t.Spec.Fields, Testable: t.Testable(),
 		})
 	}
 	return out
@@ -256,6 +263,9 @@ func (s *CredentialSvc) Test(ctx context.Context, name, operator string) (TestRe
 	if !t.Testable() {
 		return TestResult{Supported: false}, nil
 	}
+	if skipped := t.Spec.Test.When != "" && credentials.SkipByWhen(t.Spec.Test.When, s.fieldsOf(ctx, row)); skipped {
+		return TestResult{Supported: true, Skipped: true, Reason: "前置字段未填（该实例不适用此测试）"}, nil
+	}
 	res := s.runTest(ctx, row, t)
 	// 结果落 last_test_* + 留痕（设施不可用同样留痕——运维需要知道“为什么测不了”）
 	now := time.Now()
@@ -269,9 +279,21 @@ func (s *CredentialSvc) Test(ctx context.Context, name, operator string) (TestRe
 	return res, nil
 }
 
+// fieldsOf 解密字段集（Test 前置守卫用；失败返回空表——守卫按未填处理走 skipped）。
+func (s *CredentialSvc) fieldsOf(ctx context.Context, row *model.Credential) map[string]string {
+	fields, err := s.store.DecryptFields(ctx, row)
+	if err != nil {
+		return map[string]string{}
+	}
+	return fields
+}
+
 // runTest 经既有 Pool 调测试工具（照 HostSvc.Probe 范式；pool nil/建连失败/工具缺失全部降级）。
 func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *credentials.CredentialType) TestResult {
 	ts := t.Spec.Test
+	if ts.HTTP != nil {
+		return s.runHTTPTest(ctx, row, ts)
+	}
 	if s.pool == nil {
 		return TestResult{Supported: true, Reason: "测试工具不可用: MCP 未装配"}
 	}
@@ -432,6 +454,59 @@ func summarize(m map[string]any) string {
 		return string(b)
 	}
 	return fmt.Sprintf("%d 个字段", len(m))
+}
+
+// runHTTPTest HTTP 探测型测试（集成平面 P2）：不依赖 MCP，引擎直连。
+// expect_status 缺省 any=收到任意 HTTP 响应即视为可达（自建服务根路径常 403/301）。
+func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, ts *credentials.TestSpec) TestResult {
+	h := ts.HTTP
+	start := time.Now()
+	res := TestResult{Supported: true}
+	fields, err := s.store.DecryptFields(ctx, row)
+	if err != nil {
+		res.Reason = err.Error()
+		return res
+	}
+	url := credentials.Interpolate(h.URL, row.Name, fields, "")
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		res.Reason = "探测 URL 非法: " + err.Error()
+		return res
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if h.InsecureSkip {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
+	}
+	resp, err := (&http.Client{Transport: transport, Timeout: 10 * time.Second}).Do(req)
+	res.LatencyMS = time.Since(start).Milliseconds()
+	if err != nil {
+		res.Reason = "探测不可达: " + err.Error()
+		return res
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	res.Reason = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	if h.ExpectStatus != "" && h.ExpectStatus != "any" {
+		want := false
+		for _, code := range strings.Split(h.ExpectStatus, ",") {
+			if strconv.Itoa(resp.StatusCode) == strings.TrimSpace(code) {
+				want = true
+				break
+			}
+		}
+		if !want {
+			return res
+		}
+	}
+	if h.BodyContains != "" && !strings.Contains(string(body), h.BodyContains) {
+		res.Reason = "响应体不含期望子串"
+		return res
+	}
+	res.OK = true
+	res.Reason = ""
+	return res
 }
 
 // marshalArgs 测试工具入参序列化。

@@ -1,11 +1,18 @@
 // 凭证管理页（凭证平面，spec 2026-09-11 §11）：实例卡片（掩码视图/启停/测试/删除）
 // + 按类型 schema 动态表单 + 审计轨迹。
 // 语义提醒：凭证在 MCP server 进程启动时装载（staging-at-boot），修改需重启生效。
-import { App as AntApp, Alert, Button, Card, Empty, Modal, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Alert, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as credApi from '../../api/credentials';
 import type { AuditItemView, CredentialTypeView, CredentialView } from '../../types/api';
+
+// 配置中心分组标签（集成平面：凭据/连接/服务）。
+const CATEGORY_LABEL: Record<string, string> = {
+  credential: '凭据',
+  connection: '连接',
+  service: '服务',
+};
 import { MaturityTag } from '../shared/MaturityTag';
 import { CredentialFormModal } from './CredentialFormModal';
 
@@ -20,6 +27,11 @@ export function CredentialsView() {
   const [pickOpen, setPickOpen] = useState(false);
   const [formType, setFormType] = useState<CredentialTypeView | null>(null);
   const [editing, setEditing] = useState<CredentialView | undefined>(undefined);
+  // 配置中心分组筛选（凭据/连接/服务；全部=不过滤）
+  const [catFilter, setCatFilter] = useState<string>('all');
+
+  const categoryOf = (r: CredentialView) => types.find((t) => t.name === r.type)?.category ?? 'connection';
+  const visibleRows = catFilter === 'all' ? rows : rows.filter((r) => categoryOf(r) === catFilter);
 
   const fetchList = () => {
     setLoading(true);
@@ -100,6 +112,7 @@ export function CredentialsView() {
       .testCredential(r.name)
       .then((res) => {
         if (!res.supported) message.info('该类型暂不支持自动测试');
+        else if (res.skipped) message.info('该实例不适用此测试（如 mode=local）');
         else if (res.ok) message.success(`连通正常（${res.latency_ms}ms）`);
         else message.warning(`未连通：${res.reason ?? '未知原因'}`);
         fetchList();
@@ -153,7 +166,7 @@ export function CredentialsView() {
         <Alert
           type="info"
           showIcon
-          message="凭证加密存储于平台（AES-256-GCM），任何接口不回传明文；装载发生在 MCP server 启动时，修改后需重启生效。SSH 凭证实例名须与目标机别名一致。"
+          message="配置中心（集成平面）：凭据/连接/服务类集成配置，密文字段加密存储（AES-256-GCM）、任何接口不回传明文；装载发生在 MCP server 启动时（ssh 类可用「resync」免重启），修改后需重启生效。SSH 实例名须与目标机别名一致。"
         />
         <Space>
           <Button
@@ -167,16 +180,26 @@ export function CredentialsView() {
           <Button icon={<ReloadOutlined />} onClick={() => { fetchList(); fetchAudit(); }}>
             刷新
           </Button>
+          <Segmented
+            value={catFilter}
+            onChange={(v) => setCatFilter(v as string)}
+            options={[
+              { label: `全部 ${rows.length}`, value: 'all' },
+              { label: '凭据', value: 'credential' },
+              { label: '连接', value: 'connection' },
+              { label: '服务', value: 'service' },
+            ]}
+          />
         </Space>
         <Spin spinning={loading}>
           <Tabs
             items={[
               {
                 key: 'instances',
-                label: `实例（${rows.length}）`,
+                label: `实例（${visibleRows.length}${catFilter === 'all' ? '' : ' / ' + rows.length}）`,
                 children: (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 8 }}>
-                    {rows.map((r) => {
+                    {visibleRows.map((r) => {
                       const t = typeOf(r.type);
                       const staged = r.staged_servers ?? [];
                       return (
@@ -187,6 +210,7 @@ export function CredentialsView() {
                             <Space size={6}>
                               <b>{r.name}</b>
                               <Tag color="blue">{r.type}</Tag>
+                              <Tag>{CATEGORY_LABEL[categoryOf(r)] ?? categoryOf(r)}</Tag>
                               {t && <MaturityTag maturity={t.maturity} />}
                             </Space>
                           }
@@ -308,6 +332,7 @@ export function CredentialsView() {
 
 function TestTag({ ok, has, reason }: { ok?: boolean; has?: boolean; reason?: string }) {
   if (!has) return <Tag>未测试</Tag>;
+  if (reason && reason.includes('前置字段未填')) return <Tag title={reason}>不适用</Tag>;
   return (
     <Tag color={ok ? 'green' : 'red'} title={reason}>
       {ok ? '连通正常' : '未连通'}

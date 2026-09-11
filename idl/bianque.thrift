@@ -359,6 +359,7 @@ struct CredentialTypeView {
     3: string maturity (api.json="maturity")
     4: list<FieldDefView> fields (api.json="fields")
     5: bool testable   (api.json="testable")
+    6: string category (api.json="category") // credential|connection|service（配置中心分组）
 }
 
 struct CredentialView {
@@ -429,9 +430,10 @@ struct TestCredentialReq {
 
 struct CredentialTestView {
     1: bool supported (api.json="supported") // 类型未声明测试=false
-    2: bool ok        (api.json="ok")
-    3: string reason  (api.json="reason")
-    4: i64 latency_ms (api.json="latency_ms")
+    2: bool skipped   (api.json="skipped")   // 前置守卫不满足（如 mode=local）
+    3: bool ok        (api.json="ok")
+    4: string reason  (api.json="reason")
+    5: i64 latency_ms (api.json="latency_ms")
 }
 
 struct ListAuditReq {

@@ -251,6 +251,7 @@ export interface CredentialTypeView {
   name: string;
   title: string;
   maturity?: string;
+  category?: 'credential' | 'connection' | 'service' | string; // 配置中心分组
   fields: FieldDefView[];
   testable: boolean;
 }
@@ -281,6 +282,7 @@ export interface ListCredentialsResult {
 
 export interface CredentialTestResult {
   supported: boolean; // 类型未声明测试=false
+  skipped?: boolean; // 前置守卫不满足（如 mode=local）
   ok: boolean;
   reason?: string;
   latency_ms?: number;

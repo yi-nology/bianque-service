@@ -53,7 +53,7 @@ export function AppHeader({
             { label: '专家', value: 'experts' },
             { label: '技能', value: 'skills' },
             { label: 'MCP', value: 'mcp' },
-            { label: '凭证', value: 'credentials' },
+            { label: '配置', value: 'credentials' },
             { label: '插件', value: 'plugins' },
           ]}
         />

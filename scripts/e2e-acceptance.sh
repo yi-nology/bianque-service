@@ -797,6 +797,60 @@ for c in d['credentials']:
         print(','.join(c.get('used_by_packs') or []))" 2>/dev/null)
 [ "$UB" = "demo-credpack" ] && pass "P23 used_by_packs 血缘" || fail "P23 used_by 异常: $UB"
 
+# P26-P28 集成平面扩展：http 探测 / skipped / category / skill 级 requires_config
+# P26 jumpserver（http 探测）：指向 bianque 自身，任意响应即可达
+JS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d "{\"name\":\"e2e-jms\",\"type\":\"jumpserver\",\"fields\":{\"url\":\"$BASE\"}}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['name'])" 2>/dev/null)
+[ "$JS" = "e2e-jms" ] && pass "P26 jumpserver 实例创建" || fail "P26 创建失败: $JS"
+JT=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-jms"}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['supported'],d['skipped'],d['ok'])" 2>/dev/null)
+[ "$JT" = "True False True" ] && pass "P26 http 探测型测试（引擎直连可达）" || fail "P26 探测异常: $JT"
+# rag mode=local 无 base_url → skipped
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"e2e-rag","type":"rag","fields":{"mode":"local"}}' > /dev/null
+RT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-rag"}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['supported'],d['skipped'])" 2>/dev/null)
+[ "$RT" = "True True" ] && pass "P26 rag local 守卫跳过（skipped）" || fail "P26 skipped 语义异常: $RT"
+
+# P27 category 分组（连接/服务）
+CT2=$(curl -s -m 5 "$BASE/api/v1/credential-types" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+cats={t['name']:t.get('category') for t in d['types']}
+print('OK' if cats.get('ssh')=='connection' and cats.get('jumpserver')=='service' and cats.get('rag')=='service' else 'BAD:'+json.dumps(cats))" 2>/dev/null)
+[ "$CT2" = "OK" ] && pass "P27 类型 category 分组" || fail "P27 category 异常: $CT2"
+
+# P28 skill 级 requires_config：demo-credpack 技能声明 s3（无实例）→ 警告；录实例 → 消除
+mkdir -p experts/demo-credpack/skills/s3-check
+cat > experts/demo-credpack/skills/s3-check/SKILL.md <<'YAML'
+---
+name: s3-check
+description: 演示技能：需要 s3 配置
+mode: static
+version: 0.1.0
+requires_config: [s3]
+---
+演示正文
+YAML
+cat >> experts/demo-credpack/demo/agent.yaml <<'YAML'
+skills: [s3-check]
+YAML
+RL3=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+echo "$RL3" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ws=' '.join(d.get('warnings') or [])
+assert 'requires_config' in ws and 's3' in ws, 'warnings=' + ws
+print('P28-warn')" 2>/dev/null | grep -q "P28-warn" && pass "P28 skill requires_config 缺实例 → 警告" || fail "P28 应有 s3 前提警告: $RL3"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"e2e-s3","type":"s3","fields":{"endpoint":"http://127.0.0.1:1"}}' > /dev/null
+RL4=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+echo "$RL4" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ws=' '.join(d.get('warnings') or [])
+assert 'requires_config' not in ws, 'warnings=' + ws
+print('P28-clean')" 2>/dev/null | grep -q "P28-clean" && pass "P28 录 s3 实例后警告消除" || fail "P28 警告应消除: $RL4"
+# 清理 P26-P28 夹具
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-jms"}' > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-rag"}' > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-s3"}' > /dev/null
+
 # 清理：删包+reload+删实例（类型随包卸载热消失）
 rm -rf experts/demo-credpack
 curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null

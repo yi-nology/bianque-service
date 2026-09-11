@@ -205,3 +205,6 @@ require (
 	modernc.org/memory v1.5.0 // indirect
 	modernc.org/sqlite v1.23.1 // indirect
 )
+
+// 本地集成平面开发：agentkit requires_config 未打标，CI 前需 tag v0.9.3 并撤除本行
+replace git.enjoye.top/enjoydream/agentkit => ../lacus/agentkit

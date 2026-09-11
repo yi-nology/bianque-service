@@ -175,3 +175,53 @@ func _setmcpenabledMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getlineageMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listauditMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listcredentialtypesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _credentialsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listcredentialsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createcredentialMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deletecredentialMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setcredentialenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _testcredentialMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatecredentialMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

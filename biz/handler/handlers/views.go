@@ -5,6 +5,7 @@ import (
 	"time"
 
 	handlers "git.enjoye.top/enjoydream/bianque/biz/model/handlers"
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
@@ -105,8 +106,33 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		r.Extras = map[string]string{}
 	}
 	skillViews := make([]*handlers.ExpertSkillView, 0, len(r.Skills))
+	refOf := func(name string) (agents.SkillRef, bool) {
+		for _, ref := range r.SkillRefs {
+			if ref.Name == name {
+				return ref, true
+			}
+		}
+		return agents.SkillRef{}, false
+	}
 	for _, m := range r.Skills {
-		skillViews = append(skillViews, &handlers.ExpertSkillView{Name: m.Name, Description: m.Description})
+		view := &handlers.ExpertSkillView{
+			Name: m.Name, Description: m.Description,
+			Version: m.Version, Maturity: m.Maturity,
+			Provides: m.Provides,
+		}
+		if view.Provides == nil {
+			view.Provides = []string{}
+		}
+		// 文件基座约束随行下发（页面契约清单；挂摘覆盖的技能名可能不在基座，无约束）。
+		if ref, ok := refOf(m.Name); ok {
+			view.VersionRequired = ref.Version
+			view.Optional = ref.Optional
+		}
+		skillViews = append(skillViews, view)
+	}
+	grants := r.Grants
+	if grants == nil {
+		grants = []string{}
 	}
 	return &handlers.ExpertView{
 		Slug:          r.Slug,
@@ -126,5 +152,6 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		Skills:        skillViews,
 		FileSkills:    r.FileSkills,
 		Overridden:    r.Overridden,
+		Grants:        grants,
 	}
 }

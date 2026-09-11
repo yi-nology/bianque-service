@@ -17,6 +17,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -301,7 +302,15 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 	}
 	resp := &handlers.ListExpertsView{Groups: groups}
 	for _, m := range allSkills {
-		resp.AllSkills = append(resp.AllSkills, &handlers.ExpertSkillView{Name: m.Name, Description: m.Description})
+		provides := m.Provides
+		if provides == nil {
+			provides = []string{}
+		}
+		resp.AllSkills = append(resp.AllSkills, &handlers.ExpertSkillView{
+			Name: m.Name, Description: m.Description,
+			Version: m.Version, Maturity: m.Maturity,
+			Provides: provides,
+		})
 	}
 	for i := range rows {
 		resp.Experts = append(resp.Experts, toExpertView(rows[i]))
@@ -335,14 +344,38 @@ func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
 // ReloadExperts .
 // @router /api/v1/experts/reload [POST]
 func ReloadExperts(ctx context.Context, c *app.RequestContext) {
-	warns, err := deps.Experts.Reload(ctx)
+	warns, impact, err := deps.Experts.Reload(ctx)
 	if err != nil {
 		// 校验失败 400 + 逐条清单；旧专家视图继续服务（spec §7）
 		mw.ErrorResp(c, 400, "重载失败（旧视图继续服务）: "+err.Error())
 		return
 	}
 	snap := deps.Experts.Count()
-	mw.SuccessResp(c, &handlers.ReloadExpertsView{ExpertCount: int32(snap), Warnings: warns})
+	mw.SuccessResp(c, &handlers.ReloadExpertsView{ExpertCount: int32(snap), Warnings: warns,
+		Impact: impactViews(impact)})
+}
+
+// impactViews 结构化影响面转视图（空表回 []，JSON 序列化不为 null——前端折叠面板判空约定）。
+func impactViews(impact []service.Impact) []*handlers.ReloadImpactView {
+	out := make([]*handlers.ReloadImpactView, 0, len(impact))
+	for _, im := range impact {
+		ub := im.UsedBy
+		if ub == nil {
+			ub = []string{}
+		}
+		added, removed := im.ToolsAdded, im.ToolsRemoved
+		if added == nil {
+			added = []string{}
+		}
+		if removed == nil {
+			removed = []string{}
+		}
+		out = append(out, &handlers.ReloadImpactView{
+			Type: im.Type, Skill: im.Skill, Expert: im.Expert, Server: im.Server,
+			From: im.From, To: im.To, UsedBy: ub, ToolsAdded: added, ToolsRemoved: removed,
+		})
+	}
+	return out
 }
 
 // SetExpertSkills .
@@ -383,9 +416,29 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 		if ub == nil {
 			ub = []string{}
 		}
+		depsViews := make([]*handlers.SkillMcpDepView, 0, len(r.RequiresMCP))
+		for _, d := range r.RequiresMCP {
+			tools := d.Tools
+			if tools == nil {
+				tools = []string{}
+			}
+			depsViews = append(depsViews, &handlers.SkillMcpDepView{Server: d.Server, Tools: tools, MinVersion: d.MinVersion})
+		}
+		var dep *handlers.SkillDeprecatedView
+		if r.Deprecated != nil {
+			dep = &handlers.SkillDeprecatedView{
+				ReplacedBy: r.Deprecated.ReplacedBy, RemoveAfter: r.Deprecated.RemoveAfter,
+			}
+		}
+		provides := r.Provides
+		if provides == nil {
+			provides = []string{}
+		}
 		resp.Skills = append(resp.Skills, &handlers.SkillView{
 			Name: r.Name, Description: r.Description, Mode: r.Mode,
 			Source: r.Source, UsedBy: ub,
+			Version: r.Version, Maturity: r.Maturity,
+			RequiresMcp: depsViews, Deprecated: dep, Provides: provides,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -441,9 +494,22 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 		if gb == nil {
 			gb = []string{}
 		}
+		ubs := r.UsedBySkills
+		if ubs == nil {
+			ubs = []string{}
+		}
+		dt, ut := r.DeclaredTools, r.UndeclaredTools
+		if dt == nil {
+			dt = []string{}
+		}
+		if ut == nil {
+			ut = []string{}
+		}
 		resp.Servers = append(resp.Servers, &handlers.McpServerView{
 			Name: r.Name, Command: r.Command, Enabled: r.Enabled,
 			Overridden: r.Overridden, Tools: tn, GrantedBy: gb,
+			UsedBySkills:    ubs,
+			ManifestVersion: r.ManifestVersion, DeclaredTools: dt, UndeclaredTools: ut,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -489,4 +555,232 @@ func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &handlers.McpToggleView{Name: req.Name, Enabled: req.Enabled})
+}
+
+// GetLineage 血缘焦点查询（装配图邻接子图；未知焦点 404）。
+// @router /api/v1/lineage [GET]
+func GetLineage(ctx context.Context, c *app.RequestContext) {
+	var req handlers.GetLineageReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	res, err := deps.Inventory.LineageFocus(req.Focus, int(req.Depth))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view := &handlers.LineageView{
+		Focus: &handlers.LineageNodeView{Kind: res.Focus.Kind, Name: res.Focus.Name},
+	}
+	for _, n := range res.Nodes {
+		view.Nodes = append(view.Nodes, &handlers.LineageNodeView{Kind: n.Kind, Name: n.Name})
+	}
+	for _, e := range res.Edges {
+		view.Edges = append(view.Edges, &handlers.LineageEdgeView{
+			From:     &handlers.LineageNodeView{Kind: e.From.Kind, Name: e.From.Name},
+			To:       &handlers.LineageNodeView{Kind: e.To.Kind, Name: e.To.Name},
+			Relation: e.Relation,
+		})
+	}
+	mw.SuccessResp(c, view)
+}
+
+// ── 凭证平面（spec 2026-09-11 §10）──
+
+// credentialViewOf service 行 → wire 视图（永不携带明文；masked 已解析）。
+func credentialViewOf(r *service.CredentialRow) *handlers.CredentialView {
+	v := &handlers.CredentialView{
+		Name: r.Name, Type: r.Type, Enabled: r.Enabled,
+		Masked: r.Masked, Labels: r.Labels,
+		LastTestReason: r.LastTestReason, CreatedAt: isoTime(r.CreatedAt), UpdatedAt: isoTime(r.UpdatedAt),
+		StagedServers: r.StagedServers,
+	}
+	if r.LastTestAt != nil {
+		v.LastTestAt = isoTime(*r.LastTestAt)
+		v.HasLastTest = true
+	}
+	if r.LastTestOK != nil {
+		v.LastTestOk = *r.LastTestOK
+		v.HasLastTest = true
+	}
+	return v
+}
+
+// isoTime 统一 RFC3339。
+func isoTime(t time.Time) string { return t.Format(time.RFC3339) }
+
+// writeCredentialErr 凭证域错误映射：404 未知名 / 409 重名 / 其余 mw.Fail。
+func writeCredentialErr(ctx context.Context, c *app.RequestContext, err error) {
+	switch {
+	case errors.Is(err, credentials.ErrNotFound):
+		mw.ErrorResp(c, 404, err.Error())
+	case errors.Is(err, credentials.ErrDuplicate):
+		mw.ErrorResp(c, 409, err.Error())
+	default:
+		mw.Fail(ctx, c, err)
+	}
+}
+
+// ListCredentialTypes .
+// @router /api/v1/credential-types [GET]
+func ListCredentialTypes(ctx context.Context, c *app.RequestContext) {
+	resp := &handlers.ListCredentialTypesView{}
+	for _, t := range deps.Credentials.Types(ctx) {
+		flds := make([]*handlers.FieldDefView, 0, len(t.Fields))
+		for _, f := range t.Fields {
+			flds = append(flds, &handlers.FieldDefView{
+				Name: f.Name, Title: f.Title, Kind: f.Kind, Required: f.Required,
+				DefaultVal: f.Default, Options: f.Options, Placeholder: f.Placeholder,
+				Help: f.Help, RefType: f.RefType, Mask: f.Mask,
+			})
+		}
+		resp.Types = append(resp.Types, &handlers.CredentialTypeView{
+			Name: t.Name, Title: t.Title, Maturity: t.Maturity, Fields: flds, Testable: t.Testable,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// ListCredentials .
+// @router /api/v1/credentials [GET]
+func ListCredentials(ctx context.Context, c *app.RequestContext) {
+	rows, err := deps.Credentials.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &handlers.ListCredentialsView{}
+	for i := range rows {
+		resp.Credentials = append(resp.Credentials, credentialViewOf(&rows[i]))
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// CreateCredential .
+// @router /api/v1/credentials/create [POST]
+func CreateCredential(ctx context.Context, c *app.RequestContext) {
+	var req handlers.CreateCredentialReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	row, err := deps.Credentials.Create(ctx, req.Type, req.Name, req.Fields, req.Labels, operator)
+	if err != nil {
+		writeCredentialErr(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, credentialViewOf(row))
+}
+
+// UpdateCredential .
+// @router /api/v1/credentials/update [POST]
+func UpdateCredential(ctx context.Context, c *app.RequestContext) {
+	var req handlers.UpdateCredentialReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	row, err := deps.Credentials.Update(ctx, req.Name, req.Fields, req.Labels, operator)
+	if err != nil {
+		writeCredentialErr(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, credentialViewOf(row))
+}
+
+// DeleteCredential .
+// @router /api/v1/credentials/delete [POST]
+func DeleteCredential(ctx context.Context, c *app.RequestContext) {
+	var req handlers.DeleteCredentialReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	staged, err := deps.Credentials.Delete(ctx, req.Name, operator)
+	if err != nil {
+		writeCredentialErr(ctx, c, err)
+		return
+	}
+	if staged == nil {
+		staged = []string{}
+	}
+	mw.SuccessResp(c, &handlers.CredentialDeleteView{Name: req.Name, StagedServers: staged})
+}
+
+// SetCredentialEnabled .
+// @router /api/v1/credentials/enabled [POST]
+func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetCredentialEnabledReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	row, err := deps.Credentials.SetEnabled(ctx, req.Name, req.Enabled, operator)
+	if err != nil {
+		writeCredentialErr(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, credentialViewOf(row))
+}
+
+// TestCredential .
+// @router /api/v1/credentials/test [POST]
+func TestCredential(ctx context.Context, c *app.RequestContext) {
+	var req handlers.TestCredentialReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	res, err := deps.Credentials.Test(ctx, req.Name, operator)
+	if err != nil {
+		writeCredentialErr(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.CredentialTestView{
+		Supported: res.Supported, Ok: res.OK, Reason: res.Reason, LatencyMs: res.LatencyMS,
+	})
+}
+
+// ListAudit .
+// @router /api/v1/audit [GET]
+func ListAudit(ctx context.Context, c *app.RequestContext) {
+	var req handlers.ListAuditReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	events, err := deps.Credentials.Audit(ctx, req.TypePrefix, int(req.Limit), int(req.Offset))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &handlers.AuditListView{}
+	for _, e := range events {
+		resp.Items = append(resp.Items, &handlers.AuditItemView{
+			ID: int64(e.ID), Type: e.Type, Level: e.Level,
+			Payload: string(e.Payload), CreatedAt: isoTime(e.CreatedAt),
+		})
+	}
+	mw.SuccessResp(c, resp)
 }

@@ -122,11 +122,17 @@ export interface ExpertView {
   skills?: ExpertSkillView[]; // 有效技能（页面挂摘 > 文件基座）
   file_skills?: string[]; // 文件基座技能名
   overridden?: boolean; // 是否存在页面挂摘覆盖
+  grants?: string[]; // 授予的 MCP server（血缘：专家→server）
 }
 
 export interface ExpertSkillView {
   name: string;
   description: string;
+  version?: string;
+  maturity?: 'experimental' | 'stable' | 'frozen' | 'deprecated' | string;
+  version_required?: string; // 文件基座声明的 semver 区间（空=无约束）
+  optional?: boolean; // 文件基座 optional 引用（缺失警告降级）
+  provides?: string[]; // 能力标签（仅登记/展示）
 }
 
 export interface ListExpertsResult {
@@ -140,18 +146,47 @@ export interface ExpertToggleResult {
   enabled: boolean;
 }
 
+export interface ReloadImpactView {
+  type: string; // skill_version_changed|skill_maturity_changed|deprecation|tools_changed|refs_changed
+  skill?: string;
+  expert?: string;
+  server?: string;
+  from?: string;
+  to?: string;
+  used_by?: string[];
+  tools_added?: string[];
+  tools_removed?: string[];
+}
+
 export interface ReloadExpertsResult {
   expert_count: number;
   warnings?: string[];
+  impact?: ReloadImpactView[]; // 结构化影响面（相对进程内上一份血缘）
 }
 
 // ── 平台化：技能 / MCP 资产盘点（独立管理页）──
+export interface SkillMcpDepView {
+  server: string;
+  tools?: string[];
+  min_version?: string; // 对 tool_manifest.version 的契约声明（警告级对账）
+}
+
+export interface SkillDeprecatedView {
+  replaced_by?: string;
+  remove_after?: string; // YYYY-MM-DD
+}
+
 export interface SkillView {
   name: string;
   description: string;
   mode: 'static' | 'on_demand' | string;
   source: string; // 来源领域包或 _shared
   used_by: string[];
+  version?: string;
+  maturity?: 'experimental' | 'stable' | 'frozen' | 'deprecated' | string;
+  requires_mcp?: SkillMcpDepView[];
+  deprecated?: SkillDeprecatedView | null;
+  provides?: string[]; // 能力标签（仅登记/展示）
 }
 
 export interface ListSkillsResult {
@@ -170,8 +205,99 @@ export interface McpServerView {
   overridden?: boolean; // 配置启用但被运行时禁用
   tools: string[];
   granted_by: string[];
+  used_by_skills?: string[]; // requires_mcp 反查的技能名（血缘）
+  manifest_version?: string; // tool_manifest 契约版本（无清单为空）
+  declared_tools?: string[]; // 清单声明面
+  undeclared_tools?: string[]; // 显式授予但清单未声明（灰色 Tag）
 }
 
 export interface ListMcpResult {
   servers: McpServerView[];
+}
+
+// ── 血缘（完整版规划 Phase C：装配图焦点查询）──
+export interface LineageNodeView {
+  kind: 'expert' | 'skill' | 'server' | string;
+  name: string;
+}
+
+export interface LineageEdgeView {
+  from: LineageNodeView;
+  to: LineageNodeView;
+  relation: 'skill' | 'grants' | 'requires_mcp' | string;
+}
+
+export interface LineageResult {
+  focus: LineageNodeView;
+  nodes: LineageNodeView[];
+  edges: LineageEdgeView[];
+}
+
+// ── 凭证管理（spec 2026-09-11-credential-plane-design §10；与 idl/bianque.thrift 一一对应）──
+export interface FieldDefView {
+  name: string;
+  title: string;
+  kind: 'string' | 'int' | 'bool' | 'enum' | 'secret' | 'secret_multiline' | 'credential_ref' | string;
+  required: boolean;
+  default?: string;
+  options?: string[];
+  placeholder?: string;
+  help?: string;
+  ref_type?: string; // kind=credential_ref 的目标类型
+  mask?: 'hidden' | 'fingerprint' | string;
+}
+
+export interface CredentialTypeView {
+  name: string;
+  title: string;
+  maturity?: string;
+  fields: FieldDefView[];
+  testable: boolean;
+}
+
+export interface ListCredentialTypesResult {
+  types: CredentialTypeView[];
+}
+
+export interface CredentialView {
+  name: string;
+  type: string;
+  enabled: boolean;
+  masked: Record<string, string>; // 掩码视图，永不回明文
+  labels?: string[];
+  last_test_at?: string;
+  last_test_ok?: boolean;
+  has_last_test?: boolean;
+  last_test_reason?: string;
+  created_at?: string;
+  updated_at?: string;
+  staged_servers?: string[]; // 当前装载该凭证的运行中 server
+}
+
+export interface ListCredentialsResult {
+  credentials: CredentialView[];
+}
+
+export interface CredentialTestResult {
+  supported: boolean; // 类型未声明测试=false
+  ok: boolean;
+  reason?: string;
+  latency_ms?: number;
+}
+
+export interface CredentialDeleteResult {
+  name: string;
+  staged_servers?: string[];
+}
+
+export interface AuditItemView {
+  id: number;
+  type: string;
+  level: string;
+  payload: string; // JSON 字符串（服务端已脱敏）
+  created_at: string;
+}
+
+export interface ListAuditResult {
+  items: AuditItemView[];
 }

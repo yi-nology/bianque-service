@@ -172,11 +172,17 @@ struct ExpertView {
     15: list<ExpertSkillView> skills (api.json="skills")       // 有效技能（页面挂摘 > 文件基座）
     16: list<string> file_skills (api.json="file_skills")      // 文件基座技能名（agent.yaml 原样）
     17: bool overridden (api.json="overridden")                // 是否存在页面挂摘覆盖
+    18: list<string> grants (api.json="grants")                // 授予的 MCP server（血缘：专家→server）
 }
 
 struct ExpertSkillView {
     1: string name        (api.json="name")
     2: string description (api.json="description")
+    3: string version     (api.json="version")      // SemVer；缺省 0.0.0
+    4: string maturity    (api.json="maturity")     // experimental|stable|frozen|deprecated
+    5: string version_required (api.json="version_required") // 文件基座声明的 semver 区间（空=无约束）
+    6: bool optional      (api.json="optional")     // 文件基座 optional 引用（缺失警告降级）
+    7: list<string> provides (api.json="provides")  // 能力标签（仅登记/展示）
 }
 
 struct ListExpertsView {
@@ -209,12 +215,28 @@ struct ExpertToggleView {
 
 // ── 平台化：技能 / MCP 资产盘点（独立管理页）──
 
+struct SkillMcpDepView {
+    1: string server        (api.json="server")
+    2: list<string> tools   (api.json="tools")
+    3: string min_version   (api.json="min_version")  // 对 tool_manifest.version 的契约声明（警告级对账）
+}
+
+struct SkillDeprecatedView {
+    1: string replaced_by   (api.json="replaced_by")
+    2: string remove_after  (api.json="remove_after") // YYYY-MM-DD
+}
+
 struct SkillView {
     1: string name        (api.json="name")
     2: string description (api.json="description")
     3: string mode        (api.json="mode")        // static|on_demand
     4: string source      (api.json="source")      // 来源领域包或 _shared
     5: list<string> used_by (api.json="used_by")   // 引用该技能的专家
+    6: string version     (api.json="version")
+    7: string maturity    (api.json="maturity")
+    8: list<SkillMcpDepView> requires_mcp (api.json="requires_mcp")
+    9: SkillDeprecatedView deprecated (api.json="deprecated") // 空对象=未弃用
+    10: list<string> provides (api.json="provides") // 能力标签（仅登记/展示，不做自动选型）
 }
 
 struct ListSkillsView {
@@ -254,6 +276,10 @@ struct McpServerView {
     4: list<string> tools (api.json="tools")       // 授予关系推导（allow 空=全部工具）
     5: list<string> granted_by (api.json="granted_by")
     6: bool overridden    (api.json="overridden")  // 配置启用但被运行时禁用
+    7: list<string> used_by_skills (api.json="used_by_skills") // requires_mcp 反查
+    8: string manifest_version (api.json="manifest_version") // tool_manifest 契约版本（无清单为空）
+    9: list<string> declared_tools (api.json="declared_tools")     // 清单声明面
+    10: list<string> undeclared_tools (api.json="undeclared_tools") // 显式授予但清单未声明（灰色 Tag）
 }
 
 struct SetMcpEnabledReq {
@@ -270,9 +296,148 @@ struct ListMcpView {
     1: list<McpServerView> servers (api.json="servers")
 }
 
+struct ReloadImpactView {
+    1: string type          (api.json="type")   // skill_version_changed|skill_maturity_changed|deprecation|tools_changed|refs_changed
+    2: string skill         (api.json="skill")
+    3: string expert        (api.json="expert")
+    4: string server        (api.json="server")
+    5: string from          (api.json="from")
+    6: string to            (api.json="to")
+    7: list<string> used_by (api.json="used_by")
+    8: list<string> tools_added   (api.json="tools_added")
+    9: list<string> tools_removed (api.json="tools_removed")
+}
+
 struct ReloadExpertsView {
     1: i32 expert_count           (api.json="expert_count")
     2: list<string> warnings      (api.json="warnings")        // 跨层重复词等非致命警告
+    3: list<ReloadImpactView> impact (api.json="impact")        // 结构化影响面（相对进程内上一份血缘）
+}
+
+// ── 血缘（完整版规划 Phase C：装配图焦点查询）──
+
+struct GetLineageReq {
+    1: string focus (api.query="focus") // 专家 slug / 技能名 / MCP server 名
+    2: i32 depth    (api.query="depth") // 邻接跳数（缺省 1，上限 2）
+}
+
+struct LineageNodeView {
+    1: string kind (api.json="kind") // expert|skill|server
+    2: string name (api.json="name")
+}
+
+struct LineageEdgeView {
+    1: LineageNodeView from     (api.json="from")
+    2: LineageNodeView to       (api.json="to")
+    3: string relation          (api.json="relation") // skill|grants|requires_mcp
+}
+
+struct LineageView {
+    1: LineageNodeView focus      (api.json="focus")
+    2: list<LineageNodeView> nodes (api.json="nodes")
+    3: list<LineageEdgeView> edges (api.json="edges")
+}
+
+// ── 凭证平面（spec 2026-09-11-credential-plane-design §10；与 web/src/types/api.ts 一一对应）──
+
+struct FieldDefView {
+    1: string name        (api.json="name")
+    2: string title       (api.json="title")
+    3: string kind        (api.json="kind")       // string|int|bool|enum|secret|secret_multiline|credential_ref
+    4: bool required      (api.json="required")
+    5: string default_val (api.json="default")     // thrift 保留字规避：wire 名仍为 default
+    6: list<string> options (api.json="options")
+    7: string placeholder (api.json="placeholder")
+    8: string help        (api.json="help")
+    9: string ref_type    (api.json="ref_type")    // kind=credential_ref 的目标类型
+    10: string mask       (api.json="mask")        // hidden|fingerprint
+}
+
+struct CredentialTypeView {
+    1: string name     (api.json="name")
+    2: string title    (api.json="title")
+    3: string maturity (api.json="maturity")
+    4: list<FieldDefView> fields (api.json="fields")
+    5: bool testable   (api.json="testable")
+}
+
+struct CredentialView {
+    1: string name          (api.json="name")
+    2: string type          (api.json="type")
+    3: bool enabled         (api.json="enabled")
+    4: map<string,string> masked (api.json="masked")   // 掩码视图，永不回明文
+    5: list<string> labels  (api.json="labels")
+    6: string last_test_at  (api.json="last_test_at")
+    7: bool last_test_ok    (api.json="last_test_ok")
+    8: bool has_last_test   (api.json="has_last_test")
+    9: string last_test_reason (api.json="last_test_reason")
+    10: string created_at   (api.json="created_at")
+    11: string updated_at   (api.json="updated_at")
+    12: list<string> staged_servers (api.json="staged_servers") // 当前装载该凭证的运行中 server
+}
+
+struct ListCredentialTypesView {
+    1: list<CredentialTypeView> types (api.json="types")
+}
+
+struct ListCredentialsView {
+    1: list<CredentialView> credentials (api.json="credentials")
+}
+
+struct CreateCredentialReq {
+    1: string name   (api.json="name")
+    2: string type   (api.json="type")
+    3: map<string,string> fields (api.json="fields")
+    4: list<string> labels (api.json="labels")
+}
+
+struct UpdateCredentialReq {
+    1: string name   (api.json="name")
+    2: map<string,string> fields (api.json="fields") // secret 留空=保持不变
+    3: list<string> labels (api.json="labels")
+}
+
+struct DeleteCredentialReq {
+    1: string name (api.json="name")
+}
+
+struct CredentialDeleteView {
+    1: string name (api.json="name")
+    2: list<string> staged_servers (api.json="staged_servers")
+}
+
+struct SetCredentialEnabledReq {
+    1: string name    (api.json="name")
+    2: bool enabled   (api.json="enabled")
+}
+
+struct TestCredentialReq {
+    1: string name (api.json="name")
+}
+
+struct CredentialTestView {
+    1: bool supported (api.json="supported") // 类型未声明测试=false
+    2: bool ok        (api.json="ok")
+    3: string reason  (api.json="reason")
+    4: i64 latency_ms (api.json="latency_ms")
+}
+
+struct ListAuditReq {
+    1: string type_prefix (api.query="type_prefix")
+    2: i32 limit          (api.query="limit")
+    3: i32 offset         (api.query="offset")
+}
+
+struct AuditItemView {
+    1: i64 id          (api.json="id")
+    2: string type     (api.json="type")
+    3: string level    (api.json="level")
+    4: string payload  (api.json="payload")   // JSON 字符串直传（信封内已脱敏）
+    5: string created_at (api.json="created_at")
+}
+
+struct AuditListView {
+    1: list<AuditItemView> items (api.json="items")
 }
 
 service BianqueAPI {
@@ -335,4 +500,31 @@ service BianqueAPI {
 
     // MCP server 运行时启停（派发时工具不可见，Pool 进程不杀；conf 层禁用不可运行时启用）
     McpToggleView SetMcpEnabled(1: SetMcpEnabledReq req) (api.post="/api/v1/mcp/enabled")
+
+    // 血缘焦点查询（装配图邻接子图：谁依赖我 / 我依赖谁；未知焦点 404）
+    LineageView GetLineage(1: GetLineageReq req) (api.get="/api/v1/lineage")
+
+    // 凭证类型名册（schema 动态表单数据源）
+    ListCredentialTypesView ListCredentialTypes() (api.get="/api/v1/credential-types")
+
+    // 凭证实例名册（掩码视图；任何响应永不回明文）
+    ListCredentialsView ListCredentials() (api.get="/api/v1/credentials")
+
+    // 凭证创建（重名 409；未知类型/校验失败 400）
+    CredentialView CreateCredential(1: CreateCredentialReq req) (api.post="/api/v1/credentials/create")
+
+    // 凭证更新（secret 留空=保持不变；type 不可改）
+    CredentialView UpdateCredential(1: UpdateCredentialReq req) (api.post="/api/v1/credentials/update")
+
+    // 凭证删除（返回删除前装载该凭证的 server 清单，仅提示不阻塞）
+    CredentialDeleteView DeleteCredential(1: DeleteCredentialReq req) (api.post="/api/v1/credentials/delete")
+
+    // 凭证启停（staging-at-boot 语义：MCP server 重启后生效）
+    CredentialView SetCredentialEnabled(1: SetCredentialEnabledReq req) (api.post="/api/v1/credentials/enabled")
+
+    // 连通性测试（经 MCP 委托；设施不可用 ≠ 凭证坏；未声明测试 supported=false）
+    CredentialTestView TestCredential(1: TestCredentialReq req) (api.post="/api/v1/credentials/test")
+
+    // 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
+    AuditListView ListAudit(1: ListAuditReq req) (api.get="/api/v1/audit")
 }

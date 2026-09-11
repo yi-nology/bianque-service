@@ -221,11 +221,11 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 // Cleanup 停机清理（app.AddResource 收尾）。
 func (st *Stager) Cleanup() { _ = os.RemoveAll(st.instanceRoot()) }
 
-// StagedServers 反查：哪些运行中 server 装载了该实例（删除提示用）。
+// StagedServers 反查：哪些运行中 server 装载了该实例（删除提示用；空集非 nil，JSON 序列化为 []）。
 func (st *Stager) StagedServers(instance string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	var out []string
+	out := []string{}
 	for server, names := range st.loaded {
 		for _, n := range names {
 			if n == instance {

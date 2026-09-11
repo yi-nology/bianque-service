@@ -1,0 +1,295 @@
+package credentials
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+// SkipNote 跳过实例与原因（禁用/缺失/解密失败/引用环）——不阻塞其他实例（降级哲学）。
+type SkipNote struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// Staged 一次 Stage 的产物（spec §7）。
+type Staged struct {
+	Staged  []string   `json:"staged"`  // 成功物化的实例名（含 via 递归展开）
+	Skipped []SkipNote `json:"skipped"` // 跳过实例与原因
+	Files   []string   `json:"files"`   // 相对 serverDir 的落盘路径
+	Env     []string   `json:"env"`     // KEY=VALUE（同名多实例按":"拼接去重——KUBECONFIG 多文件语义）
+}
+
+// Stager 引用解析 + staging 物化 + env 注入。装配在 main.go：产物 Env 并入
+// agentkitmcp.ServerConfig.Env（含 = 条目按字面注入、白名单不外泄——agentkit v0.8.4 语义）。
+type Stager struct {
+	reg   *Registry
+	store *Store
+	root  string // 绝对路径 <data>/run/credentials
+	inst  string // cfg.Cluster.InstanceID（空="default"）——双副本共享 data 目录互不践踏
+	mu    sync.Mutex
+	// loaded server→显式请求面实例名（运行期反查 staged_servers 提示；递归物化的被引用者不登记）
+	loaded map[string][]string
+}
+
+// NewStager 装配；构造时清扫本实例 staging 根（boot 时子进程未起，安全）。
+func NewStager(reg *Registry, store *Store, root, instanceID string) *Stager {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		abs = root
+	}
+	if instanceID == "" {
+		instanceID = "default"
+	}
+	st := &Stager{reg: reg, store: store, root: abs, inst: instanceID, loaded: map[string][]string{}}
+	_ = os.RemoveAll(st.instanceRoot())
+	return st
+}
+
+func (st *Stager) instanceRoot() string           { return filepath.Join(st.root, st.inst) }
+func (st *Stager) serverDir(server string) string { return filepath.Join(st.instanceRoot(), server) }
+
+// Stage 为一个 MCP server 物化凭证：解析 refs（"type:*"/"type:name"）→ via 递归展开 →
+// 落盘文件 + 组装 env。缺失/禁用/解密失败属运行数据问题：跳过留痕不报错；
+// ref 类型未声明属配置错误：报错（conf fail-fast 的运行时兜底）。
+func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Staged, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(refs) == 0 {
+		return &Staged{}, nil
+	}
+	// 每次物化前清空该 server 的 staging（幂等重启安全）
+	dir := st.serverDir(server)
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+
+	out := &Staged{}
+	// 1) refs → 显式请求面（root 实例名）
+	var roots []string
+	for _, ref := range refs {
+		typ, name, hasName := strings.Cut(ref, ":")
+		if _, ok := st.reg.Get(typ); !ok {
+			return nil, fmt.Errorf("凭证引用 %q 类型未声明", ref)
+		}
+		if !hasName || name == "" || name == "*" {
+			rows, err := st.store.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				if row.Type == typ && row.Enabled {
+					roots = append(roots, row.Name)
+				}
+			}
+			continue
+		}
+		row, err := st.store.Get(ctx, name)
+		if err != nil {
+			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: "实例不存在"})
+			continue
+		}
+		if row.Type != typ {
+			return nil, fmt.Errorf("凭证引用 %q 类型不符（实例实际为 %s）", ref, row.Type)
+		}
+		if !row.Enabled {
+			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: "已禁用"})
+			continue
+		}
+		roots = append(roots, name)
+	}
+
+	// 2) via（credential_ref 字段）递归展开：被引用者先物化；链上任一环不可用 → 根整体跳过
+	expanded := map[string]bool{}
+	var order []string
+	var expand func(name string, depth int) error
+	expand = func(name string, depth int) error {
+		if expanded[name] {
+			return nil
+		}
+		if depth > 3 {
+			return fmt.Errorf("引用深度超限")
+		}
+		row, err := st.store.Get(ctx, name)
+		if err != nil {
+			return fmt.Errorf("实例不存在")
+		}
+		if !row.Enabled {
+			return fmt.Errorf("已禁用")
+		}
+		fields, err := st.store.DecryptFields(ctx, row)
+		if err != nil {
+			return err
+		}
+		t, _ := st.reg.Get(row.Type)
+		for _, f := range t.Spec.Fields {
+			if f.Kind != "credential_ref" {
+				continue
+			}
+			target := fields[f.Name]
+			if target == "" {
+				continue
+			}
+			if err := expand(target, depth+1); err != nil {
+				return fmt.Errorf("引用链 %s→%s: %w", name, target, err)
+			}
+		}
+		expanded[name] = true
+		order = append(order, name)
+		return nil
+	}
+	for _, r := range roots {
+		if err := expand(r, 0); err != nil {
+			out.Skipped = append(out.Skipped, SkipNote{Name: r, Reason: err.Error()})
+		}
+	}
+
+	// 3) 按依赖序物化
+	for _, name := range order {
+		row, err := st.store.Get(ctx, name)
+		if err != nil {
+			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: "物化时缺失"})
+			continue
+		}
+		fields, err := st.store.DecryptFields(ctx, row)
+		if err != nil {
+			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: err.Error()})
+			continue
+		}
+		t, _ := st.reg.Get(row.Type)
+		for _, fs := range t.Spec.Inject.Files {
+			content := ""
+			if fs.ContentFrom != "" {
+				if skipByWhen(fs.When, fields) {
+					continue
+				}
+				content = fields[fs.ContentFrom]
+			} else {
+				rn, ok := builtinRenderers[t.Spec.Inject.Renderer]
+				if !ok {
+					return nil, fmt.Errorf("类型 %s renderer %q 未注册", row.Type, t.Spec.Inject.Renderer)
+				}
+				content, err = rn(name, fields, dir)
+				if err != nil {
+					return nil, fmt.Errorf("实例 %s 渲染失败: %w", name, err)
+				}
+			}
+			rel := Interpolate(fs.Path, name, fields, dir)
+			if err := st.writeConfined(dir, rel, content, fs.Mode); err != nil {
+				return nil, fmt.Errorf("实例 %s 落盘失败: %w", name, err)
+			}
+			out.Files = append(out.Files, rel)
+		}
+		out.Staged = append(out.Staged, name)
+	}
+
+	// 4) env 组装：同名跨实例收集去重后":"拼接
+	byName := map[string][]string{}
+	var envOrder []string
+	for _, name := range order {
+		row, err := st.store.Get(ctx, name)
+		if err != nil {
+			continue
+		}
+		fields, err := st.store.DecryptFields(ctx, row)
+		if err != nil {
+			continue
+		}
+		t, _ := st.reg.Get(row.Type)
+		for _, e := range t.Spec.Inject.Env {
+			v := Interpolate(e.Value, name, fields, dir)
+			if !containsStr(byName[e.Name], v) {
+				byName[e.Name] = append(byName[e.Name], v)
+				envOrder = append(envOrder, e.Name)
+			}
+		}
+	}
+	for _, n := range dedup(envOrder) {
+		out.Env = append(out.Env, n+"="+strings.Join(byName[n], ":"))
+	}
+
+	st.loaded[server] = append([]string(nil), roots...)
+	return out, nil
+}
+
+// Cleanup 停机清理（app.AddResource 收尾）。
+func (st *Stager) Cleanup() { _ = os.RemoveAll(st.instanceRoot()) }
+
+// StagedServers 反查：哪些运行中 server 装载了该实例（删除提示用）。
+func (st *Stager) StagedServers(instance string) []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var out []string
+	for server, names := range st.loaded {
+		for _, n := range names {
+			if n == instance {
+				out = append(out, server)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// writeConfined 相对路径插值后限界检查（最后防线）+ 原子落盘（tmp+rename）。
+func (st *Stager) writeConfined(baseDir, rel, content, mode string) error {
+	final := filepath.Join(baseDir, rel)
+	if !strings.HasPrefix(final, baseDir+string(filepath.Separator)) {
+		return fmt.Errorf("路径 %q 逃逸 staging 根", rel)
+	}
+	if isUnsafePath(rel) {
+		return fmt.Errorf("路径 %q 非法", rel)
+	}
+	var perm os.FileMode = 0600
+	if mode == "0644" {
+		perm = 0644
+	}
+	if err := os.MkdirAll(filepath.Dir(final), 0700); err != nil {
+		return err
+	}
+	tmp := final + ".tmp"
+	if err := os.WriteFile(tmp, []byte(content), perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, final)
+}
+
+// skipByWhen v1 仅支持 "<field> != ”"：字段为空则跳过该文件。
+func skipByWhen(when string, fields map[string]string) bool {
+	if when == "" {
+		return false
+	}
+	parts := strings.SplitN(when, " != ", 2)
+	if len(parts) != 2 || parts[1] != "''" {
+		return false
+	}
+	field := strings.TrimPrefix(strings.TrimSpace(parts[0]), "'")
+	field = strings.TrimSuffix(field, "'")
+	return field != "" && fields[field] == ""
+}
+
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func dedup(list []string) []string {
+	seen, out := map[string]bool{}, make([]string, 0, len(list))
+	for _, v := range list {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}

@@ -1,0 +1,10 @@
+# MCP 工具面契约清单（可选；无清单=现状）。conf mcp.servers 仍是装配事实源。
+# 同名规则：包清单整文件替换 _shared 基线；包间同名 → 警告+字典序第一生效。
+name: kyaiops-tools
+version: 1.0.0
+description: 骨架示例：只读 K8s 采集
+tools:
+  - name: kubectl_get
+    desc: 只读资源列表/查询
+  - name: kubectl_describe
+    desc: 只读事件与条件详情

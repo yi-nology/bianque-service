@@ -1,0 +1,76 @@
+# bianque standalone（默认）——SQLite + 零外部依赖（无 MySQL/PG/Redis/Nacos/docker）
+mode: standalone
+
+server:
+  host: 0.0.0.0
+  port: 8911
+
+storage:
+  mode: sqlite
+  sqlite:
+    path: data-smoke/bianque.db   # 开库 pragma：WAL + busy_timeout=5000 + foreign_keys=ON（repo.Open 注入）
+
+# nacos / redis / postgres 段缺省 = 不装配
+
+mcp:
+  servers:
+    ask-ops:                # kyaiops-tools 仓库的采集 server（venv 已建：python3.13 + mcp/paramiko）
+      enabled: false
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops
+      timeout: 2m
+    security-assistant:       # 只读安全采集（12 工具；venv 已建 python3.13）
+      enabled: false
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant
+      timeout: 2m
+    terminal-assistant:       # 执行面（shell_execute/service_manager 带 server 端黑名单+确认令牌）
+      enabled: false
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/terminal-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/terminal-assistant
+      timeout: 2m
+    script-assistant:         # 脚本环境信息/只读文件读取（脚本本体由 LLM 生成+内置校验工具）
+      enabled: false
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/script-assistant/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/script-assistant
+      timeout: 2m
+    knowledge-base:           # RAGFlow 检索；无 KB_API_KEY 时 health 如实报未配置
+      enabled: false
+      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/knowledge-base/.venv/bin/python", "server.py"]
+      cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/knowledge-base
+      timeout: 1m
+      env: [KB_API_KEY, KB_BASE_URL]
+
+knowledge:
+  dir: knowledge            # 本地知识库（markdown，rag.Local TF-IDF 检索）
+
+# websearch:                  # P5 概念类兜底检索（SearXNG 自建实例；缺省关闭=概念类走引导话术降级）。
+#   base_url: http://127.0.0.1:8888   # 实例需开启 JSON 输出（settings.yml: formats: [html, json]）
+#   top_k: 5                 # 每次检索条数
+#   timeout: 10s             # 单次检索超时
+#   # docker 起实例：docker run -d -p 8888:8080 searxng/searxng
+
+llm:
+  base_url: https://token-plan-cn.xiaomimimo.com/v1   # 小米 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
+  api_key_env: OPENAI_API_KEY
+  model: mimo-v2.5-pro           # 缺省快链
+  strong_model: mimo-v2.5-pro    # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
+  # pricing:                      # 可选：单模型定价（USD / 1M tokens，键=模型名精确匹配）——
+  #   mimo-v2.5-pro:              # 配了控制台才显示成本估算（llm_usage 落库时计价累加 cost_usd）
+  #     input_per_m: 2.0
+  #     output_per_m: 8.0
+
+approval:
+  timeout: 30m                   # 超时 deny by default；联调可临时改 30s
+  fast_track:                    # 快速通道（N2）：低风险短超时档；enabled 缺省 false=Phase② 语义
+    enabled: false
+    timeout: 5m                  # 快速档超时（超时仍 deny by default）
+    max_risk: 1                  # 仅 L1 走快速档
+
+notify:                          # 审批 IM 推送（N1）；url 空 = 不推送
+  url: ""                        # 企微/钉钉/飞书群机器人 webhook；octopus 网关配 raw
+  channel: wecom                 # wecom|dingtalk|feishu|raw
+  base_url: ""                   # 控制台外网前缀（决策回链 <base_url>/console#approval=<id>）；本地留空
+
+scheduler:
+  max_depth: 5                   # 总控(0)→流程(1)→流程(2)→专业(3)→叶(4) + 1 冗余

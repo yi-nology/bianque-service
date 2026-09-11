@@ -1,0 +1,23 @@
+slug: specialists/k8s-analysis
+name: K8s 分析专家
+layer: expert
+kind: llm
+temperature: 0.1
+max_iterations: 10
+prompt_file: prompt.md
+# 技能引用：裸串（无约束）或 {name, version, optional}（区间语法 >=1.0.0 <2.0.0，空格=AND）
+skills:
+  - diagnosis-sop                     # _shared 共享技能（跨包引用）
+  - name: k8s-node-diagnosis
+    version: ">=0.1.0"
+# 工具授予：allow 空=该 server 全部工具；min_version 对 tool_manifest 契约版本（警告级对账）
+tools:
+  - server: kyaiops-tools
+    allow: []
+# 路由：P6 禁裸泛词（"pod"不行，"pod重启"可以）；symptoms 允许泛词
+route_priority: P6
+route_group: system
+route_keywords: [k8s节点异常, pod重启]
+symptoms: [节点NotReady, 调度失败]
+domain: [kubernetes]
+dispatch_allow: []

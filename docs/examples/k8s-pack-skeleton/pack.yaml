@@ -1,0 +1,16 @@
+api_version: 1
+name: k8s
+version: 0.1.0
+description: K8s 诊断领域包（骨架示例）
+# 可选：环境前提（不注入专家；技能悬空/区间不满足=失败，mcp 未配置=警告）
+# depends_on:
+#   skills:
+#     - {name: diagnosis-sop, version: ">=1.0.0"}
+#   mcp:
+#     - {name: ask-ops, min_version: "1.0.0"}
+# 可选：能力产出登记（仅索引/展示，不做自动选型）
+# provides:
+#   skills: [k8s-node-diagnosis]
+#   experts: [specialists/k8s-analysis]
+# 可选：变更记录（展示字段）
+# changelog: CHANGELOG.md

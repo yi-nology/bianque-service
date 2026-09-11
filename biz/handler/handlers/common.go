@@ -16,14 +16,15 @@ import (
 
 // Deps handler 依赖；main 启动时经 Init 注入（生成 router 只做路由接线）。
 type Deps struct {
-	DB        *gorm.DB
-	Sessions  *service.SessionSvc
-	Approvals *service.ApprovalSvc
-	Hosts     *service.HostSvc
-	Experts   *service.ExpertSvc
-	Inventory *service.InventorySvc
-	Bus       *eventbus.Bus
-	Log       logx.Logger
+	DB          *gorm.DB
+	Sessions    *service.SessionSvc
+	Approvals   *service.ApprovalSvc
+	Hosts       *service.HostSvc
+	Experts     *service.ExpertSvc
+	Inventory   *service.InventorySvc
+	Credentials *service.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
+	Bus         *eventbus.Bus
+	Log         logx.Logger
 }
 
 // deps 包级依赖；Init 必须在任何请求到达前调用（main 里先于 router 注册）。

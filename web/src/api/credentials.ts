@@ -1,0 +1,54 @@
+// 凭证平面端点：类型名册 / 实例 CRUD / 启停 / 连通性测试 / 系统级审计。
+// 语义：凭证永不回传明文（masked 掩码视图）；修改在 MCP server 重启后生效（staging-at-boot）。
+import type {
+  CredentialDeleteResult,
+  CredentialTestResult,
+  CredentialView,
+  ListAuditResult,
+  ListCredentialTypesResult,
+  ListCredentialsResult,
+} from '../types/api';
+import { BASE, get, post } from './client';
+
+export function listCredentialTypes(): Promise<ListCredentialTypesResult> {
+  return get(`${BASE}/credential-types`);
+}
+
+export function listCredentials(): Promise<ListCredentialsResult> {
+  return get(`${BASE}/credentials`);
+}
+
+export function createCredential(body: {
+  name: string;
+  type: string;
+  fields: Record<string, string>;
+  labels?: string[];
+}): Promise<CredentialView> {
+  return post(`${BASE}/credentials/create`, body);
+}
+
+// 更新：fields 中 secret 类字段传空串=保持不变（前端编辑态留空语义）。
+export function updateCredential(
+  name: string,
+  fields: Record<string, string>,
+  labels?: string[],
+): Promise<CredentialView> {
+  return post(`${BASE}/credentials/update`, { name, fields, labels });
+}
+
+export function deleteCredential(name: string): Promise<CredentialDeleteResult> {
+  return post(`${BASE}/credentials/delete`, { name });
+}
+
+export function setCredentialEnabled(name: string, enabled: boolean): Promise<CredentialView> {
+  return post(`${BASE}/credentials/enabled`, { name, enabled });
+}
+
+// 连通性测试：supported=false 表示类型未声明测试；设施不可用 ≠ 凭证坏。
+export function testCredential(name: string): Promise<CredentialTestResult> {
+  return post(`${BASE}/credentials/test`, { name });
+}
+
+export function listAudit(typePrefix: string, limit = 50, offset = 0): Promise<ListAuditResult> {
+  return get(`${BASE}/audit?type_prefix=${encodeURIComponent(typePrefix)}&limit=${limit}&offset=${offset}`);
+}

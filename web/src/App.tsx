@@ -15,12 +15,14 @@ import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { BianqueEmpty } from './components/shared/BianqueEmpty';
 import { McpView } from './components/mcp/McpView';
+import { CredentialsView } from './components/credentials/CredentialsView';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
 import { useSessionEvents } from './hooks/useSessionEvents';
 import { useSessionPolling } from './hooks/useSessionPolling';
 import { useSessionStore } from './store/sessionStore';
+import { useAssetNav } from './store/assetNavStore';
 
 const { Sider, Content } = Layout;
 
@@ -33,9 +35,11 @@ export default function App() {
   const beginAwaitReply = useSessionStore((s) => s.beginAwaitReply);
   const selectSession = useSessionStore((s) => s.selectSession);
   const refreshSessions = useSessionStore((s) => s.refreshSessions);
+  // 资产页视图全局化（血缘跳转对侧需跨组件切页：navigate(view, focus?)）
+  const view = useAssetNav((s) => s.view);
+  const navigate = useAssetNav((s) => s.navigate);
   const [authOpen, setAuthOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [view, setView] = useState<'sessions' | 'experts' | 'skills' | 'mcp'>('sessions');
 
   useSessionEvents(selectedId);
   const { refresh } = useSessionPolling();
@@ -78,7 +82,7 @@ export default function App() {
 
   return (
     <Layout style={{ height: '100vh' }}>
-      <AppHeader view={view} onViewChange={setView} onOpenAuth={() => setAuthOpen(true)} />
+      <AppHeader view={view} onViewChange={(v) => navigate(v)} onOpenAuth={() => setAuthOpen(true)} />
       <Layout>
         {view === 'sessions' && (
           <Sider width={300} style={{ overflowY: 'auto' }}>
@@ -92,6 +96,8 @@ export default function App() {
             <SkillsView />
           ) : view === 'mcp' ? (
             <McpView />
+          ) : view === 'credentials' ? (
+            <CredentialsView />
           ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty

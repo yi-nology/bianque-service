@@ -1,0 +1,76 @@
+package credentials
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSealOpenRoundtrip(t *testing.T) {
+	dir := t.TempDir()
+	k, err := LoadMasterKey("", dir)
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	enc, err := k.Seal("kylin-39", "ssh", []byte(`{"address":"10.0.0.1"}`))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if strings.Contains(enc, "10.0.0.1") {
+		t.Fatal("密文泄露明文")
+	}
+	pt, err := k.Open("kylin-39", "ssh", enc)
+	if err != nil || string(pt) != `{"address":"10.0.0.1"}` {
+		t.Fatalf("Open: %v %s", err, pt)
+	}
+}
+
+func TestAADBinding(t *testing.T) { // 换名/换类型必须解不开（AAD 绑定实例身份）
+	k, _ := LoadMasterKey("", t.TempDir())
+	enc, _ := k.Seal("a", "ssh", []byte("x"))
+	if _, err := k.Open("b", "ssh", enc); err == nil {
+		t.Fatal("换名后不应解开")
+	}
+	if _, err := k.Open("a", "kubeconfig", enc); err == nil {
+		t.Fatal("换类型后不应解开")
+	}
+}
+
+func TestKeySources(t *testing.T) {
+	dir := t.TempDir()
+	hex32 := strings.Repeat("ab", 32)
+	if _, err := LoadMasterKey(hex32, dir); err != nil {
+		t.Fatalf("hex env: %v", err)
+	}
+	if _, err := LoadMasterKey("abc", dir); err == nil {
+		t.Fatal("非法 env key 应报错")
+	}
+	// 无 env：自动生成 0600 文件，且第二次读取同一把
+	k1, err := LoadMasterKey("", dir)
+	if err != nil {
+		t.Fatalf("生成: %v", err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "credentials.key"))
+	if err != nil {
+		t.Fatalf("密钥文件未生成: %v", err)
+	}
+	if fi.Mode().Perm() != 0600 {
+		t.Fatalf("密钥文件权限 = %v，应为 0600", fi.Mode().Perm())
+	}
+	k2, _ := LoadMasterKey("", dir)
+	enc, _ := k1.Seal("n", "t", []byte("v"))
+	if _, err := k2.Open("n", "t", enc); err != nil {
+		t.Fatal("两次加载应得同一密钥")
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	f := Fingerprint([]byte("secret"))
+	if !strings.HasPrefix(f, "SHA256:") || len(f) != len("SHA256:")+12 {
+		t.Fatalf("指纹形态异常: %q", f)
+	}
+	if f != Fingerprint([]byte("secret")) || f == Fingerprint([]byte("other")) {
+		t.Fatal("指纹应稳定且可区分")
+	}
+}

@@ -1,0 +1,103 @@
+// Package credentials 凭证平面：类型声明（Registry）、实例存储（Store）、信封加密（MasterKey）、
+// 注入物化（Stager）。不 import service/agentkit——与运行时的装配在 main.go 完成。
+package credentials
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// DefaultKeyEnv 主密钥环境变量缺省名（conf credentials.master_key_env 可覆盖）。
+const DefaultKeyEnv = "BQ_CREDENTIAL_KEY"
+
+// MasterKey AES-256-GCM 主密钥。env 优先；否则读 <dataDir>/credentials.key（0600），缺则生成。
+type MasterKey struct{ b []byte }
+
+// LoadMasterKey envVal 非空时按 hex(64 字符)/base64(32B) 解码；否则落文件密钥。
+func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
+	if envVal != "" {
+		b, err := decodeKey(envVal)
+		if err != nil {
+			return nil, fmt.Errorf("主密钥环境变量非法: %w", err)
+		}
+		return &MasterKey{b: b}, nil
+	}
+	path := filepath.Join(dataDir, "credentials.key")
+	if raw, err := os.ReadFile(path); err == nil {
+		b, err := decodeKey(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("密钥文件 %s 非法: %w", path, err)
+		}
+		return &MasterKey{b: b}, nil
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, []byte(hex.EncodeToString(b)), 0600); err != nil {
+		return nil, fmt.Errorf("主密钥文件生成失败: %w", err)
+	}
+	return &MasterKey{b: b}, nil
+}
+
+func decodeKey(v string) ([]byte, error) {
+	if b, err := hex.DecodeString(v); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(v); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	return nil, errors.New("须为 32 字节（hex 64 字符或标准 base64）")
+}
+
+// Seal 信封 = base64(nonce || ct || tag)，AAD 绑定 typ+name（防换名粘贴密文）。
+func (k *MasterKey) Seal(name, typ string, plaintext []byte) (string, error) {
+	gcm, err := k.gcm()
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	out := gcm.Seal(nonce, nonce, plaintext, []byte(typ+"\n"+name))
+	return base64.StdEncoding.EncodeToString(out), nil
+}
+
+// Open 解封；AAD 不符（换名/换类型/错钥）返回错误。
+func (k *MasterKey) Open(name, typ, enc string) ([]byte, error) {
+	gcm, err := k.gcm()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return nil, errors.New("密文过短")
+	}
+	return gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(typ+"\n"+name))
+}
+
+func (k *MasterKey) gcm() (cipher.AEAD, error) {
+	blk, err := aes.NewCipher(k.b)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(blk)
+}
+
+// Fingerprint 掩码指纹（mask: fingerprint 模式）：SHA256 前 12 hex。
+func Fingerprint(plaintext []byte) string {
+	sum := sha256.Sum256(plaintext)
+	return "SHA256:" + hex.EncodeToString(sum[:])[:12]
+}

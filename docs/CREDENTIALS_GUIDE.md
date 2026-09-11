@@ -73,7 +73,7 @@ YAML **不含模板引擎/脚本**，只有三种能力：
 
 - 来源优先级：环境变量（`credentials.master_key_env`，缺省 `BQ_CREDENTIAL_KEY`，hex 64 字符）> `data/credentials.key`（0600，首次自动生成）。
 - 未配置 env 时启动有 WARN 提示；**双副本部署必须共享同一主密钥**，否则副本间解不开对方写入的密文。
-- 轮换（re-encrypt）为 P2 能力，当前更换密钥需导出重建实例。
+- **轮换**：`BQ_CREDENTIAL_KEY_NEW=<新钥> go run ./cmd/cred-rotate -env local`（逐行重封，失败行保留旧密文可重跑）；完成后主进程必须配新钥重启。
 
 ### 3.2 staging 与生效时机
 
@@ -93,5 +93,6 @@ ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 
 ## 4. 已知边界（P2/P3 路线）
 
 - SSH **密码认证**不在 v1（ssh_config 表达不了 password；需 ask-ops 扩展 per-host password API）。
+- pack `requires_credentials` 声明与 reload 警告待做（目标文件有在途改造，需协调后落）。
 - kubeconfig 端到端消费待 k8s MCP server/领域包；类型标 experimental。
-- 类型热 reload、密钥轮换、per-use 审计、外部密钥后端（Vault）见 spec §16 分期。
+- 类型热 reload、per-use 审计、外部密钥后端（Vault）见 spec §16 分期。

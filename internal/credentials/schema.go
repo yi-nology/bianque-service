@@ -1,0 +1,190 @@
+package credentials
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// APIVersion 凭证类型声明的契约版本（主版本升级=breaking，引擎拒绝加载）。
+const APIVersion = "credential.bianque.io/v1"
+
+// NameRe 实例名（=SSH 别名，与 session_svc hostRe 同源）；typeRe 类型名；
+// envRe 注入环境变量名；fieldRe 类型字段名。
+var (
+	NameRe  = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
+	typeRe  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	envRe   = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	fieldRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+)
+
+// knownKinds 字段 kind 词表（v1 固定 6+1 种，控制台按此映射 antd 控件，spec §4.1）。
+var knownKinds = map[string]bool{
+	"string": true, "int": true, "bool": true, "enum": true,
+	"secret": true, "secret_multiline": true, "credential_ref": true,
+}
+
+// RenderFunc 内建渲染器：为类型中「无 content_from」的那一个文件条目生成内容。
+type RenderFunc func(instanceName string, fields map[string]string, stagingDir string) (string, error)
+
+// TypeName 类型元数据（metadata 节）。
+type TypeName struct {
+	Name     string `yaml:"name"`
+	Title    string `yaml:"title"`
+	Maturity string `yaml:"maturity"` // 对齐领域包词表：experimental|stable|frozen|deprecated
+}
+
+// FieldDef 字段定义：控制台动态表单与引擎校验的单一事实源。
+type FieldDef struct {
+	Name        string   `yaml:"name"`
+	Title       string   `yaml:"title"`
+	Kind        string   `yaml:"kind"`
+	Required    bool     `yaml:"required"`
+	Default     string   `yaml:"default"`
+	Options     []string `yaml:"options"` // kind=enum 必填
+	Placeholder string   `yaml:"placeholder"`
+	Help        string   `yaml:"help"`
+	RefType     string   `yaml:"ref_type"` // kind=credential_ref 必填（v1 限同类型引用）
+	Mask        string   `yaml:"mask"`     // hidden（缺省）| fingerprint
+}
+
+// TestSpec 连通性测试声明：委托给某个 MCP 工具，取信封内层 JSON 一层路径比较。
+type TestSpec struct {
+	Server       string            `yaml:"server"`
+	Tool         string            `yaml:"tool"`
+	Args         map[string]string `yaml:"args"` // ${name}/${field} 插值
+	SuccessPath  string            `yaml:"success_path"`
+	SuccessValue string            `yaml:"success_value"`
+}
+
+// FileSpec staging 文件条目：ContentFrom 空=由 renderer 生成（每类型至多一个）。
+type FileSpec struct {
+	Path        string `yaml:"path"` // 相对 staging 根，${name} 插值；禁 .. 与绝对路径
+	Mode        string `yaml:"mode"` // 0600|0644
+	ContentFrom string `yaml:"content_from"`
+	When        string `yaml:"when"` // v1 仅支持 "<field> != ''"
+}
+
+// EnvSpec 注入环境变量：值支持 ${name}/${field}/${staging_dir} 三种占位符。
+type EnvSpec struct {
+	Name  string `yaml:"name"`
+	Value string `yaml:"value"`
+}
+
+// InjectSpec 注入声明（spec §4.2：YAML 只声明「什么」，内建 renderer 实现「怎么」）。
+type InjectSpec struct {
+	Renderer string     `yaml:"renderer"`
+	Files    []FileSpec `yaml:"files"`
+	Env      []EnvSpec  `yaml:"env"`
+}
+
+// TypeSpec spec 节。
+type TypeSpec struct {
+	Fields []FieldDef `yaml:"fields"`
+	Test   *TestSpec  `yaml:"test"`
+	Inject InjectSpec `yaml:"inject"`
+}
+
+// CredentialType defs/*.yaml 的解析形态。
+type CredentialType struct {
+	APIVersion string   `yaml:"api_version"`
+	Kind       string   `yaml:"kind"`
+	Metadata   TypeName `yaml:"metadata"`
+	Spec       TypeSpec `yaml:"spec"`
+}
+
+// Testable 是否声明了可执行的连通性测试。
+func (t *CredentialType) Testable() bool {
+	return t.Spec.Test != nil && t.Spec.Test.Server != "" && t.Spec.Test.Tool != ""
+}
+
+// Validate 校验矩阵（spec §4.3）。allNames=已解析类型名全集（ref 引用检查，Registry 两轮加载后传入）；
+// renderers=内建渲染器名集。返回逐条错误清单（空=合法）。
+func (t *CredentialType) Validate(allNames map[string]bool, renderers map[string]bool) []string {
+	var errs []string
+	errf := func(format string, a ...any) {
+		errs = append(errs, fmt.Sprintf("%s: %s", t.Metadata.Name, fmt.Sprintf(format, a...)))
+	}
+	if t.APIVersion != APIVersion {
+		errf("api_version %q 不识别（期望 %s）", t.APIVersion, APIVersion)
+	}
+	if t.Kind != "CredentialType" {
+		errf("kind %q 非法", t.Kind)
+	}
+	if !typeRe.MatchString(t.Metadata.Name) {
+		errf("类型名 %q 非法（%s）", t.Metadata.Name, typeRe.String())
+	}
+	if t.Metadata.Title == "" {
+		errf("缺 title")
+	}
+	fields := map[string]bool{}
+	rendererFiles := 0
+	for _, f := range t.Spec.Fields {
+		if !fieldRe.MatchString(f.Name) {
+			errf("字段名 %q 非法", f.Name)
+		}
+		if fields[f.Name] {
+			errf("字段 %q 重复", f.Name)
+		}
+		fields[f.Name] = true
+		if !knownKinds[f.Kind] {
+			errf("字段 %s kind %q 不在词表", f.Name, f.Kind)
+		}
+		if f.Kind == "enum" && len(f.Options) == 0 {
+			errf("字段 %s kind=enum 缺 options", f.Name)
+		}
+		if f.Kind == "credential_ref" {
+			if f.RefType == "" {
+				errf("字段 %s kind=credential_ref 缺 ref_type", f.Name)
+			} else if allNames != nil && !allNames[f.RefType] {
+				errf("字段 %s ref_type %q 引用未声明类型", f.Name, f.RefType)
+			}
+		}
+		if f.Mask != "" && f.Mask != "hidden" && f.Mask != "fingerprint" {
+			errf("字段 %s mask %q 非法", f.Name, f.Mask)
+		}
+	}
+	for _, f := range t.Spec.Inject.Files {
+		if f.Path == "" || isUnsafePath(f.Path) {
+			errf("文件路径 %q 非法（相对 staging 根，禁 .. 与绝对路径）", f.Path)
+		}
+		if f.Mode != "0600" && f.Mode != "0644" {
+			errf("文件 %s mode %q 非白名单", f.Path, f.Mode)
+		}
+		if f.ContentFrom == "" {
+			rendererFiles++
+		} else if !fields[f.ContentFrom] {
+			errf("文件 %s content_from %q 不是已声明字段", f.Path, f.ContentFrom)
+		}
+	}
+	if rendererFiles > 1 {
+		errf("无 content_from 的文件条目 %d 个（每类型至多 1 个，由 renderer 生成）", rendererFiles)
+	}
+	if rendererFiles == 1 && (t.Spec.Inject.Renderer == "" || !renderers[t.Spec.Inject.Renderer]) {
+		errf("renderer %q 不在内建注册表", t.Spec.Inject.Renderer)
+	}
+	for _, e := range t.Spec.Inject.Env {
+		if !envRe.MatchString(e.Name) {
+			errf("env 名 %q 非法", e.Name)
+		}
+	}
+	if ts := t.Spec.Test; ts != nil {
+		if ts.Server == "" || ts.Tool == "" {
+			errf("test 声明缺 server/tool")
+		}
+		if ts.SuccessPath == "" {
+			errf("test 缺 success_path")
+		}
+	}
+	return errs
+}
+
+// isUnsafePath 拒绝绝对路径与 ..
+func isUnsafePath(p string) bool {
+	if strings.HasPrefix(p, "/") {
+		return true
+	}
+	clean := filepath.Clean(p)
+	return clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))
+}

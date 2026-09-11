@@ -81,10 +81,12 @@ type Approval struct {
 // Event 事件审计（append-only，禁止 UPDATE；SSE 与审计共同事件源）。表 bq_event。
 type Event struct {
 	ID        uint64          `json:"id,omitempty"`
-	SessionID string          `json:"session_id,omitempty"`
+	// SessionID+Type 复合索引：时间线/多轮历史热路径（ListEventsByType WHERE session_id AND type），
+	// 事件表随会话数线性增长后避免全表扫。
+	SessionID string          `gorm:"index:idx_bq_event_session_type,priority:1" json:"session_id,omitempty"`
 	CaseID    string          `json:"case_id,omitempty"`
 	StepID    *uint64         `json:"step_id,omitempty"`
-	Type      string          `gorm:"size:32;index" json:"type,omitempty"` // session_created|intent_routed|dispatch_denied|...
+	Type      string          `gorm:"size:32;index;index:idx_bq_event_session_type,priority:2" json:"type,omitempty"` // session_created|intent_routed|dispatch_denied|...
 	Level     string          `json:"level,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	CreatedAt time.Time       `json:"created_at,omitempty"`

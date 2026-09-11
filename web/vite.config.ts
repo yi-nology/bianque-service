@@ -15,5 +15,18 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // 依赖分包：单块 1.6MB+ 拆为可长缓存的 vendor 块（优化点：重复访问只拉业务代码；
+    // antd 独立成块避免业务小改动导致整包失效）。函数式排除 css-in-js 的动态依赖切分歧义。
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('antd') || id.includes('@ant-design') || id.includes('rc-')) return 'antd-vendor';
+          // react 系按包路径精确匹配（宽泛 includes 会把 react-is 等散件拉进 react-vendor 造成环）
+          if (/[\\/]node_modules[\\/](react|react-dom|react-is|scheduler|use-sync-external-store)[\\/]/.test(id)) return 'react-vendor';
+          return 'vendor';
+        },
+      },
+    },
   },
 });

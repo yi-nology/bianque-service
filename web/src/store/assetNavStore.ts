@@ -2,7 +2,7 @@
 // focus 带自增 seq：同目标重复跳转也能触发（消费方按 seq 变化响应）。
 import { create } from 'zustand';
 
-export type AssetView = 'sessions' | 'experts' | 'skills' | 'mcp' | 'credentials';
+export type AssetView = 'sessions' | 'experts' | 'skills' | 'mcp' | 'credentials' | 'plugins';
 
 interface AssetNavState {
   view: AssetView;

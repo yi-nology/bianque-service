@@ -16,6 +16,7 @@ import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { BianqueEmpty } from './components/shared/BianqueEmpty';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
+import { PluginsView } from './components/plugins/PluginsView';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
@@ -98,6 +99,8 @@ export default function App() {
             <McpView />
           ) : view === 'credentials' ? (
             <CredentialsView />
+          ) : view === 'plugins' ? (
+            <PluginsView />
           ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty

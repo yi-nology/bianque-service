@@ -302,3 +302,36 @@ export interface AuditItemView {
 export interface ListAuditResult {
   items: AuditItemView[];
 }
+
+// ── 插件总览（插件化可视化页；与 idl/bianque.thrift 一一对应）──
+export interface CredentialRequirementView {
+  type: string;
+  satisfied: boolean;
+}
+
+export interface McpDepView {
+  name: string;
+  min_version?: string;
+}
+
+export interface PluginView {
+  name: string;
+  dir: string;
+  version?: string;
+  description?: string;
+  api_version: number;
+  experts: string[];
+  skills: string[];
+  mcp_manifests: string[];
+  credential_types: string[];
+  requires_credentials: CredentialRequirementView[];
+  depends_skills: string[];
+  depends_mcp: McpDepView[];
+  provides_skills: string[];
+  provides_experts: string[];
+  changelog?: string;
+}
+
+export interface ListPluginsResult {
+  plugins: PluginView[];
+}

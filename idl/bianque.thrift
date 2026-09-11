@@ -452,6 +452,40 @@ struct AuditListView {
     1: list<AuditItemView> items (api.json="items")
 }
 
+// ── 插件总览（插件化可视化页）──
+
+struct CredentialRequirementView {
+    1: string type     (api.json="type")
+    2: bool satisfied  (api.json="satisfied")
+}
+
+struct McpDepView {
+    1: string name        (api.json="name")
+    2: string min_version (api.json="min_version")
+}
+
+struct PluginView {
+    1: string name       (api.json="name")
+    2: string dir        (api.json="dir")
+    3: string version    (api.json="version")
+    4: string description (api.json="description")
+    5: i32 api_version   (api.json="api_version")
+    6: list<string> experts (api.json="experts")
+    7: list<string> skills  (api.json="skills")
+    8: list<string> mcp_manifests (api.json="mcp_manifests")
+    9: list<string> credential_types (api.json="credential_types")
+    10: list<CredentialRequirementView> requires_credentials (api.json="requires_credentials")
+    11: list<string> depends_skills (api.json="depends_skills")
+    12: list<McpDepView> depends_mcp (api.json="depends_mcp")
+    13: list<string> provides_skills (api.json="provides_skills")
+    14: list<string> provides_experts (api.json="provides_experts")
+    15: string changelog (api.json="changelog")
+}
+
+struct ListPluginsView {
+    1: list<PluginView> plugins (api.json="plugins")
+}
+
 service BianqueAPI {
     // 会话列表（最近 20 条）
     ListSessionsView ListSessions() (api.get="/api/v1/sessions")
@@ -543,4 +577,7 @@ service BianqueAPI {
     // 凭证重物化（P2-④）：staging 即时重写（ssh 类消费端每次建连重读=即时生效；
     // env 路径绑定型如 kubeconfig 仍需进程重启）
     CredentialResyncListView ResyncCredentials() (api.post="/api/v1/credentials/resync")
+
+    // 插件总览（领域包=插件）：组成聚合 + 环境前提满足态（只读）
+    ListPluginsView ListPlugins() (api.get="/api/v1/plugins")
 }

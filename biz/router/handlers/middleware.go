@@ -230,3 +230,8 @@ func _resynccredentialsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _listpluginsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

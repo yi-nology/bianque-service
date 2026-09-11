@@ -109,6 +109,7 @@ type PackMeta struct {
 	Name                string        `json:"name"`
 	Dir                 string        `json:"dir"`
 	Description         string        `json:"description"`
+	Version             string        `json:"version,omitempty"`
 	APIVersion          int           `json:"api_version"`
 	Experts             []string      `json:"experts"`
 	DependsOn           *PackDepends  `json:"depends_on,omitempty"` // Phase D：环境前提（service 层校验用 + 展示）

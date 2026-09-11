@@ -441,6 +441,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	inventory := service.NewInventorySvc(&snapStore, cfg.MCP.Servers, cfg.Experts.Dir, db, bus)
 	inventory.SetLineageHub(lineageHub)
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
+	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。
+	inventory.SetPackCredentialTypes(credReg.PackTypes)
+	inventory.SetCredentialMissing(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
 	inventory.SetResync(experts.Resync)
 	// 可观测 callbacks（单次注册，InitCallbacks 会整体替换 ctx 上的 handler 集）：
 	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），

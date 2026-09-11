@@ -770,6 +770,17 @@ assert 'requires_credentials' not in ws, 'warnings=' + ws
 print('P20-clean')" 2>/dev/null | grep -q "P20-clean" && pass "P20 录实例后警告消除" || fail "P20 警告应消除: $RL2"
 curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && pass "P21 pack 类型入名册（reload 热替换）" || fail "P21 mysql 类型缺失"
 
+# P25 插件总览：demo-credpack 聚合（组成/凭证前提满足态/MCP 清单归属）
+PG=$(curl -s -m 5 "$BASE/api/v1/plugins" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+p={x['name']:x for x in d['plugins']}['demo-credpack']
+exp='specialists/demo-credpack' in p['experts']
+ct=p['credential_types']==['mysql']
+req={r['type']:r['satisfied'] for r in p['requires_credentials']}
+print('OK' if (exp and ct and req.get('mysql') is True and p['api_version']==1) else 'BAD:'+json.dumps(p))" 2>/dev/null)
+[ "$PG" = "OK" ] && pass "P25 插件总览聚合（组成+前提满足态）" || fail "P25 插件总览异常: $PG"
+
 # P22 resync 即时生效：改 kylin-39 地址 → resync → staging 立即反映（进程未重启）
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/update" -d '{"name":"kylin-39","fields":{"address":"10.9.9.9"}}' > /dev/null
 curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/resync" -d '{}' | grep -q '"ask-ops"' && pass "P22 resync 受理" || fail "P22 resync 失败"

@@ -19,9 +19,10 @@ var DefsFS embed.FS
 // Registry 凭证类型注册表：内建类型（defs/，boot 固定）+ pack 分发类型（<pack>/credentials/*.yaml，
 // P3 随 experts reload 热替换）。Get/List 读合并视图；ReloadPacks 原子换 pack 面。
 type Registry struct {
-	mu      sync.RWMutex
-	builtin map[string]*CredentialType
-	pack    map[string]*CredentialType
+	mu        sync.RWMutex
+	builtin   map[string]*CredentialType
+	pack      map[string]*CredentialType
+	packTypes map[string][]string // 包名 → 该包分发的类型名（插件总览归属；reload 维护）
 }
 
 // NewRegistry 读内嵌 defs/。
@@ -170,10 +171,28 @@ func (r *Registry) ReloadPacks(expertsDir string) []string {
 		}
 		final[n] = d.ct
 	}
+	packTypes := map[string][]string{}
+	for n, d := range candidates {
+		if _, ok := final[n]; ok {
+			packTypes[d.packName] = append(packTypes[d.packName], n)
+		}
+	}
 	r.mu.Lock()
 	r.pack = final
+	r.packTypes = packTypes
 	r.mu.Unlock()
 	return warns
+}
+
+// PackTypes 包名 → 该包分发的凭证类型名（拷贝；未分发返回空表）。
+func (r *Registry) PackTypes() map[string][]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string][]string, len(r.packTypes))
+	for p, ts := range r.packTypes {
+		out[p] = append([]string(nil), ts...)
+	}
+	return out
 }
 
 // NewRegistryFrom 两轮加载：先全部解析（收集 ref 检查所需的名字全集），再逐个校验。

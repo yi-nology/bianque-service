@@ -40,6 +40,7 @@ func Register(r *server.Hertz) {
 			_v1.GET("/mcp", append(_listmcpMw(), handlers.ListMcp)...)
 			_mcp := _v1.Group("/mcp", _mcpMw()...)
 			_mcp.POST("/enabled", append(_setmcpenabledMw(), handlers.SetMcpEnabled)...)
+			_v1.GET("/plugins", append(_listpluginsMw(), handlers.ListPlugins)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), handlers.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), handlers.GetSession)...)

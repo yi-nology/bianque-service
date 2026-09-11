@@ -71,6 +71,9 @@ type InventorySvc struct {
 	// DB 行级 upsert 保证最终一致，视图 Resync 读 DB 全量，无丢写窗口）
 	reload func() error // main 注入（mode/正文写回后热生效）
 	resync func() error // main 注入（= experts.Resync；MCP 启停后重建视图）
+	// packCredTypes / credMissing 凭证平面归属与满足态（插件总览；main 注入，可 nil）
+	packCredTypes func() map[string][]string
+	credMissing   func(types []string) []string
 }
 
 // NewInventorySvc 构造。
@@ -373,4 +376,128 @@ func slicesContains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// ── 插件总览（插件化可视化页，spec 2026-09-11 插件页）──
+
+// CredentialRequirement requires_credentials 前提的满足态。
+type CredentialRequirement struct {
+	Type      string `json:"type"`
+	Satisfied bool   `json:"satisfied"`
+}
+
+// MCPDepView 包级 MCP 依赖。
+type MCPDepView struct {
+	Name       string `json:"name"`
+	MinVersion string `json:"min_version,omitempty"`
+}
+
+// PluginView 以领域包为中心的插件总览条目：组成（专家/技能/MCP 清单/凭证类型）
+// + 环境前提（依赖与凭证前提的满足态）+ 能力产出。只读聚合，无副作用。
+type PluginView struct {
+	Name                string                  `json:"name"`
+	Dir                 string                  `json:"dir"`
+	Version             string                  `json:"version,omitempty"`
+	Description         string                  `json:"description,omitempty"`
+	APIVersion          int                     `json:"api_version"`
+	Experts             []string                `json:"experts"`
+	Skills              []string                `json:"skills"`
+	MCPManifests        []string                `json:"mcp_manifests"`
+	CredentialTypes     []string                `json:"credential_types"`
+	RequiresCredentials []CredentialRequirement `json:"requires_credentials"`
+	DependsSkills       []string                `json:"depends_skills"`
+	DependsMCP          []MCPDepView            `json:"depends_mcp"`
+	ProvidesSkills      []string                `json:"provides_skills"`
+	ProvidesExperts     []string                `json:"provides_experts"`
+	Changelog           string                  `json:"changelog,omitempty"`
+}
+
+// SetPackCredentialTypes 注入「包名→分发的凭证类型」读取（凭证 Registry；可 nil）。
+func (s *InventorySvc) SetPackCredentialTypes(fn func() map[string][]string) { s.packCredTypes = fn }
+
+// SetCredentialMissing 注入凭证类型缺失检查（requires_credentials 满足态；可 nil=全视为满足）。
+func (s *InventorySvc) SetCredentialMissing(fn func(types []string) []string) { s.credMissing = fn }
+
+// containsStr 本文件局部：字符串包含判定。
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// Plugins 插件总览聚合：快照 Metas × 技能库 × 血缘清单 × 凭证 Registry。
+func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
+	snap := s.store.Load()
+	if snap == nil {
+		return []PluginView{}
+	}
+	var packTypes map[string][]string
+	if s.packCredTypes != nil {
+		packTypes = s.packCredTypes()
+	}
+	var missing []string
+	var allReq []string
+	for _, m := range snap.Metas {
+		allReq = append(allReq, m.RequiresCredentials...)
+	}
+	if s.credMissing != nil && len(allReq) > 0 {
+		missing = s.credMissing(allReq)
+	}
+	// 技能按包归属（Path 首段=包目录；_shared=平台级不入插件）
+	skillsByPack := map[string][]string{}
+	if snap.Skills != nil {
+		for _, n := range snap.Skills.Names() {
+			d := snap.Skills.Describe(n)
+			if i := strings.Index(d.Path, "/"); i > 0 {
+				skillsByPack[d.Path[:i]] = append(skillsByPack[d.Path[:i]], n)
+			}
+		}
+	}
+	// MCP 契约清单按生效来源归属
+	manifestsByPack := map[string][]string{}
+	if s.lineage != nil {
+		for server, m := range s.lineage.Manifests() {
+			if m == nil || m.From == "" || m.From == "_shared" {
+				continue
+			}
+			manifestsByPack[m.From] = append(manifestsByPack[m.From], server)
+		}
+	}
+	isMissing := func(typ string) bool { return containsStr(missing, typ) }
+	out := make([]PluginView, 0, len(snap.Metas))
+	for _, m := range snap.Metas {
+		v := PluginView{
+			Name: m.Name, Dir: m.Dir, Version: m.Version, Description: m.Description,
+			APIVersion:      m.APIVersion,
+			Experts:         append([]string(nil), m.Experts...),
+			Skills:          skillsByPack[m.Dir],
+			MCPManifests:    manifestsByPack[m.Dir],
+			CredentialTypes: packTypes[m.Dir],
+			Changelog:       m.Changelog,
+		}
+		for _, t := range m.RequiresCredentials {
+			v.RequiresCredentials = append(v.RequiresCredentials, CredentialRequirement{Type: t, Satisfied: !isMissing(t)})
+		}
+		if m.DependsOn != nil {
+			for _, d := range m.DependsOn.Skills {
+				v.DependsSkills = append(v.DependsSkills, d.Name)
+			}
+			for _, d := range m.DependsOn.MCP {
+				v.DependsMCP = append(v.DependsMCP, MCPDepView{Name: d.Name, MinVersion: d.MinVersion})
+			}
+		}
+		if m.Provides != nil {
+			v.ProvidesSkills = append([]string(nil), m.Provides.Skills...)
+			v.ProvidesExperts = append([]string(nil), m.Provides.Experts...)
+		}
+		sort.Strings(v.Skills)
+		sort.Strings(v.MCPManifests)
+		sort.Strings(v.CredentialTypes)
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

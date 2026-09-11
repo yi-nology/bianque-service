@@ -820,3 +820,55 @@ func ResyncCredentials(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, resp)
 }
+
+// ListPlugins .
+// @router /api/v1/plugins [GET]
+func ListPlugins(ctx context.Context, c *app.RequestContext) {
+	rows := deps.Inventory.Plugins(ctx)
+	resp := &handlers.ListPluginsView{}
+	for _, r := range rows {
+		v := &handlers.PluginView{
+			Name: r.Name, Dir: r.Dir, Version: r.Version, Description: r.Description,
+			APIVersion: int32(r.APIVersion),
+			Experts:    r.Experts, Skills: r.Skills, McpManifests: r.MCPManifests,
+			CredentialTypes: r.CredentialTypes, Changelog: r.Changelog,
+			DependsSkills: r.DependsSkills, ProvidesSkills: r.ProvidesSkills,
+			ProvidesExperts: r.ProvidesExperts,
+		}
+		for _, rc := range r.RequiresCredentials {
+			v.RequiresCredentials = append(v.RequiresCredentials, &handlers.CredentialRequirementView{Type: rc.Type, Satisfied: rc.Satisfied})
+		}
+		for _, d := range r.DependsMCP {
+			v.DependsMcp = append(v.DependsMcp, &handlers.McpDepView{Name: d.Name, MinVersion: d.MinVersion})
+		}
+		if v.Experts == nil {
+			v.Experts = []string{}
+		}
+		if v.Skills == nil {
+			v.Skills = []string{}
+		}
+		if v.McpManifests == nil {
+			v.McpManifests = []string{}
+		}
+		if v.CredentialTypes == nil {
+			v.CredentialTypes = []string{}
+		}
+		if v.RequiresCredentials == nil {
+			v.RequiresCredentials = []*handlers.CredentialRequirementView{}
+		}
+		if v.DependsSkills == nil {
+			v.DependsSkills = []string{}
+		}
+		if v.DependsMcp == nil {
+			v.DependsMcp = []*handlers.McpDepView{}
+		}
+		if v.ProvidesSkills == nil {
+			v.ProvidesSkills = []string{}
+		}
+		if v.ProvidesExperts == nil {
+			v.ProvidesExperts = []string{}
+		}
+		resp.Plugins = append(resp.Plugins, v)
+	}
+	mw.SuccessResp(c, resp)
+}

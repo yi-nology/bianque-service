@@ -311,9 +311,7 @@ func unwrapMCPJSON(raw string) (map[string]any, bool) {
 		}
 		return m, true
 	}
-	if m, ok := try(raw); ok {
-		return m, true
-	}
+	// 信封优先：外层 {content:[…]} 本身也是合法 map，直解会误命中，故先探信封再回退直解。
 	var env struct {
 		Content []struct {
 			Text string `json:"text"`
@@ -328,6 +326,9 @@ func unwrapMCPJSON(raw string) (map[string]any, bool) {
 				return m, true
 			}
 		}
+	}
+	if m, ok := try(raw); ok {
+		return m, true
 	}
 	return nil, false
 }

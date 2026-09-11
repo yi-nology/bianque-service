@@ -55,3 +55,27 @@ func TestRedact(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactPrivateKeyPEM 凭证平面：PEM 私钥整段打码。
+func TestRedactPrivateKeyPEM(t *testing.T) {
+	in := "报错上下文 -----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNz\nc2VjcmV0\n-----END OPENSSH PRIVATE KEY-----\n尾部"
+	out := Redact(in)
+	if strings.Contains(out, "b3BlbnNz") || !strings.Contains(out, "****") {
+		t.Fatalf("PEM 未打码: %s", out)
+	}
+}
+
+// TestRedactCredentialKeyValues 凭证平面：新增键值交替词。
+func TestRedactCredentialKeyValues(t *testing.T) {
+	cases := map[string]string{
+		"private_key: MIIEpA":  "MIIEpA",
+		"secret_key=abc123":    "abc123",
+		"passphrase: p@ssword": "p@ssword",
+		"client-key: xxxxx":    "xxxxx",
+	}
+	for in, leak := range cases {
+		if out := Redact(in); strings.Contains(out, leak) {
+			t.Errorf("Redact(%q) 泄漏 %q → %s", in, leak, out)
+		}
+	}
+}

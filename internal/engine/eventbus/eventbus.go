@@ -55,6 +55,15 @@ const (
 	EventExpertToggled   = "expert_toggled"
 	EventExpertsReloaded = "experts_reloaded"
 	EventMcpToggled      = "mcp_toggled" // MCP server 运行时启停（页面管理）
+
+	// 凭证平面审计事件（spec 2026-09-11 §9.1）：CRUD/启停/测试为操作留痕；
+	// staged 为 MCP spawn 装载留痕（只记名字与键名，不记值）。
+	EventCredentialCreated = "credential_created"
+	EventCredentialUpdated = "credential_updated"
+	EventCredentialDeleted = "credential_deleted"
+	EventCredentialToggled = "credential_toggled"
+	EventCredentialTested  = "credential_tested"
+	EventCredentialsStaged = "credentials_staged"
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

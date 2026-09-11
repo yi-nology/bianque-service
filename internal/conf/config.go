@@ -94,6 +94,11 @@ type Config struct {
 		Servers map[string]MCPServer `yaml:"servers"`
 	} `yaml:"mcp"`
 
+	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
+	Credentials struct {
+		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key
+	} `yaml:"credentials"`
+
 	LLM struct {
 		BaseURL     string `yaml:"base_url"`     // OpenAI 兼容端点（百炼）
 		APIKeyEnv   string `yaml:"api_key_env"`  // 从环境变量读 API Key，不落配置文件
@@ -141,6 +146,9 @@ type MCPServer struct {
 	CWD     string   `yaml:"cwd"`
 	Env     []string `yaml:"env"`     // 纯名=透传进程 env，KEY=VALUE=字面注入
 	Timeout Duration `yaml:"timeout"` // 建连/调用超时
+	// Credentials 凭证引用（凭证平面）：条目 "type:*"（该类型全部 enabled 实例）或 "type:name"；
+	// 缺省=不注入任何凭证（安全默认）。boot 时由 Stager 物化（spec §7）。
+	Credentials []string `yaml:"credentials"`
 }
 
 // IsEnabled 缺省启用。
@@ -218,6 +226,9 @@ func applyDefaults(c *Config) {
 	}
 	if c.Experts.Dir == "" {
 		c.Experts.Dir = "./experts"
+	}
+	if c.Credentials.MasterKeyEnv == "" {
+		c.Credentials.MasterKeyEnv = "BQ_CREDENTIAL_KEY" // 与 internal/credentials.DefaultKeyEnv 一致（conf 不反向 import 保持轻依赖）
 	}
 	if c.LLM.APIKeyEnv == "" {
 		c.LLM.APIKeyEnv = "BAILIAN_API_KEY"

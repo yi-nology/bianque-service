@@ -7,7 +7,7 @@ EXPORT   := GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*'
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate check web-test e2e release-standalone clean
+.PHONY: run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint check web-test e2e release-standalone clean
 
 run: ## 本地启动（standalone，默认 -env local）
 	$(EXPORT) go run . -env $(ENV)
@@ -51,7 +51,10 @@ cover-gate: ## 覆盖率阈值门禁：低于 COV_MIN 则失败（此前 cover �
 	awk -v t="$$total" -v m="$(COV_MIN)" 'BEGIN { exit (t+0 >= m+0) ? 0 : 1 }' || \
 	{ echo "覆盖率 $$total% 低于阈值 $(COV_MIN)%"; exit 1; }
 
-check: fmt-check vet lint race cover-gate ## 完成度门禁聚合（DONE_CHECKLIST §2）
+pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
+	go run ./cmd/pack-lint
+
+check: fmt-check vet lint race cover-gate pack-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
 
 web-test: ## 前端单测（vitest；pnpm 生态）
 	cd web && pnpm test

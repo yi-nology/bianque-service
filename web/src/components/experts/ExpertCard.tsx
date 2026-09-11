@@ -1,8 +1,12 @@
 // 专家卡片：元数据 + 启停开关（三层 UI 递进：注册表命中渲染专属组件，否则通用卡片；
 // extra_fields 声明式键值直接铺在卡片上，spec §6）。
+// 完整版规划 Phase E：技能 chip 带版本区间/optional 约束（契约清单）、grants 血缘行可点跳 MCP 页、
+// 跳转 focus 高亮（data-asset-name）。
 import { Button, Card, Switch, Tag, Tooltip, Typography } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 import type { ExpertView } from '../../types/api';
+import { useAssetNav } from '../../store/assetNavStore';
+import { MaturityTag } from '../shared/MaturityTag';
 import { expertUIRegistry } from './registry';
 
 function LayerTag({ layer }: { layer: string }) {
@@ -18,17 +22,22 @@ function LayerTag({ layer }: { layer: string }) {
 
 function ExpertCardInner({
   expert,
+  focused,
   onToggle,
   onEditSkills,
 }: {
   expert: ExpertView;
+  focused?: boolean;
   onToggle: (slug: string, enabled: boolean) => void;
   onEditSkills?: (expert: ExpertView) => void;
 }) {
   const stopped = !expert.enabled;
+  const navigate = useAssetNav((s) => s.navigate);
   return (
     <Card
       size="small"
+      data-asset-name={expert.slug}
+      className={focused ? 'asset-focus' : undefined}
       style={{ opacity: stopped ? 0.55 : 1 }}
       title={
         <span style={{ fontSize: 13 }}>
@@ -74,15 +83,32 @@ function ExpertCardInner({
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
         {(expert.skills?.length ?? 0) > 0 ? (
           expert.skills!.map((sk) => (
-            <Tooltip key={sk.name} title={sk.description || sk.name}>
-              <Tag
-                color="geekblue"
-                style={{ marginRight: 0, fontSize: 11, cursor: onEditSkills ? 'pointer' : undefined }}
-                onClick={() => onEditSkills?.(expert)}
+            <span key={sk.name} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <Tooltip
+                title={
+                  [
+                    sk.description || sk.name,
+                    sk.version ? `实际 v${sk.version}` : '',
+                    sk.version_required ? `文件基座区间 ${sk.version_required}` : '',
+                    sk.optional ? 'optional 引用（缺失警告降级）' : '',
+                    expert.overridden ? '页面挂摘覆盖中，版本约束未校验' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                }
               >
-                ⚡{sk.name}
-              </Tag>
-            </Tooltip>
+                <Tag
+                  color="geekblue"
+                  style={{ marginRight: 0, fontSize: 11, cursor: onEditSkills ? 'pointer' : undefined }}
+                  onClick={() => onEditSkills?.(expert)}
+                >
+                  ⚡{sk.name}
+                  {sk.version && sk.version !== '0.0.0' ? `@${sk.version}` : ''}
+                  {sk.version_required ? ' ≈' : ''}
+                </Tag>
+              </Tooltip>
+              <MaturityTag maturity={sk.maturity} />
+            </span>
           ))
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -96,6 +122,19 @@ function ExpertCardInner({
           </Button>
         )}
       </div>
+      {(expert.grants?.length ?? 0) > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>MCP：</Typography.Text>
+          {expert.grants!.map((server) => (
+            <Tooltip key={server} title={`授予 ${server} 工具（点击跳 MCP 页查看契约面与授权面）`}>
+              <Button type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                onClick={() => navigate('mcp', server)}>
+                🔌{server}
+              </Button>
+            </Tooltip>
+          ))}
+        </div>
+      )}
       {Object.entries(expert.extras ?? {}).map(([k, v]) => (
         <Typography.Text key={k} type="secondary" style={{ fontSize: 11, display: 'block' }}>
           {k}：{v}
@@ -107,17 +146,19 @@ function ExpertCardInner({
 
 export function ExpertCard(props: {
   expert: ExpertView;
+  focused?: boolean;
   onToggle: (slug: string, enabled: boolean) => void;
   onEditSkills?: (expert: ExpertView) => void;
 }) {
-  const { expert, onToggle, onEditSkills } = props;
+  const { expert, focused, onToggle, onEditSkills } = props;
   const Custom = expertUIRegistry[expert.slug];
   if (Custom) {
     return (
-      <div style={{ opacity: expert.enabled ? 1 : 0.55 }}>
+      <div style={{ opacity: expert.enabled ? 1 : 0.55 }} data-asset-name={expert.slug}
+        className={focused ? 'asset-focus' : undefined}>
         <Custom expert={expert} />
       </div>
     );
   }
-  return <ExpertCardInner expert={expert} onToggle={onToggle} onEditSkills={onEditSkills} />;
+  return <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} />;
 }

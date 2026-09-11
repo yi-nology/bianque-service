@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/logredact"
@@ -44,6 +46,7 @@ type CredentialRow struct {
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
 	StagedServers  []string          `json:"staged_servers"` // 当前装载该凭证的运行中 server
+	UsedByPacks    []string          `json:"used_by_packs"`  // requires_credentials 引用该类型的领域包
 }
 
 // TestResult 连通性测试结论：Supported=false 表示类型未声明测试；设施不可用 ≠ 凭证坏（spec §8）。
@@ -63,6 +66,8 @@ type CredentialSvc struct {
 	key    *credentials.MasterKey
 	pool   *agentkitmcp.Pool
 	stager *credentials.Stager
+	// packRequires 领域包 requires_credentials 快照读取（used_by 血缘；main 注入，可 nil）
+	packRequires func() []agents.PackMeta
 }
 
 // NewCredentialSvc 装配（pool 可为 nil：MCP 关闭部署下测试走不可用降级）。
@@ -73,6 +78,26 @@ func NewCredentialSvc(db *gorm.DB, bus *eventbus.Bus, reg *credentials.Registry,
 
 // SetStager 注入 staging 反查（删除提示 staged_servers；可省——单测场景）。
 func (s *CredentialSvc) SetStager(st *credentials.Stager) { s.stager = st }
+
+// SetPackRequires 注入包 requires_credentials 快照读取（used_by_packs 血缘；可省）。
+func (s *CredentialSvc) SetPackRequires(fn func() []agents.PackMeta) { s.packRequires = fn }
+
+// usedByPacks 哪些领域包 requires_credentials 引用了该凭证类型。
+func (s *CredentialSvc) usedByPacks(typ string) []string {
+	if s.packRequires == nil {
+		return []string{}
+	}
+	out := []string{}
+	for _, m := range s.packRequires() {
+		for _, t := range m.RequiresCredentials {
+			if t == typ {
+				out = append(out, m.Name)
+				break
+			}
+		}
+	}
+	return out
+}
 
 // Types 类型名册。
 func (s *CredentialSvc) Types(ctx context.Context) []TypeMeta {
@@ -149,6 +174,39 @@ func (s *CredentialSvc) List(ctx context.Context) ([]CredentialRow, error) {
 		out = append(out, *s.toRow(ctx, &rows[i]))
 	}
 	return out, nil
+}
+
+// ResyncResult 重物化结果（单 server）。
+type ResyncResult struct {
+	Server  string   `json:"server"`
+	Refs    []string `json:"refs"`
+	Staged  []string `json:"staged"`
+	Skipped []string `json:"skipped"` // "name(reason)" 形态
+}
+
+// Resync 重物化全部已绑定 server 的 staging（P2-④）：ssh 类即时生效；env 路径绑定型
+// （kubeconfig）新增实例需进程重启——响应如实返回，由前端提示。每次重物化留 staged 事件。
+func (s *CredentialSvc) Resync(ctx context.Context, operator string) []ResyncResult {
+	if s.stager == nil {
+		return []ResyncResult{}
+	}
+	bindings, stagedByServer := s.stager.RestageBindings(ctx)
+	out := make([]ResyncResult, 0, len(bindings))
+	for server, refs := range bindings {
+		staged, ok := stagedByServer[server]
+		if !ok {
+			continue
+		}
+		skipped := make([]string, 0, len(staged.Skipped))
+		for _, sk := range staged.Skipped {
+			skipped = append(skipped, sk.Name+"("+sk.Reason+")")
+		}
+		out = append(out, ResyncResult{Server: server, Refs: refs, Staged: staged.Staged, Skipped: skipped})
+		s.EmitStaged(server, refs, staged)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Server < out[j].Server })
+	_ = operator
+	return out
 }
 
 // Audit 系统级审计分页（type 前缀过滤）。
@@ -261,6 +319,7 @@ func (s *CredentialSvc) toRow(ctx context.Context, row *model.Credential) *Crede
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	out.StagedServers = s.stagedServers(row.Name)
+	out.UsedByPacks = s.usedByPacks(row.Type)
 	return out
 }
 

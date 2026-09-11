@@ -374,6 +374,18 @@ struct CredentialView {
     10: string created_at   (api.json="created_at")
     11: string updated_at   (api.json="updated_at")
     12: list<string> staged_servers (api.json="staged_servers") // 当前装载该凭证的运行中 server
+    13: list<string> used_by_packs (api.json="used_by_packs")   // requires_credentials 引用该类型的领域包
+}
+
+struct CredentialResyncView {
+    1: string server          (api.json="server")
+    2: list<string> refs      (api.json="refs")
+    3: list<string> staged    (api.json="staged")
+    4: list<string> skipped   (api.json="skipped")  // "name(reason)" 形态
+}
+
+struct CredentialResyncListView {
+    1: list<CredentialResyncView> servers (api.json="servers")
 }
 
 struct ListCredentialTypesView {
@@ -527,4 +539,8 @@ service BianqueAPI {
 
     // 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
     AuditListView ListAudit(1: ListAuditReq req) (api.get="/api/v1/audit")
+
+    // 凭证重物化（P2-④）：staging 即时重写（ssh 类消费端每次建连重读=即时生效；
+    // env 路径绑定型如 kubeconfig 仍需进程重启）
+    CredentialResyncListView ResyncCredentials() (api.post="/api/v1/credentials/resync")
 }

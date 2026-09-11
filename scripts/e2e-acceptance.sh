@@ -706,6 +706,86 @@ else
 fi
 grep -q MIIEpA /tmp/bianque-e2e.log 2>/dev/null && fail "泄密复检: 服务日志含明文私钥" || pass "泄密复检: 服务日志无明文"
 
+
+# ── C+ 凭证平面 P2/P3（P20-P23；spec §16）──
+say "凭证平面 P2/P3 P20-P23"
+
+# P20+P21 pack 分发凭证类型（热替换）+ requires_credentials 警告闭环
+mkdir -p experts/demo-credpack/credentials experts/demo-credpack/demo/demo
+cat > experts/demo-credpack/pack.yaml <<'YAML'
+api_version: 1
+name: demo-credpack
+version: 0.1.0
+description: e2e 凭证平面临时包
+requires_credentials: [mysql]
+YAML
+cat > experts/demo-credpack/credentials/mysql.yaml <<'YAML'
+api_version: credential.bianque.io/v1
+kind: CredentialType
+metadata:
+  name: mysql
+  title: MySQL 凭证
+  maturity: experimental
+spec:
+  fields:
+    - {name: host, title: 主机, kind: string, required: true}
+    - {name: port, title: 端口, kind: int, default: "3306"}
+    - {name: username, title: 用户, kind: string, required: true}
+    - {name: password, title: 密码, kind: secret}
+  inject:
+    files:
+      - {path: "mysql/${name}.conf", mode: "0600", content_from: host}
+    env:
+      - {name: BQ_MYSQL_CONF_DIR, value: "${staging_dir}/mysql"}
+YAML
+cat > experts/demo-credpack/demo/agent.yaml <<'YAML'
+slug: specialists/demo-credpack
+name: 演示凭证包专家
+layer: expert
+kind: stub
+route_priority: P6
+route_group: system
+symptoms: [demo凭证包炸了]
+YAML
+RL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+echo "$RL" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ws=' '.join(d.get('warnings') or [])
+assert 'mysql' in ws and 'requires_credentials' in ws, 'warnings=' + ws
+print('P20-warn')" 2>/dev/null | grep -q "P20-warn" && pass "P20 requires_credentials 缺实例 → reload 警告" || fail "P20 应有 mysql 前提警告: $RL"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"e2e-mysql","type":"mysql","fields":{"host":"127.0.0.1","username":"root","password":"e2epw"}}' > /dev/null
+RL2=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+echo "$RL2" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ws=' '.join(d.get('warnings') or [])
+assert 'requires_credentials' not in ws, 'warnings=' + ws
+print('P20-clean')" 2>/dev/null | grep -q "P20-clean" && pass "P20 录实例后警告消除" || fail "P20 警告应消除: $RL2"
+curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && pass "P21 pack 类型入名册（reload 热替换）" || fail "P21 mysql 类型缺失"
+
+# P22 resync 即时生效：改 kylin-39 地址 → resync → staging 立即反映（进程未重启）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/update" -d '{"name":"kylin-39","fields":{"address":"10.9.9.9"}}' > /dev/null
+curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/resync" -d '{}' | grep -q '"ask-ops"' && pass "P22 resync 受理" || fail "P22 resync 失败"
+grep -q "HostName 10.9.9.9" "$ROOT/data/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" && pass "P22 staging 即时反映（未重启进程）" || fail "P22 staging 未更新"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/update" -d '{"name":"kylin-39","fields":{"address":"10.1.1.39"}}' > /dev/null
+curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/resync" -d '{}' > /dev/null
+
+# P23 used_by 血缘：mysql 凭证应标 demo-credpack 引用
+UB=$(curl -s -m 5 "$BASE/api/v1/credentials" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+for c in d['credentials']:
+    if c['name']=='e2e-mysql':
+        print(','.join(c.get('used_by_packs') or []))" 2>/dev/null)
+[ "$UB" = "demo-credpack" ] && pass "P23 used_by_packs 血缘" || fail "P23 used_by 异常: $UB"
+
+# 清理：删包+reload+删实例（类型随包卸载热消失）
+rm -rf experts/demo-credpack
+curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-mysql"}' > /dev/null
+curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && fail "P21 类型应随包卸载消失" || pass "P21 类型随包卸载热消失"
+
 pkill -f "bin/bianque" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

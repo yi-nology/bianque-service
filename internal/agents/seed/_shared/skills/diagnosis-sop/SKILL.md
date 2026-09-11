@@ -1,6 +1,8 @@
 ---
 name: diagnosis-sop
 description: 故障诊断Agent 故障诊断的固定 SOP。7 步链式调度顺序不可跳步不可乱序，每步完成后在 reasoning 确认编号。故障诊断Agent 加载本 skill 严格执行。
+version: 1.0.0
+maturity: frozen
 ---
 
 ## 诊断 SOP（固定顺序，不可跳步不可乱序）

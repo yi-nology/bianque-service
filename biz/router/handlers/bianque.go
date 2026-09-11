@@ -28,6 +28,7 @@ func Register(r *server.Hertz) {
 			_credentials.POST("/create", append(_createcredentialMw(), handlers.CreateCredential)...)
 			_credentials.POST("/delete", append(_deletecredentialMw(), handlers.DeleteCredential)...)
 			_credentials.POST("/enabled", append(_setcredentialenabledMw(), handlers.SetCredentialEnabled)...)
+			_credentials.POST("/resync", append(_resynccredentialsMw(), handlers.ResyncCredentials)...)
 			_credentials.POST("/test", append(_testcredentialMw(), handlers.TestCredential)...)
 			_credentials.POST("/update", append(_updatecredentialMw(), handlers.UpdateCredential)...)
 			_v1.GET("/experts", append(_listexpertsMw(), handlers.ListExperts)...)

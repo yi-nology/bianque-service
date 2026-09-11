@@ -1,15 +1,21 @@
 // MCP 工具底座管理页：server 清单（命令/enabled/工具列表/授予关系）+ 运行时启停。
 // 启停语义：禁用=派发时工具不可见（Pool 进程保留，agentkit 无断连 API）；
 // conf 层 enabled=false 是硬关，运行时不可启用（需改配置重启）。
-import { App as AntApp, Alert, Card, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
+// 完整版规划 Phase E：契约面（tool_manifest 声明 vs 授权差集，未声明灰色 Tag）+
+// 血缘「跳转对侧」（授予专家 / 技能依赖可点跳页高亮）。
+import { App as AntApp, Alert, Button, Card, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import * as invApi from '../../api/inventory';
 import type { McpServerView } from '../../types/api';
+import { useAssetNav } from '../../store/assetNavStore';
+import { useAssetFocus } from '../../hooks/useAssetFocus';
 
 export function McpView() {
   const { message, modal } = AntApp.useApp();
   const [rows, setRows] = useState<McpServerView[]>([]);
   const [loading, setLoading] = useState(false);
+  const navigate = useAssetNav((s) => s.navigate);
+  const focused = useAssetFocus();
 
   const fetchList = () => {
     setLoading(true);
@@ -62,12 +68,23 @@ export function McpView() {
               <Card
                 key={r.name}
                 size="small"
+                data-asset-name={r.name}
+                className={r.name === focused ? 'asset-focus' : undefined}
                 title={
                   <span style={{ fontSize: 13 }}>
                     {r.name}
                     <Tag color={r.enabled ? 'green' : 'default'} style={{ marginLeft: 8, marginRight: 0 }}>
                       {r.enabled ? '已启用' : r.overridden ? '运行时禁用' : '已禁用'}
                     </Tag>
+                    {r.manifest_version ? (
+                      <Tooltip title={`tool_manifest 契约版本（声明面 ${r.declared_tools?.length ?? 0} 工具）——人工维护的契约记录，非运行时探测`}>
+                        <Tag color="gold" style={{ marginLeft: 6, marginRight: 0, fontSize: 11 }}>契约 v{r.manifest_version}</Tag>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip title="无 tool_manifest 清单（可选声明）；工具列=授予关系推导">
+                        <Tag style={{ marginLeft: 6, marginRight: 0, fontSize: 11 }}>无清单</Tag>
+                      </Tooltip>
+                    )}
                   </span>
                 }
                 extra={
@@ -87,19 +104,49 @@ export function McpView() {
                 <Typography.Text style={{ fontSize: 11 }}>工具（{r.tools.length}）：</Typography.Text>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
                   {r.tools.length ? (
-                    r.tools.map((t) => (
-                      <Tag key={t} style={{ marginRight: 0, fontSize: 11 }}>
-                        {t}
-                      </Tag>
-                    ))
+                    r.tools.map((t) =>
+                      // 有清单时：显式授予但清单未声明 → 灰色 Tag（声明面 vs 授权面差集）。
+                      t === '(全部工具)' ? (
+                        <Tag key={t} style={{ marginRight: 0, fontSize: 11 }}>{t}</Tag>
+                      ) : r.undeclared_tools?.includes(t) ? (
+                        <Tooltip key={t} title="显式授予但 tool_manifest 未声明（授权面 ⊄ 契约面）——请更新清单或授予">
+                          <Tag color="default" style={{ marginRight: 0, fontSize: 11, borderStyle: 'dashed' }}>⚠ {t}</Tag>
+                        </Tooltip>
+                      ) : (
+                        <Tag key={t} style={{ marginRight: 0, fontSize: 11 }}>{t}</Tag>
+                      ),
+                    )
                   ) : (
                     <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                       {r.enabled ? '（列表不可得或为空）' : '（禁用状态不建连）'}
                     </Typography.Text>
                   )}
                 </div>
+                <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+                  授予专家：
+                  {r.granted_by.length ? (
+                    <Space size={4} wrap style={{ display: 'inline-flex' }}>
+                      {r.granted_by.map((slug) => (
+                        <Button key={slug} type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                          onClick={() => navigate('experts', slug)}>
+                          {slug}
+                        </Button>
+                      ))}
+                    </Space>
+                  ) : '（无）'}
+                </Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                  授予专家：{r.granted_by.length ? r.granted_by.join('、') : '（无）'}
+                  技能依赖：
+                  {r.used_by_skills?.length ? (
+                    <Space size={4} wrap style={{ display: 'inline-flex' }}>
+                      {r.used_by_skills.map((sn) => (
+                        <Button key={sn} type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                          onClick={() => navigate('skills', sn)}>
+                          ⚡{sn}
+                        </Button>
+                      ))}
+                    </Space>
+                  ) : '（无 requires_mcp 声明）'}
                 </Typography.Text>
               </Card>
             ))}

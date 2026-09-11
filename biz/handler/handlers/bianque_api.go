@@ -602,7 +602,7 @@ func credentialViewOf(r *service.CredentialRow) *handlers.CredentialView {
 		Name: r.Name, Type: r.Type, Enabled: r.Enabled,
 		Masked: r.Masked, Labels: r.Labels,
 		LastTestReason: r.LastTestReason, CreatedAt: isoTime(r.CreatedAt), UpdatedAt: isoTime(r.UpdatedAt),
-		StagedServers: r.StagedServers,
+		StagedServers: r.StagedServers, UsedByPacks: r.UsedByPacks,
 	}
 	if r.LastTestAt != nil {
 		v.LastTestAt = isoTime(*r.LastTestAt)
@@ -790,6 +790,32 @@ func ListAudit(ctx context.Context, c *app.RequestContext) {
 		resp.Items = append(resp.Items, &handlers.AuditItemView{
 			ID: int64(e.ID), Type: e.Type, Level: e.Level,
 			Payload: string(e.Payload), CreatedAt: isoTime(e.CreatedAt),
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// ResyncCredentials .
+// @router /api/v1/credentials/resync [POST]
+func ResyncCredentials(ctx context.Context, c *app.RequestContext) {
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	results := deps.Credentials.Resync(ctx, operator)
+	resp := &handlers.CredentialResyncListView{}
+	for _, r := range results {
+		if r.Refs == nil {
+			r.Refs = []string{}
+		}
+		if r.Staged == nil {
+			r.Staged = []string{}
+		}
+		if r.Skipped == nil {
+			r.Skipped = []string{}
+		}
+		resp.Servers = append(resp.Servers, &handlers.CredentialResyncView{
+			Server: r.Server, Refs: r.Refs, Staged: r.Staged, Skipped: r.Skipped,
 		})
 	}
 	mw.SuccessResp(c, resp)

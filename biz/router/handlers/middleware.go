@@ -225,3 +225,8 @@ func _updatecredentialMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _resynccredentialsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -149,6 +149,35 @@ func (s *Store) SetEnabled(ctx context.Context, name string, enabled bool) (*mod
 	return row, nil
 }
 
+// MissingTypes 类型前提检查（pack requires_credentials，spec §16 P2）：类型未声明或
+// 无 enabled 实例 → 计入缺失。全量扫描后按类型计数，避免逐类型查库。
+func (s *Store) MissingTypes(ctx context.Context, types []string) []string {
+	if len(types) == 0 {
+		return nil
+	}
+	rows, err := s.List(ctx)
+	if err != nil {
+		return append([]string{}, types...) // 存储不可用：按全缺失保守上报
+	}
+	known := map[string]bool{}
+	for _, t := range s.reg.List() {
+		known[t.Metadata.Name] = true
+	}
+	enabled := map[string]int{}
+	for _, r := range rows {
+		if r.Enabled {
+			enabled[r.Type]++
+		}
+	}
+	var missing []string
+	for _, typ := range types {
+		if !known[typ] || enabled[typ] == 0 {
+			missing = append(missing, typ)
+		}
+	}
+	return missing
+}
+
 // RotateMasterKey 全量换钥（spec §16 P2）：当前 key 解密 → newKey 重封。逐行推进，
 // 失败行计数跳过不中断（换钥是运维操作，部分失败要可见而非整体回滚——报告里给出计数）。
 func (s *Store) RotateMasterKey(ctx context.Context, newKey *MasterKey) (rotated, failed int, err error) {

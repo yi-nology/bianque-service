@@ -31,8 +31,10 @@ type Stager struct {
 	root  string // 绝对路径 <data>/run/credentials
 	inst  string // cfg.Cluster.InstanceID（空="default"）——双副本共享 data 目录互不践踏
 	mu    sync.Mutex
-	// loaded server→显式请求面实例名（运行期反查 staged_servers 提示；递归物化的被引用者不登记）
-	loaded map[string][]string
+	// loadedRefs server→conf 原始引用（RestageBindings 重放用，保留通配符）
+	loadedRefs map[string][]string
+	// loadedNames server→显式请求面实例名（运行期反查 staged_servers 提示；递归物化的被引用者不登记）
+	loadedNames map[string][]string
 }
 
 // NewStager 装配；构造时清扫本实例 staging 根（boot 时子进程未起，安全）。
@@ -44,7 +46,8 @@ func NewStager(reg *Registry, store *Store, root, instanceID string) *Stager {
 	if instanceID == "" {
 		instanceID = "default"
 	}
-	st := &Stager{reg: reg, store: store, root: abs, inst: instanceID, loaded: map[string][]string{}}
+	st := &Stager{reg: reg, store: store, root: abs, inst: instanceID,
+		loadedRefs: map[string][]string{}, loadedNames: map[string][]string{}}
 	_ = os.RemoveAll(st.instanceRoot())
 	return st
 }
@@ -214,8 +217,29 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 		out.Env = append(out.Env, n+"="+strings.Join(byName[n], ":"))
 	}
 
-	st.loaded[server] = append([]string(nil), roots...)
+	st.loadedRefs[server] = append([]string(nil), refs...)
+	st.loadedNames[server] = append([]string(nil), roots...)
 	return out, nil
+}
+
+// RestageBindings 重物化全部已绑定 server 的 staging（P2-④ 即时生效通道）：
+// ssh 类消费端每次建连重读 staging 目录，重写文件即对运行中进程生效，无需重启；
+// env 绑定具体实例路径的（如 KUBECONFIG=file1:file2）新增实例仍需进程重启（resp 返回如实呈现）。
+// 返回 快照的绑定表 与 各 server 重物化结果（Stage 内部错误的 server 不出现在结果中）。
+func (st *Stager) RestageBindings(ctx context.Context) (map[string][]string, map[string]*Staged) {
+	st.mu.Lock()
+	bindings := make(map[string][]string, len(st.loadedRefs))
+	for server, refs := range st.loadedRefs {
+		bindings[server] = append([]string(nil), refs...)
+	}
+	st.mu.Unlock()
+	out := make(map[string]*Staged, len(bindings))
+	for server, refs := range bindings {
+		if staged, err := st.Stage(ctx, server, refs); err == nil {
+			out[server] = staged
+		}
+	}
+	return bindings, out
 }
 
 // Cleanup 停机清理（app.AddResource 收尾）。
@@ -226,7 +250,7 @@ func (st *Stager) StagedServers(instance string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	out := []string{}
-	for server, names := range st.loaded {
+	for server, names := range st.loadedNames {
 		for _, n := range names {
 			if n == instance {
 				out = append(out, server)

@@ -2,7 +2,18 @@
 name: security-root-login-detection
 description: 检测 Linux 服务器（CentOS/Ubuntu/麒麟 V10/openEuler 等）中Root账户登录行为，识别Root远程登录、异常时间登录、未知来源IP登录及违反安全策略的登录风险，并提供风险分析与处置建议。
 mode: on_demand
+version: 1.0.0
+maturity: stable
 compatibility: opencode
+requires_mcp:
+  - server: security-assistant
+    tools:
+      - collect_security_logs
+      - grep_file
+      - read_file
+      - collect_filesystem
+      - collect_service_info
+      - collect_system_info
 ---
 
 

@@ -2,6 +2,12 @@
 name: log-analyzer-diag
 description: 日志深度分析诊断 playbook。指导 log-analyzer agent 用 get_logs 采集日志（按级别/时间/服务过滤），进行日志筛选与人工判读、结果融合。
 mode: on_demand
+version: 1.0.0
+maturity: frozen
+requires_mcp:
+  - server: ask-ops
+    tools:
+      - get_logs
 ---
 
 ## 数据来源

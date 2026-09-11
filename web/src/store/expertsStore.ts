@@ -1,7 +1,7 @@
 // 专家名册 store（平台化）：拉取名册 / 启停（乐观更新，失败回滚重拉）/ 重载（错误清单留痕）。
 import { create } from 'zustand';
 import * as expertsApi from '../api/experts';
-import type { ExpertSkillView, ExpertView } from '../types/api';
+import type { ExpertSkillView, ExpertView, ReloadImpactView } from '../types/api';
 
 interface ExpertsState {
   experts: ExpertView[];
@@ -10,6 +10,8 @@ interface ExpertsState {
   loading: boolean;
   loaded: boolean;
   reloadWarnings: string[];
+  reloadImpact: ReloadImpactView[];
+  reloadExpertCount: number;
   fetch: () => Promise<void>;
   toggle: (slug: string, enabled: boolean) => Promise<boolean>;
   reload: () => Promise<boolean>;
@@ -23,6 +25,8 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
   loading: false,
   loaded: false,
   reloadWarnings: [],
+  reloadImpact: [],
+  reloadExpertCount: 0,
 
   fetch: async () => {
     set({ loading: true });
@@ -63,6 +67,9 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
     });
     try {
       await expertsApi.setExpertSkills(slug, skills, reset);
+      // 乐观视图只有名字+描述（丢了 version/maturity/provides 与基座约束 chip）——
+      // 成功后回拉服务端全量真值对齐（审查 P1：否则降级芯片静默持续到下次 reload）。
+      await get().fetch();
       return true;
     } catch {
       await get().fetch();
@@ -73,7 +80,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
   reload: async () => {
     try {
       const r = await expertsApi.reloadExperts();
-      set({ reloadWarnings: r.warnings ?? [] });
+      set({ reloadWarnings: r.warnings ?? [], reloadImpact: r.impact ?? [], reloadExpertCount: r.expert_count });
       await get().fetch();
       return true;
     } catch {

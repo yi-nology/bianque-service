@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/glebarez/sqlite"
@@ -95,7 +95,7 @@ func TestReloadDriftCleanup(t *testing.T) {
 	if err := svc.db.Create(&model.ExpertToggle{Slug: "specialists/ghost", Disabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Reload(context.Background()); err != nil {
+	if _, _, err := svc.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := svc.listToggles()
@@ -211,7 +211,7 @@ func TestReloadRefreshesSkills(t *testing.T) {
 	// 追加一个新技能文件 → reload → 快照库可见
 	must(os.MkdirAll(filepath.Join(root, "os-basics", "skills", "skill-2"), 0o755))
 	write("os-basics/skills/skill-2/SKILL.md", "---\nname: skill-2\ndescription: 第二个技能\n---\n内容")
-	if _, err := svc.Reload(context.Background()); err != nil {
+	if _, _, err := svc.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !store.Load().Skills.Has("skill-2") {

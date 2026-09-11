@@ -3,6 +3,37 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-11 · 批次十一：遗留挂账清零（审计/审查清单收口）
+
+背景：盘点四份历史审查的挂账清单（host 交互/安全批次/skill 审计缺口/路由双缺口），逐条对当前代码核实后清零。核实结论：技能审计事件（批次十 `EventSkillUpdated` 双 emit）、「负载」P5 确定性路由（ask-ops symptoms 已含，KeywordHit 子串命中）两项已修关账；其余三项本批次修复。
+
+### 修复
+- **step failed 会话仍标 succeeded（host 交互审查附带发现，拖期最久）**：环节失败但链路降级走完（bottom gate 占位续行）时，终态 `session_finished` 置 `needs_review:true`——前端既有「待人工复核」Tag 直接接管（不引入新会话状态）；复核 tooltip 文案同步覆盖失败环节与验证低置信两种成因。
+- **事件全量重建 O(n²)（安全三路审查最后一项待拍板）**：`EventTimeline` 对 buildTimeline 输入加 `useThrottledValue` 100ms 节流采样（trailing 保证终态必达），重建频率压到 ≤10 次/秒；**store 保持同步语义**（曾试 rAF 批量化，7 个 store 回归测试守护同步语义遂改走视图层节流）。
+- **MCP 契约差集边角**：「清单存在但 0 工具声明」时不报差集（原以声明数>0 门控）。改为按清单存在性门控；前端灰色 Tag 改为直接消费后端 `undeclared_tools`（单源，删前端重复计算）。
+
+### 验证
+- `go build ./...` / `go test ./...` 全绿；`tsc --noEmit` 干净；vitest 83/83；console 生产构建通过。
+
+## [Phase③] - 2026-09-11 · 批次十一：凭证平面 P2/P3 收官
+
+### Added（P2）
+- **pack `requires_credentials` 声明（P2-①）**：pack.yaml 声明凭证类型前提（如 `[ssh]`）；reload 时检查该类型有无 enabled 实例，缺失 → 警告（不阻塞，实例是运行数据）；检查器由 main 注入（`Store.MissingTypes`），凭证 Store 不反向耦合 ExpertSvc。
+- **SSH 密码认证（P2-③）**：ssh 类型新增 `password` 密文字段；staging 落 `passwords/<别名>`（0600）+ `BQ_SSH_PASSWORDS_DIR` 注入；ask-ops `_ssh_config_for` 按别名读取、`connect_kwargs` 补 password（公钥→密码回退链；密钥文件缺失时不传 key_filename）。probe 走 TCP 裸连不受影响。**实弹**：ubuntu-lab 造无公钥用户 pwuser，唯一认证途径=平台下发密码，会话采集 succeeded。
+- **凭证 resync 即时生效通道（P2-④）**：`POST /api/v1/credentials/resync` 重物化全部已绑定 server 的 staging——ssh 类消费端每次建连重读目录，**进程不重启即生效**（e2e P22：改地址→resync→staging 立即反映）；env 绑定具体实例路径型（kubeconfig）新增实例仍需进程重启（响应如实呈现）。Stager 拆 loadedRefs（重放）/loadedNames（反查）双表。
+
+### Added（P3）
+- **类型随 pack 分发 + 热替换（P3-①）**：`<pack>/credentials/*.yaml` 声明类型，boot 首扫 + 随 experts reload 热替换（Registry 双面：builtin 固定 / pack 原子换）。规则：与内建同名拒绝覆盖（注入引擎安全面）；跨包同名按包名字典序首个生效（前序删除后顺位接管）；校验失败单类型跳过。
+- **used_by 血缘（P3-②）**：凭证行新增 `used_by_packs`（requires_credentials 引用该类型的包），卡片紫色徽标展示。
+- **credential_ref 跨类型放开（P3-③）**：引擎仅要求目标实例存在不限同类型（pack 自定义类型表达「隧道引用 ssh 跳板」类组合），测试锁定语义。
+
+### 修复
+- **[P1] `<pack>/credentials/` 被当专家目录扫描**：包扫描器要求其内含 agent.yaml → 带凭证类型定义的包 reload 400（与批次八 `mcp/` 误扫同类）。loadPack switch 补 `credentials` 跳过。
+
+### 验证
+- 单测：credentials 包 30 用例（+ReloadPacks 四语义/跨类型 ref/换钥）；e2e 全量 **134/134**（新增 P20 requires_credentials 警告闭环、P21 类型热替换+随包卸载、P22 resync 即时生效、P23 used_by 血缘）。
+- 实弹：纯密码认证（pwuser 无公钥）会话采集 succeeded；resync 免重启生效。
+
 ## [Phase③] - 2026-09-11 · 批次十：审计缺口修复 + 主密钥轮换
 
 ### 修复

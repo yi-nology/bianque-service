@@ -66,7 +66,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
         <Space wrap>
           <SessionStatusTag status={session.status} />
           {needsReview && (
-            <Tooltip title="处置验证未通过或未确认（post-verify 低置信）：方案已执行，结果需人工复核后再采信">
+            <Tooltip title="链路存在失败/降级环节，或处置验证低置信：方案已执行，结果需人工复核后再采信">
               <Tag color="orange" style={{ cursor: 'default' }}>
                 待人工复核
               </Tag>

@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -372,6 +373,17 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 处置验证未通过：链路完成但结果存疑——终态事件带 needs_review 供前端/下游标"待人工复核"。
 	if final.Domain == "验证" && final.Confidence == protocol.ConfidenceLow {
 		finished["needs_review"] = true
+	}
+	// 环节失败但链路降级走完（bottom gate 占位续行）：会话终态仍 succeeded，但结果由
+	// 降级内容拼合——同样置 needs_review 显性化（host 交互审查附带发现「step failed
+	// 会话仍标 succeeded」的收口；终态语义不引入新状态，只加复核标志）。
+	if steps, serr := repo.ListStepsBySession(ctx, db, sess.SessionID); serr == nil {
+		for _, st := range steps {
+			if st.Status == string(statemachine.StatusFailed) {
+				finished["needs_review"] = true
+				break
+			}
+		}
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return "succeeded", nil

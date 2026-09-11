@@ -19,6 +19,10 @@ import (
 // PackAPIVersion 当前平台领域包契约版本（agent.yaml/pack.yaml 的 api_version 门）。
 const PackAPIVersion = 1
 
+// DefaultMaxDepth 静态派发深度上限缺省（conf.Scheduler.MaxDepth 为 0 时同取此值；
+// pack-lint 等离线校验器无 conf，用本缺省做最深链校验）。
+const DefaultMaxDepth = 5
+
 // HardRuleTarget 硬规则（处置/执行意图，intent.go 代码级治理铁律）固定引用的治理链入口
 // ——引用闭包锁定的锚点之一（spec §2.1）。
 const HardRuleTarget = "workflow/fault-diagnosis"
@@ -27,12 +31,12 @@ const HardRuleTarget = "workflow/fault-diagnosis"
 // 禁用即断链（风险评估/方案/执行器）或执行无验证（post-verify fail-open）——治理铁律的
 // 组成部分，不是可插拔专家。缺失=启动失败（执行链会运行时断）；未锁定=自动闭锁+警告。
 var platformChainEssentials = []string{
-	HardRuleTarget, // workflow/fault-diagnosis（硬规则处置意图入口）
-	"workflow/heal-plan",         // 方案环节（失败即链断）
-	"workflow/heal-execute",      // 执行器（engine，代码直驱）
-	"compliance/change-control",  // 风险评估（只升不降）+ 审批/验证治理边 caller
-	"compliance/post-verify",     // 处置验证（前后快照对比，fail-open 防线）
-	"platform/ask-ops",           // 兜底自答 + 工具服务底座 + 采集扇出成员
+	HardRuleTarget,              // workflow/fault-diagnosis（硬规则处置意图入口）
+	"workflow/heal-plan",        // 方案环节（失败即链断）
+	"workflow/heal-execute",     // 执行器（engine，代码直驱）
+	"compliance/change-control", // 风险评估（只升不降）+ 审批/验证治理边 caller
+	"compliance/post-verify",    // 处置验证（前后快照对比，fail-open 防线）
+	"platform/ask-ops",          // 兜底自答 + 工具服务底座 + 采集扇出成员
 }
 
 // packKnownChains 包内允许声明的 workflow/ 白名单：编排实现在 scheduler 硬编码，包声明
@@ -55,7 +59,7 @@ type ChainStep struct {
 // 语义：链=诊断流水线（线性只读步骤 + 聚合报告）；wantPlan 或聚合建议执行时，
 // 平台自动衔接治理闭环（planAndApprove：方案→风险评估→审批→执行→验证）——治理不归包管。
 type ChainDef struct {
-	Slug          string      `yaml:"slug"`  // workflow/ 前缀（chain.yaml 声明即白名单）
+	Slug          string      `yaml:"slug"` // workflow/ 前缀（chain.yaml 声明即白名单）
 	Name          string      `yaml:"name"`
 	RoutePriority string      `yaml:"route_priority"` // 必填（链入口须可路由）；禁 P0（红线是专家域）
 	RouteGroup    string      `yaml:"route_group"`
@@ -67,21 +71,50 @@ type ChainDef struct {
 	pack          string      `yaml:"-"`
 }
 
+// PackMCPDep 包级 MCP 环境前提（Phase D depends_on.mcp）。
+type PackMCPDep struct {
+	Name       string `yaml:"name"`
+	MinVersion string `yaml:"min_version"`
+}
+
+// PackDepends 包声明的环境前提（Phase D）：装这个包需要什么。与专家实例装配
+// （agent.yaml skills/tools）职责不同，不注入、不替代——二者都校验，漂移靠血缘可见。
+type PackDepends struct {
+	Skills []SkillRef   `yaml:"skills"` // 裸串或 {name,version}（SkillRef 兼容；optional 无意义忽略）
+	MCP    []PackMCPDep `yaml:"mcp"`
+}
+
+// PackProvides 包声明的能力产出（Phase D）：仅索引/展示，无自动选型消费者（决策锁死）。
+type PackProvides struct {
+	Skills  []string `yaml:"skills"`
+	Experts []string `yaml:"experts"`
+}
+
 // PackManifest 包清单（pack.yaml）。
 type PackManifest struct {
-	APIVersion  int    `yaml:"api_version"`
-	Name        string `yaml:"name"`
-	Version     string `yaml:"version"`
-	Description string `yaml:"description"`
+	APIVersion  int           `yaml:"api_version"`
+	Name        string        `yaml:"name"`
+	Version     string        `yaml:"version"`
+	Description string        `yaml:"description"`
+	DependsOn   *PackDepends  `yaml:"depends_on"` // 可选；nil=无环境前提
+	Provides    *PackProvides `yaml:"provides"`   // 可选
+	Changelog   string        `yaml:"changelog"`  // 可选；包内相对路径（展示字段）
+	// RequiresCredentials 包声明的凭证类型前提（凭证平面 P2，spec §16）：声明本包专家
+	// 采集需要哪类凭证（如 [ssh]）。警告级——实例是运行数据，缺失只提示不阻塞 reload。
+	RequiresCredentials []string `yaml:"requires_credentials"`
 }
 
 // PackMeta 包元数据（名册 API 与 reload 反馈用）。
 type PackMeta struct {
-	Name        string   `json:"name"`
-	Dir         string   `json:"dir"`
-	Description string   `json:"description"`
-	APIVersion  int      `json:"api_version"`
-	Experts     []string `json:"experts"`
+	Name                string        `json:"name"`
+	Dir                 string        `json:"dir"`
+	Description         string        `json:"description"`
+	APIVersion          int           `json:"api_version"`
+	Experts             []string      `json:"experts"`
+	DependsOn           *PackDepends  `json:"depends_on,omitempty"` // Phase D：环境前提（service 层校验用 + 展示）
+	Provides            *PackProvides `json:"provides,omitempty"`
+	RequiresCredentials []string      `json:"requires_credentials,omitempty"` // 凭证类型前提（警告级）
+	Changelog           string        `json:"changelog,omitempty"`
 }
 
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建注册表+路由表（fail-fast）。
@@ -183,18 +216,35 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	reg.assets = fsys
 	reg.packOf = packOf
 
-	// 技能引用校验（spec 技能解耦）：def.Skills 引用的技能必须存在于包内/_shared 技能库；
-	// 跨包引用合法（全局唯一名字空间），悬挂=失败（reload 400 旧视图继续）。
+	// 技能引用解析（spec 技能解耦 + 完整版 Phase A）：def.SkillRefs 引用的技能必须存在于
+	// 包内/_shared 技能库；跨包引用合法（全局唯一名字空间）。optional 技能缺失 → 警告 +
+	// 从有效集（def.Skills）剔除，专家照常装配；非 optional 缺失 → 失败（reload 400 旧视图继续）。
+	// 版本区间求解在 service 层（agents 不依赖 skills 包，拿不到库内版本）。
 	skillNames, err := collectSkillNames(fsys)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
 	for _, def := range defs {
-		for _, sn := range def.Skills {
-			if _, ok := skillNames[sn]; !ok {
-				return nil, nil, nil, nil, nil, fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, sn, sn)
+		refs := def.SkillRefs
+		if len(refs) == 0 { // 直接构造（无 skills 键声明）的 def：名字列表即引用
+			refs = make([]SkillRef, 0, len(def.Skills))
+			for _, n := range def.Skills {
+				refs = append(refs, SkillRef{Name: n})
 			}
 		}
+		effective := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			if _, ok := skillNames[ref.Name]; ok {
+				effective = append(effective, ref.Name)
+				continue
+			}
+			if ref.Optional {
+				warns = append(warns, fmt.Sprintf("%s: optional 技能 %q 不存在，已从有效集剔除（专家照常装配）", def.Slug, ref.Name))
+				continue
+			}
+			return nil, nil, nil, nil, nil, fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, ref.Name, ref.Name)
+		}
+		def.Skills = effective
 	}
 
 	// kind=llm 的 prompt 及其 includes 必须存在（缺失=启动失败；路径已被逃逸校验约束在包内）。
@@ -250,7 +300,9 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	if manifest.APIVersion != PackAPIVersion {
 		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
-	meta := &PackMeta{Name: orDefault(manifest.Name, pack), Dir: pack, Description: manifest.Description, APIVersion: manifest.APIVersion}
+	meta := &PackMeta{Name: orDefault(manifest.Name, pack), Dir: pack, Description: manifest.Description, APIVersion: manifest.APIVersion,
+		DependsOn: manifest.DependsOn, Provides: manifest.Provides, Changelog: manifest.Changelog,
+		RequiresCredentials: manifest.RequiresCredentials}
 
 	// chain.yaml 可选：包声明的诊断链。workflow/ 保留命名空间的白名单=平台已知链 + 本包链声明。
 	var chain *ChainDef
@@ -291,7 +343,12 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		if !d.IsDir() {
 			continue
 		}
-		if d.Name() == "skills" { // 包内技能资产目录（<包>/skills/<名>/SKILL.md），非专家
+		switch d.Name() {
+		case "skills": // 包内技能资产目录（<包>/skills/<名>/SKILL.md），非专家
+			continue
+		case "mcp": // Phase B 契约清单目录（<包>/mcp/<server>.yaml），非专家
+			continue
+		case "credentials": // 凭证平面 P3：包分发的凭证类型定义（<包>/credentials/<type>.yaml），非专家
 			continue
 		}
 		baseDir := path.Join(pack, d.Name())
@@ -303,6 +360,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		if err := yaml.Unmarshal(raw, def); err != nil {
 			return nil, fmt.Errorf("%s/agent.yaml 解析: %w", baseDir, err)
 		}
+		def.deriveSkills()
 		if strings.HasPrefix(def.Slug, "workflow/") && !packKnownChains[def.Slug] {
 			if chain == nil || def.Slug != chain.Slug {
 				return nil, fmt.Errorf("%s: slug %q 触碰 workflow/ 保留命名空间（包内仅允许平台已知链入口 %v 或本包 chain.yaml 声明的链）", baseDir, def.Slug, packKnownChains)
@@ -388,6 +446,7 @@ func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwF
 		if err := yaml.Unmarshal(raw, def); err != nil {
 			return nil, nil, fmt.Errorf("_shared/%s 解析: %w", info.Name(), err)
 		}
+		def.deriveSkills()
 		if def.Slug == "" {
 			return nil, nil, fmt.Errorf("_shared/%s: 缺少 slug", info.Name())
 		}

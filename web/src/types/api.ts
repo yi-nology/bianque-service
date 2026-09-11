@@ -271,7 +271,8 @@ export interface CredentialView {
   last_test_reason?: string;
   created_at?: string;
   updated_at?: string;
-  staged_servers?: string[]; // 当前装载该凭证的运行中 server
+  staged_servers?: string[];
+  used_by_packs?: string[]; // requires_credentials 引用该类型的领域包（血缘）
 }
 
 export interface ListCredentialsResult {

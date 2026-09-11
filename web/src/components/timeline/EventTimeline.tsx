@@ -6,6 +6,7 @@ import { Empty, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { stepTone } from '../../theme';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
+import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useSessionStore } from '../../store/sessionStore';
 import type { TimelineItem, WireEvent } from '../../types/domain';
 import { buildTimeline } from '../../utils/timeline';
@@ -151,13 +152,16 @@ export function EventTimeline() {
   const awaitingReply = useSessionStore((s) => s.awaitingReply);
   const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>('stream');
 
+  // buildTimeline 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
+  // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
+  const throttledEvents = useThrottledValue(events, 100);
   const items = useMemo(
-    () => (session ? buildTimeline(session, steps, events, approvals, report) : []),
-    [session, steps, events, approvals, report],
+    () => (session ? buildTimeline(session, steps, throttledEvents, approvals, report) : []),
+    [session, steps, throttledEvents, approvals, report],
   );
   const treeRoots = useMemo(
-    () => (view === 'tree' ? buildStepTree(steps, events) : []),
-    [view, steps, events],
+    () => (view === 'tree' ? buildStepTree(steps, throttledEvents) : []),
+    [view, steps, throttledEvents],
   );
   const scrollRef = useAutoScroll<HTMLDivElement>(view === 'stream' ? items : treeRoots);
 

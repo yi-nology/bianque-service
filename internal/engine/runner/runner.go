@@ -45,13 +45,13 @@ type RunRequest struct {
 
 // Runner agent 运行时。
 type Runner struct {
-	reg     *agents.Registry
-	pool    *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
-	models  *llm.ModelRouter
-	skills  *skills.Library            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
-	skillOverrides map[string][]string // 页面挂摘覆盖（nil=无覆盖，用文件基座）
-	mcpDisabled    map[string]bool    // 页面禁用的 MCP server（nil=无；命中即工具不可见）
-	builtin map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
+	reg            *agents.Registry
+	pool           *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
+	models         *llm.ModelRouter
+	skills         *skills.Library            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skillOverrides map[string][]string        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
+	mcpDisabled    map[string]bool            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
+	builtin        map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
 }
 
 // NewRunner 构造。

@@ -250,7 +250,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         case 'step_started':
         case 'step_finished':
         case 'session_finished':
-          // 处置验证未通过：链路完成但结果存疑，会话头部标"待人工复核"（后端 needs_review）
+          // needs_review：链路完成但存在失败环节/验证低置信，会话头部标"待人工复核"（后端置位）
           if (ev.type === 'session_finished' && ev.payload?.needs_review === true) {
             set({ needsReview: true });
           }

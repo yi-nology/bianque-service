@@ -2,13 +2,16 @@
 // registry 的启动校验承接被替代项目 check_consistency.py 的 A/C/D 断言：
 // 悬空 allow 引用、slug 唯一性、静态最深链 ≤ MaxDepth——配置错了启动即失败。
 // 平台化（spec 2026-09-10）：专家定义全外置于 experts/ 目录，本包只内嵌 seed 种子模板
-//（init 落盘用，运行时不读）；LoadFS 为兼容壳，生产装配走 LoadExperts(os.DirFS(experts.dir))。
+// （init 落盘用，运行时不读）；LoadFS 为兼容壳，生产装配走 LoadExperts(os.DirFS(experts.dir))。
 package agents
 
 import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed all:seed
@@ -32,28 +35,79 @@ const (
 
 // ToolGrant 一次 MCP server 的工具白名单授予；Allow 空 = 该 server 全部工具。
 type ToolGrant struct {
-	Server string   `yaml:"server"`
-	Allow  []string `yaml:"allow"`
+	Server     string   `yaml:"server"`
+	Allow      []string `yaml:"allow"`
+	MinVersion string   `yaml:"min_version"` // Phase B：对 tool_manifest.version 的契约声明（警告级对账，非运行时探测）
+}
+
+// SkillRef 专家对技能的结构化引用（完整版规划 Phase A）。agent.yaml skills 列表元素
+// 兼容两种形态：裸串（=仅名字，无约束）与 {name, version, optional} 映射。
+// version 是 semver 区间表达式（">=1.0.0 <2.0.0"，空格=AND）；缺省=任意。
+type SkillRef struct {
+	Name     string `yaml:"name"`
+	Version  string `yaml:"version"`  // semver 区间；空=不约束
+	Optional bool   `yaml:"optional"` // true=技能缺失时警告降级，不 fail
+}
+
+// UnmarshalYAML 兼容裸串与映射两种形态（yaml.v3）。
+func (r *SkillRef) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		var s string
+		if err := value.Decode(&s); err != nil {
+			return err
+		}
+		r.Name = strings.TrimSpace(s)
+		if r.Name == "" {
+			return fmt.Errorf("skills[] 裸串引用为空")
+		}
+		return nil
+	}
+	type plain SkillRef
+	var v plain
+	if err := value.Decode(&v); err != nil {
+		return err
+	}
+	if v.Name == "" {
+		return fmt.Errorf("skills[] 映射引用缺 name")
+	}
+	*r = SkillRef(v)
+	return nil
 }
 
 // AgentDef 单个 agent 的声明式定义（延续 kyaiops frontmatter 心智）。
 type AgentDef struct {
-	Slug            string      `yaml:"slug"`
-	Name            string      `yaml:"name"`
-	Layer           string      `yaml:"layer"` // primary|flow|expert|support|governance
-	Kind            string      `yaml:"kind"`  // engine|llm|stub
-	Temperature     float64     `yaml:"temperature"`
-	MaxIterations   int         `yaml:"max_iterations"`  // agentrun.MaxIterations（原 steps 预算）
-	PromptFile      string      `yaml:"prompt_file"`     // kind=llm 必填（包内相对路径；_shared/ 前缀=根相对）
-	PromptIncludes  []string    `yaml:"prompt_includes"` // 共享 prompt 段（路径语义同上，按序拼于主文件之后）
-	Skills          []string    `yaml:"skills"`
+	Slug           string   `yaml:"slug"`
+	Name           string   `yaml:"name"`
+	Layer          string   `yaml:"layer"` // primary|flow|expert|support|governance
+	Kind           string   `yaml:"kind"`  // engine|llm|stub
+	Temperature    float64  `yaml:"temperature"`
+	MaxIterations  int      `yaml:"max_iterations"`  // agentrun.MaxIterations（原 steps 预算）
+	PromptFile     string   `yaml:"prompt_file"`     // kind=llm 必填（包内相对路径；_shared/ 前缀=根相对）
+	PromptIncludes []string `yaml:"prompt_includes"` // 共享 prompt 段（路径语义同上，按序拼于主文件之后）
+	// SkillRefs 技能引用声明（skills 键的结构化形态，Phase A）；Skills 为加载期派生的
+	// 名字列表（optional 缺失者剔除）——运行时消费方（runner/页面/血缘）只读 Skills。
+	SkillRefs       []SkillRef  `yaml:"skills"`
+	Skills          []string    `yaml:"-"`
 	Tools           []ToolGrant `yaml:"tools"`
 	DispatchAllow   []string    `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
 	ApprovalSubject bool        `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
 	// Pluggable 插拔开关（平台化新字段）：nil=true；false=基座锁定（页面不可禁用）。
-	Pluggable *bool               `yaml:"pluggable"`
-	Extras    map[string]string   `yaml:"-"` // ui.yaml extra_fields（名册卡片增强，spec §6）
-	baseDir   string              `yaml:"-"` // 资产解析基目录（包内相对路径的根）
+	Pluggable *bool             `yaml:"pluggable"`
+	Extras    map[string]string `yaml:"-"` // ui.yaml extra_fields（名册卡片增强，spec §6）
+	baseDir   string            `yaml:"-"` // 资产解析基目录（包内相对路径的根）
+}
+
+// deriveSkills 从 SkillRefs 派生名字列表（裸串形态等价 {name}）。直接构造 def（测试/旧
+// 路径）时 SkillRefs 为空则原样保留 Skills，两种构造方式互不破坏。
+func (d *AgentDef) deriveSkills() {
+	if len(d.SkillRefs) == 0 {
+		return
+	}
+	names := make([]string, 0, len(d.SkillRefs))
+	for _, r := range d.SkillRefs {
+		names = append(names, r.Name)
+	}
+	d.Skills = names
 }
 
 // Locked 是否基座锁定（引用闭包锁/平台固定锁/P0 红线均在加载期落到此字段）。

@@ -2,7 +2,11 @@
 
 bianque 是通用诊断平台：核心=引擎（路由/编排/审批/报告）+ 控制台 + 工具底座（MCP），
 **专家=外置内容包**。新领域（k8s、MySQL、中间件……）接入 = 放一个领域包目录 + 挂 MCP
-工具服务，平台代码零改动。本指南是包格式的对外契约（spec：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`）。
+工具服务，平台代码零改动。本指南是包格式的对外契约：
+
+- 平台插拔：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`
+- 三平面解耦 MVP：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-decoupling.md`
+- 三平面完整版路线：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`
 
 ## 1. 目录布局
 
@@ -32,7 +36,23 @@ api_version: 1        # 契约版本门：与平台不兼容主版本 → 校验
 name: k8s
 version: 0.1.0
 description: K8s 诊断领域包
+# ── 以下全部可选（完整版规划 Phase D/A）──
+changelog: CHANGELOG.md             # 包内相对路径；控制台包元数据展示（纯展示字段）
+provides:                           # 能力产出登记（仅索引/展示，不做自动选型）
+  skills: [k8s-node-diagnosis]
+  experts: [specialists/k8s-analysis]
+depends_on:                         # 环境前提：装这个包需要什么（不注入专家）
+  skills:
+    - name: diagnosis-sop           # 技能须存在；版本区间不满足 → reload 失败
+      version: ">=1.0.0"            # 裸串形态等价 {name}
+  mcp:
+    - name: ask-ops                 # 未在 mcp.servers 配置 → 警告（能力降级不挡加载）
+      min_version: "1.0.0"          # 对 tool_manifest.version，漂移 → 警告
 ```
+
+**depends_on vs 专家 skills[]**：`depends_on` 是包声明的**环境前提**；专家 `agent.yaml`
+的 `skills[]` 是**实例装配**（这个专家实际用什么）。二者职责不同、都校验、互不注入——
+不要在两处各写一份"生效列表"。
 
 ## 3. 专家声明 agent.yaml
 
@@ -49,6 +69,13 @@ max_iterations: 10
 prompt_file: prompt.md             # 包内相对路径；_shared/ 前缀=根相对（跨包引用仅允许 _shared/）
 prompt_includes: [_shared/prompts/platform-matrix.md]
 tools: [{server: kyaiops-tools, allow: []}]   # allow 空=该 MCP server 全部工具
+                                   # 可选 min_version: "1.0.0"——对 tool_manifest.version
+                                   # 的契约声明；漂移 → 警告（不挡加载）
+skills:                            # 技能引用：裸串或 {name, version, optional} 混排
+  - log-analyzer-diag              # 裸串=仅名字，无版本约束
+  - name: security-ssh-attack
+    version: ">=1.0.0 <2.0.0"      # 可选 semver 区间（空格=AND）；**无挂摘时**不满足 → reload 失败
+    optional: true                 # 可选：技能全库缺失 → 警告 + 剔出有效集（专家照常装配）
 dispatch_allow: []                 # 派发白名单（缺省=全部 deny；叶子专家保持空）
 route_priority: P6                 # P0-P6（平台固定枚举）
 route_group: middleware            # 合法清单见 _shared/agents.yaml route_groups（可扩）
@@ -68,29 +95,85 @@ route_desc: ""                     # 可选：LLM 路由描述覆盖
 os-basics/
   skills/                       # 包自带技能
     security-ssh-attack/
-      SKILL.md                  # frontmatter(name/description) + 方法论全文
+      SKILL.md                  # frontmatter + 方法论全文
 _shared/skills/                 # 平台共享技能（如 diagnosis-sop 通用 SOP）
     log-analyzer-diag/
 ```
 
+### 4.1 frontmatter 契约（解耦 MVP）
+
+frontmatter 为合法 YAML（平台用 yaml.v3 解析；非法 YAML = reload 失败）：
+
+```yaml
+---
+name: security-ssh-attack
+description: 检测 SSH 暴力破解…
+mode: on_demand                 # static | on_demand（缺省 static）
+version: 1.0.0                  # SemVer；缺省 0.0.0
+maturity: stable                # experimental|stable|frozen|deprecated
+provides: [ssh-attack-detection] # 可选能力标签（仅登记/展示；跨技能重复 → 警告）
+requires_mcp:                   # 可选：血缘展示 + server 配置存在性（不拦截派发）
+  - server: security-assistant
+    min_version: "1.2.0"        # 可选：对 tool_manifest.version；漂移 → 警告
+    tools: [collect_security_logs, grep_file]
+# maturity=deprecated 时必填：
+# deprecated:
+#   replaced_by: other-skill    # 可空
+#   remove_after: 2026-12-31    # YYYY-MM-DD；到期仍被引用 → reload 失败
+---
+```
+
+**成熟度缺省由 loader 路径强制**：`_shared/skills/**` 无 `maturity` → `frozen`；
+其余包内 → `experimental`。页面 mode 切换/正文编辑走结构化写回，嵌套字段不丢。
+
 - **组合（两级）**：
-  1. 文件基座：专家 `agent.yaml` 的 `skills: [名字]` **跨包自由引用**（全局唯一名字空间）——
-     k8s 专家 = 诊断 SOP（共享）+ k8s 采集方法论（包内）
+  1. 文件基座：专家 `agent.yaml` 的 `skills: [名字|{name,version,optional}]` **跨包自由引用**
+     （全局唯一名字空间）——k8s 专家 = 诊断 SOP（共享）+ k8s 采集方法论（包内）。
+     版本区间只在**文件基座**生效；页面挂摘覆盖后整专家跳过区间校验（挂摘优先；
+     要收紧约束必须改文件并 reset 覆盖）
   2. 页面挂摘：控制台「挂摘技能」勾选覆盖文件基座（DB 覆盖层，**立即生效**不重启；
      `reset` 回文件基座）。文件管定义、页面管运行时组合。
-- **校验**：引用存在性（悬挂=启动/重载失败，错误定位到 slug+技能名）；技能名全局唯一。
+- **校验**：引用存在性（非 optional 悬挂=失败；optional 缺失=警告+剔除）；版本区间
+  （无挂摘时不满足=失败，错误带期望区间/实际版本）；技能名全局唯一；
+  弃用窗口到期仍被引用 → reload 失败；`requires_mcp.server` 未配置 → 警告（不挡加载）。
 - **生效**：改技能文件/改引用 → 控制台「重载」热生效（技能库随快照整体替换）；页面挂摘保存即生效。
 - **注入机制（frontmatter `mode:`，缺省 `static`）**：
   - `static`（默认）：引用技能全文拼进系统提示——SOP/流程型技能适用
   - `on_demand`：系统提示只注入**技能清单**（名+描述），LLM 判断任务相关后经 `use_skill`
     工具按需取全文——检测/参考型技能适用，技能多/大时不撑爆系统提示（agentkit 渐进披露）
-- **独立管理页**：控制台「技能」Tab——名册（mode/来源/被引用专家）+ mode 切换
-  （写回 SKILL.md frontmatter + 自动重载）+ 全文查看/编辑（frontmatter 平台保留，
+- **独立管理页**：控制台「技能」Tab——名册（mode/版本/成熟度/MCP 依赖/来源/被引用专家）+
+  mode 切换（写回 SKILL.md frontmatter + 自动重载）+ 全文查看/编辑（frontmatter 平台保留，
   `POST /api/v1/skills/content` 围栏替换正文 + 自动重载）；API：`GET /api/v1/skills`、
   `POST /api/v1/skills/mode`。MCP 工具底座：「MCP」Tab 清单（命令/enabled/工具列=授予
-  关系推导/授予关系反查；`GET /api/v1/mcp`）+ 运行时启停（`POST /api/v1/mcp/enabled`）——
+  关系推导/授予关系反查/技能依赖反查；`GET /api/v1/mcp`）+ 运行时启停（`POST /api/v1/mcp/enabled`）——
   禁用=派发时该 server 工具不可见（Pool 进程保留、agent 会话内如实降级）；conf 层
   `enabled: false` 仍是硬关，运行时不可启用（需改配置重启）。
+
+### 4.2 MCP 工具面契约清单（tool_manifest，可选）
+
+conf `mcp.servers` 仍是**装配事实源**；清单是**契约事实源**（人工/进程侧维护的版本记录，
+非运行时探测）。无清单 = 现状（授予反查推导），完全可选：
+
+```yaml
+# experts/_shared/mcp/<server>.yaml（平台基线）或 <包>/mcp/<server>.yaml（领域覆盖）
+name: security-assistant
+version: 1.3.0
+description: 只读安全采集
+tools:
+  - name: collect_security_logs
+    desc: 按类型采集安全日志
+  - name: grep_file
+    desc: 目标机只读检索
+```
+
+- **同名规则**：包清单**整文件替换** `_shared` 基线（不是 merge——要扩展就拷出全量再改）；
+  两个包声明同名清单 → 警告 + 包名字典序第一生效（治理问题暴露给人裁决）
+- **对账（全警告级，不打挂 reload）**：`tools.allow` ⊄ 清单；`requires_mcp.tools` ⊄ 清单；
+  `min_version` > 清单 version；清单存在但 conf 未配置该 server
+- **运行时诚实边界**：清单不参与派发/闸门；工具可见性仍由 allow + MCPDisabled 决定；
+  版本只是契约记录，MCP 页展示「声明面 vs 授权面」差集（未声明工具灰色 Tag）
+- 血缘焦点查询：`GET /api/v1/lineage?focus=<slug|技能名|server名>&depth=1|2` 返回邻接子图
+  （谁依赖我/我依赖谁）；reload 响应带结构化 `impact`（版本/成熟度/工具面/引用边跃迁）
 
 ## 5. 硬性校验（配错 = 启动/重载失败，错误清单逐条定位）
 
@@ -137,3 +220,43 @@ steps:
   禁用立即生效（路由 miss 留痕、扇出剔除、链内兜底拦截），已运行会话不中断。
 - 工具接入：在 `etc/config-*.yaml` 的 `mcp.servers` 挂新 MCP 服务（command/args 任意进程），
   专家 `tools.server` 引用即可。
+
+## 8. 迭代 Playbook（完整版规划 Phase F）
+
+> 起跑模板：`docs/examples/k8s-pack-skeleton/`——拷进 `experts/` 改注释处即可；
+> 每步跑 `make pack-lint`（与 reload 同一校验矩阵，本地/CI 可跑）。
+
+### 8.1 常规迭代顺序（依赖方向决定）
+
+```
+MCP server 授予（tools.server）
+  → 技能方法论（SKILL.md：version/provides/requires_mcp）
+    → 专家装配（agent.yaml：skills[] 引用 + tools 授予 + 路由词）
+      → 包前提（pack.yaml：depends_on/provides）
+        → reload 热生效（控制台「重载专家包」，看影响面 Drawer）
+```
+
+- 改 **MCP 工具面**：若已装 tool_manifest，同步更新清单（tools/version），reload 时
+  「声明面 vs 授权面」差集与 min_version 漂移会以警告暴露；
+- 改 **技能**：升 version（breaking 先过 deprecated 两段式，见 8.2）；引用方影响在
+  reload 响应 impact 里精确到专家（used_by）；
+- 改 **agent.yaml 引用**：`{name, version}` 区间是**硬约束**（无挂摘时不满足=reload 400）；
+  临时绕过用页面挂摘（整专家跳过区间校验），根治必须改文件并 reset 覆盖；
+- 跨包冲突：同优先级路由词/技能重名=失败；跨层=警告；消歧 keyword 重复=失败。
+
+### 8.2 breaking 变更与弃用两段式
+
+1. **标记弃用**：SKILL.md `maturity: deprecated` + `deprecated.replaced_by` +
+   `remove_after: YYYY-MM-DD`（窗口期被引用 → 仅警告，迁移不阻塞）；
+2. **窗口到期**：仍被引用 → **reload 失败**（逼迁移）；无引用 → 允许删除文件。
+   `provides` 多实现（技能卡「×N」）是选型提示，迁移时把引用方换到新实现后 reset。
+
+### 8.3 CI 门禁（Makefile）
+
+```make
+make pack-lint   # 资产静态校验：./experts 优先，缺目录回退内嵌 seed（-json 供 CI 消费）
+make check       # 完成度门禁聚合（fmt/vet/lint/race/cover）
+make test && make web-test && make e2e   # 全量
+```
+
+PR 改 `internal/agents/seed/` 或 `experts/` 时至少跑 `pack-lint + go test ./...`。

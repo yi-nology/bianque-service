@@ -1,11 +1,15 @@
 // 专家页（平台化包管理界面）：route_group 分组名册 + 启停开关 + 重载。
 // 启停带确认（停用改变路由语义）；基座锁定项开关禁用；重载失败弹错误清单（旧视图继续服务）。
+// 完整版规划 Phase E：重载影响面 Drawer（impact 分组+可跳转）、挂摘弹窗按 provides 分组、
+// 血缘跳转 focus 高亮。
 import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Modal, Space, Spin, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useExpertsStore } from '../../store/expertsStore';
-import type { ExpertView } from '../../types/api';
+import type { ExpertSkillView, ExpertView } from '../../types/api';
 import { ExpertCard } from './ExpertCard';
+import { ImpactDrawer } from '../shared/ImpactDrawer';
+import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { GROUP_NAMES } from './registry';
 
 const GROUP_ORDER = ['security', 'system', 'storage', 'network', 'middleware', 'tooling', 'knowledge', 'status_query'];
@@ -24,15 +28,50 @@ function sortGroups(groups: string[]): string[] {
 
 export function ExpertsView() {
   const { message, modal } = AntApp.useApp();
-  const { experts, groups, allSkills, loading, loaded, reloadWarnings, fetch, toggle, reload, setSkills } =
+  const { experts, groups, allSkills, loading, loaded, reloadWarnings, reloadImpact, reloadExpertCount, fetch, toggle, reload, setSkills } =
     useExpertsStore();
   // 技能挂摘弹窗状态：编辑目标 + 勾选集（覆盖集；「恢复文件默认」走 reset）
   const [editing, setEditing] = useState<ExpertView | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
+  // 影响面 Drawer（reload 成功且有 impact/警告时弹出）
+  const [impactOpen, setImpactOpen] = useState(false);
+  const focused = useAssetFocus();
 
   useEffect(() => {
     if (!loaded) void fetch();
   }, [loaded, fetch]);
+
+  // 挂摘弹窗按 provides 分组浏览（Phase D2：辅助人工选型，不做自动选型）。
+  const groupedSkillOptions = useMemo(() => {
+    const byProvide = new Map<string, ExpertSkillView[]>();
+    const plain: ExpertSkillView[] = [];
+    for (const s of allSkills) {
+      const ps = (s.provides ?? []).filter(Boolean);
+      if (ps.length === 0) {
+        plain.push(s);
+        continue;
+      }
+      for (const p of ps) {
+        if (!byProvide.has(p)) byProvide.set(p, []);
+        byProvide.get(p)!.push(s);
+      }
+    }
+    const sections: { key: string; label: string; skills: ExpertSkillView[] }[] = [];
+    for (const [p, list] of byProvide) {
+      // 重复 provides（×N）提示多实现——人工确认选型。
+      sections.push({ key: `p:${p}`, label: `${p}${list.length > 1 ? `（${list.length} 个实现）` : ''}`, skills: list });
+    }
+    if (plain.length) sections.push({ key: 'plain', label: '未声明 provides', skills: plain });
+    // 同一技能可能出现在多个 provide 组——只保留首个出现（避免重复勾选歧义）。
+    const seen = new Set<string>();
+    return sections
+      .map((sec) => ({ ...sec, skills: sec.skills.filter((s) => !seen.has(s.name) && seen.add(s.name)) }))
+      .filter((sec) => sec.skills.length > 0);
+  }, [allSkills]);
+
+  const toggleSkill = (name: string, on: boolean) => {
+    setChecked((prev) => (on ? [...prev, name] : prev.filter((n) => n !== name)));
+  };
 
   const openSkillsEditor = (expert: ExpertView) => {
     setEditing(expert);
@@ -74,8 +113,16 @@ export function ExpertsView() {
 
   const onReload = () => {
     void reload().then((ok) => {
-      if (ok) message.success('专家包已重载');
-      else message.error('重载失败：领域包校验未通过，旧视图继续服务');
+      if (ok) {
+        // 有影响面或警告 → Drawer 呈现（逐条可跳转定位）；完全干净 → 轻提示。
+        if (useExpertsStore.getState().reloadImpact.length > 0 || useExpertsStore.getState().reloadWarnings.length > 0) {
+          setImpactOpen(true);
+        } else {
+          message.success('专家包已重载（无可观察变化）');
+        }
+      } else {
+        message.error('重载失败：领域包校验未通过，旧视图继续服务');
+      }
     });
   };
 
@@ -103,7 +150,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {members.map((e) => (
-            <ExpertCard key={e.slug} expert={e} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
+            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
           ))}
         </div>
       ),
@@ -125,7 +172,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {ungrouped.map((e) => (
-            <ExpertCard key={e.slug} expert={e} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
+            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
           ))}
         </div>
       ),
@@ -186,14 +233,40 @@ export function ExpertsView() {
       >
         <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
           勾选即该专家的技能组合（跨包自由选取），保存后立即生效；「恢复文件默认」清除页面覆盖、回到 agent.yaml 声明。
+          按 provides 能力分组浏览——同名能力多实现时请人工确认选型。
         </Typography.Paragraph>
-        <Checkbox.Group
-          style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-          value={checked}
-          onChange={(v) => setChecked(v as string[])}
-          options={allSkills.map((s) => ({ label: s.description ? `${s.name}（${s.description}）` : s.name, value: s.name }))}
-        />
+        <Space direction="vertical" size={10} style={{ width: '100%', maxHeight: 420, overflowY: 'auto' }}>
+          {groupedSkillOptions.map((sec) => (
+            <div key={sec.key}>
+              <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
+                <Tag color="gold" style={{ marginRight: 4, fontSize: 10 }}>{sec.label}</Tag>
+                {sec.skills.length} 技能
+              </Typography.Text>
+              {sec.skills.map((s) => (
+                <Checkbox
+                  key={s.name}
+                  checked={checked.includes(s.name)}
+                  onChange={(e) => toggleSkill(s.name, e.target.checked)}
+                  style={{ display: 'flex', marginInlineStart: 0, marginBottom: 4 }}
+                >
+                  <span style={{ fontSize: 12 }}>
+                    {s.name}
+                    {s.description ? <Typography.Text type="secondary" style={{ fontSize: 11 }}>（{s.description}）</Typography.Text> : null}
+                    {s.version && s.version !== '0.0.0' ? <Tag style={{ marginRight: 0, marginLeft: 4, fontSize: 10 }}>v{s.version}</Tag> : null}
+                  </span>
+                </Checkbox>
+              ))}
+            </div>
+          ))}
+        </Space>
       </Modal>
+      <ImpactDrawer
+        open={impactOpen}
+        expertCount={reloadExpertCount}
+        warnings={reloadWarnings}
+        impact={reloadImpact}
+        onClose={() => setImpactOpen(false)}
+      />
     </div>
   );
 }

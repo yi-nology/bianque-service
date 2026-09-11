@@ -403,6 +403,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
 	lineageHub := service.NewLineageHub()
 	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
+	// 凭证类型前提检查（凭证平面 P2）：reload 时对包 requires_credentials 做「无 enabled 实例」警告。
+	experts.SetCredentialCheck(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
+	// 凭证 pack 类型热替换（P3）：reload 时重扫 <pack>/credentials/ 原子换 pack 面。
+	experts.SetCredentialReload(func() []string { return credReg.ReloadPacks(cfg.Experts.Dir) })
+	// used_by 血缘（P3）：凭证页展示哪些包 requires_credentials 引用了该类型。
+	credSvc.SetPackRequires(experts.PackRequiresCredentials)
+	for _, w := range credReg.ReloadPacks(cfg.Experts.Dir) { // boot 首扫：包分发类型先于 MCP 装配 fail-fast 注册
+		log.Warnf("凭证类型加载告警: %v", w)
+	}
 	experts.SetMCPConf(cfg.MCP.Servers)
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {

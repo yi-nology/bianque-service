@@ -90,9 +90,14 @@ YAML **不含模板引擎/脚本**，只有三种能力：
 
 ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 `*.conf`（Host 块，IdentityFile 指向同级 `keys/`），缺省回退 `~/.ssh/config`；probe 建连时**每次重读**（不缓存），保证 boot 后新建凭证测试有效。
 
-## 4. 已知边界（P2/P3 路线）
+## 4. P2/P3 能力现状
 
-- SSH **密码认证**不在 v1（ssh_config 表达不了 password；需 ask-ops 扩展 per-host password API）。
-- pack `requires_credentials` 声明与 reload 警告待做（目标文件有在途改造，需协调后落）。
-- kubeconfig 端到端消费待 k8s MCP server/领域包；类型标 experimental。
-- 类型热 reload、per-use 审计、外部密钥后端（Vault）见 spec §16 分期。
+- **SSH 密码认证**：ssh 类型 `password` 字段 → staging `passwords/<别名>` → ask-ops 密码认证（公钥→密码回退链；probe 的 TCP 裸连不受影响）。
+- **即时生效（resync）**：`POST /api/v1/credentials/resync` 重物化 staging——ssh 类消费端每次建连重读，进程不重启即生效；env 绑定具体实例路径型（kubeconfig）新增实例仍需进程重启。
+- **pack 分发类型**：`<pack>/credentials/*.yaml` 随领域包分发，experts reload 热替换（内建同名拒绝覆盖；跨包同名字典序首个生效）；pack.yaml `requires_credentials: [类型]` 缺 enabled 实例 → reload 警告。
+- **used_by 血缘**：凭证卡展示引用该类型的领域包（requires_credentials 反查）。
+- 仍待办：per-use 审计、外部密钥后端（Vault）、kubeconfig 端到端消费（待 k8s MCP server/领域包）。
+
+## 5. 已知边界
+
+- ask-ops 密码认证仅作用于目标直连；ProxyJump 跳板自身仍走密钥（BatchMode ssh 语义）。

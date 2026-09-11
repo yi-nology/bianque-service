@@ -216,6 +216,11 @@ export function CredentialsView() {
                             <Space size={6} wrap>
                               <TestTag ok={r.last_test_ok} has={r.has_last_test} reason={r.last_test_reason} />
                               {staged.length > 0 && <Tag color="green">已装载: {staged.join('、')}</Tag>}
+                              {(r.used_by_packs ?? []).map((pk) => (
+                                <Tag key={pk} color="purple" title="该包 requires_credentials 引用此凭证类型">
+                                  包引用: {pk}
+                                </Tag>
+                              ))}
                               {(r.labels ?? []).map((l) => (
                                 <Tag key={l}>{l}</Tag>
                               ))}

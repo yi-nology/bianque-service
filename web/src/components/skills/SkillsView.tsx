@@ -1,8 +1,14 @@
 // 技能管理页：名册（mode/来源/被引用专家）+ 注入模式切换（写回文件+自动重载）+ 全文查看。
-import { App as AntApp, Button, Drawer, Input, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+// 完整版规划 Phase E：成熟度总览、弃用置顶迁移黄条、provides 能力标签（另有 N 个实现）、
+// 血缘「跳转对侧」（MCP 依赖 / 被引用专家可点跳页高亮）。
+import { App as AntApp, Button, Drawer, Input, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
 import * as invApi from '../../api/inventory';
+import { MaturityTag } from '../shared/MaturityTag';
 import type { SkillView } from '../../types/api';
+import { useAssetNav } from '../../store/assetNavStore';
+import { useAssetFocus } from '../../hooks/useAssetFocus';
+import { deprecationDaysLeft, maturityStats, providesOwners } from '../../utils/assetView';
 
 export function SkillsView() {
   const { message, modal } = AntApp.useApp();
@@ -11,6 +17,8 @@ export function SkillsView() {
   const [viewing, setViewing] = useState<{ name: string; description: string; mode: string; body: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const navigate = useAssetNav((s) => s.navigate);
+  const focused = useAssetFocus();
 
   const fetchList = () => {
     setLoading(true);
@@ -22,6 +30,20 @@ export function SkillsView() {
   };
 
   useEffect(fetchList, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 成熟度总览（名册顶栏统计）+ provides 归属（跨技能重复=人工选型提示）。
+  const stats = useMemo(() => maturityStats(rows), [rows]);
+  const owners = useMemo(() => providesOwners(rows), [rows]);
+  // 弃用置顶：deprecated 排最前（迁移条第一屏可见），其余按名字稳定序。
+  const sortedRows = useMemo(
+    () =>
+      [...rows].sort((a, b) => {
+        const da = a.maturity === 'deprecated' ? 0 : 1;
+        const db = b.maturity === 'deprecated' ? 0 : 1;
+        return da - db || a.name.localeCompare(b.name);
+      }),
+    [rows],
+  );
 
   const toggleMode = (row: SkillView) => {
     const next = row.mode === 'on_demand' ? 'static' : 'on_demand';
@@ -76,30 +98,123 @@ export function SkillsView() {
   // 保存后刷新名册描述（frontmatter 未动，描述不变，重拉一次对齐）
   const setEditingClean = (_name: string) => fetchList();
 
+  // 弃用迁移黄条：替代 + 剩余天数 + 仍被 X 引用（Phase E）。
+  const deprecationBanner = (r: SkillView) => {
+    if (r.maturity !== 'deprecated') return null;
+    const days = deprecationDaysLeft(r.deprecated?.remove_after);
+    const parts = [
+      r.deprecated?.replaced_by ? `替代 → ${r.deprecated.replaced_by}` : '未指定替代',
+      days === null ? '' : days > 0 ? `窗口剩 ${days} 天` : '窗口已到期',
+      r.used_by.length > 0 ? `仍被 ${r.used_by.length} 个专家引用` : '无引用（可删除）',
+    ].filter(Boolean);
+    return <div className="deprecation-banner">{parts.join(' · ')}</div>;
+  };
+
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
       <Space direction="vertical" size={10} style={{ width: '100%' }}>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          技能随领域包外置（文件管定义）；mode 切换会写回 SKILL.md 并自动重载生效。
-          static=全文注入系统提示；on_demand=只注入清单、LLM 经 use_skill 按需取全文。
-        </Typography.Text>
+        <Space style={{ width: '100%', justifyContent: 'space-between' }} align="start">
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            技能随领域包外置（文件管定义）；mode 切换会写回 SKILL.md 并自动重载生效。
+            static=全文注入系统提示；on_demand=只注入清单、LLM 经 use_skill 按需取全文。
+          </Typography.Text>
+          <Space size={4} wrap style={{ flexShrink: 0 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>成熟度总览</Typography.Text>
+            <Tag color="orange" style={{ marginRight: 0, fontSize: 11 }}>⚗ {stats.experimental}</Tag>
+            <Tag color="green" style={{ marginRight: 0, fontSize: 11 }}>stable {stats.stable}</Tag>
+            <Tag color="cyan" style={{ marginRight: 0, fontSize: 11 }}>❄ {stats.frozen}</Tag>
+            <Tag color="red" style={{ marginRight: 0, fontSize: 11 }}>⚠ {stats.deprecated}</Tag>
+          </Space>
+        </Space>
         <Spin spinning={loading}>
           <Table<SkillView>
             size="small"
             rowKey="name"
-            dataSource={rows}
+            dataSource={sortedRows}
             pagination={false}
+            rowClassName={(r) => (r.name === focused ? 'asset-focus' : '')}
             columns={[
               {
                 title: '技能',
                 dataIndex: 'name',
                 render: (v: string, r) => (
-                  <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewContent(r)}>
-                    ⚡{v}
-                  </Button>
+                  <Space direction="vertical" size={2}>
+                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewContent(r)}>
+                      ⚡{v}
+                    </Button>
+                    {deprecationBanner(r)}
+                  </Space>
                 ),
               },
               { title: '描述', dataIndex: 'description', ellipsis: true },
+              {
+                title: '版本/成熟度',
+                dataIndex: 'version',
+                width: 170,
+                render: (_: string, r) => (
+                  <Space size={4} wrap>
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                      {r.version || '0.0.0'}
+                    </Typography.Text>
+                    <MaturityTag
+                      maturity={r.maturity}
+                      removeAfter={r.deprecated?.remove_after}
+                      replacedBy={r.deprecated?.replaced_by}
+                    />
+                  </Space>
+                ),
+              },
+              {
+                title: 'provides',
+                dataIndex: 'provides',
+                width: 170,
+                render: (v?: string[], r?: SkillView) =>
+                  v?.length ? (
+                    <Space size={4} wrap>
+                      {v.map((p) => {
+                        const n = owners[p]?.length ?? 1;
+                        return (
+                          <Tooltip key={p} title={n > 1 ? `${n} 个技能声明此能力（另有 ${n - 1} 个实现）——仅登记不自动选型，请人工确认` : `能力标签：${p}`}>
+                            <Tag color="gold" style={{ marginRight: 0, fontSize: 11 }}>
+                              {p}
+                              {n > 1 ? ` ×${n}` : ''}
+                            </Tag>
+                          </Tooltip>
+                        );
+                      })}
+                    </Space>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>（未声明）</Typography.Text>
+                  ),
+              },
+              {
+                title: 'MCP 依赖',
+                dataIndex: 'requires_mcp',
+                width: 200,
+                ellipsis: true,
+                render: (v?: SkillView['requires_mcp']) =>
+                  v?.length ? (
+                    <Space direction="vertical" size={0}>
+                      {v.map((d) => (
+                        <Button
+                          key={d.server}
+                          type="link"
+                          size="small"
+                          style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                          onClick={() => navigate('mcp', d.server)}
+                        >
+                          {d.server}
+                          {d.min_version ? ` ≥${d.min_version}` : ''}
+                          {d.tools?.length ? `（${d.tools.length} 工具）` : ''}
+                        </Button>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                      （未声明）
+                    </Typography.Text>
+                  ),
+              },
               {
                 title: '注入模式',
                 dataIndex: 'mode',
@@ -130,7 +245,19 @@ export function SkillsView() {
                 ellipsis: true,
                 render: (v: string[]) =>
                   v.length ? (
-                    <Typography.Text style={{ fontSize: 11 }}>{v.join('、')}</Typography.Text>
+                    <Space size={4} wrap>
+                      {v.map((slug) => (
+                        <Button
+                          key={slug}
+                          type="link"
+                          size="small"
+                          style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                          onClick={() => navigate('experts', slug)}
+                        >
+                          {slug}
+                        </Button>
+                      ))}
+                    </Space>
                   ) : (
                     <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                       （储备，未被引用）

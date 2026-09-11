@@ -36,7 +36,7 @@ func Open(cfg *conf.Config) (*gorm.DB, error) {
 	}
 }
 
-// Migrate AutoMigrate 四张核心表（§6.0：不手写两份 DDL，双方言同一来源，杜绝漂移）。
+// Migrate AutoMigrate 全部核心表（§6.0：不手写两份 DDL，双方言同一来源，杜绝漂移）。
 func Migrate(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).AutoMigrate(
 		&model.Session{},
@@ -45,5 +45,6 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 		&model.Event{},
 		&model.ExpertToggle{},
 		&model.McpToggle{},
+		&model.Credential{},
 	)
 }

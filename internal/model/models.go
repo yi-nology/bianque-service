@@ -120,3 +120,22 @@ type McpToggle struct {
 }
 
 func (McpToggle) TableName() string { return "bq_mcp_toggle" }
+
+// Credential 凭证实例（凭证平面）：payload AES-256-GCM 加密落库，Masked 为掩码视图 JSON，
+// API 永不回传明文（spec 2026-09-11-credential-plane-design §6）。
+type Credential struct {
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	Name           string     `gorm:"size:64;uniqueIndex" json:"name"` // 实例名（=SSH 别名，spec §6.5）
+	Type           string     `gorm:"size:32;index" json:"type"`       // ssh / kubeconfig / ...
+	PayloadEnc     string     `gorm:"type:text" json:"-"`              // base64(nonce||ct||tag)，任何响应不序列化
+	Masked         string     `gorm:"type:text" json:"masked"`         // 掩码视图 JSON（写入时随算随存）
+	Labels         string     `gorm:"size:512" json:"labels"`          // JSON []string，v1 仅展示
+	Enabled        bool       `json:"enabled"`
+	LastTestAt     *time.Time `json:"last_test_at"`
+	LastTestOK     *bool      `json:"last_test_ok"`
+	LastTestReason string     `gorm:"size:512" json:"last_test_reason"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+func (Credential) TableName() string { return "bq_credential" }

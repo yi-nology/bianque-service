@@ -1,0 +1,268 @@
+package credentials
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	model "git.enjoye.top/enjoydream/bianque/internal/model"
+	"gorm.io/gorm"
+)
+
+// 实例级错误（handler 层据此映射 404/409；spec §10 错误语义）。
+var (
+	ErrNotFound  = errors.New("凭证不存在")
+	ErrDuplicate = errors.New("同名凭证已存在")
+)
+
+// Store 凭证实例存取：GORM 直查 + 信封加密 + 掩码视图（ApprovalSvc 直持 db 同款模式）。
+type Store struct {
+	db  *gorm.DB
+	key *MasterKey
+	reg *Registry
+}
+
+// NewStore 装配。
+func NewStore(db *gorm.DB, key *MasterKey, reg *Registry) *Store {
+	return &Store{db: db, key: key, reg: reg}
+}
+
+// Create 录入实例：校验 → 加密 → 掩码随算随存。secret 类字段此处必填校验按 required。
+func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string) (*model.Credential, error) {
+	t, ok := s.reg.Get(typ)
+	if !ok {
+		return nil, fmt.Errorf("未知凭证类型 %q", typ)
+	}
+	if !NameRe.MatchString(name) {
+		return nil, fmt.Errorf("实例名 %q 非法（%s）", name, NameRe.String())
+	}
+	if err := s.checkFields(t, fields); err != nil {
+		return nil, err
+	}
+	if _, err := s.Get(ctx, name); err == nil {
+		return nil, ErrDuplicate
+	} else if err != ErrNotFound {
+		return nil, err
+	}
+	enc, masked, err := s.sealRow(name, typ, fields)
+	if err != nil {
+		return nil, err
+	}
+	row := model.Credential{
+		Name: name, Type: typ, PayloadEnc: enc, Masked: masked,
+		Labels: marshalLabels(labels), Enabled: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "duplicate") {
+			return nil, ErrDuplicate // 预查后并发创建的兜底（sqlite/pg 双方言）
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+// Update 部分更新：secret 类字段传空串=保留旧值（前端编辑态留空语义）；type 不可改。
+func (s *Store) Update(ctx context.Context, name string, fields map[string]string, labels []string) (*model.Credential, error) {
+	row, err := s.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	t, ok := s.reg.Get(row.Type)
+	if !ok {
+		return nil, fmt.Errorf("凭证 %s 的类型 %q 未注册", name, row.Type)
+	}
+	merged, err := s.DecryptFields(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range fields {
+		if isSecretKind(t, k) && strings.TrimSpace(v) == "" {
+			continue // 留空=保持不变
+		}
+		merged[k] = v
+	}
+	if err := s.checkFields(t, merged); err != nil {
+		return nil, err
+	}
+	enc, masked, err := s.sealRow(name, row.Type, merged)
+	if err != nil {
+		return nil, err
+	}
+	row.PayloadEnc, row.Masked, row.UpdatedAt = enc, masked, time.Now()
+	if labels != nil {
+		row.Labels = marshalLabels(labels)
+	}
+	if err := s.db.WithContext(ctx).Save(row).Error; err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// Delete 物理删除（append-only 不适用：密文随实例消亡）。
+func (s *Store) Delete(ctx context.Context, name string) error {
+	res := s.db.WithContext(ctx).Where("name = ?", name).Delete(&model.Credential{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Get 按名取实例。
+func (s *Store) Get(ctx context.Context, name string) (*model.Credential, error) {
+	var row model.Credential
+	err := s.db.WithContext(ctx).Where("name = ?", name).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// List 全量实例（名字升序）。
+func (s *Store) List(ctx context.Context) ([]model.Credential, error) {
+	var out []model.Credential
+	err := s.db.WithContext(ctx).Order("name ASC").Find(&out).Error
+	return out, err
+}
+
+// SetEnabled 启停（页面闸门；staging-at-boot 语义下重启后生效，spec §7.2）。
+func (s *Store) SetEnabled(ctx context.Context, name string, enabled bool) (*model.Credential, error) {
+	row, err := s.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	row.Enabled = enabled
+	row.UpdatedAt = time.Now()
+	if err := s.db.WithContext(ctx).Save(row).Error; err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// DecryptFields 解密字段集（Stager 与 Update 合并逻辑共用；解密失败带实例名上抛）。
+func (s *Store) DecryptFields(ctx context.Context, row *model.Credential) (map[string]string, error) {
+	pt, err := s.key.Open(row.Name, row.Type, row.PayloadEnc)
+	if err != nil {
+		return nil, fmt.Errorf("凭证 %s 解密失败: %w", row.Name, err)
+	}
+	fields := map[string]string{}
+	if err := json.Unmarshal(pt, &fields); err != nil {
+		return nil, fmt.Errorf("凭证 %s 明文结构非法: %w", row.Name, err)
+	}
+	return fields, nil
+}
+
+// MaskOf 解析掩码视图 JSON。
+func (s *Store) MaskOf(row *model.Credential) map[string]string {
+	m := map[string]string{}
+	_ = json.Unmarshal([]byte(row.Masked), &m)
+	return m
+}
+
+// sealRow 明文 JSON → 密文 + 掩码视图。
+func (s *Store) sealRow(name, typ string, fields map[string]string) (enc, masked string, err error) {
+	pt, err := json.Marshal(fields)
+	if err != nil {
+		return "", "", err
+	}
+	if enc, err = s.key.Seal(name, typ, pt); err != nil {
+		return "", "", err
+	}
+	t, _ := s.reg.Get(typ)
+	mj, err := json.Marshal(maskFields(t, fields))
+	if err != nil {
+		return "", "", err
+	}
+	return enc, string(mj), nil
+}
+
+// checkFields 实例字段校验：未知字段拒绝；required 缺失拒绝；int/enum/ref 按声明核。
+func (s *Store) checkFields(t *CredentialType, fields map[string]string) error {
+	declared := map[string]FieldDef{}
+	for _, f := range t.Spec.Fields {
+		declared[f.Name] = f
+	}
+	for k := range fields {
+		if _, ok := declared[k]; !ok {
+			return fmt.Errorf("字段 %q 不在类型 %s 声明中", k, t.Metadata.Name)
+		}
+	}
+	for _, f := range t.Spec.Fields {
+		v := strings.TrimSpace(fields[f.Name])
+		if f.Required && v == "" {
+			return fmt.Errorf("字段 %s 必填", f.Name)
+		}
+		if v == "" {
+			continue
+		}
+		switch f.Kind {
+		case "int":
+			if _, err := strconv.Atoi(v); err != nil {
+				return fmt.Errorf("字段 %s 须为整数", f.Name)
+			}
+		case "enum":
+			ok := false
+			for _, o := range f.Options {
+				if o == v {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return fmt.Errorf("字段 %s 取值 %q 不在枚举内", f.Name, v)
+			}
+		case "credential_ref":
+			if _, err := s.Get(context.Background(), v); err != nil {
+				return fmt.Errorf("字段 %s 引用的实例 %q 不存在", f.Name, v)
+			}
+		}
+	}
+	return nil
+}
+
+// maskFields 掩码视图（spec §6.4）：fingerprint 模式取 SHA256 前 12 位，其余 ******；
+// 空值字段不出现。
+func maskFields(t *CredentialType, fields map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, f := range t.Spec.Fields {
+		v := fields[f.Name]
+		if v == "" {
+			continue
+		}
+		if f.Mask == "fingerprint" {
+			out[f.Name] = Fingerprint([]byte(v))
+			continue
+		}
+		out[f.Name] = "******"
+	}
+	return out
+}
+
+func isSecretKind(t *CredentialType, field string) bool {
+	for _, f := range t.Spec.Fields {
+		if f.Name == field {
+			return f.Kind == "secret" || f.Kind == "secret_multiline"
+		}
+	}
+	return false
+}
+
+func marshalLabels(labels []string) string {
+	if len(labels) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(labels)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}

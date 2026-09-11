@@ -376,6 +376,14 @@ BODY=$(curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | pyt
 [ "$BODY" -ge 10 ] && pass "P8 正文查看（${BODY} 字符）" || fail "P8 正文查看异常: $BODY"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills/content" -d '{"name":"security-ssh-attack","body":"# 检测方法论\n\ne2e 编辑标记 P8-MARK"}' | grep -q P8-MARK && pass "P8 正文保存受理" || fail "P8 正文保存失败"
 curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | grep -q "P8-MARK" && pass "P8 保存后读取可见" || fail "P8 保存后读取缺失"
+# P8++ 技能编辑审计（批次十补缺口：mode/正文写回留痕 skill_updated）
+SKA=$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(DISTINCT kind) FROM (SELECT json_extract(payload,'$.kind') AS kind FROM bq_event WHERE type='skill_updated' AND (payload LIKE '%\"mode\"%' OR payload LIKE '%\"content\"%'))")
+curl -s -m 5 "$BASE/api/v1/audit?type_prefix=skill_updated&limit=10" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+kinds=sorted({json.loads(i['payload']).get('kind') for i in d['items']})
+assert kinds==['content','mode'], kinds
+print('audit-skill OK')" 2>/dev/null | grep -q "audit-skill OK" && pass "P8++ skill_updated 审计（mode+content）" || fail "P8++ skill_updated 审计缺失: $SKA"
 MCPC=$(curl -s -m 8 "$BASE/api/v1/mcp" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']

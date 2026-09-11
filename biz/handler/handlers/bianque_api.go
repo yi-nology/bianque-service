@@ -452,7 +452,11 @@ func SetSkillMode(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
 		return
 	}
-	if err := deps.Inventory.SetSkillMode(ctx, req.Name, req.Mode); err != nil {
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	if err := deps.Inventory.SetSkillMode(ctx, req.Name, req.Mode, operator); err != nil {
 		mw.ErrorResp(c, 400, err.Error())
 		return
 	}
@@ -527,7 +531,11 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "技能正文不能为空")
 		return
 	}
-	if err := deps.Inventory.SetSkillContent(req.Name, req.Body); err != nil {
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	if err := deps.Inventory.SetSkillContent(req.Name, req.Body, operator); err != nil {
 		mw.ErrorResp(c, 400, err.Error())
 		return
 	}

@@ -58,6 +58,8 @@ const (
 
 	// 凭证平面审计事件（spec 2026-09-11 §9.1）：CRUD/启停/测试为操作留痕；
 	// staged 为 MCP spawn 装载留痕（只记名字与键名，不记值）。
+	EventSkillUpdated = "skill_updated" // 技能编辑留痕（mode/正文写回；批次十补审计缺口）
+
 	EventCredentialCreated = "credential_created"
 	EventCredentialUpdated = "credential_updated"
 	EventCredentialDeleted = "credential_deleted"

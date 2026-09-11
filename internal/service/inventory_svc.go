@@ -26,7 +26,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// SkillRow 技能名册行。
+// SkillRow 技能名册行（含解耦 MVP 血缘字段 + 完整版 provides）。
 type SkillRow struct {
 	Name        string
 	Description string
@@ -34,32 +34,43 @@ type SkillRow struct {
 	Source      string // 来源（领域包名或 _shared）
 	UsedBy      []string
 	Path        string // SKILL.md 相对路径（内部写回用）
+	Version     string
+	Maturity    string
+	RequiresMCP []skills.MCPDep
+	Deprecated  *skills.Deprecated
+	Provides    []string // 能力标签（Phase A：仅登记/展示）
 }
 
 // McpRow MCP server 清单行。
 type McpRow struct {
-	Name       string
-	Command    string
-	Enabled    bool   // 有效状态 = 配置启用 ∧ 运行时未禁用
-	Overridden bool   // 配置启用但被运行时禁用（页面标记"运行时禁用"）
-	ToolNames  []string
-	GrantedBy  []string // 授予该 server 的专家（def.Tools 反查）
+	Name         string
+	Command      string
+	Enabled      bool // 有效状态 = 配置启用 ∧ 运行时未禁用
+	Overridden   bool // 配置启用但被运行时禁用（页面标记"运行时禁用"）
+	ToolNames    []string
+	GrantedBy    []string // 授予该 server 的专家（血缘反查）
+	UsedBySkills []string // requires_mcp 反查的技能名（血缘）
+	// 契约面（Phase B）：声明 vs 授权差集；未声明工具页面灰色 Tag 标出。
+	ManifestVersion string   // tool_manifest.version（无清单为空）
+	DeclaredTools   []string // 清单声明的工具面
+	UndeclaredTools []string // 显式授予但清单未声明（allow 空=全部工具，无法对账不在此列）
 }
 
 // InventorySvc 资产盘点（只读为主；唯一写操作=技能 mode 切换写回文件）。
 // MCP 工具列不建连——Pool.Tools 懒建连可能被慢 server 拖住（实测 30s+），清单页必须即时；
-// 工具列从 def.Tools 授予关系推导（allow 空=全部工具）。
+// 工具列从授予关系推导（allow 空=全部工具）。血缘字段读 LineageHub 单源（未接线时现场构建）。
 type InventorySvc struct {
 	store      *agents.SnapshotStore
 	mcpServers map[string]conf.MCPServer // 配置全集（含 disabled）
 	expertsDir string
 	db         *gorm.DB
 	bus        *eventbus.Bus
+	lineage    *LineageHub
 
-	mu       sync.Mutex    // 写操作串行（与 ExpertSvc 各自为政——跨服务并发由
+	mu sync.Mutex // 写操作串行（与 ExpertSvc 各自为政——跨服务并发由
 	// DB 行级 upsert 保证最终一致，视图 Resync 读 DB 全量，无丢写窗口）
-	reload   func() error            // main 注入（mode/正文写回后热生效）
-	resync   func() error            // main 注入（= experts.Resync；MCP 启停后重建视图）
+	reload func() error // main 注入（mode/正文写回后热生效）
+	resync func() error // main 注入（= experts.Resync；MCP 启停后重建视图）
 }
 
 // NewInventorySvc 构造。
@@ -68,29 +79,37 @@ func NewInventorySvc(store *agents.SnapshotStore,
 	return &InventorySvc{store: store, mcpServers: mcpServers, expertsDir: expertsDir, db: db, bus: bus}
 }
 
+// SetLineageHub 注入血缘中枢（与 ExpertSvc 共享同一实例——反查字段单源）。
+func (s *InventorySvc) SetLineageHub(h *LineageHub) { s.lineage = h }
+
+// lineageView 当前血缘：Hub 未接线/未重建时从当前快照现场构建（无清单，降级路径）。
+func (s *InventorySvc) lineageView() *Lineage {
+	snap := s.store.Load()
+	if snap == nil {
+		return nil
+	}
+	if lin := s.lineage.Get(); lin != nil {
+		return lin
+	}
+	return BuildLineage(snap, s.lineage.Manifests())
+}
+
 // SetReload 注入 reload 钩子（mode/正文写回后触发引擎热替换）。
 func (s *InventorySvc) SetReload(fn func() error) { s.reload = fn }
 
 // SetResync 注入视图重建钩子（MCP 启停后重读 DB 换快照；main 绑 experts.Resync）。
 func (s *InventorySvc) SetResync(fn func() error) { s.resync = fn }
 
-// Skills 技能名册：库元数据 + 被引用专家反查（含页面挂摘覆盖的引用）。
+// Skills 技能名册：库元数据 + 被引用专家反查（读 Lineage 单源；覆盖感知）。
 func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
 		return nil, fmt.Errorf("引擎快照未就绪")
 	}
 	usedBy := map[string][]string{}
-	for _, slug := range snap.Reg.Slugs() {
-		def, _ := snap.Reg.Get(slug)
-		names := def.Skills
-		if snap.SkillsOverride != nil {
-			if list, ok := snap.SkillsOverride[slug]; ok {
-				names = list // 页面覆盖也算"被引用"
-			}
-		}
-		for _, n := range names {
-			usedBy[n] = append(usedBy[n], slug)
+	if lin := s.lineageView(); lin != nil {
+		for n, e := range lin.Skills {
+			usedBy[n] = e.UsedBy
 		}
 	}
 	var out []SkillRow
@@ -101,10 +120,26 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 		out = append(out, SkillRow{
 			Name: name, Description: meta.Description, Mode: meta.Mode,
 			Source: meta.Source, UsedBy: refs, Path: meta.Path,
+			Version: meta.Version, Maturity: meta.Maturity,
+			RequiresMCP: meta.RequiresMCP, Deprecated: meta.Deprecated,
+			Provides: meta.Provides,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// LineageFocus 血缘焦点查询（邻接子图；未知焦点 404 业务错误）。
+func (s *InventorySvc) LineageFocus(focus string, depth int) (*LineageFocus, error) {
+	lin := s.lineageView()
+	if lin == nil {
+		return nil, fmt.Errorf("引擎快照未就绪")
+	}
+	res, ok := lin.Focus(focus, depth)
+	if !ok {
+		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("未知血缘焦点: %s（专家 slug / 技能名 / MCP server 名）", focus))
+	}
+	return res, nil
 }
 
 // SkillParts 技能拆解：元数据 + 可编辑正文（frontmatter 之外的 body；frontmatter 由
@@ -123,7 +158,7 @@ func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error)
 
 // SetSkillContent 保存技能正文：读原文件保留 frontmatter 块，替换其后正文 → 写回 → 自动
 // reload 热生效。正文改动即时反映（库随快照重建）。
-func (s *InventorySvc) SetSkillContent(name, body string) error {
+func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
 		return fmt.Errorf("引擎快照未就绪")
@@ -139,23 +174,10 @@ func (s *InventorySvc) SetSkillContent(name, body string) error {
 	if err != nil {
 		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
 	}
-	content := string(raw)
-	var kept []string
-	if strings.HasPrefix(content, "---") {
-		lines := strings.Split(content, "\n")
-		end := -1
-		for i := 1; i < len(lines); i++ {
-			if strings.TrimSpace(lines[i]) == "---" {
-				end = i
-				break
-			}
-		}
-		if end < 0 {
-			return fmt.Errorf("frontmatter 未闭合，拒绝编辑")
-		}
-		kept = lines[:end+1] // 保留 frontmatter 围栏
+	out, err := skills.RewriteBody(string(raw), body)
+	if err != nil {
+		return fmt.Errorf("%s: %w", meta.Path, err)
 	}
-	out := strings.Join(kept, "\n") + "\n\n" + strings.TrimRight(body, "\n") + "\n"
 	if err := os.WriteFile(abs, []byte(out), 0o644); err != nil {
 		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
 	}
@@ -164,12 +186,15 @@ func (s *InventorySvc) SetSkillContent(name, body string) error {
 			return fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
 		}
 	}
+	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
+		"name": name, "kind": "content", "bytes": len(body), "operator": operator,
+	})
 	return nil
 }
 
 // SetSkillMode 切换注入模式（static|on_demand）：写回 SKILL.md frontmatter → 自动 reload。
 // 只读文件系统/写失败明确报错（定义层变更，不做 DB 覆盖）。
-func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode string) error {
+func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator string) error {
 	if mode != skills.ModeStatic && mode != skills.ModeOnDemand {
 		return fmt.Errorf("mode 非法 %q（static|on_demand）", mode)
 	}
@@ -188,7 +213,7 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode string) erro
 	if err != nil {
 		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
 	}
-	updated, err := rewriteFrontmatterMode(string(raw), mode)
+	updated, err := skills.RewriteMode(string(raw), mode)
 	if err != nil {
 		return fmt.Errorf("%s: %w", meta.Path, err)
 	}
@@ -200,45 +225,13 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode string) erro
 			return fmt.Errorf("mode 已写入但重载失败（下次 reload 生效）: %w", err)
 		}
 	}
+	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
+		"name": name, "kind": "mode", "mode": mode, "operator": operator,
+	})
 	return nil
 }
 
-// rewriteFrontmatterMode 替换 frontmatter 里的 mode 行（无则插在 description 行后；
-// 无 frontmatter = 不支持，报错）。skills 包 parseFrontmatter 对非法 mode fail-fast，
-// 写坏会被 reload 拦下（旧视图继续服务）。
-func rewriteFrontmatterMode(content, mode string) (string, error) {
-	if !strings.HasPrefix(content, "---") {
-		return "", fmt.Errorf("SKILL.md 无 frontmatter，无法切换 mode")
-	}
-	lines := strings.Split(content, "\n")
-	end := -1
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			end = i
-			break
-		}
-	}
-	if end < 0 {
-		return "", fmt.Errorf("frontmatter 未闭合")
-	}
-	replaced := false
-	for i := 1; i < end; i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "mode:") {
-			lines[i] = "mode: " + mode
-			replaced = true
-		}
-	}
-	if !replaced {
-		insert := end
-		for i := 1; i < end; i++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[i]), "description:") {
-				insert = i + 1
-			}
-		}
-		lines = append(lines[:insert], append([]string{"mode: " + mode}, lines[insert:]...)...)
-	}
-	return strings.Join(lines, "\n"), nil
-}
+// mode/正文写回已下沉 skills.RewriteMode / skills.RewriteBody（yaml 结构化，保留嵌套字段）。
 
 // ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。
 var ErrConfDisabled = errors.New("mcp server conf-disabled")
@@ -300,28 +293,39 @@ func (s *InventorySvc) emit(typ, level string, payload map[string]any) {
 // McpToolUnlimited 授予关系里 allow 空的标记（该 server 全部工具对该专家可用）。
 const McpToolUnlimited = "(全部工具)"
 
-// MCPServers MCP 工具底座清单（只读，不建连）：conf 配置 + 授予关系推导的工具列 +
-// 授予专家。运行时启停不做（Pool 无断连 API——启停仍走配置重启，页面明示）。
+// MCPServers MCP 工具底座清单（只读，不建连）：conf 配置 + 血缘单源（授予/声明依赖/契约面）。
+// 声明面 vs 授权面差集在此现算：UndeclaredTools = 显式授予 − 清单声明（灰色 Tag 数据源）。
 func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 	snap := s.store.Load()
 	if snap == nil {
 		return nil, fmt.Errorf("引擎快照未就绪")
 	}
+	lin := s.lineageView()
 	granted := map[string][]string{}
 	toolSet := map[string]map[string]bool{}
 	unlimited := map[string]bool{}
-	for _, slug := range snap.Reg.Slugs() {
-		def, _ := snap.Reg.Get(slug)
-		for _, g := range def.Tools {
-			granted[g.Server] = append(granted[g.Server], slug)
-			if toolSet[g.Server] == nil {
-				toolSet[g.Server] = map[string]bool{}
+	usedBySkill := map[string][]string{}
+	declared := map[string][]string{}
+	manifestVer := map[string]string{}
+	hasManifest := map[string]bool{}
+	if lin != nil {
+		for server, e := range lin.MCPS {
+			granted[server] = e.GrantedBy
+			usedBySkill[server] = e.UsedBySkills
+			unlimited[server] = e.Unlimited
+			if len(e.Tools) > 0 {
+				toolSet[server] = map[string]bool{}
+				for _, t := range e.Tools {
+					toolSet[server][t] = true
+				}
 			}
-			if len(g.Allow) == 0 {
-				unlimited[g.Server] = true // allow 空=全部工具
-			}
-			for _, t := range g.Allow {
-				toolSet[g.Server][t] = true
+			if m := e.Manifest; m != nil {
+				hasManifest[server] = true
+				manifestVer[server] = m.Version
+				for _, t := range m.Tools {
+					declared[server] = append(declared[server], t.Name)
+				}
+				sort.Strings(declared[server])
 			}
 		}
 	}
@@ -336,14 +340,22 @@ func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 		runtimeOff := snap.MCPDisabled[n]
 		row := McpRow{
 			Name: n, Command: strings.Join(cfg.Command, " "),
-			Enabled:    cfg.IsEnabled() && !runtimeOff, // 有效=配置启用 ∧ 运行时未禁用
-			Overridden: cfg.IsEnabled() && runtimeOff, // 运行时禁用覆盖了配置启用
-			GrantedBy:  granted[n],
+			Enabled:         cfg.IsEnabled() && !runtimeOff, // 有效=配置启用 ∧ 运行时未禁用
+			Overridden:      cfg.IsEnabled() && runtimeOff,  // 运行时禁用覆盖了配置启用
+			GrantedBy:       granted[n],
+			UsedBySkills:    usedBySkill[n],
+			ManifestVersion: manifestVer[n],
+			DeclaredTools:   declared[n],
 		}
 		for t := range toolSet[n] {
 			row.ToolNames = append(row.ToolNames, t)
+			if hasManifest[n] && !slicesContains(declared[n], t) {
+				// 显式授予但契约未声明——按清单存在性门控（清单存在但 0 工具声明时全量即差集）
+				row.UndeclaredTools = append(row.UndeclaredTools, t)
+			}
 		}
 		sort.Strings(row.ToolNames)
+		sort.Strings(row.UndeclaredTools)
 		if unlimited[n] {
 			row.ToolNames = append(row.ToolNames, McpToolUnlimited)
 		}
@@ -353,3 +365,12 @@ func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 	return out, nil
 }
 
+// slicesContains 顺序包含判断（视图层小工具，避免为单处引入 slices 依赖习惯不一致）。
+func slicesContains(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}

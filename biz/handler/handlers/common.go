@@ -23,6 +23,7 @@ type Deps struct {
 	Experts     *service.ExpertSvc
 	Inventory   *service.InventorySvc
 	Credentials *service.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
+	Automations *service.AutomationSvc // 定时自动化（spec 2026-09-11-automation）
 	Bus         *eventbus.Bus
 	Log         logx.Logger
 }

@@ -488,6 +488,107 @@ struct ListPluginsView {
     1: list<PluginView> plugins (api.json="plugins")
 }
 
+
+// ─── 自动化（spec 2026-09-11-automation）：到点动作=创建会话，全链复用 ───
+
+struct AutomationSpecReq {
+    1: string title          (api.json="title")           // 人读名（建议保留排期原话）
+    2: string trigger_type   (api.json="trigger_type")    // cron | run_at
+    3: string cron_expr      (api.json="cron_expr")       // 5 字段（分 时 日 月 周）或 @daily/@every 等简语
+    4: string run_at         (api.json="run_at")          // RFC3339；trigger_type=run_at 必填
+    5: string entry          (api.json="entry")           // incident|patrol|query；空=patrol
+    6: string input          (api.json="input")           // 到点会话输入（≤8000）
+    7: string host           (api.json="host")            // 空=localhost（同会话规则）
+    8: string overlap        (api.json="overlap")         // skip（默认）| parallel
+    9: i64 max_runs          (api.json="max_runs")        // 0=无限；达到后自动完结
+}
+
+struct UpdateAutomationReq {
+    1: required string automation_id (api.json="automation_id")
+    2: string title          (api.json="title")
+    3: string trigger_type   (api.json="trigger_type")
+    4: string cron_expr      (api.json="cron_expr")
+    5: string run_at         (api.json="run_at")
+    6: string entry          (api.json="entry")
+    7: string input          (api.json="input")
+    8: string host           (api.json="host")
+    9: string overlap        (api.json="overlap")
+    10: i64 max_runs         (api.json="max_runs")
+}
+
+struct AutomationIDReq {
+    1: required string automation_id (api.json="automation_id")
+}
+
+struct SetAutomationEnabledReq {
+    1: required string automation_id (api.json="automation_id")
+    2: required bool enabled (api.json="enabled")
+}
+
+struct AutomationRunsReq {
+    1: required string automation_id (api.query="automation_id")
+    2: optional i64 limit            (api.query="limit")
+    3: optional i64 offset           (api.query="offset")
+}
+
+struct CronPreviewReq {
+    1: required string expr (api.query="expr")
+}
+
+struct AutomationView {
+    1: string id              (api.json="id")
+    2: string title           (api.json="title")
+    3: bool enabled           (api.json="enabled")
+    4: string trigger_type    (api.json="trigger_type")
+    5: string cron_expr       (api.json="cron_expr")
+    6: string run_at          (api.json="run_at")           // RFC3339；空=非一次性
+    7: string entry           (api.json="entry")
+    8: string input           (api.json="input")
+    9: string host            (api.json="host")
+    10: string overlap        (api.json="overlap")
+    11: i64 max_runs          (api.json="max_runs")
+    12: i64 run_count         (api.json="run_count")
+    13: string status         (api.json="status")           // active | completed
+    14: string next_run_at    (api.json="next_run_at")      // RFC3339；完结后为空
+    15: string last_run_at    (api.json="last_run_at")
+    16: string last_session_id (api.json="last_session_id")
+    17: string created_by     (api.json="created_by")
+    18: string created_at     (api.json="created_at")
+    19: string updated_at     (api.json="updated_at")
+}
+
+struct ListAutomationsView {
+    1: list<AutomationView> automations (api.json="automations")
+}
+
+struct CreateAutomationView {
+    1: AutomationView automation (api.json="automation")
+}
+
+struct TriggerAutomationView {
+    1: string session_id (api.json="session_id")
+    2: string case_id    (api.json="case_id")
+}
+
+struct AutomationRunView {
+    1: i64 id              (api.json="id")
+    2: string automation_id (api.json="automation_id")
+    3: string fire_ts      (api.json="fire_ts")   // 预约锚点 RFC3339；手动触发为空
+    4: bool manual         (api.json="manual")    // 立即执行（无排期锚点）
+    5: string status       (api.json="status")    // created|skipped_overlap|failed_enqueue|run_pending
+    6: string session_id   (api.json="session_id")
+    7: string error        (api.json="error")
+    8: string created_at   (api.json="created_at")
+}
+
+struct ListAutomationRunsView {
+    1: list<AutomationRunView> runs (api.json="runs")
+}
+
+struct CronPreviewView {
+    1: list<string> times (api.json="times")  // 未来至多 5 次触发（RFC3339）
+}
+
 service BianqueAPI {
     // 会话列表（最近 20 条）
     ListSessionsView ListSessions() (api.get="/api/v1/sessions")
@@ -582,4 +683,28 @@ service BianqueAPI {
 
     // 插件总览（领域包=插件）：组成聚合 + 环境前提满足态（只读）
     ListPluginsView ListPlugins() (api.get="/api/v1/plugins")
+    // ─── 自动化（spec 2026-09-11-automation）───
+    // 规则名册（新建在前）
+    ListAutomationsView ListAutomations() (api.get="/api/v1/automations")
+
+    // 创建自动化（配额超限 409；cron 非法 400 带解析错误）
+    CreateAutomationView CreateAutomation(1: AutomationSpecReq req) (api.post="/api/v1/automations/create")
+
+    // 更新（稀疏：携带字段才覆盖；触发面变更即重算锚点）
+    AutomationView UpdateAutomation(1: UpdateAutomationReq req) (api.post="/api/v1/automations/update")
+
+    // 启停（停用不删；已挂任务到点自愈丢弃）
+    AutomationView SetAutomationEnabled(1: SetAutomationEnabledReq req) (api.post="/api/v1/automations/enabled")
+
+    // 删除（硬删规则，run 历史保留）
+    EmptyResp DeleteAutomation(1: AutomationIDReq req) (api.post="/api/v1/automations/delete")
+
+    // 立即执行（人工显式触发：不受重叠 skip 约束、不消耗 max_runs、不动排期）
+    TriggerAutomationView TriggerAutomation(1: AutomationIDReq req) (api.post="/api/v1/automations/trigger")
+
+    // 运行历史分页（limit≤200 缺省 50，对齐 ListAudit）
+    ListAutomationRunsView ListAutomationRuns(1: AutomationRunsReq req) (api.get="/api/v1/automations/runs")
+
+    // cron 预览（未来至多 5 次触发时刻）
+    CronPreviewView PreviewAutomationCron(1: CronPreviewReq req) (api.get="/api/v1/automations/preview")
 }

@@ -67,6 +67,15 @@ const (
 	EventCredentialToggled = "credential_toggled"
 	EventCredentialTested  = "credential_tested"
 	EventCredentialsStaged = "credentials_staged"
+
+	// 自动化审计事件（spec 2026-09-11-automation）：规则 CRUD/启停/触发留痕（bq_event，
+	// 经 /api/v1/audit?type=automation_ 前缀过滤可见）。
+	EventAutomationCreated   = "automation_created"
+	EventAutomationUpdated   = "automation_updated"
+	EventAutomationDeleted   = "automation_deleted"
+	EventAutomationToggled   = "automation_toggled"
+	EventAutomationTriggered = "automation_triggered"
+	EventAutomationFired     = "automation_fired" // 排期拍到点实跑（与 TriggerNow 的 manual 区分）
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

@@ -235,3 +235,48 @@ func _listpluginsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _automationsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listautomationsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createautomationMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleteautomationMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setautomationenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _previewautomationcronMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listautomationrunsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _triggerautomationMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updateautomationMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

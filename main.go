@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/redis/go-redis/v9"
+	"git.enjoye.top/enjoydream/ekit/data/timertask"
 
 	"github.com/nats-io/nats.go"
 
@@ -488,6 +492,27 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 见下方 GoBackground("dispatcher", ...) 处传入 obsCtx。
 	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log)
 
+	// ── 定时自动化（spec 2026-09-11-automation）：ekit timertask 双后端按模式装配 ──
+	// standalone=LocalBackend（单机定时器，内存预约，boot re-arm 重建）；
+	// cluster=RedisBackend（集群定时器，ZSet 分片 + Lua 原子 claim 多副本单触发）。
+	autoSvc := service.NewAutomationSvc(db, bus, sessions, service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL))
+	autoSvc.SetLog(log)
+	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
+	autoNotify := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
+	onAutoFailure := func(t *timertask.Task, err error) {
+		autoNotify.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))
+	}
+	if cfg.Mode == "cluster" {
+		rdb := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{cfg.Redis.Addr}})
+		app.AddResource("automation-redis", func(ctx context.Context) error { _ = rdb.Close(); return nil })
+		autoSvc.SetBackend(timertask.NewRedisBackend("bianque.auto", rdb, autoSvc.HandleFire,
+			timertask.WithOnFailure(onAutoFailure)))
+		log.Infof("自动化调度已启用（集群定时器）: redis=%s", logredact.Redact(cfg.Redis.Addr))
+	} else {
+		autoSvc.SetBackend(timertask.NewLocalBackend(autoSvc.HandleFire, timertask.WithOnFailure(onAutoFailure)))
+		log.Infof("自动化调度已启用（单机定时器）")
+	}
+
 	// ── HTTP ──
 	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))
 	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
@@ -501,7 +526,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Credentials: credSvc, Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Credentials: credSvc, Automations: autoSvc, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics
@@ -519,6 +544,25 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 后台任务：派发（obsCtx 携带可观测 callbacks）+ 审批到期扫描 + 中断恢复。
 	app.GoBackground("dispatcher", func(context.Context) { dispatcher.Loop(obsCtx) })
+	// 自动化：定时任务消费（re-arm 后阻塞）+ 到期扫描兜底（补住预约丢失的一切窗口）。
+	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
+	app.GoBackground("automation-timer", func(ctx context.Context) {
+		if err := autoSvc.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			log.Errorf("自动化定时消费退出: %v", err)
+		}
+	})
+	app.GoBackground("automation-sweep", func(ctx context.Context) {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				autoSvc.SweepDue(ctx)
+			}
+		}
+	})
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()

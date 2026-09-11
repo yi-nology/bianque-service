@@ -155,3 +155,45 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		Grants:        grants,
 	}
 }
+
+func toAutomationView(a *model.Automation) *handlers.AutomationView {
+	return &handlers.AutomationView{
+		ID: a.ID, Title: a.Title, Enabled: a.Enabled,
+		TriggerType: a.TriggerType, CronExpr: a.CronExpr,
+		RunAt: optTimeString(a.RunAt), Entry: a.Entry, Input: a.Input, Host: a.Host,
+		Overlap: a.OverlapPolicy, MaxRuns: int64(a.MaxRuns), RunCount: int64(a.RunCount),
+		Status: a.Status, NextRunAt: optTimeString(a.NextRunAt), LastRunAt: optTimeString(a.LastRunAt),
+		LastSessionID: a.LastSessionID, CreatedBy: a.CreatedBy,
+		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
+	}
+}
+
+func toAutomationViews(list []model.Automation) []*handlers.AutomationView {
+	out := make([]*handlers.AutomationView, 0, len(list))
+	for i := range list {
+		out = append(out, toAutomationView(&list[i]))
+	}
+	return out
+}
+
+func toAutomationRunView(r *model.AutomationRun) *handlers.AutomationRunView {
+	fire := ""
+	manual := false
+	if r.FireTS < 0 {
+		manual = true // 立即执行占位负时刻：无排期锚点语义
+	} else if r.FireTS > 0 {
+		fire = isoTime(time.Unix(r.FireTS, 0))
+	}
+	return &handlers.AutomationRunView{
+		ID: int64(r.ID), AutomationID: r.AutomationID, FireTs: fire, Manual: manual,
+		Status: r.Status, SessionID: r.SessionID, Error: r.Error, CreatedAt: isoTime(r.CreatedAt),
+	}
+}
+
+func toAutomationRunViews(list []model.AutomationRun) []*handlers.AutomationRunView {
+	out := make([]*handlers.AutomationRunView, 0, len(list))
+	for i := range list {
+		out = append(out, toAutomationRunView(&list[i]))
+	}
+	return out
+}

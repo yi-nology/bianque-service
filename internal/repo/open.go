@@ -46,5 +46,7 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 		&model.ExpertToggle{},
 		&model.McpToggle{},
 		&model.Credential{},
+		&model.Automation{},
+		&model.AutomationRun{},
 	)
 }

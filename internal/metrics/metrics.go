@@ -40,10 +40,26 @@ var (
 		Name: "bianque_eventbus_dropped_total",
 		Help: "事件总线慢订阅丢弃累计（订阅缓冲满被丢的事件数；持续增长=订阅侧消费过慢）",
 	})
+
+	automationTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_automations_total",
+		Help: "自动化拍触发计数（result=created|skipped_overlap|failed）",
+	}, []string{"result"})
+
+	automationQueue = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
+		Name: "bianque_automation_queue_pending",
+		Help: "自动化定时任务队列待处理数（timertask PendingCount；持续增长=消费侧停摆）",
+	})
 )
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
 func SetBusDropped(n int64) { busDropped.Set(float64(n)) }
+
+// ObserveAutomation 自动化拍触发结果。
+func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }
+
+// SetAutomationQueue 暴露定时任务队列积压（sweep 周期采样）。
+func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }
 
 // ObserveIntent 意图路由决策（intent_routed 事件驱动）——路由面运营观测：
 // 哪层命中多（关键词/LLM/兜底）、哪些专家高频被路由。

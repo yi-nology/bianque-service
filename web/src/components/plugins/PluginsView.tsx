@@ -145,6 +145,9 @@ export function PluginsView() {
         {detail && (
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
             {detail.description && <Typography.Paragraph type="secondary">{detail.description}</Typography.Paragraph>}
+            <Section title="装配图">
+              <AssemblyGraph p={detail} />
+            </Section>
             <Section title={`专家（${detail.experts.length}）`}>
               {detail.experts.map((slug) => (
                 <Tag key={slug} color="blue" style={{ cursor: 'pointer' }} onClick={() => navigate('experts', slug)}>
@@ -222,5 +225,77 @@ function Section({ title, children }: { title: string; children: React.ReactNode
         {children}
       </Space>
     </div>
+  );
+}
+
+// ── 装配图（分层 SVG，零依赖）：插件包 → 组成四类 → 外部依赖（凭证前提/MCP 依赖按满足态着色）──
+
+const CAT_NODES: Array<{ key: 'experts' | 'skills' | 'mcp_manifests' | 'credential_types'; label: string; color: string }> = [
+  { key: 'experts', label: '专家', color: '#1677ff' },
+  { key: 'skills', label: '技能', color: '#13c2c2' },
+  { key: 'mcp_manifests', label: 'MCP 契约', color: '#722ed1' },
+  { key: 'credential_types', label: '凭证类型', color: '#eb2f96' },
+];
+
+function AssemblyGraph({ p }: { p: PluginView }) {
+  const W = 440;
+  const rootY = 26;
+  const catY = 108;
+  const extY = 214;
+  const externals: Array<{ label: string; ok: boolean }> = [
+    ...p.requires_credentials.map((r) => ({ label: `凭证 ${r.type}`, ok: r.satisfied })),
+    ...p.depends_mcp.map((d) => ({ label: `MCP ${d.name}${d.min_version ? ` ≥${d.min_version}` : ''}`, ok: true })),
+  ];
+  const slotW = W / 4;
+  const catCenters = CAT_NODES.map((_, i) => slotW * i + slotW / 2);
+  const extSlots = externals.length === 0 ? [] : externals.map((_, i) => (W / externals.length) * i + W / externals.length / 2);
+  return (
+    <svg width="100%" viewBox={`0 0 ${W} ${externals.length > 0 ? 268 : 170}`} role="img" aria-label={`${p.name} 装配图`}>
+      {/* root → 分类边 */}
+      {catCenters.map((cx, i) => (
+        <line key={i} x1={W / 2} y1={rootY + 22} x2={cx} y2={catY} stroke="#d9d9d9" strokeWidth={1.2} />
+      ))}
+      {/* 分类 → 外部依赖边（红=前提缺失） */}
+      {externals.map((e, i) => (
+        <line
+          key={`e${i}`}
+          x1={W / 2}
+          y1={catY + 22}
+          x2={extSlots[i]}
+          y2={extY}
+          stroke={e.ok ? '#b7eb8f' : '#ffa39e'}
+          strokeWidth={1.4}
+          strokeDasharray={e.ok ? undefined : '4 3'}
+        />
+      ))}
+      {/* root 节点 */}
+      <g>
+        <rect x={W / 2 - 70} y={rootY} width={140} height={30} rx={6} fill="#1677ff" />
+        <text x={W / 2} y={rootY + 20} textAnchor="middle" fill="#fff" fontSize={13} fontWeight={600}>
+          {p.name}{p.version ? ` v${p.version}` : ''}
+        </text>
+      </g>
+      {/* 分类节点 */}
+      {CAT_NODES.map((c, i) => {
+        const count = p[c.key].length;
+        return (
+          <g key={c.key}>
+            <rect x={catCenters[i] - 46} y={catY} width={92} height={26} rx={5} fill="#fff" stroke={c.color} strokeWidth={1.2} />
+            <text x={catCenters[i]} y={catY + 17} textAnchor="middle" fill={count > 0 ? c.color : '#bfbfbf'} fontSize={12}>
+              {c.label} {count}
+            </text>
+          </g>
+        );
+      })}
+      {/* 外部依赖节点 */}
+      {externals.map((e, i) => (
+        <g key={`x${i}`}>
+          <rect x={extSlots[i] - 62} y={extY} width={124} height={26} rx={5} fill="#fff" stroke={e.ok ? '#95de64' : '#ff7875'} strokeWidth={1.2} strokeDasharray={e.ok ? undefined : '4 3'} />
+          <text x={extSlots[i]} y={extY + 17} textAnchor="middle" fill={e.ok ? '#389e0d' : '#cf1322'} fontSize={11}>
+            {e.label}{e.ok ? '' : '（缺失）'}
+          </text>
+        </g>
+      ))}
+    </svg>
   );
 }

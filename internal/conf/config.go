@@ -68,6 +68,12 @@ type Config struct {
 		InstanceID string `yaml:"instance_id"` // 副本标识（默认 hostname）；选主 holder 与会话认领
 	} `yaml:"cluster"`
 
+	// Automation 定时自动化（spec 2026-09-11-automation）：调度引擎按 mode 自动选
+	// ekit timertask 后端（standalone=LocalBackend / cluster=RedisBackend），本节仅配额。
+	Automation struct {
+		MaxTotal int `yaml:"max_total"` // 规则总数上限（防失控；缺省 200）
+	} `yaml:"automation"`
+
 	Knowledge struct {
 		Dir      string `yaml:"dir"`      // 本地知识库目录（rag.Local TF-IDF 检索；空=禁用）
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）

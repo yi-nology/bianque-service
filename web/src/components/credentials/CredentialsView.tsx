@@ -37,8 +37,8 @@ export function CredentialsView() {
     setLoading(true);
     void Promise.all([credApi.listCredentials(), credApi.listCredentialTypes()])
       .then(([r, t]) => {
-        setRows(r.credentials);
-        setTypes(t.types);
+        setRows(r.credentials ?? []);
+        setTypes(t.types ?? []);
       })
       .catch(() => message.error('凭证清单加载失败'))
       .finally(() => setLoading(false));
@@ -47,7 +47,7 @@ export function CredentialsView() {
   const fetchAudit = () => {
     void credApi
       .listAudit('credential_', 50)
-      .then((r) => setAudit(r.items))
+      .then((r) => setAudit(r.items ?? []))
       .catch(() => message.error('审计轨迹加载失败'));
   };
 

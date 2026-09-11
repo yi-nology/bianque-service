@@ -139,3 +139,45 @@ type Credential struct {
 }
 
 func (Credential) TableName() string { return "bq_credential" }
+
+// Automation 定时自动化规则（spec 2026-09-11-automation）：到点动作=创建会话，
+// 编排/审批/报告全链复用；调度经 ekit timertask 链式续约（任务 ID auto:<id>:<fire_ts>）。
+// 表 bq_automation。
+type Automation struct {
+	ID            string     `gorm:"size:32;primaryKey" json:"id"`
+	Title         string     `gorm:"size:128" json:"title"` // 人读名（保留用户排期原话）
+	Enabled       bool       `json:"enabled"`
+	TriggerType   string     `gorm:"size:8" json:"trigger_type"`   // cron | run_at
+	CronExpr      string     `gorm:"size:64" json:"cron_expr"`     // trigger_type=cron：ekit cron.Parse（5 字段或 @every/@daily 简语）
+	RunAt         *time.Time `json:"run_at"`                       // trigger_type=run_at：一次性触发时刻
+	Entry         string     `gorm:"size:16" json:"entry"`         // incident|patrol|query（同会话白名单）
+	Input         string     `gorm:"type:text" json:"input"`       // 到点会话输入（≤8000，同 maxInputLen）
+	Host          string     `json:"host"`                         // 空=localhost（同 Create 规则）
+	OverlapPolicy string     `gorm:"size:8" json:"overlap_policy"` // skip（默认）| parallel
+	MaxRuns       int        `json:"max_runs"`                     // 0=无限
+	RunCount      int        `json:"run_count"`                    // 已实跑次数（不含 skipped）
+	Status        string     `gorm:"size:16;index" json:"status"`  // active | completed（一次性已触发 / max_runs 达到）
+	NextRunAt     *time.Time `json:"next_run_at"`                  // 冗余下次触发锚点（列表展示 + 扫描兜底判据）
+	LastRunAt     *time.Time `json:"last_run_at"`
+	LastSessionID string     `gorm:"size:64" json:"last_session_id"`
+	CreatedBy     string     `gorm:"size:64" json:"created_by"` // JWT sub
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+func (Automation) TableName() string { return "bq_automation" }
+
+// AutomationRun 自动化运行历史：(AutomationID, FireTS) 唯一约束是运行幂等键——
+// 定时任务/扫描兜底/多副本并发触发同一拍时，唯一约束裁定唯一 winner（spec §4.4）。
+// 表 bq_automation_run。
+type AutomationRun struct {
+	ID           uint64    `gorm:"primaryKey" json:"id"`
+	AutomationID string    `gorm:"size:32;uniqueIndex:uq_auto_fire" json:"automation_id"`
+	FireTS       int64     `gorm:"uniqueIndex:uq_auto_fire" json:"fire_ts"` // 预约触发锚点（Unix 秒，非实际时刻）
+	Status       string    `gorm:"size:24;index" json:"status"`             // created | skipped_overlap | failed_enqueue
+	SessionID    string    `gorm:"size:64;index" json:"session_id"`
+	Error        string    `gorm:"size:512" json:"error,omitempty"` // failed_enqueue 时的最后一次失败原因
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func (AutomationRun) TableName() string { return "bq_automation_run" }

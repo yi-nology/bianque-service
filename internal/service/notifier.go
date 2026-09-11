@@ -52,6 +52,16 @@ func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) {
 	n.send(md, plain(md))
 }
 
+// AutomationFailed 自动化触发推送（spec 2026-09-11-automation FR-8）：timertask 重试耗尽
+// （建会话持续失败）经 OnFailure 回调进入；fire-and-forget 同审批推送。
+func (n *Notifier) AutomationFailed(a *model.Automation, reason string) {
+	if n == nil || a == nil {
+		return
+	}
+	md := fmt.Sprintf("**扁鹊自动化触发失败**\n> %s（%s）\n> 原因：%s\n> 已进入死信，请检查服务状态后在控制台重试", a.Title, a.ID, reason)
+	n.send(md, plain(md))
+}
+
 func (n *Notifier) decisionLink(approvalID string) string {
 	if n.baseURL == "" {
 		return ""

@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
@@ -635,7 +636,7 @@ func writeCredentialErr(ctx context.Context, c *app.RequestContext, err error) {
 // ListCredentialTypes .
 // @router /api/v1/credential-types [GET]
 func ListCredentialTypes(ctx context.Context, c *app.RequestContext) {
-	resp := &handlers.ListCredentialTypesView{}
+	resp := &handlers.ListCredentialTypesView{Types: []*handlers.CredentialTypeView{}}
 	for _, t := range deps.Credentials.Types(ctx) {
 		flds := make([]*handlers.FieldDefView, 0, len(t.Fields))
 		for _, f := range t.Fields {
@@ -661,7 +662,7 @@ func ListCredentials(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	resp := &handlers.ListCredentialsView{}
+	resp := &handlers.ListCredentialsView{Credentials: []*handlers.CredentialView{}}
 	for i := range rows {
 		resp.Credentials = append(resp.Credentials, credentialViewOf(&rows[i]))
 	}
@@ -786,7 +787,7 @@ func ListAudit(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	resp := &handlers.AuditListView{}
+	resp := &handlers.AuditListView{Items: []*handlers.AuditItemView{}}
 	for _, e := range events {
 		resp.Items = append(resp.Items, &handlers.AuditItemView{
 			ID: int64(e.ID), Type: e.Type, Level: e.Level,
@@ -826,7 +827,7 @@ func ResyncCredentials(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/plugins [GET]
 func ListPlugins(ctx context.Context, c *app.RequestContext) {
 	rows := deps.Inventory.Plugins(ctx)
-	resp := &handlers.ListPluginsView{}
+	resp := &handlers.ListPluginsView{Plugins: []*handlers.PluginView{}}
 	for _, r := range rows {
 		v := &handlers.PluginView{
 			Name: r.Name, Dir: r.Dir, Version: r.Version, Description: r.Description,
@@ -872,4 +873,159 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 		resp.Plugins = append(resp.Plugins, v)
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// ListAutomations .
+// @router /api/v1/automations [GET]
+func ListAutomations(ctx context.Context, c *app.RequestContext) {
+	list, err := deps.Automations.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.ListAutomationsView{Automations: toAutomationViews(list)})
+}
+
+// CreateAutomation .
+// @router /api/v1/automations/create [POST]
+func CreateAutomation(ctx context.Context, c *app.RequestContext) {
+	var req handlers.AutomationSpecReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	var runAt *time.Time
+	if req.RunAt != "" {
+		t, err := time.Parse(time.RFC3339, req.RunAt)
+		if err != nil {
+			mw.ErrorResp(c, 400, "run_at 须为 RFC3339: "+err.Error())
+			return
+		}
+		runAt = &t
+	}
+	a, err := deps.Automations.Create(ctx, &model.Automation{
+		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
+		Entry: req.Entry, Input: req.Input, Host: req.Host,
+		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns),
+	}, c.GetString(auth.OperatorContextKey))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.CreateAutomationView{Automation: toAutomationView(a)})
+}
+
+// UpdateAutomation .
+// @router /api/v1/automations/update [POST]
+func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
+	var req handlers.UpdateAutomationReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	var runAt *time.Time
+	if req.RunAt != "" {
+		t, err := time.Parse(time.RFC3339, req.RunAt)
+		if err != nil {
+			mw.ErrorResp(c, 400, "run_at 须为 RFC3339: "+err.Error())
+			return
+		}
+		runAt = &t
+	}
+	a, err := deps.Automations.Update(ctx, req.AutomationID, &model.Automation{
+		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
+		Entry: req.Entry, Input: req.Input, Host: req.Host,
+		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns),
+	}, c.GetString(auth.OperatorContextKey))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toAutomationView(a))
+}
+
+// SetAutomationEnabled .
+// @router /api/v1/automations/enabled [POST]
+func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
+	var req handlers.SetAutomationEnabledReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, c.GetString(auth.OperatorContextKey))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toAutomationView(a))
+}
+
+// DeleteAutomation .
+// @router /api/v1/automations/delete [POST]
+func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
+	var req handlers.AutomationIDReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	if err := deps.Automations.Delete(ctx, req.AutomationID, c.GetString(auth.OperatorContextKey)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.EmptyResp{})
+}
+
+// TriggerAutomation .
+// @router /api/v1/automations/trigger [POST]
+func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
+	var req handlers.AutomationIDReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, c.GetString(auth.OperatorContextKey))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.TriggerAutomationView{SessionID: sess.SessionID, CaseID: sess.CaseID})
+}
+
+// ListAutomationRuns .
+// @router /api/v1/automations/runs [GET]
+func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
+	var req handlers.AutomationRunsReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	limit, offset := int64(50), int64(0)
+	if req.Limit != nil {
+		limit = *req.Limit
+	}
+	if req.Offset != nil {
+		offset = *req.Offset
+	}
+	runs, err := deps.Automations.Runs(ctx, req.AutomationID, int(limit), int(offset))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.ListAutomationRunsView{Runs: toAutomationRunViews(runs)})
+}
+
+// PreviewAutomationCron .
+// @router /api/v1/automations/preview [GET]
+func PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
+	var req handlers.CronPreviewReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	times, err := deps.Automations.PreviewCron(req.Expr)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.CronPreviewView{Times: times})
 }

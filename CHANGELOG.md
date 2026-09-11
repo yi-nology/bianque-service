@@ -15,6 +15,21 @@
 ### 验证
 - `go build ./...` / `go test ./...` 全绿；`tsc --noEmit` 干净；vitest 83/83；console 生产构建通过。
 
+## [Phase③] - 2026-09-11 · 批次十二：凭证平面自审挖掘修复（六项）
+
+背景：P2/P3 收官后的专项自挖（并发/生命周期/安全/边界静态走查），六处真问题全修，e2e 134/134 保持全绿。
+
+### 修复
+- **[P1] pack 分发类型 boot 注册晚于 MCP 装配**：`ReloadPacks` 首扫在 experts 服务装配段（行 412），而 conf 绑定校验 fail-fast 与 staging 在 pool 组装（行 261）——绑定 pack 类型启动必炸「类型未声明」。boot 首扫前移至 seedExperts 之后、pool 装配之前。
+- **[P1] staging 先删后写的瞬断窗口**：`Stage` 开头 `RemoveAll(serverDir)`——resync 期间运行中会话的每次建连都在读 staging，存在读到空目录的窗口（ask-ops 每次建连重读）。改**写-后-剪**：原子写全部新文件（tmp+rename）→ 剪除本次清单之外的陈旧文件/`.tmp` 残留/空目录；resync 期间目录始终完整。回归：`TestStagePruneStaleFiles`。
+- **[P2] 掩码过度：非密文字段也打 `******`**：`maskFields` 对所有字段套掩码——用户在凭证页/列表看不到自己存的 address/username，编辑表单也无法回填。改掩码只作用于密文 kind（secret/secret_multiline），配置型字段明文展示（对齐 spec §6.4 掩码表的意图域）。回归：`TestMaskFieldsPlaintextForNonSecrets`。
+- **[P2] 主密钥文件首启竞态**：双副本共享 data 目录同时首启，read-then-write 可能 A/B 各持一把钥匙、文件与内存错配 → 密文互不可解。改 `O_CREATE|O_EXCL` 独占创建，败者回读胜者写入的钥匙。
+- **[P3] resync 审计缺操作者**：`EmitStaged` 无 operator/trigger（服务层 `_ = operator` 占位）——补签名，boot=system/boot、resync=操作者/resync，`credentials_staged` 事件可归因。
+- **[P3] ask-ops 密码读取无守卫**：读失败（外层 except）会吞掉整个 ssh_config 解析结果；且按别名拼路径无穿越防护（ask-ops 可能被非 bianque 客户端直用）。补内层 try 降级 + host 字符白名单（禁 `/`、`\`、`..`）。
+
+### 验证
+- `go build/vet/test ./...` 全绿（credentials 包 32 用例）；race 干净；e2e 全量 134/134；ask-ops 密码读取穿越负例验证。
+
 ## [Phase③] - 2026-09-11 · 批次十一：凭证平面 P2/P3 收官
 
 ### Added（P2）

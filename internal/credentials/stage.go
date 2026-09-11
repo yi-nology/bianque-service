@@ -3,8 +3,10 @@ package credentials
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -64,16 +66,15 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	if len(refs) == 0 {
 		return &Staged{}, nil
 	}
-	// 每次物化前清空该 server 的 staging（幂等重启安全）
+	// 写-后-剪（自挖 bug ③）：不清空目录——resync 期间运行中会话的每次建连都在读 staging，
+	// 先删后写会有读到空目录的瞬断窗口。改为原子写全部新文件，成功后剪除本次清单之外的陈旧文件。
 	dir := st.serverDir(server)
-	if err := os.RemoveAll(dir); err != nil {
-		return nil, err
-	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
 
 	out := &Staged{}
+	keep := map[string]bool{} // 本次落盘绝对路径集（写-后-剪的保留清单）
 	// 1) refs → 显式请求面（root 实例名）
 	var roots []string
 	for _, ref := range refs {
@@ -184,10 +185,12 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 				}
 			}
 			rel := Interpolate(fs.Path, name, fields, dir)
-			if err := st.writeConfined(dir, rel, content, fs.Mode); err != nil {
+			final, err := st.writeConfined(dir, rel, content, fs.Mode)
+			if err != nil {
 				return nil, fmt.Errorf("实例 %s 落盘失败: %w", name, err)
 			}
 			out.Files = append(out.Files, rel)
+			keep[final] = true
 		}
 		out.Staged = append(out.Staged, name)
 	}
@@ -215,6 +218,28 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	}
 	for _, n := range dedup(envOrder) {
 		out.Env = append(out.Env, n+"="+strings.Join(byName[n], ":"))
+	}
+
+	// 剪除本次清单之外的陈旧文件与残留 .tmp（先文件后空目录；目录根保留）
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || p == dir {
+			return nil
+		}
+		if !d.IsDir() && !keep[p] {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
+	var dirs []string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+		if werr == nil && d.IsDir() && p != dir {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i] > dirs[j] }) // 深度优先自底向上
+	for _, d := range dirs {
+		_ = os.Remove(d) // 仅空目录会成功
 	}
 
 	st.loadedRefs[server] = append([]string(nil), refs...)
@@ -262,26 +287,27 @@ func (st *Stager) StagedServers(instance string) []string {
 }
 
 // writeConfined 相对路径插值后限界检查（最后防线）+ 原子落盘（tmp+rename）。
-func (st *Stager) writeConfined(baseDir, rel, content, mode string) error {
+// 返回最终绝对路径（写-后-剪的 keep 清单用）。
+func (st *Stager) writeConfined(baseDir, rel, content, mode string) (string, error) {
 	final := filepath.Join(baseDir, rel)
 	if !strings.HasPrefix(final, baseDir+string(filepath.Separator)) {
-		return fmt.Errorf("路径 %q 逃逸 staging 根", rel)
+		return "", fmt.Errorf("路径 %q 逃逸 staging 根", rel)
 	}
 	if isUnsafePath(rel) {
-		return fmt.Errorf("路径 %q 非法", rel)
+		return "", fmt.Errorf("路径 %q 非法", rel)
 	}
 	var perm os.FileMode = 0600
 	if mode == "0644" {
 		perm = 0644
 	}
 	if err := os.MkdirAll(filepath.Dir(final), 0700); err != nil {
-		return err
+		return "", err
 	}
 	tmp := final + ".tmp"
 	if err := os.WriteFile(tmp, []byte(content), perm); err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(tmp, final)
+	return final, os.Rename(tmp, final)
 }
 
 // skipByWhen v1 仅支持 "<field> != ”"：字段为空则跳过该文件。

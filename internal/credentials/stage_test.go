@@ -140,3 +140,45 @@ func TestUnknownRefTypeFails(t *testing.T) {
 		t.Fatal("未声明类型引用应报错（conf fail-fast 运行时兜底）")
 	}
 }
+
+// TestStagePruneStaleFiles 自挖修复回归：写-后-剪——陈旧文件与 .tmp 残留被剪除，
+// 有效文件保留（且不再先 RemoveAll，resync 期间目录始终完整）。
+func TestStagePruneStaleFiles(t *testing.T) {
+	st, _ := newTestStager(t)
+	ctx := context.Background()
+	if _, err := st.Stage(ctx, "ask-ops", []string{"ssh:*"}); err != nil {
+		t.Fatal(err)
+	}
+	// 伪装陈旧产物：上轮遗留的 conf/key 与崩溃残留 .tmp
+	serverDir := st.serverDir("ask-ops")
+	stale := []string{
+		filepath.Join(serverDir, "ssh_config.d", "ghost.conf"),
+		filepath.Join(serverDir, "keys", "ghost.pem"),
+		filepath.Join(serverDir, "ssh_config.d", "kylin-39.conf.tmp"),
+		filepath.Join(serverDir, "stray.txt"),
+	}
+	for _, f := range stale {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("stale"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.Stage(ctx, "ask-ops", []string{"ssh:*"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range stale {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Fatalf("陈旧文件应被剪除: %s", f)
+		}
+	}
+	conf, err := os.ReadFile(filepath.Join(serverDir, "ssh_config.d", "kylin-39.conf"))
+	if err != nil || !strings.Contains(string(conf), "Host kylin-39") {
+		t.Fatalf("有效文件应保留: %v", err)
+	}
+	key, err := os.ReadFile(filepath.Join(serverDir, "keys", "kylin-39.pem"))
+	if err != nil || string(key) != "KP" {
+		t.Fatalf("有效密钥应保留: %v", err)
+	}
+}

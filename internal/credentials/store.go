@@ -319,6 +319,12 @@ func maskFields(t *CredentialType, fields map[string]string) map[string]string {
 		if v == "" {
 			continue
 		}
+		// 仅密文 kind 走掩码（spec §6.4 掩码表只覆盖 password/私钥类）；
+		// address/port/username 等非密文字段明文展示——否则用户在凭证页看不到自己存的目标。
+		if f.Kind != "secret" && f.Kind != "secret_multiline" {
+			out[f.Name] = v
+			continue
+		}
 		if f.Mask == "fingerprint" {
 			out[f.Name] = Fingerprint([]byte(v))
 			continue

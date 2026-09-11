@@ -42,8 +42,29 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, []byte(hex.EncodeToString(b)), 0600); err != nil {
+	// O_EXCL 独占创建：双副本共享 data 目录同时首启时，防止 A/B 各生成一把钥匙、
+	// 落盘文件与内存密钥错配导致密文互不可解（自挖 bug ④）。败者回读胜者写入的钥匙。
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		if os.IsExist(err) {
+			raw, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return nil, rerr
+			}
+			k, derr := decodeKey(string(raw))
+			if derr != nil {
+				return nil, derr
+			}
+			return &MasterKey{b: k}, nil
+		}
 		return nil, fmt.Errorf("主密钥文件生成失败: %w", err)
+	}
+	if _, werr := f.Write([]byte(hex.EncodeToString(b))); werr != nil {
+		f.Close()
+		return nil, werr
+	}
+	if cerr := f.Close(); cerr != nil {
+		return nil, cerr
 	}
 	return &MasterKey{b: b}, nil
 }

@@ -258,6 +258,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
 
+	// 凭证 pack 类型 boot 首扫：必须先于 MCP 装配——conf 绑定 pack 分发类型的 fail-fast
+	// 校验与 staging 都发生在 pool 组装，晚注册会把合法绑定误判为配置错误（自挖 bug ①）。
+	for _, w := range credReg.ReloadPacks(cfg.Experts.Dir) {
+		log.Warnf("凭证类型加载告警: %v", w)
+	}
+
 	var pool *agentkitmcp.Pool
 	stagedRefs := map[string][]string{}           // server→conf 引用（补发 credentials_staged 事件用）
 	stagedOut := map[string]*credentials.Staged{} // server→装载结果
@@ -315,7 +321,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
 	credSvc.SetStager(credStager)
 	for name, refs := range stagedRefs {
-		credSvc.EmitStaged(name, refs, stagedOut[name])
+		credSvc.EmitStaged(name, refs, stagedOut[name], "system", "boot")
 	}
 	scriptValidate, err := enginetools.NewScriptValidate()
 	if err != nil {

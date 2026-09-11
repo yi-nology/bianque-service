@@ -151,3 +151,23 @@ func TestRotateMasterKey(t *testing.T) {
 		t.Fatal("换钥后旧钥不应解开")
 	}
 }
+
+// TestMaskFieldsPlaintextForNonSecrets 自挖修复回归：掩码只作用于密文类字段，
+// address/username 等配置型字段明文展示（否则凭证页看不到自己存的目标）。
+func TestMaskFieldsPlaintextForNonSecrets(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	row, err := s.Create(ctx, "ssh", "mask-t", map[string]string{
+		"address": "10.1.1.39", "username": "ops", "private_key": testPEM,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask := s.MaskOf(row)
+	if mask["address"] != "10.1.1.39" || mask["username"] != "ops" {
+		t.Fatalf("非密文字段应明文: %v", mask)
+	}
+	if !strings.HasPrefix(mask["private_key"], "SHA256:") {
+		t.Fatalf("私钥仍应指纹: %v", mask)
+	}
+}

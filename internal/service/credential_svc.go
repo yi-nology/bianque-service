@@ -202,10 +202,9 @@ func (s *CredentialSvc) Resync(ctx context.Context, operator string) []ResyncRes
 			skipped = append(skipped, sk.Name+"("+sk.Reason+")")
 		}
 		out = append(out, ResyncResult{Server: server, Refs: refs, Staged: staged.Staged, Skipped: skipped})
-		s.EmitStaged(server, refs, staged)
+		s.EmitStaged(server, refs, staged, operator, "resync")
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Server < out[j].Server })
-	_ = operator
 	return out
 }
 
@@ -291,8 +290,9 @@ func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *c
 	return res
 }
 
-// EmitStaged MCP spawn 装载留痕（spec §9.1）：只记名字与键名，绝不记值。
-func (s *CredentialSvc) EmitStaged(server string, refs []string, staged *credentials.Staged) {
+// EmitStaged MCP spawn/resync 装载留痕（spec §9.1）：只记名字与键名，绝不记值。
+// operator 为空=系统行为（boot）；trigger=boot|resync。
+func (s *CredentialSvc) EmitStaged(server string, refs []string, staged *credentials.Staged, operator, trigger string) {
 	envKeys := make([]string, 0, len(staged.Env))
 	for _, e := range staged.Env {
 		if k, _, ok := strings.Cut(e, "="); ok {
@@ -303,9 +303,13 @@ func (s *CredentialSvc) EmitStaged(server string, refs []string, staged *credent
 	for _, sk := range staged.Skipped {
 		skipped = append(skipped, map[string]string{"name": sk.Name, "reason": sk.Reason})
 	}
+	if operator == "" {
+		operator = "system"
+	}
 	s.emit(eventbus.EventCredentialsStaged, "info", map[string]any{
 		"server": server, "refs": refs, "staged": staged.Staged,
 		"skipped": skipped, "env_keys": envKeys, "files": staged.Files,
+		"operator": operator, "trigger": trigger,
 	})
 }
 

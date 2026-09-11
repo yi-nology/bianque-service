@@ -75,18 +75,22 @@ YAML **不含模板引擎/脚本**，只有三种能力：
 - 未配置 env 时启动有 WARN 提示；**双副本部署必须共享同一主密钥**，否则副本间解不开对方写入的密文。
 - **轮换**：`BQ_CREDENTIAL_KEY_NEW=<新钥> go run ./cmd/cred-rotate -env local`（逐行重封，失败行保留旧密文可重跑）；完成后主进程必须配新钥重启。
 
-### 3.2 staging 与生效时机
+### 3.2 掩码语义
+
+掩码只作用于密文类 kind（`secret`/`secret_multiline`）：`hidden` 缺省显示 `******`，`fingerprint` 显示 SHA256 前 12 位。address/port/username 等配置型字段明文展示（否则凭证页看不到自己存的目标）。
+
+### 3.3 staging 与生效时机
 
 - 布局：`data/run/credentials/<instance_id>/<server>/`（ssh_config.d/、keys/、kubeconfig/），文件 0600、目录 0700。
 - **装载发生在 MCP server 进程启动时**：凭证的创建/修改/启停不影响已运行进程，重启后生效；停机自动清理，boot 清扫残留。
 - conf 引用未声明类型 → 启动失败（配置错误）；引用的实例不存在/禁用 → warn 跳过（运行数据不阻塞启动）。
 
-### 3.3 审计事件
+### 3.4 审计事件
 
 `credential_created/updated/deleted/toggled/tested`（操作留痕，payload 只含字段名不含值）与
 `credentials_staged`（MCP spawn 装载留痕：refs/staged/skipped/env 键名/文件清单）。查询端点：`GET /api/v1/audit?type_prefix=credential_`。
 
-### 3.4 ask-ops 接口约定（SSH 注入的消费端）
+### 3.5 ask-ops 接口约定（SSH 注入的消费端）
 
 ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 `*.conf`（Host 块，IdentityFile 指向同级 `keys/`），缺省回退 `~/.ssh/config`；probe 建连时**每次重读**（不缓存），保证 boot 后新建凭证测试有效。
 

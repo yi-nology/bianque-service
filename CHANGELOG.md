@@ -3,6 +3,98 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-11 · 批次九：凭证平面（方案 B）
+
+背景：继专家/技能/MCP 之后的第四平面——凭证。类型声明式外置（YAML schema）+ 内建引擎（方案 B，用户拍板）；设计稿：`docs/superpowers/specs/2026-09-11-credential-plane-design.md`（ed17a02）；实施计划：`docs/superpowers/plans/2026-09-11-credential-plane.md`。
+
+### Added（新增）
+- **凭证类型引擎**：`internal/credentials`——Registry（defs/*.yaml go:embed、api_version 门、两轮加载解 credential_ref、单类型局部失败）、schema 校验矩阵（12 条：路径逃逸/env 名/枚举/renderer 注册表等）、三种受控注入机制（content_from 直写/内建渲染器/env 三占位符——YAML 不含模板引擎，防注入面失控）。
+- **内建两类型**：`ssh`（密钥认证 + via 跳板 ProxyJump 递归物化，环检测/深度上限；renderer=ssh-host）与 `kubeconfig`（experimental，纯 content_from + KUBECONFIG 多路径冒号拼接）。
+- **信封加密存储**：`bq_credential` 表（双方言 AutoMigrate）；AES-256-GCM（nonce||ct||tag，AAD 绑定 type+name 防换名粘贴）；主密钥两级来源（master_key_env 优先，缺省自动生成 data/credentials.key 0600）；掩码视图两级（****** / SHA256 指纹前 12 位），**API 任何响应永不回明文**。
+- **Stager 注入**：conf `mcp.servers.*.credentials: [type:*|type:name]`（缺省不注入=安全默认；类型未声明 boot fail-fast）；staging 按副本 instanceID 隔离、文件 0600/目录 0700、tmp+rename 原子落盘、boot 清扫+停机 AddResource 清理；**staging-at-boot 语义**（CRUD 不影响运行中进程，重启生效）；env 同名跨实例":"拼接去重（KUBECONFIG 多文件语义）。复用 agentkit `KEY=VALUE` 字面注入语义，零 agentkit 改动。
+- **API 8 条**（IDL+hz regen+handler）：credential-types / credentials CRUD+enabled+test / audit（系统级审计分页端点，type 前缀过滤）；错误映射 400（ErrInvalid）/404/409（ErrDuplicate）；删除返回 staged_servers 提示（不阻塞）。
+- **CredentialSvc**：CRUD/启停/测试/审计 emit 六事件（credential_created/updated/deleted/toggled/tested/staged——staged 只记名字与键名不记值）；测试经既有 Pool 委托（照 HostSvc 范式），设施不可用 ≠ 凭证坏（降级 200）。
+- **控制台凭证页**：卡片（掩码行/启停危险向确认/测试按钮/已装载 server 提示）+ 类型选择两步新建 + schema 动态表单（kind→antd 控件映射；编辑态 secret 留空=保持不变；credential_ref 候选=同类型 enabled 实例）+ 审计轨迹 Tab；导航「凭证」入列（assetNavStore view 联合类型扩展）。
+- **logredact 扩展**：PEM 私钥整段打码 + 凭证词键值对规则（容忍 ": " 空格形态；词表凭证专用防散文误伤）。
+- **e2e P12-P19**：类型名册/创建掩码+重名 409+未知类型 400/update 留空保留/测试降级+事件/启停双事件/staging 产物（保数据重启：禁用不物化→启用物化 Host 块+私钥）/审计端点倒序/删除 404；**泄密复检**（bq_event 与服务日志 grep 不到明文）。
+- **文档**：`docs/CREDENTIALS_GUIDE.md`（类型作者指南+运维手册：主密钥/staging 生命周期/审计/ask-ops 接口约定）。
+
+### 依赖与约定
+- ask-ops 侧接口约定：`BQ_SSH_CONFIG_DIR`（目录内 *.conf + keys/；probe 每次建连重读 config）——PR 未合入前 SSH 注入链路只验证到 staging 产物。
+- 双副本部署必须共享同一主密钥（副本间互解密文）；SSH 密码认证、类型热 reload、密钥轮换为 P2/P3（spec §16）。
+
+### 验证
+- `go build ./...`；credentials 包 26 单测 + svc/repo/conf/logredact 增量用例全绿；e2e 隔离端口全量 **126/126**（新增 8 断言 + 2 泄密复检）。
+- console 生产构建通过（tsc 干净）；控制台全流程冒烟（建→掩码→测→停→删→审计）。
+
+## [Phase③] - 2026-09-11 · 批次八：完整版 E/F（控制台体验 + 作者工具链）
+
+背景：三平面完整版规划收尾批次——后端 A–D 已交付（批次七），本批次把血缘/影响面/契约做成控制台可见、作者可自检。设计：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md` §Phase E/F；包契约：`docs/PACK_GUIDE.md` §8。
+
+### Added（新增）
+- **血缘「跳转对侧」（E）**：资产页视图全局化（`assetNavStore`：view+focus+seq）；技能页 MCP 依赖/被引用专家、MCP 页授予专家/技能依赖、专家卡 grants 行均可点跨页跳转并金色脉冲高亮定位（`useAssetFocus` scrollIntoView）；专家卡技能 chip tooltip 带文件基座区间/optional（契约清单）。
+- **reload 影响面 Drawer（E）**：重载成功且有 impact/警告时弹 Drawer——impact 按五类分组（版本跃迁/成熟度/进入弃用/工具面/引用变化），每条主体名可点跳转定位，波及专家数 tooltip；完全干净则轻提示。`expertsStore` 存 `reloadImpact/reloadExpertCount`。
+- **技能页增强（E）**：名册顶栏成熟度总览统计（⚗/stable/❄/⚠ 计数）；deprecated 行置顶+迁移黄条（替代/剩余天数/仍被 X 引用，ceil 含当天）；`provides` 列（同名能力多实现显示「×N」tooltip 人工选型提示）。
+- **MCP 页契约面（E）**：卡片「契约 vX.Y.Z / 无清单」徽标；显式授予但清单未声明的工具灰色虚线 Tag（声明面 vs 授权面差集）。
+- **挂摘弹窗按 provides 分组（E/D2）**：能力组标题（多实现标「N 个实现」）+ 未声明 provides 组；同技能多归属去重。
+- **作者工具链（F）**：`service.LintAssets`（与 reload 同一资产矩阵的只读校验，不触 DB/引擎）+ `cmd/pack-lint` CLI（`-dir`/`-env`/`-json`；缺目录回退内嵌 seed 保 CI 确定性；fail=退出 1、警告=退出 0）；`make pack-lint` 并入 `make check` 门禁；k8s 骨架包 `docs/examples/k8s-pack-skeleton/`（pack/agent/SKILL/manifest 五件套带注释）；PACK_GUIDE §8「迭代 Playbook」（迭代顺序/breaking 两段式/CI 门禁）。
+- **API 契约面字段**：`ExpertView.grants`（血缘边）、`ExpertSkillView.version_required/optional/provides`（随行约束）；IDL+hz regen。
+- **e2e P11 三断言**：pack-lint 构建/正例通过/悬空 depends_on 非零退出并定位。
+
+### 修复（同日审计：实弹走查 + 独立代码审查）
+- **[P1] 包内 `mcp/` 目录被当专家目录扫描**：带契约清单的领域包拷入 experts/ 后 reload 400（`mcp/agent.yaml 不存在`）——`loadPack` 只排除了 `skills`，Phase B 的清单目录与既有扫描冲突；e2e P10-B 只测了 `_shared/mcp/`（_shared 只扫文件）未暴露。改为 switch 跳过 `mcp/`，补回归测试 `TestPackMCPDirNotExpert`；骨架包实弹复验通过（21 专家/1 清单/预期警告）。
+- **[P1] 重启首帧 reload 把全部被引用技能报成「(新增)」**：与 spec §C2 决策「重启首帧无 diff」相悖且是噪音（实测 Drawer 弹出 5 条全量新增）。`DiffLineage` nil 基线改为不产出 impact。
+- **[P1] `useAssetFocus` 单次 150ms 定时与异步数据加载竞速**：冷跳转（Drawer 芯片→技能页等首访场景）目标行未渲染时滚动静默丢失且不重试。改有界轮询（100ms×30），命中才消费焦点。
+- **[P1] `setSkills` 乐观更新剥离技能元数据且成功后不回拉**：挂摘保存后卡片丢失 version/maturity/契约芯片直到下次 reload。成功后回拉服务端全量对齐。
+- **[P2] 工具面 impact 只 diff manifest 声明面**（注释声称并集）：`tools.allow` 变更不产生 impact。改为 manifest ∪ 显式授予并集 diff（任一侧 Unlimited 跳过）。
+
+### 验证
+- `go build ./...` / `go test ./internal/...` 全绿（新增 LintAssets seed 回退+悬空依赖负例单测）；`tsc --noEmit` 干净；vitest 83/83（新增 assetView 纯函数组）。
+- console 生产构建通过；e2e 隔离端口全量通过（含 P11）。
+
+## [Phase③] - 2026-09-11 · 批次七：三平面完整版契约（A–D 后端批）
+
+背景：完整版规划经评审修订后实施（评审硬伤：min_version 失败级与「契约记录非探测」自相矛盾→降警告；A1 挂摘×区间校验顺序未定义→钉死「有挂摘整跳过」；manifest 多包同名无规则→字典序第一生效+整文件替换；Lineage 与三 list API 双份计算→改单源）。设计：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`（§7 决策记录含 ★ 推翻标注）；包契约：`docs/PACK_GUIDE.md` §2/§3/§4.1/§4.2。
+
+### Added（新增）
+- **Phase A 契约强化**：`agent.yaml` skills 升级 `SkillRef`（裸串/`{name,version,optional}` 兼容 Unmarshal，运行时消费方读派生名字列表零波及）；版本区间（Masterminds/semver，空格=AND）**无挂摘时不满足 → reload 400**（有意推翻 MVP「仅警告」，见 spec §7）；`optional: true` 缺失 → 警告+剔出有效集；技能 `provides` 能力标签（登记+展示，跨技能重复 → 警告）；pack.yaml `changelog` 展示字段。
+- **Phase B tool_manifest**：`<dir>/mcp/<server>.yaml` 契约清单（可选，无清单=现状）；同名规则=包整文件替换 `_shared` 基线、包间同名警告+字典序第一生效；对账全警告级（allow ⊄ 清单 / requires_mcp.tools ⊄ 清单 / min_version 漂移 / 清单存在但 conf 未配置）；MCP 页声明面 vs 授权面差集字段（`manifest_version`/`declared_tools`/`undeclared_tools`）；`ToolGrant.min_version` 与 `requires_mcp.min_version` 契约声明。
+- **Phase C 装配血缘**：service 层 `Lineage`（Experts/Skills/MCPS 三边表）+ `LineageHub`（reload/Resync 重建，双副本各自 diff 属预期）；**used_by/granted_by 反查字段单源化**（三 list API 改读 Lineage，消灭双份计算漂移）；reload 响应新增结构化 `impact`（版本/成熟度/弃用跃迁带 used_by、工具面增减、引用边增减；重启首帧无 diff）；`GET /api/v1/lineage?focus=&depth=` 邻接子图端点（未知焦点 404）。
+- **Phase D 包依赖**：pack.yaml `depends_on{skills,mcp}`/`provides`（环境前提 vs 实例装配职责分离，有意推翻 MVP 砍除决策，见 spec §7）；校验分级：技能悬空/区间不满足=失败，mcp 未配置/版本漂移=警告。
+- **e2e P10 八断言**：区间 400 / 挂摘豁免 200 / optional 警告+剔除 / manifest 对账警告+MCP 契约面字段 / impact 结构化 / lineage 焦点查询+404 / depends_on 400+警告。
+- **修复 e2e 夹具顺序隐患**：P9 过期弃用夹具此前在 requires_mcp 警告场景之后才还原（过期技能在库时 reload 恒 400，警告场景必吃 400）——还原挪至警告场景之前。
+
+### Changed（变更）
+- `ExpertSvc.Reload` 返回 `(warnings, impact, error)`；`swapPlugLocked` 拆为 `buildNextLocked`/`commitLocked`（Reload 校验需要覆盖集与血缘先行）；`ExpertSvc`/`InventorySvc` 共享 `LineageHub`（main 接线）。
+- 前端 `types/api.ts` 同步新增字段（UI 面板属 Phase E，后续批次）。
+
+### 验证
+- `go build ./...` / `go vet` / `go test ./...` 全绿（新增 skills semver/provides 写回、agents SkillRef/optional、service 契约对账/血缘/diff/focus 单测）。
+- e2e 隔离端口（BQ_E2E_PORT=8930）全量通过（含 P10）。
+
+## [Phase③] - 2026-09-10 · 批次六：三平面解耦 MVP（专家/技能/MCP 可追溯迭代）
+
+背景：平台化后插拔已成立，痛点变成「三类资产各自迭代时彼此看不见」——技能对 MCP 的依赖写在散文里、无版本/成熟度、血缘不可见、弃用无窗口。本批次交付最小闭环。设计：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-decoupling.md`；完整版路线：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`；包契约：`docs/PACK_GUIDE.md` §4.1。
+
+### Added（新增）
+- **技能 frontmatter 契约升级（yaml.v3）**：`version`（SemVer，缺省 0.0.0）、`maturity`（experimental|stable|frozen|deprecated）、`requires_mcp[{server,tools}]`（机器可读 MCP 依赖，血缘+配置存在性，不拦截派发）、`deprecated{replaced_by,remove_after}`。非法 YAML/maturity/SemVer → reload fail-fast。
+- **成熟度缺省由 loader 路径强制**：`_shared/skills/**` 无 maturity → frozen；包内 → experimental（高爆炸半径保护不靠人手写）。
+- **弃用两段式**：`remove_after` 仅认 YYYY-MM-DD；到期仍被引用 → reload **400** 逼迁移；未过期被引用 → 警告。
+- **mode/正文结构化写回**：`RewriteMode` 解析→改 mode→序列化回写，嵌套字段不丢；`RewriteBody` 保留 frontmatter 原文仅换正文。
+- **血缘反查字段**：`GET /skills` 增 version/maturity/requires_mcp/deprecated；`GET /experts` 技能解析带 version/maturity；`GET /mcp` 增 `used_by_skills`（requires_mcp 反查）。
+- **reload 警告**：`requires_mcp.server` 未在 `mcp.servers` 配置 → 警告不挡加载（能力降级哲学不变）。
+- **控制台**：`MaturityTag`（⚗/stable/❄/⚠）；技能页版本/成熟度/MCP 依赖列；专家卡技能 `@version`+徽标（挂摘覆盖 tooltip 注明「版本约束未校验」）；MCP 卡「技能依赖」行。
+- **seed 六技能元数据**：4 安全检测 stable@1.0.0 + security-assistant 依赖；diagnosis-sop/log-analyzer-diag frozen@1.0.0（后者 requires ask-ops:get_logs）。
+- **e2e P9 五断言**：skills 血缘字段 / experts 解析 / mcp 反查 / 过期弃用 reload 400 / 未配置 requires_mcp 警告。
+
+### Changed（变更）
+- `internal/skills.parseFrontmatter` 行式 key:value → **yaml.v3** 整段解析；`SkillMeta` 扩展；`ExpertSvc.SetMCPConf` 注入 conf 供存在性校验。
+
+### 验证
+- `go test` skills/service/agents/handler 全绿；`go build ./...`；前端 tsc + vitest 73/73。
+- 实机：Docker ubuntu-lab SSH 可达；`/hosts/probe?host=ubuntu-lab` 43ms；mock 会话「磁盘io高」→ io-analysis succeeded。
+- 契约：弃用过期 reload 400；未配置 requires_mcp 警告；mode 写回保留嵌套字段。
+
 ## [Phase③] - 2026-09-10 · 批次五：工程可维护性整改（五项）
 
 背景：自审指出五处短板——依赖不可复现、核心上帝对象、生产闭环缺口、底座测试空洞、文档叙事漂移。本批次一次收口。

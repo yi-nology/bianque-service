@@ -1,0 +1,97 @@
+# 凭证平面指南（Credential Plane）
+
+> 设计稿：`docs/superpowers/specs/2026-09-11-credential-plane-design.md`（方案 B：类型声明式外置 + 内建引擎）。
+> 本文面向两类读者：**类型作者**（新增一种凭证类型）与**运维**（主密钥/staging/审计的日常语义）。
+
+## 1. 概览
+
+凭证是继专家/技能/MCP 之后的第四平面，铁律同源：
+
+| 不变量 | 凭证平面 |
+|---|---|
+| 文件管定义 | 凭证**类型**（schema/test/inject）= `internal/credentials/defs/*.yaml`（go:embed，boot 加载） |
+| DB 管实例 | 凭证**实例** = `bq_credential` 表（payload AES-256-GCM 加密） |
+| 页面管启停 | 控制台「凭证」页：CRUD / 启停 / 测试 / 审计轨迹 |
+| 注入靠声明 | MCP server conf 的 `credentials: [type:*|type:name]` 引用，boot 时物化 |
+
+首批内建类型：`ssh`（密钥认证 + ProxyJump 跳板）与 `kubeconfig`（experimental——k8s MCP server 落地后才有端到端消费方）。
+
+## 2. 类型作者指南
+
+### 2.1 新增类型 checklist
+
+1. 写 `internal/credentials/defs/<type>.yaml`（结构见 §2.2；校验矩阵见 §2.3）。
+2. 判断注入需求能否被**三种受控机制**覆盖（§2.4）；不能则实现新内建渲染器（`render_*.go` + `builtinRenderers` 注册）。
+3. 如需连通性测试，声明 `test:` 并确认目标 MCP server/tool 存在于部署配置。
+4. `go build ./... && go test ./internal/credentials/`；类型加载失败会以启动 warning 呈现（不拖垮其他类型）。
+
+### 2.2 schema 速览
+
+```yaml
+api_version: credential.bianque.io/v1   # 主版本门，不识别即拒载
+kind: CredentialType
+metadata: {name: <小写slug>, title: <中文>, maturity: stable|experimental|...}
+spec:
+  fields:                                # kind 词表：string|int|bool|enum|secret|secret_multiline|credential_ref
+    - {name: address, title: 主机地址, kind: string, required: true}
+    - {name: private_key, title: 私钥, kind: secret_multiline, mask: fingerprint}
+    - {name: via, title: 跳板, kind: credential_ref, ref_type: ssh}
+  test:                                  # 可选；声明后控制台出现「测试」按钮
+    server: ask-ops
+    tool: probe_host
+    args: {host: "${name}"}              # ${name}/${field} 插值
+    success_path: reachable
+    success_value: "true"
+  inject:
+    renderer: ssh-host                   # 仅当存在无 content_from 的 files 条目时必填
+    files:
+      - {path: "ssh_config.d/${name}.conf", mode: "0600"}
+      - {path: "keys/${name}.pem", mode: "0600", content_from: private_key, when: "private_key != ''"}
+    env:
+      - {name: BQ_SSH_CONFIG_DIR, value: "${staging_dir}/ssh_config.d"}
+```
+
+### 2.3 校验矩阵（加载期，单类型局部失败）
+
+api_version 主版本不识别 / 类型名非法 / 字段名非法或重复 / kind 不在词表 / enum 缺 options /
+credential_ref 缺 ref_type 或引用未声明类型 / 文件路径逃逸（绝对路径、`..`）/ mode 非 {0600,0644} /
+env 名非大写下划线 / 无 content_from 条目却无 renderer / renderer 未注册 / test 缺 success_path。
+
+### 2.4 三种受控注入机制（安全边界）
+
+YAML **不含模板引擎/脚本**，只有三种能力：
+
+1. `files[].content_from`：字段值原样落盘（kubeconfig 用）；
+2. 类型级 `renderer`：内建 Go 渲染器生成（多字段组合场景，如 ssh Host 块）；每类型至多一个 renderer 条目；
+3. `env[].value`：字面量 + 三种占位符（`${name}`、`${<字段>}`、`${staging_dir}`）。
+
+覆盖不了 → 写内建渲染器，而不是往 YAML 里加表达能力。
+
+## 3. 运维手册
+
+### 3.1 主密钥
+
+- 来源优先级：环境变量（`credentials.master_key_env`，缺省 `BQ_CREDENTIAL_KEY`，hex 64 字符）> `data/credentials.key`（0600，首次自动生成）。
+- 未配置 env 时启动有 WARN 提示；**双副本部署必须共享同一主密钥**，否则副本间解不开对方写入的密文。
+- 轮换（re-encrypt）为 P2 能力，当前更换密钥需导出重建实例。
+
+### 3.2 staging 与生效时机
+
+- 布局：`data/run/credentials/<instance_id>/<server>/`（ssh_config.d/、keys/、kubeconfig/），文件 0600、目录 0700。
+- **装载发生在 MCP server 进程启动时**：凭证的创建/修改/启停不影响已运行进程，重启后生效；停机自动清理，boot 清扫残留。
+- conf 引用未声明类型 → 启动失败（配置错误）；引用的实例不存在/禁用 → warn 跳过（运行数据不阻塞启动）。
+
+### 3.3 审计事件
+
+`credential_created/updated/deleted/toggled/tested`（操作留痕，payload 只含字段名不含值）与
+`credentials_staged`（MCP spawn 装载留痕：refs/staged/skipped/env 键名/文件清单）。查询端点：`GET /api/v1/audit?type_prefix=credential_`。
+
+### 3.4 ask-ops 接口约定（SSH 注入的消费端）
+
+ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 `*.conf`（Host 块，IdentityFile 指向同级 `keys/`），缺省回退 `~/.ssh/config`；probe 建连时**每次重读**（不缓存），保证 boot 后新建凭证测试有效。
+
+## 4. 已知边界（P2/P3 路线）
+
+- SSH **密码认证**不在 v1（ssh_config 表达不了 password；需 ask-ops 扩展 per-host password API）。
+- kubeconfig 端到端消费待 k8s MCP server/领域包；类型标 experimental。
+- 类型热 reload、密钥轮换、per-use 审计、外部密钥后端（Vault）见 spec §16 分期。

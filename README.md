@@ -1,7 +1,7 @@
 # bianque（扁鹊）· 智能运维多智能体平台
 
 基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
-面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家/技能/MCP」页可启停/重载/编辑。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
+面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家/技能/MCP/凭证」页可启停/重载/编辑；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入，见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md)）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
 
 - 设计文档：[`docs/PHASE1_PLAN.md`](docs/PHASE1_PLAN.md)（v1.3，双模式设计）｜Phase③：[`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md)
@@ -37,6 +37,7 @@ make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build 
 - 启停立即生效：路由 miss 留痕（决策树「插拔闸门」节点）、扇出剔除、链内兜底拦截；基座/安全红线锁定不可禁用
 - API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/skills` `{slug,skills,reset}`（页面挂摘技能，立即生效） · `POST /api/v1/experts/reload`
 - 技能组合：专家 `skills:` 跨包自由引用包内/`_shared` 技能，页面挂摘覆盖文件基座（`reset:true` 恢复）；`--init-experts` 可强制补缺种子文件（不覆盖已有）
+- 技能解耦契约（MVP）：SKILL.md frontmatter 支持 `version`/`maturity`/`requires_mcp`/`deprecated`（yaml.v3）；`_shared` 缺省 frozen；弃用窗口到期仍被引用 → reload 失败；血缘字段见 `GET /skills`·`/experts`·`/mcp`（`used_by_skills`）。契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §4.1；完整版路线 [`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`](docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md)
 - 技能/MCP 管理页：技能 mode 切换 + 正文编辑（frontmatter 平台保留，保存即热生效）；MCP 清单（工具列=授予关系推导）+ server 运行时启停——禁用=派发时工具不可见（进程保留、agent 会话内如实降级），conf 层 `enabled: false` 仍是硬关
 - API：`GET /api/v1/skills` · `POST /api/v1/skills/mode` · `POST /api/v1/skills/content` · `GET /api/v1/mcp` · `POST /api/v1/mcp/enabled` `{name,enabled}`
 
@@ -98,6 +99,7 @@ curl :8900/metrics
 ```
 internal/
 ├── engine/        # 编排引擎核心（protocol 报告协议 / dispatch 守卫 / runner 运行时 / scheduler 编排：core+dialogue+usage+steps+flows+plan+recovery / eventbus / executors）
+├── credentials/   # 凭证平面（类型 Registry/Store 信封加密/Stager 注入/内建渲染器 + defs 类型定义）
 ├── agents/        # 领域包加载器 packs.go（experts/ 扫描+校验矩阵）+ registry/routing + snapshot/plugboard（原子快照/插拔视图）+ seed/（内嵌种子包，首次启动落盘）
 ├── skills/        # 技能库加载（SKILL.md 随领域包外置）+ DecisionProvider（static / on_demand 渐进披露）
 ├── llm/           # 模型链路由（缺省快链 + 强模型前缀链）+ 用量采集 callbacks（llm_usage）+ mock 桩

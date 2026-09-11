@@ -60,6 +60,7 @@ const (
 	// staged 为 MCP spawn 装载留痕（只记名字与键名，不记值）。
 	EventSkillUpdated = "skill_updated" // 技能编辑留痕（mode/正文写回；批次十补审计缺口）
 
+	EventCredentialUsed    = "credential_used" // 会话级凭证使用归因（host 命中凭证实例名时随会话发布）
 	EventCredentialCreated = "credential_created"
 	EventCredentialUpdated = "credential_updated"
 	EventCredentialDeleted = "credential_deleted"

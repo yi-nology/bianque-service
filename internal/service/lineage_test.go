@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"git.enjoye.top/enjoydream/agentkit/pack"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
@@ -24,7 +26,7 @@ func lineageFixture(t *testing.T) (*agents.Snapshot, map[string]*ToolManifest) {
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
-	manifests, _, err := loadToolManifests(fsys)
+	manifests, _, err := pack.LoadToolManifests(fsys)
 	if err != nil {
 		t.Fatalf("manifests: %v", err)
 	}
@@ -118,7 +120,7 @@ func TestDiffLineage(t *testing.T) {
 		t.Fatalf("registry2: %v", err)
 	}
 	fsys["k8s/mcp/sec.yaml"] = mf("name: sec\nversion: 2.0.0\ntools:\n  - {name: collect, desc: 采集}\n  - {name: probe, desc: 探测}\n")
-	manifests2, _, err := loadToolManifests(fsys)
+	manifests2, _, err := pack.LoadToolManifests(fsys)
 	if err != nil {
 		t.Fatalf("manifests2: %v", err)
 	}

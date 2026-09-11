@@ -111,7 +111,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
 	}
 	if len(onDemandSkills) > 0 { // 决策式技能：use_skill 按需加载全文（allowed 限定本专家名单）
-		st, terr := skill.AsSkillTool(skills.DecisionProvider{Lib: r.skills}, onDemandSkills)
+		st, terr := skill.AsSkillTool(r.skills, onDemandSkills)
 		if terr != nil {
 			return nil, fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
 		}

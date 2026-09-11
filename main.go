@@ -479,6 +479,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	authn := bianqueauth.New(authCfg)
 
 	sessions := service.NewSessionSvc(db, sched, approvals)
+	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
+	sessions.SetCredentialAudit(credSvc.EmitUsed)
 	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
 	// 见下方 GoBackground("dispatcher", ...) 处传入 obsCtx。
 	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log)

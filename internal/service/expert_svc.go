@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"git.enjoye.top/enjoydream/agentkit/pack"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -232,7 +234,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 		return nil, nil, fmt.Errorf("技能库加载失败（旧视图继续服务）: %w", err)
 	}
 	// 契约清单（Phase B）：解析失败整体失败；同名冲突等出警告。
-	manifests, mWarns, err := loadToolManifests(dirFS)
+	manifests, mWarns, err := pack.LoadToolManifests(dirFS)
 	if err != nil {
 		return nil, nil, fmt.Errorf("tool_manifest 加载失败（旧视图继续服务）: %w", err)
 	}

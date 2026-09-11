@@ -62,12 +62,43 @@ def _check_path(path):
     return real
 
 
+# 一跳变量赋值（字面值；命令替换/反引号不追踪——静态分析边界，交由 server safety 门兜底）
+_VAR_ASSIGN = re.compile(r'''^\s*(?:export\s+)?([A-Za-z_]\w*)=("|'|)(.*?)\2\s*$''')
+_VAR_REF = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+
+
+def _expand_one_hop(line, variables):
+    """把行内已赋值变量做一跳替换（值不再二次展开）——变量间接绕过（X=rm; $X -rf /）的
+    静态对策：展开后的行同样过危险模式扫描。"""
+    def sub(m):
+        return variables.get(m.group(1), m.group(0))
+    return _VAR_REF.sub(sub, line)
+
+
 def _scan_dangerous(content):
     found = []
+    # 一跳变量表：仅字面赋值（无命令替换/反引号）
+    variables = {}
+    for line in content.splitlines():
+        m = _VAR_ASSIGN.match(line)
+        if m and "$(" not in m.group(3) and "`" not in m.group(3):
+            variables[m.group(1)] = m.group(3).strip().strip('"').strip("'")
     for i, line in enumerate(content.splitlines(), 1):
-        for pattern, label in DANGEROUS_PATTERNS:
-            if re.search(pattern, line):
-                found.append({"line": i, "pattern": label, "content": line.strip()})
+        # 三个变体：原行 / 去引号（r"m"、target 引号包裹）/ 一跳变量展开
+        variants = {line, line.replace('"', "").replace("'", "")}
+        expanded = _expand_one_hop(line, variables)
+        if expanded != line:
+            variants.add(expanded)
+        hit = None
+        for variant in variants:
+            for pattern, label in DANGEROUS_PATTERNS:
+                if re.search(pattern, variant):
+                    hit = label
+                    break
+            if hit:
+                break
+        if hit:
+            found.append({"line": i, "pattern": hit, "content": line.strip()})
     m = FORK_BOMB_RE.search(content)
     if m:
         line_no = content[:m.start()].count("\n") + 1

@@ -4,7 +4,7 @@
 >
 > 理念（README 原文）：**望闻问切**——采集、判读、根因、方案；**治理前置，权限即拓扑**。
 >
-> 平台形态（2026-09 平台化）：**通用诊断平台**——专家=外置领域包（`experts/`，首个种子包 os-basics 覆盖 Linux 服务器），新领域=放包+挂 MCP 工具，平台代码零改动；控制台管专家/技能/MCP 的启停与组合。
+> 平台形态（2026-09 平台化）：**通用诊断平台**——专家=外置领域包（`experts/`，首个种子包 os-basics 覆盖 Linux 服务器），新领域=放包+挂 MCP 工具，平台代码零改动。四个可管控平面：**专家 / 技能 / MCP / 凭证**（控制台五视图）——前三者之间有版本契约与装配血缘（改一处能看见波及谁），凭证平面让密钥永不进 LLM 上下文、API 永不回明文。
 >
 > 技术底座：Go + CloudWeGo Hertz + GORM + Eino + 自研 agentkit/ekit；双模式（standalone 零依赖单文件 / cluster PG+Redis+选主）。
 
@@ -21,8 +21,9 @@
   - 3.7 审批闸门（治理核心）· 3.8 执行器与三重门 · 3.9 事件总线/SSE/NATS
   - 3.10 存储层 · 3.11 集群模式 · 3.12 知识飞轮 · 3.13 可观测性（DeepSeek 式过程透出+成本核算）
   - 3.14 控制台与 JWT · 3.15 IDL 契约漂移测试 · 3.16 配置与交付 · 3.17 平台化运行时管控（专家/技能/MCP 页面级组合）
+  - 3.18 三平面契约与装配血缘（版本区间/工具面清单/impact/pack-lint）· 3.19 凭证平面（第四平面）
 - [4. 端到端生命周期：一次 OOM 故障的处理（时序图）](#4-端到端生命周期一次-oom-故障的处理时序图)
-- [5. 数据模型（6+1 张表）](#5-数据模型61-张表)
+- [5. 数据模型（7+1 张表）](#5-数据模型71-张表)
 - [6. 质量与测试体系：治理被测试钉住](#6-质量与测试体系治理被测试钉住)
 - [7. 设计亮点总览（演讲重点）](#7-设计亮点总览演讲重点)
 - [8. 其他系统如何借鉴这份设计](#8-其他系统如何借鉴这份设计)
@@ -37,7 +38,7 @@
 >
 > 它有三个反常识的坚持：**第一，编排权在确定性代码手里，LLM 只是每个环节的"专科医生"，永远不做流程决策；第二，执行的唯一通路是一扇人工审批硬闸门**——超时默认拒绝、凭据一次性核销、高危操作双人双确认；**第三，权限即拓扑**——哪个 agent 能调用哪个 agent 是一张启动期校验的允许矩阵，全拓扑只有一条边能到达执行器。
 >
-> 同一个二进制（**零内置专家**，专家随领域包外置、首次启动自动落盘种子），standalone 模式零依赖单文件交付 Linux 单机，cluster 模式借 PostgreSQL 租约选主横向扩展。全程事件留痕，可审计、可回放。
+> 同一个二进制（**零内置专家**，专家随领域包外置、首次启动自动落盘种子），standalone 模式零依赖单文件交付 Linux 单机，cluster 模式借 PostgreSQL 租约选主横向扩展。目标机凭证走独立的凭证平面：加密落库、按需物化给 MCP 工具进程，LLM 与 API 从头到尾见不到明文。全程事件留痕，可审计、可回放。
 
 ---
 
@@ -51,6 +52,8 @@
 | 纯 LLM 编排（autonomous agent）不可复现、不可审计 | 编排是代码（状态机+允许矩阵），LLM 输出过协议白名单 |
 | 单机脚本工具无法规模化 | 声明式 agent 拓扑（种子 20 agent），事件全量留痕，集群可扩展 |
 | 专家与工具耦在代码里，新领域=改代码发版 | 专家=外置领域包 + MCP 工具底座：放包即接入，校验矩阵 fail-fast，页面可启停/组合/热重载 |
+| 专家/技能/工具各自迭代，彼此看不见（升个版本不知波及谁） | 契约写进声明文件（版本区间/成熟度/依赖/弃用窗口），reload 对账分级；装配血缘单源 + 结构化 impact，控制台跨页跳转 |
+| 目标机凭证散落在配置/脚本/提示词里 | 凭证平面：声明式类型 + AES-256-GCM 信封加密 + staging 注入 MCP 进程；API 永不回明文，LLM 永不接触密钥材料，缺省不注入 |
 | 一次性诊断经验白白流失 | 知识飞轮：成功案例自动归档进知识库被再次检索 |
 
 ### 1.2 三条设计哲学（演讲主线）
@@ -66,7 +69,7 @@
 
 - **Phase①（骨架）**：报障入口 → 调度路由 → 诊断编排 → 持久化审批 → dry-run 执行 → 验证 → 报告，端到端 A1-A8 验收。
 - **Phase②（全量平移）**：19 个 agent 对等替代旧版 kyaiops-agents；真执行三重门（黑名单+HMAC 凭据+L4 双确认）。
-- **Phase③（生产化）**：PG+Redis+选主集群底座、NATS 事件外发、JWT 鉴权、React 控制台、IM 审批推送、知识飞轮、obsx 成本归段、执行面灰度②③（文件/包管理，governance 评审文档作为上线 gate）、真机交付与多平台适配（Ubuntu/CentOS/麒麟/openEuler）；**平台化**（专家外置领域包 + 技能自由组合 + 专家/技能/MCP 页面级运行时管控，见 §3.1/§3.17）、意图路由决策树留痕、多轮持续对话、P5 websearch 兜底。
+- **Phase③（生产化）**：PG+Redis+选主集群底座、NATS 事件外发、JWT 鉴权、React 控制台、IM 审批推送、知识飞轮、obsx 成本归段、执行面灰度②③（文件/包管理，governance 评审文档作为上线 gate）、真机交付与多平台适配（Ubuntu/CentOS/麒麟/openEuler）；**平台化**（专家外置领域包 + 技能自由组合 + 专家/技能/MCP 页面级运行时管控，见 §3.1/§3.17）、**三平面版本契约与装配血缘**（版本区间/工具面清单/impact/pack-lint，§3.18）、**凭证平面**（第四平面：信封加密 + staging 注入，§3.19）、意图路由决策树留痕、多轮持续对话、P5 websearch 兜底。
 
 ---
 
@@ -79,7 +82,7 @@ flowchart TB
     U["运维人员 / 审批人"]
 
     subgraph Access["接入层"]
-        CON["Web 控制台（React18+antd5，build tag 内嵌单二进制）<br/>会话 / 专家 / 技能 / MCP 四视图"]
+        CON["Web 控制台（React18+antd5，build tag 内嵌单二进制）<br/>会话 / 专家 / 技能 / MCP / 凭证 五视图"]
         API["Hertz REST API（idl/bianque.thrift 契约 + JWT）"]
         SSE["SSE 事件流（?after= 游标断线续看）"]
     end
@@ -89,7 +92,9 @@ flowchart TB
         APS["ApprovalSvc 审批闸门"]
         DIS["Dispatcher（leader 认领 pending 会话）"]
         NOT["Notifier IM 推送（企微/钉钉/飞书/raw）"]
-        MGT["ExpertSvc / InventorySvc<br/>专家·技能·MCP 管理（启停/重载/挂摘）"]
+        MGT["ExpertSvc / InventorySvc / CredentialSvc<br/>专家·技能·MCP·凭证 管理（启停/重载/挂摘/CRUD）"]
+        LIN["LineageHub 装配血缘<br/>专家→技能→MCP 三边表 + reload impact diff"]
+        STG["Stager 凭证 staging<br/>信封解密 → 0600 文件 / env 注入（按副本隔离）"]
     end
 
     subgraph Eng["编排引擎 internal/engine"]
@@ -109,11 +114,12 @@ flowchart TB
         PRM["prompts/*.md + prompt_includes 共享段"]
         SKL["skills/ SKILL.md（static 全文 / on_demand 按需）"]
         CHN["chain.yaml 包声明诊断链"]
+        CMF["mcp/<server>.yaml 工具面契约清单<br/>credentials/<类型>.yaml 随包分发的凭证类型"]
         KND["knowledge/ 知识库（TF-IDF 本地 RAG）"]
     end
 
     subgraph Infra["基础设施"]
-        DB[("SQLite（standalone）/ PostgreSQL（cluster）")]
+        DB[("SQLite（standalone）/ PostgreSQL（cluster）<br/>含 bq_credential：AES-256-GCM 信封密文")]
         MCPP["MCP 工具池 kyaiops-tools<br/>（shell_execute + server 端安全门）"]
         LLMR["LLM Router 快链/强链/mock"]
         NATS["NATS 事件外发（可选）"]
@@ -139,11 +145,14 @@ flowchart TB
     RUN --> PRO
     RUN --> LLMR
     RUN -- "MCP 工具白名单（运行时禁用剔除）" --> MCPP
-    DEF & PRM & SKL & CHN -- "LoadExperts + 校验矩阵" --> SNAP
+    DEF & PRM & SKL & CHN & CMF -- "LoadExperts + 校验矩阵（含版本区间/契约对账）" --> SNAP
     INT & RUN --> SNAP
+    SNAP --> LIN
     API --> MGT
     MGT -- "reload / Resync 热替换" --> SNAP
-    MGT -- "bq_expert_toggle / bq_mcp_toggle" --> DB
+    MGT -- "bq_expert_toggle / bq_mcp_toggle / bq_credential" --> DB
+    MGT --> STG
+    STG -- "凭证 env / 文件注入（明文只落 0600 staging）" --> MCPP
     SCH --> EXE
     EXE -- "shell_execute 逐步执行" --> MCPP
     SCH --> KND
@@ -163,16 +172,19 @@ internal/
 ├── engine/        # 编排引擎：protocol/guard/runner/scheduler/statemachine/eventbus/executors/tools
 ├── agents/        # 领域包加载器 packs.go（experts/ 扫描 + 校验矩阵）+ registry/routing + snapshot/plugboard（原子快照/插拔视图）
 │                  # + seed/（内嵌种子参考包 os-basics + _shared，首次启动落盘，运行时不直接读）
-├── skills/        # 技能库加载（SKILL.md 随领域包外置）+ DecisionProvider（static / on_demand 渐进披露）
+├── skills/        # 技能库加载（SKILL.md 随领域包外置，frontmatter 契约 version/maturity/requires_mcp/deprecated）+ DecisionProvider（static / on_demand 渐进披露）+ semver 区间
+├── credentials/   # 凭证平面：类型 Registry（内建 defs/ ssh·kubeconfig + 包分发热替换）/ schema 校验矩阵 / AES-256-GCM 信封加密 Store / Stager 注入 / 内建渲染器
 ├── search/        # 公开资料检索抽象（Service 接口 + SearXNG 实现 + web_search 内置工具，P5 兜底）
 ├── llm/           # 模型链路由（快链+强模型前缀链）+ 用量采集 callbacks（llm_usage）+ mock 桩
-├── service/       # 审批闸门 + 会话服务 + 集群分发器 + IM 推送 + 专家/技能/MCP 管理（ExpertSvc / InventorySvc）
+├── service/       # 审批闸门 + 会话服务 + 集群分发器 + IM 推送 + 专家/技能/MCP/凭证管理（ExpertSvc / InventorySvc / CredentialSvc）
+│                  # + contracts.go（版本区间/manifest 对账/depends_on）/ lineage.go（装配血缘 + impact diff）/ lint.go（只读校验，供 pack-lint）
 ├── repo/          # GORM（SQLite / PostgreSQL 双方言）+ 条件 UPDATE
 ├── cluster/       # PG 租约选主（bq_lease）
 ├── console/       # 内嵌 Web 控制台
 ├── auth/          # JWT 鉴权
 ├── model/ conf/   # 数据模型 / 配置
 experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子，--init-experts 补缺）——专家的唯一事实源
+cmd/               # pack-lint（领域包静态校验，与 reload 同一矩阵，并入 make check）/ cred-rotate（凭证主密钥轮换）
 idl/bianque.thrift # API 契约唯一事实源
 biz/               # API 层：hz 全量生成（router/model，make idl-gen）+ handler 手写填肉；契约漂移测试
 knowledge/         # 运维 SOP + 成功案例归档（知识飞轮）
@@ -185,7 +197,7 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 ### 3.1 Agent 声明式资产体系 —— 外置领域包、20 个 agent、四层五类
 
-**专家 = 外置内容包，二进制零专家**（平台化批次）。运行时唯一事实源是 `experts/` 目录（`experts.dir` 配置，默认 `./experts`）：每个领域一个包目录——`pack.yaml`（`api_version` 门）+ 每个专家一个 `agent.yaml`（引擎 def 与路由条目**合并声明**，不再双份维护）+ `prompts/*.md` + `skills/<名>/SKILL.md` + 可选 `chain.yaml`（包声明诊断链）+ 可选 `disambiguation.yaml`（消歧规则包内化，删包即卸载）。二进制只内嵌**种子参考包**（`internal/agents/seed/`：`os-basics` = 6 个 Linux 领域专家；`_shared` = 14 个平台链条成员与治理节点——被调度器硬编码引用、必须随平台常在，纯 k8s 部署卸载 OS 包不受影响），首次启动自动落盘、幂等只补缺不覆盖（`--init-experts` 强制补缺找回被删的平台文件）。新领域（k8s/MySQL……）= 放包 + 挂 MCP 工具，平台代码零改动（包格式契约见 `docs/PACK_GUIDE.md`；运行时管控见 §3.17）。
+**专家 = 外置内容包，二进制零专家**（平台化批次）。运行时唯一事实源是 `experts/` 目录（`experts.dir` 配置，默认 `./experts`）：每个领域一个包目录——`pack.yaml`（`api_version` 门；可选 `depends_on`/`provides`/`requires_credentials`/`changelog`，§3.18）+ 每个专家一个 `agent.yaml`（引擎 def 与路由条目**合并声明**，不再双份维护）+ `prompts/*.md` + `skills/<名>/SKILL.md`（frontmatter 带版本/成熟度/依赖契约）+ 可选 `chain.yaml`（包声明诊断链）+ 可选 `disambiguation.yaml`（消歧规则包内化，删包即卸载）+ 可选 `mcp/<server>.yaml`（MCP 工具面契约清单）+ 可选 `credentials/<类型>.yaml`（随包分发的凭证类型，§3.19）；`skills/`、`mcp/`、`credentials/` 是保留目录，扫描器只把含 `agent.yaml` 的子目录当专家。二进制只内嵌**种子参考包**（`internal/agents/seed/`：`os-basics` = 6 个 Linux 领域专家；`_shared` = 14 个平台链条成员与治理节点——被调度器硬编码引用、必须随平台常在，纯 k8s 部署卸载 OS 包不受影响），首次启动自动落盘、幂等只补缺不覆盖（`--init-experts` 强制补缺找回被删的平台文件）。新领域（k8s/MySQL……）= 放包 + 挂 MCP 工具，平台代码零改动（包格式契约见 `docs/PACK_GUIDE.md`；运行时管控见 §3.17）。
 
 `agent.yaml` 主要字段：
 
@@ -197,8 +209,8 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 | `prompt_file` | kind=llm 必填（包内相对路径），缺失=**启动/重载失败** |
 | `prompt_includes` | 共享 prompt 段（如平台适配矩阵，按序拼于主文件之后；缺失=启动失败） |
 | `temperature` / `max_iterations` | 采样温度 / ReAct 步数预算 |
-| `skills` | 引用的技能，**跨包自由引用**包内/`_shared` 技能（名字全局唯一，悬挂=校验失败）；注入方式由 SKILL.md frontmatter `mode` 决定：`static` 全文进系统提示 / `on_demand` 只注入清单、LLM 经 `use_skill` 按需取全文；页面可挂摘覆盖文件基座 |
-| `tools` | MCP 工具白名单授予 `{server, allow}`（`allow` 空=该 server 全部工具；server 被页面运行时禁用则派发时不可见） |
+| `skills` | 引用的技能（`SkillRef`：裸串或 `{name, version, optional}`），**跨包自由引用**包内/`_shared` 技能（名字全局唯一，悬挂=校验失败；`version` semver 区间**无挂摘时**不满足 → reload 400，有挂摘整专家跳过区间校验；`optional` 缺失 → 警告+剔出有效集）；注入方式由 SKILL.md frontmatter `mode` 决定：`static` 全文进系统提示 / `on_demand` 只注入清单、LLM 经 `use_skill` 按需取全文；页面可挂摘覆盖文件基座 |
+| `tools` | MCP 工具白名单授予 `{server, allow, min_version}`（`allow` 空=该 server 全部工具；`min_version` 是对 tool_manifest 的契约声明，漂移 → 警告；server 被页面运行时禁用则派发时不可见） |
 | `dispatch_allow` | **可派发的子代理白名单，缺省基线=全部 deny**；路由条目**注册即授权**——自动获得主调度器的派发边 |
 | `approval_subject` | 产出必须进审批（decision 恒 `pending_approval`，运行时强化拦截） |
 | `pluggable` | 缺省 true；`false`=基座锁定不可页面禁用（硬规则 target、P0 红线、治理链节点 change-control/post-verify/heal-plan/heal-execute 自动闭锁） |
@@ -214,7 +226,9 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 种子包切分：`os-basics` 装 4 个 specialists + `system-patrol` + `perf-tuning`（Linux 领域内容，可整包卸载）；其余 14 个在 `_shared`（链条成员与治理节点，平台常在）。
 
-**启动/重载期校验（`agents/registry.go` + `routing.go` + `packs.go`）**：slug 唯一、枚举合法、prompt 存在、**悬空 allow 引用检查**、**静态最深派发链 DFS ≤ MaxDepth**；领域包层再加 `api_version` 门、跨包冲突分层判定（同优先级重复=失败、跨层=警告高优先级胜出、消歧 keyword 跨包重复一律失败）、`workflow/` 保留命名空间白名单、路径逃逸拦截（fs.ValidPath）、引用闭包锁（硬规则 target 必须存在且锁定）、治理链节点必须锁定（`platformChainEssentials`）——配置错了根本起不来（fail-fast），reload 不过则 400 逐条清单、旧视图继续服务。这承接了旧项目 `check_consistency.py` 的一致性断言。
+**技能契约（SKILL.md frontmatter）**：`mode` 之外，`version`（SemVer，缺省 0.0.0）、`maturity`（experimental|stable|frozen|deprecated；**缺省由 loader 路径强制**——`_shared/skills/**` 为 frozen、包内为 experimental，高爆炸半径保护不靠人手写）、`requires_mcp[{server,tools,min_version}]`（机器可读 MCP 依赖：血缘展示 + 配置存在性警告，不拦截派发）、`provides`（能力标签，同名多实现只提示不自动选型）、`deprecated{replaced_by,remove_after}`（**弃用两段式**：未到期被引用 → 警告；到期仍被引用 → reload 400 逼迁移）。非法 YAML / maturity / SemVer → reload fail-fast。
+
+**启动/重载期校验（`agents/registry.go` + `routing.go` + `packs.go`）**：slug 唯一、枚举合法、prompt 存在、**悬空 allow 引用检查**、**静态最深派发链 DFS ≤ MaxDepth**；领域包层再加 `api_version` 门、跨包冲突分层判定（同优先级重复=失败、跨层=警告高优先级胜出、消歧 keyword 跨包重复一律失败）、`workflow/` 保留命名空间白名单、路径逃逸拦截（fs.ValidPath）、引用闭包锁（硬规则 target 必须存在且锁定）、治理链节点必须锁定（`platformChainEssentials`）；契约层再加技能版本区间 / 弃用窗口 / 包 `depends_on`（技能悬空或区间不满足=失败；mcp 未配置或版本漂移=警告；凭证类型无 enabled 实例=警告）——配置错了根本起不来（fail-fast），reload 不过则 400 逐条清单、旧视图继续服务。这承接了旧项目 `check_consistency.py` 的一致性断言。
 
 ### 3.2 确定性编排与注册表驱动的意图路由
 
@@ -383,7 +397,7 @@ stateDiagram-v2
 
 ### 3.9 事件总线 · SSE · NATS —— 单源双写，有损广播
 
-- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流，带 `iteration` LLM 轮次）/ text（中间答复，同带轮次）/ tool_call（含参数与 `call_id`）/ tool_result（带回 `call_id`+`latency_ms`，单环节 FIFO 按 tool 名配对——并行专家场景不靠相邻顺序错配）/ execution_error / **llm_usage**（单次 LLM 调用用量：prompt/completion/cached/reasoning tokens、finish_reason、request 级耗时，见 §3.13）；均带 step_id，参数/输出按 500-2000 截断留痕；
+- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流，带 `iteration` LLM 轮次）/ text（中间答复，同带轮次）/ tool_call（含参数与 `call_id`）/ tool_result（带回 `call_id`+`latency_ms`，单环节 FIFO 按 tool 名配对——并行专家场景不靠相邻顺序错配）/ execution_error / **llm_usage**（单次 LLM 调用用量：prompt/completion/cached/reasoning tokens、finish_reason、request 级耗时，见 §3.13）；均带 step_id，参数/输出按 500-2000 截断留痕。另有**系统级管控事件**（无会话归属，经 `GET /api/v1/audit?type_prefix=` 分页查）：expert_toggled / experts_reloaded / skill_updated（mode/正文写回）/ mcp_toggled / credential_{created,updated,deleted,toggled,tested} / credentials_staged（只记名字与键名，不记值）；
 - 底层是 64 缓冲 channel 广播，**非阻塞发布，慢订阅者有损丢弃**（`Dropped()` 计数）——观测数据允许有损，**主链路永不被观测拖慢**；
 - 订阅者二分：`event-writer` 后台协程 **append-only 落 `bq_event` 表**（只 INSERT 无 UPDATE，天然审计日志）；SSE handler 实时推送；
 - SSE 支持 `?after=<event_id>` **游标断线续看**（先回放历史再接实时，15s keepalive），刷新页面事件不丢；游标与实时事件共用同一单调 ID 空间，进程重启以 bq_event 自增水位播种序号（`NewWithSeq`，旧游标不会吞掉重启后的新事件）；
@@ -452,7 +466,7 @@ flowchart LR
 
 - 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
-- **管理四视图**：顶栏 Segmented 切换 会话/专家/技能/MCP。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载 + 技能挂摘弹窗；技能页：名册 + mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导）+ 运行时启停（禁用二次确认、三态 Tag）——管控机制详见 §3.17。
+- **管理五视图**：顶栏 Segmented 切换 会话/专家/技能/MCP/凭证（`assetNavStore` 全局视图+焦点：血缘边可点**跨页跳转**并金色脉冲高亮定位）。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载（成功且有 impact/警告时弹**影响面 Drawer**——按版本跃迁/成熟度/进入弃用/工具面/引用变化五类分组，主体名可点跳转）+ 技能挂摘弹窗（按 provides 能力分组）；技能页：名册（版本/成熟度 `MaturityTag`/MCP 依赖/provides 列）+ 成熟度总览统计 + deprecated 置顶迁移黄条（替代/剩余天数/仍被 X 引用）+ mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导，「契约 vX.Y.Z / 无清单」徽标，声明面 vs 授权面差集灰 Tag）+ 运行时启停（禁用二次确认、三态 Tag）；凭证页：卡片（掩码/指纹、启停危险向确认、测试、已装载 server、`used_by_packs`）+ 类型选择两步新建 + schema 动态表单（编辑态 secret 留空=保持不变）+ 审计轨迹 Tab——管控机制详见 §3.17–§3.19。
 - **可观测三件套**（消费 §3.13 数据）：
   - **token/成本栏**：SessionHeader 显示总 token 与调用次数（Tooltip 按 agent 分解），列表页同样显示用量摘要；成本 >0 时显示 `≈$`；
   - **轮次过程卡**：StepNode 执行过程按"LLM 轮次"组织——思考 → 工具调用（含参数与 call_id）→ 工具返回（含耗时）→ 中间答复，每轮挂 token 小计；store 增量 usage 账本 + 服务端汇总列单调合并；
@@ -467,9 +481,10 @@ flowchart LR
 
 - `-env <name>` 选 `etc/config-<name>.yaml`；validate 启动期强制约束（cluster⇒PG+Redis+secret；auth.enabled⇒jwt_secret）。
 - `experts.dir`（默认 `./experts`）领域包目录：首次启动自动落盘内嵌种子（幂等只补缺不覆盖，只读 FS 落盘失败显式报错），`--init-experts` 强制补缺；`mcp.servers` 挂工具底座（配置层 `enabled` 是硬关，页面运行时只能禁不能启）；`websearch.base_url` 可选接 SearXNG（P5 概念类兜底）。运行时目录 `experts/` 不入库（gitignore）。
-- `make check` = fmt + vet + **race** + cover 完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
+- 凭证：`credentials.master_key_env`（缺省 `BQ_CREDENTIAL_KEY`；未设则自动生成 `data/credentials.key` 0600；**双副本必须共享同一主密钥**）；`mcp.servers.<name>.credentials: [type:* | type:name]` 声明向该 server 注入哪些凭证（**缺省不注入=安全默认**，类型未声明 boot fail-fast）；换钥 `BQ_CREDENTIAL_KEY_NEW=<新钥> go run ./cmd/cred-rotate -env <env>` 逐行重封后配新钥重启。
+- `make check` = fmt + vet + **race** + cover + **pack-lint**（领域包静态校验，与 reload 同一矩阵）完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
 
-### 3.17 平台化运行时管控——专家/技能/MCP 的页面级组合（最新设计批次）
+### 3.17 平台化运行时管控——专家/技能/MCP 的页面级组合
 
 平台化把专家变成外置领域包之后，页面管控成为与「文件定义」「引擎执行」并列的第三根支柱，一句话：**文件管定义、DB 管运行时状态、页面管组合**。三类管控对象——专家启停/技能挂摘与正文、MCP server 启停——不各写各的，而是共用同一套机制底座；新管控对象接入 = 照抄四件套：
 
@@ -478,7 +493,7 @@ flowchart LR
 | **状态持久化** | 运行时组合状态落 DB（`bq_expert_toggle` / `bq_mcp_toggle`），**启动以 DB 为准** | 页面操作跨重启持久；文件只管定义，不被运行时状态污染 |
 | **单一重建管线** | `ExpertSvc.Resync` 以 DB 为准重建三视图（Plugboard 插拔 / SkillsOverride 挂摘 / MCPDisabled 禁用）并**整体换快照** | 所有写路径共用一条重建管线，不双写——MCP 启停与专家插拔互不感知也互不覆盖 |
 | **热替换 + nil 继承** | `SnapshotStore.Store` 对 nil 字段继承上一版快照 | reload 换包内容不丢运行时状态；运行中会话持旧快照跑完（与调度器 Swap 同哲学） |
-| **审计留痕** | 每次页面操作落 `bq_event`（`expert_toggled` / `experts_reloaded` / `mcp_toggled`，含操作者/时间/对象） | 台账可回放；「谁在什么时候停了什么」有据可查 |
+| **审计留痕** | 每次页面操作落 `bq_event`（`expert_toggled` / `experts_reloaded` / `skill_updated`（mode/正文写回）/ `mcp_toggled`，含操作者/时间/对象；系统级审计经 `GET /api/v1/audit?type_prefix=` 分页查） | 台账可回放；「谁在什么时候停了什么、改了什么」有据可查 |
 
 **两种生效路径，按改动性质分流**：
 
@@ -517,7 +532,38 @@ flowchart LR
 
 技能页全文 Drawer 从只读升级为可编辑。边界设计：**frontmatter 是平台资产**（`mode` 等平台字段），不暴露给编辑器——前端只提交正文；服务端按技能名定位文件，保留 frontmatter 围栏、**围栏替换正文段**、写回后自动 reload（frontmatter 未闭合拒绝编辑；「已写入但 reload 失败」显式返回、下次 reload 生效，不留静默状态）。与 mode 切换同构：**两个写路径都是「读文件 → 改局部 → 写回 → reload」，平台永远是写回文件的唯一通道**，没有内存态旁路——「文件管定义」原则在页面编辑场景不破。
 
-验收：e2e P8 管理 API 七断言 + P8+ MCP 启停四断言（禁用受理 / overridden 标记 / 未配置 404 / 重新启用），全量 PASS=88。
+验收：e2e P8 管理 API 七断言 + P8+ MCP 启停四断言（禁用受理 / overridden 标记 / 未配置 404 / 重新启用）+ P8++ 技能编辑审计留痕；本批次落地时全量 PASS=88，后续契约与凭证批次增至 134（见 §6）。
+
+### 3.18 三平面契约与装配血缘——专家 / 技能 / MCP 各自迭代，还能彼此看见
+
+插拔成立之后的新痛点：三类资产各自迭代时**彼此看不见**——技能对 MCP 的依赖写在散文里、没有版本和成熟度、谁引用谁不可见、弃用没有窗口。解法不是再造一个注册中心，而是**把契约写进资产自己的声明文件**，让加载器在 reload 时对账：
+
+| 契约面 | 声明处 | 校验级别 |
+|---|---|---|
+| 技能版本 / 成熟度 / 依赖 / 弃用 | SKILL.md frontmatter `version` / `maturity` / `requires_mcp` / `provides` / `deprecated` | 非法值 fail-fast；弃用到期仍被引用 → **400**；`requires_mcp.server` 未配置 → 警告 |
+| 专家对技能的版本约束 | `agent.yaml` `skills: [{name, version, optional}]` | 无挂摘时区间不满足 → **400**（有意推翻 MVP 的"仅警告"）；有挂摘整专家跳过（挂摘优先）；optional 缺失 → 警告 + 剔除 |
+| MCP 工具面契约 | `<dir>/mcp/<server>.yaml` tool_manifest（version + tools 清单） | **全警告级**（契约是记录不是探测：allow ⊄ 清单 / requires_mcp.tools ⊄ 清单 / min_version 漂移 / 清单存在但 conf 未配置）；同名 = 包整文件替换 `_shared` 基线，包间同名字典序第一生效 |
+| 包环境前提 | pack.yaml `depends_on{skills,mcp}` / `provides` / `requires_credentials` | 技能悬空或区间不满足 = 失败；mcp 未配置或漂移 = 警告；凭证类型无 enabled 实例 = 警告 |
+
+**运行时诚实边界**：契约不参与派发与闸门——工具可见性仍由 allow + MCPDisabled 决定，版本只是契约记录；契约的价值在**变更时刻**被看见，而不是在运行时多一道拦截。
+
+**装配血缘单源（`service.Lineage` / `LineageHub`）**：从快照构建专家→技能、技能→MCP、专家→MCP 三张边表；三个 list API 的 `used_by` / `granted_by` 反查字段**全部改读同一份 Lineage**（消灭此前双份计算的漂移）；`GET /api/v1/lineage?focus=<slug|技能名|server名>&depth=1|2` 返回邻接子图（谁依赖我 / 我依赖谁，未知焦点 404）。reload 时 `DiffLineage(prev, cur)` 产出结构化 **impact**：版本跃迁 / 成熟度变化 / 进入弃用（带 used_by 精确到专家）、工具面增减（manifest ∪ 显式授予的并集 diff）、引用边增减——随 reload 响应下发，控制台弹影响面 Drawer；重启首帧无基线不产出 impact（不制造噪音）；双副本各自 diff 属预期（血缘是进程内视图）。
+
+**作者工具链**：`service.LintAssets` 用与 reload **同一套**资产校验矩阵做只读检查（不触 DB / 引擎）→ `cmd/pack-lint` CLI（`-dir` / `-env` / `-json`；`./experts` 缺目录回退内嵌 seed 保 CI 确定性；fail 退出 1、警告退出 0），并入 `make check`；`docs/examples/k8s-pack-skeleton/` 五件套起跑模板；PACK_GUIDE §8 迭代 Playbook（依赖方向决定迭代顺序、breaking 走弃用两段式、CI 门禁）。
+
+验收：e2e P9（契约字段 + 弃用窗口）、P10 八断言（区间 400 / 挂摘豁免 200 / optional 警告剔除 / manifest 对账 / impact 结构化 / lineage 焦点 + 404 / depends_on 400 与警告）、P11（pack-lint 正例 + 悬空依赖非零退出并定位）。
+
+### 3.19 凭证平面——第四平面：密钥永不进 LLM 上下文，API 永不回明文
+
+专家、技能、MCP 之后的第四个可管控平面。问题：目标机 SSH 私钥 / kubeconfig 此前只能塞进 MCP server 的配置或环境里——运维录入没有入口、轮换没有流程、审计没有台账、密钥离 LLM 太近。设计取「**类型声明式外置 + 内建引擎**」（方案 B，`internal/credentials`；设计稿 `docs/superpowers/specs/2026-09-11-credential-plane-design.md`，作者/运维指南 `docs/CREDENTIALS_GUIDE.md`）：
+
+- **类型引擎**：类型是 YAML schema（内建 `ssh`——密钥/密码认证 + `via` 跳板 ProxyJump 递归物化、环检测与深度上限；`kubeconfig`——experimental，多路径冒号拼接），`api_version` 门 + 12 条校验矩阵（路径逃逸 / env 名 / 枚举 / renderer 注册表…）。**注入机制只有三种受控形态**：`content_from` 直写文件 / 内建渲染器 / env 三占位符——YAML 里没有模板引擎，注入面不失控。类型可**随领域包分发**（`<包>/credentials/*.yaml`，随 reload 热替换；与内建同名拒绝覆盖，跨包同名字典序首个生效，单类型失败跳过）。
+- **信封加密存储（`bq_credential`）**：AES-256-GCM，`nonce||ct||tag`，AAD 绑定 `type+name` 防换名粘贴；主密钥两级来源（`master_key_env` 优先，缺省自动生成 `data/credentials.key` 0600）；行内同时存掩码视图（`******` / SHA256 指纹前 12 位），**密文字段 `json:"-"`，任何 API 响应永不序列化**；`cmd/cred-rotate` 逐行旧钥解 → 新钥重封（失败行保留旧密文，可重跑收敛）。双副本必须共享同一主密钥。
+- **Stager 注入**：只有 conf `mcp.servers.<name>.credentials: [type:* | type:name]` 声明了才注入（**缺省不注入 = 安全默认**；类型未声明 boot fail-fast）。staging 按副本 instanceID 隔离，文件 0600 / 目录 0700，tmp+rename 原子落盘，boot 清扫、停机清理；复用 agentkit `KEY=VALUE` 字面注入，零 agentkit 改动。生效时机两档：**staging-at-boot**（CRUD 不影响运行中进程）+ `POST /credentials/resync` 重物化——ssh 类消费端（ask-ops）每次建连重读目录，**进程不重启即生效**；env 绑定具体路径的类型（kubeconfig）新增实例仍需重启，响应如实呈现。
+- **API 与审计**：`credential-types` / `credentials` CRUD + enabled + test / `resync` / `audit`（系统级审计分页，type 前缀过滤）；400 / 404 / 409 错误映射；删除返回 `staged_servers` 提示不阻塞。六类事件 `credential_{created,updated,deleted,toggled,tested}` + `credentials_staged`（只记名字与键名不记值）；`logredact` 扩展 PEM 私钥整段打码 + 凭证词键值对规则；e2e 含**泄密复检**（bq_event 与服务日志 grep 不到明文）。「测试」经既有 MCP Pool 委托，设施不可用 ≠ 凭证坏（降级 200 如实说明）。
+- **与领域包的关系**：pack.yaml `requires_credentials: [ssh]` 声明前提（无 enabled 实例 → 警告——实例是运行数据不是包资产）；凭证页 `used_by_packs` 反查血缘；`credential_ref` 可跨类型引用（自定义「隧道」类型引用 ssh 跳板）。包不能塞实例、不能改注入方式、不能决定注入给谁。
+
+一句话：**明文只在两个受控位置存在——解密后的进程内存，和 0600 的 staging 文件；LLM 上下文、事件台账、日志、API 响应四处都碰不到它。** 实弹：ubuntu-lab 造无公钥用户，唯一认证途径 = 平台下发密码，会话采集 succeeded；e2e P12–P23。
 
 ---
 
@@ -571,7 +617,7 @@ sequenceDiagram
 
 ---
 
-## 5. 数据模型（6+1 张表）
+## 5. 数据模型（7+1 张表）
 
 | 表 | 职责 | 关键字段 |
 |---|---|---|
@@ -582,6 +628,7 @@ sequenceDiagram
 | `bq_lease` | 集群租约 | key、holder、expires_at |
 | `bq_expert_toggle` | 专家插拔 + 技能挂摘覆盖（平台化） | slug（主键）、disabled、**skills_override**（JSON 覆盖集：nil=文件基座、空数组=显式清空）、updated_by/at |
 | `bq_mcp_toggle` | MCP server 运行时禁用（平台化） | server（主键）、disabled、updated_by/at——与 conf 层 `enabled` 取与生效（见 §3.17） |
+| `bq_credential` | 凭证实例（凭证平面，§3.19） | name（唯一，= SSH 别名）、type、**payload_enc**（AES-256-GCM 信封密文，`json:"-"` 任何响应不序列化）、masked（掩码视图 JSON，写入时随算随存）、labels、enabled、last_test_at/ok/reason |
 
 设计约定：JSON 列双方言同构；时间比较在应用层；审批状态复合索引（status+expires）服务 sweep 扫描。
 
@@ -605,8 +652,10 @@ sequenceDiagram
 | `mcpclient/smoke_test.go` | 实弹：`rm -rf /` → server 端返回 `BLACKLISTED` |
 | `agents/packs_test.go` + `routing_test.go` + `seed_test.go` | 领域包校验矩阵：api_version 门、跨包冲突分层、消歧 keyword 跨包重复、workflow/ 白名单、路径逃逸、闭包锁/治理链锁定；种子落盘幂等只补缺 |
 | `service/expert_svc_test.go` | 插拔/挂摘/MCP 禁用视图重建（Resync 单一管线）、reload 失败旧视图继续、**快照重建不丢技能库**（回归：曾因漏带 Skills 让全部专家静默失技能） |
+| `service/contracts_test.go` + `lineage_test.go` + `lint_test.go` + `skills/semver_test.go` + `agents/skillref_test.go` | 版本区间 / optional / manifest 对账分级、血缘构建 / DiffLineage（首帧无 diff）/ Focus 邻接、LintAssets seed 回退 + 悬空依赖负例、SkillRef 裸串与对象兼容 |
+| `credentials/*_test.go`（30 用例）+ `service/credential_svc_test.go` | 信封加密往返 + AAD 换名拒绝、schema 校验矩阵、ssh 跳板递归 / 环检测、staging 0600 + 原子落盘、ReloadPacks 四语义、换钥后旧钥不可解、测试信封解析信封优先 |
 
-工程门禁：`make check`（fmt/vet/race/cover，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，88 项断言：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**P 段平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API、编排链挂载、MCP 清单与运行时启停）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，**134 项断言**：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -662,12 +711,17 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 
 专家不再内置于二进制，而是外置领域包（def+路由+prompt+技能+链一体声明），加载期校验矩阵 fail-fast、原子快照热替换、失败旧视图继续服务——**新领域接入不改一行平台代码**。专家/技能/MCP 三类页面管控共用一套底座：状态落 DB（启动以 DB 为准，跨重启持久）、Resync 单一管线重建视图整体换快照（nil 继承，reload 不丢运行时状态）、操作全量审计落台账。边界画得很硬：**配置层是硬边界**（页面状态与配置取与，方向不对称——运行时能禁不能启）；**定义修改走 reload 全量校验**（失败 400 逐条清单、旧视图继续服务）；**运行时组合走 Resync 即时生效**。页面再怎么点，也绕不过文件校验、配置硬关与治理铁律（治理链节点基座锁定，不可禁用）。
 
+### 亮点 13：凭证平面——明文只在两个受控位置存在
+
+密钥从录入到被 MCP 工具进程使用，全程只以明文出现在两处：解密后的进程内存、0600 的 staging 文件。LLM 上下文、事件台账、日志（PEM 整段打码）、API 响应（密文字段 `json:"-"`，只回掩码/指纹）四处都碰不到；注入形态只有三种受控枚举、缺省不注入；类型可随领域包分发但与内建同名拒绝覆盖。e2e 里有一条**泄密复检**：grep 事件表与服务日志找不到明文，才算过。
+
 **开场金句备选：**
 - "让 LLM 看病，但不让它拿手术刀。"
 - "我们不是给模型权限，我们是给模型画了一张地图——图上没有通往生产环境的路。"
 - "AI 说这个操作是低风险？不好意思，风险只升不降。"
 - "审批超时 30 分钟，系统选择什么都不做——deny by default 是它唯一的默认值。"
 - "专家是包，平台是引擎——接入一个新领域，不改一行平台代码。"
+- "密钥这一辈子只在两个地方以明文出现：解密后的内存，和 0600 的 staging 文件。LLM 一次都见不到它。"
 
 ---
 
@@ -690,6 +744,8 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 11 | **mock 桩全链路可测** | BQ_LLM_MOCK 全链 mock（意图走关键词、报告走占位），e2e 零成本 | 一切依赖外部付费/不稳定服务的系统 | mock 桩要同时实现 Generate/Stream 全部接口面；关键夹具可用 env 注入 |
 | 12 | **治理文档=上线 gate** | governance/*.md 评审不勾选不合入 | 执行面灰度、破坏性功能发布 | 评审文档与代码同仓库同评审流；含"实弹记录"回填区 |
 | 13 | **外置内容包 + 校验矩阵 + 快照热替换** | experts/ 领域包（def+路由+prompt+技能+链），LoadExperts 加载期校验 fail-fast，SnapshotStore 原子换快照；运行时状态（启停/挂摘/MCP 禁用）落 DB 与文件定义分层 | 插件化/多租户内容平台、规则引擎、任何"内容频繁变、引擎稳定"的系统 | 内容=数据不是代码；校验放加载期、失败保留旧视图；运行时状态与定义分层存储，nil 继承避免热替换丢状态；治理节点锁定不随内容包插拔 |
+| 14 | **契约写进资产文件 + 加载期对账分级 + 血缘单源** | SKILL.md/agent.yaml/pack.yaml 里的版本区间、成熟度、依赖、弃用窗口；reload 对账（硬约束 400 / 契约记录警告）；Lineage 单源供三处反查 + impact diff；pack-lint 与 reload 共用矩阵 | 插件生态、微服务依赖治理、任何多资产各自迭代的平台 | 契约放在资产自己的文件里而非中央注册表；"记录 vs 探测"分清级别；反查字段只算一次；作者本地能跑与线上同一套校验 |
+| 15 | **凭证平面：声明式类型 + 信封加密 + staging 注入** | 类型 YAML schema + 三种受控注入枚举；AES-GCM AAD 绑定身份；staging-at-boot + resync；缺省不注入；密文字段序列化层屏蔽 | 任何要把机密交给外部工具进程的系统（CI runner、Agent 工具箱、作业调度） | 明文允许出现的位置写进测试（泄密复检）；注入形态枚举化，别在配置里放模板引擎；主密钥轮换从第一天就有 CLI |
 
 **给"做多 agent 系统"的同行一句话**：扁鹊最重要的一课是——**多智能体系统的难点不在让 agent 更聪明，而在让系统在 agent 蠢的时候依然安全**。拓扑约束、协议白名单、审批硬闸门、测试钉住，这四件事比 prompt 工程更值得投入。
 
@@ -705,7 +761,7 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 2-4 min | 全景：一张架构图讲分层与"一次 OOM 的旅程" | §2.1 图 + §4 时序图（挑主线讲） |
 | 4-8 min | 主角故事：故障链五步走，重点停在**审批闸门**（四件套） | §3.7 + 时序图 |
 | 8-11 min | 三个反常识坚持：编排是代码 / 权限即拓扑 / deny by default | §7 亮点 1-3 |
-| 11-13 min | 工程底座速览：条件 UPDATE、事件双写、单文件↔集群、知识飞轮、专家是包平台是引擎 | §7 亮点 6-9、12 |
+| 11-13 min | 工程底座速览：条件 UPDATE、事件双写、单文件↔集群、知识飞轮、专家是包平台是引擎、凭证平面 | §7 亮点 6-9、12-13 |
 | 13-15 min | 收尾：治理皆测试 + 展望（向量知识库、执行面继续灰度、多主机编排） | §6 + §7 亮点 10 |
 
 ### 9.2 30 分钟版增补
@@ -727,6 +783,8 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 性能/成本如何观测？ | 双层：obsx 按 agent slug 归段的 usage 日志 + `llm_usage` 事件全量落库（含 cached/reasoning tokens），会话汇总列与 `cost_usd`（定价表计价）列表页直接可看，控制台 token 栏按 agent 分解——哪个 agent 烧钱一目了然；快/强模型分链，治理敏感环节才用强模型。 |
 | stub 专家是没做完吗？ | stub 是协议验证形态（固定低置信占位，验证派发/聚合/报告往返），**当前 20 个 agent 已无一 stub**——15 个 LLM 专家全部真实现（独立 prompt+工具授予+技能注入，工具名与 MCP 注册表全量核对），引擎节点由确定性代码直驱。stub 机制保留给未来新专家的灰度接入：先占位验证拓扑，再真实化。 |
 | 新增一个领域（比如 k8s）要改多少平台代码？ | **零**。放一个领域包（pack.yaml + agent.yaml + prompts + skills，可带 chain.yaml 诊断链）+ 在配置挂该领域的 MCP 工具 server → 控制台「重载」→ 校验矩阵过即热生效，不过则 400 逐条清单、旧视图继续服务。治理不归包管：执行仍必经 change-control→heal-execute 唯一边，P0 红线/治理链节点基座锁定不可禁用——包只能决定"诊断什么、怎么读"，决定不了"能不能执行"。 |
+| 技能升了版本，怎么知道波及谁？ | reload 响应带结构化 impact（版本跃迁/成熟度/弃用/工具面/引用边，used_by 精确到专家），控制台弹影响面 Drawer、主体名可点跳转；`GET /lineage?focus=` 随时查邻接。写包时先跑 `make pack-lint`——与 reload 同一套校验矩阵，本地就能看到 400 和警告。 |
+| LLM 能看到 SSH 私钥 / kubeconfig 吗？ | 看不到。凭证走独立平面：密文落 `bq_credential`（AES-256-GCM，API 响应连密文字段都不序列化，只回掩码/指纹），需要时由 Stager 物化成 0600 文件/env 直接交给 MCP 工具进程——LLM 只调用工具、不经手凭证；日志打码、事件不记值，e2e 有泄密复检。缺省不注入，conf 声明了才注入。 |
 
 ---
 
@@ -737,6 +795,8 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 装配全景 | `main.go:90`（runApp：存储→引擎→闸门→集群→HTTP→后台任务） |
 | 编排主循环/故障链/审批闭环 | `internal/engine/scheduler/scheduler.go:65/215/291` |
 | 领域包加载 / 路由校验矩阵 | `internal/agents/packs.go`（LoadExperts）+ `routing.go`（校验矩阵）；路由条目在 `experts/<包>/**/agent.yaml`（种子 `internal/agents/seed/`） |
+| 三平面契约 / 血缘 / lint | `internal/service/contracts.go`（版本区间 / manifest 对账 / depends_on）+ `lineage.go`（Lineage / DiffLineage / Focus / LineageHub）+ `lint.go`（LintAssets）+ `cmd/pack-lint`；`internal/skills/semver.go` |
+| 凭证平面 | `internal/credentials/`（registry / schema / crypto / store / stage / render_ssh）+ `internal/service/credential_svc.go` + `cmd/cred-rotate`；指南 `docs/CREDENTIALS_GUIDE.md` |
 | 意图四层匹配算法 | `internal/engine/scheduler/intent.go:131` |
 | Guard 三重校验 | `internal/engine/dispatch/guard.go:44` |
 | 报告协议容错+校验 | `internal/engine/protocol/report.go:195/452` |

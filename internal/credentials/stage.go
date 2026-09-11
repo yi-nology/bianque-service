@@ -195,9 +195,39 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 		out.Staged = append(out.Staged, name)
 	}
 
-	// 4) env 组装：同名跨实例收集去重后":"拼接
+	// 4) env 组装：base 条目（模板仅含 ${staging_dir}）按绑定类型恒注入（零实例也在——
+	// agentkit 懒拉起子进程的 env 在首次调用烘焙，resync 只写文件不补 env，自挖 bug ⑦）；
+	// per-instance 条目（含 ${name}/${field}，如 KUBECONFIG 指向具体实例文件）随实例追加。
+	// 同名值收集去重后":"拼接（kubeconfig 多文件合并语义）。
+	boundTypes := map[string]bool{}
+	for _, ref := range refs {
+		typ, _, _ := strings.Cut(ref, ":")
+		boundTypes[typ] = true
+	}
 	byName := map[string][]string{}
 	var envOrder []string
+	addEnv := func(name, val string) {
+		if !containsStr(byName[name], val) {
+			byName[name] = append(byName[name], val)
+			envOrder = append(envOrder, name)
+		}
+	}
+	typs := make([]string, 0, len(boundTypes))
+	for typ := range boundTypes {
+		typs = append(typs, typ)
+	}
+	sort.Strings(typs)
+	for _, typ := range typs {
+		t, ok := st.reg.Get(typ)
+		if !ok {
+			continue
+		}
+		for _, e := range t.Spec.Inject.Env {
+			if !perInstanceTemplate(e.Value) {
+				addEnv(e.Name, Interpolate(e.Value, "", map[string]string{}, dir))
+			}
+		}
+	}
 	for _, name := range order {
 		row, err := st.store.Get(ctx, name)
 		if err != nil {
@@ -209,10 +239,8 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 		}
 		t, _ := st.reg.Get(row.Type)
 		for _, e := range t.Spec.Inject.Env {
-			v := Interpolate(e.Value, name, fields, dir)
-			if !containsStr(byName[e.Name], v) {
-				byName[e.Name] = append(byName[e.Name], v)
-				envOrder = append(envOrder, e.Name)
+			if perInstanceTemplate(e.Value) {
+				addEnv(e.Name, Interpolate(e.Value, name, fields, dir))
 			}
 		}
 	}
@@ -311,6 +339,13 @@ func (st *Stager) writeConfined(baseDir, rel, content, mode string) (string, err
 }
 
 // skipByWhen v1 仅支持 "<field> != ”"：字段为空则跳过该文件。
+// perInstanceTemplate 注入模板是否引用实例级占位符（${name}/${field}）——
+// 仅含 ${staging_dir} 的条目与实例无关（写-后-剪目录恒定），零实例也必须注入：
+// agentkit 懒拉起子进程的 env 在首次调用时烘焙，晚补文件的前提是 env 已就位（自挖 bug ⑦）。
+func perInstanceTemplate(tpl string) bool {
+	return strings.Contains(strings.ReplaceAll(tpl, "${staging_dir}", ""), "${")
+}
+
 func skipByWhen(when string, fields map[string]string) bool {
 	if when == "" {
 		return false

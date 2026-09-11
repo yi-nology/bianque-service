@@ -3,13 +3,14 @@ module git.enjoye.top/enjoydream/bianque
 go 1.26.0
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.8.4
+	git.enjoye.top/enjoydream/agentkit v0.9.2
 	git.enjoye.top/enjoydream/ekit v0.27.2
 	github.com/apache/thrift v0.13.0
 	github.com/cloudwego/eino v0.9.19
 	github.com/cloudwego/hertz v0.10.6
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
+	github.com/jackc/pgx/v5 v5.10.0
 	github.com/nats-io/nats.go v1.53.1
 	github.com/prometheus/client_golang v1.24.1
 	gopkg.in/yaml.v3 v3.0.1
@@ -112,7 +113,6 @@ require (
 	github.com/invopop/jsonschema v0.13.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.10.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/jellydator/ttlcache/v2 v2.11.1 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect

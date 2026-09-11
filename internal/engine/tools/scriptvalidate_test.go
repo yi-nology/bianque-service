@@ -316,3 +316,34 @@ func TestToolWrapperInvokableRun(t *testing.T) {
 		t.Fatal("非法 JSON 入参应报错")
 	}
 }
+
+// TestRunVariableIndirection 自挖加固回归（pending P1 绕过面）：一跳变量展开 + 去引号变体——
+// 变量间接（X=rm; $X -rf / 或 D=/etc; rm -fr $D）与引号拆写命令（r'm'）不再漏检。
+func TestRunVariableIndirection(t *testing.T) {
+	cases := []struct{ name, script, want string }{
+		{"变量间接 rm 根", "#!/bin/bash\nD=/\nrm -rf $D\n", "rm -rf root path"},
+		{"变量间接 rm 关键目录", "#!/bin/bash\nD=/etc\nrm -fr $D\n", "rm -rf critical system dir"},
+		{"变量展开命令位", "#!/bin/bash\nX=rm\n$X -rf /\n", "rm -rf root path"},
+		{"引号拆写命令", "#!/bin/bash\nr'm' -rf /\n", "rm -rf root path"},
+		{"HOME 赋值间接", "#!/bin/bash\nH=~\nrm -rf $H/\n", "rm -rf home path"},
+	}
+	for _, tc := range cases {
+		res := runValidate(t, tc.script)
+		// 平台语义：危险发现=warn 级留痕（强制在 server safety 门），与 TestRunDangerousOnlyDowngradesToWarn 一致
+		if res.Status != "warn" {
+			t.Errorf("%s: 应判 warn，got %s", tc.name, res.Status)
+			continue
+		}
+		if hasDangerous(res, tc.want) == nil {
+			t.Errorf("%s: 缺 %q: %v", tc.name, tc.want, res.Dangerous)
+		}
+	}
+}
+
+// TestRunIndirectionFalsePositives 展开加固不误伤：良性变量使用不升级为 dangerous。
+func TestRunIndirectionFalsePositives(t *testing.T) {
+	res := runValidate(t, "#!/bin/bash\nD=/var/log/app\nrm -rf $D/*.log\n")
+	if res.Status == "dangerous" {
+		t.Fatalf("良性清日志不应判 dangerous: %v", res.Dangerous)
+	}
+}

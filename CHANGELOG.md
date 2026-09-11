@@ -3,6 +3,20 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-11 · 批次十三：通用件沉淀 agentkit v0.9.2（框架回填）
+
+背景：完整版契约批次（A–F）落地后，按「生产项目提炼」定位把平台通用件回填 agentkit（v0.9.2 已打标推送，commit a4f0eb3），bianque 转为消费框架单一源，消除 v0.9.0 抽取后双实现的漂移面。
+
+### 变更
+- **技能契约下沉 agentkit/skill**：SkillMeta/解析/硬校验/写回/弃用窗口/区间求解 → `LibMeta`/`Validate`/`RewriteMode`/`RewriteBody`/`DeprecatedExpiredInUse`/`VersionInRange`；`internal/skills` 收缩为别名薄层，`decision.go` 适配层删除（框架 Library 自实现 Provider/Lister/AliasResolver，runner 直接传库实例）；`agents.SkillRef` → `skill.Decl` 别名（裸串/映射 yaml 兼容单源）。
+- **工具面契约清单下沉新包 agentkit/pack**：`ToolManifest` + `LoadToolManifests`（_shared 基线/包整文件覆盖/包间同名字典序冲突警告）。
+- **装配血缘下沉新包 agentkit/lineage**：`Build`（中性输入，不绑定装配实现）/`Diff`/`Focus`/`Hub`；`service/lineage.go` 收缩为 Snapshot 适配层，API JSON 形状不变。
+- **行为改进（随下沉收敛）**：RewriteMode 对无 frontmatter name 的技能不再写回伪 `name: tmp`（旧实现缺陷）；agentkit `LoadFromFS` 现对非法元数据 fail-fast（与 bianque 语义对齐，错误带文件路径）。
+
+### 验证
+- agentkit：`go test ./...` 全绿（新增 pack/lineage 测试 + skill 生命周期/区间/Decl 测试）。
+- bianque：`go build ./...` 全绿；`go test ./internal/...` 21 包全绿；vet/gofmt 干净。
+
 ## [Phase③] - 2026-09-11 · 批次十一：遗留挂账清零（审计/审查清单收口）
 
 背景：盘点四份历史审查的挂账清单（host 交互/安全批次/skill 审计缺口/路由双缺口），逐条对当前代码核实后清零。核实结论：技能审计事件（批次十 `EventSkillUpdated` 双 emit）、「负载」P5 确定性路由（ask-ops symptoms 已含，KeywordHit 子串命中）两项已修关账；其余三项本批次修复。

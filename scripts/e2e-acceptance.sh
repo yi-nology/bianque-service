@@ -692,6 +692,12 @@ ids=[i['id'] for i in d['items']]
 print(len(d['items']), ids==sorted(ids,reverse=True))" 2>/dev/null)
 echo "$AUD" | grep -q "^3 True$" && pass "P19 审计端点（3 条倒序）" || fail "P19 审计端点异常: $AUD"
 
+# P24 per-use 审计：会话 host 命中凭证实例名 → 会话级 credential_used 留痕
+SIDD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"凭证审计用例：查看系统负载","host":"kylin-39"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+wait_session "$SIDD" 60 > /dev/null
+[ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE type='credential_used' AND session_id='$SIDD'")" = "1" ] && pass "P24 credential_used 会话级归因" || fail "P24 credential_used 事件缺失"
+[ "$(sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE type='credential_used' AND session_id!='$SIDD' AND session_id!=''")" = "0" ] && pass "P24 归因不串会话" || fail "P24 归因串会话"
+
 # P17 删除 + 404（放最后：删除后 P18 断言已完）
 DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"prod-cluster"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['name'])" 2>/dev/null)
 [ "$DEL" = "prod-cluster" ] && pass "P17 删除受理" || fail "P17 删除异常: $DEL"

@@ -16,14 +16,23 @@ experts/                        # 领域包根（experts.dir 配置，默认 ./e
     agents.yaml                 #   api_version + route_groups 合法组清单
     scheduler.yaml 等           #   平台链条成员/治理节点 def（fault-diagnosis/heal-plan/ask-ops…）
     prompts/*.md                #   跨包共享 prompt 段
+    skills/<名>/SKILL.md        #   平台共享技能（缺省 maturity=frozen）
+    mcp/<server>.yaml           #   MCP 工具面契约清单基线（可选，§4.2）
   os-basics/                    # 一个领域包一个目录
     pack.yaml                   # 包清单
     disambiguation.yaml         # 本包消歧规则（删包即连同卸载）
+    chain.yaml                  # 可选：包声明诊断链（§6）
+    skills/<名>/SKILL.md        # 包自带技能（缺省 maturity=experimental，§4）
+    mcp/<server>.yaml           # 可选：契约清单，整文件覆盖 _shared 基线（§4.2）
+    credentials/<类型>.yaml     # 可选：随包分发的凭证类型定义（§4.3）
     io-analysis/                # 一个专家一个目录（目录名=slug 尾段）
       agent.yaml                # def + 路由条目合并声明
       prompt.md
       ui.yaml                   # 可选：extra_fields（名册卡片键值增强）
 ```
+
+`skills/`、`mcp/`、`credentials/` 是**保留目录**：扫描器只把含 `agent.yaml` 的子目录当专家，
+这三个目录名不会被误当专家（也不要用它们做专家目录名）。
 
 首次启动目录缺失/为空时自动落盘内嵌种子参考包（幂等，只补缺不覆盖已有文件）。
 改了包文件后无需重启：控制台「专家」页点**重载**即热生效（校验失败 400 带逐条清单，
@@ -48,6 +57,7 @@ depends_on:                         # 环境前提：装这个包需要什么（
   mcp:
     - name: ask-ops                 # 未在 mcp.servers 配置 → 警告（能力降级不挡加载）
       min_version: "1.0.0"          # 对 tool_manifest.version，漂移 → 警告
+requires_credentials: [ssh]         # 凭证类型前提：该类型无 enabled 实例 → 警告（实例是运行数据，不阻塞；§4.3）
 ```
 
 **depends_on vs 专家 skills[]**：`depends_on` 是包声明的**环境前提**；专家 `agent.yaml`
@@ -175,6 +185,24 @@ tools:
 - 血缘焦点查询：`GET /api/v1/lineage?focus=<slug|技能名|server名>&depth=1|2` 返回邻接子图
   （谁依赖我/我依赖谁）；reload 响应带结构化 `impact`（版本/成熟度/工具面/引用边跃迁）
 
+### 4.3 凭证类型随包分发（credentials/*.yaml，可选）
+
+凭证是第四平面：类型声明式、实例加密落库、staging 注入 MCP server（全貌见
+`docs/CREDENTIALS_GUIDE.md`）。**包能做两件事，且只有这两件**：
+
+- **声明前提**：pack.yaml `requires_credentials: [ssh]`——reload 时检查该类型有无 enabled
+  实例，缺失 → 警告不阻塞（实例是运维录入的运行数据，不是包资产）；凭证页据此反查
+  `used_by_packs`（哪些包依赖这个类型）。
+- **分发类型**：`<包>/credentials/<类型>.yaml` 声明自定义凭证类型（schema 与内建同一套校验
+  矩阵，作者 checklist 见 CREDENTIALS_GUIDE §2）；boot 首扫 + 随 experts reload **热替换**。
+  规则：与内建类型同名 → 拒绝覆盖（注入引擎安全面不随包变更）；跨包同名 → 警告 + 包名字典序
+  首个生效（前序包删除后顺位接管）；单类型校验失败 → 跳过该类型不拖垮其他（并入 reload 警告
+  清单）。`credential_ref` 允许跨类型引用已存在实例（如自定义「隧道」类型引用 ssh 跳板）。
+
+包**不能**做的：塞实例（明文/密文都不行——实例走控制台/API 录入落 `bq_credential`）、改注入
+方式（三种受控机制固定在类型 schema 里）、决定哪个 server 注入什么（那是 conf
+`mcp.servers.<name>.credentials` 的事，缺省不注入）。
+
 ## 5. 硬性校验（配错 = 启动/重载失败，错误清单逐条定位）
 
 | 规则 | 说明 |
@@ -220,6 +248,8 @@ steps:
   禁用立即生效（路由 miss 留痕、扇出剔除、链内兜底拦截），已运行会话不中断。
 - 工具接入：在 `etc/config-*.yaml` 的 `mcp.servers` 挂新 MCP 服务（command/args 任意进程），
   专家 `tools.server` 引用即可。
+- 凭证：包只声明类型前提与分发类型定义（§4.3）；实例录入、启停、测试、绑定到哪个 server
+  全在平台侧（控制台「凭证」页 + conf `mcp.servers.<name>.credentials`）。
 
 ## 8. 迭代 Playbook（完整版规划 Phase F）
 

@@ -37,9 +37,10 @@ make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build 
 - 启停立即生效：路由 miss 留痕（决策树「插拔闸门」节点）、扇出剔除、链内兜底拦截；基座/安全红线锁定不可禁用
 - API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/skills` `{slug,skills,reset}`（页面挂摘技能，立即生效） · `POST /api/v1/experts/reload`
 - 技能组合：专家 `skills:` 跨包自由引用包内/`_shared` 技能，页面挂摘覆盖文件基座（`reset:true` 恢复）；`--init-experts` 可强制补缺种子文件（不覆盖已有）
-- 技能解耦契约（MVP）：SKILL.md frontmatter 支持 `version`/`maturity`/`requires_mcp`/`deprecated`（yaml.v3）；`_shared` 缺省 frozen；弃用窗口到期仍被引用 → reload 失败；血缘字段见 `GET /skills`·`/experts`·`/mcp`（`used_by_skills`）。契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §4.1；完整版路线 [`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`](docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md)
+- 三平面契约（完整版已落地）：SKILL.md frontmatter `version`/`maturity`/`requires_mcp`/`provides`/`deprecated`（`_shared` 缺省 frozen；弃用到期仍被引用 → reload 400）；专家 `skills` 支持 `{name, version 区间, optional}`（无挂摘时区间不满足 → 400，有挂摘整专家跳过）；`<包>/mcp/<server>.yaml` 工具面契约清单（对账全警告级）；pack.yaml `depends_on`/`provides`/`requires_credentials`。装配血缘单源 `Lineage`：`GET /api/v1/lineage?focus=&depth=` 邻接子图，reload 响应带结构化 `impact`（版本/成熟度/弃用/工具面/引用边跃迁），控制台血缘跨页跳转 + 影响面 Drawer。作者工具链 `make pack-lint`（与 reload 同一校验矩阵，已并入 `make check`）+ k8s 骨架包 `docs/examples/k8s-pack-skeleton/`。契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §2–§4/§8
 - 技能/MCP 管理页：技能 mode 切换 + 正文编辑（frontmatter 平台保留，保存即热生效）；MCP 清单（工具列=授予关系推导）+ server 运行时启停——禁用=派发时工具不可见（进程保留、agent 会话内如实降级），conf 层 `enabled: false` 仍是硬关
-- API：`GET /api/v1/skills` · `POST /api/v1/skills/mode` · `POST /api/v1/skills/content` · `GET /api/v1/mcp` · `POST /api/v1/mcp/enabled` `{name,enabled}`
+- API：`GET /api/v1/skills` · `POST /api/v1/skills/mode` · `POST /api/v1/skills/content` · `GET /api/v1/mcp` · `POST /api/v1/mcp/enabled` `{name,enabled}` · `GET /api/v1/lineage?focus=&depth=` · `GET /api/v1/audit?type_prefix=`（系统级审计分页：expert_toggled/skill_updated/mcp_toggled/credential_*）
+- 凭证平面 API：`GET /api/v1/credential-types` · `GET /api/v1/credentials` · `POST /api/v1/credentials/{create,update,delete,enabled,test,resync}`——任何响应永不回明文（掩码/指纹视图）；注入由 conf `mcp.servers.<name>.credentials` 声明（缺省不注入）；主密钥轮换 `BQ_CREDENTIAL_KEY_NEW=… go run ./cmd/cred-rotate -env local`
 
 ## API 速览（统一响应 `{code,data,message,trace_id}`）
 
@@ -92,7 +93,9 @@ curl :8900/metrics
 | 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例；实弹绑定待目标机） |
 | 审批中断恢复 | 周期扫描搁浅会话：approved 未核销重入执行；expired/rejected 按 deny by default 收敛；running 搁浅收敛 failed——**两档阈值**（本副本/孤儿 10min；他副本死主 30min，跨副本不再永久搁浅） |
 | 会话取消 | `POST /sessions/:id/cancel`：审批挂起即取消审批单；执行中协作式中止编排；取消后可注入续跑 |
-| 工程门禁 | `make check` = gofmt + vet + golangci-lint + race + 覆盖率阈值门禁；Gitea Actions CI（`.gitea/workflows/ci.yml`）；前端 vitest |
+| 三平面契约与血缘 | 技能 frontmatter 版本/成熟度/依赖/弃用两段式、专家技能版本区间硬约束（挂摘豁免）、MCP 工具面契约清单对账（警告级）、pack `depends_on`；装配血缘单源 `Lineage` + reload 结构化 `impact` + `GET /lineage` 邻接查询；控制台血缘跨页跳转/影响面 Drawer/成熟度总览；`pack-lint` CLI 并入 `make check`（e2e P9–P11） |
+| 凭证平面 | 声明式类型（内建 ssh/kubeconfig + `<包>/credentials/*.yaml` 随包分发热替换）+ AES-256-GCM 信封加密存储（AAD 绑定 type+name；API 永不回明文）+ Stager 注入 MCP server（0600 文件/env，缺省不注入=安全默认；`resync` 免重启生效）+ SSH 密码认证 + 主密钥轮换 CLI + 六类审计事件 + 泄密复检；pack `requires_credentials` 前提警告与 `used_by_packs` 血缘（e2e P12–P23） |
+| 工程门禁 | `make check` = gofmt + vet + golangci-lint + race + 覆盖率阈值门禁 + `pack-lint`（领域包静态校验，与 reload 同一矩阵）；Gitea Actions CI（`.gitea/workflows/ci.yml`）；前端 vitest |
 
 ## 目录速览
 
@@ -112,6 +115,7 @@ internal/
 ├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
 └── conf/          # 配置
 experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子）——专家的唯一事实源，格式见 docs/PACK_GUIDE.md
+cmd/               # pack-lint（领域包静态校验，make pack-lint）/ cred-rotate（凭证主密钥轮换）CLI
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
 web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）
 ```

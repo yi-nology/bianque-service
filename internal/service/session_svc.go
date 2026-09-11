@@ -22,12 +22,17 @@ type SessionSvc struct {
 	db        *gorm.DB
 	sched     *scheduler.Scheduler
 	approvals *ApprovalSvc // 取消待批审批单用
+	// credAudit 凭证 per-use 归因回调（凭证平面 P2；SetCredentialAudit 注入，可 nil）
+	credAudit func(sessionID, caseID, host string)
 }
 
 // NewSessionSvc 构造。
 func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalSvc) *SessionSvc {
 	return &SessionSvc{db: db, sched: sched, approvals: approvals}
 }
+
+// SetCredentialAudit 注入凭证使用归因回调：会话创建后按 host 命中凭证实例时留痕（可 nil）。
+func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string)) { s.credAudit = fn }
 
 func randChars(n int) string {
 	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789" // 31 字符（非 2 的幂）：拒绝采样消模偏差
@@ -103,6 +108,9 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host string) (*mo
 		return nil, err
 	}
 	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, false) // 用户侧留痕（时间线 + 下一轮历史）
+	if s.credAudit != nil {
+		s.credAudit(sess.SessionID, sess.CaseID, host) // 凭证 per-use 归因（凭证平面 P2）
+	}
 	return sess, nil
 }
 

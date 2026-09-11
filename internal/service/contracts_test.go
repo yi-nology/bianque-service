@@ -5,6 +5,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"git.enjoye.top/enjoydream/agentkit/pack"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -57,11 +59,11 @@ func regFor(t *testing.T, refs []agents.SkillRef, grants []agents.ToolGrant) *ag
 func TestLoadToolManifests(t *testing.T) {
 	fsys := contractFS()
 	fsys["k8s/mcp/broken.yaml"] = mf(":::不是 yaml")
-	if _, _, err := loadToolManifests(fsys); err == nil || !strings.Contains(err.Error(), "broken.yaml") {
+	if _, _, err := pack.LoadToolManifests(fsys); err == nil || !strings.Contains(err.Error(), "broken.yaml") {
 		t.Fatalf("坏清单应报错: %v", err)
 	}
 	delete(fsys, "k8s/mcp/broken.yaml")
-	ms, warns, err := loadToolManifests(fsys)
+	ms, warns, err := pack.LoadToolManifests(fsys)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -85,14 +87,14 @@ func TestLoadToolManifests(t *testing.T) {
 		t.Fatalf("缺同名冲突警告: %v", warns)
 	}
 	// 无 mcp 目录 = 无清单，合法。
-	if _, ws, err := loadToolManifests(fstest.MapFS{"k8s/pack.yaml": mf("api_version: 1\n")}); err != nil || len(ws) != 0 {
+	if _, ws, err := pack.LoadToolManifests(fstest.MapFS{"k8s/pack.yaml": mf("api_version: 1\n")}); err != nil || len(ws) != 0 {
 		t.Fatalf("空 FS 应合法: %v %v", err, ws)
 	}
 }
 
 // TestReconcileToolContracts 对账全警告级：allow 超集 / min_version 漂移 / conf 未配置 / 技能工具未声明。
 func TestReconcileToolContracts(t *testing.T) {
-	manifests, _, err := loadToolManifests(contractFS())
+	manifests, _, err := pack.LoadToolManifests(contractFS())
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -159,7 +161,7 @@ func TestValidatePackDeps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}
-	manifests, _, err := loadToolManifests(contractFS())
+	manifests, _, err := pack.LoadToolManifests(contractFS())
 	if err != nil {
 		t.Fatalf("manifests: %v", err)
 	}

@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"time"
 
+	"git.enjoye.top/enjoydream/agentkit/pack"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -37,7 +39,7 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 	if err != nil {
 		return nil, err
 	}
-	manifests, mWarns, err := loadToolManifests(fsys)
+	manifests, mWarns, err := pack.LoadToolManifests(fsys)
 	if err != nil {
 		return nil, err
 	}

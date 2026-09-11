@@ -9,9 +9,8 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"strings"
 
-	"gopkg.in/yaml.v3"
+	skill "git.enjoye.top/enjoydream/agentkit/skill"
 )
 
 //go:embed all:seed
@@ -40,39 +39,10 @@ type ToolGrant struct {
 	MinVersion string   `yaml:"min_version"` // Phase B：对 tool_manifest.version 的契约声明（警告级对账，非运行时探测）
 }
 
-// SkillRef 专家对技能的结构化引用（完整版规划 Phase A）。agent.yaml skills 列表元素
-// 兼容两种形态：裸串（=仅名字，无约束）与 {name, version, optional} 映射。
-// version 是 semver 区间表达式（">=1.0.0 <2.0.0"，空格=AND）；缺省=任意。
-type SkillRef struct {
-	Name     string `yaml:"name"`
-	Version  string `yaml:"version"`  // semver 区间；空=不约束
-	Optional bool   `yaml:"optional"` // true=技能缺失时警告降级，不 fail
-}
-
-// UnmarshalYAML 兼容裸串与映射两种形态（yaml.v3）。
-func (r *SkillRef) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		var s string
-		if err := value.Decode(&s); err != nil {
-			return err
-		}
-		r.Name = strings.TrimSpace(s)
-		if r.Name == "" {
-			return fmt.Errorf("skills[] 裸串引用为空")
-		}
-		return nil
-	}
-	type plain SkillRef
-	var v plain
-	if err := value.Decode(&v); err != nil {
-		return err
-	}
-	if v.Name == "" {
-		return fmt.Errorf("skills[] 映射引用缺 name")
-	}
-	*r = SkillRef(v)
-	return nil
-}
+// SkillRef 专家对技能的结构化引用（完整版规划 Phase A）。已沉淀为 agentkit/skill.Decl
+// （v0.9.2，裸串与 {name,version,optional} 双形态兼容在其上）；alias 保持调用点零改动。
+// version 是 semver 区间表达式（"≥1.0.0 <2.0.0"，空格=AND）；缺省=任意。
+type SkillRef = skill.Decl
 
 // AgentDef 单个 agent 的声明式定义（延续 kyaiops frontmatter 心智）。
 type AgentDef struct {

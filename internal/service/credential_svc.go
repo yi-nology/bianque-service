@@ -82,6 +82,36 @@ func (s *CredentialSvc) SetStager(st *credentials.Stager) { s.stager = st }
 // SetPackRequires 注入包 requires_credentials 快照读取（used_by_packs 血缘；可省）。
 func (s *CredentialSvc) SetPackRequires(fn func() []agents.PackMeta) { s.packRequires = fn }
 
+// EmitUsed 会话级凭证使用归因（per-use 审计，spec §9.1 的 P2 扩展）：会话 host 命中
+// 凭证实例名且 enabled 时，随会话发布 credential_used（进 bq_event 带会话游标，凭证页
+// 审计轨迹可见；时间线对未知类型静默）。局限：会话级归因（一次会话=一次运维接入），
+// 工具调用级回传需 ask-ops 扩展，暂缺。
+func (s *CredentialSvc) EmitUsed(sessionID, caseID, host string) {
+	if s.bus == nil {
+		return
+	}
+	row, err := s.store.Get(context.Background(), host)
+	if err != nil || !row.Enabled {
+		return // 无同名凭证/已禁用：静默（localhost 等常规路径零开销）
+	}
+	payload, _ := logredact.RedactValue(map[string]any{
+		"name": row.Name, "type": row.Type, "host": host,
+	}).(map[string]any)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ev := model.Event{
+		SessionID: sessionID, CaseID: caseID, Type: eventbus.EventCredentialUsed, Level: "info",
+		Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
+	}
+	if err := repo.InsertEvent(ctx, s.db, &ev); err != nil {
+		return
+	}
+	s.bus.Broadcast(eventbus.Event{
+		ID: ev.ID, SessionID: sessionID, CaseID: caseID, Type: ev.Type,
+		Level: ev.Level, Payload: payload, OccurredAt: ev.CreatedAt,
+	})
+}
+
 // usedByPacks 哪些领域包 requires_credentials 引用了该凭证类型。
 func (s *CredentialSvc) usedByPacks(typ string) []string {
 	if s.packRequires == nil {

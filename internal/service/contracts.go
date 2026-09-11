@@ -1,104 +1,29 @@
 // 三平面契约对账（完整版规划 Phase A/B/D，spec 2026-09-10-expert-skill-mcp-full-plan）：
 //   - tool_manifest：MCP 工具面的契约事实源（conf 仍是装配事实源）——可选声明，无清单=现状；
-//     同名规则：包清单整文件替换 _shared 基线；包间同名 → 警告 + 包名字典序第一生效；
+//     加载规则已沉淀 agentkit/pack.LoadToolManifests（v0.9.2：_shared 基线/整文件覆盖/字典序冲突）；
 //   - 对账全部警告级（纸面契约记录不打挂 reload，与「真实装配缺失仅警告」轻重对齐）；
 //   - 技能版本区间：文件基座显式声明才校验（挂摘覆盖整专家跳过——挂摘优先的彻底化）；
+//     区间求解已沉淀 agentkit/skill.VersionInRange；
 //   - pack.depends_on：环境前提（skills 悬空/区间不满足=失败；mcp 未配置/版本不满足=警告）。
 //
-// 分层注记：区间/对账都在 service 层——agents 包不依赖 skills 包（构建耦合铁律），
-// 这里同时持有 Registry、技能库、manifest 与 conf，是唯一能交叉验证的位置。
+// 分层注记：对账逻辑留在 service 层——这里同时持有 Registry、技能库、manifest 与 conf，
+// 是唯一能交叉验证的位置；agents 包不依赖技能库实例（构建耦合铁律）。
 package service
 
 import (
 	"fmt"
-	"io/fs"
-	"path"
 	"sort"
 	"strings"
 
+	"git.enjoye.top/enjoydream/agentkit/pack"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
-	"gopkg.in/yaml.v3"
 )
 
-// ManifestTool 清单声明的单工具（契约面；desc 仅供人读）。
-type ManifestTool struct {
-	Name string `yaml:"name" json:"name"`
-	Desc string `yaml:"desc" json:"desc,omitempty"`
-}
-
-// ToolManifest MCP server 工具面契约清单（<dir>/mcp/<server>.yaml）。
-type ToolManifest struct {
-	Server      string         `yaml:"-" json:"-"` // 文件名（<server>.yaml），加载期填
-	Name        string         `yaml:"name" json:"name"`
-	Version     string         `yaml:"version" json:"version,omitempty"`
-	Description string         `yaml:"description" json:"description,omitempty"`
-	Tools       []ManifestTool `yaml:"tools" json:"tools"`
-	From        string         `yaml:"-" json:"from,omitempty"` // 生效来源（"_shared" 或包名；同名词冲突提示用）
-}
-
-// loadToolManifests 扫描 experts FS 的契约清单：_shared/mcp/*.yaml 基线 + 各包 mcp/*.yaml
-// 覆盖。返回 server→manifest 与警告；目录不存在=无清单（合法，恒返回非 nil map）。
-func loadToolManifests(fsys fs.FS) (map[string]*ToolManifest, []string, error) {
-	out := map[string]*ToolManifest{}
-	var warns []string
-	parse := func(dir, owner string) error {
-		sub, err := fs.ReadDir(fsys, dir)
-		if err != nil {
-			return nil // 目录不存在=无清单，合法
-		}
-		for _, f := range sub {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".yaml") {
-				continue
-			}
-			server := strings.TrimSuffix(f.Name(), ".yaml")
-			raw, err := fs.ReadFile(fsys, path.Join(dir, f.Name()))
-			if err != nil {
-				return fmt.Errorf("%s/%s: %w", dir, f.Name(), err)
-			}
-			var m ToolManifest
-			if err := yaml.Unmarshal(raw, &m); err != nil {
-				return fmt.Errorf("%s/%s 解析: %w", dir, f.Name(), err)
-			}
-			m.Server, m.From = server, owner
-			if prev, dup := out[server]; dup {
-				if prev.From == "_shared" {
-					// 包覆盖 _shared 基线：合法整文件替换。
-					out[server] = &m
-					continue
-				}
-				// 包间同名冲突：警告 + 字典序第一生效（迭代按字典序，先到先得）。
-				warns = append(warns, fmt.Sprintf("tool_manifest %q 在 %s 与 %s 同名冲突，按包名字典序 %s 生效",
-					server, prev.From, owner, prev.From))
-				continue
-			}
-			out[server] = &m
-		}
-		return nil
-	}
-	// _shared 基线先入；包按字典序覆盖（与 LoadExperts 的确定性排序契约一致）。
-	if err := parse(path.Join("_shared", "mcp"), "_shared"); err != nil {
-		return nil, nil, err
-	}
-	dirs, err := fs.ReadDir(fsys, ".")
-	if err != nil {
-		return nil, nil, err
-	}
-	var packs []string
-	for _, d := range dirs {
-		if d.IsDir() && !strings.HasPrefix(d.Name(), "_") {
-			packs = append(packs, d.Name())
-		}
-	}
-	sort.Strings(packs)
-	for _, pack := range packs {
-		if err := parse(path.Join(pack, "mcp"), pack); err != nil {
-			return nil, nil, err
-		}
-	}
-	return out, warns, nil
-}
+// ToolManifest MCP 工具面契约清单（沉淀注记 2026-09-11）：类型与加载规则
+// 单一源在 agentkit/pack，此别名保持既有调用点签名不变。
+type ToolManifest = pack.ToolManifest
 
 // reconcileToolContracts 清单对账（全警告级）：
 //   - manifest 存在但 conf 未配置 → 警告（包可装、能力降级）；
@@ -112,14 +37,6 @@ func reconcileToolContracts(reg *agents.Registry, lib *skills.Library,
 		if _, ok := conf[server]; !ok {
 			warns = append(warns, fmt.Sprintf("tool_manifest %q 存在但 mcp.servers 未配置（包可装、能力降级）", server))
 		}
-	}
-	manifestHas := func(m *ToolManifest, tool string) bool {
-		for _, t := range m.Tools {
-			if t.Name == tool {
-				return true
-			}
-		}
-		return false
 	}
 	versionWarn := func(ctx, server, min, mv string) {
 		ok, err := skills.VersionInRange(mv, min)
@@ -138,7 +55,7 @@ func reconcileToolContracts(reg *agents.Registry, lib *skills.Library,
 				continue // 无清单=现状（授予反查推导），不对账
 			}
 			for _, t := range g.Allow {
-				if !manifestHas(m, t) {
+				if !m.Has(t) {
 					warns = append(warns, fmt.Sprintf("%s: tools.allow 引用 %q/%s 未在 tool_manifest 声明", slug, g.Server, t))
 				}
 			}
@@ -156,7 +73,7 @@ func reconcileToolContracts(reg *agents.Registry, lib *skills.Library,
 					continue
 				}
 				for _, t := range dep.Tools {
-					if !manifestHas(m, t) {
+					if !m.Has(t) {
 						warns = append(warns, fmt.Sprintf("技能 %s: requires_mcp 工具 %q/%s 未在 tool_manifest 声明", n, dep.Server, t))
 					}
 				}

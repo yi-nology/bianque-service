@@ -148,6 +148,20 @@ func (s *Store) SetEnabled(ctx context.Context, name string, enabled bool) (*mod
 	return row, nil
 }
 
+// UpdateTestResult 落最近一次测试结论（svc.Test 专用；不触发审计——事件由 svc 发）。
+func (s *Store) UpdateTestResult(ctx context.Context, name string, at *time.Time, ok *bool, reason string) (*model.Credential, error) {
+	row, err := s.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	row.LastTestAt, row.LastTestOK, row.LastTestReason = at, ok, reason
+	row.UpdatedAt = time.Now()
+	if err := s.db.WithContext(ctx).Save(row).Error; err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
 // DecryptFields 解密字段集（Stager 与 Update 合并逻辑共用；解密失败带实例名上抛）。
 func (s *Store) DecryptFields(ctx context.Context, row *model.Credential) (map[string]string, error) {
 	pt, err := s.key.Open(row.Name, row.Type, row.PayloadEnc)

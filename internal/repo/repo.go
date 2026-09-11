@@ -400,6 +400,21 @@ func ListEventsByType(ctx context.Context, db *gorm.DB, sessionID, typ string, l
 	return out, nil
 }
 
+// ListAuditEvents 系统级审计分页查询（type 前缀过滤；id 倒序=时间倒序，limit≤200 缺省 50）。
+// 凭证平面审计轨迹页与后续系统审计端点共用（spec 2026-09-11 §10）。
+func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit, offset int) ([]model.Event, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := db.WithContext(ctx).Model(&model.Event{})
+	if typePrefix != "" {
+		q = q.Where("type LIKE ?", typePrefix+"%")
+	}
+	var out []model.Event
+	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, err
+}
+
 // ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
 // SELECT created 且未认领/本副本认领 的会话 → 条件 UPDATE 打 owner 标记。
 // 方言中立：先 SELECT 后逐行条件 UPDATE（SQLite/PG 同语义），HandleTask 的

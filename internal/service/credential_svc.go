@@ -1,0 +1,350 @@
+// CredentialSvc 凭证平面 API 服务层（spec 2026-09-11 §8/§9/§10）：CRUD/启停/测试/审计查询
+// 的薄壳——存储与加密在 internal/credentials，本层补审计 emit、测试执行与 API 形态组装。
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/logredact"
+	model "git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/cloudwego/eino/components/tool"
+	"gorm.io/gorm"
+)
+
+// testTimeout 单次连通性测试超时（与 HostSvc.Probe 同档：TCP 5s + ssh 10s 留信封开销）。
+const testTimeout = 15 * time.Second
+
+// TypeMeta 类型名册条目（控制台动态表单的数据源）。
+type TypeMeta struct {
+	Name     string                 `json:"name"`
+	Title    string                 `json:"title"`
+	Maturity string                 `json:"maturity"`
+	Fields   []credentials.FieldDef `json:"fields"`
+	Testable bool                   `json:"testable"`
+}
+
+// CredentialRow 凭证实例的 API 形态（永不携带明文；Masked 已解析）。
+type CredentialRow struct {
+	Name           string            `json:"name"`
+	Type           string            `json:"type"`
+	Enabled        bool              `json:"enabled"`
+	Masked         map[string]string `json:"masked"`
+	Labels         []string          `json:"labels"`
+	LastTestAt     *time.Time        `json:"last_test_at"`
+	LastTestOK     *bool             `json:"last_test_ok"`
+	LastTestReason string            `json:"last_test_reason"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	StagedServers  []string          `json:"staged_servers"` // 当前装载该凭证的运行中 server
+}
+
+// TestResult 连通性测试结论：Supported=false 表示类型未声明测试；设施不可用 ≠ 凭证坏（spec §8）。
+type TestResult struct {
+	Supported bool   `json:"supported"`
+	OK        bool   `json:"ok"`
+	Reason    string `json:"reason"`
+	LatencyMS int64  `json:"latency_ms"`
+}
+
+// CredentialSvc 依赖：db/bus 与其他 svc 同源；pool 供测试执行（可 nil——降级路径）。
+type CredentialSvc struct {
+	db     *gorm.DB
+	bus    *eventbus.Bus
+	reg    *credentials.Registry
+	store  *credentials.Store
+	key    *credentials.MasterKey
+	pool   *agentkitmcp.Pool
+	stager *credentials.Stager
+}
+
+// NewCredentialSvc 装配（pool 可为 nil：MCP 关闭部署下测试走不可用降级）。
+func NewCredentialSvc(db *gorm.DB, bus *eventbus.Bus, reg *credentials.Registry,
+	store *credentials.Store, key *credentials.MasterKey, pool *agentkitmcp.Pool) *CredentialSvc {
+	return &CredentialSvc{db: db, bus: bus, reg: reg, store: store, key: key, pool: pool}
+}
+
+// SetStager 注入 staging 反查（删除提示 staged_servers；可省——单测场景）。
+func (s *CredentialSvc) SetStager(st *credentials.Stager) { s.stager = st }
+
+// Types 类型名册。
+func (s *CredentialSvc) Types(ctx context.Context) []TypeMeta {
+	out := []TypeMeta{}
+	for _, t := range s.reg.List() {
+		out = append(out, TypeMeta{
+			Name: t.Metadata.Name, Title: t.Metadata.Title, Maturity: t.Metadata.Maturity,
+			Fields: t.Spec.Fields, Testable: t.Testable(),
+		})
+	}
+	return out
+}
+
+// Create 录入并留痕。
+func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, operator string) (*CredentialRow, error) {
+	row, err := s.store.Create(ctx, typ, name, fields, labels)
+	if err != nil {
+		return nil, err
+	}
+	s.emit(eventbus.EventCredentialCreated, "info", map[string]any{"name": name, "type": typ, "operator": operator})
+	return s.toRow(ctx, row), nil
+}
+
+// Update 部分更新（secret 留空保留）并留痕。
+func (s *CredentialSvc) Update(ctx context.Context, name string, fields map[string]string, labels []string, operator string) (*CredentialRow, error) {
+	row, err := s.store.Update(ctx, name, fields, labels)
+	if err != nil {
+		return nil, err
+	}
+	changed := make([]string, 0, len(fields))
+	for k := range fields {
+		changed = append(changed, k)
+	}
+	s.emit(eventbus.EventCredentialUpdated, "info", map[string]any{
+		"name": name, "type": row.Type, "fields": changed, "operator": operator,
+	})
+	return s.toRow(ctx, row), nil
+}
+
+// Delete 删除并留痕（返回删除前装载该凭证的 server 清单，供前端提示）。
+func (s *CredentialSvc) Delete(ctx context.Context, name, operator string) ([]string, error) {
+	row, err := s.store.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	staged := s.stagedServers(name)
+	if err := s.store.Delete(ctx, name); err != nil {
+		return nil, err
+	}
+	s.emit(eventbus.EventCredentialDeleted, "info", map[string]any{
+		"name": name, "type": row.Type, "staged_servers": staged, "operator": operator,
+	})
+	return staged, nil
+}
+
+// SetEnabled 启停并留痕。
+func (s *CredentialSvc) SetEnabled(ctx context.Context, name string, enabled bool, operator string) (*CredentialRow, error) {
+	row, err := s.store.SetEnabled(ctx, name, enabled)
+	if err != nil {
+		return nil, err
+	}
+	s.emit(eventbus.EventCredentialToggled, "info", map[string]any{"name": name, "enabled": enabled, "operator": operator})
+	return s.toRow(ctx, row), nil
+}
+
+// List 实例名册。
+func (s *CredentialSvc) List(ctx context.Context) ([]CredentialRow, error) {
+	rows, err := s.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CredentialRow, 0, len(rows))
+	for i := range rows {
+		out = append(out, *s.toRow(ctx, &rows[i]))
+	}
+	return out, nil
+}
+
+// Audit 系统级审计分页（type 前缀过滤）。
+func (s *CredentialSvc) Audit(ctx context.Context, typePrefix string, limit, offset int) ([]model.Event, error) {
+	return repo.ListAuditEvents(ctx, s.db, typePrefix, limit, offset)
+}
+
+// Test 连通性测试（spec §8）：设施不可用 ≠ 凭证坏；类型未声明测试 → Supported=false 不落库。
+func (s *CredentialSvc) Test(ctx context.Context, name, operator string) (TestResult, error) {
+	row, err := s.store.Get(ctx, name)
+	if err != nil {
+		return TestResult{}, err
+	}
+	t, ok := s.reg.Get(row.Type)
+	if !ok {
+		return TestResult{}, fmt.Errorf("凭证 %s 的类型 %q 未注册", name, row.Type)
+	}
+	if !t.Testable() {
+		return TestResult{Supported: false}, nil
+	}
+	res := s.runTest(ctx, row, t)
+	// 结果落 last_test_* + 留痕（设施不可用同样留痕——运维需要知道“为什么测不了”）
+	now := time.Now()
+	okb := res.OK
+	if _, uerr := s.store.UpdateTestResult(ctx, name, &now, &okb, res.Reason); uerr != nil {
+		return res, uerr
+	}
+	s.emit(eventbus.EventCredentialTested, "info", map[string]any{
+		"name": name, "ok": res.OK, "reason": res.Reason, "latency_ms": res.LatencyMS, "operator": operator,
+	})
+	return res, nil
+}
+
+// runTest 经既有 Pool 调测试工具（照 HostSvc.Probe 范式；pool nil/建连失败/工具缺失全部降级）。
+func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *credentials.CredentialType) TestResult {
+	ts := t.Spec.Test
+	if s.pool == nil {
+		return TestResult{Supported: true, Reason: "测试工具不可用: MCP 未装配"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	fields, err := s.store.DecryptFields(ctx, row)
+	if err != nil {
+		return TestResult{Supported: true, Reason: err.Error()}
+	}
+	tools, err := s.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: ts.Server, Allow: []string{ts.Tool}}})
+	if err != nil {
+		return TestResult{Supported: true, Reason: "测试服务不可用: " + err.Error()}
+	}
+	if len(tools) == 0 {
+		return TestResult{Supported: true, Reason: ts.Server + " 未启用或缺少 " + ts.Tool + " 工具"}
+	}
+	inv, ok := tools[0].(tool.InvokableTool)
+	if !ok {
+		return TestResult{Supported: true, Reason: ts.Tool + " 不可调用"}
+	}
+	args := map[string]string{}
+	for k, v := range ts.Args {
+		args[k] = credentials.Interpolate(v, row.Name, fields, "")
+	}
+	raw, err := marshalArgs(args)
+	if err != nil {
+		return TestResult{Supported: true, Reason: err.Error()}
+	}
+	start := time.Now()
+	out, err := inv.InvokableRun(ctx, raw)
+	res := TestResult{Supported: true, LatencyMS: time.Since(start).Milliseconds()}
+	if err != nil {
+		res.Reason = "测试调用失败: " + err.Error()
+		return res
+	}
+	inner, ok := unwrapMCPJSON(out)
+	if !ok {
+		res.Reason = "测试返回不可解析"
+		return res
+	}
+	if v, exist := inner[ts.SuccessPath]; exist && fmt.Sprint(v) == ts.SuccessValue {
+		res.OK = true
+		return res
+	}
+	res.Reason = "连通性未达标: " + summarize(inner)
+	return res
+}
+
+// EmitStaged MCP spawn 装载留痕（spec §9.1）：只记名字与键名，绝不记值。
+func (s *CredentialSvc) EmitStaged(server string, refs []string, staged *credentials.Staged) {
+	envKeys := make([]string, 0, len(staged.Env))
+	for _, e := range staged.Env {
+		if k, _, ok := strings.Cut(e, "="); ok {
+			envKeys = append(envKeys, k)
+		}
+	}
+	skipped := make([]map[string]string, 0, len(staged.Skipped))
+	for _, sk := range staged.Skipped {
+		skipped = append(skipped, map[string]string{"name": sk.Name, "reason": sk.Reason})
+	}
+	s.emit(eventbus.EventCredentialsStaged, "info", map[string]any{
+		"server": server, "refs": refs, "staged": staged.Staged,
+		"skipped": skipped, "env_keys": envKeys, "files": staged.Files,
+	})
+}
+
+// ── 内部 ──
+
+func (s *CredentialSvc) toRow(ctx context.Context, row *model.Credential) *CredentialRow {
+	out := &CredentialRow{
+		Name: row.Name, Type: row.Type, Enabled: row.Enabled,
+		Masked: s.store.MaskOf(row), Labels: parseLabels(row.Labels),
+		LastTestAt: row.LastTestAt, LastTestOK: row.LastTestOK, LastTestReason: row.LastTestReason,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+	out.StagedServers = s.stagedServers(row.Name)
+	return out
+}
+
+func (s *CredentialSvc) stagedServers(name string) []string {
+	if s.stager == nil {
+		return []string{}
+	}
+	return s.stager.StagedServers(name)
+}
+
+// emit 系统级审计事件：照 expert_svc.emit 三步（脱敏→同步落库→广播；落库败放弃广播）。
+func (s *CredentialSvc) emit(typ, level string, payload map[string]any) {
+	if s.bus == nil {
+		return
+	}
+	payload, _ = logredact.RedactValue(payload).(map[string]any)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	row := model.Event{
+		SessionID: "", CaseID: "", Type: typ, Level: level,
+		Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
+	}
+	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
+		return
+	}
+	s.bus.Broadcast(eventbus.Event{
+		ID: row.ID, SessionID: "", CaseID: "",
+		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+	})
+}
+
+// parseLabels Labels JSON []string 解析（坏数据容错为空表）。
+func parseLabels(raw string) []string {
+	out := []string{}
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+// unwrapMCPJSON MCP 信封双形态解析（content[0].text 内层 JSON / 直接内层）——与 parseProbeResult 同族。
+func unwrapMCPJSON(raw string) (map[string]any, bool) {
+	try := func(s string) (map[string]any, bool) {
+		m := map[string]any{}
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			return nil, false
+		}
+		if len(m) == 0 {
+			return nil, false
+		}
+		return m, true
+	}
+	if m, ok := try(raw); ok {
+		return m, true
+	}
+	var env struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err == nil {
+		for _, c := range env.Content {
+			if c.Text == "" {
+				continue
+			}
+			if m, ok := try(c.Text); ok {
+				return m, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// summarize 内层 JSON 的短摘要（测试失败原因）。
+func summarize(m map[string]any) string {
+	if b, err := json.Marshal(m); err == nil && len(b) <= 200 {
+		return string(b)
+	}
+	return fmt.Sprintf("%d 个字段", len(m))
+}
+
+// marshalArgs 测试工具入参序列化。
+func marshalArgs(args map[string]string) (string, error) {
+	b, err := json.Marshal(args)
+	if err != nil {
+		return "", fmt.Errorf("测试入参序列化失败: %w", err)
+	}
+	return string(b), nil
+}

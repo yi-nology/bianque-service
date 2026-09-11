@@ -149,6 +149,43 @@ func (s *Store) SetEnabled(ctx context.Context, name string, enabled bool) (*mod
 	return row, nil
 }
 
+// RotateMasterKey 全量换钥（spec §16 P2）：当前 key 解密 → newKey 重封。逐行推进，
+// 失败行计数跳过不中断（换钥是运维操作，部分失败要可见而非整体回滚——报告里给出计数）。
+func (s *Store) RotateMasterKey(ctx context.Context, newKey *MasterKey) (rotated, failed int, err error) {
+	rows, err := s.List(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	for i := range rows {
+		fields, derr := s.DecryptFields(ctx, &rows[i])
+		if derr != nil {
+			failed++
+			continue
+		}
+		enc, serr := s.sealWith(newKey, rows[i].Name, rows[i].Type, fields)
+		if serr != nil {
+			failed++
+			continue
+		}
+		if uerr := s.db.WithContext(ctx).Model(&model.Credential{}).Where("id = ?", rows[i].ID).
+			Update("payload_enc", enc).Error; uerr != nil {
+			failed++
+			continue
+		}
+		rotated++
+	}
+	return rotated, failed, nil
+}
+
+// sealWith 指定密钥重封（掩码视图与密钥无关，不动）。
+func (s *Store) sealWith(key *MasterKey, name, typ string, fields map[string]string) (string, error) {
+	pt, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	return key.Seal(name, typ, pt)
+}
+
 // UpdateTestResult 落最近一次测试结论（svc.Test 专用；不触发审计——事件由 svc 发）。
 func (s *Store) UpdateTestResult(ctx context.Context, name string, at *time.Time, ok *bool, reason string) (*model.Credential, error) {
 	row, err := s.Get(ctx, name)

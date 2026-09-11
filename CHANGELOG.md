@@ -3,6 +3,14 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-11 · 批次十：审计缺口修复 + 主密钥轮换
+
+### 修复
+- **[P1] 技能编辑零审计**：`SetSkillMode`/`SetSkillContent` 写回文件+reload 后不留痕（对比 expert_toggled/mcp_toggled 的既定模式）——补 `skill_updated` 事件（payload：name/kind=mode|content/mode 或 bytes/operator；handler 层提取 JWT operator）；e2e P8++ 断言 mode+content 两类留痕经 `/api/v1/audit?type_prefix=skill_updated` 可查。
+
+### Added
+- **主密钥轮换（P2）**：`Store.RotateMasterKey`（旧钥解→新钥重封，逐行推进失败行计数跳过可重跑收敛）+ `cmd/cred-rotate` CLI（`BQ_CREDENTIAL_KEY_NEW=<新钥> go run ./cmd/cred-rotate -env local`；换钥后主进程须配新钥重启）。单测含换后旧钥不可解断言；冒烟：密文变更+新钥起实例掩码正常。
+
 ## [Phase③] - 2026-09-11 · 批次九：凭证平面（方案 B）
 
 背景：继专家/技能/MCP 之后的第四平面——凭证。类型声明式外置（YAML schema）+ 内建引擎（方案 B，用户拍板）；设计稿：`docs/superpowers/specs/2026-09-11-credential-plane-design.md`（ed17a02）；实施计划：`docs/superpowers/plans/2026-09-11-credential-plane.md`。

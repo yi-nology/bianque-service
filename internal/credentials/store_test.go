@@ -122,3 +122,32 @@ func TestStoreListOrdered(t *testing.T) {
 		t.Fatalf("列表应按名升序: %v", rows)
 	}
 }
+
+// TestRotateMasterKey 换钥：旧钥解密、新钥重封；换后旧钥不可解（spec §16 P2）。
+func TestRotateMasterKey(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	for _, n := range []string{"a", "b"} {
+		if _, err := s.Create(ctx, "ssh", n, map[string]string{"address": "h", "username": "u", "private_key": "K" + n}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newKey, err := LoadMasterKey(strings.Repeat("cd", 32), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, failed, err := s.RotateMasterKey(ctx, newKey)
+	if err != nil || rotated != 2 || failed != 0 {
+		t.Fatalf("rotate: %d/%d %v", rotated, failed, err)
+	}
+	// 新钥可解
+	row, _ := s.Get(ctx, "a")
+	fields, err := (&Store{db: s.db, key: newKey, reg: s.reg}).DecryptFields(ctx, row)
+	if err != nil || fields["private_key"] != "Ka" {
+		t.Fatalf("新钥应可解: %v %v", fields, err)
+	}
+	// 旧钥不可解（AAD/密文均变）
+	if _, err := s.DecryptFields(ctx, row); err == nil {
+		t.Fatal("换钥后旧钥不应解开")
+	}
+}

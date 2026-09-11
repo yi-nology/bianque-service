@@ -399,6 +399,305 @@ cp "$ROOT/internal/agents/seed/os-basics/skills/security-ssh-attack/SKILL.md" ex
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 
+# P9 技能解耦契约（version/maturity/requires_mcp 血缘 + 弃用窗口）
+# 依赖 seed 技能元数据；正文已从 seed 恢复
+say "P9 技能解耦契约"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+python3 - "$BASE" <<'PY' && pass "P9 skills 血缘字段（version/maturity/requires_mcp）" || fail "P9 skills 血缘字段缺失"
+import json,sys,urllib.request
+base=sys.argv[1]
+d=json.load(urllib.request.urlopen(base+"/api/v1/skills"))
+skills={s["name"]:s for s in d["data"]["skills"]}
+s=skills["security-ssh-attack"]
+assert s.get("version")=="1.0.0" and s.get("maturity")=="stable", s
+assert any(x.get("server")=="security-assistant" for x in (s.get("requires_mcp") or [])), s
+sop=skills["diagnosis-sop"]
+assert sop.get("maturity")=="frozen", sop
+PY
+python3 - "$BASE" <<'PY' && pass "P9 experts 技能解析带 version/maturity" || fail "P9 experts 技能解析"
+import json,sys,urllib.request
+base=sys.argv[1]
+d=json.load(urllib.request.urlopen(base+"/api/v1/experts"))
+sec={e["slug"]:e for e in d["data"]["experts"]}["specialists/security-assistant"]
+skills=sec.get("skills") or []
+assert skills and any(s.get("maturity")=="stable" for s in skills), skills
+PY
+python3 - "$BASE" <<'PY' && pass "P9 mcp used_by_skills 反查" || fail "P9 mcp used_by_skills"
+import json,sys,urllib.request
+base=sys.argv[1]
+d=json.load(urllib.request.urlopen(base+"/api/v1/mcp"))
+r={x["name"]:x for x in d["data"]["servers"]}["security-assistant"]
+assert "security-ssh-attack" in (r.get("used_by_skills") or []), r
+PY
+# 弃用过期仍被引用 → reload 400（备份→改→验→还原）
+cp experts/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill.bak
+python3 - <<'PY'
+from pathlib import Path
+p=Path("experts/os-basics/skills/security-ssh-attack/SKILL.md")
+t=p.read_text().replace("maturity: stable","maturity: deprecated\ndeprecated:\n  remove_after: 2020-01-01")
+p.write_text(t)
+PY
+CODED=$(curl -s -m 10 -o /tmp/e2e-reload-dep.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+{ [ "$CODED" = "400" ] && grep -q '弃用窗口' /tmp/e2e-reload-dep.json; } && pass "P9 过期弃用仍被引用 → reload 400" || fail "P9 过期弃用应 400（实际 ${CODED}）"
+# 先还原弃用夹具：过期技能在库时 reload 恒 400，后面的警告场景需要干净基线
+cp /tmp/e2e-ssh-skill.bak experts/os-basics/skills/security-ssh-attack/SKILL.md
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+# 未配置 requires_mcp server → 警告不挡加载
+mkdir -p experts/os-basics/skills/e2e-mcp-warn
+cat > experts/os-basics/skills/e2e-mcp-warn/SKILL.md <<'YAML'
+---
+name: e2e-mcp-warn
+description: e2e 用：依赖未配置 MCP
+mode: on_demand
+version: 0.0.1
+maturity: experimental
+requires_mcp:
+  - server: e2e-ghost-server
+    tools: [noop]
+---
+e2e warn body
+YAML
+python3 - "$BASE" <<'PY' && pass "P9 未配置 requires_mcp → 警告" || fail "P9 requires_mcp 警告缺失"
+import json,sys,urllib.request
+base=sys.argv[1]
+req=urllib.request.Request(base+"/api/v1/experts/reload", data=b"{}", headers={"Content-Type":"application/json"})
+d=json.load(urllib.request.urlopen(req))
+ws=d.get("data",{}).get("warnings") or []
+assert d.get("code")==0, d
+assert any("e2e-ghost-server" in w for w in ws), ws
+PY
+rm -rf experts/os-basics/skills/e2e-mcp-warn
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+pass "P9 弃用/警告夹具清理完成"
+
+# ── P10 三平面完整版契约（spec 2026-09-10-expert-skill-mcp-full-plan Phase A/B/C/D）──
+# 夹具目标：specialists/security-assistant（agent.yaml skills/tools）+ security-ssh-attack（1.0.0 stable）
+say "P10 完整版契约（版本区间/manifest/impact 血缘/包依赖）"
+# P10-A1 版本区间硬约束：无挂摘 → reload 400（带期望/实际）
+cp experts/os-basics/security-assistant/agent.yaml /tmp/e2e-sec-agent.bak
+python3 - <<'PY'
+from pathlib import Path
+p=Path("experts/os-basics/security-assistant/agent.yaml")
+t=p.read_text().replace("skills:\n- security-ssh-attack\n",'skills:\n- name: security-ssh-attack\n  version: ">=99.0.0"\n',1)
+p.write_text(t)
+PY
+CODEA=$(curl -s -m 10 -o /tmp/e2e-reload-range.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+{ [ "$CODEA" = "400" ] && grep -q '不满足声明区间' /tmp/e2e-reload-range.json; } && pass "P10-A1 版本区间不满足 → reload 400" || fail "P10-A1 应 400（实际 ${CODEA}）"
+# P10-A2 挂摘覆盖豁免：同一违规区间下设挂摘 → reload 200（挂摘优先，版本约束未校验）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"specialists/security-assistant","skills":["security-ssh-attack","security-process-detection","security-root-login-detection","security-sudo-detection"]}' > /dev/null
+CODEA2=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+[ "$CODEA2" = "200" ] && pass "P10-A2 挂摘覆盖豁免区间校验 → reload 200" || fail "P10-A2 应 200（实际 ${CODEA2}）"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"specialists/security-assistant","reset":true}' > /dev/null
+cp /tmp/e2e-sec-agent.bak experts/os-basics/security-assistant/agent.yaml
+# P10-A3 optional 技能缺失 → 警告 + 有效集剔除（reload 200）
+python3 - <<'PY'
+from pathlib import Path
+p=Path("experts/os-basics/security-assistant/agent.yaml")
+t=p.read_text().replace("skills:\n- security-ssh-attack\n",'skills:\n- security-ssh-attack\n- name: e2e-ghost-skill\n  optional: true\n',1)
+p.write_text(t)
+PY
+python3 - "$BASE" <<'PY' && pass "P10-A3 optional 缺失 → 警告+剔除" || fail "P10-A3 optional 语义缺失"
+import json,sys,urllib.request
+base=sys.argv[1]
+req=urllib.request.Request(base+"/api/v1/experts/reload", data=b"{}", headers={"Content-Type":"application/json"})
+d=json.load(urllib.request.urlopen(req))
+assert d.get("code")==0, d
+assert any("optional 技能" in w and "e2e-ghost-skill" in w for w in (d["data"].get("warnings") or [])), d["data"]
+d2=json.load(urllib.request.urlopen(base+"/api/v1/experts"))
+sec={e["slug"]:e for e in d2["data"]["experts"]}["specialists/security-assistant"]
+assert "e2e-ghost-skill" not in (sec.get("file_skills") or []), sec
+PY
+cp /tmp/e2e-sec-agent.bak experts/os-basics/security-assistant/agent.yaml
+# P10-B tool_manifest 对账（全警告级）：allow 超集 + min_version 漂移
+mkdir -p experts/_shared/mcp
+cat > experts/_shared/mcp/security-assistant.yaml <<'YAML'
+name: security-assistant
+version: 0.0.1
+description: e2e 夹具：残缺契约清单
+tools:
+  - name: security_inspection
+    desc: 只声明一个工具
+YAML
+python3 - <<'PY'
+from pathlib import Path
+p=Path("experts/os-basics/security-assistant/agent.yaml")
+t=p.read_text().replace("- server: security-assistant\n  allow:\n","- server: security-assistant\n  min_version: \"99.0.0\"\n  allow:\n",1)
+p.write_text(t)
+PY
+python3 - "$BASE" <<'PY' && pass "P10-B manifest 对账 → allow 超集+min_version 警告" || fail "P10-B 对账警告缺失"
+import json,sys,urllib.request
+base=sys.argv[1]
+req=urllib.request.Request(base+"/api/v1/experts/reload", data=b"{}", headers={"Content-Type":"application/json"})
+d=json.load(urllib.request.urlopen(req))
+assert d.get("code")==0, d
+ws=d["data"].get("warnings") or []
+assert any("未在 tool_manifest 声明" in w for w in ws), ws
+assert any('min_version "99.0.0" > tool_manifest' in w for w in ws), ws
+d2=json.load(urllib.request.urlopen(base+"/api/v1/mcp"))
+m={x["name"]:x for x in d2["data"]["servers"]}["security-assistant"]
+assert m.get("manifest_version")=="0.0.1", m
+assert (m.get("declared_tools") or [])==["security_inspection"], m
+assert any(t!="security_inspection" for t in (m.get("undeclared_tools") or [])), m
+PY
+rm -rf experts/_shared/mcp
+cp /tmp/e2e-sec-agent.bak experts/os-basics/security-assistant/agent.yaml
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+# P10-C impact diff + lineage 端点：技能升版 → impact 结构化可见；焦点查询邻接正确
+cp experts/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill2.bak
+python3 - <<'PY'
+from pathlib import Path
+p=Path("experts/os-basics/skills/security-ssh-attack/SKILL.md")
+p.write_text(p.read_text().replace("version: 1.0.0","version: 1.0.1",1))
+PY
+python3 - "$BASE" <<'PY' && pass "P10-C1 reload impact 结构化（版本跃迁带 used_by）" || fail "P10-C1 impact 缺失"
+import json,sys,urllib.request
+base=sys.argv[1]
+req=urllib.request.Request(base+"/api/v1/experts/reload", data=b"{}", headers={"Content-Type":"application/json"})
+d=json.load(urllib.request.urlopen(req))
+assert d.get("code")==0, d
+hits=[i for i in (d["data"].get("impact") or []) if i.get("type")=="skill_version_changed" and i.get("skill")=="security-ssh-attack"]
+assert hits and hits[0]["from"]=="1.0.0" and hits[0]["to"]=="1.0.1", d["data"]
+assert "specialists/security-assistant" in (hits[0].get("used_by") or []), hits
+PY
+python3 - "$BASE" <<'PY' && pass "P10-C2 lineage 焦点查询（技能/服务端邻接 + 未知 404）" || fail "P10-C2 lineage 异常"
+import json,sys,urllib.request,urllib.error
+base=sys.argv[1]
+d=json.load(urllib.request.urlopen(base+"/api/v1/lineage?focus=security-ssh-attack"))
+data=d["data"]
+assert data["focus"]=={"kind":"skill","name":"security-ssh-attack"}, data
+assert any(n=={"kind":"expert","name":"specialists/security-assistant"} for n in data["nodes"]), data
+assert data["edges"], data
+d2=json.load(urllib.request.urlopen(base+"/api/v1/lineage?focus=security-assistant&depth=1"))
+nodes={(n["kind"],n["name"]) for n in d2["data"]["nodes"]}
+assert ("skill","security-ssh-attack") in nodes, d2["data"]
+try:
+    urllib.request.urlopen(base+"/api/v1/lineage?focus=no-such-thing")
+    raise AssertionError("未知焦点应 404")
+except urllib.error.HTTPError as e:
+    assert e.code==404, e.code
+PY
+cp /tmp/e2e-ssh-skill2.bak experts/os-basics/skills/security-ssh-attack/SKILL.md
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+# P10-D pack.depends_on：悬空/区间不满足 → 400；mcp 未配置 → 警告
+cp experts/os-basics/pack.yaml /tmp/e2e-pack.bak
+printf 'depends_on:\n  skills:\n    - name: diagnosis-sop\n      version: ">=99.0.0"\n' >> experts/os-basics/pack.yaml
+CODED2=$(curl -s -m 10 -o /tmp/e2e-reload-dep2.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
+{ [ "$CODED2" = "400" ] && grep -q 'depends_on' /tmp/e2e-reload-dep2.json; } && pass "P10-D1 depends_on 区间不满足 → reload 400" || fail "P10-D1 应 400（实际 ${CODED2}）"
+cp /tmp/e2e-pack.bak experts/os-basics/pack.yaml
+printf 'depends_on:\n  skills:\n    - diagnosis-sop\n  mcp:\n    - name: e2e-ghost-server\n' >> experts/os-basics/pack.yaml
+python3 - "$BASE" <<'PY' && pass "P10-D2 depends_on mcp 未配置 → 警告" || fail "P10-D2 警告缺失"
+import json,sys,urllib.request
+base=sys.argv[1]
+req=urllib.request.Request(base+"/api/v1/experts/reload", data=b"{}", headers={"Content-Type":"application/json"})
+d=json.load(urllib.request.urlopen(req))
+assert d.get("code")==0, d
+assert any('depends_on mcp "e2e-ghost-server" 未在 mcp.servers 配置' in w for w in (d["data"].get("warnings") or [])), d["data"]
+PY
+cp /tmp/e2e-pack.bak experts/os-basics/pack.yaml
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
+pass "P10 夹具清理完成"
+
+# ── P11 作者工具链（完整版规划 Phase F）：pack-lint 与 reload 同一矩阵，本地/CI 可跑 ──
+say "P11 作者工具链（pack-lint）"
+go build -o bin/pack-lint ./cmd/pack-lint || fail "P11 pack-lint 构建失败"
+if ./bin/pack-lint -dir experts > /tmp/e2e-lint.out 2>&1; then
+  pass "P11 pack-lint 正例通过（$(grep -o '[0-9]* 专家' /tmp/e2e-lint.out | head -1)）"
+else
+  fail "P11 pack-lint 应通过: $(head -2 /tmp/e2e-lint.out)"
+fi
+cp experts/os-basics/pack.yaml /tmp/e2e-pack2.bak
+printf 'depends_on:\n  skills:\n    - name: e2e-ghost-dep\n' >> experts/os-basics/pack.yaml
+if ./bin/pack-lint -dir experts > /tmp/e2e-lint2.out 2>&1; then
+  fail "P11 pack-lint 悬空 depends_on 应失败"
+else
+  grep -q 'e2e-ghost-dep' /tmp/e2e-lint2.out && pass "P11 pack-lint 悬空依赖 → 非零退出+定位" || fail "P11 负例输出未定位到依赖: $(head -2 /tmp/e2e-lint2.out)"
+fi
+cp /tmp/e2e-pack2.bak experts/os-basics/pack.yaml
+
+
+# ── C 凭证平面（spec 2026-09-11-credential-plane-design；P12-P19）──
+say "凭证平面 P12-P19"
+
+cred_events() { sqlite3 "$ROOT/data/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE type LIKE 'credential_%' AND $1"; }
+
+# P12 类型名册（ssh testable / kubeconfig 非 testable / ssh 含 via 字段）
+CT=$(curl -s -m 5 "$BASE/api/v1/credential-types" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ts={t['name']:t for t in d['types']}
+via=[f['name'] for f in ts.get('ssh',{}).get('fields',[]) if f['kind']=='credential_ref']
+print('OK' if ('ssh' in ts and 'kubeconfig' in ts and ts.get('ssh',{}).get('testable') and not ts.get('kubeconfig',{}).get('testable') and via==['via']) else 'BAD')" 2>/dev/null)
+[ "$CT" = "OK" ] && pass "P12 类型名册（ssh/kubeconfig/testable/via）" || fail "P12 类型名册异常: $CT"
+
+# P13 创建 + 指纹掩码 + 明文不回传 + 重名 409 + 未知类型 400
+CRED_PAYLOAD=$(python3 -c "
+import json
+pem='-----BEGIN TEST PRIVATE KEY-----\nMIIEpAIBAAK\n-----END TEST PRIVATE KEY-----\n'
+print(json.dumps({'name':'kylin-39','type':'ssh','fields':{'address':'10.1.1.39','username':'ops','private_key':pem},'labels':['lab']}))")
+CR=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d "$CRED_PAYLOAD")
+echo "$CR" | grep -q 'SHA256:' && pass "P13 创建+私钥指纹掩码" || fail "P13 创建异常: $CR"
+echo "$CR" | grep -q MIIEpA && fail "P13 响应泄露明文!" || pass "P13 明文不回传"
+[ "$(echo "$CR" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['labels'][0])" 2>/dev/null)" = "lab" ] && pass "P13 labels 回读" || fail "P13 labels 异常: $CR"
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"kylin-39","type":"ssh","fields":{"address":"x","username":"y"}}')
+[ "$CODE" = "409" ] && pass "P13 重名 409" || fail "P13 应 409: $CODE"
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"m1","type":"mysql","fields":{}}')
+[ "$CODE" = "400" ] && pass "P13 未知类型 400" || fail "P13 应 400: $CODE"
+
+# P14 update：改 username、私钥留空保留
+UP=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/update" -d '{"name":"kylin-39","fields":{"username":"ops2","private_key":""}}')
+UPT=$(echo "$UP" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['masked'].get('private_key',''))" 2>/dev/null)
+echo "$UPT" | grep -q "SHA256:" && pass "P14 secret 留空保留（掩码不变）" || fail "P14 私钥应保留: $UP"
+FIELDS=$(sqlite3 "$ROOT/data/bianque.db" "SELECT payload FROM bq_event WHERE type='credential_updated' ORDER BY id DESC LIMIT 1")
+echo "$FIELDS" | grep -q '\"username\"' && pass "P14 credential_updated 留痕字段清单" || fail "P14 updated 事件异常: $FIELDS"
+
+# P15 测试：ask-ops 在 e2e 已装配；kylin-39 非真实可达目标 → ok=false + 事件落库
+TESTR=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"kylin-39"}')
+echo "$TESTR" | grep -q '"supported":true' && echo "$TESTR" | grep -q '"ok":false' && pass "P15 ssh 测试执行（不可达如实失败）" || fail "P15 测试异常: $TESTR"
+[ "$(cred_events "type='credential_tested'")" -ge 1 ] && pass "P15 credential_tested 事件" || fail "P15 tested 事件缺失"
+KC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"prod-cluster","type":"kubeconfig","fields":{"kubeconfig":"apiVersion: v1\n"}}' > /dev/null; curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"prod-cluster"}')
+echo "$KC" | grep -q '"supported":false' && pass "P15 kubeconfig 不支持测试（supported=false）" || fail "P15 kubeconfig 测试语义异常: $KC"
+
+# P16 启停双事件
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/enabled" -d '{"name":"kylin-39","enabled":false}' > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/enabled" -d '{"name":"kylin-39","enabled":true}' > /dev/null
+[ "$(cred_events "type='credential_toggled'")" = "2" ] && pass "P16 credential_toggled 双事件" || fail "P16 toggled 事件数异常: $(cred_events "type='credential_toggled'")"
+
+# P18 staging 产物（保数据重启——不经 start_bianque 的 rm -rf）：conf 已绑 credentials:[ssh:*]
+# 先禁用 kylin-39 → 重启 → 跳过留痕；再启用 → 重启 → 物化
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/enabled" -d '{"name":"kylin-39","enabled":false}' > /dev/null
+pkill -f "bin/bianque" 2>/dev/null; kill_port "$PORT" 2>/dev/null; sleep 1
+(BQ_LLM_MOCK=1 BQ_SERVER_PORT="$PORT" ./bin/bianque -env local > /tmp/bianque-e2e-restart.log 2>&1 &)
+wait_health "$BASE" 20 || fail "P18 重启健康检查失败"
+[ -f "$ROOT/data/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" ] && fail "P18 禁用实例不应物化" || pass "P18 禁用实例不物化"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/enabled" -d '{"name":"kylin-39","enabled":true}' > /dev/null
+pkill -f "bin/bianque" 2>/dev/null; kill_port "$PORT" 2>/dev/null; sleep 1
+(BQ_LLM_MOCK=1 BQ_SERVER_PORT="$PORT" ./bin/bianque -env local > /tmp/bianque-e2e-restart2.log 2>&1 &)
+wait_health "$BASE" 20 || fail "P18 二次重启健康检查失败"
+grep -q "Host kylin-39" "$ROOT/data/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" 2>/dev/null && grep -q "MIIEpA" "$ROOT/data/run/credentials/default/ask-ops/keys/kylin-39.pem" 2>/dev/null && pass "P18 staging Host 块+私钥物化" || fail "P18 staging 产物缺失"
+[ "$(cred_events "type='credentials_staged' AND payload LIKE '%ask-ops%'")" -ge 1 ] && pass "P18 credentials_staged 事件" || fail "P18 staged 事件缺失"
+
+# P19 审计端点（倒序 + limit）
+AUD=$(curl -s -m 5 "$BASE/api/v1/audit?type_prefix=credential_&limit=3" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ids=[i['id'] for i in d['items']]
+print(len(d['items']), ids==sorted(ids,reverse=True))" 2>/dev/null)
+echo "$AUD" | grep -q "^3 True$" && pass "P19 审计端点（3 条倒序）" || fail "P19 审计端点异常: $AUD"
+
+# P17 删除 + 404（放最后：删除后 P18 断言已完）
+DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"prod-cluster"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['name'])" 2>/dev/null)
+[ "$DEL" = "prod-cluster" ] && pass "P17 删除受理" || fail "P17 删除异常: $DEL"
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"prod-cluster"}')
+[ "$CODE" = "404" ] && pass "P17 删后再删 404" || fail "P17 应 404: $CODE"
+
+# 泄密复检：事件表与服务日志不得含测试私钥明文（staging 文件除外——P18 产物本身即密钥）
+if sqlite3 "$ROOT/data/bianque.db" "SELECT payload FROM bq_event" | grep -q MIIEpA; then
+  fail "泄密复检: bq_event 含明文私钥"
+else
+  pass "泄密复检: bq_event 无明文"
+fi
+grep -q MIIEpA /tmp/bianque-e2e.log 2>/dev/null && fail "泄密复检: 服务日志含明文私钥" || pass "泄密复检: 服务日志无明文"
+
 pkill -f "bin/bianque" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

@@ -19,6 +19,7 @@ mcp:
       command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops/.venv/bin/python", "server.py"]
       cwd: /Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops
       timeout: 2m
+      credentials: [ssh:*]  # 凭证平面：装载全部 enabled 的 ssh 凭证（BQ_SSH_CONFIG_DIR 注入；无实例时 warn 跳过）
     security-assistant:       # 只读安全采集（12 工具；venv 已建 python3.13）
       enabled: true
       command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/security-assistant/.venv/bin/python", "server.py"]

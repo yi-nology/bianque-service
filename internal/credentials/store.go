@@ -13,10 +13,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// 实例级错误（handler 层据此映射 404/409；spec §10 错误语义）。
+// 实例级错误（handler 层据此映射 404/409/400；spec §10 错误语义）。
 var (
 	ErrNotFound  = errors.New("凭证不存在")
 	ErrDuplicate = errors.New("同名凭证已存在")
+	ErrInvalid   = errors.New("凭证参数非法")
 )
 
 // Store 凭证实例存取：GORM 直查 + 信封加密 + 掩码视图（ApprovalSvc 直持 db 同款模式）。
@@ -35,13 +36,13 @@ func NewStore(db *gorm.DB, key *MasterKey, reg *Registry) *Store {
 func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string) (*model.Credential, error) {
 	t, ok := s.reg.Get(typ)
 	if !ok {
-		return nil, fmt.Errorf("未知凭证类型 %q", typ)
+		return nil, fmt.Errorf("未知凭证类型 %q: %w", typ, ErrInvalid)
 	}
 	if !NameRe.MatchString(name) {
-		return nil, fmt.Errorf("实例名 %q 非法（%s）", name, NameRe.String())
+		return nil, fmt.Errorf("实例名 %q 非法（%s）: %w", name, NameRe.String(), ErrInvalid)
 	}
 	if err := s.checkFields(t, fields); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	if _, err := s.Get(ctx, name); err == nil {
 		return nil, ErrDuplicate
@@ -86,7 +87,7 @@ func (s *Store) Update(ctx context.Context, name string, fields map[string]strin
 		merged[k] = v
 	}
 	if err := s.checkFields(t, merged); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	enc, masked, err := s.sealRow(name, row.Type, merged)
 	if err != nil {

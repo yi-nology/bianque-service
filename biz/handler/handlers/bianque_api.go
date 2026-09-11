@@ -610,13 +610,15 @@ func credentialViewOf(r *service.CredentialRow) *handlers.CredentialView {
 // isoTime 统一 RFC3339。
 func isoTime(t time.Time) string { return t.Format(time.RFC3339) }
 
-// writeCredentialErr 凭证域错误映射：404 未知名 / 409 重名 / 其余 mw.Fail。
+// writeCredentialErr 凭证域错误映射：404 未知名 / 409 重名 / 400 参数与类型不合法 / 其余 mw.Fail。
 func writeCredentialErr(ctx context.Context, c *app.RequestContext, err error) {
 	switch {
 	case errors.Is(err, credentials.ErrNotFound):
 		mw.ErrorResp(c, 404, err.Error())
 	case errors.Is(err, credentials.ErrDuplicate):
 		mw.ErrorResp(c, 409, err.Error())
+	case errors.Is(err, credentials.ErrInvalid):
+		mw.ErrorResp(c, 400, err.Error())
 	default:
 		mw.Fail(ctx, c, err)
 	}

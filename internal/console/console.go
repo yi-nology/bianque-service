@@ -4,10 +4,13 @@
 package console
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"embed"
 	"io/fs"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -15,6 +18,10 @@ import (
 
 //go:embed index.html
 var indexFS embed.FS
+
+// gzipCache 文本类资产的一次性压缩缓存（key=文件名）：静态内容压缩结果恒定，
+// 首请求压缩后复用，规避每请求 gzip 的 CPU 开销（自挖优化 2026-09-12）。
+var gzipCache sync.Map
 
 // Register 挂 /console 页面；dist 非 nil 时同时伺服 /assets/*（vite 产物）。
 func Register(h *server.Hertz, dist fs.FS) {
@@ -48,8 +55,34 @@ func Register(h *server.Hertz, dist fs.FS) {
 		}
 		// 文件名含内容 hash：可永久缓存（发布新版本即换文件名，壳页面负责指向新资产）。
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		c.Data(200, contentType(name), data)
+		payload := data
+		if acceptsGzip(c) && compressible(name) {
+			if cached, ok := gzipCache.Load(name); ok {
+				payload = cached.([]byte)
+			} else {
+				var buf bytes.Buffer
+				zw := gzip.NewWriter(&buf)
+				_, _ = zw.Write(data)
+				_ = zw.Close()
+				payload = buf.Bytes()
+				gzipCache.Store(name, payload)
+			}
+			c.Header("Content-Encoding", "gzip")
+			c.Header("Vary", "Accept-Encoding")
+		}
+		c.Data(200, contentType(name), payload)
 	})
+}
+
+// acceptsGzip 客户端是否声明接受 gzip。
+func acceptsGzip(c *app.RequestContext) bool {
+	return strings.Contains(string(c.GetHeader("Accept-Encoding")), "gzip")
+}
+
+// compressible 文本类资产才值得压缩（woff2/图片本身已压缩）。
+func compressible(name string) bool {
+	return strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css") ||
+		strings.HasSuffix(name, ".svg") || strings.HasSuffix(name, ".html")
 }
 
 func contentType(name string) string {

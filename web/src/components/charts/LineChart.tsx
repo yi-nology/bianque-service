@@ -24,7 +24,8 @@ export function LineChart({ spec }: { spec: LineSpec }) {
       for (const p of s.points) maxV = Math.max(maxV, p.v);
     }
     const yTop = maxV <= 0 ? 1 : maxV * 1.08;
-    const ticksLocal = [0, 0.25, 0.5, 0.75, 1].map((r) => r * yTop);
+    // 全零序列（计数类指标常态）用 0/1 两条整数网格线，避免 0.25 这类小数刻度
+    const ticksLocal = maxV <= 0 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1].map((r) => r * yTop);
     // x 坐标按各系列自身点数均分（系列间点数可能不同）；公共函数换算 hover 用。
     const toXY = (si: number, pi: number): [number, number] => {
       const s = spec.series[si];

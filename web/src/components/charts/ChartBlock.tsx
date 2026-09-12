@@ -1,12 +1,13 @@
-// 报告图表块容器：标题行（附单位）+ 饼图/折线图分派。
+// 报告图表块容器：标题行（附单位）+ 饼图/折线图/柱状图分派。
 // 由 PlanReportView 网格排布；spec 已经过 utils/charts.ts 归一，保证可画。
 import { Typography } from 'antd';
 import type { ChartSpecVM } from '../../types/domain';
 import { PieChart } from './PieChart';
 import { LineChart } from './LineChart';
+import { BarChart } from './BarChart';
 
 export function ChartBlock({ spec }: { spec: ChartSpecVM }) {
-  const fallbackTitle = spec.kind === 'pie' ? '占比分布' : '时序趋势';
+  const fallbackTitle = spec.kind === 'pie' ? '占比分布' : spec.kind === 'bar' ? '分类对比' : '时序趋势';
   return (
     <div
       style={{
@@ -27,7 +28,7 @@ export function ChartBlock({ spec }: { spec: ChartSpecVM }) {
           </Typography.Text>
         )}
       </div>
-      {spec.kind === 'pie' ? <PieChart spec={spec} /> : <LineChart spec={spec} />}
+      {spec.kind === 'pie' ? <PieChart spec={spec} /> : spec.kind === 'bar' ? <BarChart spec={spec} /> : <LineChart spec={spec} />}
     </div>
   );
 }

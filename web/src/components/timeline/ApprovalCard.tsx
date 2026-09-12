@@ -30,7 +30,7 @@ function useCountdown(expiresAt: string, active: boolean): number | null {
   return Number.isFinite(remain) ? Math.max(0, Math.floor(remain)) : null;
 }
 
-export function ApprovalCard({ approval: a }: { approval: ApprovalView }) {
+export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalView; onDecided?: (fresh: ApprovalView) => void }) {
   const { message } = AntApp.useApp();
   const upsertApproval = useSessionStore((s) => s.upsertApproval);
   const sessionHost = useSessionStore((s) => s.session?.host || '');
@@ -47,6 +47,7 @@ export function ApprovalCard({ approval: a }: { approval: ApprovalView }) {
       await approvalsApi.decide(a.approval_id, decision, operator(), phrase, note.trim());
       const fresh = await approvalsApi.getApproval(a.approval_id);
       upsertApproval(fresh);
+      onDecided?.(fresh); // 宿主列表即时收敛（审批中心行状态不 waits 轮询）
       if (decision === 'approved' && fresh.status === 'pending') {
         message.info('L4 首次确认已受理：请再次点击批准并携带确认短语，完成二次确认');
       } else {

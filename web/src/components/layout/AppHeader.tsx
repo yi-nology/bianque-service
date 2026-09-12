@@ -1,36 +1,49 @@
 // 顶栏：品牌 + 全局 SSE 连接状态 + 待审批直达 + 操作者 + 鉴权入口。
 import { Badge, Button, Layout, Segmented, Space, Tooltip, Typography } from 'antd';
 import { ExclamationCircleFilled, MoonOutlined, SettingOutlined, SunOutlined } from '@ant-design/icons';
+import { useEffect, useState } from 'react';
+import { listApprovals } from '../../api/approvals';
 import { operator } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
+import type { AssetView } from '../../store/assetNavStore';
 import { useThemeStore } from '../../store/themeStore';
 import { BianqueMark } from '../shared/BianqueMark';
+
+const BADGE_POLL_MS = 10_000;
 
 export function AppHeader({
   view,
   onViewChange,
   onOpenAuth,
 }: {
-  view: 'sessions' | 'experts' | 'skills' | 'mcp' | 'credentials' | 'plugins' | 'automation';
-  onViewChange: (v: 'sessions' | 'experts' | 'skills' | 'mcp' | 'credentials' | 'plugins' | 'automation') => void;
+  view: AssetView;
+  onViewChange: (v: AssetView) => void;
   onOpenAuth: () => void;
 }) {
   const connected = useSessionStore((s) => s.connected);
-  const waitingCount = useSessionStore((s) =>
-    s.sessions.reduce((n, x) => n + (x.status === 'waiting_approval' ? 1 : 0), 0),
-  );
   const hasRunning = useSessionStore((s) => s.sessions.some((x) => x.status === 'running'));
-  const selectSession = useSessionStore((s) => s.selectSession);
+  // 徽标与审批中心同源（pending 审批单总数）：决策后即时归零，不再滞后于会话列表轮询
+  const [waitingCount, setWaitingCount] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      if (document.hidden) return;
+      void listApprovals('pending', 1, 0)
+        .then((r) => alive && setWaitingCount(r.total ?? 0))
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, BADGE_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
   const themeMode = useThemeStore((s) => s.mode);
   const toggleTheme = useThemeStore((s) => s.toggle);
 
-  // 点击直达最早挂起的待审批会话
-  const gotoPending = () => {
-    const first = useSessionStore
-      .getState()
-      .sessions.find((s) => s.status === 'waiting_approval');
-    if (first) selectSession(first.session_id);
-  };
+  // 点击直达审批中心（跨会话集中决策）
+  const gotoPending = () => onViewChange('approvals');
 
   return (
     <Layout.Header
@@ -47,8 +60,9 @@ export function AppHeader({
         <Segmented
           size="small"
           value={view}
-          onChange={(v) => onViewChange(v as 'sessions' | 'experts' | 'skills' | 'mcp' | 'credentials' | 'plugins' | 'automation')}
+          onChange={(v) => onViewChange(v as AssetView)}
           options={[
+            { label: '总览', value: 'overview' },
             { label: '会话', value: 'sessions' },
             { label: '专家', value: 'experts' },
             { label: '技能', value: 'skills' },
@@ -56,6 +70,7 @@ export function AppHeader({
             { label: '配置', value: 'credentials' },
             { label: '插件', value: 'plugins' },
             { label: '自动化', value: 'automation' },
+            { label: '审批', value: 'approvals' },
           ]}
         />
         <Badge

@@ -19,6 +19,8 @@ import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
 import { AutomationsView } from './components/automation/AutomationsView';
 import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
+import { OverviewView } from './components/overview/OverviewView';
+import { ApprovalsView } from './components/approvals/ApprovalsView';
 import { useAutomationDraftStore } from './store/automationDraftStore';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
@@ -106,7 +108,11 @@ export default function App() {
           </Sider>
         )}
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {view === 'experts' ? (
+          {view === 'overview' ? (
+            <OverviewView />
+          ) : view === 'approvals' ? (
+            <ApprovalsView />
+          ) : view === 'experts' ? (
             <ExpertsView />
           ) : view === 'skills' ? (
             <SkillsView />

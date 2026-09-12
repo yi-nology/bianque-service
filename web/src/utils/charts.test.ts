@@ -1,6 +1,9 @@
 // normalizeCharts 全分支：数组/对象/垃圾输入、type 归一与推断、键名回退、脏数据剔除。
 import { describe, expect, it } from 'vitest';
 import { fmtNum, normalizeCharts } from './charts';
+import type { ChartSpecVM } from '../types/domain';
+
+const asBar = (s: ChartSpecVM) => s as Extract<ChartSpecVM, { kind: 'bar' }>;
 
 describe('normalizeCharts', () => {
   it('正常 pie+line 解析', () => {
@@ -83,6 +86,43 @@ describe('normalizeCharts', () => {
   it('饼图按 value 降序排列（大片从 12 点开始）', () => {
     const specs = normalizeCharts([{ type: 'pie', items: [{ label: '小', value: 1 }, { label: '大', value: 9 }] }]);
     expect(specs[0].kind === 'pie' && specs[0].items[0].label).toBe('大');
+  });
+});
+
+describe('normalizeCharts bar', () => {
+  it('bar 正常解析：series/points 容错、单点成柱', () => {
+    const out = normalizeCharts([
+      {
+        type: 'bar',
+        title: 'TOP 进程',
+        unit: '%',
+        series: [{ label: 'cpu%', points: [{ t: 'mysqld', v: 132.5 }, { t: 'node', value: '88.2%' }] }],
+      },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: 'bar', title: 'TOP 进程', unit: '%' });
+    expect(asBar(out[0]).series[0].points).toEqual([
+      { t: 'mysqld', v: 132.5 },
+      { t: 'node', v: 88.2 },
+    ]);
+  });
+
+  it('类型别名归一：bar_chart/column/histogram→bar；series 形态兜底仍为 line', () => {
+    const s = { series: [{ points: [{ t: 'a', v: 1 }, { t: 'b', v: 2 }] }] };
+    for (const type of ['bar', 'bar_chart', 'column', 'histogram']) {
+      const out = normalizeCharts([{ type, ...s }]);
+      expect(out[0].kind).toBe('bar');
+    }
+    expect(normalizeCharts([{ ...s }])[0].kind).toBe('line'); // 缺 type 按 series 推断 line（不变）
+  });
+
+  it('脏数据剔除：负值/非法点丢弃、空系列剔除 spec', () => {
+    const out = normalizeCharts([
+      { type: 'bar', series: [{ points: [{ t: 'a', v: -3 }, { t: 'b', v: 'x' }] }] },
+      { type: 'bar', series: [{ points: [{ t: 'ok', v: 2 }] }] },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(asBar(out[0]).series[0].points).toEqual([{ t: 'ok', v: 2 }]);
   });
 });
 

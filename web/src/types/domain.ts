@@ -96,7 +96,8 @@ export interface ChartSeriesVM {
 
 export type ChartSpecVM =
   | { kind: 'pie'; title: string; unit?: string; items: ChartItemVM[] }
-  | { kind: 'line'; title: string; unit?: string; series: ChartSeriesVM[] };
+  | { kind: 'line'; title: string; unit?: string; series: ChartSeriesVM[] }
+  | { kind: 'bar'; title: string; unit?: string; series: ChartSeriesVM[] }; // 柱状图：类目对比，多系列=分组柱
 
 export interface PlanReport {
   agent_name: string;

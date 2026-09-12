@@ -96,6 +96,7 @@ export interface ApprovalView {
   l4_first_at?: string | null;
   decided_by: string;
   decided_at?: string | null;
+  created_at?: string; // RFC3339（列表接口返回；approval_required 事件构造的视图无此字段）
 }
 
 // IDL L103-105
@@ -391,4 +392,71 @@ export interface ListAutomationRunsResult {
 
 export interface CronPreviewResult {
   times: string[];
+}
+
+// ── 平台总览（IDL OverviewView，控制台仪表盘）──
+export interface TrendPointView {
+  date: string; // 本地时区 MM-DD
+  sessions: number;
+  tokens: number; // prompt+completion 合计
+  cost_usd: number;
+}
+
+export interface OverviewSessionsView {
+  total: number;
+  active: number; // created+running
+  waiting_approval: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  today: number;
+}
+
+export interface OverviewUsageView {
+  prompt_tokens: number;
+  completion_tokens: number;
+  llm_calls: number;
+  cost_usd: number;
+  sessions_7d: number;
+  since: string; // 7 日窗口起点 RFC3339
+}
+
+export interface OverviewAssetsView {
+  experts_enabled: number;
+  experts_total: number;
+  skills: number;
+  mcp_enabled: number;
+  mcp_total: number;
+  credentials: number;
+  automations_active: number;
+  degraded: string[]; // 聚合失败降级的面（该面计 0）
+}
+
+export interface AuditItemView {
+  id: number;
+  type: string;
+  level: string;
+  payload: string; // JSON 字符串直传
+  created_at: string;
+}
+
+export interface KeyCountView {
+  key: string;
+  n: number;
+}
+
+export interface OverviewView {
+  sessions: OverviewSessionsView;
+  usage: OverviewUsageView;
+  trend: TrendPointView[];
+  assets: OverviewAssetsView;
+  approvals_pending: number;
+  recent_audit: AuditItemView[];
+  agent_dist: KeyCountView[]; // 近 7 天专家环节调用 TOP8（柱状图）
+}
+
+// ── 审批列表（跨会话审批中心，IDL ApprovalListView）──
+export interface ApprovalListResult {
+  items: ApprovalView[];
+  total: number;
 }

@@ -109,7 +109,19 @@ type Config struct {
 		BaseURL     string `yaml:"base_url"`     // OpenAI 兼容端点（百炼）
 		APIKeyEnv   string `yaml:"api_key_env"`  // 从环境变量读 API Key，不落配置文件
 		Model       string `yaml:"model"`        // 缺省链（快模型）：意图/聚合/stub
-		StrongModel string `yaml:"strong_model"` // 强模型链：heal-plan / security-assistant（StageRouter 前缀注册）
+		StrongModel string `yaml:"strong_model"` // 强模型链：StrongPrefixes 前缀的 agent 走该模型
+		// FallbackModel 备份模型（failover）：主模型 429/5xx/网络/超时且调用方未取消时
+		// 整请求切备模型重放（ReAct 主路径与意图分类同享）。空或与 model 相同=不启用。
+		FallbackModel string `yaml:"fallback_model"`
+		// ContextTokens 模型上下文窗口（0=默认 128k）；MaxOutputTokens 单次输出上限
+		// （0=由窗口派生，下限 4096）；Timeout 单次请求超时（0=默认 60s）。按部署模型
+		// 实际参数配置，避免默认值与真实窗口失配。
+		ContextTokens   int      `yaml:"context_tokens"`
+		MaxOutputTokens int      `yaml:"max_output_tokens"`
+		Timeout         Duration `yaml:"timeout"`
+		// StrongPrefixes 强模型链前缀（agent slug 前缀匹配）。空=内置默认
+		// [workflow/heal-plan, specialists/security-assistant]（治理敏感/生成类）。
+		StrongPrefixes []string `yaml:"strong_prefixes"`
 		// Pricing 单模型定价（USD / 1M tokens，键=模型名精确匹配）：配了控制台才显示成本估算。
 		// llm_usage 落库时计价并累加会话 cost_usd 列；未配价的调用成本记 0（不阻塞）。
 		Pricing map[string]ModelPricing `yaml:"pricing"`
@@ -135,6 +147,10 @@ type Config struct {
 
 	Scheduler struct {
 		MaxDepth int `yaml:"max_depth"` // 派发深度上限（对应 subagent_depth=5）
+		// StepTimeout 单环节 LLM 运行上限（默认 15m；0 走默认）：ReAct 循环理论上限 =
+		// MaxIterations×(LLM 超时+工具超时)，事件持续产生时恢复循环永不判死——环节级
+		// 硬上限到点强制收敛为环节失败（降级占位），编排得以推进或收尾。
+		StepTimeout Duration `yaml:"step_timeout"`
 	} `yaml:"scheduler"`
 
 	Auth struct {
@@ -258,6 +274,9 @@ func applyDefaults(c *Config) {
 	}
 	if c.Scheduler.MaxDepth == 0 {
 		c.Scheduler.MaxDepth = 5
+	}
+	if c.Scheduler.StepTimeout == 0 {
+		c.Scheduler.StepTimeout = Duration(15 * time.Minute)
 	}
 	if c.Knowledge.Dir == "" {
 		c.Knowledge.Dir = "knowledge"

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { stepTone } from '../../theme';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
+import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { TimelineItem, WireEvent } from '../../types/domain';
 import { buildTimeline } from '../../utils/timeline';
@@ -99,6 +100,9 @@ function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemPr
               source={item.source}
               reason={item.reason}
               question={item.question}
+              slots={item.slots}
+              options={item.options}
+              onAnswer={(answer) => useComposerDraftStore.getState().setDraft(answer)}
               trace={item.trace}
             />
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{timeOf(item.ev)}</span>
@@ -142,12 +146,7 @@ function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemPr
       return {
         color: 'purple',
         children: fadeUp(
-          <AutomationSuggestCard
-            draft={item.draft}
-            sessionId={item.ev.session_id}
-            dismissed={false}
-            onDismiss={() => {}}
-          />
+          <AutomationSuggestCard draft={item.draft} sessionId={item.ev.session_id} />
         ),
       };
     case 'report':

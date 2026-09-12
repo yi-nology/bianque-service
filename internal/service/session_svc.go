@@ -11,10 +11,10 @@ import (
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
 
 // SessionSvc 会话管理：创建（dispatcher 认领拉起编排）、查询、取消、注入输入（多轮续跑）。
@@ -76,7 +76,7 @@ func validateSessionInput(entry, input, host string) error {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query）", entry))
 	}
 	if host != "" && !hostRe.MatchString(host) {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", strutil.Truncate(host, 40)))
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", textutil.TruncEllipsis(host, 40)))
 	}
 	return nil
 }
@@ -101,7 +101,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host string) (*mo
 		Entry:        entry,
 		Host:         host,
 		Status:       "created",
-		Title:        strutil.Truncate(input, 80),
+		Title:        textutil.TruncEllipsis(input, 80),
 		PendingInput: input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
 	}
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {

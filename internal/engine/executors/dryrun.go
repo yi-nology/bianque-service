@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
 
 // PublishFn 执行留痕事件回调（调度器注入 eventbus.Publish 绑定会话/案例参数后的闭包）。
@@ -117,10 +117,10 @@ func VerifyReport(plan, exec *protocol.Report, snapshots ...Snapshots) *protocol
 		}
 		detail := fmt.Sprintf("executed=%d", verified)
 		if len(failed) > 0 {
-			detail += fmt.Sprintf(" failed=%s", strutil.Truncate(strconv.Quote(strings.Join(failed, "; ")), 120))
+			detail += fmt.Sprintf(" failed=%s", textutil.TruncEllipsis(strconv.Quote(strings.Join(failed, "; ")), 120))
 		}
 		if len(missing) > 0 {
-			detail += fmt.Sprintf(" missing=%s", strutil.Truncate(strconv.Quote(strings.Join(missing, "; ")), 120))
+			detail += fmt.Sprintf(" missing=%s", textutil.TruncEllipsis(strconv.Quote(strings.Join(missing, "; ")), 120))
 		}
 		return verifyVerdict(plan, "未通过：部分步骤留痕异常（非零退出/缺留痕），建议人工复检",
 			protocol.ConfidenceLow, detail, "步骤级留痕比对（cmd + exit 码）；"+verifyBoundaryNote, snapEv...)
@@ -193,7 +193,7 @@ func snapshotEvidence(snapshots []Snapshots) []protocol.Evidence {
 	var ev []protocol.Evidence
 	if s.Before != "" {
 		ev = append(ev, protocol.Evidence{Tool: "ask-ops",
-			Snippet:        "before " + strutil.Truncate(s.Before, 192),
+			Snippet:        "before " + textutil.TruncEllipsis(s.Before, 192),
 			Interpretation: "处置前性能快照（对比参照）"})
 	}
 	if s.After != "" {
@@ -202,7 +202,7 @@ func snapshotEvidence(snapshots []Snapshots) []protocol.Evidence {
 			interp = "处置后性能快照（处置前快照采集失败，无对照）"
 		}
 		ev = append(ev, protocol.Evidence{Tool: "ask-ops",
-			Snippet:        "after " + strutil.Truncate(s.After, 192),
+			Snippet:        "after " + textutil.TruncEllipsis(s.After, 192),
 			Interpretation: interp})
 	}
 	return ev

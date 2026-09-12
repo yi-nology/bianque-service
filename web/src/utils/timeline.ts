@@ -1,7 +1,16 @@
 // buildTimeline：steps[]（权威骨架）+ SSE 事件流（实时语义）→ 纯视图模型时间线。
 // 纯函数、无副作用：同一输入必得同一输出，组件层只负责渲染分派。
 import type { ApprovalView, SessionView, StepView } from '../types/api';
-import type { ObservationVM, RouteTraceNode, StepNodeVM, TimelineItem, UsageDigest, WireEvent } from '../types/domain';
+import type {
+  ClarifyOption,
+  IntentSlotView,
+  ObservationVM,
+  RouteTraceNode,
+  StepNodeVM,
+  TimelineItem,
+  UsageDigest,
+  WireEvent,
+} from '../types/domain';
 
 // depth≥2 的连续 step_started 折叠为并行专家组（fault-chain 的 4 路子诊断 depth=2；
 // workflow 主链步骤 depth=1 保持独立节点）。组标题按父环节语义区分：
@@ -188,10 +197,38 @@ function routeTraceFrom(raw: unknown): RouteTraceNode[] | undefined {
       label: o.label,
       hit: o.hit === true,
       winner: o.winner === true || undefined,
+      target: str(o.target) || undefined,
       detail: str(o.detail) || undefined,
     });
   }
   return nodes.length > 0 ? nodes : undefined;
+}
+
+// intent_routed payload.slots → 槽位视图（后端 scheduler.Slots 镜像）。
+// 坏形态（非对象/条目缺 value）逐条丢弃，不炸卡；空集返回 undefined。
+function slotsFrom(raw: unknown): Record<string, IntentSlotView> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const out: Record<string, IntentSlotView> = {};
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== 'object' || v === null) continue;
+    const o = v as Record<string, unknown>;
+    if (typeof o.value !== 'string' || !o.value) continue;
+    out[key] = { value: o.value, source: str(o.source), evidence: str(o.evidence) || undefined };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+// intent_routed payload.options[] → 澄清选项视图（后端 scheduler.ClarifyOption 镜像）。
+function clarifyOptionsFrom(raw: unknown): ClarifyOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const opts: ClarifyOption[] = [];
+  for (const o of raw) {
+    if (typeof o !== 'object' || o === null) continue;
+    const rec = o as Record<string, unknown>;
+    if (typeof rec.label !== 'string' || !rec.label) continue;
+    opts.push({ label: rec.label, target: str(rec.target) || undefined });
+  }
+  return opts.length > 0 ? opts : undefined;
 }
 
 export function buildTimeline(
@@ -306,6 +343,8 @@ export function buildTimeline(
           source: str(ev.payload?.source),
           reason: str(ev.payload?.reason),
           question: str(ev.payload?.question),
+          slots: slotsFrom(ev.payload?.slots),
+          options: clarifyOptionsFrom(ev.payload?.options),
           trace: routeTraceFrom(ev.payload?.trace),
           ev,
         });

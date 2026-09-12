@@ -14,9 +14,9 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"

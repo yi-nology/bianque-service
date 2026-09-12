@@ -86,6 +86,8 @@ func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 
 // Run 执行单个 agent：prompt 组装 → 工具绑定 → agentrun（事件回调透传）→ ParseReport + Validate。
 // 协议违规/非报告输出：重试 1 次（回喂反馈），仍失败返回错误（拦截不传递，标失败）。
+// 重试守卫：变更类（非幂等）工具已被调用后不整体重跑——重跑会重复副作用（脚本执行/
+// 服务操作类工具在首轮已生效），宁可降级待人工，不可静默双跑。
 func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, error) {
 	ctx = obsx.WithStage(ctx, req.AgentSlug) // E2: usage/trace 日志按 agent 归段
 	// LLM 用量归因 + 轮次计数（obs.go）：本作用域内每次 LLM 调用（含重试）都带
@@ -127,8 +129,14 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		MaxIterations: def.MaxIterations,
 	}
 
+	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，
+	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。
+	var tracker agentrun.SideEffectTracker
+	onEvent := req.OnEvent
+	wrapEvent := tracker.Wrap(onEvent)
+
 	run := func(q string) (string, error) {
-		return agentrun.RunWithEventsAndRetry(ctx, cfg, q, retryQuery(q), req.OnEvent)
+		return agentrun.RunWithEventsAndRetry(ctx, cfg, q, retryQuery(q), wrapEvent)
 	}
 
 	out, runErr := run(query)
@@ -139,6 +147,16 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		if parseErr == nil {
 			return report, nil
 		}
+	}
+	if tracker.Called() {
+		// 重试守卫（2026-09-12 审查）：变更已落地真机，整体重跑=重复执行。如实失败
+		// 交上层降级占位/人工复核，不做「重跑一次赌成功」。agentrun 重试入口现已
+		// 内建同一守卫（v0.9.4），此处守的是 runner 自身的协议级重试。
+		if runErr != nil {
+			return nil, fmt.Errorf("%s: 运行失败且已执行变更类工具，跳过整体重试（防副作用重复）: %w", def.Slug, runErr)
+		}
+		return nil, fmt.Errorf("%s: %w（已执行变更类工具，不整体重试防副作用重复；原始输出片段：%.600s…）",
+			def.Slug, parseErr, out)
 	}
 	// 重试 1 次：回喂精确失败原因 + 原始输出片段（模型可自纠；审计留痕）。
 	feedback := fmt.Sprintf("上次输出未通过协议校验：%v；原始输出片段：%.300s", parseErr, out)
@@ -157,6 +175,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 	return report, nil
 }
+
+// 变更类工具判定内核（动词段表/分段精确匹配）已沉淀 agentkit/agentrun v0.9.4：
+// IsMutatingTool + MutatingVerbs（可扩展）+ SideEffectTracker，bianque 直接消费。
 
 func (r *Runner) parseAndValidate(def *agents.AgentDef, out string, onWarn func([]string)) (*protocol.Report, error) {
 	report, err := protocol.ParseReport(out)

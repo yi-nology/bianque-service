@@ -6,6 +6,7 @@
 package agents
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -277,7 +278,13 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 		return nil, nil, nil, nil, nil, err
 	}
 
-	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries}
+	// 治理硬规则（_shared/hard_rules.yaml，可选）：词面外置，调优不发版；缺文件用内置基座。
+	hardRules, err := loadHardRules(fsys)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+
+	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries, HardRules: hardRules}
 	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, &warns)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
@@ -288,6 +295,26 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 
 // kwFirst 关键词首登记录（跨包冲突分层判定用）。
 type kwFirst struct{ prio, pack string }
+
+// loadHardRules 读取 _shared/hard_rules.yaml（治理硬规则外置面）。文件缺失返回 nil
+// （RoutingTable.EffectiveHardRules 落到内置基座）；存在但解析失败即报错（fail-fast，
+// 拒绝半份处置意图词表静默上线）。
+func loadHardRules(fsys fs.FS) ([]HardRule, error) {
+	raw, err := fs.ReadFile(fsys, path.Join("_shared", "hard_rules.yaml"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("读取 _shared/hard_rules.yaml: %w", err)
+	}
+	var doc struct {
+		HardRules []HardRule `yaml:"hard_rules"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("_shared/hard_rules.yaml 解析: %w", err)
+	}
+	return doc.HardRules, nil
+}
 
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
 // → disambiguation.yaml。逐词做跨包冲突分层判定。
@@ -436,7 +463,10 @@ func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwF
 	var defs []*AgentDef
 	var entries []*RouteEntry
 	for _, info := range infos {
-		if info.IsDir() || !strings.HasSuffix(info.Name(), ".yaml") || info.Name() == "agents.yaml" {
+		if info.IsDir() || !strings.HasSuffix(info.Name(), ".yaml") {
+			continue // agents.yaml（组枚举）与 hard_rules.yaml（治理硬规则）单独装载
+		}
+		if info.Name() == "agents.yaml" || info.Name() == "hard_rules.yaml" {
 			continue
 		}
 		raw, err := fs.ReadFile(fsys, path.Join("_shared", info.Name()))

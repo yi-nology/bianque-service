@@ -24,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/agentkit/obsx"
+	routerkit "git.enjoye.top/enjoydream/agentkit/router"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
 	"git.enjoye.top/enjoydream/ekit/hertz/health"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
@@ -36,6 +37,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 
+	"git.enjoye.top/enjoydream/agentkit/logredact"
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/handlers"
 	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
@@ -47,7 +49,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
-	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -407,6 +408,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 		Search: websearchSvc, Plug: snap.Plug, Chains: snap.Chains,
 		Log: log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
+		StepTimeout: time.Duration(cfg.Scheduler.StepTimeout),
 	})
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
@@ -669,6 +671,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 
 	// E2 指标采集：事件订阅驱动（会话终态/审批生命周期），引擎零侵入。
+	// 决策质量面钩子：否定守门作废（agentkit/router v0.9.4）与 LLM 主备切换（见 metrics）。
+	routerkit.OnNegationHit = metrics.ObserveNegationHit
+	llm.OnModelFailover = metrics.ObserveLLMFailover
 	app.GoBackground("metrics-writer", func(ctx context.Context) {
 		ch, stop := bus.Subscribe(ctx)
 		defer stop()
@@ -687,6 +692,34 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 					priority, _ := ev.Payload["priority"].(string)
 					target, _ := ev.Payload["target"].(string)
 					metrics.ObserveIntent(source, priority, target)
+					// 决策质量观测：LLM/词表分歧、词表仲裁、澄清衔接（trace[].target
+					// 让分歧统计成为数据驱动——不解析 label 文案）。
+					if _, asked := ev.Payload["clarify"]; asked {
+						metrics.ObserveIntentClarify("asked")
+					}
+					if source == "clarify" {
+						metrics.ObserveIntentClarify("resolved")
+					}
+					if source == "llm" {
+						if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
+							for _, n := range trace {
+								if n.Layer == "keyword" && n.Hit && !n.Winner && n.Target != "" && n.Target != target {
+									metrics.ObserveIntentDisagreement(target, n.Target)
+								}
+							}
+						}
+					}
+					if _, arb := ev.Payload["arbitrated"]; arb {
+						// from = 被推翻的 LLM 分类落点（trace llm 节点携带），to = 仲裁落点（payload.target）。
+						if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
+							for _, n := range trace {
+								if n.Layer == "llm" && n.Target != "" {
+									metrics.ObserveIntentArbitration(n.Target, target)
+									break
+								}
+							}
+						}
+					}
 				case eventbus.EventSessionFinished:
 					status, _ := ev.Payload["status"].(string)
 					entry := "unknown"

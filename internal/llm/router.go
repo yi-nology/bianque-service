@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 
@@ -16,6 +17,11 @@ import (
 
 // MockEnv 开关：置 "1" 时全链走 mock 桩（测试/演示，不花钱）。
 const MockEnv = "BQ_LLM_MOCK"
+
+// OnModelFailover 模型 failover 观测钩子（main 装配到 metrics；nil=静默）。
+// 装饰器本体已沉淀 agentkit/llm.NewFailoverModel（v0.9.4）；钩子留在 bianque 包级，
+// main 启动时序（先建路由后注册）经闭包运行时读取保持无关。
+var OnModelFailover func(from, to, reason string)
 
 // ModelRouter 按 agent slug 选链：精确命中 → 最长前缀 → 缺省链。
 type ModelRouter struct {
@@ -37,9 +43,12 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 
 	build := func(modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
-			BaseURL: cfg.LLM.BaseURL,
-			APIKey:  apiKey,
-			Model:   modelName,
+			BaseURL:         cfg.LLM.BaseURL,
+			APIKey:          apiKey,
+			Model:           modelName,
+			ContextTokens:   cfg.LLM.ContextTokens,
+			MaxOutputTokens: cfg.LLM.MaxOutputTokens,
+			Timeout:         time.Duration(cfg.LLM.Timeout),
 		})
 		if err != nil {
 			return nil, err
@@ -47,28 +56,61 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 		return p.Model(), nil
 	}
 
-	def, err := build(cfg.LLM.Model)
+	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。
+	// 装饰器语义见 agentkit/llm：主失败且 ctx 存活即切备，钩子经闭包运行时读包级变量。
+	wrapFailover := func(primary einomodel.BaseChatModel, primaryName string) (einomodel.BaseChatModel, error) {
+		if cfg.LLM.FallbackModel == "" || cfg.LLM.FallbackModel == primaryName {
+			return primary, nil
+		}
+		fb, err := build(cfg.LLM.FallbackModel)
+		if err != nil {
+			return nil, fmt.Errorf("装配备份模型链: %w", err)
+		}
+		fm := agentkitllm.NewFailoverModel(primary, fb, primaryName, cfg.LLM.FallbackModel)
+		fm.OnFailover = func(from, to, reason string) {
+			if OnModelFailover != nil {
+				OnModelFailover(from, to, reason)
+			}
+		}
+		return fm, nil
+	}
+
+	defRaw, err := build(cfg.LLM.Model)
 	if err != nil {
 		return nil, fmt.Errorf("装配缺省模型链: %w", err)
 	}
+	def, err := wrapFailover(defRaw, cfg.LLM.Model)
+	if err != nil {
+		return nil, err
+	}
 	r := &ModelRouter{def: def, defName: cfg.LLM.Model}
 	if cfg.LLM.StrongModel != "" && cfg.LLM.StrongModel != cfg.LLM.Model {
-		sm, err := build(cfg.LLM.StrongModel)
+		smRaw, err := build(cfg.LLM.StrongModel)
 		if err != nil {
 			return nil, fmt.Errorf("装配强模型链: %w", err)
 		}
-		// 前缀注册（对应治理敏感/生成类 agent）。
-		r.strong = map[string]einomodel.BaseChatModel{
-			"workflow/heal-plan":             sm,
-			"specialists/security-assistant": sm,
+		sm, err := wrapFailover(smRaw, cfg.LLM.StrongModel)
+		if err != nil {
+			return nil, err
 		}
-		r.strongNames = map[string]string{
-			"workflow/heal-plan":             cfg.LLM.StrongModel,
-			"specialists/security-assistant": cfg.LLM.StrongModel,
+		// 前缀注册（治理敏感/生成类 agent；数据化到 etc llm.strong_prefixes，空=内置默认）。
+		prefixes := cfg.LLM.StrongPrefixes
+		if len(prefixes) == 0 {
+			prefixes = defaultStrongPrefixes
+		}
+		r.strong = make(map[string]einomodel.BaseChatModel, len(prefixes))
+		r.strongNames = make(map[string]string, len(prefixes))
+		for _, p := range prefixes {
+			r.strong[p] = sm
+			r.strongNames[p] = cfg.LLM.StrongModel
 		}
 	}
 	return r, nil
 }
+
+// defaultStrongPrefixes 强模型链默认前缀（治理敏感/生成类 agent）——etc llm.strong_prefixes
+// 可覆盖（2026-09-12 审查：原为硬编码两键，无法经配置调档）。
+var defaultStrongPrefixes = []string{"workflow/heal-plan", "specialists/security-assistant"}
 
 // NewStaticRouter 测试装配：单一模型充当全部链。
 func NewStaticRouter(m einomodel.BaseChatModel) *ModelRouter {

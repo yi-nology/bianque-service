@@ -50,6 +50,31 @@ var (
 		Name: "bianque_automation_queue_pending",
 		Help: "自动化定时任务队列待处理数（timertask PendingCount；持续增长=消费侧停摆）",
 	})
+
+	intentDisagreements = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_disagreements_total",
+		Help: "意图路由 LLM/词表分歧计数（llm_target=LLM 分类落点，keyword_target=被抢跑词表命中落点）",
+	}, []string{"llm_target", "keyword_target"})
+
+	intentArbitrations = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_arbitrations_total",
+		Help: "意图路由词表仲裁计数（LLM 分类被严格更高优先级词表命中推翻：from=LLM 落点，to=仲裁落点）",
+	}, []string{"from", "to"})
+
+	intentClarify = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_clarify_total",
+		Help: "消歧澄清计数（result=asked 反问挂起|resolved 下一轮确定性衔接成功）",
+	}, []string{"result"})
+
+	llmFailovers = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_llm_failovers_total",
+		Help: "LLM 主备切换计数（主模型请求失败切备份模型重放：from/to=模型名；持续增长=主模型不健康）",
+	}, []string{"from", "to"})
+
+	negationHits = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{
+		Name: "bianque_intent_negation_total",
+		Help: "词表否定守门作废计数（「不要执行」类命中被作废；异常增长=词面误判风险信号）",
+	})
 )
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
@@ -65,6 +90,31 @@ func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }
 // 哪层命中多（关键词/LLM/兜底）、哪些专家高频被路由。
 func ObserveIntent(source, priority, target string) {
 	intentTotal.WithLabelValues(source, priority, target).Inc()
+}
+
+// ObserveIntentDisagreement LLM 与词表路由分歧（被抢跑词表命中落点 ≠ LLM 落点）。
+func ObserveIntentDisagreement(llmTarget, keywordTarget string) {
+	intentDisagreements.WithLabelValues(llmTarget, keywordTarget).Inc()
+}
+
+// ObserveIntentArbitration 词表仲裁翻案（LLM 被更高优先级词表命中推翻）。
+func ObserveIntentArbitration(from, to string) {
+	intentArbitrations.WithLabelValues(from, to).Inc()
+}
+
+// ObserveIntentClarify 消歧澄清（asked=反问挂起，resolved=下一轮确定性衔接成功）。
+func ObserveIntentClarify(result string) {
+	intentClarify.WithLabelValues(result).Inc()
+}
+
+// ObserveLLMFailover LLM 主备切换（agentkit/llm.FailoverModel 切换回调驱动）。
+func ObserveLLMFailover(from, to, _ string) {
+	llmFailovers.WithLabelValues(from, to).Inc()
+}
+
+// ObserveNegationHit 词表否定守门作废（agentkit/router.OnNegationHit 钩子驱动）。
+func ObserveNegationHit() {
+	negationHits.Inc()
 }
 
 // ObserveSession 会话终态（session_finished 事件驱动）。

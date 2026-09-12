@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
 
 // suggestCronHint 建议卡预填的排期（每天 09:00，本地时区；用户可在抽屉改）。
@@ -56,7 +56,7 @@ func (s *AutomationSvc) MaybeSuggestAutomation(ctx context.Context, sess *model.
 		return false
 	}
 	draft := map[string]any{
-		"title":     strutil.Truncate("每日巡检 · "+input, 100),
+		"title":     textutil.TruncEllipsis("每日巡检 · "+input, 100),
 		"entry":     "patrol",
 		"input":     input,
 		"host":      host,

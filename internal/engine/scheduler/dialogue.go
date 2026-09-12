@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
 
 // 跨轮对话记忆面：历史组装 + 用户输入事件出口（多轮续跑）。
@@ -42,10 +42,10 @@ func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, cu
 	b.WriteString("【历史对话】")
 	for _, ev := range evs {
 		b.WriteString("\n用户：")
-		b.WriteString(strutil.Truncate(userInputText(ev), histMaxTurnLen))
+		b.WriteString(textutil.TruncEllipsis(userInputText(ev), histMaxTurnLen))
 	}
 	b.WriteString("\n上一轮系统结论：")
-	b.WriteString(strutil.Truncate(strings.TrimSpace(sess.FinalReport), histMaxReport))
+	b.WriteString(textutil.TruncEllipsis(strings.TrimSpace(sess.FinalReport), histMaxReport))
 	return b.String()
 }
 
@@ -73,7 +73,7 @@ func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
 // 时间线可见，且是下一轮跨轮历史（dialogueHistory）的数据源。queued=true 表示运行中
 // 注入排队（本轮不消费，本轮成功收尾后自动续跑）。
 func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued bool) {
-	payload := map[string]any{"text": strutil.Truncate(text, 2000)}
+	payload := map[string]any{"text": textutil.TruncEllipsis(text, 2000)}
 	if queued {
 		payload["queued"] = true
 	}

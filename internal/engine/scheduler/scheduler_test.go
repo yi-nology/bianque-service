@@ -727,3 +727,105 @@ func TestEmptyHostRejectsExecutionPlan(t *testing.T) {
 		t.Fatal("拦截必须发生在提审前（不创建审批单）")
 	}
 }
+
+// TestClarifyPendingSurvivesRestart 跨重启恢复（2026-09-12 审查发现的零覆盖路径）：
+// 挂起态落库后，用全新 Scheduler/Intent 实例（同库）消费挂起态——进程重启不丢澄清衔接，
+// bq_session.pending_clarify 列是权威状态而非进程内记忆。
+func TestClarifyPendingSurvivesRestart(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	sess := &model.Session{SessionID: "sess-clr-" + randHex(4), CaseID: "0912-clr1",
+		Entry: "incident", Host: "localhost", Status: "created"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 轮 1：反问挂起。
+	if _, err := f.sched.HandleTask(context.Background(), sess, "帮我审计一下"); err != nil {
+		t.Fatalf("反问轮失败: %v", err)
+	}
+	var after1 model.Session
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after1.PendingClarify != "审计" {
+		t.Fatalf("反问轮应挂起消歧关键词: %q", after1.PendingClarify)
+	}
+
+	// 「重启」：全新 Registry/Scheduler/Intent 实例，同一数据库。
+	reg2, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate2 := service.NewApprovalSvc(f.db, f.bus, time.Minute, "")
+	sched2 := scheduler.New(scheduler.Deps{
+		DB: f.db, Reg: reg2, Guard: dispatch.NewGuard(reg2, 5),
+		Runner: runner.NewRunner(reg2, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
+		Bus:    f.bus, Intent: mustIntent(t, reg2), Gate: gate2,
+	})
+	if err := f.db.Model(&model.Session{}).Where("session_id = ?", sess.SessionID).
+		Update("status", "created").Error; err != nil {
+		t.Fatal(err)
+	}
+	if status, err := sched2.HandleTask(context.Background(), &after1, "安全审计"); err != nil || status != "succeeded" {
+		t.Fatalf("重启后衔接轮应成功: %s %v", status, err)
+	}
+	var ev model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess.SessionID, "intent_routed").
+		Order("id desc").First(&ev).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := eventPayloadField(t, ev.Payload, "target"); got != "specialists/security-assistant" {
+		t.Fatalf("重启后澄清回答仍应确定性衔接安全专家: %s", got)
+	}
+	if got := eventPayloadField(t, ev.Payload, "source"); got != "clarify" {
+		t.Fatalf("衔接轮 source 应为 clarify: %s", got)
+	}
+}
+
+// slowModel LLM 桩：每次 Generate 睡眠 sleep——环节级超时测试用。
+type slowModel struct{ sleep time.Duration }
+
+func (m *slowModel) Generate(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(m.sleep):
+		return &schema.Message{Role: schema.Assistant, Content: `{"agent_name":"x","domain":"d","symptom":"s","conclusion":"c","evidence":[],"confidence":"high","summary":"s","scope":"in"}`}, nil
+	}
+}
+
+func (m *slowModel) Stream(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(&schema.Message{Role: schema.Assistant, Content: ""}, nil)
+	sw.Close()
+	return sr, nil
+}
+
+// TestStepTimeoutForcesFailure 环节级超时强制收敛（2026-09-12 审查：ReAct 无上限，
+// 事件持续产生时恢复循环永不判死——单环节硬上限到点必须把环节收成 failed，编排推进）。
+func TestStepTimeoutForcesFailure(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	// 注入慢速模型 + 50ms 环节超时。
+	deps := f.sched.Deps()
+	deps.Runner = runner.NewRunner(deps.Reg, nil, llm.NewStaticRouter(&slowModel{sleep: 5 * time.Second}))
+	deps.StepTimeout = 50 * time.Millisecond
+	f.sched.Swap(deps)
+
+	sess := newSession(t, f, "全盘巡检")
+	status, err := f.sched.HandleTask(context.Background(), sess, "全盘巡检")
+	if err != nil || status != "succeeded" {
+		t.Fatalf("超时应走降级语义、会话仍收尾: %s %v", status, err)
+	}
+	var failed int64
+	f.db.Model(&model.CaseStep{}).Where("session_id = ? AND status = ?", sess.SessionID, "failed").Count(&failed)
+	if failed == 0 {
+		t.Fatal("超时环节应收敛为 failed（降级占位），而非无限挂起")
+	}
+	var ev model.Event
+	if err := f.db.Where("session_id = ? AND type = ? AND level = ?", sess.SessionID, "report_violation", "warn").
+		Order("id desc").First(&ev).Error; err != nil {
+		t.Fatalf("应留痕 report_violation: %v", err)
+	}
+	if got := eventPayloadField(t, ev.Payload, "error"); !strings.Contains(got, "超时") {
+		t.Fatalf("超时话术应明确标注: %s", got)
+	}
+}

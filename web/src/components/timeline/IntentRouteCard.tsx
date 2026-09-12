@@ -1,8 +1,10 @@
 // 意图路由卡：target/priority/source + 路由理由 + 决策树（路由链每层 tried/hit/miss 留痕）；
-// clarify 路径突出反问。树默认折叠——排查路由问题时展开：winner 绿、被抢跑分支琥珀
-// （语义面与词表面的分歧取证）、miss 灰，路由为何这么走一目了然。
+// clarify 路径突出反问 + 可枚举选项（快捷应答：点击预填输入条，确认权在用户）。
+// 槽位（plan/action）展示来源与证据——「方案意图来自词表还是 LLM」在卡面直接可见。
+// 树默认折叠——排查路由问题时展开：winner 绿、被抢跑分支琥珀（语义面与词表面的分歧
+// 取证）、miss 灰，路由为何这么走一目了然。
 import { useState } from 'react';
-import { Card, Space, Tag, Typography } from 'antd';
+import { Button, Card, Space, Tag, Typography } from 'antd';
 import {
   AimOutlined,
   CheckCircleFilled,
@@ -11,7 +13,7 @@ import {
   RightOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import type { RouteTraceNode } from '../../types/domain';
+import type { ClarifyOption, IntentSlotView, RouteTraceNode } from '../../types/domain';
 
 // 层名中文化（与后端 TraceNode.Layer 词表同源）；未知层原样展示。
 const LAYER_NAMES: Record<string, string> = {
@@ -25,6 +27,20 @@ const LAYER_NAMES: Record<string, string> = {
   dispatch: '派发调整',
   clarify: '澄清衔接',
   plug: '插拔闸门',
+};
+
+// 槽位名中文化（与后端 slots.go 同源）。
+const SLOT_NAMES: Record<string, string> = {
+  plan: '方案意图',
+  action: '交互动作',
+};
+
+// 槽位来源中文化（与后端 Source 词表同源）。
+const SLOT_SOURCES: Record<string, string> = {
+  'keyword-hard': '硬规则',
+  keyword: '词表',
+  llm: 'LLM',
+  disambig: '消歧',
 };
 
 function TraceRow(props: { node: RouteTraceNode; prevLayer?: string; last: boolean }) {
@@ -55,17 +71,38 @@ function TraceRow(props: { node: RouteTraceNode; prevLayer?: string; last: boole
   );
 }
 
+function SlotTags({ slots }: { slots: Record<string, IntentSlotView> }) {
+  return (
+    <Space size={4} wrap>
+      {Object.entries(slots).map(([key, s]) => (
+        <Tag key={key} style={{ marginRight: 0, fontSize: 11 }}>
+          {SLOT_NAMES[key] ?? key}
+          <b style={{ marginLeft: 4 }}>{s.value}</b>
+          <span style={{ color: 'var(--text-secondary)', marginLeft: 4 }}>
+            （{SLOT_SOURCES[s.source] ?? s.source}
+            {s.evidence ? `·${s.evidence}` : ''}）
+          </span>
+        </Tag>
+      ))}
+    </Space>
+  );
+}
+
 export function IntentRouteCard(props: {
   target: string;
   priority: string;
   source: string;
   reason: string;
   question: string;
+  slots?: Record<string, IntentSlotView>;
+  options?: ClarifyOption[];
+  onAnswer?: (answer: string) => void;
   trace?: RouteTraceNode[];
 }) {
-  const { target, priority, source, reason, question, trace } = props;
+  const { target, priority, source, reason, question, slots, options, onAnswer, trace } = props;
   const [open, setOpen] = useState(false);
   const hasTrace = !!trace && trace.length > 0;
+  const showOptions = !!question && !!options && options.length > 0 && !!onAnswer;
   return (
     <Card size="small">
       <Space direction="vertical" size={2} style={{ width: '100%' }}>
@@ -85,10 +122,23 @@ export function IntentRouteCard(props: {
             {reason}
           </Typography.Text>
         )}
+        {slots && <SlotTags slots={slots} />}
         {question && (
           <Typography.Paragraph style={{ marginBottom: 0, fontSize: 13 }}>
             需要澄清：{question}
           </Typography.Paragraph>
+        )}
+        {showOptions && (
+          <Space size={6} wrap style={{ marginTop: 4 }}>
+            {options!.map((o) => (
+              <Button key={o.label} size="small" onClick={() => onAnswer!(o.label)}>
+                {o.label}
+                {o.target && (
+                  <span style={{ color: 'var(--text-secondary)', marginLeft: 4, fontSize: 11 }}>→ {o.target}</span>
+                )}
+              </Button>
+            ))}
+          </Space>
         )}
         {hasTrace && (
           <div style={{ marginTop: 4 }}>

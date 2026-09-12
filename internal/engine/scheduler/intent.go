@@ -1,8 +1,8 @@
 // Package scheduler 调度器：意图路由（混合双面之智能面）+ 环节编排（确定性代码，PHASE1_PLAN §4.2）。
 // 路由算法实现《路由表设计规范》决策链：① 治理硬规则 → ② 消歧（二阶）→ ③ P0 红线守门（确定性，
-// 先于 LLM）→ LLM 语义选路 → ④ 优先级 P1→P6（一阶关键词）→ ⑤ P6 分组兜底（symptoms 细分）→
-// 降级自答。路由数据全部来自 agents.RoutingTable（agents.yaml 唯一事实源），新增专家只改注册表，
-// 本文件无需变更；仅治理硬规则（处置/执行意图确定性命中）留在代码。
+// 先于 LLM）→ LLM 语义选路 → ④ 优先级 P1→P6（一阶关键词）→ ⑤ P6 症状兜底 → 降级自答。
+// 路由数据全部来自 agents.RoutingTable（领域包 experts/ 外置，含治理硬规则 _shared/hard_rules.yaml），
+// 新增专家只改注册表，本文件无需变更。
 // 全链路留痕：每层 tried/hit/miss 记入 Decision.Trace，随 intent_routed 事件落台账，
 // 控制台渲染为决策树——路由出错从「看结果反推」变成「看分支」。
 package scheduler
@@ -42,53 +42,44 @@ const (
 // TraceNode 决策树节点（intent_routed 事件 payload.trace[] 的元素）：本条输入依次经过的
 // 判定分支。miss 分支（hit=false）与被抢跑分支（hit=true 且 winner=false）都留痕——
 // 前者看「为什么没走」，后者看「语义面与词表面的分歧」（实弹复盘：负载曲线被 LLM 判进
-// 巡检时，词表层本会命中 ask-ops 的「负载」）。
+// 巡检时，词表层本会命中 ask-ops 的「负载」）。Target 记录该分支指向的目标（有的话），
+// 供观测面统计 LLM/词表分歧与前端下钻。
 type TraceNode struct {
-	Layer  string `json:"layer"`            // hard|disambig|p0|llm|keyword|fallback|self|dispatch
+	Layer  string `json:"layer"`            // hard|disambig|p0|llm|keyword|fallback|self|dispatch|clarify|plug
 	Label  string `json:"label"`            // 节点说明（规则词/路由名/层名）
 	Hit    bool   `json:"hit"`              // 该分支是否命中
 	Winner bool   `json:"winner,omitempty"` // 最终路由落点（恰有一个）
+	Target string `json:"target,omitempty"` // 分支指向（agent slug；self/concept 类节点留空）
 	Detail string `json:"detail,omitempty"` // 置信度/命中词/优先级/未命中说明
+}
+
+// ClarifyOption 澄清选项（intent_routed payload.options[] 元素）：消歧反问的可枚举答案。
+// Label 直接可作为用户回答（含分支上下文词，确定性衔接可匹配）；Target 为命中后的落点
+// （供前端展示去向）。前端渲染快捷应答按钮，用户免手打。
+type ClarifyOption struct {
+	Label  string `json:"label"`
+	Target string `json:"target,omitempty"`
 }
 
 // Decision 意图决策（对齐 agentkit router.Decision 形态，全量落 bq_event）。
 type Decision struct {
-	Priority string      `json:"priority"`           // P0-P6
-	Target   string      `json:"target"`             // agent slug 或 self
-	WantPlan bool        `json:"want_plan"`          // 方案意图槽位投影（见 Slots；保留字段兼容既有消费者）
-	Action   string      `json:"action,omitempty"`   // 空=路由；clarify=消歧失败，需向用户澄清（action 槽位投影）
-	Question string      `json:"question,omitempty"` // clarify 时的澄清话术
-	Clarify  string      `json:"clarify,omitempty"`  // clarify 时的消歧关键词（挂起到会话，供下一轮确定性衔接）
-	Reason   string      `json:"reason"`
-	Source   string      `json:"source"`          // keyword|keyword-hard|disambig|fallback|llm|clarify
-	Slots    Slots       `json:"slots,omitempty"` // 意图槽位（plan/action，含来源与证据；空 = 无槽位填充）
-	Trace    []TraceNode `json:"trace,omitempty"`
+	Priority   string          `json:"priority"`           // P0-P6
+	Target     string          `json:"target"`             // agent slug 或 self
+	WantPlan   bool            `json:"want_plan"`          // 方案意图槽位投影（见 Slots；保留字段兼容既有消费者）
+	Action     string          `json:"action,omitempty"`   // 空=路由；clarify=消歧失败，需向用户澄清（action 槽位投影）
+	Question   string          `json:"question,omitempty"` // clarify 时的澄清话术
+	Clarify    string          `json:"clarify,omitempty"`  // clarify 时的消歧关键词（挂起到会话，供下一轮确定性衔接）
+	Options    []ClarifyOption `json:"options,omitempty"`  // clarify 时的可枚举选项（快捷应答）
+	Reason     string          `json:"reason"`
+	Source     string          `json:"source"`               // keyword|keyword-hard|disambig|fallback|llm|clarify
+	Slots      Slots           `json:"slots,omitempty"`      // 意图槽位（plan/action，含来源与证据；空 = 无槽位填充）
+	Arbitrated bool            `json:"arbitrated,omitempty"` // LLM/词表分歧后高优先级词表仲裁胜出（观测计数用）
+	Trace      []TraceNode     `json:"trace,omitempty"`
 }
 
 // keywordRule 硬规则（治理铁律）：处置/执行意图不咨询 LLM/消歧/关键词表——必须确定性命中。
-// excludes 非处置构式表（问句/名词性短语）：同句出现即本条硬规则让位——「怎么执行这个脚本」
-// 是 how-to 询问、「查看可执行文件权限」是查询，不是处置命令（实弹 2026-09-12 误报复盘）。
-type keywordRule struct {
-	keywords []string
-	excludes []string
-	priority string
-	target   string
-	reason   string
-}
-
-var hardRules = []keywordRule{
-	{keywords: []string{"执行", "kill ", "提交运行", "立即运行"},
-		excludes: []string{
-			// 问句构式：询问执行方式而非下达执行指令。
-			"怎么执行", "如何执行", "咋执行", "能否执行", "能不能执行", "可不可以执行",
-			"可以执行吗", "执行吗", "执行么",
-			// 名词性短语：执行是宾语/定语（计划、结果、日志……），不是祈使。
-			"可执行", "执行计划", "执行方案", "执行历史", "执行记录", "执行结果",
-			"执行日志", "执行进度", "执行状态", "执行方式", "执行方法",
-			"执行报告", "执行说明", "执行文档", "执行教程",
-		},
-		priority: "P1", target: TargetFault, reason: "明确处置/执行意图（硬规则）"},
-}
+// 数据已外置 experts/_shared/hard_rules.yaml（agents.HardRule），本类型仅是调度器侧视图。
+type keywordRule = agents.HardRule
 
 // routerSlotSpecs LLM 语义面槽位定义（与选路同一分类调用顺带提取，零额外调用；
 // 确定性词表始终优先——关键词命中不可被 LLM 槽位值推翻）。
@@ -102,13 +93,20 @@ type llmTarget struct {
 	priority string
 }
 
+// llmFace LLM 语义面的不可变快照（router + 路由名映射整体原子换新）。
+// SwapPlug 热替换与运行中会话的 Classify 并发——router/byPath 曾是两个裸字段无锁写读，
+// 是真实 data race；整体装进快照经 atomic.Pointer 发布，读侧一次 Load 拿到一致视图。
+type llmFace struct {
+	router *agentkitrouter.Router
+	byPath map[string]llmTarget
+}
+
 // IntentRouter 意图路由：硬规则 → 消歧（确定性）→ P0 守门 → LLM 选路（agentkit router，
-// 路由描述同源生成）→ 优先级关键词 → P6 分组兜底。mock/无 LLM 时直接走确定性路径（测试可重放）。
+// 路由描述同源生成）→ 优先级关键词 → P6 症状兜底。mock/无 LLM 时直接走确定性路径（测试可重放）。
 // plug 插拔视图（平台化）：nil=全启用；各层命中判定前先过闸，被禁条目 miss 留痕 layer=plug。
 type IntentRouter struct {
-	router    *agentkitrouter.Router
+	face      atomic.Pointer[llmFace] // LLM 语义面快照（nil=确定性模式）
 	table     *agents.RoutingTable
-	llmByPath map[string]llmTarget
 	chatModel model.BaseChatModel // SwapPlug 重建 LLM 候选面用
 	plug      atomic.Pointer[agents.Plugboard]
 }
@@ -133,8 +131,7 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 		r.plug.Store(old) // 回滚：旧候选面继续服务
 		return fmt.Errorf("LLM 候选面重建失败（保留旧面）: %w", err)
 	}
-	r.router = rr
-	r.llmByPath = byPath
+	r.face.Store(&llmFace{router: rr, byPath: byPath})
 	return nil
 }
 
@@ -150,9 +147,8 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 	if tbl == nil {
 		return nil, errors.New("intent: 缺少路由表（registry 未加载 agents.yaml）")
 	}
-	ir := &IntentRouter{table: tbl, llmByPath: map[string]llmTarget{}, chatModel: chatModel}
+	ir := &IntentRouter{table: tbl, chatModel: chatModel}
 	routes, byPath := buildRoutes(tbl, nil)
-	ir.llmByPath = byPath
 	// concept：P5 概念自答（无 agent），不属于路由表条目。
 	routes = append(routes, agentkitrouter.Route{
 		Name:        "concept",
@@ -174,7 +170,7 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 	if err != nil {
 		return nil, err
 	}
-	ir.router = r
+	ir.face.Store(&llmFace{router: r, byPath: byPath})
 	return ir, nil
 }
 
@@ -238,36 +234,62 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 	note := func(layer, label string, detail string) {
 		trace = append(trace, TraceNode{Layer: layer, Label: label, Detail: detail})
 	}
-	win := func(layer, label, detail string) {
-		trace = append(trace, TraceNode{Layer: layer, Label: label, Hit: true, Winner: true, Detail: detail})
-	}
 
 	en := r.enabled() // 插拔视图（nil=全启用）
 	plugSkip := func(slug string) {
 		note("plug", "插拔闸门", slug+" 已停用，本层跳过命中判定")
 	}
+	winT := func(layer, label, target, detail string) {
+		trace = append(trace, TraceNode{Layer: layer, Label: label, Hit: true, Winner: true, Target: target, Detail: detail})
+	}
 
 	// 0 硬规则：处置/执行意图确定性命中（不咨询 LLM；否定守门：「不要执行」不命中；
 	// 非处置构式守门：处置词落在「怎么执行」「可执行文件」构式内部该处作废——
 	// 问句/名词性短语是询问/指称不是处置命令，同句真处置词不受牵连）。
-	for _, rule := range hardRules {
+	// 词面外置 _shared/hard_rules.yaml；kill 类拉丁词走词边界判定（防 skill/killed 误命中）。
+	for _, rule := range r.table.EffectiveHardRules() {
 		maskedOnly := false
-		for _, kw := range rule.keywords {
+		hitCheck := func(kw string, boundary bool) bool {
 			if !agents.KeywordHit(lower, kw) {
-				continue
+				return false // 词根本不在句中
 			}
 			maskedOnly = true // 词在句中，但可能全部落在排除构式内
-			if !agents.KeywordHitExcept(lower, kw, rule.excludes) {
+			if boundary {
+				return agents.KeywordHitBoundaryExcept(lower, kw, rule.Excludes)
+			}
+			return agents.KeywordHitExcept(lower, kw, rule.Excludes)
+		}
+		hitOnce := ""
+		for _, kw := range rule.Keywords {
+			if !hitCheck(kw, false) {
 				continue
 			}
-			if !en(rule.target) {
-				plugSkip(rule.target)
+			if !en(rule.Target) {
+				plugSkip(rule.Target)
 				continue
 			}
-			win("hard", "硬规则「"+kw+"」", "处置/执行意图确定性命中（不咨询 LLM）")
-			return Decision{Priority: rule.priority, Target: rule.target, WantPlan: true,
-				Slots:  Slots{SlotPlan: {Value: "true", Source: "keyword-hard", Evidence: kw}},
-				Reason: "硬规则命中「" + kw + "」", Source: "keyword-hard", Trace: trace}
+			hitOnce = kw
+			break
+		}
+		for _, kw := range rule.BoundaryKeywords {
+			if hitOnce != "" {
+				break
+			}
+			if !hitCheck(kw, true) {
+				continue
+			}
+			if !en(rule.Target) {
+				plugSkip(rule.Target)
+				continue
+			}
+			hitOnce = kw
+			break
+		}
+		if hitOnce != "" {
+			winT("hard", "硬规则「"+hitOnce+"」", rule.Target, "处置/执行意图确定性命中（不咨询 LLM）")
+			return Decision{Priority: rule.Priority, Target: rule.Target, WantPlan: true,
+				Slots:  Slots{SlotPlan: {Value: "true", Source: "keyword-hard", Evidence: hitOnce}},
+				Reason: "硬规则命中「" + hitOnce + "」", Source: "keyword-hard", Trace: trace}
 		}
 		if maskedOnly {
 			if excluded, ex := ruleExcluded(lower, rule); excluded {
@@ -310,7 +332,7 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 		}
 		for _, kw := range e.RouteKeywords {
 			if agents.KeywordHit(lower, kw) {
-				win("p0", "P0 红线词「"+kw+"」", "安全域确定性守门（先于 LLM）→ "+e.Slug+planSuffix(kwSlots))
+				winT("p0", "P0 红线词「"+kw+"」", e.Slug, "安全域确定性守门（先于 LLM）→ "+e.Slug+planSuffix(kwSlots))
 				return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 					Slots: kwSlots, Reason: "P0 红线词命中「" + kw + "」（确定性守门）", Source: "keyword", Trace: trace}
 			}
@@ -320,16 +342,16 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
-	if r.router != nil {
+	if face := r.face.Load(); face != nil && face.router != nil {
 		llmInput := input
 		if len(history) > 0 && strings.TrimSpace(history[0]) != "" {
 			llmInput = strings.TrimSpace(history[0]) + "\n\n【本轮用户输入】\n" + input
 		}
 		lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
-		dec, err := r.router.Classify(lctx, llmInput)
+		dec, err := face.router.Classify(lctx, llmInput)
 		cancel()
 		if err == nil {
-			if t, ok := r.llmByPath[dec.Route]; ok {
+			if t, ok := face.byPath[dec.Route]; ok {
 				// 方案槽位·LLM 面（同调用顺带提取）：关键词命中优先，词表静默时采纳 LLM 值。
 				llmSlots := kwSlots
 				if raw, has := dec.Slots[SlotPlan]; has {
@@ -342,15 +364,25 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 						}
 					}
 				}
-				win("llm", "LLM → "+dec.Route, fmt.Sprintf("conf=%.2f %s%s", dec.Confidence, dec.Reason, planSuffix(llmSlots)))
-				r.traceSuppressedKeywords(lower, &trace)
+				// 分歧仲裁收尾：LLM 胜出但词表也命中了**更高优先级**的目标时，词表胜——
+				// 高优先级词（P1/P2 复合词、方案词）是更强的显式意图信号，LLM 偏向语义相近
+				// 的描述型专家（实弹：负载曲线被 LLM 判进巡检兜底）。同级冲突仍信 LLM
+				//（既定拍板：LLM 面优先于同级词表层），分歧全量留痕供复盘。
+				if d, arbitrated := r.closeLLMWin(lower, en, &trace, dec.Route, t.slug, t.priority,
+					dec.Confidence, dec.Reason, llmSlots, kwSlots); arbitrated {
+					return d
+				}
 				return Decision{Priority: t.priority, Target: t.slug, WantPlan: llmSlots.PlanTrue(),
 					Slots:  llmSlots,
 					Reason: fmt.Sprintf("llm 分类 conf=%.2f %s", dec.Confidence, dec.Reason), Source: "llm", Trace: trace}
 			}
 			if dec.Route == "concept" {
-				win("llm", "LLM → concept（概念类）", fmt.Sprintf("conf=%.2f", dec.Confidence))
-				r.traceSuppressedKeywords(lower, &trace)
+				// 概念类同走仲裁：显式方案词/处置词在场时 P5 自答不合适（「给个修复方案」
+				// 被 LLM 判成概念类 → 词表 P1/P2 仲裁翻案进故障链）。
+				if d, arbitrated := r.closeLLMWin(lower, en, &trace, "concept", TargetSelf, "P5",
+					dec.Confidence, "概念类", nil, kwSlots); arbitrated {
+					return d
+				}
 				return Decision{Priority: "P5", Target: TargetSelf,
 					Reason: fmt.Sprintf("llm 概念类 conf=%.2f", dec.Confidence), Source: "llm", Trace: trace}
 			}
@@ -375,7 +407,7 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 		}
 		for _, kw := range e.RouteKeywords {
 			if agents.KeywordHit(lower, kw) {
-				win("keyword", "「"+kw+"」→ "+e.Slug, "优先级 "+e.RoutePriority+planSuffix(kwSlots))
+				winT("keyword", "「"+kw+"」→ "+e.Slug, e.Slug, "优先级 "+e.RoutePriority+planSuffix(kwSlots))
 				return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 					Slots:  kwSlots,
 					Reason: "关键词命中「" + kw + "」（" + e.RoutePriority + "）", Source: "keyword", Trace: trace}
@@ -392,7 +424,7 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 		}
 		for _, kw := range e.WantPlanKeywords {
 			if agents.KeywordHit(lower, kw) {
-				win("keyword", "方案词「"+kw+"」→ "+e.Slug, "优先级 "+e.RoutePriority+" 带方案意图")
+				winT("keyword", "方案词「"+kw+"」→ "+e.Slug, e.Slug, "优先级 "+e.RoutePriority+" 带方案意图")
 				return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: true,
 					Reason: "方案/处置意图命中「" + kw + "」（" + e.RoutePriority + "）", Source: "keyword", Trace: trace}
 			}
@@ -400,7 +432,8 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 	}
 	note("keyword", "P1-P6 关键词", "未命中")
 
-	// ④ P6 分组兜底：route_keywords 未中时按 symptoms 组内细分（symptoms 允许泛词）。
+	// ④ P6 症状兜底：route_keywords 未中时按 symptoms 兜底（symptoms 允许泛词，
+	// 全表按 P0→P6 顺序扫描；组名只进留痕文案）。
 	for _, e := range r.table.Entries() {
 		if e.RoutePriority != "P6" {
 			continue
@@ -411,7 +444,7 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 		}
 		for _, s := range e.Symptoms {
 			if agents.KeywordHit(lower, s) {
-				win("fallback", "症状「"+s+"」→ "+e.Slug, "组:"+e.RouteGroup+planSuffix(kwSlots))
+				winT("fallback", "症状「"+s+"」→ "+e.Slug, e.Slug, "组:"+e.RouteGroup+planSuffix(kwSlots))
 				return Decision{Priority: "P6", Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 					Slots:  kwSlots,
 					Reason: "P6 兜底命中症状「" + s + "」（组:" + e.RouteGroup + "）", Source: "fallback", Trace: trace}
@@ -421,14 +454,59 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 	note("fallback", "P6 症状兜底", "未命中")
 
 	// ⑤ 降级自答。
-	win("self", "降级自答（P5 概念类）", "无任何规则命中，按概念类引导")
+	winT("self", "降级自答（P5 概念类）", TargetSelf, "无任何规则命中，按概念类引导")
 	return Decision{Priority: "P5", Target: TargetSelf, Reason: "无匹配规则，按概念类自答", Source: "keyword", Trace: trace}
 }
+
+// closeLLMWin LLM 胜出后的统一收尾：记录 LLM 节点、收集被抢跑词表命中留痕，并做
+// 「严格更高优先级词表翻案」仲裁。arbitrated=false 时 LLM 节点为唯一 winner（d 零值，
+// 调用方按原样返回 LLM 决策）；true 时 LLM 节点翻为被抢跑（winner=false），词表胜出
+// 节点恰一个 winner，d 为仲裁决策——保证决策树 winner 恰一个的渲染契约。
+func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]TraceNode,
+	route, slug, prio string, conf float64, reason string, llmSlots, kwSlots Slots) (Decision, bool) {
+	sups := r.suppressedKeywordHits(lower, en)
+	best := arbitrate(sups, prio)
+	llmDetail := fmt.Sprintf("conf=%.2f %s%s", conf, reason, planSuffix(llmSlots))
+	llmTarget := slug
+	if route == "concept" {
+		llmTarget = TargetSelf
+	}
+	if best == nil {
+		*trace = append(*trace, TraceNode{Layer: "llm", Label: "LLM → " + route, Hit: true, Winner: true,
+			Target: llmTarget, Detail: llmDetail})
+		for _, s := range sups {
+			*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + s.kw + "」→ " + s.slug,
+				Hit: true, Target: s.slug, Detail: "被 LLM 抢跑（" + s.prio + "）"})
+		}
+		return Decision{}, false
+	}
+	*trace = append(*trace, TraceNode{Layer: "llm", Label: "LLM → " + route, Hit: true, Target: llmTarget,
+		Detail: llmDetail + "；被词表仲裁推翻"})
+	for _, s := range sups {
+		if s.slug == best.slug && s.kw == best.kw {
+			continue // 仲裁胜出者单独记 winner 节点，不重复记抢跑
+		}
+		*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + s.kw + "」→ " + s.slug,
+			Hit: true, Target: s.slug, Detail: "被 LLM 抢跑（" + s.prio + "）"})
+	}
+	*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + best.kw + "」→ " + best.slug,
+		Hit: true, Winner: true, Target: best.slug,
+		Detail: "词表仲裁 " + best.prio + " 胜过 LLM " + prio})
+	return Decision{Priority: best.prio, Target: best.slug, WantPlan: kwSlots.PlanTrue(),
+		Slots:      kwSlots,
+		Arbitrated: true,
+		Reason: fmt.Sprintf("词表仲裁：「%s」命中 %s（%s），优先级高于 LLM 分类（conf=%.2f）",
+			best.kw, best.slug, best.prio, conf),
+		Source: "keyword", Trace: *trace}, true
+}
+
+// suppressedHit 词表层被 LLM 抢跑的命中（分歧仲裁与留痕的数据载体）。
+type suppressedHit struct{ kw, slug, prio string }
 
 // ruleExcluded 输入含本条硬规则的任一非处置构式即 true（ex 携带首个命中的构式）。
 // 仅作决策树留痕用——命中判定以 KeywordHitExcept 的位置感知结果为准。
 func ruleExcluded(lower string, rule keywordRule) (excluded bool, ex string) {
-	for _, e := range rule.excludes {
+	for _, e := range rule.Excludes {
 		if agents.KeywordHit(lower, e) {
 			return true, e
 		}
@@ -436,37 +514,86 @@ func ruleExcluded(lower string, rule keywordRule) (excluded bool, ex string) {
 	return false, ""
 }
 
-// traceSuppressedKeywords LLM 胜出后的词表层全量留痕：会命中但被 LLM 抢跑的确定性词
-// 全部记为 hit=true、winner=false——决策树上直接可见语义面与词表面的分歧，
-// 路由复盘（该信 LLM 还是该调词表）从这里取证。
-func (r *IntentRouter) traceSuppressedKeywords(lower string, trace *[]TraceNode) {
+// suppressedKeywordHits LLM 胜出后的词表命中全量收集（route_keywords + want_plan_keywords，
+// 跳过 P0——守门在 LLM 之前；插拔被禁条目不可作仲裁落点，直接排除）。
+func (r *IntentRouter) suppressedKeywordHits(lower string, en func(string) bool) []suppressedHit {
+	var hits []suppressedHit
 	for _, e := range r.table.Entries() {
-		if e.RoutePriority == "P0" {
-			continue // P0 守门在 LLM 之前，此处不可能再命中
+		if e.RoutePriority == "P0" || !en(e.Slug) {
+			continue
 		}
 		for _, kw := range e.RouteKeywords {
 			if agents.KeywordHit(lower, kw) {
-				*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + kw + "」→ " + e.Slug,
-					Hit: true, Detail: "被 LLM 抢跑（" + e.RoutePriority + "）"})
+				hits = append(hits, suppressedHit{kw: kw, slug: e.Slug, prio: e.RoutePriority})
+			}
+		}
+		for _, kw := range e.WantPlanKeywords {
+			if agents.KeywordHit(lower, kw) {
+				hits = append(hits, suppressedHit{kw: kw, slug: e.Slug, prio: e.RoutePriority})
 			}
 		}
 	}
+	return hits
+}
+
+// arbitrate 分歧仲裁：被抢跑词表命中里挑严格更高优先级（rank 更小）者；同级/更低不翻
+// LLM 决策。多个高优先级命中按登记序取首个（与词表扫层语义一致）。
+func arbitrate(sups []suppressedHit, llmPriority string) *suppressedHit {
+	llmRank, ok := agents.PriorityRank(llmPriority)
+	if !ok {
+		return nil
+	}
+	var best *suppressedHit
+	for i := range sups {
+		rank, ok := agents.PriorityRank(sups[i].prio)
+		if !ok || rank >= llmRank {
+			continue
+		}
+		if best == nil || rank < agentPriorityRank(best.prio) {
+			best = &sups[i]
+		}
+	}
+	return best
+}
+
+// agentPriorityRank 包内优先级权重便捷封装。
+func agentPriorityRank(p string) int {
+	r, _ := agents.PriorityRank(p)
+	return r
 }
 
 // ResolveClarify 澄清回答的确定性衔接（clarify 有状态化）：按上一轮反问的消歧关键词取
 // 规则，跳过 clarify 分支（"*" 兜底反问不是可选答案），逐支与回答做 context 匹配，命中
-// 即返回目标。回答不含任何分支上下文 → false（调用方清掉挂起态走正常分类——用户可能
-// 已换话题）。此前这类回答全靠 LLM+history 兜，确定性模式下直接降级自答。
+// 即返回目标。回答含序数指代（「第一个」「第2个」）时按分支序号直取——序号顺序与反问
+// 选项（Decision.Options，即 YAML 分支序）一致。回答不含任何分支上下文/序数 → false
+// （调用方清掉挂起态走正常分类——用户可能已换话题）。此前这类回答全靠 LLM+history 兜，
+// 确定性模式下直接降级自答。
 func (r *IntentRouter) ResolveClarify(keyword, answer string) (slug, priority string, ok bool) {
 	lower := strings.ToLower(answer)
 	for _, rule := range r.table.DisambigRules() {
 		if rule.Keyword != keyword {
 			continue
 		}
+		// 可选分支（跳过 clarify 兜底反问）——序数解析与 context 匹配共用同一视图。
+		var branches []DisambigBranch
 		for _, c := range rule.Rules {
 			if c.Action == "clarify" {
 				continue
 			}
+			branches = append(branches, DisambigBranch{Context: c.Context, Target: c.Target})
+		}
+		if n, ok := ordinalIndex(lower); ok {
+			if n >= 1 && n <= len(branches) {
+				c := branches[n-1]
+				prio := "-"
+				if e, ok2 := r.table.BySlug(c.Target); ok2 {
+					prio = e.RoutePriority
+				}
+				return c.Target, prio, true
+			}
+			return "", "", false // 序号越界（「第五个」但只有两支）：放弃衔接
+		}
+		for _, c := range branches {
 			if matchContext(lower, c.Context) {
 				prio := "-"
 				if e, ok2 := r.table.BySlug(c.Target); ok2 {
@@ -478,6 +605,37 @@ func (r *IntentRouter) ResolveClarify(keyword, answer string) (slug, priority st
 		return "", "", false
 	}
 	return "", "", false // 未知关键词（路由表已变更）：放弃衔接
+}
+
+// DisambigBranch 澄清衔接的可选分支视图（ResolveClarify 内部用）。
+type DisambigBranch struct {
+	Context []string
+	Target  string
+}
+
+// ordinalIndex 解析回答里的序数指代（第一个/第1个/第 2 个/1./选项二/选一），返回 1-based
+// 序号。汉字与阿拉伯数字双形态；仅当剥离序数构式后剩余部分为空、整体就是序数指代时
+// 命中（「1个进程在跑」这类普通句子不误伤）。
+func ordinalIndex(lower string) (int, bool) {
+	s := strings.TrimSpace(lower)
+	if s == "" {
+		return 0, false
+	}
+	s = strings.ReplaceAll(s, " ", "")
+	for _, p := range []string{"选项", "选", "第"} {
+		s = strings.TrimPrefix(s, p)
+	}
+	for _, suf := range []string{"个", "选项", "方案", "的", ".", "。", "、"} {
+		s = strings.TrimSuffix(s, suf)
+	}
+	if n := len([]rune(s)); n != 1 {
+		return 0, false
+	}
+	digits := map[rune]int{'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
+		'1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9}
+	r := []rune(s)[0]
+	n, ok := digits[r]
+	return n, ok
 }
 
 // classifyDisambig 消歧层：命中 keyword 后按 rules 顺序取 context 交集非空者；
@@ -501,6 +659,7 @@ func (r *IntentRouter) classifyDisambig(lower string, trace *[]TraceNode, en fun
 					Hit: true, Winner: true, Detail: c.Note})
 				return Decision{Priority: "P5", Target: TargetSelf, Action: "clarify", Question: c.Note,
 					Clarify: rule.Keyword,
+					Options: clarifyOptions(rule),
 					Slots:   Slots{SlotAction: {Value: "clarify", Source: "disambig", Evidence: rule.Keyword}},
 					Reason:  "消歧「" + rule.Keyword + "」无法判定：" + c.Note, Source: "disambig"}, true
 			}
@@ -515,7 +674,7 @@ func (r *IntentRouter) classifyDisambig(lower string, trace *[]TraceNode, en fun
 				priority = e.RoutePriority
 			}
 			*trace = append(*trace, TraceNode{Layer: "disambig", Label: "「" + rule.Keyword + "」→ " + c.Target,
-				Hit: true, Winner: true, Detail: c.Note})
+				Hit: true, Winner: true, Target: c.Target, Detail: c.Note})
 			return Decision{Priority: priority, Target: c.Target,
 				Reason: "消歧命中「" + rule.Keyword + "」（" + c.Note + "）", Source: "disambig"}, true
 		}
@@ -534,4 +693,22 @@ func matchContext(lower string, context []string) bool {
 		}
 	}
 	return false
+}
+
+// clarifyOptions 消歧规则的可枚举选项（跳过 clarify 兜底分支）：Label 取分支 note
+// （YAML 人工撰写的短语，如「安全审计」，本身含分支上下文词——作为回答可直接被
+// ResolveClarify 的 context 交集匹配），确保回答可枚举、前端可出快捷应答按钮。
+func clarifyOptions(rule agents.DisambigRule) []ClarifyOption {
+	var opts []ClarifyOption
+	for _, c := range rule.Rules {
+		if c.Action == "clarify" || c.Target == "" {
+			continue
+		}
+		label := c.Note
+		if label == "" {
+			label = c.Target
+		}
+		opts = append(opts, ClarifyOption{Label: label, Target: c.Target})
+	}
+	return opts
 }

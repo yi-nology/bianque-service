@@ -11,12 +11,12 @@ import (
 	"git.enjoye.top/enjoydream/ekit/pkg/timex/cron"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
 
 // AutomationSvc 定时自动化（spec 2026-09-11-automation）：规则 CRUD + 到点创建会话。
@@ -127,7 +127,7 @@ func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap stri
 		return nil, errors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query）", entry))
 	}
 	if host != "" && !hostRe.MatchString(host) {
-		return nil, errors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", strutil.Truncate(host, 40)))
+		return nil, errors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", textutil.TruncEllipsis(host, 40)))
 	}
 	switch overlap {
 	case "", "skip":
@@ -207,7 +207,7 @@ func normalizeSpec(a *model.Automation, requireFutureRunAt bool) error {
 	if strings.TrimSpace(a.Title) == "" {
 		return errors.NewBadRequestError("title 必填（建议保留排期原话，如「每天早上9点巡检」）")
 	}
-	a.Title = strutil.Truncate(strings.TrimSpace(a.Title), 128)
+	a.Title = textutil.TruncEllipsis(strings.TrimSpace(a.Title), 128)
 	at, err := validateSpec(a.TriggerType, a.CronExpr, optionalTime(a.RunAt), a.Entry, a.Input, a.Host, a.OverlapPolicy, a.MaxRuns)
 	if err != nil {
 		return err
@@ -408,7 +408,7 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id, operator string) (*m
 	}
 	sess, err := s.fireSession(ctx, a)
 	if err != nil {
-		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "failed_enqueue", "", strutil.Truncate(err.Error(), 500))
+		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "failed_enqueue", "", textutil.TruncEllipsis(err.Error(), 500))
 		return nil, err
 	}
 	_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "created", sess.SessionID, "")

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	routerkit "git.enjoye.top/enjoydream/agentkit/router"
 )
 
 // 路由优先级（规范 §4：P0 安全红线 … P5 概念自答，P6 专业层兜底）。
@@ -31,86 +33,59 @@ var bareWords = []string{
 	"网络", "文件", "io",
 }
 
-// negPhrases 否定前置短语表：关键词紧前方窗口内出现即该处命中作废。
-// 只收复合短语不收单字（「无」「没」「未」单字会误伤「无网络时看磁盘」这类正常表述）。
-var negPhrases = []string{
-	"没有", "不是", "并非", "并无", "不存在", "未发现", "未出现", "无异常", "不要", "不用",
-}
-
-// negWindow 否定守门回看窗口（字节，15≈5 个汉字）：覆盖「没有检测到磁盘」这类
-// 否定词与关键词之间的常见修饰间隔。只回看不前看——中文否定习惯前置。
-const negWindow = 15
-
-// KeywordHit 词表命中判定（路由全层共用：硬规则/消歧/关键词/症状/巡检裁剪）：
-// 子串匹配 + 否定前置守门——「磁盘没有问题」「不要执行」不再因包含关键词而误命中；
-// 同一输入里关键词多处出现时，任一处未被否定即命中。
+// 词表匹配内核（否定守门/词边界/排除构式）已沉淀 agentkit/router v0.9.4。
+// bianque 保留原 API 薄转发——全仓调用面（硬规则/消歧/关键词/症状/巡检裁剪）不动；
+// 否定守门观测钩子直接注册到 agentkit/router.OnNegationHit（main 装配）。
+// KeywordHit 词表命中判定（子串 + 否定前置守门）。
 func KeywordHit(lowerInput, keyword string) bool {
-	return hitAt(lowerInput, keyword, nil)
+	return routerkit.KeywordHit(lowerInput, keyword)
 }
 
-// KeywordHitExcept KeywordHit 的排除构式变体：关键词某处命中若落在任一 mask 复合短语
-// （如「怎么执行」「可执行文件」）内部，该处作废、继续找下一处；全部作废即 false。
-// 否定守门与 KeywordHit 一致。硬规则用：处置词出现在问句/名词性构式里不触发执行链，
-// 而同句真正的处置词（kill）不受「执行结果」这类名词性短语牵连。
+// KeywordHitBoundary 词边界变体：拉丁词（kill）杜绝 skill/killed 误命中；中文词不受影响。
+func KeywordHitBoundary(lowerInput, keyword string) bool {
+	return routerkit.KeywordHitBoundary(lowerInput, keyword)
+}
+
+// KeywordHitBoundaryExcept 词边界 + mask 构式 + 否定守门三重判定（硬规则边界词用）。
+func KeywordHitBoundaryExcept(lowerInput, keyword string, masks []string) bool {
+	return routerkit.KeywordHitBoundaryExcept(lowerInput, keyword, masks)
+}
+
+// KeywordHitExcept 排除构式变体：命中落在 mask 短语（怎么执行/可执行文件）内部该处作废。
 func KeywordHitExcept(lowerInput, keyword string, masks []string) bool {
-	return hitAt(lowerInput, keyword, masks)
+	return routerkit.KeywordHitExcept(lowerInput, keyword, masks)
 }
 
-// hitAt 逐处扫描关键词命中：否定守门命中作废；masks 非空时命中位置落在任一
-// mask 短语内部同样作废——只作废该处，不作废整条词。
-func hitAt(lowerInput, keyword string, masks []string) bool {
-	kw := strings.ToLower(keyword)
-	for start := 0; ; {
-		i := strings.Index(lowerInput[start:], kw)
-		if i < 0 {
-			return false
-		}
-		pos := start + i
-		if !negatedAt(lowerInput, pos) && !maskedAt(lowerInput, pos, len(kw), masks) {
-			return true
-		}
-		start = pos + len(kw) // 该处被否定/被构式排除，继续找下一处
-	}
+// HardRule 治理硬规则（处置/执行意图确定性命中，不咨询 LLM/消歧/关键词表）。
+// 数据外置：experts/_shared/hard_rules.yaml（词面调优不发版）；缺文件时用 DefaultHardRules。
+// BoundaryKeywords 走词边界判定（KeywordHitBoundary）：kill 这类拉丁词防「skill/killed」
+// 误命中；Keywords 保持子串语义（CJK 词不受边界影响，且「ssh执行」这类混排不受牵连）。
+type HardRule struct {
+	Keywords         []string `yaml:"keywords"`          // 子串匹配（含否定守门）
+	BoundaryKeywords []string `yaml:"boundary_keywords"` // 词边界匹配（拉丁词）
+	Excludes         []string `yaml:"excludes"`          // 非处置构式表：处置词落在构式内部该处作废
+	Priority         string   `yaml:"priority"`
+	Target           string   `yaml:"target"`
+	Reason           string   `yaml:"reason"`
 }
 
-// maskedAt pos..pos+kwLen 的关键词命中是否落在任一 mask 短语某处出现的内部。
-func maskedAt(lower string, pos, kwLen int, masks []string) bool {
-	for _, m := range masks {
-		mm := strings.ToLower(m)
-		for s := 0; ; {
-			i := strings.Index(lower[s:], mm)
-			if i < 0 {
-				break
-			}
-			mpos := s + i
-			if pos >= mpos && pos+kwLen <= mpos+len(mm) {
-				return true
-			}
-			s = mpos + 1
-		}
-	}
-	return false
-}
-
-// negatedAt 判断 lower[pos:] 处的关键词命中是否被紧前方窗口内的否定短语作废。
-// 疑问构式（有没有/是不是/要不要）字面包含否定短语——先剥离再判，否则
-// 「检查有没有后门」「看看是不是有漏洞」会被误判为否定（实弹 2026-09-10）。
-// 剥离窗口额外向前扩 1 个汉字（3 字节）：构式可能横跨 15 字节窗口边界
-// （「要不要做一次弱口令检测」的不在窗内、要在窗外）。
-func negatedAt(lower string, pos int) bool {
-	from := pos - negWindow - 3
-	if from < 0 {
-		from = 0
-	}
-	w := strings.ReplaceAll(lower[from:pos], "有没有", "有有")
-	w = strings.ReplaceAll(w, "是不是", "是是")
-	w = strings.ReplaceAll(w, "要不要", "要要")
-	for _, n := range negPhrases {
-		if strings.Contains(w, n) {
-			return true
-		}
-	}
-	return false
+// DefaultHardRules 内置硬规则基座（领域包 _shared/hard_rules.yaml 缺失/旧单文件装配时的兜底，
+// 与 2026-09-12 意图加固批次的代码版语义一致，仅 kill 改词边界判定）。
+func DefaultHardRules() []HardRule {
+	return []HardRule{{
+		Keywords:         []string{"执行", "提交运行", "立即运行"},
+		BoundaryKeywords: []string{"kill"},
+		Excludes: []string{
+			// 问句构式：询问执行方式而非下达执行指令。
+			"怎么执行", "如何执行", "咋执行", "能否执行", "能不能执行", "可不可以执行",
+			"可以执行吗", "执行吗", "执行么",
+			// 名词性短语：执行是宾语/定语（计划、结果、日志……），不是祈使。
+			"可执行", "执行计划", "执行方案", "执行历史", "执行记录", "执行结果",
+			"执行日志", "执行进度", "执行状态", "执行方式", "执行方法",
+			"执行报告", "执行说明", "执行文档", "执行教程",
+		},
+		Priority: "P1", Target: "workflow/fault-diagnosis", Reason: "明确处置/执行意图（硬规则）",
+	}}
 }
 
 // DisambigContext 消歧上下文规则：context 与用户输入取交集，非空即命中；"*" 为兜底。
@@ -148,6 +123,7 @@ type RouteEntry struct {
 type RoutingTable struct {
 	Disambiguation []DisambigRule `yaml:"disambiguation"`
 	Agents         []*RouteEntry  `yaml:"agents"`
+	HardRules      []HardRule     `yaml:"-"` // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
 
 	entries []*RouteEntry
 	bySlug  map[string]*RouteEntry
@@ -155,6 +131,14 @@ type RoutingTable struct {
 
 // Entries 返回全部条目（P0→P6 排序）。
 func (t *RoutingTable) Entries() []*RouteEntry { return t.entries }
+
+// EffectiveHardRules 生效的治理硬规则：领域包声明优先，缺省用内置基座。
+func (t *RoutingTable) EffectiveHardRules() []HardRule {
+	if len(t.HardRules) > 0 {
+		return t.HardRules
+	}
+	return DefaultHardRules()
+}
 
 // BySlug 按目标 slug 查条目。
 func (t *RoutingTable) BySlug(slug string) (*RouteEntry, bool) {
@@ -340,6 +324,27 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, warns *
 		}
 	}
 
+	// 治理硬规则校验：目标可达、非 stub、优先级合法、词表非空（处置意图是确定性兜底，
+	// 空词表等于红线裸奔）；目标必须与条目登记一致可达（与路由条目同一 allow 边）。
+	for _, hr := range tbl.HardRules {
+		if len(hr.Keywords) == 0 && len(hr.BoundaryKeywords) == 0 {
+			return nil, fmt.Errorf("路由表校验失败: 硬规则 %q 无任何命中词（keywords/boundary_keywords 至少一项）", hr.Reason)
+		}
+		if _, ok := priorityRank[hr.Priority]; !ok {
+			return nil, fmt.Errorf("路由表校验失败: 硬规则 %q 优先级非法 %q（P0-P6）", hr.Reason, hr.Priority)
+		}
+		def, registered := reg.Get(hr.Target)
+		if !registered {
+			return nil, fmt.Errorf("路由表校验失败: 硬规则悬空目标 %s", hr.Target)
+		}
+		if def.Kind == KindStub {
+			return nil, fmt.Errorf("路由表校验失败: 硬规则不得路由 stub 专家: %s", hr.Target)
+		}
+		if _, ok := allow[hr.Target]; !ok {
+			return nil, fmt.Errorf("路由表校验失败: 硬规则目标 %s 不在调度主节点 allow 边", hr.Target)
+		}
+	}
+
 	// 排序（稳定：同优先级保持登记序）+ LLM 路由名唯一性。
 	tbl.entries = slices.Clone(tbl.Agents)
 	slices.SortStableFunc(tbl.entries, func(a, b *RouteEntry) int {
@@ -363,4 +368,11 @@ func RouteTail(slug string) string {
 		return slug[i+1:]
 	}
 	return slug
+}
+
+// PriorityRank 优先级权重（P0=0 … P6=6；非法优先级 ok=false）。导出供调度器
+// LLM/词表分歧仲裁比较优先级。
+func PriorityRank(p string) (int, bool) {
+	rank, ok := priorityRank[p]
+	return rank, ok
 }

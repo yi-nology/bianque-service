@@ -162,11 +162,27 @@ export interface StepNodeVM {
 // 路由决策链每层的 tried/hit/miss。hit=true 且 winner=false = 被 LLM 抢跑的词表命中
 // （语义面与词表面的分歧，路由复盘取证用）；winner 恰一个，与路由落点一致。
 export interface RouteTraceNode {
-  layer: string; // hard|disambig|p0|llm|keyword|fallback|self|dispatch|plug
+  layer: string; // hard|disambig|p0|llm|keyword|fallback|self|dispatch|clarify|plug
   label: string;
   hit: boolean;
   winner?: boolean;
+  target?: string; // 分支指向（agent slug；self/concept 类节点缺省）
   detail?: string;
+}
+
+// 意图槽位视图（intent_routed payload.slots[key]，后端 scheduler.Slot 镜像）：
+// value=槽位值；source=填充来源（keyword-hard|keyword|llm|disambig）；evidence=命中词。
+export interface IntentSlotView {
+  value: string;
+  source: string;
+  evidence?: string;
+}
+
+// 澄清选项（intent_routed payload.options[] 元素，后端 scheduler.ClarifyOption 镜像）：
+// label 可直接作为用户回答发送（快捷应答按钮）；target=命中后的落点。
+export interface ClarifyOption {
+  label: string;
+  target?: string;
 }
 
 export type TimelineItem =
@@ -185,6 +201,8 @@ export type TimelineItem =
       source: string;
       reason: string;
       question: string;
+      slots?: Record<string, IntentSlotView>; // 意图槽位（plan/action，来源可复盘）
+      options?: ClarifyOption[]; // clarify 反问的可枚举选项（快捷应答）
       trace?: RouteTraceNode[]; // 决策树留痕（老事件/异常 payload 无树，卡面退化）
       ev: WireEvent;
     }

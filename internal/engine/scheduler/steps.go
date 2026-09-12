@@ -14,6 +14,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -21,7 +22,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/strutil"
 )
 
 // 环节执行原子：runAgentStep（建环节→Guard→派发→协议→落报告）与扇出子协程。
@@ -128,7 +128,17 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		round := 0
 		counted := false
 		pairer := newToolPairer()
-		report, runErr = s.d().Runner.Run(ctx, runner.RunRequest{
+		// 环节级运行上限（StepTimeout>0 时生效）：ReAct 循环理论上限 =
+		// MaxIterations×(LLM 超时+工具超时)，只要 reasoning/tool 事件持续产生，
+		// 恢复循环的「事件静默判死」就永不触发——环节卡死即会话卡死。到点强制
+		// 收敛为环节失败（走既有降级占位语义），编排得以推进或收尾。
+		runCtx := ctx
+		if s.d().StepTimeout > 0 {
+			var cancel context.CancelFunc
+			runCtx, cancel = context.WithTimeout(ctx, s.d().StepTimeout)
+			defer cancel()
+		}
+		report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 			Instruction: instruction, Host: sess.Host, Artifacts: artifacts,
 			OnEvent: func(ev agentrun.Event) {
@@ -139,24 +149,24 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 						round, counted = round+1, true
 					}
 					s.pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
-						"agent": slug, "iteration": round, "text": strutil.Truncate(ev.Text, reasoningCap)})
+						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, reasoningCap)})
 				case agentrun.EventText:
 					if !counted {
 						round, counted = round+1, true
 					}
 					s.pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
-						"agent": slug, "iteration": round, "text": strutil.Truncate(ev.Text, reasoningCap)})
+						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, reasoningCap)})
 				case agentrun.EventToolCall:
 					if !counted {
 						round, counted = round+1, true
 					}
 					s.pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
 						"agent": slug, "iteration": round, "tool": ev.Tool,
-						"call_id": pairer.call(ev.Tool), "args": strutil.Truncate(ev.Args, 500)})
+						"call_id": pairer.call(ev.Tool), "args": textutil.TruncEllipsis(ev.Args, 500)})
 				case agentrun.EventToolResult:
 					counted = false
 					payload := map[string]any{
-						"agent": slug, "tool": ev.Tool, "result": strutil.Truncate(ev.Text, 2000),
+						"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(ev.Text, 2000),
 					}
 					if callID, start := pairer.result(ev.Tool); callID != "" {
 						payload["call_id"] = callID
@@ -174,6 +184,10 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	}
 
 	if runErr != nil {
+		// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
+		if s.d().StepTimeout > 0 && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
+			runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", s.d().StepTimeout)
+		}
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
 		s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
 		_, _ = repo.SetStepError(ctx, db, stepID, runErr.Error())

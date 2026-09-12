@@ -193,6 +193,8 @@ func TestClassifyLLMPlanSlot(t *testing.T) {
 
 // TestClassifyPlanSlotKeywordOverLLM 槽位合成优先级：关键词命中（治本兜底）不可被
 // LLM 槽位值推翻——LLM 判 plan=false 而词表命中「修复方案」时槽位仍为 true（keyword 面）。
+// 2026-09-12 仲裁语义：本例 LLM 把「给个修复方案」判给 P6 io-analysis，而方案词归属
+// P1 fault-diagnosis——严格更高优先级的词表翻案（Arbitrated=true），槽位随词表面携带。
 func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
 	reg, err := agents.LoadFS(5)
 	if err != nil {
@@ -204,11 +206,24 @@ func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := r.Classify(context.Background(), "磁盘满了，给个修复方案")
-	if dec.Source != "llm" || !dec.WantPlan {
-		t.Fatalf("LLM 胜出且词表命中方案词时应保持 WantPlan: %+v", dec)
+	if !dec.Arbitrated || dec.Source != "keyword" || dec.Target != "workflow/fault-diagnosis" {
+		t.Fatalf("P1 方案词应仲裁翻案 P6 LLM 分类: %+v", dec)
+	}
+	if !dec.WantPlan {
+		t.Fatalf("仲裁后方案意图应保持: %+v", dec)
 	}
 	if s := dec.Slots[scheduler.SlotPlan]; s.Value != "true" || s.Source != "keyword" || s.Evidence != "修复方案" {
 		t.Fatalf("plan 槽位应来自关键词面（词表优先）: %+v", dec.Slots)
+	}
+	// 决策树契约：winner 恰一个（LLM 节点翻为被抢跑，词表节点胜出）。
+	winners := 0
+	for _, n := range dec.Trace {
+		if n.Winner {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("仲裁后决策树应恰一个 winner: %+v", dec.Trace)
 	}
 }
 
@@ -646,4 +661,164 @@ func regSlugs(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return reg.Slugs()
+}
+
+// TestClassifyKillChineseNoSpace 词边界硬规则：「kill掉进程」（无空格）必须命中——
+// 原「kill 」带尾随空格的子串词让处置意图降级赌语义面（2026-09-12 审查发现）。
+func TestClassifyKillChineseNoSpace(t *testing.T) {
+	r := testRouter(t)
+	dec := r.Classify(context.Background(), "kill掉占用内存最高的进程")
+	if dec.Priority != "P1" || dec.Target != "workflow/fault-diagnosis" || dec.Source != "keyword-hard" {
+		t.Fatalf("kill掉（无空格）应命中硬规则 P1 故障链: %+v", dec)
+	}
+	// 拉丁词边界：「skill」内含 kill 不得命中。
+	notHit := r.Classify(context.Background(), "给大家分享一个 skill")
+	if notHit.Source == "keyword-hard" {
+		t.Fatalf("skill 不应触发 kill 硬规则: %+v", notHit)
+	}
+}
+
+// TestKeywordHitBoundary 词边界判定单元：拉丁词紧邻字母/数字作废，CJK/标点/空白均为边界。
+func TestKeywordHitBoundary(t *testing.T) {
+	if !agents.KeywordHitBoundary("kill掉进程", "kill") {
+		t.Fatal("kill掉（CJK 邻接）应为边界命中")
+	}
+	if !agents.KeywordHitBoundary("kill -9 123", "kill") {
+		t.Fatal("kill -9 应命中")
+	}
+	if !agents.KeywordHitBoundary("kill", "kill") {
+		t.Fatal("孤立 kill 应命中")
+	}
+	if agents.KeywordHitBoundary("skill 分享", "kill") {
+		t.Fatal("skill 内的 kill 不应命中（前邻字母）")
+	}
+	if agents.KeywordHitBoundary("unkilled", "kill") {
+		t.Fatal("unkilled 不应命中（两侧字母）")
+	}
+	if agents.KeywordHitBoundary("kill9", "kill") {
+		t.Fatal("kill9 不应命中（后邻数字）")
+	}
+	// 否定守门在边界变体上同样生效。
+	if agents.KeywordHitBoundary("不要kill进程", "kill") {
+		t.Fatal("否定前置的 kill 不应命中")
+	}
+}
+
+// TestLLMPlanSlotMalformed 畸形槽位值：llmPlanSlot 只认布尔字面量（大小写/空白归一），
+// 其余一律视为幻觉丢弃——「yes」「1」「空」不得入槽（2026-09-12 审查发现的零覆盖路径）。
+func TestLLMPlanSlotMalformed(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		slot   string
+		filled bool
+		value  string
+	}{
+		{"yes 视为幻觉", "yes", false, ""},
+		{"数字 1 视为幻觉", "1", false, ""},
+		{"空串视为幻觉", "", false, ""},
+		{"中文 视为幻觉", "是", false, ""},
+		{"TRUE 归一 true", "TRUE", true, "true"},
+		{"带空白归一", "  false  ", true, "false"},
+	}
+	for _, tc := range cases {
+		reply := `{"route":"fault-diagnosis","confidence":0.9,"reason":"测试","slots":{"plan":"` + tc.slot + `"}}`
+		stub := &routeStubModel{reply: reply}
+		r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := r.Classify(context.Background(), "服务有点不对劲，彻底解决一下")
+		s, ok := dec.Slots[scheduler.SlotPlan]
+		if tc.filled {
+			if !ok || s.Value != tc.value || s.Source != "llm" {
+				t.Fatalf("%s: 期望槽位 %q（llm 面）: %+v", tc.name, tc.value, dec.Slots)
+			}
+		} else if ok {
+			t.Fatalf("%s: 幻觉槽位应被丢弃: %+v", tc.name, dec.Slots)
+		}
+	}
+}
+
+// TestClarifyOptions 消歧反问携带可枚举选项：label 即可作回答（含分支上下文词），
+// target 为命中落点——前端快捷应答与 ResolveClarify 的数据闭环。
+func TestClarifyOptions(t *testing.T) {
+	r := testRouter(t)
+	dec := r.Classify(context.Background(), "帮我审计一下")
+	if dec.Action != "clarify" || len(dec.Options) != 2 {
+		t.Fatalf("反问应携带两个可枚举选项: %+v", dec.Options)
+	}
+	if dec.Options[0].Label != "安全审计" || dec.Options[0].Target != "specialists/security-assistant" {
+		t.Fatalf("选项 1 应为安全审计 → security-assistant: %+v", dec.Options[0])
+	}
+	if dec.Options[1].Label != "日志审计" || dec.Options[1].Target != "workflow/log-analysis" {
+		t.Fatalf("选项 2 应为日志审计 → log-analysis: %+v", dec.Options[1])
+	}
+	// 选项 label 直接回答可被确定性衔接命中（label 含分支上下文词）。
+	slug, _, ok := r.ResolveClarify("审计", dec.Options[0].Label)
+	if !ok || slug != "specialists/security-assistant" {
+		t.Fatalf("选项 label 作为回答应衔接成功: %s %v", slug, ok)
+	}
+}
+
+// TestResolveClarifyOrdinal 序数指代衔接：「第一个」「第2个」「2」按分支序号直取
+// （与反问选项顺序一致）；越界序号与模糊回答放弃衔接。
+func TestResolveClarifyOrdinal(t *testing.T) {
+	r := testRouter(t)
+	cases := []struct {
+		answer string
+		slug   string
+		ok     bool
+	}{
+		{"第一个", "specialists/security-assistant", true},
+		{"第1个", "specialists/security-assistant", true},
+		{"第 2 个", "workflow/log-analysis", true},
+		{"2", "workflow/log-analysis", true},
+		{"二", "workflow/log-analysis", true},
+		{"第五个", "", false},                               // 越界：放弃衔接
+		{"安全审计", "specialists/security-assistant", true}, // 上下文词路径不受影响
+		{"当前负载多少", "", false},                            // 无序数无上下文：走正常分类
+	}
+	for _, tc := range cases {
+		slug, _, ok := r.ResolveClarify("审计", tc.answer)
+		if ok != tc.ok || (ok && slug != tc.slug) {
+			t.Fatalf("ResolveClarify(审计, %q) = (%q, %v), 期望 (%q, %v)", tc.answer, slug, ok, tc.slug, tc.ok)
+		}
+	}
+}
+
+// TestClassifyArbitrationStaysLLM 同级不翻案：LLM 分类落点与词表命中同目标/同级时
+// 仍信 LLM（严格更高优先级且目标不同才仲裁），分歧以 trace 留痕（hit=true/winner=false + target）。
+func TestClassifyArbitrationStaysLLM(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 输入含方案词「修复方案」（P1 fault-diagnosis 的 want_plan 词）；LLM 判同一目标——
+	// 同级不仲裁（校验矩阵保证 P0-P5 关键词跨目标重叠必有消歧规则、消歧先行吃掉，
+	// 因此运行期「同级」的实际形态就是同目标共现）。
+	stub := &routeStubModel{reply: `{"route":"fault-diagnosis","confidence":0.9,"reason":"要求彻底解决"}`}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "磁盘满了，给个修复方案")
+	if dec.Arbitrated {
+		t.Fatalf("同级共现不应仲裁翻案: %+v", dec)
+	}
+	if dec.Source != "llm" {
+		t.Fatalf("LLM 同级胜出应保持 source=llm: %+v", dec)
+	}
+	suppressed := false
+	for _, n := range dec.Trace {
+		if n.Layer == "keyword" && n.Hit && !n.Winner && n.Target != "" {
+			suppressed = true // 被抢跑词表命中带 Target 留痕（观测面分歧统计的数据源）
+		}
+	}
+	if !suppressed {
+		t.Fatalf("被抢跑词表命中应带 target 留痕: %+v", dec.Trace)
+	}
 }

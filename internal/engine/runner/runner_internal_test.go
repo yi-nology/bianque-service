@@ -7,6 +7,8 @@ import (
 	"context"
 	"testing"
 
+	"git.enjoye.top/enjoydream/agentkit/agentrun"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
@@ -62,5 +64,27 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	}
 	if got := len(def.Tools); got != before {
 		t.Fatalf("并发后 def 被突变: %d != %d", got, before)
+	}
+}
+
+// TestMutatingTool 变更类工具判定（重试守卫的数据面，内核已沉淀 agentrun v0.9.4）：
+// 执行/重启/写入类命中；只读采集与技能加载不命中——守卫语义偏保守，歧义按变更处理
+// （副作用双跑的代价更高）。bianque 侧留存断言，锁住库语义与调用面的契约。
+func TestMutatingTool(t *testing.T) {
+	cases := map[string]bool{
+		"shell_execute":            true,
+		"restart_service":          true,
+		"kill_process":             true,
+		"write_file":               true,
+		"systemctl_reboot":         true,
+		"get_performance_snapshot": false,
+		"search_knowledge":         false,
+		"use_skill":                false,
+		"script_validate":          false,
+	}
+	for name, want := range cases {
+		if got := agentrun.IsMutatingTool(name); got != want {
+			t.Fatalf("IsMutatingTool(%q) = %v, 期望 %v", name, got, want)
+		}
 	}
 }

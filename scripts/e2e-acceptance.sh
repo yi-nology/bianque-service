@@ -930,6 +930,19 @@ fi
 # 去重：同会话不会重复建议（事件恰一条）
 [ "$(events "$SIDS" "type='automation_suggested'")" = "1" ] && pass "A29 建议幂等（恰一条）" || fail "A29 建议重复"
 
+# A30 澄清两轮闭环（2026-09-12）：反问（options 快捷应答）→ 注入回答 → 确定性衔接直派
+# （source=clarify）；A18 只断言反问，衔接路径此前只有 Go 单测覆盖。
+say "A30 澄清两轮闭环"
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"帮我审计一下","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$SID" 60)" = "succeeded" ] && pass "A30 反问轮 succeeded" || fail "A30 反问轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$SID' AND type='intent_routed' AND payload LIKE '%\"options\"%'")" -ge 1 ] && pass "A30 反问携带可枚举选项" || fail "A30 intent_routed 缺 options"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='intent_routed' AND payload LIKE '%\"options\"%' LIMIT 1" | grep -q "安全审计" && pass "A30 选项含安全审计（快捷应答可发）" || fail "A30 选项缺安全审计"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/input" -d '{"text":"安全审计"}' > /dev/null
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A30 衔接轮 succeeded" || fail "A30 衔接轮终态"
+LAST=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='intent_routed' ORDER BY id DESC LIMIT 1")
+echo "$LAST" | grep -q '"source":"clarify"' && pass "A30 回答确定性衔接（source=clarify）" || fail "A30 衔接 source 非 clarify"
+echo "$LAST" | grep -q "specialists/security-assistant" && pass "A30 衔接直派安全专家" || fail "A30 衔接落点非安全专家"
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

@@ -25,16 +25,12 @@ export function dismissSuggestion(sessionId: string) {
 export function AutomationSuggestCard({
   draft,
   sessionId,
-  dismissed,
-  onDismiss,
 }: {
   draft: AutomationSuggestDraft;
   sessionId: string;
-  dismissed: boolean;
-  onDismiss: () => void;
 }) {
   const show = useAutomationDraftStore((s) => s.show);
-  const [hidden, setHidden] = useState(dismissedSessions().has(sessionId) || dismissed);
+  const [hidden, setHidden] = useState(dismissedSessions().has(sessionId));
   if (hidden) return null;
   return (
     <Card

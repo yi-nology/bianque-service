@@ -13,6 +13,7 @@ import (
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 
+	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -20,7 +21,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
-	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
@@ -72,6 +72,7 @@ type Deps struct {
 	MCPDisabled map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
 	Pricing     map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
 	IntentModel string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	StepTimeout time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
@@ -248,26 +249,34 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	if dec.Clarify != "" {
 		payload["clarify"] = dec.Clarify
 	}
+	if len(dec.Options) > 0 {
+		payload["options"] = dec.Options
+	}
+	if dec.Arbitrated {
+		payload["arbitrated"] = true
+	}
 	// 意图槽位（plan/action，含来源与证据）：槽位化后随台账下发，决策复盘可见
 	// 「方案意图来自词表还是 LLM」。控制台未识别的 payload 键自动忽略（增量兼容）。
 	if len(dec.Slots) > 0 {
 		payload["slots"] = dec.Slots
-	}
-	// 决策树留痕：路由决策链每层的 tried/hit/miss（硬规则→消歧→P0 守门→LLM→关键词→兜底），
-	// 控制台渲染为决策树；被抢跑分支（LLM 胜出但词表也会命中）是路由复盘的关键证据。
-	if len(dec.Trace) > 0 {
-		payload["trace"] = dec.Trace
 	}
 	if dec.Target == TargetSelf && s.d().Search != nil && dec.Action != "clarify" {
 		// 概念类且配了检索后端：实际派发 websearch 调研（下方 switch 同路径）。
 		// 路由事件如实报实际 target——路由台账与环节树/用量归因对得上账；
 		// 决策树同步补一个派发调整节点，落点与台账一致。clarify 例外：反问派发
 		// 不改道，target 保持 self。
+		// 注意：派发节点必须先 append 再装 payload——map 捕获的是 slice 头，
+		// 先装后 append 的节点不进事件（2026-09-12 审查发现的确定性 bug，已修）。
 		payload["target"] = TargetWebSearch
 		if len(dec.Trace) > 0 {
 			dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "调度调整 → " + TargetWebSearch,
 				Hit: true, Winner: true, Detail: "概念类且已配置检索后端，改派 websearch 调研"})
 		}
+	}
+	// 决策树留痕：路由决策链每层的 tried/hit/miss（硬规则→消歧→P0 守门→LLM→关键词→兜底），
+	// 控制台渲染为决策树；被抢跑分支（LLM 胜出但词表也会命中）是路由复盘的关键证据。
+	if len(dec.Trace) > 0 {
+		payload["trace"] = dec.Trace
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
 

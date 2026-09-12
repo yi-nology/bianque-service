@@ -3,6 +3,49 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-13 · 批次十六：通用能力沉淀 agentkit v0.9.4
+
+背景：例行「沉淀」盘点——扫描 internal/ 全量找领域无关通用件，对照 agentkit 已有能力面（25 包）确定四个下沉项。agentkit 侧已提交打标 **v0.9.4 并推送**（3f9ad15：llm.FailoverModel / agentrun 副作用守卫 / router 词表内核 / logredact 增强，含全量测试与 FRAMEWORK/README/CHANGELOG 文档）；本条目为 bianque 消费侧。
+
+### Changed
+- **主备 failover 下沉**：`internal/llm/failover.go` 删除，改消费 `agentkit/llm.NewFailoverModel`（语义一致：主失败且 ctx 存活切备重放，Stream 仅首块前可切；`OnModelFailover` 钩子留 bianque 包级，main 装配不变）。
+- **变更类工具判定下沉**：`runner` 删 `mutatingToolSegments/mutatingTool`，改消费 `agentrun.IsMutatingTool` + `SideEffectTracker`；且 agentrun 重试入口自 v0.9.4 **内建同一守卫**（首轮调过变更类工具不再整体重跑），runner 侧守卫转为守自身的协议级重试——双层防线，行为只更安全（内部重试不再重复副作用）。
+- **词表匹配内核下沉**：`internal/agents/routing.go` 删否定守门/词边界/排除构式内核（hitAt/hitBoundary/negatedAt 等 ~140 行），`KeywordHit` 四件套改一行转发 `agentkit/router`；`OnNegationHit` 钩子改注册到 `routerkit.OnNegationHit`（main 装配点）。bianque API 全保留，硬规则/消歧/关键词/症状/巡检裁剪调用面零改动。
+- **logredact 副本清账**：`internal/logredact` 删除（bianque 版多出的 2 条规则——凭证词 `: ` 空格形态、PEM 私钥整段——已反向合入 agentkit），6 处 import 改 `agentkit/logredact`。
+- **strutil 清账**：`internal/strutil.Truncate` 删除改 `textutil.TruncEllipsis`（v0.9.0 迁移表挂账清账），6 文件。
+
+### 未沉（本轮评审结论）
+- 澄清续跑状态机（ResolveClarify/序数指代）、可靠 SSE 事件流模式、恢复循环四件套、PublishUsage 双写——绑 GORM/审批策略/eventbus，需先出 TaskStore/Sink 抽象，留后续批次。
+
+### 验证
+- agentkit：四包新增测试全绿 + 全量 `go test ./...` 绿；bianque：`go build ./...` + 全量 `go test ./...` 绿（runner TestMutatingTool 留存为对库语义的契约断言）；mock e2e（BQ_E2E_PORT=8934 隔离）**163/163**。
+
+## [Phase③] - 2026-09-12 · 批次十五：AI 决策与调用关系审查修正（15 项全量）
+
+背景：对意图决策链（硬规则→消歧→P0 守门→LLM→关键词→P6 兜底）与 LLM 调用关系（两个生产调用点/ModelRouter 单点装配/调用树可观测）做全面审查，发现 1 个确定性 bug、1 个 data race、可靠性弹性系统性缺位与决策质量短板，本批次全量修正。
+
+### Fixed
+- **决策树「调度调整」节点永不落台账**：payload 先捕获 slice 头后 append，派发调整节点必然丢失——调整为先 append 后装 payload（`scheduler.go`）。
+- **硬规则 `kill ` 尾随空格**：「kill掉进程」不命中处置意图硬规则——新增词边界判定 `KeywordHitBoundaryExcept`（防 skill/killed 误命中，CJK/混排不受影响），补测试。
+- **IntentRouter 热替换 data race**：SwapPlug 无锁写 router/llmByPath 而运行中会话并发读——整体装进不可变快照经 `atomic.Pointer[llmFace]` 发布。
+- **ReAct 重试重复副作用**：变更类工具（按动词分段精确匹配，use_skill/get_running_config 不误判）已调用后跳过整体重试，宁可降级待人工。
+
+### Added
+- **主备模型 failover**：`llm.fallback_model` 配置 + eino BaseChatModel/ToolCallingChatModel 双形态装饰器（agentkit Resilient 不实现 eino 接口、只覆盖自家客户端路径，ReAct 主路径由本装饰器承担），429/5xx/网络/超时切备重放，调用方 ctx 取消不切换；`bianque_llm_failovers_total` 指标。
+- **环节级超时**：`scheduler.step_timeout`（默认 15m）——ReAct 理论耗时 MaxIterations×(60s+120s) 无上限、事件不断则恢复循环永不判死，到点强制收敛环节 failed（明确超时话术），编排得以推进。
+- **LLM/词表分歧仲裁**：LLM 胜出但词表命中**严格更高优先级**的不同目标时词表翻案（Arbitrated 标记 + trace 留痕 + 指标）；同级仍信 LLM；被抢跑节点携带 `target` 供数据驱动统计。
+- **clarify 可枚举选项**：反问携带 `options[]`（label 即可作回答）；`ResolveClarify` 支持序数指代（第一个/第2个/2）；前端快捷应答按钮（composerDraftStore 预填输入条，确认权在用户）。
+- **决策质量指标**：分歧/仲裁/澄清 asked+resolved/否定守门作废四组计数（TraceNode 新增 target 字段，事件订阅侧数据驱动提取）。
+- **LLM 配置化**：`context_tokens`/`max_output_tokens`/`timeout`/`strong_prefixes`（原硬编码两条强模型前缀）入 etc。
+- **前端消费 slots**：意图路由卡展示槽位来源与证据（「方案意图来自词表还是 LLM」卡面可见）；清理 AutomationSuggestCard 死 props。
+
+### Changed
+- **治理硬规则外置**：`experts/_shared/hard_rules.yaml`（seed 同步）为词面唯一维护点，调优不发版；缺文件落内置基座（升级路径安全）；ValidateAndBuild 补硬规则校验（目标可达/非 stub/词表非空）。
+- **文档同步**：ROUTING_DESIGN.md 刷新（领域包为事实源/P6 全表扫如实表述/决策链含 P0 守门与仲裁/校验矩阵补硬规则与已知盲区）；SYSTEM_INTRO §6 断言数与 A28–A30。
+
+### 验证
+- go test 全绿（新增 13 用例：kill 词边界/畸形槽位/仲裁双态/序数衔接/选项闭环/跨重启 clarify/环节超时/failover 三态/mutatingTool）；vitest 83/83；tsc 无错；e2e 全量 **163/163**（新增 A30 澄清两轮闭环六断言）。
+
 ## [Phase③] - 2026-09-11 · 批次十四：集成平面（配置中心化）一期
 
 背景：用户提出把配置管理从「凭据」泛化为「集成」（ssh/k8s/rag/s3/jumpserver...，skill/mcp/专家声明依赖 xxx 配置）。评审结论：合理且 70% 机制现成——凭证平面本质是类型化集成配置引擎，本期做升维+产品化+首批扩展。边界共识：插件化的是类型声明与实例管理，运行时消费点仍是代码；「RAG 版本选择」是服务指向而非部署编排。

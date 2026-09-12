@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -81,11 +83,43 @@ func validateSessionInput(entry, input, host string) error {
 	return nil
 }
 
+// ValidateExpertSlug 显式绑定校验：slug 须在名册（registry 已注册）且未被四闸门停用；
+// stub 不可绑定（与路由表「不路由 stub」同款红线——stub 无真实现，绑定即产出失败会话）。
+// 装配不完整（sched 未注入/名册未加载）一律拒绝，宁错杀不绕过。
+func (s *SessionSvc) ValidateExpertSlug(slug string) error {
+	if slug == "" {
+		return nil
+	}
+	if s.sched == nil {
+		return ekiterrors.NewBadRequestError("调度器未装配，不可绑定专家")
+	}
+	dp := s.sched.Deps()
+	if dp.Reg == nil {
+		return ekiterrors.NewBadRequestError("专家名册未装配，不可绑定专家")
+	}
+	def, ok := dp.Reg.Get(slug)
+	if !ok {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug 未知: %q（未注册专家）", slug))
+	}
+	if def.Kind == agents.KindStub {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug %q 是 stub 占位，不可绑定", slug))
+	}
+	if !dp.Plug.Enabled(slug) {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug %q 已停用，请启用后再绑定", slug))
+	}
+	return nil
+}
+
 // Create 创建会话（HTTP 立即返回，进度走 SSE/轮询）。编排由 dispatcher 周期认领拉起——
 // 不在此处直起 goroutine：那会与 dispatcher 的 created 认领构成双跑竞态（同一会话
-// 并发产出两套环节/审批单）。
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host string) (*model.Session, error) {
+// 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
+// 首轮跳过选路直派；校验失败 400）。
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error) {
 	if err := validateSessionInput(entry, input, host); err != nil {
+		return nil, err
+	}
+	expertSlug = strings.TrimSpace(expertSlug)
+	if err := s.ValidateExpertSlug(expertSlug); err != nil {
 		return nil, err
 	}
 	if host == "" {
@@ -102,7 +136,8 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host string) (*mo
 		Host:         host,
 		Status:       "created",
 		Title:        textutil.TruncEllipsis(input, 80),
-		PendingInput: input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
+		PendingInput: input,    // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
+		PinnedExpert: expertSlug,
 	}
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {
 		return nil, err

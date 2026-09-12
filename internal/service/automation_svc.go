@@ -30,7 +30,7 @@ type AutomationSvc struct {
 	log      scheduler.Logger
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；测试注入假实现断言触发参数）。
-	sessionCreator func(ctx context.Context, entry, input, host string) (*model.Session, error)
+	sessionCreator func(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error)
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。
 	backend automationQueue
 	// maxTotal 规则总数配额（conf automation.max_total；缺省 200）。
@@ -53,8 +53,8 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 		bus:      bus,
 		sessions: sessions,
 		notifier: notifier,
-		sessionCreator: func(ctx context.Context, entry, input, host string) (*model.Session, error) {
-			return sessions.Create(ctx, entry, input, host)
+		sessionCreator: func(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error) {
+			return sessions.Create(ctx, entry, input, host, expertSlug)
 		},
 	}
 }

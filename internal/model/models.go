@@ -19,6 +19,10 @@ type Session struct {
 	// PendingClarify 消歧澄清挂起态：上一轮路由反问的消歧关键词（如「审计」）。下一轮输入
 	// 先按该关键词的消歧规则做确定性分支匹配（澄清衔接），命中即直派、不赌语义面；空 = 无挂起。
 	PendingClarify string `gorm:"size:64" json:"pending_clarify,omitempty"`
+	// PinnedExpert 粘性锚点（专家粘性会话）：非空时后续轮次先走粘性直派路径
+	//（硬规则→P0→粘性判定→出域才全量路由，spec 2026-09-13-expert-pinned-session §2）。
+	// 空=未绑定（存量行为）；self/概念类落点不粘。
+	PinnedExpert string `gorm:"size:64" json:"pinned_expert,omitempty"`
 	Entry          string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
 	Host           string `json:"host,omitempty"`
 	Status         string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled
@@ -155,6 +159,7 @@ type Automation struct {
 	Entry         string     `gorm:"size:16" json:"entry"`         // incident|patrol|query（同会话白名单）
 	Input         string     `gorm:"type:text" json:"input"`       // 到点会话输入（≤8000，同 maxInputLen）
 	Host          string     `json:"host"`                         // 空=localhost（同 Create 规则）
+	ExpertSlug    string     `gorm:"size:64" json:"expert_slug"`   // 绑定执行专家；空=按 entry 自动路由（存量不变）
 	OverlapPolicy string     `gorm:"size:8" json:"overlap_policy"` // skip（默认）| parallel
 	MaxRuns       int        `json:"max_runs"`                     // 0=无限
 	RunCount      int        `json:"run_count"`                    // 已实跑次数（不含 skipped）

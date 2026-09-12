@@ -1,0 +1,115 @@
+// session.thrift — 会话域契约：会话/环节视图、创建/注入/取消、事件流、案例报告、目标机预检
+// （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
+
+// ── 会话视图 ──
+
+struct SessionView {
+    1: string session_id          (api.json="session_id")
+    2: string case_id             (api.json="case_id")
+    3: string owner               (api.json="owner")
+    4: string entry               (api.json="entry")
+    5: string host                (api.json="host")
+    6: string status              (api.json="status")
+    7: string current_step        (api.json="current_step")
+    8: string title               (api.json="title")
+    9: string final_report        (api.json="final_report")
+    10: string trace_id           (api.json="trace_id")
+    // LLM 用量汇总（llm_usage 事件累加列；明细走 SSE 事件流）
+    11: i64 prompt_tokens         (api.json="prompt_tokens")
+    12: i64 completion_tokens     (api.json="completion_tokens")
+    13: i64 llm_calls             (api.json="llm_calls")
+    14: double cost_usd           (api.json="cost_usd")  // 成本估算（conf llm.pricing；未配价=0）
+    15: string pinned_expert      (api.json="pinned_expert") // 粘性锚点（绑定专家；空=自动路由）
+}
+
+struct StepView {
+    1: i64 id                     (api.json="id")
+    2: string agent_slug          (api.json="agent_slug")
+    3: string step_type           (api.json="step_type")
+    4: string status              (api.json="status")
+    5: string error               (api.json="error")
+    6: string report              (api.json="report")  // protocol.Report JSON 串（本步结果；空=未产出）
+    // 调用树（DB bq_case_step 已有列，透出给控制台树形渲染；parent=0 表示顶层环节）
+    7: i64 parent_step_id         (api.json="parent_step_id")
+    8: i32 seq                    (api.json="seq")
+    9: i32 depth                  (api.json="depth")
+    10: string started_at         (api.json="started_at")   // RFC3339；空=未开始
+    11: string finished_at        (api.json="finished_at")  // RFC3339；空=未结束
+}
+
+struct SessionDetailView {
+    1: SessionView session        (api.json="session")
+    2: list<StepView> steps       (api.json="steps")
+}
+
+struct SessionSummaryView {
+    1: string session_id          (api.json="session_id")
+    2: string case_id             (api.json="case_id")
+    3: string status              (api.json="status")
+    4: string title               (api.json="title")
+    5: i64 prompt_tokens          (api.json="prompt_tokens")
+    6: i64 completion_tokens      (api.json="completion_tokens")
+    7: i64 llm_calls              (api.json="llm_calls")
+    8: double cost_usd            (api.json="cost_usd")
+    9: string host                (api.json="host")
+}
+
+struct ListSessionsView {
+    1: list<SessionSummaryView> sessions (api.json="sessions")
+}
+
+// ── 会话 ──
+
+struct CreateSessionReq {
+    1: string entry               (api.json="entry")
+    2: required string input      (api.json="input")
+    3: string host                (api.json="host")
+    4: string expert_slug         (api.json="expert_slug")  // 显式绑定执行专家；空=自动路由（专家粘性会话）
+}
+
+struct CreateSessionView {
+    1: string session_id          (api.json="session_id")
+    2: string case_id             (api.json="case_id")
+}
+
+struct InjectInputReq {
+    1: string session_id          (api.path="session_id")
+    2: required string text       (api.json="text")
+}
+
+struct InjectInputView {
+    1: string session_id          (api.json="session_id")
+    2: string status              (api.json="status")
+}
+
+struct GetSessionEventsReq {
+    1: string session_id          (api.path="session_id")
+    2: optional i64 after         (api.query="after")  // SSE 回放游标（上次收到的事件 ID）
+}
+
+struct CancelSessionReq {
+    1: string session_id          (api.path="session_id")
+}
+
+struct CancelSessionView {
+    1: string session_id          (api.json="session_id")
+    2: string status              (api.json="status")
+}
+
+struct GetCaseReportReq {
+    1: string case_id             (api.path="case_id")
+}
+
+// ── 目标机预检 ──
+
+struct HostProbeReq {
+    1: string host                (api.query="host")
+}
+
+struct HostProbeView {
+    1: bool available             (api.json="available")  // 探测服务可用（ask-ops 启用且 probe_host 工具可达）
+    2: bool local                 (api.json="local")      // host 指向服务本机（采集走本地 subprocess）
+    3: bool reachable             (api.json="reachable")  // SSH 可达
+    4: string reason              (api.json="reason")     // 不可达/不可用原因（可达为空）
+    5: i64 latency_ms             (api.json="latency_ms")
+}

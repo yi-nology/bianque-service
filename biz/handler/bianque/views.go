@@ -1,17 +1,20 @@
 // views.go — 内部实体 → IDL 生成视图的映射（手写文件；字段清单以 idl/bianque.thrift 为准）。
-package handlers
+package bianque
 
 import (
 	"time"
 
-	handlers "git.enjoye.top/enjoydream/bianque/biz/model/handlers"
+	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
+	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
+	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
+	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
-func toSessionView(s *model.Session) *handlers.SessionView {
-	return &handlers.SessionView{
+func toSessionView(s *model.Session) *session.SessionView {
+	return &session.SessionView{
 		SessionID:        s.SessionID,
 		CaseID:           s.CaseID,
 		Owner:            s.Owner,
@@ -26,18 +29,19 @@ func toSessionView(s *model.Session) *handlers.SessionView {
 		CompletionTokens: s.CompletionTokens,
 		LlmCalls:         s.LLMCalls,
 		CostUsd:          s.CostUSD,
+		PinnedExpert:     s.PinnedExpert,
 	}
 }
 
-func toStepViews(steps []model.CaseStep) []*handlers.StepView {
-	out := make([]*handlers.StepView, 0, len(steps))
+func toStepViews(steps []model.CaseStep) []*session.StepView {
+	out := make([]*session.StepView, 0, len(steps))
 	for i := range steps {
 		st := &steps[i]
 		parent := int64(0) // 0 = 顶层环节
 		if st.ParentStepID != nil {
 			parent = int64(*st.ParentStepID)
 		}
-		out = append(out, &handlers.StepView{
+		out = append(out, &session.StepView{
 			ID:           int64(st.ID),
 			AgentSlug:    st.AgentSlug,
 			StepType:     st.StepType,
@@ -54,8 +58,8 @@ func toStepViews(steps []model.CaseStep) []*handlers.StepView {
 	return out
 }
 
-func toApprovalView(a *model.Approval) *handlers.ApprovalView {
-	return &handlers.ApprovalView{
+func toApprovalView(a *model.Approval) *approval.ApprovalView {
+	return &approval.ApprovalView{
 		ApprovalID:        a.ApprovalID,
 		CaseID:            a.CaseID,
 		Status:            a.Status,
@@ -69,6 +73,7 @@ func toApprovalView(a *model.Approval) *handlers.ApprovalView {
 		L4FirstAt:         optTime(a.L4FirstAt),
 		DecidedBy:         a.DecidedBy,
 		DecidedAt:         optTime(a.DecidedAt),
+		CreatedAt:         a.CreatedAt.Format(time.RFC3339),
 	}
 }
 
@@ -90,7 +95,7 @@ func optTimeString(t *time.Time) string {
 }
 
 // toExpertView 名册行 → thrift 视图（spec 2026-09-10 §5）。
-func toExpertView(r service.ExpertRow) *handlers.ExpertView {
+func toExpertView(r service.ExpertRow) *expert.ExpertView {
 	// thrift list 零值 nil 会序列化为 null，前端 .length 直接炸——统一归一空数组。
 	keywords, domain, symptoms := r.Keywords, r.Domain, r.Symptoms
 	if keywords == nil {
@@ -105,7 +110,7 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 	if r.Extras == nil {
 		r.Extras = map[string]string{}
 	}
-	skillViews := make([]*handlers.ExpertSkillView, 0, len(r.Skills))
+	skillViews := make([]*expert.ExpertSkillView, 0, len(r.Skills))
 	refOf := func(name string) (agents.SkillRef, bool) {
 		for _, ref := range r.SkillRefs {
 			if ref.Name == name {
@@ -115,7 +120,7 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 		return agents.SkillRef{}, false
 	}
 	for _, m := range r.Skills {
-		view := &handlers.ExpertSkillView{
+		view := &expert.ExpertSkillView{
 			Name: m.Name, Description: m.Description,
 			Version: m.Version, Maturity: m.Maturity,
 			Provides: m.Provides,
@@ -134,7 +139,7 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 	if grants == nil {
 		grants = []string{}
 	}
-	return &handlers.ExpertView{
+	return &expert.ExpertView{
 		Slug:          r.Slug,
 		Name:          r.Name,
 		Pack:          r.Pack,
@@ -156,8 +161,8 @@ func toExpertView(r service.ExpertRow) *handlers.ExpertView {
 	}
 }
 
-func toAutomationView(a *model.Automation) *handlers.AutomationView {
-	return &handlers.AutomationView{
+func toAutomationView(a *model.Automation) *automation.AutomationView {
+	return &automation.AutomationView{
 		ID: a.ID, Title: a.Title, Enabled: a.Enabled,
 		TriggerType: a.TriggerType, CronExpr: a.CronExpr,
 		RunAt: optTimeString(a.RunAt), Entry: a.Entry, Input: a.Input, Host: a.Host,
@@ -165,18 +170,19 @@ func toAutomationView(a *model.Automation) *handlers.AutomationView {
 		Status: a.Status, NextRunAt: optTimeString(a.NextRunAt), LastRunAt: optTimeString(a.LastRunAt),
 		LastSessionID: a.LastSessionID, CreatedBy: a.CreatedBy,
 		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
+		ExpertSlug: a.ExpertSlug,
 	}
 }
 
-func toAutomationViews(list []model.Automation) []*handlers.AutomationView {
-	out := make([]*handlers.AutomationView, 0, len(list))
+func toAutomationViews(list []model.Automation) []*automation.AutomationView {
+	out := make([]*automation.AutomationView, 0, len(list))
 	for i := range list {
 		out = append(out, toAutomationView(&list[i]))
 	}
 	return out
 }
 
-func toAutomationRunView(r *model.AutomationRun) *handlers.AutomationRunView {
+func toAutomationRunView(r *model.AutomationRun) *automation.AutomationRunView {
 	fire := ""
 	manual := false
 	if r.FireTS < 0 {
@@ -184,14 +190,14 @@ func toAutomationRunView(r *model.AutomationRun) *handlers.AutomationRunView {
 	} else if r.FireTS > 0 {
 		fire = isoTime(time.Unix(r.FireTS, 0))
 	}
-	return &handlers.AutomationRunView{
+	return &automation.AutomationRunView{
 		ID: int64(r.ID), AutomationID: r.AutomationID, FireTs: fire, Manual: manual,
 		Status: r.Status, SessionID: r.SessionID, Error: r.Error, CreatedAt: isoTime(r.CreatedAt),
 	}
 }
 
-func toAutomationRunViews(list []model.AutomationRun) []*handlers.AutomationRunView {
-	out := make([]*handlers.AutomationRunView, 0, len(list))
+func toAutomationRunViews(list []model.AutomationRun) []*automation.AutomationRunView {
+	out := make([]*automation.AutomationRunView, 0, len(list))
 	for i := range list {
 		out = append(out, toAutomationRunView(&list[i]))
 	}

@@ -256,7 +256,7 @@ func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, f
 
 // fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。
 func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*model.Session, error) {
-	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host)
+	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, a.ExpertSlug)
 }
 
 func truncateErr(err error) string {

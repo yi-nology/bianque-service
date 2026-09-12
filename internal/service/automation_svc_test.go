@@ -57,7 +57,7 @@ func newAutoFixture(t *testing.T) *autoFixture {
 	}
 	f := &autoFixture{db: db}
 	svc := NewAutomationSvc(db, nil, nil, nil)
-	svc.sessionCreator = func(_ context.Context, _, input, _ string) (*model.Session, error) {
+	svc.sessionCreator = func(_ context.Context, _, input, _, _ string) (*model.Session, error) {
 		f.mu.Lock()
 		fail := f.sessFail
 		f.mu.Unlock()

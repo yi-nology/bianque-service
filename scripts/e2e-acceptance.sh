@@ -884,7 +884,7 @@ for a in d['automations']:
     if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
 [ "${RC:-0}" -ge 2 ] && pass "A28 到点自动触发（8s 内 ${RC} 拍）" || fail "A28 应≥2拍: $RC"
 RUNS=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$AID" | python3 -c "import sys,json;rs=json.load(sys.stdin)['data']['runs'];print(sum(1 for r in rs if r['status']=='created'))" 2>/dev/null)
-[ "$RUNS" = "$RC" ] && pass "A28 运行历史 created 行数一致" || fail "A28 runs 异常: $RUNS≠$RC"
+[ "$RUNS" = "$RC" ] && pass "A28 运行历史 created 行数一致" || fail "A28 runs 异常: ${RUNS} vs ${RC}"
 # 停用 → 已挂任务到点自愈丢弃（10s ≈ 3 拍零新增）
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/enabled" -d '{"automation_id":"'$AID'","enabled":false}' > /dev/null
 sleep 10
@@ -893,7 +893,7 @@ import sys,json
 d=json.load(sys.stdin)['data']
 for a in d['automations']:
     if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
-[ "$RC2" = "$RC" ] && pass "A28 停用后到点自愈丢弃" || fail "A28 停用后仍触发: $RC→$RC2"
+[ "$RC2" = "$RC" ] && pass "A28 停用后到点自愈丢弃" || fail "A28 停用后仍触发: ${RC}→${RC2}"
 # 立即执行：手动拍建会话、不消耗排期
 TR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'$AID'"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
 [ -n "$TR" ] && pass "A28 立即执行建会话" || fail "A28 触发失败"
@@ -947,7 +947,7 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session
 
 # A31 会话提炼 Runbook 闭环（2026-09-12-mcp-governance-and-runbook-distill）：成功会话 →
 # distill 出 mock 确定性草稿 → 入库 experts/os-basics/skills/ → 名册/正文可见 → 重复创建
-# 409 → 删仓库目录收尾。A30 结束时服务是 nomcp env 且 start_bianque 每次 rm -rf $E2E_DATA，
+# 409 → 删仓库目录收尾。A30 结束时服务是 nomcp env 且 start_bianque 每次 rm -rf ${E2E_DATA}，
 # 故先重启回 local env（带 BQ_MOCK_PLAN 夹具）自建成功会话；会话与审批形态照抄 A29
 # （patrol 输入 + wait_approval + /decide + operator 字段）。置于全脚本末尾——本组最后
 # 启动的 local env 服务不再被后续用例依赖。
@@ -988,7 +988,7 @@ curl -s -m 5 "$BASE/api/v1/skills/content?name=$SKILL_NAME" | grep -q '"body"' &
 # 防重：同名二次创建必须 409（frontmatter 须带 mode/maturity——CreateSkill 先过格式校验再查重）
 CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills" \
   -d "{\"pack\":\"os-basics\",\"name\":\"$SKILL_NAME\",\"description\":\"x\",\"content\":\"---\\nname: $SKILL_NAME\\ndescription: x\\nmode: on_demand\\nmaturity: experimental\\n---\\n\\nbody\"}")
-[ "$CODE" = "409" ] && pass "A31 重复创建 409" || fail "A31 防重失效（HTTP $CODE）"
+[ "$CODE" = "409" ] && pass "A31 重复创建 409" || fail "A31 防重失效（HTTP ${CODE}）"
 # 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）；
 # 守卫空 SKILL_NAME：失败路径下变量为空时若不设防，rm -rf 会误删整个 seed 技能目录。
 [ -n "$SKILL_NAME" ] && rm -rf "experts/os-basics/skills/$SKILL_NAME"

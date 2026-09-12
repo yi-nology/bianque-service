@@ -71,7 +71,7 @@ type Decision struct {
 	Clarify    string          `json:"clarify,omitempty"`  // clarify 时的消歧关键词（挂起到会话，供下一轮确定性衔接）
 	Options    []ClarifyOption `json:"options,omitempty"`  // clarify 时的可枚举选项（快捷应答）
 	Reason     string          `json:"reason"`
-	Source     string          `json:"source"`               // keyword|keyword-hard|disambig|fallback|llm|clarify
+	Source     string          `json:"source"`               // keyword|keyword-hard|disambig|fallback|llm|clarify|pinned
 	Slots      Slots           `json:"slots,omitempty"`      // 意图槽位（plan/action，含来源与证据；空 = 无槽位填充）
 	Arbitrated bool            `json:"arbitrated,omitempty"` // LLM/词表分歧后高优先级词表仲裁胜出（观测计数用）
 	Trace      []TraceNode     `json:"trace,omitempty"`
@@ -251,6 +251,69 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 		return d
 	}
 	return r.classifyTail(ctx, input, lower, en, kwSlots, &trace, history...)
+}
+
+// ClassifyPinned 粘性会话的分类入口（专家粘性会话，spec 2026-09-13-expert-pinned-session §2）：
+// 硬规则 → P0 红线（安全面不因粘性绕过）→ 粘性判定（出域词表检查）→ 出域/降级时接
+// 消歧 + 选路尾段。与全量链的差异仅两处：P0 先于消歧（守门更早更严，仅粘性路径）、
+// 域内输入直派绑定专家（跳过消歧/LLM/关键词/症状选路面，本轮零选路调用）。
+// pinned 空 = 全量链（防呆兜底）。clarify 挂起的确定性衔接在编排侧先于本入口，优先级更高。
+func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string, history ...string) Decision {
+	if strings.TrimSpace(pinned) == "" {
+		return r.Classify(ctx, input, history...)
+	}
+	lower := strings.ToLower(input)
+	var trace []TraceNode
+	en := r.enabled()
+	wpKw, kwSlots := r.wantPlanScan(lower)
+	if d, ok := r.classifyHard(lower, en, &trace); ok {
+		d.Trace = trace
+		return d
+	}
+	if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
+		d.Trace = trace
+		return d
+	}
+	if d, ok := r.classifyPinnedLayer(lower, pinned, en, kwSlots, &trace); ok {
+		d.Trace = trace
+		return d
+	}
+	if d, ok := r.classifyDisambigMerged(lower, en, wpKw, kwSlots, &trace); ok {
+		return d
+	}
+	return r.classifyTail(ctx, input, lower, en, kwSlots, &trace, history...)
+}
+
+// classifyPinnedLayer 粘性直派判定：绑定专家被禁 → 降级全量链（不报错——停用/reload
+// 窗口的韧性路径）；输入命中其他专家（非 P0——红线已在先；非绑定专家自身）的
+// route_keywords → 粘性失效出域（want_plan 词/symptoms 泛词不作出域判据——前者跨域
+// 共现，后者太宽，会把「检查」类追问全部打出域）；否则直派。
+// Priority 用 P1 占位：粘性直派不参与优先级比较，仅决策树展示用。
+func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string) bool,
+	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
+	if !en(pinned) {
+		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性直派（" + pinned + "）",
+			Detail: "绑定专家已停用，降级全量路由"})
+		return Decision{}, false
+	}
+	for _, e := range r.table.Entries() {
+		if e.Slug == pinned || e.RoutePriority == "P0" || !en(e.Slug) {
+			continue
+		}
+		for _, kw := range e.RouteKeywords {
+			if agents.KeywordHit(lower, kw) {
+				*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性出域「" + kw + "」→ " + e.Slug,
+					Hit: true, Target: e.Slug,
+					Detail: "命中 " + e.Slug + " 的路由词（" + e.RoutePriority + "），粘性失效接全量链"})
+				return Decision{}, false
+			}
+		}
+	}
+	*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性直派 → " + pinned,
+		Hit: true, Winner: true, Target: pinned,
+		Detail: "会话绑定专家，跳过消歧/LLM/关键词/症状选路面"})
+	return Decision{Priority: "P1", Target: pinned, WantPlan: kwSlots.PlanTrue(), Slots: kwSlots,
+		Reason: "会话绑定专家粘性直派（零选路调用）", Source: "pinned"}, true
 }
 
 // wantPlanScan 方案槽位·关键词面（want_plan 词表一次全表扫描）：词表命中是治本兜底，

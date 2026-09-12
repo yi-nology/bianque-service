@@ -35,6 +35,7 @@ const (
 	EventApprovalDecided   = "approval_decided"
 	EventApprovalExpired   = "approval_expired"
 	EventExecutionDryrun   = "execution_dryrun"
+	EventExecutionDegraded = "execution_degraded" // 执行面缺失（MCP 池未装配），已批准方案降级 DryRun 的显式留痕
 	EventSessionFinished   = "session_finished"
 
 	// 过程可观测事件（此前是调度器里的字符串字面量，收编进词表同源管理）：

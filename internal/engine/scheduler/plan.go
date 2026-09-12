@@ -192,6 +192,11 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 			snaps = append(snaps, executors.Snapshots{Before: beforeSnap, After: afterSnap})
 		}
 	} else {
+		// Pool 未装配（MCP 全禁用/未配置）：已批准方案此前静默降级为演练——执行语义变了
+		// 却无任何留痕。显式发 warn 事件（时间线可见 + 审计可查），报告内 dry-run 标注不变。
+		pub(eventbus.EventExecutionDegraded, "warn", map[string]any{
+			"reason": "mcp_pool_unavailable", "host": sess.Host,
+		})
 		exec, err = executors.DryRun(ctx, plan, func(typ, level string, payload map[string]any) {
 			payload["host"] = sess.Host // 演练事件同样标注目标机（与 RealRun 事件字段对齐）
 			pub(typ, level, payload)

@@ -77,19 +77,20 @@ kill_port() {
   lsof -ti:"$p" 2>/dev/null | xargs kill 2>/dev/null || true
 }
 
-start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN）
+start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（缺省 local）
   # 端口独占清理：pkill 只能杀 bin/bianque，`go run .` 起的演示服务进程名在 go-build 临时
   # 目录下匹配不到——端口被占时新服务 bind 失败 panic，整轮请求打到旧代码服务假失败。
   pkill -f "$E2E_BIN" 2>/dev/null
   kill_port "$PORT"
   sleep 1; rm -rf "$E2E_DATA"
+  mkdir -p "$ROOT/data" # 凭证主密钥落盘目录（product 侧不 MkdirAll，全新克隆必踩）
   export BQ_LLM_MOCK=1
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
-  ("./$E2E_BIN" -env local > "$E2E_LOG" 2>&1 &)
+  ("./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
   wait_health "$BASE" 20 && pass "服务健康" || fail "服务健康"
 }
 
@@ -929,6 +930,20 @@ fi
 [ "$(events "$SIDS" "type='automation_suggested'")" -ge 1 ] && pass "A29 巡检成功后出现定时化建议" || fail "A29 缺 automation_suggested 事件"
 # 去重：同会话不会重复建议（事件恰一条）
 [ "$(events "$SIDS" "type='automation_suggested'")" = "1" ] && pass "A29 建议幂等（恰一条）" || fail "A29 建议重复"
+
+# A30 执行面降级（DryRun）显式留痕：MCP 池未装配时，已批准方案降级演练不再是静默
+# 行为——会话时间线必落 execution_degraded（warn）事件。nomcp env（mcp.servers 置空
+# → Pool=nil）起的服务会一直用到脚本结束，故置于所有依赖 MCP 的用例之后；
+# 审批 API 形态照抄 A16/A29（审批单 ID 用 sqlite 轮询的 wait_approval，决策走
+# /decide + operator 字段），会话创建报文照抄 A29 的 patrol 用例。
+say "A30: MCP 池未装配时执行面降级显式留痕"
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" nomcp
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+AID=$(wait_approval "$SID" 60)
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+wait_session "$SID" 120 > /dev/null
+[ "$(events "$SID" "type='execution_degraded'")" = "1" ] && pass "A30 降级事件落库" || fail "A30 降级事件未落库"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='execution_degraded' LIMIT 1" | grep -q 'mcp_pool_unavailable' && pass "A30 降级原因标注" || fail "A30 降级原因缺失"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

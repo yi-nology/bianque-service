@@ -4,7 +4,7 @@
 >
 > 理念（README 原文）：**望闻问切**——采集、判读、根因、方案；**治理前置，权限即拓扑**。
 >
-> 平台形态（2026-09 平台化）：**通用诊断平台**——专家=外置领域包（`experts/`，首个种子包 os-basics 覆盖 Linux 服务器），新领域=放包+挂 MCP 工具，平台代码零改动。四个可管控平面：**专家 / 技能 / MCP / 凭证**（控制台五视图）——前三者之间有版本契约与装配血缘（改一处能看见波及谁），凭证平面让密钥永不进 LLM 上下文、API 永不回明文。
+> 平台形态（2026-09 平台化）：**通用诊断平台**——专家=外置领域包（`experts/`，首个种子包 os-basics 覆盖 Linux 服务器），新领域=放包+挂 MCP 工具，平台代码零改动。四个可管控平面：**专家 / 技能 / MCP / 凭证**（控制台多视图）——前三者之间有版本契约与装配血缘（改一处能看见波及谁），凭证平面让密钥永不进 LLM 上下文、API 永不回明文。
 >
 > 技术底座：Go + CloudWeGo Hertz + GORM + Eino + 自研 agentkit/ekit；双模式（standalone 零依赖单文件 / cluster PG+Redis+选主）。
 
@@ -82,7 +82,7 @@ flowchart TB
     U["运维人员 / 审批人"]
 
     subgraph Access["接入层"]
-        CON["Web 控制台（React18+antd5，build tag 内嵌单二进制）<br/>会话 / 专家 / 技能 / MCP / 凭证 五视图"]
+        CON["Web 控制台（React18+antd5，build tag 内嵌单二进制）<br/>总览 / 会话 / 专家 / 技能 / MCP / 凭证 / 插件 / 自动化 / 审批"]
         API["Hertz REST API（idl/bianque.thrift 契约 + JWT）"]
         SSE["SSE 事件流（?after= 游标断线续看）"]
     end
@@ -185,7 +185,7 @@ internal/
 ├── model/ conf/   # 数据模型 / 配置
 experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子，--init-experts 补缺）——专家的唯一事实源
 cmd/               # pack-lint（领域包静态校验，与 reload 同一矩阵，并入 make check）/ cred-rotate（凭证主密钥轮换）
-idl/bianque.thrift # API 契约唯一事实源
+idl/*.thrift       # API 契约唯一事实源（按域拆分：bianque.thrift 主文件 include session/approval/expert/skill/mcp/lineage/credential/audit/overview/plugin/automation/common）
 biz/               # API 层：hz 全量生成（router/model，make idl-gen）+ handler 手写填肉；契约漂移测试
 knowledge/         # 运维 SOP + 成功案例归档（知识飞轮）
 web/               # React 控制台前端（Vite 构建，build tag 嵌入）
@@ -466,7 +466,8 @@ flowchart LR
 
 - 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
-- **管理五视图**：顶栏 Segmented 切换 会话/专家/技能/MCP/凭证（`assetNavStore` 全局视图+焦点：血缘边可点**跨页跳转**并金色脉冲高亮定位）。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载（成功且有 impact/警告时弹**影响面 Drawer**——按版本跃迁/成熟度/进入弃用/工具面/引用变化五类分组，主体名可点跳转）+ 技能挂摘弹窗（按 provides 能力分组）；技能页：名册（版本/成熟度 `MaturityTag`/MCP 依赖/provides 列）+ 成熟度总览统计 + deprecated 置顶迁移黄条（替代/剩余天数/仍被 X 引用）+ mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导，「契约 vX.Y.Z / 无清单」徽标，声明面 vs 授权面差集灰 Tag）+ 运行时启停（禁用二次确认、三态 Tag）；凭证页：卡片（掩码/指纹、启停危险向确认、测试、已装载 server、`used_by_packs`）+ 类型选择两步新建 + schema 动态表单（编辑态 secret 留空=保持不变）+ 审计轨迹 Tab——管控机制详见 §3.17–§3.19。
+- **管理视图**：顶栏 Segmented 切换 总览/会话/专家/技能/MCP/凭证/插件/自动化/审批（`assetNavStore` 全局视图+焦点：血缘边可点**跨页跳转**并金色脉冲高亮定位）。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载（成功且有 impact/警告时弹**影响面 Drawer**——按版本跃迁/成熟度/进入弃用/工具面/引用变化五类分组，主体名可点跳转）+ 技能挂摘弹窗（按 provides 能力分组）；技能页：名册（版本/成熟度 `MaturityTag`/MCP 依赖/provides 列）+ 成熟度总览统计 + deprecated 置顶迁移黄条（替代/剩余天数/仍被 X 引用）+ mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导，「契约 vX.Y.Z / 无清单」徽标，声明面 vs 授权面差集灰 Tag）+ 运行时启停（禁用二次确认、三态 Tag）；凭证页：卡片（掩码/指纹、启停危险向确认、测试、已装载 server、`used_by_packs`）+ 类型选择两步新建 + schema 动态表单（编辑态 secret 留空=保持不变）+ 审计轨迹 Tab——管控机制详见 §3.17–§3.19。
+- **总览与审批中心**（对标 OpenOcta 控制台仪表盘/审批页，spec 2026-09-13-console-overview-approvals）：总览页消费 `GET /api/v1/overview` 现表聚合——统计卡（累计/今日会话、7 日成本、待审批直达、7 日 LLM 调用）+ 7 日会话/Token 双趋势图 + 专家调用分布柱状图（`agent_dist`，近 7 天环节 TOP8）+ 资产健康栅格（专家/技能/MCP/凭证/自动化，点击跳资产页；趋势在应用层按本地时区分桶，双方言不碰数据库时间函数）+ 最近审计事件，30s 轮询（页面隐藏暂停）；**资产面单面聚合失败降级计 0 + `degraded` 留痕**，仪表盘不因单面故障白屏。审批中心消费 `GET /api/v1/approvals?status=&limit=&offset=`——跨会话集中审批：按状态 Tab 分组，行展开复用会话审批卡（L4 双确认/倒计时/方案详情不重复实现），「会话」列跳时间线，10s 轮询收敛决策态；顶栏「待审批」徽标直达。
 - **可观测三件套**（消费 §3.13 数据）：
   - **token/成本栏**：SessionHeader 显示总 token 与调用次数（Tooltip 按 agent 分解），列表页同样显示用量摘要；成本 >0 时显示 `≈$`；
   - **轮次过程卡**：StepNode 执行过程按"LLM 轮次"组织——思考 → 工具调用（含参数与 call_id）→ 工具返回（含耗时）→ 中间答复，每轮挂 token 小计；store 增量 usage 账本 + 服务端汇总列单调合并；
@@ -475,7 +476,7 @@ flowchart LR
 
 ### 3.15 IDL 契约与漂移测试
 
-`idl/bianque.thrift` 是 **API 契约唯一事实源**（字段用 `api.json` 注解描述 HTTP JSON 契约，非真 thrift 序列化），并**全量生成 biz 三层**：`make idl-gen`（hz update）产出 `biz/model`（视图/请求类型）、`biz/router`（路由接线），handler 在 `biz/handler/handlers` 填肉——hz update 只增量追加新方法、不覆盖已有方法体；统一响应信封与依赖注入在手写 `common.go`/`views.go`（生成器不触碰）。SSE 与 Markdown 报告两个端点路由照常生成，仅方法体直写不经 resp 序列化。**契约漂移测试**（`biz/handler/handlers/contract_test.go`）：正则解析 IDL 注解路由，与生成 router 的**运行时注册路由双向比对**——实现多注册（orphan）或契约多声明（missing）都让 `go test` 变红。前端 `web/src/types/api.ts` 为 IDL 契约的手写 TS 映射（声明"改 IDL 必须同步改本文件"）。
+`idl/*.thrift` 是 **API 契约唯一事实源**（字段用 `api.json` 注解描述 HTTP JSON 契约，非真 thrift 序列化），按域拆分为 `session`/`approval`/`expert`/`skill`/`mcp`/`lineage`/`credential`/`audit`/`overview`/`plugin`/`automation`/`common` 各文件，`bianque.thrift` 主文件 include 组合并集中声明 `service BianqueAPI`（路由全在此，契约测试只解析主文件）；各拆分文件不声明 `namespace go`，thriftgo 以文件名为 Go 包名。**全量生成 biz 三层**：`make idl-gen`（hz update）产出 `biz/model/<域>`（视图/请求类型，包名=域名）、`biz/router/bianque`（路由接线），handler 在 `biz/handler/bianque` 填肉——hz update 只增量追加新方法、不覆盖已有方法体；统一响应信封与依赖注入在手写 `common.go`/`views.go`（生成器不触碰）。SSE 与 Markdown 报告两个端点路由照常生成，仅方法体直写不经 resp 序列化。**契约漂移测试**（`biz/handler/bianque/contract_test.go`）：正则解析 IDL 注解路由，与生成 router 的**运行时注册路由双向比对**——实现多注册（orphan）或契约多声明（missing）都让 `go test` 变红。前端 `web/src/types/api.ts` 为 IDL 契约的手写 TS 映射（声明"改 IDL 必须同步改本文件"）。
 
 ### 3.16 配置与交付
 
@@ -805,8 +806,8 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | IM 推送卡片 | `internal/service/notifier.go:62` |
 | 集群租约选主 | `internal/cluster/leasestore.go:23` |
 | 会话认领 | `internal/repo/repo.go:211` + `internal/service/dispatcher.go:30` |
-| SSE 断线续看 | `biz/handler/handlers/bianque_api.go:92` |
-| 契约漂移测试 | `biz/handler/handlers/contract_test.go:46` |
+| SSE 断线续看 | `biz/handler/bianque/bianque_api.go:116` |
+| 契约漂移测试 | `biz/handler/bianque/contract_test.go:46` |
 | 知识飞轮 | `main.go:274-302` |
 | 治理断言测试 | `internal/engine/dispatch/guard_test.go:22`、`internal/engine/scheduler/scheduler_test.go`（A1-A5） |
 | Agent 资产（种子包） | `internal/agents/seed/{os-basics,_shared}/` + `internal/agents/registry.go`；运行时唯一事实源 `experts/` |

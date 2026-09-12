@@ -28,6 +28,8 @@ if [ "$REAL" = "1" ]; then
 fi
 
 PLAN_JSON='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK","uptime"],"requires_execution":true,"requires_approval":true},"request_type":"tune","risk":"只读命令无系统影响","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"两步健康自检方案","decision":"pending_approval","scope":"in"}'
+# L4 夹具：request_type=delete → 引擎基准档 4（helpers.go RiskLevel）；action 须在白名单（tune）
+PLAN_L4='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK","uptime"],"requires_execution":true,"requires_approval":true},"request_type":"delete","risk":"高危删除类变更","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"L4 双确认夹具","decision":"pending_approval","scope":"in"'}
 
 say()  { echo "── $*"; }
 pass() { echo "  ✅ $*"; PASS=$((PASS+1)); }
@@ -1005,6 +1007,81 @@ CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: app
 # 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）；
 # 守卫空 SKILL_NAME：失败路径下变量为空时若不设防，rm -rf 会误删整个 seed 技能目录。
 [ -n "$SKILL_NAME" ] && rm -rf "experts/os-basics/skills/$SKILL_NAME"
+
+# A33 平台总览聚合（2026-09-13-console-overview-approvals）：现表聚合端点——会话分布/
+# 7 日趋势/资产健康/待审批/审计。复用 A32 服务与数据库（此刻至少一条成功巡检会话、
+# 一张已批审批单；技能清理后名册恢复基座），只读断言不产生副作用。
+say "A33: 平台总览聚合"
+OV=$(curl -s -m 5 "$BASE/api/v1/overview")
+echo "$OV" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)["data"]
+s, u, a = d["sessions"], d["usage"], d["assets"]
+assert s["total"] >= 1 and s["succeeded"] >= 1, s
+assert u["sessions_7d"] >= 1 and u["since"], u
+assert len(d["trend"]) == 7, d["trend"]
+assert a["experts_total"] > 0 and a["skills"] > 0, a
+assert d["approvals_pending"] == 0, d["approvals_pending"]  # A32 单据已批
+assert isinstance(d["recent_audit"], list), d["recent_audit"]
+assert isinstance(d.get("agent_dist"), list), d["agent_dist"]  # 专家调用分布（柱状图数据源）
+assert len(d["agent_dist"]) >= 1, d["agent_dist"]  # A32 已跑过巡检会话，环节分布非空
+assert a["degraded"] == [], a  # local env 全快照就绪，任何面降级都是回归
+' && pass "A33 总览聚合字段完整" || fail "A33 总览聚合字段异常"
+echo "$OV" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)["data"]
+assert d["sessions"]["today"] >= 1 and d["trend"][-1]["sessions"] >= 1, (d["sessions"], d["trend"])
+assert d["usage"]["prompt_tokens"] + d["usage"]["completion_tokens"] > 0, d["usage"]
+' && pass "A33 今日桶与用量联动" || fail "A33 今日桶/用量异常"
+
+# A34 审批中心（跨会话审批列表 + 决策收敛）：构造待批会话 → pending 列表可见 +
+# 总览待审批联动 → 批准 → approved 列表收敛 → 总览归零。继续复用 A32 服务与夹具。
+say "A34: 审批中心列表与决策闭环"
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+AID=$(wait_approval "$SID" 60)
+[ -n "$AID" ] || fail "A34 审批单未生成"
+curl -s -m 5 "$BASE/api/v1/approvals?status=pending" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)['data']
+assert d['total'] >= 1, d
+assert any(i['approval_id'] == sys.argv[1] and i['created_at'] for i in d['items']), d
+" "$AID" && pass "A34 待批列表可见（含 created_at）" || fail "A34 待批列表异常"
+curl -s -m 5 "$BASE/api/v1/overview" | python3 -c '
+import sys, json
+assert json.load(sys.stdin)["data"]["approvals_pending"] >= 1
+' && pass "A34 总览待审批联动" || fail "A34 总览待审批联动异常"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+wait_session "$SID" 120 > /dev/null
+curl -s -m 5 "$BASE/api/v1/approvals?status=approved" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)['data']
+assert any(i['approval_id'] == sys.argv[1] and i['decided_at'] for i in d['items']), d
+" "$AID" && pass "A34 已批列表收敛" || fail "A34 已批列表异常"
+curl -s -m 5 "$BASE/api/v1/overview" | python3 -c '
+import sys, json
+assert json.load(sys.stdin)["data"]["approvals_pending"] == 0
+' && pass "A34 决策后总览归零" || fail "A34 总览未归零"
+
+# A35 L4 双确认实弹（2026-09-13-console-overview-approvals 增补）：delete 夹具 → 引擎基准档 4
+# → 无短语/错短语 400 → 正确短语首次受理仍 pending（l4_first_at 置位）→ 二次批准 approved。
+# L4 是治理红线（deny by default 的最后一道闸），此前只有单测覆盖，这里补 API 级实弹。
+say "A35: L4 高危双确认实弹"
+start_bianque "BQ_MOCK_PLAN=$PLAN_L4" local
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+AID=$(wait_approval "$SID" 60)
+[ -n "$AID" ] || fail "A35 审批单未生成"
+L4RISK=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT risk_level FROM bq_approval WHERE approval_id='$AID'")
+[ "$L4RISK" = "4" ] && pass "A35 夹具命中 L4 基准档" || fail "A35 风险档=$L4RISK 应为 4"
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved"}')
+[ "$CODE" = "400" ] && pass "A35 无短语批准 400" || fail "A35 无短语应 400（HTTP $CODE）"
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","confirm_phrase":"确认执行 reboot"}')
+[ "$CODE" = "400" ] && pass "A35 错误短语 400" || fail "A35 错短语应 400（HTTP $CODE）"
+RST=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","confirm_phrase":"确认执行 delete"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['status'])" 2>/dev/null)
+[ "$RST" = "pending" ] && pass "A35 正确短语首次受理仍 pending" || fail "A35 首次受理状态=$RST 应 pending"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT l4_first_at FROM bq_approval WHERE approval_id='$AID'" | grep -q '.' && pass "A35 首次批准时间落库" || fail "A35 l4_first_at 未置位"
+RST=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","confirm_phrase":"确认执行 delete"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['status'])" 2>/dev/null)
+[ "$RST" = "approved" ] && pass "A35 二次批准 approved" || fail "A35 二次批准状态=$RST 应 approved"
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A35 批准后编排续跑终态" || fail "A35 会话终态异常"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

@@ -98,7 +98,21 @@
 - 前端 `RunbookDrawer` 双入口：会话头「提炼 Runbook」（mock 草稿黄条提示）+ 技能页「新建技能」；入库即热生效。
 - 与 K1 知识飞轮分工：飞轮归档原始报告作 RAG 案例语料（`knowledge/cases/`），提炼产物进技能库作专家 `use_skill` 引用面。
 
-### 4.2 明确不借（及理由）
+### 4.2 前端对标批次（2026-09-13，spec 2026-09-13-console-overview-approvals）
+
+OpenOcta 控制台（Lit+Vite）逐页对照后落地两块扁鹊缺失的产品面，其余明确不借：
+
+| OpenOcta 页面 | 决策 | 落地 |
+|---|---|---|
+| overview 总览 + usage widgets | **借** | `GET /api/v1/overview` 现表聚合（会话分布/7 日用量与逐日趋势/资产健康/待审批/最近审计）+ 总览页：统计卡、7 日双趋势图、资产健康栅格（点击跳资产页）、审计事件；资产面单面失败降级计 0 + `degraded` 留痕，页面不 500 |
+| approvals 审批中心 | **借** | `GET /api/v1/approvals?status=&limit=&offset=`（bq_approval 状态索引直查）+ 审批中心页：状态 Tab 分组、行展开复用既有审批卡（L4 双确认/倒计时/方案详情零重复实现）、会话列跳时间线；顶栏「待审批」徽标直达 |
+| skill-library 技能在线编辑 | 已有 | 扁鹊 SkillsView 正文抽屉 + 热重载此前已覆盖 |
+| knowledge-vault（含图谱） | 不借 | 扁鹊 K1 飞轮语料是机器消费面，会话列表+distill 已覆盖人读场景；图谱无对应数据语义 |
+| model-plaza / channels(IM) / swarm 拓扑 | 不借 | IM 入站维持独立 spec 路线；其余无后端语义支撑 |
+
+e2e 增 A33（总览聚合字段完整+今日桶联动+degraded 必空）/A34（审批列表 pending→decide→approved 收敛+总览待审批归零）。
+
+### 4.3 明确不借（及理由）
 
 | 项 | 理由 |
 |---|---|

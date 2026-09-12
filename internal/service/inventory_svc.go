@@ -18,7 +18,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -275,22 +274,9 @@ func (s *InventorySvc) SetMCPServerEnabled(ctx context.Context, server string, e
 	return nil
 }
 
-// emit 系统级审计事件（无会话归属；与 ExpertSvc.emit 同语义）。
+// emit 系统级审计事件（无会话归属；与 ExpertSvc.emit 同语义）——委托系统级统一出口 EmitSystemEvent。
 func (s *InventorySvc) emit(typ, level string, payload map[string]any) {
-	if s.bus == nil {
-		return
-	}
-	payload, _ = logredact.RedactValue(payload).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{SessionID: "", Type: typ, Level: level,
-		Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		return
-	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: row.ID, Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	})
+	EmitSystemEvent(context.Background(), s.db, s.bus, typ, level, payload)
 }
 
 // McpToolUnlimited 授予关系里 allow 空的标记（该 server 全部工具对该专家可用）。

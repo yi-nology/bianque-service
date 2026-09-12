@@ -54,7 +54,8 @@ const (
 	// 的操作者/时间/slug 落台账，与决策树留痕同一套台账哲学。
 	EventExpertToggled   = "expert_toggled"
 	EventExpertsReloaded = "experts_reloaded"
-	EventMcpToggled      = "mcp_toggled" // MCP server 运行时启停（页面管理）
+	EventMcpToggled      = "mcp_toggled"    // MCP server 运行时启停（页面管理）
+	EventMCPPoolError    = "mcp_pool_error" // MCP 池建连/列举失败留痕（此前完全静默，agent 拿空工具表无从排查）
 
 	// 凭证平面审计事件（spec 2026-09-11 §9.1）：CRUD/启停/测试为操作留痕；
 	// staged 为 MCP spawn 装载留痕（只记名字与键名，不记值）。

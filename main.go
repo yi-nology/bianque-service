@@ -321,6 +321,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// approval_svc.emit），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
 
+	if pool != nil {
+		// OnError 接线（agentkit v0.9.3 起提供但一直未赋值）：建连失败/列举失败/白名单
+		// 全 miss 此前只进池内静默跳过，运维侧完全不可见——统一落 mcp_pool_error 审计。
+		pool.OnError = func(server string, err error) {
+			log.Warnf("MCP server %s 异常: %v", server, err)
+			service.EmitSystemEvent(rootCtx, db, bus, eventbus.EventMCPPoolError, "warn",
+				map[string]any{"server": server, "error": err.Error()})
+		}
+	}
+
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
 	credSvc.SetStager(credStager)

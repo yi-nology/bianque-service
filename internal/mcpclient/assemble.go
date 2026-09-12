@@ -1,0 +1,82 @@
+// MCP server 装配：conf 声明 → agentkit 连接配置（纯函数，可单测）。
+// stdio（command）与 HTTP（url）互斥；CWD 包装、env 合并、$ENV 头展开都在此收口。
+package mcpclient
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/ekit/observability/logx"
+)
+
+// log 装配期告警（与 main.go 同款 logx 实例）。
+// 安全约束：headers 的值/展开值绝不落日志，只记键名与原值长度。
+var log = logx.NewSlogLogger("bianque")
+
+// BuildServerConfig 装配单个 server。envExtra 为凭证 staging 产出的 KEY=VALUE 追加项
+// （仅 stdio 有意义；url 模式凭证走 headers，注入式凭证显式拒绝）。
+func BuildServerConfig(name string, sc conf.MCPServer, envExtra []string) (mcp.ServerConfig, error) {
+	command, url := sc.Command, strings.TrimSpace(sc.URL)
+	switch {
+	case len(command) > 0 && url != "":
+		return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: command 与 url 互斥，只配其一", name)
+	case len(command) == 0 && url == "":
+		return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: 缺少 command 或 url 之一", name)
+	case url != "":
+		if len(envExtra) > 0 || len(sc.Credentials) > 0 {
+			return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: url 传输不支持凭证引用（密钥请放 headers 的 $ENV 引用）", name)
+		}
+		headers := make(map[string]string, len(sc.Headers))
+		for k, v := range sc.Headers {
+			expanded := os.ExpandEnv(v)
+			if expanded == "" {
+				log.Warnf("MCP server %s 头 %s 环境变量展开为空，已丢弃（原值长度 %d）", name, k, len(v))
+				continue
+			}
+			headers[k] = expanded
+		}
+		return mcp.ServerConfig{Name: name, URL: url, Headers: headers, Timeout: timeoutOr(sc.Timeout, 30*time.Second)}, nil
+	default:
+		joined := strings.Join(command, " ")
+		if sc.CWD != "" {
+			// 行为增强：原 main.go 未对 CWD 转义（cd %s 直拼），现补 shellQuote——
+			// CWD 含空格/引号/shell 元字符时不再逃逸 sh -c 包装。
+			joined = fmt.Sprintf("cd %s && exec %s", shellQuote(sc.CWD), joinArgs(command))
+		}
+		return mcp.ServerConfig{
+			Name: name, Command: []string{"/bin/sh", "-c", joined},
+			Env:     append(append([]string{}, sc.Env...), envExtra...),
+			Timeout: timeoutOr(sc.Timeout, 30*time.Second),
+		}, nil
+	}
+}
+
+// timeoutOr 取配置超时；未配置（<=0）用缺省值。
+func timeoutOr(d conf.Duration, def time.Duration) time.Duration {
+	if d.Std() > 0 {
+		return d.Std()
+	}
+	return def
+}
+
+// shellQuote 单引号包裹 + 内嵌单引号转义（'\''），用于 CWD 等单个字符串的 sh 转义。
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// joinArgs 将参数列表拼接为可交给 sh -c 的串（每段单引号包裹，内嵌单引号转义）。
+func joinArgs(args []string) string {
+	out := ""
+	for i, a := range args {
+		if i > 0 {
+			out += " "
+		}
+		// 单引号包裹 + 内嵌单引号转义（'\''），防 CWD/参数含引号时逃逸 sh -c 包装。
+		out += "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return out
+}

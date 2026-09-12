@@ -156,6 +156,11 @@ type MCPServer struct {
 	// Credentials 凭证引用（凭证平面）：条目 "type:*"（该类型全部 enabled 实例）或 "type:name"；
 	// 缺省=不注入任何凭证（安全默认）。boot 时由 Stager 物化（spec §7）。
 	Credentials []string `yaml:"credentials"`
+	// URL HTTP（streamable）传输端点；与 command 二选一，都配/都空启动即败。
+	URL string `yaml:"url"`
+	// Headers HTTP 请求头（如 Authorization: Bearer ...），仅 url 模式生效；
+	// 值支持 $VAR / ${VAR} 环境变量展开（空展开=丢弃该头并告警，头值不落日志）。
+	Headers map[string]string `yaml:"headers"`
 }
 
 // IsEnabled 缺省启用。

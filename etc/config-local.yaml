@@ -15,6 +15,11 @@ storage:
 mcp:
   tool_timeout: 2m # 单次工具调用统一超时（缺省 2m；慢链路目标机可调大）
   servers:
+  # 远程 MCP（可选）：url 与 command 二选一。headers 支持 $ENV 展开（如 Bearer $MY_TOKEN）。
+  # remote-x:
+  #   url: https://mcp.example.com/mcp
+  #   headers:
+  #     Authorization: "Bearer $REMOTE_MCP_TOKEN"
     ask-ops:                # kyaiops-tools 仓库的采集 server（venv 已建：python3.13 + mcp/paramiko）
       enabled: true
       command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/ask-ops/.venv/bin/python", "server.py"]

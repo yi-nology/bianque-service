@@ -41,14 +41,17 @@ func BuildServerConfig(name string, sc conf.MCPServer, envExtra []string) (mcp.S
 		}
 		return mcp.ServerConfig{Name: name, URL: url, Headers: headers, Timeout: timeoutOr(sc.Timeout, 30*time.Second)}, nil
 	default:
-		joined := strings.Join(command, " ")
+		// 无 CWD：argv 原样透传、不经 shell 直 exec（与迁移前 main.go 行为一致）——
+		// 参数含空格/引号/$VAR/glob/反引号时不会被 sh -c 重解析分裂或展开。
+		cmd := command
 		if sc.CWD != "" {
+			// 有 CWD：sh -c 包装（agentkit ServerConfig 无 CWD 字段）。
 			// 行为增强：原 main.go 未对 CWD 转义（cd %s 直拼），现补 shellQuote——
-			// CWD 含空格/引号/shell 元字符时不再逃逸 sh -c 包装。
-			joined = fmt.Sprintf("cd %s && exec %s", shellQuote(sc.CWD), joinArgs(command))
+			// CWD 含空格/引号/shell 元字符时不再逃逸 sh -c 包装；参数经 joinArgs 全转义。
+			cmd = []string{"/bin/sh", "-c", fmt.Sprintf("cd %s && exec %s", shellQuote(sc.CWD), joinArgs(command))}
 		}
 		return mcp.ServerConfig{
-			Name: name, Command: []string{"/bin/sh", "-c", joined},
+			Name: name, Command: cmd,
 			Env:     append(append([]string{}, sc.Env...), envExtra...),
 			Timeout: timeoutOr(sc.Timeout, 30*time.Second),
 		}, nil

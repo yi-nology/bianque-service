@@ -25,6 +25,24 @@ func TestBuildServerConfigStdio(t *testing.T) {
 	}
 }
 
+// 无 CWD 的 stdio：argv 原样直透（不经 shell 直 exec，与迁移前 main.go 行为一致）——
+// 参数含空格/引号/$VAR 等不被 sh 重解析分裂或展开。
+func TestBuildServerConfigStdioNoCWDDirectExec(t *testing.T) {
+	in := []string{"python", "-c", "print(1)"}
+	sc, err := BuildServerConfig("x", conf.MCPServer{Command: in}, nil)
+	if err != nil {
+		t.Fatalf("无 CWD stdio 装配失败: %v", err)
+	}
+	if len(sc.Command) != len(in) {
+		t.Fatalf("无 CWD 应 argv 直透（不经 /bin/sh -c 包装），实际: %v", sc.Command)
+	}
+	for i := range in {
+		if sc.Command[i] != in[i] {
+			t.Fatalf("无 CWD 应 argv 逐元素直透，第 %d 段不符: 期望 %q 实际 %q", i, in[i], sc.Command[i])
+		}
+	}
+}
+
 func TestBuildServerConfigURLHeaders(t *testing.T) {
 	t.Setenv("TEST_MCP_TOKEN", "sekret-1")
 	sc, err := BuildServerConfig("remote", conf.MCPServer{

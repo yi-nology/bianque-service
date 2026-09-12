@@ -62,6 +62,13 @@ func TestCreateSkillRejects(t *testing.T) {
 	if _, err := inv.CreateSkill("os-basics", "Bad_Name", "d", draftSkillMD, "t"); err == nil {
 		t.Fatal("非法 slug 应报错")
 	}
+	// pack 格式校验（安全防线）：路径遍历片段与路径分隔符在 Join 前即被 400 拦下
+	if _, err := inv.CreateSkill("../evil", "a-b-c", "d", draftSkillMD, "t"); err == nil {
+		t.Fatal("路径遍历 pack 应报错")
+	}
+	if _, err := inv.CreateSkill("a/b", "a-b-c", "d", draftSkillMD, "t"); err == nil {
+		t.Fatal("含路径分隔符 pack 应报错")
+	}
 	if _, err := inv.CreateSkill("os-basics", "a-b-c", "d", "没有 frontmatter", "t"); err == nil {
 		t.Fatal("frontmatter 非法应报错")
 	}

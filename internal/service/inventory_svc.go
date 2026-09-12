@@ -241,12 +241,21 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator st
 // skillNameRe 技能名规范 slug（新建技能时硬校验；存量资产不回溯）。
 var skillNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
 
+// packNameRe 领域包名规范（CreateSkill 入参硬校验）：与 skillNameRe 同字符集，先于任何
+// filepath.Join 做纯字符串校验——../、/、\ 等路径片段天然被拒，封堵 experts 目录外写盘。
+var packNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
 // CreateSkill 新建技能文件：experts/<pack>/skills/<name>/SKILL.md → 自动 reload 热生效。
 // pack 为既有领域包（含 pack.yaml）或 _shared；重名/目录冲突显式 409（快照与磁盘双检）。
 // description 进 frontmatter 由调用方拼好（content 需过 ParseRichFrontmatter 预检）。
 func (s *InventorySvc) CreateSkill(pack, name, description, content, operator string) (string, error) {
 	if !skillNameRe.MatchString(name) {
 		return "", ekiterrors.NewBadRequestError("技能名需匹配 ^[a-z][a-z0-9-]{1,63}$: " + name)
+	}
+	// pack 格式校验（^[a-z][a-z0-9-]{0,63}$ 或字面量 _shared）：与 slug 校验同为纯参数校验、
+	// 先后无语义差异，置于 name 之后仅为保持原校验序列；仍先于一切 Join/Stat，路径遍历不可达。
+	if pack != "_shared" && !packNameRe.MatchString(pack) {
+		return "", ekiterrors.NewBadRequestError(fmt.Sprintf("领域包名非法（^[a-z][a-z0-9-]{0,63}$ 或 _shared）: %q", pack))
 	}
 	meta, _, err := akskill.ParseRichFrontmatter(name, content)
 	if err != nil {

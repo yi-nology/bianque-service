@@ -28,6 +28,7 @@ export interface SessionView {
   completion_tokens: number;
   llm_calls: number;
   cost_usd: number; // 成本估算（conf llm.pricing；未配价=0）
+  pinned_expert?: string; // 粘性锚点（绑定专家；空=自动路由）
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -360,6 +361,7 @@ export interface AutomationView {
   created_by: string;
   created_at: string;
   updated_at: string;
+  expert_slug?: string; // 绑定执行专家；空=自动路由
 }
 
 export interface ListAutomationsResult {

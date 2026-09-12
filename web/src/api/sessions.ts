@@ -11,8 +11,14 @@ export function listSessions(): Promise<ListSessionsResult> {
   return get(`${BASE}/sessions`);
 }
 
-export function createSession(input: string, host: string, entry = 'incident'): Promise<CreateSessionResult> {
-  return post(`${BASE}/sessions`, { entry, input, host });
+export function createSession(
+  input: string,
+  host: string,
+  entry = 'incident',
+  expertSlug?: string,
+): Promise<CreateSessionResult> {
+  // expertSlug=显式绑定执行专家（专家粘性会话，出域自动改派）；空省略 = 自动路由。
+  return post(`${BASE}/sessions`, { entry, input, host, expert_slug: expertSlug || undefined });
 }
 
 export function getSession(sessionID: string): Promise<SessionDetail> {

@@ -27,6 +27,7 @@ const LAYER_NAMES: Record<string, string> = {
   dispatch: '派发调整',
   clarify: '澄清衔接',
   plug: '插拔闸门',
+  pinned: '粘性直派',
 };
 
 // 槽位名中文化（与后端 slots.go 同源）。

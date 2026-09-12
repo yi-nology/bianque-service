@@ -163,7 +163,7 @@ export interface StepNodeVM {
 // 路由决策链每层的 tried/hit/miss。hit=true 且 winner=false = 被 LLM 抢跑的词表命中
 // （语义面与词表面的分歧，路由复盘取证用）；winner 恰一个，与路由落点一致。
 export interface RouteTraceNode {
-  layer: string; // hard|disambig|p0|llm|keyword|fallback|self|dispatch|clarify|plug
+  layer: string; // hard|disambig|p0|llm|keyword|fallback|self|dispatch|clarify|plug|pinned
   label: string;
   hit: boolean;
   winner?: boolean;
@@ -237,6 +237,7 @@ export interface AutomationSuggestDraft {
   input: string;
   host: string;
   cron_hint: string;
+  expert_slug?: string; // 巡检会话绑定的执行专家（随建议带入规则，抽屉可改）
 }
 
 // 树形视图节点（buildStepTree 产物）：按 parent_step_id 嵌套，观测/用量归附各自环节。

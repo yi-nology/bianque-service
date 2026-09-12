@@ -6,8 +6,11 @@ import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Modal, Space, 
 import { ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useExpertsStore } from '../../store/expertsStore';
+import { useSessionStore } from '../../store/sessionStore';
+import { useAssetNav } from '../../store/assetNavStore';
 import type { ExpertSkillView, ExpertView } from '../../types/api';
 import { ExpertCard } from './ExpertCard';
+import { CreateSessionModal } from '../session/CreateSessionModal';
 import { ImpactDrawer } from '../shared/ImpactDrawer';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { GROUP_NAMES } from './registry';
@@ -36,6 +39,10 @@ export function ExpertsView() {
   // 影响面 Drawer（reload 成功且有 impact/警告时弹出）
   const [impactOpen, setImpactOpen] = useState(false);
   const focused = useAssetFocus();
+  // 专家「对话」入口（专家粘性会话）：slug 非空 = 打开绑定该专家的建会话弹窗。
+  const [chatExpert, setChatExpert] = useState<string | null>(null);
+  const selectSession = useSessionStore((s) => s.selectSession);
+  const navigate = useAssetNav((s) => s.navigate);
 
   useEffect(() => {
     if (!loaded) void fetch();
@@ -150,7 +157,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {members.map((e) => (
-            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
+            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} onChat={setChatExpert} />
           ))}
         </div>
       ),
@@ -172,7 +179,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {ungrouped.map((e) => (
-            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} />
+            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} onChat={setChatExpert} />
           ))}
         </div>
       ),
@@ -266,6 +273,17 @@ export function ExpertsView() {
         warnings={reloadWarnings}
         impact={reloadImpact}
         onClose={() => setImpactOpen(false)}
+      />
+      <CreateSessionModal
+        open={!!chatExpert}
+        pinnedExpert={chatExpert ?? undefined}
+        onClose={() => setChatExpert(null)}
+        onCreated={(id) => {
+          selectSession(id);
+          navigate('sessions');
+          setChatExpert(null);
+          message.success('绑定专家会话已创建，等待编排');
+        }}
       />
     </div>
   );

@@ -25,11 +25,13 @@ function ExpertCardInner({
   focused,
   onToggle,
   onEditSkills,
+  onChat,
 }: {
   expert: ExpertView;
   focused?: boolean;
   onToggle: (slug: string, enabled: boolean) => void;
   onEditSkills?: (expert: ExpertView) => void;
+  onChat?: (slug: string) => void;
 }) {
   const stopped = !expert.enabled;
   const navigate = useAssetNav((s) => s.navigate);
@@ -121,6 +123,19 @@ function ExpertCardInner({
             {expert.overridden ? '（已覆盖）' : ''}
           </Button>
         )}
+        {onChat && (
+          <Tooltip title={stopped ? '专家已停用，启用后可对话' : '绑定该专家开新会话：输入直派、多轮追问不再重路由'}>
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, fontSize: 11 }}
+              disabled={stopped}
+              onClick={() => onChat(expert.slug)}
+            >
+              对话
+            </Button>
+          </Tooltip>
+        )}
       </div>
       {(expert.grants?.length ?? 0) > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
@@ -149,8 +164,9 @@ export function ExpertCard(props: {
   focused?: boolean;
   onToggle: (slug: string, enabled: boolean) => void;
   onEditSkills?: (expert: ExpertView) => void;
+  onChat?: (slug: string) => void;
 }) {
-  const { expert, focused, onToggle, onEditSkills } = props;
+  const { expert, focused, onToggle, onEditSkills, onChat } = props;
   const Custom = expertUIRegistry[expert.slug];
   if (Custom) {
     return (
@@ -160,5 +176,7 @@ export function ExpertCard(props: {
       </div>
     );
   }
-  return <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} />;
+  return (
+    <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} onChat={onChat} />
+  );
 }

@@ -4,8 +4,9 @@
 import { App as AntApp, Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
+import { listExperts } from '../../api/experts';
 import type { AutomationSuggestDraft } from '../../types/domain';
-import type { AutomationView } from '../../types/api';
+import type { AutomationView, ExpertView } from '../../types/api';
 
 const { TextArea } = Input;
 
@@ -35,6 +36,7 @@ interface FormValues {
   entry: string;
   input: string;
   host?: string;
+  expert_slug?: string;
   overlap: string;
   max_runs?: number;
 }
@@ -55,6 +57,8 @@ export function AutomationFormDrawer({
   const { message } = AntApp.useApp();
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<string[]>([]);
+  // 执行专家候选（专家粘性会话）：抽屉打开时拉一次名册，仅列启用中的专家。
+  const [experts, setExperts] = useState<ExpertView[]>([]);
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
 
@@ -78,10 +82,14 @@ export function AutomationFormDrawer({
       entry: editing?.entry ?? draft?.entry ?? 'patrol',
       input: editing?.input ?? draft?.input ?? '',
       host: editing?.host ?? draft?.host ?? '',
+      expert_slug: editing?.expert_slug ?? draft?.expert_slug ?? '',
       overlap: editing?.overlap ?? 'skip',
       max_runs: editing?.max_runs ?? 0,
     });
     fetchPreview(editing?.cron_expr ?? draft?.cron_hint ?? '0 9 * * *');
+    void listExperts()
+      .then((r) => setExperts(r.experts ?? []))
+      .catch(() => setExperts([])); // 名册拉取失败：下拉为空但「自动路由」仍可提交
   }, [open, editing, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (v: FormValues) => {
@@ -94,6 +102,7 @@ export function AutomationFormDrawer({
       entry: v.entry,
       input: v.input,
       host: v.host || undefined,
+      expert_slug: v.expert_slug || undefined,
       overlap: v.overlap,
       max_runs: v.max_runs ?? 0,
     };
@@ -186,6 +195,19 @@ export function AutomationFormDrawer({
         </Form.Item>
         <Form.Item name="host" label="目标机（空 = localhost）">
           <Input placeholder="主机名 / IP / SSH 别名" />
+        </Form.Item>
+        <Form.Item
+          name="expert_slug"
+          label="执行专家"
+          extra="绑定后到点会话直派该专家（省路由）；专家停用时该拍自动降级为按入口路由"
+        >
+          <Select
+            allowClear
+            placeholder="自动路由（按入口决策链选专家）"
+            options={experts
+              .filter((e) => e.enabled)
+              .map((e) => ({ label: `${e.name}（${e.slug}）`, value: e.slug }))}
+          />
         </Form.Item>
         <Form.Item
           name="input"

@@ -18,6 +18,7 @@ export interface AutomationSpec {
   entry?: string;
   input: string;
   host?: string;
+  expert_slug?: string; // 绑定执行专家；空=自动路由
   overlap?: string;
   max_runs?: number;
 }

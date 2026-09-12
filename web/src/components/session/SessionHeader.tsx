@@ -103,6 +103,13 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Tag>
             </Tooltip>
           )}
+          {session.pinned_expert && (
+            <Tooltip title="会话绑定该专家：域内追问粘性直派（不再逐轮重新路由），话题出域自动改派并更新绑定，决策树可见 pinned 层">
+              <Tag color="geekblue" style={{ cursor: 'default' }} className="mono">
+                绑定 {session.pinned_expert.split('/').pop()}
+              </Tag>
+            </Tooltip>
+          )}
           <TokenBar session={session} />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>

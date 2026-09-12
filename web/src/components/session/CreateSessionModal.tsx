@@ -73,8 +73,10 @@ export function CreateSessionModal(props: {
   open: boolean;
   onClose: () => void;
   onCreated: (sessionId: string) => void;
+  /** 显式绑定执行专家（专家粘性会话）：非空时创建的会话直派该专家，出域自动改派。 */
+  pinnedExpert?: string;
 }) {
-  const { open, onClose, onCreated } = props;
+  const { open, onClose, onCreated, pinnedExpert } = props;
   const { message } = AntApp.useApp();
   const [form] = Form.useForm();
   const [busy, setBusy] = useState(false);
@@ -140,7 +142,7 @@ export function CreateSessionModal(props: {
       .validateFields()
       .then((v) => {
         setBusy(true);
-        return createSession(v.input, v.host ?? '', v.entry).then((r) => {
+        return createSession(v.input, v.host ?? '', v.entry, pinnedExpert).then((r) => {
           form.resetFields();
           onClose();
           onCreated(r.session_id);
@@ -159,7 +161,7 @@ export function CreateSessionModal(props: {
 
   return (
     <Modal
-      title="新建会话"
+      title={pinnedExpert ? `与 ${pinnedExpert} 对话` : '新建会话'}
       open={open}
       onCancel={onClose}
       onOk={submit}
@@ -167,6 +169,11 @@ export function CreateSessionModal(props: {
       okText={unreachable ? '仍要创建' : '创建'}
       cancelText="取消"
     >
+      {pinnedExpert && (
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: -4 }}>
+          本会话绑定该专家：输入直派处理、多轮追问不再重新路由；若话题超出其领域，会自动出域改派（决策树可见）。
+        </Typography.Paragraph>
+      )}
       <Form form={form} layout="vertical" initialValues={{ entry: 'incident' }}>
         <Form.Item name="entry" label="入口" rules={[{ required: true }]}>
           <Select

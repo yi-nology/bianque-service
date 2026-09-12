@@ -1,0 +1,167 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// fakeChatModel 最小 eino 模型桩：Info/Generate/Stream 三个方法齐备（BaseChatModel = tool.BaseTool + Generate + Stream）。
+type fakeChatModel struct{ text string }
+
+func (f fakeChatModel) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "fake"}, nil
+}
+
+func (f fakeChatModel) Generate(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: f.text}, nil
+}
+
+func (f fakeChatModel) Stream(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	return nil, errors.New("stream 未实现")
+}
+
+// seedDistillSession 建内存库并种一个「成功 + 有报告」的最小可提炼会话。
+func seedDistillSession(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("开库失败: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Session{}, &model.Event{}, &model.CaseStep{}); err != nil {
+		t.Fatalf("建表失败: %v", err)
+	}
+	db.Create(&model.Session{SessionID: "sess-t1", Status: "succeeded", Entry: "patrol",
+		Host: "h1", Title: "磁盘 IO 异常排查", FinalReport: "## 结论\n\niowait 偏高，罪魁为 fio 压测残留。"})
+	db.Create(&model.Event{SessionID: "sess-t1", Type: "user_input", Payload: []byte(`{"text":"机器 IO 很卡，查一下"}`)})
+	db.Create(&model.CaseStep{SessionID: "sess-t1", AgentSlug: "io-analysis", Status: "succeeded",
+		ReportJSON: []byte(`{"summary":"iowait 45%"}`)})
+	return db
+}
+
+// TestDistillMockDeterministic mock 路径：不触模型（nil 安全）、产物确定性、Pack 恒空。
+func TestDistillMockDeterministic(t *testing.T) {
+	db := seedDistillSession(t)
+	svc := NewRunbookSvc(db, llm.NewStaticRouter(nil)) // mock 路径不触模型，nil 安全
+	mock := true
+	svc.mockOverride = &mock // 包内注入：强制 mock 路径（StaticRouter 本身 mock=false）
+
+	draft, err := svc.Distill(context.Background(), "sess-t1")
+	if err != nil {
+		t.Fatalf("mock 提炼失败: %v", err)
+	}
+	if !draft.Mock {
+		t.Fatal("mockOverride 置位后应走 mock 路径")
+	}
+	if draft.Pack != "" {
+		t.Fatalf("Pack 应恒为空串（落包由用户确认）, got %q", draft.Pack)
+	}
+	if draft.Name == "" {
+		t.Fatal("mock 草稿 name 不应为空")
+	}
+	// 确定性：同素材两次提炼，产出逐字节一致
+	again, err := svc.Distill(context.Background(), "sess-t1")
+	if err != nil {
+		t.Fatalf("mock 二次提炼失败: %v", err)
+	}
+	if again.Content != draft.Content || again.Name != draft.Name {
+		t.Fatal("mock 提炼不确定：两次产出不一致")
+	}
+}
+
+// TestDistillRealPathValidatesFrontmatter 真实路径：合法 frontmatter 产物被采纳；
+// 模型输出缺 frontmatter 时拒绝（错误信息含「frontmatter」）。
+func TestDistillRealPathValidatesFrontmatter(t *testing.T) {
+	db := seedDistillSession(t)
+	good := "---\nname: io-triage\ndescription: IO 故障定位\nmode: on_demand\nversion: 0.1.0\nmaturity: experimental\n---\n\n步骤正文"
+	svc := NewRunbookSvc(db, llm.NewStaticRouter(fakeChatModel{text: good}))
+
+	draft, err := svc.Distill(context.Background(), "sess-t1")
+	if err != nil {
+		t.Fatalf("真实路径提炼失败: %v", err)
+	}
+	if draft.Name != "io-triage" {
+		t.Fatalf("draft.Name = %q, want io-triage", draft.Name)
+	}
+	if draft.Description != "IO 故障定位" {
+		t.Fatalf("draft.Description = %q, want IO 故障定位", draft.Description)
+	}
+	if draft.Mock {
+		t.Fatal("StaticRouter 非 mock，draft.Mock 应为 false")
+	}
+
+	// 模型输出缺 frontmatter → 拒绝出草稿
+	svc2 := NewRunbookSvc(db, llm.NewStaticRouter(fakeChatModel{text: "废话"}))
+	if _, err := svc2.Distill(context.Background(), "sess-t1"); err == nil || !strings.Contains(err.Error(), "frontmatter") {
+		t.Fatalf("缺 frontmatter 输出应报含「frontmatter」的错误, got: %v", err)
+	}
+}
+
+// TestDistillRejectsNoReport 无最终报告（含不存在）的会话一律拒绝提炼。
+func TestDistillRejectsNoReport(t *testing.T) {
+	db := seedDistillSession(t)
+	db.Create(&model.Session{SessionID: "sess-empty", Status: "succeeded", Entry: "patrol", Title: "无报告会话"})
+	svc := NewRunbookSvc(db, llm.NewStaticRouter(nil))
+
+	if _, err := svc.Distill(context.Background(), "sess-empty"); err == nil {
+		t.Fatal("无最终报告会话应拒绝提炼")
+	}
+	if _, err := svc.Distill(context.Background(), "sess-ghost"); err == nil {
+		t.Fatal("不存在的会话应报错")
+	}
+}
+
+// TestDistillMaterialTruncation 素材预算：终报告/输入/环节报告按 rune 截断（含省略号），
+// 环节数量封顶 maxSteps。
+func TestDistillMaterialTruncation(t *testing.T) {
+	db := seedDistillSession(t)
+	long := strings.Repeat("报", 7000) // 超出 6000 rune 预算
+	db.Model(&model.Session{}).Where("session_id = ?", "sess-t1").Update("final_report", long)
+	db.Model(&model.Event{}).Where("session_id = ? AND type = ?", "sess-t1", "user_input").
+		Update("payload", []byte(`{"text":"`+strings.Repeat("入", 700)+`"}`))
+	db.Model(&model.CaseStep{}).Where("session_id = ?", "sess-t1").
+		Update("report_json", []byte(`{"r":"`+strings.Repeat("步", 2000)+`"}`)) // 合法 JSON（report_json 走 gorm json 序列化器）
+	// 追加 maxSteps+2 个带报告的环节，验证数量封顶
+	for i := 0; i < maxSteps+2; i++ {
+		db.Create(&model.CaseStep{SessionID: "sess-t1", AgentSlug: "a", Status: "succeeded", ReportJSON: []byte(`{}`)})
+	}
+
+	svc := NewRunbookSvc(db, llm.NewStaticRouter(nil))
+	sess, err := repo.GetSession(context.Background(), db, "sess-t1")
+	if err != nil {
+		t.Fatalf("取会话失败: %v", err)
+	}
+	mat := svc.material(context.Background(), sess)
+
+	wantReport := strings.Repeat("报", maxFinalReportBytes) + "…"
+	if mat.FinalReport != wantReport {
+		t.Fatalf("终报告未按 %d rune 截断（len=%d）", maxFinalReportBytes, len([]rune(mat.FinalReport)))
+	}
+	if len(mat.Inputs) != 1 {
+		t.Fatalf("输入条数 = %d, want 1", len(mat.Inputs))
+	}
+	wantInput := strings.Repeat("入", maxInputBytes) + "…"
+	if mat.Inputs[0] != wantInput {
+		t.Fatalf("输入未按 %d rune 截断（len=%d）", maxInputBytes, len([]rune(mat.Inputs[0])))
+	}
+	if len(mat.Steps) != maxSteps {
+		t.Fatalf("环节数 = %d, want 封顶 %d", len(mat.Steps), maxSteps)
+	}
+	// 环节条目 = "### 环节 <slug>（<status>）" 前缀 + 截断后的报告 JSON 原文
+	wantStep := fmt.Sprintf("### 环节 %s（%s）\n%s", "io-analysis", "succeeded",
+		truncateRunes(`{"r":"`+strings.Repeat("步", 2000)+`"}`, maxStepBytes))
+	if mat.Steps[0] != wantStep {
+		t.Fatalf("环节报告未按 %d rune 截断（len=%d）", maxStepBytes, len([]rune(mat.Steps[0])))
+	}
+}

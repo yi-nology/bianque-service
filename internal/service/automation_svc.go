@@ -31,6 +31,8 @@ type AutomationSvc struct {
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；测试注入假实现断言触发参数）。
 	sessionCreator func(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error)
+	// validateExpert 绑定执行专家校验缝（生产=SessionSvc.ValidateExpertSlug；测试注入假校验）。
+	validateExpert func(string) error
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。
 	backend automationQueue
 	// maxTotal 规则总数配额（conf automation.max_total；缺省 200）。
@@ -48,7 +50,7 @@ type automationQueue interface {
 
 // NewAutomationSvc 构造（调度后端经 SetBackend 注入；notifier/log 可缺省）。
 func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, notifier *Notifier) *AutomationSvc {
-	return &AutomationSvc{
+	s := &AutomationSvc{
 		db:       db,
 		bus:      bus,
 		sessions: sessions,
@@ -56,8 +58,18 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 		sessionCreator: func(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error) {
 			return sessions.Create(ctx, entry, input, host, expertSlug)
 		},
+		validateExpert: func(slug string) error {
+			if sessions == nil {
+				return errors.NewBadRequestError("会话服务未装配，不可绑定专家")
+			}
+			return sessions.ValidateExpertSlug(slug)
+		},
 	}
+	return s
 }
+
+// SetValidateExpert 注入绑定专家校验缝（测试用）。
+func (s *AutomationSvc) SetValidateExpert(fn func(string) error) { s.validateExpert = fn }
 
 // SetBackend 注入定时任务后端（Run 阻塞消费；注入前创建的规则由 ArmAll/扫描兜底补挂）。
 func (s *AutomationSvc) SetBackend(b automationQueue) { s.backend = b }
@@ -242,6 +254,11 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operato
 	if err := normalizeSpec(a, true); err != nil {
 		return nil, err
 	}
+	if a.ExpertSlug = strings.TrimSpace(a.ExpertSlug); a.ExpertSlug != "" {
+		if err := s.validateExpert(a.ExpertSlug); err != nil {
+			return nil, err
+		}
+	}
 	n, err := repo.CountAutomations(ctx, s.db)
 	if err != nil {
 		return nil, err
@@ -288,6 +305,13 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	}
 	if in.Host != "" {
 		a.Host = in.Host // MVP：host 只支持覆盖不支持清空（清空=删除重建）
+	}
+	if in.ExpertSlug != "" {
+		// 绑定专家覆盖：只校验请求携带值——存量值不复查（专家后来停用不该卡死普通编辑）。
+		if err := s.validateExpert(strings.TrimSpace(in.ExpertSlug)); err != nil {
+			return nil, err
+		}
+		a.ExpertSlug = strings.TrimSpace(in.ExpertSlug) // MVP：同 host 只覆盖不清空（清空=删除重建）
 	}
 	if in.OverlapPolicy != "" {
 		a.OverlapPolicy = in.OverlapPolicy

@@ -62,6 +62,10 @@ func (s *AutomationSvc) MaybeSuggestAutomation(ctx context.Context, sess *model.
 		"host":      host,
 		"cron_hint": suggestCronHint,
 	}
+	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
+		// 巡检会话绑定的执行专家随建议带入规则（抽屉可改）——定时化的执行者身份不丢。
+		draft["expert_slug"] = pinned
+	}
 	row := model.Event{
 		SessionID: sess.SessionID, CaseID: sess.CaseID,
 		Type: eventbus.EventAutomationSuggested, Level: "info",

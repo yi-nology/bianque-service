@@ -542,3 +542,49 @@ func TestAutomationCompletedRevivesOnTriggerChange(t *testing.T) {
 		t.Fatalf("应挂新锚点任务: %+v", f.sent)
 	}
 }
+
+// 绑定执行专家（专家粘性会话 spec §3）：创建时校验拒绝；触发透传；触发时专家
+// 不可用降级自动路由（slug 置空）不 fail 整拍。
+func TestAutomationExpertSlug(t *testing.T) {
+	f := newAutoFixture(t)
+	reject := func(string) error { return fmt.Errorf("绑定校验失败") }
+	accept := func(slug string) error {
+		if slug == "specialists/security-assistant" {
+			return nil
+		}
+		return fmt.Errorf("未知/停用专家: %s", slug)
+	}
+	f.svc.SetValidateExpert(accept)
+	// 校验不过：创建被拒
+	bad := autoSpec()
+	bad.ExpertSlug = "specialists/gone"
+	if _, err := f.svc.Create(context.Background(), bad, "alice"); err == nil {
+		t.Fatal("绑定校验失败应拒绝创建")
+	}
+	// 校验通过：创建落库 + 触发透传
+	var gotSlug string
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, slug string) (*model.Session, error) {
+		gotSlug = slug
+		return &model.Session{SessionID: "sess-x", Status: "created"}, nil
+	}
+	good := autoSpec()
+	good.ExpertSlug = "specialists/security-assistant"
+	a := f.create(t, good)
+	if a.ExpertSlug != "specialists/security-assistant" {
+		t.Fatalf("expert_slug 未落库: %q", a.ExpertSlug)
+	}
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	if gotSlug != "specialists/security-assistant" {
+		t.Fatalf("触发未透传 expert_slug: %q", gotSlug)
+	}
+	// 触发时专家已不可用：降级自动路由（slug 置空），会话照常创建
+	f.svc.SetValidateExpert(reject)
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatalf("停用降级触发不应失败: %v", err)
+	}
+	if gotSlug != "" {
+		t.Fatalf("绑定专家停用后触发应降级空 slug: %q", gotSlug)
+	}
+}

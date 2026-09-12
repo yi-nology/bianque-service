@@ -16,6 +16,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
@@ -254,9 +255,16 @@ func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, f
 	return nil
 }
 
-// fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。
+// fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。绑定专家在触发时
+// 已不可用（停用/卸载）→ 降级自动路由（slug 置空），不 fail 整拍——排期任务韧性优先，
+// 与粘性路径的停用降级同语义（会话层由锚点直派前查 Plugboard 兜底）。
 func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*model.Session, error) {
-	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, a.ExpertSlug)
+	slug := strings.TrimSpace(a.ExpertSlug)
+	if slug != "" && s.validateExpert(slug) != nil {
+		s.warnf("自动化 %s 绑定专家 %s 不可用，本次触发降级自动路由", a.ID, slug)
+		slug = ""
+	}
+	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, slug)
 }
 
 func truncateErr(err error) string {

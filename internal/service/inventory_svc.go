@@ -247,7 +247,8 @@ var packNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
 // CreateSkill 新建技能文件：experts/<pack>/skills/<name>/SKILL.md → 自动 reload 热生效。
 // pack 为既有领域包（含 pack.yaml）或 _shared；重名/目录冲突显式 409（快照与磁盘双检）。
-// description 进 frontmatter 由调用方拼好（content 需过 ParseRichFrontmatter 预检）。
+// description 非空时重写 frontmatter 的 description 行（前端抽屉「描述」框生效）；
+// 为空则 content 原样落盘（content 需过 ParseRichFrontmatter 预检）。
 func (s *InventorySvc) CreateSkill(pack, name, description, content, operator string) (string, error) {
 	if !skillNameRe.MatchString(name) {
 		return "", ekiterrors.NewBadRequestError("技能名需匹配 ^[a-z][a-z0-9-]{1,63}$: " + name)
@@ -263,6 +264,18 @@ func (s *InventorySvc) CreateSkill(pack, name, description, content, operator st
 	}
 	if err := meta.Validate(); err != nil { // 无 frontmatter/枚举非法在此拦下（400）
 		return "", ekiterrors.NewBadRequestError("SKILL.md frontmatter 校验失败: " + err.Error())
+	}
+	if strings.TrimSpace(description) != "" { // description 参数生效：空=沿用 content 自带 frontmatter 值
+		rewritten, rerr := rewriteFrontmatterDescription(content, description)
+		if rerr != nil {
+			return "", ekiterrors.NewBadRequestError("SKILL.md frontmatter 形态非法: " + rerr.Error())
+		}
+		// 新值原样写入可能产出 YAML 非法行（如半角 ": "），而单个坏技能文件会让整个技能库
+		// 加载失败（LoadFromFS 对解析错误硬失败、服务重启即不可用）——写盘前以同款解析器复检。
+		if _, _, rerr = akskill.ParseRichFrontmatter(name, rewritten); rerr != nil {
+			return "", ekiterrors.NewBadRequestError("description 写入后 frontmatter 非法: " + rerr.Error())
+		}
+		content = rewritten
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -300,6 +313,55 @@ func (s *InventorySvc) CreateSkill(pack, name, description, content, operator st
 		"name": name, "kind": "create", "pack": pack, "operator": operator,
 	})
 	return filepath.ToSlash(filepath.Join(pack, "skills", name, "SKILL.md")), nil
+}
+
+// rewriteFrontmatterDescription 重写 frontmatter 的 description 行（CreateSkill description 参数生效）：
+// 定位首个 --- 与次个 --- 之间的 frontmatter 块，description: 行整行替换为 description: <新值>
+// （新值含冒号/中文原样写入）；块内无 description 行则在 name: 行后插入。正文（闭栏 --- 之后）
+// 原样保留。frontmatter 形态非法（无开栏/未闭合/无 name 与 description 行可落点）返回错误。
+func rewriteFrontmatterDescription(content, description string) (string, error) {
+	lines := strings.Split(content, "\n")
+	start := -1 // 首个 --- 开栏
+	for i, ln := range lines {
+		if strings.TrimSpace(ln) == "---" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("frontmatter 缺失（无 --- 开栏）")
+	}
+	end := -1 // 次个 --- 闭栏
+	for i := start + 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return "", fmt.Errorf("frontmatter 未闭合（缺 --- 闭栏）")
+	}
+	descIdx, nameIdx := -1, -1
+	for i := start + 1; i < end; i++ {
+		switch {
+		case strings.HasPrefix(lines[i], "description:") && descIdx < 0:
+			descIdx = i
+		case strings.HasPrefix(lines[i], "name:") && nameIdx < 0:
+			nameIdx = i
+		}
+	}
+	newLine := "description: " + description
+	switch {
+	case descIdx >= 0:
+		lines[descIdx] = newLine
+	case nameIdx >= 0: // 块内无 description 行：紧跟 name: 行插入
+		lines = append(lines, "")
+		copy(lines[nameIdx+2:], lines[nameIdx+1:])
+		lines[nameIdx+1] = newLine
+	default:
+		return "", fmt.Errorf("frontmatter 缺 name/description 行，无法写入 description")
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 // ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。

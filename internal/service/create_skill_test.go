@@ -79,3 +79,53 @@ func TestCreateSkillRejects(t *testing.T) {
 		t.Fatal("重复创建应报 409 冲突")
 	}
 }
+
+// TestCreateSkillDescriptionRewrite description 参数生效：非空时重写 frontmatter 的
+// description 行（值含冒号/中文原样写入，正文不动）；为空时 content 逐字节原样落盘。
+func TestCreateSkillDescriptionRewrite(t *testing.T) {
+	inv, dir := newInvForCreate(t)
+	path, err := inv.CreateSkill("os-basics", "desc-rewritten", "自定义描述：含冒号", draftSkillMD, "tester")
+	if err != nil {
+		t.Fatalf("创建失败: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "description: 自定义描述：含冒号") {
+		t.Fatalf("frontmatter 未写入新 description:\n%s", raw)
+	}
+	if !strings.HasSuffix(string(raw), "步骤正文\n") {
+		t.Fatalf("正文被改动:\n%s", raw)
+	}
+
+	// description 为空：不重写，content 原样
+	path2, err := inv.CreateSkill("os-basics", "desc-untouched", "", draftSkillMD, "tester")
+	if err != nil {
+		t.Fatalf("空 description 创建失败: %v", err)
+	}
+	raw2, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw2) != draftSkillMD {
+		t.Fatalf("空 description 应原样落盘, got:\n%s", raw2)
+	}
+}
+
+// TestRewriteFrontmatterDescriptionInsert 块内缺 description 行时插到 name: 行后；
+// frontmatter 形态非法（无开栏）报错。
+func TestRewriteFrontmatterDescriptionInsert(t *testing.T) {
+	in := "---\nname: abc\nmode: on_demand\n---\n\nbody"
+	out, err := rewriteFrontmatterDescription(in, "新描述")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "---\nname: abc\ndescription: 新描述\nmode: on_demand\n---\n\nbody"
+	if out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+	if _, err := rewriteFrontmatterDescription("没有 frontmatter", "d"); err == nil {
+		t.Fatal("frontmatter 缺失应报错")
+	}
+}

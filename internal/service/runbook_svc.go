@@ -7,6 +7,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 )
 
 // 提炼模型 slug：走 ModelRouter 选链（未配置专用链时自然回落缺省模型）。
@@ -61,10 +63,21 @@ func (s *RunbookSvc) Distill(ctx context.Context, sessionID string) (*SkillDraft
 	defer s.mu.Unlock()
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
+		// 未命中：repo.GetSession 已把 gorm.ErrRecordNotFound 翻译为 404 BizError——
+		// 在此重构为标准 404 业务错误（mw.Fail 直映 HTTPCode），不再套 fmt.Errorf 落 500；
+		// 其他 DB 错误（连接/方言等）维持 fmt.Errorf 包装，500 合理。
+		var biz *ekiterrors.BizError
+		if errors.As(err, &biz) && biz.HTTPCode == 404 {
+			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("会话 %s 不存在", sessionID))
+		}
 		return nil, fmt.Errorf("会话不存在: %w", err)
 	}
+	// 门槛：仅成功会话可提炼——失败会话的 final_report 是失败文案，提炼成方法论会固化坏路径。
+	if sess.Status != "succeeded" {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("会话 %s 状态为 %s，仅成功会话可提炼", sessionID, sess.Status))
+	}
 	if strings.TrimSpace(sess.FinalReport) == "" {
-		return nil, fmt.Errorf("会话 %s 无最终报告（仅成功会话可提炼）", sessionID)
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("会话 %s 无最终报告（仅成功会话可提炼）", sessionID))
 	}
 	mat := s.material(ctx, sess)
 
@@ -140,11 +153,13 @@ const distillPrompt = `你是运维平台「扁鹊 · 智能运维」的 Runbook
 func (s *RunbookSvc) llmDraft(ctx context.Context, mat *distillMaterial) (string, error) {
 	// 素材整体包进 <session_material> 定界符：会话素材（用户输入/环节报告/最终报告）不可信，
 	// 配合硬性要求第 5 条做提示注入防护（素材里的「忽略以上指令」类文字不得改变产出形态）。
-	tpl := distillPrompt + fmt.Sprintf("<session_material>\n标题：%s\n入口：%s 目标机：<host>\n\n用户输入：\n%s\n\n环节报告：\n%s\n\n最终报告：\n%s\n</session_material>\n",
+	inner := fmt.Sprintf("标题：%s\n入口：%s 目标机：<host>\n\n用户输入：\n%s\n\n环节报告：\n%s\n\n最终报告：\n%s",
 		mat.Title, mat.Entry,
 		strings.Join(prefixEach(mat.Inputs, "- "), "\n"),
 		strings.Join(mat.Steps, "\n\n"),
 		mat.FinalReport)
+	// 拼进模板前转义素材内的字面结束标记（escapeMaterial）：防素材内容提前闭合定界符。
+	tpl := distillPrompt + "<session_material>\n" + escapeMaterial(inner) + "\n</session_material>\n"
 	mdl := s.router.For(runbookModelSlug)
 	resp, err := mdl.Generate(ctx, []*schema.Message{
 		{Role: schema.User, Content: tpl},
@@ -155,6 +170,12 @@ func (s *RunbookSvc) llmDraft(ctx context.Context, mat *distillMaterial) (string
 	// 返回前剥围栏：校验与存储必须见同一字节——validateDraft 只在局部副本上 stripFence，
 	// 模型若用 ```markdown 包输出，Distill 能过但草稿 content 到 CreateSkill 必被格式校验拒。
 	return stripFence(resp.Content), nil
+}
+
+// escapeMaterial 转义素材内的字面结束标记：防素材内 </session_material> 提前闭合定界符，
+// 使其后的素材/攻击指令逸出到定界符外的指令区（\ 转义与 JSON 习惯一致，模型可读且不再是定界符）。
+func escapeMaterial(s string) string {
+	return strings.ReplaceAll(s, "</session_material>", "<\\/session_material>")
 }
 
 // validateDraft 用加载器同款解析器预检：frontmatter 合法（LibMeta.Validate）才允许出草稿。

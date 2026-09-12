@@ -83,6 +83,21 @@ func TestWithTimeoutForExpires(t *testing.T) {
 	}
 }
 
+// TestRunnerToolTimeoutGetter ToolTimeout getter 与 WithToolTimeout 注入语义一致：
+// 零值→0；正值原样透出；≤0 不落字段（保持 0，由 WithTimeoutFor 回落缺省 120s）。
+func TestRunnerToolTimeoutGetter(t *testing.T) {
+	if got := NewRunner(nil, nil, nil).ToolTimeout(); got != 0 {
+		t.Fatalf("零值 Runner.ToolTimeout() = %v, want 0", got)
+	}
+	r := NewRunner(nil, nil, nil).WithToolTimeout(5 * time.Minute)
+	if got := r.ToolTimeout(); got != 5*time.Minute {
+		t.Fatalf("WithToolTimeout(5m) 后 ToolTimeout() = %v, want 5m", got)
+	}
+	if got := NewRunner(nil, nil, nil).WithToolTimeout(-1 * time.Second).ToolTimeout(); got != 0 {
+		t.Fatalf("WithToolTimeout(-1s) 不应落字段, ToolTimeout() = %v, want 0", got)
+	}
+}
+
 // fakeSlowTool 最小可调用工具（若包内已有等价 fake 则复用）。
 type fakeSlowTool struct{ delay time.Duration }
 

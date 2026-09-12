@@ -68,6 +68,9 @@ func (r *Runner) WithToolTimeout(d time.Duration) *Runner {
 	return r
 }
 
+// ToolTimeout 当前配置的单次工具调用超时（调度器真执行路径与采集面共用同一配置；未配置=0，由 WithTimeoutFor 回落缺省）。
+func (r *Runner) ToolTimeout() time.Duration { return r.toolTimeout }
+
 // WithSkills 注入技能库（链式）。
 func (r *Runner) WithSkills(lib *skills.Library) *Runner {
 	r.skills = lib

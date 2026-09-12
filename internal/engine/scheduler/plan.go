@@ -180,7 +180,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", "failed")
 			return nil, fmt.Errorf("shell_execute 不是可调用工具")
 		}
-		inv = runner.WithTimeout(inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程
+		inv = runner.WithTimeoutFor(s.execTimeout(), inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程；超时与 mcp.tool_timeout 同源
 		// 真实前后状态对比：执行前后各采一次只读性能快照，作 post-verify 对比证据
 		// （采集失败不阻塞执行链，快照缺失在验证报告中如实标注）。
 		beforeSnap := s.collectSnapshot(ctx, sess.Host)

@@ -971,6 +971,8 @@ assert d["name"], d
 assert d["content"].startswith("---"), d["content"][:30]
 ' && pass "A31 mock 草稿形态正确" || fail "A31 草稿形态异常"
 SKILL_NAME=$(echo "$DRAFT_JSON" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["name"])' 2>/dev/null)
+# 退化守卫：distill 返回异常时 SKILL_NAME 为空——不设防会污染后续名册/正文/防重断言的语义
+[ -n "$SKILL_NAME" ] || fail "A31 草稿名为空（distill 返回异常）"
 # 入库（content 含 frontmatter 换行 → python 组包；BASE 走 argv 避免引号嵌套）
 echo "$DRAFT_JSON" | python3 -c '
 import sys, json, urllib.request

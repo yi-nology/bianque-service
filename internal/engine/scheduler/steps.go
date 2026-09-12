@@ -236,7 +236,7 @@ func (s *Scheduler) collectSnapshot(ctx context.Context, host string) string {
 		return ""
 	}
 	args, _ := json.Marshal(map[string]any{"host": host})
-	raw, err := runner.WithTimeout(inv).InvokableRun(ctx, string(args))
+	raw, err := runner.WithTimeoutFor(s.execTimeout(), inv).InvokableRun(ctx, string(args)) // 与真执行路径同防护：超时与 mcp.tool_timeout 同源，远端挂起不冻结会话协程
 	if err != nil {
 		return ""
 	}

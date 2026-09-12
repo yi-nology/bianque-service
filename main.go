@@ -49,6 +49,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -283,35 +284,35 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 		var cfgs []agentkitmcp.ServerConfig
-		for name, sc := range cfg.MCP.Servers {
-			if !sc.IsEnabled() {
+		for name, srv := range cfg.MCP.Servers {
+			if !srv.IsEnabled() {
 				log.Warnf("MCP server %s 已禁用（enabled=false），相关 agent 将走降级路径", name)
 				continue
 			}
+			// url 模式 fail-fast：凭证平面不覆盖 HTTP 传输（密钥走 headers 的 $ENV 引用）；
+			// 置于 staging 之前，避免凭证白装载一场后才报配置错误。
+			if srv.URL != "" && len(srv.Credentials) > 0 {
+				return fmt.Errorf("MCP server %s: url 传输不支持凭证引用", name)
+			}
 			// staging：密钥文件落盘 + env 追加（agentkit 对含 = 条目按字面注入，白名单不外泄）
 			var envExtra []string
-			if len(sc.Credentials) > 0 {
-				staged, err := credStager.Stage(rootCtx, name, sc.Credentials)
+			if len(srv.Credentials) > 0 {
+				staged, err := credStager.Stage(rootCtx, name, srv.Credentials)
 				if err != nil {
 					return fmt.Errorf("MCP server %s 凭证装载失败: %w", name, err)
 				}
 				envExtra = staged.Env
-				stagedRefs[name] = sc.Credentials
+				stagedRefs[name] = srv.Credentials
 				stagedOut[name] = staged
 				for _, sk := range staged.Skipped {
 					log.Warnf("凭证 %s 未装载: %s（%s）", name, sk.Name, sk.Reason)
 				}
 			}
-			command := sc.Command
-			if sc.CWD != "" && len(command) > 0 { // agentkit ServerConfig 无 CWD：用 sh -c 包装
-				joined := fmt.Sprintf("cd %s && exec %s", sc.CWD, joinArgs(command))
-				command = []string{"/bin/sh", "-c", joined}
+			sc, err := mcpclient.BuildServerConfig(name, srv, envExtra)
+			if err != nil {
+				return err
 			}
-			cfgs = append(cfgs, agentkitmcp.ServerConfig{
-				Name: name, Command: command,
-				Env:     append(append([]string{}, sc.Env...), envExtra...),
-				Timeout: sc.Timeout.Std(),
-			})
+			cfgs = append(cfgs, sc)
 		}
 		if len(cfgs) > 0 {
 			pool = agentkitmcp.NewPool(cfgs...)
@@ -321,6 +322,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /
 	// approval_svc.emit），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
+
+	if pool != nil {
+		// OnError 接线（agentkit v0.9.3 起提供但一直未赋值）：建连失败/列举失败/白名单
+		// 全 miss 此前只进池内静默跳过，运维侧完全不可见——统一落 mcp_pool_error 审计。
+		pool.OnError = func(server string, err error) {
+			log.Warnf("MCP server %s 异常: %v", server, err)
+			service.EmitSystemEvent(rootCtx, db, bus, eventbus.EventMCPPoolError, "warn",
+				map[string]any{"server": server, "error": err.Error()})
+		}
+	}
 
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
@@ -355,7 +366,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
 	}
 
-	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
+	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin)
 
 	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
 	if err != nil {
@@ -428,7 +440,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
-		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).WithBuiltinTools(builtin)
+		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).
+			WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin)
 		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
 		if err != nil {
 			return err
@@ -531,7 +544,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	bianqueconsole.Register(h, webDist())
 	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Credentials: credSvc, Automations: autoSvc, Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics
@@ -777,16 +790,4 @@ func mintFlagValue() string {
 		}
 	}
 	return ""
-}
-
-func joinArgs(args []string) string {
-	out := ""
-	for i, a := range args {
-		if i > 0 {
-			out += " "
-		}
-		// 单引号包裹 + 内嵌单引号转义（'\''），防 CWD/参数含引号时逃逸 sh -c 包装。
-		out += "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
-	}
-	return out
 }

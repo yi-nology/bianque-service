@@ -65,6 +65,24 @@ func TestKeySources(t *testing.T) {
 	}
 }
 
+// TestLoadMasterKeyCreatesDataDir data 目录不存在时自动创建（fresh clone / PG 存储首启不踩坑），
+// 且二次加载回读同一把钥匙。
+func TestLoadMasterKeyCreatesDataDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "data") // 父目录也不存在，验证 MkdirAll 递归创建
+	k1, err := LoadMasterKey("", dir)
+	if err != nil {
+		t.Fatalf("data 目录缺失时加载失败: %v", err)
+	}
+	k2, err := LoadMasterKey("", dir)
+	if err != nil {
+		t.Fatalf("回读失败: %v", err)
+	}
+	enc, _ := k1.Seal("n", "t", []byte("v"))
+	if _, err := k2.Open("n", "t", enc); err != nil {
+		t.Fatal("两次加载应得同一密钥")
+	}
+}
+
 func TestFingerprint(t *testing.T) {
 	f := Fingerprint([]byte("secret"))
 	if !strings.HasPrefix(f, "SHA256:") || len(f) != len("SHA256:")+12 {

@@ -52,12 +52,24 @@ type Runner struct {
 	skillOverrides map[string][]string        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
 	mcpDisabled    map[string]bool            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
 	builtin        map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
+	toolTimeout    time.Duration              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 }
 
 // NewRunner 构造。
 func NewRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter) *Runner {
 	return &Runner{reg: reg, pool: pool, models: models}
 }
+
+// WithToolTimeout 注入 MCP 工具调用统一超时（mcp.tool_timeout；≤0 用缺省 2m）。
+func (r *Runner) WithToolTimeout(d time.Duration) *Runner {
+	if d > 0 {
+		r.toolTimeout = d
+	}
+	return r
+}
+
+// ToolTimeout 当前配置的单次工具调用超时（调度器真执行路径与采集面共用同一配置；未配置=0，由 WithTimeoutFor 回落缺省）。
+func (r *Runner) ToolTimeout() time.Duration { return r.toolTimeout }
 
 // WithSkills 注入技能库（链式）。
 func (r *Runner) WithSkills(lib *skills.Library) *Runner {
@@ -255,23 +267,35 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 	return system, b.String(), onDemand
 }
 
-// mcpToolTimeout 单次 MCP 工具调用超时（实弹教训：stdio server 串行处理 + 请求层无超时，
-// 远端命令挂起会冻结整个 agent——采集类调用 120s 足够覆盖跳板两跳 + 慢命令）。
-const mcpToolTimeout = 120 * time.Second
+// defaultToolTimeout 单次 MCP 工具调用缺省超时（实弹教训：stdio server 串行处理 + 请求层
+// 无超时，远端命令挂起会冻结整个 agent——采集类 120s 足够覆盖跳板两跳 + 慢命令）。
+// 可经 mcp.tool_timeout 配置覆盖（WithToolTimeout）。
+const defaultToolTimeout = 120 * time.Second
 
 // timeoutTool MCP 工具调用超时包装：超时返回错误（agent 可如实降级），不永久阻塞。
 type timeoutTool struct {
+	timeout time.Duration
 	tool.InvokableTool
 }
 
 func (t timeoutTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, mcpToolTimeout)
+	ctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
 	return t.InvokableTool.InvokableRun(ctx, args, opts...)
 }
 
-// WithTimeout 给工具套请求级超时（导出给调度器真执行路径复用——远端命令挂起不冻结调用协程）。
-func WithTimeout(t tool.InvokableTool) tool.InvokableTool { return timeoutTool{InvokableTool: t} }
+// WithTimeout 给工具套默认超时（导出给调度器真执行路径复用——远端命令挂起不冻结调用协程）。
+func WithTimeout(t tool.InvokableTool) tool.InvokableTool {
+	return WithTimeoutFor(defaultToolTimeout, t)
+}
+
+// WithTimeoutFor 给工具套指定超时（≤0 回落默认）。
+func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
+	if d <= 0 {
+		d = defaultToolTimeout
+	}
+	return timeoutTool{timeout: d, InvokableTool: t}
+}
 
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.BaseTool, error) {
@@ -311,7 +335,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 	}
 	for i, t := range mcpTools {
 		if it, ok := t.(tool.InvokableTool); ok {
-			mcpTools[i] = timeoutTool{InvokableTool: it} // 请求级超时兜底（Pool.Timeout 只管建连）
+			mcpTools[i] = WithTimeoutFor(r.toolTimeout, it) // 请求级超时兜底（Pool.Timeout 只管建连）
 		}
 	}
 	return append(mcpTools, builtins...), nil

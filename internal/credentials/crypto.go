@@ -44,6 +44,10 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	}
 	// O_EXCL 独占创建：双副本共享 data 目录同时首启时，防止 A/B 各生成一把钥匙、
 	// 落盘文件与内存密钥错配导致密文互不可解（自挖 bug ④）。败者回读胜者写入的钥匙。
+	// 写前补 MkdirAll：fresh clone / PG 存储下 data 目录可能不存在，OpenFile 直接 open 失败（首启必踩）。
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("主密钥目录创建失败: %w", err)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		if os.IsExist(err) {

@@ -45,6 +45,19 @@
 
 ### 验证
 - go test 全绿（新增 13 用例：kill 词边界/畸形槽位/仲裁双态/序数衔接/选项闭环/跨重启 clarify/环节超时/failover 三态/mutatingTool）；vitest 83/83；tsc 无错；e2e 全量 **163/163**（新增 A30 澄清两轮闭环六断言）。
+## [Phase③] - 2026-09-13 · 批次十七（OpenOcta 借鉴，09-12 起执行）：MCP 治理四项 + 会话提炼 Runbook 闭环
+
+背景：评审调研产出 MCP 治理缺口四项（池失败静默/超时不可配/仅支持本地进程/降级不显式）与会话→技能提炼闭环（OpenOcta extractSkill 借鉴）两条主线；本批次一次收口，e2e 新增 A30/A31 两组用例。
+
+### Added
+- **MCP 池失败留痕（mcp_pool_error）**：池初始化/进程故障经系统级 OnError 出口落 `mcp_pool_error` 事件——此前 MCP 装配失败只进日志，控制台与时间线不可见。
+- **MCP 工具调用超时可配（mcp.tool_timeout）**：按配置覆盖工具调用缺省超时（`WithTimeoutFor` 统一生效），长耗时采集类工具不再被固定超时误杀。
+- **远程 MCP 接入面（url + headers）**：`mcp.servers` 条目支持 `url` + `headers`（`$ENV` 展开）直连远程 streamable HTTP server，与本地 command 进程型并存。
+- **执行面降级显式留痕（execution_degraded）**：MCP 池未装配时已批准方案降级 DryRun 不再静默——会话时间线必落 `execution_degraded`（warn）事件并标注 `mcp_pool_unavailable` 成因。
+- **会话提炼 Runbook 闭环**：成功会话一键提炼为技能资产——`RunbookSvc`（素材组装 + LLM 提炼 + mock 确定性兜底，草稿不落盘）→ `POST /api/v1/sessions/:session_id/distill` 出草稿 → `POST /api/v1/skills` 入库（重复名 409，写 `experts/<pack>/skills/<name>/SKILL.md` 热生效）；控制台双入口（会话详情「提炼 Runbook」抽屉 + 技能页新建）；与知识飞轮分工见 PACK_GUIDE §9。
+
+### 验证
+- `go test ./...` 全绿；e2e 全量含新增 A30（降级留痕）/A31（提炼→入库→名册→防重→清理）用例全过；`make pack-lint` 无新告警（A31 仓库目录清理干净）。
 
 ## [Phase③] - 2026-09-11 · 批次十四：集成平面（配置中心化）一期
 

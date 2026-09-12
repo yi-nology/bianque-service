@@ -77,19 +77,20 @@ kill_port() {
   lsof -ti:"$p" 2>/dev/null | xargs kill 2>/dev/null || true
 }
 
-start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN）
+start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（缺省 local）
   # 端口独占清理：pkill 只能杀 bin/bianque，`go run .` 起的演示服务进程名在 go-build 临时
   # 目录下匹配不到——端口被占时新服务 bind 失败 panic，整轮请求打到旧代码服务假失败。
   pkill -f "$E2E_BIN" 2>/dev/null
   kill_port "$PORT"
   sleep 1; rm -rf "$E2E_DATA"
+  mkdir -p "$ROOT/data" # 凭证主密钥落盘目录（product 已补 MkdirAll；此处为旧版本兼容兜底）
   export BQ_LLM_MOCK=1
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
-  ("./$E2E_BIN" -env local > "$E2E_LOG" 2>&1 &)
+  ("./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
   wait_health "$BASE" 20 && pass "服务健康" || fail "服务健康"
 }
 
@@ -883,7 +884,7 @@ for a in d['automations']:
     if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
 [ "${RC:-0}" -ge 2 ] && pass "A28 到点自动触发（8s 内 ${RC} 拍）" || fail "A28 应≥2拍: $RC"
 RUNS=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$AID" | python3 -c "import sys,json;rs=json.load(sys.stdin)['data']['runs'];print(sum(1 for r in rs if r['status']=='created'))" 2>/dev/null)
-[ "$RUNS" = "$RC" ] && pass "A28 运行历史 created 行数一致" || fail "A28 runs 异常: $RUNS≠$RC"
+[ "$RUNS" = "$RC" ] && pass "A28 运行历史 created 行数一致" || fail "A28 runs 异常: ${RUNS} vs ${RC}"
 # 停用 → 已挂任务到点自愈丢弃（10s ≈ 3 拍零新增）
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/enabled" -d '{"automation_id":"'$AID'","enabled":false}' > /dev/null
 sleep 10
@@ -892,7 +893,7 @@ import sys,json
 d=json.load(sys.stdin)['data']
 for a in d['automations']:
     if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
-[ "$RC2" = "$RC" ] && pass "A28 停用后到点自愈丢弃" || fail "A28 停用后仍触发: $RC→$RC2"
+[ "$RC2" = "$RC" ] && pass "A28 停用后到点自愈丢弃" || fail "A28 停用后仍触发: ${RC}→${RC2}"
 # 立即执行：手动拍建会话、不消耗排期
 TR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'$AID'"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
 [ -n "$TR" ] && pass "A28 立即执行建会话" || fail "A28 触发失败"
@@ -942,6 +943,68 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/
 LAST=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='intent_routed' ORDER BY id DESC LIMIT 1")
 echo "$LAST" | grep -q '"source":"clarify"' && pass "A30 回答确定性衔接（source=clarify）" || fail "A30 衔接 source 非 clarify"
 echo "$LAST" | grep -q "specialists/security-assistant" && pass "A30 衔接直派安全专家" || fail "A30 衔接落点非安全专家"
+# A31 执行面降级（DryRun）显式留痕：MCP 池未装配时，已批准方案降级演练不再是静默
+# 行为——会话时间线必落 execution_degraded（warn）事件。nomcp env（mcp.servers 置空
+# → Pool=nil）起的服务会一直用到脚本结束，故置于所有依赖 MCP 的用例之后；
+# 审批 API 形态照抄 A16/A29（审批单 ID 用 sqlite 轮询的 wait_approval，决策走
+# /decide + operator 字段），会话创建报文照抄 A29 的 patrol 用例。
+say "A31: MCP 池未装配时执行面降级显式留痕"
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" nomcp
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+AID=$(wait_approval "$SID" 60)
+[ -n "$AID" ] || fail "A31 审批单未生成"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+wait_session "$SID" 120 > /dev/null
+[ "$(events "$SID" "type='execution_degraded'")" = "1" ] && pass "A31 降级事件落库" || fail "A31 降级事件未落库"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='execution_degraded' LIMIT 1" | grep -q 'mcp_pool_unavailable' && pass "A31 降级原因标注" || fail "A31 降级原因缺失"
+
+# A32 会话提炼 Runbook 闭环（2026-09-12-mcp-governance-and-runbook-distill）：成功会话 →
+# distill 出 mock 确定性草稿 → 入库 experts/os-basics/skills/ → 名册/正文可见 → 重复创建
+# 409 → 删仓库目录收尾。A31 结束时服务是 nomcp env 且 start_bianque 每次 rm -rf ${E2E_DATA}，
+# 故先重启回 local env（带 BQ_MOCK_PLAN 夹具）自建成功会话；会话与审批形态照抄 A29
+# （patrol 输入 + wait_approval + /decide + operator 字段）。置于全脚本末尾——本组最后
+# 启动的 local env 服务不再被后续用例依赖。
+say "A32: 会话提炼 Runbook 闭环（mock 确定性草稿 → 入库 → 名册 → 防重）"
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" local
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+AID=$(wait_approval "$SID" 60)
+if [ -n "$AID" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null && pass "A32 巡检方案批准" || fail "A32 批准失败"
+else
+  fail "A32 审批单未生成，提炼用例无法执行"
+fi
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A32 巡检会话 succeeded" || fail "A32 巡检终态"
+# 提炼草稿：mock 模式必带 mock:true、name 非空、content 以 frontmatter 开头（POST 空 JSON 体）
+DRAFT_JSON=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/distill" -d '{}')
+echo "$DRAFT_JSON" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)["data"]
+assert d["mock"] is True, d
+assert d["name"], d
+assert d["content"].startswith("---"), d["content"][:30]
+' && pass "A32 mock 草稿形态正确" || fail "A32 草稿形态异常"
+SKILL_NAME=$(echo "$DRAFT_JSON" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["name"])' 2>/dev/null)
+# 退化守卫：distill 返回异常时 SKILL_NAME 为空——不设防会污染后续名册/正文/防重断言的语义
+[ -n "$SKILL_NAME" ] || fail "A32 草稿名为空（distill 返回异常）"
+# 入库（content 含 frontmatter 换行 → python 组包；BASE 走 argv 避免引号嵌套）
+echo "$DRAFT_JSON" | python3 -c '
+import sys, json, urllib.request
+base = sys.argv[1]
+d = json.load(sys.stdin)["data"]
+body = json.dumps({"pack": "os-basics", "name": d["name"], "description": d["description"], "content": d["content"]}).encode()
+req = urllib.request.Request(base + "/api/v1/skills", data=body, headers={"Content-Type": "application/json"}, method="POST")
+r = json.load(urllib.request.urlopen(req))
+assert r["code"] == 0 and r["data"]["path"].endswith("os-basics/skills/%s/SKILL.md" % d["name"]), r
+' "$BASE" && pass "A32 技能入库" || fail "A32 入库失败"
+curl -s -m 5 "$BASE/api/v1/skills" | grep -q "\"$SKILL_NAME\"" && pass "A32 名册可见" || fail "A32 名册缺技能"
+curl -s -m 5 "$BASE/api/v1/skills/content?name=$SKILL_NAME" | grep -q '"body"' && pass "A32 正文可读" || fail "A32 正文不可读"
+# 防重：同名二次创建必须 409（frontmatter 须带 mode/maturity——CreateSkill 先过格式校验再查重）
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills" \
+  -d "{\"pack\":\"os-basics\",\"name\":\"$SKILL_NAME\",\"description\":\"x\",\"content\":\"---\\nname: $SKILL_NAME\\ndescription: x\\nmode: on_demand\\nmaturity: experimental\\n---\\n\\nbody\"}")
+[ "$CODE" = "409" ] && pass "A32 重复创建 409" || fail "A32 防重失效（HTTP ${CODE}）"
+# 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）；
+# 守卫空 SKILL_NAME：失败路径下变量为空时若不设防，rm -rf 会误删整个 seed 技能目录。
+[ -n "$SKILL_NAME" ] && rm -rf "experts/os-basics/skills/$SKILL_NAME"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

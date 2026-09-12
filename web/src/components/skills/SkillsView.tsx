@@ -5,6 +5,7 @@ import { App as AntApp, Button, Drawer, Input, Space, Spin, Switch, Table, Tag, 
 import { useEffect, useMemo, useState } from 'react';
 import * as invApi from '../../api/inventory';
 import { MaturityTag } from '../shared/MaturityTag';
+import { RunbookDrawer } from './RunbookDrawer';
 import type { SkillView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
@@ -17,6 +18,7 @@ export function SkillsView() {
   const [viewing, setViewing] = useState<{ name: string; description: string; mode: string; body: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [creating, setCreating] = useState(false);
   const navigate = useAssetNav((s) => s.navigate);
   const focused = useAssetFocus();
 
@@ -119,6 +121,9 @@ export function SkillsView() {
             static=全文注入系统提示；on_demand=只注入清单、LLM 经 use_skill 按需取全文。
           </Typography.Text>
           <Space size={4} wrap style={{ flexShrink: 0 }}>
+            <Button size="small" onClick={() => setCreating(true)}>
+              新建技能
+            </Button>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>成熟度总览</Typography.Text>
             <Tag color="orange" style={{ marginRight: 0, fontSize: 11 }}>⚗ {stats.experimental}</Tag>
             <Tag color="green" style={{ marginRight: 0, fontSize: 11 }}>stable {stats.stable}</Tag>
@@ -299,6 +304,12 @@ export function SkillsView() {
           </Space>
         )}
       </Drawer>
+      <RunbookDrawer
+        open={creating}
+        draft={null}
+        onClose={() => setCreating(false)}
+        onCreated={() => fetchList()}
+      />
     </div>
   );
 }

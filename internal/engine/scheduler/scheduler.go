@@ -114,6 +114,16 @@ func (s *Scheduler) logf(format string, args ...any) {
 
 func (s *Scheduler) instanceID() string { return s.d().InstanceID }
 
+// execTimeout 调度器真执行路径（shell_execute 执行 / 性能快照采集）的单次工具调用超时——
+// 与 agent 采集面（toolsFor 内 WithTimeoutFor(r.toolTimeout)）共用同一 mcp.tool_timeout 配置。
+// 未配置=0，由 WithTimeoutFor 回落缺省 120s；tests 直构 &Scheduler{} 时 Runner 为 nil，防解引用。
+func (s *Scheduler) execTimeout() time.Duration {
+	if r := s.d().Runner; r != nil {
+		return r.ToolTimeout()
+	}
+	return 0
+}
+
 // detachedCtx 与编排生命周期无关的短超时写入上下文（取消/停机收敛路径的终态落库专用）。
 func detachedCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)

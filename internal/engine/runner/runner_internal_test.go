@@ -6,6 +6,10 @@ package runner
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
 
@@ -86,5 +90,49 @@ func TestMutatingTool(t *testing.T) {
 		if got := agentrun.IsMutatingTool(name); got != want {
 			t.Fatalf("IsMutatingTool(%q) = %v, 期望 %v", name, got, want)
 		}
+	}
+}
+
+// TestWithTimeoutForExpires 超时包装按时长生效；零值回落缺省 2m 不误伤快调用。
+func TestWithTimeoutForExpires(t *testing.T) {
+	slow := fakeSlowTool{delay: 50 * time.Millisecond}
+	inv := WithTimeoutFor(10*time.Millisecond, slow)
+	if _, err := inv.InvokableRun(context.Background(), "{}"); err == nil {
+		t.Fatal("10ms 超时未生效")
+	}
+	// 零值回落默认：不应立刻超时
+	ok := WithTimeoutFor(0, fakeSlowTool{delay: 1 * time.Millisecond})
+	if _, err := ok.InvokableRun(context.Background(), "{}"); err != nil {
+		t.Fatalf("零值超时应回落默认(2m): %v", err)
+	}
+}
+
+// TestRunnerToolTimeoutGetter ToolTimeout getter 与 WithToolTimeout 注入语义一致：
+// 零值→0；正值原样透出；≤0 不落字段（保持 0，由 WithTimeoutFor 回落缺省 120s）。
+func TestRunnerToolTimeoutGetter(t *testing.T) {
+	if got := NewRunner(nil, nil, nil).ToolTimeout(); got != 0 {
+		t.Fatalf("零值 Runner.ToolTimeout() = %v, want 0", got)
+	}
+	r := NewRunner(nil, nil, nil).WithToolTimeout(5 * time.Minute)
+	if got := r.ToolTimeout(); got != 5*time.Minute {
+		t.Fatalf("WithToolTimeout(5m) 后 ToolTimeout() = %v, want 5m", got)
+	}
+	if got := NewRunner(nil, nil, nil).WithToolTimeout(-1 * time.Second).ToolTimeout(); got != 0 {
+		t.Fatalf("WithToolTimeout(-1s) 不应落字段, ToolTimeout() = %v, want 0", got)
+	}
+}
+
+// fakeSlowTool 最小可调用工具（若包内已有等价 fake 则复用）。
+type fakeSlowTool struct{ delay time.Duration }
+
+func (f fakeSlowTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "fake_slow"}, nil
+}
+func (f fakeSlowTool) InvokableRun(ctx context.Context, args string, _ ...tool.Option) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(f.delay):
+		return "ok", nil
 	}
 }

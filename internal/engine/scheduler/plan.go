@@ -180,7 +180,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", "failed")
 			return nil, fmt.Errorf("shell_execute 不是可调用工具")
 		}
-		inv = runner.WithTimeout(inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程
+		inv = runner.WithTimeoutFor(s.execTimeout(), inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程；超时与 mcp.tool_timeout 同源
 		// 真实前后状态对比：执行前后各采一次只读性能快照，作 post-verify 对比证据
 		// （采集失败不阻塞执行链，快照缺失在验证报告中如实标注）。
 		beforeSnap := s.collectSnapshot(ctx, sess.Host)
@@ -192,6 +192,11 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 			snaps = append(snaps, executors.Snapshots{Before: beforeSnap, After: afterSnap})
 		}
 	} else {
+		// Pool 未装配（MCP 全禁用/未配置）：已批准方案此前静默降级为演练——执行语义变了
+		// 却无任何留痕。显式发 warn 事件（时间线可见 + 审计可查），报告内 dry-run 标注不变。
+		pub(eventbus.EventExecutionDegraded, "warn", map[string]any{
+			"reason": "mcp_pool_unavailable", "host": sess.Host,
+		})
 		exec, err = executors.DryRun(ctx, plan, func(typ, level string, payload map[string]any) {
 			payload["host"] = sess.Host // 演练事件同样标注目标机（与 RealRun 事件字段对齐）
 			pub(typ, level, payload)

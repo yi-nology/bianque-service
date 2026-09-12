@@ -10,12 +10,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
+	akskill "git.enjoye.top/enjoydream/agentkit/skill"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -236,6 +237,136 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator st
 
 // mode/正文写回已下沉 skills.RewriteMode / skills.RewriteBody（yaml 结构化，保留嵌套字段）。
 
+// skillNameRe 技能名规范 slug（新建技能时硬校验；存量资产不回溯）。
+var skillNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
+
+// packNameRe 领域包名规范（CreateSkill 入参硬校验）：与 skillNameRe 同字符集，先于任何
+// filepath.Join 做纯字符串校验——../、/、\ 等路径片段天然被拒，封堵 experts 目录外写盘。
+var packNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+// CreateSkill 新建技能文件：experts/<pack>/skills/<name>/SKILL.md → 自动 reload 热生效。
+// pack 为既有领域包（含 pack.yaml）或 _shared；重名/目录冲突显式 409（快照与磁盘双检）。
+// description 非空时重写 frontmatter 的 description 行（前端抽屉「描述」框生效）；
+// 为空则 content 原样落盘（content 需过 ParseRichFrontmatter 预检）。
+func (s *InventorySvc) CreateSkill(pack, name, description, content, operator string) (string, error) {
+	if !skillNameRe.MatchString(name) {
+		return "", ekiterrors.NewBadRequestError("技能名需匹配 ^[a-z][a-z0-9-]{1,63}$: " + name)
+	}
+	// pack 格式校验（^[a-z][a-z0-9-]{0,63}$ 或字面量 _shared）：与 slug 校验同为纯参数校验、
+	// 先后无语义差异，置于 name 之后仅为保持原校验序列；仍先于一切 Join/Stat，路径遍历不可达。
+	if pack != "_shared" && !packNameRe.MatchString(pack) {
+		return "", ekiterrors.NewBadRequestError(fmt.Sprintf("领域包名非法（^[a-z][a-z0-9-]{0,63}$ 或 _shared）: %q", pack))
+	}
+	meta, _, err := akskill.ParseRichFrontmatter(name, content)
+	if err != nil {
+		return "", ekiterrors.NewBadRequestError("SKILL.md 格式非法: " + err.Error())
+	}
+	if err := meta.Validate(); err != nil { // 无 frontmatter/枚举非法在此拦下（400）
+		return "", ekiterrors.NewBadRequestError("SKILL.md frontmatter 校验失败: " + err.Error())
+	}
+	if strings.TrimSpace(description) != "" { // description 参数生效：空=沿用 content 自带 frontmatter 值
+		rewritten, rerr := rewriteFrontmatterDescription(content, description)
+		if rerr != nil {
+			return "", ekiterrors.NewBadRequestError("SKILL.md frontmatter 形态非法: " + rerr.Error())
+		}
+		// 新值原样写入可能产出 YAML 非法行（如半角 ": "），而单个坏技能文件会让整个技能库
+		// 加载失败（LoadFromFS 对解析错误硬失败、服务重启即不可用）——写盘前以同款解析器复检。
+		if _, _, rerr = akskill.ParseRichFrontmatter(name, rewritten); rerr != nil {
+			return "", ekiterrors.NewBadRequestError("description 写入后 frontmatter 非法: " + rerr.Error())
+		}
+		content = rewritten
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch pack {
+	case "_shared":
+		if _, err := os.Stat(filepath.Join(s.expertsDir, "_shared")); err != nil {
+			return "", ekiterrors.NewNotFoundError("_shared 目录不存在")
+		}
+	default:
+		if _, err := os.Stat(filepath.Join(s.expertsDir, pack, "pack.yaml")); err != nil {
+			return "", ekiterrors.NewNotFoundError(fmt.Sprintf("领域包 %q 不存在（缺 pack.yaml）", pack))
+		}
+	}
+	if snap := s.store.Load(); snap != nil && snap.Skills != nil {
+		if _, ok := snap.Skills.Body(name); ok {
+			return "", ekiterrors.NewConflictError(fmt.Sprintf("技能 %q 已存在", name))
+		}
+	}
+	dir := filepath.Join(s.expertsDir, pack, "skills", name)
+	if _, err := os.Stat(dir); err == nil {
+		return "", ekiterrors.NewConflictError(fmt.Sprintf("目标目录已存在: %s", filepath.ToSlash(pack)+"/skills/"+name))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("建目录失败: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+	}
+	if s.reload != nil {
+		if err := s.reload(); err != nil {
+			return "", fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
+		}
+	}
+	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
+		"name": name, "kind": "create", "pack": pack, "operator": operator,
+	})
+	return filepath.ToSlash(filepath.Join(pack, "skills", name, "SKILL.md")), nil
+}
+
+// rewriteFrontmatterDescription 重写 frontmatter 的 description 行（CreateSkill description 参数生效）：
+// 定位首个 --- 与次个 --- 之间的 frontmatter 块，description: 行整行替换为 description: <新值>
+// （新值含冒号/中文原样写入）；块内无 description 行则在 name: 行后插入。正文（闭栏 --- 之后）
+// 原样保留。frontmatter 形态非法（无开栏/未闭合/无 name 与 description 行可落点）返回错误。
+func rewriteFrontmatterDescription(content, description string) (string, error) {
+	lines := strings.Split(content, "\n")
+	start := -1 // 首个 --- 开栏
+	for i, ln := range lines {
+		if strings.TrimSpace(ln) == "---" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return "", fmt.Errorf("frontmatter 缺失（无 --- 开栏）")
+	}
+	end := -1 // 次个 --- 闭栏
+	for i := start + 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return "", fmt.Errorf("frontmatter 未闭合（缺 --- 闭栏）")
+	}
+	descIdx, nameIdx := -1, -1
+	for i := start + 1; i < end; i++ {
+		switch {
+		case strings.HasPrefix(lines[i], "description:") && descIdx < 0:
+			descIdx = i
+		case strings.HasPrefix(lines[i], "name:") && nameIdx < 0:
+			nameIdx = i
+		}
+	}
+	// 描述是单行字段，换行折叠防 frontmatter 键注入：值含 \r\n、\n、\r 时原样写入会
+	// 伪造出额外键行（如 "mode: static"）——统一折叠为单个空格、连续空白压成一个；
+	// 写盘前仍有 ParseRichFrontmatter 复检兜底，这里闭合语义意外。
+	description = strings.Join(strings.Fields(description), " ")
+	newLine := "description: " + description
+	switch {
+	case descIdx >= 0:
+		lines[descIdx] = newLine
+	case nameIdx >= 0: // 块内无 description 行：紧跟 name: 行插入
+		lines = append(lines, "")
+		copy(lines[nameIdx+2:], lines[nameIdx+1:])
+		lines[nameIdx+1] = newLine
+	default:
+		return "", fmt.Errorf("frontmatter 缺 name/description 行，无法写入 description")
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
 // ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。
 var ErrConfDisabled = errors.New("mcp server conf-disabled")
 
@@ -275,22 +406,9 @@ func (s *InventorySvc) SetMCPServerEnabled(ctx context.Context, server string, e
 	return nil
 }
 
-// emit 系统级审计事件（无会话归属；与 ExpertSvc.emit 同语义）。
+// emit 系统级审计事件（无会话归属；与 ExpertSvc.emit 同语义）——委托系统级统一出口 EmitSystemEvent。
 func (s *InventorySvc) emit(typ, level string, payload map[string]any) {
-	if s.bus == nil {
-		return
-	}
-	payload, _ = logredact.RedactValue(payload).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{SessionID: "", Type: typ, Level: level,
-		Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		return
-	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: row.ID, Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	})
+	EmitSystemEvent(context.Background(), s.db, s.bus, typ, level, payload)
 }
 
 // McpToolUnlimited 授予关系里 allow 空的标记（该 server 全部工具对该专家可用）。

@@ -290,3 +290,15 @@ make test && make web-test && make e2e   # 全量
 ```
 
 PR 改 `internal/agents/seed/` 或 `experts/` 时至少跑 `pack-lint + go test ./...`。
+
+## 9. 从会话提炼技能（Runbook 闭环）
+
+成功的诊断会话可以直接沉淀为技能资产：会话详情页（状态=succeeded）点「提炼 Runbook」→
+平台读取该会话的输入/环节报告/最终报告，LLM 生成 SKILL.md 草稿（mock 模式为确定性占位稿）→
+人工确认名称/归属包/正文后入库 `experts/<pack>/skills/<name>/SKILL.md`，自动 reload 热生效。
+
+与知识飞轮（`knowledge/cases/`）的分工：飞轮归档原始报告作案例语料（RAG 检索面）；
+提炼产物进技能库（专家 `use_skill` 按需引用面）。入库技能默认 `maturity: experimental`、
+`mode: on_demand`，请人工审校后再转 stable。
+
+API：`POST /api/v1/sessions/:session_id/distill`（出草稿）、`POST /api/v1/skills`（入库，重复名 409）。

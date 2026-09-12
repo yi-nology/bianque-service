@@ -1,0 +1,57 @@
+// overview.thrift — 平台总览域契约（控制台仪表盘，对标 OpenOcta overview；数据全部现表聚合，无新表）
+// （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
+
+include "audit.thrift"
+
+struct TrendPointView {
+    1: string date     (api.json="date")     // 本地时区 MM-DD
+    2: i64 sessions    (api.json="sessions")
+    3: i64 tokens      (api.json="tokens")   // prompt+completion 合计
+    4: double cost_usd (api.json="cost_usd")
+}
+
+struct OverviewSessionsView {
+    1: i64 total            (api.json="total")
+    2: i64 active           (api.json="active")            // created+running（活跃中）
+    3: i64 waiting_approval (api.json="waiting_approval")
+    4: i64 succeeded        (api.json="succeeded")
+    5: i64 failed           (api.json="failed")
+    6: i64 cancelled        (api.json="cancelled")
+    7: i64 today            (api.json="today")             // 本地时区自然日
+}
+
+struct OverviewUsageView {
+    1: i64 prompt_tokens     (api.json="prompt_tokens")
+    2: i64 completion_tokens (api.json="completion_tokens")
+    3: i64 llm_calls         (api.json="llm_calls")
+    4: double cost_usd       (api.json="cost_usd")
+    5: i64 sessions_7d       (api.json="sessions_7d")
+    6: string since          (api.json="since")  // 7 日窗口起点 RFC3339
+}
+
+struct OverviewAssetsView {
+    1: i64 experts_enabled    (api.json="experts_enabled")
+    2: i64 experts_total      (api.json="experts_total")
+    3: i64 skills             (api.json="skills")
+    4: i64 mcp_enabled        (api.json="mcp_enabled")
+    5: i64 mcp_total          (api.json="mcp_total")
+    6: i64 credentials        (api.json="credentials")
+    7: i64 automations_active (api.json="automations_active")
+    // degraded 聚合失败降级的面（该面计 0，页面不 500）——单面故障不拖垮总览
+    8: list<string> degraded  (api.json="degraded")
+}
+
+struct KeyCountView {
+    1: string key (api.json="key")
+    2: i64 n      (api.json="n")
+}
+
+struct OverviewView {
+    1: OverviewSessionsView sessions    (api.json="sessions")
+    2: OverviewUsageView usage          (api.json="usage")
+    3: list<TrendPointView> trend       (api.json="trend")          // 近 7 天逐日（含空日补零）
+    4: OverviewAssetsView assets        (api.json="assets")
+    5: i64 approvals_pending            (api.json="approvals_pending")
+    6: list<audit.AuditItemView> recent_audit (api.json="recent_audit")   // 最近 8 条
+    7: list<KeyCountView> agent_dist    (api.json="agent_dist")           // 近 7 天专家环节调用 TOP8（柱状图）
+}

@@ -439,9 +439,10 @@ func TestChartsMalformedDegrade(t *testing.T) {
 	if r2.Charts[0].Type != "" {
 		t.Fatalf("items 畸形应置空: %+v", r2.Charts[0])
 	}
-	// bar_chart 未知类型但有 items → 推断 pie；value="abc" 的点丢弃，b=5 保留。
-	if r2.Charts[1].Type != "pie" || len(r2.Charts[1].Items) != 1 || r2.Charts[1].Items[0].Value != 5 {
-		t.Fatalf("未知类型应按 items 推断并丢无效点: %+v", r2.Charts[1])
+	// bar_chart+items 漂移：type 归一为 bar，items 数据转单系列；value="abc" 的点丢弃，b=5 保留。
+	if r2.Charts[1].Type != "bar" || len(r2.Charts[1].Series) != 1 ||
+		len(r2.Charts[1].Series[0].Points) != 1 || r2.Charts[1].Series[0].Points[0].V != 5 {
+		t.Fatalf("bar_chart 应归一并把 items 转单系列: %+v", r2.Charts[1])
 	}
 	// v="nan" 丢弃,剩余 2 点;缺 type 有 series → 推断 line。
 	if r2.Charts[2].Type != "line" || len(r2.Charts[2].Series) != 1 || len(r2.Charts[2].Series[0].Points) != 2 {
@@ -451,6 +452,31 @@ func TestChartsMalformedDegrade(t *testing.T) {
 	r3 := mustParse(t, `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s"}`)
 	if r3.Charts != nil {
 		t.Fatalf("无 charts 应为 nil: %+v", r3.Charts)
+	}
+}
+
+// T-charts-4 bar 柱状图：正常解析、别名归一（column/histogram）、bar+items 转单系列。
+func TestChartsBar(t *testing.T) {
+	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",
+		"charts":[
+			{"type":"bar","title":"TOP 进程 CPU","unit":"%","series":[{"label":"cpu%","points":[{"t":"mysqld","v":132.5},{"t":"node","v":88.2}]}]},
+			{"type":"column","title":"各目录空间","series":[{"label":"GB","points":[{"t":"/var","v":21.4}]}]},
+			{"type":"bar_chart","title":"连接数","items":[{"label":"estab","value":42},{"label":"listen","value":3}]}
+		]}`
+	r := mustParse(t, raw)
+	if len(r.Charts) != 3 {
+		t.Fatalf("应解析出 3 个图表: %+v", r.Charts)
+	}
+	b := r.Charts[0]
+	if b.Type != "bar" || len(b.Series) != 1 || len(b.Series[0].Points) != 2 || b.Series[0].Points[0].T != "mysqld" {
+		t.Fatalf("bar 解析异常: %+v", b)
+	}
+	if r.Charts[1].Type != "bar" {
+		t.Fatalf("column 别名应归一为 bar: %q", r.Charts[1].Type)
+	}
+	conv := r.Charts[2]
+	if conv.Type != "bar" || len(conv.Series) != 1 || len(conv.Series[0].Points) != 2 || conv.Series[0].Points[1].V != 3 {
+		t.Fatalf("bar_chart+items 应转单系列: %+v", conv)
 	}
 }
 

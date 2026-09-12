@@ -131,7 +131,7 @@ type ChartSeries struct {
 // 数值写成 "62.4%"）在 UnmarshalJSON 内归一——畸形只损失该图表本身，
 // 绝不影响整份报告解析（宽容留给格式，拦截留给白名单）。
 type ChartSpec struct {
-	Type   string        `json:"type"` // pie|line（空=无效 spec，调用方跳过）
+	Type   string        `json:"type"` // pie|line|bar（空=无效 spec，调用方跳过）
 	Title  string        `json:"title,omitempty"`
 	Unit   string        `json:"unit,omitempty"`
 	Items  []ChartItem   `json:"items,omitempty"`
@@ -168,7 +168,7 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 			}
 			c.Items = append(c.Items, ChartItem{Label: chartText(chartField(m, "label", "name")), Value: v})
 		}
-	case "line":
+	case "line", "bar":
 		for _, sm := range raw.Series {
 			s := ChartSeries{Label: chartText(chartField(sm, "label", "name"))}
 			points, _ := sm["points"].([]any)
@@ -188,16 +188,33 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+	// bar+items 漂移（bar_chart 配 items 是真实 LLM 常见形态）：类目数据转单系列，数据不丢。
+	if c.Type == "bar" && len(c.Series) == 0 {
+		pts := make([]ChartPoint, 0, len(raw.Items))
+		for _, m := range raw.Items {
+			v, ok := chartFloat(chartField(m, "value", "percent", "v"))
+			if !ok {
+				continue
+			}
+			pts = append(pts, ChartPoint{T: chartText(chartField(m, "label", "name")), V: v})
+		}
+		if len(pts) > 0 {
+			c.Series = append(c.Series, ChartSeries{Points: pts})
+		}
+	}
 	return nil
 }
 
-// normalizeChartType 类型归一：pie/donut→pie、line/trend/timeseries→line；
-// 缺失或未知时按数据形态推断（有 items→pie、有 series→line），全无为空。
+// normalizeChartType 类型归一：pie/donut→pie、line/trend/timeseries→line、
+// bar/bar_chart/column/histogram→bar；缺失或未知时按数据形态推断
+// （有 items→pie、有 series→line），全无为空。
 func normalizeChartType(t *string, hasItems, hasSeries bool) string {
 	s := strings.ToLower(strings.TrimSpace(pointerText(t)))
 	switch {
 	case strings.Contains(s, "pie") || strings.Contains(s, "donut"):
 		return "pie"
+	case strings.Contains(s, "bar") || strings.Contains(s, "column") || strings.Contains(s, "histogram"):
+		return "bar"
 	case strings.Contains(s, "line") || strings.Contains(s, "trend") ||
 		strings.Contains(s, "timeseries") || strings.Contains(s, "time_series"):
 		return "line"

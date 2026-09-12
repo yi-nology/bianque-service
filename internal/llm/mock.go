@@ -47,15 +47,16 @@ func defaultReply() string {
 			`"conclusion":"mock 模式占位结论：未见异常（数据点 pid=1 count=0）",` +
 			`"evidence":[{"tool":"mock","snippet":"mock snapshot ts=2026-09-07 err=0 pid=1","interpretation":"占位证据"}],` +
 			`"recommendation":{"action":"none","steps":[],"requires_execution":false,"requires_approval":false},` +
-			// charts 演示样例：控制台报告卡片的饼图/折线图渲染（数据为固定占位，非真实采集）。
+			// charts 演示样例：控制台报告卡片的饼图/折线图/柱状图渲染（数据为固定占位，非真实采集）。
 			`"charts":[` +
 			`{"type":"pie","title":"磁盘用量分布","unit":"%%","items":[{"label":"/ (sda1)","value":78.2},{"label":"/data (sdb1)","value":45.6},{"label":"/boot (sda2)","value":12.4}]},` +
 			`{"type":"line","title":"eth0 流量","unit":"MB/s","series":[` +
 			`{"label":"rx","points":[{"t":"10:00","v":12.4},{"t":"10:05","v":18.9},{"t":"10:10","v":15.2},{"t":"10:15","v":22.8},{"t":"10:20","v":31.5},{"t":"10:25","v":27.3}]},` +
 			`{"label":"tx","points":[{"t":"10:00","v":3.1},{"t":"10:05","v":4.8},{"t":"10:10","v":4.2},{"t":"10:15","v":6.5},{"t":"10:20","v":9.2},{"t":"10:25","v":8.1}]}` +
-			// 闭合 series] + line} + charts]；报告对象保持开放，由末行 "scope":"in"} 收口
-			// （此前多写一个 }，confidence/summary/scope 被挤到对象外，Validate 报 confidence 缺失）。
-			`]}]` +
+			// 闭合 series] + line}；柱状图（类目对比）样例随后，charts] 由下一行收口；
+			// 报告对象保持开放，由末行 "scope":"in"} 收口（此前多写一个 } 会把 confidence/summary/scope 挤出对象外）。
+			`]},` +
+			`{"type":"bar","title":"TOP5 进程 CPU 占用","unit":"%%","series":[{"label":"cpu%%","points":[{"t":"mysqld","v":132.5},{"t":"node","v":88.2},{"t":"python","v":54.1},{"t":"nginx","v":12.7},{"t":"sshd","v":3.2}]}]}]` +
 			`,"confidence":"high","summary":"mock 模式固定回复","scope":"in"}`)
 }
 

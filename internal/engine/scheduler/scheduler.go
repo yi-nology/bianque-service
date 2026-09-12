@@ -239,17 +239,21 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 					Reason: "澄清回答命中消歧「" + pending + "」分支，确定性衔接",
 					Trace: []TraceNode{{Layer: "clarify", Label: "澄清回答 → " + slug, Hit: true, Winner: true,
 						Detail: "上一轮消歧「" + pending + "」反问的回答，按分支词表确定性匹配"}},
-				}
+					}
 			}
 		} else {
-			dec = s.d().Intent.Classify(ctx, input, history)
+			dec = s.classifyFor(ctx, sess, input, history)
 		}
 		if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, ""); err != nil {
 			s.logf("session=%s 清除澄清挂起态失败: %v", sess.SessionID, err)
 		}
 	} else {
-		dec = s.d().Intent.Classify(ctx, input, history)
+		dec = s.classifyFor(ctx, sess, input, history)
 	}
+	// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
+	// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
+	// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
+	s.updatePinned(ctx, db, sess, dec)
 	payload := map[string]any{
 		"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 	}

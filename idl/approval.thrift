@@ -1,0 +1,46 @@
+// approval.thrift — 审批域契约：审批单视图/决策（L4 双确认）（拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
+
+struct ApprovalView {
+    1: string approval_id         (api.json="approval_id")
+    2: string case_id             (api.json="case_id")
+    3: string status              (api.json="status")
+    4: string request_type        (api.json="request_type")
+    5: i64 risk_level             (api.json="risk_level")
+    6: string decision_note       (api.json="decision_note")
+    // 7-13 控制台审批卡片实际消费面（会话回链、方案详情、过期倒计时、L4 双确认态）
+    7: string session_id          (api.json="session_id")
+    8: string llm_risk_assessment (api.json="llm_risk_assessment")  // JSON 串（thrift 无透传类型，前端按 string 直读）
+    9: string plan_report         (api.json="plan_report")          // JSON 串（protocol.Report 序列化）
+    10: string expires_at         (api.json="expires_at")           // RFC3339
+    11: optional string l4_first_at (api.json="l4_first_at")        // L4 首次批准时间，未批准为空
+    12: string decided_by         (api.json="decided_by")
+    13: optional string decided_at  (api.json="decided_at")
+    14: string created_at         (api.json="created_at")           // RFC3339（审批中心列表列）
+}
+
+struct DecideReq {
+    1: string approval_id         (api.path="approval_id")
+    2: required string decision   (api.json="decision")
+    3: string operator            (api.json="operator")  // 已废弃：operator 一律取自 JWT sub claim（D-2 审计身份不可自报）；字段仅为兼容保留
+    4: string note                (api.json="note")
+    5: string confirm_phrase      (api.json="confirm_phrase")
+}
+
+struct DecideView {
+    1: string status              (api.json="status")
+}
+
+struct GetApprovalReq {
+    1: string approval_id         (api.path="approval_id")
+}
+
+struct ListApprovalsReq {
+    1: string status (api.query="status")  // pending|approved|rejected|expired|cancelled；空=全部
+    2: i32 limit     (api.query="limit")   // 缺省 50，上限 200
+    3: i32 offset    (api.query="offset")
+}
+
+struct ApprovalListView {
+    1: list<ApprovalView> items (api.json="items")
+    2: i64 total                (api.json="total")  // 当前 status 过滤下的总数（分页判据）
+}

@@ -2,9 +2,9 @@ package scheduler
 
 import (
 	"context"
-	"strings"
 	"time"
 
+	akllm "git.enjoye.top/enjoydream/agentkit/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -42,19 +42,11 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 }
 
 // priceOf 按模型名匹配定价表估算单次调用成本（USD；未配价返回 0，不阻塞记账）。
-// 精确匹配优先，未命中回落最长前缀（模型名带版本/日期后缀时定价键可只写主干）。
+// 匹配语义（精确→最长前缀回落）已下沉 agentkit/llm.PriceOf（v0.9.5）；此处只做 conf 类型转换。
 func (s *Scheduler) priceOf(model string, prompt, completion int) float64 {
-	p, ok := s.d().Pricing[model]
-	if !ok {
-		bestLen := 0
-		for prefix, cand := range s.d().Pricing {
-			if len(prefix) > bestLen && strings.HasPrefix(model, prefix) {
-				p, bestLen = cand, len(prefix)
-			}
-		}
-		if bestLen == 0 {
-			return 0
-		}
+	pricing := make(map[string]akllm.Price, len(s.d().Pricing))
+	for name, p := range s.d().Pricing {
+		pricing[name] = akllm.Price{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
-	return (float64(prompt)*p.InputPerM + float64(completion)*p.OutputPerM) / 1e6
+	return akllm.PriceOf(pricing, model, prompt, completion)
 }

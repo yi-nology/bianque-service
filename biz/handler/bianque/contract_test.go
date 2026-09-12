@@ -3,7 +3,7 @@
 // （含 SSE / Markdown 直出两个体直写端点）在此被拦截（PHASE2_PLAN Hz-4 延续）。
 // 路由本身由 hz 从 IDL 生成，漂移面收敛为「IDL ↔ 生成产物」。
 // 注：method 统一小写（与 IDL api.get/api.post 捕获值一致）。
-package handlers_test
+package bianque_test
 
 import (
 	"bufio"
@@ -15,7 +15,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 
-	router "git.enjoye.top/enjoydream/bianque/biz/router/handlers"
+	router "git.enjoye.top/enjoydream/bianque/biz/router/bianque"
 )
 
 // parseIDLRoutes 解析 idl/bianque.thrift 的 service 方法注解，

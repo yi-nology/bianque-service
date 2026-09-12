@@ -1,0 +1,79 @@
+// expert.thrift — 专家域契约：名册/启停/技能挂摘/热重载（spec 2026-09-10 §5）
+// （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
+
+struct ExpertView {
+    1: string slug                (api.json="slug")
+    2: string name                (api.json="name")
+    3: string pack                (api.json="pack")            // 来源领域包（"_shared"=平台级）
+    4: string layer               (api.json="layer")
+    5: string kind                (api.json="kind")
+    6: string route_priority      (api.json="route_priority")  // 未登记路由为空
+    7: string route_group         (api.json="route_group")
+    8: list<string> route_keywords (api.json="route_keywords")
+    9: list<string> domain        (api.json="domain")
+    10: list<string> symptoms     (api.json="symptoms")
+    11: string route_desc         (api.json="route_desc")
+    12: bool enabled              (api.json="enabled")
+    13: bool locked               (api.json="locked")          // 基座锁定（页面 403）
+    14: map<string, string> extras (api.json="extras")         // ui.yaml extra_fields（卡片增强）
+    15: list<ExpertSkillView> skills (api.json="skills")       // 有效技能（页面挂摘 > 文件基座）
+    16: list<string> file_skills (api.json="file_skills")      // 文件基座技能名（agent.yaml 原样）
+    17: bool overridden (api.json="overridden")                // 是否存在页面挂摘覆盖
+    18: list<string> grants (api.json="grants")                // 授予的 MCP server（血缘：专家→server）
+}
+
+struct ExpertSkillView {
+    1: string name        (api.json="name")
+    2: string description (api.json="description")
+    3: string version     (api.json="version")      // SemVer；缺省 0.0.0
+    4: string maturity    (api.json="maturity")     // experimental|stable|frozen|deprecated
+    5: string version_required (api.json="version_required") // 文件基座声明的 semver 区间（空=无约束）
+    6: bool optional      (api.json="optional")     // 文件基座 optional 引用（缺失警告降级）
+    7: list<string> provides (api.json="provides")  // 能力标签（仅登记/展示）
+}
+
+struct ListExpertsView {
+    1: list<ExpertView> experts   (api.json="experts")
+    2: list<string> groups        (api.json="groups")          // route_group 分组清单
+    3: list<ExpertSkillView> all_skills (api.json="all_skills") // 全库技能清单（页面挂摘选择器）
+}
+
+struct SetExpertSkillsReq {
+    1: string slug                (api.json="slug")
+    2: list<string> skills        (api.json="skills")          // 覆盖集（跨包自由组合）
+    3: bool reset                 (api.json="reset")           // true=清除覆盖回文件基座
+}
+
+struct ExpertSkillsView {
+    1: string slug                (api.json="slug")
+    2: list<string> skills        (api.json="skills")
+    3: bool overridden            (api.json="overridden")
+}
+
+struct SetExpertEnabledReq {
+    1: string slug                (api.json="slug")   // 两段式 slug（如 specialists/io-analysis），放 body 避免路径参数段数问题
+    2: bool enabled               (api.json="enabled")
+}
+
+struct ExpertToggleView {
+    1: string slug                (api.json="slug")
+    2: bool enabled               (api.json="enabled")
+}
+
+struct ReloadImpactView {
+    1: string type          (api.json="type")   // skill_version_changed|skill_maturity_changed|deprecation|tools_changed|refs_changed
+    2: string skill         (api.json="skill")
+    3: string expert        (api.json="expert")
+    4: string server        (api.json="server")
+    5: string from          (api.json="from")
+    6: string to            (api.json="to")
+    7: list<string> used_by (api.json="used_by")
+    8: list<string> tools_added   (api.json="tools_added")
+    9: list<string> tools_removed (api.json="tools_removed")
+}
+
+struct ReloadExpertsView {
+    1: i32 expert_count           (api.json="expert_count")
+    2: list<string> warnings      (api.json="warnings")        // 跨层重复词等非致命警告
+    3: list<ReloadImpactView> impact (api.json="impact")        // 结构化影响面（相对进程内上一份血缘）
+}

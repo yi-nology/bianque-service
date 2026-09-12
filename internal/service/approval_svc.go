@@ -362,3 +362,16 @@ func (s *ApprovalSvc) notify(approvalID string) {
 func (s *ApprovalSvc) Get(ctx context.Context, approvalID string) (*model.Approval, error) {
 	return repo.GetApproval(ctx, s.db, approvalID)
 }
+
+// List 审批单列表（审批中心页，新→旧）：status 空=全部；返回过滤后的总数供分页。
+func (s *ApprovalSvc) List(ctx context.Context, status string, limit, offset int) ([]model.Approval, int64, error) {
+	rows, err := repo.ListApprovals(ctx, s.db, status, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := repo.CountApprovals(ctx, s.db, status)
+	if err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}

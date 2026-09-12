@@ -1,0 +1,222 @@
+// 平台总览聚合（控制台仪表盘，对标 OpenOcta overview/usage widgets）：会话分布、
+// 7 日用量与趋势、资产健康、待审批、最近审计。全部读既有表与内存视图（无新表）；
+// 资产面单面失败降级（该面计 0 + degraded 留痕），仪表盘不因单面故障 500。
+package service
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// Overview 总览聚合结果（handler 层直转 IDL 视图）。
+type Overview struct {
+	Sessions         OverviewSessions
+	Usage            OverviewUsage
+	Trend            []OverviewTrendPoint
+	Assets           OverviewAssets
+	ApprovalsPending int64
+	RecentAudit      []model.Event
+	AgentDist        []repo.AgentCount // 近 7 天专家环节调用 TOP8（柱状图）
+}
+
+type OverviewSessions struct {
+	Total           int64 `json:"total"`
+	Active          int64 `json:"active"` // created+running
+	WaitingApproval int64 `json:"waiting_approval"`
+	Succeeded       int64 `json:"succeeded"`
+	Failed          int64 `json:"failed"`
+	Cancelled       int64 `json:"cancelled"`
+	Today           int64 `json:"today"`
+}
+
+type OverviewUsage struct {
+	PromptTokens     int64     `json:"prompt_tokens"`
+	CompletionTokens int64     `json:"completion_tokens"`
+	LLMCalls         int64     `json:"llm_calls"`
+	CostUSD          float64   `json:"cost_usd"`
+	Sessions7d       int64     `json:"sessions_7d"`
+	Since            time.Time `json:"since"`
+}
+
+type OverviewTrendPoint struct {
+	Date     string  `json:"date"` // 本地时区 MM-DD
+	Sessions int64   `json:"sessions"`
+	Tokens   int64   `json:"tokens"`
+	CostUSD  float64 `json:"cost_usd"`
+}
+
+type OverviewAssets struct {
+	ExpertsEnabled    int64
+	ExpertsTotal      int64
+	Skills            int64
+	McpEnabled        int64
+	McpTotal          int64
+	Credentials       int64
+	AutomationsActive int64
+	Degraded          []string // 聚合失败降级的面（该面计 0）
+}
+
+// trendDays 趋势窗口（含今日）。
+const trendDays = 7
+
+// trendCap 趋势拉行上限（超大规模降级趋势精度，不阻塞页面）。
+const trendCap = 5000
+
+// OverviewSvc 总览聚合服务（纯读；各面服务只取计数，不拖明细大字段）。
+type OverviewSvc struct {
+	db          *gorm.DB
+	experts     *ExpertSvc
+	inventory   *InventorySvc
+	credentials *CredentialSvc
+	automations *AutomationSvc
+}
+
+// NewOverviewSvc 构造。
+func NewOverviewSvc(db *gorm.DB, experts *ExpertSvc, inventory *InventorySvc,
+	credentials *CredentialSvc, automations *AutomationSvc) *OverviewSvc {
+	return &OverviewSvc{db: db, experts: experts, inventory: inventory,
+		credentials: credentials, automations: automations}
+}
+
+// Aggregate 汇聚各面计数。DB 面（会话/审批）失败按错误上抛（库不可达时全站不可用，
+// 降级无意义）；内存/文件面单面失败降级计 0 并记 degraded。
+func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
+	now := time.Now()
+	out := &Overview{}
+
+	// ── 会话状态分布 ──
+	statusRows, err := repo.CountSessionsByStatus(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range statusRows {
+		out.Sessions.Total += r.N
+		switch r.Status {
+		case "created", "running":
+			out.Sessions.Active += r.N
+		case "waiting_approval":
+			out.Sessions.WaitingApproval = r.N
+		case "succeeded":
+			out.Sessions.Succeeded = r.N
+		case "failed":
+			out.Sessions.Failed = r.N
+		case "cancelled":
+			out.Sessions.Cancelled = r.N
+		}
+	}
+
+	// ── 7 日用量 + 今日会话 + 趋势分桶（应用层按本地时区切日，§6.0）──
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	since := dayStart.AddDate(0, 0, -(trendDays - 1))
+	agg, err := repo.SumSessionUsage(ctx, s.db, since)
+	if err != nil {
+		return nil, err
+	}
+	out.Usage = OverviewUsage{
+		PromptTokens: agg.PromptTokens, CompletionTokens: agg.CompletionTokens,
+		LLMCalls: agg.LLMCalls, CostUSD: agg.CostUSD, Sessions7d: agg.Sessions, Since: since,
+	}
+	todayAgg, err := repo.SumSessionUsage(ctx, s.db, dayStart)
+	if err != nil {
+		return nil, err
+	}
+	out.Sessions.Today = todayAgg.Sessions
+
+	out.Trend = buildTrend(ctx, s.db, since, now)
+
+	// 专家环节调用分布（TOP8；bq_case_step 与会话同库面，失败同上抛）
+	out.AgentDist, err = repo.CountStepAgents(ctx, s.db, since, 8)
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 待审批 ──
+	pending, err := repo.CountApprovals(ctx, s.db, "pending")
+	if err != nil {
+		return nil, err
+	}
+	out.ApprovalsPending = pending
+
+	// ── 最近审计（复用凭证面审计读路径）──
+	if events, err := s.credentials.Audit(ctx, "", 8, 0); err == nil {
+		out.RecentAudit = events
+	} else {
+		s.degrade(&out.Assets, "audit")
+	}
+
+	// ── 资产面（单面失败降级）──
+	if rows, _, _, err := s.experts.List(ctx); err == nil {
+		out.Assets.ExpertsTotal = int64(len(rows))
+		for _, r := range rows {
+			if r.Enabled {
+				out.Assets.ExpertsEnabled++
+			}
+		}
+	} else {
+		s.degrade(&out.Assets, "experts")
+	}
+	if rows, err := s.inventory.Skills(ctx); err == nil {
+		out.Assets.Skills = int64(len(rows))
+	} else {
+		s.degrade(&out.Assets, "skills")
+	}
+	if rows, err := s.inventory.MCPServers(ctx); err == nil {
+		out.Assets.McpTotal = int64(len(rows))
+		for _, r := range rows {
+			if r.Enabled {
+				out.Assets.McpEnabled++
+			}
+		}
+	} else {
+		s.degrade(&out.Assets, "mcp")
+	}
+	if rows, err := s.credentials.List(ctx); err == nil {
+		out.Assets.Credentials = int64(len(rows))
+	} else {
+		s.degrade(&out.Assets, "credentials")
+	}
+	if rows, err := s.automations.List(ctx); err == nil {
+		for _, a := range rows {
+			if a.Enabled {
+				out.Assets.AutomationsActive++
+			}
+		}
+	} else {
+		s.degrade(&out.Assets, "automations")
+	}
+	return out, nil
+}
+
+func (s *OverviewSvc) degrade(a *OverviewAssets, face string) {
+	a.Degraded = append(a.Degraded, face)
+}
+
+// buildTrend 近 7 天逐日趋势：预填全日补零，再按行累加（拉行上限 trendCap）。
+func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) []OverviewTrendPoint {
+	buckets := make(map[string]*OverviewTrendPoint, trendDays)
+	out := make([]OverviewTrendPoint, 0, trendDays)
+	for i := trendDays - 1; i >= 0; i-- {
+		d := now.AddDate(0, 0, -i).Format("01-02")
+		out = append(out, OverviewTrendPoint{Date: d})
+		buckets[d] = &out[len(out)-1] // 指针必须指向切片元素；指向局部变量则累加丢失
+	}
+	rows, err := repo.ListSessionsSince(ctx, db, since, trendCap)
+	if err != nil {
+		return out // 趋势属展示面：拉行失败返回空桶（日期轴仍在），不拖垮总览
+	}
+	for _, r := range rows {
+		p, ok := buckets[r.CreatedAt.Local().Format("01-02")]
+		if !ok {
+			continue
+		}
+		p.Sessions++
+		p.Tokens += r.PromptTokens + r.CompletionTokens
+		p.CostUSD += r.CostUSD
+	}
+	return out
+}

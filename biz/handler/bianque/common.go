@@ -2,7 +2,7 @@
 // 响应信封统一用 ekit mw.SuccessResp/ErrorResp/Fail：main 的 mw.DefaultMiddleware
 // 栈已内置 TraceID + ResponseMiddleware（裸 JSON 自动包壳），wire 格式
 // {code,data,message,trace_id} 与本项目原手写信封逐字段一致。
-package handlers
+package bianque
 
 import (
 	"encoding/json"
@@ -25,6 +25,7 @@ type Deps struct {
 	Runbook     *service.RunbookSvc    // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
 	Credentials *service.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
 	Automations *service.AutomationSvc // 定时自动化（spec 2026-09-11-automation）
+	Overview    *service.OverviewSvc   // 平台总览聚合（控制台仪表盘）
 	Bus         *eventbus.Bus
 	Log         logx.Logger
 }

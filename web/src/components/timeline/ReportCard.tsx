@@ -2,9 +2,11 @@
 // animate=true（实况追完一轮、报告刚到达）时打字机逐字揭示；回放/刷新秒出全文。
 import { App as AntApp, Button, Card } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Suspense, lazy } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
+
+// react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
+const Markdown = lazy(() => import('./Markdown'));
 
 async function copyText(text: string): Promise<void> {
   try {
@@ -41,9 +43,12 @@ export function ReportCard({ markdown, animate }: { markdown: string; animate?: 
         </Button>
       }
     >
-      {/* 复制永远给全文；揭示未完成时容器挂 typing 类，行尾光标由 CSS ::after 接管（react-markdown 不渲染内联 HTML） */}
+      {/* 复制永远给全文；揭示未完成时容器挂 typing 类，行尾光标由 CSS ::after 接管（react-markdown 不渲染内联 HTML）。
+          chunk 加载窗口内的 fallback 用等宽明文占位，容器与类名不变——排版与光标动画无缝衔接。 */}
       <div className={typing ? 'report-md report-md-typing' : 'report-md'}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+        <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}>
+          <Markdown text={text} />
+        </Suspense>
       </div>
     </Card>
   );

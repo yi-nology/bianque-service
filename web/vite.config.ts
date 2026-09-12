@@ -22,6 +22,8 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('antd') || id.includes('@ant-design') || id.includes('rc-')) return 'antd-vendor';
+          // markdown 生态独立成块：经 ReportCard 的动态 import 按需加载（首屏不下载）
+          if (/react-markdown|remark|unified|micromark|mdast|hast|unist|vfile|bail|trough|zwitch|character-entit|property-information|space-separated|comma-separated|html-url-attributes/.test(id)) return 'markdown-vendor';
           // react 系按包路径精确匹配（宽泛 includes 会把 react-is 等散件拉进 react-vendor 造成环）
           if (/[\\/]node_modules[\\/](react|react-dom|react-is|scheduler|use-sync-external-store)[\\/]/.test(id)) return 'react-vendor';
           return 'vendor';

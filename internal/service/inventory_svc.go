@@ -350,6 +350,10 @@ func rewriteFrontmatterDescription(content, description string) (string, error) 
 			nameIdx = i
 		}
 	}
+	// 描述是单行字段，换行折叠防 frontmatter 键注入：值含 \r\n、\n、\r 时原样写入会
+	// 伪造出额外键行（如 "mode: static"）——统一折叠为单个空格、连续空白压成一个；
+	// 写盘前仍有 ParseRichFrontmatter 复检兜底，这里闭合语义意外。
+	description = strings.Join(strings.Fields(description), " ")
 	newLine := "description: " + description
 	switch {
 	case descIdx >= 0:

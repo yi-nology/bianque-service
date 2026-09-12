@@ -940,6 +940,7 @@ say "A30: MCP 池未装配时执行面降级显式留痕"
 start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" nomcp
 SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
 AID=$(wait_approval "$SID" 60)
+[ -n "$AID" ] || fail "A30 审批单未生成"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
 wait_session "$SID" 120 > /dev/null
 [ "$(events "$SID" "type='execution_degraded'")" = "1" ] && pass "A30 降级事件落库" || fail "A30 降级事件未落库"

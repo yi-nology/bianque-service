@@ -129,3 +129,51 @@ func TestRewriteFrontmatterDescriptionInsert(t *testing.T) {
 		t.Fatal("frontmatter 缺失应报错")
 	}
 }
+
+// TestCreateSkillDescriptionNewlineFold description 含换行时折叠为单行（防 frontmatter
+// 键注入：换行原样写入会伪造额外键行，如 "mode: static"）。重写函数层面断言注入串
+// （"\nmode: static"）折叠后不产生新 mode: 键；CreateSkill 层面断言 YAML 安全的多行
+// 描述单行落盘、描述值中无换行（含 ": " 的注入串由写盘前 YAML 复检 400 拒绝，另案）。
+func TestCreateSkillDescriptionNewlineFold(t *testing.T) {
+	// 注入串：折叠为单行后不再产生新的 mode: 键行
+	in := "---\nname: abc\ndescription: 旧描述\nmode: on_demand\n---\n\nbody"
+	out, err := rewriteFrontmatterDescription(in, "第一行\nmode: static 第二行")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modeCount := 0
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.HasPrefix(ln, "mode:") {
+			modeCount++
+		}
+	}
+	if modeCount != 1 {
+		t.Fatalf("换行折叠后应恰 1 个 mode: 键, got %d:\n%s", modeCount, out)
+	}
+	if !strings.Contains(out, "description: 第一行 mode: static 第二行\n") {
+		t.Fatalf("description 未折叠为单行值:\n%s", out)
+	}
+
+	// 落盘：多行描述折叠为单行写入，mode: 键行数不变
+	inv, dir := newInvForCreate(t)
+	path, err := inv.CreateSkill("os-basics", "desc-folded", "第一行\n第二行", draftSkillMD, "tester")
+	if err != nil {
+		t.Fatalf("创建失败: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "description: 第一行 第二行\n") {
+		t.Fatalf("落盘 description 未折叠为单行:\n%s", raw)
+	}
+	modeCount = 0
+	for _, ln := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(ln, "mode:") {
+			modeCount++
+		}
+	}
+	if modeCount != 1 {
+		t.Fatalf("frontmatter 应恰 1 个 mode: 键, got %d:\n%s", modeCount, raw)
+	}
+}

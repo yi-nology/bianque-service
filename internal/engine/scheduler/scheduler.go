@@ -239,7 +239,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 					Reason: "澄清回答命中消歧「" + pending + "」分支，确定性衔接",
 					Trace: []TraceNode{{Layer: "clarify", Label: "澄清回答 → " + slug, Hit: true, Winner: true,
 						Detail: "上一轮消歧「" + pending + "」反问的回答，按分支词表确定性匹配"}},
-					}
+				}
 			}
 		} else {
 			dec = s.classifyFor(ctx, sess, input, history)
@@ -415,4 +415,34 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return "succeeded", nil
+}
+
+// classifyFor 会话感知分类：绑定专家的会话走粘性路径（硬规则→P0→粘性判定→出域全量链，
+// spec 2026-09-13-expert-pinned-session §2），其余（含锚点为空白格）走全量决策链。
+// clarify 挂起的确定性衔接在 HandleTask 中先于本方法处理——其直派优先于粘性。
+func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input string, history string) Decision {
+	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
+		return s.d().Intent.ClassifyPinned(ctx, input, pinned, history)
+	}
+	return s.d().Intent.Classify(ctx, input, history)
+}
+
+// updatePinned 粘性锚点回写裁决：真专家 slug（非 self/websearch）→ 绑定；其余清空；
+// clarify 反问轮不动（反问本身不改话题归属，下一轮消解落点经本方法自然回绑——含
+// 消解目标被停用转引导话术时落 self 清空锚点，语义正确）；与现值相同不写库。
+// 失败仅告警——锚点是优化不丢功能，下轮大不了重路由。
+func (s *Scheduler) updatePinned(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision) {
+	if dec.Action == "clarify" {
+		return
+	}
+	target := ""
+	if dec.Target != TargetSelf && dec.Target != TargetWebSearch {
+		target = dec.Target
+	}
+	if target == strings.TrimSpace(sess.PinnedExpert) {
+		return
+	}
+	if err := repo.SetSessionPinned(ctx, db, sess.SessionID, target); err != nil {
+		s.logf("session=%s 粘性锚点回写失败: %v", sess.SessionID, err)
+	}
 }

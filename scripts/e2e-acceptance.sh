@@ -945,6 +945,51 @@ wait_session "$SID" 120 > /dev/null
 [ "$(events "$SID" "type='execution_degraded'")" = "1" ] && pass "A30 降级事件落库" || fail "A30 降级事件未落库"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='execution_degraded' LIMIT 1" | grep -q 'mcp_pool_unavailable' && pass "A30 降级原因标注" || fail "A30 降级原因缺失"
 
+# A31 会话提炼 Runbook 闭环（2026-09-12-mcp-governance-and-runbook-distill）：成功会话 →
+# distill 出 mock 确定性草稿 → 入库 experts/os-basics/skills/ → 名册/正文可见 → 重复创建
+# 409 → 删仓库目录收尾。A30 结束时服务是 nomcp env 且 start_bianque 每次 rm -rf $E2E_DATA，
+# 故先重启回 local env（带 BQ_MOCK_PLAN 夹具）自建成功会话；会话与审批形态照抄 A29
+# （patrol 输入 + wait_approval + /decide + operator 字段）。置于全脚本末尾——本组最后
+# 启动的 local env 服务不再被后续用例依赖。
+say "A31: 会话提炼 Runbook 闭环（mock 确定性草稿 → 入库 → 名册 → 防重）"
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" local
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"执行例行巡检并输出负载结论","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+AID=$(wait_approval "$SID" 60)
+if [ -n "$AID" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null && pass "A31 巡检方案批准" || fail "A31 批准失败"
+else
+  fail "A31 审批单未生成，提炼用例无法执行"
+fi
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A31 巡检会话 succeeded" || fail "A31 巡检终态"
+# 提炼草稿：mock 模式必带 mock:true、name 非空、content 以 frontmatter 开头（POST 空 JSON 体）
+DRAFT_JSON=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/distill" -d '{}')
+echo "$DRAFT_JSON" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)["data"]
+assert d["mock"] is True, d
+assert d["name"], d
+assert d["content"].startswith("---"), d["content"][:30]
+' && pass "A31 mock 草稿形态正确" || fail "A31 草稿形态异常"
+SKILL_NAME=$(echo "$DRAFT_JSON" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["name"])' 2>/dev/null)
+# 入库（content 含 frontmatter 换行 → python 组包；BASE 走 argv 避免引号嵌套）
+echo "$DRAFT_JSON" | python3 -c '
+import sys, json, urllib.request
+base = sys.argv[1]
+d = json.load(sys.stdin)["data"]
+body = json.dumps({"pack": "os-basics", "name": d["name"], "description": d["description"], "content": d["content"]}).encode()
+req = urllib.request.Request(base + "/api/v1/skills", data=body, headers={"Content-Type": "application/json"}, method="POST")
+r = json.load(urllib.request.urlopen(req))
+assert r["code"] == 0 and r["data"]["path"].endswith("os-basics/skills/%s/SKILL.md" % d["name"]), r
+' "$BASE" && pass "A31 技能入库" || fail "A31 入库失败"
+curl -s -m 5 "$BASE/api/v1/skills" | grep -q "\"$SKILL_NAME\"" && pass "A31 名册可见" || fail "A31 名册缺技能"
+curl -s -m 5 "$BASE/api/v1/skills/content?name=$SKILL_NAME" | grep -q '"body"' && pass "A31 正文可读" || fail "A31 正文不可读"
+# 防重：同名二次创建必须 409（frontmatter 须带 mode/maturity——CreateSkill 先过格式校验再查重）
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills" \
+  -d "{\"pack\":\"os-basics\",\"name\":\"$SKILL_NAME\",\"description\":\"x\",\"content\":\"---\\nname: $SKILL_NAME\\ndescription: x\\nmode: on_demand\\nmaturity: experimental\\n---\\n\\nbody\"}")
+[ "$CODE" = "409" ] && pass "A31 重复创建 409" || fail "A31 防重失效（HTTP $CODE）"
+# 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）
+rm -rf "experts/os-basics/skills/$SKILL_NAME"
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

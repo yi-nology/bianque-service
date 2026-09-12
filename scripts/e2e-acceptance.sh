@@ -1073,15 +1073,55 @@ AID=$(wait_approval "$SID" 60)
 L4RISK=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT risk_level FROM bq_approval WHERE approval_id='$AID'")
 [ "$L4RISK" = "4" ] && pass "A35 夹具命中 L4 基准档" || fail "A35 风险档=$L4RISK 应为 4"
 CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved"}')
-[ "$CODE" = "400" ] && pass "A35 无短语批准 400" || fail "A35 无短语应 400（HTTP $CODE）"
+[ "$CODE" = "400" ] && pass "A35 无短语批准 400" || fail "A35 无短语应 400（HTTP ${CODE}）"
 CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","confirm_phrase":"确认执行 reboot"}')
-[ "$CODE" = "400" ] && pass "A35 错误短语 400" || fail "A35 错短语应 400（HTTP $CODE）"
+[ "$CODE" = "400" ] && pass "A35 错误短语 400" || fail "A35 错短语应 400（HTTP ${CODE}）"
 RST=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","confirm_phrase":"确认执行 delete"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['status'])" 2>/dev/null)
 [ "$RST" = "pending" ] && pass "A35 正确短语首次受理仍 pending" || fail "A35 首次受理状态=$RST 应 pending"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT l4_first_at FROM bq_approval WHERE approval_id='$AID'" | grep -q '.' && pass "A35 首次批准时间落库" || fail "A35 l4_first_at 未置位"
 RST=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","confirm_phrase":"确认执行 delete"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['status'])" 2>/dev/null)
 [ "$RST" = "approved" ] && pass "A35 二次批准 approved" || fail "A35 二次批准状态=$RST 应 approved"
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A35 批准后编排续跑终态" || fail "A35 会话终态异常"
+
+# A36 专家粘性会话（spec 2026-09-13-expert-pinned-session）：显式绑定 security-assistant 建会话
+# → 首轮 intent_routed source=pinned 直派 → 无路由词追问仍直派（零选路层）→ 出域词（巡检）
+# 改派 system-patrol 且锚点回写改绑 → 未知 slug 400。重启干净服务（脱离 A35 的 MOCK_PLAN 夹具）。
+say "A36: 专家粘性会话"
+start_bianque "" local
+SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"query","input":"继续深入看看","host":"localhost","expert_slug":"specialists/security-assistant"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$SID" ] && pass "A36 显式绑定建会话" || fail "A36 建会话失败"
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A36 首轮 succeeded" || fail "A36 首轮终态异常"
+[ "$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.source')='pinned'")" -ge 1 ] \
+  && pass "A36 首轮粘性直派（source=pinned）" || fail "A36 首轮未走粘性直派"
+PE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$SID'")
+[ "$PE" = "specialists/security-assistant" ] && pass "A36 锚点落库（pinned_expert）" || fail "A36 锚点=$PE"
+# 无路由词追问：直接粘性直派（旧行为会重新赌路由面）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/input" -d '{"text":"继续深入看看"}' > /dev/null
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A36 追问 succeeded" || fail "A36 追问终态异常"
+PN=$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.source')='pinned'")
+[ "$PN" -ge 2 ] && pass "A36 追问仍直派（pinned×${PN}）" || fail "A36 追问丢失粘性（pinned=${PN}）"
+# 出域改派：巡检词命中 system-patrol → 全量链接管 + 锚点改绑
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/input" -d '{"text":"再帮我做一次全面巡检"}' > /dev/null
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A36 出域轮 succeeded" || fail "A36 出域轮终态异常"
+[ "$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/system-patrol'")" -ge 1 ] \
+  && pass "A36 出域改派巡检" || fail "A36 出域未改派"
+PE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$SID'")
+[ "$PE" = "workflow/system-patrol" ] && pass "A36 锚点改绑巡检" || fail "A36 锚点未改绑（=${PE}）"
+# 未知 slug 必须 400
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"query","input":"x","host":"localhost","expert_slug":"specialists/not-exist"}')
+[ "$CODE" = "400" ] && pass "A36 未知专家 400" || fail "A36 未知专家未拒（HTTP ${CODE}）"
+
+# A37 自动化绑定执行专家（cron 绑定执行者）：建规则带 expert_slug → 立即触发 →
+# 触发会话首轮 source=pinned 直派（执行者身份显式化）→ 清理。
+say "A37: 自动化绑定执行专家"
+NAID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" -d '{"title":"e2e 绑定专家巡检","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"query","input":"继续深入看看","host":"localhost","expert_slug":"specialists/security-assistant"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
+[ -n "$NAID" ] && pass "A37 建规则（带 expert_slug）" || fail "A37 建规则失败"
+SID=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'$NAID'"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$SID" ] && pass "A37 立即触发" || fail "A37 触发失败"
+[ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A37 触发会话 succeeded" || fail "A37 触发会话终态异常"
+[ "$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.source')='pinned'")" -ge 1 ] \
+  && pass "A37 触发会话首轮直派" || fail "A37 触发会话未直派"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d '{"automation_id":"'$NAID'"}' > /dev/null
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

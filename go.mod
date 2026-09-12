@@ -3,7 +3,7 @@ module git.enjoye.top/enjoydream/bianque
 go 1.26.0
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.9.2
+	git.enjoye.top/enjoydream/agentkit v0.9.3
 	git.enjoye.top/enjoydream/ekit v0.27.2
 	github.com/alicebob/miniredis/v2 v2.39.0
 	github.com/apache/thrift v0.13.0
@@ -207,6 +207,3 @@ require (
 	modernc.org/memory v1.5.0 // indirect
 	modernc.org/sqlite v1.23.1 // indirect
 )
-
-// 本地集成平面开发：agentkit requires_config 未打标，CI 前需 tag v0.9.3 并撤除本行
-replace git.enjoye.top/enjoydream/agentkit => ../lacus/agentkit

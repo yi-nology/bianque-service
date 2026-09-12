@@ -166,6 +166,166 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 	}
 }
 
+// TestClassifyLLMPlanSlot 槽位化·LLM 面：router 槽位扩展在同一次分类调用里顺带提取
+// plan 槽位——词表静默（无任何 want_plan 关键词）时方案意图来自语义判断，不再恒丢。
+func TestClassifyLLMPlanSlot(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"fault-diagnosis","confidence":0.9,"reason":"要求彻底解决","slots":{"plan":"true"}}`}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "服务有点不对劲，彻底解决一下")
+	if dec.Source != "llm" || !dec.WantPlan {
+		t.Fatalf("LLM 槽位 plan=true 应投影到 WantPlan: %+v", dec)
+	}
+	if s := dec.Slots[scheduler.SlotPlan]; s.Value != "true" || s.Source != "llm" {
+		t.Fatalf("plan 槽位应来自 llm: %+v", dec.Slots)
+	}
+	// 模型幻觉槽位名不得透传。
+	if _, ok := dec.Slots["hack"]; ok {
+		t.Fatalf("未定义槽位应被丢弃: %+v", dec.Slots)
+	}
+}
+
+// TestClassifyPlanSlotKeywordOverLLM 槽位合成优先级：关键词命中（治本兜底）不可被
+// LLM 槽位值推翻——LLM 判 plan=false 而词表命中「修复方案」时槽位仍为 true（keyword 面）。
+func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"io-analysis","confidence":0.9,"reason":"磁盘问题","slots":{"plan":"false"}}`}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "磁盘满了，给个修复方案")
+	if dec.Source != "llm" || !dec.WantPlan {
+		t.Fatalf("LLM 胜出且词表命中方案词时应保持 WantPlan: %+v", dec)
+	}
+	if s := dec.Slots[scheduler.SlotPlan]; s.Value != "true" || s.Source != "keyword" || s.Evidence != "修复方案" {
+		t.Fatalf("plan 槽位应来自关键词面（词表优先）: %+v", dec.Slots)
+	}
+}
+
+// TestClassifyActionSlot 槽位化·action：消歧反问以 action 槽位携带（来源与消歧关键词
+// 可复盘）；正常路由不填充 action 槽位（缺席 = 路由）。
+func TestClassifyActionSlot(t *testing.T) {
+	r := testRouter(t)
+	dec := r.Classify(context.Background(), "帮我审计一下")
+	if dec.Action != "clarify" {
+		t.Fatalf("期望 clarify: %+v", dec)
+	}
+	if s := dec.Slots[scheduler.SlotAction]; s.Value != "clarify" || s.Source != "disambig" || s.Evidence != "审计" {
+		t.Fatalf("action 槽位应携带来源与消歧关键词: %+v", dec.Slots)
+	}
+	routed := r.Classify(context.Background(), "帮我做一次全盘巡检")
+	if _, ok := routed.Slots[scheduler.SlotAction]; ok {
+		t.Fatalf("正常路由不应填充 action 槽位: %+v", routed.Slots)
+	}
+}
+
+// TestClassifyWantPlanCoExist 方案/处置意图词与路由词同句共现（实弹 2026-09-12 复盘）：
+// want_plan 槽位不再被先命中的路由词吞掉——目标出自路由词所在层，方案意图照常补带，
+// 故障链/包链据此衔接方案+审批环节。
+func TestClassifyWantPlanCoExist(t *testing.T) {
+	r := testRouter(t)
+	cases := []struct {
+		input    string
+		target   string
+		wantPlan bool
+	}{
+		{"nginx 挂了，帮我重启一下", "workflow/fault-diagnosis", true}, // P1 route 词 + want_plan 词
+		{"磁盘满了，给个修复方案", "specialists/io-analysis", true},      // P6 route 词不吞方案意图
+		{"磁盘很满，需要扩容", "workflow/fault-diagnosis", true},       // 无 route 词命中 → want_plan 全表扫路由故障链（既有语义）
+		{"磁盘满了", "specialists/io-analysis", false},            // 无方案词不带
+		{"检查内存占用情况", "specialists/memory-analysis", false},    // 消歧胜出且无方案词
+	}
+	for _, tc := range cases {
+		dec := r.Classify(context.Background(), tc.input)
+		if dec.Target != tc.target || dec.WantPlan != tc.wantPlan {
+			t.Errorf("%q → %s wantPlan=%v (reason=%s)，期望 %s wantPlan=%v",
+				tc.input, dec.Target, dec.WantPlan, dec.Reason, tc.target, tc.wantPlan)
+		}
+	}
+	// 同句共现时决策树胜出节点可见方案意图来源（planSuffix 留痕）。
+	dec := r.Classify(context.Background(), "磁盘满了，给个修复方案")
+	found := false
+	for _, n := range dec.Trace {
+		if n.Winner && strings.Contains(n.Detail, "方案意图「修复方案」") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("胜出节点应留痕方案意图词: %+v", dec.Trace)
+	}
+}
+
+// TestClassifyLLMWantPlanSlot 真实模式语义面胜出时方案意图同样由确定性槽位补带：
+// LLM 定目标、want_plan 词表定意图槽位（治本靠确定性兜底的既定拍板不变）。
+func TestClassifyLLMWantPlanSlot(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"fault-diagnosis","confidence":0.91,"reason":"服务异常"}`}
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "服务有点不对劲，重启一下试试")
+	if dec.Source != "llm" || dec.Target != "workflow/fault-diagnosis" || !dec.WantPlan {
+		t.Fatalf("LLM 胜出应带确定性方案意图槽位: %+v", dec)
+	}
+}
+
+// TestClassifyHardRuleExcludes 硬规则非处置构式守门（实弹 2026-09-12 误报复盘）：
+// 问句/名词性构式（怎么执行/可执行文件）不再触发执行链；真执行意图不受影响。
+func TestClassifyHardRuleExcludes(t *testing.T) {
+	r := testRouter(t)
+	cases := []struct {
+		input  string
+		target string
+	}{
+		{"怎么执行这个脚本", "platform/script-assistant"}, // 问句构式让位 → 落脚本词
+		{"查看可执行文件权限", scheduler.TargetSelf},       // 名词性构式让位 → 无其他命中，降级自答
+	}
+	for _, tc := range cases {
+		dec := r.Classify(context.Background(), tc.input)
+		if dec.Target != tc.target {
+			t.Errorf("%q → %s (reason=%s)，期望 %s", tc.input, dec.Target, dec.Reason, tc.target)
+		}
+		if dec.Source == "keyword-hard" {
+			t.Errorf("%q 不应命中硬规则", tc.input)
+		}
+	}
+	// 排除构式在决策树留痕。
+	dec := r.Classify(context.Background(), "怎么执行这个脚本")
+	excluded := false
+	for _, n := range dec.Trace {
+		if n.Layer == "hard" && strings.Contains(n.Label, "排除构式") {
+			excluded = true
+		}
+	}
+	if !excluded {
+		t.Errorf("决策树应留痕硬规则排除构式: %+v", dec.Trace)
+	}
+	// 真执行意图不受排除表影响（含真执行的否定守门回归）。
+	for _, in := range []string{"立即执行重启操作", "kill 占内存最高的进程"} {
+		if dec := r.Classify(context.Background(), in); dec.Source != "keyword-hard" || !dec.WantPlan {
+			t.Errorf("%q 应硬规则命中: %+v", in, dec)
+		}
+	}
+	// 位置感知排除：名词性构式与真处置词共句时只作废构式内那一处，kill 意图不受牵连。
+	if dec := r.Classify(context.Background(), "kill 掉占内存最高的进程，稍后看下执行结果"); dec.Source != "keyword-hard" {
+		t.Errorf("kill 与「执行结果」共句应仍硬规则命中: %+v", dec)
+	}
+}
+
 // TestClassifyCheckDomain 域内检查语义（2026-09-09 复盘变更，原「检查必归巡检」已废）：
 // 带明确域词的「检查」直派对应专家单域检查；无域词仍经 "*" 兜底归巡检（保守默认不变）。
 func TestClassifyCheckDomain(t *testing.T) {
@@ -176,6 +336,8 @@ func TestClassifyCheckDomain(t *testing.T) {
 	}{
 		{"内存OOM，帮我检查", "specialists/memory-analysis"}, // 检查+内存 → 内存专家
 		{"帮我检查一下", "workflow/system-patrol"},          // 检查无域词 → "*" 兜底巡检
+		{"写个脚本批量检查异常进程", "platform/script-assistant"}, // 检查+脚本 → 脚本生成意图先于域内检查（实弹 2026-09-12）
+		{"检查一下磁盘", "specialists/io-analysis"},         // 域内检查不受脚本分支影响
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)

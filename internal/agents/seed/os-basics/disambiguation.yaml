@@ -36,6 +36,10 @@ disambiguation:
     note: 默认归故障链
 - keyword: 检查
   rules:
+  - context:
+    - 脚本
+    target: platform/script-assistant
+    note: 脚本生成意图（「写个脚本批量检查X」是工具诉求，先于域内检查判定）
   - context_from_symptoms: specialists/security-assistant
     context:
     - 安全

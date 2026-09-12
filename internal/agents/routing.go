@@ -45,6 +45,20 @@ const negWindow = 15
 // 子串匹配 + 否定前置守门——「磁盘没有问题」「不要执行」不再因包含关键词而误命中；
 // 同一输入里关键词多处出现时，任一处未被否定即命中。
 func KeywordHit(lowerInput, keyword string) bool {
+	return hitAt(lowerInput, keyword, nil)
+}
+
+// KeywordHitExcept KeywordHit 的排除构式变体：关键词某处命中若落在任一 mask 复合短语
+// （如「怎么执行」「可执行文件」）内部，该处作废、继续找下一处；全部作废即 false。
+// 否定守门与 KeywordHit 一致。硬规则用：处置词出现在问句/名词性构式里不触发执行链，
+// 而同句真正的处置词（kill）不受「执行结果」这类名词性短语牵连。
+func KeywordHitExcept(lowerInput, keyword string, masks []string) bool {
+	return hitAt(lowerInput, keyword, masks)
+}
+
+// hitAt 逐处扫描关键词命中：否定守门命中作废；masks 非空时命中位置落在任一
+// mask 短语内部同样作废——只作废该处，不作废整条词。
+func hitAt(lowerInput, keyword string, masks []string) bool {
 	kw := strings.ToLower(keyword)
 	for start := 0; ; {
 		i := strings.Index(lowerInput[start:], kw)
@@ -52,11 +66,30 @@ func KeywordHit(lowerInput, keyword string) bool {
 			return false
 		}
 		pos := start + i
-		if !negatedAt(lowerInput, pos) {
+		if !negatedAt(lowerInput, pos) && !maskedAt(lowerInput, pos, len(kw), masks) {
 			return true
 		}
-		start = pos + len(kw) // 该处被否定，继续找下一处
+		start = pos + len(kw) // 该处被否定/被构式排除，继续找下一处
 	}
+}
+
+// maskedAt pos..pos+kwLen 的关键词命中是否落在任一 mask 短语某处出现的内部。
+func maskedAt(lower string, pos, kwLen int, masks []string) bool {
+	for _, m := range masks {
+		mm := strings.ToLower(m)
+		for s := 0; ; {
+			i := strings.Index(lower[s:], mm)
+			if i < 0 {
+				break
+			}
+			mpos := s + i
+			if pos >= mpos && pos+kwLen <= mpos+len(mm) {
+				return true
+			}
+			s = mpos + 1
+		}
+	}
+	return false
 }
 
 // negatedAt 判断 lower[pos:] 处的关键词命中是否被紧前方窗口内的否定短语作废。

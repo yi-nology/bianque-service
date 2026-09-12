@@ -250,3 +250,27 @@ func TestKeywordHitInterrogative(t *testing.T) {
 		}
 	}
 }
+
+// TestKeywordHitExcept 排除构式按命中位置作废（实弹 2026-09-12：硬规则「执行」曾把
+// 「怎么执行这个脚本」how-to 询问误判为处置命令）：构式内的命中处作废，构式外的
+// 同词命中不受牵连；否定守门与 KeywordHit 一致。
+func TestKeywordHitExcept(t *testing.T) {
+	excludes := []string{"怎么执行", "可执行", "执行结果"}
+	cases := []struct {
+		input, kw string
+		want      bool
+	}{
+		{"怎么执行这个脚本", "执行", false},            // 唯一命中落在构式内 → 排除
+		{"查看可执行文件权限", "执行", false},           // 名词性构式内 → 排除
+		{"先看下执行结果，怎么执行再定", "执行", false},      // 两处均落在构式内
+		{"kill 掉进程，稍后看下执行结果", "kill ", true}, // 处置词不受其他构式牵连
+		{"确认可执行后立即执行", "执行", true},           // 首处被构式作废，次处构式外仍命中
+		{"不要执行结果查询", "执行", false},            // 否定守门优先（双门叠加）
+		{"磁盘满了", "磁盘", true},                 // masks 不影响普通词表命中
+	}
+	for _, tc := range cases {
+		if got := agents.KeywordHitExcept(strings.ToLower(tc.input), tc.kw, excludes); got != tc.want {
+			t.Errorf("KeywordHitExcept(%q, %q) = %v, 期望 %v", tc.input, tc.kw, got, tc.want)
+		}
+	}
+}

@@ -248,6 +248,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	if dec.Clarify != "" {
 		payload["clarify"] = dec.Clarify
 	}
+	// 意图槽位（plan/action，含来源与证据）：槽位化后随台账下发，决策复盘可见
+	// 「方案意图来自词表还是 LLM」。控制台未识别的 payload 键自动忽略（增量兼容）。
+	if len(dec.Slots) > 0 {
+		payload["slots"] = dec.Slots
+	}
 	// 决策树留痕：路由决策链每层的 tried/hit/miss（硬规则→消歧→P0 守门→LLM→关键词→兜底），
 	// 控制台渲染为决策树；被抢跑分支（LLM 胜出但词表也会命中）是路由复盘的关键证据。
 	if len(dec.Trace) > 0 {

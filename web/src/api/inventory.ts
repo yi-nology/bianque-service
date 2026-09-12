@@ -34,3 +34,27 @@ export function setMcpEnabled(name: string, enabled: boolean): Promise<{ name: s
 export function setSkillContent(name: string, body: string): Promise<SkillContentResult> {
   return post(`${BASE}/skills/content`, { name, body });
 }
+
+// 会话提炼草稿（mock 模式返回确定性占位草稿，前端黄条提示）。
+export interface SkillDraftResult {
+  name: string;
+  description: string;
+  pack: string;
+  content: string;
+  mock: boolean;
+}
+
+export function distillSession(sessionId: string): Promise<SkillDraftResult> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionId)}/distill`, {});
+}
+
+export interface CreateSkillPayload {
+  pack: string;
+  name: string;
+  description: string;
+  content: string;
+}
+
+export function createSkill(payload: CreateSkillPayload): Promise<{ name: string; path: string }> {
+  return post(`${BASE}/skills`, payload);
+}

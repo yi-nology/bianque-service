@@ -1,11 +1,14 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { Space, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Space, Tag, Tooltip, Typography } from 'antd';
 import { DesktopOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { useState } from 'react';
 import type { SessionView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
+import { distillSession, type SkillDraftResult } from '../../api/inventory';
+import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianquePulse } from '../shared/BianqueMark';
 
@@ -61,8 +64,23 @@ function TokenBar({ session }: { session: SessionView }) {
 
 export function SessionHeader({ session }: { session: SessionView }) {
   const needsReview = useSessionStore((s) => s.needsReview);
+  const { message } = AntApp.useApp();
+  const [distilling, setDistilling] = useState(false);
+  const [draft, setDraft] = useState<SkillDraftResult | null>(null);
+  const canDistill = session.status === 'succeeded';
+
+  // 提炼入口：仅 succeeded 会话可触发；草稿拉回后由 RunbookDrawer 展示确认入库。
+  const doDistill = () => {
+    setDistilling(true);
+    void distillSession(session.session_id)
+      .then(setDraft)
+      .catch((e) => message.error(e instanceof Error ? e.message : '提炼失败'))
+      .finally(() => setDistilling(false));
+  };
+
   return (
-    <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
+    <>
+      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
         <Space wrap>
           <SessionStatusTag status={session.status} />
           {needsReview && (
@@ -93,7 +111,16 @@ export function SessionHeader({ session }: { session: SessionView }) {
             · 入口 {session.entry}
             {!session.host && ' · 主机 —'}
           </Typography.Text>
+          {canDistill && (
+            <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
+              <Button size="small" loading={distilling} onClick={doDistill}>
+                提炼 Runbook
+              </Button>
+            </Tooltip>
+          )}
         </Space>
-    </div>
+      </div>
+      <RunbookDrawer open={!!draft} draft={draft} onClose={() => setDraft(null)} />
+    </>
   );
 }

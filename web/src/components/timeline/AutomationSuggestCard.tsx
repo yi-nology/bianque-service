@@ -1,0 +1,83 @@
+// 定时化建议卡（FR-11）：巡检成功后引擎在时间线里问「要不要变成定时任务」。
+// 创建 → 打开预填抽屉（全局 automationDraftStore 驱动）；忽略 → 本地记忆不再显示。
+import { Button, Card, Space, Tag, Typography } from 'antd';
+import { ClockCircleOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import type { AutomationSuggestDraft } from '../../types/domain';
+import { useAutomationDraftStore } from '../../store/automationDraftStore';
+
+const DISMISS_KEY = 'bianque_auto_suggest_dismissed';
+
+function dismissedSessions(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(DISMISS_KEY) ?? '[]') as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+export function dismissSuggestion(sessionId: string) {
+  const set = dismissedSessions();
+  set.add(sessionId);
+  localStorage.setItem(DISMISS_KEY, JSON.stringify([...set]));
+}
+
+export function AutomationSuggestCard({
+  draft,
+  sessionId,
+  dismissed,
+  onDismiss,
+}: {
+  draft: AutomationSuggestDraft;
+  sessionId: string;
+  dismissed: boolean;
+  onDismiss: () => void;
+}) {
+  const show = useAutomationDraftStore((s) => s.show);
+  const [hidden, setHidden] = useState(dismissedSessions().has(sessionId) || dismissed);
+  if (hidden) return null;
+  return (
+    <Card
+      size="small"
+      style={{ borderColor: 'var(--brand, #722ed1)', borderStyle: 'dashed' }}
+      title={
+        <Space size={6}>
+          <ClockCircleOutlined style={{ color: 'var(--brand, #722ed1)' }} />
+          <span style={{ fontSize: 13 }}>要不要把这个巡检变成定时任务？</span>
+        </Space>
+      }
+    >
+      <Space direction="vertical" size={4} style={{ width: '100%' }}>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          已按本次巡检预填好规则（每天 09:00，可改）：
+        </Typography.Text>
+        <Space size={6} wrap>
+          <Tag color="blue">{draft.cron_hint}</Tag>
+          <Tag>{draft.entry === 'patrol' ? '巡检' : draft.entry}</Tag>
+          <Tag>@ {draft.host || 'localhost'}</Tag>
+        </Space>
+        <Space style={{ marginTop: 4 }}>
+          <Button
+            type="primary"
+            size="small"
+            onClick={() => {
+              setHidden(true);
+              show(draft);
+            }}
+          >
+            创建定时任务
+          </Button>
+          <Button
+            size="small"
+            onClick={() => {
+              dismissSuggestion(sessionId);
+              setHidden(true);
+            }}
+          >
+            忽略
+          </Button>
+        </Space>
+      </Space>
+    </Card>
+  );
+}

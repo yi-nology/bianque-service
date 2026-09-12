@@ -194,6 +194,8 @@ func LoadFrom(env string) (*Config, error) {
 //   - BQ_JWT_SECRET      → auth.jwt_secret
 //   - BQ_NATS_URL        → nats.url
 //   - BQ_SERVER_PORT     → server.port（e2e/并行实例避开端口冲突）
+//   - BQ_SQLITE_PATH     → storage.sqlite.path（e2e 与本机实例数据目录隔离——此前共用 data/
+//     致两个 e2e 或 e2e×用户实例互踩：脚本 pkill/清库会波及对方）
 func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_APPROVAL_SECRET"); v != "" {
 		c.Approval.Secret = v
@@ -211,6 +213,9 @@ func applyEnvOverrides(c *Config) {
 		if p, err := strconv.Atoi(v); err == nil && p > 0 {
 			c.Server.Port = p
 		}
+	}
+	if v := os.Getenv("BQ_SQLITE_PATH"); v != "" {
+		c.Storage.SQLite.Path = v
 	}
 }
 

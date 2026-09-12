@@ -12,6 +12,7 @@ import type { TimelineItem, WireEvent } from '../../types/domain';
 import { buildTimeline } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
+import { AutomationSuggestCard } from './AutomationSuggestCard';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { BianquePulse } from '../shared/BianqueMark';
 import { IntentRouteCard } from './IntentRouteCard';
@@ -136,6 +137,18 @@ function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemPr
       return {
         color: noticeColor(item.level),
         children: fadeUp(<NoticeNode level={item.level} text={item.text} subtle={item.subtle} />),
+      };
+    case 'automation-suggest':
+      return {
+        color: 'purple',
+        children: fadeUp(
+          <AutomationSuggestCard
+            draft={item.draft}
+            sessionId={item.ev.session_id}
+            dismissed={false}
+            onDismiss={() => {}}
+          />
+        ),
       };
     case 'report':
       return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} animate={reportLive} />) };

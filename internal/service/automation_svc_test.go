@@ -1,0 +1,544 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"git.enjoye.top/enjoydream/ekit/data/timertask"
+	"git.enjoye.top/enjoydream/ekit/pkg/errors"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/glebarez/sqlite"
+)
+
+// ─── 测试装配 ───
+
+// autoFixture 内存库 + 空规则表 + 可编程会话缝/后端替身。
+type autoFixture struct {
+	svc      *AutomationSvc
+	db       *gorm.DB
+	sent     []*timertask.Task // fakeQueue 收到的预约（按序）
+	fired    []string          // sessionCreator 收到的 input（按序）
+	sessFail error             // 非空时 fireSession 返回该错误（模拟建会话失败）
+	mu       sync.Mutex
+}
+
+// fakeQueue 记录式替身（不真触发——触发路径由测试显式调 HandleFire）。
+type fakeQueue struct{ f *autoFixture }
+
+func (q *fakeQueue) Send(_ context.Context, t *timertask.Task) error {
+	q.f.mu.Lock()
+	defer q.f.mu.Unlock()
+	// 幂等复现 ekit 语义：同 ID 重复 Send 只保留一条（RedisBackend 靠 member 去重 / Local 靠 taskMap）
+	for _, e := range q.f.sent {
+		if e.ID == t.ID {
+			return nil
+		}
+	}
+	q.f.sent = append(q.f.sent, t)
+	return nil
+}
+func (q *fakeQueue) Start(context.Context) error                 { return nil }
+func (q *fakeQueue) PendingCount(context.Context) (int64, error) { return int64(len(q.f.sent)), nil }
+
+func newAutoFixture(t *testing.T) *autoFixture {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{}, &model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	f := &autoFixture{db: db}
+	svc := NewAutomationSvc(db, nil, nil, nil)
+	svc.sessionCreator = func(_ context.Context, _, input, _ string) (*model.Session, error) {
+		f.mu.Lock()
+		fail := f.sessFail
+		f.mu.Unlock()
+		if fail != nil {
+			return nil, fail
+		}
+		f.mu.Lock()
+		f.fired = append(f.fired, input)
+		f.mu.Unlock()
+		return &model.Session{SessionID: fmt.Sprintf("sess-%d", len(f.fired)), CaseID: "case-x", Status: "created"}, nil
+	}
+	svc.SetBackend(&fakeQueue{f})
+	f.svc = svc
+	return f
+}
+
+// autoSpec 合法巡检规则基线（每分钟）。
+func autoSpec() *model.Automation {
+	return &model.Automation{
+		Title: "每天早上9点巡检", TriggerType: "cron", CronExpr: "0 9 * * *",
+		Entry: "patrol", Input: "执行例行巡检", Host: "", OverlapPolicy: "skip",
+	}
+}
+
+func (f *autoFixture) create(t *testing.T, a *model.Automation) *model.Automation {
+	t.Helper()
+	got, err := f.svc.Create(context.Background(), a, "alice")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return got
+}
+
+func (f *autoFixture) fireDue(t *testing.T, a *model.Automation) error {
+	t.Helper()
+	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.NextRunAt == nil {
+		t.Fatal("next_run_at 为空：规则未排期")
+	}
+	fireTS := fresh.NextRunAt.Unix()
+	return f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, fireTS), EndTime: fireTS, Action: fireTaskAction, Param: a.ID,
+	})
+}
+
+func (f *autoFixture) runs(t *testing.T, id string) []model.AutomationRun {
+	t.Helper()
+	runs, err := repo.ListAutomationRuns(context.Background(), f.db, id, 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs
+}
+
+// ─── CRUD 与校验 ───
+
+func TestAutomationCreateRejectsBadSpec(t *testing.T) {
+	f := newAutoFixture(t)
+	cases := []struct {
+		name   string
+		mutate func(*model.Automation)
+	}{
+		{"空标题", func(a *model.Automation) { a.Title = "" }},
+		{"空输入", func(a *model.Automation) { a.Input = "" }},
+		{"秒级 6 字段 cron", func(a *model.Automation) { a.CronExpr = "0 * * * * *" }},
+		{"非法 cron", func(a *model.Automation) { a.CronExpr = "99 9 * * *" }},
+		{"非法入口", func(a *model.Automation) { a.Entry = "hack" }},
+		{"非法 host", func(a *model.Automation) { a.Host = "a b;rm" }},
+		{"非法 overlap", func(a *model.Automation) { a.OverlapPolicy = "maybe" }},
+		{"负 max_runs", func(a *model.Automation) { a.MaxRuns = -1 }},
+		{"过去式 run_at", func(a *model.Automation) {
+			a.TriggerType, a.CronExpr = "run_at", ""
+			a.RunAt = ptrTime(time.Now().Add(-time.Hour))
+		}},
+	}
+	for _, tc := range cases {
+		spec := autoSpec()
+		tc.mutate(spec)
+		if _, err := f.svc.Create(context.Background(), spec, "alice"); err == nil {
+			t.Errorf("%s: 期望拒绝，实际通过", tc.name)
+		}
+	}
+}
+
+func TestAutomationCreateArmsFirstBeat(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	if a.Status != "active" || !a.Enabled || a.ID == "" {
+		t.Fatalf("新规则应 active/enabled/有 ID: %+v", a)
+	}
+	if len(f.sent) != 1 || f.sent[0].Param != a.ID {
+		t.Fatalf("创建即预约首拍: sent=%v", f.sent)
+	}
+	// 幂等键（spec §4.4）：CreateTime 必须显式固定为 EndTime，保证同拍任务 JSON 字节级一致
+	if f.sent[0].CreateTime != f.sent[0].EndTime {
+		t.Fatalf("CreateTime=%d 未固定为 EndTime=%d（Redis member 幂等前提被破坏）",
+			f.sent[0].CreateTime, f.sent[0].EndTime)
+	}
+	if f.sent[0].ID != taskID(a.ID, f.sent[0].EndTime) {
+		t.Fatalf("任务 ID 非规范形式: %s", f.sent[0].ID)
+	}
+}
+
+func TestAutomationQuota(t *testing.T) {
+	f := newAutoFixture(t)
+	f.svc.SetMaxTotal(1)
+	f.create(t, autoSpec())
+	err := func() error {
+		_, e := f.svc.Create(context.Background(), autoSpec(), "alice")
+		return e
+	}()
+	if e, ok := errors.AsBizError(err); !ok || e.HTTPCode != 409 {
+		t.Fatalf("配额超限应 409: %v", err)
+	}
+}
+
+func TestAutomationPreviewCron(t *testing.T) {
+	f := newAutoFixture(t)
+	times, err := f.svc.PreviewCron("0 9 * * *")
+	if err != nil || len(times) != 5 {
+		t.Fatalf("preview: %v %v", times, err)
+	}
+	if _, err := f.svc.PreviewCron("* * * * * *"); err == nil {
+		t.Fatal("秒级表达式应被拒绝")
+	}
+}
+
+// ─── 到点触发语义 ───
+
+func TestAutomationFireCreatesSessionAndAdvances(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatalf("fire: %v", err)
+	}
+	if len(f.fired) != 1 || f.fired[0] != "执行例行巡检" {
+		t.Fatalf("应建会话且输入原样: %v", f.fired)
+	}
+	runs := f.runs(t, a.ID)
+	if len(runs) != 1 || runs[0].Status != "created" || runs[0].SessionID == "" {
+		t.Fatalf("run 应 created+session: %+v", runs)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.RunCount != 1 || fresh.LastSessionID == "" {
+		t.Fatalf("落账: %+v", fresh)
+	}
+	// 链式续约：下一拍已预约
+	if fresh.NextRunAt == nil || !fresh.NextRunAt.After(time.Now()) {
+		t.Fatalf("应推进 next_run_at: %+v", fresh.NextRunAt)
+	}
+	if len(f.sent) != 2 {
+		t.Fatalf("应续约下一拍: %d", len(f.sent))
+	}
+}
+
+func TestAutomationRunAtCompletes(t *testing.T) {
+	f := newAutoFixture(t)
+	spec := autoSpec()
+	spec.TriggerType = "run_at"
+	spec.CronExpr = ""
+	spec.RunAt = ptrTime(time.Now().Add(time.Hour))
+	a := f.create(t, spec)
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatalf("fire: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.Status != "completed" || fresh.NextRunAt != nil {
+		t.Fatalf("一次性触发后应 completed: %+v", fresh)
+	}
+	if len(f.sent) != 1 {
+		t.Fatalf("一次性不应续约: %d", len(f.sent))
+	}
+}
+
+func TestAutomationMaxRunsCompletes(t *testing.T) {
+	f := newAutoFixture(t)
+	spec := autoSpec()
+	spec.MaxRuns = 2
+	a := f.create(t, spec)
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.Status != "completed" || fresh.RunCount != 2 {
+		t.Fatalf("两拍后应 completed: run_count=%d status=%s", fresh.RunCount, fresh.Status)
+	}
+}
+
+func TestAutomationDisabledSelfHeals(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	// 场景 4（spec §10）：停用后已挂任务仍会到点投递 → 必须丢弃且不建会话不续约
+	if _, err := f.svc.SetEnabled(context.Background(), a.ID, false, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	fireTS := f.sent[len(f.sent)-1].EndTime
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, fireTS), EndTime: fireTS, Param: a.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 0 {
+		t.Fatalf("停用后不应建会话: %v", f.fired)
+	}
+	if runs := f.runs(t, a.ID); len(runs) != 0 {
+		t.Fatalf("停用后不应有 run 记录: %+v", runs)
+	}
+}
+
+func TestAutomationDeletedTaskDropped(t *testing.T) {
+	f := newAutoFixture(t)
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID("auto-gone", 1234), EndTime: 1234, Param: "auto-gone",
+	}); err != nil {
+		t.Fatalf("已删规则的残留任务应静默丢弃: %v", err)
+	}
+}
+
+func TestAutomationOverlapSkip(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	// 场景 5（spec §10）：预置一条仍活着的上一拍
+	prev := &model.Session{SessionID: "sess-live", Status: "running", Entry: "patrol"}
+	if err := f.db.Create(prev).Error; err != nil {
+		t.Fatal(err)
+	}
+	live := &model.AutomationRun{AutomationID: a.ID, FireTS: time.Now().Add(-time.Minute).Unix(), Status: "created", SessionID: "sess-live"}
+	if err := f.db.Create(live).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 0 {
+		t.Fatalf("重叠拍不应建会话: %v", f.fired)
+	}
+	runs := f.runs(t, a.ID)
+	found := false
+	for _, r := range runs {
+		if r.Status == "skipped_overlap" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应有 skipped_overlap 留痕: %+v", runs)
+	}
+	// 锚点照常推进（下一拍在队列）
+	if len(f.sent) != 2 {
+		t.Fatalf("跳过后仍应续约: %d", len(f.sent))
+	}
+}
+
+func TestAutomationParallelOverlapFires(t *testing.T) {
+	f := newAutoFixture(t)
+	spec := autoSpec()
+	spec.OverlapPolicy = "parallel"
+	a := f.create(t, spec)
+	prev := &model.Session{SessionID: "sess-live", Status: "running"}
+	_ = f.db.Create(prev).Error
+	_ = f.db.Create(&model.AutomationRun{AutomationID: a.ID, FireTS: 1, Status: "created", SessionID: "sess-live"}).Error
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 1 {
+		t.Fatalf("parallel 策略应照常建会话: %v", f.fired)
+	}
+}
+
+func TestAutomationFireFailureRetriesThenRecovers(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	// 场景：建会话瞬时失败 → 返回 error 交给 timertask 重试；run 落 failed_enqueue
+	f.mu.Lock()
+	f.sessFail = fmt.Errorf("db down")
+	f.mu.Unlock()
+	if err := f.fireDue(t, a); err == nil {
+		t.Fatal("建会话失败应上抛触发重试")
+	}
+	// timertask 重投递：同一拍（created=false）→ failed_enqueue 可接管 → 成功后落 created
+	f.mu.Lock()
+	f.sessFail = nil
+	f.mu.Unlock()
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatalf("重试应成功: %v", err)
+	}
+	if len(f.fired) != 1 {
+		t.Fatalf("重试只应建一次会话: %v", f.fired)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.RunCount != 1 {
+		t.Fatalf("重试成功应只落账一次: %d", fresh.RunCount)
+	}
+}
+
+func TestAutomationRunPendingSwallowWithinWindow(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	fireTS := f.sent[len(f.sent)-1].EndTime
+	// 模拟并发 winner 已登记且仍在存活窗口内：落败方必须吞没（防双建会话）
+	if err := f.db.Create(&model.AutomationRun{AutomationID: a.ID, FireTS: fireTS,
+		Status: runPending, CreatedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, fireTS), EndTime: fireTS, Param: a.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 0 {
+		t.Fatalf("存活窗口内 run_pending 不得触发: %v", f.fired)
+	}
+	// 超窗（crash 残留）→ 接管
+	if err := f.db.Model(&model.AutomationRun{}).
+		Where("automation_id = ? AND fire_ts = ?", a.ID, fireTS).
+		Update("created_at", time.Now().Add(-runPendingTakeoverAfter)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, fireTS), EndTime: fireTS, Param: a.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 1 {
+		t.Fatalf("超窗 run_pending 应接管重试: %v", f.fired)
+	}
+}
+
+func TestAutomationSweepDueFiresAndReArms(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	// 场景 6（spec §10）变体：把锚点拨到过去（模拟停机跨拍），扫描兜底应触发且错拍向前锚定
+	past := time.Now().Add(-2 * time.Hour)
+	if err := f.db.Model(&model.Automation{}).Where("id = ?", a.ID).
+		Update("next_run_at", past).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SweepDue(context.Background())
+	if len(f.fired) != 1 {
+		t.Fatalf("扫描应触发到期拍: %v", f.fired)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if !fresh.NextRunAt.After(time.Now()) {
+		t.Fatalf("错拍应向前锚定: %+v", fresh.NextRunAt)
+	}
+}
+
+func TestAutomationTriggerNowManual(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	sess, err := f.svc.TriggerNow(context.Background(), a.ID, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.SessionID == "" {
+		t.Fatal("手动触发应返回会话")
+	}
+	runs := f.runs(t, a.ID)
+	if len(runs) != 1 || runs[0].FireTS >= 0 {
+		t.Fatalf("手动触发 run 应落在负时刻空间: %+v", runs)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.RunCount != 0 {
+		t.Fatalf("手动触发不消耗 max_runs 配额: %d", fresh.RunCount)
+	}
+}
+
+func TestAutomationArmAllIsIdempotent(t *testing.T) {
+	f := newAutoFixture(t)
+	f.create(t, autoSpec())
+	n := len(f.sent)
+	if err := f.svc.ArmAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != n {
+		t.Fatalf("同锚点重复 re-arm 应幂等（同 ID 去重）: %d → %d", n, len(f.sent))
+	}
+	// 场景 6（spec §10）：任务全量丢失（standalone 重启）后 re-arm 重建同一锚点
+	f.sent = nil
+	if err := f.svc.ArmAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != n {
+		t.Fatalf("丢失后 re-arm 应重建预约: %d", len(f.sent))
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
+// ─── 优化批次回归（销点校验 / Update 复活语义）───
+
+// 锚点漂移：改期后在途的旧锚点任务必须死亡——不建会话、不落 run、不续约（防双链并行）。
+func TestAutomationStaleAnchorDropped(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	oldFire := f.sent[len(f.sent)-1].EndTime
+	// 模拟改期：锚点推进到明天 10 点（Update 的 triggerChanged 路径同效）
+	newAnchor := time.Now().Add(time.Hour)
+	if err := f.db.Model(&model.Automation{}).Where("id = ?", a.ID).
+		Updates(map[string]any{"cron_expr": "0 10 * * *", "next_run_at": newAnchor}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.sent = nil
+	// 旧锚点任务到点投递
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, oldFire), EndTime: oldFire, Param: a.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 0 {
+		t.Fatalf("旧锚点拍不应建会话: %v", f.fired)
+	}
+	if runs := f.runs(t, a.ID); len(runs) != 0 {
+		t.Fatalf("旧锚点拍不应留 run: %+v", runs)
+	}
+	if len(f.sent) != 0 {
+		t.Fatalf("旧锚点拍不得续约（否则双链并行）: %d", len(f.sent))
+	}
+	// 新锚点拍照常执行
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, newAnchor.Unix()), EndTime: newAnchor.Unix(), Param: a.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.fired) != 1 {
+		t.Fatalf("新锚点拍应执行: %v", f.fired)
+	}
+}
+
+// completed 一次性规则被普通编辑（input）不得复活重触发。
+func TestAutomationCompletedStaysCompletedOnPlainEdit(t *testing.T) {
+	f := newAutoFixture(t)
+	spec := autoSpec()
+	spec.TriggerType, spec.CronExpr = "run_at", ""
+	spec.RunAt = ptrTime(time.Now().Add(time.Hour))
+	a := f.create(t, spec)
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.Status != "completed" {
+		t.Fatalf("前置：应已 completed: %s", fresh.Status)
+	}
+	n := len(f.sent)
+	upd, err := f.svc.Update(context.Background(), a.ID, &model.Automation{Input: "改一下输入"}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.Status != "completed" || upd.NextRunAt != nil {
+		t.Fatalf("普通编辑不应复活: status=%s next=%v", upd.Status, upd.NextRunAt)
+	}
+	if len(f.sent) != n {
+		t.Fatalf("普通编辑不应挂任务: %d → %d", n, len(f.sent))
+	}
+}
+
+// completed 一次性规则改触发面（新 run_at）→ 复活并按新时刻排期。
+func TestAutomationCompletedRevivesOnTriggerChange(t *testing.T) {
+	f := newAutoFixture(t)
+	spec := autoSpec()
+	spec.TriggerType, spec.CronExpr = "run_at", ""
+	spec.RunAt = ptrTime(time.Now().Add(time.Hour))
+	a := f.create(t, spec)
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Hour)
+	upd, err := f.svc.Update(context.Background(), a.ID,
+		&model.Automation{RunAt: ptrTime(future)}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.Status != "active" || upd.NextRunAt == nil || upd.NextRunAt.Unix() != future.Unix() { // RFC3339 秒级往返
+		t.Fatalf("改触发面应复活并指向新时刻: status=%s next=%v", upd.Status, upd.NextRunAt)
+	}
+	if len(f.sent) == 0 || f.sent[len(f.sent)-1].EndTime != future.Unix() {
+		t.Fatalf("应挂新锚点任务: %+v", f.sent)
+	}
+}

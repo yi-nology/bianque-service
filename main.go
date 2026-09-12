@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/nats-io/nats.go"
 
@@ -495,12 +495,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ── 定时自动化（spec 2026-09-11-automation）：ekit timertask 双后端按模式装配 ──
 	// standalone=LocalBackend（单机定时器，内存预约，boot re-arm 重建）；
 	// cluster=RedisBackend（集群定时器，ZSet 分片 + Lua 原子 claim 多副本单触发）。
-	autoSvc := service.NewAutomationSvc(db, bus, sessions, service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL))
+	autoNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
+	autoSvc := service.NewAutomationSvc(db, bus, sessions, autoNotifier)
 	autoSvc.SetLog(log)
 	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
-	autoNotify := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
+	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
+		autoNotifier.AutomationOutcome(a, sessionID, status, reason, needsReview, fmt.Sprintf("%s/console#session=%s", cfg.Notify.BaseURL, sessionID))
+	})
 	onAutoFailure := func(t *timertask.Task, err error) {
-		autoNotify.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))
+		autoNotifier.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))
 	}
 	if cfg.Mode == "cluster" {
 		rdb := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{cfg.Redis.Addr}})
@@ -549,6 +552,25 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	app.GoBackground("automation-timer", func(ctx context.Context) {
 		if err := autoSvc.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Errorf("自动化定时消费退出: %v", err)
+		}
+	})
+	// FR-11 对话式定时化建议 + FR-12 终态推送：同一订阅者双出口（均只认自动化会话）。
+	app.GoBackground("automation-watch", func(ctx context.Context) {
+		ch, stop := bus.Subscribe(ctx)
+		defer stop()
+		for ev := range ch {
+			if ev.Type != eventbus.EventSessionFinished {
+				continue
+			}
+			autoSvc.NotifySessionOutcome(ctx, ev.SessionID, ev.Payload)
+			if ev.Payload["status"] != "succeeded" {
+				continue
+			}
+			var sess model.Session
+			if err := db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil {
+				continue
+			}
+			autoSvc.MaybeSuggestAutomation(ctx, &sess)
 		}
 	})
 	app.GoBackground("automation-sweep", func(ctx context.Context) {

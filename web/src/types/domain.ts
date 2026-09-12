@@ -204,7 +204,21 @@ export type TimelineItem =
       subtle: boolean; // 词表外杂项用弱化样式
       ev: WireEvent;
     }
+  | {
+      kind: 'automation-suggest'; // FR-11 定时化建议卡（巡检成功后引擎建议）
+      draft: AutomationSuggestDraft;
+      ev: WireEvent;
+    }
   | { kind: 'report'; markdown: string };
+
+// 定时化建议草稿（automation_suggested 事件 payload 镜像）：可直接预填进自动化抽屉。
+export interface AutomationSuggestDraft {
+  title: string;
+  entry: string;
+  input: string;
+  host: string;
+  cron_hint: string;
+}
 
 // 树形视图节点（buildStepTree 产物）：按 parent_step_id 嵌套，观测/用量归附各自环节。
 export interface StepTreeVM {

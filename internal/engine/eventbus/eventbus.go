@@ -75,7 +75,8 @@ const (
 	EventAutomationDeleted   = "automation_deleted"
 	EventAutomationToggled   = "automation_toggled"
 	EventAutomationTriggered = "automation_triggered"
-	EventAutomationFired     = "automation_fired" // 排期拍到点实跑（与 TriggerNow 的 manual 区分）
+	EventAutomationFired     = "automation_fired"     // 排期拍到点实跑（与 TriggerNow 的 manual 区分）
+	EventAutomationSuggested = "automation_suggested" // FR-11：巡检成功后建议定时化（进会话时间线，前端渲染建议卡）
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

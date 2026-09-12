@@ -1,0 +1,268 @@
+package service
+
+// 自动化调度桥（spec 2026-09-11-automation §4）：ekit timertask 双后端上的链式续约。
+//
+// 每条 active 规则在队列里恒有一条「下一次触发」预约（Task{ID: auto:<id>:<fire_ts>}）：
+// 到点 HandleFire 执行后计算再下一拍并再预约——生命周期变更（停用/删除/完结/改期）的
+// 语义收敛为「到点校验后不再续约」，因为 ekit TimerTask 没有 Remove API（spec §4.2）。
+//
+// 幂等双保险（spec §4.4，本需求最高风险点）：
+//  1. 任务 ID 含 fire_ts 且 Send 显式固定 CreateTime=EndTime——RedisBackend 的 ZAdd 以
+//     整个 Task JSON 为 member 去重，CreateTime 若放任 Send 默认填 now，同拍两次 Send
+//     （arm-on-create × boot re-arm）会产出两个不同 member → 到点双跑；
+//  2. run 表 (automation_id, fire_ts) 唯一约束裁定唯一 winner，兜住后端幂等被绕过的
+//     一切路径（含定时任务 × 扫描兜底 × 多副本并发）。
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"git.enjoye.top/enjoydream/ekit/data/timertask"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// fireTaskAction 到点任务动作名（Handler 按此分发；预留未来动作类型）。
+const fireTaskAction = "automation.fire"
+
+// taskID 同一拍的任务唯一 ID：预约/重挂/多副本重复 Send 产出字节级一致的任务。
+func taskID(automationID string, fireTS int64) string {
+	return fmt.Sprintf("auto:%s:%d", automationID, fireTS)
+}
+
+// armTask 挂一条到点预约（后端未注入则跳过——扫描兜底仍会兜住到期拍）。
+func (s *AutomationSvc) armTask(automationID string, fireAt time.Time) {
+	if s.backend == nil || fireAt.IsZero() {
+		return
+	}
+	fireTS := fireAt.Unix()
+	task := &timertask.Task{
+		ID:         taskID(automationID, fireTS),
+		CreateTime: fireTS, // 固定为触发时刻：同拍任务 JSON 字节级一致，ZAdd member 天然幂等
+		EndTime:    fireTS,
+		Action:     fireTaskAction,
+		Param:      automationID,
+		Extra:      taskID(automationID, fireTS), // 死信/日志排查用（Task 无冗余列，借用 Extra）
+	}
+	if err := s.backend.Send(context.Background(), task); err != nil {
+		s.errorf("自动化预约失败: id=%s fire=%d err=%v", automationID, fireTS, err)
+	}
+}
+
+// scheduleNext 排期推进。hasFired=false（Create/ArmAll 的首次预约）：
+// cron 从当前时间起算、run_at 用其自带时刻，落库锚点并挂任务；
+// hasFired=true（拍后推进）：run_at 已兑现即完结，cron 按错拍向前锚定算下一拍，
+// max_runs 达标（run_count 以刚落账的行内值为准）收敛 completed 不再续约。
+func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, firedAnchor time.Time, hasFired bool) error {
+	if hasFired {
+		if a.TriggerType == "run_at" {
+			return repo.CompleteAutomation(ctx, s.db, a.ID)
+		}
+		if a.MaxRuns > 0 && a.RunCount >= a.MaxRuns {
+			return repo.CompleteAutomation(ctx, s.db, a.ID)
+		}
+	}
+	if a.TriggerType != "cron" && !hasFired {
+		if a.RunAt == nil {
+			return fmt.Errorf("run_at 规则缺时刻: %s", a.ID)
+		}
+		if err := repo.SetAutomationNext(ctx, s.db, a.ID, *a.RunAt); err != nil {
+			return err
+		}
+		s.armTask(a.ID, *a.RunAt)
+		return nil
+	}
+	next, err := nextFireCron(a.CronExpr, firedAnchor)
+	if err != nil {
+		return err
+	}
+	if err := repo.SetAutomationNext(ctx, s.db, a.ID, next); err != nil {
+		return err
+	}
+	s.armTask(a.ID, next)
+	return nil
+}
+
+// ArmAll boot re-arm：为全部启用中规则补挂预约。standalone 的 LocalBackend 任务在内存
+// （重启即丢）必须重建；Redis 后端场景下同拍任务幂等，多副本并发 re-arm 无害（spec §4.3）。
+func (s *AutomationSvc) ArmAll(ctx context.Context) error {
+	list, err := repo.ListActiveAutomations(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		a := &list[i]
+		if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
+			s.errorf("自动化 re-arm 失败: id=%s err=%v", a.ID, err)
+		}
+	}
+	if len(list) > 0 {
+		s.warnf("自动化 re-arm: %d 条启用中规则", len(list))
+	}
+	return nil
+}
+
+// Run 阻塞消费循环（app.GoBackground 调用）：re-arm 后交给后端 Start（ctx 取消退出）。
+func (s *AutomationSvc) Run(ctx context.Context) error {
+	if s.backend == nil {
+		return nil
+	}
+	if err := s.ArmAll(ctx); err != nil {
+		s.errorf("自动化 boot re-arm 失败（扫描兜底将持续补挂）: %v", err)
+	}
+	return s.backend.Start(ctx)
+}
+
+// SweepDue 到期扫描兜底（app.GoBackground 周期调用）：补住「预约任务丢失」的一切窗口
+// （crash 在建会话成功与续约之间、停机跨拍后的 re-arm 空隙、后端 Send 失败等）。
+// 幂等性由 run 唯一约束保证——与定时任务/其他副本并发触发同一拍时只有一方生效。
+func (s *AutomationSvc) SweepDue(ctx context.Context) {
+	due, err := repo.ListDueAutomations(ctx, s.db, time.Now())
+	if err != nil {
+		s.errorf("自动化到期扫描失败: %v", err)
+		return
+	}
+	for i := range due {
+		a := &due[i]
+		fireTS := a.NextRunAt.Unix()
+		if err := s.HandleFire(ctx, &timertask.Task{
+			ID: taskID(a.ID, fireTS), EndTime: fireTS, Action: fireTaskAction, Param: a.ID,
+		}); err != nil {
+			s.errorf("自动化扫描触发失败: id=%s err=%v", a.ID, err)
+		}
+	}
+	if s.backend != nil {
+		if n, err := s.backend.PendingCount(ctx); err == nil {
+			metrics.SetAutomationQueue(n)
+		}
+	}
+}
+
+// HandleFire 到点处理（timertask Handler + 扫描兜底共用入口）。返回 error 交给
+// timertask 重试（建会话瞬时失败场景）；规则缺失/停用/完结/重放吞没一律 return nil 丢弃。
+func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error {
+	a, err := repo.GetAutomation(ctx, s.db, t.Param)
+	if err != nil {
+		s.warnf("自动化拍丢弃（规则不存在，疑似已删除的残留预约）: %v", err)
+		return nil // 自愈：不续约
+	}
+	if !a.Enabled || a.Status != "active" {
+		s.warnf("自动化拍丢弃（已停用或已完结）: id=%s fire=%d", a.ID, t.EndTime)
+		return nil // 自愈：不续约
+	}
+	// 锚点校验：只有当前锚点拍可执行。改期/推进后仍在途的旧任务在此死亡——
+	// 不校验会双链并行（改期前后的两个锚点各自续约成环，parallel 下拍频翻倍），
+	// 且同规则两拍并发会双双通过重叠检查（拍级 TOCTOU）。锚点唯一即可拍，
+	// 与 run 唯一约束、接管时限共同构成三重防线（spec §4.4/§4.5）。
+	if a.NextRunAt == nil || a.NextRunAt.Unix() != t.EndTime {
+		s.warnf("自动化拍丢弃（锚点已漂移）: id=%s fire=%d next=%v",
+			a.ID, t.EndTime, a.NextRunAt)
+		return nil // 自愈：不续约
+	}
+	fireAt := time.Unix(t.EndTime, 0)
+
+	// 唯一约束裁定 winner：定时任务/扫描兜底/多副本并发只有一方登记成功。
+	// 落败方按已登记行的状态分流（见 takeoverRun）。
+	run := &model.AutomationRun{AutomationID: a.ID, FireTS: t.EndTime, Status: runPending}
+	created, err := repo.CreateAutomationRun(ctx, s.db, run)
+	if err != nil {
+		return err // 交给 timertask 重试
+	}
+	if !created {
+		cur, ok, err := s.takeoverRun(ctx, a.ID, t.EndTime)
+		if err != nil || !ok {
+			return err
+		}
+		run = cur
+	}
+
+	// 重叠检查（skip 策略）：上一拍会话未终态则本拍跳过（防巡检堆积），锚点照常推进
+	if a.OverlapPolicy != "parallel" {
+		live, err := repo.HasLiveRunForAutomation(ctx, s.db, a.ID)
+		if err != nil {
+			return err
+		}
+		if live {
+			if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, "skipped_overlap", "", "上一拍会话尚未结束"); err != nil {
+				return err
+			}
+			s.warnf("自动化拍跳过（重叠）: id=%s fire=%d", a.ID, t.EndTime)
+			metrics.ObserveAutomation("skipped_overlap")
+			return s.advanceAfter(ctx, a, fireAt)
+		}
+	}
+
+	sess, err := s.fireSession(ctx, a)
+	if err != nil {
+		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "failed_enqueue", "", truncateErr(err))
+		metrics.ObserveAutomation("failed")
+		return err // 重试耗尽 → ekit OnFailure → 死信 + notifier
+	}
+	if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, "created", sess.SessionID, ""); err != nil {
+		return err
+	}
+	if err := repo.BumpAutomationFired(ctx, s.db, a.ID, sess.SessionID, time.Now()); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, eventbus.EventAutomationFired, a, map[string]any{"session_id": sess.SessionID, "fire_ts": t.EndTime})
+	metrics.ObserveAutomation("created")
+	return s.advanceAfter(ctx, a, fireAt)
+}
+
+// runPending 一拍已登记但会话尚未建成（登记与建会话之间的窗口状态）。
+const runPending = "run_pending"
+
+// runPendingTakeoverAfter run_pending 行的接管时限：超过即认定 winner 已死（crash 残留），
+// 本方接管重试建会话。时限须覆盖 timertask 重试延迟（3×5s）内 winner 正常完成的场景，
+// 否则重投递会与存活 winner 双建会话。
+const runPendingTakeoverAfter = 20 * time.Second
+
+// takeoverRun 落败方分流：仅可接管「失败待重试」与「crash 残留」的行；已终态（created/
+// skipped_overlap）或仍在存活窗口内的 run_pending 属正常重复投递，吞没（不建会话不续约——
+// winner 负责续约）。返回 ok=false 表示直接吞没。
+func (s *AutomationSvc) takeoverRun(ctx context.Context, automationID string, fireTS int64) (*model.AutomationRun, bool, error) {
+	cur, err := repo.GetAutomationRun(ctx, s.db, automationID, fireTS)
+	if err != nil || cur == nil {
+		return nil, false, err // 行消失（理论不可达）：吞没
+	}
+	switch cur.Status {
+	case "failed_enqueue":
+		return cur, true, nil // 上次建会话失败已落账，timertask 重投递 → 重试
+	case runPending:
+		if time.Since(cur.CreatedAt) < runPendingTakeoverAfter {
+			return nil, false, nil // winner 大概率仍在处理：吞没
+		}
+		return cur, true, nil // crash 残留：接管
+	default:
+		return nil, false, nil // 已终态：重复投递，吞没
+	}
+}
+
+// advanceAfter 实跑/跳过后推进锚点（run_count 已落账，重读取最新值判完结）。
+func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, firedAnchor time.Time) error {
+	fresh, err := repo.GetAutomation(ctx, s.db, a.ID)
+	if err != nil {
+		return err // 规则恰被删除：无锚点可推进，预约也不应续——直接返回
+	}
+	if err := s.scheduleNext(ctx, fresh, firedAnchor, true); err != nil {
+		s.errorf("自动化续约失败（扫描兜底将重试）: id=%s err=%v", a.ID, err)
+	}
+	return nil
+}
+
+// fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。
+func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*model.Session, error) {
+	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host)
+}
+
+func truncateErr(err error) string {
+	msg := err.Error()
+	if len(msg) > 500 {
+		return msg[:500]
+	}
+	return msg
+}

@@ -17,6 +17,9 @@ import { BianqueEmpty } from './components/shared/BianqueEmpty';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
+import { AutomationsView } from './components/automation/AutomationsView';
+import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
+import { useAutomationDraftStore } from './store/automationDraftStore';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
@@ -41,6 +44,10 @@ export default function App() {
   const navigate = useAssetNav((s) => s.navigate);
   const [authOpen, setAuthOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  // FR-11 定时化建议：时间线建议卡「创建定时任务」唤起的全局预填抽屉
+  const suggestOpen = useAutomationDraftStore((s) => s.open);
+  const suggestDraft = useAutomationDraftStore((s) => s.draft);
+  const closeSuggest = useAutomationDraftStore((s) => s.close);
 
   useSessionEvents(selectedId);
   const { refresh } = useSessionPolling();
@@ -59,6 +66,14 @@ export default function App() {
         if (a.session_id) selectSession(a.session_id);
       })
       .catch(() => {});
+    history.replaceState(null, '', window.location.pathname);
+  }, [selectSession]);
+
+  // 自动化终态推送回链：/console#session=<id> 直达会话（FR-12 通知卡「去处理」）
+  useEffect(() => {
+    const m = window.location.hash.match(/session=([A-Za-z0-9_-]+)/);
+    if (!m) return;
+    selectSession(m[1]);
     history.replaceState(null, '', window.location.pathname);
   }, [selectSession]);
 
@@ -101,6 +116,8 @@ export default function App() {
             <CredentialsView />
           ) : view === 'plugins' ? (
             <PluginsView />
+          ) : view === 'automation' ? (
+            <AutomationsView />
           ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty
@@ -147,6 +164,7 @@ export default function App() {
         </Content>
       </Layout>
 
+      <AutomationFormDrawer open={suggestOpen} editing={null} draft={suggestDraft} onClose={closeSuggest} />
       <AuthModal
         open={authOpen}
         onClose={() => setAuthOpen(false)}

@@ -566,10 +566,10 @@ func GetAutomation(ctx context.Context, db *gorm.DB, id string) (*model.Automati
 	return &a, nil
 }
 
-// ListAutomations 全量规则（新建在前）。
+// ListAutomations 全量规则（新建在前：created_at DESC + id DESC 稳定次序）。
 func ListAutomations(ctx context.Context, db *gorm.DB) ([]model.Automation, error) {
 	var out []model.Automation
-	err := db.WithContext(ctx).Order("id DESC").Find(&out).Error
+	err := db.WithContext(ctx).Order("created_at DESC, id DESC").Find(&out).Error
 	return out, err
 }
 
@@ -684,6 +684,18 @@ WHERE r.automation_id = ? AND r.status = 'created'
 	return n > 0, err
 }
 
+// ExistsSimilarAutomation 是否已有同质的启用中规则（FR-11 建议去重：巡检成功后
+// 若同样 输入+入口+目标机 的自动化已存在则不再建议）。自动化 host 为空=localhost，
+// 与会话侧归一后的 localhost 视为同义。
+func ExistsSimilarAutomation(ctx context.Context, db *gorm.DB, entry, input, host string) (bool, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("enabled = ? AND status = ? AND entry = ? AND input = ? AND (host = ? OR host = '' OR host = 'localhost')",
+			true, "active", entry, input, host).
+		Count(&n).Error
+	return n > 0, err
+}
+
 // TouchAutomationLastRun 手动触发的速览更新（不消耗 run_count 配额——那只属于排期拍）。
 func TouchAutomationLastRun(ctx context.Context, db *gorm.DB, id, sessionID string) error {
 	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).Updates(map[string]any{
@@ -705,4 +717,20 @@ func GetAutomationRun(ctx context.Context, db *gorm.DB, automationID string, fir
 		return nil, err
 	}
 	return &r, nil
+}
+
+// GetAutomationForSession 反查会话所属自动化（FR-12 终态推送用）：取最近一拍
+// status=created 的 run 关联规则；非自动化会话返回 nil, nil。
+func GetAutomationForSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Automation, error) {
+	var a model.Automation
+	err := db.WithContext(ctx).
+		Where("id = (SELECT automation_id FROM bq_automation_run WHERE session_id = ? AND status = 'created' ORDER BY id DESC LIMIT 1)", sessionID).
+		First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
 }

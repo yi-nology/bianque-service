@@ -409,6 +409,21 @@ export function buildTimeline(
         break;
       }
 
+      case 'automation_suggested':
+        flushGroup();
+        items.push({
+          kind: 'automation-suggest',
+          draft: {
+            title: str(ev.payload?.title),
+            entry: str(ev.payload?.entry) || 'patrol',
+            input: str(ev.payload?.input),
+            host: str(ev.payload?.host),
+            cron_hint: str(ev.payload?.cron_hint) || '0 9 * * *',
+          },
+          ev,
+        });
+        break;
+
       case 'session_finished':
         flushGroup();
         if (ev.level === 'error' || ev.payload?.error) {

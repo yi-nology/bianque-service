@@ -52,6 +52,33 @@ func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) {
 	n.send(md, plain(md))
 }
 
+// AutomationOutcome 自动化会话终态推送（FR-12）：自动化触发的会话失败/超时/需人工复核时
+// 通知（成功不打扰——巡检报告在控制台与知识库）。sessionLink 为控制台深链（baseURL 空=不带）。
+func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, reason string, needsReview bool, sessionLink string) {
+	if n == nil || a == nil {
+		return
+	}
+	head := "自动化会话需关注"
+	switch {
+	case needsReview:
+		head = "自动化会话待人工复核"
+	case status == "timed_out":
+		head = "自动化会话超时"
+	default:
+		head = "自动化会话失败"
+	}
+	md := fmt.Sprintf("**扁鹊 %s**\n> %s（%s）\n> 会话：%s ｜ 终态：%s\n> 原因：%s\n%s",
+		head, a.Title, a.ID, sessionID, status, reason, n.sessionLink(sessionID))
+	n.send(md, plain(md))
+}
+
+func (n *Notifier) sessionLink(sessionID string) string {
+	if n.baseURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("[去处理](%s/console#session=%s)", n.baseURL, sessionID)
+}
+
 // AutomationFailed 自动化触发推送（spec 2026-09-11-automation FR-8）：timertask 重试耗尽
 // （建会话持续失败）经 OnFailure 回调进入；fire-and-forget 同审批推送。
 func (n *Notifier) AutomationFailed(a *model.Automation, reason string) {

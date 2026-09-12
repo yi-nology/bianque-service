@@ -30,3 +30,7 @@ knowledge/cases/
 /pack-lint
 /data-smoke/
 /.playwright-mcp/
+
+# e2e 隔离沙盘（独立二进制与数据目录，见 scripts/e2e-acceptance.sh 头部）
+/data-e2e*/
+/bin/bianque-e2e*

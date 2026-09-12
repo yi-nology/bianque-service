@@ -97,7 +97,8 @@ type Config struct {
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
 	MCP struct {
-		Servers map[string]MCPServer `yaml:"servers"`
+		Servers     map[string]MCPServer `yaml:"servers"`
+		ToolTimeout Duration             `yaml:"tool_timeout"` // 单次 MCP 工具调用统一超时（采集/执行兜底），缺省 2m
 	} `yaml:"mcp"`
 
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
@@ -151,7 +152,7 @@ type MCPServer struct {
 	Command []string `yaml:"command"`
 	CWD     string   `yaml:"cwd"`
 	Env     []string `yaml:"env"`     // 纯名=透传进程 env，KEY=VALUE=字面注入
-	Timeout Duration `yaml:"timeout"` // 建连/调用超时
+	Timeout Duration `yaml:"timeout"` // 建连 + Initialize 超时（调用超时统一走 mcp.tool_timeout）
 	// Credentials 凭证引用（凭证平面）：条目 "type:*"（该类型全部 enabled 实例）或 "type:name"；
 	// 缺省=不注入任何凭证（安全默认）。boot 时由 Stager 物化（spec §7）。
 	Credentials []string `yaml:"credentials"`

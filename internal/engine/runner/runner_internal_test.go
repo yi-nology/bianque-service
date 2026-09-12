@@ -6,6 +6,10 @@ package runner
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -62,5 +66,34 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	}
 	if got := len(def.Tools); got != before {
 		t.Fatalf("并发后 def 被突变: %d != %d", got, before)
+	}
+}
+
+// TestWithTimeoutForExpires 超时包装按时长生效；零值回落缺省 2m 不误伤快调用。
+func TestWithTimeoutForExpires(t *testing.T) {
+	slow := fakeSlowTool{delay: 50 * time.Millisecond}
+	inv := WithTimeoutFor(10*time.Millisecond, slow)
+	if _, err := inv.InvokableRun(context.Background(), "{}"); err == nil {
+		t.Fatal("10ms 超时未生效")
+	}
+	// 零值回落默认：不应立刻超时
+	ok := WithTimeoutFor(0, fakeSlowTool{delay: 1 * time.Millisecond})
+	if _, err := ok.InvokableRun(context.Background(), "{}"); err != nil {
+		t.Fatalf("零值超时应回落默认(2m): %v", err)
+	}
+}
+
+// fakeSlowTool 最小可调用工具（若包内已有等价 fake 则复用）。
+type fakeSlowTool struct{ delay time.Duration }
+
+func (f fakeSlowTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "fake_slow"}, nil
+}
+func (f fakeSlowTool) InvokableRun(ctx context.Context, args string, _ ...tool.Option) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(f.delay):
+		return "ok", nil
 	}
 }

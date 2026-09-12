@@ -364,7 +364,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
 	}
 
-	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).WithBuiltinTools(builtin)
+	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin)
 
 	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
 	if err != nil {
@@ -436,7 +437,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
-		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).WithBuiltinTools(builtin)
+		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).
+			WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin)
 		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
 		if err != nil {
 			return err

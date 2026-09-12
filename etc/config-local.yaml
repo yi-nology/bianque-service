@@ -13,6 +13,7 @@ storage:
 # nacos / redis / postgres 段缺省 = 不装配
 
 mcp:
+  tool_timeout: 2m # 单次工具调用统一超时（缺省 2m；慢链路目标机可调大）
   servers:
     ask-ops:                # kyaiops-tools 仓库的采集 server（venv 已建：python3.13 + mcp/paramiko）
       enabled: true

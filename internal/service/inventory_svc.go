@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	akskill "git.enjoye.top/enjoydream/agentkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -234,6 +237,61 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator st
 }
 
 // mode/正文写回已下沉 skills.RewriteMode / skills.RewriteBody（yaml 结构化，保留嵌套字段）。
+
+// skillNameRe 技能名规范 slug（新建技能时硬校验；存量资产不回溯）。
+var skillNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
+
+// CreateSkill 新建技能文件：experts/<pack>/skills/<name>/SKILL.md → 自动 reload 热生效。
+// pack 为既有领域包（含 pack.yaml）或 _shared；重名/目录冲突显式 409（快照与磁盘双检）。
+// description 进 frontmatter 由调用方拼好（content 需过 ParseRichFrontmatter 预检）。
+func (s *InventorySvc) CreateSkill(pack, name, description, content, operator string) (string, error) {
+	if !skillNameRe.MatchString(name) {
+		return "", ekiterrors.NewBadRequestError("技能名需匹配 ^[a-z][a-z0-9-]{1,63}$: " + name)
+	}
+	meta, _, err := akskill.ParseRichFrontmatter(name, content)
+	if err != nil {
+		return "", ekiterrors.NewBadRequestError("SKILL.md 格式非法: " + err.Error())
+	}
+	if err := meta.Validate(); err != nil { // 无 frontmatter/枚举非法在此拦下（400）
+		return "", ekiterrors.NewBadRequestError("SKILL.md frontmatter 校验失败: " + err.Error())
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch pack {
+	case "_shared":
+		if _, err := os.Stat(filepath.Join(s.expertsDir, "_shared")); err != nil {
+			return "", ekiterrors.NewNotFoundError("_shared 目录不存在")
+		}
+	default:
+		if _, err := os.Stat(filepath.Join(s.expertsDir, pack, "pack.yaml")); err != nil {
+			return "", ekiterrors.NewNotFoundError(fmt.Sprintf("领域包 %q 不存在（缺 pack.yaml）", pack))
+		}
+	}
+	if snap := s.store.Load(); snap != nil && snap.Skills != nil {
+		if _, ok := snap.Skills.Body(name); ok {
+			return "", ekiterrors.NewConflictError(fmt.Sprintf("技能 %q 已存在", name))
+		}
+	}
+	dir := filepath.Join(s.expertsDir, pack, "skills", name)
+	if _, err := os.Stat(dir); err == nil {
+		return "", ekiterrors.NewConflictError(fmt.Sprintf("目标目录已存在: %s", filepath.ToSlash(pack)+"/skills/"+name))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("建目录失败: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+	}
+	if s.reload != nil {
+		if err := s.reload(); err != nil {
+			return "", fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
+		}
+	}
+	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
+		"name": name, "kind": "create", "pack": pack, "operator": operator,
+	})
+	return filepath.ToSlash(filepath.Join(pack, "skills", name, "SKILL.md")), nil
+}
 
 // ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。
 var ErrConfDisabled = errors.New("mcp server conf-disabled")

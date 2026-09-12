@@ -1029,3 +1029,42 @@ func PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &handlers.CronPreviewView{Times: times})
 }
+
+// DistillSession 会话提炼 SKILL.md 草稿（不落盘；入库需再调 CreateSkill）。
+// @router /api/v1/sessions/:session_id/distill [POST]
+func DistillSession(ctx context.Context, c *app.RequestContext) {
+	var req handlers.DistillSessionReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	draft, err := deps.Runbook.Distill(ctx, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.SkillDraftView{
+		Name: draft.Name, Description: draft.Description,
+		Pack: draft.Pack, Content: draft.Content, Mock: draft.Mock,
+	})
+}
+
+// CreateSkill 新建技能文件并热生效（重复名 409）。
+// @router /api/v1/skills [POST]
+func CreateSkill(ctx context.Context, c *app.RequestContext) {
+	var req handlers.CreateSkillReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	operator := c.GetString(auth.OperatorContextKey)
+	if operator == "" {
+		operator = "anonymous"
+	}
+	path, err := deps.Inventory.CreateSkill(req.Pack, req.Name, req.Description, req.Content, operator)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &handlers.CreateSkillView{Name: req.Name, Path: path})
+}

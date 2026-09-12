@@ -269,6 +269,30 @@ struct SetSkillContentReq {
     2: string body (api.json="body") // frontmatter 由平台保留，编辑器只提交正文
 }
 
+struct DistillSessionReq {
+    1: string session_id (api.path="session_id")
+}
+
+struct SkillDraftView {
+    1: string name        (api.json="name")
+    2: string description (api.json="description")
+    3: string pack        (api.json="pack")
+    4: string content     (api.json="content")
+    5: bool   mock        (api.json="mock")   // true = mock 模式确定性占位草稿
+}
+
+struct CreateSkillReq {
+    1: string pack        (api.json="pack")
+    2: string name        (api.json="name")
+    3: string description (api.json="description")
+    4: string content     (api.json="content")
+}
+
+struct CreateSkillView {
+    1: string name (api.json="name")
+    2: string path (api.json="path")
+}
+
 struct McpServerView {
     1: string name        (api.json="name")
     2: string command     (api.json="command")
@@ -643,6 +667,12 @@ service BianqueAPI {
 
     // 技能正文保存（frontmatter 保留 + 自动 reload 热生效）
     SkillContentView SetSkillContent(1: SetSkillContentReq req) (api.post="/api/v1/skills/content")
+
+    // 会话提炼 SKILL.md 草稿（只读不落盘；确认后经 CreateSkill 入库）
+    SkillDraftView DistillSession(1: DistillSessionReq req) (api.post="/api/v1/sessions/:session_id/distill")
+
+    // 技能新建（写 experts/<pack>/skills/<name>/SKILL.md + 热生效；重名/目录冲突 409）
+    CreateSkillView CreateSkill(1: CreateSkillReq req) (api.post="/api/v1/skills")
 
     // MCP 工具底座清单（配置+授予关系推导工具列+运行时启停态）
     ListMcpView ListMcp() (api.get="/api/v1/mcp")

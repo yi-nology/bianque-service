@@ -55,6 +55,7 @@ func Register(r *server.Hertz) {
 			_sessions.GET("/:session_id", append(_getsessionMw(), handlers.GetSession)...)
 			_session_id := _sessions.Group("/:session_id", _session_idMw()...)
 			_session_id.POST("/cancel", append(_cancelsessionMw(), handlers.CancelSession)...)
+			_session_id.POST("/distill", append(_distillsessionMw(), handlers.DistillSession)...)
 			_session_id.GET("/events", append(_getsessioneventsMw(), handlers.GetSessionEvents)...)
 			_session_id.POST("/input", append(_injectinputMw(), handlers.InjectInput)...)
 			_v1.POST("/sessions", append(_createsessionMw(), handlers.CreateSession)...)
@@ -63,6 +64,7 @@ func Register(r *server.Hertz) {
 			_skills.GET("/content", append(_getskillcontentMw(), handlers.GetSkillContent)...)
 			_skills.POST("/content", append(_setskillcontentMw(), handlers.SetSkillContent)...)
 			_skills.POST("/mode", append(_setskillmodeMw(), handlers.SetSkillMode)...)
+			_v1.POST("/skills", append(_createskillMw(), handlers.CreateSkill)...)
 			{
 				_approvals := _v1.Group("/approvals", _approvalsMw()...)
 				_approvals.GET("/:approval_id", append(_getapprovalMw(), handlers.GetApproval)...)

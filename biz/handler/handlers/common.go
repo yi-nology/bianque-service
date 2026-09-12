@@ -22,6 +22,7 @@ type Deps struct {
 	Hosts       *service.HostSvc
 	Experts     *service.ExpertSvc
 	Inventory   *service.InventorySvc
+	Runbook     *service.RunbookSvc    // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
 	Credentials *service.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
 	Automations *service.AutomationSvc // 定时自动化（spec 2026-09-11-automation）
 	Bus         *eventbus.Bus

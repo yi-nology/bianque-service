@@ -83,7 +83,7 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   pkill -f "$E2E_BIN" 2>/dev/null
   kill_port "$PORT"
   sleep 1; rm -rf "$E2E_DATA"
-  mkdir -p "$ROOT/data" # 凭证主密钥落盘目录（product 侧不 MkdirAll，全新克隆必踩）
+  mkdir -p "$ROOT/data" # 凭证主密钥落盘目录（product 已补 MkdirAll；此处为旧版本兼容兜底）
   export BQ_LLM_MOCK=1
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
@@ -987,8 +987,9 @@ curl -s -m 5 "$BASE/api/v1/skills/content?name=$SKILL_NAME" | grep -q '"body"' &
 CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills" \
   -d "{\"pack\":\"os-basics\",\"name\":\"$SKILL_NAME\",\"description\":\"x\",\"content\":\"---\\nname: $SKILL_NAME\\ndescription: x\\nmode: on_demand\\nmaturity: experimental\\n---\\n\\nbody\"}")
 [ "$CODE" = "409" ] && pass "A31 重复创建 409" || fail "A31 防重失效（HTTP $CODE）"
-# 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）
-rm -rf "experts/os-basics/skills/$SKILL_NAME"
+# 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）；
+# 守卫空 SKILL_NAME：失败路径下变量为空时若不设防，rm -rf 会误删整个 seed 技能目录。
+[ -n "$SKILL_NAME" ] && rm -rf "experts/os-basics/skills/$SKILL_NAME"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

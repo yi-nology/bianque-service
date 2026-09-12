@@ -108,6 +108,28 @@ func TestDistillRealPathValidatesFrontmatter(t *testing.T) {
 	}
 }
 
+// TestDistillStripsFence 模型输出用 ```markdown 围栏包裹合法 SKILL.md 时：
+// llmDraft 返回前剥围栏，draft.Content 与校验/存储见同一字节（否则入库必被 400 拒）。
+func TestDistillStripsFence(t *testing.T) {
+	db := seedDistillSession(t)
+	good := "---\nname: io-triage\ndescription: IO 故障定位\nmode: on_demand\nversion: 0.1.0\nmaturity: experimental\n---\n\n步骤正文"
+	svc := NewRunbookSvc(db, llm.NewStaticRouter(fakeChatModel{text: "```markdown\n" + good + "\n```"}))
+
+	draft, err := svc.Distill(context.Background(), "sess-t1")
+	if err != nil {
+		t.Fatalf("围栏包裹的合法产物提炼失败: %v", err)
+	}
+	if strings.Contains(draft.Content, "```") {
+		t.Fatalf("draft.Content 仍含围栏标记:\n%s", draft.Content)
+	}
+	if !strings.HasPrefix(draft.Content, "---") {
+		t.Fatalf("draft.Content 应以 frontmatter 开头, got %.20q", draft.Content)
+	}
+	if draft.Name != "io-triage" {
+		t.Fatalf("draft.Name = %q, want io-triage", draft.Name)
+	}
+}
+
 // TestDistillRejectsNoReport 无最终报告（含不存在）的会话一律拒绝提炼。
 func TestDistillRejectsNoReport(t *testing.T) {
 	db := seedDistillSession(t)

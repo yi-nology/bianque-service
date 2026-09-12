@@ -98,7 +98,7 @@ type Config struct {
 
 	MCP struct {
 		Servers     map[string]MCPServer `yaml:"servers"`
-		ToolTimeout Duration             `yaml:"tool_timeout"` // 单次 MCP 工具调用统一超时（采集/执行兜底），缺省 2m
+		ToolTimeout Duration             `yaml:"tool_timeout"` // 单次 MCP 工具调用超时（覆盖 agent 采集面；调度器真执行路径暂为固定 120s），缺省 2m
 	} `yaml:"mcp"`
 
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。

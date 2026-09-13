@@ -102,9 +102,9 @@ detachedCtx 里机械拼接，不调 LLM（收尾路径须快且不引入新失�
 5. svc 分流：终态/created/waiting_approval + takeover → 回退现状行为。
 6. 认领顺序回归：先清后迁后，认领即取消的极端序列不再丢注入（时序桩）。
 
-e2e（scripts/e2e-acceptance.sh，现状 A22=waiting_approval 取消、A23=取消后续跑）：
-- **A36 运行中接管**：创建会话 → 轮询至 running → POST input takeover → 断言新一轮 succeeded、事件流含 steered 标志、报告含摘要。mock 轮次含真实 MCP 步骤间隙，窗口可轮询；标注 flaky 风险，失败以单测 1/2 为准据。
-- **A37 running 中停止**：轮询至 running → cancel → 终态 cancelled + 无幽灵续跑。
+e2e（scripts/e2e-acceptance.sh，既有 A22=waiting_approval 取消、A23=取消后续跑；编号 A36/A37 已被专家粘性/自动化绑定专家占用，故用 **A38/A39**，且置于脚本末尾——轮询等待会拖慢时间线，不得干扰前置的自动化定时类用例）：
+- **A38 运行中接管**：创建会话 → 轮询至 running → POST input takeover → 断言新一轮 succeeded、事件流含 steered 标志、报告含摘要。mock 轮次含真实 MCP 步骤间隙，窗口可轮询；标注 flaky 风险，失败以单测 1/2 为准据。
+- **A39 running 中停止**：轮询至 running → cancel → 终态 cancelled + pending_input 清空 + 无幽灵续跑。
 
 ## 8. 风险与兼容
 

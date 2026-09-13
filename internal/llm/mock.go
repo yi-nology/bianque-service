@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -72,13 +74,42 @@ func NewMockChatModel() *MockChatModel {
 	return &MockChatModel{Reply: func(string) string { return MockReplyText() }}
 }
 
+// mockDelayMs mock 响应延时（BQ_LLM_MOCK_DELAY_MS 毫秒，缺省 0）：热身后 mock 轮次仅
+// 数百毫秒，e2e 的「运行中接管/停止」需要一个可稳定捕捉的 running 窗口——本延时只拉长
+// mock 响应，不改变任何语义；真实模式不经过本文件。
+var mockDelayMs = sync.OnceValue(func() time.Duration {
+	ms, _ := strconv.Atoi(os.Getenv("BQ_LLM_MOCK_DELAY_MS"))
+	if ms <= 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+})
+
+// waitMockDelay 可中断延时：编排 ctx 取消（用户停止/接管）时立即返回，不拖收敛。
+func waitMockDelay(ctx context.Context) error {
+	if d := mockDelayMs(); d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // Generate 实现 BaseChatModel.Generate。
 func (m *MockChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	if err := waitMockDelay(ctx); err != nil {
+		return nil, err
+	}
 	return m.reply(input), nil
 }
 
 // Stream 实现 BaseChatModel.Stream（单条消息管道——桩必须提供，缺失会让 agentkit 内部路径失真）。
 func (m *MockChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if err := waitMockDelay(ctx); err != nil {
+		return nil, err
+	}
 	msg := m.reply(input)
 	sr, sw := schema.Pipe[*schema.Message](1)
 	sw.Send(msg, nil)

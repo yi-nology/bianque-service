@@ -1084,54 +1084,56 @@ git commit -m "feat(console): 对话中断与接管前端——停止/接管按�
 
 ---
 
-### Task 5: e2e A36/A37 + 全量回归 + 文档计数同步
+### Task 5: e2e A38/A39 + 全量回归 + 文档计数同步
+
+> 勘误（执行期）：原计划编号 A38/A39 与既有「专家粘性会话/自动化绑定专家」用例撞号，且插在 A28 定时类用例前的轮询等待会拖慢时间线挤多 cron 触发计数——已改为 **A38/A39 并置于脚本末尾**。
 
 **Files:**
-- Modify: `scripts/e2e-acceptance.sh`（A23 块之后插入 A36/A37）
+- Modify: `scripts/e2e-acceptance.sh`（A23 块之后插入 A38/A39）
 - Modify: e2e 总数引用的文档（以 `grep -rn "203" docs/*.md` 实际命中为准，通常 docs/SYSTEM_INTRO.md 的 e2e 计数）
 
 **Interfaces:**
 - Consumes: 全部前序任务的后端行为（running 窗口、takeover 语义、cancel 清列）。
-- Produces: e2e A36（运行中接管）/ A37（运行中停止）两用例。
+- Produces: e2e A38（运行中接管）/ A39（运行中停止）两用例。
 
 - [ ] **Step 1: 写 e2e 用例** — `scripts/e2e-acceptance.sh` A23 块之后插入（脚本 `set -u`，变量一律 `${VAR}` 花括号——紧贴全角括号的裸 `$VAR` 是已踩过的坑）：
 
 ```bash
-# A36 运行中接管（takeover 注入：ErrSteered 中断当前轮 → 摘要回 created → 立即开新一轮）
-say "A36 运行中接管"
-A36_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"变更前巡检","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
-A36_RUNNING=0
+# A38 运行中接管（takeover 注入：ErrSteered 中断当前轮 → 摘要回 created → 立即开新一轮）
+say "A38 运行中接管"
+A38_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"变更前巡检","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A38_RUNNING=0
 for _ in $(seq 1 20); do
-  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A36_SID}'")" = "running" ] && { A36_RUNNING=1; break; }
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A38_SID}'")" = "running" ] && { A38_RUNNING=1; break; }
   sleep 1
 done
-if [ "$A36_RUNNING" = "1" ]; then
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A36_SID}/input" -d '{"text":"改查内存占用","takeover":true}' | grep -q '"status":"running"' && pass "A36 接管注入受理" || fail "A36 接管注入受理"
-  [ "$(wait_session "${A36_SID}" 120)" = "succeeded" ] && pass "A36 接管后新一轮 succeeded" || fail "A36 接管后新一轮终态"
-  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A36_SID}' AND type='user_input'" | grep -q '"takeover":true' && pass "A36 接管事件留痕" || fail "A36 缺 takeover 事件"
-  FIN_N=$(events "${A36_SID}" "type='session_finished'")
-  [ "$FIN_N" = "2" ] && pass "A36 被接管轮+新一轮双终局" || fail "A36 session_finished 应 2 条 ($FIN_N)"
-  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A36_SID}' AND type='session_finished'" | grep -q '"steered":true' && pass "A36 steered 标志留痕" || fail "A36 缺 steered 标志"
+if [ "$A38_RUNNING" = "1" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A38_SID}/input" -d '{"text":"改查内存占用","takeover":true}' | grep -q '"status":"running"' && pass "A38 接管注入受理" || fail "A38 接管注入受理"
+  [ "$(wait_session "${A38_SID}" 120)" = "succeeded" ] && pass "A38 接管后新一轮 succeeded" || fail "A38 接管后新一轮终态"
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A38_SID}' AND type='user_input'" | grep -q '"takeover":true' && pass "A38 接管事件留痕" || fail "A38 缺 takeover 事件"
+  FIN_N=$(events "${A38_SID}" "type='session_finished'")
+  [ "$FIN_N" = "2" ] && pass "A38 被接管轮+新一轮双终局" || fail "A38 session_finished 应 2 条 ($FIN_N)"
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A38_SID}' AND type='session_finished'" | grep -q '"steered":true' && pass "A38 steered 标志留痕" || fail "A38 缺 steered 标志"
 else
-  fail "A36 未捕捉到 running 窗口（mock 轮次过快）——语义由单测 TestSteerDuringAgentRun 锁定"
+  fail "A38 未捕捉到 running 窗口（mock 轮次过快）——语义由单测 TestSteerDuringAgentRun 锁定"
 fi
 
-# A37 运行中停止（cancel：协作中断 + pending_input 清空 + 无幽灵续跑）
-say "A37 运行中停止"
-A37_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"帮我巡检磁盘","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
-A37_RUNNING=0
+# A39 运行中停止（cancel：协作中断 + pending_input 清空 + 无幽灵续跑）
+say "A39 运行中停止"
+A39_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"帮我巡检磁盘","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A39_RUNNING=0
 for _ in $(seq 1 20); do
-  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A37_SID}'")" = "running" ] && { A37_RUNNING=1; break; }
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "running" ] && { A39_RUNNING=1; break; }
   sleep 1
 done
-if [ "$A37_RUNNING" = "1" ]; then
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A37_SID}/cancel" | grep -q '"status":"cancelled"' && pass "A37 取消受理" || fail "A37 取消受理"
-  [ "$(wait_session "${A37_SID}" 60)" = "cancelled" ] && pass "A37 终态 cancelled" || fail "A37 应为 cancelled"
-  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A37_SID}'")" = "" ] && pass "A37 排队列已清空" || fail "A37 pending_input 残留"
+if [ "$A39_RUNNING" = "1" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A39_SID}/cancel" | grep -q '"status":"cancelled"' && pass "A39 取消受理" || fail "A39 取消受理"
+  [ "$(wait_session "${A39_SID}" 60)" = "cancelled" ] && pass "A39 终态 cancelled" || fail "A39 应为 cancelled"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A39_SID}'")" = "" ] && pass "A39 排队列已清空" || fail "A39 pending_input 残留"
   sleep 3
-  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A37_SID}'")" = "cancelled" ] && pass "A37 无幽灵续跑" || fail "A37 取消后状态漂移"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "cancelled" ] && pass "A39 无幽灵续跑" || fail "A39 取消后状态漂移"
 else
-  fail "A37 未捕捉到 running 窗口——语义由单测 TestCancelDuringAgentRun/TestCancelClearsPendingInput 锁定"
+  fail "A39 未捕捉到 running 窗口——语义由单测 TestCancelDuringAgentRun/TestCancelClearsPendingInput 锁定"
 fi
 ```
 
@@ -1139,16 +1141,16 @@ fi
 
 - [ ] **Step 2: 全量 Go 回归** — `go build ./... && go vet ./... && go test ./internal/...`。预期全 PASS。
 
-- [ ] **Step 3: e2e 全量** — `BQ_E2E_PORT=8933 bash scripts/e2e-acceptance.sh`（后台跑、独立端口；输出尾部 PASS/FAIL 统计）。预期 A36/A37 各 4~5 项 pass，整体零 fail（A36/A37 的 running 窗口有 20s 轮询，mock 巡检多环节通常 2~8s，可捕捉；若恰逢过快走 fail 分支，重跑一次确认——连续两次捕捉失败则把用例输入换成更慢场景再评估，不允许静默跳过）。
+- [ ] **Step 3: e2e 全量** — `BQ_E2E_PORT=8933 bash scripts/e2e-acceptance.sh`（后台跑、独立端口；输出尾部 PASS/FAIL 统计）。预期 A38/A39 各 4~5 项 pass，整体零 fail（A38/A39 的 running 窗口有 20s 轮询，mock 巡检多环节通常 2~8s，可捕捉；若恰逢过快走 fail 分支，重跑一次确认——连续两次捕捉失败则把用例输入换成更慢场景再评估，不允许静默跳过）。
 
 - [ ] **Step 4: 前端全量** — `cd web && pnpm test && cd .. && make console-build`。预期全 PASS、构建成功。
 
-- [ ] **Step 5: 文档计数同步** — `grep -rn "203" docs/*.md | grep -i "e2e\|验收"` 找到 e2e 总数引用（当前 203 = 全绿基线），新增 A36/A37 后总数变 205，把命中的计数更新为 205（保持原文案格式）。若无命中则无需改动（用例索引以脚本本身为准）。
+- [ ] **Step 5: 文档计数同步** — `grep -rn "203" docs/*.md | grep -i "e2e\|验收"` 找到 e2e 总数引用（当前 203 = 全绿基线），新增 A38/A39 后总数变 205，把命中的计数更新为 205（保持原文案格式）。若无命中则无需改动（用例索引以脚本本身为准）。
 
 - [ ] **Step 6: 提交**
 
 ```bash
 git log --oneline -1  # 核对 HEAD（用户可能中途自行提交）
 git add scripts/e2e-acceptance.sh docs/SYSTEM_INTRO.md
-git commit -m "test(e2e): A36 运行中接管/A37 运行中停止——takeover 全链与取消清列断言；文档计数同步"
+git commit -m "test(e2e): A38 运行中接管/A39 运行中停止——takeover 全链与取消清列断言；文档计数同步"
 ```

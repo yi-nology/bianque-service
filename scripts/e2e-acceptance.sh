@@ -87,6 +87,9 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   sleep 1; rm -rf "$E2E_DATA"
   mkdir -p "$ROOT/data" # 凭证主密钥落盘目录（product 已补 MkdirAll；此处为旧版本兼容兜底）
   export BQ_LLM_MOCK=1
+  # mock 响应延时：热身后整轮仅数百毫秒，running 窗口抓不住（A38/A39 轮询必然落空）。
+  # 拉长 mock 响应而不改语义；ctx 取消即中断，不影响取消/接管的收敛时序断言。
+  export BQ_LLM_MOCK_DELAY_MS="${BQ_LLM_MOCK_DELAY_MS:-250}"
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
@@ -1122,6 +1125,44 @@ SID=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/au
 [ "$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.source')='pinned'")" -ge 1 ] \
   && pass "A37 触发会话首轮直派" || fail "A37 触发会话未直派"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d '{"automation_id":"'$NAID'"}' > /dev/null
+
+# A38 运行中接管（takeover 注入：ErrSteered 中断当前轮 → 摘要回 created → 立即开新一轮）。
+# 置于脚本末尾：轮询等待会拖慢时间线，不得干扰前置的自动化定时类用例（A28 计数曾因此漂移）。
+say "A38 运行中接管"
+A38_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"变更前巡检","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A38_RUNNING=0
+for _ in $(seq 1 150); do
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A38_SID}'")" = "running" ] && { A38_RUNNING=1; break; }
+  sleep 0.2
+done
+if [ "$A38_RUNNING" = "1" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A38_SID}/input" -d '{"text":"改查内存占用","takeover":true}' | grep -q '"status":"running"' && pass "A38 接管注入受理" || fail "A38 接管注入受理"
+  [ "$(wait_session "${A38_SID}" 120)" = "succeeded" ] && pass "A38 接管后新一轮 succeeded" || fail "A38 接管后新一轮终态"
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A38_SID}' AND type='user_input'" | grep -q '"takeover":true' && pass "A38 接管事件留痕" || fail "A38 缺 takeover 事件"
+  FIN_N=$(events "${A38_SID}" "type='session_finished'")
+  [ "$FIN_N" = "2" ] && pass "A38 被接管轮+新一轮双终局" || fail "A38 session_finished 应 2 条 ($FIN_N)"
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A38_SID}' AND type='session_finished'" | grep -q '"steered":true' && pass "A38 steered 标志留痕" || fail "A38 缺 steered 标志"
+else
+  fail "A38 未捕捉到 running 窗口（mock 轮次过快）——语义由单测 TestSteerDuringAgentRun 锁定"
+fi
+
+# A39 运行中停止（cancel：协作中断 + pending_input 清空 + 无幽灵续跑）
+say "A39 运行中停止"
+A39_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"变更前巡检","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A39_RUNNING=0
+for _ in $(seq 1 150); do
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "running" ] && { A39_RUNNING=1; break; }
+  sleep 0.2
+done
+if [ "$A39_RUNNING" = "1" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A39_SID}/cancel" | grep -q '"status":"cancelled"' && pass "A39 取消受理" || fail "A39 取消受理"
+  [ "$(wait_session "${A39_SID}" 60)" = "cancelled" ] && pass "A39 终态 cancelled" || fail "A39 应为 cancelled"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A39_SID}'")" = "" ] && pass "A39 排队列已清空" || fail "A39 pending_input 残留"
+  sleep 3
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "cancelled" ] && pass "A39 无幽灵续跑" || fail "A39 取消后状态漂移"
+else
+  fail "A39 未捕捉到 running 窗口——语义由单测 TestCancelDuringAgentRun/TestCancelClearsPendingInput 锁定"
+fi
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

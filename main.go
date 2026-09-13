@@ -190,15 +190,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	for _, w := range credWarns {
 		log.Warnf("凭证类型加载告警: %v", w)
 	}
-	credKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), "data")
+	// 凭证主密钥与 staging 根都从 sqlite 路径的目录派生——e2e 用 BQ_SQLITE_PATH 隔离数据时，
+	// 这两处随之隔离（此前 staging 根硬编码 data/run，e2e 的 NewStager boot 清扫会波及
+	// 本机实例的同目录 staging 产物——2026-09-14 实弹踩坑）。
+	dataDir := filepath.Dir(cfg.Storage.SQLite.Path)
+	credKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), dataDir)
 	if err != nil {
 		return fmt.Errorf("凭证主密钥装配失败: %w", err)
 	}
 	if os.Getenv(cfg.Credentials.MasterKeyEnv) == "" {
-		log.Warnf("未配置 %s：主密钥已生成于 data/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv)
+		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
 	}
 	credStore := credentials.NewStore(db, credKey, credReg)
-	credStager := credentials.NewStager(credReg, credStore, filepath.Join("data", "run", "credentials"), cfg.Cluster.InstanceID)
+	credStager := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
 	app.AddResource("credential-staging", func(ctx context.Context) error {
 		credStager.Cleanup()
 		return nil

@@ -85,7 +85,7 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   pkill -f "$E2E_BIN" 2>/dev/null
   kill_port "$PORT"
   sleep 1; rm -rf "$E2E_DATA"
-  mkdir -p "$ROOT/data" # 凭证主密钥落盘目录（product 已补 MkdirAll；此处为旧版本兼容兜底）
+  mkdir -p "$E2E_DATA" # 凭证主密钥落盘目录=sqlite 同目录（main 派生），此处为旧版本兼容兜底
   export BQ_LLM_MOCK=1
   # mock 响应延时：热身后整轮仅数百毫秒，running 窗口抓不住（A38/A39 轮询必然落空）。
   # 拉长 mock 响应而不改语义；ctx 取消即中断，不影响取消/接管的收敛时序断言。
@@ -691,12 +691,12 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentia
 pkill -f "$E2E_BIN" 2>/dev/null; kill_port "$PORT" 2>/dev/null; sleep 1
 (BQ_LLM_MOCK=1 BQ_SERVER_PORT="$PORT" ./"$E2E_BIN" -env local > "${E2E_LOG%.log}-restart.log" 2>&1 &)
 wait_health "$BASE" 20 || fail "P18 重启健康检查失败"
-[ -f "$ROOT/data/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" ] && fail "P18 禁用实例不应物化" || pass "P18 禁用实例不物化"
+[ -f "$E2E_DATA/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" ] && fail "P18 禁用实例不应物化" || pass "P18 禁用实例不物化"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/enabled" -d '{"name":"kylin-39","enabled":true}' > /dev/null
 pkill -f "$E2E_BIN" 2>/dev/null; kill_port "$PORT" 2>/dev/null; sleep 1
 (BQ_LLM_MOCK=1 BQ_SERVER_PORT="$PORT" ./"$E2E_BIN" -env local > "${E2E_LOG%.log}-restart2.log" 2>&1 &)
 wait_health "$BASE" 20 || fail "P18 二次重启健康检查失败"
-grep -q "Host kylin-39" "$ROOT/data/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" 2>/dev/null && grep -q "MIIEpA" "$ROOT/data/run/credentials/default/ask-ops/keys/kylin-39.pem" 2>/dev/null && pass "P18 staging Host 块+私钥物化" || fail "P18 staging 产物缺失"
+grep -q "Host kylin-39" "$E2E_DATA/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" 2>/dev/null && grep -q "MIIEpA" "$E2E_DATA/run/credentials/default/ask-ops/keys/kylin-39.pem" 2>/dev/null && pass "P18 staging Host 块+私钥物化" || fail "P18 staging 产物缺失"
 [ "$(cred_events "type='credentials_staged' AND payload LIKE '%ask-ops%'")" -ge 1 ] && pass "P18 credentials_staged 事件" || fail "P18 staged 事件缺失"
 
 # P19 审计端点（倒序 + limit）
@@ -799,7 +799,7 @@ print('OK' if (exp and ct and req.get('mysql') is True and p['api_version']==1) 
 # P22 resync 即时生效：改 kylin-39 地址 → resync → staging 立即反映（进程未重启）
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/update" -d '{"name":"kylin-39","fields":{"address":"10.9.9.9"}}' > /dev/null
 curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/resync" -d '{}' | grep -q '"ask-ops"' && pass "P22 resync 受理" || fail "P22 resync 失败"
-grep -q "HostName 10.9.9.9" "$ROOT/data/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" && pass "P22 staging 即时反映（未重启进程）" || fail "P22 staging 未更新"
+grep -q "HostName 10.9.9.9" "$E2E_DATA/run/credentials/default/ask-ops/ssh_config.d/kylin-39.conf" && pass "P22 staging 即时反映（未重启进程）" || fail "P22 staging 未更新"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/update" -d '{"name":"kylin-39","fields":{"address":"10.1.1.39"}}' > /dev/null
 curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/resync" -d '{}' > /dev/null
 

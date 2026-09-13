@@ -51,9 +51,12 @@ func TestOverviewAggregate(t *testing.T) {
 	ov, approvals, db := newOverviewFixture(t)
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	// 今日中点：恒落在「今日」内且不过未来——种子若用 now-1h/-2h，跨午夜运行（0-2 点）
+	// 会退化成昨日，Today 断言必挂（2026-09-14 实弹踩坑）。
+	todayMid := dayStart.Add(time.Since(dayStart) / 2)
 
-	seedSession(t, db, "running", now.Add(-time.Hour), 100, 50, 0.01)
-	seedSession(t, db, "succeeded", now.Add(-2*time.Hour), 200, 100, 0.02)
+	seedSession(t, db, "running", todayMid, 100, 50, 0.01)
+	seedSession(t, db, "succeeded", todayMid, 200, 100, 0.02)
 	seedSession(t, db, "succeeded", dayStart.Add(-25*time.Hour), 400, 200, 0.04) // 昨日（7 日窗口内）
 	seedSession(t, db, "failed", dayStart.AddDate(0, 0, -9), 9999, 9999, 9.99)   // 窗口外
 	seedSession(t, db, "waiting_approval", now, 10, 5, 0)
@@ -96,7 +99,7 @@ func TestOverviewAggregate(t *testing.T) {
 	if out.Sessions.Active != 1 || out.Sessions.WaitingApproval != 1 || out.Sessions.Succeeded != 2 || out.Sessions.Failed != 1 {
 		t.Fatalf("状态分布不符: %+v", out.Sessions)
 	}
-	if out.Sessions.Today != 3 { // running + succeeded(2h 前) + waiting_approval（均今日）
+	if out.Sessions.Today != 3 { // running + succeeded + waiting_approval（均今日，种子锚今日中点）
 		t.Fatalf("Today = %d, want 3", out.Sessions.Today)
 	}
 	// 7 日窗口：4 条（窗口外 failed 不计），tokens = 100+50+200+100+400+200+10+5

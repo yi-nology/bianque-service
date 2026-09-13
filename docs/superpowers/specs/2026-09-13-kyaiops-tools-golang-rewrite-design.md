@@ -1,7 +1,7 @@
 # kyaiops-tools Go 重构设计 —— 单二进制 MCP 工具面（bianque 对接优化）
 
 日期：2026-09-13
-状态：待用户评审
+状态：已实施（2026-09-13，SDD 执行记录见 docs/superpowers/plans/2026-09-13-kyaiops-tools-golang-rewrite.md 与 .superpowers ledger）
 涉及仓库：`lacus/kyaiops-tools`（主体）、`bianque`（配置与文档小改）
 
 ## 0. 背景与动机

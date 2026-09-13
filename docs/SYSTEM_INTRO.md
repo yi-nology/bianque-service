@@ -481,7 +481,7 @@ flowchart LR
 ### 3.16 配置与交付
 
 - `-env <name>` 选 `etc/config-<name>.yaml`；validate 启动期强制约束（cluster⇒PG+Redis+secret；auth.enabled⇒jwt_secret）。
-- `experts.dir`（默认 `./experts`）领域包目录：首次启动自动落盘内嵌种子（幂等只补缺不覆盖，只读 FS 落盘失败显式报错），`--init-experts` 强制补缺；`mcp.servers` 挂工具底座（配置层 `enabled` 是硬关，页面运行时只能禁不能启）；`websearch.base_url` 可选接 SearXNG（P5 概念类兜底）。运行时目录 `experts/` 不入库（gitignore）。
+- `experts.dir`（默认 `./experts`）领域包目录：首次启动自动落盘内嵌种子（幂等只补缺不覆盖，只读 FS 落盘失败显式报错），`--init-experts` 强制补缺；`mcp.servers` 挂工具底座（配置层 `enabled` 是硬关，页面运行时只能禁不能启；工具面已由各 server 独立 Python venv 切换为单 Go 二进制 kyaiops-tools——子命令选 server、部署即拷贝，manifest/selfcheck 为治理辅助子命令）；`websearch.base_url` 可选接 SearXNG（P5 概念类兜底）。运行时目录 `experts/` 不入库（gitignore）。
 - 凭证：`credentials.master_key_env`（缺省 `BQ_CREDENTIAL_KEY`；未设则自动生成 `data/credentials.key` 0600；**双副本必须共享同一主密钥**）；`mcp.servers.<name>.credentials: [type:* | type:name]` 声明向该 server 注入哪些凭证（**缺省不注入=安全默认**，类型未声明 boot fail-fast）；换钥 `BQ_CREDENTIAL_KEY_NEW=<新钥> go run ./cmd/cred-rotate -env <env>` 逐行重封后配新钥重启。
 - `make check` = fmt + vet + **race** + cover + **pack-lint**（领域包静态校验，与 reload 同一矩阵）完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque-tools/result"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -23,20 +24,15 @@ func stepExecutable(step string) error {
 
 // shellResult shell_execute 的结构化返回契约（terminal-assistant MCP：
 // 信封 content[0].text 的内层 JSON；兼容直接返回内层形态）。
+// 字段类型取自 bianque-tools/result（契约唯一权威源：bianque-tools/docs/contracts/tool-envelope.md），
+// 键名漂移在编译期暴露；本类型只保留 bianque 侧判定/展示行为。
 // 执行成败以 success/exit_code 为准，不以"工具调用有没有返回文本"为准——
 // 实弹教训：远端不可达时工具仍返回文本（success=false, error=HOST_UNREACHABLE），
 // 不解析就会记成"执行成功"，会话假成功收敛。
 type shellResult struct {
-	Success bool `json:"success"`
-	Data    struct {
-		Stdout   string `json:"stdout"`
-		Stderr   string `json:"stderr"`
-		ExitCode int    `json:"exit_code"`
-	} `json:"data"`
-	Error *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
+	Success bool             `json:"success"`
+	Data    result.ShellData `json:"data"`
+	Error   *result.ErrBody  `json:"error"`
 }
 
 // parseShellResult 解析执行器返回；要求结果带 success 键（对契约形态精确识别），

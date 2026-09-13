@@ -542,7 +542,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
 	bianqueconsole.Register(h, webDist())
-	health.RegisterHealthRoutes(h, health.WithCheckers(health.NamedDBChecker("db", sqlDB)))
+	// 健康检查：db 基础项 + 工具面（mcp-tools：command 模式 server 逐个跑本地 selfcheck，
+	// TTL 缓存；url 模式/disabled 跳过）——工具面坏了在 /health 直接显形，不必等首次诊断调用踩雷。
+	healthCheckers := []*health.Checker{health.NamedDBChecker("db", sqlDB)}
+	if len(cfg.MCP.Servers) > 0 {
+		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
+			mcpclient.SelfcheckHealth(cfg.MCP.Servers, time.Minute, time.Now)))
+	}
+	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
 	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc), Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)

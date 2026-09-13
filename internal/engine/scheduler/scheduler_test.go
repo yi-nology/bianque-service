@@ -871,3 +871,179 @@ func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
 		t.Fatalf("回退排队事件应带 queued 且不带 takeover: %s", ev.Payload)
 	}
 }
+
+// 运行中接管（spec 2026-09-13-interrupt-insert §4）：takeover 注入 → ErrSteered 协作中止
+// → 收尾写环节摘要回 created（不落终态）→ 第二轮消费接管消息、摘要经 dialogueHistory 进 prompt。
+func TestSteerDuringAgentRun(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	var gotPrompt atomic.Value
+	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
+	gm.inner.Reply = func(lastUser string) string {
+		gotPrompt.Store(lastUser)
+		return llm.MockReplyText()
+	}
+	sched := f.newSchedWithModel(t, gm)
+	// svc 须绑定实际编排的 sched——取消注册表按实例隔离，f.sessions 持有的是夹具默认实例。
+	svc := service.NewSessionSvc(f.db, sched, f.gate)
+
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var status string
+	go func() {
+		defer close(done)
+		status, _ = sched.HandleTask(context.Background(), sess, "检查本机内存")
+	}()
+	select {
+	case <-gm.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("编排未进入 LLM 调用")
+	}
+
+	got, degraded, err := svc.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true)
+	if err != nil {
+		t.Fatalf("接管注入应受理: %v", err)
+	}
+	if degraded {
+		t.Fatal("本副本编排中不应降级")
+	}
+	if got.Status != "running" {
+		t.Fatalf("接管受理不改变状态（收尾异步）, got %s", got.Status)
+	}
+	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if row.PendingInput != "改查磁盘 IO" {
+		t.Fatalf("接管消息应覆写 pending_input, got %q", row.PendingInput)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("接管后编排未退出")
+	}
+	if status != "created" {
+		t.Fatalf("被接管轮应回 created, got %q", status)
+	}
+	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if row.Status != "created" {
+		t.Fatalf("会话应回 created 待认领, got %s", row.Status)
+	}
+	if !strings.Contains(row.FinalReport, "已按新指令接管") {
+		t.Fatalf("报告应为接管摘要: %s", row.FinalReport)
+	}
+	var fin model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess.SessionID, "session_finished").
+		Order("id DESC").First(&fin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fin.Payload), `"steered":true`) || !strings.Contains(string(fin.Payload), `"continued":true`) {
+		t.Fatalf("终局事件应带 steered+continued: %s", fin.Payload)
+	}
+
+	// 第二轮（dispatcher 视角）：消费接管消息，摘要进「上一轮系统结论」槽。
+	// 放行模型桩（closed channel 对后续调用直通）——第二轮是全新 ctx 的正常编排。
+	close(gm.release)
+	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	status2, err := sched.HandleTask(context.Background(), row, "改查磁盘 IO")
+	if err != nil || status2 != "succeeded" {
+		t.Fatalf("第二轮应收敛 succeeded: %s %v", status2, err)
+	}
+	p, _ := gotPrompt.Load().(string)
+	if !strings.Contains(p, "已按新指令接管") || !strings.Contains(p, "改查磁盘 IO") {
+		t.Fatalf("第二轮 prompt 应携带接管摘要与新指令, got: %.300s", p)
+	}
+}
+
+// 停止时清空排队列（spec §4 顺手修）：排队后取消，pending_input 不残留（治气泡卡「排队中」）。
+func TestCancelClearsPendingInput(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
+	sched := f.newSchedWithModel(t, gm)
+	svc := service.NewSessionSvc(f.db, sched, f.gate) // 取消注册表按实例隔离，svc 须绑实际编排的 sched
+
+	sess := &model.Session{SessionID: "sess-cancel-clear", CaseID: "cc-1",
+		Entry: "incident", Host: "localhost", Status: "created"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = sched.HandleTask(context.Background(), sess, "对主机做一次安全审计")
+	}()
+	<-gm.entered
+	if _, _, err := svc.InjectInput(context.Background(), sess.SessionID, "排队一句", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Cancel(context.Background(), sess.SessionID, "tester"); err != nil {
+		t.Fatalf("取消应受理: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("取消后编排未退出")
+	}
+	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if row.Status != "cancelled" {
+		t.Fatalf("应落 cancelled 终态, got %s", row.Status)
+	}
+	if row.PendingInput != "" {
+		t.Fatalf("取消应清空排队列, got %q", row.PendingInput)
+	}
+}
+
+// 接管降级（spec §2）：svc 持有的 sched 与实际编排的 sched 是不同实例 → CancelCause 未命中
+// → 不报错、degraded=true；本轮成功收尾的 queuedInput 检查自动续跑（回 created），第二轮消费。
+//（注：收尾自动续跑只做 running→created 迁移不清列，清列发生在下一轮认领时，故第二轮断言消费。）
+func TestSteerDegradedFallsBackToContinue(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
+	runnerSched := f.newSchedWithModel(t, gm) // 实际编排者；f.sessions 内部持有 fixture 默认 sched（空取消注册表）
+
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var status string
+	go func() {
+		defer close(done)
+		status, _ = runnerSched.HandleTask(context.Background(), sess, "检查本机内存")
+	}()
+	select {
+	case <-gm.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("编排未进入 LLM 调用")
+	}
+
+	got, degraded, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true)
+	if err != nil {
+		t.Fatalf("接管注入降级也应受理: %v", err)
+	}
+	if !degraded {
+		t.Fatal("取消句柄在另一实例注册表，应报 degraded=true")
+	}
+	if got.Status != "running" {
+		t.Fatalf("降级受理不改变状态, got %s", got.Status)
+	}
+
+	close(gm.release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("编排未收尾")
+	}
+	if status != "created" {
+		t.Fatalf("成功收尾应自动续跑（回 created）, got %q", status)
+	}
+	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	status2, err := runnerSched.HandleTask(context.Background(), row, "改查磁盘 IO")
+	if err != nil || status2 != "succeeded" {
+		t.Fatalf("降级路径第二轮应收敛 succeeded: %s %v", status2, err)
+	}
+	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if row.PendingInput != "" {
+		t.Fatalf("第二轮认领应消费接管消息, got %q", row.PendingInput)
+	}
+}

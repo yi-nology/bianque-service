@@ -358,6 +358,20 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}
 	if err != nil {
 		switch {
+		case context.Cause(ctx) == ErrSteered:
+			// 接管：不落终态——写环节摘要后回 created，dispatcher 认领即以接管消息开新一轮
+			//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
+			// ctx 已取消，GORM 会直接中止查询。
+			dctx, dcancel := detachedCtx()
+			defer dcancel()
+			_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, steeredReport(dctx, db, sess.SessionID))
+			if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "created"); ok {
+				s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+					map[string]any{"status": "cancelled", "steered": true, "continued": true})
+				return "created", nil
+			}
+			// 迁移零行 = 他路已接手：不再写任何东西。
+			return "", nil
 		case context.Cause(ctx) == ErrUserCancelled:
 			// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 			// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
@@ -378,6 +392,18 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "failed")
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 		return "failed", err
+	}
+	// 成功但已接管：流程产出作废为环节摘要（接管消息才是下一轮主语），回 created 续跑。
+	if context.Cause(ctx) == ErrSteered {
+		dctx, dcancel := detachedCtx()
+		defer dcancel()
+		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, steeredReport(dctx, db, sess.SessionID))
+		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "created"); ok {
+			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+				map[string]any{"status": "cancelled", "steered": true, "continued": true})
+			return "created", nil
+		}
+		return "", nil
 	}
 	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
 	// 语义上已取消，不写成功报告/成功事件（降级内容会覆盖取消报告，succeeded 事件误导审计）。

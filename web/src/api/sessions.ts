@@ -1,5 +1,6 @@
-// 会话端点：列表 / 创建 / 详情 / 注入输入。
+// 会话端点：列表 / 创建 / 详情 / 注入输入 / 取消。
 import type {
+  CancelSessionResult,
   CreateSessionResult,
   InjectInputResult,
   ListSessionsResult,
@@ -25,6 +26,18 @@ export function getSession(sessionID: string): Promise<SessionDetail> {
   return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}`);
 }
 
-export function injectInput(sessionID: string, text: string): Promise<InjectInputResult> {
-  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/input`, { text });
+export function injectInput(
+  sessionID: string,
+  text: string,
+  opts?: { takeover?: boolean },
+): Promise<InjectInputResult> {
+  // takeover=接管注入：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/input`, {
+    text,
+    takeover: opts?.takeover || undefined,
+  });
+}
+
+export function cancelSession(sessionID: string): Promise<CancelSessionResult> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/cancel`, {});
 }

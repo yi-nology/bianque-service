@@ -135,7 +135,16 @@ function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemPr
     case 'user-msg':
       return {
         color: 'blue',
-        children: fadeUp(<UserMessage text={item.text} queued={item.queued} consumed={item.consumed} ev={item.ev} />),
+        children: fadeUp(
+          <UserMessage
+            text={item.text}
+            queued={item.queued}
+            consumed={item.consumed}
+            takeover={item.takeover}
+            dropped={item.dropped}
+            ev={item.ev}
+          />,
+        ),
       };
     case 'notice':
       return {

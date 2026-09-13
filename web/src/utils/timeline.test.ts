@@ -368,3 +368,41 @@ describe('isReportShaped / text 事件去噪', () => {
     expect(obs?.type).toBe('reply');
   });
 });
+
+describe('user-msg 排队气泡状态机（中断/接管）', () => {
+  it('takeover 注入带 takeover 标记；取消终局后排队消息翻 dropped（steered 终局不算）', () => {
+    const queued = ev({ id: 2, type: 'user_input', payload: { text: '补一句', queued: true } });
+    const takeover = ev({ id: 3, type: 'user_input', payload: { text: '改查磁盘', queued: true, takeover: true } });
+    const cancelFin = ev({ id: 4, type: 'session_finished', level: 'warn', payload: { status: 'cancelled' } });
+    const items = buildTimeline(session, [], [ev({ id: 1, type: 'session_created', payload: {} }), queued, cancelFin], {}, null);
+    const msgs = items.filter((i) => i.kind === 'user-msg') as Extract<TimelineItem, { kind: 'user-msg' }>[];
+    expect(msgs[0].dropped).toBe(true);
+    expect(msgs[0].consumed).toBe(false);
+
+    // steered 终局不是「作废」：接管轮其后必开新一轮，消息不算被丢弃。
+    const steeredFin = ev({ id: 4, type: 'session_finished', level: 'info', payload: { status: 'cancelled', steered: true, continued: true } });
+    const items2 = buildTimeline(session, [], [ev({ id: 1, type: 'session_created', payload: {} }), takeover, steeredFin], {}, null);
+    const msgs2 = items2.filter((i) => i.kind === 'user-msg') as Extract<TimelineItem, { kind: 'user-msg' }>[];
+    expect(msgs2[0].takeover).toBe(true);
+    expect(msgs2[0].dropped).toBe(false);
+  });
+
+  it('consumed 优先于 dropped：取消后又有新一轮，排队消息已续跑', () => {
+    const queued = ev({ id: 2, type: 'user_input', payload: { text: '补一句', queued: true } });
+    const items = buildTimeline(
+      session,
+      [],
+      [
+        ev({ id: 1, type: 'session_created', payload: {} }),
+        queued,
+        ev({ id: 3, type: 'session_finished', level: 'warn', payload: { status: 'cancelled' } }),
+        ev({ id: 4, type: 'session_created', payload: {} }),
+      ],
+      {},
+      null,
+    );
+    const msgs = items.filter((i) => i.kind === 'user-msg') as Extract<TimelineItem, { kind: 'user-msg' }>[];
+    expect(msgs[0].consumed).toBe(true);
+    expect(msgs[0].dropped).toBe(false);
+  });
+});

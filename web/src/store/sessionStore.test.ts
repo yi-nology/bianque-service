@@ -204,3 +204,17 @@ describe('sessionStore 等待响应态', () => {
     expect(useSessionStore.getState().awaitingReply).toBe(false);
   });
 });
+
+describe('sessionStore 接管轮终局防闪烁', () => {
+  it('steered 终局不重拉详情（避免 cancelled 闪烁）；普通终局重拉', async () => {
+    reset();
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(detail({ status: 'running' }));
+    const before = vi.mocked(sessionsApi.getSession).mock.calls.length;
+    useSessionStore.getState().applyEvent(ev({ id: 1, type: 'session_finished', payload: { status: 'cancelled', steered: true, continued: true } }));
+    await new Promise((r) => setTimeout(r, 260)); // refetchDetail 200ms 去抖
+    expect(vi.mocked(sessionsApi.getSession).mock.calls.length).toBe(before);
+    useSessionStore.getState().applyEvent(ev({ id: 2, type: 'session_finished', payload: { status: 'cancelled' } }));
+    await new Promise((r) => setTimeout(r, 260));
+    expect(vi.mocked(sessionsApi.getSession).mock.calls.length).toBeGreaterThan(before);
+  });
+});

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler } from './api/client';
-import { injectInput } from './api/sessions';
+import { cancelSession, injectInput } from './api/sessions';
 import { AppHeader } from './components/layout/AppHeader';
 import { SessionList } from './components/layout/SessionList';
 import { AuthModal } from './components/session/AuthModal';
@@ -80,14 +80,18 @@ export default function App() {
   }, [selectSession]);
 
   // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）
-  const submitInput = async (text: string): Promise<boolean> => {
+  const submitInput = async (text: string, takeover = false): Promise<boolean> => {
     if (!selectedId || !text.trim()) return false;
     try {
-      const r = await injectInput(selectedId, text.trim());
+      const r = await injectInput(selectedId, text.trim(), { takeover });
       // 回包 status 是注入后的会话状态：created=终态已重开一轮；running/waiting_approval=运行中排队
       if (r.status === 'created') {
         message.success('已注入，新一轮编排已排入');
         beginAwaitReply(); // 空窗期等待指示（状态翻转后由诊断等待屏接管）
+      } else if (takeover && r.degraded) {
+        message.info('本轮即将结束，消息将在收尾后自动续跑');
+      } else if (takeover) {
+        message.success('已接管，正在停止当前编排并以新指令重启');
       } else {
         message.success('已收到，本轮结束后自动续跑');
       }
@@ -95,6 +99,16 @@ export default function App() {
     } catch (e) {
       message.error(e instanceof Error ? e.message : '注入失败');
       return false;
+    }
+  };
+
+  const stopSession = async (): Promise<void> => {
+    if (!selectedId) return;
+    try {
+      await cancelSession(selectedId);
+      message.success('已停止当前编排');
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '停止失败');
     }
   };
 
@@ -163,7 +177,10 @@ export default function App() {
               </ErrorBoundary>
               <Composer
                 terminal={['succeeded', 'failed', 'timed_out', 'cancelled'].includes(session.status)}
+                running={session.status === 'running'}
                 onSubmit={(t) => void submitInput(t)}
+                onTakeover={(t) => void submitInput(t, true)}
+                onStop={() => void stopSession()}
               />
             </>
           )}

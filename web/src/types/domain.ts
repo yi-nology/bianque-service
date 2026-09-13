@@ -193,6 +193,8 @@ export type TimelineItem =
       text: string;
       queued: boolean; // 运行中注入排队（本轮不消费，收尾自动续跑）
       consumed: boolean; // 排队消息其后已开启新一轮 → 已续跑
+      takeover: boolean; // 接管注入（中断当前轮，立即以本消息开新一轮）
+      dropped: boolean; // 排队消息随取消作废（其后取消终局且无新一轮）
       ev: WireEvent;
     }
   | {

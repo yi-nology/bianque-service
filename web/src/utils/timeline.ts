@@ -326,11 +326,25 @@ export function buildTimeline(
 
       case 'user_input': {
         // 用户消息气泡（多轮对话用户侧显性回显）：queued=运行中注入排队。
-        // queued 且其后出现新一轮 session_created → 排队已被续跑消费，标签翻「已续跑」。
+        // consumed：其后出现新一轮 session_created → 已续跑。
+        // takeover：接管注入（当前轮将以本消息重启，前端即时显示「接管中」）。
+        // dropped：其后出现取消终局（steered 除外——接管轮其后必开新一轮）且无新一轮
+        //   → 随取消作废（治停止后气泡永久卡「排队中」）。
         flushGroup();
         const queued = ev.payload?.queued === true;
+        const takeover = ev.payload?.takeover === true;
         const consumed = queued && sorted.some((e) => e.type === 'session_created' && e.id > ev.id);
-        items.push({ kind: 'user-msg', text: str(ev.payload?.text), queued, consumed, ev });
+        const dropped =
+          queued &&
+          !consumed &&
+          sorted.some(
+            (e) =>
+              e.type === 'session_finished' &&
+              e.payload?.status === 'cancelled' &&
+              e.payload?.steered !== true &&
+              e.id > ev.id,
+          );
+        items.push({ kind: 'user-msg', text: str(ev.payload?.text), queued, consumed, takeover, dropped, ev });
         break;
       }
 

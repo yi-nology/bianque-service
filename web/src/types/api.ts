@@ -76,8 +76,16 @@ export interface CreateSessionResult {
   case_id: string;
 }
 
-// IDL L66-69
+// IDL L75-84
 export interface InjectInputResult {
+  session_id: string;
+  status: string;
+  /** true=取消句柄未命中，接管降级为排队续跑 */
+  degraded: boolean;
+}
+
+// IDL CancelSessionView
+export interface CancelSessionResult {
   session_id: string;
   status: string;
 }

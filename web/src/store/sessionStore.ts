@@ -249,11 +249,15 @@ export const useSessionStore = create<SessionState>((set, get) => {
         }
         case 'step_started':
         case 'step_finished':
+          refetchDetail();
+          break;
         case 'session_finished':
           // needs_review：链路完成但存在失败环节/验证低置信，会话头部标"待人工复核"（后端置位）
-          if (ev.type === 'session_finished' && ev.payload?.needs_review === true) {
+          if (ev.payload?.needs_review === true) {
             set({ needsReview: true });
           }
+          // 接管轮终局：即将回 created 开新一轮（session_created 到达时重拉），不闪 cancelled
+          if (ev.payload?.steered === true) break;
           refetchDetail();
           break;
         default:

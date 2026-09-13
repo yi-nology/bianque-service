@@ -38,13 +38,19 @@ func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
 // （本副本注册表命中才算数）。返回 false = 会话不在本副本执行
 // （cluster 下他副本编排中，或已结束/非运行态）。
 func (s *Scheduler) Cancel(sessionID string) bool {
+	return s.CancelCause(sessionID, ErrUserCancelled)
+}
+
+// CancelCause 以指定原因触发协作取消：ErrUserCancelled=用户停止（落 cancelled 终态）、
+// ErrSteered=运行中接管（写环节摘要后回 created 续跑）。收尾按 Cause 分流（HandleTask 尾段）。
+func (s *Scheduler) CancelCause(sessionID string, cause error) bool {
 	s.mu.Lock()
 	cancel := s.cancels[sessionID]
 	s.mu.Unlock()
 	if cancel == nil {
 		return false
 	}
-	cancel(ErrUserCancelled)
+	cancel(cause)
 	return true
 }
 

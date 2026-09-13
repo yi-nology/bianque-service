@@ -161,6 +161,11 @@ func (s *Scheduler) pubStepFinished(sid, cid string, stepID uint64, agent, statu
 // 停机不落终态，running/waiting_approval 留给恢复循环按搁浅语义收敛）。
 var ErrUserCancelled = errors.New("会话被用户取消")
 
+// ErrSteered 用户运行中注入 takeover（接管）：与 ErrUserCancelled 同走 ctx 协作中止，
+// 但收尾语义不同——不落 cancelled 终态，而是写环节摘要后回 created 立即续跑
+//（spec 2026-09-13-interrupt-insert §4；收尾分流见 HandleTask 尾段两个取消检查点）。
+var ErrSteered = errors.New("会话被用户新输入接管")
+
 // reasoningCap 思考/中间答复的单条落库上限（字符）。此前 2000 常把关键推理链掐掉；
 // 16K 覆盖绝大多数单轮 thinking，控制 bq_event 与 SSE 回放帧体积（spec 2026-09-09 决策 1）。
 const reasoningCap = 16000
@@ -178,6 +183,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	defer cancel(nil)
 
 	db := s.d().DB
+	// 消费待编排输入：输入已由认领查询捕获（dispatcher 的 input := sess.PendingInput），
+	// 先清后迁——若先迁 running 再清，「迁 running→清列」窗口内接管覆写
+	//（SetSessionPendingInput 以 status='running' 为条件）会被清掉。
+	_ = repo.ClearSessionPendingInput(ctx, db, sess.SessionID)
+
 	// 认领迁移：零行 = 已被他路接手（dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
 	// 同一会话可能并发产出两套环节/审批单）或已被取消。未接手者不产出任何环节与事件。
 	started, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "created", "running")
@@ -199,10 +209,6 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}()
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
 		map[string]any{"entry": sess.Entry, "host": sess.Host, "case_id": sess.CaseID})
-
-	// 消费待编排输入：输入已随 input 参数进入本轮，清列后收尾的自动续跑只会对
-	// 「编排期间新注入」的补充生效（多轮排队语义，见 session_svc.InjectInput）。
-	_ = repo.ClearSessionPendingInput(ctx, db, sess.SessionID)
 
 	// 跨轮对话历史（多轮续跑的记忆面）：喂给 LLM 面（路由语义选路 + 专家 prompt）；
 	// 确定性词表匹配仍用原始输入，防历史文本污染硬规则/消歧。

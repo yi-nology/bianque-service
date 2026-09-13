@@ -2758,6 +2758,8 @@ func (p *CreateSessionView) String() string {
 type InjectInputReq struct {
 	SessionID string `thrift:"session_id,1" json:"session_id" path:"session_id"`
 	Text      string `thrift:"text,2,required" form:"text,required" json:"text,required" query:"text,required"`
+	// 接管：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
+	Takeover *bool `thrift:"takeover,3,optional" form:"takeover" json:"takeover,omitempty" query:"takeover"`
 }
 
 func NewInjectInputReq() *InjectInputReq {
@@ -2775,9 +2777,23 @@ func (p *InjectInputReq) GetText() (v string) {
 	return p.Text
 }
 
+var InjectInputReq_Takeover_DEFAULT bool
+
+func (p *InjectInputReq) GetTakeover() (v bool) {
+	if !p.IsSetTakeover() {
+		return InjectInputReq_Takeover_DEFAULT
+	}
+	return *p.Takeover
+}
+
 var fieldIDToName_InjectInputReq = map[int16]string{
 	1: "session_id",
 	2: "text",
+	3: "takeover",
+}
+
+func (p *InjectInputReq) IsSetTakeover() bool {
+	return p.Takeover != nil
 }
 
 func (p *InjectInputReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2814,6 +2830,14 @@ func (p *InjectInputReq) Read(iprot thrift.TProtocol) (err error) {
 					goto ReadFieldError
 				}
 				issetText = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -2874,6 +2898,17 @@ func (p *InjectInputReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Text = _field
 	return nil
 }
+func (p *InjectInputReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Takeover = _field
+	return nil
+}
 
 func (p *InjectInputReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2887,6 +2922,10 @@ func (p *InjectInputReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -2941,6 +2980,25 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
+func (p *InjectInputReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetTakeover() {
+		if err = oprot.WriteFieldBegin("takeover", thrift.BOOL, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.Takeover); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
 func (p *InjectInputReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -2952,6 +3010,8 @@ func (p *InjectInputReq) String() string {
 type InjectInputView struct {
 	SessionID string `thrift:"session_id,1" form:"session_id" json:"session_id" query:"session_id"`
 	Status    string `thrift:"status,2" form:"status" json:"status" query:"status"`
+	// true=取消句柄未命中，接管降级为排队续跑
+	Degraded bool `thrift:"degraded,3" form:"degraded" json:"degraded" query:"degraded"`
 }
 
 func NewInjectInputView() *InjectInputView {
@@ -2969,9 +3029,14 @@ func (p *InjectInputView) GetStatus() (v string) {
 	return p.Status
 }
 
+func (p *InjectInputView) GetDegraded() (v bool) {
+	return p.Degraded
+}
+
 var fieldIDToName_InjectInputView = map[int16]string{
 	1: "session_id",
 	2: "status",
+	3: "degraded",
 }
 
 func (p *InjectInputView) Read(iprot thrift.TProtocol) (err error) {
@@ -3004,6 +3069,14 @@ func (p *InjectInputView) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3060,6 +3133,17 @@ func (p *InjectInputView) ReadField2(iprot thrift.TProtocol) error {
 	p.Status = _field
 	return nil
 }
+func (p *InjectInputView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Degraded = _field
+	return nil
+}
 
 func (p *InjectInputView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3073,6 +3157,10 @@ func (p *InjectInputView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -3125,6 +3213,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *InjectInputView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("degraded", thrift.BOOL, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Degraded); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *InjectInputView) String() string {

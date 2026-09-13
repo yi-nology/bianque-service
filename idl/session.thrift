@@ -75,11 +75,13 @@ struct CreateSessionView {
 struct InjectInputReq {
     1: string session_id          (api.path="session_id")
     2: required string text       (api.json="text")
+    3: optional bool takeover     (api.json="takeover")  // 接管：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
 }
 
 struct InjectInputView {
     1: string session_id          (api.json="session_id")
     2: string status              (api.json="status")
+    3: bool degraded              (api.json="degraded")  // true=取消句柄未命中，接管降级为排队续跑
 }
 
 struct GetSessionEventsReq {

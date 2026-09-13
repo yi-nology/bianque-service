@@ -71,11 +71,15 @@ func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
 
 // PublishUserInput 用户输入事件出口（SessionSvc 创建/注入时调用）：用户侧对话留痕——
 // 时间线可见，且是下一轮跨轮历史（dialogueHistory）的数据源。queued=true 表示运行中
-// 注入排队（本轮不消费，本轮成功收尾后自动续跑）。
-func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued bool) {
+// 注入排队（本轮不消费）；takeover=true 表示接管注入（前端显示「接管中」，当前轮将以
+// 本消息重启——ErrSteered 协作中止，见 HandleTask 收尾）。
+func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, takeover bool) {
 	payload := map[string]any{"text": textutil.TruncEllipsis(text, 2000)}
 	if queued {
 		payload["queued"] = true
+	}
+	if takeover {
+		payload["takeover"] = true
 	}
 	s.pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
 }

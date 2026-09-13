@@ -101,6 +101,17 @@ func ClearSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID string
 		Update("pending_input", "").Error
 }
 
+// SetSessionPendingInput 接管覆写（运行中 takeover 注入）：以 status='running' 为条件的
+// 单列覆写——接管消息是下一轮的 prompt 主语，不能与既有排队文本追加合并；零行 = 会话已
+// 不在 running（终态收敛/他路接手），调用方回退排队路径。被覆写的排队文本不丢——
+// dialogueHistory 读 user_input 事件流，历史上下文仍进下一轮。
+func SetSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ? AND status = ?", sessionID, "running").
+		Update("pending_input", text)
+	return res.RowsAffected > 0, res.Error
+}
+
 // SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。
 // 跨轮澄清衔接：上一轮路由反问的关键词存这里，下一轮输入先按它做确定性分支匹配。
 func SetSessionPendingClarify(ctx context.Context, db *gorm.DB, sessionID, keyword string) error {

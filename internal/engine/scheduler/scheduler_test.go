@@ -522,7 +522,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	}
 
 	// 编排运行中注入：应排队接受（状态不变），而非 409 拒绝。
-	got, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO")
+	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO", false)
 	if err != nil {
 		t.Fatalf("运行中注入应排队而非拒绝: %v", err)
 	}
@@ -592,7 +592,7 @@ func TestInjectTerminalRestartsRound(t *testing.T) {
 		t.Fatalf("首轮应成功: %s %v", status, err)
 	}
 
-	got, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下")
+	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下", false)
 	if err != nil {
 		t.Fatalf("终态注入不应拒绝: %v", err)
 	}
@@ -827,5 +827,47 @@ func TestStepTimeoutForcesFailure(t *testing.T) {
 	}
 	if got := eventPayloadField(t, ev.Payload, "error"); !strings.Contains(got, "超时") {
 		t.Fatalf("超时话术应明确标注: %s", got)
+	}
+}
+
+// 接管注入的非 running 回退（spec 2026-09-13-interrupt-insert §2）：终态/created 收到
+// takeover=true 一律回退现状行为（重启/排队），不报错、不发 takeover 事件。
+func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	ctx := context.Background()
+
+	// 终态（cancelled）：回退终态重启路径——开新一轮。
+	sess := &model.Session{SessionID: "sess-takeover-term", CaseID: "tt-1",
+		Entry: "incident", Host: "localhost", Status: "cancelled", FinalReport: "## 会话已取消"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, degraded, err := f.sessions.InjectInput(ctx, sess.SessionID, "重新查内存", true)
+	if err != nil || degraded {
+		t.Fatalf("终态接管注入应走重启: degraded=%v err=%v", degraded, err)
+	}
+	if got.Status != "created" {
+		t.Fatalf("终态注入应重启 created, got %s", got.Status)
+	}
+
+	// created（待认领）：回退排队路径——状态不变、落 pending_input、事件带 queued 不带 takeover。
+	sess2 := &model.Session{SessionID: "sess-takeover-created", CaseID: "tt-2",
+		Entry: "incident", Host: "localhost", Status: "created"}
+	if err := f.db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, degraded, err := f.sessions.InjectInput(ctx, sess2.SessionID, "补充一句", true); err != nil || degraded {
+		t.Fatalf("created 接管注入应走排队: degraded=%v err=%v", degraded, err)
+	}
+	row, _ := repo.GetSession(ctx, f.db, sess2.SessionID)
+	if row.Status != "created" || !strings.Contains(row.PendingInput, "补充一句") {
+		t.Fatalf("created 应排队: status=%s pending=%q", row.Status, row.PendingInput)
+	}
+	var ev model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess2.SessionID, "user_input").First(&ev).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ev.Payload), `"queued":true`) || strings.Contains(string(ev.Payload), `"takeover":true`) {
+		t.Fatalf("回退排队事件应带 queued 且不带 takeover: %s", ev.Payload)
 	}
 }

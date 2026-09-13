@@ -100,12 +100,12 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
 		return
 	}
-	sess, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text)
+	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover())
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &session.InjectInputView{SessionID: sess.SessionID, Status: sess.Status})
+	mw.SuccessResp(c, &session.InjectInputView{SessionID: sess.SessionID, Status: sess.Status, Degraded: degraded})
 }
 
 // GetSessionEvents SSE：先建实时订阅（补齐"回放查询→订阅"之间的事件窗口），再回放 bq_event

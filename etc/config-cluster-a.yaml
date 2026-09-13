@@ -17,5 +17,5 @@ mcp:
   servers:
     ask-ops:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "ask-ops"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "ask-ops"]
       timeout: 2m

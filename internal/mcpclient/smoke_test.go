@@ -1,6 +1,6 @@
 package mcpclient_test
 
-// 手工冒烟（依赖本机 kyaiops-tools Go 二进制，CI 自动跳过）：
+// 手工冒烟（依赖本机 bianque-tools Go 二进制，CI 自动跳过）：
 //   go test ./internal/mcpclient/ -run TestAskOpsRealSmoke -v
 // 直接驱动 ask-ops MCP 工具（绕过 LLM），验证真实采集链路。
 // 二进制定位：优先 env KYAIOPS_TOOLS_BIN，缺省探测 make cross 产物路径。
@@ -17,20 +17,23 @@ import (
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 )
 
-const defaultKyaiopsBin = "/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64"
+const defaultBianqueToolsBin = "/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64"
 
-func kyaiopsBin(t *testing.T) string {
+func bianqueToolsBin(t *testing.T) string {
 	t.Helper()
-	if bin := os.Getenv("KYAIOPS_TOOLS_BIN"); bin != "" {
+	if bin := os.Getenv("BIANQUE_TOOLS_BIN"); bin != "" {
 		return bin
 	}
-	return defaultKyaiopsBin
+	if bin := os.Getenv("KYAIOPS_TOOLS_BIN"); bin != "" { // 旧名兼容一版
+		return bin
+	}
+	return defaultBianqueToolsBin
 }
 
 func TestAskOpsRealSmoke(t *testing.T) {
-	bin := kyaiopsBin(t)
+	bin := bianqueToolsBin(t)
 	if _, err := os.Stat(bin); err != nil {
-		t.Skip("本机无 kyaiops-tools 二进制（可设 KYAIOPS_TOOLS_BIN），跳过实弹冒烟")
+		t.Skip("本机无 bianque-tools 二进制（可设 BIANQUE_TOOLS_BIN），跳过实弹冒烟")
 	}
 	pool := agentkitmcp.NewPool(agentkitmcp.ServerConfig{
 		Name:    "ask-ops",
@@ -79,9 +82,9 @@ func TestAskOpsRealSmoke(t *testing.T) {
 
 // 安全门实弹：危险命令必须被 terminal-assistant server 端 BLACKLISTED 拦截（不执行）。
 func TestTerminalSafetyGate(t *testing.T) {
-	bin := kyaiopsBin(t)
+	bin := bianqueToolsBin(t)
 	if _, err := os.Stat(bin); err != nil {
-		t.Skip("本机无 kyaiops-tools 二进制（可设 KYAIOPS_TOOLS_BIN），跳过")
+		t.Skip("本机无 bianque-tools 二进制（可设 BIANQUE_TOOLS_BIN），跳过")
 	}
 	pool := agentkitmcp.NewPool(agentkitmcp.ServerConfig{
 		Name:    "terminal-assistant",

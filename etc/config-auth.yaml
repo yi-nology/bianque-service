@@ -15,23 +15,23 @@ mcp:
   servers:
     ask-ops:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "ask-ops"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "ask-ops"]
       timeout: 2m
     security-assistant:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "security-assistant"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "security-assistant"]
       timeout: 2m
     terminal-assistant:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "terminal-assistant"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "terminal-assistant"]
       timeout: 2m
     script-assistant:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "script-assistant"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "script-assistant"]
       timeout: 2m
     knowledge-base:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "knowledge-base"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "knowledge-base"]
       timeout: 1m
       env: [KB_API_KEY, KB_BASE_URL]
 

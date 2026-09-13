@@ -14,25 +14,25 @@ storage:
 
 mcp:
   servers:
-    ask-ops:                # kyaiops-tools 仓库的采集 server（Go 二进制：make cross 产物）
+    ask-ops:                # bianque-tools 仓库的采集 server（Go 二进制：make cross 产物）
       enabled: false
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "ask-ops"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "ask-ops"]
       timeout: 2m
     security-assistant:       # 只读安全采集（12 工具；Go 二进制）
       enabled: false
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "security-assistant"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "security-assistant"]
       timeout: 2m
     terminal-assistant:       # 执行面（shell_execute/service_manager 带 server 端黑名单+确认令牌）
       enabled: false
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "terminal-assistant"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "terminal-assistant"]
       timeout: 2m
     script-assistant:         # 脚本环境信息/只读文件读取（脚本本体由 LLM 生成+内置校验工具）
       enabled: false
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "script-assistant"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "script-assistant"]
       timeout: 2m
     knowledge-base:           # RAGFlow 检索；无 KB_API_KEY 时 health 如实报未配置
       enabled: false
-      command: ["/Users/zhangyi/my_project/lacus/kyaiops-tools/dist/kyaiops-tools-darwin-arm64", "knowledge-base"]
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "knowledge-base"]
       timeout: 1m
       env: [KB_API_KEY, KB_BASE_URL]
 

@@ -49,7 +49,7 @@ term_map:
     vague: false
 ```
 
-- 加载与校验照 `context_from_symptoms` 先例（routing.go 加载+packs.go 校验矩阵）：word 去重、dimension 键规范、clarify.options 非空当且仅当 vague=true、domain 必须是已注册专家（空放行）。
+- 加载与校验照 `context_from_symptoms` 先例（routing.go 加载+packs.go 校验矩阵）：word 去重、dimension 键规范、clarify.options 非空当且仅当 vague=true、domain 必须是已注册专家（空放行）；vague 词条与专家 route_keywords 同词时告警（该词路由会被反问劫持，seed 须改词或去 vague——「卡顿」即此情形，定稿为 vague:false 保留归一注记）。
 - 维度键全集 = term_map 内出现过的 dimension 去重——LLM 槽位的合法菜单与 `routerSlotSpecs` 描述由它动态生成，不另维护一份清单。
 - 起始 seed 词条覆盖高频口语：负载/卡顿/卡/慢/磁盘满/内存泄漏/内存爆/网络断/丢包/CPU 飙高/进程僵死/服务挂了/日志报错 等（实现时按 ask-ops/fault-diagnosis 现有 symptoms 对齐，避免与路由词表打架）。
 
@@ -84,7 +84,7 @@ normalizeInput(lower 输入, termMap) -> []TermHit{word, entry}
 
 **标准化反问**（新触发源，Decision 构造处 intent.go:763 附近）：
 
-- 触发条件全部满足：①命中的词条 `vague: true`；②本轮路由走向 `TargetFault` 或 WantPlan=true（巡检/查询不问——全量扫本身就是答案）；③Refined 为空（已细分过不重复问）；④本会话本轮无其他 clarify。
+- 触发条件全部满足：①命中的词条 `vague: true`；②本轮路由走向 `TargetFault` 或 WantPlan=true（巡检/查询不问——全量扫本身就是答案）；③Refined 为空（已细分过不重复问）；④本会话本轮无其他 clarify；⑤**输入未命中任何 route_keywords（显式指令守卫）**——用户点名了某工作流/域（如「执行例行巡检并输出负载结论」的「巡检」）时，模糊词是产出对象而非求助症状，反问会对抗明确指令（实弹回归：e2e A29/A35 曾被劫持，A40-A45 批次同此输入）。
 - 触发动作：走现有 clarify 出口（问题+选项落事件与 pending_clarify），问题/选项来自 term_map 模板；选项词=子维度词，用户回答含选项词 → 下一轮 term_map 自然命中细分词，Refined 由 §4② 的 LLM 或词表直填，反问不重复触发。
 - 序数指代/快捷应答/跨重启持久/换话题清挂起：全部复用现有机制。pending_clarify 若现为纯文本存储，序列化加 `type: term_refine` 标记（兼容旧值：无 type 按 disambiguation 处理）；序数命中时把选项词注入 Refined。
 - 逃生选项 fallback 不写入 options 序数表之外的任何状态——用户选它 = 本轮照常全量执行。

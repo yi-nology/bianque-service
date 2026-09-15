@@ -62,26 +62,26 @@ type ModelPricing struct {
 
 // Deps 调度器依赖。
 type Deps struct {
-	DB            *gorm.DB
-	Reg           *agents.Registry
-	Guard         *dispatch.Guard
-	Runner        *runner.Runner
-	Bus           *eventbus.Bus
-	Intent        *IntentRouter
-	Gate          ApprovalGate
-	PolicyGate    *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
-	Pool          *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
-	Search        search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
-	Log           Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
-	InstanceID    string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
-	Plug          *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
-	Chains        map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
-	MCPDisabled   map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
-	Pricing       map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
-	IntentModel   string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
-	StepTimeout   time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
-	SessionTimeout time.Duration              // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
-	AnalyzerFirst bool                        // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
+	DB             *gorm.DB
+	Reg            *agents.Registry
+	Guard          *dispatch.Guard
+	Runner         *runner.Runner
+	Bus            *eventbus.Bus
+	Intent         *IntentRouter
+	Gate           ApprovalGate
+	PolicyGate     *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
+	Pool           *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Search         search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Log            Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID     string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
+	Plug           *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
+	Chains         map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled    map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
+	Pricing        map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
+	IntentModel    string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	StepTimeout    time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
+	SessionTimeout time.Duration               // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
+	AnalyzerFirst  bool                        // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
 	// 身份守卫策略（spec 2026-09-15-tool-identity-otel-guard-design；conf identity_guard 平铺）：
 	// 守卫开关本身在 runner 装配侧（WithGuardEnabled）；调度器只持分级策略——
 	// checksum 违规是否升级整环中断（true=abort_step，false=fail_call 只拒本次调用）。
@@ -211,7 +211,7 @@ var ErrSteered = errors.New("会话被用户新输入接管")
 
 // ErrSessionDeadline 会话级墙钟超时（scheduler.session_timeout，0=关闭）的原因值：
 // WithTimeoutCause 携带，收尾段与 ErrUserCancelled/进程停机三分——超时落 timed_out 终态
-//（FR-12 对自动化可见；notifier/automation_svc 既有 timed_out 分支直接复用），
+// （FR-12 对自动化可见；notifier/automation_svc 既有 timed_out 分支直接复用），
 // 进程停机仍不落终态留给恢复循环。等待审批同样计入：生产配置须 ≥ 审批 TTL。
 var ErrSessionDeadline = errors.New("会话超过会话级时限")
 
@@ -634,7 +634,14 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 		report = protocol.Render(final) + "\n\n---\n\n> 会话超过会话级时限被强制收敛：以上为超时前已完成的环节产物，结果存疑，请人工复核。"
 	}
 	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, report)
+	// 迁移起点双状态：超时可能打在编排段（running），也可能打在等待审批段
+	//（waiting_approval——session_timeout 误配为小于审批 TTL 时）；后者不迁移会搁浅到
+	// 审批过期后再由恢复循环收敛。悬空的 pending 审批单无害：会话终态后无人核销 token，
+	// 命令不会执行，审批单按自身 TTL 过期。
 	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "timed_out")
+	if !ok && ferr == nil {
+		ok, ferr = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "timed_out")
+	}
 	if ferr != nil {
 		s.logf("error", "超时收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}

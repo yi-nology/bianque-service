@@ -478,7 +478,7 @@ func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, s
 // needs_review（结果存疑待复核）时经 hook 推送；succeeded/cancelled（用户主动）与
 // 手工会话一律静默。由 main 的 bus 订阅者在 session_finished 时调用（进程内单点，
 // 多副本各管各的编排）。注意：失败路径的 payload 只有 {"error":...} 不带 status
-//（recovery/审批过期收敛同形），故 payload 缺 status 时回读会话行取权威终态。
+// （recovery/审批过期收敛同形），故 payload 缺 status 时回读会话行取权威终态。
 // 实时通路建在有损总线上（progress.Bus 慢订阅丢帧是声明语义）——丢帧由
 // SweepUnnotifiedOutcomes 周期补推，幂等锚点是 bq_session.outcome_notified_at。
 func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID string, payload map[string]any) {

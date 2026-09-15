@@ -27,7 +27,9 @@ func (m *flakyModel) Generate(_ context.Context, _ []*schema.Message, _ ...einom
 func (m *flakyModel) Stream(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
 	return nil, errors.New("stream unsupported in stub")
 }
-func (m *flakyModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) { return m, nil }
+func (m *flakyModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return m, nil
+}
 
 // 连续失败达阈值开熔断；冷却期内 fail-fast（不再打底层）；冷却期满半开探测成功闭合。
 func TestBreakerModelTripAndRecover(t *testing.T) {

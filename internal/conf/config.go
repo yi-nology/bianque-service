@@ -137,7 +137,7 @@ type Config struct {
 		// 探测，成功闭合、失败重开。enable 缺省开；fallback 未配置时不装配（无备可切，
 		// fail-fast 只会让抖动更快变成硬失败）。
 		Breaker struct {
-			Enable   *bool    `yaml:"enable"` // 三态：nil=缺省开
+			Enable   *bool    `yaml:"enable"`   // 三态：nil=缺省开
 			Trip     int      `yaml:"trip"`     // 连续失败阈值（默认 3）
 			Cooldown Duration `yaml:"cooldown"` // 冷却期（默认 2m）
 		} `yaml:"breaker"`
@@ -147,13 +147,13 @@ type Config struct {
 	} `yaml:"llm"`
 
 	Approval struct {
-		Timeout   Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
-		Secret    string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
+		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
+		Secret  string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
 		// RequireSeparateApprover 审批人≠提审人强制分离（默认关）：开启后 approve 类决策的
 		// operator 不得等于提审人（会话创建者），防止同一身份自提自批高危变更；reject 恒允许。
 		// 提审人来自会话创建者（Creator 顺流 Approval.CreatedBy）；鉴权关闭期无身份不生效。
 		RequireSeparateApprover bool `yaml:"require_separate_approver"`
-		FastTrack struct {
+		FastTrack               struct {
 			Enabled bool     `yaml:"enabled"`  // 快速通道（WP-N2）：低风险短超时档；默认关（保持 Phase② 语义）
 			Timeout Duration `yaml:"timeout"`  // 快速档超时（默认 5m）；超时仍 deny by default
 			MaxRisk int      `yaml:"max_risk"` // 走快速档的最高风险等级（默认 1=仅 LOW）

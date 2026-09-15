@@ -27,13 +27,13 @@ func TestSessionDeadlineTimedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	sched := scheduler.New(scheduler.Deps{
-		DB:     f.db,
-		Reg:    reg,
-		Guard:  dispatch.NewGuard(reg, 5),
-		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
-		Bus:    f.bus,
-		Intent: mustIntent(t, reg),
-		Gate:   f.gate,
+		DB:             f.db,
+		Reg:            reg,
+		Guard:          dispatch.NewGuard(reg, 5),
+		Runner:         runner.NewRunner(reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
+		Bus:            f.bus,
+		Intent:         mustIntent(t, reg),
+		Gate:           f.gate,
 		SessionTimeout: 100 * time.Millisecond,
 	})
 
@@ -81,13 +81,13 @@ func TestSessionDeadlineBeatsQueuedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	sched := scheduler.New(scheduler.Deps{
-		DB:     f.db,
-		Reg:    reg,
-		Guard:  dispatch.NewGuard(reg, 5),
-		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
-		Bus:    eventbus.New(),
-		Intent: mustIntent(t, reg),
-		Gate:   f.gate,
+		DB:             f.db,
+		Reg:            reg,
+		Guard:          dispatch.NewGuard(reg, 5),
+		Runner:         runner.NewRunner(reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
+		Bus:            eventbus.New(),
+		Intent:         mustIntent(t, reg),
+		Gate:           f.gate,
 		SessionTimeout: 100 * time.Millisecond,
 	})
 

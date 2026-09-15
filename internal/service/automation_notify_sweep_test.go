@@ -31,7 +31,7 @@ func TestSweepUnnotifiedOutcomes(t *testing.T) {
 	link := func(sessionID string) {
 		linkSeq++
 		if err := f.db.Create(&model.AutomationRun{AutomationID: a.ID,
-			FireTS: time.Now().Add(time.Duration(linkSeq)*time.Minute).Unix(),
+			FireTS: time.Now().Add(time.Duration(linkSeq) * time.Minute).Unix(),
 			Status: "created", SessionID: sessionID}).Error; err != nil {
 			t.Fatal(err)
 		}

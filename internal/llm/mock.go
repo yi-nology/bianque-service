@@ -80,13 +80,16 @@ func NewMockChatModel() *MockChatModel {
 // mockDelayMs mock 响应延时（BQ_LLM_MOCK_DELAY_MS 毫秒，缺省 0）：热身后 mock 轮次仅
 // 数百毫秒，e2e 的「运行中接管/停止」需要一个可稳定捕捉的 running 窗口——本延时只拉长
 // mock 响应，不改变任何语义；真实模式不经过本文件。
-var mockDelayMs = sync.OnceValue(func() time.Duration {
+// 每次调用直读环境变量，不缓存：测试进程内各测试 t.Setenv 不同值，Once 缓存会让先跑的
+// 测试把延时钉死（实弹：A3 先跑缓存 0，后续 deadline 测试的 2s 夹具整体失效）。getenv
+// 纳秒级，mock 路径无热路径可言。
+func mockDelayMs() time.Duration {
 	ms, _ := strconv.Atoi(os.Getenv("BQ_LLM_MOCK_DELAY_MS"))
 	if ms <= 0 {
 		return 0
 	}
 	return time.Duration(ms) * time.Millisecond
-})
+}
 
 // waitMockDelay 可中断延时：编排 ctx 取消（用户停止/接管）时立即返回，不拖收敛。
 func waitMockDelay(ctx context.Context) error {

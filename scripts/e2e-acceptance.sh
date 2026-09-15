@@ -909,15 +909,23 @@ for a in d['automations']:
 [ "${RC:-0}" -ge 2 ] && pass "A28 到点自动触发（8s 内 ${RC} 拍）" || fail "A28 应≥2拍: $RC"
 RUNS=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$AID" | python3 -c "import sys,json;rs=json.load(sys.stdin)['data']['runs'];print(sum(1 for r in rs if r['status']=='created'))" 2>/dev/null)
 [ "$RUNS" = "$RC" ] && pass "A28 运行历史 created 行数一致" || fail "A28 runs 异常: ${RUNS} vs ${RC}"
-# 停用 → 已挂任务到点自愈丢弃（10s ≈ 3 拍零新增）
+# 停用 → 到点自愈丢弃。断言「停用生效后静止」而非「绝对零新增」：停用 API 落地前的
+# 在途拍是合法行为（锚点校验只挡改期不挡停用窗口），逐字节等值比对会间歇性假失败。
+# 流程：停用 → 等 3s 让在途拍落地 → 读基线 → 静置 8s（≈2.6 拍）→ 比对静止。
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/enabled" -d '{"automation_id":"'$AID'","enabled":false}' > /dev/null
-sleep 10
+sleep 3
+RC2A=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+for a in d['automations']:
+    if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
+sleep 8
 RC2=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
 for a in d['automations']:
     if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
-[ "$RC2" = "$RC" ] && pass "A28 停用后到点自愈丢弃" || fail "A28 停用后仍触发: ${RC}→${RC2}"
+[ "$RC2" = "$RC2A" ] && pass "A28 停用后到点自愈丢弃（静止 ${RC}→${RC2A}→${RC2}）" || fail "A28 停用后仍触发: ${RC2A}→${RC2}"
 # 立即执行：手动拍建会话、不消耗排期
 TR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'$AID'"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
 [ -n "$TR" ] && pass "A28 立即执行建会话" || fail "A28 触发失败"
@@ -1490,6 +1498,9 @@ A62_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A62_SID' AND type='verdict_judged'" | grep -q '"flow":"patrol"' \
   && pass "A62 patrol 流合议留痕" || fail "A62 缺 patrol 合议留痕"
 [ "$(events "$A62_SID" "type='approval_requested'")" = "0" ] && pass "A62 零审批单（低置信夹具无执行建议）" || fail "A62 不应产生审批单"
+# 泄漏回收：SPECIALIST_LOW 是 shell export 继承的夹具（start_bianque 首参仅收单 env），
+# A62 后不再有消费者——不 unset 会泄给未来追加的段落（MOCK_PLAN 泄漏事故同型）。
+unset BQ_MOCK_SPECIALIST_LOW
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

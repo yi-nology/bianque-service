@@ -26,14 +26,14 @@ type Session struct {
 	// Creator 会话创建者身份（operator JWT sub / "automation:<id>" / "alerts:webhook"）；
 	// 空 = 鉴权关闭期无身份。审批分离（approval.require_separate_approver）据此比对提审人
 	// 与决策人，提审链路 Gate.Submit → Approval.CreatedBy 顺流而下。
-	Creator string `gorm:"size:64" json:"creator,omitempty"`
-	Entry        string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
-	Host         string `json:"host,omitempty"`
-	Status       string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
-	CurrentStep  string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
-	Title        string `json:"title,omitempty"`
-	FinalReport  string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
-	TraceID      string `json:"trace_id,omitempty"`
+	Creator     string `gorm:"size:64" json:"creator,omitempty"`
+	Entry       string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
+	Host        string `json:"host,omitempty"`
+	Status      string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
+	CurrentStep string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
+	Title       string `json:"title,omitempty"`
+	FinalReport string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	TraceID     string `json:"trace_id,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
 	// 空 = confirm。创建后不可变更（一期不做运行中切换，防悬空审批竞态）。
@@ -92,11 +92,11 @@ type Approval struct {
 	DecidedBy         string          `json:"decided_by,omitempty"`
 	// CreatedBy 提审人（会话 Creator 顺流而下；审批分离开启时决策人不得与之相同——
 	// reject 恒允许，deny 方向不受分离约束）。空 = 创建期无身份（鉴权关闭），分离不生效。
-	CreatedBy         string          `gorm:"size:64" json:"created_by,omitempty"`
-	DecisionNote      string          `json:"decision_note,omitempty"`
-	ExpiresAt         time.Time       `json:"expires_at,omitempty"`
-	DecidedAt         *time.Time      `json:"decided_at,omitempty"`
-	CreatedAt         time.Time       `json:"created_at,omitempty"`
+	CreatedBy    string     `gorm:"size:64" json:"created_by,omitempty"`
+	DecisionNote string     `json:"decision_note,omitempty"`
+	ExpiresAt    time.Time  `json:"expires_at,omitempty"`
+	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at,omitempty"`
 }
 
 // Event 事件审计（append-only，禁止 UPDATE；SSE 与审计共同事件源）。表 bq_event。

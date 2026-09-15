@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	clarify "git.enjoye.top/enjoydream/agentkit/clarify"
 )
 
 // PackAPIVersion 当前平台领域包契约版本（agent.yaml/pack.yaml 的 api_version 门）。
@@ -27,6 +29,11 @@ const DefaultMaxDepth = 5
 // HardRuleTarget 硬规则（处置/执行意图，intent.go 代码级治理铁律）固定引用的治理链入口
 // ——引用闭包锁定的锚点之一（spec §2.1）。
 const HardRuleTarget = "workflow/fault-diagnosis"
+
+// JudgeWorkflowSlug 结论合议链 slug（spec 2026-09-15-verdict-judge-design）：包链顶装载期
+// 自动授予的派发边目标。agents 包内局部常量——与 scheduler 的 JudgeSlug 同字面量，
+// 但 agents 不得 import scheduler（反向依赖）。
+const JudgeWorkflowSlug = "workflow/verdict-judge"
 
 // platformChainEssentials 平台执行/审批链必需成员（scheduler 代码硬编码直派，spec §2.1）：
 // 禁用即断链（风险评估/方案/执行器）或执行无验证（post-verify fail-open）——治理铁律的
@@ -107,16 +114,17 @@ type PackManifest struct {
 
 // PackMeta 包元数据（名册 API 与 reload 反馈用）。
 type PackMeta struct {
-	Name                string        `json:"name"`
-	Dir                 string        `json:"dir"`
-	Description         string        `json:"description"`
-	Version             string        `json:"version,omitempty"`
-	APIVersion          int           `json:"api_version"`
-	Experts             []string      `json:"experts"`
-	DependsOn           *PackDepends  `json:"depends_on,omitempty"` // Phase D：环境前提（service 层校验用 + 展示）
-	Provides            *PackProvides `json:"provides,omitempty"`
-	RequiresCredentials []string      `json:"requires_credentials,omitempty"` // 凭证类型前提（警告级）
-	Changelog           string        `json:"changelog,omitempty"`
+	Name                string              `json:"name"`
+	Dir                 string              `json:"dir"`
+	Description         string              `json:"description,omitempty"`
+	Version             string              `json:"version,omitempty"`
+	APIVersion          int                 `json:"api_version"`
+	Experts             []string            `json:"experts"`
+	DependsOn           *PackDepends        `json:"depends_on,omitempty"` // Phase D：环境前提（service 层校验用 + 展示）
+	Provides            *PackProvides       `json:"provides,omitempty"`
+	RequiresCredentials []string            `json:"requires_credentials,omitempty"` // 凭证类型前提（警告级）
+	Changelog           string              `json:"changelog,omitempty"`
+	AnalyzerMap         map[string][]string `json:"analyzers,omitempty"` // A1 确定性巡检：域 slug → 检查器组（analyzers.yaml）
 }
 
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建注册表+路由表（fail-fast）。
@@ -217,6 +225,13 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	}
 	reg.assets = fsys
 	reg.packOf = packOf
+	// A1 确定性巡检映射收集：域 slug → 检查器组（各包 analyzers.yaml 经 meta 汇出）。
+	reg.analyzers = make(map[string][]string)
+	for i := range metas {
+		for slug, gs := range metas[i].AnalyzerMap {
+			reg.analyzers[slug] = gs
+		}
+	}
 
 	// 技能引用解析（spec 技能解耦 + 完整版 Phase A）：def.SkillRefs 引用的技能必须存在于
 	// 包内/_shared 技能库；跨包引用合法（全局唯一名字空间）。optional 技能缺失 → 警告 +
@@ -271,6 +286,11 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	// 由 MaxDepth 闸门在运行时兜底。
 	autoGrantPrimary(reg, entries)
 
+	// 包链顶自动授予合议派发边（spec 2026-09-15-verdict-judge-design §7）：chains 此时已
+	// 填充完毕、注册表已建——链顶 slug 追加对 verdict-judge 的边，Task 9 runPackChain
+	// 合议接线依赖此边过 Guard。
+	autoGrantVerdictJudge(reg, chains, &warns)
+
 	// 引用闭包锁 + 平台执行链必需校验（spec §2.1）：消歧 target 不闭锁——闸门 2 对被禁
 	// 分支跳过落 "*" 兜底已自洽（禁用=接受兜底语义，trace 留痕可查）；锁死它们会让
 	// 「巡检 5 域禁 2 域」落空。
@@ -283,8 +303,13 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
+	// 输入标准化词表（_shared/term_map.yaml，可选）：口语→标准症状术语，缺文件=零归一。
+	termMap, err := loadTermMap(fsys)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
 
-	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries, HardRules: hardRules}
+	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries, HardRules: hardRules, TermMap: termMap}
 	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, &warns)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
@@ -314,6 +339,13 @@ func loadHardRules(fsys fs.FS) ([]HardRule, error) {
 		return nil, fmt.Errorf("_shared/hard_rules.yaml 解析: %w", err)
 	}
 	return doc.HardRules, nil
+}
+
+// loadTermMap 读取 _shared/term_map.yaml（输入标准化词表外置面）。加载内核已沉淀
+// agentkit/clarify（v0.9.7：缺文件=零词表零行为；存在但解析失败即报错，fail-fast
+// 拒绝半份归一词表静默上线），此处只固化路径约定。
+func loadTermMap(fsys fs.FS) ([]TermEntry, error) {
+	return clarify.LoadVocab(fsys, path.Join("_shared", "term_map.yaml"))
 }
 
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
@@ -361,6 +393,48 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			return nil, fmt.Errorf("chain slug 跨包重复: %s", chain.Slug)
 		}
 		(*chains)[chain.Slug] = chain
+	}
+
+	// analyzers.yaml 可选（A1 确定性巡检，spec 2026-09-14-aiops-uplift-design §1）：
+	// 包声明 域 slug → 检查器组映射。缺失=零映射（patrolFlow 回落存量全量路径）；
+	// 存在但解析失败/空壳即报错（fail-fast，拒绝半份映射静默上线）。组键合法性由
+	// sysprobe 工具在调用时报错兜底（平台不耦合工具面组清单）。
+	packAnalyzerMap := map[string][]string{}
+	if raw, err := fs.ReadFile(fsys, path.Join(pack, "analyzers.yaml")); err == nil {
+		var doc struct {
+			Analyzers []struct {
+				Slug   string   `yaml:"slug"`
+				Groups []string `yaml:"groups"`
+			} `yaml:"analyzers"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			return nil, fmt.Errorf("analyzers.yaml 解析: %w", err)
+		}
+		if len(doc.Analyzers) == 0 {
+			return nil, fmt.Errorf("analyzers.yaml 存在但为空（删除文件=零映射，不留空壳）")
+		}
+		for _, e := range doc.Analyzers {
+			if e.Slug == "" {
+				return nil, fmt.Errorf("analyzers.yaml 条目缺 slug")
+			}
+			if _, dup := packAnalyzerMap[e.Slug]; dup {
+				return nil, fmt.Errorf("analyzers.yaml slug 重复: %s", e.Slug)
+			}
+			gs := make([]string, 0, len(e.Groups))
+			seen := map[string]bool{}
+			for _, g := range e.Groups {
+				g = strings.TrimSpace(g)
+				if g == "" || seen[g] {
+					continue
+				}
+				seen[g] = true
+				gs = append(gs, g)
+			}
+			if len(gs) == 0 {
+				return nil, fmt.Errorf("analyzers.yaml 条目 %s 无有效 groups", e.Slug)
+			}
+			packAnalyzerMap[e.Slug] = gs
+		}
 	}
 
 	subDirs, err := fs.ReadDir(fsys, pack)
@@ -434,6 +508,16 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		}
 	}
 
+	// analyzers.yaml 引用校验：映射只能指向本包专家（跨包映射在包边界上必然失配）。
+	for slug := range packAnalyzerMap {
+		if packOf[slug] != pack {
+			return nil, fmt.Errorf("analyzers.yaml 引用非本包专家: %s", slug)
+		}
+	}
+	if len(packAnalyzerMap) > 0 {
+		meta.AnalyzerMap = packAnalyzerMap
+	}
+
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "disambiguation.yaml")); err == nil {
 		var dd struct {
 			Disambiguation []DisambigRule `yaml:"disambiguation"`
@@ -466,8 +550,9 @@ func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwF
 		if info.IsDir() || !strings.HasSuffix(info.Name(), ".yaml") {
 			continue // agents.yaml（组枚举）与 hard_rules.yaml（治理硬规则）单独装载
 		}
-		if info.Name() == "agents.yaml" || info.Name() == "hard_rules.yaml" {
-			continue
+		if info.Name() == "agents.yaml" || info.Name() == "hard_rules.yaml" || info.Name() == "operation_policy.yaml" ||
+			info.Name() == "term_map.yaml" {
+			continue // agents.yaml（组枚举）/ hard_rules.yaml（治理硬规则）/ operation_policy.yaml（审计门策略）/ term_map.yaml（归一词表）单独装载
 		}
 		raw, err := fs.ReadFile(fsys, path.Join("_shared", info.Name()))
 		if err != nil {
@@ -533,6 +618,26 @@ func autoGrantPrimary(reg *Registry, entries []*RouteEntry) {
 			}
 		}
 		return
+	}
+}
+
+// autoGrantVerdictJudge 结论合议链顶授权（spec 2026-09-15-verdict-judge-design §7）：
+// 包链顶 slug 装载期自动获得对 verdict-judge 的派发边，包作者无感、包拓扑零改动
+// （沿 autoGrantPrimary「注册即授权」先例）。边只是许可，是否调用由 conf
+// verdict_judge.flows 门控；合议未注册（裁剪包）时静默跳过。
+func autoGrantVerdictJudge(reg *Registry, chains map[string]*ChainDef, warns *[]string) {
+	if _, ok := reg.Get(JudgeWorkflowSlug); !ok {
+		return
+	}
+	for slug := range chains {
+		top, ok := reg.Get(slug)
+		if !ok {
+			continue
+		}
+		if !slices.Contains(top.DispatchAllow, JudgeWorkflowSlug) {
+			top.DispatchAllow = append(top.DispatchAllow, JudgeWorkflowSlug)
+			*warns = append(*warns, fmt.Sprintf("包链顶 %s 自动授予合议派发边（verdict-judge）", slug))
+		}
 	}
 }
 

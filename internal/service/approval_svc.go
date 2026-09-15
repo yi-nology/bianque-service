@@ -36,6 +36,10 @@ type ApprovalSvc struct {
 	mu      sync.Mutex
 	waiters map[string][]chan struct{} // 决策唤醒
 	timers  map[string]*time.Timer     // 超时撤销任务（决策后 Stop，不再空转到期）
+
+	// requireSeparate 审批人≠提审人强制分离（approval.require_separate_approver，默认关）：
+	// 开启后 approve 决策的 operator 不得等于提审人（会话创建者）；reject 恒允许。
+	requireSeparate bool
 }
 
 // fastTrack 快速通道（WP-N1）：风险 ≤ maxRisk 的审批单改走短超时档。
@@ -47,6 +51,10 @@ type fastTrack struct {
 
 // l4Phrase L4 双确认短语格式（签名校验语义）：确认执行 <request_type>。
 func l4Phrase(requestType string) string { return "确认执行 " + requestType }
+
+// SetRequireSeparateApprover 注入审批人≠提审人开关（conf approval.require_separate_approver；
+// setter 而非构造参数——NewApprovalSvc 已有多处装配/测试调用点）。
+func (s *ApprovalSvc) SetRequireSeparateApprover(v bool) { s.requireSeparate = v }
 
 // NewApprovalSvc 构造。
 func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secret string) *ApprovalSvc {
@@ -153,6 +161,7 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 		Status:    "pending",
 		ExpiresAt: now.Add(timeout),
 		CreatedAt: now,
+		CreatedBy: sess.Creator, // 提审人（审批分离比对基准；空=鉴权关闭期无身份，分离不生效）
 	}
 	if err := repo.CreateApproval(ctx, s.db, a); err != nil {
 		return "", err
@@ -186,6 +195,12 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	a, err := repo.GetApproval(ctx, s.db, approvalID)
 	if err != nil {
 		return false, err
+	}
+	// 审批人≠提审人分离（require_separate_approver）：只约束 approve 方向——提审人自己
+	// 批准自己的高危变更正是要堵的洞；reject 是 deny 方向恒允许。提审人无身份（鉴权
+	// 关闭期 CreatedBy 空）或决策者匿名时不生效。
+	if decision == "approved" && s.requireSeparate && a.CreatedBy != "" && by == a.CreatedBy {
+		return false, ekiterrors.NewForbiddenError("审批分离：提审人（" + a.CreatedBy + "）不得批准自己的方案，请由其他操作者决策")
 	}
 	// deny by default 红线：过期单不得批准——超时撤销定时器重启即丢、Sweep 周期有窗口，
 	// 期间 pending 行仍在，若放行 approve 就是"策略上应被超时拒绝的变更照常执行"。
@@ -229,6 +244,44 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "info",
 			map[string]any{"approval_id": approvalID, "status": decision, "by": by})
 		s.notifier.ApprovalDecided(a, decision, by) // N-1：决策结果推送
+	}
+	s.notify(approvalID)
+	return true, nil
+}
+
+// DecideSystem 操作审计门的策略代批（spec 2026-09-14-policy-modes-audit-gate-design §5
+// 插点一）：auto/full 模式矩阵放行的审批单由策略决策而非人——审批单/事件/token 与人工
+// 决策同一语义，仅 decided_by=system_policy（审计完整性零降级）。L4 永不代批（矩阵阈值
+// 上限 3，此处防御性再拦一道）；过期单不得批准（与 Decide 同一 deny-by-default 红线）。
+func (s *ApprovalSvc) DecideSystem(ctx context.Context, approvalID, decision, reason string) (bool, error) {
+	if decision != "approved" && decision != "rejected" {
+		return false, ekiterrors.NewBadRequestError(fmt.Sprintf("decision 非法: %q（approved|rejected）", decision))
+	}
+	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	if err != nil {
+		return false, err
+	}
+	if a.RiskLevel >= 4 {
+		return false, ekiterrors.NewConflictError("L4 高危变更不允许策略代批（须人工双确认）")
+	}
+	if decision == "approved" && !a.ExpiresAt.After(time.Now()) {
+		s.expireOne(ctx, approvalID)
+		return false, ekiterrors.NewConflictError("审批单已超时过期（deny by default），不可代批")
+	}
+	token, tokenHash := "", ""
+	if decision == "approved" {
+		token = s.signToken(a)
+		tokenHash = sha256Hex(token)
+	}
+	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, "system_policy", "策略代批: "+reason, tokenHash)
+	if err != nil || !ok {
+		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 调用方回退人工审批路径
+	}
+	s.stopTimer(approvalID)
+	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
+		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "info",
+			map[string]any{"approval_id": approvalID, "status": decision, "by": "system_policy", "policy_reason": reason})
+		s.notifier.ApprovalDecided(a, decision, "system_policy")
 	}
 	s.notify(approvalID)
 	return true, nil
@@ -289,7 +342,7 @@ func (s *ApprovalSvc) ConsumeToken(ctx context.Context, approvalID, token string
 	if err != nil {
 		return false, err
 	}
-	if a.Status != "approved" || token != s.signToken(a) {
+	if a.Status != "approved" || !hmac.Equal([]byte(token), []byte(s.signToken(a))) {
 		return false, nil
 	}
 	return repo.ConsumeToken(ctx, s.db, approvalID, sha256Hex(token))

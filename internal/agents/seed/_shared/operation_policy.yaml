@@ -1,0 +1,16 @@
+# 操作审计门策略基座（spec docs/superpowers/specs/2026-09-14-policy-modes-audit-gate-design.md）
+# 本文件是内置基座（internal/agents/seed/_shared/，入库）；部署侧调优副本在 experts/_shared/（不入库，
+# 首启由 seed 落盘，只补缺不覆盖）。阈值加载时 clamp 到基座——外置副本只能调低不能调高
+#（调高=扩权，须改本基座走评审）。
+operation_policy:
+  auto_max_risk: 2   # auto 模式系统代批的最高风险等级（L1/L2 自动，L3+ 升人审）
+  full_max_risk: 3   # full 模式系统代批的最高风险等级（L4 恒人工双确认，任何模式不豁免）
+  rules: []          # 例外规则（首个命中即裁决，优先于矩阵层）：
+                     #   id / op_types(tool_call|execute_step|plan_submit，空=全部) / tools(精确名，空=不限)
+                     #   min_risk/max_risk(含，0=不限) / mutating(true|false，空=不限)
+                     #   verdict: auto_proceed|need_human|deny|unknown（unknown=灰区，交仲裁插件；无仲裁器 fail-safe 升人审）
+                     # 示例（生产机变更恒人审，即使 auto/full 模式）：
+                     #   - id: prod-host-guard
+                     #     op_types: [plan_submit]
+                     #     verdict: need_human
+                     #     reason: 生产机变更恒人审

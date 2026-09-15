@@ -39,6 +39,7 @@ interface FormValues {
   expert_slug?: string;
   overlap: string;
   max_runs?: number;
+  policy_mode?: string;
 }
 
 export function AutomationFormDrawer({
@@ -73,7 +74,6 @@ export function AutomationFormDrawer({
 
   useEffect(() => {
     if (!open) return;
-    const src = editing ?? draft;
     form.setFieldsValue({
       title: editing?.title ?? draft?.title ?? '',
       trigger_type: (editing?.trigger_type as 'cron' | 'run_at') ?? 'cron',
@@ -85,6 +85,7 @@ export function AutomationFormDrawer({
       expert_slug: editing?.expert_slug ?? draft?.expert_slug ?? '',
       overlap: editing?.overlap ?? 'skip',
       max_runs: editing?.max_runs ?? 0,
+      policy_mode: editing?.policy_mode ?? 'confirm',
     });
     fetchPreview(editing?.cron_expr ?? draft?.cron_hint ?? '0 9 * * *');
     void listExperts()
@@ -105,6 +106,7 @@ export function AutomationFormDrawer({
       expert_slug: v.expert_slug || undefined,
       overlap: v.overlap,
       max_runs: v.max_runs ?? 0,
+      policy_mode: v.policy_mode || undefined,
     };
     const req = editing
       ? autoApi.updateAutomation(editing.id, spec).then(() => message.success('已更新'))
@@ -210,10 +212,24 @@ export function AutomationFormDrawer({
           />
         </Form.Item>
         <Form.Item
+          name="policy_mode"
+          label="执行策略"
+          extra="无人值守场景建议按需放宽：系统代批同样全额留痕，灾难命令与 L4 双确认任何模式不豁免"
+        >
+          <Select
+            options={[
+              { value: 'confirm', label: '变更前确认（默认）：到点方案需人工审批，超时不执行' },
+              { value: 'auto', label: '自动执行：低风险（L1/L2）到点自动闭环，中高风险转人工' },
+              { value: 'plan', label: '计划模式：只出方案与审批，不实际执行' },
+              { value: 'full', label: '完全访问：中风险及以下（≤L3）到点自动闭环，仅高危人工双确认' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
           name="input"
           label="到点会话输入"
           rules={[{ required: true, message: '到点后以此文本发起会话' }]}
-          extra="到点原样作为会话输入发起完整编排；高危变更仍走审批"
+          extra="到点原样作为会话输入发起完整编排；按执行策略决定审批方式"
         >
           <TextArea rows={4} maxLength={8000} showCount placeholder="如：执行全量巡检并输出负载、磁盘与安全日志结论" />
         </Form.Item>

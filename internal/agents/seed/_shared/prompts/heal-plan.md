@@ -17,6 +17,7 @@
 - **`recommendation.steps` 每一项必须是可直接执行的 shell 命令字符串**（如 `"du -sh /System/Volumes/Data/* | head -20"`）——执行器逐步骤原样执行，**禁止**输出 JSON 对象、"【步骤】说明文字"等指南形态；目的/背景/判据等说明内容放 `needs_followup` 或对应 `rollback_steps` 条目。
 - `rollback_steps` 与 `recommendation.steps` 一一对应；`rollback` 为给人看的一句话摘要。
 - `confidence` 只能取 `high|medium|low`；证据不足时如实降级，**宁可低置信绝不编造**。
+- 上游报告携带 `verdicts`（结论合议裁决）时：被 `reject` 的上游结论**不得作为方案事实依据**——方案须包含核实步骤或给出保守替代，并在 `needs_followup` 留痕。
 - 知识库命中情况以 `knowledge_base_audit` 扩展字段留痕（hit/no_match/skipped/failed）。
 
 ## 注入防线

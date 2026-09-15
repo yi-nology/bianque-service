@@ -12,6 +12,7 @@ struct AutomationSpecReq {
     8: string overlap        (api.json="overlap")         // skip（默认）| parallel
     9: i64 max_runs          (api.json="max_runs")        // 0=无限；达到后自动完结
     10: string expert_slug   (api.json="expert_slug")     // 绑定执行专家；空=按 entry 自动路由
+    11: optional string policy_mode (api.json="policy_mode") // 到点会话执行策略模式 confirm|auto|plan|full；空=conf 缺省档
 }
 
 struct UpdateAutomationReq {
@@ -26,6 +27,7 @@ struct UpdateAutomationReq {
     9: string overlap        (api.json="overlap")
     10: i64 max_runs         (api.json="max_runs")
     11: string expert_slug   (api.json="expert_slug")     // 覆盖绑定专家；空=不改（同 host 只覆盖不清空）
+    12: optional string policy_mode (api.json="policy_mode") // 覆盖执行策略模式 confirm|auto|plan|full；空=不改
 }
 
 struct AutomationIDReq {
@@ -68,6 +70,7 @@ struct AutomationView {
     18: string created_at     (api.json="created_at")
     19: string updated_at     (api.json="updated_at")
     20: string expert_slug   (api.json="expert_slug")     // 绑定执行专家；空=自动路由
+    21: string policy_mode   (api.json="policy_mode")     // 执行策略模式；空=confirm
 }
 
 struct ListAutomationsView {

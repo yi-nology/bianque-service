@@ -20,6 +20,7 @@ include "audit.thrift"
 include "overview.thrift"
 include "plugin.thrift"
 include "automation.thrift"
+include "alert.thrift"
 
 service BianqueAPI {
     // 会话列表（最近 20 条）
@@ -152,4 +153,7 @@ service BianqueAPI {
 
     // cron 预览（未来至多 5 次触发时刻）
     automation.CronPreviewView PreviewAutomationCron(1: automation.CronPreviewReq req) (api.get="/api/v1/automations/preview")
+
+    // 告警 webhook 接入（A2 告警驱动面）：外部告警 → 幂等/风暴合并 → 会话（治理链零旁路）
+    alert.AlertWebhookView AlertWebhook(1: alert.AlertWebhookReq req) (api.post="/api/v1/alerts/webhook")
 }

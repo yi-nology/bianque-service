@@ -16,12 +16,16 @@ import (
 // "mcp-tools" 检查项）：对 command 模式的 enabled server 逐个跑
 // `<binary> selfcheck <server>`——不发生 MCP 握手，本地毫秒级完成，替代启动期
 // 等 tools/list 往返的粗探测。url 模式（远程 MCP）与 disabled server 跳过
-// （selfcheck 仅限本地二进制）。TTL 缓存避免 /health 轮询放大子进程拉起。
-// 任一 server 自检失败 → 聚合错误（/health 该检查项显 error）；全过 → nil。
+// （selfcheck 仅限本地二进制）。TTL 缓存避免 /health 轮询放大子进程拉起；
+// 刷新进行中的并发调用合并等待同一次刷新（N 个 server 挂起时一轮刷新可达 10N 秒
+// ≫ TTL，无合并则 LB 每 1-5s 探活会并发拉起多轮全量自检子进程）；失败结果用短
+// TTL 缓存（失败多为瞬时，恢复后不该被旧失败多压一整个 TTL）。任一 server 自检
+// 失败 → 聚合错误（/health 该检查项显 error）；全过 → nil。
 func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
-	var mu sync.Mutex
-	var checkedAt time.Time
-	var cachedErr error
+	failTTL := ttl
+	if failTTL > 10*time.Second {
+		failTTL = 10 * time.Second
+	}
 
 	refresh := func(ctx context.Context) error {
 		names := make([]string, 0, len(cfgs))
@@ -48,19 +52,46 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 		return nil
 	}
 
+	type result struct{ err error }
+	var mu sync.Mutex
+	var validUntil time.Time
+	var cachedErr error
+	var inflight chan result
+
 	return func(ctx context.Context) error {
 		mu.Lock()
-		if now().Sub(checkedAt) < ttl {
+		if now().Before(validUntil) {
 			err := cachedErr
 			mu.Unlock()
 			return err
 		}
+		if inflight != nil {
+			// 刷新进行中：等待同一次刷新的结果，不再叠加一轮子进程 fan-out。
+			ch := inflight
+			mu.Unlock()
+			select {
+			case r := <-ch:
+				return r.err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		ch := make(chan result, 1)
+		inflight = ch
 		mu.Unlock()
+
 		err := refresh(ctx)
+
 		mu.Lock()
-		checkedAt = now()
 		cachedErr = err
+		validUntil = now().Add(ttl)
+		if err != nil {
+			validUntil = now().Add(failTTL)
+		}
+		inflight = nil
 		mu.Unlock()
+		ch <- result{err}
+		close(ch)
 		return err
 	}
 }

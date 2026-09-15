@@ -30,6 +30,7 @@ func toSessionView(s *model.Session) *session.SessionView {
 		LlmCalls:         s.LLMCalls,
 		CostUsd:          s.CostUSD,
 		PinnedExpert:     s.PinnedExpert,
+		PolicyMode:       s.PolicyMode,
 	}
 }
 
@@ -170,7 +171,7 @@ func toAutomationView(a *model.Automation) *automation.AutomationView {
 		Status: a.Status, NextRunAt: optTimeString(a.NextRunAt), LastRunAt: optTimeString(a.LastRunAt),
 		LastSessionID: a.LastSessionID, CreatedBy: a.CreatedBy,
 		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
-		ExpertSlug: a.ExpertSlug,
+		ExpertSlug: a.ExpertSlug, PolicyMode: a.PolicyMode,
 	}
 }
 

@@ -15,6 +15,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -29,6 +30,12 @@ import (
 
 // fireTaskAction 到点任务动作名（Handler 按此分发；预留未来动作类型）。
 const fireTaskAction = "automation.fire"
+
+// ErrAnchorDrifted 到点续约时锚点已不归本拍（校验与落库之间规则被改期，check-then-act
+// 窗口由 AdvanceAutomationNext/CompleteAutomationIfAnchor 的条件谓词闭合）：本拍放弃
+// 续约，新锚点的拍由改期排程接管。advanceAfter 捕获后降为 warn 不重试（扫描兜底对
+// 新锚点照常工作，重试旧拍只会反复空转）。
+var ErrAnchorDrifted = errors.New("自动化锚点已漂移（改期生效），本拍不再续约")
 
 // taskID 同一拍的任务唯一 ID：预约/重挂/多副本重复 Send 产出字节级一致的任务。
 func taskID(automationID string, fireTS int64) string {
@@ -60,11 +67,23 @@ func (s *AutomationSvc) armTask(automationID string, fireAt time.Time) {
 // max_runs 达标（run_count 以刚落账的行内值为准）收敛 completed 不再续约。
 func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, firedAnchor time.Time, hasFired bool) error {
 	if hasFired {
+		// 到点分支的推进/完结必须持有锚点（expect=fire_ts）：校验与落库之间规则被改期
+		// 时旧拍在此死亡，不覆盖新锚点（check-then-act 窗口闭合，见 AdvanceAutomationNext）。
 		if a.TriggerType == "run_at" {
-			return repo.CompleteAutomation(ctx, s.db, a.ID)
+			if ok, err := repo.CompleteAutomationIfAnchor(ctx, s.db, a.ID, firedAnchor); err != nil {
+				return err
+			} else if !ok {
+				return ErrAnchorDrifted
+			}
+			return nil
 		}
 		if a.MaxRuns > 0 && a.RunCount >= a.MaxRuns {
-			return repo.CompleteAutomation(ctx, s.db, a.ID)
+			if ok, err := repo.CompleteAutomationIfAnchor(ctx, s.db, a.ID, firedAnchor); err != nil {
+				return err
+			} else if !ok {
+				return ErrAnchorDrifted
+			}
+			return nil
 		}
 	}
 	if a.TriggerType != "cron" && !hasFired {
@@ -81,7 +100,13 @@ func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, f
 	if err != nil {
 		return err
 	}
-	if err := repo.SetAutomationNext(ctx, s.db, a.ID, next); err != nil {
+	if hasFired {
+		if ok, err := repo.AdvanceAutomationNext(ctx, s.db, a.ID, firedAnchor, next); err != nil {
+			return err
+		} else if !ok {
+			return ErrAnchorDrifted
+		}
+	} else if err := repo.SetAutomationNext(ctx, s.db, a.ID, next); err != nil {
 		return err
 	}
 	s.armTask(a.ID, next)
@@ -175,8 +200,20 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 	}
 	if !created {
 		cur, ok, err := s.takeoverRun(ctx, a.ID, t.EndTime)
-		if err != nil || !ok {
+		if err != nil {
 			return err
+		}
+		if !ok {
+			// 吞没分两种：winner 存活窗口内的正常重复投递（run_pending 未超时）——winner
+			// 负责后续；以及「winner 已完成本拍但续约失败」的自锁残留——锚点仍指本拍
+			//（若 winner 续约成功，锚点已前移，上方锚点校验早就丢弃本拍，不会走到这里）。
+			// 后者若也吞没，锚点永远无人推进：SweepDue 每拍扫到、每拍撞唯一键、每拍吞没，
+			// 规则静默停摆到重启。终态行且锚点未动 → 本方补偿续约。
+			if cur != nil && (cur.Status == "created" || cur.Status == "skipped_overlap") {
+				s.warnf("自动化续约补偿：本拍已执行但锚点未推进，补续约: id=%s fire=%d", a.ID, t.EndTime)
+				return s.advanceAfter(ctx, a, fireAt)
+			}
+			return nil
 		}
 		run = cur
 	}
@@ -224,7 +261,8 @@ const runPendingTakeoverAfter = 20 * time.Second
 
 // takeoverRun 落败方分流：仅可接管「失败待重试」与「crash 残留」的行；已终态（created/
 // skipped_overlap）或仍在存活窗口内的 run_pending 属正常重复投递，吞没（不建会话不续约——
-// winner 负责续约）。返回 ok=false 表示直接吞没。
+// winner 负责续约）。返回 ok=false 表示直接吞没；终态吞没时带回 cur 行，由调用方
+// 判定是否属「续约失败自锁」走补偿续约（HandleFire）。
 func (s *AutomationSvc) takeoverRun(ctx context.Context, automationID string, fireTS int64) (*model.AutomationRun, bool, error) {
 	cur, err := repo.GetAutomationRun(ctx, s.db, automationID, fireTS)
 	if err != nil || cur == nil {
@@ -239,7 +277,7 @@ func (s *AutomationSvc) takeoverRun(ctx context.Context, automationID string, fi
 		}
 		return cur, true, nil // crash 残留：接管
 	default:
-		return nil, false, nil // 已终态：重复投递，吞没
+		return cur, false, nil // 已终态：重复投递，吞没（自锁判定在 HandleFire）
 	}
 }
 
@@ -250,6 +288,11 @@ func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, f
 		return err // 规则恰被删除：无锚点可推进，预约也不应续——直接返回
 	}
 	if err := s.scheduleNext(ctx, fresh, firedAnchor, true); err != nil {
+		if errors.Is(err, ErrAnchorDrifted) {
+			// 锚点已归新排期：本拍放弃续约（重试旧拍只会反复空转，扫描兜底对新锚点照常）。
+			s.warnf("自动化锚点已漂移（改期生效），本拍不再续约: id=%s fire=%v", a.ID, firedAnchor)
+			return nil
+		}
 		s.errorf("自动化续约失败（扫描兜底将重试）: id=%s err=%v", a.ID, err)
 	}
 	return nil
@@ -264,7 +307,11 @@ func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*
 		s.warnf("自动化 %s 绑定专家 %s 不可用，本次触发降级自动路由", a.ID, slug)
 		slug = ""
 	}
-	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, slug)
+	// 到点会话继承规则的执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design §7）：
+	// auto/full 的无人值守代批语义与会话链完全同一，自动化不提供任何绕过。
+	// creator=automation:<id>：自动化身份进提审分离链路（分离开启时代批走 system_policy
+	// 不受影响，人工 approve 与提审身份天然不同）。
+	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, slug, a.PolicyMode, "automation:"+a.ID)
 }
 
 func truncateErr(err error) string {

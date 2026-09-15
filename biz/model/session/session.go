@@ -29,6 +29,8 @@ type SessionView struct {
 	CostUsd float64 `thrift:"cost_usd,14" form:"cost_usd" json:"cost_usd" query:"cost_usd"`
 	// 粘性锚点（绑定专家；空=自动路由）
 	PinnedExpert string `thrift:"pinned_expert,15" form:"pinned_expert" json:"pinned_expert" query:"pinned_expert"`
+	// 执行策略模式 confirm|auto|plan|full（空=confirm）
+	PolicyMode string `thrift:"policy_mode,16" form:"policy_mode" json:"policy_mode" query:"policy_mode"`
 }
 
 func NewSessionView() *SessionView {
@@ -98,6 +100,10 @@ func (p *SessionView) GetPinnedExpert() (v string) {
 	return p.PinnedExpert
 }
 
+func (p *SessionView) GetPolicyMode() (v string) {
+	return p.PolicyMode
+}
+
 var fieldIDToName_SessionView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -114,6 +120,7 @@ var fieldIDToName_SessionView = map[int16]string{
 	13: "llm_calls",
 	14: "cost_usd",
 	15: "pinned_expert",
+	16: "policy_mode",
 }
 
 func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
@@ -250,6 +257,14 @@ func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -449,6 +464,17 @@ func (p *SessionView) ReadField15(iprot thrift.TProtocol) error {
 	p.PinnedExpert = _field
 	return nil
 }
+func (p *SessionView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.PolicyMode = _field
+	return nil
+}
 
 func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -514,6 +540,10 @@ func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -787,6 +817,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *SessionView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("policy_mode", thrift.STRING, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.PolicyMode); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *SessionView) String() string {
@@ -2288,6 +2335,8 @@ type CreateSessionReq struct {
 	Host  string `thrift:"host,3" form:"host" json:"host" query:"host"`
 	// 显式绑定执行专家；空=自动路由（专家粘性会话）
 	ExpertSlug string `thrift:"expert_slug,4" form:"expert_slug" json:"expert_slug" query:"expert_slug"`
+	// 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
+	PolicyMode *string `thrift:"policy_mode,5,optional" form:"policy_mode" json:"policy_mode,omitempty" query:"policy_mode"`
 }
 
 func NewCreateSessionReq() *CreateSessionReq {
@@ -2313,11 +2362,25 @@ func (p *CreateSessionReq) GetExpertSlug() (v string) {
 	return p.ExpertSlug
 }
 
+var CreateSessionReq_PolicyMode_DEFAULT string
+
+func (p *CreateSessionReq) GetPolicyMode() (v string) {
+	if !p.IsSetPolicyMode() {
+		return CreateSessionReq_PolicyMode_DEFAULT
+	}
+	return *p.PolicyMode
+}
+
 var fieldIDToName_CreateSessionReq = map[int16]string{
 	1: "entry",
 	2: "input",
 	3: "host",
 	4: "expert_slug",
+	5: "policy_mode",
+}
+
+func (p *CreateSessionReq) IsSetPolicyMode() bool {
+	return p.PolicyMode != nil
 }
 
 func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2368,6 +2431,14 @@ func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2452,6 +2523,17 @@ func (p *CreateSessionReq) ReadField4(iprot thrift.TProtocol) error {
 	p.ExpertSlug = _field
 	return nil
 }
+func (p *CreateSessionReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.PolicyMode = _field
+	return nil
+}
 
 func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2473,6 +2555,10 @@ func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -2559,6 +2645,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *CreateSessionReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if p.IsSetPolicyMode() {
+		if err = oprot.WriteFieldBegin("policy_mode", thrift.STRING, 5); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.PolicyMode); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *CreateSessionReq) String() string {

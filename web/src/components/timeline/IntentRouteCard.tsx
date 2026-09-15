@@ -34,6 +34,7 @@ const LAYER_NAMES: Record<string, string> = {
 const SLOT_NAMES: Record<string, string> = {
   plan: '方案意图',
   action: '交互动作',
+  standard_symptom: '症状标准化',
 };
 
 // 槽位来源中文化（与后端 Source 词表同源）。
@@ -42,6 +43,7 @@ const SLOT_SOURCES: Record<string, string> = {
   keyword: '词表',
   llm: 'LLM',
   disambig: '消歧',
+  clarify: '澄清',
 };
 
 function TraceRow(props: { node: RouteTraceNode; prevLayer?: string; last: boolean }) {

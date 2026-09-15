@@ -289,11 +289,17 @@ func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit i
 
 // ListAllRunningSessions 全部 running 会话（含他副本 owner）——跨副本死主回收扫描用。
 // 调用方须对 owner≠本副本的会话施加更长静默阈值，避免与存活副本碰撞。
+// ListAllRunningSessions running 会话扫描（恢复循环用）：按「最近事件 ID 升序」排列，
+// 最久无事件的会话排最前（无事件者 NULL 排最首，恰是最需回收的孤儿）。此前按 id ASC
+// 固定取前 limit：running 会话超过 limit 时头部活跃会话恒占扫描窗口，尾部搁浅会话
+// 永远进不了扫描、收敛被饿死。事件 ID 单调递增，MAX(id) 与「最近事件时间」同序，
+// 且绕开 SQLite 聚合时间字符串的驱动转换坑（见 LastEventAt）。
 func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]model.Session, error) {
 	var out []model.Session
 	err := db.WithContext(ctx).
 		Where("status = ?", "running").
-		Order("id ASC").Limit(limit).Find(&out).Error
+		Order("(SELECT MAX(e.id) FROM bq_event e WHERE e.session_id = bq_session.session_id) ASC").
+		Limit(limit).Find(&out).Error
 	return out, err
 }
 
@@ -703,11 +709,15 @@ func CountAutomations(ctx context.Context, db *gorm.DB) (int64, error) {
 }
 
 // UpdateAutomationSpec 更新可编辑字段（触发变更由 service 层同步重算 next_run_at）。
+// expert_slug / policy_mode 必须随行更新——service 层支持编辑改绑执行专家与执行策略
+// 模式，漏列会让 API 返回新值而库中留旧值（改绑静默丢弃：下一拍仍派旧专家；策略模式
+// 改回 confirm 却继续无人值守代批，是权限语义走样）。
 func UpdateAutomationSpec(ctx context.Context, db *gorm.DB, a *model.Automation) error {
 	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", a.ID).Updates(map[string]any{
 		"title": a.Title, "trigger_type": a.TriggerType, "cron_expr": a.CronExpr,
 		"run_at": a.RunAt, "entry": a.Entry, "input": a.Input, "host": a.Host,
 		"overlap_policy": a.OverlapPolicy, "max_runs": a.MaxRuns, "next_run_at": a.NextRunAt,
+		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode,
 	}).Error
 }
 
@@ -733,10 +743,61 @@ func BumpAutomationFired(ctx context.Context, db *gorm.DB, id, sessionID string,
 	}).Error
 }
 
-// SetAutomationNext 推进下次触发锚点（链式续约落库面）。
+// SetAutomationNext 推进下次触发锚点（链式续约落库面）。无条件写——只用于首拍预约/
+// 改期重排/重启 re-arm 等调用方「持有写权」的路径；到点续约必须走 AdvanceAutomationNext。
 func SetAutomationNext(ctx context.Context, db *gorm.DB, id string, next time.Time) error {
 	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
 		Update("next_run_at", next).Error
+}
+
+// AdvanceAutomationNext 锚点条件推进（compare-and-set）：事务内锁定规则行，仅当锚点
+// 仍等于本拍持有的 expect（=fire_ts）时才写入 next。HandleFire 的锚点校验与续约落库
+// 之间存在 check-then-act 窗口（规则恰被改期）——谓词一次闭合：改期后仍在途的旧拍任务
+// 在此死亡，不再覆盖新锚点形成双链。sqlite 单写者天然串行；PG 以 SELECT FOR UPDATE
+// 阻塞并发改期到事务提交。锚点按 Unix 秒瞬时比较（免存储表示与时区差异，免存量迁移）。
+// 返回 false = 锚点已漂移（规则仍存在）；err = NotFound 等真实错误。
+func AdvanceAutomationNext(ctx context.Context, db *gorm.DB, id string, expect, next time.Time) (bool, error) {
+	advanced := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var a model.Automation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "next_run_at").Where("id = ?", id).First(&a).Error; err != nil {
+			return err
+		}
+		if a.NextRunAt == nil || a.NextRunAt.Unix() != expect.Unix() {
+			return nil
+		}
+		if err := tx.Model(&model.Automation{}).Where("id = ?", id).
+			Update("next_run_at", next).Error; err != nil {
+			return err
+		}
+		advanced = true
+		return nil
+	})
+	return advanced, err
+}
+
+// CompleteAutomationIfAnchor 锚点条件完结（run_at / max_runs 的到点分支）：完结同样必须
+// 持有锚点——一次性规则在完结落库前被改期时，旧拍的完结不得误杀新排期（规则保持 active）。
+func CompleteAutomationIfAnchor(ctx context.Context, db *gorm.DB, id string, expect time.Time) (bool, error) {
+	completed := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var a model.Automation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "next_run_at").Where("id = ?", id).First(&a).Error; err != nil {
+			return err
+		}
+		if a.NextRunAt == nil || a.NextRunAt.Unix() != expect.Unix() {
+			return nil
+		}
+		if err := tx.Model(&model.Automation{}).Where("id = ?", id).
+			Updates(map[string]any{"status": "completed", "next_run_at": nil}).Error; err != nil {
+			return err
+		}
+		completed = true
+		return nil
+	})
+	return completed, err
 }
 
 // CompleteAutomation 收敛 completed（一次性已触发 / max_runs 达到）：清空 next 锚点。
@@ -807,14 +868,19 @@ WHERE r.automation_id = ? AND r.status = 'created'
 }
 
 // ExistsSimilarAutomation 是否已有同质的启用中规则（FR-11 建议去重：巡检成功后
-// 若同样 输入+入口+目标机 的自动化已存在则不再建议）。自动化 host 为空=localhost，
-// 与会话侧归一后的 localhost 视为同义。
+// 若同样 输入+入口+目标机 的自动化已存在则不再建议）。host 归一化后精确等值：
+// 空≈localhost 的同义只在查询侧本身是 localhost 形态时成立——查询真实主机时不得
+// 命中 localhost 规则，否则「同输入但目标机不同」的定时化建议被跨机错杀。
 func ExistsSimilarAutomation(ctx context.Context, db *gorm.DB, entry, input, host string) (bool, error) {
+	q := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("enabled = ? AND status = ? AND entry = ? AND input = ?", true, "active", entry, input)
+	if host == "" || host == "localhost" || host == "127.0.0.1" {
+		q = q.Where("host IN ?", []string{"", "localhost", "127.0.0.1"})
+	} else {
+		q = q.Where("host = ?", host)
+	}
 	var n int64
-	err := db.WithContext(ctx).Model(&model.Automation{}).
-		Where("enabled = ? AND status = ? AND entry = ? AND input = ? AND (host = ? OR host = '' OR host = 'localhost')",
-			true, "active", entry, input, host).
-		Count(&n).Error
+	err := q.Count(&n).Error
 	return n > 0, err
 }
 
@@ -855,4 +921,30 @@ func GetAutomationForSession(ctx context.Context, db *gorm.DB, sessionID string)
 		return nil, err
 	}
 	return &a, nil
+}
+
+// MarkSessionOutcomeNotified 终态通知已处理标记（FR-11/12 通知扫描兜底的幂等锚点）。
+func MarkSessionOutcomeNotified(ctx context.Context, db *gorm.DB, sessionID string, at time.Time) error {
+	return db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID).
+		Update("outcome_notified_at", at).Error
+}
+
+// ListSessionsUnnotifiedOutcome 已终态但未标记通知的会话（通知扫描兜底数据源）：
+// updated_at ≥ since 界定扫描窗口（终态行内容不再变化，窗口只用于收敛扫描量）。
+func ListSessionsUnnotifiedOutcome(ctx context.Context, db *gorm.DB, since time.Time, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).
+		Where("status IN ? AND outcome_notified_at IS NULL AND updated_at >= ?",
+			[]string{"failed", "timed_out", "succeeded", "cancelled"}, since).
+		Order("updated_at ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// SessionHasFailedStep 会话是否存在 failed 环节（needs_review 的确定性重算判据——
+// 与 HandleTask 收尾段「扫 failed 环节置 needs_review」同一语义，供扫描兜底免 payload 重算）。
+func SessionHasFailedStep(ctx context.Context, db *gorm.DB, sessionID string) (bool, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Where("session_id = ? AND status = ?", sessionID, "failed").Count(&n).Error
+	return n > 0, err
 }

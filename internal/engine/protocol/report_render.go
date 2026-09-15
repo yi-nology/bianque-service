@@ -68,6 +68,17 @@ func Render(r *Report) string {
 		fmt.Fprintf(&b, "- 待追加域：%s\n", strings.Join(r.NeedsFollowup, "、"))
 	}
 	fmt.Fprintf(&b, "- 置信度：%s\n", r.Confidence)
+	if len(r.Verdicts) > 0 {
+		b.WriteString("**合议裁决**：\n\n")
+		for _, v := range r.Verdicts {
+			fmt.Fprintf(&b, "- [%s] %s", v.Stance, v.Agent)
+			if v.Reason != "" {
+				fmt.Fprintf(&b, "（%s）", v.Reason)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
 	if r.Summary != "" {
 		fmt.Fprintf(&b, "- 小结：%s\n", r.Summary)
 	}

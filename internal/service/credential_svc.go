@@ -158,12 +158,14 @@ func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map
 	return s.toRow(ctx, row), nil
 }
 
-// Update 部分更新（secret 留空保留）并留痕。
+// Update 部分更新（secret 留空保留）并留痕。落库后同步重物化——轮换密钥若不同步
+// staging，执行面会继续用旧密钥直至下次 resync/重启。
 func (s *CredentialSvc) Update(ctx context.Context, name string, fields map[string]string, labels []string, operator string) (*CredentialRow, error) {
 	row, err := s.store.Update(ctx, name, fields, labels)
 	if err != nil {
 		return nil, err
 	}
+	s.restageAll(ctx, operator, "update")
 	changed := make([]string, 0, len(fields))
 	for k := range fields {
 		changed = append(changed, k)
@@ -174,7 +176,8 @@ func (s *CredentialSvc) Update(ctx context.Context, name string, fields map[stri
 	return s.toRow(ctx, row), nil
 }
 
-// Delete 删除并留痕（返回删除前装载该凭证的 server 清单，供前端提示）。
+// Delete 删除并留痕（返回删除前装载该凭证的 server 清单，供前端提示）。落库后同步
+// 重物化剪除落盘残留：0600 明文密钥文件不得在凭证删除后继续留在 staging 目录。
 func (s *CredentialSvc) Delete(ctx context.Context, name, operator string) ([]string, error) {
 	row, err := s.store.Get(ctx, name)
 	if err != nil {
@@ -184,18 +187,21 @@ func (s *CredentialSvc) Delete(ctx context.Context, name, operator string) ([]st
 	if err := s.store.Delete(ctx, name); err != nil {
 		return nil, err
 	}
+	s.restageAll(ctx, operator, "delete")
 	s.emit(eventbus.EventCredentialDeleted, "info", map[string]any{
 		"name": name, "type": row.Type, "staged_servers": staged, "operator": operator,
 	})
 	return staged, nil
 }
 
-// SetEnabled 启停并留痕。
+// SetEnabled 启停并留痕。落库后同步重物化：禁用即剪除落盘文件（不留明文残留），
+// 启用即物化生效（不等下次 resync/重启）。
 func (s *CredentialSvc) SetEnabled(ctx context.Context, name string, enabled bool, operator string) (*CredentialRow, error) {
 	row, err := s.store.SetEnabled(ctx, name, enabled)
 	if err != nil {
 		return nil, err
 	}
+	s.restageAll(ctx, operator, "toggle")
 	s.emit(eventbus.EventCredentialToggled, "info", map[string]any{"name": name, "enabled": enabled, "operator": operator})
 	return s.toRow(ctx, row), nil
 }
@@ -224,6 +230,14 @@ type ResyncResult struct {
 // Resync 重物化全部已绑定 server 的 staging（P2-④）：ssh 类即时生效；env 路径绑定型
 // （kubeconfig）新增实例需进程重启——响应如实返回，由前端提示。每次重物化留 staged 事件。
 func (s *CredentialSvc) Resync(ctx context.Context, operator string) []ResyncResult {
+	return s.restageAll(ctx, operator, "resync")
+}
+
+// restageAll 重物化核心（写-后-剪语义顺带剪除已失效实例的落盘残留）。删除/启停/改密
+// 落库后必须同步调用：DB 行是唯一事实源，staging 密钥文件的生命周期必须随之收敛——
+// 否则明文密钥在凭证删除/禁用/轮换后仍残留磁盘，直到人工 resync 或进程重启
+// （boot 清扫只在启动时生效，管不到运行期生命周期变更）。
+func (s *CredentialSvc) restageAll(ctx context.Context, operator, via string) []ResyncResult {
 	if s.stager == nil {
 		return []ResyncResult{}
 	}
@@ -239,7 +253,7 @@ func (s *CredentialSvc) Resync(ctx context.Context, operator string) []ResyncRes
 			skipped = append(skipped, sk.Name+"("+sk.Reason+")")
 		}
 		out = append(out, ResyncResult{Server: server, Refs: refs, Staged: staged.Staged, Skipped: skipped})
-		s.EmitStaged(server, refs, staged, operator, "resync")
+		s.EmitStaged(server, refs, staged, operator, via)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Server < out[j].Server })
 	return out

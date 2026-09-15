@@ -79,6 +79,25 @@ kill_port() {
   lsof -ti:"$p" 2>/dev/null | xargs kill 2>/dev/null || true
 }
 
+# start_bianque_at/finish_bianque_at 第二实例沙盘（A60/A61 独立端口）：临时换全局
+# PORT/E2E_BIN/E2E_DATA/E2E_LOG/BASE/BQ_SQLITE_PATH 复用 start_bianque 的隔离启动
+# （二进制/数据/日志仍按端口派生，互不可见），跑完 finish 收干净并还原主实例上下文
+# ——A31 nomcp 第二实例先例的泛化（wait_session/steps_of/events 均随 BASE/E2E_DATA 指向）。
+start_bianque_at() { # $1=端口 $2=配置 env 名 $3=额外交互 env（可空串）
+  SAVED_PORT=$PORT; SAVED_BIN=$E2E_BIN; SAVED_DATA=$E2E_DATA; SAVED_LOG=$E2E_LOG; SAVED_BASE=$BASE; SAVED_SQLITE=$BQ_SQLITE_PATH
+  PORT=$1
+  E2E_BIN="bin/bianque-e2e-$PORT"; E2E_DATA="data-e2e-$PORT"; E2E_LOG="/tmp/bianque-e2e-$PORT.log"
+  BASE="http://127.0.0.1:${PORT}"
+  export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
+  start_bianque "${3:-}" "$2"
+}
+finish_bianque_at() { # 收第二实例并还原主实例上下文
+  pkill -f "$E2E_BIN" 2>/dev/null
+  kill_port "$PORT"
+  PORT=$SAVED_PORT; E2E_BIN=$SAVED_BIN; E2E_DATA=$SAVED_DATA; E2E_LOG=$SAVED_LOG; BASE=$SAVED_BASE
+  export BQ_SQLITE_PATH="$SAVED_SQLITE"
+}
+
 start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（缺省 local）
   # 端口独占清理：pkill 只能杀 bin/bianque，`go run .` 起的演示服务进程名在 go-build 临时
   # 目录下匹配不到——端口被占时新服务 bind 失败 panic，整轮请求打到旧代码服务假失败。
@@ -272,7 +291,7 @@ print(len(d['experts']), ','.join(e['slug'] for e in d['experts']))
 
 # P1 名册 + 基座锁
 P1=$(experts_of)
-echo "$P1" | grep -q "^1[89]\|^20" && pass "P1 名册专家数≥19 (${P1})" || fail "P1 名册专家数异常: ${P1}"
+echo "$P1" | grep -q "^1[89]\|^2[012]" && pass "P1 名册专家数≥19 (${P1})" || fail "P1 名册专家数异常: ${P1}"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q '"slug":"specialists/security-assistant","name":"安全检测Agent","pack":"os-basics","layer":"expert","kind":"llm","route_priority":"P0"' || true
 LOCKED=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
 import sys,json
@@ -1163,6 +1182,314 @@ if [ "$A39_RUNNING" = "1" ]; then
 else
   fail "A39 未捕捉到 running 窗口——语义由单测 TestCancelDuringAgentRun/TestCancelClearsPendingInput 锁定"
 fi
+
+# ── A40-A45 执行策略四模式与操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）──
+# 夹具 PLAN_JSON request_type=tune → 引擎基准档 L2：auto(≤2)/full(≤3) 应系统代批，confirm 应人工审批。
+say "A40 执行策略四模式"
+pkill -f "$E2E_BIN" 2>/dev/null; sleep 1; rm -rf "$E2E_DATA"
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" local
+
+# A40 confirm 缺省回归：不带 policy_mode → 方案必须挂人工审批（存量行为逐字节不变）
+A40_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A40_AID=$(wait_approval "$A40_SID" 40)
+if [ -n "$A40_AID" ]; then
+  pass "A40 confirm 方案挂人工审批"
+  [ "$(events "$A40_SID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='plan_submit' AND json_extract(payload,'\$.verdict')='need_human'")" -ge 1 ] \
+    && pass "A40 提审裁决留痕 need_human" || fail "A40 缺提审审计事件"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT decided_by FROM bq_approval WHERE approval_id='$A40_AID'")" = "" ] \
+    && pass "A40 审批单无人代批" || fail "A40 审批单被代批"
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A40_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+  [ "$(wait_session "$A40_SID" 90)" = "succeeded" ] && pass "A40 人工批准后 succeeded" || fail "A40 会话终态"
+  A40_BY=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT decided_by FROM bq_approval WHERE approval_id='$A40_AID'")
+  if [ -n "$A40_BY" ] && [ "$A40_BY" != "system_policy" ]; then pass "A40 人工决策者留痕（${A40_BY}）"; else fail "A40 决策者异常: ${A40_BY}"; fi
+else
+  fail "A40 confirm 方案未挂审批（被代批？）"
+fi
+
+# A41 auto 代批：L2 ≤ auto_max_risk=2 → 无人工决策自动闭环（含真执行+审计）
+A41_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"auto"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A41_SID" 90)" = "succeeded" ] && pass "A41 auto 代批自动闭环" || fail "A41 auto 应无人值守 succeeded"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_approval WHERE session_id='$A41_SID' AND decided_by='system_policy' AND status='approved'")" = "1" ] \
+  && pass "A41 审批单 decided_by=system_policy" || fail "A41 缺代批审批单"
+[ "$(events "$A41_SID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='plan_submit' AND json_extract(payload,'\$.verdict')='auto_proceed'")" -ge 1 ] \
+  && pass "A41 提审代批裁决留痕" || fail "A41 缺代批审计事件"
+steps_of "$A41_SID" | grep -q "workflow/heal-execute succeeded" && pass "A41 真执行环节成功" || fail "A41 真执行环节"
+[ "$(events "$A41_SID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='execute_step'")" -ge 1 ] \
+  && pass "A41 执行步骤审计留痕" || fail "A41 缺执行面审计"
+
+# A42 full 代批：L2 ≤ full_max_risk=3 → 同闭环，mode=full 留痕
+A42_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"full"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A42_SID" 90)" = "succeeded" ] && pass "A42 full 代批自动闭环" || fail "A42 full 应无人值守 succeeded"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_approval WHERE session_id='$A42_SID' AND decided_by='system_policy'")" = "1" ] \
+  && pass "A42 审批单 decided_by=system_policy" || fail "A42 缺代批审批单"
+[ "$(events "$A42_SID" "type='operation_audited' AND json_extract(payload,'\$.mode')='full' AND json_extract(payload,'\$.verdict')='auto_proceed'")" -ge 1 ] \
+  && pass "A42 full 模式留痕" || fail "A42 缺 full 模式审计"
+
+# A43 plan 只审不执行：批准后不产生执行环节，报告带标注
+A43_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"plan"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A43_AID=$(wait_approval "$A43_SID" 40)
+if [ -n "$A43_AID" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A43_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+  [ "$(wait_session "$A43_SID" 90)" = "succeeded" ] && pass "A43 批准后 succeeded" || fail "A43 会话终态"
+  steps_of "$A43_SID" | grep -q "workflow/heal-execute" && fail "A43 不应产生执行环节" || pass "A43 无执行环节（只审不执行）"
+  curl -s -m 5 "$BASE/api/v1/sessions/$A43_SID" | grep -q "计划模式" && pass "A43 报告带未执行标注" || fail "A43 报告缺标注"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT token_used_at FROM bq_approval WHERE approval_id='$A43_AID'")" = "" ] \
+    && pass "A43 执行凭据未核销" || fail "A43 凭据被核销"
+else
+  fail "A43 plan 方案未挂审批"
+fi
+
+# A44 自动化无人值守（policy_mode=full 到点/触发自动闭环，spec §7）
+A44_OID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" -d '{"title":"e2e 全权自动巡检","trigger_type":"cron","cron_expr":"@every 1h","entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"full"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
+[ -n "$A44_OID" ] && pass "A44 创建 full 模式自动化" || fail "A44 创建失败"
+curl -s -m 5 "$BASE/api/v1/automations" | grep -q '"policy_mode":"full"' && pass "A44 规则回读 policy_mode=full" || fail "A44 回读缺 policy_mode"
+A44_SID=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'$A44_OID'"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$A44_SID" ] && pass "A44 触发建会话" || fail "A44 触发失败"
+[ "$(wait_session "$A44_SID" 90)" = "succeeded" ] && pass "A44 无人值守自动闭环" || fail "A44 会话终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_approval WHERE session_id='$A44_SID' AND decided_by='system_policy'")" = "1" ] \
+  && pass "A44 到点会话代批留痕" || fail "A44 缺代批审批单"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d '{"automation_id":"'$A44_OID'"}' > /dev/null
+
+# A45 auto 模式 L4 升人审：阈值天花板（auto_max_risk=2 < 4），高危恒人工（spec §3 红线）
+pkill -f "$E2E_BIN" 2>/dev/null; sleep 1; rm -rf "$E2E_DATA"
+start_bianque "BQ_MOCK_PLAN=$PLAN_L4" local
+A45_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"auto"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+A45_AID=$(wait_approval "$A45_SID" 40)
+if [ -n "$A45_AID" ]; then
+  pass "A45 auto+L4 挂人工审批（未被代批）"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A45_SID'")" = "waiting_approval" ] \
+    && pass "A45 会话等待人审" || fail "A45 会话状态异常"
+  [ "$(events "$A45_SID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='plan_submit' AND json_extract(payload,'\$.verdict')='need_human'")" -ge 1 ] \
+    && pass "A45 升人审裁决留痕" || fail "A45 缺升人审审计事件"
+else
+  fail "A45 auto+L4 应挂审批却未挂（阈值被绕过？）"
+fi
+
+# ── A46-A48 输入标准化层（spec 2026-09-14-input-standardization-design）──
+# 口语→标准症状术语归一（term_map 词表）：归一槽位留痕 → 模糊症状反问 → 序数/逃生选项消解。
+# 重启干净服务（脱离 A45 的 MOCK_PLAN 夹具；本组场景不触审批面）。
+say "A46 输入标准化：词表归一留痕"
+pkill -f "$E2E_BIN" 2>/dev/null; sleep 1; rm -rf "$E2E_DATA"
+# 摘掉 MOCK_PLAN 夹具：start_bianque 经 export 把夹具留在脚本环境，后续「干净重启」
+# 会静默继承。A47/A48 消解轮会恢复原 wantPlan 决策点（反问不中断决策），夹具在场时
+# 方案环节挂审批等待、终态假超时。
+unset BQ_MOCK_PLAN
+start_bianque "" local
+
+A46_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"query","input":"服务器磁盘满了","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A46_SID" 60)" = "succeeded" ] && pass "A46 会话 succeeded" || fail "A46 终态异常"
+[ "$(events "$A46_SID" "type='intent_routed' AND json_extract(payload,'\$.slots.standard_symptom.value')='disk_space'")" -ge 1 ] \
+  && pass "A46 词表归一槽位留痕（disk_space）" || fail "A46 缺归一槽位"
+[ "$(events "$A46_SID" "type='intent_routed' AND json_extract(payload,'\$.slots.standard_symptom.source')='rule'")" -ge 1 ] \
+  && pass "A46 归一来源=词表" || fail "A46 归一来源异常"
+
+# A47 模糊症状反问（负载 vague + 硬规则执行→故障链决策点被拦为反问）→ 序数消解回填细分
+# 挂起态携带被中断的原决策点（word|origTarget|wantPlan）；消解轮恢复故障链路由（I6 修正：
+# 裸回答分类不出路由词，不恢复则反问反而中断了它想补齐的决策）。
+say "A47 输入标准化：反问与序数消解"
+A47_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"服务器负载很高，帮我执行修复","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A47_SID" 60)" = "succeeded" ] && pass "A47 反问轮 succeeded" || fail "A47 反问轮终态"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_clarify FROM bq_session WHERE session_id='$A47_SID'" | grep -q '^@term:负载|workflow/fault-diagnosis|' \
+  && pass "A47 反问挂起 @term（含原决策点）" || fail "A47 挂起标记缺失"
+[ "$(events "$A47_SID" "type='intent_routed' AND payload LIKE '%负载高具体指哪类资源紧张%'")" -ge 1 ] \
+  && pass "A47 反问话术留痕" || fail "A47 缺反问话术"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A47_SID/input" -d '{"text":"第一个"}' > /dev/null
+[ "$(wait_session "$A47_SID" 60)" = "succeeded" ] && pass "A47 序数消解轮 succeeded" || fail "A47 消解轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_clarify FROM bq_session WHERE session_id='$A47_SID'")" = "@done:负载" ] \
+  && pass "A47 消解转 @done 抑制" || fail "A47 抑制标记缺失"
+[ "$(events "$A47_SID" "type='intent_routed' AND json_extract(payload,'\$.slots.standard_symptom.value')='system_load:CPU'")" -ge 1 ] \
+  && pass "A47 细分回填 system_load:CPU" || fail "A47 缺细分槽位"
+[ "$(events "$A47_SID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/fault-diagnosis'")" -ge 1 ] \
+  && pass "A47 消解轮恢复原故障链决策点" || fail "A47 原决策点未恢复"
+
+# A48 逃生选项：不清楚，全面查 → 消解不带细分（防追问循环）
+say "A48 输入标准化：逃生选项"
+A48_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"服务器负载很高，帮我执行修复","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A48_SID" 60)" = "succeeded" ] && pass "A48 反问轮 succeeded" || fail "A48 反问轮终态"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A48_SID/input" -d '{"text":"不清楚，全面查"}' > /dev/null
+[ "$(wait_session "$A48_SID" 60)" = "succeeded" ] && pass "A48 逃生消解轮 succeeded" || fail "A48 逃生轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_clarify FROM bq_session WHERE session_id='$A48_SID'")" = "@done:负载" ] \
+  && pass "A48 逃生转 @done 抑制" || fail "A48 抑制标记缺失"
+[ "$(events "$A48_SID" "type='intent_routed' AND json_extract(payload,'\$.slots.standard_symptom.value')='system_load'")" -ge 1 ] \
+  && pass "A48 逃生消解不带细分" || fail "A48 细分应为空"
+
+# ══════ A49-A58：对标 K8sGPT/HolmesGPT 改进（spec 2026-09-14-aiops-uplift-design）══════
+# A1 分析器层走独立 env（config-analyzer：patrol.analyzer_first=true）+ BQ_SYSPROBE_MOCK；
+# A2 告警 webhook / A6 healthcheck 复用同一 env（config 内 alert.webhook_token / merge_max=3）。
+
+unset BQ_MOCK_PLAN # 本段会话（告警/healthcheck）不经方案审批，继承夹具会假挂 waiting_approval
+say "重启服务（config-analyzer + BQ_SYSPROBE_MOCK=1）"
+start_bianque "BQ_SYSPROBE_MOCK=1" "analyzer"
+
+# A49 分析器层：findings 全空 → 零 LLM 子步（IO 域裁剪，mock 干净组）
+say "A49 巡检分析器：全空 findings 零 LLM"
+A49_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"变更前巡检，磁盘与IO维度","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A49_SID" 60)" = "succeeded" ] && pass "A49 会话 succeeded" || fail "A49 会话终态"
+steps_of "$A49_SID" | grep -q "workflow/system-patrol succeeded" && pass "A49 巡检编排" || fail "A49 巡检编排"
+[ "$(steps_of "$A49_SID" | grep -c 'specialists/')" = "0" ] && pass "A49 零 LLM 子步（无异常直出）" || fail "A49 空 findings 不应有解释子步"
+[ "$(events "$A49_SID" "type='step_started' AND json_extract(payload,'\$.mode')='analyzer_first'")" -ge 1 ] \
+  && pass "A49 analyzer_first 模式留痕" || fail "A49 缺模式标记"
+
+# A50 分析器层：memory finding → 涉事域解释子步
+say "A50 巡检分析器：异常 findings 解释"
+A50_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"patrol","input":"变更前巡检，内存维度","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A50_SID" 60)" = "succeeded" ] && pass "A50 会话 succeeded" || fail "A50 会话终态"
+steps_of "$A50_SID" | grep -q "specialists/memory-analysis succeeded" && pass "A50 涉事域解释子步" || fail "A50 缺 memory 解释子步"
+[ "$(steps_of "$A50_SID" | grep -c 'specialists/')" = "1" ] && pass "A50 只解释涉事域" || fail "A50 解释域数错"
+
+# A51 审计留痕：run_analyzers 只读 auto_proceed
+say "A51 巡检分析器：审计门留痕"
+[ "$(events "$A50_SID" "type='operation_audited' AND json_extract(payload,'\$.tool')='run_analyzers' AND json_extract(payload,'\$.verdict')='auto_proceed'")" -ge 1 ] \
+  && pass "A51 run_analyzers 审计留痕" || fail "A51 缺审计事件"
+
+# A52 报告形态：analyzer_first 注记
+say "A52 巡检分析器：报告注记"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A50_SID' AND report_json LIKE '%analyzer_first%'")" -ge 1 ] \
+  && pass "A52 报告带 analyzer_first 注记" || fail "A52 报告缺注记"
+
+# A53-A55 告警 webhook（A2；config-analyzer merge_max=3）
+say "A53 告警 webhook：critical 建会话"
+A53_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d '{"source":"alertmanager","fingerprint":"e2e-fp-cpu","severity":"critical","title":"CPU 使用率超 95%","labels":{"host":"localhost","job":"node"},"annotations":{"description":"持续 5 分钟高于阈值"},"starts_at":"2026-09-14T12:00:00Z"}')
+echo "$A53_RES" | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];assert not d['deduped'] and not d['merged'] and d['session_id']" && pass "A53 建会话" || fail "A53 建会话失败"
+A53_SID=$(echo "$A53_RES" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A53_SID" 60)" = "succeeded" ] && pass "A53 告警会话 succeeded" || fail "A53 会话终态"
+[ "$(events "$A53_SID" "type='alert_received'")" -ge 1 ] && pass "A53 alert_received 留痕" || fail "A53 缺告警事件"
+
+say "A54 告警 webhook：fingerprint 幂等"
+A54_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d '{"source":"alertmanager","fingerprint":"e2e-fp-cpu","severity":"critical","title":"CPU 使用率超 95%","labels":{"host":"localhost"},"starts_at":"2026-09-14T12:00:00Z"}')
+[ "$(echo "$A54_RES" | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['deduped'] and d['session_id']=='$A53_SID')")" = "True" ] \
+  && pass "A54 同指纹复用会话" || fail "A54 幂等失败"
+
+say "A55 告警 webhook：风暴合并窗口"
+# 合并桶按 source+severity+host 分档（审计修正：critical 不得计入 warning 桶凑数），
+# 故须投满 3 条 warning；i=0 与 A53 critical 的 starts_at 同值但指纹不同，不冲突。
+for i in 0 1 2; do
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" \
+    -d "{\"source\":\"alertmanager\",\"fingerprint\":\"e2e-fp-storm-$i\",\"severity\":\"warning\",\"title\":\"风暴告警 $i\",\"labels\":{\"host\":\"localhost\"},\"starts_at\":\"2026-09-14T12:0$i:00Z\"}" > /dev/null
+done
+A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d '{"source":"alertmanager","fingerprint":"e2e-fp-storm-3","severity":"warning","title":"风暴告警 3","labels":{"host":"localhost"},"starts_at":"2026-09-14T12:03:00Z"}')
+[ "$(echo "$A55_RES" | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['merged'])")" = "True" ] \
+  && pass "A55 超限并入既有会话" || fail "A55 合并窗口未生效"
+
+say "A56 告警 webhook：错误 token 403"
+A56_CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer wrong-token' "$BASE/api/v1/alerts/webhook" -d '{"fingerprint":"fp-x"}')
+[ "$A56_CODE" = "403" ] && pass "A56 错误 token 403" || fail "A56 应 403，得 $A56_CODE"
+
+# A57-A58 健康检查入口（A6）：clean 档静默 / findings 档涉事域解释
+say "重启服务（BQ_SYSPROBE_MOCK=clean）"
+start_bianque "BQ_SYSPROBE_MOCK=clean" "analyzer"
+say "A57 healthcheck：零 findings 静默收敛"
+A57_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"healthcheck","input":"发布后健康验证","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A57_SID" 60)" = "succeeded" ] && pass "A57 会话 succeeded" || fail "A57 会话终态"
+steps_of "$A57_SID" | grep -q "workflow/healthcheck succeeded" && pass "A57 健康检查编排" || fail "A57 编排缺失"
+[ "$(steps_of "$A57_SID" | grep -c 'specialists/')" = "0" ] && pass "A57 静默（零 LLM 子步）" || fail "A57 不应有解释子步"
+
+say "重启服务（BQ_SYSPROBE_MOCK=1）"
+start_bianque "BQ_SYSPROBE_MOCK=1" "analyzer"
+say "A58 healthcheck：异常 findings 涉事域解释"
+A58_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"healthcheck","input":"发布后健康验证","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A58_SID" 60)" = "succeeded" ] && pass "A58 会话 succeeded" || fail "A58 会话终态"
+steps_of "$A58_SID" | grep -q "specialists/memory-analysis succeeded" && pass "A58 涉事域解释子步" || fail "A58 缺解释子步"
+
+# A63 healthcheck findings 深检（复用 A58 会话追加断言，不新起）：①解释子步报告非占位
+# ——agent 调用失败兜底的占位报告带 'degraded err=' 证据片段（scheduler/helpers.go
+# degradedReport），findings 解释子步 report_json 必须无此痕迹（Guard 拒绝修复验证）；
+# ②合议触发门确定性——BQ_SYSPROBE_MOCK 夹具仅 memory 组 1 条 finding → 涉事域解释
+# 子步恰 1 个 → 合议输入单源（judgeReason len<2 → single_source 不触发），
+# verdict_judged 必须缺席（触发门语义在 healthcheck 流的 e2e 落点；「合议在案」由
+# A59/A62 多源链承载）。
+say "A63 healthcheck findings：子步报告非占位 + 单源不合议"
+A63_MEM_REPORT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT report_json FROM bq_case_step WHERE session_id='$A58_SID' AND agent_slug='specialists/memory-analysis' AND status='succeeded' LIMIT 1")
+[ -n "$A63_MEM_REPORT" ] && pass "A63 解释子步报告在库" || fail "A63 解释子步报告缺失"
+echo "$A63_MEM_REPORT" | grep -q 'degraded err=' && fail "A63 报告是失败占位" || pass "A63 报告非占位（无 degraded err=）"
+[ "$(events "$A58_SID" "type='verdict_judged'")" = "0" ] && pass "A63 单源解释不触发合议（触发门留痕）" || fail "A63 单源不应触发合议"
+
+# ══════ A59-A62：结论合议层链接线（spec 2026-09-15-verdict-judge-design §5/§8）══════
+# 合议 conf 门在 config-local 开（etc/config-local.yaml verdict_judge 段，Task 3 落）；
+# BQ_MOCK_SPECIALIST_LOW=1 令全部【专项诊断】标记子步产出 low 报告（触发门夹具：
+# 多源 low + 聚合链默认档 → confidence_split 触发，合议校准回 medium——两 mock 夹具
+# 须成对使用，语义见 llm/mock.go）。start_bianque 首参仅收单 env，其余经 shell export 继承。
+say "重启服务（config-local + BQ_MOCK_SPECIALIST_LOW=1 + BQ_SYSPROBE_MOCK=1）"
+export BQ_MOCK_SPECIALIST_LOW=1
+start_bianque "BQ_SYSPROBE_MOCK=1" local
+
+# A59 故障链：触发 + 合议输出成为最终报告（校准置信度 = mock 合议夹具 medium，
+# 上调依据 = low 报告「证据不足」诚实信号，judge.go honestSignal 校准链）。
+say "A59 故障链合议：触发+综合输出"
+A59_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d '{"entry":"incident","input":"服务器负载异常波动，帮我看看是什么问题","host":"localhost"}' \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A59_SID" 90)" = "succeeded" ] && pass "A59 会话 succeeded" || fail "A59 会话终态"
+[ "$(events "$A59_SID" "type='verdict_judged'")" = "1" ] && pass "A59 合议事件恰 1 条" || fail "A59 verdict_judged 数异常"
+A59_PAYLOAD=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A59_SID' AND type='verdict_judged'")
+echo "$A59_PAYLOAD" | grep -q '"confidence":"medium"' && pass "A59 综合置信度=合议校准值 medium" || fail "A59 置信度非校准值"
+echo "$A59_PAYLOAD" | grep -q '"flow":"fault_chain"' && pass "A59 fault_chain 流留痕" || fail "A59 缺 flow 标记"
+echo "$A59_PAYLOAD" | grep -q '"trigger":"confidence_split"' && pass "A59 触发器=置信度分裂" || fail "A59 触发器异常"
+steps_of "$A59_SID" | grep -q "workflow/verdict-judge succeeded" && pass "A59 合议环节 succeeded" || fail "A59 缺合议环节"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT final_report FROM bq_session WHERE session_id='$A59_SID'" | grep -q 'workflow/verdict-judge' \
+  && pass "A59 合议结论成为最终报告" || fail "A59 最终报告非合议输出"
+
+# A60 裁决钉值管道（独立实例：钉值 env 由实例环境注入——mock 渲染期逐次 os.Getenv，
+# 但运行中进程无法追加环境变量，故二次起服）。
+# reject「阻断自动进方案」门禁语义由单测承载——e2e 观测门禁需专家 mock 携带执行建议，
+# 会使主服全部故障链卡进审批等待，不可行；此处验证钉值裁决/stance/事件管道，
+# 并确认 mock 建议为 none 时无审批单。跑完 finish_bianque_at 收实例。
+say "A60 合议裁决钉值：reject 管道（独立实例 8934）"
+export BQ_MOCK_VERDICT='{"agent_name":"workflow/verdict-judge","domain":"故障诊断","symptom":"检测对象：合议输入。","conclusion":"合议否决：建议来源报告证据不足，裁决 reject","confidence":"low","summary":"合议否决：证据不足驳回，综合置信度 low","scope":"in","verdicts":[{"agent":"specialists/memory-analysis","stance":"reject","reason":"证据不足"},{"agent":"specialists/io-analysis","stance":"adopt","reason":"证据自洽"}]}'
+start_bianque_at 8934 local ""
+A60_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d '{"entry":"incident","input":"服务器负载异常波动，帮我看看是什么问题","host":"localhost"}' \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A60_SID" 90)" = "succeeded" ] && pass "A60 会话 succeeded" || fail "A60 会话终态"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A60_SID' AND type='verdict_judged'" | grep -q '"reject"' \
+  && pass "A60 reject 裁决在案" || fail "A60 缺 reject 裁决"
+[ "$(events "$A60_SID" "type='approval_requested'")" = "0" ] \
+  && pass "A60 无审批单（mock 建议为 none）" || fail "A60 不应产生审批单"
+finish_bianque_at
+unset BQ_MOCK_VERDICT
+
+# A61 合议配置关闭逐字节回归（独立实例 8935）。conf Enabled 为 *bool 三态，yaml 显式
+# enabled:false 生效（JudgeOn 兜底缺省开；internal/conf 单测钉死）——关门走真正总开关，
+# flows 留缺省四链，验证总开关独立生效。第二实例配置只经 -env yaml 面（conf 无
+# verdict_judge env 覆盖通道），脚本运行时生成临时配置 etc/config-e2e-nojudge.yaml
+# （config-local 仅动 enabled 一行，锚定 verdict_judge 段），段末删除零残留。
+say "A61 合议配置关闭回归（独立实例 8935，enabled:false 总开关全关）"
+python3 -c '
+src = open("etc/config-local.yaml", encoding="utf-8").read()
+old = "verdict_judge:\n  enabled: true\n"
+assert src.count(old) == 1, "config-local verdict_judge 段形态漂移"
+open("etc/config-e2e-nojudge.yaml", "w", encoding="utf-8").write(src.replace(old, "verdict_judge:\n  enabled: false\n"))
+'
+start_bianque_at 8935 e2e-nojudge ""
+A61_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d '{"entry":"incident","input":"服务器负载异常波动，帮我看看是什么问题","host":"localhost"}' \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A61_SID" 90)" = "succeeded" ] && pass "A61 会话 succeeded" || fail "A61 会话终态"
+[ "$(events "$A61_SID" "type='verdict_judged'")" = "0" ] && pass "A61 门关无合议" || fail "A61 门关不应有合议"
+# 事件包络与 A59（剔除合议环节）一致：并行扇出子步的 reasoning/text/llm_usage 过程
+# 事件交错次序不保证（并发竞态），故比较类型计数包络（结构等价）而非原始 id 序列；
+# 合议环节自身的事件（verdict_judged + payload 带 verdict-judge 的步骤事件）双侧剔除。
+diff <(sqlite3 "$ROOT/$SAVED_DATA/bianque.db" "SELECT type||'='||COUNT(*) FROM bq_event WHERE session_id='$A59_SID' AND type!='verdict_judged' AND payload NOT LIKE '%verdict-judge%' GROUP BY type ORDER BY type") \
+     <(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT type||'='||COUNT(*) FROM bq_event WHERE session_id='$A61_SID' AND type!='verdict_judged' AND payload NOT LIKE '%verdict-judge%' GROUP BY type ORDER BY type") >/dev/null \
+  && pass "A61 事件包络与合议关闭前一致" || fail "A61 事件包络漂移"
+finish_bianque_at
+rm -f etc/config-e2e-nojudge.yaml
+
+# A62 巡检冲突合议。路径探针结论（实弹 2026-09-15）：主实例 config-local 未开
+# patrol.analyzer_first → 全量路径；且 BQ_SYSPROBE_MOCK 夹具仅 memory 组 1 条 finding，
+# analyzer_first 即便开启也永远单涉事域/单解释源、触发门必 skip——本场景写死全量
+# 路径断言：4 域专家子步全 low（SPECIALIST_LOW 夹具）+ 合议恰 1 条；低置信夹具
+# 无执行建议 → 零审批单。
+say "A62 巡检冲突合议：全量路径 4 域低置信"
+A62_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d '{"entry":"patrol","input":"做一次全身体检","host":"localhost"}' \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$A62_SID" 90)" = "succeeded" ] && pass "A62 巡检会话 succeeded" || fail "A62 会话终态"
+[ "$(steps_of "$A62_SID" | grep -c 'specialists/')" = "4" ] && pass "A62 4 域专家子步" || fail "A62 解释域数异常"
+[ "$(events "$A62_SID" "type='verdict_judged'")" = "1" ] && pass "A62 合议事件恰 1 条" || fail "A62 verdict_judged 数异常"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A62_SID' AND type='verdict_judged'" | grep -q '"flow":"patrol"' \
+  && pass "A62 patrol 流合议留痕" || fail "A62 缺 patrol 合议留痕"
+[ "$(events "$A62_SID" "type='approval_requested'")" = "0" ] && pass "A62 零审批单（低置信夹具无执行建议）" || fail "A62 不应产生审批单"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

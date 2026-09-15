@@ -45,13 +45,16 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/watchdog"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -171,6 +174,18 @@ func main() {
 
 func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	rootCtx := app.Context()
+
+	// OTel 被动观测面（spec 2026-09-15-tool-identity-otel-guard-design P3）：
+	// enable=false 或 endpoint 空 = noop（零开销）；span 属性词表见 scheduler/observe.go。
+	otelShutdown, err := obs.InitOTel(rootCtx, cfg.OTel)
+	if err != nil {
+		log.Warnf("OTel 初始化失败（观测面降级 noop）: %v", err)
+	} else {
+		app.AddResource("otel", otelShutdown)
+		if cfg.OTel.Enable && cfg.OTel.Endpoint != "" {
+			log.Infof("OTel 已启用: endpoint=%s sample=%v", cfg.OTel.Endpoint, cfg.OTel.SampleRatio)
+		}
+	}
 
 	// ── 存储层 ──
 	db, err := repo.Open(cfg)
@@ -370,8 +385,25 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
 	}
 
+	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/
+	// operation_policy.yaml（seed 首启落盘；缺文件=内置基座），阈值 clamp 只降不升；
+	// 解析失败 fail-fast——宁拒不启动不带错跑。
+	auditPolicy, err := policy.LoadOverrides(os.DirFS(cfg.Experts.Dir))
+	if err != nil {
+		return fmt.Errorf("操作审计门策略加载失败: %w", err)
+	}
+	var auditArbiter policy.Arbiter // 灰区仲裁插件（可选）：v1 仅契约+fail-safe，LLM 适配器随首个真实灰区需求接线
+	if cfg.Approval.LLMArbiter.Enabled {
+		log.Warnf("approval.llm_arbiter.enabled=true 但仲裁适配器未接线（v1）：灰区规则将 fail-safe 升人审")
+	}
+	policyGate := policy.NewGate(auditPolicy, auditArbiter)
+	log.Infof("操作审计门已装配: auto_max_risk=%d full_max_risk=%d rules=%d default_mode=%s",
+		auditPolicy.AutoMaxRisk, auditPolicy.FullMaxRisk, len(auditPolicy.Rules), cfg.Approval.DefaultMode)
+
 	rnr := runner.NewRunner(reg, pool, models).WithSkills(skillLib).
-		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin)
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).
+		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
+		WithGuardEnabled(cfg.GuardOn())                                                               // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）
 
 	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
 	if err != nil {
@@ -399,6 +431,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
 		WithNotifier(service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL))
+	approvals.SetRequireSeparateApprover(cfg.Approval.RequireSeparateApprover)
 	if cfg.Approval.FastTrack.Enabled { // N2：低风险短超时档；关闭时保持 Phase② 语义
 		approvals = approvals.WithFastTrack(cfg.Approval.FastTrack.Timeout.Std(), cfg.Approval.FastTrack.MaxRisk)
 		log.Infof("审批快速通道已启用: max_risk=%d timeout=%s",
@@ -420,12 +453,30 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	for name, p := range cfg.LLM.Pricing {
 		pricing[name] = scheduler.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
+	// 结论合议层按流开关（spec 2026-09-15-verdict-judge-design）：flows 列表 → 集合门。
+	judgeFlows := map[string]bool{}
+	for _, f := range cfg.VerdictJudge.Flows {
+		judgeFlows[f] = true
+	}
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
-		Search: websearchSvc, Plug: snap.Plug, Chains: snap.Chains,
+		PolicyGate: policyGate,
+		Search:     websearchSvc, Plug: snap.Plug, Chains: snap.Chains,
 		Log: log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
-		StepTimeout: time.Duration(cfg.Scheduler.StepTimeout),
+		StepTimeout:        time.Duration(cfg.Scheduler.StepTimeout),
+		SessionTimeout:     time.Duration(cfg.Scheduler.SessionTimeout),
+		AnalyzerFirst:      cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
+		GuardChecksumAbort: cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
+		JudgeEnabled:       cfg.VerdictJudge.JudgeOn(),
+		JudgeFlows:         judgeFlows,
+		JudgeMaxArtifacts:  cfg.VerdictJudge.MaxArtifacts,
 	})
+	// 工具面审计留痕回调（采集面逐次 operation_audited；spec §5 插点二）。Runner 与
+	// Deps 持同一指针，sched 建成后挂接即可（含 reload 重建的 Runner）。
+	auditEmit := func(req runner.RunRequest, toolName string, dec policy.Decision) {
+		sched.PublishOperationAudited(req.SessionID, req.CaseID, req.StepID, toolName, dec, policy.Normalize(req.PolicyMode))
+	}
+	rnr.WithAudit(policyGate, auditEmit)
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
@@ -445,7 +496,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
 		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).
-			WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin)
+			WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).
+			WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
+			WithGuardEnabled(cfg.GuardOn()).                                                              // 身份守卫：reload 重建不丢开关
+			WithAudit(policyGate, auditEmit)
 		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
 		if err != nil {
 			return err
@@ -504,7 +558,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	authn := bianqueauth.New(authCfg)
 
-	sessions := service.NewSessionSvc(db, sched, approvals)
+	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
 	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
 	sessions.SetCredentialAudit(credSvc.EmitUsed)
 	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
@@ -516,6 +570,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// cluster=RedisBackend（集群定时器，ZSet 分片 + Lua 原子 claim 多副本单触发）。
 	autoNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, autoNotifier)
+	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
 	autoSvc.SetLog(log)
 	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
 	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
@@ -555,7 +610,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc), Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc), Alerts: alertSvc, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics
@@ -599,6 +654,23 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			autoSvc.MaybeSuggestAutomation(ctx, &sess)
 		}
 	})
+	// 工具身份违规 IM 推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
+	// 「声明 A 实得 B」即推群；url 未配置时 Notifier.send 内部空操作。
+	identityNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
+	app.GoBackground("identity-watch", func(ctx context.Context) {
+		ch, stop := bus.Subscribe(ctx)
+		defer stop()
+		for ev := range ch {
+			if ev.Type != eventbus.EventToolIdentityViolation {
+				continue
+			}
+			identityNotifier.IdentityViolationAlert(ev.SessionID, ev.Payload)
+		}
+	})
+	// 被动配对不变量监视（spec §P3 watchdog）：声明未执行/幽灵结果 → pairing_leak 告警事件
+	// （经 sched.Publish 走同一脱敏落库广播路径；只告警不裁决）。
+	pairWatch := watchdog.New(sched.Publish)
+	app.GoBackground("pairing-watchdog", func(ctx context.Context) { pairWatch.Run(ctx, bus) })
 	app.GoBackground("automation-sweep", func(ctx context.Context) {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
@@ -608,6 +680,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				return
 			case <-t.C:
 				autoSvc.SweepDue(ctx)
+				// FR-11/12 通知扫描兜底：实时入口建在有损总线上，丢帧在此补推（幂等靠
+				// outcome_notified_at）——与预约丢失的 SweepDue 兜底同构。
+				autoSvc.SweepUnnotifiedOutcomes(ctx, time.Now())
 			}
 		}
 	})
@@ -698,6 +773,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 决策质量面钩子：否定守门作废（agentkit/router v0.9.4）与 LLM 主备切换（见 metrics）。
 	routerkit.OnNegationHit = metrics.ObserveNegationHit
 	llm.OnModelFailover = metrics.ObserveLLMFailover
+	llm.OnModelBreakerOpen = func(modelName, lastErr string) {
+		log.Errorf("模型熔断打开（冷却期内直接切备）: model=%s lastErr=%s", modelName, lastErr)
+		metrics.ObserveLLMBreakerOpen(modelName)
+	}
 	app.GoBackground("metrics-writer", func(ctx context.Context) {
 		ch, stop := bus.Subscribe(ctx)
 		defer stop()

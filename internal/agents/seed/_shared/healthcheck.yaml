@@ -1,0 +1,15 @@
+slug: workflow/healthcheck
+name: 发布健康检查Agent
+layer: flow
+kind: engine
+temperature: 0.1
+max_iterations: 18
+# A6 发布后健康验证入口（entry=healthcheck，spec 2026-09-14-aiops-uplift-design §6）：
+# 本 def 不走路由（entry 直入 healthcheckFlow），仅承载扇出解释子步的派发授权边
+#（注册即授权惯例；无 route_priority/route_keywords=路由表不可达，巡检 P1 关键词不重叠）。
+dispatch_allow:
+- specialists/security-assistant
+- specialists/memory-analysis
+- specialists/io-analysis
+- specialists/network-analysis
+- workflow/verdict-judge

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -548,5 +549,31 @@ func TestDecisionEscalateSynonym(t *testing.T) {
 	}
 	if _, verr := r.Validate(); verr != nil {
 		t.Fatalf("归一后应通过白名单校验: %v", verr)
+	}
+}
+
+// T30 合议 verdicts 宽容解码：非法 stance/缺 agent 条目解码期丢弃、报告不炸；
+// 合法枚举兜底——手工构造的非法 stance 必须被 Validate 拦截。
+func TestVerdictsTolerantDecode(t *testing.T) {
+	raw := `{"agent_name":"workflow/verdict-judge","confidence":"medium",
+		"verdicts":[{"agent":"specialists/memory-analysis","stance":"adopt","reason":"证据自洽"},
+		{"agent":"x","stance":"maybe"},{"agent":"y"},{"stance":"reject"},
+		{"agent":"specialists/io-analysis","stance":"reject","reason":"与证据冲突"}]}`
+	var r Report
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatalf("宽容解码不得报错: %v", err)
+	}
+	if len(r.Verdicts) != 2 {
+		t.Fatalf("非法 stance/缺 agent 条目应丢弃, got %d: %+v", len(r.Verdicts), r.Verdicts)
+	}
+	if r.Verdicts[0].Stance != VerdictAdopt || r.Verdicts[1].Stance != VerdictReject {
+		t.Fatalf("stance 解析错误: %+v", r.Verdicts)
+	}
+	// 合法枚举兜底：手工构造的非法 stance 必须被 Validate 拦截
+	bad := Report{AgentName: "a", Confidence: ConfidenceHigh,
+		Verdicts: Verdicts{{Agent: "x", Stance: "maybe"}}}
+	// 注：实际签名为 (*Report).Validate() ([]string, error)，按 report_validate.go 现状对齐调用形态。
+	if _, err := bad.Validate(); err == nil {
+		t.Fatal("手工构造的非法 stance 必须被 Validate 拦截")
 	}
 }

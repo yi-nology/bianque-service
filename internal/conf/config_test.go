@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,8 +69,9 @@ func TestValidateRejections(t *testing.T) {
 	}
 }
 
-// TestValidateClusterOK cluster 合法组合通过（PG+Redis+secret 齐）。
+// TestValidateClusterOK cluster 合法组合通过（PG+Redis+secret+凭证主密钥齐）。
 func TestValidateClusterOK(t *testing.T) {
+	t.Setenv("BQ_CREDENTIAL_KEY", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	c := validConfig()
 	c.Mode = "cluster"
 	c.Storage.Mode = "postgres"
@@ -78,6 +80,21 @@ func TestValidateClusterOK(t *testing.T) {
 	c.Approval.Secret = "shared-secret"
 	if err := c.validate(); err != nil {
 		t.Fatalf("cluster 合法配置应通过: %v", err)
+	}
+}
+
+// TestValidateClusterRequiresMasterKey cluster 缺凭证主密钥必须拒绝启动：bq_credential
+// 全副本共享而主密钥缺省落各主机本地文件，静默分叉会让跨副本凭证「解密失败」。
+func TestValidateClusterRequiresMasterKey(t *testing.T) {
+	t.Setenv("BQ_CREDENTIAL_KEY", "")
+	c := validConfig()
+	c.Mode = "cluster"
+	c.Storage.Mode = "postgres"
+	c.Storage.Postgres.DSN = "postgres://u:p@h/db"
+	c.Redis.Addr = "127.0.0.1:6379"
+	c.Approval.Secret = "shared-secret"
+	if err := c.validate(); err == nil {
+		t.Fatal("cluster 缺凭证主密钥应拒绝启动")
 	}
 }
 
@@ -119,5 +136,58 @@ func TestApplyEnvOverrides(t *testing.T) {
 	applyEnvOverrides(c2)
 	if c2.Approval.Secret != "" {
 		t.Fatalf("env 空值不应覆盖, got %q", c2.Approval.Secret)
+	}
+}
+
+func TestVerdictJudgeDefaults(t *testing.T) {
+	cfg := &Config{}
+	applyDefaults(cfg)
+	if !cfg.VerdictJudge.JudgeOn() {
+		t.Fatal("合议层缺省应开启（2026-09-15 拍板）")
+	}
+	want := []string{"fault_chain", "pack_chain", "patrol", "healthcheck"}
+	if !slices.Equal(cfg.VerdictJudge.Flows, want) {
+		t.Fatalf("flows 缺省应四链全开, got %v", cfg.VerdictJudge.Flows)
+	}
+	if cfg.VerdictJudge.MaxArtifacts != 8 {
+		t.Fatalf("max_artifacts 缺省应为 8, got %d", cfg.VerdictJudge.MaxArtifacts)
+	}
+}
+
+// TestVerdictJudgeExplicitOff 用户显式 enabled=false 必须生效（e2e A61 回归钉死）：
+// Enabled 为指针三态，applyDefaults 不得把显式 false 强写回 true。
+func TestVerdictJudgeExplicitOff(t *testing.T) {
+	f := false
+	cfg := &Config{VerdictJudge: VerdictJudgeConfig{Enabled: &f}}
+	applyDefaults(cfg)
+	if cfg.VerdictJudge.JudgeOn() {
+		t.Fatal("显式 enabled=false 经 applyDefaults 后必须保持关闭")
+	}
+	if !slices.Equal(cfg.VerdictJudge.Flows, []string{"fault_chain", "pack_chain", "patrol", "healthcheck"}) {
+		t.Fatalf("总开关关闭不应影响 flows 缺省补齐, got %v", cfg.VerdictJudge.Flows)
+	}
+}
+
+// TestIdentityGuardDefaults 身份守卫缺省值（spec 2026-09-15-tool-identity-otel-guard-design 拍板）：
+// 守卫缺省开、name→fail_call、checksum→abort_step；显式 enable=false 必须保持关闭。
+func TestIdentityGuardDefaults(t *testing.T) {
+	cfg := validConfig()
+	applyDefaults(cfg)
+	if !cfg.GuardOn() {
+		t.Fatal("守卫缺省应开启")
+	}
+	if cfg.IdentityGuard.OnNameMismatch != "fail_call" || cfg.IdentityGuard.OnChecksumMismatch != "abort_step" {
+		t.Fatalf("违规分级缺省不符: %+v", cfg.IdentityGuard)
+	}
+
+	f := false
+	off := validConfig()
+	off.IdentityGuard.Enable = &f
+	applyDefaults(off)
+	if off.GuardOn() {
+		t.Fatal("显式 enable=false 必须保持关闭")
+	}
+	if off.OTel.SampleRatio != 1.0 {
+		t.Fatalf("OTel sample_ratio 缺省应为 1.0, got %v", off.OTel.SampleRatio)
 	}
 }

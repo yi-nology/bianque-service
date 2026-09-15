@@ -99,7 +99,7 @@ func TestClassifyPinnedDisabledFallback(t *testing.T) {
 		t.Fatalf("SetPlug: %v", err)
 	}
 	d := r.ClassifyPinned(context.Background(), "继续深入看看", "specialists/security-assistant")
-if d.Target != scheduler.TargetSelf && d.Target != scheduler.TargetWebSearch {
+	if d.Target != scheduler.TargetSelf && d.Target != scheduler.TargetWebSearch {
 		t.Fatalf("绑定专家停用应降级全量链落自答, got %s", d.Target)
 	}
 	disabled := false

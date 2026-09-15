@@ -18,13 +18,13 @@ import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { BianquePulse } from '../shared/BianqueMark';
 import { IntentRouteCard } from './IntentRouteCard';
 import { NoticeNode } from './NoticeNode';
-import { PlanReportView } from './PlanReportView';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
 import { StepNode } from './StepNode';
 import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
 import { UserMessage } from './UserMessage';
+import VerdictCard from './VerdictCard';
 
 function timeOf(ev: WireEvent): string {
   const d = new Date(ev.occurred_at);
@@ -77,7 +77,11 @@ function diagnosingItem(since: number): TimelineItemProps {
   return { color: 'blue', children: <DiagnosingPane since={since} /> };
 }
 
-function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemProps {
+function toTimelineItem(
+  item: TimelineItem,
+  reportLive: boolean,
+  verdicts?: { agent: string; stance: string; reason?: string }[],
+): TimelineItemProps {
   switch (item.kind) {
     case 'session-start':
       return {
@@ -158,8 +162,10 @@ function toTimelineItem(item: TimelineItem, reportLive: boolean): TimelineItemPr
           <AutomationSuggestCard draft={item.draft} sessionId={item.ev.session_id} />
         ),
       };
+    case 'verdict':
+      return { color: 'cyan', children: fadeUp(<VerdictCard node={item} />) };
     case 'report':
-      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} animate={reportLive} />) };
+      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} animate={reportLive} verdicts={verdicts} />) };
   }
 }
 
@@ -180,6 +186,14 @@ export function EventTimeline() {
     () => (session ? buildTimeline(session, steps, throttledEvents, approvals, report) : []),
     [session, steps, throttledEvents, approvals, report],
   );
+  // 报告卡裁决区块数据：最后一个带 stances 的合议卡（verdict_judged 留痕）→ 彩色徽章。
+  const verdicts = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === 'verdict' && it.stances.length > 0) return it.stances;
+    }
+    return undefined;
+  }, [items]);
   const treeRoots = useMemo(
     () => (view === 'tree' ? buildStepTree(steps, throttledEvents) : []),
     [view, steps, throttledEvents],
@@ -278,7 +292,7 @@ export function EventTimeline() {
         ) : (
           <>
             <StepTree roots={treeRoots} />
-            {session?.status === 'succeeded' && report && <ReportCard markdown={report} animate={reportLive} />}
+            {session?.status === 'succeeded' && report && <ReportCard markdown={report} animate={reportLive} verdicts={verdicts} />}
           </>
         )
       ) : view === 'thoughts' ? (
@@ -292,7 +306,7 @@ export function EventTimeline() {
       ) : (
         <Timeline
           items={items
-            .map((i) => toTimelineItem(i, reportLive))
+            .map((i) => toTimelineItem(i, reportLive, verdicts))
             .concat(awaitingTail ? [awaitingTail] : [])
             .concat(diagnosingNode ? [diagnosingNode] : [])
             .concat(pendingReport ? [pendingReport] : [])}

@@ -2,7 +2,7 @@
 // 观测/用量按 step_id 归附到节点；父环节缺失的孤儿提升为根（详情与事件不一致时不丢数据）。
 // 纯函数：与 buildTimeline 共用 obsFromEvent/用量解析，两视图语义一致。
 import type { StepView } from '../types/api';
-import type { ObservationVM, StepNodeVM, StepTreeVM, UsageDigest, WireEvent } from '../types/domain';
+import type { StepNodeVM, StepTreeVM, WireEvent } from '../types/domain';
 import { obsFromEvent, usageDigestFromEvent } from './timeline';
 
 export function buildStepTree(steps: StepView[], events: WireEvent[]): StepTreeVM[] {

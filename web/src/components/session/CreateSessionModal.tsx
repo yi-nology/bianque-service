@@ -2,7 +2,7 @@
 // host 为目标机标识：支持服务端可 SSH 直连的主机名/IP/~/.ssh/config 别名。
 // 输入防抖/失焦触发连通性预检（ask-ops 转发）：探测是帮助不是门禁——不可达仅警告，
 // 提交仍放行（机器暂时不可达不该挡住建会话，如维护窗口预约排查）。
-import { App as AntApp, AutoComplete, Button, Form, Input, Modal, Select, Typography } from 'antd';
+import { App as AntApp, AutoComplete, Form, Input, Modal, Select, Typography } from 'antd';
 import {
   ApiOutlined,
   CheckCircleOutlined,
@@ -142,7 +142,7 @@ export function CreateSessionModal(props: {
       .validateFields()
       .then((v) => {
         setBusy(true);
-        return createSession(v.input, v.host ?? '', v.entry, pinnedExpert).then((r) => {
+        return createSession(v.input, v.host ?? '', v.entry, pinnedExpert, v.policy_mode).then((r) => {
           form.resetFields();
           onClose();
           onCreated(r.session_id);
@@ -174,13 +174,31 @@ export function CreateSessionModal(props: {
           本会话绑定该专家：输入直派处理、多轮追问不再重新路由；若话题超出其领域，会自动出域改派（决策树可见）。
         </Typography.Paragraph>
       )}
-      <Form form={form} layout="vertical" initialValues={{ entry: 'incident' }}>
+      <Form form={form} layout="vertical" initialValues={{ entry: 'incident', policy_mode: 'confirm' }}>
         <Form.Item name="entry" label="入口" rules={[{ required: true }]}>
           <Select
             options={[
               { value: 'incident', label: '报障（incident）' },
               { value: 'patrol', label: '巡检（patrol）' },
               { value: 'query', label: '查询（query）' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          name="policy_mode"
+          label="执行策略"
+          extra={
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              灾难命令黑名单与高危变更（L4）双确认在任何模式下都不豁免。
+            </Typography.Text>
+          }
+        >
+          <Select
+            options={[
+              { value: 'confirm', label: '变更前确认（默认）：执行类方案需人工审批' },
+              { value: 'auto', label: '自动执行：低风险（L1/L2）系统代批，中高风险仍人工审批' },
+              { value: 'plan', label: '计划模式：只出方案与审批，不实际执行' },
+              { value: 'full', label: '完全访问：中风险及以下（≤L3）系统代批，仅高危人工双确认' },
             ]}
           />
         </Form.Item>

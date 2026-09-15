@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // DefaultKeyEnv 主密钥环境变量缺省名（conf credentials.master_key_env 可覆盖）。
@@ -51,15 +52,24 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		if os.IsExist(err) {
-			raw, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return nil, rerr
+			// 败者回读：胜者可能尚未写完（O_EXCL 命中≠写入可见），读到空/半截会误判
+			// 密钥非法——短退避重试后再判错（注释自述场景即「双副本同时首启」，恰是竞态窗口）。
+			var lastErr error
+			for i := 0; i < 5; i++ {
+				time.Sleep(200 * time.Millisecond)
+				raw, rerr := os.ReadFile(path)
+				if rerr != nil {
+					lastErr = rerr
+					continue
+				}
+				k, derr := decodeKey(string(raw))
+				if derr != nil {
+					lastErr = derr
+					continue
+				}
+				return &MasterKey{b: k}, nil
 			}
-			k, derr := decodeKey(string(raw))
-			if derr != nil {
-				return nil, derr
-			}
-			return &MasterKey{b: k}, nil
+			return nil, fmt.Errorf("主密钥回读失败（他进程写入未就绪?）: %w", lastErr)
 		}
 		return nil, fmt.Errorf("主密钥文件生成失败: %w", err)
 	}

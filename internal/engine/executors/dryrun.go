@@ -129,7 +129,12 @@ func VerifyReport(plan, exec *protocol.Report, snapshots ...Snapshots) *protocol
 		if plan != nil {
 			rollback = len(plan.RollbackSteps)
 		}
-		return verifyVerdict(plan, "通过（dry-run 留痕完整，未真实执行）", protocol.ConfidenceMedium,
+		// 低置信：dry-run 没有真实执行，处置结果未经验证——不能给 Medium「通过」，
+		// 否则无人值守的自动化视角下「批准的修复根本没真执行」完全静默（会话
+		// succeeded、无 needs_review、FR-12 不推送）。低置信接入既有机制：验证环节
+		// 落 failed（环节树红叉）+ 会话 needs_review + 自动化按需推送。
+		return verifyVerdict(plan, "未真实执行（dry-run 留痕完整）：处置未落盘、结果未经验证，需人工复核或恢复真执行通道后重跑",
+			protocol.ConfidenceLow,
 			fmt.Sprintf("steps=%d rollback_steps=%d mode=dry-run", len(steps), rollback),
 			"dry-run 留痕核验（不产生系统副作用）；"+verifyBoundaryNote, snapEv...)
 	default:

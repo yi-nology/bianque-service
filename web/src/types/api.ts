@@ -1,6 +1,7 @@
 // API wire 类型 —— 与 idl/bianque.thrift 一一对应（改 IDL 必须同步改本文件）。
 import type {
   ApprovalStatus,
+  PolicyMode,
   SessionStatus,
   StepStatus,
 } from './domain';
@@ -29,6 +30,7 @@ export interface SessionView {
   llm_calls: number;
   cost_usd: number; // 成本估算（conf llm.pricing；未配价=0）
   pinned_expert?: string; // 粘性锚点（绑定专家；空=自动路由）
+  policy_mode?: PolicyMode; // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design；缺省 confirm）
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -370,6 +372,7 @@ export interface AutomationView {
   created_at: string;
   updated_at: string;
   expert_slug?: string; // 绑定执行专家；空=自动路由
+  policy_mode?: PolicyMode; // 到点会话执行策略模式；空=confirm
 }
 
 export interface ListAutomationsResult {

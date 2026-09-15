@@ -6,6 +6,7 @@ storage:
 redis: {addr: "127.0.0.1:6379"}
 nats: {url: "nats://127.0.0.1:4222"}
 approval: {timeout: 30m, secret: "bianque-cluster-secret"}
+credentials: {master_key_env: BQ_CREDENTIAL_KEY} # 值经环境变量注入（export BQ_CREDENTIAL_KEY=32字节hex），全副本必须一致，缺失拒绝启动
 cluster: {instance_id: "replica-a"}
 llm:
   base_url: https://token-plan-cn.xiaomimimo.com/v1
@@ -19,3 +20,24 @@ mcp:
       enabled: true
       command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "ask-ops"]
       timeout: 2m
+# 结论合议层（spec 2026-09-15-verdict-judge-design）：多专家结论由合议 Agent 逐份
+# 裁决+校准置信度+综合总结；默认开，裁剪 flows 可按流回退。
+verdict_judge:
+  enabled: true
+  flows: [fault_chain, pack_chain, patrol, healthcheck]
+  max_artifacts: 8
+
+identity_guard:                  # 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design）
+  enable: true                   # 缺省开
+  on_name_mismatch: fail_call    # 名字错配：拒绝本次调用（默认）
+  on_checksum_mismatch: abort_step # 内容错配：整环中断收敛 needs_review（默认）
+
+otel:                            # OpenTelemetry 被动观测面；endpoint 空 = noop 零开销
+  enable: false
+  endpoint: ""
+  sample_ratio: 1.0
+  insecure: true
+
+scheduler:
+  max_depth: 5
+  session_timeout: 4h            # 单次编排任务墙钟上限；到点 timed_out 强制收敛（0=关；须 ≥ 审批 TTL）

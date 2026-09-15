@@ -10,6 +10,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -90,6 +91,23 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 			map[string]any{"approval_id": approvalID, "risk_level": riskLevel(plan), "request_type": plan.RequestType,
 				"host": sess.Host}) // host 上事件：审批卡/时间线须能展示"命令将在哪台机器执行"
 
+		// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design §5 插点一）：
+		// 每个执行类方案提审必过裁决并留痕；auto/full 矩阵放行 → 系统代批（decided_by=
+		// system_policy，审批单/事件/token 与人工决策同一语义）；代批未落（竞态/拒绝）如实
+		// 回退人工审批路径，不阻塞。confirm 模式裁决恒 need_human，行为与存量逐字节一致。
+		mode := policy.Normalize(sess.PolicyMode)
+		dec := s.policyGate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
+		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+			"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
+			"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
+			"risk_level": llmRisk, "request_type": plan.RequestType,
+		})
+		if dec.Verdict == policy.VerdictAuto {
+			if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, "approved", dec.Reason); derr != nil || !ok {
+				s.logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
+			}
+		}
+
 		status, execToken, note, err := s.d().Gate.AwaitDecision(ctx, approvalID)
 		_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, "waiting_approval", "running")
 		if err != nil {
@@ -119,6 +137,11 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 
 		switch status {
 		case "approved":
+			if mode == policy.ModePlan {
+				// 计划模式：方案获批但不执行（spec §6）——token 已签不消费（一次性 HMAC
+				// 无副作用，随审批单 approved 终态存在），会话照常收尾，报告标注未执行。
+				return s.finalizePlanOnly(plan), nil
+			}
 			return s.executeAndVerify(ctx, sess, planStep.ID, approvalID, plan, execToken)
 		case "rejected":
 			reviseNote = note
@@ -181,6 +204,17 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 			return nil, fmt.Errorf("shell_execute 不是可调用工具")
 		}
 		inv = runner.WithTimeoutFor(s.execTimeout(), inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程；超时与 mcp.tool_timeout 同源
+		// 操作审计门（spec §5 插点二·执行面）：已批准步骤逐次审计复读（verdict 恒 auto，
+		// 审批+一次性凭据在上游把关）；deny 分支矩阵层不可达（execute_step 恒放行），留痕为审计主语义。
+		inv = runner.WithAuditGate(s.policyGate(),
+			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: "shell_execute", Mutating: true},
+			func(op policy.Op, dec policy.Decision) {
+				s.pub(sess.SessionID, sess.CaseID, &execStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+					"op_type": "execute_step", "tool": op.Tool, "mode": string(op.Mode),
+					"verdict": string(dec.Verdict), "decider": string(dec.Decider),
+					"rule_id": dec.RuleID, "reason": dec.Reason,
+				})
+			}, inv)
 		// 真实前后状态对比：执行前后各采一次只读性能快照，作 post-verify 对比证据
 		// （采集失败不阻塞执行链，快照缺失在验证报告中如实标注）。
 		beforeSnap := s.collectSnapshot(ctx, sess.Host)
@@ -243,4 +277,15 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	}
 	s.pubStepFinished(sess.SessionID, sess.CaseID, vStep.ID, "compliance/post-verify", vStatus)
 	return verify, nil
+}
+
+// finalizePlanOnly 计划模式的批准收尾（spec 2026-09-14-policy-modes-audit-gate-design §6）：
+// 方案获批但不执行。会话由 HandleTask 常规收尾落 succeeded，报告 Summary 标注「未执行」——
+// 前端「以此方案执行」用方案文本组装新会话（confirm 缺省）再走完整治理链。
+// 不原地二次执行的原因：执行依赖存活编排协程与 token 生命周期，跨用户决策时间点持有
+// 协程不可靠；新会话执行语义最干净（spec §6 取舍记录）。
+func (s *Scheduler) finalizePlanOnly(plan *protocol.Report) *protocol.Report {
+	marked := *plan
+	marked.Summary = strings.TrimSpace(marked.Summary) + "；【计划模式】方案已批准、未执行（执行请以此方案新发起会话）"
+	return &marked
 }

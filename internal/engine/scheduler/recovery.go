@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -171,6 +172,19 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	if err != nil || !ok { // 他方已处理（多副本/重入竞争）
 		return
 	}
+	// 协作式取消句柄（与 HandleTask 认领成功后注册同一语义）：恢复重入的执行段此前
+	// 不注册——用户对此类会话调 Cancel 会得到「不在本副本执行」的误报，且已批准的
+	// 执行段无法协作中止。
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	s.mu.Lock()
+	s.cancels[sess.SessionID] = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.cancels, sess.SessionID)
+		s.mu.Unlock()
+	}()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
 	_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", "approved")
 	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, "compliance/change-control", "approved")
@@ -186,6 +200,13 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	if apStep, err := repo.GetStep(ctx, db, a.StepID); err == nil && apStep.ParentStepID != nil {
 		planStepID = *apStep.ParentStepID // 执行环节挂在 heal-plan 步之下
 	}
+	if policy.Normalize(sess.PolicyMode) == policy.ModePlan {
+		// 计划模式恢复（批准落库后、状态切换前进程中断的窗口）：与活流程同语义——
+		// 方案获批不执行（spec 2026-09-14-policy-modes-audit-gate §6），token 不消费。
+		// 恢复路径不得比活流程更宽，否则「只出计划」承诺被一次重启击穿。
+		s.finishRecoveredSession(db, sess, s.finalizePlanOnly(&plan))
+		return
+	}
 	status, token, _, err := s.d().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
 	if err != nil || status != "approved" {
 		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
@@ -193,10 +214,41 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	}
 	final, xerr := s.executeAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
 	if xerr != nil {
-		s.finishSessionFailed(ctx, sess, xerr)
+		switch {
+		case context.Cause(ctx) == ErrUserCancelled:
+			// 用户在恢复执行段中取消：落 cancelled 终态（detached——编排 ctx 已取消）。
+			dctx, dcancel := detachedCtx()
+			defer dcancel()
+			_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
+			_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
+				"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
+			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+				map[string]any{"status": "cancelled", "error": xerr.Error()})
+		case context.Cause(ctx) == ErrSteered:
+			// 运行中接管：环节摘要作本轮报告、回 created 让 dispatcher 以接管消息开新一轮。
+			dctx, dcancel := detachedCtx()
+			defer dcancel()
+			s.finalizeSteered(dctx, db, sess)
+		case ctx.Err() != nil:
+			// 进程停机：不落终态——running 留给 RecoverInterrupted 按事件静默收敛。
+		default:
+			s.finishSessionFailed(ctx, sess, xerr)
+		}
 		return
 	}
-	_, _ = repo.FinalizeSession(ctx, db, sess.SessionID, "running", "succeeded", protocol.Render(final))
+	// 收尾写走 detached：终态写与取消落地之间的窗口内 ctx 取消会让 GORM 中止查询，
+	// 会话滞留 running 被恢复循环误判 failed（与 HandleTask 成功收尾段同防护）。
+	s.finishRecoveredSession(db, sess, final)
+}
+
+// finishRecoveredSession 恢复重入的成功收尾（detached 写终态，防取消窗口；plan 模式
+// 恢复分支与执行恢复段共用）。
+func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, final *protocol.Report) {
+	dctx, dcancel := detachedCtx()
+	defer dcancel()
+	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, "running", "succeeded", protocol.Render(final)); ferr != nil {
+		s.logf("error", "恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": "succeeded"})
 }
 

@@ -23,13 +23,21 @@ type Session struct {
 	//（硬规则→P0→粘性判定→出域才全量路由，spec 2026-09-13-expert-pinned-session §2）。
 	// 空=未绑定（存量行为）；self/概念类落点不粘。
 	PinnedExpert string `gorm:"size:64" json:"pinned_expert,omitempty"`
-	Entry          string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
-	Host           string `json:"host,omitempty"`
-	Status         string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled
-	CurrentStep    string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
-	Title          string `json:"title,omitempty"`
-	FinalReport    string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
-	TraceID        string `json:"trace_id,omitempty"`
+	// Creator 会话创建者身份（operator JWT sub / "automation:<id>" / "alerts:webhook"）；
+	// 空 = 鉴权关闭期无身份。审批分离（approval.require_separate_approver）据此比对提审人
+	// 与决策人，提审链路 Gate.Submit → Approval.CreatedBy 顺流而下。
+	Creator string `gorm:"size:64" json:"creator,omitempty"`
+	Entry        string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
+	Host         string `json:"host,omitempty"`
+	Status       string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
+	CurrentStep  string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
+	Title        string `json:"title,omitempty"`
+	FinalReport  string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	TraceID      string `json:"trace_id,omitempty"`
+	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
+	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
+	// 空 = confirm。创建后不可变更（一期不做运行中切换，防悬空审批竞态）。
+	PolicyMode string `gorm:"size:16" json:"policy_mode,omitempty"`
 
 	// LLM 用量汇总（C2 加速列：PublishUsage 收到 llm_usage 时同步累加；明细以 bq_event 事件流为准）。
 	PromptTokens     int64   `json:"prompt_tokens,omitempty"`
@@ -39,6 +47,12 @@ type Session struct {
 
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
+
+	// OutcomeNotifiedAt FR-11/12 终态通知已处理标记（通知扫描兜底的幂等锚点）：实时
+	// watcher 与周期扫描共用 notifyOutcome，判定完成（含「按设计静默」的 succeeded/
+	// cancelled/手工会话）即标记——终态行该列为 NULL 即总线丢帧/进程崩溃窗口内漏推的
+	// 候选。值本身不外露、不参与视图。
+	OutcomeNotifiedAt *time.Time `gorm:"index" json:"-"`
 }
 
 // CaseStep 案例环节（状态机节点；层级编排 = ParentStepID 树）。表 bq_case_step。
@@ -76,6 +90,9 @@ type Approval struct {
 	L4FirstAt         *time.Time      `json:"l4_first_at,omitempty"`                                                // L4 双确认：首次批准时间（第二次批准才签发 token）
 	TokenUsedAt       *time.Time      `json:"token_used_at,omitempty"`
 	DecidedBy         string          `json:"decided_by,omitempty"`
+	// CreatedBy 提审人（会话 Creator 顺流而下；审批分离开启时决策人不得与之相同——
+	// reject 恒允许，deny 方向不受分离约束）。空 = 创建期无身份（鉴权关闭），分离不生效。
+	CreatedBy         string          `gorm:"size:64" json:"created_by,omitempty"`
 	DecisionNote      string          `json:"decision_note,omitempty"`
 	ExpiresAt         time.Time       `json:"expires_at,omitempty"`
 	DecidedAt         *time.Time      `json:"decided_at,omitempty"`
@@ -167,7 +184,8 @@ type Automation struct {
 	NextRunAt     *time.Time `json:"next_run_at"`                  // 冗余下次触发锚点（列表展示 + 扫描兜底判据）
 	LastRunAt     *time.Time `json:"last_run_at"`
 	LastSessionID string     `gorm:"size:64" json:"last_session_id"`
-	CreatedBy     string     `gorm:"size:64" json:"created_by"` // JWT sub
+	PolicyMode    string     `gorm:"size:16" json:"policy_mode"` // 到点会话的执行策略模式（同 Session.PolicyMode）；空=confirm
+	CreatedBy     string     `gorm:"size:64" json:"created_by"`  // JWT sub
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
@@ -188,3 +206,26 @@ type AutomationRun struct {
 }
 
 func (AutomationRun) TableName() string { return "bq_automation_run" }
+
+// Alert 外部告警接入记录（A2 告警驱动面，spec 2026-09-14-aiops-uplift-design §2）：
+// fingerprint+starts_at 联合幂等锚点（照 AutomationRun 唯一约束防双跑先例）——先落
+// received 行占坑再建会话，唯一索引裁定并发唯一 winner（防重投双开会话）；
+// status: received →（creating 认领过渡）→ session_created / merged → resolved。
+// 表 bq_alert。
+type Alert struct {
+	ID          uint64     `gorm:"primaryKey" json:"id"`
+	Source      string     `gorm:"size:64;index" json:"source"` // alertmanager|nightingale|zabbix|…
+	Fingerprint string     `gorm:"size:256;uniqueIndex:uq_alert_fp" json:"fingerprint"`
+	StartsAt    string     `gorm:"size:40;uniqueIndex:uq_alert_fp" json:"starts_at"` // RFC3339（空=服务端补当前）
+	Severity    string     `gorm:"size:16" json:"severity"`                          // critical|warning|info
+	Host        string     `gorm:"size:64;index" json:"host"`                        // labels.host 槽位（风暴合并同档分桶锚）
+	Title       string     `gorm:"size:512" json:"title"`
+	Labels      string     `gorm:"type:text" json:"labels"`      // JSON（logredact 后落库）
+	Annotations string     `gorm:"type:text" json:"annotations"` // JSON（logredact 后落库）
+	SessionID   string     `gorm:"size:64;index" json:"session_id"`
+	Status      string     `gorm:"size:24;index" json:"status"`
+	NotifiedAt  *time.Time `json:"notified_at,omitempty"` // 出站回写预留（二期：IM/工单）
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+func (Alert) TableName() string { return "bq_alert" }

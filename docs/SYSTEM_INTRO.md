@@ -22,6 +22,7 @@
   - 3.10 存储层 · 3.11 集群模式 · 3.12 知识飞轮 · 3.13 可观测性（DeepSeek 式过程透出+成本核算）
   - 3.14 控制台与 JWT · 3.15 IDL 契约漂移测试 · 3.16 配置与交付 · 3.17 平台化运行时管控（专家/技能/MCP 页面级组合）
   - 3.18 三平面契约与装配血缘（版本区间/工具面清单/impact/pack-lint）· 3.19 凭证平面（第四平面）
+  - 3.20 结论合议层（多专家裁决/置信度校准/否决权边界）
 - [4. 端到端生命周期：一次 OOM 故障的处理（时序图）](#4-端到端生命周期一次-oom-故障的处理时序图)
 - [5. 数据模型（7+1 张表）](#5-数据模型71-张表)
 - [6. 质量与测试体系：治理被测试钉住](#6-质量与测试体系治理被测试钉住)
@@ -397,7 +398,7 @@ stateDiagram-v2
 
 ### 3.9 事件总线 · SSE · NATS —— 单源双写，有损广播
 
-- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流，带 `iteration` LLM 轮次）/ text（中间答复，同带轮次）/ tool_call（含参数与 `call_id`）/ tool_result（带回 `call_id`+`latency_ms`，单环节 FIFO 按 tool 名配对——并行专家场景不靠相邻顺序错配）/ execution_error / **llm_usage**（单次 LLM 调用用量：prompt/completion/cached/reasoning tokens、finish_reason、request 级耗时，见 §3.13）；均带 step_id，参数/输出按 500-2000 截断留痕。另有**系统级管控事件**（无会话归属，经 `GET /api/v1/audit?type_prefix=` 分页查）：expert_toggled / experts_reloaded / skill_updated（mode/正文写回）/ mcp_toggled / credential_{created,updated,deleted,toggled,tested} / credentials_staged（只记名字与键名，不记值）；
+- 引擎出口只有 `Publish` 一处——状态面 12 种事件类型（session_created / intent_routed / dispatch_denied / step_started / report_validated / report_violation / approval_requested / approval_decided / approval_expired / execution_dryrun / execution_result / session_finished）；调度器/执行器另有**过程事件**挂同一条总线：reasoning（思考流，带 `iteration` LLM 轮次）/ text（中间答复，同带轮次）/ tool_call（含参数与 `call_id`）/ tool_result（带回 `call_id`+`latency_ms`，原生 CallID 直配——agentkit v0.10.3 透传 ToolCallID，eino 并行执行下按名 FIFO 猜配对会张冠李戴；native 缺失退 FIFO 兜底可观测）/ execution_error / **llm_usage**（单次 LLM 调用用量：prompt/completion/cached/reasoning tokens、finish_reason、request 级耗时，见 §3.13）；均带 step_id，参数/输出按 500-2000 截断留痕。另有**系统级管控事件**（无会话归属，经 `GET /api/v1/audit?type_prefix=` 分页查）：expert_toggled / experts_reloaded / skill_updated（mode/正文写回）/ mcp_toggled / credential_{created,updated,deleted,toggled,tested} / credentials_staged（只记名字与键名，不记值）；
 - 底层是 64 缓冲 channel 广播，**非阻塞发布，慢订阅者有损丢弃**（`Dropped()` 计数）——观测数据允许有损，**主链路永不被观测拖慢**；
 - 订阅者二分：`event-writer` 后台协程 **append-only 落 `bq_event` 表**（只 INSERT 无 UPDATE，天然审计日志）；SSE handler 实时推送；
 - SSE 支持 `?after=<event_id>` **游标断线续看**（先回放历史再接实时，15s keepalive），刷新页面事件不丢；游标与实时事件共用同一单调 ID 空间，进程重启以 bq_event 自增水位播种序号（`NewWithSeq`，旧游标不会吞掉重启后的新事件）；
@@ -459,6 +460,7 @@ flowchart LR
 - **`llm_usage` 事件**：每次 LLM 调用的用量走 `pub()` 同步落 `bq_event` → SSE，断线回放天然不丢；`PublishUsage` 先原子累加会话汇总三列（`prompt_tokens/completion_tokens/llm_calls`，gorm.Expr 行锁串行化）再广播——列表页零成本显示用量摘要，明细以事件流为准。模型名归因取自 `ModelRouter.ModelName(slug)`（与选链同源；eino `RunInfo.Type` 只给组件类型拿不到模型名）。
 - **成本估算**：`conf llm.pricing` 单模型定价表（USD/1M tokens，未配价=0 不阻塞）→ 落库时计价 → 会话 `cost_usd` 列累加，事件 payload/详情 API/列表摘要同步透出。
 - **思维过程轮次化**：同一 assistant 消息的 reasoning/工具调用归同一轮（counted 去重），tool_result 收口进下一轮——控制台得以按"LLM 轮次"还原 DeepSeek 式思考→行动→观察链路。
+- **工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design，agentkit v0.10.3）**：`use_skill` 出参自证（name/requested/version/checksum），`IdentityGuard` 装饰器在执行边界校验「声明加载 A、实际返回 B」——违规即时拒绝本次调用（污染内容不进模型上下文），checksum 级错配升级整环中断收敛 needs_review（conf identity_guard 分级可配）；tool_call/tool_result 经原生 CallID 直配（agentrun v0.10.3 透传，eino 并行执行下 FIFO 猜配对会张冠李戴）；违规落 `tool_identity_violation`（error）事件 + IM 推群（notify.url），watchdog 被动校验配对不变量落 `tool_pairing_leak`（warn）。OTel 被动观测面（conf otel）：session/step/tool_call span 经 OTLP 导出，身份属性词表（`bq.call_id/bq.identity.verdict` 等）即后端告警契约——enable=false 零开销。
 
 **Prometheus（`/metrics`）**：`internal/metrics` 以事件订阅 + obsx OnUsage 回调驱动，**引擎与审批逻辑零侵入**——`bianque_sessions_total{entry,status}`、`bianque_approvals_total{type,status}`、`bianque_llm_tokens_total{stage,kind}`、`bianque_llm_calls_total{model,stage}`；指标统一注册 ekit metrics.Registry（与中间件 HTTP 指标同源）。日志侧 `internal/logredact` 模式化打码（URL 内嵌凭据/键值对/Bearer）。
 
@@ -566,6 +568,10 @@ flowchart LR
 
 一句话：**明文只在两个受控位置存在——解密后的进程内存，和 0600 的 staging 文件；LLM 上下文、事件台账、日志、API 响应四处都碰不到它。** 实弹：ubuntu-lab 造无公钥用户，唯一认证途径 = 平台下发密码，会话采集 succeeded；e2e P12–P23。
 
+### 3.20 结论合议层 —— 多专家结论的"第二意见"：能会诊，不能动手
+
+多专家报告聚合之后的一道独立复核（`workflow/verdict-judge` 结论合议 Agent，`_shared` 平台链成员，readonly 无派发边——链的终点）。**触发门是确定性代码判定**（`judgeReason`，不赌模型）：建议互斥（action_conflict）＞置信度分裂（high 与 low 并存）＞任一 low；单源报告/无分歧信号不合议。裁决三值 **adopt/dispute/reject**，逐份出具且必须引用证据说理，随 `verdict_judged` 事件留痕（控制台合议卡 + `bianque_verdict_judge_total / _stance_total / _confidence_delta_total` 三指标）。**置信度校准是引擎侧硬约束，不是提示词愿望**：基线=所采信（adopt）报告的最低值（无 adopt → low）；上调至多一级、且仅限「低值报告自述证据不足/未采集」类诚实信号；dispute 执行建议来源 → 综合置信度钳 ≤ medium 留痕。**否决权有边界**——合议无执行权限、不修改任何建议，唯一"牙齿"是 reject 了执行建议来源报告 → **阻塞自动进方案**（仅 fault_chain/pack_chain 两流的 wantPlan 路径）；巡检/健康检查无执行建议，合议仅裁决呈现。**fail-open**：开关关闭/门不命中/合议失败一律原样输出现状（聚合报告字节不变，skip_off/skip_gate/skip_error 指标区分）。接入范围四链：fault_chain/pack_chain/patrol/healthcheck（conf `verdict_judge`：`enabled` *bool 缺省开、flows nil 全开/`[]` 全关、max_artifacts=8 防超长上下文）；包链链顶 slug 装载期自动授予合议派发边，**包作者零改动**（见 `docs/PACK_GUIDE.md` §6 包作者须知）。
+
 ---
 
 ## 4. 端到端生命周期：一次 OOM 故障的处理（时序图）
@@ -656,7 +662,7 @@ sequenceDiagram
 | `service/contracts_test.go` + `lineage_test.go` + `lint_test.go` + `skills/semver_test.go` + `agents/skillref_test.go` | 版本区间 / optional / manifest 对账分级、血缘构建 / DiffLineage（首帧无 diff）/ Focus 邻接、LintAssets seed 回退 + 悬空依赖负例、SkillRef 裸串与对象兼容 |
 | `credentials/*_test.go`（30 用例）+ `service/credential_svc_test.go` | 信封加密往返 + AAD 换名拒绝、schema 校验矩阵、ssh 跳板递归 / 环检测、staging 0600 + 原子落盘、ReloadPacks 四语义、换钥后旧钥不可解、测试信封解析信封优先 |
 
-工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，**212 项断言**：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**A28 自动化全链**（预览/触发/停用自愈/一次性/审计）、**A29 对话式定时化建议**（巡检成功后 automation_suggested 恰一条幂等）、**A30 澄清两轮闭环**（反问携带可枚举选项 → 注入回答 → source=clarify 确定性衔接）、**A33–A35 总览聚合/审批中心/L4 双确认**、**A36–A37 专家粘性与自动化绑定执行者**、**A38 运行中接管**（takeover 注入：ErrSteered 中断当前轮 → 环节摘要回 created → 立即开新一轮，steered/continued 事件留痕）、**A39 运行中停止**（cancel 协作中断 + 排队列清空 + 无幽灵续跑；mock 延时 `BQ_LLM_MOCK_DELAY_MS` 保证 running 窗口可捕捉）；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘）；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，**300 项断言**：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**A28 自动化全链**（预览/触发/停用自愈/一次性/审计）、**A29 对话式定时化建议**（巡检成功后 automation_suggested 恰一条幂等）、**A30 澄清两轮闭环**（反问携带可枚举选项 → 注入回答 → source=clarify 确定性衔接）、**A33–A35 总览聚合/审批中心/L4 双确认**、**A36–A37 专家粘性与自动化绑定执行者**、**A38 运行中接管**（takeover 注入：ErrSteered 中断当前轮 → 环节摘要回 created → 立即开新一轮，steered/continued 事件留痕）、**A39 运行中停止**（cancel 协作中断 + 排队列清空 + 无幽灵续跑；mock 延时 `BQ_LLM_MOCK_DELAY_MS` 保证 running 窗口可捕捉）；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘；**A59–A63 结论合议**——触发门命中裁决、reject 阻塞自动进方案、fail-open 字节不变、总开关关闭（A57/A58 healthcheck findings 解释子步随本特性转绿））；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -715,6 +721,10 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 ### 亮点 13：凭证平面——明文只在两个受控位置存在
 
 密钥从录入到被 MCP 工具进程使用，全程只以明文出现在两处：解密后的进程内存、0600 的 staging 文件。LLM 上下文、事件台账、日志（PEM 整段打码）、API 响应（密文字段 `json:"-"`，只回掩码/指纹）四处都碰不到；注入形态只有三种受控枚举、缺省不注入；类型可随领域包分发但与内建同名拒绝覆盖。e2e 里有一条**泄密复检**：grep 事件表与服务日志找不到明文，才算过。
+
+### 亮点 14：结论合议——给 AI 结论配"第二意见"，但会诊没有手术刀
+
+多专家结论互相打架时（建议互斥/置信度分裂/任一 low——触发门是纯代码判定），结论合议 Agent 逐份裁决（adopt/dispute/reject）并校准置信度。校准规则是**引擎侧硬约束**：基线取所采信报告的最低值，上调至多一级且仅限"自述证据不足"类诚实信号。**否决权有牙齿没手术刀**：reject 只能阻塞自动进方案，执行仍必经审批闸门；合议失败 fail-open 原样输出——学的是"会诊不代替主刀"。
 
 **开场金句备选：**
 - "让 LLM 看病，但不让它拿手术刀。"
@@ -816,3 +826,4 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | 审批中断恢复 | `internal/engine/scheduler/scheduler.go`（RecoverApproved/resumeApproved） |
 | Prometheus 指标 / 日志脱敏 | `internal/metrics/metrics.go` + `internal/logredact/logredact.go` |
 | steps 执行形态门 | `internal/engine/executors/realrun.go`（stepExecutable）+ 协议 Validate steps 契约 |
+| 结论合议层（触发门/裁决/校准） | `internal/engine/scheduler/judge.go`（judgeReason/mergeJudge/applyDisputeCap）+ flows.go 四链接入；种子 `internal/agents/seed/_shared/verdict-judge.yaml` |

@@ -323,6 +323,61 @@ describe('buildTimeline intent_routed 决策树', () => {
   });
 });
 
+describe('buildTimeline verdict_judged 合议卡', () => {
+  const verdictItems = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'verdict' }> => i.kind === 'verdict');
+
+  it('成功态 → verdict 卡：stances/confidence 入卡，source_slug 留在 payload', () => {
+    const judged = ev({
+      id: 1,
+      type: 'verdict_judged',
+      payload: {
+        flow: 'patrol',
+        trigger: 'confidence_divergence',
+        stances: [
+          { agent: 'specialists/memory-analysis', stance: 'adopt' },
+          { agent: 'specialists/io-analysis', stance: 'reject' },
+        ],
+        confidence: 'medium',
+        source_slug: 'specialists/memory-analysis',
+      },
+    });
+    const [item] = verdictItems(buildTimeline(session, [], [judged], {}, null));
+    expect(item.stances).toEqual([
+      { agent: 'specialists/memory-analysis', stance: 'adopt' },
+      { agent: 'specialists/io-analysis', stance: 'reject' },
+    ]);
+    expect(item.confidence).toBe('medium');
+    expect(item.ev.payload?.source_slug).toBe('specialists/memory-analysis');
+  });
+
+  it('跳过态（skipped=judge_error）→ 空 stances/空 confidence，卡面载荷原样保留', () => {
+    const skipped = ev({
+      id: 1,
+      type: 'verdict_judged',
+      level: 'warn',
+      payload: { flow: 'patrol', trigger: 'confidence_divergence', skipped: 'judge_error' },
+    });
+    const [item] = verdictItems(buildTimeline(session, [], [skipped], {}, null));
+    expect(item.stances).toEqual([]);
+    expect(item.confidence).toBe('');
+    expect(item.ev.payload?.skipped).toBe('judge_error');
+  });
+
+  it('异常 stances 形态（非数组）不炸；合议卡入列前先收口并行专家组', () => {
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 2, payload: { depth: 2, agent: 'specialists/a' } }),
+      ev({ id: 2, type: 'step_started', step_id: 3, payload: { depth: 2, agent: 'specialists/b' } }),
+      ev({ id: 3, type: 'verdict_judged', payload: { stances: 'oops' } }),
+    ];
+    const items = buildTimeline(session, [], events, {}, null);
+    // 组先收口再入卡：时间线顺序 = 事件顺序（否则 verdict 卡会跳到专家组之前）
+    expect(items.map((i) => i.kind)).toEqual(['step-group', 'verdict']);
+    const [item] = verdictItems(items);
+    expect(item.stances).toEqual([]);
+  });
+});
+
 // MCP 信封剥壳：tool_result 转义串 → 内层 JSON 美化；非契约形态原样。
 describe('unwrapToolResult', () => {
   it('信封形态剥壳并美化内层 JSON', async () => {
@@ -404,5 +459,65 @@ describe('user-msg 排队气泡状态机（中断/接管）', () => {
     const msgs = items.filter((i) => i.kind === 'user-msg') as Extract<TimelineItem, { kind: 'user-msg' }>[];
     expect(msgs[0].consumed).toBe(true);
     expect(msgs[0].dropped).toBe(false);
+  });
+
+  it('tool_identity_violation 渲染红色违规卡：声明/实得/校验和/动作齐全', () => {
+    const items = buildTimeline(
+      session,
+      [],
+      [
+        ev({
+          id: 1,
+          level: 'error',
+          type: 'tool_identity_violation',
+          payload: {
+            tool: 'use_skill', violation: 'name_mismatch', requested: 'skill-a',
+            resolved: 'skill-b', checksum: 'ab12cd34ef56ab12', agent: 'ask-ops',
+          },
+        }),
+      ],
+      {},
+      null,
+    );
+    expect(items).toHaveLength(1);
+    const notice = items[0] as Extract<TimelineItem, { kind: 'notice' }>;
+    expect(notice.kind).toBe('notice');
+    expect(notice.level).toBe('error');
+    expect(notice.subtle).toBe(false);
+    expect(notice.text).toContain('name_mismatch');
+    expect(notice.text).toContain('skill-a');
+    expect(notice.text).toContain('skill-b');
+    expect(notice.text).toContain('ab12cd34ef56ab12');
+  });
+
+  it('tool_pairing_leak 渲染橙色配对异常卡：reason 中文化', () => {
+    const items = buildTimeline(
+      session,
+      [],
+      [
+        ev({
+          id: 1,
+          level: 'warn',
+          type: 'tool_pairing_leak',
+          payload: { reason: 'declared_not_executed', call_id: 't3', tool: 'use_skill' },
+        }),
+        ev({
+          id: 2,
+          level: 'warn',
+          type: 'tool_pairing_leak',
+          payload: { reason: 'unpaired_result', call_id: 't4', tool: 'shell_exec' },
+        }),
+      ],
+      {},
+      null,
+    );
+    expect(items).toHaveLength(2);
+    const n1 = items[0] as Extract<TimelineItem, { kind: 'notice' }>;
+    const n2 = items[1] as Extract<TimelineItem, { kind: 'notice' }>;
+    expect(n1.level).toBe('warn');
+    expect(n1.text).toContain('声明未执行');
+    expect(n1.text).toContain('t3');
+    expect(n2.text).toContain('无声明结果');
+    expect(n2.text).toContain('t4');
   });
 });

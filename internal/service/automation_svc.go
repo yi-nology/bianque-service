@@ -13,6 +13,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -30,7 +31,8 @@ type AutomationSvc struct {
 	log      scheduler.Logger
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；测试注入假实现断言触发参数）。
-	sessionCreator func(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error)
+	// creator 参数：自动化触发会话的身份标识（"automation:<id>"，提审分离链路起点）。
+	sessionCreator func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error)
 	// validateExpert 绑定执行专家校验缝（生产=SessionSvc.ValidateExpertSlug；测试注入假校验）。
 	validateExpert func(string) error
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。
@@ -55,8 +57,8 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 		bus:      bus,
 		sessions: sessions,
 		notifier: notifier,
-		sessionCreator: func(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error) {
-			return sessions.Create(ctx, entry, input, host, expertSlug)
+		sessionCreator: func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
+			return sessions.Create(ctx, entry, input, host, expertSlug, policyMode, creator)
 		},
 		validateExpert: func(slug string) error {
 			if sessions == nil {
@@ -136,7 +138,7 @@ func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap stri
 		entry = "patrol" // 自动化以巡检为主场景；显式入口见前端下拉
 	}
 	if !validEntry[entry] {
-		return nil, errors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query）", entry))
+		return nil, errors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query|healthcheck）", entry))
 	}
 	if host != "" && !hostRe.MatchString(host) {
 		return nil, errors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", textutil.TruncEllipsis(host, 40)))
@@ -169,13 +171,19 @@ func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap stri
 }
 
 // validateCronExpr 表达式合法性：5 字段或 @ 简语/@every 时长；6 字段（秒级）拒绝。
+// 除可解析外还须存在未来触发点（如 `0 0 30 2 *`——2 月 30 日永不存在，Parse 可过但
+// Next 恒零值）：否则 Create 落库后永远算不出首拍锚点，规则静默休眠。
 func validateCronExpr(expr string) error {
 	fields := strings.Fields(expr)
 	if !strings.HasPrefix(expr, "@") && len(fields) != 5 {
 		return errors.NewBadRequestError(fmt.Sprintf("cron 须为 5 字段（分 时 日 月 周）或 @daily/@every 等简语，收到 %d 字段", len(fields)))
 	}
-	if _, err := cron.Parse(expr); err != nil {
+	sch, err := cron.Parse(expr)
+	if err != nil {
 		return errors.NewBadRequestError("cron 表达式非法: " + err.Error())
+	}
+	if sch.Next(time.Now()).IsZero() {
+		return errors.NewBadRequestError(fmt.Sprintf("cron 表达式 %q 无未来触发点（如 2 月 30 日类恒不存在的时刻），请修正后重试", expr))
 	}
 	return nil
 }
@@ -254,6 +262,10 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operato
 	if err := normalizeSpec(a, true); err != nil {
 		return nil, err
 	}
+	// 执行策略模式（spec 2026-09-14）：非空须合法；空=confirm（会话层缺省档兜底）。
+	if a.PolicyMode = strings.TrimSpace(a.PolicyMode); a.PolicyMode != "" && !policy.ValidMode(a.PolicyMode) {
+		return nil, errors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", a.PolicyMode))
+	}
 	if a.ExpertSlug = strings.TrimSpace(a.ExpertSlug); a.ExpertSlug != "" {
 		if err := s.validateExpert(a.ExpertSlug); err != nil {
 			return nil, err
@@ -274,8 +286,11 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operato
 		return nil, err
 	}
 	if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
-		// 锚点计算失败（表达式校验已过，此处理论不可达）：规则保留，扫描兜底周期性重试
-		s.errorf("自动化首拍预约失败: id=%s err=%v", a.ID, err)
+		// 首拍预约失败不能保留规则：扫描兜底带 next_run_at IS NOT NULL 过滤、定时任务
+		// 未挂——NULL 锚点规则两头都接不到，只能静默休眠到重启/编辑（注释承诺的
+		// 「兜底周期性重试」对该路径不成立）。回滚建规让调用方拿到明确错误，重试即可。
+		_, _ = repo.DeleteAutomation(ctx, s.db, a.ID)
+		return nil, fmt.Errorf("首拍预约失败，规则未创建（可重试）: %w", err)
 	}
 	s.emitAudit(ctx, eventbus.EventAutomationCreated, a, map[string]any{"operator": operator})
 	return a, nil
@@ -312,6 +327,13 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 			return nil, err
 		}
 		a.ExpertSlug = strings.TrimSpace(in.ExpertSlug) // MVP：同 host 只覆盖不清空（清空=删除重建）
+	}
+	if pm := strings.TrimSpace(in.PolicyMode); pm != "" {
+		// 执行策略模式覆盖（spec 2026-09-14）：只覆盖不清空（改回确认模式=显式传 confirm）。
+		if !policy.ValidMode(pm) {
+			return nil, errors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", pm))
+		}
+		a.PolicyMode = pm
 	}
 	if in.OverlapPolicy != "" {
 		a.OverlapPolicy = in.OverlapPolicy
@@ -377,7 +399,10 @@ func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool,
 	}
 	if enabled && a.Status == "active" {
 		if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
+			// 开关已落库但预约失败：如实报错（UI 提示重试）——NULL 锚点规则扫描兜底
+			// 接不到，静默成功会让用户误以为已排期（重启 ArmAll 可自愈）。
 			s.errorf("自动化启用预约失败: id=%s err=%v", id, err)
+			return a, fmt.Errorf("已启用但排期预约失败，请稍后重试: %w", err)
 		}
 	}
 	s.emitAudit(ctx, eventbus.EventAutomationToggled, a, map[string]any{"operator": operator, "enabled": enabled})
@@ -449,17 +474,27 @@ func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, s
 	s.outcomeHook = fn
 }
 
-// NotifySessionOutcome 自动化触发会话的终态出口：failed/timed_out 或 needs_review（结果
-// 存疑待复核）时经 hook 推送；succeeded/cancelled（用户主动）与手工会话一律静默。
-// 由 main 的 bus 订阅者在 session_finished 时调用（进程内单点，多副本各管各的编排）。
-// 注意：失败路径的 payload 只有 {"error":...} 不带 status（recovery/审批过期收敛同形），
-// 故 payload 缺 status 时回读会话行取权威终态。
+// NotifySessionOutcome 自动化触发会话的终态出口（实时入口）：failed/timed_out 或
+// needs_review（结果存疑待复核）时经 hook 推送；succeeded/cancelled（用户主动）与
+// 手工会话一律静默。由 main 的 bus 订阅者在 session_finished 时调用（进程内单点，
+// 多副本各管各的编排）。注意：失败路径的 payload 只有 {"error":...} 不带 status
+//（recovery/审批过期收敛同形），故 payload 缺 status 时回读会话行取权威终态。
+// 实时通路建在有损总线上（progress.Bus 慢订阅丢帧是声明语义）——丢帧由
+// SweepUnnotifiedOutcomes 周期补推，幂等锚点是 bq_session.outcome_notified_at。
 func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID string, payload map[string]any) {
-	if s.outcomeHook == nil {
-		return
-	}
 	status, _ := payload["status"].(string)
 	_, needsReview := payload["needs_review"]
+	reason, _ := payload["error"].(string)
+	s.notifyOutcome(ctx, sessionID, status, needsReview, reason)
+}
+
+// notifyOutcome 终态出口共用核心（实时 watcher 与扫描兜底双入口）。标记语义：终态判定
+// 完成（含「按设计静默」）即写 outcome_notified_at——标记在 hook 推送之后落库，宁可崩溃
+// 窗口内重推一次（重复 IM），不可标记先行导致漏推（回丢帧老问题）。
+func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status string, needsReview bool, reason string) {
+	if s.outcomeHook == nil || s.db == nil {
+		return
+	}
 	if status == "" {
 		var sess model.Session
 		if err := s.db.WithContext(ctx).Select("status").
@@ -467,19 +502,79 @@ func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID stri
 			status = sess.Status
 		}
 	}
-	if status != "failed" && status != "timed_out" && !needsReview {
-		return
+	switch status {
+	case "failed", "timed_out", "succeeded", "cancelled":
+	default:
+		return // 非终态：防御性忽略（不标记，等待终态事件）
 	}
 	a, err := repo.GetAutomationForSession(ctx, s.db, sessionID)
 	if err != nil || a == nil {
-		return // 手工会话或反查失败：静默
+		// 手工会话或反查失败：永不推送，标记防扫描兜底重扫。
+		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
+		return
 	}
-	reason, _ := payload["error"].(string)
+	// succeeded 是否 needs_review：实时路径由终态事件载荷携带；扫描兜底无 payload，
+	// 由「存在 failed 环节」确定性重算（与 HandleTask 收尾段同一判据）。
+	if status == "succeeded" && !needsReview {
+		if has, herr := repo.SessionHasFailedStep(ctx, s.db, sessionID); herr == nil && has {
+			needsReview = true
+		}
+	}
+	if status == "succeeded" && !needsReview {
+		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
+		return // 成功且无复核：按设计静默
+	}
+	if status == "cancelled" {
+		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
+		return // 用户主动取消：静默
+	}
 	if reason == "" && needsReview {
-		reason = "处置验证未通过或内容降级，需人工复核"
+		reason = "处置验证未通过或内容降级，需人工复核" + failedStepSuffix(ctx, s.db, sessionID)
 	}
 	if reason == "" {
 		reason = "会话按失败收敛（deny by default 或引擎异常）"
 	}
 	s.outcomeHook(a, sessionID, status, reason, needsReview)
+	_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
+}
+
+// failedStepSuffix needs_review 通知的根因后缀：首个失败环节名随通知直达（此前固定话术
+// 不带根因，运维收到还得开控制台查）。
+func failedStepSuffix(ctx context.Context, db *gorm.DB, sessionID string) string {
+	steps, err := repo.ListStepsBySession(ctx, db, sessionID)
+	if err != nil {
+		return ""
+	}
+	for _, st := range steps {
+		if st.Status == "failed" && st.AgentSlug != "" {
+			return "（失败环节：" + st.AgentSlug + "）"
+		}
+	}
+	return ""
+}
+
+// SweepUnnotifiedOutcomes FR-11/12 通知的扫描兜底：实时入口建在有损总线上，丢帧/崩溃
+// 即静默漏推——此处周期扫描「已终态但未标记通知」的会话补推补建议，幂等由
+// outcome_notified_at 保证。与 SweepDue 对预约丢失的兜底同构。返回本轮处理条数。
+func (s *AutomationSvc) SweepUnnotifiedOutcomes(ctx context.Context, now time.Time) int {
+	if s.outcomeHook == nil || s.db == nil {
+		return 0
+	}
+	sessions, err := repo.ListSessionsUnnotifiedOutcome(ctx, s.db, now.Add(-24*time.Hour), 100)
+	if err != nil {
+		s.warnf("通知扫描兜底查询失败: %v", err)
+		return 0
+	}
+	n := 0
+	for i := range sessions {
+		sess := &sessions[i]
+		s.notifyOutcome(ctx, sess.SessionID, sess.Status, false, "")
+		// 建议卡与通知同一丢帧面：succeeded 的巡检会话在此补一次 FR-11 判定
+		//（MaybeSuggestAutomation 自带「本会话未建议过/无同质规则」幂等闸）。
+		if sess.Status == "succeeded" {
+			_ = s.MaybeSuggestAutomation(ctx, sess)
+		}
+		n++
+	}
+	return n
 }

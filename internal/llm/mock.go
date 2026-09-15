@@ -69,9 +69,12 @@ type MockChatModel struct {
 	Reply func(lastUser string) string
 }
 
-// NewMockChatModel 构造默认 mock（回复固定合规报告 JSON）。
+// NewMockChatModel 构造默认 mock。Reply 保持 nil：让 render 默认路径接管——无标记输入
+// 返回 MockReplyText()（与旧工厂 Reply 行为逐字节相同），带【结论合议】/【专项诊断】
+// 标记的输入走 env 夹具分派。⚠️ 不要在此设置非 nil Reply：那会短路标记嗅探，让分派在
+// 生产装配（router.go mock 分支返回本工厂产品）的 e2e 二进制里沦为死代码。
 func NewMockChatModel() *MockChatModel {
-	return &MockChatModel{Reply: func(string) string { return MockReplyText() }}
+	return &MockChatModel{}
 }
 
 // mockDelayMs mock 响应延时（BQ_LLM_MOCK_DELAY_MS 毫秒，缺省 0）：热身后 mock 轮次仅
@@ -117,16 +120,22 @@ func (m *MockChatModel) Stream(ctx context.Context, input []*schema.Message, opt
 	return sr, nil
 }
 
-// reply 构造回复消息：内容之外附带模拟用量（chars/4 估算，对齐 agentkit client 缺失 usage 时的
-// 兜底口径）与仿真思考（agentrun 仅在消息携带 ReasoningContent 时发布 reasoning 事件，
-// 缺失会让 mock 模式下控制台"思维流"永远空态），让 llm_usage 与思维流在演示模式同样有数据。
-func (m *MockChatModel) reply(input []*schema.Message) *schema.Message {
+// lastUserContent 取末条 user 消息内容（无 user 消息返回空串）；reply 与 render 共用。
+func lastUserContent(input []*schema.Message) string {
 	last := ""
 	for _, msg := range input {
 		if msg.Role == schema.User {
 			last = msg.Content
 		}
 	}
+	return last
+}
+
+// reply 构造回复消息：内容之外附带模拟用量（chars/4 估算，对齐 agentkit client 缺失 usage 时的
+// 兜底口径）与仿真思考（agentrun 仅在消息携带 ReasoningContent 时发布 reasoning 事件，
+// 缺失会让 mock 模式下控制台"思维流"永远空态），让 llm_usage 与思维流在演示模式同样有数据。
+func (m *MockChatModel) reply(input []*schema.Message) *schema.Message {
+	last := lastUserContent(input)
 	out := &schema.Message{Role: schema.Assistant, Content: m.render(input), ReasoningContent: mockReasoning(last)}
 	prompt := 0
 	for _, msg := range input {
@@ -168,13 +177,14 @@ func mockReasoning(lastUser string) string {
 
 func (m *MockChatModel) render(input []*schema.Message) string {
 	if m.Reply != nil {
-		last := ""
-		for _, msg := range input {
-			if msg.Role == schema.User {
-				last = msg.Content
-			}
-		}
-		return m.Reply(last)
+		return m.Reply(lastUserContent(input))
+	}
+	last := lastUserContent(input)
+	if strings.Contains(last, "【结论合议】") {
+		return mockVerdictReply()
+	}
+	if strings.Contains(last, "【专项诊断】") {
+		return mockSpecialistReply()
 	}
 	return MockReplyText()
 }
@@ -198,4 +208,30 @@ func MockReplyText() string {
 	mu.RLock()
 	defer mu.RUnlock()
 	return mockReply
+}
+
+// mockVerdictReply 合议固定回复：BQ_MOCK_VERDICT 覆写（e2e 精确钉裁决/置信度），
+// 缺省=内置全采信 medium（保底可触发、可断言）。
+func mockVerdictReply() string {
+	if v := os.Getenv("BQ_MOCK_VERDICT"); v != "" {
+		return v
+	}
+	return `{"agent_name":"workflow/verdict-judge","domain":"故障诊断",` +
+		`"symptom":"检测对象：合议输入。","conclusion":"合议结论：采信多数专家结论，未见互相矛盾的定论",` +
+		`"confidence":"medium","summary":"合议完成：各专家结论证据自洽，综合置信度 medium",` +
+		`"scope":"in"}`
+}
+
+// mockSpecialistReply 专项低置信变体：BQ_MOCK_SPECIALIST_LOW=1 时【专项诊断】输入
+// 返回 low 报告（触发门夹具）。summary 必须含「证据不足」类诚实信号措辞——合议校准
+// 规则的上调依据检测（judge.go honestSignalRe）依赖它，缺了会把 e2e 断言的 medium 回退成 low。
+func mockSpecialistReply() string {
+	if os.Getenv("BQ_MOCK_SPECIALIST_LOW") != "1" {
+		return MockReplyText()
+	}
+	return `{"agent_name":"mock-agent","domain":"mock","symptom":"检测对象：localhost（本机）。mock。",` +
+		`"conclusion":"mock 专项占位结论：该域采集证据不足，无法定论",` +
+		`"evidence":[{"tool":"mock","snippet":"mock snapshot ts=2026-09-07 err=0 pid=1","interpretation":"占位证据"}],` +
+		`"recommendation":{"action":"none","steps":[],"requires_execution":false,"requires_approval":false},` +
+		`"confidence":"low","summary":"该域采集证据不足，无法定论（mock 低置信夹具）","scope":"in"}`
 }

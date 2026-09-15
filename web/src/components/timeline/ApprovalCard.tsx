@@ -1,6 +1,6 @@
 // 审批卡：批准/驳回 + L4 双确认短语 + 截止倒计时 + 方案详情结构化渲染。
 // 决策成功后拉全量视图回写 store；L4 首次批准仍 pending 时提示二次确认。
-import { App as AntApp, Badge, Button, Card, Collapse, Input, Space, Tag, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Card, Collapse, Input, Space, Tag, Tooltip, Typography } from 'antd';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
@@ -138,7 +138,15 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
         )}
         {!pending && a.decided_by && (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            决策人：{a.decided_by}
+            {a.decided_by === 'system_policy' ? (
+              <Tooltip title="操作审计门策略代批（auto/full 模式矩阵放行）：审批单/凭据与人工决策同一语义">
+                <Tag color="blue" style={{ marginRight: 4 }}>
+                  系统代批
+                </Tag>
+              </Tooltip>
+            ) : (
+              <>决策人：{a.decided_by}</>
+            )}
             {a.decided_at && Number.isNaN(new Date(a.decided_at).getTime())
               ? ''
               : ` · 决策时间：${new Date(a.decided_at!).toLocaleString()}`}

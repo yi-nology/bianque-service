@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
+	"git.enjoye.top/enjoydream/agentkit/logredact"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	skill "git.enjoye.top/enjoydream/agentkit/skill"
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -38,9 +40,11 @@ type RunRequest struct {
 	StepID      uint64            // 归属环节（llm_usage 归因用）
 	Instruction string            // 上游蒸馏委派指令（数据字段）
 	Host        string            // 目标机
+	PolicyMode  string            // 会话执行策略模式（空=confirm；操作审计门裁决入参，spec 2026-09-14）
 	Artifacts   []protocol.Report // 上游蒸馏产物（数据）
 	OnEvent     func(agentrun.Event)
-	OnWarn      func(warns []string) // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
+	OnWarn      func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
+	OnViolation func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
 }
 
 // Runner agent 运行时。
@@ -48,11 +52,17 @@ type Runner struct {
 	reg            *agents.Registry
 	pool           *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
 	models         *llm.ModelRouter
-	skills         *skills.Library            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
-	skillOverrides map[string][]string        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
-	mcpDisabled    map[string]bool            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
-	builtin        map[string][]tool.BaseTool // 内置工具（按 slug），与 MCP 工具合并
-	toolTimeout    time.Duration              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
+	skills         *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skillOverrides map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
+	mcpDisabled    map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
+	builtin        map[string][]tool.BaseTool                                 // 内置工具（按 slug），与 MCP 工具合并
+	toolTimeout    time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
+	auditGate      *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
+	auditEmitter   func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
+	outputBudget   int                                                        // 单次工具输出预算字节（A4；≤0=关闭）
+	spillRoot      string                                                     // 预算溢出落盘根目录（<root>/<sessionID>）
+	maskEnabled    bool                                                       // 低敏感掩码回填（A3；默认关）
+	guardEnabled   bool                                                       // 身份守卫（默认关；conf identity_guard.enable 注入）
 }
 
 // NewRunner 构造。
@@ -77,6 +87,12 @@ func (r *Runner) WithSkills(lib *skills.Library) *Runner {
 	return r
 }
 
+// WithGuardEnabled 开关身份守卫（conf identity_guard.enable；默认关）。
+func (r *Runner) WithGuardEnabled(b bool) *Runner {
+	r.guardEnabled = b
+	return r
+}
+
 // WithMCPDisabled 注入运行时禁用的 MCP server 集（链式；页面启停）。
 func (r *Runner) WithMCPDisabled(m map[string]bool) *Runner {
 	r.mcpDisabled = m
@@ -93,6 +109,27 @@ func (r *Runner) WithSkillOverrides(m map[string][]string) *Runner {
 // WithBuiltinTools 注入内置工具（key=agent slug，value=该 agent 可用的非 MCP 工具）。
 func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 	r.builtin = m
+	return r
+}
+
+// WithAudit 注入操作审计门与留痕回调（链式；spec 2026-09-14-policy-modes-audit-gate-design）。
+// 装配后采集面每个 MCP 工具调用先过 Gate 裁决（deny 即失败），并经 emit 留痕。
+func (r *Runner) WithAudit(g *policy.Gate, emit func(req RunRequest, toolName string, dec policy.Decision)) *Runner {
+	r.auditGate = g
+	r.auditEmitter = emit
+	return r
+}
+
+// WithBudgetConf 注入工具输出预算与溢出落盘根目录（A4，spec §4；budget≤0=关闭）。
+func (r *Runner) WithBudgetConf(budget int, spillRoot string) *Runner {
+	r.outputBudget = budget
+	r.spillRoot = spillRoot
+	return r
+}
+
+// WithOutputMasking 注入低敏感掩码回填开关（A3，spec §3；默认关——掩码词表 IPv4+会话主机）。
+func (r *Runner) WithOutputMasking(enabled bool) *Runner {
+	r.maskEnabled = enabled
 	return r
 }
 
@@ -120,7 +157,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 
 	system, query, onDemandSkills := r.assemble(def, req)
 	model := r.models.For(def.Slug)
-	tools, err := r.toolsFor(ctx, def)
+	tools, err := r.toolsFor(ctx, def, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
 	}
@@ -129,7 +166,22 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		if terr != nil {
 			return nil, fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
 		}
+		if it, ok := st.(tool.InvokableTool); ok && r.guardEnabled && req.OnViolation != nil {
+			st = WithIdentityGate(it, r.skills, req.OnViolation) // 身份守卫（该工具无其他包装，内层即本层）
+		}
 		tools = append(tools, st)
+	}
+
+	// A3 低敏感掩码（可选）：工具输出进 LLM 前 IPv4/会话主机 → «Tn»；报告面 restoredReport 回填。
+	var masker *logredact.Masker
+	if r.maskEnabled {
+		masker = logredact.NewMasker()
+		masker.AddSecret(req.Host)
+		for i, t := range tools {
+			if it, ok := t.(tool.InvokableTool); ok {
+				tools[i] = WithRedactMask(masker, it)
+			}
+		}
 	}
 
 	cfg := agentrun.Config{
@@ -157,7 +209,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		var report *protocol.Report
 		report, parseErr = r.parseAndValidate(def, out, req.OnWarn)
 		if parseErr == nil {
-			return report, nil
+			return restoredReport(report, masker), nil
 		}
 	}
 	if tracker.Called() {
@@ -185,7 +237,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		// 全量 JSON dump 是调试留痕不是用户信息（实弹 2026-09-09：千字 dump 刷屏报告卡）。
 		return nil, fmt.Errorf("%s: %w（已重试 1 次，拦截不传递；原始输出片段：%.600s…）", def.Slug, perr, out2)
 	}
-	return report, nil
+	return restoredReport(report, masker), nil
 }
 
 // 变更类工具判定内核（动词段表/分段精确匹配）已沉淀 agentkit/agentrun v0.9.4：
@@ -298,10 +350,11 @@ func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
 }
 
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
-func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.BaseTool, error) {
+// 装配了操作审计门时，每个 MCP 工具调用外包审计装饰器（裁决留痕 + deny 拒绝）。
+func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, error) {
 	builtins := r.builtin[def.Slug]
 	if len(def.Tools) == 0 {
-		return builtins, nil
+		return r.applyGuard(req, builtins), nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
@@ -317,13 +370,13 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 		active = filtered
 	}
 	if len(active) == 0 {
-		return builtins, nil
+		return r.applyGuard(req, builtins), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
-		return builtins, nil
+		return r.applyGuard(req, builtins), nil
 	}
 	specs := make([]agentkitmcp.ToolSpec, 0, len(active))
 	for _, t := range active {
@@ -335,10 +388,95 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef) ([]tool.Bas
 	}
 	for i, t := range mcpTools {
 		if it, ok := t.(tool.InvokableTool); ok {
-			mcpTools[i] = WithTimeoutFor(r.toolTimeout, it) // 请求级超时兜底（Pool.Timeout 只管建连）
+			// 身份守卫最内层（先于一切包装——输出被截断/落盘/掩码后 checksum 校验即失效）；
+			// 非 use_skill 工具在守卫内部原样透传。
+			if r.guardEnabled && req.OnViolation != nil {
+				it = WithIdentityGate(it, r.skills, req.OnViolation)
+			}
+			wrapped := WithTimeoutFor(r.toolTimeout, it) // 请求级超时兜底（Pool.Timeout 只管建连）
+			if r.auditGate != nil && r.auditEmitter != nil {
+				name := toolName(t)
+				op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
+					Tool: name, Mutating: agentrun.IsMutatingTool(name)}
+				wrapped = WithAuditGate(r.auditGate, op,
+					func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
+			}
+			if r.outputBudget > 0 {
+				wrapped = WithOutputBudget(r.outputBudget, r.spillRoot, req, wrapped)
+			}
+			mcpTools[i] = wrapped
 		}
 	}
-	return append(mcpTools, builtins...), nil
+	return r.applyGuard(req, append(mcpTools, builtins...)), nil
+}
+
+// applyGuard 内建工具的身份守卫覆盖（MCP 工具在 toolsFor 主循环已就地包裹）。
+// 守卫关闭或未回调时原样返回；非 use_skill 工具在守卫内部零成本透传。
+func (r *Runner) applyGuard(req RunRequest, tools []tool.BaseTool) []tool.BaseTool {
+	if !r.guardEnabled || req.OnViolation == nil {
+		return tools
+	}
+	out := make([]tool.BaseTool, len(tools))
+	for i, t := range tools {
+		if it, ok := t.(tool.InvokableTool); ok {
+			out[i] = WithIdentityGate(it, r.skills, req.OnViolation)
+		} else {
+			out[i] = t
+		}
+	}
+	return out
+}
+
+// toolName 从工具元信息取名（Info 失败回退空串——留痕的 tool 字段允许空，裁决不受影响）。
+func toolName(t tool.BaseTool) string {
+	if info, err := t.Info(context.Background()); err == nil && info != nil {
+		return info.Name
+	}
+	return ""
+}
+
+// InvokeTool 供编排面直调单个 MCP 工具（不经 LLM——A1 确定性巡检采集，spec
+// 2026-09-14-aiops-uplift-design §1）：复用采集面同一装饰链（超时+审计门），调用方
+// 只传只读工具名；server 被页面禁用或池不可达即报错，由调度器回落存量路径。
+func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, argsJSON string) (string, error) {
+	if r.pool == nil {
+		return "", fmt.Errorf("MCP 池未装配")
+	}
+	if r.mcpDisabled[server] {
+		return "", fmt.Errorf("MCP server %s 已被禁用", server)
+	}
+	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
+	tools, err := r.pool.Tools(ctx, specs)
+	if err != nil {
+		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, err)
+	}
+	var found tool.InvokableTool
+	for _, t := range tools {
+		if it, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+			found = it
+			break
+		}
+	}
+	if found == nil {
+		return "", fmt.Errorf("工具不可用: %s/%s", server, name)
+	}
+	wrapped := WithTimeoutFor(r.toolTimeout, found)
+	if r.auditGate != nil && r.auditEmitter != nil {
+		// 编排面直调工具白名单（curated 只读集，代码评审管控）：动词启发式对
+		// run_analyzers/healthcheck 类「run*」命名误报变异，白名单显式覆盖——
+		// 审计门语义不变（照常留痕，readonly → auto_proceed）。
+		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
+			Tool: name, Mutating: agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name]}
+		wrapped = WithAuditGate(r.auditGate, op,
+			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
+	}
+	return wrapped.InvokableRun(ctx, argsJSON)
+}
+
+// schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources）。
+var schedulerReadonlyTools = map[string]bool{
+	"run_analyzers": true, "list_analyzers": true,
+	"prom_query": true, "am_alerts": true, "nms_alerts": true,
 }
 
 func retryQuery(_ string) string {

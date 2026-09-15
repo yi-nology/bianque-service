@@ -12,6 +12,7 @@ dispatch_allow:
 - specialists/network-analysis
 - platform/ask-ops
 - specialists/security-assistant
+- workflow/verdict-judge
 route_priority: P1
 route_keywords:
 - 故障

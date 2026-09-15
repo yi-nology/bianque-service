@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
@@ -116,6 +118,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 
 	var report *protocol.Report
 	var runErr error
+	identityAborted := &atomic.Bool{} // checksum 违规触发 abort_step（OnViolation 来自并行工具 goroutine）
 	switch def.Kind {
 	case agents.KindStub:
 		sr := StubReport(def.Name, stubDomain(slug))
@@ -123,24 +126,45 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	case agents.KindLLM:
 		// 过程事件按"LLM 轮次"组织（DeepSeek 思维链形态的前提）：同一 assistant
 		// 消息的 reasoning/tool_call 同轮（counted 去重），tool_result 收口后进下一轮。
-		// tool_call/tool_result 经 call_id FIFO 配对（agentrun 事件无原生 ID，并行专家
-		// 场景靠相邻顺序渲染会张冠李戴），并记起点算单次工具耗时。
+		// tool_call/tool_result 经原生 CallID 直配（agentrun v0.10.3 透传；native 空 FIFO
+		// 兜底），并行专家场景不张冠李戴，并记起点算单次工具耗时。
 		round := 0
 		counted := false
 		pairer := newToolPairer()
+		obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
+		defer func() { obs.end(runErr == nil, errString(runErr)) }()
 		// 环节级运行上限（StepTimeout>0 时生效）：ReAct 循环理论上限 =
 		// MaxIterations×(LLM 超时+工具超时)，只要 reasoning/tool 事件持续产生，
 		// 恢复循环的「事件静默判死」就永不触发——环节卡死即会话卡死。到点强制
 		// 收敛为环节失败（走既有降级占位语义），编排得以推进或收尾。
-		runCtx := ctx
+		// runCtx 恒可取消：身份守卫 abort_step 策略（checksum 违规内容级污染不可自纠）
+		// 经同一句柄整环中断（spec 2026-09-15-tool-identity-otel-guard-design P2）。
+		runCtx, abortCancel := context.WithCancel(ctx)
+		defer abortCancel()
 		if s.d().StepTimeout > 0 {
 			var cancel context.CancelFunc
-			runCtx, cancel = context.WithTimeout(ctx, s.d().StepTimeout)
+			runCtx, cancel = context.WithTimeout(runCtx, s.d().StepTimeout)
 			defer cancel()
 		}
+		var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
 		report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 			Instruction: instruction, Host: sess.Host, Artifacts: artifacts,
+			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+			OnViolation: func(v runner.IdentityViolation) {
+				violMu.Lock()
+				defer violMu.Unlock()
+				shortID, _ := pairer.annotateViolation(argsDigest(v.Args), v.Kind)
+				obs.violation(shortID, v.Kind)
+				s.pub(sid, cid, &stepID, eventbus.EventToolIdentityViolation, "error", map[string]any{
+					"agent": slug, "tool": v.Tool, "call_id": shortID, "violation": v.Kind,
+					"requested": v.Requested, "resolved": v.Resolved, "checksum": v.Checksum})
+				// 分级响应（conf identity_guard 拍板缺省：checksum→abort_step，name→fail_call）。
+				if s.d().GuardChecksumAbort && v.Kind == runner.ViolationChecksumMismatch {
+					identityAborted.Store(true)
+					abortCancel() // 整环中断：污染内容已在本调用边界拒绝，但宁可整环收敛待人工复核
+				}
+			},
 			OnEvent: func(ev agentrun.Event) {
 				// 执行过程全量可观测（bq_event / SSE）：思考 / 中间答复 / 工具调用（含参数与 call_id）/ 工具返回（含耗时）。
 				switch ev.Type {
@@ -160,17 +184,25 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 					if !counted {
 						round, counted = round+1, true
 					}
+					digest := argsDigest(ev.Args)
+					callID := pairer.call(ev.CallID, ev.Tool, digest)
+					obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
 					s.pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
 						"agent": slug, "iteration": round, "tool": ev.Tool,
-						"call_id": pairer.call(ev.Tool), "args": textutil.TruncEllipsis(ev.Args, 500)})
+						"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, 500)})
 				case agentrun.EventToolResult:
 					counted = false
 					payload := map[string]any{
 						"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(ev.Text, 2000),
 					}
-					if callID, start := pairer.result(ev.Tool); callID != "" {
-						payload["call_id"] = callID
-						payload["latency_ms"] = time.Since(start).Milliseconds()
+					if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
+						payload["call_id"] = pc.ID
+						latency := time.Since(pc.Start).Milliseconds()
+						payload["latency_ms"] = latency
+						if pc.Verdict != "" { // 身份守卫批注随结果透出（守卫违规另有独立 error 事件）
+							payload["identity_verdict"] = pc.Verdict
+						}
+						obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
 					}
 					s.pub(sid, cid, &stepID, eventbus.EventToolResult, "info", payload)
 				}
@@ -183,21 +215,35 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		runErr = fmt.Errorf("%s: kind=%s 由调度器直接驱动，不经 runAgentStep", slug, def.Kind)
 	}
 
+	// 环节终态写上下文：取消/接管路径编排 ctx 已取消，GORM 直接中止查询——终态写若
+	// 仍用原 ctx 将永久 0 行，环节行滞留 running，与已发布的 step_finished 事件矛盾
+	// （恢复循环只收敛会话行、不修环节行；plan.go AwaitDecision 错误路径同款缺陷已修，
+	// 此处补齐环节步）。ctx 存活时保持原 ctx，不放弃取消传播。
+	wctx := ctx
+	if ctx.Err() != nil {
+		dctx, dcancel := detachedCtx()
+		defer dcancel()
+		wctx = dctx
+	}
 	if runErr != nil {
-		// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
-		if s.d().StepTimeout > 0 && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
+		// 身份守卫 abort_step 强制收敛：区分于普通失败的明确话术（污染内容已在调用边界
+		// 拒绝，但 checksum 级错配不可自纠——整环降级待人工复核，审计可回放 violation 事件）。
+		if identityAborted.Load() {
+			runErr = fmt.Errorf("工具身份校验违规（checksum_mismatch），环节强制收敛待人工复核: %w", runErr)
+		} else if s.d().StepTimeout > 0 && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
+			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", s.d().StepTimeout)
 		}
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
 		s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
-		_, _ = repo.SetStepError(ctx, db, stepID, runErr.Error())
+		_, _ = repo.SetStepError(wctx, db, stepID, runErr.Error())
 		s.pubStepFinished(sid, cid, stepID, slug, "failed")
 		dr := degradedReport(def.Name, runErr)
 		report = &dr
 	} else {
 		raw, _ := json.Marshal(report)
-		_ = repo.SetStepReport(ctx, db, stepID, raw)
-		_, _ = repo.TransitionStep(ctx, db, stepID, "running", "succeeded")
+		_ = repo.SetStepReport(wctx, db, stepID, raw)
+		_, _ = repo.TransitionStep(wctx, db, stepID, "running", "succeeded")
 		s.pubStepFinished(sid, cid, stepID, slug, "succeeded")
 		s.pub(sid, cid, &stepID, eventbus.EventReportValidated, "info",
 			map[string]any{"agent": slug, "confidence": report.Confidence})
@@ -245,6 +291,14 @@ func (s *Scheduler) collectSnapshot(ctx context.Context, host string) string {
 
 // asDeny errors.As 别名（避免测试外重复样板）。
 func asDeny(err error, target **dispatch.DenyError) bool { return errors.As(err, target) }
+
+// errString nil 安全的错误文案（span 收口属性用）。
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
 
 // stubDomain stub agent 的领域名。
 func stubDomain(slug string) string {

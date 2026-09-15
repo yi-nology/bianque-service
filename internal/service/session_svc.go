@@ -14,6 +14,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -24,9 +25,14 @@ type SessionSvc struct {
 	db        *gorm.DB
 	sched     *scheduler.Scheduler
 	approvals *ApprovalSvc // 取消待批审批单用
+	// defaultMode 请求未带 policy_mode 时的缺省执行策略模式（conf approval.default_mode；空=confirm）
+	defaultMode string
 	// credAudit 凭证 per-use 归因回调（凭证平面 P2；SetCredentialAudit 注入，可 nil）
 	credAudit func(sessionID, caseID, host string)
 }
+
+// WithDefaultMode 注入缺省执行策略模式（conf approval.default_mode；链式）。
+func (s *SessionSvc) WithDefaultMode(m string) *SessionSvc { s.defaultMode = m; return s }
 
 // NewSessionSvc 构造。
 func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalSvc) *SessionSvc {
@@ -61,7 +67,7 @@ func randChars(n int) string {
 const maxInputLen = 8000
 
 // validEntry 入口白名单（IDL 契约：报障/巡检/查询）。
-var validEntry = map[string]bool{"incident": true, "patrol": true, "query": true}
+var validEntry = map[string]bool{"incident": true, "patrol": true, "query": true, "healthcheck": true}
 
 // hostRe 主机名/IP 白名单：host 会作为 MCP 工具的目标参数下发，拒绝空白符/shell 元字符。
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
@@ -75,7 +81,7 @@ func validateSessionInput(entry, input, host string) error {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("input 超长（>%d 字节），请精简后重试", maxInputLen))
 	}
 	if entry != "" && !validEntry[entry] {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query）", entry))
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query|healthcheck）", entry))
 	}
 	if host != "" && !hostRe.MatchString(host) {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", textutil.TruncEllipsis(host, 40)))
@@ -113,14 +119,25 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // Create 创建会话（HTTP 立即返回，进度走 SSE/轮询）。编排由 dispatcher 周期认领拉起——
 // 不在此处直起 goroutine：那会与 dispatcher 的 created 认领构成双跑竞态（同一会话
 // 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
-// 首轮跳过选路直派；校验失败 400）。
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug string) (*model.Session, error) {
+// 首轮跳过选路直派；校验失败 400）。policyMode 执行策略模式（spec 2026-09-14）：
+// confirm|auto|plan|full，空=conf 缺省档；创建后不可变更（一期不做运行中切换）。
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
 	if err := validateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
 	expertSlug = strings.TrimSpace(expertSlug)
 	if err := s.ValidateExpertSlug(expertSlug); err != nil {
 		return nil, err
+	}
+	policyMode = strings.TrimSpace(policyMode)
+	if policyMode == "" {
+		policyMode = s.defaultMode // conf approval.default_mode（直构服务未注入时仍空，下行归一 confirm）
+	}
+	if policyMode == "" {
+		policyMode = string(policy.ModeConfirm)
+	}
+	if !policy.ValidMode(policyMode) {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", policyMode))
 	}
 	if host == "" {
 		host = "localhost" // 目标机规则：未指定默认本机（§5.4）
@@ -130,14 +147,18 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug 
 	}
 	now := time.Now()
 	sess := &model.Session{
-		SessionID:    fmt.Sprintf("sess-%s-%s", now.Format("0102"), randChars(6)),
-		CaseID:       fmt.Sprintf("%s-%s", now.Format("0102"), randChars(4)),
+		SessionID: fmt.Sprintf("sess-%s-%s", now.Format("0102"), randChars(6)),
+		// 8 字符随机段（31^8≈2.8e12）：CaseID 是报告查询/防重提判据/知识飞轮文件名的
+		// 关联键且无唯一索引，4 字符段（92 万/日）在常年运行下碰撞即跨会话串案。
+		CaseID:       fmt.Sprintf("%s-%s", now.Format("0102"), randChars(8)),
 		Entry:        entry,
 		Host:         host,
 		Status:       "created",
 		Title:        textutil.TruncEllipsis(input, 80),
-		PendingInput: input,    // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
+		PendingInput: input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
 		PinnedExpert: expertSlug,
+		PolicyMode:   policyMode,
+		Creator:      creator, // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
 	}
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {
 		return nil, err
@@ -172,6 +193,9 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		// 排队输入随取消作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；
 		// 不清会让前端气泡永远卡「排队中」，且下次注入被静默覆写。
 		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
+		// 补发取消终局：created 态无编排协程，HandleTask 尾段不会发终态事件——
+		// 不补则时间线对取消无痕，排队气泡的 dropped 判定永不成立。
+		s.sched.PublishSessionCancelled(sessionID, sess.CaseID, "用户取消会话（尚未开始编排）")
 	case "waiting_approval":
 		// 审批单置 cancelled（pending→cancelled 条件更新，超时/决策竞态安全；单已被批准
 		// 时 CancelPending 零行，走下方会话条件迁移的冲突路径）。
@@ -183,6 +207,12 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			if _, err := s.approvals.CancelPending(ctx, a.ApprovalID, operator, "用户取消会话"); err != nil {
 				return nil, err
 			}
+		} else if !signalled {
+			// 审批已非 pending 且本副本无编排信号：恰逢「已批准、编排尚未迁移 running」
+			// 窗口（cluster 下信号未命中）或编排进程已死。此时照样迁移 cancelled 会让
+			// 已批准的方案（可能含高危变更）在被「取消」的会话里照常执行完——拒绝，
+			// 存活副本路径按 running 语义重试，死编排路径由恢复循环收敛。
+			return nil, ekiterrors.NewConflictError("审批已决策且会话不在本副本编排，无法取消；请刷新后重试")
 		}
 		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, "waiting_approval", "cancelled"); err != nil {
 			return nil, err
@@ -251,10 +281,17 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			// 终态续跑：直接以新输入开新一轮（pending_input 覆写，遗留排队作废）。
 			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
 			// 「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认会话。
-			if err := s.db.WithContext(ctx).Model(&model.Session{}).
+			// 零行 = 状态在读写间隙被他路收敛（并发注入另一注方已置 created）：
+			// 与函数头契约一致 continue 重判，否则消息不进 pending_input 永不被消费，
+			// 调用方还拿到假成功响应。
+			res := s.db.WithContext(ctx).Model(&model.Session{}).
 				Where("session_id = ? AND status IN ?", sessionID, []string{"succeeded", "failed", "cancelled"}).
-				Updates(map[string]any{"status": "created", "pending_input": text, "owner": ""}).Error; err != nil {
-				return nil, false, err
+				Updates(map[string]any{"status": "created", "pending_input": text, "owner": ""})
+			if res.Error != nil {
+				return nil, false, res.Error
+			}
+			if res.RowsAffected == 0 {
+				continue
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false)
 			got, err := repo.GetSession(ctx, s.db, sessionID)

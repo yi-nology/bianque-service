@@ -99,6 +99,14 @@ type Config struct {
 	MCP struct {
 		Servers     map[string]MCPServer `yaml:"servers"`
 		ToolTimeout Duration             `yaml:"tool_timeout"` // 单次 MCP 工具调用超时（覆盖 agent 采集面；调度器真执行路径暂为固定 120s），缺省 2m
+		// OutputBudget 单次工具输出预算字节（A4，spec 2026-09-14-aiops-uplift-design §4）：
+		// 超限头尾截断+全文落盘 spill_dir。0=缺省 64KB；负数=关闭。
+		OutputBudget int `yaml:"output_budget_bytes"`
+		// SpillDir 预算溢出落盘根目录（实际路径 <spill_dir>/<session_id>/）；空=data/spills。
+		SpillDir string `yaml:"spill_dir"`
+		// MaskOutput 低敏感掩码回填（A3，spec §3）：工具输出 IPv4/会话主机 → «Tn» 进 LLM，
+		// 报告面回填真名。默认关（打开前评估对真实模式命令建议质量的影响）。
+		MaskOutput bool `yaml:"mask_output"`
 	} `yaml:"mcp"`
 
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
@@ -123,6 +131,16 @@ type Config struct {
 		// StrongPrefixes 强模型链前缀（agent slug 前缀匹配）。空=内置默认
 		// [workflow/heal-plan, specialists/security-assistant]（治理敏感/生成类）。
 		StrongPrefixes []string `yaml:"strong_prefixes"`
+		// Breaker 主模型熔断（配 failover 使用）：连续 trip 次失败后开熔断，冷却期内
+		// 主模型调用立即失败——包在 FailoverModel 主模型位时表现为「跳过注定失败的主
+		// 模型直接切备」，故障期不再每环节先吃满一次主模型超时。冷却期满放行单个半开
+		// 探测，成功闭合、失败重开。enable 缺省开；fallback 未配置时不装配（无备可切，
+		// fail-fast 只会让抖动更快变成硬失败）。
+		Breaker struct {
+			Enable   *bool    `yaml:"enable"` // 三态：nil=缺省开
+			Trip     int      `yaml:"trip"`     // 连续失败阈值（默认 3）
+			Cooldown Duration `yaml:"cooldown"` // 冷却期（默认 2m）
+		} `yaml:"breaker"`
 		// Pricing 单模型定价（USD / 1M tokens，键=模型名精确匹配）：配了控制台才显示成本估算。
 		// llm_usage 落库时计价并累加会话 cost_usd 列；未配价的调用成本记 0（不阻塞）。
 		Pricing map[string]ModelPricing `yaml:"pricing"`
@@ -131,20 +149,46 @@ type Config struct {
 	Approval struct {
 		Timeout   Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
 		Secret    string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
+		// RequireSeparateApprover 审批人≠提审人强制分离（默认关）：开启后 approve 类决策的
+		// operator 不得等于提审人（会话创建者），防止同一身份自提自批高危变更；reject 恒允许。
+		// 提审人来自会话创建者（Creator 顺流 Approval.CreatedBy）；鉴权关闭期无身份不生效。
+		RequireSeparateApprover bool `yaml:"require_separate_approver"`
 		FastTrack struct {
 			Enabled bool     `yaml:"enabled"`  // 快速通道（WP-N2）：低风险短超时档；默认关（保持 Phase② 语义）
 			Timeout Duration `yaml:"timeout"`  // 快速档超时（默认 5m）；超时仍 deny by default
 			MaxRisk int      `yaml:"max_risk"` // 走快速档的最高风险等级（默认 1=仅 LOW）
 		} `yaml:"fast_track"`
+		// DefaultMode 会话缺省执行策略模式（请求未带 policy_mode 时；spec 2026-09-14-policy-modes-audit-gate-design）。
+		DefaultMode string `yaml:"default_mode"`
+		// LLMArbiter 灰区仲裁插件（可选）：例外规则 verdict=unknown 时才触发；默认关。
+		LLMArbiter struct {
+			Enabled bool   `yaml:"enabled"`
+			Model   string `yaml:"model"` // 空=llm.model
+		} `yaml:"llm_arbiter"`
 	} `yaml:"approval"`
+
+	// Patrol 巡检编排开关（A1 灰度门，spec 2026-09-14-aiops-uplift-design §1）：
+	// analyzer_first=true 时裁剪域全声明检查器映射的巡检走确定性采集路径；
+	// 默认关=存量全量路径（逐字节现状），开启前先确认包已带 analyzers.yaml。
+	Patrol struct {
+		AnalyzerFirst bool `yaml:"analyzer_first"`
+	} `yaml:"patrol"`
+
+	// VerdictJudge 结论合议层（spec 2026-09-15-verdict-judge-design）：见 VerdictJudgeConfig。
+	VerdictJudge VerdictJudgeConfig `yaml:"verdict_judge"`
+
+	// Alert 告警 webhook 接入（A2 告警驱动面，spec 2026-09-14-aiops-uplift-design §2）。
+	Alert struct {
+		// WebhookToken Bearer 鉴权令牌；空=端点整体 403（不裸奔，显式配置才启用）。
+		WebhookToken string `yaml:"webhook_token"`
+		// MergeWindow 风暴合并窗口：窗口内同源告警超过 MergeMax 条 → 注入最新告警会话而非新建。
+		MergeWindow Duration `yaml:"merge_window"` // 缺省 5m
+		MergeMax    int      `yaml:"merge_max"`    // 缺省 10
+	} `yaml:"alert"`
 
 	// Notify 审批 IM 推送（WP-N1）：url 空 = 不推送。channel 对应群机器人契约
 	// （wecom|dingtalk|feishu|raw）；octopus 网关走 raw，模板渲染 Phase④ 接。
-	Notify struct {
-		URL     string `yaml:"url"`
-		Channel string `yaml:"channel"`
-		BaseURL string `yaml:"base_url"` // 控制台外网前缀，决策回链（<base_url>/console#approval=<id>）
-	} `yaml:"notify"`
+	Notify NotifyConfig `yaml:"notify"`
 
 	Scheduler struct {
 		MaxDepth int `yaml:"max_depth"` // 派发深度上限（对应 subagent_depth=5）
@@ -152,7 +196,28 @@ type Config struct {
 		// MaxIterations×(LLM 超时+工具超时)，事件持续产生时恢复循环永不判死——环节级
 		// 硬上限到点强制收敛为环节失败（降级占位），编排得以推进或收尾。
 		StepTimeout Duration `yaml:"step_timeout"`
+		// SessionTimeout 单次编排任务（HandleTask 一轮）的墙钟上限；0 = 关闭（缺省）。
+		// 各层超时（intent 60s/环节 15m/工具 120s）有界但不封顶，最坏 = 环节数×15m；
+		// 到点以 timed_out 终态强制收敛（FR-12 对自动化可见，deny-by-default 家族语义）。
+		// 注意等待审批同样计入：生产建议 ≥ 审批 TTL（confirm 人工确认场景勿配过小值）。
+		SessionTimeout Duration `yaml:"session_timeout"`
 	} `yaml:"scheduler"`
+
+	// IdentityGuard 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）：
+	// use_skill 结果自证校验——「声明 A 实得 B」在执行边界即拒绝。违规分级响应：
+	// name_mismatch 可自纠（fail_call：调用失败回灌，环节继续）；checksum_mismatch
+	// 内容级污染不可自纠（abort_step：整环取消收敛 needs_review，默认）。
+	IdentityGuard struct {
+		// Enable yaml 三态（nil=缺省开，显式 false=关；GuardOn 取值）。
+		Enable             *bool  `yaml:"enable"`
+		OnNameMismatch     string `yaml:"on_name_mismatch"`     // fail_call（默认）| abort_step
+		OnChecksumMismatch string `yaml:"on_checksum_mismatch"` // abort_step（默认）| fail_call
+	} `yaml:"identity_guard"`
+
+	// OTel OpenTelemetry 被动观测面（spec §P3）：session/step/tool_call span 经 OTLP 导出。
+	// enable=false 或 endpoint 空 = 不装 SDK（零开销）；span 恒生成（noop tracer），属性词表是
+	// 检测面与后端告警的契约（bq.call_id/bq.identity.verdict 等）。
+	OTel OTelConfig `yaml:"otel"`
 
 	Auth struct {
 		Enabled   bool     `yaml:"enabled"`    // true=API 强制 Bearer JWT
@@ -161,6 +226,38 @@ type Config struct {
 		User      string   `yaml:"user"`       // mint 默认用户
 	} `yaml:"auth"`
 }
+
+// NotifyConfig IM webhook 推送配置（WP-N1；身份守卫告警与审批通知共用）。
+type NotifyConfig struct {
+	URL     string `yaml:"url"`
+	Channel string `yaml:"channel"`
+	BaseURL string `yaml:"base_url"` // 控制台外网前缀，决策回链（<base_url>/console#approval=<id>）
+}
+
+// OTelConfig OpenTelemetry 被动观测面（spec 2026-09-15-tool-identity-otel-guard-design P3）。
+type OTelConfig struct {
+	Enable      bool    `yaml:"enable"`       // 默认关（无 collector 部署不空转）
+	Endpoint    string  `yaml:"endpoint"`     // OTLP gRPC，如 collector:4317
+	SampleRatio float64 `yaml:"sample_ratio"` // 默认 1.0
+	Insecure    bool    `yaml:"insecure"`     // 默认 true（内网 collector 明文）
+}
+
+// VerdictJudgeConfig 结论合议层配置（spec 2026-09-15-verdict-judge-design）：多专家结论由
+// 合议 Agent 逐份裁决 + 校准置信度 + 综合总结。flows 键 ∈
+// fault_chain|pack_chain|patrol|healthcheck；nil=缺省全开，显式空数组=全关；
+// max_artifacts 单次合议最大裁决工件数（0=缺省 8，防超长上下文）。
+// Enabled 指针承载 yaml 三态：nil=未配置（缺省开），显式 false=关——applyDefaults 不强写。
+type VerdictJudgeConfig struct {
+	Enabled      *bool    `yaml:"enabled"`
+	Flows        []string `yaml:"flows"`         // nil=缺省全开；显式 []=全关
+	MaxArtifacts int      `yaml:"max_artifacts"` // 0=缺省 8
+}
+
+// JudgeOn 合议层总开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不再强写）。
+func (v VerdictJudgeConfig) JudgeOn() bool { return v.Enabled == nil || *v.Enabled }
+
+// GuardOn 身份守卫开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不强写）。
+func (c Config) GuardOn() bool { return c.IdentityGuard.Enable == nil || *c.IdentityGuard.Enable }
 
 // MCPServer 对应 agentkit mcp.ServerConfig 的装配输入。
 type MCPServer struct {
@@ -275,6 +372,21 @@ func applyDefaults(c *Config) {
 	if c.Approval.FastTrack.MaxRisk == 0 {
 		c.Approval.FastTrack.MaxRisk = 1
 	}
+	if c.Approval.DefaultMode == "" {
+		c.Approval.DefaultMode = "confirm"
+	}
+	if c.MCP.OutputBudget == 0 {
+		c.MCP.OutputBudget = 64 * 1024
+	}
+	if c.MCP.SpillDir == "" {
+		c.MCP.SpillDir = "data/spills"
+	}
+	if c.Alert.MergeWindow == 0 {
+		c.Alert.MergeWindow = Duration(5 * time.Minute)
+	}
+	if c.Alert.MergeMax == 0 {
+		c.Alert.MergeMax = 10
+	}
 	if c.Notify.Channel == "" {
 		c.Notify.Channel = "wecom"
 	}
@@ -283,6 +395,12 @@ func applyDefaults(c *Config) {
 	}
 	if c.Scheduler.StepTimeout == 0 {
 		c.Scheduler.StepTimeout = Duration(15 * time.Minute)
+	}
+	if c.LLM.Breaker.Trip == 0 {
+		c.LLM.Breaker.Trip = 3
+	}
+	if c.LLM.Breaker.Cooldown == 0 {
+		c.LLM.Breaker.Cooldown = Duration(2 * time.Minute)
 	}
 	if c.Knowledge.Dir == "" {
 		c.Knowledge.Dir = "knowledge"
@@ -303,6 +421,29 @@ func applyDefaults(c *Config) {
 		t := true
 		c.Knowledge.Flywheel = &t
 	}
+	// 合议层缺省：四链全量（spec 2026-09-15-verdict-judge-design 拍板记录）。
+	// Enabled 为指针三态：nil=缺省开（JudgeOn 兜底），yaml 显式 false 保持关闭——
+	// 此处不强写，避免覆盖用户显式关闭（e2e A61 回归）。
+	// flows 显式空数组=全关（nil 与 [] 的区分靠 yaml 反序列化天然成立）。
+	if c.VerdictJudge.Flows == nil {
+		c.VerdictJudge.Flows = []string{"fault_chain", "pack_chain", "patrol", "healthcheck"}
+	}
+	if c.VerdictJudge.MaxArtifacts == 0 {
+		c.VerdictJudge.MaxArtifacts = 8
+	}
+	// 身份守卫缺省（spec 2026-09-15-tool-identity-otel-guard-design 拍板）：
+	// 守卫缺省开（Enable 三态，applyDefaults 不强写）；name 错配可自纠→fail_call，
+	// checksum 错配内容已污染→abort_step。违规动作词表校验在消费侧（scheduler/runner）。
+	if c.IdentityGuard.OnNameMismatch == "" {
+		c.IdentityGuard.OnNameMismatch = "fail_call"
+	}
+	if c.IdentityGuard.OnChecksumMismatch == "" {
+		c.IdentityGuard.OnChecksumMismatch = "abort_step"
+	}
+	if c.OTel.SampleRatio == 0 {
+		c.OTel.SampleRatio = 1.0
+	}
+	c.OTel.Insecure = true
 }
 
 func (c *Config) validate() error {
@@ -314,6 +455,11 @@ func (c *Config) validate() error {
 	if c.Auth.Enabled && c.Auth.JWTSecret == "" {
 		return fmt.Errorf("auth.enabled=true 需要 auth.jwt_secret")
 	}
+	switch c.Approval.DefaultMode {
+	case "", "confirm", "auto", "plan", "full": // 空=confirm 缺省（applyDefaults 会补齐；手工构造配置直调 validate 也合法）
+	default:
+		return fmt.Errorf("approval.default_mode 非法: %q（confirm|auto|plan|full）", c.Approval.DefaultMode)
+	}
 	if c.Mode == "cluster" {
 		if c.Storage.Mode != "postgres" {
 			return fmt.Errorf("cluster 模式要求 storage.mode=postgres")
@@ -323,6 +469,17 @@ func (c *Config) validate() error {
 		}
 		if c.Approval.Secret == "" {
 			return fmt.Errorf("cluster 模式要求 approval.secret（HMAC 跨副本共享）")
+		}
+		// 凭证主密钥必须显式注入且全副本一致：cluster 下 bq_credential 全副本共享，
+		// 而主密钥缺省从（PG 模式不使用的）sqlite 路径目录派生为各主机本地文件——
+		// 各副本首启各自生成随机钥匙，A 录入的凭证在 B 全部「解密失败」被 staging
+		// 跳过。与其静默分叉，不如拒绝启动（各副本注入同一主密钥后即成立）。
+		keyEnv := c.Credentials.MasterKeyEnv
+		if keyEnv == "" {
+			keyEnv = "BQ_CREDENTIAL_KEY" // 与 normalize 缺省一致（validate 可能见于未 normalize 的手工构造配置）
+		}
+		if os.Getenv(keyEnv) == "" {
+			return fmt.Errorf("cluster 模式要求显式注入 %s（凭证主密钥，全副本必须一致）", keyEnv)
 		}
 	}
 	switch c.Storage.Mode {

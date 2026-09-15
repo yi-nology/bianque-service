@@ -2,7 +2,6 @@
 // 编辑态 secret 类字段留空 = 保持不变（提交时空串删除该键，后端 Update 同语义）。
 import { Form, Input, InputNumber, Modal, Select, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
-import * as credApi from '../../api/credentials';
 import type { CredentialTypeView, CredentialView, FieldDefView } from '../../types/api';
 
 export interface CredentialFormValues {

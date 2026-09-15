@@ -1,0 +1,43 @@
+# 口语→标准症状术语映射（输入标准化层，spec 2026-09-14-input-standardization §3）。
+# word 为子串匹配词（小写，KeywordHit 含否定守门）；dimension 为标准维度键。
+# 归一只补充语义不改路由；声明序即匹配优先级——specific 词条须声明在泛词之前（首命中胜出）。
+# vague=true 的词条在「故障诊断链/方案意图」场景命中时触发标准化反问（选项见 clarify.options，
+# 必带 fallback 逃生选项）。与专家 route_keywords 同词的 vague 词条会被校验器告警（路由劫持风险）。
+term_map:
+  - word: 磁盘空间不足
+    dimension: disk_space
+    terms: ["磁盘使用率", "inode 使用率", "大文件定位"]
+  - word: 磁盘满
+    dimension: disk_space
+    terms: ["磁盘使用率", "inode 使用率", "大文件定位"]
+  - word: 内存泄漏
+    dimension: memory
+    terms: ["内存水位", "进程 RSS 排查", "oom_score"]
+  - word: 内存不足
+    dimension: memory
+    terms: ["可用内存", "swap 使用", "top 内存进程"]
+  - word: 负载
+    dimension: system_load
+    terms: ["系统负载 load average", "CPU 利用率", "运行队列长度"]
+    vague: true
+    clarify:
+      question: 负载高具体指哪类资源紧张？
+      options: ["CPU", "内存", "磁盘 IO"]
+      fallback: 不清楚，全面查
+  # 卡顿同时是 fault-diagnosis 的路由词（显式域指令）：路由词在场时反问会对抗明确指令，
+  # 故保持 vague:false（归一注记保留，不反问）。
+  - word: 卡顿
+    dimension: performance
+    terms: ["CPU 使用率", "内存水位", "磁盘 IO 等待"]
+  - word: 飙高
+    dimension: system_load
+    terms: ["CPU 利用率", "高 CPU 进程排查"]
+  - word: 丢包
+    dimension: network
+    terms: ["网卡丢包计数", "重传率", "网络连通性"]
+  - word: 网络不通
+    dimension: network
+    terms: ["连通性探测", "路由与防火墙", "端口监听状态"]
+  - word: 服务挂了
+    dimension: service
+    terms: ["进程存活状态", "服务端口监听", "systemd 状态"]

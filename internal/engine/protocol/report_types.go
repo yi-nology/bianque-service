@@ -272,6 +272,41 @@ func isFiniteFloat(f float64) bool {
 	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
+// 合议三值裁决（verdict-judge 专属；spec 2026-09-15-verdict-judge-design §6）。
+const (
+	VerdictAdopt   = "adopt"
+	VerdictDispute = "dispute"
+	VerdictReject  = "reject"
+)
+
+var stanceAll = map[string]bool{VerdictAdopt: true, VerdictDispute: true, VerdictReject: true}
+
+// VerdictItem 合议对单份专家报告的裁决。
+type VerdictItem struct {
+	Agent  string `json:"agent"`
+	Stance string `json:"stance"` // adopt|dispute|reject
+	Reason string `json:"reason,omitempty"`
+}
+
+// Verdicts 宽容解码（仿 ChartSpec）：stance 非法或 agent 为空的条目丢弃，绝不影响整报解析。
+type Verdicts []VerdictItem
+
+func (v *Verdicts) UnmarshalJSON(data []byte) error {
+	var raw []VerdictItem
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil // 形态不是数组等畸形：整体放弃，不炸报告
+	}
+	out := make(Verdicts, 0, len(raw))
+	for _, it := range raw {
+		if it.Agent == "" || !stanceAll[it.Stance] {
+			continue
+		}
+		out = append(out, it)
+	}
+	*v = out
+	return nil
+}
+
 // Report 统一报告协议（所有专业/流程/治理层 agent 的最终消息）。
 type Report struct {
 	AgentName      string      `json:"agent_name"`
@@ -287,7 +322,8 @@ type Report struct {
 	Rollback       string      `json:"rollback,omitempty"`
 	RollbackSteps  StringList  `json:"rollback_steps,omitempty"`
 	NeedsFollowup  StringList  `json:"needs_followup,omitempty"`
-	Confidence     string      `json:"confidence"` // high|medium|low
+	Confidence     string      `json:"confidence"`         // high|medium|low
+	Verdicts       Verdicts    `json:"verdicts,omitempty"` // 合议裁决（workflow/verdict-judge 专属）
 	Summary        string      `json:"summary"`
 	Scope          string      `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
 	Redirect       string      `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
@@ -327,6 +363,9 @@ var (
 	// slugRe executed_steps 须为纯 slug（禁 ✓/✗/(命中) 等符号标记——AGENTS.md 协议规则）。
 	slugRe = regexp.MustCompile(`^(workflow|specialists|platform|compliance)/[\w-]+$`)
 )
+
+// IsConfidenceValid 合议触发门用（scheduler 层过滤无效报告）。
+func IsConfidenceValid(c string) bool { return confidenceAll[c] }
 
 // decisionProse 散文判据：小写化后仍含 [a-z0-9_-] 之外字符（空格/中文/标点）即非枚举词。
 func decisionProse(s string) bool {

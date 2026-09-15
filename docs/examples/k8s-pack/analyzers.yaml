@@ -1,0 +1,5 @@
+# A7：域 → 检查器组映射。k8sgpt 分析结果与 sysprobe Finding schema 字段一一映射
+# （analyzer_id/severity/evidence/suggestion），巡检 analyzerFirst 路径直接复用。
+analyzers:
+  - slug: specialists/k8s-health
+    groups: [k8s]

@@ -1,0 +1,17 @@
+slug: specialists/k8s-health
+name: K8s 健康分析专家
+layer: expert
+kind: llm
+temperature: 0.2
+max_iterations: 8
+prompt_file: prompt.md
+route_priority: P2
+route_group: kubernetes
+route_keywords: [k8s, kubernetes, pod, 驱逐, 拉不起来, 节点异常]
+symptoms: [pod重启, crashloop, OOMKilled, 节点NotReady, 调度失败]
+dispatch_allow: [ops-scheduler]
+tools:
+  - server: k8sgpt
+    allow: [analyze, list_analyzers, list_filters]
+skills:
+  - k8s-node-diagnosis

@@ -9,7 +9,8 @@ import (
 
 // Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：
 // evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；confidence 取最低；executed_steps 汇总。
-func Aggregate(parentSlug string, reports []protocol.Report) protocol.Report {
+// 第二返回值为执行建议来源 slug（第一个 action != none && requires_approval 的子报告 AgentName；无则空串）。
+func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, string) {
 	agg := protocol.Report{
 		AgentName:  parentSlug,
 		Domain:     "故障诊断",
@@ -20,6 +21,7 @@ func Aggregate(parentSlug string, reports []protocol.Report) protocol.Report {
 		Scope:      "in",
 	}
 	var conclusions, impacts, summaries []string
+	var recSource string
 	rank := map[string]int{protocol.ConfidenceHigh: 3, protocol.ConfidenceMedium: 2, protocol.ConfidenceLow: 1}
 
 	for _, r := range reports {
@@ -50,12 +52,13 @@ func Aggregate(parentSlug string, reports []protocol.Report) protocol.Report {
 			agg.RequestType = r.RequestType
 			agg.Rollback = r.Rollback
 			agg.RollbackSteps = r.RollbackSteps
+			recSource = r.AgentName // 合议否决判据的追踪目标（spec §4）
 		}
 	}
 	agg.Conclusion = strings.Join(conclusions, "；")
 	agg.Impact = strings.Join(impacts, "；")
 	agg.Summary = strings.Join(summaries, "；")
-	return agg
+	return agg, recSource
 }
 
 func joinNonEmpty(a, b, sep string) string {
@@ -74,7 +77,7 @@ func StubReport(defName, domain string) protocol.Report {
 		AgentName:  defName,
 		Domain:     domain,
 		Symptom:    "检测对象：未知。占位专家（stub）——本域诊断能力 Phase② 上线。",
-		Conclusion: "该域专家为占位 stub，未产出真实结论",
+		Conclusion: stubMark + "，未产出真实结论",
 		Evidence: []protocol.Evidence{{
 			Tool:           "stub",
 			Snippet:        "stub confidence=low domain=" + domain,

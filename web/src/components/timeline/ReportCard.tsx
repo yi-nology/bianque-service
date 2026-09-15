@@ -1,6 +1,6 @@
 // 终态处理报告：Markdown 渲染（remark-gfm 支持表格）+ 一键复制原文（IM 分享）。
 // animate=true（实况追完一轮、报告刚到达）时打字机逐字揭示；回放/刷新秒出全文。
-import { App as AntApp, Button, Card } from 'antd';
+import { App as AntApp, Button, Card, Tag, Typography } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { Suspense, lazy } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
@@ -24,7 +24,15 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-export function ReportCard({ markdown, animate }: { markdown: string; animate?: boolean }) {
+export function ReportCard({
+  markdown,
+  animate,
+  verdicts,
+}: {
+  markdown: string;
+  animate?: boolean;
+  verdicts?: { agent: string; stance: string; reason?: string }[]; // 合议裁决（verdict_judged 留痕，无则不出区块）
+}) {
   const { message } = AntApp.useApp();
   const { text, typing } = useTypewriter(markdown, animate === true);
   return (
@@ -50,6 +58,20 @@ export function ReportCard({ markdown, animate }: { markdown: string; animate?: 
           <Markdown text={text} />
         </Suspense>
       </div>
+      {Array.isArray(verdicts) && verdicts.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text type="secondary">合议裁决：</Typography.Text>
+          {verdicts.map((v, i) => (
+            <Tag
+              key={i}
+              color={v.stance === 'adopt' ? 'green' : v.stance === 'dispute' ? 'orange' : 'red'}
+              title={v.reason}
+            >
+              {v.stance}·{v.agent}
+            </Tag>
+          ))}
+        </div>
+      )}
     </Card>
   );
 }

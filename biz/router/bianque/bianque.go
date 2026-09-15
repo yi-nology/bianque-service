@@ -73,6 +73,10 @@ func Register(r *server.Hertz) {
 			_skills.POST("/mode", append(_setskillmodeMw(), bianque.SetSkillMode)...)
 			_v1.POST("/skills", append(_createskillMw(), bianque.CreateSkill)...)
 			{
+				_alerts := _v1.Group("/alerts", _alertsMw()...)
+				_alerts.POST("/webhook", append(_alertwebhookMw(), bianque.AlertWebhook)...)
+			}
+			{
 				_approvals0 := _v1.Group("/approvals", _approvals0Mw()...)
 				_approvals0.GET("/:approval_id", append(_getapprovalMw(), bianque.GetApproval)...)
 			}

@@ -64,9 +64,24 @@ func userInputText(ev model.Event) string {
 func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
 	got, err := repo.GetSession(ctx, s.d().DB, sessionID)
 	if err != nil {
+		// 回读失败按「无排队」判定会把排队消息伪装成不存在（成功收尾漏续跑）——
+		// 留痕告警；成功收尾段已用 detached ctx 调用，此处仅防御瞬时 DB 抖动。
+		s.logf("warn", "queuedInput 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
 		return ""
 	}
 	return strings.TrimSpace(got.PendingInput)
+}
+
+// PublishSessionCancelled created 态会话的取消留痕：尚未被 dispatcher 认领的会话没有
+// 编排协程，HandleTask 尾段不会补发终局事件——缺这条事件时间线对取消完全无痕，且
+// 排队气泡的 dropped 判定（依赖其后存在非 steered 的 cancelled 终局）永不成立，
+// 气泡永久卡「排队中」。svc 层在 created→cancelled 迁移成功后调用。
+func (s *Scheduler) PublishSessionCancelled(sessionID, caseID, reason string) {
+	payload := map[string]any{"status": "cancelled"}
+	if reason != "" {
+		payload["error"] = reason
+	}
+	s.pub(sessionID, caseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 
 // PublishUserInput 用户输入事件出口（SessionSvc 创建/注入时调用）：用户侧对话留痕——

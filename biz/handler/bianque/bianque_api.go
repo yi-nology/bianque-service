@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
@@ -68,7 +69,9 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
 		return
 	}
-	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.ExpertSlug)
+	// creator（提审分离链路起点）：取自 JWT sub；鉴权关闭期为空（分离不生效）。
+	creator := c.GetString(auth.OperatorContextKey)
+	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.ExpertSlug, req.GetPolicyMode(), creator)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -917,7 +920,7 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 	a, err := deps.Automations.Create(ctx, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, ExpertSlug: req.ExpertSlug,
-		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns),
+		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
 	}, c.GetString(auth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -946,7 +949,7 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	a, err := deps.Automations.Update(ctx, req.AutomationID, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, ExpertSlug: req.ExpertSlug,
-		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns),
+		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
 	}, c.GetString(auth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1159,4 +1162,31 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 		resp.AgentDist = append(resp.AgentDist, &overview.KeyCountView{Key: a.Agent, N: a.N})
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// AlertWebhook 告警 webhook 接入（A2 告警驱动面）：Bearer token 鉴权（未配置=403 不裸奔）
+// → 幂等/风暴合并 → 会话（治理链零旁路）。
+// @router /api/v1/alerts/webhook [POST]
+func AlertWebhook(ctx context.Context, c *app.RequestContext) {
+	var req alert.AlertWebhookReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	auth := string(c.GetHeader("Authorization"))
+	auth = strings.TrimPrefix(auth, "Bearer ")
+	if !deps.Alerts.Authorize(auth) {
+		mw.ErrorResp(c, 403, "告警 webhook 鉴权失败（需 alert.webhook_token 配置且 Bearer 匹配）")
+		return
+	}
+	in := service.AlertInput{
+		Source: req.Source, Fingerprint: req.Fingerprint, Severity: req.Severity,
+		Title: req.Title, Labels: req.Labels, Annotations: req.Annotations, StartsAt: req.StartsAt,
+	}
+	res, err := deps.Alerts.Webhook(ctx, in)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &alert.AlertWebhookView{SessionID: res.SessionID, Deduped: res.Deduped, Merged: res.Merged})
 }

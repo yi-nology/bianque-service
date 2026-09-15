@@ -211,6 +211,10 @@ func TestA2ApprovalFullChain(t *testing.T) {
 		switch s.AgentSlug {
 		case "compliance/change-control":
 			seen[s.AgentSlug] = s.Status == "approved"
+		case "compliance/post-verify":
+			// 测试环境无 MCP 池 → 降级 dry-run：验证环节刻意 failed（未真实执行=未验证），
+			// 断言「环节存在」而非成功。
+			seen[s.AgentSlug] = true
 		default:
 			seen[s.AgentSlug] = s.Status == "succeeded"
 		}
@@ -504,7 +508,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	sched := f.newSchedWithModel(t, gm)
 
 	// 经 svc 创建（Create 发布 user_input 事件——首轮对话留痕）。
-	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +588,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 // 终态会话注入：重置 created 续跑新一轮（存量语义回归），user_input 事件留痕。
 func TestInjectTerminalRestartsRound(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,7 +890,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 	// svc 须绑定实际编排的 sched——取消注册表按实例隔离，f.sessions 持有的是夹具默认实例。
 	svc := service.NewSessionSvc(f.db, sched, f.gate)
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -995,13 +999,13 @@ func TestCancelClearsPendingInput(t *testing.T) {
 
 // 接管降级（spec §2）：svc 持有的 sched 与实际编排的 sched 是不同实例 → CancelCause 未命中
 // → 不报错、degraded=true；本轮成功收尾的 queuedInput 检查自动续跑（回 created），第二轮消费。
-//（注：收尾自动续跑只做 running→created 迁移不清列，清列发生在下一轮认领时，故第二轮断言消费。）
+// （注：收尾自动续跑只做 running→created 迁移不清列，清列发生在下一轮认领时，故第二轮断言消费。）
 func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 	f := newFixture(t, time.Minute)
 	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
 	runnerSched := f.newSchedWithModel(t, gm) // 实际编排者；f.sessions 内部持有 fixture 默认 sched（空取消注册表）
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

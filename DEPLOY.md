@@ -43,6 +43,9 @@ journalctl -u bianque -f
 compose 参考 deploy/docker-compose.yml（PG+Redis+NATS）；
 systemd 同理多副本：各自 -env cluster-a/cluster-b（不同端口与 instance_id）。
 双副本下审批中断恢复与过期收敛由各副本 15s 周期扫描接手（条件迁移保证不双跑）。
+**凭证主密钥必须显式注入且全副本一致**（如 `export BQ_CREDENTIAL_KEY=<32字节hex>`）：
+bq_credential 全副本共享，缺省本地生成会让各副本钥匙分叉、跨副本凭证全部「解密失败」；
+未注入时启动直接拒绝（fail-fast，2026-09-14 审计修复）。
 
 ## 7. 升级
 停服务 → 替换二进制 → 起服务（AutoMigrate 只增不改，数据天然兼容；

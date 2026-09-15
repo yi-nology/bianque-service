@@ -21,6 +21,7 @@ export interface AutomationSpec {
   expert_slug?: string; // 绑定执行专家；空=自动路由
   overlap?: string;
   max_runs?: number;
+  policy_mode?: string; // 到点会话执行策略模式（confirm|auto|plan|full）；空=服务端缺省档
 }
 
 export function listAutomations(): Promise<ListAutomationsResult> {

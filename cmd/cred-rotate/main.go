@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -29,7 +30,7 @@ func main() {
 
 func run() error {
 	env := flag.String("env", "local", "运行环境：读取 etc/config-<env>.yaml")
-	dataDir := flag.String("data", "data", "数据目录（credentials.key 与主进程同源）")
+	dataDir := flag.String("data", "", "数据目录（缺省=主进程同源：storage.sqlite.path 所在目录）")
 	flag.Parse()
 
 	newVal := os.Getenv(newKeyEnv)
@@ -40,11 +41,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	oldKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), *dataDir)
+	// 缺省派生与主进程同口径（filepath.Dir(sqlite path)）——主密钥位置自 a4a44f4 起随
+	// sqlite 路径隔离，硬编码 data 会在自定义 BQ_SQLITE_PATH 部署下找错目录，找不到旧钥
+	// 还会静默生成一把新随机钥匙冒充「旧钥」，随后全量解密失败误导排障。
+	dir := *dataDir
+	if dir == "" {
+		dir = filepath.Dir(cfg.Storage.SQLite.Path)
+	}
+	oldKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), dir)
 	if err != nil {
 		return fmt.Errorf("旧主密钥加载失败: %w", err)
 	}
-	newKey, err := credentials.LoadMasterKey(newVal, *dataDir)
+	newKey, err := credentials.LoadMasterKey(newVal, dir)
 	if err != nil {
 		return fmt.Errorf("新主密钥非法: %w", err)
 	}

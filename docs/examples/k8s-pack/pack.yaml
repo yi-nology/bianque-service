@@ -1,0 +1,5 @@
+api_version: 1
+name: k8s-pack
+version: 0.1.0
+description: Kubernetes 诊断参考包（k8s-health 域专家 + k8sgpt 桥接；挂载步骤见同目录 README）
+requires_credentials: [kubeconfig]

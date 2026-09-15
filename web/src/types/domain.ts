@@ -24,6 +24,15 @@ export type StepStatus =
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
 
+// 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design；与 internal/engine/policy 同源）。
+export type PolicyMode = 'confirm' | 'auto' | 'plan' | 'full';
+
+// 操作审计裁决值（operation_audited 事件 payload.verdict）。
+export type OperationVerdict = 'auto_proceed' | 'need_human' | 'deny' | 'plan_only';
+
+// 结论合议三值裁决（verdict_judged 事件 stances / 报告 verdicts 字段；spec 2026-09-15-verdict-judge-design §6）。
+export type VerdictStance = 'adopt' | 'dispute' | 'reject';
+
 // 事件词表运行时清单：SSE 帧带命名 event 字段，EventSource 需按类型注册监听。
 // 与 eventbus.go 词表 + 调度器/执行器附加类型（tool_call/tool_result/execution_*）同源。
 export const EVENT_TYPES = [
@@ -46,6 +55,9 @@ export const EVENT_TYPES = [
   'execution_result',
   'execution_error',
   'llm_usage',
+  'operation_audited', // 操作审计门逐次裁决留痕（spec 2026-09-14）
+  'alert_received', // 外部告警接入留痕（A2 告警驱动面，spec 2026-09-14）
+  'verdict_judged', // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number] | (string & {});
@@ -115,6 +127,7 @@ export interface PlanReport {
   needs_followup?: string[];
   confidence: string;
   summary: string;
+  verdicts?: { agent: string; stance: VerdictStance; reason?: string }[]; // 合议裁决（workflow/verdict-judge 专属）
 }
 
 // ── 时间线视图模型（utils/timeline.ts 的产物）──
@@ -228,6 +241,12 @@ export type TimelineItem =
   | {
       kind: 'automation-suggest'; // FR-11 定时化建议卡（巡检成功后引擎建议）
       draft: AutomationSuggestDraft;
+      ev: WireEvent;
+    }
+  | {
+      kind: 'verdict'; // 结论合议裁决卡（verdict_judged；跳过态由 ev.payload.skipped 识别）
+      stances: { agent: string; stance: VerdictStance; reason?: string }[];
+      confidence: string;
       ev: WireEvent;
     }
   | { kind: 'report'; markdown: string };

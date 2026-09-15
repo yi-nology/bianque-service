@@ -6,47 +6,129 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 )
 
-// toolPairer tool_call/tool_result 配对器（单环节一个）：agentrun 事件流不含原生调用 ID，
-// 按工具名 FIFO 队列配对，call_id 环节内单调递增；同时记调用起点，结果事件带回耗时。
-// 已知边界：同一轮内同名工具被并行调用且返回乱序时可能互换输出（同工具同参数场景影响可忽略）；
-// 根治需 agentrun.Event 透传 ToolCallID（agentkit 侧能力，暂不动）。
-// OnEvent 在 agentrun 的 drain 循环里顺序回调，无需加锁。
+// toolPairer tool_call/tool_result 配对器（单环节一个）。
+// 主路径：agentrun Event 自 v0.10.3 透传原生 CallID，声明/结果精确直配——eino ToolsNode
+// 默认并行执行同名工具，靠相邻顺序或按名 FIFO 在乱序下会张冠李戴（观测面假告警之源）。
+// 兜底：native 为空的异常事件流退按名 FIFO（fallbackLoads 计数可观测）。
+// 违规批注：IdentityGuard 在工具执行期按 args digest 联查 open 声明写 verdict，结果配对带回。
+// 并发：call/result 在 drain 循环顺序回调，但 annotateViolation 来自并行工具 goroutine——全程持锁。
 type toolPairer struct {
-	seq  int
-	open map[string][]toolCallStart
+	mu           sync.Mutex
+	seq          int
+	open         map[string]*toolCallStart // 短 ID → 记录
+	openNative   map[string]string         // 原生 CallID → 短 ID
+	fifo         map[string][]string       // 工具名 → 短 ID 队列（仅 native 空的声明入队）
+	violByDigest map[string]string         // args digest → 短 ID（违规批注联查）
+	fallbacks    int                       // FIFO 兜底配对次数
 }
 
 type toolCallStart struct {
-	id    string
-	start time.Time
+	id      string
+	tool    string
+	start   time.Time
+	digest  string // 声明参数指纹（ violByDigest 反查清理用）
+	verdict string // 身份守卫批注（name_mismatch/checksum_mismatch），无违规为空
+}
+
+type pairedCall struct {
+	ID      string
+	Start   time.Time
+	Verdict string // 声明上已批注的违规类型（无则空）
 }
 
 func newToolPairer() *toolPairer {
-	return &toolPairer{open: map[string][]toolCallStart{}}
+	return &toolPairer{
+		open:         map[string]*toolCallStart{},
+		openNative:   map[string]string{},
+		fifo:         map[string][]string{},
+		violByDigest: map[string]string{},
+	}
 }
 
-// call 工具调用声明：分配 call_id 并入队。
-func (p *toolPairer) call(name string) string {
+// call 工具调用声明：返回环节内单调递增短 ID（t1..，事件面/时间线渲染用）。
+func (p *toolPairer) call(native, name, argsDigest string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.seq++
 	id := fmt.Sprintf("t%d", p.seq)
-	p.open[name] = append(p.open[name], toolCallStart{id: id, start: time.Now()})
+	p.open[id] = &toolCallStart{id: id, tool: name, start: time.Now(), digest: argsDigest}
+	if native != "" {
+		p.openNative[native] = id
+	} else {
+		p.fifo[name] = append(p.fifo[name], id)
+	}
+	if argsDigest != "" {
+		p.violByDigest[argsDigest] = id
+	}
 	return id
 }
 
-// result 工具返回：出队最早未配对的同工具调用；无匹配（重试边界等）返回空串。
-func (p *toolPairer) result(name string) (string, time.Time) {
-	q := p.open[name]
-	if len(q) == 0 {
-		return "", time.Time{}
+// result 工具返回配对：native 直配优先，未命中退 FIFO；无匹配如实 ok=false（重试边界/重复结果）。
+func (p *toolPairer) result(native, name string) (pairedCall, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id := ""
+	if native != "" {
+		id = p.openNative[native]
+		delete(p.openNative, native)
 	}
-	c := q[0]
-	p.open[name] = q[1:]
-	return c.id, c.start
+	if id == "" {
+		if q := p.fifo[name]; len(q) > 0 {
+			id = q[0]
+			p.fifo[name] = q[1:]
+			p.fallbacks++
+		}
+	}
+	rec, ok := p.open[id]
+	if !ok {
+		return pairedCall{}, false
+	}
+	delete(p.open, id)
+	if rec.digest != "" {
+		delete(p.violByDigest, rec.digest) // 已收口声明不再接受迟到批注
+	}
+	return pairedCall{ID: rec.id, Start: rec.start, Verdict: rec.verdict}, true
+}
+
+// annotateViolation 身份守卫违规批注：按 args digest 联查 open 声明写 verdict。
+// 已知边界：同轮同名同参并行调用 digest 相同，批注落到后声明者（先到先得亦无差——verdict 同值）。
+func (p *toolPairer) annotateViolation(argsDigest, kind string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id, ok := p.violByDigest[argsDigest]
+	if !ok {
+		return "", false
+	}
+	if rec, ok := p.open[id]; ok {
+		rec.verdict = kind
+	}
+	return id, true
+}
+
+// openCount 环节内未收口声明数（watchdog 泄漏判定的对照口径）。
+func (p *toolPairer) openCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.open)
+}
+
+// fallbackLoads FIFO 兜底配对次数（应恒为 0——恒 0 说明原生 CallID 链路健康）。
+func (p *toolPairer) fallbackLoads() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fallbacks
+}
+
+// argsDigest 参数指纹（sha256 前 16 hex）：违规批注与 OTel span 的声明联查键。
+func argsDigest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // planHash 方案快照哈希（防驳回后原样重提，§5.1）。
@@ -80,7 +162,7 @@ func degradedReport(defName string, err error) protocol.Report {
 		AgentName:  defName,
 		Domain:     "未知",
 		Symptom:    "检测对象：未知。该域 agent 调用失败/未确认。",
-		Conclusion: fmt.Sprintf("该域 agent 失败/未确认：%v", err),
+		Conclusion: fmt.Sprintf("%s：%v", degradedMark, err),
 		Evidence: []protocol.Evidence{{
 			Tool:           "runner",
 			Snippet:        fmt.Sprintf("degraded err=%v", err),

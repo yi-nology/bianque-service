@@ -85,11 +85,12 @@ func (d *AgentDef) Locked() bool { return d.Pluggable != nil && !*d.Pluggable }
 
 // Registry 编译期 agent 拓扑（只读，并发安全）。
 type Registry struct {
-	bySlug  map[string]*AgentDef
-	order   []string
-	routing *RoutingTable
-	assets  fs.FS             // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
-	packOf  map[string]string // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
+	bySlug    map[string]*AgentDef
+	order     []string
+	routing   *RoutingTable
+	assets    fs.FS               // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
+	packOf    map[string]string   // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
+	analyzers map[string][]string // slug → 巡检检查器组（包 analyzers.yaml；A1 确定性巡检）
 }
 
 // Routing 返回路由注册表（agents.yaml；LoadFS 启动时已通过校验矩阵）。
@@ -176,6 +177,10 @@ func (r *Registry) Get(slug string) (*AgentDef, bool) {
 
 // PackOf slug 来源包名（"_shared"=平台级 def；""=未知/旧装配路径）。
 func (r *Registry) PackOf(slug string) string { return r.packOf[slug] }
+
+// AnalyzerGroups 返回专家 slug 声明的巡检检查器组（包 analyzers.yaml；未声明=nil，
+// 调度器据此回落存量全量巡检路径——A1 确定性巡检，spec 2026-09-14-aiops-uplift-design §1）。
+func (r *Registry) AnalyzerGroups(slug string) []string { return r.analyzers[slug] }
 
 // Slugs 返回全部 slug（注册顺序）。
 func (r *Registry) Slugs() []string { return r.order }

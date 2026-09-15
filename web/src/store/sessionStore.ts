@@ -69,7 +69,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
   // wasLive 在覆盖 liveWatch 前快照：终态回包本身会把它翻 false，报告联动要的是"翻之前在不在场"。
   function applyDetail(d: SessionDetail): void {
     const wasLive = get().liveWatch;
-    set((s) => ({
+    set(() => ({
       session: d.session,
       steps: d.steps,
       liveWatch: !TERMINAL_STATUSES.has(d.session.status),

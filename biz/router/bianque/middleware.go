@@ -300,3 +300,13 @@ func _probehostMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _alertsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _alertwebhookMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -37,6 +37,21 @@ mcp:
       enabled: true
       command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "script-assistant"]
       timeout: 2m
+    # K8s 场景扩展（A7 捷径，默认关；启用前装好 k8sgpt 二进制与 kubeconfig，见 docs/examples/k8s-pack/README.md）
+    # k8sgpt:
+    #   enabled: false
+    #   command: ["/usr/local/bin/k8sgpt", "serve", "--mcp"]
+    #   timeout: 2m
+    # 声明式数据源（A5；BQ_DATASOURCES_CONFIG 指向 yaml，未配置=工具报未配置）
+    # datasources:
+    #   enabled: false
+    #   command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "datasources"]
+    #   timeout: 1m
+    sysprobe:                 # A1 确定性巡检分析器（12 检查器只读；BQ_SYSPROBE_MOCK=1 走固化样例）
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "sysprobe"]
+      timeout: 1m
+      env: [BQ_SYSPROBE_MOCK] # stdio 子进程环境白名单（pool 安全模型：绝不继承全量 env）
     knowledge-base:           # RAGFlow 检索；无 KB_API_KEY 时 health 如实报未配置
       enabled: true
       command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "knowledge-base"]
@@ -45,6 +60,12 @@ mcp:
 
 knowledge:
   dir: knowledge            # 本地知识库（markdown，rag.Local TF-IDF 检索）
+
+# A2 告警 webhook（Bearer 鉴权；未配置=端点 403）。生产请换强随机值，勿用示例值。
+alert:
+  webhook_token: "e2e-local-alert-token"
+  merge_window: 5m
+  merge_max: 10
 
 experts:
   dir: ./experts            # 领域包根目录（平台化：专家定义唯一事实源；缺省时首次启动自动落盘种子包）
@@ -72,6 +93,13 @@ approval:
     timeout: 5m                  # 快速档超时（超时仍 deny by default）
     max_risk: 1                  # 仅 L1 走快速档
 
+# 结论合议层（spec 2026-09-15-verdict-judge-design）：多专家结论由合议 Agent 逐份
+# 裁决+校准置信度+综合总结；默认开，裁剪 flows 可按流回退。
+verdict_judge:
+  enabled: true
+  flows: [fault_chain, pack_chain, patrol, healthcheck]
+  max_artifacts: 8
+
 notify:                          # 审批 IM 推送（N1）；url 空 = 不推送
   url: ""                        # 企微/钉钉/飞书群机器人 webhook；octopus 网关配 raw
   channel: wecom                 # wecom|dingtalk|feishu|raw
@@ -79,3 +107,15 @@ notify:                          # 审批 IM 推送（N1）；url 空 = 不推�
 
 scheduler:
   max_depth: 5                   # 总控(0)→流程(1)→流程(2)→专业(3)→叶(4) + 1 冗余
+  session_timeout: 4h            # 单次编排任务墙钟上限；到点 timed_out 强制收敛（0=关；须 ≥ 审批 TTL）
+
+identity_guard:                  # 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design）
+  enable: true                   # 缺省开；use_skill 结果自证校验（声明 A 实得 B 即拒绝）
+  on_name_mismatch: fail_call    # 名字错配：拒绝本次调用，模型可自纠（默认）
+  on_checksum_mismatch: abort_step # 内容错配：整环中断收敛 needs_review（默认）
+
+otel:                            # OpenTelemetry 被动观测面；endpoint 空 = noop 零开销
+  enable: false                  # 默认关（无 collector 部署不空转）
+  endpoint: ""                   # OTLP gRPC，如 localhost:4317
+  sample_ratio: 1.0
+  insecure: true                 # 内网 collector 明文

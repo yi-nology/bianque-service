@@ -14,7 +14,6 @@ export function buildRounds(items: ObservationVM[], usageByIteration?: Record<nu
   const rounds: RoundVM[] = [];
   const others: ObservationVM[] = [];
   let cur: RoundVM | null = null;
-  let localIteration = 0;
   let counted = false; // 当前轮是否已计（与后端 counted 去重同构）
 
   const roundOf = (iter: number | undefined): RoundVM => {
@@ -28,7 +27,6 @@ export function buildRounds(items: ObservationVM[], usageByIteration?: Record<nu
       return r;
     }
     if (!counted) {
-      localIteration += 1;
       counted = true;
       cur = { iteration: rounds.length + 1, calls: [] };
       rounds.push(cur);

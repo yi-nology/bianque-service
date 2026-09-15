@@ -173,7 +173,7 @@ export function SkillsView() {
                 title: 'provides',
                 dataIndex: 'provides',
                 width: 170,
-                render: (v?: string[], r?: SkillView) =>
+                render: (v?: string[], _r?: SkillView) =>
                   v?.length ? (
                     <Space size={4} wrap>
                       {v.map((p) => {

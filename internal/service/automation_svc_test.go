@@ -57,7 +57,7 @@ func newAutoFixture(t *testing.T) *autoFixture {
 	}
 	f := &autoFixture{db: db}
 	svc := NewAutomationSvc(db, nil, nil, nil)
-	svc.sessionCreator = func(_ context.Context, _, input, _, _ string) (*model.Session, error) {
+	svc.sessionCreator = func(_ context.Context, _, input, _, _, _, _ string) (*model.Session, error) {
 		f.mu.Lock()
 		fail := f.sessFail
 		f.mu.Unlock()
@@ -563,7 +563,7 @@ func TestAutomationExpertSlug(t *testing.T) {
 	}
 	// 校验通过：创建落库 + 触发透传
 	var gotSlug string
-	f.svc.sessionCreator = func(_ context.Context, _, _, _, slug string) (*model.Session, error) {
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, slug, _, _ string) (*model.Session, error) {
 		gotSlug = slug
 		return &model.Session{SessionID: "sess-x", Status: "created"}, nil
 	}
@@ -586,5 +586,101 @@ func TestAutomationExpertSlug(t *testing.T) {
 	}
 	if gotSlug != "" {
 		t.Fatalf("绑定专家停用后触发应降级空 slug: %q", gotSlug)
+	}
+}
+
+// 编辑改绑执行专家必须落库并生效（回归：UpdateAutomationSpec 列清单曾漏 expert_slug——
+// API 返回新值而库中留旧值，下一拍仍派旧专家，改绑静默丢弃）。
+func TestAutomationExpertSlugUpdatePersists(t *testing.T) {
+	f := newAutoFixture(t)
+	f.svc.SetValidateExpert(func(s string) error {
+		switch s {
+		case "specialists/security-assistant", "specialists/memory-analysis":
+			return nil
+		}
+		return fmt.Errorf("未知/停用专家: %s", s)
+	})
+	var firedSlug string
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, slug, _, _ string) (*model.Session, error) {
+		firedSlug = slug
+		return &model.Session{SessionID: "sess-x", Status: "created"}, nil
+	}
+	spec := autoSpec()
+	spec.ExpertSlug = "specialists/security-assistant"
+	a := f.create(t, spec)
+	if _, err := f.svc.Update(context.Background(), a.ID,
+		&model.Automation{ExpertSlug: "specialists/memory-analysis"}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ExpertSlug != "specialists/memory-analysis" {
+		t.Fatalf("改绑未落库: %q", fresh.ExpertSlug)
+	}
+	if err := f.fireDue(t, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if firedSlug != "specialists/memory-analysis" {
+		t.Fatalf("下一拍仍派旧专家: %q", firedSlug)
+	}
+}
+
+// 编辑改执行策略模式必须落库（回归：UpdateAutomationSpec 列清单曾漏 policy_mode——
+// API 返回新值而库中留旧值：把规则从 full 改回 confirm 的用户以为恢复了人审，
+// 下一拍实际仍按旧模式无人值守代批，权限语义走样）。
+func TestAutomationPolicyModeUpdatePersists(t *testing.T) {
+	f := newAutoFixture(t)
+	spec := autoSpec()
+	spec.PolicyMode = "full"
+	a := f.create(t, spec)
+	if _, err := f.svc.Update(context.Background(), a.ID,
+		&model.Automation{PolicyMode: "confirm"}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.PolicyMode != "confirm" {
+		t.Fatalf("policy_mode 未落库: %q", fresh.PolicyMode)
+	}
+}
+
+// 续约失败自锁的补偿续约（回归）：winner 完成本拍（run 行终态）但锚点未推进时，重复
+// 触发不得永久吞没——SweepDue 每拍扫到该规则、撞唯一键、原实现每拍吞没，规则静默
+// 停摆到重启。现实现由落败方补偿续约：锚点前移、不重复建会话。
+func TestAutomationRenewalSelfLockRescued(t *testing.T) {
+	f := newAutoFixture(t)
+	a := f.create(t, autoSpec())
+	if err := f.fireDue(t, a); err != nil {
+		t.Fatal(err)
+	}
+	runs := f.runs(t, a.ID)
+	if len(runs) != 1 || runs[0].Status != "created" {
+		t.Fatalf("前置：本拍应已登记 created: %+v", runs)
+	}
+	// 模拟「实跑成功但续约失败」残局：锚点回拨到本拍
+	stuckAnchor := runs[0].FireTS
+	if err := f.db.Model(&model.Automation{}).Where("id = ?", a.ID).
+		Update("next_run_at", time.Unix(stuckAnchor, 0)).Error; err != nil {
+		t.Fatal(err)
+	}
+	n := len(f.fired)
+	if err := f.svc.HandleFire(context.Background(), &timertask.Task{
+		ID: taskID(a.ID, stuckAnchor), EndTime: stuckAnchor, Action: fireTaskAction, Param: a.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(f.fired); got != n {
+		t.Fatalf("补偿续约不得重复建会话: %d → %d", n, got)
+	}
+	after, err := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.NextRunAt == nil || after.NextRunAt.Unix() <= stuckAnchor {
+		t.Fatalf("锚点应已前移: %v", after.NextRunAt)
 	}
 }

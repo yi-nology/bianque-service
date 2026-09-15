@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,10 +18,12 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
@@ -46,6 +49,9 @@ type ApprovalGate interface {
 	ConsumeToken(ctx context.Context, approvalID, token string) (bool, error)
 	// HasSamePlanHash 该案例是否已提交过相同方案哈希（防驳回后原样重提）。
 	HasSamePlanHash(ctx context.Context, caseID, planHash string) (bool, error)
+	// DecideSystem 操作审计门的策略代批（auto/full 矩阵放行）：决策者=system_policy，
+	// 审批单/事件/token 与人工决策同一语义。L4/过期单由实现内部拒绝。
+	DecideSystem(ctx context.Context, approvalID, decision, reason string) (bool, error)
 }
 
 // ModelPricing 单模型定价（USD / 1M tokens；来自 conf llm.pricing，键=模型名精确匹配）。
@@ -56,23 +62,35 @@ type ModelPricing struct {
 
 // Deps 调度器依赖。
 type Deps struct {
-	DB          *gorm.DB
-	Reg         *agents.Registry
-	Guard       *dispatch.Guard
-	Runner      *runner.Runner
-	Bus         *eventbus.Bus
-	Intent      *IntentRouter
-	Gate        ApprovalGate
-	Pool        *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
-	Search      search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
-	Log         Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
-	InstanceID  string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
-	Plug        *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
-	Chains      map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
-	MCPDisabled map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
-	Pricing     map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
-	IntentModel string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
-	StepTimeout time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
+	DB            *gorm.DB
+	Reg           *agents.Registry
+	Guard         *dispatch.Guard
+	Runner        *runner.Runner
+	Bus           *eventbus.Bus
+	Intent        *IntentRouter
+	Gate          ApprovalGate
+	PolicyGate    *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
+	Pool          *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Search        search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Log           Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID    string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
+	Plug          *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
+	Chains        map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled   map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
+	Pricing       map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
+	IntentModel   string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	StepTimeout   time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
+	SessionTimeout time.Duration              // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
+	AnalyzerFirst bool                        // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
+	// 身份守卫策略（spec 2026-09-15-tool-identity-otel-guard-design；conf identity_guard 平铺）：
+	// 守卫开关本身在 runner 装配侧（WithGuardEnabled）；调度器只持分级策略——
+	// checksum 违规是否升级整环中断（true=abort_step，false=fail_call 只拒本次调用）。
+	GuardChecksumAbort bool
+	// 结论合议层三开关（spec 2026-09-15-verdict-judge-design；conf verdict_judge 平铺）：
+	// 编排入口按 JudgeEnabled 总门 + JudgeFlows 按流门控；JudgeMaxArtifacts 0=调用侧兜底 8。
+	JudgeEnabled      bool
+	JudgeFlows        map[string]bool // 键 ∈ fault_chain|pack_chain|patrol|healthcheck；true=该流启用合议
+	JudgeMaxArtifacts int             // 单次合议最大裁决工件数；0=调用侧兜底 8
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
@@ -157,14 +175,45 @@ func (s *Scheduler) pubStepFinished(sid, cid string, stepID uint64, agent, statu
 	s.pub(sid, cid, &stepID, eventbus.EventStepFinished, "info", map[string]any{"agent": agent, "status": status})
 }
 
+// policyGate 操作审计门缺省兜底（tests 直构 &Scheduler{} 时 Deps 未装配）：
+// 内置基座 = confirm 语义，全部行为与存量一致。
+func (s *Scheduler) policyGate() *policy.Gate {
+	if g := s.d().PolicyGate; g != nil {
+		return g
+	}
+	return policy.NewGate(nil, nil)
+}
+
+// PublishOperationAudited 工具面审计事件出口（runner auditEmitter 回调）：
+// 与 pub 同一落库+SSE 语义，operation_audited 事件含裁决者/依据（spec §5 插点二）。
+func (s *Scheduler) PublishOperationAudited(sessionID, caseID string, stepID uint64, toolName string, dec policy.Decision, mode policy.Mode) {
+	s.pub(sessionID, caseID, &stepID, eventbus.EventOperationAudited, "info", map[string]any{
+		"op_type": "tool_call", "tool": toolName, "mode": string(mode),
+		"verdict": string(dec.Verdict), "decider": string(dec.Decider),
+		"rule_id": dec.RuleID, "reason": dec.Reason,
+	})
+}
+
+// Publish 旁路面事件出口（watchdog 配对泄漏告警等）：复用 pub 的脱敏落库+SSE 广播路径，
+// 避免旁路组件各自拼 InsertEvent+Broadcast（脱敏语义分叉）。
+func (s *Scheduler) Publish(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
+	s.pub(sessionID, caseID, stepID, typ, level, payload)
+}
+
 // ErrUserCancelled 用户经取消 API 触发的取消原因（WithCancelCause 区分于进程停机的 ctx 取消——
 // 停机不落终态，running/waiting_approval 留给恢复循环按搁浅语义收敛）。
 var ErrUserCancelled = errors.New("会话被用户取消")
 
 // ErrSteered 用户运行中注入 takeover（接管）：与 ErrUserCancelled 同走 ctx 协作中止，
 // 但收尾语义不同——不落 cancelled 终态，而是写环节摘要后回 created 立即续跑
-//（spec 2026-09-13-interrupt-insert §4；收尾分流见 HandleTask 尾段两个取消检查点）。
+// （spec 2026-09-13-interrupt-insert §4；收尾分流见 HandleTask 尾段两个取消检查点）。
 var ErrSteered = errors.New("会话被用户新输入接管")
+
+// ErrSessionDeadline 会话级墙钟超时（scheduler.session_timeout，0=关闭）的原因值：
+// WithTimeoutCause 携带，收尾段与 ErrUserCancelled/进程停机三分——超时落 timed_out 终态
+//（FR-12 对自动化可见；notifier/automation_svc 既有 timed_out 分支直接复用），
+// 进程停机仍不落终态留给恢复循环。等待审批同样计入：生产配置须 ≥ 审批 TTL。
+var ErrSessionDeadline = errors.New("会话超过会话级时限")
 
 // reasoningCap 思考/中间答复的单条落库上限（字符）。此前 2000 常把关键推理链掐掉；
 // 16K 覆盖绝大多数单轮 thinking，控制 bq_event 与 SSE 回放帧体积（spec 2026-09-09 决策 1）。
@@ -181,6 +230,16 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 靠 Cause 区分收敛语义（见错误尾段）。
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+
+	// 会话级墙钟上限（0=关闭）：WithTimeoutCause 携带专属原因值，收尾段与用户取消/
+	// 进程停机三分——超时落 timed_out 终态（deny-by-default 家族：超时的产出不可信），
+	// 停机仍不落终态留给恢复循环。父 ctx 取消时子 ctx 的 Cause 传播父原因，协作取消
+	// 语义不受影响。
+	if st := s.d().SessionTimeout; st > 0 {
+		var dcancel context.CancelFunc
+		ctx, dcancel = context.WithTimeoutCause(ctx, st, ErrSessionDeadline)
+		defer dcancel()
+	}
 
 	db := s.d().DB
 	// 消费待编排输入：输入已由认领查询捕获（dispatcher 的 input := sess.PendingInput），
@@ -227,82 +286,142 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 澄清衔接（clarify 有状态化）：上一轮消歧反问后，用户回答先按挂起的关键词做
 	// 确定性分支匹配——「安全审计」「看看日志」这类回答直派对应专家，不再赌语义面
 	//（此前 mock/确定性模式下此类回答直接降级自答）。未命中（用户换了话题）清掉
-	// 挂起态走正常分类。
+	// 挂起态走正常分类。@term:/@done: 前缀是标准化反问的挂起/抑制态（normalize.go，
+	// 复用本列；无前缀 = 既有消歧关键词，向后兼容）。
+	// A6 健康检查入口（entry=healthcheck，spec 2026-09-14-aiops-uplift-design §6）：
+	// 发布后自动验证是确定性管道，不经意图路由（路由的 LLM/词表在此没有发言权）；
+	// 零 findings 静默 succeeded 是降噪核心（无事不扰，异常才建会话面）。
 	var dec Decision
-	if pending := strings.TrimSpace(sess.PendingClarify); pending != "" {
-		if slug, prio, ok := s.d().Intent.ResolveClarify(pending, input); ok {
-			// 插拔兜底闸（spec §4）：clarify 衔接绕过 Classify 决策链，挂起期间专家被禁
-			// 时不得直派——转引导话术，插拔语义对旁路同样成立。
-			if !s.d().Plug.Enabled(slug) {
-				dec = Decision{Priority: "P5", Target: TargetSelf, Source: "clarify",
-					Reason:   "澄清目标已停用",
-					Question: "您此前澄清指向的「" + slug + "」专家已停用，请重新描述问题或联系管理员启用。",
-					Trace: []TraceNode{{Layer: "plug", Label: "插拔闸门（澄清衔接）",
-						Detail: slug + " 已停用，转引导话术"}},
+	if sess.Entry == "healthcheck" {
+		dec = Decision{Target: TargetHealthcheck, Priority: "P1", Source: "entry", Reason: "健康检查入口（确定性管道，不经路由）"}
+	} else {
+		pending := strings.TrimSpace(sess.PendingClarify)
+		suppress := ""
+		switch {
+		case strings.HasPrefix(pending, termAskPrefix):
+			word, origTarget, wantPlan := parseTermAsk(strings.TrimPrefix(pending, termAskPrefix))
+			dec = s.classifyFor(ctx, sess, input, history)
+			var entry *agents.TermEntry
+			if reg := s.d().Reg; reg != nil {
+				entry, _ = termEntryByWord(reg.Routing(), word)
+			}
+			if entry != nil {
+				if refined, _, matched := resolveTermAnswer(entry, input); matched {
+					annotateRefinedSlot(&dec, entry, refined)
+					// 原决策点由挂起态带回：裸回答（「第一个」「CPU」）分类不出路由词，
+					// 不恢复则反问反而中断了它想补齐的那个决策（故障链/方案意图）。
+					s.restoreTermDecisionPoint(&dec, origTarget, wantPlan)
+					pending = termDonePrefix + word // 抑制标记：同词条命中期间不二次反问
+					metrics.ObserveIntentClarify("term_resolved")
+				} else {
+					pending = "" // 换话题：清挂起走正常分类（dec 已算）
 				}
 			} else {
-				dec = Decision{Priority: prio, Target: slug, Source: "clarify",
-					Reason: "澄清回答命中消歧「" + pending + "」分支，确定性衔接",
-					Trace: []TraceNode{{Layer: "clarify", Label: "澄清回答 → " + slug, Hit: true, Winner: true,
-						Detail: "上一轮消歧「" + pending + "」反问的回答，按分支词表确定性匹配"}},
+				pending = "" // 词表已变更：放弃衔接
+			}
+		case strings.HasPrefix(pending, termDonePrefix):
+			suppress = strings.TrimPrefix(pending, termDonePrefix)
+			dec = s.classifyFor(ctx, sess, input, history)
+			// 抑制态生命周期：输入仍命中被抑制词条 → 持续抑制（一次性清空会让隔轮
+			// 追问陷入奇偶循环）；不再命中（换话题/表述已具体）→ 解除，恢复正常反问资格。
+			pending = ""
+			if reg := s.d().Reg; reg != nil {
+				if hit, ok := normalizeTerms(reg.Routing(), strings.ToLower(input)); ok && hit.Evidence == suppress {
+					pending = termDonePrefix + suppress
 				}
 			}
-		} else {
+		case pending != "":
+			if slug, prio, ok := s.d().Intent.ResolveClarify(pending, input); ok {
+				metrics.ObserveIntentClarify("resolved")
+				// 插拔兜底闸（spec §4）：clarify 衔接绕过 Classify 决策链，挂起期间专家被禁
+				// 时不得直派——转引导话术，插拔语义对旁路同样成立。
+				if !s.d().Plug.Enabled(slug) {
+					dec = Decision{Priority: "P5", Target: TargetSelf, Source: "clarify",
+						Reason:   "澄清目标已停用",
+						Question: "您此前澄清指向的「" + slug + "」专家已停用，请重新描述问题或联系管理员启用。",
+						Trace: []TraceNode{{Layer: "plug", Label: "插拔闸门（澄清衔接）",
+							Detail: slug + " 已停用，转引导话术"}},
+					}
+				} else {
+					dec = Decision{Priority: prio, Target: slug, Source: "clarify",
+						Reason: "澄清回答命中消歧「" + pending + "」分支，确定性衔接",
+						Trace: []TraceNode{{Layer: "clarify", Label: "澄清回答 → " + slug, Hit: true, Winner: true,
+							Detail: "上一轮消歧「" + pending + "」反问的回答，按分支词表确定性匹配"}},
+					}
+				}
+			} else {
+				dec = s.classifyFor(ctx, sess, input, history)
+			}
+			pending = ""
+		default:
 			dec = s.classifyFor(ctx, sess, input, history)
 		}
-		if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, ""); err != nil {
-			s.logf("session=%s 清除澄清挂起态失败: %v", sess.SessionID, err)
+		if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, pending); err != nil {
+			s.logf("session=%s 写澄清挂起态失败: %v", sess.SessionID, err)
 		}
-	} else {
-		dec = s.classifyFor(ctx, sess, input, history)
-	}
-	// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
-	// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
-	// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
-	s.updatePinned(ctx, db, sess, dec)
-	payload := map[string]any{
-		"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
-	}
-	if dec.Question != "" {
-		payload["question"] = dec.Question
-	}
-	if dec.Clarify != "" {
-		payload["clarify"] = dec.Clarify
-	}
-	if len(dec.Options) > 0 {
-		payload["options"] = dec.Options
-	}
-	if dec.Arbitrated {
-		payload["arbitrated"] = true
-	}
-	// 意图槽位（plan/action，含来源与证据）：槽位化后随台账下发，决策复盘可见
-	// 「方案意图来自词表还是 LLM」。控制台未识别的 payload 键自动忽略（增量兼容）。
-	if len(dec.Slots) > 0 {
-		payload["slots"] = dec.Slots
-	}
-	if dec.Target == TargetSelf && s.d().Search != nil && dec.Action != "clarify" {
-		// 概念类且配了检索后端：实际派发 websearch 调研（下方 switch 同路径）。
-		// 路由事件如实报实际 target——路由台账与环节树/用量归因对得上账；
-		// 决策树同步补一个派发调整节点，落点与台账一致。clarify 例外：反问派发
-		// 不改道，target 保持 self。
-		// 注意：派发节点必须先 append 再装 payload——map 捕获的是 slice 头，
-		// 先装后 append 的节点不进事件（2026-09-12 审查发现的确定性 bug，已修）。
-		payload["target"] = TargetWebSearch
+		// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
+		//（下一轮 @term: 前缀确定性衔接）。须在 updatePinned 之前——反问轮不动锚点。
+		s.maybeTermClarify(&dec, suppress, strings.ToLower(input))
+		// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
+		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
+		// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
+		s.updatePinned(ctx, db, sess, dec)
+		payload := map[string]any{
+			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
+		}
+		if dec.Question != "" {
+			payload["question"] = dec.Question
+		}
+		if dec.Clarify != "" {
+			payload["clarify"] = dec.Clarify
+		}
+		if len(dec.Options) > 0 {
+			payload["options"] = dec.Options
+		}
+		if dec.Arbitrated {
+			payload["arbitrated"] = true
+		}
+		// 意图槽位（plan/action，含来源与证据）：槽位化后随台账下发，决策复盘可见
+		// 「方案意图来自词表还是 LLM」。控制台未识别的 payload 键自动忽略（增量兼容）。
+		if len(dec.Slots) > 0 {
+			payload["slots"] = dec.Slots
+		}
+		if dec.Target == TargetSelf && s.d().Search != nil && dec.Action != "clarify" {
+			// 概念类且配了检索后端：实际派发 websearch 调研（下方 switch 同路径）。
+			// 路由事件如实报实际 target——路由台账与环节树/用量归因对得上账；
+			// 决策树同步补一个派发调整节点，落点与台账一致。clarify 例外：反问派发
+			// 不改道，target 保持 self。
+			// 注意：派发节点必须先 append 再装 payload——map 捕获的是 slice 头，
+			// 先装后 append 的节点不进事件（2026-09-12 审查发现的确定性 bug，已修）。
+			payload["target"] = TargetWebSearch
+			if len(dec.Trace) > 0 {
+				dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "调度调整 → " + TargetWebSearch,
+					Hit: true, Winner: true, Detail: "概念类且已配置检索后端，改派 websearch 调研"})
+			}
+		}
+		// 决策树留痕：路由决策链每层的 tried/hit/miss（硬规则→消歧→P0 守门→LLM→关键词→兜底），
+		// 控制台渲染为决策树；被抢跑分支（LLM 胜出但词表也会命中）是路由复盘的关键证据。
 		if len(dec.Trace) > 0 {
-			dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "调度调整 → " + TargetWebSearch,
-				Hit: true, Winner: true, Detail: "概念类且已配置检索后端，改派 websearch 调研"})
+			payload["trace"] = dec.Trace
 		}
-	}
-	// 决策树留痕：路由决策链每层的 tried/hit/miss（硬规则→消歧→P0 守门→LLM→关键词→兜底），
-	// 控制台渲染为决策树；被抢跑分支（LLM 胜出但词表也会命中）是路由复盘的关键证据。
-	if len(dec.Trace) > 0 {
-		payload["trace"] = dec.Trace
-	}
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
 
+		// 症状标准化注入（输入标准化层）：归一结果作为补充段随 flowInput 全链下发
+		//（扇出指令/包链模板/直派/专家 prompt 同源消费这段字符串）；原始输入保持原文。
+		// 反问轮无编排，不注入。
+		if dec.Action != "clarify" {
+			if reg := s.d().Reg; reg != nil {
+				if note := standardNote(reg.Routing(), dec.Slots); note != "" {
+					flowInput += "\n\n" + note
+				}
+			}
+		}
+
+	}
 	var final *protocol.Report
 	switch {
 	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发；关键词挂起到会话供下一轮确定性衔接
+		metrics.ObserveIntentClarify("asked")
 		if dec.Clarify != "" {
 			if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, dec.Clarify); err != nil {
 				s.logf("session=%s 记录澄清挂起态失败: %v", sess.SessionID, err)
@@ -317,6 +436,8 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			Summary:    "意图消歧：需澄清后继续",
 			Scope:      "in",
 		}
+	case dec.Target == TargetHealthcheck:
+		final, err = s.healthcheckFlow(ctx, sess, flowInput)
 	case dec.Target == TargetFault:
 		final, err = s.faultChain(ctx, sess, flowInput, dec.WantPlan)
 	case dec.Target == TargetPatrol:
@@ -383,6 +504,12 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 				map[string]any{"status": "cancelled", "error": err.Error()})
 			return "cancelled", ctx.Err()
+		case errors.Is(context.Cause(ctx), ErrSessionDeadline):
+			// 会话级超时：timed_out 终态。必须先于「ctx.Err() != nil（进程停机）」分支——
+			// 停机语义是不落终态留给恢复循环，而超时恰恰要落终态强制收敛。
+			dctx, dcancel := detachedCtx()
+			defer dcancel()
+			return s.finalizeTimedOut(dctx, db, sess, nil)
 		case ctx.Err() != nil:
 			// 进程停机：不落终态、不写"失败"报告——running/waiting_approval 留给
 			// RecoverInterrupted / RecoverApproved 按恢复语义收敛（恢复循环以事件静默判死）。
@@ -393,23 +520,45 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 		return "failed", err
 	}
-	// 成功但已接管：流程产出作废为环节摘要（接管消息才是下一轮主语），回 created 续跑。
+	// ===== 成功收尾段 =====
+	// 接管/取消信号可能在上文检查之后、写库之前落地（窗口含多次 DB RTT）：收尾写统一
+	// 走 detached ctx——编排 ctx 已取消时 GORM 直接中止查询，静默 0 行会让 DB 滞留
+	// running 而下文事件谎报 succeeded（10 分钟后恢复循环再改判 failed，接管文本丢失）。
+	// 终局以「受影响行数 + Cause 复查」裁决。
+	dctx, dcancel := detachedCtx()
+	defer dcancel()
+	// 接管收尾优先于排队续跑：ErrSteered 已命中时接管消息才是下一轮主语（环节摘要作
+	// 本轮报告、事件 cancelled+steered+continued），不得走下方排队续跑分支。
 	if context.Cause(ctx) == ErrSteered {
-		dctx, dcancel := detachedCtx()
-		defer dcancel()
-		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, steeredReport(dctx, db, sess.SessionID))
+		return s.finalizeSteered(dctx, db, sess)
+	}
+	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
+	// 会话级超时先于排队续跑判定：降级路径（LLM/工具失败吃掉 ctx 错误产出降级占位报告）
+	// 会把超时伪装成「成功」，这里在续跑/终态写之前复查 Cause——超时不自动续跑、不落
+	// succeeded，统一走 timed_out 收敛（流程产物保留在报告中，结果存疑显性化）。
+	if errors.Is(context.Cause(ctx), ErrSessionDeadline) {
+		return s.finalizeTimedOut(dctx, db, sess, final)
+	}
+	// 编排期间有新注入（QueueSessionInput 排队）：本轮报告落库后不落终态，回到 created
+	// 让 dispatcher 认领续跑下一轮（历史经 dialogueHistory 进入下一轮 LLM 面）。
+	// 仅成功路径自动续跑——失败路径落 failed 让用户显式补充后重试，避免坏场景无限重跑。
+	// 接管注入若恰在本读取之前落地（接管不迁移状态，只覆写 pending_input + 取消编排
+	// ctx），同样在此命中——自然降级为「排队续跑」，与 InjectInput degraded 语义一致。
+	if s.queuedInput(dctx, sess.SessionID) != "" {
 		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "created"); ok {
 			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-				map[string]any{"status": "cancelled", "steered": true, "continued": true})
+				map[string]any{"status": "succeeded", "continued": true})
 			return "created", nil
 		}
-		return "", nil
+	}
+	// queuedInput 未命中但接管信号恰在读取之后落地（排队已清、文本已覆写 pending）：
+	// 终态写前复查一次，接管收尾优先于成功收尾。
+	if context.Cause(ctx) == ErrSteered {
+		return s.finalizeSteered(dctx, db, sess)
 	}
 	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
 	// 语义上已取消，不写成功报告/成功事件（降级内容会覆盖取消报告，succeeded 事件误导审计）。
 	if context.Cause(ctx) == ErrUserCancelled {
-		dctx, dcancel := detachedCtx()
-		defer dcancel()
 		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
 		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
 			"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
@@ -417,18 +566,30 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			map[string]any{"status": "cancelled"})
 		return "cancelled", nil
 	}
-	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, protocol.Render(final))
-	// 编排期间有新注入（QueueSessionInput 排队）：本轮报告落库后不落终态，回到 created
-	// 让 dispatcher 认领续跑下一轮（历史经 dialogueHistory 进入下一轮 LLM 面）。
-	// 仅成功路径自动续跑——失败路径落 failed 让用户显式补充后重试，避免坏场景无限重跑。
-	if s.queuedInput(ctx, sess.SessionID) != "" {
-		if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "created"); ok {
+	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
+	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "succeeded")
+	if ferr != nil {
+		s.logf("error", "成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+	}
+	if !ok {
+		// 0 行：收尾窗口内状态被他路收敛（用户取消 API 先行迁移 / cluster 他副本认领）——
+		// 按库内现终态补发事件，不谎报 succeeded。
+		if got, gerr := repo.GetSession(dctx, db, sess.SessionID); gerr == nil {
+			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+				map[string]any{"status": got.Status, "raced": true})
+			return got.Status, nil
+		}
+		return "", fmt.Errorf("收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
+	}
+	// succeeded 已落库，接管信号仍可能恰在终态写与本检查之间落地（接管文本已挂
+	// pending_input 而排队判定未命中）：迁移回 created 续跑，避免「成功 + 待消费注入」僵尸。
+	if context.Cause(ctx) == ErrSteered {
+		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "succeeded", "created"); ok {
 			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-				map[string]any{"status": "succeeded", "continued": true})
+				map[string]any{"status": "cancelled", "steered": true, "continued": true})
 			return "created", nil
 		}
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "succeeded")
 	finished := map[string]any{"status": "succeeded"}
 	// 处置验证未通过：链路完成但结果存疑——终态事件带 needs_review 供前端/下游标"待人工复核"。
 	if final.Domain == "验证" && final.Confidence == protocol.ConfidenceLow {
@@ -437,7 +598,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 环节失败但链路降级走完（bottom gate 占位续行）：会话终态仍 succeeded，但结果由
 	// 降级内容拼合——同样置 needs_review 显性化（host 交互审查附带发现「step failed
 	// 会话仍标 succeeded」的收口；终态语义不引入新状态，只加复核标志）。
-	if steps, serr := repo.ListStepsBySession(ctx, db, sess.SessionID); serr == nil {
+	if steps, serr := repo.ListStepsBySession(dctx, db, sess.SessionID); serr == nil {
 		for _, st := range steps {
 			if st.Status == string(statemachine.StatusFailed) {
 				finished["needs_review"] = true
@@ -447,6 +608,47 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return "succeeded", nil
+}
+
+// finalizeSteered 接管收尾：流程产出作废为环节摘要（接管消息才是下一轮主语），迁移回
+// created 续跑（与自动续跑同一管线）。供 ErrSteered 错误路径与成功收尾段复用。
+func (s *Scheduler) finalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error) {
+	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, steeredReport(ctx, db, sess.SessionID))
+	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "created"); ok {
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+			map[string]any{"status": "cancelled", "steered": true, "continued": true})
+		return "created", nil
+	}
+	// 迁移零行 = 他路已接手：不再写任何东西。
+	return "", nil
+}
+
+// finalizeTimedOut 会话级超时收敛：timed_out 终态 + 超时说明报告。final 非空时保留
+// 超时前已完成的降级产物（结果存疑显性化）；终态事件带 timed_out 供 FR-12/自动化链路
+// 消费（notifier/automation_svc 既有分支直接复用）。等待审批亦计入时限——审批单自身
+// 交给 SweepExpired 按既有 TTL 收敛。detached ctx 由调用方提供（收尾写不得依赖已死的
+// 编排 ctx）。0 行 = 收尾窗口内被他路收敛（取消 API/恢复循环），按库内现终态补发事件。
+func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *model.Session, final *protocol.Report) (string, error) {
+	report := "## 会话已超时\n\n会话超过会话级时限（scheduler.session_timeout），引擎强制收敛为 timed_out。可注入新输入重新触发。"
+	if final != nil {
+		report = protocol.Render(final) + "\n\n---\n\n> 会话超过会话级时限被强制收敛：以上为超时前已完成的环节产物，结果存疑，请人工复核。"
+	}
+	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, report)
+	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "timed_out")
+	if ferr != nil {
+		s.logf("error", "超时收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+	}
+	if !ok {
+		if got, gerr := repo.GetSession(ctx, db, sess.SessionID); gerr == nil {
+			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+				map[string]any{"status": got.Status, "raced": true})
+			return got.Status, nil
+		}
+		return "", fmt.Errorf("超时收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
+	}
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+		map[string]any{"status": "timed_out", "error": ErrSessionDeadline.Error()})
+	return "timed_out", nil
 }
 
 // classifyFor 会话感知分类：绑定专家的会话走粘性路径（硬规则→P0→粘性判定→出域全量链，

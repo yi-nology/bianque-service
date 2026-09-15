@@ -11,6 +11,7 @@ dispatch_allow:
 - specialists/io-analysis
 - specialists/network-analysis
 - platform/knowledge-base
+- workflow/verdict-judge
 route_priority: P1
 route_keywords:
 - 巡检

@@ -26,6 +26,7 @@ type Deps struct {
 	Credentials *service.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
 	Automations *service.AutomationSvc // 定时自动化（spec 2026-09-11-automation）
 	Overview    *service.OverviewSvc   // 平台总览聚合（控制台仪表盘）
+	Alerts      *service.AlertSvc      // 告警 webhook 接入（A2 告警驱动面）
 	Bus         *eventbus.Bus
 	Log         logx.Logger
 }

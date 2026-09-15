@@ -17,6 +17,12 @@ func (r *Report) Validate() ([]string, error) {
 	} else if !confidenceAll[r.Confidence] {
 		critical = append(critical, fmt.Sprintf("confidence 不在白名单: %q", r.Confidence))
 	}
+	// —— verdicts.stance 白名单兜底（宽容解码只挡条目畸形；直构/手工构造报告在此拦截） ——
+	for _, v := range r.Verdicts {
+		if !stanceAll[v.Stance] {
+			critical = append(critical, fmt.Sprintf("verdicts.stance 非法: %q（agent=%s）", v.Stance, v.Agent))
+		}
+	}
 	if r.Decision != "" && !decisionAll[r.Decision] {
 		critical = append(critical, fmt.Sprintf("decision 不在白名单: %q", r.Decision))
 	}

@@ -30,6 +30,7 @@ const (
 	EventStepStarted       = "step_started"
 	EventStepFinished      = "step_finished"
 	EventReportValidated   = "report_validated"
+	EventVerdictJudged     = "verdict_judged" // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）
 	EventReportViolation   = "report_violation"
 	EventApprovalRequested = "approval_requested"
 	EventApprovalDecided   = "approval_decided"
@@ -79,6 +80,20 @@ const (
 	EventAutomationTriggered = "automation_triggered"
 	EventAutomationFired     = "automation_fired"     // 排期拍到点实跑（与 TriggerNow 的 manual 区分）
 	EventAutomationSuggested = "automation_suggested" // FR-11：巡检成功后建议定时化（进会话时间线，前端渲染建议卡）
+
+	// 操作审计门事件（spec 2026-09-14-policy-modes-audit-gate-design）：方案提审裁决与
+	// 工具调用面逐次审计留痕——verdict/decider/rule_id 随 payload，审计可答「谁裁的、依据什么」。
+	EventOperationAudited = "operation_audited"
+
+	// 告警驱动面事件（spec 2026-09-14-aiops-uplift-design §2）：外部告警接入即留痕
+	// （fingerprint/severity/deduped/merged 随 payload），会话时间线渲染「来源告警」卡。
+	EventAlertReceived = "alert_received"
+
+	// 工具身份守卫事件（spec 2026-09-15-tool-identity-otel-guard-design P4）：
+	// violation 为热路径守卫实锤（requested/resolved/checksum/violation 随 payload）；
+	// pairing_leak 为被动 watcher 配对不变量告警（reason=declared_not_executed|duplicate_result）。
+	EventToolIdentityViolation = "tool_identity_violation"
+	EventToolPairingLeak       = "tool_pairing_leak"
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

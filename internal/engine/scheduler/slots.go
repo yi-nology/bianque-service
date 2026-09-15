@@ -10,14 +10,24 @@ import "strings"
 
 // 槽位名（Slots map 的 key）。
 const (
-	SlotPlan   = "plan"   // 方案/处置意图（值 "true"/"false"）
-	SlotAction = "action" // 交互动作（值 "clarify" = 消歧反问；槽位缺席 = 正常路由）
+	SlotPlan     = "plan"             // 方案/处置意图（值 "true"/"false"）
+	SlotAction   = "action"           // 交互动作（值 "clarify" = 消歧反问；槽位缺席 = 正常路由）
+	SlotStandard = "standard_symptom" // 输入标准化（值 "dimension[:refined]"，Evidence=命中词条；输入标准化层）
 )
+
+// withSlot 槽位写入（nil map 惰性初始化）。
+func withSlot(s Slots, name string, v Slot) Slots {
+	if s == nil {
+		s = Slots{}
+	}
+	s[name] = v
+	return s
+}
 
 // Slot 单个槽位的取值与来源（决策树/台账复盘的最小证据单元）。
 type Slot struct {
 	Value    string `json:"value"`
-	Source   string `json:"source"`             // keyword-hard|keyword|llm|disambig（与 Decision.Source 同词表）
+	Source   string `json:"source"`             // rule|clarify|llm（标准槽）｜keyword-hard|keyword|disambig（其余槽，与 Decision.Source 同词表）
 	Evidence string `json:"evidence,omitempty"` // 命中词/来源说明
 }
 

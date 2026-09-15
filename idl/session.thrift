@@ -20,6 +20,7 @@ struct SessionView {
     13: i64 llm_calls             (api.json="llm_calls")
     14: double cost_usd           (api.json="cost_usd")  // 成本估算（conf llm.pricing；未配价=0）
     15: string pinned_expert      (api.json="pinned_expert") // 粘性锚点（绑定专家；空=自动路由）
+    16: string policy_mode        (api.json="policy_mode")   // 执行策略模式 confirm|auto|plan|full（空=confirm）
 }
 
 struct StepView {
@@ -65,6 +66,8 @@ struct CreateSessionReq {
     2: required string input      (api.json="input")
     3: string host                (api.json="host")
     4: string expert_slug         (api.json="expert_slug")  // 显式绑定执行专家；空=自动路由（专家粘性会话）
+    5: optional string policy_mode (api.json="policy_mode") // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
+                                                             // confirm|auto|plan|full；空=conf 缺省档
 }
 
 struct CreateSessionView {

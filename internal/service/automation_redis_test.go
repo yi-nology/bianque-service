@@ -52,7 +52,7 @@ func newRedisFixture(t *testing.T, replicas int) *redisFixture {
 	for i := 0; i < replicas; i++ {
 		svc := NewAutomationSvc(db, nil, nil, nil)
 		svcID := i
-		svc.sessionCreator = func(_ context.Context, _, _, _, _ string) (*model.Session, error) {
+		svc.sessionCreator = func(_ context.Context, _, _, _, _, _, _ string) (*model.Session, error) {
 			f.firedMu.Lock()
 			f.sessions++
 			n := f.sessions

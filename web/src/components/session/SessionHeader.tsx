@@ -110,6 +110,13 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Tag>
             </Tooltip>
           )}
+          {session.policy_mode && session.policy_mode !== 'confirm' && (
+            <Tooltip title="执行策略模式（创建时定死，运行中不可变更）：决定执行类方案由系统代批还是人工审批；灾难命令与 L4 双确认任何模式不豁免">
+              <Tag color={session.policy_mode === 'auto' ? 'gold' : session.policy_mode === 'plan' ? 'purple' : 'red'} style={{ cursor: 'default' }}>
+                {session.policy_mode === 'auto' ? '自动执行' : session.policy_mode === 'plan' ? '计划模式' : '完全访问'}
+              </Tag>
+            </Tooltip>
+          )}
           <TokenBar session={session} />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>

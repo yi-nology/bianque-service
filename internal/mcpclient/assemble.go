@@ -66,7 +66,7 @@ func timeoutOr(d conf.Duration, def time.Duration) time.Duration {
 	return def
 }
 
-// shellQuote 单引号包裹 + 内嵌单引号转义（'\''），用于 CWD 等单个字符串的 sh 转义。
+// shellQuote 单引号包裹 + 内嵌单引号转义（'\”），用于 CWD 等单个字符串的 sh 转义。
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

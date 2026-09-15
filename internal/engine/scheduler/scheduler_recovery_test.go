@@ -99,8 +99,10 @@ func TestRecoverApprovedResumesExecution(t *testing.T) {
 	for _, s := range steps {
 		kind[s.AgentSlug] = s.Status
 	}
-	if kind["workflow/heal-execute"] != "succeeded" || kind["compliance/post-verify"] != "succeeded" {
-		t.Fatalf("执行/验证环节应成功: %v", kind)
+	if kind["workflow/heal-execute"] != "succeeded" || kind["compliance/post-verify"] != "failed" {
+		// 测试环境无 MCP 池 → 降级 dry-run：验证环节刻意落 failed（未真实执行=未验证，
+		// Low 置信接 needs_review 链），执行环节本身成功。
+		t.Fatalf("执行应成功、验证应 failed（dry-run 未真实执行）: %v", kind)
 	}
 	var evCount int64
 	f.db.Model(&model.Event{}).Where("session_id = ? AND type = ?", a.SessionID, "approval_decided").Count(&evCount)
@@ -123,6 +125,48 @@ func TestRecoverApprovedSkipsConsumed(t *testing.T) {
 	}
 	if sess.Status != "waiting_approval" {
 		t.Fatalf("token 已核销的会话不应自动重跑: %s", sess.Status)
+	}
+}
+
+// 恢复边界：plan 模式批准后进程中断的窗口（批准已落库、状态未切换）——恢复路径必须
+// 与活流程同语义：方案获批不执行（spec 2026-09-14-policy-modes-audit-gate §6）。回归：
+// 恢复路径曾直接重入 executeAndVerify，「只出计划」承诺被一次重启击穿。
+func TestRecoverApprovedPlanModeSkipsExecution(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	a := recoveryFixture(t, f, false)
+	if err := f.db.Model(&model.Session{}).Where("session_id = ?", a.SessionID).
+		Update("policy_mode", "plan").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.sched.RecoverApproved(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var sess model.Session
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := f.db.Where("session_id = ?", a.SessionID).First(&sess).Error; err != nil {
+			t.Fatal(err)
+		}
+		if sess.Status == "succeeded" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sess.Status != "succeeded" {
+		t.Fatalf("plan 模式恢复应照常收尾 succeeded: %s", sess.Status)
+	}
+	steps, err := repo.ListStepsBySession(context.Background(), f.db, a.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		if s.AgentSlug == "workflow/heal-execute" {
+			t.Fatalf("plan 模式恢复不得执行: 发现 heal-execute 环节（%s）", s.Status)
+		}
+	}
+	if !strings.Contains(sess.FinalReport, "【计划模式】") {
+		t.Fatalf("终报应标注获批未执行: %q", sess.FinalReport)
 	}
 }
 

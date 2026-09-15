@@ -3,6 +3,43 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-15 · 批次十八：可靠性收口（会话封顶/锚点 CAS/通知兜底/熔断/审批分离）
+
+背景：架构全库走读（docs/ARCHITECTURE.md）+ 四次审计遗留台账逐项收口。五批次未提交工作
+（输入标准化/政策门/结论合议/身份守卫+OTel/A1-A4 对标改进/四批审计修复）同日合流入库。
+
+### Added
+- **会话级墙钟上限**：`scheduler.session_timeout`（默认关，样例配 4h）——各层超时有界但不
+  封顶（最坏=环节数×15m），到点以 `timed_out` 终态强制收敛（`WithTimeoutCause` 携带专属
+  原因，与用户取消/进程停机三分收尾；FR-12 既有 timed_out 分支直接消费）；超时优先于
+  排队续跑判定。
+- **自动化锚点条件推进（CAS）**：`AdvanceAutomationNext`/`CompleteAutomationIfAnchor`
+  事务内锁定 + Unix 秒瞬时相等校验——HandleFire 锚点校验与续约落库之间的 check-then-act
+  窗口（规则恰被改期）一次闭合，旧拍在谓词处死亡不再覆盖新锚点形成双链；`ErrAnchorDrifted`
+  降级为 warn（扫描兜底对新锚点照常）。
+- **FR-11/12 通知扫描兜底**：实时 watcher 建在有损总线（progress.Bus 丢帧是声明语义），
+  失败/needs_review 通知静默丢失——`SweepUnnotifiedOutcomes` 每分钟扫「已终态但未标记」
+  会话补推补建议，幂等锚点 `bq_session.outcome_notified_at`（推送后标记：宁重推不漏推）。
+- **LLM 主模型熔断**：`internal/llm.BreakerModel`（agentkit/breaker 状态机，BaseChatModel
+  双形态装饰器）包在 FailoverModel 主模型位——连续 trip 次失败开熔断，冷却期主模型秒败
+  直接切备，故障期不再每环节先吃满一次主模型超时；`llm.breaker` 配置（缺省开），
+  `bianque_llm_breaker_opens_total` 指标；WithTools 派生实例共享熔断状态；调用方 ctx
+  取消不计入连续失败。
+- **审批人≠提审人可选分离**：`approval.require_separate_approver`（默认关）——提审人
+  （Session.Creator：operator JWT sub / automation:<id> / alerts:webhook）顺流
+  Approval.CreatedBy，开启后 approve 决策人不得与提审人相同（reject 恒允许；DecideSystem
+  代批不受影响；鉴权关闭期无身份不生效）。
+- **A6 发布后健康验证接线**：entry=healthcheck 自动化门禁（校验矩阵已含，报错文案补齐
+  合法值提示）+ 门禁/触发参数测试；示例模板 docs/examples/automation-post-release-healthcheck.md。
+- **架构走读文档**：docs/ARCHITECTURE.md（分层/调用链/设计不变式/张力点）。
+
+### Fixed
+- gofmt 对齐 4 文件（runner.go/helpers.go/scheduler_identity_test.go/main.go）。
+
+### 验证
+- 全量单测绿（含新增：会话超时×2、锚点 CAS×3、通知兜底×2、审批分离×1、熔断×3、
+  A6 门禁×2）；mock e2e 见 bianque-pending.md 记录。
+
 ## [Phase③] - 2026-09-13 · 批次十六：通用能力沉淀 agentkit v0.9.4
 
 背景：例行「沉淀」盘点——扫描 internal/ 全量找领域无关通用件，对照 agentkit 已有能力面（25 包）确定四个下沉项。agentkit 侧已提交打标 **v0.9.4 并推送**（3f9ad15：llm.FailoverModel / agentrun 副作用守卫 / router 词表内核 / logredact 增强，含全量测试与 FRAMEWORK/README/CHANGELOG 文档）；本条目为 bianque 消费侧。

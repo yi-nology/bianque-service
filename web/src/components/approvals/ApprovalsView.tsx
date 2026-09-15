@@ -186,7 +186,15 @@ export function ApprovalsView() {
             render: (_, r) =>
               r.decided_by ? (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {r.decided_by}
+                  {r.decided_by === 'system_policy' ? (
+                    <Tooltip title="操作审计门策略代批（auto/full 模式矩阵放行）：审批单/凭据与人工决策同一语义">
+                      <Tag color="blue" style={{ marginRight: 4 }}>
+                        系统代批
+                      </Tag>
+                    </Tooltip>
+                  ) : (
+                    r.decided_by
+                  )}
                   {r.decision_note ? ` · ${r.decision_note}` : ''}
                 </Typography.Text>
               ) : (

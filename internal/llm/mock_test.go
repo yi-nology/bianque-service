@@ -61,3 +61,41 @@ func TestMockReasoningVariesPerCall(t *testing.T) {
 		t.Fatal("两次推理的 ReasoningContent 完全相同，思维流回放观感失真")
 	}
 }
+
+// mock 标记嗅探分派：【结论合议】/【专项诊断】前缀分别路由到合议/专项固定回复；
+// 无标记输入必须保持默认回复逐字节不变（全仓 e2e 回归基准）。
+func TestMockMarkerDispatch(t *testing.T) {
+	m := &MockChatModel{}
+	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
+	low := m.render(msgs("【专项诊断】内存维度专项检查：负载高"))
+	if !strings.Contains(low, `"confidence":"low"`) || !strings.Contains(low, "证据不足") {
+		t.Fatalf("专项低置信变体未生效或缺诚实信号措辞: %s", low)
+	}
+	t.Setenv("BQ_MOCK_VERDICT", `{"agent_name":"workflow/verdict-judge","confidence":"low","verdicts":[{"agent":"a","stance":"reject"}]}`)
+	v := m.render(msgs("【结论合议】以下是…"))
+	if !strings.Contains(v, `"stance":"reject"`) {
+		t.Fatalf("BQ_MOCK_VERDICT 覆写未生效: %s", v)
+	}
+	if m.render(msgs("普通诊断输入")) != MockReplyText() {
+		t.Fatal("无标记输入必须保持默认回复逐字节不变")
+	}
+}
+
+func msgs(text string) []*schema.Message {
+	return []*schema.Message{{Role: schema.User, Content: text}}
+}
+
+// 工厂产品必须同样吃到标记嗅探：生产装配（router.go mock 分支）返回的就是
+// NewMockChatModel()，若工厂设了非 nil Reply，render 会短路——分派在 BQ_LLM_MOCK=1
+// 的 e2e 二进制里沦为死代码，Task 12 脚本场景会静默失效。此测试锁死该路径。
+func TestMockFactoryMarkerDispatch(t *testing.T) {
+	m := NewMockChatModel()
+	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
+	low := m.render(msgs("【专项诊断】内存维度专项检查：负载高"))
+	if !strings.Contains(low, `"confidence":"low"`) || !strings.Contains(low, "证据不足") {
+		t.Fatalf("工厂产品的专项低置信变体未生效: %s", low)
+	}
+	if m.render(msgs("普通诊断输入")) != MockReplyText() {
+		t.Fatal("工厂产品对无标记输入必须保持默认回复逐字节不变")
+	}
+}

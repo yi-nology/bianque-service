@@ -15,10 +15,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	clarifykit "git.enjoye.top/enjoydream/agentkit/clarify"
 	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
 	"github.com/cloudwego/eino/components/model"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )
 
 // minLLMConfidence LLM 分类置信度门槛（由 agentkit Classify 自守：未达门槛返回错误）。
@@ -26,7 +28,10 @@ const minLLMConfidence = 0.6
 
 // 路由目标（Phase① 拓扑内存在的节点；其余目标由路由表驱动、调度器通用直派）。
 const (
-	TargetPatrol            = "workflow/system-patrol"
+	TargetPatrol = "workflow/system-patrol"
+	// TargetHealthcheck A6 健康检查入口（entry=healthcheck 专用目标）：不是注册 agent，
+	// 是 healthcheckFlow 的分派哨兵值——确定性检查器管道，不经路由与 LLM。
+	TargetHealthcheck       = "__healthcheck__"
 	TargetSecurity          = "specialists/security-assistant"
 	TargetFault             = "workflow/fault-diagnosis"
 	TargetLogAnalysis       = "workflow/log-analysis"
@@ -87,6 +92,18 @@ var routerSlotSpecs = []agentkitrouter.SlotSpec{
 	{Name: SlotPlan, Description: "用户是否要求产出方案/处置/修复/执行变更动作（true/false）；纯咨询、查询现状、解释概念为 false"},
 }
 
+// routerSlots 分类调用的实际槽位集：plan 槽恒在；standard_symptom 槽仅当词表声明了
+// 维度（零词表=不进 prompt，分类行为与存量逐字节一致）。
+func routerSlots(tbl *agents.RoutingTable) []agentkitrouter.SlotSpec {
+	specs := make([]agentkitrouter.SlotSpec, len(routerSlotSpecs))
+	copy(specs, routerSlotSpecs)
+	if dims := tbl.TermDimensions(); len(dims) > 0 {
+		specs = append(specs, agentkitrouter.SlotSpec{Name: SlotStandard,
+			Description: "用户输入症状对应的标准运维维度键（只能从此清单选一，无匹配则省略本槽）：" + strings.Join(dims, "/")})
+	}
+	return specs
+}
+
 // llmTarget LLM 路由名 → 表条目映射（同源生成，Classify 时回查）。
 type llmTarget struct {
 	slug     string
@@ -125,7 +142,7 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	routes, byPath := buildRoutes(r.table, r.enabled())
 	rr, err := agentkitrouter.New(&agentkitrouter.Config{
 		Model: r.chatModel, ModelName: "intent",
-		Routes: routes, MinConfidence: minLLMConfidence, Slots: routerSlotSpecs,
+		Routes: routes, MinConfidence: minLLMConfidence, Slots: routerSlots(r.table),
 	})
 	if err != nil {
 		r.plug.Store(old) // 回滚：旧候选面继续服务
@@ -165,7 +182,7 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 		ModelName:     "intent",
 		Routes:        routes,
 		MinConfidence: minLLMConfidence, // 门槛由 Classify 自守（低置信/未知名返回错误）
-		Slots:         routerSlotSpecs,
+		Slots:         routerSlots(tbl),
 	})
 	if err != nil {
 		return nil, err
@@ -236,21 +253,8 @@ func plugNote(trace *[]TraceNode, slug string) {
 // 本轮原始输入，历史里的「执行」「检查」等词会把追问误判成处置/巡检意图。
 func (r *IntentRouter) Classify(ctx context.Context, input string, history ...string) Decision {
 	lower := strings.ToLower(input)
-	var trace []TraceNode
-	en := r.enabled() // 插拔视图（nil=全启用）
-	wpKw, kwSlots := r.wantPlanScan(lower)
-	if d, ok := r.classifyHard(lower, en, &trace); ok {
-		d.Trace = trace
-		return d
-	}
-	if d, ok := r.classifyDisambigMerged(lower, en, wpKw, kwSlots, &trace); ok {
-		return d
-	}
-	if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
-		d.Trace = trace
-		return d
-	}
-	return r.classifyTail(ctx, input, lower, en, kwSlots, &trace, history...)
+	dec := r.classifyAll(ctx, input, lower, "", history...)
+	return r.attachStandard(dec, lower)
 }
 
 // ClassifyPinned 粘性会话的分类入口（专家粘性会话，spec 2026-09-13-expert-pinned-session §2）：
@@ -263,25 +267,64 @@ func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string,
 		return r.Classify(ctx, input, history...)
 	}
 	lower := strings.ToLower(input)
+	dec := r.classifyAll(ctx, input, lower, pinned, history...)
+	return r.attachStandard(dec, lower)
+}
+
+// classifyAll 全量链与粘性链的合并主体（唯一差异 = 粘性分支的层序：P0 先于消歧）。
+// 归一槽位不在此落——由 attachStandard 在唯一出海口统一装配（词表治本）。
+func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned string, history ...string) Decision {
 	var trace []TraceNode
-	en := r.enabled()
+	en := r.enabled() // 插拔视图（nil=全启用）
 	wpKw, kwSlots := r.wantPlanScan(lower)
 	if d, ok := r.classifyHard(lower, en, &trace); ok {
 		d.Trace = trace
 		return d
 	}
-	if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
-		d.Trace = trace
-		return d
-	}
-	if d, ok := r.classifyPinnedLayer(lower, pinned, en, kwSlots, &trace); ok {
-		d.Trace = trace
-		return d
+	if pinned != "" {
+		if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
+			d.Trace = trace
+			return d
+		}
+		if d, ok := r.classifyPinnedLayer(lower, pinned, en, kwSlots, &trace); ok {
+			d.Trace = trace
+			return d
+		}
 	}
 	if d, ok := r.classifyDisambigMerged(lower, en, wpKw, kwSlots, &trace); ok {
 		return d
 	}
+	if pinned == "" {
+		if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
+			d.Trace = trace
+			return d
+		}
+	}
 	return r.classifyTail(ctx, input, lower, en, kwSlots, &trace, history...)
+}
+
+// attachStandard 归一槽位统一落槽（两个分类入口的唯一出海口）：词表命中覆盖一切
+// （治本，LLM 同名槽位不可推翻）；词表静默时保留 classifyTail 校验过的 LLM 槽。
+func (r *IntentRouter) attachStandard(dec Decision, lower string) Decision {
+	if hit, ok := normalizeTerms(r.table, lower); ok {
+		dec.Slots = withSlot(dec.Slots, SlotStandard, hit)
+		metrics.ObserveTermNormalized("rule")
+		return dec
+	}
+	if s, ok := dec.Slots[SlotStandard]; ok && s.Source == "llm" {
+		metrics.ObserveTermNormalized("llm")
+	}
+	return dec
+}
+
+// stdDims 词表维度全集（LLM 槽位值合法性校验用）。
+func (r *IntentRouter) stdDims() map[string]bool {
+	dims := r.table.TermDimensions()
+	m := make(map[string]bool, len(dims))
+	for _, d := range dims {
+		m[d] = true
+	}
+	return m
 }
 
 // classifyPinnedLayer 粘性直派判定：绑定专家被禁 → 降级全量链（不报错——停用/reload
@@ -471,6 +514,16 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 						}
 					}
 				}
+				// 标准化槽位·LLM 面：值校验（维度须在词表全集、细分拉丁键）后随槽位走；
+				// 词表命中时 attachStandard 覆盖（词表治本）。仲裁翻案分支不带 LLM 槽
+				//（与 plan 槽同语义：词表胜出时丢弃 LLM 面）。
+				if raw, has := dec.Slots[SlotStandard]; has {
+					if s, ok2 := llmStandardSlot(raw, r.stdDims()); ok2 {
+						if _, filled := llmSlots[SlotStandard]; !filled {
+							llmSlots = withSlot(llmSlots, SlotStandard, s)
+						}
+					}
+				}
 				// 分歧仲裁收尾：LLM 胜出但词表也命中了**更高优先级**的目标时，词表胜——
 				// 高优先级词（P1/P2 复合词、方案词）是更强的显式意图信号，LLM 偏向语义相近
 				// 的描述型专家（实弹：负载曲线被 LLM 判进巡检兜底）。同级冲突仍信 LLM
@@ -607,6 +660,24 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		Source: "keyword", Trace: *trace}, true
 }
 
+// HasExplicitRouteWord 输入命中任一已启用条目的 route_keywords（P0 红线词在更早层已接管，
+// 不参与此判定）。供标准化反问做显式指令守卫：用户点名了某工作流/域（如「巡检」）时，
+// 模糊词只是产出对象（「输出负载结论」）而非求助症状，反问会对抗明确指令。
+func (r *IntentRouter) HasExplicitRouteWord(lower string) bool {
+	en := r.enabled()
+	for _, e := range r.table.Entries() {
+		if e.RoutePriority == "P0" || !en(e.Slug) {
+			continue
+		}
+		for _, kw := range e.RouteKeywords {
+			if agents.KeywordHit(lower, kw) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // suppressedHit 词表层被 LLM 抢跑的命中（分歧仲裁与留痕的数据载体）。
 type suppressedHit struct{ kw, slug, prio string }
 
@@ -689,7 +760,7 @@ func (r *IntentRouter) ResolveClarify(keyword, answer string) (slug, priority st
 			}
 			branches = append(branches, DisambigBranch{Context: c.Context, Target: c.Target})
 		}
-		if n, ok := ordinalIndex(lower); ok {
+		if n, ok := clarifykit.OrdinalIndex(lower); ok {
 			if n >= 1 && n <= len(branches) {
 				c := branches[n-1]
 				prio := "-"
@@ -720,30 +791,8 @@ type DisambigBranch struct {
 	Target  string
 }
 
-// ordinalIndex 解析回答里的序数指代（第一个/第1个/第 2 个/1./选项二/选一），返回 1-based
-// 序号。汉字与阿拉伯数字双形态；仅当剥离序数构式后剩余部分为空、整体就是序数指代时
-// 命中（「1个进程在跑」这类普通句子不误伤）。
-func ordinalIndex(lower string) (int, bool) {
-	s := strings.TrimSpace(lower)
-	if s == "" {
-		return 0, false
-	}
-	s = strings.ReplaceAll(s, " ", "")
-	for _, p := range []string{"选项", "选", "第"} {
-		s = strings.TrimPrefix(s, p)
-	}
-	for _, suf := range []string{"个", "选项", "方案", "的", ".", "。", "、"} {
-		s = strings.TrimSuffix(s, suf)
-	}
-	if n := len([]rune(s)); n != 1 {
-		return 0, false
-	}
-	digits := map[rune]int{'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
-		'1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9}
-	r := []rune(s)[0]
-	n, ok := digits[r]
-	return n, ok
-}
+// ordinalIndex 解析回答里的序数指代——已沉淀 agentkit/clarify（v0.9.7，消歧衔接与
+// 标准化反问两处消费者合一），本文件经 clarifykit.OrdinalIndex 调用。
 
 // classifyDisambig 消歧层：命中 keyword 后按 rules 顺序取 context 交集非空者；
 // "*" 兜底；action=clarify 时返回澄清决策。分支经过与命中留痕进 trace。

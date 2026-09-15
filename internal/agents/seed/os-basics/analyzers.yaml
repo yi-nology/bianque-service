@@ -1,0 +1,12 @@
+# A1 确定性巡检：域 slug → sysprobe 检查器组映射（spec 2026-09-14-aiops-uplift-design §1）。
+# 缺失本文件 = 零映射（patrolFlow 回落存量全量路径）；组键合法性由 sysprobe 工具调用时报错兜底。
+# 原则：每个巡检扇出域必须全覆盖（部分映射会造成检查盲区，加载期整体回落）。
+analyzers:
+  - slug: specialists/security-assistant
+    groups: [security]
+  - slug: specialists/memory-analysis
+    groups: [memory]
+  - slug: specialists/io-analysis
+    groups: [disk, diskio]
+  - slug: specialists/network-analysis
+    groups: [net]

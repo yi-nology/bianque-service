@@ -63,18 +63,43 @@ var (
 
 	intentClarify = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intent_clarify_total",
-		Help: "消歧澄清计数（result=asked 反问挂起|resolved 下一轮确定性衔接成功）",
+		Help: "澄清计数（result=asked 消歧反问挂起|resolved 下一轮确定性衔接成功|term_asked 标准化反问挂起|term_resolved 标准化反问消解成功）",
 	}, []string{"result"})
+
+	termNormalized = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_normalized_total",
+		Help: "输入标准化归一计数（source=rule 词表命中|llm 语义面槽位；持续为零=词表覆盖不足）",
+	}, []string{"source"})
 
 	llmFailovers = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_llm_failovers_total",
 		Help: "LLM 主备切换计数（主模型请求失败切备份模型重放：from/to=模型名；持续增长=主模型不健康）",
 	}, []string{"from", "to"})
 
+	llmBreakerOpens = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_llm_breaker_opens_total",
+		Help: "LLM 主模型熔断打开计数（model=模型名；非零=主模型持续故障，failover 已由熔断直切备模型）",
+	}, []string{"model"})
+
 	negationHits = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{
 		Name: "bianque_intent_negation_total",
 		Help: "词表否定守门作废计数（「不要执行」类命中被作废；异常增长=词面误判风险信号）",
 	})
+
+	verdictJudgeTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_verdict_judge_total",
+		Help: "结论合议触发计数",
+	}, []string{"flow", "result"})
+
+	verdictStanceTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_verdict_stance_total",
+		Help: "合议逐份裁决计数",
+	}, []string{"stance"})
+
+	verdictDeltaTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_verdict_confidence_delta_total",
+		Help: "合议校准相对取最低基线的偏移（up/down/same）",
+	}, []string{"delta"})
 )
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
@@ -102,14 +127,25 @@ func ObserveIntentArbitration(from, to string) {
 	intentArbitrations.WithLabelValues(from, to).Inc()
 }
 
-// ObserveIntentClarify 消歧澄清（asked=反问挂起，resolved=下一轮确定性衔接成功）。
+// ObserveIntentClarify 消歧澄清（asked=反问挂起，resolved=下一轮确定性衔接成功；
+// term_asked/term_resolved = 标准化反问的挂起与消解）。
 func ObserveIntentClarify(result string) {
 	intentClarify.WithLabelValues(result).Inc()
+}
+
+// ObserveTermNormalized 输入标准化归一（attachStandard 出口驱动：rule=词表命中，llm=语义面）。
+func ObserveTermNormalized(source string) {
+	termNormalized.WithLabelValues(source).Inc()
 }
 
 // ObserveLLMFailover LLM 主备切换（agentkit/llm.FailoverModel 切换回调驱动）。
 func ObserveLLMFailover(from, to, _ string) {
 	llmFailovers.WithLabelValues(from, to).Inc()
+}
+
+// ObserveLLMBreakerOpen LLM 主模型熔断打开（llm.OnModelBreakerOpen 钩子驱动）。
+func ObserveLLMBreakerOpen(modelName string) {
+	llmBreakerOpens.WithLabelValues(modelName).Inc()
 }
 
 // ObserveNegationHit 词表否定守门作废（agentkit/router.OnNegationHit 钩子驱动）。
@@ -143,3 +179,12 @@ func ObserveLLM(model, stage string, prompt, completion int) {
 		llmTokens.WithLabelValues(stage, "completion").Add(float64(completion))
 	}
 }
+
+// VerdictJudgeInc 结论合议触发计数（result ∈ run|skip_off|skip_gate|skip_error）。
+func VerdictJudgeInc(flow, result string) { verdictJudgeTotal.WithLabelValues(flow, result).Inc() }
+
+// VerdictStanceInc 合议逐份裁决计数（stance=adopt|dispute|reject）。
+func VerdictStanceInc(stance string) { verdictStanceTotal.WithLabelValues(stance).Inc() }
+
+// VerdictDeltaInc 合议校准相对取最低基线的偏移计数（delta=up|down|same）。
+func VerdictDeltaInc(delta string) { verdictDeltaTotal.WithLabelValues(delta).Inc() }

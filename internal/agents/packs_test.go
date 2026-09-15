@@ -179,8 +179,8 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
-	if len(reg.Slugs()) != 20 {
-		t.Fatalf("seed slug 数应为 20（17 领域专家 + 3 平台链/调度器之外的 _shared 补充按实际清点）: %d", len(reg.Slugs()))
+	if len(reg.Slugs()) != 22 {
+		t.Fatalf("seed slug 数应为 22（17 领域专家 + 5 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]）: %d", len(reg.Slugs()))
 	}
 	if _, ok := tbl.BySlug("specialists/security-assistant"); !ok {
 		t.Fatal("security-assistant 未登记路由")
@@ -254,4 +254,40 @@ func TestChainKeywordConflict(t *testing.T) {
 		t.Fatalf("链合成 def 异常: %+v", cd)
 	}
 	_ = warns
+}
+
+// TestAutoGrantVerdictJudge 包链顶装载期自动授予合议派发边（spec 2026-09-15-verdict-judge
+// Task 7）：加边、幂等、warn 留痕三点断言；judge 未注册时静默跳过由 packFS 系测试
+// （无 verdict-judge 装载零警告）间接覆盖。
+func TestAutoGrantVerdictJudge(t *testing.T) {
+	reg, err := NewRegistry([]*AgentDef{
+		{Slug: "pack/demo-chain", Name: "演示链", Layer: "flow", Kind: KindEngine,
+			DispatchAllow: []string{"specialists/memory-analysis"}},
+		{Slug: "specialists/memory-analysis", Name: "记忆分析", Layer: "expert", Kind: KindEngine},
+		{Slug: JudgeWorkflowSlug, Name: "结论合议", Layer: "flow", Kind: KindEngine},
+	}, 4)
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	chains := map[string]*ChainDef{"pack/demo-chain": {Slug: "pack/demo-chain"}}
+	var warns []string
+	autoGrantVerdictJudge(reg, chains, &warns)
+	def, _ := reg.Get("pack/demo-chain")
+	if !slices.Contains(def.DispatchAllow, JudgeWorkflowSlug) {
+		t.Fatalf("链顶应自动获得合议边: %v", def.DispatchAllow)
+	}
+	if len(warns) == 0 {
+		t.Fatal("自动授权必须留 warn 痕")
+	}
+	autoGrantVerdictJudge(reg, chains, &warns) // 幂等：重复装载不得重复加边
+	def, _ = reg.Get("pack/demo-chain")
+	count := 0
+	for _, s := range def.DispatchAllow {
+		if s == JudgeWorkflowSlug {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("重复装载不得重复加边: %d", count)
+	}
 }

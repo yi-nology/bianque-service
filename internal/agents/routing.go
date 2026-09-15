@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	clarify "git.enjoye.top/enjoydream/agentkit/clarify"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
 )
 
@@ -88,6 +89,17 @@ func DefaultHardRules() []HardRule {
 	}}
 }
 
+// TermClarify 标准化反问模板（term_map 条目 vague=true 时必填）：选项即可枚举回答
+// （确定性衔接按序数/包含匹配回填细分维度），fallback 是必带的逃生选项（「不清楚，全面查」）。
+// 已沉淀 agentkit/clarify（v0.9.7），此处别名维持引用稳定。
+type TermClarify = clarify.Options
+
+// TermEntry 口语→标准症状术语映射条目（输入标准化层，spec 2026-09-14-input-standardization §3）。
+// 归一只补充语义不改路由：词表命中产出 standard_symptom 槽位（词表治本，LLM 同名槽位不可推翻）。
+// Word 子串匹配（KeywordHit 含否定守门）；声明序即匹配优先级——specific 词条须声明在泛词之前。
+// 已沉淀 agentkit/clarify（v0.9.7），此处别名维持引用稳定。
+type TermEntry = clarify.Entry
+
 // DisambigContext 消歧上下文规则：context 与用户输入取交集，非空即命中；"*" 为兜底。
 type DisambigContext struct {
 	Context []string `yaml:"context"` // 显式词表；context_from_symptoms 非空时与其派生词合并
@@ -124,6 +136,7 @@ type RoutingTable struct {
 	Disambiguation []DisambigRule `yaml:"disambiguation"`
 	Agents         []*RouteEntry  `yaml:"agents"`
 	HardRules      []HardRule     `yaml:"-"` // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
+	TermMap        []TermEntry    `yaml:"-"` // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
 
 	entries []*RouteEntry
 	bySlug  map[string]*RouteEntry
@@ -148,6 +161,21 @@ func (t *RoutingTable) BySlug(slug string) (*RouteEntry, bool) {
 
 // DisambigRules 返回消歧规则（原序）。
 func (t *RoutingTable) DisambigRules() []DisambigRule { return t.Disambiguation }
+
+// TermDimensions 全部标准维度键（去重、字典序）：LLM standard_symptom 槽位的合法菜单，
+// 由词表数据派生，不另维护一份清单。空词表返回空——调度器据此不加槽位（零行为变化）。
+func (t *RoutingTable) TermDimensions() []string {
+	seen := make(map[string]bool, len(t.TermMap))
+	dims := make([]string, 0, len(t.TermMap))
+	for _, e := range t.TermMap {
+		if !seen[e.Dimension] {
+			seen[e.Dimension] = true
+			dims = append(dims, e.Dimension)
+		}
+	}
+	slices.Sort(dims)
+	return dims
+}
 
 // SymptomsHit 输入（须已小写）命中该 slug 条目的任一 symptoms 词即 true。
 // 巡检域裁剪判据（scheduler patrolFlow 用）：词表仍以 agents.yaml 为唯一事实源，
@@ -342,6 +370,30 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, warns *
 		}
 		if _, ok := allow[hr.Target]; !ok {
 			return nil, fmt.Errorf("路由表校验失败: 硬规则目标 %s 不在调度主节点 allow 边", hr.Target)
+		}
+	}
+
+	// 输入标准化词表校验（term_map）：内在校验（word 唯一/维度键规范/vague⟺clarify 完整）
+	// 已沉淀 agentkit/clarify（v0.9.7），此处委托并保留「路由表校验失败」前缀；宿主拓扑面
+	// 留在本文件——domain 已注册、vague 词条与专家 route_keywords 同词告警不阻塞（该词会被
+	// 反问劫持已能确定性路由的输入，属词面维护失误但可运行；路由优先级不变，反问只发生在
+	// 故障链/方案意图场景）。
+	if err := clarify.Validate(tbl.TermMap); err != nil {
+		return nil, fmt.Errorf("路由表校验失败: %w", err)
+	}
+	for i := range tbl.TermMap {
+		e := &tbl.TermMap[i]
+		if e.Domain != "" {
+			if _, ok := reg.Get(e.Domain); !ok {
+				return nil, fmt.Errorf("路由表校验失败: term_map %q domain 悬空 %s（须为已注册 slug）", e.Word, e.Domain)
+			}
+		}
+		if e.Vague {
+			for _, entry := range tbl.Agents {
+				if slices.Contains(entry.RouteKeywords, e.Word) {
+					*warns = append(*warns, fmt.Sprintf("term_map %q 与专家 %s 的 route_keywords 同词且 vague——该词路由会被标准化反问劫持，建议改词或去 vague", e.Word, entry.Slug))
+				}
+			}
 		}
 	}
 

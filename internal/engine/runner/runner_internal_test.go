@@ -38,7 +38,7 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	}
 	// 禁用其依赖的 server 再过滤。
 	r.WithMCPDisabled(map[string]bool{"ask-ops": true})
-	if _, err := r.toolsFor(context.Background(), def); err != nil {
+	if _, err := r.toolsFor(context.Background(), def, RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(def.Tools); got != before {
@@ -46,7 +46,7 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	}
 	// 解禁后再过滤：授予完整（过滤无叠加效应）。
 	r.WithMCPDisabled(nil)
-	if _, err := r.toolsFor(context.Background(), def); err != nil {
+	if _, err := r.toolsFor(context.Background(), def, RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(def.Tools); got != before {
@@ -59,7 +59,7 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 		go func() {
 			defer func() { done <- struct{}{} }()
 			for j := 0; j < 20; j++ {
-				_, _ = r.toolsFor(context.Background(), def)
+				_, _ = r.toolsFor(context.Background(), def, RunRequest{})
 			}
 		}()
 	}

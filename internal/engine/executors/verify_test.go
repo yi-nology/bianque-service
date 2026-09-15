@@ -76,8 +76,10 @@ func TestVerifyReportDryRun(t *testing.T) {
 		t.Fatalf("dry-run 不应失败: %v", err)
 	}
 	rep := VerifyReport(plan, exec)
-	if !strings.Contains(rep.Summary, "dry-run") || rep.Confidence != protocol.ConfidenceMedium {
-		t.Fatalf("dry-run 应 medium+标注，得到: %s | %s", rep.Summary, rep.Confidence)
+	// 低置信是刻意的：dry-run 未真实执行=未验证——Medium「通过」会让无人值守自动
+	// 化对「批准的修复根本没真执行」完全静默（无 needs_review、FR-12 不推送）。
+	if !strings.Contains(rep.Summary, "未真实执行") || rep.Confidence != protocol.ConfidenceLow {
+		t.Fatalf("dry-run 应 low+未真实执行标注，得到: %s | %s", rep.Summary, rep.Confidence)
 	}
 }
 

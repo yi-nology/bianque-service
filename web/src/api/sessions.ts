@@ -17,9 +17,17 @@ export function createSession(
   host: string,
   entry = 'incident',
   expertSlug?: string,
+  policyMode?: string,
 ): Promise<CreateSessionResult> {
   // expertSlug=显式绑定执行专家（专家粘性会话，出域自动改派）；空省略 = 自动路由。
-  return post(`${BASE}/sessions`, { entry, input, host, expert_slug: expertSlug || undefined });
+  // policyMode=执行策略模式（confirm|auto|plan|full）；空省略 = 服务端缺省档。
+  return post(`${BASE}/sessions`, {
+    entry,
+    input,
+    host,
+    expert_slug: expertSlug || undefined,
+    policy_mode: policyMode || undefined,
+  });
 }
 
 export function getSession(sessionID: string): Promise<SessionDetail> {

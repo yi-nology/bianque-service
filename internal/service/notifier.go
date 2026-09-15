@@ -89,6 +89,18 @@ func (n *Notifier) AutomationFailed(a *model.Automation, reason string) {
 	n.send(md, plain(md))
 }
 
+// IdentityViolationAlert 工具身份守卫违规推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
+// 「声明 A 实得 B」即推群（payload 键与 tool_identity_violation 事件同源）。
+func (n *Notifier) IdentityViolationAlert(sessionID string, payload map[string]any) {
+	if n == nil {
+		return
+	}
+	str := func(k string) string { v, _ := payload[k].(string); return v }
+	md := fmt.Sprintf("**扁鹊工具身份违规**\n> violation：%s ｜ agent：%s\n> 声明加载：%s → 实际返回：%s（checksum %s）\n> 会话：%s\n%s",
+		str("violation"), str("agent"), str("requested"), str("resolved"), str("checksum"), sessionID, n.sessionLink(sessionID))
+	n.send(md, plain(md))
+}
+
 func (n *Notifier) decisionLink(approvalID string) string {
 	if n.baseURL == "" {
 		return ""

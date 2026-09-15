@@ -58,9 +58,22 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 
 	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。
 	// 装饰器语义见 agentkit/llm：主失败且 ctx 存活即切备，钩子经闭包运行时读包级变量。
+	// 熔断（break_model）：连续失败开熔断包在主模型位——冷却期内主模型秒败，failover
+	// 直接切备，故障期不再每环节先吃满一次主模型超时。fallback 未配置时不装配（无备
+	// 可切，fail-fast 只会让抖动更快变成硬失败）。
 	wrapFailover := func(primary einomodel.BaseChatModel, primaryName string) (einomodel.BaseChatModel, error) {
 		if cfg.LLM.FallbackModel == "" || cfg.LLM.FallbackModel == primaryName {
 			return primary, nil
+		}
+		if cfg.LLM.Breaker.Enable == nil || *cfg.LLM.Breaker.Enable {
+			bm := NewBreakerModel(primary, primaryName, cfg.LLM.Breaker.Trip,
+				time.Duration(cfg.LLM.Breaker.Cooldown))
+			bm.OnOpen = func(modelName, lastErr string) {
+				if OnModelBreakerOpen != nil {
+					OnModelBreakerOpen(modelName, lastErr)
+				}
+			}
+			primary = bm
 		}
 		fb, err := build(cfg.LLM.FallbackModel)
 		if err != nil {

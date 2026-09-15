@@ -75,6 +75,11 @@ var snapStore agents.SnapshotStore
 // 被删掉的平台文件）。任何模式都只补缺、绝不覆盖已存在的文件（用户改过的包不被冲掉）。
 // 只读文件系统（容器镜像）落盘失败必须清晰报错，不静默降级为空名册。
 func seedExperts(dir string, force bool, log logx.Logger) error {
+	// 升级路径合并先行（A5/A7 实弹踩坑）：非空目录的补缺会早退，而既有 _shared/agents.yaml
+	// 缺新组枚举会让升级后首次加载校验直接失败（route_group 非法）——每次启动都做合并。
+	if err := mergeRouteGroups(dir, log); err != nil {
+		return err
+	}
 	empty := true
 	if entries, err := os.ReadDir(dir); err == nil {
 		empty = len(entries) == 0
@@ -114,6 +119,67 @@ func seedExperts(dir string, force bool, log logx.Logger) error {
 	if restored > 0 {
 		log.Infof("种子补齐 %d 个文件（read-only FS 部署请挂载可写卷或预置 experts 目录）", restored)
 	}
+	return nil
+}
+
+// mergeRouteGroups 升级路径合并（A5/A7 实弹踩坑）：experts/_shared/agents.yaml 是用户侧
+// 既有文件（补缺永不覆盖），而新版专家 def 的 route_group 枚举可能新增组——不合并则
+// 升级后加载校验直接失败（route_group 非法），平台起不来。对既有文件做**只增不改**的
+// 组清单合并：种子里有而现文件缺的组追加进 route_groups 块尾部，其余字节不动。
+// 无既有文件（首启）= 无需合并，补缺会写入完整种子。
+func mergeRouteGroups(dir string, log logx.Logger) error {
+	target := filepath.Join(dir, "_shared", "agents.yaml")
+	curRaw, err := os.ReadFile(target)
+	if err != nil {
+		return nil
+	}
+	seedRaw, err := fs.ReadFile(agents.SeedFS(), "_shared/agents.yaml")
+	if err != nil {
+		return nil
+	}
+	groups := func(raw string) (blockAt int, items []string) {
+		blockAt = -1
+		lines := strings.Split(raw, "\n")
+		for i, ln := range lines {
+			if strings.TrimSpace(ln) == "route_groups:" {
+				blockAt = i
+				for j := i + 1; j < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[j]), "- "); j++ {
+					items = append(items, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[j]), "- ")))
+				}
+				break
+			}
+		}
+		return blockAt, items
+	}
+	curBlock, curItems := groups(string(curRaw))
+	if curBlock < 0 {
+		return nil // 既有文件无 route_groups 块：无法定位插入点，交由加载校验报错兜底
+	}
+	_, seedItems := groups(string(seedRaw))
+	have := map[string]bool{}
+	for _, g := range curItems {
+		have[g] = true
+	}
+	var missing []string
+	for _, g := range seedItems {
+		if !have[g] {
+			missing = append(missing, g)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	lines := strings.Split(string(curRaw), "\n")
+	insertAt := curBlock + 1 + len(curItems)
+	added := make([]string, 0, len(missing))
+	for _, g := range missing {
+		added = append(added, "- "+g)
+	}
+	out := append(lines[:insertAt], append(added, lines[insertAt:]...)...)
+	if err := os.WriteFile(target, []byte(strings.Join(out, "\n")), 0o644); err != nil {
+		return err
+	}
+	log.Infof("agents.yaml route_groups 合并 +%v（升级路径：既有文件只增不改）", missing)
 	return nil
 }
 
@@ -603,10 +669,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	bianqueconsole.Register(h, webDist())
 	// 健康检查：db 基础项 + 工具面（mcp-tools：command 模式 server 逐个跑本地 selfcheck，
 	// TTL 缓存；url 模式/disabled 跳过）——工具面坏了在 /health 直接显形，不必等首次诊断调用踩雷。
+	// selfcheck:false（第三方 MCP 二进制如 k8sgpt serve --mcp 无 selfcheck 子命令）在此
+	// 预过滤——可用性降级为首次 tools/list 懒探测，不判死 /health。
+	selfcheckCfgs := make(map[string]conf.MCPServer, len(cfg.MCP.Servers))
+	for name, sc := range cfg.MCP.Servers {
+		if sc.DoSelfcheck() {
+			selfcheckCfgs[name] = sc
+		}
+	}
 	healthCheckers := []*health.Checker{health.NamedDBChecker("db", sqlDB)}
-	if len(cfg.MCP.Servers) > 0 {
+	if len(selfcheckCfgs) > 0 {
 		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
-			mcpclient.SelfcheckHealth(cfg.MCP.Servers, time.Minute, time.Now)))
+			mcpclient.SelfcheckHealth(selfcheckCfgs, time.Minute, time.Now)))
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。

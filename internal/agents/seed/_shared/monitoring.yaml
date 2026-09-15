@@ -1,0 +1,31 @@
+slug: platform/monitoring
+name: 监控数据Agent
+layer: support
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 8
+prompt_file: _shared/prompts/monitoring.md
+tools:
+- server: datasources
+  allow:
+  - prom_query
+  - am_alerts
+  - nms_alerts
+dispatch_allow: []
+route_priority: P3
+route_keywords:
+- prometheus
+- 普罗米修斯
+- 监控指标
+- 指标查询
+- 当前负载曲线
+- 告警列表
+route_group: monitoring
+domain:
+- 监控
+- 指标
+symptoms:
+- 监控指标
+- 指标查询
+- 告警数据

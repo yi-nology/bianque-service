@@ -91,6 +91,8 @@ type Registry struct {
 	assets    fs.FS               // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
 	packOf    map[string]string   // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
 	analyzers map[string][]string // slug → 巡检检查器组（包 analyzers.yaml；A1 确定性巡检）
+	// analyzerSource slug → 检查源（A7："k8sgpt"；缺省/未登记=sysprobe）。采集面按源分区。
+	analyzerSource map[string]string
 }
 
 // Routing 返回路由注册表（agents.yaml；LoadFS 启动时已通过校验矩阵）。
@@ -181,6 +183,15 @@ func (r *Registry) PackOf(slug string) string { return r.packOf[slug] }
 // AnalyzerGroups 返回专家 slug 声明的巡检检查器组（包 analyzers.yaml；未声明=nil，
 // 调度器据此回落存量全量巡检路径——A1 确定性巡检，spec 2026-09-14-aiops-uplift-design §1）。
 func (r *Registry) AnalyzerGroups(slug string) []string { return r.analyzers[slug] }
+
+// AnalyzerSource 返回专家 slug 的巡检检查源（A7，2026-09-15-a5-a7-kickoff-decision 决策点 5）：
+// 缺省 sysprobe；"k8sgpt"=该域 findings 由 k8sgpt analyze 采集经映射器转统一 Finding 信封。
+func (r *Registry) AnalyzerSource(slug string) string {
+	if s := r.analyzerSource[slug]; s != "" {
+		return s
+	}
+	return "sysprobe"
+}
 
 // Slugs 返回全部 slug（注册顺序）。
 func (r *Registry) Slugs() []string { return r.order }

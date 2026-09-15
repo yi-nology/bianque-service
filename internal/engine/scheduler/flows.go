@@ -147,7 +147,19 @@ func unwrapMCPText(out string) string {
 // patrolDomains 巡检扇出域清单（patrolFlow / healthcheckFlow 共用；裁剪词表在 agents.yaml）。
 // 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go）——巡检两条路径与健康检查的解释
 // 子步指令同源于此，一处加标记三处生效（合议低置信夹具依赖），不得改动字面。
-func patrolDomains() []fanoutChild {
+// patrolDomains 巡检域清单：平台 4 域固定；装了 k8s-pack（Registry 声明 k8sgpt 检查源，
+// A7 检查源适配器）时追加 K8s 集群域——装包即接入巡检，未装包则清单与存量逐字节一致。
+func (s *Scheduler) patrolDomains() []fanoutChild {
+	domains := s.basePatrolDomains()
+	if s.d().Reg != nil && s.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" {
+		domains = append(domains,
+			fanoutChild{"specialists/k8s-health", "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
+	}
+	return domains
+}
+
+// basePatrolDomains 平台基座 4 域（sysprobe 检查源；healthcheck/patrol 共用基座）。
+func (s *Scheduler) basePatrolDomains() []fanoutChild {
 	return []fanoutChild{
 		{"specialists/security-assistant", "【专项诊断】安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
 		{"specialists/memory-analysis", "【专项诊断】内存维度巡检"},
@@ -170,7 +182,7 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 	patrolID := patrolStep.ID
 	_, _ = repo.TransitionStep(ctx, s.d().DB, patrolID, "created", "running")
 
-	domains := patrolDomains()
+	domains := s.patrolDomains()
 	// 巡检域裁剪：单域问题不值得全身体检（实弹复盘 2026-09-09：LLM 把"负载曲线"判进
 	// 巡检入口，5 域全量 248k tok 换一份相关报告）。词表 = agents.yaml symptoms，无硬编码。
 	trimmed := trimPatrolDomains(s.d().Reg.Routing(), input, domains)
@@ -221,17 +233,23 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 // （域未全声明映射 / sysprobe 不可达 / 输出不可解析——回落是特性不是错误，留痕即可）。
 func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session, patrolID *uint64,
 	domains []fanoutChild, input string) (*protocol.Report, bool) {
+	// 按检查源分区（A7 检查源适配器，决策点 5）：sysprobe 域共用一次 run_analyzers；
+	// k8sgpt 域走 analyze（经 mapK8sgptFindings 映射统一 Finding 信封）。任一源失败
+	// → 整体回落全量路径（回落是特性不是错误，留痕即可）。
 	groupSet := map[string]bool{}
 	groupDomain := map[string]string{}
+	groupSource := map[string]string{}
 	for _, d := range domains {
 		gs := s.d().Reg.AnalyzerGroups(d.slug)
 		if len(gs) == 0 {
 			return nil, false // 有域未声明检查器 → 部分映射会造成检查盲区，整体回落
 		}
+		src := s.d().Reg.AnalyzerSource(d.slug)
 		for _, g := range gs {
 			if !groupSet[g] {
 				groupSet[g] = true
 				groupDomain[g] = d.slug
+				groupSource[g] = src
 			}
 		}
 	}
@@ -251,55 +269,69 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	s.pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": modeDomains,
 			"mode": "analyzer_first", "groups": groups})
-	args, _ := json.Marshal(map[string]any{"host": sess.Host, "groups": groups})
 	req := runner.RunRequest{AgentSlug: "workflow/system-patrol", CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Depth: 1, StepID: *patrolID, Instruction: "确定性巡检采集（分析器面）", Host: sess.Host, PolicyMode: sess.PolicyMode}
-	out, err := s.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
-	if err != nil {
-		s.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
-		return nil, false
-	}
-	out = unwrapMCPText(out)
-	var env struct {
-		Error    string `json:"error"`
-		Run      int    `json:"analyzers_run"`
-		Skipped  int    `json:"-"`
-		Findings []struct {
-			AnalyzerID string `json:"analyzer_id"`
-			Group      string `json:"group"`
-			Severity   int    `json:"severity"`
-			Title      string `json:"title"`
-			Evidence   string `json:"evidence"`
-			Suggestion string `json:"suggestion"`
-		} `json:"findings"`
-		Errors []map[string]string `json:"errors"`
-	}
-	if jerr := json.Unmarshal([]byte(out), &env); jerr != nil || env.Error != "" {
-		s.logf("session=%s 巡检分析器输出不可解析，回落全量路径: err=%v out=%.200s", sess.SessionID, jerr, out)
-		return nil, false
-	}
-	env.Skipped = len(env.Errors)
 
-	// findings 按域归并：只解释涉事域（组键由 sysprobe Finding 自带，映射回声明域）。
-	type finding = struct {
-		AnalyzerID string `json:"analyzer_id"`
-		Group      string `json:"group"`
-		Severity   int    `json:"severity"`
-		Title      string `json:"title"`
-		Evidence   string `json:"evidence"`
-		Suggestion string `json:"suggestion"`
+	findings := []patrolFinding{}
+	analyzersRun, analyzersSkipped := 0, 0
+	sysprobeGroups := make([]string, 0, len(groups))
+	k8sgptGroups := make([]string, 0, len(groups))
+	for _, g := range groups {
+		if groupSource[g] == "k8sgpt" {
+			k8sgptGroups = append(k8sgptGroups, g)
+		} else {
+			sysprobeGroups = append(sysprobeGroups, g)
+		}
 	}
-	byDomain := map[string][]finding{}
-	for _, f := range env.Findings {
+	if len(sysprobeGroups) > 0 {
+		args, _ := json.Marshal(map[string]any{"host": sess.Host, "groups": sysprobeGroups})
+		out, err := s.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
+		if err != nil {
+			s.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
+			return nil, false
+		}
+		out = unwrapMCPText(out)
+		var env struct {
+			Error    string              `json:"error"`
+			Run      int                 `json:"analyzers_run"`
+			Findings []patrolFinding     `json:"findings"`
+			Errors   []map[string]string `json:"errors"`
+		}
+		if jerr := json.Unmarshal([]byte(out), &env); jerr != nil || env.Error != "" {
+			s.logf("session=%s 巡检分析器输出不可解析，回落全量路径: err=%v out=%.200s", sess.SessionID, jerr, out)
+			return nil, false
+		}
+		analyzersRun = env.Run
+		analyzersSkipped = len(env.Errors)
+		findings = append(findings, env.Findings...)
+	}
+	if len(k8sgptGroups) > 0 {
+		out, err := s.d().Runner.InvokeTool(ctx, req, MCPK8sgpt, "analyze", `{"explain":false}`)
+		if err != nil {
+			s.logf("session=%s k8sgpt 检查源不可用，回落全量路径: %v", sess.SessionID, err)
+			return nil, false
+		}
+		fs, ok := mapK8sgptFindings(unwrapMCPText(out), k8sgptGroups)
+		if !ok {
+			s.logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, unwrapMCPText(out))
+			return nil, false
+		}
+		findings = append(findings, fs...)
+		analyzersRun += len(k8sgptGroups) // k8sgpt 一次 analyze 扫全组，按组计数对齐「检查 N 项」口径
+	}
+
+	// findings 按域归并：只解释涉事域（组键由检查源自带，映射回声明域）。
+	byDomain := map[string][]patrolFinding{}
+	for _, f := range findings {
 		if slug, ok := groupDomain[f.Group]; ok {
 			byDomain[slug] = append(byDomain[slug], f)
 		}
 	}
 
 	var results []protocol.Report
-	summaryNote := fmt.Sprintf("（analyzer_first：确定性检查 %d 项", env.Run)
-	if env.Skipped > 0 {
-		summaryNote += fmt.Sprintf("，跳过 %d 项", env.Skipped)
+	summaryNote := fmt.Sprintf("（analyzer_first：确定性检查 %d 项", analyzersRun)
+	if analyzersSkipped > 0 {
+		summaryNote += fmt.Sprintf("，跳过 %d 项", analyzersSkipped)
 	}
 	if len(byDomain) == 0 {
 		summaryNote += "，零 LLM）"
@@ -307,7 +339,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 			AgentName:  "workflow/system-patrol",
 			Domain:     "巡检",
 			Symptom:    "检测对象：" + sess.Host + "。" + input,
-			Conclusion: fmt.Sprintf("确定性检查器 %d 项全部通过，未发现异常", env.Run-env.Skipped),
+			Conclusion: fmt.Sprintf("确定性检查器 %d 项全部通过，未发现异常", analyzersRun-analyzersSkipped),
 			Confidence: protocol.ConfidenceHigh,
 			Summary:    "巡检完成：检查器面零异常" + summaryNote,
 			Scope:      "in",
@@ -315,7 +347,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 		s.finalizePatrolStep(ctx, sess, patrolID, rep)
 		return rep, true
 	}
-	summaryNote += fmt.Sprintf("，%d 条 findings 涉 %d 域）", len(env.Findings), len(byDomain))
+	summaryNote += fmt.Sprintf("，%d 条 findings 涉 %d 域）", len(findings), len(byDomain))
 
 	instrBySlug := map[string]string{}
 	for _, d := range domains {
@@ -374,7 +406,9 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 	topID := top.ID
 	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "created", "running")
 
-	domains := patrolDomains()
+	// healthcheck 是主机检查器语义（A6）：只收 sysprobe 源基座域——k8sgpt 源的集群域
+	// 走 patrol analyzerFirst 适配器（分区采集），不经此处的单次 run_analyzers。
+	domains := s.basePatrolDomains()
 	groupSet := map[string]bool{}
 	groupDomain := map[string]string{}
 	unmapped := 0

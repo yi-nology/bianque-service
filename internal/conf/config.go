@@ -274,7 +274,14 @@ type MCPServer struct {
 	// Headers HTTP 请求头（如 Authorization: Bearer ...），仅 url 模式生效；
 	// 值支持 $VAR / ${VAR} 环境变量展开（空展开=丢弃该头并告警，头值不落日志）。
 	Headers map[string]string `yaml:"headers"`
+	// Selfcheck 是否参与 /health 的 mcp-tools 自检（selfcheck_health 逐 server 跑
+	// `<binary> selfcheck <server>`）。nil=缺省参与；第三方 MCP 二进制（如 k8sgpt
+	// serve --mcp）没有该子命令——置 false 跳过，可用性降级为 tools/list 懒探测。
+	Selfcheck *bool `yaml:"selfcheck"`
 }
+
+// DoSelfcheck 缺省参与自检（三态 nil=是）。
+func (m MCPServer) DoSelfcheck() bool { return m.Selfcheck == nil || *m.Selfcheck }
 
 // IsEnabled 缺省启用。
 func (m MCPServer) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }

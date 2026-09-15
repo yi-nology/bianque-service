@@ -38,8 +38,13 @@ func TestBuiltinTypes(t *testing.T) {
 	if kc.Testable() {
 		t.Fatal("kubeconfig v1 不应 testable")
 	}
-	if len(reg.List()) != 5 { // ssh/kubeconfig/rag/s3/jumpserver 内建
+	if len(reg.List()) != 6 { // ssh/kubeconfig/rag/s3/jumpserver/datasources 内建
 		t.Fatalf("类型数 = %d", len(reg.List()))
+	}
+	if ds, ok := reg.Get("datasources"); !ok {
+		t.Fatal("缺 datasources 类型（A5 监控数据源）")
+	} else if !ds.Testable() {
+		t.Fatal("datasources 应 testable（prometheus http 探针）")
 	}
 	if reg.List()[0].Category() == "" {
 		t.Fatal("category 缺省应归 connection")
@@ -104,7 +109,7 @@ func TestReloadPacks(t *testing.T) {
 			t.Fatalf("类型 %s 应已注册", want)
 		}
 	}
-	if len(reg.List()) != 7 { // 内建 5 + mysql+redis
+	if len(reg.List()) != 8 { // 内建 6（含 datasources[A5]）+ mysql+redis
 		t.Fatalf("类型数 = %d", len(reg.List()))
 	}
 	// 热替换-接管：删掉 pack-a 的 mysql → reload → pack-b 同名按字典序接管（仍存在）

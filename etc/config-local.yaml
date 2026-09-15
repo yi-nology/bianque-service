@@ -42,11 +42,14 @@ mcp:
     #   enabled: false
     #   command: ["/usr/local/bin/k8sgpt", "serve", "--mcp"]
     #   timeout: 2m
-    # 声明式数据源（A5；BQ_DATASOURCES_CONFIG 指向 yaml，未配置=工具报未配置）
-    # datasources:
-    #   enabled: false
-    #   command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "datasources"]
-    #   timeout: 1m
+    #   selfcheck: false        # 第三方二进制无 selfcheck 子命令——/health 跳过 mcp-tools 检查
+    # 声明式数据源（A5）：token 走凭证平面（datasources 类型实例），声明 YAML 由渲染器物化；
+    # 零实例时 BQ_DATASOURCES_CONFIG 指向不存在文件=工具如实报未配置，server 正常起。
+    datasources:
+      enabled: true
+      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "datasources"]
+      timeout: 1m
+      credentials: ["datasources:*"]
     sysprobe:                 # A1 确定性巡检分析器（12 检查器只读；BQ_SYSPROBE_MOCK=1 走固化样例）
       enabled: true
       command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "sysprobe"]

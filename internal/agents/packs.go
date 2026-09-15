@@ -124,7 +124,8 @@ type PackMeta struct {
 	Provides            *PackProvides       `json:"provides,omitempty"`
 	RequiresCredentials []string            `json:"requires_credentials,omitempty"` // 凭证类型前提（警告级）
 	Changelog           string              `json:"changelog,omitempty"`
-	AnalyzerMap         map[string][]string `json:"analyzers,omitempty"` // A1 确定性巡检：域 slug → 检查器组（analyzers.yaml）
+	AnalyzerMap         map[string][]string `json:"analyzers,omitempty"`        // A1 确定性巡检：域 slug → 检查器组（analyzers.yaml）
+	AnalyzerSources     map[string]string   `json:"analyzer_sources,omitempty"` // A7：域 slug → 检查源（缺省 sysprobe；k8sgpt）
 }
 
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建注册表+路由表（fail-fast）。
@@ -219,6 +220,22 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 		entries = append(entries, entry)
 	}
 
+	// A7 检查源适配器授权（注册即授权的对称面）：analyzerFirst 分区采集的解释子步由
+	// 巡检链顶派发——声明 k8sgpt 检查源的域自动获得 workflow/system-patrol → 本域
+	// 权限边。未装包=零新边，存量拓扑逐字节不变。
+	for i := range defs {
+		if defs[i].Slug != "workflow/system-patrol" {
+			continue
+		}
+		for _, m := range metas {
+			for slug := range m.AnalyzerSources {
+				if !slices.Contains(defs[i].DispatchAllow, slug) {
+					defs[i].DispatchAllow = append(defs[i].DispatchAllow, slug)
+				}
+			}
+		}
+	}
+
 	reg, err := NewRegistry(defs, maxDepth)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
@@ -227,9 +244,13 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	reg.packOf = packOf
 	// A1 确定性巡检映射收集：域 slug → 检查器组（各包 analyzers.yaml 经 meta 汇出）。
 	reg.analyzers = make(map[string][]string)
+	reg.analyzerSource = make(map[string]string)
 	for i := range metas {
 		for slug, gs := range metas[i].AnalyzerMap {
 			reg.analyzers[slug] = gs
+		}
+		for slug, src := range metas[i].AnalyzerSources {
+			reg.analyzerSource[slug] = src
 		}
 	}
 
@@ -398,13 +419,17 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	// analyzers.yaml 可选（A1 确定性巡检，spec 2026-09-14-aiops-uplift-design §1）：
 	// 包声明 域 slug → 检查器组映射。缺失=零映射（patrolFlow 回落存量全量路径）；
 	// 存在但解析失败/空壳即报错（fail-fast，拒绝半份映射静默上线）。组键合法性由
-	// sysprobe 工具在调用时报错兜底（平台不耦合工具面组清单）。
+	// 检查源在调用时报错兜底（平台不耦合工具面组清单）。
+	// source 可选（A7）：缺省 sysprobe；k8sgpt=该域 findings 由 k8sgpt analyze 采集
+	//（经检查源适配器映射为统一 Finding 信封，见 scheduler/flows_k8sgpt.go）。
 	packAnalyzerMap := map[string][]string{}
+	packAnalyzerSource := map[string]string{}
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "analyzers.yaml")); err == nil {
 		var doc struct {
 			Analyzers []struct {
 				Slug   string   `yaml:"slug"`
 				Groups []string `yaml:"groups"`
+				Source string   `yaml:"source"`
 			} `yaml:"analyzers"`
 		}
 		if err := yaml.Unmarshal(raw, &doc); err != nil {
@@ -416,6 +441,11 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		for _, e := range doc.Analyzers {
 			if e.Slug == "" {
 				return nil, fmt.Errorf("analyzers.yaml 条目缺 slug")
+			}
+			switch e.Source {
+			case "", "sysprobe", "k8sgpt": // 白名单：新检查源显式扩表
+			default:
+				return nil, fmt.Errorf("analyzers.yaml 条目 %s source 非法: %q（sysprobe|k8sgpt）", e.Slug, e.Source)
 			}
 			if _, dup := packAnalyzerMap[e.Slug]; dup {
 				return nil, fmt.Errorf("analyzers.yaml slug 重复: %s", e.Slug)
@@ -434,6 +464,9 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 				return nil, fmt.Errorf("analyzers.yaml 条目 %s 无有效 groups", e.Slug)
 			}
 			packAnalyzerMap[e.Slug] = gs
+			if e.Source != "" && e.Source != "sysprobe" {
+				packAnalyzerSource[e.Slug] = e.Source
+			}
 		}
 	}
 
@@ -516,6 +549,9 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	}
 	if len(packAnalyzerMap) > 0 {
 		meta.AnalyzerMap = packAnalyzerMap
+	}
+	if len(packAnalyzerSource) > 0 {
+		meta.AnalyzerSources = packAnalyzerSource
 	}
 
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "disambiguation.yaml")); err == nil {

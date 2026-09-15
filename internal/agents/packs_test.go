@@ -179,8 +179,11 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
-	if len(reg.Slugs()) != 22 {
-		t.Fatalf("seed slug 数应为 22（17 领域专家 + 5 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]）: %d", len(reg.Slugs()))
+	if len(reg.Slugs()) != 23 {
+		t.Fatalf("seed slug 数应为 23（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5]）: %d", len(reg.Slugs()))
+	}
+	if _, ok := tbl.BySlug("platform/monitoring"); !ok {
+		t.Fatal("platform/monitoring 未登记路由（A5 监控数据平面）")
 	}
 	if _, ok := tbl.BySlug("specialists/security-assistant"); !ok {
 		t.Fatal("security-assistant 未登记路由")

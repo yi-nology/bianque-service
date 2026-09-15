@@ -1,0 +1,30 @@
+# A7 实弹沙盘配置（k8sgpt 检查源适配器验证；独立端口/数据目录/experts，不碰用户实例）
+mode: standalone
+
+server:
+  host: 127.0.0.1
+  port: 8943
+
+storage:
+  mode: sqlite
+  sqlite:
+    path: data-e2e-8943/bianque.db
+
+mcp:
+  tool_timeout: 2m
+  servers:
+    k8sgpt:
+      enabled: true
+      url: "http://127.0.0.1:18089/mcp"   # k8sgpt sidecar（streamable HTTP MCP）
+      timeout: 2m
+
+patrol:
+  analyzer_first: true
+
+experts:
+  dir: ./experts-a7
+
+llm:
+  base_url: "http://127.0.0.1:9"   # BQ_LLM_MOCK=1 时全链 mock，此值不生效
+  api_key_env: BQ_LLM_API_KEY_A7
+  model: "mock"

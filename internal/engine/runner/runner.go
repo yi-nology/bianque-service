@@ -473,10 +473,12 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	return wrapped.InvokableRun(ctx, argsJSON)
 }
 
-// schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources）。
+// schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources /
+// A7 k8sgpt analyze——explain:false 纯诊断数据，无 AI 调用）。
 var schedulerReadonlyTools = map[string]bool{
 	"run_analyzers": true, "list_analyzers": true,
 	"prom_query": true, "am_alerts": true, "nms_alerts": true,
+	"analyze": true,
 }
 
 func retryQuery(_ string) string {

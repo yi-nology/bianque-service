@@ -154,6 +154,9 @@ func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map
 	if err != nil {
 		return nil, err
 	}
+	// 新实例同步物化（对齐 Update/Delete/SetEnabled 的 restage 纪律）：实例创建时 boot
+	// 首扫已过，不 restage 则引用该类型的 server 直到重启都拿不到注入物（staging 缺文件）。
+	s.restageAll(ctx, operator, "create")
 	s.emit(eventbus.EventCredentialCreated, "info", map[string]any{"name": name, "type": typ, "operator": operator})
 	return s.toRow(ctx, row), nil
 }

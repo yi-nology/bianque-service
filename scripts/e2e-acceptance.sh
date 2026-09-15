@@ -291,7 +291,7 @@ print(len(d['experts']), ','.join(e['slug'] for e in d['experts']))
 
 # P1 名册 + 基座锁
 P1=$(experts_of)
-echo "$P1" | grep -q "^1[89]\|^2[012]" && pass "P1 名册专家数≥19 (${P1})" || fail "P1 名册专家数异常: ${P1}"
+echo "$P1" | grep -q "^1[89]\|^2[0-3]" && pass "P1 名册专家数≥19 (${P1})" || fail "P1 名册专家数异常: ${P1}"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q '"slug":"specialists/security-assistant","name":"安全检测Agent","pack":"os-basics","layer":"expert","kind":"llm","route_priority":"P0"' || true
 LOCKED=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
 import sys,json
@@ -907,8 +907,10 @@ d=json.load(sys.stdin)['data']
 for a in d['automations']:
     if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
 [ "${RC:-0}" -ge 2 ] && pass "A28 到点自动触发（8s 内 ${RC} 拍）" || fail "A28 应≥2拍: $RC"
+# 方向性断言（≥ 而非 ==）：RC 读数与 runs 读数之间隔着实拍窗口，恰好落在窗口内的
+# 在途拍会让两计数短暂错位——行数不少证明「每拍必有 run 行」，静止性由停用段把关。
 RUNS=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$AID" | python3 -c "import sys,json;rs=json.load(sys.stdin)['data']['runs'];print(sum(1 for r in rs if r['status']=='created'))" 2>/dev/null)
-[ "$RUNS" = "$RC" ] && pass "A28 运行历史 created 行数一致" || fail "A28 runs 异常: ${RUNS} vs ${RC}"
+[ "${RUNS:-0}" -ge "${RC:-0}" ] && pass "A28 运行历史行数≥触发数（${RUNS}≥${RC}）" || fail "A28 runs 异常: ${RUNS} vs ${RC}"
 # 停用 → 到点自愈丢弃。断言「停用生效后静止」而非「绝对零新增」：停用 API 落地前的
 # 在途拍是合法行为（锚点校验只挡改期不挡停用窗口），逐字节等值比对会间歇性假失败。
 # 流程：停用 → 等 3s 让在途拍落地 → 读基线 → 静置 8s（≈2.6 拍）→ 比对静止。
@@ -932,12 +934,17 @@ TR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/aut
 # 一次性 run_at：未来 2s → 触发后 completed
 AT=$(python3 -c "import datetime;print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=2)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
 OID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" -d "{\"title\":\"e2e 一次性\",\"trigger_type\":\"run_at\",\"run_at\":\"$AT\",\"entry\":\"query\",\"input\":\"一次性查询\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
-sleep 5
-OS=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
+# 轮询等完结（固定 sleep 在负载下会与「到点→建会话→落账→完结」链路竞态）
+OS=""
+for i in $(seq 1 15); do
+  sleep 1
+  OS=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
 for a in d['automations']:
     if a['id']=='$OID': print(a['status'],a['run_count'])" 2>/dev/null)
+  [ "$OS" = "completed 1" ] && break
+done
 [ "$OS" = "completed 1" ] && pass "A28 一次性触发后完结" || fail "A28 一次性异常: $OS"
 # 删除：规则消失、历史保留可查
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d '{"automation_id":"'$OID'"}' > /dev/null
@@ -1501,6 +1508,89 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session
 # 泄漏回收：SPECIALIST_LOW 是 shell export 继承的夹具（start_bianque 首参仅收单 env），
 # A62 后不再有消费者——不 unset 会泄给未来追加的段落（MOCK_PLAN 泄漏事故同型）。
 unset BQ_MOCK_SPECIALIST_LOW
+
+# ══════ A64-A65：监控数据源平面（A5，spec 2026-09-14-aiops-uplift-design §5 +
+# 2026-09-15-a5-a7-kickoff-decision 决策点 3/4）══════
+say "A64 监控数据源：凭证实例→渲染物化→MCP 工具出数"
+# monitoring 专家夹具：e2e 实例的 experts/ 是既有目录（种子补缺早退），显式落盘新
+# 专家文件并走公开 reload API 注册（route_groups 枚举由 boot 的升级合并自动补齐）。
+cp internal/agents/seed/_shared/monitoring.yaml experts/_shared/monitoring.yaml
+cp internal/agents/seed/_shared/prompts/monitoring.md experts/_shared/prompts/monitoring.md
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' | grep -q '"code":0' \
+  && pass "A64 experts reload（注册 monitoring）" || fail "A64 experts reload 失败"
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'platform/monitoring' \
+  && pass "A64 monitoring 专家已注册" || fail "A64 monitoring 未注册"
+# 假 Prometheus：/api/v1/query 固定 42.5 响应（只读 GET；段末回收）
+python3 - <<'PYEOF' >/dev/null 2>&1 &
+import http.server, json
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"status": "success", "data": {"result": [
+            {"metric": {"__name__": "up"}, "value": [0, "42.5"]}]}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 18940), H).serve_forever()
+PYEOF
+FAKEPROM_PID=$!
+sleep 1
+A64_CREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
+  -d '{"name":"e2e-prom","type":"datasources","fields":{"prometheus_url":"http://127.0.0.1:18940","alertmanager_url":"http://127.0.0.1:18940"}}')
+echo "$A64_CREATE" | grep -q '"code":0' && pass "A64 凭证实例创建" || fail "A64 凭证实例创建失败: $A64_CREATE"
+A64_TEST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-prom"}')
+echo "$A64_TEST" | grep -q '"ok":true' && pass "A64 http 探针连通（假源）" || fail "A64 探针失败: $A64_TEST"
+A64_FILE=$(find "$ROOT/$E2E_DATA/run/credentials" -name "e2e-prom.yaml" 2>/dev/null | head -1)
+if [ -n "$A64_FILE" ] && grep -q "prometheus:" "$A64_FILE" && grep -q "url: http://127.0.0.1:18940" "$A64_FILE"; then
+  pass "A64 声明 YAML 渲染物化"
+else
+  fail "A64 物化文件缺失或内容不符: $A64_FILE"
+fi
+# 渲染物化的声明文件直接喂 datasources server（stdio MCP）——prom_query 打到假源拿 42.5
+A64_MCP=$(python3 - "$A64_FILE" <<'PYEOF'
+import subprocess, json, sys, threading
+cfg = sys.argv[1] if len(sys.argv) > 1 else ""
+p = subprocess.Popen(["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64",
+                      "datasources"],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                     text=True, env={"BQ_DATASOURCES_CONFIG": cfg, "PATH": "/usr/bin:/bin"})
+def send(o):
+    p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}})
+send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+      "params": {"name": "prom_query", "arguments": {"expr": "up"}}})
+seen = []
+def reader():
+    for line in p.stdout:
+        try: o = json.loads(line)
+        except: continue
+        if o.get("id") == 2:
+            seen.append(o.get("result", {}))
+            return
+th = threading.Thread(target=reader, daemon=True); th.start(); th.join(15)
+p.kill()
+print(json.dumps(seen[0]) if seen else "{}")
+PYEOF
+)
+echo "$A64_MCP" | grep -q '42.5' && pass "A64 datasources 工具经 MCP 出数（假源 42.5）" || fail "A64 MCP 工具调用失败: $A64_MCP"
+kill $FAKEPROM_PID 2>/dev/null
+
+say "A65 告警会话绑定 platform/monitoring（enrich 粘性，决策点 3）"
+# 夹具标题避开强域词（内存/CPU/pod 等）：粘性「出域接全量链」是既有特性——带强域
+# 意图的告警会正确转诊断链；enrich 粘性断言用无域词告警验证绑定本身。
+A65_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"alertmanager","fingerprint":"e2e-fp-a65","severity":"warning","title":"自定义指标告警：app_metric_qps 超阈值","labels":{"host":"localhost"},"annotations":{"description":"自定义监控指标越限（enrich 夹具）"},"starts_at":"2026-09-15T12:00:00Z"}')
+A65_SID=$(echo "$A65_RES" | python3 -c "import sys,json;print(json.load(sys.stdin)['data'].get('session_id',''))")
+[ -n "$A65_SID" ] && pass "A65 告警建会话" || fail "A65 建会话失败: $A65_RES"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$A65_SID'")" = "platform/monitoring" ] \
+  && pass "A65 会话粘性绑定 monitoring" || fail "A65 粘性绑定失败"
+[ "$(wait_session "$A65_SID" 60)" = "succeeded" ] && pass "A65 enrich 会话 succeeded" || fail "A65 会话终态"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_sessions WHERE session_id='$A65_SID'" 2>/dev/null
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

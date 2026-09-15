@@ -9,9 +9,10 @@ route_priority: P2
 route_group: kubernetes
 route_keywords: [k8s, kubernetes, pod, 驱逐, 拉不起来, 节点异常]
 symptoms: [pod重启, crashloop, OOMKilled, 节点NotReady, 调度失败]
-dispatch_allow: [ops-scheduler]
+dispatch_allow: []
 tools:
+  # 工具名以 k8sgpt 0.4.39 实测为准（12 工具全集见 README §5）；v1 白名单只放诊断面。
   - server: k8sgpt
-    allow: [analyze, list_analyzers, list_filters]
+    allow: [analyze, cluster-info, get-logs, get-resource, list-events, list-namespaces, list-resources]
 skills:
   - k8s-node-diagnosis

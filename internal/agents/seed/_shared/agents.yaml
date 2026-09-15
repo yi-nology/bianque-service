@@ -10,3 +10,5 @@ route_groups:
 - tooling
 - knowledge
 - status_query
+- monitoring
+- kubernetes

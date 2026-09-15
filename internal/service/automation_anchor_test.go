@@ -95,3 +95,25 @@ func TestScheduleNextCompleteAnchorDrift(t *testing.T) {
 		t.Fatalf("改期后的 run_at 规则不得被旧拍完结: status=%s next=%v", got.Status, got.NextRunAt)
 	}
 }
+
+// run_at 到点完结（happy path）：持有锚点 → 条件完结成功，锚点清空、status=completed。
+func TestScheduleNextRunAtComplete(t *testing.T) {
+	f := newAutoFixture(t)
+	ctx := context.Background()
+	t1 := time.Now().Add(1 * time.Hour).Truncate(time.Second)
+	a := &model.Automation{ID: "auto-runat-ok", Enabled: true, Status: "active",
+		TriggerType: "run_at", OverlapPolicy: "parallel", RunAt: &t1, NextRunAt: &t1}
+	if err := f.db.Create(a).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.scheduleNext(ctx, a, t1, true); err != nil {
+		t.Fatalf("持有锚点的 run_at 完结不应报错: %v", err)
+	}
+	var got model.Automation
+	if err := f.db.First(&got, "id = ?", a.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "completed" || got.NextRunAt != nil {
+		t.Fatalf("应完结: status=%s next=%v", got.Status, got.NextRunAt)
+	}
+}

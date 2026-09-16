@@ -948,3 +948,22 @@ func SessionHasFailedStep(ctx context.Context, db *gorm.DB, sessionID string) (b
 		Where("session_id = ? AND status = ?", sessionID, "failed").Count(&n).Error
 	return n > 0, err
 }
+
+// ListUnnotifiedIdentityViolations 身份守卫违规中尚未推送 IM 的事件（通知扫描兜底数据源）：
+// notified_at IS NULL 即未推送（identity-watch 实时路径推送后落标记；总线丢帧/进程崩溃
+// 窗口内漏推的违规在此补推）。since 界定扫描窗口。用列标记而非 payload LIKE——payload
+// 列在 SQLite/PG 侧分别是 BLOB/bytea，文本匹配不可移植。
+func ListUnnotifiedIdentityViolations(ctx context.Context, db *gorm.DB, since time.Time, limit int) ([]model.Event, error) {
+	var out []model.Event
+	err := db.WithContext(ctx).
+		Where("type = ? AND notified_at IS NULL AND created_at >= ?",
+			"tool_identity_violation", since).
+		Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// MarkEventNotified 事件级推送标记（identity-watch 兜底扫幂等锚点）。
+func MarkEventNotified(ctx context.Context, db *gorm.DB, eventID uint64, at time.Time) error {
+	return db.WithContext(ctx).Model(&model.Event{}).Where("id = ?", eventID).
+		Update("notified_at", at).Error
+}

@@ -45,3 +45,5 @@ knowledge/cases/
 /data-real-8945/
 /experts-real/
 /bin/bianque-real
+/etc/config-cluster-x7.yaml
+/etc/config-cluster-y7.yaml

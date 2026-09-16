@@ -94,6 +94,8 @@ const (
 	// pairing_leak 为被动 watcher 配对不变量告警（reason=declared_not_executed|duplicate_result）。
 	EventToolIdentityViolation = "tool_identity_violation"
 	EventToolPairingLeak       = "tool_pairing_leak"
+	// 身份违规 IM 推送已处理标记（identity-watch 通知扫描兜底的幂等锚点；payload {"ref":<源事件ID>}）。
+	EventIdentityViolationNotified = "identity_violation_notified"
 )
 
 // Bus 进程内事件总线（单实例；cluster 多副本 Phase③ 换 NATS 扇出）。

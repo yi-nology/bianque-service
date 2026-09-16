@@ -730,15 +730,45 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 	// 工具身份违规 IM 推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
 	// 「声明 A 实得 B」即推群；url 未配置时 Notifier.send 内部空操作。
+	// 有损总线兜底（同 FR-11/12 通知兜底模式）：实时推送后落 identity_violation_notified
+	// 标记事件；周期扫描补推「无标记」的违规事件——丢帧/崩溃窗口不静默漏推。
 	identityNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	app.GoBackground("identity-watch", func(ctx context.Context) {
 		ch, stop := bus.Subscribe(ctx)
 		defer stop()
-		for ev := range ch {
-			if ev.Type != eventbus.EventToolIdentityViolation {
-				continue
+		push := func(sessionID string, payload map[string]any, refID uint64) {
+			identityNotifier.IdentityViolationAlert(sessionID, payload)
+			_ = repo.MarkEventNotified(ctx, db, refID, time.Now())
+		}
+		sweep := func() {
+			evs, err := repo.ListUnnotifiedIdentityViolations(ctx, db, time.Now().Add(-24*time.Hour), 20)
+			if err != nil {
+				log.Errorf("身份违规通知扫描失败: %v", err)
+				return
 			}
-			identityNotifier.IdentityViolationAlert(ev.SessionID, ev.Payload)
+			for _, ev := range evs {
+				var payload map[string]any
+				_ = json.Unmarshal(ev.Payload, &payload)
+				push(ev.SessionID, payload, ev.ID)
+			}
+			if len(evs) > 0 {
+				log.Warnf("身份违规通知兜底补推 %d 条（总线丢帧/崩溃窗口）", len(evs))
+			}
+		}
+		sweep()
+		t := time.NewTicker(2 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-ch:
+				if ev.Type == eventbus.EventToolIdentityViolation {
+					push(ev.SessionID, ev.Payload, ev.ID)
+				}
+			case <-t.C:
+				sweep()
+			}
 		}
 	})
 	// 被动配对不变量监视（spec §P3 watchdog）：声明未执行/幽灵结果 → pairing_leak 告警事件

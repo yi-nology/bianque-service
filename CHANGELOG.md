@@ -3,6 +3,45 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-16 · 批次十九：A5 数据源平面 + A7 k8sgpt 检查源适配器（立项即实施）
+
+背景：A5/A7 立项拍板单（`docs/superpowers/specs/2026-09-15-a5-a7-kickoff-decision.md`）决策即开工；
+同日完成真实模式实弹矩阵（真 LLM × 真 MCP 工具 × 真集群）与双副本审批进程级实弹。
+
+### Added
+- **A5 数据源平面**：凭证类型 `datasources`（端点+token 字段化，http 探针 testable）+
+  `datasources-yaml` 渲染器（按非空源组合声明 YAML，token 密文经 staging 物化）+
+  `platform/monitoring` 专家（prom_query/am_alerts/nms_alerts + 监控路由词，
+  route_group: monitoring 新组）+ 告警会话 enrich 粘性绑定（强域词出域接诊断链为既有特性）。
+- **A7 检查源适配器**：analyzers.yaml 增 `source` 字段（sysprobe|k8sgpt 白名单）+
+  `Registry.AnalyzerSource` + patrolAnalyzerFirst 按源分区采集；k8sgpt analyze
+  （explain=false 纯诊断数据）经 `mapK8sgptFindings` 映射统一 Finding 信封
+  （真实 schema 夹具钉死）；检查源域自动获 workflow/system-patrol 派发边
+  （注册即授权对称面，未装包零新边）；装包即接入巡检域清单。
+- **MCPServer.selfcheck 开关**：command 模式第三方二进制可显式跳过 mcp-tools 自检
+  （url 模式天然豁免）；main 装配点预过滤。
+- **k8s-pack 终稿**：k8sgpt 0.4.39 实弹工具名（12 工具）；README 附 sidecar
+  （--mcp-http streamable HTTP）部署 runbook 与端口注意。
+- **真实模式实弹矩阵**：A5 真 LLM 三轮自适应 PromQL → 真 MCP 出数入报；A7 巡检真链
+  （kind 集群 CrashLoopBackOff 实弹，真 LLM 解释精确点名根因 Pod）；身份守卫正路径
+  （真 LLM 调 use_skill，checksum 零违规）；OTLP span 导出（otelcol 22 spans，
+  bq.* 属性完整）；双副本审批进程级（docker PG+Redis 双副本跨实例决策→核销→真执行
+  全 succeeded）；IM 企微卡形状（本地接收器实收 markdown 卡+console 深链）。
+
+### Fixed
+- **seed 升级炸弹**：seedExperts 对既有 experts 目录早退，新专家 route_group 不在旧
+  agents.yaml 枚举 → 升级后加载校验失败起不来——启动时 route_groups 只增不改合并。
+- **凭证 Create 漏 restage**（对齐 Update/Delete/SetEnabled 纪律）：新实例即时物化。
+- **identity-watch 有损面兜底**：违规推送落事件级 notified_at 标记 + 周期扫描补推
+  （payload 列 BLOB/bytea 上 LIKE 不可移植——用列标记，实弹踩坑）。
+- **e2e 稳定性**：A28 停用断言改静止性比对、run_at 完结改轮询、runs 断言改方向性；
+  BQ_MOCK_SPECIALIST_LOW 用后 unset；P1 名册钉值刷新。
+
+### 验证
+- 全量单测 0 失败包；mock e2e **310/310**；vet/gofmt 干净。
+- 双副本实弹：x7:8946 编排建单 → y7:8947 跨副本决策 → x7 核销 → heal-execute/
+  post-verify 全 succeeded（docker PG+Redis，approval.secret 共享 HMAC 跨副本核销实证）。
+
 ## [Phase③] - 2026-09-15 · 批次十八：可靠性收口（会话封顶/锚点 CAS/通知兜底/熔断/审批分离）
 
 背景：架构全库走读（docs/ARCHITECTURE.md）+ 四次审计遗留台账逐项收口。五批次未提交工作

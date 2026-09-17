@@ -45,7 +45,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | P6 专家按需落地（14 域） | 路由表已就位；三步注册见 docs/ROUTING_DESIGN.md |
 | 真双进程跨副本 running 恢复实弹 | 两档阈值已有（本副本 10m/他副本死主 30m）；缺双进程杀主实测记录 |
 | HandleTask 阻塞模型演进 | 每会话 goroutine + AwaitDecision 阻塞；规模上量后改「状态机暂停+事件驱动续跑」 |
-| 专家 prompt 纪律段去重（灵魂段二期） | 批次二十二平台灵魂段已上收身份/纪律；各专家 prompt.md 内重复的「宁低置信不编造/不和稀泥」段待逐包瘦身（experts*/ 均 gitignore，改动不进版本库，需逐包验证） |
+| 专家 prompt 纪律段去重（灵魂段二期） | 批次二十三平台灵魂段已上收身份/纪律；各专家 prompt.md 内重复的「宁低置信不编造/不和稀泥」段待逐包瘦身（experts*/ 均 gitignore，改动不进版本库，需逐包验证） |
 
 ### 已明确不做/暂缓（避免重复评估）
 

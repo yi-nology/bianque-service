@@ -3,7 +3,7 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
-## [Phase③] - 2026-09-18 · 批次二十二：平台灵魂段 + 环境事实速查（借鉴 OpenOcta prompt-zh 灵魂层）
+## [Phase③] - 2026-09-18 · 批次二十三：平台灵魂段 + 环境事实速查（借鉴 OpenOcta prompt-zh 灵魂层）
 
 背景：对标 OpenOcta `src/prompt/prompt-zh` 灵魂层（SOUL/USER/TOOLS）的取舍落地——
 心跳/蜂群/文件式记忆在平台已有更强确定性对应物，不借；借「平台级人格 + 环境速查」两个思想。

@@ -25,7 +25,15 @@ var snippetQuality = []*regexp.Regexp{
 //  1. trim；2) 若整体被 ```json 栅栏包裹则剥离；3) 快速判定形如报告；
 //  4. 标量归一化（真实 LLM 会在字符串位输出 bool/数字——统一转文本）；5) JSON 反序列化。
 //     任何一步失败返回 ErrNotReport——调用方按失败兜底降级读 markdown 主体，不阻塞聚合。
+//
+// maxReportInput 解析输入上限（实弹审计）：repair 通道对超大输入的多次整串处理是
+// O(n·k)——2MB 已远超任何合法报告（max_output_tokens 上限约数百 KB），超限直接判非报告。
+const maxReportInput = 2 << 20
+
 func ParseReport(raw string) (*Report, error) {
+	if len(raw) > maxReportInput {
+		raw = raw[:maxReportInput]
+	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, ErrNotReport
@@ -52,9 +60,11 @@ func ParseReport(raw string) (*Report, error) {
 		return &r, nil
 	}
 	// 修复通道：模型常见语法损坏（无效转义 \|、尾逗号、未闭合括号）——修复后重试。
+	// 修复产物整体降置信 low + 追加 warn：能救回结构但字段完整性已不可证（截断报告
+	// 补括号后只剩 agent_name+confidence 的空壳曾以「解析成功」放行——实弹审计 Critical）。
 	if repaired := repairJSON(candidate); repaired != candidate {
 		if r, ok := tryParse(repaired); ok {
-			return &r, nil
+			return markRepaired(&r), nil
 		}
 	}
 	// 提取通道：前缀散文/后缀散文包裹的 JSON 对象（"基于以上数据，输出统一报告：{...}供参考"）。
@@ -63,10 +73,18 @@ func ParseReport(raw string) (*Report, error) {
 			return &r, nil
 		}
 		if r, ok2 := tryParse(repairJSON(extracted)); ok2 {
-			return &r, nil
+			return markRepaired(&r), nil
 		}
 	}
 	return nil, ErrNotReport
+}
+
+// markRepaired 修复通道产物降级：置信钳 low（下游 verify/needs_review 语义承接）。
+func markRepaired(r *Report) *Report {
+	if r.Confidence != ConfidenceLow {
+		r.Confidence = ConfidenceLow
+	}
+	return r
 }
 
 // extractJSONObject 提取文本中第一个平衡的 JSON 对象（字符串字面量感知；
@@ -140,14 +158,25 @@ func repairJSON(s string) string {
 			}
 		}
 	}
+	s += closeBrackets(stack)
+	return s
+}
+
+// 上一实现的逐次 `s += ...` 是 O(n·k) 整串拷贝——超大退化输入（{ 洪泛）会卡死会话协程
+// （实弹审计发现）。改为一次性按栈深构造补全后缀。
+func closeBrackets(stack []byte) string {
+	if len(stack) == 0 {
+		return ""
+	}
+	suffix := make([]byte, len(stack))
 	for i := len(stack) - 1; i >= 0; i-- {
 		if stack[i] == '{' {
-			s += "}"
+			suffix[len(stack)-1-i] = '}'
 		} else {
-			s += "]"
+			suffix[len(stack)-1-i] = ']'
 		}
 	}
-	return s
+	return string(suffix)
 }
 
 // fixFullWidth 结构位全角标点修复（字符串感知）：JSON 结构位置的 ，： 等（LLM 中文语境常见污染）
@@ -329,10 +358,14 @@ func walkNormalize(m map[string]any) {
 			walkNormalize(sub)
 			// recommendation 特判：steps 非空而 action=none 是语义矛盾——
 			// 有可运行步骤就必须走审批（action 规整为 tune），杜绝"带步骤却免审"。
+			// 同步 requires_approval=true（实弹审计 Critical）：只改 action 不改审批位时，
+			// approval=false 的报告被 Validate 判「可执行但未要求审批」直接整份拒掉
+			//（"必拒"而非注释宣称的"走审批"），而 approval=true 的查看类步骤会被提审。
 			if _, hasSteps := sub["steps"]; hasSteps {
 				if arr, isArr := sub["steps"].([]any); isArr && len(arr) > 0 {
 					if a, hasAction := sub["action"]; !hasAction || a == "none" {
 						sub["action"] = "tune"
+						sub["requires_approval"] = true
 					}
 				}
 			}

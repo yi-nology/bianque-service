@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	routerkit "git.enjoye.top/enjoydream/agentkit/router"
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -310,7 +311,14 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 					annotateRefinedSlot(&dec, entry, refined)
 					// 原决策点由挂起态带回：裸回答（「第一个」「CPU」）分类不出路由词，
 					// 不恢复则反问反而中断了它想补齐的那个决策（故障链/方案意图）。
-					s.restoreTermDecisionPoint(&dec, origTarget, wantPlan)
+					// 仅在分类结果**无真实路由**（self/空）时恢复（实弹审计）：答案自带
+					// 有效路由（「内存泄漏了，帮我检查」→ 巡检/内存域）时不被挂起态劫持，
+					// 只保留槽位回填。
+					if dec.Target == TargetSelf || dec.Target == "" {
+						s.restoreTermDecisionPoint(&dec, origTarget, wantPlan)
+					} else {
+						demoteClarifyWinners(&dec)
+					}
 					pending = termDonePrefix + word // 抑制标记：同词条命中期间不二次反问
 					metrics.ObserveIntentClarify("term_resolved")
 				} else {
@@ -324,11 +332,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			dec = s.classifyFor(ctx, sess, input, history)
 			// 抑制态生命周期：输入仍命中被抑制词条 → 持续抑制（一次性清空会让隔轮
 			// 追问陷入奇偶循环）；不再命中（换话题/表述已具体）→ 解除，恢复正常反问资格。
+			// 用 KeywordHit 判命中（实弹审计）：normalizeTerms 首命中≠被抑制词——
+			// 「磁盘空间不足，负载也高」首命中磁盘会提前解除负载的抑制，隔轮二次反问。
 			pending = ""
-			if reg := s.d().Reg; reg != nil {
-				if hit, ok := normalizeTerms(reg.Routing(), strings.ToLower(input)); ok && hit.Evidence == suppress {
-					pending = termDonePrefix + suppress
-				}
+			if routerkit.KeywordHit(strings.ToLower(input), suppress) {
+				pending = termDonePrefix + suppress
 			}
 		case pending != "":
 			if slug, prio, ok := s.d().Intent.ResolveClarify(pending, input); ok {

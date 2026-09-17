@@ -137,11 +137,65 @@ func standardNote(tbl *agents.RoutingTable, slots Slots) string {
 
 // resolveTermAnswer 标准化反问的回答消解——消解核心（序数指代→选项词包含→逃生兜底
 // 前缀命中）已沉淀 agentkit/clarify（v0.9.7），此处处理 nil 词条/无模板并维持原签名。
+// 否定守门（实弹审计 Critical）：消解核心是纯包含匹配，「不是CPU，是内存」会被声明序
+// 先命中的 CPU 误消解并锁定错误结论——命中选项词前窗内出现否定线索即按被否定排除，
+// 否定语境下的逃生兜底同样不消解；不消解=清挂起交给正常分类（换话题语义）。
 func resolveTermAnswer(e *agents.TermEntry, answer string) (refined string, fallback bool, ok bool) {
 	if e == nil || e.Clarify == nil {
 		return "", false, false
 	}
-	return clarifykit.ResolveAnswer(e.Clarify.Options, e.Clarify.Fallback, answer)
+	refined, fallback, ok = clarifykit.ResolveAnswer(e.Clarify.Options, e.Clarify.Fallback, answer)
+	if !ok {
+		return "", false, false
+	}
+	if fallback {
+		for _, c := range negCues {
+			if strings.Contains(answer, c) {
+				return "", false, false
+			}
+		}
+		return refined, true, true
+	}
+	if optionNegated(refined, answer) {
+		return "", false, false
+	}
+	return refined, false, true
+}
+
+// negCues 反问消解的否定线索（答案中命中选项词的前窗内出现即按被否定排除）。
+var negCues = []string{"不是", "并非", "没有", "排除", "去掉", "别提", "不要"}
+
+// optionNegated 选项词在答案中有出现且**全部出现都被否定**时返回 true（序数指代等
+// 字面未出现=无从判定否定，视为有效候选；「内存，不是 CPU」中 CPU 被否定但内存未否定）。
+func optionNegated(option, answer string) bool {
+	a := strings.ToLower(answer)
+	o := strings.ToLower(option)
+	if o == "" {
+		return false
+	}
+	occurrences := 0
+	for i := 0; i+len(o) <= len(a); i++ {
+		if a[i:i+len(o)] != o {
+			continue
+		}
+		occurrences++
+		lo := i - 12
+		if lo < 0 {
+			lo = 0
+		}
+		prefix := a[lo:i]
+		negated := false
+		for _, c := range negCues {
+			if strings.Contains(prefix, c) {
+				negated = true
+				break
+			}
+		}
+		if !negated {
+			return false // 存在未否定出现：有效候选
+		}
+	}
+	return false // 字面未出现：无从判定否定（序数指代等间接引用）
 }
 
 // standardRefined 取槽位值中的细分段（无冒号 = 空）。
@@ -166,16 +220,22 @@ func annotateRefinedSlot(dec *Decision, e *agents.TermEntry, refined string) {
 }
 
 // maybeTermClarify 标准化反问触发（spec §5 克制条件全满足才问）：词表槽位、非 LLM 面、
-// 未细分、词条声明 vague 且有模板、suppress 未抑制同词、路由走向决策点（故障诊断链或
-// 方案意图）、且无显式工作流指令（路由词在场说明模糊词是产出对象而非求助症状）。命中则把
-// dec 原地改写为 clarify 决策（下一轮 @term: 前缀确定性衔接），返回 true。巡检/查询/概念类
-// 不问——全量扫本身就是答案。挂起态由调用方写 pending_clarify。
+// 未细分、词条声明 vague 且有模板、suppress 未抑制同词（仅抑制同词——一刀切会吞掉同轮
+// 其他 vague 词条的反问资格，与下方持续判定语义不一致，实弹审计发现）、路由走向决策点
+// （故障诊断链或方案意图）、且无显式工作流指令（路由词在场说明模糊词是产出对象而非求助
+// 症状）。命中则把 dec 原地改写为 clarify 决策（下一轮 @term: 前缀确定性衔接），返回
+// true。巡检/查询/概念类不问——全量扫本身就是答案。挂起态由调用方写 pending_clarify。
 func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string) bool {
-	if suppress != "" || dec == nil || dec.Action != "" {
+	if dec == nil || dec.Action != "" {
 		return false
 	}
 	st, ok := dec.Slots[SlotStandard]
 	if !ok || st.Source != "rule" || standardRefined(st.Value) != "" {
+		return false
+	}
+	// 抑制仅作用于同词（实弹审计）：一刀切会让 @done 态那一轮内其他 vague 词条的反问
+	// 资格也被吞掉，与持续判定「未抑制同词」的语义不一致。
+	if suppress == st.Evidence {
 		return false
 	}
 	e, ok := termEntryByWord(s.d().Reg.Routing(), st.Evidence)
@@ -228,6 +288,7 @@ func parseTermAsk(ask string) (word, origTarget, wantPlan string) {
 // 与澄清衔接同闸）。
 func (s *Scheduler) restoreTermDecisionPoint(dec *Decision, origTarget, wantPlan string) {
 	if origTarget != "" && origTarget != TargetSelf && s.d().Plug.Enabled(origTarget) {
+		demoteClarifyWinners(dec) // 单 winner 渲染契约：恢复节点是唯一 winner（实弹审计）
 		dec.Target = origTarget
 		dec.Priority = "P1"
 		dec.Source = "clarify"
@@ -238,5 +299,14 @@ func (s *Scheduler) restoreTermDecisionPoint(dec *Decision, origTarget, wantPlan
 	}
 	if wantPlan == "1" {
 		dec.WantPlan = true
+	}
+}
+
+// demoteClarifyWinners 把 Trace 中既有 winner 节点降级（渲染契约：决策树恰一个 winner；
+// 反问消解轮会先产生分类自身 winner、再由恢复/槽位逻辑追加节点——双 winner 让前端下钻
+// 与「被抢跑分支」统计失真，实弹审计发现）。
+func demoteClarifyWinners(dec *Decision) {
+	for i := range dec.Trace {
+		dec.Trace[i].Winner = false
 	}
 }

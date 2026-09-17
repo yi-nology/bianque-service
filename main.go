@@ -695,8 +695,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 业务指标 + Init 注册的 Go/Process 运行时指标同源暴露；SkipPaths 已对其免日志免鉴权）。
 	hmetrics.InitAndRegister("bianque", h)
 
-	app.AddResource("hertz", func(ctx context.Context) error { return h.Shutdown(ctx) })
+	// 停机顺序即正确性（实弹审计 Critical）：bootstrap 按注册逆序关闭——hertz 必须注册
+	// 在 db **之后**，逆序先关 HTTP 停止接入流量、最后关 DB；反序则 drain 窗口内所有
+	// 在途 API 请求打在已关闭的 DB 上（审批/注入/建会话全部 500）。
 	app.AddResource("db", func(ctx context.Context) error { return sqlDB.Close() })
+	app.AddResource("hertz", func(ctx context.Context) error { return h.Shutdown(ctx) })
 	app.AddResource("mcp-pool", func(ctx context.Context) error {
 		if pool != nil {
 			pool.Close()

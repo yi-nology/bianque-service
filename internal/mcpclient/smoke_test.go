@@ -3,7 +3,7 @@ package mcpclient_test
 // 手工冒烟（依赖本机 bianque-tools Go 二进制，CI 自动跳过）：
 //   go test ./internal/mcpclient/ -run TestAskOpsRealSmoke -v
 // 直接驱动 ask-ops MCP 工具（绕过 LLM），验证真实采集链路。
-// 二进制定位：优先 env KYAIOPS_TOOLS_BIN，缺省探测 make cross 产物路径。
+// 二进制定位：优先 env BIANQUE_TOOLS_BIN，缺省探测 make cross 产物路径。
 
 import (
 	"context"
@@ -24,9 +24,6 @@ func bianqueToolsBin(t *testing.T) string {
 	if bin := os.Getenv("BIANQUE_TOOLS_BIN"); bin != "" {
 		return bin
 	}
-	if bin := os.Getenv("KYAIOPS_TOOLS_BIN"); bin != "" { // 旧名兼容一版
-		return bin
-	}
 	return defaultBianqueToolsBin
 }
 
@@ -38,7 +35,7 @@ func TestAskOpsRealSmoke(t *testing.T) {
 	pool := agentkitmcp.NewPool(agentkitmcp.ServerConfig{
 		Name:    "ask-ops",
 		Command: []string{bin, "ask-ops"},
-		Env:     []string{"KYAIOPS_SSH_USER"},
+		Env:     []string{"AIOPS_SSH_USER"},
 		Timeout: 30 * time.Second,
 	})
 	defer pool.Close()

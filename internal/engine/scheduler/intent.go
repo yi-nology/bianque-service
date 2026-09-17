@@ -17,6 +17,7 @@ import (
 
 	clarifykit "git.enjoye.top/enjoydream/agentkit/clarify"
 	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"github.com/cloudwego/eino/components/model"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -548,7 +549,15 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 			}
 			note("llm", "LLM → "+dec.Route, "路由名未映射，落确定性词表层")
 		} else {
-			note("llm", "LLM 语义面", "分类未过门槛/不可用，落确定性词表层")
+			detail := "分类未过门槛/不可用，落确定性词表层"
+			// 超时/失败可区分（实弹审计）：LLM 挂满 60s 降级与一次普通低置信在决策树上
+			// 曾逐字节相同——超时是最需复盘的分支。
+			if errors.Is(err, context.DeadlineExceeded) {
+				detail = fmt.Sprintf("LLM 分类超时（%s），落确定性词表层", llmClassifyTimeout)
+			} else if err != nil {
+				detail = "LLM 分类失败：" + textutil.TruncEllipsis(err.Error(), 120)
+			}
+			note("llm", "LLM 语义面", detail)
 		}
 	} else {
 		note("llm", "LLM 语义面", "未配置（确定性模式）")

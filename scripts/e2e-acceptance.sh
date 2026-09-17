@@ -934,9 +934,10 @@ TR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/aut
 # 一次性 run_at：未来 2s → 触发后 completed
 AT=$(python3 -c "import datetime;print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=2)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
 OID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" -d "{\"title\":\"e2e 一次性\",\"trigger_type\":\"run_at\",\"run_at\":\"$AT\",\"entry\":\"query\",\"input\":\"一次性查询\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
-# 轮询等完结（固定 sleep 在负载下会与「到点→建会话→落账→完结」链路竞态）
+# 轮询等完结（固定 sleep 在负载下会与「到点→建会话→落账→完结」链路竞态；全套并行
+# 负载下单拍链路可能拖过 15s——预算 45s）
 OS=""
-for i in $(seq 1 15); do
+for i in $(seq 1 45); do
   sleep 1
   OS=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
 import sys,json

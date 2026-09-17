@@ -78,7 +78,7 @@ temperature: 0.1
 max_iterations: 10
 prompt_file: prompt.md             # 包内相对路径；_shared/ 前缀=根相对（跨包引用仅允许 _shared/）
 prompt_includes: [_shared/prompts/platform-matrix.md]
-tools: [{server: kyaiops-tools, allow: []}]   # allow 空=该 MCP server 全部工具
+tools: [{server: bianque-tools, allow: []}]   # allow 空=该 MCP server 全部工具
                                    # 可选 min_version: "1.0.0"——对 tool_manifest.version
                                    # 的契约声明；漂移 → 警告（不挡加载）
 skills:                            # 技能引用：裸串或 {name, version, optional} 混排

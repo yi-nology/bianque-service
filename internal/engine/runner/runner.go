@@ -257,8 +257,11 @@ func (r *Runner) parseAndValidate(def *agents.AgentDef, out string, onWarn func(
 	}
 	// 审批铁律的运行时强化：approval_subject 的 agent 产出必须 pending_approval + requires_approval。
 	if def.ApprovalSubject {
-		// 仅当方案给出可执行动作时要求审批决策；结论"无可执行动作"（action=none）无需 pending。
-		if report.Recommendation != nil && report.Recommendation.Action != protocol.ActionNone {
+		// 仅当方案给出可执行动作时要求审批决策；结论"无可执行动作"（action=none 或
+		// 缺 action——"无需处置"漏写 action 的诚实形态）无需 pending。空串与 none 同判
+		//（实弹审计：`Action != ActionNone` 会把空串当可执行动作误拒）。
+		if report.Recommendation != nil &&
+			report.Recommendation.Action != "" && report.Recommendation.Action != protocol.ActionNone {
 			if report.Decision != protocol.DecisionPending || !report.Recommendation.RequiresApproval {
 				return nil, fmt.Errorf("%w: approval_subject agent 给出可执行动作必须 decision=pending_approval 且 requires_approval=true",
 					protocol.ErrViolation)

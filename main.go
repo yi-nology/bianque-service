@@ -484,7 +484,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var nc *nats.Conn
 	if cfg.NATS.URL != "" {
 		var err error
-		nc, err = nats.Connect(cfg.NATS.URL, nats.Timeout(5*time.Second))
+		// 无限重连：镜像是有损总线之外的可靠外发面，连接闪断（重连窗耗尽即永久 CLOSED、
+		// 外发静默全灭，实弹审计）后必须自愈。
+		nc, err = nats.Connect(cfg.NATS.URL, nats.Timeout(5*time.Second), nats.MaxReconnects(-1))
 		if err != nil {
 			return fmt.Errorf("NATS 连接失败: %w", err)
 		}
@@ -720,19 +722,26 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	app.GoBackground("automation-watch", func(ctx context.Context) {
 		ch, stop := bus.Subscribe(ctx)
 		defer stop()
-		for ev := range ch {
-			if ev.Type != eventbus.EventSessionFinished {
-				continue
+		// select ctx.Done：Bus 取消订阅从不 close channel，range ch 会拖满停机 drain
+		// 超时（实弹审计；同 nats-mirror/knowledge-flywheel）。
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-ch:
+				if ev.Type != eventbus.EventSessionFinished {
+					continue
+				}
+				autoSvc.NotifySessionOutcome(ctx, ev.SessionID, ev.Payload)
+				if ev.Payload["status"] != "succeeded" {
+					continue
+				}
+				var sess model.Session
+				if err := db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil {
+					continue
+				}
+				autoSvc.MaybeSuggestAutomation(ctx, &sess)
 			}
-			autoSvc.NotifySessionOutcome(ctx, ev.SessionID, ev.Payload)
-			if ev.Payload["status"] != "succeeded" {
-				continue
-			}
-			var sess model.Session
-			if err := db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil {
-				continue
-			}
-			autoSvc.MaybeSuggestAutomation(ctx, &sess)
 		}
 	})
 	// 工具身份违规 IM 推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
@@ -835,27 +844,70 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			log.Warnf("知识 cases 目录创建失败: %v", err)
 		}
 		app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
-			ch, stop := bus.Subscribe(ctx)
-			defer stop()
-			for ev := range ch {
-				if ev.Type != eventbus.EventSessionFinished {
-					continue
-				}
-				if ev.Payload["status"] != "succeeded" {
-					continue
-				}
-				var sess model.Session
-				if err := db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil ||
-					sess.FinalReport == "" || sess.CaseID == "" {
-					continue
-				}
+			archMasker := logredact.NewMasker()
+			archive := func(sess *model.Session) {
+				// 归档副本重新掩码（实弹审计）：FinalReport 是掩码令牌 Restore 后的人读
+				// 文本，原样落盘会被 rag 索引并经 search_knowledge 无掩码回灌后续会话——
+				// 跨会话回灌面必须维持 A3 掩码边界。
+				masked := archMasker.Mask(sess.FinalReport)
 				doc := fmt.Sprintf("# 案例 %s：%s\n\n- 会话：%s（入口 %s，主机 %s）\n- 状态：%s\n\n## 处理报告\n\n%s\n",
-					sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, sess.FinalReport)
-				if werr := os.WriteFile(cfg.Knowledge.Dir+"/cases/"+sess.CaseID+".md", []byte(doc), 0o644); werr != nil {
+					sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, masked)
+				casePath := cfg.Knowledge.Dir + "/cases/" + sess.CaseID + ".md"
+				// 同目录 tmp+rename 原子写：写盘中断不留半截案例被 rag 索引。
+				werr := os.WriteFile(casePath+".tmp", []byte(doc), 0o644)
+				if werr == nil {
+					werr = os.Rename(casePath+".tmp", casePath)
+				}
+				if werr != nil {
 					log.Warnf("知识飞轮归档失败: case=%s err=%v", sess.CaseID, werr)
 				} else if kbLocal != nil {
 					kbLocal.Rescan()
 					log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
+				}
+			}
+			// 周期兜底（同通知兜底模式）：总线丢帧/崩溃窗口内的 succeeded 会话永久漏归档、
+			// 无任何信号——扫 succeeded 且 cases 文件缺失的会话补归档（写文件天然幂等）。
+			sweep := func() {
+				dirs := cfg.Knowledge.Dir + "/cases"
+				var sessions []model.Session
+				if err := db.WithContext(ctx).
+					Where("status = 'succeeded' AND case_id != '' AND final_report != '' AND updated_at >= ?",
+						time.Now().Add(-24*time.Hour)).
+					Order("updated_at ASC").Limit(50).Find(&sessions).Error; err != nil {
+					return
+				}
+				for i := range sessions {
+					path := dirs + "/" + sessions[i].CaseID + ".md"
+					if _, err := os.Stat(path); err == nil {
+						continue
+					}
+					archive(&sessions[i])
+				}
+			}
+			sweep()
+			t := time.NewTicker(5 * time.Minute)
+			defer t.Stop()
+			ch, stop := bus.Subscribe(ctx)
+			defer stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					sweep()
+				case ev := <-ch:
+					if ev.Type != eventbus.EventSessionFinished {
+						continue
+					}
+					if ev.Payload["status"] != "succeeded" {
+						continue
+					}
+					var sess model.Session
+					if err := db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil ||
+						sess.FinalReport == "" || sess.CaseID == "" {
+						continue
+					}
+					archive(&sess)
 				}
 			}
 		})
@@ -867,13 +919,25 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		app.GoBackground("nats-mirror", func(ctx context.Context) {
 			ch, stop := bus.Subscribe(ctx)
 			defer stop()
-			for ev := range ch {
-				if data, err := json.Marshal(map[string]any{
-					"id": ev.ID, "type": ev.Type, "level": ev.Level,
-					"case_id": ev.CaseID, "payload": ev.Payload, "occurred_at": ev.OccurredAt,
-				}); err == nil {
-					if perr := nc.Publish(fmt.Sprintf("bianque.session.%s", ev.SessionID), data); perr != nil {
-						log.Warnf("NATS 事件外发失败: session=%s err=%v", ev.SessionID, perr)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case ev := <-ch:
+					// 系统级事件 SessionID 为空——`bianque.session.` 尾点空 token 是畸形
+					// subject，NATS 服务端会直接断连（实弹审计 Critical）；系统事件走
+					// 独立 subject 面。
+					subject := fmt.Sprintf("bianque.session.%s", ev.SessionID)
+					if ev.SessionID == "" {
+						subject = fmt.Sprintf("bianque.system.%s", ev.Type)
+					}
+					if data, err := json.Marshal(map[string]any{
+						"id": ev.ID, "type": ev.Type, "level": ev.Level,
+						"case_id": ev.CaseID, "payload": ev.Payload, "occurred_at": ev.OccurredAt,
+					}); err == nil {
+						if perr := nc.Publish(subject, data); perr != nil {
+							log.Warnf("NATS 事件外发失败: subject=%s err=%v", subject, perr)
+						}
 					}
 				}
 			}

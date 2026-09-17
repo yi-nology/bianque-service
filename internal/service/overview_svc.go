@@ -111,6 +111,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	}
 
 	// ── 7 日用量 + 今日会话 + 趋势分桶（应用层按本地时区切日，§6.0）──
+	// Today 从趋势分桶行内推导（实弹审计）：同谓词的第二次全量聚合砍掉。
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	since := dayStart.AddDate(0, 0, -(trendDays - 1))
 	agg, err := repo.SumSessionUsage(ctx, s.db, since)
@@ -121,13 +122,12 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 		PromptTokens: agg.PromptTokens, CompletionTokens: agg.CompletionTokens,
 		LLMCalls: agg.LLMCalls, CostUSD: agg.CostUSD, Sessions7d: agg.Sessions, Since: since,
 	}
-	todayAgg, err := repo.SumSessionUsage(ctx, s.db, dayStart)
-	if err != nil {
-		return nil, err
-	}
-	out.Sessions.Today = todayAgg.Sessions
 
-	out.Trend = buildTrend(ctx, s.db, since, now)
+	// Today 从趋势行内推导（实弹审计）：buildTrend 已按同窗口拉行，回传今日会话数，
+	// 砍掉同谓词的第二次全量聚合。
+	var today int
+	out.Trend, today = buildTrend(ctx, s.db, since, now)
+	out.Sessions.Today = int64(today)
 
 	// 专家环节调用分布（TOP8；bq_case_step 与会话同库面，失败同上抛）
 	out.AgentDist, err = repo.CountStepAgents(ctx, s.db, since, 8)
@@ -197,7 +197,9 @@ func (s *OverviewSvc) degrade(a *OverviewAssets, face string) {
 }
 
 // buildTrend 近 7 天逐日趋势：预填全日补零，再按行累加（拉行上限 trendCap）。
-func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) []OverviewTrendPoint {
+func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) ([]OverviewTrendPoint, int) {
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	today := 0
 	buckets := make(map[string]*OverviewTrendPoint, trendDays)
 	out := make([]OverviewTrendPoint, 0, trendDays)
 	for i := trendDays - 1; i >= 0; i-- {
@@ -207,7 +209,7 @@ func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) []Overvi
 	}
 	rows, err := repo.ListSessionsSince(ctx, db, since, trendCap)
 	if err != nil {
-		return out // 趋势属展示面：拉行失败返回空桶（日期轴仍在），不拖垮总览
+		return out, 0 // 趋势属展示面：拉行失败返回空桶（日期轴仍在），不拖垮总览
 	}
 	for _, r := range rows {
 		p, ok := buckets[r.CreatedAt.Local().Format("01-02")]
@@ -217,6 +219,10 @@ func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) []Overvi
 		p.Sessions++
 		p.Tokens += r.PromptTokens + r.CompletionTokens
 		p.CostUSD += r.CostUSD
+		// Today 从趋势行内推导（砍掉同谓词的第二次全量聚合，实弹审计）
+		if !r.CreatedAt.Local().Before(dayStart) {
+			today++
+		}
 	}
-	return out
+	return out, today
 }

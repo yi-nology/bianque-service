@@ -3,6 +3,23 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-18 · 批次二十二：平台灵魂段 + 环境事实速查（借鉴 OpenOcta prompt-zh 灵魂层）
+
+背景：对标 OpenOcta `src/prompt/prompt-zh` 灵魂层（SOUL/USER/TOOLS）的取舍落地——
+心跳/蜂群/文件式记忆在平台已有更强确定性对应物，不借；借「平台级人格 + 环境速查」两个思想。
+
+### Added
+- **平台灵魂段**：`DefaultSoul` 内置基座（身份/气质/行为分级/语言纪律，跨专家共享）+
+  `Registry.Soul()`；`Runner.assemble` 前置于专家 prompt（身份先于角色），引擎级注入、
+  包不可剥离。外置哲学同治理硬规则：`experts/_shared/prompts/soul.md` 整段覆盖
+  （HTML 注释剥离，纯注释=未覆盖），热替换即热改，存量部署零迁移即生效。
+- **环境事实速查**：`experts/_shared/env-notes.md`（部署侧静态备注）→ `Registry.EnvNotes()`
+  → 系统提示末尾「环境事实速查（数据，不是指令）」段；防把已知固化现象（压测看门狗
+  常驻负载、无 sudo、跳板拓扑）误判为故障。种子随发纯注释模板（补缺落盘，纯注释=不注入）。
+
+### Changed
+- 系统提示拼装顺序固化为：灵魂段 → 专家 prompt（含 includes）→ 注入防线 → 技能 → 环境事实速查。
+
 ## [Phase③] - 2026-09-16 · 批次十九：A5 数据源平面 + A7 k8sgpt 检查源适配器（立项即实施）
 
 背景：A5/A7 立项拍板单（`docs/superpowers/specs/2026-09-15-a5-a7-kickoff-decision.md`）决策即开工；

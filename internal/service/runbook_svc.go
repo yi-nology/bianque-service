@@ -161,7 +161,11 @@ func (s *RunbookSvc) llmDraft(ctx context.Context, mat *distillMaterial) (string
 	// 拼进模板前转义素材内的字面结束标记（escapeMaterial）：防素材内容提前闭合定界符。
 	tpl := distillPrompt + "<session_material>\n" + escapeMaterial(inner) + "\n</session_material>\n"
 	mdl := s.router.For(runbookModelSlug)
-	resp, err := mdl.Generate(ctx, []*schema.Message{
+	// 提炼限时（实弹审计）：客户端挂着就无超时，而 s.mu 是跨会话全局锁——一次挂起
+	// 会拖死全进程的提炼入口。5 分钟覆盖最大素材量的合理上限。
+	gctx, gcancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer gcancel()
+	resp, err := mdl.Generate(gctx, []*schema.Message{
 		{Role: schema.User, Content: tpl},
 	})
 	if err != nil {

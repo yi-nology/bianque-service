@@ -314,10 +314,14 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	if err != nil {
 		return warns, nil, err
 	}
-	impact := DiffLineage(s.lineage.Get(), s.lineage.Update(next, manifests))
+	// 血缘随提交更新（实弹审计 Critical）：先 Update 后 commit 的顺序在 rebuild 失败时
+	// 让 Hub 新图与旧快照永久脱钩——used_by/granted_by 按新图反查旧资产，直到下一次成功
+	// reload。改为提交成功后再更新；DiffLineage 用 BuildLineage(next) 与旧图对比，口径不变。
+	impact := DiffLineage(s.lineage.Get(), BuildLineage(next, manifests))
 	if err := s.commitLocked(next); err != nil {
 		return warns, impact, err
 	}
+	s.lineage.Update(next, manifests)
 	s.emit(eventbus.EventExpertsReloaded, "info", map[string]any{
 		"packs": len(metas), "experts": len(reg.Slugs()), "warnings": len(warns), "impacts": len(impact),
 	})
@@ -362,8 +366,12 @@ func (s *ExpertSvc) Resync() error {
 	if err != nil {
 		return err
 	}
-	s.lineage.Resync(next) // 挂摘/禁用变化 → used_by 边刷新（血缘随视图同源重建）
-	return s.commitLocked(next)
+	// 血缘随提交更新（同 Reload 的脱钩防御）：挂摘/禁用变化 → used_by 边刷新（血缘随视图同源重建）
+	if err := s.commitLocked(next); err != nil {
+		return err
+	}
+	s.lineage.Resync(next)
+	return nil
 }
 
 // buildNextLocked 以 DB 为准重建 Plugboard/技能覆盖/MCP 禁用集，返回待换入快照（不落 store；须持 mu）。
@@ -414,13 +422,17 @@ func (s *ExpertSvc) commitLocked(next *agents.Snapshot) error {
 }
 
 // swapPlugLocked 重建视图 + 换快照（SetEnabled/SetExpertSkills 等原位换图路径；须持 mu）。
+// 血缘 Resync 在提交成功后执行（同 Reload 脱钩防御）。
 func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 	next, err := s.buildNextLocked(snap)
 	if err != nil {
 		return err
 	}
+	if err := s.commitLocked(next); err != nil {
+		return err
+	}
 	s.lineage.Resync(next)
-	return s.commitLocked(next)
+	return nil
 }
 
 // ErrUnknownSkill 引用了技能库中不存在的技能（页面挂摘 400）。

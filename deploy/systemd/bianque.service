@@ -16,7 +16,9 @@ RestartSec=5
 # 加固
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/opt/bianque/data /opt/bianque/knowledge
+# experts 必须可写：技能写回（SetSkillContent/CreateSkill）、启动种子补缺与
+# route_groups 升级合并都要写该目录——缺了会在 ProtectSystem=strict 下崩溃循环。
+ReadWritePaths=/opt/bianque/data /opt/bianque/knowledge /opt/bianque/experts
 ProtectHome=true
 PrivateTmp=true
 

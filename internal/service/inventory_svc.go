@@ -101,6 +101,17 @@ func (s *InventorySvc) lineageView() *Lineage {
 // SetReload 注入 reload 钩子（mode/正文写回后触发引擎热替换）。
 func (s *InventorySvc) SetReload(fn func() error) { s.reload = fn }
 
+// writeFileAtomic 同目录临时文件 + rename 原子替换（实弹审计 Critical）：SKILL.md 直接
+// O_TRUNC 原位写，写盘中断（进程被杀/磁盘满）会留下截断文件——frontmatter 残缺时
+// LoadFromFS 硬失败整服务拒启，正文截断则半截内容静默成为生效技能并被并发 reload 读到。
+func writeFileAtomic(abs string, data []byte) error {
+	tmp := abs + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, abs)
+}
+
 // SetResync 注入视图重建钩子（MCP 启停后重读 DB 换快照；main 绑 experts.Resync）。
 func (s *InventorySvc) SetResync(fn func() error) { s.resync = fn }
 
@@ -155,7 +166,8 @@ func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error)
 	}
 	body, ok := snap.Skills.Body(name)
 	if !ok {
-		return skills.SkillMeta{}, "", fmt.Errorf("技能 %q 不存在", name)
+		// 404 语义（实弹审计）：名字打错是用户错误，普通 error 会兜底成 500 + 告警日志。
+		return skills.SkillMeta{}, "", ekiterrors.NewNotFoundError("技能 \"" + name + "\" 不存在")
 	}
 	return snap.Skills.Describe(name), body, nil
 }
@@ -182,7 +194,7 @@ func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", meta.Path, err)
 	}
-	if err := os.WriteFile(abs, []byte(out), 0o644); err != nil {
+	if err := writeFileAtomic(abs, []byte(out)); err != nil {
 		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
 	}
 	if s.reload != nil {
@@ -221,7 +233,7 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator st
 	if err != nil {
 		return fmt.Errorf("%s: %w", meta.Path, err)
 	}
-	if err := os.WriteFile(abs, []byte(updated), 0o644); err != nil {
+	if err := writeFileAtomic(abs, []byte(updated)); err != nil {
 		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
 	}
 	if s.reload != nil {
@@ -300,7 +312,7 @@ func (s *InventorySvc) CreateSkill(pack, name, description, content, operator st
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("建目录失败: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "SKILL.md"), []byte(content)); err != nil {
 		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
 	}
 	if s.reload != nil {

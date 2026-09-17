@@ -84,6 +84,9 @@ llm:
   api_key_env: OPENAI_API_KEY
   model: mimo-v2.5-pro           # 缺省快链
   strong_model: mimo-v2.5-pro    # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
+  # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：
+  #   trip: 3                     #   连续失败 N 次开熔断，冷却期主模型秒败直接切备
+  #   cooldown: 2m                #   冷却期满半开探测，成功闭合失败重开
   # pricing:                      # 可选：单模型定价（USD / 1M tokens，键=模型名精确匹配）——
   #   mimo-v2.5-pro:              # 配了控制台才显示成本估算（llm_usage 落库时计价累加 cost_usd）
   #     input_per_m: 2.0
@@ -91,6 +94,7 @@ llm:
 
 approval:
   timeout: 30m                   # 超时 deny by default；联调可临时改 30s
+  # require_separate_approver: true  # 审批人≠提审人：人为会话强制 confirm（默认关；防自选 auto 自提自批）
   fast_track:                    # 快速通道（N2）：低风险短超时档；enabled 缺省 false=Phase② 语义
     enabled: false
     timeout: 5m                  # 快速档超时（超时仍 deny by default）

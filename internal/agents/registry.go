@@ -93,6 +93,11 @@ type Registry struct {
 	analyzers map[string][]string // slug → 巡检检查器组（包 analyzers.yaml；A1 确定性巡检）
 	// analyzerSource slug → 检查源（A7："k8sgpt"；缺省/未登记=sysprobe）。采集面按源分区。
 	analyzerSource map[string]string
+	// soulOverride 平台灵魂段覆盖（_shared/prompts/soul.md，空=用 DefaultSoul）；
+	// envNotes 环境事实速查（_shared/env-notes.md 注释剥离后内容，空=未配置不注入）。
+	// 均 LoadExperts 装载、专家包热替换即热改。
+	soulOverride string
+	envNotes     string
 }
 
 // Routing 返回路由注册表（agents.yaml；LoadFS 启动时已通过校验矩阵）。
@@ -195,6 +200,21 @@ func (r *Registry) AnalyzerSource(slug string) string {
 
 // Slugs 返回全部 slug（注册顺序）。
 func (r *Registry) Slugs() []string { return r.order }
+
+// Soul 平台灵魂段：领域包 _shared/prompts/soul.md 覆盖优先，缺省用内置基座 DefaultSoul
+// （外置哲学同 DefaultHardRules：内置保底、覆盖调优不发版）。Runner.assemble 前置于
+// 专家 prompt（身份先于角色），包不可剥离；专家包热替换即热改。
+func (r *Registry) Soul() string {
+	if r.soulOverride != "" {
+		return r.soulOverride
+	}
+	return DefaultSoul
+}
+
+// EnvNotes 环境事实速查（_shared/env-notes.md，部署侧静态备注；注释剥离后非空才有值）。
+// 空串=未配置，运行时不注入。数据语义：由 runner 以「环境事实」段头注入，配合注入防线
+// 保证其中的命令性文本不会被当成指令执行。
+func (r *Registry) EnvNotes() string { return r.envNotes }
 
 // Prompt 读取 kind=llm agent 的 prompt 原文（主文件 + includes 按序拼接）。
 // 路径解析走 resolveAsset：_shared/ 前缀=根相对，其余相对包目录；逃逸已在加载期校验。

@@ -450,6 +450,16 @@ func ListEventsByType(ctx context.Context, db *gorm.DB, sessionID, typ string, l
 
 // ListAuditEvents 系统级审计分页查询（type 前缀过滤；id 倒序=时间倒序，limit≤200 缺省 50）。
 // 凭证平面审计轨迹页与后续系统审计端点共用（spec 2026-09-11 §10）。
+// auditSessionFlowTypes 会话流水事件（实弹审计）：无 type_prefix 时会混入审计口径刷屏
+// （payload 原文直出超出 audit.go「系统级审计」契约）——按类型黑名单排除，保留
+// automation_*/credential_*/approval_*/expert_* 等系统级事件。
+var auditSessionFlowTypes = []string{
+	"user_input", "reasoning", "text", "tool_call", "tool_result",
+	"step_started", "step_finished", "session_created", "session_finished",
+	"llm_usage", "report_validated", "report_violation", "intent_routed",
+	"session_status", "execution_result", "approval_decided",
+}
+
 func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit, offset int) ([]model.Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -457,6 +467,8 @@ func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit,
 	q := db.WithContext(ctx).Model(&model.Event{})
 	if typePrefix != "" {
 		q = q.Where("type LIKE ?", typePrefix+"%")
+	} else {
+		q = q.Where("type NOT IN ?", auditSessionFlowTypes)
 	}
 	var out []model.Event
 	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error

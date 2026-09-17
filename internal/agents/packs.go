@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -343,6 +344,15 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
+	// 平台灵魂段覆盖 + 环境事实速查（均可选外置；缺文件/纯注释=内置基座或不注入）。
+	soulOverride, err := loadSoulOverride(fsys)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	envNotes, err := loadEnvNotes(fsys)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
 
 	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries, HardRules: hardRules, TermMap: termMap}
 	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, &warns)
@@ -350,6 +360,7 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 		return nil, nil, nil, nil, nil, err
 	}
 	reg.routing = built // Routing() 消费方（patrolFlow 域裁剪）与旧装配路径同语义
+	reg.soulOverride, reg.envNotes = soulOverride, envNotes
 	return reg, built, metas, chains, warns, nil
 }
 
@@ -381,6 +392,41 @@ func loadHardRules(fsys fs.FS) ([]HardRule, error) {
 // 拒绝半份归一词表静默上线），此处只固化路径约定。
 func loadTermMap(fsys fs.FS) ([]TermEntry, error) {
 	return clarify.LoadVocab(fsys, path.Join("_shared", "term_map.yaml"))
+}
+
+// loadSoulOverride 读取 _shared/prompts/soul.md（平台灵魂段外置覆盖面）。文件缺失返回
+// 空串（Registry.Soul 落到内置基座 DefaultSoul）；存在则为整段覆盖——剥离 HTML 注释后
+// 空白同样视为未覆盖（模板态不产生注入）。
+func loadSoulOverride(fsys fs.FS) (string, error) {
+	raw, err := fs.ReadFile(fsys, path.Join("_shared", "prompts", "soul.md"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("读取 _shared/prompts/soul.md: %w", err)
+	}
+	return stripHTMLComments(string(raw)), nil
+}
+
+// loadEnvNotes 读取 _shared/env-notes.md（环境事实速查：部署侧静态备注，防把已知固化
+// 现象误判为故障）。文件缺失或剥离注释后为空=未配置（运行时不注入）；读失败即报错。
+func loadEnvNotes(fsys fs.FS) (string, error) {
+	raw, err := fs.ReadFile(fsys, path.Join("_shared", "env-notes.md"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("读取 _shared/env-notes.md: %w", err)
+	}
+	return stripHTMLComments(string(raw)), nil
+}
+
+// htmlCommentRe HTML 注释块（含跨行）：模板说明与用户注释不进提示词。
+var htmlCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// stripHTMLComments 剥离 HTML 注释块并去首尾空白。
+func stripHTMLComments(s string) string {
+	return strings.TrimSpace(htmlCommentRe.ReplaceAllString(s, ""))
 }
 
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）

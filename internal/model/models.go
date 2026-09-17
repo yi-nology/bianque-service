@@ -49,7 +49,7 @@ type Session struct {
 	LLMCalls         int64   `json:"llm_calls,omitempty"`
 	CostUSD          float64 `json:"cost_usd,omitempty"` // 成本估算（conf llm.pricing 计价；未配价=0）
 
-	CreatedAt time.Time `json:"created_at,omitempty"`
+	CreatedAt time.Time `gorm:"index" json:"created_at,omitempty"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 
 	// OutcomeNotifiedAt FR-11/12 终态通知已处理标记（通知扫描兜底的幂等锚点）：实时

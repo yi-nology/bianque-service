@@ -546,6 +546,12 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "技能正文不能为空")
 		return
 	}
+	// 正文上限（实弹审计）：static 技能全文拼进系统提示——超大正文会让引用专家的每次
+	// 派发 token 成本爆炸乃至超限失败。256KB 已远超合理 SKILL.md 体量。
+	if len(req.Body) > 256<<10 {
+		mw.ErrorResp(c, 400, "技能正文超过 256KB 上限，请精简")
+		return
+	}
 	operator := c.GetString(auth.OperatorContextKey)
 	if operator == "" {
 		operator = "anonymous"

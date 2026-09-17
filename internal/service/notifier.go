@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -132,10 +133,16 @@ func (n *Notifier) send(md, text string) {
 		defer func() { _ = recover() }() // fire-and-forget：推送 panic 不允许炸掉审批主流程
 		resp, err := n.client.Post(n.url, "application/json", bytes.NewReader(data))
 		if err != nil {
+			// 失败留痕（实弹审计）：审批人等一张永远不会到的卡而平台零痕迹是最坏的
+			// 静默形态。fire-and-forget 不重试——重复提醒由重推/扫描兜底负责。
+			log.Printf("[WARN] IM 推送失败: err=%v", err)
 			return
 		}
 		_, _ = io.Copy(io.Discard, resp.Body) // 排空 body：底层连接才能复用
 		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			log.Printf("[WARN] IM 推送非 2xx: status=%d", resp.StatusCode)
+		}
 	}()
 }
 

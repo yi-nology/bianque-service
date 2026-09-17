@@ -967,3 +967,9 @@ func MarkEventNotified(ctx context.Context, db *gorm.DB, eventID uint64, at time
 	return db.WithContext(ctx).Model(&model.Event{}).Where("id = ?", eventID).
 		Update("notified_at", at).Error
 }
+
+// MarkSessionNeedsReview 会话 needs_review 标记持久化（通知扫描兜底读列的判据来源）。
+func MarkSessionNeedsReview(ctx context.Context, db *gorm.DB, sessionID string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID).
+		Update("needs_review", true).Error
+}

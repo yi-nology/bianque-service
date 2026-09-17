@@ -27,12 +27,23 @@ type SessionSvc struct {
 	approvals *ApprovalSvc // 取消待批审批单用
 	// defaultMode 请求未带 policy_mode 时的缺省执行策略模式（conf approval.default_mode；空=confirm）
 	defaultMode string
+	// enforceHumanConfirm 审批分离钳制：人为创建的会话强制 confirm（approval.require_
+	// separate_approver 开启时由 main 注入；机器身份会话不受钳制）。
+	enforceHumanConfirm bool
 	// credAudit 凭证 per-use 归因回调（凭证平面 P2；SetCredentialAudit 注入，可 nil）
 	credAudit func(sessionID, caseID, host string)
 }
 
 // WithDefaultMode 注入缺省执行策略模式（conf approval.default_mode；链式）。
 func (s *SessionSvc) WithDefaultMode(m string) *SessionSvc { s.defaultMode = m; return s }
+
+// SetEnforceHumanConfirm 注入审批分离的 policy_mode 钳制开关。
+func (s *SessionSvc) SetEnforceHumanConfirm(v bool) { s.enforceHumanConfirm = v }
+
+// isMachineCreator 机器身份会话（alerts:webhook / automation:<id>）。
+func isMachineCreator(creator string) bool {
+	return strings.HasPrefix(creator, "alerts:") || strings.HasPrefix(creator, "automation:")
+}
 
 // NewSessionSvc 构造。
 func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalSvc) *SessionSvc {
@@ -132,6 +143,13 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug,
 	policyMode = strings.TrimSpace(policyMode)
 	if policyMode == "" {
 		policyMode = s.defaultMode // conf approval.default_mode（直构服务未注入时仍空，下行归一 confirm）
+	}
+	// 审批分离钳制（实弹审计 Critical）：require_separate_approver 开启时，**人为创建**
+	// 的会话一律收敛 confirm——否则提审人自选 auto/full，L≤3 的方案由 system_policy 代批
+	// 直接执行，「自提自批」从决策面绕到策略面，分离开关形同虚设。机器身份
+	//（automation:/alerts:）不受钳制：其代批语义由 DecideSystem 设计承担。
+	if s.enforceHumanConfirm && !isMachineCreator(creator) {
+		policyMode = string(policy.ModeConfirm)
 	}
 	if policyMode == "" {
 		policyMode = string(policy.ModeConfirm)

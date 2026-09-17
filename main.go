@@ -421,6 +421,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
 	credSvc.SetStager(credStager)
+	credSvc.SetWarn(func(format string, args ...any) { log.Errorf(format, args...) })
 	for name, refs := range stagedRefs {
 		credSvc.EmitStaged(name, refs, stagedOut[name], "system", "boot")
 	}
@@ -627,6 +628,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
 	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
 	sessions.SetCredentialAudit(credSvc.EmitUsed)
+	// 分离的两半：决策面拦自批（approval_svc.Decide）+ 策略面钳制（人为会话强制 confirm，
+	// 堵「自选 auto/full 让系统代批」的绕行——实弹审计 Critical）。机器身份会话不受钳制。
+	sessions.SetEnforceHumanConfirm(cfg.Approval.RequireSeparateApprover)
 	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
 	// 见下方 GoBackground("dispatcher", ...) 处传入 obsCtx。
 	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log)

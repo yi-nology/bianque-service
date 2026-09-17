@@ -591,9 +591,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		}
 	}
 	finished := map[string]any{"status": "succeeded"}
+	needsReview := false
 	// 处置验证未通过：链路完成但结果存疑——终态事件带 needs_review 供前端/下游标"待人工复核"。
 	if final.Domain == "验证" && final.Confidence == protocol.ConfidenceLow {
 		finished["needs_review"] = true
+		needsReview = true
 	}
 	// 环节失败但链路降级走完（bottom gate 占位续行）：会话终态仍 succeeded，但结果由
 	// 降级内容拼合——同样置 needs_review 显性化（host 交互审查附带发现「step failed
@@ -602,9 +604,16 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		for _, st := range steps {
 			if st.Status == string(statemachine.StatusFailed) {
 				finished["needs_review"] = true
+				needsReview = true
 				break
 			}
 		}
+	}
+	// needs_review 持久化到会话行：通知扫描兜底读列而非重算——事件层判据有两支（验证
+	// 低置信 / failed 环节），failed-steps 重算只是子集，仅命中前者的会话在丢帧后会被
+	// sweep 漏推（实弹审计发现）。
+	if needsReview {
+		_ = repo.MarkSessionNeedsReview(dctx, db, sess.SessionID)
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return "succeeded", nil
@@ -663,9 +672,24 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 // clarify 挂起的确定性衔接在 HandleTask 中先于本方法处理——其直派优先于粘性。
 func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input string, history string) Decision {
 	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
+		// 机器绑定会话首轮忠于绑定（A5 enrich 实弹修正）：alerts/automation 按规则指定
+		// 执行者的会话，首轮直接粘性直派，不经出域关键词判定——告警文本天然含「告警/
+		// CPU/内存」等 P1 强词，出域判定会把 enrich 会话整体打到诊断链（实证：探针
+		// ClassifyPinned 对【外部告警】前缀必出域）。用户粘性会话不受影响，次轮起
+		// 出域特性照常（话题漂移仍可换专家）。Source=pinned 与粘性直派同一台账形态
+		//（A37 断言 intent_routed.source）。
+		if history == "" && isMachineCreator(sess.Creator) {
+			return Decision{Target: pinned, Reason: "机器绑定会话首轮粘性直派（enrich/enforce）", Source: "pinned"}
+		}
 		return s.d().Intent.ClassifyPinned(ctx, input, pinned, history)
 	}
 	return s.d().Intent.Classify(ctx, input, history)
+}
+
+// isMachineCreator 机器身份会话（alerts:webhook / automation:<id>）；空=人为（鉴权
+// 关闭期）按人为语义走完整粘性判定。
+func isMachineCreator(creator string) bool {
+	return strings.HasPrefix(creator, "alerts:") || strings.HasPrefix(creator, "automation:")
 }
 
 // updatePinned 粘性锚点回写裁决：真专家 slug（非 self/websearch）→ 绑定；其余清空；

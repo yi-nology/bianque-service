@@ -271,7 +271,7 @@ func (s *AlertSvc) emit(sessionID, caseID string, in AlertInput, res *AlertWebho
 func composeAlertInput(in AlertInput) string {
 	labels := redactMap(in.Labels)
 	annotations := redactMap(in.Annotations)
-	b := fmt.Sprintf("【外部告警】%s：%s\n来源: %s｜指纹: %s｜开始: %s",
+	b := fmt.Sprintf("【外部事件】%s：%s\n来源: %s｜指纹: %s｜开始: %s",
 		in.Severity, logredact.Redact(in.Title), in.Source, in.Fingerprint, in.StartsAt)
 	if len(labels) > 1 { // host 已作结构化槽位，其余 labels 随文下发
 		b += "\nlabels:"

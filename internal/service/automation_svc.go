@@ -483,6 +483,17 @@ func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, s
 // SweepUnnotifiedOutcomes 周期补推，幂等锚点是 bq_session.outcome_notified_at。
 func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID string, payload map[string]any) {
 	status, _ := payload["status"].(string)
+	// 接管续跑的伪 cancelled（steered/continued：会话实际回 created 继续跑）不是终态——
+	// 标记会让该会话后续真实终态的丢帧落进 sweep 盲区（实弹审计发现），直接忽略不标记；
+	// 真实 cancelled（用户主动）照常标记静默。
+	if status == "cancelled" {
+		if _, steered := payload["steered"]; steered {
+			return
+		}
+		if _, continued := payload["continued"]; continued {
+			return
+		}
+	}
 	_, needsReview := payload["needs_review"]
 	reason, _ := payload["error"].(string)
 	s.notifyOutcome(ctx, sessionID, status, needsReview, reason)
@@ -514,9 +525,19 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 		return
 	}
 	// succeeded 是否 needs_review：实时路径由终态事件载荷携带；扫描兜底无 payload，
-	// 由「存在 failed 环节」确定性重算（与 HandleTask 收尾段同一判据）。
+	// 读会话行持久化标记（HandleTask 收尾段落库），SessionHasFailedStep 仅作存量行回退
+	//——验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
 	if status == "succeeded" && !needsReview {
-		if has, herr := repo.SessionHasFailedStep(ctx, s.db, sessionID); herr == nil && has {
+		var sess model.Session
+		if serr := s.db.WithContext(ctx).Select("needs_review").
+			Where("session_id = ?", sessionID).First(&sess).Error; serr != nil {
+			return // 会话行读不到：不标记，留给 sweep 重试
+		}
+		if sess.NeedsReview {
+			needsReview = true
+		} else if has, herr := repo.SessionHasFailedStep(ctx, s.db, sessionID); herr != nil {
+			return // 判据查询瞬时错误：不标记（标记即永久漏推 needs_review），留给 sweep 重试
+		} else if has {
 			needsReview = true
 		}
 	}
@@ -526,7 +547,7 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 	}
 	if status == "cancelled" {
 		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
-		return // 用户主动取消：静默
+		return // 用户主动取消：静默（steered 伪 cancelled 已在 NotifySessionOutcome 入口拦截）
 	}
 	if reason == "" && needsReview {
 		reason = "处置验证未通过或内容降级，需人工复核" + failedStepSuffix(ctx, s.db, sessionID)

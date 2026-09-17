@@ -29,6 +29,11 @@ func (s *AutomationSvc) MaybeSuggestAutomation(ctx context.Context, sess *model.
 	if s.bus == nil || sess == nil || sess.Entry != "patrol" || sess.Status != "succeeded" {
 		return false
 	}
+	// 机器会话不反向建议（实弹审计）：自动化自己触发的巡检会话再收「建议定时化」卡
+	// 是同义反复——建议只面向人为发起的巡检。
+	if strings.HasPrefix(sess.Creator, "automation:") {
+		return false
+	}
 	// 会话原始输入 = 第一条 user_input 事件（原创问原文；Title 是其截断形式）
 	input := sess.Title
 	if evs, err := repo.ListEventsByType(ctx, s.db, sess.SessionID, eventbus.EventUserInput, 1); err == nil && len(evs) > 0 {

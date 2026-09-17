@@ -67,4 +67,12 @@ func TestMapK8sgptFindingsUnparsable(t *testing.T) {
 	if _, ok := mapK8sgptFindings("不是 JSON", []string{"k8s"}); ok {
 		t.Fatal("不可解析输出应返回 false")
 	}
+	// 错误信封（k8sgpt 侧集群不可达等）：可解析但必须判 false——否则零 findings 会被
+	// 当「全部通过」谎报（实弹审计 Critical）。
+	if _, ok := mapK8sgptFindings(`{"error":"kubeconfig 缺失"}`, []string{"k8s"}); ok {
+		t.Fatal("显式 error 信封应返回 false")
+	}
+	if _, ok := mapK8sgptFindings(`{"provider":"","errors":null}`, []string{"k8s"}); ok {
+		t.Fatal("status 缺失的零值结构应返回 false")
+	}
 }

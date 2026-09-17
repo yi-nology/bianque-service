@@ -261,14 +261,6 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 		groups = append(groups, g)
 	}
 	sort.Strings(groups)
-	// step_started 带 mode=analyzer_first 留痕（裁剪域清单/检查器组随台账可审计）。
-	modeDomains := make([]string, 0, len(domains))
-	for _, d := range domains {
-		modeDomains = append(modeDomains, d.slug)
-	}
-	s.pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
-		map[string]any{"agent": "workflow/system-patrol", "domains": modeDomains,
-			"mode": "analyzer_first", "groups": groups})
 	req := runner.RunRequest{AgentSlug: "workflow/system-patrol", CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Depth: 1, StepID: *patrolID, Instruction: "确定性巡检采集（分析器面）", Host: sess.Host, PolicyMode: sess.PolicyMode}
 
@@ -283,6 +275,9 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 			sysprobeGroups = append(sysprobeGroups, g)
 		}
 	}
+	// step_started（mode=analyzer_first）在**两源采集全部成功后**发布：任一源失败即整体
+	// 回落全量路径（回落自会发存量 step_started）——提前发布会让同一环节在事件流里出现
+	// 两个互相矛盾的环节头（实弹审计发现）。
 	if len(sysprobeGroups) > 0 {
 		args, _ := json.Marshal(map[string]any{"host": sess.Host, "groups": sysprobeGroups})
 		out, err := s.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
@@ -319,6 +314,14 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 		findings = append(findings, fs...)
 		analyzersRun += len(k8sgptGroups) // k8sgpt 一次 analyze 扫全组，按组计数对齐「检查 N 项」口径
 	}
+	// 采集成功：此刻才落 analyzer_first 环节头（裁剪域清单/检查器组随台账可审计）。
+	modeDomains := make([]string, 0, len(domains))
+	for _, d := range domains {
+		modeDomains = append(modeDomains, d.slug)
+	}
+	s.pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
+		map[string]any{"agent": "workflow/system-patrol", "domains": modeDomains,
+			"mode": "analyzer_first", "groups": groups})
 
 	// findings 按域归并：只解释涉事域（组键由检查源自带，映射回声明域）。
 	byDomain := map[string][]patrolFinding{}

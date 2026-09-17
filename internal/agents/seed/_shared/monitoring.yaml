@@ -20,7 +20,7 @@ route_keywords:
 - 监控指标
 - 指标查询
 - 当前负载曲线
-- 告警列表
+- 监控数据查询
 route_group: monitoring
 domain:
 - 监控

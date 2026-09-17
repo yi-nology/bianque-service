@@ -278,8 +278,10 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 // RestageBindings 重物化全部已绑定 server 的 staging（P2-④ 即时生效通道）：
 // ssh 类消费端每次建连重读 staging 目录，重写文件即对运行中进程生效，无需重启；
 // env 绑定具体实例路径的（如 KUBECONFIG=file1:file2）新增实例仍需进程重启（resp 返回如实呈现）。
-// 返回 快照的绑定表 与 各 server 重物化结果（Stage 内部错误的 server 不出现在结果中）。
-func (st *Stager) RestageBindings(ctx context.Context) (map[string][]string, map[string]*Staged) {
+// 返回 快照的绑定表 与 各 server 重物化结果；Stage 失败的 server **不出现在结果中**
+// （调用方据此对缺失项告警留痕——旧明文文件仍留磁盘，静默丢弃会让生命周期收敛失守），
+// 失败详情由 Stage 内部日志承载。
+func (st *Stager) RestageBindings(ctx context.Context) (map[string][]string, map[string]*Staged, map[string]error) {
 	st.mu.Lock()
 	bindings := make(map[string][]string, len(st.loadedRefs))
 	for server, refs := range st.loadedRefs {
@@ -287,12 +289,16 @@ func (st *Stager) RestageBindings(ctx context.Context) (map[string][]string, map
 	}
 	st.mu.Unlock()
 	out := make(map[string]*Staged, len(bindings))
+	failed := make(map[string]error)
 	for server, refs := range bindings {
-		if staged, err := st.Stage(ctx, server, refs); err == nil {
-			out[server] = staged
+		staged, err := st.Stage(ctx, server, refs)
+		if err != nil {
+			failed[server] = err
+			continue
 		}
+		out[server] = staged
 	}
-	return bindings, out
+	return bindings, out, failed
 }
 
 // Cleanup 停机清理（app.AddResource 收尾）。

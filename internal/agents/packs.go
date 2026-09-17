@@ -245,11 +245,25 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 	// A1 确定性巡检映射收集：域 slug → 检查器组（各包 analyzers.yaml 经 meta 汇出）。
 	reg.analyzers = make(map[string][]string)
 	reg.analyzerSource = make(map[string]string)
+	groupOwner := map[string]string{} // 组 → 域 slug（跨包唯一：findings 按组键归并回声明域）
+	k8sgptSources := 0                // k8sgpt 适配器 v1 单域映射：多域并存会全部记到 groups[0]
 	for i := range metas {
 		for slug, gs := range metas[i].AnalyzerMap {
+			for _, g := range gs {
+				if prev, dup := groupOwner[g]; dup {
+					return nil, nil, nil, nil, nil, fmt.Errorf("检查器组 %q 跨包重复声明（%s 与 %s）——组→域归并会串域", g, prev, slug)
+				}
+				groupOwner[g] = slug
+			}
 			reg.analyzers[slug] = gs
 		}
 		for slug, src := range metas[i].AnalyzerSources {
+			if src == "k8sgpt" {
+				k8sgptSources++
+				if k8sgptSources > 1 {
+					return nil, nil, nil, nil, nil, fmt.Errorf("k8sgpt 检查源域多于一个（%s 等）——适配器 v1 仅支持单域", slug)
+				}
+			}
 			reg.analyzerSource[slug] = src
 		}
 	}
@@ -423,6 +437,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	// source 可选（A7）：缺省 sysprobe；k8sgpt=该域 findings 由 k8sgpt analyze 采集
 	//（经检查源适配器映射为统一 Finding 信封，见 scheduler/flows_k8sgpt.go）。
 	packAnalyzerMap := map[string][]string{}
+	packGroupOwner := map[string]string{}
 	packAnalyzerSource := map[string]string{}
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "analyzers.yaml")); err == nil {
 		var doc struct {
@@ -462,6 +477,14 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			}
 			if len(gs) == 0 {
 				return nil, fmt.Errorf("analyzers.yaml 条目 %s 无有效 groups", e.Slug)
+			}
+			// 组→域必须一一对应（实弹审计）：findings 按组键归并回声明域，同名组被两个
+			// 域声明会串域解释/静默吞掉后声明域的检查面。
+			for _, g := range gs {
+				if prev, dup := packGroupOwner[g]; dup && prev != e.Slug {
+					return nil, fmt.Errorf("analyzers.yaml 检查器组 %q 被 %s 与 %s 重复声明（组→域归并会串域）", g, prev, e.Slug)
+				}
+				packGroupOwner[g] = e.Slug
 			}
 			packAnalyzerMap[e.Slug] = gs
 			if e.Source != "" && e.Source != "sysprobe" {

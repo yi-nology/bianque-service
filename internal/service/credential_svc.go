@@ -73,6 +73,8 @@ type CredentialSvc struct {
 	key    *credentials.MasterKey
 	pool   *agentkitmcp.Pool
 	stager *credentials.Stager
+	// warn 告警日志缝（SetWarn 注入；restage 失败等异常留痕，nil=静默）
+	warn func(format string, args ...any)
 	// packRequires 领域包 requires_credentials 快照读取（used_by 血缘；main 注入，可 nil）
 	packRequires func() []agents.PackMeta
 }
@@ -85,6 +87,15 @@ func NewCredentialSvc(db *gorm.DB, bus *eventbus.Bus, reg *credentials.Registry,
 
 // SetStager 注入 staging 反查（删除提示 staged_servers；可省——单测场景）。
 func (s *CredentialSvc) SetStager(st *credentials.Stager) { s.stager = st }
+
+// SetWarn 注入告警日志缝（restage 失败等需要留痕的异常；nil=静默——生产装配必须注入）。
+func (s *CredentialSvc) SetWarn(fn func(format string, args ...any)) { s.warn = fn }
+
+func (s *CredentialSvc) logWarn(format string, args ...any) {
+	if s.warn != nil {
+		s.warn(format, args...)
+	}
+}
 
 // SetPackRequires 注入包 requires_credentials 快照读取（used_by_packs 血缘；可省）。
 func (s *CredentialSvc) SetPackRequires(fn func() []agents.PackMeta) { s.packRequires = fn }
@@ -244,11 +255,16 @@ func (s *CredentialSvc) restageAll(ctx context.Context, operator, via string) []
 	if s.stager == nil {
 		return []ResyncResult{}
 	}
-	bindings, stagedByServer := s.stager.RestageBindings(ctx)
+	bindings, stagedByServer, failed := s.stager.RestageBindings(ctx)
 	out := make([]ResyncResult, 0, len(bindings))
 	for server, refs := range bindings {
 		staged, ok := stagedByServer[server]
 		if !ok {
+			// Stage 失败的 server 显式留痕（实弹审计）：旧明文文件仍留磁盘且继续被
+			// 消费——静默丢弃会让「密钥文件随 DB 收敛」的承诺失守且无任何指向根因的日志。
+			if serr, isErr := failed[server]; isErr {
+				s.logWarn("staging 重物化失败（旧文件残留，凭证据实未收敛）: server=%s via=%s err=%v", server, via, serr)
+			}
 			continue
 		}
 		skipped := make([]string, 0, len(staged.Skipped))

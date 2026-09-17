@@ -1550,11 +1550,12 @@ else
   fail "A64 物化文件缺失或内容不符: $A64_FILE"
 fi
 # 渲染物化的声明文件直接喂 datasources server（stdio MCP）——prom_query 打到假源拿 42.5
-A64_MCP=$(python3 - "$A64_FILE" <<'PYEOF'
-import subprocess, json, sys, threading
+TOOLBIN="$(ls "$ROOT"/../lacus/bianque-tools/dist/bianque-tools-* 2>/dev/null | head -1)"
+A64_MCP=$(TOOLBIN="$TOOLBIN" python3 - "$A64_FILE" <<'PYEOF'
+import subprocess, json, sys, threading, os
 cfg = sys.argv[1] if len(sys.argv) > 1 else ""
-p = subprocess.Popen(["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64",
-                      "datasources"],
+toolbin = os.environ.get("TOOLBIN", "")
+p = subprocess.Popen([toolbin, "datasources"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                      text=True, env={"BQ_DATASOURCES_CONFIG": cfg, "PATH": "/usr/bin:/bin"})
 def send(o):
@@ -1581,8 +1582,8 @@ echo "$A64_MCP" | grep -q '42.5' && pass "A64 datasources 工具经 MCP 出数�
 kill $FAKEPROM_PID 2>/dev/null
 
 say "A65 告警会话绑定 platform/monitoring（enrich 粘性，决策点 3）"
-# 夹具标题避开强域词（内存/CPU/pod 等）：粘性「出域接全量链」是既有特性——带强域
-# 意图的告警会正确转诊断链；enrich 粘性断言用无域词告警验证绑定本身。
+# 夹具标题刻意含「告警」强词：机器绑定会话首轮直派修复后（classifyFor 机器身份豁免出域），
+# 即使告警文本带 P1 强域词，enrich 粘性也应保持——修复前此形态必被击穿出域（实弹审计）。
 A65_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" \
   -d '{"source":"alertmanager","fingerprint":"e2e-fp-a65","severity":"warning","title":"自定义指标告警：app_metric_qps 超阈值","labels":{"host":"localhost"},"annotations":{"description":"自定义监控指标越限（enrich 夹具）"},"starts_at":"2026-09-15T12:00:00Z"}')
 A65_SID=$(echo "$A65_RES" | python3 -c "import sys,json;print(json.load(sys.stdin)['data'].get('session_id',''))")
@@ -1590,7 +1591,7 @@ A65_SID=$(echo "$A65_RES" | python3 -c "import sys,json;print(json.load(sys.stdi
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$A65_SID'")" = "platform/monitoring" ] \
   && pass "A65 会话粘性绑定 monitoring" || fail "A65 粘性绑定失败"
 [ "$(wait_session "$A65_SID" 60)" = "succeeded" ] && pass "A65 enrich 会话 succeeded" || fail "A65 会话终态"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_sessions WHERE session_id='$A65_SID'" 2>/dev/null
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$A65_SID'"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

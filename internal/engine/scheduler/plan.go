@@ -128,9 +128,13 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 			s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", stepStatus)
 			return nil, fmt.Errorf("等待审批失败: %w", err)
 		}
-		if _, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, "waiting_approval", approvalToStep(status)); err != nil {
-			s.logf("审批环节终态迁移失败: approval=%s status=%s err=%v", approvalID, status, err)
+		// 迁移用脱离 ctx：决策恰在会话超时/取消前一瞬落地时编排 ctx 已死，环节行会
+		// 永停 waiting_approval（台账不一致，实弹审计发现的极窄竞态窗口）。
+		dctx, dcancel := detachedCtx()
+		if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, "waiting_approval", approvalToStep(status)); terr != nil {
+			s.logf("审批环节终态迁移失败: approval=%s status=%s err=%v", approvalID, status, terr)
 		}
+		dcancel()
 		s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", approvalToStep(status))
 		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalDecided, "info",
 			map[string]any{"approval_id": approvalID, "status": status, "by": note})

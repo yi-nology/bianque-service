@@ -40,11 +40,14 @@ func k8sgptSeverity(kind string) int {
 // mapK8sgptFindings 把 k8sgpt analyze 的 JSON 输出映射为统一 Finding 信封。
 // 一条 result = 一个问题对象（kind/name + error 文本数组）；analyzer_id = kind/name
 // （解释子步「逐条对应 analyzer_id」契约的键）。findings 是证据不是结论——suggestion
-// 留空由解释子步产出（analyzer_first 语义）。ok=false = 输出不可解析（调用方回落全量）。
+// 留空由解释子步产出（analyzer_first 语义）。ok=false = 输出不可解析或**错误信封**
+// （k8sgpt 侧集群不可达/kubeconfig 缺失等经 MCP 以 JSON 体返回——零值结构解析成功会把
+// 故障谎报成「零 findings 全部通过」，必须触发整体回落，与 sysprobe 路径 env.Error 防御对称）。
 func mapK8sgptFindings(out string, groups []string) ([]patrolFinding, bool) {
 	var env struct {
 		Status   string `json:"status"`
 		Problems int    `json:"problems"`
+		Error    string `json:"error"`
 		Results  []struct {
 			Kind  string `json:"kind"`
 			Name  string `json:"name"`
@@ -55,6 +58,12 @@ func mapK8sgptFindings(out string, groups []string) ([]patrolFinding, bool) {
 		} `json:"results"`
 	}
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		return nil, false
+	}
+	// 错误信封判定：显式 error 键、status 为错误态或缺失（正常输出恒带
+	// status=ProblemDetected|OK；解析出 status 空的零值结构=错误体而非健康集群）。
+	if env.Error != "" || env.Status == "" ||
+		(env.Status != "ProblemDetected" && env.Status != "OK" && env.Status != "success") {
 		return nil, false
 	}
 	group := "k8s"
@@ -77,8 +86,8 @@ func mapK8sgptFindings(out string, groups []string) ([]patrolFinding, bool) {
 		if title == "" {
 			continue // 无 error 文本的 result 不构成 finding（如实丢弃，不编造）
 		}
-		if len(title) > 160 {
-			title = title[:160]
+		if runes := []rune(title); len(runes) > 160 { // 按字节截断会切断 UTF-8 序列出乱码
+			title = string(runes[:160])
 		}
 		ev := strings.Join(texts, "\n")
 		if r.Details != "" {

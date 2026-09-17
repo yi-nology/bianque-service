@@ -115,19 +115,28 @@ func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, f
 
 // ArmAll boot re-arm：为全部启用中规则补挂预约。standalone 的 LocalBackend 任务在内存
 // （重启即丢）必须重建；Redis 后端场景下同拍任务幂等，多副本并发 re-arm 无害（spec §4.3）。
+// cron 锚点已过期（停机跨拍）的规则**跳过重算**：scheduleNext(false) 会把锚点无条件推到
+// 未来拍，SweepDue 恒看不到过期锚点 → 跨拍静默丢失（实弹审计发现）；保留过期锚点交给
+// SweepDue → HandleFire → 实拍后 CAS 推进，与 run_at 的补跑语义对齐。
 func (s *AutomationSvc) ArmAll(ctx context.Context) error {
 	list, err := repo.ListActiveAutomations(ctx, s.db)
 	if err != nil {
 		return err
 	}
+	now := time.Now()
+	skippedStale := 0
 	for i := range list {
 		a := &list[i]
-		if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
+		if a.TriggerType == "cron" && a.NextRunAt != nil && a.NextRunAt.Before(now) {
+			skippedStale++
+			continue // 停机跨拍：交 SweepDue 补跑
+		}
+		if err := s.scheduleNext(ctx, a, now, false); err != nil {
 			s.errorf("自动化 re-arm 失败: id=%s err=%v", a.ID, err)
 		}
 	}
 	if len(list) > 0 {
-		s.warnf("自动化 re-arm: %d 条启用中规则", len(list))
+		s.warnf("自动化 re-arm: %d 条启用中规则（停机跨拍待补跑 %d 条）", len(list), skippedStale)
 	}
 	return nil
 }
@@ -211,6 +220,11 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 			// 规则静默停摆到重启。终态行且锚点未动 → 本方补偿续约。
 			if cur != nil && (cur.Status == "created" || cur.Status == "skipped_overlap") {
 				s.warnf("自动化续约补偿：本拍已执行但锚点未推进，补续约: id=%s fire=%d", a.ID, t.EndTime)
+				// 补偿缺账（实弹审计）：winner 崩在 bump 之前时 run_count/last_session_id
+				// 永久缺账，max_runs 有界规则可越界多跑一拍——按 last_session_id 判重补账。
+				if cur.SessionID != "" && a.LastSessionID != cur.SessionID {
+					_ = repo.BumpAutomationFired(ctx, s.db, a.ID, cur.SessionID, time.Now())
+				}
 				return s.advanceAfter(ctx, a, fireAt)
 			}
 			return nil

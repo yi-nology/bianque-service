@@ -16,6 +16,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -27,8 +28,10 @@ import (
 // OnModelBreakerOpen 模型熔断打开观测钩子（main 装配到日志+metrics；nil=静默）。
 var OnModelBreakerOpen func(modelName, lastErr string)
 
-// breakerState 跨派生共享的熔断状态（Breaker 自身并发安全）。
+// breakerState 跨派生共享的熔断状态（Breaker 自身并发安全；OnOpen 的
+// wasOpen/openedNow 判定对由本锁串行化——并行子步下避免熔断打开事件双发）。
 type breakerState struct {
+	mu  sync.Mutex
 	br  *breaker.Breaker
 	now func() time.Time // 测试注入时钟；nil = time.Now
 }
@@ -38,6 +41,22 @@ func (s *breakerState) clock() time.Time {
 		return s.now()
 	}
 	return time.Now()
+}
+
+// record 记一次结果并返回「本次是否由闭合转打开」。
+func (s *breakerState) record(err error, now time.Time) (openedNow bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.br.Success()
+		return false
+	}
+	if s.br == nil {
+		return false
+	}
+	wasOpen := s.br.Opened(now)
+	s.br.Failure(now)
+	return !wasOpen && s.br.Opened(now)
 }
 
 // BreakerModel 熔断装饰模型（构建后只读；OnOpen 构建期设置）。
@@ -93,15 +112,13 @@ func (m *BreakerModel) Stream(ctx context.Context, input []*schema.Message, opts
 
 func (m *BreakerModel) record(ctx context.Context, err error, now time.Time) {
 	if err == nil {
-		m.st.br.Success()
+		m.st.record(nil, now)
 		return
 	}
 	if ctx.Err() != nil {
 		return // 调用方取消/超时：不计入模型连续失败
 	}
-	wasOpen := m.st.br.Opened(now)
-	m.st.br.Failure(now)
-	if !wasOpen && m.st.br.Opened(now) && m.OnOpen != nil {
+	if m.st.record(err, now) && m.OnOpen != nil {
 		m.OnOpen(m.name, err.Error())
 	}
 }

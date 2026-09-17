@@ -39,6 +39,10 @@ type Session struct {
 	// 空 = confirm。创建后不可变更（一期不做运行中切换，防悬空审批竞态）。
 	PolicyMode string `gorm:"size:16" json:"policy_mode,omitempty"`
 
+	// NeedsReview 会话成功但结果存疑（验证低置信 / 存在 failed 环节）：通知扫描兜底读列
+	// 而非重算——事件层判据的验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
+	NeedsReview bool `gorm:"default:false;index" json:"needs_review,omitempty"`
+
 	// LLM 用量汇总（C2 加速列：PublishUsage 收到 llm_usage 时同步累加；明细以 bq_event 事件流为准）。
 	PromptTokens     int64   `json:"prompt_tokens,omitempty"`
 	CompletionTokens int64   `json:"completion_tokens,omitempty"`

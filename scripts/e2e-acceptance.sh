@@ -291,9 +291,10 @@ d=json.load(sys.stdin)['data']
 print(len(d['experts']), ','.join(e['slug'] for e in d['experts']))
 " 2>/dev/null; }
 
-# P1 名册 + 基座锁
+# P1 名册 + 基座锁（名册含 oo 归化员工/k8s-pack，随 dev 树伸缩；下限=基座 23）
 P1=$(experts_of)
-echo "$P1" | grep -q "^1[89]\|^2[0-3]" && pass "P1 名册专家数≥19 (${P1})" || fail "P1 名册专家数异常: ${P1}"
+P1N=$(echo "$P1" | cut -d' ' -f1)
+[ "${P1N:-0}" -ge 23 ] && pass "P1 名册专家数≥23 (${P1N})" || fail "P1 名册专家数异常: ${P1}"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q '"slug":"specialists/security-assistant","name":"安全检测Agent","pack":"os-basics","layer":"expert","kind":"llm","route_priority":"P0"' || true
 LOCKED=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
 import sys,json
@@ -405,7 +406,8 @@ SKN=$(curl -s -m 5 "$BASE/api/v1/skills" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
 print(len(d['skills']), ','.join(s['name'] for s in d['skills'] if s['mode']=='on_demand'))" 2>/dev/null)
-echo "$SKN" | grep -q "^6 " && pass "P8 技能名册 6 条" || fail "P8 名册异常: $SKN"
+SKN_N=$(echo "$SKN" | cut -d' ' -f1)
+[ "${SKN_N:-0}" -ge 6 ] && pass "P8 技能名册≥6 (${SKN_N})" || fail "P8 名册异常: $SKN"
 echo "$SKN" | grep -q "security-ssh-attack" && pass "P8 on_demand 标记（security-ssh-attack）" || fail "P8 缺 on_demand 标记"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills/mode" -d '{"name":"security-ssh-attack","mode":"static"}' | grep -q '"mode":"static"' && pass "P8 mode 切换受理" || fail "P8 mode 切换失败"
 BODY=$(curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['data']['body']))" 2>/dev/null)
@@ -801,8 +803,10 @@ RL2=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/ex
 echo "$RL2" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
-ws=' '.join(d.get('warnings') or [])
-assert 'requires_credentials' not in ws, 'warnings=' + ws
+ws=[w for w in (d.get('warnings') or [])]
+# 只验本用例目标：demo-credpack 的 mysql 前提警告已消除。k8s-pack 的 kubeconfig/k8sgpt
+# 属场景 standing 警告（A7 环境常备、开发环境常缺），不在此清零。
+assert not any('mysql' in w and 'requires_credentials' in w for w in ws), 'warnings=' + ' '.join(ws)
 print('P20-clean')" 2>/dev/null | grep -q "P20-clean" && pass "P20 录实例后警告消除" || fail "P20 警告应消除: $RL2"
 curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && pass "P21 pack 类型入名册（reload 热替换）" || fail "P21 mysql 类型缺失"
 
@@ -1503,7 +1507,10 @@ A62_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
   -d '{"entry":"patrol","input":"做一次全身体检","host":"localhost"}' \
   | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
 [ "$(wait_session "$A62_SID" 90)" = "succeeded" ] && pass "A62 巡检会话 succeeded" || fail "A62 会话终态"
-[ "$(steps_of "$A62_SID" | grep -c 'specialists/')" = "4" ] && pass "A62 4 域专家子步" || fail "A62 解释域数异常"
+# 全量路径域数随 dev 树伸缩（k8s-pack 等扩展域 specialists/k8s-health 合法加入巡检）；
+# 判别本意=「非 analyzer_first 单域全量」：≥4 保留判别力（单域路径=1），合议恰 1 条由下一条守。
+A62_SP=$(steps_of "$A62_SID" | grep -c 'specialists/')
+[ "${A62_SP:-0}" -ge 4 ] && pass "A62 全量路径≥4 域专家子步 (${A62_SP})" || fail "A62 解释域数异常 (${A62_SP}): $(steps_of "$A62_SID")"
 [ "$(events "$A62_SID" "type='verdict_judged'")" = "1" ] && pass "A62 合议事件恰 1 条" || fail "A62 verdict_judged 数异常"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A62_SID' AND type='verdict_judged'" | grep -q '"flow":"patrol"' \
   && pass "A62 patrol 流合议留痕" || fail "A62 缺 patrol 合议留痕"

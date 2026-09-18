@@ -123,3 +123,22 @@ func WalkChainSteps(steps []ChainStep, fn func(ChainStep)) {
 		}
 	}
 }
+
+// MergeChainDefs 引擎视图 Chains 合并（包链 + 控制台自定义链）：同名冲突**包链优先**
+//（平台链是规范面，custom 拒绝同名由服务层保存期把门，这里再兜一道）。返回新 map，
+// 不改两个入参——调用方（快照装配）持有其一。
+func MergeChainDefs(pack, custom map[string]*ChainDef) map[string]*ChainDef {
+	if len(custom) == 0 {
+		return pack
+	}
+	out := make(map[string]*ChainDef, len(pack)+len(custom))
+	for slug, def := range pack {
+		out[slug] = def
+	}
+	for slug, def := range custom {
+		if _, taken := out[slug]; !taken {
+			out[slug] = def
+		}
+	}
+	return out
+}

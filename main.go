@@ -498,8 +498,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("NATS 已连接: %s（事件外发启用）", logredact.Redact(cfg.NATS.URL))
 	}
 
+	// 控制台自定义诊断链服务（spec 2026-09-18-chain-v2-workflow）：先于调度器建立——
+	// 引擎 Chains 视图（初始 + 每次热替换）都要并入启用模板；Run 缝待 sessions 就绪回填。
+	chainsSvc := service.NewChainSvc(db, bus, nil)
+	chainsSvc.SetRegistered(func(slug string) bool { _, ok := snap.Reg.Get(slug); return ok })
+	chainsSvc.SetPackChains(func() map[string]*agents.ChainDef { return snap.Chains })
+	chainsSvc.SetLog(log)
+
+	approvalNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
-		WithNotifier(service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL))
+		WithNotifier(approvalNotifier)
 	approvals.SetRequireSeparateApprover(cfg.Approval.RequireSeparateApprover)
 	if cfg.Approval.FastTrack.Enabled { // N2：低风险短超时档；关闭时保持 Phase② 语义
 		approvals = approvals.WithFastTrack(cfg.Approval.FastTrack.Timeout.Std(), cfg.Approval.FastTrack.MaxRisk)
@@ -530,7 +538,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sched := scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 		PolicyGate: policyGate,
-		Search:     websearchSvc, Plug: snap.Plug, Chains: snap.Chains,
+		Search:     websearchSvc, Plug: snap.Plug,
+		Chains:      agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
+		ChainNotify: approvalNotifier.ChainNotify,                                            // 链 notify 节点推送缝
 		Log: log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:        time.Duration(cfg.Scheduler.StepTimeout),
 		SessionTimeout:     time.Duration(cfg.Scheduler.SessionTimeout),
@@ -577,7 +587,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return err
 		}
 		old := sched.Deps()
-		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.Chains, old.MCPDisabled = next.Reg, ngrd, nrnr, nintent, next.Plug, next.Chains, next.MCPDisabled
+		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.MCPDisabled = next.Reg, ngrd, nrnr, nintent, next.Plug, next.MCPDisabled
+		// 链视图合并（包链优先）：每次热替换都以「文件包链 + DB 启用模板」重建——
+		// 启用模板的启停/改版经 Resync 走同一条回调，无第二装配路径。
+		old.Chains = agents.MergeChainDefs(next.Chains, chainsSvc.EnabledChainDefs(rootCtx))
 		sched.Swap(old)
 		log.Infof("引擎已热替换：experts=%d packs=%d", len(next.Reg.Slugs()), len(next.Metas))
 		return nil
@@ -643,6 +656,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	autoNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, autoNotifier)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
+	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
+	chainsSvc.SetSessions(sessions)
+	chainsSvc.SetRefresher(experts.Resync)
 	autoSvc.SetLog(log)
 	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
 	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
@@ -690,7 +706,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc), Alerts: alertSvc, Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc), Alerts: alertSvc, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics

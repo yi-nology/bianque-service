@@ -447,6 +447,16 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			Summary:    "意图消歧：需澄清后继续",
 			Scope:      "in",
 		}
+	case dec.Action == "chain_disabled":
+		// 绑定链不存在/已停用（粘性直派前置裁决）：引导话术，不报错不裸派——
+		// 与 Chains 分支的「链已停用」同一话术形态。
+		final = &protocol.Report{
+			AgentName: "运维任务调度Agent", Domain: "调度",
+			Symptom:    "检测对象：" + sess.Host + "。" + input,
+			Conclusion: "您要触发的诊断链「" + sess.PinnedExpert + "」不存在或已被停用，请换一种问法或联系管理员启用。",
+			Confidence: protocol.ConfidenceMedium,
+			Summary:    "诊断链不可用", Scope: "in",
+		}
 	case dec.Target == TargetHealthcheck:
 		final, err = s.healthcheckFlow(ctx, sess, flowInput)
 	case dec.Target == TargetFault:
@@ -683,6 +693,15 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 // clarify 挂起的确定性衔接在 HandleTask 中先于本方法处理——其直派优先于粘性。
 func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input string, history string) Decision {
 	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
+		// 自定义链直派（spec 2026-09-18-chain-v2-workflow §4/§8）：链不在路由表（可派发
+		// 不可路由），ClassifyPinned 必然降级全量链——这里直接构造 pinned 决策。链被停用
+		// （不在 Chains 视图）→ 引导话术收口，不报错不裸派。
+		if agents.ValidCustomChainSlug(pinned) {
+			if s.d().Chains != nil && s.d().Chains[pinned] != nil {
+				return Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
+			}
+			return Decision{Action: "chain_disabled", Reason: "绑定诊断链不存在或已停用", Source: "pinned"}
+		}
 		// 机器绑定会话首轮忠于绑定（A5 enrich 实弹修正）：alerts/automation 按规则指定
 		// 执行者的会话，首轮直接粘性直派，不经出域关键词判定——告警文本天然含「告警/
 		// CPU/内存」等 P1 强词，出域判定会把 enrich 会话整体打到诊断链（实证：探针

@@ -53,6 +53,17 @@ func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc) *ChainSvc
 // SetRegistered 注入步骤专家注册校验缝。
 func (s *ChainSvc) SetRegistered(fn func(slug string) bool) { s.registered = fn }
 
+// SetSessions 注入会话服务（main.go 装配序：ChainSvc 先于 SessionSvc 建立以供引擎
+// Chains 视图装配，Run 缝在 sessions 就绪后回填）。
+func (s *ChainSvc) SetSessions(ss *SessionSvc) {
+	if ss == nil {
+		return
+	}
+	s.sessionCreator = func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
+		return ss.Create(ctx, entry, input, host, expertSlug, policyMode, creator)
+	}
+}
+
 // SetPackChains 注入包链集合缝（slug 冲突检查用）。
 func (s *ChainSvc) SetPackChains(fn func() map[string]*agents.ChainDef) { s.packChains = fn }
 

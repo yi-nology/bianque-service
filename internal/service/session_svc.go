@@ -77,8 +77,8 @@ func randChars(n int) string {
 // 超大请求体打爆存储与 token 成本）。
 const maxInputLen = 8000
 
-// validEntry 入口白名单（IDL 契约：报障/巡检/查询）。
-var validEntry = map[string]bool{"incident": true, "patrol": true, "query": true, "healthcheck": true}
+// validEntry 入口白名单（IDL 契约：报障/巡检/查询/健康检查/诊断链）。
+var validEntry = map[string]bool{"incident": true, "patrol": true, "query": true, "healthcheck": true, "chain": true}
 
 // hostRe 主机名/IP 白名单：host 会作为 MCP 工具的目标参数下发，拒绝空白符/shell 元字符。
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
@@ -92,7 +92,7 @@ func validateSessionInput(entry, input, host string) error {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("input 超长（>%d 字节），请精简后重试", maxInputLen))
 	}
 	if entry != "" && !validEntry[entry] {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query|healthcheck）", entry))
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query|healthcheck|chain）", entry))
 	}
 	if host != "" && !hostRe.MatchString(host) {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", textutil.TruncEllipsis(host, 40)))
@@ -103,6 +103,8 @@ func validateSessionInput(entry, input, host string) error {
 // ValidateExpertSlug 显式绑定校验：slug 须在名册（registry 已注册）且未被四闸门停用；
 // stub 不可绑定（与路由表「不路由 stub」同款红线——stub 无真实现，绑定即产出失败会话）。
 // 装配不完整（sched 未注入/名册未加载）一律拒绝，宁错杀不绕过。
+// 例外：自定义诊断链 slug（spec 2026-09-18-chain-v2-workflow §8）——可派发不可路由，
+// 不在 Reg 名册；校验对象=引擎视图 Chains（启用即在视图，停用即摘除）。
 func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 	if slug == "" {
 		return nil
@@ -111,6 +113,12 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 		return ekiterrors.NewBadRequestError("调度器未装配，不可绑定专家")
 	}
 	dp := s.sched.Deps()
+	if agents.ValidCustomChainSlug(slug) {
+		if dp.Chains == nil || dp.Chains[slug] == nil {
+			return ekiterrors.NewBadRequestError(fmt.Sprintf("chain slug %q 不存在或已停用", slug))
+		}
+		return nil
+	}
 	if dp.Reg == nil {
 		return ekiterrors.NewBadRequestError("专家名册未装配，不可绑定专家")
 	}

@@ -21,6 +21,7 @@ include "overview.thrift"
 include "plugin.thrift"
 include "automation.thrift"
 include "alert.thrift"
+include "chain.thrift"
 
 service BianqueAPI {
     // 会话列表（最近 20 条）
@@ -153,6 +154,28 @@ service BianqueAPI {
 
     // cron 预览（未来至多 5 次触发时刻）
     automation.CronPreviewView PreviewAutomationCron(1: automation.CronPreviewReq req) (api.get="/api/v1/automations/preview")
+
+    // ─── 诊断链模板（spec 2026-09-18-chain-v2-workflow）───
+    // 模板名册（新建在前；可派发不可路由，三入口触发）
+    chain.ListChainsView ListChains() (api.get="/api/v1/chains")
+
+    // 创建（slug 规则/DSL 校验/包链冲突，失败 400 带逐条清单）
+    chain.CreateChainView CreateChain(1: chain.CreateChainReq req) (api.post="/api/v1/chains/create")
+
+    // 更新（slug 不可变；spec 全量替换；启用中即时刷新视图）
+    chain.ChainTemplateView UpdateChain(1: chain.UpdateChainReq req) (api.post="/api/v1/chains/update")
+
+    // 详情（含 spec_yaml）
+    chain.ChainTemplateView GetChain(1: chain.GetChainReq req) (api.get="/api/v1/chains/get")
+
+    // 启停（启用=当前 spec 全量复验；停用=从引擎视图摘除）
+    chain.ChainTemplateView SetChainEnabled(1: chain.SetChainEnabledReq req) (api.post="/api/v1/chains/enabled")
+
+    // 删除（仅停用态；被 automation 绑定 409）
+    common.EmptyResp DeleteChain(1: chain.ChainIDReq req) (api.post="/api/v1/chains/delete")
+
+    // 手动触发（entry=chain 建会话，治理链零旁路；停用 409）
+    chain.RunChainView RunChain(1: chain.RunChainReq req) (api.post="/api/v1/chains/run")
 
     // 告警 webhook 接入（A2 告警驱动面）：外部告警 → 幂等/风暴合并 → 会话（治理链零旁路）
     alert.AlertWebhookView AlertWebhook(1: alert.AlertWebhookReq req) (api.post="/api/v1/alerts/webhook")

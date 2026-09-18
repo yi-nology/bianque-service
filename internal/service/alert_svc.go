@@ -135,10 +135,27 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	if in.Severity == "critical" {
 		entry = "incident"
 	}
+	// 链直指路由（spec 2026-09-18-chain-v2-workflow §8）：labels["chain"] 命中启用中的
+	// 自定义链 → entry=chain + 绑定链 slug（Create 校验链在视图，未启用/不存在走回落）。
+	// 未命中/绑定校验失败 → 现状 severity 映射分毫不动，绝不因路由失败吞告警。
+	slug := "platform/monitoring"
+	if chainSlug := strings.TrimSpace(in.Labels["chain"]); chainSlug != "" {
+		if err := s.sessions.ValidateExpertSlug(chainSlug); err == nil {
+			sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), chainSlug, "", "alerts:webhook")
+			if err == nil {
+				res := &AlertWebhookResult{SessionID: sess.SessionID}
+				if err := s.backfill(ctx, row.ID, sess.SessionID, "session_created"); err != nil {
+					return res, err
+				}
+				s.emit(sess.SessionID, sess.CaseID, in, res)
+				return res, nil
+			}
+		}
+		// 回落继续走默认 severity 映射
+	}
 	// enrich 语义（A5 决策点 3）：告警会话绑定 platform/monitoring（粘性直派），先给
 	// 当前指标/告警数值佐证；用户追问（「帮我看看为什么」）经多轮注入自然转诊断链。
 	// 专家未注册（包未加载）时 Create 校验会拒绝——此时回退自动路由，不吞告警。
-	slug := "platform/monitoring"
 	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), slug, "", "alerts:webhook")
 	if err != nil {
 		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", "alerts:webhook")

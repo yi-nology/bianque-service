@@ -6,6 +6,7 @@ import (
 
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
+	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -179,6 +180,28 @@ func toAutomationViews(list []model.Automation) []*automation.AutomationView {
 	out := make([]*automation.AutomationView, 0, len(list))
 	for i := range list {
 		out = append(out, toAutomationView(&list[i]))
+	}
+	return out
+}
+
+// toChainView 链模板视图（node_count 由 spec 解析计算——列表页直显规模，前端免解析 YAML；
+// spec 坏行按 0 兜底：列表不因单行坏 spec 挂掉，详情/启停时才给完整校验错误）。
+func toChainView(t *model.ChainTemplate) *chain.ChainTemplateView {
+	nodeCount := int64(0)
+	if def, err := service.ParseChainSpec(t.Slug, t.Spec); err == nil {
+		nodeCount = int64(agents.FlattenChainSteps(def.Steps))
+	}
+	return &chain.ChainTemplateView{
+		ID: t.ID, Slug: t.Slug, Name: t.Name, Description: t.Description,
+		SpecYaml: string(t.Spec), Enabled: t.Enabled, NodeCount: nodeCount,
+		CreatedBy: t.CreatedBy, CreatedAt: isoTime(t.CreatedAt), UpdatedAt: isoTime(t.UpdatedAt),
+	}
+}
+
+func toChainViews(list []model.ChainTemplate) []*chain.ChainTemplateView {
+	out := make([]*chain.ChainTemplateView, 0, len(list))
+	for i := range list {
+		out = append(out, toChainView(&list[i]))
 	}
 	return out
 }

@@ -310,3 +310,43 @@ func _alertwebhookMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _chainsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listchainsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deletechainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setchainenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatechainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

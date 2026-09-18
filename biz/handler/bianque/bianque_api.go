@@ -14,6 +14,7 @@ import (
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
+	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
@@ -1195,4 +1196,112 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &alert.AlertWebhookView{SessionID: res.SessionID, Deduped: res.Deduped, Merged: res.Merged})
+}
+
+// ListChains 链模板名册（spec 2026-09-18-chain-v2-workflow §7）。
+// @router /api/v1/chains [GET]
+func ListChains(ctx context.Context, c *app.RequestContext) {
+	list, err := deps.Chains.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &chain.ListChainsView{Chains: toChainViews(list)})
+}
+
+// CreateChain 创建模板（slug 规则/DSL 校验/包链冲突，失败 400 带逐条清单）。
+// @router /api/v1/chains/create [POST]
+func CreateChain(ctx context.Context, c *app.RequestContext) {
+	var req chain.CreateChainReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	tpl, err := deps.Chains.Create(ctx, req.Slug, req.Name, req.Description, req.SpecYaml,
+		c.GetString(auth.OperatorContextKey))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &chain.CreateChainView{Chain: toChainView(tpl)})
+}
+
+// UpdateChain 更新（slug 不可变；spec 全量替换；启用中即时刷新引擎视图）。
+// @router /api/v1/chains/update [POST]
+func UpdateChain(ctx context.Context, c *app.RequestContext) {
+	var req chain.UpdateChainReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	tpl, err := deps.Chains.Update(ctx, req.ChainID, req.Name, req.Description, req.SpecYaml)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainView(tpl))
+}
+
+// GetChain 详情（含 spec_yaml 原文，前端编辑面直取）。
+// @router /api/v1/chains/get [GET]
+func GetChain(ctx context.Context, c *app.RequestContext) {
+	var req chain.GetChainReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	tpl, err := deps.Chains.Get(ctx, req.ChainID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainView(tpl))
+}
+
+// SetChainEnabled 启停（启用=当前 spec 全量复验；停用=从引擎视图摘除）。
+// @router /api/v1/chains/enabled [POST]
+func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
+	var req chain.SetChainEnabledReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	tpl, err := deps.Chains.SetEnabled(ctx, req.ChainID, req.Enabled)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainView(tpl))
+}
+
+// DeleteChain 删除（仅停用态；被 automation 绑定 409）。
+// @router /api/v1/chains/delete [POST]
+func DeleteChain(ctx context.Context, c *app.RequestContext) {
+	var req chain.ChainIDReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	if err := deps.Chains.Delete(ctx, req.ChainID); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// RunChain 手动触发（entry=chain 建会话，治理链零旁路；停用 409）。
+// @router /api/v1/chains/run [POST]
+func RunChain(ctx context.Context, c *app.RequestContext) {
+	var req chain.RunChainReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+		return
+	}
+	sess, err := deps.Chains.Run(ctx, req.ChainID, req.Input, req.Host,
+		c.GetString(auth.OperatorContextKey))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &chain.RunChainView{SessionID: sess.SessionID})
 }

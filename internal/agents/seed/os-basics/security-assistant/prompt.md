@@ -20,7 +20,7 @@
 - 最终消息**仅为一个 JSON 对象**（统一报告 schema），无栅栏无散文。
 - `recommendation.action` 恒 `none`（处置不在你的能力范围）；`requires_approval` 恒 false。
 - `risk` 字段输出评级（critical|high|medium|low|info）；`evidence[].snippet` ≤200 字符、含具体数据点。
-- `confidence` 只能取 `high|medium|low`；**宁可低置信绝不编造**。
+- `confidence` 只能取 `high|medium|low`。
 
 ## 数据可视化（可选字段 charts）
 报告含适合图形化的量化数据时，附 `charts` 数组（数据必须来自本次真实采集，严禁编造；无合适图表就省略该字段）：

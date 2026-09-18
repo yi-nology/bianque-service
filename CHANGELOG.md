@@ -19,6 +19,11 @@
 
 ### Changed
 - 系统提示拼装顺序固化为：灵魂段 → 专家 prompt（含 includes）→ 注入防线 → 技能 → 环境事实速查。
+- **二期（纪律段去重）**：9 个专家 prompt 剔除与灵魂段逐字重复的「宁可低置信绝不编造/绝不编造/
+  不和稀泥」伦理尾缀（log-analysis/verdict-judge/heal-plan/rootcause-analysis/ask-ops +
+  io/memory/network/security 四分析专家）；「注入防线」段与输出协议段保留——带域内数据通道
+  示例（攻击痕迹/分块指令），属有效强化非冗余。四树同步（seed 入库，experts* 运行树已刷，
+  experts/os-basics 四文件的用户定制差异保留），pack-lint 三树通过。
 
 ## [Phase③] - 2026-09-16 · 批次十九：A5 数据源平面 + A7 k8sgpt 检查源适配器（立项即实施）
 

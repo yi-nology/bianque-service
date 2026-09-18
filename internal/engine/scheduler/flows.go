@@ -527,10 +527,11 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 	return merged, nil
 }
 
-// runPackChain 包声明诊断链（编排链数据化 v1）：线性只读步骤 + 聚合报告；
-// wantPlan 或聚合建议执行时自动衔接平台治理闭环（planAndApprove：方案→风险评估→
-// 审批→执行→验证——治理环节不归包管）。失败/被禁步骤降级占位不阻塞（bottom gate
-// 已建行留痕），与扇出 degraded 同语义。
+// runPackChain 包声明诊断链（编排链数据化 v2）：节点五类分派（agent/tool/condition/
+// approval/notify，chain_nodes.go）+ 聚合报告；wantPlan 或聚合建议执行时自动衔接平台
+// 治理闭环（planAndApprove：方案→风险评估→审批→执行→验证——治理环节不归链管）。
+// 失败/被禁步骤降级占位不阻塞（bottom gate 已建行留痕）；人工闸门驳回 → 链终止、余下
+// 节点 skip 留痕、报告如实注记。v1 链（无 type 的线性 agent 步骤）语义不变。
 func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input string,
 	ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error) {
 	top := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
@@ -541,33 +542,34 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	topID := top.ID
 	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "created", "running")
 	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
-		map[string]any{"agent": ch.Slug, "steps": len(ch.Steps)})
+		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
-	var chain []protocol.Report
-	for i, st := range ch.Steps {
-		instruction := strings.ReplaceAll(st.Instruction, "{{input}}", input)
-		_, rep, err := s.runAgentStep(ctx, sess, &topID, i+1, ch.Slug, st.Agent, "readonly", instruction, 2, chain)
-		if err != nil || rep == nil {
-			chain = append(chain, degradedReport(st.Agent, fmt.Errorf("步骤失败: %v", err)))
-			continue
-		}
-		chain = append(chain, *rep)
+	st := &chainRunState{chainSlug: ch.Slug, input: input, seq: 1}
+	if err := s.execChainSteps(ctx, sess, &topID, ch.Steps, st); err != nil {
+		return nil, err
 	}
+	chain := st.chain
 
 	report, recSource := Aggregate(ch.Slug, chain)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：输入=链上各步原始报告；
 	// reject 了建议来源报告时阻塞自动进方案（唯一「牙齿」，dispute 仅钳置信度）；
 	// 合议报告进 chain artifacts——wantPlan 显式要方案时方案环节可见裁决。
-	judgeRep := s.runVerdictJudge(ctx, sess, &topID, len(ch.Steps)+1, ch.Slug, "pack_chain", input, recSource, chain)
+	judgeRep := s.runVerdictJudge(ctx, sess, &topID, st.seq+1, ch.Slug, "pack_chain", input, recSource, chain)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep)
 	}
 	hasExec := report.Recommendation != nil && report.Recommendation.Action != protocol.ActionNone
-	if hasExec && judgeBlocksAutoExec(judgeRep, recSource) {
+	if st.aborted != "" {
+		hasExec = false // 链被人工闸门终止：绝不自动进方案
+	} else if hasExec && judgeBlocksAutoExec(judgeRep, recSource) {
 		hasExec = false
 	}
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = "检测对象：" + sess.Host + "。" + input
+	if st.aborted != "" {
+		report.Summary = strings.TrimSpace(report.Summary) + "；【链终止】" + st.aborted
+		report.NeedsFollowup = append(report.NeedsFollowup, st.aborted+"（人工闸门语义，重跑链需重新触发）")
+	}
 	if raw, err := json.Marshal(report); err == nil {
 		_ = repo.SetStepReport(ctx, s.d().DB, topID, raw)
 	}

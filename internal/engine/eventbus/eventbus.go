@@ -88,6 +88,7 @@ const (
 	EventChainDeleted   = "chain_deleted"
 	EventChainToggled   = "chain_toggled"
 	EventChainTriggered = "chain_triggered"
+	EventChainCondition     = "chain_condition"      // 链内 condition 节点判定留痕（field/op/value/命中分支）
 	EventChainGateRequested = "chain_gate_requested" // 链内 approval 节点提请人工闸门
 	EventChainNotifySkipped = "notify_skipped"       // notify 节点降级（未配置/失败，观测有损不阻塞）
 

@@ -81,6 +81,11 @@ var (
 		Help: "LLM 主模型熔断打开计数（model=模型名；非零=主模型持续故障，failover 已由熔断直切备模型）",
 	}, []string{"model"})
 
+	chainNodes = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_chain_nodes_total",
+		Help: "诊断链节点执行计数（type=agent|tool|condition|approval|notify；outcome=succeeded|skipped|degraded|rejected|expired|gate_wait；spec 2026-09-18-chain-v2-workflow §6）",
+	}, []string{"type", "outcome"})
+
 	negationHits = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{
 		Name: "bianque_intent_negation_total",
 		Help: "词表否定守门作废计数（「不要执行」类命中被作废；异常增长=词面误判风险信号）",
@@ -107,6 +112,9 @@ func SetBusDropped(n int64) { busDropped.Set(float64(n)) }
 
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }
+
+// ObserveChainNode 链节点执行计数（v2 五类节点 × 结局）。
+func ObserveChainNode(nodeType, outcome string) { chainNodes.WithLabelValues(nodeType, outcome).Inc() }
 
 // SetAutomationQueue 暴露定时任务队列积压（sweep 周期采样）。
 func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }

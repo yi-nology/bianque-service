@@ -92,6 +92,9 @@ type Deps struct {
 	JudgeEnabled      bool
 	JudgeFlows        map[string]bool // 键 ∈ fault_chain|pack_chain|patrol|healthcheck；true=该流启用合议
 	JudgeMaxArtifacts int             // 单次合议最大裁决工件数；0=调用侧兜底 8
+	// 链模板 notify 节点推送缝（spec 2026-09-18-chain-v2-workflow §6；生产=Notifier.ChainNotify）：
+	// 返回 false=未配置/失败 → 节点降级留痕不阻塞链；nil=一律降级（观测有损原则）。
+	ChainNotify func(chainSlug, text string) bool
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。

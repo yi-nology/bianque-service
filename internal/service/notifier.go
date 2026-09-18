@@ -73,6 +73,17 @@ func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, rea
 	n.send(md, plain(md))
 }
 
+// ChainNotify 链模板 notify 节点推送（spec 2026-09-18-chain-v2-workflow §6）：复用审批
+// IM 通道；返回 false=未配置/文案空（调用侧降级留痕不阻塞链——观测有损原则）。
+func (n *Notifier) ChainNotify(chainSlug, text string) bool {
+	if n == nil || n.url == "" || strings.TrimSpace(text) == "" {
+		return false
+	}
+	md := fmt.Sprintf("**扁鹊诊断链通知**\n> %s\n> %s", chainSlug, text)
+	n.send(md, plain(md))
+	return true
+}
+
 func (n *Notifier) sessionLink(sessionID string) string {
 	if n.baseURL == "" {
 		return ""

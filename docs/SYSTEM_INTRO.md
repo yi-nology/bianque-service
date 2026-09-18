@@ -260,6 +260,8 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 **聚合规则（`aggregate.go`）**：证据 snippet **透传合并不二次提炼**（保真）；置信度**取所有子报告最低**（木桶原理）；建议只取第一条可执行项（单执行建议，控制爆炸半径）。子环节失败走 `degradedReport` 低置信占位——**不编造结论、不阻塞其他域**。
 
+**诊断链 v2 / workflow 模板（spec 2026-09-18-chain-v2-workflow）**：包声明链与控制台自定义链共用一套节点引擎（`runPackChain` 节点五类分派，`chain_nodes.go`）——agent（叶子专家）/ tool（`server.tool` 只读 MCP 直调）/ condition（确定性分支，未选分支逐节点 skip 留痕）/ approval（链内人工闸门，整段复用 `Gate.Submit+AwaitDecision` 内联模式；驳回/超时=链终止）/ notify（复用审批 IM 通道，有损降级不阻塞）。链尾不变：聚合→合议→治理闭环（写操作仍只走 planAndApprove）。**可派发不可路由**：自定义链模板存 `bq_chain_template`（YAML=ChainDef），启用时合成链顶 def 经 `Registry.WithExtraDefs` 克隆注册表**只喂 Guard**（派发边=步骤专家+verdict-judge），不进路由表/名册/插拔视图；触发三入口——手动 `POST /api/v1/chains/run`、automation `entry=chain`（绑定列=链 slug）、告警 `labels["chain"]` 直指（未启用回落 severity 映射不吞告警）。模板 CRUD/启停全量校验清单化（与专家 reload 同 UX），`chain_` 事件族审计留痕，指标 `bianque_chain_nodes_total{type,outcome}`。
+
 ### 3.3 环节状态机（`statemachine/step.go`）
 
 10 个环节状态、硬编码合法转移表，所有迁移走 **repo 层条件 UPDATE**（`WHERE id=? AND status=from`，影响行数=0 即竞态失败）+ 内存快速失败双保险。
@@ -827,3 +829,4 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 | Prometheus 指标 / 日志脱敏 | `internal/metrics/metrics.go` + `internal/logredact/logredact.go` |
 | steps 执行形态门 | `internal/engine/executors/realrun.go`（stepExecutable）+ 协议 Validate steps 契约 |
 | 结论合议层（触发门/裁决/校准） | `internal/engine/scheduler/judge.go`（judgeReason/mergeJudge/applyDisputeCap）+ flows.go 四链接入；种子 `internal/agents/seed/_shared/verdict-judge.yaml` |
+| 诊断链 v2（workflow 模板） | DSL `internal/agents/chain_v2.go`（五类节点/校验/ChainTopDef/WithExtraDefs）+ 引擎 `scheduler/chain_nodes.go` + 模板 `service/chain_svc.go`（bq_chain_template）+ 契约 `idl/chain.thrift`（7 端点）+ 控制台 `web/src/components/chains/` |

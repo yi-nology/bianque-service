@@ -42,7 +42,7 @@ steps:
     agent: specialists/io-analysis       # 叶子专家 slug（禁 engine 与 workflow/ 前缀，同 v1）
     instruction: "针对 {{input}} 做磁盘 IO 分析"
   - type: tool                           # 只读 MCP 工具节点
-    tool: get_performance_snapshot       # 工具真名（MCP 无前缀）；须在已注册 MCP 面内
+    tool: ask-ops.get_performance_snapshot # server.tool 引用（server=conf mcp.servers 键）
     args: {host: "{{host}}"}             # 值支持 {{input}}/{{host}} 占位
   - type: condition                      # 确定性分支（判定是代码不是 LLM）
     when: {field: confidence, op: eq, value: low}
@@ -64,7 +64,7 @@ steps:
 
 1. slug 必须匹配 `^workflow/custom/[a-z0-9-]+$` 且不与包链/既有模板冲突；
 2. steps 非空，扁平节点总数（含分支内）≤ 12；
-3. agent 节点目标须已注册且非 engine/非 workflow/ 前缀（同 v1）；tool 节点工具须在已启用 MCP 面清单内（只读语义由清单契约背书）；
+3. agent 节点目标须已注册且非 engine/非 workflow/ 前缀（同 v1）；tool 节点引用须 `server.tool` 形式（工具在 MCP 面内的存在性**一期不做保存期校验**——工具清单是运行时动态拉取面，落地偏差：由引擎 tool 节点失败降级留痕兜底，spec §3 规则 5 的最终口径）；
 4. condition 的 then/else 内禁嵌套 condition；分支深度只有一层；
 5. approval/notify 的 message/prompt 非空；占位符只允许 `{{input}}/{{host}}/{{summary}}`；
 6. 全链不需要 route_* 字段（不进路由表）；`route_priority` 等字段若出现直接拒绝（防误以为可路由）。

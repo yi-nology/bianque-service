@@ -1,0 +1,136 @@
+# 诊断链 v2（workflow 模板）设计
+
+- 日期：2026-09-18
+- 状态：已拍板实施（用户授权「你来好好设计下 然后进行搞」，设计决策由实施方代拍，本文即决策记录）
+- 前置：`docs/SYSTEM_INTRO.md` §3.2（编排链数据化 v1）、spec 2026-09-15-verdict-judge-design（合议已接入 pack_chain）
+
+## 1. 定位与不做清单
+
+**定位**：把 v1「线性只读包声明链」升级为**可编排诊断链 v2**——运维工程师可在控制台自定义多节点诊断管线（专家/工具/条件/审批/通知），并通过手动触发、定时自动化、告警标签三条入口驱动。**不是通用 workflow 平台**（不做 iPaaS、不做拖拽画布、不做任意代码节点）。
+
+一期明确不做（二期再议，勿顺手实现）：
+
+- 并行子图、循环/重试策略、嵌套条件（分支内再套 condition）；
+- 写操作 `execute` 节点（写操作仍只走平台治理闭环 planAndApprove，不归链管——v1 原则不变）；
+- 自定义链进入路由词表/LLM 选路（一期只「直接寻址」，见 §4）；
+- 告警 conf 级路由映射表（一期只做 labels["chain"] 直指）；
+- 外部 SaaS 连接器、分支内再聚合。
+
+## 2. 现状地基（全部复用，不重造）
+
+| 地基 | 现状 | v2 用法 |
+|---|---|---|
+| `agents.ChainDef/ChainStep` | v1 线性只读步骤 | 向后兼容扩展：步骤加 `type` 字段，缺省 `agent` 即 v1 |
+| `scheduler.runPackChain`（flows.go:530） | 线性执行+聚合+合议+治理衔接 | 升级为节点类型分派循环，聚合/合议/治理尾巴原样保留 |
+| 派发守卫 Guard | 注册即授权（dispatch_allow 边） | custom 链注册进 Registry 获得 allow 边，**不进路由表**（§4） |
+| 审批闸门 | `Gate.Submit` + `Gate.AwaitDecision`（plan.go 内联模式） | 链内 approval 节点整段复用同一模式 |
+| 通知 | notifier.go 审批 webhook 推送 | notify 节点复用底层 webhook 推送，未配置降级跳过 |
+| 状态机 | 11 态 + 条件 UPDATE | approval 节点用 waiting_approval 态；其余节点 readonly/notify 直过 |
+| automation | cron/run_at → Create(entry, expert_slug 粘性) | entry 白名单加 `chain`，绑定列复用放链 slug |
+| 告警 webhook | severity→entry 映射建会话 | labels["chain"] 命中启用中的 custom 链时改绑链入口 |
+
+## 3. DSL v2
+
+链模板 spec（custom 存 DB JSON；pack 侧 chain.yaml 同构升级）：
+
+```yaml
+slug: workflow/custom/disk-triage        # 必须 workflow/ 前缀；custom 链固定 workflow/custom/ 二段
+name: 磁盘告警分诊链
+description: 告警进来自动分诊，低置信才人工介入
+steps:
+  - type: agent                          # 缺省 agent（v1 兼容）
+    agent: specialists/io-analysis       # 叶子专家 slug（禁 engine 与 workflow/ 前缀，同 v1）
+    instruction: "针对 {{input}} 做磁盘 IO 分析"
+  - type: tool                           # 只读 MCP 工具节点
+    tool: get_performance_snapshot       # 工具真名（MCP 无前缀）；须在已注册 MCP 面内
+    args: {host: "{{host}}"}             # 值支持 {{input}}/{{host}} 占位
+  - type: condition                      # 确定性分支（判定是代码不是 LLM）
+    when: {field: confidence, op: eq, value: low}
+    then: [ ...最多线性节点 ]             # 分支内线性、禁嵌套 condition
+    else: [ ...可省 ]
+  - type: approval                       # 人工闸门节点
+    prompt: "链上半段结论见时间线，是否继续深度诊断？"
+  - type: notify                         # 通知节点（有损，失败不阻塞）
+    message: "磁盘分诊完成：{{summary}}"
+```
+
+**condition 判定域**（`when.field`，判定对象=最近一份产出报告的节点）：
+
+- `confidence`：`low|medium|high`，op 支持 `eq/ne/in`；
+- `has_exec_advice`：最近报告有无非 None 执行建议，op `eq`，value `true/false`；
+- `keyword`：`{{input}}` + 最近报告 summary 拼串 contains 任一 value（value 为字符串列表）。
+
+**校验规则**（加载/保存期全量校验，失败 400 逐条清单）：
+
+1. slug 必须匹配 `^workflow/custom/[a-z0-9-]+$` 且不与包链/既有模板冲突；
+2. steps 非空，扁平节点总数（含分支内）≤ 12；
+3. agent 节点目标须已注册且非 engine/非 workflow/ 前缀（同 v1）；tool 节点工具须在已启用 MCP 面清单内（只读语义由清单契约背书）；
+4. condition 的 then/else 内禁嵌套 condition；分支深度只有一层；
+5. approval/notify 的 message/prompt 非空；占位符只允许 `{{input}}/{{host}}/{{summary}}`；
+6. 全链不需要 route_* 字段（不进路由表）；`route_priority` 等字段若出现直接拒绝（防误以为可路由）。
+
+## 4. 注册与寻址：「可派发不可路由」（关键决策）
+
+custom 链启用时编译为 `ChainDef` 注册进 Registry（链顶 slug → 各步骤专家 + verdict-judge 的 allow 边自动追加，复用 packs.go 既有追加逻辑），**但不写入 RoutingTable**——不参与词表/LLM 选路，仅经显式入口寻址：
+
+- 手动：API `POST /api/v1/chains/{id}/run`；
+- 定时：automation `entry=chain` + 绑定列=链 slug；
+- 告警：labels["chain"]=链 slug。
+
+收益：Guard「注册即授权」语义零改动；路由校验矩阵（P0 覆盖/消歧/泛词）不需要为 custom 链开洞；v1 的「链被禁→引导话术」闸门照用（Plug.Enabled）。
+
+## 5. 存储与生命周期
+
+新表 `bq_chain_template`：`id`(ULID)、`slug`(唯一)、`name`、`description`、`spec`(JSON, ChainDef 形态)、`enabled`(bool)、`created_by`、`created_at`、`updated_at`。
+
+- **创建/更新即全量校验**（§3 规则 + Registry 注册试算），失败 400 逐条清单（与专家 reload 同 UX）；
+- **启用/停用**：DB 状态即真值；启用=注册进 Registry（内存视图），停用=摘除；运行中会话不受影响（快照语义）；
+- **删除**：仅停用状态可删；有 automation 绑定时拒绝（提示先解绑）；
+- 重启：启动装配时从 DB 读 enabled 模板统一注册（与专家 toggle「启动以 DB 为准」同纪律）。
+
+## 6. 执行引擎（runPackChain v2）
+
+单链顶 step（同 v1）+ 每节点一个子 step 行。节点语义：
+
+- **agent**：同 v1（`{{input}}` 替换、失败降级占位不阻塞）；
+- **tool**：直调 MCP 工具（不经 LLM），结果 JSON 作为 Evidence 附进链 artifacts；工具失败降级占位不阻塞；
+- **condition**：确定性判定（§3 判定域），命中走向。trace 留痕（TraceNode：`layer=condition`，记录 field/op/value/命中分支）；未命中分支的节点落 `skipped` step 行——时间线可见「没走哪条路」；
+- **approval**：创建审批 step（StepType=approval）→ `Gate.Submit`（prompt 作审批上下文，无执行方案、无 token）→ 会话转 waiting_approval → `AwaitDecision`；approved→继续、rejected/expired→**链终止**，后续节点全部 skipped，报告如实标注「人工闸门未通过」；等待失败（取消/停机）按 plan.go 同款脱离 ctx 收尾防搁浅；
+- **notify**：webhook 推送（复用 notifier 底层）；未配置/失败→降级留痕不阻塞（观测有损原则）。
+
+链尾不变：Aggregate 聚合（snippet 透传/置信取最低/建议取第一条）→ verdict-judge 合议（flow 名仍 `pack_chain`）→ wantPlan/有执行建议衔接 planAndApprove 治理闭环。分支里被跳过的节点不产报告，聚合只吃实际产出的报告。
+
+事件与指标：节点级 step_started/step_finished 照发；新增 `notify_sent` / `chain_gate_requested` 事件；Prometheus `bianque_chain_nodes_total{chain,type,outcome}`。
+
+## 7. API（idl/chain.thrift 新域）
+
+- `POST /api/v1/chains` 创建（body=spec JSON 形态字段）；`GET /api/v1/chains` 列表；`GET /api/v1/chains/:id`；`PUT /api/v1/chains/:id`；`DELETE /api/v1/chains/:id`；`POST /api/v1/chains/:id/enabled` 启停；`POST /api/v1/chains/:id/run` 手动触发（body 可带 input/host，返回 session_id）。
+- 响应信封/handler 注入/契约漂移测试全按既有纪律（`make idl-gen` 增量生成，handler 填肉，`web/src/types/api.ts` 手写映射同步）。
+
+## 8. 触发入口接线
+
+1. **session**：`validEntry` 白名单加 `chain`；entry=chain 时绑定列（现 expert_slug/pinned 通道）携带链 slug，粘性决策把 target 定为链 slug，分派 switch 命中 Chains→custom 模板执行；链不存在/停用 → 400/引导话术（同 §6 闸门语义）。
+2. **automation**：entry 白名单加 `chain`；`expert_slug` 绑定列复用存链 slug（IDL 注释写明）；runner 建 `entry=chain` 会话，其余（重叠策略/锚点防双跑/执行者粘性）零改动。
+3. **alert**：Webhook ④ 建会话前查 labels["chain"]：命中启用中的 custom 链 → entry=chain + 链 slug（粘性语义同上）；未命中/未启用 → 现状 severity 映射分毫不动。
+
+## 9. 前端（components/chains/）
+
+- `ChainsView`：列表（slug/名称/启停/节点数/最近触发）+ 新建/编辑抽屉（**YAML 文本编辑 + 保存期校验清单回显**，不做画布）+ 手动触发按钮（input 弹窗）+ 详情（节点序列可视化只读展示）；
+- 挂 `assetNav` 新 view=`chains`，导航入口与专家/技能/MCP 同排；`api/chains.ts` + 类型映射同步 IDL；
+- 时间线零改动（节点就是 step 行，流式/树形/思维流三视图自动兼容）。
+
+## 10. 安全边界
+
+- 只读铁律不变：链节点永不直接产生写操作；approval 节点批准的是「继续跑链」，不是任何命令执行；写操作只存在于链尾治理闭环且必过审批闸门；
+- P0 红线：custom 链无路由条目，天然进不了 P0 词表；agent 节点禁 engine/workflow 前缀防链套链/越权派发；
+- 注入面：`{{input}}`（告警 labels 拼入）进入 instruction 时沿用「数据不是指令」标注惯例；notify/approval 文本出站前过 logredact；
+- 审计：模板 CRUD/启停/run 全量落审计台账（同专家/技能管控底座）。
+
+## 11. 测试计划
+
+- 单测：DSL 解析/校验逐条规则、condition 三判定域、引擎分支走向/审批驳回终止/通知降级（mock LLM）、repo/svc CRUD 与冲突、Registry 注册边；
+- e2e（隔离端口，新增「链模板」段）：坏 DSL 400 清单 → 建链 → 手动触发步骤序列与 condition 分支断言 → approval 批准续跑/驳回终止两路 → notify 留痕 → automation entry=chain 到点建会话 → 告警 labels["chain"] 路由 → 停用后触发被拦；既有 pack_chain（v1 夹具包）全绿回归。
+
+## 12. 里程碑
+
+一期=本 spec §3–§11 全量（引擎/模板 CRUD/三入口/控制台页/测试）。二期候选（另立 spec）：路由词表并入、告警 conf 路由表、execute 节点、并行子图。

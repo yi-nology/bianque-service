@@ -58,10 +58,27 @@ var packKnownChains = map[string]bool{
 	"workflow/perf-tuning":   true,
 }
 
-// ChainStep 链步骤（v1：线性只读诊断步骤；治理闭环由平台在链尾自动衔接）。
+// ChainStep 链步骤（v2：节点五类 agent|tool|condition|approval|notify；type 缺省 agent
+// 即 v1 线性只读链，老 chain.yaml 零改动可跑）。校验规则见 chain_v2.go ValidateChainSteps。
 type ChainStep struct {
-	Agent       string `yaml:"agent"`       // 叶子专家 slug（llm/stub；禁 engine 与 workflow/ 前缀）
-	Instruction string `yaml:"instruction"` // 委派指令模板，{{input}} 占位用户输入
+	Type        string         `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify
+	Agent       string         `yaml:"agent"`       // agent 节点：叶子专家 slug（禁 engine 与 workflow/ 前缀）
+	Instruction string         `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
+	Tool        string         `yaml:"tool"`        // tool 节点：MCP 工具真名（只读面）
+	Args        map[string]any `yaml:"args"`        // tool 节点：参数模板（值支持 {{input}}/{{host}}）
+	When        *ChainWhen     `yaml:"when"`        // condition 节点：判定条件
+	Then        []ChainStep    `yaml:"then"`        // condition 节点：命中分支（线性，禁嵌套 condition）
+	Else        []ChainStep    `yaml:"else"`        // condition 节点：未命中分支（可省）
+	Prompt      string         `yaml:"prompt"`      // approval 节点：闸门问语（批准=继续跑链，不是命令执行）
+	Message     string         `yaml:"message"`     // notify 节点：通知文案模板
+}
+
+// ChainWhen 条件判定域（spec 2026-09-18-chain-v2-workflow §3）：判定对象=最近一份产出
+// 报告的节点；判定是确定性代码不是 LLM（engine 侧 evalChainWhen）。
+type ChainWhen struct {
+	Field string `yaml:"field"` // confidence|has_exec_advice|keyword
+	Op    string `yaml:"op"`    // eq|ne|in|contains
+	Value any    `yaml:"value"` // 字符串 / []string / bool
 }
 
 // ChainDef 领域包声明的诊断链（chain.yaml；spec 编排链数据化 v1）。
@@ -463,6 +480,11 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			if strings.HasPrefix(st.Agent, "workflow/") {
 				return nil, fmt.Errorf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, st.Agent)
 			}
+		}
+		// v2 节点规则与控制台模板同源（chain_v2.go）：包作者写 condition/approval/notify
+		// 也走同一套校验——两源一条法律（spec 2026-09-18-chain-v2-workflow §3）。
+		if probs := ValidateChainSteps(chain.Slug, chain.Steps); len(probs) > 0 {
+			return nil, fmt.Errorf("chain %s 步骤校验失败: %s", chain.Slug, strings.Join(probs, "; "))
 		}
 		if chain.RoutePriority == "" {
 			return nil, fmt.Errorf("chain %s 缺 route_priority（链入口须可路由）", chain.Slug)

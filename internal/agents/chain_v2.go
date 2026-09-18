@@ -1,0 +1,114 @@
+package agents
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// 诊断链 v2 校验（spec 2026-09-18-chain-v2-workflow §3）：节点五类、分支深度一层、
+// 扁平节点预算、slug 规则。加载期（包链）/保存期（控制台模板）共用同一套规则——
+// 两源一条法律，漂移无处藏身。
+const ChainNodeMax = 12
+
+var customChainSlugRe = regexp.MustCompile(`^workflow/custom/[a-z0-9-]+$`)
+
+// ValidCustomChainSlug 控制台自定义链的 slug 规则（workflow/ 命名空间的 custom 二段）。
+func ValidCustomChainSlug(slug string) bool { return customChainSlugRe.MatchString(slug) }
+
+// ChainStepType 归一节点类型（type 缺省 agent，v1 兼容的关键）。
+func ChainStepType(s ChainStep) string {
+	if s.Type == "" {
+		return "agent"
+	}
+	return s.Type
+}
+
+// FlattenChainSteps 扁平节点总数（分支内计入）；嵌套由 ValidateChainSteps 拒绝，这里只计数。
+func FlattenChainSteps(steps []ChainStep) int {
+	n := 0
+	for _, s := range steps {
+		n++
+		if ChainStepType(s) == "condition" {
+			n += FlattenChainSteps(s.Then) + FlattenChainSteps(s.Else)
+		}
+	}
+	return n
+}
+
+// ValidateChainSteps v2 全量校验，返回问题清单（空=合法）。清单式失败给控制台逐条回显。
+func ValidateChainSteps(slug string, steps []ChainStep) []string {
+	var probs []string
+	var walk func(ss []ChainStep, inBranch bool)
+	walk = func(ss []ChainStep, inBranch bool) {
+		for i, s := range ss {
+			at := fmt.Sprintf("steps[%d]", i)
+			switch ChainStepType(s) {
+			case "agent":
+				if s.Agent == "" {
+					probs = append(probs, at+": agent 节点缺 agent")
+				} else if strings.HasPrefix(s.Agent, "workflow/") || s.Agent == "ops-scheduler" {
+					probs = append(probs, at+": 链步骤只能是叶子专家（禁 engine/workflow/ 前缀，治理闭环由平台衔接）")
+				}
+				if s.Instruction == "" {
+					probs = append(probs, at+": agent 节点缺 instruction")
+				}
+			case "tool":
+				if s.Tool == "" {
+					probs = append(probs, at+": tool 节点缺 tool（MCP 工具真名）")
+				}
+			case "condition":
+				if inBranch {
+					probs = append(probs, at+": 分支内禁嵌套 condition（分支深度只有一层，二期再议）")
+				}
+				if s.When == nil {
+					probs = append(probs, at+": condition 缺 when")
+				} else if p := validateChainWhen(*s.When); p != "" {
+					probs = append(probs, at+": "+p)
+				}
+				if len(s.Then) == 0 {
+					probs = append(probs, at+": condition 缺 then（至少一条命中路径）")
+				}
+				walk(s.Then, true)
+				walk(s.Else, true)
+			case "approval":
+				if s.Prompt == "" {
+					probs = append(probs, at+": approval 缺 prompt（闸门问语）")
+				}
+			case "notify":
+				if s.Message == "" {
+					probs = append(probs, at+": notify 缺 message")
+				}
+			default:
+				probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify）", at, s.Type))
+			}
+		}
+	}
+	walk(steps, false)
+	if n := FlattenChainSteps(steps); n > ChainNodeMax {
+		probs = append(probs, fmt.Sprintf("扁平节点总数 %d 超上限 %d", n, ChainNodeMax))
+	}
+	return probs
+}
+
+func validateChainWhen(w ChainWhen) string {
+	switch w.Field {
+	case "confidence":
+		switch w.Op {
+		case "eq", "ne", "in":
+		default:
+			return "confidence 只支持 eq/ne/in"
+		}
+	case "has_exec_advice":
+		if w.Op != "eq" {
+			return "has_exec_advice 只支持 eq（value true/false）"
+		}
+	case "keyword":
+		if w.Op != "contains" {
+			return "keyword 只支持 contains（value 字符串列表）"
+		}
+	default:
+		return fmt.Sprintf("非法 when.field %q（confidence|has_exec_advice|keyword）", w.Field)
+	}
+	return ""
+}

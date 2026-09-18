@@ -10,6 +10,7 @@ export type AssetView =
   | 'credentials'
   | 'plugins'
   | 'automation'
+  | 'chains'
   | 'overview'
   | 'approvals';
 

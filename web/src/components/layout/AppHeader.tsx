@@ -70,6 +70,7 @@ export function AppHeader({
             { label: '配置', value: 'credentials' },
             { label: '插件', value: 'plugins' },
             { label: '自动化', value: 'automation' },
+            { label: '诊断链', value: 'chains' },
             { label: '审批', value: 'approvals' },
           ]}
         />

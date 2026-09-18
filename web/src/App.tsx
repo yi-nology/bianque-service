@@ -18,6 +18,7 @@ import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
 import { AutomationsView } from './components/automation/AutomationsView';
+import { ChainsView } from './components/chains/ChainsView';
 import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
 import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalsView } from './components/approvals/ApprovalsView';
@@ -138,6 +139,8 @@ export default function App() {
             <PluginsView />
           ) : view === 'automation' ? (
             <AutomationsView />
+          ) : view === 'chains' ? (
+            <ChainsView />
           ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty

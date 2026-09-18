@@ -473,3 +473,29 @@ export interface ApprovalListResult {
   items: ApprovalView[];
   total: number;
 }
+
+// ── 诊断链模板（spec 2026-09-18-chain-v2-workflow，IDL chain.thrift）──
+export interface ChainTemplateView {
+  id: string;
+  slug: string; // ^workflow/custom/[a-z0-9-]+$（可派发不可路由）
+  name: string;
+  description: string;
+  spec_yaml: string; // ChainDef YAML 文本（编辑面直取直存）
+  enabled: boolean;
+  node_count: number; // 扁平节点总数（含分支内）
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ListChainsResult {
+  chains: ChainTemplateView[];
+}
+
+export interface CreateChainResult {
+  chain: ChainTemplateView;
+}
+
+export interface RunChainResult {
+  session_id: string;
+}

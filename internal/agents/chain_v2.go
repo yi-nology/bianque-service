@@ -131,12 +131,12 @@ func WalkChainSteps(steps []ChainStep, fn func(ChainStep)) {
 func ChainTopDef(def *ChainDef) *AgentDef {
 	edges := map[string]bool{}
 	top := &AgentDef{
-		Slug:       def.Slug,
-		Name:       orChainName(def.Name, def.Slug),
-		Layer:      "flow",
-		Kind:       KindEngine,
-		Pluggable:  boolPtr(true),
-		baseDir:    def.Dir,
+		Slug:      def.Slug,
+		Name:      orChainName(def.Name, def.Slug),
+		Layer:     "flow",
+		Kind:      KindEngine,
+		Pluggable: boolPtr(true),
+		baseDir:   def.Dir,
 	}
 	WalkChainSteps(def.Steps, func(st ChainStep) {
 		if ChainStepType(st) == "agent" && st.Agent != "" {
@@ -161,7 +161,7 @@ func orChainName(name, slug string) string {
 func boolPtr(b bool) *bool { return &b }
 
 // MergeChainDefs 引擎视图 Chains 合并（包链 + 控制台自定义链）：同名冲突**包链优先**
-//（平台链是规范面，custom 拒绝同名由服务层保存期把门，这里再兜一道）。返回新 map，
+// （平台链是规范面，custom 拒绝同名由服务层保存期把门，这里再兜一道）。返回新 map，
 // 不改两个入参——调用方（快照装配）持有其一。
 func MergeChainDefs(pack, custom map[string]*ChainDef) map[string]*ChainDef {
 	if len(custom) == 0 {

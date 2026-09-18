@@ -556,7 +556,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Search:     websearchSvc, Plug: snap.Plug,
 		Chains:      agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
 		ChainNotify: approvalNotifier.ChainNotify,                                            // 链 notify 节点推送缝
-		Log: log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
+		Log:         log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:        time.Duration(cfg.Scheduler.StepTimeout),
 		SessionTimeout:     time.Duration(cfg.Scheduler.SessionTimeout),
 		AnalyzerFirst:      cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门

@@ -2,7 +2,9 @@ package agents
 
 import "testing"
 
-func agentStep() ChainStep { return ChainStep{Agent: "specialists/io-analysis", Instruction: "分析 {{input}}"} }
+func agentStep() ChainStep {
+	return ChainStep{Agent: "specialists/io-analysis", Instruction: "分析 {{input}}"}
+}
 
 func TestValidateChainStepsV1Compat(t *testing.T) {
 	steps := []ChainStep{agentStep(), {Agent: "specialists/memory-analysis", Instruction: "内存 {{input}}"}}
@@ -25,19 +27,19 @@ func TestValidateChainStepsAllTypes(t *testing.T) {
 
 func TestValidateChainStepsRejects(t *testing.T) {
 	cases := map[string][]ChainStep{
-		"非法type":  {{Type: "loop"}},
-		"缺agent":  {{Type: "agent", Instruction: "x"}},
-		"engine前缀": {{Agent: "ops-scheduler", Instruction: "x"}},
-		"workflow前缀": {{Agent: "workflow/heal-plan", Instruction: "x"}},
-		"缺instruction": {{Agent: "specialists/io-analysis"}},
-		"缺tool":       {{Type: "tool"}},
-		"缺prompt":     {{Type: "approval"}},
-		"缺message":    {{Type: "notify"}},
-		"缺when":       {cond(nil, []ChainStep{agentStep()}, nil)},
-		"缺then":       {cond(&ChainWhen{Field: "confidence", Op: "eq", Value: "low"}, nil, nil)},
-		"非法field":     {cond(&ChainWhen{Field: "foo", Op: "eq", Value: "x"}, []ChainStep{agentStep()}, nil)},
-		"非法op":        {cond(&ChainWhen{Field: "confidence", Op: "contains", Value: "low"}, []ChainStep{agentStep()}, nil)},
-		"advice含contains": {cond(&ChainWhen{Field: "has_exec_advice", Op: "contains", Value: true}, []ChainStep{agentStep()}, nil)},
+		"非法type":           {{Type: "loop"}},
+		"缺agent":           {{Type: "agent", Instruction: "x"}},
+		"engine前缀":         {{Agent: "ops-scheduler", Instruction: "x"}},
+		"workflow前缀":       {{Agent: "workflow/heal-plan", Instruction: "x"}},
+		"缺instruction":     {{Agent: "specialists/io-analysis"}},
+		"缺tool":            {{Type: "tool"}},
+		"缺prompt":          {{Type: "approval"}},
+		"缺message":         {{Type: "notify"}},
+		"缺when":            {cond(nil, []ChainStep{agentStep()}, nil)},
+		"缺then":            {cond(&ChainWhen{Field: "confidence", Op: "eq", Value: "low"}, nil, nil)},
+		"非法field":          {cond(&ChainWhen{Field: "foo", Op: "eq", Value: "x"}, []ChainStep{agentStep()}, nil)},
+		"非法op":             {cond(&ChainWhen{Field: "confidence", Op: "contains", Value: "low"}, []ChainStep{agentStep()}, nil)},
+		"advice含contains":  {cond(&ChainWhen{Field: "has_exec_advice", Op: "contains", Value: true}, []ChainStep{agentStep()}, nil)},
 		"keyword非contains": {cond(&ChainWhen{Field: "keyword", Op: "eq", Value: "x"}, []ChainStep{agentStep()}, nil)},
 	}
 	for name, steps := range cases {

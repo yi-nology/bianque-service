@@ -24,12 +24,12 @@ import (
 
 // chainRunState 单次链执行的可变状态（节点循环共享）。
 type chainRunState struct {
-	chainSlug string              // 链顶 slug（环节归属标签）
-	input     string              // 会话输入原文（{{input}} 替换源 + keyword 判定域）
-	chain     []protocol.Report   // 产出报告的节点 artifacts（聚合/合议输入）
-	last      *protocol.Report    // 最近一份产出报告（condition 判定域对象）
-	seq       int                 // 节点序号计数（含 skipped 留痕行）
-	aborted   string              // 非空=链已被人工闸门终止（原因），余下节点全部 skip 留痕
+	chainSlug string            // 链顶 slug（环节归属标签）
+	input     string            // 会话输入原文（{{input}} 替换源 + keyword 判定域）
+	chain     []protocol.Report // 产出报告的节点 artifacts（聚合/合议输入）
+	last      *protocol.Report  // 最近一份产出报告（condition 判定域对象）
+	seq       int               // 节点序号计数（含 skipped 留痕行）
+	aborted   string            // 非空=链已被人工闸门终止（原因），余下节点全部 skip 留痕
 }
 
 func (st *chainRunState) nextSeq() int { st.seq++; return st.seq }

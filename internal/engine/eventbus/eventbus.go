@@ -83,11 +83,11 @@ const (
 
 	// 链模板审计事件（spec 2026-09-18-chain-v2-workflow §10）：模板 CRUD/启停/触发留痕
 	//（bq_event，经 /api/v1/audit?type=chain_ 前缀过滤可见）；节点级事件在 scheduler 侧。
-	EventChainCreated   = "chain_created"
-	EventChainUpdated   = "chain_updated"
-	EventChainDeleted   = "chain_deleted"
-	EventChainToggled   = "chain_toggled"
-	EventChainTriggered = "chain_triggered"
+	EventChainCreated       = "chain_created"
+	EventChainUpdated       = "chain_updated"
+	EventChainDeleted       = "chain_deleted"
+	EventChainToggled       = "chain_toggled"
+	EventChainTriggered     = "chain_triggered"
 	EventChainCondition     = "chain_condition"      // 链内 condition 节点判定留痕（field/op/value/命中分支）
 	EventChainGateRequested = "chain_gate_requested" // 链内 approval 节点提请人工闸门
 	EventChainNotifySkipped = "notify_skipped"       // notify 节点降级（未配置/失败，观测有损不阻塞）

@@ -49,5 +49,6 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 		&model.Automation{},
 		&model.AutomationRun{},
 		&model.Alert{},
+		&model.ChainTemplate{},
 	)
 }

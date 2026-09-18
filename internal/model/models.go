@@ -236,3 +236,20 @@ type Alert struct {
 }
 
 func (Alert) TableName() string { return "bq_alert" }
+
+// ChainTemplate 控制台自定义诊断链（spec 2026-09-18-chain-v2-workflow §5）：Spec 是
+// agents.ChainDef 的 JSON 形态；Enabled 即运行真值（启动装配与 reload 以 DB 为准，
+// 与专家 toggle 同纪律）。删除仅限停用态、有 automation 绑定拒绝（服务层裁决）。
+type ChainTemplate struct {
+	ID          string    `gorm:"size:32;primaryKey" json:"id"`
+	Slug        string    `gorm:"size:128;uniqueIndex" json:"slug"` // ^workflow/custom/[a-z0-9-]+$
+	Name        string    `gorm:"size:128" json:"name"`
+	Description string    `gorm:"size:512" json:"description"`
+	Spec        []byte    `gorm:"type:text" json:"spec"` // agents.ChainDef JSON
+	Enabled     bool      `json:"enabled"`
+	CreatedBy   string    `gorm:"size:64" json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (ChainTemplate) TableName() string { return "bq_chain_template" }

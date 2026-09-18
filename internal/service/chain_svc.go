@@ -53,6 +53,9 @@ func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc) *ChainSvc
 // SetRegistered 注入步骤专家注册校验缝。
 func (s *ChainSvc) SetRegistered(fn func(slug string) bool) { s.registered = fn }
 
+// SetBus 注入事件总线（装配序晚于服务建立时补挂；nil=审计只落库不广播）。
+func (s *ChainSvc) SetBus(b *eventbus.Bus) { s.bus = b }
+
 // SetSessions 注入会话服务（main.go 装配序：ChainSvc 先于 SessionSvc 建立以供引擎
 // Chains 视图装配，Run 缝在 sessions 就绪后回填）。
 func (s *ChainSvc) SetSessions(ss *SessionSvc) {
@@ -231,6 +234,20 @@ func (s *ChainSvc) EnabledChainDefs(ctx context.Context) map[string]*agents.Chai
 			continue
 		}
 		out[r.Slug] = def
+	}
+	return out
+}
+
+// ChainTopDefs 启用模板 → 合成链顶 def（Guard 派发边注册源，spec §4）。排序稳定：
+// 按模板创建序（ListEnabledChainTemplates ASC），克隆注册表逐次一致。
+func (s *ChainSvc) ChainTopDefs(ctx context.Context) []*agents.AgentDef {
+	defs := s.EnabledChainDefs(ctx)
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]*agents.AgentDef, 0, len(defs))
+	for _, def := range defs {
+		out = append(out, agents.ChainTopDef(def))
 	}
 	return out
 }

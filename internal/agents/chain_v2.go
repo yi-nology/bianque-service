@@ -3,6 +3,7 @@ package agents
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -123,6 +124,41 @@ func WalkChainSteps(steps []ChainStep, fn func(ChainStep)) {
 		}
 	}
 }
+
+// ChainTopDef 由链 def 合成链顶 AgentDef（spec §4）：kind=engine 不经 LLM，派发边=
+// 全部步骤叶子专家 + verdict-judge（照 autoGrantVerdictJudge 先例）。仅喂 Guard——
+// 不进路由表、不进专家名册页（路由表/名册读原始 Registry，不受克隆体影响）。
+func ChainTopDef(def *ChainDef) *AgentDef {
+	edges := map[string]bool{}
+	top := &AgentDef{
+		Slug:       def.Slug,
+		Name:       orChainName(def.Name, def.Slug),
+		Layer:      "flow",
+		Kind:       KindEngine,
+		Pluggable:  boolPtr(true),
+		baseDir:    def.Dir,
+	}
+	WalkChainSteps(def.Steps, func(st ChainStep) {
+		if ChainStepType(st) == "agent" && st.Agent != "" {
+			edges[st.Agent] = true
+		}
+	})
+	edges[JudgeWorkflowSlug] = true
+	for slug := range edges {
+		top.DispatchAllow = append(top.DispatchAllow, slug)
+	}
+	sort.Strings(top.DispatchAllow)
+	return top
+}
+
+func orChainName(name, slug string) string {
+	if name == "" {
+		return slug
+	}
+	return name
+}
+
+func boolPtr(b bool) *bool { return &b }
 
 // MergeChainDefs 引擎视图 Chains 合并（包链 + 控制台自定义链）：同名冲突**包链优先**
 //（平台链是规范面，custom 拒绝同名由服务层保存期把门，这里再兜一道）。返回新 map，

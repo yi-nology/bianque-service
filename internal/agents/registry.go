@@ -91,6 +91,7 @@ type Registry struct {
 	assets    fs.FS               // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
 	packOf    map[string]string   // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
 	analyzers map[string][]string // slug → 巡检检查器组（包 analyzers.yaml；A1 确定性巡检）
+	maxDepth  int                 // 静态最深链上限（WithExtraDefs 克隆重校验复用）
 	// analyzerSource slug → 检查源（A7："k8sgpt"；缺省/未登记=sysprobe）。采集面按源分区。
 	analyzerSource map[string]string
 	// soulOverride 平台灵魂段覆盖（_shared/prompts/soul.md，空=用 DefaultSoul）；
@@ -112,7 +113,7 @@ func LoadFS(maxDepth int) (*Registry, error) {
 
 // NewRegistry 由 defs 构建并校验注册表（悬空引用/唯一性/静态深度）。
 func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
-	reg := &Registry{bySlug: make(map[string]*AgentDef, len(defs))}
+	reg := &Registry{bySlug: make(map[string]*AgentDef, len(defs)), maxDepth: maxDepth}
 	for _, def := range defs {
 		if def.Slug == "" || def.Name == "" || def.Layer == "" {
 			return nil, fmt.Errorf("def 缺少 slug/name/layer: %+v", def)
@@ -154,6 +155,22 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 		}
 	}
 	return reg, nil
+}
+
+// WithExtraDefs 克隆注册表并追加额外 def（诊断链模板的合成链顶，spec
+// 2026-09-18-chain-v2-workflow §4「可派发不可路由」：链顶不进路由表，但要拿到
+// Guard 派发边——Guard 是唯一边检查者，克隆体只喂 Guard，路由/名册/插拔视图不动）。
+// 追加后重跑唯一性/悬空 allow/静态深度全量校验，失败返回错误（调用方 fail-open 用基座）。
+func (r *Registry) WithExtraDefs(extra []*AgentDef) (*Registry, error) {
+	if len(extra) == 0 {
+		return r, nil
+	}
+	defs := make([]*AgentDef, 0, len(r.order)+len(extra))
+	for _, slug := range r.order {
+		defs = append(defs, r.bySlug[slug])
+	}
+	defs = append(defs, extra...)
+	return NewRegistry(defs, r.maxDepth)
 }
 
 // longestChain 从 slug 出发沿 allow 边的最长路径（节点数计，含自身）。

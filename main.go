@@ -338,8 +338,29 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	snap := snapStore.Load()
 	reg := snap.Reg
 
+	// 控制台自定义诊断链服务（spec 2026-09-18-chain-v2-workflow）：须先于 Guard 建立——
+	// 启用模板的合成链顶 def 在 Guard 构建点并入（可派发不可路由：只喂 Guard，不动
+	// 路由表/名册/插拔视图）；Run 缝待 sessions 就绪回填，bus 就绪后补挂广播。
+	chainsSvc := service.NewChainSvc(db, nil, nil)
+	chainsSvc.SetRegistered(func(slug string) bool {
+		_, ok := snapStore.Load().Reg.Get(slug)
+		return ok
+	})
+	chainsSvc.SetPackChains(func() map[string]*agents.ChainDef { return snapStore.Load().Chains })
+	chainsSvc.SetLog(log)
+	// mergeReg 链顶派发边合并（fail-open）：模板引用了已下线专家等异常时以包链基座
+	// 运行并告警——引擎永不因坏模板拒绝启动/热替换，坏链步骤在运行期按 Guard-deny 降级留痕。
+	mergeReg := func(base *agents.Registry) *agents.Registry {
+		merged, err := base.WithExtraDefs(chainsSvc.ChainTopDefs(rootCtx))
+		if err != nil {
+			log.Warnf("自定义链注册失败（模板引用未注册专家？），以包链基座运行: %v", err)
+			return base
+		}
+		return merged
+	}
+
 	// ── 引擎装配 ──
-	grd := dispatch.NewGuard(reg, cfg.Scheduler.MaxDepth)
+	grd := dispatch.NewGuard(mergeReg(reg), cfg.Scheduler.MaxDepth)
 
 	models, err := llm.NewModelRouter(rootCtx, cfg)
 	if err != nil {
@@ -407,6 +428,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /
 	// approval_svc.emit），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
+	chainsSvc.SetBus(bus)
 
 	if pool != nil {
 		// OnError 接线（agentkit v0.9.3 起提供但一直未赋值）：建连失败/列举失败/白名单
@@ -498,13 +520,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("NATS 已连接: %s（事件外发启用）", logredact.Redact(cfg.NATS.URL))
 	}
 
-	// 控制台自定义诊断链服务（spec 2026-09-18-chain-v2-workflow）：先于调度器建立——
-	// 引擎 Chains 视图（初始 + 每次热替换）都要并入启用模板；Run 缝待 sessions 就绪回填。
-	chainsSvc := service.NewChainSvc(db, bus, nil)
-	chainsSvc.SetRegistered(func(slug string) bool { _, ok := snap.Reg.Get(slug); return ok })
-	chainsSvc.SetPackChains(func() map[string]*agents.ChainDef { return snap.Chains })
-	chainsSvc.SetLog(log)
-
 	approvalNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
 		WithNotifier(approvalNotifier)
@@ -573,7 +588,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetMCPConf(cfg.MCP.Servers)
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
-		ngrd := dispatch.NewGuard(next.Reg, cfg.Scheduler.MaxDepth)
+		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
 		nrnr := runner.NewRunner(next.Reg, pool, models).WithSkills(next.Skills).WithSkillOverrides(next.SkillsOverride).
 			WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).
 			WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
@@ -664,6 +679,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
 		autoNotifier.AutomationOutcome(a, sessionID, status, reason, needsReview, fmt.Sprintf("%s/console#session=%s", cfg.Notify.BaseURL, sessionID))
 	})
+	// 手工会话终态报告卡（闭环第一公里）：notify.session_reports 开关（缺省开；url 空=不推）。
+	autoSvc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) {
+		if cfg.Notify.SessionReportsOn() {
+			autoNotifier.SessionFinished(sessionID, title, entry, status, reason, needsReview)
+		}
+	})
 	onAutoFailure := func(t *timertask.Task, err error) {
 		autoNotifier.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))
 	}
@@ -706,7 +727,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc), Alerts: alertSvc, Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc, service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}), Alerts: alertSvc, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics

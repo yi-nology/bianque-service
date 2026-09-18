@@ -111,6 +111,8 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   export BQ_LLM_MOCK_DELAY_MS="${BQ_LLM_MOCK_DELAY_MS:-250}"
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
+  # 工具面二进制（config-local 经 ${BQ_TOOLS_BIN} 引用；异机/CI 用环境覆盖）
+  export BQ_TOOLS_BIN="${BQ_TOOLS_BIN:-$(pwd)/../lacus/bianque-tools/dist/bianque-tools-darwin-arm64}"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
@@ -1593,6 +1595,89 @@ A65_SID=$(echo "$A65_RES" | python3 -c "import sys,json;print(json.load(sys.stdi
   && pass "A65 会话粘性绑定 monitoring" || fail "A65 粘性绑定失败"
 [ "$(wait_session "$A65_SID" 60)" = "succeeded" ] && pass "A65 enrich 会话 succeeded" || fail "A65 会话终态"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$A65_SID'"
+
+# ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
+# mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
+# 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。
+CH_SPEC='slug: workflow/custom/e2e-chain
+name: E2E 分诊链
+description: e2e 沙盘链
+steps:
+  - agent: specialists/memory-analysis
+    instruction: "内存分析 {{input}}"
+  - type: condition
+    when: {field: has_exec_advice, op: eq, value: false}
+    then:
+      - type: notify
+        message: "E2E 链完成：{{summary}}"
+    else:
+      - agent: specialists/io-analysis
+        instruction: "补充 IO 分析 {{input}}"
+'
+printf '%s\n' "$CH_SPEC" > /tmp/ch-spec-e2e.yaml
+
+say "CH-1 坏 DSL 创建被拒（嵌套 condition → 400 清单）"
+CH_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
+  -d '{"slug":"workflow/custom/e2e-bad","name":"坏链","spec_yaml":"slug: workflow/custom/e2e-bad\nsteps:\n  - type: condition\n    when: {field: confidence, op: eq, value: low}\n    then:\n      - type: condition\n        when: {field: keyword, op: contains, value: [x]}\n        then:\n          - agent: specialists/memory-analysis\n            instruction: x {{input}}"}')
+echo "$CH_BAD" | grep -q '嵌套' && pass "CH-1 嵌套 condition 400 逐条清单" || fail "CH-1 应拒绝嵌套: $CH_BAD"
+
+say "CH-2 合法模板创建（默认停用）"
+CH_JSON=$(python3 -c "
+import json
+print(json.dumps({'slug':'workflow/custom/e2e-chain','name':'E2E 分诊链','description':'e2e 沙盘链','spec_yaml':open('/tmp/ch-spec-e2e.yaml').read()}))
+")
+CH_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['chain']['id'])" 2>/dev/null)
+[ -n "$CH_ID" ] && pass "CH-2 模板创建成功" || fail "CH-2 创建失败"
+CH_EN=$(curl -s -m 5 "$BASE/api/v1/chains/get?chain_id=$CH_ID" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['enabled'])" 2>/dev/null)
+[ "$CH_EN" = "False" ] && pass "CH-2 新建默认停用" || fail "CH-2 应默认停用: got $CH_EN"
+
+say "CH-3 停用态触发被拒（409）"
+CH_R1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_ID\",\"input\":\"e2e 触发\"}")
+echo "$CH_R1" | grep -q '"code":409' && pass "CH-3 停用触发 409" || fail "CH-3 应 409: $CH_R1"
+
+say "CH-4 启用 → 手动运行 → 步骤序列/分支/notify 降级断言"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_ID\",\"enabled\":true}" > /dev/null
+curl -s -m 5 "$BASE/api/v1/chains/get?chain_id=$CH_ID" | grep -q '"enabled":true' && pass "CH-4 启用生效" || fail "CH-4 启用失败"
+CH_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_ID\",\"input\":\"e2e 手动触发输入\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$CH_SID" ] && pass "CH-4 手动运行建会话" || fail "CH-4 运行失败"
+[ "$(wait_session "$CH_SID" 90)" = "succeeded" ] && pass "CH-4 链会话 succeeded" || fail "CH-4 会话未收敛"
+steps_of "$CH_SID" | grep -q "specialists/memory-analysis succeeded" && pass "CH-4 agent 节点执行" || fail "CH-4 agent 节点缺失: $(steps_of "$CH_SID")"
+steps_of "$CH_SID" | grep -q "specialists/io-analysis skipped" && pass "CH-4 condition else 分支 skip 留痕" || fail "CH-4 else 分支应 skip"
+steps_of "$CH_SID" | grep -q "skipped" && pass "CH-4 notify 降级留痕（webhook 未配置）" || fail "CH-4 notify 应降级"
+[ "$(events "$CH_SID" "type='chain_condition'")" -ge 1 ] && pass "CH-4 condition 判定留痕" || fail "CH-4 无 condition 事件"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_condition' LIMIT 1" | grep -q '"branch":"then"' \
+  && pass "CH-4 判定命中 then（mock action=none）" || fail "CH-4 应命中 then 分支"
+[ "$(events "$CH_SID" "type='notify_skipped'")" -ge 1 ] && pass "CH-4 notify_skipped 事件留痕" || fail "CH-4 无 notify_skipped"
+
+say "CH-5 automation entry=chain 到点触发（定时入口）"
+CH_AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
+  -d '{"title":"e2e 链定时","trigger_type":"cron","cron_expr":"@every 3600s","entry":"chain","input":"e2e 定时链输入","expert_slug":"workflow/custom/e2e-chain"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
+[ -n "$CH_AID" ] && pass "CH-5 automation entry=chain 创建" || fail "CH-5 automation 创建失败"
+CH_TSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d "{\"automation_id\":\"$CH_AID\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$CH_TSID" ] && pass "CH-5 立即触发建会话" || fail "CH-5 触发失败"
+[ "$(wait_session "$CH_TSID" 90)" = "succeeded" ] && pass "CH-5 定时链会话 succeeded" || fail "CH-5 会话未收敛"
+[ "$(curl -s -m 5 "$BASE/api/v1/sessions/$CH_TSID" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session']['entry'])" 2>/dev/null)" = "chain" ] \
+  && pass "CH-5 会话 entry=chain" || fail "CH-5 entry 不符"
+
+say "CH-6 告警 labels.chain 直指路由（告警入口）"
+CH_ARES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"alertmanager","fingerprint":"e2e-fp-ch6","severity":"warning","title":"磁盘告警","labels":{"host":"localhost","chain":"workflow/custom/e2e-chain"},"annotations":{"description":"链路由夹具"},"starts_at":"2026-09-18T12:00:00Z"}')
+CH_ALERT_SID=$(echo "$CH_ARES" | python3 -c "import sys,json;print(json.load(sys.stdin)['data'].get('session_id',''))")
+[ -n "$CH_ALERT_SID" ] && pass "CH-6 告警建会话" || fail "CH-6 建会话失败: $CH_ARES"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$CH_ALERT_SID'")" = "workflow/custom/e2e-chain" ] \
+  && pass "CH-6 告警粘性绑定链 slug" || fail "CH-6 链绑定失败"
+[ "$(wait_session "$CH_ALERT_SID" 90)" = "succeeded" ] && pass "CH-6 告警链会话 succeeded" || fail "CH-6 会话未收敛"
+
+say "CH-7 停用后触发被拦；绑定中删除被拒（409）；解绑后可删"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_ID\",\"enabled\":false}" > /dev/null
+CH_R2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_ID\",\"input\":\"e2e 停用后触发\"}")
+echo "$CH_R2" | grep -q '"code":409' && pass "CH-7 停用后运行 409" || fail "CH-7 应 409: $CH_R2"
+CH_D1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}")
+echo "$CH_D1" | grep -q '"code":409' && pass "CH-7 绑定中删除 409" || fail "CH-7 应 409: $CH_D1"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d "{\"automation_id\":\"$CH_AID\"}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}" | grep -q '"code":0' \
+  && pass "CH-7 解绑后删除成功" || fail "CH-7 解绑后删除失败"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID')"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

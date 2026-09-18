@@ -1,0 +1,297 @@
+package service
+
+// ChainSvc 控制台自定义诊断链（spec 2026-09-18-chain-v2-workflow §4/§5）。
+// 定位：可派发不可路由——模板存 bq_chain_template（Spec=ChainDef 的 YAML 文本），
+// 启用时经 EnabledChainDefs 并入引擎视图 Chains（main.go 装配点），不进路由表；
+// 触发只有三入口：手动 Run / automation entry=chain / 告警 labels["chain"]。
+// 校验两源同法（包链 chain.yaml 与模板共用 agents.ValidateChainSteps）。
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gopkg.in/yaml.v3"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+)
+
+// ChainSvc 依赖缝（照 AutomationSvc：生产接真实面，测试注假实现）。
+type ChainSvc struct {
+	db  *gorm.DB
+	bus *eventbus.Bus
+	log scheduler.Logger
+
+	// sessionCreator 会话创建缝（生产=SessionSvc.Create；entry=chain 时 expertSlug 位携带链 slug）。
+	sessionCreator func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error)
+	// registered 步骤专家注册校验缝（生产=快照 Reg；nil=跳过该项校验，仅 DSL 层把门）。
+	registered func(slug string) bool
+	// packChains 包链集合缝（生产=快照 Chains；slug 冲突裁决「包链优先」，custom 拒绝同名）。
+	packChains func() map[string]*agents.ChainDef
+	// refresher 视图刷新缝（生产=experts.Resync：启停/删/改后重建引擎 Chains 视图）。
+	refresher func() error
+}
+
+// NewChainSvc 构造；sessions 为空则 Run 不可用（400 收口）。
+func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc) *ChainSvc {
+	s := &ChainSvc{db: db, bus: bus}
+	if sessions != nil {
+		s.sessionCreator = func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
+			return sessions.Create(ctx, entry, input, host, expertSlug, policyMode, creator)
+		}
+	}
+	return s
+}
+
+// SetRegistered 注入步骤专家注册校验缝。
+func (s *ChainSvc) SetRegistered(fn func(slug string) bool) { s.registered = fn }
+
+// SetPackChains 注入包链集合缝（slug 冲突检查用）。
+func (s *ChainSvc) SetPackChains(fn func() map[string]*agents.ChainDef) { s.packChains = fn }
+
+// SetRefresher 注入视图刷新缝（启停/删除后重建引擎 Chains）。
+func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
+
+// SetLog 注入引擎侧告警出口。
+func (s *ChainSvc) SetLog(l scheduler.Logger) { s.log = l }
+
+// Create 新建模板（slug 全局唯一 + spec 全量校验，失败 400 逐条清单）。
+// 新建默认停用：校验通过≠允许上生产，启用是显式治理动作（与专家 reload 同纪律）。
+func (s *ChainSvc) Create(ctx context.Context, slug, name, description, specYAML, by string) (*model.ChainTemplate, error) {
+	slug = strings.TrimSpace(slug)
+	if _, probs := s.ValidateSpec(slug, []byte(specYAML)); len(probs) > 0 {
+		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(probs, "; "))
+	}
+	tpl := &model.ChainTemplate{
+		ID:          newChainTemplateID(),
+		Slug:        slug,
+		Name:        strings.TrimSpace(name),
+		Description: strings.TrimSpace(description),
+		Spec:        []byte(specYAML),
+		Enabled:     false,
+		CreatedBy:   by,
+	}
+	if tpl.Name == "" {
+		tpl.Name = slug
+	}
+	if err := repo.CreateChainTemplate(ctx, s.db, tpl); err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, eventbus.EventChainCreated, tpl, map[string]any{"by": by})
+	return tpl, nil
+}
+
+// Update 更新可编辑字段（slug 不可变——automation/告警 labels 都按 slug 寻址）。
+func (s *ChainSvc) Update(ctx context.Context, id, name, description, specYAML string) (*model.ChainTemplate, error) {
+	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, probs := s.ValidateSpec(tpl.Slug, []byte(specYAML)); len(probs) > 0 {
+		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(probs, "; "))
+	}
+	if err := repo.UpdateChainTemplateSpec(ctx, s.db, id, strings.TrimSpace(name), strings.TrimSpace(description), []byte(specYAML)); err != nil {
+		return nil, err
+	}
+	updated, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	// 启用中的模板改了 spec：立即刷新视图（运行中会话不受影响——快照语义）。
+	if updated.Enabled && s.refresher != nil {
+		if err := s.refresher(); err != nil {
+			s.warnf("链模板更新后刷新视图失败: slug=%s err=%v", updated.Slug, err)
+		}
+	}
+	s.emitAudit(ctx, eventbus.EventChainUpdated, updated, nil)
+	return updated, nil
+}
+
+// Delete 删除（仅停用态；有 automation 绑定拒绝——绑定列是弱外键，删链会留死绑定）。
+func (s *ChainSvc) Delete(ctx context.Context, id string) error {
+	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	if tpl.Enabled {
+		return ekiterrors.NewConflictError("链模板启用中，先停用再删除: " + tpl.Slug)
+	}
+	n, err := repo.CountChainAutomations(ctx, s.db, tpl.Slug)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return ekiterrors.NewConflictError(fmt.Sprintf("链模板被 %d 条定时任务绑定，先解绑再删除: %s", n, tpl.Slug))
+	}
+	if _, err := repo.DeleteChainTemplate(ctx, s.db, id); err != nil {
+		return err
+	}
+	s.emitAudit(ctx, eventbus.EventChainDeleted, tpl, nil)
+	return nil
+}
+
+// SetEnabled 启停。启用=显式治理动作：当前 spec 必须仍然全量合法（包卸载后步骤专家
+// 消失即拒绝，不让断链进视图）；停用=从引擎视图摘除，运行中会话不受影响。
+func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*model.ChainTemplate, error) {
+	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		if _, probs := s.ValidateSpec(tpl.Slug, tpl.Spec); len(probs) > 0 {
+			return nil, ekiterrors.NewBadRequestError("链模板当前不可启用（包面变化后校验未过）: " + strings.Join(probs, "; "))
+		}
+		if s.packChains != nil {
+			if pack := s.packChains(); pack != nil && pack[tpl.Slug] != nil {
+				return nil, ekiterrors.NewConflictError("slug 与包声明链冲突（包链优先）: " + tpl.Slug)
+			}
+		}
+	}
+	if ok, err := repo.SetChainTemplateEnabled(ctx, s.db, id, enabled); err != nil || !ok {
+		return nil, err
+	}
+	if s.refresher != nil {
+		if err := s.refresher(); err != nil {
+			return nil, fmt.Errorf("刷新引擎视图失败: %w", err)
+		}
+	}
+	latest, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, eventbus.EventChainToggled, latest, map[string]any{"enabled": enabled})
+	return latest, nil
+}
+
+// List 全量模板。
+func (s *ChainSvc) List(ctx context.Context) ([]model.ChainTemplate, error) {
+	return repo.ListChainTemplates(ctx, s.db)
+}
+
+// Get 单条。
+func (s *ChainSvc) Get(ctx context.Context, id string) (*model.ChainTemplate, error) {
+	return repo.GetChainTemplate(ctx, s.db, id)
+}
+
+// Run 手动触发：entry=chain 建会话（粘性列携带链 slug），治理链零旁路——P0 红线/
+// 审计门/输入标准化全程生效（与告警/自动化同一入口）。
+func (s *ChainSvc) Run(ctx context.Context, id, input, host, by string) (*model.Session, error) {
+	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if !tpl.Enabled {
+		return nil, ekiterrors.NewConflictError("链模板已停用，启用后再触发: " + tpl.Slug)
+	}
+	if s.sessionCreator == nil {
+		return nil, ekiterrors.NewBadRequestError("会话服务未装配，不可触发链")
+	}
+	sess, err := s.sessionCreator(ctx, "chain", input, host, tpl.Slug, "", "user:"+by)
+	if err != nil {
+		return nil, err
+	}
+	s.emitAudit(ctx, eventbus.EventChainTriggered, tpl, map[string]any{"session_id": sess.SessionID, "by": by})
+	return sess, nil
+}
+
+// EnabledChainDefs 启用模板 → ChainDef 视图（引擎 Chains merge 数据源；解析失败的行
+// 跳过并告警——坏行不上视图也不让整张视图挂掉，与快照韧性同语义）。
+func (s *ChainSvc) EnabledChainDefs(ctx context.Context) map[string]*agents.ChainDef {
+	rows, err := repo.ListEnabledChainTemplates(ctx, s.db)
+	if err != nil {
+		s.warnf("读启用链模板失败: %v", err)
+		return nil
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make(map[string]*agents.ChainDef, len(rows))
+	for _, r := range rows {
+		def, err := ParseChainSpec(r.Slug, r.Spec)
+		if err != nil {
+			s.warnf("链模板 %s 解析失败，跳过: %v", r.Slug, err)
+			continue
+		}
+		out[r.Slug] = def
+	}
+	return out
+}
+
+// ValidateSpec 模板 spec 全量校验：slug 规则 → YAML 解析 → DSL 规则 → 步骤专家注册 →
+// 包链 slug 冲突。返回解析后的 def 与问题清单（空=合法）。
+// tool 节点的「工具在 MCP 面内」一期不保存期校验（工具清单是运行时动态拉取面），
+// 由引擎 tool 节点失败降级留痕兜底（spec §3 规则 5 的落地偏差，已在交付记录注明）。
+func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef, []string) {
+	def, err := ParseChainSpec(slug, specYAML)
+	if err != nil {
+		return nil, []string{err.Error()}
+	}
+	probs := agents.ValidateChainSteps(slug, def.Steps)
+	if s.registered != nil {
+		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
+			if agents.ChainStepType(st) == "agent" && !s.registered(st.Agent) {
+				probs = append(probs, "步骤专家未注册（包未加载或已下线）: "+st.Agent)
+			}
+		})
+	}
+	if s.packChains != nil {
+		if pack := s.packChains(); pack != nil && pack[def.Slug] != nil {
+			probs = append(probs, "slug 与包声明链冲突（包链优先，请换 slug）: "+def.Slug)
+		}
+	}
+	return def, probs
+}
+
+// ParseChainSpec YAML 文本 → ChainDef（slug 一致性在解析层兜住：spec 内 slug 与模板行
+// 不一致直接拒绝，防「改了模板 slug 忘改 spec」的漂移）。
+func ParseChainSpec(expectSlug string, specYAML []byte) (*agents.ChainDef, error) {
+	var def agents.ChainDef
+	if err := yaml.Unmarshal(specYAML, &def); err != nil {
+		return nil, fmt.Errorf("spec YAML 解析: %w", err)
+	}
+	if def.Slug == "" {
+		def.Slug = expectSlug
+	}
+	if def.Slug != expectSlug {
+		return nil, fmt.Errorf("spec 内 slug %q 与模板 slug %q 不一致", def.Slug, expectSlug)
+	}
+	if len(def.Steps) == 0 {
+		return nil, fmt.Errorf("链 %s 无步骤", expectSlug)
+	}
+	return &def, nil
+}
+
+// newChainTemplateID 模板主键（照 newAutomationID 惯例）。
+func newChainTemplateID() string { return "cht-" + randChars(10) }
+
+func (s *ChainSvc) warnf(format string, args ...any) {
+	if s.log != nil {
+		s.log.Errorf(format, args...)
+	}
+}
+
+// emitAudit 模板级留痕（bq_event + 总线；无会话归属，/audit?type=chain_ 前缀可见，
+// 与 automation_ 审计同款）。
+func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemplate, extra map[string]any) {
+	payload := map[string]any{"id": t.ID, "slug": t.Slug, "name": t.Name, "enabled": t.Enabled}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	row := model.Event{Type: typ, Level: "info", Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
+	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
+		s.warnf("链模板审计落库失败: type=%s slug=%s err=%v", typ, t.Slug, err)
+		return
+	}
+	if s.bus != nil {
+		s.bus.Broadcast(eventbus.Event{
+			ID: row.ID, Type: typ, Level: row.Level, Payload: payload, OccurredAt: row.CreatedAt,
+		})
+	}
+}

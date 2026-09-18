@@ -112,3 +112,14 @@ func validateChainWhen(w ChainWhen) string {
 	}
 	return ""
 }
+
+// WalkChainSteps 先序遍历全部节点（含分支内）；校验/注册检查与引擎统计共用同一走法。
+func WalkChainSteps(steps []ChainStep, fn func(ChainStep)) {
+	for _, s := range steps {
+		fn(s)
+		if ChainStepType(s) == "condition" {
+			WalkChainSteps(s.Then, fn)
+			WalkChainSteps(s.Else, fn)
+		}
+	}
+}

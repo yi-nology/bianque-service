@@ -108,13 +108,13 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 		switch r.Status {
 		case "created", "running":
 			out.Sessions.Active += r.N
-		case "waiting_approval":
+		case model.SessionWaitingApproval:
 			out.Sessions.WaitingApproval = r.N
-		case "succeeded":
+		case model.SessionSucceeded:
 			out.Sessions.Succeeded = r.N
-		case "failed":
+		case model.SessionFailed:
 			out.Sessions.Failed = r.N
-		case "cancelled":
+		case model.SessionCancelled:
 			out.Sessions.Cancelled = r.N
 		}
 	}
@@ -145,7 +145,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	}
 
 	// ── 待审批 ──
-	pending, err := repo.CountApprovals(ctx, s.db, "pending")
+	pending, err := repo.CountApprovals(ctx, s.db, model.ApprovalPending)
 	if err != nil {
 		return nil, err
 	}

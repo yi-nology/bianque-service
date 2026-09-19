@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // toolPairer tool_call/tool_result 配对器（单环节一个）。
@@ -178,9 +179,9 @@ func degradedReport(defName string, err error) protocol.Report {
 // approvalToStep 审批终态 → 审批环节状态。
 func approvalToStep(status string) string {
 	switch status {
-	case "approved":
+	case model.ApprovalApproved:
 		return "approved"
-	case "rejected":
+	case model.ApprovalRejected:
 		return "rejected"
 	case "cancelled":
 		return "cancelled"

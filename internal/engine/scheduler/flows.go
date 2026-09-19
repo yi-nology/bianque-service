@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -30,13 +29,10 @@ func (s *Scheduler) simpleAgentFlow(ctx context.Context, sess *model.Session, sl
 // faultChain 故障诊断链（确定性编排）：并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证。
 func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input string, wantPlan bool) (*protocol.Report, error) {
 	// ① 诊断环节（readonly；workflow/fault-diagnosis 作为聚合者）。
-	diagStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Seq: 1, AgentSlug: "workflow/fault-diagnosis", StepType: "readonly", Depth: 1, Status: "created"}
-	if err := repo.CreateStep(ctx, s.d().DB, diagStep); err != nil {
-		return nil, fmt.Errorf("创建诊断环节失败: %w", err)
+	diagID, err := s.openFlowStep(ctx, sess, "workflow/fault-diagnosis", "诊断")
+	if err != nil {
+		return nil, err
 	}
-	diagID := diagStep.ID
-	_, _ = repo.TransitionStep(ctx, s.d().DB, diagID, "created", "running")
 	s.pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": "workflow/fault-diagnosis"})
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
@@ -46,26 +42,11 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 		{"specialists/network-analysis", "【专项诊断】网络维度专项检查：" + input},
 		{"platform/ask-ops", "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
 	})
-	results := make([]protocol.Report, len(children))
-	var wg sync.WaitGroup
-	for i, c := range children {
-		wg.Add(1)
-		go func(i int, c fanoutChild) {
-			defer wg.Done()
-			results[i] = *s.runFanoutChild(ctx, sess, &diagID, i+1,
-				"workflow/fault-diagnosis", c.slug, "readonly", c.instruction, 2)
-		}(i, c)
-	}
-	wg.Wait()
+	results := s.fanoutReports(ctx, sess, &diagID, "workflow/fault-diagnosis", children)
 
 	diagReport, diagRecSource := Aggregate("workflow/fault-diagnosis", results)
-	diagReport.Symptom = "检测对象：" + sess.Host + "。" + input
-	if raw, err := json.Marshal(diagReport); err == nil {
-		_ = repo.SetStepReport(ctx, s.d().DB, diagID, raw)
-	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, diagID, "running", "succeeded")
-	s.pubStepFinished(sess.SessionID, sess.CaseID, diagID, "workflow/fault-diagnosis", "succeeded")
-	s.pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventReportValidated, "info",
+	diagReport.Symptom = symptomLine(sess.Host, input)
+	s.finalizeStepReport(ctx, sess, diagID, "workflow/fault-diagnosis", &diagReport,
 		map[string]any{"confidence": diagReport.Confidence, "evidence": len(diagReport.Evidence)})
 
 	// ② 日志时间线环节（故障链标配：时间线证据是根因/方案的公共输入）。
@@ -101,13 +82,10 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	}
 	if !wantPlan && !hasExec {
 		final := mergeJudge(judgeRep, &diagReport)
-		// 否决留痕（2026-09-15 审查修复）：注记必须写在 mergeJudge 之后的存活报告上——
-		// mergeJudge 的 Summary/NeedsFollowup 取自合议报告（out := *judge），写在 diagReport
-		// 上到不了最终报告（死副作用）。留痕条件与门禁同源（同一 judgeBlocksAutoExec 判定）。
+		// 否决留痕：注记写在存活报告上，留痕条件与门禁同源（同一 judgeBlocksAutoExec
+		// 判定）——机制详见 annotateJudgeVeto。
 		if judgeBlocksAutoExec(judgeRep, diagRecSource) {
-			final.Summary = strings.TrimSpace(final.Summary) +
-				"；【合议否决】执行建议来源报告未被采信，未自动进入方案（理由见 verdicts）"
-			final.NeedsFollowup = append(final.NeedsFollowup, "合议否决执行建议，补采核实后再议（见 verdicts 否决理由）")
+			annotateJudgeVeto(final)
 		}
 		applyDisputeCap(final, judgeRep, diagRecSource)
 		return final, nil
@@ -117,32 +95,11 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 		return nil, err
 	}
 	// ⑤ 汇总：以方案为中心，附诊断证据；合议已在 mergeJudge 内合并其证据与 executed_steps。
-	final := mergeJudge(judgeRep, plan)
-	final.Evidence = append(append([]protocol.Evidence{}, diagReport.Evidence...), final.Evidence...)
-	// 诊断段 executed_steps 保持前序合并（与诊断证据同语义；judge=nil fail-open/门关时
-	// mergeJudge 只拷 plan，丢 diag 段即行为回归——审查 Important-1 修复）。
-	final.ExecutedSteps = append(append(protocol.StringList{}, diagReport.ExecutedSteps...), final.ExecutedSteps...)
-	applyDisputeCap(final, judgeRep, diagRecSource)
-	return final, nil
+	return finalizeWithPlan(judgeRep, plan, &diagReport, diagRecSource), nil
 }
 
 // MCPSysprobe 确定性巡检分析器 server 名（mcp.servers 键 = bianque-tools catalog 注册名）。
 const MCPSysprobe = "sysprobe"
-
-// unwrapMCPText 兼容两层返回形态：InvokableRun 直返 MCP CallToolResult 信封
-// （{"content":[{"type":"text","text":"<业务JSON>"}]}）或已解包的裸 JSON——取最内层文本。
-func unwrapMCPText(out string) string {
-	var wrap struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal([]byte(out), &wrap); err == nil && len(wrap.Content) > 0 && wrap.Content[0].Text != "" {
-		return wrap.Content[0].Text
-	}
-	return out
-}
 
 // patrolDomains 巡检扇出域清单（patrolFlow / healthcheckFlow 共用；裁剪词表在 agents.yaml）。
 // 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go）——巡检两条路径与健康检查的解释
@@ -189,13 +146,10 @@ func (s *Scheduler) basePatrolDomains() []fanoutChild {
 // 仅对涉事域 fanout 解释子步（findings 是证据不是结论，解释禁止新增）。未声明映射 /
 // sysprobe 不可达 → 回落存量全量路径（逐字节现状，存量包零破坏）。
 func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
-	patrolStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Seq: 1, AgentSlug: "workflow/system-patrol", StepType: "readonly", Depth: 1, Status: "created"}
-	if err := repo.CreateStep(ctx, s.d().DB, patrolStep); err != nil {
-		return nil, fmt.Errorf("创建巡检环节失败: %w", err)
+	patrolID, err := s.openFlowStep(ctx, sess, "workflow/system-patrol", "巡检")
+	if err != nil {
+		return nil, err
 	}
-	patrolID := patrolStep.ID
-	_, _ = repo.TransitionStep(ctx, s.d().DB, patrolID, "created", "running")
 
 	domains := s.patrolDomains()
 	// 巡检域裁剪：单域问题不值得全身体检（实弹复盘 2026-09-09：LLM 把"负载曲线"判进
@@ -216,17 +170,7 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 	}
 	s.pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": domainsRun})
-	results := make([]protocol.Report, len(children))
-	var wg sync.WaitGroup
-	for i, c := range children {
-		wg.Add(1)
-		go func(i int, c fanoutChild) {
-			defer wg.Done()
-			results[i] = *s.runFanoutChild(ctx, sess, &patrolID, i+1,
-				"workflow/system-patrol", c.slug, "readonly", c.instruction, 2)
-		}(i, c)
-	}
-	wg.Wait()
+	results := s.fanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
 
 	report, _ := Aggregate("workflow/system-patrol", results)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：巡检无执行建议链路，
@@ -234,7 +178,7 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 	judgeRep := s.runVerdictJudge(ctx, sess, &patrolID, len(children)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
 	report = *mergeJudge(judgeRep, &report)
-	report.Symptom = "检测对象：" + sess.Host + "。" + input
+	report.Symptom = symptomLine(sess.Host, input)
 	report.Domain = "巡检"
 	if len(patrolSkipped) > 0 {
 		report.Summary += "（已停用跳过：" + strings.Join(patrolSkipped, "、") + "）"
@@ -300,7 +244,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 			s.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
 			return nil, false
 		}
-		out = unwrapMCPText(out)
+		out = protocol.UnwrapMCPText(out)
 		var env struct {
 			Error    string              `json:"error"`
 			Run      int                 `json:"analyzers_run"`
@@ -321,9 +265,9 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 			s.logf("session=%s k8sgpt 检查源不可用，回落全量路径: %v", sess.SessionID, err)
 			return nil, false
 		}
-		fs, ok := mapK8sgptFindings(unwrapMCPText(out), k8sgptGroups)
+		fs, ok := mapK8sgptFindings(protocol.UnwrapMCPText(out), k8sgptGroups)
 		if !ok {
-			s.logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, unwrapMCPText(out))
+			s.logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, protocol.UnwrapMCPText(out))
 			return nil, false
 		}
 		findings = append(findings, fs...)
@@ -356,7 +300,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 		rep := &protocol.Report{
 			AgentName:  "workflow/system-patrol",
 			Domain:     "巡检",
-			Symptom:    "检测对象：" + sess.Host + "。" + input,
+			Symptom:    symptomLine(sess.Host, input),
 			Conclusion: fmt.Sprintf("确定性检查器 %d 项全部通过，未发现异常", analyzersRun-analyzersSkipped),
 			Confidence: protocol.ConfidenceHigh,
 			Summary:    "巡检完成：检查器面零异常" + summaryNote,
@@ -389,7 +333,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	judgeRep := s.runVerdictJudge(ctx, sess, patrolID, len(enabled)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
 	report = *mergeJudge(judgeRep, &report)
-	report.Symptom = "检测对象：" + sess.Host + "。" + input
+	report.Symptom = symptomLine(sess.Host, input)
 	report.Domain = "巡检"
 	report.Summary += summaryNote
 	if len(disabled) > 0 {
@@ -399,14 +343,10 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	return &report, true
 }
 
-// finalizePatrolStep 巡检终态收尾（两条路径共用）：报告落库 + 环节终态 + 事件发布。
+// finalizePatrolStep 巡检终态收尾（巡检/健康检查共用）：报告落库 + 环节终态 + 事件发布
+// （finalizeStepReport 骨架 + 巡检族 anomalies 口径）。
 func (s *Scheduler) finalizePatrolStep(ctx context.Context, sess *model.Session, patrolID *uint64, report *protocol.Report) {
-	if raw, err := json.Marshal(report); err == nil {
-		_ = repo.SetStepReport(ctx, s.d().DB, *patrolID, raw)
-	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, *patrolID, "running", "succeeded")
-	s.pubStepFinished(sess.SessionID, sess.CaseID, *patrolID, "workflow/system-patrol", "succeeded")
-	s.pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventReportValidated, "info",
+	s.finalizeStepReport(ctx, sess, *patrolID, "workflow/system-patrol", report,
 		map[string]any{"confidence": report.Confidence, "anomalies": len(report.Evidence)})
 }
 
@@ -416,13 +356,10 @@ func (s *Scheduler) finalizePatrolStep(ctx context.Context, sess *model.Session,
 // 有 findings 涉事域解释子步。不经意图路由、无 LLM 回落路径——配置不全是配置问题，
 // 如实报 skipped，不悄悄烧 LLM。无人值守（automation 定时触发）为第一场景。
 func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
-	top := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Seq: 1, AgentSlug: "workflow/healthcheck", StepType: "readonly", Depth: 1, Status: "created"}
-	if err := repo.CreateStep(ctx, s.d().DB, top); err != nil {
-		return nil, fmt.Errorf("创建健康检查环节失败: %w", err)
+	topID, err := s.openFlowStep(ctx, sess, "workflow/healthcheck", "健康检查")
+	if err != nil {
+		return nil, err
 	}
-	topID := top.ID
-	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "created", "running")
 
 	// healthcheck 是主机检查器语义（A6）：只收 sysprobe 源基座域——k8sgpt 源的集群域
 	// 走 patrol analyzerFirst 适配器（分区采集），不经此处的单次 run_analyzers。
@@ -450,7 +387,7 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 		map[string]any{"agent": "workflow/healthcheck", "groups": groups, "unmapped_domains": unmapped})
 
 	rep := &protocol.Report{AgentName: "workflow/healthcheck", Domain: "健康检查",
-		Symptom: "检测对象：" + sess.Host + "。" + input, Scope: "in"}
+		Symptom: symptomLine(sess.Host, input), Scope: "in"}
 	if len(groups) == 0 {
 		rep.Conclusion = "无已声明的检查器映射（analyzers.yaml），健康检查未执行采集"
 		rep.Confidence = protocol.ConfidenceLow
@@ -467,7 +404,7 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 		s.pubStepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", "failed")
 		return nil, fmt.Errorf("健康检查采集失败: %w", err)
 	}
-	out = unwrapMCPText(out)
+	out = protocol.UnwrapMCPText(out)
 	var env struct {
 		Error    string `json:"error"`
 		Run      int    `json:"analyzers_run"`
@@ -549,13 +486,10 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 // 节点 skip 留痕、报告如实注记。v1 链（无 type 的线性 agent 步骤）语义不变。
 func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input string,
 	ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error) {
-	top := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Seq: 1, AgentSlug: ch.Slug, StepType: "readonly", Depth: 1, Status: "created"}
-	if err := repo.CreateStep(ctx, s.d().DB, top); err != nil {
-		return nil, fmt.Errorf("创建链环节失败: %w", err)
+	topID, err := s.openFlowStep(ctx, sess, ch.Slug, "链")
+	if err != nil {
+		return nil, err
 	}
-	topID := top.ID
-	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "created", "running")
 	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
@@ -580,27 +514,19 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 		hasExec = false
 	}
 	report = *mergeJudge(judgeRep, &report)
-	report.Symptom = "检测对象：" + sess.Host + "。" + input
+	report.Symptom = symptomLine(sess.Host, input)
 	if st.aborted != "" {
 		report.Summary = strings.TrimSpace(report.Summary) + "；【链终止】" + st.aborted
 		report.NeedsFollowup = append(report.NeedsFollowup, st.aborted+"（人工闸门语义，重跑链需重新触发）")
 	}
-	if raw, err := json.Marshal(report); err == nil {
-		_ = repo.SetStepReport(ctx, s.d().DB, topID, raw)
-	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "running", "succeeded")
-	s.pubStepFinished(sess.SessionID, sess.CaseID, topID, ch.Slug, "succeeded")
-	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventReportValidated, "info",
+	s.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,
 		map[string]any{"confidence": report.Confidence, "evidence": len(report.Evidence)})
 
 	if !wantPlan && !hasExec {
-		// 否决留痕（2026-09-15 审查修复）：与 faultChain 同语义同句式——注记写在
-		// mergeJudge 之后的存活报告上，条件与门禁同源（同一 judgeBlocksAutoExec 判定）；
-		// wantPlan 显式要方案不被否决穿透，留痕只放只读收尾分支。
+		// 否决留痕：与 faultChain 同语义同句式（annotateJudgeVeto）；wantPlan 显式要
+		// 方案不被否决穿透，留痕只放只读收尾分支。
 		if judgeBlocksAutoExec(judgeRep, recSource) {
-			report.Summary = strings.TrimSpace(report.Summary) +
-				"；【合议否决】执行建议来源报告未被采信，未自动进入方案（理由见 verdicts）"
-			report.NeedsFollowup = append(report.NeedsFollowup, "合议否决执行建议，补采核实后再议（见 verdicts 否决理由）")
+			annotateJudgeVeto(&report)
 		}
 		applyDisputeCap(&report, judgeRep, recSource)
 		return &report, nil
@@ -609,13 +535,8 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	if err != nil {
 		return nil, err
 	}
-	// 终局组装与 faultChain 对齐（2026-09-15 终审修复）：合议报告为体（裁决/校准置信度
-	// 进终报），建议经 mergeJudge 只从 plan 透传；链聚合证据/足迹前序合并。
-	final := mergeJudge(judgeRep, plan)
-	final.Evidence = append(append([]protocol.Evidence{}, report.Evidence...), final.Evidence...)
-	final.ExecutedSteps = append(append(protocol.StringList{}, report.ExecutedSteps...), final.ExecutedSteps...)
-	applyDisputeCap(final, judgeRep, recSource)
-	return final, nil
+	// 终局组装与 faultChain 对齐：见 finalizeWithPlan。
+	return finalizeWithPlan(judgeRep, plan, &report, recSource), nil
 }
 
 // trimPatrolDomains 巡检域裁剪：输入命中哪些专家的症状词就只巡哪些域；

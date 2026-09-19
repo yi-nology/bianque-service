@@ -259,9 +259,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 
 	// 认领迁移：零行 = 已被他路接手（dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
 	// 同一会话可能并发产出两套环节/审批单）或已被取消。未接手者不产出任何环节与事件。
-	started, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "created", "running")
+	started, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
 	if err != nil {
-		return "failed", err
+		return model.SessionFailed, err
 	}
 	if !started {
 		return "", nil
@@ -444,25 +444,13 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 				s.logf("session=%s 记录澄清挂起态失败: %v", sess.SessionID, err)
 			}
 		}
-		final = &protocol.Report{
-			AgentName:  "运维任务调度Agent",
-			Domain:     "调度",
-			Symptom:    "检测对象：" + sess.Host + "。" + input,
-			Conclusion: dec.Question,
-			Confidence: protocol.ConfidenceMedium,
-			Summary:    "意图消歧：需澄清后继续",
-			Scope:      "in",
-		}
+		final = guidanceReport(symptomLine(sess.Host, input), dec.Question, "意图消歧：需澄清后继续")
 	case dec.Action == "chain_disabled":
 		// 绑定链不存在/已停用（粘性直派前置裁决）：引导话术，不报错不裸派——
 		// 与 Chains 分支的「链已停用」同一话术形态。
-		final = &protocol.Report{
-			AgentName: "运维任务调度Agent", Domain: "调度",
-			Symptom:    "检测对象：" + sess.Host + "。" + input,
-			Conclusion: "您要触发的诊断链「" + sess.PinnedExpert + "」不存在或已被停用，请换一种问法或联系管理员启用。",
-			Confidence: protocol.ConfidenceMedium,
-			Summary:    "诊断链不可用", Scope: "in",
-		}
+		final = guidanceReport(symptomLine(sess.Host, input),
+			"您要触发的诊断链「"+sess.PinnedExpert+"」不存在或已被停用，请换一种问法或联系管理员启用。",
+			"诊断链不可用")
 	case dec.Target == TargetHealthcheck:
 		final, err = s.healthcheckFlow(ctx, sess, flowInput)
 	case dec.Target == TargetFault:
@@ -475,13 +463,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		if !s.d().Plug.Enabled(dec.Target) {
 			dec.Trace = append(dec.Trace, TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
 				Detail: dec.Target + " 已停用，转引导话术"})
-			final = &protocol.Report{
-				AgentName: "运维任务调度Agent", Domain: "调度",
-				Symptom:    "检测对象：" + sess.Host + "。" + input,
-				Conclusion: "您要触发的诊断链「" + dec.Target + "」已被停用，请换一种问法或联系管理员启用。",
-				Confidence: protocol.ConfidenceMedium,
-				Summary:    "诊断链已停用", Scope: "in",
-			}
+			final = guidanceReport(symptomLine(sess.Host, input),
+				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法或联系管理员启用。",
+				"诊断链已停用")
 		} else {
 			final, err = s.runPackChain(ctx, sess, flowInput, s.d().Chains[dec.Target], dec.WantPlan)
 		}
@@ -489,15 +473,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		if s.d().Search != nil {
 			final, err = s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
 		} else {
-			final = &protocol.Report{
-				AgentName:  "运维任务调度Agent",
-				Domain:     "调度",
-				Symptom:    "检测对象：无（概念类问题，不涉及主机）",
-				Conclusion: "概念/操作方法类问题：未接入公开资料检索（可在 etc 配置 websearch.base_url 启用 SearXNG 调研），请描述具体主机问题（如「检查本机内存」「检查 SSH 暴力破解风险」「需要 kill 占内存进程的修复方案」）",
-				Confidence: protocol.ConfidenceMedium,
-				Summary:    "P5 自答：未接入检索，引导话术",
-				Scope:      "in",
-			}
+			final = guidanceReport("检测对象：无（概念类问题，不涉及主机）",
+				"概念/操作方法类问题：未接入公开资料检索（可在 etc 配置 websearch.base_url 启用 SearXNG 调研），请描述具体主机问题（如「检查本机内存」「检查 SSH 暴力破解风险」「需要 kill 占内存进程的修复方案」）",
+				"P5 自答：未接入检索，引导话术")
 		}
 	default:
 		// 路由数据驱动：其余已注册目标一律单 agent 直派。allow 边已在路由表启动校验期保证，
@@ -509,28 +487,15 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		case context.Cause(ctx) == ErrSteered:
 			// 接管：不落终态——写环节摘要后回 created，dispatcher 认领即以接管消息开新一轮
 			//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
-			// ctx 已取消，GORM 会直接中止查询。
+			// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
-			_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, steeredReport(dctx, db, sess.SessionID))
-			if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "created"); ok {
-				s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-					map[string]any{"status": "cancelled", "steered": true, "continued": true})
-				return "created", nil
-			}
-			// 迁移零行 = 他路已接手：不再写任何东西。
-			return "", nil
+			return s.finalizeSteered(dctx, db, sess)
 		case context.Cause(ctx) == ErrUserCancelled:
 			// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 			// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
-			dctx, dcancel := detachedCtx()
-			defer dcancel()
-			_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
-			_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
-				"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
-			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
-				map[string]any{"status": "cancelled", "error": err.Error()})
-			return "cancelled", ctx.Err()
+			s.finalizeCancelled(db, sess, map[string]any{"error": err.Error()})
+			return model.SessionCancelled, ctx.Err()
 		case errors.Is(context.Cause(ctx), ErrSessionDeadline):
 			// 会话级超时：timed_out 终态。必须先于「ctx.Err() != nil（进程停机）」分支——
 			// 停机语义是不落终态留给恢复循环，而超时恰恰要落终态强制收敛。
@@ -543,9 +508,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			return "", ctx.Err()
 		}
 		_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error())
-		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "failed")
+		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
-		return "failed", err
+		return model.SessionFailed, err
 	}
 	// ===== 成功收尾段 =====
 	// 接管/取消信号可能在上文检查之后、写库之前落地（窗口含多次 DB RTT）：收尾写统一
@@ -572,10 +537,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 接管注入若恰在本读取之前落地（接管不迁移状态，只覆写 pending_input + 取消编排
 	// ctx），同样在此命中——自然降级为「排队续跑」，与 InjectInput degraded 语义一致。
 	if s.queuedInput(dctx, sess.SessionID) != "" {
-		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "created"); ok {
+		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
 			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-				map[string]any{"status": "succeeded", "continued": true})
-			return "created", nil
+				map[string]any{"status": model.SessionSucceeded, "continued": true})
+			return model.SessionCreated, nil
 		}
 	}
 	// queuedInput 未命中但接管信号恰在读取之后落地（排队已清、文本已覆写 pending）：
@@ -586,15 +551,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
 	// 语义上已取消，不写成功报告/成功事件（降级内容会覆盖取消报告，succeeded 事件误导审计）。
 	if context.Cause(ctx) == ErrUserCancelled {
-		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
-		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
-			"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
-		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
-			map[string]any{"status": "cancelled"})
-		return "cancelled", nil
+		s.finalizeCancelled(db, sess, nil)
+		return model.SessionCancelled, nil
 	}
 	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
-	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "succeeded")
+	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
 		s.logf("error", "成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
@@ -611,13 +572,13 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// succeeded 已落库，接管信号仍可能恰在终态写与本检查之间落地（接管文本已挂
 	// pending_input 而排队判定未命中）：迁移回 created 续跑，避免「成功 + 待消费注入」僵尸。
 	if context.Cause(ctx) == ErrSteered {
-		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, "succeeded", "created"); ok {
+		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionSucceeded, model.SessionCreated); ok {
 			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-				map[string]any{"status": "cancelled", "steered": true, "continued": true})
-			return "created", nil
+				map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
+			return model.SessionCreated, nil
 		}
 	}
-	finished := map[string]any{"status": "succeeded"}
+	finished := map[string]any{"status": model.SessionSucceeded}
 	needsReview := false
 	// 处置验证未通过：链路完成但结果存疑——终态事件带 needs_review 供前端/下游标"待人工复核"。
 	if final.Domain == "验证" && final.Confidence == protocol.ConfidenceLow {
@@ -643,17 +604,34 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		_ = repo.MarkSessionNeedsReview(dctx, db, sess.SessionID)
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
-	return "succeeded", nil
+	return model.SessionSucceeded, nil
+}
+
+// finalizeCancelled 用户取消收敛（HandleTask 错误路径/成功收尾复查/recovery 恢复段三处
+// 共用，批次二十七收敛）：detached ctx 条件迁移 running→cancelled + 取消报告 + cancelled
+// 事件。取消 API 已先行迁移时这里 0 行——尊重现终态，报告仍覆写为取消说明。extra 并入
+// 事件载荷（error 等诊断字段）。
+func (s *Scheduler) finalizeCancelled(db *gorm.DB, sess *model.Session, extra map[string]any) {
+	dctx, dcancel := detachedCtx()
+	defer dcancel()
+	_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCancelled)
+	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
+		"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
+	payload := map[string]any{"status": model.SessionCancelled}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 
 // finalizeSteered 接管收尾：流程产出作废为环节摘要（接管消息才是下一轮主语），迁移回
 // created 续跑（与自动续跑同一管线）。供 ErrSteered 错误路径与成功收尾段复用。
 func (s *Scheduler) finalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error) {
 	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, steeredReport(ctx, db, sess.SessionID))
-	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "created"); ok {
+	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-			map[string]any{"status": "cancelled", "steered": true, "continued": true})
-		return "created", nil
+			map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
+		return model.SessionCreated, nil
 	}
 	// 迁移零行 = 他路已接手：不再写任何东西。
 	return "", nil
@@ -674,9 +652,9 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	//（waiting_approval——session_timeout 误配为小于审批 TTL 时）；后者不迁移会搁浅到
 	// 审批过期后再由恢复循环收敛。悬空的 pending 审批单无害：会话终态后无人核销 token，
 	// 命令不会执行，审批单按自身 TTL 过期。
-	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "running", "timed_out")
+	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionTimedOut)
 	if !ok && ferr == nil {
-		ok, ferr = repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "timed_out")
+		ok, ferr = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionTimedOut)
 	}
 	if ferr != nil {
 		s.logf("error", "超时收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
@@ -690,8 +668,8 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 		return "", fmt.Errorf("超时收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
-		map[string]any{"status": "timed_out", "error": ErrSessionDeadline.Error()})
-	return "timed_out", nil
+		map[string]any{"status": model.SessionTimedOut, "error": ErrSessionDeadline.Error()})
+	return model.SessionTimedOut, nil
 }
 
 // classifyFor 会话感知分类：绑定专家的会话走粘性路径（硬规则→P0→粘性判定→出域全量链，
@@ -714,18 +692,12 @@ func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input 
 		// ClassifyPinned 对【外部告警】前缀必出域）。用户粘性会话不受影响，次轮起
 		// 出域特性照常（话题漂移仍可换专家）。Source=pinned 与粘性直派同一台账形态
 		//（A37 断言 intent_routed.source）。
-		if history == "" && isMachineCreator(sess.Creator) {
+		if history == "" && model.IsMachineCreator(sess.Creator) {
 			return Decision{Target: pinned, Reason: "机器绑定会话首轮粘性直派（enrich/enforce）", Source: "pinned"}
 		}
 		return s.d().Intent.ClassifyPinned(ctx, input, pinned, history)
 	}
 	return s.d().Intent.Classify(ctx, input, history)
-}
-
-// isMachineCreator 机器身份会话（alerts:webhook / automation:<id>）；空=人为（鉴权
-// 关闭期）按人为语义走完整粘性判定。
-func isMachineCreator(creator string) bool {
-	return strings.HasPrefix(creator, "alerts:") || strings.HasPrefix(creator, "automation:")
 }
 
 // updatePinned 粘性锚点回写裁决：真专家 slug（非 self/websearch）→ 绑定；其余清空；

@@ -63,7 +63,7 @@ func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, rea
 	switch {
 	case needsReview:
 		head = "自动化会话待人工复核"
-	case status == "timed_out":
+	case status == model.SessionTimedOut:
 		head = "自动化会话超时"
 	}
 	md := fmt.Sprintf("**扁鹊 %s**\n> %s（%s）\n> 会话：%s ｜ 终态：%s\n> 原因：%s\n%s",
@@ -93,9 +93,9 @@ func (n *Notifier) SessionFinished(sessionID, title, entry, status, reason strin
 	switch {
 	case needsReview:
 		head = "会话待人工复核"
-	case status == "failed":
+	case status == model.SessionFailed:
 		head = "会话诊断失败"
-	case status == "timed_out":
+	case status == model.SessionTimedOut:
 		head = "会话诊断超时"
 	}
 	md := fmt.Sprintf("**扁鹊 %s**\n> %s\n> 入口：%s ｜ 终态：%s\n> 原因：%s\n%s",

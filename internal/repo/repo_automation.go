@@ -84,14 +84,15 @@ func SetAutomationNext(ctx context.Context, db *gorm.DB, id string, next time.Ti
 		Update("next_run_at", next).Error
 }
 
-// AdvanceAutomationNext 锚点条件推进（compare-and-set）：事务内锁定规则行，仅当锚点
-// 仍等于本拍持有的 expect（=fire_ts）时才写入 next。HandleFire 的锚点校验与续约落库
-// 之间存在 check-then-act 窗口（规则恰被改期）——谓词一次闭合：改期后仍在途的旧拍任务
-// 在此死亡，不再覆盖新锚点形成双链。sqlite 单写者天然串行；PG 以 SELECT FOR UPDATE
-// 阻塞并发改期到事务提交。锚点按 Unix 秒瞬时比较（免存储表示与时区差异，免存量迁移）。
+// withAutomationAnchor 锚点条件更新公共骨架（compare-and-set）：事务内锁定规则行，
+// 仅当锚点仍等于本拍持有的 expect（=fire_ts）时才执行 apply 写入。HandleFire 的锚点
+// 校验与落库之间存在 check-then-act 窗口（规则恰被改期）——谓词一次闭合：改期后仍在途
+// 的旧拍任务在此死亡。sqlite 单写者天然串行；PG 以 SELECT FOR UPDATE 阻塞并发改期到
+// 事务提交。锚点按 Unix 秒瞬时比较（免存储表示与时区差异，免存量迁移）。
 // 返回 false = 锚点已漂移（规则仍存在）；err = NotFound 等真实错误。
-func AdvanceAutomationNext(ctx context.Context, db *gorm.DB, id string, expect, next time.Time) (bool, error) {
-	advanced := false
+func withAutomationAnchor(ctx context.Context, db *gorm.DB, id string, expect time.Time,
+	apply func(tx *gorm.DB) error) (bool, error) {
+	applied := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var a model.Automation
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -101,37 +102,31 @@ func AdvanceAutomationNext(ctx context.Context, db *gorm.DB, id string, expect, 
 		if a.NextRunAt == nil || a.NextRunAt.Unix() != expect.Unix() {
 			return nil
 		}
-		if err := tx.Model(&model.Automation{}).Where("id = ?", id).
-			Update("next_run_at", next).Error; err != nil {
+		if err := apply(tx); err != nil {
 			return err
 		}
-		advanced = true
+		applied = true
 		return nil
 	})
-	return advanced, err
+	return applied, err
+}
+
+// AdvanceAutomationNext 锚点条件推进：HandleFire 续约唯一出口（骨架见 withAutomationAnchor），
+// 写入新锚点 next，不再覆盖新锚点形成双链。
+func AdvanceAutomationNext(ctx context.Context, db *gorm.DB, id string, expect, next time.Time) (bool, error) {
+	return withAutomationAnchor(ctx, db, id, expect, func(tx *gorm.DB) error {
+		return tx.Model(&model.Automation{}).Where("id = ?", id).
+			Update("next_run_at", next).Error
+	})
 }
 
 // CompleteAutomationIfAnchor 锚点条件完结（run_at / max_runs 的到点分支）：完结同样必须
 // 持有锚点——一次性规则在完结落库前被改期时，旧拍的完结不得误杀新排期（规则保持 active）。
 func CompleteAutomationIfAnchor(ctx context.Context, db *gorm.DB, id string, expect time.Time) (bool, error) {
-	completed := false
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var a model.Automation
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "next_run_at").Where("id = ?", id).First(&a).Error; err != nil {
-			return err
-		}
-		if a.NextRunAt == nil || a.NextRunAt.Unix() != expect.Unix() {
-			return nil
-		}
-		if err := tx.Model(&model.Automation{}).Where("id = ?", id).
-			Updates(map[string]any{"status": "completed", "next_run_at": nil}).Error; err != nil {
-			return err
-		}
-		completed = true
-		return nil
+	return withAutomationAnchor(ctx, db, id, expect, func(tx *gorm.DB) error {
+		return tx.Model(&model.Automation{}).Where("id = ?", id).
+			Updates(map[string]any{"status": "completed", "next_run_at": nil}).Error
 	})
-	return completed, err
 }
 
 // CompleteAutomation 收敛 completed（一次性已触发 / max_runs 达到）：清空 next 锚点。

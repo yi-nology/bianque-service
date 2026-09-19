@@ -22,7 +22,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // alertHostRe 与 session_svc.hostRe 同字符集（超集校验失败回落 localhost——告警
@@ -157,9 +156,9 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// enrich 语义（A5 决策点 3）：告警会话绑定 platform/monitoring（粘性直派），先给
 	// 当前指标/告警数值佐证；用户追问（「帮我看看为什么」）经多轮注入自然转诊断链。
 	// 专家未注册（包未加载）时 Create 校验会拒绝——此时回退自动路由，不吞告警。
-	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), slug, "", "alerts:webhook")
+	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), slug, "", model.CreatorAlerts+"webhook")
 	if err != nil {
-		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", "alerts:webhook")
+		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", model.CreatorAlerts+"webhook")
 		if err != nil {
 			return nil, err
 		}
@@ -208,7 +207,7 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
 		return nil, nil
 	}
-	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), chainSlug, "", "alerts:webhook")
+	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), chainSlug, "", model.CreatorAlerts+"webhook")
 	if err != nil {
 		return nil, nil
 	}
@@ -309,26 +308,17 @@ func (s *AlertSvc) backfill(ctx context.Context, id uint64, sessionID, status st
 		Where("id=?", id).Updates(map[string]any{"session_id": sessionID, "status": status}).Error
 }
 
-// emit 告警接入留痕（会话时间线「来源告警」卡；落库前同一脱敏标准）。
+// emit 告警接入留痕（会话时间线「来源告警」卡）：委托 publishEvent 唯一出口；
+// severity=critical 时事件升级 critical 级。
 func (s *AlertSvc) emit(sessionID, caseID string, in AlertInput, res *AlertWebhookResult) {
-	payload, _ := logredact.RedactValue(map[string]any{
+	level := "warning"
+	if in.Severity == "critical" {
+		level = "critical"
+	}
+	publishEvent(s.db, s.bus, sessionID, caseID, nil, eventbus.EventAlertReceived, level, map[string]any{
 		"source": in.Source, "fingerprint": in.Fingerprint, "severity": in.Severity,
 		"title": in.Title, "session_id": res.SessionID, "deduped": res.Deduped, "merged": res.Merged,
-	}).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{SessionID: sessionID, CaseID: caseID, Type: eventbus.EventAlertReceived,
-		Level: "warning", Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
-	if in.Severity == "critical" {
-		row.Level = "critical"
-	}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		return
-	}
-	if s.bus != nil {
-		s.bus.Broadcast(eventbus.Event{ID: row.ID, SessionID: sessionID, CaseID: caseID,
-			Type: row.Type, Level: row.Level, Payload: payload, OccurredAt: row.CreatedAt})
-	}
+	}, nil)
 }
 
 // composeAlertInput 告警 → 会话输入文本（annotations 携带的 description/runbook 全量下发，

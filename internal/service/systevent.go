@@ -1,4 +1,5 @@
-// 系统级事件统一出口：无会话归属事件的 EmitSystemEvent（落 bq_event + 广播）定义于此。
+// 系统级事件统一出口：publishEvent 服务侧事件发布唯一出口（批次二十七收敛，此前
+// 散布 8 份手写拷贝）+ 无会话归属事件的 EmitSystemEvent 薄封装。
 package service
 
 import (
@@ -12,26 +13,42 @@ import (
 	"gorm.io/gorm"
 )
 
-// 系统级事件统一出口（无会话归属）：InsertEvent 落库拿 bq_event 自增 ID → Broadcast 实时扇出，
-// 与会话内事件同一单调游标空间。MCP 池异常、后续平台级审计事件共用，避免各处手写落库时序。
-func EmitSystemEvent(ctx context.Context, db *gorm.DB, bus *eventbus.Bus, typ, level string, payload map[string]any) {
+// publishEvent 服务侧事件发布唯一出口：载荷脱敏 → 同步落库 bq_event 拿自增 ID（SSE
+// 游标唯一单调空间）→ 广播实时面。落库失败放弃广播（宁可 SSE 少一帧，不伪造游标 ID），
+// onDrop 非 nil 时回调告警、nil 为静默降级（审计广播失败不影响调用方主语义）。
+// ctx 用 detached 短超时：发布不得随调用方请求 ctx 取消而丢审计（与 scheduler.pub 同
+// 语义；automation/chain 审计原用请求 ctx，请求取消会连坐丢留痕——批次二十七 §3 收敛）。
+// 返回 false = 落库失败未广播（需要据此中断调用方流程的场景，如定时化建议）。
+func publishEvent(db *gorm.DB, bus *eventbus.Bus, sessionID, caseID string, stepID *uint64,
+	typ, level string, payload map[string]any, onDrop func(error)) bool {
 	if db == nil {
-		return
+		return false
 	}
 	if payload == nil {
 		payload = map[string]any{}
 	}
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	row := model.Event{SessionID: "", Type: typ, Level: level,
-		Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
+	row := model.Event{SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
 	if err := repo.InsertEvent(ctx, db, &row); err != nil {
-		return
+		if onDrop != nil {
+			onDrop(err)
+		}
+		return false
 	}
 	if bus != nil {
 		bus.Broadcast(eventbus.Event{
-			ID: row.ID, Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+			ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
+			Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
 		})
 	}
+	return true
+}
+
+// EmitSystemEvent 系统级事件出口（无会话归属）：MCP 池异常、平台级审计事件共用，
+// 避免各处手写落库时序。ctx 形参保留调用方签名兼容，语义见 publishEvent。
+func EmitSystemEvent(ctx context.Context, db *gorm.DB, bus *eventbus.Bus, typ, level string, payload map[string]any) {
+	publishEvent(db, bus, "", "", nil, typ, level, payload, nil)
 }

@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -31,7 +30,7 @@ func (s *AutomationSvc) MaybeSuggestAutomation(ctx context.Context, sess *model.
 	}
 	// 机器会话不反向建议（实弹审计）：自动化自己触发的巡检会话再收「建议定时化」卡
 	// 是同义反复——建议只面向人为发起的巡检。
-	if strings.HasPrefix(sess.Creator, "automation:") {
+	if strings.HasPrefix(sess.Creator, model.CreatorAutomation) {
 		return false
 	}
 	// 会话原始输入 = 第一条 user_input 事件（原创问原文；Title 是其截断形式）
@@ -71,19 +70,12 @@ func (s *AutomationSvc) MaybeSuggestAutomation(ctx context.Context, sess *model.
 		// 巡检会话绑定的执行专家随建议带入规则（抽屉可改）——定时化的执行者身份不丢。
 		draft["expert_slug"] = pinned
 	}
-	row := model.Event{
-		SessionID: sess.SessionID, CaseID: sess.CaseID,
-		Type: eventbus.EventAutomationSuggested, Level: "info",
-		Payload: repo.MustPayload(draft), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		s.warnf("定时化建议落库失败: session=%s err=%v", sess.SessionID, err)
+	// publishEvent 唯一出口：失败返回 false（本调用方需要据此中断建议流程）。
+	if !publishEvent(s.db, s.bus, sess.SessionID, sess.CaseID, nil,
+		eventbus.EventAutomationSuggested, "info", draft,
+		func(err error) { s.warnf("定时化建议落库失败: session=%s err=%v", sess.SessionID, err) }) {
 		return false
 	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: row.ID, SessionID: sess.SessionID, CaseID: sess.CaseID,
-		Type: row.Type, Level: row.Level, Payload: draft, OccurredAt: row.CreatedAt,
-	})
 	s.warnf("定时化建议已发: session=%s", sess.SessionID)
 	return true
 }

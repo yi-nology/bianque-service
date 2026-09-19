@@ -31,7 +31,7 @@ func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
 	_ = repo.SetSessionFinalReport(dctx, s.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error())
-	_, _ = repo.UpdateSessionStatus(dctx, s.d().DB, sess.SessionID, "", "failed")
+	_, _ = repo.UpdateSessionStatus(dctx, s.d().DB, sess.SessionID, "", model.SessionFailed)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
 }
 
@@ -68,7 +68,7 @@ const recoverGrace = 30 * time.Second
 // 恢复前有宽限期判定 + 会话状态条件迁移（waiting_approval→running 零行即放弃），多副本安全。
 func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 	db := s.d().DB
-	sessions, err := repo.ListSessionsByStatus(ctx, db, "waiting_approval", 50)
+	sessions, err := repo.ListSessionsByStatus(ctx, db, model.SessionWaitingApproval, 50)
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 			continue // 宽限期内：活流程可能仍在处理
 		}
 		switch a.Status {
-		case "approved":
+		case model.ApprovalApproved:
 			if a.TokenUsedAt != nil {
 				continue // 执行中被打断：不自动重跑
 			}
@@ -97,8 +97,8 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 			// resumeApproved 内完成，多副本/重入安全；停机时 goroutine 随 ctx 中止，
 			// running 会话留给 RecoverInterrupted 按事件静默收敛。
 			go s.resumeApproved(ctx, db, sess, a)
-		case "expired", "cancelled", "rejected":
-			ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "running")
+		case model.ApprovalExpired, model.ApprovalCancelled, model.ApprovalRejected:
+			ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
 			if err != nil || !ok { // 他方已处理
 				continue
 			}
@@ -160,7 +160,7 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		if now.Sub(last) < threshold {
 			continue
 		}
-		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, "running", "failed",
+		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed,
 			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", threshold))
 		if err != nil || !ok { // 他方已处理
 			continue
@@ -177,7 +177,7 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 
 // resumeApproved 已批准未核销审批单的重入：条件迁移认领 → 审批环节补账 → 执行尾段 → 收敛。
 func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.Session, a *model.Approval) {
-	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "waiting_approval", "running")
+	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
 	if err != nil || !ok { // 他方已处理（多副本/重入竞争）
 		return
 	}
@@ -217,7 +217,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 		return
 	}
 	status, token, _, err := s.d().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
-	if err != nil || status != "approved" {
+	if err != nil || status != model.ApprovalApproved {
 		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
 		return
 	}
@@ -226,13 +226,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 		switch {
 		case context.Cause(ctx) == ErrUserCancelled:
 			// 用户在恢复执行段中取消：落 cancelled 终态（detached——编排 ctx 已取消）。
-			dctx, dcancel := detachedCtx()
-			defer dcancel()
-			_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, "running", "cancelled")
-			_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
-				"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
-			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
-				map[string]any{"status": "cancelled", "error": xerr.Error()})
+			s.finalizeCancelled(db, sess, map[string]any{"error": xerr.Error()})
 		case context.Cause(ctx) == ErrSteered:
 			// 运行中接管：环节摘要作本轮报告、回 created 让 dispatcher 以接管消息开新一轮。
 			dctx, dcancel := detachedCtx()
@@ -255,14 +249,14 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, final *protocol.Report) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
-	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, "running", "succeeded", protocol.Render(final)); ferr != nil {
+	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded, protocol.Render(final)); ferr != nil {
 		s.logf("error", "恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": "succeeded"})
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
 }
 
 // finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
 func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
-	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, "running", "failed", "## 会话失败\n\n"+err.Error())
+	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error())
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -40,10 +39,8 @@ func (s *SessionSvc) WithDefaultMode(m string) *SessionSvc { s.defaultMode = m; 
 // SetEnforceHumanConfirm 注入审批分离的 policy_mode 钳制开关。
 func (s *SessionSvc) SetEnforceHumanConfirm(v bool) { s.enforceHumanConfirm = v }
 
-// isMachineCreator 机器身份会话（alerts:webhook / automation:<id>）。
-func isMachineCreator(creator string) bool {
-	return strings.HasPrefix(creator, "alerts:") || strings.HasPrefix(creator, "automation:")
-}
+// 机器身份会话判定收敛至 model.IsMachineCreator（批次二十七：与 scheduler 侧双份
+// 合一，前缀字面量单源 model.CreatorAlerts / CreatorAutomation）。
 
 // NewSessionSvc 构造。
 func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalSvc) *SessionSvc {
@@ -52,26 +49,6 @@ func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalS
 
 // SetCredentialAudit 注入凭证使用归因回调：会话创建后按 host 命中凭证实例时留痕（可 nil）。
 func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string)) { s.credAudit = fn }
-
-func randChars(n int) string {
-	const alphabet = "abcdefghjkmnpqrstuvwxyz23456789" // 31 字符（非 2 的幂）：拒绝采样消模偏差
-	b := make([]byte, 0, n+8)
-	buf := make([]byte, n+8)
-	for len(b) < n {
-		if _, err := rand.Read(buf); err != nil {
-			continue // crypto/rand 读取失败极罕见；重试
-		}
-		for _, c := range buf {
-			if int(c) < 248 { // 248 = 8*31：丢弃会造成偏差的高位取值
-				b = append(b, alphabet[int(c)%31])
-				if len(b) == n {
-					break
-				}
-			}
-		}
-	}
-	return string(b)
-}
 
 // maxInputLen 会话输入上限（进 PendingInput 文本列并作为 LLM prompt 前缀——不设防会被
 // 超大请求体打爆存储与 token 成本）。
@@ -156,7 +133,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug,
 	// 的会话一律收敛 confirm——否则提审人自选 auto/full，L≤3 的方案由 system_policy 代批
 	// 直接执行，「自提自批」从决策面绕到策略面，分离开关形同虚设。机器身份
 	//（automation:/alerts:）不受钳制：其代批语义由 DecideSystem 设计承担。
-	if s.enforceHumanConfirm && !isMachineCreator(creator) {
+	if s.enforceHumanConfirm && !model.IsMachineCreator(creator) {
 		policyMode = string(policy.ModeConfirm)
 	}
 	if policyMode == "" {
@@ -179,7 +156,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug,
 		CaseID:       fmt.Sprintf("%s-%s", now.Format("0102"), randChars(8)),
 		Entry:        entry,
 		Host:         host,
-		Status:       "created",
+		Status:       model.SessionCreated,
 		Title:        textutil.TruncEllipsis(input, 80),
 		PendingInput: input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
 		PinnedExpert: expertSlug,
@@ -208,8 +185,8 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 	// 协作信号先行（非运行态时 Cancel 返回 false，无副作用）。
 	signalled := s.sched.Cancel(sessionID)
 	switch sess.Status {
-	case "created":
-		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, "created", "cancelled")
+	case model.SessionCreated:
+		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionCreated, model.SessionCancelled)
 		if err != nil {
 			return nil, err
 		}
@@ -222,14 +199,14 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		// 补发取消终局：created 态无编排协程，HandleTask 尾段不会发终态事件——
 		// 不补则时间线对取消无痕，排队气泡的 dropped 判定永不成立。
 		s.sched.PublishSessionCancelled(sessionID, sess.CaseID, "用户取消会话（尚未开始编排）")
-	case "waiting_approval":
+	case model.SessionWaitingApproval:
 		// 审批单置 cancelled（pending→cancelled 条件更新，超时/决策竞态安全；单已被批准
 		// 时 CancelPending 零行，走下方会话条件迁移的冲突路径）。
 		a, aerr := repo.LatestApprovalForSession(ctx, s.db, sessionID)
 		if aerr != nil {
 			return nil, aerr
 		}
-		if a.Status == "pending" {
+		if a.Status == model.ApprovalPending {
 			if _, err := s.approvals.CancelPending(ctx, a.ApprovalID, operator, "用户取消会话"); err != nil {
 				return nil, err
 			}
@@ -240,18 +217,18 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			// 存活副本路径按 running 语义重试，死编排路径由恢复循环收敛。
 			return nil, ekiterrors.NewConflictError("审批已决策且会话不在本副本编排，无法取消；请刷新后重试")
 		}
-		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, "waiting_approval", "cancelled"); err != nil {
+		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionWaitingApproval, model.SessionCancelled); err != nil {
 			return nil, err
 		} else if !ok {
 			// 恰逢批准：流程已转 running——信号已发，调用方按 running 语义重试即可。
 			return nil, ekiterrors.NewConflictError("会话状态已变化（审批刚被决策），请重试取消")
 		}
 		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
-	case "running":
+	case model.SessionRunning:
 		if !signalled {
 			return nil, ekiterrors.NewConflictError("会话不在本副本执行（cluster 他副本编排中）或编排已结束，无法协作取消；中断会话将由恢复循环回收")
 		}
-		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, "running", "cancelled")
+		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionRunning, model.SessionCancelled)
 		if err != nil {
 			return nil, err
 		}
@@ -303,7 +280,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			return nil, false, err
 		}
 		switch {
-		case sess.Status == "succeeded" || sess.Status == "failed" || sess.Status == "cancelled":
+		case sess.Status == model.SessionSucceeded || sess.Status == model.SessionFailed || sess.Status == model.SessionCancelled:
 			// 终态续跑：直接以新输入开新一轮（pending_input 覆写，遗留排队作废）。
 			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
 			// 「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认会话。
@@ -311,8 +288,8 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			// 与函数头契约一致 continue 重判，否则消息不进 pending_input 永不被消费，
 			// 调用方还拿到假成功响应。
 			res := s.db.WithContext(ctx).Model(&model.Session{}).
-				Where("session_id = ? AND status IN ?", sessionID, []string{"succeeded", "failed", "cancelled"}).
-				Updates(map[string]any{"status": "created", "pending_input": text, "owner": ""})
+				Where("session_id = ? AND status IN ?", sessionID, []string{model.SessionSucceeded, model.SessionFailed, model.SessionCancelled}).
+				Updates(map[string]any{"status": model.SessionCreated, "pending_input": text, "owner": ""})
 			if res.Error != nil {
 				return nil, false, res.Error
 			}
@@ -322,7 +299,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			return got, false, err
-		case takeover && sess.Status == "running":
+		case takeover && sess.Status == model.SessionRunning:
 			// 接管：条件覆写（0 行 = 恰好收敛出 running，重读重判回退排队）→ 事件 →
 			// ErrSteered 协作中止。CancelCause 未命中不报错——编排收尾的 queuedInput
 			// 检查会自动续跑本消息，体验降级为「本轮结束后续跑」（degraded 供前端提示）。
@@ -342,7 +319,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			return got, !hit, nil
 		default:
 			ok, err := repo.QueueSessionInput(ctx, s.db, sessionID, text,
-				[]string{"created", "running", "waiting_approval"})
+				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
 			if err != nil {
 				return nil, false, err
 			}

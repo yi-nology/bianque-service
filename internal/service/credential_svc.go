@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -105,29 +104,12 @@ func (s *CredentialSvc) SetPackRequires(fn func() []agents.PackMeta) { s.packReq
 // 审计轨迹可见；时间线对未知类型静默）。局限：会话级归因（一次会话=一次运维接入），
 // 工具调用级回传需 ask-ops 扩展，暂缺。
 func (s *CredentialSvc) EmitUsed(sessionID, caseID, host string) {
-	if s.bus == nil {
-		return
-	}
 	row, err := s.store.Get(context.Background(), host)
 	if err != nil || !row.Enabled {
 		return // 无同名凭证/已禁用：静默（localhost 等常规路径零开销）
 	}
-	payload, _ := logredact.RedactValue(map[string]any{
-		"name": row.Name, "type": row.Type, "host": host,
-	}).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ev := model.Event{
-		SessionID: sessionID, CaseID: caseID, Type: eventbus.EventCredentialUsed, Level: "info",
-		Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, s.db, &ev); err != nil {
-		return
-	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: ev.ID, SessionID: sessionID, CaseID: caseID, Type: ev.Type,
-		Level: ev.Level, Payload: payload, OccurredAt: ev.CreatedAt,
-	})
+	publishEvent(s.db, s.bus, sessionID, caseID, nil, eventbus.EventCredentialUsed, "info",
+		map[string]any{"name": row.Name, "type": row.Type, "host": host}, nil)
 }
 
 // usedByPacks 哪些领域包 requires_credentials 引用了该凭证类型。
@@ -419,25 +401,9 @@ func (s *CredentialSvc) stagedServers(name string) []string {
 	return s.stager.StagedServers(name)
 }
 
-// emit 系统级审计事件：照 expert_svc.emit 三步（脱敏→同步落库→广播；落库败放弃广播）。
+// emit 系统级审计事件：委托 publishEvent 唯一出口（批次二十七收敛）。
 func (s *CredentialSvc) emit(typ, level string, payload map[string]any) {
-	if s.bus == nil {
-		return
-	}
-	payload, _ = logredact.RedactValue(payload).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{
-		SessionID: "", CaseID: "", Type: typ, Level: level,
-		Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		return
-	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: row.ID, SessionID: "", CaseID: "",
-		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	})
+	publishEvent(s.db, s.bus, "", "", nil, typ, level, payload, nil)
 }
 
 // parseLabels Labels JSON []string 解析（坏数据容错为空表）。

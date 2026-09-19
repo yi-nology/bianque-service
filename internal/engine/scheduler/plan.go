@@ -61,9 +61,9 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 			return nil, err
 		}
 		switch status {
-		case "approved":
+		case model.ApprovalApproved:
 			return final, nil
-		case "rejected":
+		case model.ApprovalRejected:
 			reviseNote = note
 			continue // 修订后重提
 		}
@@ -111,7 +111,7 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	if err != nil {
 		return "", "", nil, fmt.Errorf("提交审批失败: %w", err)
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, "running", "waiting_approval")
+	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
 	s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalRequested, "info",
 		map[string]any{"approval_id": approvalID, "risk_level": riskLevel(plan), "request_type": plan.RequestType,
 			"host": sess.Host}) // host 上事件：审批卡/时间线须能展示"命令将在哪台机器执行"
@@ -134,7 +134,7 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	}
 
 	status, execToken, note, err := s.d().Gate.AwaitDecision(ctx, approvalID)
-	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, "waiting_approval", "running")
+	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
 	if err != nil {
 		// 决策读取失败（用户取消/停机/DB 抖动）：环节必须收尾防搁浅——写入用脱离 ctx，
 		// 取消/停机场景编排 ctx 已中止，GORM 直接丢写，环节行会永久停在 waiting_approval
@@ -165,7 +165,7 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 		map[string]any{"approval_id": approvalID, "status": status, "by": note})
 
 	switch status {
-	case "approved":
+	case model.ApprovalApproved:
 		if mode == policy.ModePlan {
 			// 计划模式：方案获批但不执行（spec §6）——token 已签不消费（一次性 HMAC
 			// 无副作用，随审批单 approved 终态存在），会话照常收尾，报告标注未执行。
@@ -173,9 +173,9 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 		}
 		final, err := s.executeAndVerify(ctx, sess, planStep.ID, approvalID, plan, execToken)
 		return "approved", note, final, err
-	case "rejected":
+	case model.ApprovalRejected:
 		return "rejected", note, nil, nil
-	case "cancelled": // 用户取消：会话已由取消 API 置 cancelled 终态
+	case model.ApprovalCancelled: // 用户取消：会话已由取消 API 置 cancelled 终态
 		return "", "", nil, fmt.Errorf("审批单已被用户取消，会话终止")
 	default: // expired：超时 deny by default
 		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",

@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -335,21 +334,15 @@ func (s *ChainSvc) warnf(format string, args ...any) {
 	}
 }
 
-// emitAudit 模板级留痕（bq_event + 总线；无会话归属，/audit?type=chain_ 前缀可见，
-// 与 automation_ 审计同款）。
+// emitAudit 模板级留痕（bq_event + 总线；无会话归属，/audit?type=chain_ 前缀可见）。
+// 委托 publishEvent 唯一出口——此前本处漏 logredact 脱敏、且用请求 ctx，批次二十七
+// §3 与 automation emitAudit 同款收敛修复。
 func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemplate, extra map[string]any) {
 	payload := map[string]any{"id": t.ID, "slug": t.Slug, "name": t.Name, "enabled": t.Enabled}
 	for k, v := range extra {
 		payload[k] = v
 	}
-	row := model.Event{Type: typ, Level: "info", Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
+	publishEvent(s.db, s.bus, "", "", nil, typ, "info", payload, func(err error) {
 		s.warnf("链模板审计落库失败: type=%s slug=%s err=%v", typ, t.Slug, err)
-		return
-	}
-	if s.bus != nil {
-		s.bus.Broadcast(eventbus.Event{
-			ID: row.ID, Type: typ, Level: row.Level, Payload: payload, OccurredAt: row.CreatedAt,
-		})
-	}
+	})
 }

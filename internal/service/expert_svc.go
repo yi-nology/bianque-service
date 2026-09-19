@@ -17,7 +17,6 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/pack"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -488,26 +487,9 @@ func (s *ExpertSvc) SetExpertSkills(ctx context.Context, slug string, skillNames
 	return nil
 }
 
-// emit 系统级审计事件（无会话归属）：先同步落库拿 bq_event 自增 ID（SSE 游标唯一单调
-// 空间），再广播实时面；落库失败放弃广播（与审批/调度发布点同一语义）。
+// emit 系统级审计事件（无会话归属）：委托 publishEvent 唯一出口（批次二十七收敛）。
 func (s *ExpertSvc) emit(typ, level string, payload map[string]any) {
-	if s.bus == nil {
-		return
-	}
-	payload, _ = logredact.RedactValue(payload).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{
-		SessionID: "", CaseID: "", Type: typ, Level: level,
-		Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		return
-	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: row.ID, SessionID: "", CaseID: "",
-		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	})
+	publishEvent(s.db, s.bus, "", "", nil, typ, level, payload, nil)
 }
 
 // ToggleDigest 行展示摘要（日志/调试用）。

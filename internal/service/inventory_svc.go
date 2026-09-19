@@ -172,9 +172,11 @@ func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error)
 	return snap.Skills.Describe(name), body, nil
 }
 
-// SetSkillContent 保存技能正文：读原文件保留 frontmatter 块，替换其后正文 → 写回 → 自动
-// reload 热生效。正文改动即时反映（库随快照重建）。
-func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
+// writeSkill 技能资产写回公共骨架（SetSkillContent/SetSkillMode 共用，批次二十七收敛）：
+// 快照就绪检查 → 定位包内文件 → 持锁（与另一写回面互斥：同文件并发写最后写赢不可接受）
+// → 读原文件 → rewrite 改写 → 原子落盘 → 自动 reload 热生效。reloadErrLabel 区分两路
+// 的报错文案（「已写入」/「mode 已写入」）。
+func (s *InventorySvc) writeSkill(name, reloadErrLabel string, rewrite func(raw string) (string, error)) error {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
 		return fmt.Errorf("引擎快照未就绪")
@@ -183,14 +185,14 @@ func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 	if meta.Path == "" {
 		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
 	}
-	s.mu.Lock() // 与 mode 写回互斥：同文件并发写最后写赢不可接受
+	s.mu.Lock()
 	defer s.mu.Unlock()
 	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
 	raw, err := os.ReadFile(abs)
 	if err != nil {
 		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
 	}
-	out, err := skills.RewriteBody(string(raw), body)
+	out, err := rewrite(string(raw))
 	if err != nil {
 		return fmt.Errorf("%s: %w", meta.Path, err)
 	}
@@ -199,8 +201,19 @@ func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 	}
 	if s.reload != nil {
 		if err := s.reload(); err != nil {
-			return fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
+			return fmt.Errorf("%s已写入但重载失败（下次 reload 生效）: %w", reloadErrLabel, err)
 		}
+	}
+	return nil
+}
+
+// SetSkillContent 保存技能正文：读原文件保留 frontmatter 块，替换其后正文 → 写回 → 自动
+// reload 热生效。正文改动即时反映（库随快照重建）。
+func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
+	if err := s.writeSkill(name, "", func(raw string) (string, error) {
+		return skills.RewriteBody(raw, body)
+	}); err != nil {
+		return err
 	}
 	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
 		"name": name, "kind": "content", "bytes": len(body), "operator": operator,
@@ -214,32 +227,10 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator st
 	if mode != skills.ModeStatic && mode != skills.ModeOnDemand {
 		return fmt.Errorf("mode 非法 %q（static|on_demand）", mode)
 	}
-	snap := s.store.Load()
-	if snap == nil || snap.Skills == nil {
-		return fmt.Errorf("引擎快照未就绪")
-	}
-	meta := snap.Skills.Describe(name)
-	if meta.Path == "" {
-		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
-	}
-	s.mu.Lock() // 与正文写回/MCP 启停互斥：同文件并发写最后写赢不可接受
-	defer s.mu.Unlock()
-	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
-	raw, err := os.ReadFile(abs)
-	if err != nil {
-		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
-	}
-	updated, err := skills.RewriteMode(string(raw), mode)
-	if err != nil {
-		return fmt.Errorf("%s: %w", meta.Path, err)
-	}
-	if err := writeFileAtomic(abs, []byte(updated)); err != nil {
-		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
-	}
-	if s.reload != nil {
-		if err := s.reload(); err != nil {
-			return fmt.Errorf("mode 已写入但重载失败（下次 reload 生效）: %w", err)
-		}
+	if err := s.writeSkill(name, "mode ", func(raw string) (string, error) {
+		return skills.RewriteMode(raw, mode)
+	}); err != nil {
+		return err
 	}
 	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
 		"name": name, "kind": "mode", "mode": mode, "operator": operator,
@@ -548,16 +539,6 @@ func (s *InventorySvc) SetPackCredentialTypes(fn func() map[string][]string) { s
 // SetCredentialMissing 注入凭证类型缺失检查（requires_credentials 满足态；可 nil=全视为满足）。
 func (s *InventorySvc) SetCredentialMissing(fn func(types []string) []string) { s.credMissing = fn }
 
-// containsStr 本文件局部：字符串包含判定。
-func containsStr(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
 // Plugins 插件总览聚合：快照 Metas × 技能库 × 血缘清单 × 凭证 Registry。
 func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 	snap := s.store.Load()
@@ -596,7 +577,7 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			manifestsByPack[m.From] = append(manifestsByPack[m.From], server)
 		}
 	}
-	isMissing := func(typ string) bool { return containsStr(missing, typ) }
+	isMissing := func(typ string) bool { return slicesContains(missing, typ) }
 	out := make([]PluginView, 0, len(snap.Metas))
 	for _, m := range snap.Metas {
 		v := PluginView{

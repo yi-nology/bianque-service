@@ -4,7 +4,6 @@ package service
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,7 +13,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -89,22 +87,6 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func randHex(n int) string {
-	const alphabet = "0123456789abcdef"
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
-	}
-	return string(b)
-}
-
-func randToken() string {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 // signToken HMAC 确定性执行凭据：可由审批行字段无状态复验（Phase③ 多副本共享 secret 即跨副本有效）。
 func (s *ApprovalSvc) signToken(a *model.Approval) string {
 	payload := fmt.Sprintf("%s|%s|%s|%d", a.ApprovalID, a.CaseID, a.PlanHash, a.ExpiresAt.Unix())
@@ -113,23 +95,10 @@ func (s *ApprovalSvc) signToken(a *model.Approval) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// emit 审批侧事件出口：与调度器 pub 同语义——先同步落库拿 bq_event 自增 ID（SSE 游标唯一
-// 单调空间），再广播实时面。落库失败放弃广播（宁可 SSE 少一帧，不伪造游标 ID）。
+// emit 审批侧事件出口：委托 publishEvent 唯一出口（脱敏→落库拿游标 ID→广播；落库
+// 失败静默降级——审批闸门的主语义不受审计广播失败影响）。
 func (s *ApprovalSvc) emit(a *model.Approval, stepID uint64, typ, level string, payload map[string]any) {
-	payload, _ = logredact.RedactValue(payload).(map[string]any) // 与调度器发布点同一脱敏标准
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{
-		SessionID: a.SessionID, CaseID: a.CaseID, StepID: &stepID,
-		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
-		return // 静默降级：审批闸门的主语义（决策/核销）不受审计广播失败影响
-	}
-	s.bus.Broadcast(eventbus.Event{
-		ID: row.ID, SessionID: a.SessionID, CaseID: a.CaseID, StepID: &stepID,
-		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	})
+	publishEvent(s.db, s.bus, a.SessionID, a.CaseID, &stepID, typ, level, payload, nil)
 }
 
 // Submit 创建审批单（pending + expires_at）并注册超时撤销任务。
@@ -158,7 +127,7 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 			}
 			return json.RawMessage("{}")
 		}(),
-		Status:    "pending",
+		Status:    model.ApprovalPending,
 		ExpiresAt: now.Add(timeout),
 		CreatedAt: now,
 		CreatedBy: sess.Creator, // 提审人（审批分离比对基准；空=鉴权关闭期无身份，分离不生效）
@@ -186,11 +155,46 @@ func (s *ApprovalSvc) stopTimer(approvalID string) {
 	s.mu.Unlock()
 }
 
+// validateDecision 决策合法性（Decide/DecideSystem 共用）：仅 approved|rejected。
+func validateDecision(decision string) error {
+	if decision != model.ApprovalApproved && decision != model.ApprovalRejected {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("decision 非法: %q（approved|rejected）", decision))
+	}
+	return nil
+}
+
+// rejectExpired deny-by-default 红线（Decide/DecideSystem 共用）：过期单不得批准——
+// 超时撤销定时器重启即丢、Sweep 周期有窗口，期间 pending 行仍在，若放行 approve 就是
+// "策略上应被超时拒绝的变更照常执行"。顺手把行收敛成 expired（补事件/唤醒 waiter），
+// reject 是安全方向恒允许。action 仅区分错误文案（批准/代批）。
+func (s *ApprovalSvc) rejectExpired(ctx context.Context, approvalID, action string) error {
+	s.expireOne(ctx, approvalID)
+	return ekiterrors.NewConflictError("审批单已超时过期（deny by default），不可" + action)
+}
+
+// mintTokenHash approve 方向的一次性执行凭据哈希：HMAC 确定性签名后取 SHA-256（明文
+// token 不落库，多副本凭审批行字段即可复验推导）。
+func (s *ApprovalSvc) mintTokenHash(a *model.Approval) string {
+	return sha256Hex(s.signToken(a))
+}
+
+// settle 决策落定收尾四连（Decide/DecideSystem/CancelPending/expireOne 共用）：
+// 停超时定时器 → 重读审批行 → 决策事件 + N-1 推送 → 唤醒 waiter。重读用 detached
+// 上下文：决策已落库，事件/推送不得因请求 ctx 取消而丢。
+func (s *ApprovalSvc) settle(approvalID, typ, level string, payload map[string]any, status, by string) {
+	s.stopTimer(approvalID)
+	if a, err := repo.GetApproval(context.Background(), s.db, approvalID); err == nil {
+		s.emit(a, a.StepID, typ, level, payload)
+		s.notifier.ApprovalDecided(a, status, by)
+	}
+	s.notify(approvalID)
+}
+
 // Decide 审批决策（API 入口）：仅 pending 可迁移（条件 UPDATE，§5.3）；
 // approve 时签发一次性执行 token（明文仅入引擎内存）。
 func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string) (bool, error) {
-	if decision != "approved" && decision != "rejected" {
-		return false, ekiterrors.NewBadRequestError(fmt.Sprintf("decision 非法: %q（approved|rejected）", decision))
+	if err := validateDecision(decision); err != nil {
+		return false, err
 	}
 	a, err := repo.GetApproval(ctx, s.db, approvalID)
 	if err != nil {
@@ -199,18 +203,15 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	// 审批人≠提审人分离（require_separate_approver）：只约束 approve 方向——提审人自己
 	// 批准自己的高危变更正是要堵的洞；reject 是 deny 方向恒允许。提审人无身份（鉴权
 	// 关闭期 CreatedBy 空）或决策者匿名时不生效。
-	if decision == "approved" && s.requireSeparate && a.CreatedBy != "" && by == a.CreatedBy {
+	if decision == model.ApprovalApproved && s.requireSeparate && a.CreatedBy != "" && by == a.CreatedBy {
 		return false, ekiterrors.NewForbiddenError("审批分离：提审人（" + a.CreatedBy + "）不得批准自己的方案，请由其他操作者决策")
 	}
-	// deny by default 红线：过期单不得批准——超时撤销定时器重启即丢、Sweep 周期有窗口，
-	// 期间 pending 行仍在，若放行 approve 就是"策略上应被超时拒绝的变更照常执行"。
-	// 顺手把行收敛成 expired（补事件/唤醒 waiter），reject 是安全方向恒允许。
-	if decision == "approved" && !a.ExpiresAt.After(time.Now()) {
-		s.expireOne(ctx, approvalID)
-		return false, ekiterrors.NewConflictError("审批单已超时过期（deny by default），不可批准；可重新发起方案")
+	// deny by default 红线见 rejectExpired。
+	if decision == model.ApprovalApproved && !a.ExpiresAt.After(time.Now()) {
+		return false, s.rejectExpired(ctx, approvalID, "批准；可重新发起方案")
 	}
-	token, tokenHash := "", ""
-	if decision == "approved" {
+	tokenHash := ""
+	if decision == model.ApprovalApproved {
 		// L4 双确认：首次批准只记 L4FirstAt 并保持 pending，等待携带正确短语的第二次批准。
 		// 短语本身经审批详情公开（前端按 request_type 自拼），错误提示不得回显正确短语——
 		// 否则自动重试读到答案回填，双确认对任何脚本退化为形同虚设。
@@ -220,7 +221,7 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 					return false, ekiterrors.NewBadRequestError("L4 高危变更需二次确认：请携带确认短语（见审批详情）再次提交")
 				}
 				if uerr := s.db.WithContext(ctx).Model(&model.Approval{}).
-					Where("approval_id = ? AND status = ? AND l4_first_at IS NULL", approvalID, "pending").
+					Where("approval_id = ? AND status = ? AND l4_first_at IS NULL", approvalID, model.ApprovalPending).
 					Update("l4_first_at", time.Now()).Error; uerr != nil {
 					return false, uerr
 				}
@@ -232,20 +233,14 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 				return false, ekiterrors.NewBadRequestError("L4 高危变更二次确认短语不匹配")
 			}
 		}
-		token = s.signToken(a)
-		tokenHash = sha256Hex(token)
+		tokenHash = s.mintTokenHash(a)
 	}
 	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, by, note, tokenHash)
 	if err != nil || !ok {
 		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 409
 	}
-	s.stopTimer(approvalID)
-	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
-		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "info",
-			map[string]any{"approval_id": approvalID, "status": decision, "by": by})
-		s.notifier.ApprovalDecided(a, decision, by) // N-1：决策结果推送
-	}
-	s.notify(approvalID)
+	s.settle(approvalID, eventbus.EventApprovalDecided, "info",
+		map[string]any{"approval_id": approvalID, "status": decision, "by": by}, decision, by)
 	return true, nil
 }
 
@@ -254,8 +249,8 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 // 决策同一语义，仅 decided_by=system_policy（审计完整性零降级）。L4 永不代批（矩阵阈值
 // 上限 3，此处防御性再拦一道）；过期单不得批准（与 Decide 同一 deny-by-default 红线）。
 func (s *ApprovalSvc) DecideSystem(ctx context.Context, approvalID, decision, reason string) (bool, error) {
-	if decision != "approved" && decision != "rejected" {
-		return false, ekiterrors.NewBadRequestError(fmt.Sprintf("decision 非法: %q（approved|rejected）", decision))
+	if err := validateDecision(decision); err != nil {
+		return false, err
 	}
 	a, err := repo.GetApproval(ctx, s.db, approvalID)
 	if err != nil {
@@ -264,26 +259,20 @@ func (s *ApprovalSvc) DecideSystem(ctx context.Context, approvalID, decision, re
 	if a.RiskLevel >= 4 {
 		return false, ekiterrors.NewConflictError("L4 高危变更不允许策略代批（须人工双确认）")
 	}
-	if decision == "approved" && !a.ExpiresAt.After(time.Now()) {
-		s.expireOne(ctx, approvalID)
-		return false, ekiterrors.NewConflictError("审批单已超时过期（deny by default），不可代批")
+	if decision == model.ApprovalApproved && !a.ExpiresAt.After(time.Now()) {
+		return false, s.rejectExpired(ctx, approvalID, "代批")
 	}
-	token, tokenHash := "", ""
-	if decision == "approved" {
-		token = s.signToken(a)
-		tokenHash = sha256Hex(token)
+	tokenHash := ""
+	if decision == model.ApprovalApproved {
+		tokenHash = s.mintTokenHash(a)
 	}
 	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, "system_policy", "策略代批: "+reason, tokenHash)
 	if err != nil || !ok {
 		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 调用方回退人工审批路径
 	}
-	s.stopTimer(approvalID)
-	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
-		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "info",
-			map[string]any{"approval_id": approvalID, "status": decision, "by": "system_policy", "policy_reason": reason})
-		s.notifier.ApprovalDecided(a, decision, "system_policy")
-	}
-	s.notify(approvalID)
+	s.settle(approvalID, eventbus.EventApprovalDecided, "info",
+		map[string]any{"approval_id": approvalID, "status": decision, "by": "system_policy", "policy_reason": reason},
+		decision, "system_policy")
 	return true, nil
 }
 
@@ -293,13 +282,9 @@ func (s *ApprovalSvc) CancelPending(ctx context.Context, approvalID, by, note st
 	if err != nil || !ok {
 		return ok, err
 	}
-	s.stopTimer(approvalID)
-	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
-		s.emit(a, a.StepID, eventbus.EventApprovalDecided, "warn",
-			map[string]any{"approval_id": approvalID, "status": "cancelled", "by": by})
-		s.notifier.ApprovalDecided(a, "cancelled", by)
-	}
-	s.notify(approvalID)
+	s.settle(approvalID, eventbus.EventApprovalDecided, "warn",
+		map[string]any{"approval_id": approvalID, "status": model.ApprovalCancelled, "by": by},
+		model.ApprovalCancelled, by)
 	return true, nil
 }
 
@@ -315,14 +300,14 @@ func (s *ApprovalSvc) AwaitDecision(ctx context.Context, approvalID string) (sta
 		if err != nil {
 			return "", "", "", err
 		}
-		if a.Status == "pending" && !a.ExpiresAt.After(time.Now()) {
+		if a.Status == model.ApprovalPending && !a.ExpiresAt.After(time.Now()) {
 			s.expireOne(ctx, approvalID)
 			continue
 		}
-		if a.Status != "pending" {
+		if a.Status != model.ApprovalPending {
 			// token 由审批行字段 HMAC 确定性推导——跨副本可用（不依赖 Decide 所在副本内存）。
 			token := ""
-			if a.Status == "approved" {
+			if a.Status == model.ApprovalApproved {
 				token = s.signToken(a)
 			}
 			return a.Status, token, a.DecisionNote, nil
@@ -342,7 +327,7 @@ func (s *ApprovalSvc) ConsumeToken(ctx context.Context, approvalID, token string
 	if err != nil {
 		return false, err
 	}
-	if a.Status != "approved" || !hmac.Equal([]byte(token), []byte(s.signToken(a))) {
+	if a.Status != model.ApprovalApproved || !hmac.Equal([]byte(token), []byte(s.signToken(a))) {
 		return false, nil
 	}
 	return repo.ConsumeToken(ctx, s.db, approvalID, sha256Hex(token))
@@ -369,13 +354,9 @@ func (s *ApprovalSvc) expireOne(ctx context.Context, approvalID string) {
 	if err != nil || !ok {
 		return
 	}
-	s.stopTimer(approvalID)
-	if a, err := repo.GetApproval(ctx, s.db, approvalID); err == nil {
-		s.emit(a, a.StepID, eventbus.EventApprovalExpired, "warn",
-			map[string]any{"approval_id": approvalID, "policy": "超时未批一律不执行"})
-		s.notifier.ApprovalDecided(a, "expired", "system") // N-1：超时结果推送
-	}
-	s.notify(approvalID)
+	s.settle(approvalID, eventbus.EventApprovalExpired, "warn",
+		map[string]any{"approval_id": approvalID, "policy": "超时未批一律不执行"},
+		model.ApprovalExpired, "system") // N-1：超时结果推送
 }
 
 func (s *ApprovalSvc) subscribe(approvalID string) chan struct{} {

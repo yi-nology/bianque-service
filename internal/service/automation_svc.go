@@ -109,21 +109,16 @@ func (s *AutomationSvc) errorf(format string, args ...any) {
 }
 
 // emitAudit 规则级留痕（bq_event + 总线；无会话归属，/audit?type=automation_ 前缀可见）。
+// 委托 publishEvent 唯一出口——此前本处漏 logredact 脱敏、且用请求 ctx（请求取消连坐
+// 丢审计），批次二十七 §3 收敛修复。
 func (s *AutomationSvc) emitAudit(ctx context.Context, typ string, a *model.Automation, extra map[string]any) {
 	payload := map[string]any{"id": a.ID, "title": a.Title, "trigger_type": a.TriggerType, "entry": a.Entry}
 	for k, v := range extra {
 		payload[k] = v
 	}
-	row := model.Event{Type: typ, Level: "info", Payload: repo.MustPayload(payload), CreatedAt: time.Now()}
-	if err := repo.InsertEvent(ctx, s.db, &row); err != nil {
+	publishEvent(s.db, s.bus, "", "", nil, typ, "info", payload, func(err error) {
 		s.warnf("自动化审计落库失败: type=%s id=%s err=%v", typ, a.ID, err)
-		return
-	}
-	if s.bus != nil {
-		s.bus.Broadcast(eventbus.Event{
-			ID: row.ID, Type: typ, Level: row.Level, Payload: payload, OccurredAt: row.CreatedAt,
-		})
-	}
+	})
 }
 
 // ─── 校验与表达式 ───
@@ -494,7 +489,7 @@ func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID stri
 	// 接管续跑的伪 cancelled（steered/continued：会话实际回 created 继续跑）不是终态——
 	// 标记会让该会话后续真实终态的丢帧落进 sweep 盲区（实弹审计发现），直接忽略不标记；
 	// 真实 cancelled（用户主动）照常标记静默。
-	if status == "cancelled" {
+	if status == model.SessionCancelled {
 		if _, steered := payload["steered"]; steered {
 			return
 		}
@@ -522,7 +517,7 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 		}
 	}
 	switch status {
-	case "failed", "timed_out", "succeeded", "cancelled":
+	case model.SessionFailed, model.SessionTimedOut, model.SessionSucceeded, model.SessionCancelled:
 	default:
 		return // 非终态：防御性忽略（不标记，等待终态事件）
 	}
@@ -539,7 +534,7 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 	// succeeded 是否 needs_review：实时路径由终态事件载荷携带；扫描兜底无 payload，
 	// 读会话行持久化标记（HandleTask 收尾段落库），SessionHasFailedStep 仅作存量行回退
 	//——验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
-	if status == "succeeded" && !needsReview {
+	if status == model.SessionSucceeded && !needsReview {
 		var sess model.Session
 		if serr := s.db.WithContext(ctx).Select("needs_review").
 			Where("session_id = ?", sessionID).First(&sess).Error; serr != nil {
@@ -553,11 +548,11 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 			needsReview = true
 		}
 	}
-	if status == "succeeded" && !needsReview {
+	if status == model.SessionSucceeded && !needsReview {
 		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
 		return // 成功且无复核：按设计静默
 	}
-	if status == "cancelled" {
+	if status == model.SessionCancelled {
 		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
 		return // 用户主动取消：静默（steered 伪 cancelled 已在 NotifySessionOutcome 入口拦截）
 	}
@@ -578,7 +573,7 @@ func (s *AutomationSvc) notifyManualOutcome(ctx context.Context, sessionID, stat
 	if s.manualOutcome == nil || s.db == nil {
 		return
 	}
-	if status == "cancelled" {
+	if status == model.SessionCancelled {
 		return
 	}
 	var sess model.Session
@@ -593,7 +588,7 @@ func (s *AutomationSvc) notifyManualOutcome(ctx context.Context, sessionID, stat
 	switch {
 	case needsReview:
 		reason = "处置验证未通过或内容降级，需人工复核" + failedStepSuffix(ctx, s.db, sessionID)
-	case status == "succeeded":
+	case status == model.SessionSucceeded:
 		reason = "会话正常收敛，诊断结论见报告"
 	default:
 		reason = "会话按失败收敛（deny by default 或引擎异常）"
@@ -634,7 +629,7 @@ func (s *AutomationSvc) SweepUnnotifiedOutcomes(ctx context.Context, now time.Ti
 		s.notifyOutcome(ctx, sess.SessionID, sess.Status, false, "")
 		// 建议卡与通知同一丢帧面：succeeded 的巡检会话在此补一次 FR-11 判定
 		//（MaybeSuggestAutomation 自带「本会话未建议过/无同质规则」幂等闸）。
-		if sess.Status == "succeeded" {
+		if sess.Status == model.SessionSucceeded {
 			_ = s.MaybeSuggestAutomation(ctx, sess)
 		}
 		n++

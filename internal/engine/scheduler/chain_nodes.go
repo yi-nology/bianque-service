@@ -192,7 +192,7 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 	metrics.ObserveChainNode("tool", "succeeded")
 	return &protocol.Report{
 		AgentName: node.Tool, Domain: "工具采集",
-		Symptom:    "检测对象：" + sess.Host + "。" + st.input,
+		Symptom:    symptomLine(sess.Host, st.input),
 		Conclusion: firstLineN(text, 600),
 		Evidence: []protocol.Evidence{{Tool: node.Tool, Snippet: firstLineN(text, 400),
 			Interpretation: "链内工具节点采集原文（未经 LLM 提炼）"}},
@@ -222,7 +222,7 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	// 闸门计划=纯问语（无 Recommendation → 无 token/无执行面）；risk 取最低档 1。
 	gatePlan := &protocol.Report{
 		AgentName: st.chainSlug, Domain: "人工闸门",
-		Symptom:    "检测对象：" + sess.Host + "。" + st.input,
+		Symptom:    symptomLine(sess.Host, st.input),
 		Conclusion: chainRender(node.Prompt, st, sess.Host),
 		Confidence: protocol.ConfidenceMedium,
 		Summary:    "链内人工闸门：批准=继续跑链（不执行任何命令）",
@@ -232,14 +232,14 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	if err != nil {
 		return false, fmt.Errorf("提交链闸门失败: %w", err)
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, "running", "waiting_approval")
+	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
 		map[string]any{"approval_id": approvalID, "risk_level": 1, "request_type": "chain_gate", "host": sess.Host})
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainGateRequested, "info",
 		map[string]any{"chain": st.chainSlug, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
 
 	status, _, _, err := s.d().Gate.AwaitDecision(ctx, approvalID)
-	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, "waiting_approval", "running")
+	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
 	if err != nil {
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
@@ -263,10 +263,10 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": approvalID, "status": status})
 	switch status {
-	case "approved":
+	case model.ApprovalApproved:
 		metrics.ObserveChainNode("approval", "succeeded")
 		return true, nil
-	case "rejected":
+	case model.ApprovalRejected:
 		st.aborted = "人工闸门驳回，链终止（余下节点未执行）"
 		metrics.ObserveChainNode("approval", "rejected")
 		return false, nil
@@ -321,7 +321,7 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 	// change-control 只升不降/MCP safety 门兜底。命令文本已随审批固化，不经 LLM。
 	plan := &protocol.Report{
 		AgentName: st.chainSlug, Domain: "链预置处置",
-		Symptom:    "检测对象：" + sess.Host + "。" + st.input,
+		Symptom:    symptomLine(sess.Host, st.input),
 		Conclusion: chainRender(node.Reason, st, sess.Host),
 		Recommendation: &protocol.Rec{Action: protocol.ActionTune,
 			Steps: protocol.StringList(node.Steps), RequiresExecution: true, RequiresApproval: true},
@@ -339,7 +339,7 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 		return err
 	}
 	switch status {
-	case "approved":
+	case model.ApprovalApproved:
 		if final != nil {
 			if raw, err := json.Marshal(final); err == nil {
 				_ = repo.SetStepReport(ctx, s.d().DB, stepID, raw)
@@ -349,7 +349,7 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "succeeded")
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "succeeded")
 		metrics.ObserveChainNode("execute", "succeeded")
-	case "rejected":
+	case model.ApprovalRejected:
 		st.aborted = "链内预置处置被驳回（" + strings.TrimSpace(note) + "），链终止"
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, st.aborted)
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "failed")

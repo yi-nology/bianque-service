@@ -42,7 +42,7 @@ func DecideApproval(ctx context.Context, db *gorm.DB, approvalID, status, decide
 		updates["decide_token_hash"] = tokenHash
 	}
 	q := db.WithContext(ctx).Model(&model.Approval{}).
-		Where("approval_id = ? AND status = ?", approvalID, "pending")
+		Where("approval_id = ? AND status = ?", approvalID, model.ApprovalPending)
 	if tokenHash != "" {
 		q = q.Where("expires_at > ?", now)
 	}
@@ -53,7 +53,7 @@ func DecideApproval(ctx context.Context, db *gorm.DB, approvalID, status, decide
 // ExpireApproval 条件置过期（timertask 超时任务 / 惰性扫描共用）。
 func ExpireApproval(ctx context.Context, db *gorm.DB, approvalID string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.Approval{}).
-		Where("approval_id = ? AND status = ?", approvalID, "pending").
+		Where("approval_id = ? AND status = ?", approvalID, model.ApprovalPending).
 		Update("status", "expired")
 	return res.RowsAffected > 0, res.Error
 }
@@ -63,7 +63,7 @@ func ExpireApproval(ctx context.Context, db *gorm.DB, approvalID string) (bool, 
 func CancelPendingApproval(ctx context.Context, db *gorm.DB, approvalID, by, note string) (bool, error) {
 	now := time.Now()
 	res := db.WithContext(ctx).Model(&model.Approval{}).
-		Where("approval_id = ? AND status = ?", approvalID, "pending").
+		Where("approval_id = ? AND status = ?", approvalID, model.ApprovalPending).
 		Updates(map[string]any{"status": "cancelled", "decided_by": by, "decision_note": note, "decided_at": now})
 	return res.RowsAffected > 0, res.Error
 }

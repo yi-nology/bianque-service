@@ -22,7 +22,7 @@ func ListSessionsUnnotifiedOutcome(ctx context.Context, db *gorm.DB, since time.
 	var out []model.Session
 	err := db.WithContext(ctx).
 		Where("status IN ? AND outcome_notified_at IS NULL AND updated_at >= ?",
-			[]string{"failed", "timed_out", "succeeded", "cancelled"}, since).
+			[]string{model.SessionFailed, model.SessionTimedOut, model.SessionSucceeded, model.SessionCancelled}, since).
 		Order("updated_at ASC").Limit(limit).Find(&out).Error
 	return out, err
 }
@@ -32,7 +32,7 @@ func ListSessionsUnnotifiedOutcome(ctx context.Context, db *gorm.DB, since time.
 func SessionHasFailedStep(ctx context.Context, db *gorm.DB, sessionID string) (bool, error) {
 	var n int64
 	err := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("session_id = ? AND status = ?", sessionID, "failed").Count(&n).Error
+		Where("session_id = ? AND status = ?", sessionID, model.SessionFailed).Count(&n).Error
 	return n > 0, err
 }
 

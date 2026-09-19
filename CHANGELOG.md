@@ -684,3 +684,43 @@ obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官
 双模式骨架（standalone SQLite 零依赖 / cluster 契约先行）、治理闸门语义移植（kyaiops-filter.js）、
 统一报告协议（宽容解析 + 严格白名单）、事件单源双写（bq_event + SSE）、A1-A8 端到端。
 详见 `docs/PHASE1_PLAN.md`（v1.3）与 git 历史。
+
+## [Phase③] - 2026-09-19 · 批次二十七：后端高内聚低耦合收敛（事件单源 + 装配去重 + 样板收敛）
+
+背景：用户指令「后端布局混乱、复用度低，深度优化」。全量只读审计出 19 组重复后按
+收益/风险比选型，纯重构（行为保持），spec 见
+`docs/superpowers/specs/2026-09-19-backend-cohesion-refactor-design.md`。
+
+### Changed
+- 事件发布单源：service 侧「脱敏→落库 bq_event 拿游标 ID→广播」三步曲 10 份手写拷贝
+  收敛为 `publishEvent` 唯一出口（systevent.go），各 svc emit 退化为薄委托；**顺带修复
+  automation/chain 审计漏 logredact 脱敏、且用请求 ctx（取消连坐丢审计）两处语义分叉**。
+- 审批收敛：decision 校验/过期 deny 红线/token 签发/「停定时器→重读→事件+推送→唤醒」
+  收尾四连分别抽 `validateDecision`/`rejectExpired`/`mintTokenHash`/`settle`，
+  Decide/DecideSystem/CancelPending/expireOne 四路径共用。
+- scheduler 编排样板收敛（flows_helpers.go）：symptom 拼接 12 处、调度引导话术 4 份、
+  合议否决留痕 2 份（含被复制的修复注释——漂移隐患本体）、终局组装 2 份、收尾三连 3 份、
+  并行扇出 2 份、四流顶部建步 4 份、取消收敛 3 份（finalizeCancelled）、ErrSteered
+  内联收尾改调既有 finalizeSteered；flows.go 私有 unwrapMCPText 删除改用
+  protocol.UnwrapMCPText 规范版。
+- 状态与机器身份单源（model/status.go）：会话状态 7 常量、审批状态 5 常量替换
+  scheduler/service/repo 全部比较与迁移位点；`alerts:`/`automation:` 前缀与
+  IsMachineCreator 双份函数合一（前缀字面量此前散布 8 处）。
+- main.go 1112 行拆三文件：main.go（入口/flag/种子合并）/run.go（装配主流程）/
+  background.go（后台任务）；boot 与 reload-rebuild 双 Runner/IntentRouter 构造链收敛为
+  buildRunner/buildIntentRouter 唯一出口；11 份 ticker/Subscribe 循环收敛为
+  loopTicker/consumeBus(WithTicker)；通知器 4 份构造合一（无状态单实例）。
+- handler 样板收敛（bianque_api.go，不拆文件守 hz 约定）：operator 匿名回退 14 处 →
+  operatorOf；Bind+400 39 处 → bindReq；run_at/AuditItemView 逐字双胞胎合一；
+  thrift list nil→[] 归一 25 处 → nonNil[T] 泛型。
+- service 小件：技能写回骨架 writeSkill（SetSkillContent/SetSkillMode 25 行逐字同）、
+  slicesContains/containsStr 孪生合一、randHex/randToken/randChars 三份归 random.go。
+- repo：自动化锚点 CAS 事务骨架 withAutomationAnchor（Advance/Complete 孪生 20 行合一）。
+
+### 明确不做（收敛否决记录）
+- intent.go 词表扫描七连（各层判据有意差异）、MCP JSON 解包三变体（信封优先序与契约
+  谓词各不相同）、handler 文件拆分（hz 约定）、boot 与 expert_svc toggle→map 跨包重复
+  （装配顺序倒置风险>收益）。
+
+### Verification
+- go vet / golangci-lint 0 issues；单测全绿；e2e 352/352 PASS（BQ_E2E_PORT=8933 隔离）。

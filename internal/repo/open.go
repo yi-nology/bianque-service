@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -37,7 +38,15 @@ func Open(cfg *conf.Config) (*gorm.DB, error) {
 }
 
 // Migrate AutoMigrate 全部核心表（§6.0：不手写两份 DDL，双方言同一来源，杜绝漂移）。
+// 双副本并发首启会撞 PG 建表唯一约束（pg_class_relname_nsp_index：双方同刻 CREATE 同名
+// 表，后提交方报 relation already exists，2026-09-19 杀主实测登记）——AutoMigrate 幂等
+// （表已存在时只做 schema 比对），短退避后重试一次即落在对端已建好的表上；重试仍失败
+// 按真实错误启动失败，不吞。
 func Migrate(ctx context.Context, db *gorm.DB) error {
+	return retryMigrate(ctx, func() error { return migrateAll(ctx, db) })
+}
+
+func migrateAll(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).AutoMigrate(
 		&model.Session{},
 		&model.CaseStep{},
@@ -51,4 +60,21 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 		&model.Alert{},
 		&model.ChainTemplate{},
 	)
+}
+
+// migrateRetryBackoff 重试前的退避（包级变量仅为测试可缩短）。
+var migrateRetryBackoff = 800 * time.Millisecond
+
+// retryMigrate 并发首启冲突的收敛：任何 migrate 错误都值得重试一次——AutoMigrate 幂等，
+// 重试的代价只有一次退避；不解析方言错误码（双方言同构），重试仍失败返回真实错误。
+func retryMigrate(ctx context.Context, run func() error) error {
+	if err := run(); err == nil {
+		return nil
+	}
+	select {
+	case <-time.After(migrateRetryBackoff):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return run()
 }

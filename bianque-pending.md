@@ -47,7 +47,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | ~~P6 专家按需落地（14 域）~~ | ✅ 维持按需（定性关账）：路由表+注册流程就绪（docs/ROUTING_DESIGN.md 三步），无真实场景不做空内容——专家质量优先于数量（r1 教训：26 员工无工具面=空壳） | 触发条件：真实场景出现对应域诉求 |
 | ~~真双进程跨副本 running 恢复实弹~~ | ✅ **2026-09-19 实测关账**：恢复阈值配置化（cluster.recover_stall/recover_dead_owner，0=缺省 10m/30m）；双进程杀主实测（docker PG+Redis，阈值 45s）：owner=kill-a 的 running 会话在 kill -9 后由 kill-b 于 26s 内收敛 failed，恢复路径留痕 | 实测配置即时清理，复跑步骤在本条目 |
 | ~~HandleTask 阻塞模型演进~~ | ✅ 维持现状（定性关账）：每会话 goroutine + AwaitDecision 阻塞，千级并发内无压力证据；「状态机暂停+事件驱动续跑」等规模信号再立项 | 触发条件：单副本在管会话千级/内存 RSS 告警 |
-| 双副本并发首启 migrate 竞态 | **新发现（2026-09-19 杀主实测）**：两副本并发首启撞 PG 建表唯一约束（pg_class_relname_nsp_index）启动失败；缓解=顺序首启（部署惯例）。修复方向=migrate 冲突重试一次 | 低成本小修，随下次 cluster 相关批次带上 |
+| ~~双副本并发首启 migrate 竞态~~ | ✅ **2026-09-19 修复**：repo.Migrate 首败短退避（800ms，尊重 ctx 取消）重试一次——AutoMigrate 幂等，重试即落在对端已建好的表上；重试仍失败按真实错误启动失败不吞。重试语义四用例钉住（repo/migrate_retry_test.go：首败重试成/重试仍败返真实错误/退避中取消/首成零重试）；lease 表本就 IF NOT EXISTS 不动 | PG 并发实弹复验随部署侧双副本首启带上（触发有概率性，语义已由单测钉住） |
 
 ### 已明确不做/暂缓（避免重复评估）
 

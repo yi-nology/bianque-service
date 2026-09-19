@@ -68,6 +68,11 @@ type Config struct {
 
 	Cluster struct {
 		InstanceID string `yaml:"instance_id"` // 副本标识（默认 hostname）；选主 holder 与会话认领
+		// RecoverStall 本副本/孤儿 running 会话的事件静默回收阈值（0=缺省 10m）。
+		// 双进程杀主实测与慢链路环境可调短/调长。
+		RecoverStall Duration `yaml:"recover_stall"`
+		// RecoverDeadOwner 他副本死主回收阈值（0=缺省 30m）。杀主实测可调短。
+		RecoverDeadOwner Duration `yaml:"recover_dead_owner"`
 	} `yaml:"cluster"`
 
 	// Automation 定时自动化（spec 2026-09-11-automation）：调度引擎按 mode 自动选

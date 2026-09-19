@@ -87,6 +87,9 @@ type Deps struct {
 	// 守卫开关本身在 runner 装配侧（WithGuardEnabled）；调度器只持分级策略——
 	// checksum 违规是否升级整环中断（true=abort_step，false=fail_call 只拒本次调用）。
 	GuardChecksumAbort bool
+	// 恢复阈值（conf cluster.recover_stall / recover_dead_owner；0=包内缺省 10m/30m）。
+	RecoverStall     time.Duration
+	RecoverDeadOwner time.Duration
 	// 结论合议层三开关（spec 2026-09-15-verdict-judge-design；conf verdict_judge 平铺）：
 	// 编排入口按 JudgeEnabled 总门 + JudgeFlows 按流门控；JudgeMaxArtifacts 0=调用侧兜底 8。
 	JudgeEnabled      bool

@@ -134,12 +134,21 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 	}
 	self := s.instanceID()
 	now := time.Now()
+	// 阈值经 conf cluster.recover_stall / recover_dead_owner 可配（双进程杀主实测/慢链路
+	// 环境调档）；0=包内缺省 10m/30m。
+	stall, deadOwner := recoverStall, recoverDeadOwner
+	if d := s.d().RecoverStall; d > 0 {
+		stall = d
+	}
+	if d := s.d().RecoverDeadOwner; d > 0 {
+		deadOwner = d
+	}
 	for i := range sessions {
 		sess := &sessions[i]
 		mine := sess.Owner == "" || sess.Owner == self
-		threshold := recoverStall
+		threshold := stall
 		if !mine {
-			threshold = recoverDeadOwner
+			threshold = deadOwner
 		}
 		last, err := repo.LastEventAt(ctx, db, sess.SessionID)
 		if err != nil {

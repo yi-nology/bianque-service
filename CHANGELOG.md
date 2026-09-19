@@ -685,6 +685,36 @@ obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官
 统一报告协议（宽容解析 + 严格白名单）、事件单源双写（bq_event + SSE）、A1-A8 端到端。
 详见 `docs/PHASE1_PLAN.md`（v1.3）与 git 历史。
 
+## [Phase③] - 2026-09-20 · 批次二十八：后端全面整合·第二轮（骨架下沉 + 假复用修正 + 环节状态收口）
+
+批次二十七单源锚点之上的深化，纯重构行为保持，spec 见
+`docs/superpowers/specs/2026-09-20-backend-integration-round2-design.md`。
+
+### Changed
+- MCP 信封解析骨架下沉 `protocol.EnvelopeCandidates`：三处 JSON 解析器
+  （credential unwrapMCPJSON / host parseProbeResult / executors parseShellResult）
+  共享信封提取骨架，各自的契约谓词与候选顺序（信封优先 vs 裸串优先）留在调用方——
+  候选序列逐字节等价；`UnwrapMCPText` 改建于同一骨架。
+- service 侧 MCP 直调骨架 `invokeMCPTool`：host Probe / credential 连通性测试共用
+  （取工具→空判→断言→调用+计时），opLabel 保留「探测/测试」两套既有文案。
+- scheduler 侧 `startChainStep`：链 tool/execute 节点建行+启动收敛（createErr/startErr
+  分开返回，降级/致命口径由调用方定夺）；审批闸门三段迁移经评估**否决硬合**——
+  plan 严格（竞态 0 行也失败）与 chain 宽松口径是真实语义分叉，spec §2 有案。
+- 巡检/健康检查 analyzer 双路统一：`runSysprobeAnalyzers` 采集骨架 +
+  `groupFindingsByDomain` + `explainInvolvedDomains`（解释约束两路同源）；healthcheck
+  匿名 findings struct 统一为 `patrolFinding`。
+- 假复用改真复用：`ExpertSvc.Resync` = `swapPlugLocked`（三连合一）；
+  `validateSpec` 前半改调 `validateSessionInput`（entry 文案此前漏列 chain，与白名单
+  实际规则不符——文案修正）。
+- 环节状态收口：statemachine StepStatus 常量改无类型（单一事实源），scheduler 侧以
+  `stepXxx` 别名消费，TransitionStep/pubStepFinished/建行 Status 裸字面量缺口关闭；
+  approvalToStep 补上审批 cancelled 态判据。
+- alert `settleAlert`：占坑行回填+留痕三处（webhook/链会话/风暴合并）合一；
+  runApp 抽 `setupCredentialPlane`/`setupDomainPacks`/`setupMCPPool` 三段装配。
+
+### Verification
+- go vet / golangci-lint 0 issues；单测全绿；e2e 352/352 PASS（BQ_E2E_PORT=8933 隔离）。
+
 ## [Phase③] - 2026-09-19 · 批次二十七：后端高内聚低耦合收敛（事件单源 + 装配去重 + 样板收敛）
 
 背景：用户指令「后端布局混乱、复用度低，深度优化」。全量只读审计出 19 组重复后按

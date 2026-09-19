@@ -233,18 +233,9 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 		}
 		// 链路由词与专家同规则：跨包同层冲突失败/跨层警告（不能因链声明绕过冲突纪律）
 		for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
-			first, hit := kwOwner[kw]
-			if !hit {
-				kwOwner[kw] = kwFirst{prio: entry.RoutePriority, pack: ch.pack}
-				continue
+			if err := registerRouteKeyword(kwOwner, kw, ch.pack, entry.RoutePriority, &warns); err != nil {
+				return nil, nil, nil, nil, nil, err
 			}
-			if first.pack == ch.pack {
-				continue
-			}
-			if first.prio == entry.RoutePriority {
-				return nil, nil, nil, nil, nil, fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, ch.pack, entry.RoutePriority)
-			}
-			warns = append(warns, fmt.Sprintf("关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, first.pack, first.prio, ch.pack, entry.RoutePriority))
 		}
 		entries = append(entries, entry)
 	}
@@ -394,6 +385,26 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta
 
 // kwFirst 关键词首登记录（跨包冲突分层判定用）。
 type kwFirst struct{ prio, pack string }
+
+// registerRouteKeyword 路由词/症状的跨包冲突分层判定单源（spec §2.2）：首见登记；
+// 同层重复→真歧义校验失败，跨层→警告高优先级胜出。kwOwner 跨条目累积；warns 追加
+// 警告。两处语义变体刻意不走此函数：_shared 只查同层失败不写 owner（兜底目录不参与
+// 竞争）、WithExtraEntries 按既有条目列表扫描（非 kwOwner 累积面）。
+func registerRouteKeyword(kwOwner map[string]kwFirst, kw, pack, prio string, warns *[]string) error {
+	first, hit := kwOwner[kw]
+	if !hit {
+		kwOwner[kw] = kwFirst{prio: prio, pack: pack}
+		return nil
+	}
+	if first.pack == pack {
+		return nil
+	}
+	if first.prio == prio {
+		return fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, pack, prio)
+	}
+	*warns = append(*warns, fmt.Sprintf("关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, first.pack, first.prio, pack, prio))
+	return nil
+}
 
 // loadHardRules 读取 _shared/hard_rules.yaml（治理硬规则外置面）。文件缺失返回 nil
 // （RoutingTable.EffectiveHardRules 落到内置基座）；存在但解析失败即报错（fail-fast，
@@ -621,18 +632,9 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		// 跨包冲突分层判定（spec §2.2）：消歧 keyword 无优先级可仲裁→重复即失败；
 		// route_keywords/symptoms 同层重复→失败、跨层→警告。
 		for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
-			first, hit := kwOwner[kw]
-			if !hit {
-				kwOwner[kw] = kwFirst{prio: entry.RoutePriority, pack: pack}
-				continue
+			if err := registerRouteKeyword(kwOwner, kw, pack, entry.RoutePriority, warns); err != nil {
+				return nil, err
 			}
-			if first.pack == pack {
-				continue
-			}
-			if first.prio == entry.RoutePriority {
-				return nil, fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, pack, entry.RoutePriority)
-			}
-			*warns = append(*warns, fmt.Sprintf("关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, first.pack, first.prio, pack, entry.RoutePriority))
 		}
 
 		packOf[def.Slug] = pack

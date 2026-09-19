@@ -18,9 +18,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/cloudwego/eino/components/tool"
 	"gorm.io/gorm"
 )
 
@@ -318,30 +318,18 @@ func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *c
 	if err != nil {
 		return TestResult{Supported: true, Reason: err.Error()}
 	}
-	tools, err := s.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: ts.Server, Allow: []string{ts.Tool}}})
-	if err != nil {
-		return TestResult{Supported: true, Reason: "测试服务不可用: " + err.Error()}
-	}
-	if len(tools) == 0 {
-		return TestResult{Supported: true, Reason: ts.Server + " 未启用或缺少 " + ts.Tool + " 工具"}
-	}
-	inv, ok := tools[0].(tool.InvokableTool)
-	if !ok {
-		return TestResult{Supported: true, Reason: ts.Tool + " 不可调用"}
-	}
 	args := map[string]string{}
 	for k, v := range ts.Args {
 		args[k] = credentials.Interpolate(v, row.Name, fields, "")
 	}
-	raw, err := marshalArgs(args)
+	argsJSON, err := marshalArgs(args)
 	if err != nil {
 		return TestResult{Supported: true, Reason: err.Error()}
 	}
-	start := time.Now()
-	out, err := inv.InvokableRun(ctx, raw)
-	res := TestResult{Supported: true, LatencyMS: time.Since(start).Milliseconds()}
-	if err != nil {
-		res.Reason = "测试调用失败: " + err.Error()
+	out, latencyMS, reason := invokeMCPTool(ctx, s.pool, "测试", ts.Server, ts.Tool, argsJSON)
+	res := TestResult{Supported: true, LatencyMS: latencyMS}
+	if reason != "" {
+		res.Reason = reason
 		return res
 	}
 	inner, ok := unwrapMCPJSON(out)
@@ -413,7 +401,8 @@ func parseLabels(raw string) []string {
 	return out
 }
 
-// unwrapMCPJSON MCP 信封双形态解析（content[0].text 内层 JSON / 直接内层）——与 parseProbeResult 同族。
+// unwrapMCPJSON MCP 信封双形态解析（content[0].text 内层 JSON / 直接内层）——信封骨架
+// 单源 protocol.EnvelopeCandidates（批次二十八），谓词（非空 map）留在本处。
 func unwrapMCPJSON(raw string) (map[string]any, bool) {
 	try := func(s string) (map[string]any, bool) {
 		m := map[string]any{}
@@ -426,23 +415,10 @@ func unwrapMCPJSON(raw string) (map[string]any, bool) {
 		return m, true
 	}
 	// 信封优先：外层 {content:[…]} 本身也是合法 map，直解会误命中，故先探信封再回退直解。
-	var env struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal([]byte(raw), &env); err == nil {
-		for _, c := range env.Content {
-			if c.Text == "" {
-				continue
-			}
-			if m, ok := try(c.Text); ok {
-				return m, true
-			}
+	for _, cand := range protocol.EnvelopeCandidates(raw, true) {
+		if m, ok := try(cand); ok {
+			return m, true
 		}
-	}
-	if m, ok := try(raw); ok {
-		return m, true
 	}
 	return nil, false
 }

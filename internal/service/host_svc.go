@@ -12,6 +12,8 @@ import (
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"github.com/cloudwego/eino/components/tool"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 )
 
 // probeToolServer / probeToolName 承载探测的 MCP server 与工具名。
@@ -50,6 +52,31 @@ func ValidHost(host string) bool {
 	return host == "" || hostRe.MatchString(host)
 }
 
+// invokeMCPTool service 侧 MCP 只读工具直调唯一骨架（host Probe / credential 连通性测试
+// 共用，批次二十八收敛「照 HostSvc.Probe 范式」的手写拷贝）：取工具→空判→InvokableTool
+// 断言→调用+计时。失败返回 reason 文案（opLabel 区分「探测/测试」前缀）；argsJSON 由
+// 调用方序列化（两路入参构造与序列化错误文案各异）；nil pool 由调用方前置守卫。
+func invokeMCPTool(ctx context.Context, pool *agentkitmcp.Pool, opLabel, server, name, argsJSON string) (out string, latencyMS int64, reason string) {
+	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
+	if err != nil {
+		return "", 0, opLabel + "服务不可用: " + err.Error()
+	}
+	if len(tools) == 0 {
+		return "", 0, server + " 未启用或缺少 " + name + " 工具"
+	}
+	inv, ok := tools[0].(tool.InvokableTool)
+	if !ok {
+		return "", 0, name + " 不可调用"
+	}
+	start := time.Now()
+	out, err = inv.InvokableRun(ctx, argsJSON)
+	latencyMS = time.Since(start).Milliseconds()
+	if err != nil {
+		return "", latencyMS, opLabel + "调用失败: " + err.Error()
+	}
+	return out, latencyMS, ""
+}
+
 // Probe 预检目标机。全链降级：pool 未装配 / server 建连失败 / 工具缺失 / 返回不可解析
 // 均返回 Available=false + 原因（HTTP 仍 200）——前端显示"无法探测"而非报错。
 // host 白名单与会话路径同标准（此前 probe 完全不校验，任意字符串可驱动服务端向
@@ -66,23 +93,10 @@ func (s *HostSvc) Probe(ctx context.Context, host string) HostProbe {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	tools, err := s.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: probeToolServer, Allow: []string{probeToolName}}})
-	if err != nil {
-		return HostProbe{Reason: "探测服务不可用: " + err.Error()}
-	}
-	if len(tools) == 0 {
-		return HostProbe{Reason: probeToolServer + " 未启用或缺少 " + probeToolName + " 工具"}
-	}
-	inv, ok := tools[0].(tool.InvokableTool)
-	if !ok {
-		return HostProbe{Reason: probeToolName + " 不可调用"}
-	}
-
 	args, _ := json.Marshal(map[string]string{"host": strings.TrimSpace(host)})
-	start := time.Now()
-	raw, err := inv.InvokableRun(ctx, string(args))
-	if err != nil {
-		return HostProbe{Reason: "探测调用失败: " + err.Error()}
+	raw, latencyMS, reason := invokeMCPTool(ctx, s.pool, "探测", probeToolServer, probeToolName, string(args))
+	if reason != "" {
+		return HostProbe{Reason: reason}
 	}
 	res, ok := parseProbeResult(raw)
 	if !ok {
@@ -93,12 +107,13 @@ func (s *HostSvc) Probe(ctx context.Context, host string) HostProbe {
 		Local:     res.Local,
 		Reachable: res.Reachable,
 		Reason:    res.Reason,
-		LatencyMS: time.Since(start).Milliseconds(),
+		LatencyMS: latencyMS,
 	}
 }
 
 // parseProbeResult 解析 MCP 信封（content[0].text 内层 JSON，兼容直接返回内层形态）——
-// 与 executors.parseShellResult 同族契约。
+// 信封骨架单源 protocol.EnvelopeCandidates（批次二十八），契约谓词（local/reachable 键
+// 判别）留在本处。
 func parseProbeResult(raw string) (probeToolResult, bool) {
 	try := func(s string) (probeToolResult, bool) {
 		var r probeToolResult
@@ -111,22 +126,9 @@ func parseProbeResult(raw string) (probeToolResult, bool) {
 		}
 		return r, true
 	}
-	if r, ok := try(raw); ok {
-		return r, true
-	}
-	var env struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal([]byte(raw), &env); err == nil {
-		for _, c := range env.Content {
-			if c.Text == "" {
-				continue
-			}
-			if r, ok := try(c.Text); ok {
-				return r, true
-			}
+	for _, cand := range protocol.EnvelopeCandidates(raw, false) {
+		if r, ok := try(cand); ok {
+			return r, true
 		}
 	}
 	return probeToolResult{}, false

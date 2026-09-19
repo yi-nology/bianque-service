@@ -52,22 +52,10 @@ func parseShellResult(raw string) (shellResult, bool) {
 		}
 		return r, true
 	}
-	if r, ok := try(raw); ok {
-		return r, true
-	}
-	var env struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if err := json.Unmarshal([]byte(raw), &env); err == nil {
-		for _, c := range env.Content {
-			if c.Text == "" {
-				continue
-			}
-			if r, ok := try(c.Text); ok {
-				return r, true
-			}
+	// 裸串在前（success 键谓词能拒绝信封形态），信封内层兜底——骨架单源 protocol。
+	for _, cand := range protocol.EnvelopeCandidates(raw, false) {
+		if r, ok := try(cand); ok {
+			return r, true
 		}
 	}
 	return shellResult{}, false

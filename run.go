@@ -468,9 +468,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetCredentialReload(func() []string { return credReg.ReloadPacks(cfg.Experts.Dir) })
 	// used_by 血缘（P3）：凭证页展示哪些包 requires_credentials 引用了该类型。
 	credSvc.SetPackRequires(experts.PackRequiresCredentials)
-	for _, w := range credReg.ReloadPacks(cfg.Experts.Dir) { // boot 首扫：包分发类型先于 MCP 装配 fail-fast 注册
-		log.Warnf("凭证类型加载告警: %v", w)
-	}
+	// boot 首扫已由 setupMCPPool 完成（幂等原子换面；此前此处重复扫描致告警双份）。
 	experts.SetMCPConf(cfg.MCP.Servers)
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {

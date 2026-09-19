@@ -1,5 +1,7 @@
 # 输入标准化层设计（术语归一 → 场景维度 → 专业反问）
 
+> 状态：已实施——term_map 词表/standard_symptom 槽/flowInput 注入/@term @done 反问；后置否定下沉 agentkit KeywordPostNegated（2026-09-19 登记复核）
+
 > 日期：2026-09-14。背景：用户输入从进入系统到专家 prompt 全程原样透传（唯一加工是 lowercase 匹配与截断）——无口语→术语映射（全仓搜 synonym/归一/normalize 零命中）、无标准化场景概念（agent.yaml schema 无 scenarios/SOP 字段，diagnosis-sop skill 是引用遗留 `.opencode/registry` 的死件）、症状词只作 P6 兜底与巡检域裁剪（不进 prompt、不参与 LLM 仲裁、不进事件结构化字段）、clarify 只在域间歧义触发（全仓仅「审计」一条规则，「负载很高帮我看看」这类模糊症状从不反问）。但承载归一层的骨架件全齐：agentkit 词表内核四件套（`KeywordHit` 子串+否定+边界+排除构式）、plan 槽位已验证「同一次分类调用顺带提取+词表优先不可推翻」的扩展模式、clarify 有状态化全套（pending_clarify 挂起→确定性衔接→选项+序数→前端快捷应答→跨重启持久）、`flowInput` 单点组装咽喉、路由数据外置+校验矩阵+`context_from_symptoms` 派生先例、intent_routed 全量留痕。本设计是**补件不是新建**。
 
 **拍板记录**（2026-09-14）：①路线=方案 A（路由内联归一），专家 prompt 软指示句顺带补充（C 方案作辅料）；②反问克制——仅当模糊维度影响决策点（故障诊断链 / 方案意图）才反问，且必带「不清楚，全面查」逃生选项；③term_map 全局一份起步（`experts/_shared/term_map.yaml`），条目级 `domain` 字段消解跨域冲突；④维度标签一期只做 prompt 注入+留痕+反问触发，**不裁剪** faultChain 扇出、不做独立 scenario 实体（`ChainDef`/`runPackChain` 数据化链能力已就位，维度成熟后二期接 chain.yaml）。

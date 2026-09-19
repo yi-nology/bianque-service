@@ -1,5 +1,7 @@
 # 通用能力沉淀 agentkit v0.9.4 —— 设计与实施记录（2026-09-13）
 
+> 状态：已实施并推送——failover/副作用守卫/词表内核/logredact 随 agentkit v0.9.4（2026-09-19 登记复核）
+
 ## 1. 背景与目标
 
 bianque 与共享库 agentkit（`~/my_project/lacus/agentkit`）维持「应用 → 通用件」的沉淀节律（前例：v0.9.0/v0.9.2）。本轮任务：盘点 bianque 现有能力，识别**领域无关、可复用**的通用件，下沉 agentkit 并让 bianque 改为消费单一源。

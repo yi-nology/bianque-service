@@ -1,5 +1,7 @@
 # 工具调用身份一致性守卫（IdentityGuard）与 OTel 被动观测面设计
 
+> 状态：已实施——身份守卫 M1–M3 + OTel 被动观测面（2026-09-19 登记复核）
+
 > 日期：2026-09-15。背景：工具/skill 调用的观测链路（reasoning/tool_call/tool_result 事件 + toolPairer 配对 + 时间线渲染）已建成，但存在两类未闭合的风险：①**配对可信度**——eino ToolsNode 默认**并行执行**同名工具调用（eino v0.9.18 `tool_node.go:210`），而 agentrun 事件流不透传原生调用 ID，`toolPairer` 只能按工具名 FIFO 猜配对（`scheduler/helpers.go:14` 已知边界），同轮并行调用返回乱序时**观测面会把 B 的结果挂到 A 的声明上**；②**内容身份**——`use_skill` 的出参不回显解析后的技能名与校验和（`agentkit/skill/decision.go` `useSkillOut` 只有 content/description/error），「声明加载 A、实际返回 B 正文」**没有任何检测点**。本设计把「说是 A 实际是 B」拆成三个不同层次的问题，分别给出检测点与响应：先把观测修到可信（否则守卫自己就是假告警源），再加内容身份自证与热路径守卫，最后补 OTel 被动观测面与告警中断链。
 
 **用户诉求原文**：OTel 被动检查等监控都加上；如果发现「说调用 skill A 但实际调用 skill B」，立刻告警、中断本次调用。

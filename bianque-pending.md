@@ -24,13 +24,15 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | 真机交付验收记录 | systemd + DEPLOY.md 已备；缺目标 Linux 上 A1/A12/A16 + RSS<150MB 记录 | 目标机跑一遍 e2e 并贴记录 |
 | 四工具实弹绑定 | file/config/package/system_manager 治理就绪；RealRun 主路径仍是 shell_execute | bianque-tools `_safety_gate` 分级 + 目标机复验 |
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
-| 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡 | 各渠道一次真实收卡 |
+| 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
+| 诊断质量金标准评测 | ✅ 2026-09-19 首轮跑完并打分（20/20 succeeded，mimo-v2.5-pro）：**总分 100/120，路由 17/20**，满分条 8。诚实降级全线达标。**P1 缺陷：两类上下文装配丢输入**——① fault chain 合议层 3/7 偶发丢 expert_reports[]（mem-oom/zabbix/systemd-crash，port-conflict/log-flood/patrol 正常）；② 员工直派丢用户输入 1/20（redis-slow 零采集）。mock 夹具（BQ_MOCK_VERDICT/PLAN）恰好掩盖两条路径。明细见 scripts/eval-golden/score.md | 复现定位丢输入根因（ReAct/artifacts 装配）+ 后续轮次对照基线回归 |
+| 宽故障词劫持 oo 员工直派 | 含「排查」的报障工单一律进 fault_chain（P0/P1 守门高于 P6 员工关键词）——oo 员工在报障语境基本不可直派；首轮评测 4/20 如此 | 待拍板：收窄故障词表 / 报障语境消歧后放行员工域（与 [[bianque-expert-routing-v2]] 方案B 同族） |
 
 ### P1 · 架构与工程
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| bianque-tools 版本化发布 | go.mod `replace => ../lacus/bianque-tools` + 伪版本号——**GitHub 镜像 fresh clone 不可构建** | 推 bianque-tools 打 tag → go.mod 升版本 → 去 replace（保留本地开发 override） |
+| ~~bianque-tools 版本化发布~~ | ✅ **2026-09-19 由 monorepo 合并取代（关账）**：tools 整树并入主仓 `tools/`（同模块，无 replace/第二仓），fresh clone 即完整可构建；`make tools-dist` 构建工具面，`tools-test` 随主门禁；对拍基线真相源子集随仓（tools/aiops-tools）。原 lacus/bianque-tools 仓保留作历史存档（37 文件未提交改动已吸收进 tools/，勿再在旧仓演进） | 后续若需独立发布再从 tools/ 拆分 |
 | 身份守卫/OTel 实弹收尾 | 正路径已验（真 LLM 调 use_skill 零违规）；OTLP 导出已验（otelcol 22 spans） | 剩：守卫违规负路径真实触发、OTLP 接后端长期观测 |
 | k8sgpt sidecar 常驻化 | nohup 会被环境回收——需 launchd/systemd 单元 | 命令行见 docs/examples/k8s-pack/README.md §1 |
 | scriptvalidate 绕过面 | 正则黑名单可被旗标换序/引号/变量间接绕过 | 定位第二层；主防线在 server safety 门（待实弹） |

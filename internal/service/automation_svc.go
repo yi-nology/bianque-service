@@ -123,23 +123,16 @@ func (s *AutomationSvc) emitAudit(ctx context.Context, typ string, a *model.Auto
 
 // ─── 校验与表达式 ───
 
-// validateSpec 创建/更新共用校验（复用会话侧 entry/host/input 规则——到点即创建会话，同一约束）。
+// validateSpec 创建/更新共用校验（批次二十八：input/entry/host 规则改调会话侧
+// validateSessionInput 真复用——到点即创建会话，同一约束同一文案；此前注释自称复用
+// 实为复制且 entry 文案漏列 chain，与 validEntry 白名单不符）。
 // cron 限 5 字段或 @ 简语：ekit Parse 兼容 6 字段（秒级），运维排期刻意不暴露。
 func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap string, maxRuns int) (*time.Time, error) {
-	if input == "" {
-		return nil, errors.NewBadRequestError("input 必填（到点会话输入）")
-	}
-	if len(input) > maxInputLen {
-		return nil, errors.NewBadRequestError(fmt.Sprintf("input 超长（>%d 字节），请精简后重试", maxInputLen))
-	}
 	if entry == "" {
 		entry = "patrol" // 自动化以巡检为主场景；显式入口见前端下拉
 	}
-	if !validEntry[entry] {
-		return nil, errors.NewBadRequestError(fmt.Sprintf("entry 非法: %q（incident|patrol|query|healthcheck）", entry))
-	}
-	if host != "" && !hostRe.MatchString(host) {
-		return nil, errors.NewBadRequestError(fmt.Sprintf("host 含非法字符（仅允许主机名/IP 字符集）: %q", textutil.TruncEllipsis(host, 40)))
+	if err := validateSessionInput(entry, input, host); err != nil {
+		return nil, err
 	}
 	switch overlap {
 	case "", "skip":

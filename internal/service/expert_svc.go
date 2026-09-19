@@ -358,19 +358,11 @@ func (s *ExpertSvc) Count() int {
 
 // Resync 以 DB 为准在当前快照资产上重建运行时视图（插拔/技能覆盖/MCP 禁用）并热替换。
 // 导出给 InventorySvc：MCP 启停后共用同一重建路径（视图单一来源，不双写）。
+// 批次二十八：buildNext→commit→lineage.Resync 三连与 swapPlugLocked 同一骨架，收敛复用。
 func (s *ExpertSvc) Resync() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next, err := s.buildNextLocked(s.store.Load())
-	if err != nil {
-		return err
-	}
-	// 血缘随提交更新（同 Reload 的脱钩防御）：挂摘/禁用变化 → used_by 边刷新（血缘随视图同源重建）
-	if err := s.commitLocked(next); err != nil {
-		return err
-	}
-	s.lineage.Resync(next)
-	return nil
+	return s.swapPlugLocked(s.store.Load())
 }
 
 // buildNextLocked 以 DB 为准重建 Plugboard/技能覆盖/MCP 禁用集，返回待换入快照（不落 store；须持 mu）。

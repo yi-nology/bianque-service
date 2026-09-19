@@ -164,10 +164,9 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 		}
 	}
 	res := &AlertWebhookResult{SessionID: sess.SessionID}
-	if err := s.backfill(ctx, row.ID, sess.SessionID, "session_created"); err != nil {
+	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, "session_created", in, res); err != nil {
 		return res, err
 	}
-	s.emit(sess.SessionID, sess.CaseID, in, res)
 	return res, nil
 }
 
@@ -212,10 +211,9 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 		return nil, nil
 	}
 	res := &AlertWebhookResult{SessionID: sess.SessionID}
-	if err := s.backfill(ctx, row.ID, sess.SessionID, "session_created"); err != nil {
+	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, "session_created", in, res); err != nil {
 		return res, err
 	}
-	s.emit(sess.SessionID, sess.CaseID, in, res)
 	return res, nil
 }
 
@@ -242,10 +240,9 @@ func (s *AlertSvc) tryMerge(ctx context.Context, in AlertInput, row *model.Alert
 		return nil, nil // 放行新建
 	}
 	res := &AlertWebhookResult{SessionID: last.SessionID, Merged: true}
-	if err := s.backfill(ctx, row.ID, last.SessionID, "merged"); err != nil {
+	if err := s.settleAlert(ctx, row.ID, last.SessionID, "", "merged", in, res); err != nil {
 		return res, err
 	}
-	s.emit(last.SessionID, "", in, res)
 	return res, nil
 }
 
@@ -306,6 +303,17 @@ func (s *AlertSvc) resolveLoser(ctx context.Context, prev *model.Alert) (*model.
 func (s *AlertSvc) backfill(ctx context.Context, id uint64, sessionID, status string) error {
 	return s.db.WithContext(ctx).Model(&model.Alert{}).
 		Where("id=?", id).Updates(map[string]any{"session_id": sessionID, "status": status}).Error
+}
+
+// settleAlert 占坑行回填 + 告警接入留痕（webhook 主路径/链会话/风暴合并三处共用，
+// 批次二十八收敛）。caseID 由会话路径带入（风暴合并注入路径无 case）。
+func (s *AlertSvc) settleAlert(ctx context.Context, alertID uint64, sessionID, caseID, status string,
+	in AlertInput, res *AlertWebhookResult) error {
+	if err := s.backfill(ctx, alertID, sessionID, status); err != nil {
+		return err
+	}
+	s.emit(sessionID, caseID, in, res)
+	return nil
 }
 
 // emit 告警接入留痕（会话时间线「来源告警」卡）：委托 publishEvent 唯一出口；

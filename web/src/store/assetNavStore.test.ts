@@ -1,0 +1,99 @@
+// assetNavStore 路由直测：初始从 hash 解析与回落 / navigate 写 hash / hashchange 同步（前进
+// 后退、手改 URL）/ 旧深链形态不动 view / focus+seq 语义（重复跳转可触发、无 focus 清空）。
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// 每个用例重置模块：store 初始 view 在模块加载时从 location.hash 解析，须先摆好 hash 再 import。
+const load = () => import('./assetNavStore');
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  vi.resetModules();
+  window.location.hash = '';
+});
+
+describe('初始解析', () => {
+  it('#/experts 直达专家页', async () => {
+    window.location.hash = '#/experts';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('experts');
+  });
+
+  it('空 hash 回落会话页', async () => {
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('sessions');
+  });
+
+  it('未知页面键回落会话页', async () => {
+    window.location.hash = '#/nope';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('sessions');
+  });
+
+  it('旧深链形态（#session=）不当作页面', async () => {
+    window.location.hash = '#session=abc';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('sessions');
+  });
+});
+
+describe('navigate 与 hashchange', () => {
+  it('navigate 写 hash 并切页', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('chains');
+    expect(window.location.hash).toBe('#/chains');
+    expect(useAssetNav.getState().view).toBe('chains');
+  });
+
+  it('外部 hash 变更（前进/后退/手改）同步回 store', async () => {
+    const { useAssetNav } = await load();
+    window.location.hash = '#/skills';
+    await flush(); // jsdom 的 hashchange 异步派发
+    expect(useAssetNav.getState().view).toBe('skills');
+  });
+
+  it('非页面 hash（#approval= 深链）不改变 view', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('experts');
+    window.location.hash = '#approval=x1';
+    await flush();
+    expect(useAssetNav.getState().view).toBe('experts');
+  });
+
+  it('navigate 同页幂等：不误触发 hashchange 副作用', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('mcp');
+    useAssetNav.getState().navigate('mcp');
+    expect(window.location.hash).toBe('#/mcp');
+    expect(useAssetNav.getState().view).toBe('mcp');
+  });
+});
+
+describe('focus 语义', () => {
+  it('focus 入栈带 seq 自增，可重复触发同目标', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('experts', 'os-basics/disk');
+    expect(useAssetNav.getState().focus).toBe('os-basics/disk');
+    const seq1 = useAssetNav.getState().focusSeq;
+    useAssetNav.getState().navigate('experts', 'os-basics/disk');
+    expect(useAssetNav.getState().focusSeq).toBe(seq1 + 1);
+  });
+
+  it('无 focus 的 navigate 清空 focus 且 seq 不变', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('experts', 'os-basics/disk');
+    const seq = useAssetNav.getState().focusSeq;
+    useAssetNav.getState().navigate('skills');
+    expect(useAssetNav.getState().focus).toBeNull();
+    expect(useAssetNav.getState().focusSeq).toBe(seq);
+  });
+
+  it('hashchange 同步 view 不触碰 focus', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('experts', 'os-basics/disk');
+    window.location.hash = '#/mcp';
+    await flush();
+    expect(useAssetNav.getState().view).toBe('mcp');
+    expect(useAssetNav.getState().focus).toBe('os-basics/disk');
+  });
+});

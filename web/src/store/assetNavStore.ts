@@ -1,18 +1,11 @@
 // 资产页跨页导航（完整版规划 Phase E 血缘「跳转对侧」）：view 全局化 + focus 高亮目标。
-// focus 带自增 seq：同目标重复跳转也能触发（消费方按 seq 变化响应）。
+// view 的唯一事实源是 URL hash（#/experts 形态）：navigate 写 hash，hashchange（前进/后退/
+// 手改 URL/外链）同步回 store；focus 带自增 seq 仅存内存（页内高亮是瞬态，不入 URL）。
 import { create } from 'zustand';
+import { parseViewHash } from '../routes';
+import type { AssetView } from '../routes';
 
-export type AssetView =
-  | 'sessions'
-  | 'experts'
-  | 'skills'
-  | 'mcp'
-  | 'credentials'
-  | 'plugins'
-  | 'automation'
-  | 'chains'
-  | 'overview'
-  | 'approvals';
+export type { AssetView } from '../routes';
 
 interface AssetNavState {
   view: AssetView;
@@ -23,10 +16,23 @@ interface AssetNavState {
 }
 
 export const useAssetNav = create<AssetNavState>((set) => ({
-  view: 'sessions',
+  view: parseViewHash(window.location.hash) ?? 'sessions',
   focus: null,
   focusSeq: 0,
-  navigate: (view, focus) =>
-    set((s) => ({ view, focus: focus ?? null, focusSeq: focus ? s.focusSeq + 1 : s.focusSeq })),
+  navigate: (view, focus) => {
+    const target = `#/${view}`;
+    if (window.location.hash !== target) window.location.hash = target;
+    set((s) => ({ view, focus: focus ?? null, focusSeq: focus ? s.focusSeq + 1 : s.focusSeq }));
+  },
   clearFocus: () => set({ focus: null }),
 }));
+
+// hashchange 不触发 navigate（浏览器前进/后退、外链、手改地址）——只在不一致且可解析时
+// 覆盖 view；focus/seq 归 navigate 专管，避免回写互相踩。旧深链（#approval= 等）解析为
+// null，不在此处理。
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => {
+    const v = parseViewHash(window.location.hash);
+    if (v && v !== useAssetNav.getState().view) useAssetNav.setState({ view: v });
+  });
+}

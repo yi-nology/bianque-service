@@ -4,6 +4,7 @@ import { ExclamationCircleFilled, MoonOutlined, SettingOutlined, SunOutlined } f
 import { useEffect, useState } from 'react';
 import { listApprovals } from '../../api/approvals';
 import { operator } from '../../api/client';
+import { ROUTES } from '../../routes';
 import { useSessionStore } from '../../store/sessionStore';
 import type { AssetView } from '../../store/assetNavStore';
 import { useThemeStore } from '../../store/themeStore';
@@ -61,18 +62,7 @@ export function AppHeader({
           size="small"
           value={view}
           onChange={(v) => onViewChange(v as AssetView)}
-          options={[
-            { label: '总览', value: 'overview' },
-            { label: '会话', value: 'sessions' },
-            { label: '专家', value: 'experts' },
-            { label: '技能', value: 'skills' },
-            { label: 'MCP', value: 'mcp' },
-            { label: '配置', value: 'credentials' },
-            { label: '插件', value: 'plugins' },
-            { label: '自动化', value: 'automation' },
-            { label: '诊断链', value: 'chains' },
-            { label: '审批', value: 'approvals' },
-          ]}
+          options={ROUTES.map((r) => ({ label: r.label, value: r.key }))}
         />
         <Badge
           status={connected ? 'processing' : 'error'}

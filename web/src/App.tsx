@@ -2,6 +2,7 @@
 // 业务状态全部在 store，本文件只做组装与全局副作用（深链、401 回调）。
 import { App as AntApp, Button, Empty, Layout } from 'antd';
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler } from './api/client';
@@ -30,8 +31,23 @@ import { useSessionEvents } from './hooks/useSessionEvents';
 import { useSessionPolling } from './hooks/useSessionPolling';
 import { useSessionStore } from './store/sessionStore';
 import { useAssetNav } from './store/assetNavStore';
+import type { AssetView } from './store/assetNavStore';
 
 const { Sider, Content } = Layout;
+
+// 页面映射表：key 来自 routes.ts 注册表，Record 穷尽性由编译器保证——
+// ROUTES 新增页面而此处漏配会直接编译失败。
+const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
+  overview: <OverviewView />,
+  approvals: <ApprovalsView />,
+  experts: <ExpertsView />,
+  skills: <SkillsView />,
+  mcp: <McpView />,
+  credentials: <CredentialsView />,
+  plugins: <PluginsView />,
+  automation: <AutomationsView />,
+  chains: <ChainsView />,
+};
 
 export default function App() {
   const { message } = AntApp.useApp();
@@ -66,11 +82,14 @@ export default function App() {
     if (!m) return;
     getApproval(m[1])
       .then((a) => {
-        if (a.session_id) selectSession(a.session_id);
+        if (a.session_id) {
+          selectSession(a.session_id);
+          if (useAssetNav.getState().view !== 'sessions') navigate('sessions');
+        }
       })
       .catch(() => {});
     history.replaceState(null, '', window.location.pathname);
-  }, [selectSession]);
+  }, [selectSession, navigate]);
 
   // 自动化终态推送回链：/console#session=<id> 直达会话（FR-12 通知卡「去处理」）
   useEffect(() => {
@@ -78,7 +97,8 @@ export default function App() {
     if (!m) return;
     selectSession(m[1]);
     history.replaceState(null, '', window.location.pathname);
-  }, [selectSession]);
+    if (useAssetNav.getState().view !== 'sessions') navigate('sessions');
+  }, [selectSession, navigate]);
 
   // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）
   const submitInput = async (text: string, takeover = false): Promise<boolean> => {
@@ -123,24 +143,8 @@ export default function App() {
           </Sider>
         )}
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {view === 'overview' ? (
-            <OverviewView />
-          ) : view === 'approvals' ? (
-            <ApprovalsView />
-          ) : view === 'experts' ? (
-            <ExpertsView />
-          ) : view === 'skills' ? (
-            <SkillsView />
-          ) : view === 'mcp' ? (
-            <McpView />
-          ) : view === 'credentials' ? (
-            <CredentialsView />
-          ) : view === 'plugins' ? (
-            <PluginsView />
-          ) : view === 'automation' ? (
-            <AutomationsView />
-          ) : view === 'chains' ? (
-            <ChainsView />
+          {view !== 'sessions' ? (
+            VIEW_PANES[view]
           ) : !selectedId ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               <Empty

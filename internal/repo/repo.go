@@ -38,3 +38,39 @@ func MustPayload(v any) json.RawMessage {
 	}
 	return data
 }
+
+// ─── 分页钳制单源（spec 2026-09-20-backend-integration-round3 §4）───
+// 两种口径是刻意并存不是待统一：回落型用于历史流水（越界视为非法输入给缺省），
+// 钳制型是方案审批列表的 idl 契约口径（越界取上限，契约测试按此产用例）。
+
+const (
+	pageDefaultLimit = 50
+	pageMaxLimit     = 200
+)
+
+// ClampLimitFallback 回落型 limit 钳制（审计事件/自动化运行历史）：非正或越上限 → 缺省 50。
+func ClampLimitFallback(limit int) int {
+	if limit <= 0 || limit > pageMaxLimit {
+		return pageDefaultLimit
+	}
+	return limit
+}
+
+// ClampLimitCap 钳制型 limit（方案审批列表，idl 契约口径）：非正 → 缺省 50，越上限钳 200。
+func ClampLimitCap(limit int) int {
+	if limit <= 0 {
+		return pageDefaultLimit
+	}
+	if limit > pageMaxLimit {
+		return pageMaxLimit
+	}
+	return limit
+}
+
+// ClampOffset offset 非负钳制（负值在 SQL 层是错误而非空页）。
+func ClampOffset(offset int) int {
+	if offset < 0 {
+		return 0
+	}
+	return offset
+}

@@ -169,8 +169,10 @@ func UpdateAutomationRun(ctx context.Context, db *gorm.DB, id uint64, status, se
 		Updates(map[string]any{"status": status, "session_id": sessionID, "error": errMsg}).Error
 }
 
-// ListAutomationRuns 运行历史分页（新拍在前；limit≤200 缺省 50，对齐 ListAudit）。
+// ListAutomationRuns 运行历史分页（新拍在前；回落型钳制对齐 ListAuditEvents）。
 func ListAutomationRuns(ctx context.Context, db *gorm.DB, automationID string, limit, offset int) ([]model.AutomationRun, error) {
+	limit = ClampLimitFallback(limit)
+	offset = ClampOffset(offset)
 	var out []model.AutomationRun
 	err := db.WithContext(ctx).
 		Where("automation_id = ?", automationID).

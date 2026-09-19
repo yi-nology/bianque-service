@@ -56,9 +56,8 @@ var auditSessionFlowTypes = []string{
 }
 
 func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit, offset int) ([]model.Event, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+	limit = ClampLimitFallback(limit)
+	offset = ClampOffset(offset)
 	q := db.WithContext(ctx).Model(&model.Event{})
 	if typePrefix != "" {
 		q = q.Where("type LIKE ?", typePrefix+"%")

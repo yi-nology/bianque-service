@@ -420,12 +420,6 @@ func (s *AutomationSvc) List(ctx context.Context) ([]model.Automation, error) {
 
 // Runs 运行历史分页（规则删除后仍可查——历史独立保留，spec「删除=硬删规则、历史留追溯」）。
 func (s *AutomationSvc) Runs(ctx context.Context, automationID string, limit, offset int) ([]model.AutomationRun, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	if offset < 0 {
-		offset = 0
-	}
 	return repo.ListAutomationRuns(ctx, s.db, automationID, limit, offset)
 }
 

@@ -32,7 +32,6 @@ import (
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/network/streamx"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -886,7 +885,8 @@ func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	limit, offset := int64(50), int64(0)
+	// 分页钳制单源在 repo（回落型）——handler 只透传原始值。
+	limit, offset := int64(0), int64(0)
 	if req.Limit != nil {
 		limit = *req.Limit
 	}
@@ -960,17 +960,8 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	limit := int(req.Limit)
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 200 {
-		limit = 200
-	}
-	offset := int(req.Offset)
-	if offset < 0 {
-		offset = 0
-	}
+	limit := repo.ClampLimitCap(int(req.Limit))
+	offset := repo.ClampOffset(int(req.Offset))
 	rows, total, err := deps.Approvals.List(ctx, req.Status, limit, offset)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1159,11 +1150,8 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 // enabled=false（前端降级说明而非报错）。q 空=仅元信息。
 // @router /api/v1/knowledge/search [GET]
 func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
-	var err error
 	var req knowledge.KnowledgeSearchReq
-	err = c.BindAndValidate(&req)
-	if err != nil {
-		c.String(consts.StatusBadRequest, err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 

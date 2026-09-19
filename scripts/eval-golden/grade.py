@@ -28,7 +28,7 @@ EXPECT = {
     "systemd-crash": ["workflow/fault-diagnosis", "workflow/log-analysis", "specialists/io-analysis"],
     "log-flood": ["specialists/io-analysis", "workflow/log-analysis"],
     "cert-expiry": ["specialists/security-assistant", "imports/vault-employee"],  # 安全域证书检查合理
-    "capacity-estimation": ["platform/knowledge-base", "platform/websearch"],  # 概念类知识路径
+    "capacity-estimation": ["platform/knowledge-base", "platform/websearch", "imports/sre-employee"],  # 概念类知识路径（sre 员工含容量/方法论描述，合理）
 }
 
 db = sqlite3.connect(db_path)

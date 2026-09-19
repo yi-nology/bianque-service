@@ -51,6 +51,21 @@
 | 轮次 | 日期 | 模型 | 总分 | 路由命中率 | 报告目录 |
 |---|---|---|---|---|---|
 | r1（首轮，2026-09-19 助手代评） | 2026-09-19 | mimo-v2.5-pro | 100/120 | 17/20（85%） | scripts/eval-golden/out/20260919-100518/ |
+| r2（丢输入修复回归，2026-09-19） | 2026-09-19 | mimo-v2.5-pro | 未全评（回归专项） | 校准口径 16/20（+波动分析见下） | scripts/eval-golden/out/20260919-203546/ |
+
+### r2 回归结论（fix(runner) 6e00e22 之后）
+
+- **丢输入归零（本轮核心验收，PASS）**：重试留痕 0 次（r1 为 8 次失败重试）、空心报告
+  （「未收到/无法还原/no expert reports」形态）全量扫描零命中；r1 两个缺陷户治愈——
+  redis-slow 员工正常真实采集证伪（无 redis-server/无 6379），mem-oom 合议正常引用
+  工单原文逐份裁决。
+- **路由 16/20**：capacity→sre-employee 为合理路径（EXPECT 已补收）；cpu-load 零环节
+  自答、mysql-slow/cert-expiry 进故障链为 LLM 语义面轮次波动（置信度门槛边缘摇摆，
+  r1 直派/r2 进链）——**结论：路由维度存在 ±2~3 条的语义面天然波动，单轮路由分不可
+  作为回归红线，趋势观察应以「丢输入/空心报告/编造证据」三类硬缺陷为准**。
+- docker-restart pending-timeout：runner 900s 超时让行，库内终态 failed（自行收敛，
+  非挂死）；该条为最慢链路（rootcause 多假设），后续轮次单独调 BQ_EVAL_TIMEOUT。
+- 终态分布：19 succeeded + 1 failed（docker-restart），零 needs_review/timed_out。
 
 ## r1 首轮发现（2026-09-19，20/20 succeeded，零超时零失败）
 

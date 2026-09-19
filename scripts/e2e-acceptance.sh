@@ -112,7 +112,7 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
   # 工具面二进制（config-local 经 ${BQ_TOOLS_BIN} 引用；异机/CI 用环境覆盖）
-  export BQ_TOOLS_BIN="${BQ_TOOLS_BIN:-$(pwd)/../lacus/bianque-tools/dist/bianque-tools-darwin-arm64}"
+  export BQ_TOOLS_BIN="${BQ_TOOLS_BIN:-$(pwd)/tools/dist/bianque-tools}"
   # 链内 execute 节点总闸（spec §14；沙盘显式开闸跑审批→执行正路径；生产缺省仍关）
   export BQ_CHAIN_ALLOW_EXECUTE="${BQ_CHAIN_ALLOW_EXECUTE:-1}"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）

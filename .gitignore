@@ -1,6 +1,8 @@
-# 二进制与构建产物
+# 二进制与构建产物（tools/dist 为工具面二进制，make tools-dist 产物）
 /bin/
 /dist/
+/tools/dist/
+/tools/bianque-tools
 /coverage.out
 
 # 运行时数据（standalone SQLite 落盘；data-auth 为 e2e 鉴权用例库）
@@ -40,10 +42,19 @@ knowledge/cases/
 /.v2c/
 /data-heimdallr-eval/
 
-/experts-a7/
 /etc/config-real.yaml
 /data-real-8945/
-/experts-real/
 /bin/bianque-real
 /etc/config-cluster-x7.yaml
 /etc/config-cluster-y7.yaml
+
+# OpenOcta 市场镜像与归化（index/curation/工具入库；zip 与详情缓存、gen 片段不入库）
+market/mirror/zips/
+market/mirror/details/
+market/gen/
+etc/config-local.yaml.bak-markettool-*
+/bq-markettool
+
+# 金标准评测（报告产物与本轮数据不入库；cases/score 入库）
+/data-eval/
+scripts/eval-golden/out/

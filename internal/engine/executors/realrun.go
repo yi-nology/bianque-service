@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque-tools/result"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/tools/result"
 
 	"github.com/cloudwego/eino/components/tool"
 )

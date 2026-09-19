@@ -1,0 +1,134 @@
+// Package askops 是 ask-ops MCP server 的 Go 移植（九工具全集）。
+//
+// 工具描述 = ask-ops/tools.py 各 @mcp.tool docstring 首行逐字（serverkit 注册表
+// 快照即 manifest 单源，见 internal/manifest 的 RegisterHook 接线）；
+// schema 形态对齐 Python：host 必填 string，其余可选 string 各带缺省。
+// handler 一律 NewToolResultText(result.Marshal(payload))——业务错误（check_host、
+// 非法 section/level/sort/service、SSH 失败）同 Python 以裸 {"error": "..."} dict
+// 返回、isError=false（probe_host 例外：四分支形态返回、无 error 键）；
+// 仅 host 缺失这类 schema 违约走 isError（Python 侧由 FastMCP 入参校验承担）。
+//
+// 工具分簇：inventory 四工具 + perf/ports 复用 inventorySpec 内核（commands.go
+// 命令表）；logs/processes/probe 见 observe.go。
+package askops
+
+import (
+	"context"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+)
+
+// inventorySpec 单个 inventory 工具的表驱动描述：命令表 + section 映射 +
+// opt_in 集合 + 可选结果后处理（derive；nil = 原样返回）。
+type inventorySpec struct {
+	cmds     []cmdEntry
+	sections map[string][]string
+	optIn    map[string]bool
+	derive   func(map[string]string) map[string]any
+}
+
+var (
+	hardwareSpec = inventorySpec{cmds: hardwareCmds, sections: hardwareSections, optIn: hardwareOptIn}
+	systemSpec   = inventorySpec{cmds: systemCmds, sections: systemSections, optIn: systemOptIn, derive: systemDerived}
+	networkSpec  = inventorySpec{cmds: networkCmds}
+	securitySpec = inventorySpec{cmds: securityCmds, sections: securitySections}
+	perfSpec     = inventorySpec{cmds: perfCmds, sections: perfSections}
+	portSpec     = inventorySpec{cmds: portCmds}
+)
+
+// handler 组装工具 handler：check_host → _select → _run_selected（→ derive），
+// 顺序与 Python 各 handler 逐条对应。网络错误经裸 error dict 返回。
+func (s inventorySpec) handler() server.ToolHandlerFunc {
+	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		host, err := req.RequireString("host")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if cerr := checkHostFn(host); cerr != nil {
+			return mcp.NewToolResultText(errText(cerr.Error())), nil
+		}
+		section := req.GetString("section", "all")
+		sel, ok := selectCmds(s.cmds, s.sections, section, s.optIn)
+		if !ok {
+			return mcp.NewToolResultText(errText(invalidSectionMsg(section, s.sections))), nil
+		}
+		inv := runSelected(host, sel)
+		if s.derive != nil {
+			return mcp.NewToolResultText(marshalStr(s.derive(inv))), nil
+		}
+		return mcp.NewToolResultText(marshalStr(inv)), nil
+	}
+}
+
+// hostDesc host 参数描述（tools.py 各 docstring Args 行逐字）。
+const hostDesc = "target hostname (localhost for local, others use SSH)"
+
+// Register 注册 ask-ops 的九工具（注册顺序对齐 tools.register）。
+func Register(r *serverkit.Registrar) {
+	r.Add(mcp.NewTool("get_hardware_inventory",
+		mcp.WithDescription(`Collect hardware inventory. Includes CPU arch, memory, disk layout, LVM, network adapters, virtualization platform. USB devices are opt-in (section="usb"), excluded from default "all" (rarely needed in ops Q&A).`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("section", mcp.DefaultString("all"),
+			mcp.Description("subset to collect: cpu|memory|disk|network|usb|virt|all (default all; default excludes usb)")),
+	), hardwareSpec.handler())
+
+	r.Add(mcp.NewTool("get_system_inventory",
+		mcp.WithDescription(`Collect system inventory. Includes system type (server/desktop), OS version, structured platform profile (os-release: distro_id/pretty_name/version/variant/family rpm|debian|unknown — use it to pick family-correct package manager/firewall commands), nkvers, kernel, cmdline, boot mode, enabled services, package count + key packages (both RPM and Debian families reported, labeled rpm:/deb:), crontab, sshd config, environment, activation (Kylin-only; N/A elsewhere), package sources ([yum]/[apt] sections), grub config, root disk, root/sudo. kernel modules (lsmod) and sysctl parameters are opt-in (section="kernel"), excluded from default "all" (verbose, rarely the focus).`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("section", mcp.DefaultString("all"),
+			mcp.Description("subset to collect: os|services|packages|kernel|config|disk|activation|all (default all; default excludes kernel modules/sysctl)")),
+	), systemSpec.handler())
+
+	r.Add(mcp.NewTool("get_network_inventory",
+		mcp.WithDescription(`Collect network inventory. Includes firewall status (iptables/firewalld/netfilter modules/ufw). For NIC interfaces/IP use get_hardware_inventory(section="network").`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+	), networkSpec.handler())
+
+	r.Add(mcp.NewTool("get_security_inventory",
+		mcp.WithDescription("Collect security and compliance inventory. Includes Kylin security mode (security-switch), SELinux/AppArmor, audit, auth, disk encryption, third-party security software."),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("section", mcp.DefaultString("all"),
+			mcp.Description("subset to collect: mode|audit|auth|crypto|thirdparty|all (default all)")),
+	), securitySpec.handler())
+
+	r.Add(mcp.NewTool("get_performance_snapshot",
+		mcp.WithDescription(`Collect a real-time performance snapshot. Includes load average/uptime, memory usage, top-N processes by CPU and by memory, and iostat IO summary. For answering "why is it slow / is it under load" questions.`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("section", mcp.DefaultString("all"),
+			mcp.Description("subset to collect: load|mem|cpu|io|all (default all)")),
+	), perfSpec.handler())
+
+	r.Add(mcp.NewTool("get_logs",
+		mcp.WithDescription(`Collect filtered logs. Returns journalctl entries at the given priority level within a time window, plus dmesg error-level messages. If a service is given, also returns that unit's recent journal.`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("service", mcp.DefaultString(""),
+			mcp.Description("optional systemd unit name (e.g. sshd.service); empty = system journal")),
+		mcp.WithString("level", mcp.DefaultString("err"),
+			mcp.Description("journalctl priority: emerg|alert|crit|err|warning|notice|info|debug (default err)")),
+		mcp.WithString("since", mcp.DefaultString("1 hour ago"),
+			mcp.Description(`journalctl --since time spec, e.g. "1 hour ago", "today", "2025-01-01" (default "1 hour ago")`)),
+	), logsHandler())
+
+	r.Add(mcp.NewTool("get_processes",
+		mcp.WithDescription("List processes sorted by a field, optionally filtered by name. Returns top-20 process list and a per-user process count summary."),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("sort", mcp.DefaultString("cpu"),
+			mcp.Description("cpu|mem|rss|pid|start (default cpu)")),
+		mcp.WithString("filter", mcp.DefaultString(""),
+			mcp.Description(`optional substring to filter process cmd lines (e.g. "nginx", "java")`)),
+	), processesHandler())
+
+	r.Add(mcp.NewTool("probe_host",
+		mcp.WithDescription("Probe target SSH reachability (preflight before opening a session; runs no commands and collects nothing)."),
+		mcp.WithString("host", mcp.Required(),
+			mcp.Description("target hostname / IP / ssh_config alias (localhost for local)")),
+	), probeHandler())
+
+	r.Add(mcp.NewTool("get_listening_ports",
+		mcp.WithDescription(`List listening TCP and UDP ports with the owning process where available. For answering "what is listening / is port X open" questions.`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+	), portSpec.handler())
+}

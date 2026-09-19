@@ -1,0 +1,20 @@
+# terminalx 安全门外部规则示例（AIOPS_SAFETY_RULES 指向本文件）
+# 语义：blacklist 必填非空（缺失/空=拒绝加载回退内置默认）；文件合法时整体替换内置规则。
+# 正则按 Go regexp（re.search 语义），匹配前命令会先做 Unicode 归一化
+# （空白折叠 ASCII 空格、十进制数字折叠 0-9）——写正则时无需自行处理全角空格等。
+blacklist:
+  - 'rm\s+-rf\s+/\s*$'
+  - 'rm\s+-rf\s+/\*'
+  - 'mkfs'
+  - 'dd\s+if=/dev/zero\s+of=/dev/'
+  - ':\(\)\s*\{\s*:\|:&\s*\}\s*;?\s*:'
+  - '>\s*/dev/sd[a-z]'
+high_risk:
+  - 'kill\s+-?\d*\s*\d+'
+  - 'rm\s+-rf\s+'
+  - 'systemctl\s+stop\s+'
+  - 'service\s+\w+\s+stop'
+actions:
+  medium: [install, remove, update, chmod, chown, hostname, time, network, dns, write, set]
+  high: [stop, delete, disable]
+  low: [status, read, list, info, create, close, backup]

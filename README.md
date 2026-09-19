@@ -1,5 +1,8 @@
 # bianque（扁鹊）· 智能运维多智能体平台
 
+> 声明纪律：本 README 只写已被测试/实弹钉住的能力；设计未实施的能力只在
+> `docs/superpowers/specs/`（头部带状态行），待办与已知缺口在 [`bianque-pending.md`](bianque-pending.md)。
+
 基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
 面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家/技能/MCP/凭证」页可启停/重载/编辑；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入，见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md)）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
@@ -10,17 +13,23 @@
 ## 快速开始（standalone，零外部依赖）
 
 ```bash
-# 单测 / 门禁
+# 单测 / 门禁（依赖私有模块 ekit/agentkit/bianque-tools，见下方「私有模块」说明）
 GONOSUMCHECK=git.enjoye.top/* go test ./... -count=1
 make check
 
-# mock 模式启动（不花 LLM 钱；意图走关键词表，agent 回复为占位报告）
+# mock 模式启动（不花 LLM 钱；意图走关键词表，agent 回复为占位报告。
+# 注意：不配 API key 时等价于 mock——总览页会出现常驻 MOCK 横幅，报告结论带「占位」字样）
+make tools-dist                             # 构建工具面二进制（tools/ 随仓 → tools/dist/，缺则启动告警并降级）
 BQ_LLM_MOCK=1 go run . -env local
 
 # 实弹：真实 LLM（key 走 env 注入，名字由 etc/config-local.yaml 的 llm.api_key_env 决定）
 export OPENAI_API_KEY=sk-...
 go run . -env local
 ```
+
+> 私有模块：ekit/agentkit 已发布，`GOPRIVATE=git.enjoye.top/*` 走 direct 拉取。
+> 工具生态（原 bianque-tools 仓）已于 2026-09-19 **并入本仓 `tools/`**（monorepo）——
+> fresh clone 即完整可构建，无 replace、无第二仓依赖；历史存档于开发机 lacus/bianque-tools。
 
 控制台（React + antd，默认构建回退单文件页）：
 
@@ -85,12 +94,13 @@ curl :8900/metrics
 | Web 控制台 | 会话列表/环节树/SSE 实时进度/审批卡片（L4 短语框）/报告渲染/多轮续跑/决策深链（`/console#approval=<id>`） |
 | 控制台可观测性 | DeepSeek harness 式过程透出：SessionHeader token/成本栏（按 agent 分解）；执行过程按"LLM 轮次"卡片（思考→工具调用/返回+耗时→中间答复，每轮挂 token 小计）；时间线"流式/树形/思维流"三视图（树形按 parent_step_id 真实拓扑，思维流跨步骤聚合 reasoning 按 agent 过滤）。后端配套：`llm_usage` 事件全量落 bq_event（prompt/completion/cached/reasoning tokens+finish_reason+耗时）、会话用量汇总三列+`cost_usd`（`conf llm.pricing` 定价计价）、tool_call/tool_result 按 call_id 配对防并行专家张冠李戴 |
 | 集群底座 | PG 主存储 + 选主（worker 拉起语义）+ NATS 事件外发 + JWT 鉴权（`bianque -mint <user>`） |
-| 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default） |
+| 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default）；手工会话终态报告卡（`notify.session_reports`，缺省开，url 非空才发送——**真实 IM 收卡联调待办**，见 bianque-pending.md） |
 | 知识飞轮 | 会话成功后自动归档 `knowledge/cases/`，rag.Rescan 增量索引 |
 | 可观测 | obsx stage 贯穿 + `/metrics`（会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ 日志脱敏（logredact） |
-| 专家面 | 20 agent 全真实现（15 LLM 专家 prompt/MCP 工具名/技能库全量核对对齐，无 stub）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| 专家面 | 基座 23 专家全真实现（prompt/MCP 工具名/技能库核对对齐，无 stub）+ 26 个 OpenOcta 归化数字员工（`oo-devops` 包，market 管线产物，已接扁鹊工具面：ask-ops/sysprobe/datasources/terminal/script/security 按域授予）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
 | P5 概念类兜底 | 配置 `websearch.base_url`（SearXNG 自建实例，免 API key）后，概念/方法论类问题派发 `platform/websearch` 调研——检索公开资料、带源作答（多源一致才 high 置信）；未配置保持引导话术如实降级（零环节零 LLM 调用）。检索接口可插拔（`internal/search.Service`） |
-| 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例；实弹绑定待目标机） |
+| 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例）；**现状：RealRun 主路径仅 shell_execute 实弹**，其余三工具待目标机绑定（见 bianque-pending.md） |
+| 诊断链 v2（workflow 模板） | spec 2026-09-18-chain-v2 已实施（批次二十四）：五类节点（agent/tool/condition/approval/notify）引擎执行器、`bq_chain_template` 模板服务（校验清单/启停/删除前置裁决）、三入口（粘性链直派/告警 labels.chain/entry=chain）、包链 v1 全兼容；控制台编排视图批次在途 |
 | 审批中断恢复 | 周期扫描搁浅会话：approved 未核销重入执行；expired/rejected 按 deny by default 收敛；running 搁浅收敛 failed——**两档阈值**（本副本/孤儿 10min；他副本死主 30min，跨副本不再永久搁浅） |
 | 会话取消 | `POST /sessions/:id/cancel`：审批挂起即取消审批单；执行中协作式中止编排；取消后可注入续跑 |
 | 三平面契约与血缘 | 技能 frontmatter 版本/成熟度/依赖/弃用两段式、专家技能版本区间硬约束（挂摘豁免）、MCP 工具面契约清单对账（警告级）、pack `depends_on`；装配血缘单源 `Lineage` + reload 结构化 `impact` + `GET /lineage` 邻接查询；控制台血缘跨页跳转/影响面 Drawer/成熟度总览；`pack-lint` CLI 并入 `make check`（e2e P9–P11） |
@@ -114,7 +124,10 @@ internal/
 ├── logredact/     # 日志脱敏（URL 凭据/键值对/Bearer 打码）
 ├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
 └── conf/          # 配置
-experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子）——专家的唯一事实源，格式见 docs/PACK_GUIDE.md
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared+os-basics+k8s-pack）
+                   #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；
+                   #   oo-devops（26 数字员工+383 技能）为 market 管线构建产物，fresh clone 不存在，
+                   #   需 `make market` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）
 cmd/               # pack-lint（领域包静态校验，make pack-lint）/ cred-rotate（凭证主密钥轮换）CLI
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
 web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）

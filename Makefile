@@ -4,13 +4,24 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 LDFLAGS  := -s -w -X main.version=$(VERSION)
 # GOPRIVATE：私有模块（ekit/agentkit）走 direct 拉取并跳过校验和（GONOSUMCHECK 兼容旧写法）。
 EXPORT   := GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*'
+# BQ_TOOLS_BIN 工具面二进制（etc/config-*.yaml 经 ${BQ_TOOLS_BIN} 引用；tools/ 随仓，make tools-dist 构建后即位）。
+BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint check web-test e2e release-standalone clean
+.PHONY: market-harvest market-convert market-test market run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone clean
 
-run: ## 本地启动（standalone，默认 -env local）
-	$(EXPORT) go run . -env $(ENV)
+run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
+	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
+
+tools-dist: ## 构建工具面二进制（tools/cmd/bianque-tools → tools/dist/；cross 产物同式）
+	$(EXPORT) make -C tools build
+
+tools-cross: ## 工具面交叉编译矩阵（darwin/arm64 + linux/amd64 + linux/arm64）
+	$(EXPORT) make -C tools cross
+
+tools-test: ## tools 包测试（monorepo 合并后随主门禁）
+	$(EXPORT) go test ./tools/... -count=1
 
 build: ## 编译本机二进制（控制台为回退单文件页）
 	$(EXPORT) CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
@@ -25,7 +36,7 @@ idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，
 	$(EXPORT) hz update --idl idl/bianque.thrift
 
 fmt-check:
-	@test -z "$$(gofmt -l .)" || (echo "gofmt 未格式化文件:" && gofmt -l . && exit 1)
+	@test -z "$$(gofmt -l . | grep -v '^\.superpowers/')" || (echo "gofmt 未格式化文件:" && gofmt -l . | grep -v '^\.superpowers/' && exit 1)
 
 lint: ## golangci-lint 静态检查（errcheck/govet/staticcheck/ineffassign；未安装时明确报错退出）
 	@command -v golangci-lint >/dev/null 2>&1 || { echo "golangci-lint 未安装：brew install golangci-lint"; exit 1; }
@@ -54,13 +65,29 @@ cover-gate: ## 覆盖率阈值门禁：低于 COV_MIN 则失败（此前 cover �
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/pack-lint
 
-check: fmt-check vet lint race cover-gate pack-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
+market-harvest: ## OpenOcta 三注册表收割到本地镜像（devops 范围；重跑覆盖刷新+增量 diff）
+	go run ./cmd/bq-markettool harvest -scope devops
+
+market-convert: ## mirror+curation → 归化领域包 + 员工 MCP 片段 + 报告
+	go run ./cmd/bq-markettool convert
+
+market-test: ## markettool 单元+fixture 测试
+	go test ./cmd/bq-markettool/
+
+market: market-test market-harvest market-convert pack-lint ## 市场管线全链（测试→收割→归化→包校验）
+
+check: fmt-check vet lint race cover-gate pack-lint tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2）
+
 
 web-test: ## 前端单测（vitest；pnpm 生态）
 	cd web && pnpm test
 
 e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例）
 	./scripts/e2e-acceptance.sh
+
+eval-golden: ## 金标准评测（真实 LLM 消耗额度；20 工单，见 scripts/eval-golden/README.md）
+	@echo "⚠ 真实 LLM 评测：确认已导出 key（缺 key 会静默回退 mock，评测无效）"
+	./scripts/eval-golden/run.sh
 
 tidy:
 	$(EXPORT) go mod tidy

@@ -1,0 +1,411 @@
+package askops
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// ---- shellQuote：shlex.quote 等价（tools.py:302/331 的 since/filter 引用）----
+//
+// 期望值由 CPython shlex.quote 实测生成（2026-09-13，python3.9）：安全字符集
+// [a-zA-Z0-9_@%+=:,./-]（re.ASCII 语义，非 ASCII 一律加引号）；含内嵌单引号时
+// 按段拼接 '"'"'。
+
+func TestShellQuote(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", `''`},
+		{"today", "today"},
+		{"nginx", "nginx"},
+		{"2025-01-01", "2025-01-01"},
+		{"-%cpu", "-%cpu"},
+		{"a@b%c+=d:e,f.g/h-i_j", "a@b%c+=d:e,f.g/h-i_j"},
+		{"1 hour ago", `'1 hour ago'`},
+		{"a b", `'a b'`},
+		{"foo;rm", `'foo;rm'`},
+		{"a!b", `'a!b'`},
+		{"a~b", `'a~b'`},
+		{"a$b", "'a$b'"},
+		{"a(b)", `'a(b)'`},
+		{"x`y", "'x`y'"},
+		{"日本語", `'日本語'`},
+		{`it's`, `'it'"'"'s'`},
+		{`a'b'c`, `'a'"'"'b'"'"'c'`},
+	}
+	for _, tc := range cases {
+		if got := shellQuote(tc.in); got != tc.want {
+			t.Errorf("shellQuote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// ---- get_performance_snapshot / get_listening_ports：复用 inventorySpec 内核 ----
+
+func TestObserveTables(t *testing.T) {
+	wantPerf := map[string][]string{
+		"load": {"loadavg"},
+		"mem":  {"mem_summary", "top_mem_procs"},
+		"cpu":  {"top_cpu_procs"},
+		"io":   {"io_stat"},
+	}
+	if !reflect.DeepEqual(perfSections, wantPerf) {
+		t.Errorf("perfSections = %v, want %v", perfSections, wantPerf)
+	}
+	wantPerfCmds := []cmdEntry{
+		{"loadavg", "cat /proc/loadavg; echo '==='; uptime"},
+		{"mem_summary", "free -h; echo '==='; cat /proc/meminfo | head -5"},
+		{"top_cpu_procs", "ps -eo pid,ppid,user,%cpu,%mem,cmd --sort=-%cpu 2>/dev/null | head -11"},
+		{"top_mem_procs", "ps -eo pid,ppid,user,%cpu,%mem,rss,cmd --sort=-%mem 2>/dev/null | head -11"},
+		{"io_stat", "command -v iostat >/dev/null 2>&1 && iostat -x 1 2 2>/dev/null | tail -15 || echo 'no iostat'"},
+	}
+	if !reflect.DeepEqual(perfCmds, wantPerfCmds) {
+		t.Errorf("perfCmds = %v, want %v", perfCmds, wantPerfCmds)
+	}
+	wantPortCmds := []cmdEntry{
+		{"tcp_listening", "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null || echo 'no ss/netstat'"},
+		{"udp_listening", "ss -ulnp 2>/dev/null || netstat -ulnp 2>/dev/null || echo 'no ss/netstat'"},
+	}
+	if !reflect.DeepEqual(portCmds, wantPortCmds) {
+		t.Errorf("portCmds = %v, want %v", portCmds, wantPortCmds)
+	}
+}
+
+func TestPerfAndPortsHandlers(t *testing.T) {
+	t.Run("perf 默认全量 5 键", func(t *testing.T) {
+		got := withExec(t, []string{"l", "m", "c", "tm", "io"}, nil)
+		text, isErr := callTool(t, perfSpec.handler(), map[string]any{"host": "localhost"})
+		if isErr {
+			t.Fatal("isError 应为 false")
+		}
+		want := `{"io_stat":"io","loadavg":"l","mem_summary":"m","top_cpu_procs":"c","top_mem_procs":"tm"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		wantCmds := []string{perfCmds[0].Cmd, perfCmds[1].Cmd, perfCmds[2].Cmd, perfCmds[3].Cmd, perfCmds[4].Cmd}
+		if !reflect.DeepEqual(*got, wantCmds) {
+			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
+		}
+	})
+
+	t.Run("perf section=mem 双键", func(t *testing.T) {
+		got := withExec(t, []string{"m", "tm"}, nil)
+		text, _ := callTool(t, perfSpec.handler(), map[string]any{"host": "localhost", "section": "mem"})
+		if text != `{"mem_summary":"m","top_mem_procs":"tm"}` {
+			t.Fatalf("got %s", text)
+		}
+		if !reflect.DeepEqual(*got, []string{perfCmds[1].Cmd, perfCmds[3].Cmd}) {
+			t.Fatalf("executor 收到 %v", *got)
+		}
+	})
+
+	t.Run("perf 非法 section 逐字节", func(t *testing.T) {
+		withExec(t, nil, nil)
+		text, _ := callTool(t, perfSpec.handler(), map[string]any{"host": "localhost", "section": "bogus"})
+		want := `{"error":"invalid section 'bogus'; valid: ['cpu', 'io', 'load', 'mem'] or 'all'"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+	})
+
+	t.Run("ports 固定双命令", func(t *testing.T) {
+		got := withExec(t, []string{"tcp", "udp"}, nil)
+		text, _ := callTool(t, portSpec.handler(), map[string]any{"host": "localhost"})
+		if text != `{"tcp_listening":"tcp","udp_listening":"udp"}` {
+			t.Fatalf("got %s", text)
+		}
+		if !reflect.DeepEqual(*got, []string{portCmds[0].Cmd, portCmds[1].Cmd}) {
+			t.Fatalf("executor 收到 %v", *got)
+		}
+	})
+}
+
+// ---- get_logs（tools.py:279-314 逐条：level 归一/非法、_safe_unit、shlex.quote(since)、
+// command -v 守卫命令组装、unit_journal 条件追加）----
+
+func TestLogsHandler(t *testing.T) {
+	t.Run("默认参数：err + '1 hour ago'，双命令无 unit_journal", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d"}, nil)
+		text, isErr := callTool(t, logsHandler(), map[string]any{"host": "localhost"})
+		if isErr {
+			t.Fatal("isError 应为 false")
+		}
+		if text != `{"dmesg_errors":"d","journal_errors":"j"}` {
+			t.Fatalf("got %s", text)
+		}
+		wantCmds := []string{
+			"command -v journalctl >/dev/null 2>&1 && journalctl -p err --since '1 hour ago' --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'",
+			"command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'",
+		}
+		if !reflect.DeepEqual(*got, wantCmds) {
+			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
+		}
+	})
+
+	t.Run("service 非空追加 unit_journal（strip 后进命令）", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d", "u"}, nil)
+		text, _ := callTool(t, logsHandler(),
+			map[string]any{"host": "localhost", "service": " nginx.service "})
+		if text != `{"dmesg_errors":"d","journal_errors":"j","unit_journal":"u"}` {
+			t.Fatalf("got %s", text)
+		}
+		if len(*got) != 3 {
+			t.Fatalf("命令数 = %d, want 3", len(*got))
+		}
+		want := "command -v journalctl >/dev/null 2>&1 && journalctl -u nginx.service --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'"
+		if (*got)[2] != want {
+			t.Fatalf("unit_journal 命令 = %s, want %s", (*got)[2], want)
+		}
+	})
+
+	t.Run("level strip+lower 归一进命令", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d"}, nil)
+		if _, isErr := callTool(t, logsHandler(), map[string]any{"host": "localhost", "level": " WARNING "}); isErr {
+			t.Fatal("WARNING 应合法")
+		}
+		if !strings.Contains((*got)[0], "journalctl -p warning ") {
+			t.Fatalf("命令未含 -p warning: %v", *got)
+		}
+	})
+
+	t.Run("空 level/空 since 走缺省", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d"}, nil)
+		if _, isErr := callTool(t, logsHandler(), map[string]any{"host": "localhost", "level": "", "since": ""}); isErr {
+			t.Fatal("空 level/since 应走缺省")
+		}
+		want := "journalctl -p err --since '1 hour ago' "
+		if !strings.Contains((*got)[0], want) {
+			t.Fatalf("命令未含缺省 since: %v", *got)
+		}
+	})
+
+	t.Run("since 含特殊字符走 shellQuote", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d"}, nil)
+		if _, isErr := callTool(t, logsHandler(), map[string]any{"host": "localhost", "since": "it's"}); isErr {
+			t.Fatal("since 含单引号应合法（仅加引号）")
+		}
+		if !strings.Contains((*got)[0], `--since 'it'"'"'s' `) {
+			t.Fatalf("since 未按 shlex.quote 引用: %v", *got)
+		}
+	})
+
+	t.Run("非法 level 逐字节错误串且不触达 executor", func(t *testing.T) {
+		got := withExec(t, nil, nil)
+		text, _ := callTool(t, logsHandler(), map[string]any{"host": "localhost", "level": "nope"})
+		want := `{"error":"invalid level 'nope'; valid: ['alert', 'crit', 'debug', 'emerg', 'err', 'info', 'notice', 'warning']"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*got) != 0 {
+			t.Fatalf("executor 不应被调用: %v", *got)
+		}
+	})
+
+	t.Run("纯空白 level 非法（Python truthy 不因 strip 变缺省）", func(t *testing.T) {
+		withExec(t, nil, nil)
+		text, _ := callTool(t, logsHandler(), map[string]any{"host": "localhost", "level": "   "})
+		want := `{"error":"invalid level '   '; valid: ['alert', 'crit', 'debug', 'emerg', 'err', 'info', 'notice', 'warning']"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+	})
+
+	t.Run("service 注入拒绝逐字节（repr 用原始未 strip 串）", func(t *testing.T) {
+		got := withExec(t, nil, nil)
+		text, _ := callTool(t, logsHandler(), map[string]any{"host": "localhost", "service": "bad name"})
+		want := `{"error":"invalid service name (rejected to prevent injection): 'bad name'"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*got) != 0 {
+			t.Fatalf("executor 不应被调用: %v", *got)
+		}
+	})
+}
+
+// ---- get_processes（tools.py:316-344：_SORT_SPEC 映射、filter grep -F -i）----
+
+func TestProcessesHandler(t *testing.T) {
+	t.Run("默认 sort=cpu 无 filter", func(t *testing.T) {
+		got := withExec(t, []string{"pl", "pu"}, nil)
+		text, isErr := callTool(t, processesHandler(), map[string]any{"host": "localhost"})
+		if isErr {
+			t.Fatal("isError 应为 false")
+		}
+		if text != `{"process_list":"pl","procs_by_user":"pu"}` {
+			t.Fatalf("got %s", text)
+		}
+		wantCmds := []string{
+			"ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null | head -21",
+			"ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10",
+		}
+		if !reflect.DeepEqual(*got, wantCmds) {
+			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
+		}
+	})
+
+	t.Run("sort 全键映射", func(t *testing.T) {
+		for key, flag := range map[string]string{
+			"cpu": "-%cpu", "mem": "-%mem", "rss": "-rss", "pid": "-pid", "start": "-start",
+		} {
+			got := withExec(t, []string{"pl", "pu"}, nil)
+			if _, isErr := callTool(t, processesHandler(), map[string]any{"host": "localhost", "sort": key}); isErr {
+				t.Fatalf("sort %s 应合法", key)
+			}
+			if !strings.Contains((*got)[0], "--sort="+flag+" ") {
+				t.Fatalf("sort %s 未映射 %s: %v", key, flag, *got)
+			}
+		}
+	})
+
+	t.Run("sort strip+lower", func(t *testing.T) {
+		got := withExec(t, []string{"pl", "pu"}, nil)
+		if _, isErr := callTool(t, processesHandler(), map[string]any{"host": "localhost", "sort": " MEM "}); isErr {
+			t.Fatal("MEM 应合法")
+		}
+		if !strings.Contains((*got)[0], "--sort=-%mem ") {
+			t.Fatalf("sort 未归一: %v", *got)
+		}
+	})
+
+	t.Run("非空 filter 插 grep -F -i（strip 后 shellQuote）", func(t *testing.T) {
+		got := withExec(t, []string{"pl", "pu"}, nil)
+		if _, isErr := callTool(t, processesHandler(),
+			map[string]any{"host": "localhost", "filter": " nginx "}); isErr {
+			t.Fatal("filter 应合法")
+		}
+		want := "ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null | grep -F -i nginx | head -21"
+		if (*got)[0] != want {
+			t.Fatalf("list_cmd = %s, want %s", (*got)[0], want)
+		}
+	})
+
+	t.Run("filter 含空格/单引号走 shellQuote", func(t *testing.T) {
+		got := withExec(t, []string{"pl", "pu"}, nil)
+		if _, isErr := callTool(t, processesHandler(),
+			map[string]any{"host": "localhost", "filter": "java jar"}); isErr {
+			t.Fatal("filter 应合法")
+		}
+		if !strings.Contains((*got)[0], `grep -F -i 'java jar' |`) {
+			t.Fatalf("filter 未引用: %v", *got)
+		}
+	})
+
+	t.Run("纯空白 filter 不插 grep", func(t *testing.T) {
+		got := withExec(t, []string{"pl", "pu"}, nil)
+		if _, isErr := callTool(t, processesHandler(),
+			map[string]any{"host": "localhost", "filter": "   "}); isErr {
+			t.Fatal("空白 filter 应走无过滤分支")
+		}
+		if strings.Contains((*got)[0], "grep") {
+			t.Fatalf("空白 filter 不应插 grep: %v", *got)
+		}
+	})
+
+	t.Run("非法 sort 逐字节错误串", func(t *testing.T) {
+		got := withExec(t, nil, nil)
+		text, _ := callTool(t, processesHandler(), map[string]any{"host": "localhost", "sort": "nope"})
+		want := `{"error":"invalid sort 'nope'; valid: ['cpu', 'mem', 'pid', 'rss', 'start']"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*got) != 0 {
+			t.Fatalf("executor 不应被调用: %v", *got)
+		}
+	})
+}
+
+// ---- probe_host（tools.py:347-366 四分支；不发 {"error":...}）----
+//
+// 校验/探测分步注入：isLocalFn（既有钩子）+ probeReasonFn（探测原因槽位）；
+// 校验分支走真 sshx.ValidateHost（0.0.0.0 恒定保留地址，无网络依赖）。
+
+func withProbeReason(t *testing.T, reason string) *[]string {
+	t.Helper()
+	got := &[]string{}
+	prev := probeReasonFn
+	probeReasonFn = func(string) string {
+		*got = append(*got, "probed")
+		return reason
+	}
+	t.Cleanup(func() { probeReasonFn = prev })
+	return got
+}
+
+func TestProbeHost(t *testing.T) {
+	t.Run("空 host → reason=host 为空，无 host 键", func(t *testing.T) {
+		got := withExec(t, nil, nil)
+		pr := withProbeReason(t, "never")
+		text, isErr := callTool(t, probeHandler(), map[string]any{"host": ""})
+		if isErr {
+			t.Fatal("probe_host 业务返回恒 isError=false")
+		}
+		want := `{"local":false,"reachable":false,"reason":"host 为空"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*got) != 0 || len(*pr) != 0 {
+			t.Fatalf("空 host 不应触达 executor/探测: %v %v", *got, *pr)
+		}
+	})
+
+	t.Run("本机 → local+reachable，无 reason 键", func(t *testing.T) {
+		prev := isLocalFn
+		isLocalFn = func(string) bool { return true }
+		t.Cleanup(func() { isLocalFn = prev })
+		got := withExec(t, nil, nil)
+		pr := withProbeReason(t, "never")
+		text, _ := callTool(t, probeHandler(), map[string]any{"host": " MyHost "})
+		want := `{"local":true,"reachable":true,"host":"MyHost"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*pr) != 0 {
+			t.Fatal("本机分支不应触发 TCP 探测")
+		}
+		_ = got
+	})
+
+	t.Run("校验失败 → reason 在 host 前（Python 插入序），不探测", func(t *testing.T) {
+		got := withExec(t, nil, nil)
+		pr := withProbeReason(t, "never")
+		text, _ := callTool(t, probeHandler(), map[string]any{"host": "0.0.0.0"})
+		want := `{"local":false,"reachable":false,"reason":"host 0.0.0.0 为保留/广播/链路本地地址","host":"0.0.0.0"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*pr) != 0 {
+			t.Fatal("校验失败不应触发 TCP 探测")
+		}
+		_ = got
+	})
+
+	t.Run("TCP 不可达 → reachable=false + reason 在 host 后", func(t *testing.T) {
+		prev := isLocalFn
+		isLocalFn = func(string) bool { return false }
+		t.Cleanup(func() { isLocalFn = prev })
+		pr := withProbeReason(t, "host 1.2.3.4 不可达: SSH 端口 22 连接失败 (boom)")
+		text, _ := callTool(t, probeHandler(), map[string]any{"host": "1.2.3.4"})
+		want := `{"local":false,"reachable":false,"host":"1.2.3.4","reason":"host 1.2.3.4 不可达: SSH 端口 22 连接失败 (boom)"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+		if len(*pr) != 1 {
+			t.Fatalf("探测应恰触发一次: %v", *pr)
+		}
+	})
+
+	t.Run("TCP 可达 → reachable=true 无 reason 键", func(t *testing.T) {
+		prev := isLocalFn
+		isLocalFn = func(string) bool { return false }
+		t.Cleanup(func() { isLocalFn = prev })
+		withProbeReason(t, "")
+		text, _ := callTool(t, probeHandler(), map[string]any{"host": "1.2.3.4"})
+		want := `{"local":false,"reachable":true,"host":"1.2.3.4"}`
+		if text != want {
+			t.Fatalf("got %s, want %s", text, want)
+		}
+	})
+}

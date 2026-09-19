@@ -1095,7 +1095,10 @@ func CreateSkill(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &skill.CreateSkillView{Name: req.Name, Path: path})
 }
 
-// ListApprovals 审批单列表（跨会话审批中心）：status 过滤 + 分页；limit 缺省 50 上限 200。
+// ListApprovals 审批单列表（跨会话审批中心）：status 过滤 + 分页。
+// limit 宽容钳制口径：缺省/≤0 回落 50；>200 钳到 200——数值越界一律 200 不拒绝；
+// 仅类型非法（非整数值）由绑定校验 400（huginn 契约投影 2026-09-19 O1：
+// 口径与 idl/approval.thrift 注释一致，契约测试勿按"数值越界 4xx"产用例）。
 // @router /api/v1/approvals [GET]
 func ListApprovals(ctx context.Context, c *app.RequestContext) {
 	var req approval.ListApprovalsReq

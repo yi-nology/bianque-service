@@ -25,7 +25,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | 四工具实弹绑定 | file/config/package/system_manager 治理就绪；RealRun 主路径仍是 shell_execute | bianque-tools `_safety_gate` 分级 + 目标机复验 |
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
 | 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
-| 诊断质量金标准评测 | ✅ 2026-09-19 首轮跑完并打分（20/20 succeeded，mimo-v2.5-pro）：**总分 100/120，路由 17/20**，满分条 8。诚实降级全线达标。**P1 缺陷：两类上下文装配丢输入**——① fault chain 合议层 3/7 偶发丢 expert_reports[]（mem-oom/zabbix/systemd-crash，port-conflict/log-flood/patrol 正常）；② 员工直派丢用户输入 1/20（redis-slow 零采集）。mock 夹具（BQ_MOCK_VERDICT/PLAN）恰好掩盖两条路径。明细见 scripts/eval-golden/score.md | 复现定位丢输入根因（ReAct/artifacts 装配）+ 后续轮次对照基线回归 |
+| 诊断质量金标准评测 | ✅ 首轮 100/120 已归档基线；**P1 丢输入已修复关账（2026-09-19）**：根因=runner.retryQuery 丢弃参数 q，agentrun 重试为替换语义致重试轮只剩提示语（合议 3/7 与员工丢工单同根因，verdict reasoning 原文实锤）；重试轮现携带完整原 query，契约+行为双测试钉住，真实 LLM 复验通过 | 后续轮次对照 r1 基线回归（关注丢输入归零） |
 | 宽故障词劫持 oo 员工直派 | 含「排查」的报障工单一律进 fault_chain（P0/P1 守门高于 P6 员工关键词）——oo 员工在报障语境基本不可直派；首轮评测 4/20 如此 | 待拍板：收窄故障词表 / 报障语境消歧后放行员工域（与 [[bianque-expert-routing-v2]] 方案B 同族） |
 
 ### P1 · 架构与工程

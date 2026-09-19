@@ -3,6 +3,41 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-19 · 批次二十六：控制台认知成本收敛（工作台/平台管理分层 + 渐进披露）
+
+背景：用户判定「给用户的认知成本太高」——盘点实证 11 项导航中 5 页为平台作者视角文案、
+读懂一轮诊断需 ~12 个概念（时间线混入引擎调试面）、总览 9 模块中 3 个纯状态无行动项。
+方案 B（角色分层+渐进披露）经拍板全量落地，spec 见
+`docs/superpowers/specs/2026-09-19-console-workbench-simplify-design.md`。
+
+### Added
+- 导航分组：`routes.ts` 注册表加 `workbench`/`platform` 分组（工作台五页直出：总览/会话/
+  审批/自动化/知识；平台管理六页收进顶栏 Dropdown：专家/技能/MCP/插件/诊断链/配置）。
+  hash 形态与深链/血缘跳转/前进后退全部不变。
+- 总览改「行动台」：快速发起（报障/巡检，预置入口直达新建弹窗）+ 待审批 + 会话动态 +
+  7 日成本四卡；新增最近会话面板（点击直达会话）。
+- 新建会话弹窗全局化 `createSessionStore`（会话侧栏/空态/总览快捷入口三处共用），
+  `CreateSessionModal` 支持 `initialEntry` 预置入口。
+- `utils/vocab.ts` 工作台面术语人话化唯一映射（含两表一致性测试）。
+
+### Changed
+- 意图路由卡降噪：卡面只说人话（已路由到 X 专家·依据一句话），路由 slug/优先级/槽位
+  证据/决策树收进「路由详情」折叠；clarify 反问与快捷选项留在卡面。
+- SessionHeader 用量弱化为次行悬浮项；默认 badge 只留 状态/主机/执行方式/绑定专家。
+- 总览裁撤 LLM 调用卡与 Token 趋势图；审计事件收默认折叠；mock/资产降级收敛为
+  「异常才渲染」的系统状态紧凑行；顶栏 SSE 常驻 Badge 同语义（断连才亮）。
+- 词汇人话化：执行策略四档（执行前需我确认/低风险自动执行/只出方案不执行/仅高危需确认，
+  风险语义保留在注与 Tooltip）；粘性直派→指定专家处理；deny by default→超时未批自动驳回；
+  会话列表项默认只留 标题+状态+主机，case_id/token/成本进悬浮。
+- 鉴权框 localStorage 键名与 CLI 签发命令收进「如何获取令牌」折叠帮助。
+
+### 验收
+- vitest 119/119（vocab 3 例新增、总览行动台 5 例重写）；`make console-build` + eslint 绿。
+- 内嵌控制台 8951 隔离实例实弹：/console、/assets、overview `llm.mock`（系统状态行数据源）、
+  mock 会话全链 created→succeeded + SSE 回放正常。
+- 工作台默认渲染路径平台词清零（引擎词仅存「路由详情」折叠层）；平台管理组页面文案不动
+  （包作者工具准确性优先）。
+
 ## [Phase③] - 2026-09-18 · 批次二十三：平台灵魂段 + 环境事实速查（借鉴 OpenOcta prompt-zh 灵魂层）
 
 背景：对标 OpenOcta `src/prompt/prompt-zh` 灵魂层（SOUL/USER/TOOLS）的取舍落地——

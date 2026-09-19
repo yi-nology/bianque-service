@@ -1,5 +1,7 @@
 // 侧栏会话列表：状态过滤 + 待审批置顶；标题金点提示；刷新/新建。
-import { Badge, Button, Empty, List, Segmented, Space, Typography } from 'antd';
+// 列表项默认只留 标题+状态+主机（spec 2026-09-19-console-workbench-simplify）；
+// case_id / token / 成本收进整行悬浮 Tooltip。
+import { Badge, Button, Empty, List, Segmented, Space, Tooltip, Typography } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import { useSessionStore } from '../../store/sessionStore';
@@ -82,34 +84,39 @@ export function SessionList(props: { refresh: () => void; onCreate: () => void }
                 background: s.session_id === selectedId ? 'rgba(91,143,246,0.15)' : undefined,
               }}
             >
-              <div style={{ width: '100%' }}>
-                <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {s.status === 'waiting_approval' && (
-                    <Badge color="gold" style={{ marginRight: 6 }} />
-                  )}
-                  {s.title || s.case_id}
+              <Tooltip
+                title={
+                  <span className="mono" style={{ fontSize: 11 }}>
+                    case_id {s.case_id}
+                    {s.llm_calls > 0 &&
+                      ` · ⚡${formatTokens(s.prompt_tokens + s.completion_tokens)} tok${
+                        s.cost_usd > 0
+                          ? ` · ≈$${s.cost_usd < 0.01 ? s.cost_usd.toFixed(4) : s.cost_usd.toFixed(2)}`
+                          : ''
+                      }`}
+                  </span>
+                }
+              >
+                <div style={{ width: '100%' }}>
+                  <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.status === 'waiting_approval' && (
+                      <Badge color="gold" style={{ marginRight: 6 }} />
+                    )}
+                    {s.title || s.case_id}
+                  </div>
+                  <Space size={6} wrap>
+                    <SessionStatusTag status={s.status} />
+                    {s.host && (
+                      <Typography.Text
+                        className="mono"
+                        style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}
+                      >
+                        {s.host}
+                      </Typography.Text>
+                    )}
+                  </Space>
                 </div>
-                <Space size={6} wrap>
-                  <SessionStatusTag status={s.status} />
-                  {s.host && (
-                    <Typography.Text
-                      className="mono"
-                      style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}
-                    >
-                      {s.host}
-                    </Typography.Text>
-                  )}
-                  <Typography.Text type="secondary" className="mono" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                    {s.case_id}
-                  </Typography.Text>
-                  {s.llm_calls > 0 && (
-                    <Typography.Text type="secondary" className="mono" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                      ⚡{formatTokens(s.prompt_tokens + s.completion_tokens)} tok
-                      {s.cost_usd > 0 && ` · ≈$${s.cost_usd < 0.01 ? s.cost_usd.toFixed(4) : s.cost_usd.toFixed(2)}`}
-                    </Typography.Text>
-                  )}
-                </Space>
-              </div>
+              </Tooltip>
             </List.Item>
           )}
         />

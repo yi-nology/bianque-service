@@ -201,7 +201,7 @@ export function AutomationFormDrawer({
         <Form.Item
           name="expert_slug"
           label="执行专家"
-          extra="绑定后到点会话直派该专家（省路由）；专家停用时该拍自动降级为按入口路由"
+          extra="到点会话直接交给该专家处理（跳过自动分诊）；专家停用时该任务自动改回自动分诊"
         >
           <Select
             allowClear
@@ -218,10 +218,10 @@ export function AutomationFormDrawer({
         >
           <Select
             options={[
-              { value: 'confirm', label: '变更前确认（默认）：到点方案需人工审批，超时不执行' },
-              { value: 'auto', label: '自动执行：低风险（L1/L2）到点自动闭环，中高风险转人工' },
-              { value: 'plan', label: '计划模式：只出方案与审批，不实际执行' },
-              { value: 'full', label: '完全访问：中风险及以下（≤L3）到点自动闭环，仅高危人工双确认' },
+              { value: 'confirm', label: '执行前需我确认（默认）：到点方案需人工审批，超时不执行' },
+              { value: 'auto', label: '低风险自动执行：L1/L2 到点自动闭环，中高风险转人工' },
+              { value: 'plan', label: '只出方案不执行：仅产出方案与审批单' },
+              { value: 'full', label: '仅高危需确认：≤L3 到点自动闭环，L4 人工双确认' },
             ]}
           />
         </Form.Item>

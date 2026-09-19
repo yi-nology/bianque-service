@@ -1,8 +1,7 @@
-// 意图路由卡：target/priority/source + 路由理由 + 决策树（路由链每层 tried/hit/miss 留痕）；
-// clarify 路径突出反问 + 可枚举选项（快捷应答：点击预填输入条，确认权在用户）。
-// 槽位（plan/action）展示来源与证据——「方案意图来自词表还是 LLM」在卡面直接可见。
-// 树默认折叠——排查路由问题时展开：winner 绿、被抢跑分支琥珀（语义面与词表面的分歧
-// 取证）、miss 灰，路由为何这么走一目了然。
+// 意图路由卡：默认卡面只说人话——「已路由到谁 · 一句话依据」（spec 2026-09-19-console-workbench-simplify）。
+// 路由 slug 原值、优先级、槽位证据、决策树（每层 tried/hit/miss 留痕：winner 绿、被抢跑琥珀、
+// miss 灰）全部收进「路由详情」折叠——排查路由问题时展开，日常阅读零引擎词。
+// clarify 路径的反问 + 可枚举选项必须留在卡面（用户交互点）：点击预填输入条，确认权在用户。
 import { useState } from 'react';
 import { Button, Card, Space, Tag, Typography } from 'antd';
 import {
@@ -28,6 +27,17 @@ const LAYER_NAMES: Record<string, string> = {
   clarify: '澄清衔接',
   plug: '插拔闸门',
   pinned: '粘性直派',
+};
+
+// 路由依据人话化（与后端 IntentRoute.Source 词表同源：keyword|keyword-hard|disambig|fallback|llm|clarify|pinned）。
+const SOURCE_PLAIN: Record<string, string> = {
+  keyword: '依据症状关键词',
+  'keyword-hard': '依据症状关键词',
+  llm: '依据语义理解',
+  disambig: '经追问确认',
+  clarify: '经追问确认',
+  pinned: '指定专家处理',
+  fallback: '未明确匹配，按通用流程处理',
 };
 
 // 槽位名中文化（与后端 slots.go 同源）。
@@ -105,19 +115,27 @@ export function IntentRouteCard(props: {
   const { target, priority, source, reason, question, slots, options, onAnswer, trace } = props;
   const [open, setOpen] = useState(false);
   const hasTrace = !!trace && trace.length > 0;
+  const hasDetail = hasTrace || !!target || !!priority || !!slots;
   const showOptions = !!question && !!options && options.length > 0 && !!onAnswer;
+  const plainSource = SOURCE_PLAIN[source];
+  const shortTarget = target ? target.split('/').pop() : '';
+
   return (
     <Card size="small">
       <Space direction="vertical" size={2} style={{ width: '100%' }}>
         <Space wrap size={6}>
           <AimOutlined style={{ color: '#5b8ff6' }} />
-          <b style={{ fontSize: 13 }}>意图路由</b>
-          {target && <Tag color="blue" style={{ marginRight: 0 }}>{target}</Tag>}
-          {priority && <Tag color="purple" style={{ marginRight: 0 }}>{priority}</Tag>}
-          {source && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              source={source}
-            </Typography.Text>
+          {shortTarget ? (
+            <span style={{ fontSize: 13 }}>
+              已路由到 <b>{shortTarget}</b> 专家
+              {plainSource && (
+                <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 6 }}>
+                  {plainSource}
+                </Typography.Text>
+              )}
+            </span>
+          ) : (
+            <b style={{ fontSize: 13 }}>意图分析{plainSource ? ` · ${plainSource}` : ''}</b>
           )}
         </Space>
         {reason && (
@@ -125,7 +143,6 @@ export function IntentRouteCard(props: {
             {reason}
           </Typography.Text>
         )}
-        {slots && <SlotTags slots={slots} />}
         {question && (
           <Typography.Paragraph style={{ marginBottom: 0, fontSize: 13 }}>
             需要澄清：{question}
@@ -143,17 +160,28 @@ export function IntentRouteCard(props: {
             ))}
           </Space>
         )}
-        {hasTrace && (
+        {hasDetail && (
           <div style={{ marginTop: 4 }}>
             <Typography.Link style={{ fontSize: 12 }} onClick={() => setOpen(!open)}>
-              {open ? <RightOutlined style={{ fontSize: 10 }} /> : <DownOutlined style={{ fontSize: 10 }} />} 决策树
-              <span style={{ marginLeft: 4 }}>（{trace!.length} 节点）</span>
+              {open ? <RightOutlined style={{ fontSize: 10 }} /> : <DownOutlined style={{ fontSize: 10 }} />} 路由详情
+              {hasTrace && <span style={{ marginLeft: 4 }}>（决策树 {trace!.length} 节点）</span>}
             </Typography.Link>
             {open && (
               <div style={{ marginTop: 6 }}>
-                {trace!.map((n, i) => (
-                  <TraceRow key={i} node={n} prevLayer={i > 0 ? trace![i - 1].layer : undefined} last={i === trace!.length - 1} />
-                ))}
+                <Space wrap size={6} style={{ marginBottom: slots ? 4 : 6 }}>
+                  {target && <Tag color="blue" style={{ marginRight: 0 }}>{target}</Tag>}
+                  {priority && <Tag color="purple" style={{ marginRight: 0 }}>{priority}</Tag>}
+                  {source && (
+                    <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
+                      source={source}
+                    </Typography.Text>
+                  )}
+                </Space>
+                {slots && <div style={{ marginBottom: hasTrace ? 6 : 0 }}><SlotTags slots={slots} /></div>}
+                {hasTrace &&
+                  trace!.map((n, i) => (
+                    <TraceRow key={i} node={n} prevLayer={i > 0 ? trace![i - 1].layer : undefined} last={i === trace!.length - 1} />
+                  ))}
               </div>
             )}
           </div>

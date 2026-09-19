@@ -206,7 +206,7 @@ export function ApprovalsView() {
         ]}
       />
       <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-        超期未决审批单按 deny by default 自动过期；L4 高危需短语二次确认。展开任意行查看方案详情与决策操作。
+        超时未批的审批单自动驳回（默认拒绝，宁可不执行也不乱执行）；L4 高危需短语二次确认。展开任意行查看方案详情与决策操作。
       </Typography.Text>
     </div>
   );

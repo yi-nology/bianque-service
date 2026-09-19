@@ -25,6 +25,7 @@ import { AutomationFormDrawer } from './components/automation/AutomationFormDraw
 import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalsView } from './components/approvals/ApprovalsView';
 import { useAutomationDraftStore } from './store/automationDraftStore';
+import { useCreateSessionStore } from './store/createSessionStore';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
@@ -64,7 +65,11 @@ export default function App() {
   const view = useAssetNav((s) => s.view);
   const navigate = useAssetNav((s) => s.navigate);
   const [authOpen, setAuthOpen] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
+  // 新建会话弹窗全局化（会话侧栏/空态/总览快捷入口三处共用），入口可预置
+  const createOpen = useCreateSessionStore((s) => s.open);
+  const createEntry = useCreateSessionStore((s) => s.entry);
+  const openCreate = useCreateSessionStore((s) => s.openWith);
+  const closeCreate = useCreateSessionStore((s) => s.close);
   // FR-11 定时化建议：时间线建议卡「创建定时任务」唤起的全局预填抽屉
   const suggestOpen = useAutomationDraftStore((s) => s.open);
   const suggestDraft = useAutomationDraftStore((s) => s.draft);
@@ -147,7 +152,7 @@ export default function App() {
       <Layout>
         {view === 'sessions' && (
           <Sider width={300} style={{ overflowY: 'auto' }}>
-            <SessionList refresh={refresh} onCreate={() => setCreateOpen(true)} />
+            <SessionList refresh={refresh} onCreate={() => openCreate()} />
           </Sider>
         )}
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -161,7 +166,7 @@ export default function App() {
                 description={
                   <span>
                     左侧选择会话，或
-                    <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+                    <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => openCreate()}>
                       新建
                     </Button>
                     报障/巡检
@@ -210,7 +215,8 @@ export default function App() {
       />
       <CreateSessionModal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        initialEntry={createEntry}
+        onClose={closeCreate}
         onCreated={(id) => {
           refreshSessions();
           selectSession(id);

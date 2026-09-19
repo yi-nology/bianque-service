@@ -16,6 +16,7 @@ import { ApiError } from '../../api/client';
 import { createSession } from '../../api/sessions';
 import { probeHost, type HostProbeView } from '../../api/hosts';
 import { useSessionStore } from '../../store/sessionStore';
+import { POLICY_MODE_OPTIONS } from '../../utils/vocab';
 
 // 探测结果会话内缓存：同 host 60s 内不重复打后端（每次探测都是一次真实 TCP/ssh 连接）。
 const PROBE_CACHE_TTL_MS = 60_000;
@@ -75,8 +76,10 @@ export function CreateSessionModal(props: {
   onCreated: (sessionId: string) => void;
   /** 显式绑定执行专家（专家粘性会话）：非空时创建的会话直派该专家，出域自动改派。 */
   pinnedExpert?: string;
+  /** 预置入口（总览「报障/巡检」快捷按钮）：每次打开都按它重设，undefined 不干预。 */
+  initialEntry?: 'incident' | 'patrol' | 'query';
 }) {
-  const { open, onClose, onCreated, pinnedExpert } = props;
+  const { open, onClose, onCreated, pinnedExpert, initialEntry } = props;
   const { message } = AntApp.useApp();
   const [form] = Form.useForm();
   const [busy, setBusy] = useState(false);
@@ -130,12 +133,16 @@ export function CreateSessionModal(props: {
   };
 
   useEffect(() => {
-    if (open) return;
+    if (open) {
+      // 快捷入口每次打开都重设（initialValues 只在首挂载生效，antd Modal 复用实例）
+      if (initialEntry) form.setFieldValue('entry', initialEntry);
+      return;
+    }
     // 弹窗关闭：清输入态与未决探测。
     clearTimeout(debounceRef.current);
     probeSeq.current++;
     setProbe({ kind: 'idle' });
-  }, [open]);
+  }, [open, initialEntry, form]);
 
   const submit = () => {
     form
@@ -171,36 +178,29 @@ export function CreateSessionModal(props: {
     >
       {pinnedExpert && (
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: -4 }}>
-          本会话绑定该专家：输入直派处理、多轮追问不再重新路由；若话题超出其领域，会自动出域改派（决策树可见）。
+          本会话由该专家直接处理：多轮追问不再重新分诊；若话题超出其领域，会自动改派更合适的专家。
         </Typography.Paragraph>
       )}
       <Form form={form} layout="vertical" initialValues={{ entry: 'incident', policy_mode: 'confirm' }}>
         <Form.Item name="entry" label="入口" rules={[{ required: true }]}>
           <Select
             options={[
-              { value: 'incident', label: '报障（incident）' },
-              { value: 'patrol', label: '巡检（patrol）' },
-              { value: 'query', label: '查询（query）' },
+              { value: 'incident', label: '报障：出了问题，需要诊断处理' },
+              { value: 'patrol', label: '巡检：没出问题，做一轮体检' },
+              { value: 'query', label: '查询：问一个问题' },
             ]}
           />
         </Form.Item>
         <Form.Item
           name="policy_mode"
-          label="执行策略"
+          label="执行方式"
           extra={
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              灾难命令黑名单与高危变更（L4）双确认在任何模式下都不豁免。
+              灾难命令黑名单与高危变更（L4）双确认在任何方式下都不豁免。
             </Typography.Text>
           }
         >
-          <Select
-            options={[
-              { value: 'confirm', label: '变更前确认（默认）：执行类方案需人工审批' },
-              { value: 'auto', label: '自动执行：低风险（L1/L2）系统代批，中高风险仍人工审批' },
-              { value: 'plan', label: '计划模式：只出方案与审批，不实际执行' },
-              { value: 'full', label: '完全访问：中风险及以下（≤L3）系统代批，仅高危人工双确认' },
-            ]}
-          />
+          <Select options={POLICY_MODE_OPTIONS} />
         </Form.Item>
         <Form.Item
           name="host"

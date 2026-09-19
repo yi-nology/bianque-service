@@ -1,4 +1,5 @@
-// OverviewView 组件测试（jsdom）：mock API 层，验证统计卡/资产栅格/待审批卡渲染与跳转语义。
+// OverviewView 组件测试（jsdom）：mock API 层，验证行动台布局——快速发起/待办卡/
+// 资产栅格/系统状态紧凑条（mock+降级）渲染与跳转语义（spec 2026-09-19-console-workbench-simplify）。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -39,13 +40,14 @@ describe('OverviewView', () => {
   });
   afterEach(() => cleanup());
 
-  it('渲染统计卡与联动语义（待审批>0 可点击、成本/用量展示）', async () => {
+  it('行动台：快速发起按钮 + 待办卡联动语义 + 成本卡', async () => {
     render(<OverviewView />);
-    expect(await screen.findByText('累计会话')).toBeTruthy();
+    expect(await screen.findByText('报障')).toBeTruthy();
+    expect(screen.getByText('巡检')).toBeTruthy();
     expect(screen.getByText('点击进入审批中心')).toBeTruthy();
+    expect(screen.getByText('会话动态')).toBeTruthy();
     expect(screen.getByText('7 日成本')).toBeTruthy();
     expect(screen.getByText('$0.53')).toBeTruthy();
-    expect(screen.getByText('LLM 调用（7 日）')).toBeTruthy();
     expect(getOverview).toHaveBeenCalled();
   });
 
@@ -59,10 +61,24 @@ describe('OverviewView', () => {
     expect(screen.getByText('io-analysis')).toBeTruthy();
   });
 
-  it('degraded 非空时出现降级告警', async () => {
+  it('一切正常时不渲染系统状态行', async () => {
+    render(<OverviewView />);
+    await screen.findByText('报障');
+    expect(screen.queryByText(/模拟模式/)).toBeNull();
+    expect(screen.queryByText(/资产聚合降级/)).toBeNull();
+  });
+
+  it('mock 链路形态出现系统状态行（紧凑条替代横幅）', async () => {
+    const mocked = { ...fixt1, llm: { mock: true, model: 'mock-model' } } as OverviewData & { llm?: { mock: boolean; model?: string } };
+    vi.mocked(getOverview).mockResolvedValueOnce(mocked);
+    render(<OverviewView />);
+    expect(await screen.findByText(/模拟模式/)).toBeTruthy();
+  });
+
+  it('degraded 非空时出现降级系统状态', async () => {
     const degraded = { ...fixt1, assets: { ...fixt1.assets, degraded: ['experts'] } };
     vi.mocked(getOverview).mockResolvedValueOnce(degraded);
     render(<OverviewView />);
-    expect(await screen.findByText(/部分资产面聚合降级/)).toBeTruthy();
+    expect(await screen.findByText(/资产聚合降级/)).toBeTruthy();
   });
 });

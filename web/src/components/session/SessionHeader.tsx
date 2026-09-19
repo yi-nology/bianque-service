@@ -2,16 +2,19 @@
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
 import { App as AntApp, Button, Space, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { DesktopOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
+import { policyModePlain } from '../../utils/vocab';
 import { distillSession, type SkillDraftResult } from '../../api/inventory';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianquePulse } from '../shared/BianqueMark';
 
+// 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
+// 文本位，prompt/completion/缓存/按模型/按环节/成本明细全部留在悬浮层。
 function TokenBar({ session }: { session: SessionView }) {
   const events = useSessionStore((s) => s.usage);
   const server = useSessionStore((s) => s.serverUsage);
@@ -54,10 +57,9 @@ function TokenBar({ session }: { session: SessionView }) {
   );
   return (
     <Tooltip title={tip} styles={{ root: { maxWidth: 340 } }}>
-      <Tag icon={<ThunderboltOutlined />} className="mono" style={{ cursor: 'default' }}>
-        {formatTokens(total)} tok · {usage.llmCalls} 次调用
-        {usage.costUsd > 0 && ` · ≈$${usage.costUsd < 0.01 ? usage.costUsd.toFixed(4) : usage.costUsd.toFixed(2)}`}
-      </Tag>
+      <Typography.Text type="secondary" className="mono" style={{ fontSize: 11, cursor: 'default', whiteSpace: 'nowrap' }}>
+        ⚡ {formatTokens(total)} tok{usage.costUsd > 0 && ` · ≈$${usage.costUsd < 0.01 ? usage.costUsd.toFixed(4) : usage.costUsd.toFixed(2)}`}
+      </Typography.Text>
     </Tooltip>
   );
 }
@@ -104,26 +106,28 @@ export function SessionHeader({ session }: { session: SessionView }) {
             </Tooltip>
           )}
           {session.pinned_expert && (
-            <Tooltip title="会话绑定该专家：域内追问粘性直派（不再逐轮重新路由），话题出域自动改派并更新绑定，决策树可见 pinned 层">
-              <Tag color="geekblue" style={{ cursor: 'default' }} className="mono">
-                绑定 {session.pinned_expert.split('/').pop()}
-              </Tag>
-            </Tooltip>
+              <Tooltip title="会话绑定该专家：你的追问直接交给它处理（不再每轮重新分诊）；话题超出其领域时自动改派更合适的专家">
+                <Tag color="geekblue" style={{ cursor: 'default' }} className="mono">
+                  {session.pinned_expert.split('/').pop()} 处理中
+                </Tag>
+              </Tooltip>
           )}
           {session.policy_mode && session.policy_mode !== 'confirm' && (
-            <Tooltip title="执行策略模式（创建时定死，运行中不可变更）：决定执行类方案由系统代批还是人工审批；灾难命令与 L4 双确认任何模式不豁免">
+            <Tooltip title={`执行策略（创建时定死，运行中不可变更）：${policyModePlain(session.policy_mode)?.detail ?? ''}；灾难命令黑名单与 L4 双确认任何模式不豁免`}>
               <Tag color={session.policy_mode === 'auto' ? 'gold' : session.policy_mode === 'plan' ? 'purple' : 'red'} style={{ cursor: 'default' }}>
-                {session.policy_mode === 'auto' ? '自动执行' : session.policy_mode === 'plan' ? '计划模式' : '完全访问'}
+                {policyModePlain(session.policy_mode)?.label ?? session.policy_mode}
               </Tag>
             </Tooltip>
           )}
-          <TokenBar session={session} />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
               {session.case_id}
             </Typography.Text>{' '}
             · 入口 {session.entry}
             {!session.host && ' · 主机 —'}
+            <span style={{ marginLeft: 8 }}>
+              <TokenBar session={session} />
+            </span>
           </Typography.Text>
           {canDistill && (
             <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">

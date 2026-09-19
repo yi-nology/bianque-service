@@ -1,10 +1,17 @@
-// 顶栏：品牌 + 全局 SSE 连接状态 + 待审批直达 + 操作者 + 鉴权入口。
-import { Badge, Button, Layout, Segmented, Space, Tooltip, Typography } from 'antd';
-import { ExclamationCircleFilled, MoonOutlined, SettingOutlined, SunOutlined } from '@ant-design/icons';
+// 顶栏：品牌 + 工作台导航（平台管理工具收进下拉，降低默认认知面）+ 待审批直达 + 操作者 + 鉴权。
+// SSE 连接状态不再常驻展示：已连接零占用，断连才亮红点（spec 2026-09-19-console-workbench-simplify）。
+import { Badge, Button, Dropdown, Layout, Segmented, Space, Tooltip, Typography } from 'antd';
+import {
+  AppstoreOutlined,
+  ExclamationCircleFilled,
+  MoonOutlined,
+  SettingOutlined,
+  SunOutlined,
+} from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { listApprovals } from '../../api/approvals';
 import { operator } from '../../api/client';
-import { ROUTES } from '../../routes';
+import { PLATFORM_ROUTES, ROUTES, WORKBENCH_ROUTES, routeLabel } from '../../routes';
 import { useSessionStore } from '../../store/sessionStore';
 import type { AssetView } from '../../store/assetNavStore';
 import { useThemeStore } from '../../store/themeStore';
@@ -46,6 +53,12 @@ export function AppHeader({
   // 点击直达审批中心（跨会话集中决策）
   const gotoPending = () => onViewChange('approvals');
 
+  const onPlatform = ROUTES.some((r) => r.key === view && r.group === 'platform');
+  const platformItems = PLATFORM_ROUTES.map((r) => ({
+    key: r.key,
+    label: r.label,
+  }));
+
   return (
     <Layout.Header
       style={{
@@ -60,15 +73,27 @@ export function AppHeader({
         <b>扁鹊 · 智能运维</b>
         <Segmented
           size="small"
-          value={view}
+          value={onPlatform ? undefined : view}
           onChange={(v) => onViewChange(v as AssetView)}
-          options={ROUTES.map((r) => ({ label: r.label, value: r.key }))}
+          options={WORKBENCH_ROUTES.map((r) => ({ label: r.label, value: r.key }))}
         />
-        <Badge
-          status={connected ? 'processing' : 'error'}
-          text={connected ? 'SSE 已连接' : 'SSE 未连接'}
-          style={{ fontSize: 12 }}
-        />
+        <Dropdown
+          menu={{
+            items: platformItems,
+            selectable: true,
+            selectedKeys: onPlatform ? [view] : [],
+            onClick: ({ key }) => onViewChange(key as AssetView),
+          }}
+        >
+          <Button size="small" icon={<AppstoreOutlined />}>
+            {onPlatform ? `平台管理 · ${routeLabel(view)}` : '平台管理'}
+          </Button>
+        </Dropdown>
+        {!connected && (
+          <Tooltip title="实时推送未连接，正在自动重试；期间新事件由轮询补齐，不影响使用">
+            <Badge status="error" text="连接断开" style={{ fontSize: 12 }} />
+          </Tooltip>
+        )}
       </Space>
       <Space>
         <Badge count={waitingCount} size="small" offset={[-2, 2]}>

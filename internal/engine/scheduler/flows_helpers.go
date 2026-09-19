@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sort"
 	"sync"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -20,6 +21,45 @@ import (
 // symptomLine 报告检测对象行标准拼接（各流/链节点 Symptom 单源）。
 func symptomLine(host, input string) string {
 	return "检测对象：" + host + "。" + input
+}
+
+// collectAnalyzerGroups 域→检查器组的公共收集（批次二十九收敛 patrolAnalyzerFirst/
+// healthcheckFlow 双份循环）：去重收集检查器组、记录组→域归属、排序返回；未声明
+// 检查器的域跳过并计入 unmapped——如何处置（整体回落 vs 如实计入 skipped）是两流的
+// 语义差异，留在调用方裁决。wantSource=true 时同时记录组→检查源（A7 sysprobe/k8sgpt
+// 分区采集用）。
+func (s *Scheduler) collectAnalyzerGroups(domains []fanoutChild, wantSource bool) (groups []string, groupDomain, groupSource map[string]string, unmapped int) {
+	groupSet := map[string]bool{}
+	groupDomain = map[string]string{}
+	if wantSource {
+		groupSource = map[string]string{}
+	}
+	for _, d := range domains {
+		gs := s.d().Reg.AnalyzerGroups(d.slug)
+		if len(gs) == 0 {
+			unmapped++
+			continue
+		}
+		src := ""
+		if wantSource {
+			src = s.d().Reg.AnalyzerSource(d.slug)
+		}
+		for _, g := range gs {
+			if !groupSet[g] {
+				groupSet[g] = true
+				groupDomain[g] = d.slug
+				if wantSource {
+					groupSource[g] = src
+				}
+			}
+		}
+	}
+	groups = make([]string, 0, len(groupSet))
+	for g := range groupSet {
+		groups = append(groups, g)
+	}
+	sort.Strings(groups)
+	return groups, groupDomain, groupSource, unmapped
 }
 
 // guidanceReport 调度引导话术报告（意图消歧/链不可用/P5 自答共用形态：调度 Agent、

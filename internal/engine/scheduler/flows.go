@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -194,31 +193,13 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	// 按检查源分区（A7 检查源适配器，决策点 5）：sysprobe 域共用一次 run_analyzers；
 	// k8sgpt 域走 analyze（经 mapK8sgptFindings 映射统一 Finding 信封）。任一源失败
 	// → 整体回落全量路径（回落是特性不是错误，留痕即可）。
-	groupSet := map[string]bool{}
-	groupDomain := map[string]string{}
-	groupSource := map[string]string{}
-	for _, d := range domains {
-		gs := s.d().Reg.AnalyzerGroups(d.slug)
-		if len(gs) == 0 {
-			return nil, false // 有域未声明检查器 → 部分映射会造成检查盲区，整体回落
-		}
-		src := s.d().Reg.AnalyzerSource(d.slug)
-		for _, g := range gs {
-			if !groupSet[g] {
-				groupSet[g] = true
-				groupDomain[g] = d.slug
-				groupSource[g] = src
-			}
-		}
+	groups, groupDomain, groupSource, unmapped := s.collectAnalyzerGroups(domains, true)
+	if unmapped > 0 {
+		return nil, false // 有域未声明检查器 → 部分映射会造成检查盲区，整体回落
 	}
-	if len(groupSet) == 0 {
+	if len(groups) == 0 {
 		return nil, false
 	}
-	groups := make([]string, 0, len(groupSet))
-	for g := range groupSet {
-		groups = append(groups, g)
-	}
-	sort.Strings(groups)
 	req := runner.RunRequest{AgentSlug: "workflow/system-patrol", CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Depth: 1, StepID: *patrolID, Instruction: "确定性巡检采集（分析器面）", Host: sess.Host, PolicyMode: sess.PolicyMode}
 
@@ -336,25 +317,8 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 	// healthcheck 是主机检查器语义（A6）：只收 sysprobe 源基座域——k8sgpt 源的集群域
 	// 走 patrol analyzerFirst 适配器（分区采集），不经此处的单次 run_analyzers。
 	domains := s.basePatrolDomains()
-	groupSet := map[string]bool{}
-	groupDomain := map[string]string{}
-	unmapped := 0
-	for _, d := range domains {
-		gs := s.d().Reg.AnalyzerGroups(d.slug)
-		if len(gs) == 0 {
-			unmapped++
-			continue // 未声明域如实计入 skipped，不回落 LLM 全量
-		}
-		for _, g := range gs {
-			groupSet[g] = true
-			groupDomain[g] = d.slug
-		}
-	}
-	groups := make([]string, 0, len(groupSet))
-	for g := range groupSet {
-		groups = append(groups, g)
-	}
-	sort.Strings(groups)
+	// 未声明域如实计入 skipped，不回落 LLM 全量（与 patrolAnalyzerFirst 的整体回落是两种语义）。
+	groups, groupDomain, _, unmapped := s.collectAnalyzerGroups(domains, false)
 	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/healthcheck", "groups": groups, "unmapped_domains": unmapped})
 

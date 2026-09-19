@@ -130,20 +130,26 @@ func NewStaticRouter(m einomodel.BaseChatModel) *ModelRouter {
 	return &ModelRouter{def: m, defName: "static"}
 }
 
+// bestPrefixKey 最长前缀键：For/ModelName 共用的选链内核（精确命中由调用方先查）。
+// 同长度两个不同前缀不可能同时命中同一 slug，遍历顺序无关、结果确定。
+func bestPrefixKey[T any](m map[string]T, slug string) (string, bool) {
+	bestLen := 0
+	bestKey, found := "", false
+	for prefix := range m {
+		if len(prefix) > bestLen && hasPrefix(slug, prefix) {
+			bestKey, bestLen, found = prefix, len(prefix), true
+		}
+	}
+	return bestKey, found
+}
+
 // For 按 slug 选模型链（精确 → 最长前缀 → 缺省）。
 func (r *ModelRouter) For(slug string) einomodel.BaseChatModel {
 	if m, ok := r.strong[slug]; ok {
 		return m
 	}
-	bestLen := 0
-	var best einomodel.BaseChatModel
-	for prefix, m := range r.strong {
-		if len(prefix) > bestLen && hasPrefix(slug, prefix) {
-			best, bestLen = m, len(prefix)
-		}
-	}
-	if best != nil {
-		return best
+	if key, ok := bestPrefixKey(r.strong, slug); ok {
+		return r.strong[key]
 	}
 	return r.def
 }
@@ -154,15 +160,8 @@ func (r *ModelRouter) ModelName(slug string) string {
 	if name, ok := r.strongNames[slug]; ok {
 		return name
 	}
-	bestLen := 0
-	best := ""
-	for prefix, name := range r.strongNames {
-		if len(prefix) > bestLen && hasPrefix(slug, prefix) {
-			best, bestLen = name, len(prefix)
-		}
-	}
-	if best != "" {
-		return best
+	if key, ok := bestPrefixKey(r.strongNames, slug); ok {
+		return r.strongNames[key]
 	}
 	return r.defName
 }

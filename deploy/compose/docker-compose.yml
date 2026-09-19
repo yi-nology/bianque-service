@@ -1,0 +1,74 @@
+name: bianque
+
+# bianque docker compose 部署（单副本 cluster 形态：PostgreSQL 存储 + Redis + NATS 事件外发）。
+# 依赖镜像可用 .env 覆盖以适配离线内网（如 215：POSTGRES_IMAGE=postgres:18.4-alpine）。
+# 目录约定见 deploy/compose/README.md：本文件放在部署根目录，旁边是 etc/ experts/ knowledge/ data/。
+
+services:
+  bianque:
+    build: .
+    image: bianque:local
+    restart: unless-stopped
+    ports:
+      - "8900:8900"
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?请在 .env 提供 OPENAI_API_KEY}
+      BQ_CREDENTIAL_KEY: ${BQ_CREDENTIAL_KEY:-}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./etc:/app/etc:ro
+      - ./experts:/app/experts:ro
+      - ./knowledge:/app/knowledge
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8900/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bianque
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bianque}
+      POSTGRES_DB: bianque
+    volumes:
+      # postgres 18+ 镜像约定：卷挂父目录，数据落 major-version 子目录（便于 pg_upgrade）
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bianque -d bianque"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 事件外发（可选旁路）：nats.url 未配置时 bianque 零开销，此容器可整段删除
+  nats:
+    image: ${NATS_IMAGE:-nats:2-alpine}
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data"]
+    volumes:
+      - natsdata:/data
+
+volumes:
+  pgdata:
+  redisdata:
+  natsdata:

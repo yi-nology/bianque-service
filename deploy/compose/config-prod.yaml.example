@@ -1,0 +1,111 @@
+# bianque 生产配置（docker compose 单副本 cluster 形态）
+# 模板：占位符 <PLACEHOLDER_*> 在发放部署包时用 openssl rand 注入真实值，勿把真实密钥提交进 git。
+# 镜像内工作目录 /app：etc/ experts/ knowledge/ data/ 均为 compose 挂载。
+
+mode: cluster
+
+server:
+  host: 0.0.0.0
+  port: 8900
+
+storage:
+  mode: postgres
+  postgres:
+    dsn: "postgres://bianque:bianque@postgres:5432/bianque?sslmode=disable"
+
+redis:
+  addr: "redis:6379"
+
+nats: # 事件外发（可选旁路）；不部署 nats 容器时整段删除
+  url: nats://nats:4222
+
+mcp:
+  tool_timeout: 2m # 单次工具调用统一超时；慢链路目标机可调大
+  servers:
+    ask-ops: # 采集 server（bianque-tools make cross 产物，随镜像内置 /app/bin/bianque-tools）
+      enabled: true
+      command: ["/app/bin/bianque-tools", "ask-ops"]
+      timeout: 2m
+      credentials: ['ssh:*'] # 凭证平面：装载全部 enabled 的 ssh 凭证（控制台凭证页添加）
+    security-assistant:
+      enabled: true
+      command: ["/app/bin/bianque-tools", "security-assistant"]
+      timeout: 2m
+    terminal-assistant: # 执行面（shell_execute/service_manager 带 server 端黑名单+确认令牌）
+      enabled: true
+      command: ["/app/bin/bianque-tools", "terminal-assistant"]
+      timeout: 2m
+    script-assistant:
+      enabled: true
+      command: ["/app/bin/bianque-tools", "script-assistant"]
+      timeout: 2m
+    datasources: # 声明式数据源；零实例时工具如实报未配置，server 正常起
+      enabled: true
+      command: ["/app/bin/bianque-tools", "datasources"]
+      timeout: 1m
+      credentials: ["datasources:*"]
+    sysprobe: # 确定性巡检分析器（只读）；容器内探测的是容器自身
+      enabled: true
+      command: ["/app/bin/bianque-tools", "sysprobe"]
+      timeout: 1m
+      env: [BQ_SYSPROBE_MOCK]
+    knowledge-base: # RAGFlow 检索；无 KB_API_KEY 时 health 如实报未配置
+      enabled: true
+      command: ["/app/bin/bianque-tools", "knowledge-base"]
+      timeout: 1m
+      env: [KB_API_KEY, KB_BASE_URL]
+
+knowledge:
+  dir: knowledge # 本地知识库（markdown，rag.Local TF-IDF 检索）
+
+alert: # A2 告警 webhook（Bearer 鉴权）
+  webhook_token: "<PLACEHOLDER_ALERT_TOKEN>"
+  merge_window: 5m
+  merge_max: 10
+
+experts:
+  dir: ./experts # 领域包根目录（compose 挂载，含 _shared/os-basics/oo-devops）
+
+llm:
+  # 阿里 MaaS token plan（OpenAI 兼容模式；key 走 OPENAI_API_KEY 环境变量，sk-sp- 开头）
+  # 现役地址取自 review-service 库 ocr_settings（2026-09-18 实弹切换；旧小米源 xiaomimimo 已弃）
+  base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  api_key_env: OPENAI_API_KEY
+  model: deepseek-v4.1-flash
+  strong_model: deepseek-v4.1-flash # 同源同模型；后续接独立强档模型时再分
+
+approval:
+  timeout: 30m # 超时 deny by default
+  secret: "<PLACEHOLDER_APPROVAL_SECRET>" # 执行凭据 HMAC 密钥，务必显式配置（重启后凭据不失效）
+  fast_track:
+    enabled: false
+    timeout: 5m
+    max_risk: 1
+
+verdict_judge: # 结论合议层
+  enabled: true
+  flows: [fault_chain, pack_chain, patrol, healthcheck]
+  max_artifacts: 8
+
+notify: # 审批 IM 推送；url 空 = 不推送。接入企微/钉钉/飞书后填 webhook 并配 base_url 决策回链
+  url: ""
+  channel: wecom
+  base_url: "" # 如 http://10.44.129.215:8900
+
+cluster:
+  instance_id: bianque-215 # 显式固定，避免容器重建换 hostname 导致租户身份漂移
+
+scheduler:
+  max_depth: 5
+  session_timeout: 4h
+
+identity_guard: # 工具身份守卫
+  enable: true
+  on_name_mismatch: fail_call
+  on_checksum_mismatch: abort_step
+
+otel: # 被动观测面；endpoint 空 = noop 零开销
+  enable: false
+  endpoint: ""
+  sample_ratio: 1.0
+  insecure: true

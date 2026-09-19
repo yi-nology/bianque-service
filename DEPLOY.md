@@ -40,7 +40,9 @@ journalctl -u bianque -f
 - 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端；会 pkill 本机 bianque 并重置 data/，勿在生产跑）
 
 ## 6. cluster 形态（Phase③）
-compose 参考 deploy/docker-compose.yml（PG+Redis+NATS）；
+**推荐：docker compose 一键部署见 deploy/compose/README.md**（应用+PG+Redis+NATS 四容器，
+产物本机预构建、内网构建期零拉取；2026-09-18 已实弹部署 215:/opt/bianque）。
+三依赖最小参考 deploy/docker-compose.yml（PG+Redis+NATS）；
 systemd 同理多副本：各自 -env cluster-a/cluster-b（不同端口与 instance_id）。
 双副本下审批中断恢复与过期收敛由各副本 15s 周期扫描接手（条件迁移保证不双跑）。
 **凭证主密钥必须显式注入且全副本一致**（如 `export BQ_CREDENTIAL_KEY=<32字节hex>`）：

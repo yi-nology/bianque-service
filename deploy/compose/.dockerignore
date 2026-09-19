@@ -1,0 +1,10 @@
+# 构建上下文只要四个产物文件，其余全部排除（二进制较大，配置/密钥/数据不进镜像）
+Dockerfile
+docker-compose.yml
+.env
+.env.*
+etc/
+experts/
+knowledge/
+data/
+*.md

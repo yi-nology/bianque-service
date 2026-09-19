@@ -52,6 +52,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/search"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"gorm.io/gorm"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -84,6 +85,138 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	return intent, nil
 }
 
+// setupCredentialPlane 凭证平面装配（spec 2026-09-11-credential-plane-design §2）：
+// 类型注册 → 主密钥 → 存储 → 注入器。主密钥与 staging 根都从 sqlite 路径的目录派生——
+// e2e 用 BQ_SQLITE_PATH 隔离数据时随之隔离（此前 staging 根硬编码 data/run，e2e 的
+// NewStager boot 清扫会波及本机实例的同目录 staging 产物——2026-09-14 实弹踩坑）。
+func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
+	log logx.Logger) (*credentials.Registry, *credentials.Store, *credentials.Stager, *credentials.MasterKey, error) {
+	credReg, credWarns := credentials.NewRegistry()
+	for _, w := range credWarns {
+		log.Warnf("凭证类型加载告警: %v", w)
+	}
+	dataDir := filepath.Dir(cfg.Storage.SQLite.Path)
+	credKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), dataDir)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("凭证主密钥装配失败: %w", err)
+	}
+	if os.Getenv(cfg.Credentials.MasterKeyEnv) == "" {
+		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
+	}
+	credStore := credentials.NewStore(db, credKey, credReg)
+	credStager := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
+	app.AddResource("credential-staging", func(ctx context.Context) error {
+		credStager.Cleanup()
+		return nil
+	})
+	return credReg, credStore, credStager, credKey, nil
+}
+
+// setupDomainPacks 领域包装配（平台化：文件管定义、DB 管状态；spec §3/§4）：种子落盘 →
+// 技能库/名册/路由表/链/元数据加载 → 初始插拔视图以 DB 为准（启停状态跨重启持久，spec §4；
+// 残留已卸载 slug 的行顺手清理）→ 写入快照持有点。返回技能库（Runner 装配用）与包警告。
+func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
+	log logx.Logger) (*skills.Library, []string, error) {
+	if err := seedExperts(cfg.Experts.Dir, initExpertsFlag(), log); err != nil {
+		return nil, nil, fmt.Errorf("seed 专家包落盘失败: %w", err)
+	}
+	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）
+	skillLib, err := skills.LoadFromFS(os.DirFS(cfg.Experts.Dir))
+	if err != nil {
+		return nil, nil, fmt.Errorf("技能库加载失败: %w", err)
+	}
+	reg, tbl, metas, chains, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
+	if err != nil {
+		return nil, nil, err
+	}
+	toggles, err := repo.ListExpertToggles(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	disabled := map[string]bool{}
+	for _, t := range toggles {
+		if t.Disabled {
+			disabled[t.Slug] = true
+		}
+	}
+	_ = repo.DeleteExpertTogglesNotIn(ctx, db, reg.Slugs())
+	mcpToggles, err := repo.ListMcpToggles(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	mcpOff := map[string]bool{}
+	for _, t := range mcpToggles {
+		if t.Disabled {
+			mcpOff[t.Server] = true
+		}
+	}
+	snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib,
+		Plug: agents.NewPlugboard(reg.Slugs(), disabled), MCPDisabled: mcpOff})
+	return skillLib, warns, nil
+}
+
+// setupMCPPool MCP 池装配：boot 首扫凭证 pack 类型（必须先于 pool 组装——conf 绑定
+// pack 分发类型的 fail-fast 校验与 staging 都发生在 pool 组装，晚注册会把合法绑定误判
+// 为配置错误，自挖 bug ①）→ conf 凭证引用 fail-fast → url 传输校验 → staging（密钥文件
+// 落盘 + env 追加）→ ServerConfig 构建。返回补发 credentials_staged 事件所需的装载账。
+func setupMCPPool(ctx context.Context, cfg *conf.Config, credReg *credentials.Registry,
+	credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
+	map[string][]string, map[string]*credentials.Staged, error) {
+	for _, w := range credReg.ReloadPacks(cfg.Experts.Dir) {
+		log.Warnf("凭证类型加载告警: %v", w)
+	}
+	var pool *agentkitmcp.Pool
+	stagedRefs := map[string][]string{}           // server→conf 引用（补发 credentials_staged 事件用）
+	stagedOut := map[string]*credentials.Staged{} // server→装载结果
+	if len(cfg.MCP.Servers) == 0 {
+		return pool, stagedRefs, stagedOut, nil
+	}
+	// conf 凭证引用 fail-fast：类型未声明属配置错误（spec §7.1），启动即败
+	for name, sc := range cfg.MCP.Servers {
+		for _, ref := range sc.Credentials {
+			typ, _, _ := strings.Cut(ref, ":")
+			if _, ok := credReg.Get(typ); !ok {
+				return nil, nil, nil, fmt.Errorf("MCP server %s 凭证引用 %q 类型未声明", name, ref)
+			}
+		}
+	}
+	var cfgs []agentkitmcp.ServerConfig
+	for name, srv := range cfg.MCP.Servers {
+		if !srv.IsEnabled() {
+			log.Warnf("MCP server %s 已禁用（enabled=false），相关 agent 将走降级路径", name)
+			continue
+		}
+		// url 模式 fail-fast：凭证平面不覆盖 HTTP 传输（密钥走 headers 的 $ENV 引用）；
+		// 置于 staging 之前，避免凭证白装载一场后才报配置错误。
+		if srv.URL != "" && len(srv.Credentials) > 0 {
+			return nil, nil, nil, fmt.Errorf("MCP server %s: url 传输不支持凭证引用", name)
+		}
+		// staging：密钥文件落盘 + env 追加（agentkit 对含 = 条目按字面注入，白名单不外泄）
+		var envExtra []string
+		if len(srv.Credentials) > 0 {
+			staged, err := credStager.Stage(ctx, name, srv.Credentials)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("MCP server %s 凭证装载失败: %w", name, err)
+			}
+			envExtra = staged.Env
+			stagedRefs[name] = srv.Credentials
+			stagedOut[name] = staged
+			for _, sk := range staged.Skipped {
+				log.Warnf("凭证 %s 未装载: %s（%s）", name, sk.Name, sk.Reason)
+			}
+		}
+		sc, err := mcpclient.BuildServerConfig(name, srv, envExtra)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		cfgs = append(cfgs, sc)
+	}
+	if len(cfgs) > 0 {
+		pool = agentkitmcp.NewPool(cfgs...)
+	}
+	return pool, stagedRefs, stagedOut, nil
+}
+
 func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	rootCtx := app.Context()
 
@@ -112,71 +245,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("acquire sql.DB: %w", err)
 	}
 
-	// ── 凭证平面装配（spec 2026-09-11-credential-plane-design §2）：类型注册 → 主密钥 → 存储 → 注入器 ──
-	credReg, credWarns := credentials.NewRegistry()
-	for _, w := range credWarns {
-		log.Warnf("凭证类型加载告警: %v", w)
-	}
-	// 凭证主密钥与 staging 根都从 sqlite 路径的目录派生——e2e 用 BQ_SQLITE_PATH 隔离数据时，
-	// 这两处随之隔离（此前 staging 根硬编码 data/run，e2e 的 NewStager boot 清扫会波及
-	// 本机实例的同目录 staging 产物——2026-09-14 实弹踩坑）。
-	dataDir := filepath.Dir(cfg.Storage.SQLite.Path)
-	credKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), dataDir)
+	credReg, credStore, credStager, credKey, err := setupCredentialPlane(cfg, app, db, log)
 	if err != nil {
-		return fmt.Errorf("凭证主密钥装配失败: %w", err)
+		return err
 	}
-	if os.Getenv(cfg.Credentials.MasterKeyEnv) == "" {
-		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
-	}
-	credStore := credentials.NewStore(db, credKey, credReg)
-	credStager := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
-	app.AddResource("credential-staging", func(ctx context.Context) error {
-		credStager.Cleanup()
-		return nil
-	})
 
 	// ── 领域包装配（平台化：文件管定义、DB 管状态；spec §3/§4）──
-	if err := seedExperts(cfg.Experts.Dir, initExpertsFlag(), log); err != nil {
-		return fmt.Errorf("seed 专家包落盘失败: %w", err)
-	}
-	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）
-	skillLib, err := skills.LoadFromFS(os.DirFS(cfg.Experts.Dir))
+	skillLib, packWarns, err := setupDomainPacks(rootCtx, cfg, db, log)
 	if err != nil {
-		return fmt.Errorf("技能库加载失败: %w", err)
-	}
-	packWarns, err := func() ([]string, error) {
-		reg, tbl, metas, chains, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
-		if err != nil {
-			return nil, err
-		}
-		// 初始插拔视图以 DB 为准（启停状态跨重启持久，spec §4）；残留已卸载 slug 的行顺手清理。
-		toggles, terr := repo.ListExpertToggles(rootCtx, db)
-		if terr != nil {
-			return nil, terr
-		}
-		disabled := map[string]bool{}
-		for _, t := range toggles {
-			if t.Disabled {
-				disabled[t.Slug] = true
-			}
-		}
-		_ = repo.DeleteExpertTogglesNotIn(rootCtx, db, reg.Slugs())
-		mcpToggles, terr := repo.ListMcpToggles(rootCtx, db)
-		if terr != nil {
-			return nil, terr
-		}
-		mcpOff := map[string]bool{}
-		for _, t := range mcpToggles {
-			if t.Disabled {
-				mcpOff[t.Server] = true
-			}
-		}
-		snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib,
-			Plug: agents.NewPlugboard(reg.Slugs(), disabled), MCPDisabled: mcpOff})
-		return warns, nil
-	}()
-	if err != nil {
-		return fmt.Errorf("领域包校验失败: %w", err)
+		return err
 	}
 	for _, w := range packWarns {
 		log.Warnf("领域包警告: %s", w)
@@ -229,59 +306,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
 
-	// 凭证 pack 类型 boot 首扫：必须先于 MCP 装配——conf 绑定 pack 分发类型的 fail-fast
-	// 校验与 staging 都发生在 pool 组装，晚注册会把合法绑定误判为配置错误（自挖 bug ①）。
-	for _, w := range credReg.ReloadPacks(cfg.Experts.Dir) {
-		log.Warnf("凭证类型加载告警: %v", w)
-	}
-
-	var pool *agentkitmcp.Pool
-	stagedRefs := map[string][]string{}           // server→conf 引用（补发 credentials_staged 事件用）
-	stagedOut := map[string]*credentials.Staged{} // server→装载结果
-	if len(cfg.MCP.Servers) > 0 {
-		// conf 凭证引用 fail-fast：类型未声明属配置错误（spec §7.1），启动即败
-		for name, sc := range cfg.MCP.Servers {
-			for _, ref := range sc.Credentials {
-				typ, _, _ := strings.Cut(ref, ":")
-				if _, ok := credReg.Get(typ); !ok {
-					return fmt.Errorf("MCP server %s 凭证引用 %q 类型未声明", name, ref)
-				}
-			}
-		}
-		var cfgs []agentkitmcp.ServerConfig
-		for name, srv := range cfg.MCP.Servers {
-			if !srv.IsEnabled() {
-				log.Warnf("MCP server %s 已禁用（enabled=false），相关 agent 将走降级路径", name)
-				continue
-			}
-			// url 模式 fail-fast：凭证平面不覆盖 HTTP 传输（密钥走 headers 的 $ENV 引用）；
-			// 置于 staging 之前，避免凭证白装载一场后才报配置错误。
-			if srv.URL != "" && len(srv.Credentials) > 0 {
-				return fmt.Errorf("MCP server %s: url 传输不支持凭证引用", name)
-			}
-			// staging：密钥文件落盘 + env 追加（agentkit 对含 = 条目按字面注入，白名单不外泄）
-			var envExtra []string
-			if len(srv.Credentials) > 0 {
-				staged, err := credStager.Stage(rootCtx, name, srv.Credentials)
-				if err != nil {
-					return fmt.Errorf("MCP server %s 凭证装载失败: %w", name, err)
-				}
-				envExtra = staged.Env
-				stagedRefs[name] = srv.Credentials
-				stagedOut[name] = staged
-				for _, sk := range staged.Skipped {
-					log.Warnf("凭证 %s 未装载: %s（%s）", name, sk.Name, sk.Reason)
-				}
-			}
-			sc, err := mcpclient.BuildServerConfig(name, srv, envExtra)
-			if err != nil {
-				return err
-			}
-			cfgs = append(cfgs, sc)
-		}
-		if len(cfgs) > 0 {
-			pool = agentkitmcp.NewPool(cfgs...)
-		}
+	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, cfg, credReg, credStager, log)
+	if err != nil {
+		return err
 	}
 
 	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /

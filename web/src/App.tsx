@@ -78,28 +78,34 @@ export default function App() {
     setUnauthorizedHandler(() => setAuthOpen(true));
   }, []);
 
-  // IM 卡片决策回链：/console#approval=<id> 深链直达对应会话
+  // IM 卡片决策回链（#approval=<id>）与自动化终态推送回链（#session=<id>）：
+  // 挂载时处理一次（整页打开深链），并监听 hashchange——SPA 已开标签里点 IM 卡只是
+  // 同文档 hash 变化（不重载、effect 不重跑），必须在监听里落地；清 hash 用
+  // replaceState（不触发 hashchange，无回环）；page 路由键（#/xxx）不带 =，
+  // 与深链参数互不误配。
   useEffect(() => {
-    const m = window.location.hash.match(/approval=([A-Za-z0-9_-]+)/);
-    if (!m) return;
-    getApproval(m[1])
-      .then((a) => {
-        if (a.session_id) {
-          selectSession(a.session_id);
-          if (useAssetNav.getState().view !== 'sessions') navigate('sessions');
-        }
-      })
-      .catch(() => {});
-    history.replaceState(null, '', window.location.pathname);
-  }, [selectSession, navigate]);
-
-  // 自动化终态推送回链：/console#session=<id> 直达会话（FR-12 通知卡「去处理」）
-  useEffect(() => {
-    const m = window.location.hash.match(/session=([A-Za-z0-9_-]+)/);
-    if (!m) return;
-    selectSession(m[1]);
-    history.replaceState(null, '', window.location.pathname);
-    if (useAssetNav.getState().view !== 'sessions') navigate('sessions');
+    const handleDeepLink = () => {
+      const raw = window.location.hash;
+      const am = raw.match(/approval=([A-Za-z0-9_-]+)/);
+      const sm = raw.match(/session=([A-Za-z0-9_-]+)/);
+      if (!am && !sm) return;
+      history.replaceState(null, '', window.location.pathname);
+      const land = (sessionId?: string) => {
+        if (!sessionId) return;
+        selectSession(sessionId);
+        if (useAssetNav.getState().view !== 'sessions') navigate('sessions');
+      };
+      if (am) {
+        getApproval(am[1])
+          .then((a) => land(a.session_id))
+          .catch(() => {});
+      } else if (sm) {
+        land(sm[1]);
+      }
+    };
+    handleDeepLink();
+    window.addEventListener('hashchange', handleDeepLink);
+    return () => window.removeEventListener('hashchange', handleDeepLink);
   }, [selectSession, navigate]);
 
   // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）

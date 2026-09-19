@@ -201,23 +201,14 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 	}
 }
 
-// runApprovalNode 链内人工闸门：提请→等决策→收尾。批准=继续跑链（不是执行任何命令）；
-// 驳回/超时=链终止（余下节点 skip）；等待失败（取消/停机）照 plan.go 脱离 ctx 收尾防搁浅。
+// runApprovalNode 链内人工闸门：提请→等决策→收尾（生命周期骨架统一走 runApprovalGate，
+// 与 plan 提审同一管线；waiting 迁移同提审路径取严格口径）。批准=继续跑链（不是执行
+// 任何命令）；驳回/超时=链终止（余下节点 skip）；等待失败（取消/停机）骨架内已脱离
+// ctx 收尾防搁浅。
 func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep) (bool, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "approval", Depth: 2, Status: stepCreated}
-	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
-		return false, fmt.Errorf("闸门环节建行失败: %w", err)
-	}
-	stepID := step.ID
-	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, stepCreated, stepRunning); err != nil {
-		return false, fmt.Errorf("闸门环节启动失败: %w", err)
-	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepWaitingApproval); err != nil {
-		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "进入等待审批态失败")
-		return false, fmt.Errorf("闸门环节进入等待态失败: %w", err)
-	}
 	// 闸门计划=纯问语（无 Recommendation → 无 token/无执行面）；risk 取最低档 1。
 	gatePlan := &protocol.Report{
 		AgentName: st.chainSlug, Domain: "人工闸门",
@@ -227,41 +218,18 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 		Summary:    "链内人工闸门：批准=继续跑链（不执行任何命令）",
 		Scope:      "in",
 	}
-	approvalID, err := s.d().Gate.Submit(ctx, sess, step, gatePlan, 1, nil)
+	out, err := s.runApprovalGate(ctx, sess, approvalGateSpec{
+		step: step, slug: st.chainSlug, plan: gatePlan, risk: 1,
+		requestType: "chain_gate",
+		afterSubmit: func(approvalID string) {
+			s.pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventChainGateRequested, "info",
+				map[string]any{"chain": st.chainSlug, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
+		},
+	})
 	if err != nil {
-		return false, fmt.Errorf("提交链闸门失败: %w", err)
+		return false, err
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
-	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
-		map[string]any{"approval_id": approvalID, "risk_level": 1, "request_type": "chain_gate", "host": sess.Host})
-	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainGateRequested, "info",
-		map[string]any{"chain": st.chainSlug, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
-
-	status, _, _, err := s.d().Gate.AwaitDecision(ctx, approvalID)
-	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
-	if err != nil {
-		dctx, dcancel := detachedCtx()
-		defer dcancel()
-		stepStatus := stepFailed
-		if context.Cause(ctx) == ErrUserCancelled {
-			stepStatus = stepCancelled
-		}
-		_, _ = repo.SetStepError(dctx, s.d().DB, stepID, "等待闸门决策失败: "+err.Error())
-		if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, stepWaitingApproval, stepStatus); terr != nil {
-			s.logf("链闸门收尾迁移失败: approval=%s err=%v", approvalID, terr)
-		}
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepStatus)
-		return false, fmt.Errorf("等待链闸门决策失败: %w", err)
-	}
-	dctx, dcancel := detachedCtx()
-	if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, stepWaitingApproval, approvalToStep(status)); terr != nil {
-		s.logf("链闸门终态迁移失败: approval=%s status=%s err=%v", approvalID, status, terr)
-	}
-	dcancel()
-	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, approvalToStep(status))
-	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
-		map[string]any{"approval_id": approvalID, "status": status})
-	switch status {
+	switch out.status {
 	case model.ApprovalApproved:
 		metrics.ObserveChainNode("approval", "succeeded")
 		return true, nil

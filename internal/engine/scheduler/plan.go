@@ -92,45 +92,109 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	}
 	llmAssessment, _ := json.Marshal(ccReport)
 
-	// ③ 审批环节（引擎）：created→running→waiting_approval→终态。迁移失败落终态，不留搁浅环节。
+	// ③ 审批环节（引擎）：created→running→waiting_approval→终态。生命周期骨架统一走
+	// runApprovalGate（链内人工闸门同一管线，批次二十九收敛）；审计门代批是提审路径
+	// Submit 后的附加动作（afterSubmit），决策后续（修订重提/执行/计划收尾）是本路径语义。
+	mode := policy.Normalize(sess.PolicyMode)
 	apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStep.ID, Seq: 4, AgentSlug: "compliance/change-control",
 		StepType: "approval", Depth: 1, Status: stepCreated}
-	if err := repo.CreateStep(ctx, s.d().DB, apStep); err != nil {
+	out, err := s.runApprovalGate(ctx, sess, approvalGateSpec{
+		step: apStep, slug: "compliance/change-control", plan: plan, risk: llmRisk,
+		assessment: llmAssessment, requestType: plan.RequestType,
+		afterSubmit: func(approvalID string) {
+			// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design §5 插点一）：
+			// 每个执行类方案提审必过裁决并留痕；auto/full 矩阵放行 → 系统代批（decided_by=
+			// system_policy，审批单/事件/token 与人工决策同一语义）；代批未落（竞态/拒绝）
+			// 如实回退人工审批路径，不阻塞。confirm 模式裁决恒 need_human，行为与存量一致。
+			dec := s.policyGate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
+			s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+				"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
+				"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
+				"risk_level": llmRisk, "request_type": plan.RequestType,
+			})
+			if dec.Verdict == policy.VerdictAuto {
+				if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
+					s.logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
+				}
+			}
+		},
+	})
+	if err != nil {
 		return "", "", nil, err
 	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, stepCreated, stepRunning); err != nil {
-		return "", "", nil, fmt.Errorf("审批环节启动失败: %w", err)
+	switch out.status {
+	case model.ApprovalApproved:
+		if mode == policy.ModePlan {
+			// 计划模式：方案获批但不执行（spec §6）——token 已签不消费（一次性 HMAC
+			// 无副作用，随审批单 approved 终态存在），会话照常收尾，报告标注未执行。
+			return model.ApprovalApproved, out.note, s.finalizePlanOnly(plan), nil
+		}
+		final, err := s.executeAndVerify(ctx, sess, planStep.ID, out.approvalID, plan, out.execToken)
+		return model.ApprovalApproved, out.note, final, err
+	case model.ApprovalRejected:
+		return model.ApprovalRejected, out.note, nil, nil
+	case model.ApprovalCancelled: // 用户取消：会话已由取消 API 置 cancelled 终态
+		return "", "", nil, fmt.Errorf("审批单已被用户取消，会话终止")
+	default: // expired：超时 deny by default
+		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",
+			map[string]any{"approval_id": out.approvalID, "policy": "超时未批一律不执行"})
+		return "", "", nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
 	}
-	if ok, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, stepRunning, stepWaitingApproval); err != nil || !ok {
-		_, _ = repo.SetStepError(ctx, s.d().DB, apStep.ID, "进入等待审批态失败")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", stepFailed)
-		return "", "", nil, fmt.Errorf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
+}
+
+// gateOutcome 审批闸门决策产物：决策后续的消费者各异——plan 路径消费 execToken/note，
+// 链闸门只消费 status。
+type gateOutcome struct {
+	status     string
+	approvalID string
+	execToken  string
+	note       string
+}
+
+// approvalGateSpec 审批闸门环节参数：plan 提审与链内人工闸门共用同一生命周期骨架，
+// 路径差异全部显式在此（spec 2026-09-20-backend-integration-round3 §9）。
+type approvalGateSpec struct {
+	step        *model.CaseStep  // 未落库环节行（Create/迁移由 runApprovalGate 负责）
+	slug        string           // pubStepFinished 的 agentSlug（提审=compliance/change-control，链=链 slug）
+	plan        *protocol.Report // 提审计划（链闸门=纯问语，无 Recommendation 无执行面）
+	risk        int
+	assessment  []byte
+	requestType string                  // EventApprovalRequested 的 request_type（plan.RequestType / chain_gate）
+	afterSubmit func(approvalID string) // Submit 成功后、等决策前的附加动作（审计门代批/链闸门通知）
+}
+
+// runApprovalGate 审批闸门环节统一生命周期（批次二十九收敛 plan.go/chain_nodes.go 双份
+// 手写——plan.go:75「唯一治理管线」的宣称至此对齐）：建步 created→running→waiting_approval
+// → Gate.Submit（会话 running→waiting_approval + EventApprovalRequested）→ AwaitDecision
+// （会话回迁 running）→ detached 终态收尾。迁移失败即收尾不留搁浅环节；waiting 迁移按
+// 严格口径（ok=false 同失败——链侧原宽松口径 0 行会带病继续提审）；决策读取失败与
+// 终态迁移用脱离 ctx（取消/停机/超时窗口防环节行永停 waiting_approval）。requested
+// 事件 risk_level 取实际提审风险（此前提审路径写引擎基线，与审批单不一致）；decided
+// 事件统一带 by（链侧 note 恒空）。决策后续（修订重提/执行/链终止）留调用方。
+func (s *Scheduler) runApprovalGate(ctx context.Context, sess *model.Session, sp approvalGateSpec) (*gateOutcome, error) {
+	if err := repo.CreateStep(ctx, s.d().DB, sp.step); err != nil {
+		return nil, fmt.Errorf("审批环节建行失败: %w", err)
 	}
-	approvalID, err := s.d().Gate.Submit(ctx, sess, apStep, plan, llmRisk, llmAssessment)
+	stepID := sp.step.ID
+	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, stepCreated, stepRunning); err != nil {
+		return nil, fmt.Errorf("审批环节启动失败: %w", err)
+	}
+	if ok, err := repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepWaitingApproval); err != nil || !ok {
+		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "进入等待审批态失败")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, stepFailed)
+		return nil, fmt.Errorf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
+	}
+	approvalID, err := s.d().Gate.Submit(ctx, sess, sp.step, sp.plan, sp.risk, sp.assessment)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("提交审批失败: %w", err)
+		return nil, fmt.Errorf("提交审批失败: %w", err)
 	}
 	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
-	s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalRequested, "info",
-		map[string]any{"approval_id": approvalID, "risk_level": riskLevel(plan), "request_type": plan.RequestType,
+	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
+		map[string]any{"approval_id": approvalID, "risk_level": sp.risk, "request_type": sp.requestType,
 			"host": sess.Host}) // host 上事件：审批卡/时间线须能展示"命令将在哪台机器执行"
-
-	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design §5 插点一）：
-	// 每个执行类方案提审必过裁决并留痕；auto/full 矩阵放行 → 系统代批（decided_by=
-	// system_policy，审批单/事件/token 与人工决策同一语义）；代批未落（竞态/拒绝）如实
-	// 回退人工审批路径，不阻塞。confirm 模式裁决恒 need_human，行为与存量逐字节一致。
-	mode := policy.Normalize(sess.PolicyMode)
-	dec := s.policyGate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
-	s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
-		"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
-		"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
-		"risk_level": llmRisk, "request_type": plan.RequestType,
-	})
-	if dec.Verdict == policy.VerdictAuto {
-		if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
-			s.logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
-		}
+	if sp.afterSubmit != nil {
+		sp.afterSubmit(approvalID)
 	}
 
 	status, execToken, note, err := s.d().Gate.AwaitDecision(ctx, approvalID)
@@ -146,42 +210,24 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 		if context.Cause(ctx) == ErrUserCancelled {
 			stepStatus = stepCancelled
 		}
-		_, _ = repo.SetStepError(dctx, s.d().DB, apStep.ID, "等待审批失败: "+err.Error())
-		if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, stepWaitingApproval, stepStatus); terr != nil {
+		_, _ = repo.SetStepError(dctx, s.d().DB, stepID, "等待审批失败: "+err.Error())
+		if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, stepWaitingApproval, stepStatus); terr != nil {
 			s.logf("审批环节收尾迁移失败: approval=%s → %s: %v", approvalID, stepStatus, terr)
 		}
-		s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", stepStatus)
-		return "", "", nil, fmt.Errorf("等待审批失败: %w", err)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, stepStatus)
+		return nil, fmt.Errorf("等待审批失败: %w", err)
 	}
 	// 迁移用脱离 ctx：决策恰在会话超时/取消前一瞬落地时编排 ctx 已死，环节行会
 	// 永停 waiting_approval（台账不一致，实弹审计发现的极窄竞态窗口）。
 	dctx, dcancel := detachedCtx()
-	if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, stepWaitingApproval, approvalToStep(status)); terr != nil {
+	if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, stepWaitingApproval, approvalToStep(status)); terr != nil {
 		s.logf("审批环节终态迁移失败: approval=%s status=%s err=%v", approvalID, status, terr)
 	}
 	dcancel()
-	s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", approvalToStep(status))
-	s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalDecided, "info",
+	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, approvalToStep(status))
+	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": approvalID, "status": status, "by": note})
-
-	switch status {
-	case model.ApprovalApproved:
-		if mode == policy.ModePlan {
-			// 计划模式：方案获批但不执行（spec §6）——token 已签不消费（一次性 HMAC
-			// 无副作用，随审批单 approved 终态存在），会话照常收尾，报告标注未执行。
-			return model.ApprovalApproved, note, s.finalizePlanOnly(plan), nil
-		}
-		final, err := s.executeAndVerify(ctx, sess, planStep.ID, approvalID, plan, execToken)
-		return model.ApprovalApproved, note, final, err
-	case model.ApprovalRejected:
-		return model.ApprovalRejected, note, nil, nil
-	case model.ApprovalCancelled: // 用户取消：会话已由取消 API 置 cancelled 终态
-		return "", "", nil, fmt.Errorf("审批单已被用户取消，会话终止")
-	default: // expired：超时 deny by default
-		s.pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",
-			map[string]any{"approval_id": approvalID, "policy": "超时未批一律不执行"})
-		return "", "", nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
-	}
+	return &gateOutcome{status: status, approvalID: approvalID, execToken: execToken, note: note}, nil
 }
 
 // executeAndVerify 批准后的链式执行+验证：经 change-control 治理边派 heal-execute（dry-run）与 post-verify。

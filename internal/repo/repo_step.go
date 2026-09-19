@@ -1,0 +1,80 @@
+// CaseStep 聚合数据访问：环节 CRUD/状态机守卫迁移/报告与错误落库/执行分布聚合。
+package repo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"gorm.io/gorm"
+)
+
+// CreateStep 插入环节。
+func CreateStep(ctx context.Context, db *gorm.DB, s *model.CaseStep) error {
+	return db.WithContext(ctx).Create(s).Error
+}
+
+// GetStep 按 ID 取环节。
+func GetStep(ctx context.Context, db *gorm.DB, id uint64) (*model.CaseStep, error) {
+	var s model.CaseStep
+	err := db.WithContext(ctx).First(&s, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, notFoundf("环节 %d 不存在", id)
+	}
+	return &s, err
+}
+
+// ListStepsBySession 会话全部环节（seq 排序）。
+func ListStepsBySession(ctx context.Context, db *gorm.DB, sessionID string) ([]model.CaseStep, error) {
+	// 唯一调用方是 API 会话详情——report_json 是控制台"本步结果"展示面；
+	// parent/seq/depth/起止时间是控制台调用树与耗时展示的数据源（spec 2026-09-09 决策 5）。
+	var out []model.CaseStep
+	err := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Select("id", "parent_step_id", "seq", "depth", "agent_slug", "step_type", "status",
+			"error", "report_json", "started_at", "finished_at").
+		Where("session_id = ?", sessionID).Order("seq ASC, id ASC").
+		Find(&out).Error
+	return out, err
+}
+
+// TransitionStep 条件迁移环节状态（statemachine 转移表硬守卫 + 条件 UPDATE 双保险——
+// 守卫此前只存在于注释层，非法转移（如 created→succeeded）会照常落库）。
+// from 空 = 不校验前置态（恢复/纠偏路径专用，转移表校验同样跳过）。
+// 成功时按需补 started_at/finished_at。返回 false = 竞态失败（他方已迁移/非法前置态）。
+func TransitionStep(ctx context.Context, db *gorm.DB, id uint64, from, to string) (bool, error) {
+	if from != "" {
+		if err := statemachine.MustTransition(statemachine.StepStatus(from), statemachine.StepStatus(to)); err != nil {
+			return false, err
+		}
+	}
+	updates := map[string]any{"status": to}
+	if to == "running" {
+		updates["started_at"] = time.Now()
+	}
+	if to == "succeeded" || to == "failed" || to == "rolled_back" {
+		updates["finished_at"] = time.Now()
+	}
+	q := db.WithContext(ctx).Model(&model.CaseStep{}).Where("id = ?", id)
+	if from != "" {
+		q = q.Where("status = ?", from)
+	}
+	res := q.Updates(updates)
+	return res.RowsAffected > 0, res.Error
+}
+
+// SetStepReport 落环节报告 JSON。
+func SetStepReport(ctx context.Context, db *gorm.DB, id uint64, report json.RawMessage) error {
+	return db.WithContext(ctx).Model(&model.CaseStep{}).Where("id = ?", id).
+		Update("report_json", report).Error
+}
+
+// SetStepError 记录环节失败原因并置 failed。
+func SetStepError(ctx context.Context, db *gorm.DB, id uint64, msg string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Where("id = ? AND status IN ?", id, []string{"created", "running"}).
+		Updates(map[string]any{"status": "failed", "error": msg, "finished_at": time.Now()})
+	return res.RowsAffected > 0, res.Error
+}

@@ -1,0 +1,210 @@
+// Session 聚合数据访问：会话生命周期/输入队列/消歧挂起/粘性锚点/用量累加/认领与摘要投影。
+package repo
+
+import (
+	"context"
+	"errors"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"gorm.io/gorm"
+)
+
+// CreateSession 插入会话。
+func CreateSession(ctx context.Context, db *gorm.DB, s *model.Session) error {
+	return db.WithContext(ctx).Create(s).Error
+}
+
+// GetSession 按 session_id 取会话。
+func GetSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Session, error) {
+	var s model.Session
+	err := db.WithContext(ctx).Where("session_id = ?", sessionID).First(&s).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, notFoundf("会话 %s 不存在", sessionID)
+	}
+	return &s, err
+}
+
+// UpdateSessionStatus 条件更新会话状态（from 空 = 不限前置态）。
+func UpdateSessionStatus(ctx context.Context, db *gorm.DB, sessionID, from, to string) (bool, error) {
+	q := db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID)
+	if from != "" {
+		q = q.Where("status = ?", from)
+	}
+	res := q.Update("status", to)
+	return res.RowsAffected > 0, res.Error
+}
+
+// FinalizeSession 收敛会话终态：报告文本 + 状态迁移单事务落库（crash 落在两写之间不再产生
+// "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
+func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, report string) (bool, error) {
+	var ok bool
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Session{}).
+			Where("session_id = ?", sessionID).
+			Update("final_report", report).Error; err != nil {
+			return err
+		}
+		q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
+		if from != "" {
+			q = q.Where("status = ?", from)
+		}
+		res := q.Update("status", to)
+		ok = res.RowsAffected > 0
+		return res.Error
+	})
+	return ok, err
+}
+
+// SetSessionFinalReport 只写报告文本，不动 status（实弹修复 2026-09-08：
+// 原实现顺带硬写 status='succeeded'，导致所有"失败报告"路径把失败会话标成 succeeded，
+// 紧随的 running→failed 条件更新 0 行落空——终态语义由调用方 UpdateSessionStatus 显式迁移）。
+func SetSessionFinalReport(ctx context.Context, db *gorm.DB, sessionID, report string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("final_report", report).Error
+}
+
+// QueueSessionInput 运行中注入排队：pending_input 原子追加（并发注入不互相覆盖；
+// SQLite/PG 的 || 串接同语义）。fromStatuses 非空时作状态守卫——与编排终态收敛竞态时
+// 零行返回 false，调用方按新状态重判。输入在下一轮认领时消费（ClearSessionPendingInput）。
+func QueueSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string, fromStatuses []string) (bool, error) {
+	q := db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID)
+	if len(fromStatuses) > 0 {
+		q = q.Where("status IN ?", fromStatuses)
+	}
+	res := q.Update("pending_input", gorm.Expr(
+		"CASE WHEN pending_input = '' OR pending_input IS NULL THEN ? ELSE pending_input || ? || ? END",
+		text, "\n", text))
+	return res.RowsAffected > 0, res.Error
+}
+
+// ClearSessionPendingInput 消费待编排输入（HandleTask 认领迁移成功后调用）：
+// 输入已随参数进入本轮编排，不清列会让收尾的自动续跑把本轮输入误判为新增补充。
+func ClearSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("pending_input", "").Error
+}
+
+// SetSessionPendingInput 接管覆写（运行中 takeover 注入）：以 status='running' 为条件的
+// 单列覆写——接管消息是下一轮的 prompt 主语，不能与既有排队文本追加合并；零行 = 会话已
+// 不在 running（终态收敛/他路接手），调用方回退排队路径。被覆写的排队文本不丢——
+// dialogueHistory 读 user_input 事件流，历史上下文仍进下一轮。
+func SetSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ? AND status = ?", sessionID, "running").
+		Update("pending_input", text)
+	return res.RowsAffected > 0, res.Error
+}
+
+// SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。
+// 跨轮澄清衔接：上一轮路由反问的关键词存这里，下一轮输入先按它做确定性分支匹配。
+func SetSessionPendingClarify(ctx context.Context, db *gorm.DB, sessionID, keyword string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("pending_clarify", keyword).Error
+}
+
+// SetSessionPinned 会话粘性锚点回写（专家粘性会话）：slug 空=清空。单列 update，
+// 单会话单编排协程调用，无并发面；失败由调用方告警（锚点是优化不丢功能）。
+func SetSessionPinned(ctx context.Context, db *gorm.DB, sessionID, slug string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("pinned_expert", slug).Error
+}
+
+// AddSessionUsage 会话用量汇总列累加（C2；调度进程是唯一写方）。gorm.Expr 原子自增，
+// faultChain 并行专家并发 UPDATE 同一行由 PG/SQLite 行锁排队串行化。costUSD 为按
+// conf llm.pricing 计价的单次成本（未配价=0）。
+func AddSessionUsage(ctx context.Context, db *gorm.DB, sessionID string, prompt, completion int64, costUSD float64) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{
+			"prompt_tokens":     gorm.Expr("prompt_tokens + ?", prompt),
+			"completion_tokens": gorm.Expr("completion_tokens + ?", completion),
+			"llm_calls":         gorm.Expr("llm_calls + ?", 1),
+			"cost_usd":          gorm.Expr("cost_usd + ?", costUSD),
+		}).Error
+}
+
+// ListSessionsByStatus 按状态列会话（审批中断恢复扫描用）。
+func ListSessionsByStatus(ctx context.Context, db *gorm.DB, status string, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).Where("status = ?", status).Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// ListRunningSessions 本副本职责范围内的 running 会话（恢复扫描用；owner 空 = 未认领/孤儿）。
+func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).
+		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", "running", owner).
+		Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// ListAllRunningSessions 全部 running 会话（含他副本 owner）——跨副本死主回收扫描用。
+// 调用方须对 owner≠本副本的会话施加更长静默阈值，避免与存活副本碰撞。
+// ListAllRunningSessions running 会话扫描（恢复循环用）：按「最近事件 ID 升序」排列，
+// 最久无事件的会话排最前（无事件者 NULL 排最首，恰是最需回收的孤儿）。此前按 id ASC
+// 固定取前 limit：running 会话超过 limit 时头部活跃会话恒占扫描窗口，尾部搁浅会话
+// 永远进不了扫描、收敛被饿死。事件 ID 单调递增，MAX(id) 与「最近事件时间」同序，
+// 且绕开 SQLite 聚合时间字符串的驱动转换坑（见 LastEventAt）。
+func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).
+		Where("status = ?", "running").
+		Order("(SELECT MAX(e.id) FROM bq_event e WHERE e.session_id = bq_session.session_id) ASC").
+		Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
+// SELECT created 且未认领/本副本认领 的会话 → 条件 UPDATE 打 owner 标记。
+// 方言中立：先 SELECT 后逐行条件 UPDATE（SQLite/PG 同语义），HandleTask 的
+// created→running 条件迁移再兜底一次。认领的会话由调用方编排。
+func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
+	var candidates []model.Session
+	if err := db.WithContext(ctx).
+		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", "created", owner).
+		Order("id ASC").Limit(limit).Find(&candidates).Error; err != nil {
+		return nil, err
+	}
+	var claimed []model.Session
+	for _, s := range candidates {
+		res := db.WithContext(ctx).Model(&model.Session{}).
+			Where("id = ? AND status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", s.ID, "created", owner).
+			Update("owner", owner)
+		if res.Error == nil && res.RowsAffected > 0 {
+			s.Owner = owner
+			claimed = append(claimed, s)
+		}
+	}
+	return claimed, nil
+}
+
+// SessionSummary 会话列表 API 的摘要投影——避免拖 final_report/pending_input 大字段；
+// 用量三列与成本估算供列表页摘要展示。
+type SessionSummary struct {
+	SessionID        string  `json:"session_id"`
+	CaseID           string  `json:"case_id"`
+	Status           string  `json:"status"`
+	Title            string  `json:"title"`
+	Host             string  `json:"host"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	LLMCalls         int64   `json:"llm_calls"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+// ListSessionSummaries 最近 limit 条会话摘要（新→旧）。
+func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int) ([]SessionSummary, error) {
+	var out []SessionSummary
+	err := db.WithContext(ctx).Model(&model.Session{}).
+		Select("session_id", "case_id", "status", "title", "host",
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd").
+		Order("id DESC").Limit(limit).
+		Find(&out).Error
+	return out, err
+}

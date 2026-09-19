@@ -1,0 +1,139 @@
+// Approval 聚合数据访问：审批 CRUD/CAS 条件决策/过期与令牌核销/防重提哈希。
+package repo
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"gorm.io/gorm"
+)
+
+// CreateApproval 插入审批单。
+func CreateApproval(ctx context.Context, db *gorm.DB, a *model.Approval) error {
+	return db.WithContext(ctx).Create(a).Error
+}
+
+// GetApproval 按 approval_id 取审批单。
+func GetApproval(ctx context.Context, db *gorm.DB, approvalID string) (*model.Approval, error) {
+	var a model.Approval
+	err := db.WithContext(ctx).Where("approval_id = ?", approvalID).First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, notFoundf("审批单 %s 不存在", approvalID)
+	}
+	return &a, err
+}
+
+// DecideApproval 条件决策（§5.3 并发守卫）：仅 pending 可迁移。
+// approve（带 tokenHash）强制未过期——服务层检查与并发窗口双保险，过期单放行是
+// deny by default 红线洞（超时定时器重启即丢、Sweep 周期窗口内 pending 行仍在）。
+// reject 不签 token，对过期单恒允许（安全方向的显式操作）。
+// 返回 false = 竞态失败（他方已决策/已过期，调用方回 409）。
+func DecideApproval(ctx context.Context, db *gorm.DB, approvalID, status, decidedBy, note, tokenHash string) (bool, error) {
+	now := time.Now()
+	updates := map[string]any{
+		"status":        status,
+		"decided_by":    decidedBy,
+		"decision_note": note,
+		"decided_at":    now,
+	}
+	if tokenHash != "" {
+		updates["decide_token_hash"] = tokenHash
+	}
+	q := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("approval_id = ? AND status = ?", approvalID, "pending")
+	if tokenHash != "" {
+		q = q.Where("expires_at > ?", now)
+	}
+	res := q.Updates(updates)
+	return res.RowsAffected > 0, res.Error
+}
+
+// ExpireApproval 条件置过期（timertask 超时任务 / 惰性扫描共用）。
+func ExpireApproval(ctx context.Context, db *gorm.DB, approvalID string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("approval_id = ? AND status = ?", approvalID, "pending").
+		Update("status", "expired")
+	return res.RowsAffected > 0, res.Error
+}
+
+// CancelPendingApproval 用户取消待批审批单（会话取消 API 的 waiting_approval 分支）：
+// 仅 pending 可取消；返回 false = 已被决策/过期（他方先行）。
+func CancelPendingApproval(ctx context.Context, db *gorm.DB, approvalID, by, note string) (bool, error) {
+	now := time.Now()
+	res := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("approval_id = ? AND status = ?", approvalID, "pending").
+		Updates(map[string]any{"status": "cancelled", "decided_by": by, "decision_note": note, "decided_at": now})
+	return res.RowsAffected > 0, res.Error
+}
+
+// LatestApprovalForSession 会话最近一张审批单（无单据返回 404 业务错误）。
+func LatestApprovalForSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Approval, error) {
+	var a model.Approval
+	err := db.WithContext(ctx).Where("session_id = ?", sessionID).
+		Order("id DESC").First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, notFoundf("会话 %s 暂无审批单", sessionID)
+	}
+	return &a, err
+}
+
+// ExpireDueApprovals 扫描全部到期待批单置 expired，返回被撤销的 approval_id 列表（供事件/唤醒）。
+func ExpireDueApprovals(ctx context.Context, db *gorm.DB, now time.Time) ([]string, error) {
+	var due []model.Approval
+	if err := db.WithContext(ctx).
+		Where("status = ? AND expires_at <= ?", "pending", now).
+		Find(&due).Error; err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, a := range due {
+		ok, err := ExpireApproval(ctx, db, a.ApprovalID)
+		if err == nil && ok {
+			ids = append(ids, a.ApprovalID)
+		}
+	}
+	return ids, nil
+}
+
+// ConsumeToken 一次性核销执行凭据（哈希匹配 + 未使用），原子条件更新。
+func ConsumeToken(ctx context.Context, db *gorm.DB, approvalID, tokenHash string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("approval_id = ? AND decide_token_hash = ? AND status = ? AND token_used_at IS NULL",
+			approvalID, tokenHash, "approved").
+		Update("token_used_at", time.Now())
+	return res.RowsAffected > 0, res.Error
+}
+
+// ListApprovals 审批单列表（审批中心页，新→旧）：status 空 = 全部；limit/offset 分页。
+// 复用 bq_approval 的 status 索引，纯读无副作用。
+func ListApprovals(ctx context.Context, db *gorm.DB, status string, limit, offset int) ([]model.Approval, error) {
+	q := db.WithContext(ctx).Model(&model.Approval{})
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var out []model.Approval
+	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, err
+}
+
+// CountApprovals 审批单计数：status 空 = 全部总数，非空 = 该状态总数（分页判据）。
+func CountApprovals(ctx context.Context, db *gorm.DB, status string) (int64, error) {
+	q := db.WithContext(ctx).Model(&model.Approval{})
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var n int64
+	err := q.Count(&n).Error
+	return n, err
+}
+
+// ExistsPlanHash 该案例是否已存在相同方案哈希（防驳回后原样重提）。
+func ExistsPlanHash(ctx context.Context, db *gorm.DB, caseID, planHash string) (bool, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("case_id = ? AND plan_hash = ?", caseID, planHash).
+		Count(&n).Error
+	return n > 0, err
+}

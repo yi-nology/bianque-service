@@ -1,0 +1,258 @@
+// Automation 聚合数据访问：定时规则 CRUD/锚点 CAS 续约与完结/运行记录/重叠与相似判据。
+package repo
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// CreateAutomation 新建规则。
+func CreateAutomation(ctx context.Context, db *gorm.DB, a *model.Automation) error {
+	return db.WithContext(ctx).Create(a).Error
+}
+
+// GetAutomation 取单条规则（不存在 404）。
+func GetAutomation(ctx context.Context, db *gorm.DB, id string) (*model.Automation, error) {
+	var a model.Automation
+	if err := db.WithContext(ctx).Where("id = ?", id).First(&a).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, notFoundf("自动化不存在: %s", id)
+		}
+		return nil, err
+	}
+	return &a, nil
+}
+
+// ListAutomations 全量规则（新建在前：created_at DESC + id DESC 稳定次序）。
+func ListAutomations(ctx context.Context, db *gorm.DB) ([]model.Automation, error) {
+	var out []model.Automation
+	err := db.WithContext(ctx).Order("created_at DESC, id DESC").Find(&out).Error
+	return out, err
+}
+
+// CountAutomations 规则总数（新建配额判据）。
+func CountAutomations(ctx context.Context, db *gorm.DB) (int64, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.Automation{}).Count(&n).Error
+	return n, err
+}
+
+// UpdateAutomationSpec 更新可编辑字段（触发变更由 service 层同步重算 next_run_at）。
+// expert_slug / policy_mode 必须随行更新——service 层支持编辑改绑执行专家与执行策略
+// 模式，漏列会让 API 返回新值而库中留旧值（改绑静默丢弃：下一拍仍派旧专家；策略模式
+// 改回 confirm 却继续无人值守代批，是权限语义走样）。
+func UpdateAutomationSpec(ctx context.Context, db *gorm.DB, a *model.Automation) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", a.ID).Updates(map[string]any{
+		"title": a.Title, "trigger_type": a.TriggerType, "cron_expr": a.CronExpr,
+		"run_at": a.RunAt, "entry": a.Entry, "input": a.Input, "host": a.Host,
+		"overlap_policy": a.OverlapPolicy, "max_runs": a.MaxRuns, "next_run_at": a.NextRunAt,
+		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode,
+	}).Error
+}
+
+// SetAutomationEnabled 启停（行不存在返回 false）。
+func SetAutomationEnabled(ctx context.Context, db *gorm.DB, id string, enabled bool) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Update("enabled", enabled)
+	return res.RowsAffected > 0, res.Error
+}
+
+// DeleteAutomation 硬删规则（run 历史保留供追溯）。
+func DeleteAutomation(ctx context.Context, db *gorm.DB, id string) (bool, error) {
+	res := db.WithContext(ctx).Where("id = ?", id).Delete(&model.Automation{})
+	return res.RowsAffected > 0, res.Error
+}
+
+// BumpAutomationFired 实跑落账（原子自增防并发丢更新）：run_count+1 + 最近一次结果速览。
+func BumpAutomationFired(ctx context.Context, db *gorm.DB, id, sessionID string, lastRunAt time.Time) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).Updates(map[string]any{
+		"run_count":       gorm.Expr("run_count + 1"),
+		"last_run_at":     lastRunAt,
+		"last_session_id": sessionID,
+	}).Error
+}
+
+// SetAutomationNext 推进下次触发锚点（链式续约落库面）。无条件写——只用于首拍预约/
+// 改期重排/重启 re-arm 等调用方「持有写权」的路径；到点续约必须走 AdvanceAutomationNext。
+func SetAutomationNext(ctx context.Context, db *gorm.DB, id string, next time.Time) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Update("next_run_at", next).Error
+}
+
+// AdvanceAutomationNext 锚点条件推进（compare-and-set）：事务内锁定规则行，仅当锚点
+// 仍等于本拍持有的 expect（=fire_ts）时才写入 next。HandleFire 的锚点校验与续约落库
+// 之间存在 check-then-act 窗口（规则恰被改期）——谓词一次闭合：改期后仍在途的旧拍任务
+// 在此死亡，不再覆盖新锚点形成双链。sqlite 单写者天然串行；PG 以 SELECT FOR UPDATE
+// 阻塞并发改期到事务提交。锚点按 Unix 秒瞬时比较（免存储表示与时区差异，免存量迁移）。
+// 返回 false = 锚点已漂移（规则仍存在）；err = NotFound 等真实错误。
+func AdvanceAutomationNext(ctx context.Context, db *gorm.DB, id string, expect, next time.Time) (bool, error) {
+	advanced := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var a model.Automation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "next_run_at").Where("id = ?", id).First(&a).Error; err != nil {
+			return err
+		}
+		if a.NextRunAt == nil || a.NextRunAt.Unix() != expect.Unix() {
+			return nil
+		}
+		if err := tx.Model(&model.Automation{}).Where("id = ?", id).
+			Update("next_run_at", next).Error; err != nil {
+			return err
+		}
+		advanced = true
+		return nil
+	})
+	return advanced, err
+}
+
+// CompleteAutomationIfAnchor 锚点条件完结（run_at / max_runs 的到点分支）：完结同样必须
+// 持有锚点——一次性规则在完结落库前被改期时，旧拍的完结不得误杀新排期（规则保持 active）。
+func CompleteAutomationIfAnchor(ctx context.Context, db *gorm.DB, id string, expect time.Time) (bool, error) {
+	completed := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var a model.Automation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "next_run_at").Where("id = ?", id).First(&a).Error; err != nil {
+			return err
+		}
+		if a.NextRunAt == nil || a.NextRunAt.Unix() != expect.Unix() {
+			return nil
+		}
+		if err := tx.Model(&model.Automation{}).Where("id = ?", id).
+			Updates(map[string]any{"status": "completed", "next_run_at": nil}).Error; err != nil {
+			return err
+		}
+		completed = true
+		return nil
+	})
+	return completed, err
+}
+
+// CompleteAutomation 收敛 completed（一次性已触发 / max_runs 达到）：清空 next 锚点。
+func CompleteAutomation(ctx context.Context, db *gorm.DB, id string) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Updates(map[string]any{"status": "completed", "next_run_at": nil}).Error
+}
+
+// ListActiveAutomations 启用且未完结的规则（boot re-arm 数据源）。
+func ListActiveAutomations(ctx context.Context, db *gorm.DB) ([]model.Automation, error) {
+	var out []model.Automation
+	err := db.WithContext(ctx).
+		Where("enabled = ? AND status = ?", true, "active").Find(&out).Error
+	return out, err
+}
+
+// ListDueAutomations 到期未触发规则（扫描兜底数据源）：启用 + active + next_run_at≤now。
+func ListDueAutomations(ctx context.Context, db *gorm.DB, now time.Time) ([]model.Automation, error) {
+	var out []model.Automation
+	err := db.WithContext(ctx).
+		Where("enabled = ? AND status = ? AND next_run_at IS NOT NULL AND next_run_at <= ?",
+			true, "active", now).
+		Order("next_run_at ASC").Find(&out).Error
+	return out, err
+}
+
+// CreateAutomationRun 登记一拍运行：唯一约束 (automation_id, fire_ts) 裁定唯一 winner——
+// 定时任务/扫描兜底/多副本并发触发同一拍时，后到方 created=false。
+// 不依赖方言错误翻译：插入失败后复查命中行即为「他方已建」（行为等价且双方言一致）。
+func CreateAutomationRun(ctx context.Context, db *gorm.DB, r *model.AutomationRun) (created bool, err error) {
+	if err := db.WithContext(ctx).Create(r).Error; err != nil {
+		var got model.AutomationRun
+		if qerr := db.WithContext(ctx).
+			Where("automation_id = ? AND fire_ts = ?", r.AutomationID, r.FireTS).
+			First(&got).Error; qerr == nil {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// UpdateAutomationRun 推进 run 终态（created/skipped_overlap/failed_enqueue + 会话/原因）。
+func UpdateAutomationRun(ctx context.Context, db *gorm.DB, id uint64, status, sessionID, errMsg string) error {
+	return db.WithContext(ctx).Model(&model.AutomationRun{}).Where("id = ?", id).
+		Updates(map[string]any{"status": status, "session_id": sessionID, "error": errMsg}).Error
+}
+
+// ListAutomationRuns 运行历史分页（新拍在前；limit≤200 缺省 50，对齐 ListAudit）。
+func ListAutomationRuns(ctx context.Context, db *gorm.DB, automationID string, limit, offset int) ([]model.AutomationRun, error) {
+	var out []model.AutomationRun
+	err := db.WithContext(ctx).
+		Where("automation_id = ?", automationID).
+		Order("id DESC").Limit(limit).Offset(offset).
+		Find(&out).Error
+	return out, err
+}
+
+// HasLiveRunForAutomation 重叠判据：该自动化仍有一拍关联会话处于未终态。
+func HasLiveRunForAutomation(ctx context.Context, db *gorm.DB, automationID string) (bool, error) {
+	var n int64
+	err := db.WithContext(ctx).Raw(`
+SELECT COUNT(*) FROM bq_automation_run r
+JOIN bq_session s ON s.session_id = r.session_id
+WHERE r.automation_id = ? AND r.status = 'created'
+  AND s.status IN ('created','running','waiting_approval')`, automationID).Scan(&n).Error
+	return n > 0, err
+}
+
+// ExistsSimilarAutomation 是否已有同质的启用中规则（FR-11 建议去重：巡检成功后
+// 若同样 输入+入口+目标机 的自动化已存在则不再建议）。host 归一化后精确等值：
+// 空≈localhost 的同义只在查询侧本身是 localhost 形态时成立——查询真实主机时不得
+// 命中 localhost 规则，否则「同输入但目标机不同」的定时化建议被跨机错杀。
+func ExistsSimilarAutomation(ctx context.Context, db *gorm.DB, entry, input, host string) (bool, error) {
+	q := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("enabled = ? AND status = ? AND entry = ? AND input = ?", true, "active", entry, input)
+	if host == "" || host == "localhost" || host == "127.0.0.1" {
+		q = q.Where("host IN ?", []string{"", "localhost", "127.0.0.1"})
+	} else {
+		q = q.Where("host = ?", host)
+	}
+	var n int64
+	err := q.Count(&n).Error
+	return n > 0, err
+}
+
+// TouchAutomationLastRun 手动触发的速览更新（不消耗 run_count 配额——那只属于排期拍）。
+func TouchAutomationLastRun(ctx context.Context, db *gorm.DB, id, sessionID string) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).Updates(map[string]any{
+		"last_run_at":     time.Now(),
+		"last_session_id": sessionID,
+	}).Error
+}
+
+// GetAutomationRun 取单拍运行（automation_id + fire_ts 定位；不存在返回 nil, nil）。
+func GetAutomationRun(ctx context.Context, db *gorm.DB, automationID string, fireTS int64) (*model.AutomationRun, error) {
+	var r model.AutomationRun
+	err := db.WithContext(ctx).
+		Where("automation_id = ? AND fire_ts = ?", automationID, fireTS).
+		First(&r).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// GetAutomationForSession 反查会话所属自动化（FR-12 终态推送用）：取最近一拍
+// status=created 的 run 关联规则；非自动化会话返回 nil, nil。
+func GetAutomationForSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Automation, error) {
+	var a model.Automation
+	err := db.WithContext(ctx).
+		Where("id = (SELECT automation_id FROM bq_automation_run WHERE session_id = ? AND status = 'created' ORDER BY id DESC LIMIT 1)", sessionID).
+		First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}

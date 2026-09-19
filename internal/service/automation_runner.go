@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -248,14 +249,10 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 		}
 	}
 
-	sess, err := s.fireSession(ctx, a)
+	sess, err := s.fireAndSettle(ctx, a, run)
 	if err != nil {
-		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", truncateErr(err))
 		metrics.ObserveAutomation("failed")
 		return err // 重试耗尽 → ekit OnFailure → 死信 + notifier
-	}
-	if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, sess.SessionID, ""); err != nil {
-		return err
 	}
 	if err := repo.BumpAutomationFired(ctx, s.db, a.ID, sess.SessionID, time.Now()); err != nil {
 		return err
@@ -309,6 +306,22 @@ func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, f
 	return nil
 }
 
+// fireAndSettle 建「拍会话」并回填 run 状态（HandleFire 定时拍与 TriggerNow 手动拍共用，
+// 批次二十九收敛）：建会话失败落 failed_enqueue 账后原样上交（定时拍交 timertask 重试，
+// 手动拍报给操作者）；成功回填 created——回填失败一并上交，不再静默（run 行停在
+// run_pending 会让重投递的接管判定与运行历史失据）。错误截断统一 textutil.TruncEllipsis。
+func (s *AutomationSvc) fireAndSettle(ctx context.Context, a *model.Automation, run *model.AutomationRun) (*model.Session, error) {
+	sess, err := s.fireSession(ctx, a)
+	if err != nil {
+		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", textutil.TruncEllipsis(err.Error(), 500))
+		return nil, err
+	}
+	if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, sess.SessionID, ""); err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
 // fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。绑定专家在触发时
 // 已不可用（停用/卸载）→ 降级自动路由（slug 置空），不 fail 整拍——排期任务韧性优先，
 // 与粘性路径的停用降级同语义（会话层由锚点直派前查 Plugboard 兜底）。
@@ -325,10 +338,3 @@ func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*
 	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, slug, a.PolicyMode, model.CreatorAutomation+a.ID)
 }
 
-func truncateErr(err error) string {
-	msg := err.Error()
-	if len(msg) > 500 {
-		return msg[:500]
-	}
-	return msg
-}

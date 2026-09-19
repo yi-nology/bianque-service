@@ -440,12 +440,10 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id, operator string) (*m
 	if !created {
 		return nil, errors.NewConflictError("触发登记冲突，请重试")
 	}
-	sess, err := s.fireSession(ctx, a)
+	sess, err := s.fireAndSettle(ctx, a, run)
 	if err != nil {
-		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", textutil.TruncEllipsis(err.Error(), 500))
 		return nil, err
 	}
-	_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, sess.SessionID, "")
 	_ = repo.TouchAutomationLastRun(ctx, s.db, a.ID, sess.SessionID)
 	s.emitAudit(ctx, eventbus.EventAutomationTriggered, a, map[string]any{"operator": operator, "manual": true, "session_id": sess.SessionID})
 	metrics.ObserveAutomation("created")

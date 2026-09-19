@@ -23,7 +23,7 @@ func TestInitOTelDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer shutdown(context.Background())
+	defer func() { _ = shutdown(context.Background()) }()
 	if spanRecording(t) {
 		t.Fatal("关闭配置应装 noop TracerProvider（span 不 recording）")
 	}
@@ -35,7 +35,7 @@ func TestInitOTelEndpointEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer shutdown(context.Background())
+	defer func() { _ = shutdown(context.Background()) }()
 	if spanRecording(t) {
 		t.Fatal("endpoint 空（enable 开）仍应保持 noop")
 	}

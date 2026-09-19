@@ -518,7 +518,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 		res.Reason = "探测不可达: " + err.Error()
 		return res
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	res.Reason = fmt.Sprintf("HTTP %d", resp.StatusCode)
 	if h.ExpectStatus != "" && h.ExpectStatus != "any" {

@@ -578,7 +578,7 @@ func TestResolveClarify(t *testing.T) {
 	if !ok || slug != "specialists/security-assistant" || prio != "P0" {
 		t.Fatalf("「安全审计」应衔接安全专家: ok=%v slug=%s prio=%s", ok, slug, prio)
 	}
-	slug, prio, ok = r.ResolveClarify("审计", "看看日志时间线")
+	slug, _, ok = r.ResolveClarify("审计", "看看日志时间线")
 	if !ok || slug != "workflow/log-analysis" {
 		t.Fatalf("「日志」回答应衔接日志专家: ok=%v slug=%s", ok, slug)
 	}

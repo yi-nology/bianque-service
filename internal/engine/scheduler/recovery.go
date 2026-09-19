@@ -228,7 +228,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 			// 运行中接管：环节摘要作本轮报告、回 created 让 dispatcher 以接管消息开新一轮。
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
-			s.finalizeSteered(dctx, db, sess)
+			_, _ = s.finalizeSteered(dctx, db, sess)
 		case ctx.Err() != nil:
 			// 进程停机：不落终态——running 留给 RecoverInterrupted 按事件静默收敛。
 		default:

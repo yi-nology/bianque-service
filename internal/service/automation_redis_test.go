@@ -143,7 +143,7 @@ func TestClusterDuplicateSendIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: f.mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	var total int
 	for _, key := range f.mr.Keys() {
 		n, err := rdb.ZCard(context.Background(), key).Result()

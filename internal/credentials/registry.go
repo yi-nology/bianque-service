@@ -164,9 +164,7 @@ func (r *Registry) ReloadPacks(expertsDir string) []string {
 	final := map[string]*CredentialType{}
 	for n, d := range candidates {
 		if vs := d.ct.Validate(names, renderersNames()); len(vs) > 0 {
-			for _, v := range vs {
-				warns = append(warns, v)
-			}
+			warns = append(warns, vs...)
 			continue
 		}
 		final[n] = d.ct

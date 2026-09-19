@@ -74,7 +74,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 		return nil, fmt.Errorf("主密钥文件生成失败: %w", err)
 	}
 	if _, werr := f.Write([]byte(hex.EncodeToString(b))); werr != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, werr
 	}
 	if cerr := f.Close(); cerr != nil {

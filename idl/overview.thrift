@@ -46,6 +46,11 @@ struct KeyCountView {
     2: i64 n      (api.json="n")
 }
 
+struct OverviewLlmView {
+    1: bool mock    (api.json="mock")   // true=占位链（未配 key/显式 BQ_LLM_MOCK）——mock 诚实化状态面
+    2: string model (api.json="model")  // 实际缺省链模型名（mock 模式=mock-model）
+}
+
 struct OverviewView {
     1: OverviewSessionsView sessions    (api.json="sessions")
     2: OverviewUsageView usage          (api.json="usage")
@@ -54,4 +59,5 @@ struct OverviewView {
     5: i64 approvals_pending            (api.json="approvals_pending")
     6: list<audit.AuditItemView> recent_audit (api.json="recent_audit")   // 最近 8 条
     7: list<KeyCountView> agent_dist    (api.json="agent_dist")           // 近 7 天专家环节调用 TOP8（柱状图）
+    8: OverviewLlmView llm              (api.json="llm")
 }

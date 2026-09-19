@@ -1746,6 +1746,194 @@ func (p *KeyCountView) String() string {
 
 }
 
+type OverviewLlmView struct {
+	// true=占位链（未配 key/显式 BQ_LLM_MOCK）——mock 诚实化状态面
+	Mock bool `thrift:"mock,1" form:"mock" json:"mock" query:"mock"`
+	// 实际缺省链模型名（mock 模式=mock-model）
+	Model string `thrift:"model,2" form:"model" json:"model" query:"model"`
+}
+
+func NewOverviewLlmView() *OverviewLlmView {
+	return &OverviewLlmView{}
+}
+
+func (p *OverviewLlmView) InitDefault() {
+}
+
+func (p *OverviewLlmView) GetMock() (v bool) {
+	return p.Mock
+}
+
+func (p *OverviewLlmView) GetModel() (v string) {
+	return p.Model
+}
+
+var fieldIDToName_OverviewLlmView = map[int16]string{
+	1: "mock",
+	2: "model",
+}
+
+func (p *OverviewLlmView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_OverviewLlmView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *OverviewLlmView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Mock = _field
+	return nil
+}
+func (p *OverviewLlmView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Model = _field
+	return nil
+}
+
+func (p *OverviewLlmView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("OverviewLlmView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *OverviewLlmView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("mock", thrift.BOOL, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Mock); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *OverviewLlmView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("model", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Model); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *OverviewLlmView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("OverviewLlmView(%+v)", *p)
+
+}
+
 type OverviewView struct {
 	Sessions *OverviewSessionsView `thrift:"sessions,1" form:"sessions" json:"sessions" query:"sessions"`
 	Usage    *OverviewUsageView    `thrift:"usage,2" form:"usage" json:"usage" query:"usage"`
@@ -1756,7 +1944,8 @@ type OverviewView struct {
 	// 最近 8 条
 	RecentAudit []*audit.AuditItemView `thrift:"recent_audit,6,default,list<audit.AuditItemView>" form:"recent_audit" json:"recent_audit" query:"recent_audit"`
 	// 近 7 天专家环节调用 TOP8（柱状图）
-	AgentDist []*KeyCountView `thrift:"agent_dist,7,default,list<KeyCountView>" form:"agent_dist" json:"agent_dist" query:"agent_dist"`
+	AgentDist []*KeyCountView  `thrift:"agent_dist,7,default,list<KeyCountView>" form:"agent_dist" json:"agent_dist" query:"agent_dist"`
+	Llm       *OverviewLlmView `thrift:"llm,8" form:"llm" json:"llm" query:"llm"`
 }
 
 func NewOverviewView() *OverviewView {
@@ -1809,6 +1998,15 @@ func (p *OverviewView) GetAgentDist() (v []*KeyCountView) {
 	return p.AgentDist
 }
 
+var OverviewView_Llm_DEFAULT *OverviewLlmView
+
+func (p *OverviewView) GetLlm() (v *OverviewLlmView) {
+	if !p.IsSetLlm() {
+		return OverviewView_Llm_DEFAULT
+	}
+	return p.Llm
+}
+
 var fieldIDToName_OverviewView = map[int16]string{
 	1: "sessions",
 	2: "usage",
@@ -1817,6 +2015,7 @@ var fieldIDToName_OverviewView = map[int16]string{
 	5: "approvals_pending",
 	6: "recent_audit",
 	7: "agent_dist",
+	8: "llm",
 }
 
 func (p *OverviewView) IsSetSessions() bool {
@@ -1829,6 +2028,10 @@ func (p *OverviewView) IsSetUsage() bool {
 
 func (p *OverviewView) IsSetAssets() bool {
 	return p.Assets != nil
+}
+
+func (p *OverviewView) IsSetLlm() bool {
+	return p.Llm != nil
 }
 
 func (p *OverviewView) Read(iprot thrift.TProtocol) (err error) {
@@ -1901,6 +2104,14 @@ func (p *OverviewView) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2039,6 +2250,14 @@ func (p *OverviewView) ReadField7(iprot thrift.TProtocol) error {
 	p.AgentDist = _field
 	return nil
 }
+func (p *OverviewView) ReadField8(iprot thrift.TProtocol) error {
+	_field := NewOverviewLlmView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Llm = _field
+	return nil
+}
 
 func (p *OverviewView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2072,6 +2291,10 @@ func (p *OverviewView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -2233,6 +2456,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *OverviewView) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("llm", thrift.STRUCT, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Llm.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *OverviewView) String() string {

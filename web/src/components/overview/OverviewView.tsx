@@ -112,9 +112,21 @@ export function OverviewView() {
 
   const a = data.assets;
   const degradedSet = new Set(a.degraded ?? []);
+  // mock 诚实化：后端 /overview 透出 LLM 链路真实形态（types/api.ts 由 chains 批次在改，
+  // 此处以局部交叉类型接住新字段，避免撞文件）。
+  const llm = (data as OverviewView & { llm?: { mock: boolean; model?: string } }).llm;
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+      {llm?.mock && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={`MOCK 模式：LLM 未配置（缺 API key）或显式 BQ_LLM_MOCK=1（模型 ${llm.model ?? 'mock-model'}），报告为占位数据，不代表真实诊断`}
+          description="配置 llm.api_key_env 对应的环境变量后重启即为真实模式；占位报告仅供链路演示。"
+        />
+      )}
       {a.degraded && a.degraded.length > 0 && (
         <Alert
           type="warning"

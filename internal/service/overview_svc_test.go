@@ -32,7 +32,7 @@ func newOverviewFixture(t *testing.T) (*OverviewSvc, *ApprovalSvc, *gorm.DB) {
 	inventory := NewInventorySvc(store, nil, t.TempDir(), db, nil)
 	creds := NewCredentialSvc(db, nil, nil, credentials.NewStore(db, nil, nil), nil, nil)
 	autos := NewAutomationSvc(db, nil, nil, nil)
-	return NewOverviewSvc(db, experts, inventory, creds, autos), NewApprovalSvc(db, nil, time.Minute, "test-secret"), db
+	return NewOverviewSvc(db, experts, inventory, creds, autos, OverviewLLM{Mock: true, Model: "mock-model"}), NewApprovalSvc(db, nil, time.Minute, "test-secret"), db
 }
 
 func seedSession(t *testing.T, db *gorm.DB, status string, created time.Time, prompt, completion int64, cost float64) {

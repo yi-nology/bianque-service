@@ -1150,6 +1150,7 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 		ApprovalsPending: ov.ApprovalsPending,
 		RecentAudit:      make([]*audit.AuditItemView, 0, len(ov.RecentAudit)),
 		AgentDist:        make([]*overview.KeyCountView, 0, len(ov.AgentDist)),
+		Llm:              &overview.OverviewLlmView{Mock: ov.LLM.Mock, Model: ov.LLM.Model},
 	}
 	if resp.Assets.Degraded == nil {
 		resp.Assets.Degraded = []string{}

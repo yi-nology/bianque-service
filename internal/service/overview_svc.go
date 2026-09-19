@@ -22,6 +22,14 @@ type Overview struct {
 	ApprovalsPending int64
 	RecentAudit      []model.Event
 	AgentDist        []repo.AgentCount // 近 7 天专家环节调用 TOP8（柱状图）
+	LLM              OverviewLLM
+}
+
+// OverviewLLM LLM 链路真实形态（mock 诚实化）：不配 key 的静默 mock 在总览页显形——
+// 报告占位结论之外给一个常驻状态面，杜绝「把占位报告当真诊断」的第一体验。
+type OverviewLLM struct {
+	Mock  bool   `json:"mock"`
+	Model string `json:"model"` // 实际缺省链模型名（mock 模式=mock-model）
 }
 
 type OverviewSessions struct {
@@ -74,20 +82,21 @@ type OverviewSvc struct {
 	inventory   *InventorySvc
 	credentials *CredentialSvc
 	automations *AutomationSvc
+	llm         OverviewLLM
 }
 
-// NewOverviewSvc 构造。
+// NewOverviewSvc 构造；llm 为装配期已知的 LLM 链路形态（main 由 ModelRouter 传入）。
 func NewOverviewSvc(db *gorm.DB, experts *ExpertSvc, inventory *InventorySvc,
-	credentials *CredentialSvc, automations *AutomationSvc) *OverviewSvc {
+	credentials *CredentialSvc, automations *AutomationSvc, llm OverviewLLM) *OverviewSvc {
 	return &OverviewSvc{db: db, experts: experts, inventory: inventory,
-		credentials: credentials, automations: automations}
+		credentials: credentials, automations: automations, llm: llm}
 }
 
 // Aggregate 汇聚各面计数。DB 面（会话/审批）失败按错误上抛（库不可达时全站不可用，
 // 降级无意义）；内存/文件面单面失败降级计 0 并记 degraded。
 func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	now := time.Now()
-	out := &Overview{}
+	out := &Overview{LLM: s.llm}
 
 	// ── 会话状态分布 ──
 	statusRows, err := repo.CountSessionsByStatus(ctx, s.db)

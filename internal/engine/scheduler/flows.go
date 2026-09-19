@@ -148,14 +148,29 @@ func unwrapMCPText(out string) string {
 // 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go）——巡检两条路径与健康检查的解释
 // 子步指令同源于此，一处加标记三处生效（合议低置信夹具依赖），不得改动字面。
 // patrolDomains 巡检域清单：平台 4 域固定；装了 k8s-pack（Registry 声明 k8sgpt 检查源，
-// A7 检查源适配器）时追加 K8s 集群域——装包即接入巡检，未装包则清单与存量逐字节一致。
+// A7 检查源适配器）且 k8sgpt server 真实装配（pool 在列、未被运行时禁用）时追加 K8s
+// 集群域——双门缺一不接：只看包声明会让无 k8sgpt 的环境多出一个必然失败的巡检域
+// （实弹 2026-09-19：oo/k8s 树合并后 e2e 巡检域数 4→5 即此因）。
 func (s *Scheduler) patrolDomains() []fanoutChild {
 	domains := s.basePatrolDomains()
-	if s.d().Reg != nil && s.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" {
+	if s.d().Reg != nil && s.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" && s.k8sgptWired() {
 		domains = append(domains,
 			fanoutChild{"specialists/k8s-health", "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
 	}
 	return domains
+}
+
+// k8sgptWired k8sgpt server 是否真实装配：pool 在列（conf enabled）且未被页面运行时禁用。
+func (s *Scheduler) k8sgptWired() bool {
+	if s.d().Pool == nil || s.d().MCPDisabled["k8sgpt"] {
+		return false
+	}
+	for _, name := range s.d().Pool.Servers() {
+		if name == "k8sgpt" {
+			return true
+		}
+	}
+	return false
 }
 
 // basePatrolDomains 平台基座 4 域（sysprobe 检查源；healthcheck/patrol 共用基座）。

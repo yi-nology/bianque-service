@@ -106,7 +106,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	for _, r := range statusRows {
 		out.Sessions.Total += r.N
 		switch r.Status {
-		case "created", "running":
+		case model.SessionCreated, model.SessionRunning:
 			out.Sessions.Active += r.N
 		case model.SessionWaitingApproval:
 			out.Sessions.WaitingApproval = r.N

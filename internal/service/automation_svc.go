@@ -15,6 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -589,7 +590,7 @@ func failedStepSuffix(ctx context.Context, db *gorm.DB, sessionID string) string
 		return ""
 	}
 	for _, st := range steps {
-		if st.Status == "failed" && st.AgentSlug != "" {
+		if st.Status == statemachine.StatusFailed && st.AgentSlug != "" {
 			return "（失败环节：" + st.AgentSlug + "）"
 		}
 	}

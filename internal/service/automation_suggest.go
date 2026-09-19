@@ -25,7 +25,7 @@ const suggestCronHint = "0 9 * * *"
 //  2. 该会话尚未建议过（事件幂等，重放/重扫安全）；
 //  3. 不存在同质（入口+输入+目标机）的启用中规则——已有定时化就别再问。
 func (s *AutomationSvc) MaybeSuggestAutomation(ctx context.Context, sess *model.Session) bool {
-	if s.bus == nil || sess == nil || sess.Entry != "patrol" || sess.Status != "succeeded" {
+	if s.bus == nil || sess == nil || sess.Entry != "patrol" || sess.Status != model.SessionSucceeded {
 		return false
 	}
 	// 机器会话不反向建议（实弹审计）：自动化自己触发的巡检会话再收「建议定时化」卡

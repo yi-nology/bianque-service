@@ -73,7 +73,7 @@ func (s *RunbookSvc) Distill(ctx context.Context, sessionID string) (*SkillDraft
 		return nil, fmt.Errorf("会话不存在: %w", err)
 	}
 	// 门槛：仅成功会话可提炼——失败会话的 final_report 是失败文案，提炼成方法论会固化坏路径。
-	if sess.Status != "succeeded" {
+	if sess.Status != model.SessionSucceeded {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("会话 %s 状态为 %s，仅成功会话可提炼", sessionID, sess.Status))
 	}
 	if strings.TrimSpace(sess.FinalReport) == "" {

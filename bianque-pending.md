@@ -26,7 +26,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
 | 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
 | 诊断质量金标准评测 | ✅ 首轮 100/120 已归档基线；**P1 丢输入已修复关账（2026-09-19）**：根因=runner.retryQuery 丢弃参数 q，agentrun 重试为替换语义致重试轮只剩提示语（合议 3/7 与员工丢工单同根因，verdict reasoning 原文实锤）；重试轮现携带完整原 query，契约+行为双测试钉住，真实 LLM 复验通过 | 后续轮次对照 r1 基线回归（关注丢输入归零） |
-| 宽故障词劫持 oo 员工直派 | 含「排查」的报障工单一律进 fault_chain（P0/P1 守门高于 P6 员工关键词）——oo 员工在报障语境基本不可直派；首轮评测 4/20 如此 | 待拍板：收窄故障词表 / 报障语境消歧后放行员工域（与 [[bianque-expert-routing-v2]] 方案B 同族） |
+| ~~宽故障词劫持 oo 员工直派~~ | ✅ **2026-09-19 撤销误判关账**：复核词表，「排查」根本不在故障词表（fault-diagnosis 词=故障/告警/排障/oom/异常…）；r1 的 4 条「未命中」实为——mem-oom/zabbix-trigger 命中 P1 词（oom/告警）、nginx-502/systemd-crash 由 LLM 语义判故障（探活失败/反复 restart），每条都进了语义合理链路。**拍板：报障语境进故障链是平台主设计**（多专家+合议为主路径，员工=域咨询兜底；LLM 语义面已自然消歧——es-yellow/kafka-lag 无强故障词即直派员工）；cases.tsv hint 与 grade.py EXPECT 已按此校准 | 后续轮次按校准口径回归；若产品要「员工接告警」再立项（需翻多专家主路径设计） |
 
 ### P1 · 架构与工程
 

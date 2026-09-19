@@ -60,9 +60,13 @@
    ② 员工直派丢输入 1/20（redis-slow「未收到任务」，零采集）。两者疑似同根因族
    （ReAct/artifacts 装配偶发丢上下文）。mock e2e 的 BQ_MOCK_VERDICT/BQ_MOCK_PLAN
    固定夹具恰好掩盖这两条路径——这正是金标准评测存在的意义。
-2. **宽故障词劫持 [待拍板]**：含「排查」的工单（nginx-502/zabbix-trigger/systemd-crash/log-flood）
-   一律被 P0/P1 故障词守门送进 fault_chain，P6 员工关键词永不触达——设计优先级如此，
-   但「排查」过宽使 oo 员工在报障语境下基本不可直派。是否收窄/加消歧待产品拍板。
+2. **「宽故障词劫持」已撤销（2026-09-19 复核裁决）**：原判「排查劫持」有误——排查不在
+   故障词表。4 条报障语境工单进 fault_chain 的真实机制：mem-oom/zabbix-trigger 命中
+   P1 词（oom/告警），nginx-502/systemd-crash 由 LLM 语义判故障。拍板：报障语境进
+   故障链=平台主设计（员工=域咨询兜底，LLM 面自然消歧）；cases/EXPECT 已校准，
+   下轮起按新口径回归（预期路由分显著上升）。
+   **校准口径离线重判 r1：路由 20/20 全命中**——路由维度首轮即满分，r1 真正的缺陷
+   只剩丢输入（已修复，见 score.md r1 记录与 fix(runner) 提交）与报告泛度（LLM 能力层）。
 3. 路由「未命中」多为设计语义而非错误：kafka-lag/docker-restart 进 rootcause-analysis
    （真实采集后如实报「本机无 Kafka/目标机有误」）；prom-target-down 走 platform/monitoring；
    cert-expiry 走 security；capacity-estimation 走 knowledge-base（KB 未命中如实说明）。

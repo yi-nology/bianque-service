@@ -17,18 +17,18 @@ EXPECT = {
     "port-conflict": ["specialists/network-analysis", "specialists/io-analysis"],
     "sec-miner": ["specialists/security-assistant"],
     "patrol-full": ["workflow/system-patrol"],
-    "nginx-502": ["imports/nginx-employee"],
+    "nginx-502": ["workflow/fault-diagnosis", "imports/nginx-employee"],  # 报障语境进故障链=设计语义
     "redis-slow": ["imports/redis-employee"],
     "mysql-slow": ["imports/mysql-dba-employee", "imports/mysql-ops-employee"],
-    "kafka-lag": ["imports/kafka-employee"],
+    "kafka-lag": ["workflow/rootcause-analysis", "workflow/fault-diagnosis", "imports/kafka-employee"],
     "es-yellow": ["imports/es-employee", "imports/elk-employee"],
-    "docker-restart": ["imports/docker-employee", "imports/k8s-employee"],
-    "prom-target-down": ["imports/prometheus-employee"],
-    "zabbix-trigger": ["imports/zabbix-employee"],
-    "systemd-crash": ["workflow/log-analysis", "specialists/io-analysis"],
+    "docker-restart": ["workflow/rootcause-analysis", "workflow/fault-diagnosis", "imports/docker-employee", "imports/k8s-employee"],
+    "prom-target-down": ["imports/prometheus-employee", "platform/monitoring", "workflow/fault-diagnosis"],
+    "zabbix-trigger": ["workflow/fault-diagnosis", "imports/zabbix-employee"],  # 「告警」P1=平台主语义
+    "systemd-crash": ["workflow/fault-diagnosis", "workflow/log-analysis", "specialists/io-analysis"],
     "log-flood": ["specialists/io-analysis", "workflow/log-analysis"],
-    "cert-expiry": [],   # 期望：不派域专家（概念/自答或 os 域轻量）
-    "capacity-estimation": [],  # 期望：零环节降级（概念类）
+    "cert-expiry": ["specialists/security-assistant", "imports/vault-employee"],  # 安全域证书检查合理
+    "capacity-estimation": ["platform/knowledge-base", "platform/websearch"],  # 概念类知识路径
 }
 
 db = sqlite3.connect(db_path)

@@ -165,6 +165,18 @@ type ConvertReport struct {
 	ToolsOverridden  []string `json:"tools_overridden"` // curation tools: 平台工具面替换的员工
 }
 
+// convertCtx 单次 convert 的共享转换面（各阶段函数的公共参数聚合）。
+type convertCtx struct {
+	mirror       string
+	curationPath string
+	packDir      string
+	cur          *Curation
+	idx          MirrorIndex
+	taken        map[string]bool // 现有 experts + 本批已落地名（技能跨包唯一铁律）
+	rename       map[string]string // OO 技能标识（folder 或 employee:skill）→ 落地名
+	rep          *ConvertReport
+}
+
 func cmdConvert(args []string) error {
 	fs := flag.NewFlagSet("convert", flag.ExitOnError)
 	mirror := fs.String("mirror", "market/mirror", "镜像根目录")
@@ -195,54 +207,25 @@ func cmdConvert(args []string) error {
 	if err := preparePackDir(packDir, *force); err != nil {
 		return err
 	}
-
 	// 技能名冲突集：现有 experts 全部技能名（跨包唯一铁律）
 	taken, err := existingSkillNames(*experts)
 	if err != nil {
 		return err
 	}
-	rep := ConvertReport{Pack: *pack}
-	rename := map[string]string{} // OO 技能标识（folder 或 employee:skill）→ 落地名
+	ctx := &convertCtx{
+		mirror:       *mirror,
+		curationPath: *curationPath,
+		packDir:      packDir,
+		cur:          cur,
+		idx:          idx,
+		taken:        taken,
+		rename:       map[string]string{},
+		rep:          &ConvertReport{Pack: *pack},
+	}
 
 	// ── 1) 独立技能 ──
-	skillSkip := setOf(cur.Skills.Skip)
-	for _, s := range idx.Skills {
-		if skillSkip[s.ID] {
-			rep.Skipped = append(rep.Skipped, "skill:"+s.ID)
-			continue
-		}
-		detPath := filepath.Join(*mirror, s.Detail)
-		detRaw, err := os.ReadFile(detPath)
-		if err != nil {
-			rep.Skipped = append(rep.Skipped, "skill:"+s.ID+"(详情缺失)")
-			continue
-		}
-		var det SkillDetail
-		if err := json.Unmarshal(detRaw, &det); err != nil || strings.TrimSpace(det.Content) == "" {
-			rep.Skipped = append(rep.Skipped, "skill:"+s.ID+"(正文空)")
-			continue
-		}
-		name := uniqueName(s.ID, taken)
-		if name != s.ID {
-			rep.Renames = append(rep.Renames, s.ID+" → "+name)
-		}
-		rename["skill:"+s.ID] = name
-		ov := cur.Skills.Overrides[s.ID]
-		fm := skillFm{
-			Name:        name,
-			Description: foldText(firstNonEmpty(det.Frontmatter["description"])),
-			Mode:        firstNonEmpty(ov.Mode, cur.Defaults.SkillMode),
-			Version:     firstNonEmpty(ov.Version, fmVersion(det.Frontmatter["version"])),
-			Maturity:    firstNonEmpty(ov.Maturity, cur.Defaults.SkillMaturity),
-			RequiresMCP: ov.RequiresMCP,
-		}
-		body := appendPatch(det.Content, s.ID, *curationPath)
-		if err := writeSkill(filepath.Join(packDir, "skills", name), fm, body); err != nil {
-			return fmt.Errorf("写技能 %s: %w", name, err)
-		}
-		taken[strings.ToLower(name)] = true
-		rep.Skills++
-		scanPhantom(body, "skill:"+s.ID, cur.PhantomToolWords, &rep)
+	if err := convertStandaloneSkills(ctx); err != nil {
+		return err
 	}
 
 	// ── 2) 员工 → 专家 ──
@@ -254,135 +237,9 @@ func cmdConvert(args []string) error {
 	}
 	frag := newMCPFragment()
 	for _, e := range idx.Employees {
-		if _, skip := findSkip(cur.Employees.Skip, e.ID); skip {
-			rep.Skipped = append(rep.Skipped, "employee:"+e.ID)
-			continue
-		}
-		cfg, readme, skillZip, err := readEmployeeZip(filepath.Join(*mirror, e.Zip))
-		if err != nil {
-			rep.Skipped = append(rep.Skipped, "employee:"+e.ID+"("+err.Error()+")")
-			continue
-		}
-		if strings.TrimSpace(cfg.Prompt) == "" {
-			rep.Skipped = append(rep.Skipped, "employee:"+e.ID+"(无 prompt)")
-			continue
-		}
-		ov := cur.Employees.Overrides[localEmployeeID(e.ID, cfg.ID)]
-
-		// 员工自带技能：解嵌套 zip → 落地名
-		var skillRefs []string
-		if len(skillZip) > 0 {
-			inner, err := extractEmployeeSkills(skillZip)
-			if err != nil {
-				return fmt.Errorf("员工 %s 技能包解压: %w", cfg.ID, err)
-			}
-			for _, is := range inner {
-				name := uniqueName(is.Name, taken)
-				if name != is.Name {
-					rep.Renames = append(rep.Renames, cfg.ID+":"+is.Name+" → "+name)
-				}
-				taken[strings.ToLower(name)] = true
-				rename["emp:"+cfg.ID+":"+is.Name] = name
-				fm := skillFm{
-					Name:        name,
-					Description: foldText(is.Description),
-					Mode:        cur.Defaults.SkillMode,
-					Maturity:    cur.Defaults.SkillMaturity,
-				}
-				body := appendPatch(is.Body, cfg.ID+"/"+is.Name, *curationPath)
-				if err := writeSkill(filepath.Join(packDir, "skills", name), fm, body); err != nil {
-					return fmt.Errorf("写员工技能 %s: %w", name, err)
-				}
-				rep.Skills++
-				skillRefs = append(skillRefs, name)
-				scanPhantom(body, "emp:"+cfg.ID+":"+is.Name, cur.PhantomToolWords, &rep)
-			}
-		}
-		// config.skillIds → 落地技能名映射：内嵌技能优先，其次同名独立技能；都不存在则
-		// 剔除并报告（等价 optional 语义，不让整包 reload 失败）。
-		// 匹配分两档：先精确名，再规范化名（OO 的 skillIds 用 kebab-case，内嵌 zip 名常见
-		// CamelCase——"sre-engineer" 与 "SREEngineer" 规范化后同键）。
-		for _, sid := range cfg.SkillIDs {
-			if name, ok := rename["emp:"+cfg.ID+":"+sid]; ok {
-				skillRefs = append(skillRefs, name)
-				continue
-			}
-			if name, ok := matchNormalized("emp:"+cfg.ID+":", sid, rename); ok {
-				skillRefs = append(skillRefs, name)
-				continue
-			}
-			if name, ok := rename["skill:"+sid]; ok {
-				skillRefs = append(skillRefs, name)
-				continue
-			}
-			rep.Skipped = append(rep.Skipped, fmt.Sprintf("employee:%s ref:%s(无对应技能)", cfg.ID, sid))
-		}
-		skillRefs = dedupeNormalized(skillRefs)
-
-		// MCP 关联面：tools 授予 + conf 片段（server key 统一前缀防撞既有 conf）。
-		// curation tools: 非空 = 平台工具面授予替换员工自带 mcpServers（frag 仍产出）。
-		var grants []grantYAML
-		usePlatformTools := len(ov.Tools) > 0
-		if usePlatformTools {
-			grants = append(grants, ov.Tools...)
-			rep.ToolsOverridden = append(rep.ToolsOverridden, cfg.ID)
-		}
-		if !ov.SkipMCP {
-			var keys []string
-			for k := range cfg.McpServers {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				srv := cfg.McpServers[k]
-				fragKey := cur.Defaults.ServerKeyPrefix + k
-				if !usePlatformTools {
-					grants = append(grants, grantYAML{Server: fragKey})
-				}
-				if err := frag.add(fragKey, srv, &rep, cfg.ID); err != nil {
-					return err
-				}
-			}
-		}
-
-		ag := agentYAML{
-			Slug:           "imports/" + cfg.ID,
-			Name:           firstNonEmpty(ov.Name, cfg.Name, cfg.ID),
-			Layer:          "expert",
-			Kind:           "llm",
-			Temperature:    cur.Defaults.EmployeeTemperature,
-			MaxIterations:  cur.Defaults.EmployeeMaxIterations,
-			PromptFile:     "prompt.md",
-			PromptIncludes: []string{"_shared/prompts/platform-matrix.md"},
-			Skills:         skillRefs,
-			Tools:          grants,
-			DispatchAllow:  []string{},
-			RoutePriority:  firstNonEmpty(ov.RoutePriority, cur.Defaults.EmployeeRoutePriority),
-			RouteGroup:     firstNonEmpty(ov.RouteGroup, cur.RouteGroupMap[empCategory(e.ID, idx)], cur.Defaults.EmployeeRouteGroupFallback),
-			Domain:         []string{"openocta"},
-			RouteKeywords:  ov.RouteKeywords,
-			Symptoms:       ov.Symptoms,
-			RouteDesc:      foldText(cfg.Description),
-		}
-		empDir := filepath.Join(packDir, sanitizeName(cfg.ID))
-		if err := os.MkdirAll(empDir, 0o755); err != nil {
+		if err := convertEmployee(ctx, e, appendix, frag); err != nil {
 			return err
 		}
-		if err := writeYAML(filepath.Join(empDir, "agent.yaml"), ag); err != nil {
-			return err
-		}
-		prompt := strings.TrimSpace(cfg.Prompt)
-		if appendix != "" {
-			prompt += "\n\n" + appendix
-		}
-		if err := os.WriteFile(filepath.Join(empDir, "prompt.md"), []byte(prompt+"\n"), 0o644); err != nil {
-			return err
-		}
-		if readme != "" {
-			_ = os.WriteFile(filepath.Join(empDir, "README.md"), []byte(readme), 0o644)
-		}
-		scanPhantom(prompt, "employee:"+cfg.ID, cur.PhantomToolWords, &rep)
-		rep.Employees++
 	}
 
 	// ── 3) 市场 MCP 归化报告（不自动产 conf 条目）──
@@ -408,7 +265,7 @@ func cmdConvert(args []string) error {
 		"generator": "bq-markettool convert",
 		"skills":    idx.Skills,
 		"employees": idx.Employees,
-		"renames":   rep.Renames,
+		"renames":   ctx.rep.Renames,
 	}, "", "  ")
 	if err := os.WriteFile(filepath.Join(packDir, "provenance.json"), prov, 0o644); err != nil {
 		return err
@@ -419,20 +276,203 @@ func cmdConvert(args []string) error {
 	if err := os.WriteFile(filepath.Join(*gen, "mcp-openocta.yaml"), frag.marshal(), 0o644); err != nil {
 		return err
 	}
-	rep.MCPFragment = frag.keys()
-	repJSON, _ := json.MarshalIndent(rep, "", "  ")
+	ctx.rep.MCPFragment = frag.keys()
+	repJSON, _ := json.MarshalIndent(ctx.rep, "", "  ")
 	report := "# convert 报告\n\n```json\n" + string(repJSON) + "\n```\n"
 	if err := os.WriteFile(filepath.Join(*gen, "convert-report.md"), []byte(report), 0o644); err != nil {
 		return err
 	}
 
-	fmt.Printf("生成包 → %s（技能 %d / 专家 %d）\n", packDir, rep.Skills, rep.Employees)
+	fmt.Printf("生成包 → %s（技能 %d / 专家 %d）\n", packDir, ctx.rep.Skills, ctx.rep.Employees)
 	fmt.Printf("员工 MCP conf 片段 → %s（%d 个 server，enabled:false 待人工放行）\n", filepath.Join(*gen, "mcp-openocta.yaml"), len(frag.keys()))
 	fmt.Printf("市场 MCP 归化报告 → %s\n", filepath.Join(*gen, "mcp-report.md"))
-	if len(rep.Skipped) > 0 {
-		fmt.Printf("跳过 %d 条（详见报告）\n", len(rep.Skipped))
+	if len(ctx.rep.Skipped) > 0 {
+		fmt.Printf("跳过 %d 条（详见报告）\n", len(ctx.rep.Skipped))
 	}
 	fmt.Println("下一步: go run ./cmd/pack-lint -dir " + *out + "  验证生成包过全量校验矩阵")
+	return nil
+}
+
+// convertStandaloneSkills 阶段①：镜像独立技能逐条落地（skip 清单/正文空 → 跳过留痕；
+// 冲突名 → uniqueName 改名留痕；curation override 补齐 frontmatter + patch 追加）。
+func convertStandaloneSkills(c *convertCtx) error {
+	taken := c.taken
+	skillSkip := setOf(c.cur.Skills.Skip)
+	for _, s := range c.idx.Skills {
+		if skillSkip[s.ID] {
+			c.rep.Skipped = append(c.rep.Skipped, "skill:"+s.ID)
+			continue
+		}
+		detPath := filepath.Join(c.mirror, s.Detail)
+		detRaw, err := os.ReadFile(detPath)
+		if err != nil {
+			c.rep.Skipped = append(c.rep.Skipped, "skill:"+s.ID+"(详情缺失)")
+			continue
+		}
+		var det SkillDetail
+		if err := json.Unmarshal(detRaw, &det); err != nil || strings.TrimSpace(det.Content) == "" {
+			c.rep.Skipped = append(c.rep.Skipped, "skill:"+s.ID+"(正文空)")
+			continue
+		}
+		name := uniqueName(s.ID, taken)
+		if name != s.ID {
+			c.rep.Renames = append(c.rep.Renames, s.ID+" → "+name)
+		}
+		c.rename["skill:"+s.ID] = name
+		ov := c.cur.Skills.Overrides[s.ID]
+		fm := skillFm{
+			Name:        name,
+			Description: foldText(firstNonEmpty(det.Frontmatter["description"])),
+			Mode:        firstNonEmpty(ov.Mode, c.cur.Defaults.SkillMode),
+			Version:     firstNonEmpty(ov.Version, fmVersion(det.Frontmatter["version"])),
+			Maturity:    firstNonEmpty(ov.Maturity, c.cur.Defaults.SkillMaturity),
+			RequiresMCP: ov.RequiresMCP,
+		}
+		body := appendPatch(det.Content, s.ID, c.curationPath)
+		if err := writeSkill(filepath.Join(c.packDir, "skills", name), fm, body); err != nil {
+			return fmt.Errorf("写技能 %s: %w", name, err)
+		}
+		taken[strings.ToLower(name)] = true
+		c.rep.Skills++
+		scanPhantom(body, "skill:"+s.ID, c.cur.PhantomToolWords, c.rep)
+	}
+	return nil
+}
+
+// convertEmployee 阶段②单员工：zip 解析校验 → 内嵌技能落地 → skillIds 映射（内嵌优先/
+// 同名独立技能兜底/规范化匹配）→ MCP 关联面（tools 授予 + conf 片段）→ agent.yaml +
+// prompt 落盘。失败只 skip 留痕不让整包失败（等价 optional 语义）；基础设施错误才返回。
+func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragment) error {
+	cur := c.cur
+	if _, skip := findSkip(cur.Employees.Skip, e.ID); skip {
+		c.rep.Skipped = append(c.rep.Skipped, "employee:"+e.ID)
+		return nil
+	}
+	cfg, readme, skillZip, err := readEmployeeZip(filepath.Join(c.mirror, e.Zip))
+	if err != nil {
+		c.rep.Skipped = append(c.rep.Skipped, "employee:"+e.ID+"("+err.Error()+")")
+		return nil
+	}
+	if strings.TrimSpace(cfg.Prompt) == "" {
+		c.rep.Skipped = append(c.rep.Skipped, "employee:"+e.ID+"(无 prompt)")
+		return nil
+	}
+	ov := cur.Employees.Overrides[cfg.ID]
+
+	// 员工自带技能：解嵌套 zip → 落地名
+	var skillRefs []string
+	if len(skillZip) > 0 {
+		inner, err := extractEmployeeSkills(skillZip)
+		if err != nil {
+			return fmt.Errorf("员工 %s 技能包解压: %w", cfg.ID, err)
+		}
+		for _, is := range inner {
+			name := uniqueName(is.Name, c.taken)
+			if name != is.Name {
+				c.rep.Renames = append(c.rep.Renames, cfg.ID+":"+is.Name+" → "+name)
+			}
+			c.taken[strings.ToLower(name)] = true
+			c.rename["emp:"+cfg.ID+":"+is.Name] = name
+			fm := skillFm{
+				Name:        name,
+				Description: foldText(is.Description),
+				Mode:        cur.Defaults.SkillMode,
+				Maturity:    cur.Defaults.SkillMaturity,
+			}
+			body := appendPatch(is.Body, cfg.ID+"/"+is.Name, c.curationPath)
+			if err := writeSkill(filepath.Join(c.packDir, "skills", name), fm, body); err != nil {
+				return fmt.Errorf("写员工技能 %s: %w", name, err)
+			}
+			c.rep.Skills++
+			skillRefs = append(skillRefs, name)
+			scanPhantom(body, "emp:"+cfg.ID+":"+is.Name, cur.PhantomToolWords, c.rep)
+		}
+	}
+	// config.skillIds → 落地技能名映射：内嵌技能优先，其次同名独立技能；都不存在则
+	// 剔除并报告（等价 optional 语义，不让整包 reload 失败）。
+	// 匹配分两档：先精确名，再规范化名（OO 的 skillIds 用 kebab-case，内嵌 zip 名常见
+	// CamelCase——"sre-engineer" 与 "SREEngineer" 规范化后同键）。
+	for _, sid := range cfg.SkillIDs {
+		if name, ok := c.rename["emp:"+cfg.ID+":"+sid]; ok {
+			skillRefs = append(skillRefs, name)
+			continue
+		}
+		if name, ok := matchNormalized("emp:"+cfg.ID+":", sid, c.rename); ok {
+			skillRefs = append(skillRefs, name)
+			continue
+		}
+		if name, ok := c.rename["skill:"+sid]; ok {
+			skillRefs = append(skillRefs, name)
+			continue
+		}
+		c.rep.Skipped = append(c.rep.Skipped, fmt.Sprintf("employee:%s ref:%s(无对应技能)", cfg.ID, sid))
+	}
+	skillRefs = dedupeNormalized(skillRefs)
+
+	// MCP 关联面：tools 授予 + conf 片段（server key 统一前缀防撞既有 conf）。
+	// curation tools: 非空 = 平台工具面授予替换员工自带 mcpServers（frag 仍产出）。
+	var grants []grantYAML
+	usePlatformTools := len(ov.Tools) > 0
+	if usePlatformTools {
+		grants = append(grants, ov.Tools...)
+		c.rep.ToolsOverridden = append(c.rep.ToolsOverridden, cfg.ID)
+	}
+	if !ov.SkipMCP {
+		var keys []string
+		for k := range cfg.McpServers {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			srv := cfg.McpServers[k]
+			fragKey := cur.Defaults.ServerKeyPrefix + k
+			if !usePlatformTools {
+				grants = append(grants, grantYAML{Server: fragKey})
+			}
+			if err := frag.add(fragKey, srv, c.rep, cfg.ID); err != nil {
+				return err
+			}
+		}
+	}
+
+	ag := agentYAML{
+		Slug:           "imports/" + cfg.ID,
+		Name:           firstNonEmpty(ov.Name, cfg.Name, cfg.ID),
+		Layer:          "expert",
+		Kind:           "llm",
+		Temperature:    cur.Defaults.EmployeeTemperature,
+		MaxIterations:  cur.Defaults.EmployeeMaxIterations,
+		PromptFile:     "prompt.md",
+		PromptIncludes: []string{"_shared/prompts/platform-matrix.md"},
+		Skills:         skillRefs,
+		Tools:          grants,
+		DispatchAllow:  []string{},
+		RoutePriority:  firstNonEmpty(ov.RoutePriority, cur.Defaults.EmployeeRoutePriority),
+		RouteGroup:     firstNonEmpty(ov.RouteGroup, cur.RouteGroupMap[empCategory(e.ID, c.idx)], cur.Defaults.EmployeeRouteGroupFallback),
+		Domain:         []string{"openocta"},
+		RouteKeywords:  ov.RouteKeywords,
+		Symptoms:       ov.Symptoms,
+		RouteDesc:      foldText(cfg.Description),
+	}
+	empDir := filepath.Join(c.packDir, sanitizeName(cfg.ID))
+	if err := os.MkdirAll(empDir, 0o755); err != nil {
+		return err
+	}
+	if err := writeYAML(filepath.Join(empDir, "agent.yaml"), ag); err != nil {
+		return err
+	}
+	prompt := strings.TrimSpace(cfg.Prompt)
+	if appendix != "" {
+		prompt += "\n\n" + appendix
+	}
+	if err := os.WriteFile(filepath.Join(empDir, "prompt.md"), []byte(prompt+"\n"), 0o644); err != nil {
+		return err
+	}
+	if readme != "" {
+		_ = os.WriteFile(filepath.Join(empDir, "README.md"), []byte(readme), 0o644)
+	}
+	scanPhantom(prompt, "employee:"+cfg.ID, cur.PhantomToolWords, c.rep)
+	c.rep.Employees++
 	return nil
 }
 
@@ -600,9 +640,6 @@ func dedupeNormalized(names []string) []string {
 	}
 	return out
 }
-
-// localEmployeeID 员工本地 id：config.json.id 优先（convert 期才能拿到，这里仅 override 键匹配用）。
-func localEmployeeID(siteID, cfgID string) string { return cfgID }
 
 func writeYAML(path string, v any) error {
 	raw, err := yaml.Marshal(v)

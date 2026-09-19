@@ -3,6 +3,73 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 批次二十九：后端全面整合第三轮（生命周期收敛 + 日志损坏修复 + 状态/分页单源）
+
+背景：批次二十七/二十八后的第三轮全量梳理（探索代理 13 项候选 → 逐项人工核实 → 10 项
+实施）。spec 见 `docs/superpowers/specs/2026-09-20-backend-integration-round3-design.md`。
+
+### Fixed
+- **日志损坏**：`Scheduler.logf` 无级别参数、恒走 Errorf；四处调用把级别串写进 format 位
+  （成功/超时/恢复三处终态落库失败 + queuedInput 回读），实际输出为
+  `error%!(EXTRA string=…)` 损坏文本。三处去级别实参，`queuedInput` 语义确为告警档，
+  新增 `logWarn` 助手走 `Log.Warnf` 补齐 warn 档。
+- **judge 证据重复**：runPackChain 终局组装的 base 传的是已 `mergeJudge` 的报告，而
+  `finalizeWithPlan` 内部统一再 merge——mergeJudge 不可重入，合议证据在终局报告出现两份。
+  收敛后 planBase 一律传原始聚合报告，对齐 faultChain 口径。
+- **链闸门 waiting 迁移宽松口径**：链内人工闸门 running→waiting_approval 只查 err 不查
+  `ok=false`，0 行（状态不符）时带病继续提审；收敛后与提审路径同取严格口径，且该罕见
+  错误路径补发环节 finished 事件（台账/事件一致）。
+- **审批 requested 事件风险错位**：提审路径 EventApprovalRequested 的 `risk_level` 写
+  引擎基线 `riskLevel(plan)` 而非实际提审风险（LLM 评估只升不降后的值）——统一为实际
+  提审风险，与审批单一致。
+- **TriggerNow 回填静默**：手动触发的 run 行 created 回填失败原被 `_ =` 吞掉（run 停在
+  run_pending，重投递接管判定与运行历史失据）；收敛后一并上交报给操作者。
+
+### Removed
+- 死代码四项（全仓含测试零调用）：`policy.DefaultPolicy`、`repo.CompleteAutomation`
+  （被 CompleteAutomationIfAnchor 取代）、`runner.WithTimeout`（注释宣称调度器复用失实，
+  全仓只用 WithTimeoutFor）、`repo.GetChainTemplateBySlug`（注释宣称分派/告警路由数据源
+  失实，生产只走 GetChainTemplate by id）。
+
+### Added
+- `model/status.go` 单一常量源补两组：告警行状态（AlertReceived/AlertCreating/
+  AlertSessionCreated/AlertMerged）、自动化 run 状态（AutomationRunPending/Created/
+  SkippedOverlap/FailedEnqueue）。
+- `repo` 分页钳制单源：`ClampLimitFallback`（回落型：审计事件/自动化历史）与
+  `ClampLimitCap`（钳制型：方案审批列表的 idl 契约口径）+`ClampOffset`；两种口径刻意
+  并存显式命名，不强行合一（契约口径另过评审）。
+- `logWarn`（scheduler）：降级/回落类「已自愈需留痕」场景的告警档日志。
+
+### Changed
+- **审批闸门生命周期收敛**（本轮核心，~60 行双份归一）：plan 提审与链内人工闸门的
+  建步→提审→等决策→detached 收尾四段抽 `runApprovalGate(approvalGateSpec)`；
+  路径差异全部显式入 spec（slug/风险/计划/afterSubmit 附加动作），决策后续（修订重提/
+  执行/链终止）留两侧。plan.go「唯一治理管线」的宣称至此对齐。
+- **流收尾收敛**：faultChain/runPackChain 的「门禁→否决留痕→争议钳制→方案审批→终局
+  组装」四连抽 `concludeFlow(readonly, planBase)`，两侧整备时点差异参数显式化。
+- **HandleTask 372→164 行**：分段提取 `routeInput`（healthcheck 入口/澄清与 term 衔接
+  状态机/路由事件留痕/标准化注入）、`dispatchFlow`（八分支分派）、`needsReviewOutcome`
+  （验证低置信/failed 环节两支判据+持久化）——纯提取，detached ctx 与 Cause 复查时序
+  原样保留。
+- **状态字面量接常量**：alert_svc 8 处（含 tryMerge CAS Where 守卫）、repo 层四文件
+  （审批/环节/会话/自动化，raw SQL 参数化注入）、scheduler 混用点（plan/recovery/dialogue
+  同函数常量字面量并存）——值不变纯替换。
+- **分页钳制三层归一**：ListAuditEvents/ListAutomationRuns/repo 消费单源；service.Runs
+  与 handler 删本地重复防线；ListAutomationRuns 注释与实现不符修正（注释宣称的钳制兑现）。
+- **automation 尾段收敛**：`fireAndSettle` 统一 HandleFire/TriggerNow 的建会话→回填
+  终态段；错误截断统一 textutil.TruncEllipsis（删手写 truncateErr）。
+- **检查器组收集收敛**：`collectAnalyzerGroups` 归一 patrol/healthcheck 双份循环；
+  「任一域未声明→整体回落」vs「未声明域计入 skipped」两种语义留调用方。
+- **handler SearchKnowledge 接 bindReq**：批次二十七 39 处收敛漏网（裸 400 文本响应），
+  统一错误信封，删全文件唯一 consts 消费点。
+
+### 验收
+- go build/vet 全仓净；全量 `go test ./...` 绿。
+- e2e 全量 8933 隔离实例：**PASS=352 FAIL=0**（含审批分离/链闸门/合议/自动化
+  HandleFire+TriggerNow/澄清多轮/巡检 analyzer 回落/healthcheck/fault chain 收尾回归）。
+- 暂缓：runAgentStep KindLLM 分支 80 行 OnEvent 闭包拆 stepEventRecorder（round 计数与
+  pairer 时序敏感，留后续批次配专项测试）；分页两口径合一（牵 idl 契约评审）。
+
 ## [Phase③] - 2026-09-19 · 批次二十六：控制台认知成本收敛（工作台/平台管理分层 + 渐进披露）
 
 背景：用户判定「给用户的认知成本太高」——盘点实证 11 项导航中 5 页为平台作者视角文案、

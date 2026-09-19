@@ -59,14 +59,12 @@ func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, rea
 	if n == nil || a == nil {
 		return
 	}
-	head := "自动化会话需关注"
+	head := "自动化会话失败"
 	switch {
 	case needsReview:
 		head = "自动化会话待人工复核"
 	case status == "timed_out":
 		head = "自动化会话超时"
-	default:
-		head = "自动化会话失败"
 	}
 	md := fmt.Sprintf("**扁鹊 %s**\n> %s（%s）\n> 会话：%s ｜ 终态：%s\n> 原因：%s\n%s",
 		head, a.Title, a.ID, sessionID, status, reason, n.sessionLink(sessionID))
@@ -82,6 +80,27 @@ func (n *Notifier) ChainNotify(chainSlug, text string) bool {
 	md := fmt.Sprintf("**扁鹊诊断链通知**\n> %s\n> %s", chainSlug, text)
 	n.send(md, plain(md))
 	return true
+}
+
+// SessionFinished 手工会话终态报告卡推送（闭环第一公里，2026-09-19）：告警/报障进来 →
+// 诊断 → 结论回推 IM——此前终态只有自动化会话有人订阅，手工会话的结论只躺在控制台。
+// succeeded 也推（与自动化「成功静默」有意不同）；cancelled 由调用侧静默。
+func (n *Notifier) SessionFinished(sessionID, title, entry, status, reason string, needsReview bool) {
+	if n == nil {
+		return
+	}
+	head := "会话诊断完成"
+	switch {
+	case needsReview:
+		head = "会话待人工复核"
+	case status == "failed":
+		head = "会话诊断失败"
+	case status == "timed_out":
+		head = "会话诊断超时"
+	}
+	md := fmt.Sprintf("**扁鹊 %s**\n> %s\n> 入口：%s ｜ 终态：%s\n> 原因：%s\n%s",
+		head, title, entry, status, reason, n.sessionLink(sessionID))
+	n.send(md, plain(md))
 }
 
 func (n *Notifier) sessionLink(sessionID string) string {

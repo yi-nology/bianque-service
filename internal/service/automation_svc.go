@@ -41,6 +41,9 @@ type AutomationSvc struct {
 	maxTotal int
 	// outcomeHook FR-12 终态推送缝（生产=notifier.AutomationOutcome；测试=记录器）。
 	outcomeHook func(a *model.Automation, sessionID, status, reason string, needsReview bool)
+	// manualOutcome 手工会话终态报告卡缝（闭环第一公里，2026-09-19）：反查不到 automation
+	// 的会话此前终态完全静默——值班把问题丢进来，结论只躺在控制台。nil=不推。
+	manualOutcome func(sessionID, title, entry, status, reason string, needsReview bool)
 }
 
 // automationQueue 定时任务后端最小面（=ekit timertask.TimerTask；测试可替身）。
@@ -474,6 +477,11 @@ func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, s
 	s.outcomeHook = fn
 }
 
+// SetManualOutcomeHook 手工会话终态报告卡回调（notifyOutcome 手工分支 + 扫描兜底共用）。
+func (s *AutomationSvc) SetManualOutcomeHook(f func(sessionID, title, entry, status, reason string, needsReview bool)) {
+	s.manualOutcome = f
+}
+
 // NotifySessionOutcome 自动化触发会话的终态出口（实时入口）：failed/timed_out 或
 // needs_review（结果存疑待复核）时经 hook 推送；succeeded/cancelled（用户主动）与
 // 手工会话一律静默。由 main 的 bus 订阅者在 session_finished 时调用（进程内单点，
@@ -503,7 +511,7 @@ func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID stri
 // 完成（含「按设计静默」）即写 outcome_notified_at——标记在 hook 推送之后落库，宁可崩溃
 // 窗口内重推一次（重复 IM），不可标记先行导致漏推（回丢帧老问题）。
 func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status string, needsReview bool, reason string) {
-	if s.outcomeHook == nil || s.db == nil {
+	if (s.outcomeHook == nil && s.manualOutcome == nil) || s.db == nil {
 		return
 	}
 	if status == "" {
@@ -520,7 +528,11 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 	}
 	a, err := repo.GetAutomationForSession(ctx, s.db, sessionID)
 	if err != nil || a == nil {
-		// 手工会话或反查失败：永不推送，标记防扫描兜底重扫。
+		if err == nil && a == nil {
+			// 真手工会话：终态报告卡（cancelled 静默；反查出错不推——自动化会话必有行，
+			// 出错推成手工卡会张冠李戴）。
+			s.notifyManualOutcome(ctx, sessionID, status, needsReview)
+		}
 		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
 		return
 	}
@@ -559,6 +571,36 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 	_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
 }
 
+// notifyManualOutcome 手工会话终态报告卡（闭环第一公里）：succeeded 也推——与自动化
+// 「成功静默」有意不同，值班把问题丢进来要的是结论送回手上；cancelled 不推（自己取消
+// 的自己知道）。needs_review 判据读会话行持久化标记（与自动化侧同源）。
+func (s *AutomationSvc) notifyManualOutcome(ctx context.Context, sessionID, status string, needsReview bool) {
+	if s.manualOutcome == nil || s.db == nil {
+		return
+	}
+	if status == "cancelled" {
+		return
+	}
+	var sess model.Session
+	if err := s.db.WithContext(ctx).Select("title", "entry", "status", "needs_review").
+		Where("session_id = ?", sessionID).First(&sess).Error; err != nil {
+		return // 会话行读不到：不推（有损总线原则，不留半截卡）
+	}
+	if sess.NeedsReview {
+		needsReview = true
+	}
+	reason := ""
+	switch {
+	case needsReview:
+		reason = "处置验证未通过或内容降级，需人工复核" + failedStepSuffix(ctx, s.db, sessionID)
+	case status == "succeeded":
+		reason = "会话正常收敛，诊断结论见报告"
+	default:
+		reason = "会话按失败收敛（deny by default 或引擎异常）"
+	}
+	s.manualOutcome(sessionID, sess.Title, sess.Entry, sess.Status, reason, needsReview)
+}
+
 // failedStepSuffix needs_review 通知的根因后缀：首个失败环节名随通知直达（此前固定话术
 // 不带根因，运维收到还得开控制台查）。
 func failedStepSuffix(ctx context.Context, db *gorm.DB, sessionID string) string {
@@ -578,7 +620,7 @@ func failedStepSuffix(ctx context.Context, db *gorm.DB, sessionID string) string
 // 即静默漏推——此处周期扫描「已终态但未标记通知」的会话补推补建议，幂等由
 // outcome_notified_at 保证。与 SweepDue 对预约丢失的兜底同构。返回本轮处理条数。
 func (s *AutomationSvc) SweepUnnotifiedOutcomes(ctx context.Context, now time.Time) int {
-	if s.outcomeHook == nil || s.db == nil {
+	if (s.outcomeHook == nil && s.manualOutcome == nil) || s.db == nil {
 		return 0
 	}
 	sessions, err := repo.ListSessionsUnnotifiedOutcome(ctx, s.db, now.Add(-24*time.Hour), 100)

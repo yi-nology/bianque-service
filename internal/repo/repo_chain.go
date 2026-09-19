@@ -36,18 +36,6 @@ func GetChainTemplate(ctx context.Context, db *gorm.DB, id string) (*model.Chain
 	return &t, nil
 }
 
-// GetChainTemplateBySlug 按 slug 取（分派/告警路由按 slug 寻址的数据源）。
-func GetChainTemplateBySlug(ctx context.Context, db *gorm.DB, slug string) (*model.ChainTemplate, error) {
-	var t model.ChainTemplate
-	if err := db.WithContext(ctx).Where("slug = ?", slug).First(&t).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, notFoundf("链模板不存在: %s", slug)
-		}
-		return nil, err
-	}
-	return &t, nil
-}
-
 // ListChainTemplates 全量模板（新建在前，同 ListAutomations 次序）。
 func ListChainTemplates(ctx context.Context, db *gorm.DB) ([]model.ChainTemplate, error) {
 	var out []model.ChainTemplate

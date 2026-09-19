@@ -40,7 +40,7 @@ func TestChainTemplateCRUD(t *testing.T) {
 		t.Fatalf("重复 slug 应返回冲突错误, got %v", err)
 	}
 	// 往返
-	got, err := GetChainTemplateBySlug(ctx, db, "workflow/custom/a")
+	got, err := GetChainTemplate(ctx, db, "c1")
 	if err != nil || got.ID != "c1" || !got.Enabled {
 		t.Fatalf("按 slug 取失败: %v %+v", err, got)
 	}

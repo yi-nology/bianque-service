@@ -48,7 +48,6 @@ const (
 
 func Normalize(s string) Mode { return policykit.Normalize(s) }
 func ValidMode(s string) bool { return policykit.ValidMode(s) }
-func DefaultPolicy() *Policy  { return policykit.DefaultPolicy() }
 
 // NewGate 构造审计门（p 为 nil 用内置基座）。
 func NewGate(p *Policy, a Arbiter) *Gate { return policykit.NewGate(p, a) }

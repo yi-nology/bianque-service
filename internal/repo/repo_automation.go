@@ -129,12 +129,6 @@ func CompleteAutomationIfAnchor(ctx context.Context, db *gorm.DB, id string, exp
 	})
 }
 
-// CompleteAutomation 收敛 completed（一次性已触发 / max_runs 达到）：清空 next 锚点。
-func CompleteAutomation(ctx context.Context, db *gorm.DB, id string) error {
-	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
-		Updates(map[string]any{"status": "completed", "next_run_at": nil}).Error
-}
-
 // ListActiveAutomations 启用且未完结的规则（boot re-arm 数据源）。
 func ListActiveAutomations(ctx context.Context, db *gorm.DB) ([]model.Automation, error) {
 	var out []model.Automation

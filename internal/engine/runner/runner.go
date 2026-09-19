@@ -355,11 +355,6 @@ func (t timeoutTool) InvokableRun(ctx context.Context, args string, opts ...tool
 	return t.InvokableTool.InvokableRun(ctx, args, opts...)
 }
 
-// WithTimeout 给工具套默认超时（导出给调度器真执行路径复用——远端命令挂起不冻结调用协程）。
-func WithTimeout(t tool.InvokableTool) tool.InvokableTool {
-	return WithTimeoutFor(defaultToolTimeout, t)
-}
-
 // WithTimeoutFor 给工具套指定超时（≤0 回落默认）。
 func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
 	if d <= 0 {

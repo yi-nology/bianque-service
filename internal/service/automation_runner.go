@@ -202,7 +202,7 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 
 	// 唯一约束裁定 winner：定时任务/扫描兜底/多副本并发只有一方登记成功。
 	// 落败方按已登记行的状态分流（见 takeoverRun）。
-	run := &model.AutomationRun{AutomationID: a.ID, FireTS: t.EndTime, Status: runPending}
+	run := &model.AutomationRun{AutomationID: a.ID, FireTS: t.EndTime, Status: model.AutomationRunPending}
 	created, err := repo.CreateAutomationRun(ctx, s.db, run)
 	if err != nil {
 		return err // 交给 timertask 重试
@@ -218,7 +218,7 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 			//（若 winner 续约成功，锚点已前移，上方锚点校验早就丢弃本拍，不会走到这里）。
 			// 后者若也吞没，锚点永远无人推进：SweepDue 每拍扫到、每拍撞唯一键、每拍吞没，
 			// 规则静默停摆到重启。终态行且锚点未动 → 本方补偿续约。
-			if cur != nil && (cur.Status == "created" || cur.Status == "skipped_overlap") {
+			if cur != nil && (cur.Status == model.AutomationRunCreated || cur.Status == model.AutomationRunSkippedOverlap) {
 				s.warnf("自动化续约补偿：本拍已执行但锚点未推进，补续约: id=%s fire=%d", a.ID, t.EndTime)
 				// 补偿缺账（实弹审计）：winner 崩在 bump 之前时 run_count/last_session_id
 				// 永久缺账，max_runs 有界规则可越界多跑一拍——按 last_session_id 判重补账。
@@ -239,7 +239,7 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 			return err
 		}
 		if live {
-			if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, "skipped_overlap", "", "上一拍会话尚未结束"); err != nil {
+			if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunSkippedOverlap, "", "上一拍会话尚未结束"); err != nil {
 				return err
 			}
 			s.warnf("自动化拍跳过（重叠）: id=%s fire=%d", a.ID, t.EndTime)
@@ -250,11 +250,11 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 
 	sess, err := s.fireSession(ctx, a)
 	if err != nil {
-		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "failed_enqueue", "", truncateErr(err))
+		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", truncateErr(err))
 		metrics.ObserveAutomation("failed")
 		return err // 重试耗尽 → ekit OnFailure → 死信 + notifier
 	}
-	if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, "created", sess.SessionID, ""); err != nil {
+	if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, sess.SessionID, ""); err != nil {
 		return err
 	}
 	if err := repo.BumpAutomationFired(ctx, s.db, a.ID, sess.SessionID, time.Now()); err != nil {
@@ -264,9 +264,6 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 	metrics.ObserveAutomation("created")
 	return s.advanceAfter(ctx, a, fireAt)
 }
-
-// runPending 一拍已登记但会话尚未建成（登记与建会话之间的窗口状态）。
-const runPending = "run_pending"
 
 // runPendingTakeoverAfter run_pending 行的接管时限：超过即认定 winner 已死（crash 残留），
 // 本方接管重试建会话。时限须覆盖 timertask 重试延迟（3×5s）内 winner 正常完成的场景，
@@ -283,9 +280,9 @@ func (s *AutomationSvc) takeoverRun(ctx context.Context, automationID string, fi
 		return nil, false, err // 行消失（理论不可达）：吞没
 	}
 	switch cur.Status {
-	case "failed_enqueue":
+	case model.AutomationRunFailedEnqueue:
 		return cur, true, nil // 上次建会话失败已落账，timertask 重投递 → 重试
-	case runPending:
+	case model.AutomationRunPending:
 		if time.Since(cur.CreatedAt) < runPendingTakeoverAfter {
 			return nil, false, nil // winner 大概率仍在处理：吞没
 		}

@@ -164,7 +164,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 		}
 	}
 	res := &AlertWebhookResult{SessionID: sess.SessionID}
-	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, "session_created", in, res); err != nil {
+	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, model.AlertSessionCreated, in, res); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -211,7 +211,7 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 		return nil, nil
 	}
 	res := &AlertWebhookResult{SessionID: sess.SessionID}
-	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, "session_created", in, res); err != nil {
+	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, model.AlertSessionCreated, in, res); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -226,13 +226,13 @@ func (s *AlertSvc) tryMerge(ctx context.Context, in AlertInput, row *model.Alert
 	var cnt int64
 	if err := s.db.WithContext(ctx).Model(&model.Alert{}).
 		Where("source=? AND severity=? AND host=? AND status=? AND created_at>?",
-			in.Source, in.Severity, host, "session_created", cutoff).
+			in.Source, in.Severity, host, model.AlertSessionCreated, cutoff).
 		Count(&cnt).Error; err != nil || cnt < int64(s.mergeMax) {
 		return nil, err
 	}
 	var last model.Alert
 	if err := s.db.WithContext(ctx).Where("source=? AND severity=? AND host=? AND status=?",
-		in.Source, in.Severity, host, "session_created").
+		in.Source, in.Severity, host, model.AlertSessionCreated).
 		Order("id desc").First(&last).Error; err != nil || last.SessionID == "" {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ func (s *AlertSvc) tryMerge(ctx context.Context, in AlertInput, row *model.Alert
 		return nil, nil // 放行新建
 	}
 	res := &AlertWebhookResult{SessionID: last.SessionID, Merged: true}
-	if err := s.settleAlert(ctx, row.ID, last.SessionID, "", "merged", in, res); err != nil {
+	if err := s.settleAlert(ctx, row.ID, last.SessionID, "", model.AlertMerged, in, res); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -256,7 +256,7 @@ func (s *AlertSvc) claim(ctx context.Context, in AlertInput) (*model.Alert, bool
 		Severity: in.Severity, Host: alertHost(in.Labels),
 		Title:  textutil.TruncEllipsis(logredact.Redact(in.Title), 500),
 		Labels: string(labels), Annotations: string(annotations),
-		Status: "received", CreatedAt: time.Now(),
+		Status: model.AlertReceived, CreatedAt: time.Now(),
 	}
 	if err := s.db.WithContext(ctx).Create(row).Error; err == nil {
 		return row, true, nil
@@ -285,7 +285,7 @@ func (s *AlertSvc) resolveLoser(ctx context.Context, prev *model.Alert) (*model.
 		return prev, false, nil
 	}
 	upd := s.db.WithContext(ctx).Model(&model.Alert{}).
-		Where("id=? AND status=?", prev.ID, "received").Update("status", "creating")
+		Where("id=? AND status=?", prev.ID, model.AlertReceived).Update("status", model.AlertCreating)
 	if upd.Error != nil {
 		return nil, false, upd.Error
 	}
@@ -295,7 +295,7 @@ func (s *AlertSvc) resolveLoser(ctx context.Context, prev *model.Alert) (*model.
 		}
 		return prev, false, nil
 	}
-	prev.Status = "creating"
+	prev.Status = model.AlertCreating
 	return prev, true, nil
 }
 

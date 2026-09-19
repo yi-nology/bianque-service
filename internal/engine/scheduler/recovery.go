@@ -198,7 +198,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, stepApproved)
 	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, "compliance/change-control", stepApproved)
 	s.pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
-		map[string]any{"approval_id": a.ApprovalID, "status": "approved", "by": "recovery"})
+		map[string]any{"approval_id": a.ApprovalID, "status": model.ApprovalApproved, "by": "recovery"})
 
 	var plan protocol.Report
 	if err := json.Unmarshal(a.PlanReport, &plan); err != nil {

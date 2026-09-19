@@ -77,7 +77,7 @@ func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
 // 排队气泡的 dropped 判定（依赖其后存在非 steered 的 cancelled 终局）永不成立，
 // 气泡永久卡「排队中」。svc 层在 created→cancelled 迁移成功后调用。
 func (s *Scheduler) PublishSessionCancelled(sessionID, caseID, reason string) {
-	payload := map[string]any{"status": "cancelled"}
+	payload := map[string]any{"status": model.SessionCancelled}
 	if reason != "" {
 		payload["error"] = reason
 	}

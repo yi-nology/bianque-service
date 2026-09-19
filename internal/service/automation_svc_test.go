@@ -303,7 +303,7 @@ func TestAutomationOverlapSkip(t *testing.T) {
 	runs := f.runs(t, a.ID)
 	found := false
 	for _, r := range runs {
-		if r.Status == "skipped_overlap" {
+		if r.Status == model.AutomationRunSkippedOverlap {
 			found = true
 		}
 	}
@@ -364,7 +364,7 @@ func TestAutomationRunPendingSwallowWithinWindow(t *testing.T) {
 	fireTS := f.sent[len(f.sent)-1].EndTime
 	// 模拟并发 winner 已登记且仍在存活窗口内：落败方必须吞没（防双建会话）
 	if err := f.db.Create(&model.AutomationRun{AutomationID: a.ID, FireTS: fireTS,
-		Status: runPending, CreatedAt: time.Now()}).Error; err != nil {
+		Status: model.AutomationRunPending, CreatedAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.HandleFire(context.Background(), &timertask.Task{

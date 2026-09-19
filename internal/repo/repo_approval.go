@@ -54,7 +54,7 @@ func DecideApproval(ctx context.Context, db *gorm.DB, approvalID, status, decide
 func ExpireApproval(ctx context.Context, db *gorm.DB, approvalID string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.Approval{}).
 		Where("approval_id = ? AND status = ?", approvalID, model.ApprovalPending).
-		Update("status", "expired")
+		Update("status", model.ApprovalExpired)
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -64,7 +64,7 @@ func CancelPendingApproval(ctx context.Context, db *gorm.DB, approvalID, by, not
 	now := time.Now()
 	res := db.WithContext(ctx).Model(&model.Approval{}).
 		Where("approval_id = ? AND status = ?", approvalID, model.ApprovalPending).
-		Updates(map[string]any{"status": "cancelled", "decided_by": by, "decision_note": note, "decided_at": now})
+		Updates(map[string]any{"status": model.ApprovalCancelled, "decided_by": by, "decision_note": note, "decided_at": now})
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -83,7 +83,7 @@ func LatestApprovalForSession(ctx context.Context, db *gorm.DB, sessionID string
 func ExpireDueApprovals(ctx context.Context, db *gorm.DB, now time.Time) ([]string, error) {
 	var due []model.Approval
 	if err := db.WithContext(ctx).
-		Where("status = ? AND expires_at <= ?", "pending", now).
+		Where("status = ? AND expires_at <= ?", model.ApprovalPending, now).
 		Find(&due).Error; err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func ExpireDueApprovals(ctx context.Context, db *gorm.DB, now time.Time) ([]stri
 func ConsumeToken(ctx context.Context, db *gorm.DB, approvalID, tokenHash string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.Approval{}).
 		Where("approval_id = ? AND decide_token_hash = ? AND status = ? AND token_used_at IS NULL",
-			approvalID, tokenHash, "approved").
+			approvalID, tokenHash, model.ApprovalApproved).
 		Update("token_used_at", time.Now())
 	return res.RowsAffected > 0, res.Error
 }

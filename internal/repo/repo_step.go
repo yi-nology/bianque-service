@@ -51,10 +51,10 @@ func TransitionStep(ctx context.Context, db *gorm.DB, id uint64, from, to string
 		}
 	}
 	updates := map[string]any{"status": to}
-	if to == "running" {
+	if to == statemachine.StatusRunning {
 		updates["started_at"] = time.Now()
 	}
-	if to == "succeeded" || to == "failed" || to == "rolled_back" {
+	if to == statemachine.StatusSucceeded || to == statemachine.StatusFailed || to == statemachine.StatusRolledBack {
 		updates["finished_at"] = time.Now()
 	}
 	q := db.WithContext(ctx).Model(&model.CaseStep{}).Where("id = ?", id)
@@ -74,7 +74,7 @@ func SetStepReport(ctx context.Context, db *gorm.DB, id uint64, report json.RawM
 // SetStepError 记录环节失败原因并置 failed。
 func SetStepError(ctx context.Context, db *gorm.DB, id uint64, msg string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("id = ? AND status IN ?", id, []string{"created", "running"}).
-		Updates(map[string]any{"status": "failed", "error": msg, "finished_at": time.Now()})
+		Where("id = ? AND status IN ?", id, []string{statemachine.StatusCreated, statemachine.StatusRunning}).
+		Updates(map[string]any{"status": statemachine.StatusFailed, "error": msg, "finished_at": time.Now()})
 	return res.RowsAffected > 0, res.Error
 }

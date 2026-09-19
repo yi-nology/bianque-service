@@ -93,7 +93,7 @@ func ClearSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID string
 // dialogueHistory 读 user_input 事件流，历史上下文仍进下一轮。
 func SetSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ? AND status = ?", sessionID, "running").
+		Where("session_id = ? AND status = ?", sessionID, model.SessionRunning).
 		Update("pending_input", text)
 	return res.RowsAffected > 0, res.Error
 }
@@ -139,7 +139,7 @@ func ListSessionsByStatus(ctx context.Context, db *gorm.DB, status string, limit
 func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
 	var out []model.Session
 	err := db.WithContext(ctx).
-		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", "running", owner).
+		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", model.SessionRunning, owner).
 		Order("id ASC").Limit(limit).Find(&out).Error
 	return out, err
 }
@@ -154,7 +154,7 @@ func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit i
 func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]model.Session, error) {
 	var out []model.Session
 	err := db.WithContext(ctx).
-		Where("status = ?", "running").
+		Where("status = ?", model.SessionRunning).
 		Order("(SELECT MAX(e.id) FROM bq_event e WHERE e.session_id = bq_session.session_id) ASC").
 		Limit(limit).Find(&out).Error
 	return out, err
@@ -167,14 +167,14 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
 	var candidates []model.Session
 	if err := db.WithContext(ctx).
-		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", "created", owner).
+		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", model.SessionCreated, owner).
 		Order("id ASC").Limit(limit).Find(&candidates).Error; err != nil {
 		return nil, err
 	}
 	var claimed []model.Session
 	for _, s := range candidates {
 		res := db.WithContext(ctx).Model(&model.Session{}).
-			Where("id = ? AND status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", s.ID, "created", owner).
+			Where("id = ? AND status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", s.ID, model.SessionCreated, owner).
 			Update("owner", owner)
 		if res.Error == nil && res.RowsAffected > 0 {
 			s.Owner = owner

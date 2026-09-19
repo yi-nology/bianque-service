@@ -438,7 +438,7 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id, operator string) (*m
 		return nil, err
 	}
 	manual := -time.Now().Unix()
-	run := &model.AutomationRun{AutomationID: a.ID, FireTS: manual, Status: "created"}
+	run := &model.AutomationRun{AutomationID: a.ID, FireTS: manual, Status: model.AutomationRunCreated}
 	created, err := repo.CreateAutomationRun(ctx, s.db, run)
 	if err != nil {
 		return nil, err
@@ -448,10 +448,10 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id, operator string) (*m
 	}
 	sess, err := s.fireSession(ctx, a)
 	if err != nil {
-		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "failed_enqueue", "", textutil.TruncEllipsis(err.Error(), 500))
+		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", textutil.TruncEllipsis(err.Error(), 500))
 		return nil, err
 	}
-	_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, "created", sess.SessionID, "")
+	_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, sess.SessionID, "")
 	_ = repo.TouchAutomationLastRun(ctx, s.db, a.ID, sess.SessionID)
 	s.emitAudit(ctx, eventbus.EventAutomationTriggered, a, map[string]any{"operator": operator, "manual": true, "session_id": sess.SessionID})
 	metrics.ObserveAutomation("created")

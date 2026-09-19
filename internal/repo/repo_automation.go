@@ -185,8 +185,8 @@ func HasLiveRunForAutomation(ctx context.Context, db *gorm.DB, automationID stri
 	err := db.WithContext(ctx).Raw(`
 SELECT COUNT(*) FROM bq_automation_run r
 JOIN bq_session s ON s.session_id = r.session_id
-WHERE r.automation_id = ? AND r.status = 'created'
-  AND s.status IN ('created','running','waiting_approval')`, automationID).Scan(&n).Error
+WHERE r.automation_id = ? AND r.status = ?
+  AND s.status IN (?, ?, ?)`, automationID, model.AutomationRunCreated, model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval).Scan(&n).Error
 	return n > 0, err
 }
 

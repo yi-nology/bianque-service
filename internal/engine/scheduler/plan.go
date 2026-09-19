@@ -128,7 +128,7 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 		"risk_level": llmRisk, "request_type": plan.RequestType,
 	})
 	if dec.Verdict == policy.VerdictAuto {
-		if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, "approved", dec.Reason); derr != nil || !ok {
+		if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
 			s.logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
 		}
 	}
@@ -169,12 +169,12 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 		if mode == policy.ModePlan {
 			// 计划模式：方案获批但不执行（spec §6）——token 已签不消费（一次性 HMAC
 			// 无副作用，随审批单 approved 终态存在），会话照常收尾，报告标注未执行。
-			return "approved", note, s.finalizePlanOnly(plan), nil
+			return model.ApprovalApproved, note, s.finalizePlanOnly(plan), nil
 		}
 		final, err := s.executeAndVerify(ctx, sess, planStep.ID, approvalID, plan, execToken)
-		return "approved", note, final, err
+		return model.ApprovalApproved, note, final, err
 	case model.ApprovalRejected:
-		return "rejected", note, nil, nil
+		return model.ApprovalRejected, note, nil, nil
 	case model.ApprovalCancelled: // 用户取消：会话已由取消 API 置 cancelled 终态
 		return "", "", nil, fmt.Errorf("审批单已被用户取消，会话终止")
 	default: // expired：超时 deny by default

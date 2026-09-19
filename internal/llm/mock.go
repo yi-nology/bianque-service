@@ -233,7 +233,7 @@ func WithViolationReply() *MockChatModel {
 // WithProseReply 返回恒定散文回复的 mock（降级路径测试用）。
 func WithProseReply() *MockChatModel {
 	return &MockChatModel{Reply: func(string) string {
-		return "结论是系统正常。以上。" + strings.Repeat(" ", 0)
+		return "结论是系统正常。以上。"
 	}}
 }
 

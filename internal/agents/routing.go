@@ -196,6 +196,7 @@ func (t *RoutingTable) SymptomsHit(slug, lowerInput string) bool {
 }
 
 // LoadRoutingTable 解析并按校验矩阵全量校验路由表；任何一项不过即返回错误（启动失败）。
+// 仅供测试装配（agents_test 校验矩阵用例）；生产装配走 LoadExperts → ValidateAndBuild。
 // 校验矩阵（规范 §8 + bianque 补充）：
 //  1. 悬空目标：路由/消歧 target 必须已在 defs 注册
 //  2. 调度可达：target 必须在调度主节点（layer=primary）dispatch_allow 内（登记后须开权限）

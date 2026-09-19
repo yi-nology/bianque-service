@@ -81,9 +81,7 @@ func ParseReport(raw string) (*Report, error) {
 
 // markRepaired 修复通道产物降级：置信钳 low（下游 verify/needs_review 语义承接）。
 func markRepaired(r *Report) *Report {
-	if r.Confidence != ConfidenceLow {
-		r.Confidence = ConfidenceLow
-	}
+	r.Confidence = ConfidenceLow
 	return r
 }
 
@@ -455,6 +453,3 @@ func flattenList(v any) (string, bool) {
 	}
 	return strings.Join(parts, "；"), true
 }
-
-// Validate schema 白名单校验。
-// 返回 warn 列表（snippet 超长/缺数据点/executed_steps 符号标记——放行，仅留痕）；

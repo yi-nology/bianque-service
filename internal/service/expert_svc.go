@@ -461,11 +461,7 @@ func (s *ExpertSvc) SetExpertSkills(ctx context.Context, slug string, skillNames
 		}
 		row.SkillsOverride = raw
 	}
-	if row.UpdatedAt.IsZero() {
-		row.UpdatedAt = time.Now()
-	} else {
-		row.UpdatedAt = time.Now()
-	}
+	row.UpdatedAt = time.Now()
 	row.UpdatedBy = operator
 	if err := repo.UpsertExpertToggle(ctx, s.db, row); err != nil {
 		return fmt.Errorf("写技能覆盖失败: %w", err)
@@ -482,13 +478,4 @@ func (s *ExpertSvc) SetExpertSkills(ctx context.Context, slug string, skillNames
 // emit 系统级审计事件（无会话归属）：委托 publishEvent 唯一出口（批次二十七收敛）。
 func (s *ExpertSvc) emit(typ, level string, payload map[string]any) {
 	publishEvent(s.db, s.bus, "", "", nil, typ, level, payload, nil)
-}
-
-// ToggleDigest 行展示摘要（日志/调试用）。
-func (r ExpertRow) ToggleDigest() string {
-	state := "enabled"
-	if !r.Enabled {
-		state = "disabled"
-	}
-	return strings.Join([]string{r.Slug, r.Pack, state}, "/")
 }

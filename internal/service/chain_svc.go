@@ -252,10 +252,30 @@ func (s *ChainSvc) ChainTopDefs(ctx context.Context) []*agents.AgentDef {
 	return out
 }
 
+// ChainRouteEntries 启用模板中声明了 route_priority 的 → 路由条目（路由词表并入数据源，
+// spec §13.1；无 priority 的模板不参与路由，三入口直连语义不变）。
+func (s *ChainSvc) ChainRouteEntries(ctx context.Context) []*agents.RouteEntry {
+	defs := s.EnabledChainDefs(ctx)
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]*agents.RouteEntry, 0, len(defs))
+	for _, def := range defs {
+		if def.RoutePriority == "" {
+			continue
+		}
+		out = append(out, agents.CustomChainRouteEntry(def))
+	}
+	return out
+}
+
 // ValidateSpec 模板 spec 全量校验：slug 规则 → YAML 解析 → DSL 规则 → 步骤专家注册 →
-// 包链 slug 冲突。返回解析后的 def 与问题清单（空=合法）。
+// 路由字段 → 包链 slug 冲突。返回解析后的 def 与问题清单（空=合法）。
 // tool 节点的「工具在 MCP 面内」一期不保存期校验（工具清单是运行时动态拉取面），
 // 由引擎 tool 节点失败降级留痕兜底（spec §3 规则 5 的落地偏差，已在交付记录注明）。
+// 路由词表并入（spec §13.1）：声明 route_priority 即可选路由——P0 永拒（红线是专家域）、
+// 有 priority 必有非空 keywords（词表/LLM 菜单双面可发现）；与全局词表的冲突不在保存期
+// 查（表在引擎侧），启用期 WithExtraEntries 暴露 400。无 priority 不入表（三入口直连不变）。
 func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef, []string) {
 	def, err := ParseChainSpec(slug, specYAML)
 	if err != nil {
@@ -268,6 +288,16 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 				probs = append(probs, "步骤专家未注册（包未加载或已下线）: "+st.Agent)
 			}
 		})
+	}
+	if def.RoutePriority != "" {
+		if def.RoutePriority == "P0" {
+			probs = append(probs, "route_priority 禁用 P0（红线是专家域，链入口从 P1 起）")
+		} else if !agents.ValidRoutePriority(def.RoutePriority) {
+			probs = append(probs, fmt.Sprintf("route_priority 非法: %q（P1-P6 或留空=不入路由表）", def.RoutePriority))
+		}
+		if len(def.RouteKeywords) == 0 {
+			probs = append(probs, "声明 route_priority 必须有非空 route_keywords（否则词表与 LLM 菜单均不可发现）")
+		}
 	}
 	if s.packChains != nil {
 		if pack := s.packChains(); pack != nil && pack[def.Slug] != nil {

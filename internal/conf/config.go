@@ -4,8 +4,10 @@ package conf
 import (
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/nacos"
@@ -184,6 +186,10 @@ type Config struct {
 		// MergeWindow 风暴合并窗口：窗口内同源告警超过 MergeMax 条 → 注入最新告警会话而非新建。
 		MergeWindow Duration `yaml:"merge_window"` // 缺省 5m
 		MergeMax    int      `yaml:"merge_max"`    // 缺省 10
+		// ChainRoutes 告警→诊断链路由规则（spec 2026-09-18-chain-v2-workflow §13.2）：
+		// 有序表，首条命中生效；severity/source 空=任意档/任意源，labels 全部键值命中才算。
+		// 规则指向的链不存在/停用 → 落回 severity 缺省映射，绝不吞告警。重启生效。
+		ChainRoutes []AlertChainRoute `yaml:"chain_routes"`
 	} `yaml:"alert"`
 
 	// Notify 审批 IM 推送（WP-N1）：url 空 = 不推送。channel 对应群机器人契约
@@ -232,7 +238,14 @@ type NotifyConfig struct {
 	URL     string `yaml:"url"`
 	Channel string `yaml:"channel"`
 	BaseURL string `yaml:"base_url"` // 控制台外网前缀，决策回链（<base_url>/console#approval=<id>）
+	// SessionReports 手工会话终态报告卡推送（闭环第一公里：告警/报障进来 → 诊断 →
+	// 结论回推 IM）。三态 nil=缺省开；仅 URL 非空时实际发送。自动化会话仍走
+	// AutomationOutcome（成功静默）不重复推；用户主动取消的会话不推（自己取消的自己知道）。
+	SessionReports *bool `yaml:"session_reports"`
 }
+
+// SessionReportsOn 手工会话终态推送开关（nil=缺省开）。
+func (n NotifyConfig) SessionReportsOn() bool { return n.SessionReports == nil || *n.SessionReports }
 
 // OTelConfig OpenTelemetry 被动观测面（spec 2026-09-15-tool-identity-otel-guard-design P3）。
 type OTelConfig struct {
@@ -255,6 +268,15 @@ type VerdictJudgeConfig struct {
 
 // JudgeOn 合议层总开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不再强写）。
 func (v VerdictJudgeConfig) JudgeOn() bool { return v.Enabled == nil || *v.Enabled }
+
+// AlertChainRoute 告警→诊断链路由规则（spec 2026-09-18-chain-v2-workflow §13.2）：
+// severity/source 空=任意档/任意源；labels 全部键值命中才算命中；首条命中的规则生效。
+type AlertChainRoute struct {
+	Severity string            `yaml:"severity"`
+	Source   string            `yaml:"source"`
+	Labels   map[string]string `yaml:"labels"`
+	Chain    string            `yaml:"chain"` // 诊断链 slug（不存在/停用 → 落回 severity 缺省映射）
+}
 
 // GuardOn 身份守卫开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不强写）。
 func (c Config) GuardOn() bool { return c.IdentityGuard.Enable == nil || *c.IdentityGuard.Enable }
@@ -306,11 +328,68 @@ func LoadFrom(env string) (*Config, error) {
 		return nil, fmt.Errorf("解析配置 %s 失败: %w", path, err)
 	}
 	applyEnvOverrides(cfg)
+	expandMCPRefs(cfg)
 	applyDefaults(cfg)
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// expandMCPRefs MCP 装配引用展开（config 可移植化）：mcp.servers 的 command argv 与
+// env 的 VALUE 支持 $VAR / ${VAR} 环境引用——机器特定路径（如工具面二进制位置）不再
+// 入库，BQ_TOOLS_BIN 一处声明、etc 里只写引用。展开发生在 env 覆盖之后（BQ_* 注入
+// 先落地再解析引用）；仅处理 enabled 的 server（站点可选集成的 disabled 项保留原样，
+// 不产生未设变量的告警噪音）。展开为空且原值含 "$" 的 argv 元素 → 该 server 整体
+// 剔除并告警（不阻断启动：本机未装工具面时演示仍可起，缺失在 /health 与首次诊断显形）；
+// env 条目展开为空 → 剔除该条目（子进程用自身缺省）。纯名 env 条目（白名单透传）不展开。
+func expandMCPRefs(c *Config) {
+	for name, sc := range c.MCP.Servers {
+		if !sc.IsEnabled() {
+			continue
+		}
+		changed := false
+		if len(sc.Command) > 0 {
+			cmd := make([]string, 0, len(sc.Command))
+			drop := false
+			for _, a := range sc.Command {
+				ex := os.ExpandEnv(a)
+				if ex == "" && strings.Contains(a, "$") {
+					log.Printf("[WARN] MCP server %s: command %q 环境变量展开为空（env 未设置？），该 server 已剔除", name, a)
+					drop = true
+					break
+				}
+				cmd = append(cmd, ex)
+			}
+			if drop {
+				delete(c.MCP.Servers, name)
+				continue
+			}
+			sc.Command = cmd
+			changed = true
+		}
+		if len(sc.Env) > 0 {
+			env := make([]string, 0, len(sc.Env))
+			for _, e := range sc.Env {
+				k, v, hasEq := strings.Cut(e, "=")
+				if !hasEq {
+					env = append(env, e)
+					continue
+				}
+				ex := os.ExpandEnv(v)
+				if ex == "" && strings.Contains(v, "$") {
+					log.Printf("[WARN] MCP server %s: env %s 展开为空，条目剔除", name, k)
+					continue
+				}
+				env = append(env, k+"="+ex)
+			}
+			sc.Env = env
+			changed = true
+		}
+		if changed {
+			c.MCP.Servers[name] = sc
+		}
+	}
 }
 
 // applyEnvOverrides 敏感项环境变量覆盖（优先级高于 yaml）：etc/*.yaml 里的密钥值只作为

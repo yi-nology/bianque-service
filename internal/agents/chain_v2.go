@@ -151,6 +151,20 @@ func ChainTopDef(def *ChainDef) *AgentDef {
 	return top
 }
 
+// CustomChainRouteEntry 自定义链的路由条目（spec §13.1 路由词表并入）：与 packs.go
+// 「链→条目」同源字段（pack=custom，启用期与全局词表做同层冲突/跨层警告纪律）。
+func CustomChainRouteEntry(ch *ChainDef) *RouteEntry {
+	return &RouteEntry{
+		Slug:          ch.Slug,
+		RoutePriority: ch.RoutePriority,
+		RouteGroup:    ch.RouteGroup,
+		RouteKeywords: ch.RouteKeywords,
+		Symptoms:      ch.Symptoms,
+		RouteDesc:     ch.RouteDesc,
+		pack:          "custom",
+	}
+}
+
 func orChainName(name, slug string) string {
 	if name == "" {
 		return slug

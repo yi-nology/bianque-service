@@ -1609,6 +1609,10 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$
 CH_SPEC='slug: workflow/custom/e2e-chain
 name: E2E 分诊链
 description: e2e 沙盘链
+route_priority: P6
+route_group: system
+route_keywords: [e2e分诊]
+route_desc: E2E 分诊诊断链（专用词零碰撞）
 steps:
   - agent: specialists/memory-analysis
     instruction: "内存分析 {{input}}"
@@ -1656,6 +1660,14 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session
   && pass "CH-4 判定命中 then（mock action=none）" || fail "CH-4 应命中 then 分支"
 [ "$(events "$CH_SID" "type='notify_skipped'")" -ge 1 ] && pass "CH-4 notify_skipped 事件留痕" || fail "CH-4 无 notify_skipped"
 
+say "CH-4b 路由词表并入：自然语言命中链入口（spec §13.1）"
+CH_RSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"query","input":"帮我做一次e2e分诊","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$CH_RSID" ] && pass "CH-4b 路由会话创建" || fail "CH-4b 会话创建失败"
+[ "$(wait_session "$CH_RSID" 90)" = "succeeded" ] && pass "CH-4b 路由链会话 succeeded" || fail "CH-4b 会话未收敛"
+[ "$(events "$CH_RSID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/custom/e2e-chain'")" -ge 1 ] \
+  && pass "CH-4b 意图路由命中链入口" || fail "CH-4b 未路由到链: $(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_RSID' AND type='intent_routed' LIMIT 1")"
+steps_of "$CH_RSID" | grep -q "specialists/memory-analysis" && pass "CH-4b 链节点实际执行" || fail "CH-4b 链未执行"
+
 say "CH-5 automation entry=chain 到点触发（定时入口）"
 CH_AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
   -d '{"title":"e2e 链定时","trigger_type":"cron","cron_expr":"@every 3600s","entry":"chain","input":"e2e 定时链输入","expert_slug":"workflow/custom/e2e-chain"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
@@ -1684,7 +1696,7 @@ echo "$CH_D1" | grep -q '"code":409' && pass "CH-7 绑定中删除 409" || fail 
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d "{\"automation_id\":\"$CH_AID\"}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}" | grep -q '"code":0' \
   && pass "CH-7 解绑后删除成功" || fail "CH-7 解绑后删除失败"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID')"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID')"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

@@ -19,6 +19,7 @@ import (
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -58,6 +59,7 @@ type AlertSvc struct {
 	token       string
 	mergeWindow time.Duration
 	mergeMax    int
+	chainRoutes []conf.AlertChainRoute // 告警→链路由规则表（spec §13.2；conf 装配期注入）
 }
 
 // NewAlertSvc 构造；token 空=端点 403（不裸奔）。
@@ -138,21 +140,20 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// 链直指路由（spec 2026-09-18-chain-v2-workflow §8）：labels["chain"] 命中启用中的
 	// 自定义链 → entry=chain + 绑定链 slug（Create 校验链在视图，未启用/不存在走回落）。
 	// 未命中/绑定校验失败 → 现状 severity 映射分毫不动，绝不因路由失败吞告警。
-	slug := "platform/monitoring"
-	if chainSlug := strings.TrimSpace(in.Labels["chain"]); chainSlug != "" {
-		if err := s.sessions.ValidateExpertSlug(chainSlug); err == nil {
-			sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), chainSlug, "", "alerts:webhook")
-			if err == nil {
-				res := &AlertWebhookResult{SessionID: sess.SessionID}
-				if err := s.backfill(ctx, row.ID, sess.SessionID, "session_created"); err != nil {
-					return res, err
-				}
-				s.emit(sess.SessionID, sess.CaseID, in, res)
-				return res, nil
-			}
-		}
-		// 回落继续走默认 severity 映射
+	// 链路由（spec 2026-09-18-chain-v2-workflow §8/§13.2）：labels["chain"] 直指（显式
+	// 最高）→ conf 规则表首条命中 → severity 缺省映射。规则指向的链不存在/停用/建失败
+	// → 逐层回落，绝不因路由失败吞告警。
+	chainSlug := strings.TrimSpace(in.Labels["chain"])
+	if chainSlug == "" {
+		chainSlug = s.matchChainRoute(in)
 	}
+	if chainSlug != "" {
+		res, berr := s.tryChainSession(ctx, in, row, chainSlug)
+		if res != nil {
+			return res, berr
+		}
+	}
+	slug := "platform/monitoring"
 	// enrich 语义（A5 决策点 3）：告警会话绑定 platform/monitoring（粘性直派），先给
 	// 当前指标/告警数值佐证；用户追问（「帮我看看为什么」）经多轮注入自然转诊断链。
 	// 专家未注册（包未加载）时 Create 校验会拒绝——此时回退自动路由，不吞告警。
@@ -162,6 +163,54 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 		if err != nil {
 			return nil, err
 		}
+	}
+	res := &AlertWebhookResult{SessionID: sess.SessionID}
+	if err := s.backfill(ctx, row.ID, sess.SessionID, "session_created"); err != nil {
+		return res, err
+	}
+	s.emit(sess.SessionID, sess.CaseID, in, res)
+	return res, nil
+}
+
+// SetChainRoutes 注入告警→链路由规则表（conf 装配期注入，重启生效；spec §13.2）。
+func (s *AlertSvc) SetChainRoutes(routes []conf.AlertChainRoute) { s.chainRoutes = routes }
+
+// matchChainRoute conf 规则表首条命中（severity/source 空=任意档/任意源；labels 全部
+// 键值命中才算）；无命中返回空串。
+func (s *AlertSvc) matchChainRoute(in AlertInput) string {
+	for _, r := range s.chainRoutes {
+		if r.Chain == "" {
+			continue
+		}
+		if r.Severity != "" && r.Severity != in.Severity {
+			continue
+		}
+		if r.Source != "" && r.Source != in.Source {
+			continue
+		}
+		ok := true
+		for k, v := range r.Labels {
+			if in.Labels[k] != v {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return r.Chain
+		}
+	}
+	return ""
+}
+
+// tryChainSession 尝试建链会话（entry=chain，治理链零旁路）：链不在视图（未启用/不存在）
+// 或创建失败 → 返回 (nil, nil) 落回默认映射；成功走 backfill+emit 同主路径。
+func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug string) (*AlertWebhookResult, error) {
+	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
+		return nil, nil
+	}
+	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), chainSlug, "", "alerts:webhook")
+	if err != nil {
+		return nil, nil
 	}
 	res := &AlertWebhookResult{SessionID: sess.SessionID}
 	if err := s.backfill(ctx, row.ID, sess.SessionID, "session_created"); err != nil {

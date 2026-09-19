@@ -358,6 +358,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		return merged
 	}
+	// 路由词表并入（spec 2026-09-18-chain-v2-workflow §13.1）：声明 route_priority 的启用
+	// 链可选路由；与全局词表同优先级冲突 fail-open 回包链词表（与 Guard 合并同韧性口径）。
+	mergeTable := func(base *agents.RoutingTable) *agents.RoutingTable {
+		merged, warns, err := base.WithExtraEntries(chainsSvc.ChainRouteEntries(rootCtx))
+		if err != nil {
+			log.Warnf("自定义链路由条目并入失败（与既有词表冲突？），以包链词表运行: %v", err)
+			return base
+		}
+		for _, w := range warns {
+			log.Warnf("自定义链路由词表警告: %s", w)
+		}
+		return merged
+	}
 
 	// ── 引擎装配 ──
 	grd := dispatch.NewGuard(mergeReg(reg), cfg.Scheduler.MaxDepth)
@@ -494,7 +507,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
 		WithGuardEnabled(cfg.GuardOn())                                                               // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）
 
-	intent, err := scheduler.NewIntentRouter(intentModel(models), reg.Routing())
+	intent, err := scheduler.NewIntentRouter(intentModel(models), mergeTable(reg.Routing()))
 	if err != nil {
 		return fmt.Errorf("意图路由装配失败: %w", err)
 	}
@@ -594,7 +607,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
 			WithGuardEnabled(cfg.GuardOn()).                                                              // 身份守卫：reload 重建不丢开关
 			WithAudit(policyGate, auditEmit)
-		nintent, err := scheduler.NewIntentRouter(intentModel(models), next.Table)
+		nintent, err := scheduler.NewIntentRouter(intentModel(models), mergeTable(next.Table))
 		if err != nil {
 			return err
 		}
@@ -671,6 +684,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	autoNotifier := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, autoNotifier)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
+	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes) // 告警→链 conf 路由表（spec §13.2；重启生效）
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)

@@ -428,3 +428,77 @@ func PriorityRank(p string) (int, bool) {
 	rank, ok := priorityRank[p]
 	return rank, ok
 }
+
+// ValidRoutePriority 优先级合法性（P0-P6 都合法；P0 的禁用语义在调用方——链入口红线）。
+func ValidRoutePriority(p string) bool {
+	_, ok := priorityRank[p]
+	return ok
+}
+
+// WithExtraEntries 克隆路由表并追加条目（诊断链模板路由词表并入，spec
+// 2026-09-18-chain-v2-workflow §13.1）。纪律与包装载同法（packs.go kwOwner 先例）：
+// slug 冲突 / LLM 路由名尾段冲突 / 关键词同优先级冲突 = 错误（真歧义，拒绝入表）；
+// 跨优先级冲突 = 警告（高优先级胜出，运行期仲裁 + 分歧指标兜底）；P6 关键词同受
+// 裸泛词复合化纪律。追加条目之间互相也查（顺序处理，后者见前者）。合并后按 P0→P6
+// 稳定重排（同优先级保持「既有在前、追加在后」的登记序）。
+func (t *RoutingTable) WithExtraEntries(extra []*RouteEntry) (*RoutingTable, []string, error) {
+	if len(extra) == 0 {
+		return t, nil, nil
+	}
+	var warns []string
+	working := slices.Clone(t.entries)
+	seen := map[string]bool{}
+	for _, e := range extra {
+		if e.Slug == "" || e.RoutePriority == "" {
+			return nil, nil, fmt.Errorf("追加路由条目缺 slug/route_priority: %s", e.Slug)
+		}
+		if !ValidRoutePriority(e.RoutePriority) {
+			return nil, nil, fmt.Errorf("追加条目 %s 优先级非法: %q", e.Slug, e.RoutePriority)
+		}
+		if _, dup := t.bySlug[e.Slug]; dup || seen[e.Slug] {
+			return nil, nil, fmt.Errorf("路由条目 slug 冲突: %s", e.Slug)
+		}
+		seen[e.Slug] = true
+		for _, kw := range append(slices.Clone(e.RouteKeywords), e.Symptoms...) {
+			if e.RoutePriority == "P6" && slices.Contains(bareWords, strings.ToLower(kw)) {
+				return nil, nil, fmt.Errorf("追加条目 %s 的 P6 关键词 %q 是裸泛词（须复合限定）", e.Slug, kw)
+			}
+			for _, ex := range working {
+				if !kwInEntry(ex, kw) {
+					continue
+				}
+				if ex.RoutePriority == e.RoutePriority {
+					return nil, nil, fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，拒绝入表）", kw, ex.Slug, e.Slug, e.RoutePriority)
+				}
+				warns = append(warns, fmt.Sprintf("关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, ex.Slug, ex.RoutePriority, e.Slug, e.RoutePriority))
+			}
+		}
+		working = append(working, e)
+	}
+	out := &RoutingTable{
+		Disambiguation: t.Disambiguation,
+		Agents:         append(slices.Clone(t.Agents), extra...),
+		HardRules:      t.HardRules,
+		TermMap:        t.TermMap,
+	}
+	out.entries = working
+	slices.SortStableFunc(out.entries, func(a, b *RouteEntry) int {
+		return priorityRank[a.RoutePriority] - priorityRank[b.RoutePriority]
+	})
+	out.bySlug = make(map[string]*RouteEntry, len(out.entries))
+	tails := map[string]string{}
+	for _, e := range out.entries {
+		out.bySlug[e.Slug] = e
+		tail := RouteTail(e.Slug)
+		if prev, hit := tails[tail]; hit {
+			return nil, nil, fmt.Errorf("LLM 路由名冲突 %q（%s / %s）", tail, prev, e.Slug)
+		}
+		tails[tail] = e.Slug
+	}
+	return out, warns, nil
+}
+
+// kwInEntry 条目是否声明了该关键词/症状词。
+func kwInEntry(e *RouteEntry, kw string) bool {
+	return slices.Contains(e.RouteKeywords, kw) || slices.Contains(e.Symptoms, kw)
+}

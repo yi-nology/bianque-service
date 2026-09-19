@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sort"
+	"strings"
 	"sync"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -237,7 +237,7 @@ func finalizeWithPlan(judgeRep, plan, base *protocol.Report, recSource string) *
 }
 
 // concludeFlow 流收尾共用骨架（faultChain/runPackChain，批次二十九收敛）：不进方案
-//（!wantPlan && !hasExec）→ 否决留痕（与门禁同源判定，机制详见 annotateJudgeVeto）
+// （!wantPlan && !hasExec）→ 否决留痕（与门禁同源判定，机制详见 annotateJudgeVeto）
 // + dispute 置信度钳制后返回只读报告；否则 planAndApprove 后 finalizeWithPlan 终局组装。
 // readonly：只读分支的存活报告，由调用方整备——两侧时点刻意不同：faultChain 在此
 // 才 mergeJudge、runPackChain 分支前已 merge 并做链终止修饰（环节收尾须用合并形态）。

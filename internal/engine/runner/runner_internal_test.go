@@ -5,13 +5,18 @@ package runner
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -134,5 +139,85 @@ func (f fakeSlowTool) InvokableRun(ctx context.Context, args string, _ ...tool.O
 		return "", ctx.Err()
 	case <-time.After(f.delay):
 		return "ok", nil
+	}
+}
+
+// retryQuery 必须携带完整原 query：agentrun.RunWithEventsAndRetry 的 retryQuery 是
+// **替换**语义而非追加——丢 q 会让重试轮只剩提示语（金标准 r1 实锤：合议 3/7 丢输入、
+// 员工直派丢工单同根因）。本测试钉住该契约，防再次回归为「纯文案」。
+func TestRetryQueryCarriesOriginalQuery(t *testing.T) {
+	q := "【结论合议】以下是专家报告 JSON 数组：[{...}]（工单：内存占用 95%）"
+	got := retryQuery(q)
+	if !strings.HasPrefix(got, q) {
+		t.Fatalf("重试 query 必须以完整原 query 开头（agentrun 重试为替换语义），got 前 80 字符: %.80s", got)
+	}
+	if !strings.Contains(got, "统一报告 schema") {
+		t.Fatal("重试 query 缺重试提示语")
+	}
+}
+
+// flakyOnceModel 首次 Generate 返回错误、其后透传的模型桩：驱动 agentrun 内部重试路径，
+// 捕获每一轮实际送入模型的末条 user 消息。⚠ 必须同时实现 Generate 与 Stream（agentkit
+// 已知坑：桩缺 Stream 会让内部路径失真）。
+type flakyOnceModel struct {
+	calls   atomic.Int32
+	lastIn  []string // 每轮最后一条 user 消息内容
+	inner   model.BaseChatModel
+	failGen bool // 首次 Generate 失败
+	failStr bool // 首次 Stream 失败
+}
+
+func (f *flakyOnceModel) record(input []*schema.Message) string {
+	last := ""
+	for _, m := range input {
+		if m.Role == schema.User {
+			last = m.Content
+		}
+	}
+	f.lastIn = append(f.lastIn, last)
+	return last
+}
+
+func (f *flakyOnceModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	f.record(input)
+	if f.calls.Add(1) == 1 && f.failGen {
+		return nil, fmt.Errorf("模拟首轮 LLM 故障")
+	}
+	return f.inner.Generate(ctx, input, opts...)
+}
+
+func (f *flakyOnceModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	f.record(input)
+	if f.calls.Add(1) == 1 && f.failStr {
+		return nil, fmt.Errorf("模拟首轮 LLM 故障")
+	}
+	return f.inner.Stream(ctx, input, opts...)
+}
+
+// TestRetryRoundCarriesOriginalQuery 端到端钉住重试链路：首轮运行失败 → agentrun
+// 以 retryQuery **替换**原 query 重跑——修复前 retryQuery 丢 q，重试轮只剩提示语
+// （金标准 r1 实锤：合议 3/7 丢输入）。断言第二轮模型输入含完整原任务材料。
+func TestRetryRoundCarriesOriginalQuery(t *testing.T) {
+	orig := "【结论合议】专家报告 JSON 数组：[{\"agent\":\"memory\",\"conclusion\":\"异常\"}]（工单：内存占用 95%）"
+	fm := &flakyOnceModel{inner: llm.NewMockChatModel(), failGen: true}
+	out, err := agentrun.RunWithEventsAndRetry(context.Background(), agentrun.Config{
+		Name: "t-verdict", Instruction: "你是测试 agent，直接输出 {\"agent_name\":\"t\"}",
+		Model: fm,
+	}, orig, retryQuery(orig), nil)
+	if err != nil {
+		t.Fatalf("重试后应成功: %v", err)
+	}
+	if out == "" {
+		t.Fatal("重试轮应产出输出")
+	}
+	if len(fm.lastIn) < 2 {
+		t.Fatalf("应有两轮模型调用，实际 %d", len(fm.lastIn))
+	}
+	retryIn := fm.lastIn[len(fm.lastIn)-1]
+	if !strings.Contains(retryIn, "内存占用 95%") || !strings.Contains(retryIn, "【结论合议】") {
+		t.Fatalf("重试轮输入丢失原任务材料（修复回归！）: %.120s", retryIn)
+	}
+	if !strings.Contains(retryIn, "统一报告 schema") {
+		t.Fatalf("重试轮输入缺重试提示语: %.120s", retryIn)
 	}
 }

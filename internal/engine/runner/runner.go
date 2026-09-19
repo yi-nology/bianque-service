@@ -500,6 +500,11 @@ var schedulerReadonlyTools = map[string]bool{
 	"analyze": true,
 }
 
-func retryQuery(_ string) string {
-	return "上次输出未能完成有效答复。最终答复必须仅为一个符合统一报告 schema 的 JSON 对象。"
+// retryQuery agentrun 内部重试（第一轮运行失败：LLM 调用错误/超时等）的 query。
+// ⚠ agentrun.RunWithEventsAndRetry 的 retryQuery 是**完整替换**原 query 而非追加——
+// 不携带 q 会让重试轮只剩一句提示语，工单/合议材料全丢：真实评测实锤（2026-09-19
+// 金标准 r1，verdict reasoning 原文「There are no expert reports provided in this
+// conversation」），合议 3/7 丢输入与员工直派丢工单同此根因。故必须携带完整原 query。
+func retryQuery(q string) string {
+	return q + "\n\n【系统提示】上次输出未能完成有效答复。最终答复必须仅为一个符合统一报告 schema 的 JSON 对象。"
 }

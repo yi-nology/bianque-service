@@ -1,0 +1,237 @@
+# curation 增强层（bq-markettool convert 的人工唯一入口）
+# 铁律：experts/oo-devops 是构建产物禁手改；一切人工定制写在这里或 patches/。
+#
+# 结构：
+#   defaults            机械归化的全局缺省
+#   route_group_map     OO 技能分类 → 扁鹊 route_group（员工分类脏，走 fallback）
+#   skills.skip         不归化的技能 folder（黑名单；站点跨分类脏数据在此剔除）
+#   skills.overrides    逐技能覆写（mode/maturity/version/requires_mcp）
+#   employees.skip      不归化的员工 id
+#   employees.overrides 逐员工覆写（route_keywords/symptoms/route_group/name/skip_mcp/
+#                       tools）——员工没有关键词语义，route_keywords 人工补是入库前唯一
+#                       必修课；tools=扁鹊平台工具面授予（接入重构 2026-09-19：替换员工
+#                       自带 mcpServers，治理「26 员工不再是无工具面空壳」）
+#   mcps.skip           市场 MCP 归化报告中降为 skipped 的 id
+#   employee_appendix   员工 prompt 统一附加段（扁鹊平台纪律）
+#   phantom_tool_words  幻影工具扫描词表（OO 专有工具名，出现在正文即报告）
+#
+# 关键词纪律：P6 禁裸泛词（须复合限定）；全部为 P6，跨员工不得重复同词；
+# 改动后必须跑 `go run ./cmd/pack-lint -dir experts` 验证（同层重复=硬失败会被拦）。
+
+defaults:
+  skill_mode: on_demand            # 市场内容不可信：先只注入清单，use_skill 按需取全文
+  skill_maturity: experimental
+  employee_route_priority: P6      # 最低路由位：不扰动既有决策树，靠 route_desc 走 LLM 路由
+  employee_route_group_fallback: infra
+  employee_temperature: 0.3
+  employee_max_iterations: 12
+  server_key_prefix: "oo-"         # 员工 MCP server key 统一前缀，绝不与既有 conf 键相撞
+
+route_group_map:
+  监控与可观测性: monitoring
+  Grafana: monitoring
+  Prometheus: monitoring
+  SkyWalking: monitoring
+  日志分析: monitoring
+  容器与编排: kubernetes
+  Kubernetes: kubernetes
+  Helm: kubernetes
+  中间件: middleware
+  API 网关: middleware
+  Web 服务器: middleware
+  消息队列: middleware
+  基础设施: infra
+  云厂商服务: infra
+  网络与安全: security
+  安全运维: security
+  配置管理: tooling
+  Ansible: tooling
+  Terraform: tooling
+  CI: tooling
+  CD: tooling
+  ArgoCD: tooling
+  Jenkins: tooling
+  DevOps: tooling
+
+skills:
+  # 站点跨分类脏数据（primary 分类为内容/业务/CRM 等，靠 categories[] 混入 DevOps 子树）
+  skip:
+    - kagi                         # 内容与媒体：Kagi 搜索 API
+    - afrexai-business-automation  # 业务应用：销售/CRM 流程自动化
+    - vapi                         # 网络与安全：语音电话代理（非运维）
+    - zoho                         # CD（脏标）：Zoho CRM 套件
+    - vibetunnel                   # 监控与可观测性（脏标）：个人终端会话面板
+    - websocket-engineer           # DevOps（脏标）：应用开发向（WebSocket/Socket.IO 编码）
+    - k8s-browser                  # 浏览器自动化（phantom: browser_navigate，非运维工具面）
+  overrides:
+    server-patrol:
+      mode: static                 # 巡检 SOP/流程型：全文注入专家系统提示
+      requires_mcp:
+        - server: ask-ops          # 巡检执行依赖平台采集面（警告级契约）
+
+employees:
+  skip: []
+  # tools 工具面矩阵（接入重构 2026-09-19）——授予原则（员工=方法论+扁鹊自有工具面）：
+  #   ask-ops              全员必授：主机采集面（只读，平台通用底座）
+  #   sysprobe             监控/巡检向：确定性巡检分析器（12 检查器只读）
+  #   datasources          数据/监控向：声明式数据源（DB/HTTP 端点，token 走凭证平面）
+  #   terminal-assistant   容器/K8s 向：执行面（kubectl/docker CLI 诊断；写操作仍被平台审批门拦截）
+  #   script-assistant     工具链向：脚本环境信息/只读读取（ansible/terraform/CI 场景）
+  #   security-assistant   安全向：只读安全采集
+  overrides:
+    aliyun-dataworks-employee:
+      route_group: infra
+      route_keywords: [dataworks任务, 数据工场运维]
+      symptoms: [dataworks调度失败]
+      tools: [{server: ask-ops}, {server: datasources}]
+    ansible-employee:
+      route_group: tooling
+      route_keywords: [ansible-playbook, ansible批量执行]
+      symptoms: [playbook执行失败]
+      tools: [{server: ask-ops}, {server: script-assistant}]
+    argocd-employee:
+      route_group: tooling
+      route_keywords: [argocd同步, gitops发布]
+      symptoms: [argocd应用失步]
+      tools: [{server: ask-ops}, {server: script-assistant}]
+    consul-employee:
+      route_group: middleware
+      route_keywords: [consul注册, consul服务发现]
+      symptoms: [consul健康检查失败]
+      tools: [{server: ask-ops}, {server: datasources}]
+    docker-employee:
+      route_group: kubernetes
+      route_keywords: [docker容器, docker镜像]
+      symptoms: [容器退出, docker磁盘占用]
+      tools: [{server: ask-ops}, {server: terminal-assistant}]
+    elk-employee:
+      route_group: monitoring
+      route_keywords: [ELK日志, logstash管道]
+      symptoms: [日志索引失败]
+      tools: [{server: ask-ops}, {server: datasources}]
+    es-employee:
+      route_group: middleware
+      route_keywords: [elasticsearch索引, es集群健康]
+      symptoms: [分片unassigned, es写入拒绝]
+      tools: [{server: ask-ops}, {server: datasources}]
+    gitlab-employee:
+      route_group: tooling
+      route_keywords: [gitlab流水线, gitlab-ci]
+      symptoms: [gitlab-runner掉线]
+      tools: [{server: ask-ops}, {server: script-assistant}]
+    harbor-employee:
+      route_group: kubernetes
+      route_keywords: [harbor镜像仓库, harbor扫描]
+      symptoms: [镜像拉取失败]
+      tools: [{server: ask-ops}, {server: terminal-assistant}]
+    jenkins-employee:
+      route_group: tooling
+      route_keywords: [jenkins流水线, jenkins构建失败]
+      symptoms: [jenkins节点离线]
+      tools: [{server: ask-ops}, {server: script-assistant}]
+    k8s-employee:
+      route_group: kubernetes
+      route_keywords: [k8s集群查询, pod管理]
+      symptoms: [Pod重启循环, 镜像拉取失败, CrashLoopBackOff]
+      tools: [{server: ask-ops}, {server: terminal-assistant}]
+    k8s-manage-employee:
+      route_group: kubernetes
+      route_keywords: [k8s运维, k8s故障排查]
+      # symptoms 不收「节点NotReady/调度失败」：与 k8s-pack@P2 跨层重复（警告噪音），
+      # 且 P2 命中时 P6 兜底永不触达——重复词只留 P2 一份。
+      symptoms: []
+      tools: [{server: ask-ops}, {server: terminal-assistant}]
+    kafka-employee:
+      route_group: middleware
+      route_keywords: [kafka集群, kafka消费]
+      symptoms: [消费延迟, 消息堆积]
+      tools: [{server: ask-ops}, {server: datasources}]
+    mongodb-employee:
+      route_group: middleware
+      route_keywords: [mongodb集群, mongodb慢查询]
+      symptoms: [副本集异常]
+      tools: [{server: ask-ops}, {server: datasources}]
+    mysql-dba-employee:
+      route_group: middleware
+      route_keywords: [mysql调优, 慢SQL分析, mysql健康巡检]
+      symptoms: [慢查询, 连接池打满]
+      tools: [{server: ask-ops}, {server: datasources}]
+    mysql-ops-employee:
+      route_group: middleware
+      route_keywords: [mysql备份恢复, mysql主从]
+      symptoms: [主从延迟, 备份失败]
+      tools: [{server: ask-ops}, {server: datasources}]
+    nginx-employee:
+      route_group: middleware
+      route_keywords: [nginx配置, nginx调优]
+      symptoms: [nginx 502, nginx 504]
+      tools: [{server: ask-ops}, {server: sysprobe}]
+    postgresql-employee:
+      route_group: middleware
+      route_keywords: [pgsql优化, postgresql备份]
+      symptoms: [pgsql锁等待]
+      tools: [{server: ask-ops}, {server: datasources}]
+    prometheus-employee:
+      route_group: monitoring
+      route_keywords: [prometheus查询, prometheus告警规则]
+      symptoms: [监控目标down, 指标缺口]
+      tools: [{server: ask-ops}, {server: sysprobe}, {server: datasources}]
+    rabbitmq-employee:
+      route_group: middleware
+      route_keywords: [rabbitmq队列, rabbitmq集群]
+      symptoms: [rabbitmq消息堆积, 队列阻塞]
+      tools: [{server: ask-ops}, {server: datasources}]
+    redis-employee:
+      route_group: middleware
+      route_keywords: [redis缓存, redis热key]
+      symptoms: [缓存击穿, 缓存雪崩, redis内存满]
+      tools: [{server: ask-ops}, {server: datasources}]
+    skywalking-employee:
+      route_group: monitoring
+      route_keywords: [skywalking链路, skywalking拓扑]
+      symptoms: [链路追踪异常, 探针掉线]
+      tools: [{server: ask-ops}, {server: sysprobe}]
+    sre-employee:
+      route_group: monitoring
+      # 不收「容量规划」：裸词会劫持概念类方法论问句（P6 关键词先于概念类降级判定）。
+      route_keywords: [slo管理, 混沌演练, 错误预算]
+      symptoms: [错误预算烧穿]
+      tools: [{server: ask-ops}, {server: sysprobe}, {server: datasources}]
+    terraform-employee:
+      route_group: infra
+      route_keywords: [terraform状态, terraform变更]
+      symptoms: [terraform drift]
+      tools: [{server: ask-ops}, {server: script-assistant}]
+    vault-employee:
+      route_group: security
+      route_keywords: [vault密钥, vault动态凭据]
+      symptoms: [vault封印]
+      tools: [{server: ask-ops}, {server: security-assistant}]
+    zabbix-employee:
+      route_group: monitoring
+      route_keywords: [zabbix监控, zabbix告警]
+      symptoms: [zabbix触发器, 模板配置]
+      tools: [{server: ask-ops}, {server: sysprobe}, {server: datasources}]
+
+mcps:
+  # 市场 MCP 全部只出报告（gen/mcp-report.md）不自动接入。以下为人工初筛候选
+  # （2026-09-18 报告过一遍；命名规范的优先，xxx-2/-3/-9 系站点重复刷数不取）：
+  #   1255 redis            npx    缓存通用面，配 oo-prometheus-mcp 互补
+  #   1260 redis-diagnostics npx   诊断向（慢键/大键扫描），运维价值最高
+  #   1246 postgres-readonly npx   只读安全面；POSTGRES_PASSWORD → 凭证平面 credential_ref
+  #   1249 postgresql-mcp   npx    管理面（与 1246 互补，需写权限时才放行）
+  #   1280 sqlite           npx    本地库巡检，零凭证
+  #   1169 mysql-mcp        npx    无密钥键（MYSQL_PASSWORD 系列的干净替代）
+  #   1298 toolbox-postgres npx    toolbox 系（多工具聚合）
+  # 放行动作：gen/mcp-report.md 找到条目 → conf 片段照抄 → env 密钥改 credential_ref → enabled:false 试跑。
+  skip: []
+
+employee_appendix: patches/_shared/employee-appendix.md
+
+phantom_tool_words:
+  - local_agent
+  - browser_navigate
+  - computer_use
+  - desktop_control
+  - notify_user
+  - web_search

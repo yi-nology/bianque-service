@@ -1,6 +1,16 @@
 # OpenOcta 三注册表本地复刻与离线归化设计（skills / mcps / employees）
 
-> 2026-09-18，v2。v1（运行时市场代理导入）降级为可选后续；本版主线改为用户拍板方向：
+> 2026-09-18，v2。**状态：已实施并实弹验收（同日两轮）**——`cmd/bq-markettool`（harvest/convert/
+> conf-merge 三子命令 + 单元/fixture 测试）+ `market/curation/` 增强层（26 员工路由关键词/分组、
+> 6 条站点脏数据剔除、逐技能覆写）+ `market/README.md`。验收链：pack-lint 全绿（2 包/49 专家/
+> 384 技能/0 警告）；**隔离端口真机启动** health=200、名册 26 个 imports/* 专家+384 技能在线、
+> curation 覆写（mode=static）真机生效；conf-merge 已并入 config-local（8 server，enabled:false，
+> 2 空格编码压噪+自动备份）；重收割增量 diff「指纹全同」；golden 修复（provenance 去
+> harvested_at 时间戳，跨收割重生成字节稳定）。实施实弹沉淀：技能唯一性 casefold 判定
+> （`Zabbix` vs `zabbix` 大小写不敏感 FS 冲突）、员工 skillIds 规范化键匹配（kebab vs CamelCase）、
+> yaml.Node 回写须 SetIndent(2) 压 conf diff 噪音。
+>
+> v1（运行时市场代理导入）降级为可选后续；本版主线为用户拍板方向：
 > **把 OpenOcta 三个注册表在本地复刻一套镜像，全量下载内容资产，离线批量归化为扁鹊原生
 > 领域包，并针对扁鹊特点做内容级改造**。全部格式与规模数据经源码核实 + 官网 API 实测
 > （2026-09-18 实拉：749 skills / 3704 mcps / 26 employees，无分页无截断，status 全 open，
@@ -99,9 +109,12 @@ market/                                   # 主仓新目录（开发侧资产）
 ## 3. 扁鹊侧平台改动（重新评估后）
 
 - **必须项：无**。gen/ 产物就是标准领域包，今天的 loader/pack-lint/reload/专家页/技能页全量消化。
-- 可选项（不阻塞主线）：①包详情/专家页读 `.bianque-import.json` 侧车显示「来源 OpenOcta·指纹·
-  上游时间」徽标（半天）；②技能 lint 增规则：正文提及的工具名不在任何 tool_manifest → warning
-  （防导入技能带幻影工具，1 天）。
+- 已做（第二轮）：员工 MCP 片段 enriched（逐 server 引用员工+占位符/密钥旗标注释）；Makefile
+  market/market-harvest/market-convert/market-test 目标；curation 内置市场 MCP 人工初筛候选清单。
+- 明确延后：包名册 provenance 徽标——需要新增 /api/v1/packs 端点（当前无此路由）+ IDL/hz 重建
+  + 控制台改造，违背「平台侧零改动」主线；溯源事实已由 `provenance.json`（包根，人可读）承载，
+  产品化展示等有第二个消费场景再立项。幻影工具 lint 不做平台级规则——384 条导入技能正文合法
+  提及 kubectl/redis-cli 等词会产生海量噪音，OO 专有词扫描留在 convert 报告侧（词表可控）。
 - v1 的运行时 market API/市场 Tab/审计事件：**整体延后**，仅当产品要做「用户自助安装」再立项。
 
 ## 4. 法律与合规（一段说清，不绕）

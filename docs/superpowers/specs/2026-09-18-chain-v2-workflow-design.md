@@ -134,3 +134,22 @@ custom 链启用时编译为 `ChainDef` 注册进 Registry（链顶 slug → 各
 ## 12. 里程碑
 
 一期=本 spec §3–§11 全量（引擎/模板 CRUD/三入口/控制台页/测试）。二期候选（另立 spec）：路由词表并入、告警 conf 路由表、execute 节点、并行子图。
+
+## 13. 二期一批（2026-09-19，用户「你继续」授权实施）
+
+一期「可派发不可路由」保留为缺省；本批开放两个触发面，execute 节点/并行子图继续压着：
+
+### 13.1 路由词表并入（可选声明）
+
+- 模板 spec 可携带 `route_priority`（P1-P6，**P0 仍拒绝**——红线是专家域）+ `route_keywords`/`symptoms`/`route_group`/`route_desc`；声明 `route_priority` 即入路由表，缺省仍不入（三入口直连语义不变）。
+- 有 `route_priority` 必须有非空 `route_keywords`（LLM 选路菜单由 slug 尾段+keywords 生成，空词不可发现）。
+- 入表纪律与包链同法（packs.go 链→条目同源逻辑抽 `agents.CustomChainRouteEntry`）：`RoutingTable.WithExtraEntries` 克隆合并——slug 冲突/LLM 路由名尾段冲突=错误；关键词与既有条目**同优先级冲突=错误**（真歧义）、**跨优先级=警告**（高优先级胜出有仲裁+分歧指标兜底）；合并后按 P0→P6 稳定重排。
+- 合并点与 Guard 同一批：boot 装配 + `SetRebuild` 回调，`nintent` 构建前合并 `ChainRouteEntries()`；启停/改版经 Resync 走同一路径，无第二装配点。
+- 保存期只查自体合法性（优先级合法、priority↔keywords 绑定）；与全局词表的冲突在**启用期**暴露（400 带冲突详情）——分层把门，不重复扫描。
+
+### 13.2 告警 conf 路由表
+
+- `alert.chain_routes`：有序规则列表 `{severity?, source?, labels?, chain}`——severity/source 空=任意，labels 全部键值命中才算；**首条命中生效**。
+- 匹配序：`labels["chain"]` 直指（显式最高）→ conf 规则首条命中 → 现状 severity 映射。规则指向的链不存在/停用 → 落到下一层，绝不吞告警。
+- conf 装配期注入（`alertSvc.SetChainRoutes`），运行期不热更（重启生效——告警路由是部署拓扑决策，不是页面开关）。
+

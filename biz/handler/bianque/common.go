@@ -8,10 +8,14 @@ import (
 	"encoding/json"
 
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/cloudwego/hertz/pkg/app"
 	"gorm.io/gorm"
+
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
@@ -55,4 +59,23 @@ func mustJSON(v any) json.RawMessage {
 		return json.RawMessage("{}")
 	}
 	return data
+}
+
+// operatorOf 请求操作者身份（批次二十七收敛 14 处 4 行样板）：鉴权关闭（Phase② 兼容）
+// 时无身份可取，统一匿名兜底。
+func operatorOf(c *app.RequestContext) string {
+	if op := c.GetString(auth.OperatorContextKey); op != "" {
+		return op
+	}
+	return "anonymous"
+}
+
+// bindReq 请求体绑定+校验统一入口（批次二十七收敛 39 处样板）：失败回 400 并返回 false，
+// 调用方 `if !bindReq(...) { return }`。msgPrefix 保留存量两种文案（「请求体非法/请求参数非法」）。
+func bindReq(c *app.RequestContext, req any, msgPrefix string) bool {
+	if err := c.BindAndValidate(req); err != nil {
+		mw.ErrorResp(c, 400, msgPrefix+": "+err.Error())
+		return false
+	}
+	return true
 }

@@ -71,8 +71,7 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions [POST]
 func CreateSession(ctx context.Context, c *app.RequestContext) {
 	var req session.CreateSessionReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	// creator（提审分离链路起点）：取自 JWT sub；鉴权关闭期为空（分离不生效）。
@@ -89,8 +88,7 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions/:session_id [GET]
 func GetSession(ctx context.Context, c *app.RequestContext) {
 	var req session.GetSessionEventsReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	sess, steps, err := deps.Sessions.Get(ctx, req.SessionID)
@@ -105,8 +103,7 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions/:session_id/input [POST]
 func InjectInput(ctx context.Context, c *app.RequestContext) {
 	var req session.InjectInputReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover())
@@ -124,8 +121,7 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions/:session_id/events [GET]
 func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	var req session.GetSessionEventsReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	sessionID := req.SessionID
@@ -212,8 +208,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/approvals/:approval_id [GET]
 func GetApproval(ctx context.Context, c *app.RequestContext) {
 	var req approval.GetApprovalReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
@@ -229,14 +224,10 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/approvals/:approval_id/decide [POST]
 func Decide(ctx context.Context, c *app.RequestContext) {
 	var req approval.DecideReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous" // 鉴权关闭（Phase② 兼容）时无身份可取
-	}
+	operator := operatorOf(c)
 	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -260,8 +251,7 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/cases/:case_id/report [GET]
 func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 	var req session.GetCaseReportReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID)
@@ -278,14 +268,10 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions/:session_id/cancel [POST]
 func CancelSession(ctx context.Context, c *app.RequestContext) {
 	var req session.CancelSessionReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	sess, err := deps.Sessions.Cancel(ctx, req.SessionID, operator)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -298,8 +284,7 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/hosts/probe [GET]
 func ProbeHost(ctx context.Context, c *app.RequestContext) {
 	var req session.HostProbeReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 
@@ -323,10 +308,7 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 	}
 	resp := &expert.ListExpertsView{Groups: groups}
 	for _, m := range allSkills {
-		provides := m.Provides
-		if provides == nil {
-			provides = []string{}
-		}
+		provides := nonNil(m.Provides)
 		resp.AllSkills = append(resp.AllSkills, &expert.ExpertSkillView{
 			Name: m.Name, Description: m.Description,
 			Version: m.Version, Maturity: m.Maturity,
@@ -343,14 +325,10 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/experts/:slug/enabled [POST]
 func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
 	var req expert.SetExpertEnabledReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous" // 鉴权关闭（Phase② 兼容）时无身份可取
-	}
+	operator := operatorOf(c)
 	if err := deps.Experts.SetEnabled(ctx, req.Slug, req.Enabled, operator); err != nil {
 		if errors.Is(err, service.ErrLocked) {
 			mw.ErrorResp(c, 403, "该专家为链路基座/安全红线，不允许停用")
@@ -380,17 +358,10 @@ func ReloadExperts(ctx context.Context, c *app.RequestContext) {
 func impactViews(impact []service.Impact) []*expert.ReloadImpactView {
 	out := make([]*expert.ReloadImpactView, 0, len(impact))
 	for _, im := range impact {
-		ub := im.UsedBy
-		if ub == nil {
-			ub = []string{}
-		}
+		ub := nonNil(im.UsedBy)
 		added, removed := im.ToolsAdded, im.ToolsRemoved
-		if added == nil {
-			added = []string{}
-		}
-		if removed == nil {
-			removed = []string{}
-		}
+		added = nonNil(added)
+		removed = nonNil(removed)
 		out = append(out, &expert.ReloadImpactView{
 			Type: im.Type, Skill: im.Skill, Expert: im.Expert, Server: im.Server,
 			From: im.From, To: im.To, UsedBy: ub, ToolsAdded: added, ToolsRemoved: removed,
@@ -403,14 +374,10 @@ func impactViews(impact []service.Impact) []*expert.ReloadImpactView {
 // @router /api/v1/experts/skills [POST]
 func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
 	var req expert.SetExpertSkillsReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	if err := deps.Experts.SetExpertSkills(ctx, req.Slug, req.Skills, req.Reset, operator); err != nil {
 		if errors.Is(err, service.ErrUnknownSkill) {
 			mw.ErrorResp(c, 400, err.Error())
@@ -433,16 +400,10 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 	}
 	resp := &skill.ListSkillsView{}
 	for _, r := range rows {
-		ub := r.UsedBy
-		if ub == nil {
-			ub = []string{}
-		}
+		ub := nonNil(r.UsedBy)
 		depsViews := make([]*skill.SkillMcpDepView, 0, len(r.RequiresMCP))
 		for _, d := range r.RequiresMCP {
-			tools := d.Tools
-			if tools == nil {
-				tools = []string{}
-			}
+			tools := nonNil(d.Tools)
 			depsViews = append(depsViews, &skill.SkillMcpDepView{Server: d.Server, Tools: tools, MinVersion: d.MinVersion})
 		}
 		var dep *skill.SkillDeprecatedView
@@ -451,10 +412,7 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 				ReplacedBy: r.Deprecated.ReplacedBy, RemoveAfter: r.Deprecated.RemoveAfter,
 			}
 		}
-		provides := r.Provides
-		if provides == nil {
-			provides = []string{}
-		}
+		provides := nonNil(r.Provides)
 		resp.Skills = append(resp.Skills, &skill.SkillView{
 			Name: r.Name, Description: r.Description, Mode: r.Mode,
 			Source: r.Source, UsedBy: ub,
@@ -469,14 +427,10 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/skills/mode [POST]
 func SetSkillMode(ctx context.Context, c *app.RequestContext) {
 	var req skill.SetSkillModeReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	if err := deps.Inventory.SetSkillMode(ctx, req.Name, req.Mode, operator); err != nil {
 		mw.ErrorResp(c, 400, err.Error())
 		return
@@ -488,8 +442,7 @@ func SetSkillMode(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/skills/content [GET]
 func GetSkillContent(ctx context.Context, c *app.RequestContext) {
 	var req skill.GetSkillContentReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	meta, body, err := deps.Inventory.SkillParts(req.Name)
@@ -513,23 +466,12 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 	resp := &mcp.ListMcpView{}
 	for _, r := range rows {
 		tn, gb := r.ToolNames, r.GrantedBy
-		if tn == nil {
-			tn = []string{}
-		}
-		if gb == nil {
-			gb = []string{}
-		}
-		ubs := r.UsedBySkills
-		if ubs == nil {
-			ubs = []string{}
-		}
+		tn = nonNil(tn)
+		gb = nonNil(gb)
+		ubs := nonNil(r.UsedBySkills)
 		dt, ut := r.DeclaredTools, r.UndeclaredTools
-		if dt == nil {
-			dt = []string{}
-		}
-		if ut == nil {
-			ut = []string{}
-		}
+		dt = nonNil(dt)
+		ut = nonNil(ut)
 		resp.Servers = append(resp.Servers, &mcp.McpServerView{
 			Name: r.Name, Command: r.Command, Enabled: r.Enabled,
 			Overridden: r.Overridden, Tools: tn, GrantedBy: gb,
@@ -544,8 +486,7 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/skills/content [POST]
 func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 	var req skill.SetSkillContentReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	if strings.TrimSpace(req.Body) == "" {
@@ -558,10 +499,7 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "技能正文超过 256KB 上限，请精简")
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	if err := deps.Inventory.SetSkillContent(req.Name, req.Body, operator); err != nil {
 		mw.ErrorResp(c, 400, err.Error())
 		return
@@ -573,14 +511,10 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/mcp/enabled [POST]
 func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
 	var req mcp.SetMcpEnabledReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	if err := deps.Inventory.SetMCPServerEnabled(ctx, req.Name, req.Enabled, operator); err != nil {
 		if errors.Is(err, service.ErrConfDisabled) {
 			mw.ErrorResp(c, 400, err.Error())
@@ -596,8 +530,7 @@ func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/lineage [GET]
 func GetLineage(ctx context.Context, c *app.RequestContext) {
 	var req lineage.GetLineageReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	res, err := deps.Inventory.LineageFocus(req.Focus, int(req.Depth))
@@ -699,14 +632,10 @@ func ListCredentials(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/credentials/create [POST]
 func CreateCredential(ctx context.Context, c *app.RequestContext) {
 	var req credential.CreateCredentialReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	row, err := deps.Credentials.Create(ctx, req.Type, req.Name, req.Fields, req.Labels, operator)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
@@ -719,14 +648,10 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/credentials/update [POST]
 func UpdateCredential(ctx context.Context, c *app.RequestContext) {
 	var req credential.UpdateCredentialReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	row, err := deps.Credentials.Update(ctx, req.Name, req.Fields, req.Labels, operator)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
@@ -739,22 +664,16 @@ func UpdateCredential(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/credentials/delete [POST]
 func DeleteCredential(ctx context.Context, c *app.RequestContext) {
 	var req credential.DeleteCredentialReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	staged, err := deps.Credentials.Delete(ctx, req.Name, operator)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
 		return
 	}
-	if staged == nil {
-		staged = []string{}
-	}
+	staged = nonNil(staged)
 	mw.SuccessResp(c, &credential.CredentialDeleteView{Name: req.Name, StagedServers: staged})
 }
 
@@ -762,14 +681,10 @@ func DeleteCredential(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/credentials/enabled [POST]
 func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
 	var req credential.SetCredentialEnabledReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	row, err := deps.Credentials.SetEnabled(ctx, req.Name, req.Enabled, operator)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
@@ -782,14 +697,10 @@ func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/credentials/test [POST]
 func TestCredential(ctx context.Context, c *app.RequestContext) {
 	var req credential.TestCredentialReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	res, err := deps.Credentials.Test(ctx, req.Name, operator)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
@@ -804,8 +715,7 @@ func TestCredential(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/audit [GET]
 func ListAudit(ctx context.Context, c *app.RequestContext) {
 	var req audit.ListAuditReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	events, err := deps.Credentials.Audit(ctx, req.TypePrefix, int(req.Limit), int(req.Offset))
@@ -813,35 +723,20 @@ func ListAudit(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	resp := &audit.AuditListView{Items: []*audit.AuditItemView{}}
-	for _, e := range events {
-		resp.Items = append(resp.Items, &audit.AuditItemView{
-			ID: int64(e.ID), Type: e.Type, Level: e.Level,
-			Payload: string(e.Payload), CreatedAt: isoTime(e.CreatedAt),
-		})
-	}
+	resp := &audit.AuditListView{Items: toAuditItemViews(events)}
 	mw.SuccessResp(c, resp)
 }
 
 // ResyncCredentials .
 // @router /api/v1/credentials/resync [POST]
 func ResyncCredentials(ctx context.Context, c *app.RequestContext) {
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	results := deps.Credentials.Resync(ctx, operator)
 	resp := &credential.CredentialResyncListView{}
 	for _, r := range results {
-		if r.Refs == nil {
-			r.Refs = []string{}
-		}
-		if r.Staged == nil {
-			r.Staged = []string{}
-		}
-		if r.Skipped == nil {
-			r.Skipped = []string{}
-		}
+		r.Refs = nonNil(r.Refs)
+		r.Staged = nonNil(r.Staged)
+		r.Skipped = nonNil(r.Skipped)
 		resp.Servers = append(resp.Servers, &credential.CredentialResyncView{
 			Server: r.Server, Refs: r.Refs, Staged: r.Staged, Skipped: r.Skipped,
 		})
@@ -869,33 +764,15 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 		for _, d := range r.DependsMCP {
 			v.DependsMcp = append(v.DependsMcp, &plugin.McpDepView{Name: d.Name, MinVersion: d.MinVersion})
 		}
-		if v.Experts == nil {
-			v.Experts = []string{}
-		}
-		if v.Skills == nil {
-			v.Skills = []string{}
-		}
-		if v.McpManifests == nil {
-			v.McpManifests = []string{}
-		}
-		if v.CredentialTypes == nil {
-			v.CredentialTypes = []string{}
-		}
-		if v.RequiresCredentials == nil {
-			v.RequiresCredentials = []*plugin.CredentialRequirementView{}
-		}
-		if v.DependsSkills == nil {
-			v.DependsSkills = []string{}
-		}
-		if v.DependsMcp == nil {
-			v.DependsMcp = []*plugin.McpDepView{}
-		}
-		if v.ProvidesSkills == nil {
-			v.ProvidesSkills = []string{}
-		}
-		if v.ProvidesExperts == nil {
-			v.ProvidesExperts = []string{}
-		}
+		v.Experts = nonNil(v.Experts)
+		v.Skills = nonNil(v.Skills)
+		v.McpManifests = nonNil(v.McpManifests)
+		v.CredentialTypes = nonNil(v.CredentialTypes)
+		v.RequiresCredentials = nonNil(v.RequiresCredentials)
+		v.DependsSkills = nonNil(v.DependsSkills)
+		v.DependsMcp = nonNil(v.DependsMcp)
+		v.ProvidesSkills = nonNil(v.ProvidesSkills)
+		v.ProvidesExperts = nonNil(v.ProvidesExperts)
 		resp.Plugins = append(resp.Plugins, v)
 	}
 	mw.SuccessResp(c, resp)
@@ -916,18 +793,12 @@ func ListAutomations(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/create [POST]
 func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 	var req automation.AutomationSpecReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	var runAt *time.Time
-	if req.RunAt != "" {
-		t, err := time.Parse(time.RFC3339, req.RunAt)
-		if err != nil {
-			mw.ErrorResp(c, 400, "run_at 须为 RFC3339: "+err.Error())
-			return
-		}
-		runAt = &t
+	runAt, ok := parseRunAt(c, req.RunAt)
+	if !ok {
+		return
 	}
 	a, err := deps.Automations.Create(ctx, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
@@ -945,18 +816,12 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/update [POST]
 func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	var req automation.UpdateAutomationReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	var runAt *time.Time
-	if req.RunAt != "" {
-		t, err := time.Parse(time.RFC3339, req.RunAt)
-		if err != nil {
-			mw.ErrorResp(c, 400, "run_at 须为 RFC3339: "+err.Error())
-			return
-		}
-		runAt = &t
+	runAt, ok := parseRunAt(c, req.RunAt)
+	if !ok {
+		return
 	}
 	a, err := deps.Automations.Update(ctx, req.AutomationID, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
@@ -974,8 +839,7 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/enabled [POST]
 func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 	var req automation.SetAutomationEnabledReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, c.GetString(auth.OperatorContextKey))
@@ -990,8 +854,7 @@ func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/delete [POST]
 func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
 	var req automation.AutomationIDReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	if err := deps.Automations.Delete(ctx, req.AutomationID, c.GetString(auth.OperatorContextKey)); err != nil {
@@ -1005,8 +868,7 @@ func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/trigger [POST]
 func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
 	var req automation.AutomationIDReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, c.GetString(auth.OperatorContextKey))
@@ -1021,8 +883,7 @@ func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/runs [GET]
 func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
 	var req automation.AutomationRunsReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	limit, offset := int64(50), int64(0)
@@ -1044,8 +905,7 @@ func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/automations/preview [GET]
 func PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
 	var req automation.CronPreviewReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	times, err := deps.Automations.PreviewCron(req.Expr)
@@ -1060,8 +920,7 @@ func PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions/:session_id/distill [POST]
 func DistillSession(ctx context.Context, c *app.RequestContext) {
 	var req skill.DistillSessionReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	draft, err := deps.Runbook.Distill(ctx, req.SessionID)
@@ -1079,14 +938,10 @@ func DistillSession(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/skills [POST]
 func CreateSkill(ctx context.Context, c *app.RequestContext) {
 	var req skill.CreateSkillReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	operator := c.GetString(auth.OperatorContextKey)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := operatorOf(c)
 	path, err := deps.Inventory.CreateSkill(req.Pack, req.Name, req.Description, req.Content, operator)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1102,8 +957,7 @@ func CreateSkill(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/approvals [GET]
 func ListApprovals(ctx context.Context, c *app.RequestContext) {
 	var req approval.ListApprovalsReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	limit := int(req.Limit)
@@ -1156,24 +1010,16 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 			Degraded: ov.Assets.Degraded,
 		},
 		ApprovalsPending: ov.ApprovalsPending,
-		RecentAudit:      make([]*audit.AuditItemView, 0, len(ov.RecentAudit)),
 		AgentDist:        make([]*overview.KeyCountView, 0, len(ov.AgentDist)),
 		Llm:              &overview.OverviewLlmView{Mock: ov.LLM.Mock, Model: ov.LLM.Model},
 	}
-	if resp.Assets.Degraded == nil {
-		resp.Assets.Degraded = []string{}
-	}
+	resp.Assets.Degraded = nonNil(resp.Assets.Degraded)
 	for _, t := range ov.Trend {
 		resp.Trend = append(resp.Trend, &overview.TrendPointView{
 			Date: t.Date, Sessions: t.Sessions, Tokens: t.Tokens, CostUsd: t.CostUSD,
 		})
 	}
-	for _, e := range ov.RecentAudit {
-		resp.RecentAudit = append(resp.RecentAudit, &audit.AuditItemView{
-			ID: int64(e.ID), Type: e.Type, Level: e.Level,
-			Payload: string(e.Payload), CreatedAt: isoTime(e.CreatedAt),
-		})
-	}
+	resp.RecentAudit = toAuditItemViews(ov.RecentAudit)
 	for _, a := range ov.AgentDist {
 		resp.AgentDist = append(resp.AgentDist, &overview.KeyCountView{Key: a.Agent, N: a.N})
 	}
@@ -1185,8 +1031,7 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/alerts/webhook [POST]
 func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 	var req alert.AlertWebhookReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	auth := string(c.GetHeader("Authorization"))
@@ -1222,8 +1067,7 @@ func ListChains(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/chains/create [POST]
 func CreateChain(ctx context.Context, c *app.RequestContext) {
 	var req chain.CreateChainReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	tpl, err := deps.Chains.Create(ctx, req.Slug, req.Name, req.Description, req.SpecYaml,
@@ -1239,8 +1083,7 @@ func CreateChain(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/chains/update [POST]
 func UpdateChain(ctx context.Context, c *app.RequestContext) {
 	var req chain.UpdateChainReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	tpl, err := deps.Chains.Update(ctx, req.ChainID, req.Name, req.Description, req.SpecYaml)
@@ -1255,8 +1098,7 @@ func UpdateChain(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/chains/get [GET]
 func GetChain(ctx context.Context, c *app.RequestContext) {
 	var req chain.GetChainReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	tpl, err := deps.Chains.Get(ctx, req.ChainID)
@@ -1271,8 +1113,7 @@ func GetChain(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/chains/enabled [POST]
 func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
 	var req chain.SetChainEnabledReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	tpl, err := deps.Chains.SetEnabled(ctx, req.ChainID, req.Enabled)
@@ -1287,8 +1128,7 @@ func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/chains/delete [POST]
 func DeleteChain(ctx context.Context, c *app.RequestContext) {
 	var req chain.ChainIDReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	if err := deps.Chains.Delete(ctx, req.ChainID); err != nil {
@@ -1302,8 +1142,7 @@ func DeleteChain(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/chains/run [POST]
 func RunChain(ctx context.Context, c *app.RequestContext) {
 	var req chain.RunChainReq
-	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求体非法: "+err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	sess, err := deps.Chains.Run(ctx, req.ChainID, req.Input, req.Host,

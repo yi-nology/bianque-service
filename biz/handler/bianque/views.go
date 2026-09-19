@@ -4,7 +4,11 @@ package bianque
 import (
 	"time"
 
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	"github.com/cloudwego/hertz/pkg/app"
+
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
+	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
@@ -96,19 +100,45 @@ func optTimeString(t *time.Time) string {
 	return t.Format(time.RFC3339)
 }
 
+// nonNil thrift list 零值归一：nil → 空切片——null 序列化会炸前端 .length（批次二十七
+// 收敛散布 20+ 处的逐字段 3 行 if）。
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// parseRunAt 可选 RFC3339 一次性触发时间（Automation Create/Update 共用）；非法回 400
+// 并返回 ok=false，调用方据此 return。
+func parseRunAt(c *app.RequestContext, raw string) (*time.Time, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		mw.ErrorResp(c, 400, "run_at 须为 RFC3339: "+err.Error())
+		return nil, false
+	}
+	return &t, true
+}
+
+// toAuditItemViews 事件行 → IDL 审计视图（ListAudit/Overview 共用映射）。
+func toAuditItemViews(events []model.Event) []*audit.AuditItemView {
+	out := make([]*audit.AuditItemView, 0, len(events))
+	for i := range events {
+		out = append(out, &audit.AuditItemView{
+			ID: int64(events[i].ID), Type: events[i].Type, Level: events[i].Level,
+			Payload: string(events[i].Payload), CreatedAt: isoTime(events[i].CreatedAt),
+		})
+	}
+	return out
+}
+
 // toExpertView 名册行 → thrift 视图（spec 2026-09-10 §5）。
 func toExpertView(r service.ExpertRow) *expert.ExpertView {
 	// thrift list 零值 nil 会序列化为 null，前端 .length 直接炸——统一归一空数组。
-	keywords, domain, symptoms := r.Keywords, r.Domain, r.Symptoms
-	if keywords == nil {
-		keywords = []string{}
-	}
-	if domain == nil {
-		domain = []string{}
-	}
-	if symptoms == nil {
-		symptoms = []string{}
-	}
+	keywords, domain, symptoms := nonNil(r.Keywords), nonNil(r.Domain), nonNil(r.Symptoms)
 	if r.Extras == nil {
 		r.Extras = map[string]string{}
 	}

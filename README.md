@@ -22,6 +22,11 @@ make check
 make tools-dist                             # 构建工具面二进制（tools/ 随仓 → tools/dist/，缺则启动告警并降级）
 BQ_LLM_MOCK=1 go run . -env local
 
+# mock 审批演练（默认占位回复无执行类方案，审批闸门链在 mock 上黑盒不可达；
+# 置位后故障链会话确定性产出审批单，可端到端验收 提审→决策/超时 deny/L4 双确认。
+# 1=风险 2 档（restart）；4=风险 4 档（delete，触发 L4 双确认短语）。BQ_MOCK_PLAN 显式方案优先）
+BQ_LLM_MOCK=1 BQ_MOCK_FORCE_APPROVAL=1 go run . -env local
+
 # 实弹：真实 LLM（key 走 env 注入，名字由 etc/config-local.yaml 的 llm.api_key_env 决定）
 export OPENAI_API_KEY=sk-...
 go run . -env local

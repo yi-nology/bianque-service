@@ -29,6 +29,15 @@ func mockPlanFromEnv() string {
 	return defaultReply()
 }
 
+// forceApprovalEnv 读取 BQ_MOCK_FORCE_APPROVAL 夹具档位：非空=强制审批。
+// 返回 request_type 与对应风险档说明。
+func forceApprovalEnv() (requestType, riskText string) {
+	if os.Getenv("BQ_MOCK_FORCE_APPROVAL") == "4" {
+		return "delete", "high"
+	}
+	return "restart", "medium"
+}
+
 // SetMockReply 覆写 mock 回复（测试用；并发安全）。
 func SetMockReply(format string, args ...any) {
 	mu.Lock()
@@ -44,6 +53,28 @@ func ResetMockReply() {
 }
 
 func defaultReply() string {
+	// BQ_MOCK_FORCE_APPROVAL 强制审批夹具（huginn 黑盒矩阵 2026-09-19 T1）：默认占位回复
+	// requires_execution=false，审批闸门链（提审→风险评估→决策→执行→验证）在 mock 部署上
+	// 黑盒不可达，只能测负例。置位后 mock 回复携带可执行、需审批的方案，故障链/包链即确定
+	// 性衔接治理闭环。档位：1=restart（风险 2：人工决策/策略代批/超时 deny 可测）；
+	// 4=delete（风险 4：L4 双确认短语与永不代批可测）。BQ_MOCK_PLAN 显式方案优先于本开关。
+	if os.Getenv("BQ_MOCK_FORCE_APPROVAL") != "" {
+		requestType, riskText := forceApprovalEnv()
+		return fmt.Sprintf(
+			`{"agent_name":"mock-agent","domain":"mock","symptom":"检测对象：localhost（本机）。mock。",`+
+				`"conclusion":"mock 占位结论：发现异常进程占满 CPU，建议重启目标服务恢复",`+
+				`"evidence":[{"tool":"mock","snippet":"mock top: cpu=132.5%% cmd=mock-heavy pid=1 ts=10:00","interpretation":"占位证据"}],`+
+				`"recommendation":{"action":"kill_and_restart","steps":["echo bianque-mock-approval-drill"],`+
+				`"requires_execution":true,"requires_approval":true},`+
+				`"request_type":"%s","risk":"%s",`+
+				// heal-plan 是 approval_subject：可执行动作必须 decision=pending_approval
+				//（runner.go 审批铁律运行时强化，缺了方案环节直接校验失败）。
+				`"decision":"pending_approval",`+
+				`"rollback":"审批演练步骤为无害 echo，无需回退；生产同类变更按服务重启幂等处理",`+
+				`"rollback_steps":["echo bianque-mock-rollback"],`+
+				`"confidence":"high","summary":"mock 强制审批夹具（BQ_MOCK_FORCE_APPROVAL）：可执行方案待审批","scope":"in"}`,
+			requestType, riskText)
+	}
 	return fmt.Sprintf(
 		`{"agent_name":"mock-agent","domain":"mock","symptom":"检测对象：localhost（本机）。mock。",` +
 			`"conclusion":"mock 模式占位结论：未见异常（数据点 pid=1 count=0）",` +

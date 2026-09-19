@@ -235,3 +235,28 @@ func finalizeWithPlan(judgeRep, plan, base *protocol.Report, recSource string) *
 	applyDisputeCap(final, judgeRep, recSource)
 	return final
 }
+
+// concludeFlow 流收尾共用骨架（faultChain/runPackChain，批次二十九收敛）：不进方案
+//（!wantPlan && !hasExec）→ 否决留痕（与门禁同源判定，机制详见 annotateJudgeVeto）
+// + dispute 置信度钳制后返回只读报告；否则 planAndApprove 后 finalizeWithPlan 终局组装。
+// readonly：只读分支的存活报告，由调用方整备——两侧时点刻意不同：faultChain 在此
+// 才 mergeJudge、runPackChain 分支前已 merge 并做链终止修饰（环节收尾须用合并形态）。
+// planBase：终局组装的「原始」背景报告——finalizeWithPlan 内部统一 mergeJudge，勿传
+// 已合并产物（judge 证据会重复进终局；此前 runPackChain 传已合并报告即此因多算一份）。
+func (s *Scheduler) concludeFlow(ctx context.Context, sess *model.Session, input string,
+	chain []protocol.Report, judgeRep, readonly, planBase *protocol.Report,
+	recSource string, wantPlan, hasExec bool) (*protocol.Report, error) {
+	if !wantPlan && !hasExec {
+		// wantPlan 显式要方案不被否决穿透，留痕只放只读收尾分支。
+		if judgeBlocksAutoExec(judgeRep, recSource) {
+			annotateJudgeVeto(readonly)
+		}
+		applyDisputeCap(readonly, judgeRep, recSource)
+		return readonly, nil
+	}
+	plan, err := s.planAndApprove(ctx, sess, input, chain)
+	if err != nil {
+		return nil, err
+	}
+	return finalizeWithPlan(judgeRep, plan, planBase, recSource), nil
+}

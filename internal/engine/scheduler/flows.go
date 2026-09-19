@@ -78,22 +78,10 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	if hasExec && judgeBlocksAutoExec(judgeRep, diagRecSource) {
 		hasExec = false
 	}
-	if !wantPlan && !hasExec {
-		final := mergeJudge(judgeRep, &diagReport)
-		// 否决留痕：注记写在存活报告上，留痕条件与门禁同源（同一 judgeBlocksAutoExec
-		// 判定）——机制详见 annotateJudgeVeto。
-		if judgeBlocksAutoExec(judgeRep, diagRecSource) {
-			annotateJudgeVeto(final)
-		}
-		applyDisputeCap(final, judgeRep, diagRecSource)
-		return final, nil
-	}
-	plan, err := s.planAndApprove(ctx, sess, input, chain)
-	if err != nil {
-		return nil, err
-	}
-	// ⑤ 汇总：以方案为中心，附诊断证据；合议已在 mergeJudge 内合并其证据与 executed_steps。
-	return finalizeWithPlan(judgeRep, plan, &diagReport, diagRecSource), nil
+	// ④' 收尾（concludeFlow 共用骨架）：只读分支在此 mergeJudge（diagReport 自 ③ 起
+	// 未再变化，hasExec 判据沿用）；方案分支 base 传原始聚合报告。
+	return s.concludeFlow(ctx, sess, input, chain, judgeRep,
+		mergeJudge(judgeRep, &diagReport), &diagReport, diagRecSource, wantPlan, hasExec)
 }
 
 // MCPSysprobe 确定性巡检分析器 server 名（mcp.servers 键 = bianque-tools catalog 注册名）。
@@ -405,6 +393,7 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	} else if hasExec && judgeBlocksAutoExec(judgeRep, recSource) {
 		hasExec = false
 	}
+	base := report // 原始链聚合快照（concludeFlow 的 planBase）
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
 	if st.aborted != "" {
@@ -414,21 +403,11 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	s.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,
 		map[string]any{"confidence": report.Confidence, "evidence": len(report.Evidence)})
 
-	if !wantPlan && !hasExec {
-		// 否决留痕：与 faultChain 同语义同句式（annotateJudgeVeto）；wantPlan 显式要
-		// 方案不被否决穿透，留痕只放只读收尾分支。
-		if judgeBlocksAutoExec(judgeRep, recSource) {
-			annotateJudgeVeto(&report)
-		}
-		applyDisputeCap(&report, judgeRep, recSource)
-		return &report, nil
-	}
-	plan, err := s.planAndApprove(ctx, sess, input, chain)
-	if err != nil {
-		return nil, err
-	}
-	// 终局组装与 faultChain 对齐：见 finalizeWithPlan。
-	return finalizeWithPlan(judgeRep, plan, &report, recSource), nil
+	// 收尾（concludeFlow 共用骨架）：report 已是合并形态（上方环节收尾/链终止修饰
+	// 所需）；planBase 快照传原始链聚合——finalizeWithPlan 内部统一 mergeJudge，传
+	// 已合并产物会让 judge 证据在终局重复一份。
+	return s.concludeFlow(ctx, sess, input, chain, judgeRep,
+		&report, &base, recSource, wantPlan, hasExec)
 }
 
 // trimPatrolDomains 巡检域裁剪：输入命中哪些专家的症状词就只巡哪些域；

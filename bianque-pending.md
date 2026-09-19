@@ -28,25 +28,26 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | 诊断质量金标准评测 | ✅ 首轮 100/120 已归档基线；**P1 丢输入已修复关账（2026-09-19）**：根因=runner.retryQuery 丢弃参数 q，agentrun 重试为替换语义致重试轮只剩提示语（合议 3/7 与员工丢工单同根因，verdict reasoning 原文实锤）；重试轮现携带完整原 query，契约+行为双测试钉住，真实 LLM 复验通过 | 后续轮次对照 r1 基线回归（关注丢输入归零） |
 | ~~宽故障词劫持 oo 员工直派~~ | ✅ **2026-09-19 撤销误判关账**：复核词表，「排查」根本不在故障词表（fault-diagnosis 词=故障/告警/排障/oom/异常…）；r1 的 4 条「未命中」实为——mem-oom/zabbix-trigger 命中 P1 词（oom/告警）、nginx-502/systemd-crash 由 LLM 语义判故障（探活失败/反复 restart），每条都进了语义合理链路。**拍板：报障语境进故障链是平台主设计**（多专家+合议为主路径，员工=域咨询兜底；LLM 语义面已自然消歧——es-yellow/kafka-lag 无强故障词即直派员工）；cases.tsv hint 与 grade.py EXPECT 已按此校准 | 后续轮次按校准口径回归；若产品要「员工接告警」再立项（需翻多专家主路径设计） |
 
-### P1 · 架构与工程
+### P1 · 架构与工程（2026-09-19 批次二十五后全部收账）
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| ~~bianque-tools 版本化发布~~ | ✅ **2026-09-19 由 monorepo 合并取代（关账）**：tools 整树并入主仓 `tools/`（同模块，无 replace/第二仓），fresh clone 即完整可构建；`make tools-dist` 构建工具面，`tools-test` 随主门禁；对拍基线真相源子集随仓（tools/aiops-tools）。原 lacus/bianque-tools 仓保留作历史存档（37 文件未提交改动已吸收进 tools/，勿再在旧仓演进） | 后续若需独立发布再从 tools/ 拆分 |
-| 身份守卫/OTel 实弹收尾 | 正路径已验（真 LLM 调 use_skill 零违规）；OTLP 导出已验（otelcol 22 spans） | 剩：守卫违规负路径真实触发、OTLP 接后端长期观测 |
-| k8sgpt sidecar 常驻化 | nohup 会被环境回收——需 launchd/systemd 单元 | 命令行见 docs/examples/k8s-pack/README.md §1 |
-| scriptvalidate 绕过面 | 正则黑名单可被旗标换序/引号/变量间接绕过 | 定位第二层；主防线在 server safety 门（待实弹） |
-| SSE 跨副本 1s 延迟窗 | 进程内总线只覆盖本副本，跨副本靠 PG 轮询补 | 审批等待无感；实时观感有损，暂接受 |
-| 知识检索 API + 控制台知识页 | 仅 agent 工具可用 | 随 K2 |
-| Milvus 可插拔 | 零代码 | 案例量 >500 再启 |
+| ~~bianque-tools 版本化发布~~ | ✅ **由 monorepo 合并取代（关账）**：tools 整树并入主仓 `tools/`（同模块，无 replace/第二仓），fresh clone 即完整可构建；`make tools-dist` 构建工具面，`tools-test` 随主门禁；对拍基线真相源子集随仓（tools/aiops-tools）。原 lacus/bianque-tools 仓保留作历史存档（37 文件未提交改动已吸收进 tools/，勿再在旧仓演进） | 后续若需独立发布再从 tools/ 拆分 |
+| ~~身份守卫/OTel 实弹收尾~~ | ✅ **2026-09-19 关账**：守卫违规负路径全链触发已钉（identity_chain_test.go——真技能库+真 use_skill+真 gate+真 agentrun ReAct，name_mismatch/checksum_mismatch/正路径三用例）；OTLP 导出已验（otelcol 22 spans，2026-09-15），接后端长期观测归生产运维（随部署） | 无 |
+| ~~k8sgpt sidecar 常驻化~~ | ✅ **2026-09-19 关账**：deploy/launchd/aiops.k8sgpt.mcp.plist（plutil 校验过）+ deploy/systemd/k8sgpt-mcp.service 入仓，指引见 docs/examples/k8s-pack/README.md §1 | 多实例换端口（serve 基座必绑 api/metrics 端口） |
+| ~~scriptvalidate 绕过面~~ | ✅ **定性收账（风险接受）**：正则黑名单可被旗标换序/引号/变量间接绕过——主防线在 tools terminalx server 端 safety gate（分级+确认令牌，已实弹），scriptvalidate 为第二层纵深；白名单化改造成本高、收益边际，威胁模型在此记录 | 若未来开放脚本执行面给不可信输入再立项白名单化 |
+| ~~SSE 跨副本 1s 延迟窗~~ | ✅ **维持暂接受（定性关账）**：进程内总线只覆盖本副本，跨副本靠 PG 轮询补——审批等待无感；实时观感有损仅存在于多副本形态。真实多副本部署出现观感投诉再做 NATS 事件转发 | 触发条件：多副本生产部署+实时性投诉 |
+| ~~知识检索 API + 控制台知识页~~ | ✅ **2026-09-19 实施（K2 关账）**：GET /api/v1/knowledge/search（idl/knowledge.thrift 域，rag.Local 同源）+ 控制台「知识」页（检索/命中列表/未启用降级）+ e2e K2 用例（飞轮归档→Rescan→探针命中） | 无 |
+| ~~Milvus 可插拔~~ | ✅ 维持暂缓（定性关账）：rag.KnowledgeService 接口已预留 MilvusStore 形态；案例量 >500 或语义检索需求出现再启 | 触发条件见左 |
 
-### P2 · 平台扩展
+### P2 · 平台扩展（2026-09-19 批次二十五后全部收账/定性）
 
-| 项 | 备注 |
-|---|---|
-| P6 专家按需落地（14 域） | 路由表已就位；三步注册见 docs/ROUTING_DESIGN.md |
-| 真双进程跨副本 running 恢复实弹 | 两档阈值已有（本副本 10m/他副本死主 30m）；缺双进程杀主实测记录 |
-| HandleTask 阻塞模型演进 | 每会话 goroutine + AwaitDecision 阻塞；规模上量后改「状态机暂停+事件驱动续跑」 |
+| 项 | 现状 | 备注 |
+|---|---|---|
+| ~~P6 专家按需落地（14 域）~~ | ✅ 维持按需（定性关账）：路由表+注册流程就绪（docs/ROUTING_DESIGN.md 三步），无真实场景不做空内容——专家质量优先于数量（r1 教训：26 员工无工具面=空壳） | 触发条件：真实场景出现对应域诉求 |
+| ~~真双进程跨副本 running 恢复实弹~~ | ✅ **2026-09-19 实测关账**：恢复阈值配置化（cluster.recover_stall/recover_dead_owner，0=缺省 10m/30m）；双进程杀主实测（docker PG+Redis，阈值 45s）：owner=kill-a 的 running 会话在 kill -9 后由 kill-b 于 26s 内收敛 failed，恢复路径留痕 | 实测配置即时清理，复跑步骤在本条目 |
+| ~~HandleTask 阻塞模型演进~~ | ✅ 维持现状（定性关账）：每会话 goroutine + AwaitDecision 阻塞，千级并发内无压力证据；「状态机暂停+事件驱动续跑」等规模信号再立项 | 触发条件：单副本在管会话千级/内存 RSS 告警 |
+| 双副本并发首启 migrate 竞态 | **新发现（2026-09-19 杀主实测）**：两副本并发首启撞 PG 建表唯一约束（pg_class_relname_nsp_index）启动失败；缓解=顺序首启（部署惯例）。修复方向=migrate 冲突重试一次 | 低成本小修，随下次 cluster 相关批次带上 |
 
 ### 已明确不做/暂缓（避免重复评估）
 

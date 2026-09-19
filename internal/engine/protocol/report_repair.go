@@ -242,137 +242,171 @@ func walkNormalize(m map[string]any) {
 	for k, v := range m {
 		switch {
 		case stringKeys[k]:
-			if s, ok := coerceString(v); ok {
-				m[k] = s
-			} else if flat, ok := flattenObject(v); ok {
-				// 对象形态的字符串字段（真实 LLM 会输出 redirect:{"to":..,"reason":..}）→ 扁平化文本。
-				m[k] = flat
-			} else if flat, ok := flattenList(v); ok {
-				// 数组形态的字符串字段（实弹 2026-09-09：conclusion 输出结构化条目数组
-				// [{id,title,detail},...]）→ 序号拼接为一段结论文本。类型错会让整份报告
-				// ErrNotReport，而内容本身完全成立——宁归一勿炸。
-				m[k] = flat
-			}
+			normalizeStringKey(m, k, v)
 		case listKeys[k]:
-			// 标量形态的列表字段：needs_followup 布尔（无目标语义）→ 空数组；其余标量 → 单元素数组。
-			if _, isArr := v.([]any); !isArr {
-				if s, ok := coerceString(v); ok {
-					if k == "needs_followup" && (s == "true" || s == "false") {
-						m[k] = []any{}
-					} else if s != "" {
-						m[k] = []any{s}
-					} else {
-						m[k] = []any{}
-					}
-				}
-				continue
-			}
-			if arr, ok := v.([]any); ok {
-				for i, item := range arr {
-					if s, ok := coerceString(item); ok {
-						arr[i] = s
-					}
-				}
-			}
+			normalizeListKey(m, k, v)
 		case k == "decision":
-			// decision 归一：字符串 → 小写化；白名单保留；同义"无决策"词 → 空串；其余非法值保留交 Validate 拦截。
-			// 对象/数组形态（模型自造结构）→ 删除键（decision 可选，无决策语义）。
-			switch v.(type) {
-			case map[string]any, []any:
-				delete(m, k)
-			default:
-				if s, ok := coerceString(v); ok {
-					sd := strings.ToLower(strings.TrimSpace(s))
-					switch {
-					case decisionAll[sd]:
-						m[k] = sd
-					case sd == "pending": // 常见缩写（实弹：模型输出 "pending"）→ 规范枚举
-						m[k] = DecisionPending
-					case decisionNoneSynonyms[sd]:
-						m[k] = ""
-					case decisionProse(sd):
-						// 散文化 decision（含空白/中文/标点等非枚举字符）→ 同归"无决策"
-						// （实弹："采集受限，需人工检查"）。枚举空间的未知 ASCII 词仍拦截。
-						m[k] = ""
-					default:
-						m[k] = sd
-					}
-					// 实弹 2026-09-10（macOS 只读检查）：模型把 pending_approval 当"待处理"用，
-					// 而报告无审批语义（requires_approval 缺失）→ 撞 Validate 一致性红线，
-					// 整份诚实的检查报告被拦。decision 本无治理语义（真正闸门在
-					// action+requires_approval）：pending_approval 而无 requires_approval
-					// 真值时归一为无决策，与自造枚举同待遇。Validate 的红线检查保留作
-					// 直构报告的后备防线。
-					if m[k] == DecisionPending && !rawRequiresApproval(m["recommendation"]) {
-						m[k] = ""
-					}
-				}
-			}
+			normalizeDecision(m, k, v)
 		case k == "scope":
-			// scope 只认 in|out：枚举保留；其余任意形态（主机名/对象/数组）→ in（模型给出了检测对象）。
-			if s, ok := v.(string); ok && (s == "in" || s == "out") {
-				m[k] = s
-			} else {
-				m[k] = "in"
-			}
+			normalizeScope(m, k, v)
 		case k == "charts":
-			// charts 非数组形态：单对象 → 包一层数组；字符串/数字等无结构数据 → 删除
-			// （图表可选，宁无勿炸——绝不能因附件形态让整份报告解析失败）。
-			switch v.(type) {
-			case []any:
-				// 数组保持，元素级漂移交给 ChartSpec.UnmarshalJSON。
-			case map[string]any:
-				m[k] = []any{v}
-			default:
-				delete(m, k)
-			}
+			normalizeCharts(m, k, v)
 		case k == "requires_execution" || k == "requires_approval":
-			// 布尔字段：字符串 "true"/"false"、1/0 → bool（模型常见形态漂移）。
-			if s, ok := v.(string); ok {
-				switch s {
-				case "true":
-					m[k] = true
-				case "false":
-					m[k] = false
-				}
-			} else if f, ok := v.(float64); ok {
-				m[k] = f != 0
-			}
+			normalizeBoolField(m, k, v)
 		case k == "evidence":
-			// 模型常用 "type" 键承载工具名 → 回退映射到 tool（tool 优先）。
-			if arr, ok := v.([]any); ok {
-				for _, item := range arr {
-					if em, ok := item.(map[string]any); ok {
-						if _, hasTool := em["tool"]; !hasTool {
-							if t, hasType := em["type"]; hasType {
-								em["tool"] = t
-							}
-						}
-					}
-				}
-			}
+			normalizeEvidenceTools(m, k, v)
 		}
 		if sub, ok := v.(map[string]any); ok {
 			walkNormalize(sub)
-			// recommendation 特判：steps 非空而 action=none 是语义矛盾——
-			// 有可运行步骤就必须走审批（action 规整为 tune），杜绝"带步骤却免审"。
-			// 同步 requires_approval=true（实弹审计 Critical）：只改 action 不改审批位时，
-			// approval=false 的报告被 Validate 判「可执行但未要求审批」直接整份拒掉
-			//（"必拒"而非注释宣称的"走审批"），而 approval=true 的查看类步骤会被提审。
-			if _, hasSteps := sub["steps"]; hasSteps {
-				if arr, isArr := sub["steps"].([]any); isArr && len(arr) > 0 {
-					if a, hasAction := sub["action"]; !hasAction || a == "none" {
-						sub["action"] = "tune"
-						sub["requires_approval"] = true
-					}
-				}
-			}
+			fixRecommendationContradiction(sub)
 		}
 		if arr, ok := v.([]any); ok {
 			for _, item := range arr {
 				if sub, ok := item.(map[string]any); ok {
 					walkNormalize(sub)
 				}
+			}
+		}
+	}
+}
+
+// normalizeStringKey 字符串字段：标量 coerce；对象/数组形态（真实 LLM 会输出
+// redirect:{"to":..,"reason":..}、conclusion 输出结构化条目数组）→ 扁平化为文本。
+// 类型错会让整份报告 ErrNotReport，而内容本身完全成立——宁归一勿炸（实弹 2026-09-09）。
+func normalizeStringKey(m map[string]any, k string, v any) {
+	if s, ok := coerceString(v); ok {
+		m[k] = s
+	} else if flat, ok := flattenObject(v); ok {
+		m[k] = flat
+	} else if flat, ok := flattenList(v); ok {
+		m[k] = flat
+	}
+}
+
+// normalizeListKey 列表字段：标量形态 → needs_followup 布尔（无目标语义）→ 空数组，
+// 其余标量 → 单元素数组；数组保持并做元素级 coerce。
+func normalizeListKey(m map[string]any, k string, v any) {
+	if _, isArr := v.([]any); !isArr {
+		if s, ok := coerceString(v); ok {
+			if k == "needs_followup" && (s == "true" || s == "false") {
+				m[k] = []any{}
+			} else if s != "" {
+				m[k] = []any{s}
+			} else {
+				m[k] = []any{}
+			}
+		}
+		return
+	}
+	if arr, ok := v.([]any); ok {
+		for i, item := range arr {
+			if s, ok := coerceString(item); ok {
+				arr[i] = s
+			}
+		}
+	}
+}
+
+// normalizeDecision decision 归一：字符串 → 小写化；白名单保留；同义"无决策"词 → 空串；
+// 其余非法值保留交 Validate 拦截。对象/数组形态（模型自造结构）→ 删除键（decision 可选，
+// 无决策语义）。
+func normalizeDecision(m map[string]any, k string, v any) {
+	switch v.(type) {
+	case map[string]any, []any:
+		delete(m, k)
+	default:
+		if s, ok := coerceString(v); ok {
+			sd := strings.ToLower(strings.TrimSpace(s))
+			switch {
+			case decisionAll[sd]:
+				m[k] = sd
+			case sd == "pending": // 常见缩写（实弹：模型输出 "pending"）→ 规范枚举
+				m[k] = DecisionPending
+			case decisionNoneSynonyms[sd]:
+				m[k] = ""
+			case decisionProse(sd):
+				// 散文化 decision（含空白/中文/标点等非枚举字符）→ 同归"无决策"
+				// （实弹："采集受限，需人工检查"）。枚举空间的未知 ASCII 词仍拦截。
+				m[k] = ""
+			default:
+				m[k] = sd
+			}
+			// 实弹 2026-09-10（macOS 只读检查）：模型把 pending_approval 当"待处理"用，
+			// 而报告无审批语义（requires_approval 缺失）→ 撞 Validate 一致性红线，
+			// 整份诚实的检查报告被拦。decision 本无治理语义（真正闸门在
+			// action+requires_approval）：pending_approval 而无 requires_approval
+			// 真值时归一为无决策，与自造枚举同待遇。Validate 的红线检查保留作
+			// 直构报告的后备防线。
+			if m[k] == DecisionPending && !rawRequiresApproval(m["recommendation"]) {
+				m[k] = ""
+			}
+		}
+	}
+}
+
+// normalizeScope scope 只认 in|out：枚举保留；其余任意形态（主机名/对象/数组）→ in
+//（模型给出了检测对象）。
+func normalizeScope(m map[string]any, k string, v any) {
+	if s, ok := v.(string); ok && (s == "in" || s == "out") {
+		m[k] = s
+	} else {
+		m[k] = "in"
+	}
+}
+
+// normalizeCharts charts 非数组形态：单对象 → 包一层数组；字符串/数字等无结构数据 →
+// 删除（图表可选，宁无勿炸——绝不能因附件形态让整份报告解析失败）。数组保持，元素级
+// 漂移交给 ChartSpec.UnmarshalJSON。
+func normalizeCharts(m map[string]any, k string, v any) {
+	switch v.(type) {
+	case []any:
+	case map[string]any:
+		m[k] = []any{v}
+	default:
+		delete(m, k)
+	}
+}
+
+// normalizeBoolField 布尔字段：字符串 "true"/"false"、1/0 → bool（模型常见形态漂移）。
+func normalizeBoolField(m map[string]any, k string, v any) {
+	if s, ok := v.(string); ok {
+		switch s {
+		case "true":
+			m[k] = true
+		case "false":
+			m[k] = false
+		}
+	} else if f, ok := v.(float64); ok {
+		m[k] = f != 0
+	}
+}
+
+// normalizeEvidenceTools 模型常用 "type" 键承载工具名 → 回退映射到 tool（tool 优先）。
+func normalizeEvidenceTools(m map[string]any, k string, v any) {
+	if arr, ok := v.([]any); ok {
+		for _, item := range arr {
+			if em, ok := item.(map[string]any); ok {
+				if _, hasTool := em["tool"]; !hasTool {
+					if t, hasType := em["type"]; hasType {
+						em["tool"] = t
+					}
+				}
+			}
+		}
+	}
+}
+
+// fixRecommendationContradiction recommendation 特判：steps 非空而 action=none 是语义
+// 矛盾——有可运行步骤就必须走审批（action 规整为 tune），杜绝"带步骤却免审"。同步
+// requires_approval=true（实弹审计 Critical）：只改 action 不改审批位时，approval=false
+// 的报告被 Validate 判「可执行但未要求审批」直接整份拒掉（"必拒"而非注释宣称的
+// "走审批"），而 approval=true 的查看类步骤会被提审。
+func fixRecommendationContradiction(sub map[string]any) {
+	if _, hasSteps := sub["steps"]; hasSteps {
+		if arr, isArr := sub["steps"].([]any); isArr && len(arr) > 0 {
+			if a, hasAction := sub["action"]; !hasAction || a == "none" {
+				sub["action"] = "tune"
+				sub["requires_approval"] = true
 			}
 		}
 	}

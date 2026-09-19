@@ -83,7 +83,7 @@ var (
 
 	chainNodes = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_chain_nodes_total",
-		Help: "诊断链节点执行计数（type=agent|tool|condition|approval|notify；outcome=succeeded|skipped|degraded|rejected|expired|gate_wait；spec 2026-09-18-chain-v2-workflow §6）",
+		Help: "诊断链节点执行计数（type=agent|tool|condition|approval|notify|execute；outcome=succeeded|skipped|degraded|rejected|expired|gate_wait；spec 2026-09-18-chain-v2-workflow §6）",
 	}, []string{"type", "outcome"})
 
 	negationHits = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{

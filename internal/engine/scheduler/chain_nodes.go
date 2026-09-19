@@ -15,6 +15,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -65,6 +66,10 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 				return err // 取消/停机等：上抛给 runPackChain 按既有错误路径收口
 			}
 			// 驳回/超时：st.aborted 已置，下一轮循环按其统一 skip 余下节点
+		case "execute":
+			if err := s.runExecuteNode(ctx, sess, topID, st, node); err != nil {
+				return err
+			}
 		case "notify":
 			s.runNotifyNode(ctx, sess, topID, st, node)
 		default: // 校验层已拦；防御兜底按降级记
@@ -263,6 +268,88 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	}
 }
 
+// runExecuteNode 链内预置处置（spec §14）：把模板预置的命令送入平台唯一治理管线
+// （submitForApproval：风险评估→审批闸门→一次性凭据执行→post-verify——LLM 生成方案与
+// 链预置方案同一条法律）。总闸 ChainAllowExecute 关闭/黑名单/主机缺失 → 降级留痕不阻塞
+// 链；驳回 → 链终止（预置方案无「修订重提」语义——自动改写作者命令是不可接受的意外）。
+func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, topID *uint64,
+	st *chainRunState, node agents.ChainStep) error {
+	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
+		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "execute", Depth: 2, Status: "created"}
+	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
+		return fmt.Errorf("execute 节点建行失败: %w", err)
+	}
+	stepID := step.ID
+	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, "created", "running"); err != nil {
+		return fmt.Errorf("execute 节点启动失败: %w", err)
+	}
+	block := func(reason string) {
+		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, reason)
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "skipped")
+		s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainExecuteBlocked, "warn",
+			map[string]any{"chain": st.chainSlug, "reason": reason})
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "skipped")
+		metrics.ObserveChainNode("execute", "blocked")
+		dr := degradedReport(st.chainSlug, fmt.Errorf("预置处置被拦: %s", reason))
+		st.append(&dr)
+	}
+	// 总闸：平台不开闸，模板写了也不跑（观测有损原则——降级留痕，链继续）。
+	if !s.d().ChainAllowExecute {
+		block("平台未开启链内执行（conf chain.allow_execute）")
+		return nil
+	}
+	// 黑名单前置到提审前（与方案面同法：审批通过后才拦会白费整轮审批+凭据核销）。
+	if dangerous := executors.ScreenSteps(node.Steps); len(dangerous) > 0 {
+		block(fmt.Sprintf("预置命令命中灾难命令黑名单: %v", dangerous))
+		return nil
+	}
+	// 目标机防线：空 host 会使命令静默落在服务本机（与方案面同一防线，只读不受此限）。
+	if strings.TrimSpace(sess.Host) == "" {
+		block("会话未指定目标主机，拒绝执行（防止命令静默落在服务本机）")
+		return nil
+	}
+	// 预置方案：request_type 固定 tune（作者不能自封 L4 类目）；高危内容靠黑名单/
+	// change-control 只升不降/MCP safety 门兜底。命令文本已随审批固化，不经 LLM。
+	plan := &protocol.Report{
+		AgentName: st.chainSlug, Domain: "链预置处置",
+		Symptom:    "检测对象：" + sess.Host + "。" + st.input,
+		Conclusion: chainRender(node.Reason, st, sess.Host),
+		Recommendation: &protocol.Rec{Action: protocol.ActionTune,
+			Steps: protocol.StringList(node.Steps), RequiresExecution: true, RequiresApproval: true},
+		RequestType: "tune",
+		Rollback:    chainRender(node.Rollback, st, sess.Host),
+		Confidence:  protocol.ConfidenceMedium,
+		Summary:     "链内预置处置（必经审批闸门）",
+		Scope:       "in",
+	}
+	status, note, final, err := s.submitForApproval(ctx, sess, plan, step)
+	if err != nil {
+		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "预置处置提审失败: "+err.Error())
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "failed")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "failed")
+		return err
+	}
+	switch status {
+	case "approved":
+		if final != nil {
+			if raw, err := json.Marshal(final); err == nil {
+				_ = repo.SetStepReport(ctx, s.d().DB, stepID, raw)
+			}
+			st.append(final)
+		}
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "succeeded")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "succeeded")
+		metrics.ObserveChainNode("execute", "succeeded")
+	case "rejected":
+		st.aborted = "链内预置处置被驳回（" + strings.TrimSpace(note) + "），链终止"
+		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, st.aborted)
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "failed")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "failed")
+		metrics.ObserveChainNode("execute", "rejected")
+	}
+	return nil
+}
+
 // runNotifyNode 通知节点：有损推送——未配置/失败一律降级留痕，绝不阻塞链。
 func (s *Scheduler) runNotifyNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep) {
@@ -426,6 +513,8 @@ func chainNodeTypeOf(node agents.ChainStep) string {
 		return "approval"
 	case "notify":
 		return "notify"
+	case "execute":
+		return "execute"
 	default:
 		return "readonly"
 	}

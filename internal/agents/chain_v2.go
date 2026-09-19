@@ -80,8 +80,22 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 				if s.Message == "" {
 					probs = append(probs, at+": notify 缺 message")
 				}
+			case "execute":
+				// 预置处置（spec §14）：理由与命令必填；总闸在 conf（chain.allow_execute 缺省
+				// 关），黑名单/主机/可执行形态在执行期逐条过——这里只把门 DSL 完整性。
+				if strings.TrimSpace(s.Reason) == "" {
+					probs = append(probs, at+": execute 缺 reason（处置理由，审批卡/审计人读）")
+				}
+				if len(s.Steps) == 0 {
+					probs = append(probs, at+": execute 缺 steps（预置命令至少一条）")
+				}
+				for j, cmd := range s.Steps {
+					if strings.TrimSpace(cmd) == "" {
+						probs = append(probs, fmt.Sprintf("%s: steps[%d] 为空命令", at, j))
+					}
+				}
 			default:
-				probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify）", at, s.Type))
+				probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute）", at, s.Type))
 			}
 		}
 	}

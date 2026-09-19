@@ -567,9 +567,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 		PolicyGate: policyGate,
 		Search:     websearchSvc, Plug: snap.Plug,
-		Chains:      agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
-		ChainNotify: approvalNotifier.ChainNotify,                                            // 链 notify 节点推送缝
-		Log:         log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
+		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
+		ChainNotify:       approvalNotifier.ChainNotify,                                            // 链 notify 节点推送缝
+		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
+		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:        time.Duration(cfg.Scheduler.StepTimeout),
 		SessionTimeout:     time.Duration(cfg.Scheduler.SessionTimeout),
 		AnalyzerFirst:      cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门

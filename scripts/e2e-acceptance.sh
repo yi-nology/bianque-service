@@ -113,6 +113,8 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   export BQ_SERVER_PORT="$PORT"
   # 工具面二进制（config-local 经 ${BQ_TOOLS_BIN} 引用；异机/CI 用环境覆盖）
   export BQ_TOOLS_BIN="${BQ_TOOLS_BIN:-$(pwd)/../lacus/bianque-tools/dist/bianque-tools-darwin-arm64}"
+  # 链内 execute 节点总闸（spec §14；沙盘显式开闸跑审批→执行正路径；生产缺省仍关）
+  export BQ_CHAIN_ALLOW_EXECUTE="${BQ_CHAIN_ALLOW_EXECUTE:-1}"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
@@ -1668,6 +1670,40 @@ CH_RSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
   && pass "CH-4b 意图路由命中链入口" || fail "CH-4b 未路由到链: $(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_RSID' AND type='intent_routed' LIMIT 1")"
 steps_of "$CH_RSID" | grep -q "specialists/memory-analysis" && pass "CH-4b 链节点实际执行" || fail "CH-4b 链未执行"
 
+say "CH-4c execute 节点：预置处置经审批闸门真实执行（spec §14 正路径）"
+CH_X_SPEC='slug: workflow/custom/e2e-exec
+name: E2E 预置处置链
+steps:
+  - agent: specialists/memory-analysis
+    instruction: "内存分析 {{input}}"
+  - type: execute
+    reason: "e2e 预置处置：执行标记命令"
+    steps:
+      - "echo BIANQUE-CHAIN-EXEC-OK"
+    rollback: "无需回退"
+'
+printf '%s\n' "$CH_X_SPEC" > /tmp/ch-exec-e2e.yaml
+CH_X_JSON=$(python3 -c "
+import json
+print(json.dumps({'slug':'workflow/custom/e2e-exec','name':'E2E 预置处置链','description':'execute 节点正路径','spec_yaml':open('/tmp/ch-exec-e2e.yaml').read()}))
+")
+CH_X_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_X_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['chain']['id'])" 2>/dev/null)
+[ -n "$CH_X_ID" ] && pass "CH-4c 含 execute 节点模板创建" || fail "CH-4c 模板创建失败"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":true}" > /dev/null
+CH_XSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_X_ID\",\"input\":\"e2e 预置处置触发\",\"host\":\"localhost\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$CH_XSID" ] && pass "CH-4c 运行建会话" || fail "CH-4c 运行失败"
+CH_XAID=$(wait_approval "$CH_XSID" 40)
+[ -n "$CH_XAID" ] && pass "CH-4c 预置处置挂人工审批" || fail "CH-4c 未提审（总闸未开？）"
+if [ -n "$CH_XAID" ]; then
+  [ "$(events "$CH_XSID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='plan_submit'")" -ge 1 ] \
+    && pass "CH-4c 提审审计留痕（共用治理管线）" || fail "CH-4c 缺提审审计"
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$CH_XAID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+  [ "$(wait_session "$CH_XSID" 90)" = "succeeded" ] && pass "CH-4c 批准后 succeeded" || fail "CH-4c 会话终态"
+  steps_of "$CH_XSID" | grep -q "workflow/heal-execute succeeded" && pass "CH-4c 真执行环节成功" || fail "CH-4c 真执行环节缺失: $(steps_of "$CH_XSID")"
+else
+  wait_session "$CH_XSID" 30 > /dev/null
+fi
+
 say "CH-5 automation entry=chain 到点触发（定时入口）"
 CH_AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
   -d '{"title":"e2e 链定时","trigger_type":"cron","cron_expr":"@every 3600s","entry":"chain","input":"e2e 定时链输入","expert_slug":"workflow/custom/e2e-chain"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
@@ -1696,7 +1732,9 @@ echo "$CH_D1" | grep -q '"code":409' && pass "CH-7 绑定中删除 409" || fail 
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d "{\"automation_id\":\"$CH_AID\"}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}" | grep -q '"code":0' \
   && pass "CH-7 解绑后删除成功" || fail "CH-7 解绑后删除失败"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID')"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID','$CH_XSID')"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_X_ID\"}" > /dev/null
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

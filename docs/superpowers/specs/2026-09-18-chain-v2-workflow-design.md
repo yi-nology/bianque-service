@@ -153,3 +153,30 @@ custom 链启用时编译为 `ChainDef` 注册进 Registry（链顶 slug → 各
 - 匹配序：`labels["chain"]` 直指（显式最高）→ conf 规则首条命中 → 现状 severity 映射。规则指向的链不存在/停用 → 落到下一层，绝不吞告警。
 - conf 装配期注入（`alertSvc.SetChainRoutes`），运行期不热更（重启生效——告警路由是部署拓扑决策，不是页面开关）。
 
+## 14. 二期二批：execute 节点（2026-09-19，链内预置处置）
+
+**原则：不造第二条执行路径。** 链内 execute 节点=「把模板预置的处置方案送入平台既有治理闭环」——提审→风险评估→审批闸门→一次性凭据执行→post-verify 全部复用，实现上把 planAndApprove 的「提审→决策」段抽取为 `submitForApproval` 共用函数（LLM 生成方案与链预置方案同一条法律）。
+
+### 14.1 DSL
+
+```yaml
+- type: execute
+  reason: "清理 30 天前归档日志"      # 必填：审批卡/审计的人读理由
+  steps:                              # 必填非空：预置命令（逐条过黑名单+stepExecutable+MCP safety 门）
+    - "find /data/archive -name '*.log' -mtime +30 -delete"
+  rollback: "无需回退"                # 可选
+```
+
+### 14.2 治理语义（安全缺省）
+
+1. **conf 总闸缺省关**：`chain.allow_execute`（env `BQ_CHAIN_ALLOW_EXECUTE` 可覆盖）。关闭时 execute 节点一律降级留痕（skip+`chain_execute_blocked` 事件）不阻塞链——平台不开闸，模板写了也不执行。
+2. **风险类目固定 tune**：预置方案 request_type 固定 `tune`（基线 L2），模板作者不能自封 delete/L4；高危内容仍由黑名单（ScreenSteps）、stepExecutable、MCP server safety 门、change-control 独立评估（只升不降）四层兜底。
+3. **审批语义与方案面完全一致**：四模式策略矩阵照常生效（confirm 挂人工、auto/full 策略代批且留痕、plan 只审不执）；**驳回=链终止**（预置方案无「修订重提」语义——自动改写作者命令是不可接受的意外），余下节点 skip 留痕。
+4. **执行目标机=会话 host**：空 host 提审前拒绝（与方案面同一防线，防命令静默落服务本机）。
+
+### 14.3 校验与观测
+
+- 保存期：reason 非空、steps 非空且每条非空字符串；执行期：黑名单/主机/可执行形态校验，任一失败=该节点降级占位不阻塞链。
+- 事件/指标：`chain_execute_blocked`（总闸关/校验拦）；节点指标 type=execute；提审/决策/执行审计事件全部由共用管线自动落（plan_submit/execute_step）。
+
+

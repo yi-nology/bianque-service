@@ -58,7 +58,7 @@ var packKnownChains = map[string]bool{
 	"workflow/perf-tuning":   true,
 }
 
-// ChainStep 链步骤（v2：节点五类 agent|tool|condition|approval|notify；type 缺省 agent
+// ChainStep 链步骤（v2：节点六类 agent|tool|condition|approval|notify|execute；type 缺省 agent
 // 即 v1 线性只读链，老 chain.yaml 零改动可跑）。校验规则见 chain_v2.go ValidateChainSteps。
 type ChainStep struct {
 	Type        string         `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify
@@ -71,6 +71,9 @@ type ChainStep struct {
 	Else        []ChainStep    `yaml:"else"`        // condition 节点：未命中分支（可省）
 	Prompt      string         `yaml:"prompt"`      // approval 节点：闸门问语（批准=继续跑链，不是命令执行）
 	Message     string         `yaml:"message"`     // notify 节点：通知文案模板
+	Reason      string         `yaml:"reason"`      // execute 节点：处置理由（审批卡/审计人读）
+	Steps       []string       `yaml:"steps"`       // execute 节点：预置命令（必过黑名单/审批闸门，spec §14）
+	Rollback    string         `yaml:"rollback"`    // execute 节点：回退说明（可选）
 }
 
 // ChainWhen 条件判定域（spec 2026-09-18-chain-v2-workflow §3）：判定对象=最近一份产出

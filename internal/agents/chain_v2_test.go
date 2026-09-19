@@ -19,9 +19,23 @@ func TestValidateChainStepsAllTypes(t *testing.T) {
 		{Type: "tool", Tool: "get_performance_snapshot", Args: map[string]any{"host": "{{host}}"}},
 		{Type: "approval", Prompt: "继续？"},
 		{Type: "notify", Message: "完成 {{summary}}"},
+		{Type: "execute", Reason: "清理归档", Steps: []string{"echo ok"}, Rollback: "无需回退"},
 	}
 	if probs := ValidateChainSteps("workflow/custom/a", steps); len(probs) != 0 {
-		t.Fatalf("五类节点合法链被判非法: %v", probs)
+		t.Fatalf("六类节点合法链被判非法: %v", probs)
+	}
+}
+
+func TestValidateChainStepsExecuteRules(t *testing.T) {
+	cases := map[string]ChainStep{
+		"缺reason": {Type: "execute", Steps: []string{"echo ok"}},
+		"缺steps":  {Type: "execute", Reason: "r"},
+		"空命令":     {Type: "execute", Reason: "r", Steps: []string{"echo ok", "  "}},
+	}
+	for name, st := range cases {
+		if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{st}); len(probs) == 0 {
+			t.Errorf("%s: 未被拒绝", name)
+		}
 	}
 }
 

@@ -10,6 +10,7 @@ export const ROUTES = [
   { key: 'plugins', label: '插件' },
   { key: 'automation', label: '自动化' },
   { key: 'chains', label: '诊断链' },
+  { key: 'knowledge', label: '知识' },
   { key: 'approvals', label: '审批' },
 ] as const;
 

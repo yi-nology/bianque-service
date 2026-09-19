@@ -1783,6 +1783,25 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/de
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":false}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_X_ID\"}" > /dev/null
 
+say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
+mkdir -p knowledge/cases
+cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'
+# e2e 知识探针
+
+处理经验：quartz-flux-probe-9d31 是本条独特标记词，用于知识检索 API 验收命中断言。
+KBEOF
+K_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"query","input":"看看系统时间","host":"localhost"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])")
+[ "$(wait_session "$K_SID" 60)" = "succeeded" ] && pass "K2 探针会话 succeeded（触发飞轮 Rescan）" || fail "K2 探针会话未收敛"
+sleep 2
+K_RES=$(curl -s -m 5 "$BASE/api/v1/knowledge/search?q=quartz-flux-probe-9d31&top_k=5")
+echo "$K_RES" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+assert d['enabled'] is True and d['total_docs'] >= 1, 'knowledge 未启用/空索引'
+assert any('quartz-flux-probe-9d31' in h['doc'] or 'quartz-flux-probe-9d31' in h['snippet'] for h in d['hits']), '探针词未命中'
+print('K2-hit')" 2>/dev/null | grep -q "K2-hit" && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
+rm -f knowledge/cases/e2e-kb-probe.md
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

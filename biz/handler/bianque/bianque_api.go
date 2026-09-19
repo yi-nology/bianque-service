@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
@@ -18,6 +21,7 @@ import (
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
+	knowledge "git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
 	lineage "git.enjoye.top/enjoydream/bianque/biz/model/lineage"
 	mcp "git.enjoye.top/enjoydream/bianque/biz/model/mcp"
 	overview "git.enjoye.top/enjoydream/bianque/biz/model/overview"
@@ -28,6 +32,7 @@ import (
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/network/streamx"
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -1305,4 +1310,67 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &chain.RunChainView{SessionID: sess.SessionID})
+}
+
+// SearchKnowledge 知识检索（K2）：本机 rag.Local TF-IDF，与 platform/knowledge-base
+// agent 工具同源；knowledge/cases/ 飞轮归档经 Rescan 自动进索引。KB 未配置时
+// enabled=false（前端降级说明而非报错）。q 空=仅元信息。
+// @router /api/v1/knowledge/search [GET]
+func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
+	var err error
+	var req knowledge.KnowledgeSearchReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+
+	resp := knowledge.NewKnowledgeSearchView()
+	resp.Enabled = deps.KB != nil
+	if !resp.Enabled {
+		resp.Hits = []*knowledge.KnowledgeHitView{}
+		mw.SuccessResp(c, resp)
+		return
+	}
+	resp.TotalDocs = countKnowledgeDocs(deps.KBDir)
+	topK := int(req.TopK)
+	if topK <= 0 || topK > 50 {
+		topK = 8
+	}
+	resp.Hits = []*knowledge.KnowledgeHitView{}
+	if strings.TrimSpace(req.Q) != "" {
+		chunks, rerr := deps.KB.Retrieve(ctx, req.Q, topK, nil)
+		if rerr != nil {
+			mw.Fail(ctx, c, rerr)
+			return
+		}
+		for _, ch := range chunks {
+			doc := ch.ID
+			if v, ok := ch.Metadata["path"]; ok && doc == "" {
+				doc = v
+			}
+			resp.Hits = append(resp.Hits, &knowledge.KnowledgeHitView{
+				Doc:     doc,
+				Snippet: textutil.TruncEllipsis(strings.TrimSpace(ch.Content), 200),
+				Score:   ch.Score,
+			})
+		}
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// countKnowledgeDocs 索引文档计数（.md/.markdown；目录缺失=0）。知识文档量级小，现算即可。
+func countKnowledgeDocs(dir string) int64 {
+	var n int64
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(d.Name())) {
+		case ".md", ".markdown":
+			n++
+		}
+		return nil
+	})
+	return n
 }

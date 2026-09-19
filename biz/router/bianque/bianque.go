@@ -99,6 +99,10 @@ func Register(r *server.Hertz) {
 				_hosts := _v1.Group("/hosts", _hostsMw()...)
 				_hosts.GET("/probe", append(_probehostMw(), bianque.ProbeHost)...)
 			}
+			{
+				_knowledge := _v1.Group("/knowledge", _knowledgeMw()...)
+				_knowledge.GET("/search", append(_searchknowledgeMw(), bianque.SearchKnowledge)...)
+			}
 		}
 	}
 }

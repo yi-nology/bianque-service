@@ -350,3 +350,13 @@ func _updatechainMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _knowledgeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _searchknowledgeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

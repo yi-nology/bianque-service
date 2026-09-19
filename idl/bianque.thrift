@@ -22,6 +22,7 @@ include "plugin.thrift"
 include "automation.thrift"
 include "alert.thrift"
 include "chain.thrift"
+include "knowledge.thrift"
 
 service BianqueAPI {
     // 会话列表（最近 20 条）
@@ -50,6 +51,9 @@ service BianqueAPI {
 
     // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）
     overview.OverviewView GetOverview() (api.get="/api/v1/overview")
+
+    // 知识检索（K2：本机 rag.Local TF-IDF，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
+    knowledge.KnowledgeSearchView SearchKnowledge(1: knowledge.KnowledgeSearchReq req) (api.get="/api/v1/knowledge/search")
 
     // 审批决策（L4 需 confirm_phrase 两次）
     approval.DecideView Decide(1: approval.DecideReq req) (api.post="/api/v1/approvals/:approval_id/decide")

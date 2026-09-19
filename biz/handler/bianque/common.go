@@ -10,6 +10,8 @@ import (
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
@@ -28,6 +30,8 @@ type Deps struct {
 	Chains      *service.ChainSvc      // 诊断链模板（spec 2026-09-18-chain-v2-workflow）
 	Overview    *service.OverviewSvc   // 平台总览聚合（控制台仪表盘）
 	Alerts      *service.AlertSvc      // 告警 webhook 接入（A2 告警驱动面）
+	KB          *rag.Local             // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用）
+	KBDir       string                 // knowledge 目录（索引文档计数展示用）
 	Bus         *eventbus.Bus
 	Log         logx.Logger
 }

@@ -572,6 +572,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
 		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:        time.Duration(cfg.Scheduler.StepTimeout),
+		RecoverStall:       time.Duration(cfg.Cluster.RecoverStall),
+		RecoverDeadOwner:   time.Duration(cfg.Cluster.RecoverDeadOwner),
 		SessionTimeout:     time.Duration(cfg.Scheduler.SessionTimeout),
 		AnalyzerFirst:      cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
 		GuardChecksumAbort: cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
@@ -742,7 +744,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
-	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc, service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}), Alerts: alertSvc, Bus: bus, Log: log})
+	bianquehandlers.Init(bianquehandlers.Deps{DB: db, Sessions: sessions, Approvals: approvals, Hosts: service.NewHostSvc(pool), Experts: experts, Inventory: inventory, Runbook: service.NewRunbookSvc(db, models), Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc, Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc, service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}), Alerts: alertSvc, KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log})
 	bianqueapi.GeneratedRegister(h)
 
 	// E2 Prometheus 抓取端点：ekit 统一 registry（HTTP 中间件指标 + internal/metrics

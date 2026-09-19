@@ -6,7 +6,6 @@ import {
   ExclamationCircleFilled,
   LoadingOutlined,
   MinusCircleOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useEffect, useRef, useState } from 'react';
 import type { StepNodeVM } from '../../types/domain';
@@ -14,7 +13,7 @@ import { stepTone } from '../../theme';
 import { PlanReportView } from './PlanReportView';
 import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
-import { formatTokens } from '../../utils/usage';
+import { UsageMuted } from '../shared/UsageMuted';
 
 function StatusIcon({ node }: { node: StepNodeVM }) {
   const s = node.step.status;
@@ -61,7 +60,7 @@ export function StepNode({ node }: { node: StepNodeVM }) {
     },
     s.report && {
       key: 'report',
-      label: '本步结果（report）',
+      label: '本步结果',
       children: <PlanReportView raw={s.report} />,
     },
   ].filter(Boolean) as { key: string; label: string; children: React.ReactNode }[];
@@ -88,12 +87,7 @@ export function StepNode({ node }: { node: StepNodeVM }) {
               耗时 {duration}
             </Typography.Text>
           )}
-          {node.usage && (node.usage.prompt > 0 || node.usage.completion > 0 || node.usage.calls > 0) && (
-            <Tag style={{ marginRight: 0 }} icon={<ThunderboltOutlined />} className="mono">
-              {formatTokens(node.usage.prompt)}+{formatTokens(node.usage.completion)} tok · {node.usage.calls} 次调用
-              {node.usage.costUsd !== undefined && node.usage.costUsd > 0 && ` · ≈$${node.usage.costUsd.toFixed(4)}`}
-            </Tag>
-          )}
+          {node.usage && <UsageMuted usage={node.usage} />}
         </Space>
         {s.error && (
           <Typography.Text type="danger" style={{ fontSize: 12 }}>

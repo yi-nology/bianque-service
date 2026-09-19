@@ -14,7 +14,7 @@ const STATUS_VIEW: Record<string, { color: 'warning' | 'success' | 'error' | 'de
   pending: { color: 'warning', text: '待审批' },
   approved: { color: 'success', text: '已批准' },
   rejected: { color: 'error', text: '已驳回' },
-  expired: { color: 'default', text: '已超时（deny by default）' },
+  expired: { color: 'default', text: '已超时自动驳回（未批不执行）' },
   cancelled: { color: 'default', text: '已取消' },
 };
 
@@ -68,13 +68,13 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
   const collapseItems = [
     a.plan_report && {
       key: 'plan',
-      label: '方案详情（plan_report）',
+      label: '方案详情',
       children: <PlanReportView raw={a.plan_report} />,
     },
     // llm_risk_assessment 即 change-control 风控 agent 的 protocol.Report，结构化渲染；异常形态回退原文
     a.llm_risk_assessment && {
       key: 'assessment',
-      label: 'LLM 风险评估',
+      label: '风险复核意见',
       children: <PlanReportView raw={a.llm_risk_assessment} />,
     },
   ].filter(Boolean) as { key: string; label: string; children: React.ReactNode }[];
@@ -107,7 +107,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
         </Space>
         {pending && l4 && (
           <Typography.Text type="warning" style={{ fontSize: 12 }}>
-            L4 高危变更需双确认：输入短语「确认执行 {a.request_type}」后批准，并再次批准完成二次确认
+            高危操作需两步确认：先输入短语「确认执行 {a.request_type}」点批准，再点一次批准生效
           </Typography.Text>
         )}
         {pending && (
@@ -139,9 +139,9 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
         {!pending && a.decided_by && (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {a.decided_by === 'system_policy' ? (
-              <Tooltip title="操作审计门策略代批（auto/full 模式矩阵放行）：审批单/凭据与人工决策同一语义">
+              <Tooltip title="按会话执行方式自动批准（低风险放行），与人工决策同等留痕">
                 <Tag color="blue" style={{ marginRight: 4 }}>
-                  系统代批
+                  系统自动批准
                 </Tag>
               </Tooltip>
             ) : (

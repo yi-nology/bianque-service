@@ -220,7 +220,7 @@ export default function App() {
         onCreated={(id) => {
           refreshSessions();
           selectSession(id);
-          message.success('会话已创建，等待编排');
+          message.success('已发起，正在分诊');
         }}
       />
     </Layout>

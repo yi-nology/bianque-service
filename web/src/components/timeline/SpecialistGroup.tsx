@@ -1,15 +1,14 @@
 // 并行专家组：depth 相同的连续子步骤折叠为网格卡片——"多专家会诊"的核心观感。
 // 网格下方为组级用量/耗时汇总 + 各专家独立的轮次观测流（合并流按 agent 切分——
 // 并行专家的 iteration 序列相互独立，先切分再分组才不会串轮）+ 各成员报告。
-import { Card, Collapse, Space, Tag, Typography } from 'antd';
-import { ThunderboltOutlined } from '@ant-design/icons';
+import { Card, Collapse, Space, Typography } from 'antd';
 import { useMemo } from 'react';
 import { stepTone } from '../../theme';
 import type { StepNodeVM, UsageDigest } from '../../types/domain';
 import { PlanReportView } from './PlanReportView';
 import { RoundFeed } from './ObservationFeed';
 import { groupByAgent } from '../../utils/rounds';
-import { formatTokens } from '../../utils/usage';
+import { UsageMuted } from '../shared/UsageMuted';
 
 function shortName(slug: string): string {
   return slug.replace(/^specialists\//, '').replace(/^platform\//, '');
@@ -59,7 +58,9 @@ function StepCell({ node }: { node: StepNodeVM }) {
         {shortName(s.agent_slug) || s.step_type}
       </span>
       {node.confidence && (
-        <span style={{ color: 'var(--text-secondary)', flexShrink: 0, whiteSpace: 'nowrap' }}>conf={node.confidence}</span>
+        <span style={{ color: 'var(--text-secondary)', flexShrink: 0, whiteSpace: 'nowrap' }}>
+          置信 {node.confidence}
+        </span>
       )}
       {s.error && <span style={{ color: '#ff4d4f', flexShrink: 0 }}>✘</span>}
     </div>
@@ -159,12 +160,7 @@ export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; obs
               耗时 {duration}
             </Typography.Text>
           )}
-          {usage && (usage.prompt > 0 || usage.completion > 0 || usage.calls > 0) && (
-            <Tag style={{ marginRight: 0 }} icon={<ThunderboltOutlined />} className="mono">
-              {formatTokens(usage.prompt)}+{formatTokens(usage.completion)} tok · {usage.calls} 次调用
-              {usage.costUsd !== undefined && usage.costUsd > 0 && ` · ≈$${usage.costUsd.toFixed(4)}`}
-            </Tag>
-          )}
+          {usage && <UsageMuted usage={usage} />}
         </Space>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
           {steps.map((n, i) => (

@@ -44,8 +44,8 @@ export function Composer(props: {
       <Sender
         placeholder={
           terminal
-            ? '会话已结束：输入内容将重新触发一轮编排'
-            : '补充信息（本轮结束后自动续跑）/ 多轮续跑（Enter 发送，Shift+Enter 换行）'
+            ? '这台机器有新问题？直接输入，重新发起一轮诊断'
+            : '随时补充信息（如日志片段、复现步骤），本轮结束后自动接着查'
         }
         value={value}
         onChange={setValue}

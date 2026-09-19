@@ -2,7 +2,7 @@
 // host 为目标机标识：支持服务端可 SSH 直连的主机名/IP/~/.ssh/config 别名。
 // 输入防抖/失焦触发连通性预检（ask-ops 转发）：探测是帮助不是门禁——不可达仅警告，
 // 提交仍放行（机器暂时不可达不该挡住建会话，如维护窗口预约排查）。
-import { App as AntApp, AutoComplete, Form, Input, Modal, Select, Typography } from 'antd';
+import { App as AntApp, AutoComplete, Form, Input, Modal, Segmented, Select, Typography } from 'antd';
 import {
   ApiOutlined,
   CheckCircleOutlined,
@@ -10,13 +10,23 @@ import {
   DesktopOutlined,
   LoadingOutlined,
   QuestionCircleOutlined,
+  SearchOutlined,
+  AlertOutlined,
+  SafetyOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { createSession } from '../../api/sessions';
 import { probeHost, type HostProbeView } from '../../api/hosts';
 import { useSessionStore } from '../../store/sessionStore';
-import { POLICY_MODE_OPTIONS } from '../../utils/vocab';
+import { POLICY_MODE_OPTIONS, policyModePlain } from '../../utils/vocab';
+
+// 入口三卡（首公里）：图标+人话说明动态跟随选中项；值域与后端 entry 词表同源。
+const ENTRY_HINTS: Record<string, string> = {
+  incident: '描述故障现象，自动分诊到对应专家诊断处置',
+  patrol: '对目标机做一轮例行体检，输出健康结论',
+  query: '问一个运维问题，直接给答案',
+};
 
 // 探测结果会话内缓存：同 host 60s 内不重复打后端（每次探测都是一次真实 TCP/ssh 连接）。
 const PROBE_CACHE_TTL_MS = 60_000;
@@ -84,6 +94,11 @@ export function CreateSessionModal(props: {
   const [form] = Form.useForm();
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState<ProbeState>({ kind: 'idle' });
+  // 高级选项（执行方式）默认收起：默认档「执行前需我确认」开箱即用；字段常驻挂载
+  // （CSS 隐藏而非条件渲染），保证 submit 时 policy_mode 值必在。
+  const [advOpen, setAdvOpen] = useState(false);
+  const entryValue = Form.useWatch('entry', form);
+  const policyValue = Form.useWatch('policy_mode', form);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
   // 探测序号：竞态防护——慢的旧探测返回不得覆盖新输入的探测结果。
   const probeSeq = useRef(0);
@@ -168,12 +183,12 @@ export function CreateSessionModal(props: {
 
   return (
     <Modal
-      title={pinnedExpert ? `与 ${pinnedExpert} 对话` : '新建会话'}
+      title={pinnedExpert ? `与 ${pinnedExpert} 对话` : '发起诊断'}
       open={open}
       onCancel={onClose}
       onOk={submit}
       confirmLoading={busy}
-      okText={unreachable ? '仍要创建' : '创建'}
+      okText={unreachable ? '仍要创建' : '发起'}
       cancelText="取消"
     >
       {pinnedExpert && (
@@ -182,26 +197,42 @@ export function CreateSessionModal(props: {
         </Typography.Paragraph>
       )}
       <Form form={form} layout="vertical" initialValues={{ entry: 'incident', policy_mode: 'confirm' }}>
-        <Form.Item name="entry" label="入口" rules={[{ required: true }]}>
-          <Select
+        <Form.Item name="entry" style={{ marginBottom: 8 }} rules={[{ required: true }]}>
+          <Segmented
+            block
             options={[
-              { value: 'incident', label: '报障：出了问题，需要诊断处理' },
-              { value: 'patrol', label: '巡检：没出问题，做一轮体检' },
-              { value: 'query', label: '查询：问一个问题' },
+              { value: 'incident', label: <span><AlertOutlined /> 报障</span> },
+              { value: 'patrol', label: <span><SafetyOutlined /> 巡检</span> },
+              { value: 'query', label: <span><SearchOutlined /> 查询</span> },
             ]}
           />
         </Form.Item>
-        <Form.Item
-          name="policy_mode"
-          label="执行方式"
-          extra={
-            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              灾难命令黑名单与高危变更（L4）双确认在任何方式下都不豁免。
+        <Typography.Text type="secondary" style={{ display: 'block', fontSize: 11, marginBottom: 12, minHeight: 16 }}>
+          {ENTRY_HINTS[entryValue] ?? ENTRY_HINTS.incident}
+        </Typography.Text>
+        {/* 高级选项：CSS 隐藏保字段挂载（Collapse 懒挂载会让 policy_mode 缺值）。 */}
+        <div style={{ marginBottom: 12 }}>
+          <Typography.Link style={{ fontSize: 12 }} onClick={() => setAdvOpen(!advOpen)}>
+            高级选项
+            <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 6 }}>
+              执行方式：{policyModePlain(policyValue)?.label ?? '执行前需我确认'}
             </Typography.Text>
-          }
-        >
-          <Select options={POLICY_MODE_OPTIONS} />
-        </Form.Item>
+          </Typography.Link>
+          <div style={{ display: advOpen ? undefined : 'none', marginTop: 8 }}>
+            <Form.Item
+              name="policy_mode"
+              label="执行方式"
+              style={{ marginBottom: 8 }}
+              extra={
+                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                  灾难命令黑名单与高危变更（L4）双确认在任何方式下都不豁免。
+                </Typography.Text>
+              }
+            >
+              <Select options={POLICY_MODE_OPTIONS} />
+            </Form.Item>
+          </div>
+        </div>
         <Form.Item
           name="host"
           label={

@@ -77,6 +77,30 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	out := &Staged{}
 	keep := map[string]bool{} // 本次落盘绝对路径集（写-后-剪的保留清单）
 	// 1) refs → 显式请求面（root 实例名）
+	roots, err := st.resolveRoots(ctx, refs, out)
+	if err != nil {
+		return nil, err
+	}
+	// 2) via（credential_ref 字段）递归展开：被引用者先物化；链上任一环不可用 → 根整体跳过
+	order := st.expandVias(ctx, roots, out)
+	// 3) 按依赖序物化
+	if err := st.materialize(ctx, order, dir, out, keep); err != nil {
+		return nil, err
+	}
+	// 4) env 组装：base 条目按绑定类型恒注入，per-instance 条目随实例追加（详见函数注释）
+	st.assembleEnv(ctx, refs, order, dir, out)
+	// 5) 剪除本次清单之外的陈旧文件与残留 .tmp（先文件后空目录；目录根保留）
+	pruneStale(dir, keep)
+
+	st.loadedRefs[server] = append([]string(nil), refs...)
+	st.loadedNames[server] = append([]string(nil), roots...)
+	return out, nil
+}
+
+// resolveRoots 阶段①：refs → 显式请求面（root 实例名）。ref 类型未声明属配置错误报错
+//（conf fail-fast 的运行时兜底）；"type:*"/无 name → 该类型全部启用实例；实例不存在/
+// 已禁用属运行数据问题：跳过留痕不报错；类型不符属引用书写错误：报错。
+func (st *Stager) resolveRoots(ctx context.Context, refs []string, out *Staged) ([]string, error) {
 	var roots []string
 	for _, ref := range refs {
 		typ, name, hasName := strings.Cut(ref, ":")
@@ -109,8 +133,12 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 		}
 		roots = append(roots, name)
 	}
+	return roots, nil
+}
 
-	// 2) via（credential_ref 字段）递归展开：被引用者先物化；链上任一环不可用 → 根整体跳过
+// expandVias 阶段②：via（credential_ref 字段）递归展开，产出按依赖序（被引用者在前）
+// 的物化清单；链上任一环不可用 → 根整体跳过（skip 留痕），深度 >3 报错防环。
+func (st *Stager) expandVias(ctx context.Context, roots []string, out *Staged) []string {
 	expanded := map[string]bool{}
 	var order []string
 	var expand func(name string, depth int) error
@@ -154,8 +182,12 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 			out.Skipped = append(out.Skipped, SkipNote{Name: r, Reason: err.Error()})
 		}
 	}
+	return order
+}
 
-	// 3) 按依赖序物化
+// materialize 阶段③：按依赖序落盘文件（ContentFrom 直取 / renderer 渲染， confined 写）。
+// 物化时缺失/解密失败 skip 留痕；renderer 未注册/落盘失败属配置或环境故障：fail-fast。
+func (st *Stager) materialize(ctx context.Context, order []string, dir string, out *Staged, keep map[string]bool) error {
 	for _, name := range order {
 		row, err := st.store.Get(ctx, name)
 		if err != nil {
@@ -178,28 +210,31 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 			} else {
 				rn, ok := builtinRenderers[t.Spec.Inject.Renderer]
 				if !ok {
-					return nil, fmt.Errorf("类型 %s renderer %q 未注册", row.Type, t.Spec.Inject.Renderer)
+					return fmt.Errorf("类型 %s renderer %q 未注册", row.Type, t.Spec.Inject.Renderer)
 				}
 				content, err = rn(name, fields, dir)
 				if err != nil {
-					return nil, fmt.Errorf("实例 %s 渲染失败: %w", name, err)
+					return fmt.Errorf("实例 %s 渲染失败: %w", name, err)
 				}
 			}
 			rel := Interpolate(fs.Path, name, fields, dir)
 			final, err := st.writeConfined(dir, rel, content, fs.Mode)
 			if err != nil {
-				return nil, fmt.Errorf("实例 %s 落盘失败: %w", name, err)
+				return fmt.Errorf("实例 %s 落盘失败: %w", name, err)
 			}
 			out.Files = append(out.Files, rel)
 			keep[final] = true
 		}
 		out.Staged = append(out.Staged, name)
 	}
+	return nil
+}
 
-	// 4) env 组装：base 条目（模板仅含 ${staging_dir}）按绑定类型恒注入（零实例也在——
-	// agentkit 懒拉起子进程的 env 在首次调用烘焙，resync 只写文件不补 env，自挖 bug ⑦）；
-	// per-instance 条目（含 ${name}/${field}，如 KUBECONFIG 指向具体实例文件）随实例追加。
-	// 同名值收集去重后":"拼接（kubeconfig 多文件合并语义）。
+// assembleEnv 阶段④：base 条目（模板仅含 ${staging_dir}）按绑定类型恒注入（零实例也在——
+// agentkit 懒拉起子进程的 env 在首次调用烘焙，resync 只写文件不补 env，自挖 bug ⑦）；
+// per-instance 条目（含 ${name}/${field}，如 KUBECONFIG 指向具体实例文件）随实例追加。
+// 同名值收集去重后":"拼接（kubeconfig 多文件合并语义）。
+func (st *Stager) assembleEnv(ctx context.Context, refs []string, order []string, dir string, out *Staged) {
 	boundTypes := map[string]bool{}
 	for _, ref := range refs {
 		typ, _, _ := strings.Cut(ref, ":")
@@ -248,8 +283,11 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	for _, n := range dedup(envOrder) {
 		out.Env = append(out.Env, n+"="+strings.Join(byName[n], ":"))
 	}
+}
 
-	// 剪除本次清单之外的陈旧文件与残留 .tmp（先文件后空目录；目录根保留）
+// pruneStale 阶段⑤：剪除保留清单之外的陈旧文件与残留 .tmp（先文件后空目录；目录根保留；
+// 仅空目录会 Remove 成功）。
+func pruneStale(dir string, keep map[string]bool) {
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil || p == dir {
 			return nil
@@ -270,10 +308,6 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	for _, d := range dirs {
 		_ = os.Remove(d) // 仅空目录会成功
 	}
-
-	st.loadedRefs[server] = append([]string(nil), refs...)
-	st.loadedNames[server] = append([]string(nil), roots...)
-	return out, nil
 }
 
 // RestageBindings 重物化全部已绑定 server 的 staging（P2-④ 即时生效通道）：

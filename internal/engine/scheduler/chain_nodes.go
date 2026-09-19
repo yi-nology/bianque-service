@@ -129,15 +129,15 @@ func (s *Scheduler) skipChainNode(ctx context.Context, sess *model.Session, topI
 	st *chainRunState, node agents.ChainStep) {
 	label := chainNodeLabel(node)
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
-		Seq: st.nextSeq(), AgentSlug: label, StepType: chainNodeTypeOf(node), Depth: 2, Status: "created"}
+		Seq: st.nextSeq(), AgentSlug: label, StepType: chainNodeTypeOf(node), Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
 		s.logf("链 skip 留痕建行失败: %v", err)
 		return
 	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, step.ID, "created", "skipped"); err != nil {
+	if _, err := repo.TransitionStep(ctx, s.d().DB, step.ID, stepCreated, stepSkipped); err != nil {
 		s.logf("链 skip 迁移失败: %v", err)
 	}
-	s.pubStepFinished(sess.SessionID, sess.CaseID, step.ID, label, "skipped")
+	s.pubStepFinished(sess.SessionID, sess.CaseID, step.ID, label, stepSkipped)
 	metrics.ObserveChainNode(chainStepTypeOf(node), "skipped")
 }
 
@@ -145,20 +145,19 @@ func (s *Scheduler) skipChainNode(ctx context.Context, sess *model.Session, topI
 // 工具引用形如 server.tool（server 名即 conf mcp.servers 键）；任何失败降级占位不阻塞。
 func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep) *protocol.Report {
-	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
-		Seq: st.nextSeq(), AgentSlug: node.Tool, StepType: "readonly", Depth: 2, Status: "created"}
-	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
-		dr := degradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", err))
+	step, createErr, startErr := s.startChainStep(ctx, sess, topID, st.nextSeq(), node.Tool, "readonly")
+	if createErr != nil {
+		dr := degradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
 		return &dr
 	}
 	stepID := step.ID
-	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, "created", "running"); err != nil {
-		s.logf("工具节点启动迁移失败: %v", err)
+	if startErr != nil {
+		s.logf("工具节点启动迁移失败: %v", startErr)
 	}
 	fail := func(reason string) *protocol.Report {
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, reason)
-		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "failed")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, node.Tool, "failed")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepFailed)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, node.Tool, stepFailed)
 		metrics.ObserveChainNode("tool", "degraded")
 		dr := degradedReport(node.Tool, fmt.Errorf("%s", reason))
 		return &dr
@@ -185,10 +184,10 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 		return fail("工具执行失败: " + err.Error())
 	}
 	text := protocol.UnwrapMCPText(out)
-	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "succeeded")
+	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSucceeded)
 	rawRep, _ := json.Marshal(map[string]any{"tool": node.Tool, "snippet": firstLineN(text, 400)})
 	_ = repo.SetStepReport(ctx, s.d().DB, stepID, rawRep)
-	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, node.Tool, "succeeded")
+	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, node.Tool, stepSucceeded)
 	metrics.ObserveChainNode("tool", "succeeded")
 	return &protocol.Report{
 		AgentName: node.Tool, Domain: "工具采集",
@@ -207,15 +206,15 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep) (bool, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
-		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "approval", Depth: 2, Status: "created"}
+		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "approval", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
 		return false, fmt.Errorf("闸门环节建行失败: %w", err)
 	}
 	stepID := step.ID
-	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, "created", "running"); err != nil {
+	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, stepCreated, stepRunning); err != nil {
 		return false, fmt.Errorf("闸门环节启动失败: %w", err)
 	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, "running", "waiting_approval"); err != nil {
+	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepWaitingApproval); err != nil {
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "进入等待审批态失败")
 		return false, fmt.Errorf("闸门环节进入等待态失败: %w", err)
 	}
@@ -243,19 +242,19 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	if err != nil {
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
-		stepStatus := "failed"
+		stepStatus := stepFailed
 		if context.Cause(ctx) == ErrUserCancelled {
-			stepStatus = "cancelled"
+			stepStatus = stepCancelled
 		}
 		_, _ = repo.SetStepError(dctx, s.d().DB, stepID, "等待闸门决策失败: "+err.Error())
-		if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, "waiting_approval", stepStatus); terr != nil {
+		if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, stepWaitingApproval, stepStatus); terr != nil {
 			s.logf("链闸门收尾迁移失败: approval=%s err=%v", approvalID, terr)
 		}
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepStatus)
 		return false, fmt.Errorf("等待链闸门决策失败: %w", err)
 	}
 	dctx, dcancel := detachedCtx()
-	if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, "waiting_approval", approvalToStep(status)); terr != nil {
+	if _, terr := repo.TransitionStep(dctx, s.d().DB, stepID, stepWaitingApproval, approvalToStep(status)); terr != nil {
 		s.logf("链闸门终态迁移失败: approval=%s status=%s err=%v", approvalID, status, terr)
 	}
 	dcancel()
@@ -283,21 +282,20 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 // 链；驳回 → 链终止（预置方案无「修订重提」语义——自动改写作者命令是不可接受的意外）。
 func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep) error {
-	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
-		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "execute", Depth: 2, Status: "created"}
-	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
-		return fmt.Errorf("execute 节点建行失败: %w", err)
+	step, createErr, startErr := s.startChainStep(ctx, sess, topID, st.nextSeq(), st.chainSlug, "execute")
+	if createErr != nil {
+		return fmt.Errorf("execute 节点建行失败: %w", createErr)
 	}
 	stepID := step.ID
-	if _, err := repo.TransitionStep(ctx, s.d().DB, stepID, "created", "running"); err != nil {
-		return fmt.Errorf("execute 节点启动失败: %w", err)
+	if startErr != nil {
+		return fmt.Errorf("execute 节点启动失败: %w", startErr)
 	}
 	block := func(reason string) {
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, reason)
-		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "skipped")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSkipped)
 		s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainExecuteBlocked, "warn",
 			map[string]any{"chain": st.chainSlug, "reason": reason})
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "skipped")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSkipped)
 		metrics.ObserveChainNode("execute", "blocked")
 		dr := degradedReport(st.chainSlug, fmt.Errorf("预置处置被拦: %s", reason))
 		st.append(&dr)
@@ -334,8 +332,8 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 	status, note, final, err := s.submitForApproval(ctx, sess, plan, step)
 	if err != nil {
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "预置处置提审失败: "+err.Error())
-		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "failed")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "failed")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepFailed)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepFailed)
 		return err
 	}
 	switch status {
@@ -346,14 +344,14 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 			}
 			st.append(final)
 		}
-		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "succeeded")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "succeeded")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSucceeded)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSucceeded)
 		metrics.ObserveChainNode("execute", "succeeded")
 	case model.ApprovalRejected:
 		st.aborted = "链内预置处置被驳回（" + strings.TrimSpace(note) + "），链终止"
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, st.aborted)
-		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "failed")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "failed")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepFailed)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepFailed)
 		metrics.ObserveChainNode("execute", "rejected")
 	}
 	return nil
@@ -450,7 +448,7 @@ func branchNames(brs []agents.ChainBranch) []string {
 func (s *Scheduler) runNotifyNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
-		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "notify", Depth: 2, Status: "created"}
+		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "notify", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
 		s.logf("notify 节点建行失败: %v", err)
 		return
@@ -462,16 +460,16 @@ func (s *Scheduler) runNotifyNode(ctx context.Context, sess *model.Session, topI
 		sent = s.d().ChainNotify(st.chainSlug, text)
 	}
 	if sent {
-		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "created", "succeeded")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "succeeded")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepCreated, stepSucceeded)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSucceeded)
 		metrics.ObserveChainNode("notify", "succeeded")
 		return
 	}
 	_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "通知未发送（webhook 未配置或发送失败）")
-	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "created", "skipped")
+	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepCreated, stepSkipped)
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainNotifySkipped, "warn",
 		map[string]any{"chain": st.chainSlug, "reason": "webhook 未配置或发送失败"})
-	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, "skipped")
+	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSkipped)
 	metrics.ObserveChainNode("notify", "degraded")
 }
 

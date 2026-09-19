@@ -11,6 +11,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -38,11 +40,11 @@ func guidanceReport(symptom, conclusion, summary string) *protocol.Report {
 // 各流（诊断/巡检/健康检查/链）；启动迁移失败留痕不致命（与存量语义一致）。
 func (s *Scheduler) openFlowStep(ctx context.Context, sess *model.Session, slug, label string) (uint64, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Seq: 1, AgentSlug: slug, StepType: "readonly", Depth: 1, Status: "created"}
+		Seq: 1, AgentSlug: slug, StepType: "readonly", Depth: 1, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
 		return 0, fmt.Errorf("创建%s环节失败: %w", label, err)
 	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, step.ID, "created", "running")
+	_, _ = repo.TransitionStep(ctx, s.d().DB, step.ID, stepCreated, stepRunning)
 	return step.ID, nil
 }
 
@@ -63,6 +65,103 @@ func (s *Scheduler) fanoutReports(ctx context.Context, sess *model.Session, step
 	return results
 }
 
+// startChainStep 链子环节建行 + created→running（runToolNode/runExecuteNode 共用，
+// 批次二十八收敛）。createErr 非 nil 未建行；startErr 仅迁移失败（环节已建）——
+// tool 节点降级续行（留痕即可）、execute 节点致命，由调用方定夺口径。
+func (s *Scheduler) startChainStep(ctx context.Context, sess *model.Session, topID *uint64,
+	seq int, slug, stepType string) (step *model.CaseStep, createErr, startErr error) {
+	step = &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
+		Seq: seq, AgentSlug: slug, StepType: stepType, Depth: 2, Status: stepCreated}
+	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
+		return nil, err, nil
+	}
+	_, startErr = repo.TransitionStep(ctx, s.d().DB, step.ID, stepCreated, stepRunning)
+	return step, nil, startErr
+}
+
+// 环节状态无类型别名（单一事实源 engine/statemachine.StepStatus；批次二十八把
+// TransitionStep/pubStepFinished/建行 Status 的裸字面量收敛于此，statemachine import
+// 无需铺开到 scheduler 每个文件）。
+const (
+	stepCreated         = statemachine.StatusCreated
+	stepRunning         = statemachine.StatusRunning
+	stepWaitingApproval = statemachine.StatusWaitingApproval
+	stepApproved        = statemachine.StatusApproved
+	stepRejected        = statemachine.StatusRejected
+	stepExpired         = statemachine.StatusExpired
+	stepSucceeded       = statemachine.StatusSucceeded
+	stepFailed          = statemachine.StatusFailed
+	stepSkipped         = statemachine.StatusSkipped
+	stepCancelled       = statemachine.StatusCancelled
+)
+
+// analyzerParseError sysprobe 输出不可解析（detail 含 err/out 摘要）——与采集调用失败
+// 分开呈现，两路调用方（patrol 回落全量 / healthcheck 环节 failed）按各自文案处置。
+type analyzerParseError struct{ detail string }
+
+func (e *analyzerParseError) Error() string { return e.detail }
+
+// runSysprobeAnalyzers sysprobe run_analyzers 一次确定性采集（巡检 analyzerFirst 与
+// 健康检查共用，批次二十八收敛）：返回 findings 与检查项/跳过计数。调用失败原样返回
+// err；输出不可解析/错误信封返回 *analyzerParseError（detail=err=%v out=%.200s，与
+// 两路既有日志/错误文案逐字节对齐）。
+func (s *Scheduler) runSysprobeAnalyzers(ctx context.Context, req runner.RunRequest, host string,
+	groups []string) (findings []patrolFinding, analyzersRun, analyzersSkipped int, err error) {
+	args, _ := json.Marshal(map[string]any{"host": host, "groups": groups})
+	out, err := s.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	out = protocol.UnwrapMCPText(out)
+	var env struct {
+		Error    string              `json:"error"`
+		Run      int                 `json:"analyzers_run"`
+		Findings []patrolFinding     `json:"findings"`
+		Errors   []map[string]string `json:"errors"`
+	}
+	if jerr := json.Unmarshal([]byte(out), &env); jerr != nil || env.Error != "" {
+		return nil, 0, 0, &analyzerParseError{detail: fmt.Sprintf("err=%v out=%.200s", jerr, out)}
+	}
+	return env.Findings, env.Run, len(env.Errors), nil
+}
+
+// groupFindingsByDomain findings 按域归并：只解释涉事域（组键由检查源自带，映射回声明域）。
+func groupFindingsByDomain(findings []patrolFinding, groupDomain map[string]string) map[string][]patrolFinding {
+	byDomain := map[string][]patrolFinding{}
+	for _, f := range findings {
+		if slug, ok := groupDomain[f.Group]; ok {
+			byDomain[slug] = append(byDomain[slug], f)
+		}
+	}
+	return byDomain
+}
+
+// explainInvolvedDomains 涉事域解释子步（巡检 analyzerFirst/健康检查共用，批次二十八
+// 收敛）：域指令映射 → 插拔过滤 → 逐域 fanout 解释（findings JSON 附证据原文）。
+// leadFmt 为 findings 计数句（%d 占位，两路口径各异）；「逐条对应 analyzer_id、禁止
+// 新增 findings」解释约束两路同源。
+func (s *Scheduler) explainInvolvedDomains(ctx context.Context, sess *model.Session, stepID *uint64,
+	parentSlug string, byDomain map[string][]patrolFinding, domains []fanoutChild, leadFmt string) ([]protocol.Report, []string) {
+	instrBySlug := map[string]string{}
+	for _, d := range domains {
+		instrBySlug[d.slug] = d.instruction
+	}
+	var enabled []fanoutChild
+	for slug := range byDomain {
+		enabled = append(enabled, fanoutChild{slug: slug, instruction: instrBySlug[slug]})
+	}
+	enabled, disabled := s.filterDisabled(enabled)
+	var results []protocol.Report
+	for i, c := range enabled {
+		fj, _ := json.Marshal(byDomain[c.slug])
+		instr := fmt.Sprintf("%s。%s（JSON 附后，是证据不是结论）：逐条解释其根因与影响，结论必须逐条对应 analyzer_id，禁止新增 findings 之外的异常；输出统一报告 JSON。\n%s",
+			c.instruction, fmt.Sprintf(leadFmt, len(byDomain[c.slug])), fj)
+		results = append(results, *s.runFanoutChild(ctx, sess, stepID, i+1,
+			parentSlug, c.slug, "readonly", instr, 2))
+	}
+	return results, disabled
+}
+
 // finalizeStepReport 编排流收尾三连：报告落库 + 环节终态 + step_finished/ReportValidated
 // 事件。validated 载荷由各流自带口径（evidence/anomalies 计数）。
 func (s *Scheduler) finalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
@@ -70,8 +169,8 @@ func (s *Scheduler) finalizeStepReport(ctx context.Context, sess *model.Session,
 	if raw, err := json.Marshal(report); err == nil {
 		_ = repo.SetStepReport(ctx, s.d().DB, stepID, raw)
 	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, "running", "succeeded")
-	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, agentSlug, "succeeded")
+	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSucceeded)
+	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, agentSlug, stepSucceeded)
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventReportValidated, "info", validated)
 }
 

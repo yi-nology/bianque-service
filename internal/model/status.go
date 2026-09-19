@@ -1,7 +1,7 @@
 // status.go — 会话/审批状态与机器身份 creator 的单一常量源（批次二十七收敛）。
-// 值即 DB 列与事件载荷的历史字面量，只增不改。环节（step）状态不在此定义：
-// engine/statemachine.StepStatus 已是类型化单源；repo.TransitionStep 暂以裸字面量
-// 调用属已知缺口（批次二十七 spec §1-D）。
+// 值即 DB 列与事件载荷的历史字面量，只增不改。环节（step）状态单一事实源在
+// engine/statemachine.StepStatus（批次二十八起 scheduler 侧以 stepXxx 无类型别名消费，
+// 裸字面量缺口已关）。
 package model
 
 import "strings"

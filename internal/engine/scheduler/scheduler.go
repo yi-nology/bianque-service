@@ -22,7 +22,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -590,7 +589,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 会话仍标 succeeded」的收口；终态语义不引入新状态，只加复核标志）。
 	if steps, serr := repo.ListStepsBySession(dctx, db, sess.SessionID); serr == nil {
 		for _, st := range steps {
-			if st.Status == string(statemachine.StatusFailed) {
+			if st.Status == stepFailed {
 				finished["needs_review"] = true
 				needsReview = true
 				break

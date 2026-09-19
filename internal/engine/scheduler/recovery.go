@@ -102,7 +102,7 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 			if err != nil || !ok { // 他方已处理
 				continue
 			}
-			_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", approvalToStep(a.Status))
+			_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, approvalToStep(a.Status))
 			s.finishSessionFailed(ctx, sess, fmt.Errorf(
 				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
 		default: // pending：活流程等待中
@@ -195,8 +195,8 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 		s.mu.Unlock()
 	}()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
-	_, _ = repo.TransitionStep(ctx, db, a.StepID, "waiting_approval", "approved")
-	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, "compliance/change-control", "approved")
+	_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, stepApproved)
+	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, "compliance/change-control", stepApproved)
 	s.pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": a.ApprovalID, "status": "approved", "by": "recovery"})
 

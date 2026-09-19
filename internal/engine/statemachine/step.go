@@ -7,18 +7,20 @@ import "fmt"
 // StepStatus 环节状态。
 type StepStatus string
 
+// 无类型常量（批次二十八）：同一取值既可作 StepStatus 用（转移表/判定），也可作
+// string 直传 repo.TransitionStep 等以字符串参数调用的位点——单一事实源不设两份。
 const (
-	StatusCreated         StepStatus = "created"
-	StatusRunning         StepStatus = "running"
-	StatusWaitingApproval StepStatus = "waiting_approval"
-	StatusApproved        StepStatus = "approved"
-	StatusRejected        StepStatus = "rejected"
-	StatusExpired         StepStatus = "expired"
-	StatusSucceeded       StepStatus = "succeeded"
-	StatusFailed          StepStatus = "failed"
-	StatusRolledBack      StepStatus = "rolled_back"
-	StatusSkipped         StepStatus = "skipped"
-	StatusCancelled       StepStatus = "cancelled"
+	StatusCreated         = "created"
+	StatusRunning         = "running"
+	StatusWaitingApproval = "waiting_approval"
+	StatusApproved        = "approved"
+	StatusRejected        = "rejected"
+	StatusExpired         = "expired"
+	StatusSucceeded       = "succeeded"
+	StatusFailed          = "failed"
+	StatusRolledBack      = "rolled_back"
+	StatusSkipped         = "skipped"
+	StatusCancelled       = "cancelled"
 )
 
 // StepType 环节类别；plan/execute 必经审批态，readonly 裁剪审批（AGENTS 治理闸门）。

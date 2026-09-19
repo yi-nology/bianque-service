@@ -65,7 +65,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	// 建环节→留痕→失败收尾，不转述不静默；调用方按既有 degraded 语义收敛，不阻塞链条。
 	if !s.d().Plug.Enabled(slug) {
 		step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: parent,
-			Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: "created"}
+			Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: stepCreated}
 		if err := repo.CreateStep(ctx, db, step); err != nil {
 			return nil, nil, fmt.Errorf("创建环节失败: %w", err)
 		}
@@ -75,13 +75,13 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			"policy": "专家已被管理员停用；skip 留痕，不阻塞链条",
 		})
 		_, _ = repo.SetStepError(ctx, db, stepID, "专家已被停用（plug gate）")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, slug, "failed")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, slug, stepFailed)
 		return step, nil, fmt.Errorf("专家 %s 已被停用", slug)
 	}
 
 	step := &model.CaseStep{
 		CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: parent,
-		Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: "created",
+		Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: stepCreated,
 	}
 	if err := repo.CreateStep(ctx, db, step); err != nil {
 		return nil, nil, fmt.Errorf("创建环节失败: %w", err)
@@ -101,10 +101,10 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			"policy": "权限即拓扑；不转述、不降级，如实告知",
 		})
 		_, _ = repo.SetStepError(ctx, db, stepID, err.Error())
-		s.pubStepFinished(sid, cid, stepID, slug, "failed")
+		s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
 		return step, nil, err
 	}
-	if _, err := repo.TransitionStep(ctx, db, stepID, "created", "running"); err != nil {
+	if _, err := repo.TransitionStep(ctx, db, stepID, stepCreated, stepRunning); err != nil {
 		return step, nil, fmt.Errorf("环节启动失败: %w", err)
 	}
 	s.pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", map[string]any{"agent": slug, "depth": depth})
@@ -237,14 +237,14 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
 		s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
 		_, _ = repo.SetStepError(wctx, db, stepID, runErr.Error())
-		s.pubStepFinished(sid, cid, stepID, slug, "failed")
+		s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
 		dr := degradedReport(def.Name, runErr)
 		report = &dr
 	} else {
 		raw, _ := json.Marshal(report)
 		_ = repo.SetStepReport(wctx, db, stepID, raw)
-		_, _ = repo.TransitionStep(wctx, db, stepID, "running", "succeeded")
-		s.pubStepFinished(sid, cid, stepID, slug, "succeeded")
+		_, _ = repo.TransitionStep(wctx, db, stepID, stepRunning, stepSucceeded)
+		s.pubStepFinished(sid, cid, stepID, slug, stepSucceeded)
 		s.pub(sid, cid, &stepID, eventbus.EventReportValidated, "info",
 			map[string]any{"agent": slug, "confidence": report.Confidence})
 	}

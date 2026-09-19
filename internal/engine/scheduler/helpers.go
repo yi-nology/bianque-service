@@ -180,13 +180,13 @@ func degradedReport(defName string, err error) protocol.Report {
 func approvalToStep(status string) string {
 	switch status {
 	case model.ApprovalApproved:
-		return "approved"
+		return stepApproved
 	case model.ApprovalRejected:
-		return "rejected"
-	case "cancelled":
-		return "cancelled"
+		return stepRejected
+	case model.ApprovalCancelled:
+		return stepCancelled
 	default:
-		return "expired"
+		return stepExpired
 	}
 }
 

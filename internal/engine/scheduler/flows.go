@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -238,26 +237,18 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	// 回落全量路径（回落自会发存量 step_started）——提前发布会让同一环节在事件流里出现
 	// 两个互相矛盾的环节头（实弹审计发现）。
 	if len(sysprobeGroups) > 0 {
-		args, _ := json.Marshal(map[string]any{"host": sess.Host, "groups": sysprobeGroups})
-		out, err := s.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
+		fs, run, skipped, err := s.runSysprobeAnalyzers(ctx, req, sess.Host, sysprobeGroups)
 		if err != nil {
-			s.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
+			if pe, ok := err.(*analyzerParseError); ok {
+				s.logf("session=%s 巡检分析器输出不可解析，回落全量路径: %s", sess.SessionID, pe.detail)
+			} else {
+				s.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
+			}
 			return nil, false
 		}
-		out = protocol.UnwrapMCPText(out)
-		var env struct {
-			Error    string              `json:"error"`
-			Run      int                 `json:"analyzers_run"`
-			Findings []patrolFinding     `json:"findings"`
-			Errors   []map[string]string `json:"errors"`
-		}
-		if jerr := json.Unmarshal([]byte(out), &env); jerr != nil || env.Error != "" {
-			s.logf("session=%s 巡检分析器输出不可解析，回落全量路径: err=%v out=%.200s", sess.SessionID, jerr, out)
-			return nil, false
-		}
-		analyzersRun = env.Run
-		analyzersSkipped = len(env.Errors)
-		findings = append(findings, env.Findings...)
+		analyzersRun = run
+		analyzersSkipped = skipped
+		findings = append(findings, fs...)
 	}
 	if len(k8sgptGroups) > 0 {
 		out, err := s.d().Runner.InvokeTool(ctx, req, MCPK8sgpt, "analyze", `{"explain":false}`)
@@ -283,12 +274,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 			"mode": "analyzer_first", "groups": groups})
 
 	// findings 按域归并：只解释涉事域（组键由检查源自带，映射回声明域）。
-	byDomain := map[string][]patrolFinding{}
-	for _, f := range findings {
-		if slug, ok := groupDomain[f.Group]; ok {
-			byDomain[slug] = append(byDomain[slug], f)
-		}
-	}
+	byDomain := groupFindingsByDomain(findings, groupDomain)
 
 	var results []protocol.Report
 	summaryNote := fmt.Sprintf("（analyzer_first：确定性检查 %d 项", analyzersRun)
@@ -311,26 +297,12 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	}
 	summaryNote += fmt.Sprintf("，%d 条 findings 涉 %d 域）", len(findings), len(byDomain))
 
-	instrBySlug := map[string]string{}
-	for _, d := range domains {
-		instrBySlug[d.slug] = d.instruction
-	}
-	var enabled []fanoutChild
-	for slug := range byDomain {
-		enabled = append(enabled, fanoutChild{slug: slug, instruction: instrBySlug[slug]})
-	}
-	enabled, disabled := s.filterDisabled(enabled)
-	for i, c := range enabled {
-		fj, _ := json.Marshal(byDomain[c.slug])
-		instr := fmt.Sprintf("%s。确定性检查器已采集到 %d 条结构化 findings（JSON 附后，是证据不是结论）：逐条解释其根因与影响，结论必须逐条对应 analyzer_id，禁止新增 findings 之外的异常；输出统一报告 JSON。\n%s",
-			c.instruction, len(byDomain[c.slug]), fj)
-		results = append(results, *s.runFanoutChild(ctx, sess, patrolID, i+1,
-			"workflow/system-patrol", c.slug, "readonly", instr, 2))
-	}
+	results, disabled := s.explainInvolvedDomains(ctx, sess, patrolID, "workflow/system-patrol",
+		byDomain, domains, "确定性检查器已采集到 %d 条结构化 findings")
 	report, _ := Aggregate("workflow/system-patrol", results)
 	// 结论合议（spec §5 patrol 流）：仅解释聚合后（零 findings 直出分支在上面已 return，
-	// 保持零 LLM 卖点）；recSource 同全量路径不留痕。
-	judgeRep := s.runVerdictJudge(ctx, sess, patrolID, len(enabled)+1, "workflow/system-patrol", "patrol",
+	// 保持零 LLM 卖点）；recSource 同全量路径不留痕。len(results)=过滤后解释子步数。
+	judgeRep := s.runVerdictJudge(ctx, sess, patrolID, len(results)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
@@ -395,82 +367,38 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 		s.finalizePatrolStep(ctx, sess, &topID, rep)
 		return rep, nil
 	}
-	args, _ := json.Marshal(map[string]any{"host": sess.Host, "groups": groups})
 	req := runner.RunRequest{AgentSlug: "workflow/healthcheck", CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Depth: 1, StepID: topID, Instruction: "发布后健康验证（确定性管道）", Host: sess.Host, PolicyMode: sess.PolicyMode}
-	out, err := s.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
+	findings, analyzersRun, _, err := s.runSysprobeAnalyzers(ctx, req, sess.Host, groups)
 	if err != nil {
-		_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "running", "failed")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", "failed")
+		_, _ = repo.TransitionStep(ctx, s.d().DB, topID, stepRunning, stepFailed)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", stepFailed)
+		if pe, ok := err.(*analyzerParseError); ok {
+			return nil, fmt.Errorf("健康检查输出不可解析: %s", pe.detail)
+		}
 		return nil, fmt.Errorf("健康检查采集失败: %w", err)
 	}
-	out = protocol.UnwrapMCPText(out)
-	var env struct {
-		Error    string `json:"error"`
-		Run      int    `json:"analyzers_run"`
-		Findings []struct {
-			AnalyzerID string `json:"analyzer_id"`
-			Group      string `json:"group"`
-			Severity   int    `json:"severity"`
-			Title      string `json:"title"`
-			Evidence   string `json:"evidence"`
-			Suggestion string `json:"suggestion"`
-		} `json:"findings"`
-		Errors []map[string]string `json:"errors"`
-	}
-	if jerr := json.Unmarshal([]byte(out), &env); jerr != nil || env.Error != "" {
-		_, _ = repo.TransitionStep(ctx, s.d().DB, topID, "running", "failed")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", "failed")
-		return nil, fmt.Errorf("健康检查输出不可解析: err=%v out=%.200s", jerr, out)
-	}
 
-	byDomain := map[string][]struct {
-		AnalyzerID string `json:"analyzer_id"`
-		Group      string `json:"group"`
-		Severity   int    `json:"severity"`
-		Title      string `json:"title"`
-		Evidence   string `json:"evidence"`
-		Suggestion string `json:"suggestion"`
-	}{}
-	for _, f := range env.Findings {
-		if slug, ok := groupDomain[f.Group]; ok {
-			byDomain[slug] = append(byDomain[slug], f)
-		}
-	}
+	byDomain := groupFindingsByDomain(findings, groupDomain)
 	rep.Confidence = protocol.ConfidenceHigh
 	if len(byDomain) == 0 {
-		rep.Conclusion = fmt.Sprintf("发布后健康验证通过：确定性检查 %d 项零异常", env.Run)
+		rep.Conclusion = fmt.Sprintf("发布后健康验证通过：确定性检查 %d 项零异常", analyzersRun)
 		rep.Summary = "健康检查完成：零 findings（静默归档——无事不扰）"
 		s.finalizePatrolStep(ctx, sess, &topID, rep)
 		return rep, nil
 	}
-	// 有异常：涉事域解释子步（与巡检 analyzerFirst 同一解释约束）。
-	instrBySlug := map[string]string{}
-	for _, d := range domains {
-		instrBySlug[d.slug] = d.instruction
-	}
-	var enabled []fanoutChild
-	for slug := range byDomain {
-		enabled = append(enabled, fanoutChild{slug: slug, instruction: instrBySlug[slug]})
-	}
-	enabled, disabled := s.filterDisabled(enabled)
-	var results []protocol.Report
-	for i, c := range enabled {
-		fj, _ := json.Marshal(byDomain[c.slug])
-		instr := fmt.Sprintf("%s。发布后健康验证采集到 %d 条 findings（JSON 附后，是证据不是结论）：逐条解释其根因与影响，结论必须逐条对应 analyzer_id，禁止新增 findings 之外的异常；输出统一报告 JSON。\n%s",
-			c.instruction, len(byDomain[c.slug]), fj)
-		results = append(results, *s.runFanoutChild(ctx, sess, &topID, i+1,
-			"workflow/healthcheck", c.slug, "readonly", instr, 2))
-	}
+	// 有异常：涉事域解释子步（与巡检 analyzerFirst 同一解释约束，骨架见 explainInvolvedDomains）。
+	results, disabled := s.explainInvolvedDomains(ctx, sess, &topID, "workflow/healthcheck",
+		byDomain, domains, "发布后健康验证采集到 %d 条 findings")
 	agg, _ := Aggregate("workflow/healthcheck", results)
 	// 结论合议（spec §5 healthcheck 流）：零 findings 静默归档分支已在上面 return（零 LLM
 	// 不合议）；健康检查无执行建议链路，recSource 不留痕，只落裁决+置信度。
-	judgeRep := s.runVerdictJudge(ctx, sess, &topID, len(enabled)+1, "workflow/healthcheck", "healthcheck",
+	judgeRep := s.runVerdictJudge(ctx, sess, &topID, len(results)+1, "workflow/healthcheck", "healthcheck",
 		input, "", results)
 	merged := mergeJudge(judgeRep, &agg)
 	merged.Symptom = rep.Symptom
 	merged.Domain = "健康检查"
-	merged.Summary += fmt.Sprintf("（发布后验证：%d 条 findings 涉 %d 域", len(env.Findings), len(byDomain))
+	merged.Summary += fmt.Sprintf("（发布后验证：%d 条 findings 涉 %d 域", len(findings), len(byDomain))
 	if len(disabled) > 0 {
 		merged.Summary += "，涉事域已停用跳过：" + strings.Join(disabled, "、")
 	}

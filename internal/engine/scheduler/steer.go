@@ -13,7 +13,6 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -35,7 +34,7 @@ func steeredReport(ctx context.Context, db *gorm.DB, sessionID string) string {
 	b.WriteString("## 已按新指令接管\n\n当前编排被用户的新输入中断，已完成环节：\n")
 	n := 0
 	for _, st := range steps {
-		if st.Status != string(statemachine.StatusSucceeded) {
+		if st.Status != stepSucceeded {
 			continue
 		}
 		var rep protocol.Report

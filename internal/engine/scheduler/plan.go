@@ -95,16 +95,16 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	// ③ 审批环节（引擎）：created→running→waiting_approval→终态。迁移失败落终态，不留搁浅环节。
 	apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStep.ID, Seq: 4, AgentSlug: "compliance/change-control",
-		StepType: "approval", Depth: 1, Status: "created"}
+		StepType: "approval", Depth: 1, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, apStep); err != nil {
 		return "", "", nil, err
 	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, "created", "running"); err != nil {
+	if _, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, stepCreated, stepRunning); err != nil {
 		return "", "", nil, fmt.Errorf("审批环节启动失败: %w", err)
 	}
-	if ok, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, "running", "waiting_approval"); err != nil || !ok {
+	if ok, err := repo.TransitionStep(ctx, s.d().DB, apStep.ID, stepRunning, stepWaitingApproval); err != nil || !ok {
 		_, _ = repo.SetStepError(ctx, s.d().DB, apStep.ID, "进入等待审批态失败")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", "failed")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", stepFailed)
 		return "", "", nil, fmt.Errorf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
 	}
 	approvalID, err := s.d().Gate.Submit(ctx, sess, apStep, plan, llmRisk, llmAssessment)
@@ -142,12 +142,12 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 		//（状态机合法迁移），其余场景迁移 failed 会被状态机拒绝、以 SetStepError 记账兜底。
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
-		stepStatus := "failed"
+		stepStatus := stepFailed
 		if context.Cause(ctx) == ErrUserCancelled {
-			stepStatus = "cancelled"
+			stepStatus = stepCancelled
 		}
 		_, _ = repo.SetStepError(dctx, s.d().DB, apStep.ID, "等待审批失败: "+err.Error())
-		if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, "waiting_approval", stepStatus); terr != nil {
+		if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, stepWaitingApproval, stepStatus); terr != nil {
 			s.logf("审批环节收尾迁移失败: approval=%s → %s: %v", approvalID, stepStatus, terr)
 		}
 		s.pubStepFinished(sess.SessionID, sess.CaseID, apStep.ID, "compliance/change-control", stepStatus)
@@ -156,7 +156,7 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	// 迁移用脱离 ctx：决策恰在会话超时/取消前一瞬落地时编排 ctx 已死，环节行会
 	// 永停 waiting_approval（台账不一致，实弹审计发现的极窄竞态窗口）。
 	dctx, dcancel := detachedCtx()
-	if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, "waiting_approval", approvalToStep(status)); terr != nil {
+	if _, terr := repo.TransitionStep(dctx, s.d().DB, apStep.ID, stepWaitingApproval, approvalToStep(status)); terr != nil {
 		s.logf("审批环节终态迁移失败: approval=%s status=%s err=%v", approvalID, status, terr)
 	}
 	dcancel()
@@ -206,11 +206,11 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	// 真执行：确定性执行器逐步骤调 shell_execute（不经 LLM——步骤文本已审批固化）。
 	execStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStepID, Seq: 4, AgentSlug: "workflow/heal-execute",
-		StepType: "execute", Depth: 2, Status: "created"}
+		StepType: "execute", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, execStep); err != nil {
 		return nil, err
 	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, execStep.ID, "created", "running")
+	_, _ = repo.TransitionStep(ctx, s.d().DB, execStep.ID, stepCreated, stepRunning)
 	pub := func(typ, level string, payload map[string]any) {
 		s.pub(sess.SessionID, sess.CaseID, &execStep.ID, typ, level, payload)
 	}
@@ -220,14 +220,14 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		shellTool, terr := s.toolsForServer(ctx, "terminal-assistant", []string{"shell_execute"})
 		if terr != nil {
 			_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, terr.Error())
-			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", "failed")
+			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepFailed)
 			return nil, fmt.Errorf("取执行工具失败: %w", terr)
 		}
 		inv, iok := shellTool.(tool.InvokableTool)
 		if !iok {
 			// 类型断言失败同失败路径收尾：漏掉会把环节行永久留在 running（僵尸态）
 			_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, "shell_execute 不是可调用工具")
-			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", "failed")
+			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepFailed)
 			return nil, fmt.Errorf("shell_execute 不是可调用工具")
 		}
 		inv = runner.WithTimeoutFor(s.execTimeout(), inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程；超时与 mcp.tool_timeout 同源
@@ -265,14 +265,14 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	}
 	if err != nil {
 		_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, err.Error())
-		s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", "failed")
+		s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepFailed)
 		return nil, fmt.Errorf("执行失败: %w", err)
 	}
 	if raw, jerr := json.Marshal(exec); jerr == nil {
 		_ = repo.SetStepReport(ctx, s.d().DB, execStep.ID, raw)
 	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, execStep.ID, "running", "succeeded")
-	s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", "succeeded")
+	_, _ = repo.TransitionStep(ctx, s.d().DB, execStep.ID, stepRunning, stepSucceeded)
+	s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepSucceeded)
 
 	// 验证环节：change-control → post-verify。
 	if err := s.d().Guard.Assert("compliance/change-control", "compliance/post-verify", 2); err != nil {
@@ -281,25 +281,25 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	verify := executors.VerifyReport(plan, exec, snaps...)
 	vStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStepID, Seq: 5, AgentSlug: "compliance/post-verify",
-		StepType: "verify", Depth: 2, Status: "created"}
+		StepType: "verify", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, vStep); err != nil {
 		return nil, err
 	}
 	if raw, err := json.Marshal(verify); err == nil {
 		_ = repo.SetStepReport(ctx, s.d().DB, vStep.ID, raw)
 	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, vStep.ID, "created", "running"); err != nil {
+	if _, err := repo.TransitionStep(ctx, s.d().DB, vStep.ID, stepCreated, stepRunning); err != nil {
 		return nil, fmt.Errorf("验证环节启动失败: %w", err)
 	}
 	// created→succeeded 是转移表非法转移（守卫接线后会 0 行落空，环节永远停在 created）：
 	// 走 created→running→succeeded 标准两段。失败语义显性化：验证未通过/未验证（低置信）
 	// 时环节落 failed（环节树红叉可见），不再一律 succeeded——正文诚实但状态层全绿，
 	// 只看状态的下游自动化完全不可见失败。
-	vStatus := "succeeded"
+	vStatus := stepSucceeded
 	if verify.Confidence == protocol.ConfidenceLow {
-		vStatus = "failed"
+		vStatus = stepFailed
 	}
-	if _, err := repo.TransitionStep(ctx, s.d().DB, vStep.ID, "running", vStatus); err != nil {
+	if _, err := repo.TransitionStep(ctx, s.d().DB, vStep.ID, stepRunning, vStatus); err != nil {
 		return nil, fmt.Errorf("验证环节收敛失败: %w", err)
 	}
 	s.pubStepFinished(sess.SessionID, sess.CaseID, vStep.ID, "compliance/post-verify", vStatus)

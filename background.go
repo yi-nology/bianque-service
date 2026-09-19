@@ -1,0 +1,352 @@
+// background.go — 后台任务统一面（批次二十七自 main.go 拆出）：每个任务一个具名方法，
+// ticker/Subscribe 两大循环骨架收敛为 loopTicker / consumeBus(WithTicker) 三个助手，
+// 此前 11 份同构 select 循环不再逐份手写。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"git.enjoye.top/enjoydream/ekit/bootstrap"
+	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/nats-io/nats.go"
+
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+	"git.enjoye.top/enjoydream/agentkit/logredact"
+
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/watchdog"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"gorm.io/gorm"
+)
+
+// bgDeps 后台任务共享依赖集（装配期一次填充；只读）。
+type bgDeps struct {
+	cfg        *conf.Config
+	db         *gorm.DB
+	bus        *eventbus.Bus
+	log        logx.Logger
+	sched      *scheduler.Scheduler
+	approvals  *service.ApprovalSvc
+	dispatcher *service.Dispatcher
+	autoSvc    *service.AutomationSvc
+	notify     *service.Notifier // 审批/自动化/身份违规共用同一无状态通知器
+	kbLocal    *rag.Local
+	nc         *nats.Conn // nil = 未启用 NATS 外发
+	obsCtx     context.Context
+}
+
+// startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
+// 无需单独 resource）。
+func (d *bgDeps) startAll(app *bootstrap.App) {
+	app.GoBackground("dispatcher", func(context.Context) { d.dispatcher.Loop(d.obsCtx) })
+	// 自动化：定时任务消费（re-arm 后阻塞）+ 到期扫描兜底（补住预约丢失的一切窗口）。
+	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
+	app.GoBackground("automation-timer", func(ctx context.Context) {
+		if err := d.autoSvc.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			d.log.Errorf("自动化定时消费退出: %v", err)
+		}
+	})
+	// FR-11 对话式定时化建议 + FR-12 终态推送：同一订阅者双出口（均只认自动化会话）。
+	app.GoBackground("automation-watch", d.automationWatch)
+	// 工具身份违规 IM 推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
+	// 「声明 A 实得 B」即推群；url 未配置时 Notifier.send 内部空操作。
+	// 有损总线兜底（同 FR-11/12 通知兜底模式）：实时推送后落 identity_violation_notified
+	// 标记事件；周期扫描补推「无标记」的违规事件——丢帧/崩溃窗口不静默漏推。
+	app.GoBackground("identity-watch", d.identityWatch)
+	// 被动配对不变量监视（spec §P3 watchdog）：声明未执行/幽灵结果 → pairing_leak 告警事件
+	// （经 sched.Publish 走同一脱敏落库广播路径；只告警不裁决）。
+	pairWatch := watchdog.New(d.sched.Publish)
+	app.GoBackground("pairing-watchdog", func(ctx context.Context) { pairWatch.Run(ctx, d.bus) })
+	app.GoBackground("automation-sweep", func(ctx context.Context) {
+		loopTicker(ctx, time.Minute, func(ctx context.Context) {
+			d.autoSvc.SweepDue(ctx)
+			// FR-11/12 通知扫描兜底：实时入口建在有损总线上，丢帧在此补推（幂等靠
+			// outcome_notified_at）——与预约丢失的 SweepDue 兜底同构。
+			d.autoSvc.SweepUnnotifiedOutcomes(ctx, time.Now())
+		})
+	})
+	app.GoBackground("approval-sweep", func(ctx context.Context) {
+		loopTicker(ctx, time.Second, func(ctx context.Context) { d.approvals.SweepExpired(ctx) })
+	})
+	// 中断恢复（实弹缺口）：①approved 未核销的单据重入执行尾段；②running 搁浅（编排进程
+	// 死于执行中，重启后无人认领）按事件静默超阈收敛 failed——deny by default，不自动重跑。
+	// 条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
+	app.GoBackground("approval-recovery", func(ctx context.Context) {
+		loopTicker(ctx, 15*time.Second, func(ctx context.Context) {
+			if err := d.sched.RecoverApproved(ctx); err != nil {
+				d.log.Errorf("审批恢复扫描失败: %v", err)
+			}
+			if err := d.sched.RecoverInterrupted(ctx); err != nil {
+				d.log.Errorf("中断会话恢复扫描失败: %v", err)
+			}
+		})
+	})
+	if d.cfg.IsFlywheel() {
+		d.startKnowledgeFlywheel(app)
+	}
+	// NATS 外发（可选）：bq_event 的实时镜像已由发布点同步落库，这里只订阅总线转发——
+	// 事件 ID 即 bq_event 自增主键，外部订阅者的顺序与回放一致。
+	if d.nc != nil {
+		app.GoBackground("nats-mirror", d.natsMirror)
+	}
+	// E2 指标采集：事件订阅驱动（会话终态/审批生命周期），引擎零侵入。
+	app.GoBackground("metrics-writer", d.metricsWriter)
+}
+
+// automationWatch 会话终态 → 自动化结果通知 + FR-11 对话式定时化建议。
+func (d *bgDeps) automationWatch(ctx context.Context) {
+	consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
+		if ev.Type != eventbus.EventSessionFinished {
+			return
+		}
+		d.autoSvc.NotifySessionOutcome(ctx, ev.SessionID, ev.Payload)
+		if ev.Payload["status"] != model.SessionSucceeded {
+			return
+		}
+		var sess model.Session
+		if err := d.db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil {
+			return
+		}
+		d.autoSvc.MaybeSuggestAutomation(ctx, &sess)
+	})
+}
+
+// identityWatch 工具身份违规实时推送 + 周期兜底补推（无 identity_violation_notified
+// 标记的违规事件，24h 窗口）。
+func (d *bgDeps) identityWatch(ctx context.Context) {
+	push := func(sessionID string, payload map[string]any, refID uint64) {
+		d.notify.IdentityViolationAlert(sessionID, payload)
+		_ = repo.MarkEventNotified(ctx, d.db, refID, time.Now())
+	}
+	sweep := func() {
+		evs, err := repo.ListUnnotifiedIdentityViolations(ctx, d.db, time.Now().Add(-24*time.Hour), 20)
+		if err != nil {
+			d.log.Errorf("身份违规通知扫描失败: %v", err)
+			return
+		}
+		for _, ev := range evs {
+			var payload map[string]any
+			_ = json.Unmarshal(ev.Payload, &payload)
+			push(ev.SessionID, payload, ev.ID)
+		}
+		if len(evs) > 0 {
+			d.log.Warnf("身份违规通知兜底补推 %d 条（总线丢帧/崩溃窗口）", len(evs))
+		}
+	}
+	consumeBusWithTicker(ctx, d.bus, 2*time.Minute, true,
+		func(ctx context.Context, ev eventbus.Event) {
+			if ev.Type == eventbus.EventToolIdentityViolation {
+				push(ev.SessionID, ev.Payload, ev.ID)
+			}
+		},
+		func(ctx context.Context) { sweep() })
+}
+
+// startKnowledgeFlywheel K1 知识飞轮：会话 succeeded 后归档进 knowledge/cases/
+// （rag.Rescan 增量索引）；周期兜底补归档（写文件天然幂等）。
+func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
+	if err := os.MkdirAll(d.cfg.Knowledge.Dir+"/cases", 0o755); err != nil {
+		d.log.Warnf("知识 cases 目录创建失败: %v", err)
+	}
+	archMasker := logredact.NewMasker()
+	archive := func(sess *model.Session) {
+		// 归档副本重新掩码（实弹审计）：FinalReport 是掩码令牌 Restore 后的人读
+		// 文本，原样落盘会被 rag 索引并经 search_knowledge 无掩码回灌后续会话——
+		// 跨会话回灌面必须维持 A3 掩码边界。
+		masked := archMasker.Mask(sess.FinalReport)
+		doc := fmt.Sprintf("# 案例 %s：%s\n\n- 会话：%s（入口 %s，主机 %s）\n- 状态：%s\n\n## 处理报告\n\n%s\n",
+			sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, masked)
+		casePath := d.cfg.Knowledge.Dir + "/cases/" + sess.CaseID + ".md"
+		// 同目录 tmp+rename 原子写：写盘中断不留半截案例被 rag 索引。
+		werr := os.WriteFile(casePath+".tmp", []byte(doc), 0o644)
+		if werr == nil {
+			werr = os.Rename(casePath+".tmp", casePath)
+		}
+		if werr != nil {
+			d.log.Warnf("知识飞轮归档失败: case=%s err=%v", sess.CaseID, werr)
+		} else if d.kbLocal != nil {
+			d.kbLocal.Rescan()
+			d.log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
+		}
+	}
+	// 周期兜底（同通知兜底模式）：总线丢帧/崩溃窗口内的 succeeded 会话永久漏归档、
+	// 无任何信号——扫 succeeded 且 cases 文件缺失的会话补归档。
+	sweep := func(ctx context.Context) {
+		dirs := d.cfg.Knowledge.Dir + "/cases"
+		var sessions []model.Session
+		if err := d.db.WithContext(ctx).
+			Where("status = 'succeeded' AND case_id != '' AND final_report != '' AND updated_at >= ?",
+				time.Now().Add(-24*time.Hour)).
+			Order("updated_at ASC").Limit(50).Find(&sessions).Error; err != nil {
+			return
+		}
+		for i := range sessions {
+			path := dirs + "/" + sessions[i].CaseID + ".md"
+			if _, err := os.Stat(path); err == nil {
+				continue
+			}
+			archive(&sessions[i])
+		}
+	}
+	app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
+		consumeBusWithTicker(ctx, d.bus, 5*time.Minute, true,
+			func(ctx context.Context, ev eventbus.Event) {
+				if ev.Type != eventbus.EventSessionFinished {
+					return
+				}
+				if ev.Payload["status"] != model.SessionSucceeded {
+					return
+				}
+				var sess model.Session
+				if err := d.db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil ||
+					sess.FinalReport == "" || sess.CaseID == "" {
+					return
+				}
+				archive(&sess)
+			},
+			sweep)
+	})
+}
+
+// natsMirror bq_event 实时镜像到 NATS（系统级事件走独立 subject 面——`bianque.session.`
+// 尾点空 token 是畸形 subject，NATS 服务端会直接断连，实弹审计 Critical）。
+func (d *bgDeps) natsMirror(ctx context.Context) {
+	consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
+		subject := fmt.Sprintf("bianque.session.%s", ev.SessionID)
+		if ev.SessionID == "" {
+			subject = fmt.Sprintf("bianque.system.%s", ev.Type)
+		}
+		if data, err := json.Marshal(map[string]any{
+			"id": ev.ID, "type": ev.Type, "level": ev.Level,
+			"case_id": ev.CaseID, "payload": ev.Payload, "occurred_at": ev.OccurredAt,
+		}); err == nil {
+			if perr := d.nc.Publish(subject, data); perr != nil {
+				d.log.Warnf("NATS 事件外发失败: subject=%s err=%v", subject, perr)
+			}
+		}
+	})
+}
+
+// metricsWriter 指标采集：意图路由（含决策质量面——LLM/词表分歧、词表仲裁、澄清衔接，
+// trace[].target 让分歧统计成为数据驱动而不解析 label 文案）/会话终态/审批生命周期 +
+// 慢订阅丢帧可观测。
+func (d *bgDeps) metricsWriter(ctx context.Context) {
+	consumeBusWithTicker(ctx, d.bus, 30*time.Second, false,
+		func(ctx context.Context, ev eventbus.Event) { d.observeEvent(ctx, ev) },
+		func(ctx context.Context) { metrics.SetBusDropped(d.bus.Dropped()) })
+}
+
+func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
+	switch ev.Type {
+	case eventbus.EventIntentRouted:
+		source, _ := ev.Payload["source"].(string)
+		priority, _ := ev.Payload["priority"].(string)
+		target, _ := ev.Payload["target"].(string)
+		metrics.ObserveIntent(source, priority, target)
+		// 决策质量观测：LLM/词表分歧、词表仲裁、澄清衔接。
+		if _, asked := ev.Payload["clarify"]; asked {
+			metrics.ObserveIntentClarify("asked")
+		}
+		if source == "clarify" {
+			metrics.ObserveIntentClarify("resolved")
+		}
+		if source == "llm" {
+			if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
+				for _, n := range trace {
+					if n.Layer == "keyword" && n.Hit && !n.Winner && n.Target != "" && n.Target != target {
+						metrics.ObserveIntentDisagreement(target, n.Target)
+					}
+				}
+			}
+		}
+		if _, arb := ev.Payload["arbitrated"]; arb {
+			// from = 被推翻的 LLM 分类落点（trace llm 节点携带），to = 仲裁落点（payload.target）。
+			if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
+				for _, n := range trace {
+					if n.Layer == "llm" && n.Target != "" {
+						metrics.ObserveIntentArbitration(n.Target, target)
+						break
+					}
+				}
+			}
+		}
+	case eventbus.EventSessionFinished:
+		status, _ := ev.Payload["status"].(string)
+		entry := "unknown"
+		var sess model.Session
+		if err := d.db.WithContext(ctx).Select("entry").Where("session_id = ?", ev.SessionID).First(&sess).Error; err == nil {
+			entry = sess.Entry
+		}
+		metrics.ObserveSession(entry, status)
+	case eventbus.EventApprovalRequested:
+		metrics.ObserveApproval("requested", "")
+	case eventbus.EventApprovalDecided:
+		status, _ := ev.Payload["status"].(string)
+		metrics.ObserveApproval("decided", status)
+	case eventbus.EventApprovalExpired:
+		metrics.ObserveApproval("expired", "expired")
+	}
+}
+
+// loopTicker 周期任务循环（ctx 取消即退出；错误处理由调用方闭包自理）。
+func loopTicker(ctx context.Context, interval time.Duration, fn func(ctx context.Context)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			fn(ctx)
+		}
+	}
+}
+
+// consumeBus 总线订阅消费循环。Bus 取消订阅从不 close channel，range ch 会拖满停机
+// drain 超时（实弹审计；同 nats-mirror/knowledge-flywheel）——select ctx.Done 是唯一
+// 正确退出式。
+func consumeBus(ctx context.Context, bus *eventbus.Bus, fn func(ctx context.Context, ev eventbus.Event)) {
+	ch, stop := bus.Subscribe(ctx)
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-ch:
+			fn(ctx, ev)
+		}
+	}
+}
+
+// consumeBusWithTicker 消费循环 + 周期兜底扫（通知兜底/归档兜底/丢帧计数同构收口）。
+// sweepFirst=true 时启动即先扫一轮，补住进程重启窗口（与存量语义一致）。
+func consumeBusWithTicker(ctx context.Context, bus *eventbus.Bus, interval time.Duration, sweepFirst bool,
+	onEv func(ctx context.Context, ev eventbus.Event), onTick func(ctx context.Context)) {
+	if sweepFirst {
+		onTick(ctx)
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	ch, stop := bus.Subscribe(ctx)
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			onTick(ctx)
+		case ev := <-ch:
+			onEv(ctx, ev)
+		}
+	}
+}

@@ -139,6 +139,13 @@ func (s *Scheduler) logf(format string, args ...any) {
 	}
 }
 
+// logWarn 告警档日志（logf 恒为 error 档；降级/回落这类「已自愈但需留痕」的场景走这里）。
+func (s *Scheduler) logWarn(format string, args ...any) {
+	if s.d().Log != nil {
+		s.d().Log.Warnf(format, args...)
+	}
+}
+
 func (s *Scheduler) instanceID() string { return s.d().InstanceID }
 
 // execTimeout 调度器真执行路径（shell_execute 执行 / 性能快照采集）的单次工具调用超时——
@@ -556,7 +563,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
 	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
-		s.logf("error", "成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+		s.logf("成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
 	if !ok {
 		// 0 行：收尾窗口内状态被他路收敛（用户取消 API 先行迁移 / cluster 他副本认领）——
@@ -656,7 +663,7 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 		ok, ferr = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionTimedOut)
 	}
 	if ferr != nil {
-		s.logf("error", "超时收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+		s.logf("超时收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
 	if !ok {
 		if got, gerr := repo.GetSession(ctx, db, sess.SessionID); gerr == nil {

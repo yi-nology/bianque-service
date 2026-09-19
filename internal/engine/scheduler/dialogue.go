@@ -66,7 +66,7 @@ func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
 	if err != nil {
 		// 回读失败按「无排队」判定会把排队消息伪装成不存在（成功收尾漏续跑）——
 		// 留痕告警；成功收尾段已用 detached ctx 调用，此处仅防御瞬时 DB 抖动。
-		s.logf("warn", "queuedInput 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
+		s.logWarn("queuedInput 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
 		return ""
 	}
 	return strings.TrimSpace(got.PendingInput)

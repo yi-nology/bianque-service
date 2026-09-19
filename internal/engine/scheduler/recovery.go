@@ -250,7 +250,7 @@ func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, fin
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
 	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded, protocol.Render(final)); ferr != nil {
-		s.logf("error", "恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+		s.logf("恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
 }

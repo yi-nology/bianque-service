@@ -1,0 +1,21 @@
+id	entry	host	input	hint
+cpu-load	incident	localhost	服务器负载持续 3.0 以上，CPU 掉不下来，帮忙排查	os-basics 负载判定
+mem-oom	incident	localhost	内存占用 95%，dmesg 里有 OOM killer 记录，排查一下	os-basics 内存
+disk-full	incident	localhost	磁盘使用率 91%，写入报 No space left on device	os-basics 磁盘
+io-high	incident	localhost	iowait 很高，磁盘 util 接近 100%，定位下哪个进程在打 IO	os-basics io-analysis
+net-loss	incident	localhost	外网访问超时丢包，帮忙排查网络	os-basics network
+port-conflict	incident	localhost	8080 端口起不来，报 address already in use	os-basics network/端口
+sec-miner	incident	localhost	怀疑被植入挖矿进程，CPU 异常高且有可疑外联连接	security-assistant
+patrol-full	patrol	localhost	做一次全量巡检，看看整体健康度	patrol 链 + sysprobe
+nginx-502	incident	localhost	Nginx 大量 502，后端探活失败，帮忙排查	nginx-employee / middleware
+redis-slow	incident	localhost	Redis 响应变慢，偶发超时，排查一下	redis-employee / datasources
+mysql-slow	incident	localhost	MySQL 慢查询突增，连接池打满	mysql-dba-employee
+kafka-lag	incident	localhost	Kafka 消费组积压严重，排查原因	kafka-employee
+es-yellow	incident	localhost	ES 集群 yellow，有 unassigned 分片，排查	es-employee
+docker-restart	incident	localhost	有个容器反复退出重启，排查原因	docker-employee / k8s-employee
+prom-target-down	incident	localhost	Prometheus 有 target down，指标出现缺口	prometheus-employee
+zabbix-trigger	incident	localhost	Zabbix 报触发器告警，帮忙看下当前监控状态	zabbix-employee
+systemd-crash	incident	localhost	某个服务 systemd 反复 restart，看日志定位原因	os-basics 日志分析
+log-flood	incident	localhost	日志文件暴涨，每秒几百 MB 写入，定位来源	os-basics 日志/磁盘
+cert-expiry	query	localhost	确认本机 HTTPS 证书有效期，快到期提前告警	os-basics 证书检查
+capacity-estimation	query	localhost	容量规划方法论：怎么估算一台 8C16G 机器能扛多少 QPS？	概念类（P5 检索或引导降级）

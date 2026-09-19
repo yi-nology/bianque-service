@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,7 +67,7 @@ func (f *mcpFragment) add(key string, e McpServerEntry, rep *ConvertReport, refe
 		f.Servers[key] = conf
 		f.order = append(f.order, key)
 	}
-	if referrer != "" && !slicesContains(f.referrers[key], referrer) {
+	if referrer != "" && !slices.Contains(f.referrers[key], referrer) {
 		f.referrers[key] = append(f.referrers[key], referrer)
 	}
 	// 审查旗标：放行前必须处理（占位符值换真实凭证/密钥键改凭证平面 credential_ref）
@@ -83,15 +84,6 @@ func (f *mcpFragment) add(key string, e McpServerEntry, rep *ConvertReport, refe
 		}
 	}
 	return nil
-}
-
-func slicesContains(ss []string, w string) bool {
-	for _, s := range ss {
-		if s == w {
-			return true
-		}
-	}
-	return false
 }
 
 func (f *mcpFragment) keys() []string {

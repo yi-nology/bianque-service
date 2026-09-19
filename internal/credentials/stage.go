@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -207,7 +208,7 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	byName := map[string][]string{}
 	var envOrder []string
 	addEnv := func(name, val string) {
-		if !containsStr(byName[name], val) {
+		if !slices.Contains(byName[name], val) {
 			byName[name] = append(byName[name], val)
 			envOrder = append(envOrder, name)
 		}
@@ -363,15 +364,6 @@ func SkipByWhen(when string, fields map[string]string) bool {
 	field := strings.TrimPrefix(strings.TrimSpace(parts[0]), "'")
 	field = strings.TrimSuffix(field, "'")
 	return field != "" && fields[field] == ""
-}
-
-func containsStr(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 func dedup(list []string) []string {

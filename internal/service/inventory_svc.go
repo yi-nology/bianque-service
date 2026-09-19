@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -473,7 +474,7 @@ func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 		}
 		for t := range toolSet[n] {
 			row.ToolNames = append(row.ToolNames, t)
-			if hasManifest[n] && !slicesContains(declared[n], t) {
+			if hasManifest[n] && !slices.Contains(declared[n], t) {
 				// 显式授予但契约未声明——按清单存在性门控（清单存在但 0 工具声明时全量即差集）
 				row.UndeclaredTools = append(row.UndeclaredTools, t)
 			}
@@ -487,16 +488,6 @@ func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 		out = append(out, row)
 	}
 	return out, nil
-}
-
-// slicesContains 顺序包含判断（视图层小工具，避免为单处引入 slices 依赖习惯不一致）。
-func slicesContains(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
 
 // ── 插件总览（插件化可视化页，spec 2026-09-11 插件页）──
@@ -577,7 +568,7 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			manifestsByPack[m.From] = append(manifestsByPack[m.From], server)
 		}
 	}
-	isMissing := func(typ string) bool { return slicesContains(missing, typ) }
+	isMissing := func(typ string) bool { return slices.Contains(missing, typ) }
 	out := make([]PluginView, 0, len(snap.Metas))
 	for _, m := range snap.Metas {
 		v := PluginView{

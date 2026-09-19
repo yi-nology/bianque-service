@@ -3,6 +3,54 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 批次三十：后端全面整合第四轮（外围面收敛 + 超长函数分段）
+
+背景：前三轮深扫 scheduler/service-automation/repo/handler 后，本轮探索扫描转向外围面
+（agents/protocol/credentials/llm/markettool/run.go + service 存量文件），候选 12 项 →
+逐项人工核实 → 9 项实施。spec 见
+`docs/superpowers/specs/2026-09-20-backend-integration-round4-design.md`。
+
+### Fixed
+- **boot 期凭证 pack 双扫**：`setupMCPPool` 已做 ReloadPacks 首扫，run.go 专家插拔段又
+  无条件重扫一遍——每 boot 全目录重扫、告警日志双份；且该处注释宣称「先于 MCP 装配」
+  实际在其后执行（时序失实）。删除重复扫描，注释修正。
+
+### Removed
+- 死代码/微死码五件：`ExpertRow.ToggleDigest`（导出调试面全仓零调用）、expert_svc 两臂
+  同值的死分支、report_repair 文件尾孤儿注释（Validate 搬迁残留）、markRepaired 恒等
+  分支、mock.go `strings.Repeat(" ", 0)` 恒空串尾巴。
+
+### Changed
+- **agents 路由词冲突判定单源**：链条目与专家条目两处逐字节同构的「同层失败/跨层警告」
+  分层判定（spec §2.2 纪律）抽 `registerRouteKeyword`；文案逐字节保留（测试有断言）。
+  `_shared`（只查不写 owner）与 `WithExtraEntries`（按条目列表扫描）是语义变体，不动。
+- **walkNormalize 分段**（139 行→主函数纯分发递归）：七类归一独立函数（字符串扁平化/
+  列表形态/decision/scope/charts/布尔字段/evidence 工具名回退）+ recommendation 矛盾
+  特判抽出，实弹案例注释随段迁移。
+- **credentials Stager.Stage 分段**（213 行→锁+五步编排）：resolveRoots（refs 解析与
+  skip/fail-fast 分流）→ expandVias（credential_ref 递归展开，深度防环）→ materialize
+  （依赖序落盘）→ assembleEnv（base 恒注入+per-instance 追加，自挖 bug ⑦ 语义保留）→
+  pruneStale（写-后-剪）。
+- **bq-markettool cmdConvert 分段**（270 行）：`convertCtx` 聚合共享转换面，独立技能
+  阶段与单员工阶段（zip 解析→内嵌技能→skillIds 映射→MCP 关联→落盘）各成函数；
+  `localEmployeeID(siteID, cfgID)` 首参恒忽略——内联删除。
+- **llm ModelRouter 前缀选链单源**：`For` 与 `ModelName` 两套「精确→最长前缀→缺省」
+  循环归一为 `bestPrefixKey` 泛型内核——防「用的模型」与「计费归因模型名」漂移。
+- **状态字面量漏网四点接单源**：overview_svc 同 switch 内两套口径并存、runbook/automation_
+  suggest 的 `"succeeded"`、automation_svc 环节 `"failed"` → model/statemachine 常量。
+- **slices.Contains 三份手写拷贝替换**：credentials/stage、service/inventory（注释自辩
+  已失实）、bq-markettool/mcp——删本地 helper。
+- `agents.LoadRoutingTable` 加「仅供测试装配」显式标记（生产走 LoadExperts→ValidateAndBuild，
+  校验矩阵测试用例依赖，不静默保留不删除）。
+
+### 验收
+- go build/vet 全仓净；全量 `go test ./...` 绿；markettool golden（TestConvertFixture）
+  验证 convert 分段产物字节级稳定。
+- e2e 全量 8933 隔离实例：PASS=352 FAIL=0。
+- 暂缓：runApp 再分节（八段注释已承载定位性，引擎装配段返回面太宽，抽函数=巨型签名
+  伪收益+顺序敏感风险）；runner toolsFor/InvokeTool 审计包装 8 行近似段（Mutating 判定
+  语义不同，假重复）。
+
 ## [Phase③] - 2026-09-20 · 批次二十九：后端全面整合第三轮（生命周期收敛 + 日志损坏修复 + 状态/分页单源）
 
 背景：批次二十七/二十八后的第三轮全量梳理（探索代理 13 项候选 → 逐项人工核实 → 10 项

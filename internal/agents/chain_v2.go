@@ -25,25 +25,32 @@ func ChainStepType(s ChainStep) string {
 	return s.Type
 }
 
-// FlattenChainSteps 扁平节点总数（分支内计入）；嵌套由 ValidateChainSteps 拒绝，这里只计数。
+// FlattenChainSteps 扁平节点总数（condition 分支与 parallel 分支内均计入）。
 func FlattenChainSteps(steps []ChainStep) int {
 	n := 0
 	for _, s := range steps {
 		n++
-		if ChainStepType(s) == "condition" {
+		switch ChainStepType(s) {
+		case "condition":
 			n += FlattenChainSteps(s.Then) + FlattenChainSteps(s.Else)
+		case "parallel":
+			for _, br := range s.Branches {
+				n += FlattenChainSteps(br.Steps)
+			}
 		}
 	}
 	return n
 }
 
 // ValidateChainSteps v2 全量校验，返回问题清单（空=合法）。清单式失败给控制台逐条回显。
+// 分支嵌套自二期三批解禁（spec §15.2）：condition 分支内可再放 condition，深度不显式限
+// ——扁平预算是自然上界；并行分支内仍仅 agent/tool（治理与判定节点必须串行，§15.1）。
 func ValidateChainSteps(slug string, steps []ChainStep) []string {
 	var probs []string
-	var walk func(ss []ChainStep, inBranch bool)
-	walk = func(ss []ChainStep, inBranch bool) {
+	var walk func(ss []ChainStep, path string)
+	walk = func(ss []ChainStep, path string) {
 		for i, s := range ss {
-			at := fmt.Sprintf("steps[%d]", i)
+			at := fmt.Sprintf("%ssteps[%d]", path, i)
 			switch ChainStepType(s) {
 			case "agent":
 				if s.Agent == "" {
@@ -59,9 +66,6 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 					probs = append(probs, at+": tool 节点缺 tool（MCP 工具真名）")
 				}
 			case "condition":
-				if inBranch {
-					probs = append(probs, at+": 分支内禁嵌套 condition（分支深度只有一层，二期再议）")
-				}
 				if s.When == nil {
 					probs = append(probs, at+": condition 缺 when")
 				} else if p := validateChainWhen(*s.When); p != "" {
@@ -70,8 +74,8 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 				if len(s.Then) == 0 {
 					probs = append(probs, at+": condition 缺 then（至少一条命中路径）")
 				}
-				walk(s.Then, true)
-				walk(s.Else, true)
+				walk(s.Then, at+".")
+				walk(s.Else, at+".")
 			case "approval":
 				if s.Prompt == "" {
 					probs = append(probs, at+": approval 缺 prompt（闸门问语）")
@@ -94,12 +98,26 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 						probs = append(probs, fmt.Sprintf("%s: steps[%d] 为空命令", at, j))
 					}
 				}
+			case "parallel":
+				// 并行子图（spec §15.1）：≥2 分支；分支内线性 agent/tool——condition/治理
+				// 节点进并行会造成并发审批与并发判定，治理不可接受，一律拒绝。
+				if len(s.Branches) < 2 {
+					probs = append(probs, at+": parallel 至少两个分支")
+				}
+				for bi, br := range s.Branches {
+					for si, bs := range br.Steps {
+						t := ChainStepType(bs)
+						if t != "agent" && t != "tool" {
+							probs = append(probs, fmt.Sprintf("%s.branches[%d].steps[%d]: 并行分支内仅允许 agent/tool（%q 须串行）", at, bi, si, t))
+						}
+					}
+				}
 			default:
-				probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute）", at, s.Type))
+				probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute|parallel）", at, s.Type))
 			}
 		}
 	}
-	walk(steps, false)
+	walk(steps, "")
 	if n := FlattenChainSteps(steps); n > ChainNodeMax {
 		probs = append(probs, fmt.Sprintf("扁平节点总数 %d 超上限 %d", n, ChainNodeMax))
 	}
@@ -128,13 +146,19 @@ func validateChainWhen(w ChainWhen) string {
 	return ""
 }
 
-// WalkChainSteps 先序遍历全部节点（含分支内）；校验/注册检查与引擎统计共用同一走法。
+// WalkChainSteps 先序遍历全部节点（含 condition 分支与 parallel 分支内）；校验/注册检查
+// 与引擎统计共用同一走法。
 func WalkChainSteps(steps []ChainStep, fn func(ChainStep)) {
 	for _, s := range steps {
 		fn(s)
-		if ChainStepType(s) == "condition" {
+		switch ChainStepType(s) {
+		case "condition":
 			WalkChainSteps(s.Then, fn)
 			WalkChainSteps(s.Else, fn)
+		case "parallel":
+			for _, br := range s.Branches {
+				WalkChainSteps(br.Steps, fn)
+			}
 		}
 	}
 }

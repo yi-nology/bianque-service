@@ -1,6 +1,9 @@
 package agents
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func agentStep() ChainStep {
 	return ChainStep{Agent: "specialists/io-analysis", Instruction: "分析 {{input}}"}
@@ -63,12 +66,58 @@ func TestValidateChainStepsRejects(t *testing.T) {
 	}
 }
 
-func TestValidateChainStepsNestedConditionRejected(t *testing.T) {
+func TestValidateChainStepsNestedConditionAllowed(t *testing.T) {
+	// 二期三批解禁（spec §15.2）：condition 分支内可再放 condition，深度不显式限——预算兜底。
 	inner := cond(&ChainWhen{Field: "keyword", Op: "contains", Value: []string{"x"}}, []ChainStep{agentStep()}, nil)
 	outer := cond(&ChainWhen{Field: "confidence", Op: "eq", Value: "low"}, []ChainStep{inner}, nil)
-	probs := ValidateChainSteps("workflow/custom/a", []ChainStep{outer})
-	if len(probs) == 0 {
-		t.Fatal("分支内嵌套 condition 未被拒绝")
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{outer}); len(probs) != 0 {
+		t.Fatalf("嵌套 condition 应放行: %v", probs)
+	}
+	// 三层嵌套仍合法（预算内）
+	deep := cond(&ChainWhen{Field: "confidence", Op: "eq", Value: "low"},
+		[]ChainStep{cond(&ChainWhen{Field: "keyword", Op: "contains", Value: []string{"y"}},
+			[]ChainStep{agentStep()}, nil)}, nil)
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{deep}); len(probs) != 0 {
+		t.Fatalf("三层嵌套应放行: %v", probs)
+	}
+}
+
+func TestValidateChainStepsParallel(t *testing.T) {
+	// 合法：两分支 agent
+	ok := ChainStep{Type: "parallel", Branches: []ChainBranch{
+		{Name: "内存", Steps: []ChainStep{agentStep()}},
+		{Name: "磁盘", Steps: []ChainStep{{Agent: "specialists/io-analysis", Instruction: "x"}}},
+	}}
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{ok}); len(probs) != 0 {
+		t.Fatalf("合法 parallel 被判非法: %v", probs)
+	}
+	// 单分支拒绝
+	one := ChainStep{Type: "parallel", Branches: []ChainBranch{{Steps: []ChainStep{agentStep()}}}}
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{one}); len(probs) == 0 {
+		t.Fatal("单分支 parallel 应拒绝")
+	}
+	// 分支内治理/判定节点拒绝
+	gov := ChainStep{Type: "parallel", Branches: []ChainBranch{
+		{Steps: []ChainStep{{Type: "approval", Prompt: "x"}}},
+		{Steps: []ChainStep{agentStep()}},
+	}}
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{gov}); len(probs) == 0 || !strings.Contains(strings.Join(probs, ";"), "串行") {
+		t.Fatalf("分支内 approval 应拒绝: %v", probs)
+	}
+	condIn := ChainStep{Type: "parallel", Branches: []ChainBranch{
+		{Steps: []ChainStep{cond(&ChainWhen{Field: "confidence", Op: "eq", Value: "low"}, []ChainStep{agentStep()}, nil)}},
+		{Steps: []ChainStep{agentStep()}},
+	}}
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{condIn}); len(probs) == 0 {
+		t.Fatal("分支内 condition 应拒绝")
+	}
+	// 分支节点计入预算：parallel 自身 1 + 两分支各 6 = 13 超
+	over := ChainStep{Type: "parallel", Branches: []ChainBranch{
+		{Steps: []ChainStep{agentStep(), agentStep(), agentStep(), agentStep(), agentStep(), agentStep()}},
+		{Steps: []ChainStep{agentStep(), agentStep(), agentStep(), agentStep(), agentStep(), agentStep()}},
+	}}
+	if probs := ValidateChainSteps("workflow/custom/a", []ChainStep{over}); len(probs) == 0 {
+		t.Fatal("分支节点未计入预算")
 	}
 }
 

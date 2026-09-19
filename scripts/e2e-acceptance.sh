@@ -1629,10 +1629,10 @@ steps:
 '
 printf '%s\n' "$CH_SPEC" > /tmp/ch-spec-e2e.yaml
 
-say "CH-1 坏 DSL 创建被拒（嵌套 condition → 400 清单）"
+say "CH-1 坏 DSL 创建被拒（并行分支内治理节点 → 400 清单）"
 CH_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
-  -d '{"slug":"workflow/custom/e2e-bad","name":"坏链","spec_yaml":"slug: workflow/custom/e2e-bad\nsteps:\n  - type: condition\n    when: {field: confidence, op: eq, value: low}\n    then:\n      - type: condition\n        when: {field: keyword, op: contains, value: [x]}\n        then:\n          - agent: specialists/memory-analysis\n            instruction: x {{input}}"}')
-echo "$CH_BAD" | grep -q '嵌套' && pass "CH-1 嵌套 condition 400 逐条清单" || fail "CH-1 应拒绝嵌套: $CH_BAD"
+  -d '{"slug":"workflow/custom/e2e-bad","name":"坏链","spec_yaml":"slug: workflow/custom/e2e-bad\nsteps:\n  - type: parallel\n    branches:\n      - steps:\n          - type: approval\n            prompt: x\n      - steps:\n          - agent: specialists/memory-analysis\n            instruction: x {{input}}"}')
+echo "$CH_BAD" | grep -q '串行' && pass "CH-1 并行分支治理节点 400 逐条清单" || fail "CH-1 应拒绝分支内 approval: $CH_BAD"
 
 say "CH-2 合法模板创建（默认停用）"
 CH_JSON=$(python3 -c "
@@ -1704,6 +1704,51 @@ else
   wait_session "$CH_XSID" 30 > /dev/null
 fi
 
+say "CH-4d 并行子图 + 嵌套条件（spec §15）：两分支并发、内层 condition 命中 notify"
+CH_P_SPEC='slug: workflow/custom/e2e-parallel
+name: E2E 并行链
+steps:
+  - type: parallel
+    branches:
+      - name: 内存
+        steps:
+          - agent: specialists/memory-analysis
+            instruction: "内存 {{input}}"
+      - name: 磁盘
+        steps:
+          - agent: specialists/io-analysis
+            instruction: "磁盘 {{input}}"
+  - type: condition
+    when: {field: has_exec_advice, op: eq, value: false}
+    then:
+      - type: condition
+        when: {field: keyword, op: contains, value: [磁盘]}
+        then:
+          - type: notify
+            message: "嵌套命中：{{summary}}"
+        else:
+          - agent: specialists/network-analysis
+            instruction: "网络 {{input}}"
+    else:
+      - type: notify
+        message: "有执行建议"
+'
+printf '%s\n' "$CH_P_SPEC" > /tmp/ch-parallel-e2e.yaml
+CH_P_JSON=$(python3 -c "
+import json
+print(json.dumps({'slug':'workflow/custom/e2e-parallel','name':'E2E 并行链','description':'parallel+嵌套 condition','spec_yaml':open('/tmp/ch-parallel-e2e.yaml').read()}))
+")
+CH_P_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_P_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['chain']['id'])" 2>/dev/null)
+[ -n "$CH_P_ID" ] && pass "CH-4d parallel+嵌套模板创建" || fail "CH-4d 模板创建失败"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":true}" > /dev/null
+CH_PSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_P_ID\",\"input\":\"e2e 并行触发，检查磁盘与内存\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['session_id'])" 2>/dev/null)
+[ -n "$CH_PSID" ] && pass "CH-4d 运行建会话" || fail "CH-4d 运行失败"
+[ "$(wait_session "$CH_PSID" 90)" = "succeeded" ] && pass "CH-4d 并行链会话 succeeded" || fail "CH-4d 会话未收敛"
+steps_of "$CH_PSID" | grep -q "specialists/memory-analysis succeeded" && pass "CH-4d 内存分支执行" || fail "CH-4d 内存分支缺失: $(steps_of "$CH_PSID")"
+steps_of "$CH_PSID" | grep -q "specialists/io-analysis succeeded" && pass "CH-4d 磁盘分支执行" || fail "CH-4d 磁盘分支缺失"
+steps_of "$CH_PSID" | grep -q "specialists/network-analysis skipped" && pass "CH-4d 嵌套 else 整枝 skip 留痕" || fail "CH-4d 内层 else 应 skip"
+[ "$(events "$CH_PSID" "type='chain_condition'")" -eq 2 ] && pass "CH-4d 两层 condition 判定留痕" || fail "CH-4d condition 事件数异常"
+
 say "CH-5 automation entry=chain 到点触发（定时入口）"
 CH_AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
   -d '{"title":"e2e 链定时","trigger_type":"cron","cron_expr":"@every 3600s","entry":"chain","input":"e2e 定时链输入","expert_slug":"workflow/custom/e2e-chain"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['automation']['id'])" 2>/dev/null)
@@ -1732,7 +1777,9 @@ echo "$CH_D1" | grep -q '"code":409' && pass "CH-7 绑定中删除 409" || fail 
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d "{\"automation_id\":\"$CH_AID\"}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}" | grep -q '"code":0' \
   && pass "CH-7 解绑后删除成功" || fail "CH-7 解绑后删除失败"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID','$CH_XSID')"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID','$CH_XSID','$CH_PSID')"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_P_ID\"}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":false}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_X_ID\"}" > /dev/null
 

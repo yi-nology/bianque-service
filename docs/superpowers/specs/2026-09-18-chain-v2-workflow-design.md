@@ -179,4 +179,32 @@ custom 链启用时编译为 `ChainDef` 注册进 Registry（链顶 slug → 各
 - 保存期：reason 非空、steps 非空且每条非空字符串；执行期：黑名单/主机/可执行形态校验，任一失败=该节点降级占位不阻塞链。
 - 事件/指标：`chain_execute_blocked`（总闸关/校验拦）；节点指标 type=execute；提审/决策/执行审计事件全部由共用管线自动落（plan_submit/execute_step）。
 
+## 15. 二期三批：并行子图 + 分支嵌套解禁（2026-09-19）
+
+一期 §1 压制的两项编排表达力按需放开，循环/重试策略继续不做。
+
+### 15.1 并行子图（`parallel` 节点，第七类节点）
+
+```yaml
+- type: parallel
+  branches:                       # ≥2 个命名分支，并发执行（照 faultChain 扇出模式）
+    - name: 内存
+      steps:
+        - agent: specialists/memory-analysis
+          instruction: "内存 {{input}}"
+    - name: 磁盘
+      steps:
+        - agent: specialists/io-analysis
+          instruction: "磁盘 {{input}}"
+```
+
+- **分支内仅允许 agent/tool**（线性）；condition/approval/execute/notify/parallel 一律拒绝——治理与判定节点必须串行，杜绝并发审批/并发分支判定。
+- 执行：goroutine+WaitGroup 并发跑各分支（同 faultChain「按 index 写结果免锁」）；**序号预分配**（主状态 seq 一次性推进 ∑分支节点数，各分支在预分配段内落行）——并行期零共享写；分支内失败按 degraded 占位不阻塞他支。
+- 合并：全部分支报告按分支序追加进链 artifacts；**`last`（后续 condition 判定域）= 合并集中置信度最低者**（木桶原则，与聚合规则同源，平手取分支序靠前者）。
+- 校验：分支数 ≥2；分支节点计入扁平预算（≤12 总量不变）。
+
+### 15.2 分支嵌套解禁
+
+condition 的 then/else 内允许再放 condition（引擎本就递归执行 `execChainSteps`，一期只是校验层拦截）；深度不再显式限制——扁平预算 12 是自然上界。未选分支整枝 skip 留痕语义对嵌套子树同样成立（WalkChainSteps 遍历全部后代）。
+
 

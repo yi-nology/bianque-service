@@ -92,6 +92,7 @@ const (
 	EventChainGateRequested  = "chain_gate_requested"  // 链内 approval 节点提请人工闸门
 	EventChainNotifySkipped  = "notify_skipped"        // notify 节点降级（未配置/失败，观测有损不阻塞）
 	EventChainExecuteBlocked = "chain_execute_blocked" // execute 节点被拦（平台总闸关/黑名单/主机缺失；降级不阻塞链）
+	EventChainParallel       = "chain_parallel"        // 并行子图起跑标记（branches 名单随 payload）
 
 	// 操作审计门事件（spec 2026-09-14-policy-modes-audit-gate-design）：方案提审裁决与
 	// 工具调用面逐次审计留痕——verdict/decider/rule_id 随 payload，审计可答「谁裁的、依据什么」。

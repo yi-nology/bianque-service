@@ -61,19 +61,27 @@ var packKnownChains = map[string]bool{
 // ChainStep 链步骤（v2：节点六类 agent|tool|condition|approval|notify|execute；type 缺省 agent
 // 即 v1 线性只读链，老 chain.yaml 零改动可跑）。校验规则见 chain_v2.go ValidateChainSteps。
 type ChainStep struct {
-	Type        string         `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify
+	Type        string         `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify|execute|parallel
 	Agent       string         `yaml:"agent"`       // agent 节点：叶子专家 slug（禁 engine 与 workflow/ 前缀）
 	Instruction string         `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
 	Tool        string         `yaml:"tool"`        // tool 节点：MCP 工具真名（只读面）
 	Args        map[string]any `yaml:"args"`        // tool 节点：参数模板（值支持 {{input}}/{{host}}）
 	When        *ChainWhen     `yaml:"when"`        // condition 节点：判定条件
-	Then        []ChainStep    `yaml:"then"`        // condition 节点：命中分支（线性，禁嵌套 condition）
+	Then        []ChainStep    `yaml:"then"`        // condition 节点：命中分支（可嵌套 condition，spec §15.2）
 	Else        []ChainStep    `yaml:"else"`        // condition 节点：未命中分支（可省）
 	Prompt      string         `yaml:"prompt"`      // approval 节点：闸门问语（批准=继续跑链，不是命令执行）
 	Message     string         `yaml:"message"`     // notify 节点：通知文案模板
 	Reason      string         `yaml:"reason"`      // execute 节点：处置理由（审批卡/审计人读）
 	Steps       []string       `yaml:"steps"`       // execute 节点：预置命令（必过黑名单/审批闸门，spec §14）
 	Rollback    string         `yaml:"rollback"`    // execute 节点：回退说明（可选）
+	Branches    []ChainBranch  `yaml:"branches"`    // parallel 节点：并发分支（仅 agent/tool，spec §15.1）
+}
+
+// ChainBranch 并行分支（spec 2026-09-18-chain-v2-workflow §15.1）：线性 agent/tool 节点，
+// goroutine+WaitGroup 并发执行（照 faultChain 扇出模式）；治理与判定节点必须串行。
+type ChainBranch struct {
+	Name  string      `yaml:"name"`
+	Steps []ChainStep `yaml:"steps"`
 }
 
 // ChainWhen 条件判定域（spec 2026-09-18-chain-v2-workflow §3）：判定对象=最近一份产出

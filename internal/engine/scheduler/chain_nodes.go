@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/eino/components/tool"
 
@@ -35,13 +36,19 @@ type chainRunState struct {
 
 func (st *chainRunState) nextSeq() int { st.seq++; return st.seq }
 
-// execChainSteps 先序执行一段节点（condition 命中分支递归）；返回是否出错（闸门驳回
-// 不算错——记入 st.aborted 由调用方收口成报告注记）。
+// execChainSteps 先序执行一段节点（condition 命中分支递归，嵌套 condition 自二期三批
+// 解禁——引擎本就递归）；返回是否出错（闸门驳回不算错——记入 st.aborted 由调用方收口）。
 func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, topID *uint64,
 	steps []agents.ChainStep, st *chainRunState) error {
 	for _, node := range steps {
-		if st.aborted != "" { // 链已终止：余下节点（含分支内）逐个 skip 留痕——时间线可见「没走哪条路」
-			s.skipChainNode(ctx, sess, topID, st, node)
+		if st.aborted != "" { // 链已终止：余下节点（含分支/并行子图内）逐个 skip 留痕
+			if agents.ChainStepType(node) == "parallel" {
+				for _, br := range node.Branches {
+					s.markBranchSkipped(ctx, sess, topID, st, br.Steps)
+				}
+			} else {
+				s.skipChainNode(ctx, sess, topID, st, node)
+			}
 			continue
 		}
 		switch agents.ChainStepType(node) {
@@ -61,6 +68,8 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 			st.append(rep)
 		case "condition":
 			s.runConditionNode(ctx, sess, topID, st, node)
+		case "parallel":
+			s.runParallelNode(ctx, sess, topID, st, node)
 		case "approval":
 			if _, err := s.runApprovalNode(ctx, sess, topID, st, node); err != nil {
 				return err // 取消/停机等：上抛给 runPackChain 按既有错误路径收口
@@ -348,6 +357,93 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 		metrics.ObserveChainNode("execute", "rejected")
 	}
 	return nil
+}
+
+// runParallelNode 并行子图（spec §15.1）：goroutine+WaitGroup 并发跑各分支（照 faultChain
+// 「按 index 写结果免锁」）；序号预分配（主状态 seq 一次性推进 ∑分支节点数，各分支在
+// 预分配段内落行——并行期零共享写）；分支内仅 agent/tool（校验层把门），失败按 degraded
+// 占位不阻塞他支。合并：分支报告按分支序追加；last=合并集中置信度最低者（木桶，平手取
+// 分支序靠前者——后续 condition 判定域确定性可重放）。
+func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, topID *uint64,
+	st *chainRunState, node agents.ChainStep) {
+	sizes := make([]int, len(node.Branches))
+	total := 0
+	for i, br := range node.Branches {
+		sizes[i] = agents.FlattenChainSteps(br.Steps)
+		total += sizes[i]
+	}
+	base := st.seq + 1
+	st.seq += total                                     // 预分配序号段
+	arts := append([]protocol.Report(nil), st.chain...) // 并行期 artifacts 只读快照
+	results := make([][]protocol.Report, len(node.Branches))
+	var wg sync.WaitGroup
+	for i, br := range node.Branches {
+		wg.Add(1)
+		go func(i int, br agents.ChainBranch) {
+			defer wg.Done()
+			// 分支本地状态：seq 从本分支预分配段起点递进；chain/last 均为分支私有，
+			// wg.Wait 后由主协程统一合并（并行期对主状态零写）。
+			bst := &chainRunState{chainSlug: st.chainSlug, input: st.input, seq: base - 1}
+			for k := 0; k < i; k++ {
+				bst.seq += sizes[k]
+			}
+			for _, n := range br.Steps {
+				switch agents.ChainStepType(n) {
+				case "agent":
+					_, rep, err := s.runAgentStep(ctx, sess, topID, bst.nextSeq(), st.chainSlug, n.Agent, "readonly", chainRender(n.Instruction, bst, sess.Host), 2, arts)
+					if err != nil || rep == nil {
+						dr := degradedReport(n.Agent, fmt.Errorf("并行分支步骤失败: %v", err))
+						bst.append(&dr)
+						metrics.ObserveChainNode("agent", "degraded")
+						continue
+					}
+					bst.append(rep)
+					metrics.ObserveChainNode("agent", "succeeded")
+				case "tool":
+					bst.append(s.runToolNode(ctx, sess, topID, bst, n))
+				}
+			}
+			results[i] = bst.chain
+		}(i, br)
+	}
+	wg.Wait()
+
+	// 主协程合并：分支序追加 + last=木桶最低（确定性）。
+	var merged []protocol.Report
+	for _, rs := range results {
+		merged = append(merged, rs...)
+	}
+	for i := range merged {
+		st.append(&merged[i])
+	}
+	if low := chainLowest(merged); low != nil {
+		st.last = low
+	}
+	metrics.ObserveChainNode("parallel", "succeeded")
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainParallel, "info", map[string]any{
+		"chain": st.chainSlug, "branches": branchNames(node.Branches),
+	})
+}
+
+// chainLowest 报告集中置信度最低者（high>medium>low；平手取先出现者——分支序）。
+func chainLowest(reports []protocol.Report) *protocol.Report {
+	rank := map[string]int{protocol.ConfidenceHigh: 0, protocol.ConfidenceMedium: 1, protocol.ConfidenceLow: 2}
+	var low *protocol.Report
+	for i := range reports {
+		r := &reports[i]
+		if low == nil || rank[strings.ToLower(r.Confidence)] > rank[strings.ToLower(low.Confidence)] {
+			low = r
+		}
+	}
+	return low
+}
+
+func branchNames(brs []agents.ChainBranch) []string {
+	out := make([]string, 0, len(brs))
+	for _, b := range brs {
+		out = append(out, b.Name)
+	}
+	return out
 }
 
 // runNotifyNode 通知节点：有损推送——未配置/失败一律降级留痕，绝不阻塞链。

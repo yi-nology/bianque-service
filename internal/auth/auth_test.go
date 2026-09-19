@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,10 +108,18 @@ func TestRejectBadTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mint 失败: %v", err)
 	}
-	tampered := valid[:len(valid)-1] + "A" // 篡改签名末位（保持 base64 合法）
-	if tampered == valid {
-		tampered = valid[:len(valid)-1] + "B"
+	// 篡改签名段首字符：base64 首字符的 6 bit 恒定映射解码后首字节的高 6 位，改动必变
+	// 字节。此前「末位换 A」有 1/16 概率解码出相同字节（base64 末位只携带末字节低位，
+	// 原字符属 A-D 高位象限时换 A 字节不变）——「篡改」token 实为合法 token，200 假绿
+	//（全量跑偶发 flake 的根因，2026-09-19 实证两次）。
+	sigAt := strings.LastIndex(valid, ".") + 1
+	tb := []byte(valid)
+	if tb[sigAt] == 'A' {
+		tb[sigAt] = 'B'
+	} else {
+		tb[sigAt] = 'A'
 	}
+	tampered := string(tb)
 	expired := sign(t, jwt.MapClaims{"sub": "bob", "exp": time.Now().Add(-time.Minute).Unix()}, testSecret)
 	wrongKey := sign(t, jwt.MapClaims{"sub": "bob", "exp": time.Now().Add(time.Hour).Unix()}, "another-secret")
 	noExp := sign(t, jwt.MapClaims{"sub": "bob"}, testSecret)

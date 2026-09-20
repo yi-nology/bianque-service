@@ -14,6 +14,7 @@ import { CreateSessionModal } from '../session/CreateSessionModal';
 import { ImpactDrawer } from '../shared/ImpactDrawer';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { GROUP_NAMES } from './registry';
+import { confirmOnDisable } from '../shared/confirmOnDisable';
 
 const GROUP_ORDER = ['security', 'system', 'storage', 'network', 'middleware', 'tooling', 'knowledge', 'status_query'];
 
@@ -104,18 +105,11 @@ export function ExpertsView() {
           message.error('操作失败，已回滚显示');
         }
       });
-    if (!enabled) {
-      modal.confirm({
-        title: `停用「${expert.name}」？`,
-        content: '停用后路由立即不再命中该专家，相关请求走兜底路径（决策树可见插拔留痕）。已运行会话不中断。',
-        okText: '停用',
-        okButtonProps: { danger: true },
-        cancelText: '取消',
-        onOk: apply,
-      });
-    } else {
-      apply();
-    }
+    confirmOnDisable(modal, enabled, {
+      title: `停用「${expert.name}」？`,
+      content: '停用后路由立即不再命中该专家，相关请求走兜底路径（决策树可见插拔留痕）。已运行会话不中断。',
+      okText: '停用',
+    }, apply);
   };
 
   const onReload = () => {

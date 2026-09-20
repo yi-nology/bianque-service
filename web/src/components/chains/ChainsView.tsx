@@ -9,6 +9,7 @@ import type { ChainTemplateView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { errMsg } from '../../api/client';
+import { useListResource } from '../../hooks/useListResource';
 
 const SPEC_TEMPLATE = `slug: workflow/custom/my-chain
 name: 我的诊断链
@@ -27,8 +28,6 @@ steps:
 
 export function ChainsView() {
   const { message } = AntApp.useApp();
-  const [rows, setRows] = useState<ChainTemplateView[]>([]);
-  const [loading, setLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChainTemplateView | null>(null);
   const [saving, setSaving] = useState(false);
@@ -37,18 +36,10 @@ export function ChainsView() {
   const [runInput, setRunInput] = useState('');
   const selectSession = useSessionStore((s) => s.selectSession);
 
-  const fetchList = () => {
-    setLoading(true);
-    void chainsApi
-      .listChains()
-      .then((r) => setRows(r.chains ?? []))
-      .catch(() => message.error('链模板清单加载失败'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    fetchList();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, loading, refetch: fetchList } = useListResource<ChainTemplateView>(
+    async () => (await chainsApi.listChains()).chains ?? [],
+    '链模板清单加载失败',
+  );
 
   const openCreate = () => {
     setEditing(null);

@@ -1,0 +1,29 @@
+// useListResource 列表页「装载→渲染→错误 toast」骨架单源（批次三十一收敛 5 个 View 的
+// fetchList 五连样板）：apiFn 返回行数组（调用方负责从响应提取字段），mount 自动拉取，
+// refetch 供操作后刷新。错误经 errMsg 透出后端信息，回退 fallback 文案。
+// 带参数的查询（ApprovalsView 按 tab 重拉）与多响应聚合（CredentialsView rows+types
+// Promise.all）不适用此骨架，保留手写。
+import { useEffect, useRef, useState } from 'react';
+import { App } from 'antd';
+import { errMsg } from '../api/client';
+
+export function useListResource<T>(apiFn: () => Promise<T[]>, errorFallback: string) {
+  const [rows, setRows] = useState<T[]>([]);
+  const [loading, setLoading] = useState(false);
+  const { message } = App.useApp();
+  const latest = useRef({ apiFn, errorFallback, message });
+  latest.current = { apiFn, errorFallback, message };
+  const refetch = () => {
+    setLoading(true);
+    void latest.current
+      .apiFn()
+      .then(setRows)
+      .catch((e) => latest.current.message.error(errMsg(e, latest.current.errorFallback)))
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => {
+    refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount 一次；refetch 由调用方显式触发
+  }, []);
+  return { rows, loading, refetch };
+}

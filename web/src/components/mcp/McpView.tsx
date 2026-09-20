@@ -10,26 +10,18 @@ import type { McpServerView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { errMsg } from '../../api/client';
+import { confirmOnDisable } from '../shared/confirmOnDisable';
+import { useListResource } from '../../hooks/useListResource';
 
 export function McpView() {
   const { message, modal } = AntApp.useApp();
-  const [rows, setRows] = useState<McpServerView[]>([]);
-  const [loading, setLoading] = useState(false);
   const navigate = useAssetNav((s) => s.navigate);
   const focused = useAssetFocus();
 
-  const fetchList = () => {
-    setLoading(true);
-    void invApi
-      .listMcp()
-      .then((r) => setRows(r.servers))
-      .catch(() => message.error('MCP 清单加载失败'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    fetchList();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, loading, refetch: fetchList } = useListResource<McpServerView>(
+    async () => (await invApi.listMcp()).servers,
+    'MCP 清单加载失败',
+  );
 
   // 运行时启停：disabled 由 conf 层禁用的卡片开关锁定（conf 是硬关）；运行时禁用走确认。
   const toggleServer = (r: McpServerView, enabled: boolean) => {
@@ -41,18 +33,11 @@ export function McpView() {
           fetchList();
         })
         .catch((e) => message.error(errMsg(e, '操作失败')));
-    if (!enabled) {
-      modal.confirm({
-        title: `禁用 MCP server「${r.name}」？`,
-        content: '禁用后派发时该 server 工具即刻不可见，引用它的专家会话内如实降级告知；server 进程保留（零流量）。',
-        okText: '禁用',
-        okButtonProps: { danger: true },
-        cancelText: '取消',
-        onOk: apply,
-      });
-    } else {
-      apply();
-    }
+    confirmOnDisable(modal, enabled, {
+      title: `禁用 MCP server「${r.name}」？`,
+      content: '禁用后派发时该 server 工具即刻不可见，引用它的专家会话内如实降级告知；server 进程保留（零流量）。',
+      okText: '禁用',
+    }, apply);
   };
 
   return (

@@ -17,6 +17,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 import { MaturityTag } from '../shared/MaturityTag';
 import { CredentialFormModal } from './CredentialFormModal';
 import { errMsg } from '../../api/client';
+import { confirmOnDisable } from '../shared/confirmOnDisable';
 
 export function CredentialsView() {
   const { message, modal } = AntApp.useApp();
@@ -94,19 +95,12 @@ export function CredentialsView() {
           fetchAudit();
         })
         .catch((e) => message.error(errMsg(e, '操作失败')));
-    if (!enabled) {
-      const staged = r.staged_servers ?? [];
-      modal.confirm({
-        title: `禁用凭证「${r.name}」？`,
-        content: staged.length > 0 ? `当前已装载于 ${staged.join('、')}；禁用后下次启动不再装载。` : '禁用后下次启动不再装载。',
-        okText: '禁用',
-        okButtonProps: { danger: true },
-        cancelText: '取消',
-        onOk: apply,
-      });
-    } else {
-      apply();
-    }
+    const staged = r.staged_servers ?? [];
+    confirmOnDisable(modal, enabled, {
+      title: `禁用凭证「${r.name}」？`,
+      content: staged.length > 0 ? `当前已装载于 ${staged.join('、')}；禁用后下次启动不再装载。` : '禁用后下次启动不再装载。',
+      okText: '禁用',
+    }, apply);
   };
 
   const runTest = (r: CredentialView) => {

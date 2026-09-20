@@ -11,11 +11,10 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { deprecationDaysLeft, maturityStats, providesOwners } from '../../utils/assetView';
 import { errMsg } from '../../api/client';
+import { useListResource } from '../../hooks/useListResource';
 
 export function SkillsView() {
   const { message, modal } = AntApp.useApp();
-  const [rows, setRows] = useState<SkillView[]>([]);
-  const [loading, setLoading] = useState(false);
   const [viewing, setViewing] = useState<{ name: string; description: string; mode: string; body: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -23,16 +22,10 @@ export function SkillsView() {
   const navigate = useAssetNav((s) => s.navigate);
   const focused = useAssetFocus();
 
-  const fetchList = () => {
-    setLoading(true);
-    void invApi
-      .listSkills()
-      .then((r) => setRows(r.skills))
-      .catch(() => message.error('技能名册加载失败'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(fetchList, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, loading, refetch: fetchList } = useListResource<SkillView>(
+    async () => (await invApi.listSkills()).skills,
+    '技能名册加载失败',
+  );
 
   // 成熟度总览（名册顶栏统计）+ provides 归属（跨技能重复=人工选型提示）。
   const stats = useMemo(() => maturityStats(rows), [rows]);

@@ -12,11 +12,11 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { AutomationFormDrawer } from './AutomationFormDrawer';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { errMsg } from '../../api/client';
+import { confirmOnDisable } from '../shared/confirmOnDisable';
+import { useListResource } from '../../hooks/useListResource';
 
 export function AutomationsView() {
   const { message, modal } = AntApp.useApp();
-  const [rows, setRows] = useState<AutomationView[]>([]);
-  const [loading, setLoading] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<AutomationView | null>(null);
   const [runsFor, setRunsFor] = useState<AutomationView | null>(null);
@@ -25,18 +25,10 @@ export function AutomationsView() {
 
   const openSession = useAssetNav((s) => s.openSession);
 
-  const fetchList = () => {
-    setLoading(true);
-    void autoApi
-      .listAutomations()
-      .then((r) => setRows(r.automations ?? []))
-      .catch(() => message.error('自动化清单加载失败'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    fetchList();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, loading, refetch: fetchList } = useListResource<AutomationView>(
+    async () => (await autoApi.listAutomations()).automations ?? [],
+    '自动化清单加载失败',
+  );
 
   const openCreate = () => {
     setEditing(null);
@@ -57,18 +49,11 @@ export function AutomationsView() {
           fetchList();
         })
         .catch((e) => message.error(errMsg(e, '操作失败')));
-    if (!enabled) {
-      modal.confirm({
-        title: `停用「${r.title}」？`,
-        content: '停用后不再到点触发；历史保留，可随时重新启用。',
-        okText: '停用',
-        okButtonProps: { danger: true },
-        cancelText: '取消',
-        onOk: apply,
-      });
-    } else {
-      apply();
-    }
+    confirmOnDisable(modal, enabled, {
+      title: `停用「${r.title}」？`,
+      content: '停用后不再到点触发；历史保留，可随时重新启用。',
+      okText: '停用',
+    }, apply);
   };
 
   const remove = (r: AutomationView) => {

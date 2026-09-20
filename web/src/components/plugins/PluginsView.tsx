@@ -8,26 +8,17 @@ import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';
 import type { PluginView } from '../../types/api';
 import { errMsg } from '../../api/client';
+import { useListResource } from '../../hooks/useListResource';
 
 export function PluginsView() {
   const { message, modal } = AntApp.useApp();
   const navigate = useAssetNav((s) => s.navigate);
-  const [rows, setRows] = useState<PluginView[]>([]);
-  const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<PluginView | null>(null);
 
-  const fetchList = () => {
-    setLoading(true);
-    void pluginsApi
-      .listPlugins()
-      .then((r) => setRows(r.plugins))
-      .catch(() => message.error('插件清单加载失败'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    fetchList();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, loading, refetch: fetchList } = useListResource<PluginView>(
+    async () => (await pluginsApi.listPlugins()).plugins,
+    '插件清单加载失败',
+  );
 
   const doReload = () => {
     modal.confirm({

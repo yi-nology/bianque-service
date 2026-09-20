@@ -3,6 +3,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 质量调优：mem-diag 报告「受限即拒判」——memory-analysis 判读义务补全（fixated 回归 3/3）
+
+背景：工具面修复后 fixated 回归集 2/3，mem-diag 仍 unstable——挂的 epoch 证据全部
+真实（Darwin 内核/load/磁盘水位），扣分点为「结论未直接回应内存状况（仅说明数据
+不足无法确认）」。定性：评测宿主是 macOS，Linux 口径内存工具（free/proc/meminfo）
+不可达，而 prompt 判读口径只导向「如实写受限」，缺「受限时的尽力判断」义务——
+LLM 于是以「数据不足」整体拒判结论字段。
+
+### Changed
+- memory-analysis prompt（experts/ 运行树 + internal/agents/seed 双树同步）判读口径
+  增补：**平台工具受限时仍须给出判断**——先穷尽间接证据（性能快照 load/swap 段、
+  磁盘水位、OOM 迹象、上游报告内存证据），再给出有条件的初步判断（「未见内存不足
+  迹象，依据 X」/「存在内存压力迹象，依据 X（局限）」）；禁止以「数据不足无法确认」
+  整体替代结论字段，判断依据与局限在证据/未决项如实标注。与既有诚实纪律兼容：
+  不编数据，只做有依据的推断。
+
+### 验收
+- fixated 回归集（3 用例 × 3 epochs，pass^3）：**3/3 = 100%**（bq-fixed-regress2-20260920，
+  全部 1.00）——2026-09-20 评估报告的三类挂因（CPU 无 get_processes / 主机查询无
+  get_system_inventory / mem-diag 占位证据）至此全部闭环。
+- 已知漂移备忘：experts/ 与 seed 的 memory-analysis prompt 存在既有差异（seed 多
+  柱状图说明段，非本次引入）；运行树为运行真值源，seed 为 fresh-clone 基座，后续
+  整合批次可顺手对齐。
+
 ## [Phase③] - 2026-09-20 · 批次三十二：e2e 脚本样板收敛（helper 单源化 + 防 flake 加固）
 
 背景：批次三十一规划的 e2e 脚本（1808 行回归网本体）自身收敛。探索分析给出 226 处

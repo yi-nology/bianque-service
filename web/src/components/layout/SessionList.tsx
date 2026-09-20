@@ -68,7 +68,7 @@ export function SessionList(props: { refresh: () => void; onCreate: () => void }
         style={{ marginBottom: 8 }}
       />
       {filtered.length === 0 ? (
-        <Empty description="暂无会话" imageStyle={{ height: 48 }} />
+        <Empty description="暂无会话：点上方「+」发起第一次诊断" imageStyle={{ height: 48 }} />
       ) : (
         <List
           size="small"

@@ -1,7 +1,7 @@
 // 链模板页（spec 2026-09-18-chain-v2-workflow §9）：自定义诊断链管理——列表（启停/运行/
 // 编辑/删除）+ YAML 编辑抽屉（保存期校验清单回显）+ 触发弹窗。一期不做画布：DSL 即 YAML。
 // 语义提醒：链可派发不可路由——触发只有手动 run / automation entry=chain / 告警 labels.chain。
-import { App as AntApp, Alert, Button, Drawer, Form, Input, Popconfirm, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
+import { App as AntApp, Alert, Button, Drawer, Form, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from 'antd';
 import { CaretRightOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import * as chainsApi from '../../api/chains';
@@ -144,7 +144,7 @@ export function ChainsView() {
           rowKey="id"
           size="small"
           loading={loading}
-          locale={{ emptyText: <Spin tip="加载中" /> }}
+          locale={{ emptyText: <BianqueEmpty /> }}
           dataSource={rows}
           pagination={false}
           columns={[
@@ -201,11 +201,6 @@ export function ChainsView() {
             },
           ]}
         />
-        {rows.length === 0 && !loading && (
-          <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-            <BianqueEmpty />
-          </div>
-        )}
       </Space>
 
       <Drawer

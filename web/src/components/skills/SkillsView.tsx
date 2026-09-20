@@ -12,6 +12,7 @@ import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { deprecationDaysLeft, maturityStats, providesOwners } from '../../utils/assetView';
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
 
 export function SkillsView() {
   const { message, modal } = AntApp.useApp();
@@ -131,6 +132,7 @@ export function SkillsView() {
             rowKey="name"
             dataSource={sortedRows}
             pagination={false}
+            locale={{ emptyText: <BianqueEmpty /> }}
             rowClassName={(r) => (r.name === focused ? 'asset-focus' : '')}
             columns={[
               {

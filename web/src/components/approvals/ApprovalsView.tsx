@@ -14,8 +14,16 @@ import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { errMsg } from '../../api/client';
 import { ApprovalStatusTag } from '../shared/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
+import { requestTypePlain } from '../../utils/vocab';
 
 const POLL_MS = 10_000;
+
+// 审批单号短码：真实全串 appr-{caseID}-{rand4}（appr-0920-abcdef12-1a2b3c4d 形态）
+// 偏长，列表只给前 3 段；全串留 Tooltip 与复制（copyable.text 指定原文）。
+function approvalShort(id: string): string {
+  const parts = id.split('-');
+  return parts.length > 3 ? parts.slice(0, 3).join('-') : id;
+}
 
 const TABS: { key: string; label: string }[] = [
   { key: 'pending', label: '待审批' },
@@ -116,18 +124,32 @@ export function ApprovalsView() {
             dataIndex: 'request_type',
             key: 'request_type',
             width: 130,
-            render: (v: string) => (v ? <Tag style={{ marginRight: 0 }}>{v}</Tag> : '-'),
+            // 人话化展示位（request_type 开放枚举：已知映射+原值兜底），原值留 Tooltip
+            render: (v: string) =>
+              v ? (
+                <Tooltip title={v}>
+                  <Tag style={{ marginRight: 0 }}>{requestTypePlain(v)}</Tag>
+                </Tooltip>
+              ) : (
+                '-'
+              ),
           },
           { title: '风险', dataIndex: 'risk_level', key: 'risk', width: 100, render: (v: number) => <RiskTag level={v} /> },
           {
             title: '审批单号',
             dataIndex: 'approval_id',
             key: 'approval_id',
-            width: 220,
+            width: 200,
             render: (v: string) => (
-              <Typography.Text copyable={{ tooltips: ['复制', '已复制'] }} className="mono" style={{ fontSize: 12 }}>
-                {v}
-              </Typography.Text>
+              <Tooltip title={v}>
+                <Typography.Text
+                  copyable={{ tooltips: ['复制单号', '已复制'], text: v }}
+                  className="mono"
+                  style={{ fontSize: 12 }}
+                >
+                  {approvalShort(v)}
+                </Typography.Text>
+              </Tooltip>
             ),
           },
           {

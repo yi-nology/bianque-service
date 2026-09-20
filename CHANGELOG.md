@@ -3,6 +3,57 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 批次三十一：前端 web/src 整合（样板收敛 + 单源化 + 死代码清理）
+
+背景：后端四轮整合（27-30）收官后转向前端 web/src（12.2k 行）。探索代理 14 项候选 →
+逐项核实 → 9 项实施；e2e 脚本样板收敛（226 处 curl/125 处 python3 断言样板）涉及
+1808 行回归网本体，留批次三十二单独做。spec 见
+`docs/superpowers/specs/2026-09-20-frontend-cohesion-design.md`。
+
+### Removed
+- 死导出/死类型/死 action：`stepTree.treeIsEmpty`、`planReport.parseLlmAssessment`
+  （全仓零引用）；`api.Envelope<T>` 改由 client.ts 真实消费（内联断言语义化，契约
+  注释保留）、`api.LineageResult`、`domain.OperationVerdict` 删；sessionStore 的
+  `setSessions`/`setReport` 两 action 删（sessions 刷新走 refreshSessions，report 仅
+  applyDetail/fetchReport 内部写）。
+
+### Added
+- `utils/datetime.ts`：`fmtDateTime`/`fmtClock` 时间格式化单源（统一 NaN 守卫）。
+- `utils/noticeText.ts`：五类通知事件的 payload→文案/级别纯函数。
+- `hooks/useListResource.ts`：列表页「装载→渲染→错误 toast」骨架。
+- `hooks/usePolling.ts`：定时轮询骨架（`whenHidden` 参数化）。
+- `components/shared/confirmOnDisable.ts`：「停用需确认、启用直通」交互骨架。
+- `client.errMsg(e, fallback)`：组件面错误兜底单源。
+- `assetNavStore.openSession(id)`：跳会话时间线单源。
+- `StatusTag.APPROVAL_STATUS_VIEW` + `ApprovalStatusTag`：审批状态词表并入「状态词表
+  唯一出处」。
+
+### Changed
+- 时间格式化三套同义实现（AutomationsView/ApprovalsView fmtTime、EventTimeline/
+  ThoughtStream timeOf、UserMessage 内联）+ 5 处无守卫 `toLocaleString()`（脏时间串
+  渲染 "Invalid Date" 的隐患）全部收敛 datetime.ts。
+- 15 文件 27 处 `e instanceof Error ? e.message : '…'` 收敛 client.errMsg。
+- 审批状态映射两份拷贝收敛 StatusTag——**两份已在 expired 文案漂移**（卡片「已超时
+  自动驳回（未批不执行）」vs 列表「已过期」）：单源为 short（列表/标签）/long（卡片
+  详释）双面，Tabs 筛选标签对齐「已超时」。
+- 跳会话三处三写（两处逐字相同 + Overview 顺序相反，同帧执行无观察面差异）收敛
+  openSession。
+- 四处「停用需确认、启用直通」modal.confirm 骨架收敛 confirmOnDisable（文案保留
+  各域原文）。
+- 五个列表页（自动化/技能/插件/MCP/链）fetchList 五连样板收敛 useListResource——
+  错误提示从固定文案升级为 errMsg 透出后端信息（fallback 保底）；ApprovalsView
+  （按 tab 参数化重拉）与 CredentialsView（rows+types 双响应聚合）不适用骨架保留手写。
+- 三套手写轮询收敛 usePolling：会话列表 `whenHidden` 刻意缺省 true（多操作者后台
+  可见性，注释在案勿「统一」），审批/总览隐藏跳过语义保持。
+- buildTimeline 五段大号通知文案（操作审计/来源告警/身份违规/配对异常/会话终局）
+  拆 noticeText.ts 纯函数，主函数纯分派——输出逐字节不变（timeline.test.ts 为准）。
+
+### 验收
+- `pnpm exec tsc --noEmit` 净、eslint 0 error、vitest 119/119、`make console-build` 绿。
+- e2e 全量 8933 隔离实例（内嵌 console 随 e2e 冒烟）：PASS=352 FAIL=0。
+- 暂缓：e2e 脚本自身样板收敛（api_get/jassert 等 helper + 逐段迁移）留批次三十二；
+  视图壳 padding/空态外壳统一（纯外观，价值低）。
+
 ## [Phase③] - 2026-09-20 · 批次三十：后端全面整合第四轮（外围面收敛 + 超长函数分段）
 
 背景：前三轮深扫 scheduler/service-automation/repo/handler 后，本轮探索扫描转向外围面

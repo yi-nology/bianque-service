@@ -60,6 +60,16 @@ function authHeaders(): Record<string, string> {
   return h;
 }
 
+// AbortSignal.timeout 是 Chromium 103+ 才有的 API，麒麟等国产系统自带内核普遍更老，
+// 直接调用抛 TypeError 全站请求挂死——手写 AbortController+setTimeout 等价实现。
+// 请求先于超时完成时，孤儿定时器到点 abort 一个无人监听的 signal，为无害 no-op。
+function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+  const ctl = new AbortController();
+  setTimeout(() => ctl.abort(), ms);
+  return ctl.signal;
+}
+
 // 401 全局处理唯一路径：触发回调并抛统一 ApiError（request/getText 共用）。
 function throwIfUnauthorized(r: Response): void {
   if (r.status === 401) {
@@ -72,7 +82,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, {
     ...init,
     headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: timeoutSignal(TIMEOUT_MS),
   });
   throwIfUnauthorized(r);
   const body = (await r.json().catch(() => ({ code: r.status, message: r.statusText }))) as Partial<Envelope<T>>;
@@ -95,7 +105,7 @@ export function post<T>(url: string, body: unknown): Promise<T> {
 
 // GET /cases/:id/report 为 Markdown 直出，不走信封。
 export async function getText(url: string): Promise<string> {
-  const r = await fetch(url, { headers: authHeaders(), signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const r = await fetch(url, { headers: authHeaders(), signal: timeoutSignal(TIMEOUT_MS) });
   throwIfUnauthorized(r); // 与 request() 同一 401 路径：报告端点未鉴权时也要弹鉴权框
   if (!r.ok) throw new ApiError(r.status, `请求失败（HTTP ${r.status}）`);
   return r.text();

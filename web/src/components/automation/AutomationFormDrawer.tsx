@@ -1,7 +1,7 @@
 // 自动化新建/编辑抽屉（共享组件）：AutomationsView（规则页）与时间线建议卡
 // （automationDraftStore 驱动）两个入口共用。editing 优先于 draft——编辑态整行回填，
 // 建议态按草稿预填（标题/入口/输入/目标机/cron 提示）。
-import { App as AntApp, Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Space, Tag } from 'antd';
+import { App as AntApp, Button, Collapse, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Space, Tag } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
@@ -134,8 +134,18 @@ export function AutomationFormDrawer({
       destroyOnClose
     >
       <Form<FormValues> form={form} layout="vertical" onFinish={submit}>
+        {/* 两段式（spec 2026-09-20-workbench-round2）：基本段 5 项按「做什么/什么时候/在哪」
+            心智排序；专家直派/执行策略/重叠/上限收进高级折叠。字段名不动，建议卡预填兼容。 */}
         <Form.Item name="title" label="名称" rules={[{ required: true, message: '给自动化起个名字（建议保留排期原话）' }]}>
           <Input placeholder="如：每天早上9点巡检核心机" maxLength={128} />
+        </Form.Item>
+        <Form.Item
+          name="input"
+          label="任务内容"
+          rules={[{ required: true, message: '填写到点要做的事' }]}
+          extra="到点原样作为会话输入发起完整编排；按执行策略决定审批方式"
+        >
+          <TextArea rows={4} maxLength={8000} showCount placeholder="如：执行全量巡检并输出负载、磁盘与安全日志结论" />
         </Form.Item>
         <Form.Item name="trigger_type" label="触发方式">
           <Radio.Group
@@ -161,7 +171,7 @@ export function AutomationFormDrawer({
                   ))}
                 </span>
               ) : (
-                '支持 @daily / @every 30m 等简语'
+                '支持 @daily / @every 30m 等简语，或用右侧常用模板'
               )
             }
           >
@@ -191,63 +201,71 @@ export function AutomationFormDrawer({
         <Form.Item name="entry" label="入口">
           <Select
             options={[
-              { label: '巡检 patrol', value: 'patrol' },
-              { label: '报障 incident', value: 'incident' },
-              { label: '问询 query', value: 'query' },
+              { label: '巡检', value: 'patrol' },
+              { label: '报障', value: 'incident' },
+              { label: '查询', value: 'query' },
             ]}
           />
         </Form.Item>
         <Form.Item name="host" label="目标机（空 = localhost）">
           <Input placeholder="主机名 / IP / SSH 别名" />
         </Form.Item>
-        <Form.Item
-          name="expert_slug"
-          label="执行专家"
-          extra="到点会话直接交给该专家处理（跳过自动分诊）；专家停用时该任务自动改回自动分诊"
-        >
-          <Select
-            allowClear
-            placeholder="自动路由（按入口决策链选专家）"
-            options={experts
-              .filter((e) => e.enabled)
-              .map((e) => ({ label: `${e.name}（${e.slug}）`, value: e.slug }))}
-          />
-        </Form.Item>
-        <Form.Item
-          name="policy_mode"
-          label="执行策略"
-          extra="无人值守场景建议按需放宽：系统代批同样全额留痕，灾难命令与 L4 双确认任何模式不豁免"
-        >
-          <Select
-            options={[
-              { value: 'confirm', label: '执行前需我确认（默认）：到点方案需人工审批，超时不执行' },
-              { value: 'auto', label: '低风险自动执行：L1/L2 到点自动闭环，中高风险转人工' },
-              { value: 'plan', label: '只出方案不执行：仅产出方案与审批单' },
-              { value: 'full', label: '仅高危需确认：≤L3 到点自动闭环，L4 人工双确认' },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item
-          name="input"
-          label="到点会话输入"
-          rules={[{ required: true, message: '到点后以此文本发起会话' }]}
-          extra="到点原样作为会话输入发起完整编排；按执行策略决定审批方式"
-        >
-          <TextArea rows={4} maxLength={8000} showCount placeholder="如：执行全量巡检并输出负载、磁盘与安全日志结论" />
-        </Form.Item>
-        <Space size={16} wrap>
-          <Form.Item name="overlap" label="重叠策略" extra="上一拍未结束时下一拍如何处理">
-            <Radio.Group
-              options={[
-                { label: '跳过（推荐）', value: 'skip' },
-                { label: '并行', value: 'parallel' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="max_runs" label="次数上限" extra="0 = 不限；达到后自动完结">
-            <InputNumber min={0} style={{ width: 110 }} />
-          </Form.Item>
-        </Space>
+        {/* forceRender：折叠态也挂载字段，防懒挂载导致提交缺值（同 CreateSessionModal 注释坑）。 */}
+        <Collapse
+          size="small"
+          ghost
+          items={[
+            {
+              key: 'adv',
+              label: '高级选项（执行专家 / 执行策略 / 重叠与上限）',
+              forceRender: true,
+              children: (
+                <>
+                  <Form.Item
+                    name="expert_slug"
+                    label="执行专家"
+                    extra="到点会话直接交给该专家处理（跳过自动分诊）；专家停用时该任务自动改回自动分诊"
+                  >
+                    <Select
+                      allowClear
+                      placeholder="自动路由（按入口决策链选专家）"
+                      options={experts
+                        .filter((e) => e.enabled)
+                        .map((e) => ({ label: `${e.name}（${e.slug}）`, value: e.slug }))}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name="policy_mode"
+                    label="执行策略"
+                    extra="无人值守场景建议按需放宽：系统代批同样全额留痕，灾难命令与 L4 双确认任何模式不豁免"
+                  >
+                    <Select
+                      options={[
+                        { value: 'confirm', label: '执行前需我确认（默认）：到点方案需人工审批，超时不执行' },
+                        { value: 'auto', label: '低风险自动执行：L1/L2 到点自动闭环，中高风险转人工' },
+                        { value: 'plan', label: '只出方案不执行：仅产出方案与审批单' },
+                        { value: 'full', label: '仅高危需确认：≤L3 到点自动闭环，L4 人工双确认' },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Space size={16} wrap>
+                    <Form.Item name="overlap" label="重叠策略" extra="上一拍未结束时下一拍如何处理">
+                      <Radio.Group
+                        options={[
+                          { label: '跳过（推荐）', value: 'skip' },
+                          { label: '并行', value: 'parallel' },
+                        ]}
+                      />
+                    </Form.Item>
+                    <Form.Item name="max_runs" label="次数上限" extra="0 = 不限；达到后自动完结">
+                      <InputNumber min={0} style={{ width: 110 }} />
+                    </Form.Item>
+                  </Space>
+                </>
+              ),
+            },
+          ]}
+        />
         <Space>
           <Button type="primary" htmlType="submit" loading={submitting}>
             {editing ? '保存' : '创建'}

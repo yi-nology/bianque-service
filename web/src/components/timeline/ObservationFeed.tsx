@@ -3,7 +3,7 @@
 // RoundFeed 是 DeepSeek 式"LLM 轮次"视图（思考→工具→答复为一轮），StepNode 专用。
 // 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Typography } from 'antd';
 import { BulbOutlined, CodeOutlined, MessageOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
@@ -25,6 +25,42 @@ function prettyJson(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+// args 默认收起为一行摘要（spec 2026-09-20-workbench-round2 M3）：参数体是排障细节
+// 而非阅读主路径，常驻 pre 会把观测流撑成长卷；点击展开完整 JSON，再点收起。
+// tool-result 输出与执行终端块不收（那是排障主证据），只收调用侧参数。
+function ArgsPre({ args }: { args: string }) {
+  const [open, setOpen] = useState(false);
+  const summary = useMemo(() => {
+    const flat = prettyJson(args).replace(/\s+/g, ' ').trim();
+    return flat.length > 110 ? `${flat.slice(0, 110)}…` : flat;
+  }, [args]);
+  if (!open) {
+    return (
+      <Typography.Text
+        className="mono"
+        style={{ fontSize: 11, color: 'var(--text-arg)', cursor: 'pointer', userSelect: 'none' }}
+        onClick={() => setOpen(true)}
+      >
+        <span style={{ color: 'var(--text-secondary)' }}>args </span>
+        {summary}
+        <span style={{ color: 'var(--text-secondary)' }}> · 展开</span>
+      </Typography.Text>
+    );
+  }
+  return (
+    <div>
+      <pre className="mono" style={{ ...PRE_STYLE, color: 'var(--text-arg)' }}>{prettyJson(args)}</pre>
+      <Typography.Text
+        type="secondary"
+        style={{ fontSize: 11, cursor: 'pointer', userSelect: 'none' }}
+        onClick={() => setOpen(false)}
+      >
+        收起参数
+      </Typography.Text>
+    </div>
+  );
 }
 
 function ThoughtRow({ obs }: { obs: Extract<ObservationVM, { type: 'thought' }> }) {
@@ -85,7 +121,7 @@ function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' 
         {obs.tool || 'tool'}
         {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
       </Typography.Text>
-      {obs.args && <pre className="mono" style={{ ...PRE_STYLE, color: 'var(--text-arg)' }}>{prettyJson(obs.args)}</pre>}
+      {obs.args && <ArgsPre args={obs.args} />}
     </div>
   );
 }
@@ -215,7 +251,7 @@ function RoundBlock({ round }: { round: RoundVM }) {
                 <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}> · {formatLatency(c.latencyMs)}</span>
               )}
             </Typography.Text>
-            {c.args && <pre className="mono" style={{ ...PRE_STYLE, color: 'var(--text-arg)' }}>{prettyJson(c.args)}</pre>}
+            {c.args && <ArgsPre args={c.args} />}
             {c.output && <pre className="mono" style={PRE_STYLE}>{c.output}</pre>}
           </div>
         ))}

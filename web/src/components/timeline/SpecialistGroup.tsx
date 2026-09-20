@@ -9,10 +9,7 @@ import { PlanReportView } from './PlanReportView';
 import { RoundFeed } from './ObservationFeed';
 import { groupByAgent } from '../../utils/rounds';
 import { UsageMuted } from '../shared/UsageMuted';
-
-function shortName(slug: string): string {
-  return slug.replace(/^specialists\//, '').replace(/^platform\//, '');
-}
+import { useExpertNames } from '../../hooks/useExpertNames';
 
 function StatusDot({ node }: { node: StepNodeVM }) {
   const spinning = node.step.status === 'running' || node.step.status === 'created';
@@ -32,6 +29,7 @@ function StatusDot({ node }: { node: StepNodeVM }) {
 
 function StepCell({ node }: { node: StepNodeVM }) {
   const s = node.step;
+  const agentName = useExpertNames();
   return (
     <div
       style={{
@@ -55,7 +53,7 @@ function StepCell({ node }: { node: StepNodeVM }) {
           minWidth: 0,
         }}
       >
-        {shortName(s.agent_slug) || s.step_type}
+        {s.agent_slug ? agentName(s.agent_slug) : s.step_type}
       </span>
       {node.confidence && (
         <span style={{ color: 'var(--text-secondary)', flexShrink: 0, whiteSpace: 'nowrap' }}>
@@ -100,6 +98,7 @@ function groupDuration(steps: StepNodeVM[]): string | null {
 
 export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; observations: StepNodeVM['observations'] }) {
   const { title, steps, observations } = props;
+  const agentName = useExpertNames();
   const anyRunning = steps.some((n) => n.step.status === 'running' || n.step.status === 'created');
   const reporters = steps.filter((n) => n.step.report);
   const usage = useMemo(() => sumUsage(steps), [steps]);
@@ -123,7 +122,7 @@ export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; obs
           {perAgent.map(({ agent, items }) => (
             <div key={agent}>
               <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                {shortName(agent) || agent} · {items.length} 条
+                {agent ? agentName(agent) : agent} · {items.length} 条
               </Typography.Text>
               <RoundFeed items={items} roundUsage={roundUsageByAgent.get(agent)} />
             </div>
@@ -141,7 +140,7 @@ export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; obs
           {reporters.map((n) => (
             <div key={n.step.id}>
               <Typography.Text strong style={{ fontSize: 12 }}>
-                {shortName(n.step.agent_slug) || n.step.step_type}
+                {n.step.agent_slug ? agentName(n.step.agent_slug) : n.step.step_type}
               </Typography.Text>
               <PlanReportView raw={n.step.report!} />
             </div>

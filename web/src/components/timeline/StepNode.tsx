@@ -14,6 +14,7 @@ import { PlanReportView } from './PlanReportView';
 import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
 import { UsageMuted } from '../shared/UsageMuted';
+import { useExpertNames } from '../../hooks/useExpertNames';
 
 function StatusIcon({ node }: { node: StepNodeVM }) {
   const s = node.step.status;
@@ -39,6 +40,8 @@ function durationText(node: StepNodeVM): string | null {
 export function StepNode({ node }: { node: StepNodeVM }) {
   const s = node.step;
   const duration = durationText(node);
+  const agentName = useExpertNames();
+  const displayName = s.agent_slug ? agentName(s.agent_slug) : s.step_type;
 
   // 状态跃迁反馈：running → 终态时卡片闪一次绿/红光（CSS animation 播完自动停，超时兜底清理）。
   const prevStatus = useRef(s.status);
@@ -70,7 +73,9 @@ export function StepNode({ node }: { node: StepNodeVM }) {
       <Space direction="vertical" size={4} style={{ width: '100%' }}>
         <Space wrap size={6}>
           <StatusIcon node={node} />
-          <b style={{ fontSize: 13 }}>{s.agent_slug || s.step_type}</b>
+          <b style={{ fontSize: 13 }} title={s.agent_slug || undefined}>
+            {displayName}
+          </b>
           <StepStatusTag status={s.status} />
           {node.confidence && (
             <Tag color="cyan" style={{ marginRight: 0 }}>

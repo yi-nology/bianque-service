@@ -6,10 +6,12 @@ import { Empty, Segmented, Typography } from 'antd';
 import { BulbOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
 import { buildThoughtStream, streamAgents } from '../../utils/thoughtStream';
+import { useExpertNames } from '../../hooks/useExpertNames';
 
 export function ThoughtStream() {
   const steps = useSessionStore((s) => s.steps);
   const events = useSessionStore((s) => s.events);
+  const agentName = useExpertNames();
 
   const items = useMemo(() => buildThoughtStream(events, steps), [events, steps]);
   const agents = useMemo(() => streamAgents(items), [items]);
@@ -19,7 +21,7 @@ export function ThoughtStream() {
 
   const filtered = agent === 'all' ? items : items.filter((i) => i.agent === agent);
   if (items.length === 0) {
-    return <Empty description="暂无思考流：等待 agent 推理或 SSE 回放" style={{ marginTop: 48 }} />;
+    return <Empty description="暂无思考流：等待专家开始推理" style={{ marginTop: 48 }} />;
   }
 
   return (
@@ -31,7 +33,7 @@ export function ThoughtStream() {
           onChange={(v) => setSelected(v as string)}
           options={[{ label: `全部 ${items.length}`, value: 'all' }].concat(
             agents.map((a) => ({
-              label: `${a.split('/').pop()} ${items.filter((i) => i.agent === a).length}`,
+              label: `${agentName(a)} ${items.filter((i) => i.agent === a).length}`,
               value: a,
             })),
           )}
@@ -50,7 +52,7 @@ export function ThoughtStream() {
         >
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>
             <BulbOutlined style={{ marginRight: 4 }} />
-            {it.agent}
+            <span title={it.agent}>{agentName(it.agent)}</span>
             {it.iteration !== undefined && ` · 第 ${it.iteration} 轮`}
             <span className="mono" style={{ marginLeft: 8 }}>{fmtClock(it.occurredAt)}</span>
           </Typography.Text>

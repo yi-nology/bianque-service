@@ -7,6 +7,7 @@ import { stepTone } from '../../theme';
 import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
 import { formatTokens } from '../../utils/usage';
+import { useExpertNames } from '../../hooks/useExpertNames';
 
 function durationText(node: StepNodeVM): string | null {
   const { started_at, finished_at } = node.step;
@@ -26,6 +27,7 @@ function TreeCard({ vm }: { vm: StepTreeVM }) {
   const node = vm.node;
   const s = node.step;
   const duration = durationText(node);
+  const agentName = useExpertNames();
   const hasChildren = vm.children.length > 0;
   return (
     <Card
@@ -35,7 +37,9 @@ function TreeCard({ vm }: { vm: StepTreeVM }) {
     >
       <Space direction="vertical" size={4} style={{ width: '100%' }}>
         <Space wrap size={6}>
-          <b style={{ fontSize: 13 }}>{s.agent_slug || s.step_type}</b>
+          <b style={{ fontSize: 13 }} title={s.agent_slug || undefined}>
+            {s.agent_slug ? agentName(s.agent_slug) : s.step_type}
+          </b>
           <StepStatusTag status={s.status} />
           {duration && (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>

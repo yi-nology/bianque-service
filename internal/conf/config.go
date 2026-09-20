@@ -114,6 +114,11 @@ type Config struct {
 		// MaskOutput 低敏感掩码回填（A3，spec §3）：工具输出 IPv4/会话主机 → «Tn» 进 LLM，
 		// 报告面回填真名。默认关（打开前评估对真实模式命令建议质量的影响）。
 		MaskOutput bool `yaml:"mask_output"`
+
+		// Dropped 启动期因环境变量展开为空被剔除的 enabled server 名单（expandMCPRefs
+		// 填充；运行时诊断字段不落配置文件）——/health 据此把「工具面整体缺失」显形，
+		// 而非只剩 db 检查项全绿的假象（2026-09-20 真 LLM 评测挂因）。
+		Dropped []string `yaml:"-" json:"-"`
 	} `yaml:"mcp"`
 
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
@@ -356,6 +361,7 @@ func LoadFrom(env string) (*Config, error) {
 // 剔除并告警（不阻断启动：本机未装工具面时演示仍可起，缺失在 /health 与首次诊断显形）；
 // env 条目展开为空 → 剔除该条目（子进程用自身缺省）。纯名 env 条目（白名单透传）不展开。
 func expandMCPRefs(c *Config) {
+	var dropped []string
 	for name, sc := range c.MCP.Servers {
 		if !sc.IsEnabled() {
 			continue
@@ -368,6 +374,7 @@ func expandMCPRefs(c *Config) {
 				ex := os.ExpandEnv(a)
 				if ex == "" && strings.Contains(a, "$") {
 					log.Printf("[WARN] MCP server %s: command %q 环境变量展开为空（env 未设置？），该 server 已剔除", name, a)
+					dropped = append(dropped, name)
 					drop = true
 					break
 				}
@@ -401,6 +408,11 @@ func expandMCPRefs(c *Config) {
 		if changed {
 			c.MCP.Servers[name] = sc
 		}
+	}
+	if len(dropped) > 0 {
+		c.MCP.Dropped = dropped
+		log.Printf("[ERROR] MCP 工具面装配不完整：%d 个 enabled server 因环境变量展开为空被剔除（%s）——专家将无采集工具可用，诊断报告会显性标注缺失。修复：export BQ_TOOLS_BIN=<bianque-tools 可执行文件>（或对应 server 的引用变量）后重启",
+			len(dropped), strings.Join(dropped, "、"))
 	}
 }
 

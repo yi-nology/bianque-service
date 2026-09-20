@@ -161,9 +161,19 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 
 	system, query, onDemandSkills := r.assemble(def, req)
 	model := r.models.For(def.Slug)
-	tools, err := r.toolsFor(ctx, def, req)
+	tools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
+	}
+	if len(mcpMissing) > 0 {
+		// prompt-tools 一致性守卫（2026-09-20 真 LLM 评测挂因）：prompt 通告了采集工具
+		// 而 tools 参数缺失时，LLM 会编造 executed_steps/数据或幻觉调用未注册工具——
+		// 系统提示显式声明不可用纪律，warns 留痕（report_validated 事件控制台可见）。
+		system += "\n\n" + missingToolsNotice(mcpMissing)
+		if req.OnWarn != nil {
+			req.OnWarn([]string{"工具面缺失: " + strings.Join(mcpMissing, "、") +
+				" 不可用（0 个工具绑定），报告不得虚构采集数据"})
+		}
 	}
 	if len(onDemandSkills) > 0 { // 决策式技能：use_skill 按需加载全文（allowed 限定本专家名单）
 		st, terr := skill.AsSkillTool(r.skills, onDemandSkills)
@@ -365,10 +375,15 @@ func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
 
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
 // 装配了操作审计门时，每个 MCP 工具调用外包审计装饰器（裁决留痕 + deny 拒绝）。
-func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, error) {
+// toolsFor 绑定专家工具面（MCP grants + 内置工具）。第二返回值 mcpMissing 是「声明了
+// grant 但一个工具都没绑上」的 server 名单（池未装配 / server 被剔除或禁用 / 建连失败 /
+// 白名单全 miss）——prompt-tools 一致性守卫消费（诚实性声明注入 + warns 留痕），防空
+// 工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，部分失败
+// 时可用工具照常返回（既有容忍语义不变）。
+func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, []string, error) {
 	builtins := r.builtin[def.Slug]
 	if len(def.Tools) == 0 {
-		return r.applyGuard(req, builtins), nil
+		return r.applyGuard(req, builtins), nil, nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
@@ -384,44 +399,72 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		active = filtered
 	}
 	if len(active) == 0 {
-		return r.applyGuard(req, builtins), nil
+		return r.applyGuard(req, builtins), grantServers(def.Tools), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
-		return r.applyGuard(req, builtins), nil
+		return r.applyGuard(req, builtins), grantServers(active), nil
 	}
-	specs := make([]agentkitmcp.ToolSpec, 0, len(active))
+	var mcpTools []tool.BaseTool
+	var mcpMissing []string
 	for _, t := range active {
-		specs = append(specs, agentkitmcp.ToolSpec{Server: t.Server, Allow: t.Allow})
+		st, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
+		if err != nil || len(st) == 0 {
+			mcpMissing = append(mcpMissing, t.Server)
+			continue
+		}
+		for i, mt := range st {
+			if it, ok := mt.(tool.InvokableTool); ok {
+				// 身份守卫最内层（先于一切包装——输出被截断/落盘/掩码后 checksum 校验即失效）；
+				// 非 use_skill 工具在守卫内部原样透传。
+				if r.guardEnabled && req.OnViolation != nil {
+					it = WithIdentityGate(it, r.skills, req.OnViolation)
+				}
+				wrapped := WithTimeoutFor(r.toolTimeout, it) // 请求级超时兜底（Pool.Timeout 只管建连）
+				if r.auditGate != nil && r.auditEmitter != nil {
+					name := toolName(mt)
+					op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
+						Tool: name, Mutating: agentrun.IsMutatingTool(name)}
+					wrapped = WithAuditGate(r.auditGate, op,
+						func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
+				}
+				if r.outputBudget > 0 {
+					wrapped = WithOutputBudget(r.outputBudget, r.spillRoot, req, wrapped)
+				}
+				st[i] = wrapped
+			}
+		}
+		mcpTools = append(mcpTools, st...)
 	}
-	mcpTools, err := r.pool.Tools(ctx, specs)
-	if err != nil {
-		return nil, err
-	}
-	for i, t := range mcpTools {
-		if it, ok := t.(tool.InvokableTool); ok {
-			// 身份守卫最内层（先于一切包装——输出被截断/落盘/掩码后 checksum 校验即失效）；
-			// 非 use_skill 工具在守卫内部原样透传。
-			if r.guardEnabled && req.OnViolation != nil {
-				it = WithIdentityGate(it, r.skills, req.OnViolation)
-			}
-			wrapped := WithTimeoutFor(r.toolTimeout, it) // 请求级超时兜底（Pool.Timeout 只管建连）
-			if r.auditGate != nil && r.auditEmitter != nil {
-				name := toolName(t)
-				op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-					Tool: name, Mutating: agentrun.IsMutatingTool(name)}
-				wrapped = WithAuditGate(r.auditGate, op,
-					func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
-			}
-			if r.outputBudget > 0 {
-				wrapped = WithOutputBudget(r.outputBudget, r.spillRoot, req, wrapped)
-			}
-			mcpTools[i] = wrapped
+	return r.applyGuard(req, append(mcpTools, builtins...)), mcpMissing, nil
+}
+
+// grantServers grant 列表的 server 名（去重保序）。
+func grantServers(grants []agents.ToolGrant) []string {
+	seen := map[string]bool{}
+	names := make([]string, 0, len(grants))
+	for _, g := range grants {
+		if !seen[g.Server] {
+			seen[g.Server] = true
+			names = append(names, g.Server)
 		}
 	}
-	return r.applyGuard(req, append(mcpTools, builtins...)), nil
+	return names
+}
+
+// missingToolsNotice prompt-tools 一致性守卫的诚实性声明段（注入系统提示尾段）。
+// 无数据口径的纪律：宁可报告「不可用」，不可编造——占位数据是评测与实弹共同钉死的
+// 红线（2026-09-14/09-20 两轮真 LLM 评测的挂因即此）。
+func missingToolsNotice(missing []string) string {
+	return "【工具面缺失声明（系统级纪律）】以下声明的 MCP 采集工具当前不可用：" +
+		strings.Join(missing, "、") +
+		"。原因是工具面未装配或不可达，属环境事实，不是需要你弥补的空缺。因此你必须：" +
+		"1) 绝不虚构工具调用记录（executed_steps）或任何采集数据；" +
+		"2) 无法采集的证据项在 evidence 中如实写「工具不可用，未能采集」，不得用占位内容填充；" +
+		"3) 置信度按无实测数据口径下调；" +
+		"4) 小结中明确提示需修复工具面后重新诊断。"
 }
 
 // applyGuard 内建工具的身份守卫覆盖（MCP 工具在 toolsFor 主循环已就地包裹）。

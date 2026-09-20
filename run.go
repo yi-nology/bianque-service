@@ -601,6 +601,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if len(selfcheckCfgs) > 0 {
 		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
 			mcpclient.SelfcheckHealth(selfcheckCfgs, time.Minute, time.Now)))
+	} else if len(cfg.MCP.Dropped) > 0 {
+		// 工具面「整体剔除」是最坏形态：不注册检查项时 /health 只剩 db 全绿，恰恰掩盖
+		// 故障（2026-09-20 真 LLM 评测三连挂的根因）——显式注册恒失败项，让缺失在探活
+		// 直接显形，等首次诊断踩雷才暴露。
+		dropped := strings.Join(cfg.MCP.Dropped, "、")
+		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
+			func(ctx context.Context) error {
+				return fmt.Errorf("0 个 MCP server 可用（启动时 env 展开为空被剔除: %s）；修复: export BQ_TOOLS_BIN=<bianque-tools> 等引用变量后重启", dropped)
+			}))
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。

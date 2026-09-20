@@ -3,6 +3,59 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 缺陷修复：工具面缺失静默降级致真 LLM 诊断三连挂（heimdallr 复测挂因闭环）
+
+背景：heimdallr 真 LLM 稳定性复测（`lacus/heimdallr/docs/evaluations/2026-09-20-bianque-retest.md`）
+pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inventory（各三连挂）、
+内存诊断输出证据全 `[]` 占位的报告。逐层取证（评测库事件流 + prompt tokens 侧写 +
+进程环境变量 + 双口径真机复现）定位根因链并修复。
+
+### 根因链（取证摘要）
+- **启动环境缺 `BQ_TOOLS_BIN`**（ps eww 实证 8900 实例 env 无此变量）→ conf 的
+  `${VAR}` 引用展开为空 → 全部 7 个 enabled MCP server 被剔除 → pool 未装配 →
+  所有专家工具面只剩 use_skill。
+- **prompt 与 tools 参数静默失配**：专家 prompt 通告了采集工具清单，但 tools 参数为
+  空——LLM 三种失效形态：① 一轮直接编报告（executed_steps 幻觉自述「已调
+  get_system_inventory」）；② 幻觉调用未注册工具（事件流出现有 tool_call 无
+  tool_result 的脏数据，如 sess-0920-u6qj86 的 t3）；③ `[]` 占位证据 + 高置信
+  （rubric 0.00 挂例的字段级证据）。
+- **/health 掩盖**：`len(selfcheckCfgs)>0` 才注册 mcp-tools 检查——「全部剔除」这个
+  最坏形态恰恰不注册，探活只剩 db 全绿。
+- **e2e 全绿的掩盖面**：mock 模式不依赖 MCP 池，工具面缺失不影响 mock 行为。
+- `allow: []`（空=全部工具）语义全链验证无误；9-14 首轮挂因（有工具时的选择漂移）
+  与本轮（无工具可调）是叠加的两层问题，本轮修后者。
+
+### Fixed（bianque）
+- **prompt-tools 一致性守卫**（runner.Run）：声明了 MCP grant 但一个工具都没绑上时
+  （池未装配/server 剔除/禁用/建连失败/白名单全 miss），系统提示注入【工具面缺失
+  声明】诚实性纪律（禁止虚构 executed_steps 与数据、证据如实标注「工具不可用」、
+  置信度按无数据口径下调、小结提示修复后重诊），并经 onWarn 进 report_validated
+  warns（控制台可见）。toolsFor 改逐 server 请求以拿到细粒度缺失名单（部分失败容忍
+  语义不变），新增单测 4 例。
+- **启动汇总告警**：expandMCPRefs 剔除名单入 `Config.MCP.Dropped`，剔除数>0 时打
+  ERROR 级汇总日志（含修复指引 export BQ_TOOLS_BIN）。
+- **/health 显形**：MCP 全剔除时注册恒失败的 mcp-tools 检查项——探活直接 503 +
+  error 明细，不再「只剩 db 全绿」的假象。
+
+### Fixed（heimdallr，判定面）
+- **SSE 工具轨迹收集时序缺陷**：collectEvents 原为与会话并行的实时订阅，挂在
+  httpDoer 30s 超时上——长会话（2-4 分钟）后段的工具调用全部漏收，tool_used 判定
+  系统性误报（实证：DB 事件 14 个 tool_call、轨迹收 0 个）。改为终态后拉一次事件
+  回放（读到 session_finished 即收全断开），事件类型 data.type 优先、event: 行回退；
+  heimdallr target 测试绿。
+
+### 验收
+- 双口径真机：缺 env 实例 /health 503 + mcp-tools error + 启动 ERROR 汇总 + 会话
+  warns 留痕 + LLM 遵守诚实纪律（confidence=low、零编造、零幻觉调用）；正确环境
+  实例 ask-ops 正常连调 get_system_inventory/get_performance_snapshot/
+  get_hardware_inventory 出真实报告。
+- go test 全仓绿；e2e 全量（8933）PASS=352 FAIL=0。
+- **heimdallr fixated 回归集（3 用例×3 epochs，pass^3）0/3 → 2/3**：cpu-rootcause 与
+  query-hostinfo 两个三连挂转 PASS（1.00，get_processes/get_system_inventory 均被真实
+  调用且判定器可见）；mem-diag 转 unstable（证据已全部引用真实数据——系统运行时间/
+  负载/磁盘使用率，挂的那个 epoch 扣分点是「结论未给出内存明确判断」的采样波动，
+  原「[] 占位 + 高置信」缺陷形态消失）。
+
 ## [Phase③] - 2026-09-20 · 批次三十一：前端 web/src 整合（样板收敛 + 单源化 + 死代码清理）
 
 背景：后端四轮整合（27-30）收官后转向前端 web/src（12.2k 行）。探索代理 14 项候选 →

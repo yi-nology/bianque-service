@@ -3,6 +3,37 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 批次三十二：e2e 脚本样板收敛（helper 单源化 + 防 flake 加固）
+
+背景：批次三十一规划的 e2e 脚本（1808 行回归网本体）自身收敛。探索分析给出 226 处
+curl / 125 处 inline python3 提取的样板分布；本轮取保守迁移口径——只收敛「提取/
+建会话/直达三连」三类机械样板，断言形态各异不强抽象（抽象收益低、断言文案回归
+风险高）。
+
+### Added（scripts/e2e-acceptance.sh helper 区）
+- `jget`：JSON 点分路径提取单源（支持 key[n]/[n] 下标；输出与原 inline
+  `print(d)` 同语义——bool=True/False、数字原样，**勿改 JSON 形态**，断言按原字面量
+  匹配）；收敛 41 处提取样板。
+- `create_session`：建会话单源（三件套 + EXTRA 附加字段；input 经 json.dumps 安全
+  转义，规避手写 JSON 字面量的引号炸弹）；收敛 35 处。
+- `run_route`：直达路由三连单源（A25 direct_route 泛化全局，A19/A20 收敛）。
+
+### Fixed
+- K2 飞轮检索断言防 flake：探针词命中从固定 `sleep 2` 改为轮询等待（上限 30s）——
+  Rescan 异步建索引在大索引/高负载时会超窗（本轮实测两连挂后自愈的偶发假失败源）。
+
+### 教训（迁移过程实测）
+- 机械替换四类坑逐一踩中并修正：① host 非默认时位置参数错位（P24 的 kylin-39 被当
+  entry）；② `.get('k','')` 后缀丢失（data.session / data 两形态）；③ `['a'][0]`
+  下标不在点分正则内；④ print(Python bool)=True 与 json.dumps=true 的字面量差异
+  （P8+/CH-2 断言按 True/False 匹配）。替换脚本产物必须 diff 逐形态核对后再跑靶。
+
+### 验收
+- bash -n 净；e2e 全量（8933，干净环境单实例）**PASS=352 FAIL=0**（迁移后两轮验证，
+  首轮暴露的 4 处迁移 bug 全部修复）。
+- 行数 1808→1841（净微增：helper 注释承载工程文档），价值在重复消除——后续改
+  提取/建会话语义只动 helper 单点。
+
 ## [Phase③] - 2026-09-20 · 缺陷修复：工具面缺失静默降级致真 LLM 诊断三连挂（heimdallr 复测挂因闭环）
 
 背景：heimdallr 真 LLM 稳定性复测（`lacus/heimdallr/docs/evaluations/2026-09-20-bianque-retest.md`）

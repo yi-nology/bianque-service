@@ -51,14 +51,12 @@ interface SessionState {
   liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
   reportLive: boolean; // 报告到达瞬间的实况快照：true 时报告卡启用打字机揭示（回放/刷新秒出）
 
-  setSessions(list: SessionSummary[]): void;
   refreshSessions(): void;
   selectSession(id: string | null): void;
   retryDetail(): void;
   beginAwaitReply(): void;
   setConnected(v: boolean): void;
   upsertApproval(a: ApprovalView): void;
-  setReport(md: string | null): void;
   applyEvent(ev: WireEvent): void;
 }
 // 详情重拉去抖（模块级：不参与渲染）。
@@ -141,8 +139,6 @@ export const useSessionStore = create<SessionState>((set, get) => {
     liveWatch: false,
     reportLive: false,
 
-    setSessions: (sessions) => set({ sessions }),
-
     refreshSessions: () => {
       sessionsApi
         .listSessions()
@@ -197,8 +193,6 @@ export const useSessionStore = create<SessionState>((set, get) => {
     setConnected: (connected) => set({ connected }),
 
     upsertApproval: (a) => set((s) => ({ approvals: { ...s.approvals, [a.approval_id]: a } })),
-
-    setReport: (report) => set({ report }),
 
     applyEvent: (ev) => {
       // 会话守卫：切会话瞬间旧会话已 resolve 的帧会晚于 state reset 到达（abort 只中止

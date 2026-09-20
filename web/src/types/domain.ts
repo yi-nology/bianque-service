@@ -27,9 +27,6 @@ export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | '
 // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design；与 internal/engine/policy 同源）。
 export type PolicyMode = 'confirm' | 'auto' | 'plan' | 'full';
 
-// 操作审计裁决值（operation_audited 事件 payload.verdict）。
-export type OperationVerdict = 'auto_proceed' | 'need_human' | 'deny' | 'plan_only';
-
 // 结论合议三值裁决（verdict_judged 事件 stances / 报告 verdicts 字段；spec 2026-09-15-verdict-judge-design §6）。
 export type VerdictStance = 'adopt' | 'dispute' | 'reject';
 

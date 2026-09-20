@@ -239,12 +239,6 @@ export interface LineageEdgeView {
   relation: 'skill' | 'grants' | 'requires_mcp' | string;
 }
 
-export interface LineageResult {
-  focus: LineageNodeView;
-  nodes: LineageNodeView[];
-  edges: LineageEdgeView[];
-}
-
 // ── 凭证管理（spec 2026-09-11-credential-plane-design §10；与 idl/bianque.thrift 一一对应）──
 export interface FieldDefView {
   name: string;

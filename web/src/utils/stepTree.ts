@@ -42,7 +42,3 @@ export function buildStepTree(steps: StepView[], events: WireEvent[]): StepTreeV
   }
   return roots;
 }
-
-export function treeIsEmpty(roots: StepTreeVM[]): boolean {
-  return roots.length === 0;
-}

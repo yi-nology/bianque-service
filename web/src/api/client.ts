@@ -1,4 +1,6 @@
 // fetch 统一封装：信封解包、ApiError、401 全局回调、超时、强制 JSON POST。
+import type { Envelope } from '../types/api';
+
 const BASE = '/api/v1';
 const TIMEOUT_MS = 10_000;
 
@@ -67,7 +69,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   throwIfUnauthorized(r);
-  const body = await r.json().catch(() => ({ code: r.status, message: r.statusText }));
+  const body = (await r.json().catch(() => ({ code: r.status, message: r.statusText }))) as Partial<Envelope<T>>;
   if (body.code !== 0) throw new ApiError(body.code ?? r.status, body.message ?? '请求失败');
   return body.data as T;
 }

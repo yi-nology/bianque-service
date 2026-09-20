@@ -52,7 +52,7 @@ const IMPACT_TITLES: Record<string, string> = {
   refs_changed: '技能引用变化',
 };
 
-export function impactTitle(type: string): string {
+function impactTitle(type: string): string {
   return IMPACT_TITLES[type] ?? type;
 }
 

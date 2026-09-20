@@ -4,7 +4,7 @@
 import type { ChartItemVM, ChartPointVM, ChartSeriesVM, ChartSpecVM } from '../types/domain';
 
 // 深色主题图表调色板（饼图扇区/折线系列共用，按序循环）。
-export const CHART_COLORS = ['#5b8ff6', '#3fb950', '#fadb14', '#ff7a45', '#9254de', '#36cfc9', '#ff85c0', '#ffa940'];
+const CHART_COLORS = ['#5b8ff6', '#3fb950', '#fadb14', '#ff7a45', '#9254de', '#36cfc9', '#ff85c0', '#ffa940'];
 
 export function chartColor(i: number): string {
   return CHART_COLORS[i % CHART_COLORS.length];

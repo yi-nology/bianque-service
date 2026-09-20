@@ -102,13 +102,3 @@ export function rawText(raw: unknown): string {
     return String(raw);
   }
 }
-
-export function parseLlmAssessment(raw: unknown): Record<string, unknown> | null {
-  let obj: unknown = raw;
-  if (typeof raw === 'string') {
-    if (!raw.trim()) return null;
-    obj = looseParse(raw);
-  }
-  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) return null;
-  return obj as Record<string, unknown>;
-}

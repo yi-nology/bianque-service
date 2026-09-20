@@ -3,6 +3,49 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-20 · 批次三十三：工作台认知收敛第二轮（词表单源 v2 + 表单分层 + 英文枚举清零）
+
+背景：批次二十六立住骨架（导航分组/人话路由卡/总览行动台）后，审计定位剩余认知
+成本集中在四个高频流的细节：自动化表单 11 字段平铺（全站概念密度最高入口）、工作
+台面英文枚举直出（入口 incident/patrol/query、审批 request_type）、词表未真正单源
+（query 一词三译「查询/问询」已漂移）、时间线卡面 raw slug 与 args JSON 平铺。
+方案 A 经用户拍板；平台管理组文案不动的裁定沿用（只修 ChainsView 假加载 bug）。
+
+### Added
+- `utils/vocab.ts` 词表单源 v2：`ENTRY_PLAIN`（报障/巡检/查询，以发起弹窗口径统一）、
+  `REQUEST_TYPE_PLAIN`（开放枚举已知值映射+原值兜底）、`RUN_STATUS_TAG`、
+  `VERDICT_STANCE_META` 四组映射；消费分级约定上头（工作台强制/共享建议/平台组不消费）。
+- `hooks/useExpertNames`：slug→专家人话名（名册未加载懒拉一次、失败回落 slug 尾段
+  不重试），StepNode/StepTree/SpecialistGroup/ThoughtStream 卡面换名、raw slug 留
+  Tooltip——排障口径不丢。
+- `ObservationFeed.ArgsPre`：工具调用 args 默认一行摘要点击展开（tool-result 输出与
+  终端块不收，排障主证据保持常驻）。
+
+### Changed
+- 自动化表单两段式：11 字段 → 基本段 5 项（名称/任务内容/触发/入口/目标机，按
+  「做什么-什么时候-在哪」心智排序）+ 高级选项折叠（执行专家/执行策略/重叠/上限，
+  Collapse forceRender 防 CreateSessionModal 同款懒挂载缺值坑）；字段名与默认值不变，
+  建议卡草稿预填兼容。
+- 自动化 entry 选项去英文后缀并统一「查询」（原「问询」）；建议卡/会话头/时间线起点
+  行入口文案全部走词表，英文枚举直出清零。
+- 审批面：request_type 人话化展示位（原值留 Tooltip；**L4 双确认短语保持原值**，后端
+  按原值校验）；审批单号 220px 全串收前 3 段短码（`appr-{caseID 段}`），全串留
+  Tooltip 与复制（copyable.text）。
+- 合议立场/自动化运行状态词表收口：VerdictCard 删 STANCE_META 导出、ReportCard 同向
+  vocab 取；AutomationsView 删本地 entryLabel/RUN_TAG。
+
+### Fixed
+- ChainsView 表格 emptyText 永久 Spin（空列表假加载）→ 品牌空态，外层重复空态块删除。
+- SkillsView 表格补品牌空态（8 列文案不动）；会话侧栏空态加行动引导。
+
+### 验收
+- `pnpm vitest run` 125/125（+6 词表直测：entry 三型/未知回落/request_type 兜底/
+  运行状态/合议立场）；eslint 净；`make console-build` 过。
+- e2e 全量 8933 隔离端口 **352/352**；8951 独立实例实弹冒烟：/health ok、/console 挂
+  新构建产物（bundle 含「任务内容/参数调优/审批单号」新文案）。
+- 设计偏记：审计假设运行历史 session_id 是长串，实际形态 `sess-MMDD-xxxxxx`（16 字符）
+  已属短码口径，该项不做无谓改动。
+
 ## [Phase③] - 2026-09-20 · 质量调优：mem-diag 报告「受限即拒判」——memory-analysis 判读义务补全（fixated 回归 3/3）
 
 背景：工具面修复后 fixated 回归集 2/3，mem-diag 仍 unstable——挂的 epoch 证据全部

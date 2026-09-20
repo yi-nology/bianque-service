@@ -4,7 +4,7 @@
 // 完整版规划 Phase E：契约面（tool_manifest 声明 vs 授权差集，未声明灰色 Tag）+
 // 血缘「跳转对侧」（授予专家 / 技能依赖可点跳页高亮）。
 import { App as AntApp, Alert, Button, Card, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+
 import * as invApi from '../../api/inventory';
 import type { McpServerView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';

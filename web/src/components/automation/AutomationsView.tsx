@@ -5,7 +5,7 @@
 import { App as AntApp, Alert, Badge, Button, Drawer, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as autoApi from '../../api/automations';
 import type { AutomationRunView, AutomationView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';

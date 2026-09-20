@@ -4,7 +4,7 @@
 import { App as AntApp, Button, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { listApprovals } from '../../api/approvals';
 import type { ApprovalView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -13,6 +13,7 @@ import { RiskTag } from '../shared/RiskTag';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { errMsg } from '../../api/client';
 import { ApprovalStatusTag } from '../shared/StatusTag';
+import { usePolling } from '../../hooks/usePolling';
 
 const POLL_MS = 10_000;
 
@@ -45,13 +46,11 @@ export function ApprovalsView() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => {
-    fetchList(tab);
-    const timer = setInterval(() => {
-      if (!document.hidden) fetchList(tab);
-    }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  usePolling(
+    () => fetchList(tab),
+    POLL_MS,
+    { whenHidden: false, deps: [tab] },
+  );
 
   const gotoSession = (sessionID: string) => {
     if (!sessionID) return;

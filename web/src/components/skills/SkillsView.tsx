@@ -2,7 +2,7 @@
 // 完整版规划 Phase E：成熟度总览、弃用置顶迁移黄条、provides 能力标签（另有 N 个实现）、
 // 血缘「跳转对侧」（MCP 依赖 / 被引用专家可点跳页高亮）。
 import { App as AntApp, Button, Drawer, Input, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import * as invApi from '../../api/inventory';
 import { MaturityTag } from '../shared/MaturityTag';
 import { RunbookDrawer } from './RunbookDrawer';

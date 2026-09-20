@@ -23,7 +23,6 @@ export function useListResource<T>(apiFn: () => Promise<T[]>, errorFallback: str
   };
   useEffect(() => {
     refetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount 一次；refetch 由调用方显式触发
   }, []);
   return { rows, loading, refetch };
 }

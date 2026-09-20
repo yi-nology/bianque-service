@@ -2,7 +2,7 @@
 // 装了什么、由什么组成、依赖是否满足。只读；装/卸插件 = experts/ 目录放/删包 + 重载。
 import { App as AntApp, Alert, Button, Card, Drawer, Empty, Space, Spin, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';

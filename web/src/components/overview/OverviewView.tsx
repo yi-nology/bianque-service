@@ -14,7 +14,7 @@ import {
   SafetyCertificateOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as overviewApi from '../../api/overview';
 import type { OverviewAssetsView, OverviewView } from '../../types/api';
 import type { ChartSpecVM } from '../../types/domain';
@@ -26,6 +26,7 @@ import { LineChart } from '../charts/LineChart';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { errMsg } from '../../api/client';
+import { usePolling } from '../../hooks/usePolling';
 
 const POLL_MS = 30_000;
 
@@ -106,27 +107,19 @@ export function OverviewView() {
   const [data, setData] = useState<OverviewView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const fetchOnce = () => {
-      if (document.hidden) return;
+  usePolling(
+    () => {
       void overviewApi
         .getOverview()
         .then((r) => {
-          if (!alive) return;
           setData(r);
           setError(null);
         })
-        .catch((e) => alive && setError(errMsg(e, '总览加载失败')));
-    };
-    fetchOnce();
-    timer = setInterval(fetchOnce, POLL_MS);
-    return () => {
-      alive = false;
-      if (timer) clearInterval(timer);
-    };
-  }, []);
+        .catch((e) => setError(errMsg(e, '总览加载失败')));
+    },
+    POLL_MS,
+    { whenHidden: false },
+  );
 
   if (error && !data) {
     return (

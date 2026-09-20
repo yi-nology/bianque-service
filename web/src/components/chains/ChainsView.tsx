@@ -3,7 +3,7 @@
 // 语义提醒：链可派发不可路由——触发只有手动 run / automation entry=chain / 告警 labels.chain。
 import { App as AntApp, Alert, Button, Drawer, Form, Input, Popconfirm, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
 import { CaretRightOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import type { ChainTemplateView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';

@@ -1,6 +1,7 @@
-// 工作台面术语人话化唯一映射（spec 2026-09-19-console-workbench-simplify）。
-// 消费方限工作台组页面与共享组件；平台管理组（专家/技能/MCP/插件/诊断链/配置）不消费——
-// 包作者工具的词汇准确性优先，不为人话化让步。
+// 工作台面术语人话化唯一映射（spec 2026-09-20-workbench-round2）。
+// 消费分级：工作台组页面**强制**走词表；共享组件**建议**走；平台管理组
+// （专家/技能/MCP/插件/诊断链/配置）不消费——包作者工具的词汇准确性优先，
+// 不为人话化让步（批次二十六裁定沿用）。
 import type { DefaultOptionType } from 'antd/es/select';
 
 // 执行策略四档：label 给 badge/标题（一句话），detail 给选项说明与 Tooltip（语义不减）。
@@ -22,3 +23,50 @@ export const POLICY_MODE_OPTIONS: DefaultOptionType[] = [
   { value: 'plan', label: '只出方案不执行：仅产出方案与审批单' },
   { value: 'full', label: '仅高危需确认：≤L3 系统代批，L4 人工双确认' },
 ];
+
+// 入口三型：报障/巡检/查询。此前查询一词三译（发起弹窗「查询」vs 自动化页「问询」），
+// 以发起弹窗口径统一；未知值回落原值（调用方自定空值兜底）。
+export const ENTRY_PLAIN: Record<string, string> = {
+  incident: '报障',
+  patrol: '巡检',
+  query: '查询',
+};
+
+export function entryPlain(entry?: string | null, fallback = ''): string {
+  if (!entry) return fallback;
+  return ENTRY_PLAIN[entry] ?? entry;
+}
+
+// 审批操作类型：request_type 是开放枚举（专家自由填，见 heal-plan.md），已知值映射、
+// 未知回落原值。**L4 双确认短语必须保持原值**（后端按原值校验，见 ApprovalCard）——
+// 人话仅用于展示位，原值进 Tooltip。
+export const REQUEST_TYPE_PLAIN: Record<string, string> = {
+  kill: '终止进程',
+  restart: '重启服务',
+  kill_and_restart: '终止并重启',
+  tune: '参数调优',
+  package_install: '安装软件包',
+  upgrade: '升级',
+  delete: '删除文件',
+  fsck: '磁盘修复',
+};
+
+export function requestTypePlain(t?: string | null, fallback = ''): string {
+  if (!t) return fallback;
+  return REQUEST_TYPE_PLAIN[t] ?? t;
+}
+
+// 自动化到点运行状态（AutomationsView 运行历史列）。
+export const RUN_STATUS_TAG: Record<string, { color: string; label: string }> = {
+  created: { color: 'green', label: '已建会话' },
+  skipped_overlap: { color: 'orange', label: '跳过·重叠' },
+  failed_enqueue: { color: 'red', label: '触发失败' },
+  run_pending: { color: 'default', label: '处理中' },
+};
+
+// 结论合议立场（VerdictCard 时间线卡 / ReportCard 报告尾部裁决区块同词表）。
+export const VERDICT_STANCE_META: Record<string, { color: string; label: string }> = {
+  adopt: { color: 'green', label: '采信' },
+  dispute: { color: 'orange', label: '存疑' },
+  reject: { color: 'red', label: '否决' },
+};

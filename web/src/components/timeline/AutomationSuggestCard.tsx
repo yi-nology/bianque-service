@@ -5,6 +5,7 @@ import { ClockCircleOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { entryPlain } from '../../utils/vocab';
 
 const DISMISS_KEY = 'bianque_auto_suggest_dismissed';
 
@@ -49,7 +50,7 @@ export function AutomationSuggestCard({
         </Typography.Text>
         <Space size={6} wrap>
           <Tag color="blue">{draft.cron_hint}</Tag>
-          <Tag>{draft.entry === 'patrol' ? '巡检' : draft.entry}</Tag>
+          <Tag>{entryPlain(draft.entry)}</Tag>
           <Tag>@ {draft.host || 'localhost'}</Tag>
         </Space>
         <Space style={{ marginTop: 4 }}>

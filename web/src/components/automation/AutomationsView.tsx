@@ -14,6 +14,7 @@ import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { useListResource } from '../../hooks/useListResource';
+import { entryPlain, RUN_STATUS_TAG } from '../../utils/vocab';
 
 export function AutomationsView() {
   const { message, modal } = AntApp.useApp();
@@ -112,7 +113,7 @@ export function AutomationsView() {
           <Space size={4} direction="vertical" style={{ lineHeight: 1.2 }}>
             <b style={{ fontSize: 13 }}>{r.title}</b>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              {entryLabel(r.entry)}
+              {entryPlain(r.entry, '巡检')}
               {r.host ? ` @ ${r.host}` : ' @ localhost'} · 由 {r.created_by || '-'} 创建
             </Typography.Text>
           </Space>
@@ -192,7 +193,10 @@ export function AutomationsView() {
       title: '状态',
       dataIndex: 'status',
       width: 120,
-      render: (v: string) => RUN_TAG[v] ?? <Tag>{v}</Tag>,
+      render: (v: string) => {
+        const m = RUN_STATUS_TAG[v];
+        return m ? <Tag color={m.color}>{m.label}</Tag> : <Tag>{v}</Tag>;
+      },
     },
     {
       title: '会话',
@@ -272,16 +276,5 @@ export function AutomationsView() {
       </Drawer>
     </div>
   );
-}
-
-const RUN_TAG: Record<string, React.ReactNode> = {
-  created: <Tag color="green">已建会话</Tag>,
-  skipped_overlap: <Tag color="orange">跳过·重叠</Tag>,
-  failed_enqueue: <Tag color="red">触发失败</Tag>,
-  run_pending: <Tag>处理中</Tag>,
-};
-
-function entryLabel(entry: string): string {
-  return entry === 'patrol' ? '巡检' : entry === 'incident' ? '报障' : entry === 'query' ? '问询' : entry || '巡检';
 }
 

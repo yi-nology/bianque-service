@@ -11,6 +11,7 @@ import type { ApprovalView } from '../../types/api';
 import { PlanReportView } from './PlanReportView';
 import { RiskTag } from '../shared/RiskTag';
 import { APPROVAL_STATUS_VIEW } from '../shared/StatusTag';
+import { requestTypePlain } from '../../utils/vocab';
 
 function useCountdown(expiresAt: string, active: boolean): number | null {
   const [now, setNow] = useState(() => Date.now());
@@ -79,7 +80,12 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
         <Space wrap size={6}>
           <Badge status={st.color as 'warning'} text={<b>{st.long}</b>} />
           <RiskTag level={a.risk_level} />
-          {a.request_type && <Tag style={{ marginRight: 0 }}>{a.request_type}</Tag>}
+          {/* 人话化展示位；原值留 Tooltip 与 L4 短语（后端按原值校验，短语原样不动） */}
+          {a.request_type && (
+            <Tooltip title={a.request_type}>
+              <Tag style={{ marginRight: 0 }}>{requestTypePlain(a.request_type)}</Tag>
+            </Tooltip>
+          )}
           {sessionHost && (
             <Tag icon={<DesktopOutlined />} color="gold" style={{ marginRight: 0 }}>
               将在 {sessionHost} 执行

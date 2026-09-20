@@ -7,7 +7,7 @@ import { useState } from 'react';
 import type { SessionView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
-import { policyModePlain } from '../../utils/vocab';
+import { entryPlain, policyModePlain } from '../../utils/vocab';
 import { distillSession, type SkillDraftResult } from '../../api/inventory';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
@@ -124,7 +124,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
             <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
               {session.case_id}
             </Typography.Text>{' '}
-            · 入口 {session.entry}
+            · 入口 {entryPlain(session.entry, '—')}
             {!session.host && ' · 主机 —'}
             <span style={{ marginLeft: 8 }}>
               <TokenBar session={session} />

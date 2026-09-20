@@ -4,7 +4,7 @@ import { App as AntApp, Button, Card, Tag, Typography } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { Suspense, lazy } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
-import { STANCE_META } from './VerdictCard';
+import { VERDICT_STANCE_META } from '../../utils/vocab';
 
 // react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
 const Markdown = lazy(() => import('./Markdown'));
@@ -63,7 +63,7 @@ export function ReportCard({
         <div style={{ marginTop: 8 }}>
           <Typography.Text type="secondary">专家交叉复核：</Typography.Text>
           {verdicts.map((v, i) => {
-            const meta = STANCE_META[v.stance] ?? { color: 'default', label: v.stance };
+            const meta = VERDICT_STANCE_META[v.stance] ?? { color: 'default', label: v.stance };
             return (
               <Tag key={i} color={meta.color} title={v.reason}>
                 {meta.label}·{v.agent}

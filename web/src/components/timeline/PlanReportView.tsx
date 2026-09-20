@@ -1,11 +1,12 @@
 // plan_report 结构化渲染：结论 → 图表 → 执行步骤 → 证据 → 回滚预案 → 元信息 Tag；
 // 解析失败回退原文 <pre>（兼容旧对象/异常串形态）。
-import { Alert, Collapse, Space, Tag, Typography } from 'antd';
+import { Alert, Collapse, Space, Tag, Tooltip, Typography } from 'antd';
 import { useMemo } from 'react';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { PlanReport } from '../../types/domain';
 import { parsePlanReport, rawText } from '../../utils/planReport';
 import { ChartBlock } from '../charts/ChartBlock';
+import { requestTypePlain } from '../../utils/vocab';
 
 const PRE_STYLE: React.CSSProperties = {
   margin: 0,
@@ -98,7 +99,11 @@ export function PlanReportView({ raw }: { raw: unknown }) {
       <Space wrap size={4}>
         {parsed.confidence && <Tag color="cyan" style={{ marginRight: 0 }}>置信度 {parsed.confidence}</Tag>}
         {parsed.risk && <Tag color="orange" style={{ marginRight: 0 }}>风险 {parsed.risk}</Tag>}
-        {parsed.request_type && <Tag style={{ marginRight: 0 }}>{parsed.request_type}</Tag>}
+        {parsed.request_type && (
+          <Tooltip title={parsed.request_type}>
+            <Tag style={{ marginRight: 0 }}>{requestTypePlain(parsed.request_type)}</Tag>
+          </Tooltip>
+        )}
         {parsed.needs_followup?.map((f) => (
           <Tag key={f} color="gold" style={{ marginRight: 0 }}>
             跟进：{f}

@@ -7,6 +7,7 @@ import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';
 import type { PluginView } from '../../types/api';
+import { errMsg } from '../../api/client';
 
 export function PluginsView() {
   const { message, modal } = AntApp.useApp();
@@ -40,7 +41,7 @@ export function PluginsView() {
             message.success('重载完成');
             fetchList();
           })
-          .catch((e) => message.error(e instanceof Error ? e.message : '重载失败')),
+          .catch((e) => message.error(errMsg(e, '重载失败'))),
     });
   };
 

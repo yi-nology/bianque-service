@@ -3,6 +3,7 @@
 // Token 趋势图），审计事件收进默认折叠。mock/资产降级收敛为一行紧凑系统状态：全正常不渲染。
 // 30s 轮询（页面隐藏时暂停）；资产卡点击跳对应资产页。
 import { Button, Card, Col, Collapse, List, Row, Space, Statistic, Tooltip, Typography } from 'antd';
+import { fmtDateTime } from '../../utils/datetime';
 import {
   AlertOutlined,
   CloudServerOutlined,
@@ -24,6 +25,7 @@ import { BarChart } from '../charts/BarChart';
 import { LineChart } from '../charts/LineChart';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
+import { errMsg } from '../../api/client';
 
 const POLL_MS = 30_000;
 
@@ -98,9 +100,9 @@ function SystemStatusLine(props: { mock: boolean; model?: string; degraded: stri
 
 export function OverviewView() {
   const navigate = useAssetNav((s) => s.navigate);
+  const openSession = useAssetNav((s) => s.openSession);
   const openCreate = useCreateSessionStore((s) => s.openWith);
   const sessions = useSessionStore((s) => s.sessions);
-  const selectSession = useSessionStore((s) => s.selectSession);
   const [data, setData] = useState<OverviewView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,7 +118,7 @@ export function OverviewView() {
           setData(r);
           setError(null);
         })
-        .catch((e) => alive && setError(e instanceof Error ? e.message : '总览加载失败'));
+        .catch((e) => alive && setError(errMsg(e, '总览加载失败')));
     };
     fetchOnce();
     timer = setInterval(fetchOnce, POLL_MS);
@@ -151,8 +153,7 @@ export function OverviewView() {
   const llm = (data as OverviewView & { llm?: { mock: boolean; model?: string } }).llm;
 
   const gotoSession = (id: string) => {
-    selectSession(id);
-    navigate('sessions');
+    openSession(id);
   };
 
   return (
@@ -322,7 +323,7 @@ export function OverviewView() {
                           }}
                         />
                         <span className="mono" style={{ color: 'var(--text-secondary)' }}>
-                          {new Date(e.created_at).toLocaleString()}
+                          {fmtDateTime(e.created_at)}
                         </span>
                         <span className="mono">{e.type}</span>
                       </span>

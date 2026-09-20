@@ -1,22 +1,16 @@
 // 审批卡：批准/驳回 + L4 双确认短语 + 截止倒计时 + 方案详情结构化渲染。
 // 决策成功后拉全量视图回写 store；L4 首次批准仍 pending 时提示二次确认。
 import { App as AntApp, Badge, Button, Card, Collapse, Input, Space, Tag, Tooltip, Typography } from 'antd';
+import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
-import { operator } from '../../api/client';
+import { operator, errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import type { ApprovalView } from '../../types/api';
 import { PlanReportView } from './PlanReportView';
 import { RiskTag } from '../shared/RiskTag';
-
-const STATUS_VIEW: Record<string, { color: 'warning' | 'success' | 'error' | 'default'; text: string }> = {
-  pending: { color: 'warning', text: '待审批' },
-  approved: { color: 'success', text: '已批准' },
-  rejected: { color: 'error', text: '已驳回' },
-  expired: { color: 'default', text: '已超时自动驳回（未批不执行）' },
-  cancelled: { color: 'default', text: '已取消' },
-};
+import { APPROVAL_STATUS_VIEW } from '../shared/StatusTag';
 
 function useCountdown(expiresAt: string, active: boolean): number | null {
   const [now, setNow] = useState(() => Date.now());
@@ -56,13 +50,13 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
         message.success(decision === 'approved' ? '已批准' : '已驳回');
       }
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '决策失败');
+      message.error(errMsg(e, '决策失败'));
     } finally {
       setBusy(false);
     }
   };
 
-  const st = STATUS_VIEW[a.status] ?? { color: 'default' as const, text: a.status };
+  const st = APPROVAL_STATUS_VIEW[a.status] ?? { color: 'default', long: a.status };
   const urgent = remainSec !== null && remainSec < 60;
 
   const collapseItems = [
@@ -83,7 +77,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
     <Card size="small" style={{ borderColor: pending ? '#d48806' : undefined }}>
       <Space direction="vertical" style={{ width: '100%' }} size={6}>
         <Space wrap size={6}>
-          <Badge status={st.color as 'warning'} text={<b>{st.text}</b>} />
+          <Badge status={st.color as 'warning'} text={<b>{st.long}</b>} />
           <RiskTag level={a.risk_level} />
           {a.request_type && <Tag style={{ marginRight: 0 }}>{a.request_type}</Tag>}
           {sessionHost && (
@@ -149,7 +143,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
             )}
             {a.decided_at && Number.isNaN(new Date(a.decided_at).getTime())
               ? ''
-              : ` · 决策时间：${new Date(a.decided_at!).toLocaleString()}`}
+              : ` · 决策时间：${fmtDateTime(a.decided_at)}`}
             {a.decision_note ? ` · 备注：${a.decision_note}` : ''}
           </Typography.Text>
         )}

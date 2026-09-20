@@ -2,11 +2,13 @@
 // （automationDraftStore 驱动）两个入口共用。editing 优先于 draft——编辑态整行回填，
 // 建议态按草稿预填（标题/入口/输入/目标机/cron 提示）。
 import { App as AntApp, Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Space, Tag } from 'antd';
+import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listExperts } from '../../api/experts';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import type { AutomationView, ExpertView } from '../../types/api';
+import { errMsg } from '../../api/client';
 
 const { TextArea } = Input;
 
@@ -119,7 +121,7 @@ export function AutomationFormDrawer({
       })
       .catch((e) => {
         setSubmitting(false);
-        message.error(e instanceof Error ? e.message : '保存失败');
+        message.error(errMsg(e, '保存失败'));
       });
   };
 
@@ -154,7 +156,7 @@ export function AutomationFormDrawer({
                   未来触发：
                   {preview.map((t) => (
                     <Tag key={t} style={{ marginInlineEnd: 4 }}>
-                      {new Date(t).toLocaleString()}
+                      {fmtDateTime(t)}
                     </Tag>
                   ))}
                 </span>

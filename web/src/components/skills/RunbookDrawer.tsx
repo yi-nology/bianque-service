@@ -3,6 +3,7 @@
 import { App as AntApp, Alert, AutoComplete, Button, Drawer, Form, Input, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { createSkill, type SkillDraftResult } from '../../api/inventory';
+import { errMsg } from '../../api/client';
 
 const { TextArea } = Input;
 
@@ -49,7 +50,7 @@ export function RunbookDrawer({
         onCreated?.(r.name);
         onClose();
       })
-      .catch((e) => message.error(e instanceof Error ? e.message : '创建失败'))
+      .catch((e) => message.error(errMsg(e, '创建失败')))
       .finally(() => setSubmitting(false));
   };
 

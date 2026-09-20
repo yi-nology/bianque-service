@@ -5,6 +5,7 @@ import { SearchOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { searchKnowledge, type KnowledgeSearchView } from '../../api/knowledge';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { errMsg } from '../../api/client';
 
 export function KnowledgeView() {
   const [q, setQ] = useState('');
@@ -16,7 +17,7 @@ export function KnowledgeView() {
     // 首屏拉元信息（空 q=仅 enabled/total_docs），此后回车触发检索
     searchKnowledge('')
       .then((r) => alive && setData(r))
-      .catch((e) => alive && setError(e instanceof Error ? e.message : '知识库加载失败'));
+      .catch((e) => alive && setError(errMsg(e, '知识库加载失败')));
     return () => {
       alive = false;
     };
@@ -28,7 +29,7 @@ export function KnowledgeView() {
       const r = await searchKnowledge(query);
       setData(r);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '检索失败');
+      setError(errMsg(e, '检索失败'));
     }
   };
 

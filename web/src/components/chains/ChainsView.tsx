@@ -8,6 +8,7 @@ import * as chainsApi from '../../api/chains';
 import type { ChainTemplateView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { errMsg } from '../../api/client';
 
 const SPEC_TEMPLATE = `slug: workflow/custom/my-chain
 name: 我的诊断链
@@ -85,7 +86,7 @@ export function ChainsView() {
       fetchList();
     } catch (e) {
       // 校验失败 400 清单原样回显（逐条问题定位到 steps[i]）
-      message.error(e instanceof Error ? e.message : '保存失败');
+      message.error(errMsg(e, '保存失败'));
     } finally {
       setSaving(false);
     }
@@ -97,7 +98,7 @@ export function ChainsView() {
       message.success(enabled ? `已启用（引擎视图已并入）` : '已停用（引擎视图已摘除）');
       fetchList();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '启停失败');
+      message.error(errMsg(e, '启停失败'));
       fetchList();
     }
   };
@@ -108,7 +109,7 @@ export function ChainsView() {
       message.success('已删除');
       fetchList();
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '删除失败（启用中或被定时任务绑定时不可删）');
+      message.error(errMsg(e, '删除失败（启用中或被定时任务绑定时不可删）'));
     }
   };
 
@@ -124,7 +125,7 @@ export function ChainsView() {
       setRunInput('');
       void selectSession(r.session_id);
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '触发失败');
+      message.error(errMsg(e, '触发失败'));
     }
   };
 

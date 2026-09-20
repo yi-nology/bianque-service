@@ -9,6 +9,7 @@ import * as invApi from '../../api/inventory';
 import type { McpServerView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
+import { errMsg } from '../../api/client';
 
 export function McpView() {
   const { message, modal } = AntApp.useApp();
@@ -39,7 +40,7 @@ export function McpView() {
           message.success(enabled ? `已启用 ${r.name}（工具即刻可见）` : `已禁用 ${r.name}（工具即刻不可见，进程保留）`);
           fetchList();
         })
-        .catch((e) => message.error(e instanceof Error ? e.message : '操作失败'));
+        .catch((e) => message.error(errMsg(e, '操作失败')));
     if (!enabled) {
       modal.confirm({
         title: `禁用 MCP server「${r.name}」？`,

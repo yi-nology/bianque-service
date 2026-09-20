@@ -1,6 +1,7 @@
 // 时间线主视图：buildTimeline 产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
 // 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
 import { Segmented, Timeline } from 'antd';
+import { fmtClock } from '../../utils/datetime';
 import type { TimelineItemProps } from 'antd';
 import { Empty, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +10,7 @@ import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
-import type { TimelineItem, WireEvent } from '../../types/domain';
+import type { TimelineItem } from '../../types/domain';
 import { buildTimeline } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
@@ -25,11 +26,6 @@ import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
 import { UserMessage } from './UserMessage';
 import VerdictCard from './VerdictCard';
-
-function timeOf(ev: WireEvent): string {
-  const d = new Date(ev.occurred_at);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
-}
 
 // 时间线条目入场：新节点（实时推送或首次回放）挂载时淡入上移一次；
 // 已渲染节点因 key 稳定不重挂、不会重播。
@@ -89,7 +85,7 @@ function toTimelineItem(
         children: fadeUp(
           <span style={{ fontSize: 12 }}>
             会话起点 · 入口 {item.entry || '—'} · 主机 {item.host || '—'}
-            <span className="mono" style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>{timeOf(item.ev)}</span>
+            <span className="mono" style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>{fmtClock(item.ev.occurred_at)}</span>
           </span>,
         ),
       };
@@ -109,7 +105,7 @@ function toTimelineItem(
               onAnswer={(answer) => useComposerDraftStore.getState().setDraft(answer)}
               trace={item.trace}
             />
-            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{timeOf(item.ev)}</span>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{fmtClock(item.ev.occurred_at)}</span>
           </>,
         ),
       };

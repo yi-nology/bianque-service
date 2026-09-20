@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
 import { getApproval } from './api/approvals';
-import { setUnauthorizedHandler } from './api/client';
+import { setUnauthorizedHandler, errMsg } from './api/client';
 import { cancelSession, injectInput } from './api/sessions';
 import { AppHeader } from './components/layout/AppHeader';
 import { SessionList } from './components/layout/SessionList';
@@ -131,7 +131,7 @@ export default function App() {
       }
       return true;
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '注入失败');
+      message.error(errMsg(e, '注入失败'));
       return false;
     }
   };
@@ -142,7 +142,7 @@ export default function App() {
       await cancelSession(selectedId);
       message.success('已停止当前编排');
     } catch (e) {
-      message.error(e instanceof Error ? e.message : '停止失败');
+      message.error(errMsg(e, '停止失败'));
     }
   };
 

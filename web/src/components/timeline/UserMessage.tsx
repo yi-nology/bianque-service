@@ -2,6 +2,7 @@
 // 运行中排队注入带状态标签（排队中/接管中 → 已续跑，取消后 → 已取消），
 // 让用户明确感知输入的接收与去向（含随取消作废的出口，治「排队中」永久卡死）。
 import { Tag, Typography } from 'antd';
+import { fmtClock } from '../../utils/datetime';
 import { UserOutlined } from '@ant-design/icons';
 import type { WireEvent } from '../../types/domain';
 
@@ -22,8 +23,7 @@ export function UserMessage({
   dropped: boolean;
   ev: WireEvent;
 }) {
-  const t = new Date(ev.occurred_at);
-  const time = Number.isNaN(t.getTime()) ? '' : t.toLocaleTimeString();
+  const time = fmtClock(ev.occurred_at);
   const stateTag = (() => {
     if (queued && consumed) return <Tag color="green" style={tagStyle}>已续跑</Tag>;
     if (queued && dropped) return <Tag style={tagStyle}>已取消</Tag>;

@@ -10,6 +10,7 @@ import type { SkillView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { deprecationDaysLeft, maturityStats, providesOwners } from '../../utils/assetView';
+import { errMsg } from '../../api/client';
 
 export function SkillsView() {
   const { message, modal } = AntApp.useApp();
@@ -64,7 +65,7 @@ export function SkillsView() {
             message.success('已切换并重载生效');
             fetchList();
           })
-          .catch((e) => message.error(e instanceof Error ? e.message : '切换失败'))
+          .catch((e) => message.error(errMsg(e, '切换失败')))
           .finally(() => setBusy(null));
       },
     });
@@ -78,7 +79,7 @@ export function SkillsView() {
         setViewing({ name: r.name, description: r.description, mode: r.mode, body: r.body }),
       )
       .catch((e) => {
-        message.error(e instanceof Error ? e.message : '全文加载失败');
+        message.error(errMsg(e, '全文加载失败'));
         setViewing(null);
       })
       .finally(() => setBusy(null));
@@ -93,7 +94,7 @@ export function SkillsView() {
         message.success('技能正文已保存并重载生效');
         setEditingClean(viewing.name);
       })
-      .catch((e) => message.error(e instanceof Error ? e.message : '保存失败'))
+      .catch((e) => message.error(errMsg(e, '保存失败')))
       .finally(() => setSaving(false));
   };
 

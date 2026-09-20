@@ -2,6 +2,7 @@
 // + 按类型 schema 动态表单 + 审计轨迹。
 // 语义提醒：凭证在 MCP server 进程启动时装载（staging-at-boot），修改需重启生效。
 import { App as AntApp, Alert, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
+import { fmtDateTime } from '../../utils/datetime';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as credApi from '../../api/credentials';
@@ -15,6 +16,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 import { MaturityTag } from '../shared/MaturityTag';
 import { CredentialFormModal } from './CredentialFormModal';
+import { errMsg } from '../../api/client';
 
 export function CredentialsView() {
   const { message, modal } = AntApp.useApp();
@@ -78,7 +80,7 @@ export function CredentialsView() {
       })
       .catch((e) => {
         setSubmitting(false);
-        message.error(e instanceof Error ? e.message : '保存失败');
+        message.error(errMsg(e, '保存失败'));
       });
   };
 
@@ -91,7 +93,7 @@ export function CredentialsView() {
           fetchList();
           fetchAudit();
         })
-        .catch((e) => message.error(e instanceof Error ? e.message : '操作失败'));
+        .catch((e) => message.error(errMsg(e, '操作失败')));
     if (!enabled) {
       const staged = r.staged_servers ?? [];
       modal.confirm({
@@ -118,7 +120,7 @@ export function CredentialsView() {
         fetchList();
         fetchAudit();
       })
-      .catch((e) => message.error(e instanceof Error ? e.message : '测试失败'));
+      .catch((e) => message.error(errMsg(e, '测试失败')));
   };
 
   const remove = (r: CredentialView) => {
@@ -140,7 +142,7 @@ export function CredentialsView() {
             fetchList();
             fetchAudit();
           })
-          .catch((e) => message.error(e instanceof Error ? e.message : '删除失败')),
+          .catch((e) => message.error(errMsg(e, '删除失败'))),
     });
   };
 
@@ -155,7 +157,7 @@ export function CredentialsView() {
   };
 
   const auditColumns = [
-    { title: '时间', dataIndex: 'created_at', width: 180, render: (v: string) => new Date(v).toLocaleString() },
+    { title: '时间', dataIndex: 'created_at', width: 180, render: (v: string) => fmtDateTime(v) },
     { title: '事件', dataIndex: 'type', width: 170, render: (v: string) => <Tag>{v}</Tag> },
     { title: '详情', dataIndex: 'payload', ellipsis: true, render: (v: string) => <Typography.Text style={{ fontSize: 12 }}>{v}</Typography.Text> },
   ];
@@ -250,7 +252,7 @@ export function CredentialsView() {
                               ))}
                             </Space>
                             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                              更新于 {r.updated_at ? new Date(r.updated_at).toLocaleString() : '-'}
+                              更新于 {fmtDateTime(r.updated_at)}
                             </Typography.Text>
                           </Space>
                         </Card>

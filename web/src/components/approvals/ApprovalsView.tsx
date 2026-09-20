@@ -2,15 +2,17 @@
 // ApprovalCard 做决策（L4 双确认/倒计时/方案详情全在卡内，不重复实现）。
 // 10s 轮询兜住卡内决策后的列表状态收敛；行点会话列跳会话时间线。
 import { App as AntApp, Button, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { fmtDateTime } from '../../utils/datetime';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { listApprovals } from '../../api/approvals';
 import type { ApprovalView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
-import { useSessionStore } from '../../store/sessionStore';
 import { ApprovalCard } from '../timeline/ApprovalCard';
 import { RiskTag } from '../shared/RiskTag';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { errMsg } from '../../api/client';
+import { ApprovalStatusTag } from '../shared/StatusTag';
 
 const POLL_MS = 10_000;
 
@@ -18,20 +20,15 @@ const TABS: { key: string; label: string }[] = [
   { key: 'pending', label: '待审批' },
   { key: 'approved', label: '已批准' },
   { key: 'rejected', label: '已驳回' },
-  { key: 'expired', label: '已过期' },
+  { key: 'expired', label: '已超时' },
   { key: 'cancelled', label: '已取消' },
   { key: '', label: '全部' },
 ];
 
-function fmtTime(s: string): string {
-  const t = new Date(s).getTime();
-  return Number.isNaN(t) ? s || '-' : new Date(t).toLocaleString();
-}
 
 export function ApprovalsView() {
   const { message } = AntApp.useApp();
-  const navigate = useAssetNav((s) => s.navigate);
-  const selectSession = useSessionStore((s) => s.selectSession);
+  const openSession = useAssetNav((s) => s.openSession);
   const [tab, setTab] = useState('pending');
   const [rows, setRows] = useState<ApprovalView[]>([]);
   const [total, setTotal] = useState(0);
@@ -44,7 +41,7 @@ export function ApprovalsView() {
         setRows(r.items ?? []);
         setTotal(r.total ?? 0);
       })
-      .catch((e) => message.error(e instanceof Error ? e.message : '审批单加载失败'))
+      .catch((e) => message.error(errMsg(e, '审批单加载失败')))
       .finally(() => setLoading(false));
   };
 
@@ -58,8 +55,7 @@ export function ApprovalsView() {
 
   const gotoSession = (sessionID: string) => {
     if (!sessionID) return;
-    navigate('sessions');
-    void selectSession(sessionID);
+    openSession(sessionID);
   };
 
   return (
@@ -114,7 +110,7 @@ export function ApprovalsView() {
             dataIndex: 'created_at',
             key: 'created',
             width: 150,
-            render: (v: string) => <span className="mono" style={{ fontSize: 12 }}>{fmtTime(v)}</span>,
+            render: (v: string) => <span className="mono" style={{ fontSize: 12 }}>{fmtDateTime(v)}</span>,
           },
           {
             title: '操作类型',
@@ -169,15 +165,7 @@ export function ApprovalsView() {
                   </Tooltip>
                 );
               }
-              const map: Record<string, { color: string; text: string }> = {
-                pending: { color: 'warning', text: '待审批' },
-                approved: { color: 'success', text: '已批准' },
-                rejected: { color: 'error', text: '已驳回' },
-                expired: { color: 'default', text: '已过期' },
-                cancelled: { color: 'default', text: '已取消' },
-              };
-              const st = map[v] ?? { color: 'default', text: v };
-              return <Tag color={st.color} style={{ marginRight: 0 }}>{st.text}</Tag>;
+              return <ApprovalStatusTag status={v} />;
             },
           },
           {

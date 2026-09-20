@@ -1,15 +1,11 @@
 // 全局思维流：跨步骤的思考聚合视图（DeepSeek 思维链的全局版）——按 agent 过滤，
 // 展示每条思考的归属环节、轮次与发生时间。数据来自 reasoning 事件（buildThoughtStream）。
 import { useMemo, useState } from 'react';
+import { fmtClock } from '../../utils/datetime';
 import { Empty, Segmented, Typography } from 'antd';
 import { BulbOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
 import { buildThoughtStream, streamAgents } from '../../utils/thoughtStream';
-
-function timeOf(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
-}
 
 export function ThoughtStream() {
   const steps = useSessionStore((s) => s.steps);
@@ -56,7 +52,7 @@ export function ThoughtStream() {
             <BulbOutlined style={{ marginRight: 4 }} />
             {it.agent}
             {it.iteration !== undefined && ` · 第 ${it.iteration} 轮`}
-            <span className="mono" style={{ marginLeft: 8 }}>{timeOf(it.occurredAt)}</span>
+            <span className="mono" style={{ marginLeft: 8 }}>{fmtClock(it.occurredAt)}</span>
           </Typography.Text>
           <Typography.Paragraph
             italic

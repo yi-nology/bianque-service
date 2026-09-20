@@ -15,7 +15,7 @@ import {
   SafetyOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, errMsg } from '../../api/client';
 import { createSession } from '../../api/sessions';
 import { probeHost, type HostProbeView } from '../../api/hosts';
 import { useSessionStore } from '../../store/sessionStore';
@@ -135,7 +135,7 @@ export function CreateSessionModal(props: {
         if (seq === probeSeq.current) setProbe({ kind: 'done', host, value });
       })
       .catch((e) => {
-        const err = e instanceof Error ? e.message : '服务不可用';
+        const err = errMsg(e, '服务不可用');
         probeCache.set(host, { at: Date.now(), value: null, error: err });
         if (seq === probeSeq.current) setProbe({ kind: 'done', host, value: null, error: err });
       });

@@ -2,6 +2,7 @@
 // view 的唯一事实源是 URL hash（#/experts 形态）：navigate 写 hash，hashchange（前进/后退/
 // 手改 URL/外链）同步回 store；focus 带自增 seq 仅存内存（页内高亮是瞬态，不入 URL）。
 import { create } from 'zustand';
+import { useSessionStore } from './sessionStore';
 import { parseViewHash } from '../routes';
 import type { AssetView } from '../routes';
 
@@ -12,10 +13,11 @@ interface AssetNavState {
   focus: string | null; // 目标页内高亮的 slug/技能名/server 名
   focusSeq: number;
   navigate: (view: AssetView, focus?: string) => void;
+  openSession: (id: string) => void;
   clearFocus: () => void;
 }
 
-export const useAssetNav = create<AssetNavState>((set) => ({
+export const useAssetNav = create<AssetNavState>((set, get) => ({
   view: parseViewHash(window.location.hash) ?? 'sessions',
   focus: null,
   focusSeq: 0,
@@ -23,6 +25,12 @@ export const useAssetNav = create<AssetNavState>((set) => ({
     const target = `#/${view}`;
     if (window.location.hash !== target) window.location.hash = target;
     set((s) => ({ view, focus: focus ?? null, focusSeq: focus ? s.focusSeq + 1 : s.focusSeq }));
+  },
+  // openSession 跳会话时间线（批次三十一收敛三处三写）：切会话页并选中目标会话。
+  // 两步同帧执行，顺序无观察面差异。
+  openSession: (id) => {
+    get().navigate('sessions');
+    void useSessionStore.getState().selectSession(id);
   },
   clearFocus: () => set({ focus: null }),
 }));

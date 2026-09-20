@@ -3,14 +3,15 @@
 // + 运行历史抽屉（跳转会话时间线）。
 // 语义提醒：到点动作=创建会话，编排/审批全链与手工会话一致；停用后已挂任务到点自愈丢弃。
 import { App as AntApp, Alert, Badge, Button, Drawer, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
+import { fmtDateTime } from '../../utils/datetime';
 import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import type { AutomationRunView, AutomationView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
-import { useSessionStore } from '../../store/sessionStore';
 import { AutomationFormDrawer } from './AutomationFormDrawer';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { errMsg } from '../../api/client';
 
 export function AutomationsView() {
   const { message, modal } = AntApp.useApp();
@@ -22,8 +23,7 @@ export function AutomationsView() {
   const [runs, setRuns] = useState<AutomationRunView[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
 
-  const navigate = useAssetNav((s) => s.navigate);
-  const selectSession = useSessionStore((s) => s.selectSession);
+  const openSession = useAssetNav((s) => s.openSession);
 
   const fetchList = () => {
     setLoading(true);
@@ -56,7 +56,7 @@ export function AutomationsView() {
           message.success(enabled ? `已启用「${r.title}」` : `已停用「${r.title}」（已挂任务到点自动丢弃）`);
           fetchList();
         })
-        .catch((e) => message.error(e instanceof Error ? e.message : '操作失败'));
+        .catch((e) => message.error(errMsg(e, '操作失败')));
     if (!enabled) {
       modal.confirm({
         title: `停用「${r.title}」？`,
@@ -85,7 +85,7 @@ export function AutomationsView() {
             message.success('已删除');
             fetchList();
           })
-          .catch((e) => message.error(e instanceof Error ? e.message : '删除失败')),
+          .catch((e) => message.error(errMsg(e, '删除失败'))),
     });
   };
 
@@ -95,10 +95,9 @@ export function AutomationsView() {
       .then((res) => {
         message.success('已触发，正在编排');
         fetchList();
-        navigate('sessions');
-        void selectSession(res.session_id);
+        openSession(res.session_id);
       })
-      .catch((e) => message.error(e instanceof Error ? e.message : '触发失败'));
+      .catch((e) => message.error(errMsg(e, '触发失败')));
   };
 
   const openRuns = (r: AutomationView) => {
@@ -112,12 +111,11 @@ export function AutomationsView() {
   };
 
   const gotoSession = (sessionID: string) => {
-    navigate('sessions');
-    void selectSession(sessionID);
+    openSession(sessionID);
   };
 
   const triggerTag = (r: AutomationView) =>
-    r.trigger_type === 'cron' ? <Tag color="blue">{r.cron_expr}</Tag> : <Tag color="purple">一次性 {fmtTime(r.run_at)}</Tag>;
+    r.trigger_type === 'cron' ? <Tag color="blue">{r.cron_expr}</Tag> : <Tag color="purple">一次性 {fmtDateTime(r.run_at)}</Tag>;
 
   const columns = [
     {
@@ -156,7 +154,7 @@ export function AutomationsView() {
       dataIndex: 'next_run_at',
       width: 160,
       render: (v: string, r: AutomationView) =>
-        !r.enabled ? <Tag color="orange">已停用</Tag> : r.status === 'completed' ? '-' : v ? fmtTime(v) : '-',
+        !r.enabled ? <Tag color="orange">已停用</Tag> : r.status === 'completed' ? '-' : v ? fmtDateTime(v) : '-',
     },
     {
       title: '最近',
@@ -164,7 +162,7 @@ export function AutomationsView() {
       width: 170,
       render: (_: unknown, r: AutomationView) => (
         <Space size={4} direction="vertical" style={{ lineHeight: 1.2 }}>
-          <Typography.Text style={{ fontSize: 12 }}>{fmtTime(r.last_run_at)}</Typography.Text>
+          <Typography.Text style={{ fontSize: 12 }}>{fmtDateTime(r.last_run_at)}</Typography.Text>
           {r.last_session_id && (
             <Button size="small" type="link" style={{ padding: 0, height: 18, fontSize: 11 }} onClick={() => gotoSession(r.last_session_id)}>
               查看会话
@@ -198,12 +196,12 @@ export function AutomationsView() {
   ];
 
   const runColumns = [
-    { title: '登记时间', dataIndex: 'created_at', width: 165, render: (v: string) => fmtTime(v) },
+    { title: '登记时间', dataIndex: 'created_at', width: 165, render: (v: string) => fmtDateTime(v) },
     {
       title: '拍',
       dataIndex: 'fire_ts',
       width: 150,
-      render: (v: string, r: AutomationRunView) => (r.manual ? <Tag color="geekblue">手动</Tag> : fmtTime(v)),
+      render: (v: string, r: AutomationRunView) => (r.manual ? <Tag color="geekblue">手动</Tag> : fmtDateTime(v)),
     },
     {
       title: '状态',
@@ -302,8 +300,3 @@ function entryLabel(entry: string): string {
   return entry === 'patrol' ? '巡检' : entry === 'incident' ? '报障' : entry === 'query' ? '问询' : entry || '巡检';
 }
 
-function fmtTime(v?: string | null): string {
-  if (!v) return '-';
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString();
-}

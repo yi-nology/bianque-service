@@ -14,6 +14,12 @@ export class ApiError extends Error {
   }
 }
 
+// errMsg 组件面错误兜底单源（批次三十一收敛 27 处同款样板）：Error 取 message，
+// 其余（非 Error throw/未知）回退 fallback。
+export function errMsg(e: unknown, fallback: string): string {
+  return e instanceof Error ? e.message : fallback;
+}
+
 // 401 全局解耦：任意层请求未鉴权时弹鉴权框，调用方无需逐点 instanceof 判断。
 let unauthorizedHandler: (() => void) | null = null;
 export function setUnauthorizedHandler(cb: () => void): void {

@@ -12,6 +12,7 @@ import { distillSession, type SkillDraftResult } from '../../api/inventory';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianquePulse } from '../shared/BianqueMark';
+import { errMsg } from '../../api/client';
 
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
 // 文本位，prompt/completion/缓存/按模型/按环节/成本明细全部留在悬浮层。
@@ -76,7 +77,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
     setDistilling(true);
     void distillSession(session.session_id)
       .then(setDraft)
-      .catch((e) => message.error(e instanceof Error ? e.message : '提炼失败'))
+      .catch((e) => message.error(errMsg(e, '提炼失败')))
       .finally(() => setDistilling(false));
   };
 

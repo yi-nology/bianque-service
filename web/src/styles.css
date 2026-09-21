@@ -696,3 +696,13 @@ body {
   display: flex;
   flex-direction: column;
 }
+
+/* ── 会话内查找命中高亮（批次四十二）：金色单拍脉冲，同 approval-flash 族 ── */
+.find-flash {
+  animation: find-flash 1.2s ease-in-out 1;
+  border-radius: 8px;
+}
+@keyframes find-flash {
+  0% { box-shadow: 0 0 0 3px rgba(250, 173, 20, 0.55); }
+  100% { box-shadow: 0 0 0 3px rgba(250, 173, 20, 0); }
+}

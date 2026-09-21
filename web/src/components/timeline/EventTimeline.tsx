@@ -1,11 +1,11 @@
 // 时间线主视图：buildTimeline 产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
 // 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
-import { Button, Segmented, Timeline } from 'antd';
+import { Button, Segmented, Space, Timeline, Tooltip } from 'antd';
 import { fmtClock } from '../../utils/datetime';
 import type { TimelineItemProps } from 'antd';
-import { DownOutlined } from '@ant-design/icons';
+import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, DownOutlined, SearchOutlined } from '@ant-design/icons';
 import { Empty, Typography } from 'antd';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { stepTone } from '../../theme';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
@@ -117,6 +117,46 @@ function DiagnosingPane({ since }: { since: number }) {
 // 计时/轮换状态在 DiagnosingPane 内部以真实组件身份渲染）。
 function diagnosingItem(since: number): TimelineItemProps {
   return { color: 'blue', children: <DiagnosingPane since={since} /> };
+}
+
+// 会话内查找的条目文本提取（批次四十二）：按 kind 取主要人话字段。
+function findTextOf(it: TimelineItem): string {
+  switch (it.kind) {
+    case 'user-msg':
+      return it.text;
+    case 'session-start':
+      return `${it.entry} ${it.host}`;
+    case 'intent':
+      return `${it.target} ${it.reason} ${it.question}`;
+    case 'step':
+      return [
+        it.node.step.agent_slug,
+        it.node.confidence ?? '',
+        ...it.node.observations.map((o) =>
+          o.type === 'tool-call' ? `${o.tool} ${o.args}` : o.type === 'tool-result' ? o.output : o.type === 'execution' ? `${o.cmd} ${o.output}` : o.text ?? '',
+        ),
+      ].join(' ');
+    case 'step-group':
+      return [
+        it.title,
+        ...it.steps.map((n) => n.step.agent_slug),
+        ...it.observations.map((o) =>
+          o.type === 'tool-call' ? `${o.tool} ${o.args}` : o.type === 'tool-result' ? o.output : o.type === 'execution' ? `${o.cmd} ${o.output}` : o.text ?? '',
+        ),
+      ].join(' ');
+    case 'notice':
+      return it.text;
+    case 'verdict':
+      return `${it.confidence} ${JSON.stringify(it.stances)}`;
+    case 'approval':
+      return `${it.approval.request_type} ${it.approval.status}`;
+    case 'automation-suggest':
+      return `${it.draft.title} ${it.draft.input}`;
+    case 'report':
+      return it.markdown;
+    default:
+      return '';
+  }
 }
 
 function toTimelineItem(
@@ -236,6 +276,22 @@ export function EventTimeline() {
   );
   const rounds = useMemo(() => buildRounds(items, finishedEvents), [items, finishedEvents]);
   const [roundExpanded, setRoundExpanded] = useState<Record<string, boolean>>({});
+  // 会话内查找（批次四十二，对标 ZCode TaskFindDialog）：⌘F 唤起非模态查找条，
+  // 对时间线全部条目文本做多词 AND 子串匹配，Enter/Shift+Enter 循环定位。
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCursor, setFindCursor] = useState(0);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+        setFindCursor(0);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   // 报告卡裁决区块数据：最后一个带 stances 的合议卡（verdict_judged 留痕）→ 彩色徽章。
   const verdicts = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -293,9 +349,9 @@ export function EventTimeline() {
   const diagnosingNode: TimelineItemProps | null = diagnosing ? diagnosingItem(waitingSince) : null;
 
   // 报告占位节点放行尾：succeeded 但报告未拉到时不突兀
-  const pendingReport: TimelineItemProps | null =
-    session?.status === 'succeeded' && report === null
-      ? {
+  const pendingReport = useMemo((): TimelineItemProps | null => {
+    if (!(session?.status === 'succeeded' && report === null)) return null;
+    return {
           color: 'gray',
           children: (
             <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -303,26 +359,97 @@ export function EventTimeline() {
               正在生成处理报告…
             </span>
           ),
-        }
-      : null;
+    };
+  }, [session?.status, report]);
 
   // 等待响应指示：终态追问已发出（awaitingReply）但状态尚未翻转为 created/running 的
   // 空窗（SSE 重连最长 8s+）——时间线尾部的心电跳动提示「输入已被接收」；状态一翻转
   // 即由诊断等待屏接管，本轮 session_created 到达时彻底解除。
-  const awaitingTail: TimelineItemProps | null =
-    awaitingReply && session !== null && ['succeeded', 'failed', 'cancelled'].includes(session.status)
-      ? {
-          color: 'blue',
-          children: (
-            <div className="fade-up">
-              <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8, color: '#1677ff' }}>
-                <BianquePulse />
-                已接收你的输入，正在唤醒新一轮编排…
-              </span>
-            </div>
-          ),
-        }
-      : null;
+  const awaitingTail = useMemo((): TimelineItemProps | null => {
+    if (!(awaitingReply && session !== null && ['succeeded', 'failed', 'cancelled'].includes(session.status))) {
+      return null;
+    }
+    return {
+      color: 'blue',
+      children: (
+        <div className="fade-up">
+          <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8, color: '#1677ff' }}>
+            <BianquePulse />
+            已接收你的输入，正在唤醒新一轮编排…
+          </span>
+        </div>
+      ),
+    };
+  }, [awaitingReply, session]);
+
+  // 扁平渲染列表（批次四十二）：每项挂 data-find 锚点 + 平行查找文本，供 ⌘F 会话内查找
+  const flat = useMemo(() => {
+    const props: TimelineItemProps[] = [];
+    const texts: string[] = [];
+    const push = (p: TimelineItemProps, text: string) => {
+      const idx = props.length;
+      texts.push(text);
+      props.push({ ...p, children: <div data-find={idx}>{p.children}</div> });
+    };
+    for (const seg of rounds) {
+      if (seg.kind === 'item' && seg.item) {
+        push(toTimelineItem(seg.item, verdicts), findTextOf(seg.item));
+        continue;
+      }
+      const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
+      if (!forceOpen && !roundExpanded[seg.key]) {
+        props.push(roundSummaryItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: true }))));
+        texts.push('');
+        continue;
+      }
+      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts), findTextOf(it));
+      if (seg.collapsible) {
+        const collapseProps = roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false })));
+        props.push(collapseProps);
+        texts.push('');
+      }
+    }
+    if (awaitingTail) push(awaitingTail, '');
+    if (diagnosingNode) push(diagnosingNode, '');
+    if (pendingReport) push(pendingReport, report ?? '');
+    return { props, texts };
+  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report]);
+
+  // 查找匹配（多词 AND）+ 循环定位（对标 ZCode TaskFindDialog 的 1/N 计数与 Enter 循环）
+  const findMatches = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q) return [] as number[];
+    const words = q.split(/\s+/);
+    const idx: number[] = [];
+    flat.texts.forEach((t, i) => {
+      const hay = t.toLowerCase();
+      if (words.every((w) => hay.includes(w))) idx.push(i);
+    });
+    return idx;
+  }, [flat, findQuery]);
+
+  const scrollToMatch = useCallback(
+    (idx: number) => {
+    const el = scrollRef.current?.querySelector(`[data-find="${idx}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('find-flash');
+    setTimeout(() => el.classList.remove('find-flash'), 1200);
+    },
+    [scrollRef],
+  );
+  useEffect(() => {
+    const idx = findMatches[findCursor];
+    if (idx === undefined) return;
+    const raf = requestAnimationFrame(() => scrollToMatch(idx));
+    return () => cancelAnimationFrame(raf);
+  }, [findCursor, findMatches, scrollToMatch]);
+
+  const findStep = (dir: 1 | -1) => {
+    if (findMatches.length === 0) return;
+    const next = (findCursor + dir + findMatches.length) % findMatches.length;
+    setFindCursor(next);
+  };
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -338,19 +465,60 @@ export function EventTimeline() {
           style={{ position: 'absolute', right: 24, bottom: 16, zIndex: 5, boxShadow: 'var(--shadow, 0 4px 12px rgba(0,0,0,0.15))' }}
         />
       )}
+      {findOpen && (
+        <div
+          style={{
+            position: 'absolute', top: 40, right: 16, zIndex: 6,
+            display: 'flex', alignItems: 'center', gap: 4, padding: '4px 6px',
+            background: 'var(--bg, #fff)', border: '1px solid var(--border, #ddd)',
+            borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
+          }}
+        >
+          <SearchOutlined style={{ color: 'var(--text-secondary)', fontSize: 12 }} />
+          <input
+            autoFocus
+            value={findQuery}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setFindCursor(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                findStep(e.shiftKey ? -1 : 1);
+              } else if (e.key === 'Escape') {
+                setFindOpen(false);
+              }
+            }}
+            placeholder="会话内查找…"
+            style={{ width: 180, fontSize: 12, border: 'none', outline: 'none', background: 'transparent', color: 'var(--text, #333)' }}
+          />
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+            {findQuery.trim() ? (findMatches.length ? `${findCursor + 1}/${findMatches.length}` : '无匹配') : ''}
+          </span>
+          <Button size="small" type="text" icon={<ArrowUpOutlined />} disabled={!findMatches.length} onClick={() => findStep(-1)} aria-label="上一处" />
+          <Button size="small" type="text" icon={<ArrowDownOutlined />} disabled={!findMatches.length} onClick={() => findStep(1)} aria-label="下一处" />
+          <Button size="small" type="text" icon={<CloseOutlined />} onClick={() => setFindOpen(false)} aria-label="关闭查找" />
+        </div>
+      )}
       <div ref={scrollRef} className="chat-scroll">
       <div className="chat-wrap">
         <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
-          <Segmented
-            size="small"
-            value={view}
-            onChange={(v) => setView(v as 'stream' | 'tree' | 'thoughts')}
-            options={[
-              { label: '流式', value: 'stream' },
-              { label: '树形', value: 'tree' },
-              { label: '思维流', value: 'thoughts' },
-            ]}
-          />
+          <Space size={4}>
+            <Segmented
+              size="small"
+              value={view}
+              onChange={(v) => setView(v as 'stream' | 'tree' | 'thoughts')}
+              options={[
+                { label: '流式', value: 'stream' },
+                { label: '树形', value: 'tree' },
+                { label: '思维流', value: 'thoughts' },
+              ]}
+            />
+            <Tooltip title="会话内查找（⌘F）">
+              <Button size="small" type="text" icon={<SearchOutlined />} onClick={() => setFindOpen(true)} aria-label="会话内查找" />
+            </Tooltip>
+          </Space>
         </div>
         {view === 'tree' ? (
           items.length === 0 && treeRoots.length === 0 ? (
@@ -370,30 +538,7 @@ export function EventTimeline() {
             <Empty description="暂无事件：等待引擎推进或 SSE 回放" style={{ marginTop: 48 }} />
           )
         ) : (
-          <Timeline
-            items={(() => {
-              const out: TimelineItemProps[] = [];
-              for (const seg of rounds) {
-                if (seg.kind === 'item' && seg.item) {
-                  out.push(toTimelineItem(seg.item, verdicts));
-                  continue;
-                }
-                const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
-                if (!forceOpen && !roundExpanded[seg.key]) {
-                  out.push(roundSummaryItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: true }))));
-                  continue;
-                }
-                for (const it of seg.items ?? []) out.push(toTimelineItem(it, verdicts));
-                if (seg.collapsible) {
-                  out.push(roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false }))));
-                }
-              }
-              return out
-                .concat(awaitingTail ? [awaitingTail] : [])
-                .concat(diagnosingNode ? [diagnosingNode] : [])
-                .concat(pendingReport ? [pendingReport] : []);
-            })()}
-          />
+          <Timeline items={flat.props} />
         )}
       </div>
       </div>

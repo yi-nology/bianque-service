@@ -3,6 +3,17 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次四十二：会话内查找（对标 ZCode TaskFindDialog）
+
+### Added
+- **⌘F 会话内查找**（EventTimeline 非模态查找条）：对时间线全部条目的人话文本做多词
+  AND 子串匹配——覆盖用户气泡/意图卡/环节卡（含工具参数与输出/通知/审批/合议/终态
+  报告）；命中计数「当前/总数」、Enter/Shift+Enter 与 ↑↓ 按钮循环定位、Esc 关闭；
+  命中卡片金色脉冲闪亮（find-flash，同 approval-flash 族）；条目注入 data-find 锚点 +
+  平行查找文本数组（useMemo 扁平化）。
+- 查找条浮于时间线右上（滚动跟随权/回底按钮之上），流式/树形/思维流三视图共享
+  ⌘F 入口（查找仅作用于流式扁平列表）。
+
 ## [Phase③] - 2026-09-21 · 批次四十一：会话页轮级折叠组（对标 ZCode "Worked for Ns"）
 
 背景：长诊断轮的时间线噪音是聊天区最后一块未对标的高价值面——ZCode 把已完成轮次的

@@ -1236,7 +1236,9 @@ if [ "$A39_RUNNING" = "1" ]; then
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "cancelled" ] && pass "A39 无幽灵续跑" || fail "A39 取消后状态漂移"
   # 结算语义（批次三十五裁定）：cancelled_by_user=取消时仍在队（标准路径）；consumed=取消前
   # 已被轮尾消费（mock 快推下 0.3s 注入窗口的合法竞态）——两者均为「已结算不悬挂」。
-  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT reason FROM bq_session_input WHERE session_id='${A39_SID}' AND content='取消前排队一句'" | grep -Eq 'cancelled_by_user|consumed' \
+  # 判定列用 status||reason：消费路径只写 status=consumed，reason 恒空（repo 只回填
+  # consumed_at）——旧断言单 grep reason 在 consumed 分支必挂（批次三十六快机实弹）。
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status||','||COALESCE(reason,'') FROM bq_session_input WHERE session_id='${A39_SID}' AND content='取消前排队一句'" | grep -Eq '^cancelled,cancelled_by_user|^consumed,' \
     && pass "A39 取消前排队已结算（cancelled_by_user/consumed）" || fail "A39 排队结算缺失"
   # P1-3 中断占位：取消瞬间巡检流程大概率有在飞环节——被中断环节标 interrupted 且取消
   # 报告附【被中断环节】清单（环节间隙命中的竞态下允许 0 个，不硬断言）。

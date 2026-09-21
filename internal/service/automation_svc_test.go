@@ -563,7 +563,7 @@ func TestAutomationExpertSlug(t *testing.T) {
 	}
 	// 校验通过：创建落库 + 触发透传
 	var gotSlug string
-	f.svc.sessionCreator = func(_ context.Context, _, _, _, slug, _, _, _ string) (*model.Session, error) {
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, _, slug, _, _ string) (*model.Session, error) {
 		gotSlug = slug
 		return &model.Session{SessionID: "sess-x", Status: "created"}, nil
 	}
@@ -601,7 +601,7 @@ func TestAutomationExpertSlugUpdatePersists(t *testing.T) {
 		return fmt.Errorf("未知/停用专家: %s", s)
 	})
 	var firedSlug string
-	f.svc.sessionCreator = func(_ context.Context, _, _, _, slug, _, _, _ string) (*model.Session, error) {
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, _, slug, _, _ string) (*model.Session, error) {
 		firedSlug = slug
 		return &model.Session{SessionID: "sess-x", Status: "created"}, nil
 	}

@@ -1390,7 +1390,7 @@ func (p *GetApprovalReq) String() string {
 type ListApprovalsReq struct {
 	// pending|approved|rejected|expired|cancelled；空=全部
 	Status string `thrift:"status,1" json:"status" query:"status"`
-	// 缺省 50，上限 200
+	// 宽容钳制口径：缺省/≤0 回落 50；>200 钳到 200（数值越界一律 200 不拒绝）；仅类型非法（非整数值）绑定校验 400（契约测试勿按"数值越界 4xx"产用例，huginn 报告 2026-09-19 O1）
 	Limit  int32 `thrift:"limit,2" json:"limit" query:"limit"`
 	Offset int32 `thrift:"offset,3" json:"offset" query:"offset"`
 }

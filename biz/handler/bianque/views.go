@@ -36,6 +36,8 @@ func toSessionView(s *model.Session) *session.SessionView {
 		CostUsd:          s.CostUSD,
 		PinnedExpert:     s.PinnedExpert,
 		PolicyMode:       s.PolicyMode,
+		Thinking:         s.Thinking,
+		AutoContinues:    int32(s.AutoContinues),
 	}
 }
 

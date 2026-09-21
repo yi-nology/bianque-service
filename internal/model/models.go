@@ -54,6 +54,10 @@ type Session struct {
 	// AutoContinues 自动续跑已用轮数（P1-4 续跑预算）：排队续跑与目标续跑共用同一计数，
 	// 达 conf scheduler.max_auto_continues 上限后不再自动开轮，落 needs_review 收敛。
 	AutoContinues int `json:"auto_continues,omitempty"`
+	// ConvMode 对话模式（批次三十九，对标 ZCode runtime_mode）：auto=智能分诊（空值缺省）、
+	// quick=快速咨询（跳过分诊直派问答专家）、deep=深度诊断（绑定链>绑定专家>故障链）。
+	// 只改流程选择，审批闸门/执行策略不受影响。
+	ConvMode string `gorm:"size:8" json:"conv_mode,omitempty"`
 	// DeadlineAt 会话共享墙钟锚点（P1-4 continuation_wall_clock=shared 时使用）：首轮
 	// HandleTask 写 now+session_timeout，自动续跑轮沿用该锚点判定超时；per_turn 模式不写。
 	DeadlineAt *time.Time `json:"deadline_at,omitempty"`

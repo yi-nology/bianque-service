@@ -19,7 +19,7 @@ func TestExplicitDomainKeyword(t *testing.T) {
 		wantSlug  string
 		wantFound bool
 	}{
-		{"k8s集群诊断:检查106集群节点健康状态", "specialists/k8s-health", true},  // 多域同现:最长域词胜(k8s集群诊断7>检查健康4)
+		{"k8s集群诊断:检查106集群节点健康状态", "specialists/k8s-health", true}, // 多域同现:最长域词胜(k8s集群诊断7>检查健康4)
 		{"检查健康", "workflow/system-patrol", true},
 		{"pod驱逐了", "specialists/k8s-health", true},
 		{"看一下pod", "", false}, // 短词不触发

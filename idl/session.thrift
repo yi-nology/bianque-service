@@ -30,6 +30,19 @@ struct SessionView {
     // 跨轮记忆面（批次三十六）：压缩摘要与保留的近轮结论条数（dialogueHistory 装配同源）
     24: string memory_summary     (api.json="memory_summary") // 历史结论压缩摘要；空=尚未折叠过
     25: i32 memory_pendings       (api.json="memory_pendings") // 保留近轮结论原文条数
+    26: string conv_mode          (api.json="conv_mode")  // 对话模式 auto|quick|deep（空=auto，批次四十）
+}
+
+// ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
+
+struct SetSessionModeReq {
+    1: string session_id          (api.path="session_id")
+    2: required string mode       (api.json="mode")  // auto|quick|deep
+}
+
+struct SetSessionModeView {
+    1: string session_id          (api.json="session_id")
+    2: string mode                (api.json="mode")
 }
 
 struct StepView {

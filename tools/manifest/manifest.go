@@ -33,10 +33,6 @@ type Manifest struct {
 	Tools       []Tool `yaml:"tools"`
 }
 
-// Known 报告 server 是否已登记（main 侧 manifest/selfcheck 参数校验，
-// 未知 → stderr + exit 2）。
-func Known(server string) bool { return catalog.Known(server) }
-
 // Tools server 的工具清单单源：注册表快照为空时按 Spec 惰性 Build 一次
 // （幂等——serve 路径已注册过则直接读快照）。
 func Tools(server string) []Tool {

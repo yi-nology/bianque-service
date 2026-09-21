@@ -28,7 +28,6 @@ type redisFixture struct {
 	mr       *miniredis.Miniredis
 	svcs     []*AutomationSvc
 	firedMu  sync.Mutex
-	fired    []string
 	sessions int
 }
 

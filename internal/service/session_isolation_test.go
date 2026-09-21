@@ -1,0 +1,187 @@
+package service
+
+import (
+	"context"
+	"testing"
+
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+func openIsoDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionShare{}, &model.QuotaUsage{}, &model.SessionInput{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return db
+}
+
+func newIsoSvcOn(t *testing.T, db *gorm.DB, isolation bool, quota func(Viewer) error) *SessionSvc {
+	t.Helper()
+	s := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s.SetIsolation(isolation)
+	if quota != nil {
+		s.SetQuotaGate(quota)
+	}
+	return s
+}
+
+func newIsoSvc(t *testing.T, isolation bool, quota func(Viewer) error) *SessionSvc {
+	return newIsoSvcOn(t, openIsoDB(t), isolation, quota)
+}
+
+var (
+	vAlice = Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
+	vBob   = Viewer{Identity: "bob", Role: bianqueauth.RoleUser, IP: "1.1.1.2"}
+	vAdmin = Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}
+	vAnon  = Viewer{Identity: "anon:c1", Role: bianqueauth.RoleAnonymous, IP: "2.2.2.2"}
+)
+
+// T7：归属可见判定——属主真/他人假/admin 恒真/分享豁免/系统会话仅 admin/关=全真。
+func TestCanView(t *testing.T) {
+	svc := newIsoSvc(t, true, nil)
+	ctx := context.Background()
+	sess, err := svc.Create(ctx, "incident", "内存告警排查", "h1", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话: %v", err)
+	}
+	sysSess, err := svc.Create(ctx, "incident", "告警", "h1", "", "", "", model.CreatorAlerts+"webhook", Viewer{})
+	if err != nil {
+		t.Fatalf("建系统会话: %v", err)
+	}
+
+	if ok, _ := svc.CanView(ctx, sess.SessionID, vAlice); !ok {
+		t.Fatal("属主应可见")
+	}
+	if ok, _ := svc.CanView(ctx, sess.SessionID, vBob); ok {
+		t.Fatal("他人不可见")
+	}
+	if ok, _ := svc.CanView(ctx, sess.SessionID, vAdmin); !ok {
+		t.Fatal("admin 恒可见")
+	}
+	if ok, _ := svc.CanView(ctx, sysSess.SessionID, vBob); ok {
+		t.Fatal("系统会话对普通用户不可见")
+	}
+
+	// 分享豁免：建活跃分享后 bob 可见；撤销即失效。
+	if _, err := svc.Share(ctx, sess.SessionID, "alice"); err != nil {
+		t.Fatalf("建分享: %v", err)
+	}
+	if ok, _ := svc.CanView(ctx, sess.SessionID, vBob); !ok {
+		t.Fatal("分享后他人应可见")
+	}
+	if err := svc.RevokeShare(ctx, sess.SessionID); err != nil {
+		t.Fatalf("撤销: %v", err)
+	}
+	if ok, _ := svc.CanView(ctx, sess.SessionID, vBob); ok {
+		t.Fatal("撤销后他人不可见")
+	}
+
+	// isolation 关=旧行为全可见（同一库换服务实例验证，避免新空库假阴）。
+	off := newIsoSvcOn(t, svc.db, false, nil)
+	if ok, _ := off.CanView(ctx, sysSess.SessionID, vBob); !ok {
+		t.Fatal("isolation off 应全可见")
+	}
+}
+
+// T7：列表过滤——普通身份只见本人；admin/关=全量（含系统会话）。
+func TestListSummariesFilter(t *testing.T) {
+	svc := newIsoSvc(t, true, nil)
+	ctx := context.Background()
+	for _, c := range []string{"alice", "bob", model.CreatorAutomation + "7"} {
+		if _, err := svc.Create(ctx, "incident", "输入"+c, "h1", "", "", "", c, Viewer{}); err != nil {
+			t.Fatalf("建会话: %v", err)
+		}
+	}
+	aliceList, err := svc.ListSummaries(ctx, 20, vAlice)
+	if err != nil {
+		t.Fatalf("列表: %v", err)
+	}
+	if len(aliceList) != 1 {
+		t.Fatalf("alice 应只见 1 条, got %d", len(aliceList))
+	}
+	adminList, err := svc.ListSummaries(ctx, 20, vAdmin)
+	if err != nil {
+		t.Fatalf("admin 列表: %v", err)
+	}
+	if len(adminList) != 3 {
+		t.Fatalf("admin 应见全量 3 条, got %d", len(adminList))
+	}
+}
+
+// T7：配额闸门——Create 与 InjectInput 都过闸；拒绝为 429 业务错误。
+func TestQuotaGateOnCreateAndInject(t *testing.T) {
+	calls := 0
+	denied := false
+	gate := func(v Viewer) error {
+		calls++
+		if denied {
+			return ekiterrors.NewBizErrorWithStatus(429, 429, "触顶")
+		}
+		return nil
+	}
+	svc := newIsoSvc(t, true, gate)
+	ctx := context.Background()
+
+	sess, err := svc.Create(ctx, "incident", "排查磁盘", "h1", "", "", "", "anon:c1", vAnon)
+	if err != nil {
+		t.Fatalf("创建: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("Create 应过闸一次, got %d", calls)
+	}
+	if _, _, err := svc.InjectInput(ctx, sess.SessionID, "再看看内存", false, vAnon); err != nil {
+		t.Fatalf("注入: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("InjectInput 应过闸, got %d", calls)
+	}
+
+	denied = true
+	if _, err := svc.Create(ctx, "incident", "再建一个", "h1", "", "", "", "anon:c1", vAnon); err == nil {
+		t.Fatal("触顶应拒绝")
+	} else if be, ok := err.(*ekiterrors.BizError); !ok || be.HTTPCode != 429 {
+		t.Fatalf("应 429, got %v", err)
+	}
+
+	// 机器路径（零值 Viewer）不过闸：role 空直接放行。
+	denied = false
+	calls = 0
+	if _, err := svc.Create(ctx, "incident", "告警输入", "h1", "", "", "", model.CreatorAlerts+"webhook", Viewer{}); err != nil || calls != 0 {
+		t.Fatalf("机器路径不应过闸: calls=%d err=%v", calls, err)
+	}
+}
+
+// T7：匿名创建强制快档（thinking=off），登录用户保持 auto（空）。
+func TestAnonForcedFastThinking(t *testing.T) {
+	svc := newIsoSvc(t, true, nil)
+	svc.SetAnonForceFast(true)
+	ctx := context.Background()
+	anonSess, err := svc.Create(ctx, "incident", "帮我看下", "h1", "", "", "", "anon:c1", vAnon)
+	if err != nil {
+		t.Fatalf("匿名创建: %v", err)
+	}
+	if anonSess.Thinking != "off" {
+		t.Fatalf("匿名会话应强制 off, got %q", anonSess.Thinking)
+	}
+	userSess, err := svc.Create(ctx, "incident", "帮我看下", "h1", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("用户创建: %v", err)
+	}
+	if userSess.Thinking != "" {
+		t.Fatalf("登录用户档位应空(auto), got %q", userSess.Thinking)
+	}
+}

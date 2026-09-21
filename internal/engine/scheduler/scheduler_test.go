@@ -508,7 +508,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	sched := f.newSchedWithModel(t, gm)
 
 	// 经 svc 创建（Create 发布 user_input 事件——首轮对话留痕）。
-	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	}
 
 	// 编排运行中注入：应排队接受（状态不变），而非 409 拒绝。
-	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO", false)
+	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO", false, service.Viewer{})
 	if err != nil {
 		t.Fatalf("运行中注入应排队而非拒绝: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 // 终态会话注入：重置 created 续跑新一轮（存量语义回归），user_input 事件留痕。
 func TestInjectTerminalRestartsRound(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +596,7 @@ func TestInjectTerminalRestartsRound(t *testing.T) {
 		t.Fatalf("首轮应成功: %s %v", status, err)
 	}
 
-	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下", false)
+	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下", false, service.Viewer{})
 	if err != nil {
 		t.Fatalf("终态注入不应拒绝: %v", err)
 	}
@@ -846,7 +846,7 @@ func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	got, degraded, err := f.sessions.InjectInput(ctx, sess.SessionID, "重新查内存", true)
+	got, degraded, err := f.sessions.InjectInput(ctx, sess.SessionID, "重新查内存", true, service.Viewer{})
 	if err != nil || degraded {
 		t.Fatalf("终态接管注入应走重启: degraded=%v err=%v", degraded, err)
 	}
@@ -860,7 +860,7 @@ func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
 	if err := f.db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, degraded, err := f.sessions.InjectInput(ctx, sess2.SessionID, "补充一句", true); err != nil || degraded {
+	if _, degraded, err := f.sessions.InjectInput(ctx, sess2.SessionID, "补充一句", true, service.Viewer{}); err != nil || degraded {
 		t.Fatalf("created 接管注入应走排队: degraded=%v err=%v", degraded, err)
 	}
 	row, _ := repo.GetSession(ctx, f.db, sess2.SessionID)
@@ -890,7 +890,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 	// svc 须绑定实际编排的 sched——取消注册表按实例隔离，f.sessions 持有的是夹具默认实例。
 	svc := service.NewSessionSvc(f.db, sched, f.gate)
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,7 +906,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 		t.Fatal("编排未进入 LLM 调用")
 	}
 
-	got, degraded, err := svc.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true)
+	got, degraded, err := svc.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true, service.Viewer{})
 	if err != nil {
 		t.Fatalf("接管注入应受理: %v", err)
 	}
@@ -977,7 +977,7 @@ func TestCancelClearsPendingInput(t *testing.T) {
 		_, _ = sched.HandleTask(context.Background(), sess, "对主机做一次安全审计")
 	}()
 	<-gm.entered
-	if _, _, err := svc.InjectInput(context.Background(), sess.SessionID, "排队一句", false); err != nil {
+	if _, _, err := svc.InjectInput(context.Background(), sess.SessionID, "排队一句", false, service.Viewer{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Cancel(context.Background(), sess.SessionID, "tester"); err != nil {
@@ -1005,7 +1005,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
 	runnerSched := f.newSchedWithModel(t, gm) // 实际编排者；f.sessions 内部持有 fixture 默认 sched（空取消注册表）
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "")
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1021,7 +1021,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 		t.Fatal("编排未进入 LLM 调用")
 	}
 
-	got, degraded, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true)
+	got, degraded, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true, service.Viewer{})
 	if err != nil {
 		t.Fatalf("接管注入降级也应受理: %v", err)
 	}

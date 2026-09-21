@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
 	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"git.enjoye.top/enjoydream/ekit/data/timertask"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -337,4 +337,3 @@ func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*
 	// 不受影响，人工 approve 与提审身份天然不同）。
 	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, "", slug, a.PolicyMode, model.CreatorAutomation+a.ID)
 }
-

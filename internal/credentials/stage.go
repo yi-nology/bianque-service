@@ -98,7 +98,7 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 }
 
 // resolveRoots 阶段①：refs → 显式请求面（root 实例名）。ref 类型未声明属配置错误报错
-//（conf fail-fast 的运行时兜底）；"type:*"/无 name → 该类型全部启用实例；实例不存在/
+// （conf fail-fast 的运行时兜底）；"type:*"/无 name → 该类型全部启用实例；实例不存在/
 // 已禁用属运行数据问题：跳过留痕不报错；类型不符属引用书写错误：报错。
 func (st *Stager) resolveRoots(ctx context.Context, refs []string, out *Staged) ([]string, error) {
 	var roots []string

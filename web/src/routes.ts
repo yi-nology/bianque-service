@@ -14,6 +14,8 @@ export const ROUTES = [
   { key: 'plugins', label: '插件', group: 'platform' },
   { key: 'chains', label: '诊断链', group: 'platform' },
   { key: 'credentials', label: '配置', group: 'platform' },
+  { key: 'accesslogs', label: '访问日志', group: 'platform' },
+  { key: 'invites', label: '邀请码', group: 'platform' },
   { key: 'settings', label: '设置', group: 'platform' },
 ] as const;
 

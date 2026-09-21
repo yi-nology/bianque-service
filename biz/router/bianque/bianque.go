@@ -21,6 +21,7 @@ func Register(r *server.Hertz) {
 		_api := root.Group("/api", _apiMw()...)
 		{
 			_v1 := _api.Group("/v1", _v1Mw()...)
+			_v1.GET("/access-logs", append(_listaccesslogsMw(), bianque.ListAccessLogs)...)
 			_v1.GET("/approvals", append(_listapprovalsMw(), bianque.ListApprovals)...)
 			_approvals := _v1.Group("/approvals", _approvalsMw()...)
 			{
@@ -62,6 +63,10 @@ func Register(r *server.Hertz) {
 			_experts.POST("/enabled", append(_setexpertenabledMw(), bianque.SetExpertEnabled)...)
 			_experts.POST("/reload", append(_reloadexpertsMw(), bianque.ReloadExperts)...)
 			_experts.POST("/skills", append(_setexpertskillsMw(), bianque.SetExpertSkills)...)
+			_v1.GET("/invites", append(_listinvitesMw(), bianque.ListInvites)...)
+			_invites := _v1.Group("/invites", _invitesMw()...)
+			_invites.POST("/revoke", append(_revokeinviteMw(), bianque.RevokeInvite)...)
+			_v1.POST("/invites", append(_createinviteMw(), bianque.CreateInvite)...)
 			_v1.GET("/lineage", append(_getlineageMw(), bianque.GetLineage)...)
 			_v1.GET("/mcp", append(_listmcpMw(), bianque.ListMcp)...)
 			_mcp := _v1.Group("/mcp", _mcpMw()...)
@@ -80,6 +85,7 @@ func Register(r *server.Hertz) {
 			_session_id.DELETE("/goal", append(_cancelsessiongoalMw(), bianque.CancelSessionGoal)...)
 			_session_id.POST("/goal", append(_setsessiongoalMw(), bianque.SetSessionGoal)...)
 			_session_id.POST("/input", append(_injectinputMw(), bianque.InjectInput)...)
+			_session_id.POST("/mode", append(_setsessionmodeMw(), bianque.SetSessionMode)...)
 			_session_id.GET("/queue", append(_listsessionqueueMw(), bianque.ListSessionQueue)...)
 			_queue := _session_id.Group("/queue", _queueMw()...)
 			_queue.DELETE("/:input_id", append(_deletesessionqueueitemMw(), bianque.DeleteSessionQueueItem)...)
@@ -104,6 +110,13 @@ func Register(r *server.Hertz) {
 			{
 				_approvals0 := _v1.Group("/approvals", _approvals0Mw()...)
 				_approvals0.GET("/:approval_id", append(_getapprovalMw(), bianque.GetApproval)...)
+			}
+			{
+				_auth := _v1.Group("/auth", _authMw()...)
+				_auth.POST("/login", append(_loginMw(), bianque.Login)...)
+				_auth.GET("/me", append(_meMw(), bianque.Me)...)
+				_auth.POST("/password", append(_changepasswordMw(), bianque.ChangePassword)...)
+				_auth.POST("/register", append(_registerMw(), bianque.Register)...)
 			}
 			{
 				_cases := _v1.Group("/cases", _casesMw()...)

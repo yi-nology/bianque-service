@@ -5,13 +5,16 @@
 package bianque
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/cloudwego/hertz/pkg/app"
 	"gorm.io/gorm"
 
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 
@@ -35,6 +38,7 @@ type Deps struct {
 	Overview    *service.OverviewSvc   // 平台总览聚合（控制台仪表盘）
 	Alerts      *service.AlertSvc      // 告警 webhook 接入（A2 告警驱动面）
 	Settings    *service.SettingsSvc   // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
+	Users       *service.UserSvc       // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
 	KB          *rag.Local             // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用）
 	KBDir       string                 // knowledge 目录（索引文档计数展示用）
 	Bus         *eventbus.Bus
@@ -69,6 +73,51 @@ func operatorOf(c *app.RequestContext) string {
 		return op
 	}
 	return "anonymous"
+}
+
+// clientIP 客户端 IP（XFF 首跳优先，反代 235 场景；无头回直连地址）。
+func clientIP(c *app.RequestContext) string {
+	if xff := string(c.GetHeader("X-Forwarded-For")); xff != "" {
+		if i := strings.IndexByte(xff, ','); i >= 0 {
+			xff = xff[:i]
+		}
+		return strings.TrimSpace(xff)
+	}
+	addr := c.RemoteAddr().String()
+	if i := strings.LastIndexByte(addr, ':'); i > 0 {
+		addr = addr[:i]
+	}
+	return strings.Trim(addr, "[]")
+}
+
+// viewerOf 请求查看者（身份隔离面单源）：登录态取 JWT sub+role；匿名以 X-Client-ID
+// 锚定（缺头回落按 IP——非浏览器客户端仍受隔离与配额约束）。
+func viewerOf(c *app.RequestContext) service.Viewer {
+	ip := clientIP(c)
+	identity := c.GetString(auth.OperatorContextKey)
+	role := c.GetString(auth.RoleContextKey)
+	if identity == "" {
+		identity = service.AnonIdentity(strings.TrimSpace(string(c.GetHeader("X-Client-ID"))), ip)
+	}
+	if role == "" {
+		role = auth.RoleAnonymous
+	}
+	return service.Viewer{Identity: identity, Role: role, IP: ip}
+}
+
+// sessGuard 会话归属守卫（身份隔离面）：不可见落 403 并返回 false；not found 等错误
+// 照常 Fail。各会话端点在绑定参数后调一行 `if !sessGuard(...) { return }`。
+func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
+	ok, err := deps.Sessions.CanView(ctx, sessionID, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return false
+	}
+	if !ok {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该会话"))
+		return false
+	}
+	return true
 }
 
 // bindReq 请求体绑定+校验统一入口（批次二十七收敛 39 处样板）：失败回 400 并返回 false，

@@ -3,7 +3,7 @@
 // 设置请求头（曾致 auth 部署下事件流永远 401）；fetch 可带头，服务端安全面不变。
 // 帧格式标准 SSE：空行分帧，帧内 event:/data:/id: 行；服务端 keepalive 无 data，忽略。
 import { useEffect, useRef } from 'react';
-import { notifyUnauthorized, token } from '../api/client';
+import { clientId, notifyUnauthorized, token } from '../api/client';
 import { useSessionStore } from '../store/sessionStore';
 import type { WireEvent } from '../types/domain';
 
@@ -65,7 +65,7 @@ export function useSessionEvents(sessionID: string | null): void {
       if (disposed) return;
       try {
         const resp = await fetch(`/api/v1/sessions/${sessionID}/events?after=${cursor.current}`, {
-          headers: { Authorization: `Bearer ${token()}`, Accept: 'text/event-stream' },
+          headers: { Authorization: `Bearer ${token()}`, 'X-Client-ID': clientId(), Accept: 'text/event-stream' },
           signal: controller.signal,
         });
         if (!resp.ok || !resp.body) {

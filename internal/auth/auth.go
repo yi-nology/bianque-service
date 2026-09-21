@@ -1,9 +1,12 @@
 // Package auth D2 鉴权：JWT（HS256）。
-// enabled=false（默认）时全部放行、operator=anonymous——Phase② 兼容；
-// enabled=true 时 API 强制 Bearer token，校验通过后把 sub claim 注入请求上下文
-// （c.Get(OperatorContextKey)）——审批 operator 自此取自 token 而非请求体（D-2：
-// 审计身份不可由调用方自报）。
-// /console /assets（控制台页面）、/health /ping /metrics（探活/抓取）匿名放行。
+// enabled=false（缺省）时 API 放行——但若请求带了 Bearer 仍宽容解析并注入身份
+// （身份隔离面 spec 2026-09-21-identity-isolation-accesslog 依赖它：登录态在
+// 「不强制登录」模式下同样生效）；解析失败按匿名，不拦。
+// enabled=true 时 API 强制 Bearer token，校验通过后把 sub/role claim 注入请求上下文
+// （c.Get(OperatorContextKey/RoleContextKey)）——审批 operator 自此取自 token 而非请求体
+// （D-2：审计身份不可由调用方自报）。
+// /console /assets（控制台页面）、/health /ping /metrics（探活/抓取）、登录/注册/
+// 分享 resolve（自带凭据语义）匿名放行。
 package auth
 
 import (
@@ -20,12 +23,24 @@ import (
 // OperatorContextKey 中间件注入操作者身份（JWT sub）的上下文键。
 const OperatorContextKey = "bianque.operator"
 
+// RoleContextKey 中间件注入身份角色（JWT role claim）的上下文键。
+const RoleContextKey = "bianque.role"
+
+// 角色词表（role claim 值域；身份面单源）。
+const (
+	RoleAdmin     = "admin"
+	RoleUser      = "user"
+	RoleAnonymous = "anonymous"
+)
+
 // anonymousPrefixes 免鉴权前缀（控制台页面与静态资源匿名；探活/指标供基础设施抓取）。
 // /favicon.ico：浏览器隐式请求不带 JWT，401 只会在控制台刷噪音（控制台 HTML 未引用图标）。
 // /api/v1/alerts/webhook：自带凭据的机器面（Bearer webhook_token，handler 常量时间比对），
 // Alertmanager 不会带 JWT——auth.enabled 下若不豁免，A2 告警面被 JWT 中间件整体 401。
+// /api/v1/auth/login|register：登录/注册本身即获取身份的入口（豁免防鸡生蛋）。
+// /api/v1/shares/：只读分享 resolve 以 URL token 为凭据（匿名查看者的授权即 token 本身）。
 var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics", "/favicon.ico",
-	"/api/v1/alerts/webhook"}
+	"/api/v1/alerts/webhook", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/shares/"}
 
 // Config 鉴权配置。
 type Config struct {
@@ -43,31 +58,54 @@ type Authenticator struct {
 }
 
 // New 构造并初始化 ekit 全局 JWT 状态（签发与中间件校验共用同一 secret）。
+// 初始化无条件执行：auth.enabled=false（不强制登录）时 UserSvc 的登录/注册签发
+// 同样依赖全局态，不能只在强制鉴权下可用。
 func New(cfg Config) *Authenticator {
 	a := &Authenticator{enabled: cfg.Enabled, user: cfg.User, secret: []byte(cfg.JWTSecret)}
-	if cfg.Enabled {
-		mw.JWTAuth(
-			mw.WithJWTSecret([]byte(cfg.JWTSecret)),
-			mw.WithJWTTimeout(cfg.TokenTTL),
-		)
-	}
+	mw.JWTAuth(
+		mw.WithJWTSecret([]byte(cfg.JWTSecret)),
+		mw.WithJWTTimeout(cfg.TokenTTL),
+	)
 	return a
 }
 
 // Enabled 是否强制鉴权。
 func (a *Authenticator) Enabled() bool { return a.enabled }
 
-// Mint 签发 token（dev 便利入口）。
+// Mint 签发 token（dev 便利入口；含 role 时写 role claim，空=旧语义无 claim）。
 func (a *Authenticator) Mint(user string) (string, error) {
-	return mw.JWTGenerateToken(jwt.MapClaims{"sub": user})
+	return a.MintWithRole(user, "")
 }
 
-// Middleware 返回认证中间件（disabled 时透传；enabled 时匿名前缀放行，其余强制 Bearer JWT）。
-// 校验在 bianque 侧自行完成（ekit JWTParse 同一 secret 同一语义）：校验通过即把 sub 注入
-// 上下文，handler 不再依赖 hertz-contrib 中间件的内部存储取身份。
+// MintWithRole 签发带角色的 token（登录/注册签发走此入口；role 空=不写 claim，
+// 旧 CLI mint 的 token 无 claim——校验侧按 admin 降级，运维本人语义）。
+func (a *Authenticator) MintWithRole(user, role string) (string, error) {
+	claims := jwt.MapClaims{"sub": user}
+	if role != "" {
+		claims["role"] = role
+	}
+	return mw.JWTGenerateToken(claims)
+}
+
+// Middleware 返回认证中间件（disabled 时透传但宽容解析 Bearer 注入身份；enabled 时
+// 匿名前缀放行，其余强制 Bearer JWT）。校验在 bianque 侧自行完成（ekit JWTParse 同一
+// secret 同一语义）：校验通过即把 sub/role 注入上下文，handler 不再依赖 hertz-contrib
+// 中间件的内部存储取身份。
 func (a *Authenticator) Middleware() app.HandlerFunc {
 	if !a.enabled {
-		return func(ctx context.Context, c *app.RequestContext) {}
+		return func(ctx context.Context, c *app.RequestContext) {
+			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
+			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
+				if claims, err := mw.JWTParse(token); err == nil && claims["exp"] != nil {
+					sub, _ := claims["sub"].(string)
+					if sub != "" {
+						c.Set(OperatorContextKey, sub)
+						c.Set(RoleContextKey, roleOf(claims, a.user))
+					}
+				}
+			}
+			c.Next(ctx)
+		}
 	}
 	return func(ctx context.Context, c *app.RequestContext) {
 		p := string(c.Request.URI().Path())
@@ -99,7 +137,22 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			sub = a.user
 		}
 		c.Set(OperatorContextKey, sub)
+		c.Set(RoleContextKey, roleOf(claims, a.user))
 		c.Next(ctx)
+	}
+}
+
+// roleOf 角色解析：claim 缺失/空按 admin 降级（旧 CLI mint token = 运维本人）；
+// claim 值不在词表内按匿名收敛（不认识的值宁紧勿松）。
+func roleOf(claims jwt.MapClaims, fallbackUser string) string {
+	r, _ := claims["role"].(string)
+	switch r {
+	case RoleAdmin, RoleUser, RoleAnonymous:
+		return r
+	case "":
+		return RoleAdmin
+	default:
+		return RoleAnonymous
 	}
 }
 

@@ -36,6 +36,13 @@ func UpdateSessionStatus(ctx context.Context, db *gorm.DB, sessionID, from, to s
 	return res.RowsAffected > 0, res.Error
 }
 
+// SetSessionConvMode 会话对话模式（批次三十九）：auto|quick|deep；单列直写。
+func SetSessionConvMode(ctx context.Context, db *gorm.DB, sessionID, mode string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("conv_mode", mode).Error
+}
+
 // FinalizeSession 收敛会话终态：报告文本 + 状态迁移单事务落库（crash 落在两写之间不再产生
 // "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
 func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, report string) (bool, error) {
@@ -88,17 +95,6 @@ func ClearSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID string
 		Update("pending_input", "").Error
 }
 
-// SetSessionPendingInput 接管覆写（运行中 takeover 注入）：以 status='running' 为条件的
-// 单列覆写——接管消息是下一轮的 prompt 主语，不能与既有排队文本追加合并；零行 = 会话已
-// 不在 running（终态收敛/他路接手），调用方回退排队路径。被覆写的排队文本不丢——
-// dialogueHistory 读 user_input 事件流，历史上下文仍进下一轮。
-func SetSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
-	res := db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ? AND status = ?", sessionID, model.SessionRunning).
-		Update("pending_input", text)
-	return res.RowsAffected > 0, res.Error
-}
-
 // SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。
 // 跨轮澄清衔接：上一轮路由反问的关键词存这里，下一轮输入先按它做确定性分支匹配。
 func SetSessionPendingClarify(ctx context.Context, db *gorm.DB, sessionID, keyword string) error {
@@ -133,15 +129,6 @@ func AddSessionUsage(ctx context.Context, db *gorm.DB, sessionID string, prompt,
 func ListSessionsByStatus(ctx context.Context, db *gorm.DB, status string, limit int) ([]model.Session, error) {
 	var out []model.Session
 	err := db.WithContext(ctx).Where("status = ?", status).Order("id ASC").Limit(limit).Find(&out).Error
-	return out, err
-}
-
-// ListRunningSessions 本副本职责范围内的 running 会话（恢复扫描用；owner 空 = 未认领/孤儿）。
-func ListRunningSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
-	var out []model.Session
-	err := db.WithContext(ctx).
-		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", model.SessionRunning, owner).
-		Order("id ASC").Limit(limit).Find(&out).Error
 	return out, err
 }
 
@@ -202,14 +189,17 @@ type SessionSummary struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// ListSessionSummaries 最近 limit 条会话摘要（新→旧）。
-func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int) ([]SessionSummary, error) {
+// ListSessionSummaries 最近 limit 条会话摘要（新→旧）。owner 非空时只取该归属的
+// 会话（隔离开启面：admin/关=空串全量；普通身份=本人会话，系统/存量自然不出现）。
+func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner string) ([]SessionSummary, error) {
 	var out []SessionSummary
-	err := db.WithContext(ctx).Model(&model.Session{}).
+	q := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster").
-		Order("id DESC").Limit(limit).
-		Find(&out).Error
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster")
+	if owner != "" {
+		q = q.Where("creator = ?", owner)
+	}
+	err := q.Order("id DESC").Limit(limit).Find(&out).Error
 	return out, err
 }
 
@@ -258,11 +248,4 @@ func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) er
 		}
 		return tx.Where("session_id = ?", sessionID).Delete(&model.Session{}).Error
 	})
-}
-
-// UpdateSessionCluster 回填 K8s 诊断目标（创建后补记；≤64 字由调用方裁剪）。
-func UpdateSessionCluster(ctx context.Context, db *gorm.DB, sessionID, cluster string) error {
-	return db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ?", sessionID).
-		Update("cluster", cluster).Error
 }

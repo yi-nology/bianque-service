@@ -186,6 +186,19 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Tag>
             </Tooltip>
           )}
+          {(session.conv_mode === 'quick' || session.conv_mode === 'deep') && (
+            <Tooltip
+              title={
+                session.conv_mode === 'quick'
+                  ? '快速咨询模式：跳过分诊直派问答专家（可在输入框下方模式切换器改回）'
+                  : '深度诊断模式：绑定链>绑定专家>强制故障链（可在输入框下方模式切换器改回）'
+              }
+            >
+              <Tag color={session.conv_mode === 'quick' ? 'cyan' : 'purple'} style={{ cursor: 'default' }}>
+                {session.conv_mode === 'quick' ? '快答模式' : '深诊模式'}
+              </Tag>
+            </Tooltip>
+          )}
           <MemoryTag session={session} />
           <div style={{ flex: 1 }} />
           <SessionControls session={session} />

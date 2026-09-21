@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 
 	"git.enjoye.top/enjoydream/agentkit/obsx"
@@ -425,6 +426,9 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 	var mcpMissing []string
 	for _, t := range active {
 		st, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
+		if err == nil {
+			st = mcpclient.WrapErrorAsObservation(st)
+		}
 		if err != nil || len(st) == 0 {
 			mcpMissing = append(mcpMissing, t.Server)
 			continue
@@ -518,6 +522,9 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
 	tools, err := r.pool.Tools(ctx, specs)
+	if err == nil {
+		tools = mcpclient.WrapErrorAsObservation(tools)
+	}
 	if err != nil {
 		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, err)
 	}

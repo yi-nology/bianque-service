@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,6 +34,7 @@ import (
 	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
+	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
@@ -566,8 +569,20 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		isLeader = elector.IsLeader
 	}
 
+	// 身份面（spec 2026-09-21）：登录/注册签发依赖 JWT 全局态。未配置 jwt_secret 时
+	// 每次启动随机生成——密钥不可伪造（防匿名面伪造 admin token 越权），代价是重启后
+	// 已签发 token 失效（匿名身份锚 client_id 不受影响，登录用户重登即可）。
+	jwtSecret := cfg.Auth.JWTSecret
+	if jwtSecret == "" {
+		buf := make([]byte, 32)
+		if _, err := cryptorand.Read(buf); err != nil {
+			return fmt.Errorf("随机 jwt 密钥生成失败: %w", err)
+		}
+		jwtSecret = hex.EncodeToString(buf)
+		log.Warnf("auth.jwt_secret 未配置：已生成本次进程随机密钥，重启后登录态将失效（生产建议配置以保持登录态）")
+	}
 	authCfg := bianqueauth.Config{
-		Enabled: cfg.Auth.Enabled, JWTSecret: cfg.Auth.JWTSecret,
+		Enabled: cfg.Auth.Enabled, JWTSecret: jwtSecret,
 		TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
 	}
 	authn := bianqueauth.New(authCfg)
@@ -628,6 +643,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
+	// 访问行为日志（spec 2026-09-21-identity-isolation-accesslog §6）：须挂 auth 之后
+	//（身份取自其上下文注入）；异步批量落库，进程退出经 AddResource 逆序 flush。
+	if cfg.AccessLogOn() {
+		alog := accesslog.New(db)
+		alog.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
+		h.Use(alog.Middleware())
+		app.AddResource("accesslog", func(ctx context.Context) error { alog.Stop(); return nil })
+		log.Infof("访问行为日志已启用（保留 %d 天）", cfg.AccessLog.RetentionDays)
+	}
 	bianqueconsole.Register(h, webDist())
 	// 健康检查：db 基础项 + 工具面（mcp-tools：command 模式 server 逐个跑本地 selfcheck，
 	// TTL 缓存；url 模式/disabled 跳过）——工具面坏了在 /health 直接显形，不必等首次诊断调用踩雷。
@@ -662,6 +686,17 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
+	// 身份面（spec 2026-09-21-identity-isolation-accesslog）：UserSvc 构造+首启播种；
+	// 会话隔离与配额闸门在此注入（conf auth.isolation / anon_quota / user_quota）。
+	users := service.NewUserSvc(db, cfg.Auth.TokenTTL.Std()).
+		SetSeed(cfg.Auth.AdminUser, cfg.Auth.AdminPassword).
+		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota())
+	if err := users.SeedAdmin(rootCtx); err != nil {
+		return fmt.Errorf("admin 播种失败: %w", err)
+	}
+	sessions.SetIsolation(cfg.IsolationEnabled())
+	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
+	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
 		Hosts:   service.NewHostSvc(pool),
@@ -669,7 +704,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Runbook:     service.NewRunbookSvc(db, models),
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 	})
 	bianqueapi.GeneratedRegister(h)
 

@@ -1,0 +1,55 @@
+// auth.thrift — 身份域契约：简易登录/受控注册/当前身份/改密/邀请码
+// （spec 2026-09-21-identity-isolation-accesslog；包名=文件名，见 bianque.thrift 头注）。
+
+struct LoginReq {
+    1: string username   (api.body="username")
+    2: string password   (api.body="password")
+    3: string client_id  (api.body="client_id")  // 匿名期会话收编锚点（前端 localStorage UUID）
+}
+
+struct LoginResultView {
+    1: string token             (api.json="token")
+    2: string username          (api.json="username")
+    3: string role              (api.json="role")               // admin|user
+    4: bool default_password    (api.json="default_password")   // 播种缺省口令未改（引导改密）
+}
+
+struct RegisterReq {
+    1: string username   (api.body="username")
+    2: string password   (api.body="password")
+    3: string invite_code (api.body="invite_code")
+    4: string client_id  (api.body="client_id")
+}
+
+struct MeView {
+    1: string identity   (api.json="identity")
+    2: string role       (api.json="role")
+    3: bool anonymous    (api.json="anonymous")
+    4: i64 remaining     (api.json="remaining")  // 匿名今日剩余提问数；非匿名 -1=不限
+}
+
+struct ChangePasswordReq {
+    1: string old_password (api.body="old_password")
+    2: string new_password (api.body="new_password")
+}
+
+struct InviteCodeView {
+    1: string code       (api.json="code")
+    2: string created_by (api.json="created_by")
+    3: string used_by    (api.json="used_by")
+    4: string used_at    (api.json="used_at")
+    5: string revoked_at (api.json="revoked_at")
+    6: string created_at (api.json="created_at")
+}
+
+struct InviteListView {
+    1: list<InviteCodeView> items (api.json="items")
+}
+
+struct CreateInviteReq {
+    1: string placeholder (api.body="placeholder")  // 无体端点占位（POST 语义）
+}
+
+struct RevokeInviteReq {
+    1: string code (api.body="code")
+}

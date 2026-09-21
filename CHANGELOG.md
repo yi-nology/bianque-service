@@ -3,7 +3,7 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
-## [Phase③] - 2026-09-21 · 批次三十九：身份登录+会话隔离+行为日志+匿名限额+邀请码注册
+## [Phase③] - 2026-09-21 · 批次四十：身份登录+会话隔离+行为日志+匿名限额+邀请码注册
 
 背景：控制台从「单演员」走向多人使用（spec 2026-09-21-identity-isolation-accesslog，
 八项决策拍板）。复用既有 JWT/operator 通道与 Session.Creator，**会话表零改动**。
@@ -28,6 +28,8 @@
   注册端点按 IP 限 5 次/天（复用配额表 `reg-ip:` 键）；码失效回滚建号。
 - **前端**：登录/注册双 tab 对话框、TopBar 身份徽标（匿名剩余额度/用户名/ADMIN/默认口令
   标记）、平台管理组新增「访问日志」「邀请码」两页（routes.ts 注册表）。
+- **jwt_secret 随机兜底**：未配置 `auth.jwt_secret` 时启动期 crypto/rand 生成（登录/注册
+  签发可用；密钥不可伪造防匿名面伪造 admin token；代价是重启后登录态失效）。
 - **e2e A24+ / A76**：A24 段补播种登录+改密标记/错误口令 401/匿名 me/注册无码 400/管理面
   401；新 A76 独立实例（8942，isolation on + 限额 2/5）：隔离正反 403/admin 全见/匿名快档
   钳制/身份层与 IP 层触顶 429/邀请码注册收编+一次性/访问日志 admin-only。主实例
@@ -35,6 +37,9 @@
 
 ### Changed
 - `SessionSvc.Create/InjectInput` 增 Viewer 参数（机器路径传零值豁免配额与快档钳制）；
+  匿名强制快档挂 `auth.anon_force_fast` 开关（缺省开；e2e 主实例关——reasoning 断言与
+  running 窗口依赖深档节奏）；InjectInput 补归属守卫（15 守卫点位曾漏它，越权注入还会
+  多扣配额——A76 实弹抓回）；
   `ListSessionSummaries` 增 owner 过滤参数；auth 中间件 disabled 态宽容解析 Bearer
   （解析失败按匿名放行）；`mw.JWTAuth` 无条件初始化（不强制登录模式也支持服务端签发）。
 

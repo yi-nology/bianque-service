@@ -1,16 +1,12 @@
 package securityx
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
 
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
@@ -59,25 +55,6 @@ func rcResult(rc int, stdout, stderr string) RunResult {
 
 func nilResult(stdout, stderr string) RunResult {
 	return RunResult{Command: "", ReturnCode: nil, Stdout: stdout, Stderr: stderr}
-}
-
-// callTool 直调 handler，返回 content[0].text（JSON 信封串）与 isError 位。
-func callTool(t *testing.T, h server.ToolHandlerFunc, args map[string]any) (string, bool) {
-	t.Helper()
-	res, err := h(context.Background(), mcp.CallToolRequest{
-		Params: mcp.CallToolParams{Arguments: args},
-	})
-	if err != nil {
-		t.Fatalf("handler 返回协议层 error: %v", err)
-	}
-	if len(res.Content) != 1 {
-		t.Fatalf("content 条数 = %d, want 1", len(res.Content))
-	}
-	tc, ok := res.Content[0].(mcp.TextContent)
-	if !ok {
-		t.Fatalf("content[0] 类型 %T, want mcp.TextContent", res.Content[0])
-	}
-	return tc.Text, res.IsError
 }
 
 // parseJSON 信封串 → map（golden 形态断言用）。

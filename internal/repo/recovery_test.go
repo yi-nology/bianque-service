@@ -1,7 +1,7 @@
 package repo_test
 
 // 恢复扫描与认领语义单测（双方言共用；SQLite :memory: 必跑，PG 见 pg_smoke_test.go）。
-// 覆盖缺口：cluster/跨副本恢复依赖的 ListRunning / Claim / LastEventAt / FinalizeSession
+// 覆盖缺口：cluster/跨副本恢复依赖的 Claim / LastEventAt / FinalizeSession
 // 此前无直接单测——LastEventAt 的 SQLite 字符串 MAX 曾导致恢复循环永远 continue。
 
 import (
@@ -55,7 +55,7 @@ func TestClaimPendingSessionsDoubleClaim(t *testing.T) {
 	}
 }
 
-func TestListRunningSessionsOwnerFilter(t *testing.T) {
+func TestListAllRunningSessions(t *testing.T) {
 	db := openMem(t)
 	ctx := context.Background()
 	mk := func(id, owner string) {
@@ -74,19 +74,7 @@ func TestListRunningSessionsOwnerFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mine, err := repo.ListRunningSessions(ctx, db, "replica-a", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 本副本 + 孤儿；不含他副本与终态
-	if len(mine) != 2 {
-		ids := make([]string, 0, len(mine))
-		for _, s := range mine {
-			ids = append(ids, s.SessionID+"/"+s.Owner)
-		}
-		t.Fatalf("ListRunningSessions 本副本应含 mine+orphan: %v", ids)
-	}
-
+	// 全部 running（含他副本 owner 与孤儿），终态除外
 	all, err := repo.ListAllRunningSessions(ctx, db, 10)
 	if err != nil {
 		t.Fatal(err)

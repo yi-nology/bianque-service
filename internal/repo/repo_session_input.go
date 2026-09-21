@@ -68,15 +68,6 @@ func ListAdmittedInputs(ctx context.Context, db *gorm.DB, sessionID string) ([]m
 	return out, err
 }
 
-// CountAdmittedInputs admitted 条数（排队钳制用）。
-func CountAdmittedInputs(ctx context.Context, db *gorm.DB, sessionID string) (int64, error) {
-	var n int64
-	err := db.WithContext(ctx).Model(&model.SessionInput{}).
-		Where("session_id = ? AND status = ?", sessionID, InputAdmitted).
-		Count(&n).Error
-	return n, err
-}
-
 // ConsumeSessionInputs 认领消费（HandleTask 迁 running 成功后调用）：取全部 admitted 拼接
 // 为本轮输入（`\n` 连接，与旧伪队列同语义）并逐条标 consumed。单事务：读与结算之间插入
 // 的并发条目不在本事务快照内，自然留给下一轮——不丢不重。
@@ -119,8 +110,8 @@ func SettleSessionInputs(ctx context.Context, db *gorm.DB, sessionID, status, re
 }
 
 // TakeoverSessionInput 接管覆写（P1-1）：既有 admitted 全部结算为 taken_over（文本仍在
-// user_input 事件流，下一轮历史不丢），新接管条目插入。status='running' 条件守卫与旧
-// SetSessionPendingInput 同语义——零行 = 会话已不在 running，调用方回退排队路径。
+// user_input 事件流，下一轮历史不丢），新接管条目插入。status='running' 条件守卫——
+// 零行 = 会话已不在 running，调用方回退排队路径。
 // 单事务保证「清旧+插新」原子，并发注入不会出现两条 takeover 同时存活。
 func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
 	var ok bool

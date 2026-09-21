@@ -1,0 +1,180 @@
+// Package accesslog HTTP 访问行为日志（spec 2026-09-21-identity-isolation-accesslog §3/§6）：
+// hertz 中间件采集（IP/行为/记录三要素）→ 带缓冲 channel 异步批量落库——日志面不得
+// 拖慢主链路：写满丢弃并计数，绝不让业务请求等磁盘。保留期按天清扫。
+package accesslog
+
+import (
+	"context"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"gorm.io/gorm"
+
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// sessionIDRe 会话域请求的 path 会话 ID 提取（/api/v1/sessions/<id>/...）。
+var sessionIDRe = regexp.MustCompile(`^/api/v1/sessions/([^/]+)`)
+
+// Logger 访问日志采集器（每进程一个）。
+type Logger struct {
+	db    *gorm.DB
+	ch    chan model.AccessLog
+	drop  atomic.Int64 // 写满丢弃计数（观测面：日志丢 = 面板缺口，不是数据错误）
+	done  chan struct{}
+	probe func(model.AccessLog) // 测试钩子（nil=仅落库）
+}
+
+// 频道与批量参数：chan 1024 条余量（突发不丢）、批 64 条或 500ms flush 一次。
+const (
+	chanSize   = 1024
+	batchSize  = 64
+	flushEvery = 500 * time.Millisecond
+)
+
+// skipPrefixes 不采集的前缀：探活/指标/静态资源（噪音，非用户行为）。
+var skipPrefixes = []string{"/health", "/ping", "/metrics", "/assets", "/console", "/favicon.ico"}
+
+// New 构造并启动异步落库 worker（Stop 收尾）。
+func New(db *gorm.DB) *Logger {
+	l := &Logger{db: db, ch: make(chan model.AccessLog, chanSize), done: make(chan struct{})}
+	go l.worker()
+	return l
+}
+
+// Middleware 返回采集中间件（须挂在 auth 中间件之后：身份取自其注入的上下文）。
+func (l *Logger) Middleware() app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		path := string(c.Request.URI().Path())
+		for _, pre := range skipPrefixes {
+			if strings.HasPrefix(path, pre) {
+				c.Next(ctx)
+				return
+			}
+		}
+		start := time.Now()
+		c.Next(ctx)
+
+		// 身份取自 auth 中间件的注入（同一 RequestContext；disabled 模式解析成功才有）。
+		identity := c.GetString(bianqueauth.OperatorContextKey)
+		role := c.GetString(bianqueauth.RoleContextKey)
+		if identity == "" {
+			// 匿名请求：以 client_id 锚定记录（与 service.AnonIdentity 同构；缺头留空）。
+			if cid := strings.TrimSpace(string(c.GetHeader("X-Client-ID"))); cid != "" {
+				identity = "anon:" + cid
+			}
+		}
+		if role == "" {
+			role = bianqueauth.RoleAnonymous
+		}
+		row := model.AccessLog{
+			Ts:        start,
+			IP:        firstXFF(c),
+			RemoteIP:  remoteIP(c),
+			Identity:  trunc(identity, 80),
+			Role:      role,
+			Method:    string(c.Method()),
+			Path:      trunc(path, 255),
+			Status:    c.Response.StatusCode(),
+			LatencyMs: time.Since(start).Milliseconds(),
+			UserAgent: trunc(string(c.UserAgent()), 255),
+		}
+		if m := sessionIDRe.FindStringSubmatch(path); m != nil {
+			row.SessionID = m[1]
+		}
+		if l.probe != nil {
+			l.probe(row)
+		}
+		select {
+		case l.ch <- row:
+		default:
+			l.drop.Add(1) // 丢日志不丢请求：主链路永远不等日志面
+		}
+	}
+}
+
+// Dropped 已丢弃条数（观测/自检用）。
+func (l *Logger) Dropped() int64 { return l.drop.Load() }
+
+// Stop 停止 worker 并 flush 余量（进程优雅退出路径；不等待落库完成外的额外时长）。
+func (l *Logger) Stop() {
+	close(l.ch)
+	<-l.done
+}
+
+// worker 批量落库：批满 64 或 500ms flush；Stop 关 channel 后收尾退出。
+func (l *Logger) worker() {
+	defer close(l.done)
+	batch := make([]model.AccessLog, 0, batchSize)
+	tick := time.NewTicker(flushEvery)
+	defer tick.Stop()
+	flush := func() {
+		if len(batch) == 0 {
+			return
+		}
+		_ = repo.InsertAccessLogs(context.Background(), l.db, batch)
+		batch = batch[:0]
+	}
+	for row := range l.ch {
+		batch = append(batch, row)
+		if len(batch) >= batchSize {
+			flush()
+		}
+		// 收尾窗口内顺带 flush（select 非阻塞，主循环不让路）。
+		if len(l.ch) == 0 {
+			flush()
+		}
+	}
+	flush()
+}
+
+// RunCleaner 保留期清扫循环（每 6 小时一轮；ctx 取消即停）。
+func (l *Logger) RunCleaner(ctx context.Context, retentionDays int) {
+	if retentionDays <= 0 {
+		retentionDays = 30
+	}
+	go func() {
+		t := time.NewTicker(6 * time.Hour)
+		defer t.Stop()
+		for {
+			cleanCtx, cancel := context.WithTimeout(ctx, time.Minute)
+			_, _ = repo.DeleteAccessLogsBefore(cleanCtx, l.db, time.Now().AddDate(0, 0, -retentionDays))
+			cancel()
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+// firstXFF X-Forwarded-For 首跳（反代场景的真实客户端；可伪造——RemoteIP 列并记甄别）。
+func firstXFF(c *app.RequestContext) string {
+	xff := string(c.GetHeader("X-Forwarded-For"))
+	if i := strings.IndexByte(xff, ','); i >= 0 {
+		xff = xff[:i]
+	}
+	return trunc(strings.TrimSpace(xff), 64)
+}
+
+// remoteIP 直连地址（去端口）。
+func remoteIP(c *app.RequestContext) string {
+	addr := c.RemoteAddr().String()
+	if i := strings.LastIndexByte(addr, ':'); i > 0 {
+		addr = addr[:i]
+	}
+	return trunc(strings.Trim(addr, "[]"), 64) // IPv6 去方括号
+}
+
+func trunc(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}

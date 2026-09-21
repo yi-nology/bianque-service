@@ -271,7 +271,80 @@ type Config struct {
 		JWTSecret string   `yaml:"jwt_secret"` // HS256 签名密钥（enabled 时必填）
 		TokenTTL  Duration `yaml:"token_ttl"`  // 默认 12h
 		User      string   `yaml:"user"`       // mint 默认用户
+		// Isolation 会话数据隔离开关（spec 2026-09-21-identity-isolation-accesslog）：
+		// true（缺省）=会话按归属隔离（匿名按 client_id、登录按用户名、admin 全见、分享豁免）；
+		// false=维持旧「全员全见」行为（e2e 主实例/不想隔离的存量部署兜底）。
+		Isolation *bool `yaml:"isolation"`
+		// AdminUser/AdminPassword admin 播种（首次启动用户表为空时建号；env 可覆盖）。
+		// 双空缺省 admin/admin——登录响应带 default_password 标记引导改密。
+		AdminUser     string `yaml:"admin_user"`
+		AdminPassword string `yaml:"admin_password"`
+		// AnonQuota 匿名提问限额（控 token 消耗；指针三态：nil=缺省，显式 0=该层关闭）：
+		// DailyQuestions 按 client_id 每天提问数（缺省 5），IPDaily 按 IP 每天提问数
+		//（缺省 30，防清身份重置薅羊毛）。
+		AnonQuota struct {
+			DailyQuestions *int `yaml:"daily_questions"`
+			IPDaily        *int `yaml:"ip_daily"`
+		} `yaml:"anon_quota"`
+		// UserQuota 登录用户每日提问限额（nil/0=不限，缺省不限——邀请码已是闸门）。
+		UserQuota struct {
+			Daily *int `yaml:"daily"`
+		} `yaml:"user_quota"`
+		// RegIPDaily 注册端点按 IP 每日尝试上限（缺省 5；显式 0=不限，防脚本批量注册）。
+		RegIPDaily *int `yaml:"reg_ip_daily"`
+		// AnonForceFast 匿名会话强制快档（缺省开；显式 false=关——e2e 主实例关，
+		// reasoning/运行窗口类断言依赖深档节奏）。
+		AnonForceFast *bool `yaml:"anon_force_fast"`
 	} `yaml:"auth"`
+
+	// AccessLog HTTP 访问行为日志面（spec §3/§6）：中间件落库 + admin 查询 + 保留期清扫。
+	AccessLog struct {
+		Enable        *bool `yaml:"enable"`         // 三态，nil=缺省开
+		RetentionDays int   `yaml:"retention_days"` // 默认 30
+	} `yaml:"access_log"`
+}
+
+// IsolationEnabled 会话隔离开关（nil=缺省开）。
+func (c *Config) IsolationEnabled() bool { return c.Auth.Isolation == nil || *c.Auth.Isolation }
+
+// AccessLogOn 行为日志开关（nil=缺省开）。
+func (c *Config) AccessLogOn() bool { return c.AccessLog.Enable == nil || *c.AccessLog.Enable }
+
+// AnonDailyQuota 匿名单身份每日提问限额（nil=5）。
+func (c *Config) AnonDailyQuota() int {
+	if c.Auth.AnonQuota.DailyQuestions == nil {
+		return 5
+	}
+	return *c.Auth.AnonQuota.DailyQuestions
+}
+
+// AnonIPQuota 匿名按 IP 每日提问限额（nil=30）。
+func (c *Config) AnonIPQuota() int {
+	if c.Auth.AnonQuota.IPDaily == nil {
+		return 30
+	}
+	return *c.Auth.AnonQuota.IPDaily
+}
+
+// UserDailyQuota 登录用户每日提问限额（nil=0 不限）。
+func (c *Config) UserDailyQuota() int {
+	if c.Auth.UserQuota.Daily == nil {
+		return 0
+	}
+	return *c.Auth.UserQuota.Daily
+}
+
+// AnonForceFastOn 匿名强制快档开关（nil=缺省开）。
+func (c *Config) AnonForceFastOn() bool {
+	return c.Auth.AnonForceFast == nil || *c.Auth.AnonForceFast
+}
+
+// RegIPDailyQuota 注册端点按 IP 每日尝试上限（nil=5）。
+func (c *Config) RegIPDailyQuota() int {
+	if c.Auth.RegIPDaily == nil {
+		return 5
+	}
+	return *c.Auth.RegIPDaily
 }
 
 // NotifyConfig IM webhook 推送配置（WP-N1；身份守卫告警与审批通知共用）。
@@ -459,6 +532,30 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_JWT_SECRET"); v != "" {
 		c.Auth.JWTSecret = v
 	}
+	if v := os.Getenv("BQ_ADMIN_USER"); v != "" {
+		c.Auth.AdminUser = v
+	}
+	if v := os.Getenv("BQ_ADMIN_PASSWORD"); v != "" {
+		c.Auth.AdminPassword = v
+	}
+	if v := os.Getenv("BQ_ANON_FAST"); v != "" {
+		on := !(v == "0" || strings.EqualFold(v, "false"))
+		c.Auth.AnonForceFast = &on
+	}
+	if v := os.Getenv("BQ_AUTH_ISOLATION"); v != "" {
+		on := !(v == "0" || strings.EqualFold(v, "false"))
+		c.Auth.Isolation = &on
+	}
+	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.Auth.AnonQuota.DailyQuestions = &n
+		}
+	}
+	if v := os.Getenv("BQ_ANON_IP_QUOTA"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.Auth.AnonQuota.IPDaily = &n
+		}
+	}
 	if v := os.Getenv("BQ_NATS_URL"); v != "" {
 		c.NATS.URL = v
 	}
@@ -511,6 +608,9 @@ func applyDefaults(c *Config) {
 	}
 	if c.Approval.DefaultMode == "" {
 		c.Approval.DefaultMode = "confirm"
+	}
+	if c.AccessLog.RetentionDays == 0 {
+		c.AccessLog.RetentionDays = 30
 	}
 	if c.MCP.OutputBudget == 0 {
 		c.MCP.OutputBudget = 64 * 1024

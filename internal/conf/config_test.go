@@ -191,3 +191,51 @@ func TestIdentityGuardDefaults(t *testing.T) {
 		t.Fatalf("OTel sample_ratio 缺省应为 1.0, got %v", off.OTel.SampleRatio)
 	}
 }
+
+// TestIdentitySurfaceDefaults 身份面缺省值与显式覆盖（spec 2026-09-21-identity-isolation-accesslog）：
+// 隔离缺省开/显式可关；匿名配额缺省 5/30、显式 0=关；user 配额缺省不限；注册限频缺省 5。
+func TestIdentitySurfaceDefaults(t *testing.T) {
+	cfg := validConfig()
+	applyDefaults(cfg)
+	if !cfg.IsolationEnabled() {
+		t.Fatal("隔离缺省应开启")
+	}
+	if cfg.AnonDailyQuota() != 5 || cfg.AnonIPQuota() != 30 {
+		t.Fatalf("匿名配额缺省应 5/30, got %d/%d", cfg.AnonDailyQuota(), cfg.AnonIPQuota())
+	}
+	if cfg.UserDailyQuota() != 0 {
+		t.Fatalf("user 配额缺省应不限, got %d", cfg.UserDailyQuota())
+	}
+	if cfg.RegIPDailyQuota() != 5 {
+		t.Fatalf("注册限频缺省应 5, got %d", cfg.RegIPDailyQuota())
+	}
+	if !cfg.AccessLogOn() || cfg.AccessLog.RetentionDays != 30 {
+		t.Fatalf("行为日志缺省应开/保留 30 天: %v %d", cfg.AccessLogOn(), cfg.AccessLog.RetentionDays)
+	}
+
+	// 显式三态覆盖：隔离关、配额 0=关、env 覆盖 admin 播种。
+	f := false
+	zero := 0
+	cfg2 := validConfig()
+	cfg2.Auth.Isolation = &f
+	cfg2.Auth.AnonQuota.DailyQuestions = &zero
+	cfg2.Auth.UserQuota.Daily = &zero
+	if cfg2.IsolationEnabled() {
+		t.Fatal("显式 isolation=false 必须保持关闭")
+	}
+	if cfg2.AnonDailyQuota() != 0 {
+		t.Fatal("显式 daily_questions=0 必须保持关闭")
+	}
+
+	t.Setenv("BQ_ADMIN_USER", "boss")
+	t.Setenv("BQ_ADMIN_PASSWORD", "secret123")
+	t.Setenv("BQ_AUTH_ISOLATION", "false")
+	c3 := &Config{}
+	applyEnvOverrides(c3)
+	if c3.Auth.AdminUser != "boss" || c3.Auth.AdminPassword != "secret123" {
+		t.Fatalf("admin 播种 env 覆盖失效: %q/%q", c3.Auth.AdminUser, c3.Auth.AdminPassword)
+	}
+	if c3.IsolationEnabled() {
+		t.Fatal("BQ_AUTH_ISOLATION=false 应关闭隔离")
+	}
+}

@@ -345,7 +345,7 @@ func normalizeDecision(m map[string]any, k string, v any) {
 }
 
 // normalizeScope scope 只认 in|out：枚举保留；其余任意形态（主机名/对象/数组）→ in
-//（模型给出了检测对象）。
+// （模型给出了检测对象）。
 func normalizeScope(m map[string]any, k string, v any) {
 	if s, ok := v.(string); ok && (s == "in" || s == "out") {
 		m[k] = s

@@ -24,8 +24,35 @@ include "alert.thrift"
 include "chain.thrift"
 include "knowledge.thrift"
 include "settings.thrift"
+include "auth.thrift"
+include "accesslog.thrift"
 
 service BianqueAPI {
+    // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
+    // 登录（收编匿名期会话）
+    auth.LoginResultView Login(1: auth.LoginReq req) (api.post="/api/v1/auth/login")
+
+    // 受控注册（邀请码闸门；注册即登录+收编）
+    auth.LoginResultView Register(1: auth.RegisterReq req) (api.post="/api/v1/auth/register")
+
+    // 当前身份（匿名附今日剩余提问额度）
+    auth.MeView Me() (api.get="/api/v1/auth/me")
+
+    // 改密（登录态）
+    common.EmptyResp ChangePassword(1: auth.ChangePasswordReq req) (api.post="/api/v1/auth/password")
+
+    // 生成邀请码（admin）
+    auth.InviteCodeView CreateInvite(1: auth.CreateInviteReq req) (api.post="/api/v1/invites")
+
+    // 邀请码列表（admin）
+    auth.InviteListView ListInvites() (api.get="/api/v1/invites")
+
+    // 作废邀请码（admin；幂等）
+    common.EmptyResp RevokeInvite(1: auth.RevokeInviteReq req) (api.post="/api/v1/invites/revoke")
+
+    // 访问行为日志（admin；identity/ip/path 前缀筛选）
+    accesslog.AccessLogListView ListAccessLogs(1: accesslog.ListAccessLogsReq req) (api.get="/api/v1/access-logs")
+
     // 会话列表（最近 20 条）
     session.ListSessionsView ListSessions() (api.get="/api/v1/sessions")
 
@@ -81,6 +108,9 @@ service BianqueAPI {
 
     // 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact；running/waiting_approval 拒绝）
     session.CompactSessionView CompactSession(1: session.CompactSessionReq req) (api.post="/api/v1/sessions/:session_id/compact")
+
+    // 设置会话对话模式（批次四十：auto|quick|deep；下一轮生效）
+    session.SetSessionModeView SetSessionMode(1: session.SetSessionModeReq req) (api.post="/api/v1/sessions/:session_id/mode")
 
     // 审批单详情
     approval.ApprovalView GetApproval(1: approval.GetApprovalReq req) (api.get="/api/v1/approvals/:approval_id")

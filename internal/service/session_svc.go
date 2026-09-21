@@ -32,6 +32,15 @@ type SessionSvc struct {
 	enforceHumanConfirm bool
 	// credAudit 凭证 per-use 归因回调（凭证平面 P2；SetCredentialAudit 注入，可 nil）
 	credAudit func(sessionID, caseID, host string)
+	// isolation 会话数据隔离（spec 2026-09-21-identity-isolation-accesslog；conf auth.
+	// isolation，缺省 true）：true=非属主不可见/不可操作（admin 与分享豁免）；false=旧全员全见。
+	isolation bool
+	// quotaGate 提问扣额闸门（Create/InjectInput 入口；run.go 注入 UserSvc.CheckQuestionQuota
+	// 闭包，可 nil=不限）。
+	quotaGate func(Viewer) error
+	// anonForceFast 匿名会话强制快档（conf auth.anon_force_fast，缺省 false=不钳，
+	// run.go 显式注入 cfg.AnonForceFastOn()）。
+	anonForceFast bool
 }
 
 // WithDefaultMode 注入缺省执行策略模式（conf approval.default_mode；链式）。
@@ -50,6 +59,41 @@ func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalS
 
 // SetCredentialAudit 注入凭证使用归因回调：会话创建后按 host 命中凭证实例时留痕（可 nil）。
 func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string)) { s.credAudit = fn }
+
+// SetIsolation 注入会话隔离开关（conf auth.isolation；缺省 false=旧全见行为，run.go 显式注入）。
+func (s *SessionSvc) SetIsolation(v bool) { s.isolation = v }
+
+// SetQuotaGate 注入提问扣额闸门（可 nil=不限；机器路径 Viewer 零值由闸门自行豁免）。
+func (s *SessionSvc) SetQuotaGate(fn func(Viewer) error) { s.quotaGate = fn }
+
+// SetAnonForceFast 注入匿名强制快档开关（conf auth.anon_force_fast，缺省 true）。
+func (s *SessionSvc) SetAnonForceFast(v bool) { s.anonForceFast = v }
+
+// canView 归属可见判定（isolation 关或 admin 恒真）：属主本人真；其余查活跃分享
+// （分享链接持有者与控制台同权读取，撤销即失效）；系统/存量（creator 空或机器身份）
+// 仅 admin。写操作复用同一判定——「可见即可操作」在会话域内等价（分享面只读语义
+// 由前端只读视图承担，API 面不做二次区分：注入/取消分享会话等价于链接持有者接管续问）。
+func (s *SessionSvc) canView(ctx context.Context, sess *model.Session, v Viewer) bool {
+	if !s.isolation || v.Admin() {
+		return true
+	}
+	if sess.Creator != "" && !model.IsMachineCreator(sess.Creator) && sess.Creator == v.Identity {
+		return true
+	}
+	// 非属主兜底：活跃分享豁免（分享链接持有者与控制台同权读取，撤销即失效）；
+	// 系统/存量会话无分享时对普通身份一律不可见。
+	ok, err := repo.HasActiveSessionShare(ctx, s.db, sess.SessionID)
+	return err == nil && ok
+}
+
+// CanView 会话归属守卫（handler 各会话端点调用）：不可见返回 false（handler 落 403）。
+func (s *SessionSvc) CanView(ctx context.Context, sessionID string, v Viewer) (bool, error) {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return s.canView(ctx, sess, v), nil
+}
 
 // maxInputLen 会话输入上限（进 PendingInput 文本列并作为 LLM prompt 前缀——不设防会被
 // 超大请求体打爆存储与 token 成本）。
@@ -121,9 +165,15 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // k8sDefaultExpert K8s 集群目标会话的缺省绑定专家（k8sgpt 诊断面；k8s-pack）。
 const k8sDefaultExpert = "specialists/k8s-health"
 
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer) (*model.Session, error) {
 	if err := validateSessionInput(entry, input, host); err != nil {
 		return nil, err
+	}
+	// 提问扣额（匿名 5/天+IP 层、user 配额开时按名扣；admin/机器路径豁免）。
+	if s.quotaGate != nil && v.Role != "" {
+		if err := s.quotaGate(v); err != nil {
+			return nil, err
+		}
 	}
 	expertSlug = strings.TrimSpace(expertSlug)
 	// K8s 集群目标缺省绑定 K8s 健康分析专家（2026-09-21 用户实测：集群会话的
@@ -175,6 +225,9 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		Cluster:      cluster,
 		PolicyMode:   policyMode,
 		Creator:      creator, // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
+		// 匿名会话强制快档（spec 决策 6，auth.anon_force_fast 可关）：控 token 消耗的
+		// 第二杠杆——匿名不允许烧深度档长链。
+		Thinking: thinkingFor(v, s.anonForceFast),
 	}
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {
 		return nil, err
@@ -184,6 +237,14 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		s.credAudit(sess.SessionID, sess.CaseID, host) // 凭证 per-use 归因（凭证平面 P2）
 	}
 	return sess, nil
+}
+
+// thinkingFor 创建时的思考档位：匿名且钳制开时强制快档（off），其余空=auto（会话级设置可后改）。
+func thinkingFor(v Viewer, forceFast bool) string {
+	if forceFast && v.Anonymous() {
+		return "off"
+	}
+	return ""
 }
 
 // Cancel 取消会话：created/waiting_approval 直接落 cancelled 终态；running/waiting_approval
@@ -270,9 +331,14 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 	return got, false, err
 }
 
-// ListSummaries 会话列表摘要（API 列表页；此前 handler 直连 repo）。
-func (s *SessionSvc) ListSummaries(ctx context.Context, limit int) ([]repo.SessionSummary, error) {
-	return repo.ListSessionSummaries(ctx, s.db, limit)
+// ListSummaries 会话列表摘要（API 列表页；此前 handler 直连 repo）。隔离开时按
+// viewer 过滤：admin/关=全量，否则仅本人会话（系统/存量会话不出现）。
+func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v Viewer) ([]repo.SessionSummary, error) {
+	owner := ""
+	if s.isolation && !v.Admin() {
+		owner = v.Identity
+	}
+	return repo.ListSessionSummaries(ctx, s.db, limit, owner)
 }
 
 // Get 会话详情 + 环节列表。
@@ -293,12 +359,18 @@ func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session,
 // 预算闸放行自动续跑下一轮；takeover=true 且 running 时走接管：既有排队结算 taken_over +
 // 新接管条目入队 + ErrSteered 协作中止当前轮，收尾回 created 后 dispatcher 立即以本消息
 // 开新一轮。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），已自动降级为排队续跑。
-func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool) (*model.Session, bool, error) {
+func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v Viewer) (*model.Session, bool, error) {
 	if text == "" {
 		return nil, false, fmt.Errorf("text 必填")
 	}
 	if len(text) > maxInputLen {
 		return nil, false, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", maxInputLen))
+	}
+	// 追问同计一次提问（排队/接管/终态续跑三路都计——配额在准入前结算）。
+	if s.quotaGate != nil && v.Role != "" {
+		if err := s.quotaGate(v); err != nil {
+			return nil, false, err
+		}
 	}
 	// 状态在读写间隙可能被编排收敛（running→succeeded 等），两个状态集合恰补全值域：
 	// 一路零行就按新状态重判一次，两轮后仍落空再报冲突（正常调度节奏下不可达）。
@@ -551,6 +623,27 @@ func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool
 	return s.sched.CompactNow(ctx, s.db, sessionID)
 }
 
+// ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
+
+// SetSessionMode 设置对话模式：auto|quick|deep（空=auto）。下一轮编排生效（进行中的
+// 轮按已读模式跑完）。模式只改流程选择，审批闸门/执行策略不受影响。
+func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	mode = strings.TrimSpace(strings.ToLower(mode))
+	if mode == "" {
+		mode = "auto"
+	}
+	if mode != "auto" && mode != "quick" && mode != "deep" {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("mode 非法: %q（auto|quick|deep）", mode))
+	}
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return nil, err
+	}
+	if err := repo.SetSessionConvMode(ctx, s.db, sessionID, mode); err != nil {
+		return nil, err
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——
 // 先取消收敛到终态再删；列表清理语义，不做软删（会话非审计主体，审计事件在 audit 面）。
 func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
@@ -564,16 +657,6 @@ func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
 		return ekiterrors.NewConflictError("仅终态会话可删除（succeeded/failed/cancelled/timed_out）；运行中请先停止")
 	}
 	return repo.DeleteSessionCascade(ctx, s.db, sessionID)
-}
-
-// SetCluster 设置 K8s 诊断目标集群（=kubeconfig 凭证名；≤64 字，创建后补记）。
-// 集群诊断与 SSH Host 语义互斥：置集群即清空主机语义的展示依赖（Host 列不回写）。
-func (s *SessionSvc) SetCluster(ctx context.Context, sessionID, cluster string) error {
-	cluster = strings.TrimSpace(cluster)
-	if cluster == "" || len([]rune(cluster)) > 64 {
-		return ekiterrors.NewBadRequestError("集群名非法（1-64 字）")
-	}
-	return repo.UpdateSessionCluster(ctx, s.db, sessionID, cluster)
 }
 
 // ── 只读分享（token 制，可撤销）：链接 = /console#/share/<token>；查看走普通会话

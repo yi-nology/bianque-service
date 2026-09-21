@@ -12,6 +12,7 @@ import (
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
@@ -277,6 +278,9 @@ func (s *Scheduler) toolsForServer(ctx context.Context, server string, allow []s
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: allow}}
 	tools, err := s.d().Pool.Tools(ctx, specs)
+	if err == nil {
+		tools = mcpclient.WrapErrorAsObservation(tools)
+	}
 	if err != nil {
 		return nil, err
 	}

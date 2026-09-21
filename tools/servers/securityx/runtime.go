@@ -337,6 +337,3 @@ func GetConn(host string) (*sshx.Conn, error) { return defaultPool.Get(host) }
 
 // Invalidate 进程级池入口（_SSH_POOL.invalidate；host="" → closeAll）。
 func Invalidate(host string) { defaultPool.Invalidate(host) }
-
-// CloseAll 关闭全部缓存连接（server shutdown 用，close_all 等价）。
-func CloseAll() { Invalidate("") }

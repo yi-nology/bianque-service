@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -115,6 +114,3 @@ func restoredReport(report *protocol.Report, m *logredact.Masker) *protocol.Repo
 	}
 	return &out
 }
-
-// sanitize 已截断文本的合法 UTF-8 校验（供测试）。
-func sanitize(s string) bool { return utf8.ValidString(strings.TrimSpace(s)) }

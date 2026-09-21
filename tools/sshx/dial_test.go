@@ -26,13 +26,6 @@ func withKeyFile(t *testing.T, path string) {
 	t.Cleanup(func() { keyFileFn = orig })
 }
 
-func withPassphrase(t *testing.T, pass string) {
-	t.Helper()
-	orig := passphraseFn
-	passphraseFn = func() string { return pass }
-	t.Cleanup(func() { passphraseFn = orig })
-}
-
 func withKnownHosts(t *testing.T, path string) {
 	t.Helper()
 	orig := knownHostsFn

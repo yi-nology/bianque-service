@@ -39,6 +39,7 @@ export interface SessionView {
   goal_next_action?: string;
   memory_summary?: string; // 跨轮结论压缩摘要（批次三十六；空=尚未折叠过）
   memory_pendings?: number; // 保留近轮结论原文条数
+  conv_mode?: 'auto' | 'quick' | 'deep'; // 对话模式（批次三十九；空=auto 智能分诊）
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -205,6 +206,12 @@ export interface CompactSessionResult {
   compacted: boolean;
   summary: string;
   pending_count: number;
+}
+
+// 会话对话模式（批次三十九；auto=智能分诊 quick=快速咨询 deep=深度诊断）
+export interface SetSessionModeResult {
+  session_id: string;
+  mode: string;
 }
 
 // IDL L78-93（plan_report / llm_risk_assessment 为 JSON 串，见 utils/planReport.ts）

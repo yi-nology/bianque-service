@@ -148,6 +148,11 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   export BQ_LLM_MOCK_DELAY_MS="${BQ_LLM_MOCK_DELAY_MS:-250}"
   # 非默认端口时覆盖配置（conf 支持 BQ_SERVER_PORT）
   export BQ_SERVER_PORT="$PORT"
+  # 身份隔离（spec 2026-09-21）：主实例关（旧行为，既有断言零漂移）；ISO 段显式置 true 覆盖
+  export BQ_AUTH_ISOLATION="${BQ_AUTH_ISOLATION:-false}"
+  export BQ_ANON_QUOTA="${BQ_ANON_QUOTA:-0}"
+  export BQ_ANON_IP_QUOTA="${BQ_ANON_IP_QUOTA:-0}"
+  export BQ_ANON_FAST="${BQ_ANON_FAST:-0}"
   # 工具面二进制（config-local 经 ${BQ_TOOLS_BIN} 引用；异机/CI 用环境覆盖）
   export BQ_TOOLS_BIN="${BQ_TOOLS_BIN:-$(pwd)/tools/dist/bianque-tools}"
   # 链内 execute 节点总闸（spec §14；沙盘显式开闸跑审批→执行正路径；生产缺省仍关）
@@ -309,6 +314,15 @@ wait_health "$AUTH_BASE" 20 || fail "A24 鉴权服务健康"
 TOK=$(./"$E2E_BIN" -env auth -mint e2e-operator 2>/dev/null | tail -1)
 SIDA=$(curl -s -m 5 -H "Authorization: Bearer $TOK" -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/sessions" -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}' | jget "data.session_id")
 [ -n "$SIDA" ] && [ "$SIDA" != "null" ] && pass "A24 合法 token 创建会话" || fail "A24 合法 token 应放行"
+# 身份面（spec 2026-09-21-identity-isolation-accesslog）：实例首启播种 admin/admin
+A24_LOGIN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin","client_id":"a24-c1"}')
+echo "$A24_LOGIN" | jget "data.default_password" | grep -q "True" && pass "A24 缺省口令登录+改密标记" || fail "A24 缺省口令标记异常: $A24_LOGIN"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/auth/login" -d '{"username":"admin","password":"wrong"}')" = "401" ] && pass "A24 错误口令 401" || fail "A24 错误口令应 401"
+A24_ME=$(curl -s -m 5 -H "Authorization: Bearer $TOK" "$AUTH_BASE/api/v1/auth/me")
+echo "$A24_ME" | jget "data.identity" | grep -q "e2e-operator" && echo "$A24_ME" | jget "data.role" | grep -q "admin" && pass "A24 me 身份+角色（旧 token 降级 admin）" || fail "A24 me 异常: $A24_ME"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/api/v1/auth/me")" = "401" ] && pass "A24 匿名 me 401（强制登录面）" || fail "A24 匿名 me 应 401"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/auth/register" -d '{"username":"a24x","password":"pass123","invite_code":"","client_id":""}')" = "400" ] && pass "A24 注册无邀请码 400" || fail "A24 注册无码应 400"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/invites" -d '{}')" = "401" ] && pass "A24 管理面未登录 401" || fail "A24 管理面应 401"
 pkill -f "$E2E_BIN -env auth" 2>/dev/null
 
 # ── P 平台化插拔（spec 2026-09-10）：零编译插拔验收闭环 ──
@@ -1907,76 +1921,6 @@ rm -f knowledge/cases/e2e-kb-probe.md
 # 故障链整轮 ~0.8s，注入→GET 的 0.6s 观测窗口必然撞上轮尾消费——2026-09-21 批次
 # 三十六实测 5/5 必现「GET 队列为空但条目已 consumed」；机制无恙，纯观测窗口问题，
 # 延时拉长后窗口稳定落在轮内）。
-
-steps_of "$CH_PSID" | grep -q "specialists/io-analysis succeeded" && pass "CH-4d 磁盘分支执行" || fail "CH-4d 磁盘分支缺失"
-steps_of "$CH_PSID" | grep -q "specialists/network-analysis skipped" && pass "CH-4d 嵌套 else 整枝 skip 留痕" || fail "CH-4d 内层 else 应 skip"
-[ "$(events "$CH_PSID" "type='chain_condition'")" -eq 2 ] && pass "CH-4d 两层 condition 判定留痕" || fail "CH-4d condition 事件数异常"
-
-say "CH-5 automation entry=chain 到点触发（定时入口）"
-CH_AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
-  -d '{"title":"e2e 链定时","trigger_type":"cron","cron_expr":"@every 3600s","entry":"chain","input":"e2e 定时链输入","expert_slug":"workflow/custom/e2e-chain"}' | jget "data.automation.id")
-[ -n "$CH_AID" ] && pass "CH-5 automation entry=chain 创建" || fail "CH-5 automation 创建失败"
-CH_TSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d "{\"automation_id\":\"$CH_AID\"}" | jget "data.session_id")
-[ -n "$CH_TSID" ] && pass "CH-5 立即触发建会话" || fail "CH-5 触发失败"
-[ "$(wait_session "$CH_TSID" 90)" = "succeeded" ] && pass "CH-5 定时链会话 succeeded" || fail "CH-5 会话未收敛"
-[ "$(curl -s -m 5 "$BASE/api/v1/sessions/$CH_TSID" | jget "data.session.entry")" = "chain" ] \
-  && pass "CH-5 会话 entry=chain" || fail "CH-5 entry 不符"
-
-say "CH-6 告警 labels.chain 直指路由（告警入口）"
-CH_ARES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" \
-  -d '{"source":"alertmanager","fingerprint":"e2e-fp-ch6","severity":"warning","title":"磁盘告警","labels":{"host":"localhost","chain":"workflow/custom/e2e-chain"},"annotations":{"description":"链路由夹具"},"starts_at":"2026-09-18T12:00:00Z"}')
-CH_ALERT_SID=$(echo "$CH_ARES" | jget "data.session_id")
-[ -n "$CH_ALERT_SID" ] && pass "CH-6 告警建会话" || fail "CH-6 建会话失败: $CH_ARES"
-[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$CH_ALERT_SID'")" = "workflow/custom/e2e-chain" ] \
-  && pass "CH-6 告警粘性绑定链 slug" || fail "CH-6 链绑定失败"
-[ "$(wait_session "$CH_ALERT_SID" 90)" = "succeeded" ] && pass "CH-6 告警链会话 succeeded" || fail "CH-6 会话未收敛"
-
-say "CH-7 停用后触发被拦；绑定中删除被拒（409）；解绑后可删"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_ID\",\"enabled\":false}" > /dev/null
-CH_R2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_ID\",\"input\":\"e2e 停用后触发\"}")
-echo "$CH_R2" | grep -q '"code":409' && pass "CH-7 停用后运行 409" || fail "CH-7 应 409: $CH_R2"
-CH_D1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}")
-echo "$CH_D1" | grep -q '"code":409' && pass "CH-7 绑定中删除 409" || fail "CH-7 应 409: $CH_D1"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d "{\"automation_id\":\"$CH_AID\"}" > /dev/null
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}" | grep -q '"code":0' \
-  && pass "CH-7 解绑后删除成功" || fail "CH-7 解绑后删除失败"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID','$CH_XSID','$CH_PSID')"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":false}" > /dev/null
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_P_ID\"}" > /dev/null
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":false}" > /dev/null
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_X_ID\"}" > /dev/null
-
-say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
-mkdir -p knowledge/cases
-cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'
-# e2e 知识探针
-
-处理经验：quartz-flux-probe-9d31 是本条独特标记词，用于知识检索 API 验收命中断言。
-KBEOF
-K_SID=$(create_session "看看系统时间" "query")
-[ "$(wait_session "$K_SID" 60)" = "succeeded" ] && pass "K2 探针会话 succeeded（触发飞轮 Rescan）" || fail "K2 探针会话未收敛"
-# Rescan 异步建索引：固定 sleep 在大索引/慢盘时会假失败（实测 32c/32d 轮偶发）——
-# 轮询等探针词命中（上限 30s），命中即过。
-K2_HIT=0; K_RES=""
-for _ in $(seq 1 15); do
-  K_RES=$(curl -s -m 5 "$BASE/api/v1/knowledge/search?q=quartz-flux-probe-9d31&top_k=5")
-  echo "$K_RES" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-assert d['enabled'] is True and d['total_docs'] >= 1, 'knowledge 未启用/空索引'
-assert any('quartz-flux-probe-9d31' in h['doc'] or 'quartz-flux-probe-9d31' in h['snippet'] for h in d['hits']), '探针词未命中'
-print('K2-hit')" 2>/dev/null | grep -q "K2-hit" && { K2_HIT=1; break; }
-  sleep 2
-done
-[ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
-rm -f knowledge/cases/e2e-kb-probe.md
-
-# ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，
-# spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════
-# A70/A71 用独立实例 8940：BQ_LLM_MOCK_DELAY_MS=1000 拉长单轮编排（主实例 250ms 下
-# 故障链整轮 ~0.8s，注入→GET 的 0.6s 观测窗口必然撞上轮尾消费——2026-09-21 批次
-# 三十六实测 5/5 必现「GET 队列为空但条目已 consumed」；机制无恙，纯观测窗口问题，
-# 延时拉长后窗口稳定落在轮内）。
 say "A70 真队列：逐条记账 + 队列管理面 + 移除留痕（独立实例 8940，delay=1000 拉长轮内窗口）"
 start_bianque_at 8940 local "BQ_LLM_MOCK_DELAY_MS=1000"
 A70_SID=$(create_session "系统出现内存OOM告警，排查一下")
@@ -2128,6 +2072,92 @@ if [ "$A75_R" = "1" ]; then
 fi
 finish_bianque_at
 rm -f etc/config-e2e-compact2.yaml
+
+say "A76 身份隔离+匿名限额（独立实例 8942：isolation on + 匿名 2 问/天 + IP 5 问/天 + 显式播种 admin）"
+python3 -c '
+src = open("etc/config-local.yaml", encoding="utf-8").read()
+assert "\nauth:" not in src, "config-local 已含 auth 段，A76 前置假设漂移"
+src += "\n# A76 身份隔离段追加（spec 2026-09-21-identity-isolation-accesslog）\nauth:\n  isolation: true\n  admin_user: iso-admin\n  admin_password: iso-pass-123\n  anon_quota:\n    daily_questions: 2\n    ip_daily: 5\n"
+open("etc/config-e2e-iso.yaml", "w", encoding="utf-8").write(src)
+'
+export BQ_AUTH_ISOLATION=true
+export BQ_ANON_QUOTA=2
+export BQ_ANON_IP_QUOTA=5
+export BQ_ANON_FAST=1
+start_bianque_at 8942 e2e-iso ""
+A76_ANON_A='X-Client-ID: iso-a'
+A76_ANON_B='X-Client-ID: iso-b'
+
+# 隔离正反：匿名 A 建 → A 可见；B 列表不可见/详情 403/注入 403
+A76_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "$A76_ANON_A" "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"A76 隔离段测试输入","host":"localhost"}' | jget "data.session_id")
+[ -n "$A76_SID" ] && [ "$A76_SID" != "null" ] && pass "A76 匿名A 建会话" || fail "A76 匿名A 建会话失败"
+curl -s -m 5 -H "$A76_ANON_A" "$BASE/api/v1/sessions" | grep -q "$A76_SID" && pass "A76 匿名A 列表可见" || fail "A76 匿名A 列表不可见"
+curl -s -m 5 -H "$A76_ANON_B" "$BASE/api/v1/sessions" | grep -q "$A76_SID" && fail "A76 匿名B 列表不应可见" || pass "A76 匿名B 列表隔离"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID")" = "403" ] && pass "A76 匿名B 详情 403" || fail "A76 匿名B 详情应 403"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID/input" -d '{"text":"越权注入"}')" = "403" ] && pass "A76 匿名B 注入 403" || fail "A76 匿名B 注入应 403"
+
+# 匿名会话强制快档（决策 6）
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT thinking FROM bq_session WHERE session_id='$A76_SID'")" = "off" ] && pass "A76 匿名会话强制 thinking=off" || fail "A76 匿名快档钳制缺失"
+
+# admin 登录（显式播种 → 无改密标记）且全可见
+A76_LOGIN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"iso-admin","password":"iso-pass-123"}')
+A76_TOK=$(echo "$A76_LOGIN" | jget "data.token")
+[ -n "$A76_TOK" ] && [ "$A76_TOK" != "null" ] && pass "A76 播种 admin 登录" || fail "A76 admin 登录失败: $A76_LOGIN"
+echo "$A76_LOGIN" | jget "data.default_password" | grep -q "False" && pass "A76 显式播种无改密标记" || fail "A76 改密标记应缺省"
+curl -s -m 5 -H "Authorization: Bearer $A76_TOK" "$BASE/api/v1/sessions" | grep -q "$A76_SID" && pass "A76 admin 全可见" || fail "A76 admin 应见匿名会话"
+
+# 匿名限额：身份层 2 问/天（第 3 发 429）+ IP 层 5 问/天（第 6 发 429）
+A76_QUOTA_CREATE() { curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "X-Client-ID: $1" "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"A76 配额压测","host":"localhost"}'; }
+[ "$(A76_QUOTA_CREATE iso-q)" = "200" ] && [ "$(A76_QUOTA_CREATE iso-q)" = "200" ] && pass "A76 匿名前两问放行" || fail "A76 匿名前两问应放行"
+[ "$(A76_QUOTA_CREATE iso-q)" = "429" ] && pass "A76 身份层第 3 问 429" || fail "A76 身份层应 429"
+A76_ME_Q=$(curl -s -m 5 -H 'X-Client-ID: iso-fresh' "$BASE/api/v1/auth/me")
+echo "$A76_ME_Q" | jget "data.remaining" | grep -q "^2$" && pass "A76 匿名 me 剩余额度可视（2）" || fail "A76 剩余额度异常: $A76_ME_Q"
+[ "$(A76_QUOTA_CREATE iso-x)" = "200" ] && [ "$(A76_QUOTA_CREATE iso-y)" = "200" ] && pass "A76 IP 层第 4/5 问放行" || fail "A76 IP 层 4/5 应放行"
+[ "$(A76_QUOTA_CREATE iso-w)" = "429" ] && pass "A76 IP 层触顶 429" || fail "A76 IP 层应 429"
+
+# 邀请码 + 注册收编：admin 建码 → 匿名 iso-a 注册 e2e-alice → 原会话归属迁移
+A76_INV=$(curl -s -m 5 -X POST -H "Authorization: Bearer $A76_TOK" -H 'Content-Type: application/json' "$BASE/api/v1/invites" -d '{}' | jget "data.code")
+[ -n "$A76_INV" ] && [ "$A76_INV" != "null" ] && pass "A76 admin 生成邀请码" || fail "A76 邀请码生成失败"
+A76_REG=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "$A76_ANON_A" "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-alice\",\"password\":\"pass123\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-a\"}")
+A76_ALICE_TOK=$(echo "$A76_REG" | jget "data.token")
+echo "$A76_REG" | jget "data.role" | grep -q "user" && pass "A76 邀请码注册 role=user" || fail "A76 注册角色异常: $A76_REG"
+curl -s -m 5 -H "Authorization: Bearer $A76_ALICE_TOK" "$BASE/api/v1/sessions" | grep -q "$A76_SID" && pass "A76 注册收编匿名会话" || fail "A76 收编失败（alice 看不到原会话）"
+CODE_B2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-bob\",\"password\":\"pass123\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-b\"}")
+[ "$CODE_B2" = "400" ] && pass "A76 邀请码一次性" || fail "A76 同码二次注册应 400: got [$CODE_B2]"
+
+# 行为日志：匿名 403 / admin 可查且含会话域请求
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/access-logs")" = "403" ] && pass "A76 访问日志匿名 403" || fail "A76 访问日志应 403"
+sleep 1
+curl -s -m 5 -H "Authorization: Bearer $A76_TOK" "$BASE/api/v1/access-logs?limit=50" | grep -q '"path":"/api/v1/sessions"' && pass "A76 admin 查访问日志含会话域请求" || fail "A76 访问日志缺会话域记录"
+finish_bianque_at
+rm -f etc/config-e2e-iso.yaml
+
+# ── A77 对话模式（批次四十，对标 ZCode runtime_mode）：quick 直派问答 / deep 强制故障链 / 非法档 400 ──
+say "A77 对话模式：quick 单环节直派 / deep 强制故障链 / 非法档 400"
+A77_Q=$(create_session "帮我看看系统概况" "query")
+[ "$(wait_session "$A77_Q" 60)" = "succeeded" ] && pass "A77 quick 前置轮 succeeded" || fail "A77 前置轮未收敛"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_Q/mode" -d '{"mode":"quick"}' | grep -q '"mode":"quick"' \
+  && pass "A77 quick 档设置回读" || fail "A77 quick 设置失败"
+A77_BEFORE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_Q'")
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_Q/input" -d '{"text":"什么是 load average？解释一下"}' > /dev/null
+[ "$(wait_session "$A77_Q" 60)" = "succeeded" ] && pass "A77 quick 轮 succeeded" || fail "A77 quick 轮未收敛"
+A77_AFTER=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_Q'")
+[ "$((A77_AFTER - A77_BEFORE))" = "1" ] && pass "A77 quick 轮恰 1 个新环节" || fail "A77 quick 应单环节: $A77_BEFORE→$A77_AFTER"
+A77_ASK=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_Q' AND agent_slug='platform/ask-ops'")
+[ "${A77_ASK:-0}" -ge 1 ] && pass "A77 quick 直派问答专家" || fail "A77 未直派 ask-ops"
+
+A77_D=$(create_session "系统概况如何" "query")
+[ "$(wait_session "$A77_D" 60)" = "succeeded" ] && pass "A77 deep 前置轮 succeeded" || fail "A77 前置轮未收敛"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_D/mode" -d '{"mode":"deep"}' > /dev/null
+A77_D_BEFORE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_D' AND agent_slug='workflow/fault-diagnosis'")
+# 注入文本刻意用概念类措辞（无故障词）：auto 分诊会自答，deep 才强制故障链——对照性成立
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_D/input" -d '{"text":"给我一份当前状态的总结摘要"}' > /dev/null
+[ "$(wait_session "$A77_D" 90)" = "succeeded" ] && pass "A77 deep 轮 succeeded" || fail "A77 deep 轮未收敛"
+A77_D_AFTER=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_D' AND agent_slug='workflow/fault-diagnosis'")
+[ "$((A77_D_AFTER - A77_D_BEFORE))" -ge 1 ] && pass "A77 deep 强制故障链（概念输入也深诊）" || fail "A77 deep 未走故障链"
+curl -s -m 5 "$BASE/api/v1/sessions/$A77_D" | grep -q '"conv_mode":"deep"' && pass "A77 详情透出 conv_mode" || fail "A77 详情缺 conv_mode"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_D/mode" -d '{"mode":"turbo"}')" = "400" ] \
+  && pass "A77 非法模式 400" || fail "A77 非法模式应 400"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

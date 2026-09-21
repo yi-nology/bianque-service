@@ -277,9 +277,6 @@ var ErrSteered = errors.New("会话被用户新输入接管")
 // 进程停机仍不落终态留给恢复循环。等待审批同样计入：生产配置须 ≥ 审批 TTL。
 var ErrSessionDeadline = errors.New("会话超过会话级时限")
 
-// reasoningCap 已收编进截断链单源（limits.go CapReasoning，P3-3）。
-const reasoningCap = CapReasoning
-
 // HandleTask 会话主循环：意图 → 路由 → 环节编排 → 审批等待 → 汇总渲染。
 // 返回会话终态（succeeded|failed；"" = 未接手——会话已被他路认领或已取消）。
 // panic 就地转失败收敛（进程存活）：编排代码 panic 此前会杀死整个服务，
@@ -374,6 +371,14 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		flowInput = history + "\n\n【本轮用户输入】\n" + input
 	}
 
+	// 会话对话模式（批次四十）：quick/deep 轮向 LLM 面声明当前模式（对标 ZCode
+	// runtime_mode 通道；SystemReminder 单源防伪）。
+	if mode := sessionConvMode(sess); mode != ConvModeAuto {
+		if remind := conversationModeReminder(mode); remind != "" {
+			flowInput = remind + "\n\n" + flowInput
+		}
+	}
+
 	// 会话级用量归因：意图路由等环节外 LLM 调用也计入会话（无 StepID，事件不挂环节，
 	// agent 标 intent 供账本按环节分解时不落 unknown 桶）；环节内调用在 runner.Run 里覆写。
 	ctx = llm.WithAttribution(ctx, llm.Attribution{
@@ -382,7 +387,13 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 
 	// 路由决策与留痕（routeInput）：healthcheck 确定性入口 / 澄清与 term 衔接状态机 /
 	// 意图分类 → dec；随路写澄清挂起态、反问改写、粘性锚点回写、路由事件与标准化注入。
-	flowInput, dec := s.routeInput(ctx, db, sess, input, history, flowInput)
+	// quick/deep 模式轮跳过分诊（模式本身就是用户给的分诊答案，直接构造确定性 dec）。
+	var dec Decision
+	if modeDec := s.modeDecision(sess); modeDec.Target != "" {
+		dec = modeDec
+	} else {
+		flowInput, dec = s.routeInput(ctx, db, sess, input, history, flowInput)
+	}
 	final, err := s.dispatchFlow(ctx, db, sess, input, flowInput, dec)
 	if err != nil {
 		switch {

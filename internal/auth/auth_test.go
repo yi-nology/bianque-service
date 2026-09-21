@@ -200,3 +200,71 @@ func TestAPIPathsStillRequireAuth(t *testing.T) {
 		}
 	}
 }
+
+// T-disabled 宽容解析（身份隔离面依赖）：不强制登录时带合法 Bearer 仍注入 sub+role；
+// 坏 token 放行且不注入；无 role claim 降级 admin（旧 CLI mint 语义）。
+func TestDisabledTolerantParse(t *testing.T) {
+	a := newAuth(t) // 同一全局 JWT 态（testSecret）
+	tok, err := a.MintWithRole("alice", RoleUser)
+	if err != nil {
+		t.Fatalf("MintWithRole 失败: %v", err)
+	}
+	legacy, err := a.Mint("legacy-op")
+	if err != nil {
+		t.Fatalf("Mint 失败: %v", err)
+	}
+
+	disabled := New(Config{Enabled: false, JWTSecret: testSecret, TokenTTL: time.Hour})
+	h := disabled.Middleware()
+
+	// 合法 token → 注入身份+角色，且请求放行 200。
+	c := &app.RequestContext{}
+	c.Request.Header.Set("Authorization", "Bearer "+tok)
+	c.Request.URI().SetPath("/api/v1/sessions")
+	h(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("disabled 合法 token 应放行, got %d", c.Response.StatusCode())
+	}
+	if got, _ := c.Get(OperatorContextKey); got != "alice" {
+		t.Fatalf("应注入 sub=alice, got %v", got)
+	}
+	if got, _ := c.Get(RoleContextKey); got != RoleUser {
+		t.Fatalf("应注入 role=user, got %v", got)
+	}
+
+	// 旧 token（无 role claim）→ admin 降级。
+	c2 := &app.RequestContext{}
+	c2.Request.Header.Set("Authorization", "Bearer "+legacy)
+	c2.Request.URI().SetPath("/api/v1/sessions")
+	h(context.Background(), c2)
+	if got, _ := c2.Get(RoleContextKey); got != RoleAdmin {
+		t.Fatalf("无 role claim 应降级 admin, got %v", got)
+	}
+
+	// 坏 token → 放行（不 401）且不注入身份。
+	c3 := &app.RequestContext{}
+	c3.Request.Header.Set("Authorization", "Bearer not-a-jwt")
+	c3.Request.URI().SetPath("/api/v1/sessions")
+	h(context.Background(), c3)
+	if c3.Response.StatusCode() != 200 {
+		t.Fatalf("disabled 坏 token 应宽容放行, got %d", c3.Response.StatusCode())
+	}
+	if _, has := c3.Get(OperatorContextKey); has {
+		t.Fatal("坏 token 不应注入身份")
+	}
+}
+
+// T-roleOf 角色词表收敛：未知值按 anonymous 收敛（宁紧勿松）；空串=admin 降级。
+func TestRoleOf(t *testing.T) {
+	if got := roleOf(jwt.MapClaims{"role": "superuser"}, "op"); got != RoleAnonymous {
+		t.Fatalf("未知角色应收敛 anonymous, got %q", got)
+	}
+	if got := roleOf(jwt.MapClaims{}, "op"); got != RoleAdmin {
+		t.Fatalf("无 claim 应降级 admin, got %q", got)
+	}
+	for _, r := range []string{RoleAdmin, RoleUser, RoleAnonymous} {
+		if got := roleOf(jwt.MapClaims{"role": r}, "op"); got != r {
+			t.Fatalf("合法角色 %s 应原样通过, got %q", r, got)
+		}
+	}
+}

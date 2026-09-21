@@ -39,6 +39,7 @@ func toSessionView(s *model.Session) *session.SessionView {
 		Cluster:          s.Cluster,
 		Thinking:         s.Thinking,
 		AutoContinues:    int32(s.AutoContinues),
+		ConvMode:         s.ConvMode,
 	}
 }
 

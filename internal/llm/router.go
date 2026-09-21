@@ -65,12 +65,6 @@ type ModelRouter struct {
 	state atomic.Pointer[routerState]
 }
 
-// NewModelRouter 依据配置装配。mock 条件：BQ_LLM_MOCK=1，或 API Key/模型名未配置。
-// API Key 从 cfg.LLM.APIKeyEnv 指向的环境变量读取（设置页热配置走 BuildModelRouter）。
-func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error) {
-	return BuildModelRouter(ctx, cfg.LLM, os.Getenv(cfg.LLM.APIKeyEnv))
-}
-
 // BuildModelRouter 以显式的 LLM 配置 + API Key 装配（run.go 启动传「文件配置+DB 覆盖合并」
 // 与解析后的 key；设置页保存后重建亦走此入口）。mock 条件：BQ_LLM_MOCK=1，或 key/模型名空。
 func BuildModelRouter(ctx context.Context, llmConf conf.LLMConfig, apiKey string) (*ModelRouter, error) {

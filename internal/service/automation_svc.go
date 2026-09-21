@@ -62,7 +62,7 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 		sessions: sessions,
 		notifier: notifier,
 		sessionCreator: func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
-			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator)
+			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator, Viewer{})
 		},
 		validateExpert: func(slug string) error {
 			if sessions == nil {

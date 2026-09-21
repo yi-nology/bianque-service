@@ -12,15 +12,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 )
 
-func hasLayerTrace(d scheduler.Decision, layer string) bool {
-	for _, n := range d.Trace {
-		if n.Layer == layer {
-			return true
-		}
-	}
-	return false
-}
-
 // 粘性直派：无任何路由词的追问直接派绑定专家，零选路层（无 llm/keyword/fallback）。
 func TestClassifyPinnedDirectDispatch(t *testing.T) {
 	r := testRouter(t)

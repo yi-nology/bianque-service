@@ -23,6 +23,9 @@ import { AutomationsView } from './components/automation/AutomationsView';
 import { ChainsView } from './components/chains/ChainsView';
 import { KnowledgeView } from './components/knowledge/KnowledgeView';
 import { SettingsView } from './components/settings/SettingsView';
+import { AccessLogsView } from './components/admin/AccessLogsView';
+import { InvitesView } from './components/admin/InvitesView';
+import { LoginDialog } from './components/auth/LoginDialog';
 import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
 import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalsView } from './components/approvals/ApprovalsView';
@@ -35,6 +38,7 @@ import { ShareView } from './components/session/ShareView';
 import { useSessionEvents } from './hooks/useSessionEvents';
 import { useSessionPolling } from './hooks/useSessionPolling';
 import { useSessionStore } from './store/sessionStore';
+import { useAuthStore } from './store/authStore';
 import { useAssetNav } from './store/assetNavStore';
 import type { AssetView } from './store/assetNavStore';
 
@@ -54,6 +58,8 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   chains: <ChainsView />,
   knowledge: <KnowledgeView />,
   settings: <SettingsView />,
+  accesslogs: <AccessLogsView />,
+  invites: <InvitesView />,
 };
 
 export default function App() {
@@ -100,6 +106,12 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => setAuthOpen(true));
   }, []);
+
+  // 身份面 bootstrap（spec 2026-09-21）：恢复登录态/匿名身份与剩余额度可视。
+  const authBootstrap = useAuthStore((s) => s.bootstrap);
+  useEffect(() => {
+    void authBootstrap();
+  }, [authBootstrap]);
 
   // IM 卡片决策回链（#approval=<id>）与自动化终态推送回链（#session=<id>）：
   // 挂载时处理一次（整页打开深链），并监听 hashchange——SPA 已开标签里点 IM 卡只是
@@ -221,6 +233,8 @@ export default function App() {
                 <EventTimeline />
               </ErrorBoundary>
               <Composer
+                sessionID={session.session_id}
+                convMode={session.conv_mode ?? 'auto'}
                 terminal={['succeeded', 'failed', 'timed_out', 'cancelled'].includes(session.status)}
                 running={session.status === 'running'}
                 onSubmit={(t) => void submitInput(t)}
@@ -238,6 +252,7 @@ export default function App() {
         onClose={() => setAuthOpen(false)}
         onSaved={() => refreshSessions()}
       />
+      <LoginDialog />
       <CreateSessionModal
         open={createOpen}
         initialEntry={createEntry}

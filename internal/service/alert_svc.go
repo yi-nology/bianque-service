@@ -64,7 +64,7 @@ type AlertSvc struct {
 	mergeWindow    time.Duration
 	mergeMax       int
 	chainRoutes    []conf.AlertChainRoute // 告警→链路由规则表（spec §13.2；conf 装配期注入）
-	callbackClient *http.Client // 轻量回写回推客户端（C1）
+	callbackClient *http.Client           // 轻量回写回推客户端（C1）
 	log            AlertLogger
 }
 
@@ -172,9 +172,9 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// enrich 语义（A5 决策点 3）：告警会话绑定 platform/monitoring（粘性直派），先给
 	// 当前指标/告警数值佐证；用户追问（「帮我看看为什么」）经多轮注入自然转诊断链。
 	// 专家未注册（包未加载）时 Create 校验会拒绝——此时回退自动路由，不吞告警。
-	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", slug, "", model.CreatorAlerts+"webhook")
+	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", slug, "", model.CreatorAlerts+"webhook", Viewer{})
 	if err != nil {
-		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", "", model.CreatorAlerts+"webhook")
+		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", "", model.CreatorAlerts+"webhook", Viewer{})
 		if err != nil {
 			return nil, err
 		}
@@ -222,7 +222,7 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
 		return nil, nil
 	}
-	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), "", chainSlug, "", model.CreatorAlerts+"webhook")
+	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), "", chainSlug, "", model.CreatorAlerts+"webhook", Viewer{})
 	if err != nil {
 		return nil, nil
 	}
@@ -252,7 +252,7 @@ func (s *AlertSvc) tryMerge(ctx context.Context, in AlertInput, row *model.Alert
 		Order("id desc").First(&last).Error; err != nil || last.SessionID == "" {
 		return nil, err
 	}
-	if _, _, err := s.sessions.InjectInput(ctx, last.SessionID, composeAlertInput(in), false); err != nil {
+	if _, _, err := s.sessions.InjectInput(ctx, last.SessionID, composeAlertInput(in), false, Viewer{}); err != nil {
 		return nil, nil // 放行新建
 	}
 	res := &AlertWebhookResult{SessionID: last.SessionID, Merged: true}

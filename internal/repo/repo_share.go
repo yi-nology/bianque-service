@@ -11,7 +11,7 @@ import (
 )
 
 // UpsertActiveSessionShare 取或建会话的活跃分享：已有活跃（未撤销）分享原样返回
-//（链接稳定，重复点分享不给新 token）；无活跃则换新 token 建行。
+// （链接稳定，重复点分享不给新 token）；无活跃则换新 token 建行。
 func UpsertActiveSessionShare(ctx context.Context, db *gorm.DB, sessionID, token, createdBy string) (*model.SessionShare, error) {
 	var row model.SessionShare
 	err := db.WithContext(ctx).Where(&model.SessionShare{SessionID: sessionID}).First(&row).Error
@@ -55,21 +55,3 @@ func GetSessionShareByToken(ctx context.Context, db *gorm.DB, token string) (*mo
 	}
 	return &row, nil
 }
-
-// GetActiveSessionShare 会话的活跃分享（无=零值/false）。
-func GetActiveSessionShare(ctx context.Context, db *gorm.DB, sessionID string) (model.SessionShare, bool, error) {
-	var row model.SessionShare
-	err := db.WithContext(ctx).Where(&model.SessionShare{SessionID: sessionID}).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.SessionShare{}, false, nil
-	}
-	if err != nil {
-		return model.SessionShare{}, false, err
-	}
-	if row.RevokedAt != nil {
-		return model.SessionShare{}, false, nil
-	}
-	return row, true, nil
-}
-
-var _ = time.Now

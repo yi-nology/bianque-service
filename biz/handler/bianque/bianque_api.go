@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
+	accesslog "git.enjoye.top/enjoydream/bianque/biz/model/accesslog"
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
+	auth "git.enjoye.top/enjoydream/bianque/biz/model/auth"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
@@ -35,7 +37,7 @@ import (
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"github.com/cloudwego/hertz/pkg/app"
 
-	"git.enjoye.top/enjoydream/bianque/internal/auth"
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -51,7 +53,7 @@ import (
 // ListSessions .
 // @router /api/v1/sessions [GET]
 func ListSessions(ctx context.Context, c *app.RequestContext) {
-	list, err := deps.Sessions.ListSummaries(ctx, 20)
+	list, err := deps.Sessions.ListSummaries(ctx, 20, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -75,9 +77,10 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	// creator（提审分离链路起点）：取自 JWT sub；鉴权关闭期为空（分离不生效）。
-	creator := c.GetString(auth.OperatorContextKey)
-	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), creator)
+	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
+	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
+	viewer := viewerOf(c)
+	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), viewer.Identity, viewer)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -92,6 +95,10 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	sess, steps, err := deps.Sessions.Get(ctx, req.SessionID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -104,6 +111,8 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 		view.GoalIteration = int32(tgt.Iteration)
 		view.GoalNextAction = tgt.NextAction
 	}
+	// 对话模式随详情下发（批次四十）：Composer 模式切换器与会话头模式标签渲染。
+	view.ConvMode = sess.ConvMode
 	// 跨轮记忆面随详情下发（批次三十六）：摘要与保留近轮结论条数，前端头部「记忆」
 	// 标签渲染；无折叠行=零值（尚未折叠过）。
 	if row, merr := deps.Sessions.SessionMemory(ctx, req.SessionID); merr == nil && row != nil {
@@ -120,7 +129,10 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover())
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover(), viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -138,6 +150,10 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	sessionID := req.SessionID
 	var after uint64
 	if req.After != nil && *req.After > 0 {
@@ -285,6 +301,10 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	operator := operatorOf(c)
 	sess, accepted, err := deps.Sessions.Cancel(ctx, req.SessionID, operator)
 	if err != nil {
@@ -819,7 +839,7 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
-	}, c.GetString(auth.OperatorContextKey))
+	}, c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -842,7 +862,7 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
-	}, c.GetString(auth.OperatorContextKey))
+	}, c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -857,7 +877,7 @@ func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, c.GetString(auth.OperatorContextKey))
+	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -872,7 +892,7 @@ func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.Automations.Delete(ctx, req.AutomationID, c.GetString(auth.OperatorContextKey)); err != nil {
+	if err := deps.Automations.Delete(ctx, req.AutomationID, c.GetString(bianqueauth.OperatorContextKey)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -886,7 +906,7 @@ func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, c.GetString(auth.OperatorContextKey))
+	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -939,6 +959,10 @@ func DistillSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	draft, err := deps.Runbook.Distill(ctx, req.SessionID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1079,7 +1103,7 @@ func CreateChain(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	tpl, err := deps.Chains.Create(ctx, req.Slug, req.Name, req.Description, req.SpecYaml,
-		c.GetString(auth.OperatorContextKey))
+		c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1154,7 +1178,7 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	sess, err := deps.Chains.Run(ctx, req.ChainID, req.Input, req.Host,
-		c.GetString(auth.OperatorContextKey))
+		c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1411,6 +1435,10 @@ func ListSessionQueue(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	items, err := deps.Sessions.QueueList(ctx, req.SessionID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1435,6 +1463,10 @@ func DeleteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	ok, err := deps.Sessions.QueueDelete(ctx, req.SessionID, uint64(req.InputID))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1454,6 +1486,10 @@ func PromoteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	sess, degraded, err := deps.Sessions.QueuePromote(ctx, req.SessionID, uint64(req.InputID))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1469,6 +1505,10 @@ func SetSessionGoal(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	tgt, err := deps.Sessions.SetGoal(ctx, req.SessionID, req.Objective)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1484,6 +1524,10 @@ func CancelSessionGoal(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	ok, err := deps.Sessions.CancelGoal(ctx, req.SessionID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1499,6 +1543,10 @@ func SetSessionThinking(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	sess, err := deps.Sessions.SetThinking(ctx, req.SessionID, req.Mode)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1530,6 +1578,10 @@ func RenameSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	if _, err := deps.Sessions.Rename(ctx, req.SessionID, req.Title); err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1544,6 +1596,10 @@ func DeleteSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	if err := deps.Sessions.Delete(ctx, req.SessionID); err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1558,6 +1614,10 @@ func CreateSessionShare(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	row, err := deps.Sessions.Share(ctx, req.SessionID, operatorOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1576,6 +1636,10 @@ func RevokeSessionShare(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	if err := deps.Sessions.RevokeShare(ctx, req.SessionID); err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1606,6 +1670,10 @@ func CompactSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
 	compacted, summary, pendingCount, err := deps.Sessions.CompactSession(ctx, req.SessionID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1614,4 +1682,176 @@ func CompactSession(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &session.CompactSessionView{
 		Compacted: compacted, Summary: summary, PendingCount: int32(pendingCount),
 	})
+}
+
+// Login .
+// @router /api/v1/auth/login [POST]
+func Login(ctx context.Context, c *app.RequestContext) {
+	var req auth.LoginReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	res, err := deps.Users.Login(ctx, req.Username, req.Password, req.ClientID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &auth.LoginResultView{Token: res.Token, Username: res.Username, Role: res.Role, DefaultPassword: res.DefaultPassword})
+}
+
+// Register .
+// @router /api/v1/auth/register [POST]
+func Register(ctx context.Context, c *app.RequestContext) {
+	var req auth.RegisterReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	res, err := deps.Users.Register(ctx, req.Username, req.Password, req.InviteCode, req.ClientID, clientIP(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &auth.LoginResultView{Token: res.Token, Username: res.Username, Role: res.Role, DefaultPassword: res.DefaultPassword})
+}
+
+// Me .
+// @router /api/v1/auth/me [GET]
+func Me(ctx context.Context, c *app.RequestContext) {
+	info, err := deps.Users.Me(ctx, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &auth.MeView{Identity: info.Identity, Role: info.Role, Anonymous: info.Anonymous, Remaining: info.Remaining})
+}
+
+// ChangePassword .
+// @router /api/v1/auth/password [POST]
+func ChangePassword(ctx context.Context, c *app.RequestContext) {
+	var req auth.ChangePasswordReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.Users.ChangePassword(ctx, viewerOf(c).Identity, req.OldPassword, req.NewPassword); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// CreateInvite .
+// @router /api/v1/invites [POST]
+func CreateInvite(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	inv, err := deps.Users.CreateInvite(ctx, viewerOf(c).Identity)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toInviteView(inv))
+}
+
+// ListInvites .
+// @router /api/v1/invites [GET]
+func ListInvites(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.Users.ListInvites(ctx, 50)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &auth.InviteListView{Items: make([]*auth.InviteCodeView, 0, len(rows))}
+	for i := range rows {
+		resp.Items = append(resp.Items, toInviteView(&rows[i]))
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// RevokeInvite .
+// @router /api/v1/invites/revoke [POST]
+func RevokeInvite(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req auth.RevokeInviteReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.Users.RevokeInvite(ctx, req.Code); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// ListAccessLogs .
+// @router /api/v1/access-logs [GET]
+func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req accesslog.ListAccessLogsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rows, err := repo.ListAccessLogs(ctx, deps.DB, repo.AccessLogFilter{
+		Identity: req.Identity, IP: req.IP, PathPrefix: req.PathPrefix,
+		Limit: int(req.Limit), Offset: int(req.Offset),
+	})
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &accesslog.AccessLogListView{Items: make([]*accesslog.AccessLogItemView, 0, len(rows))}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, &accesslog.AccessLogItemView{
+			ID: int64(r.ID), Ts: r.Ts.Format(time.RFC3339), IP: r.IP, RemoteIP: r.RemoteIP,
+			Identity: r.Identity, Role: r.Role, Method: r.Method, Path: r.Path,
+			SessionID: r.SessionID, Status: int32(r.Status), LatencyMs: r.LatencyMs, UserAgent: r.UserAgent,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// requireAdmin admin 专属端点守卫：非 admin 落 403 并返回 false。
+func requireAdmin(ctx context.Context, c *app.RequestContext) bool {
+	if !viewerOf(c).Admin() {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
+		return false
+	}
+	return true
+}
+
+// toInviteView 邀请码行 → 视图（时间零值不外发）。
+func toInviteView(inv *model.InviteCode) *auth.InviteCodeView {
+	v := &auth.InviteCodeView{Code: inv.Code, CreatedBy: inv.CreatedBy, UsedBy: inv.UsedBy}
+	if !inv.CreatedAt.IsZero() {
+		v.CreatedAt = inv.CreatedAt.Format(time.RFC3339)
+	}
+	if inv.UsedAt != nil {
+		v.UsedAt = inv.UsedAt.Format(time.RFC3339)
+	}
+	if inv.RevokedAt != nil {
+		v.RevokedAt = inv.RevokedAt.Format(time.RFC3339)
+	}
+	return v
+}
+
+// SetSessionMode 设置会话对话模式（批次四十：auto|quick|deep；下一轮生效）。
+// @router /api/v1/sessions/:session_id/mode [POST]
+func SetSessionMode(ctx context.Context, c *app.RequestContext) {
+	var req session.SetSessionModeReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	sess, err := deps.Sessions.SetSessionMode(ctx, req.SessionID, req.Mode)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetSessionModeView{SessionID: sess.SessionID, Mode: sess.ConvMode})
 }

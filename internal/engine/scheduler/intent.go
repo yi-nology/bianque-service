@@ -12,9 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	clarifykit "git.enjoye.top/enjoydream/agentkit/clarify"
 	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
@@ -474,7 +474,7 @@ func (r *IntentRouter) classifyHard(lower string, en func(string) bool, trace *[
 // classifyDisambigMerged 消歧匹配层（二阶，优先级最高）+ 同句方案意图合并。ok=true 时
 // dec.Trace 已装配。
 // longestDomainKeyword 输入显式命中的最长 route_keyword 复合短语所属条目
-//（rune≥4，防单/双字泛词；lower 已归一）。多域同现时最长者胜（k8s集群诊断 > 检查健康）。
+// （rune≥4，防单/双字泛词；lower 已归一）。多域同现时最长者胜（k8s集群诊断 > 检查健康）。
 // 返回 ok=true 表示存在显式域词命中——消歧让位、仲裁不翻案（显式点名优先）。
 func longestDomainKeyword(entries []*agents.RouteEntry, lower string, en func(string) bool) (string, string, bool) {
 	bestKw, bestSlug := "", ""

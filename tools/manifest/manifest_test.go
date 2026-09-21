@@ -99,12 +99,6 @@ func TestMarshalUnknownServer(t *testing.T) {
 	}
 }
 
-func TestKnownFollowsCatalog(t *testing.T) {
-	if !manifest.Known("ask-ops") || manifest.Known("nope") {
-		t.Fatal("Known 应与 catalog 一致")
-	}
-}
-
 func TestEmitWritesYAMLToWriter(t *testing.T) {
 	var buf bytes.Buffer
 	if err := manifest.Emit("ask-ops"); err != nil {

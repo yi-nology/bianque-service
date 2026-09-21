@@ -495,3 +495,58 @@ func _compactsessionMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _listaccesslogsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _invitesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listinvitesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _revokeinviteMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createinviteMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _authMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _loginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _meMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _changepasswordMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _registerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setsessionmodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -1,0 +1,89 @@
+// 登录/注册对话框（spec 2026-09-21-identity-isolation-accesslog）：登录态获取与
+// 受控注册（邀请码闸门）双 tab。成功即写 token 并收编匿名期会话（后端按 client_id）。
+import { Button, Form, Input, Modal, Tabs, App as AntApp } from 'antd';
+import { useState } from 'react';
+import { errMsg } from '../../api/client';
+import { useAuthStore } from '../../store/authStore';
+
+export function LoginDialog() {
+  const { message } = AntApp.useApp();
+  const { loginOpen, setLoginOpen, login, register } = useAuthStore();
+  const [busy, setBusy] = useState(false);
+
+  const onLogin = async (values: { username: string; password: string }) => {
+    setBusy(true);
+    try {
+      await login(values.username, values.password);
+      message.success('已登录');
+    } catch (e) {
+      message.error(errMsg(e, '登录失败'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onRegister = async (values: { username: string; password: string; invite: string }) => {
+    setBusy(true);
+    try {
+      await register(values.username, values.password, values.invite);
+      message.success('注册成功，已登录');
+    } catch (e) {
+      message.error(errMsg(e, '注册失败'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="登录扁鹊" open={loginOpen} onCancel={() => setLoginOpen(false)} footer={null} width={400} destroyOnClose>
+      <Tabs
+        items={[
+          {
+            key: 'login',
+            label: '登录',
+            children: (
+              <Form layout="vertical" onFinish={onLogin} disabled={busy}>
+                <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }]}>
+                  <Input placeholder="用户名" autoComplete="username" />
+                </Form.Item>
+                <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
+                  <Input.Password placeholder="密码" autoComplete="current-password" />
+                </Form.Item>
+                <Form.Item style={{ marginBottom: 4 }}>
+                  <Button type="primary" htmlType="submit" block loading={busy}>
+                    登录
+                  </Button>
+                </Form.Item>
+                <a onClick={() => setLoginOpen(false)} style={{ fontSize: 12, color: 'var(--text-tertiary, #999)' }}>
+                  匿名继续使用（有每日提问限额）
+                </a>
+              </Form>
+            ),
+          },
+          {
+            key: 'register',
+            label: '注册',
+            children: (
+              <Form layout="vertical" onFinish={onRegister} disabled={busy}>
+                <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }, { min: 3, max: 32, message: '3-32 个字符' }]}>
+                  <Input placeholder="用户名（3-32 字符）" autoComplete="username" />
+                </Form.Item>
+                <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }, { min: 6, message: '至少 6 位' }]}>
+                  <Input.Password placeholder="密码（至少 6 位）" autoComplete="new-password" />
+                </Form.Item>
+                <Form.Item name="invite" rules={[{ required: true, message: '请输入邀请码' }]}>
+                  <Input placeholder="邀请码（向管理员索取）" />
+                </Form.Item>
+                <Form.Item style={{ marginBottom: 0 }}>
+                  <Button type="primary" htmlType="submit" block loading={busy}>
+                    注册并登录
+                  </Button>
+                </Form.Item>
+              </Form>
+            ),
+          },
+        ]}
+      />
+    </Modal>
+  );
+}

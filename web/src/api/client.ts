@@ -51,12 +51,29 @@ export function setOperator(v: string): void {
   else localStorage.removeItem('bianque_operator');
 }
 
+// clientId 匿名身份锚点（spec 2026-09-21-identity-isolation-accesslog）：首次访问
+// 生成 UUID 持久化，之后每请求经 X-Client-ID 头上送——匿名会话归属与每日配额都锚在它。
+// crypto.randomUUID 缺省兜底（麒麟等老内核）：时间戳+随机段拼接。
+export function clientId(): string {
+  let id = localStorage.getItem('bianque_client_id') ?? '';
+  if (!id) {
+    id =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem('bianque_client_id', id);
+  }
+  return id;
+}
+
+
 function authHeaders(): Record<string, string> {
   const h: Record<string, string> = {};
   const t = token();
   if (t) h['Authorization'] = `Bearer ${t}`;
   const op = localStorage.getItem('bianque_operator');
   if (op) h['X-Operator'] = op;
+  h['X-Client-ID'] = clientId(); // 匿名身份锚点（后端隔离/配额键；登录态仅作冗余标识）
   return h;
 }
 

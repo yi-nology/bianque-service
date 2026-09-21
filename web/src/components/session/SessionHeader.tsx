@@ -3,6 +3,7 @@
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
 import { App as AntApp, Badge, Button, Tag, Tooltip, Typography } from 'antd';
 import { DesktopOutlined, DeploymentUnitOutlined } from '@ant-design/icons';
+import { ShareButton } from './ShareButton';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
@@ -135,6 +136,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
           )}
           <div style={{ flex: 1 }} />
           <SessionControls session={session} />
+          <ShareButton session={session} />
           {!connected && (
             <Tooltip title="实时推送未连接，正在自动重试；期间新事件由轮询补齐，不影响使用">
               <Badge status="error" text="连接断开" style={{ fontSize: 12 }} />

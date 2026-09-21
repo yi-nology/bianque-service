@@ -60,8 +60,10 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.Alert{},
 		&model.ChainTemplate{},
 		&model.Setting{},
+		&model.SessionShare{},
 		&model.SessionInput{},
 		&model.SessionTarget{},
+		&model.SessionCompact{},
 	)
 }
 

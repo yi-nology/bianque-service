@@ -85,6 +85,9 @@ func Register(r *server.Hertz) {
 			_input_id := _queue.Group("/:input_id", _input_idMw()...)
 			_input_id.POST("/promote", append(_promotesessionqueueitemMw(), bianque.PromoteSessionQueueItem)...)
 			_session_id.POST("/rename", append(_renamesessionMw(), bianque.RenameSession)...)
+			_session_id.POST("/share", append(_createsessionshareMw(), bianque.CreateSessionShare)...)
+			_share := _session_id.Group("/share", _shareMw()...)
+			_share.POST("/revoke", append(_revokesessionshareMw(), bianque.RevokeSessionShare)...)
 			_session_id.POST("/thinking", append(_setsessionthinkingMw(), bianque.SetSessionThinking)...)
 			_v1.POST("/sessions", append(_createsessionMw(), bianque.CreateSession)...)
 			_v1.GET("/skills", append(_listskillsMw(), bianque.ListSkills)...)
@@ -125,6 +128,10 @@ func Register(r *server.Hertz) {
 				_llm := _settings.Group("/llm", _llmMw()...)
 				_llm.POST("/test", append(_testllmsettingsMw(), bianque.TestLLMSettings)...)
 				_llm.POST("/update", append(_updatellmsettingsMw(), bianque.UpdateLLMSettings)...)
+			}
+			{
+				_shares := _v1.Group("/shares", _sharesMw()...)
+				_shares.GET("/:token", append(_resolvesessionshareMw(), bianque.ResolveSessionShare)...)
 			}
 		}
 	}

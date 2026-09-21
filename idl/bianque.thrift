@@ -51,6 +51,16 @@ service BianqueAPI {
     // 终态会话硬删（级联清事件/环节/审批；非终态 409）
     common.EmptyResp DeleteSession(1: session.SessionIDReq req) (api.post="/api/v1/sessions/:session_id/delete")
 
+    // ── 会话只读分享（token 制，可撤销）──
+    // 取或建活跃分享（重复调用复用同 token，链接稳定）
+    session.ShareView CreateSessionShare(1: session.SessionIDReq req) (api.post="/api/v1/sessions/:session_id/share")
+
+    // 撤销分享（幂等；撤销后链接 404）
+    common.EmptyResp RevokeSessionShare(1: session.SessionIDReq req) (api.post="/api/v1/sessions/:session_id/share/revoke")
+
+    // 解析分享 → 会话（只读查看用；撤销/不存在 404）
+    session.ShareResolveView ResolveSessionShare(1: session.ShareResolveReq req) (api.get="/api/v1/shares/:token")
+
     // 排队输入列表（admitted，准入序；P2-3 真队列管理面）
     session.SessionQueueView ListSessionQueue(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/queue")
 

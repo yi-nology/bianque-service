@@ -548,3 +548,35 @@ func (s *SessionSvc) SetCluster(ctx context.Context, sessionID, cluster string) 
 	}
 	return repo.UpdateSessionCluster(ctx, s.db, sessionID, cluster)
 }
+
+// ── 只读分享（token 制，可撤销）：链接 = /console#/share/<token>；查看走普通会话
+// 详情/事件接口（查看者与控制台同权），撤销即失效。同一会话至多一条活跃分享，
+// 重复分享复用同 token（链接稳定），撤销后再次分享换新 token。
+func (s *SessionSvc) Share(ctx context.Context, sessionID, operator string) (*model.SessionShare, error) {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	row, err := repo.UpsertActiveSessionShare(ctx, s.db, sess.SessionID, randChars(24), operator)
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// RevokeShare 撤销会话分享（幂等；撤销后旧链接 404）。
+func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
+	return repo.RevokeSessionShare(ctx, s.db, sessionID)
+}
+
+// ResolveShare 解析活跃分享 → 会话 ID（撤销/不存在返回 not found 语义错误）。
+func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, error) {
+	row, err := repo.GetSessionShareByToken(ctx, s.db, token)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ekiterrors.NewNotFoundError("分享不存在或已撤销")
+		}
+		return "", err
+	}
+	return row.SessionID, nil
+}

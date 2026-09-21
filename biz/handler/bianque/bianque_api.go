@@ -1544,3 +1544,50 @@ func DeleteSession(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
 }
+
+// CreateSessionShare .
+// @router /api/v1/sessions/:session_id/share [POST]
+func CreateSessionShare(ctx context.Context, c *app.RequestContext) {
+	var req session.SessionIDReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, err := deps.Sessions.Share(ctx, req.SessionID, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.ShareView{
+		Token: row.Token, SessionID: row.SessionID,
+		CreatedAt: row.CreatedAt.Format(time.RFC3339),
+	})
+}
+
+// RevokeSessionShare .
+// @router /api/v1/sessions/:session_id/share/revoke [POST]
+func RevokeSessionShare(ctx context.Context, c *app.RequestContext) {
+	var req session.SessionIDReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Sessions.RevokeShare(ctx, req.SessionID); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// ResolveSessionShare .
+// @router /api/v1/shares/:token [GET]
+func ResolveSessionShare(ctx context.Context, c *app.RequestContext) {
+	var req session.ShareResolveReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	sid, err := deps.Sessions.ResolveShare(ctx, req.Token)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.ShareResolveView{Token: req.Token, SessionID: sid})
+}

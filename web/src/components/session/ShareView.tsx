@@ -1,0 +1,57 @@
+// 只读分享页（#/share/<token>）：解析 token → 只读打开对应会话（时间线/报告/工具审计）。
+// 无输入台、无操作面——链接持有者只能看。详情拉取/SSE 回放/时间线渲染与控制台同源复用，
+// 仅去掉输入与操作能力；查看会覆盖查看者当前选中的会话（内网协作语义，可接受）。
+import { Alert, Spin, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { resolveSessionShare } from '../../api/sessions';
+import { errMsg } from '../../api/client';
+import { useSessionStore } from '../../store/sessionStore';
+import { useSessionEvents } from '../../hooks/useSessionEvents';
+import { SessionHeader } from './SessionHeader';
+import { EventTimeline } from '../timeline/EventTimeline';
+
+export function ShareView({ token }: { token: string }) {
+  const session = useSessionStore((s) => s.session);
+  const selectSession = useSessionStore((s) => s.selectSession);
+  const [sid, setSid] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState('');
+  useSessionEvents(sid);
+
+  useEffect(() => {
+    let alive = true;
+    resolveSessionShare(token)
+      .then((r) => {
+        if (!alive) return;
+        setSid(r.session_id);
+        void selectSession(r.session_id);
+      })
+      .catch((e) => alive && setResolveError(errMsg(e, '分享不存在或已撤销')));
+    return () => {
+      alive = false;
+    };
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <Alert
+        type="info"
+        showIcon
+        message="只读分享"
+        description="可查看该会话的时间线与报告；无法输入或操作。链接由会话创建者撤销后即失效。"
+        style={{ flex: 'none', borderRadius: 0 }}
+      />
+      {resolveError ? (
+        <Typography.Text type="danger" style={{ padding: 16 }}>{resolveError}</Typography.Text>
+      ) : session ? (
+        <>
+          <SessionHeader session={session} />
+          <EventTimeline />
+        </>
+      ) : (
+        <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
+          <Spin size="large" />
+        </div>
+      )}
+    </div>
+  );
+}

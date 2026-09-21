@@ -30,6 +30,7 @@ import { useCreateSessionStore } from './store/createSessionStore';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
+import { ShareView } from './components/session/ShareView';
 import { useSessionEvents } from './hooks/useSessionEvents';
 import { useSessionPolling } from './hooks/useSessionPolling';
 import { useSessionStore } from './store/sessionStore';
@@ -77,6 +78,19 @@ export default function App() {
   const suggestOpen = useAutomationDraftStore((s) => s.open);
   const suggestDraft = useAutomationDraftStore((s) => s.draft);
   const closeSuggest = useAutomationDraftStore((s) => s.close);
+  // 只读分享路由（#/share/<token>）：优先于常规壳渲染
+  const [shareToken, setShareToken] = useState<string | null>(() => {
+    const m = window.location.hash.match(/^#\/share\/([A-Za-z0-9]+)$/);
+    return m ? m[1] : null;
+  });
+  useEffect(() => {
+    const read = () => {
+      const m = window.location.hash.match(/^#\/share\/([A-Za-z0-9]+)$/);
+      setShareToken(m ? m[1] : null);
+    };
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, []);
 
   useSessionEvents(selectedId);
   const { refresh } = useSessionPolling();
@@ -150,6 +164,10 @@ export default function App() {
       message.error(errMsg(e, '停止失败'));
     }
   };
+
+  if (shareToken) {
+    return <ShareView token={shareToken} />;
+  }
 
   return (
     <Layout style={{ height: '100vh' }}>

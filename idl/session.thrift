@@ -190,5 +190,20 @@ struct RenameSessionReq {
 }
 
 struct SessionIDReq {
-    1: required string session_id (api.json="session_id")
+    1: required string session_id (api.path="session_id")
+}
+
+struct ShareResolveReq {
+    1: required string token (api.path="token") // 分享 token（路径参数）
+}
+
+struct ShareView {
+    1: string token      (api.json="token")      // 分享 token（链接 = /console#/share/<token>）
+    2: string session_id (api.json="session_id")
+    3: string created_at (api.json="created_at") // RFC3339
+}
+
+struct ShareResolveView {
+    1: string token      (api.json="token")
+    2: string session_id (api.json="session_id")
 }

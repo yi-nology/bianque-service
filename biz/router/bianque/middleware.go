@@ -465,3 +465,28 @@ func _renamesessionMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _shareMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createsessionshareMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _revokesessionshareMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _sharesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _resolvesessionshareMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

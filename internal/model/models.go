@@ -323,3 +323,35 @@ type SessionTarget struct {
 }
 
 func (SessionTarget) TableName() string { return "bq_session_target" }
+
+// SessionShare 会话只读分享（token 制，可撤销）：链接持有者在控制台只读打开该会话。
+// 同一会话至多一条活跃分享（session_id 唯一）；撤销后可再次分享（换新 token）。
+type SessionShare struct {
+	Token     string     `gorm:"primaryKey;size:32" json:"token"`
+	SessionID string     `gorm:"size:64;uniqueIndex:uq_share_session" json:"session_id"`
+	CreatedBy string     `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+func (SessionShare) TableName() string { return "bq_session_share" }
+
+// SessionCompact 跨轮结论滚动压缩（批次三十六，对标 ZCode compaction 的扁鹊简版）：
+// FinalReport 是单列——新一轮成功收尾覆写时上一轮结论即丢失。本表折叠「即将被覆写的
+// 旧结论」：Summary 为历史结论的 LLM 压缩摘要（压力触发才生成），Pendings 保留近几轮
+// 结论原文（preserved tail）。表 bq_session_compact，一会话一行。
+type SessionCompact struct {
+	ID uint64 `json:"id"`
+	// SessionID 唯一索引：dialogueHistory 装配与折叠覆写都是按会话单行读写。
+	SessionID string `gorm:"size:64;uniqueIndex:uq_session_compact_session" json:"session_id"`
+	// Summary 历史结论压缩摘要（空=尚未折叠过）。
+	Summary string `gorm:"type:text" json:"summary,omitempty"`
+	// Pendings 近几轮结论原文（JSON 字符串数组，旧→新；每条写入时已截断）。
+	Pendings  string `gorm:"type:text" json:"pendings,omitempty"`
+	// FailCount 压缩摘要连续失败计数（≥CompactFailLimit 停用本会话折叠，防反复烧 LLM）。
+	FailCount int    `json:"fail_count,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (SessionCompact) TableName() string { return "bq_session_compact" }

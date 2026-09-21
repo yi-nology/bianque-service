@@ -97,3 +97,25 @@ export function renameSession(sessionId: string, title: string): Promise<void> {
 export function deleteSession(sessionId: string): Promise<void> {
   return post(`${BASE}/sessions/${sessionId}/delete`, { session_id: sessionId });
 }
+
+// ── 只读分享（token 制，可撤销）──
+export interface SessionShare {
+  token: string;
+  session_id: string;
+  created_at?: string;
+}
+
+// 取或建活跃分享（重复调用复用同 token，链接稳定）。
+export function createSessionShare(sessionId: string): Promise<SessionShare> {
+  return post(`${BASE}/sessions/${sessionId}/share`, { session_id: sessionId });
+}
+
+// 撤销分享（幂等；撤销后链接 404）。
+export function revokeSessionShare(sessionId: string): Promise<void> {
+  return post(`${BASE}/sessions/${sessionId}/share/revoke`, { session_id: sessionId });
+}
+
+// 解析分享 → 会话 ID（撤销/不存在 404）。
+export function resolveSessionShare(token: string): Promise<{ token: string; session_id: string }> {
+  return get(`${BASE}/shares/${encodeURIComponent(token)}`);
+}

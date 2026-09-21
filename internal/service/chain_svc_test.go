@@ -123,7 +123,7 @@ func TestChainSvcRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gotEntry, gotPinned, gotCreator, gotInput string
-	svc.sessionCreator = func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
+	svc.sessionCreator = func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
 		gotEntry, gotInput, gotPinned, gotCreator = entry, input, expertSlug, creator
 		return &model.Session{SessionID: "s1"}, nil
 	}

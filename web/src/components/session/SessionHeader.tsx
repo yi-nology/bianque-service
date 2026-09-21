@@ -2,7 +2,7 @@
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
 import { App as AntApp, Badge, Button, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined } from '@ant-design/icons';
+import { DesktopOutlined, DeploymentUnitOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
@@ -104,12 +104,20 @@ export function SessionHeader({ session }: { session: SessionView }) {
             </Tooltip>
           )}
           <b className="session-topbar-title">{session.title || session.case_id}</b>
-          {session.host && (
-            <Tooltip title="目标主机：采集与执行命令的作用机器（localhost = bianque 服务本机）">
-              <Tag icon={<DesktopOutlined />} color="gold" style={{ cursor: 'default' }} className="mono">
-                {session.host}
+          {session.cluster ? (
+            <Tooltip title="K8s 诊断目标集群（kubeconfig 凭证名）：经 k8sgpt 面做集群只读诊断">
+              <Tag icon={<DeploymentUnitOutlined />} color="geekblue" style={{ cursor: 'default' }} className="mono">
+                K8s·{session.cluster}
               </Tag>
             </Tooltip>
+          ) : (
+            session.host && (
+              <Tooltip title="目标主机：采集与执行命令的作用机器（localhost = bianque 服务本机）">
+                <Tag icon={<DesktopOutlined />} color="gold" style={{ cursor: 'default' }} className="mono">
+                  {session.host}
+                </Tag>
+              </Tooltip>
+            )
           )}
           {session.pinned_expert && (
               <Tooltip title="会话绑定该专家：你的追问直接交给它处理（不再每轮重新分诊）；话题超出其领域时自动改派更合适的专家">

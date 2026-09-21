@@ -120,7 +120,7 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
 // 首轮跳过选路直派；校验失败 400）。policyMode 执行策略模式（spec 2026-09-14）：
 // confirm|auto|plan|full，空=conf 缺省档；创建后不可变更（一期不做运行中切换）。
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
 	if err := validateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
@@ -145,9 +145,10 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug,
 	if !policy.ValidMode(policyMode) {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", policyMode))
 	}
-	if host == "" {
-		host = "localhost" // 目标机规则：未指定默认本机（§5.4）
+	if host == "" && cluster == "" {
+		host = "localhost" // 目标机规则：未指定默认本机（§5.4）；K8s 集群目标保留空 host（二态互斥）
 	}
+	cluster = strings.TrimSpace(cluster)
 	if entry == "" {
 		entry = "incident"
 	}
@@ -163,6 +164,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug,
 		Title:        textutil.TruncEllipsis(input, 80),
 		PendingInput: input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
 		PinnedExpert: expertSlug,
+		Cluster:      cluster,
 		PolicyMode:   policyMode,
 		Creator:      creator, // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
 	}
@@ -535,4 +537,14 @@ func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
 		return ekiterrors.NewConflictError("仅终态会话可删除（succeeded/failed/cancelled/timed_out）；运行中请先停止")
 	}
 	return repo.DeleteSessionCascade(ctx, s.db, sessionID)
+}
+
+// SetCluster 设置 K8s 诊断目标集群（=kubeconfig 凭证名；≤64 字，创建后补记）。
+// 集群诊断与 SSH Host 语义互斥：置集群即清空主机语义的展示依赖（Host 列不回写）。
+func (s *SessionSvc) SetCluster(ctx context.Context, sessionID, cluster string) error {
+	cluster = strings.TrimSpace(cluster)
+	if cluster == "" || len([]rune(cluster)) > 64 {
+		return ekiterrors.NewBadRequestError("集群名非法（1-64 字）")
+	}
+	return repo.UpdateSessionCluster(ctx, s.db, sessionID, cluster)
 }

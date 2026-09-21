@@ -30,7 +30,7 @@ func TestAutomationHealthcheckEntryAccepted(t *testing.T) {
 		t.Fatalf("规则字段应如实落库: entry=%s policy=%s", a.Entry, a.PolicyMode)
 	}
 	// 到点触发参数缝：entry/input/host/policy 原样传入会话创建（继承规则配置）。
-	f.svc.sessionCreator = func(_ context.Context, entry, input, host, _, policyMode, _ string) (*model.Session, error) {
+	f.svc.sessionCreator = func(_ context.Context, entry, input, host, _, _, policyMode, _ string) (*model.Session, error) {
 		if entry != "healthcheck" {
 			t.Errorf("到点会话 entry 应为 healthcheck, got %q", entry)
 		}

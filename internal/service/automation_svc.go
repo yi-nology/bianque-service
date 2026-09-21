@@ -33,7 +33,7 @@ type AutomationSvc struct {
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；测试注入假实现断言触发参数）。
 	// creator 参数：自动化触发会话的身份标识（"automation:<id>"，提审分离链路起点）。
-	sessionCreator func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error)
+	sessionCreator func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error)
 	// validateExpert 绑定执行专家校验缝（生产=SessionSvc.ValidateExpertSlug；测试注入假校验）。
 	validateExpert func(string) error
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。
@@ -61,8 +61,8 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 		bus:      bus,
 		sessions: sessions,
 		notifier: notifier,
-		sessionCreator: func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
-			return sessions.Create(ctx, entry, input, host, expertSlug, policyMode, creator)
+		sessionCreator: func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
+			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator)
 		},
 		validateExpert: func(slug string) error {
 			if sessions == nil {

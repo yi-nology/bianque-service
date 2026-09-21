@@ -193,6 +193,7 @@ type SessionSummary struct {
 	Status           string  `json:"status"`
 	Title            string  `json:"title"`
 	Host             string  `json:"host"`
+	Cluster          string  `json:"cluster"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	LLMCalls         int64   `json:"llm_calls"`
@@ -206,7 +207,7 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int) ([]Sessio
 	var out []SessionSummary
 	err := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at").
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster").
 		Order("id DESC").Limit(limit).
 		Find(&out).Error
 	return out, err
@@ -257,4 +258,11 @@ func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) er
 		}
 		return tx.Where("session_id = ?", sessionID).Delete(&model.Session{}).Error
 	})
+}
+
+// UpdateSessionCluster 回填 K8s 诊断目标（创建后补记；≤64 字由调用方裁剪）。
+func UpdateSessionCluster(ctx context.Context, db *gorm.DB, sessionID, cluster string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("cluster", cluster).Error
 }

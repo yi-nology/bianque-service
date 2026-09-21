@@ -5,6 +5,7 @@
 import { App as AntApp, AutoComplete, Form, Input, Modal, Segmented, Select, Typography } from 'antd';
 import {
   ApiOutlined,
+  DeploymentUnitOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
   DesktopOutlined,
@@ -17,6 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, errMsg } from '../../api/client';
 import { createSession } from '../../api/sessions';
+import { listCredentials } from '../../api/credentials';
 import { probeHost, type HostProbeView } from '../../api/hosts';
 import { useSessionStore } from '../../store/sessionStore';
 import { POLICY_MODE_OPTIONS, policyModePlain } from '../../utils/vocab';
@@ -99,6 +101,9 @@ export function CreateSessionModal(props: {
   const [advOpen, setAdvOpen] = useState(false);
   const entryValue = Form.useWatch('entry', form);
   const policyValue = Form.useWatch('policy_mode', form);
+  // 诊断目标二态：host=SSH 主机（现状语义）；k8s=K8s 集群（kubeconfig 凭证，经 k8sgpt 面诊断）。
+  const [target, setTarget] = useState<'host' | 'k8s'>('host');
+  const [clusterOptions, setClusterOptions] = useState<{ value: string }[]>([]);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
   // 探测序号：竞态防护——慢的旧探测返回不得覆盖新输入的探测结果。
   const probeSeq = useRef(0);
@@ -151,6 +156,16 @@ export function CreateSessionModal(props: {
     if (open) {
       // 快捷入口每次打开都重设（initialValues 只在首挂载生效，antd Modal 复用实例）
       if (initialEntry) form.setFieldValue('entry', initialEntry);
+      // K8s 集群目标候选 = 启用的 kubeconfig 凭证（配置页维护）
+      listCredentials()
+        .then((r) =>
+          setClusterOptions(
+            (r.credentials ?? [])
+              .filter((c) => c.type === 'kubeconfig' && c.enabled)
+              .map((c) => ({ value: c.name })),
+          ),
+        )
+        .catch(() => setClusterOptions([]));
       return;
     }
     // 弹窗关闭：清输入态与未决探测。
@@ -164,7 +179,8 @@ export function CreateSessionModal(props: {
       .validateFields()
       .then((v) => {
         setBusy(true);
-        return createSession(v.input, v.host ?? '', v.entry, pinnedExpert, v.policy_mode).then((r) => {
+        const k8s = target === 'k8s';
+        return createSession(v.input, k8s ? '' : (v.host ?? ''), v.entry, pinnedExpert, v.policy_mode, k8s ? v.cluster : '').then((r) => {
           form.resetFields();
           onClose();
           onCreated(r.session_id);
@@ -233,30 +249,59 @@ export function CreateSessionModal(props: {
             </Form.Item>
           </div>
         </div>
-        <Form.Item
-          name="host"
-          label={
-            <>
-              目标主机{' '}
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                <ApiOutlined /> 停止输入后自动检测连通性
-              </Typography.Text>
-            </>
-          }
-          extra={
-            <Typography.Text type="warning" style={{ fontSize: 11 }}>
-              留空 = 仅在 bianque 服务所在本机执行采集/命令，不会作用于任何远程机器。
-            </Typography.Text>
-          }
-          validateStatus={unreachable ? 'warning' : undefined}
-        >
-          <AutoComplete
-            options={hostOptions}
-            placeholder="主机名 / IP / SSH 别名（可下拉选历史主机）"
-            onChange={scheduleProbe}
-            onBlur={() => runProbe(currentHost())}
+        {/* 诊断目标二态：host=SSH 单机（现状语义）；k8s=K8s 集群（kubeconfig 凭证，k8sgpt 面诊断）。
+            probe/目标主机输入仅在 host 态渲染——k8s 态经集群 sidecar 取数，SSH 探测无意义。 */}
+        <Form.Item label="诊断目标" style={{ marginBottom: 8 }}>
+          <Segmented
+            block
+            value={target}
+            onChange={(v) => setTarget(v as 'host' | 'k8s')}
+            options={[
+              { value: 'host', label: <span><DesktopOutlined /> 主机（SSH）</span> },
+              { value: 'k8s', label: <span><DeploymentUnitOutlined /> K8s 集群</span> },
+            ]}
           />
         </Form.Item>
+        {target === 'host' && (
+          <Form.Item
+            name="host"
+            label={
+              <>
+                目标主机{' '}
+                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                  <ApiOutlined /> 停止输入后自动检测连通性
+                </Typography.Text>
+              </>
+            }
+            extra={
+              <Typography.Text type="warning" style={{ fontSize: 11 }}>
+                留空 = 仅在 bianque 服务所在本机执行采集/命令，不会作用于任何远程机器。
+              </Typography.Text>
+            }
+            validateStatus={unreachable ? 'warning' : undefined}
+          >
+            <AutoComplete
+              options={hostOptions}
+              placeholder="主机名 / IP / SSH 别名（可下拉选历史主机）"
+              onChange={scheduleProbe}
+              onBlur={() => runProbe(currentHost())}
+            />
+          </Form.Item>
+        )}
+        {target === 'k8s' && (
+          <Form.Item
+            name="cluster"
+            label="K8s 集群"
+            rules={[{ required: true, message: '请选择目标集群（凭证「配置」页维护）' }]}
+            extra="经 k8sgpt 对该集群做只读诊断；集群凭证 = kubeconfig 类型凭证（配置「配置」页维护）"
+          >
+            <Select
+              placeholder="选择目标集群"
+              options={clusterOptions}
+              notFoundContent="暂无 kubeconfig 凭证：先到「配置」页添加"
+            />
+          </Form.Item>
+        )}
         <div style={{ marginTop: -12, marginBottom: 12, minHeight: 18 }}>{renderProbeStatus(probe)}</div>
         <Form.Item
           name="input"

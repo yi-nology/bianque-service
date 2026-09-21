@@ -23,13 +23,16 @@ export function createSession(
   entry = 'incident',
   expertSlug?: string,
   policyMode?: string,
+  cluster?: string,
 ): Promise<CreateSessionResult> {
   // expertSlug=显式绑定执行专家（专家粘性会话，出域自动改派）；空省略 = 自动路由。
   // policyMode=执行策略模式（confirm|auto|plan|full）；空省略 = 服务端缺省档。
+  // cluster=K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）。
   return post(`${BASE}/sessions`, {
     entry,
     input,
     host,
+    cluster: cluster ?? '',
     expert_slug: expertSlug || undefined,
     policy_mode: policyMode || undefined,
   });

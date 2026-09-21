@@ -29,6 +29,9 @@ type Session struct {
 	Creator     string `gorm:"size:64" json:"creator,omitempty"`
 	Entry       string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
 	Host        string `json:"host,omitempty"`
+	// Cluster K8s 集群诊断目标(=kubeconfig 凭证名,如 "106"):诊断目标为集群而非
+	// 单机时填此列(Host 留空)——k8sgpt 面经 sidecar 凭证取数,与 SSH Host 语义互斥。
+	Cluster string `gorm:"size:64" json:"cluster,omitempty"`
 	Status      string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
 	CurrentStep string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
 	Title       string `json:"title,omitempty"`

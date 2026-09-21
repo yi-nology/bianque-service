@@ -172,9 +172,9 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// enrich 语义（A5 决策点 3）：告警会话绑定 platform/monitoring（粘性直派），先给
 	// 当前指标/告警数值佐证；用户追问（「帮我看看为什么」）经多轮注入自然转诊断链。
 	// 专家未注册（包未加载）时 Create 校验会拒绝——此时回退自动路由，不吞告警。
-	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), slug, "", model.CreatorAlerts+"webhook")
+	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", slug, "", model.CreatorAlerts+"webhook")
 	if err != nil {
-		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", model.CreatorAlerts+"webhook")
+		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", "", model.CreatorAlerts+"webhook")
 		if err != nil {
 			return nil, err
 		}
@@ -222,7 +222,7 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
 		return nil, nil
 	}
-	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), chainSlug, "", model.CreatorAlerts+"webhook")
+	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), "", chainSlug, "", model.CreatorAlerts+"webhook")
 	if err != nil {
 		return nil, nil
 	}

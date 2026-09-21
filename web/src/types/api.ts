@@ -34,6 +34,7 @@ export interface SessionView {
   thinking?: string; // 会话级思考档位 auto|on|off（空=auto，P2-4）
   auto_continues?: number; // 已自动续跑轮数（P1-4 预算面）
   goal_status?: string; // 目标驻留状态 active|paused（空=无目标，P3-1）
+  cluster?: string; // K8s 诊断目标集群（=kubeconfig 凭证名；空=非集群目标）
   goal_iteration?: number;
   goal_next_action?: string;
 }
@@ -66,6 +67,7 @@ export interface SessionSummary {
   status: SessionStatus;
   title: string;
   host: string;
+  cluster?: string; // K8s 诊断目标集群（=kubeconfig 凭证名；空=主机目标）
   prompt_tokens: number;
   completion_tokens: number;
   llm_calls: number;

@@ -29,7 +29,7 @@ type ChainSvc struct {
 	log scheduler.Logger
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；entry=chain 时 expertSlug 位携带链 slug）。
-	sessionCreator func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error)
+	sessionCreator func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error)
 	// registered 步骤专家注册校验缝（生产=快照 Reg；nil=跳过该项校验，仅 DSL 层把门）。
 	registered func(slug string) bool
 	// packChains 包链集合缝（生产=快照 Chains；slug 冲突裁决「包链优先」，custom 拒绝同名）。
@@ -42,8 +42,8 @@ type ChainSvc struct {
 func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc) *ChainSvc {
 	s := &ChainSvc{db: db, bus: bus}
 	if sessions != nil {
-		s.sessionCreator = func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
-			return sessions.Create(ctx, entry, input, host, expertSlug, policyMode, creator)
+		s.sessionCreator = func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
+			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator)
 		}
 	}
 	return s
@@ -61,8 +61,8 @@ func (s *ChainSvc) SetSessions(ss *SessionSvc) {
 	if ss == nil {
 		return
 	}
-	s.sessionCreator = func(ctx context.Context, entry, input, host, expertSlug, policyMode, creator string) (*model.Session, error) {
-		return ss.Create(ctx, entry, input, host, expertSlug, policyMode, creator)
+	s.sessionCreator = func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
+		return ss.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator)
 	}
 }
 
@@ -224,7 +224,7 @@ func (s *ChainSvc) Run(ctx context.Context, id, input, host, by string) (*model.
 	if s.sessionCreator == nil {
 		return nil, ekiterrors.NewBadRequestError("会话服务未装配，不可触发链")
 	}
-	sess, err := s.sessionCreator(ctx, "chain", input, host, tpl.Slug, "", "user:"+by)
+	sess, err := s.sessionCreator(ctx, "chain", input, host, "", tpl.Slug, "", "user:"+by)
 	if err != nil {
 		return nil, err
 	}

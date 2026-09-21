@@ -20,7 +20,7 @@ func TestHandleFireRunAtCompletes(t *testing.T) {
 	if err := f.db.Create(a).Error; err != nil {
 		t.Fatal(err)
 	}
-	f.svc.sessionCreator = func(_ context.Context, _, _, _, _, policyMode, creator string) (*model.Session, error) {
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, _, _, policyMode, creator string) (*model.Session, error) {
 		return &model.Session{SessionID: "sess-onshot", Status: "created", PolicyMode: policyMode}, nil
 	}
 	f.svc.validateExpert = func(string) error { return nil }

@@ -25,7 +25,8 @@ struct SessionView {
     18: i32 auto_continues        (api.json="auto_continues") // 已自动续跑轮数（P1-4 预算面展示）
     19: string goal_status        (api.json="goal_status")   // 目标驻留状态 active|paused（空=无目标，P3-1）
     20: i32 goal_iteration        (api.json="goal_iteration")
-    21: string goal_next_action   (api.json="goal_next_action")
+    21: string cluster            (api.json="cluster")       // K8s 诊断目标集群（=kubeconfig 凭证名；空=非集群目标）
+    22: string goal_next_action   (api.json="goal_next_action")
 }
 
 struct StepView {
@@ -59,6 +60,7 @@ struct SessionSummaryView {
     8: double cost_usd            (api.json="cost_usd")
     9: string host                (api.json="host")
     10: string updated_at         (api.json="updated_at")  // RFC3339；侧栏会话历史时间分组锚点
+    11: string cluster            (api.json="cluster")     // K8s 诊断目标集群（空=非集群目标）
 }
 
 struct ListSessionsView {
@@ -74,6 +76,7 @@ struct CreateSessionReq {
     4: string expert_slug         (api.json="expert_slug")  // 显式绑定执行专家；空=自动路由（专家粘性会话）
     5: optional string policy_mode (api.json="policy_mode") // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
                                                              // confirm|auto|plan|full；空=conf 缺省档
+    6: string cluster             (api.json="cluster")      // K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）
 }
 
 struct CreateSessionView {

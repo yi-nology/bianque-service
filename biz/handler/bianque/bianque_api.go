@@ -62,7 +62,7 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 		resp.Sessions = append(resp.Sessions, &session.SessionSummaryView{
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
-			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339),
+			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339), Cluster: s.Cluster,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -77,7 +77,7 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	}
 	// creator（提审分离链路起点）：取自 JWT sub；鉴权关闭期为空（分离不生效）。
 	creator := c.GetString(auth.OperatorContextKey)
-	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.ExpertSlug, req.GetPolicyMode(), creator)
+	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), creator)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

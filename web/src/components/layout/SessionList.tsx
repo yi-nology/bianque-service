@@ -2,9 +2,9 @@
 // 分组锚点=updated_at（今天/昨天/7 天内/更早），组内新→旧；待审批是「需要行动」的会话，
 // 不按时间沉底、单独成组置顶（原状态过滤 Segmented 的替代——状态本身落在每行的状态标签上）。
 // 行内只留 标题+状态+主机；case_id / token / 成本收进整行悬浮 Tooltip。
-import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Tooltip, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
-import { DeleteOutlined, EditOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DeploymentUnitOutlined, EditOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { deleteSession, renameSession } from '../../api/sessions';
 import { errMsg } from '../../api/client';
@@ -194,14 +194,22 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                             <SessionStatusTag status={s.status} />
-                            {s.host && (
+                            {s.cluster ? (
+                              <Tag
+                                icon={<DeploymentUnitOutlined />}
+                                color="geekblue"
+                                style={{ marginRight: 0, fontSize: 11, lineHeight: '16px', padding: '0 6px' }}
+                              >
+                                K8s·{s.cluster}
+                              </Tag>
+                            ) : s.host ? (
                               <Typography.Text
                                 className="mono"
                                 style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                               >
                                 {s.host}
                               </Typography.Text>
-                            )}
+                            ) : null}
                           </div>
                         </div>
                       </Tooltip>

@@ -3,6 +3,50 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次三十五：诊断链画布编辑器 + chain_node 运行时拓扑 + 包链 def 端点
+
+背景：链模板页 spec §9 裁定「一期不做画布：DSL 即 YAML」，本批次补课——画布为
+编辑/查看双面，YAML 直编降级为双 Tab 之一；序列化口径 spec_yaml 直取直存不变，
+服务端保存期全量校验仍是唯一法律（画布侧校验清单为 Go ValidateChainSteps 的 TS
+镜像，仅做保存前预检）。
+
+### Added
+- **画布编辑器**：`chainGraph.ts` 纯函数层承担 YAML↔步骤树↔DAG 三向转换+分层布局
+  （condition/parallel 分支横向展开、空 else 旁路侧弧绕行）+ 树编辑算子；画布七类
+  节点（agent/tool/condition/approval/notify/execute/parallel）配色卡 + 触发输入/
+  链终端点 + 命中/未命中/分支边标 + 方向箭头 + 分支列头标签；属性面板按类型分面
+  （专家名册/MCP 工具下拉、when 字段-算子联动、parallel 分支管理）；节点增删/同层
+  移位/类型切换（原位替换）、Delete/Esc 键盘操作；拓扑/YAML 双 Tab 双向同步（顶部
+  slug/名称/描述为权威面，序列化前合并防漂移）；「服务端校验」按钮复用
+  /chains/validate 带 outline 结构回显。
+- **chain_node 节点执行留痕事件**：payload `{chain,path,node_type,status}`——path
+  与画布节点 id 逐字同构（"0"主干 / "1/then/0"条件分支 / "3/branch/0/1"并行分支），
+  status 与 CaseStep 终态同词表（succeeded/failed/skipped）+ 闸门扩展
+  （running/waiting/approved/rejected/expired/blocked）；路径穿线覆盖主干递归、
+  parallel goroutine 内联循环与 skip 留痕（walkChainPaths 带路径遍历）。
+- **会话页运行时拓扑**：entry=chain 会话头部「链拓扑」入口，抽屉只读画布按
+  chain_node 事件实况高亮执行路径（节点右上角状态点：执行中/等待审批脉动、未执行
+  划线降透明）；状态源=sessionStore 事件账本（SSE 实况与回放同源，零额外接口）；
+  画布渲染层抽离为 ChainCanvas 只读组件，编辑器与会话页共用。
+- **包链 def 只读端点** `GET /api/v1/chains/def?slug=`：PackDefYAML 原样序列化
+  ChainDef（前端 parseChainSpec 零改动）；当前 experts 资产无 chain.yaml（平台链
+  编排硬编码在 scheduler），端点为包链数据化预留，未知 slug 返回空串。
+
+### Changed
+- 链模板页「新建/编辑」入口由 YAML 表单抽屉升级为画布编辑器（YAML 直编保留为
+  双 Tab 之一，双向同步）；捎带并行演进的链 validate/runs 端点与运行记录/目标
+  主机 UI 收账。
+- e2e 链模板段新增三条 chain_node 断言（节点级留痕、未命中分支 skip 带画布路径
+  1/else/0、condition 事件携带命中分支）。
+
+### 依赖
+- web 新增 `js-yaml`（v5，自带类型；pnpm）。
+
+### 验证
+- vitest 157（chainGraph 19 + chainRuntime 5 新增）、e2e 379/379、tsc/eslint/
+  go build/test 全绿；实弹：mock 跑通含条件分支链，事件路径逐条核对、画布高亮
+  与编辑回读全链通过。
+
 ## [Phase③] - 2026-09-21 · 批次三十四：对话引擎面补强（真队列 + 中断占位 + 续跑预算 + 跨副本取消 + 思考档位 + 目标驻留）
 
 背景：对标 ZCode 内核挖掘（`docs/ZCODE_RESEARCH.md`）+ 扁鹊四线现状摸底，结构性

@@ -1,12 +1,17 @@
 // Package llm 组装 LLM 模型链：缺省快链 + 强模型前缀链（PHASE1_PLAN §2 决策 6）。
 // 选链语义对齐 agentkit llm.StageRouter（精确/最长前缀/缺省链）；因 agentrun 直用
 // eino BaseChatModel（无 ctx stage 注入），这里按 agent slug 显式选链，接口形态保持一致。
+//
+// 热换装：路由器整体状态收在 atomic.Pointer[routerState] 里——设置页保存 LLM 配置后
+// 重建新路由器经 Replace 原子换入，进行中的调用继续用旧链跑完，新调用即刻走新链
+// （spec 2026-09-20-console-settings-page）。
 package llm
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -23,32 +28,81 @@ const MockEnv = "BQ_LLM_MOCK"
 // main 启动时序（先建路由后注册）经闭包运行时读取保持无关。
 var OnModelFailover func(from, to, reason string)
 
-// ModelRouter 按 agent slug 选链：精确命中 → 最长前缀 → 缺省链。
-type ModelRouter struct {
+// routerState 路由器不可变快照：换装以整快照原子替换，读侧免锁且单次选链口径一致。
+type routerState struct {
 	def         einomodel.BaseChatModel
 	defName     string
-	strong      map[string]einomodel.BaseChatModel // 前缀 → 强模型链
+	strong      map[string]einomodel.BaseChatModel // 前缀 → 强模型链（深度思考档）
 	strongNames map[string]string                  // 前缀 → 模型名（ModelName 归因/定价用）
+	deep        einomodel.BaseChatModel            // 深度档本体（未配=nil）；会话级 thinking=on 的直取链
+	deepName    string
+	judge       einomodel.BaseChatModel // 合议裁决链（workflow/verdict-judge 专用；nil=回落缺省链）
+	judgeName   string
+	judgeSlug   string
 	mock        bool
 }
 
+// JudgeSlug 结论合议裁决 agent 的唯一 slug（多模型角色分配中「裁决链」的路由键）。
+const JudgeSlug = "workflow/verdict-judge"
+
+// RoleSpec 单角色模型档位：端点 + Key + 模型（fallback 同端点备档）。多模型配置中
+// 每个角色（fast 切片 / deep 深度思考 / judge 裁决）独立一份。
+type RoleSpec struct {
+	BaseURL         string
+	APIKey          string
+	Model           string
+	FallbackModel   string
+	ContextTokens   int
+	MaxOutputTokens int
+	Timeout         time.Duration
+}
+
+// usable 角色档位是否具备真实调用前提。
+func (r RoleSpec) usable() bool { return r.Model != "" && r.APIKey != "" }
+
+// ModelRouter 按 agent slug 选链：精确命中 → 最长前缀 → 缺省链。
+type ModelRouter struct {
+	state atomic.Pointer[routerState]
+}
+
 // NewModelRouter 依据配置装配。mock 条件：BQ_LLM_MOCK=1，或 API Key/模型名未配置。
+// API Key 从 cfg.LLM.APIKeyEnv 指向的环境变量读取（设置页热配置走 BuildModelRouter）。
 func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error) {
-	apiKey := os.Getenv(cfg.LLM.APIKeyEnv)
-	mock := os.Getenv(MockEnv) == "1" || apiKey == "" || cfg.LLM.Model == ""
-	if mock {
+	return BuildModelRouter(ctx, cfg.LLM, os.Getenv(cfg.LLM.APIKeyEnv))
+}
+
+// BuildModelRouter 以显式的 LLM 配置 + API Key 装配（run.go 启动传「文件配置+DB 覆盖合并」
+// 与解析后的 key；设置页保存后重建亦走此入口）。mock 条件：BQ_LLM_MOCK=1，或 key/模型名空。
+func BuildModelRouter(ctx context.Context, llmConf conf.LLMConfig, apiKey string) (*ModelRouter, error) {
+	return BuildRoleModelRouter(ctx, llmConf,
+		RoleSpec{BaseURL: llmConf.BaseURL, APIKey: apiKey, Model: llmConf.Model,
+			FallbackModel: llmConf.FallbackModel, ContextTokens: llmConf.ContextTokens,
+			MaxOutputTokens: llmConf.MaxOutputTokens, Timeout: time.Duration(llmConf.Timeout)},
+		RoleSpec{BaseURL: llmConf.BaseURL, APIKey: apiKey, Model: llmConf.StrongModel,
+			FallbackModel: llmConf.FallbackModel, ContextTokens: llmConf.ContextTokens,
+			MaxOutputTokens: llmConf.MaxOutputTokens, Timeout: time.Duration(llmConf.Timeout)},
+		RoleSpec{})
+}
+
+// BuildRoleModelRouter 多模型角色装配（settings 页多模型配置）：fast=缺省快链（切片：
+// 意图分诊/日常问答/聚合）；deep=深度思考链（StrongPrefixes 前缀的 agent，未配=不分档）；
+// judge=合议裁决链（workflow/verdict-judge 专用，未配=回落缺省链）。熔断/failover 全局
+// 参数取 base（文件基座）。全局 mock 条件不变：BQ_LLM_MOCK=1 或 fast 档 key/model 缺失；
+// deep/judge 档缺 key/model 时可预期降级回落 fast 链。
+func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, judge RoleSpec) (*ModelRouter, error) {
+	if os.Getenv(MockEnv) == "1" || !fast.usable() {
 		// defName 给稳定标识（定价表/事件展示用；RunInfo.Type 拿到的是 "MockChatModel" 组件类型）
-		return &ModelRouter{def: NewMockChatModel(), defName: "mock-model", mock: true}, nil
+		return atomicRouterState(&routerState{def: NewMockChatModel(), defName: "mock-model", judgeSlug: JudgeSlug, mock: true}), nil
 	}
 
-	build := func(modelName string) (einomodel.BaseChatModel, error) {
+	build := func(spec RoleSpec, modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
-			BaseURL:         cfg.LLM.BaseURL,
-			APIKey:          apiKey,
+			BaseURL:         spec.BaseURL,
+			APIKey:          spec.APIKey,
 			Model:           modelName,
-			ContextTokens:   cfg.LLM.ContextTokens,
-			MaxOutputTokens: cfg.LLM.MaxOutputTokens,
-			Timeout:         time.Duration(cfg.LLM.Timeout),
+			ContextTokens:   spec.ContextTokens,
+			MaxOutputTokens: spec.MaxOutputTokens,
+			Timeout:         spec.Timeout,
 		})
 		if err != nil {
 			return nil, err
@@ -61,13 +115,13 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 	// 熔断（break_model）：连续失败开熔断包在主模型位——冷却期内主模型秒败，failover
 	// 直接切备，故障期不再每环节先吃满一次主模型超时。fallback 未配置时不装配（无备
 	// 可切，fail-fast 只会让抖动更快变成硬失败）。
-	wrapFailover := func(primary einomodel.BaseChatModel, primaryName string) (einomodel.BaseChatModel, error) {
-		if cfg.LLM.FallbackModel == "" || cfg.LLM.FallbackModel == primaryName {
+	wrapFailover := func(spec RoleSpec, primary einomodel.BaseChatModel, primaryName string) (einomodel.BaseChatModel, error) {
+		if spec.FallbackModel == "" || spec.FallbackModel == primaryName {
 			return primary, nil
 		}
-		if cfg.LLM.Breaker.Enable == nil || *cfg.LLM.Breaker.Enable {
-			bm := NewBreakerModel(primary, primaryName, cfg.LLM.Breaker.Trip,
-				time.Duration(cfg.LLM.Breaker.Cooldown))
+		if base.Breaker.Enable == nil || *base.Breaker.Enable {
+			bm := NewBreakerModel(primary, primaryName, base.Breaker.Trip,
+				time.Duration(base.Breaker.Cooldown))
 			bm.OnOpen = func(modelName, lastErr string) {
 				if OnModelBreakerOpen != nil {
 					OnModelBreakerOpen(modelName, lastErr)
@@ -75,11 +129,11 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 			}
 			primary = bm
 		}
-		fb, err := build(cfg.LLM.FallbackModel)
+		fb, err := build(spec, spec.FallbackModel)
 		if err != nil {
 			return nil, fmt.Errorf("装配备份模型链: %w", err)
 		}
-		fm := agentkitllm.NewFailoverModel(primary, fb, primaryName, cfg.LLM.FallbackModel)
+		fm := agentkitllm.NewFailoverModel(primary, fb, primaryName, spec.FallbackModel)
 		fm.OnFailover = func(from, to, reason string) {
 			if OnModelFailover != nil {
 				OnModelFailover(from, to, reason)
@@ -88,37 +142,70 @@ func NewModelRouter(ctx context.Context, cfg *conf.Config) (*ModelRouter, error)
 		return fm, nil
 	}
 
-	defRaw, err := build(cfg.LLM.Model)
+	defRaw, err := build(fast, fast.Model)
 	if err != nil {
 		return nil, fmt.Errorf("装配缺省模型链: %w", err)
 	}
-	def, err := wrapFailover(defRaw, cfg.LLM.Model)
+	def, err := wrapFailover(fast, defRaw, fast.Model)
 	if err != nil {
 		return nil, err
 	}
-	r := &ModelRouter{def: def, defName: cfg.LLM.Model}
-	if cfg.LLM.StrongModel != "" && cfg.LLM.StrongModel != cfg.LLM.Model {
-		smRaw, err := build(cfg.LLM.StrongModel)
+	st := &routerState{def: def, defName: fast.Model, judgeSlug: JudgeSlug}
+
+	// 深度思考档：deep 缺 key/model（未配档）=不分档；否则前缀注册。
+	if deep.usable() {
+		smRaw, err := build(deep, deep.Model)
 		if err != nil {
 			return nil, fmt.Errorf("装配强模型链: %w", err)
 		}
-		sm, err := wrapFailover(smRaw, cfg.LLM.StrongModel)
+		sm, err := wrapFailover(deep, smRaw, deep.Model)
 		if err != nil {
 			return nil, err
 		}
+		st.deep, st.deepName = sm, deep.Model // 会话级 thinking=on 直取（P2-4）
 		// 前缀注册（治理敏感/生成类 agent；数据化到 etc llm.strong_prefixes，空=内置默认）。
-		prefixes := cfg.LLM.StrongPrefixes
+		prefixes := base.StrongPrefixes
 		if len(prefixes) == 0 {
 			prefixes = defaultStrongPrefixes
 		}
-		r.strong = make(map[string]einomodel.BaseChatModel, len(prefixes))
-		r.strongNames = make(map[string]string, len(prefixes))
+		st.strong = make(map[string]einomodel.BaseChatModel, len(prefixes))
+		st.strongNames = make(map[string]string, len(prefixes))
 		for _, p := range prefixes {
-			r.strong[p] = sm
-			r.strongNames[p] = cfg.LLM.StrongModel
+			st.strong[p] = sm
+			st.strongNames[p] = deep.Model
 		}
 	}
-	return r, nil
+
+	// 裁决档：judge 缺 key/model =回落缺省链。
+	if judge.usable() {
+		jmRaw, err := build(judge, judge.Model)
+		if err != nil {
+			return nil, fmt.Errorf("装配裁决模型链: %w", err)
+		}
+		jm, err := wrapFailover(judge, jmRaw, judge.Model)
+		if err != nil {
+			return nil, err
+		}
+		st.judge = jm
+		st.judgeName = judge.Model
+	}
+	return atomicRouterState(st), nil
+}
+
+// atomicRouterState 组装单状态路由器（构造捷径）。
+func atomicRouterState(st *routerState) *ModelRouter {
+	r := &ModelRouter{}
+	r.state.Store(st)
+	return r
+}
+
+// Replace 原子换入另一路由器的状态快照（设置页热更新）：旧链上进行中的调用不受影响，
+// 此后的 For/ModelName 全部走新链。
+func (r *ModelRouter) Replace(other *ModelRouter) {
+	if other == nil || other == r {
+		return
+	}
+	r.state.Store(other.state.Load())
 }
 
 // defaultStrongPrefixes 强模型链默认前缀（治理敏感/生成类 agent）——etc llm.strong_prefixes
@@ -127,7 +214,7 @@ var defaultStrongPrefixes = []string{"workflow/heal-plan", "specialists/security
 
 // NewStaticRouter 测试装配：单一模型充当全部链。
 func NewStaticRouter(m einomodel.BaseChatModel) *ModelRouter {
-	return &ModelRouter{def: m, defName: "static"}
+	return atomicRouterState(&routerState{def: m, defName: "static"})
 }
 
 // bestPrefixKey 最长前缀键：For/ModelName 共用的选链内核（精确命中由调用方先查）。
@@ -143,31 +230,58 @@ func bestPrefixKey[T any](m map[string]T, slug string) (string, bool) {
 	return bestKey, found
 }
 
-// For 按 slug 选模型链（精确 → 最长前缀 → 缺省）。
+// For 按 slug 选模型链（裁决精确 → 强链精确 → 最长前缀 → 缺省）。
 func (r *ModelRouter) For(slug string) einomodel.BaseChatModel {
-	if m, ok := r.strong[slug]; ok {
+	st := r.state.Load()
+	if st.judge != nil && slug == st.judgeSlug {
+		return st.judge
+	}
+	if m, ok := st.strong[slug]; ok {
 		return m
 	}
-	if key, ok := bestPrefixKey(r.strong, slug); ok {
-		return r.strong[key]
+	if key, ok := bestPrefixKey(st.strong, slug); ok {
+		return st.strong[key]
 	}
-	return r.def
+	return st.def
 }
 
 // ModelName 按 slug 返回实际使用的模型名（与 For 同一选链逻辑）——llm_usage 归因与
 // 定价键用（eino RunInfo.Type 只给组件类型如 "OpenAI"，拿不到模型名）。
 func (r *ModelRouter) ModelName(slug string) string {
-	if name, ok := r.strongNames[slug]; ok {
+	st := r.state.Load()
+	if st.judge != nil && slug == st.judgeSlug {
+		return st.judgeName
+	}
+	if name, ok := st.strongNames[slug]; ok {
 		return name
 	}
-	if key, ok := bestPrefixKey(r.strongNames, slug); ok {
-		return r.strongNames[key]
+	if key, ok := bestPrefixKey(st.strongNames, slug); ok {
+		return st.strongNames[key]
 	}
-	return r.defName
+	return st.defName
+}
+
+// Resolve 按会话级思考档位解析模型链（P2-4）：off=恒快档（关深度思考链）；on=恒深度档
+// （未配 deep 档回落快档）；auto/空=既有前缀路由。返回 (model, name)，runner 侧以返回值
+// 同时驱动调用与 llm_usage 归因，保证调用与账本同链。
+// 注：当前 agentkit LLM 链无 per-request extra_body 钩子，档位实现为模型链切换而非
+// 供应商 thinking 参数直传（GLM enable_thinking 等，待 agentkit 支持后接入）。
+func (r *ModelRouter) Resolve(slug, thinking string) (einomodel.BaseChatModel, string) {
+	st := r.state.Load()
+	switch thinking {
+	case "off":
+		return st.def, st.defName
+	case "on":
+		if st.deep != nil {
+			return st.deep, st.deepName
+		}
+		return st.def, st.defName
+	}
+	return r.For(slug), r.ModelName(slug)
 }
 
 // Mock 返回是否处于 mock 模式。
-func (r *ModelRouter) Mock() bool { return r.mock }
+func (r *ModelRouter) Mock() bool { return r.state.Load().mock }
 
 func hasPrefix(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix

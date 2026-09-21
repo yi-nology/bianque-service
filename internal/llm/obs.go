@@ -30,6 +30,17 @@ func WithAttribution(ctx context.Context, a Attribution) context.Context {
 	return context.WithValue(ctx, attributionKey{}, a)
 }
 
+// WithAttributionModel 覆写已注入归因的模型名（runner P2-4：思考档位解析在 assemble 后
+// 才能定链——先注入归因骨架，选链完成回填模型名，调用与账本恒同源）。未注入归因时为
+// no-op（环节外调用不受影响）。
+func WithAttributionModel(ctx context.Context, model string) context.Context {
+	if a, ok := attributionFrom(ctx); ok {
+		a.Model = model
+		return context.WithValue(ctx, attributionKey{}, a)
+	}
+	return ctx
+}
+
 func attributionFrom(ctx context.Context) (Attribution, bool) {
 	a, ok := ctx.Value(attributionKey{}).(Attribution)
 	return a, ok

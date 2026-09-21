@@ -129,6 +129,33 @@ type IntentRouter struct {
 	plug      atomic.Pointer[agents.Plugboard]
 }
 
+// SetChatModel 热更换意图 LLM（settings 页模型换装跟随，spec 2026-09-20-console-settings-page）：
+// nil=回落确定性关键词模式。按当前插拔视图重建 LLM 候选面，失败回滚保留旧面（与
+// SwapPlug 同一回滚语义）。plug 未注入时按全启用建面（与构造期一致）。
+func (r *IntentRouter) SetChatModel(m model.BaseChatModel) error {
+	old := r.chatModel
+	r.chatModel = m
+	if m == nil {
+		r.face.Store(nil)
+		return nil
+	}
+	var enabledFn func(string) bool
+	if p := r.plug.Load(); p != nil {
+		enabledFn = r.enabled()
+	}
+	routes, byPath := buildRoutes(r.table, enabledFn)
+	rr, err := agentkitrouter.New(&agentkitrouter.Config{
+		Model: m, ModelName: "intent",
+		Routes: routes, MinConfidence: minLLMConfidence, Slots: routerSlots(r.table),
+	})
+	if err != nil {
+		r.chatModel = old
+		return fmt.Errorf("意图 LLM 面重建失败（保留旧面）: %w", err)
+	}
+	r.face.Store(&llmFace{router: rr, byPath: byPath})
+	return nil
+}
+
 // SetPlug 注入插拔视图（nil=全启用）；并按新视图重建 LLM 候选面（被禁专家的
 // route_desc 不再进 LLM 面——否则 LLM 会选中被禁专家再被闸门打回，决策树出怪分支）。
 // 重建失败保留旧候选面并返回错误（spec §4）。别名 SwapPlug 同义。

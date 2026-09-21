@@ -24,7 +24,7 @@ func l4Fixture(t *testing.T) (*ApprovalSvc, *gorm.DB, *model.Approval) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	sess := &model.Session{SessionID: "sess-l4-test", CaseID: "0908-l4t1", Entry: "incident",

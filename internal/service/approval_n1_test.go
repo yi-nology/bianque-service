@@ -29,7 +29,7 @@ func n1Fixture(t *testing.T, timeout time.Duration, build func(*ApprovalSvc) *Ap
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewApprovalSvc(db, eventbus.New(), timeout, "test-secret")

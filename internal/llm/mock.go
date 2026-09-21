@@ -217,6 +217,9 @@ func (m *MockChatModel) render(input []*schema.Message) string {
 	if strings.Contains(last, "【结论合议】") {
 		return mockVerdictReply()
 	}
+	if strings.Contains(last, "【目标核验】") {
+		return mockGoalVerifyReply()
+	}
 	if strings.Contains(last, "【专项诊断】") {
 		return mockSpecialistReply()
 	}
@@ -253,6 +256,21 @@ func mockVerdictReply() string {
 	return `{"agent_name":"workflow/verdict-judge","domain":"故障诊断",` +
 		`"symptom":"检测对象：合议输入。","conclusion":"合议结论：采信多数专家结论，未见互相矛盾的定论",` +
 		`"confidence":"medium","summary":"合议完成：各专家结论证据自洽，综合置信度 medium",` +
+		`"scope":"in"}`
+}
+
+// mockGoalVerifyReply 目标核验固定回复（P3-2）：BQ_MOCK_GOAL_VERIFIED env 控制裁决——
+// 未设/空=未达成（e2e 走续跑分支可断言）；"1"=已达成（goal_completed 收敛可断言）。
+// 未达成分支的 summary 带下一步建议行（extractNextAction 解析契约）。
+func mockGoalVerifyReply() string {
+	if os.Getenv("BQ_MOCK_GOAL_VERIFIED") == "1" {
+		return `{"agent_name":"workflow/verdict-judge","domain":"目标核验",` +
+			`"symptom":"检测对象：会话目标。","conclusion":"目标已达成：报告中证据满足目标要求",` +
+			`"confidence":"high","summary":"目标已达成","scope":"in"}`
+	}
+	return `{"agent_name":"workflow/verdict-judge","domain":"目标核验",` +
+		`"symptom":"检测对象：会话目标。","conclusion":"目标未达成：报告证据不足以支撑目标闭环",` +
+		`"confidence":"low","summary":"目标未达成，尚缺关键验证项。\n下一步建议：补充采集负载与内存证据后复核",` +
 		`"scope":"in"}`
 }
 

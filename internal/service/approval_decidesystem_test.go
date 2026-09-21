@@ -26,7 +26,7 @@ func dsFixture(t *testing.T, risk int, requestType string) (*ApprovalSvc, *gorm.
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	sess := &model.Session{SessionID: "sess-ds-test", CaseID: "0914-dst1", Entry: "incident",

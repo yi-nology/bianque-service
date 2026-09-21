@@ -27,7 +27,7 @@ func separationFixture(t *testing.T) *ApprovalSvc {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	return NewApprovalSvc(db, eventbus.New(), time.Minute, "test-secret")

@@ -360,3 +360,108 @@ func _searchknowledgeMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _settingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _llmMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getllmsettingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _testllmsettingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatellmsettingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _governanceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getgovernancesettingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updategovernancesettingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listchainrunsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _validatechainspecMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _cancelsessiongoalMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setsessiongoalMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _queueMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listsessionqueueMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _input_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deletesessionqueueitemMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _promotesessionqueueitemMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setsessionthinkingMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getchaindefMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deletesessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _renamesessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

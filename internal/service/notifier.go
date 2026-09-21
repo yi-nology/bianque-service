@@ -18,10 +18,11 @@ import (
 // （模板渲染 Phase④ 接）。url 为空 = 不推送（Phase② 行为）。fire-and-forget：通知失败不阻塞审批主流程，
 // 5s 超时（N-1 验收口径：L2+ 审批单 5s 内可见）。
 type Notifier struct {
-	url     string
-	channel string // wecom|dingtalk|feishu|raw
-	baseURL string // 控制台外网前缀（决策回链）；空则卡片不含链接
-	client  *http.Client
+	url            string
+	channel        string // wecom|dingtalk|feishu|raw
+	baseURL        string // 控制台外网前缀（决策回链）；空则卡片不含链接
+	sessionReports bool   // 手工会话终态报告卡（settings 页热更新；缺省随 conf）
+	client         *http.Client
 }
 
 // NewNotifier 构造；channel 空 = wecom。
@@ -31,6 +32,20 @@ func NewNotifier(url, channel, baseURL string) *Notifier {
 	}
 	return &Notifier{url: url, channel: channel, baseURL: baseURL, client: &http.Client{Timeout: 5 * time.Second}}
 }
+
+// UpdateEndpoint 运行时改推送端点（settings 页热更新；逐次发送读）。
+func (n *Notifier) UpdateEndpoint(url, channel, baseURL string) {
+	if channel == "" {
+		channel = "wecom"
+	}
+	n.url, n.channel, n.baseURL = url, channel, baseURL
+}
+
+// SetSessionReports 手工会话终态报告卡开关（settings 页热更新；发送时仍受 url 空短路）。
+func (n *Notifier) SetSessionReports(v bool) { n.sessionReports = v }
+
+// SessionReportsEnabled 当前终态报告卡开关值（watcher 回调逐次读）。
+func (n *Notifier) SessionReportsEnabled() bool { return n.sessionReports }
 
 // ApprovalRequested 审批单创建推送（N-1：含风险等级/回退方案/决策链接）。
 func (n *Notifier) ApprovalRequested(a *model.Approval) {

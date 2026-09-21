@@ -83,6 +83,7 @@ type OverviewSvc struct {
 	credentials *CredentialSvc
 	automations *AutomationSvc
 	llm         OverviewLLM
+	llmFn       func() OverviewLLM // 动态查询（SetLLMFunc 注入；nil=构造期快照）
 }
 
 // NewOverviewSvc 构造；llm 为装配期已知的 LLM 链路形态（main 由 ModelRouter 传入）。
@@ -92,11 +93,17 @@ func NewOverviewSvc(db *gorm.DB, experts *ExpertSvc, inventory *InventorySvc,
 		credentials: credentials, automations: automations, llm: llm}
 }
 
+// SetLLMFunc 注入动态 LLM 形态查询（模型链热换装后总览页跟随；未注入=构造期快照）。
+func (s *OverviewSvc) SetLLMFunc(fn func() OverviewLLM) { s.llmFn = fn }
+
 // Aggregate 汇聚各面计数。DB 面（会话/审批）失败按错误上抛（库不可达时全站不可用，
 // 降级无意义）；内存/文件面单面失败降级计 0 并记 degraded。
 func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	now := time.Now()
 	out := &Overview{LLM: s.llm}
+	if s.llmFn != nil {
+		out.LLM = s.llmFn() // 模型链热换装跟随（settings 页保存后总览页即时反映）
+	}
 
 	// ── 会话状态分布 ──
 	statusRows, err := repo.CountSessionsByStatus(ctx, s.db)

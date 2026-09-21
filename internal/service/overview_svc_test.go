@@ -22,7 +22,7 @@ func newOverviewFixture(t *testing.T) (*OverviewSvc, *ApprovalSvc, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}, &model.Approval{}, &model.Event{}, &model.CaseStep{},
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.Approval{}, &model.Event{}, &model.CaseStep{},
 		&model.Credential{}, &model.Automation{}, &model.ExpertToggle{}, &model.McpToggle{}); err != nil {
 		t.Fatal(err)
 	}

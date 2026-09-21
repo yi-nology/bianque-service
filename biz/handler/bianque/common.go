@@ -34,6 +34,7 @@ type Deps struct {
 	Chains      *service.ChainSvc      // 诊断链模板（spec 2026-09-18-chain-v2-workflow）
 	Overview    *service.OverviewSvc   // 平台总览聚合（控制台仪表盘）
 	Alerts      *service.AlertSvc      // 告警 webhook 接入（A2 告警驱动面）
+	Settings    *service.SettingsSvc   // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
 	KB          *rag.Local             // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用）
 	KBDir       string                 // knowledge 目录（索引文档计数展示用）
 	Bus         *eventbus.Bus

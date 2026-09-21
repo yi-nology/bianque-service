@@ -38,6 +38,40 @@ type ModelPricing struct {
 	OutputPerM float64 `yaml:"output_per_m"`
 }
 
+// LLMConfig 大模型服务配置（OpenAI 兼容端点）：文件配置为基座，设置页经 DB 覆盖层
+// 热更新（internal/service settings_svc 合并后重建模型链）。
+type LLMConfig struct {
+	BaseURL     string `yaml:"base_url"`     // OpenAI 兼容端点（百炼）
+	APIKeyEnv   string `yaml:"api_key_env"`  // 从环境变量读 API Key，不落配置文件
+	Model       string `yaml:"model"`        // 缺省链（快模型）：意图/聚合/stub
+	StrongModel string `yaml:"strong_model"` // 强模型链：StrongPrefixes 前缀的 agent 走该模型
+	// FallbackModel 备份模型（failover）：主模型 429/5xx/网络/超时且调用方未取消时
+	// 整请求切备模型重放（ReAct 主路径与意图分类同享）。空或与 model 相同=不启用。
+	FallbackModel string `yaml:"fallback_model"`
+	// ContextTokens 模型上下文窗口（0=默认 128k）；MaxOutputTokens 单次输出上限
+	// （0=由窗口派生，下限 4096）；Timeout 单次请求超时（0=默认 60s）。按部署模型
+	// 实际参数配置，避免默认值与真实窗口失配。
+	ContextTokens   int      `yaml:"context_tokens"`
+	MaxOutputTokens int      `yaml:"max_output_tokens"`
+	Timeout         Duration `yaml:"timeout"`
+	// StrongPrefixes 强模型链前缀（agent slug 前缀匹配）。空=内置默认
+	// [workflow/heal-plan, specialists/security-assistant]（治理敏感/生成类）。
+	StrongPrefixes []string `yaml:"strong_prefixes"`
+	// Breaker 主模型熔断（配 failover 使用）：连续 trip 次失败后开熔断，冷却期内
+	// 主模型调用立即失败——包在 FailoverModel 主模型位时表现为「跳过注定失败的主
+	// 模型直接切备」，故障期不再每环节先吃满一次主模型超时。冷却期满放行单个半开
+	// 探测，成功闭合、失败重开。enable 缺省开；fallback 未配置时不装配（无备
+	// 可切，fail-fast 只会让抖动更快变成硬失败）。
+	Breaker struct {
+		Enable   *bool    `yaml:"enable"`   // 三态：nil=缺省开
+		Trip     int      `yaml:"trip"`     // 连续失败阈值（默认 3）
+		Cooldown Duration `yaml:"cooldown"` // 冷却期（默认 2m）
+	} `yaml:"breaker"`
+	// Pricing 单模型定价（USD / 1M tokens，键=模型名精确匹配）：配了控制台才显示成本估算。
+	// llm_usage 落库时计价并累加会话 cost_usd 列；未配价的调用成本记 0（不阻塞）。
+	Pricing map[string]ModelPricing `yaml:"pricing"`
+}
+
 // Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。
 type Config struct {
 	// Mode 运行模式：standalone（默认，SQLite 零依赖）| cluster（Phase③，契约先行）。
@@ -126,37 +160,9 @@ type Config struct {
 		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key
 	} `yaml:"credentials"`
 
-	LLM struct {
-		BaseURL     string `yaml:"base_url"`     // OpenAI 兼容端点（百炼）
-		APIKeyEnv   string `yaml:"api_key_env"`  // 从环境变量读 API Key，不落配置文件
-		Model       string `yaml:"model"`        // 缺省链（快模型）：意图/聚合/stub
-		StrongModel string `yaml:"strong_model"` // 强模型链：StrongPrefixes 前缀的 agent 走该模型
-		// FallbackModel 备份模型（failover）：主模型 429/5xx/网络/超时且调用方未取消时
-		// 整请求切备模型重放（ReAct 主路径与意图分类同享）。空或与 model 相同=不启用。
-		FallbackModel string `yaml:"fallback_model"`
-		// ContextTokens 模型上下文窗口（0=默认 128k）；MaxOutputTokens 单次输出上限
-		// （0=由窗口派生，下限 4096）；Timeout 单次请求超时（0=默认 60s）。按部署模型
-		// 实际参数配置，避免默认值与真实窗口失配。
-		ContextTokens   int      `yaml:"context_tokens"`
-		MaxOutputTokens int      `yaml:"max_output_tokens"`
-		Timeout         Duration `yaml:"timeout"`
-		// StrongPrefixes 强模型链前缀（agent slug 前缀匹配）。空=内置默认
-		// [workflow/heal-plan, specialists/security-assistant]（治理敏感/生成类）。
-		StrongPrefixes []string `yaml:"strong_prefixes"`
-		// Breaker 主模型熔断（配 failover 使用）：连续 trip 次失败后开熔断，冷却期内
-		// 主模型调用立即失败——包在 FailoverModel 主模型位时表现为「跳过注定失败的主
-		// 模型直接切备」，故障期不再每环节先吃满一次主模型超时。冷却期满放行单个半开
-		// 探测，成功闭合、失败重开。enable 缺省开；fallback 未配置时不装配（无备可切，
-		// fail-fast 只会让抖动更快变成硬失败）。
-		Breaker struct {
-			Enable   *bool    `yaml:"enable"`   // 三态：nil=缺省开
-			Trip     int      `yaml:"trip"`     // 连续失败阈值（默认 3）
-			Cooldown Duration `yaml:"cooldown"` // 冷却期（默认 2m）
-		} `yaml:"breaker"`
-		// Pricing 单模型定价（USD / 1M tokens，键=模型名精确匹配）：配了控制台才显示成本估算。
-		// llm_usage 落库时计价并累加会话 cost_usd 列；未配价的调用成本记 0（不阻塞）。
-		Pricing map[string]ModelPricing `yaml:"pricing"`
-	} `yaml:"llm"`
+	// LLM 大模型服务：文件配置为基座，设置页保存的 DB 覆盖（settings_svc）在启动与
+	// 热更新时合并于此。
+	LLM LLMConfig `yaml:"llm"`
 
 	Approval struct {
 		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
@@ -224,6 +230,20 @@ type Config struct {
 		// 到点以 timed_out 终态强制收敛（FR-12 对自动化可见，deny-by-default 家族语义）。
 		// 注意等待审批同样计入：生产建议 ≥ 审批 TTL（confirm 人工确认场景勿配过小值）。
 		SessionTimeout Duration `yaml:"session_timeout"`
+		// MaxAutoContinues 单会话自动续跑上限（P1-4 续跑预算）：排队续跑与目标续跑共用
+		// 同一计数。nil=缺省 5；0=禁用自动续跑（排队输入在收尾即结算 discarded 并明示）；
+		// 负数=不限（旧无界行为）。达限续跑改落 succeeded+needs_review 收敛并通知。
+		MaxAutoContinues *int `yaml:"max_auto_continues"`
+		// SessionTokenBudget 会话累计 token 预算（prompt+completion 汇总列；0=不限）。
+		// 超限后不再自动续跑，与 MaxAutoContinues 同一 needs_review 收敛路径。
+		SessionTokenBudget int64 `yaml:"session_token_budget"`
+		// ContinuationWallClock 续跑墙钟模式：per_turn（缺省，每轮独立计时=旧行为）|
+		// shared（首轮起算共享 deadline，自动续跑轮沿用同一锚点，超时统一 timed_out）。
+		ContinuationWallClock string `yaml:"continuation_wall_clock"`
+		// RetryQueuedOnFailure 失败路径排队自动重试（默认关）：编排失败且队列非空时
+		// 是否自动以排队输入重开一轮（仍受 MaxAutoContinues 预算约束）。缺省关=保守
+		// 取向（对齐 ZCode「中断后队列不自动续跑」），但失败收尾会明示结算排队并留痕。
+		RetryQueuedOnFailure bool `yaml:"retry_queued_on_failure"`
 	} `yaml:"scheduler"`
 
 	// IdentityGuard 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）：
@@ -505,6 +525,13 @@ func applyDefaults(c *Config) {
 	}
 	if c.Scheduler.MaxDepth == 0 {
 		c.Scheduler.MaxDepth = 5
+	}
+	if c.Scheduler.MaxAutoContinues == nil {
+		five := 5
+		c.Scheduler.MaxAutoContinues = &five
+	}
+	if c.Scheduler.ContinuationWallClock == "" {
+		c.Scheduler.ContinuationWallClock = "per_turn"
 	}
 	if c.Scheduler.StepTimeout == 0 {
 		c.Scheduler.StepTimeout = Duration(15 * time.Minute)

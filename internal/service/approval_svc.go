@@ -54,6 +54,28 @@ func l4Phrase(requestType string) string { return "确认执行 " + requestType 
 // setter 而非构造参数——NewApprovalSvc 已有多处装配/测试调用点）。
 func (s *ApprovalSvc) SetRequireSeparateApprover(v bool) { s.requireSeparate = v }
 
+// SetTimeout 运行时改审批默认超时（settings 页热更新；逐单创建时读，进行中单据不受影响）。
+func (s *ApprovalSvc) SetTimeout(d time.Duration) {
+	if d > 0 {
+		s.timeout = d
+	}
+}
+
+// SetFastTrack 运行时改快速通道（settings 页热更新；enabled=false 摘除，逐单创建时读）。
+func (s *ApprovalSvc) SetFastTrack(enabled bool, fastTimeout time.Duration, maxRisk int) {
+	if !enabled {
+		s.fast = nil
+		return
+	}
+	if fastTimeout <= 0 {
+		fastTimeout = 5 * time.Minute
+	}
+	if maxRisk <= 0 {
+		maxRisk = 1
+	}
+	s.fast = &fastTrack{timeout: fastTimeout, maxRisk: maxRisk}
+}
+
 // NewApprovalSvc 构造。
 func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secret string) *ApprovalSvc {
 	if secret == "" {

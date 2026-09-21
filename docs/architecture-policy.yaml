@@ -1,0 +1,109 @@
+# 扁鹊架构治理策略（批次四十六，对标 ZCode architecture-policy.yaml）
+#
+# 双面设计：本文件既是「声明面」（模块清单 + 依赖方向 + owner，供人阅读与 AI 对齐），
+# 也是「可执行面」（rules 段由 scripts/arch-check.py 逐条执行，`make architecture-check`
+# 门禁；违反即非零退出）。规则必须与仓库事实一致——新增例外走 exceptions 显式登记，
+# 不做静默豁免。
+#
+# 纪律（AGENTS.md 同源）：
+#   - 提交前跑 `make architecture-check`（增量心智：改了哪个模块就看哪条规则）；
+#   - 新依赖方向先改本文件再写代码（policy 先行）；
+#   - 新模块登记 {id, roots, requires, owner} 三元组；
+#   - 例外必须带注释说明原因与拆除条件。
+
+version: 1
+
+# ── 模块清单（声明面；requires = 允许的内部依赖方向，宿主语言为 Go 主模块）──
+modules:
+  - id: model
+    roots: [internal/model]
+    requires: [] # 纯数据层：零内部导入（含 test 文件）
+    owner: platform
+    managed: true
+  - id: repo
+    roots: [internal/repo]
+    requires: [model, conf, ekit]
+    owner: platform
+    managed: true
+  - id: service
+    roots: [internal/service]
+    requires: [model, repo, conf, agents, engine/scheduler, llm, credentials, auth, accesslog]
+    owner: platform
+    managed: true
+  - id: engine
+    roots: [internal/engine]
+    requires: [model, agents, llm, eventbus(见 eventbus), protocol, dispatch]
+    owner: platform
+    managed: true
+    notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）
+  - id: llm
+    roots: [internal/llm]
+    requires: [conf, agentkit]
+    owner: platform
+    managed: true
+    notes: 模型层装饰器（熔断/并发治理/观测）；不得依赖 engine/service/repo
+  - id: auth-accesslog
+    roots: [internal/auth, internal/accesslog]
+    requires: [model, conf]
+    owner: platform
+    managed: true
+  - id: console-web
+    roots: [web/src]
+    requires: [] # 浏览器端：HTTP 只经 src/api 客户端封装（例外见 rules.web）
+    owner: console
+    managed: true
+
+# ── 可执行规则（scripts/arch-check.py 逐条执行；ignore_test = 跳过 _test.go）──
+rules:
+  - id: model-zero-internal
+    desc: 纯数据层零内部导入
+    scope: [internal/model]
+    include: ["*.go"]
+    ignore_test: true
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/"
+  - id: repo-no-upward
+    desc: 数据访问层不得上溯业务/编排/模型治理层
+    scope: [internal/repo]
+    include: ["*.go"]
+    ignore_test: true
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine/(?!statemachine/)|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)/"
+  - id: engine-no-service
+    desc: 编排引擎不得依赖业务服务层（测试文件豁免）
+    scope: [internal/engine]
+    include: ["*.go"]
+    ignore_test: true
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service/"
+  - id: service-no-biz
+    desc: 业务服务层不得依赖 HTTP 装配层（方向：biz → service）
+    scope: [internal/service]
+    include: ["*.go"]
+    ignore_test: true
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz/"
+  - id: llm-isolated
+    desc: 模型层不得依赖引擎/服务/数据访问
+    scope: [internal/llm]
+    include: ["*.go"]
+    ignore_test: true
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)/"
+  - id: web-fetch-client-only
+    desc: 控制台 HTTP 只经 src/api 客户端（例外：SSE 流式需要原生 fetch）
+    scope: [web/src]
+    include: ["*.ts", "*.tsx"]
+    ignore_test: true
+    forbid_call_regex: "(?<![.\\w])fetch\\("
+    allow_paths:
+      - web/src/api/
+      - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）
+
+# ── 全局阈值（ZCode 有 maxFileLines 400 等；扁鹊存量超限面大，标 managed:false
+#    渐进治理—— thresholds 现阶段仅报告不阻断，接管后再收紧）──
+thresholds:
+  max_file_lines: 1200 # 报告口径（不阻断）；超限清单 = 后续收敛 backlog
+  scan_roots: [internal, biz, web/src, tools, run.go]
+
+exceptions: []
+# 示例：
+# - module: engine
+#   rule: engine-no-service
+#   reason: "xxx 过渡期依赖，拆除条件=yyy"
+#   until: "2026-Q4"

@@ -9,7 +9,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: market-harvest market-convert market-test market run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone clean
+.PHONY: market-harvest market-convert market-test market run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone architecture-check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -31,6 +31,9 @@ console-build: ## 控制台前端构建（web/dist；embedded_console 打包前�
 
 build-console: console-build ## 编译本机二进制（内嵌 React 控制台）
 	$(EXPORT) CGO_ENABLED=0 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
+
+architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
+	python3 scripts/arch-check.py $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖）
 	$(EXPORT) hz update --idl idl/bianque.thrift

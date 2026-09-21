@@ -32,7 +32,7 @@ function sortGroups(groups: string[]): string[] {
 
 export function ExpertsView() {
   const { message, modal } = AntApp.useApp();
-  const { experts, groups, allSkills, loading, loaded, reloadWarnings, reloadImpact, reloadExpertCount, fetch, toggle, reload, setSkills } =
+  const { experts, groups, allSkills, loading, loaded, reloadWarnings, reloadImpact, reloadExpertCount, loadExperts, toggle, reload, setSkills } =
     useExpertsStore();
   // 技能挂摘弹窗状态：编辑目标 + 勾选集（覆盖集；「恢复文件默认」走 reset）
   const [editing, setEditing] = useState<ExpertView | null>(null);
@@ -46,8 +46,8 @@ export function ExpertsView() {
   const navigate = useAssetNav((s) => s.navigate);
 
   useEffect(() => {
-    if (!loaded) void fetch();
-  }, [loaded, fetch]);
+    if (!loaded) void loadExperts();
+  }, [loaded, loadExperts]);
 
   // 挂摘弹窗按 provides 分组浏览（Phase D2：辅助人工选型，不做自动选型）。
   const groupedSkillOptions = useMemo(() => {

@@ -1,0 +1,28 @@
+# AGENTS.md — AI 编码代理工作纪律（扁鹊）
+
+面向在 bianque 仓库工作的 AI 编码代理（ZCode 等）与新人。人读版工程约定散见
+docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
+
+## 架构治理
+
+- 提交前跑 `make architecture-check`——规则源=docs/architecture-policy.yaml
+  （模块清单/依赖方向/禁入规则，对标 ZCode architecture-policy）。
+- 依赖方向红线：model 零内部导入；repo 不得上溯 service/engine；engine 不得依赖
+  service（测试豁免）；llm 不得依赖 engine/service/repo；service 不得依赖 biz。
+  新依赖方向先改 policy 再写代码；例外在 policy `exceptions` 显式登记+写拆除条件。
+- web 控制台 HTTP 只经 `web/src/api` 客户端（唯一例外：SSE 流式
+  `hooks/useSessionEvents.ts` 原生 fetch）。
+
+## 本机环境（实弹在案）
+
+- macOS 新 SDK（27.0）与 CLT linker 不兼容 + Xcode 许可未接受：**一切 go build/test
+  带 `CGO_ENABLED=0`**；根治 = 接受许可 + 升级 CLT（用户侧操作）。
+- e2e 用冷门端口（BQ_E2E_PORT=89xx）：多会话并行时 8900/8933 会互踩（pkill+rm
+  数据目录互删，实弹多次在案）。
+
+## 会话协作纪律（历史教训）
+
+- 用户会并行开多个会话实时改文件：动手前看 git log/status；Edit 撞 "modified
+  since read" 必须重读叠加；提交用 `git add <具体路径>`，**禁止 git add -A**
+  （曾卷入 scratch 目录，实弹两次）。
+- 中文文档批量 Edit 后 grep U+FFFD 自检。

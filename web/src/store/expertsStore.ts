@@ -12,7 +12,7 @@ interface ExpertsState {
   reloadWarnings: string[];
   reloadImpact: ReloadImpactView[];
   reloadExpertCount: number;
-  fetch: () => Promise<void>;
+  loadExperts: () => Promise<void>;
   toggle: (slug: string, enabled: boolean) => Promise<boolean>;
   reload: () => Promise<boolean>;
   setSkills: (slug: string, skills: string[], reset: boolean) => Promise<boolean>;
@@ -28,7 +28,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
   reloadImpact: [],
   reloadExpertCount: 0,
 
-  fetch: async () => {
+  loadExperts: async () => {
     set({ loading: true });
     try {
       const r = await expertsApi.listExperts();

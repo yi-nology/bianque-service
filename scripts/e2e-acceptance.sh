@@ -695,13 +695,13 @@ say "凭证平面 P12-P19"
 
 cred_events() { sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE type LIKE 'credential_%' AND $1"; }
 
-# P12 类型名册（ssh testable / kubeconfig 非 testable / ssh 含 via 字段）
+# P12 类型名册（ssh/kubeconfig 均 testable——d70db75 起 kubeconfig 可达性测试上线；ssh 含 via 字段）
 CT=$(curl -s -m 5 "$BASE/api/v1/credential-types" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
 ts={t['name']:t for t in d['types']}
 via=[f['name'] for f in ts.get('ssh',{}).get('fields',[]) if f['kind']=='credential_ref']
-print('OK' if ('ssh' in ts and 'kubeconfig' in ts and ts.get('ssh',{}).get('testable') and not ts.get('kubeconfig',{}).get('testable') and via==['via']) else 'BAD')" 2>/dev/null)
+print('OK' if ('ssh' in ts and 'kubeconfig' in ts and ts.get('ssh',{}).get('testable') and ts.get('kubeconfig',{}).get('testable') and via==['via']) else 'BAD')" 2>/dev/null)
 [ "$CT" = "OK" ] && pass "P12 类型名册（ssh/kubeconfig/testable/via）" || fail "P12 类型名册异常: $CT"
 
 # P13 创建 + 指纹掩码 + 明文不回传 + 重名 409 + 未知类型 400
@@ -730,7 +730,8 @@ TESTR=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/
 echo "$TESTR" | grep -q '"supported":true' && echo "$TESTR" | grep -q '"ok":false' && pass "P15 ssh 测试执行（不可达如实失败）" || fail "P15 测试异常: $TESTR"
 [ "$(cred_events "type='credential_tested'")" -ge 1 ] && pass "P15 credential_tested 事件" || fail "P15 tested 事件缺失"
 KC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"prod-cluster","type":"kubeconfig","fields":{"kubeconfig":"apiVersion: v1\n"}}' > /dev/null; curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"prod-cluster"}')
-echo "$KC" | grep -q '"supported":false' && pass "P15 kubeconfig 不支持测试（supported=false）" || fail "P15 kubeconfig 测试语义异常: $KC"
+# d70db75 起 kubeconfig 支持可达性测试：残缺 kubeconfig（无集群端点）探测必然不可达
+echo "$KC" | grep -q '"supported":true' && echo "$KC" | grep -q '"ok":false' && pass "P15 kubeconfig 测试（残缺配置不可达如实失败）" || fail "P15 kubeconfig 测试语义异常: $KC"
 
 # P16 启停双事件
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/enabled" -d '{"name":"kylin-39","enabled":false}' > /dev/null
@@ -1857,11 +1858,16 @@ done
 [ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
 rm -f knowledge/cases/e2e-kb-probe.md
 
-# ══════ A70-A73：对话引擎面（真队列/续跑预算/思考档位/目标驻留，
-# spec 2026-09-21-conversation-uplift；主实例默认预算 5）══════
-say "A70 真队列：逐条记账 + 队列管理面 + 移除留痕"
+# ══════ A70-A74：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩，
+# spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════
+# A70/A71 用独立实例 8940：BQ_LLM_MOCK_DELAY_MS=1000 拉长单轮编排（主实例 250ms 下
+# 故障链整轮 ~0.8s，注入→GET 的 0.6s 观测窗口必然撞上轮尾消费——2026-09-21 批次
+# 三十六实测 5/5 必现「GET 队列为空但条目已 consumed」；机制无恙，纯观测窗口问题，
+# 延时拉长后窗口稳定落在轮内）。
+say "A70 真队列：逐条记账 + 队列管理面 + 移除留痕（独立实例 8940，delay=1000 拉长轮内窗口）"
+start_bianque_at 8940 local "BQ_LLM_MOCK_DELAY_MS=1000"
 A70_SID=$(create_session "系统出现内存OOM告警，排查一下")
-# 等 running 窗口（A38 同款轮询；mock delay 250ms/调用保证窗口存在），未捕捉到则优雅跳过。
+# 等 running 窗口（A38 同款轮询；mock delay 1000ms/调用保证窗口存在），未捕捉到则优雅跳过。
 A70_RUNNING=0
 for _ in $(seq 1 150); do
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A70_SID'")" = "running" ] && { A70_RUNNING=1; break; }
@@ -1906,6 +1912,7 @@ say "A71 思考档位：设置回读 + 非法档 400"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A70_SID/thinking" -d '{"mode":"off"}' | grep -q '"mode":"off"' && pass "A71 off 档回读" || fail "A71 off 档设置失败"
 curl -s -m 5 "$BASE/api/v1/sessions/$A70_SID" | grep -q '"thinking":"off"' && pass "A71 详情透出档位" || fail "A71 详情缺 thinking"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A70_SID/thinking" -d '{"mode":"turbo"}')" = "400" ] && pass "A71 非法档 400" || fail "A71 非法档应 400"
+finish_bianque_at
 
 say "A72 目标驻留·未达成分支（独立实例 8936，max_auto_continues=1 钳短循环）"
 python3 -c '
@@ -1945,6 +1952,31 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session_target WHERE
   && pass "A73 目标 completed" || fail "A73 目标应 completed"
 finish_bianque_at
 unset BQ_MOCK_GOAL_VERIFIED
+
+say "A74 跨轮历史压缩：压力折叠 + 摘要落库 + 压缩事件（独立实例 8938，threshold=10 必触发）"
+python3 -c '
+src = open("etc/config-local.yaml", encoding="utf-8").read()
+old = "scheduler:\n  max_depth: 5"
+assert src.count(old) == 1, "config-local scheduler 段形态漂移"
+open("etc/config-e2e-compact.yaml", "w", encoding="utf-8").write(src.replace(old, "scheduler:\n  compact_threshold_tokens: 10 # e2e 钳低阈值：一轮报告即超压力\n  max_depth: 5"))
+'
+start_bianque_at 8938 e2e-compact "BQ_MOCK_COMPACT=A74端到端压缩摘要铁证"
+A74_SID=$(create_session "系统出现内存OOM告警，排查一下")
+[ "$(wait_session "$A74_SID" 90)" = "succeeded" ] && pass "A74 首轮 succeeded" || fail "A74 首轮未收敛"
+# 注入续跑：第二轮成功收尾折叠第一轮报告（mock 渲染报告必然超 10 估算 token）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A74_SID/input" \
+  -d '{"text":"继续看下磁盘水位"}' > /dev/null
+[ "$(wait_session "$A74_SID" 90)" = "succeeded" ] && pass "A74 续轮 succeeded" || fail "A74 续轮未收敛"
+A74_ROW=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session_compact WHERE session_id='$A74_SID'")
+[ "${A74_ROW:-0}" = "1" ] && pass "A74 折叠行恰好 1 行" || fail "A74 折叠行异常: $A74_ROW"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT summary FROM bq_session_compact WHERE session_id='$A74_SID'" | grep -q 'A74端到端压缩摘要铁证' \
+  && pass "A74 摘要落库（mock 夹具回显）" || fail "A74 摘要缺失"
+[ "$(events "$A74_SID" "type='history_compacted'")" = "1" ] && pass "A74 history_compacted 恰 1 条" || fail "A74 压缩事件异常"
+A74_PEND=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pendings FROM bq_session_compact WHERE session_id='$A74_SID'" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)))' 2>/dev/null)
+[ "${A74_PEND:-0}" = "1" ] && pass "A74 preserved tail 保留最近一轮原文" || fail "A74 pendings 异常: $A74_PEND"
+steps_of "$A74_SID" | grep -q "workflow/verdict-judge succeeded" && pass "A74 【历史压缩】judge 环节留痕" || fail "A74 缺压缩环节"
+finish_bianque_at
+rm -f etc/config-e2e-compact.yaml
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

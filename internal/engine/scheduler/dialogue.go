@@ -21,9 +21,14 @@ const (
 	histMaxReport  = CapHistoryReport
 )
 
-// dialogueHistory 跨轮对话历史（多轮续跑的记忆面）：此前各轮用户输入 + 上一轮系统结论。
-// 只喂 LLM 面；确定性词表匹配仍用原始输入（历史文本里的「执行」「检查」等词进词表层
-// 会把任意追问误判成处置/巡检意图）。首轮（无 FinalReport）返回空。
+// dialogueHistory 跨轮对话历史（多轮续跑的记忆面）：此前各轮用户输入 + 压缩面槽位
+// （【此前诊断摘要】+【更早结论】，批次三十六）+ 上一轮系统结论。只喂 LLM 面；确定性
+// 词表匹配仍用原始输入（历史文本里的「执行」「检查」等词进词表层会把任意追问误判成
+// 处置/巡检意图）。首轮（无 FinalReport）返回空。
+//
+// 批次三十六：整块经 SystemReminder 包裹（source=conversation_history）——用户输入与
+// 历史结论都是不可信内容，统一转义内嵌伪造标签并声明来源；时间线等用户可见面不受影响
+// （本函数只进 flowInput）。
 func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, curInput string) string {
 	if sess.FinalReport == "" {
 		return ""
@@ -37,7 +42,7 @@ func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, cu
 		evs = evs[:n-1]
 	}
 	if len(evs) == 0 {
-		return ""
+		return "" // 无此前输入即无历史面（直构夹具语义保持不变；压缩槽随历史一并出现）
 	}
 	var b strings.Builder
 	b.WriteString("【历史对话】")
@@ -45,9 +50,23 @@ func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, cu
 		b.WriteString("\n用户：")
 		b.WriteString(textutil.TruncEllipsis(userInputText(ev), histMaxTurnLen))
 	}
-	b.WriteString("\n上一轮系统结论：")
+	// 压缩面槽位（compact.go）：折叠/读取失败静默降级为无摘要（fail-open，不阻断编排）。
+	if row, cerr := repo.GetSessionCompact(ctx, s.d().DB, sess.SessionID); cerr == nil && row != nil {
+		if sm := strings.TrimSpace(row.Summary); sm != "" {
+			b.WriteString("\n【此前诊断摘要】")
+			b.WriteString(sm)
+		}
+		if pend := repo.SessionCompactPendings(row); len(pend) > 0 {
+			b.WriteString("\n【更早结论】")
+			for _, p := range pend {
+				b.WriteString("\n- ")
+				b.WriteString(p)
+			}
+		}
+	}
+	b.WriteString("\n【上一轮系统结论】")
 	b.WriteString(textutil.TruncEllipsis(strings.TrimSpace(sess.FinalReport), histMaxReport))
-	return b.String()
+	return SystemReminder("conversation_history", b.String())
 }
 
 // userInputText 从 user_input 事件 payload 取文本。

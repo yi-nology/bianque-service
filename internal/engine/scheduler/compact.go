@@ -1,0 +1,133 @@
+package scheduler
+
+// 跨轮结论滚动压缩（批次三十六，对标 ZCode compaction 的扁鹊简版）。
+//
+// 问题：FinalReport 是单列——每轮成功收尾覆写时上一轮结论即丢失；dialogueHistory 只能
+// 喂「近 8 条用户输入 + 上一轮结论截 1600 字」，多轮诊断的中期发现滚动蒸发，LLM 重复
+// 探查或自相矛盾。ZCode 的解法是 token 压力触发的两级压缩（microcompact 清旧工具结果 +
+// 全量摘要保留最近一轮），扁鹊取其骨架：
+//
+//   - 折叠时机 = FinalReport 即将被覆写之前（成功收尾/接管/超时/失败四路，见 HandleTask
+//     与 finalizeXxx 调用点）——被覆写的旧结论追加进 bq_session_compact.Pendings（原文
+//     保留，零 LLM 成本）；
+//   - 压力触发 = 摘要+Pendings 估算 token 超过 CompactThresholdTokens 时，起一个
+//     【历史压缩】judge 只读环节把旧摘要+更早结论折叠为结构化摘要（对标 ZCode summary
+//     compaction），保留最近一轮结论原文（preserved tail）；
+//   - 熔断 = 压缩环节连续失败 CompactFailLimit 次停用本会话 LLM 折叠（继续追加原文，
+//     由 MaxCompactPendings 容量护栏兜底），对标 ZCode failureCount 熔断；
+//   - 装配 = dialogueHistory 追加【此前诊断摘要】+【更早结论】槽位，读取失败静默降级
+//     （fail-open：压缩面任何异常都不阻断编排，最坏退化为现状行为）。
+//
+// 成本纪律：不超压力阈值不动 LLM——常规会话每轮只多一行 upsert；折叠环节是收尾路径上
+// 的同步调用（下一轮认领以状态迁移为界，时序天然串行），仅在长会话偶发。
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+const (
+	// DefaultCompactThresholdTokens 压力触发缺省阈值（估算 token）：摘要+近轮结论合计
+	// 超过即折叠。2200 token ≈ 3300 汉字——约等于 2 轮完整结论+摘要的体量，普通 2~3 轮
+	// 会话不触发。
+	DefaultCompactThresholdTokens = 2200
+	// CompactFailLimit 压缩环节连续失败停用阈值（对标 ZCode 熔断：连续失败 ≥3 跳过）。
+	CompactFailLimit = 3
+	// MaxCompactPendings 结论原文保留上限：折叠停用/失败时防 Pendings 无限增长；超限
+	// 丢最旧（丢出来的信息量 ≤ 现状行为——现状只保留 1 轮）。
+	MaxCompactPendings = 4
+)
+
+// compactStepMarker 【历史压缩】环节指令前缀（mock 嗅探标记，勿改字面）。
+const compactStepMarker = "【历史压缩】"
+
+// foldHistoryOnOverwrite FinalReport 覆写前调用：把 sess.FinalReport 里的旧结论折叠进
+// 压缩面。四路覆写点（HandleTask 成功收尾 / 接管 / 超时 / 失败）各自在覆写前调用一次，
+// 同一轮内恰好一处执行（各覆写路径互斥返回），无双折叠。best-effort：任何失败只告警，
+// 不阻断收尾。
+func (s *Scheduler) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
+	if s.d().CompactThresholdTokens < 0 { // 配置显式关闭：压缩面整体旁路（行为=现状）
+		return
+	}
+	prev := strings.TrimSpace(sess.FinalReport)
+	if prev == "" { // 首轮无旧结论可折叠
+		return
+	}
+	ctx, cancel := detachedCtx()
+	defer cancel()
+
+	row, err := repo.GetSessionCompact(ctx, db, sess.SessionID)
+	if err != nil {
+		s.logWarn("session=%s 压缩面读取失败（本轮不折叠）: %v", sess.SessionID, err)
+		return
+	}
+	if row == nil {
+		row = &model.SessionCompact{SessionID: sess.SessionID}
+	}
+	pend := append(repo.SessionCompactPendings(row), textutil.TruncEllipsis(prev, CapCompactPending))
+	if len(pend) > MaxCompactPendings {
+		pend = pend[len(pend)-MaxCompactPendings:]
+	}
+
+	summary := row.Summary
+	threshold := s.d().CompactThresholdTokens
+	if threshold == 0 {
+		threshold = DefaultCompactThresholdTokens
+	}
+	before := EstimateTokens(summary + strings.Join(pend, "\n"))
+	if before > threshold && row.FailCount < CompactFailLimit {
+		if folded, ferr := s.compactSummaryStep(ctx, sess, summary, pend); ferr != nil || strings.TrimSpace(folded) == "" {
+			row.FailCount++
+			s.logWarn("session=%s 历史压缩环节失败（fail_count=%d，连续 %d 次后停用折叠）: %v",
+				sess.SessionID, row.FailCount, CompactFailLimit, ferr)
+		} else {
+			after := EstimateTokens(folded)
+			summary = textutil.TruncEllipsis(strings.TrimSpace(folded), CapCompactSummary)
+			pend = pend[len(pend)-1:] // preserved tail：保留最近一轮结论原文
+			row.FailCount = 0
+			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
+				"before_tokens": before, "after_tokens": after,
+				"summary_chars": len([]rune(summary)), "pending_count": len(pend),
+			})
+		}
+	}
+	row.Summary = summary
+	repo.SetSessionCompactPendings(row, pend)
+	if err := repo.SaveSessionCompact(ctx, db, row); err != nil {
+		s.logWarn("session=%s 压缩面写入失败（本轮折叠丢弃）: %v", sess.SessionID, err)
+	}
+}
+
+// compactSummaryStep 历史压缩环节（judge 只读，留痕可回放、用量照常归因）：把旧摘要与
+// 近轮结论折叠为结构化摘要，返回摘要正文。指令前缀 compactStepMarker 是 mock 分派嗅探
+// 标记（llm/mock.go），不得改动字面。
+func (s *Scheduler) compactSummaryStep(ctx context.Context, sess *model.Session, summary string, pend []string) (string, error) {
+	var b strings.Builder
+	b.WriteString(compactStepMarker + "把以下多轮诊断历史折叠为一份摘要，供下一轮诊断作为背景。要求：保留用户核心诉求、关键发现（具体指标/主机/证据）、已做过的检查与结论、未决问题；丢弃重复表述与过程性叙述。输出统一报告 JSON，摘要正文写在 summary 字段（不超过 1200 字）。\n")
+	if sm := strings.TrimSpace(summary); sm != "" {
+		b.WriteString("【既有摘要】\n" + sm + "\n")
+	}
+	b.WriteString("【待折叠结论】")
+	for _, p := range pend {
+		b.WriteString("\n- " + p)
+	}
+	step, rep, err := s.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", JudgeSlug, "readonly", b.String(), 1, nil)
+	_ = step // 环节留痕已落库；降级判定走报告结构标记（step.Status 不随 DB 迁移回写内存值）
+	if err != nil || rep == nil {
+		return "", err
+	}
+	// LLM 失败在 runAgentStep 内降级为占位报告（err==nil 返回）——占位文本不采信当摘要
+	//（deny-by-default：失败的产出不可信），按失败计入熔断。
+	if isPlaceholder(*rep) || strings.TrimSpace(rep.Summary) == "" {
+		return "", fmt.Errorf("压缩环节降级（%s），摘要不采信", degradedMark)
+	}
+	return strings.TrimSpace(rep.Summary), nil
+}

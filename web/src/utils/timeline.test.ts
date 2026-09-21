@@ -292,6 +292,16 @@ describe('buildTimeline goal 生命周期事件', () => {
     const ns = notices(buildTimeline(session, [], [asked], {}, null));
     expect(ns[0].text).toBe('❓ 向你澄清：要查哪个域？');
   });
+
+  it('history_compacted 渲染为压缩通知卡（摘要字数/保留轮数/前后估算 token 随卡）', () => {
+    const compacted = ev({
+      id: 1,
+      type: 'history_compacted',
+      payload: { before_tokens: 2400, after_tokens: 620, summary_chars: 380, pending_count: 1 },
+    });
+    const ns = notices(buildTimeline(session, [], [compacted], {}, null));
+    expect(ns[0].text).toBe('🗜️ 跨轮历史已压缩：摘要 380 字 + 保留 1 轮结论原文（估算 2400 → 620 token）');
+  });
 });
 
 describe('buildTimeline intent_routed 决策树', () => {

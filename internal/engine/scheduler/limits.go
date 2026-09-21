@@ -25,4 +25,8 @@ const (
 	CapVerifyReport = 4000
 	// 被中断环节清单的单条明细截断（interruptedStepsNote）。
 	CapInterruptedDetail = 120
+	// 跨轮压缩面（批次三十六，compact.go）：摘要与近轮结论原文的单条上限。摘要压到
+	// 1200 字与接管报告同档；结论原文按对话历史结论槽口径截断。
+	CapCompactSummary = 1200
+	CapCompactPending = CapHistoryReport
 )

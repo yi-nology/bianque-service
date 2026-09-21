@@ -63,6 +63,11 @@ const (
 	EventGoalVerified  = "goal_verified"
 	EventGoalCompleted = "goal_completed"
 
+	// 跨轮历史压缩事件（批次三十六，对标 ZCode CompactBoundary）：【历史压缩】环节把
+	// 旧摘要+近轮结论折叠为结构化摘要后发布——before/after_tokens 为估算口径
+	// （EstimateTokens），summary_chars/pending_count 供时间线卡与排障。
+	EventHistoryCompacted = "history_compacted"
+
 	// 跨副本取消控制事件（P2-1）：Cancel API 在本副本信号未命中时发布，各副本监视器
 	// 轮询 bq_event 命中本副本取消句柄即协作中止（append-only 幂等：非执行副本 no-op）。
 	EventSessionCancelRequested = "session_cancel_requested"

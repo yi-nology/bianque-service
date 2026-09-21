@@ -244,6 +244,10 @@ type Config struct {
 		// 是否自动以排队输入重开一轮（仍受 MaxAutoContinues 预算约束）。缺省关=保守
 		// 取向（对齐 ZCode「中断后队列不自动续跑」），但失败收尾会明示结算排队并留痕。
 		RetryQueuedOnFailure bool `yaml:"retry_queued_on_failure"`
+		// CompactThresholdTokens 跨轮压缩压力阈值（批次三十六）：摘要+近轮结论估算
+		// token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。
+		// 估算口径为字符÷3、CJK×2（scheduler.EstimateTokens），非 provider 真值。
+		CompactThresholdTokens int `yaml:"compact_threshold_tokens"`
 	} `yaml:"scheduler"`
 
 	// IdentityGuard 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）：

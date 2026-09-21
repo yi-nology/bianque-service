@@ -453,19 +453,20 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
 		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
-		StepTimeout:          time.Duration(cfg.Scheduler.StepTimeout),
-		RecoverStall:         time.Duration(cfg.Cluster.RecoverStall),
-		RecoverDeadOwner:     time.Duration(cfg.Cluster.RecoverDeadOwner),
-		SessionTimeout:       time.Duration(cfg.Scheduler.SessionTimeout),
-		MaxAutoContinues:     budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
-		SessionTokenBudget:   cfg.Scheduler.SessionTokenBudget,                     // P1-4 token 预算（0=不限）
-		SharedWallClock:      cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
-		RetryQueuedOnFailure: cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
-		AnalyzerFirst:        cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
-		GuardChecksumAbort:   cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
-		JudgeEnabled:         cfg.VerdictJudge.JudgeOn(),
-		JudgeFlows:           judgeFlows,
-		JudgeMaxArtifacts:    cfg.VerdictJudge.MaxArtifacts,
+		StepTimeout:            time.Duration(cfg.Scheduler.StepTimeout),
+		RecoverStall:           time.Duration(cfg.Cluster.RecoverStall),
+		RecoverDeadOwner:       time.Duration(cfg.Cluster.RecoverDeadOwner),
+		SessionTimeout:         time.Duration(cfg.Scheduler.SessionTimeout),
+		MaxAutoContinues:       budgetConf(cfg.Scheduler.MaxAutoContinues),           // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
+		SessionTokenBudget:     cfg.Scheduler.SessionTokenBudget,                     // P1-4 token 预算（0=不限）
+		SharedWallClock:        cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
+		RetryQueuedOnFailure:   cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
+		CompactThresholdTokens: cfg.Scheduler.CompactThresholdTokens,                 // 批次三十六跨轮压缩压力阈值（0=缺省 2200，负=关）
+		AnalyzerFirst:          cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
+		GuardChecksumAbort:     cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
+		JudgeEnabled:           cfg.VerdictJudge.JudgeOn(),
+		JudgeFlows:             judgeFlows,
+		JudgeMaxArtifacts:      cfg.VerdictJudge.MaxArtifacts,
 	})
 
 	// 治理与通知组：执行侧就绪后推一遍「文件基座⊕DB 覆盖」（settings 页保存过则重启保持；

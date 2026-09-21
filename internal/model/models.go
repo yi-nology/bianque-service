@@ -26,12 +26,12 @@ type Session struct {
 	// Creator 会话创建者身份（operator JWT sub / "automation:<id>" / "alerts:webhook"）；
 	// 空 = 鉴权关闭期无身份。审批分离（approval.require_separate_approver）据此比对提审人
 	// 与决策人，提审链路 Gate.Submit → Approval.CreatedBy 顺流而下。
-	Creator     string `gorm:"size:64" json:"creator,omitempty"`
-	Entry       string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
-	Host        string `json:"host,omitempty"`
+	Creator string `gorm:"size:64" json:"creator,omitempty"`
+	Entry   string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
+	Host    string `json:"host,omitempty"`
 	// Cluster K8s 集群诊断目标(=kubeconfig 凭证名,如 "106"):诊断目标为集群而非
 	// 单机时填此列(Host 留空)——k8sgpt 面经 sidecar 凭证取数,与 SSH Host 语义互斥。
-	Cluster string `gorm:"size:64" json:"cluster,omitempty"`
+	Cluster     string `gorm:"size:64" json:"cluster,omitempty"`
 	Status      string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
 	CurrentStep string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
 	Title       string `json:"title,omitempty"`
@@ -235,17 +235,17 @@ func (AutomationRun) TableName() string { return "bq_automation_run" }
 // status: received →（creating 认领过渡）→ session_created / merged → resolved。
 // 表 bq_alert。
 type Alert struct {
-	ID          uint64     `gorm:"primaryKey" json:"id"`
-	Source      string     `gorm:"size:64;index" json:"source"` // alertmanager|nightingale|zabbix|…
-	Fingerprint string     `gorm:"size:256;uniqueIndex:uq_alert_fp" json:"fingerprint"`
-	StartsAt    string     `gorm:"size:40;uniqueIndex:uq_alert_fp" json:"starts_at"` // RFC3339（空=服务端补当前）
-	Severity    string     `gorm:"size:16" json:"severity"`                          // critical|warning|info
-	Host        string     `gorm:"size:64;index" json:"host"`                        // labels.host 槽位（风暴合并同档分桶锚）
-	Title       string     `gorm:"size:512" json:"title"`
-	Labels      string     `gorm:"type:text" json:"labels"`      // JSON（logredact 后落库）
-	Annotations string     `gorm:"type:text" json:"annotations"` // JSON（logredact 后落库）
-	SessionID   string     `gorm:"size:64;index" json:"session_id"`
-	Status      string     `gorm:"size:24;index" json:"status"`
+	ID          uint64 `gorm:"primaryKey" json:"id"`
+	Source      string `gorm:"size:64;index" json:"source"` // alertmanager|nightingale|zabbix|…
+	Fingerprint string `gorm:"size:256;uniqueIndex:uq_alert_fp" json:"fingerprint"`
+	StartsAt    string `gorm:"size:40;uniqueIndex:uq_alert_fp" json:"starts_at"` // RFC3339（空=服务端补当前）
+	Severity    string `gorm:"size:16" json:"severity"`                          // critical|warning|info
+	Host        string `gorm:"size:64;index" json:"host"`                        // labels.host 槽位（风暴合并同档分桶锚）
+	Title       string `gorm:"size:512" json:"title"`
+	Labels      string `gorm:"type:text" json:"labels"`      // JSON（logredact 后落库）
+	Annotations string `gorm:"type:text" json:"annotations"` // JSON（logredact 后落库）
+	SessionID   string `gorm:"size:64;index" json:"session_id"`
+	Status      string `gorm:"size:24;index" json:"status"`
 	// CallbackURL 告警源回推地址（轻量回写 C1）：webhook 入站携带、会话终态回推处理结果
 	// JSON（有损不阻塞；失败仅审计留痕）。
 	CallbackURL string     `gorm:"size:512" json:"callback_url,omitempty"`
@@ -347,9 +347,9 @@ type SessionCompact struct {
 	// Summary 历史结论压缩摘要（空=尚未折叠过）。
 	Summary string `gorm:"type:text" json:"summary,omitempty"`
 	// Pendings 近几轮结论原文（JSON 字符串数组，旧→新；每条写入时已截断）。
-	Pendings  string `gorm:"type:text" json:"pendings,omitempty"`
+	Pendings string `gorm:"type:text" json:"pendings,omitempty"`
 	// FailCount 压缩摘要连续失败计数（≥CompactFailLimit 停用本会话折叠，防反复烧 LLM）。
-	FailCount int    `json:"fail_count,omitempty"`
+	FailCount int       `json:"fail_count,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

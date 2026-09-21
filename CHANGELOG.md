@@ -3,6 +3,38 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次三十六：跨轮上下文记忆面（ZCode 对标第二波）
+
+背景：第一波（批次三十四）收口中断/队列/续跑/思考后，对 zai-org/ZCode 完整源码仓
+（core 包 compact/context/system-reminder）做第二波勘探。扁鹊多轮诊断的记忆面只有
+「近 8 条用户输入 + 上一轮结论截 1600 字」——final_report 单列每轮覆写，中期发现滚动
+蒸发，长会话 LLM 重复探查。设计取舍见 `docs/ZCODE_WAVE2_SPEC.md`。
+
+### Added
+- **跨轮结论滚动压缩**：新表 `bq_session_compact`（会话唯一行：Summary 压缩摘要 +
+  Pendings 近轮结论原文 JSON 数组 + FailCount 熔断计数）。FinalReport 五路覆写点
+  （成功收尾/接管×2/取消/失败/shared 过期超时）前折叠旧结论——追加原文零 LLM 成本；
+  估算 token 超 `scheduler.compact_threshold_tokens`（缺省 2200，负=关闭）才起
+  【历史压缩】judge 只读环节折叠为结构化摘要，保留最近一轮原文（preserved tail）；
+  连续失败 3 次熔断（继续追加原文，容量护栏 4 条丢最旧）；降级占位报告按
+  isPlaceholder 判失败不采信当摘要。
+- **token 估算单源** `scheduler.EstimateTokens`（字符÷3、CJK/全角×2，对标 ZCode 本地
+  估算口径）：压缩压力预判专用，预算结算仍用 provider 真值。
+- **system-reminder 统一注入通道** `scheduler.SystemReminder(source, body)`：source
+  元数据 + 嵌套伪造标签转义（大小写/空白变体）单源；dialogueHistory 整块以
+  source=conversation_history 包裹进 LLM 面（用户可见面零变化）。
+- **压缩观测面**：`history_compacted` 事件（before/after_tokens 估算、summary_chars、
+  pending_count）+ 时间线通知卡（🗜️ 摘要字数/保留轮数/前后 token）+【历史压缩】环节
+  留痕可回放、用量照常归因。
+- **e2e A74**（独立实例 8938）：threshold=10 钳低阈值 + BQ_MOCK_COMPACT 回显——续轮
+  折叠、摘要落库、压缩事件恰 1 条、preserved tail、judge 环节留痕全断言。
+
+### Changed
+- dialogueHistory 装配扩容：【历史对话】→【此前诊断摘要】→【更早结论】→【上一轮
+  系统结论】四段；压缩面读取失败静默降级（fail-open 不阻断编排）。
+- 契约测试 parseIDLRoutes 正则补 api.delete——a0eb019 起队列/目标 DELETE 端点被误报
+  孤儿（存量失败顺手修）。
+
 ## [Phase③] - 2026-09-21 · 批次三十五：诊断链画布编辑器 + chain_node 运行时拓扑 + 包链 def 端点
 
 背景：链模板页 spec §9 裁定「一期不做画布：DSL 即 YAML」，本批次补课——画布为

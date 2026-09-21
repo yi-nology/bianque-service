@@ -20,7 +20,8 @@ import (
 
 // parseIDLRoutes 解析 idl/bianque.thrift 的 service 方法注解，
 // 返回 method+path 归一集合（method 小写）。
-// 仅识别 (api.get="/...") 与 (api.post="/...")。
+// 识别 (api.get|post|put|delete="/...")——delete 自 a0eb019（队列条目/目标撤销）起出现，
+// 此前正则只认 get|post，把已注册的 DELETE 路由误报成孤儿。
 func parseIDLRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	const idlPath = "../../../idl/bianque.thrift"
@@ -32,7 +33,7 @@ func parseIDLRoutes(t *testing.T) map[string]bool {
 
 	routes := map[string]bool{}
 	scanner := bufio.NewScanner(f)
-	re := regexp.MustCompile(`\(api\.(get|post)="(/[^"]+)"\)`)
+	re := regexp.MustCompile(`\(api\.(get|post|put|delete)="(/[^"]+)"\)`)
 	for scanner.Scan() {
 		if m := re.FindStringSubmatch(strings.TrimSpace(scanner.Text())); m != nil {
 			routes[strings.ToLower(m[1])+" "+m[2]] = true

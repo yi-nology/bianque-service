@@ -511,6 +511,17 @@ export function buildTimeline(
         });
         break;
 
+      case 'history_compacted':
+        flushGroup();
+        items.push({
+          kind: 'notice',
+          level: 'info',
+          text: `🗜️ 跨轮历史已压缩：摘要 ${num(ev.payload?.summary_chars) ?? 0} 字 + 保留 ${num(ev.payload?.pending_count) ?? 0} 轮结论原文（估算 ${num(ev.payload?.before_tokens) ?? 0} → ${num(ev.payload?.after_tokens) ?? 0} token）`,
+          subtle: true,
+          ev,
+        });
+        break;
+
       case 'clarify_asked':
         flushGroup();
         items.push({

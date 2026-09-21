@@ -220,10 +220,25 @@ func (m *MockChatModel) render(input []*schema.Message) string {
 	if strings.Contains(last, "【目标核验】") {
 		return mockGoalVerifyReply()
 	}
+	if strings.Contains(last, "【历史压缩】") {
+		return mockCompactReply()
+	}
 	if strings.Contains(last, "【专项诊断】") {
 		return mockSpecialistReply()
 	}
 	return MockReplyText()
+}
+
+// mockCompactReply 历史压缩固定回复（批次三十六）：BQ_MOCK_COMPACT 覆写摘要正文
+// （e2e 断言下一轮 prompt 携带该摘要），缺省=内置固定折叠摘要。
+func mockCompactReply() string {
+	summary := "【压缩摘要】近几轮诊断已确认：负载问题定位于 stress 看门狗进程（CPU 峰值 92%），相关检查与告警闭环已完成；内存与磁盘复核未做。"
+	if v := os.Getenv("BQ_MOCK_COMPACT"); v != "" {
+		summary = v
+	}
+	return `{"agent_name":"workflow/verdict-judge","domain":"历史压缩",` +
+		`"symptom":"检测对象：跨轮诊断历史。","conclusion":"历史已折叠为结构化摘要",` +
+		`"confidence":"high","summary":"` + summary + `","scope":"in"}`
 }
 
 // WithViolationReply 返回一个恒定回复违规 JSON 的 mock（协议拦截测试用）。

@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次四十四：模型调用并发治理（对标 ZCode workflow-concurrency-governor）
+
+背景：扇出场景（故障链 4 路并行专项、巡检多域、并行链分支）同时打同一模型端点，
+配额型供应商直接 429 风暴——breaker 是被动熔断（失败后断），缺主动在飞数治理。
+
+### Added
+- **`llm.call_concurrency` 单模型在飞上限**（0=不限，缺省保守）：`internal/llm`
+  新增 KeyedGate（按键 channel 令牌信号量，FIFO 公平，ctx 排队取消带 ctx.Err()
+  退出）+ GovernorModel 装饰器（Generate/Stream 限在飞透传，WithTools 派生共享
+  闸门——与 BreakerModel 同契约）。挂载点=router build 最内层（限真实端点在飞；
+  failover 切备后备模型按自身模型名另计额度）。
+- **单测四例**：上限封顶（10 并发 cap2 峰值≤2）/按键隔离/排队取消不占名额/不限档
+  直通；GovernorModel 仪器化 mock 断言装饰器在飞封顶。
+
+### 说明
+- agentkit 本仓未动：v0.10.3→HEAD 已积 28 笔收敛提交（含 MCP isError 语义变更），
+  消费跳跃需专门批次回归；governor 待下轮 agentkit 版本收敛时上收为 agentkit/governor
+  （代码即位，迁移为复制级）。
+
 ## [Phase③] - 2026-09-21 · 批次四十三：执行面安全加固（对标 ZCode adapters/exec）
 
 背景：terminalx 的本地执行（审批后真执行链的真身）存在两处与 ZCode exec 机制的差距：

@@ -89,6 +89,8 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		return atomicRouterState(&routerState{def: NewMockChatModel(), defName: "mock-model", judgeSlug: JudgeSlug, mock: true}), nil
 	}
 
+	gate := NewKeyedGate(base.CallConcurrency) // 0=不限（直通）；按模型名限在飞（批次四十四）
+
 	build := func(spec RoleSpec, modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
 			BaseURL:         spec.BaseURL,
@@ -101,7 +103,9 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		if err != nil {
 			return nil, err
 		}
-		return p.Model(), nil
+		// 并发治理最内层包装（限的是真实端点在飞调用；failover 切备后备模型按自身
+		// 模型名另计额度）。
+		return NewGovernorModel(p.Model(), modelName, gate), nil
 	}
 
 	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。

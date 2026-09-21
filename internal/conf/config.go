@@ -70,6 +70,10 @@ type LLMConfig struct {
 	// Pricing 单模型定价（USD / 1M tokens，键=模型名精确匹配）：配了控制台才显示成本估算。
 	// llm_usage 落库时计价并累加会话 cost_usd 列；未配价的调用成本记 0（不阻塞）。
 	Pricing map[string]ModelPricing `yaml:"pricing"`
+	// CallConcurrency 单模型在飞调用上限（批次四十四，对标 ZCode workflow-concurrency
+	// -governor）：按模型名限并发——扇出（故障链 4 路并行/巡检多域/并行链分支）同时打
+	// 同一端点时的 429 风暴治理。0=不限（缺省，保守默认）；排队等待计入调用耗时。
+	CallConcurrency int `yaml:"call_concurrency"`
 }
 
 // Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。

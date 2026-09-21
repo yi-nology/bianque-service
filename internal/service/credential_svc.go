@@ -442,6 +442,13 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 		res.Reason = err.Error()
 		return res
 	}
+	// kubeconfig 类型：自动提取 API server 地址（含 scheme）供 ${kubeconfig_server} 插值
+	//（server 藏在多行 YAML 内，非顶层字段；2026-09-21 k8s 106 审计 P1）。
+	if _, ok := fields["kubeconfig_server"]; !ok {
+		if kc := fields["kubeconfig"]; kc != "" {
+			fields["kubeconfig_server"] = credentials.KubeconfigServer(kc)
+		}
+	}
 	url := credentials.Interpolate(h.URL, row.Name, fields, "")
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

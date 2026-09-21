@@ -35,8 +35,9 @@ func TestBuiltinTypes(t *testing.T) {
 	if !ok {
 		t.Fatal("缺 kubeconfig 类型")
 	}
-	if kc.Testable() {
-		t.Fatal("kubeconfig v1 不应 testable")
+	if !kc.Testable() || kc.Spec.Test.HTTP == nil {
+		// 2026-09-21 起声明 HTTP 可达性测试（${kubeconfig_server} 自动提取）
+		t.Fatal("kubeconfig 类型 test/http 声明缺失")
 	}
 	if len(reg.List()) != 6 { // ssh/kubeconfig/rag/s3/jumpserver/datasources 内建
 		t.Fatalf("类型数 = %d", len(reg.List()))

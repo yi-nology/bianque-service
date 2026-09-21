@@ -78,17 +78,18 @@ func TestCredentialSvcTestDegrades(t *testing.T) {
 	if err != nil || !res.Supported || res.OK || res.Reason == "" {
 		t.Fatalf("nil pool 降级异常: %+v %v", res, err)
 	}
-	// kubeconfig：类型未声明 test → supported=false，不落 tested 事件
+	// kubeconfig：2026-09-21 起类型声明了 HTTP 测试（${kubeconfig_server} 自动提取）——
+	// fixture 的 kubeconfig 无合法 server → Supported=true, OK=false（探测不可达，留痕）。
 	if _, err := svc.Create(ctx, "kubeconfig", "prod", map[string]string{"kubeconfig": "k"}, nil, "t"); err != nil {
 		t.Fatal(err)
 	}
 	res2, err := svc.Test(ctx, "prod", "t")
-	if err != nil || res2.Supported {
-		t.Fatalf("kubeconfig 应 supported=false: %+v %v", res2, err)
+	if err != nil || !res2.Supported || res2.OK || res2.Reason == "" {
+		t.Fatalf("kubeconfig 可达性测试降级异常: %+v %v", res2, err)
 	}
 	events, _ := repo.ListAuditEvents(ctx, db, "credential_tested", 10, 0)
-	if len(events) != 1 {
-		t.Fatalf("tested 事件数 = %d（应仅 ssh 那条）", len(events))
+	if len(events) != 2 {
+		t.Fatalf("tested 事件数 = %d（ssh + kubeconfig 各一条）", len(events))
 	}
 }
 

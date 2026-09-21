@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 	"sync/atomic"
 	"time"
 
@@ -319,8 +320,18 @@ func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned str
 			return d
 		}
 	}
-	if d, ok := r.classifyDisambigMerged(lower, en, wpKw, kwSlots, &trace); ok {
-		return d
+	// 域词短路（2026-09-21 k8s 106 审计 P0）：输入完整命中某启用条目的 route_keyword
+	// 复合短语（rune≥4，防泛词）时消歧让位——泛动词「检查」不再劫持显式领域词
+	//（实弹：「k8s集群诊断:检查节点健康」被「检查」劫去 system-patrol，容器自检冒充集群）。
+	// 短路仅跳过消歧层：P0 守门与词表层照常（该短语本会被词表层命中）。
+	// 显式域词命中 → 消歧让位（泛动词「检查」不得劫持领域词）
+	if _, _, explicit := longestDomainKeyword(r.table.Entries(), lower, en); !explicit {
+		if d, ok := r.classifyDisambigMerged(lower, en, wpKw, kwSlots, &trace); ok {
+			return d
+		}
+	} else {
+		trace = append(trace, TraceNode{Layer: "disambig", Label: "域词短路",
+			Detail: "输入显式命中领域关键词（route_keyword），消歧让位"})
 	}
 	if pinned == "" {
 		if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
@@ -462,6 +473,30 @@ func (r *IntentRouter) classifyHard(lower string, en func(string) bool, trace *[
 
 // classifyDisambigMerged 消歧匹配层（二阶，优先级最高）+ 同句方案意图合并。ok=true 时
 // dec.Trace 已装配。
+// longestDomainKeyword 输入显式命中的最长 route_keyword 复合短语所属条目
+//（rune≥4，防单/双字泛词；lower 已归一）。多域同现时最长者胜（k8s集群诊断 > 检查健康）。
+// 返回 ok=true 表示存在显式域词命中——消歧让位、仲裁不翻案（显式点名优先）。
+func longestDomainKeyword(entries []*agents.RouteEntry, lower string, en func(string) bool) (string, string, bool) {
+	bestKw, bestSlug := "", ""
+	for _, e := range entries {
+		if en != nil && !en(e.Slug) {
+			continue
+		}
+		for _, kw := range e.RouteKeywords {
+			if utf8.RuneCountInString(kw) < 4 || !strings.Contains(lower, strings.ToLower(kw)) {
+				continue
+			}
+			if len([]rune(kw)) > len([]rune(bestKw)) {
+				bestKw, bestSlug = kw, e.Slug
+			}
+		}
+	}
+	if bestKw == "" {
+		return "", "", false
+	}
+	return bestSlug, bestKw, true
+}
+
 func (r *IntentRouter) classifyDisambigMerged(lower string, en func(string) bool,
 	wpKw string, kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	if d, ok := r.classifyDisambig(lower, trace, en); ok {
@@ -661,6 +696,11 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]TraceNode,
 	route, slug, prio string, conf float64, reason string, llmSlots, kwSlots Slots) (Decision, bool) {
 	sups := r.suppressedKeywordHits(lower, en)
+	// 域词短路一致性（P0 配套）：LLM 命中的条目被输入显式点名（route_keyword 包含）
+	// 时，其他域词不得仲裁翻案——显式点名优先于优先级（k8s 集群诊断 不被「检查健康」P1 压制）。
+	if hitSlug, _, explicitHit := longestDomainKeyword(r.table.Entries(), lower, en); explicitHit && hitSlug == slug {
+		sups = nil
+	}
 	best := arbitrate(sups, prio)
 	llmDetail := fmt.Sprintf("conf=%.2f %s%s", conf, reason, planSuffix(llmSlots))
 	llmTarget := slug

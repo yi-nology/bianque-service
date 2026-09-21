@@ -27,6 +27,9 @@ struct SessionView {
     20: i32 goal_iteration        (api.json="goal_iteration")
     21: string cluster            (api.json="cluster")       // K8s 诊断目标集群（=kubeconfig 凭证名；空=非集群目标）
     22: string goal_next_action   (api.json="goal_next_action")
+    // 跨轮记忆面（批次三十六）：压缩摘要与保留的近轮结论条数（dialogueHistory 装配同源）
+    24: string memory_summary     (api.json="memory_summary") // 历史结论压缩摘要；空=尚未折叠过
+    25: i32 memory_pendings       (api.json="memory_pendings") // 保留近轮结论原文条数
 }
 
 struct StepView {
@@ -109,6 +112,18 @@ struct CancelSessionView {
     1: string session_id          (api.json="session_id")
     2: string status              (api.json="status")
     3: bool accepted              (api.json="accepted")  // true=跨副本受理（202 异步生效，P2-1）
+}
+
+// ── 手动压缩（批次三十六，对标 ZCode /compact）──
+
+struct CompactSessionReq {
+    1: string session_id          (api.path="session_id")
+}
+
+struct CompactSessionView {
+    1: bool compacted             (api.json="compacted")   // true=执行了折叠；false=无待折叠材料
+    2: string summary             (api.json="summary")     // 折叠后摘要（compacted=true 非空）
+    3: i32 pending_count          (api.json="pending_count") // 折叠后保留的近轮结论条数
 }
 
 // ── 排队输入管理面（P2-3 真队列化）──

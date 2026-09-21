@@ -3,6 +3,29 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次三十六续：会话页记忆面可视 + 手动压缩（对标 ZCode /compact）
+
+背景：批次三十六本体落地跨轮压缩后端面，本批把它搬到用户眼前——ZCode 的 /compact
+是显式维护动作，压缩边界在时间线可见；扁鹊对齐为「记忆标签 + 手动压缩 + 详情透出」。
+
+### Added
+- **手动压缩端点** `POST /api/v1/sessions/:session_id/compact`（IDL 域文件+hz 生成）：
+  `scheduler.CompactNow` 无视 `compact_threshold_tokens` 强制折叠一轮（显式动作不剥夺，
+  负值配置只关自动压力折叠）；preserved tail 底线——只剩最近一轮原文时不折（compacted=
+  false 幂等回包），原文不退化为纯摘要；running/waiting_approval 拒绝 400（与编排并发
+  会竞写压缩面）；manual 事件载荷带 `manual:true`。
+- **会话页记忆标签**（SessionHeader「🧠 记忆 · N 轮」）：Tooltip 展示压缩摘要全文与
+  保留轮数，点击 Popconfirm 触发手动压缩并刷新详情；无折叠材料（首轮/单轮）不渲染——
+  没东西可折的按钮纯属噪音（对齐「总览行动台异常才亮」的认知成本裁定）。
+- **详情透出记忆面**：SessionView 增 `memory_summary`/`memory_pendings`（dialogueHistory
+  装配同源，用户可见模型「记得什么」——扁鹊透明化哲学对齐决策树 trace 留痕）。
+- **e2e A75**（独立实例 8941，threshold=100000 隔离自动面）：三轮后手动压缩 compacted
+  =true+夹具回显、preserved tail 保留 1 条、重压幂等 false、manual 事件恰 1 条、running
+  400。
+
+### Changed
+- 无（纯增面；dialogueHistory 装配与批次三十六本体一致）。
+
 ## [Phase③] - 2026-09-21 · 批次三十六：跨轮上下文记忆面（ZCode 对标第二波）
 
 背景：第一波（批次三十四）收口中断/队列/续跑/思考后，对 zai-org/ZCode 完整源码仓

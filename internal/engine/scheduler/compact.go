@@ -32,6 +32,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 )
 
 const (
@@ -130,4 +131,50 @@ func (s *Scheduler) compactSummaryStep(ctx context.Context, sess *model.Session,
 		return "", fmt.Errorf("压缩环节降级（%s），摘要不采信", degradedMark)
 	}
 	return strings.TrimSpace(rep.Summary), nil
+}
+
+// CompactNow 手动压缩（页面「立即压缩」，对标 ZCode /compact 命令）：无视压力阈值，对
+// 压缩面现有材料（摘要+近轮结论原文）强制折叠一轮。与自动折叠的差别：用户显式动作，
+// 失败响亮返回（不静默降级不熔断计数）；且无视 CompactThresholdTokens 配置（负=只关
+// 自动压力折叠，不剥夺显式操作）。running/waiting_approval 拒绝——与编排并发会竞写
+// 压缩面。返回 (compacted, summary, pendingCount, error)；compacted=false=无待折叠材料。
+func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID string) (bool, string, int, error) {
+	sess, err := repo.GetSession(ctx, db, sessionID)
+	if err != nil {
+		return false, "", 0, err
+	}
+	if sess.Status == model.SessionRunning || sess.Status == model.SessionWaitingApproval {
+		return false, "", 0, ekiterrors.NewBadRequestError("编排进行中，暂不能压缩（等本轮收尾后再试）")
+	}
+	row, err := repo.GetSessionCompact(ctx, db, sessionID)
+	if err != nil {
+		return false, "", 0, err
+	}
+	if row == nil {
+		return false, "", 0, nil
+	}
+	pend := repo.SessionCompactPendings(row)
+	if len(pend) <= 1 {
+		// 无可折材料：preserved tail（最近一轮原文）不折——它是「摘要之外的原文底线」，
+		// 折掉就退化为纯摘要（对标 ZCode Auto 压缩恒保留最近一组原样）。当前 FinalReport
+		// 是活结论槽，也不属于折叠面。
+		return false, row.Summary, len(pend), nil
+	}
+	folded, ferr := s.compactSummaryStep(ctx, sess, row.Summary, pend)
+	if ferr != nil {
+		return false, "", 0, fmt.Errorf("压缩失败: %w", ferr)
+	}
+	summary := textutil.TruncEllipsis(folded, CapCompactSummary)
+	pend = pend[len(pend)-1:] // preserved tail：与自动折叠同口径
+	row.Summary = summary
+	repo.SetSessionCompactPendings(row, pend)
+	if serr := repo.SaveSessionCompact(ctx, db, row); serr != nil {
+		return false, "", 0, serr
+	}
+	before := EstimateTokens(strings.Join(pend, "\n"))
+	s.pub(sessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
+		"before_tokens": before, "after_tokens": EstimateTokens(summary),
+		"summary_chars": len([]rune(summary)), "pending_count": len(pend), "manual": true,
+	})
+	return true, summary, len(pend), nil
 }

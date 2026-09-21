@@ -104,6 +104,12 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 		view.GoalIteration = int32(tgt.Iteration)
 		view.GoalNextAction = tgt.NextAction
 	}
+	// 跨轮记忆面随详情下发（批次三十六）：摘要与保留近轮结论条数，前端头部「记忆」
+	// 标签渲染；无折叠行=零值（尚未折叠过）。
+	if row, merr := deps.Sessions.SessionMemory(ctx, req.SessionID); merr == nil && row != nil {
+		view.MemorySummary = row.Summary
+		view.MemoryPendings = int32(len(repo.SessionCompactPendings(row)))
+	}
 	mw.SuccessResp(c, &session.SessionDetailView{Session: view, Steps: toStepViews(steps)})
 }
 
@@ -1590,4 +1596,22 @@ func ResolveSessionShare(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.ShareResolveView{Token: req.Token, SessionID: sid})
+}
+
+// CompactSession 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact）：无视压力阈值
+// 对现有材料强制折叠一轮；compacted=false=无待折叠材料（200 幂等回包）。
+// @router /api/v1/sessions/:session_id/compact [POST]
+func CompactSession(ctx context.Context, c *app.RequestContext) {
+	var req session.CompactSessionReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	compacted, summary, pendingCount, err := deps.Sessions.CompactSession(ctx, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.CompactSessionView{
+		Compacted: compacted, Summary: summary, PendingCount: int32(pendingCount),
+	})
 }

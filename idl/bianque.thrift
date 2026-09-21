@@ -79,6 +79,9 @@ service BianqueAPI {
     // 设置会话思考档位（P2-4：auto|on|off；下一轮编排生效）
     session.SetThinkingView SetSessionThinking(1: session.SetThinkingReq req) (api.post="/api/v1/sessions/:session_id/thinking")
 
+    // 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact；running/waiting_approval 拒绝）
+    session.CompactSessionView CompactSession(1: session.CompactSessionReq req) (api.post="/api/v1/sessions/:session_id/compact")
+
     // 审批单详情
     approval.ApprovalView GetApproval(1: approval.GetApprovalReq req) (api.get="/api/v1/approvals/:approval_id")
 

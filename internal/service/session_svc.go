@@ -55,8 +55,6 @@ func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string))
 // 超大请求体打爆存储与 token 成本）。
 const maxInputLen = 8000
 
-
-
 // validEntry 入口白名单（IDL 契约：报障/巡检/查询/健康检查/诊断链）。
 var validEntry = map[string]bool{"incident": true, "patrol": true, "query": true, "healthcheck": true, "chain": true}
 
@@ -532,6 +530,25 @@ func (s *SessionSvc) Rename(ctx context.Context, sessionID, title string) (*mode
 		return nil, err
 	}
 	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// ── 跨轮记忆面（批次三十六）──
+
+// SessionMemory 会话压缩面行（详情页记忆面下发；无折叠行=nil）。
+func (s *SessionSvc) SessionMemory(ctx context.Context, sessionID string) (*model.SessionCompact, error) {
+	return repo.GetSessionCompact(ctx, s.db, sessionID)
+}
+
+// CompactSession 手动压缩（页面「立即压缩」，对标 ZCode /compact）：调度器 CompactNow
+// 无视压力阈值强制折叠一轮；running/waiting_approval 由调度器拒绝。
+func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool, string, int, error) {
+	if s.sched == nil {
+		return false, "", 0, ekiterrors.NewBadRequestError("调度器未装配")
+	}
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return false, "", 0, err
+	}
+	return s.sched.CompactNow(ctx, s.db, sessionID)
 }
 
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——

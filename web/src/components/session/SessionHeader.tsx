@@ -1,8 +1,8 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Badge, Button, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined, DeploymentUnitOutlined } from '@ant-design/icons';
+import { App as AntApp, Badge, Button, Popconfirm, Tag, Tooltip, Typography } from 'antd';
+import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined } from '@ant-design/icons';
 import { ShareButton } from './ShareButton';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
@@ -10,6 +10,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
 import { entryPlain, policyModePlain } from '../../utils/vocab';
 import { distillSession, type SkillDraftResult } from '../../api/inventory';
+import { compactSession } from '../../api/sessions';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianquePulse } from '../shared/BianqueMark';
@@ -67,6 +68,57 @@ function TokenBar({ session }: { session: SessionView }) {
         ⚡ {formatTokens(total)} tok{usage.costUsd > 0 && ` · ≈$${usage.costUsd < 0.01 ? usage.costUsd.toFixed(4) : usage.costUsd.toFixed(2)}`}
       </Typography.Text>
     </Tooltip>
+  );
+}
+
+// 记忆面（批次三十六，对标 ZCode /compact）：跨轮结论压缩摘要 + 近轮结论保留数。
+// 无折叠材料（首轮/单轮会话）不渲染——没东西可折，按钮纯属噪音。点击=手动压缩
+// （无视阈值强制折叠一轮）；running/waiting_approval 禁用（与编排并发会竞写压缩面）。
+function MemoryTag({ session }: { session: SessionView }) {
+  const retryDetail = useSessionStore((s) => s.retryDetail);
+  const { message } = AntApp.useApp();
+  const pendings = session.memory_pendings ?? 0;
+  if (!session.memory_summary && pendings === 0) return null;
+  const busy = session.status === 'running' || session.status === 'waiting_approval';
+  const tip = (
+    <div style={{ maxWidth: 320 }}>
+      <div>多轮诊断的历史结论会折叠为摘要、连同近几轮原文进入模型上下文（详情见时间线「历史已压缩」卡）。</div>
+      {session.memory_summary && (
+        <div className="mono" style={{ marginTop: 6, whiteSpace: 'pre-wrap' }}>
+          【摘要】{session.memory_summary}
+        </div>
+      )}
+      {pendings > 0 && (
+        <div className="mono" style={{ marginTop: 4 }}>
+          保留近 {pendings} 轮结论原文
+        </div>
+      )}
+      {!busy && <div style={{ marginTop: 6, color: 'var(--text-secondary)' }}>点击标签立即压缩</div>}
+    </div>
+  );
+  return (
+    <Popconfirm
+      title="立即压缩跨轮记忆？"
+      description="把保留的历史结论折叠为摘要（起一个只读核验环节，历史原文保留最近一轮）"
+      okText="压缩"
+      cancelText="取消"
+      disabled={busy}
+      onConfirm={() =>
+        compactSession(session.session_id)
+          .then((r) => {
+            if (r.compacted) message.success('已压缩跨轮记忆');
+            else message.info('暂无待压缩的新内容');
+            retryDetail();
+          })
+          .catch((e) => message.error(errMsg(e, '压缩失败')))
+      }
+    >
+      <Tooltip title={tip}>
+        <Tag icon={<DatabaseOutlined />} color="cyan" style={{ cursor: busy ? 'default' : 'pointer' }} className="mono">
+          记忆{pendings > 0 && ` · ${pendings} 轮`}
+        </Tag>
+      </Tooltip>
+    </Popconfirm>
   );
 }
 
@@ -134,6 +186,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Tag>
             </Tooltip>
           )}
+          <MemoryTag session={session} />
           <div style={{ flex: 1 }} />
           <SessionControls session={session} />
           <ShareButton session={session} />

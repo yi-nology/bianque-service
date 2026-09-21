@@ -1860,7 +1860,7 @@ done
 [ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
 rm -f knowledge/cases/e2e-kb-probe.md
 
-# ══════ A70-A74：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩，
+# ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，
 # spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════
 # A70/A71 用独立实例 8940：BQ_LLM_MOCK_DELAY_MS=1000 拉长单轮编排（主实例 250ms 下
 # 故障链整轮 ~0.8s，注入→GET 的 0.6s 观测窗口必然撞上轮尾消费——2026-09-21 批次
@@ -1979,6 +1979,44 @@ A74_PEND=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pendings FROM bq_session
 steps_of "$A74_SID" | grep -q "workflow/verdict-judge succeeded" && pass "A74 【历史压缩】judge 环节留痕" || fail "A74 缺压缩环节"
 finish_bianque_at
 rm -f etc/config-e2e-compact.yaml
+
+say "A75 手动压缩（对标 /compact）：无视阈值折叠 + preserved tail 底线 + running 拒绝 + 详情透出（独立实例 8941，threshold=100000 自动折叠永不触发）"
+python3 -c '
+src = open("etc/config-local.yaml", encoding="utf-8").read()
+old = "scheduler:\n  max_depth: 5"
+assert src.count(old) == 1, "config-local scheduler 段形态漂移"
+open("etc/config-e2e-compact2.yaml", "w", encoding="utf-8").write(src.replace(old, "scheduler:\n  compact_threshold_tokens: 100000 # e2e：自动折叠永不触发，只验证手动面\n  max_depth: 5"))
+'
+start_bianque_at 8941 e2e-compact2 "BQ_MOCK_COMPACT=A75手动压缩铁证"
+A75_SID=$(create_session "系统出现内存OOM告警，排查一下")
+[ "$(wait_session "$A75_SID" 90)" = "succeeded" ] && pass "A75 首轮 succeeded" || fail "A75 首轮未收敛"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/input" -d '{"text":"继续看下磁盘水位"}' > /dev/null
+[ "$(wait_session "$A75_SID" 90)" = "succeeded" ] && pass "A75 第二轮 succeeded" || fail "A75 第二轮未收敛"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/input" -d '{"text":"最后确认网络"}' > /dev/null
+[ "$(wait_session "$A75_SID" 90)" = "succeeded" ] && pass "A75 第三轮 succeeded" || fail "A75 第三轮未收敛"
+# 三轮后 pendings=2（append-only，阈值超大方 never 自动折叠）
+A75_C=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/compact" -d "{\"session_id\":\"$A75_SID\"}")
+echo "$A75_C" | grep -q '"compacted":true' && echo "$A75_C" | grep -q 'A75手动压缩铁证' && pass "A75 手动压缩 compacted=true（mock 夹具回显）" || fail "A75 压缩异常: $A75_C"
+echo "$A75_C" | grep -q '"pending_count":1' && pass "A75 preserved tail 保留 1 条" || fail "A75 尾轮保留异常: $A75_C"
+curl -s -m 5 "$BASE/api/v1/sessions/$A75_SID" | grep -q '"memory_summary":"[^"]' && pass "A75 详情透出 memory_summary" || fail "A75 详情缺记忆面"
+# 再压一次：只剩 preserved tail → compacted=false（原文底线不退化为纯摘要）
+A75_C2=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/compact" -d "{\"session_id\":\"$A75_SID\"}")
+echo "$A75_C2" | grep -q '"compacted":false' && pass "A75 幂等重压 compacted=false" || fail "A75 重压应不折叠: $A75_C2"
+[ "$(events "$A75_SID" "type='history_compacted' AND payload LIKE '%manual%'")" = "1" ] && pass "A75 manual 压缩事件恰 1 条" || fail "A75 manual 事件异常"
+# running 会话拒绝（400）
+A75_RUN=$(create_session "系统出现内存OOM告警，排查一下")
+A75_R=0
+for _ in $(seq 1 100); do
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A75_RUN'")" = "running" ] && { A75_R=1; break; }
+  sleep 0.2
+done
+if [ "$A75_R" = "1" ]; then
+  CODE=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_RUN/compact" -d "{\"session_id\":\"$A75_RUN\"}")
+  [ "$CODE" = "400" ] && pass "A75 running 会话拒绝（400）" || fail "A75 running 应 400: $CODE"
+  wait_session "$A75_RUN" 90 > /dev/null
+fi
+finish_bianque_at
+rm -f etc/config-e2e-compact2.yaml
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

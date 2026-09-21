@@ -73,6 +73,7 @@ func Register(r *server.Hertz) {
 			_sessions.GET("/:session_id", append(_getsessionMw(), bianque.GetSession)...)
 			_session_id := _sessions.Group("/:session_id", _session_idMw()...)
 			_session_id.POST("/cancel", append(_cancelsessionMw(), bianque.CancelSession)...)
+			_session_id.POST("/compact", append(_compactsessionMw(), bianque.CompactSession)...)
 			_session_id.POST("/delete", append(_deletesessionMw(), bianque.DeleteSession)...)
 			_session_id.POST("/distill", append(_distillsessionMw(), bianque.DistillSession)...)
 			_session_id.GET("/events", append(_getsessioneventsMw(), bianque.GetSessionEvents)...)

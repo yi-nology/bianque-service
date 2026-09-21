@@ -231,3 +231,53 @@ func TestDialogueHistoryEmptyWithoutEvents(t *testing.T) {
 		t.Fatalf("无历史输入应返回空: %q", got)
 	}
 }
+
+func TestCompactNow(t *testing.T) {
+	// 分支1：有会话无折叠行 → compacted=false（幂等空操作）；不存在会话 → 404
+	db := compactTestDB(t)
+	s := New(Deps{DB: db, Bus: eventbus.New()})
+	if _, _, _, err := s.CompactNow(context.Background(), db, "s-none"); err == nil {
+		t.Fatal("不存在会话应 404")
+	}
+	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s0", CaseID: "c0", Status: model.SessionSucceeded})
+	compacted, summary, n, err := s.CompactNow(context.Background(), db, "s0")
+	if err != nil || compacted || summary != "" || n != 0 {
+		t.Fatalf("无折叠行应幂等空操作: %v %v %q %d", err, compacted, summary, n)
+	}
+
+	// 分支2：只剩 preserved tail（1 条原文）→ 不折（原文底线不退化为纯摘要）
+	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionSucceeded})
+	row := &model.SessionCompact{SessionID: "s1", Summary: "既有摘要"}
+	repo.SetSessionCompactPendings(row, []string{"最近一轮原文"})
+	repo.SaveSessionCompact(context.Background(), db, row)
+	compacted, summary, n, err = s.CompactNow(context.Background(), db, "s1")
+	if err != nil || compacted || summary != "既有摘要" || n != 1 {
+		t.Fatalf("单条 preserved tail 不应折叠: %v %v %q %d", err, compacted, summary, n)
+	}
+
+	// 分支3：两条原文 → LLM 折叠成功，保留最近一轮，manual 事件留痕
+	s2 := foldTestSched(t, db, llm.NewMockChatModel(), 10)
+	row2 := &model.SessionCompact{SessionID: "s2"}
+	repo.SetSessionCompactPendings(row2, []string{longCJKReport("更早结论", 30), "最近一轮原文B"})
+	repo.SaveSessionCompact(context.Background(), db, row2)
+	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s2", CaseID: "c2", Status: model.SessionSucceeded})
+	compacted, summary, n, err = s2.CompactNow(context.Background(), db, "s2")
+	if err != nil || !compacted || !strings.Contains(summary, "压缩摘要") || n != 1 {
+		t.Fatalf("手动压缩应折叠并保留尾轮: %v %v %q %d", err, compacted, summary, n)
+	}
+	row2, _ = repo.GetSessionCompact(context.Background(), db, "s2")
+	pend := repo.SessionCompactPendings(row2)
+	if len(pend) != 1 || !strings.Contains(pend[0], "最近一轮原文B") {
+		t.Fatalf("preserved tail 应保留最近一轮: %v", pend)
+	}
+	var evs []model.Event
+	if err := db.Where("type = ?", eventbus.EventHistoryCompacted).Find(&evs).Error; err != nil || len(evs) != 1 {
+		t.Fatalf("manual 压缩事件应恰 1 条: %d %v", len(evs), err)
+	}
+
+	// 分支4：running 会话拒绝（与编排并发会竞写压缩面）
+	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s3", CaseID: "c3", Status: model.SessionRunning})
+	if _, _, _, err = s2.CompactNow(context.Background(), db, "s3"); err == nil {
+		t.Fatal("running 会话应拒绝手动压缩")
+	}
+}

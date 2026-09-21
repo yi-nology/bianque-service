@@ -37,6 +37,8 @@ export interface SessionView {
   cluster?: string; // K8s 诊断目标集群（=kubeconfig 凭证名；空=非集群目标）
   goal_iteration?: number;
   goal_next_action?: string;
+  memory_summary?: string; // 跨轮结论压缩摘要（批次三十六；空=尚未折叠过）
+  memory_pendings?: number; // 保留近轮结论原文条数
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -196,6 +198,13 @@ export interface CancelGoalResult {
 export interface SetThinkingResult {
   session_id: string;
   mode: string;
+}
+
+// 手动压缩跨轮记忆（批次三十六；compacted=false=无待折叠材料）
+export interface CompactSessionResult {
+  compacted: boolean;
+  summary: string;
+  pending_count: number;
 }
 
 // IDL L78-93（plan_report / llm_risk_assessment 为 JSON 串，见 utils/planReport.ts）

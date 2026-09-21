@@ -490,3 +490,8 @@ func _resolvesessionshareMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _compactsessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

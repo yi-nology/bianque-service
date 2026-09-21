@@ -2,6 +2,7 @@
 import type {
   CancelGoalResult,
   CancelSessionResult,
+  CompactSessionResult,
   CreateSessionResult,
   InjectInputResult,
   ListSessionsResult,
@@ -86,6 +87,12 @@ export function cancelSessionGoal(sessionID: string): Promise<CancelGoalResult> 
 
 export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off'): Promise<SetThinkingResult> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/thinking`, { mode });
+}
+
+// 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact）：无视压力阈值强制折叠一轮；
+// running/waiting_approval 会 400。
+export function compactSession(sessionID: string): Promise<CompactSessionResult> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/compact`, { session_id: sessionID });
 }
 
 // 会话标题重命名（任意状态；历史事件原文不动）。

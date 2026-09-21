@@ -1,0 +1,256 @@
+// 链画布只读渲染层（编辑器与会话页运行时拓扑共用）：视图变换（平移/缩放/适应）、
+// 边几何（含 bypass 侧弧与箭头）、节点/列头/端点渲染、运行态叠加（states）。
+// 结构编辑与属性面板归 ChainDagEditor；这里不持有业务状态，states 由调用方折叠注入。
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { buildChainGraph, CHAIN_TYPE_META } from '../../utils/chainGraph';
+import type { ChainSpecVM, DagEdgeVM } from '../../utils/chainGraph';
+import type { ChainNodeRunState } from '../../utils/chainRuntime';
+
+export interface ChainCanvasHandle {
+  fit(): void;
+  zoom(factor: number): void;
+}
+
+export interface ChainCanvasProps {
+  spec: ChainSpecVM;
+  expertNames?: Record<string, string>;
+  problems?: string[];
+  states?: Record<string, ChainNodeRunState>;
+  selected?: string | null;
+  onSelect?: (path: string | null) => void;
+  fitKey?: string | number; // 变化时重新自动适应画布（打开/切换链）
+  emptyHint?: string;
+}
+
+interface View {
+  x: number;
+  y: number;
+  k: number;
+}
+
+const K_MIN = 0.35;
+const K_MAX = 1.6;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+// 边类着色（与 chainGraph CHAIN_TYPE_META 同源语义；join 中性色固定，与箭头 marker 一致）。
+const DAG_EDGE_COLORS: Record<string, string> = {
+  flow: '#5b8ff6',
+  then: '#3fb950',
+  else: '#faad14',
+  bypass: '#faad14',
+  branch: '#f759ab',
+  join: '#8c8c8c',
+};
+
+// 运行态视觉：右上角状态点（颜色）+ 节点类名（边框/脉动/降透明）。
+const RUN_STATE_VISUAL: Record<string, { color: string; label: string }> = {
+  running: { color: '#5b8ff6', label: '执行中' },
+  succeeded: { color: '#3fb950', label: '成功' },
+  approved: { color: '#3fb950', label: '已批准' },
+  failed: { color: '#ff4d4f', label: '失败' },
+  rejected: { color: '#ff4d4f', label: '已驳回' },
+  expired: { color: '#ff4d4f', label: '已超时' },
+  blocked: { color: '#faad14', label: '被拦降级' },
+  waiting: { color: '#9254de', label: '等待审批' },
+  skipped: { color: '#8c8c8c', label: '未执行' },
+};
+
+function zoomAt(v: View, mx: number, my: number, factor: number): View {
+  const k = clamp(v.k * factor, K_MIN, K_MAX);
+  const r = k / v.k;
+  return { k, x: mx - (mx - v.x) * r, y: my - (my - v.y) * r };
+}
+
+export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(function ChainCanvas(
+  { spec, expertNames, problems, states, selected, onSelect, fitKey, emptyHint },
+  ref,
+) {
+  const [view, setView] = useState<View>({ x: 40, y: 24, k: 1 });
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const panRef = useRef<{ sx: number; sy: number; vx: number; vy: number } | null>(null);
+
+  const graph = useMemo(() => buildChainGraph(spec, { expertNames, problems }), [spec, expertNames, problems]);
+  const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, n])), [graph]);
+
+  const fit = (): void => {
+    const el = containerRef.current;
+    if (!el) return;
+    const k = clamp(Math.min(el.clientWidth / (graph.width + 40), el.clientHeight / (graph.height + 40), 1.2), K_MIN, K_MAX);
+    setView({ k, x: (el.clientWidth - graph.width * k) / 2, y: 16 });
+  };
+
+  useImperativeHandle(ref, () => ({
+    fit,
+    zoom: (factor: number): void => setView((v) => zoomAt(v, 0, 0, factor)),
+  }));
+
+  // 滚轮缩放（原生绑定以 preventDefault，防外层容器滚动）
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      setView((v) => zoomAt(v, e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.12 : 1 / 1.12));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent): void => {
+      if (!panRef.current) return;
+      setView((v) => ({
+        ...v,
+        x: panRef.current!.vx + e.clientX - panRef.current!.sx,
+        y: panRef.current!.vy + e.clientY - panRef.current!.sy,
+      }));
+    };
+    const onUp = (): void => {
+      panRef.current = null;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
+
+  // fitKey 变化（打开/切换链）后自动适应；等容器完成布局再量尺寸
+  useEffect(() => {
+    if (fitKey === undefined) return;
+    const t = setTimeout(fit, 80);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey]);
+
+  // ── 边渲染几何（svg 与节点同处变换容器内，直接用图坐标）──
+  const edgePath = (e: DagEdgeVM): string => {
+    const a = byId[e.from];
+    const b = byId[e.to];
+    if (!a || !b) return '';
+    const x1 = a.x + a.w / 2;
+    const y1 = a.y + a.h;
+    const x2 = b.x + b.w / 2;
+    const y2 = b.y;
+    if (e.cls === 'bypass' && e.bend) {
+      const bx = (x1 + x2) / 2 + e.bend;
+      const my = (y1 + y2) / 2;
+      return `M ${x1} ${y1} Q ${bx} ${my}, ${x2} ${y2}`;
+    }
+    const dy = Math.max(24, (y2 - y1) / 2);
+    return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+  };
+  const edgeMid = (e: DagEdgeVM): { x: number; y: number } | null => {
+    const a = byId[e.from];
+    const b = byId[e.to];
+    if (!a || !b) return null;
+    if (e.cls === 'bypass' && e.bend) {
+      // 二次贝塞尔 t=0.5 点：0.25·P0 + 0.5·P1 + 0.25·P2
+      return { x: (a.x + a.w / 2 + b.x + b.w / 2) / 2 + e.bend / 2, y: (a.y + a.h + b.y) / 2 };
+    }
+    return { x: (a.x + a.w / 2 + b.x + b.w / 2) / 2, y: (a.y + a.h + b.y) / 2 };
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="dag-canvas"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          panRef.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+          onSelect?.(null);
+        }
+      }}
+    >
+      <div style={{ position: 'absolute', inset: 0, transformOrigin: '0 0', transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
+        <svg width={graph.width} height={graph.height} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
+          <defs>
+            {Object.entries(DAG_EDGE_COLORS).map(([cls, color]) => (
+              <marker key={cls} id={`dag-arrow-${cls}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M0,0 L8,4 L0,8 z" fill={color} />
+              </marker>
+            ))}
+          </defs>
+          {graph.edges.map((e, i) => {
+            const d = edgePath(e);
+            if (!d) return null;
+            const mid = edgeMid(e);
+            return (
+              <g key={i} className={`dag-edge dag-edge--${e.cls}`}>
+                <path d={d} markerEnd={`url(#dag-arrow-${e.cls})`} />
+                {e.label && mid && (
+                  <text x={mid.x} y={mid.y} textAnchor="middle">
+                    {e.label}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {graph.nodes.map((n) => {
+          if (n.kind === 'start' || n.kind === 'end') {
+            return (
+              <div key={n.id} className="dag-pill" style={{ left: n.x, top: n.y, width: n.w, height: n.h }}>
+                {n.title}
+              </div>
+            );
+          }
+          if (n.kind === 'branch-label') {
+            return (
+              <div
+                key={n.id}
+                className="dag-branch-label"
+                style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => onSelect?.(n.id.split('#')[0])}
+                title="点击选中所在节点"
+              >
+                {n.title}
+              </div>
+            );
+          }
+          const st = states?.[n.id];
+          const vis = st ? RUN_STATE_VISUAL[st.status] : undefined;
+          return (
+            <div
+              key={n.id}
+              className={[
+                'dag-node',
+                `dag-node--${n.kind}`,
+                n.invalid ? 'dag-node--invalid' : '',
+                selected === n.id ? 'dag-node--selected' : '',
+                st ? `dag-node--st-${st.status}` : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              style={{ left: n.x, top: n.y, width: n.w, height: n.h, ['--dag-c' as string]: CHAIN_TYPE_META[n.kind]?.color }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => onSelect?.(n.id)}
+            >
+              {vis && (
+                <span
+                  className={`dag-run-dot${st?.status === 'running' || st?.status === 'waiting' ? ' dag-run-dot--pulse' : ''}`}
+                  style={{ background: vis.color }}
+                  title={st?.branch ? `${vis.label}（${st.branch === 'then' ? '命中' : '未命中'}）` : vis.label}
+                />
+              )}
+              <div className="dag-node-badge">{n.badge}</div>
+              <div className="dag-node-title" title={n.title}>
+                {n.title}
+              </div>
+              <div className="dag-node-sub" title={n.sub}>
+                {n.sub}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {spec.steps.length === 0 && <div className="dag-hint">{emptyHint ?? '空链：用左上「添加节点」放入第一个步骤'}</div>}
+    </div>
+  );
+});

@@ -1,40 +1,33 @@
 // 链模板页（spec 2026-09-18-chain-v2-workflow §9）：自定义诊断链管理——列表（启停/运行/
-// 编辑/删除）+ YAML 编辑抽屉（保存期校验清单回显）+ 触发弹窗。一期不做画布：DSL 即 YAML。
+// 记录/编辑/删除）+ 画布编辑器（DAG 拓扑 + 属性面板 + YAML 直编 + 客户端预检/服务端校验）
+// + 触发弹窗（目标主机必填提示防 execute 静默落本机）。
 // 语义提醒：链可派发不可路由——触发只有手动 run / automation entry=chain / 告警 labels.chain。
-import { App as AntApp, Alert, Button, Drawer, Form, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from 'antd';
-import { CaretRightOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from 'antd';
+import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import * as chainsApi from '../../api/chains';
-import type { ChainTemplateView } from '../../types/api';
+import type { ChainRun, ChainTemplateView } from '../../types/api';
+import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { SessionStatusTag } from '../shared/StatusTag';
 import { errMsg } from '../../api/client';
+import { fmtDateTime } from '../../utils/datetime';
 import { useListResource } from '../../hooks/useListResource';
-
-const SPEC_TEMPLATE = `slug: workflow/custom/my-chain
-name: 我的诊断链
-description: 示例：内存分析 → 低置信转人工闸门
-steps:
-  - agent: specialists/memory-analysis
-    instruction: "针对 {{input}} 做内存分析"
-  - type: condition
-    when: {field: confidence, op: eq, value: low}
-    then:
-      - type: approval
-        prompt: "自动分析置信度不足，是否继续深度诊断？"
-  - type: notify
-    message: "诊断链完成：{{summary}}"
-`;
+import { ChainDagEditor } from './ChainDagEditor';
 
 export function ChainsView() {
   const { message } = AntApp.useApp();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChainTemplateView | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [form] = Form.useForm<{ slug: string; name: string; description: string; spec_yaml: string }>();
   const [runFor, setRunFor] = useState<ChainTemplateView | null>(null);
   const [runInput, setRunInput] = useState('');
+  const [runHost, setRunHost] = useState('');
+  const [runsFor, setRunsFor] = useState<ChainTemplateView | null>(null);
+  const [runs, setRuns] = useState<ChainRun[]>([]);
+  const [runsLoading, setRunsLoading] = useState(false);
   const selectSession = useSessionStore((s) => s.selectSession);
+  const openSession = useAssetNav((s) => s.openSession);
 
   const { rows, loading, refetch: fetchList } = useListResource<ChainTemplateView>(
     async () => (await chainsApi.listChains()).chains ?? [],
@@ -43,44 +36,23 @@ export function ChainsView() {
 
   const openCreate = () => {
     setEditing(null);
-    form.setFieldsValue({ slug: '', name: '', description: '', spec_yaml: SPEC_TEMPLATE });
     setFormOpen(true);
   };
 
   const openEdit = (t: ChainTemplateView) => {
     setEditing(t);
-    form.setFieldsValue({ slug: t.slug, name: t.name, description: t.description, spec_yaml: t.spec_yaml });
     setFormOpen(true);
   };
 
-  const save = async (): Promise<void> => {
-    const values = await form.validateFields();
-    setSaving(true);
-    try {
-      if (editing) {
-        await chainsApi.updateChain(editing.id, {
-          name: values.name,
-          description: values.description,
-          spec_yaml: values.spec_yaml,
-        });
-        message.success('链模板已更新');
-      } else {
-        await chainsApi.createChain({
-          slug: values.slug,
-          name: values.name,
-          description: values.description,
-          spec_yaml: values.spec_yaml,
-        });
-        message.success('链模板已创建（默认停用，启用后可触发）');
-      }
-      setFormOpen(false);
-      fetchList();
-    } catch (e) {
-      // 校验失败 400 清单原样回显（逐条问题定位到 steps[i]）
-      message.error(errMsg(e, '保存失败'));
-    } finally {
-      setSaving(false);
-    }
+  // 链运行历史（entry=chain 会话，slug=pinned_expert 查询键）。
+  const openRuns = (t: ChainTemplateView) => {
+    setRunsFor(t);
+    setRunsLoading(true);
+    void chainsApi
+      .getChainRuns(t.slug)
+      .then((r) => setRuns(r.runs ?? []))
+      .catch((e) => message.error(errMsg(e, '运行记录加载失败')))
+      .finally(() => setRunsLoading(false));
   };
 
   const toggle = async (t: ChainTemplateView, enabled: boolean): Promise<void> => {
@@ -110,7 +82,7 @@ export function ChainsView() {
       return;
     }
     try {
-      const r = await chainsApi.runChain(runFor.id, runInput);
+      const r = await chainsApi.runChain(runFor.id, runInput, runHost.trim());
       message.success('已触发，正在打开会话时间线');
       setRunFor(null);
       setRunInput('');
@@ -137,7 +109,7 @@ export function ChainsView() {
         <Alert
           type="info"
           showIcon
-          message="节点五类：agent（专家）/ tool（只读 MCP 工具）/ condition（确定性分支）/ approval（人工闸门）/ notify（通知）"
+          message="节点七类：agent（专家）/ tool（只读 MCP 工具）/ condition（确定性分支）/ approval（人工闸门）/ notify（通知）/ execute（预置处置）/ parallel（并行）"
           style={{ padding: '4px 12px' }}
         />
         <Table<ChainTemplateView>
@@ -175,7 +147,7 @@ export function ChainsView() {
             { title: '创建人', width: 110, dataIndex: 'created_by' },
             {
               title: '操作',
-              width: 250,
+              width: 300,
               render: (_, t) => (
                 <Space size={4}>
                   <Button
@@ -187,6 +159,9 @@ export function ChainsView() {
                     onClick={() => setRunFor(t)}
                   >
                     运行
+                  </Button>
+                  <Button size="small" icon={<HistoryOutlined />} onClick={() => openRuns(t)}>
+                    记录
                   </Button>
                   <Button size="small" onClick={() => openEdit(t)}>
                     编辑
@@ -203,45 +178,60 @@ export function ChainsView() {
         />
       </Space>
 
+      <ChainDagEditor open={formOpen} creating={!editing} chain={editing} onClose={() => setFormOpen(false)} onSaved={fetchList} />
+
       <Drawer
-        title={editing ? `编辑链模板：${editing.slug}` : '新建链模板'}
+        title={`运行记录：${runsFor?.slug ?? ''}`}
         width={640}
-        open={formOpen}
+        open={!!runsFor}
         destroyOnClose
-        extra={
-          <Space>
-            <Button onClick={() => setFormOpen(false)}>取消</Button>
-            <Button type="primary" loading={saving} onClick={() => void save()}>
-              保存
-            </Button>
-          </Space>
-        }
-        onClose={() => setFormOpen(false)}
+        onClose={() => setRunsFor(null)}
       >
-        <Form form={form} layout="vertical">
-          <Form.Item
-            name="slug"
-            label="slug"
-            rules={editing ? [] : [{ required: true, pattern: /^workflow\/custom\/[a-z0-9-]+$/, message: '须匹配 workflow/custom/[a-z0-9-]+' }]}
-            extra={editing ? 'slug 不可变（定时任务/告警按 slug 寻址）' : '全局唯一；与包声明链同名会被拒绝'}
-          >
-            <Input disabled={!!editing} placeholder="workflow/custom/disk-triage" />
-          </Form.Item>
-          <Form.Item name="name" label="名称">
-            <Input placeholder="磁盘告警分诊链" />
-          </Form.Item>
-          <Form.Item name="description" label="描述">
-            <Input placeholder="告警进来自动分诊，低置信才人工介入" />
-          </Form.Item>
-          <Form.Item
-            name="spec_yaml"
-            label="链定义（YAML）"
-            rules={[{ required: true, message: '链定义必填' }]}
-            extra="步骤专家须已注册；condition 分支深度一层；扁平节点总数 ≤ 12；保存期服务端全量校验"
-          >
-            <Input.TextArea rows={18} style={{ fontFamily: 'monospace', fontSize: 12 }} />
-          </Form.Item>
-        </Form>
+        <Table<ChainRun>
+          rowKey="session_id"
+          size="small"
+          loading={runsLoading}
+          locale={{ emptyText: '这条链还没有触发记录' }}
+          dataSource={runs}
+          pagination={false}
+          columns={[
+            {
+              title: '状态',
+              width: 90,
+              render: (_, r) => <SessionStatusTag status={r.status} />,
+            },
+            {
+              title: '会话',
+              render: (_, r) => (
+                <Space direction="vertical" size={0}>
+                  <Typography.Text style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 300 }}>
+                    {r.title || r.case_id}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
+                    {r.host || '本机'} · {fmtDateTime(r.updated_at)}
+                  </Typography.Text>
+                </Space>
+              ),
+            },
+            {
+              title: '',
+              width: 70,
+              render: (_, r) => (
+                <Button
+                  size="small"
+                  type="link"
+                  style={{ padding: 0 }}
+                  onClick={() => {
+                    setRunsFor(null);
+                    openSession(r.session_id);
+                  }}
+                >
+                  打开
+                </Button>
+              ),
+            },
+          ]}
+        />
       </Drawer>
 
       <Drawer
@@ -255,12 +245,28 @@ export function ChainsView() {
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             以 entry=chain 创建会话（与报障同一治理链：P0 红线/审计门/审批闸门全程生效）。
           </Typography.Text>
-          <Input.TextArea
-            rows={5}
-            value={runInput}
-            onChange={(e) => setRunInput(e.target.value)}
-            placeholder="触发输入，如：检查 /data 分盘 IO 异常"
-          />
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>目标主机</Typography.Text>
+            <Input
+              value={runHost}
+              onChange={(e) => setRunHost(e.target.value)}
+              placeholder="主机名 / IP / ~/.ssh/config 别名；空=本机"
+              style={{ marginTop: 4 }}
+            />
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              含 execute/approval 处置节点的链必须指定目标主机（防命令静默落在服务本机）。
+            </Typography.Text>
+          </div>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>触发输入</Typography.Text>
+            <Input.TextArea
+              rows={5}
+              value={runInput}
+              onChange={(e) => setRunInput(e.target.value)}
+              placeholder="触发输入，如：检查 /data 分盘 IO 异常"
+              style={{ marginTop: 4 }}
+            />
+          </div>
           <Button type="primary" block onClick={() => void run()}>
             触发
           </Button>

@@ -36,51 +36,70 @@ type chainRunState struct {
 
 func (st *chainRunState) nextSeq() int { st.seq++; return st.seq }
 
+// pubChainNode 链节点执行留痕（chain_node 事件）：path 与控制台画布节点 id 同构
+// （"2"=主干第 3 步 / "2/then/0"=条件命中分支 / "3/branch/1/0"=并行分支），会话页
+// 运行时拓扑据此把执行状态高亮回画布。status 与 CaseStep 终态同词表
+// （succeeded/failed/skipped）+ 闸门扩展（running/waiting/approved/rejected/expired/blocked）。
+func (s *Scheduler) pubChainNode(sess *model.Session, st *chainRunState, path, nodeType, status string, extra map[string]any) {
+	payload := map[string]any{"chain": st.chainSlug, "path": path, "node_type": nodeType, "status": status}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainNode, "info", payload)
+}
+
 // execChainSteps 先序执行一段节点（condition 命中分支递归，嵌套 condition 自二期三批
 // 解禁——引擎本就递归）；返回是否出错（闸门驳回不算错——记入 st.aborted 由调用方收口）。
+// prefix 为本段节点的路径前缀（""=主干；"1/then/"=节点 1 命中分支；"3/branch/0/"=并行分支）。
 func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, topID *uint64,
-	steps []agents.ChainStep, st *chainRunState) error {
-	for _, node := range steps {
+	steps []agents.ChainStep, st *chainRunState, prefix string) error {
+	for i, node := range steps {
+		path := prefix + fmt.Sprintf("%d", i)
 		if st.aborted != "" { // 链已终止：余下节点（含分支/并行子图内）逐个 skip 留痕
 			if agents.ChainStepType(node) == "parallel" {
-				for _, br := range node.Branches {
-					s.markBranchSkipped(ctx, sess, topID, st, br.Steps)
+				for bi, br := range node.Branches {
+					s.markBranchSkipped(ctx, sess, topID, st, br.Steps, fmt.Sprintf("%s/branch/%d/", path, bi))
 				}
 			} else {
-				s.skipChainNode(ctx, sess, topID, st, node)
+				s.skipChainNode(ctx, sess, topID, st, node, path)
 			}
 			continue
 		}
 		switch agents.ChainStepType(node) {
 		case "agent":
-			instruction := chainRender(node.Instruction, st, "")
+			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
+			//（此前主干传空串，模板作者在主干用 {{host}} 会拿到残句——2026-09-21 审计）。
+			instruction := chainRender(node.Instruction, st, sess.Host)
+			s.pubChainNode(sess, st, path, "agent", "running", nil)
 			_, rep, err := s.runAgentStep(ctx, sess, topID, st.nextSeq(), st.chainSlug, node.Agent, "readonly", instruction, 2, st.chain)
 			if err != nil || rep == nil {
 				dr := degradedReport(node.Agent, fmt.Errorf("链步骤失败: %v", err))
 				st.append(&dr)
+				s.pubChainNode(sess, st, path, "agent", "failed", nil)
 				metrics.ObserveChainNode("agent", "degraded")
 				continue
 			}
 			st.append(rep)
+			s.pubChainNode(sess, st, path, "agent", "succeeded", nil)
 			metrics.ObserveChainNode("agent", "succeeded")
 		case "tool":
-			rep := s.runToolNode(ctx, sess, topID, st, node)
+			rep := s.runToolNode(ctx, sess, topID, st, node, path)
 			st.append(rep)
 		case "condition":
-			s.runConditionNode(ctx, sess, topID, st, node)
+			s.runConditionNode(ctx, sess, topID, st, node, path)
 		case "parallel":
-			s.runParallelNode(ctx, sess, topID, st, node)
+			s.runParallelNode(ctx, sess, topID, st, node, path)
 		case "approval":
-			if _, err := s.runApprovalNode(ctx, sess, topID, st, node); err != nil {
+			if _, err := s.runApprovalNode(ctx, sess, topID, st, node, path); err != nil {
 				return err // 取消/停机等：上抛给 runPackChain 按既有错误路径收口
 			}
 			// 驳回/超时：st.aborted 已置，下一轮循环按其统一 skip 余下节点
 		case "execute":
-			if err := s.runExecuteNode(ctx, sess, topID, st, node); err != nil {
+			if err := s.runExecuteNode(ctx, sess, topID, st, node, path); err != nil {
 				return err
 			}
 		case "notify":
-			s.runNotifyNode(ctx, sess, topID, st, node)
+			s.runNotifyNode(ctx, sess, topID, st, node, path)
 		default: // 校验层已拦；防御兜底按降级记
 			dr := degradedReport(st.chainSlug, fmt.Errorf("未知节点类型 %q", node.Type))
 			st.append(&dr)
@@ -96,7 +115,7 @@ func (st *chainRunState) append(rep *protocol.Report) {
 }
 
 // runConditionNode 确定性分支：判定+选路+未选分支 skip 留痕。无报告产出，不进聚合。
-func (s *Scheduler) runConditionNode(ctx context.Context, sess *model.Session, topID *uint64, st *chainRunState, node agents.ChainStep) {
+func (s *Scheduler) runConditionNode(ctx context.Context, sess *model.Session, topID *uint64, st *chainRunState, node agents.ChainStep, path string) {
 	take := evalChainWhen(*node.When, st.input, st.last)
 	branch := "else"
 	chosen := node.Else
@@ -105,28 +124,51 @@ func (s *Scheduler) runConditionNode(ctx context.Context, sess *model.Session, t
 		chosen, skipped, branch = node.Then, node.Else, "then"
 	}
 	// 未命中分支整枝 skip 留痕（扁平遍历，每个节点一行——审计可数「没走哪条路」）
-	s.markBranchSkipped(ctx, sess, topID, st, skipped)
+	skippedPrefix := path + "/then/"
+	if branch == "then" {
+		skippedPrefix = path + "/else/"
+	}
+	s.markBranchSkipped(ctx, sess, topID, st, skipped, skippedPrefix)
 	metrics.ObserveChainNode("condition", "succeeded")
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainCondition, "info", map[string]any{
-		"chain": st.chainSlug, "field": node.When.Field, "op": node.When.Op, "value": node.When.Value,
+		"chain": st.chainSlug, "path": path, "field": node.When.Field, "op": node.When.Op, "value": node.When.Value,
 		"branch": branch, "confidence": confidenceString(st.last),
 	})
+	s.pubChainNode(sess, st, path, "condition", "succeeded", map[string]any{"branch": branch})
 	if len(chosen) > 0 {
-		_ = s.execChainSteps(ctx, sess, topID, chosen, st) // 递归：分支节点与主干同一父环节
+		_ = s.execChainSteps(ctx, sess, topID, chosen, st, path+"/"+branch+"/") // 递归：分支节点与主干同一父环节
 	}
 }
 
 // markBranchSkipped 未命中分支的节点逐个落 skipped 环节行（created→skipped 合法迁移）。
+// prefix 为分支容器前缀（与画布节点 id 同构），skip 留痕与执行留痕同一套路径。
 func (s *Scheduler) markBranchSkipped(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, branch []agents.ChainStep) {
-	agents.WalkChainSteps(branch, func(node agents.ChainStep) {
-		s.skipChainNode(ctx, sess, topID, st, node)
+	st *chainRunState, branch []agents.ChainStep, prefix string) {
+	walkChainPaths(prefix, branch, func(node agents.ChainStep, path string) {
+		s.skipChainNode(ctx, sess, topID, st, node, path)
 	})
+}
+
+// walkChainPaths 带路径先序遍历（skip 留痕需要与画布同构的节点路径）。
+func walkChainPaths(prefix string, steps []agents.ChainStep, fn func(agents.ChainStep, string)) {
+	for i, n := range steps {
+		p := prefix + fmt.Sprintf("%d", i)
+		fn(n, p)
+		switch agents.ChainStepType(n) {
+		case "condition":
+			walkChainPaths(p+"/then/", n.Then, fn)
+			walkChainPaths(p+"/else/", n.Else, fn)
+		case "parallel":
+			for bi, br := range n.Branches {
+				walkChainPaths(fmt.Sprintf("%s/branch/%d/", p, bi), br.Steps, fn)
+			}
+		}
+	}
 }
 
 // skipChainNode 单个未执行节点的 skip 留痕行。
 func (s *Scheduler) skipChainNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, node agents.ChainStep) {
+	st *chainRunState, node agents.ChainStep, path string) {
 	label := chainNodeLabel(node)
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.nextSeq(), AgentSlug: label, StepType: chainNodeTypeOf(node), Depth: 2, Status: stepCreated}
@@ -138,13 +180,14 @@ func (s *Scheduler) skipChainNode(ctx context.Context, sess *model.Session, topI
 		s.logf("链 skip 迁移失败: %v", err)
 	}
 	s.pubStepFinished(sess.SessionID, sess.CaseID, step.ID, label, stepSkipped)
+	s.pubChainNode(sess, st, path, chainStepTypeOf(node), "skipped", nil)
 	metrics.ObserveChainNode(chainStepTypeOf(node), "skipped")
 }
 
 // runToolNode MCP 只读工具直调（不经 LLM）：结果原文截断后作报告进链 artifacts。
 // 工具引用形如 server.tool（server 名即 conf mcp.servers 键）；任何失败降级占位不阻塞。
 func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, node agents.ChainStep) *protocol.Report {
+	st *chainRunState, node agents.ChainStep, path string) *protocol.Report {
 	step, createErr, startErr := s.startChainStep(ctx, sess, topID, st.nextSeq(), node.Tool, "readonly")
 	if createErr != nil {
 		dr := degradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
@@ -154,10 +197,12 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 	if startErr != nil {
 		s.logf("工具节点启动迁移失败: %v", startErr)
 	}
+	s.pubChainNode(sess, st, path, "tool", "running", nil)
 	fail := func(reason string) *protocol.Report {
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, reason)
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepFailed)
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, node.Tool, stepFailed)
+		s.pubChainNode(sess, st, path, "tool", "failed", nil)
 		metrics.ObserveChainNode("tool", "degraded")
 		dr := degradedReport(node.Tool, fmt.Errorf("%s", reason))
 		return &dr
@@ -188,6 +233,7 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 	rawRep, _ := json.Marshal(map[string]any{"tool": node.Tool, "snippet": firstLineN(text, 400)})
 	_ = repo.SetStepReport(ctx, s.d().DB, stepID, rawRep)
 	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, node.Tool, stepSucceeded)
+	s.pubChainNode(sess, st, path, "tool", "succeeded", nil)
 	metrics.ObserveChainNode("tool", "succeeded")
 	return &protocol.Report{
 		AgentName: node.Tool, Domain: "工具采集",
@@ -206,7 +252,7 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 // 任何命令）；驳回/超时=链终止（余下节点 skip）；等待失败（取消/停机）骨架内已脱离
 // ctx 收尾防搁浅。
 func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, node agents.ChainStep) (bool, error) {
+	st *chainRunState, node agents.ChainStep, path string) (bool, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "approval", Depth: 2, Status: stepCreated}
 	// 闸门计划=纯问语（无 Recommendation → 无 token/无执行面）；risk 取最低档 1。
@@ -223,7 +269,8 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 		requestType: "chain_gate",
 		afterSubmit: func(approvalID string) {
 			s.pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventChainGateRequested, "info",
-				map[string]any{"chain": st.chainSlug, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
+				map[string]any{"chain": st.chainSlug, "path": path, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
+			s.pubChainNode(sess, st, path, "approval", "waiting", map[string]any{"approval_id": approvalID})
 		},
 	})
 	if err != nil {
@@ -231,14 +278,17 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	}
 	switch out.status {
 	case model.ApprovalApproved:
+		s.pubChainNode(sess, st, path, "approval", "approved", nil)
 		metrics.ObserveChainNode("approval", "succeeded")
 		return true, nil
 	case model.ApprovalRejected:
 		st.aborted = "人工闸门驳回，链终止（余下节点未执行）"
+		s.pubChainNode(sess, st, path, "approval", "rejected", nil)
 		metrics.ObserveChainNode("approval", "rejected")
 		return false, nil
 	default: // expired：deny by default
 		st.aborted = "人工闸门超时未决（deny by default），链终止"
+		s.pubChainNode(sess, st, path, "approval", "expired", nil)
 		metrics.ObserveChainNode("approval", "expired")
 		return false, nil
 	}
@@ -249,7 +299,7 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 // 链预置方案同一条法律）。总闸 ChainAllowExecute 关闭/黑名单/主机缺失 → 降级留痕不阻塞
 // 链；驳回 → 链终止（预置方案无「修订重提」语义——自动改写作者命令是不可接受的意外）。
 func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, node agents.ChainStep) error {
+	st *chainRunState, node agents.ChainStep, path string) error {
 	step, createErr, startErr := s.startChainStep(ctx, sess, topID, st.nextSeq(), st.chainSlug, "execute")
 	if createErr != nil {
 		return fmt.Errorf("execute 节点建行失败: %w", createErr)
@@ -263,6 +313,7 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSkipped)
 		s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainExecuteBlocked, "warn",
 			map[string]any{"chain": st.chainSlug, "reason": reason})
+		s.pubChainNode(sess, st, path, "execute", "blocked", nil)
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSkipped)
 		metrics.ObserveChainNode("execute", "blocked")
 		dr := degradedReport(st.chainSlug, fmt.Errorf("预置处置被拦: %s", reason))
@@ -302,6 +353,7 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, "预置处置提审失败: "+err.Error())
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepFailed)
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepFailed)
+		s.pubChainNode(sess, st, path, "execute", "failed", nil)
 		return err
 	}
 	switch status {
@@ -314,12 +366,14 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 		}
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSucceeded)
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSucceeded)
+		s.pubChainNode(sess, st, path, "execute", "succeeded", nil)
 		metrics.ObserveChainNode("execute", "succeeded")
 	case model.ApprovalRejected:
 		st.aborted = "链内预置处置被驳回（" + strings.TrimSpace(note) + "），链终止"
 		_, _ = repo.SetStepError(ctx, s.d().DB, stepID, st.aborted)
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepFailed)
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepFailed)
+		s.pubChainNode(sess, st, path, "execute", "rejected", nil)
 		metrics.ObserveChainNode("execute", "rejected")
 	}
 	return nil
@@ -331,7 +385,8 @@ func (s *Scheduler) runExecuteNode(ctx context.Context, sess *model.Session, top
 // 占位不阻塞他支。合并：分支报告按分支序追加；last=合并集中置信度最低者（木桶，平手取
 // 分支序靠前者——后续 condition 判定域确定性可重放）。
 func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, node agents.ChainStep) {
+	st *chainRunState, node agents.ChainStep, path string) {
+	s.pubChainNode(sess, st, path, "parallel", "running", nil)
 	sizes := make([]int, len(node.Branches))
 	total := 0
 	for i, br := range node.Branches {
@@ -353,20 +408,24 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 			for k := 0; k < i; k++ {
 				bst.seq += sizes[k]
 			}
-			for _, n := range br.Steps {
+			for j, n := range br.Steps {
+				npath := fmt.Sprintf("%s/branch/%d/%d", path, i, j)
 				switch agents.ChainStepType(n) {
 				case "agent":
+					s.pubChainNode(sess, bst, npath, "agent", "running", nil)
 					_, rep, err := s.runAgentStep(ctx, sess, topID, bst.nextSeq(), st.chainSlug, n.Agent, "readonly", chainRender(n.Instruction, bst, sess.Host), 2, arts)
 					if err != nil || rep == nil {
 						dr := degradedReport(n.Agent, fmt.Errorf("并行分支步骤失败: %v", err))
 						bst.append(&dr)
+						s.pubChainNode(sess, bst, npath, "agent", "failed", nil)
 						metrics.ObserveChainNode("agent", "degraded")
 						continue
 					}
 					bst.append(rep)
+					s.pubChainNode(sess, bst, npath, "agent", "succeeded", nil)
 					metrics.ObserveChainNode("agent", "succeeded")
 				case "tool":
-					bst.append(s.runToolNode(ctx, sess, topID, bst, n))
+					bst.append(s.runToolNode(ctx, sess, topID, bst, n, npath))
 				}
 			}
 			results[i] = bst.chain
@@ -386,18 +445,26 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 		st.last = low
 	}
 	metrics.ObserveChainNode("parallel", "succeeded")
+	s.pubChainNode(sess, st, path, "parallel", "succeeded", nil)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainParallel, "info", map[string]any{
 		"chain": st.chainSlug, "branches": branchNames(node.Branches),
 	})
 }
 
-// chainLowest 报告集中置信度最低者（high>medium>low；平手取先出现者——分支序）。
+// chainLowest 报告集中置信度最低者（high>medium>low；白名单外的值按最低档兜底——
+// 木桶语义下「未知」绝不能冒充最高；平手取先出现者——分支序）。
 func chainLowest(reports []protocol.Report) *protocol.Report {
 	rank := map[string]int{protocol.ConfidenceHigh: 0, protocol.ConfidenceMedium: 1, protocol.ConfidenceLow: 2}
+	rankOf := func(r *protocol.Report) int {
+		if v, ok := rank[strings.ToLower(r.Confidence)]; ok {
+			return v
+		}
+		return len(rank) // 未知值 > low：按最低档参与木桶
+	}
 	var low *protocol.Report
 	for i := range reports {
 		r := &reports[i]
-		if low == nil || rank[strings.ToLower(r.Confidence)] > rank[strings.ToLower(low.Confidence)] {
+		if low == nil || rankOf(r) > rankOf(low) {
 			low = r
 		}
 	}
@@ -414,7 +481,7 @@ func branchNames(brs []agents.ChainBranch) []string {
 
 // runNotifyNode 通知节点：有损推送——未配置/失败一律降级留痕，绝不阻塞链。
 func (s *Scheduler) runNotifyNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *chainRunState, node agents.ChainStep) {
+	st *chainRunState, node agents.ChainStep, path string) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "notify", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, step); err != nil {
@@ -430,6 +497,7 @@ func (s *Scheduler) runNotifyNode(ctx context.Context, sess *model.Session, topI
 	if sent {
 		_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepCreated, stepSucceeded)
 		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSucceeded)
+		s.pubChainNode(sess, st, path, "notify", "succeeded", nil)
 		metrics.ObserveChainNode("notify", "succeeded")
 		return
 	}
@@ -438,6 +506,7 @@ func (s *Scheduler) runNotifyNode(ctx context.Context, sess *model.Session, topI
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainNotifySkipped, "warn",
 		map[string]any{"chain": st.chainSlug, "reason": "webhook 未配置或发送失败"})
 	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSkipped)
+	s.pubChainNode(sess, st, path, "notify", "skipped", nil)
 	metrics.ObserveChainNode("notify", "degraded")
 }
 

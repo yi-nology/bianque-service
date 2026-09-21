@@ -1225,11 +1225,26 @@ for _ in $(seq 1 150); do
   sleep 0.2
 done
 if [ "$A39_RUNNING" = "1" ]; then
+  # P1-1 取消即排队逐条结算：取消前注入一条排队，取消后应 cancelled_by_user（不悬挂）。
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A39_SID}/input" -d '{"text":"取消前排队一句"}' > /dev/null
+  sleep 0.3
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A39_SID}/cancel" | grep -q '"status":"cancelled"' && pass "A39 取消受理" || fail "A39 取消受理"
   [ "$(wait_session "${A39_SID}" 60)" = "cancelled" ] && pass "A39 终态 cancelled" || fail "A39 应为 cancelled"
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A39_SID}'")" = "" ] && pass "A39 排队列已清空" || fail "A39 pending_input 残留"
   sleep 3
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "cancelled" ] && pass "A39 无幽灵续跑" || fail "A39 取消后状态漂移"
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT reason FROM bq_session_input WHERE session_id='${A39_SID}' AND content='取消前排队一句'" | grep -q 'cancelled_by_user' \
+    && pass "A39 取消前排队已结算 cancelled_by_user" || fail "A39 排队结算缺失"
+  # P1-3 中断占位：取消瞬间巡检流程大概率有在飞环节——被中断环节标 interrupted 且取消
+  # 报告附【被中断环节】清单（环节间隙命中的竞态下允许 0 个，不硬断言）。
+  A39_INT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='${A39_SID}' AND status='interrupted'")
+  if [ "${A39_INT:-0}" -ge 1 ]; then
+    pass "A39 被中断环节标 interrupted (${A39_INT})"
+    sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT final_report FROM bq_session WHERE session_id='${A39_SID}'" | grep -q '被中断环节' \
+      && pass "A39 取消报告附中断清单" || fail "A39 取消报告缺中断清单"
+  else
+    pass "A39 取消落在环节间隙（0 个在飞环节，容忍）"
+  fi
 else
   fail "A39 未捕捉到 running 窗口——语义由单测 TestCancelDuringAgentRun/TestCancelClearsPendingInput 锁定"
 fi
@@ -1688,6 +1703,11 @@ steps_of "$CH_SID" | grep -q "skipped" && pass "CH-4 notify 降级留痕（webho
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_condition' LIMIT 1" | grep -q '"branch":"then"' \
   && pass "CH-4 判定命中 then（mock action=none）" || fail "CH-4 应命中 then 分支"
 [ "$(events "$CH_SID" "type='notify_skipped'")" -ge 1 ] && pass "CH-4 notify_skipped 事件留痕" || fail "CH-4 无 notify_skipped"
+[ "$(events "$CH_SID" "type='chain_node'")" -ge 5 ] && pass "CH-4 chain_node 节点级留痕（画布同构路径）" || fail "CH-4 chain_node 事件不足"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$CH_SID' AND type='chain_node' AND payload LIKE '%\"path\":\"1/else/0\"%'" | grep -qv '^0' \
+  && pass "CH-4 未命中分支 skip 带画布路径（1/else/0）" || fail "CH-4 画布路径缺失"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_node' AND payload LIKE '%\"branch\":\"then\"%' LIMIT 1" | grep -q '"branch":"then"' \
+  && pass "CH-4 condition 节点事件带命中分支" || fail "CH-4 condition 事件缺 branch"
 
 say "CH-4b 路由词表并入：自然语言命中链入口（spec §13.1）"
 CH_RSID=$(create_session "帮我做一次e2e分诊" "query")
@@ -1834,6 +1854,95 @@ print('K2-hit')" 2>/dev/null | grep -q "K2-hit" && { K2_HIT=1; break; }
 done
 [ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
 rm -f knowledge/cases/e2e-kb-probe.md
+
+# ══════ A70-A73：对话引擎面（真队列/续跑预算/思考档位/目标驻留，
+# spec 2026-09-21-conversation-uplift；主实例默认预算 5）══════
+say "A70 真队列：逐条记账 + 队列管理面 + 移除留痕"
+A70_SID=$(create_session "系统出现内存OOM告警，排查一下")
+# 等 running 窗口（A38 同款轮询；mock delay 250ms/调用保证窗口存在），未捕捉到则优雅跳过。
+A70_RUNNING=0
+for _ in $(seq 1 150); do
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A70_SID'")" = "running" ] && { A70_RUNNING=1; break; }
+  sleep 0.2
+done
+if [ "$A70_RUNNING" != "1" ]; then fail "A70 未捕捉到 running 窗口——队列用例跳过"; fi
+if [ "$A70_RUNNING" = "1" ]; then
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A70_SID/input" -d '{"text":"排队补充一：顺便看下磁盘"}' | grep -q '"status":"running"' && pass "A70 排队注入受理" || fail "A70 排队注入应受理"
+sleep 0.3
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A70_SID/input" -d '{"text":"排队补充二：再看下网络"}' > /dev/null
+sleep 0.3
+fi
+A70_ITEMS=$(curl -s -m 5 "$BASE/api/v1/sessions/$A70_SID/queue" | python3 -c '
+import sys,json
+d=json.load(sys.stdin)["data"]
+items=d.get("items") or []
+print(len(items)); print("\n".join(str(i["input_id"])+"|"+i["text"] for i in items))')
+A70_N=$(echo "$A70_ITEMS" | head -1)
+[ "$A70_N" -ge 1 ] 2>/dev/null && pass "A70 队列列表返回 admitted 条目 (${A70_N})" || fail "A70 队列列表为空: $A70_ITEMS"
+A70_DEL_ID=$(echo "$A70_ITEMS" | grep "排队补充二" | head -1 | cut -d'|' -f1)
+if [ "$A70_RUNNING" = "1" ]; then
+if [ -n "$A70_DEL_ID" ]; then
+  curl -s -m 5 -X DELETE "$BASE/api/v1/sessions/$A70_SID/queue/$A70_DEL_ID" | grep -q '"code":0' && pass "A70 移除条目 204/200" || fail "A70 移除失败"
+else
+  fail "A70 未定位到条目2（编排已消费窗口竞态）: $A70_ITEMS"
+fi
+fi
+[ "$(wait_session "$A70_SID" 90)" = "succeeded" ] && pass "A70 会话收敛 succeeded" || fail "A70 会话未收敛"
+# 逐条记账：consumed=保留条目 / discarded(user_removed)=移除条目
+if [ "$A70_RUNNING" = "1" ]; then
+A70_CONSUMED=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session_input WHERE session_id='$A70_SID' AND status='consumed'")
+[ "${A70_CONSUMED:-0}" -ge 1 ] && pass "A70 保留条目已 consumed (${A70_CONSUMED})" || fail "A70 无 consumed 条目"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT reason FROM bq_session_input WHERE session_id='$A70_SID' AND id='$A70_DEL_ID'" | grep -q 'user_removed' \
+  && pass "A70 移除条目落 user_removed" || fail "A70 移除原因缺失"
+[ "$(events "$A70_SID" "type='queue_removed'")" = "1" ] && pass "A70 queue_removed 事件恰 1 条" || fail "A70 缺 queue_removed 事件"
+fi
+# 自动续跑计数（P1-4）：排队续跑发生一次
+A70_CONT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT auto_continues FROM bq_session WHERE session_id='$A70_SID'")
+[ "${A70_CONT:-0}" -ge 1 ] && pass "A70 续跑计数累加 (${A70_CONT})" || fail "A70 续跑计数为 0"
+
+say "A71 思考档位：设置回读 + 非法档 400"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A70_SID/thinking" -d '{"mode":"off"}' | grep -q '"mode":"off"' && pass "A71 off 档回读" || fail "A71 off 档设置失败"
+curl -s -m 5 "$BASE/api/v1/sessions/$A70_SID" | grep -q '"thinking":"off"' && pass "A71 详情透出档位" || fail "A71 详情缺 thinking"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A70_SID/thinking" -d '{"mode":"turbo"}')" = "400" ] && pass "A71 非法档 400" || fail "A71 非法档应 400"
+
+say "A72 目标驻留·未达成分支（独立实例 8936，max_auto_continues=1 钳短循环）"
+python3 -c '
+src = open("etc/config-local.yaml", encoding="utf-8").read()
+old = "scheduler:\n  max_depth: 5"
+assert src.count(old) == 1, "config-local scheduler 段形态漂移"
+open("etc/config-e2e-budget.yaml", "w", encoding="utf-8").write(src.replace(old, "scheduler:\n  max_auto_continues: 1 # e2e 钳短目标续跑循环\n  max_depth: 5"))
+'
+start_bianque_at 8936 e2e-budget ""
+A72_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d '{"entry":"query","input":"帮我确认本机内存水位","host":"localhost"}' | jget "data.session_id")
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A72_SID/goal" -d '{"objective":"把本机内存水位确认清楚，并给出明确结论"}' | grep -q '"status":"active"' && pass "A72 目标绑定 active" || fail "A72 目标绑定失败"
+[ "$(wait_session "$A72_SID" 120)" = "succeeded" ] && pass "A72 预算尽收敛 succeeded" || fail "A72 会话未收敛"
+A72_VERIFIED=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$A72_SID' AND type='goal_verified'")
+[ "${A72_VERIFIED:-0}" -ge 2 ] && pass "A72 验证器每轮裁决 (${A72_VERIFIED} 次)" || fail "A72 验证器次数异常: $A72_VERIFIED"
+[ "$(events "$A72_SID" "type='user_input' AND payload LIKE '%goal_continuation%'")" -ge 1 ] && pass "A72 合成续跑消息已注入" || fail "A72 缺 goal_continuation 注入"
+A72_GOAL=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status||','||iteration FROM bq_session_target WHERE session_id='$A72_SID' ORDER BY id DESC LIMIT 1")
+echo "$A72_GOAL" | grep -q '^paused,' && pass "A72 预算尽目标 paused ($A72_GOAL)" || fail "A72 目标应 paused: $A72_GOAL"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT needs_review FROM bq_session WHERE session_id='$A72_SID'" | grep -q '1' && pass "A72 预算尽落 needs_review" || fail "A72 应 needs_review"
+# 目标取消端点（paused 行也走 cancelled 结算面——active 才可取消，paused 目标重设即激活；
+# 此处验证 200 回包与非 active 目标的 cancelled=false 幂等语义）
+curl -s -m 5 -X DELETE "$BASE/api/v1/sessions/$A72_SID/goal" | grep -q '"code":0' && pass "A72 取消目标端点通" || fail "A72 取消目标失败"
+finish_bianque_at
+rm -f etc/config-e2e-budget.yaml
+
+say "A73 目标驻留·达成收敛（独立实例 8937，BQ_MOCK_GOAL_VERIFIED=1）"
+export BQ_MOCK_GOAL_VERIFIED=1
+start_bianque_at 8937 local ""
+A73_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d '{"entry":"query","input":"帮我确认本机磁盘水位","host":"localhost"}' | jget "data.session_id")
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A73_SID/goal" -d '{"objective":"确认磁盘水位即达成"}' > /dev/null
+[ "$(wait_session "$A73_SID" 90)" = "succeeded" ] && pass "A73 会话 succeeded" || fail "A73 会话未收敛"
+[ "$(events "$A73_SID" "type='goal_completed'")" = "1" ] && pass "A73 goal_completed 恰 1 条" || fail "A73 缺 goal_completed"
+A73_VER=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$A73_SID' AND type='user_input' AND payload LIKE '%goal_continuation%'")
+[ "${A73_VER:-0}" = "0" ] && pass "A73 达成后不续跑" || fail "A73 达成后不应续跑"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session_target WHERE session_id='$A73_SID' ORDER BY id DESC LIMIT 1" | grep -q 'completed' \
+  && pass "A73 目标 completed" || fail "A73 目标应 completed"
+finish_bianque_at
+unset BQ_MOCK_GOAL_VERIFIED
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

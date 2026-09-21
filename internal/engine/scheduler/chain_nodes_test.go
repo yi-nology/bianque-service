@@ -69,3 +69,31 @@ func TestChainRender(t *testing.T) {
 		t.Fatalf("值渲染失真: %v", v)
 	}
 }
+
+// TestChainLowestUnknownAsLowest 木桶语义：白名单外的置信度按最低档参与（不能冒充
+// 最高）；平手取先出现者——condition 判定域确定性可重放（2026-09-21 审计收口）。
+func TestChainLowestUnknownAsLowest(t *testing.T) {
+	reports := []protocol.Report{
+		{Confidence: protocol.ConfidenceHigh, Summary: "a"},
+		{Confidence: "unknown", Summary: "b"}, // 白名单外：必须当选最低
+	}
+	low := chainLowest(reports)
+	if low == nil || low.Summary != "b" {
+		t.Fatalf("未知置信度未按最低档处理: %+v", low)
+	}
+	all := []protocol.Report{{Confidence: protocol.ConfidenceLow, Summary: "x"}, {Confidence: protocol.ConfidenceMedium, Summary: "y"}}
+	if low := chainLowest(all); low == nil || low.Summary != "x" {
+		t.Fatalf("正常档位木桶失真: %+v", low)
+	}
+}
+
+// TestExecChainStepsHostRender 主干 agent 节点模板 {{host}} 必须渲染会话主机
+// （与并行分支/execute/approval 同一语义；此前主干传空串——2026-09-21 审计修复）。
+// 这里只验渲染取值口径：chainRender 的 host 实参在 execChainSteps 内为 sess.Host。
+func TestExecChainStepsHostRender(t *testing.T) {
+	st := &chainRunState{input: "磁盘告警", chainSlug: "workflow/custom/a"}
+	got := chainRender("检查 {{host}} 的 {{input}}", st, "kylin-39")
+	if got != "检查 kylin-39 的 磁盘告警" {
+		t.Fatalf("主干 host 渲染失真: %q", got)
+	}
+}

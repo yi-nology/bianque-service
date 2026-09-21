@@ -374,7 +374,7 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
 	st := &chainRunState{chainSlug: ch.Slug, input: input, seq: 1}
-	if err := s.execChainSteps(ctx, sess, &topID, ch.Steps, st); err != nil {
+	if err := s.execChainSteps(ctx, sess, &topID, ch.Steps, st, ""); err != nil {
 		return nil, err
 	}
 	chain := st.chain

@@ -31,6 +31,11 @@ export interface SessionView {
   cost_usd: number; // 成本估算（conf llm.pricing；未配价=0）
   pinned_expert?: string; // 粘性锚点（绑定专家；空=自动路由）
   policy_mode?: PolicyMode; // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design；缺省 confirm）
+  thinking?: string; // 会话级思考档位 auto|on|off（空=auto，P2-4）
+  auto_continues?: number; // 已自动续跑轮数（P1-4 预算面）
+  goal_status?: string; // 目标驻留状态 active|paused（空=无目标，P3-1）
+  goal_iteration?: number;
+  goal_next_action?: string;
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -65,11 +70,72 @@ export interface SessionSummary {
   completion_tokens: number;
   llm_calls: number;
   cost_usd: number;
+  updated_at?: string; // RFC3339；侧栏会话历史时间分组锚点（缺省=旧服务端，落「更早」）
 }
 
 // IDL L44-46
 export interface ListSessionsResult {
   sessions: SessionSummary[];
+}
+
+// 设置域（spec 2026-09-20-console-settings-page）：多模型档案 + 角色分配。
+// 档案=端点+模型+密钥（密钥只出 set/掩码，永不回明文）；角色各指向一个档案名。
+export interface LLMProfile {
+  name: string;
+  base_url: string;
+  api_key_env: string;
+  model: string;
+  fallback_model: string;
+  timeout_seconds: number;
+  context_tokens: number;
+  max_output_tokens: number;
+  api_key_set: boolean;
+  api_key_masked: string;
+}
+
+export interface LLMRoles {
+  fast: string; // 切片/快链：意图分诊/日常问答/聚合
+  deep: string; // 深度思考：方案生成/安全审计等强链
+  judge: string; // 结论合议裁决
+}
+
+export interface ModelPrice {
+  input_per_m: number;
+  output_per_m: number;
+}
+
+export interface LLMSettings {
+  profiles: LLMProfile[];
+  roles: LLMRoles;
+  pricing: Record<string, ModelPrice>; // 生效定价=文件基座⊕覆盖
+  mock: boolean;
+  overridden: boolean;
+}
+
+// LLM 连通性探测结论（直打目标端点，不经 mock 桩）。
+export interface LLMProbe {
+  ok: boolean;
+  latency_ms: number;
+  reply?: string;
+  error?: string;
+}
+
+// 治理与通知组生效视图（审批治理/诊断链与合议/IM 推送；保存即热生效）。
+export interface GovernanceSettings {
+  session_timeout_minutes: number; // 编排墙钟上限（0=关闭）
+  step_timeout_seconds: number; // 单环节 LLM 上限（0=不限）
+  approval_timeout_minutes: number;
+  require_separate_approver: boolean;
+  fast_track_enabled: boolean;
+  fast_track_timeout_minutes: number;
+  fast_track_max_risk: number;
+  chain_allow_execute: boolean;
+  judge_enabled: boolean;
+  notify_url: string;
+  notify_channel: string;
+  notify_base_url: string;
+  session_reports: boolean;
+  overridden: boolean;
 }
 
 // IDL L56-59
@@ -90,6 +156,44 @@ export interface InjectInputResult {
 export interface CancelSessionResult {
   session_id: string;
   status: string;
+  /** true=跨副本受理（202 异步生效，P2-1） */
+  accepted?: boolean;
+}
+
+// 排队输入条目（P2-3 真队列管理面）
+export interface QueueItemView {
+  input_id: number;
+  text: string;
+  takeover?: boolean;
+  created_at: string;
+}
+
+export interface SessionQueueResult {
+  session_id: string;
+  items?: QueueItemView[];
+}
+
+export interface PromoteQueueResult {
+  session_id: string;
+  status: string;
+  /** true=取消句柄未命中，降级排队续跑 */
+  degraded?: boolean;
+}
+
+export interface SetGoalResult {
+  session_id: string;
+  status: string;
+  iteration: number;
+}
+
+export interface CancelGoalResult {
+  session_id: string;
+  cancelled: boolean;
+}
+
+export interface SetThinkingResult {
+  session_id: string;
+  mode: string;
 }
 
 // IDL L78-93（plan_report / llm_risk_assessment 为 JSON 串，见 utils/planReport.ts）
@@ -480,6 +584,37 @@ export interface ChainTemplateView {
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+// 链运行历史条目（entry=chain 会话摘要，slug=pinned_expert 查询键）。
+export interface ChainRun {
+  session_id: string;
+  case_id: string;
+  status: string;
+  title: string;
+  host: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  llm_calls: number;
+  cost_usd: number;
+  updated_at: string; // RFC3339
+}
+
+export interface ChainRunsResult {
+  runs: ChainRun[];
+}
+
+// 保存前校验+结构回显（不落库）：ok=false 时 issues 为逐条问题清单。
+export interface ChainValidateResult {
+  ok: boolean;
+  outline: string;
+  issues: string[];
+}
+
+// 包声明链 def 只读面（GET /chains/def；slug 不在包链集合 spec_yaml 为空串）
+export interface ChainDefGetResult {
+  slug: string;
+  spec_yaml: string;
 }
 
 export interface ListChainsResult {

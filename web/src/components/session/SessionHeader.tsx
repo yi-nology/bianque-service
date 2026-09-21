@@ -1,7 +1,7 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Button, Space, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Tag, Tooltip, Typography } from 'antd';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
@@ -12,6 +12,8 @@ import { distillSession, type SkillDraftResult } from '../../api/inventory';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianquePulse } from '../shared/BianqueMark';
+import { ChainTopologyButton } from '../chains/ChainTopologyButton';
+import { SessionControls } from './SessionControls';
 import { errMsg } from '../../api/client';
 
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
@@ -36,6 +38,7 @@ function TokenBar({ session }: { session: SessionView }) {
         {cachedLabel && <div>{cachedLabel}</div>}
       </div>
       {usage.costUsd > 0 && <div className="mono" style={{ marginTop: 4 }}>成本 ≈ ${usage.costUsd.toFixed(4)}</div>}
+      {usage.reasoningTokens > 0 && <div className="mono">推理 token {formatTokens(usage.reasoningTokens)}</div>}
       {models.length > 1 && (
         <div style={{ marginTop: 6 }}>
           <div style={{ color: 'var(--text-secondary)' }}>按模型</div>
@@ -50,7 +53,8 @@ function TokenBar({ session }: { session: SessionView }) {
         <div style={{ color: 'var(--text-secondary)' }}>按环节</div>
         {agents.map(([agent, u]) => (
           <div key={agent} className="mono">
-            {agent}: {formatTokens(u.prompt)}+{formatTokens(u.completion)} tok × {u.calls}
+            {agent}: {formatTokens(u.prompt)}+{formatTokens(u.completion)}
+            {(u.reasoning ?? 0) > 0 && ` (推理 ${formatTokens(u.reasoning ?? 0)})`} tok × {u.calls}
           </div>
         ))}
       </div>
@@ -67,6 +71,7 @@ function TokenBar({ session }: { session: SessionView }) {
 
 export function SessionHeader({ session }: { session: SessionView }) {
   const needsReview = useSessionStore((s) => s.needsReview);
+  const connected = useSessionStore((s) => s.connected);
   const { message } = AntApp.useApp();
   const [distilling, setDistilling] = useState(false);
   const [draft, setDraft] = useState<SkillDraftResult | null>(null);
@@ -83,8 +88,8 @@ export function SessionHeader({ session }: { session: SessionView }) {
 
   return (
     <>
-      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
-        <Space wrap>
+      <div className="session-topbar">
+        <div className="session-topbar-main">
           <SessionStatusTag status={session.status} />
           {needsReview && (
             <Tooltip title="链路存在失败/降级环节，或处置验证低置信：方案已执行，结果需人工复核后再采信">
@@ -98,7 +103,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
               <BianquePulse />
             </Tooltip>
           )}
-          <b>{session.title || session.case_id}</b>
+          <b className="session-topbar-title">{session.title || session.case_id}</b>
           {session.host && (
             <Tooltip title="目标主机：采集与执行命令的作用机器（localhost = bianque 服务本机）">
               <Tag icon={<DesktopOutlined />} color="gold" style={{ cursor: 'default' }} className="mono">
@@ -120,16 +125,13 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Tag>
             </Tooltip>
           )}
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
-              {session.case_id}
-            </Typography.Text>{' '}
-            · 入口 {entryPlain(session.entry, '—')}
-            {!session.host && ' · 主机 —'}
-            <span style={{ marginLeft: 8 }}>
-              <TokenBar session={session} />
-            </span>
-          </Typography.Text>
+          <div style={{ flex: 1 }} />
+          <SessionControls session={session} />
+          {!connected && (
+            <Tooltip title="实时推送未连接，正在自动重试；期间新事件由轮询补齐，不影响使用">
+              <Badge status="error" text="连接断开" style={{ fontSize: 12 }} />
+            </Tooltip>
+          )}
           {canDistill && (
             <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
               <Button size="small" loading={distilling} onClick={doDistill}>
@@ -137,7 +139,16 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Button>
             </Tooltip>
           )}
-        </Space>
+          <ChainTopologyButton session={session} />
+        </div>
+        <div className="session-topbar-meta">
+          <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
+            {session.case_id}
+          </Typography.Text>
+          <span>入口 {entryPlain(session.entry, '—')}</span>
+          {!session.host && <span>主机 —</span>}
+          <TokenBar session={session} />
+        </div>
       </div>
       <RunbookDrawer open={!!draft} draft={draft} onClose={() => setDraft(null)} />
     </>

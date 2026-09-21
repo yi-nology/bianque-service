@@ -1,6 +1,6 @@
 // 诊断链模板端点（spec 2026-09-18-chain-v2-workflow §7）：模板 CRUD/启停/手动触发。
 // 触发语义：run=entry "chain" 建会话，编排/审批全链与手工会话一致（治理零旁路）。
-import type { ChainTemplateView, CreateChainResult, ListChainsResult, RunChainResult } from '../types/api';
+import type { ChainDefGetResult, ChainRunsResult, ChainTemplateView, ChainValidateResult, CreateChainResult, ListChainsResult, RunChainResult } from '../types/api';
 import { BASE, get, post } from './client';
 
 export interface ChainSpecInput {
@@ -38,4 +38,19 @@ export function runChain(chainId: string, input: string, host?: string): Promise
   return post(`${BASE}/chains/run`, { chain_id: chainId, input, host: host ?? '' });
 }
 
-export type { ChainTemplateView };
+// 链运行历史（entry=chain 会话，新→旧；slug=pinned_expert 查询键）。
+export function getChainRuns(slug: string, limit = 20): Promise<ChainRunsResult> {
+  return get(`${BASE}/chains/runs?slug=${encodeURIComponent(slug)}&limit=${limit}`);
+}
+
+// 保存前校验+结构回显（不落库）：复用服务端全量校验清单，通过则返回只读缩进结构。
+export function validateChain(slug: string, spec_yaml: string): Promise<ChainValidateResult> {
+  return post(`${BASE}/chains/validate`, { slug, spec_yaml });
+}
+
+// 包声明链 def 只读面（运行时拓扑按 slug 寻结构；slug 不在包链集合 → spec_yaml 空串）。
+export function getChainDef(slug: string): Promise<ChainDefGetResult> {
+  return get(`${BASE}/chains/def?slug=${encodeURIComponent(slug)}`);
+}
+
+export type { ChainTemplateView, ChainValidateResult, ChainDefGetResult };

@@ -59,3 +59,45 @@ struct CreateChainView {
 struct RunChainView {
     1: string session_id (api.json="session_id")   // entry=chain 会话，进度走既有 SSE/轮询
 }
+
+struct ChainRunsReq {
+    1: required string slug (api.json="slug") // 链 slug（链会话 pinned_expert 查询键）
+    2: i32 limit            (api.json="limit") // 缺省 20，上限 50
+}
+
+struct ChainRunView {
+    1: string session_id    (api.json="session_id")
+    2: string case_id       (api.json="case_id")
+    3: string status        (api.json="status")
+    4: string title         (api.json="title")
+    5: string host          (api.json="host")
+    6: i64 prompt_tokens    (api.json="prompt_tokens")
+    7: i64 completion_tokens (api.json="completion_tokens")
+    8: i64 llm_calls        (api.json="llm_calls")
+    9: double cost_usd      (api.json="cost_usd")
+    10: string updated_at   (api.json="updated_at") // RFC3339
+}
+
+struct ChainRunsView {
+    1: list<ChainRunView> runs (api.json="runs")
+}
+
+struct ChainValidateReq {
+    1: required string slug      (api.json="slug")      // 新建=表单 slug；编辑=模板行 slug
+    2: required string spec_yaml (api.json="spec_yaml")
+}
+
+struct ChainValidateView {
+    1: bool ok                   (api.json="ok")
+    2: string outline            (api.json="outline")   // 只读缩进结构（ok=true）
+    3: list<string> issues       (api.json="issues")    // 问题清单（ok=false）
+}
+
+struct ChainDefGetReq {
+    1: required string slug (api.query="slug")     // 包声明链 slug（workflow/ 前缀）
+}
+
+struct ChainDefGetView {
+    1: string slug      (api.json="slug")
+    2: string spec_yaml (api.json="spec_yaml")     // ChainDef YAML 文本；slug 不在包链集合为空串
+}

@@ -23,6 +23,7 @@ include "automation.thrift"
 include "alert.thrift"
 include "chain.thrift"
 include "knowledge.thrift"
+include "settings.thrift"
 
 service BianqueAPI {
     // 会话列表（最近 20 条）
@@ -40,8 +41,33 @@ service BianqueAPI {
     // 事件流（SSE 流式——handler 体手写，不经生成 resp 序列化）
     common.EmptyResp GetSessionEvents(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/events")
 
-    // 取消会话（created/running/waiting_approval → cancelled 终态；running 为协作式取消）
+    // 取消会话（created/running/waiting_approval → cancelled 终态；running 为协作式取消；
+    // 他副本编排中时 accepted=true 受理，控制事件异步生效——P2-1）
     session.CancelSessionView CancelSession(1: session.CancelSessionReq req) (api.post="/api/v1/sessions/:session_id/cancel")
+
+    // 会话标题重命名（任意状态；首条输入事件原文不动）
+    common.EmptyResp RenameSession(1: session.RenameSessionReq req) (api.post="/api/v1/sessions/:session_id/rename")
+
+    // 终态会话硬删（级联清事件/环节/审批；非终态 409）
+    common.EmptyResp DeleteSession(1: session.SessionIDReq req) (api.post="/api/v1/sessions/:session_id/delete")
+
+    // 排队输入列表（admitted，准入序；P2-3 真队列管理面）
+    session.SessionQueueView ListSessionQueue(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/queue")
+
+    // 移除排队条目（仅 admitted；留痕 queue_removed 事件）
+    session.SessionQueueView DeleteSessionQueueItem(1: session.QueueItemReq req) (api.delete="/api/v1/sessions/:session_id/queue/:input_id")
+
+    // 排队条目立即执行（接管语义：ErrSteered 中止当前轮，以本条目开新一轮）
+    session.PromoteQueueItemView PromoteSessionQueueItem(1: session.QueueItemReq req) (api.post="/api/v1/sessions/:session_id/queue/:input_id/promote")
+
+    // 绑定/替换会话目标（P3-1 目标驻留；active 目标覆写 objective，终态重设从零计轮）
+    session.SetGoalView SetSessionGoal(1: session.SetGoalReq req) (api.post="/api/v1/sessions/:session_id/goal")
+
+    // 取消会话目标
+    session.CancelGoalView CancelSessionGoal(1: session.GetSessionEventsReq req) (api.delete="/api/v1/sessions/:session_id/goal")
+
+    // 设置会话思考档位（P2-4：auto|on|off；下一轮编排生效）
+    session.SetThinkingView SetSessionThinking(1: session.SetThinkingReq req) (api.post="/api/v1/sessions/:session_id/thinking")
 
     // 审批单详情
     approval.ApprovalView GetApproval(1: approval.GetApprovalReq req) (api.get="/api/v1/approvals/:approval_id")
@@ -183,4 +209,29 @@ service BianqueAPI {
 
     // 告警 webhook 接入（A2 告警驱动面）：外部告警 → 幂等/风暴合并 → 会话（治理链零旁路）
     alert.AlertWebhookView AlertWebhook(1: alert.AlertWebhookReq req) (api.post="/api/v1/alerts/webhook")
+
+    // 链运行历史（entry=chain 会话，新→旧；slug=pinned_expert 查询键）
+    chain.ChainRunsView ListChainRuns(1: chain.ChainRunsReq req) (api.get="/api/v1/chains/runs")
+
+    // 保存前校验+结构回显（不落库；复用 ValidateSpec 全量清单）
+    chain.ChainValidateView ValidateChainSpec(1: chain.ChainValidateReq req) (api.post="/api/v1/chains/validate")
+
+    // 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表，不入此端点）
+    chain.ChainDefGetView GetChainDef(1: chain.ChainDefGetReq req) (api.get="/api/v1/chains/def")
+
+    // ─── 设置页（spec 2026-09-20-console-settings-page；LLM 服务配置）───
+    // 读=当前生效值（文件基座⊕DB 覆盖）
+    settings.LLMSettingsView GetLLMSettings() (api.get="/api/v1/settings/llm")
+
+    // 写=DB 覆盖层 + 模型链热换装（链装配失败不落库；api_key 空=保持现有密封值）
+    settings.UpdateLLMSettingsView UpdateLLMSettings(1: settings.UpdateLLMSettingsReq req) (api.post="/api/v1/settings/llm/update")
+
+    // 连通性探测（直打目标端点，不经 mock 桩；未填字段回落当前生效值）
+    settings.TestLLMView TestLLMSettings(1: settings.TestLLMReq req) (api.post="/api/v1/settings/llm/test")
+
+    // 治理与通知组生效视图（审批治理/诊断链与合议/IM 推送）
+    settings.GovernanceSettingsView GetGovernanceSettings() (api.get="/api/v1/settings/governance")
+
+    // 保存治理与通知覆盖层并热生效（审批/编排/推送逐次读，立即生效）
+    settings.UpdateGovernanceSettingsView UpdateGovernanceSettings(1: settings.UpdateGovernanceSettingsReq req) (api.post="/api/v1/settings/governance/update")
 }

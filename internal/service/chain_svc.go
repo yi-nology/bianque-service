@@ -75,6 +75,24 @@ func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
 // SetLog 注入引擎侧告警出口。
 func (s *ChainSvc) SetLog(l scheduler.Logger) { s.log = l }
 
+// PackDefYAML 包声明链 def 只读面（链 yaml 原样序列化）：会话页运行时拓扑按 slug
+// 寻结构（自定义链走模板表 List，包链走这里——同名时模板优先，与引擎视图合并序一致）。
+// slug 不在包链集合返回空串（不报错——「没有这个包链」是合法查询结果）。
+func (s *ChainSvc) PackDefYAML(slug string) (string, error) {
+	if s.packChains == nil {
+		return "", nil
+	}
+	def := s.packChains()[slug]
+	if def == nil {
+		return "", nil
+	}
+	raw, err := yaml.Marshal(def)
+	if err != nil {
+		return "", fmt.Errorf("包链 %s def 序列化失败: %w", slug, err)
+	}
+	return string(raw), nil
+}
+
 // Create 新建模板（slug 全局唯一 + spec 全量校验，失败 400 逐条清单）。
 // 新建默认停用：校验通过≠允许上生产，启用是显式治理动作（与专家 reload 同纪律）。
 func (s *ChainSvc) Create(ctx context.Context, slug, name, description, specYAML, by string) (*model.ChainTemplate, error) {
@@ -345,4 +363,74 @@ func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemp
 	publishEvent(s.db, s.bus, "", "", nil, typ, "info", payload, func(err error) {
 		s.warnf("链模板审计落库失败: type=%s slug=%s err=%v", typ, t.Slug, err)
 	})
+}
+
+// ChainRuns 链运行历史（entry=chain 会话，新→旧；limit 缺省 20 上限 50）。
+func (s *ChainSvc) ChainRuns(ctx context.Context, slug string, limit int) ([]repo.SessionSummary, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	return repo.ListChainRunSummaries(ctx, s.db, slug, limit)
+}
+
+// PreviewSpec 保存前校验+结构回显（不落库）：复用 ValidateSpec 全量校验（含专家注册/
+// 路由字段/包链冲突），通过则产出只读缩进 outline——编辑抽屉「校验并预览」，不用画布
+// 也能看懂链的形状。slug 由前端带当前表单值（新建=表单 slug；编辑=模板行 slug），
+// 否则 spec 内 slug 与占位不一致会误报。
+func (s *ChainSvc) PreviewSpec(slug, specYAML string) (bool, string, []string) {
+	def, issues := s.ValidateSpec(slug, []byte(specYAML))
+	if len(issues) > 0 {
+		return false, "", issues
+	}
+	return true, chainOutline(def.Steps, 0), nil
+}
+
+// chainOutline 只读缩进结构（condition/parallel 分支缩进一层；approval/execute 摘要化）。
+func chainOutline(steps []agents.ChainStep, depth int) string {
+	pad := strings.Repeat("  ", depth)
+	var b strings.Builder
+	trunc := func(s string, n int) string {
+		r := []rune(s)
+		if len(r) > n {
+			return string(r[:n]) + "…"
+		}
+		return s
+	}
+	var walk func(nodes []agents.ChainStep)
+	walk = func(nodes []agents.ChainStep) {
+		for _, n := range nodes {
+			switch agents.ChainStepType(n) {
+			case "agent":
+				b.WriteString(pad + "- agent: " + n.Agent + "\n")
+			case "tool":
+				b.WriteString(pad + "- tool: " + n.Tool + "\n")
+			case "condition":
+				b.WriteString(pad + fmt.Sprintf("- condition: %s %s %v\n", n.When.Field, n.When.Op, n.When.Value))
+				if len(n.Then) > 0 {
+					b.WriteString(pad + "  then:\n")
+					walk(n.Then)
+				}
+				if len(n.Else) > 0 {
+					b.WriteString(pad + "  else:\n")
+					walk(n.Else)
+				}
+			case "approval":
+				b.WriteString(pad + "- approval: " + trunc(n.Prompt, 30) + "\n")
+			case "execute":
+				b.WriteString(pad + fmt.Sprintf("- execute: %d 条预置命令\n", len(n.Steps)))
+			case "notify":
+				b.WriteString(pad + "- notify: " + trunc(n.Message, 30) + "\n")
+			case "parallel":
+				b.WriteString(pad + "- parallel:\n")
+				for _, br := range n.Branches {
+					b.WriteString(pad + "  分支 " + br.Name + ":\n")
+					walk(br.Steps)
+				}
+			default:
+				b.WriteString(pad + "- " + agents.ChainStepType(n) + "\n")
+			}
+		}
+	}
+	walk(steps)
+	return b.String()
 }

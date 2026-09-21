@@ -1,0 +1,51 @@
+// 链运行时状态折叠器：会话事件流（chain_node）→ 画布节点状态表。
+// 后端 scheduler.pubChainNode 按节点发 running/succeeded/failed/skipped/blocked/
+// waiting/approved/rejected/expired，path 与画布节点 id 同构（utils/chainGraph.ts 头注释）——
+// 折叠只做「同 path 取最新事件」，分支走向由后端 skip 留痕显式表达，不做前端推断。
+import type { WireEvent } from '../types/domain';
+
+export type ChainNodeRunStatus =
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'skipped'
+  | 'blocked'
+  | 'waiting'
+  | 'approved'
+  | 'rejected'
+  | 'expired';
+
+export interface ChainNodeRunState {
+  status: ChainNodeRunStatus;
+  branch?: 'then' | 'else'; // condition 节点命中分支
+  approvalId?: string; // approval 节点等待/裁决的审批单
+  at: number; // 事件 id（时序基准，后者覆盖前者）
+}
+
+export function chainRunStates(events: WireEvent[]): Record<string, ChainNodeRunState> {
+  const out: Record<string, ChainNodeRunState> = {};
+  for (const ev of events) {
+    if (ev.type !== 'chain_node') continue;
+    const p = ev.payload ?? {};
+    const path = typeof p.path === 'string' ? p.path : null;
+    const status = typeof p.status === 'string' ? p.status : null;
+    if (!path || !status) continue;
+    const st: ChainNodeRunState = { status: status as ChainNodeRunStatus, at: ev.id };
+    if (p.branch === 'then' || p.branch === 'else') st.branch = p.branch;
+    if (typeof p.approval_id === 'string' && p.approval_id) st.approvalId = p.approval_id;
+    const prev = out[path];
+    if (!prev || prev.at <= ev.id) out[path] = st;
+  }
+  return out;
+}
+
+// 会话是否可展示链拓扑：entry=chain（三入口触发的链会话，pinned_expert=链 slug）。
+// 不放宽到任意 workflow/ 绑定——fault-diagnosis/patrol 等平台链当前编排硬编码在
+// scheduler（experts 资产无 chain.yaml），寻不到结构定义，放宽只会产出负体验；
+// /chains/def 端点已就绪，未来 chain.yaml 资产落地后放开 entry 条件即可。
+// 返回 slug（画布标题与结构寻址键）；非链会话返回 null（调用方不渲染入口）。
+export function chainSlugOf(session: { entry?: string | null; pinned_expert?: string | null }): string | null {
+  if (session.entry !== 'chain') return null;
+  const slug = session.pinned_expert ?? '';
+  return slug.startsWith('workflow/') ? slug : null;
+}

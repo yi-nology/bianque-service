@@ -55,6 +55,12 @@ export const EVENT_TYPES = [
   'operation_audited', // 操作审计门逐次裁决留痕（spec 2026-09-14）
   'alert_received', // 外部告警接入留痕（A2 告警驱动面，spec 2026-09-14）
   'verdict_judged', // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）
+  'chain_node', // 链节点执行留痕（path/节点类型/状态；path 与画布节点 id 同构，运行时拓扑数据源）
+  'chain_condition', // 链内 condition 节点判定留痕（field/op/value/命中分支）
+  'chain_gate_requested', // 链内 approval 节点提请人工闸门
+  'chain_parallel', // 并行子图起跑标记
+  'chain_execute_blocked', // execute 节点被拦降级
+  'notify_skipped', // notify 节点降级（有损不阻塞）
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number] | (string & {});
@@ -144,6 +150,7 @@ export interface UsageDigest {
   completion: number;
   calls: number;
   cached?: number; // prompt 缓存命中 token（未上报缺省）
+  reasoning?: number; // 推理 token（reasoning_content 思维链消耗；未上报缺省）
   costUsd?: number; // conf llm.pricing 计价；未配价缺省
 }
 
@@ -152,6 +159,7 @@ export interface UsageTally {
   promptTokens: number;
   completionTokens: number;
   cachedTokens: number;
+  reasoningTokens: number;
   llmCalls: number;
   costUsd: number;
   byAgent: Record<string, UsageDigest>;
@@ -204,7 +212,9 @@ export type TimelineItem =
       queued: boolean; // 运行中注入排队（本轮不消费，收尾自动续跑）
       consumed: boolean; // 排队消息其后已开启新一轮 → 已续跑
       takeover: boolean; // 接管注入（中断当前轮，立即以本消息开新一轮）
-      dropped: boolean; // 排队消息随取消作废（其后取消终局且无新一轮）
+      dropped: boolean; // 排队消息随取消/失败/预算尽作废（其后取消终局或 queue_abandoned 且无新一轮）
+      removed: boolean; // 排队消息被用户从队列移除（queue_removed 按文本前缀关联）
+      goalContinuation?: number; // 目标续跑合成消息（payload.iteration；>0 时按系统续跑卡渲染）
       ev: WireEvent;
     }
   | {

@@ -27,10 +27,12 @@ import (
 	overview "git.enjoye.top/enjoydream/bianque/biz/model/overview"
 	plugin "git.enjoye.top/enjoydream/bianque/biz/model/plugin"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
+	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
 	skill "git.enjoye.top/enjoydream/bianque/biz/model/skill"
 	hertzsse "git.enjoye.top/enjoydream/ekit/hertz/sse"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/network/streamx"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"github.com/cloudwego/hertz/pkg/app"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -60,7 +62,7 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 		resp.Sessions = append(resp.Sessions, &session.SessionSummaryView{
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
-			CostUsd: s.CostUSD,
+			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339),
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -95,7 +97,14 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &session.SessionDetailView{Session: toSessionView(sess), Steps: toStepViews(steps)})
+	view := toSessionView(sess)
+	if tgt, gerr := deps.Sessions.GetGoal(ctx, req.SessionID); gerr == nil && tgt != nil {
+		// 目标驻留状态随详情下发（P3-1；paused 也算有目标——前端显示「已暂停」）。
+		view.GoalStatus = tgt.Status
+		view.GoalIteration = int32(tgt.Iteration)
+		view.GoalNextAction = tgt.NextAction
+	}
+	mw.SuccessResp(c, &session.SessionDetailView{Session: view, Steps: toStepViews(steps)})
 }
 
 // InjectInput .
@@ -271,12 +280,13 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	operator := operatorOf(c)
-	sess, err := deps.Sessions.Cancel(ctx, req.SessionID, operator)
+	sess, accepted, err := deps.Sessions.Cancel(ctx, req.SessionID, operator)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &session.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status})
+	// accepted=true = 他副本编排中，取消控制事件已发布（202 受理，异步生效——P2-1）。
+	mw.SuccessResp(c, &session.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status, Accepted: accepted})
 }
 
 // ProbeHost .
@@ -1034,6 +1044,7 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 	in := service.AlertInput{
 		Source: req.Source, Fingerprint: req.Fingerprint, Severity: req.Severity,
 		Title: req.Title, Labels: req.Labels, Annotations: req.Annotations, StartsAt: req.StartsAt,
+		CallbackURL: req.CallbackURL,
 	}
 	res, err := deps.Alerts.Webhook(ctx, in)
 	if err != nil {
@@ -1203,4 +1214,333 @@ func countKnowledgeDocs(dir string) int64 {
 		return nil
 	})
 	return n
+}
+
+// GetLLMSettings .
+// @router /api/v1/settings/llm [GET]
+func GetLLMSettings(ctx context.Context, c *app.RequestContext) {
+	v, err := deps.Settings.GetLLM(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toLLMSettingsView(v))
+}
+
+// UpdateLLMSettings .
+// @router /api/v1/settings/llm/update [POST]
+func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
+	var req settings.UpdateLLMSettingsReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	in := service.UpdateLLMReq{
+		Roles:      service.LLMRoles{Fast: req.Roles.Fast, Deep: req.Roles.Deep, Judge: req.Roles.Judge},
+		Pricing:    map[string]service.ModelPrice{},
+		PricingSet: req.PricingSet,
+	}
+	for name, e := range req.Pricing {
+		in.Pricing[name] = service.ModelPrice{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
+	}
+	for _, p := range req.Profiles {
+		in.Profiles = append(in.Profiles, service.UpdateProfileReq{
+			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
+			FallbackModel: p.FallbackModel, TimeoutSeconds: int(p.TimeoutSeconds),
+			ContextTokens: int(p.ContextTokens), MaxOutputTokens: int(p.MaxOutputTokens),
+			APIKey: p.APIKey, RevokeKey: p.RevokeKey,
+		})
+	}
+	v, err := deps.Settings.UpdateLLM(ctx, in)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &settings.UpdateLLMSettingsView{Settings: toLLMSettingsView(v)})
+}
+
+// TestLLMSettings .
+// @router /api/v1/settings/llm/test [POST]
+func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
+	var req settings.TestLLMReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	v, err := deps.Settings.TestLLM(ctx, service.TestLLMReq{
+		BaseURL: req.BaseURL, Model: req.Model, APIKey: req.APIKey, TimeoutSeconds: int(req.TimeoutSeconds),
+	})
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &settings.TestLLMView{
+		Ok: v.OK, LatencyMs: v.LatencyMS, Reply: v.Reply, Error: v.Error,
+	})
+}
+
+// toLLMSettingsView 服务视图 → 线缆视图（档案一一对应，密钥只出掩码）。
+func toLLMSettingsView(v *service.LLMSettings) *settings.LLMSettingsView {
+	out := &settings.LLMSettingsView{
+		Mock: v.Mock, Overridden: v.Overridden,
+		Roles:   &settings.LLMRolesView{Fast: v.Roles.Fast, Deep: v.Roles.Deep, Judge: v.Roles.Judge},
+		Pricing: map[string]*settings.PricingEntry{},
+	}
+	for name, e := range v.Pricing {
+		out.Pricing[name] = &settings.PricingEntry{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
+	}
+	for _, p := range v.Profiles {
+		out.Profiles = append(out.Profiles, &settings.LLMProfileView{
+			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
+			FallbackModel: p.FallbackModel, TimeoutSeconds: int32(p.TimeoutSeconds),
+			ContextTokens: int32(p.ContextTokens), MaxOutputTokens: int32(p.MaxOutputTokens),
+			APIKeySet: p.APIKeySet, APIKeyMasked: p.APIKeyMasked,
+		})
+	}
+	return out
+}
+
+// GetGovernanceSettings .
+// @router /api/v1/settings/governance [GET]
+func GetGovernanceSettings(ctx context.Context, c *app.RequestContext) {
+	v, err := deps.Settings.GetGovernance(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toGovernanceView(v))
+}
+
+// UpdateGovernanceSettings .
+// @router /api/v1/settings/governance/update [POST]
+func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
+	var req settings.UpdateGovernanceSettingsReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	v, err := deps.Settings.UpdateGovernance(ctx, service.UpdateGovReq{
+		ApprovalTimeoutMinutes:  int(req.ApprovalTimeoutMinutes),
+		RequireSeparateApprover: req.RequireSeparateApprover,
+		FastTrackEnabled:        req.FastTrackEnabled,
+		FastTrackTimeoutMinutes: int(req.FastTrackTimeoutMinutes),
+		FastTrackMaxRisk:        int(req.FastTrackMaxRisk),
+		ChainAllowExecute:       req.ChainAllowExecute,
+		JudgeEnabled:            req.JudgeEnabled,
+		NotifyURL:               req.NotifyURL,
+		NotifyChannel:           req.NotifyChannel,
+		NotifyBaseURL:           req.NotifyBaseURL,
+		SessionReports:          req.SessionReports,
+		SessionTimeoutMinutes:   int(req.SessionTimeoutMinutes),
+		StepTimeoutSeconds:      int(req.StepTimeoutSeconds),
+	})
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &settings.UpdateGovernanceSettingsView{Settings: toGovernanceView(v)})
+}
+
+// toGovernanceView 服务视图 → 线缆视图。
+func toGovernanceView(v *service.GovSettings) *settings.GovernanceSettingsView {
+	return &settings.GovernanceSettingsView{
+		ApprovalTimeoutMinutes:  int32(v.ApprovalTimeoutMinutes),
+		RequireSeparateApprover: v.RequireSeparateApprover,
+		FastTrackEnabled:        v.FastTrackEnabled,
+		FastTrackTimeoutMinutes: int32(v.FastTrackTimeoutMinutes),
+		FastTrackMaxRisk:        int32(v.FastTrackMaxRisk),
+		ChainAllowExecute:       v.ChainAllowExecute,
+		JudgeEnabled:            v.JudgeEnabled,
+		NotifyURL:               v.NotifyURL,
+		NotifyChannel:           v.NotifyChannel,
+		NotifyBaseURL:           v.NotifyBaseURL,
+		SessionReports:          v.SessionReports,
+		SessionTimeoutMinutes:   int32(v.SessionTimeoutMinutes),
+		StepTimeoutSeconds:      int32(v.StepTimeoutSeconds),
+		Overridden:              v.Overridden,
+	}
+}
+
+// ListChainRuns .
+// @router /api/v1/chains/runs [GET]
+func ListChainRuns(ctx context.Context, c *app.RequestContext) {
+	var req chain.ChainRunsReq
+	if err := c.BindAndValidate(&req); err != nil {
+		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		return
+	}
+	limit := 20
+	if req.Limit > 0 {
+		limit = int(req.Limit)
+	}
+	rows, err := deps.Chains.ChainRuns(ctx, req.Slug, limit)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &chain.ChainRunsView{Runs: make([]*chain.ChainRunView, 0, len(rows))}
+	for i := range rows {
+		r := &rows[i]
+		resp.Runs = append(resp.Runs, &chain.ChainRunView{
+			SessionID: r.SessionID, CaseID: r.CaseID, Status: r.Status, Title: r.Title, Host: r.Host,
+			PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, LlmCalls: r.LLMCalls,
+			CostUsd: r.CostUSD, UpdatedAt: r.UpdatedAt.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// ValidateChainSpec .
+// @router /api/v1/chains/validate [POST]
+func ValidateChainSpec(ctx context.Context, c *app.RequestContext) {
+	var req chain.ChainValidateReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	ok, outline, issues := deps.Chains.PreviewSpec(req.Slug, req.SpecYaml)
+	mw.SuccessResp(c, &chain.ChainValidateView{Ok: ok, Outline: outline, Issues: issues})
+}
+
+// ListSessionQueue 排队输入列表（admitted，准入序；P2-3）。
+// @router /api/v1/sessions/:session_id/queue [GET]
+func ListSessionQueue(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	items, err := deps.Sessions.QueueList(ctx, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view := &session.SessionQueueView{SessionID: req.SessionID}
+	for _, it := range items {
+		view.Items = append(view.Items, &session.QueueItemView{
+			InputID:   int64(it.ID),
+			Text:      it.Content,
+			Takeover:  it.Takeover,
+			CreatedAt: it.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, view)
+}
+
+// DeleteSessionQueueItem 移除排队条目（仅 admitted；queue_removed 留痕，P2-3）。
+// @router /api/v1/sessions/:session_id/queue/:input_id [DELETE]
+func DeleteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
+	var req session.QueueItemReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	ok, err := deps.Sessions.QueueDelete(ctx, req.SessionID, uint64(req.InputID))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	if !ok {
+		mw.Fail(ctx, c, ekiterrors.NewNotFoundError("条目不存在或已不在排队中"))
+		return
+	}
+	mw.SuccessResp(c, &session.SessionQueueView{SessionID: req.SessionID})
+}
+
+// PromoteSessionQueueItem 排队条目立即执行（接管语义 + ErrSteered 协作中止，P2-3）。
+// @router /api/v1/sessions/:session_id/queue/:input_id/promote [POST]
+func PromoteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
+	var req session.QueueItemReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	sess, degraded, err := deps.Sessions.QueuePromote(ctx, req.SessionID, uint64(req.InputID))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.PromoteQueueItemView{SessionID: sess.SessionID, Status: sess.Status, Degraded: degraded})
+}
+
+// SetSessionGoal 绑定/替换会话目标（P3-1 目标驻留；续跑经 judge 验证器裁决）。
+// @router /api/v1/sessions/:session_id/goal [POST]
+func SetSessionGoal(ctx context.Context, c *app.RequestContext) {
+	var req session.SetGoalReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tgt, err := deps.Sessions.SetGoal(ctx, req.SessionID, req.Objective)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetGoalView{SessionID: req.SessionID, Status: tgt.Status, Iteration: int32(tgt.Iteration)})
+}
+
+// CancelSessionGoal 取消会话目标（active→cancelled）。
+// @router /api/v1/sessions/:session_id/goal [DELETE]
+func CancelSessionGoal(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	ok, err := deps.Sessions.CancelGoal(ctx, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.CancelGoalView{SessionID: req.SessionID, Cancelled: ok})
+}
+
+// SetSessionThinking 设置会话思考档位（P2-4：auto|on|off；下一轮编排生效）。
+// @router /api/v1/sessions/:session_id/thinking [POST]
+func SetSessionThinking(ctx context.Context, c *app.RequestContext) {
+	var req session.SetThinkingReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	sess, err := deps.Sessions.SetThinking(ctx, req.SessionID, req.Mode)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetThinkingView{SessionID: sess.SessionID, Mode: sess.Thinking})
+}
+
+// GetChainDef 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表）。
+// slug 不在包链集合 → spec_yaml 空串（前端据此回落「模板已被删」提示）。
+// @router /api/v1/chains/def [GET]
+func GetChainDef(ctx context.Context, c *app.RequestContext) {
+	var req chain.ChainDefGetReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	specYAML, err := deps.Chains.PackDefYAML(req.Slug)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &chain.ChainDefGetView{Slug: req.Slug, SpecYaml: specYAML})
+}
+
+// RenameSession .
+// @router /api/v1/sessions/:session_id/rename [POST]
+func RenameSession(ctx context.Context, c *app.RequestContext) {
+	var req session.RenameSessionReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if _, err := deps.Sessions.Rename(ctx, req.SessionID, req.Title); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// DeleteSession .
+// @router /api/v1/sessions/:session_id/delete [POST]
+func DeleteSession(ctx context.Context, c *app.RequestContext) {
+	var req session.SessionIDReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.Sessions.Delete(ctx, req.SessionID); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
 }

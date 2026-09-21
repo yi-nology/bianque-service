@@ -52,6 +52,25 @@ const (
 	// 时间线可见，同时是下一轮对话历史（ListEventsByType）的数据源。
 	EventUserInput = "user_input"
 
+	// 排队输入生命周期事件（真队列化 P1-1/P1-2/P2-3）：abandoned=失败/预算禁续等收尾
+	// 未消费的明示留痕；removed=队列管理面单条移除（气泡「已移除」判定依据）。
+	EventQueueAbandoned = "queue_abandoned"
+	EventQueueRemoved   = "queue_removed"
+
+	// 目标驻留事件（P3-1/P3-2）：set=目标绑定；verified=judge 完成验证器裁决留痕
+	// （passed/next_action/iteration 随 payload）；completed=目标达成收敛。
+	EventGoalSet       = "goal_set"
+	EventGoalVerified  = "goal_verified"
+	EventGoalCompleted = "goal_completed"
+
+	// 跨副本取消控制事件（P2-1）：Cancel API 在本副本信号未命中时发布，各副本监视器
+	// 轮询 bq_event 命中本副本取消句柄即协作中止（append-only 幂等：非执行副本 no-op）。
+	EventSessionCancelRequested = "session_cancel_requested"
+
+	// 澄清反问观测事件（P3-5）：反问轮此前仅 intent_routed 的 question 字段可辨，
+	// 无独立可观测事件——补一条显式留痕（keyword/question 随 payload）。
+	EventClarifyAsked = "clarify_asked"
+
 	// 平台化插拔审计事件（spec §4 操作审计）：无会话归属的系统级事件——启停/重载
 	// 的操作者/时间/slug 落台账，与决策树留痕同一套台账哲学。
 	EventExpertToggled   = "expert_toggled"
@@ -93,6 +112,7 @@ const (
 	EventChainNotifySkipped  = "notify_skipped"        // notify 节点降级（未配置/失败，观测有损不阻塞）
 	EventChainExecuteBlocked = "chain_execute_blocked" // execute 节点被拦（平台总闸关/黑名单/主机缺失；降级不阻塞链）
 	EventChainParallel       = "chain_parallel"        // 并行子图起跑标记（branches 名单随 payload）
+	EventChainNode           = "chain_node"            // 链节点执行留痕（path/节点类型/状态；path 与控制台画布节点 id 同构，运行时拓扑据此高亮）
 
 	// 操作审计门事件（spec 2026-09-14-policy-modes-audit-gate-design）：方案提审裁决与
 	// 工具调用面逐次审计留痕——verdict/decider/rule_id 随 payload，审计可答「谁裁的、依据什么」。

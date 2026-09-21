@@ -6,7 +6,7 @@ body {
 .chat-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 24px;
+  padding: 0;
 }
 
 .mono {
@@ -52,6 +52,7 @@ body {
   --bg-panel: rgba(255, 255, 255, 0.04);
   --bg-panel-soft: rgba(255, 255, 255, 0.02);
   --bg-hover: rgba(255, 255, 255, 0.08);
+  --bg-nav-active: rgba(255, 255, 255, 0.10);
   --bg-chart-tip: rgba(20, 20, 20, 0.92);
   --grid-line: rgba(255, 255, 255, 0.08);
   --grid-line-strong: rgba(255, 255, 255, 0.25);
@@ -67,6 +68,7 @@ body {
   --bg-panel: rgba(0, 0, 0, 0.03);
   --bg-panel-soft: rgba(0, 0, 0, 0.02);
   --bg-hover: rgba(0, 0, 0, 0.05);
+  --bg-nav-active: rgba(0, 0, 0, 0.07);
   --bg-chart-tip: rgba(255, 255, 255, 0.95);
   --grid-line: rgba(0, 0, 0, 0.1);
   --grid-line-strong: rgba(0, 0, 0, 0.25);
@@ -74,6 +76,286 @@ body {
   --text-secondary: #595959;
   --text-arg: #595959;
   --text-strong: #262626;
+}
+
+/* ── ChatGPT 式布局壳：常驻可折叠左侧栏 + 居中内容列 ──
+   侧栏（品牌/新建/导航/会话历史/底部操作区）与内容区（细顶栏 + 居中列）分层。 */
+.console-sider {
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 6px;
+}
+
+.side-brand {
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.side-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 8px;
+}
+
+.side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.side-section-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 10px 6px 4px;
+  white-space: nowrap;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  margin-bottom: 1px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: var(--bg-hover);
+}
+
+.nav-item.active {
+  background: var(--bg-nav-active);
+  font-weight: 600;
+}
+
+.nav-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-history {
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  padding: 0 4px;
+}
+
+.side-history-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.history-group-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 10px 8px 4px;
+}
+
+.side-history-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.history-item {
+  padding: 6px 8px;
+  margin-bottom: 1px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.history-item:hover {
+  background: var(--bg-hover);
+}
+
+.history-item.active {
+  background: var(--bg-nav-active);
+}
+
+/* 会话行悬浮操作（重命名/删除）：默认隐藏，hover 浮现 */
+.history-item .history-item-actions {
+  display: none;
+  flex: none;
+}
+.history-item:hover .history-item-actions {
+  display: inline-flex;
+}
+
+.side-footer {
+  flex: none;
+  border-top: 1px solid var(--border);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-operator {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 细顶栏：仅页名 + 全局异常提示，导航已上收侧栏（ChatGPT 式布局） */
+.topbar {
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 20px;
+}
+
+.topbar-title {
+  font-weight: 600;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 时间线对话化：去点线脊柱（诊断语义由节点卡面承载），节点全宽成对话流——
+   用户消息右对齐气泡（UserMessage 自带），引擎/专家卡全宽左侧。 */
+.chat-wrap .ant-timeline .ant-timeline-item-tail {
+  display: none;
+}
+.chat-wrap .ant-timeline .ant-timeline-item-head {
+  display: none;
+}
+.chat-wrap .ant-timeline .ant-timeline-item-content {
+  margin-inline-start: 0;
+  width: 100%;
+}
+.chat-wrap .ant-timeline .ant-timeline-item {
+  padding-bottom: 14px;
+}
+.chat-wrap .ant-timeline .ant-timeline-item:last-child > .ant-timeline-item-content {
+  min-height: 0;
+}
+
+/* 会话内容居中列：时间线与输入台同一轴线（max-width 对齐） */
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.chat-wrap {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 4px 20px 16px;
+}
+
+.composer-dock {
+  flex: none;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 6px 20px 14px;
+}
+
+/* 输入台卡片化：圆角浮起，贴 ChatGPT 输入框气质 */
+.composer-dock .ant-x-sender,
+.welcome-box .ant-x-sender {
+  border-radius: 14px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+}
+
+/* 会话顶栏两行：主行=状态+标题+身份标签；次行=case_id/入口/用量元信息 */
+.session-topbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 20px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.session-topbar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.session-topbar-title {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-topbar-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* 欢迎台（无选中会话空态）：居中品牌 + 大标题 + 入口 chips + 直发输入框 */
+.welcome {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.welcome-title {
+  font-size: 26px;
+  font-weight: 600;
+  margin: 18px 0 6px;
+  text-align: center;
+}
+
+.welcome-sub {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin: 0 0 22px;
+  text-align: center;
+}
+
+.welcome-box {
+  width: 100%;
+  max-width: 680px;
+}
+
+.welcome-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 /* ── 扁鹊图标：主题配色 + 心跳动效 ──
@@ -194,4 +476,223 @@ body {
   padding: 2px 8px;
   font-size: 11px;
   color: var(--ant-color-warning-text, #d48806);
+}
+
+/* ── 链模板 DAG 画布（ChainDagEditor）：节点配色走 --dag-c（CHAIN_TYPE_META 注入），
+     底色/描边走双主题变量层，亮暗只换变量不改组件 ── */
+.dag-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-soft);
+  cursor: grab;
+}
+.dag-canvas:active {
+  cursor: grabbing;
+}
+.dag-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 13px;
+  pointer-events: none;
+}
+.dag-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 10px 6px 13px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--dag-c) 45%, transparent);
+  border-left: 3px solid var(--dag-c);
+  background: var(--chart-bg);
+  cursor: pointer;
+  user-select: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  overflow: hidden;
+}
+.dag-node:hover {
+  border-color: var(--dag-c);
+}
+.dag-node--selected {
+  border-color: var(--dag-c);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dag-c) 35%, transparent), 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.dag-node--invalid {
+  border-color: #ff4d4f;
+  border-left-color: #ff4d4f;
+}
+.dag-node--invalid.dag-node--selected {
+  box-shadow: 0 0 0 2px rgba(255, 77, 79, 0.35), 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.dag-node-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--dag-c);
+}
+.dag-node-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--text-strong);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.dag-node-sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.dag-pill {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  border: 1px dashed var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 12px;
+  user-select: none;
+}
+.dag-edge path {
+  fill: none;
+  stroke-width: 1.6;
+}
+.dag-edge--flow path {
+  stroke: #5b8ff6;
+  stroke-width: 2;
+}
+.dag-edge--then path {
+  stroke: #3fb950;
+}
+.dag-edge--else path {
+  stroke: #faad14;
+  stroke-dasharray: 5 3;
+}
+.dag-edge--branch path {
+  stroke: #f759ab;
+}
+.dag-edge--join path {
+  stroke: #8c8c8c; /* 与箭头 marker 同色 */ 
+  opacity: 0.55;
+}
+.dag-edge text {
+  font-size: 10px;
+  fill: var(--text-secondary);
+  paint-order: stroke;
+  stroke: var(--chart-bg);
+  stroke-width: 3px;
+}
+.dag-panel {
+  width: 300px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dag-problems {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: #ff4d4f;
+}
+.dag-problems li {
+  margin-bottom: 2px;
+}
+.dag-branch-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  border: 1px dashed color-mix(in srgb, var(--text-secondary) 55%, transparent);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dag-branch-label:hover {
+  color: var(--text-strong);
+  border-color: var(--text-secondary);
+}
+.dag-edge--bypass path {
+  stroke: #faad14;
+  stroke-dasharray: 5 3;
+}
+/* 链画布运行态：节点右上角状态点；执行中/等待审批脉动，未执行整体降透明 */
+.dag-run-dot {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--chart-bg);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.25);
+}
+.dag-run-dot--pulse {
+  animation: dagRunPulse 1.2s ease-in-out infinite;
+}
+@keyframes dagRunPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(91, 143, 246, 0.5); }
+  50% { box-shadow: 0 0 0 6px rgba(91, 143, 246, 0); }
+}
+.dag-node--st-skipped {
+  opacity: 0.45;
+}
+.dag-node--st-skipped .dag-node-title,
+.dag-node--st-skipped .dag-node-sub {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--text-secondary) 60%, transparent);
+}
+.dag-node--st-failed,
+.dag-node--st-rejected,
+.dag-node--st-expired {
+  border-color: #ff4d4f;
+  border-left-color: #ff4d4f;
+}
+.dag-node--st-waiting {
+  border-color: #9254de;
+}
+.dag-node--st-succeeded,
+.dag-node--st-approved {
+  border-color: color-mix(in srgb, #3fb950 55%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dag-run-dot--pulse {
+    animation: none;
+  }
+}
+/* 链编辑器属性面板：parallel 分支管理区（分支名行 + 添加分支按钮的分隔容器） */
+.dag-branches {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-soft);
+  display: flex;
+  flex-direction: column;
 }

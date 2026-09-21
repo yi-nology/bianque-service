@@ -21,6 +21,11 @@ struct SessionView {
     14: double cost_usd           (api.json="cost_usd")  // 成本估算（conf llm.pricing；未配价=0）
     15: string pinned_expert      (api.json="pinned_expert") // 粘性锚点（绑定专家；空=自动路由）
     16: string policy_mode        (api.json="policy_mode")   // 执行策略模式 confirm|auto|plan|full（空=confirm）
+    17: string thinking           (api.json="thinking")      // 会话级思考档位 auto|on|off（空=auto，P2-4）
+    18: i32 auto_continues        (api.json="auto_continues") // 已自动续跑轮数（P1-4 预算面展示）
+    19: string goal_status        (api.json="goal_status")   // 目标驻留状态 active|paused（空=无目标，P3-1）
+    20: i32 goal_iteration        (api.json="goal_iteration")
+    21: string goal_next_action   (api.json="goal_next_action")
 }
 
 struct StepView {
@@ -53,6 +58,7 @@ struct SessionSummaryView {
     7: i64 llm_calls              (api.json="llm_calls")
     8: double cost_usd            (api.json="cost_usd")
     9: string host                (api.json="host")
+    10: string updated_at         (api.json="updated_at")  // RFC3339；侧栏会话历史时间分组锚点
 }
 
 struct ListSessionsView {
@@ -99,6 +105,62 @@ struct CancelSessionReq {
 struct CancelSessionView {
     1: string session_id          (api.json="session_id")
     2: string status              (api.json="status")
+    3: bool accepted              (api.json="accepted")  // true=跨副本受理（202 异步生效，P2-1）
+}
+
+// ── 排队输入管理面（P2-3 真队列化）──
+
+struct QueueItemView {
+    1: i64 input_id               (api.json="input_id")
+    2: string text                (api.json="text")
+    3: bool takeover              (api.json="takeover")
+    4: string created_at          (api.json="created_at")  // RFC3339
+}
+
+struct SessionQueueView {
+    1: string session_id          (api.json="session_id")
+    2: list<QueueItemView> items  (api.json="items")       // admitted 条目（准入序）
+}
+
+struct QueueItemReq {
+    1: string session_id          (api.path="session_id")
+    2: i64 input_id               (api.path="input_id")
+}
+
+struct PromoteQueueItemView {
+    1: string session_id          (api.json="session_id")
+    2: string status              (api.json="status")
+    3: bool degraded              (api.json="degraded")    // true=取消句柄未命中，降级排队续跑
+}
+
+// ── 会话目标驻留（P3-1）──
+
+struct SetGoalReq {
+    1: string session_id          (api.path="session_id")
+    2: required string objective  (api.json="objective")
+}
+
+struct SetGoalView {
+    1: string session_id          (api.json="session_id")
+    2: string status              (api.json="status")      // 目标状态（恒 active）
+    3: i32 iteration              (api.json="iteration")   // 重设时从零计轮
+}
+
+struct CancelGoalView {
+    1: string session_id          (api.json="session_id")
+    2: bool cancelled             (api.json="cancelled")   // false=无 active 目标
+}
+
+// ── 会话级思考档位（P2-4）──
+
+struct SetThinkingReq {
+    1: string session_id          (api.path="session_id")
+    2: required string mode       (api.json="mode")        // auto|on|off
+}
+
+struct SetThinkingView {
+    1: string session_id          (api.json="session_id")
+    2: string mode                (api.json="mode")
 }
 
 struct GetCaseReportReq {
@@ -117,4 +179,13 @@ struct HostProbeView {
     3: bool reachable             (api.json="reachable")  // SSH 可达
     4: string reason              (api.json="reason")     // 不可达/不可用原因（可达为空）
     5: i64 latency_ms             (api.json="latency_ms")
+}
+
+struct RenameSessionReq {
+    1: required string session_id (api.json="session_id")
+    2: required string title      (api.json="title")   // ≤120 字；空=400
+}
+
+struct SessionIDReq {
+    1: required string session_id (api.json="session_id")
 }

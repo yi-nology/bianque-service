@@ -49,6 +49,7 @@ type RunRequest struct {
 	OnEvent     func(agentrun.Event)
 	OnWarn      func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
 	OnViolation func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
+	Thinking    string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
 }
 
 // Runner agent 运行时。
@@ -148,7 +149,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	stepID := req.StepID
 	ctx = llm.WithAttribution(ctx, llm.Attribution{
 		SessionID: req.SessionID, CaseID: req.CaseID, StepID: &stepID,
-		Agent: req.AgentSlug, Model: r.models.ModelName(req.AgentSlug),
+		Agent: req.AgentSlug,
 	})
 	ctx = llm.WithCallCounter(ctx)
 	def, ok := r.reg.Get(req.AgentSlug)
@@ -160,7 +161,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 
 	system, query, onDemandSkills := r.assemble(def, req)
-	model := r.models.For(def.Slug)
+	// 会话级思考档位（P2-4）：调用与归因同链解析——off=快档 / on=深度档 / auto=前缀路由。
+	model, modelName := r.models.Resolve(def.Slug, req.Thinking)
+	ctx = llm.WithAttributionModel(ctx, modelName)
 	tools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
@@ -211,6 +214,17 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。
 	var tracker agentrun.SideEffectTracker
 	onEvent := req.OnEvent
+	if req.Thinking == "off" && req.OnEvent != nil {
+		// 会话级思考档位 off（P2-4）：快档链不产思维链——reasoning 事件在调度器出口
+		// 即吞掉（mock/演示面同口径，防「关了思考还在流思考」的假象）；内部用量观测
+		// 在 agentkit 侧，不受此包装影响。
+		onEvent = func(ev agentrun.Event) {
+			if ev.Type == agentrun.EventReasoning {
+				return
+			}
+			req.OnEvent(ev)
+		}
+	}
 	wrapEvent := tracker.Wrap(onEvent)
 
 	run := func(q string) (string, error) {

@@ -143,6 +143,8 @@ function toTimelineItem(
             consumed={item.consumed}
             takeover={item.takeover}
             dropped={item.dropped}
+            removed={item.removed}
+            goalContinuation={item.goalContinuation}
             ev={item.ev}
           />,
         ),
@@ -271,44 +273,46 @@ export function EventTimeline() {
 
   return (
     <div ref={scrollRef} className="chat-scroll">
-      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
-        <Segmented
-          size="small"
-          value={view}
-          onChange={(v) => setView(v as 'stream' | 'tree' | 'thoughts')}
-          options={[
-            { label: '流式', value: 'stream' },
-            { label: '树形', value: 'tree' },
-            { label: '思维流', value: 'thoughts' },
-          ]}
-        />
+      <div className="chat-wrap">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
+          <Segmented
+            size="small"
+            value={view}
+            onChange={(v) => setView(v as 'stream' | 'tree' | 'thoughts')}
+            options={[
+              { label: '流式', value: 'stream' },
+              { label: '树形', value: 'tree' },
+              { label: '思维流', value: 'thoughts' },
+            ]}
+          />
+        </div>
+        {view === 'tree' ? (
+          items.length === 0 && treeRoots.length === 0 ? (
+            <Empty description="暂无环节：等待编排推进或 SSE 回放" style={{ marginTop: 48 }} />
+          ) : (
+            <>
+              <StepTree roots={treeRoots} />
+              {session?.status === 'succeeded' && report && <ReportCard markdown={report} animate={reportLive} verdicts={verdicts} />}
+            </>
+          )
+        ) : view === 'thoughts' ? (
+          <ThoughtStream />
+        ) : items.length === 0 ? (
+          diagnosing ? (
+            <Timeline items={[diagnosingItem(waitingSince)]} />
+          ) : (
+            <Empty description="暂无事件：等待引擎推进或 SSE 回放" style={{ marginTop: 48 }} />
+          )
+        ) : (
+          <Timeline
+            items={items
+              .map((i) => toTimelineItem(i, reportLive, verdicts))
+              .concat(awaitingTail ? [awaitingTail] : [])
+              .concat(diagnosingNode ? [diagnosingNode] : [])
+              .concat(pendingReport ? [pendingReport] : [])}
+          />
+        )}
       </div>
-      {view === 'tree' ? (
-        items.length === 0 && treeRoots.length === 0 ? (
-          <Empty description="暂无环节：等待编排推进或 SSE 回放" style={{ marginTop: 48 }} />
-        ) : (
-          <>
-            <StepTree roots={treeRoots} />
-            {session?.status === 'succeeded' && report && <ReportCard markdown={report} animate={reportLive} verdicts={verdicts} />}
-          </>
-        )
-      ) : view === 'thoughts' ? (
-        <ThoughtStream />
-      ) : items.length === 0 ? (
-        diagnosing ? (
-          <Timeline items={[diagnosingItem(waitingSince)]} />
-        ) : (
-          <Empty description="暂无事件：等待引擎推进或 SSE 回放" style={{ marginTop: 48 }} />
-        )
-      ) : (
-        <Timeline
-          items={items
-            .map((i) => toTimelineItem(i, reportLive, verdicts))
-            .concat(awaitingTail ? [awaitingTail] : [])
-            .concat(diagnosingNode ? [diagnosingNode] : [])
-            .concat(pendingReport ? [pendingReport] : [])}
-        />
-      )}
     </div>
   );
 }

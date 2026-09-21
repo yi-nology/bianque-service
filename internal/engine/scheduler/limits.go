@@ -1,0 +1,28 @@
+package scheduler
+
+// 截断链单源（spec 2026-09-21-conversation-uplift P3-3）：此前八处截断阈值散落在
+// scheduler.go/dialogue.go/steer.go/steps.go 各文件字面量，同一思考链在不同视图被不同
+// 阈值截成不同样子且无口径文档。收敛于此统一命名；调整任一阈值时须同步核对消费方
+// （对话历史槽、事件载荷、收尾报告）的体量配比。
+const (
+	// CapReasoning 思考/中间答复的单条落库上限（字符）。此前 2000 常把关键推理链掐掉；
+	// 16K 覆盖绝大多数单轮 thinking，控制 bq_event 与 SSE 回放帧体积（spec 2026-09-09 决策 1）。
+	CapReasoning = 16000
+	// CapToolArgs tool_call 事件参数摘要上限。
+	CapToolArgs = 500
+	// CapToolResult tool_result 事件结果摘要上限。
+	CapToolResult = 2000
+	// CapUserInputEvent user_input 事件文本上限（时间线气泡 + 对话历史数据源）。
+	CapUserInputEvent = 2000
+	// 对话历史（dialogueHistory）：近 N 条用户输入（单条截断）+ 上一轮结论截断。
+	CapHistoryTurns  = 8
+	CapHistoryTurn   = 300
+	CapHistoryReport = 1600
+	// 接管收尾报告（steeredReport）：单环节摘要 + 全文。
+	CapSteerStepSummary = 150
+	CapSteerReport      = 1200
+	// 目标核验输入的最终报告截断（goal.go；控制验证器 token 成本）。
+	CapVerifyReport = 4000
+	// 被中断环节清单的单条明细截断（interruptedStepsNote）。
+	CapInterruptedDetail = 120
+)

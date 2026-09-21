@@ -15,6 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
 	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
 	"github.com/cloudwego/eino/callbacks"
+	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
 
@@ -298,10 +299,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ── 引擎装配 ──
 	grd := dispatch.NewGuard(mergeReg(reg), cfg.Scheduler.MaxDepth)
 
-	models, err := llm.NewModelRouter(rootCtx, cfg)
+	// 设置页模型配置（多档案+角色）→ 模型链装配；无档案存档时回落文件基座单档
+	// （保留 strong/fallback 语义）。路由器随后注入回 settingsSvc，设置页保存即热换装。
+	settingsSvc := service.NewSettingsSvc(db, cfg, credKey)
+	models, err := settingsSvc.BuildRouter(rootCtx)
 	if err != nil {
 		return fmt.Errorf("模型链装配失败: %w", err)
 	}
+	settingsSvc.AttachRouter(models)
 	if models.Mock() {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
@@ -410,6 +415,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 通知器单实例共享（审批/自动化/身份违规/链 notify 同一 url/channel 配置；Notifier
 	// 无状态——url/channel/baseURL/client 只读）。url 空=Notifier.send 内部空操作。
 	notify := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
+	notify.SetSessionReports(cfg.Notify.SessionReportsOn()) // 终态报告卡开关（settings 页可热改）
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
 		WithNotifier(notify)
 	approvals.SetRequireSeparateApprover(cfg.Approval.RequireSeparateApprover)
@@ -447,15 +453,48 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
 		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
-		StepTimeout:        time.Duration(cfg.Scheduler.StepTimeout),
-		RecoverStall:       time.Duration(cfg.Cluster.RecoverStall),
-		RecoverDeadOwner:   time.Duration(cfg.Cluster.RecoverDeadOwner),
-		SessionTimeout:     time.Duration(cfg.Scheduler.SessionTimeout),
-		AnalyzerFirst:      cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
-		GuardChecksumAbort: cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
-		JudgeEnabled:       cfg.VerdictJudge.JudgeOn(),
-		JudgeFlows:         judgeFlows,
-		JudgeMaxArtifacts:  cfg.VerdictJudge.MaxArtifacts,
+		StepTimeout:          time.Duration(cfg.Scheduler.StepTimeout),
+		RecoverStall:         time.Duration(cfg.Cluster.RecoverStall),
+		RecoverDeadOwner:     time.Duration(cfg.Cluster.RecoverDeadOwner),
+		SessionTimeout:       time.Duration(cfg.Scheduler.SessionTimeout),
+		MaxAutoContinues:     budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
+		SessionTokenBudget:   cfg.Scheduler.SessionTokenBudget,                     // P1-4 token 预算（0=不限）
+		SharedWallClock:      cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
+		RetryQueuedOnFailure: cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
+		AnalyzerFirst:        cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
+		GuardChecksumAbort:   cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
+		JudgeEnabled:         cfg.VerdictJudge.JudgeOn(),
+		JudgeFlows:           judgeFlows,
+		JudgeMaxArtifacts:    cfg.VerdictJudge.MaxArtifacts,
+	})
+
+	// 治理与通知组：执行侧就绪后推一遍「文件基座⊕DB 覆盖」（settings 页保存过则重启保持；
+	// 无覆盖时幂等重推文件值）。此后设置页保存经各 setter 热生效（spec 2026-09-20-console-settings-page）。
+	settingsSvc.AttachGovernance(approvals, sched, notify)
+	settingsSvc.ApplyGovernance(rootCtx)
+	// 定价/超时热更执行侧（settings 页保存即经闭包换 scheduler 类型并热生效）。
+	settingsSvc.AttachRuntimeAppliers(
+		func(pm map[string]service.ModelPrice) {
+			sp := make(map[string]scheduler.ModelPricing, len(pm))
+			for name, e := range pm {
+				sp[name] = scheduler.ModelPricing{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
+			}
+			sched.SetPricing(sp)
+		},
+		func(session, step time.Duration) { sched.SetTimeouts(session, step) },
+	)
+	// 意图链热跟随：模型换装时以新路由器重建意图 LLM 面（mock=确定性关键词模式），
+	// 并同步调度器的意图模型名（llm_usage 归因/定价键）。
+	settingsSvc.AttachIntentChain(func(r *llm.ModelRouter) error {
+		var m einomodel.BaseChatModel
+		if !r.Mock() { // mock 链不给意图——回落确定性关键词路径（原语义）
+			m = r.For("intent")
+		}
+		if err := intent.SetChatModel(m); err != nil {
+			return fmt.Errorf("意图链重建失败: %w", err)
+		}
+		sched.SetIntentModel(r.ModelName("intent"))
+		return nil
 	})
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
@@ -548,6 +587,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
 	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes) // 告警→链 conf 路由表（spec §13.2；重启生效）
+	alertSvc.SetLog(log)
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)
@@ -557,8 +597,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		notify.AutomationOutcome(a, sessionID, status, reason, needsReview, fmt.Sprintf("%s/console#session=%s", cfg.Notify.BaseURL, sessionID))
 	})
 	// 手工会话终态报告卡（闭环第一公里）：notify.session_reports 开关（缺省开；url 空=不推）。
+	// 开关走 notifier 实例（settings 页热改；初值由上方 SetSessionReports 随文件配置）。
 	autoSvc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) {
-		if cfg.Notify.SessionReportsOn() {
+		if notify.SessionReportsEnabled() {
 			notify.SessionFinished(sessionID, title, entry, status, reason, needsReview)
 		}
 	})
@@ -612,6 +653,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}))
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
+	// 总览页 LLM 形态动态查询：模型链热换装后总览页即时跟随（不再吃构造期快照）。
+	overviewSvc := service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc,
+		service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")})
+	overviewSvc.SetLLMFunc(func() service.OverviewLLM {
+		return service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}
+	})
+
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
@@ -619,9 +667,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Experts: experts, Inventory: inventory,
 		Runbook:     service.NewRunbookSvc(db, models),
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
-		Overview: service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc,
-			service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}),
-		Alerts: alertSvc, KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Overview: overviewSvc,
+		Alerts:   alertSvc, Settings: settingsSvc, KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 	})
 	bianqueapi.GeneratedRegister(h)
 
@@ -652,7 +699,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 后台任务统一注册（dispatcher/自动化/审批/恢复/飞轮/镜像/指标，见 background.go）。
 	(&bgDeps{
 		cfg: cfg, db: db, bus: bus, log: log, sched: sched,
-		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, notify: notify,
+		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbLocal: kbLocal, nc: nc, obsCtx: obsCtx,
 	}).startAll(app)
 
@@ -660,4 +707,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		version, cfg.Mode, cfg.Storage.Mode, len(reg.Slugs()), cfg.Server.Host, cfg.Server.Port, models.Mock())
 	h.Spin()
 	return nil
+}
+
+// budgetConf 续跑预算 conf → Deps 翻译（P1-4 三态：nil=缺省 5；0=禁用→-1 哨兵；正=上限）。
+// Deps 零值语义=不限（tests 直构免配），禁用须显式经哨兵表达。
+func budgetConf(p *int) int {
+	if p == nil {
+		return 5
+	}
+	if *p == 0 {
+		return -1
+	}
+	return *p
 }

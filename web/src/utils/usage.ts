@@ -8,7 +8,16 @@ import type { SessionView } from '../types/api';
 import type { UsageTally, WireEvent } from '../types/domain';
 
 export function emptyUsage(): UsageTally {
-  return { promptTokens: 0, completionTokens: 0, cachedTokens: 0, llmCalls: 0, costUsd: 0, byAgent: {}, byModel: {} };
+  return {
+    promptTokens: 0,
+    completionTokens: 0,
+    cachedTokens: 0,
+    reasoningTokens: 0,
+    llmCalls: 0,
+    costUsd: 0,
+    byAgent: {},
+    byModel: {},
+  };
 }
 
 function uint(v: unknown): number {
@@ -26,6 +35,7 @@ function bumpDigest(map: Record<string, UsageDigestLike>, key: string, d: UsageD
     completion: cur.completion + d.completion,
     calls: cur.calls + d.calls,
     cached: (cur.cached ?? 0) + (d.cached ?? 0),
+    reasoning: (cur.reasoning ?? 0) + (d.reasoning ?? 0),
     costUsd: (cur.costUsd ?? 0) + (d.costUsd ?? 0),
   };
 }
@@ -35,6 +45,7 @@ interface UsageDigestLike {
   completion: number;
   calls: number;
   cached?: number;
+  reasoning?: number;
   costUsd?: number;
 }
 
@@ -45,11 +56,13 @@ export function accumulateUsage(prev: UsageTally, ev: WireEvent): UsageTally {
   const prompt = uint(ev.payload?.prompt_tokens);
   const completion = uint(ev.payload?.completion_tokens);
   const cached = uint(ev.payload?.cached_tokens);
+  const reasoning = uint(ev.payload?.reasoning_tokens);
   const costUsd = fnum(ev.payload?.cost_usd);
   const next: UsageTally = {
     promptTokens: prev.promptTokens,
     completionTokens: prev.completionTokens,
     cachedTokens: prev.cachedTokens,
+    reasoningTokens: prev.reasoningTokens,
     llmCalls: prev.llmCalls,
     costUsd: prev.costUsd,
     byAgent: { ...prev.byAgent },
@@ -57,10 +70,11 @@ export function accumulateUsage(prev: UsageTally, ev: WireEvent): UsageTally {
   };
   const agent = typeof ev.payload?.agent === 'string' ? ev.payload.agent : '';
   const model = typeof ev.payload?.model === 'string' ? ev.payload.model : '';
-  const d: UsageDigestLike = { prompt, completion, calls: 1, cached, costUsd };
+  const d: UsageDigestLike = { prompt, completion, calls: 1, cached, reasoning, costUsd };
   next.promptTokens += prompt;
   next.completionTokens += completion;
   next.cachedTokens += cached;
+  next.reasoningTokens += reasoning;
   next.llmCalls += 1;
   next.costUsd += costUsd;
   if (agent) bumpDigest(next.byAgent, agent, d);
@@ -76,6 +90,7 @@ export function sessionUsageTally(s: SessionView | null | undefined): UsageTally
     promptTokens: uint(s?.prompt_tokens),
     completionTokens: uint(s?.completion_tokens),
     cachedTokens: 0,
+    reasoningTokens: 0,
     llmCalls: uint(s?.llm_calls),
     costUsd: fnum(s?.cost_usd),
     byAgent: {},
@@ -91,6 +106,7 @@ export function displayUsage(events: UsageTally, server: UsageTally | null): Usa
     promptTokens: Math.max(events.promptTokens, server.promptTokens),
     completionTokens: Math.max(events.completionTokens, server.completionTokens),
     cachedTokens: events.cachedTokens,
+    reasoningTokens: events.reasoningTokens,
     llmCalls: Math.max(events.llmCalls, server.llmCalls),
     costUsd: Math.max(events.costUsd, server.costUsd),
     byAgent: events.byAgent,

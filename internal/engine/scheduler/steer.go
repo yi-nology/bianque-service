@@ -16,11 +16,11 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
-// 摘要体量上限：单环节 summary 截 150 字、全文截 1200 字（dialogueHistory 的上一轮结论
-// 槽截 1600 字，为标题与尾注留余量）。
+// 摘要体量上限（P3-3 截断链单源，limits.go）：单环节 summary 截 150 字、全文截 1200 字
+// （dialogueHistory 的上一轮结论槽截 1600 字，为标题与尾注留余量）。
 const (
-	steerStepSummaryCap = 150
-	steerReportCap      = 1200
+	steerStepSummaryCap = CapSteerStepSummary
+	steerReportCap      = CapSteerReport
 )
 
 // steeredReport 被接管轮的收尾报告：已完成环节（StatusSucceeded）产出摘要。

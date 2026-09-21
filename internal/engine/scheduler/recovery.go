@@ -161,14 +161,19 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 			continue
 		}
 		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed,
-			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", threshold))
+			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", threshold)+
+				s.interruptedStepsNote(ctx, db, sess.SessionID))
 		if err != nil || !ok { // 他方已处理
 			continue
 		}
+		// 排队输入不跨中断存活（P1-1，对标 ZCode session_resumed 语义）：搁浅会话收敛
+		// 时明示结算 admitted 残留——文本仍在 user_input 事件流，重新发起时历史不丢。
+		_, _ = repo.SettleSessionInputs(ctx, db, sess.SessionID, repo.InputDiscarded, repo.InputReasonSessionResumed)
 		by := "recovery"
 		if !mine {
 			by = "recovery:dead-owner"
 		}
+		s.settleOrphanRunningSteps(ctx, sess)
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 			map[string]any{"error": "编排中断恢复：事件静默超阈，会话按失败收敛（by=" + by + "）"})
 	}
@@ -256,7 +261,23 @@ func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, fin
 }
 
 // finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
+// 同步结算悬挂的 running 环节行——恢复收敛只落会话终态会让环节行永久滞留 running，
+// 时间线出现永不停止的「卡顿条」（215 真机「终态语义不一致」实相，2026-09-21 收口）。
 func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
 	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error())
+	s.settleOrphanRunningSteps(ctx, sess)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
+}
+
+// settleOrphanRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed
+// （事件静默/进程死亡时环节迁移没跑完的残留）。
+func (s *Scheduler) settleOrphanRunningSteps(ctx context.Context, sess *model.Session) {
+	n, err := repo.FailRunningSteps(ctx, s.d().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛")
+	if err != nil {
+		s.logf("恢复收敛结算悬挂环节失败 session=%s: %v", sess.SessionID, err)
+		return
+	}
+	if n > 0 {
+		s.logf("恢复收敛结算悬挂环节 session=%s 收敛 %d 行", sess.SessionID, n)
+	}
 }

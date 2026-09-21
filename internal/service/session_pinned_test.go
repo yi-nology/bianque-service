@@ -21,7 +21,7 @@ func pinnedTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.SessionInput{}, &model.SessionTarget{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

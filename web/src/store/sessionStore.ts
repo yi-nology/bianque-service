@@ -53,6 +53,7 @@ interface SessionState {
 
   refreshSessions(): void;
   selectSession(id: string | null): void;
+  clearSelected(): void;
   retryDetail(): void;
   beginAwaitReply(): void;
   setConnected(v: boolean): void;
@@ -123,6 +124,12 @@ export const useSessionStore = create<SessionState>((set, get) => {
   }
 
   return {
+    clearSelected: () =>
+      set({
+        selectedId: null, session: null, steps: [], events: [], approvals: {},
+        report: null, usage: emptyUsage(), serverUsage: null,
+        detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false,
+      }),
     sessions: [],
     selectedId: null,
     session: null,

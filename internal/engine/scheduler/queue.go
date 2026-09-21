@@ -1,0 +1,198 @@
+package scheduler
+
+// 排队输入真队列消费面 + 自动续跑预算（spec 2026-09-21-conversation-uplift P1-1/P1-2/P1-4）。
+// 队列数据面在 repo（bq_session_input 逐条记账）；本文件是调度器侧的消费/结算/预算判定。
+// 注入准入在 service 层（校验 + 事件出口）；HandleTask 认领消费、收尾结算、续跑预算在此。
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// queuedInputs 编排期间新排队的输入条目（收尾自动续跑判定用）——取代旧 pending_input
+// 列读取。读失败按「无排队」判定会把排队消息伪装成不存在（成功收尾漏续跑）——留痕告警；
+// 成功收尾段已用 detached ctx 调用，此处仅防御瞬时 DB 抖动。
+func (s *Scheduler) queuedInputs(ctx context.Context, sessionID string) []model.SessionInput {
+	rows, err := repo.ListAdmittedInputs(ctx, s.d().DB, sessionID)
+	if err != nil {
+		s.logWarn("queuedInputs 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
+		return nil
+	}
+	return rows
+}
+
+// queuePreviewText 排队条目的预览串（结算/事件载荷用，逐条截断）。
+func queuePreviewText(rows []model.SessionInput, each int) string {
+	parts := make([]string, 0, len(rows))
+	for _, r := range rows {
+		parts = append(parts, textutil.TruncEllipsis(strings.TrimSpace(r.Content), each))
+	}
+	return strings.Join(parts, " ｜ ")
+}
+
+// abandonQueue 失败/预算路径的排队明示结算（P1-2）：结算 admitted 条目并发
+// queue_abandoned 事件——「不跑」要显性化，不悬挂（对标 ZCode「中断后队列不自动续跑」
+// 的保守取向，但 ZCode 是静默保留，这里结算+事件，语义更强）。
+func (s *Scheduler) abandonQueue(ctx context.Context, db *gorm.DB, sess *model.Session, reason string) {
+	rows := s.queuedInputs(ctx, sess.SessionID)
+	if len(rows) == 0 {
+		return
+	}
+	n, err := repo.SettleSessionInputs(ctx, db, sess.SessionID, repo.InputDiscarded, reason)
+	if err != nil {
+		s.logf("session=%s 排队结算失败 reason=%s: %v", sess.SessionID, reason, err)
+		return
+	}
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventQueueAbandoned, "warn", map[string]any{
+		"reason": reason, "count": n, "previews": queuePreviewText(rows, 80),
+	})
+}
+
+// budgetState 自动续跑预算判定（P1-4，无副作用——计数由调用方在迁移成功后累加）：
+//   - MaxAutoContinues  < 0：禁用自动续跑（auto_continue_disabled）；
+//   - MaxAutoContinues == 0：不限（零值=存量行为，tests 直构 Deps 免配）；
+//   - MaxAutoContinues  > 0：已达上限（continuation_budget_exhausted）；
+//   - SessionTokenBudget > 0：会话累计 token 达预算（token_budget_exhausted）。
+func (s *Scheduler) budgetState(sess *model.Session) (string, bool) {
+	d := s.d()
+	if d.MaxAutoContinues < 0 {
+		return "auto_continue_disabled", false
+	}
+	if d.MaxAutoContinues > 0 && sess.AutoContinues >= d.MaxAutoContinues {
+		return "continuation_budget_exhausted", false
+	}
+	if tok := d.SessionTokenBudget; tok > 0 && sess.PromptTokens+sess.CompletionTokens >= tok {
+		return "token_budget_exhausted", false
+	}
+	return "", true
+}
+
+// budgetExhaustReasonText 预算收敛报告里的人话原因。
+func budgetExhaustReasonText(reason string) string {
+	switch reason {
+	case "auto_continue_disabled":
+		return "自动续跑已被配置禁用（scheduler.max_auto_continues 负值）"
+	case "token_budget_exhausted":
+		return "会话累计 token 已达预算（scheduler.session_token_budget）"
+	default:
+		return "自动续跑已达轮数上限（scheduler.max_auto_continues）"
+	}
+}
+
+// settleReasonForBudget 预算尽时的排队结算原因。
+func settleReasonForBudget(reason string) string {
+	if reason == "auto_continue_disabled" {
+		return repo.InputReasonBudgetDisabled
+	}
+	return repo.InputReasonSessionFailed
+}
+
+// finalizeBudgetExhausted 预算尽的收敛（P1-4）：本轮产物保留落报告 + succeeded 终态 +
+// needs_review 标记（结果可信但用户排队输入未被消费，须人工跟进）+ 排队明示结算。
+func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, sess *model.Session,
+	final *protocol.Report, reason string) (string, error) {
+	rows := s.queuedInputs(ctx, sess.SessionID)
+	report := "## 会话已收敛（自动续跑预算尽）\n\n" + budgetExhaustReasonText(reason) +
+		"。本轮产物如下；排队输入未继续消费（" + queuePreviewText(rows, 80) + "），请人工复核后续跑或重新发起。\n\n---\n\n"
+	if final != nil {
+		report += protocol.Render(final)
+	}
+	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, report)
+	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
+	if ferr != nil {
+		s.logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)
+	}
+	if ok {
+		_ = repo.MarkSessionNeedsReview(ctx, db, sess.SessionID)
+		s.abandonQueue(ctx, db, sess, settleReasonForBudget(reason))
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", map[string]any{
+			"status": model.SessionSucceeded, "needs_review": true,
+			"budget_exhausted": reason, "queued": len(rows),
+		})
+		return model.SessionSucceeded, nil
+	}
+	// 0 行 = 收尾窗口内被他路收敛：按库内现终态补发事件，不谎报。
+	if got, gerr := repo.GetSession(ctx, db, sess.SessionID); gerr == nil {
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+			map[string]any{"status": got.Status, "raced": true})
+		return got.Status, nil
+	}
+	return "", fmt.Errorf("预算收敛窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
+}
+
+// interruptedStepsNote 被中断环节清单（P1-3）：steered/cancelled/timed_out 收尾报告与
+// 恢复收敛报告携带，下一轮对话历史（上一轮结论槽）随之进入 LLM 面——续跑轮自行决定
+// 重做或跳过（对标 ZCode「[Tool execution was interrupted before resume]」占位语义）。
+func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessionID string) string {
+	steps, err := repo.ListStepsBySession(ctx, db, sessionID)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	n := 0
+	for _, st := range steps {
+		if st.Status != stepInterrupted {
+			continue
+		}
+		if n == 0 {
+			b.WriteString("\n\n【被中断环节】以下环节在执行中被中断（用户取消/会话超时/进程中断），产出不完整：")
+		}
+		n++
+		detail := strings.TrimSpace(st.Error)
+		if detail == "" {
+			detail = "无产出"
+		}
+		b.WriteString(fmt.Sprintf("\n- %s（环节 #%d）：%s", st.AgentSlug, st.Seq, textutil.TruncEllipsis(detail, 120)))
+	}
+	if n == 0 {
+		return ""
+	}
+	return b.String()
+}
+
+// watchOnce 取消控制事件单次扫描（WatchCancelRequests 循环体）：命中本副本取消句柄即
+// ErrUserCancelled 协作中止；非执行副本/已终态会话 no-op（append-only 幂等）。
+func (s *Scheduler) watchOnce(ctx context.Context, lastID *uint64) {
+	evs, err := repo.ListEventsByTypeGt(ctx, s.d().DB, eventbus.EventSessionCancelRequested, *lastID, 200)
+	if err != nil {
+		return
+	}
+	for _, ev := range evs {
+		if ev.ID > *lastID {
+			*lastID = ev.ID
+		}
+		if ev.SessionID == "" {
+			continue
+		}
+		s.CancelCause(ev.SessionID, ErrUserCancelled)
+	}
+}
+
+// WatchCancelRequests 跨副本取消监视（P2-1）：Cancel API 在执行副本信号未命中时发布
+// session_cancel_requested 控制事件，各副本以 interval 轮询 bq_event 消费——跨副本取消
+// 从「409 拒绝 + 最坏等恢复循环 30 分钟收敛」变为秒级异步生效。启动即从游标 0 回放：
+// 旧事件对非运行会话是 no-op；他副本死亡窗口内落下的取消在本副本重启后也能补中
+// （会话仍 running 且句柄已注册时）。
+func (s *Scheduler) WatchCancelRequests(ctx context.Context, interval time.Duration) {
+	var lastID uint64
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.watchOnce(ctx, &lastID)
+		}
+	}
+}

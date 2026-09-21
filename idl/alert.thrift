@@ -10,6 +10,7 @@ struct AlertWebhookReq {
     5: map<string, string> labels  (api.json="labels")         // labels.host → 目标机（空=localhost）
     6: map<string, string> annotations (api.json="annotations") // description/runbook_url 等随 input 下发
     7: string starts_at            (api.json="starts_at")      // RFC3339 告警开始时刻；空=服务端取当前
+    8: string callback_url         (api.json="callback_url")   // 可选；会话终态回推 POST JSON（轻量回写，有损不阻塞）
 }
 
 struct AlertWebhookView {

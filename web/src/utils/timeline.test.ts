@@ -251,6 +251,15 @@ describe('buildTimeline user_input', () => {
     expect(msgs[1]).toMatchObject({ text: '顺便看下磁盘 IO', queued: true, consumed: false });
   });
 
+  it('goal_continuation 合成消息带轮次号（系统续跑卡渲染依据）', () => {
+    const goal = ev({ id: 1, type: 'user_input', payload: { text: '【目标续跑】…', goal_continuation: true, iteration: 2 } });
+
+    const msgs = userMsgs(buildTimeline(session, [], [goal], {}, null));
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].goalContinuation).toBe(2);
+    expect(msgs[0].queued).toBe(false);
+  });
+
   it('排队注入其后出现新一轮 session_created → 标签翻「已续跑」', () => {
     const queued = ev({ id: 2, type: 'user_input', payload: { text: '顺便看下磁盘 IO', queued: true } });
     const restart = ev({ id: 3, type: 'session_created', payload: { entry: 'incident', host: 'localhost' } });
@@ -258,6 +267,30 @@ describe('buildTimeline user_input', () => {
     const msgs = userMsgs(buildTimeline(session, [], [queued, restart], {}, null));
     expect(msgs).toHaveLength(1);
     expect(msgs[0].consumed).toBe(true);
+  });
+});
+
+describe('buildTimeline goal 生命周期事件', () => {
+  const notices = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'notice' }> => i.kind === 'notice');
+
+  it('goal_set/goal_verified/goal_completed 渲染为时间线通知卡（轮次号与结论随卡）', () => {
+    const set = ev({ id: 1, type: 'goal_set', payload: { objective: '查清负载根因' } });
+    const verified = ev({ id: 2, type: 'goal_verified', payload: { passed: false, iteration: 1, next_action: '补内存证据' } });
+    const done = ev({ id: 3, type: 'goal_completed', payload: { iteration: 2 } });
+
+    const ns = notices(buildTimeline(session, [], [set, verified, done], {}, null));
+    expect(ns.map((n) => n.text)).toEqual([
+      '🎯 目标已绑定：查清负载根因',
+      '🎯 目标核验：未达成——补内存证据（第 1 轮）',
+      '🎯 目标达成，验证器放行收敛（共 2 轮）',
+    ]);
+  });
+
+  it('clarify_asked 渲染为澄清提示', () => {
+    const asked = ev({ id: 1, type: 'clarify_asked', payload: { question: '要查哪个域？' } });
+    const ns = notices(buildTimeline(session, [], [asked], {}, null));
+    expect(ns[0].text).toBe('❓ 向你澄清：要查哪个域？');
   });
 });
 

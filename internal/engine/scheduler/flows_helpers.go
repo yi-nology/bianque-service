@@ -131,6 +131,7 @@ const (
 	stepExpired         = statemachine.StatusExpired
 	stepSucceeded       = statemachine.StatusSucceeded
 	stepFailed          = statemachine.StatusFailed
+	stepInterrupted     = statemachine.StatusInterrupted
 	stepSkipped         = statemachine.StatusSkipped
 	stepCancelled       = statemachine.StatusCancelled
 )

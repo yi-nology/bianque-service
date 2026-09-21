@@ -20,10 +20,10 @@ describe('accumulateUsage', () => {
     expect(t.llmCalls).toBe(3);
     expect(t.cachedTokens).toBe(300);
     expect(t.costUsd).toBeCloseTo(0.0071, 10);
-    expect(t.byAgent['platform/ask-ops']).toEqual({ prompt: 1500, completion: 150, calls: 2, cached: 300, costUsd: 0.0021 });
-    expect(t.byAgent['specialists/io-analysis']).toEqual({ prompt: 2000, completion: 800, calls: 1, cached: 0, costUsd: 0.005 });
-    expect(t.byModel['m1']).toEqual({ prompt: 1500, completion: 150, calls: 2, cached: 300, costUsd: 0.0021 });
-    expect(t.byModel['m2']).toEqual({ prompt: 2000, completion: 800, calls: 1, cached: 0, costUsd: 0.005 });
+    expect(t.byAgent['platform/ask-ops']).toEqual({ prompt: 1500, completion: 150, calls: 2, cached: 300, reasoning: 0, costUsd: 0.0021 });
+    expect(t.byAgent['specialists/io-analysis']).toEqual({ prompt: 2000, completion: 800, calls: 1, cached: 0, reasoning: 0, costUsd: 0.005 });
+    expect(t.byModel['m1']).toEqual({ prompt: 1500, completion: 150, calls: 2, cached: 300, reasoning: 0, costUsd: 0.0021 });
+    expect(t.byModel['m2']).toEqual({ prompt: 2000, completion: 800, calls: 1, cached: 0, reasoning: 0, costUsd: 0.005 });
   });
 
   it('非 llm_usage 事件原样返回同一引用（不触发渲染）', () => {
@@ -42,7 +42,7 @@ describe('accumulateUsage', () => {
     expect(t.llmCalls).toBe(3);
     expect(t.costUsd).toBe(0);
     expect(t.cachedTokens).toBe(0);
-    expect(t.byAgent.unknown).toEqual({ prompt: 0, completion: 0, calls: 3, cached: 0, costUsd: 0 });
+    expect(t.byAgent.unknown).toEqual({ prompt: 0, completion: 0, calls: 3, cached: 0, reasoning: 0, costUsd: 0 });
     expect(t.byModel.unknown.calls).toBe(3);
   });
 });

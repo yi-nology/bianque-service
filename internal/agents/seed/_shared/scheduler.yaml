@@ -13,6 +13,7 @@ dispatch_allow:
   - workflow/rootcause-analysis
   - workflow/perf-tuning
   - workflow/heal-plan
+  - workflow/verdict-judge
   - platform/ask-ops
   - platform/knowledge-base
   - platform/terminal-assistant

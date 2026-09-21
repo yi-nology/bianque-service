@@ -6,10 +6,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -18,6 +20,8 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -41,6 +45,7 @@ type AlertInput struct {
 	Labels      map[string]string
 	Annotations map[string]string
 	StartsAt    string
+	CallbackURL string // 可选；会话终态回推处理结果 JSON（轻量回写 C1，有损不阻塞）
 }
 
 // AlertWebhookResult 接入结果。
@@ -52,19 +57,30 @@ type AlertWebhookResult struct {
 
 // AlertSvc 依赖：sessions 治理链入口 / bus 事件扇出；token 空=端点整体禁用。
 type AlertSvc struct {
-	db          *gorm.DB
-	sessions    *SessionSvc
-	bus         *eventbus.Bus
-	token       string
-	mergeWindow time.Duration
-	mergeMax    int
-	chainRoutes []conf.AlertChainRoute // 告警→链路由规则表（spec §13.2；conf 装配期注入）
+	db             *gorm.DB
+	sessions       *SessionSvc
+	bus            *eventbus.Bus
+	token          string
+	mergeWindow    time.Duration
+	mergeMax       int
+	chainRoutes    []conf.AlertChainRoute // 告警→链路由规则表（spec §13.2；conf 装配期注入）
+	callbackClient *http.Client // 轻量回写回推客户端（C1）
+	log            AlertLogger
 }
 
 // NewAlertSvc 构造；token 空=端点 403（不裸奔）。
 func NewAlertSvc(db *gorm.DB, sessions *SessionSvc, bus *eventbus.Bus, token string, mergeWindow time.Duration, mergeMax int) *AlertSvc {
 	return &AlertSvc{db: db, sessions: sessions, bus: bus, token: token,
-		mergeWindow: mergeWindow, mergeMax: mergeMax}
+		mergeWindow: mergeWindow, mergeMax: mergeMax,
+		callbackClient: &http.Client{Timeout: 5 * time.Second}}
+}
+
+// SetLog 注入日志（回推失败留痕）。
+func (s *AlertSvc) SetLog(l AlertLogger) { s.log = l }
+
+// AlertLogger 回写面最小日志接口（logx.Logger 子集）。
+type AlertLogger interface {
+	Errorf(format string, args ...any)
 }
 
 // Enabled 端点是否启用（未配置 webhook_token=false，handler 直接 403）。
@@ -256,7 +272,8 @@ func (s *AlertSvc) claim(ctx context.Context, in AlertInput) (*model.Alert, bool
 		Severity: in.Severity, Host: alertHost(in.Labels),
 		Title:  textutil.TruncEllipsis(logredact.Redact(in.Title), 500),
 		Labels: string(labels), Annotations: string(annotations),
-		Status: model.AlertReceived, CreatedAt: time.Now(),
+		CallbackURL: strings.TrimSpace(in.CallbackURL),
+		Status:      model.AlertReceived, CreatedAt: time.Now(),
 	}
 	if err := s.db.WithContext(ctx).Create(row).Error; err == nil {
 		return row, true, nil
@@ -372,4 +389,86 @@ func redactMap(m map[string]string) map[string]string {
 		out[k] = logredact.Redact(v)
 	}
 	return out
+}
+
+// ── 轻量回写（C1）：告警源带 callback_url 时，会话终态回推处理结果 JSON ──
+// 双入口照自动化通知兜底模式：总线订阅实时推 + 周期扫描兜底（进程重启窗口不丢）。
+// 回推有损：失败仅审计留痕，绝不阻塞会话收敛。
+
+// CallbackPayload 会话终态回推体。
+type CallbackPayload struct {
+	Source      string `json:"source"`
+	Fingerprint string `json:"fingerprint"`
+	SessionID   string `json:"session_id"`
+	Status      string `json:"status"`
+	Title       string `json:"title"`
+	Summary     string `json:"summary,omitempty"`
+}
+
+// SweepCallbacks 周期扫描回推：已终态但未回推的告警行补推（background 周期调用；
+// 会话已终态才会真正发出，在途回推自等下一轮——有损不阻塞）。
+func (s *AlertSvc) SweepCallbacks(ctx context.Context) {
+	rows, err := s.pendingCallbacks(ctx)
+	if err != nil {
+		return
+	}
+	for i := range rows {
+		s.pushCallback(ctx, &rows[i])
+	}
+}
+
+// pendingCallbacks 已建会话、带 callback、未回推、且会话已终态的告警行。
+func (s *AlertSvc) pendingCallbacks(ctx context.Context) ([]model.Alert, error) {
+	var rows []model.Alert
+	err := s.db.WithContext(ctx).
+		Where("callback_url <> '' AND notified_at IS NULL AND session_id <> ''").
+		Limit(50).Find(&rows).Error
+	return rows, err
+}
+
+// pushCallback 单行回推：读会话终态 → POST JSON（5s 超时）→ 成功落 notified_at。
+func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	sess, err := repo.GetSession(ctx, s.db, row.SessionID)
+	if err != nil {
+		return // 会话行还没落/已清：留给下轮扫描
+	}
+	switch sess.Status {
+	case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
+	default:
+		return // 仍在途
+	}
+	payload := CallbackPayload{
+		Source: row.Source, Fingerprint: row.Fingerprint, SessionID: row.SessionID,
+		Status: sess.Status, Title: row.Title,
+		Summary: textutil.TruncEllipsis(logredact.Redact(sess.FinalReport), 400),
+	}
+	buf, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, row.CallbackURL, bytes.NewReader(buf))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.callbackClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			now := time.Now()
+			_ = s.db.WithContext(ctx).Model(&model.Alert{}).Where("id = ?", row.ID).
+				Update("notified_at", now).Error
+			return
+		}
+		err = fmt.Errorf("回推响应 %d", resp.StatusCode)
+	}
+	s.warnf("告警回推失败 fingerprint=%s session=%s: %v", row.Fingerprint, row.SessionID, err)
+}
+
+func (s *AlertSvc) warnf(format string, args ...any) {
+	if s.log != nil {
+		s.log.Errorf(format, args...)
+	}
 }

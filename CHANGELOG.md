@@ -3,6 +3,88 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次三十四：对话引擎面补强（真队列 + 中断占位 + 续跑预算 + 跨副本取消 + 思考档位 + 目标驻留）
+
+背景：对标 ZCode 内核挖掘（`docs/ZCODE_RESEARCH.md`）+ 扁鹊四线现状摸底，结构性
+问题归纳为「队列不真、中断无痕、续跑无界、跨副本不可控」。规划与拍板单见
+`docs/CONVERSATION_UPLIFT_SPEC.md`；本批次 P1-P3 全量落地（P3-4 跨供应商归一按
+spec 裁定继续挂起）。
+
+### Added
+- **P1-1 真队列**：新表 `bq_session_input` 逐条记账（admitted/consumed/cancelled/
+  discarded + 结算原因词表），取代 pending_input 单列 `\n` 拼接伪队列（旧列保留一版
+  兼容读写）；消费模型=认领时取全部 admitted 拼接为一轮（保多专家编排成本模型）；
+  准入钳制 8 条/64KB 超限 400；取消/失败/超时/重启四路收尾逐条结算（cancelled_by_user/
+  session_failed/session_resumed…）不悬挂。P2-3 队列管理面：GET/DELETE/POST promote
+  三端点（promote=条目翻接管语义 + ErrSteered 协作中止）。
+- **P1-3 中断占位**：环节状态机新增 `interrupted` 终态（running→interrupted）——用户
+  取消/接管/会话超时/进程停机导致的环节中止不再伪装 failed；占位报告写明被中断原因；
+  收尾报告（取消/接管/超时/恢复收敛）附【被中断环节】清单，下一轮对话历史如实携带，
+  LLM 续跑时自行决定重做或跳过（对标 ZCode「interrupted before resume」占位）。
+- **P1-4 续跑预算**：`scheduler.max_auto_continues`（*int 三态：缺省 5/显式 0=禁用/
+  负=不限）+ `scheduler.session_token_budget`（0=不限），排队续跑与目标续跑共用同一
+  计数（bq_session.auto_continues）；达限收敛 succeeded+needs_review+queue_abandoned
+  明示结算，不再静默续跑；`scheduler.continuation_wall_clock=shared` 可选共享墙钟
+  （bq_session.deadline_at 锚点，缺省 per_turn 保持旧行为）；续跑事件带
+  continuation_round/max_auto_continues。
+- **P1-2 失败路径排队收口**：失败收尾默认明示结算排队（queue_abandoned 事件含预览）；
+  `scheduler.retry_queued_on_failure` 可选自动重试一轮（仍受预算闸约束，缺省关）。
+- **P2-1 跨副本取消**：`session_cancel_requested` 控制事件 + `WatchCancelRequests`
+  1s 轮询 bq_event（append-only 幂等，重启回放对非运行会话 no-op）；Cancel API 于
+  本副本信号未命中时发布并返回 `accepted:true`（409→202 受理语义，异步生效）——
+  跨副本取消从「拒绝+最坏 30 分钟恢复循环兜底」变为秒级。
+- **P2-4 会话级思考档位**：bq_session.thinking（auto|on|off）+ POST
+  /sessions/:id/thinking；`llm.ModelRouter.Resolve` 按档位选链（off=快档/on=深度档/
+  auto=前缀路由），runner RunRequest.Thinking 透传，调用与 llm_usage 归因同链
+  （WithAttributionModel 回填）。注：agentkit 无 extra_body 钩子，档位为模型链切换
+  而非供应商 thinking 参数直传（GLM enable_thinking 留待 agentkit 支持后接入）。
+- **P3-1/P3-2 目标驻留**：新表 `bq_session_target` + goal 绑定/取消端点；成功收尾
+  队列空且目标 active 时 judge 角色跑【目标核验】只读环节（步骤留痕/用量归因/无工具
+  派发权）——passed→goal_completed 收敛；未达成且预算未尽→注入【目标续跑】合成消息
+  开新轮（user_input 带 goal_continuation 标记）；预算尽→目标 paused+needs_review；
+  验证器失败 fail-safe（不续跑不判完成）。防循环=验证器+预算闸，不设硬迭代上限。
+  ops-scheduler dispatch_allow 增补 workflow/verdict-judge 边（seed+experts 双树同步）。
+- **P3-5 反问轮观测**：clarify_asked 显式事件（keyword/question 随 payload）。
+
+### Changed
+- HandleTask 认领消费改为 bq_session_input 事务消费（并发注入不丢不重）；收尾续跑
+  判定读队列表；P3-3 截断链八处阈值收敛 `scheduler/limits.go` 单源（reasoning 16K/
+  工具 500·2000/历史 8·300·1600/接管 150·1200 等）。
+- mock 增【目标核验】嗅探分支（BQ_MOCK_GOAL_VERIFIED=1 控制达成/未达成夹具）。
+
+### Frontend
+- reasoning_tokens 全链透出（domain/usage/displayUsage max 合并 + TokenBar 悬浮层
+  「推理 token」行）；环节徽标「已中断」（StatusTag/theme stepTone）；气泡状态机补
+  「已移除」（queue_removed 文本前缀关联）与 queue_abandoned 落「已取消」；
+  SessionControls 组件：队列抽屉（列表/移除/立即执行）+ 思考档位下拉 + 目标标签
+  （轮次/暂停态/取消确认）与设目标弹窗；停止会话区分「已受理（他副本转发中）」。
+
+### Fixed（完善轮，同日）
+- Cancel 的 created/waiting_approval 分支漏结算真队列（仅 running 分支有）——取消后
+  admitted 行残留成幽灵条目，队列列表对已取消会话仍可见；两分支补
+  SettleSessionInputs(cancelled, cancelled_by_user)。
+- thinking=off 时 mock/演示面仍流 reasoning 事件（模型链切换后 mock 无法感知档位）——
+  runner 对 off 档在调度器出口吞 EventReasoning（agentkit 侧用量观测不受影响，预算
+  记账保持真实）。
+- SQLite 事务「先读后写」在他连接持锁时立即 SQLITE_BUSY(517)（gorm Transaction 默认
+  BEGIN DEFERRED，busy_timeout 对升级型冲突不生效）——repo 层 busyRetry 三次退避
+  包装队列/目标的四个事务函数（首轮 e2e A72 目标绑定 500 的根因）。
+- goal_continuation 合成消息此前按「你」的蓝色用户气泡渲染——改为左对齐紫色虚线
+  系统卡（目标续跑 · 第 N 轮），不与真实用户输入混淆。
+- 目标生命周期事件（goal_set/goal_verified/goal_completed）与 clarify_asked 在时间线
+  上此前落 buildTimeline default 分支静默丢弃——补通知卡渲染（绑定/逐轮核验结论/
+  达成收敛/向你澄清），goal 面前后端闭环。
+- 删除未使用的 InputReasonPromoted 死常量（promote 语义=翻接管，结算走 taken_over）。
+
+### 验收
+- go 单测全绿（新增 repo_session_input 5 例 + budgetState/extractNextAction/嗅探标记
+  3 例；12 处测试夹具补齐新表迁移）；`pnpm vitest run` 157/157（+goal_continuation
+  时间线用例+goal 生命周期渲染 2 例）；eslint/tsc 净；`make console-build` 过（前端
+  产物进二进制链路验证）。
+- e2e 全量 8933 隔离端口 **379/379**（存量回归零失败 + 新增 A70 真队列/A71 思考
+  档位/A72 目标未达成预算收敛/A73 目标达成收敛，A70 仿 A38 running 窗口守卫防竞态；
+  A39 补取消前排队结算 cancelled_by_user 与被中断环节 interrupted/清单断言）。
+
 ## [Phase③] - 2026-09-20 · 批次三十三：工作台认知收敛第二轮（词表单源 v2 + 表单分层 + 英文枚举清零）
 
 背景：批次二十六立住骨架（导航分组/人话路由卡/总览行动台）后，审计定位剩余认知

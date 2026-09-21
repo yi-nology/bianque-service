@@ -13,11 +13,12 @@ import (
 
 // 跨轮对话记忆面：历史组装 + 用户输入事件出口（多轮续跑）。
 
-// 对话历史组装上限：近 8 条用户输入（单条截 300 字）+ 上一轮结论（截 1600 字）。
+// 对话历史组装上限（P3-3 截断链单源，limits.go）：近 8 条用户输入（单条截 300 字）+
+// 上一轮结论（截 1600 字）。
 const (
-	histMaxTurns   = 8
-	histMaxTurnLen = 300
-	histMaxReport  = 1600
+	histMaxTurns   = CapHistoryTurns
+	histMaxTurnLen = CapHistoryTurn
+	histMaxReport  = CapHistoryReport
 )
 
 // dialogueHistory 跨轮对话历史（多轮续跑的记忆面）：此前各轮用户输入 + 上一轮系统结论。
@@ -60,17 +61,8 @@ func userInputText(ev model.Event) string {
 	return strings.TrimSpace(p.Text)
 }
 
-// queuedInput 编排期间新排队的注入文本（收尾自动续跑判定用）。
-func (s *Scheduler) queuedInput(ctx context.Context, sessionID string) string {
-	got, err := repo.GetSession(ctx, s.d().DB, sessionID)
-	if err != nil {
-		// 回读失败按「无排队」判定会把排队消息伪装成不存在（成功收尾漏续跑）——
-		// 留痕告警；成功收尾段已用 detached ctx 调用，此处仅防御瞬时 DB 抖动。
-		s.logWarn("queuedInput 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
-		return ""
-	}
-	return strings.TrimSpace(got.PendingInput)
-}
+// queuedInput 已被真队列消费面取代（queue.go queuedInputs，P1-1）——bq_session_input
+// 逐条记账后，收尾续跑判定读队列表而非 pending_input 列。
 
 // PublishSessionCancelled created 态会话的取消留痕：尚未被 dispatcher 认领的会话没有
 // 编排协程，HandleTask 尾段不会补发终局事件——缺这条事件时间线对取消完全无痕，且
@@ -84,12 +76,19 @@ func (s *Scheduler) PublishSessionCancelled(sessionID, caseID, reason string) {
 	s.pub(sessionID, caseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 
+// PublishSessionCancelRequested 跨副本取消控制事件（P2-1）：执行副本信号未命中时由
+// Cancel API 发布，各副本 WatchCancelRequests 轮询命中本副本句柄即协作中止。
+func (s *Scheduler) PublishSessionCancelRequested(sessionID, caseID, operator string) {
+	s.pub(sessionID, caseID, nil, eventbus.EventSessionCancelRequested, "warn",
+		map[string]any{"operator": operator, "cross_replica": true})
+}
+
 // PublishUserInput 用户输入事件出口（SessionSvc 创建/注入时调用）：用户侧对话留痕——
 // 时间线可见，且是下一轮跨轮历史（dialogueHistory）的数据源。queued=true 表示运行中
 // 注入排队（本轮不消费）；takeover=true 表示接管注入（前端显示「接管中」，当前轮将以
 // 本消息重启——ErrSteered 协作中止，见 HandleTask 收尾）。
 func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, takeover bool) {
-	payload := map[string]any{"text": textutil.TruncEllipsis(text, 2000)}
+	payload := map[string]any{"text": textutil.TruncEllipsis(text, CapUserInputEvent)}
 	if queued {
 		payload["queued"] = true
 	}

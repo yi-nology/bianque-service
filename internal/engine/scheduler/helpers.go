@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -172,6 +174,47 @@ func degradedReport(defName string, err error) protocol.Report {
 		Recommendation: &protocol.Rec{Action: protocol.ActionNone},
 		Confidence:     protocol.ConfidenceLow,
 		Summary:        "该域 agent 失败/未确认，已按失败兜底标注",
+		Scope:          "in",
+	}
+}
+
+// interruptedCauseText 编排 ctx 中止原因的人话（P1-3 中断占位）。
+func interruptedCauseText(ctx context.Context) string {
+	return interruptedCauseTextCause(context.Cause(ctx))
+}
+
+// interruptedCauseTextCause 取消原因值 → 人话（测试可直测，不经 ctx）。
+func interruptedCauseTextCause(cause error) string {
+	switch {
+	case cause == ErrUserCancelled:
+		return "用户取消"
+	case cause == ErrSteered:
+		return "用户接管"
+	case errors.Is(cause, ErrSessionDeadline):
+		return "会话超时"
+	case cause != nil:
+		return "编排中止（" + cause.Error() + "）"
+	default:
+		return "进程停机"
+	}
+}
+
+// interruptedReport 中断占位报告（P1-3）：与 degradedReport 同构的低置信占位——结论
+// 写明被中断（区别于「失败/未确认」），调用方按既有降级语义聚合，不编造产出。
+func interruptedReport(defName, cause string) protocol.Report {
+	return protocol.Report{
+		AgentName:  defName,
+		Domain:     "未知",
+		Symptom:    "检测对象：未知。该域环节在执行中被中断。",
+		Conclusion: fmt.Sprintf("该域环节被中断（%s），无产出或产出不完整", cause),
+		Evidence: []protocol.Evidence{{
+			Tool:           "scheduler",
+			Snippet:        "interrupted reason=" + cause,
+			Interpretation: "中断占位报告：产出不完整，续跑轮须重新评估本域",
+		}},
+		Recommendation: &protocol.Rec{Action: protocol.ActionNone},
+		Confidence:     protocol.ConfidenceLow,
+		Summary:        "该域环节被中断（" + cause + "），续跑时请重新评估",
 		Scope:          "in",
 	}
 }

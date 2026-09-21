@@ -1,12 +1,17 @@
 // 会话端点：列表 / 创建 / 详情 / 注入输入 / 取消。
 import type {
+  CancelGoalResult,
   CancelSessionResult,
   CreateSessionResult,
   InjectInputResult,
   ListSessionsResult,
+  PromoteQueueResult,
   SessionDetail,
+  SessionQueueResult,
+  SetGoalResult,
+  SetThinkingResult,
 } from '../types/api';
-import { BASE, get, post } from './client';
+import { BASE, del, get, post } from './client';
 
 export function listSessions(): Promise<ListSessionsResult> {
   return get(`${BASE}/sessions`);
@@ -48,4 +53,44 @@ export function injectInput(
 
 export function cancelSession(sessionID: string): Promise<CancelSessionResult> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/cancel`, {});
+}
+
+// ── 排队输入管理面（P2-3 真队列）──
+
+export function listSessionQueue(sessionID: string): Promise<SessionQueueResult> {
+  return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue`);
+}
+
+export function deleteQueueItem(sessionID: string, inputID: number): Promise<SessionQueueResult> {
+  return del(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue/${inputID}`);
+}
+
+export function promoteQueueItem(sessionID: string, inputID: number): Promise<PromoteQueueResult> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue/${inputID}/promote`, {});
+}
+
+// ── 会话目标驻留（P3-1）──
+
+export function setSessionGoal(sessionID: string, objective: string): Promise<SetGoalResult> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/goal`, { objective });
+}
+
+export function cancelSessionGoal(sessionID: string): Promise<CancelGoalResult> {
+  return del(`${BASE}/sessions/${encodeURIComponent(sessionID)}/goal`);
+}
+
+// ── 会话级思考档位（P2-4）──
+
+export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off'): Promise<SetThinkingResult> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/thinking`, { mode });
+}
+
+// 会话标题重命名（任意状态；历史事件原文不动）。
+export function renameSession(sessionId: string, title: string): Promise<void> {
+  return post(`${BASE}/sessions/${sessionId}/rename`, { session_id: sessionId, title });
+}
+
+// 终态会话硬删（级联清事件/环节/审批；非终态 409）。
+export function deleteSession(sessionId: string): Promise<void> {
+  return post(`${BASE}/sessions/${sessionId}/delete`, { session_id: sessionId });
 }

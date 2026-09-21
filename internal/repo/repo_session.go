@@ -4,6 +4,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -196,6 +197,8 @@ type SessionSummary struct {
 	CompletionTokens int64   `json:"completion_tokens"`
 	LLMCalls         int64   `json:"llm_calls"`
 	CostUSD          float64 `json:"cost_usd"`
+	// UpdatedAt 侧栏会话历史时间分组锚点（今天/昨天/7 天内/更早）。
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧）。
@@ -203,8 +206,55 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int) ([]Sessio
 	var out []SessionSummary
 	err := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd").
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at").
 		Order("id DESC").Limit(limit).
 		Find(&out).Error
 	return out, err
+}
+
+// ListChainRunSummaries 链运行历史（entry=chain 且 pinned_expert=链 slug；新→旧）。
+// 链会话由 ChainSvc.Run 经 sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），
+// 该列即「这条会话属于哪条链」的查询键。
+func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit int) ([]SessionSummary, error) {
+	var out []SessionSummary
+	err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("entry = ? AND pinned_expert = ?", "chain", slug).
+		Select("session_id", "case_id", "status", "title", "host",
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at").
+		Order("id DESC").Limit(limit).
+		Find(&out).Error
+	return out, err
+}
+
+// FailRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed（恢复循环结算悬挂
+// 环节，消除时间线永久「卡顿条」）。返回收敛行数。
+func FailRunningSteps(ctx context.Context, db *gorm.DB, sessionID, note string) (int64, error) {
+	res := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Where("session_id = ? AND status = ?", sessionID, "running").
+		Updates(map[string]any{"status": "failed", "error": note})
+	return res.RowsAffected, res.Error
+}
+
+// UpdateSessionTitle 会话标题重命名（任意状态；标题列单写，不动首条输入事件）。
+func UpdateSessionTitle(ctx context.Context, db *gorm.DB, sessionID, title string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("title", title).Error
+}
+
+// DeleteSessionCascade 终态会话硬删（列表清理用）：级联清事件/环节/审批，单事务——
+// 半删状态比不删更糟。仅终态可删的校验在 service 层。
+func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("session_id = ?", sessionID).Delete(&model.Event{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("session_id = ?", sessionID).Delete(&model.CaseStep{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("session_id = ?", sessionID).Delete(&model.Approval{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("session_id = ?", sessionID).Delete(&model.Session{}).Error
+	})
 }

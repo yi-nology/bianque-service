@@ -13,6 +13,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -53,6 +54,8 @@ func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string))
 // maxInputLen 会话输入上限（进 PendingInput 文本列并作为 LLM prompt 前缀——不设防会被
 // 超大请求体打爆存储与 token 成本）。
 const maxInputLen = 8000
+
+
 
 // validEntry 入口白名单（IDL 契约：报障/巡检/查询/健康检查/诊断链）。
 var validEntry = map[string]bool{"incident": true, "patrol": true, "query": true, "healthcheck": true, "chain": true}
@@ -177,10 +180,10 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, expertSlug,
 // 同时向本副本编排协程发协作信号（编排 ctx 以 ErrUserCancelled 原因中止，进行中的
 // LLM/MCP 调用随即收敛）。信号先于落库：先改库再信号会留下"状态已 cancelled 但流程
 // 仍在执行"的窗口（ waiting_approval 恰逢审批刚被批准时尤其危险——执行段会照常跑完）。
-func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*model.Session, error) {
+func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*model.Session, bool, error) {
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// 协作信号先行（非运行态时 Cancel 返回 false，无副作用）。
 	signalled := s.sched.Cancel(sessionID)
@@ -188,14 +191,16 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 	case model.SessionCreated:
 		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionCreated, model.SessionCancelled)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !ok {
-			return nil, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
+			return nil, false, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
 		}
 		// 排队输入随取消作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；
 		// 不清会让前端气泡永远卡「排队中」，且下次注入被静默覆写。
 		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
+		// 真队列逐条结算（P1-1）：不残留 admitted 幽灵行（取消后队列列表/气泡可溯源）。
+		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 		// 补发取消终局：created 态无编排协程，HandleTask 尾段不会发终态事件——
 		// 不补则时间线对取消无痕，排队气泡的 dropped 判定永不成立。
 		s.sched.PublishSessionCancelled(sessionID, sess.CaseID, "用户取消会话（尚未开始编排）")
@@ -204,42 +209,55 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		// 时 CancelPending 零行，走下方会话条件迁移的冲突路径）。
 		a, aerr := repo.LatestApprovalForSession(ctx, s.db, sessionID)
 		if aerr != nil {
-			return nil, aerr
+			return nil, false, aerr
 		}
 		if a.Status == model.ApprovalPending {
 			if _, err := s.approvals.CancelPending(ctx, a.ApprovalID, operator, "用户取消会话"); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		} else if !signalled {
 			// 审批已非 pending 且本副本无编排信号：恰逢「已批准、编排尚未迁移 running」
 			// 窗口（cluster 下信号未命中）或编排进程已死。此时照样迁移 cancelled 会让
 			// 已批准的方案（可能含高危变更）在被「取消」的会话里照常执行完——拒绝，
 			// 存活副本路径按 running 语义重试，死编排路径由恢复循环收敛。
-			return nil, ekiterrors.NewConflictError("审批已决策且会话不在本副本编排，无法取消；请刷新后重试")
+			return nil, false, ekiterrors.NewConflictError("审批已决策且会话不在本副本编排，无法取消；请刷新后重试")
 		}
 		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionWaitingApproval, model.SessionCancelled); err != nil {
-			return nil, err
+			return nil, false, err
 		} else if !ok {
 			// 恰逢批准：流程已转 running——信号已发，调用方按 running 语义重试即可。
-			return nil, ekiterrors.NewConflictError("会话状态已变化（审批刚被决策），请重试取消")
+			return nil, false, ekiterrors.NewConflictError("会话状态已变化（审批刚被决策），请重试取消")
 		}
 		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
+		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	case model.SessionRunning:
 		if !signalled {
-			return nil, ekiterrors.NewConflictError("会话不在本副本执行（cluster 他副本编排中）或编排已结束，无法协作取消；中断会话将由恢复循环回收")
+			// P2-1 跨副本取消：编排在他副本（或恢复重入副本）——发布取消控制事件，各
+			// 副本 WatchCancelRequests 轮询命中执行副本句柄即协作中止；202 受理语义
+			// 异步生效（终态由执行副本收尾迁移），最坏由恢复循环兜底收敛。不在此迁移
+			// 状态：执行副本收尾段的条件迁移（running→cancelled）是唯一写方，双写会
+			// 打赢收尾段「他路收敛不谎报」的竞态裁决。
+			s.sched.PublishSessionCancelRequested(sessionID, sess.CaseID, operator)
+			got, gerr := repo.GetSession(ctx, s.db, sessionID)
+			if gerr != nil {
+				return nil, false, gerr
+			}
+			return got, true, nil
 		}
 		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionRunning, model.SessionCancelled)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if !ok {
-			return nil, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
+			return nil, false, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
 		}
 		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
+		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	default:
-		return nil, ekiterrors.NewConflictError(fmt.Sprintf("会话已终态（status=%s），无可取消对象", sess.Status))
+		return nil, false, ekiterrors.NewConflictError(fmt.Sprintf("会话已终态（status=%s），无可取消对象", sess.Status))
 	}
-	return repo.GetSession(ctx, s.db, sessionID)
+	got, err := repo.GetSession(ctx, s.db, sessionID)
+	return got, false, err
 }
 
 // ListSummaries 会话列表摘要（API 列表页；此前 handler 直连 repo）。
@@ -260,11 +278,11 @@ func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session,
 	return sess, steps, nil
 }
 
-// InjectInput 多轮注入：终态会话重置为 created 续跑新一轮；运行中（created/waiting_approval）
-// 排队挂到 pending_input，本轮成功收尾后由 HandleTask 自动续跑下一轮；takeover=true 且
-// running 时走接管（spec 2026-09-13-interrupt-insert §4）：覆写排队列 + ErrSteered 协作
-// 中止当前轮，收尾回 created 后 dispatcher 立即以本消息开新一轮。
-// degraded=true = 取消句柄未命中（编排恰在收尾/他副本），已自动降级为排队续跑。
+// InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中
+// （created/waiting_approval）准入 bq_session_input 行排队，本轮成功收尾后由 HandleTask
+// 预算闸放行自动续跑下一轮；takeover=true 且 running 时走接管：既有排队结算 taken_over +
+// 新接管条目入队 + ErrSteered 协作中止当前轮，收尾回 created 后 dispatcher 立即以本消息
+// 开新一轮。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），已自动降级为排队续跑。
 func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool) (*model.Session, bool, error) {
 	if text == "" {
 		return nil, false, fmt.Errorf("text 必填")
@@ -281,12 +299,19 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 		}
 		switch {
 		case sess.Status == model.SessionSucceeded || sess.Status == model.SessionFailed || sess.Status == model.SessionCancelled:
-			// 终态续跑：直接以新输入开新一轮（pending_input 覆写，遗留排队作废）。
+			// 终态续跑：直接以新输入开新一轮（遗留排队结算 superseded——文本仍在
+			// user_input 事件流，下一轮历史不丢；旧列覆写保持兼容读路径）。
 			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
 			// 「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认会话。
 			// 零行 = 状态在读写间隙被他路收敛（并发注入另一注方已置 created）：
-			// 与函数头契约一致 continue 重判，否则消息不进 pending_input 永不被消费，
+			// 与函数头契约一致 continue 重判，否则消息不进队列永不被消费，
 			// 调用方还拿到假成功响应。
+			if _, err := repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
+				return nil, false, err
+			}
+			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
+				return nil, false, err
+			}
 			res := s.db.WithContext(ctx).Model(&model.Session{}).
 				Where("session_id = ? AND status IN ?", sessionID, []string{model.SessionSucceeded, model.SessionFailed, model.SessionCancelled}).
 				Updates(map[string]any{"status": model.SessionCreated, "pending_input": text, "owner": ""})
@@ -300,10 +325,11 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			return got, false, err
 		case takeover && sess.Status == model.SessionRunning:
-			// 接管：条件覆写（0 行 = 恰好收敛出 running，重读重判回退排队）→ 事件 →
-			// ErrSteered 协作中止。CancelCause 未命中不报错——编排收尾的 queuedInput
-			// 检查会自动续跑本消息，体验降级为「本轮结束后续跑」（degraded 供前端提示）。
-			ok, err := repo.SetSessionPendingInput(ctx, s.db, sessionID, text)
+			// 接管（P1-1）：既有排队结算 taken_over + 新条目入队，单事务原子；条件守卫
+			// 0 行 = 恰好收敛出 running，重读重判回退排队 → 事件 → ErrSteered 协作中止。
+			// CancelCause 未命中不报错——编排收尾的排队检查会自动续跑本消息，体验降级
+			// 为「本轮结束后续跑」（degraded 供前端提示）。
+			ok, err := repo.TakeoverSessionInput(ctx, s.db, sessionID, text)
 			if err != nil {
 				return nil, false, err
 			}
@@ -318,20 +344,48 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			}
 			return got, !hit, nil
 		default:
+			// 排队（P1-1）：准入钳制（条数/总字节）→ 行记账 → 旧列追加（兼容读路径）。
+			if err := s.queueClampCheck(ctx, sessionID, len(text)); err != nil {
+				return nil, false, err
+			}
 			ok, err := repo.QueueSessionInput(ctx, s.db, sessionID, text,
 				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
 			if err != nil {
 				return nil, false, err
 			}
-			if ok {
-				s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false)
-				got, err := repo.GetSession(ctx, s.db, sessionID)
-				return got, false, err
+			if !ok {
+				// 恰好收敛进终态：重读后走终态续跑分支。
+				continue
 			}
-			// 恰好收敛进终态：重读后走终态续跑分支。
+			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
+				return nil, false, err
+			}
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false)
+			got, err := repo.GetSession(ctx, s.db, sessionID)
+			return got, false, err
 		}
 	}
 	return nil, false, ekiterrors.NewConflictError("会话状态连续变化，请刷新后重试")
+}
+
+// queueClampCheck 排队准入钳制（P1-1）：admitted 条数与累计字节上限，超限 400 带明确
+// 原因（对齐 ZCode 队列 input_too_large 语义——「不跑」在准入时就明说，不静默吞）。
+func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, incoming int) error {
+	rows, err := repo.ListAdmittedInputs(ctx, s.db, sessionID)
+	if err != nil {
+		return err
+	}
+	if len(rows) >= repo.QueueMaxItems {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("排队已满（≥%d 条），请等待本轮结束后再补充输入", repo.QueueMaxItems))
+	}
+	total := incoming
+	for _, r := range rows {
+		total += len(r.Content)
+	}
+	if total > repo.QueueMaxBytes {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("排队总量超限（>%d 字节），请精简或稍后再试", repo.QueueMaxBytes))
+	}
+	return nil
 }
 
 // ReportByCase 案例最终报告（Markdown）。
@@ -348,4 +402,137 @@ func (s *SessionSvc) ReportByCase(ctx context.Context, caseID string) (string, e
 		return "", ekiterrors.NewConflictError(fmt.Sprintf("报告尚未生成（status=%s）", sess.Status))
 	}
 	return sess.FinalReport, nil
+}
+
+// ── 队列管理面（P2-3）──
+
+// QueueList 会话排队条目（admitted，准入序）。
+func (s *SessionSvc) QueueList(ctx context.Context, sessionID string) ([]model.SessionInput, error) {
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return nil, err
+	}
+	return repo.ListAdmittedInputs(ctx, s.db, sessionID)
+}
+
+// QueueDelete 单条移除：仅 admitted 可移除；移除留痕 queue_removed 事件（前端气泡
+// 「已移除」判定与审计依据）。
+func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID uint64) (bool, error) {
+	content, ok, err := repo.DiscardSessionInput(ctx, s.db, sessionID, inputID)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if sess, serr := repo.GetSession(ctx, s.db, sessionID); serr == nil {
+		s.sched.Publish(sessionID, sess.CaseID, nil, eventbus.EventQueueRemoved, "info",
+			map[string]any{"input_id": inputID, "reason": repo.InputReasonUserRemoved,
+				"text": textutil.TruncEllipsis(content, 80)})
+	}
+	return true, nil
+}
+
+// QueuePromote 队列条目立即执行（对标 ZCode sendNow）：条目翻转为接管语义（既有排队
+// 结算 taken_over + 本条接管入队）+ ErrSteered 协作中止当前轮。会话不在 running 时
+// 返回冲突。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），降级排队续跑。
+func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID uint64) (*model.Session, bool, error) {
+	content, ok, err := repo.PromoteSessionInput(ctx, s.db, sessionID, inputID)
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		return nil, false, ekiterrors.NewConflictError("条目不可执行（已消费/已移除，或会话不在编排中）")
+	}
+	got, gerr := repo.GetSession(ctx, s.db, sessionID)
+	if gerr != nil {
+		return nil, false, gerr
+	}
+	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true)
+	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
+	return got, !hit, nil
+}
+
+// ── 会话目标驻留（P3-1）──
+
+// SetGoal 绑定/替换会话目标：active 目标覆写 objective；终态目标重设=重新激活从零计轮。
+func (s *SessionSvc) SetGoal(ctx context.Context, sessionID, objective string) (*model.SessionTarget, error) {
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return nil, err
+	}
+	objective = strings.TrimSpace(objective)
+	if objective == "" {
+		return nil, ekiterrors.NewBadRequestError("objective 必填")
+	}
+	if len(objective) > maxInputLen {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("objective 超长（>%d 字节）", maxInputLen))
+	}
+	tgt, err := repo.SetSessionTarget(ctx, s.db, sessionID, objective)
+	if err != nil {
+		return nil, err
+	}
+	s.sched.Publish(sessionID, "", nil, eventbus.EventGoalSet, "info",
+		map[string]any{"goal_id": tgt.ID, "iteration": tgt.Iteration, "objective": textutil.TruncEllipsis(objective, 200)})
+	return tgt, nil
+}
+
+// CancelGoal 取消会话目标（active→cancelled 条件迁移；paused 目标亦可经此关闭）。
+func (s *SessionSvc) CancelGoal(ctx context.Context, sessionID string) (bool, error) {
+	tgt, err := repo.GetActiveTarget(ctx, s.db, sessionID)
+	if err != nil || tgt == nil {
+		return false, err
+	}
+	return repo.TransitionSessionTarget(ctx, s.db, tgt.ID, repo.TargetActive, repo.TargetCancelled, 0, "", "")
+}
+
+// GetGoal 会话当前 active 目标（无则 nil）。
+func (s *SessionSvc) GetGoal(ctx context.Context, sessionID string) (*model.SessionTarget, error) {
+	return repo.GetActiveTarget(ctx, s.db, sessionID)
+}
+
+// ── 会话级思考档位（P2-4）──
+
+// SetThinking 设置会话思考档位：auto|on|off（空=auto）。下一轮编排生效（本轮进行中的
+// 调用按已读取档位跑完）。
+func (s *SessionSvc) SetThinking(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	mode = strings.TrimSpace(strings.ToLower(mode))
+	if mode == "" {
+		mode = "auto"
+	}
+	if mode != "auto" && mode != "on" && mode != "off" {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("mode 非法: %q（auto|on|off）", mode))
+	}
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return nil, err
+	}
+	if err := repo.SetSessionThinking(ctx, s.db, sessionID, mode); err != nil {
+		return nil, err
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// Rename 会话标题重命名（任意状态；标题列单写——首条 user_input 事件原文不动，历史不丢）。
+func (s *SessionSvc) Rename(ctx context.Context, sessionID, title string) (*model.Session, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil, ekiterrors.NewBadRequestError("标题不能为空")
+	}
+	if len([]rune(title)) > 120 {
+		return nil, ekiterrors.NewBadRequestError("标题过长（≤120 字）")
+	}
+	if err := repo.UpdateSessionTitle(ctx, s.db, sessionID, title); err != nil {
+		return nil, err
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——
+// 先取消收敛到终态再删；列表清理语义，不做软删（会话非审计主体，审计事件在 audit 面）。
+func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return err
+	}
+	switch sess.Status {
+	case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
+	default:
+		return ekiterrors.NewConflictError("仅终态会话可删除（succeeded/failed/cancelled/timed_out）；运行中请先停止")
+	}
+	return repo.DeleteSessionCascade(ctx, s.db, sessionID)
 }

@@ -40,7 +40,7 @@ func seedDistillSession(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("开库失败: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Session{}, &model.Event{}, &model.CaseStep{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.Event{}, &model.CaseStep{}); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
 	db.Create(&model.Session{SessionID: "sess-t1", Status: "succeeded", Entry: "patrol",

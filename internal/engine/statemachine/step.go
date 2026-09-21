@@ -18,9 +18,13 @@ const (
 	StatusExpired         = "expired"
 	StatusSucceeded       = "succeeded"
 	StatusFailed          = "failed"
-	StatusRolledBack      = "rolled_back"
-	StatusSkipped         = "skipped"
-	StatusCancelled       = "cancelled"
+	// StatusInterrupted 中断占位态（spec 2026-09-21-conversation-uplift P1-3）：环节因
+	// 用户取消/会话超时/进程中断而中止——区别于失败（执行了但失败）。占位报告写明
+	// 「被中断、无产出或不完整」，下一轮对话历史如实携带，LLM 自行决定重做或跳过。
+	StatusInterrupted = "interrupted"
+	StatusRolledBack  = "rolled_back"
+	StatusSkipped     = "skipped"
+	StatusCancelled   = "cancelled"
 )
 
 // StepType 环节类别；plan/execute 必经审批态，readonly 裁剪审批（AGENTS 治理闸门）。
@@ -37,11 +41,11 @@ const (
 // transitions 合法转移表。
 var transitions = map[StepStatus][]StepStatus{
 	StatusCreated:         {StatusRunning, StatusSkipped},
-	StatusRunning:         {StatusSucceeded, StatusFailed, StatusWaitingApproval},
+	StatusRunning:         {StatusSucceeded, StatusFailed, StatusInterrupted, StatusWaitingApproval},
 	StatusWaitingApproval: {StatusApproved, StatusRejected, StatusExpired, StatusCancelled},
 	StatusApproved:        {StatusRunning},
 	StatusFailed:          {StatusRolledBack},
-	// rejected/expired/succeeded/skipped/rolled_back/cancelled 为终态
+	// rejected/expired/succeeded/interrupted/skipped/rolled_back/cancelled 为终态
 }
 
 // CanTransition 判定 from→to 是否合法。
@@ -70,5 +74,6 @@ func RequiresApproval(t StepType) bool {
 // IsTerminal 是否终态。
 func IsTerminal(s StepStatus) bool {
 	return s == StatusRejected || s == StatusExpired || s == StatusSucceeded ||
+		s == StatusInterrupted ||
 		s == StatusSkipped || s == StatusRolledBack || s == StatusCancelled
 }

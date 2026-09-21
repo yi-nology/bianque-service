@@ -335,18 +335,38 @@ export function buildTimeline(
         flushGroup();
         const queued = ev.payload?.queued === true;
         const takeover = ev.payload?.takeover === true;
+        const text = str(ev.payload?.text);
         const consumed = queued && sorted.some((e) => e.type === 'session_created' && e.id > ev.id);
+        // removed：用户从队列移除（queue_removed 载荷带前 80 字预览，前缀关联本气泡）。
+        const removed =
+          queued &&
+          sorted.some(
+            (e) => e.type === 'queue_removed' && e.id > ev.id && text.startsWith(str(e.payload?.text)),
+          );
         const dropped =
           queued &&
           !consumed &&
+          !removed &&
           sorted.some(
             (e) =>
-              e.type === 'session_finished' &&
-              e.payload?.status === 'cancelled' &&
-              e.payload?.steered !== true &&
-              e.id > ev.id,
+              e.id > ev.id &&
+              ((e.type === 'session_finished' &&
+                e.payload?.status === 'cancelled' &&
+                e.payload?.steered !== true) ||
+                e.type === 'queue_abandoned'), // 失败/预算尽收尾明示结算（P1-2/P1-4）
           );
-        items.push({ kind: 'user-msg', text: str(ev.payload?.text), queued, consumed, takeover, dropped, ev });
+        const goalIter = num(ev.payload?.iteration);
+        items.push({
+          kind: 'user-msg',
+          text,
+          queued,
+          consumed,
+          takeover,
+          dropped,
+          removed,
+          goalContinuation: ev.payload?.goal_continuation === true && goalIter !== undefined ? goalIter : undefined,
+          ev,
+        });
         break;
       }
 
@@ -454,6 +474,53 @@ export function buildTimeline(
         });
         break;
       }
+
+      case 'goal_set':
+        flushGroup();
+        items.push({
+          kind: 'notice',
+          level: 'info',
+          text: `🎯 目标已绑定：${str(ev.payload?.objective) || '（见会话目标）'}`,
+          subtle: false,
+          ev,
+        });
+        break;
+
+      case 'goal_verified':
+        flushGroup();
+        items.push({
+          kind: 'notice',
+          level: ev.payload?.passed === true ? 'info' : 'warn',
+          text:
+            ev.payload?.passed === true
+              ? `🎯 目标核验：已达成（第 ${num(ev.payload?.iteration) ?? 0} 轮）`
+              : `🎯 目标核验：未达成${str(ev.payload?.next_action) ? `——${str(ev.payload?.next_action)}` : ''}（第 ${num(ev.payload?.iteration) ?? 0} 轮）`,
+          subtle: ev.payload?.passed !== true,
+          ev,
+        });
+        break;
+
+      case 'goal_completed':
+        flushGroup();
+        items.push({
+          kind: 'notice',
+          level: 'info',
+          text: `🎯 目标达成，验证器放行收敛（共 ${num(ev.payload?.iteration) ?? 0} 轮）`,
+          subtle: false,
+          ev,
+        });
+        break;
+
+      case 'clarify_asked':
+        flushGroup();
+        items.push({
+          kind: 'notice',
+          level: 'info',
+          text: `❓ 向你澄清：${str(ev.payload?.question) || str(ev.payload?.keyword) || '需要补充信息'}`,
+          subtle: true,
+          ev,
+        });
+        break;
 
       case 'report_violation':
         flushGroup();

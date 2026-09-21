@@ -67,7 +67,7 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	// :memory: 每连接独立库——限单连接保证表可见性。
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	reg, err := agents.LoadFS(5)
@@ -980,7 +980,7 @@ func TestCancelClearsPendingInput(t *testing.T) {
 	if _, _, err := svc.InjectInput(context.Background(), sess.SessionID, "排队一句", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Cancel(context.Background(), sess.SessionID, "tester"); err != nil {
+	if _, _, err := svc.Cancel(context.Background(), sess.SessionID, "tester"); err != nil {
 		t.Fatalf("取消应受理: %v", err)
 	}
 	select {

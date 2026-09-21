@@ -28,7 +28,7 @@ func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.Event{}, &model.Alert{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.Event{}, &model.Alert{}); err != nil {
 		t.Fatal(err)
 	}
 	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)

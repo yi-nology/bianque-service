@@ -43,6 +43,18 @@ type Session struct {
 	// 而非重算——事件层判据的验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
 	NeedsReview bool `gorm:"default:false;index" json:"needs_review,omitempty"`
 
+	// Thinking 会话级思考档位（spec 2026-09-21-conversation-uplift P2-4）：
+	// auto（缺省，按 strong_prefixes 前缀路由）| on（本会话环节恒走深度档）| off（恒走快档）。
+	// 空 = auto。注：当前 LLM 链无 per-request extra_body 钩子，档位实现为模型链切换
+	//（deep/fast 角色档），非供应商 thinking 参数直传。
+	Thinking string `gorm:"size:8" json:"thinking,omitempty"`
+	// AutoContinues 自动续跑已用轮数（P1-4 续跑预算）：排队续跑与目标续跑共用同一计数，
+	// 达 conf scheduler.max_auto_continues 上限后不再自动开轮，落 needs_review 收敛。
+	AutoContinues int `json:"auto_continues,omitempty"`
+	// DeadlineAt 会话共享墙钟锚点（P1-4 continuation_wall_clock=shared 时使用）：首轮
+	// HandleTask 写 now+session_timeout，自动续跑轮沿用该锚点判定超时；per_turn 模式不写。
+	DeadlineAt *time.Time `json:"deadline_at,omitempty"`
+
 	// LLM 用量汇总（C2 加速列：PublishUsage 收到 llm_usage 时同步累加；明细以 bq_event 事件流为准）。
 	PromptTokens     int64   `json:"prompt_tokens,omitempty"`
 	CompletionTokens int64   `json:"completion_tokens,omitempty"`
@@ -231,7 +243,10 @@ type Alert struct {
 	Annotations string     `gorm:"type:text" json:"annotations"` // JSON（logredact 后落库）
 	SessionID   string     `gorm:"size:64;index" json:"session_id"`
 	Status      string     `gorm:"size:24;index" json:"status"`
-	NotifiedAt  *time.Time `json:"notified_at,omitempty"` // 出站回写预留（二期：IM/工单）
+	// CallbackURL 告警源回推地址（轻量回写 C1）：webhook 入站携带、会话终态回推处理结果
+	// JSON（有损不阻塞；失败仅审计留痕）。
+	CallbackURL string     `gorm:"size:512" json:"callback_url,omitempty"`
+	NotifiedAt  *time.Time `json:"notified_at,omitempty"` // 出站回写已完成标记（回推成功落时刻）
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
@@ -253,3 +268,55 @@ type ChainTemplate struct {
 }
 
 func (ChainTemplate) TableName() string { return "bq_chain_template" }
+
+// Setting 运行时可变配置 KV（settings 页，spec 2026-09-20-console-settings-page）：
+// value 按键自解释——`llm.overrides` 存 LLM 文件配置的覆盖 JSON；`llm.api_key` 存
+// 主密钥密封后的 API Key（credentials.MasterKey.Seal 密文，不落明文）。
+type Setting struct {
+	Key       string    `gorm:"primaryKey;size:64" json:"key"`
+	Value     string    `gorm:"type:text" json:"value,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+}
+
+func (Setting) TableName() string { return "bq_setting" }
+
+// SessionInput 排队输入（真队列化，spec 2026-09-21-conversation-uplift P1-1）：取代
+// pending_input 单列 `\n` 拼接的伪队列——逐条准入/逐条状态，事件流与队列管理面可溯源。
+// 表 bq_session_input。消费模型：认领时取全部 admitted 拼接为一轮输入（保多专家编排的
+// 成本模型），逐条标 consumed 回填轮次。
+type SessionInput struct {
+	ID uint64 `json:"id"`
+	// SessionID+Status 复合索引：排队读取（ListAdmitted）与收尾结算（SettleAll）都是
+	// WHERE session_id AND status='admitted' 热路径。
+	SessionID string `gorm:"index:idx_bq_session_input_session,priority:1" json:"session_id"`
+	Status    string `gorm:"size:16;index:idx_bq_session_input_session,priority:2" json:"status"` // admitted|consumed|cancelled|discarded
+	// Content 注入文本（admit 时已过 maxInputLen 校验）。
+	Content string `gorm:"type:text" json:"content"`
+	// Takeover 接管注入（ErrSteered 协作中止当前轮，本条是下一轮 prompt 主语）。
+	Takeover bool `json:"takeover,omitempty"`
+	// Reason 结算原因（非 admitted 态时有值）：cancelled_by_user|taken_over|superseded|
+	// session_failed|session_resumed|user_removed|promoted|auto_continue_disabled。
+	Reason     string     `gorm:"size:32" json:"reason,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ConsumedAt *time.Time `json:"consumed_at,omitempty"`
+}
+
+func (SessionInput) TableName() string { return "bq_session_input" }
+
+// SessionTarget 会话目标驻留（P3-1 目标驱动续跑，对标 goal-continuation）：目标挂会话，
+// turn 空闲且目标 active 时经 judge 完成验证器裁决——passed 即完成收敛，否则以合成续跑
+// 消息开新轮。表 bq_session_target。
+type SessionTarget struct {
+	ID uint64 `json:"id"`
+	// SessionID+Status 复合索引：续跑判定（GetActiveTarget）与取消结算热路径。
+	SessionID   string    `gorm:"index:idx_bq_session_target_session,priority:1" json:"session_id"`
+	Status      string    `gorm:"size:16;index:idx_bq_session_target_session,priority:2" json:"status"` // active|completed|cancelled|paused
+	Objective   string    `gorm:"type:text" json:"objective"`
+	Iteration   int       `json:"iteration,omitempty"`                   // 已续跑轮次（展示与预算联动）
+	NextAction  string    `gorm:"size:512" json:"next_action,omitempty"` // 验证器给出的下一步（随续跑消息下发）
+	LastVerdict string    `gorm:"size:16" json:"last_verdict,omitempty"` // passed|failed|failed_closed
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (SessionTarget) TableName() string { return "bq_session_target" }

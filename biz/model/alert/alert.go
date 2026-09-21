@@ -25,6 +25,8 @@ type AlertWebhookReq struct {
 	Annotations map[string]string `thrift:"annotations,6" form:"annotations" json:"annotations" query:"annotations"`
 	// RFC3339 告警开始时刻；空=服务端取当前
 	StartsAt string `thrift:"starts_at,7" form:"starts_at" json:"starts_at" query:"starts_at"`
+	// 可选；会话终态回推 POST JSON（轻量回写，有损不阻塞）
+	CallbackURL string `thrift:"callback_url,8" form:"callback_url" json:"callback_url" query:"callback_url"`
 }
 
 func NewAlertWebhookReq() *AlertWebhookReq {
@@ -62,6 +64,10 @@ func (p *AlertWebhookReq) GetStartsAt() (v string) {
 	return p.StartsAt
 }
 
+func (p *AlertWebhookReq) GetCallbackURL() (v string) {
+	return p.CallbackURL
+}
+
 var fieldIDToName_AlertWebhookReq = map[int16]string{
 	1: "source",
 	2: "fingerprint",
@@ -70,6 +76,7 @@ var fieldIDToName_AlertWebhookReq = map[int16]string{
 	5: "labels",
 	6: "annotations",
 	7: "starts_at",
+	8: "callback_url",
 }
 
 func (p *AlertWebhookReq) Read(iprot thrift.TProtocol) (err error) {
@@ -144,6 +151,14 @@ func (p *AlertWebhookReq) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -297,6 +312,17 @@ func (p *AlertWebhookReq) ReadField7(iprot thrift.TProtocol) error {
 	p.StartsAt = _field
 	return nil
 }
+func (p *AlertWebhookReq) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.CallbackURL = _field
+	return nil
+}
 
 func (p *AlertWebhookReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -330,6 +356,10 @@ func (p *AlertWebhookReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -489,6 +519,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *AlertWebhookReq) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("callback_url", thrift.STRING, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.CallbackURL); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *AlertWebhookReq) String() string {

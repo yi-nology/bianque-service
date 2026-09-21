@@ -150,6 +150,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 			Instruction: instruction, Host: sess.Host, Artifacts: artifacts,
+			Thinking:   sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
 			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 			OnViolation: func(v runner.IdentityViolation) {
 				violMu.Lock()
@@ -173,13 +174,13 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 						round, counted = round+1, true
 					}
 					s.pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
-						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, reasoningCap)})
+						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
 				case agentrun.EventText:
 					if !counted {
 						round, counted = round+1, true
 					}
 					s.pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
-						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, reasoningCap)})
+						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
 				case agentrun.EventToolCall:
 					if !counted {
 						round, counted = round+1, true
@@ -189,11 +190,11 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 					obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
 					s.pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
 						"agent": slug, "iteration": round, "tool": ev.Tool,
-						"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, 500)})
+						"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, CapToolArgs)})
 				case agentrun.EventToolResult:
 					counted = false
 					payload := map[string]any{
-						"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(ev.Text, 2000),
+						"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(ev.Text, CapToolResult),
 					}
 					if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
 						payload["call_id"] = pc.ID
@@ -226,6 +227,21 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		wctx = dctx
 	}
 	if runErr != nil {
+		// P1-3 中断占位：编排 ctx 已中止（用户取消/接管/会话超时/进程停机）导致的执行
+		// 中止——环节标 interrupted 终态（区别于失败：执行了但失败），占位报告写明被
+		// 中断。收尾报告（finalizeXxx/interruptedStepsNote）据此列清单，下一轮对话历史
+		// 如实携带。StepTimeout 与身份守卫的强制收敛仍按 failed——runCtx 私有超时/守卫
+		// 触发时父 ctx 存活，不属于「编排被中断」。
+		if ctx.Err() != nil {
+			cause := interruptedCauseText(ctx)
+			s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+				map[string]any{"error": "环节被中断（" + cause + "）", "interrupted": true, "reason": cause})
+			_, _ = repo.SetStepError(wctx, db, stepID, "环节被中断（"+cause+"），无产出或产出不完整")
+			_, _ = repo.TransitionStep(wctx, db, stepID, stepRunning, stepInterrupted)
+			s.pubStepFinished(sid, cid, stepID, slug, stepInterrupted)
+			dr := interruptedReport(def.Name, cause)
+			return step, &dr, nil
+		}
 		// 身份守卫 abort_step 强制收敛：区分于普通失败的明确话术（污染内容已在调用边界
 		// 拒绝，但 checksum 级错配不可自纠——整环降级待人工复核，审计可回放 violation 事件）。
 		if identityAborted.Load() {

@@ -103,6 +103,11 @@ export function post<T>(url: string, body: unknown): Promise<T> {
   });
 }
 
+// DELETE（无请求体；与 get/post 同一信封与超时口径）。
+export function del<T>(url: string): Promise<T> {
+  return request<T>(url, { method: 'DELETE' });
+}
+
 // GET /cases/:id/report 为 Markdown 直出，不走信封。
 export async function getText(url: string): Promise<string> {
   const r = await fetch(url, { headers: authHeaders(), signal: timeoutSignal(TIMEOUT_MS) });

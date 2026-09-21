@@ -89,6 +89,15 @@ type Deps struct {
 	// 恢复阈值（conf cluster.recover_stall / recover_dead_owner；0=包内缺省 10m/30m）。
 	RecoverStall     time.Duration
 	RecoverDeadOwner time.Duration
+	// 自动续跑预算（P1-4，conf scheduler 平铺）：MaxAutoContinues 负=禁自动续跑、0=不限
+	//（零值=存量行为）、正=上限（conf 归一后缺省 5，显式 0 由 run.go 翻译为 -1）；
+	// SessionTokenBudget 会话累计 token 预算 0=不限；
+	// SharedWallClock=续跑轮沿用首轮墙钟锚点（bq_session.deadline_at）；RetryQueuedOnFailure
+	// =失败路径排队自动重试（缺省关，重试仍受预算约束）。
+	MaxAutoContinues     int
+	SessionTokenBudget   int64
+	SharedWallClock      bool
+	RetryQueuedOnFailure bool
 	// 结论合议层三开关（spec 2026-09-15-verdict-judge-design；conf verdict_judge 平铺）：
 	// 编排入口按 JudgeEnabled 总门 + JudgeFlows 按流门控；JudgeMaxArtifacts 0=调用侧兜底 8。
 	JudgeEnabled      bool
@@ -129,6 +138,39 @@ func (s *Scheduler) d() *Deps {
 // Swap 原子换依赖集（ExpertSvc reload/启停的 rebuild 钩子回调此方法；须传入完整 Deps——
 // DB/Bus/Gate/Pool/Search 等不随包变化，调用方从旧值拷贝）。
 func (s *Scheduler) Swap(nd Deps) { s.deps.Store(&nd) }
+
+// SetGovernance 运行时治理开关（settings 页热更新，spec 2026-09-20-console-settings-page）：
+// 原子换入当前快照的拷贝改两字段——逐 run 读 d()，下一个编排即生效；与 reload-Swap
+// 并发为整快照 last-write-wins（与既有 Swap 语义同级）。
+func (s *Scheduler) SetGovernance(chainAllowExecute, judgeEnabled bool) {
+	nd := *s.d()
+	nd.ChainAllowExecute = chainAllowExecute
+	nd.JudgeEnabled = judgeEnabled
+	s.deps.Store(&nd)
+}
+
+// SetIntentModel 热更意图模型名（llm_usage 归因展示/定价键；settings 页模型换装跟随）。
+func (s *Scheduler) SetIntentModel(name string) {
+	nd := *s.d()
+	nd.IntentModel = name
+	s.deps.Store(&nd)
+}
+
+// SetPricing 热更定价表（settings 页覆盖层；usage 计价逐次读 d()，下一笔 llm_usage 即生效）。
+func (s *Scheduler) SetPricing(pricing map[string]ModelPricing) {
+	nd := *s.d()
+	nd.Pricing = pricing
+	s.deps.Store(&nd)
+}
+
+// SetTimeouts 热更编排运行时上限（settings 页治理覆盖；SessionTimeout 逐次读 d()、
+// StepTimeout 环节启动时读——保存后新会话/新环节即生效，进行中不回溯）。
+func (s *Scheduler) SetTimeouts(session, step time.Duration) {
+	nd := *s.d()
+	nd.SessionTimeout = session
+	nd.StepTimeout = step
+	s.deps.Store(&nd)
+}
 
 // Deps 当前依赖集快照拷贝（rebuild 派生新 Deps 的基准）。
 func (s *Scheduler) Deps() Deps { return *s.d() }
@@ -231,9 +273,8 @@ var ErrSteered = errors.New("会话被用户新输入接管")
 // 进程停机仍不落终态留给恢复循环。等待审批同样计入：生产配置须 ≥ 审批 TTL。
 var ErrSessionDeadline = errors.New("会话超过会话级时限")
 
-// reasoningCap 思考/中间答复的单条落库上限（字符）。此前 2000 常把关键推理链掐掉；
-// 16K 覆盖绝大多数单轮 thinking，控制 bq_event 与 SSE 回放帧体积（spec 2026-09-09 决策 1）。
-const reasoningCap = 16000
+// reasoningCap 已收编进截断链单源（limits.go CapReasoning，P3-3）。
+const reasoningCap = CapReasoning
 
 // HandleTask 会话主循环：意图 → 路由 → 环节编排 → 审批等待 → 汇总渲染。
 // 返回会话终态（succeeded|failed；"" = 未接手——会话已被他路认领或已取消）。
@@ -250,17 +291,29 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 会话级墙钟上限（0=关闭）：WithTimeoutCause 携带专属原因值，收尾段与用户取消/
 	// 进程停机三分——超时落 timed_out 终态（deny-by-default 家族：超时的产出不可信），
 	// 停机仍不落终态留给恢复循环。父 ctx 取消时子 ctx 的 Cause 传播父原因，协作取消
-	// 语义不受影响。
+	// 语义不受影响。shared 模式（P1-4）：自动续跑轮沿用首轮写入的 deadline_at 锚点，
+	// 锚点已过期则标记 sharedExpired，认领迁移后立即 timed_out 收敛。
+	sharedExpired := false
 	if st := s.d().SessionTimeout; st > 0 {
-		var dcancel context.CancelFunc
-		ctx, dcancel = context.WithTimeoutCause(ctx, st, ErrSessionDeadline)
-		defer dcancel()
+		if s.d().SharedWallClock && sess.DeadlineAt != nil {
+			if remain := time.Until(*sess.DeadlineAt); remain <= 0 {
+				sharedExpired = true
+			} else {
+				var dcancel context.CancelFunc
+				ctx, dcancel = context.WithTimeoutCause(ctx, remain, ErrSessionDeadline)
+				defer dcancel()
+			}
+		} else {
+			var dcancel context.CancelFunc
+			ctx, dcancel = context.WithTimeoutCause(ctx, st, ErrSessionDeadline)
+			defer dcancel()
+		}
 	}
 
 	db := s.d().DB
-	// 消费待编排输入：输入已由认领查询捕获（dispatcher 的 input := sess.PendingInput），
+	// 消费待编排输入（兼容清理旧列；真队列消费在认领迁移成功后进行，P1-1）：
 	// 先清后迁——若先迁 running 再清，「迁 running→清列」窗口内接管覆写
-	//（SetSessionPendingInput 以 status='running' 为条件）会被清掉。
+	//（以 status='running' 为条件）会被清掉。
 	_ = repo.ClearSessionPendingInput(ctx, db, sess.SessionID)
 
 	// 认领迁移：零行 = 已被他路接手（dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
@@ -284,6 +337,29 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}()
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
 		map[string]any{"entry": sess.Entry, "host": sess.Host, "case_id": sess.CaseID})
+
+	// shared 墙钟锚点：首轮认领成功后写入（自动续跑轮由此沿用同一 deadline）；锚点已
+	// 过期的续跑轮（认领排队窗口消耗完余量）立即 timed_out 收敛，不再进编排。
+	if s.d().SessionTimeout > 0 && s.d().SharedWallClock {
+		if sess.DeadlineAt == nil {
+			ddl := time.Now().Add(s.d().SessionTimeout)
+			_ = repo.SetSessionDeadline(ctx, db, sess.SessionID, &ddl)
+		} else if sharedExpired {
+			dctx, dcancel := detachedCtx()
+			defer dcancel()
+			return s.finalizeTimedOut(dctx, db, sess, nil)
+		}
+	}
+
+	// 真队列消费（P1-1）：本轮输入 = 队列全部 admitted 条目按准入序拼接（接管条目是
+	// 唯一 admitted 行时自然成为本轮主语）。空则沿用认领捕获的 PendingInput（Create
+	// 直写列的存量路径 / 测试直构）。条目逐条标 consumed，消费与入队两侧竞态由事务
+	// 快照隔离——消费窗口内新插入的条目留给下一轮，不丢不重。
+	if qtext, qerr := repo.ConsumeSessionInputs(ctx, db, sess.SessionID); qerr != nil {
+		s.logf("session=%s 队列消费失败（回退 PendingInput）: %v", sess.SessionID, qerr)
+	} else if strings.TrimSpace(qtext) != "" {
+		input = qtext
+	}
 
 	// 跨轮对话历史（多轮续跑的记忆面）：喂给 LLM 面（路由语义选路 + 专家 prompt）；
 	// 确定性词表匹配仍用原始输入，防历史文本污染硬规则/消歧。
@@ -329,7 +405,26 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			return "", ctx.Err()
 		}
 		_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error())
+		// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
+		// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
+		if s.d().RetryQueuedOnFailure {
+			if rows := s.queuedInputs(ctx, sess.SessionID); len(rows) > 0 {
+				if reason, okB := s.budgetState(sess); okB {
+					if ok2, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok2 {
+						_ = repo.AddSessionAutoContinues(ctx, db, sess.SessionID, 1)
+						s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+							map[string]any{"status": model.SessionFailed, "continued": true, "after_failure": true,
+								"continuation_round": sess.AutoContinues + 1, "max_auto_continues": s.d().MaxAutoContinues})
+						return model.SessionCreated, err
+					}
+				} else {
+					_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
+					return s.finalizeBudgetExhausted(ctx, db, sess, nil, reason)
+				}
+			}
+		}
 		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
+		s.abandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 		return model.SessionFailed, err
 	}
@@ -352,17 +447,29 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	if errors.Is(context.Cause(ctx), ErrSessionDeadline) {
 		return s.finalizeTimedOut(dctx, db, sess, final)
 	}
-	// 编排期间有新注入（QueueSessionInput 排队）：本轮报告落库后不落终态，回到 created
-	// 让 dispatcher 认领续跑下一轮（历史经 dialogueHistory 进入下一轮 LLM 面）。
-	// 仅成功路径自动续跑——失败路径落 failed 让用户显式补充后重试，避免坏场景无限重跑。
-	// 接管注入若恰在本读取之前落地（接管不迁移状态，只覆写 pending_input + 取消编排
-	// ctx），同样在此命中——自然降级为「排队续跑」，与 InjectInput degraded 语义一致。
-	if s.queuedInput(dctx, sess.SessionID) != "" {
-		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
-			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-				map[string]any{"status": model.SessionSucceeded, "continued": true})
-			return model.SessionCreated, nil
+	// 编排期间有新注入（排队条目）：本轮报告落库后不落终态，回到 created 让 dispatcher
+	// 认领续跑下一轮（历史经 dialogueHistory 进入下一轮 LLM 面）。仅成功路径自动续跑——
+	// 失败路径按 RetryQueuedOnFailure 配置裁决（缺省关：落 failed + 排队明示结算，避免
+	// 坏场景无限重跑）。接管注入若恰在本读取之前落地（接管不迁移状态，只入队 + 取消
+	// 编排 ctx），同样在此命中——自然降级为「排队续跑」，与 InjectInput degraded 语义一致。
+	// 续跑受 P1-4 预算闸约束：达限/禁用改落 needs_review 收敛并明示结算排队。
+	if rows := s.queuedInputs(dctx, sess.SessionID); len(rows) > 0 {
+		if reason, ok := s.budgetState(sess); ok {
+			if ok2, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok2 {
+				_ = repo.AddSessionAutoContinues(dctx, db, sess.SessionID, 1)
+				s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+					map[string]any{"status": model.SessionSucceeded, "continued": true,
+						"continuation_round": sess.AutoContinues + 1, "max_auto_continues": s.d().MaxAutoContinues})
+				return model.SessionCreated, nil
+			}
+		} else {
+			return s.finalizeBudgetExhausted(dctx, db, sess, final, reason)
 		}
+	}
+	// P3-1 目标驻留：队列空且会话绑定 active 目标 → judge 完成验证器裁决，未达成且预算
+	// 未尽则注入合成续跑消息开新轮（handled=true 已自行收敛/续跑）。
+	if status, handled, gerr := s.tryGoalContinuation(dctx, db, sess, ctx, protocol.Render(final), 1); handled {
+		return status, gerr
 	}
 	// queuedInput 未命中但接管信号恰在读取之后落地（排队已清、文本已覆写 pending）：
 	// 终态写前复查一次，接管收尾优先于成功收尾。
@@ -560,6 +667,11 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 	switch {
 	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发；关键词挂起到会话供下一轮确定性衔接
 		metrics.ObserveIntentClarify("asked")
+		// 反问轮显式观测事件（P3-5）：此前反问只有 intent_routed 的 question 字段可辨，
+		// 无独立事件——补一条留痕（keyword/question 随 payload，审计与指标直读）。
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventClarifyAsked, "info", map[string]any{
+			"keyword": dec.Clarify, "question": dec.Question, "target": dec.Target,
+		})
 		if dec.Clarify != "" {
 			if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, dec.Clarify); err != nil {
 				s.logf("session=%s 记录澄清挂起态失败: %v", sess.SessionID, err)
@@ -638,7 +750,10 @@ func (s *Scheduler) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	defer dcancel()
 	_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCancelled)
 	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
-		"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。")
+		"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID))
+	// 取消即排队作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；逐条结算让
+	// 队列管理面/气泡状态可溯源（P1-1）。
+	_, _ = repo.SettleSessionInputs(dctx, db, sess.SessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	payload := map[string]any{"status": model.SessionCancelled}
 	for k, v := range extra {
 		payload[k] = v
@@ -649,7 +764,10 @@ func (s *Scheduler) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 // finalizeSteered 接管收尾：流程产出作废为环节摘要（接管消息才是下一轮主语），迁移回
 // created 续跑（与自动续跑同一管线）。供 ErrSteered 错误路径与成功收尾段复用。
 func (s *Scheduler) finalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error) {
-	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, steeredReport(ctx, db, sess.SessionID))
+	// P1-3：接管摘要附被中断环节清单——接管消息开新轮时，上一轮结论槽（即本报告）
+	// 让 LLM 知道哪些环节半途而废。
+	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID,
+		steeredReport(ctx, db, sess.SessionID)+s.interruptedStepsNote(ctx, db, sess.SessionID))
 	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
 			map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
@@ -669,6 +787,7 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	if final != nil {
 		report = protocol.Render(final) + "\n\n---\n\n> 会话超过会话级时限被强制收敛：以上为超时前已完成的环节产物，结果存疑，请人工复核。"
 	}
+	report += s.interruptedStepsNote(ctx, db, sess.SessionID)
 	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, report)
 	// 迁移起点双状态：超时可能打在编排段（running），也可能打在等待审批段
 	//（waiting_approval——session_timeout 误配为小于审批 TTL 时）；后者不迁移会搁浅到
@@ -689,6 +808,8 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 		}
 		return "", fmt.Errorf("超时收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 	}
+	// 超时即排队明示结算（P1-1/P1-2 同语义：不悬挂）。
+	s.abandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 		map[string]any{"status": model.SessionTimedOut, "error": ErrSessionDeadline.Error()})
 	return model.SessionTimedOut, nil

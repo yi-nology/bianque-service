@@ -1,0 +1,154 @@
+package runner
+
+// 会话任务清单（批次四十八，对标 ZCode todo：TodoWrite 全量替换 + reminder 注入）：
+// 多轮/长链诊断的跨环节计划一致性——LLM 用 todo_write 维护「已完成/进行中/待办」，
+// 每轮请求前把当前清单注入系统提示（ZCode 的 todo_reminder 通道，取每轮注入的简版；
+// ZCode 的 10 轮节流在扁鹊不必要——注入是一行前缀，无 token 压力）。
+//
+// 存储为进程内会话作用域（重启丢失可接受：任务清单是过程中的计划脚手架，跨重启的
+// 事实型状态在会话事件流/锚点里）。todo_write 全量替换语义与 ZCode 一致：每次传
+// 完整清单。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
+)
+
+// Todo 单条任务（ZCode TodoWrite 词表：pending|in_progress|done）。
+type Todo struct {
+	Content string `json:"content"`
+	Status  string `json:"status"` // pending|in_progress|done
+}
+
+func validTodoStatus(s string) bool {
+	return s == "pending" || s == "in_progress" || s == "done"
+}
+
+// TodoStore 会话作用域任务清单（并发安全；每会话独立键）。
+type TodoStore struct {
+	mu   sync.Mutex
+	data map[string][]Todo
+}
+
+func NewTodoStore() *TodoStore { return &TodoStore{data: map[string][]Todo{}} }
+
+// Replace 全量替换会话清单（ZCode TodoWrite 语义），返回替换后的清单。
+func (s *TodoStore) Replace(sessionID string, todos []Todo) []Todo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data[sessionID] = todos
+	return todos
+}
+
+// Get 会话当前清单（无/已清空返回 nil）。
+func (s *TodoStore) Get(sessionID string) []Todo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data[sessionID]
+}
+
+// Format 清单 → 注入文本（空清单返回空串）。
+func FormatTodos(todos []Todo) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("【当前任务清单】（维护会话计划一致性，完成情况以此为准）")
+	for _, td := range todos {
+		mark := "□"
+		switch td.Status {
+		case "in_progress":
+			mark = "▶"
+		case "done":
+			mark = "☑"
+		}
+		fmt.Fprintf(&b, "\n%s %s", mark, td.Content)
+	}
+	return b.String()
+}
+
+// todoWriteTool 会话任务清单写入工具（全量替换语义；非变更类——只写进程内计划，
+// 不触真机，不受重试守卫约束）。
+type todoWriteTool struct {
+	store     *TodoStore
+	sessionID string
+}
+
+func (t *todoWriteTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{
+		Name: "todo_write",
+		Desc: "维护本会话的任务清单（全量替换：每次传入完整清单）。复杂诊断先用它列计划，做完一项更新一项状态（pending 待办/in_progress 进行中/done 已完成）。",
+		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+			"todos": {
+				Type: "array",
+				Desc: "完整任务清单数组，元素 {content: string, status: \"pending\"|\"in_progress\"|\"done\"}",
+				Required: true,
+			},
+		}),
+	}, nil
+}
+
+func (t *todoWriteTool) InvokableRun(ctx context.Context, argsIn string, _ ...tool.Option) (string, error) {
+	var parsed struct {
+		Todos []Todo `json:"todos"`
+	}
+	if err := json.Unmarshal([]byte(argsIn), &parsed); err != nil {
+		return "", fmt.Errorf("todos 参数须为数组: %w", err)
+	}
+	for i, td := range parsed.Todos {
+		if strings.TrimSpace(td.Content) == "" {
+			return "", fmt.Errorf("todos[%d].content 不能为空", i)
+		}
+		if !validTodoStatus(td.Status) {
+			return "", fmt.Errorf("todos[%d].status 非法: %q（pending|in_progress|done）", i, td.Status)
+		}
+	}
+	out := t.store.Replace(t.sessionID, parsed.Todos)
+	done := 0
+	for _, td := range out {
+		if td.Status == "done" {
+			done++
+		}
+	}
+	return fmt.Sprintf("任务清单已更新：共 %d 项，已完成 %d", len(out), done), nil
+}
+
+// todoReadTool 会话任务清单读取工具。
+type todoReadTool struct {
+	store     *TodoStore
+	sessionID string
+}
+
+func (t *todoReadTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{
+		Name: "todo_read",
+		Desc: "读取当前会话的任务清单（无需参数）。",
+	}, nil
+}
+
+func (t *todoReadTool) InvokableRun(ctx context.Context, _ string, _ ...tool.Option) (string, error) {
+	if out := FormatTodos(t.store.Get(t.sessionID)); out != "" {
+		return out, nil
+	}
+	return "任务清单为空", nil
+}
+
+var (
+	_ tool.InvokableTool = (*todoWriteTool)(nil)
+	_ tool.InvokableTool = (*todoReadTool)(nil)
+)
+
+// todoTools 会话任务清单工具对（写入+读取；sessionID 闭包绑定会话作用域）。
+func todoTools(store *TodoStore, sessionID string) []tool.BaseTool {
+	return []tool.BaseTool{
+		&todoWriteTool{store: store, sessionID: sessionID},
+		&todoReadTool{store: store, sessionID: sessionID},
+	}
+}
+

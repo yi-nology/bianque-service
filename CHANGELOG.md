@@ -52,6 +52,43 @@
 - 查找条浮于时间线右上（滚动跟随权/回底按钮之上），流式/树形/思维流三视图共享
   ⌘F 入口（查找仅作用于流式扁平列表）。
 
+## [Phase③] - 2026-09-21 · 批次四十八：会话任务清单 todo（对标 ZCode TodoWrite/TodoRead）
+
+背景：多环节深诊/多轮对话里模型重复已完成项、计划漂移——ZCode 用会话任务清单
+（TodoWrite 全量替换 + reminder 注入）维持计划一致性。
+
+### Added
+- **进程内工具对** `todo_write`/`todo_read`（internal/engine/runner/todos.go，eino
+  InvokableTool）：挂在 runner 工具装配（builtins 通道，非 MCP——会话作用域状态
+  无需跨进程）；todo_write 全量替换语义（每次传完整清单，status ∈
+  pending|in_progress|done，非法即 4xx 语义报错）；进程内存储，重启丢失可接受
+  （计划脚手架 vs 事实型状态的边界，注释在案）。
+- **reminder 注入**（对标 ZCode todo_reminder 通道）：清单非空时每轮系统提示前置
+  「【当前任务清单】☑/▶/□ …」——对齐计划一致性，专家不重复已完成项。
+- 观测面：todo_write 走既有 tool_call/tool_result 观测管道（参数即清单 JSON，
+  时间线环节卡可见）；结构化 todo 事件卡待后续按需扩展。
+
+### Notes
+- 全链非流式 + 扁鹊专家单环节生命周期下，工具不注册进 MCP 面（会话状态出进程即
+  失真）；跨重启恢复待需求立项。
+
+## [Phase③] - 2026-09-21 · 批次四十七：诊断质量反馈工单（对标 ZCode feedback 现场预填）
+
+### Added
+- **反馈提交** `POST /api/v1/sessions/:session_id/feedback`（匿名可提交，creator 记
+  请求身份）：kind ∈ helpful|issue（非法 400）；会话/案例/报告首段快照由服务端
+  补齐（反馈与诊断结果天然可溯源——ZCode feedback「从错误现场一键带上下文」形态）。
+- **管理列表** `GET /api/v1/feedback`（admin-only，requireAdmin 守卫）：新→旧，
+  limit 钳制 200。
+- **报告卡反馈锚点**：打字机揭示完成后出现「有帮助 / 有问题」按钮（报告没读完不
+  催促评价）；有问题可附备注（≤2000 字）；提交后定格「已反馈」标签防重复。
+- **e2e A78**：有帮助提交、问题反馈含备注、非法 kind 400、反馈列表匿名 403、
+  管理列表含快照与备注。
+
+### Notes
+- 管理消费面 v1 只存不流转（open 单态），工单状态机（已采纳/开发中等九态）待管理
+  页需求立项后扩展；DB 可查询不阻塞。
+
 ## [Phase③] - 2026-09-21 · 批次四十一：会话页轮级折叠组（对标 ZCode "Worked for Ns"）
 
 背景：长诊断轮的时间线噪音是聊天区最后一块未对标的高价值面——ZCode 把已完成轮次的

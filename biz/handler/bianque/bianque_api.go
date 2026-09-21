@@ -23,6 +23,7 @@ import (
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
+	feedback "git.enjoye.top/enjoydream/bianque/biz/model/feedback"
 	knowledge "git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
 	lineage "git.enjoye.top/enjoydream/bianque/biz/model/lineage"
 	mcp "git.enjoye.top/enjoydream/bianque/biz/model/mcp"
@@ -1854,4 +1855,46 @@ func SetSessionMode(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionModeView{SessionID: sess.SessionID, Mode: sess.ConvMode})
+}
+
+// CreateFeedback .
+// @router /api/v1/sessions/:session_id/feedback [POST]
+func CreateFeedback(ctx context.Context, c *app.RequestContext) {
+	var req feedback.CreateFeedbackReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	// 现场快照（批次四十七）：会话案例与报告首段由服务端补齐——反馈与诊断结果可溯源。
+	fb, err := deps.Feedback.Create(ctx, req.SessionID, req.Kind, req.Comment, viewerOf(c).Identity)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &feedback.CreateFeedbackView{ID: int64(fb.ID), SessionID: fb.SessionID})
+}
+
+// ListFeedback .
+// @router /api/v1/feedback [GET]
+func ListFeedback(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req feedback.ListFeedbackReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rows, err := repo.ListFeedback(ctx, deps.DB, int(req.GetLimit()))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &feedback.ListFeedbackView{Items: make([]*feedback.FeedbackItemView, 0, len(rows))}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, &feedback.FeedbackItemView{
+			ID: int64(r.ID), SessionID: r.SessionID, CaseID: r.CaseID, Creator: r.Creator,
+			Kind: r.Kind, Comment: r.Comment, Report: r.Report,
+			CreatedAt: r.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, resp)
 }

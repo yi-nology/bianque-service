@@ -441,3 +441,20 @@ type ChainResume struct {
 }
 
 func (ChainResume) TableName() string { return "bq_chain_resume" }
+
+// Feedback 诊断质量反馈（批次四十七，对标 ZCode feedback 的「现场预填」形态）：
+// 报告卡尾部一键提交（有帮助/有问题+备注），现场快照（会话/案例/报告首段）由服务端
+// 从会话详情补齐——反馈与诊断结果天然可溯源。状态机 open→acked（管理面消费，v1 只
+// 存不流转，管理查询走 DB/审计页扩展）。
+type Feedback struct {
+	ID        uint64    `json:"id"`
+	SessionID string    `gorm:"size:64;index:idx_bq_feedback_session" json:"session_id"`
+	CaseID    string    `gorm:"size:64" json:"case_id,omitempty"`
+	Creator   string    `gorm:"size:64" json:"creator,omitempty"` // 提交者（登录身份；匿名空）
+	Kind      string    `gorm:"size:8" json:"kind"`               // helpful|issue
+	Comment   string    `gorm:"size:2000" json:"comment,omitempty"` // 问题备注（issue 时的具体说明）
+	Report    string    `gorm:"type:text" json:"report,omitempty"`  // 提交时的报告首段快照（≤2000 字）
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (Feedback) TableName() string { return "bq_feedback" }

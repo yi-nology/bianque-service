@@ -45,7 +45,7 @@ type SessionView struct {
 	MemorySummary string `thrift:"memory_summary,24" form:"memory_summary" json:"memory_summary" query:"memory_summary"`
 	// 保留近轮结论原文条数
 	MemoryPendings int32 `thrift:"memory_pendings,25" form:"memory_pendings" json:"memory_pendings" query:"memory_pendings"`
-	// 对话模式 auto|quick|deep（空=auto，批次三十九）
+	// 对话模式 auto|quick|deep（空=auto，批次四十）
 	ConvMode string `thrift:"conv_mode,26" form:"conv_mode" json:"conv_mode" query:"conv_mode"`
 }
 
@@ -1265,7 +1265,7 @@ func (p *SessionView) String() string {
 
 }
 
-// ── 会话对话模式（批次三十九，对标 ZCode runtime_mode）──
+// ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
 type SetSessionModeReq struct {
 	SessionID string `thrift:"session_id,1" json:"session_id" path:"session_id"`
 	// auto|quick|deep

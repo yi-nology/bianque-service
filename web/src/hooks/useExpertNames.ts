@@ -17,7 +17,7 @@ export function useExpertNames(): (slug: string) => string {
   useEffect(() => {
     if (loaded || tried.current) return;
     tried.current = true;
-    void useExpertsStore.getState().fetch();
+    void useExpertsStore.getState().loadExperts();
   }, [loaded]);
   return useMemo(() => {
     const bySlug = new Map(experts.filter((e) => e.name).map((e) => [e.slug, e.name]));

@@ -526,7 +526,7 @@ export function EventTimeline() {
           ) : (
             <>
               <StepTree roots={treeRoots} />
-              {session?.status === 'succeeded' && report && <ReportCard markdown={report} verdicts={verdicts} />}
+              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} />}
             </>
           )
         ) : view === 'thoughts' ? (

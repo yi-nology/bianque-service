@@ -9,6 +9,7 @@
 // （Markdown 直出）——路由照常生成，仅方法体不经 resp JSON 序列化。
 
 include "common.thrift"
+include "feedback.thrift"
 include "session.thrift"
 include "approval.thrift"
 include "expert.thrift"
@@ -111,6 +112,13 @@ service BianqueAPI {
 
     // 设置会话对话模式（批次四十：auto|quick|deep；下一轮生效）
     session.SetSessionModeView SetSessionMode(1: session.SetSessionModeReq req) (api.post="/api/v1/sessions/:session_id/mode")
+
+    // 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填；匿名可提交，creator
+    // 取请求身份）
+    feedback.CreateFeedbackView CreateFeedback(1: feedback.CreateFeedbackReq req) (api.post="/api/v1/sessions/:session_id/feedback")
+
+    // 反馈管理列表（admin-only）
+    feedback.ListFeedbackView ListFeedback(1: feedback.ListFeedbackReq req) (api.get="/api/v1/feedback")
 
     // 审批单详情
     approval.ApprovalView GetApproval(1: approval.GetApprovalReq req) (api.get="/api/v1/approvals/:approval_id")

@@ -57,6 +57,7 @@ type RunRequest struct {
 type Runner struct {
 	reg            *agents.Registry
 	pool           *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
+	todoStore      *TodoStore        // 会话任务清单（批次四十八，对标 ZCode todo）；nil = 未启用
 	models         *llm.ModelRouter
 	skills         *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
@@ -73,7 +74,7 @@ type Runner struct {
 
 // NewRunner 构造。
 func NewRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter) *Runner {
-	return &Runner{reg: reg, pool: pool, models: models}
+	return &Runner{reg: reg, pool: pool, models: models, todoStore: NewTodoStore()}
 }
 
 // WithToolTimeout 注入 MCP 工具调用统一超时（mcp.tool_timeout；≤0 用缺省 2m）。
@@ -162,6 +163,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 
 	system, query, onDemandSkills := r.assemble(def, req)
+	// 任务清单提醒（批次四十八，对标 ZCode todo_reminder 通道）：有清单即注入系统
+	// 提示——计划一致性对齐，专家不重复已完成项。
+	if todos := r.todoStore.Get(req.SessionID); len(todos) > 0 {
+		if listing := FormatTodos(todos); listing != "" {
+			system += "\n\n" + listing
+		}
+	}
 	// 会话级思考档位（P2-4）：调用与归因同链解析——off=快档 / on=深度档 / auto=前缀路由。
 	model, modelName := r.models.Resolve(def.Slug, req.Thinking)
 	ctx = llm.WithAttributionModel(ctx, modelName)
@@ -191,6 +199,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 
 	// A3 低敏感掩码（可选）：工具输出进 LLM 前 IPv4/会话主机 → «Tn»；报告面 restoredReport 回填。
+	// 会话任务清单工具（批次四十八，对标 ZCode TodoWrite/TodoRead）：进程内实现，
+	// 非 MCP——写全量替换、读直出；每专家运行独立构造，sessionID 闭包绑定会话作用域。
+	tools = append(tools, todoTools(r.todoStore, req.SessionID)...)
+
 	var masker *logredact.Masker
 	if r.maskEnabled {
 		masker = logredact.NewMasker()

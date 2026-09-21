@@ -35,6 +35,8 @@ build-console: console-build ## 编译本机二进制（内嵌 React 控制台�
 architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
 	python3 scripts/arch-check.py $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
 
+verify: fmt-check vet lint architecture-check web-test ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
+
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖）
 	$(EXPORT) hz update --idl idl/bianque.thrift
 

@@ -30,27 +30,36 @@ func validTodoStatus(s string) bool {
 	return s == "pending" || s == "in_progress" || s == "done"
 }
 
-// TodoStore 会话作用域任务清单（并发安全；每会话独立键）。
-type TodoStore struct {
+// TodoStore 任务清单存储抽象：水平扩展（批次四十九）下轮次可能被任一副本认领，
+// 默认内存实现只在单副本内连续——跨副本场景在 run.go 装配 DB 后端实现。
+type TodoStore interface {
+	Get(sessionID string) []Todo
+	Replace(sessionID string, todos []Todo) []Todo
+}
+
+// MemTodoStore 进程内实现（单副本缺省；重启丢失可接受=计划脚手架边界）。
+type MemTodoStore struct {
 	mu   sync.Mutex
 	data map[string][]Todo
 }
 
-func NewTodoStore() *TodoStore { return &TodoStore{data: map[string][]Todo{}} }
+func NewMemTodoStore() *MemTodoStore { return &MemTodoStore{data: map[string][]Todo{}} }
 
-// Replace 全量替换会话清单（ZCode TodoWrite 语义），返回替换后的清单。
-func (s *TodoStore) Replace(sessionID string, todos []Todo) []Todo {
+func (s *MemTodoStore) Get(sessionID string) []Todo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data[sessionID] = todos
-	return todos
+	out := make([]Todo, len(s.data[sessionID]))
+	copy(out, s.data[sessionID])
+	return out
 }
 
-// Get 会话当前清单（无/已清空返回 nil）。
-func (s *TodoStore) Get(sessionID string) []Todo {
+func (s *MemTodoStore) Replace(sessionID string, todos []Todo) []Todo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.data[sessionID]
+	out := make([]Todo, len(todos))
+	copy(out, todos)
+	s.data[sessionID] = out
+	return out
 }
 
 // Format 清单 → 注入文本（空清单返回空串）。
@@ -76,7 +85,7 @@ func FormatTodos(todos []Todo) string {
 // todoWriteTool 会话任务清单写入工具（全量替换语义；非变更类——只写进程内计划，
 // 不触真机，不受重试守卫约束）。
 type todoWriteTool struct {
-	store     *TodoStore
+	store     TodoStore
 	sessionID string
 }
 
@@ -121,7 +130,7 @@ func (t *todoWriteTool) InvokableRun(ctx context.Context, argsIn string, _ ...to
 
 // todoReadTool 会话任务清单读取工具。
 type todoReadTool struct {
-	store     *TodoStore
+	store     TodoStore
 	sessionID string
 }
 
@@ -145,7 +154,7 @@ var (
 )
 
 // todoTools 会话任务清单工具对（写入+读取；sessionID 闭包绑定会话作用域）。
-func todoTools(store *TodoStore, sessionID string) []tool.BaseTool {
+func todoTools(store TodoStore, sessionID string) []tool.BaseTool {
 	return []tool.BaseTool{
 		&todoWriteTool{store: store, sessionID: sessionID},
 		&todoReadTool{store: store, sessionID: sessionID},

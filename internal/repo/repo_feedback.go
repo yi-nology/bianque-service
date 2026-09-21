@@ -3,6 +3,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -29,4 +30,29 @@ func CountFeedbackBySession(ctx context.Context, db *gorm.DB, sessionID string) 
 	err := db.WithContext(ctx).Model(&model.Feedback{}).
 		Where("session_id = ?", sessionID).Count(&n).Error
 	return n, err
+}
+
+// ── 会话任务清单跨副本存储（批次四十九）──
+
+// GetSessionTodoRow 取会话任务清单行；无行返回 (nil, nil)。
+func GetSessionTodoRow(ctx context.Context, db *gorm.DB, sessionID string) (*model.SessionTodo, error) {
+	var row model.SessionTodo
+	err := db.WithContext(ctx).Where("session_id = ?", sessionID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// SaveSessionTodoRow 保存任务清单行（upsert）。
+func SaveSessionTodoRow(ctx context.Context, db *gorm.DB, row *model.SessionTodo) error {
+	return db.WithContext(ctx).Save(row).Error
+}
+
+// DeleteSessionTodoRow 清空任务清单行。
+func DeleteSessionTodoRow(ctx context.Context, db *gorm.DB, sessionID string) error {
+	return db.WithContext(ctx).Where("session_id = ?", sessionID).Delete(&model.SessionTodo{}).Error
 }

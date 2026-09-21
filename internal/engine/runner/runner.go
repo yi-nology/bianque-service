@@ -57,7 +57,7 @@ type RunRequest struct {
 type Runner struct {
 	reg            *agents.Registry
 	pool           *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
-	todoStore      *TodoStore        // 会话任务清单（批次四十八，对标 ZCode todo）；nil = 未启用
+	todoStore      TodoStore         // 会话任务清单（批次四十八；缺省进程内，水平扩展经 WithTodoStore 换 PG 后端）
 	models         *llm.ModelRouter
 	skills         *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
@@ -74,13 +74,22 @@ type Runner struct {
 
 // NewRunner 构造。
 func NewRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter) *Runner {
-	return &Runner{reg: reg, pool: pool, models: models, todoStore: NewTodoStore()}
+	return &Runner{reg: reg, pool: pool, models: models, todoStore: NewMemTodoStore()}
 }
 
 // WithToolTimeout 注入 MCP 工具调用统一超时（mcp.tool_timeout；≤0 用缺省 2m）。
 func (r *Runner) WithToolTimeout(d time.Duration) *Runner {
 	if d > 0 {
 		r.toolTimeout = d
+	}
+	return r
+}
+
+// WithTodoStore 注入跨副本任务清单后端（批次四十九：水平扩展下轮次可能落在任一
+// 副本，进程内清单会随副本漂移丢失——PG 单行存储让任一副本的认领轮读到同一份计划）。
+func (r *Runner) WithTodoStore(s TodoStore) *Runner {
+	if s != nil {
+		r.todoStore = s
 	}
 	return r
 }

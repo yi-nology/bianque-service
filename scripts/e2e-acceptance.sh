@@ -2159,6 +2159,19 @@ curl -s -m 5 "$BASE/api/v1/sessions/$A77_D" | grep -q '"conv_mode":"deep"' && pa
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_D/mode" -d '{"mode":"turbo"}')" = "400" ] \
   && pass "A77 非法模式 400" || fail "A77 非法模式应 400"
 
+# ── A78 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填）──
+say "A78 诊断质量反馈：报告卡提交 / 管理列表 admin-only / 现场快照"
+A78_SID=$(create_session "帮我看看系统概况" "query")
+[ "$(wait_session "$A78_SID" 60)" = "succeeded" ] && pass "A78 前置会话 succeeded" || fail "A78 前置会话未收敛"
+A78_FB=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A78_SID/feedback" -d '{"kind":"helpful"}')
+echo "$A78_FB" | grep -q '"id":' && pass "A78 有帮助反馈提交" || fail "A78 反馈提交失败: $A78_FB"
+A78_ISSUE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A78_SID/feedback" -d '{"kind":"issue","comment":"结论依据不足"}')
+echo "$A78_ISSUE" | grep -q '"id":' && pass "A78 问题反馈提交（含备注）" || fail "A78 问题反馈失败: $A78_ISSUE"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A78_SID/feedback" -d '{"kind":"turbo"}')" = "400" ] && pass "A78 非法 kind 400" || fail "A78 非法 kind 应 400"
+A78_ADMIN_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
+A78_LIST=$(curl -s -m 5 -H "Authorization: Bearer $A78_ADMIN_TOK" "$BASE/api/v1/feedback?limit=10")
+echo "$A78_LIST" | grep -q '"kind":"issue"' && echo "$A78_LIST" | grep -q '结论依据不足' && pass "A78 管理列表含现场快照与备注" || fail "A78 列表异常: $(echo "$A78_LIST" | head -c 200)"
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

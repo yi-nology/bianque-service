@@ -458,3 +458,15 @@ type Feedback struct {
 }
 
 func (Feedback) TableName() string { return "bq_feedback" }
+
+// SessionTodo 会话任务清单跨副本存储（批次四十九）：多副本水平扩展下轮次可能被
+// 任一副本认领，进程内 todo 会随副本漂移丢失——清单以单行 JSON 落 PG，任一副本的
+// 认领轮都能读到同一份计划。表 bq_session_todo。
+type SessionTodo struct {
+	SessionID string `gorm:"primaryKey;size:64" json:"session_id"`
+	// Todos 任务清单 JSON 数组（[{content,status}]，与 todo_write 工具入参同形）。
+	Todos     string    `gorm:"type:text" json:"todos"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (SessionTodo) TableName() string { return "bq_session_todo" }

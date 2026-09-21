@@ -72,6 +72,27 @@
 - 全链非流式 + 扁鹊专家单环节生命周期下，工具不注册进 MCP 面（会话状态出进程即
   失真）；跨重启恢复待需求立项。
 
+## [Phase③] - 2026-09-21 · 批次四十九：水平扩展就绪——会话 todo 跨副本化 + 扩展就绪设计
+
+背景：用户明确扁鹊将多副本水平扩展（N 实例共享 PG，任一副本 dispatcher 可认领）。
+批次四十八的会话 todo 是进程内存储——轮次跨副本漂移即丢计划。本批把 todo 落 PG，
+并对中期立项项（授权作用域/MCP 池/memory 提取）给出多副本语义修正，全文见
+`docs/SCALE_DESIGN.md`。
+
+### Added
+- **`bq_session_todo` 单行表**（session_id PK + todos JSON）：TodoStore 抽象为接口
+  （Get/Replace），缺省进程内 MemTodoStore 保留为单副本兼容路径；run.go 组合根装配
+  DB 后端适配器——任一副本的认领轮读到同一份计划。
+- **docs/SCALE_DESIGN.md**：多副本模型盘点（共享真相源/副本本地/跨副本控制面）+
+  中期项形态修正——授权作用域的「会话级不再问」必须落 PG（进程内 ruleset 多副本
+  失效）；MCP 池三件套为副本内优化（tools 二进制发版需全副本滚动）；memory 提取
+  调度器必须幂等 claim 或 leader 选举；全局在飞配额协调明确不做（延迟代价>收益）。
+- **行往返单测**（repo_session_todo_test）：无行 nil/写读/覆写单行/删除四段。
+
+### Changed
+- `runner.TodoStore` 由具体类型改为接口（MemTodoStore 为缺省实现）；
+  `runner.WithTodoStore` 注入跨副本后端。
+
 ## [Phase③] - 2026-09-21 · 批次四十七：诊断质量反馈工单（对标 ZCode feedback 现场预填）
 
 ### Added

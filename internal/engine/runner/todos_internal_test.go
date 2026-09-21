@@ -11,7 +11,7 @@ import (
 )
 
 func TestTodoStoreReplaceAndGet(t *testing.T) {
-	s := NewTodoStore()
+	s := NewMemTodoStore()
 	if got := s.Get("s1"); len(got) != 0 {
 		t.Fatalf("初始应为空: %v", got)
 	}
@@ -34,7 +34,7 @@ func TestTodoStoreReplaceAndGet(t *testing.T) {
 }
 
 func TestTodoWriteToolValidation(t *testing.T) {
-	s := NewTodoStore()
+	s := NewMemTodoStore()
 	w := &todoWriteTool{store: s, sessionID: "s1"}
 
 	// 非法 status
@@ -64,7 +64,7 @@ func TestTodoWriteToolValidation(t *testing.T) {
 }
 
 func TestTodoReadAndFormat(t *testing.T) {
-	s := NewTodoStore()
+	s := NewMemTodoStore()
 	r := &todoReadTool{store: s, sessionID: "s1"}
 	if out, _ := r.InvokableRun(context.Background(), "{}"); out != "任务清单为空" {
 		t.Fatalf("空清单文案异常: %q", out)

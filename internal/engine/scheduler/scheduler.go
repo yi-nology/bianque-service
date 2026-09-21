@@ -98,6 +98,10 @@ type Deps struct {
 	SessionTokenBudget   int64
 	SharedWallClock      bool
 	RetryQueuedOnFailure bool
+	// 跨轮压缩压力阈值（批次三十六，conf scheduler.compact_threshold_tokens）：摘要+
+	// 近轮结论估算 token 超过才起【历史压缩】环节做 LLM 折叠；0=缺省 2200、负=压缩面
+	// 整体关闭（不折叠不存储，行为=现状）。估算口径见 tokens.go EstimateTokens。
+	CompactThresholdTokens int
 	// 结论合议层三开关（spec 2026-09-15-verdict-judge-design；conf verdict_judge 平铺）：
 	// 编排入口按 JudgeEnabled 总门 + JudgeFlows 按流门控；JudgeMaxArtifacts 0=调用侧兜底 8。
 	JudgeEnabled      bool
@@ -347,6 +351,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		} else if sharedExpired {
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
+			s.foldHistoryOnOverwrite(db, sess) // 超时报告覆写 FinalReport 前折叠旧结论（续跑轮过期分支）
 			return s.finalizeTimedOut(dctx, db, sess, nil)
 		}
 	}
@@ -387,10 +392,12 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
+			s.foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
 			return s.finalizeSteered(dctx, db, sess)
 		case context.Cause(ctx) == ErrUserCancelled:
 			// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 			// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
+			s.foldHistoryOnOverwrite(db, sess) // 取消报告覆写 FinalReport 前折叠旧结论
 			s.finalizeCancelled(db, sess, map[string]any{"error": err.Error()})
 			return model.SessionCancelled, ctx.Err()
 		case errors.Is(context.Cause(ctx), ErrSessionDeadline):
@@ -404,6 +411,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 			// RecoverInterrupted / RecoverApproved 按恢复语义收敛（恢复循环以事件静默判死）。
 			return "", ctx.Err()
 		}
+		s.foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论（重试轮保持连续性）
 		_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error())
 		// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
 		// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
@@ -438,8 +446,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	// 接管收尾优先于排队续跑：ErrSteered 已命中时接管消息才是下一轮主语（环节摘要作
 	// 本轮报告、事件 cancelled+steered+continued），不得走下方排队续跑分支。
 	if context.Cause(ctx) == ErrSteered {
+		s.foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论
 		return s.finalizeSteered(dctx, db, sess)
 	}
+	s.foldHistoryOnOverwrite(db, sess) // 本轮报告覆写上一轮结论前折叠（批次三十六折叠主入口）
 	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
 	// 会话级超时先于排队续跑判定：降级路径（LLM/工具失败吃掉 ctx 错误产出降级占位报告）
 	// 会把超时伪装成「成功」，这里在续跑/终态写之前复查 Cause——超时不自动续跑、不落
@@ -829,6 +839,12 @@ func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input 
 			}
 			return Decision{Action: "chain_disabled", Reason: "绑定诊断链不存在或已停用", Source: "pinned"}
 		}
+		// K8s 集群目标会话（2026-09-21）：所有采集/日志/状态诉求都应落在集群面
+		//（k8sgpt 工具覆盖 logs/events/resources/analyze）——出域改派会让诉求空转到
+		// 本地日志域，粘住不放。
+		if sess.Cluster != "" {
+			return Decision{Target: pinned, Reason: "K8s 集群目标会话粘性直派", Source: "pinned"}
+		}
 		// 机器绑定会话首轮忠于绑定（A5 enrich 实弹修正）：alerts/automation 按规则指定
 		// 执行者的会话，首轮直接粘性直派，不经出域关键词判定——告警文本天然含「告警/
 		// CPU/内存」等 P1 强词，出域判定会把 enrich 会话整体打到诊断链（实证：探针
@@ -848,6 +864,12 @@ func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input 
 // 消解目标被停用转引导话术时落 self 清空锚点，语义正确）；与现值相同不写库。
 // 失败仅告警——锚点是优化不丢功能，下轮大不了重路由。
 func (s *Scheduler) updatePinned(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision) {
+	// K8s 集群目标会话：锚点恒为绑定专家（k8s-health），路由结果不覆写——否则「捞 pod
+	// 日志」类诉求出域后锚点漂到本地日志域，后续轮次全部在服务本机空转（2026-09-21
+	// k8s 106 用户实测）。
+	if sess.Cluster != "" {
+		return
+	}
 	if dec.Action == "clarify" {
 		return
 	}

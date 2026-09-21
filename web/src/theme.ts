@@ -5,18 +5,20 @@ import { theme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import type { CSSProperties } from 'react';
 
+// ChatGPT 式布局配色：侧栏与内容区两块底色分层（暗色 171717/212121，亮色 f9f9f9/ffffff），
+// borderRadius 提到 10（欢迎台/输入台圆角气质）。
 export const darkTheme: ThemeConfig = {
   algorithm: theme.darkAlgorithm,
   token: {
     colorPrimary: '#5b8ff6',
-    borderRadius: 6,
-    colorBgLayout: '#141414',
+    borderRadius: 10,
+    colorBgLayout: '#212121',
     fontSize: 13,
   },
   components: {
     Layout: {
-      headerBg: 'rgba(255,255,255,0.04)',
-      siderBg: 'rgba(255,255,255,0.02)',
+      headerBg: '#212121',
+      siderBg: '#171717',
     },
   },
 };
@@ -25,14 +27,14 @@ export const lightTheme: ThemeConfig = {
   algorithm: theme.defaultAlgorithm,
   token: {
     colorPrimary: '#5b8ff6',
-    borderRadius: 6,
-    colorBgLayout: '#f5f5f5',
+    borderRadius: 10,
+    colorBgLayout: '#ffffff',
     fontSize: 13,
   },
   components: {
     Layout: {
-      headerBg: 'rgba(0,0,0,0.02)',
-      siderBg: 'rgba(0,0,0,0.02)',
+      headerBg: '#ffffff',
+      siderBg: '#f9f9f9',
     },
   },
 };
@@ -53,6 +55,7 @@ const STEP_TONES: Record<string, StepTone> = {
   expired: { color: '#8c8c8c', border: '#8c8c8c', preset: 'gray' },
   cancelled: { color: '#8c8c8c', border: '#595959', preset: 'gray' },
   waiting_approval: { color: '#d48806', border: '#d48806', preset: 'gold' },
+  interrupted: { color: '#faad14', border: '#d48806', preset: 'gold' },
 };
 
 const STEP_TONE_DEFAULT: StepTone = { color: '#5b8ff6', border: '#5b8ff6', preset: 'blue' };

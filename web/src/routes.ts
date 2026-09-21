@@ -14,6 +14,7 @@ export const ROUTES = [
   { key: 'plugins', label: '插件', group: 'platform' },
   { key: 'chains', label: '诊断链', group: 'platform' },
   { key: 'credentials', label: '配置', group: 'platform' },
+  { key: 'settings', label: '设置', group: 'platform' },
 ] as const;
 
 export type AssetView = (typeof ROUTES)[number]['key'];

@@ -1,0 +1,235 @@
+// 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 工作台/平台管理两级导航 +
+// 会话历史（仅会话页展示）+ 底部操作者/主题/鉴权。可折叠为图标栏（折叠态靠 Tooltip 辨识）。
+// 待审批徽标与审批中心同源（pending 总数 10s 轮询，决策后即时归零）——自 AppHeader 迁入。
+import { Badge, Button, Divider, Tooltip } from 'antd';
+import {
+  ApartmentOutlined,
+  AppstoreOutlined,
+  BlockOutlined,
+  BookOutlined,
+  ClusterOutlined,
+  ExclamationCircleFilled,
+  KeyOutlined,
+  LockOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  MessageOutlined,
+  MoonOutlined,
+  PlusOutlined,
+  ScheduleOutlined,
+  SettingOutlined,
+  SunOutlined,
+  TeamOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import { Layout } from 'antd';
+import { listApprovals } from '../../api/approvals';
+import { operator } from '../../api/client';
+import { ROUTES } from '../../routes';
+import type { AssetView } from '../../store/assetNavStore';
+import { useSessionStore } from '../../store/sessionStore';
+import { useThemeStore } from '../../store/themeStore';
+import { BianqueMark } from '../shared/BianqueMark';
+import { SessionHistory } from './SessionList';
+
+const BADGE_POLL_MS = 10_000;
+
+// 折叠态持久化：刷新/重开保持用户偏好（ChatGPT 侧栏记忆行为）。
+const COLLAPSE_KEY = 'bq.console.siderCollapsed';
+
+const NAV_ICONS: Record<string, ReactNode> = {
+  overview: <AppstoreOutlined />,
+  sessions: <MessageOutlined />,
+  approvals: <ExclamationCircleFilled />,
+  automation: <ScheduleOutlined />,
+  knowledge: <BookOutlined />,
+  experts: <TeamOutlined />,
+  skills: <ThunderboltOutlined />,
+  mcp: <ClusterOutlined />,
+  plugins: <BlockOutlined />,
+  chains: <ApartmentOutlined />,
+  credentials: <KeyOutlined />,
+  settings: <SettingOutlined />,
+};
+
+export function SideNav(props: {
+  view: AssetView;
+  onNavigate: (v: AssetView) => void;
+  onCreate: () => void;
+  onOpenAuth: () => void;
+  onRefreshSessions: () => void;
+}) {
+  const { view, onNavigate, onCreate, onOpenAuth, onRefreshSessions } = props;
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1');
+      } catch {
+        /* 隐私模式等存储不可用时静默降级为会话内状态 */
+      }
+      return !c;
+    });
+  const hasRunning = useSessionStore((s) => s.sessions.some((x) => x.status === 'running'));
+  const themeMode = useThemeStore((s) => s.mode);
+  const toggleTheme = useThemeStore((s) => s.toggle);
+
+  // 窄窗口自动折叠（<992px）：只收不扩、不写 localStorage——手动折叠的持久化语义不被
+  // 媒体查询覆盖；宽屏恢复用户存储偏好。首帧 apply 一次（onBreakpoint 挂载即触发的坑由此规避）。
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 992px)');
+    const apply = () => {
+      if (mq.matches) setCollapsed(true);
+    };
+    apply();
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setCollapsed(true);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // 审批徽标：与审批中心同源轮询（原 AppHeader 逻辑整体迁入）
+  const [waitingCount, setWaitingCount] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      if (document.hidden) return;
+      void listApprovals('pending', 1, 0)
+        .then((r) => alive && setWaitingCount(r.total ?? 0))
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, BADGE_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const renderGroup = (group: 'workbench' | 'platform') =>
+    ROUTES.filter((r) => r.group === group).map((r) => {
+      const active = view === r.key;
+      const item = (
+        <button
+          key={r.key}
+          type="button"
+          className={`nav-item${active ? ' active' : ''}`}
+          onClick={() => onNavigate(r.key)}
+          aria-current={active ? 'page' : undefined}
+        >
+          <span style={{ display: 'inline-flex', fontSize: 15 }}>
+            {r.key === 'approvals' ? (
+              <Badge count={waitingCount} size="small" offset={[2, -2]}>
+                {NAV_ICONS[r.key]}
+              </Badge>
+            ) : (
+              NAV_ICONS[r.key]
+            )}
+          </span>
+          {!collapsed && <span className="nav-label">{r.label}</span>}
+        </button>
+      );
+      return collapsed ? (
+        <Tooltip key={r.key} title={r.label} placement="right">
+          {item}
+        </Tooltip>
+      ) : (
+        item
+      );
+    });
+
+  return (
+    <Layout.Sider
+      className="console-sider"
+      width={264}
+      collapsedWidth={64}
+      collapsed={collapsed}
+      collapsible
+      trigger={null}
+      style={{ overflow: 'hidden' }}
+    >
+      <div className="side-head">
+        <BianqueMark size={22} live={hasRunning} />
+        {!collapsed && <span className="side-brand">扁鹊 · 智能运维</span>}
+        <Tooltip title={collapsed ? '展开侧栏' : '收起侧栏'} placement={collapsed ? 'right' : 'bottom'}>
+          <Button
+            type="text"
+            size="small"
+            style={{ marginLeft: collapsed ? 0 : 'auto' }}
+            icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            onClick={toggleCollapsed}
+            aria-label="收起或展开侧栏"
+          />
+        </Tooltip>
+      </div>
+
+      <div style={{ padding: collapsed ? '0 8px' : '0 8px 4px' }}>
+        {collapsed ? (
+          <Tooltip title="新建诊断" placement="right">
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={onCreate}
+              style={{ width: '100%' }}
+              aria-label="新建诊断"
+            />
+          </Tooltip>
+        ) : (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={onCreate}
+            style={{ width: '100%', justifyContent: 'flex-start' }}
+          >
+            新建诊断
+          </Button>
+        )}
+      </div>
+
+      <div className="side-body">
+        <div className="side-scroll" style={{ flex: 'none' }}>
+          {!collapsed && <div className="side-section-label">工作台</div>}
+          {renderGroup('workbench')}
+          <Divider style={{ margin: '8px 0' }} />
+          {!collapsed && <div className="side-section-label">平台管理</div>}
+          {renderGroup('platform')}
+        </div>
+
+        {view === 'sessions' && (
+          <div className="side-history" style={{ display: collapsed ? 'none' : undefined }}>
+            <SessionHistory refresh={onRefreshSessions} />
+          </div>
+        )}
+      </div>
+
+      <div className="side-footer" style={{ alignItems: collapsed ? 'center' : 'stretch' }}>
+        {!collapsed && <div className="side-operator">操作者 {operator()}</div>}
+        <div style={{ display: 'flex', gap: 4, justifyContent: collapsed ? 'center' : 'flex-end' }}>
+          <Tooltip title={themeMode === 'dark' ? '切换为明亮模式' : '切换为暗黑模式'}>
+            <Button
+              type="text"
+              size="small"
+              icon={themeMode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
+              onClick={toggleTheme}
+              aria-label="切换主题"
+            />
+          </Tooltip>
+          {!collapsed && (
+            <Button type="text" size="small" icon={<LockOutlined />} onClick={onOpenAuth} aria-label="鉴权">
+              鉴权
+            </Button>
+          )}
+        </div>
+      </div>
+    </Layout.Sider>
+  );
+}

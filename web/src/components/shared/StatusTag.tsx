@@ -30,6 +30,7 @@ const STEP_COLORS: Record<string, string> = {
   expired: 'default',
   succeeded: 'success',
   failed: 'error',
+  interrupted: 'warning',
 };
 
 const STEP_LABELS: Record<string, string> = {
@@ -41,6 +42,7 @@ const STEP_LABELS: Record<string, string> = {
   expired: '已超时',
   succeeded: '已完成',
   failed: '失败',
+  interrupted: '已中断',
 };
 
 export function SessionStatusTag({ status }: { status: string }) {

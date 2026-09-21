@@ -40,7 +40,7 @@ export function Composer(props: {
   };
 
   return (
-    <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+    <div className="composer-dock">
       <Sender
         placeholder={
           terminal

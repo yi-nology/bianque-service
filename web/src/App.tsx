@@ -1,17 +1,17 @@
-// 扁鹊控制台布局壳：顶栏 / 会话列表 / 元信息条 / 事件时间线 / 输入条。
+// 扁鹊控制台布局壳（ChatGPT 式）：常驻可折叠左侧栏（导航+会话历史）/ 细顶栏 / 居中内容列。
 // 业务状态全部在 store，本文件只做组装与全局副作用（深链、401 回调）。
 import { App as AntApp, Button, Empty, Layout } from 'antd';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler, errMsg } from './api/client';
 import { cancelSession, injectInput } from './api/sessions';
-import { AppHeader } from './components/layout/AppHeader';
-import { SessionList } from './components/layout/SessionList';
+import { SideNav } from './components/layout/SideNav';
+import { TopBar } from './components/layout/TopBar';
 import { AuthModal } from './components/session/AuthModal';
 import { Composer } from './components/session/Composer';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
+import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { BianqueEmpty } from './components/shared/BianqueEmpty';
@@ -21,6 +21,7 @@ import { PluginsView } from './components/plugins/PluginsView';
 import { AutomationsView } from './components/automation/AutomationsView';
 import { ChainsView } from './components/chains/ChainsView';
 import { KnowledgeView } from './components/knowledge/KnowledgeView';
+import { SettingsView } from './components/settings/SettingsView';
 import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
 import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalsView } from './components/approvals/ApprovalsView';
@@ -35,7 +36,7 @@ import { useSessionStore } from './store/sessionStore';
 import { useAssetNav } from './store/assetNavStore';
 import type { AssetView } from './store/assetNavStore';
 
-const { Sider, Content } = Layout;
+const { Content } = Layout;
 
 // 页面映射表：key 来自 routes.ts 注册表，Record 穷尽性由编译器保证——
 // ROUTES 新增页面而此处漏配会直接编译失败。
@@ -50,12 +51,14 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   automation: <AutomationsView />,
   chains: <ChainsView />,
   knowledge: <KnowledgeView />,
+  settings: <SettingsView />,
 };
 
 export default function App() {
   const { message } = AntApp.useApp();
   const selectedId = useSessionStore((s) => s.selectedId);
   const session = useSessionStore((s) => s.session);
+  const connected = useSessionStore((s) => s.connected);
   const detailError = useSessionStore((s) => s.detailError);
   const retryDetail = useSessionStore((s) => s.retryDetail);
   const beginAwaitReply = useSessionStore((s) => s.beginAwaitReply);
@@ -139,8 +142,10 @@ export default function App() {
   const stopSession = async (): Promise<void> => {
     if (!selectedId) return;
     try {
-      await cancelSession(selectedId);
-      message.success('已停止当前编排');
+      const r = await cancelSession(selectedId);
+      // accepted=true = 他副本编排中，取消控制事件已受理异步生效（P2-1）——终态由
+      // 执行副本收尾迁移，SSE/轮询自然收敛。
+      message.success(r.accepted ? '停止已受理（他副本编排中，正在转发取消）' : '已停止当前编排');
     } catch (e) {
       message.error(errMsg(e, '停止失败'));
     }
@@ -148,32 +153,32 @@ export default function App() {
 
   return (
     <Layout style={{ height: '100vh' }}>
-      <AppHeader view={view} onViewChange={(v) => navigate(v)} onOpenAuth={() => setAuthOpen(true)} />
+      <SideNav
+        view={view}
+        onNavigate={(v) => navigate(v)}
+        onCreate={() => openCreate()}
+        onOpenAuth={() => setAuthOpen(true)}
+        onRefreshSessions={refresh}
+      />
       <Layout>
-        {view === 'sessions' && (
-          <Sider width={300} style={{ overflowY: 'auto' }}>
-            <SessionList refresh={refresh} onCreate={() => openCreate()} />
-          </Sider>
-        )}
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {view !== 'sessions' ? (
-            VIEW_PANES[view]
+            <>
+              <TopBar view={view} showDisconnect={!connected && !!selectedId} />
+              {VIEW_PANES[view]}
+            </>
           ) : !selectedId ? (
-            <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
-              <Empty
-                image={<BianqueEmpty />}
-                imageStyle={{ height: 'auto' }}
-                description={
-                  <span>
-                    左侧选择会话，或
-                    <Button type="link" size="small" icon={<PlusOutlined />} onClick={() => openCreate()}>
-                      新建
-                    </Button>
-                    报障/巡检
-                  </span>
-                }
+            <>
+              <TopBar view="sessions" showDisconnect={false} />
+              <Welcome
+                onCreated={(id) => {
+                  refreshSessions();
+                  selectSession(id);
+                  message.success('已发起，正在分诊');
+                }}
+                onAdvanced={() => openCreate()}
               />
-            </div>
+            </>
           ) : !session ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               {detailError ? (

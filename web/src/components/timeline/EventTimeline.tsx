@@ -1,8 +1,9 @@
 // 时间线主视图：buildTimeline 产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
 // 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
-import { Segmented, Timeline } from 'antd';
+import { Button, Segmented, Timeline } from 'antd';
 import { fmtClock } from '../../utils/datetime';
 import type { TimelineItemProps } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import { Empty, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { stepTone } from '../../theme';
@@ -195,7 +196,9 @@ export function EventTimeline() {
     () => (view === 'tree' ? buildStepTree(steps, throttledEvents) : []),
     [view, steps, throttledEvents],
   );
-  const scrollRef = useAutoScroll<HTMLDivElement>(view === 'stream' ? items : treeRoots);
+  const { ref: scrollRef, pinned, stickToBottom } = useAutoScroll<HTMLDivElement>(
+    view === 'stream' ? items : treeRoots,
+  );
 
   // 打开待审批会话：首个待审批卡就绪后自动滚到它并高亮一次（不用到底部翻找）
   const sessionId = session?.session_id ?? null;
@@ -270,7 +273,20 @@ export function EventTimeline() {
       : null;
 
   return (
-    <div ref={scrollRef} className="chat-scroll">
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      {/* 回到底部悬浮钮（批次三十七，对标 ZCode ConversationTimeline）：用户上翻脱离
+          跟随权后出现，点击恢复吸底——流式推送不再把人从历史位置拽走 */}
+      {!pinned && (
+        <Button
+          type="primary"
+          shape="circle"
+          icon={<DownOutlined />}
+          onClick={stickToBottom}
+          aria-label="回到底部"
+          style={{ position: 'absolute', right: 24, bottom: 16, zIndex: 5, boxShadow: 'var(--shadow, 0 4px 12px rgba(0,0,0,0.15))' }}
+        />
+      )}
+      <div ref={scrollRef} className="chat-scroll">
       <div className="chat-wrap">
         <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
           <Segmented
@@ -310,6 +326,7 @@ export function EventTimeline() {
               .concat(pendingReport ? [pendingReport] : [])}
           />
         )}
+      </div>
       </div>
     </div>
   );

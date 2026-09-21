@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次三十七：控制台 UI 对标 ZCode Web 工作台（搜索/聊天区/自动化/插件）
+
+背景：对 ZCode `packages/ui`（Web 工作台组件库）三路勘探——command-center 命令面板、
+聊天区（timeline scroll anchor / 折叠组 / 工具卡）、设置与插件市场页——挑选高价值
+UI 模式落地到扁鹊控制台。勘探结论与 file:line 证据见会话记录；本批四件全为前端面。
+
+### Added
+- **⌘K 命令面板**（`CommandPalette`，对标 command-center）：一个输入框统一「页面命令 +
+  会话跳转」——12 个页面导航命令 + 新建诊断/刷新列表动作 + 会话标题/case_id/主机搜索；
+  scope 双通道（`>`/`#` 前缀与胶囊 tab 双向同步）；多词 AND 命中高亮（区间合并 mark
+  渲染）；空查询显示搜索历史 chips（localStorage `bianque:cmdk-history` 12 条、点击
+  回填、可清空）；↑↓/Enter/Esc 键盘导航。侧栏内联框回归「当前列表过滤」本职，不再抢 ⌘K。
+- **聊天区回到底部悬浮钮**（对标 timelineScrollAnchor 的跟随权可视化）：`useAutoScroll`
+  的跟随权从 ref 提升为 state（仅越阈翻转时重渲染），用户上翻脱离跟随即浮出圆形按钮，
+  点击恢复吸底——流式推送不再把人从历史翻阅位置拽走。
+- **cron 人话摘要**（`utils/cron.ts`，对标 automationFormat.describeCron）：每天/每周 X/
+  每月 D 日/每 N 分钟/每小时/每 N 小时八类常见形态翻人话，翻不动的回落原文标「自定义」
+  （Tooltip 保留原始表达式）；自动化页加 状态筛选胶囊（全部/启用/停用/已完结，计数）。
+- **插件页搜索与分组**（对标 PluginStore 的分区浏览）：页内搜索（名称/描述/专家/技能，
+  多词 AND）+「需要关注（前提缺失）/就绪」两组分区置顶呈现。
+
+### Changed
+- `useAutoScroll` 返回值由裸 ref 改为 `{ref, pinned, stickToBottom}`（唯一消费方
+  EventTimeline 已同步）。
+
+### 不引入（明确不做）
+- 设置页覆盖层化（ZCode RootWorkspaceContent 的保活覆盖）：需重构路由级跳转，收益
+  主要在返回速度，暂缓；SettingsRow 行式原语、快捷键管理面同理留后续。
+
 ## [Phase③] - 2026-09-21 · 批次三十六续：会话页记忆面可视 + 手动压缩（对标 ZCode /compact）
 
 背景：批次三十六本体落地跨轮压缩后端面，本批把它搬到用户眼前——ZCode 的 /compact

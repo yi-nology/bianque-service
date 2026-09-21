@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler, errMsg } from './api/client';
 import { cancelSession, injectInput } from './api/sessions';
+import { CommandPalette } from './components/layout/CommandPalette';
 import { SideNav } from './components/layout/SideNav';
 import { TopBar } from './components/layout/TopBar';
 import { AuthModal } from './components/session/AuthModal';
@@ -171,6 +172,7 @@ export default function App() {
 
   return (
     <Layout style={{ height: '100vh' }}>
+      <CommandPalette />
       <SideNav
         view={view}
         onNavigate={(v) => navigate(v)}

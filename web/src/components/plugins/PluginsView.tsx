@@ -1,8 +1,8 @@
 // 插件总览页（插件化可视化）：以「领域包=插件」为中心的组成聚合视图——
 // 装了什么、由什么组成、依赖是否满足。只读；装/卸插件 = experts/ 目录放/删包 + 重载。
-import { App as AntApp, Alert, Button, Card, Drawer, Empty, Space, Spin, Tag, Typography } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { App as AntApp, Alert, Button, Card, Drawer, Empty, Input, Space, Spin, Tag, Typography } from 'antd';
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -36,6 +36,26 @@ export function PluginsView() {
     });
   };
 
+  // 页内搜索 + 「需要关注/就绪」分组（批次三十七，对标 ZCode PluginStore 的分区浏览与
+  // 搜索让位形态）：搜索命中 名称/描述/专家/技能；有前提缺失的包单独成组置顶。
+  const [query, setQuery] = useState('');
+  const { attention, ready, searching, noHit } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const searchingNow = q !== '';
+    const words = q ? q.split(/\s+/) : [];
+    const hit = rows.filter((p) => {
+      if (!words.length) return true;
+      const hay = [p.name, p.dir, p.description ?? '', ...p.experts, ...p.skills].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    return {
+      attention: hit.filter((p) => p.requires_credentials.some((r) => !r.satisfied)),
+      ready: hit.filter((p) => !p.requires_credentials.some((r) => !r.satisfied)),
+      searching: searchingNow,
+      noHit: searchingNow && hit.length === 0,
+    };
+  }, [rows, query]);
+
   const totals = rows.reduce(
     (acc, p) => ({
       experts: acc.experts + p.experts.length,
@@ -63,9 +83,24 @@ export function PluginsView() {
             {totals.credTypes} 凭证类型
           </Typography.Text>
         </Space>
+        <Input
+          allowClear
+          prefix={<SearchOutlined style={{ color: 'var(--text-secondary)' }} />}
+          placeholder="搜索插件：名称 / 描述 / 专家 / 技能"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          style={{ maxWidth: 420 }}
+        />
         <Spin spinning={loading}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: 8 }}>
-            {rows.map((p) => {
+            {!searching && attention.length > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <Typography.Text type="warning" strong style={{ fontSize: 12 }}>
+                  需要关注（{attention.length} 个包有未满足前提）
+                </Typography.Text>
+              </div>
+            )}
+            {(searching ? [...attention, ...ready] : rows).map((p) => {
               const unmet = p.requires_credentials.filter((r) => !r.satisfied);
               return (
                 <Card
@@ -111,6 +146,18 @@ export function PluginsView() {
                 </Card>
               );
             })}
+            {!searching && attention.length > 0 && ready.length > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <Typography.Text type="secondary" strong style={{ fontSize: 12 }}>
+                  就绪（{ready.length}）
+                </Typography.Text>
+              </div>
+            )}
+            {noHit && !loading && (
+              <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 48 }}>
+                <Empty description={`没有匹配「${query.trim()}」的插件`} />
+              </div>
+            )}
             {rows.length === 0 && !loading && (
               <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 48 }}>
                 <Empty description="暂无插件——把领域包放进 experts/ 目录后重载" />

@@ -2,10 +2,10 @@
 // + 新建/编辑走共享抽屉 AutomationFormDrawer（时间线建议卡复用同一抽屉）
 // + 运行历史抽屉（跳转会话时间线）。
 // 语义提醒：到点动作=创建会话，编排/审批全链与手工会话一致；停用后已挂任务到点自愈丢弃。
-import { App as AntApp, Alert, Badge, Button, Drawer, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
+import { App as AntApp, Alert, Badge, Button, Drawer, Segmented, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import type { AutomationRunView, AutomationView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -15,6 +15,7 @@ import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { useListResource } from '../../hooks/useListResource';
 import { entryPlain, RUN_STATUS_TAG } from '../../utils/vocab';
+import { describeCron } from '../../utils/cron';
 
 export function AutomationsView() {
   const { message, modal } = AntApp.useApp();
@@ -23,6 +24,8 @@ export function AutomationsView() {
   const [runsFor, setRunsFor] = useState<AutomationView | null>(null);
   const [runs, setRuns] = useState<AutomationRunView[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
+  // 状态筛选胶囊（批次三十七，对标 ZCode AutomationsSection）：全部/启用/停用/已完结
+  const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'completed'>('all');
 
   const openSession = useAssetNav((s) => s.openSession);
 
@@ -100,8 +103,26 @@ export function AutomationsView() {
     openSession(sessionID);
   };
 
-  const triggerTag = (r: AutomationView) =>
-    r.trigger_type === 'cron' ? <Tag color="blue">{r.cron_expr}</Tag> : <Tag color="purple">一次性 {fmtDateTime(r.run_at)}</Tag>;
+  const triggerTag = (r: AutomationView) => {
+    if (r.trigger_type !== 'cron') {
+      return <Tag color="purple">一次性 {fmtDateTime(r.run_at)}</Tag>;
+    }
+    const plain = describeCron(r.cron_expr);
+    return (
+      <Tooltip title={plain ? `cron：${r.cron_expr}` : ''}>
+        <Tag color="blue" style={{ cursor: 'default' }}>
+          {plain ?? `${r.cron_expr}（自定义）`}
+        </Tag>
+      </Tooltip>
+    );
+  };
+
+  const filtered = useMemo(() => {
+    if (statusFilter === 'all') return rows;
+    if (statusFilter === 'enabled') return rows.filter((r) => r.enabled);
+    if (statusFilter === 'disabled') return rows.filter((r) => !r.enabled);
+    return rows.filter((r) => r.status === 'completed');
+  }, [rows, statusFilter]);
 
   const columns = [
     {
@@ -120,7 +141,21 @@ export function AutomationsView() {
         </Space>
       ),
     },
-    { title: '触发', key: 'trigger', width: 190, render: (_: unknown, r: AutomationView) => triggerTag(r) },
+    {
+      title: '触发',
+      key: 'trigger',
+      width: 190,
+      render: (_: unknown, r: AutomationView) => (
+        <Space size={2} direction="vertical" style={{ lineHeight: 1.2 }}>
+          {triggerTag(r)}
+          {r.trigger_type === 'cron' && (
+            <Typography.Text code className="mono" style={{ fontSize: 11 }}>
+              {r.cron_expr}
+            </Typography.Text>
+          )}
+        </Space>
+      ),
+    },
     {
       title: '进度',
       key: 'progress',
@@ -230,13 +265,24 @@ export function AutomationsView() {
           <Button icon={<ReloadOutlined />} onClick={fetchList}>
             刷新
           </Button>
+          <Segmented
+            size="small"
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as typeof statusFilter)}
+            options={[
+              { label: `全部 ${rows.length}`, value: 'all' },
+              { label: '启用', value: 'enabled' },
+              { label: '停用', value: 'disabled' },
+              { label: '已完结', value: 'completed' },
+            ]}
+          />
         </Space>
         <Spin spinning={loading}>
           <Table<AutomationView>
             size="small"
             rowKey="id"
             columns={columns}
-            dataSource={rows}
+            dataSource={filtered}
             pagination={{ pageSize: 10 }}
             locale={{
               emptyText: (

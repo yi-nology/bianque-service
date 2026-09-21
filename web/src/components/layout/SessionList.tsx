@@ -1,11 +1,12 @@
-// 侧栏会话历史（ChatGPT 式）：搜索框（⌘K/Ctrl+K 聚焦）+ 时间分组（待审批组永远置顶）。
+// 侧栏会话历史（ChatGPT 式）：内联过滤框 + 时间分组（待审批组永远置顶）。
+// ⌘K 归命令面板（CommandPalette，全局跳转），本框只过滤当前列表——职责分离不抢键。
 // 分组锚点=updated_at（今天/昨天/7 天内/更早），组内新→旧；待审批是「需要行动」的会话，
 // 不按时间沉底、单独成组置顶（原状态过滤 Segmented 的替代——状态本身落在每行的状态标签上）。
 // 行内只留 标题+状态+主机；case_id / token / 成本收进整行悬浮 Tooltip。
 import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import { DeleteOutlined, DeploymentUnitOutlined, EditOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { deleteSession, renameSession } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
@@ -41,18 +42,6 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
   const [renameFor, setRenameFor] = useState<SessionSummary | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const clearSelected = useSessionStore((s) => s.clearSelected);
-
-  // ⌘K / Ctrl+K 聚焦搜索：本组件挂载即会话页且侧栏展开（SideNav 条件渲染），无需再判视图
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -109,7 +98,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
           ref={inputRef}
           size="small"
           allowClear
-          placeholder="搜索会话（⌘K）"
+          placeholder="过滤当前列表（⌘K 全局搜索）"
           prefix={<SearchOutlined style={{ color: 'var(--text-secondary)' }} />}
           value={query}
           onChange={(e) => setQuery(e.target.value)}

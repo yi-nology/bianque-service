@@ -72,6 +72,23 @@
 - 全链非流式 + 扁鹊专家单环节生命周期下，工具不注册进 MCP 面（会话状态出进程即
   失真）；跨重启恢复待需求立项。
 
+## [Phase③] - 2026-09-21 · 批次五十：MCP 调用期自愈（agentkit v0.10.17，对标 ZCode callTool 自愈）
+
+背景：MCP 工具的调用期死亡窗口——`Pool.Tools` 成功后、ReAct 真调工具时 tools 子进程
+死亡——该 server 的工具在会话内持续失败（GetTools 路径的 evict+重连够不到这里）。
+ZCode callTool 自愈：先查 disconnected 再重连、SDK 裸 "Not connected" 竞态重试一次。
+
+### Added
+- **agentkit v0.10.17**（本批上游收账，仓内 262357e）：`mcp.selfHealTool`——
+  `Pool.Tools` 返回的每个可调用工具套自愈层（最外）；传输层死亡类错误
+  （`isTransportDead` 判定：not connected/connection closed/broken pipe/EOF 等）
+  时摘死连接→重连→GetTools 按名解析同名工具重试一次；重连失败/重试仍失败如实
+  上抛（错误带自愈轨迹）。业务类错误（isError:true）不触发自愈。
+- bianque `go.mod` 升 agentkit v0.10.17（扇出/长会话下 tools 子进程中途死亡自动恢复）。
+
+### Changed
+- `Pool.Tools` 装配顺序：自愈层在最外，errorAsObservation 观察包装在内层。
+
 ## [Phase③] - 2026-09-21 · 批次四十九：水平扩展就绪——会话 todo 跨副本化 + 扩展就绪设计
 
 背景：用户明确扁鹊将多副本水平扩展（N 实例共享 PG，任一副本 dispatcher 可认领）。

@@ -3,7 +3,7 @@ module git.enjoye.top/enjoydream/bianque
 go 1.26.0
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.10.3
+	git.enjoye.top/enjoydream/agentkit v0.10.17
 	git.enjoye.top/enjoydream/ekit v0.27.2
 	github.com/alicebob/miniredis/v2 v2.39.0
 	github.com/apache/thrift v0.13.0
@@ -56,7 +56,7 @@ require (
 	github.com/aliyun/credentials-go v1.4.3 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/buger/jsonparser v1.1.1 // indirect
+	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/bytedance/gopkg v0.1.4 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
 	github.com/bytedance/sonic/loader v0.5.0 // indirect

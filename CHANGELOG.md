@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次四十三：执行面安全加固（对标 ZCode adapters/exec）
+
+背景：terminalx 的本地执行（审批后真执行链的真身）存在两处与 ZCode exec 机制的差距：
+输出采集 `bytes.Buffer` 无上限（`yes` 类命令数秒耗尽内存，Python 对拍实现同缺陷）；
+超时取消经 CommandContext 默认只杀 `/bin/sh` 本体，管道/后台孙进程存活成孤儿。
+
+### Added
+- **单流输出采集上限** `execOutputCap`（1MB/流，cappedBuffer）：写满后继续排空（恒报告
+  全量写入，子进程永不因写失败阻塞），超出丢弃并在结果尾部挂「已截断」标记。
+- **进程组击杀**：`Setpgid` 让 sh 自成进程组，超时取消经 `cmd.Cancel` 对负 PGID 整组
+  SIGKILL——CommandContext 默认只杀本体，孙进程（sleep/管道/后台任务）随组死亡
+  （对标 ZCode 两阶段杀树的简版；SIGTERM 宽限在 5s 嗅探窗语义下从简）。
+- **测试**：输出超限截断标记 + 超时杀组后 `kill -0` 探活孙进程已死（两例）；既有
+  对拍用例（echo/退出码/sudo 嗅探/超时文案）全过——正常路径语义零变化。
+
+### 已知差异（有意为之，记录在案）
+- Python 对拍实现的输出无上限、超时只杀本体——两处均为 Python 同源缺陷，Go 侧修正
+  而不沿用；截断标记为扁鹊新增形态。
+
 ## [Phase③] - 2026-09-21 · 批次四十二：会话内查找（对标 ZCode TaskFindDialog）
 
 ### Added

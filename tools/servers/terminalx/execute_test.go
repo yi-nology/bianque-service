@@ -3,6 +3,8 @@ package terminalx
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +199,51 @@ func TestDispatchLocalErrorMessageShape(t *testing.T) {
 	_, err := Dispatch("LOCALHOST", "sleep 30", 45, "") // 大小写归一命中本机
 	if err == nil || !strings.HasPrefix(err.Error(), "命令执行超时 (45s): ") {
 		t.Fatalf("消息应含 timeout 参数: %v", err)
+	}
+}
+
+// --- 输出上限 + 进程组击杀（批次四十三，对标 ZCode exec 安全机制）---
+
+// 输出超限：采集停在 cap（尾部挂截断标记），命令照常跑完不再是错误。
+// Python 对拍实现的 bytes.Buffer 无上限（与 Python 同缺陷）——此处为有意差异。
+func TestExecOutputCap(t *testing.T) {
+	withLocalSniffWait(t, 5*time.Second)
+	orig := execOutputCap
+	execOutputCap = 64 * 1024
+	t.Cleanup(func() { execOutputCap = orig })
+	res, err := Dispatch("localhost", "head -c 300000 /dev/zero | tr '\\0' 'a'", 30, "")
+	if err != nil {
+		t.Fatalf("超采不应是错误: %v", err)
+	}
+	if len(res.Stdout) > 64*1024+80 {
+		t.Fatalf("输出未截断: %d bytes", len(res.Stdout))
+	}
+	if !strings.Contains(res.Stdout, "已截断") {
+		t.Fatalf("缺截断标记: %q", res.Stdout[len(res.Stdout)-120:])
+	}
+}
+
+// 超时杀组：超窗取消时对负 PGID 整组 SIGKILL——后台孙进程（Python Popen kill 的
+// 孤儿缺陷）必须随组死亡。以 $! 取后台 PID，kill -0 探活验证。
+func TestExecGroupKill(t *testing.T) {
+	withLocalSniffWait(t, 400*time.Millisecond)
+	pidFile := filepath.Join(t.TempDir(), "bg.pid")
+	// 超时路径按对拍语义返回空 Result（输出仅嗅探 sudo 后丢弃）——后台 PID 落文件传递
+	_, err := Dispatch("localhost", fmt.Sprintf("sleep 30 & echo $! > %s; sleep 30", pidFile), 30, "")
+	if !errors.Is(err, errExecutionTimeout) {
+		t.Fatalf("应超时: %v", err)
+	}
+	raw, rerr := os.ReadFile(pidFile)
+	if rerr != nil || strings.TrimSpace(string(raw)) == "" {
+		t.Fatalf("后台 PID 文件缺失: %v", rerr)
+	}
+	pid := strings.TrimSpace(string(raw))
+	time.Sleep(300 * time.Millisecond) // 等组杀与回收
+	chk, err := Dispatch("localhost", fmt.Sprintf("kill -0 %s 2>/dev/null && echo ALIVE || echo DEAD", pid), 30, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(chk.Stdout, "ALIVE") {
+		t.Fatalf("孙进程未随组终止（pid=%s 存活）", pid)
 	}
 }

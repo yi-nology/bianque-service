@@ -70,6 +70,42 @@ func (e *parityError) Unwrap() error { return e.target }
 // 测试可注入。
 var localSniffWait = 5 * time.Second
 
+// execOutputCap 单流输出采集上限（字节）：超过即停采（继续排空防管道背压阻塞子进程），
+// 结果尾部挂截断标记。对标 ZCode exec/output-collector 的 inline 预算——Python 对拍实现
+// 的 bytes.Buffer 无上限，`yes` 类命令数秒即可耗尽内存（与 Python 的既有差异，有意为之，
+// 记录在案）。
+var execOutputCap = 1 << 20
+
+// cappedBuffer 带上限的输出缓冲：写满后继续吞字节（恒报告全量写入，子进程永不因
+// 写失败阻塞），超出部分丢弃并置 truncated。
+type cappedBuffer struct {
+	max       int
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (b *cappedBuffer) String() string { return b.buf.String() }
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.buf.Len(); room > 0 {
+		n := len(p)
+		if n > room {
+			b.buf.Write(p[:room])
+			b.truncated = true
+		} else {
+			b.buf.Write(p)
+		}
+	} else {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+// truncationMark 截断标记（stdout/stderr 各自独立标注）。
+func truncationMark(capBytes int) string {
+	return fmt.Sprintf("\n[输出超过单流 %dMB 上限，已截断]", capBytes/(1<<20))
+}
+
 // Dispatch 分派执行（_dispatch 等价）：session_id 优先走持久会话；否则按
 // IsLocal(host) 本地 shell（/bin/sh -c）或 SSH 单命令（Dial + RunSingle，
 // 连接用后即关，Python finally client.close() 语义）。exit_code!=0 不是错误。
@@ -107,14 +143,31 @@ func Dispatch(host, command string, timeout int, sessionID string) (ExecResult, 
 func runLocal(command string, timeout int) (ExecResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), localSniffWait)
 	defer cancel()
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := &cappedBuffer{max: execOutputCap}, &cappedBuffer{max: execOutputCap}
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// 进程组（批次四十三，对标 ZCode 两阶段杀树的简版）：Setpgid 让 /bin/sh 自成
+	// 进程组，超时取消经 Cancel 对负 PGID 整组 SIGKILL——CommandContext 默认只杀
+	// sh 本体，管道/后台孙进程会存活成孤儿（与 Python Popen kill 同缺陷，此处为
+	// 有意差异，记录在案）。WaitDelay 兜底排空窗口不变。
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if pgid, pgidErr := syscall.Getpgid(cmd.Process.Pid); pgidErr == nil {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// WaitDelay 兜底：kill 掉 /bin/sh 后孙进程会占住输出管道，给 100ms 收尾
 	// （Python 二次 communicate(timeout=5) 同为"尽快排空"语义）。
 	cmd.WaitDelay = 100 * time.Millisecond
 	err := cmd.Run()
 	out, errOut := sshx.UniNL(stdout.String()), sshx.UniNL(stderr.String())
+	if stdout.truncated {
+		out += truncationMark(execOutputCap)
+	}
+	if stderr.truncated {
+		errOut += truncationMark(execOutputCap)
+	}
 	if err != nil && ctx.Err() != nil {
 		// 唯一取消源是嗅探窗口超时：先杀后读，sudo 提示优先于超时（server.py:63-70）
 		if sshx.HasSudoPasswordPrompt(out) || sshx.HasSudoPasswordPrompt(errOut) {

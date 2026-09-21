@@ -12,7 +12,7 @@ import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { TimelineItem } from '../../types/domain';
-import { buildTimeline } from '../../utils/timeline';
+import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
 import { entryPlain } from '../../utils/vocab';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
@@ -35,6 +35,50 @@ function fadeUp(node: React.ReactNode): React.ReactNode {
   return <div className="fade-up">{node}</div>;
 }
 
+
+// 轮摘要行（折叠态触发器，对标 ZCode "Worked for Ns"）：耗时=轮首到收尾的墙钟差。
+function roundDurationLabel(seg: RoundSegment): string {
+  if (!seg.startedAt || !seg.endedAt) return '';
+  const ms = Date.parse(seg.endedAt) - Date.parse(seg.startedAt);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return ` · 耗时 ${Math.max(1, Math.round(ms / 1000))}s`;
+}
+
+function roundSummaryItem(seg: RoundSegment, onExpand: () => void): TimelineItemProps {
+  const label =
+    seg.status === 'needs_review' ? '已完成本轮（待人工复核）' : seg.status === 'succeeded' ? '已完成本轮' : '本轮已收起';
+  return {
+    color: seg.status === 'needs_review' ? 'gold' : 'gray',
+    children: (
+      <div
+        onClick={onExpand}
+        style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', userSelect: 'none' }}
+      >
+        <DownOutlined style={{ fontSize: 10, transform: 'rotate(-90deg)', marginRight: 8 }} />
+        {label} · {seg.count} 项
+        {roundDurationLabel(seg)}
+        <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>
+          点击展开
+        </Typography.Text>
+      </div>
+    ),
+  };
+}
+
+function roundCollapseItem(seg: RoundSegment, onCollapse: () => void): TimelineItemProps {
+  return {
+    color: 'gray',
+    children: (
+      <div
+        onClick={onCollapse}
+        style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', userSelect: 'none' }}
+      >
+        <DownOutlined style={{ fontSize: 10, marginRight: 8 }} />
+        收起本轮
+      </div>
+    ),
+  };
+}
 
 function noticeColor(level: 'info' | 'warn' | 'error'): string {
   return level === 'error' ? 'red' : level === 'warn' ? 'gold' : 'blue';
@@ -184,6 +228,14 @@ export function EventTimeline() {
     () => (session ? buildTimeline(session, steps, throttledEvents, approvals, report) : []),
     [session, steps, throttledEvents, approvals, report],
   );
+  // 轮级折叠（批次四十一，对标 ZCode ConversationTurnGroup）：已收尾轮次的工作明细
+  // 默认收成一行摘要（成功/待复核可展开，异常轮强制展开，进行中恒展开）。
+  const finishedEvents = useMemo(
+    () => throttledEvents.filter((e) => e.type === 'session_finished'),
+    [throttledEvents],
+  );
+  const rounds = useMemo(() => buildRounds(items, finishedEvents), [items, finishedEvents]);
+  const [roundExpanded, setRoundExpanded] = useState<Record<string, boolean>>({});
   // 报告卡裁决区块数据：最后一个带 stances 的合议卡（verdict_judged 留痕）→ 彩色徽章。
   const verdicts = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -319,11 +371,28 @@ export function EventTimeline() {
           )
         ) : (
           <Timeline
-            items={items
-              .map((i) => toTimelineItem(i, verdicts))
-              .concat(awaitingTail ? [awaitingTail] : [])
-              .concat(diagnosingNode ? [diagnosingNode] : [])
-              .concat(pendingReport ? [pendingReport] : [])}
+            items={(() => {
+              const out: TimelineItemProps[] = [];
+              for (const seg of rounds) {
+                if (seg.kind === 'item' && seg.item) {
+                  out.push(toTimelineItem(seg.item, verdicts));
+                  continue;
+                }
+                const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
+                if (!forceOpen && !roundExpanded[seg.key]) {
+                  out.push(roundSummaryItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: true }))));
+                  continue;
+                }
+                for (const it of seg.items ?? []) out.push(toTimelineItem(it, verdicts));
+                if (seg.collapsible) {
+                  out.push(roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false }))));
+                }
+              }
+              return out
+                .concat(awaitingTail ? [awaitingTail] : [])
+                .concat(diagnosingNode ? [diagnosingNode] : [])
+                .concat(pendingReport ? [pendingReport] : []);
+            })()}
           />
         )}
       </div>

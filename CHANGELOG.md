@@ -3,6 +3,28 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次四十一：会话页轮级折叠组（对标 ZCode "Worked for Ns"）
+
+背景：长诊断轮的时间线噪音是聊天区最后一块未对标的高价值面——ZCode 把已完成轮次的
+过程细节收成一行 "Worked for Ns" 摘要，最终答复永远外露，异常轮强制展开。扁鹊的
+多专家编排一轮动辄十几张卡，同病同治。
+
+### Added
+- **轮级折叠分段** `utils/timeline.ts buildRounds(items, finishedEvents)` 纯函数：
+  以原始 `session_finished` 事件为轮收尾关闭器（成功收尾不产 notice 项，items 层不可见
+  ——必须用事件归并，按 occurred_at 与 items 交错结算）；用户气泡 / 会话起点 / 终态
+  报告独立成段永不折叠；轮组带状态（succeeded / needs_review / failed / interrupted /
+  live）、起止时间与项数。
+- **折叠规则**（对标 ZCode 折叠默认开合 + forceOpenHistory）：成功/待复核轮默认收合成
+  一行「已完成本轮 · N 项 · 耗时 Xs」（待复核带 ⚠ 标注），点击展开/收起；失败/取消/
+  超时轮强制展开——错误上下文不该被折叠藏起来；进行中（live）恒展开不可收合。
+- **单测三例**（buildRounds）：两轮会话的分段结构（成功轮可收合含耗时锚点、失败轮强制
+  展开）、live 组恒展开、needs_review 标注。
+
+### Changed
+- EventTimeline 流式视图改为分段渲染（轮组展开=明细平铺+可选收起行）；树形/思维流
+  视图不变。
+
 ## [Phase③] - 2026-09-21 · 批次四十：身份登录+会话隔离+行为日志+匿名限额+邀请码注册
 
 背景：控制台从「单演员」走向多人使用（spec 2026-09-21-identity-isolation-accesslog，

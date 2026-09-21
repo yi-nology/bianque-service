@@ -1,7 +1,7 @@
 // buildTimeline 单测：审批建卡 / step 聚合 / 观测归附 / 异常 payload 防御 / 终态报告。
 // 纯函数测试，不依赖 DOM（vitest node 环境默认即可）。
 import { describe, expect, it } from 'vitest';
-import { buildTimeline } from './timeline';
+import { buildRounds, buildTimeline } from './timeline';
 import type { ApprovalView, SessionView, StepView } from '../types/api';
 import type { TimelineItem, WireEvent } from '../types/domain';
 
@@ -562,5 +562,76 @@ describe('user-msg 排队气泡状态机（中断/接管）', () => {
     expect(n1.text).toContain('t3');
     expect(n2.text).toContain('无声明结果');
     expect(n2.text).toContain('t4');
+  });
+});
+
+describe('buildRounds 轮级折叠分段', () => {
+  const fin = (id: number, at: string, status: string, extra?: Record<string, unknown>) =>
+    ev({ id, type: 'session_finished', occurred_at: at, payload: { status, ...extra } });
+
+  it('两轮会话：成功轮收合（含收尾耗时）、异常轮强制展开、用户气泡独立', () => {
+    const events = [
+      ev({ id: 1, type: 'session_created', occurred_at: '2026-01-01T00:00:00Z', payload: { entry: 'incident' } }),
+      ev({ id: 2, type: 'user_input', occurred_at: '2026-01-01T00:00:01Z', payload: { text: '查内存' } }),
+      ev({ id: 3, type: 'step_started', occurred_at: '2026-01-01T00:00:02Z', step_id: 1, payload: { depth: 1, agent: 'specialists/memory-analysis' } }),
+      ev({ id: 4, type: 'step_finished', occurred_at: '2026-01-01T00:00:30Z', step_id: 1, payload: { status: 'succeeded' } }),
+      fin(5, '2026-01-01T00:00:31Z', 'succeeded'),
+      ev({ id: 6, type: 'user_input', occurred_at: '2026-01-01T00:01:00Z', payload: { text: '再查网络' } }),
+      ev({ id: 7, type: 'step_started', occurred_at: '2026-01-01T00:01:02Z', step_id: 2, payload: { depth: 1, agent: 'specialists/network-analysis' } }),
+      ev({ id: 8, type: 'step_finished', occurred_at: '2026-01-01T00:01:20Z', step_id: 2, payload: { status: 'failed' } }),
+      fin(9, '2026-01-01T00:01:21Z', 'failed', { error: 'boom' }),
+    ];
+    // steps 带真实起止时间（真实场景由会话详情下发；纯事件回放无时间则不显示耗时）
+    const steps = [
+      { id: 1, agent_slug: 'specialists/memory-analysis', step_type: 'readonly', status: 'succeeded', error: '', parent_step_id: 0, seq: 1, depth: 1, started_at: '2026-01-01T00:00:02Z', finished_at: '2026-01-01T00:00:30Z' },
+      { id: 2, agent_slug: 'specialists/network-analysis', step_type: 'readonly', status: 'failed', error: '', parent_step_id: 0, seq: 2, depth: 1, started_at: '2026-01-01T00:01:02Z', finished_at: '2026-01-01T00:01:20Z' },
+    ] as StepView[];
+    const items = buildTimeline(session, steps, events, {}, null);
+    const segs = buildRounds(items, events.filter((e) => e.type === 'session_finished'));
+
+    // 结构：起点独立 → 气泡独立 → 成功轮组（可收合） → 气泡独立 → 失败轮组（强制展开）
+    expect(segs[0].kind).toBe('item');
+    expect(segs[0].item?.kind).toBe('session-start');
+    expect(segs[1].item?.kind).toBe('user-msg');
+    expect(segs[2].kind).toBe('group');
+    expect(segs[2].status).toBe('succeeded');
+    expect(segs[2].collapsible).toBe(true);
+    expect(segs[2].startedAt).toBe('2026-01-01T00:00:02Z');
+    expect(segs[2].endedAt).toBe('2026-01-01T00:00:31Z');
+    expect(segs[3].item?.kind).toBe('user-msg');
+    expect(segs[4].kind).toBe('group');
+    expect(segs[4].status).toBe('failed');
+    expect(segs[4].collapsible).toBe(false); // 异常轮强制展开
+  });
+
+  it('进行中无收尾 → live 组恒展开；报告卡独立外露', () => {
+    const events = [
+      ev({ id: 1, type: 'user_input', occurred_at: '2026-01-01T00:00:01Z', payload: { text: '查内存' } }),
+      ev({ id: 2, type: 'step_started', occurred_at: '2026-01-01T00:00:02Z', step_id: 1, payload: { depth: 1, agent: 'specialists/memory-analysis' } }),
+    ];
+    const items = buildTimeline(
+      { ...session, status: 'running' },
+      [],
+      events,
+      {},
+      null,
+    );
+    const segs = buildRounds(items, []);
+    const live = segs.filter((x) => x.kind === 'group' && x.status === 'live');
+    expect(live.length).toBe(1);
+    expect(live[0].collapsible).toBe(false);
+    expect(segs[0].item?.kind).toBe('user-msg');
+  });
+
+  it('needs_review 收合组：状态标待复核', () => {
+    const events = [
+      ev({ id: 1, type: 'user_input', occurred_at: '2026-01-01T00:00:01Z', payload: { text: '查内存' } }),
+      ev({ id: 2, type: 'step_started', occurred_at: '2026-01-01T00:00:02Z', step_id: 1, payload: { depth: 1, agent: 'specialists/memory-analysis' } }),
+      fin(3, '2026-01-01T00:00:31Z', 'succeeded', { needs_review: true }),
+    ];
+    const items = buildTimeline(session, [], events, {}, null);
+    const segs = buildRounds(items, events.filter((e) => e.type === 'session_finished'));
+    expect(segs[1].status).toBe('needs_review');
+    expect(segs[1].collapsible).toBe(true);
   });
 });

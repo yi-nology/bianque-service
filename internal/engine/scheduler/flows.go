@@ -364,7 +364,7 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 // 治理闭环（planAndApprove：方案→风险评估→审批→执行→验证——治理环节不归链管）。
 // 失败/被禁步骤降级占位不阻塞（bottom gate 已建行留痕）；人工闸门驳回 → 链终止、余下
 // 节点 skip 留痕、报告如实注记。v1 链（无 type 的线性 agent 步骤）语义不变。
-func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input string,
+func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input, rawInput string,
 	ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error) {
 	topID, err := s.openFlowStep(ctx, sess, ch.Slug, "链")
 	if err != nil {
@@ -374,8 +374,19 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
 	st := &chainRunState{chainSlug: ch.Slug, input: input, seq: 1}
+	// 断点续跑面（批次三十八）：rawInput 的 hash 是断点身份（flowInput 含历史会漂移）。
+	// 首个只读节点成功才建行；跑完/闸门终止即删行；编排被取消/停机打断则行保留，
+	// 等用户以同链+同输入显式重跑时按 path+ref 复用已完成节点。
+	st.resume, st.resumeRow = s.loadChainResume(ctx, s.d().DB, sess.SessionID, ch.Slug, rawInput)
 	if err := s.execChainSteps(ctx, sess, &topID, ch.Steps, st, ""); err != nil {
-		return nil, err
+		return nil, err // 取消/停机：锚点行保留，用户显式重跑时续
+	}
+	// 跑完（含人工闸门终止——重跑需重新触发，不沿用旧进度）：删锚点。
+	// ctx 已取消时不删：接管/取消/停机下链会带降级报告快速走完余下节点并"正常"返回，
+	// 这不是跑完——锚点必须保留，等用户以同链+同输入显式重跑时复用（批次三十八实弹：
+	// CH-R 接管重跑场景曾因误删锚点拿不到 reused 事件）。
+	if ctx.Err() == nil {
+		s.clearChainResume(sess.SessionID)
 	}
 	chain := st.chain
 

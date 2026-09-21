@@ -3,6 +3,62 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-21 · 批次三十九：身份登录+会话隔离+行为日志+匿名限额+邀请码注册
+
+背景：控制台从「单演员」走向多人使用（spec 2026-09-21-identity-isolation-accesslog，
+八项决策拍板）。复用既有 JWT/operator 通道与 Session.Creator，**会话表零改动**。
+
+### Added
+- **身份面**：`bq_user` 账户表 + `POST /auth/login|register`、`GET /auth/me`、`POST /auth/password`；
+  JWT 带 role claim（缺 claim 旧 token 降级 admin）；首启播种 admin（`BQ_ADMIN_USER/PASSWORD`，
+  缺省 admin/admin，登录响应带 default_password 标记引导改密）。
+- **会话数据隔离**（`auth.isolation` 缺省开）：非属主 403/列表不可见；admin 全见；活跃分享
+  豁免（分享链接持有者同权读取，撤销即失效）；系统/存量会话（creator 空或 automation:/alerts:）
+  仅 admin。守卫面覆盖详情/注入/取消/删除/改名/分享/队列/goal/thinking/压缩/提炼 16 端点。
+- **匿名可用**：前端 X-Client-ID（localStorage UUID）锚定匿名身份（`anon:<cid>`，缺头回落
+  按 IP）；匿名期会话在登录/注册时按 client_id 收编（UPDATE creator 一次性迁移）。
+- **行为日志**：`bq_access_log` + `internal/accesslog` 中间件（IP=XFF 首跳+RemoteIP 并记/
+  身份/行为/状态/耗时/会话 ID）——带缓冲 channel 异步批量落库（满则丢不拖主链路），
+  保留期按天清扫（30 天）；`GET /access-logs` admin-only 查询；不记请求体（脱敏红线）。
+- **匿名限额**（`auth.anon_quota`，缺省 2 层 5/天+IP 30/天，显式 0=关）：一次提问=一次
+  Create/InjectInput（排队入队时计，Promote 不重复计）；扣减走 bq_quota_usage 条件 UPDATE
+  CAS（重启不丢、删会话不返还）；触顶 429 带登录引导文案；`/auth/me` 下发剩余额度可视。
+- **匿名强制快档**：Create 时 thinking 钳 off（token 消耗第二杠杆）。
+- **邀请码注册**：`bq_invite_code` 一次性码（admin 生成/作废，`POST|GET /invites`）；
+  注册端点按 IP 限 5 次/天（复用配额表 `reg-ip:` 键）；码失效回滚建号。
+- **前端**：登录/注册双 tab 对话框、TopBar 身份徽标（匿名剩余额度/用户名/ADMIN/默认口令
+  标记）、平台管理组新增「访问日志」「邀请码」两页（routes.ts 注册表）。
+- **e2e A24+ / A76**：A24 段补播种登录+改密标记/错误口令 401/匿名 me/注册无码 400/管理面
+  401；新 A76 独立实例（8942，isolation on + 限额 2/5）：隔离正反 403/admin 全见/匿名快档
+  钳制/身份层与 IP 层触顶 429/邀请码注册收编+一次性/访问日志 admin-only。主实例
+  BQ_AUTH_ISOLATION=false 保持既有断言零漂移。
+
+### Changed
+- `SessionSvc.Create/InjectInput` 增 Viewer 参数（机器路径传零值豁免配额与快档钳制）；
+  `ListSessionSummaries` 增 owner 过滤参数；auth 中间件 disabled 态宽容解析 Bearer
+  （解析失败按匿名放行）；`mw.JWTAuth` 无条件初始化（不强制登录模式也支持服务端签发）。
+
+## [Phase③] - 2026-09-21 · 批次三十八：诊断链断点续跑（对标 ZCode dynamic-workflow amend-resume）
+
+背景：RecoverInterrupted 的 deny-by-default 裁定（中断即 failed，"用户可注入新输入续跑"）
+明示邀请了重跑，但重跑会从头执行全部节点——重复烧 LLM、重复产生环节行。本批给「显式
+重跑」加节点复用：ZCode 的 journal 短路重放（siteId@ordinal 身份 + inputHash 防御）取
+扁鹊简版。**中断收敛语义不变**——本批只服务显式续跑。
+
+### Added
+- **锚点表 `bq_chain_resume`**（一会话一行）：链运行中每完成一个只读节点（agent/tool）
+  增量落 {path, ref, report}（path=画布同构路径；ref=专家 slug/工具引用；report=节点
+  产出原样 JSON）。崩溃后行保留；首个节点完成才建行（无空行噪音）。
+- **复用语义**：重跑时 chain+inputSHA（原始输入 sha256——flowInput 含历史会漂移不可用）
+  双匹配才复用；path+ref 双重比对，链定义被编辑导致身份不符的节点照常执行；复用节点
+  不建环节行不烧 LLM，chain_node 事件带 `reused:true`（画布高亮同源）。换链/换输入
+  → 锚点重置；跑完/人工闸门终止 → 删锚点；编排被取消/停机打断 → 保留。
+- **边界**：approval/execute/notify 节点不落锚点不复用——人工决策与新上下文绑定（重跑
+  重新提审），副作用节点重跑即重新执行（显式续跑即知悉）；condition 不落锚点（廉价重
+  判，复用 last 报告后路径自洽）。
+- **e2e CH-R**：链会话节点 0 完成后同文接管（ErrSteered）→ 同输入重跑 → reused 事件
+  + 跑完锚点删除；单测三例（复用/换输入重置/打断保留）。
+
 ## [Phase③] - 2026-09-21 · 批次三十七：控制台 UI 对标 ZCode Web 工作台（搜索/聊天区/自动化/插件）
 
 背景：对 ZCode `packages/ui`（Web 工作台组件库）三路勘探——command-center 命令面板、

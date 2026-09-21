@@ -355,3 +355,85 @@ type SessionCompact struct {
 }
 
 func (SessionCompact) TableName() string { return "bq_session_compact" }
+
+// User 控制台账户（spec 2026-09-21-identity-isolation-accesslog）：简易登录面。
+// 仅 admin|user 两角色；匿名（anonymous）不是行——匿名身份锚在前端 client_id，
+// 不落账户表。表 bq_user。
+type User struct {
+	ID uint64 `json:"id"`
+	// Username 登录名兼会话归属键（Session.Creator 直接存用户名；唯一索引防重号）。
+	Username string `gorm:"size:64;uniqueIndex" json:"username"`
+	PwdHash  string `gorm:"size:128" json:"-"` // bcrypt（不外发）
+	// Role admin（全可见+管理面）| user（仅自己会话）。旧 JWT 无 role claim 按 admin 降级。
+	Role        string     `gorm:"size:16" json:"role,omitempty"`
+	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
+	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+func (User) TableName() string { return "bq_user" }
+
+// InviteCode 注册邀请码（受控开放注册的闸门）：admin 生成、一次性消费、可作废。
+// 表 bq_invite_code。
+type InviteCode struct {
+	Code      string     `gorm:"primaryKey;size:32" json:"code"`
+	CreatedBy string     `gorm:"size:64" json:"created_by,omitempty"`
+	UsedBy    string     `gorm:"size:64" json:"used_by,omitempty"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+func (InviteCode) TableName() string { return "bq_invite_code" }
+
+// QuotaUsage 按身份按天的用量计数（匿名提问限额/注册 IP 限频共用，spec 决策 5/7）。
+// 扣减走单条条件 UPDATE（used<limit 才自增），0 行=触顶——锚点 CAS 同款并发套路。
+// 删会话不返还：计数独立于会话行，堵「删会话重置额度」。表 bq_quota_usage。
+type QuotaUsage struct {
+	// Identity 配额键：`anon:<client_id>` / `ip:<ip>` / `reg-ip:<ip>` / 用户名。
+	Identity string `gorm:"size:80;uniqueIndex:uq_quota_identity_day,priority:1" json:"identity"`
+	Day      string `gorm:"size:8;uniqueIndex:uq_quota_identity_day,priority:2" json:"day"` // 本地时区 YYYYMMDD
+	Used     int    `json:"used"`
+}
+
+func (QuotaUsage) TableName() string { return "bq_quota_usage" }
+
+// AccessLog HTTP 访问行为日志（spec §3）：IP/行为/记录三要素统一落库，admin 查询面。
+// 不记请求体（凭证面脱敏红线）；探活/静态资源不记。表 bq_access_log。
+type AccessLog struct {
+	ID uint64    `json:"id"`
+	Ts time.Time `gorm:"index" json:"ts"`
+	// IP X-Forwarded-For 首跳（可伪造）；RemoteIP 直连地址——两列并记，反代场景
+	// RemoteIP 恒为代理地址，XFF 伪造时两列对不上可甄别。
+	IP       string `gorm:"size:64;index" json:"ip,omitempty"`
+	RemoteIP string `gorm:"size:64" json:"remote_ip,omitempty"`
+	// Identity 请求身份（operator sub / anon:<client_id>）；Role 身份角色。
+	Identity string `gorm:"size:80;index" json:"identity,omitempty"`
+	Role     string `gorm:"size:16" json:"role,omitempty"`
+	Method   string `gorm:"size:8" json:"method,omitempty"`
+	Path     string `gorm:"size:255;index" json:"path,omitempty"`
+	// SessionID 会话域请求从 path 提取的会话 ID（非会话域请求留空）。
+	SessionID string `gorm:"size:64;index" json:"session_id,omitempty"`
+	Status    int    `json:"status,omitempty"`
+	LatencyMs int64  `json:"latency_ms,omitempty"`
+	UserAgent string `gorm:"size:255" json:"user_agent,omitempty"`
+}
+
+func (AccessLog) TableName() string { return "bq_access_log" }
+
+// ChainResume 诊断链断点续跑锚点（批次三十八，对标 ZCode dynamic-workflow 的 journal
+// 重放）：链运行中每完成一个只读节点（agent/tool）即增量落一行进度——进程崩溃后行保留，
+// 用户以「同链+同输入」显式重跑时按 path 复用已完成节点的报告，不重复烧 LLM。链跑完
+// 或被人工闸门终止即删行；deny-by-default 的中断收敛语义不变（恢复循环仍判 failed，
+// 本表只服务显式续跑）。
+type ChainResume struct {
+	SessionID string `gorm:"primaryKey;size:64" json:"session_id"`
+	ChainSlug string `gorm:"size:128" json:"chain_slug"`
+	InputSHA  string `gorm:"size:64" json:"input_sha"` // 原始用户输入 sha256（flowInput 含历史会漂移，不可用）
+	// Nodes 已完成只读节点进度（JSON 数组：path/ref/report 三字段，ref=专家 slug 或工具引用；
+	// 复用时 path+ref 双重比对，链定义被编辑导致身份不符的节点不复用）。
+	Nodes     string    `gorm:"type:text" json:"nodes"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (ChainResume) TableName() string { return "bq_chain_resume" }

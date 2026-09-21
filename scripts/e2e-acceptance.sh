@@ -1797,6 +1797,117 @@ CH_PSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 [ -n "$CH_PSID" ] && pass "CH-4d 运行建会话" || fail "CH-4d 运行失败"
 [ "$(wait_session "$CH_PSID" 90)" = "succeeded" ] && pass "CH-4d 并行链会话 succeeded" || fail "CH-4d 会话未收敛"
 steps_of "$CH_PSID" | grep -q "specialists/memory-analysis succeeded" && pass "CH-4d 内存分支执行" || fail "CH-4d 内存分支缺失: $(steps_of "$CH_PSID")"
+
+say "CH-R 链断点续跑：中断后同输入重跑复用已完成节点（批次三十八，对标 ZCode amend-resume）"
+CH_R_SPEC='slug: workflow/custom/e2e-resume
+name: E2E 断点续跑链
+route_priority: P3
+route_keywords:
+  - 断点续跑
+steps:
+  - agent: specialists/memory-analysis
+    instruction: "内存分析 {{input}}"
+  - agent: specialists/io-analysis
+    instruction: "IO 分析 {{input}}"
+'
+printf '%s\n' "$CH_R_SPEC" > /tmp/ch-resume-e2e.yaml
+CH_R_JSON=$(python3 -c "
+import json
+print(json.dumps({'slug':'workflow/custom/e2e-resume','name':'E2E 断点续跑链','description':'断点续跑验证','spec_yaml':open('/tmp/ch-resume-e2e.yaml').read()}))
+")
+CH_R_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_R_JSON" | jget "data.chain.id")
+[ -n "$CH_R_ID" ] && pass "CH-R 模板创建" || fail "CH-R 创建失败"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_R_ID\",\"enabled\":true}" > /dev/null
+CH_R_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_R_ID\",\"input\":\"帮我做断点续跑的e2e诊断\"}" | jget "data.session_id")
+[ -n "$CH_R_SID" ] && pass "CH-R 运行建会话" || fail "CH-R 运行失败"
+# 等节点 0 完成留痕（path "0" succeeded），再以同文接管 → ErrSteered → 同输入重跑
+CH_R_READY=0
+for _ in $(seq 1 100); do
+  CNT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$CH_R_SID' AND type='chain_node' AND CAST(payload AS TEXT) LIKE '%\"path\":\"0\"%' AND CAST(payload AS TEXT) LIKE '%succeeded%'")
+  [ "${CNT:-0}" -ge 1 ] && { CH_R_READY=1; break; }
+  sleep 0.2
+done
+if [ "$CH_R_READY" = "1" ]; then
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$CH_R_SID/input" -d '{"text":"帮我做断点续跑的e2e诊断","takeover":true}' > /dev/null
+  [ "$(wait_session "$CH_R_SID" 90)" = "succeeded" ] && pass "CH-R 续跑收敛 succeeded" || fail "CH-R 会话未收敛"
+  [ "$(events "$CH_R_SID" "type='chain_node' AND CAST(payload AS TEXT) LIKE '%reused%'")" -ge 1 ] \
+    && pass "CH-R reused 节点留痕（同链同输入复用）" || fail "CH-R 缺 reused 事件"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_chain_resume WHERE session_id='$CH_R_SID'")" = "0" ] \
+    && pass "CH-R 跑完锚点已删" || fail "CH-R 锚点残留"
+else
+  fail "CH-R 未捕捉节点 0 完成窗口——续跑用例跳过"
+  wait_session "$CH_R_SID" 60 > /dev/null
+fi
+steps_of "$CH_PSID" | grep -q "specialists/io-analysis succeeded" && pass "CH-4d 磁盘分支执行" || fail "CH-4d 磁盘分支缺失"
+steps_of "$CH_PSID" | grep -q "specialists/network-analysis skipped" && pass "CH-4d 嵌套 else 整枝 skip 留痕" || fail "CH-4d 内层 else 应 skip"
+[ "$(events "$CH_PSID" "type='chain_condition'")" -eq 2 ] && pass "CH-4d 两层 condition 判定留痕" || fail "CH-4d condition 事件数异常"
+
+say "CH-5 automation entry=chain 到点触发（定时入口）"
+CH_AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
+  -d '{"title":"e2e 链定时","trigger_type":"cron","cron_expr":"@every 3600s","entry":"chain","input":"e2e 定时链输入","expert_slug":"workflow/custom/e2e-chain"}' | jget "data.automation.id")
+[ -n "$CH_AID" ] && pass "CH-5 automation entry=chain 创建" || fail "CH-5 automation 创建失败"
+CH_TSID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d "{\"automation_id\":\"$CH_AID\"}" | jget "data.session_id")
+[ -n "$CH_TSID" ] && pass "CH-5 立即触发建会话" || fail "CH-5 触发失败"
+[ "$(wait_session "$CH_TSID" 90)" = "succeeded" ] && pass "CH-5 定时链会话 succeeded" || fail "CH-5 会话未收敛"
+[ "$(curl -s -m 5 "$BASE/api/v1/sessions/$CH_TSID" | jget "data.session.entry")" = "chain" ] \
+  && pass "CH-5 会话 entry=chain" || fail "CH-5 entry 不符"
+
+say "CH-6 告警 labels.chain 直指路由（告警入口）"
+CH_ARES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"alertmanager","fingerprint":"e2e-fp-ch6","severity":"warning","title":"磁盘告警","labels":{"host":"localhost","chain":"workflow/custom/e2e-chain"},"annotations":{"description":"链路由夹具"},"starts_at":"2026-09-18T12:00:00Z"}')
+CH_ALERT_SID=$(echo "$CH_ARES" | jget "data.session_id")
+[ -n "$CH_ALERT_SID" ] && pass "CH-6 告警建会话" || fail "CH-6 建会话失败: $CH_ARES"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$CH_ALERT_SID'")" = "workflow/custom/e2e-chain" ] \
+  && pass "CH-6 告警粘性绑定链 slug" || fail "CH-6 链绑定失败"
+[ "$(wait_session "$CH_ALERT_SID" 90)" = "succeeded" ] && pass "CH-6 告警链会话 succeeded" || fail "CH-6 会话未收敛"
+
+say "CH-7 停用后触发被拦；绑定中删除被拒（409）；解绑后可删"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_ID\",\"enabled\":false}" > /dev/null
+CH_R2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_ID\",\"input\":\"e2e 停用后触发\"}")
+echo "$CH_R2" | grep -q '"code":409' && pass "CH-7 停用后运行 409" || fail "CH-7 应 409: $CH_R2"
+CH_D1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}")
+echo "$CH_D1" | grep -q '"code":409' && pass "CH-7 绑定中删除 409" || fail "CH-7 应 409: $CH_D1"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d "{\"automation_id\":\"$CH_AID\"}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_ID\"}" | grep -q '"code":0' \
+  && pass "CH-7 解绑后删除成功" || fail "CH-7 解绑后删除失败"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id IN ('$CH_SID','$CH_TSID','$CH_ALERT_SID','$CH_RSID','$CH_XSID','$CH_PSID')"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_P_ID\"}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_X_ID\"}" > /dev/null
+
+say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
+mkdir -p knowledge/cases
+cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'
+# e2e 知识探针
+
+处理经验：quartz-flux-probe-9d31 是本条独特标记词，用于知识检索 API 验收命中断言。
+KBEOF
+K_SID=$(create_session "看看系统时间" "query")
+[ "$(wait_session "$K_SID" 60)" = "succeeded" ] && pass "K2 探针会话 succeeded（触发飞轮 Rescan）" || fail "K2 探针会话未收敛"
+# Rescan 异步建索引：固定 sleep 在大索引/慢盘时会假失败（实测 32c/32d 轮偶发）——
+# 轮询等探针词命中（上限 30s），命中即过。
+K2_HIT=0; K_RES=""
+for _ in $(seq 1 15); do
+  K_RES=$(curl -s -m 5 "$BASE/api/v1/knowledge/search?q=quartz-flux-probe-9d31&top_k=5")
+  echo "$K_RES" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+assert d['enabled'] is True and d['total_docs'] >= 1, 'knowledge 未启用/空索引'
+assert any('quartz-flux-probe-9d31' in h['doc'] or 'quartz-flux-probe-9d31' in h['snippet'] for h in d['hits']), '探针词未命中'
+print('K2-hit')" 2>/dev/null | grep -q "K2-hit" && { K2_HIT=1; break; }
+  sleep 2
+done
+[ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
+rm -f knowledge/cases/e2e-kb-probe.md
+
+# ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，
+# spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════
+# A70/A71 用独立实例 8940：BQ_LLM_MOCK_DELAY_MS=1000 拉长单轮编排（主实例 250ms 下
+# 故障链整轮 ~0.8s，注入→GET 的 0.6s 观测窗口必然撞上轮尾消费——2026-09-21 批次
+# 三十六实测 5/5 必现「GET 队列为空但条目已 consumed」；机制无恙，纯观测窗口问题，
+# 延时拉长后窗口稳定落在轮内）。
+
 steps_of "$CH_PSID" | grep -q "specialists/io-analysis succeeded" && pass "CH-4d 磁盘分支执行" || fail "CH-4d 磁盘分支缺失"
 steps_of "$CH_PSID" | grep -q "specialists/network-analysis skipped" && pass "CH-4d 嵌套 else 整枝 skip 留痕" || fail "CH-4d 内层 else 应 skip"
 [ "$(events "$CH_PSID" "type='chain_condition'")" -eq 2 ] && pass "CH-4d 两层 condition 判定留痕" || fail "CH-4d condition 事件数异常"

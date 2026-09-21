@@ -32,6 +32,11 @@ type chainRunState struct {
 	last      *protocol.Report  // 最近一份产出报告（condition 判定域对象）
 	seq       int               // 节点序号计数（含 skipped 留痕行）
 	aborted   string            // 非空=链已被人工闸门终止（原因），余下节点全部 skip 留痕
+
+	// 断点续跑面（批次三十八）：resume=path→已完成节点凭据（首轮运行恒空表），
+	// resumeRow=锚点行（首个只读节点成功时才落库，崩溃后保留供同链同输入重跑复用）。
+	resume    map[string]*repo.ChainResumeNode
+	resumeRow *model.ChainResume
 }
 
 func (st *chainRunState) nextSeq() int { st.seq++; return st.seq }
@@ -67,6 +72,17 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 		}
 		switch agents.ChainStepType(node) {
 		case "agent":
+			// 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮报告，
+			// 不建环节行不烧 LLM；画布以 reused 标记留痕。
+			if n, ok := st.resume[path]; ok && n.Ref == node.Agent {
+				var rep protocol.Report
+				if err := json.Unmarshal([]byte(n.Report), &rep); err == nil {
+					st.append(&rep)
+					s.pubChainNode(sess, st, path, "agent", "succeeded", map[string]any{"reused": true})
+					metrics.ObserveChainNode("agent", "reused")
+					continue
+				}
+			}
 			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
 			//（此前主干传空串，模板作者在主干用 {{host}} 会拿到残句——2026-09-21 审计）。
 			instruction := chainRender(node.Instruction, st, sess.Host)
@@ -82,9 +98,22 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 			st.append(rep)
 			s.pubChainNode(sess, st, path, "agent", "succeeded", nil)
 			metrics.ObserveChainNode("agent", "succeeded")
+			s.recordChainResume(sess, st, path, node.Agent, rep)
 		case "tool":
+			if n, ok := st.resume[path]; ok && n.Ref == node.Tool {
+				var rep protocol.Report
+				if err := json.Unmarshal([]byte(n.Report), &rep); err == nil {
+					st.append(&rep)
+					s.pubChainNode(sess, st, path, "tool", "succeeded", map[string]any{"reused": true})
+					metrics.ObserveChainNode("tool", "reused")
+					continue
+				}
+			}
 			rep := s.runToolNode(ctx, sess, topID, st, node, path)
 			st.append(rep)
+			if !isPlaceholder(*rep) { // 失败降级占位不作续跑进度（deny-by-default）
+				s.recordChainResume(sess, st, path, node.Tool, rep)
+			}
 		case "condition":
 			s.runConditionNode(ctx, sess, topID, st, node, path)
 		case "parallel":

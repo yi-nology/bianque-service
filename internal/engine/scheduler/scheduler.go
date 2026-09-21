@@ -710,7 +710,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法或联系管理员启用。",
 				"诊断链已停用"), nil
 		}
-		return s.runPackChain(ctx, sess, flowInput, s.d().Chains[dec.Target], dec.WantPlan)
+		return s.runPackChain(ctx, sess, flowInput, input, s.d().Chains[dec.Target], dec.WantPlan)
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
 		if s.d().Search != nil {
 			return s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)

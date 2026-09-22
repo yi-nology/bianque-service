@@ -177,10 +177,133 @@ type convertCtx struct {
 	rename       map[string]string // OO 技能标识（folder 或 employee:skill）→ 落地名
 	rep          *ConvertReport
 
-	packVersion string              // 包版本（技能 version 缺省回退；changelog/provides 生成）
-	emittedExperts []string         // 已产出专家 slug（provides 清单）
-	emittedSkills  []string         // 已产出技能名（provides 清单）
+	packVersion    string            // 包版本（技能 version 缺省回退；changelog/provides 生成）
+	emittedExperts []string          // 已产出专家 slug（provides 清单）
+	emittedSkills  []string          // 已产出技能名（provides 清单）
 	skillHay       map[string]string // 独立技能亲和索引：落地名 → 小写(名+分类+描述)
+
+	refSkills map[string]bool // 全部员工已挂摘技能（孤儿判定基准）
+}
+
+// librarianBucket 技能管家的主题桶定义（关键词全小写，对 skillHay 子串判定）。
+type librarianBucket struct {
+	id            string
+	name          string // 中文员工名（不含「员工」尾缀时自动补）
+	domain        string
+	keywords      []string // 主题词：命中 skillHay 任一即入桶
+	routeKeywords []string // 员工路由词（跨包唯一，选词避让平台既有域词）
+}
+
+// librarianBuckets 主题桶（顺序即判定优先级；general 为兜底桶，不设路由词=名册可查）。
+var librarianBuckets = []librarianBucket{
+	{id: "cloud", name: "云平台", domain: "云平台", keywords: []string{"aws", "azure", "aliyun", "gcp", "tencent", "cloudbase", "oracle", "cloud"},
+		routeKeywords: []string{"云平台技能", "公有云运维"}},
+	{id: "observability", name: "可观测", domain: "可观测", keywords: []string{"prometheus", "grafana", "monitor", "alert", "logging", "logstash", "observability", "skywalking", "zabbix", "tracing"},
+		routeKeywords: []string{"可观测技能", "监控告警技能"}},
+	{id: "data", name: "数据技术", domain: "数据技术", keywords: []string{"mysql", "postgres", "redis", "mongo", "sql", "kafka", "clickhouse", "elastic", "etcd", "database", "数据"},
+		routeKeywords: []string{"数据技术技能", "数据库选型"}},
+	{id: "security", name: "安全合规", domain: "安全合规", keywords: []string{"security", "vault", "cert", "secret", "compliance", "iam", "vulnerab", "渗透"},
+		routeKeywords: []string{"安全合规技能"}},
+	{id: "cicd", name: "研发效能", domain: "研发效能", keywords: []string{"gitlab", "jenkins", "argocd", "terraform", "ansible", "pipeline", "nexus", "harbor", "build", "deploy"},
+		routeKeywords: []string{"研发效能技能", "流水线技能"}},
+	{id: "sre", name: "SRE 方法论", domain: "SRE 方法论", keywords: []string{"chaos", "capacity", "incident", "sre", "oncall", "postmortem", "itil", "architecture", "reliability"},
+		routeKeywords: []string{"SRE 方法论", "混沌工程", "容量规划"}},
+	{id: "general", name: "综合运维", domain: "综合运维", keywords: nil, routeKeywords: nil}, // 兜底桶
+}
+
+// librarianEmp 待落地的技能管家实例。
+type librarianEmp struct {
+	id     string
+	name   string
+	domain string
+	skills []string
+	route  []string
+}
+
+// buildLibrarians 孤儿分桶：亲和匹配后仍无员工引用的技能，按主题词首中归桶
+// （技能名排序遍历保证确定性）；general 兜底桶收纳无主题归属者。空桶不产出。
+func buildLibrarians(c *convertCtx) []librarianEmp {
+	orphans := append([]string(nil), c.emittedSkills...)
+	sort.Strings(orphans)
+	var order []librarianBucket
+	for _, b := range librarianBuckets {
+		if b.id == "general" {
+			continue
+		}
+		order = append(order, b)
+	}
+	out := []librarianEmp{}
+	idxOf := map[string]int{}
+	geti := func(b librarianBucket) int {
+		if i, ok := idxOf[b.id]; ok {
+			return i
+		}
+		out = append(out, librarianEmp{id: "librarian-" + b.id, name: b.name + "员工", domain: b.domain, route: b.routeKeywords})
+		idxOf[b.id] = len(out) - 1
+		return len(out) - 1
+	}
+	for _, name := range orphans {
+		if c.refSkills[name] {
+			continue
+		}
+		hay := c.skillHay[name]
+		placed := false
+		for _, b := range order {
+			for _, kw := range b.keywords {
+				if strings.Contains(hay, kw) {
+					i := geti(b)
+					out[i].skills = append(out[i].skills, name)
+					placed = true
+					break
+				}
+			}
+			if placed {
+				break
+			}
+		}
+		if !placed { // general 兜底桶
+			i := geti(librarianBuckets[len(librarianBuckets)-1])
+			out[i].skills = append(out[i].skills, name)
+		}
+	}
+	// 兜底桶（general）若为空则剔除
+	out2 := out[:0]
+	for _, e := range out {
+		if e.id == "librarian-general" && len(e.skills) == 0 {
+			continue
+		}
+		out2 = append(out2, e)
+	}
+	return out2
+}
+
+// writeLibrarian 落地技能管家员工：agent.yaml + prompt.md；slug/技能登记 provides。
+func writeLibrarian(c *convertCtx, e librarianEmp) error {
+	ag := agentYAML{
+		Slug:           "imports/" + e.id,
+		Name:           e.name,
+		Layer:          "expert",
+		Kind:           "llm",
+		Temperature:    c.cur.Defaults.EmployeeTemperature,
+		MaxIterations:  c.cur.Defaults.EmployeeMaxIterations,
+		PromptFile:     "prompt.md",
+		PromptIncludes: []string{"_shared/prompts/platform-matrix.md"},
+		Skills:         e.skills,
+		Tools:          []grantYAML{{Server: "ask-ops"}},
+		DispatchAllow:  []string{},
+		Domain:         []string{e.domain},
+		RouteKeywords:  e.route,
+		RouteDesc:      e.domain + "技能管家：按需加载本领域技能库给出方法与口径（" + fmt.Sprintf("%d", len(e.skills)) + " 项技能）",
+	}
+	empDir := filepath.Join(c.packDir, sanitizeName(e.id))
+	if err := os.MkdirAll(empDir, 0o755); err != nil {
+		return err
+	}
+	if err := writeYAML(filepath.Join(empDir, "agent.yaml"), ag); err != nil {
+		return err
+	}
+	prompt := "你是扁鹊平台的" + e.name + "（" + e.domain + "领域技能管家）。\n\n职责：按用户问题从你的领域技能库中选取最相关技能（use_skill 按需加载全文），结合采集工具给出口径一致的建议。\n\n- 技能未加载前不得臆测其内容；加载后以技能方法为准\n- 超出技能覆盖面的问题如实说明并给出通用最佳实践\n- 最终输出遵循统一报告 JSON 协议\n"
+	return os.WriteFile(filepath.Join(empDir, "prompt.md"), []byte(prompt), 0o644)
 }
 
 func cmdConvert(args []string) error {
@@ -229,6 +352,7 @@ func cmdConvert(args []string) error {
 		rename:       map[string]string{},
 		rep:          &ConvertReport{Pack: *pack},
 		skillHay:     map[string]string{},
+		refSkills:    map[string]bool{},
 	}
 
 	// ── 1) 独立技能 ──
@@ -256,6 +380,16 @@ func cmdConvert(args []string) error {
 	}
 
 	// ── 4) pack.yaml + provenance + 包声明 MCP + 报告 ──
+	// ── 3.5) 孤儿技能分桶 → 主题化技能管家员工（批次五十三续）──
+	// 亲和匹配后仍无员工引用的技能，按主题关键词分桶建「技能管家」承接；
+	// 无桶可归的落入综合运维兜底。分桶确定性：技能名排序后顺序判定。
+	librarians := buildLibrarians(ctx)
+	for _, lb := range librarians {
+		if err := writeLibrarian(ctx, lb); err != nil {
+			return err
+		}
+	}
+
 	packYAML := map[string]any{
 		"api_version": 1,
 		"name":        *pack,
@@ -560,6 +694,9 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 		skillRefs = append(skillRefs, matched...)
 		c.rep.MatchedSkills += len(matched)
 	}
+	for _, r := range skillRefs {
+		c.refSkills[r] = true
+	}
 
 	// MCP 关联面：tools 授予 + conf 片段（server key 统一前缀防撞既有 conf）。
 	// curation tools: 非空 = 平台工具面授予替换员工自带 mcpServers（frag 仍产出）。
@@ -604,9 +741,9 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 		Domain:         []string{employeeDomain(firstNonEmpty(ov.Name, cfg.Name, cfg.ID))},
 		// 路由词增强（批次五十三续）：curation 词 + 员工名派生产品词（去重）——
 		// 纯市场原始词（人均 ~3 个窄词）口语基本不可达，员工成死资产。
-		RouteKeywords:  dedupeStrings(append(ov.RouteKeywords, employeeAliases(firstNonEmpty(ov.Name, cfg.Name, cfg.ID))...)),
-		Symptoms:       ov.Symptoms,
-		RouteDesc:      foldText(cfg.Description),
+		RouteKeywords: dedupeStrings(append(ov.RouteKeywords, employeeAliases(firstNonEmpty(ov.Name, cfg.Name, cfg.ID))...)),
+		Symptoms:      ov.Symptoms,
+		RouteDesc:     foldText(cfg.Description),
 	}
 	c.emittedExperts = append(c.emittedExperts, ag.Slug)
 	empDir := filepath.Join(c.packDir, sanitizeName(cfg.ID))

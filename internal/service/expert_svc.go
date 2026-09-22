@@ -63,13 +63,11 @@ type ExpertSvc struct {
 	credReload func() []string               // 凭证 pack 类型热替换（P3；SetCredentialReload 注入）
 	lineage    *LineageHub                   // 可选：血缘单源 + impact diff（测试/降级路径可为 nil）
 
-	mu      *sync.Mutex                  // 写操作串行（批次五十三起默认独立，可经 SharePluginMut 换成插件域共享锁）
+	mu      *sync.Mutex                  // 写操作串行（各服务独立锁——批次五十三曾试插件域共享受挫：
+	// inventory 持锁调 reload/Resync 会与本锁自锁死锁；跨服务一致性由 DB 行级
+	// upsert + 快照原子换新保证，原「各自为政」口径经裁定维持）
 	rebuild func(*agents.Snapshot) error // main 注入：重建 Guard/Runner/Intent 并 Swap；nil=no-op（测试）
 }
-
-// SharePluginMut 注入插件域共享互斥（批次五十三 P6：专家/技能/MCP/市场装改同一把锁，
-// 消灭 InventorySvc 与本服务各自为政的跨服务写窗口）。须在任何写路径开始前调用。
-func (s *ExpertSvc) SharePluginMut(m *sync.Mutex) { s.mu = m }
 
 // NewExpertSvc 构造。expertsDir/maxDepth 供 Reload 重扫目录用。
 func NewExpertSvc(db *gorm.DB, bus *eventbus.Bus, store *agents.SnapshotStore, expertsDir string, maxDepth int) *ExpertSvc {

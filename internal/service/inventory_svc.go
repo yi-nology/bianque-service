@@ -69,17 +69,14 @@ type InventorySvc struct {
 	bus        *eventbus.Bus
 	lineage    *LineageHub
 
-	mu *sync.Mutex // 写操作串行（批次五十三起可经 SharePluginMut 与 ExpertSvc 共享同一把——
-	// 跨服务并发写窗口消灭；缺省独立锁，DB 行级 upsert 保最终一致）
+	mu *sync.Mutex // 写操作串行（独立锁；批次五十三曾试与 ExpertSvc 共享受挫——持锁调
+	// reload/Resync 会自锁死锁；跨服务一致性由 DB 行级 upsert 保最终一致）
 	reload func() error // main 注入（mode/正文写回后热生效）
 	resync func() error // main 注入（= experts.Resync；MCP 启停后重建视图）
 	// packCredTypes / credMissing 凭证平面归属与满足态（插件总览；main 注入，可 nil）
 	packCredTypes func() map[string][]string
 	credMissing   func(types []string) []string
 }
-
-// SharePluginMut 注入插件域共享互斥（与 ExpertSvc 同一把；须在任何写路径开始前调用）。
-func (s *InventorySvc) SharePluginMut(m *sync.Mutex) { s.mu = m }
 
 // NewInventorySvc 构造。
 func NewInventorySvc(store *agents.SnapshotStore,

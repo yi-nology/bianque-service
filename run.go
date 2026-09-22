@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
@@ -536,9 +535,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
 	lineageHub := service.NewLineageHub()
 	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
-	// 插件域共享互斥（批次五十三 P6）：专家/技能/MCP/市场装改同一把锁，跨服务写窗口消灭。
-	pluginMut := new(sync.Mutex)
-	experts.SharePluginMut(pluginMut)
 	// 凭证类型前提检查（凭证平面 P2）：reload 时对包 requires_credentials 做「无 enabled 实例」警告。
 	experts.SetCredentialCheck(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
 	// 凭证 pack 类型热替换（P3）：reload 时重扫 <pack>/credentials/ 原子换 pack 面。
@@ -567,7 +563,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// ── 资产盘点（技能/MCP 独立管理页；mode 写回后走 experts.Reload 热生效）──
 	inventory := service.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
-	inventory.SharePluginMut(pluginMut)
 	inventory.SetLineageHub(lineageHub)
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
 	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。

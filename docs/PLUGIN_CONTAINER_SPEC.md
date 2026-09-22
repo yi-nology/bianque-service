@@ -15,6 +15,10 @@
 >   fixtures 落地（conf-merge 已打退役标记，运行时机制本批全量就绪并有测试）。
 > ③ 升级语义修正：升级保留 Disabled/InstalledAt（spec 原文「保留 enabled 与组件
 >   toggle」与此一致；漂移清理只对真消失的包生效，口径未变）。
+> ④ §2.5 共享锁裁定撤销：pluginMut 共享互斥与「inventory 持锁调 reload/Resync」
+>   形成同锁自锁死锁（e2e P8/P9 实弹：skills/mode、MCP 启停全部 -m5 超时）——
+>   撤销共享，恢复各服务独立锁；跨服务一致性维持原「DB 行级 upsert + 快照原子
+>   换新」口径。教训：共享锁改造必须先盘点「持本锁再调注入回调」的复用路径。
 
 ## 0. 一句话
 

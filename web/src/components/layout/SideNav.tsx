@@ -27,7 +27,7 @@ import { useEffect, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
 import { operator } from '../../api/client';
-import { ROUTES } from '../../routes';
+import { HIDDEN_NAV, ROUTES } from '../../routes';
 import type { AssetView } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useThemeStore } from '../../store/themeStore';
@@ -116,7 +116,7 @@ export function SideNav(props: {
   }, []);
 
   const renderGroup = (group: 'workbench' | 'platform') =>
-    ROUTES.filter((r) => r.group === group).map((r) => {
+    ROUTES.filter((r) => r.group === group && !HIDDEN_NAV.includes(r.key)).map((r) => {
       const active = view === r.key;
       const item = (
         <button

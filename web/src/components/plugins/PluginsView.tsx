@@ -1,7 +1,7 @@
 // 插件市场（批次五十三续，对标 ZCode marketplace 页形态）：大标题+全宽搜索+已安装
 // 图标行+分段 Tab（全部/已安装/市场）+分类卡片网格。管理动作（启停/升级/卸载/安装
 // bundle）收敛进卡片与「…」菜单；点图标行/卡片标题开详情抽屉（装配图）。
-import { App as AntApp, Avatar, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Popconfirm, Segmented, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { App as AntApp, Avatar, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Popconfirm, Segmented, Space, Spin, Switch, Tabs, Tag, Typography } from 'antd';
 import { CloudDownloadOutlined, EllipsisOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
@@ -10,6 +10,8 @@ import { useAssetNav } from '../../store/assetNavStore';
 import type { MarketEntryView, PluginAdminView, PluginView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
+import { SkillsView } from '../skills/SkillsView';
+import { McpView } from '../mcp/McpView';
 
 type MarketTab = 'all' | 'installed' | 'market';
 
@@ -43,6 +45,7 @@ export function PluginsView() {
   const navigate = useAssetNav((s) => s.navigate);
   const [detail, setDetail] = useState<PluginView | null>(null);
   const [tab, setTab] = useState<MarketTab>('all');
+  const [hub, setHub] = useState<'plugins' | 'skills' | 'mcp'>('plugins');
   const [query, setQuery] = useState('');
 
   const { rows, loading, refetch: fetchList } = useListResource<PluginView>(
@@ -142,15 +145,19 @@ export function PluginsView() {
   const visibleInstalled = tab === 'market' ? [] : hitInstalled;
   const visibleMarket = tab === 'installed' ? [] : hitMarket;
 
+  // 资产 Tab（技能/MCP）整页嵌入：它们是自治管理视图，保留自身容器与工具条。
+  if (hub === 'skills') return <SkillsView />;
+  if (hub === 'mcp') return <McpView />;
+
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '28px 44px' }}>
-      {/* 头部：大标题 + 副标题 + 右侧动作（ZCode marketplace 同构） */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 }}>
+      {/* 头部：扩展中心标题（插件市场/技能资产/MCP 服务三 Tab）+ 右侧动作 */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
         <div>
           <Typography.Title level={3} style={{ margin: 0 }}>
             插件市场
           </Typography.Title>
-          <Typography.Text type="secondary">用插件为扁鹊扩展专家、技能与 MCP 能力</Typography.Text>
+          <Typography.Text type="secondary">用插件为扁鹊扩展专家、技能与 MCP 能力；技能与 MCP 服务在此统一管理</Typography.Text>
         </div>
         <Space size={8}>
           <Button icon={<ReloadOutlined />} onClick={doReload} title="重载全部领域包" />
@@ -159,6 +166,16 @@ export function PluginsView() {
           </Button>
         </Space>
       </div>
+      <Tabs
+        activeKey={hub}
+        onChange={(k) => setHub(k as typeof hub)}
+        items={[
+          { key: 'plugins', label: '插件' },
+          { key: 'skills', label: '技能资产' },
+          { key: 'mcp', label: 'MCP 服务' },
+        ]}
+        style={{ marginBottom: 8 }}
+      />
 
       {/* 全宽搜索 */}
       <Input

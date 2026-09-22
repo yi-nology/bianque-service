@@ -17,7 +17,8 @@ import (
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 )
 
-const defaultBianqueToolsBin = "/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64"
+// 缺省取仓内构建产物（cd tools && make build）；二进制缺失时测试跳过。
+const defaultBianqueToolsBin = "../../tools/dist/bianque-tools"
 
 func bianqueToolsBin(t *testing.T) string {
 	t.Helper()

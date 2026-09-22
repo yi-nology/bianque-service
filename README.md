@@ -34,7 +34,7 @@ go run . -env local
 
 > 私有模块：ekit/agentkit 已发布，`GOPRIVATE=git.enjoye.top/*` 走 direct 拉取。
 > 工具生态（原 bianque-tools 仓）已于 2026-09-19 **并入本仓 `tools/`**（monorepo）——
-> fresh clone 即完整可构建，无 replace、无第二仓依赖；历史存档于开发机 lacus/bianque-tools。
+> fresh clone 即完整可构建，无 replace、无第二仓依赖；历史存档于开发机 attic/（2026-09-22 MCP 工程收敛，独立仓 bianque-tools/aiops-tools 归档）。
 
 控制台（React + antd，默认构建回退单文件页）：
 

@@ -129,8 +129,17 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 		return nil, nil, fmt.Errorf("seed 专家包落盘失败: %w", err)
 	}
 	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）——批次五十三起
-	// 随 LoadExperts 单点装配（容器字段），不再独立扫描。
-	out, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
+	// 随 LoadExperts 单点装配（容器字段），不再独立扫描。包级禁用（bq_plugin）整包跳过。
+	disabledPacks, err := repo.ListDisabledPlugins(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	packOff := make(map[string]bool, len(disabledPacks))
+	for _, n := range disabledPacks {
+		packOff[n] = true
+	}
+	out, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth,
+		agents.WithDisabledPacks(packOff))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -565,6 +574,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	inventory.SetPackCredentialTypes(credReg.PackTypes)
 	inventory.SetCredentialMissing(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
 	inventory.SetResync(experts.Resync)
+
+	// ── 插件市场运行时（批次五十三：安装/升级/卸载/包级启停 + 市场浏览）──
+	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
+	plugins := service.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
+	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
+	plugins.SetMirrorDir(filepath.Join("market", "mirror"))
+	if err := plugins.SeedCore(rootCtx); err != nil {
+		return fmt.Errorf("core 插件播种失败: %w", err)
+	}
 	// 可观测 callbacks（单次注册，InitCallbacks 会整体替换 ctx 上的 handler 集）：
 	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），
 	//    汇总日志 + E2 指标 + llm_usage 事件 + 会话汇总列同走一个 sink（agentkit v0.10.12 起
@@ -760,7 +778,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
 		Hosts:   service.NewHostSvc(pool),
-		Experts: experts, Inventory: inventory,
+		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,

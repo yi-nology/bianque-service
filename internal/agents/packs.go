@@ -170,11 +170,31 @@ type PackMeta struct {
 	AnalyzerSources     map[string]string   `json:"analyzer_sources,omitempty"` // A7：域 slug → 检查源（缺省 sysprobe；k8sgpt）
 }
 
+// loadOpts LoadExperts 装载选项（variadic 保持既有调用点零改动）。
+type loadOpts struct {
+	disabledPacks map[string]bool // 包级禁用（批次五十三市场运行时）：整包跳过加载
+}
+
+// LoadOption 装载选项函数。
+type LoadOption func(*loadOpts)
+
+// WithDisabledPacks 包级禁用集（bq_plugin.disabled）：跳过的包整体不进组件流
+// （专家/技能/链/契约清单/MCP 声明一并消失——技能库与清单按包前缀过滤不了，
+// 故这里的语义是「禁用包的资产不参与校验与注入」；跨包引用被禁包 = 引用失败，
+// 由既有校验暴露，属治理预期）。
+func WithDisabledPacks(names map[string]bool) LoadOption {
+	return func(o *loadOpts) { o.disabledPacks = names }
+}
+
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建组件流（fail-fast；批次五十三起
 // 返回 LoadOutcome 容器：注册表+路由表+技能库+契约清单+结构化诊断单点装配——
 // 对标 ZCode PluginLoadOutcome，service/engine 只消费容器不感知逐包解析）。
 // 任何硬校验失败整体报错，旧快照不受影响；警告级问题落 Diag（诊断码协议）。
-func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error) {
+func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, error) {
+	o := &loadOpts{}
+	for _, fn := range opts {
+		fn(o)
+	}
 	// 技能库单源先行（批次五十三：引用存在性校验与运行时注入同一份扫描，
 	// 收编原 collectSkillNames 双扫描）；重名/坏 frontmatter 在此 fail-fast。
 	skillLib, err := skills.LoadFromFS(fsys)
@@ -238,6 +258,9 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error) {
 	disambOwner := map[string]string{} // 消歧 keyword → 首登包
 
 	for _, pack := range packs {
+		if o.disabledPacks[pack] { // 包级禁用（bq_plugin.disabled）：整包跳过加载
+			continue
+		}
 		meta, err := loadPack(fsys, pack, &defs, &entries, &disamb, packOf, kwOwner, disambOwner, dgs, &chains)
 		if err != nil {
 			return nil, fmt.Errorf("包 %s: %w", pack, err)
@@ -415,6 +438,20 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error) {
 	}
 	reg.routing = built // Routing() 消费方（patrolFlow 域裁剪）与旧装配路径同语义
 	reg.soulOverride, reg.envNotes = soulOverride, envNotes
+	// 禁用包的资产不进组件流：契约清单与 MCP 声明按归属包过滤（技能库为全局名字空间，
+	// 被跨包引用的技能保持可用——共享库语义；无引用即惰性元数据，不注入任何专家）。
+	if len(o.disabledPacks) > 0 {
+		for server, m := range manifests {
+			if o.disabledPacks[m.From] {
+				delete(manifests, server)
+			}
+		}
+		for server, d := range decls {
+			if o.disabledPacks[d.Pack] {
+				delete(decls, server)
+			}
+		}
+	}
 	out.Reg, out.Table, out.Metas, out.Chains = reg, built, metas, chains
 	out.Diag = append(out.Diag, dgs.items...)
 	return out, nil

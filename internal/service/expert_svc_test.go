@@ -22,7 +22,7 @@ func svcFor(t *testing.T) (*ExpertSvc, *agents.SnapshotStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Plugin{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	seedDir, err := filepath.Abs(filepath.Join("..", "agents", "seed"))
@@ -188,7 +188,7 @@ func TestReloadRefreshesSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	must(db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Event{}))
+	must(db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Plugin{}, &model.Event{}))
 	out, err := agents.LoadExperts(os.DirFS(root), 8)
 	if err != nil {
 		t.Fatalf("加载: %v", err)
@@ -282,7 +282,7 @@ func TestSetMCPServerEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.McpToggle{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.McpToggle{}, &model.Plugin{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	mcpConf := map[string]conf.MCPServer{

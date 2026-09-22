@@ -170,6 +170,25 @@ type McpToggle struct {
 
 func (McpToggle) TableName() string { return "bq_mcp_toggle" }
 
+// Plugin 插件（领域包）运行时登记（批次五十三市场运行时，docs/PLUGIN_CONTAINER_SPEC.md
+// §2.4）。表 bq_plugin。「文件管定义、DB 管状态」的包级延伸：目录在 experts/ 是定义，
+// 这张表是包的运行时身份（来源/版本/指纹/包级启停）。core 包 boot 播种（幂等）；
+// market 包由安装流登记。包级禁用 = 加载期跳过整包（专家/技能/链/声明 server 一并消失）。
+type Plugin struct {
+	Name        string    `gorm:"primaryKey;size:128" json:"name"`  // 包名（pack.yaml name）
+	Source      string    `gorm:"size:16" json:"source"`            // core|market（agents.PackSource*）
+	Origin      string    `gorm:"size:128" json:"origin,omitempty"` // 市场来源（provenance base_url 域名）
+	Version     string    `gorm:"size:64" json:"version,omitempty"` // pack.yaml version
+	APIVersion  int       `json:"api_version"`
+	Fingerprint string    `gorm:"size:64" json:"fingerprint,omitempty"` // pack.yaml sha256 hex
+	Disabled    bool      `json:"disabled"`                             // 包级禁用（core 恒 false，写路径拒绝）
+	UpdatedBy   string    `gorm:"size:64" json:"updated_by,omitempty"`
+	InstalledAt time.Time `json:"installed_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (Plugin) TableName() string { return "bq_plugin" }
+
 // Credential 凭证实例（凭证平面）：payload AES-256-GCM 加密落库，Masked 为掩码视图 JSON，
 // API 永不回传明文（spec 2026-09-11-credential-plane-design §6）。
 type Credential struct {

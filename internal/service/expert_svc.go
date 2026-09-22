@@ -226,9 +226,18 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dirFS := os.DirFS(s.expertsDir)
-	// 批次五十三：LoadExperts 单点装配组件流（注册表+路由表+技能库+契约清单+结构化诊断，
+	// 包级禁用（批次五十三市场运行时）：bq_plugin.disabled 的整包跳过加载。
+	disabledNames, err := repo.ListDisabledPlugins(ctx, s.db)
+	if err != nil {
+		return nil, nil, fmt.Errorf("读包级禁用状态失败: %w", err)
+	}
+	disabled := make(map[string]bool, len(disabledNames))
+	for _, n := range disabledNames {
+		disabled[n] = true
+	}
+	// LoadExperts 单点装配组件流（注册表+路由表+技能库+契约清单+结构化诊断，
 	// 对标 ZCode PluginLoadOutcome）；技能库/清单不再独立扫描。
-	out, err := agents.LoadExperts(dirFS, s.maxDepth)
+	out, err := agents.LoadExperts(dirFS, s.maxDepth, agents.WithDisabledPacks(disabled))
 	if err != nil {
 		return nil, nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
 	}

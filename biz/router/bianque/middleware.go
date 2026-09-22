@@ -560,3 +560,48 @@ func _createfeedbackMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _pluginsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listpluginadminMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _installpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _nameMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setpluginenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _uninstallpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _upgradepluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _marketMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listmarketMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

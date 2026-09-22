@@ -54,6 +54,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.Event{},
 		&model.ExpertToggle{},
 		&model.McpToggle{},
+		&model.Plugin{},
 		&model.Credential{},
 		&model.Automation{},
 		&model.AutomationRun{},

@@ -1,5 +1,6 @@
-// plugin.thrift — 插件总览域契约（领域包=插件：组成聚合 + 环境前提满足态，只读）
-// （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
+// plugin.thrift — 插件域契约（批次五十三市场运行时）：
+// 只读总览（领域包=插件：组成聚合 + 环境前提满足态）+ 管理/市场面（安装/升级/卸载/
+// 包级启停 + mirror 浏览）。拆分自 bianque.thrift；包名=文件名。
 
 struct CredentialRequirementView {
     1: string type     (api.json="type")
@@ -31,4 +32,62 @@ struct PluginView {
 
 struct ListPluginsView {
     1: list<PluginView> plugins (api.json="plugins")
+}
+
+// ── 管理面（批次五十三市场运行时）──
+
+struct PluginAdminView {
+    1: string name        (api.json="name")
+    2: string source      (api.json="source")      // core|market
+    3: string origin      (api.json="origin")      // 市场来源域名
+    4: string version     (api.json="version")
+    5: string description (api.json="description")
+    6: bool disabled      (api.json="disabled")    // 包级禁用（加载期整包跳过）
+    7: list<string> experts (api.json="experts")
+    8: string fingerprint (api.json="fingerprint") // pack.yaml sha256
+    9: string installed_at (api.json="installed_at")
+    10: bool dir_present  (api.json="dir_present") // experts/ 目录在位（漂移可见）
+}
+
+struct ListPluginAdminView {
+    1: list<PluginAdminView> plugins (api.json="plugins")
+}
+
+struct InstallPluginReq {
+    1: string path     (api.json="path")     // bundle（目录或 zip；zip 顶层为包内容或单层包目录）
+    2: string operator (api.json="operator")
+}
+
+struct PluginOpView {
+    1: bool ok                  (api.json="ok")
+    2: string name              (api.json="name")
+    3: PluginAdminView plugin   (api.json="plugin") // 卸载成功时为空对象
+}
+
+struct UpgradePluginReq {
+    1: string name     (api.path="name")
+    2: string path     (api.json="path")   // 新版 bundle
+    3: string operator (api.json="operator")
+}
+
+struct PluginNameReq {
+    1: string name     (api.path="name")
+    2: string operator (api.json="operator")
+}
+
+struct SetPluginEnabledReq {
+    1: string name     (api.path="name")
+    2: bool enabled    (api.json="enabled")
+    3: string operator (api.json="operator")
+}
+
+struct MarketEntryView {
+    1: string id          (api.json="id")
+    2: string name        (api.json="name")
+    3: string category    (api.json="category")
+    4: bool installable   (api.json="installable") // 资源 zip 在本地 mirror
+}
+
+struct ListMarketView {
+    1: list<MarketEntryView> entries (api.json="entries")
 }

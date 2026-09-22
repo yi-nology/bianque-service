@@ -2056,3 +2056,125 @@ func ListFeedback(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, resp)
 }
+
+// ListPluginAdmin 插件管理视图（批次五十三市场运行时）。
+// @router /api/v1/plugins/admin [GET]
+func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
+	rows, err := deps.Plugins.List(ctx)
+	if err != nil {
+		mw.ErrorResp(c, 500, "读插件登记失败: "+err.Error())
+		return
+	}
+	resp := &plugin.ListPluginAdminView{Plugins: []*plugin.PluginAdminView{}}
+	for _, r := range rows {
+		resp.Plugins = append(resp.Plugins, &plugin.PluginAdminView{
+			Name: r.Name, Source: r.Source, Origin: r.Origin, Version: r.Version,
+			Description: r.Description, Disabled: r.Disabled, Experts: r.Experts,
+			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt, DirPresent: r.DirPresent,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// InstallPlugin 安装 bundle（目录或 zip）。
+// @router /api/v1/plugins/install [POST]
+func InstallPlugin(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req plugin.InstallPluginReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	v, err := deps.Plugins.Install(ctx, req.Path, operatorOf(c))
+	if err != nil {
+		mw.ErrorResp(c, 400, "安装失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, pluginOpView(v))
+}
+
+// UpgradePlugin 升级 market 包。
+// @router /api/v1/plugins/:name/upgrade [POST]
+func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req plugin.UpgradePluginReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, operatorOf(c))
+	if err != nil {
+		mw.ErrorResp(c, 400, "升级失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, pluginOpView(v))
+}
+
+// UninstallPlugin 卸载 market 包（目录移入 _trash 可找回）。
+// @router /api/v1/plugins/:name/uninstall [POST]
+func UninstallPlugin(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req plugin.PluginNameReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Plugins.Uninstall(ctx, req.Name, operatorOf(c)); err != nil {
+		mw.ErrorResp(c, 400, "卸载失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: req.Name})
+}
+
+// SetPluginEnabled 包级启停（禁用=加载期整包跳过；core 拒绝）。
+// @router /api/v1/plugins/:name/enable [POST]
+func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req plugin.SetPluginEnabledReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Plugins.SetEnabled(ctx, req.Name, req.Enabled, operatorOf(c)); err != nil {
+		if errors.Is(err, service.ErrCorePlugin) {
+			mw.ErrorResp(c, 403, "core 包不可卸载或禁用（治理铁律）")
+			return
+		}
+		mw.ErrorResp(c, 400, "启停失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: req.Name})
+}
+
+// ListMarket 市场浏览（mirror 索引；无 mirror 部署=空列表）。
+// @router /api/v1/market/entries [GET]
+func ListMarket(ctx context.Context, c *app.RequestContext) {
+	entries, err := deps.Plugins.MarketEntries(ctx)
+	if err != nil {
+		mw.ErrorResp(c, 500, "读市场索引失败: "+err.Error())
+		return
+	}
+	resp := &plugin.ListMarketView{Entries: []*plugin.MarketEntryView{}}
+	for _, e := range entries {
+		resp.Entries = append(resp.Entries, &plugin.MarketEntryView{
+			ID: e.ID, Name: e.Name, Category: e.Category, Installable: e.Installable,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// pluginOpView 管理操作结果视图组装。
+func pluginOpView(v *service.PluginAdminView) *plugin.PluginOpView {
+	if v == nil {
+		return &plugin.PluginOpView{Ok: true}
+	}
+	return &plugin.PluginOpView{Ok: true, Name: v.Name, Plugin: &plugin.PluginAdminView{
+		Name: v.Name, Source: v.Source, Origin: v.Origin, Version: v.Version,
+		Description: v.Description, Disabled: v.Disabled, Experts: v.Experts,
+		Fingerprint: v.Fingerprint, InstalledAt: v.InstalledAt, DirPresent: v.DirPresent,
+	}}
+}

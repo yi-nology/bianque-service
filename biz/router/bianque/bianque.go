@@ -74,6 +74,15 @@ func Register(r *server.Hertz) {
 			_mcp.POST("/enabled", append(_setmcpenabledMw(), bianque.SetMcpEnabled)...)
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
+			_plugins := _v1.Group("/plugins", _pluginsMw()...)
+			_plugins.GET("/admin", append(_listpluginadminMw(), bianque.ListPluginAdmin)...)
+			_plugins.POST("/install", append(_installpluginMw(), bianque.InstallPlugin)...)
+			{
+				_name := _plugins.Group("/:name", _nameMw()...)
+				_name.POST("/enable", append(_setpluginenabledMw(), bianque.SetPluginEnabled)...)
+				_name.POST("/uninstall", append(_uninstallpluginMw(), bianque.UninstallPlugin)...)
+				_name.POST("/upgrade", append(_upgradepluginMw(), bianque.UpgradePlugin)...)
+			}
 			_v1.GET("/sessions", append(_listsessionsMw(), bianque.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), bianque.GetSession)...)
@@ -134,6 +143,10 @@ func Register(r *server.Hertz) {
 			{
 				_knowledge := _v1.Group("/knowledge", _knowledgeMw()...)
 				_knowledge.GET("/search", append(_searchknowledgeMw(), bianque.SearchKnowledge)...)
+			}
+			{
+				_market := _v1.Group("/market", _marketMw()...)
+				_market.GET("/entries", append(_listmarketMw(), bianque.ListMarket)...)
 			}
 			{
 				_settings := _v1.Group("/settings", _settingsMw()...)

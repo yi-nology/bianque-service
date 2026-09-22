@@ -211,6 +211,24 @@ service BianqueAPI {
     // 插件总览（领域包=插件）：组成聚合 + 环境前提满足态（只读）
     plugin.ListPluginsView ListPlugins() (api.get="/api/v1/plugins")
 
+    // 插件管理（批次五十三市场运行时）：登记 × 装配态（来源/版本/包级启停/漂移）
+    plugin.ListPluginAdminView ListPluginAdmin() (api.get="/api/v1/plugins/admin")
+
+    // 安装 bundle（目录或 zip；同名已存在 409 语义=报错提示走升级；reload 校验失败自动回滚）
+    plugin.PluginOpView InstallPlugin(1: plugin.InstallPluginReq req) (api.post="/api/v1/plugins/install")
+
+    // 升级 market 包（同名 bundle 替换；保留启停组合与安装时间；core 拒绝）
+    plugin.PluginOpView UpgradePlugin(1: plugin.UpgradePluginReq req) (api.post="/api/v1/plugins/:name/upgrade")
+
+    // 卸载 market 包（目录移入 experts/_trash 可手工找回；core 拒绝）
+    plugin.PluginOpView UninstallPlugin(1: plugin.PluginNameReq req) (api.post="/api/v1/plugins/:name/uninstall")
+
+    // 包级启停（禁用=加载期整包跳过；core 拒绝禁用——治理铁律）
+    plugin.PluginOpView SetPluginEnabled(1: plugin.SetPluginEnabledReq req) (api.post="/api/v1/plugins/:name/enable")
+
+    // 市场浏览（mirror index.json；无 mirror 部署返回空列表）
+    plugin.ListMarketView ListMarket() (api.get="/api/v1/market/entries")
+
     // ─── 自动化（spec 2026-09-11-automation）───
     // 规则名册（新建在前）
     automation.ListAutomationsView ListAutomations() (api.get="/api/v1/automations")

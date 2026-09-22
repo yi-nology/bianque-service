@@ -1,0 +1,543 @@
+// 插件市场运行时服务（批次五十三，docs/PLUGIN_CONTAINER_SPEC.md §2.4，对标 ZCode
+// marketplace 安装流）：bundle 安装/升级/卸载/包级启停 + 市场索引浏览。
+//
+// 安装流（原子激活）：staging（experts/_staging/<name>-<ts>，与 experts 同 FS 保证
+// rename 原子）→ 预检（pack.yaml 门/名字法度）→ rename 进 experts/ → reload（全量
+// 校验矩阵复用；失败回滚 rename，旧视图全程服务）→ bq_plugin 登记。
+// core 包不可卸载/禁用（治理铁律：平台链闭包锁依赖）；升级保留启停组合。
+package service
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// ErrCorePlugin core 包保护（不可卸载/禁用）。
+var ErrCorePlugin = fmt.Errorf("core 包不可卸载或禁用（治理铁律）")
+
+// pluginNameRe 包名法度（对齐 ZCode plugin name：小写字母数字开头，[a-z0-9._-]）。
+var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+
+// PluginAdminView 插件管理行（DB 登记 × 快照装配态合并视图）。
+type PluginAdminView struct {
+	Name        string   `json:"name"`
+	Source      string   `json:"source"`
+	Origin      string   `json:"origin,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Disabled    bool     `json:"disabled"`
+	Experts     []string `json:"experts,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	InstalledAt string   `json:"installed_at,omitempty"`
+	DirPresent  bool     `json:"dir_present"` // experts/ 目录在位（登记与目录漂移可见）
+}
+
+// MarketEntry 市场索引条目（mirror index.json 的浏览投影）。
+type MarketEntry struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Category    string `json:"category,omitempty"`
+	Description string `json:"description,omitempty"`
+	Installable bool   `json:"installable"` // bundle zip 在本地镜像中存在
+}
+
+// PluginSvc 插件市场运行时。
+type PluginSvc struct {
+	db         *gorm.DB
+	store      *agents.SnapshotStore
+	expertsDir string
+	mirrorDir  string // 可选：market/mirror 目录（浏览安装源；空=市场浏览返回空列表）
+
+	reload func(ctx context.Context) error // main 注入（= experts.Reload；失败=校验矩阵拒绝）
+}
+
+// NewPluginSvc 构造。
+func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *PluginSvc {
+	return &PluginSvc{db: db, store: store, expertsDir: expertsDir}
+}
+
+// SetReload 注入热替换钩子（= experts.Reload）。
+func (s *PluginSvc) SetReload(fn func(ctx context.Context) error) { s.reload = fn }
+
+// SetMirrorDir 注入市场镜像目录（浏览安装源；可选）。
+func (s *PluginSvc) SetMirrorDir(dir string) { s.mirrorDir = dir }
+
+// SeedCore boot 播种：当前快照装配里的全部包按 core 登记（幂等；已有行不覆盖——
+// market 升级写入的版本等不被 boot 重置）。
+func (s *PluginSvc) SeedCore(ctx context.Context) error {
+	snap := s.store.Load()
+	if snap == nil {
+		return nil
+	}
+	now := time.Now()
+	for _, m := range snap.Metas {
+		if existing, err := repo.GetPlugin(ctx, s.db, m.Name); err != nil {
+			return err
+		} else if existing != nil {
+			continue
+		}
+		if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{
+			Name: m.Name, Source: agents.PackSourceCore, Origin: m.Origin, Version: m.Version,
+			APIVersion: m.APIVersion, InstalledAt: now, UpdatedAt: now,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// List 插件管理视图：DB 登记 × 快照装配态（专家名单/目录在位）。
+func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
+	rows, err := repo.ListPlugins(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	metas := map[string]agents.PackMeta{}
+	if snap := s.store.Load(); snap != nil {
+		for _, m := range snap.Metas {
+			metas[m.Name] = m
+		}
+	}
+	out := make([]PluginAdminView, 0, len(rows))
+	for _, r := range rows {
+		v := PluginAdminView{Name: r.Name, Source: r.Source, Origin: r.Origin, Version: r.Version,
+			Description: metas[r.Name].Description, Disabled: r.Disabled,
+			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt.Format(time.RFC3339),
+			DirPresent: true}
+		if m, ok := metas[r.Name]; ok {
+			v.Experts = m.Experts
+		} else {
+			v.DirPresent = false // 登记在而目录不在：漂移（手工删目录/发版清理），reload 会清行
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// Install 安装 bundle（目录或 zip——zip 内为单个包目录或直接是包内容）。
+// 同名已存在即拒绝（升级走 Upgrade）；reload 校验失败自动回滚。
+func (s *PluginSvc) Install(ctx context.Context, src, operator string) (*PluginAdminView, error) {
+	name, staged, err := s.stagePack(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	target := filepath.Join(s.expertsDir, name)
+	if _, err := os.Stat(target); err == nil {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("插件 %s 已存在（升级请用 upgrade）", name)
+	}
+	if err := os.Rename(staged, target); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("激活失败: %w", err)
+	}
+	if err := s.reloadStrict(ctx); err != nil {
+		_ = os.RemoveAll(target) // 回滚：新包目录撤出（校验矩阵拒绝，旧视图持续服务）
+		return nil, err
+	}
+	if _, err := s.register(ctx, name, agents.PackSourceMarket, target, operator); err != nil {
+		return nil, err
+	}
+	return s.viewOf(ctx, name)
+}
+
+// Upgrade 升级 market 包：旧目录移入 _trash（可手工找回）→ 新 bundle 激活 → reload
+// （失败回滚旧目录）→ 登记更新（保留 Disabled/InstalledAt——升级不重置用户组合）。
+func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*PluginAdminView, error) {
+	row, err := repo.GetPlugin(ctx, s.db, name)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, fmt.Errorf("插件 %s 未登记（安装请用 install）", name)
+	}
+	if row.Source != agents.PackSourceMarket {
+		return nil, ErrCorePlugin
+	}
+	newName, staged, err := s.stagePack(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	if newName != name {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("bundle 包名 %s 与目标 %s 不一致", newName, name)
+	}
+	target := filepath.Join(s.expertsDir, name)
+	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, err
+	}
+	if err := os.Rename(target, trash); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("旧版移出失败: %w", err)
+	}
+	if err := os.Rename(staged, target); err != nil {
+		_ = os.Rename(trash, target) // 还原旧版再报错
+		return nil, fmt.Errorf("激活失败: %w", err)
+	}
+	if err := s.reloadStrict(ctx); err != nil {
+		_ = os.RemoveAll(target)
+		_ = os.Rename(trash, target) // 回滚：旧版还原（登记未动，口径一致）
+		return nil, err
+	}
+	fingerprint, _ := fileFingerprint(filepath.Join(target, "pack.yaml"))
+	_ = repo.UpsertPlugin(ctx, s.db, &model.Plugin{Name: name, Source: row.Source, Origin: row.Origin,
+		Version: readPackVersion(target), APIVersion: row.APIVersion, Fingerprint: fingerprint,
+		InstalledAt: row.InstalledAt, UpdatedAt: time.Now(), UpdatedBy: operator,
+		Disabled: row.Disabled})
+	return s.viewOf(ctx, name)
+}
+
+// Uninstall 卸载 market 包：目录移入 _trash → reload → 删登记行（专家级 toggle 残留
+// 由 reload 漂移清理照旧收口）。
+func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error {
+	row, err := repo.GetPlugin(ctx, s.db, name)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return fmt.Errorf("插件 %s 未登记", name)
+	}
+	if row.Source != agents.PackSourceMarket {
+		return ErrCorePlugin
+	}
+	target := filepath.Join(s.expertsDir, name)
+	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(target, trash); err != nil {
+		return fmt.Errorf("包目录移出失败: %w", err)
+	}
+	if err := s.reloadStrict(ctx); err != nil {
+		_ = os.Rename(trash, target) // 回滚
+		return err
+	}
+	_ = operator
+	return repo.DeletePlugin(ctx, s.db, name)
+}
+
+// SetEnabled 包级启停：禁用=加载期整包跳过（专家/技能引用/链/声明 server 一并消失）。
+// core 拒绝禁用（治理铁律）；reload 失败回滚状态。
+func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, operator string) error {
+	row, err := repo.GetPlugin(ctx, s.db, name)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return fmt.Errorf("插件 %s 未登记", name)
+	}
+	if !enabled && row.Source == agents.PackSourceCore {
+		return ErrCorePlugin
+	}
+	if err := repo.SetPluginDisabled(ctx, s.db, name, !enabled, operator); err != nil {
+		return err
+	}
+	if err := s.reloadStrict(ctx); err != nil {
+		_ = repo.SetPluginDisabled(ctx, s.db, name, row.Disabled, operator) // 回滚状态
+		return err
+	}
+	return nil
+}
+
+// MarketEntries 市场索引浏览（mirror index.json；installable=资源 zip 在本地镜像）。
+// mirror 未配置/文件缺失=空列表（215 类部署无 mirror 时优雅降级）。
+func (s *PluginSvc) MarketEntries(ctx context.Context) ([]MarketEntry, error) {
+	_ = ctx
+	if s.mirrorDir == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(s.mirrorDir, "index.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var idx struct {
+		Skills []struct{ ID, Name, Category string } `json:"skills"`
+		MCPs   []struct{ ID, Name, Category string } `json:"mcps"`
+	}
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return nil, fmt.Errorf("market index.json 解析: %w", err)
+	}
+	out := make([]MarketEntry, 0, len(idx.Skills)+len(idx.MCPs))
+	for _, e := range idx.Skills {
+		out = append(out, MarketEntry{ID: e.ID, Name: e.Name, Category: e.Category,
+			Installable: s.zipExists(e.ID)})
+	}
+	for _, e := range idx.MCPs {
+		out = append(out, MarketEntry{ID: e.ID, Name: e.Name, Category: e.Category,
+			Installable: s.zipExists(e.ID)})
+	}
+	return out, nil
+}
+
+// zipExists mirror 内该 id 的 zip 是否在本地（zip 路径约定 = harvest 的 zips/<kind>/<id>.zip 族；
+// 尽力而为探测两种布局）。
+func (s *PluginSvc) zipExists(id string) bool {
+	for _, p := range []string{
+		filepath.Join(s.mirrorDir, "zips", id+".zip"),
+		filepath.Join(s.mirrorDir, "zips", "skills", id+".zip"),
+		filepath.Join(s.mirrorDir, "zips", "mcps", id+".zip"),
+		filepath.Join(s.mirrorDir, "zips", "employees", id+".zip"),
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ── 内部 ──
+
+// stagePack 把 src（目录/zip）物化到 _staging 并返回（包名, staging 包目录）。
+func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, error) {
+	_ = ctx
+	info, err := os.Stat(src)
+	if err != nil {
+		return "", "", fmt.Errorf("读取 bundle: %w", err)
+	}
+	stagingRoot := filepath.Join(s.expertsDir, "_staging")
+	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
+		return "", "", err
+	}
+	staged := filepath.Join(stagingRoot, fmt.Sprintf("bundle-%d", time.Now().UnixNano()))
+	if info.IsDir() {
+		// 目录 bundle：pack.yaml 在顶，或单层包目录嵌套（与 zip 语义一致）。
+		if _, err := os.Stat(filepath.Join(src, "pack.yaml")); err != nil {
+			found := ""
+			if entries, rerr := os.ReadDir(src); rerr == nil {
+				for _, e := range entries {
+					if e.IsDir() {
+						if _, perr := os.Stat(filepath.Join(src, e.Name(), "pack.yaml")); perr == nil {
+							found = e.Name()
+							break
+						}
+					}
+				}
+			}
+			if found == "" {
+				return "", "", fmt.Errorf("bundle 缺 pack.yaml（顶或单层包目录）")
+			}
+			src = filepath.Join(src, found)
+		}
+		if err := copyDir(src, staged); err != nil {
+			_ = os.RemoveAll(staged)
+			return "", "", err
+		}
+	} else {
+		if err := unzipPack(src, staged); err != nil {
+			_ = os.RemoveAll(staged)
+			return "", "", err
+		}
+	}
+	// zip 内可能是单层包目录（<root>/pack.yaml）或直接包内容（pack.yaml 在顶）。
+	packDir := staged
+	if _, err := os.Stat(filepath.Join(staged, "pack.yaml")); err != nil {
+		entries, _ := os.ReadDir(staged)
+		for _, e := range entries {
+			if e.IsDir() {
+				if _, err := os.Stat(filepath.Join(staged, e.Name(), "pack.yaml")); err == nil {
+					packDir = filepath.Join(staged, e.Name())
+					break
+				}
+			}
+		}
+		if packDir == staged {
+			_ = os.RemoveAll(staged)
+			return "", "", fmt.Errorf("bundle 内未找到 pack.yaml")
+		}
+	}
+	name, err := s.readPackName(packDir)
+	if err != nil {
+		_ = os.RemoveAll(staged)
+		return "", "", err
+	}
+	return name, packDir, nil
+}
+
+// readPackName 读 staged 包名（pack.yaml name，缺省目录名）并做法度校验。
+func (s *PluginSvc) readPackName(packDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
+	if err != nil {
+		return "", fmt.Errorf("读取 pack.yaml: %w", err)
+	}
+	var mf struct {
+		Name       string `yaml:"name"`
+		APIVersion int    `yaml:"api_version"`
+	}
+	if err := yaml.Unmarshal(raw, &mf); err != nil {
+		return "", fmt.Errorf("pack.yaml 解析: %w", err)
+	}
+	if mf.APIVersion != agents.PackAPIVersion {
+		return "", fmt.Errorf("pack.yaml api_version=%d 与平台 %d 不兼容", mf.APIVersion, agents.PackAPIVersion)
+	}
+	name := mf.Name
+	if name == "" {
+		name = filepath.Base(packDir)
+	}
+	if !pluginNameRe.MatchString(name) || name == "_trash" || name == "_staging" {
+		return "", fmt.Errorf("包名非法: %q", name)
+	}
+	if existing, err := repo.GetPlugin(context.Background(), s.db, name); err == nil && existing != nil &&
+		existing.Source == agents.PackSourceCore {
+		return "", fmt.Errorf("包名 %s 与 core 包冲突（不可遮蔽平台包）", name)
+	}
+	return name, nil
+}
+
+// register 安装成功后的登记（origin 取包 provenance.json；fingerprint=pack.yaml sha256）。
+func (s *PluginSvc) register(ctx context.Context, name, source, packDir, operator string) (*model.Plugin, error) {
+	origin := readPackOrigin(packDir)
+	fingerprint, _ := fileFingerprint(filepath.Join(packDir, "pack.yaml"))
+	now := time.Now()
+	row := &model.Plugin{Name: name, Source: source, Origin: origin, Version: readPackVersion(packDir),
+		APIVersion: agents.PackAPIVersion, Fingerprint: fingerprint,
+		InstalledAt: now, UpdatedAt: now, UpdatedBy: operator}
+	if err := repo.UpsertPlugin(ctx, s.db, row); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// reloadStrict reload 失败即错误（安装/启停语义；调用方负责回滚副作用）。
+func (s *PluginSvc) reloadStrict(ctx context.Context) error {
+	if s.reload == nil {
+		return fmt.Errorf("reload 钩子未装配")
+	}
+	return s.reload(ctx)
+}
+
+// viewOf 按名取视图。
+func (s *PluginSvc) viewOf(ctx context.Context, name string) (*PluginAdminView, error) {
+	rows, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].Name == name {
+			return &rows[i], nil
+		}
+	}
+	return nil, fmt.Errorf("插件 %s 视图缺失", name)
+}
+
+// copyDir 递归拷贝目录。
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
+
+// unzipPack 解压 zip 到 dst（含 zip-slip 拦截：条目名禁 .. 与绝对路径）。
+func unzipPack(src, dst string) error {
+	zr, err := zip.OpenReader(src)
+	if err != nil {
+		return fmt.Errorf("打开 zip: %w", err)
+	}
+	defer func() { _ = zr.Close() }()
+	for _, f := range zr.File {
+		name := f.Name
+		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
+			return fmt.Errorf("zip 条目路径非法: %s", name)
+		}
+		target := filepath.Join(dst, filepath.FromSlash(name))
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fileFingerprint 文件 sha256 hex。
+func fileFingerprint(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// readPackVersion 包目录 pack.yaml 的 version（尽力而为；解析失败=空）。
+func readPackVersion(packDir string) string {
+	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
+	if err != nil {
+		return ""
+	}
+	var mf struct {
+		Version string `yaml:"version"`
+	}
+	_ = yaml.Unmarshal(raw, &mf)
+	return mf.Version
+}
+
+// readPackOrigin 包目录 provenance.json 的来源域名（尽力而为）。
+func readPackOrigin(packDir string) string {
+	raw, err := os.ReadFile(filepath.Join(packDir, "provenance.json"))
+	if err != nil {
+		return ""
+	}
+	var prov struct {
+		BaseURL string `json:"base_url"`
+	}
+	if json.Unmarshal(raw, &prov) != nil || prov.BaseURL == "" {
+		return ""
+	}
+	if u, err := url.Parse(prov.BaseURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return ""
+}

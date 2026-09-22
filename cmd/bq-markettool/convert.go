@@ -175,6 +175,10 @@ type convertCtx struct {
 	taken        map[string]bool   // 现有 experts + 本批已落地名（技能跨包唯一铁律）
 	rename       map[string]string // OO 技能标识（folder 或 employee:skill）→ 落地名
 	rep          *ConvertReport
+
+	packVersion string      // 包版本（技能 version 缺省回退；changelog/provides 生成）
+	emittedExperts []string // 已产出专家 slug（provides 清单）
+	emittedSkills  []string // 已产出技能名（provides 清单）
 }
 
 func cmdConvert(args []string) error {
@@ -216,6 +220,7 @@ func cmdConvert(args []string) error {
 		mirror:       *mirror,
 		curationPath: *curationPath,
 		packDir:      packDir,
+		packVersion:  "1.0.0",
 		cur:          cur,
 		idx:          idx,
 		taken:        taken,
@@ -251,8 +256,21 @@ func cmdConvert(args []string) error {
 	packYAML := map[string]any{
 		"api_version": 1,
 		"name":        *pack,
-		"version":     "1.0.0",
+		"version":     ctx.packVersion,
 		"description": "OpenOcta 运维技能包：26 位数字员工 × 377 项运维技能，覆盖云原生、数据库、中间件与云厂商运维场景",
+		"provides": map[string]any{
+			"experts": ctx.emittedExperts,
+			"skills":  ctx.emittedSkills,
+		},
+		"changelog": "CHANGELOG.md",
+	}
+	changelog := "# CHANGELOG\n\n## 1.0.0 (2026-09-22)\n\n- 首个统一格式版本：26 位数字员工 + 377 项运维技能；包声明 MCP definition；技能 frontmatter 统一版本。\n"
+	if err := os.WriteFile(filepath.Join(packDir, "CHANGELOG.md"), []byte(changelog), 0o644); err != nil {
+		return err
+	}
+	readme := "# oo-devops（OpenOcta 运维技能包）\n\nbq-markettool convert 生成的市场归化包：26 位数字员工（专家）+ 377 项运维技能\n+ 8 个员工 MCP server 包声明（缺省硬关）。\n\n- 激活员工 MCP：etc/config-<env>.yaml 加同名条目 enabled: true\n- 构建产物禁手改；改内容走 market/curation/patches 后重跑 make market-convert\n"
+	if err := os.WriteFile(filepath.Join(packDir, "README.md"), []byte(readme), 0o644); err != nil {
+		return err
 	}
 	if err := writeYAML(filepath.Join(packDir, "pack.yaml"), packYAML); err != nil {
 		return err
@@ -366,7 +384,7 @@ func convertStandaloneSkills(c *convertCtx) error {
 			Name:        name,
 			Description: foldText(firstNonEmpty(det.Frontmatter["description"])),
 			Mode:        firstNonEmpty(ov.Mode, c.cur.Defaults.SkillMode),
-			Version:     firstNonEmpty(ov.Version, fmVersion(det.Frontmatter["version"])),
+			Version:     firstNonEmpty(ov.Version, fmVersion(det.Frontmatter["version"]), c.packVersion),
 			Maturity:    firstNonEmpty(ov.Maturity, c.cur.Defaults.SkillMaturity),
 			RequiresMCP: ov.RequiresMCP,
 		}
@@ -375,6 +393,7 @@ func convertStandaloneSkills(c *convertCtx) error {
 			return fmt.Errorf("写技能 %s: %w", name, err)
 		}
 		taken[strings.ToLower(name)] = true
+		c.emittedSkills = append(c.emittedSkills, name)
 		c.rep.Skills++
 		scanPhantom(body, "skill:"+s.ID, c.cur.PhantomToolWords, c.rep)
 	}
@@ -418,6 +437,7 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 			fm := skillFm{
 				Name:        name,
 				Description: foldText(is.Description),
+				Version:     c.packVersion,
 				Mode:        cur.Defaults.SkillMode,
 				Maturity:    cur.Defaults.SkillMaturity,
 			}
@@ -426,6 +446,7 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 				return fmt.Errorf("写员工技能 %s: %w", name, err)
 			}
 			c.rep.Skills++
+			c.emittedSkills = append(c.emittedSkills, name)
 			skillRefs = append(skillRefs, name)
 			scanPhantom(body, "emp:"+cfg.ID+":"+is.Name, cur.PhantomToolWords, c.rep)
 		}
@@ -498,6 +519,7 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 		Symptoms:       ov.Symptoms,
 		RouteDesc:      foldText(cfg.Description),
 	}
+	c.emittedExperts = append(c.emittedExperts, ag.Slug)
 	empDir := filepath.Join(c.packDir, sanitizeName(cfg.ID))
 	if err := os.MkdirAll(empDir, 0o755); err != nil {
 		return err

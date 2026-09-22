@@ -2,3 +2,18 @@ api_version: 1
 name: os-basics
 version: 1.1.0
 description: Linux/Unix 基础诊断包：磁盘、网络、内存、日志等系统域专家与巡检技能，开箱即用。
+
+provides:
+  experts:
+    - workflow/perf-tuning
+    - specialists/memory-analysis
+    - specialists/io-analysis
+    - specialists/network-analysis
+    - workflow/system-patrol
+    - specialists/security-assistant
+  skills:
+    - security-process-detection
+    - security-root-login-detection
+    - security-ssh-attack
+    - security-sudo-detection
+changelog: CHANGELOG.md

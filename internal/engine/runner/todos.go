@@ -1,12 +1,12 @@
 package runner
 
 // 会话任务清单（批次四十八，对标 ZCode todo：TodoWrite 全量替换 + reminder 注入）：
-// 多轮/长链诊断的跨环节计划一致性——LLM 用 todo_write 维护「已完成/进行中/待办」，
+// 多轮/长链诊断的跨环节计划一致性——LLM 用 todo_plan 维护「已完成/进行中/待办」，
 // 每轮请求前把当前清单注入系统提示（ZCode 的 todo_reminder 通道，取每轮注入的简版；
 // ZCode 的 10 轮节流在扁鹊不必要——注入是一行前缀，无 token 压力）。
 //
 // 存储为进程内会话作用域（重启丢失可接受：任务清单是过程中的计划脚手架，跨重启的
-// 事实型状态在会话事件流/锚点里）。todo_write 全量替换语义与 ZCode 一致：每次传
+// 事实型状态在会话事件流/锚点里）。todo_plan 全量替换语义与 ZCode 一致：每次传
 // 完整清单。
 
 import (
@@ -91,8 +91,8 @@ type todoWriteTool struct {
 
 func (t *todoWriteTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 	return &schema.ToolInfo{
-		Name: "todo_write",
-		Desc: "维护本会话的任务清单（全量替换：每次传入完整清单）。复杂诊断先用它列计划，做完一项更新一项状态（pending 待办/in_progress 进行中/done 已完成）。",
+		Name: "todo_plan",
+		Desc: "维护本会话的诊断计划（全量替换：每次传入完整清单）。复杂诊断先用它列计划，做完一项更新一项状态（pending 待办/in_progress 进行中/done 已完成）。",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"todos": {
 				Type:     "array",

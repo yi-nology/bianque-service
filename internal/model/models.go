@@ -464,7 +464,7 @@ func (Feedback) TableName() string { return "bq_feedback" }
 // 认领轮都能读到同一份计划。表 bq_session_todo。
 type SessionTodo struct {
 	SessionID string `gorm:"primaryKey;size:64" json:"session_id"`
-	// Todos 任务清单 JSON 数组（[{content,status}]，与 todo_write 工具入参同形）。
+	// Todos 任务清单 JSON 数组（[{content,status}]，与 todo_plan 工具入参同形）。
 	Todos     string    `gorm:"type:text" json:"todos"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

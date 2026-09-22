@@ -9,7 +9,7 @@ maturity: frozen
 
 ### Step 1：读注册表选专业
 
-用 `read` 读取 `.opencode/registry/agents.yaml`，按症状匹配各专家的 `domain`/`symptoms`，从候选里选 **2-4 个**最相关专业 agent。
+用 `read` 读取 `experts/_shared/agents.yaml`（route_groups 域清单）与各领域包专家定义（`experts/<包>/<专家>/agent.yaml` 的 `route_keywords`/`symptoms` 字段），按症状匹配从候选里选 **2-4 个**最相关专业 agent。
 
 ### Step 2：并行派专业诊断
 
@@ -30,7 +30,7 @@ maturity: frozen
 
 ### Step 6：持久化诊断状态
 
-**在输出最终 JSON 消息之前完成本步写入**。将聚合后的诊断关键状态写入 `.opencode/state/<case_id>.json`，供后续处置验证Agent（compliance/post-verify）对比验证：
+**在输出最终 JSON 消息之前完成本步**。将聚合后的诊断关键状态完整落入最终报告 JSON 的 `evidence`/`summary` 字段（平台事件面持久化；处置验证Agent compliance/post-verify 以目标机前后快照对比验证，不由本 Agent 落盘文件）。关键状态结构如下：
 
 ```json
 {
@@ -50,11 +50,11 @@ maturity: frozen
 }
 ```
 
-`case_id` 取自调度Agent委派指令中的 `task_plan`（含 `case_id`）。**校验：缺失或不符合白名单字符集（仅允许 `[A-Za-z0-9_-]`，禁止 `.`/`/`/`\` 等路径字符，防路径穿越）则不写入文件**，跳过持久化步骤。
+`case_id` 取自调度Agent委派指令中的 `task_plan`（含 `case_id`）。**校验：`evidence[].snippet` 不得超 200 字符**；报告 schema 白名单与字段语义以防线声明为准。
 
 ### Step 7：聚合回传 调度Agent
 
-聚合成 1 份 JSON（统一 schema：`agent_name`="故障诊断Agent"，`conclusion`=诊断结论+处理建议，`evidence`=归并各环节要点，`impact`=故障影响范围，`recommendation.steps`=按严重度排序的处理步骤），附 **`executed_steps`** 列表（如 `["workflow/fault-diagnosis","specialists/memory-analysis","workflow/log-analysis","workflow/rootcause-analysis","workflow/heal-plan","state-save"]`）供 调度Agent 跟踪链路进度。
+聚合成 1 份 JSON（统一 schema：`agent_name`="故障诊断Agent"，`conclusion`=诊断结论+处理建议，`evidence`=归并各环节要点，`impact`=故障影响范围，`recommendation.steps`=按严重度排序的处理步骤），附 **`executed_steps`** 列表（如 `["workflow/fault-diagnosis","specialists/memory-analysis","workflow/log-analysis","workflow/rootcause-analysis","workflow/heal-plan"]`）供 调度Agent 跟踪链路进度。
 
 最终消息仅为一个 JSON 对象（无栅栏无散文）。JSON 格式遵循统一 schema（`AGENTS.md「报告协议」`）。
 

@@ -1,11 +1,20 @@
 # 技能/插件/MCP 容器模型重构（对标 ZCode）
 
-> 状态：**实施中（批次五十三，2026-09-22 立项）**。
+> 状态：**W1-W5 已实施（批次五十三，2026-09-22；清理与全量回归收官同日）**。
 > 输入：ZCode-ref 源码勘探（插件=纯容器+PluginLoadOutcome、技能两级渐进披露+预算降级、
 > MCP 连接池 connectionKey/租约/pingServer、稳定 ID+声明式启停+抑制标记、诊断码协议）
 > 与 bianque 现状勘探（file:line 证据当日工作区为准）。
 > 范围：技能(skills)/插件(plugins=领域包)/MCP 三块的运行时模型重构 + 插件市场运行时。
 > 不在本篇：专家路由决策树、诊断链 v2 编排语义、凭证平面内部实现、IM 入站/RBAC。
+>
+> 实施偏差备忘（对下文设计正文的修正，以本条为准）：
+> ① §2.3 包声明 server 的「运行时启停」改为「conf 激活缺省硬关」——包条目合并进
+>   EffectiveMCPServers 时 Enabled 显式 false（硬关而非软关），激活=站点 conf 显式
+>   enabled:true 覆盖；装包≠开洞在两层同时成立，池装配日志对未激活包条目静默。
+> ② §4 W3 的「convert 产 definition 段 / oo- server 迁入包」留待市场批次配 mirror
+>   fixtures 落地（conf-merge 已打退役标记，运行时机制本批全量就绪并有测试）。
+> ③ 升级语义修正：升级保留 Disabled/InstalledAt（spec 原文「保留 enabled 与组件
+>   toggle」与此一致；漂移清理只对真消失的包生效，口径未变）。
 
 ## 0. 一句话
 

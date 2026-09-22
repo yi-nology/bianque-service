@@ -12,8 +12,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cloudwego/eino/components/tool"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
@@ -240,20 +238,21 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 	if !ok {
 		return fail("工具引用非法（须 server.tool 形式）: " + node.Tool)
 	}
-	base, err := s.toolsForServer(ctx, server, []string{name})
-	if err != nil {
-		return fail("取 MCP 工具失败: " + err.Error())
-	}
-	inv, ok := base.(tool.InvokableTool)
-	if !ok {
-		return fail("工具不可调用（非 InvokableTool）: " + node.Tool)
+	if s.d().Runner == nil {
+		return fail("Runner 未装配（测试直构场景）")
 	}
 	args := map[string]any{}
 	for k, v := range node.Args {
 		args[k] = chainRenderValue(v, st, sess.Host)
 	}
 	raw, _ := json.Marshal(args)
-	out, err := runner.WithTimeoutFor(s.execTimeout(), inv).InvokableRun(ctx, string(raw))
+	// 批次五十三（docs/PLUGIN_CONTAINER_SPEC.md §2.3）：链 tool 节点改走 InvokeTool
+	// 单点出口——继承禁用检查（此前缺失：页面禁用的 server 链上仍可调）、统一超时与
+	// 操作审计门（readonly 白名单 auto_proceed，留痕口径与编排面一致）。
+	out, err := s.d().Runner.InvokeTool(ctx, runner.RunRequest{
+		AgentSlug: st.chainSlug, CaseID: sess.CaseID, SessionID: sess.SessionID,
+		Host: sess.Host, PolicyMode: sess.PolicyMode,
+	}, server, name, string(raw))
 	if err != nil {
 		return fail("工具执行失败: " + err.Error())
 	}

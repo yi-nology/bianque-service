@@ -120,10 +120,11 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 }
 
 // setupDomainPacks 领域包装配（平台化：文件管定义、DB 管状态；spec §3/§4）：种子落盘 →
-// 技能库/名册/路由表/链/元数据加载 → 初始插拔视图以 DB 为准（启停状态跨重启持久，spec §4；
-// 残留已卸载 slug 的行顺手清理）→ 写入快照持有点。返回技能库（Runner 装配用）与包警告。
+// 技能库/名册/路由表/链/元数据/MCP 声明加载 → 初始插拔视图以 DB 为准（启停状态跨重启
+// 持久，spec §4；残留已卸载 slug 的行顺手清理）→ 写入快照持有点。返回加载容器（批次
+// 五十三：MCPDecls 供池装配合并）与包警告。
 func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
-	log logx.Logger) (*skills.Library, []string, error) {
+	log logx.Logger) (*agents.LoadOutcome, []string, error) {
 	if err := seedExperts(cfg.Experts.Dir, initExpertsFlag(), log); err != nil {
 		return nil, nil, fmt.Errorf("seed 专家包落盘失败: %w", err)
 	}
@@ -157,27 +158,28 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 	}
 	snapStore.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib,
 		Plug: agents.NewPlugboard(reg.Slugs(), disabled), MCPDisabled: mcpOff})
-	return skillLib, warns, nil
+	return out, warns, nil
 }
 
 // setupMCPPool MCP 池装配：boot 首扫凭证 pack 类型（必须先于 pool 组装——conf 绑定
 // pack 分发类型的 fail-fast 校验与 staging 都发生在 pool 组装，晚注册会把合法绑定误判
 // 为配置错误，自挖 bug ①）→ conf 凭证引用 fail-fast → url 传输校验 → staging（密钥文件
-// 落盘 + env 追加）→ ServerConfig 构建。返回补发 credentials_staged 事件所需的装载账。
-func setupMCPPool(ctx context.Context, cfg *conf.Config, credReg *credentials.Registry,
-	credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
+// 落盘 + env 追加）→ ServerConfig 构建。servers=有效配置视图（批次五十三：conf ⊕ 包声明，
+// EffectiveMCPServers 产出）。返回补发 credentials_staged 事件所需的装载账。
+func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
+	credReg *credentials.Registry, credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
-	for _, w := range credReg.ReloadPacks(cfg.Experts.Dir) {
+	for _, w := range credReg.ReloadPacks(expertsDir) {
 		log.Warnf("凭证类型加载告警: %v", w)
 	}
 	var pool *agentkitmcp.Pool
 	stagedRefs := map[string][]string{}           // server→conf 引用（补发 credentials_staged 事件用）
 	stagedOut := map[string]*credentials.Staged{} // server→装载结果
-	if len(cfg.MCP.Servers) == 0 {
+	if len(servers) == 0 {
 		return pool, stagedRefs, stagedOut, nil
 	}
 	// conf 凭证引用 fail-fast：类型未声明属配置错误（spec §7.1），启动即败
-	for name, sc := range cfg.MCP.Servers {
+	for name, sc := range servers {
 		for _, ref := range sc.Credentials {
 			typ, _, _ := strings.Cut(ref, ":")
 			if _, ok := credReg.Get(typ); !ok {
@@ -186,9 +188,11 @@ func setupMCPPool(ctx context.Context, cfg *conf.Config, credReg *credentials.Re
 		}
 	}
 	var cfgs []agentkitmcp.ServerConfig
-	for name, srv := range cfg.MCP.Servers {
+	for name, srv := range servers {
 		if !srv.IsEnabled() {
-			log.Warnf("MCP server %s 已禁用（enabled=false），相关 agent 将走降级路径", name)
+			if srv.FromPack == "" { // 包条目未激活是常态（装包≠开洞），不噪音
+				log.Warnf("MCP server %s 已禁用（enabled=false），相关 agent 将走降级路径", name)
+			}
 			continue
 		}
 		// url 模式 fail-fast：凭证平面不覆盖 HTTP 传输（密钥走 headers 的 $ENV 引用）；
@@ -256,10 +260,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 
 	// ── 领域包装配（平台化：文件管定义、DB 管状态；spec §3/§4）──
-	skillLib, packWarns, err := setupDomainPacks(rootCtx, cfg, db, log)
+	outcome, packWarns, err := setupDomainPacks(rootCtx, cfg, db, log)
 	if err != nil {
 		return err
 	}
+	skillLib := outcome.Skills
+	// 有效 MCP 配置视图（批次五十三）：conf ⊕ 包声明——定义随包（版本化/升级不丢），
+	// 激活归 conf（同名覆盖；未激活的包 server 硬关并在池装配日志中静默）。
+	effectiveMCP := agents.EffectiveMCPServers(cfg.MCP.Servers, outcome.MCPDecls)
 	for _, w := range packWarns {
 		log.Warnf("领域包警告: %s", w)
 	}
@@ -315,7 +323,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
 
-	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, cfg, credReg, credStager, log)
+	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir, credReg, credStager, log)
 	if err != nil {
 		return err
 	}
@@ -529,7 +537,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// used_by 血缘（P3）：凭证页展示哪些包 requires_credentials 引用了该类型。
 	credSvc.SetPackRequires(experts.PackRequiresCredentials)
 	// boot 首扫已由 setupMCPPool 完成（幂等原子换面；此前此处重复扫描致告警双份）。
-	experts.SetMCPConf(cfg.MCP.Servers)
+	experts.SetMCPConf(effectiveMCP)
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
@@ -549,7 +557,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 
 	// ── 资产盘点（技能/MCP 独立管理页；mode 写回后走 experts.Reload 热生效）──
-	inventory := service.NewInventorySvc(&snapStore, cfg.MCP.Servers, cfg.Experts.Dir, db, bus)
+	inventory := service.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
 	inventory.SharePluginMut(pluginMut)
 	inventory.SetLineageHub(lineageHub)
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })

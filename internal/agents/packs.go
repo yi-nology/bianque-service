@@ -186,8 +186,16 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tool_manifest 加载失败: %w", err)
 	}
-	out := &LoadOutcome{Skills: skillLib, Manifests: manifests}
+	// 包声明 MCP server（批次五十三）：`definition` 段（定义面；激活仍归 conf）。
+	decls, dWarns, err := LoadMCPDecls(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("MCP 声明加载失败: %w", err)
+	}
+	out := &LoadOutcome{Skills: skillLib, Manifests: manifests, MCPDecls: decls}
 	for _, w := range mWarns {
+		out.Warn(DiagContractWarning, "", "%s", w)
+	}
+	for _, w := range dWarns {
 		out.Warn(DiagContractWarning, "", "%s", w)
 	}
 	dgs := &diagSink{}

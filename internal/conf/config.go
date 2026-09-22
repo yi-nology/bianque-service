@@ -459,6 +459,10 @@ type MCPServer struct {
 	// `<binary> selfcheck <server>`）。nil=缺省参与；第三方 MCP 二进制（如 k8sgpt
 	// serve --mcp）没有该子命令——置 false 跳过，可用性降级为 tools/list 懒探测。
 	Selfcheck *bool `yaml:"selfcheck"`
+	// FromPack 声明来源包（批次五十三：包携带 MCP 定义经 EffectiveMCPServers 注入；
+	// 运行时诊断字段不落配置文件）。空=conf 原生条目。禁用日志对包条目静默——
+	// 装包未激活是常态而非告警。
+	FromPack string `yaml:"-" json:"-"`
 }
 
 // DoSelfcheck 缺省参与自检（三态 nil=是）。

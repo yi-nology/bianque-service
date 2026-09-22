@@ -3,6 +3,11 @@ package main
 // conf-merge 子命令：把员工 MCP 关联片段幂等并入目标 conf 的 mcp.servers。
 // 基于 yaml.Node 操作（保留既有注释与键序）；已存在的 server 键一律不覆盖；
 // 写回前自动备份原文件。
+//
+// ⚠ 批次五十三起退役中（docs/PLUGIN_CONTAINER_SPEC.md §2.3）：包声明 MCP definition
+// 段成为员工 MCP 的原生归化产物（convert 直接产 <pack>/mcp/<server>.yaml，运行时
+// EffectiveMCPServers 合并、conf 显式 enabled 激活），conf 不再需要收编片段。本命令
+// 仅为存量站点与旧镜像工作流保留；新工作流禁用。
 
 import (
 	"bytes"
@@ -14,6 +19,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const confMergeDeprecation = "提示: conf-merge 已进入退役期——批次五十三起员工 MCP 走包声明 definition 段" +
+	"（convert 产 <pack>/mcp/<server>.yaml + conf enabled 激活），本命令仅为存量工作流保留。\n"
+
 func cmdConfMerge(args []string) error {
 	fs := flag.NewFlagSet("conf-merge", flag.ExitOnError)
 	confPath := fs.String("conf", "", "目标 conf 文件（etc/config-<env>.yaml）")
@@ -22,6 +30,7 @@ func cmdConfMerge(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	fmt.Fprint(os.Stderr, confMergeDeprecation)
 	if *confPath == "" {
 		return fmt.Errorf("必须指定 -conf")
 	}

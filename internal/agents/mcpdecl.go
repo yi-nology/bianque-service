@@ -1,0 +1,117 @@
+// 包声明 MCP server（批次五十三，docs/PLUGIN_CONTAINER_SPEC.md §2.3，对齐 ZCode
+// 「插件携带 mcpServers」）：`<pack>/mcp/<server>.yaml` 的可选 `definition` 段声明
+// server 的启动定义（command/url/env/credentials…，字段与 conf.MCPServer 对齐）。
+// 职责切分：包=定义事实源（随包版本化/升级不丢），conf=激活事实源（同名覆盖、
+// 缺省不激活——装包≠开洞；激活须站点 conf 显式 enabled:true）。ToolManifest 的
+// 工具面契约语义不变（agentkit LoadToolManifests 忽略未知键，同文件双读互不干扰）。
+package agents
+
+import (
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+)
+
+// MCPDecl 包声明的 MCP server（定义 + 溯源）。
+type MCPDecl struct {
+	Server  string // server 名（文件名去 .yaml；= conf mcp.servers 键）
+	Pack    string // 声明方（"_shared" 或包名）
+	Def     conf.MCPServer
+	Enabled bool // 定义内 enabled 缺省 false（激活必须 conf 覆盖时为 true 才有意义）
+}
+
+// LoadMCPDecls 扫描 FS 中全部包级 MCP 声明：`_shared/mcp/` 基线 + 各包 `mcp/` 覆盖。
+// 冲突规则与 LoadToolManifests 一致：包整条覆盖 _shared 基线；包间同名按字典序第一个
+// 生效 + 警告。目录缺失=零声明（合法）。仅收录带 definition 段的文件（纯契约清单
+// 不产生 server 声明）。
+func LoadMCPDecls(fsys fs.FS) (map[string]MCPDecl, []string, error) {
+	out := map[string]MCPDecl{}
+	var warns []string
+	adopt := func(dir, owner string, isShared bool) error {
+		sub, err := fs.ReadDir(fsys, dir)
+		if err != nil {
+			return nil // 目录不存在=零声明，合法
+		}
+		for _, f := range sub {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".yaml") {
+				continue
+			}
+			server := strings.TrimSuffix(f.Name(), ".yaml")
+			raw, err := fs.ReadFile(fsys, path.Join(dir, f.Name()))
+			if err != nil {
+				return err
+			}
+			var doc struct {
+				Definition *conf.MCPServer `yaml:"definition"`
+				Enabled    *bool           `yaml:"enabled"`
+			}
+			if err := yaml.Unmarshal(raw, &doc); err != nil {
+				return err
+			}
+			if doc.Definition == nil {
+				continue // 纯契约清单：不产生 server 声明
+			}
+			if _, dup := out[server]; dup {
+				// 包间同名：字典序首个生效（与 LoadToolManifests 一致）；_shared 只补缺
+				//（包覆盖基线）。_shared 撞包静默让位，包间冲突警告暴露给人裁决。
+				if !isShared {
+					warns = append(warns, "MCP 声明跨包重复: "+server+"（字典序首个生效）")
+				}
+				continue
+			}
+			enabled := false // 缺省不激活：装包≠开洞，站点 conf enabled:true 才生效
+			if doc.Enabled != nil {
+				enabled = *doc.Enabled
+			}
+			out[server] = MCPDecl{Server: server, Pack: owner, Def: *doc.Definition, Enabled: enabled}
+		}
+		return nil
+	}
+	// 字典序遍历包（首见生效），_shared 最后只补缺（包覆盖基线）。
+	dirs, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	var packs []string
+	for _, d := range dirs {
+		if d.IsDir() && !strings.HasPrefix(d.Name(), "_") {
+			packs = append(packs, d.Name())
+		}
+	}
+	sort.Strings(packs)
+	for _, p := range packs {
+		if err := adopt(path.Join(p, "mcp"), p, false); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := adopt(path.Join("_shared", "mcp"), "_shared", true); err != nil {
+		return nil, nil, err
+	}
+	return out, warns, nil
+}
+
+// EffectiveMCPServers 有效 MCP 配置视图：conf（激活事实源）⊕ 包声明（定义事实源）。
+// 同名 conf 覆盖包声明（站点决策优先）；包声明条目 Enabled 置 false（硬关缺省）并
+// 带 FromPack 溯源——/health 与清单页可见、日志不噪音，激活后 FromPack 保留。
+func EffectiveMCPServers(servers map[string]conf.MCPServer, decls map[string]MCPDecl) map[string]conf.MCPServer {
+	out := make(map[string]conf.MCPServer, len(servers)+len(decls))
+	for name, s := range servers {
+		out[name] = s
+	}
+	for name, d := range decls {
+		if _, exists := out[name]; exists {
+			continue // conf 覆盖包声明
+		}
+		def := d.Def
+		def.FromPack = d.Pack
+		off := false
+		def.Enabled = &off
+		out[name] = def
+	}
+	return out
+}

@@ -38,6 +38,7 @@ type LoadOutcome struct {
 	Chains    map[string]*ChainDef
 	Skills    *skills.Library               // 技能库（随包热替换；引用校验与注入同源）
 	Manifests map[string]*pack.ToolManifest // MCP 工具面契约清单（对账用）
+	MCPDecls  map[string]MCPDecl            // 包声明 MCP server（定义面；conf 覆盖激活，批次五十三）
 	Diag      []Diagnostic                  // 结构化诊断（警告级；保序）
 }
 

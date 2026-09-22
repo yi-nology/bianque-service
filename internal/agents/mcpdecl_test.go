@@ -103,3 +103,25 @@ func TestEffectiveMCPServers(t *testing.T) {
 		t.Fatal("Enabled 应为显式 false 指针（硬关而非缺省开）")
 	}
 }
+
+// definition 内容合法性 fail-fast（批次五十三续）：command/url 互斥、都空、
+// url 带凭证引用——坏定义死在加载期（pack-lint/reload）而不是装包后进程启动。
+func TestLoadMCPDeclsInvalidDefinition(t *testing.T) {
+	cases := map[string]string{
+		"都配":  "definition:\n  command: [x]\n  url: http://x/mcp\n",
+		"都空":  "definition: {}\n",
+		"url凭证": "definition:\n  url: http://x/mcp\n  credentials: [ssh:*]\n",
+	}
+	for name, defYAML := range cases {
+		t.Run(name, func(t *testing.T) {
+			fs := mcpDeclFS(map[string]string{"k8s/mcp/broken.yaml": defYAML})
+			_, err := LoadExperts(fs, 5)
+			if err == nil {
+				t.Fatalf("%s: 应失败", name)
+			}
+			if !strings.Contains(err.Error(), "definition") {
+				t.Fatalf("错误应指向 definition: %v", err)
+			}
+		})
+	}
+}

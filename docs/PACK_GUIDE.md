@@ -198,6 +198,65 @@ tools:
 - 血缘焦点查询：`GET /api/v1/lineage?focus=<slug|技能名|server名>&depth=1|2` 返回邻接子图
   （谁依赖我/我依赖谁）；reload 响应带结构化 `impact`（版本/成熟度/工具面/引用边跃迁）
 
+### 4.2.1 包声明 MCP server（definition 段，可选——批次五十三）
+
+同一个 `<包>/mcp/<server>.yaml` 可以再带一个 `definition` 段：把 server 的**启动定义**
+随包分发（命令/端点/环境白名单/超时）。语义切分：**包=定义事实源，conf=激活事实源**——
+装包≠开洞，缺省硬关，激活须站点 conf `mcp.servers` 加同名条目（`enabled: true`，
+conf 同名覆盖包定义）：
+
+```yaml
+# <包>/mcp/oo-k8s-mcp.yaml（definition 与 4.2 契约清单同文件双读，互不干扰）
+name: oo-k8s-mcp
+enabled: false                      # 缺省不激活（声明性标记；运行时以 conf 为准）
+definition:
+  command: [npx, -y, mcp-server-kubernetes, --transport, stdio]
+  env: [KUBECONFIG=/root/config1]   # 白名单透传（procx 纪律同 conf 条目）
+  timeout: 30s
+  selfcheck: false
+tools:
+  - name: analyze
+    desc: 集群分析
+```
+
+- **激活**：站点 conf 加同名条目 `enabled: true`（可整段覆盖定义）→ 重启；未激活时
+  专家照常装配（能力降级不挡加载），清单页可见该 server（标记来源包）
+- **合法性 fail-fast**（pack-lint/reload 即拒，不等装包后启动）：`command` 与 `url`
+  二选一（都配/都空即错）；`url` 传输禁 `credentials` 引用（密钥走 headers `$ENV`）
+- **对账豁免**：包声明的 server 不触发「清单存在但 conf 未配置」告警（未激活是常态）
+- 卸载保护：包卸载（`DELETE /api/v1/plugins/<name>`）后其声明 server 一并消失——
+  激活了某 server 的站点卸载包前应先评估依赖
+
+### 4.2.2 内置工具授予（server: platform 保留名，可选——批次五十三续）
+
+专家 `tools` 授予的 `server` 名为保留名 `platform` 时，`allow` 按名解析**平台内置工具
+注册表**（不经 MCP 池、不受 MCP 启停影响）。现有注册表面：`script_validate`（脚本
+校验）、`search_knowledge`（知识检索；knowledge.dir 未配置时缺位）、`web_search`
+（公开资料检索；websearch.base_url 未配置时缺位）：
+
+```yaml
+# <包>/<专家>/agent.yaml
+tools:
+  - server: platform
+    allow: [script_validate, search_knowledge]
+```
+
+- 未注册的内置名 → 诚实缺失名单（prompt-tools 一致性守卫照常通告，专家不虚构工具）
+- 平台内置工具集随平台版本演进；注册表在 run.go 装配处单一维护
+
+### 4.2.3 包来源与市场运行时（provenance.json）
+
+包根可放 `provenance.json`（市场归化管线 `bq-markettool convert` 自动产物）标记来源：
+
+```json
+{"source": "openocta", "base_url": "https://openocta.com"}
+```
+
+- 存在即 `source=market`（控制台插件页徽标；`Origin` 取 base_url 域名）；缺省 `core`
+- `core` 包不可卸载/禁用（治理铁律）；`market` 包支持安装/升级/卸载（卸载目录移入
+  `experts/_trash` 可找回）与包级启停（禁用=加载期整包跳过）
+- 坏 JSON 不拒包：仍判 market，仅损失 Origin
+
 ### 4.3 凭证类型随包分发（credentials/*.yaml，可选）
 
 凭证是第四平面：类型声明式、实例加密落库、staging 注入 MCP server（全貌见

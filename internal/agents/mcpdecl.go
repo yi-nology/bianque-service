@@ -7,6 +7,7 @@
 package agents
 
 import (
+	"fmt"
 	"io/fs"
 	"path"
 	"sort"
@@ -55,6 +56,19 @@ func LoadMCPDecls(fsys fs.FS) (map[string]MCPDecl, []string, error) {
 			}
 			if doc.Definition == nil {
 				continue // 纯契约清单：不产生 server 声明
+			}
+			// 定义合法性 fail-fast（批次五十三续，与 boot 期 MCPServer 装配同律——
+			// 让坏定义死在 pack-lint/加载期而不是装包后的进程启动）：
+			// command 与 url 二选一（都空/都配即错）；url 模式禁凭证引用
+			//（凭证平面不覆盖 HTTP 传输，密钥走 headers $ENV）。
+			d := doc.Definition
+			switch {
+			case len(d.Command) > 0 && d.URL != "":
+				return fmt.Errorf("%s/%s: definition command 与 url 互斥（都配）", owner, f.Name())
+			case len(d.Command) == 0 && d.URL == "":
+				return fmt.Errorf("%s/%s: definition command 与 url 都未配置", owner, f.Name())
+			case d.URL != "" && len(d.Credentials) > 0:
+				return fmt.Errorf("%s/%s: definition url 传输不支持凭证引用（密钥走 headers $ENV）", owner, f.Name())
 			}
 			if _, dup := out[server]; dup {
 				// 包间同名：字典序首个生效（与 LoadToolManifests 一致）；_shared 只补缺

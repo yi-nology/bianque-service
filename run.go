@@ -60,6 +60,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/cloudwego/eino/components/tool"
+	hertzapp "github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 )
 
@@ -72,6 +73,7 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
+		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                // 批次五十三：技能清单预算/全文上限
 		WithGuardEnabled(cfg.GuardOn()).                                                              // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithAudit(policyGate, auditEmit)
 }
@@ -676,7 +678,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	// 安全响应头（全局）：nosniff/防点击劫持/引用策略 + 基础 CSP。API 响应上 CSP 无效
 	// 但无害（浏览器只在 HTML 导航时执行）。
-	h.Use(func(ctx context.Context, c *app.RequestContext) {
+	h.Use(func(ctx context.Context, c *hertzapp.RequestContext) {
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")

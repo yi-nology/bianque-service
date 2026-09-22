@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -129,6 +130,13 @@ type Config struct {
 	Experts struct {
 		Dir string `yaml:"dir"`
 	} `yaml:"experts"`
+
+	// Skills 技能上下文预算（批次五十三，对标 ZCode 渐进披露预算）：清单超限确定性
+	// 降级、use_skill 全文截断。0=缺省（list 20000 / cap 100000）；负数=显式不限。
+	Skills struct {
+		ListBudget int `yaml:"list_budget_bytes"` // on_demand 清单注入预算（缺省 20000）
+		ContentCap int `yaml:"content_cap_bytes"` // use_skill 全文上限（缺省 100000）
+	} `yaml:"skills"`
 
 	// WebSearch P5 概念类兜底的公开资料检索（SearXNG 自建实例）。base_url 空=关闭：
 	// 概念类问题走引导话术如实降级（不派发环节、不产生 LLM 调用）。
@@ -271,7 +279,10 @@ type Config struct {
 	OTel OTelConfig `yaml:"otel"`
 
 	Auth struct {
-		Enabled   bool     `yaml:"enabled"`    // true=API 强制 Bearer JWT
+		// Enabled 鉴权总闸（指针三态；nil=缺省 true——2026-09-22 安全批起 secure by
+		// default：无 auth 段的新部署强制登录。存量开发/e2e 配置须显式 enabled: false）。
+		// env BQ_AUTH_ENABLED=0 可临时回到无鉴权模式。
+		Enabled   *bool    `yaml:"enabled"`
 		JWTSecret string   `yaml:"jwt_secret"` // HS256 签名密钥（enabled 时必填）
 		TokenTTL  Duration `yaml:"token_ttl"`  // 默认 12h
 		User      string   `yaml:"user"`       // mint 默认用户
@@ -306,6 +317,36 @@ type Config struct {
 		Enable        *bool `yaml:"enable"`         // 三态，nil=缺省开
 		RetentionDays int   `yaml:"retention_days"` // 默认 30
 	} `yaml:"access_log"`
+
+	// Security 边界安全面（2026-09-22 安全批）：当前只承载 XFF 可信代理声明。
+	Security struct {
+		// TrustedProxies 可信反代地址（CIDR 或单 IP）。仅当 TCP 对端落在清单内时才
+		// 采信 X-Forwarded-For（取最右一跳为真实客户端）；缺省空=一律不信任 XFF——
+		// 直连场景伪造 XFF 可重置匿名 IP 配额。反代部署（如 openresty 前置）须把
+		// 反代出口地址列入（并确保反代设置 X-Forwarded-For）。
+		TrustedProxies []string `yaml:"trusted_proxies"`
+	} `yaml:"security"`
+}
+
+// AuthEnabled 鉴权总闸（nil=缺省开，secure by default）。
+func (c *Config) AuthEnabled() bool { return c.Auth.Enabled == nil || *c.Auth.Enabled }
+
+// TrustedProxyNets 可信反代网段（解析失败的项跳过——配置错误不拦启动，只降级为不信任）。
+func (c *Config) TrustedProxyNets() []*net.IPNet {
+	var out []*net.IPNet
+	for _, s := range c.Security.TrustedProxies {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if !strings.Contains(s, "/") {
+			s += "/32"
+		}
+		if _, ipnet, err := net.ParseCIDR(s); err == nil {
+			out = append(out, ipnet)
+		}
+	}
+	return out
 }
 
 // IsolationEnabled 会话隔离开关（nil=缺省开）。
@@ -536,6 +577,10 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_JWT_SECRET"); v != "" {
 		c.Auth.JWTSecret = v
 	}
+	if v := os.Getenv("BQ_AUTH_ENABLED"); v != "" {
+		on := !(v == "0" || strings.EqualFold(v, "false"))
+		c.Auth.Enabled = &on
+	}
 	if v := os.Getenv("BQ_ADMIN_USER"); v != "" {
 		c.Auth.AdminUser = v
 	}
@@ -700,8 +745,11 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("mode 非法: %q（standalone|cluster）", c.Mode)
 	}
-	if c.Auth.Enabled && c.Auth.JWTSecret == "" {
-		return fmt.Errorf("auth.enabled=true 需要 auth.jwt_secret")
+	// 强制鉴权下的密钥要求：cluster 副本必须共享同一 jwt_secret（重启/漂移会话态
+	// 一致性），缺了拒绝启动；standalone 缺密钥时 run.go 自动生成进程内随机密钥
+	//（不可伪造方向，代价仅重启后登录态失效），不拦启动。
+	if c.AuthEnabled() && c.Auth.JWTSecret == "" && c.Mode == "cluster" {
+		return fmt.Errorf("cluster 模式下 auth.enabled=true 需要 auth.jwt_secret（全副本共享）")
 	}
 	switch c.Approval.DefaultMode {
 	case "", "confirm", "auto", "plan", "full": // 空=confirm 缺省（applyDefaults 会补齐；手工构造配置直调 validate 也合法）

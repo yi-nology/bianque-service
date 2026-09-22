@@ -55,21 +55,23 @@ type RunRequest struct {
 
 // Runner agent 运行时。
 type Runner struct {
-	reg            *agents.Registry
-	pool           *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
-	todoStore      TodoStore         // 会话任务清单（批次四十八；缺省进程内，水平扩展经 WithTodoStore 换 PG 后端）
-	models         *llm.ModelRouter
-	skills         *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
-	skillOverrides map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
-	mcpDisabled    map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
-	builtin        map[string][]tool.BaseTool                                 // 内置工具（按 slug），与 MCP 工具合并
-	toolTimeout    time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
-	auditGate      *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
-	auditEmitter   func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
-	outputBudget   int                                                        // 单次工具输出预算字节（A4；≤0=关闭）
-	spillRoot      string                                                     // 预算溢出落盘根目录（<root>/<sessionID>）
-	maskEnabled    bool                                                       // 低敏感掩码回填（A3；默认关）
-	guardEnabled   bool                                                       // 身份守卫（默认关；conf identity_guard.enable 注入）
+	reg             *agents.Registry
+	pool            *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
+	todoStore       TodoStore         // 会话任务清单（批次四十八；缺省进程内，水平扩展经 WithTodoStore 换 PG 后端）
+	models          *llm.ModelRouter
+	skills          *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skillOverrides  map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
+	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
+	builtin         map[string][]tool.BaseTool                                 // 内置工具（按 slug），与 MCP 工具合并
+	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
+	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
+	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
+	outputBudget    int                                                        // 单次工具输出预算字节（A4；≤0=关闭）
+	spillRoot       string                                                     // 预算溢出落盘根目录（<root>/<sessionID>）
+	maskEnabled     bool                                                       // 低敏感掩码回填（A3；默认关）
+	guardEnabled    bool                                                       // 身份守卫（默认关；conf identity_guard.enable 注入）
+	skillListBudget int                                                        // on_demand 清单注入预算（批次五十三；0=未配置用缺省，负=不限）
+	skillContentCap int                                                        // use_skill 全文上限（批次五十三；0=未配置用缺省，负=不限）
 }
 
 // NewRunner 构造。
@@ -201,8 +203,11 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		if terr != nil {
 			return nil, fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
 		}
+		if it, ok := st.(tool.InvokableTool); ok { // 全文上限（批次五十三；渐进披露第二级预算）
+			st = skillContentCapTool{cap: r.skillContentCapOrDefault(), InvokableTool: it}
+		}
 		if it, ok := st.(tool.InvokableTool); ok && r.guardEnabled && req.OnViolation != nil {
-			st = WithIdentityGate(it, r.skills, req.OnViolation) // 身份守卫（该工具无其他包装，内层即本层）
+			st = WithIdentityGate(it, r.skills, req.OnViolation) // 身份守卫（包在全文上限外）
 		}
 		tools = append(tools, st)
 	}
@@ -357,7 +362,9 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 		system += "\n\n" + strings.Join(staticLoaded, "\n\n")
 	}
 	if len(onDemandMetas) > 0 {
-		system += "\n\n" + skill.ListPrompt(onDemandMetas)
+		// 批次五十三：清单注入带确定性预算降级（超限→纯名单→截断注明），防技能大包
+		// 把系统提示撑爆；形态可测试（skill_budget.go）。
+		system += "\n\n" + renderSkillList(onDemandMetas, r.skillListBudgetOrDefault())
 	}
 
 	var b strings.Builder

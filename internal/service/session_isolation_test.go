@@ -226,7 +226,7 @@ func TestResolveShareIssuesReadOnlyJWT(t *testing.T) {
 	if err := s.RevokeShare(ctx, sess.SessionID); err != nil {
 		t.Fatalf("撤销: %v", err)
 	}
-	if _, _, err := s.ResolveShare(ctx, rows[0].Token); err == nil {
+	if _, _, err := s.ResolveShare(ctx, shareToken); err == nil {
 		t.Fatal("撤销后 resolve 应 404")
 	}
 }

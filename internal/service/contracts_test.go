@@ -106,7 +106,7 @@ func TestReconcileToolContracts(t *testing.T) {
 		{Server: "sec", Allow: []string{"collect", "undeclared-x"}, MinVersion: "3.0.0"},
 		{Server: "unlisted", Allow: []string{"whatever"}}, // 无清单 → 不对账
 	})
-	warns := reconcileToolContracts(reg, lib, manifests, map[string]conf.MCPServer{"sec": {Command: []string{"x"}}})
+	warns := reconcileToolContracts(reg, lib, manifests, map[string]conf.MCPServer{"sec": {Command: []string{"x"}}}, nil)
 	join := strings.Join(warns, "\n")
 	for _, want := range []string{
 		"undeclared-x 未在 tool_manifest 声明",

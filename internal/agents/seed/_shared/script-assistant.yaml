@@ -9,6 +9,8 @@ prompt_file: _shared/prompts/script-assistant.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
 tools:
+- server: platform
+  allow: [script_validate]
 - server: script-assistant
   allow:
   - get_system_env

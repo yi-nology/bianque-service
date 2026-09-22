@@ -67,13 +67,14 @@ import (
 // 为 nil——WithSkillOverrides 直存字段，nil 与「不调」等价（runner.go 直存语义）。
 func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter,
 	skillsLib *skills.Library, overrides map[string][]string, cfg *conf.Config,
-	builtin map[string][]tool.BaseTool, policyGate *policy.Gate,
+	builtin map[string][]tool.BaseTool, builtinRegistry map[string]tool.BaseTool,
+	policyGate *policy.Gate,
 	auditEmit func(runner.RunRequest, string, policy.Decision)) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
-		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).
-		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
-		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                // 批次五十三：技能清单预算/全文上限
-		WithGuardEnabled(cfg.GuardOn()).                                                              // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry). // 内置工具：slug 兼容路径 + platform 授予注册表
+		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).              // A3/A4 输出治理
+		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                             // 批次五十三：技能清单预算/全文上限
+		WithGuardEnabled(cfg.GuardOn()).                                                                           // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithAudit(policyGate, auditEmit)
 }
 
@@ -367,13 +368,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err != nil {
 		return fmt.Errorf("script_validate 装配失败: %w", err)
 	}
+	// 平台内置工具注册表（批次五十三续：授予驱动——agent.yaml `tools: [{server: platform,
+	// allow: [...]}]` 按名解析；键=工具注册名）。builtin（按 slug）为存量包兼容路径，
+	// 两种来源在 Runner 侧按工具名去重，新种子双路径并存不双注入。
+	builtinRegistry := map[string]tool.BaseTool{"script_validate": scriptValidate}
 	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
 
 	// 知识检索（本机 rag.Local，TF-IDF；无外部依赖——替代 RAGFlow，A11）。
 	var kbLocal *rag.Local
 	if l, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
 		kbLocal = l
-		builtin["platform/knowledge-base"] = []tool.BaseTool{kbLocal.AsTool()}
+		kbTool := l.AsTool()
+		builtinRegistry["search_knowledge"] = kbTool
+		builtin["platform/knowledge-base"] = []tool.BaseTool{kbTool}
 		log.Infof("知识库已索引: dir=%s", cfg.Knowledge.Dir)
 	} else {
 		log.Warnf("知识库目录不可用（%s），knowledge-base 将走降级: %v", cfg.Knowledge.Dir, err)
@@ -385,7 +392,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if cfg.WebSearch.BaseURL != "" {
 		ws := search.NewSearxng(cfg.WebSearch.BaseURL, cfg.WebSearch.Timeout.Std())
 		ws.DefaultTopK = cfg.WebSearch.TopK
-		builtin["platform/websearch"] = []tool.BaseTool{ws.AsTool()}
+		wsTool := ws.AsTool()
+		builtinRegistry["web_search"] = wsTool
+		builtin["platform/websearch"] = []tool.BaseTool{wsTool}
 		websearchSvc = ws
 		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
 	}
@@ -412,7 +421,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	auditEmit := func(req runner.RunRequest, toolName string, dec policy.Decision) {
 		sched.PublishOperationAudited(req.SessionID, req.CaseID, req.StepID, toolName, dec, policy.Normalize(req.PolicyMode))
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, policyGate, auditEmit)
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, policyGate, auditEmit)
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug)
 	if err != nil {
@@ -551,7 +560,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, policyGate, auditEmit)
+		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, policyGate, auditEmit)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug)
 		if err != nil {
 			return err

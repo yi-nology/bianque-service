@@ -6,7 +6,10 @@ status: active
 temperature: 0.1
 max_iterations: 10
 prompt_file: _shared/prompts/knowledge-base.md
-tools: []
+tools:
+- server: platform
+  allow: [search_knowledge]
+
 dispatch_allow: []
 route_priority: P4
 route_keywords:

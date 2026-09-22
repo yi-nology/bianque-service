@@ -62,7 +62,8 @@ type Runner struct {
 	skills          *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides  map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
 	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
-	builtin         map[string][]tool.BaseTool                                 // 内置工具（按 slug），与 MCP 工具合并
+	builtin         map[string][]tool.BaseTool                                 // 内置工具（按 slug；兼容路径，授予化前遗留）
+	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
 	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
@@ -125,8 +126,17 @@ func (r *Runner) WithSkillOverrides(m map[string][]string) *Runner {
 }
 
 // WithBuiltinTools 注入内置工具（key=agent slug，value=该 agent 可用的非 MCP 工具）。
+// ⚠ 批次五十三续起为兼容路径（seed 只补缺不覆盖，存量包无法自动获得 platform 授予）；
+// 新包一律用 agent.yaml `tools: [{server: platform, allow: [...]}]` 授予驱动。
 func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 	r.builtin = m
+	return r
+}
+
+// WithBuiltinRegistry 注入平台内置工具注册表（名→工具；agent.yaml
+// `tools: [{server: platform, allow: [...]}]` 授予的解析源）。
+func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
+	r.builtinRegistry = m
 	return r
 }
 
@@ -423,6 +433,7 @@ func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
 // 工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，部分失败
 // 时可用工具照常返回（既有容忍语义不变）。
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, []string, error) {
+	var mcpMissing []string
 	builtins := r.builtin[def.Slug]
 	if len(def.Tools) == 0 {
 		return r.applyGuard(req, builtins), nil, nil
@@ -440,18 +451,43 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 		active = filtered
 	}
-	if len(active) == 0 {
-		return r.applyGuard(req, builtins), grantServers(def.Tools), nil
+	// platform 保留 server 拆分（批次五十三续）：授予驱动的内置工具，不经 MCP 池。
+	// 与 legacy 按 slug 注入合并，按工具名去重（新种子两种来源并存时防双注入）。
+	var mcpGrants []agents.ToolGrant
+	var grantBuiltins []tool.BaseTool
+	for _, g := range active {
+		if g.Server != agents.BuiltinServerName {
+			mcpGrants = append(mcpGrants, g)
+			continue
+		}
+		for _, name := range g.Allow {
+			if t, ok := r.builtinRegistry[name]; ok {
+				grantBuiltins = append(grantBuiltins, t)
+			} else {
+				mcpMissing = append(mcpMissing, agents.BuiltinServerName+"/"+name)
+			}
+		}
+	}
+	builtins = dedupTools(append(append([]tool.BaseTool{}, r.builtin[def.Slug]...), grantBuiltins...))
+	if len(mcpGrants) == 0 {
+		// 缺失名单按未过滤的 MCP 授予报（被禁用的 server 也要如实告知——toolsurface 纪律）；
+		// platform 授予不是 MCP，不入名单。
+		var allMcp []string
+		for _, g := range def.Tools {
+			if g.Server != agents.BuiltinServerName {
+				allMcp = append(allMcp, g.Server)
+			}
+		}
+		return r.applyGuard(req, builtins), dedupeStrings(append(mcpMissing, allMcp...)), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
-		return r.applyGuard(req, builtins), grantServers(active), nil
+		return r.applyGuard(req, builtins), append(mcpMissing, grantServers(mcpGrants)...), nil
 	}
 	var mcpTools []tool.BaseTool
-	var mcpMissing []string
-	for _, t := range active {
+	for _, t := range mcpGrants {
 		st, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
 		if err == nil {
 			st = mcpclient.WrapErrorAsObservation(st)
@@ -530,6 +566,38 @@ func (r *Runner) applyGuard(req RunRequest, tools []tool.BaseTool) []tool.BaseTo
 }
 
 // toolName 从工具元信息取名（Info 失败回退空串——留痕的 tool 字段允许空，裁决不受影响）。
+// dedupeStrings 字符串去重（保序）。
+func dedupeStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0]
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// dedupTools 按工具注册名去重（保序）：legacy slug 注入与 platform 授予两种来源
+// 并存时防双注入（批次五十三续）。
+func dedupTools(tools []tool.BaseTool) []tool.BaseTool {
+	seen := map[string]bool{}
+	out := make([]tool.BaseTool, 0, len(tools))
+	for _, t := range tools {
+		name := toolName(t)
+		if name == "" { // 无注册名（测试假体等）不参与去重，直接保留
+			out = append(out, t)
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func toolName(t tool.BaseTool) string {
 	if info, err := t.Info(context.Background()); err == nil && info != nil {
 		return info.Name

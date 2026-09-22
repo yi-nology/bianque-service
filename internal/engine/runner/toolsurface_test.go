@@ -5,6 +5,8 @@ package runner
 
 import (
 	"context"
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
 	"strings"
 	"testing"
 
@@ -56,6 +58,58 @@ func TestToolsForMissingWhenDisabled(t *testing.T) {
 	}
 	if len(missing) != 1 || missing[0] != "ask-ops" {
 		t.Fatalf("缺失名单不符: %v", missing)
+	}
+}
+
+// namedTool 带注册名的工具假体（platform 授予去重/解析测试用）。
+type namedTool struct{ name, out string }
+
+func (f namedTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: f.name}, nil
+}
+
+func (f namedTool) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (string, error) {
+	return f.out, nil
+}
+
+// platform 保留 server（批次五十三续）：授予驱动内置工具注册表解析；
+// 未注册名报 platform/<name> 缺失；legacy slug 注入与授予并存时按工具名去重。
+func TestToolsForPlatformGrant(t *testing.T) {
+	plat := &agents.AgentDef{Slug: "specialists/plat", Name: "P", Layer: "expert", Kind: agents.KindLLM,
+		PromptFile: "prompt.md", MaxIterations: 3,
+		Tools: []agents.ToolGrant{
+			{Server: agents.BuiltinServerName, Allow: []string{"script_validate", "ghost_tool"}},
+		}}
+	reg := NewRunner(testReg(t, plat), nil, nil).
+		WithBuiltinRegistry(map[string]tool.BaseTool{"script_validate": namedTool{name: "script_validate"}})
+	tools, missing, err := reg.toolsFor(context.Background(), plat, RunRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0] != "platform/ghost_tool" {
+		t.Fatalf("未注册内置工具应报缺失: %v", missing)
+	}
+	names := map[string]bool{}
+	for _, tl := range tools {
+		names[toolName(tl)] = true
+	}
+	if len(tools) != 1 || !names["script_validate"] {
+		t.Fatalf("授予的内置工具应注入: %v", names)
+	}
+
+	// 双来源去重：legacy slug 注入同名工具只保留一份。
+	legacy := &agents.AgentDef{Slug: "specialists/plat2", Name: "P2", Layer: "expert", Kind: agents.KindLLM,
+		PromptFile: "prompt.md", MaxIterations: 3,
+		Tools: []agents.ToolGrant{{Server: agents.BuiltinServerName, Allow: []string{"script_validate"}}}}
+	r2 := NewRunner(testReg(t, legacy), nil, nil).
+		WithBuiltinRegistry(map[string]tool.BaseTool{"script_validate": namedTool{name: "script_validate"}}).
+		WithBuiltinTools(map[string][]tool.BaseTool{"specialists/plat2": {namedTool{name: "script_validate"}, namedTool{name: "other"}}})
+	tools2, _, err := r2.toolsFor(context.Background(), legacy, RunRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools2) != 2 { // script_validate 去重为 1 + fake 工具 "w"（不同名）
+		t.Fatalf("双来源应按名去重: %d", len(tools2))
 	}
 }
 

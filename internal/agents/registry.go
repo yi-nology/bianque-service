@@ -32,7 +32,15 @@ const (
 	KindStub   = "stub"   // 占位专家：固定低置信报告，验证协议往返
 )
 
+// BuiltinServerName 内置工具保留 server 名（批次五十三续）：tools 授予
+// `server: platform` 时，Allow 按名解析平台内置工具注册表（script_validate/
+// search_knowledge/web_search 等），不经 MCP 池、不受 mcp 启停影响。与旧
+// 「按 slug 硬编码注入」路径并存兼容（seed 只补缺不覆盖，存量包无法自动获得
+// 授予，Runner 侧按工具名去重防双注入）。
+const BuiltinServerName = "platform"
+
 // ToolGrant 一次 MCP server 的工具白名单授予；Allow 空 = 该 server 全部工具。
+// Server=BuiltinServerName（"platform"）为保留名：授予平台内置工具（非 MCP）。
 type ToolGrant struct {
 	Server     string   `yaml:"server"`
 	Allow      []string `yaml:"allow"`

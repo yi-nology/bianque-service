@@ -8483,8 +8483,9 @@ func (p *ShareView) String() string {
 }
 
 type ShareResolveView struct {
-	Token     string `thrift:"token,1" form:"token" json:"token" query:"token"`
-	SessionID string `thrift:"session_id,2" form:"session_id" json:"session_id" query:"session_id"`
+	Token      string `thrift:"token,1" form:"token" json:"token" query:"token"`
+	SessionID  string `thrift:"session_id,2" form:"session_id" json:"session_id" query:"session_id"`
+	ShareToken string `thrift:"share_token,3" form:"share_token" json:"share_token" query:"share_token"`
 }
 
 func NewShareResolveView() *ShareResolveView {
@@ -8502,9 +8503,14 @@ func (p *ShareResolveView) GetSessionID() (v string) {
 	return p.SessionID
 }
 
+func (p *ShareResolveView) GetShareToken() (v string) {
+	return p.ShareToken
+}
+
 var fieldIDToName_ShareResolveView = map[int16]string{
 	1: "token",
 	2: "session_id",
+	3: "share_token",
 }
 
 func (p *ShareResolveView) Read(iprot thrift.TProtocol) (err error) {

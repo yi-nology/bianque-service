@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/golang-jwt/jwt/v4"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
@@ -708,14 +710,25 @@ func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
 	return repo.RevokeSessionShare(ctx, s.db, sessionID)
 }
 
-// ResolveShare 解析活跃分享 → 会话 ID（撤销/不存在返回 not found 语义错误）。
-func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, error) {
+// ResolveShare 解析活跃分享 → 会话 ID + 只读分享 JWT（撤销/不存在返回 not found 语义错误）。
+// share JWT（role=anonymous + share_session claim）：auth.enabled=true 后匿名持有者
+// 无法通过 Bearer 中间件，resolve 放行了、会话详情/事件仍全 401——分享页永远转圈
+//（2026-09-22 215 开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
+// 下可读对应会话，撤销分享即失效；role=anonymous 不得管理面，提问走匿名配额。
+func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, string, error) {
 	row, err := repo.GetSessionShareByToken(ctx, s.db, token)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", ekiterrors.NewNotFoundError("分享不存在或已撤销")
+			return "", "", ekiterrors.NewNotFoundError("分享不存在或已撤销")
 		}
-		return "", err
+		return "", "", err
 	}
-	return row.SessionID, nil
+	sid := row.SessionID
+	shareJWT, err := mw.JWTGenerateToken(jwt.MapClaims{
+		"sub": "share-reader", "role": "anonymous", "share_session": sid,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return sid, shareJWT, nil
 }

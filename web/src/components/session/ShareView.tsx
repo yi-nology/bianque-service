@@ -4,7 +4,7 @@
 import { Alert, Spin, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { resolveSessionShare } from '../../api/sessions';
-import { errMsg } from '../../api/client';
+import { errMsg, setToken, token as currentToken } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useSessionEvents } from '../../hooks/useSessionEvents';
 import { SessionHeader } from './SessionHeader';
@@ -22,6 +22,10 @@ export function ShareView({ token }: { token: string }) {
     resolveSessionShare(token)
       .then((r) => {
         if (!alive) return;
+        // auth.enabled 下匿名持有者无 Bearer：注入 resolve 签发的只读分享 JWT
+        //（role=anonymous，仅在活跃分享豁免下可读本会话；撤销即失效）。已登录
+        // 用户保留自己的 token 不覆盖。
+        if (!currentToken() && r.share_token) setToken(r.share_token);
         setSid(r.session_id);
         void selectSession(r.session_id);
       })

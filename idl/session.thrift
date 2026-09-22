@@ -234,4 +234,5 @@ struct ShareView {
 struct ShareResolveView {
     1: string token      (api.json="token")
     2: string session_id (api.json="session_id")
+    3: string share_token (api.json="share_token") // 只读分享 JWT：匿名持有者的会话读凭据（auth.enabled 下 resolve 401 缺口的闭合，2026-09-22）
 }

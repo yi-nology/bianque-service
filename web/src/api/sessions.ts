@@ -129,6 +129,6 @@ export function revokeSessionShare(sessionId: string): Promise<void> {
 }
 
 // 解析分享 → 会话 ID（撤销/不存在 404）。
-export function resolveSessionShare(token: string): Promise<{ token: string; session_id: string }> {
+export function resolveSessionShare(token: string): Promise<{ token: string; session_id: string; share_token: string }> {
   return get(`${BASE}/shares/${encodeURIComponent(token)}`);
 }

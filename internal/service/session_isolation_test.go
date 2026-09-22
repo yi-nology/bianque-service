@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
+
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
@@ -183,5 +186,47 @@ func TestAnonForcedFastThinking(t *testing.T) {
 	}
 	if userSess.Thinking != "" {
 		t.Fatalf("登录用户档位应空(auto), got %q", userSess.Thinking)
+	}
+}
+
+// T-share-jwt（2026-09-22 安全批补口）：resolve 签发的只读分享 JWT 必须可解析为
+// anonymous + share_session claim——auth.enabled 下匿名持有者靠它过 Bearer 中间件
+// 读取分享会话（撤销分享后 canView 豁免失效即自动断读）。
+func TestResolveShareIssuesReadOnlyJWT(t *testing.T) {
+	bianqueauth.New(bianqueauth.Config{Enabled: true, JWTSecret: "share-jwt-test-secret-0123456789", TokenTTL: time.Hour})
+	s := newIsoSvc(t, true, nil)
+	ctx := context.Background()
+	sess := &model.Session{SessionID: "sess-share-jwt", CaseID: "0922-sharejwt", Status: model.SessionSucceeded, Creator: "admin"}
+	if err := s.db.Create(sess).Error; err != nil {
+		t.Fatalf("建会话: %v", err)
+	}
+	shareRow, err := s.Share(ctx, sess.SessionID, "admin")
+	if err != nil {
+		t.Fatalf("建分享: %v", err)
+	}
+	shareToken := shareRow.Token
+	sid, shareJWT, err := s.ResolveShare(ctx, shareToken)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if sid != sess.SessionID || shareJWT == "" {
+		t.Fatalf("resolve 应返回 sid+shareJWT: %q %q", sid, shareJWT)
+	}
+	claims, err := mw.JWTParse(shareJWT)
+	if err != nil {
+		t.Fatalf("share JWT 应可解析: %v", err)
+	}
+	if got := claims["role"]; got != "anonymous" {
+		t.Fatalf("role 应为 anonymous, got %v", got)
+	}
+	if got := claims["share_session"]; got != sess.SessionID {
+		t.Fatalf("share_session 应指向会话, got %v", got)
+	}
+	// 分享撤销 → resolve 404（token 与会话读豁免同步失效）
+	if err := s.RevokeShare(ctx, sess.SessionID); err != nil {
+		t.Fatalf("撤销: %v", err)
+	}
+	if _, _, err := s.ResolveShare(ctx, rows[0].Token); err == nil {
+		t.Fatal("撤销后 resolve 应 404")
 	}
 }

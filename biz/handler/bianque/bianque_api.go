@@ -1798,12 +1798,12 @@ func ResolveSessionShare(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	sid, err := deps.Sessions.ResolveShare(ctx, req.Token)
+	sid, shareToken, err := deps.Sessions.ResolveShare(ctx, req.Token)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &session.ShareResolveView{Token: req.Token, SessionID: sid})
+	mw.SuccessResp(c, &session.ShareResolveView{Token: req.Token, SessionID: sid, ShareToken: shareToken})
 }
 
 // CompactSession 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact）：无视压力阈值

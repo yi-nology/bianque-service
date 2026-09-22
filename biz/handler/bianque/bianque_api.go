@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
@@ -130,7 +131,7 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover(), viewerOf(c))
@@ -146,6 +147,40 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 // （进程内总线不跨副本），轮询保证任意副本的 SSE 都能读全事件；15s 心跳。
 // 事件 ID 一律 bq_event 自增主键（发布点同步落库），回放与实时是同一单调空间。
 // @router /api/v1/sessions/:session_id/events [GET]
+// sseConnLimits SSE 连接上限（资源耗尽守卫，2026-09-22 安全批）：每条流 = 1 goroutine
+// + 每秒 1 次 DB 轮询，无上限时脚本化长连接可把 DB 连接池打满。每身份并发流
+// ssePerIdentityLimit，进程全局 sseTotalLimit；超限 429。
+const (
+	ssePerIdentityLimit = 8
+	sseTotalLimit       = 512
+)
+
+var sseConn = struct {
+	sync.Mutex
+	perIdentity map[string]int
+	total       int
+}{perIdentity: map[string]int{}}
+
+func sseAcquire(identity string) bool {
+	sseConn.Lock()
+	defer sseConn.Unlock()
+	if sseConn.total >= sseTotalLimit || sseConn.perIdentity[identity] >= ssePerIdentityLimit {
+		return false
+	}
+	sseConn.perIdentity[identity]++
+	sseConn.total++
+	return true
+}
+
+func sseRelease(identity string) {
+	sseConn.Lock()
+	defer sseConn.Unlock()
+	if sseConn.perIdentity[identity] > 0 {
+		sseConn.perIdentity[identity]--
+		sseConn.total--
+	}
+}
+
 func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	var req session.GetSessionEventsReq
 	if !bindReq(c, &req, "请求参数非法") {
@@ -154,6 +189,11 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	if !sessGuard(ctx, c, req.SessionID) {
 		return
 	}
+	if !sseAcquire(viewerOf(c).Identity) {
+		mw.ErrorResp(c, 429, "事件流连接数已达上限，请关闭空闲页面后重试")
+		return
+	}
+	defer sseRelease(viewerOf(c).Identity)
 
 	sessionID := req.SessionID
 	var after uint64
@@ -294,6 +334,16 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	// 报告按会话归属守卫（此前完全绕过隔离：枚举 case_id 可读任意终态报告）。
+	ok, err := deps.Sessions.CanViewCase(ctx, req.CaseID, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	if !ok {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该案例报告"))
+		return
+	}
 	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -311,7 +361,7 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -328,6 +378,9 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 // ProbeHost .
 // @router /api/v1/hosts/probe [GET]
 func ProbeHost(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req session.HostProbeReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -369,6 +422,9 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 // SetExpertEnabled .
 // @router /api/v1/experts/:slug/enabled [POST]
 func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req expert.SetExpertEnabledReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -388,6 +444,9 @@ func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
 // ReloadExperts .
 // @router /api/v1/experts/reload [POST]
 func ReloadExperts(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	warns, impact, err := deps.Experts.Reload(ctx)
 	if err != nil {
 		// 校验失败 400 + 逐条清单；旧专家视图继续服务（spec §7）
@@ -418,6 +477,9 @@ func impactViews(impact []service.Impact) []*expert.ReloadImpactView {
 // SetExpertSkills .
 // @router /api/v1/experts/skills [POST]
 func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req expert.SetExpertSkillsReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -471,6 +533,9 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 // SetSkillMode .
 // @router /api/v1/skills/mode [POST]
 func SetSkillMode(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req skill.SetSkillModeReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -530,6 +595,9 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 // SetSkillContent .
 // @router /api/v1/skills/content [POST]
 func SetSkillContent(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req skill.SetSkillContentReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -555,6 +623,9 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 // SetMcpEnabled .
 // @router /api/v1/mcp/enabled [POST]
 func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req mcp.SetMcpEnabledReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -676,6 +747,9 @@ func ListCredentials(ctx context.Context, c *app.RequestContext) {
 // CreateCredential .
 // @router /api/v1/credentials/create [POST]
 func CreateCredential(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req credential.CreateCredentialReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -692,6 +766,9 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 // UpdateCredential .
 // @router /api/v1/credentials/update [POST]
 func UpdateCredential(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req credential.UpdateCredentialReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -708,6 +785,9 @@ func UpdateCredential(ctx context.Context, c *app.RequestContext) {
 // DeleteCredential .
 // @router /api/v1/credentials/delete [POST]
 func DeleteCredential(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req credential.DeleteCredentialReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -725,6 +805,9 @@ func DeleteCredential(ctx context.Context, c *app.RequestContext) {
 // SetCredentialEnabled .
 // @router /api/v1/credentials/enabled [POST]
 func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req credential.SetCredentialEnabledReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -741,6 +824,9 @@ func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
 // TestCredential .
 // @router /api/v1/credentials/test [POST]
 func TestCredential(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req credential.TestCredentialReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -759,6 +845,9 @@ func TestCredential(ctx context.Context, c *app.RequestContext) {
 // ListAudit .
 // @router /api/v1/audit [GET]
 func ListAudit(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req audit.ListAuditReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -775,6 +864,9 @@ func ListAudit(ctx context.Context, c *app.RequestContext) {
 // ResyncCredentials .
 // @router /api/v1/credentials/resync [POST]
 func ResyncCredentials(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	operator := operatorOf(c)
 	results := deps.Credentials.Resync(ctx, operator)
 	resp := &credential.CredentialResyncListView{}
@@ -837,6 +929,9 @@ func ListAutomations(ctx context.Context, c *app.RequestContext) {
 // CreateAutomation .
 // @router /api/v1/automations/create [POST]
 func CreateAutomation(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req automation.AutomationSpecReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -860,6 +955,9 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 // UpdateAutomation .
 // @router /api/v1/automations/update [POST]
 func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req automation.UpdateAutomationReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -883,6 +981,9 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 // SetAutomationEnabled .
 // @router /api/v1/automations/enabled [POST]
 func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req automation.SetAutomationEnabledReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -898,6 +999,9 @@ func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 // DeleteAutomation .
 // @router /api/v1/automations/delete [POST]
 func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req automation.AutomationIDReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -912,6 +1016,9 @@ func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
 // TriggerAutomation .
 // @router /api/v1/automations/trigger [POST]
 func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req automation.AutomationIDReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -969,7 +1076,7 @@ func DistillSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -987,6 +1094,9 @@ func DistillSession(ctx context.Context, c *app.RequestContext) {
 // CreateSkill 新建技能文件并热生效（重复名 409）。
 // @router /api/v1/skills [POST]
 func CreateSkill(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req skill.CreateSkillReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -1108,6 +1218,9 @@ func ListChains(ctx context.Context, c *app.RequestContext) {
 // CreateChain 创建模板（slug 规则/DSL 校验/包链冲突，失败 400 带逐条清单）。
 // @router /api/v1/chains/create [POST]
 func CreateChain(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req chain.CreateChainReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1124,6 +1237,9 @@ func CreateChain(ctx context.Context, c *app.RequestContext) {
 // UpdateChain 更新（slug 不可变；spec 全量替换；启用中即时刷新引擎视图）。
 // @router /api/v1/chains/update [POST]
 func UpdateChain(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req chain.UpdateChainReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1154,6 +1270,9 @@ func GetChain(ctx context.Context, c *app.RequestContext) {
 // SetChainEnabled 启停（启用=当前 spec 全量复验；停用=从引擎视图摘除）。
 // @router /api/v1/chains/enabled [POST]
 func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req chain.SetChainEnabledReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1169,6 +1288,9 @@ func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
 // DeleteChain 删除（仅停用态；被 automation 绑定 409）。
 // @router /api/v1/chains/delete [POST]
 func DeleteChain(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req chain.ChainIDReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1183,6 +1305,9 @@ func DeleteChain(ctx context.Context, c *app.RequestContext) {
 // RunChain 手动触发（entry=chain 建会话，治理链零旁路；停用 409）。
 // @router /api/v1/chains/run [POST]
 func RunChain(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req chain.RunChainReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1270,6 +1395,9 @@ func GetLLMSettings(ctx context.Context, c *app.RequestContext) {
 // UpdateLLMSettings .
 // @router /api/v1/settings/llm/update [POST]
 func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req settings.UpdateLLMSettingsReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1301,6 +1429,9 @@ func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
 // TestLLMSettings .
 // @router /api/v1/settings/llm/test [POST]
 func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req settings.TestLLMReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1352,6 +1483,9 @@ func GetGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 // UpdateGovernanceSettings .
 // @router /api/v1/settings/governance/update [POST]
 func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req settings.UpdateGovernanceSettingsReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1473,7 +1607,7 @@ func DeleteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1496,7 +1630,7 @@ func PromoteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1515,7 +1649,7 @@ func SetSessionGoal(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1534,7 +1668,7 @@ func CancelSessionGoal(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1553,7 +1687,7 @@ func SetSessionThinking(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1588,7 +1722,7 @@ func RenameSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1606,7 +1740,7 @@ func DeleteSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1624,7 +1758,7 @@ func CreateSessionShare(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1646,7 +1780,7 @@ func RevokeSessionShare(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1680,7 +1814,7 @@ func CompactSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !sessGuard(ctx, c, req.SessionID) {
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -1701,7 +1835,7 @@ func Login(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	res, err := deps.Users.Login(ctx, req.Username, req.Password, req.ClientID)
+	res, err := deps.Users.Login(ctx, req.Username, req.Password, req.ClientID, clientIP(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1827,9 +1961,21 @@ func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
-// requireAdmin admin 专属端点守卫：非 admin 落 403 并返回 false。
+// requireAdmin admin 专属端点守卫（凭证/设置/技能/专家/链/自动化/审计等管理面）。
+// 语义随鉴权总闸分档：
+//   - auth.enabled=true：一律要求 admin（匿名/普通用户 403）。
+//   - auth.enabled=false（受信网络模式）：与其余 API 同语义放行匿名——但携带登录身份的
+//     非 admin 仍拒（低权账户不得因总闸关闭而获得管理面）。
 func requireAdmin(ctx context.Context, c *app.RequestContext) bool {
-	if !viewerOf(c).Admin() {
+	v := viewerOf(c)
+	if deps.Authn != nil && deps.Authn.Enabled() {
+		if !v.Admin() {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
+			return false
+		}
+		return true
+	}
+	if v.LoggedIn() && !v.Admin() {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
 		return false
 	}
@@ -1856,6 +2002,9 @@ func toInviteView(inv *model.InviteCode) *auth.InviteCodeView {
 func SetSessionMode(ctx context.Context, c *app.RequestContext) {
 	var req session.SetSessionModeReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, err := deps.Sessions.SetSessionMode(ctx, req.SessionID, req.Mode)

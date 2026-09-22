@@ -20,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
 )
@@ -450,6 +451,13 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 		}
 	}
 	url := credentials.Interpolate(h.URL, row.Name, fields, "")
+	// 探测目标出站守卫（SSRF）：字段插值后的 URL 可能被凭证字段值改写 host——拒回环/
+	// 链路本地（云元数据），私网放行（探测内网服务是本能力的目的；写面已收 admin）。
+	if err := netguard.CheckURL(url, true); err != nil {
+		res.LatencyMS = time.Since(start).Milliseconds()
+		res.Reason = "探测目标被出站守卫拒绝: " + err.Error()
+		return res
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -461,7 +469,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	if h.InsecureSkip {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
 	}
-	resp, err := (&http.Client{Transport: transport, Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: noRedirect}).Do(req)
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		res.Reason = "探测不可达: " + err.Error()

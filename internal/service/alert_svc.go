@@ -26,6 +26,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 )
 
 // alertHostRe 与 session_svc.hostRe 同字符集（超集校验失败回落 localhost——告警
@@ -68,11 +69,17 @@ type AlertSvc struct {
 	log            AlertLogger
 }
 
-// NewAlertSvc 构造；token 空=端点 403（不裸奔）。
+// NewAlertSvc 构造；token 空=端点 403（不裸奔）。回推客户端禁跟随重定向——重定向可把
+// 已过守卫的 URL 引到任意内网目标（SSRF 绕行）。
 func NewAlertSvc(db *gorm.DB, sessions *SessionSvc, bus *eventbus.Bus, token string, mergeWindow time.Duration, mergeMax int) *AlertSvc {
 	return &AlertSvc{db: db, sessions: sessions, bus: bus, token: token,
 		mergeWindow: mergeWindow, mergeMax: mergeMax,
-		callbackClient: &http.Client{Timeout: 5 * time.Second}}
+		callbackClient: &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect}}
+}
+
+// noRedirect 出站客户端统一的不跟随重定向策略（返回最后一份响应，不报错）。
+func noRedirect(req *http.Request, via []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // SetLog 注入日志（回推失败留痕）。
@@ -115,6 +122,14 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	}
 	if in.StartsAt == "" {
 		in.StartsAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	// 回推地址出站守卫（SSRF）：scheme 白名单 + 拒回环/链路本地（云元数据）；私网放行
+	//（内网 IM/内部回推是合法场景）。无守卫时持有 webhook_token 的告警源可让平台向
+	// 任意内网/元数据地址 POST 终态摘要。
+	if in.CallbackURL != "" {
+		if err := netguard.CheckURL(strings.TrimSpace(in.CallbackURL), true); err != nil {
+			return nil, ekiterrors.NewBadRequestError("callback_url 被出站守卫拒绝: " + err.Error())
+		}
 	}
 
 	// ① 快路径幂等：同 fingerprint+starts_at 已接待 → 复用既有会话（告警重发不重开）。
@@ -446,6 +461,11 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 	}
 	buf, err := json.Marshal(payload)
 	if err != nil {
+		return
+	}
+	// 发送前复核（存量行可能早于守卫生效；失败留痕不标记已通知，留给下轮扫描）。
+	if err := netguard.CheckURL(row.CallbackURL, true); err != nil {
+		s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
 		return
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, row.CallbackURL, bytes.NewReader(buf))

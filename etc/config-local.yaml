@@ -237,3 +237,8 @@ otel: # OpenTelemetry 被动观测面；endpoint 空 = noop 零开销
   endpoint: "" # OTLP gRPC，如 localhost:4317
   sample_ratio: 1.0
   insecure: true # 内网 collector 明文
+
+# ── 身份面（2026-09-22 安全批）：开发实例显式关鉴权；生产配置不写此段即默认强制登录 ──
+auth:
+  enabled: false # 开发/联调模式：API 全放行（缺省翻转为 true，见 conf.AuthEnabled）
+  admin_password: admin # 开发播种口令（显式 admin 值登录响应带改密标记；缺省随机生成）

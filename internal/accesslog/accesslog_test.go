@@ -2,6 +2,7 @@ package accesslog
 
 import (
 	"context"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestMiddlewareCapture(t *testing.T) {
 	db := openLogDB(t)
 	var mu sync.Mutex
 	var captured []model.AccessLog
-	l := New(db)
+	l := New(db, nil)
 	l.probe = func(r model.AccessLog) {
 		mu.Lock()
 		captured = append(captured, r)
@@ -64,8 +65,10 @@ func TestMiddlewareCapture(t *testing.T) {
 		t.Fatalf("应只采集 1 条（/health 跳过）, got %d", len(captured))
 	}
 	row := captured[0]
-	if row.IP != "203.0.113.7" || row.SessionID != "sess-1" || row.UserAgent != "e2e-probe/1.0" {
-		t.Fatalf("采集字段不符: %+v", row)
+	// 安全批 2026-09-22：未声明可信反代（New(db, nil)）时 XFF 不采信，IP 记直连地址
+	//（伪造 XFF 重置匿名 IP 配额的对抗面收口；RemoteIP 恒记对端供甄别）。
+	if row.IP != row.RemoteIP || row.SessionID != "sess-1" || row.UserAgent != "e2e-probe/1.0" {
+		t.Fatalf("采集字段不符（XFF 应被忽略）: %+v", row)
 	}
 	if row.Identity != "anon:browser-1" || row.Role != "anonymous" {
 		t.Fatalf("匿名身份应为 anon:browser-1: %+v", row)
@@ -75,10 +78,42 @@ func TestMiddlewareCapture(t *testing.T) {
 	}
 }
 
+// T6b：可信反代网段内才采信 XFF（取最右一跳=最贴近反代追加的真实客户端）。
+func TestXFFTrustedProxy(t *testing.T) {
+	db := openLogDB(t)
+	var mu sync.Mutex
+	var captured []model.AccessLog
+	_, trustAll, _ := net.ParseCIDR("0.0.0.0/0")
+	l := New(db, []*net.IPNet{trustAll})
+	l.probe = func(r model.AccessLog) {
+		mu.Lock()
+		captured = append(captured, r)
+		mu.Unlock()
+	}
+	defer l.Stop()
+
+	h := l.Middleware()
+	c := app.NewContext(1)
+	c.Request.Header.SetMethod("GET")
+	c.Request.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
+	c.Request.URI().SetPath("/api/v1/sessions/sess-1")
+	h(context.Background(), c)
+
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 1 {
+		t.Fatalf("应采集 1 条, got %d", len(captured))
+	}
+	if row := captured[0]; row.IP != "10.0.0.1" {
+		t.Fatalf("可信代理下应取 XFF 最右一跳 10.0.0.1, got %q", row.IP)
+	}
+}
+
 // T6：批量落库——Stop 后 channel 余量全部入库。
 func TestFlushOnStop(t *testing.T) {
 	db := openLogDB(t)
-	l := New(db)
+	l := New(db, nil)
 	h := l.Middleware()
 	for i := 0; i < 5; i++ {
 		c := app.NewContext(1)

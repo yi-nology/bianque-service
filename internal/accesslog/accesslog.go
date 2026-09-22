@@ -5,6 +5,7 @@ package accesslog
 
 import (
 	"context"
+	"net"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,8 @@ type Logger struct {
 	drop  atomic.Int64 // 写满丢弃计数（观测面：日志丢 = 面板缺口，不是数据错误）
 	done  chan struct{}
 	probe func(model.AccessLog) // 测试钩子（nil=仅落库）
+	// trusted 可信反代网段（XFF 采信边界；nil=不信任 X-Forwarded-For，IP 记直连地址）。
+	trusted []*net.IPNet
 }
 
 // 频道与批量参数：chan 1024 条余量（突发不丢）、批 64 条或 500ms flush 一次。
@@ -40,17 +43,30 @@ const (
 // skipPrefixes 不采集的前缀：探活/指标/静态资源（噪音，非用户行为）。
 var skipPrefixes = []string{"/health", "/ping", "/metrics", "/assets", "/console", "/favicon.ico"}
 
-// New 构造并启动异步落库 worker（Stop 收尾）。
-func New(db *gorm.DB) *Logger {
-	l := &Logger{db: db, ch: make(chan model.AccessLog, chanSize), done: make(chan struct{})}
+// New 构造并启动异步落库 worker（Stop 收尾）。trusted 为可信反代网段（可 nil=不信任
+// X-Forwarded-For，IP 列记直连地址）。
+func New(db *gorm.DB, trusted []*net.IPNet) *Logger {
+	l := &Logger{db: db, ch: make(chan model.AccessLog, chanSize), done: make(chan struct{}), trusted: trusted}
 	go l.worker()
 	return l
+}
+
+// sharePathRe 分享 resolve 路径：token 即凭据，原样落库等于把凭据写进日志
+// （bq_access_log 保留 30 天、admin 可查）——归一为 ***。
+var sharePathRe = regexp.MustCompile(`^(/api/v1/shares/)[^/]+`)
+
+// redactPath 落库前对凭据型路径段打码。
+func redactPath(path string) string {
+	if i := strings.Index(path, "/api/v1/shares/"); i >= 0 {
+		return path[:i] + sharePathRe.ReplaceAllString(path[i:], "$1***")
+	}
+	return path
 }
 
 // Middleware 返回采集中间件（须挂在 auth 中间件之后：身份取自其注入的上下文）。
 func (l *Logger) Middleware() app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		path := string(c.Request.URI().Path())
+		path := redactPath(string(c.Request.URI().Path()))
 		for _, pre := range skipPrefixes {
 			if strings.HasPrefix(path, pre) {
 				c.Next(ctx)
@@ -74,7 +90,7 @@ func (l *Logger) Middleware() app.HandlerFunc {
 		}
 		row := model.AccessLog{
 			Ts:        start,
-			IP:        firstXFF(c),
+			IP:        l.clientIP(c),
 			RemoteIP:  remoteIP(c),
 			Identity:  trunc(identity, 80),
 			Role:      role,
@@ -154,13 +170,34 @@ func (l *Logger) RunCleaner(ctx context.Context, retentionDays int) {
 	}()
 }
 
-// firstXFF X-Forwarded-For 首跳（反代场景的真实客户端；可伪造——RemoteIP 列并记甄别）。
-func firstXFF(c *app.RequestContext) string {
-	xff := string(c.GetHeader("X-Forwarded-For"))
-	if i := strings.IndexByte(xff, ','); i >= 0 {
-		xff = xff[:i]
+// clientIP 客户端 IP：仅当 TCP 对端落在可信反代网段内才采信 X-Forwarded-For（取最右
+// 一跳，与 handler 层 clientIP 同语义）；否则直连地址。RemoteIP 列恒记对端，供甄别。
+func (l *Logger) clientIP(c *app.RequestContext) string {
+	remote := remoteIP(c)
+	if xff := string(c.GetHeader("X-Forwarded-For")); xff != "" && l.ipTrusted(remote) {
+		if i := strings.LastIndexByte(xff, ','); i >= 0 {
+			xff = xff[i+1:]
+		}
+		return trunc(strings.TrimSpace(xff), 64)
 	}
-	return trunc(strings.TrimSpace(xff), 64)
+	return trunc(remote, 64)
+}
+
+// ipTrusted 对端是否在可信反代网段内。
+func (l *Logger) ipTrusted(remote string) bool {
+	if len(l.trusted) == 0 {
+		return false
+	}
+	ip := net.ParseIP(remote)
+	if ip == nil {
+		return false
+	}
+	for _, n := range l.trusted {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // remoteIP 直连地址（去端口）。

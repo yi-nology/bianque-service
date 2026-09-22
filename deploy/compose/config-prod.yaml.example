@@ -82,6 +82,14 @@ approval:
     timeout: 5m
     max_risk: 1
 
+auth: # 身份面（2026-09-22 安全批）：缺省强制登录（缺 auth 段=enabled true）；admin 口令
+  # 首启随机生成（启动日志一次性打印，登录后立即改密），也可 BQ_ADMIN_PASSWORD 注入。
+  jwt_secret: "<PLACEHOLDER_JWT_SECRET>" # cluster 全副本共享，缺失拒绝启动
+  token_ttl: 12h
+
+security:
+  trusted_proxies: [] # 前置反代（openresty/nginx）地址 CIDR；列入后才采信 X-Forwarded-For
+
 verdict_judge: # 结论合议层
   enabled: true
   flows: [fault_chain, pack_chain, patrol, healthcheck]

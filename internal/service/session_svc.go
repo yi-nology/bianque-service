@@ -71,8 +71,8 @@ func (s *SessionSvc) SetAnonForceFast(v bool) { s.anonForceFast = v }
 
 // canView 归属可见判定（isolation 关或 admin 恒真）：属主本人真；其余查活跃分享
 // （分享链接持有者与控制台同权读取，撤销即失效）；系统/存量（creator 空或机器身份）
-// 仅 admin。写操作复用同一判定——「可见即可操作」在会话域内等价（分享面只读语义
-// 由前端只读视图承担，API 面不做二次区分：注入/取消分享会话等价于链接持有者接管续问）。
+// 仅 admin。写操作不走此判定（见 CanManage）——分享只豁免读，避免「知道 session_id
+// 即可注入/删除」的写旁路。
 func (s *SessionSvc) canView(ctx context.Context, sess *model.Session, v Viewer) bool {
 	if !s.isolation || v.Admin() {
 		return true
@@ -93,6 +93,35 @@ func (s *SessionSvc) CanView(ctx context.Context, sessionID string, v Viewer) (b
 		return false, err
 	}
 	return s.canView(ctx, sess, v), nil
+}
+
+// CanManage 会话写操作守卫（注入/取消/删除/目标/分享管理等）：属主或 admin（isolation
+// 关=旧全权语义）。与 canView 的差异：活跃分享只豁免读——「分享可见≠可写」，与分享页
+// 只读形态（dc45c51）对齐，堵住「知道 session_id 即可注入/删除」的写旁路。
+func (s *SessionSvc) CanManage(ctx context.Context, sessionID string, v Viewer) (bool, error) {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if !s.isolation || v.Admin() {
+		return true, nil
+	}
+	return sess.Creator != "" && !model.IsMachineCreator(sess.Creator) && sess.Creator == v.Identity, nil
+}
+
+// CanViewCase 案例报告可见守卫（/cases/:case_id/report）：按 case_id 定位会话后走
+// canView——报告此前完全绕过会话隔离（IDOR），任何登录者/匿名者枚举 case_id 即可读
+// 任意会话的终态报告。
+func (s *SessionSvc) CanViewCase(ctx context.Context, caseID string, v Viewer) (bool, error) {
+	var sess model.Session
+	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, ekiterrors.NewNotFoundError(fmt.Sprintf("案例 %s 不存在", caseID))
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.canView(ctx, &sess, v), nil
 }
 
 // maxInputLen 会话输入上限（进 PendingInput 文本列并作为 LLM prompt 前缀——不设防会被

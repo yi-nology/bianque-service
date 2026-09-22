@@ -37,7 +37,7 @@ func ListAccessLogs(ctx context.Context, db *gorm.DB, f AccessLogFilter) ([]mode
 		q = q.Where("ip = ?", f.IP)
 	}
 	if f.PathPrefix != "" {
-		q = q.Where("path LIKE ?", f.PathPrefix+"%")
+		q = q.Where(`path LIKE ? ESCAPE '\'`, escapeLike(f.PathPrefix)+"%")
 	}
 	if f.Offset > 0 {
 		q = q.Offset(f.Offset)

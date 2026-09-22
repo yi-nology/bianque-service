@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 )
 
 // Notifier 审批事件 IM 推送（PHASE3_PLAN WP-N1）：审批单创建/决策/超时向 webhook 发卡片。
@@ -23,6 +24,9 @@ type Notifier struct {
 	baseURL        string // 控制台外网前缀（决策回链）；空则卡片不含链接
 	sessionReports bool   // 手工会话终态报告卡（settings 页热更新；缺省随 conf）
 	client         *http.Client
+	// skipOutboundGuard 出站守卫旁路（仅单测：httptest 回环服务器是测试夹具而非
+	// SSRF 面；生产路径恒过守卫）。
+	skipOutboundGuard bool
 }
 
 // NewNotifier 构造；channel 空 = wecom。
@@ -30,10 +34,12 @@ func NewNotifier(url, channel, baseURL string) *Notifier {
 	if channel == "" {
 		channel = "wecom"
 	}
-	return &Notifier{url: url, channel: channel, baseURL: baseURL, client: &http.Client{Timeout: 5 * time.Second}}
+	return &Notifier{url: url, channel: channel, baseURL: baseURL,
+		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect}}
 }
 
-// UpdateEndpoint 运行时改推送端点（settings 页热更新；逐次发送读）。
+// UpdateEndpoint 运行时改推送端点（settings 页热更新；逐次发送读）。URL 变更前调用方
+// 应先过 netguard.CheckURL（settings_svc 已校验）；发送侧同样复核（出站守卫双保险）。
 func (n *Notifier) UpdateEndpoint(url, channel, baseURL string) {
 	if channel == "" {
 		channel = "wecom"
@@ -176,6 +182,13 @@ func (n *Notifier) send(md, text string) {
 	}
 	go func() {
 		defer func() { _ = recover() }() // fire-and-forget：推送 panic 不允许炸掉审批主流程
+		// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
+		if !n.skipOutboundGuard {
+			if err := netguard.CheckURL(n.url, true); err != nil {
+				log.Printf("[WARN] IM 推送被出站守卫拒绝: err=%v", err)
+				return
+			}
+		}
 		resp, err := n.client.Post(n.url, "application/json", bytes.NewReader(data))
 		if err != nil {
 			// 失败留痕（实弹审计）：审批人等一张永远不会到的卡而平台零痕迹是最坏的

@@ -44,7 +44,9 @@ func main() {
 		a := bianqueauth.New(bianqueauth.Config{
 			Enabled: true, JWTSecret: cfg.Auth.JWTSecret, TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
 		})
-		tok, err := a.Mint(mintUser)
+		// 显式写 role=admin：校验侧对无 role claim 的 token 按 anonymous 收敛
+		//（2026-09-22 安全批），CLI mint 的运维 token 必须自带角色。
+		tok, err := a.MintWithRole(mintUser, bianqueauth.RoleAdmin)
 		if err != nil {
 			log.Errorf("签发失败: %v", err)
 			return

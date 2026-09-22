@@ -105,3 +105,7 @@ notify:                          # 审批 IM 推送（N1）；url 空 = 不推�
 
 scheduler:
   max_depth: 5                   # 总控(0)→流程(1)→流程(2)→专业(3)→叶(4) + 1 冗余
+
+# ── 身份面（2026-09-22 安全批）：开发/e2e 实例显式关鉴权（缺省翻转为 true）──
+auth:
+  enabled: false

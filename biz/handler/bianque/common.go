@@ -7,6 +7,7 @@ package bianque
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"strings"
 
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
@@ -44,6 +45,10 @@ type Deps struct {
 	KBDir       string                 // knowledge 目录（索引文档计数展示用）
 	Bus         *eventbus.Bus
 	Log         logx.Logger
+	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。
+	Authn *auth.Authenticator
+	// TrustedProxies 可信反代网段（XFF 采信边界；nil/空=一律不信任 X-Forwarded-For）。
+	TrustedProxies []*net.IPNet
 }
 
 // deps 包级依赖；Init 必须在任何请求到达前调用（main 里先于 router 注册）。
@@ -76,19 +81,45 @@ func operatorOf(c *app.RequestContext) string {
 	return "anonymous"
 }
 
-// clientIP 客户端 IP（XFF 首跳优先，反代 235 场景；无头回直连地址）。
+// clientIP 客户端 IP：仅当 TCP 对端落在 deps.TrustedProxies 清单内才采信 X-Forwarded-For
+// （取最右一跳——最贴近的可信反代追加的即真实客户端）；否则一律用直连地址。缺省不信任
+// XFF：伪造 XFF 可重置匿名 IP 配额（2026-09-22 安全批收口）；反代部署须在 conf
+// security.trusted_proxies 声明反代地址。
 func clientIP(c *app.RequestContext) string {
-	if xff := string(c.GetHeader("X-Forwarded-For")); xff != "" {
-		if i := strings.IndexByte(xff, ','); i >= 0 {
-			xff = xff[:i]
+	remote := remoteIP(c)
+	if xff := string(c.GetHeader("X-Forwarded-For")); xff != "" && ipTrusted(remote) {
+		if i := strings.LastIndexByte(xff, ','); i >= 0 {
+			xff = xff[i+1:]
 		}
 		return strings.TrimSpace(xff)
 	}
+	return remote
+}
+
+// remoteIP TCP 对端地址（去端口）。
+func remoteIP(c *app.RequestContext) string {
 	addr := c.RemoteAddr().String()
 	if i := strings.LastIndexByte(addr, ':'); i > 0 {
 		addr = addr[:i]
 	}
 	return strings.Trim(addr, "[]")
+}
+
+// ipTrusted 对端地址是否落在可信反代网段内。
+func ipTrusted(remote string) bool {
+	if len(deps.TrustedProxies) == 0 {
+		return false
+	}
+	ip := net.ParseIP(remote)
+	if ip == nil {
+		return false
+	}
+	for _, n := range deps.TrustedProxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // viewerOf 请求查看者（身份隔离面单源）：登录态取 JWT sub+role；匿名以 X-Client-ID
@@ -116,6 +147,21 @@ func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) boo
 	}
 	if !ok {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该会话"))
+		return false
+	}
+	return true
+}
+
+// manageGuard 会话写操作守卫：属主或 admin；活跃分享只豁免读（分享可见≠可写）。
+// 用于注入/取消/删除/目标/分享管理等写端点，堵「知道 session_id 即可写」的旁路。
+func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
+	ok, err := deps.Sessions.CanManage(ctx, sessionID, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return false
+	}
+	if !ok {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权操作该会话（仅属主或管理员）"))
 		return false
 	}
 	return true

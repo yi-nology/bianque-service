@@ -60,7 +60,7 @@ func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit,
 	offset = ClampOffset(offset)
 	q := db.WithContext(ctx).Model(&model.Event{})
 	if typePrefix != "" {
-		q = q.Where("type LIKE ?", typePrefix+"%")
+		q = q.Where(`type LIKE ? ESCAPE '\'`, escapeLike(typePrefix)+"%")
 	} else {
 		q = q.Where("type NOT IN ?", auditSessionFlowTypes)
 	}

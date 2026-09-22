@@ -50,7 +50,8 @@ func httpStatus(t *testing.T, err error) int {
 
 // T5：播种幂等 + 播种口令标记 + 登录成功/失败。
 func TestSeedAndLogin(t *testing.T) {
-	// 未配置播种（SetSeed 空）→ admin/admin 缺省，登录带 default_password 标记。
+	// 未配置播种（SetSeed 空）→ 随机口令（SeedPassword 取出），admin/admin 不再可用
+	//（2026-09-22 安全批）；随机播种不是众所周知缺省值，无改密标记。
 	bianqueauth.New(bianqueauth.Config{Enabled: false, JWTSecret: "user-svc-test-secret-0123456789", TokenTTL: time.Hour})
 	db := openUserSvcDB(t)
 	svc := NewUserSvc(db, time.Hour).SetSeed("", "")
@@ -66,24 +67,48 @@ func TestSeedAndLogin(t *testing.T) {
 		t.Fatalf("应恰 1 账户, got %d", n)
 	}
 
-	res, err := svc.Login(ctx, "admin", "admin", "c1")
+	res, err := svc.Login(ctx, "admin", svc.SeedPassword(), "c1", "9.9.9.9")
 	if err != nil {
-		t.Fatalf("登录失败: %v", err)
+		t.Fatalf("随机播种口令登录失败: %v", err)
 	}
-	if res.Role != "admin" || res.Token == "" || !res.DefaultPassword {
-		t.Fatalf("缺省口令登录应带改密标记: %+v", res)
+	if res.Role != "admin" || res.Token == "" || res.DefaultPassword {
+		t.Fatalf("随机播种登录不应带改密标记: %+v", res)
+	}
+	// 旧缺省 admin/admin → 401（随机播种后不再是有效口令）。
+	if _, err := svc.Login(ctx, "admin", "admin", "", "9.9.9.9"); err == nil || httpStatus(t, err) != 401 {
+		t.Fatalf("admin/admin 应 401（随机播种）, got %v", err)
 	}
 
 	// 错口令 → 401。
-	if _, err := svc.Login(ctx, "admin", "wrong", ""); err == nil || httpStatus(t, err) != 401 {
+	if _, err := svc.Login(ctx, "admin", "wrong", "", "9.9.9.9"); err == nil || httpStatus(t, err) != 401 {
 		t.Fatalf("错口令应 401, got %v", err)
+	}
+
+	// 登录失败限频：同 用户名+IP 连续失败达阈值 → 429 锁定；其他键不受连带。
+	for i := 0; i < loginFailMax; i++ {
+		if _, err := svc.Login(ctx, "admin", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 401 {
+			t.Fatalf("第 %d 次错口令应 401, got %v", i+1, err)
+		}
+	}
+	if _, err := svc.Login(ctx, "admin", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 429 {
+		t.Fatalf("连续失败后应 429 锁定, got %v", err)
+	}
+	if _, err := svc.Login(ctx, "admin", svc.SeedPassword(), "", "8.8.8.8"); err != nil {
+		t.Fatalf("其他 IP 不应被连带锁定: %v", err)
 	}
 
 	// 显式配置播种 → 无改密标记。
 	svc2 := NewUserSvc(openUserSvcDB(t), time.Hour).SetSeed("boss", "seedpass")
 	_ = svc2.SeedAdmin(ctx)
-	if res2, err := svc2.Login(ctx, "boss", "seedpass", ""); err != nil || res2.DefaultPassword {
+	if res2, err := svc2.Login(ctx, "boss", "seedpass", "", "9.9.9.9"); err != nil || res2.DefaultPassword {
 		t.Fatalf("显式播种不应带改密标记: %+v err=%v", res2, err)
+	}
+
+	// 显式播种口令为 admin → 登录带改密标记（按生效值判定）。
+	svc4 := NewUserSvc(openUserSvcDB(t), time.Hour).SetSeed("", "admin")
+	_ = svc4.SeedAdmin(ctx)
+	if res4, err := svc4.Login(ctx, "admin", "admin", "", "9.9.9.9"); err != nil || !res4.DefaultPassword {
+		t.Fatalf("显式 admin 播种应带改密标记: %+v err=%v", res4, err)
 	}
 }
 
@@ -206,7 +231,7 @@ func TestChangePassword(t *testing.T) {
 	if err := svc.ChangePassword(ctx, "boss", "seedpass", "newpass1"); err != nil {
 		t.Fatalf("改密失败: %v", err)
 	}
-	if _, err := svc.Login(ctx, "boss", "newpass1", ""); err != nil {
+	if _, err := svc.Login(ctx, "boss", "newpass1", "", "9.9.9.9"); err != nil {
 		t.Fatalf("新口令应可登录: %v", err)
 	}
 }

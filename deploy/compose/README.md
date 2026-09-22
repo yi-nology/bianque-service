@@ -43,7 +43,11 @@ cp "$(go env GOROOT)/lib/time/zoneinfo.zip" .
 # 3.1 渲染配置：占位符换真实密钥（示例以 env 变量方式生成，勿写进 shell 历史）
 sed -e "s|<PLACEHOLDER_ALERT_TOKEN>|$(openssl rand -hex 24)|" \
     -e "s|<PLACEHOLDER_APPROVAL_SECRET>|$(openssl rand -hex 32)|" \
+    -e "s|<PLACEHOLDER_JWT_SECRET>|$(openssl rand -hex 32)|" \
     deploy/compose/config-prod.yaml.example > <部署包>/etc/config-prod.yaml
+
+# 安全批 2026-09-22 提示：反代前置时把反代地址写进 security.trusted_proxies，
+# 否则 X-Forwarded-For 不被采信（匿名 IP 配额将按反代出口 IP 记账）。
 
 # 3.2 .env：cp deploy/compose/.env.example <部署包>/.env 后填 OPENAI_API_KEY /
 #     BQ_CREDENTIAL_KEY（openssl rand -hex 32）/ 镜像覆盖项，chmod 600

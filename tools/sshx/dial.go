@@ -464,14 +464,20 @@ func (p *proxyProc) Close() error {
 	return nil
 }
 
-// startProxyCommand 启动 ssh -W 打洞子进程，命令串与 Python 逐字节一致
-// （ConnectTimeout/KeepAlive 防跳板链路半开挂死）。
+// startProxyCommand 启动 ssh -W 打洞子进程，参数与 Python 逐项一致
+// （ConnectTimeout/KeepAlive 防跳板链路半开挂死）。argv 直 exec 不经 shell——host/
+// proxyJump 即使混入 shell 元字符也不会被解释（2026-09-22 安全批，原 /bin/sh -c 拼接）。
 // 移植真相源：ask-ops/common.py:324-329。
 func startProxyCommand(proxyJump, targetHost string, targetPort int) (*proxyProc, error) {
-	cmdStr := "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 " +
-		"-o ServerAliveCountMax=2 -o StrictHostKeyChecking=accept-new " +
-		"-W " + targetHost + ":" + strconv.Itoa(targetPort) + " " + proxyJump
-	cmd := exec.Command("/bin/sh", "-c", cmdStr)
+	cmd := exec.Command("ssh",
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=10",
+		"-o", "ServerAliveInterval=5",
+		"-o", "ServerAliveCountMax=2",
+		"-o", "StrictHostKeyChecking=accept-new",
+		"-W", net.JoinHostPort(targetHost, strconv.Itoa(targetPort)),
+		proxyJump,
+	)
 	p := &proxyProc{cmd: cmd}
 	var err error
 	if p.stdin, err = cmd.StdinPipe(); err != nil {

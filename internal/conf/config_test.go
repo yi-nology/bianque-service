@@ -12,7 +12,10 @@ func validConfig() *Config {
 	c := &Config{}
 	c.Mode = "standalone"
 	c.Storage.Mode = "sqlite"
-	c.Auth.Enabled = false
+	// 显式关鉴权（2026-09-22 安全批：Auth.Enabled 三态，nil=缺省 true 且 standalone
+	// 缺 jwt_secret 不再拒启——run.go 随机密钥兜底）
+	off := false
+	c.Auth.Enabled = &off
 	return c
 }
 
@@ -32,7 +35,15 @@ func TestValidateRejections(t *testing.T) {
 	}{
 		{"mode 非法", func(c *Config) { c.Mode = "ha" }, "mode 非法"},
 		{"storage.mode 非法", func(c *Config) { c.Storage.Mode = "mysql" }, "storage.mode 非法"},
-		{"auth 开启缺 jwt_secret", func(c *Config) { c.Auth.Enabled = true }, "jwt_secret"},
+		{"cluster 鉴权开启缺 jwt_secret", func(c *Config) {
+			c.Mode = "cluster"
+			c.Storage.Mode = "postgres"
+			c.Storage.Postgres.DSN = "postgres://u:p@h/db"
+			c.Redis.Addr = "127.0.0.1:6379"
+			c.Approval.Secret = "s"
+			on := true
+			c.Auth.Enabled = &on // standalone 缺密钥已放行（随机兜底），cluster 仍必须共享
+		}, "jwt_secret"},
 		{"postgres 缺 dsn", func(c *Config) {
 			c.Storage.Mode = "postgres"
 		}, "dsn"},
@@ -78,8 +89,16 @@ func TestValidateClusterOK(t *testing.T) {
 	c.Storage.Postgres.DSN = "postgres://u:p@h/db"
 	c.Redis.Addr = "127.0.0.1:6379"
 	c.Approval.Secret = "shared-secret"
+	on, secret := true, "cluster-jwt-secret"
+	c.Auth.Enabled, c.Auth.JWTSecret = &on, secret
 	if err := c.validate(); err != nil {
 		t.Fatalf("cluster 合法配置应通过: %v", err)
+	}
+	// standalone 缺 jwt_secret 放行（随机兜底，见 run.go）
+	c2 := validConfig()
+	c2.Auth.Enabled = &on
+	if err := c2.validate(); err != nil {
+		t.Fatalf("standalone 鉴权开启缺密钥应放行（随机兜底）: %v", err)
 	}
 }
 

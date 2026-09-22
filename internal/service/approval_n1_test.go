@@ -129,8 +129,10 @@ func TestNotifierPushesCard(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	n := NewNotifier(srv.URL, "wecom", "https://bq.example.com")
+	n.skipOutboundGuard = true // httptest 回环夹具（生产路径恒过出站守卫）
 	svc, db := n1Fixture(t, time.Minute, func(s *ApprovalSvc) *ApprovalSvc {
-		return s.WithNotifier(NewNotifier(srv.URL, "wecom", "https://bq.example.com"))
+		return s.WithNotifier(n)
 	})
 	a := submitN1(t, svc, db, 3)
 	waitCard(t, got)
@@ -172,7 +174,9 @@ func TestNotifierRawChannel(t *testing.T) {
 	defer srv.Close()
 
 	svc, db := n1Fixture(t, time.Minute, func(s *ApprovalSvc) *ApprovalSvc {
-		return s.WithNotifier(NewNotifier(srv.URL, "raw", ""))
+		n := NewNotifier(srv.URL, "raw", "")
+		n.skipOutboundGuard = true // httptest 回环夹具（生产路径恒过出站守卫）
+		return s.WithNotifier(n)
 	})
 	submitN1(t, svc, db, 1)
 	waitCard(t, got)

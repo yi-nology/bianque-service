@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v4"
@@ -57,34 +58,46 @@ type LoginResult struct {
 type UserSvc struct {
 	db  *gorm.DB
 	ttl time.Duration
-	// seedAdminUser/seedAdminPassword 首启播种（用户表空时建 admin）；双空=admin/admin。
+	// seedAdminUser/seedAdminPassword 首启播种（用户表空时建 admin）；password 空=
+	// 随机生成（安全批 2026-09-22：不再缺省 admin/admin，SeedGenerated/SeedPassword
+	// 供启动日志一次性打印）。
 	seedAdminUser     string
 	seedAdminPassword string
-	anonDaily         int // 匿名单身份每日提问限额（0=关）
-	anonIPDaily       int // 匿名按 IP 每日提问限额（0=关）
-	userDaily         int // 登录用户每日提问限额（0=不限）
-	regIPDaily        int // 注册端点按 IP 每日尝试上限（0=不限）
-	// defaultAdminPassword 标记：播种用的是配置值还是缺省 admin/admin（登录响应提示改密）。
-	seedIsDefault bool
+	seedGenerated     bool // 口令为自动生成的随机值
+	// loginFails 登录失败限频表（key=用户名\x00IP）。
+	mu          sync.Mutex
+	loginFails  map[string]*loginFailState
+	anonDaily   int // 匿名单身份每日提问限额（0=关）
+	anonIPDaily int // 匿名按 IP 每日提问限额（0=关）
+	userDaily   int // 登录用户每日提问限额（0=不限）
+	regIPDaily  int // 注册端点按 IP 每日尝试上限（0=不限）
 }
 
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
-	return &UserSvc{db: db, ttl: ttl, anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0}
+	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{},
+		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0}
 }
 
-// SetSeed 注入 admin 播种口令（空串=缺省 admin/admin，登录响应带 default_password 提示）。
+// SetSeed 注入 admin 播种口令（password 空=随机生成 16 位口令，经 SeedPassword 取出
+// 打印；显式配置 admin 值时登录响应带 default_password 改密标记）。
 func (s *UserSvc) SetSeed(user, password string) *UserSvc {
 	s.seedAdminUser, s.seedAdminPassword = user, password
-	s.seedIsDefault = user == "" && password == ""
 	if s.seedAdminUser == "" {
 		s.seedAdminUser = "admin"
 	}
 	if s.seedAdminPassword == "" {
-		s.seedAdminPassword = "admin"
+		s.seedAdminPassword = randChars(16)
+		s.seedGenerated = true
 	}
 	return s
 }
+
+// SeedGenerated 播种口令是否为自动生成的随机值（启动日志据此一次性打印明文）。
+func (s *UserSvc) SeedGenerated() bool { return s.seedGenerated }
+
+// SeedPassword 播种口令（仅启动日志/测试读取；随机播种时这是口令的唯一披露渠道）。
+func (s *UserSvc) SeedPassword() string { return s.seedAdminPassword }
 
 // SetQuotas 注入每日限额（conf auth.anon_quota/user_quota 语义，0=对应层关闭）。
 func (s *UserSvc) SetQuotas(anonDaily, anonIPDaily, userDaily, regIPDaily int) *UserSvc {
@@ -117,21 +130,51 @@ func (s *UserSvc) SeedAdmin(ctx context.Context) error {
 	return err
 }
 
-// Login 用户名密码登录：核验（禁用/口令）→ 签发带角色 JWT → 收编匿名会话 → 刷登录时间。
-func (s *UserSvc) Login(ctx context.Context, username, password, clientID string) (*LoginResult, error) {
+// dummyPwdHash 不存在用户登录时的空转哈希：与真实校验同代价，抹平时序差（存在性
+// 枚举防御——不存在的用户名与存在但口令错的响应时间一致）。
+var dummyPwdHash, _ = bcrypt.GenerateFromPassword([]byte("bianque-timing-equalizer"), bcrypt.DefaultCost)
+
+// 登录失败闸门参数：同一 用户名+IP 15 分钟内失败 10 次即锁定（进程内计数——多副本
+// 下各副本独立计数，锁定强度按副本数线性稀释，可接受；DB 化留给 RBAC 批）。
+const (
+	loginFailMax        = 10
+	loginFailLockWindow = 15 * time.Minute
+)
+
+type loginFailState struct {
+	fails       int
+	lockedUntil time.Time
+}
+
+// Login 用户名密码登录：核验（口令→禁用，时序抹平）→ 失败限频 → 签发带角色 JWT →
+// 收编匿名会话 → 刷登录时间。
+func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip string) (*LoginResult, error) {
+	key := username + "\x00" + ip
+	s.mu.Lock()
+	st := s.loginFails[key]
+	if st != nil && st.lockedUntil.After(time.Now()) {
+		s.mu.Unlock()
+		return nil, quotaErrf("登录失败次数过多，请 15 分钟后再试")
+	}
+	s.mu.Unlock()
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		_ = bcrypt.CompareHashAndPassword(dummyPwdHash, []byte(password)) // 空转抹平时序
+		s.recordLoginFail(key)
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
 	if err != nil {
 		return nil, err
 	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(password)) != nil {
+		s.recordLoginFail(key)
+		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
+	}
+	// 禁用检查放在口令核验之后：停用态不再为无口令者泄露用户名存在性。
 	if u.DisabledAt != nil {
 		return nil, ekiterrors.NewForbiddenError("账户已停用")
 	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(password)) != nil {
-		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
-	}
+	s.clearLoginFails(key)
 	tok, err := s.mint(u.Username, u.Role)
 	if err != nil {
 		return nil, err
@@ -141,10 +184,34 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID string
 	return &LoginResult{Token: tok, Username: u.Username, Role: u.Role, DefaultPassword: s.isDefaultPassword(u)}, nil
 }
 
-// isDefaultPassword 该账户是否仍在用播种缺省口令（提示改密；仅 admin 播种账户可能命中）。
+// recordLoginFail 登录失败计数（达阈值即锁定一个窗口；持锁重取避免覆盖并发计数）。
+func (s *UserSvc) recordLoginFail(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.loginFails[key]
+	if st == nil {
+		st = &loginFailState{}
+		s.loginFails[key] = st
+	}
+	st.fails++
+	if st.fails >= loginFailMax {
+		st.lockedUntil = time.Now().Add(loginFailLockWindow)
+		st.fails = 0
+	}
+}
+
+func (s *UserSvc) clearLoginFails(key string) {
+	s.mu.Lock()
+	delete(s.loginFails, key)
+	s.mu.Unlock()
+}
+
+// isDefaultPassword 该账户是否仍在用缺省口令 admin（提示改密；按生效值判定——无论
+// 缺省播种还是显式配了 admin 值，只要还是众所周知的那一个就提示）。
 func (s *UserSvc) isDefaultPassword(u *model.User) bool {
-	return s.seedIsDefault && u.Role == bianqueauth.RoleAdmin &&
-		u.Username == s.seedAdminUser && bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(s.seedAdminPassword)) == nil
+	return s.seedAdminPassword == "admin" && u.Username == s.seedAdminUser &&
+		u.Role == bianqueauth.RoleAdmin &&
+		bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte("admin")) == nil
 }
 
 // Register 受控注册：邀请码 CAS 核销（并发注册仅一人胜）→ 建号 → 签发 → 收编。

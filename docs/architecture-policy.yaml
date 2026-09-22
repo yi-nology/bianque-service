@@ -27,7 +27,7 @@ modules:
     managed: true
   - id: service
     roots: [internal/service]
-    requires: [model, repo, conf, agents, engine/scheduler, llm, credentials, auth, accesslog]
+    requires: [model, repo, conf, agents, engine/scheduler, llm, credentials, auth, accesslog, netguard]
     owner: platform
     managed: true
   - id: engine
@@ -45,6 +45,11 @@ modules:
   - id: auth-accesslog
     roots: [internal/auth, internal/accesslog]
     requires: [model, conf]
+    owner: platform
+    managed: true
+  - id: netguard
+    roots: [internal/netguard]
+    requires: [] # 出站 URL 守卫（SSRF）：纯 stdlib 叶子层，service 出站发送面经它过闸
     owner: platform
     managed: true
   - id: console-web

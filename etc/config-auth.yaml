@@ -49,6 +49,7 @@ approval:
 
 auth:
   enabled: true
+  admin_password: admin # e2e 显式播种 admin/admin（缺省播种为随机口令；值=admin 登录带改密标记）
   jwt_secret: "e2e-only-jwt-secret-0123456789abcdef"   # 仅供自动化测试；生产必须经 BQ_JWT_SECRET 注入
   token_ttl: 12h
   user: operator

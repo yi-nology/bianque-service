@@ -150,6 +150,9 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   export BQ_SERVER_PORT="$PORT"
   # 身份隔离（spec 2026-09-21）：主实例关（旧行为，既有断言零漂移）；ISO 段显式置 true 覆盖
   export BQ_AUTH_ISOLATION="${BQ_AUTH_ISOLATION:-false}"
+  # 鉴权总闸（2026-09-22 安全批）：缺省翻转为 true 后，e2e 实例统一显式关（A24 auth
+  # 实例不经本函数，直接 -env auth 用 yaml 的 enabled:true）
+  export BQ_AUTH_ENABLED="${BQ_AUTH_ENABLED:-false}"
   export BQ_ANON_QUOTA="${BQ_ANON_QUOTA:-0}"
   export BQ_ANON_IP_QUOTA="${BQ_ANON_IP_QUOTA:-0}"
   export BQ_ANON_FAST="${BQ_ANON_FAST:-0}"
@@ -304,6 +307,7 @@ fi
 # A24 鉴权（auth-enabled 配置：无 token 401 / 探活匿名 / 合法 token 放行）
 say "A24 鉴权"
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port "$AUTH_PORT"; sleep 1
+unset BQ_AUTH_ENABLED # auth 实例鉴权开关取 config-auth.yaml 的 enabled:true（勿吃主实例 false 泄漏）
 export BQ_SERVER_PORT="$AUTH_PORT"
 ("./$E2E_BIN" -env auth > /tmp/bianque-e2e-auth.log 2>&1 &)
 unset BQ_SERVER_PORT
@@ -314,7 +318,8 @@ wait_health "$AUTH_BASE" 20 || fail "A24 鉴权服务健康"
 TOK=$(./"$E2E_BIN" -env auth -mint e2e-operator 2>/dev/null | tail -1)
 SIDA=$(curl -s -m 5 -H "Authorization: Bearer $TOK" -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/sessions" -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}' | jget "data.session_id")
 [ -n "$SIDA" ] && [ "$SIDA" != "null" ] && pass "A24 合法 token 创建会话" || fail "A24 合法 token 应放行"
-# 身份面（spec 2026-09-21-identity-isolation-accesslog）：实例首启播种 admin/admin
+# 身份面（spec 2026-09-21-identity-isolation-accesslog）：config-auth 显式播种 admin/admin
+#（2026-09-22 安全批起缺省播种为随机口令，启动日志一次性打印）
 A24_LOGIN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin","client_id":"a24-c1"}')
 echo "$A24_LOGIN" | jget "data.default_password" | grep -q "True" && pass "A24 缺省口令登录+改密标记" || fail "A24 缺省口令标记异常: $A24_LOGIN"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/auth/login" -d '{"username":"admin","password":"wrong"}')" = "401" ] && pass "A24 错误口令 401" || fail "A24 错误口令应 401"
@@ -2076,9 +2081,11 @@ rm -f etc/config-e2e-compact2.yaml
 say "A76 身份隔离+匿名限额（独立实例 8942：isolation on + 匿名 2 问/天 + IP 5 问/天 + 显式播种 admin）"
 python3 -c '
 src = open("etc/config-local.yaml", encoding="utf-8").read()
-assert "\nauth:" not in src, "config-local 已含 auth 段，A76 前置假设漂移"
-src += "\n# A76 身份隔离段追加（spec 2026-09-21-identity-isolation-accesslog）\nauth:\n  isolation: true\n  admin_user: iso-admin\n  admin_password: iso-pass-123\n  anon_quota:\n    daily_questions: 2\n    ip_daily: 5\n"
-open("etc/config-e2e-iso.yaml", "w", encoding="utf-8").write(src)
+# config-local 自安全批起已含 auth 段（enabled:false + admin 播种）——把 ISO 专属键合并进同一 auth 段
+head, sep, tail = src.partition("\nauth:\n")
+assert sep, "config-local 缺 auth 段，A76 前置假设漂移"
+iso = "  isolation: true\n  admin_user: iso-admin\n  admin_password: iso-pass-123\n  anon_quota:\n    daily_questions: 2\n    ip_daily: 5\n"
+open("etc/config-e2e-iso.yaml", "w", encoding="utf-8").write(head + sep + iso + tail)
 '
 export BQ_AUTH_ISOLATION=true
 export BQ_ANON_QUOTA=2
@@ -2125,8 +2132,22 @@ curl -s -m 5 -H "Authorization: Bearer $A76_ALICE_TOK" "$BASE/api/v1/sessions" |
 CODE_B2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-bob\",\"password\":\"pass123\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-b\"}")
 [ "$CODE_B2" = "400" ] && pass "A76 邀请码一次性" || fail "A76 同码二次注册应 400: got [$CODE_B2]"
 
-# 行为日志：匿名 403 / admin 可查且含会话域请求
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/access-logs")" = "403" ] && pass "A76 访问日志匿名 403" || fail "A76 访问日志应 403"
+# 分享写旁路收口（2026-09-22 安全批）：分享豁免只覆盖读——活跃分享使 B 可读，但
+# 注入/删除仍 403（写面=属主或 admin）；案例报告同走会话可见判定
+A76_SHARE=$(curl -s -m 5 -X POST -H "Authorization: Bearer $A76_ALICE_TOK" -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A76_SID/share" -d '{}' | jget "data.token")
+[ -n "$A76_SHARE" ] && [ "$A76_SHARE" != "null" ] && pass "A76 属主创建分享" || fail "A76 分享创建失败"
+curl -s -m 5 "$BASE/api/v1/shares/$A76_SHARE" | grep -q "$A76_SID" && pass "A76 分享匿名 resolve" || fail "A76 分享 resolve 失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID")" = "200" ] && pass "A76 分享豁免 B 可读" || fail "A76 分享豁免读失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID/input" -d '{"text":"分享可见即可写？"}')" = "403" ] && pass "A76 分享可见≠可写（注入 403）" || fail "A76 分享写旁路未收口"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID/delete" -d '{}')" = "403" ] && pass "A76 分享面删除 403" || fail "A76 删除旁路未收口"
+A76_CASE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT case_id FROM bq_session WHERE session_id='$A76_SID'")
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/cases/$A76_CASE/report")" = "403" ] && pass "A76 案例报告越权 403" || fail "A76 案例报告未守卫"
+
+# 管理面 RBAC（2026-09-22 安全批）：user 角色触发专家重载 403；行为日志对匿名
+# （auth-off 受信网络模式）放行、对 user 403、admin 可查
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $A76_ALICE_TOK" "$BASE/api/v1/experts/reload" -d '{}')" = "403" ] && pass "A76 user 重载专家 403" || fail "A76 user 应 403"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/access-logs")" = "200" ] && pass "A76 访问日志匿名放行（auth-off）" || fail "A76 匿名访问日志应放行"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $A76_ALICE_TOK" "$BASE/api/v1/access-logs")" = "403" ] && pass "A76 访问日志 user 403" || fail "A76 访问日志 user 应 403"
 sleep 1
 curl -s -m 5 -H "Authorization: Bearer $A76_TOK" "$BASE/api/v1/access-logs?limit=50" | grep -q '"path":"/api/v1/sessions"' && pass "A76 admin 查访问日志含会话域请求" || fail "A76 访问日志缺会话域记录"
 finish_bianque_at

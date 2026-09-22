@@ -142,15 +142,14 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 	}
 }
 
-// roleOf 角色解析：claim 缺失/空按 admin 降级（旧 CLI mint token = 运维本人）；
-// claim 值不在词表内按匿名收敛（不认识的值宁紧勿松）。
+// roleOf 角色解析：claim 缺失/空按 anonymous 收敛（宁紧勿松——无 role 的 token 不再
+// 天然是 admin；运维 CLI mint 自 2026-09 安全批起显式写 role=admin）。claim 值不在
+// 词表内同样按匿名收敛。
 func roleOf(claims jwt.MapClaims, fallbackUser string) string {
 	r, _ := claims["role"].(string)
 	switch r {
 	case RoleAdmin, RoleUser, RoleAnonymous:
 		return r
-	case "":
-		return RoleAdmin
 	default:
 		return RoleAnonymous
 	}

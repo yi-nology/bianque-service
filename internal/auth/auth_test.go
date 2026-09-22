@@ -232,13 +232,14 @@ func TestDisabledTolerantParse(t *testing.T) {
 		t.Fatalf("应注入 role=user, got %v", got)
 	}
 
-	// 旧 token（无 role claim）→ admin 降级。
+	// 旧 token（无 role claim）→ anonymous 收敛（宁紧勿松，安全批 2026-09-22 起
+	// 不再降级 admin；CLI mint 显式写 role=admin）。
 	c2 := &app.RequestContext{}
 	c2.Request.Header.Set("Authorization", "Bearer "+legacy)
 	c2.Request.URI().SetPath("/api/v1/sessions")
 	h(context.Background(), c2)
-	if got, _ := c2.Get(RoleContextKey); got != RoleAdmin {
-		t.Fatalf("无 role claim 应降级 admin, got %v", got)
+	if got, _ := c2.Get(RoleContextKey); got != RoleAnonymous {
+		t.Fatalf("无 role claim 应收敛 anonymous, got %v", got)
 	}
 
 	// 坏 token → 放行（不 401）且不注入身份。
@@ -254,13 +255,13 @@ func TestDisabledTolerantParse(t *testing.T) {
 	}
 }
 
-// T-roleOf 角色词表收敛：未知值按 anonymous 收敛（宁紧勿松）；空串=admin 降级。
+// T-roleOf 角色词表收敛：未知值/缺失 claim 一律按 anonymous 收敛（宁紧勿松）。
 func TestRoleOf(t *testing.T) {
 	if got := roleOf(jwt.MapClaims{"role": "superuser"}, "op"); got != RoleAnonymous {
 		t.Fatalf("未知角色应收敛 anonymous, got %q", got)
 	}
-	if got := roleOf(jwt.MapClaims{}, "op"); got != RoleAdmin {
-		t.Fatalf("无 claim 应降级 admin, got %q", got)
+	if got := roleOf(jwt.MapClaims{}, "op"); got != RoleAnonymous {
+		t.Fatalf("无 claim 应收敛 anonymous, got %q", got)
 	}
 	for _, r := range []string{RoleAdmin, RoleUser, RoleAnonymous} {
 		if got := roleOf(jwt.MapClaims{"role": r}, "op"); got != r {

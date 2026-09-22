@@ -118,6 +118,7 @@ var probeJumpSSHFn = func(proxyJump, host string, timeout float64) error {
 		"-o", "BatchMode=yes",
 		"-o", "ConnectTimeout="+strconv.Itoa(max(int(timeout), 5)),
 		"-o", "StrictHostKeyChecking=accept-new",
+		"--", // 选项终止符：host 以 - 开头也不会被 ssh 当作选项（选项注入防御）
 		host, "true")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

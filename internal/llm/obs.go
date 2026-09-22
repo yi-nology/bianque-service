@@ -1,6 +1,7 @@
 // obs.go — LLM 用量采集（DeepSeek harness 式可观测的数据地基）：
 // eino callbacks.Handler 在每次 ChatModel 调用结束时拿到完整 Message + TokenUsage
-// （含 CachedTokens/ReasoningTokens/FinishReason——obsx.OnUsage 五数字回调拿不到的都在这），
+// （含 CachedTokens/ReasoningTokens/FinishReason——obsx v0.10.12 前的五数字 OnUsage
+// 回调拿不到的都在这，现为本仓记账唯一出口），
 // 归因（session/step/agent）由编排链路经 ctx 注入，无归因的调用静默跳过（mock/admin 路径零影响）。
 // 不改 agentkit：eino callbacks 是公开扩展点，两条调用路径（llm.Client 与 ReAct RawModel 旁路）都拦截得到。
 package llm

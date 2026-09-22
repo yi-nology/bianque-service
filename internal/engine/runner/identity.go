@@ -66,7 +66,7 @@ func (g *identityGate) InvokableRun(ctx context.Context, args string, opts ...to
 	if err != nil {
 		return out, err // 执行失败是业务失败，不是身份问题
 	}
-	v, ok := g.check(args, out)
+	v, ok := g.check(ctx, args, out)
 	if !ok {
 		return out, nil
 	}
@@ -77,7 +77,7 @@ func (g *identityGate) InvokableRun(ctx context.Context, args string, opts ...to
 }
 
 // check 校验结果身份；返回违规记录与是否违规。
-func (g *identityGate) check(args, out string) (IdentityViolation, bool) {
+func (g *identityGate) check(ctx context.Context, args, out string) (IdentityViolation, bool) {
 	v := IdentityViolation{Tool: "use_skill", Args: args}
 	var in struct {
 		Name string `json:"name"`
@@ -86,7 +86,7 @@ func (g *identityGate) check(args, out string) (IdentityViolation, bool) {
 		return v, false // 参数本身不可解析：交由工具自身报错，守卫不越位
 	}
 	v.Requested = in.Name
-	canonical, ok := g.lib.CanonicalName(in.Name)
+	canonical, ok := g.lib.CanonicalName(ctx, in.Name)
 	if !ok {
 		return v, false // 清单外名字：use_skill 自身会拒绝，非「说 A 得 B」
 	}

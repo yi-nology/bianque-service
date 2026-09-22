@@ -56,3 +56,24 @@ func SaveSessionTodoRow(ctx context.Context, db *gorm.DB, row *model.SessionTodo
 func DeleteSessionTodoRow(ctx context.Context, db *gorm.DB, sessionID string) error {
 	return db.WithContext(ctx).Where("session_id = ?", sessionID).Delete(&model.SessionTodo{}).Error
 }
+
+// ── 会话同类授权（批次五十一）──
+
+// CreateSessionGrant 写会话同类授权（同会话同 grant_key 唯一，重复授予幂等保留首任
+// 操作者）。
+func CreateSessionGrant(ctx context.Context, db *gorm.DB, g *model.SessionGrant) error {
+	return db.WithContext(ctx).Create(g).Error
+}
+
+// GetSessionGrant 取会话同类授权；无 → (nil, nil)。
+func GetSessionGrant(ctx context.Context, db *gorm.DB, sessionID, grantKey string) (*model.SessionGrant, error) {
+	var row model.SessionGrant
+	err := db.WithContext(ctx).Where("session_id = ? AND grant_key = ?", sessionID, grantKey).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}

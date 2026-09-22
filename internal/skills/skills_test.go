@@ -59,7 +59,7 @@ func TestLibraryAsDecisionProvider(t *testing.T) {
 	if err != nil || sk.Content != "检测方法论正文" || sk.Checksum == "" {
 		t.Fatalf("Resolve 异常: %+v %v", sk, err)
 	}
-	if n, ok := lib.CanonicalName("网络检测"); !ok || n != "net-detect" {
+	if n, ok := lib.CanonicalName(context.Background(), "网络检测"); !ok || n != "net-detect" {
 		t.Fatalf("别名归一失败: %q %v", n, ok)
 	}
 	metas, err := lib.ListSkills(context.Background())

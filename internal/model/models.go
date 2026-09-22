@@ -450,8 +450,8 @@ type Feedback struct {
 	ID        uint64    `json:"id"`
 	SessionID string    `gorm:"size:64;index:idx_bq_feedback_session" json:"session_id"`
 	CaseID    string    `gorm:"size:64" json:"case_id,omitempty"`
-	Creator   string    `gorm:"size:64" json:"creator,omitempty"` // 提交者（登录身份；匿名空）
-	Kind      string    `gorm:"size:8" json:"kind"`               // helpful|issue
+	Creator   string    `gorm:"size:64" json:"creator,omitempty"`   // 提交者（登录身份；匿名空）
+	Kind      string    `gorm:"size:8" json:"kind"`                 // helpful|issue
 	Comment   string    `gorm:"size:2000" json:"comment,omitempty"` // 问题备注（issue 时的具体说明）
 	Report    string    `gorm:"type:text" json:"report,omitempty"`  // 提交时的报告首段快照（≤2000 字）
 	CreatedAt time.Time `json:"created_at"`
@@ -470,3 +470,17 @@ type SessionTodo struct {
 }
 
 func (SessionTodo) TableName() string { return "bq_session_todo" }
+
+// SessionGrant 会话同类授权（批次五十一，对标 ZCode sessionRuleset 的 PG 形态）：
+// 操作者在会话内批准某类方案时可授予「本会话同类不再确认」——多副本下轮次跨副本
+// 漂移，授权必须落 PG 而非进程内。L4（delete 级）永不授予（alwaysAsk 语义）。
+type SessionGrant struct {
+	ID        uint64    `json:"id"`
+	SessionID string    `gorm:"size:64;uniqueIndex:uq_session_grant,priority:1" json:"session_id"`
+	GrantKey  string    `gorm:"size:64;uniqueIndex:uq_session_grant,priority:2" json:"grant_key"` // request_type
+	Approver  string    `gorm:"size:64" json:"approver"`
+	RiskLevel int       `json:"risk_level"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (SessionGrant) TableName() string { return "bq_session_grant" }

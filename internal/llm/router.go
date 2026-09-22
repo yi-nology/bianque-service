@@ -131,7 +131,10 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		if err != nil {
 			return nil, fmt.Errorf("装配备份模型链: %w", err)
 		}
-		fm := agentkitllm.NewFailoverModel(primary, fb, primaryName, spec.FallbackModel)
+		fm := agentkitllm.NewFailoverModel(
+			agentkitllm.ChainLink{Model: primary, Name: primaryName},
+			agentkitllm.ChainLink{Model: fb, Name: spec.FallbackModel},
+		)
 		fm.OnFailover = func(from, to, reason string) {
 			if OnModelFailover != nil {
 				OnModelFailover(from, to, reason)

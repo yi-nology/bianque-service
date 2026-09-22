@@ -275,6 +275,15 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
+	// 会话同类授权（批次五十一，对标 ZCode sessionRuleset 的 PG 形态）：批准时可授
+	// 「本会话同类不再确认」。L4（delete 级）永不授予——alwaysAsk 语义，高危操作
+	// 任何宽松授予都不豁免。落 PG：多副本下轮次跨副本漂移，进程内授权会失效。
+	if okDecided && req.Decision == model.ApprovalApproved && req.Scope == "session_same" {
+		if err := deps.Approvals.GrantSessionSame(ctx, a.SessionID, a.RequestType, operator, int(a.RiskLevel)); err != nil {
+			mw.Fail(ctx, c, err)
+			return
+		}
+	}
 	mw.SuccessResp(c, &approval.DecideView{Status: a.Status})
 }
 

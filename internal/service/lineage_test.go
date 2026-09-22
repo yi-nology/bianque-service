@@ -148,8 +148,10 @@ func TestDiffLineage(t *testing.T) {
 	}
 	rc := byType["refs_changed"]
 	// prev 里 pod 本就在挂摘覆盖集中（[sop,pod]），cur 回到文件基座 [pod]：只有 sop 被移除。
+	// agentkit v0.10.14 起 refs_changed 只填 Skills*（Tools* 不再双写技能名——字段各归其位）。
 	if len(rc) != 1 || rc[0].Expert != "specialists/sec" ||
-		len(rc[0].ToolsAdded) != 0 || !slices.Equal(rc[0].ToolsRemoved, []string{"sop"}) {
+		len(rc[0].ToolsAdded) != 0 || len(rc[0].ToolsRemoved) != 0 ||
+		!slices.Equal(rc[0].SkillsRemoved, []string{"sop"}) {
 		t.Fatalf("引用边 impact 错误: %+v", rc)
 	}
 	// 无变化不产出。

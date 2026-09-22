@@ -448,6 +448,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	for _, f := range cfg.VerdictJudge.Flows {
 		judgeFlows[f] = true
 	}
+	// 会话任务清单跨副本后端（批次四十九）：多副本认领模型下轮次可能落在任一副本，
+	// todo 单行落 PG 让任一副本的认领轮读到同一份计划（进程内实现在单副本兼容路径保留）。
+	todoStore := newDBTodoStore(db)
+	_ = todoStore
+
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 		PolicyGate: policyGate,
@@ -541,18 +546,17 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	inventory.SetResync(experts.Resync)
 	// 可观测 callbacks（单次注册，InitCallbacks 会整体替换 ctx 上的 handler 集）：
 	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），
-	//    经 sched.PublishUsage 发 llm_usage 事件并累加会话汇总列（归因 ctx 由 runner/调度链注入）；
-	// ② obsx TracingHandler——调用日志 + Prometheus 指标（保留原有 E2 面）。
+	//    汇总日志 + E2 指标 + llm_usage 事件 + 会话汇总列同走一个 sink（agentkit v0.10.12 起
+	//    obsx.OnUsage 五数字回调退役，记账统一出口在 callbacks 侧；stage 口径=agent slug）；
+	// ② obsx TracingHandler——纯调用日志/慢调用告警（v0.10.12 后不再承担记账）。
 	obsCtx := callbacks.InitCallbacks(rootCtx, nil,
-		llm.NewUsageHandler(sched.PublishUsage),
-		obsx.NewTracingHandler(log, obsx.Options{
-			SlowThreshold: 30 * time.Second,
-			OnUsage: func(component, model, stage string, prompt, completion int) {
-				log.Infof("llm usage: component=%s model=%s stage=%s prompt=%d completion=%d",
-					component, model, stage, prompt, completion)
-				metrics.ObserveLLM(model, stage, prompt, completion) // E2: tokens 指标（单案例成本可核算）
-			},
-		}))
+		llm.NewUsageHandler(func(rec llm.UsageRecord) {
+			log.Infof("llm usage: model=%s stage=%s prompt=%d completion=%d",
+				rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens)
+			metrics.ObserveLLM(rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens) // E2: tokens 指标（单案例成本可核算）
+			sched.PublishUsage(rec)
+		}),
+		obsx.NewTracingHandler(log, obsx.Options{SlowThreshold: 30 * time.Second}))
 	var elector *agentkitworker.LeaderElector
 	isLeader := func() bool { return true }
 	if cfg.Mode == "cluster" {
@@ -704,7 +708,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Runbook:     service.NewRunbookSvc(db, models),
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, Users: users, KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 	})
 	bianqueapi.GeneratedRegister(h)
 

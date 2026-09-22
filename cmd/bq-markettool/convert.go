@@ -172,7 +172,7 @@ type convertCtx struct {
 	packDir      string
 	cur          *Curation
 	idx          MirrorIndex
-	taken        map[string]bool // 现有 experts + 本批已落地名（技能跨包唯一铁律）
+	taken        map[string]bool   // 现有 experts + 本批已落地名（技能跨包唯一铁律）
 	rename       map[string]string // OO 技能标识（folder 或 employee:skill）→ 落地名
 	rep          *ConvertReport
 }

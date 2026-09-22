@@ -95,8 +95,8 @@ func (t *todoWriteTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 		Desc: "维护本会话的任务清单（全量替换：每次传入完整清单）。复杂诊断先用它列计划，做完一项更新一项状态（pending 待办/in_progress 进行中/done 已完成）。",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"todos": {
-				Type: "array",
-				Desc: "完整任务清单数组，元素 {content: string, status: \"pending\"|\"in_progress\"|\"done\"}",
+				Type:     "array",
+				Desc:     "完整任务清单数组，元素 {content: string, status: \"pending\"|\"in_progress\"|\"done\"}",
 				Required: true,
 			},
 		}),
@@ -160,4 +160,3 @@ func todoTools(store TodoStore, sessionID string) []tool.BaseTool {
 		&todoReadTool{store: store, sessionID: sessionID},
 	}
 }
-

@@ -57,7 +57,8 @@ func LoadOverrides(fsys fs.FS) (*Policy, error) {
 	return policykit.LoadOverrides(fsys, "_shared/operation_policy.yaml")
 }
 
-// WithAuditGate 工具面审计装饰器转发（agentkit/policy v0.9.6）。
+// WithAuditGate 工具面审计装饰器转发（agentkit/policy v0.9.6；v0.10.12 起
+// kit 侧更名 AuditGate——With* 前缀保留给 option applier，本仓出口名不变）。
 func WithAuditGate(g *Gate, op Op, onAudit func(Op, Decision), t tool.InvokableTool) tool.InvokableTool {
-	return policykit.WithAuditGate(g, op, onAudit, t)
+	return policykit.AuditGate(g, op, onAudit, t)
 }

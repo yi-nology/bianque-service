@@ -78,8 +78,8 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	})
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Second, func(ctx context.Context) { d.approvals.SweepExpired(ctx) })
-	// 告警回写扫描（C1）：带 callback_url 的告警在会话终态后回推结果 JSON（有损不阻塞）。
-	loopTicker(ctx, time.Minute, func(ctx context.Context) { d.alerts.SweepCallbacks(ctx) })
+		// 告警回写扫描（C1）：带 callback_url 的告警在会话终态后回推结果 JSON（有损不阻塞）。
+		loopTicker(ctx, time.Minute, func(ctx context.Context) { d.alerts.SweepCallbacks(ctx) })
 	})
 	// 跨副本取消监视（P2-1）：轮询 bq_event 的取消控制事件命中本副本句柄——Cancel API
 	// 在执行副本信号未命中时发布（202 受理），秒级异步生效；回放对非运行会话 no-op。

@@ -46,7 +46,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
       await expertsApi.setExpertEnabled(slug, enabled);
       return true;
     } catch {
-      await get().fetch();
+      await get().loadExperts();
       return false;
     }
   },
@@ -69,10 +69,10 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
       await expertsApi.setExpertSkills(slug, skills, reset);
       // 乐观视图只有名字+描述（丢了 version/maturity/provides 与基座约束 chip）——
       // 成功后回拉服务端全量真值对齐（审查 P1：否则降级芯片静默持续到下次 reload）。
-      await get().fetch();
+      await get().loadExperts();
       return true;
     } catch {
-      await get().fetch();
+      await get().loadExperts();
       return false;
     }
   },
@@ -81,7 +81,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
     try {
       const r = await expertsApi.reloadExperts();
       set({ reloadWarnings: r.warnings ?? [], reloadImpact: r.impact ?? [], reloadExpertCount: r.expert_count });
-      await get().fetch();
+      await get().loadExperts();
       return true;
     } catch {
       return false;

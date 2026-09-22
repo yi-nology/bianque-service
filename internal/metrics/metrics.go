@@ -174,7 +174,7 @@ func ObserveApproval(typ, status string) {
 	approvalTotal.WithLabelValues(typ, status).Inc()
 }
 
-// ObserveLLM 单次 LLM 调用用量（obsx OnUsage 回调驱动；供单案例成本核算）。
+// ObserveLLM 单次 LLM 调用用量（internal/llm usage sink 驱动；供单案例成本核算）。
 func ObserveLLM(model, stage string, prompt, completion int) {
 	if prompt <= 0 && completion <= 0 {
 		return

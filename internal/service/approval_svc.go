@@ -431,3 +431,21 @@ func (s *ApprovalSvc) List(ctx context.Context, status string, limit, offset int
 	}
 	return rows, total, nil
 }
+
+// ── 会话同类授权（批次五十一，对标 ZCode sessionRuleset 的 PG 形态）──
+
+// GrantSessionSame 写「本会话同类方案不再确认」授权：同会话同 request_type 唯一
+// （重复授予幂等保留首任操作者）。L4（delete 级）拒绝授予——alwaysAsk 语义，高危
+// 操作任何宽松授予都不豁免（对标 ZCode askOptions.allowAlways:false）。
+func (s *ApprovalSvc) GrantSessionSame(ctx context.Context, sessionID, requestType, approver string, riskLevel int) error {
+	if riskLevel >= 4 {
+		return ekiterrors.NewForbiddenError("L4 高危操作不支持会话同类授权（每次都须人工确认）")
+	}
+	if sessionID == "" || requestType == "" {
+		return ekiterrors.NewBadRequestError("会话/方案类型不能为空")
+	}
+	return repo.CreateSessionGrant(ctx, s.db, &model.SessionGrant{
+		SessionID: sessionID, GrantKey: requestType, Approver: approver,
+		RiskLevel: riskLevel, CreatedAt: time.Now(),
+	})
+}

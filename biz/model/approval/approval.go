@@ -781,6 +781,8 @@ type DecideReq struct {
 	Operator      string `thrift:"operator,3" form:"operator" json:"operator" query:"operator"`
 	Note          string `thrift:"note,4" form:"note" json:"note" query:"note"`
 	ConfirmPhrase string `thrift:"confirm_phrase,5" form:"confirm_phrase" json:"confirm_phrase" query:"confirm_phrase"`
+	// 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予
+	Scope string `thrift:"scope,6" form:"scope" json:"scope" query:"scope"`
 }
 
 func NewDecideReq() *DecideReq {
@@ -810,12 +812,17 @@ func (p *DecideReq) GetConfirmPhrase() (v string) {
 	return p.ConfirmPhrase
 }
 
+func (p *DecideReq) GetScope() (v string) {
+	return p.Scope
+}
+
 var fieldIDToName_DecideReq = map[int16]string{
 	1: "approval_id",
 	2: "decision",
 	3: "operator",
 	4: "note",
 	5: "confirm_phrase",
+	6: "scope",
 }
 
 func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
@@ -874,6 +881,14 @@ func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
 		case 5:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -969,6 +984,17 @@ func (p *DecideReq) ReadField5(iprot thrift.TProtocol) error {
 	p.ConfirmPhrase = _field
 	return nil
 }
+func (p *DecideReq) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Scope = _field
+	return nil
+}
 
 func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -994,6 +1020,10 @@ func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField5(oprot); err != nil {
 			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
 			goto WriteFieldError
 		}
 	}
@@ -1097,6 +1127,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *DecideReq) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("scope", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Scope); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
 }
 
 func (p *DecideReq) String() string {

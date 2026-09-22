@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler, errMsg } from './api/client';
+import { handleUnauthorized } from './api/unauthorized';
 import { cancelSession, injectInput } from './api/sessions';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { SideNav } from './components/layout/SideNav';
@@ -102,14 +103,9 @@ export default function App() {
   useSessionEvents(selectedId);
   const { refresh } = useSessionPolling();
 
-  // 401 全局解耦：任意请求未鉴权时弹登录框。闩：用户关掉后轮询类 401（10s 一次）
-  // 不再自动拉起——否则登录框关掉又被弹开的死循环（2026-09-22 215 开鉴权首日实弹）；
-  // 手动入口（TopBar 登录按钮 / AuthModal）不受闩影响，登录成功自动清闩。
+  // 401 全局解耦：任意请求未鉴权时弹登录框（闩语义与回归见 api/unauthorized.ts）。
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      const st = useAuthStore.getState();
-      if (!st.loginOpen && !st.anonEscaped) st.setLoginOpen(true);
-    });
+    setUnauthorizedHandler(handleUnauthorized);
   }, []);
 
   // 身份面 bootstrap（spec 2026-09-21）：恢复登录态/匿名身份与剩余额度可视。

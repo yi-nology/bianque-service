@@ -564,7 +564,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	if manifest.APIVersion != PackAPIVersion {
 		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
-	meta := &PackMeta{Name: orDefault(manifest.Name, pack), Dir: pack, Description: manifest.Description, APIVersion: manifest.APIVersion,
+	meta := &PackMeta{Name: orDefault(manifest.Name, pack), Dir: pack, Description: manifest.Description, Version: manifest.Version, APIVersion: manifest.APIVersion,
 		DependsOn: manifest.DependsOn, Provides: manifest.Provides, Changelog: manifest.Changelog,
 		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore}
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "provenance.json")); err == nil {

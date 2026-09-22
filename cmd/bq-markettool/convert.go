@@ -163,6 +163,7 @@ type ConvertReport struct {
 	MCPServicePreset []string `json:"mcp_service_presets_unsupported"`
 	PhantomTools     []string `json:"phantom_tool_hits"`
 	ToolsOverridden  []string `json:"tools_overridden"` // curation tools: 平台工具面替换的员工
+	MatchedSkills    int      `json:"matched_skills"`   // 亲和匹配补挂摘的技能次数（批次五十三续）
 }
 
 // convertCtx 单次 convert 的共享转换面（各阶段函数的公共参数聚合）。
@@ -176,9 +177,10 @@ type convertCtx struct {
 	rename       map[string]string // OO 技能标识（folder 或 employee:skill）→ 落地名
 	rep          *ConvertReport
 
-	packVersion string      // 包版本（技能 version 缺省回退；changelog/provides 生成）
-	emittedExperts []string // 已产出专家 slug（provides 清单）
-	emittedSkills  []string // 已产出技能名（provides 清单）
+	packVersion string              // 包版本（技能 version 缺省回退；changelog/provides 生成）
+	emittedExperts []string         // 已产出专家 slug（provides 清单）
+	emittedSkills  []string         // 已产出技能名（provides 清单）
+	skillHay       map[string]string // 独立技能亲和索引：落地名 → 小写(名+分类+描述)
 }
 
 func cmdConvert(args []string) error {
@@ -226,6 +228,7 @@ func cmdConvert(args []string) error {
 		taken:        taken,
 		rename:       map[string]string{},
 		rep:          &ConvertReport{Pack: *pack},
+		skillHay:     map[string]string{},
 	}
 
 	// ── 1) 独立技能 ──
@@ -353,6 +356,83 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 
+// employeeTokens 员工标识/名 → 产品词集合（小写；strip -employee 后按 -/空格/下划线切分，
+// 另配常见缩写别名展开，如 k8s ↔ kubernetes）。
+func employeeTokens(id, name string) []string {
+	id = strings.TrimSuffix(id, "-employee")
+	id = strings.ReplaceAll(id, "_", "-")
+	toks := map[string]bool{}
+	for _, t := range strings.FieldsFunc(id+" "+name, func(r rune) bool {
+		return r == '-' || r == ' ' || r == '_' || r == '/' || r == '.'
+	}) {
+		t = strings.ToLower(t)
+		if len(t) < 3 {
+			continue // 短词（ci/db）泛匹配噪声大，弃用
+		}
+		if t == "运维" || t == "employee" {
+			continue
+		}
+		toks[t] = true
+		switch t { // 缩写别名双向展开
+		case "k8s":
+			toks["kubernetes"] = true
+		case "kubernetes":
+			toks["k8s"] = true
+		case "es":
+			toks["elasticsearch"] = true
+		case " ELK":
+			toks["elk"] = true
+		}
+	}
+	out := make([]string, 0, len(toks))
+	for t := range toks {
+		out = append(out, t)
+	}
+	return out
+}
+
+// matchSkills 亲和匹配：员工产品词命中技能索引（子串包含）即候选，按命中词数
+// 降序取前 cap 个（缺省 12）——控制单专家 on_demand 清单规模。
+func (c *convertCtx) matchSkills(id, name string, existing []string) []string {
+	toks := employeeTokens(id, name)
+	if len(toks) == 0 {
+		return nil
+	}
+	have := map[string]bool{}
+	for _, r := range existing {
+		have[strings.ToLower(r)] = true
+	}
+	type cand struct {
+		name  string
+		score int
+	}
+	var cands []cand
+	for n, hay := range c.skillHay {
+		if have[strings.ToLower(n)] {
+			continue
+		}
+		score := 0
+		for _, t := range toks {
+			if strings.Contains(hay, t) {
+				score++
+			}
+		}
+		if score > 0 {
+			cands = append(cands, cand{n, score})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
+	const capN = 12
+	if len(cands) > capN {
+		cands = cands[:capN]
+	}
+	out := make([]string, 0, len(cands))
+	for _, cd := range cands {
+		out = append(out, cd.name)
+	}
+	return out
+}
+
 // convertStandaloneSkills 阶段①：镜像独立技能逐条落地（skip 清单/正文空 → 跳过留痕；
 // 冲突名 → uniqueName 改名留痕；curation override 补齐 frontmatter + patch 追加）。
 func convertStandaloneSkills(c *convertCtx) error {
@@ -394,6 +474,7 @@ func convertStandaloneSkills(c *convertCtx) error {
 		}
 		taken[strings.ToLower(name)] = true
 		c.emittedSkills = append(c.emittedSkills, name)
+		c.skillHay[name] = strings.ToLower(name + " " + s.Category + " " + foldText(fmString(det.Frontmatter["description"])))
 		c.rep.Skills++
 		scanPhantom(body, "skill:"+s.ID, c.cur.PhantomToolWords, c.rep)
 	}
@@ -471,6 +552,14 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 		c.rep.Skipped = append(c.rep.Skipped, fmt.Sprintf("employee:%s ref:%s(无对应技能)", cfg.ID, sid))
 	}
 	skillRefs = dedupeNormalized(skillRefs)
+	// 技能亲和匹配（批次五十三续，docs/PLUGIN_CONTAINER_SPEC.md 挂账项）：curation
+	// skillIds 只覆盖员工自报技能——独立技能多数成了无人引用的储备。按员工产品词
+	// ↔ 技能名/分类/描述的包含匹配补挂摘（封顶 12，显式声明优先已去重）。
+	matched := c.matchSkills(cfg.ID, firstNonEmpty(ov.Name, cfg.Name), skillRefs)
+	if len(matched) > 0 {
+		skillRefs = append(skillRefs, matched...)
+		c.rep.MatchedSkills += len(matched)
+	}
 
 	// MCP 关联面：tools 授予 + conf 片段（server key 统一前缀防撞既有 conf）。
 	// curation tools: 非空 = 平台工具面授予替换员工自带 mcpServers（frag 仍产出）。
@@ -713,6 +802,12 @@ func writeYAML(path string, v any) error {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o644)
+}
+
+// fmString frontmatter map 值的字符串安全取值（any → string，非字符串原样空串）。
+func fmString(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 // writeSkill 生成 SKILL.md：yaml.Marshal 保证 frontmatter 恒为合法 YAML。

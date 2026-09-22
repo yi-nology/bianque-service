@@ -44,7 +44,7 @@ export function ShareView({ token }: { token: string }) {
         <Typography.Text type="danger" style={{ padding: 16 }}>{resolveError}</Typography.Text>
       ) : session ? (
         <>
-          <SessionHeader session={session} />
+          <SessionHeader session={session} readonly />
           <EventTimeline />
         </>
       ) : (

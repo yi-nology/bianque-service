@@ -74,12 +74,12 @@ function TokenBar({ session }: { session: SessionView }) {
 // 记忆面（批次三十六，对标 ZCode /compact）：跨轮结论压缩摘要 + 近轮结论保留数。
 // 无折叠材料（首轮/单轮会话）不渲染——没东西可折，按钮纯属噪音。点击=手动压缩
 // （无视阈值强制折叠一轮）；running/waiting_approval 禁用（与编排并发会竞写压缩面）。
-function MemoryTag({ session }: { session: SessionView }) {
+function MemoryTag({ session, readonly = false }: { session: SessionView; readonly?: boolean }) {
   const retryDetail = useSessionStore((s) => s.retryDetail);
   const { message } = AntApp.useApp();
   const pendings = session.memory_pendings ?? 0;
   if (!session.memory_summary && pendings === 0) return null;
-  const busy = session.status === 'running' || session.status === 'waiting_approval';
+  const busy = readonly || session.status === 'running' || session.status === 'waiting_approval';
   const tip = (
     <div style={{ maxWidth: 320 }}>
       <div>多轮诊断的历史结论会折叠为摘要、连同近几轮原文进入模型上下文（详情见时间线「历史已压缩」卡）。</div>
@@ -122,7 +122,7 @@ function MemoryTag({ session }: { session: SessionView }) {
   );
 }
 
-export function SessionHeader({ session }: { session: SessionView }) {
+export function SessionHeader({ session, readonly = false }: { session: SessionView; readonly?: boolean }) {
   const needsReview = useSessionStore((s) => s.needsReview);
   const connected = useSessionStore((s) => s.connected);
   const { message } = AntApp.useApp();
@@ -199,23 +199,28 @@ export function SessionHeader({ session }: { session: SessionView }) {
               </Tag>
             </Tooltip>
           )}
-          <MemoryTag session={session} />
+          <MemoryTag session={session} readonly={readonly} />
           <div style={{ flex: 1 }} />
-          <SessionControls session={session} />
-          <ShareButton session={session} />
+          {/* 只读分享页不渲染任何操作面（队列/速答/设目标/分享/提炼/链拓扑）：匿名点了只会 401 */}
+          {!readonly && (
+            <>
+              <SessionControls session={session} />
+              <ShareButton session={session} />
+            </>
+          )}
           {!connected && (
             <Tooltip title="实时推送未连接，正在自动重试；期间新事件由轮询补齐，不影响使用">
               <Badge status="error" text="连接断开" style={{ fontSize: 12 }} />
             </Tooltip>
           )}
-          {canDistill && (
+          {!readonly && canDistill && (
             <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
               <Button size="small" loading={distilling} onClick={doDistill}>
                 提炼 Runbook
               </Button>
             </Tooltip>
           )}
-          <ChainTopologyButton session={session} />
+          {!readonly && <ChainTopologyButton session={session} />}
         </div>
         <div className="session-topbar-meta">
           <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>

@@ -2132,7 +2132,33 @@ curl -s -m 5 -H "Authorization: Bearer $A76_TOK" "$BASE/api/v1/access-logs?limit
 finish_bianque_at
 rm -f etc/config-e2e-iso.yaml
 
-# ── A77 对话模式（批次四十，对标 ZCode runtime_mode）：quick 直派问答 / deep 强制故障链 / 非法档 400 ──
+# ── A79 会话同类授权（批次五十一，对标 ZCode sessionRuleset）：批准时授 session_same →
+# 同会话同类方案自动代批（decided_by=system_policy，note 带 session_grant 溯源）；
+# 多副本语义：授权落 PG（SCALE_DESIGN §3.1），任一副本认领的轮都命中 ──
+say "A79 会话同类授权：批准授 session_same → 同类自动放行（独立实例 8943，MOCK_PLAN 沙盘）"
+start_bianque_at 8943 local "BQ_MOCK_PLAN=$PLAN_JSON"
+A79_SID=$(create_session "A79 会话同类授权验证，需要执行变更" "incident")
+# 首轮：confirm 模式提审 → 批准并授 session_same
+A79_AID=$(wait_approval "$A79_SID" 40)
+if [ -n "$A79_AID" ]; then
+  pass "A79 首次方案挂审批"
+  A79_RT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT request_type FROM bq_approval WHERE approval_id='$A79_AID'")
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A79_AID/decide" \
+    -d '{"decision":"approved","scope":"session_same"}' > /dev/null
+  [ "$(wait_session "$A79_SID" 90)" = "succeeded" ] && pass "A79 首轮批准后 succeeded" || fail "A79 首轮未收敛"
+  A79_GRANT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session_grant WHERE session_id='$A79_SID'")
+  [ "${A79_GRANT:-0}" = "1" ] && pass "A79 会话授权落 PG" || fail "A79 授权记录缺失"
+else
+  fail "A79 首次方案未挂审批（MOCK_PLAN 未生效？）"
+fi
+# 第二轮：同类方案提审 → 会话授权命中 → 系统代批自动放行
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A79_SID/input" -d '{"text":"再来一次同类变更执行"}' > /dev/null
+[ "$(wait_session "$A79_SID" 120)" = "succeeded" ] && pass "A79 同类第二轮 succeeded" || fail "A79 第二轮未收敛"
+A79_AUTO=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_approval WHERE session_id='$A79_SID' AND decided_by='system_policy' AND decision_note LIKE '%session_grant%'")
+[ "${A79_AUTO:-0}" -ge 1 ] && pass "A79 同类方案经授权自动代批（note 带 session_grant 溯源）" || fail "A79 未命中会话授权代批"
+finish_bianque_at
+
+
 say "A77 对话模式：quick 单环节直派 / deep 强制故障链 / 非法档 400"
 A77_Q=$(create_session "帮我看看系统概况" "query")
 [ "$(wait_session "$A77_Q" 60)" = "succeeded" ] && pass "A77 quick 前置轮 succeeded" || fail "A77 前置轮未收敛"

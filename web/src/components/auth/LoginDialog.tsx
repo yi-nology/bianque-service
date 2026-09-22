@@ -7,7 +7,7 @@ import { useAuthStore } from '../../store/authStore';
 
 export function LoginDialog() {
   const { message } = AntApp.useApp();
-  const { loginOpen, setLoginOpen, login, register } = useAuthStore();
+  const { loginOpen, setLoginOpen, setAnonEscaped, login, register } = useAuthStore();
   const [busy, setBusy] = useState(false);
 
   const onLogin = async (values: { username: string; password: string }) => {
@@ -35,7 +35,10 @@ export function LoginDialog() {
   };
 
   return (
-    <Modal title="登录扁鹊" open={loginOpen} onCancel={() => setLoginOpen(false)} footer={null} width={400} destroyOnClose>
+    <Modal title="登录扁鹊" open={loginOpen} onCancel={() => {
+            setAnonEscaped(true);
+            setLoginOpen(false);
+          }} footer={null} width={400} destroyOnClose>
       <Tabs
         items={[
           {
@@ -54,8 +57,14 @@ export function LoginDialog() {
                     登录
                   </Button>
                 </Form.Item>
-                <a onClick={() => setLoginOpen(false)} style={{ fontSize: 12, color: 'var(--text-tertiary, #999)' }}>
-                  匿名继续使用（有每日提问限额）
+                <a
+                  onClick={() => {
+                    setAnonEscaped(true);
+                    setLoginOpen(false);
+                  }}
+                  style={{ fontSize: 12, color: 'var(--text-tertiary, #999)' }}
+                >
+                  暂不登录（提问/管理功能需登录后使用）
                 </a>
               </Form>
             ),

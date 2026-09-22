@@ -5,7 +5,7 @@
 // Promise.all）不适用此骨架，保留手写。
 import { useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
-import { errMsg } from '../api/client';
+import { errMsg, isAuthError } from '../api/client';
 
 export function useListResource<T>(apiFn: () => Promise<T[]>, errorFallback: string) {
   const [rows, setRows] = useState<T[]>([]);
@@ -18,7 +18,10 @@ export function useListResource<T>(apiFn: () => Promise<T[]>, errorFallback: str
     void latest.current
       .apiFn()
       .then(setRows)
-      .catch((e) => latest.current.message.error(errMsg(e, latest.current.errorFallback)))
+      .catch((e) => {
+        if (isAuthError(e)) return; // 未登录/过期：登录框已接管，轮询面不重复轰炸
+        latest.current.message.error(errMsg(e, latest.current.errorFallback));
+      })
       .finally(() => setLoading(false));
   };
   useEffect(() => {

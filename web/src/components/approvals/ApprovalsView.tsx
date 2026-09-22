@@ -11,7 +11,7 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { ApprovalCard } from '../timeline/ApprovalCard';
 import { RiskTag } from '../shared/RiskTag';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
-import { errMsg } from '../../api/client';
+import { errMsg, isAuthError } from '../../api/client';
 import { ApprovalStatusTag } from '../shared/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
 import { requestTypePlain } from '../../utils/vocab';
@@ -50,7 +50,9 @@ export function ApprovalsView() {
         setRows(r.items ?? []);
         setTotal(r.total ?? 0);
       })
-      .catch((e) => message.error(errMsg(e, '审批单加载失败')))
+      .catch((e) => {
+        if (!isAuthError(e)) message.error(errMsg(e, '审批单加载失败')); // 401：登录框已接管
+      })
       .finally(() => setLoading(false));
   };
 

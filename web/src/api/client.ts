@@ -88,11 +88,18 @@ function timeoutSignal(ms: number): AbortSignal {
 }
 
 // 401 全局处理唯一路径：触发回调并抛统一 ApiError（request/getText 共用）。
+// 文案面向使用者（登录框是唯一处置面）；轮询类 UI 对 401 静默（isAuthError），
+// 否则未登录态每 30s 轰一条 toast（2026-09-22 215 开鉴权首日实弹）。
 function throwIfUnauthorized(r: Response): void {
   if (r.status === 401) {
     unauthorizedHandler?.();
-    throw new ApiError(401, '未鉴权：请先配置 JWT（bianque -mint <user>）');
+    throw new ApiError(401, '未登录或登录已过期，请重新登录');
   }
+}
+
+// 该错误是否为「未登录/登录过期」：轮询与列表装载面据此静默（登录框已接管提示）。
+export function isAuthError(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {

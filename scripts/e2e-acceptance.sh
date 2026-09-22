@@ -2137,14 +2137,14 @@ CODE_B2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: 
 
 # 分享写旁路收口（2026-09-22 安全批）：分享豁免只覆盖读——活跃分享使 B 可读，但
 # 注入/删除仍 403（写面=属主或 admin）；案例报告同走会话可见判定
+A76_CASE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT case_id FROM bq_session WHERE session_id='$A76_SID'")
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/cases/$A76_CASE/report")" = "403" ] && pass "A76 案例报告越权 403" || fail "A76 案例报告未守卫"
 A76_SHARE=$(curl -s -m 5 -X POST -H "Authorization: Bearer $A76_ALICE_TOK" -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A76_SID/share" -d '{}' | jget "data.token")
 [ -n "$A76_SHARE" ] && [ "$A76_SHARE" != "null" ] && pass "A76 属主创建分享" || fail "A76 分享创建失败"
 curl -s -m 5 "$BASE/api/v1/shares/$A76_SHARE" | grep -q "$A76_SID" && pass "A76 分享匿名 resolve" || fail "A76 分享 resolve 失败"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID")" = "200" ] && pass "A76 分享豁免 B 可读" || fail "A76 分享豁免读失败"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID/input" -d '{"text":"分享可见即可写？"}')" = "403" ] && pass "A76 分享可见≠可写（注入 403）" || fail "A76 分享写旁路未收口"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "$A76_ANON_B" "$BASE/api/v1/sessions/$A76_SID/delete" -d '{}')" = "403" ] && pass "A76 分享面删除 403" || fail "A76 删除旁路未收口"
-A76_CASE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT case_id FROM bq_session WHERE session_id='$A76_SID'")
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "$A76_ANON_B" "$BASE/api/v1/cases/$A76_CASE/report")" = "403" ] && pass "A76 案例报告越权 403" || fail "A76 案例报告未守卫"
 
 # 管理面 RBAC（2026-09-22 安全批）：user 角色触发专家重载 403；行为日志对匿名
 # （auth-off 受信网络模式）放行、对 user 403、admin 可查

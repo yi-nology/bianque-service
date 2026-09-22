@@ -145,14 +145,10 @@ export function PluginsView() {
   const visibleInstalled = tab === 'market' ? [] : hitInstalled;
   const visibleMarket = tab === 'installed' ? [] : hitMarket;
 
-  // 资产 Tab（技能/MCP）整页嵌入：它们是自治管理视图，保留自身容器与工具条。
-  if (hub === 'skills') return <SkillsView />;
-  if (hub === 'mcp') return <McpView />;
-
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 44px' }}>
-      {/* 头部：扩展中心标题（插件市场/技能资产/MCP 服务三 Tab）+ 右侧动作 */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4 }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      {/* 头部：扩展中心标题（插件市场/技能资产/MCP 服务三 Tab，常驻可切）+ 右侧动作 */}
+      <div style={{ padding: '28px 44px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <Typography.Title level={3} style={{ margin: 0 }}>
             插件市场
@@ -176,6 +172,13 @@ export function PluginsView() {
         ]}
         style={{ marginBottom: 8 }}
       />
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        {hub === 'skills' ? (
+          <SkillsView />
+        ) : hub === 'mcp' ? (
+          <McpView />
+        ) : (
+        <div style={{ flex: 1, overflowY: 'auto', padding: '4px 44px 28px' }}>
 
       {/* 全宽搜索 */}
       <Input
@@ -461,6 +464,9 @@ export function PluginsView() {
           </Space>
         )}
       </Drawer>
+        </div>
+        )}
+      </div>
     </div>
   );
 }

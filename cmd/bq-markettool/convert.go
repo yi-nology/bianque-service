@@ -251,8 +251,8 @@ func cmdConvert(args []string) error {
 	packYAML := map[string]any{
 		"api_version": 1,
 		"name":        *pack,
-		"version":     "0.1.0",
-		"description": "OpenOcta 市场内容离线归化包（bq-markettool 生成物，禁手改；源=fingerprint 见 provenance.json）",
+		"version":     "1.0.0",
+		"description": "OpenOcta 运维技能包：26 位数字员工 × 377 项运维技能，覆盖云原生、数据库、中间件与云厂商运维场景",
 	}
 	if err := writeYAML(filepath.Join(packDir, "pack.yaml"), packYAML); err != nil {
 		return err

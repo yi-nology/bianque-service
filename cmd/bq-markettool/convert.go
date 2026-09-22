@@ -296,6 +296,45 @@ func cmdConvert(args []string) error {
 	return nil
 }
 
+// employeeDomain 员工名 → 域标签（取产品核心词：去掉「运维/员工/自动化」等尾缀）。
+func employeeDomain(name string) string {
+	for _, suffix := range []string{"运维员工", "员工", "运维"} {
+		name = strings.TrimSpace(strings.Replace(name, suffix, "", 1))
+	}
+	if name == "" {
+		return "openocta"
+	}
+	return name
+}
+
+// employeeAliases 员工名派生口语路由词：全名、去尾缀核心词、ASCII 小写形态。
+// 例：「Kubernetes 运维员工」→ [Kubernetes 运维员工, Kubernetes, kubernetes]。
+func employeeAliases(name string) []string {
+	core := employeeDomain(name)
+	aliases := []string{name}
+	if core != name {
+		aliases = append(aliases, core)
+	}
+	if low := strings.ToLower(core); low != core {
+		aliases = append(aliases, low)
+	}
+	return aliases
+}
+
+// dedupeStrings 字符串去重（保序）。
+func dedupeStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
 // convertStandaloneSkills 阶段①：镜像独立技能逐条落地（skip 清单/正文空 → 跳过留痕；
 // 冲突名 → uniqueName 改名留痕；curation override 补齐 frontmatter + patch 追加）。
 func convertStandaloneSkills(c *convertCtx) error {
@@ -452,8 +491,10 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 		DispatchAllow:  []string{},
 		RoutePriority:  firstNonEmpty(ov.RoutePriority, cur.Defaults.EmployeeRoutePriority),
 		RouteGroup:     firstNonEmpty(ov.RouteGroup, cur.RouteGroupMap[empCategory(e.ID, c.idx)], cur.Defaults.EmployeeRouteGroupFallback),
-		Domain:         []string{"openocta"},
-		RouteKeywords:  ov.RouteKeywords,
+		Domain:         []string{employeeDomain(firstNonEmpty(ov.Name, cfg.Name, cfg.ID))},
+		// 路由词增强（批次五十三续）：curation 词 + 员工名派生产品词（去重）——
+		// 纯市场原始词（人均 ~3 个窄词）口语基本不可达，员工成死资产。
+		RouteKeywords:  dedupeStrings(append(ov.RouteKeywords, employeeAliases(firstNonEmpty(ov.Name, cfg.Name, cfg.ID))...)),
 		Symptoms:       ov.Symptoms,
 		RouteDesc:      foldText(cfg.Description),
 	}

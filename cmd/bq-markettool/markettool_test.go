@@ -243,10 +243,17 @@ phantom_tool_words: [web_search]
 		t.Fatal("prompt.md 缺原始人设")
 	}
 
-	// 片段：oo-acme-mcp 存在且 enabled:false
-	frag, err := os.ReadFile(filepath.Join(gen, "mcp-openocta.yaml"))
-	if err != nil || !strings.Contains(string(frag), "oo-acme-mcp") || !strings.Contains(string(frag), "enabled: false") {
-		t.Fatalf("MCP 片段错: %s", string(frag))
+	// 包声明 MCP definition（批次五十三：<pack>/mcp/<server>.yaml，definition 段 +
+	// enabled:false 缺省不激活；conf 片段流已退役）。
+	defRaw, err := os.ReadFile(filepath.Join(packDir, "mcp", "oo-acme-mcp.yaml"))
+	if err != nil {
+		t.Fatalf("包声明文件缺失: %v", err)
+	}
+	if !strings.Contains(string(defRaw), "definition:") || !strings.Contains(string(defRaw), "enabled: false") {
+		t.Fatalf("definition 形态错: %s", string(defRaw))
+	}
+	if _, err := os.Stat(filepath.Join(gen, "mcp-openocta.yaml")); !os.IsNotExist(err) {
+		t.Fatal("conf 片段流已退役，不应再产出 mcp-openocta.yaml")
 	}
 
 	// pack-lint 等价校验：LoadExperts 走不通（包缺 _shared），但 pack.yaml/frontmatter 合法性已在上述断言覆盖

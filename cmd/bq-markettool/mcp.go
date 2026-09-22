@@ -116,6 +116,65 @@ func (f *mcpFragment) marshal() []byte {
 	return append([]byte(header), raw...)
 }
 
+// writePackDefinitions 包声明 MCP definition 文件（批次五十三：员工 MCP 的原生归化
+// 产物——`<pack>/mcp/<server>.yaml` 的 definition 段，运行时 EffectiveMCPServers
+// 合并、站点 conf 显式 enabled 激活；取代 conf-merge 片段流）。同文件兼作工具面
+// 契约清单（name/tools 为 LoadToolManifests 契约形态；definition 为 LoadMCPDecls
+// 定义形态，互不干扰）。审读旗标（占位符/密钥嫌疑）写进注释头。
+// 返回写出文件数。
+func (f *mcpFragment) writePackDefinitions(packDir string) (int, error) {
+	if len(f.Servers) == 0 {
+		return 0, nil
+	}
+	dir := filepath.Join(packDir, "mcp")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, k := range f.keys() {
+		srv := f.Servers[k]
+		def := map[string]any{}
+		if len(srv.Command) > 0 {
+			def["command"] = srv.Command
+		}
+		if srv.URL != "" {
+			def["url"] = srv.URL
+		}
+		if len(srv.Env) > 0 {
+			def["env"] = srv.Env
+		}
+		if len(srv.Headers) > 0 {
+			def["headers"] = srv.Headers
+		}
+		if srv.Timeout != "" {
+			def["timeout"] = srv.Timeout
+		}
+		if srv.Selfcheck != nil {
+			def["selfcheck"] = *srv.Selfcheck
+		}
+		doc := map[string]any{
+			"name":       k,
+			"definition": def,
+			"enabled":    false, // 缺省不激活：装包≠开洞，站点 conf enabled:true 才生效
+		}
+		raw, err := yaml.Marshal(doc)
+		if err != nil {
+			return n, fmt.Errorf("server %s 序列化: %w", k, err)
+		}
+		header := "# 由 bq-markettool convert 生成（员工 MCP 包声明；禁手改，改 curation/patches）。\n" +
+			"# 引用员工: " + strings.Join(f.referrers[k], ", ") + "\n"
+		if fl := f.flags[k]; len(fl) > 0 {
+			header += "# ⚠ 放行前必须处理: " + strings.Join(fl, "；") + "\n"
+		}
+		header += "# 激活: etc/config-<env>.yaml mcp.servers 加同名条目（enabled: true + 覆盖定义）。\n"
+		if err := os.WriteFile(filepath.Join(dir, k+".yaml"), append([]byte(header), raw...), 0o644); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 func sortedKV(m map[string]string) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {

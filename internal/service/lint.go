@@ -36,6 +36,10 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 	lib := out.Skills
 	warns := out.Warnings()
 	manifests := out.Manifests
+	declared := make(map[string]bool, len(out.MCPDecls))
+	for name := range out.MCPDecls { // 包声明 server：激活可选是设计语义，豁免 conf 缺失告警
+		declared[name] = true
+	}
 	// 弃用窗口到期仍被引用 → 失败（与 reload 同语义）。
 	usedSkills := map[string][]string{}
 	for _, slug := range reg.Slugs() {
@@ -56,7 +60,7 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 	}
 	warns = append(warns, depWarns...)
 	warns = append(warns, providesDupWarn(lib)...)
-	warns = append(warns, reconcileToolContracts(reg, lib, manifests, mcpConf)...)
+	warns = append(warns, reconcileToolContracts(reg, lib, manifests, mcpConf, declared)...)
 	return &LintResult{
 		Packs: len(metas), Experts: len(reg.Slugs()), Skills: len(lib.Names()),
 		Manifest: len(manifests), Warnings: warns,

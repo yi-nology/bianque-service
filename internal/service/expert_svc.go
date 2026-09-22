@@ -308,7 +308,11 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 			}
 		}
 	}
-	warns = append(warns, reconcileToolContracts(reg, skillLib, manifests, s.mcpConf())...)
+	declared := make(map[string]bool, len(out.MCPDecls))
+	for name := range out.MCPDecls { // 包声明 server：激活可选豁免（批次五十三）
+		declared[name] = true
+	}
+	warns = append(warns, reconcileToolContracts(reg, skillLib, manifests, s.mcpConf(), declared)...)
 	// 漂移清理：卸载包残留的 toggle 行（重装同名包 = 重置启用，spec §4）。
 	if err := repo.DeleteExpertTogglesNotIn(ctx, s.db, reg.Slugs()); err != nil {
 		return warns, nil, fmt.Errorf("清理漂移插拔状态失败: %w", err)

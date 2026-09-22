@@ -26,15 +26,16 @@ import (
 type ToolManifest = pack.ToolManifest
 
 // reconcileToolContracts 清单对账（全警告级）：
-//   - manifest 存在但 conf 未配置 → 警告（包可装、能力降级）；
+//   - manifest 存在但 conf 未配置 → 警告（包可装、能力降级）；包声明 server 豁免
+//     （declared：definition 随包、激活可选是设计语义——装包≠开洞）；
 //   - 专家 tools.allow ⊄ manifest → 警告；
 //   - 专家 tools.min_version > manifest.version → 警告；
 //   - 技能 requires_mcp.tools ⊄ manifest → 警告；min_version 同上。
 func reconcileToolContracts(reg *agents.Registry, lib *skills.Library,
-	manifests map[string]*ToolManifest, conf map[string]conf.MCPServer) []string {
+	manifests map[string]*ToolManifest, conf map[string]conf.MCPServer, declared map[string]bool) []string {
 	var warns []string
 	for server := range manifests {
-		if _, ok := conf[server]; !ok {
+		if _, ok := conf[server]; !ok && !declared[server] {
 			warns = append(warns, fmt.Sprintf("tool_manifest %q 存在但 mcp.servers 未配置（包可装、能力降级）", server))
 		}
 	}

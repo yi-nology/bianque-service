@@ -9,11 +9,11 @@
 //	go run ./cmd/bq-markettool harvest  [-scope devops|all] [-mirror market/mirror] [-base-url https://openocta.com]
 //	go run ./cmd/bq-markettool convert [-mirror market/mirror] [-curation market/curation] \
 //	    [-experts experts] [-out experts] [-pack oo-devops] [-gen market/gen] [-force]
-//	go run ./cmd/bq-markettool conf-merge -conf etc/config-local.yaml -fragment market/gen/mcp-openocta.yaml
+//	（conf-merge 已退役：convert 直接产 <pack>/mcp/<server>.yaml definition 段）
 //
 // harvest 把三类资源全量拉成本地镜像（index.json + zip/详情缓存）；convert 依 curation 增强
-// 层把镜像批量归化为扁鹊原生领域包（含员工 MCP 关联片段与市场 MCP 归化报告）；conf-merge
-// 把员工关联的 MCP server 条目幂等并入运行环境 conf（已存在的键不覆盖，自动备份原文件）。
+// 层把镜像批量归化为扁鹊原生领域包（含员工 MCP 包声明 definition 与市场 MCP 归化报告）；
+// conf-merge（退役中，仅供存量站点）把旧版 MCP conf 片段幂等并入运行环境 conf。
 package main
 
 import (
@@ -50,11 +50,11 @@ func usage() {
 用法:
   bq-markettool harvest   [-scope devops|all] [-mirror market/mirror] [-base-url URL] [-delay-ms 60]
   bq-markettool convert   [-mirror DIR] [-curation DIR] [-experts DIR] [-out DIR] [-pack NAME] [-gen DIR] [-force]
-  bq-markettool conf-merge -conf FILE -fragment FILE
+  bq-markettool conf-merge -conf FILE -fragment FILE   （退役中，仅供存量站点）
 
 子命令:
   harvest     全量拉取三类资源到本地镜像（index.json + zip/详情缓存；重跑覆盖式刷新）
-  convert     mirror+curation → 扁鹊原生领域包 + 员工 MCP 片段 + 市场 MCP 归化报告
-  conf-merge  把 MCP 片段幂等并入目标 conf 的 mcp.servers（存在键不覆盖，自动备份）
+  convert     mirror+curation → 扁鹊原生领域包 + 员工 MCP 包声明 definition + 归化报告
+  conf-merge  （退役中）把旧版 MCP conf 片段幂等并入目标 conf 的 mcp.servers
 `)
 }

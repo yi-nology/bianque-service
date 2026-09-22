@@ -15,7 +15,7 @@
 | `mirror/index.json` | ✅ | 收割快照（条目+指纹+分类；zip 路径引用） |
 | `mirror/zips/` | ❌ | 原始 zip 缓存 |
 | `mirror/details/` | ❌ | 技能详情正文缓存 |
-| `gen/` | ❌ | convert 产物：员工 MCP conf 片段 + 归化报告 |
+| `gen/` | ❌ | convert 产物：归化报告（conf 片段流已退役→包声明 definition） |
 | `experts/oo-devops/` | ❌（同 experts/ 运行时目录策略） | 归化领域包（技能+专家+provenance.json） |
 
 ## 用法
@@ -24,21 +24,21 @@
 # 1) 收割（技能=DevOps 子树、员工=全量、MCP=运维向分类；重跑覆盖刷新 + 指纹 diff 报告）
 make market-harvest      # 等价: go run ./cmd/bq-markettool harvest -scope devops
 
-# 2) 归化（curation 增强 → 生成包 + 员工 MCP 片段 + 报告）
+# 2) 归化（curation 增强 → 生成包 + 员工 MCP 包声明 definition + 报告）
 make market-convert      # 等价: go run ./cmd/bq-markettool convert
 
 # 3) 验收（与 reload 同一校验矩阵，pack-lint 必须全绿）
 make pack-lint           # 等价: go run ./cmd/pack-lint -dir experts
 
-# 4) （可选）把员工关联的 MCP server 幂等并入运行环境 conf
-go run ./cmd/bq-markettool conf-merge -conf etc/config-local.yaml -fragment market/gen/mcp-openocta.yaml [-dry-run]
+# 4) 激活某个员工 MCP server（批次五十三：包声明缺省硬关，站点 conf 显式激活）
+#    etc/config-<env>.yaml mcp.servers 加同名条目（enabled: true，可覆盖定义）→ 重启。
 
 # 全链一键（测试→收割→归化→包校验）
 make market
 ```
 
-片段头部带逐 server 审读注释（`← 引用员工`；`⚠` 占位符值/密钥键名——放行前必须换真实凭证
-或改凭证平面 credential_ref）。
+包声明 definition 文件头部带逐 server 审读注释（`← 引用员工`；`⚠` 占位符值/密钥键名
+——放行前必须换真实凭证或改凭证平面 credential_ref）。
 
 更新流：重跑 harvest → `market/gen/harvest-diff.md` 给出新增/变更/下架三栏（指纹对比）→
 convert 重生成（确定性，同输入同产物；变更项才变）→ pack-lint → 重启/热重载。
@@ -49,12 +49,15 @@ normKey/conf 片段/foldText）。
 
 ## 员工 MCP 关联面
 
-convert 会把每个员工 `mcpServers` 归化为两处：
+convert 会把每个员工 `mcpServers` 归化为两处（批次五十三起）：
 1. 专家 `agent.yaml` 的 `tools: [{server: oo-<key>}]` 授予（`oo-` 前缀保证不与既有 conf 键相撞）；
-2. `gen/mcp-openocta.yaml` conf 片段（`enabled: false` + `selfcheck: false`，硬关待人工放行）。
+2. 包声明 `experts/oo-devops/mcp/oo-<key>.yaml` 的 `definition` 段（缺省硬关；
+   定义随包版本化，升级不丢）。
 
-片段经 `conf-merge` 并入 conf → 人工把放行的条目改 `enabled: true` → 重启。server 未配置时专家
-照常装配（能力降级不挡加载，平台既有语义）。
+激活 = 站点 conf `mcp.servers` 加同名条目（`enabled: true`，可覆盖定义）→ 重启
+（conf 覆盖包声明；未激活时专家照常装配，能力降级不挡加载）。旧 conf 片段流
+（`gen/mcp-openocta.yaml` + `conf-merge`）已退役：conf-merge 命令保留仅供存量
+站点，新工作流禁用。
 
 ## 更新流
 

@@ -247,7 +247,7 @@ func cmdConvert(args []string) error {
 		return err
 	}
 
-	// ── 4) pack.yaml + provenance + 片段 + 报告 ──
+	// ── 4) pack.yaml + provenance + 包声明 MCP + 报告 ──
 	packYAML := map[string]any{
 		"api_version": 1,
 		"name":        *pack,
@@ -270,13 +270,16 @@ func cmdConvert(args []string) error {
 	if err := os.WriteFile(filepath.Join(packDir, "provenance.json"), prov, 0o644); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(*gen, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(*gen, "mcp-openocta.yaml"), frag.marshal(), 0o644); err != nil {
+	// 包声明 MCP definition 文件（批次五十三：员工 MCP 原生归化——运行时
+	// EffectiveMCPServers 合并、站点 conf 激活；conf-merge 片段流已退役）。
+	nDefs, err := frag.writePackDefinitions(packDir)
+	if err != nil {
 		return err
 	}
 	ctx.rep.MCPFragment = frag.keys()
+	if err := os.MkdirAll(*gen, 0o755); err != nil {
+		return err
+	}
 	repJSON, _ := json.MarshalIndent(ctx.rep, "", "  ")
 	report := "# convert 报告\n\n```json\n" + string(repJSON) + "\n```\n"
 	if err := os.WriteFile(filepath.Join(*gen, "convert-report.md"), []byte(report), 0o644); err != nil {
@@ -284,7 +287,7 @@ func cmdConvert(args []string) error {
 	}
 
 	fmt.Printf("生成包 → %s（技能 %d / 专家 %d）\n", packDir, ctx.rep.Skills, ctx.rep.Employees)
-	fmt.Printf("员工 MCP conf 片段 → %s（%d 个 server，enabled:false 待人工放行）\n", filepath.Join(*gen, "mcp-openocta.yaml"), len(frag.keys()))
+	fmt.Printf("员工 MCP 包声明 → %s/mcp/（%d 个 server，缺省不激活；站点 conf enabled 激活）\n", packDir, nDefs)
 	fmt.Printf("市场 MCP 归化报告 → %s\n", filepath.Join(*gen, "mcp-report.md"))
 	if len(ctx.rep.Skipped) > 0 {
 		fmt.Printf("跳过 %d 条（详见报告）\n", len(ctx.rep.Skipped))

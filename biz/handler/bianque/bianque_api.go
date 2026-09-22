@@ -2106,6 +2106,10 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 	}
 	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, operatorOf(c))
 	if err != nil {
+		if errors.Is(err, service.ErrCorePlugin) {
+			mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
+			return
+		}
 		mw.ErrorResp(c, 400, "升级失败: "+err.Error())
 		return
 	}
@@ -2123,6 +2127,10 @@ func UninstallPlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Plugins.Uninstall(ctx, req.Name, operatorOf(c)); err != nil {
+		if errors.Is(err, service.ErrCorePlugin) {
+			mw.ErrorResp(c, 403, "core 包不可卸载（治理铁律）")
+			return
+		}
 		mw.ErrorResp(c, 400, "卸载失败: "+err.Error())
 		return
 	}

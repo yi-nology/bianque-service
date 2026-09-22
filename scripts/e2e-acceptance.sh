@@ -566,6 +566,61 @@ rm -rf experts/os-basics/skills/e2e-mcp-warn
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 pass "P9 弃用/警告夹具清理完成"
 
+# ── P11 插件市场运行时（批次五十三，对标 ZCode marketplace 原子激活）──
+say "P11 插件市场运行时：安装/包级启停/升级/卸载 + 失败回滚 + core 保护"
+P11_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
+[ -n "$P11_TOK" ] && pass "P11 admin 登录" || fail "P11 admin 登录失败"
+
+# 夹具 bundle（system 组 stub 专家；v1.0.0 → 升级段改 1.0.1）
+P11_BUNDLE="data-e2e-8933/p11-bundle/demo-e2e"
+rm -rf data-e2e-8933/p11-bundle data-e2e-8933/p11-bad experts/demo-e2e experts/bad-pack
+mkdir -p "$P11_BUNDLE/pod"
+printf 'api_version: 1\nname: demo-e2e\nversion: 1.0.0\n' > "$P11_BUNDLE/pack.yaml"
+printf 'slug: specialists/demo-e2e-pod\nname: e2ePod\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: system\nsymptoms: [插件冒烟]\n' > "$P11_BUNDLE/pod/agent.yaml"
+
+# 管理端点可达性（auth-off 部署匿名放行是批次五十四语义；登录分档由 requireAdmin 面）
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/plugins/install" -d '{"path":"e2e-no-such-bundle"}')" = "400" ] \
+  && pass "P11 install 不存在 bundle 400" || fail "P11 install 校验异常"
+
+P11_INSTALL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"data-e2e-8933/p11-bundle","operator":"e2e"}')
+echo "$P11_INSTALL" | jget "data.name" | grep -q "demo-e2e" && pass "P11 安装受理" || fail "P11 安装失败: $P11_INSTALL"
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/demo-e2e-pod" && pass "P11 安装热生效（名册可见）" || fail "P11 名册缺新专家"
+[ -d experts/demo-e2e ] && pass "P11 包目录激活" || fail "P11 包目录未激活"
+
+[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"data-e2e-8933/p11-bundle"}')" = "400" ] \
+  && pass "P11 重复安装 400" || fail "P11 重复安装应 400"
+
+curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/enable" -d '{"enabled":false}' > /dev/null
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q "demo-e2e-pod" && fail "P11 禁用后名册应消失" || pass "P11 禁用整包（名册消失）"
+curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/enable" -d '{"enabled":true}' > /dev/null
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q "demo-e2e-pod" && pass "P11 重新启用回归" || fail "P11 启用未回归"
+
+[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/k8s-pack/enable" -d '{"enabled":false}')" = "403" ] \
+  && pass "P11 core 禁用 403" || fail "P11 core 禁用应 403"
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/k8s-pack/uninstall" -d '{}')" = "403" ] \
+  && pass "P11 core 卸载 403" || fail "P11 core 卸载应 403"
+
+sed -i.bak 's/version: 1.0.0/version: 1.0.1/' "$P11_BUNDLE/pack.yaml" && rm -f "$P11_BUNDLE/pack.yaml.bak"
+P11_UP=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/upgrade" -d '{"path":"data-e2e-8933/p11-bundle"}')
+echo "$P11_UP" | jget "data.plugin.version" | grep -q "1.0.1" && pass "P11 升级版本更新" || fail "P11 升级失败: $P11_UP"
+
+mkdir -p data-e2e-8933/p11-bad/bad-pack/pod
+printf 'api_version: 1\nname: bad-pack\nversion: 1.0.0\n' > data-e2e-8933/p11-bad/bad-pack/pack.yaml
+printf 'slug: specialists/bad-pack-pod\nname: 坏\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: e2e-ghost-group\nsymptoms: [x]\n' > data-e2e-8933/p11-bad/bad-pack/pod/agent.yaml
+[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"data-e2e-8933/p11-bad"}')" = "400" ] \
+  && pass "P11 坏 bundle 400" || fail "P11 坏 bundle 应 400"
+[ ! -d experts/bad-pack ] && pass "P11 坏 bundle 回滚（无目录残留）" || fail "P11 回滚失败"
+
+curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/uninstall" -d '{}' | grep -q '"ok":true' && pass "P11 卸载受理" || fail "P11 卸载失败"
+[ ! -d experts/demo-e2e ] && pass "P11 卸载目录移出" || fail "P11 卸载后目录残留"
+[ "$(ls experts/_trash 2>/dev/null | grep -c demo-e2e)" -ge 1 ] && pass "P11 _trash 可找回" || fail "P11 _trash 缺产物"
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/uninstall" -d '{}')" = "400" ] \
+  && pass "P11 重复卸载 400" || fail "P11 重复卸载应 400"
+curl -s -m 5 "$BASE/api/v1/market/entries" | grep -q '"entries"' && pass "P11 市场浏览端点" || fail "P11 市场端点异常"
+
+rm -rf data-e2e-8933/p11-bundle data-e2e-8933/p11-bad experts/_trash/demo-e2e-*
+pass "P11 夹具清理完成"
+
 # ── P10 三平面完整版契约（spec 2026-09-10-expert-skill-mcp-full-plan Phase A/B/C/D）──
 # 夹具目标：specialists/security-assistant（agent.yaml skills/tools）+ security-ssh-attack（1.0.0 stable）
 say "P10 完整版契约（版本区间/manifest/impact 血缘/包依赖）"

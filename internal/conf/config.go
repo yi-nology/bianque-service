@@ -160,6 +160,10 @@ type Config struct {
 		// MaskOutput 低敏感掩码回填（A3，spec §3）：工具输出 IPv4/会话主机 → «Tn» 进 LLM，
 		// 报告面回填真名。默认关（打开前评估对真实模式命令建议质量的影响）。
 		MaskOutput bool `yaml:"mask_output"`
+		// IdleReap 连接闲置回收（agentkit mcp 租约面，v0.10.18 沉淀）：非零时启动
+		// 后台协程，闲置超过该时长的池连接关闭（下次调用透明重建）。0=关闭（缺省，
+		// 存量行为）。须显著大于 mcp.tool_timeout——在途工具调用不触碰闲置时钟。
+		IdleReap Duration `yaml:"idle_reap"`
 
 		// Dropped 启动期因环境变量展开为空被剔除的 enabled server 名单（expandMCPRefs
 		// 填充；运行时诊断字段不落配置文件）——/health 据此把「工具面整体缺失」显形，

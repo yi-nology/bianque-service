@@ -199,12 +199,11 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		}
 	}
 	if len(onDemandSkills) > 0 { // 决策式技能：use_skill 按需加载全文（allowed 限定本专家名单）
-		st, terr := skill.AsSkillTool(r.skills, onDemandSkills)
+		// 全文上限随装配注入（agentkit WithContentCap；身份守卫包在外层）。
+		st, terr := skill.AsSkillTool(r.skills, onDemandSkills,
+			skill.WithContentCap(r.skillContentCapOrDefault()))
 		if terr != nil {
 			return nil, fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
-		}
-		if it, ok := st.(tool.InvokableTool); ok { // 全文上限（批次五十三；渐进披露第二级预算）
-			st = skillContentCapTool{cap: r.skillContentCapOrDefault(), InvokableTool: it}
 		}
 		if it, ok := st.(tool.InvokableTool); ok && r.guardEnabled && req.OnViolation != nil {
 			st = WithIdentityGate(it, r.skills, req.OnViolation) // 身份守卫（包在全文上限外）
@@ -362,9 +361,9 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 		system += "\n\n" + strings.Join(staticLoaded, "\n\n")
 	}
 	if len(onDemandMetas) > 0 {
-		// 批次五十三：清单注入带确定性预算降级（超限→纯名单→截断注明），防技能大包
-		// 把系统提示撑爆；形态可测试（skill_budget.go）。
-		system += "\n\n" + renderSkillList(onDemandMetas, r.skillListBudgetOrDefault())
+		// 清单注入带确定性预算降级（机制单源 agentkit skill.RenderList；本侧只换算
+		// conf 生效值）——防技能大包把系统提示撑爆。
+		system += "\n\n" + skill.RenderList(onDemandMetas, r.skillListBudgetOrDefault())
 	}
 
 	var b strings.Builder

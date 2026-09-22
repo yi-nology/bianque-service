@@ -1,98 +1,39 @@
-// 技能预算治理测试（批次五十三）：清单降级三态 + use_skill 全文截断。
+// 技能预算 conf 换算测试（批次五十三沉淀后改薄）：0=缺省 / 负=不限 / 正=显式值。
+// 渲染降级与全文截断的机制语义由 agentkit skill 包测试钉住（v0.10.18）；
+// 常量别名与装配链（WithSkillBudget→assemble/Run 消费）在此钉住。
 package runner
 
 import (
-	"context"
-	"encoding/json"
-	"strings"
 	"testing"
 
 	"git.enjoye.top/enjoydream/agentkit/skill"
 )
 
-func TestRenderSkillListFull(t *testing.T) {
-	metas := []skill.Meta{{Name: "sop", Title: "sop", Description: "处置标准"}}
-	out := renderSkillList(metas, 0) // 0=不限
-	if !strings.Contains(out, "sop") || !strings.Contains(out, "处置标准") {
-		t.Fatalf("不限预算应为全额形态: %q", out)
+func TestSkillBudgetDefaults(t *testing.T) {
+	r := &Runner{}
+	if r.skillListBudgetOrDefault() != skill.DefaultListBudget {
+		t.Fatalf("未配置应回落缺省清单预算: %d", r.skillListBudgetOrDefault())
 	}
-	if out2 := renderSkillList(metas, 10_000); out2 != out {
-		t.Fatalf("预算充足应与全额一致")
+	if r.skillContentCapOrDefault() != skill.DefaultContentCap {
+		t.Fatalf("未配置应回落缺省全文上限: %d", r.skillContentCapOrDefault())
 	}
-}
-
-func TestRenderSkillListDegradeToNames(t *testing.T) {
-	metas := make([]skill.Meta, 0, 50)
-	for i := range 50 {
-		metas = append(metas, skill.Meta{Name: "skill-" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + itoa(i),
-			Title: "t", Description: strings.Repeat("很长的描述内容", 30)})
-	}
-	full := renderSkillList(metas, 0)
-	degraded := renderSkillList(metas, len(full)/2)
-	if strings.Contains(degraded, "很长的描述内容") {
-		t.Fatalf("降级形态不应含描述: %q", degraded[:200])
-	}
-	if !strings.Contains(degraded, "已降级为纯名单") {
-		t.Fatalf("降级形态缺声明: %q", degraded[:200])
-	}
-	// 全部名字仍在（纯名单不丢技能名）。
-	for _, m := range metas {
-		if !strings.Contains(degraded, m.Name) {
-			t.Fatalf("降级形态丢技能名 %s", m.Name)
-		}
+	// 常量别名与 agentkit 单源一致（漂移即编译/断言双拦）。
+	if DefaultSkillListBudget != skill.DefaultListBudget || DefaultSkillContentCap != skill.DefaultContentCap {
+		t.Fatal("bianque 缺省常量应与 agentkit 单源一致")
 	}
 }
 
-func TestRenderSkillListTruncates(t *testing.T) {
-	metas := make([]skill.Meta, 0, 200)
-	for i := range 200 {
-		metas = append(metas, skill.Meta{Name: itoa(i) + "-aaaaaaaaaa", Title: "t", Description: "d"})
+func TestSkillBudgetOverrideAndUnlimited(t *testing.T) {
+	r := NewRunner(nil, nil, nil).WithSkillBudget(500, -1)
+	if got := r.skillListBudgetOrDefault(); got != 500 {
+		t.Fatalf("显式正值应直传: %d", got)
 	}
-	out := renderSkillList(metas, 300)
-	if !strings.Contains(out, "已截断") {
-		t.Fatalf("极端超限应有截断声明: %q", out)
+	if got := r.skillContentCapOrDefault(); got != 0 {
+		t.Fatalf("负值应换算为 0（不限）: %d", got)
 	}
-	if len(out) > 600 {
-		t.Fatalf("截断后仍超预算: %d", len(out))
+	// 不限形态：负清单预算换算为 0（RenderList 0=不限）。
+	r2 := NewRunner(nil, nil, nil).WithSkillBudget(-1, -1)
+	if r2.skillListBudgetOrDefault() != 0 {
+		t.Fatal("负清单预算应换算为 0（不限）")
 	}
-}
-
-func TestSkillContentCapTool(t *testing.T) {
-	big, _ := json.Marshal(map[string]any{"name": "big", "content": strings.Repeat("A", 5000)})
-	wrapped := skillContentCapTool{cap: 1000, InvokableTool: fakeTool{out: string(big)}}
-	out, err := wrapped.InvokableRun(context.Background(), "{}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(out), &payload); err != nil {
-		t.Fatalf("出参非 JSON: %v", err)
-	}
-	content, _ := payload["content"].(string)
-	if len(content) >= 5000 || !strings.Contains(content, "已截断") {
-		t.Fatalf("content 应截断并声明: %d 字节", len(content))
-	}
-	if payload["name"] != "big" {
-		t.Fatalf("其余字段应保留: %v", payload["name"])
-	}
-	// 小内容透传不变形。
-	small := skillContentCapTool{cap: 1000, InvokableTool: fakeTool{out: `{"name":"small","content":"tiny"}`}}
-	out2, _ := small.InvokableRun(context.Background(), "{}")
-	if !strings.Contains(out2, "tiny") || strings.Contains(out2, "已截断") {
-		t.Fatalf("小内容应原样: %q", out2)
-	}
-}
-
-func itoa(i int) string {
-	if i == 0 {
-		return "0"
-	}
-	var b [20]byte
-	pos := len(b)
-	for i > 0 {
-		pos--
-		b[pos] = byte('0' + i%10)
-		i /= 10
-	}
-	return string(b[pos:])
 }

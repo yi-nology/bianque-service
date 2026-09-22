@@ -172,9 +172,11 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error)
 - etc/config-*.yaml：oo- 市场条目删除（迁移进包）；平台 8 server 不动。
 - `bq-markettool conf-merge` 退役：`make market` 链路更新；harvest/convert 不变。
 
-## 6. 沉淀清单（agentkit，后续批次）
+## 6. 沉淀清单（agentkit）——前两项已随 v0.10.18 完成（2026-09-22 同日）
 
-- 技能清单预算/降级与全文上限（本批 bianque 侧 wrapper 先行）。
-- MCP 池租约语义（引用计数+惰性关闭）与 pingServer 探活（现 selfheal 已覆盖
-  调用期重连，探活防「无声死亡」为增量）。
-- 诊断码协议若证明好用，下沉 pack 校验器统一错误模型。
+- ✅ 技能清单预算/降级与全文上限：agentkit/skill `RenderList` + `AsSkillTool
+  WithContentCap`（bianque runner 已改薄消费，conf 换算语义留在本仓）。
+- ✅ MCP 租约面：agentkit/mcp `PingServer` 探活 + `ReapIdle/StartIdleReaper`
+  闲置回收（借用模型裁定：ZCode 式 refcount 在工具对象生命周期不可见的池里
+  不可行，闲置回收+透明重建等价）；bianque 经 conf `mcp.idle_reap` 接线（0=关）。
+- 诊断码协议若证明好用，下沉 pack 校验器统一错误模型（未做）。

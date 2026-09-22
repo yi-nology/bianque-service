@@ -175,7 +175,8 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 // 落盘 + env 追加）→ ServerConfig 构建。servers=有效配置视图（批次五十三：conf ⊕ 包声明，
 // EffectiveMCPServers 产出）。返回补发 credentials_staged 事件所需的装载账。
 func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
-	credReg *credentials.Registry, credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
+	idleReap time.Duration, credReg *credentials.Registry,
+	credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
 	for _, w := range credReg.ReloadPacks(expertsDir) {
 		log.Warnf("凭证类型加载告警: %v", w)
@@ -230,6 +231,9 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 	}
 	if len(cfgs) > 0 {
 		pool = agentkitmcp.NewPool(cfgs...)
+		if idleReap > 0 { // 连接闲置回收（agentkit 租约面；Close 随停机停止）
+			pool.StartIdleReaper(idleReap, idleReap)
+		}
 	}
 	return pool, stagedRefs, stagedOut, nil
 }
@@ -331,7 +335,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
 
-	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir, credReg, credStager, log)
+	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
+		cfg.MCP.IdleReap.Std(), credReg, credStager, log)
 	if err != nil {
 		return err
 	}

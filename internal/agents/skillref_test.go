@@ -57,10 +57,7 @@ func TestSkillRefUnmarshalForms(t *testing.T) {
 
 // TestSkillRefOptionalMissing optional 缺失 → 警告 + 剔出有效集；非 optional 缺失 → 失败。
 func TestSkillRefOptionalMissing(t *testing.T) {
-	reg, _, _, _, warns, err := LoadExperts(skillFS(), 5)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	reg, _, _, warns := load(t, skillFS(), 5)
 	def, _ := reg.Get("specialists/disk")
 	if strings.Join(def.Skills, ",") != "alpha,beta" {
 		t.Fatalf("有效集应剔除 optional 缺失项: %v", def.Skills)
@@ -77,7 +74,7 @@ func TestSkillRefOptionalMissing(t *testing.T) {
 
 	bad := skillFS()
 	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: stub\nskills: [nosuch]\n")
-	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "不存在") {
+	if _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("非 optional 缺失应失败: %v", err)
 	}
 }
@@ -87,12 +84,8 @@ func TestSkillRefOptionalMissing(t *testing.T) {
 func TestPackMCPDirNotExpert(t *testing.T) {
 	fs := skillFS()
 	fs["os-basics/mcp/security-assistant.yaml"] = mf("name: security-assistant\nversion: 1.0.0\ntools:\n  - {name: grep_file, desc: 检索}\n")
-	reg, _, _, _, warns, err := LoadExperts(fs, 5)
-	if err != nil {
-		t.Fatalf("包内 mcp/ 目录应被跳过: %v", err)
-	}
+	reg, _, _, _ := load(t, fs, 5)
 	if _, ok := reg.Get("mcp"); ok {
 		t.Fatal("mcp 不应注册为专家 slug")
 	}
-	_ = warns
 }

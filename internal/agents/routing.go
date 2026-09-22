@@ -219,8 +219,8 @@ func LoadRoutingTable(data []byte, reg *Registry) (*RoutingTable, error) {
 
 // ValidateAndBuild 对已解析的路由表做校验矩阵并构建索引（LoadRoutingTable 的结构体直传
 // 入口——领域包加载器 packs.go 解析出 entries/disamb 后复用）。groups=nil 用默认组合法
-// 清单（旧单文件装配路径）；warns 非 nil 时接收非致命警告。
-func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, warns *[]string) (*RoutingTable, error) {
+// 清单（旧单文件装配路径）；dgs 非 nil 时接收非致命警告（批次五十三：诊断码协议）。
+func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, dgs *diagSink) (*RoutingTable, error) {
 	// 调度主节点 allow 边（新增专家三步之③的机器检查）。
 	var allow map[string]struct{}
 	for _, slug := range reg.Slugs() {
@@ -392,7 +392,7 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, warns *
 		if e.Vague {
 			for _, entry := range tbl.Agents {
 				if slices.Contains(entry.RouteKeywords, e.Word) {
-					*warns = append(*warns, fmt.Sprintf("term_map %q 与专家 %s 的 route_keywords 同词且 vague——该词路由会被标准化反问劫持，建议改词或去 vague", e.Word, entry.Slug))
+					dgs.warn(DiagContractWarning, "_shared", "term_map %q 与专家 %s 的 route_keywords 同词且 vague——该词路由会被标准化反问劫持，建议改词或去 vague", e.Word, entry.Slug)
 				}
 			}
 		}

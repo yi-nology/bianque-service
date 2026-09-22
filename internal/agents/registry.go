@@ -107,8 +107,11 @@ func (r *Registry) Routing() *RoutingTable { return r.routing }
 // LoadFS 兼容壳：从内嵌 seed 领域包加载（与生产 LoadExperts(os.DirFS(experts.dir)) 同一
 // 机制、同一校验）。测试与旧装配路径用；主流程的外置目录装配见 packs.go。
 func LoadFS(maxDepth int) (*Registry, error) {
-	reg, _, _, _, _, err := LoadExperts(SeedFS(), maxDepth)
-	return reg, err
+	out, err := LoadExperts(SeedFS(), maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	return out.Reg, nil
 }
 
 // NewRegistry 由 defs 构建并校验注册表（悬空引用/唯一性/静态深度）。

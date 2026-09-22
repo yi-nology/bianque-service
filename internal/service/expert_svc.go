@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/pack"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -65,13 +63,18 @@ type ExpertSvc struct {
 	credReload func() []string               // 凭证 pack 类型热替换（P3；SetCredentialReload 注入）
 	lineage    *LineageHub                   // 可选：血缘单源 + impact diff（测试/降级路径可为 nil）
 
-	mu      sync.Mutex
+	mu      *sync.Mutex                  // 写操作串行（批次五十三起默认独立，可经 SharePluginMut 换成插件域共享锁）
 	rebuild func(*agents.Snapshot) error // main 注入：重建 Guard/Runner/Intent 并 Swap；nil=no-op（测试）
 }
 
+// SharePluginMut 注入插件域共享互斥（批次五十三 P6：专家/技能/MCP/市场装改同一把锁，
+// 消灭 InventorySvc 与本服务各自为政的跨服务写窗口）。须在任何写路径开始前调用。
+func (s *ExpertSvc) SharePluginMut(m *sync.Mutex) { s.mu = m }
+
 // NewExpertSvc 构造。expertsDir/maxDepth 供 Reload 重扫目录用。
 func NewExpertSvc(db *gorm.DB, bus *eventbus.Bus, store *agents.SnapshotStore, expertsDir string, maxDepth int) *ExpertSvc {
-	return &ExpertSvc{db: db, bus: bus, store: store, expertsDir: expertsDir, maxDepth: maxDepth}
+	return &ExpertSvc{db: db, bus: bus, store: store, expertsDir: expertsDir, maxDepth: maxDepth,
+		mu: new(sync.Mutex)}
 }
 
 // SetLineageHub 注入血缘中枢（reload/Resync 重建；list API 单源读）。
@@ -223,21 +226,15 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dirFS := os.DirFS(s.expertsDir)
-	reg, tbl, metas, chains, warns, err := agents.LoadExperts(dirFS, s.maxDepth)
+	// 批次五十三：LoadExperts 单点装配组件流（注册表+路由表+技能库+契约清单+结构化诊断，
+	// 对标 ZCode PluginLoadOutcome）；技能库/清单不再独立扫描。
+	out, err := agents.LoadExperts(dirFS, s.maxDepth)
 	if err != nil {
 		return nil, nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
 	}
-	// 技能库同步刷新：改技能内容/改 skills 组合 → reload 即生效（引用存在性已由 LoadExperts 校验）。
-	skillLib, err := skills.LoadFromFS(dirFS)
-	if err != nil {
-		return nil, nil, fmt.Errorf("技能库加载失败（旧视图继续服务）: %w", err)
-	}
-	// 契约清单（Phase B）：解析失败整体失败；同名冲突等出警告。
-	manifests, mWarns, err := pack.LoadToolManifests(dirFS)
-	if err != nil {
-		return nil, nil, fmt.Errorf("tool_manifest 加载失败（旧视图继续服务）: %w", err)
-	}
-	warns = append(warns, mWarns...)
+	reg, tbl, metas, chains := out.Reg, out.Table, out.Metas, out.Chains
+	skillLib, manifests := out.Skills, out.Manifests
+	warns := out.Warnings()
 	// 解耦 MVP：弃用窗口到期且仍被引用 → fail-fast（逼迁移）。
 	usedSkills := map[string][]string{}
 	for _, slug := range reg.Slugs() {

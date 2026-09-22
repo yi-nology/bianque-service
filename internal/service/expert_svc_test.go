@@ -11,7 +11,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -30,14 +29,11 @@ func svcFor(t *testing.T) (*ExpertSvc, *agents.SnapshotStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, tbl, metas, _, _, err := agents.LoadExperts(os.DirFS(seedDir), 8)
+	out, err := agents.LoadExperts(os.DirFS(seedDir), 8)
 	if err != nil {
 		t.Fatalf("seed 加载: %v", err)
 	}
-	slib, err := skills.LoadFromFS(os.DirFS(seedDir))
-	if err != nil {
-		t.Fatalf("seed 技能库: %v", err)
-	}
+	reg, tbl, metas, slib := out.Reg, out.Table, out.Metas, out.Skills
 	store := &agents.SnapshotStore{}
 	store.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: slib})
 	return NewExpertSvc(db, nil, store, seedDir, 8), store
@@ -193,14 +189,11 @@ func TestReloadRefreshesSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(db.AutoMigrate(&model.ExpertToggle{}, &model.McpToggle{}, &model.Event{}))
-	reg, tbl, metas, _, _, err := agents.LoadExperts(os.DirFS(root), 8)
+	out, err := agents.LoadExperts(os.DirFS(root), 8)
 	if err != nil {
 		t.Fatalf("加载: %v", err)
 	}
-	lib, err := skills.LoadFromFS(os.DirFS(root))
-	if err != nil {
-		t.Fatal(err)
-	}
+	reg, tbl, metas, lib := out.Reg, out.Table, out.Metas, out.Skills
 	store := &agents.SnapshotStore{}
 	store.Store(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Skills: lib})
 	svc := NewExpertSvc(db, nil, store, root, 8)

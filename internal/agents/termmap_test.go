@@ -16,7 +16,7 @@ func termFS(termYAML string) fstest.MapFS {
 }
 
 func TestLoadTermMapHappyPath(t *testing.T) {
-	reg, tbl, _, _, warns, err := LoadExperts(termFS(`term_map:
+	reg, tbl, _, warns := load(t, termFS(`term_map:
   - word: 磁盘空间不足
     dimension: disk_space
     terms: ["磁盘使用率", "inode 使用率"]
@@ -29,9 +29,6 @@ func TestLoadTermMapHappyPath(t *testing.T) {
       options: ["CPU", "内存"]
       fallback: 不清楚，全面查
 `), 5)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
 	if len(warns) != 0 {
 		t.Fatalf("意外警告: %v", warns)
 	}
@@ -53,10 +50,7 @@ func TestLoadTermMapHappyPath(t *testing.T) {
 
 func TestLoadTermMapMissing(t *testing.T) {
 	// 缺文件 = 可选语义：TermMap 为 nil，加载成功（零词表零行为变化）。
-	_, tbl, _, _, warns, err := LoadExperts(packFS(), 5)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	_, tbl, _, warns := load(t, packFS(), 5)
 	if len(warns) != 0 {
 		t.Fatalf("意外警告: %v", warns)
 	}
@@ -82,7 +76,7 @@ func TestLoadTermMapValidation(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, _, _, _, err := LoadExperts(termFS(c.yaml), 5)
+			_, err := LoadExperts(termFS(c.yaml), 5)
 			if err == nil {
 				t.Fatalf("应失败")
 			}
@@ -95,10 +89,7 @@ func TestLoadTermMapValidation(t *testing.T) {
 
 func TestLoadTermMapRouteKeywordWarn(t *testing.T) {
 	// vague 词条与专家 route_keywords 同词：路由语义会被反问劫持——警告不阻塞。
-	_, _, _, _, warns, err := LoadExperts(termFS("term_map:\n  - word: 全身体检\n    dimension: performance\n    vague: true\n    clarify: {question: q, options: [CPU], fallback: f}\n"), 5)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	_, _, _, warns := load(t, termFS("term_map:\n  - word: 全身体检\n    dimension: performance\n    vague: true\n    clarify: {question: q, options: [CPU], fallback: f}\n"), 5)
 	found := false
 	for _, w := range warns {
 		if strings.Contains(w, "全身体检") && strings.Contains(w, "term_map") {

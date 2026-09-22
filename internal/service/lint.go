@@ -8,11 +8,8 @@ import (
 	"io/fs"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/pack"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // LintResult 校验输出（CLI 人读渲染用）。
@@ -31,19 +28,14 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 	if mcpConf == nil {
 		mcpConf = map[string]conf.MCPServer{}
 	}
-	reg, _, metas, _, warns, err := agents.LoadExperts(fsys, agents.DefaultMaxDepth)
+	out, err := agents.LoadExperts(fsys, agents.DefaultMaxDepth)
 	if err != nil {
 		return nil, err
 	}
-	lib, err := skills.LoadFromFS(fsys)
-	if err != nil {
-		return nil, err
-	}
-	manifests, mWarns, err := pack.LoadToolManifests(fsys)
-	if err != nil {
-		return nil, err
-	}
-	warns = append(warns, mWarns...)
+	reg, metas := out.Reg, out.Metas
+	lib := out.Skills
+	warns := out.Warnings()
+	manifests := out.Manifests
 	// 弃用窗口到期仍被引用 → 失败（与 reload 同语义）。
 	usedSkills := map[string][]string{}
 	for _, slug := range reg.Slugs() {

@@ -69,8 +69,8 @@ type InventorySvc struct {
 	bus        *eventbus.Bus
 	lineage    *LineageHub
 
-	mu sync.Mutex // 写操作串行（与 ExpertSvc 各自为政——跨服务并发由
-	// DB 行级 upsert 保证最终一致，视图 Resync 读 DB 全量，无丢写窗口）
+	mu *sync.Mutex // 写操作串行（批次五十三起可经 SharePluginMut 与 ExpertSvc 共享同一把——
+	// 跨服务并发写窗口消灭；缺省独立锁，DB 行级 upsert 保最终一致）
 	reload func() error // main 注入（mode/正文写回后热生效）
 	resync func() error // main 注入（= experts.Resync；MCP 启停后重建视图）
 	// packCredTypes / credMissing 凭证平面归属与满足态（插件总览；main 注入，可 nil）
@@ -78,10 +78,14 @@ type InventorySvc struct {
 	credMissing   func(types []string) []string
 }
 
+// SharePluginMut 注入插件域共享互斥（与 ExpertSvc 同一把；须在任何写路径开始前调用）。
+func (s *InventorySvc) SharePluginMut(m *sync.Mutex) { s.mu = m }
+
 // NewInventorySvc 构造。
 func NewInventorySvc(store *agents.SnapshotStore,
 	mcpServers map[string]conf.MCPServer, expertsDir string, db *gorm.DB, bus *eventbus.Bus) *InventorySvc {
-	return &InventorySvc{store: store, mcpServers: mcpServers, expertsDir: expertsDir, db: db, bus: bus}
+	return &InventorySvc{store: store, mcpServers: mcpServers, expertsDir: expertsDir, db: db, bus: bus,
+		mu: new(sync.Mutex)}
 }
 
 // SetLineageHub 注入血缘中枢（与 ExpertSvc 共享同一实例——反查字段单源）。

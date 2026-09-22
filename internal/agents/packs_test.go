@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -10,6 +11,16 @@ import (
 
 // mf 构造 MapFS 文件项。
 func mf(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+
+// load 测试便捷解构（批次五十三 LoadExperts 容器化）：成功路径取四件套，失败即 Fatal。
+func load(t *testing.T, fsys fs.FS, maxDepth int) (*Registry, *RoutingTable, []PackMeta, []string) {
+	t.Helper()
+	out, err := LoadExperts(fsys, maxDepth)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	return out.Reg, out.Table, out.Metas, out.Warnings()
+}
 
 // packFS 最小双包布局：os-basics（专家+1 消歧）+ k8s（1 专家），覆盖加载器主路径。
 // 校验矩阵要求 P0-P4 每级有覆盖且 P0-P5 不得路由 stub——覆盖条目用 kind=engine 桩。
@@ -38,10 +49,7 @@ func packFS() fstest.MapFS {
 }
 
 func TestLoadExpertsHappyPath(t *testing.T) {
-	reg, tbl, metas, _, warns, err := LoadExperts(packFS(), 5)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
+	reg, tbl, metas, warns := load(t, packFS(), 5)
 	if len(warns) != 0 {
 		t.Fatalf("意外警告: %v", warns)
 	}
@@ -80,7 +88,7 @@ func TestLoadExpertsAPIVersionGate(t *testing.T) {
 		"_shared/agents.yaml": mf("api_version: 1\nroute_groups: [storage]\n"),
 		"p/pack.yaml":         mf("api_version: 2\nname: p\nversion: 1.0.0\n"),
 	}
-	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "api_version") {
+	if _, err := LoadExperts(bad, 5); err == nil || !strings.Contains(err.Error(), "api_version") {
 		t.Fatalf("api_version 门未拦截: %v", err)
 	}
 }
@@ -88,7 +96,7 @@ func TestLoadExpertsAPIVersionGate(t *testing.T) {
 func TestLoadExpertsWorkflowReserved(t *testing.T) {
 	bad := packFS()
 	bad["k8s/chain/agent.yaml"] = mf("slug: workflow/k8s-chain\nname: 链\nlayer: flow\nkind: engine\n")
-	_, _, _, _, _, err := LoadExperts(bad, 5)
+	_, err := LoadExperts(bad, 5)
 	if err == nil || !strings.Contains(err.Error(), "workflow/") {
 		t.Fatalf("workflow/ 保留命名空间未拦截: %v", err)
 	}
@@ -97,7 +105,7 @@ func TestLoadExpertsWorkflowReserved(t *testing.T) {
 func TestLoadExpertsSameLayerConflict(t *testing.T) {
 	bad := packFS()
 	bad["k8s/dup/agent.yaml"] = mf("slug: specialists/dup\nname: 重\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: container\nsymptoms: [磁盘满]\n")
-	_, _, _, _, _, err := LoadExperts(bad, 5)
+	_, err := LoadExperts(bad, 5)
 	if err == nil || !strings.Contains(err.Error(), "磁盘满") {
 		t.Fatalf("同层 symptoms 跨包重复未拦截: %v", err)
 	}
@@ -106,11 +114,11 @@ func TestLoadExpertsSameLayerConflict(t *testing.T) {
 func TestLoadExpertsCrossLayerWarn(t *testing.T) {
 	fs2 := packFS()
 	fs2["k8s/pod/agent.yaml"] = mf("slug: specialists/pod\nname: Pod\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: container\nroute_keywords: [磁盘满]\n")
-	_, _, _, _, warns, err := LoadExperts(fs2, 5)
+	out, err := LoadExperts(fs2, 5)
 	if err != nil {
 		t.Fatalf("跨层重复不应失败: %v", err)
 	}
-	if len(warns) == 0 {
+	if len(out.Warnings()) == 0 {
 		t.Fatal("跨层重复未产生警告")
 	}
 }
@@ -118,7 +126,7 @@ func TestLoadExpertsCrossLayerWarn(t *testing.T) {
 func TestLoadExpertsDisambigKeywordCrossPack(t *testing.T) {
 	bad := packFS()
 	bad["k8s/disambiguation.yaml"] = mf("disambiguation:\n  - keyword: 检查\n    rules:\n      - {context: [\"*\"], target: specialists/pod, note: 兜底}\n")
-	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+	if _, err := LoadExperts(bad, 5); err == nil {
 		t.Fatal("消歧 keyword 跨包重复未拦截")
 	}
 }
@@ -127,10 +135,11 @@ func TestLoadExpertsClosureAutoLock(t *testing.T) {
 	// 硬规则 target（fault-diagnosis）未显式锁定 → 自动闭锁 + 警告（不 fail 装包）。
 	fs2 := packFS()
 	fs2["_shared/fault-diagnosis.yaml"] = mf("slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\n")
-	reg, _, _, _, warns, err := LoadExperts(fs2, 8)
+	out, err := LoadExperts(fs2, 8)
 	if err != nil {
 		t.Fatalf("自动闭锁不应失败: %v", err)
 	}
+	reg, warns := out.Reg, out.Warnings()
 	d, _ := reg.Get(HardRuleTarget)
 	if !d.Locked() {
 		t.Fatal("被硬规则引用的 def 未自动闭锁")
@@ -152,7 +161,7 @@ func TestLoadExpertsClosureAutoLock(t *testing.T) {
 	// P0 红线条目未锁定 → 校验失败。
 	fs3 := packFS()
 	fs3["_shared/security-guard.yaml"] = mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n")
-	if _, _, _, _, _, err := LoadExperts(fs3, 8); err == nil || !strings.Contains(err.Error(), "P0") {
+	if _, err := LoadExperts(fs3, 8); err == nil || !strings.Contains(err.Error(), "P0") {
 		t.Fatalf("P0 未锁定未拦截: %v", err)
 	}
 }
@@ -160,7 +169,7 @@ func TestLoadExpertsClosureAutoLock(t *testing.T) {
 func TestLoadExpertsPathEscape(t *testing.T) {
 	bad := packFS()
 	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: llm\nprompt_file: ../../etc/passwd\nmax_iterations: 3\n")
-	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+	if _, err := LoadExperts(bad, 5); err == nil {
 		t.Fatal("prompt_file 路径逃逸未拦截")
 	}
 }
@@ -168,17 +177,18 @@ func TestLoadExpertsPathEscape(t *testing.T) {
 func TestLoadExpertsMissingPrompt(t *testing.T) {
 	bad := packFS()
 	bad["os-basics/disk/agent.yaml"] = mf("slug: specialists/disk\nname: 磁盘\nlayer: expert\nkind: llm\nprompt_file: prompt.md\nmax_iterations: 3\n")
-	if _, _, _, _, _, err := LoadExperts(bad, 5); err == nil {
+	if _, err := LoadExperts(bad, 5); err == nil {
 		t.Fatal("llm prompt 文件缺失未拦截")
 	}
 }
 
 // TestLoadExpertsSeedReal 真实 seed 全量加载守门：迁移内容与加载器契约的回归锚点。
 func TestLoadExpertsSeedReal(t *testing.T) {
-	reg, tbl, metas, _, _, err := LoadExperts(os.DirFS("seed"), 8)
+	out, err := LoadExperts(os.DirFS("seed"), 8)
 	if err != nil {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
+	reg, tbl, metas := out.Reg, out.Table, out.Metas
 	if len(reg.Slugs()) != 23 {
 		t.Fatalf("seed slug 数应为 23（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5]）: %d", len(reg.Slugs()))
 	}
@@ -217,6 +227,57 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 	}
 }
 
+// TestPackSourceProvenance 包来源判定（批次五十三）：provenance.json 存在=market
+// （Origin 取 base_url 域名），缺省=core——市场运行时按此裁决可卸载性。
+func TestPackSourceProvenance(t *testing.T) {
+	fs := packFS()
+	fs["k8s/provenance.json"] = mf(`{"base_url": "https://openocta.com", "employees": []}`)
+	_, _, metas, _ := load(t, fs, 5)
+	byDir := map[string]PackMeta{}
+	for _, m := range metas {
+		byDir[m.Dir] = m
+	}
+	if got := byDir["k8s"]; got.Source != PackSourceMarket || got.Origin != "openocta.com" {
+		t.Fatalf("k8s 应为 market/openocta.com: %+v", got)
+	}
+	if got := byDir["os-basics"]; got.Source != PackSourceCore || got.Origin != "" {
+		t.Fatalf("os-basics 应为 core 无 Origin: %+v", got)
+	}
+	// 坏 provenance.json：存在仍判 market（文件是 convert 管线的产物标记），
+	// 但 Origin 损失（溯源尽力而为，不因溯源文件坏而拒包）。
+	fs["k8s/provenance.json"] = mf(`not-json`)
+	_, _, metas2, _ := load(t, fs, 5)
+	for _, m := range metas2 {
+		if m.Dir == "k8s" && (m.Source != PackSourceMarket || m.Origin != "") {
+			t.Fatalf("坏 provenance 应为 market 且无 Origin: %+v", m)
+		}
+	}
+}
+
+// TestLoadOutcomeDiagnostics 结构化诊断的码与线缆渲染："code: message" 前缀保序。
+func TestLoadOutcomeDiagnostics(t *testing.T) {
+	fs := packFS()
+	// optional 引用缺失 → 诊断码 skill_ref_optional_dropped。
+	fs["os-basics/ghostdep/agent.yaml"] = mf("slug: specialists/ghostdep\nname: 幽\nlayer: expert\nkind: stub\nskills:\n  - {name: phantom, optional: true}\n")
+	out, err := LoadExperts(fs, 5)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	hit := false
+	for _, d := range out.Diag {
+		if d.Code == DiagSkillRefOptionalDropped && d.Pack == "os-basics" && d.Severity == "warning" {
+			hit = true
+		}
+	}
+	if !hit {
+		t.Fatalf("缺 skill_ref_optional_dropped 诊断: %+v", out.Diag)
+	}
+	warns := out.Warnings()
+	if len(warns) != len(out.Diag) || !strings.Contains(warns[0], DiagSkillRefOptionalDropped+": ") {
+		t.Fatalf("Warnings 线缆渲染应带码前缀: %v", warns)
+	}
+}
+
 func TestPlugboard(t *testing.T) {
 	p := NewPlugboard([]string{"a", "b"}, map[string]bool{"b": true, "ghost": true})
 	if !p.Enabled("a") || p.Enabled("b") {
@@ -238,16 +299,13 @@ func TestPlugboard(t *testing.T) {
 func TestChainKeywordConflict(t *testing.T) {
 	bad := packFS()
 	bad["k8s/chain.yaml"] = mf("slug: workflow/k8s-diagnosis\nname: K8s链\nroute_priority: P0\nroute_group: container\nroute_keywords: [入侵检测]\nsteps:\n  - agent: specialists/pod\n    instruction: \"x {{input}}\"\n")
-	if _, _, _, _, _, err := LoadExperts(bad, 8); err == nil {
+	if _, err := LoadExperts(bad, 8); err == nil {
 		t.Fatal("链路由词与专家同层重复未拦截")
 	}
 	// 跨层重复（链词为 P2 独有词与专家 P0 词不同）→ 不失败即可路由
 	okfs := packFS()
 	okfs["k8s/chain.yaml"] = mf("slug: workflow/k8s-diagnosis\nname: K8s链\nroute_priority: P1\nroute_group: container\nroute_keywords: [k8s诊断]\nsteps:\n  - agent: specialists/pod\n    instruction: \"采集 {{input}}\"\n")
-	reg, tbl, _, _, warns, err := LoadExperts(okfs, 8)
-	if err != nil {
-		t.Fatalf("合法链被拒: %v", err)
-	}
+	reg, tbl, _, warns := load(t, okfs, 8)
 	if _, ok := tbl.BySlug("workflow/k8s-diagnosis"); !ok {
 		t.Fatal("链路由条目未登记")
 	}
@@ -273,16 +331,16 @@ func TestAutoGrantVerdictJudge(t *testing.T) {
 		t.Fatalf("registry: %v", err)
 	}
 	chains := map[string]*ChainDef{"pack/demo-chain": {Slug: "pack/demo-chain"}}
-	var warns []string
-	autoGrantVerdictJudge(reg, chains, &warns)
+	dgs := &diagSink{}
+	autoGrantVerdictJudge(reg, chains, dgs)
 	def, _ := reg.Get("pack/demo-chain")
 	if !slices.Contains(def.DispatchAllow, JudgeWorkflowSlug) {
 		t.Fatalf("链顶应自动获得合议边: %v", def.DispatchAllow)
 	}
-	if len(warns) == 0 {
+	if len(dgs.items) == 0 {
 		t.Fatal("自动授权必须留 warn 痕")
 	}
-	autoGrantVerdictJudge(reg, chains, &warns) // 幂等：重复装载不得重复加边
+	autoGrantVerdictJudge(reg, chains, dgs) // 幂等：重复装载不得重复加边
 	def, _ = reg.Get("pack/demo-chain")
 	count := 0
 	for _, s := range def.DispatchAllow {

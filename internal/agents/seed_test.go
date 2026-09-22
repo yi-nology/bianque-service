@@ -19,10 +19,10 @@ func loadSeed(t *testing.T, maxDepth int) *agents.Registry {
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("seed 目录不可达: %v", err)
 	}
-	reg, tbl, _, _, _, err := agents.LoadExperts(os.DirFS(dir), maxDepth)
+	out, err := agents.LoadExperts(os.DirFS(dir), maxDepth)
 	if err != nil {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
-	_ = tbl // reg.Routing() 已由 LoadExperts 挂载
-	return reg
+	_ = out.Table // reg.Routing() 已由 LoadExperts 挂载
+	return out.Reg
 }

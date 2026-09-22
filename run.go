@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
@@ -124,15 +125,13 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 	if err := seedExperts(cfg.Experts.Dir, initExpertsFlag(), log); err != nil {
 		return nil, nil, fmt.Errorf("seed 专家包落盘失败: %w", err)
 	}
-	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）
-	skillLib, err := skills.LoadFromFS(os.DirFS(cfg.Experts.Dir))
-	if err != nil {
-		return nil, nil, fmt.Errorf("技能库加载失败: %w", err)
-	}
-	reg, tbl, metas, chains, warns, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
+	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）——批次五十三起
+	// 随 LoadExperts 单点装配（容器字段），不再独立扫描。
+	out, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth)
 	if err != nil {
 		return nil, nil, err
 	}
+	reg, tbl, metas, chains, skillLib, warns := out.Reg, out.Table, out.Metas, out.Chains, out.Skills, out.Warnings()
 	toggles, err := repo.ListExpertToggles(ctx, db)
 	if err != nil {
 		return nil, nil, err
@@ -438,6 +437,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if cfg.Approval.Secret == "bianque-cluster-secret" {
 		log.Warnf("approval.secret 使用仓库示例值：仅限本机联调；生产部署必须经 BQ_APPROVAL_SECRET 环境变量注入真实密钥")
 	}
+	// 其余示例密钥同源告警（2026-09-22 安全批：仓库里的 e2e 示例值被原样带上生产，
+	// 等于把 JWT 伪造/告警伪造能力公开）。
+	if strings.HasPrefix(cfg.Auth.JWTSecret, "e2e-only-") {
+		log.Warnf("auth.jwt_secret 使用仓库 e2e 示例值：任何拿到仓库的人可自签 admin token；生产必须经 BQ_JWT_SECRET 注入真实密钥")
+	}
+	if cfg.Alert.WebhookToken == "e2e-local-alert-token" {
+		log.Warnf("alert.webhook_token 使用仓库 e2e 示例值：任何拿到仓库的人可伪造告警触发诊断链；生产必须注入真实 token")
+	}
 	// 定价表（可选）：conf llm.pricing → llm_usage 落库时计价并累加会话 cost_usd。
 	pricing := make(map[string]scheduler.ModelPricing, len(cfg.LLM.Pricing))
 	for name, p := range cfg.LLM.Pricing {
@@ -510,6 +517,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
 	lineageHub := service.NewLineageHub()
 	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
+	// 插件域共享互斥（批次五十三 P6）：专家/技能/MCP/市场装改同一把锁，跨服务写窗口消灭。
+	pluginMut := new(sync.Mutex)
+	experts.SharePluginMut(pluginMut)
 	// 凭证类型前提检查（凭证平面 P2）：reload 时对包 requires_credentials 做「无 enabled 实例」警告。
 	experts.SetCredentialCheck(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
 	// 凭证 pack 类型热替换（P3）：reload 时重扫 <pack>/credentials/ 原子换 pack 面。
@@ -538,6 +548,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// ── 资产盘点（技能/MCP 独立管理页；mode 写回后走 experts.Reload 热生效）──
 	inventory := service.NewInventorySvc(&snapStore, cfg.MCP.Servers, cfg.Experts.Dir, db, bus)
+	inventory.SharePluginMut(pluginMut)
 	inventory.SetLineageHub(lineageHub)
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
 	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。
@@ -576,6 +587,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 身份面（spec 2026-09-21）：登录/注册签发依赖 JWT 全局态。未配置 jwt_secret 时
 	// 每次启动随机生成——密钥不可伪造（防匿名面伪造 admin token 越权），代价是重启后
 	// 已签发 token 失效（匿名身份锚 client_id 不受影响，登录用户重登即可）。
+	// 2026-09-22 安全批：auth.enabled 缺省翻转为 true（三态），standalone 缺密钥不再
+	// 拒启（随机密钥兜底），cluster 模式仍要求显式共享密钥（conf.validate）。
 	jwtSecret := cfg.Auth.JWTSecret
 	if jwtSecret == "" {
 		buf := make([]byte, 32)
@@ -583,10 +596,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return fmt.Errorf("随机 jwt 密钥生成失败: %w", err)
 		}
 		jwtSecret = hex.EncodeToString(buf)
-		log.Warnf("auth.jwt_secret 未配置：已生成本次进程随机密钥，重启后登录态将失效（生产建议配置以保持登录态）")
+		if cfg.AuthEnabled() {
+			log.Warnf("auth.enabled=true 且 jwt_secret 未配置：已生成本次进程随机密钥，重启后登录态将失效（生产建议配置以保持登录态）")
+		}
 	}
+	if !cfg.AuthEnabled() {
+		log.Warnf("auth.enabled=false：API 无鉴权（含凭证/设置/链执行等管理面），仅限本机或受信网络使用")
+	}
+	// XFF 可信反代网段：clientIP/accesslog 共用（缺省空=不信任 X-Forwarded-For，
+	// 直连场景伪造 XFF 可重置匿名 IP 配额；反代部署在 conf security.trusted_proxies
+	// 声明反代地址，如 openresty 前置：trusted_proxies: ["10.0.0.2/32"]）。
+	trustedNets := cfg.TrustedProxyNets()
 	authCfg := bianqueauth.Config{
-		Enabled: cfg.Auth.Enabled, JWTSecret: jwtSecret,
+		Enabled: cfg.AuthEnabled(), JWTSecret: jwtSecret,
 		TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
 	}
 	authn := bianqueauth.New(authCfg)
@@ -638,19 +660,37 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 
 	// ── HTTP ──
-	h := server.Default(server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)))
+	// 读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；2026-09-22 安全批）。不设
+	// WriteTimeout：SSE 事件流是长响应，按响应起点计的写超时会掐断心跳正常的流。
+	h := server.Default(
+		server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),
+		server.WithReadTimeout(30*time.Second),
+		server.WithIdleTimeout(120*time.Second),
+		server.WithMaxHeaderBytes(1<<20),
+	)
 	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
 		ServiceName: "bianque",
 		SkipPaths:   []string{"/metrics", "/ping", "/health", "/console"},
 	}) {
 		h.Use(m)
 	}
+	// 安全响应头（全局）：nosniff/防点击劫持/引用策略 + 基础 CSP。API 响应上 CSP 无效
+	// 但无害（浏览器只在 HTML 导航时执行）。
+	h.Use(func(ctx context.Context, c *app.RequestContext) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Header("Content-Security-Policy",
+			"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "+
+				"img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:")
+		c.Next(ctx)
+	})
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
 	// 访问行为日志（spec 2026-09-21-identity-isolation-accesslog §6）：须挂 auth 之后
 	//（身份取自其上下文注入）；异步批量落库，进程退出经 AddResource 逆序 flush。
 	if cfg.AccessLogOn() {
-		alog := accesslog.New(db)
+		alog := accesslog.New(db, trustedNets)
 		alog.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
 		h.Use(alog.Middleware())
 		app.AddResource("accesslog", func(ctx context.Context) error { alog.Stop(); return nil })
@@ -698,6 +738,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err := users.SeedAdmin(rootCtx); err != nil {
 		return fmt.Errorf("admin 播种失败: %w", err)
 	}
+	// 随机播种口令的唯一披露渠道：启动日志一次性打印（用户表已有账号时不触发——
+	// 播种口令非自动生成时 SeedGenerated=false）。
+	if users.SeedGenerated() {
+		log.Warnf("首启播种管理员 %s，随机口令：%s（仅此次启动打印，请立即登录并修改密码）",
+			cfg.Auth.AdminUser, users.SeedPassword())
+	}
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
 	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
@@ -709,6 +755,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Authn: authn, TrustedProxies: trustedNets,
 	})
 	bianqueapi.GeneratedRegister(h)
 

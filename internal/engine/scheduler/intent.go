@@ -35,10 +35,10 @@ const (
 	// 是 healthcheckFlow 的分派哨兵值——确定性检查器管道，不经路由与 LLM。
 	TargetHealthcheck       = "__healthcheck__"
 	TargetSecurity          = "specialists/security-assistant"
-	TargetFault             = "workflow/fault-diagnosis"
+	TargetFault             = agents.HardRuleTarget
 	TargetLogAnalysis       = "workflow/log-analysis"
 	TargetRootCause         = "workflow/rootcause-analysis"
-	TargetAskOps            = "platform/ask-ops"
+	TargetAskOps            = agents.AskOpsSlug
 	TargetScriptAssistant   = "platform/script-assistant"
 	TargetTerminalAssistant = "platform/terminal-assistant"
 	TargetKnowledgeBase     = "platform/knowledge-base"

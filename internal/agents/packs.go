@@ -43,20 +43,29 @@ const DefaultMaxDepth = 5
 const HardRuleTarget = "workflow/fault-diagnosis"
 
 // JudgeWorkflowSlug 结论合议链 slug（spec 2026-09-15-verdict-judge-design）：包链顶装载期
-// 自动授予的派发边目标。agents 包内局部常量——与 scheduler 的 JudgeSlug 同字面量，
-// 但 agents 不得 import scheduler（反向依赖）。
+// 自动授予的派发边目标。平台 slug 单源（批次五十三续：scheduler 消费本常量，不再自持副本
+// ——engine 依赖 agents 是合法方向，反向才禁止）。
 const JudgeWorkflowSlug = "workflow/verdict-judge"
+
+// 平台治理/执行链成员 slug（批次五十三续：单源化，scheduler 编排代码一律引用常量）。
+const (
+	HealPlanSlug      = "workflow/heal-plan"        // 方案环节（失败即链断）
+	HealExecuteSlug   = "workflow/heal-execute"     // 执行器（engine，代码直驱）
+	ChangeControlSlug = "compliance/change-control" // 风险评估（只升不降）+ 审批/验证治理边 caller
+	PostVerifySlug    = "compliance/post-verify"    // 处置验证（前后快照对比，fail-open 防线）
+	AskOpsSlug        = "platform/ask-ops"          // 兜底自答 + 工具服务底座 + 采集扇出成员
+)
 
 // platformChainEssentials 平台执行/审批链必需成员（scheduler 代码硬编码直派，spec §2.1）：
 // 禁用即断链（风险评估/方案/执行器）或执行无验证（post-verify fail-open）——治理铁律的
 // 组成部分，不是可插拔专家。缺失=启动失败（执行链会运行时断）；未锁定=自动闭锁+警告。
 var platformChainEssentials = []string{
-	HardRuleTarget,              // workflow/fault-diagnosis（硬规则处置意图入口）
-	"workflow/heal-plan",        // 方案环节（失败即链断）
-	"workflow/heal-execute",     // 执行器（engine，代码直驱）
-	"compliance/change-control", // 风险评估（只升不降）+ 审批/验证治理边 caller
-	"compliance/post-verify",    // 处置验证（前后快照对比，fail-open 防线）
-	"platform/ask-ops",          // 兜底自答 + 工具服务底座 + 采集扇出成员
+	HardRuleTarget,    // 硬规则处置意图入口
+	HealPlanSlug,      // 方案环节（失败即链断）
+	HealExecuteSlug,   // 执行器（engine，代码直驱）
+	ChangeControlSlug, // 风险评估（只升不降）+ 审批/验证治理边 caller
+	PostVerifySlug,    // 处置验证（前后快照对比，fail-open 防线）
+	AskOpsSlug,        // 兜底自答 + 工具服务底座 + 采集扇出成员
 }
 
 // packKnownChains 包内允许声明的 workflow/ 白名单：编排实现在 scheduler 硬编码，包声明

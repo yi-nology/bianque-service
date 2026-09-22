@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
@@ -201,7 +202,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	}()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
 	_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, stepApproved)
-	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, "compliance/change-control", stepApproved)
+	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, agents.ChangeControlSlug, stepApproved)
 	s.pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": a.ApprovalID, "status": model.ApprovalApproved, "by": "recovery"})
 

@@ -27,36 +27,36 @@ func (s *Scheduler) simpleAgentFlow(ctx context.Context, sess *model.Session, sl
 // faultChain 故障诊断链（确定性编排）：并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证。
 func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input string, wantPlan bool) (*protocol.Report, error) {
 	// ① 诊断环节（readonly；workflow/fault-diagnosis 作为聚合者）。
-	diagID, err := s.openFlowStep(ctx, sess, "workflow/fault-diagnosis", "诊断")
+	diagID, err := s.openFlowStep(ctx, sess, agents.HardRuleTarget, "诊断")
 	if err != nil {
 		return nil, err
 	}
-	s.pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": "workflow/fault-diagnosis"})
+	s.pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
 	children, _ := s.filterDisabled([]fanoutChild{
 		{"specialists/memory-analysis", "【专项诊断】内存维度专项检查：" + input},
 		{"specialists/io-analysis", "【专项诊断】IO 与存储维度专项检查：" + input},
 		{"specialists/network-analysis", "【专项诊断】网络维度专项检查：" + input},
-		{"platform/ask-ops", "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
+		{agents.AskOpsSlug, "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
 	})
-	results := s.fanoutReports(ctx, sess, &diagID, "workflow/fault-diagnosis", children)
+	results := s.fanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
 
-	diagReport, diagRecSource := Aggregate("workflow/fault-diagnosis", results)
+	diagReport, diagRecSource := Aggregate(agents.HardRuleTarget, results)
 	diagReport.Symptom = symptomLine(sess.Host, input)
-	s.finalizeStepReport(ctx, sess, diagID, "workflow/fault-diagnosis", &diagReport,
+	s.finalizeStepReport(ctx, sess, diagID, agents.HardRuleTarget, &diagReport,
 		map[string]any{"confidence": diagReport.Confidence, "evidence": len(diagReport.Evidence)})
 
 	// ② 日志时间线环节（故障链标配：时间线证据是根因/方案的公共输入）。
 	chain := []protocol.Report{diagReport}
-	if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 5, "workflow/fault-diagnosis",
+	if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 5, agents.HardRuleTarget,
 		"workflow/log-analysis", "readonly", "重建本案例相关事件时间线，提取错误级日志关键证据", 2, []protocol.Report{diagReport}); err == nil && rep != nil {
 		chain = append(chain, *rep)
 	}
 	// ③ 根因环节（wantPlan 或已有可执行建议时执行：假设→证伪→定论）。
 	hasExec := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
 	if wantPlan || hasExec {
-		if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 6, "workflow/fault-diagnosis",
+		if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 6, agents.HardRuleTarget,
 			"workflow/rootcause-analysis", "readonly", "基于诊断聚合与事件时间线定论根因（假设→证伪→定论）", 2, chain); err == nil && rep != nil {
 			chain = append(chain, *rep)
 		}
@@ -66,7 +66,7 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	//（非聚合报告——逐份独立置信度与结论正是合议对象）+ 时间线 + 根因；门不过/失败
 	// 返回 nil=现状逐字节。recSource 随事件留痕（spec §8 契约），并作 reject/dispute 判据。
 	judgeInput := append(append([]protocol.Report{}, results...), chain[1:]...)
-	judgeRep := s.runVerdictJudge(ctx, sess, &diagID, 7, "workflow/fault-diagnosis", FlowFaultChain,
+	judgeRep := s.runVerdictJudge(ctx, sess, &diagID, 7, agents.HardRuleTarget, FlowFaultChain,
 		input, diagRecSource, judgeInput)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep) // 合议报告进 chain artifacts：wantPlan 显式要方案时方案环节可见裁决
@@ -146,7 +146,7 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 			return rep, nil
 		}
 	}
-	children := append([]fanoutChild{{"platform/ask-ops", "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
+	children := append([]fanoutChild{{agents.AskOpsSlug, "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
 		trimmed...)
 	children, patrolSkipped := s.filterDisabled(children)
 	// 裁剪留痕：实际要跑的子域清单随 step_started 落台账——审计时看得出巡检为何只有 N 个子环节。

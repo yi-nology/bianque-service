@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
@@ -29,7 +30,7 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 			instruction += "。上一版方案被驳回，驳回意见：" + reviseNote + "；必须实质修订，不得原样重提"
 		}
 		planStep, plan, err := s.runAgentStep(ctx, sess, nil, 2, "ops-scheduler",
-			"workflow/heal-plan", "plan", instruction, 1, artifacts)
+			agents.HealPlanSlug, "plan", instruction, 1, artifacts)
 		if err != nil {
 			return nil, fmt.Errorf("方案环节失败: %w", err)
 		}
@@ -82,7 +83,7 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	plan *protocol.Report, planStep *model.CaseStep) (string, string, *protocol.Report, error) {
 	// ② 风险评估环节（compliance/change-control LLM：独立评估，只升不降）。
 	_, ccReport, ccErr := s.runAgentStep(ctx, sess, &planStep.ID, 3, "ops-scheduler",
-		"compliance/change-control", "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
+		agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
 	if ccErr != nil || ccReport == nil {
 		return "", "", nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
 	}
@@ -97,10 +98,10 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	// Submit 后的附加动作（afterSubmit），决策后续（修订重提/执行/计划收尾）是本路径语义。
 	mode := policy.Normalize(sess.PolicyMode)
 	apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		ParentStepID: &planStep.ID, Seq: 4, AgentSlug: "compliance/change-control",
+		ParentStepID: &planStep.ID, Seq: 4, AgentSlug: agents.ChangeControlSlug,
 		StepType: "approval", Depth: 1, Status: stepCreated}
 	out, err := s.runApprovalGate(ctx, sess, approvalGateSpec{
-		step: apStep, slug: "compliance/change-control", plan: plan, risk: llmRisk,
+		step: apStep, slug: agents.ChangeControlSlug, plan: plan, risk: llmRisk,
 		assessment: llmAssessment, requestType: plan.RequestType,
 		afterSubmit: func(approvalID string) {
 			// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design §5 插点一）：
@@ -245,7 +246,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	approvalID string, plan *protocol.Report, token string) (*protocol.Report, error) {
 
 	// 治理边断言：执行必经变更管控（全拓扑唯一 allow 边；矩阵配错=测试红）。
-	if err := s.d().Guard.Assert("compliance/change-control", "workflow/heal-execute", 2); err != nil {
+	if err := s.d().Guard.Assert(agents.ChangeControlSlug, agents.HealExecuteSlug, 2); err != nil {
 		return nil, fmt.Errorf("执行派发被拓扑拒绝: %w", err)
 	}
 	// 一次性核销执行凭据（§5.2）；失败=凭据不可信，拒绝执行并留痕。
@@ -261,7 +262,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 
 	// 真执行：确定性执行器逐步骤调 shell_execute（不经 LLM——步骤文本已审批固化）。
 	execStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		ParentStepID: &planStepID, Seq: 4, AgentSlug: "workflow/heal-execute",
+		ParentStepID: &planStepID, Seq: 4, AgentSlug: agents.HealExecuteSlug,
 		StepType: "execute", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, execStep); err != nil {
 		return nil, err
@@ -276,14 +277,14 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		shellTool, terr := s.toolsForServer(ctx, "terminal-assistant", []string{"shell_execute"})
 		if terr != nil {
 			_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, terr.Error())
-			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepFailed)
+			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
 			return nil, fmt.Errorf("取执行工具失败: %w", terr)
 		}
 		inv, iok := shellTool.(tool.InvokableTool)
 		if !iok {
 			// 类型断言失败同失败路径收尾：漏掉会把环节行永久留在 running（僵尸态）
 			_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, "shell_execute 不是可调用工具")
-			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepFailed)
+			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
 			return nil, fmt.Errorf("shell_execute 不是可调用工具")
 		}
 		inv = runner.WithTimeoutFor(s.execTimeout(), inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程；超时与 mcp.tool_timeout 同源
@@ -321,22 +322,22 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	}
 	if err != nil {
 		_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, err.Error())
-		s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepFailed)
+		s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
 		return nil, fmt.Errorf("执行失败: %w", err)
 	}
 	if raw, jerr := json.Marshal(exec); jerr == nil {
 		_ = repo.SetStepReport(ctx, s.d().DB, execStep.ID, raw)
 	}
 	_, _ = repo.TransitionStep(ctx, s.d().DB, execStep.ID, stepRunning, stepSucceeded)
-	s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, "workflow/heal-execute", stepSucceeded)
+	s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepSucceeded)
 
 	// 验证环节：change-control → post-verify。
-	if err := s.d().Guard.Assert("compliance/change-control", "compliance/post-verify", 2); err != nil {
+	if err := s.d().Guard.Assert(agents.ChangeControlSlug, agents.PostVerifySlug, 2); err != nil {
 		return nil, fmt.Errorf("验证派发被拓扑拒绝: %w", err)
 	}
 	verify := executors.VerifyReport(plan, exec, snaps...)
 	vStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		ParentStepID: &planStepID, Seq: 5, AgentSlug: "compliance/post-verify",
+		ParentStepID: &planStepID, Seq: 5, AgentSlug: agents.PostVerifySlug,
 		StepType: "verify", Depth: 2, Status: stepCreated}
 	if err := repo.CreateStep(ctx, s.d().DB, vStep); err != nil {
 		return nil, err
@@ -358,7 +359,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	if _, err := repo.TransitionStep(ctx, s.d().DB, vStep.ID, stepRunning, vStatus); err != nil {
 		return nil, fmt.Errorf("验证环节收敛失败: %w", err)
 	}
-	s.pubStepFinished(sess.SessionID, sess.CaseID, vStep.ID, "compliance/post-verify", vStatus)
+	s.pubStepFinished(sess.SessionID, sess.CaseID, vStep.ID, agents.PostVerifySlug, vStatus)
 	return verify, nil
 }
 

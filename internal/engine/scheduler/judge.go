@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -19,7 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
-const JudgeSlug = "workflow/verdict-judge"
+const JudgeSlug = agents.JudgeWorkflowSlug // 单源：agents 常量（批次五十三续）
 
 // FlowFaultChain conf flows 键（patrol/healthcheck/pack_chain 由调用方用字面量）。
 const FlowFaultChain = "fault_chain"

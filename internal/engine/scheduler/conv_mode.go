@@ -16,6 +16,7 @@ package scheduler
 import (
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -42,7 +43,7 @@ func sessionConvMode(sess *model.Session) string {
 func (s *Scheduler) modeDecision(sess *model.Session) Decision {
 	switch sessionConvMode(sess) {
 	case ConvModeQuick:
-		return Decision{Priority: "mode", Target: "platform/ask-ops", Source: "mode",
+		return Decision{Priority: "mode", Target: agents.AskOpsSlug, Source: "mode",
 			Reason: "快速咨询模式：跳过分诊直派问答专家",
 			Trace:  []TraceNode{{Layer: "mode", Label: "会话模式", Detail: "quick 快速咨询：单环节直派问答专家"}}}
 	case ConvModeDeep:

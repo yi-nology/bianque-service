@@ -11,7 +11,7 @@ export const ROUTES = [
   { key: 'experts', label: '专家', group: 'platform' },
   { key: 'skills', label: '技能', group: 'platform' },
   { key: 'mcp', label: 'MCP', group: 'platform' },
-  { key: 'plugins', label: '插件', group: 'platform' },
+  { key: 'plugins', label: '插件市场', group: 'platform' },
   { key: 'chains', label: '诊断链', group: 'platform' },
   { key: 'credentials', label: '配置', group: 'platform' },
   { key: 'accesslogs', label: '访问日志', group: 'platform' },

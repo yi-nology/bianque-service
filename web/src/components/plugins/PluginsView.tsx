@@ -1,7 +1,8 @@
-// 插件页（批次五十三市场运行时）：上=管理面（bq_plugin 登记 × 装配态：来源/版本/
-// 包级启停/安装/升级/卸载 + mirror 浏览），下=组成总览（装配图/依赖满足态，原只读面）。
-import { App as AntApp, Alert, Button, Card, Drawer, Empty, Input, Modal, Popconfirm, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
-import { CloudDownloadOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
+// 插件市场（批次五十三续，对标 ZCode marketplace 页形态）：大标题+全宽搜索+已安装
+// 图标行+分段 Tab（全部/已安装/市场）+分类卡片网格。管理动作（启停/升级/卸载/安装
+// bundle）收敛进卡片与「…」菜单；点图标行/卡片标题开详情抽屉（装配图）。
+import { App as AntApp, Avatar, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Popconfirm, Segmented, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { CloudDownloadOutlined, EllipsisOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
@@ -10,46 +11,55 @@ import type { MarketEntryView, PluginAdminView, PluginView } from '../../types/a
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
 
+type MarketTab = 'all' | 'installed' | 'market';
+
+// 色板：按包名哈希取色（图标瓦片底色，深色主题友好）。
+const TILE_COLORS = ['#1677ff', '#13c2c2', '#722ed1', '#eb2f96', '#fa8c16', '#52c41a', '#2f54eb', '#faad14'];
+
+function tileColor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return TILE_COLORS[h % TILE_COLORS.length];
+}
+
+function Tile({ name, size = 44 }: { name: string; size?: number }) {
+  const bg = tileColor(name);
+  return (
+    <div
+      style={{
+        width: size, height: size, borderRadius: 10, background: bg, color: '#fff',
+        display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: size * 0.42,
+        flexShrink: 0, userSelect: 'none',
+      }}
+      aria-label={name}
+    >
+      {(name[0] ?? '?').toUpperCase()}
+    </div>
+  );
+}
+
 export function PluginsView() {
   const { message, modal } = AntApp.useApp();
   const navigate = useAssetNav((s) => s.navigate);
   const [detail, setDetail] = useState<PluginView | null>(null);
+  const [tab, setTab] = useState<MarketTab>('all');
+  const [query, setQuery] = useState('');
 
   const { rows, loading, refetch: fetchList } = useListResource<PluginView>(
     async () => (await pluginsApi.listPlugins()).plugins,
     '插件清单加载失败',
   );
-
-  // ── 管理面状态（批次五十三）──
   const { rows: adminRows, loading: adminLoading, refetch: fetchAdmin } = useListResource<PluginAdminView>(
     async () => (await pluginsApi.listPluginAdmin()).plugins,
     '插件登记加载失败',
   );
+  const [marketRows, setMarketRows] = useState<MarketEntryView[] | null>(null);
+  const [marketLoading, setMarketLoading] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [installPath, setInstallPath] = useState('');
   const [upgradeName, setUpgradeName] = useState<string | null>(null);
-  const [marketOpen, setMarketOpen] = useState(false);
-  const [marketRows, setMarketRows] = useState<MarketEntryView[] | null>(null);
-  const [marketLoading, setMarketLoading] = useState(false);
 
-  const doInstall = (path: string, name: string | null) => {
-    const op = name === null
-      ? () => pluginsApi.installPlugin(path)
-      : () => pluginsApi.upgradePlugin(name, path);
-    return op()
-      .then((r) => {
-        message.success(`${name === null ? '安装' : '升级'}成功：${r.name}（已热生效）`);
-        setInstallOpen(false);
-        setInstallPath('');
-        setUpgradeName(null);
-        fetchAdmin();
-        fetchList();
-      })
-      .catch((e) => message.error(errMsg(e, `${name === null ? '安装' : '升级'}失败`)));
-  };
-
-  const openMarket = () => {
-    setMarketOpen(true);
+  const loadMarket = () => {
     setMarketLoading(true);
     pluginsApi
       .listMarket()
@@ -57,273 +67,283 @@ export function PluginsView() {
       .catch((e) => message.error(errMsg(e, '市场索引加载失败')))
       .finally(() => setMarketLoading(false));
   };
+  const refetchAll = () => {
+    fetchAdmin();
+    fetchList();
+    loadMarket();
+  };
+
+  const doInstall = (path: string, name: string | null) => {
+    const op = name === null ? () => pluginsApi.installPlugin(path) : () => pluginsApi.upgradePlugin(name, path);
+    return op()
+      .then((r) => {
+        message.success(`${name === null ? '安装' : '升级'}成功：${r.name}（已热生效）`);
+        setInstallOpen(false);
+        setInstallPath('');
+        setUpgradeName(null);
+        refetchAll();
+      })
+      .catch((e) => message.error(errMsg(e, `${name === null ? '安装' : '升级'}失败`)));
+  };
 
   const doReload = () => {
     modal.confirm({
       title: '重载全部领域包？',
-      content: '重扫 experts/ 目录 → 全量校验 → 原子热替换；校验失败旧视图继续服务。凭证 pack 类型与前提警告一并刷新。',
+      content: '重扫 experts/ 目录 → 全量校验 → 原子热替换；校验失败旧视图继续服务。',
       okText: '重载',
       cancelText: '取消',
       onOk: () =>
         void reloadExperts()
           .then(() => {
             message.success('重载完成');
-            fetchList();
+            refetchAll();
           })
           .catch((e) => message.error(errMsg(e, '重载失败'))),
     });
   };
 
-  // 页内搜索 + 「需要关注/就绪」分组（批次三十七，对标 ZCode PluginStore 的分区浏览与
-  // 搜索让位形态）：搜索命中 名称/描述/专家/技能；有前提缺失的包单独成组置顶。
-  const [query, setQuery] = useState('');
-  const { attention, ready, searching, noHit } = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const searchingNow = q !== '';
-    const words = q ? q.split(/\s+/) : [];
-    const hit = rows.filter((p) => {
-      if (!words.length) return true;
-      const hay = [p.name, p.dir, p.description ?? '', ...p.experts, ...p.skills].join(' ').toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-    return {
-      attention: hit.filter((p) => p.requires_credentials.some((r) => !r.satisfied)),
-      ready: hit.filter((p) => !p.requires_credentials.some((r) => !r.satisfied)),
-      searching: searchingNow,
-      noHit: searchingNow && hit.length === 0,
-    };
-  }, [rows, query]);
+  const doUninstall = (name: string) =>
+    pluginsApi
+      .uninstallPlugin(name)
+      .then(() => {
+        message.success(`已卸载 ${name}（目录在 experts/_trash 可手工找回）`);
+        refetchAll();
+      })
+      .catch((e) => message.error(errMsg(e, '卸载失败')));
 
-  const totals = rows.reduce(
-    (acc, p) => ({
-      experts: acc.experts + p.experts.length,
-      skills: acc.skills + p.skills.length,
-      mcp: acc.mcp + p.mcp_manifests.length,
-      credTypes: acc.credTypes + p.credential_types.length,
-    }),
-    { experts: 0, skills: 0, mcp: 0, credTypes: 0 },
+  const doToggle = (name: string, next: boolean) =>
+    pluginsApi
+      .setPluginEnabled(name, next)
+      .then(() => {
+        message.success(next ? `已启用 ${name}` : `已禁用 ${name}（整包跳过加载）`);
+        refetchAll();
+      })
+      .catch((e) => message.error(errMsg(e, '启停失败')));
+
+  // 组成详情按包名索引（卡片 meta 行与详情抽屉共用）。
+  const composeByName = useMemo(() => {
+    const m = new Map<string, PluginView>();
+    for (const p of rows) m.set(p.name, p);
+    return m;
+  }, [rows]);
+
+  const q = query.trim().toLowerCase();
+  const hitInstalled = adminRows.filter((p) => {
+    if (!q) return true;
+    const comp = composeByName.get(p.name);
+    const hay = [p.name, p.description ?? '', p.version ?? '', ...(comp?.experts ?? []), ...(comp?.skills ?? [])]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+  const hitMarket = (marketRows ?? []).filter(
+    (e) => !q || [e.name, e.id, e.category ?? ''].join(' ').toLowerCase().includes(q),
   );
+  const visibleInstalled = tab === 'market' ? [] : hitInstalled;
+  const visibleMarket = tab === 'installed' ? [] : hitMarket;
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
-      <Space direction="vertical" size={10} style={{ width: '100%' }}>
-        <Alert
-          type="info"
-          showIcon
-          message="插件 = experts/ 下的领域包（专家+技能+MCP 声明+凭证类型的可分发组合）。管理面支持 bundle 安装/升级/卸载与包级启停（热生效）；core 包随平台治理不可卸载。"
-        />
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={doReload}>
-            重载插件
-          </Button>
+    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 44px' }}>
+      {/* 头部：大标题 + 副标题 + 右侧动作（ZCode marketplace 同构） */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 }}>
+        <div>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            插件市场
+          </Typography.Title>
+          <Typography.Text type="secondary">用插件为扁鹊扩展专家、技能与 MCP 能力</Typography.Text>
+        </div>
+        <Space size={8}>
+          <Button icon={<ReloadOutlined />} onClick={doReload} title="重载全部领域包" />
           <Button icon={<UploadOutlined />} onClick={() => { setInstallPath(''); setUpgradeName(null); setInstallOpen(true); }}>
             安装 bundle
           </Button>
-          <Button icon={<CloudDownloadOutlined />} onClick={openMarket}>
-            市场
-          </Button>
-          <Typography.Text type="secondary">
-            {rows.length} 个插件 · {totals.experts} 专家 · {totals.skills} 技能 · {totals.mcp} MCP 契约 ·{' '}
-            {totals.credTypes} 凭证类型
-          </Typography.Text>
         </Space>
-        <AdminTable
-          rows={adminRows}
-          loading={adminLoading}
-          onToggle={(name, next) =>
-            pluginsApi
-              .setPluginEnabled(name, next)
-              .then(() => {
-                message.success(next ? `已启用 ${name}` : `已禁用 ${name}（整包跳过加载）`);
-                fetchAdmin();
-                fetchList();
-              })
-              .catch((e) => message.error(errMsg(e, '启停失败')))
-          }
-          onUpgrade={(name) => {
-            setInstallPath('');
-            setUpgradeName(name);
-            setInstallOpen(true);
-          }}
-          onUninstall={(name) =>
-            pluginsApi
-              .uninstallPlugin(name)
-              .then(() => {
-                message.success(`已卸载 ${name}（目录在 experts/_trash 可手工找回）`);
-                fetchAdmin();
-                fetchList();
-              })
-              .catch((e) => message.error(errMsg(e, '卸载失败')))
-          }
+      </div>
+
+      {/* 全宽搜索 */}
+      <Input
+        size="large"
+        allowClear
+        prefix={<SearchOutlined style={{ color: 'var(--text-secondary)' }} />}
+        placeholder="搜索插件：名称 / 描述 / 专家 / 技能"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        style={{ maxWidth: 860, marginBottom: 20 }}
+      />
+
+      {/* 已安装图标行 */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <Typography.Text strong>已安装（{adminRows.length}）</Typography.Text>
+        <Segmented
+          value={tab}
+          onChange={(v) => setTab(v as MarketTab)}
+          options={[{ label: '全部', value: 'all' }, { label: '已安装', value: 'installed' }, { label: '市场', value: 'market' }]}
         />
-        <Input
-          allowClear
-          prefix={<SearchOutlined style={{ color: 'var(--text-secondary)' }} />}
-          placeholder="搜索插件：名称 / 描述 / 专家 / 技能"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          style={{ maxWidth: 420 }}
-        />
-        <Spin spinning={loading}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: 8 }}>
-            {!searching && attention.length > 0 && (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <Typography.Text type="warning" strong style={{ fontSize: 12 }}>
-                  需要关注（{attention.length} 个包有未满足前提）
-                </Typography.Text>
+      </div>
+      <Spin spinning={adminLoading}>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 26 }}>
+          {visibleInstalled.map((p) => (
+            <div
+              key={p.name}
+              onClick={() => {
+                const comp = composeByName.get(p.name);
+                if (comp) setDetail(comp);
+                else message.info(`${p.name}：登记在册但目录漂移（ experts/ 无此包）`);
+              }}
+              style={{ cursor: 'pointer', textAlign: 'center', width: 64 }}
+              title={`${p.name}${p.version ? ` v${p.version}` : ''}（${p.source}）`}
+            >
+              <div style={{ position: 'relative' }}>
+                <Tile name={p.name} />
+                {p.disabled && (
+                  <span
+                    style={{
+                      position: 'absolute', right: -2, bottom: -2, width: 10, height: 10, borderRadius: 7,
+                      background: '#faad14', border: '2px solid var(--bg-container, #1f1f1f)',
+                    }}
+                    title="已禁用"
+                  />
+                )}
               </div>
-            )}
-            {(searching ? [...attention, ...ready] : rows).map((p) => {
-              const unmet = p.requires_credentials.filter((r) => !r.satisfied);
+              <Typography.Text style={{ fontSize: 12, display: 'block', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {p.name}
+              </Typography.Text>
+            </div>
+          ))}
+          {visibleInstalled.length === 0 && !adminLoading && tab !== 'market' && (
+            <Typography.Text type="secondary">无匹配的已安装插件</Typography.Text>
+          )}
+        </div>
+      </Spin>
+
+      {/* 已安装卡片网格 */}
+      {tab !== 'market' && (
+        <SectionTitle text={`已安装插件（${visibleInstalled.length}）`} />
+      )}
+      {tab !== 'market' && (
+        <Spin spinning={loading || adminLoading}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(430px, 1fr))', gap: 12 }}>
+            {visibleInstalled.map((p) => {
+              const comp = composeByName.get(p.name);
               return (
-                <Card
-                  key={p.dir}
-                  size="small"
-                  hoverable
-                  onClick={() => setDetail(p)}
-                  title={
-                    <Space size={6}>
-                      <b>{p.name}</b>
-                      {p.version && <Tag>v{p.version}</Tag>}
-                      <Tag color="geekblue">契约 v{p.api_version}</Tag>
-                      {unmet.length > 0 && <Tag color="red">{unmet.length} 项前提缺失</Tag>}
-                    </Space>
-                  }
-                >
-                  <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                    {p.description && (
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {p.description}
-                      </Typography.Text>
-                    )}
-                    <Space size={4} wrap>
-                      <Tag color="blue">专家 {p.experts.length}</Tag>
-                      <Tag color="cyan">技能 {p.skills.length}</Tag>
-                      <Tag color="purple">MCP 契约 {p.mcp_manifests.length}</Tag>
-                      <Tag color="magenta">凭证类型 {p.credential_types.length}</Tag>
-                    </Space>
-                    <Space size={4} wrap>
-                      {p.requires_credentials.map((r) => (
-                        <Tag key={r.type} color={r.satisfied ? 'green' : 'red'}>
-                          {r.satisfied ? '✓' : '✗'} 凭证 {r.type}
-                        </Tag>
-                      ))}
-                      {p.depends_mcp.map((d) => (
-                        <Tag key={d.name} color="orange">
-                          MCP {d.name}
-                          {d.min_version ? ` ≥${d.min_version}` : ''}
-                        </Tag>
-                      ))}
-                    </Space>
-                  </Space>
+                <Card key={p.name} size="small" styles={{ body: { padding: '14px 16px' } }}>
+                  <div style={{ display: 'flex', gap: 12 }}>
+                    <Tile name={p.name} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <Space size={6}>
+                          <b>{p.name}</b>
+                          <Tag color={p.source === 'core' ? 'gold' : 'purple'}>{p.source}</Tag>
+                          {p.version && <Tag>v{p.version}</Tag>}
+                          {p.origin && <Tag>{p.origin}</Tag>}
+                          {p.disabled && <Tag color="warning">已禁用</Tag>}
+                          {!p.dir_present && <Tag color="red">目录漂移</Tag>}
+                        </Space>
+                        <Space size={4}>
+                          <Switch
+                            size="small"
+                            checked={!p.disabled}
+                            disabled={p.source === 'core'}
+                            onChange={(next) => doToggle(p.name, next)}
+                          />
+                          {p.source === 'market' && (
+                            <Dropdown
+                              menu={{
+                                items: [
+                                  { key: 'upgrade', label: '升级…' },
+                                  { key: 'uninstall', label: '卸载', danger: true },
+                                ],
+                                onClick: ({ key }) => {
+                                  if (key === 'upgrade') {
+                                    setInstallPath('');
+                                    setUpgradeName(p.name);
+                                    setInstallOpen(true);
+                                  } else {
+                                    modal.confirm({
+                                      title: `卸载 ${p.name}？`,
+                                      content: '目录移入 experts/_trash，可手工找回。',
+                                      okText: '卸载',
+                                      okButtonProps: { danger: true },
+                                      cancelText: '取消',
+                                      onOk: () => doUninstall(p.name),
+                                    });
+                                  }
+                                },
+                              }}
+                            >
+                              <Button size="small" icon={<EllipsisOutlined />} />
+                            </Dropdown>
+                          )}
+                        </Space>
+                      </div>
+                      <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }} style={{ marginBottom: 6, marginTop: 6, minHeight: 40 }}>
+                        {comp?.description || p.description || '（无描述）'}
+                      </Typography.Paragraph>
+                      <Space size={4} wrap>
+                        {comp && <Tag color="blue">专家 {comp.experts.length}</Tag>}
+                        {comp && <Tag color="cyan">技能 {comp.skills.length}</Tag>}
+                        {comp && <Tag color="purple">MCP 契约 {comp.mcp_manifests.length}</Tag>}
+                        {comp?.requires_credentials.map((r) => (
+                          <Tag key={r.type} color={r.satisfied ? 'green' : 'red'}>
+                            {r.satisfied ? '✓' : '✗'} 凭证 {r.type}
+                          </Tag>
+                        ))}
+                      </Space>
+                    </div>
+                  </div>
                 </Card>
               );
             })}
-            {!searching && attention.length > 0 && ready.length > 0 && (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <Typography.Text type="secondary" strong style={{ fontSize: 12 }}>
-                  就绪（{ready.length}）
-                </Typography.Text>
-              </div>
-            )}
-            {noHit && !loading && (
-              <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 48 }}>
-                <Empty description={`没有匹配「${query.trim()}」的插件`} />
-              </div>
-            )}
-            {rows.length === 0 && !loading && (
-              <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 48 }}>
-                <Empty description="暂无插件——把领域包放进 experts/ 目录后重载" />
+            {visibleInstalled.length === 0 && !adminLoading && !loading && (
+              <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 40 }}>
+                <Empty description={q ? `没有匹配「${q}」的插件` : '暂无已安装插件'} />
               </div>
             )}
           </div>
         </Spin>
-      </Space>
+      )}
 
-      <Drawer
-        title={
-          detail && (
-            <Space size={6}>
-              <b>{detail.name}</b>
-              {detail.version && <Tag>v{detail.version}</Tag>}
-              <Tag color="geekblue">契约 v{detail.api_version}</Tag>
-            </Space>
-          )
-        }
-        open={detail !== null}
-        onClose={() => setDetail(null)}
-        width={480}
-      >
-        {detail && (
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            {detail.description && <Typography.Paragraph type="secondary">{detail.description}</Typography.Paragraph>}
-            <Section title="装配图">
-              <AssemblyGraph p={detail} />
-            </Section>
-            <Section title={`专家（${detail.experts.length}）`}>
-              {detail.experts.map((slug) => (
-                <Tag key={slug} color="blue" style={{ cursor: 'pointer' }} onClick={() => navigate('experts', slug)}>
-                  {slug}
-                </Tag>
+      {/* 市场镜像网格 */}
+      {tab !== 'installed' && (
+        <>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 26, marginBottom: 10 }}>
+            <Typography.Text strong>市场镜像（{visibleMarket.length}）</Typography.Text>
+            <Button size="small" icon={<ReloadOutlined />} onClick={loadMarket}>
+              刷新索引
+            </Button>
+          </div>
+          <Spin spinning={marketLoading}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(430px, 1fr))', gap: 12 }}>
+              {visibleMarket.map((e) => (
+                <Card key={`${e.category}-${e.id}`} size="small" styles={{ body: { padding: '14px 16px' } }}>
+                  <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                    <Tile name={e.name || e.id} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <Space size={6}>
+                        <b>{e.name}</b>
+                        {e.category && <Tag>{e.category}</Tag>}
+                      </Space>
+                      <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 4, fontSize: 12 }}>
+                        {e.installable ? '资源 zip 已在本地镜像（convert 归化为 bundle 后可安装）' : '未收割到本地镜像'}
+                      </Typography.Paragraph>
+                    </div>
+                    <Button size="small" icon={<CloudDownloadOutlined />} disabled title="zip 经 convert 归化为 bundle 后，用「安装 bundle」按路径安装">
+                      获取
+                    </Button>
+                  </div>
+                </Card>
               ))}
-            </Section>
-            <Section title={`技能（${detail.skills.length}）`}>
-              {detail.skills.map((n) => (
-                <Tag key={n} color="cyan" style={{ cursor: 'pointer' }} onClick={() => navigate('skills', n)}>
-                  {n}
-                </Tag>
-              ))}
-            </Section>
-            <Section title={`MCP 契约（${detail.mcp_manifests.length}）`}>
-              {detail.mcp_manifests.map((s) => (
-                <Tag key={s} color="purple" style={{ cursor: 'pointer' }} onClick={() => navigate('mcp', s)}>
-                  {s}
-                </Tag>
-              ))}
-            </Section>
-            <Section title={`凭证类型（${detail.credential_types.length}）`}>
-              {detail.credential_types.map((n) => (
-                <Tag key={n} color="magenta" style={{ cursor: 'pointer' }} onClick={() => navigate('credentials')}>
-                  {n}
-                </Tag>
-              ))}
-            </Section>
-            {(detail.depends_skills.length > 0 || detail.depends_mcp.length > 0) && (
-              <Section title="环境依赖">
-                {detail.depends_skills.map((n) => (
-                  <Tag key={n}>技能 {n}</Tag>
-                ))}
-                {detail.depends_mcp.map((d) => (
-                  <Tag key={d.name} color="orange">
-                    MCP {d.name}
-                    {d.min_version ? ` ≥${d.min_version}` : ''}
-                  </Tag>
-                ))}
-              </Section>
-            )}
-            {(detail.provides_skills.length > 0 || detail.provides_experts.length > 0) && (
-              <Section title="能力产出">
-                {detail.provides_skills.map((n) => (
-                  <Tag key={n} color="green">
-                    技能 {n}
-                  </Tag>
-                ))}
-                {detail.provides_experts.map((n) => (
-                  <Tag key={n} color="green">
-                    专家 {n}
-                  </Tag>
-                ))}
-              </Section>
-            )}
-            {detail.changelog && (
-              <Section title="变更记录">
-                <Typography.Text code>{detail.dir}/{detail.changelog}</Typography.Text>
-              </Section>
-            )}
-          </Space>
-        )}
-      </Drawer>
+              {visibleMarket.length === 0 && !marketLoading && (
+                <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 40 }}>
+                  <Empty description="本地无 mirror 索引（make market-harvest 收割后可见）" />
+                </div>
+              )}
+            </div>
+          </Spin>
+        </>
+      )}
 
+      {/* 安装/升级 Modal */}
       <Modal
         title={upgradeName === null ? '安装插件 bundle' : `升级插件：${upgradeName}`}
         open={installOpen}
@@ -353,115 +373,78 @@ export function PluginsView() {
         </Space>
       </Modal>
 
-      <Drawer title="插件市场" open={marketOpen} onClose={() => setMarketOpen(false)} width={480}>
-        <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
-          mirror 镜像浏览（harvest 收割的注册表快照）。zip 资源经 convert 归化为 bundle 后可安装。
-        </Typography.Text>
-        <Spin spinning={marketLoading}>
-          {!marketRows || marketRows.length === 0 ? (
-            <Empty description="本地无 mirror 索引（make market-harvest 收割后可见）" />
-          ) : (
-            marketRows.map((e) => (
-              <Card key={`${e.category}-${e.id}`} size="small" style={{ marginBottom: 6 }}>
-                <Space size={6} wrap>
-                  <b>{e.name}</b>
-                  {e.category && <Tag>{e.category}</Tag>}
-                  <Tag color={e.installable ? 'green' : 'default'}>{e.installable ? '资源就绪' : '未收割'}</Tag>
-                </Space>
-              </Card>
-            ))
-          )}
-        </Spin>
+      {/* 详情抽屉（组成装配图） */}
+      <Drawer
+        title={
+          detail && (
+            <Space size={6}>
+              <b>{detail.name}</b>
+              {detail.version && <Tag>v{detail.version}</Tag>}
+              <Tag color="geekblue">契约 v{detail.api_version}</Tag>
+            </Space>
+          )
+        }
+        open={detail !== null}
+        onClose={() => setDetail(null)}
+        width={480}
+      >
+        {detail && (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            {detail.description && <Typography.Paragraph type="secondary">{detail.description}</Typography.Paragraph>}
+            <Section title="装配图">
+              <AssemblyGraph p={detail} />
+            </Section>
+            <Section title={`专家（${detail.experts.length}）`}>
+              {detail.experts.map((slug) => (
+                <Tag key={slug} color="blue" style={{ cursor: 'pointer' }} onClick={() => navigate('experts', slug)}>
+                  {slug}
+                </Tag>
+              ))}
+            </Section>
+            <Section title={`技能（${detail.skills.length}）`}>
+              {detail.skills.slice(0, 30).map((n) => (
+                <Tag key={n} color="cyan" style={{ cursor: 'pointer' }} onClick={() => navigate('skills', n)}>
+                  {n}
+                </Tag>
+              ))}
+              {detail.skills.length > 30 && <Typography.Text type="secondary">…共 {detail.skills.length} 个</Typography.Text>}
+            </Section>
+            <Section title={`MCP 契约（${detail.mcp_manifests.length}）`}>
+              {detail.mcp_manifests.map((s) => (
+                <Tag key={s} color="purple" style={{ cursor: 'pointer' }} onClick={() => navigate('mcp', s)}>
+                  {s}
+                </Tag>
+              ))}
+            </Section>
+            <Section title={`凭证类型（${detail.credential_types.length}）`}>
+              {detail.credential_types.map((n) => (
+                <Tag key={n} color="magenta" style={{ cursor: 'pointer' }} onClick={() => navigate('credentials')}>
+                  {n}
+                </Tag>
+              ))}
+            </Section>
+            {(detail.depends_skills.length > 0 || detail.depends_mcp.length > 0) && (
+              <Section title="环境依赖">
+                {detail.depends_skills.map((n) => (
+                  <Tag key={n}>技能 {n}</Tag>
+                ))}
+                {detail.depends_mcp.map((d) => (
+                  <Tag key={d.name} color="orange">
+                    MCP {d.name}
+                    {d.min_version ? ` ≥${d.min_version}` : ''}
+                  </Tag>
+                ))}
+              </Section>
+            )}
+            {detail.changelog && (
+              <Section title="变更记录">
+                <Typography.Text code>{detail.dir}/{detail.changelog}</Typography.Text>
+              </Section>
+            )}
+          </Space>
+        )}
       </Drawer>
     </div>
-  );
-}
-
-// ── 管理面表格（登记 × 装配态；来源徽标/包级启停/升级/卸载）──
-
-function AdminTable({
-  rows,
-  loading,
-  onToggle,
-  onUpgrade,
-  onUninstall,
-}: {
-  rows: PluginAdminView[];
-  loading: boolean;
-  onToggle: (name: string, next: boolean) => void;
-  onUpgrade: (name: string) => void;
-  onUninstall: (name: string) => void;
-}) {
-  return (
-    <Table<PluginAdminView>
-      size="small"
-      loading={loading}
-      rowKey="name"
-      dataSource={rows}
-      pagination={false}
-      locale={{ emptyText: <Empty description="暂无插件登记" /> }}
-      columns={[
-        {
-          title: '包',
-          dataIndex: 'name',
-          render: (_, r) => (
-            <Space size={6}>
-              <b>{r.name}</b>
-              <Tag color={r.source === 'core' ? 'gold' : 'purple'}>{r.source}</Tag>
-              {r.origin && <Tag>{r.origin}</Tag>}
-              {r.version && <Tag>v{r.version}</Tag>}
-              {!r.dir_present && <Tag color="red">目录漂移</Tag>}
-            </Space>
-          ),
-        },
-        {
-          title: '专家',
-          dataIndex: 'experts',
-          width: 70,
-          render: (_, r) => <Tag color="blue">{r.experts?.length ?? 0}</Tag>,
-        },
-        {
-          title: '启停',
-          dataIndex: 'disabled',
-          width: 140,
-          render: (_, r) => (
-            <Switch
-              size="small"
-              checked={!r.disabled}
-              disabled={r.source === 'core'}
-              onChange={(next) => onToggle(r.name, next)}
-            />
-          ),
-        },
-        {
-          title: '操作',
-          width: 160,
-          render: (_, r) =>
-            r.source === 'market' ? (
-              <Space size={4}>
-                <Button size="small" onClick={() => onUpgrade(r.name)}>
-                  升级
-                </Button>
-                <Popconfirm
-                  title={`卸载 ${r.name}？`}
-                  description="目录移入 experts/_trash，可手工找回。"
-                  okText="卸载"
-                  cancelText="取消"
-                  onConfirm={() => onUninstall(r.name)}
-                >
-                  <Button size="small" danger>
-                    卸载
-                  </Button>
-                </Popconfirm>
-              </Space>
-            ) : (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                平台治理
-              </Typography.Text>
-            ),
-        },
-      ]}
-    />
   );
 }
 
@@ -474,6 +457,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <Space size={4} wrap>
         {children}
       </Space>
+    </div>
+  );
+}
+
+function SectionTitle({ text }: { text: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 10 }}>
+      <Typography.Text strong>{text}</Typography.Text>
+      <div style={{ flex: 1, height: 1, background: 'var(--border-color, #333)' }} />
     </div>
   );
 }
@@ -501,11 +493,9 @@ function AssemblyGraph({ p }: { p: PluginView }) {
   const extSlots = externals.length === 0 ? [] : externals.map((_, i) => (W / externals.length) * i + W / externals.length / 2);
   return (
     <svg width="100%" viewBox={`0 0 ${W} ${externals.length > 0 ? 268 : 170}`} role="img" aria-label={`${p.name} 装配图`}>
-      {/* root → 分类边 */}
       {catCenters.map((cx, i) => (
         <line key={i} x1={W / 2} y1={rootY + 22} x2={cx} y2={catY} stroke="#d9d9d9" strokeWidth={1.2} />
       ))}
-      {/* 分类 → 外部依赖边（红=前提缺失） */}
       {externals.map((e, i) => (
         <line
           key={`e${i}`}
@@ -518,14 +508,12 @@ function AssemblyGraph({ p }: { p: PluginView }) {
           strokeDasharray={e.ok ? undefined : '4 3'}
         />
       ))}
-      {/* root 节点 */}
       <g>
         <rect x={W / 2 - 70} y={rootY} width={140} height={30} rx={6} fill="#1677ff" />
         <text x={W / 2} y={rootY + 20} textAnchor="middle" fill="#fff" fontSize={13} fontWeight={600}>
           {p.name}{p.version ? ` v${p.version}` : ''}
         </text>
       </g>
-      {/* 分类节点 */}
       {CAT_NODES.map((c, i) => {
         const count = p[c.key].length;
         return (
@@ -537,7 +525,6 @@ function AssemblyGraph({ p }: { p: PluginView }) {
           </g>
         );
       })}
-      {/* 外部依赖节点 */}
       {externals.map((e, i) => (
         <g key={`x${i}`}>
           <rect x={extSlots[i] - 62} y={extY} width={124} height={26} rx={5} fill="#fff" stroke={e.ok ? '#95de64' : '#ff7875'} strokeWidth={1.2} strokeDasharray={e.ok ? undefined : '4 3'} />

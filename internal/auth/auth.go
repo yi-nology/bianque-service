@@ -110,8 +110,12 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		p := string(c.Request.URI().Path())
 		for _, pre := range anonymousPrefixes {
-			// 精确匹配或目录前缀：HasPrefix 会把 /consolefoo、/healthz 等碰撞路径误放行。
-			if p == pre || strings.HasPrefix(p, pre+"/") {
+			// 归一后匹配：/console（目录）与 /api/v1/shares/（自带尾斜杠）两种形态都要
+			// 命中子路径，且不把 /consolefoo、/healthz 等碰撞路径误放行（安全批 2026-09-22
+			// 修复：尾斜杠前缀 × HasPrefix(pre+"/") 组合下分享 resolve 永远 401——auth 开启
+			// 才触发的潜伏 bug，215 开鉴权后首日暴露）。
+			base := strings.TrimSuffix(pre, "/")
+			if p == base || strings.HasPrefix(p, base+"/") {
 				c.Next(ctx)
 				return
 			}

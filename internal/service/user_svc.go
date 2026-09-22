@@ -64,6 +64,7 @@ type UserSvc struct {
 	seedAdminUser     string
 	seedAdminPassword string
 	seedGenerated     bool // 口令为自动生成的随机值
+	seededNew         bool // SeedAdmin 实际新建了行
 	// loginFails 登录失败限频表（key=用户名\x00IP）。
 	mu          sync.Mutex
 	loginFails  map[string]*loginFailState
@@ -99,6 +100,9 @@ func (s *UserSvc) SeedGenerated() bool { return s.seedGenerated }
 // SeedPassword 播种口令（仅启动日志/测试读取；随机播种时这是口令的唯一披露渠道）。
 func (s *UserSvc) SeedPassword() string { return s.seedAdminPassword }
 
+// SeededNew 本次启动是否真的新建了管理员行（SeedAdmin 空表分支置位）。
+func (s *UserSvc) SeededNew() bool { return s.seededNew }
+
 // SetQuotas 注入每日限额（conf auth.anon_quota/user_quota 语义，0=对应层关闭）。
 func (s *UserSvc) SetQuotas(anonDaily, anonIPDaily, userDaily, regIPDaily int) *UserSvc {
 	s.anonDaily, s.anonIPDaily, s.userDaily, s.regIPDaily = anonDaily, anonIPDaily, userDaily, regIPDaily
@@ -106,6 +110,8 @@ func (s *UserSvc) SetQuotas(anonDaily, anonIPDaily, userDaily, regIPDaily int) *
 }
 
 // SeedAdmin 首启播种：用户表为空才建（幂等；并发首启唯一索引兜底，撞上即视为已播种）。
+// 实际落库时置 seededNew——启动日志只在真播种时披露随机口令（空表判断与日志分位，
+// 否则存量部署会误打一个从未使用的口令）。
 func (s *UserSvc) SeedAdmin(ctx context.Context) error {
 	n, err := repo.CountUsers(ctx, s.db)
 	if err != nil {
@@ -114,6 +120,7 @@ func (s *UserSvc) SeedAdmin(ctx context.Context) error {
 	if n > 0 {
 		return nil
 	}
+	s.seededNew = true
 	hash, err := bcrypt.GenerateFromPassword([]byte(s.seedAdminPassword), bcrypt.DefaultCost)
 	if err != nil {
 		return err

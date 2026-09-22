@@ -169,6 +169,23 @@ func TestAnonymousPrefixAllow(t *testing.T) {
 	}
 }
 
+// T5b 尾斜杠前缀回归（安全批 2026-09-22）：/api/v1/shares/ 这类自带尾斜杠的匿名
+// 前缀必须命中子路径——修复前 HasPrefix(pre+"/") 组合下分享 resolve 恒 401
+//（auth 开启才触发；215 开鉴权后分享链接全挂首日暴露）。
+func TestAnonymousTrailingSlashPrefixAllow(t *testing.T) {
+	a := newAuth(t)
+	h := a.Middleware()
+	for _, path := range []string{"/api/v1/shares/some-token", "/api/v1/shares/"} {
+		if code, _ := doReq(t, h, path, ""); code != 200 {
+			t.Fatalf("尾斜杠匿名前缀 %s 应放行 200, got %d", path, code)
+		}
+	}
+	// 反证：shares 之外的同形 API 仍强制鉴权。
+	if code, _ := doReq(t, h, "/api/v1/sharesX/x", ""); code != 401 {
+		t.Fatalf("/api/v1/sharesX 应 401, got %d", code)
+	}
+}
+
 // T5 前缀碰撞回归：/consolefoo、/healthz、/metricsX 不是匿名资源，
 // 必须落回 JWT 校验（修复前 HasPrefix 误放行——防控制台路径伪造绕过）。
 func TestAnonymousPrefixCollisionReject(t *testing.T) {

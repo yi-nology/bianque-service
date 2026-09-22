@@ -314,6 +314,8 @@ unset BQ_SERVER_PORT
 AUTH_BASE="http://127.0.0.1:${AUTH_PORT}"
 wait_health "$AUTH_BASE" 20 || fail "A24 鉴权服务健康"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/api/v1/sessions")" = "401" ] && pass "A24 无 token 401" || fail "A24 无 token 应 401"
+# 分享 resolve 匿名放行（auth-on 下的尾斜杠前缀回归：修复前恒 401，2026-09-22 215 首日暴露）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/api/v1/shares/e2e-nonexistent-token")" = "404" ] && pass "A24 分享 resolve 匿名放行（不存在 token 404）" || fail "A24 分享 resolve 应匿名 404"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/health")" = "200" ] && pass "A24 探活匿名放行" || fail "A24 探活应匿名放行"
 TOK=$(./"$E2E_BIN" -env auth -mint e2e-operator 2>/dev/null | tail -1)
 SIDA=$(curl -s -m 5 -H "Authorization: Bearer $TOK" -X POST -H 'Content-Type: application/json' "$AUTH_BASE/api/v1/sessions" -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}' | jget "data.session_id")

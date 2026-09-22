@@ -766,9 +766,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err := users.SeedAdmin(rootCtx); err != nil {
 		return fmt.Errorf("admin 播种失败: %w", err)
 	}
-	// 随机播种口令的唯一披露渠道：启动日志一次性打印（用户表已有账号时不触发——
-	// 播种口令非自动生成时 SeedGenerated=false）。
-	if users.SeedGenerated() {
+	// 随机播种口令的唯一披露渠道：启动日志一次性打印。只在「真的新建了管理员」时
+	// 披露——存量部署（表非空跳过播种）不再误打一个从未使用的口令。
+	if users.SeededNew() && users.SeedGenerated() {
 		log.Warnf("首启播种管理员 %s，随机口令：%s（仅此次启动打印，请立即登录并修改密码）",
 			cfg.Auth.AdminUser, users.SeedPassword())
 	}

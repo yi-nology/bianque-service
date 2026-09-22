@@ -1,10 +1,11 @@
 // 审批卡：批准/驳回 + L4 双确认短语 + 截止倒计时 + 方案详情结构化渲染。
 // 决策成功后拉全量视图回写 store；L4 首次批准仍 pending 时提示二次确认。
-import { App as AntApp, Badge, Button, Card, Collapse, Input, Space, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Card, Checkbox, Collapse, Input, Space, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
+import { createFeedback } from '../../api/feedback';
 import { operator, errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import type { ApprovalView } from '../../types/api';
@@ -32,6 +33,10 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
   const [phrase, setPhrase] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // 会话同类授权（批次五十一）：批准时可授「本会话同类不再确认」；L4 永不授予
+  const [grantScope, setGrantScope] = useState(false);
+  const [fbGiven, setFbGiven] = useState<'helpful' | 'issue' | null>(null);
+  const [fbBusy, setFbBusy] = useState(false);
   const l4 = a.risk_level >= 4;
   const pending = a.status === 'pending';
   const remainSec = useCountdown(a.expires_at, pending);
@@ -39,7 +44,8 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
   const act = async (decision: 'approved' | 'rejected') => {
     setBusy(true);
     try {
-      await approvalsApi.decide(a.approval_id, decision, operator(), phrase, note.trim());
+      const scope = decision === 'approved' && grantScope && !l4 ? 'session_same' : '';
+      await approvalsApi.decide(a.approval_id, decision, operator(), phrase, note.trim(), scope);
       const fresh = await approvalsApi.getApproval(a.approval_id);
       upsertApproval(fresh);
       onDecided?.(fresh); // 宿主列表即时收敛（审批中心行状态不 waits 轮询）
@@ -118,6 +124,15 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
               onChange={(e) => setNote(e.target.value)}
               autoSize={{ minRows: 1, maxRows: 3 }}
             />
+            {!l4 && (
+              <Checkbox
+                checked={grantScope}
+                onChange={(e) => setGrantScope(e.target.checked)}
+                style={{ fontSize: 12, marginBottom: 4 }}
+              >
+                本会话同类方案不再确认
+              </Checkbox>
+            )}
             <Space.Compact style={{ width: '100%' }}>
               {l4 && (
                 <Input
@@ -139,7 +154,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
         {!pending && a.decided_by && (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {a.decided_by === 'system_policy' ? (
-              <Tooltip title="按会话执行方式自动批准（低风险放行），与人工决策同等留痕">
+              <Tooltip title={a.decision_note?.includes('session_grant') ? '会话同类授权自动放行（操作者此前批准过同类方案）' : '按会话执行方式自动批准（低风险放行），与人工决策同等留痕'}>
                 <Tag color="blue" style={{ marginRight: 4 }}>
                   系统自动批准
                 </Tag>
@@ -154,6 +169,26 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
           </Typography.Text>
         )}
         {collapseItems.length > 0 && <Collapse size="small" items={collapseItems} />}
+        {/* 诊断质量反馈（批次四十七）：终态报告一键提交，匿名可提交 */}
+        {!pending && fbGiven === null && (
+          <Space size={6} style={{ marginTop: 6 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>这份报告对你有帮助吗？</Typography.Text>
+            <Button size="small" disabled={fbBusy} onClick={() => {
+              setFbBusy(true);
+              void createFeedback(a.session_id || useSessionStore.getState().session?.session_id || '', 'helpful')
+                .then(() => { setFbGiven('helpful'); message.success('感谢反馈'); })
+                .catch((e) => message.error(errMsg(e, '提交失败')))
+                .finally(() => setFbBusy(false));
+            }}>👍 有帮助</Button>
+            <Button size="small" disabled={fbBusy} onClick={() => {
+              setFbBusy(true);
+              void createFeedback(a.session_id || useSessionStore.getState().session?.session_id || '', 'issue', '结论依据不足')
+                .then(() => { setFbGiven('issue'); message.success('反馈已留档'); })
+                .catch((e) => message.error(errMsg(e, '提交失败')))
+                .finally(() => setFbBusy(false));
+            }}>✎ 有问题</Button>
+          </Space>
+        )}
       </Space>
     </Card>
   );

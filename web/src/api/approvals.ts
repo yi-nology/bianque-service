@@ -18,11 +18,13 @@ export function decide(
   operator: string,
   confirmPhrase: string,
   note: string,
+  scope?: string,
 ): Promise<DecideResult> {
   return post(`${BASE}/approvals/${encodeURIComponent(approvalID)}/decide`, {
     decision,
     operator,
     note,
     confirm_phrase: confirmPhrase,
+    scope: scope || '',
   });
 }

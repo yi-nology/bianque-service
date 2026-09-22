@@ -180,7 +180,7 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 		return nil, fmt.Errorf("bundle 包名 %s 与目标 %s 不一致", newName, name)
 	}
 	target := filepath.Join(s.expertsDir, name)
-	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405"))
+	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405.000000000"))
 	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
 		_ = os.RemoveAll(staged)
 		return nil, err
@@ -220,7 +220,7 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 		return ErrCorePlugin
 	}
 	target := filepath.Join(s.expertsDir, name)
-	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405"))
+	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405.000000000"))
 	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
 		return err
 	}

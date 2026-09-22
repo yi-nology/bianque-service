@@ -646,3 +646,39 @@ export interface CreateChainResult {
 export interface RunChainResult {
   session_id: string;
 }
+
+// ── 插件管理面（批次五十三市场运行时；与 idl/plugin.thrift 对应）──
+
+export interface PluginAdminView {
+  name: string;
+  source: 'core' | 'market';
+  origin?: string;
+  version?: string;
+  description?: string;
+  disabled: boolean;
+  experts?: string[];
+  fingerprint?: string;
+  installed_at?: string;
+  dir_present: boolean;
+}
+
+export interface ListPluginAdminResult {
+  plugins: PluginAdminView[];
+}
+
+export interface PluginOpResult {
+  ok: boolean;
+  name: string;
+  plugin?: PluginAdminView;
+}
+
+export interface MarketEntryView {
+  id: string;
+  name: string;
+  category?: string;
+  installable: boolean;
+}
+
+export interface ListMarketResult {
+  entries: MarketEntryView[];
+}

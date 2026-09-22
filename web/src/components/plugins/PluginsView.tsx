@@ -1,12 +1,12 @@
-// 插件总览页（插件化可视化）：以「领域包=插件」为中心的组成聚合视图——
-// 装了什么、由什么组成、依赖是否满足。只读；装/卸插件 = experts/ 目录放/删包 + 重载。
-import { App as AntApp, Alert, Button, Card, Drawer, Empty, Input, Space, Spin, Tag, Typography } from 'antd';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+// 插件页（批次五十三市场运行时）：上=管理面（bq_plugin 登记 × 装配态：来源/版本/
+// 包级启停/安装/升级/卸载 + mirror 浏览），下=组成总览（装配图/依赖满足态，原只读面）。
+import { App as AntApp, Alert, Button, Card, Drawer, Empty, Input, Modal, Popconfirm, Space, Spin, Switch, Table, Tag, Typography } from 'antd';
+import { CloudDownloadOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';
-import type { PluginView } from '../../types/api';
+import type { MarketEntryView, PluginAdminView, PluginView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
 
@@ -19,6 +19,44 @@ export function PluginsView() {
     async () => (await pluginsApi.listPlugins()).plugins,
     '插件清单加载失败',
   );
+
+  // ── 管理面状态（批次五十三）──
+  const { rows: adminRows, loading: adminLoading, refetch: fetchAdmin } = useListResource<PluginAdminView>(
+    async () => (await pluginsApi.listPluginAdmin()).plugins,
+    '插件登记加载失败',
+  );
+  const [installOpen, setInstallOpen] = useState(false);
+  const [installPath, setInstallPath] = useState('');
+  const [upgradeName, setUpgradeName] = useState<string | null>(null);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [marketRows, setMarketRows] = useState<MarketEntryView[] | null>(null);
+  const [marketLoading, setMarketLoading] = useState(false);
+
+  const doInstall = (path: string, name: string | null) => {
+    const op = name === null
+      ? () => pluginsApi.installPlugin(path)
+      : () => pluginsApi.upgradePlugin(name, path);
+    return op()
+      .then((r) => {
+        message.success(`${name === null ? '安装' : '升级'}成功：${r.name}（已热生效）`);
+        setInstallOpen(false);
+        setInstallPath('');
+        setUpgradeName(null);
+        fetchAdmin();
+        fetchList();
+      })
+      .catch((e) => message.error(errMsg(e, `${name === null ? '安装' : '升级'}失败`)));
+  };
+
+  const openMarket = () => {
+    setMarketOpen(true);
+    setMarketLoading(true);
+    pluginsApi
+      .listMarket()
+      .then((r) => setMarketRows(r.entries))
+      .catch((e) => message.error(errMsg(e, '市场索引加载失败')))
+      .finally(() => setMarketLoading(false));
+  };
 
   const doReload = () => {
     modal.confirm({
@@ -72,17 +110,52 @@ export function PluginsView() {
         <Alert
           type="info"
           showIcon
-          message="插件 = experts/ 下的领域包（专家+技能+MCP 契约+凭证类型的可分发组合）。本页只读展示组成与依赖满足态；安装/卸载 = 目录放包/删包后点「重载」。"
+          message="插件 = experts/ 下的领域包（专家+技能+MCP 声明+凭证类型的可分发组合）。管理面支持 bundle 安装/升级/卸载与包级启停（热生效）；core 包随平台治理不可卸载。"
         />
         <Space>
           <Button icon={<ReloadOutlined />} onClick={doReload}>
             重载插件
+          </Button>
+          <Button icon={<UploadOutlined />} onClick={() => { setInstallPath(''); setUpgradeName(null); setInstallOpen(true); }}>
+            安装 bundle
+          </Button>
+          <Button icon={<CloudDownloadOutlined />} onClick={openMarket}>
+            市场
           </Button>
           <Typography.Text type="secondary">
             {rows.length} 个插件 · {totals.experts} 专家 · {totals.skills} 技能 · {totals.mcp} MCP 契约 ·{' '}
             {totals.credTypes} 凭证类型
           </Typography.Text>
         </Space>
+        <AdminTable
+          rows={adminRows}
+          loading={adminLoading}
+          onToggle={(name, next) =>
+            pluginsApi
+              .setPluginEnabled(name, next)
+              .then(() => {
+                message.success(next ? `已启用 ${name}` : `已禁用 ${name}（整包跳过加载）`);
+                fetchAdmin();
+                fetchList();
+              })
+              .catch((e) => message.error(errMsg(e, '启停失败')))
+          }
+          onUpgrade={(name) => {
+            setInstallPath('');
+            setUpgradeName(name);
+            setInstallOpen(true);
+          }}
+          onUninstall={(name) =>
+            pluginsApi
+              .uninstallPlugin(name)
+              .then(() => {
+                message.success(`已卸载 ${name}（目录在 experts/_trash 可手工找回）`);
+                fetchAdmin();
+                fetchList();
+              })
+              .catch((e) => message.error(errMsg(e, '卸载失败')))
+          }
+        />
         <Input
           allowClear
           prefix={<SearchOutlined style={{ color: 'var(--text-secondary)' }} />}
@@ -250,7 +323,145 @@ export function PluginsView() {
           </Space>
         )}
       </Drawer>
+
+      <Modal
+        title={upgradeName === null ? '安装插件 bundle' : `升级插件：${upgradeName}`}
+        open={installOpen}
+        onCancel={() => { setInstallOpen(false); setUpgradeName(null); }}
+        onOk={() => {
+          const p = installPath.trim();
+          if (!p) {
+            message.warning('请填写 bundle 路径');
+            return;
+          }
+          void doInstall(p, upgradeName);
+        }}
+        okText={upgradeName === null ? '安装' : '升级'}
+        cancelText="取消"
+        destroyOnClose
+      >
+        <Space direction="vertical" size={8} style={{ width: '100%' }}>
+          <Typography.Text type="secondary">
+            填写服务端可见的 bundle 路径（目录或 zip；zip 顶层为包内容或单层包目录）。
+            安装会先物化到 experts/_staging 预检，再原子激活并热重载——校验失败自动回滚，旧视图持续服务。
+          </Typography.Text>
+          <Input
+            placeholder="如 /opt/bundles/demo-pack 或 /opt/bundles/demo-pack.zip"
+            value={installPath}
+            onChange={(e) => setInstallPath(e.target.value)}
+          />
+        </Space>
+      </Modal>
+
+      <Drawer title="插件市场" open={marketOpen} onClose={() => setMarketOpen(false)} width={480}>
+        <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+          mirror 镜像浏览（harvest 收割的注册表快照）。zip 资源经 convert 归化为 bundle 后可安装。
+        </Typography.Text>
+        <Spin spinning={marketLoading}>
+          {!marketRows || marketRows.length === 0 ? (
+            <Empty description="本地无 mirror 索引（make market-harvest 收割后可见）" />
+          ) : (
+            marketRows.map((e) => (
+              <Card key={`${e.category}-${e.id}`} size="small" style={{ marginBottom: 6 }}>
+                <Space size={6} wrap>
+                  <b>{e.name}</b>
+                  {e.category && <Tag>{e.category}</Tag>}
+                  <Tag color={e.installable ? 'green' : 'default'}>{e.installable ? '资源就绪' : '未收割'}</Tag>
+                </Space>
+              </Card>
+            ))
+          )}
+        </Spin>
+      </Drawer>
     </div>
+  );
+}
+
+// ── 管理面表格（登记 × 装配态；来源徽标/包级启停/升级/卸载）──
+
+function AdminTable({
+  rows,
+  loading,
+  onToggle,
+  onUpgrade,
+  onUninstall,
+}: {
+  rows: PluginAdminView[];
+  loading: boolean;
+  onToggle: (name: string, next: boolean) => void;
+  onUpgrade: (name: string) => void;
+  onUninstall: (name: string) => void;
+}) {
+  return (
+    <Table<PluginAdminView>
+      size="small"
+      loading={loading}
+      rowKey="name"
+      dataSource={rows}
+      pagination={false}
+      locale={{ emptyText: <Empty description="暂无插件登记" /> }}
+      columns={[
+        {
+          title: '包',
+          dataIndex: 'name',
+          render: (_, r) => (
+            <Space size={6}>
+              <b>{r.name}</b>
+              <Tag color={r.source === 'core' ? 'gold' : 'purple'}>{r.source}</Tag>
+              {r.origin && <Tag>{r.origin}</Tag>}
+              {r.version && <Tag>v{r.version}</Tag>}
+              {!r.dir_present && <Tag color="red">目录漂移</Tag>}
+            </Space>
+          ),
+        },
+        {
+          title: '专家',
+          dataIndex: 'experts',
+          width: 70,
+          render: (_, r) => <Tag color="blue">{r.experts?.length ?? 0}</Tag>,
+        },
+        {
+          title: '启停',
+          dataIndex: 'disabled',
+          width: 140,
+          render: (_, r) => (
+            <Switch
+              size="small"
+              checked={!r.disabled}
+              disabled={r.source === 'core'}
+              onChange={(next) => onToggle(r.name, next)}
+            />
+          ),
+        },
+        {
+          title: '操作',
+          width: 160,
+          render: (_, r) =>
+            r.source === 'market' ? (
+              <Space size={4}>
+                <Button size="small" onClick={() => onUpgrade(r.name)}>
+                  升级
+                </Button>
+                <Popconfirm
+                  title={`卸载 ${r.name}？`}
+                  description="目录移入 experts/_trash，可手工找回。"
+                  okText="卸载"
+                  cancelText="取消"
+                  onConfirm={() => onUninstall(r.name)}
+                >
+                  <Button size="small" danger>
+                    卸载
+                  </Button>
+                </Popconfirm>
+              </Space>
+            ) : (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                平台治理
+              </Typography.Text>
+            ),
+        },
+      ]}
+    />
   );
 }
 

@@ -2080,10 +2080,13 @@ rm -f etc/config-e2e-compact2.yaml
 
 say "A76 身份隔离+匿名限额（独立实例 8942：isolation on + 匿名 2 问/天 + IP 5 问/天 + 显式播种 admin）"
 python3 -c '
+import re
 src = open("etc/config-local.yaml", encoding="utf-8").read()
-# config-local 自安全批起已含 auth 段（enabled:false + admin 播种）——把 ISO 专属键合并进同一 auth 段
+# config-local 自安全批起已含 auth 段（enabled:false + admin 播种）——把 ISO 专属键合并进
+# 同一 auth 段；admin_password 以 iso 值覆盖（yaml 重复键直接报错，必须先剔除本地值）
 head, sep, tail = src.partition("\nauth:\n")
 assert sep, "config-local 缺 auth 段，A76 前置假设漂移"
+tail = re.sub(r"\n[ \t]*admin_password:[^\n]*", "\n", tail, count=1)
 iso = "  isolation: true\n  admin_user: iso-admin\n  admin_password: iso-pass-123\n  anon_quota:\n    daily_questions: 2\n    ip_daily: 5\n"
 open("etc/config-e2e-iso.yaml", "w", encoding="utf-8").write(head + sep + iso + tail)
 '

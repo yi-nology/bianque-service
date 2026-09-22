@@ -844,7 +844,7 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 	// IM 推送端点出站守卫（SSRF）：治理设置热更新可改 notify_url——无校验时可把平台
 	// 变成向任意地址 POST 卡片内容的代理。私网放行（内网 IM 网关合法）。
 	if req.NotifyURL != "" {
-		if err := netguard.CheckURL(req.NotifyURL, true); err != nil {
+		if err := netguard.CheckURL(req.NotifyURL, true, false); err != nil {
 			return nil, fmt.Errorf("notify_url 被出站守卫拒绝: %w", err)
 		}
 	}

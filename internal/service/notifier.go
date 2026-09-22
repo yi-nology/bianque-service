@@ -184,7 +184,7 @@ func (n *Notifier) send(md, text string) {
 		defer func() { _ = recover() }() // fire-and-forget：推送 panic 不允许炸掉审批主流程
 		// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
 		if !n.skipOutboundGuard {
-			if err := netguard.CheckURL(n.url, true); err != nil {
+			if err := netguard.CheckURL(n.url, true, false); err != nil {
 				log.Printf("[WARN] IM 推送被出站守卫拒绝: err=%v", err)
 				return
 			}

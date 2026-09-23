@@ -64,6 +64,7 @@ type Runner struct {
 	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
 	builtin         map[string][]tool.BaseTool                                 // 内置工具（按 slug；兼容路径，授予化前遗留）
 	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
+	urlServers      map[string]bool                                            // url 模式 server 集（串行化包装判定，批次五十三续）
 	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
@@ -137,6 +138,13 @@ func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 // `tools: [{server: platform, allow: [...]}]` 授予的解析源）。
 func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
 	r.builtinRegistry = m
+	return r
+}
+
+// WithURLServers 注入 url 模式 server 集（这些 server 的工具调用走 per-server
+// 串行化——规避 k8sgpt 类上游并发崩溃，批次五十三续）。
+func (r *Runner) WithURLServers(m map[string]bool) *Runner {
+	r.urlServers = m
 	return r
 }
 
@@ -498,6 +506,10 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 		for i, mt := range st {
 			if it, ok := mt.(tool.InvokableTool); ok {
+				// url server 串行化（批次五十三续）：per-server 排队规避上游并发崩溃。
+				if r.urlServers[t.Server] {
+					it = mcpclient.WithURLSerial(t.Server, it).(tool.InvokableTool)
+				}
 				// 身份守卫最内层（先于一切包装——输出被截断/落盘/掩码后 checksum 校验即失效）；
 				// 非 use_skill 工具在守卫内部原样透传。
 				if r.guardEnabled && req.OnViolation != nil {
@@ -633,6 +645,11 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	if found == nil {
 		return "", fmt.Errorf("工具不可用: %s/%s", server, name)
 	}
+	found2 := tool.BaseTool(found)
+	if r.urlServers[server] {
+		found2 = mcpclient.WithURLSerial(server, found2)
+	}
+	found, _ = found2.(tool.InvokableTool)
 	wrapped := WithTimeoutFor(r.toolTimeout, found)
 	if r.auditGate != nil && r.auditEmitter != nil {
 		// 编排面直调工具白名单（curated 只读集，代码评审管控）：动词启发式对

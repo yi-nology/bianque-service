@@ -68,14 +68,25 @@ import (
 func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter,
 	skillsLib *skills.Library, overrides map[string][]string, cfg *conf.Config,
 	builtin map[string][]tool.BaseTool, builtinRegistry map[string]tool.BaseTool,
-	policyGate *policy.Gate,
+	urlServers map[string]bool, policyGate *policy.Gate,
 	auditEmit func(runner.RunRequest, string, policy.Decision)) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
-		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry). // 内置工具：slug 兼容路径 + platform 授予注册表
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).              // A3/A4 输出治理
 		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                             // 批次五十三：技能清单预算/全文上限
 		WithGuardEnabled(cfg.GuardOn()).                                                                           // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithAudit(policyGate, auditEmit)
+}
+
+// builtinURLServers 从有效 MCP 配置提取 url 模式且启用的 server 集（串行化判定）。
+func builtinURLServers(servers map[string]conf.MCPServer) map[string]bool {
+	out := map[string]bool{}
+	for name, s := range servers {
+		if s.IsEnabled() && s.URL != "" {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // buildIntentRouter 意图路由构造唯一出口（boot 与 reload-rebuild 共用）：构造 + 插拔视图
@@ -421,7 +432,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	auditEmit := func(req runner.RunRequest, toolName string, dec policy.Decision) {
 		sched.PublishOperationAudited(req.SessionID, req.CaseID, req.StepID, toolName, dec, policy.Normalize(req.PolicyMode))
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, policyGate, auditEmit)
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit)
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug)
 	if err != nil {
@@ -560,7 +571,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, policyGate, auditEmit)
+		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug)
 		if err != nil {
 			return err

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
 
@@ -103,4 +105,73 @@ func firstRunes(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return string(r)
+}
+
+// PingHealth url 模式 server 的探活检查器（批次五十三续，接 agentkit v0.10.18
+// pool.PingServer/Tools 能力）：url server 无 selfcheck 子命令可跑（如 k8sgpt
+// serve --mcp），此前完全跳过健康检查——崩溃后 /health 依旧全绿（无声死亡），
+// 靠首次诊断踩雷才暴露。本检查器经 pool.Tools 强制建连 + tools/list 往返实测，
+// 失败（进程死/网络断/未激活即 conf 硬关不会进池）如实上报。TTL 缓存与并发
+// 合并语义同 SelfcheckHealth；失败短 TTL（恢复不被旧失败多压一个周期）。
+// pool 为 nil（无 url server 场景）时调用方不应注册本检查器。
+func PingHealth(pool *agentkitmcp.Pool, servers []string, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
+	failTTL := ttl
+	if failTTL > 10*time.Second {
+		failTTL = 10 * time.Second
+	}
+	sort.Strings(servers)
+
+	probe := func(ctx context.Context) error {
+		var problems []string
+		for _, name := range servers {
+			ctxRun, cancel := context.WithTimeout(ctx, 15*time.Second)
+			_, err := pool.Tools(ctxRun, []agentkitmcp.ToolSpec{{Server: name}})
+			cancel()
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+			}
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("url MCP 探活失败: %s", strings.Join(problems, "; "))
+		}
+		return nil
+	}
+
+	type result struct{ err error }
+	var mu sync.Mutex
+	var validUntil time.Time
+	var cachedErr error
+	var inflight chan result
+
+	return func(ctx context.Context) error {
+		mu.Lock()
+		if now().Before(validUntil) {
+			err := cachedErr
+			mu.Unlock()
+			return err
+		}
+		if inflight != nil {
+			ch := inflight
+			mu.Unlock()
+			r := <-ch
+			return r.err
+		}
+		inflight = make(chan result, 1)
+		mu.Unlock()
+
+		err := probe(ctx)
+
+		mu.Lock()
+		cachedErr = err
+		if err != nil {
+			validUntil = now().Add(failTTL)
+		} else {
+			validUntil = now().Add(ttl)
+		}
+		ch := inflight
+		inflight = nil
+		mu.Unlock()
+		ch <- result{err}
+		return err
+	}
 }

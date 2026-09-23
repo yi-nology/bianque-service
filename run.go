@@ -745,6 +745,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 	}
 	healthCheckers := []*health.Checker{health.NamedDBChecker("db", sqlDB)}
+	// url 模式 server 探活（批次五十三续，接 agentkit PingHealth）：selfcheck 子命令
+	// 仅限本地二进制，url server（k8sgpt 等）此前完全无健康检查——崩溃后 /health
+	// 依旧全绿（无声死亡），靠首次诊断踩雷才暴露。强制建连+tools/list 实测。
+	var urlServers []string
+	for name, sc := range effectiveMCP {
+		if sc.IsEnabled() && sc.URL != "" {
+			urlServers = append(urlServers, name)
+		}
+	}
+	if len(urlServers) > 0 && pool != nil {
+		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-url",
+			mcpclient.PingHealth(pool, urlServers, time.Minute, time.Now)))
+	}
 	if len(selfcheckCfgs) > 0 {
 		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
 			mcpclient.SelfcheckHealth(selfcheckCfgs, time.Minute, time.Now)))

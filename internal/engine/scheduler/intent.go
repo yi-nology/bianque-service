@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -337,6 +338,18 @@ func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned str
 		if d, ok := r.classifyP0Layer(lower, en, kwSlots, &trace); ok {
 			d.Trace = trace
 			return d
+		}
+		// 概念题守卫（2026-09-24，P0 之后、LLM/词表之前）：纯概念发问确定性自答——
+		// 任何包的 route_keywords 混入裸泛词时（实弹：亲和补挂产出的裸词 Kubernetes 把
+		// 「什么是 Kubernetes」在 P6 劫持成专家咨询；HasExplicitRouteWord 会被劫持词
+		// 自己骗过，故此处不做路由词让位），概念题被词表层抢跑。构式锚定首尾+短主体+
+		// 诊断尾巴排除，命中顺带省一次 LLM 调用。粘性会话不拦——用户点名专家答概念
+		// 是其本职。
+		if conceptQuestion(lower) {
+			trace = append(trace, TraceNode{Layer: "self", Label: "概念题守卫", Hit: true, Winner: true,
+				Detail: "纯概念发问（什么是/是什么构式）确定性自答，不经词表层防裸泛词劫持"})
+			return r.attachStandard(Decision{Target: TargetSelf, Priority: "P5", Source: "keyword",
+				Reason: "概念类问题（确定性识别），不派发专家", Trace: trace}, lower)
 		}
 	}
 	return r.classifyTail(ctx, input, lower, en, kwSlots, &trace, history...)
@@ -734,6 +747,32 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		Reason: fmt.Sprintf("词表仲裁：「%s」命中 %s（%s），优先级高于 LLM 分类（conf=%.2f）",
 			best.kw, best.slug, best.prio, conf),
 		Source: "keyword", Trace: *trace}, true
+}
+
+// 概念题构式（conceptQuestion 用）：锚定首尾——问句主体之外不得有诉求尾巴
+// （「什么是负载高？帮我排查」不构成概念题）。
+var (
+	conceptQPrefixRe = regexp.MustCompile(`^(什么是|何为|介绍一下|讲讲|简述)[\p{Han}A-Za-z0-9._ -]{1,24}[?？!！。]?$`)
+	conceptQSuffixRe = regexp.MustCompile(`^[\p{Han}A-Za-z0-9._ -]{2,16}(是什么意思|是什么)[?？]?$`)
+)
+
+// conceptQTailExclude 问句主体含这些词=诊断/追问/方案诉求，不是概念题
+// （「CPU 飙高的原因是什么」「介绍下排查步骤」）。逐一 contains，量小不值得词表化。
+var conceptQTailExclude = []string{"原因", "问题", "情况", "流程", "步骤", "区别", "影响", "风险",
+	"如何", "怎么", "为什么", "哪些", "哪个", "方法", "方案", "建议", "排查", "诊断", "修复", "执行"}
+
+// conceptQuestion 纯概念发问判定（概念题守卫，classifyAll 非粘性路径 P0 后调用）。
+// 构式 + 主体排除词双闸，误拦代价是概念题落自答而非专家，宁可放过不可错杀。
+func conceptQuestion(lower string) bool {
+	if !conceptQPrefixRe.MatchString(lower) && !conceptQSuffixRe.MatchString(lower) {
+		return false
+	}
+	for _, w := range conceptQTailExclude {
+		if strings.Contains(lower, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // HasExplicitRouteWord 输入命中任一已启用条目的 route_keywords（P0 红线词在更早层已接管，

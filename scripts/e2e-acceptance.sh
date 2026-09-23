@@ -167,6 +167,11 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   wait_health "$BASE" 20 && pass "服务健康" || fail "服务健康"
 }
 
+# 工具面二进制自愈：config 的 ${BQ_TOOLS_BIN} 指向 tools/dist/（lacus/bianque-tools 已随
+# 批次五十三归档退役）。缺失即现场构建——此前断链导致 /health 探活、巡检分析器、A64
+# datasources 同源失败（A24/A49/A51/A52/A57/A58/A63/A64 一串红）。
+[ -x "$ROOT/tools/dist/bianque-tools" ] || (cd "$ROOT/tools" && CGO_ENABLED=0 go build -o dist/bianque-tools ./cmd/bianque-tools)
+
 say "启动 bianque（mock LLM，无方案夹具）"
 start_bianque ""
 
@@ -1685,7 +1690,7 @@ else
   fail "A64 物化文件缺失或内容不符: $A64_FILE"
 fi
 # 渲染物化的声明文件直接喂 datasources server（stdio MCP）——prom_query 打到假源拿 42.5
-TOOLBIN="$(ls "$ROOT"/../lacus/bianque-tools/dist/bianque-tools-* 2>/dev/null | head -1)"
+TOOLBIN="$(ls "$ROOT"/tools/dist/bianque-tools-* 2>/dev/null | head -1)"
 A64_MCP=$(TOOLBIN="$TOOLBIN" python3 - "$A64_FILE" <<'PYEOF'
 import subprocess, json, sys, threading, os
 cfg = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -2352,6 +2357,15 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/
   && pass "TG-6 目标写回 web-01" || fail "TG-6 host 未写回"
 [ "$(events "$TG6_SID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/fault-diagnosis'")" -ge 1 ] \
   && pass "TG-6 消解轮恢复原故障链决策点" || fail "TG-6 原决策点未恢复"
+
+say "TG-7 主机名直取：文本含 web-01 类 token 直接消解不反问"
+TG7_SID=$(create_session "web-01 磁盘快满了，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG7_SID" 60)" = "succeeded" ] && pass "TG-7 主机名消解轮 succeeded" || fail "TG-7 终态"
+[ "$(events "$TG7_SID" "type='clarify_asked'")" = "0" ] && pass "TG-7 未反问" || fail "TG-7 不应反问"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG7_SID'")" = "web-01" ] \
+  && pass "TG-7 目标写回 web-01" || fail "TG-7 host 未写回"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG7_SID'")" = "0" ] \
+  && pass "TG-7 待确认位清除" || fail "TG-7 待确认位残留"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

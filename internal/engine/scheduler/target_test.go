@@ -36,6 +36,28 @@ func TestTargetCuesAndSignals(t *testing.T) {
 	if got := matchTargetCluster("看看 pod 日志", []string{"106"}); got != "" {
 		t.Fatalf("未点名不应命中: %q", got)
 	}
+	// 主机名 token：运维最常见的字母开头词尾带数字命名。
+	if got := firstTargetHostToken("web-01 负载飙到 8，接口超时"); got != "web-01" {
+		t.Fatalf("主机名抽取失败: %q", got)
+	}
+	if got := firstTargetHostToken("检查 node2 的磁盘"); got != "node2" {
+		t.Fatalf("主机名抽取失败: %q", got)
+	}
+	if got := firstTargetHostToken("app-3.prod cpu 高"); got != "app-3.prod" {
+		t.Fatalf("带域后缀主机名抽取失败: %q", got)
+	}
+	for _, in := range []string{
+		"k8s pod 频繁重启 web-01", // k8s 语境：走集群面，不抽主机
+		"Kubernetes1.29 升级评估",  // 版本尾巴
+		"v1.2.3 发布回滚",           // 纯数字/版本
+		"sha256 摘要校验",           // denylist
+		"s3 桶清理",                // denylist
+		"集群日志采集异常",              // 无字母开头词尾数字 token
+	} {
+		if got := firstTargetHostToken(in); got != "" {
+			t.Fatalf("%q 不应抽出主机名，得到 %q", in, got)
+		}
+	}
 	if state, orig, wp := parseTargetAsk("ask|workflow/fault-diagnosis|1"); state != "ask" || orig != "workflow/fault-diagnosis" || wp != "1" {
 		t.Fatalf("parseTargetAsk 解析错误: %q %q %q", state, orig, wp)
 	}

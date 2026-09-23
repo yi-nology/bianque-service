@@ -337,7 +337,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		s.mu.Unlock()
 	}()
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
-		map[string]any{"entry": sess.Entry, "host": sess.Host, "case_id": sess.CaseID})
+		map[string]any{"entry": sess.Entry, "host": sess.Host, "cluster": sess.Cluster, "case_id": sess.CaseID})
 
 	// shared 墙钟锚点：首轮认领成功后写入（自动续跑轮由此沿用同一 deadline）；锚点已
 	// 过期的续跑轮（认领排队窗口消耗完余量）立即 timed_out 收敛，不再进编排。

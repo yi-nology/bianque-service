@@ -427,9 +427,10 @@ func TestClassifyLLMPath(t *testing.T) {
 		t.Errorf("用户输入未透传: %q", stub.lastUserInput())
 	}
 
-	// ② concept 固定路由 → P5 self。
+	// ② concept 固定路由 → P5 self（LLM 面；「什么是X」构式已被确定性概念题守卫接管，
+	// 用非构式概念问法走 LLM）。
 	stub.reply = `{"route":"concept","confidence":0.88,"reason":"纯概念"}`
-	dec = r.Classify(context.Background(), "什么是KVM虚拟化")
+	dec = r.Classify(context.Background(), "KVM虚拟化原理")
 	if dec.Target != scheduler.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
 		t.Fatalf("concept 路由失败: %+v", dec)
 	}
@@ -485,7 +486,7 @@ func TestClassifyTrace(t *testing.T) {
 		{"检查一下磁盘", "disambig", "disambig", 2}, // 硬规则 miss + 消歧 winner
 		{"网络有点卡", "fallback", "fallback", 6},  // 硬规则/消歧/p0/llm/关键词全 miss + 兜底 winner
 		{"内存OOM了", "keyword", "keyword", 5},   // 硬规则/消歧/p0/llm miss + 关键词 winner
-		{"什么是SLA", "keyword", "self", 7},      // 全层 miss + 降级自答 winner
+		{"什么是SLA", "keyword", "self", 1},      // 概念题守卫（确定性，P0 后即拦，词表层不再走）
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)

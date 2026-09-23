@@ -205,7 +205,7 @@ export interface ClarifyOption {
 }
 
 export type TimelineItem =
-  | { kind: 'session-start'; entry: string; host: string; ev: WireEvent }
+  | { kind: 'session-start'; entry: string; host: string; cluster?: string; ev: WireEvent }
   | {
       kind: 'user-msg'; // 用户输入气泡（多轮对话用户侧显性回显）
       text: string;

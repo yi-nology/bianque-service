@@ -13,7 +13,6 @@ import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { TimelineItem } from '../../types/domain';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
-import { entryPlain } from '../../utils/vocab';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
 import { AutomationSuggestCard } from './AutomationSuggestCard';
@@ -125,7 +124,7 @@ function findTextOf(it: TimelineItem): string {
     case 'user-msg':
       return it.text;
     case 'session-start':
-      return `${it.entry} ${it.host}`;
+      return `${it.entry} ${it.host} ${it.cluster ?? ''}`;
     case 'intent':
       return `${it.target} ${it.reason} ${it.question}`;
     case 'step':
@@ -169,7 +168,9 @@ function toTimelineItem(
         color: 'gray',
         children: fadeUp(
           <span style={{ fontSize: 12 }}>
-            会话起点 · 入口 {entryPlain(item.entry, '—')} · 主机 {item.host || '—'}
+            {/* 意图驱动创建后 entry 多为缺省 incident（真实类型由意图路由决定），不再展示
+                「入口」标签——目标（集群优先）如实展示。 */}
+            会话起点 · {item.cluster ? `集群 ${item.cluster}` : `主机 ${item.host || '待确认'}`}
             <span className="mono" style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>{fmtClock(item.ev.occurred_at)}</span>
           </span>,
         ),

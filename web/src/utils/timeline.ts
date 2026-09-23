@@ -323,7 +323,7 @@ export function buildTimeline(
     const sid = ev.step_id;
     switch (ev.type) {
       case 'session_created':
-        items.push({ kind: 'session-start', entry: str(ev.payload?.entry), host: str(ev.payload?.host), ev });
+        items.push({ kind: 'session-start', entry: str(ev.payload?.entry), host: str(ev.payload?.host), cluster: str(ev.payload?.cluster), ev });
         break;
 
       case 'user_input': {

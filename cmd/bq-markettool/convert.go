@@ -462,16 +462,30 @@ func employeeDomain(name string) string {
 	return name
 }
 
+// bareRouteDenylist 禁入 route_keywords 的裸泛词（2026-09-19 关键词纪律 + 2026-09-24
+// 实弹复发：「什么是 Kubernetes」被亲和补挂的裸词 P6 劫持到 k8s 员工，概念题抢跑成
+// 专家咨询）。这些词跨域语义过载——保留在员工产品词（employeeTokens，技能亲和匹配用）
+// 与全名短语里，只是不再单独成为路由词；具体产品名（nginx/redis/mysql）语义足够窄，
+// 不在拦截面。
+var bareRouteDenylist = map[string]bool{
+	"kubernetes": true, "k8s": true, "pod": true, "pods": true,
+	"docker": true, "container": true, "linux": true, "unix": true,
+	"集群": true, "容器": true, "监控": true, "日志": true, "网络": true, "数据库": true,
+}
+
 // employeeAliases 员工名派生口语路由词：全名、去尾缀核心词、ASCII 小写形态。
-// 例：「Kubernetes 运维员工」→ [Kubernetes 运维员工, Kubernetes, kubernetes]。
+// 例：「Kubernetes 运维员工」→ [Kubernetes 运维员工]（核心词 Kubernetes/kubernetes 是
+// 裸泛词，按词表纪律不再单独产出——2026-09-24 A27 劫持复发，引擎侧概念题守卫兜底
+// 已装包，本过滤防 convert 再生成）。「Nginx 运维员工」→ […, Nginx, nginx]（具体产品词
+// 语义窄，保留单字路由能力）。
 func employeeAliases(name string) []string {
 	core := employeeDomain(name)
 	aliases := []string{name}
-	if core != name {
+	if core != name && !bareRouteDenylist[strings.ToLower(core)] {
 		aliases = append(aliases, core)
-	}
-	if low := strings.ToLower(core); low != core {
-		aliases = append(aliases, low)
+		if low := strings.ToLower(core); low != core {
+			aliases = append(aliases, low)
+		}
 	}
 	return aliases
 }
@@ -514,7 +528,7 @@ func employeeTokens(id, name string) []string {
 			toks["k8s"] = true
 		case "es":
 			toks["elasticsearch"] = true
-		case " ELK":
+		case "elk":
 			toks["elk"] = true
 		}
 	}

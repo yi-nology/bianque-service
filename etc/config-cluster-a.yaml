@@ -18,7 +18,7 @@ mcp:
   servers:
     ask-ops:
       enabled: true
-      command: ["/Users/zhangyi/my_project/lacus/bianque-tools/dist/bianque-tools-darwin-arm64", "ask-ops"]
+      command: ["${BQ_TOOLS_BIN}", "ask-ops"]
       timeout: 2m
 # 结论合议层（spec 2026-09-15-verdict-judge-design）：多专家结论由合议 Agent 逐份
 # 裁决+校准置信度+综合总结；默认开，裁剪 flows 可按流回退。

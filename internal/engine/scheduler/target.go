@@ -43,6 +43,21 @@ var targetHostCues = []string{"远程主机", "linux主机", "linux 主机", "ss
 // targetIPRe 文本目标信号的 IP 抽取（四段十进制；hostRe 字符集天然合法）。
 var targetIPRe = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}`)
 
+// targetHostTokenRe 文本主机名 token 候选：字母开头、字母数字连字符点、以数字结尾
+// （运维最常见的机器命名 web-01/node2/app-3.prod）——k8s/s3 等字母数字混排技术词词尾
+// 非数字或入 denylist，纯数字 IP 段无字母前缀，天然不误伤。
+var targetHostTokenRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9-]*[0-9](?:\.[A-Za-z0-9-]+)*`)
+
+// targetHostDenylist 词尾带数字的常见非主机名技术词（denylist 兜底启发式误伤）。
+var targetHostDenylist = map[string]bool{
+	"s3": true, "ec2": true, "e2e": true, "co2": true, "x86": true,
+	"v1": true, "v2": true, "v3": true, "v4": true,
+	"ipv4": true, "ipv6": true, "utf8": true, "utf-8": true, "gbk": true,
+	"md5": true, "sha1": true, "sha256": true, "sha512": true, "base64": true,
+	"h264": true, "h265": true, "mp3": true, "mp4": true, "html5": true, "css3": true,
+	"http2": true, "http3": true, "oauth2": true, "web2": true, "tls1.2": true, "tls1.3": true,
+}
+
 // targetHostRe 回答即主机标识的白名单（与 session_svc.hostRe 同式——主机名/IP/SSH 别名
 // 字符集；本文件不能上溯 service，同式保留并注明同源纪律）。
 var targetHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
@@ -61,6 +76,38 @@ func hitTargetCue(lower string, cues []string) bool {
 // 与创建参数同口径；不可达由 ask-ops 探测/工具报错反馈）。
 func firstTargetIP(lower string) string {
 	return targetIPRe.FindString(lower)
+}
+
+// firstTargetHostToken 文本主机名抽取（web-01/node2 类，意图驱动创建的第二层目标信号，
+// 兑现「描述里带上主机名可跳过提问」的承诺）。约束：k8s 词面在场时不启用（集群语境走
+// 集群面，避免「web-01 pod 重启」把节点误当 SSH 目标）；denylist 挡技术词；末组纯数字
+// （kubernetes1.29/v1.2 类版本尾巴）排除；字符集过 targetHostRe。
+func firstTargetHostToken(raw string) string {
+	if hitTargetCue(strings.ToLower(raw), targetK8sCues) {
+		return ""
+	}
+	for _, tok := range targetHostTokenRe.FindAllString(raw, 8) {
+		l := strings.ToLower(tok)
+		if len(l) < 3 || targetHostDenylist[l] {
+			continue
+		}
+		if i := strings.LastIndex(l, "."); i >= 0 {
+			allDigits := true
+			for _, r := range l[i+1:] {
+				if r < '0' || r > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				continue // 版本尾巴（x1.2）：不是主机名
+			}
+		}
+		if targetHostRe.MatchString(tok) {
+			return tok
+		}
+	}
+	return ""
 }
 
 // matchTargetCluster 回答点名集群凭证名（启用中的 kubeconfig 实例名做候选词面）。
@@ -132,6 +179,10 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 	}
 	if ip := firstTargetIP(lower); ip != "" {
 		s.applyTargetEndpoint(ctx, db, sess, dec, ip, "", "文本含 IP "+ip+"，目标=该主机")
+		return false
+	}
+	if h := firstTargetHostToken(lower); h != "" {
+		s.applyTargetEndpoint(ctx, db, sess, dec, h, "", "文本含主机名 "+h+"，目标=该主机")
 		return false
 	}
 	creds := s.targetCreds(ctx, db)
@@ -229,6 +280,10 @@ func (s *Scheduler) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *mo
 	if ip := firstTargetIP(lower); ip != "" {
 		s.applyTargetEndpoint(ctx, db, sess, nil, ip, "", "回答含 IP "+ip+"，目标=该主机")
 		return targetStep{resolved: true, note: ip}
+	}
+	if h := firstTargetHostToken(answer); h != "" {
+		s.applyTargetEndpoint(ctx, db, sess, nil, h, "", "回答含主机名 "+h+"，目标=该主机")
+		return targetStep{resolved: true, note: h}
 	}
 	if name := matchTargetCluster(lower, creds); name != "" {
 		s.applyTargetEndpoint(ctx, db, sess, nil, "", name, "回答点名集群凭证「"+name+"」")

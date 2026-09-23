@@ -2367,6 +2367,15 @@ TG7_SID=$(create_session "web-01 磁盘快满了，帮我执行修复" "" "" '"h
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG7_SID'")" = "0" ] \
   && pass "TG-7 待确认位清除" || fail "TG-7 待确认位残留"
 
+say "TG-8 多轮目标迁移：后续轮点名 IP 随迁（静默错目标比反问更糟）"
+TG8_SID=$(create_session "本机内存占用过高，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG8_SID" 60)" = "succeeded" ] && pass "TG-8 首轮 succeeded" || fail "TG-8 首轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG8_SID'")" = "localhost" ]   && pass "TG-8 首轮目标=本机" || fail "TG-8 首轮 host 异常"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$TG8_SID/input" -d '{"text":"10.30.0.9 的磁盘也排查一下"}' > /dev/null
+[ "$(wait_session "$TG8_SID" 60)" = "succeeded" ] && pass "TG-8 迁移轮 succeeded" || fail "TG-8 迁移轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG8_SID'")" = "10.30.0.9" ]   && pass "TG-8 目标随迁 10.30.0.9" || fail "TG-8 host 未随迁"
+[ "$(events "$TG8_SID" "type='clarify_asked'")" = "0" ] && pass "TG-8 未反问" || fail "TG-8 不应反问"
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

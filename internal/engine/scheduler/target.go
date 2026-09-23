@@ -79,9 +79,13 @@ func firstTargetIP(lower string) string {
 }
 
 // firstTargetHostToken 文本主机名抽取（web-01/node2 类，意图驱动创建的第二层目标信号，
-// 兑现「描述里带上主机名可跳过提问」的承诺）。约束：k8s 词面在场时不启用（集群语境走
-// 集群面，避免「web-01 pod 重启」把节点误当 SSH 目标）；denylist 挡技术词；末组纯数字
-// （kubernetes1.29/v1.2 类版本尾巴）排除；字符集过 targetHostRe。
+// 兑现「描述里带上主机名可跳过提问」的承诺）。四重防误伤（实弹：A79 测试文本里的
+// 「A79」曾被当主机名抢走目标，执行环节 SSH a79 不可达）：
+//   - k8s 词面在场不启用（集群语境走集群面，避免「web-01 pod 重启」把节点误当 SSH 目标）；
+//   - 带点 token 一律拒（域名/版本号 Kubernetes1.29、tls1.2 语义远多于 FQDN 主机名）；
+//   - 形状规则：含连字符且数字结尾（web-01/app-3），或 ≥2 字母开头数字结尾（node2/db1）——
+//     单字母+数字（a79/v2/x86）天然排除；
+//   - denylist 挡词尾带数字的技术词（ipv4/utf8/sha256/oauth2 等）。
 func firstTargetHostToken(raw string) string {
 	if hitTargetCue(strings.ToLower(raw), targetK8sCues) {
 		return ""
@@ -91,23 +95,42 @@ func firstTargetHostToken(raw string) string {
 		if len(l) < 3 || targetHostDenylist[l] {
 			continue
 		}
-		if i := strings.LastIndex(l, "."); i >= 0 {
-			allDigits := true
-			for _, r := range l[i+1:] {
-				if r < '0' || r > '9' {
-					allDigits = false
-					break
-				}
-			}
-			if allDigits {
-				continue // 版本尾巴（x1.2）：不是主机名
-			}
+		if strings.Contains(l, ".") {
+			continue // 带点=域名/版本语义，主机名抽取不碰
+		}
+		if !targetHostShape(l) {
+			continue
 		}
 		if targetHostRe.MatchString(tok) {
 			return tok
 		}
 	}
 	return ""
+}
+
+// targetHostShape 主机名形状启发：含连字符且数字结尾，或 ≥2 字母开头+数字结尾。
+func targetHostShape(l string) bool {
+	if strings.Contains(l, "-") && l[len(l)-1] >= '0' && l[len(l)-1] <= '9' {
+		return true
+	}
+	i := 0
+	for i < len(l) && l[i] >= 'a' && l[i] <= 'z' {
+		i++
+	}
+	return i >= 2 && i < len(l) && digitsOnly(l[i:])
+}
+
+// digitsOnly 尾段是否非空纯数字。
+func digitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // matchTargetCluster 回答点名集群凭证名（启用中的 kubeconfig 实例名做候选词面）。
@@ -190,15 +213,33 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 		s.applyTargetEndpoint(ctx, db, sess, dec, "", name, "文本点名集群凭证「"+name+"」")
 		return false
 	}
-	if len(creds) == 1 && hitTargetCue(lower, targetK8sCues) {
-		// 唯一启用集群 + K8s 语境：无歧义直接绑定（问了反而多余）。
-		s.applyTargetEndpoint(ctx, db, sess, dec, "", creds[0], "K8s 语境 + 唯一启用集群「"+creds[0]+"」")
-		return false
-	}
 	orig := dec.Target
 	wp := "0"
 	if dec.WantPlan {
 		wp = "1"
+	}
+	// LLM target_kind 槽（与选路同调用顺带提取）：词面抓不住的表述（「生产环境那台
+	// 机器」）兜底。host=跳过三选项菜单直进待主机名态；local=消解本机。词面信号已在
+	// 上方优先消费，槽位只补语义。
+	if dec.Slots[SlotTarget].Value == "local" {
+		s.applyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "LLM 目标槽 local，目标=本机")
+		return false
+	}
+	if dec.Slots[SlotTarget].Value == "host" {
+		s.rewriteTargetClarify(dec, s.askTargetHost(ctx, db, orig, wp))
+		metrics.ObserveIntentClarify("target_asked")
+		return true
+	}
+	// 集群面推进：K8s 词面（确定性）或 target_kind=k8s 槽（语义）任一在场即走共用
+	// flow——唯一凭证直绑 / 多凭证待选 / 零凭证带指引反问。
+	if hitTargetCue(lower, targetK8sCues) || dec.Slots[SlotTarget].Value == "k8s" {
+		step := s.targetK8sFlow(ctx, db, dec, sess, creds, orig, wp)
+		if step.resolved {
+			return false // 唯一凭证直绑已带 dec 完成（含 k8s-health 补粘/路由覆盖）
+		}
+		s.rewriteTargetClarify(dec, step)
+		metrics.ObserveIntentClarify("target_asked")
+		return true
 	}
 	dec.Action = "clarify"
 	dec.Question = "这次要诊断的目标是什么？（本机 / 远程主机 / K8s 集群或 Pod）"
@@ -209,6 +250,76 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 	dec.Reason = "目标待确认：文本无目标信号，主动反问（原路由 " + orig + "）"
 	metrics.ObserveIntentClarify("target_asked")
 	return true
+}
+
+// rewriteTargetClarify 把 dec 原地改写为目标反问决策（ask/host/cluster 推进态通用形态）。
+func (s *Scheduler) rewriteTargetClarify(dec *Decision, step targetStep) {
+	dec.Action = "clarify"
+	dec.Question = step.question
+	dec.Clarify = step.pending
+	dec.Options = step.options
+	dec.Target = TargetSelf
+	dec.Priority = "P5"
+	dec.Reason = step.note
+}
+
+// targetK8sFlow K8s 语境的集群面推进（maybeTargetClarify 槽位支路与 ask 态消解共用）：
+// 唯一启用凭证直绑（无歧义，问了反而多余）；多凭证进待选集群态；零凭证带指引反问
+// （此前 ask 态答「集群」在零凭证下会静默逃逸回本机——用户诉求被吞，实弹审查发现）。
+func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session,
+	creds []string, orig, wp string) targetStep {
+	switch {
+	case len(creds) == 1:
+		s.applyTargetEndpoint(ctx, db, sess, dec, "", creds[0], "K8s 语境 + 唯一启用集群「"+creds[0]+"」")
+		return targetStep{resolved: true, note: creds[0]}
+	case len(creds) > 1:
+		return askTargetCluster(creds, orig, wp)
+	default:
+		return targetStep{ask: true, pending: targetAskPrefix + "ask|" + orig + "|" + wp,
+			question: "K8s 诊断需要先在「配置」页添加 kubeconfig 凭证；或回复 1（本机）/ 2（远程主机）继续",
+			options:  targetAskOptions(creds), note: "K8s 语境但零集群凭证，带指引反问"}
+	}
+}
+
+// maybeTargetMigrate 多轮目标迁移（意图驱动创建的后续轮延伸）：会话目标已定后，后续
+// 轮文本显式点名**另一个**目标（IP/主机名/集群凭证，精度依次可控）时随迁——否则流程
+// 仍跑在旧目标上，「再看看 10.0.0.5」被静默无视，错目标比反问更糟。保守闸五重：
+// 仅非首轮生效（首轮显式目标归创建参数/反问门管辖，测试标签等顺带 token 不误迁）；
+// 本机词面在场不迁（「本机没问题，web-02 有问题」的比较句式不误迁）；与当前目标相同
+// 不迁；机器身份会话不迁（告警/自动化文本天然含主机词，规则面自会处置）；概念/检索/
+// 反问轮不迁。集群迁移复用 applyTargetEndpoint（补粘/路由覆盖语义同消解）。
+func (s *Scheduler) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower, history string) {
+	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) || history == "" {
+		return
+	}
+	switch dec.Target {
+	case TargetSelf, TargetWebSearch, TargetHealthcheck, "":
+		return
+	}
+	if hitTargetCue(lower, targetLocalCues) {
+		return
+	}
+	newHost, newCluster := "", ""
+	if ip := firstTargetIP(lower); ip != "" {
+		newHost = ip
+	} else if h := firstTargetHostToken(lower); h != "" {
+		newHost = h
+	} else if name := matchTargetCluster(lower, s.targetCreds(ctx, db)); name != "" {
+		newCluster = name
+	} else {
+		return
+	}
+	if newHost != "" {
+		if newHost == sess.Host {
+			return
+		}
+		s.applyTargetEndpoint(ctx, db, sess, dec, newHost, "", "目标切换：文本点名 "+newHost)
+		return
+	}
+	if newCluster == sess.Cluster {
+		return
+	}
+	s.applyTargetEndpoint(ctx, db, sess, dec, "", newCluster, "目标切换：文本点名集群 "+newCluster)
 }
 
 // applyTargetEndpoint 目标消解落库：写回 host/cluster（二态互斥）+ 清待确认位，同步内存
@@ -301,8 +412,9 @@ func (s *Scheduler) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *mo
 		if hitTargetCue(lower, targetHostCues) {
 			return s.askTargetHost(ctx, db, orig, wp)
 		}
-		if len(creds) > 1 && hitTargetCue(lower, targetK8sCues) {
-			return askTargetCluster(creds, orig, wp)
+		if hitTargetCue(lower, targetK8sCues) {
+			// 集群面推进走共用 flow：唯一凭证直绑 / 多凭证待选 / 零凭证带指引反问。
+			return s.targetK8sFlow(ctx, db, nil, sess, creds, orig, wp)
 		}
 	case "host":
 		if n, ok := clarifykit.OrdinalIndex(lower); ok {

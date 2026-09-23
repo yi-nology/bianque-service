@@ -13,6 +13,7 @@ const (
 	SlotPlan     = "plan"             // 方案/处置意图（值 "true"/"false"）
 	SlotAction   = "action"           // 交互动作（值 "clarify" = 消歧反问；槽位缺席 = 正常路由）
 	SlotStandard = "standard_symptom" // 输入标准化（值 "dimension[:refined]"，Evidence=命中词条；输入标准化层）
+	SlotTarget   = "target_kind"      // 诊断目标类型（值 host|k8s|local|none；目标确认层 target.go 消费）
 )
 
 // withSlot 槽位写入（nil map 惰性初始化）。
@@ -50,6 +51,17 @@ func llmPlanSlot(raw string) (Slot, bool) {
 		return Slot{Value: "true", Source: "llm"}, true
 	case "false":
 		return Slot{Value: "false", Source: "llm"}, true
+	}
+	return Slot{}, false
+}
+
+// llmTargetKindSlot LLM 面目标类型槽位（与选路同调用顺带提取，零额外调用）：枚举校验，
+// 越界值视为幻觉丢弃。词面信号（本机/IP/主机名/凭证名，target.go）优先级恒高于本槽
+// ——确定性治本，LLM 只补词面抓不住的表述（「生产环境那台机器」）。
+func llmTargetKindSlot(raw string) (Slot, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "host", "k8s", "local", "none":
+		return Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
 	}
 	return Slot{}, false
 }

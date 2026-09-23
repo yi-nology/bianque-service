@@ -36,23 +36,25 @@ func TestTargetCuesAndSignals(t *testing.T) {
 	if got := matchTargetCluster("看看 pod 日志", []string{"106"}); got != "" {
 		t.Fatalf("未点名不应命中: %q", got)
 	}
-	// 主机名 token：运维最常见的字母开头词尾带数字命名。
+	// 主机名 token：运维最常见的字母开头词尾带数字命名（形状规则过判）。
 	if got := firstTargetHostToken("web-01 负载飙到 8，接口超时"); got != "web-01" {
 		t.Fatalf("主机名抽取失败: %q", got)
 	}
 	if got := firstTargetHostToken("检查 node2 的磁盘"); got != "node2" {
 		t.Fatalf("主机名抽取失败: %q", got)
 	}
-	if got := firstTargetHostToken("app-3.prod cpu 高"); got != "app-3.prod" {
-		t.Fatalf("带域后缀主机名抽取失败: %q", got)
+	if got := firstTargetHostToken("app-3 磁盘高"); got != "app-3" {
+		t.Fatalf("连字符主机名抽取失败: %q", got)
 	}
 	for _, in := range []string{
 		"k8s pod 频繁重启 web-01", // k8s 语境：走集群面，不抽主机
-		"Kubernetes1.29 升级评估",  // 版本尾巴
-		"v1.2.3 发布回滚",           // 纯数字/版本
-		"sha256 摘要校验",           // denylist
-		"s3 桶清理",                // denylist
-		"集群日志采集异常",              // 无字母开头词尾数字 token
+		"Kubernetes1.29 升级评估", // 带点=域名/版本语义
+		"v1.2.3 发布回滚",         // 纯数字/版本
+		"sha256 摘要校验",         // denylist
+		"s3 桶清理",              // 单字母+数字（形状不过）
+		"A79 会话同类授权验证",        // 单字母+数字（实弹：测试标签曾被当主机名抢走目标）
+		"app-3.prod cpu 高",    // 带点 FQDN：主机名抽取不碰
+		"集群日志采集异常",            // 无形状合格 token
 	} {
 		if got := firstTargetHostToken(in); got != "" {
 			t.Fatalf("%q 不应抽出主机名，得到 %q", in, got)
@@ -60,6 +62,132 @@ func TestTargetCuesAndSignals(t *testing.T) {
 	}
 	if state, orig, wp := parseTargetAsk("ask|workflow/fault-diagnosis|1"); state != "ask" || orig != "workflow/fault-diagnosis" || wp != "1" {
 		t.Fatalf("parseTargetAsk 解析错误: %q %q %q", state, orig, wp)
+	}
+}
+
+// TestLLMTargetKindSlot 目标类型槽位枚举校验。
+func TestLLMTargetKindSlot(t *testing.T) {
+	for _, v := range []string{"host", "k8s", "local", "none", " K8s "} {
+		if _, ok := llmTargetKindSlot(v); !ok {
+			t.Fatalf("%q 应合法", v)
+		}
+	}
+	for _, v := range []string{"", "cluster", "本机", "host:web-01"} {
+		if _, ok := llmTargetKindSlot(v); ok {
+			t.Fatalf("%q 应视为幻觉丢弃", v)
+		}
+	}
+}
+
+// TestTargetK8sFlow 零凭证带指引反问 / 多凭证待选 / 单凭证直绑。
+func TestTargetK8sFlow(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	sess := &model.Session{SessionID: "k1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{}
+	// 零凭证：ask 且挂起维持 ask 态（不逃逸），话术带配置指引。
+	step := s.targetK8sFlow(ctx, db, nil, sess, nil, "workflow/fault-diagnosis", "0")
+	if !step.ask || step.resolved || !strings.HasPrefix(step.pending, targetAskPrefix+"ask|") ||
+		!strings.Contains(step.question, "kubeconfig") {
+		t.Fatalf("零凭证应带指引反问: %+v", step)
+	}
+	// 多凭证：推进待选集群态。
+	step = s.targetK8sFlow(ctx, db, nil, sess, []string{"a", "b"}, "workflow/fault-diagnosis", "0")
+	if !step.ask || !strings.HasPrefix(step.pending, targetAskPrefix+"cluster|") {
+		t.Fatalf("多凭证应推进待选集群态: %+v", step)
+	}
+	// 单凭证：直绑消解。
+	step = s.targetK8sFlow(ctx, db, nil, sess, []string{"106"}, "workflow/fault-diagnosis", "0")
+	if !step.resolved || sess.Cluster != "106" {
+		t.Fatalf("单凭证应直绑: %+v cluster=%q", step, sess.Cluster)
+	}
+}
+
+// TestMaybeTargetMigrate 多轮目标迁移：显式点名另一目标随迁；本机词面/机器身份/同目标不迁。
+func TestMaybeTargetMigrate(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	s := &Scheduler{}
+
+	// IP 点名另一主机 → 迁移。
+	sess := &model.Session{SessionID: "m1", Host: "localhost", Creator: "user-1"}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: TargetFault}
+	s.maybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("再看看 10.30.0.9 的磁盘"), "history")
+	if sess.Host != "10.30.0.9" || dec.Target != TargetFault {
+		t.Fatalf("IP 迁移失败: host=%q", sess.Host)
+	}
+
+	// 首轮（history 空）→ 不迁：首轮显式目标归创建参数/反问门管辖。
+	sess6 := &model.Session{SessionID: "m6", Host: "localhost", Creator: "user-1"}
+	if err := db.Create(sess6).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess6, strings.ToLower("web-02 磁盘"), "")
+	if sess6.Host != "localhost" {
+		t.Fatalf("首轮不应迁移: host=%q", sess6.Host)
+	}
+
+	// 本机词面在场 → 保守不迁。
+	sess2 := &model.Session{SessionID: "m2", Host: "10.1.1.1", Creator: "user-1"}
+	if err := db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess2, strings.ToLower("本机没问题，web-02 有问题"), "history")
+	if sess2.Host != "10.1.1.1" {
+		t.Fatalf("比较句式不应迁移: host=%q", sess2.Host)
+	}
+
+	// 机器身份会话 → 不迁。
+	sess3 := &model.Session{SessionID: "m3", Host: "10.1.1.2", Creator: model.CreatorAlerts + "webhook"}
+	if err := db.Create(sess3).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess3, strings.ToLower("10.30.0.9 磁盘"), "history")
+	if sess3.Host != "10.1.1.2" {
+		t.Fatalf("机器会话不应迁移: host=%q", sess3.Host)
+	}
+
+	// 同目标 → no-op。
+	sess4 := &model.Session{SessionID: "m4", Host: "10.30.0.9", Creator: "user-1"}
+	if err := db.Create(sess4).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess4, strings.ToLower("10.30.0.9 磁盘再看下"), "history")
+	if sess4.Host != "10.30.0.9" {
+		t.Fatalf("同目标不应重写: host=%q", sess4.Host)
+	}
+
+	// 集群点名 → 集群迁移（host 清空二态互斥）。
+	sess5 := &model.Session{SessionID: "m5", Host: "10.1.1.3", Creator: "user-1"}
+	if err := db.Create(sess5).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess5, strings.ToLower("106 集群的 pod 日志捞一下"), "history")
+	if sess5.Cluster != "106" || sess5.Host != "" {
+		t.Fatalf("集群迁移失败: host=%q cluster=%q", sess5.Host, sess5.Cluster)
+	}
+}
+
+// TestMaybeTargetClarifyHostSlot host 槽直进待主机名态（跳过三选项菜单）。
+func TestMaybeTargetClarifyHostSlot(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	sess := &model.Session{SessionID: "h1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: TargetFault, Slots: Slots{SlotTarget: {Value: "host", Source: "llm"}}}
+	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("生产环境那台机器磁盘告警了")) {
+		t.Fatal("host 槽应反问")
+	}
+	if dec.Action != "clarify" || !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
+		t.Fatalf("应直进待主机名态: %+v", dec)
 	}
 }
 

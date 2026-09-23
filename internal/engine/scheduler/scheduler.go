@@ -659,13 +659,20 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, pending); err != nil {
 			s.logf("session=%s 写澄清挂起态失败: %v", sess.SessionID, err)
 		}
-		// 目标确认反问（意图驱动创建，target.go）：先于标准化反问——目标是更基础的
-		// 分诊维度，一次只问一件事，两问都命中时症状维度等下一轮。命中即改写为 clarify
-		// 决策（下一轮 @target: 前缀确定性衔接）。须在 updatePinned 之前——反问轮不动锚点。
-		if !s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower(input)) {
-			// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
-			//（下一轮 @term: 前缀确定性衔接）。
-			s.maybeTermClarify(&dec, suppress, strings.ToLower(input))
+		// 目标面（意图驱动创建，target.go）：先于标准化反问——目标是更基础的分诊维度，
+		// 一次只问一件事。待确认会话走反问门（命中即改写为 clarify 决策，下一轮 @target:
+		// 前缀确定性衔接）；已定目标会话走多轮迁移（文本显式点名另一目标随迁——静默
+		// 错目标比反问更糟）。均须在 updatePinned 之前——反问轮不动锚点。
+		lowerInput := strings.ToLower(input)
+		if sess.TargetPending {
+			if !s.maybeTargetClarify(ctx, db, &dec, sess, lowerInput) {
+				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
+				//（下一轮 @term: 前缀确定性衔接）。
+				s.maybeTermClarify(&dec, suppress, lowerInput)
+			}
+		} else {
+			s.maybeTargetMigrate(ctx, db, &dec, sess, lowerInput, history)
+			s.maybeTermClarify(&dec, suppress, lowerInput)
 		}
 		// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
 		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。

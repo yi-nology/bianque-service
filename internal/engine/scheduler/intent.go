@@ -93,6 +93,7 @@ type keywordRule = agents.HardRule
 // 确定性词表始终优先——关键词命中不可被 LLM 槽位值推翻）。
 var routerSlotSpecs = []agentkitrouter.SlotSpec{
 	{Name: SlotPlan, Description: "用户是否要求产出方案/处置/修复/执行变更动作（true/false）；纯咨询、查询现状、解释概念为 false"},
+	{Name: SlotTarget, Description: "用户输入指向的诊断目标类型：host=远程主机（含主机名/IP）| k8s=K8s 集群或 Pod | local=本机 | none=未提及目标；不确定时省略本槽"},
 }
 
 // routerSlots 分类调用的实际槽位集：plan 槽恒在；standard_symptom 槽仅当词表声明了
@@ -598,6 +599,13 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 						if _, filled := llmSlots[SlotStandard]; !filled {
 							llmSlots = withSlot(llmSlots, SlotStandard, s)
 						}
+					}
+				}
+				// 目标类型槽位·LLM 面（意图驱动创建，target.go 消费）：枚举校验后随槽位走，
+				// 无词表覆盖方（词面信号在 target.go 独立于槽位生效且优先）。
+				if raw, has := dec.Slots[SlotTarget]; has {
+					if s, ok2 := llmTargetKindSlot(raw); ok2 {
+						llmSlots = withSlot(llmSlots, SlotTarget, s)
 					}
 				}
 				// 分歧仲裁收尾：LLM 胜出但词表也命中了**更高优先级**的目标时，词表胜——

@@ -42,8 +42,7 @@ describe('OverviewView', () => {
 
   it('行动台：快速发起按钮 + 待办卡联动语义 + 成本卡', async () => {
     render(<OverviewView />);
-    expect(await screen.findByText('报障')).toBeTruthy();
-    expect(screen.getByText('巡检')).toBeTruthy();
+    expect(await screen.findByText('发起诊断')).toBeTruthy();
     expect(screen.getByText('点击进入审批中心')).toBeTruthy();
     expect(screen.getByText('会话动态')).toBeTruthy();
     expect(screen.getByText('7 日成本')).toBeTruthy();
@@ -63,7 +62,7 @@ describe('OverviewView', () => {
 
   it('一切正常时不渲染系统状态行', async () => {
     render(<OverviewView />);
-    await screen.findByText('报障');
+    await screen.findByText('发起诊断');
     expect(screen.queryByText(/模拟模式/)).toBeNull();
     expect(screen.queryByText(/资产聚合降级/)).toBeNull();
   });

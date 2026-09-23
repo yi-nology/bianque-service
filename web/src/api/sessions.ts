@@ -21,17 +21,20 @@ export function listSessions(): Promise<ListSessionsResult> {
 
 export function createSession(
   input: string,
-  host: string,
-  entry = 'incident',
+  host = '',
+  entry = '',
   expertSlug?: string,
   policyMode?: string,
   cluster?: string,
 ): Promise<CreateSessionResult> {
+  // 意图驱动创建（2026-09-23）：控制台不再传 entry/host/cluster——业务类型由意图路由
+  // 从文本决定，目标（本机/远程主机/K8s 集群）由系统识别或会话内反问（@target: 状态机）。
+  // 参数保留兼容：host/cluster 显式传入=跳过目标反问；entry 仅机器路径（healthcheck/chain）需要。
   // expertSlug=显式绑定执行专家（专家粘性会话，出域自动改派）；空省略 = 自动路由。
   // policyMode=执行策略模式（confirm|auto|plan|full）；空省略 = 服务端缺省档。
   // cluster=K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）。
   return post(`${BASE}/sessions`, {
-    entry,
+    entry: entry || undefined,
     input,
     host,
     cluster: cluster ?? '',

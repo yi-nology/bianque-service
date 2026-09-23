@@ -111,6 +111,38 @@ func SetSessionPinned(ctx context.Context, db *gorm.DB, sessionID, slug string) 
 		Update("pinned_expert", slug).Error
 }
 
+// UpdateSessionEndpoint 目标端点写回（目标确认消解，scheduler/target.go）：host/cluster
+// 二态互斥写回 + 目标待确认位清除。单会话单编排协程调用，无并发面；失败由调用方告警
+// （反问轮的消解写回是编排主路径而非纯优化，失败仅告警与 SetSessionPinned 同款取舍——
+// 下一轮回答仍会重新走消解状态机兜底）。
+func UpdateSessionEndpoint(ctx context.Context, db *gorm.DB, sessionID, host, cluster string, pending bool) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{"host": host, "cluster": cluster, "target_pending": pending}).Error
+}
+
+// ListEnabledKubeconfigNames 启用的 kubeconfig 凭证实例名（调度器目标确认的集群候选；
+// engine 经 repo 直查凭证明细，不上溯 service）。
+func ListEnabledKubeconfigNames(ctx context.Context, db *gorm.DB) ([]string, error) {
+	var names []string
+	err := db.WithContext(ctx).Model(&model.Credential{}).
+		Where("type = ? AND enabled = ?", "kubeconfig", true).
+		Order("name").Pluck("name", &names).Error
+	return names, err
+}
+
+// ListRecentSessionHosts 历史会话去重主机（最近优先）：目标确认「远程主机」反问的
+// 快捷候选。Raw+Pluck（GORM Group+Order 聚合排序两方言同构；Scan(&any) 会 panic 的
+// 坑见 memory——Pluck 到 []string 不走那条路）。
+func ListRecentSessionHosts(ctx context.Context, db *gorm.DB, limit int) ([]string, error) {
+	var hosts []string
+	err := db.WithContext(ctx).
+		Raw("SELECT host FROM "+model.Session{}.TableName()+
+			" WHERE host <> '' AND host <> 'localhost' GROUP BY host ORDER BY max(updated_at) DESC LIMIT ?", limit).
+		Pluck("host", &hosts).Error
+	return hosts, err
+}
+
 // AddSessionUsage 会话用量汇总列累加（C2；调度进程是唯一写方）。gorm.Expr 原子自增，
 // faultChain 并行专家并发 UPDATE 同一行由 PG/SQLite 行锁排队串行化。costUSD 为按
 // conf llm.pricing 计价的单次成本（未配价=0）。

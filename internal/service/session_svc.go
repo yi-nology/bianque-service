@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v4"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
@@ -234,28 +234,36 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 	if !policy.ValidMode(policyMode) {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", policyMode))
 	}
-	if host == "" && cluster == "" {
+	noExplicitTarget := host == "" && cluster == ""
+	if noExplicitTarget {
 		host = "localhost" // 目标机规则：未指定默认本机（§5.4）；K8s 集群目标保留空 host（二态互斥）
 	}
 	cluster = strings.TrimSpace(cluster)
 	if entry == "" {
 		entry = "incident"
 	}
+	// 目标待确认（意图驱动创建，scheduler/target.go）：人工路径未显式给目标时置位——
+	// 编排首轮按文本目标信号（本机词面/IP/集群凭证名）消解，仍无信号则主动反问
+	// 「本机/远程主机/K8s 集群」。机器身份（告警/自动化/链）与 healthcheck/chain 入口
+	// 不置位：机器编排行为不变；host 缺省 localhost 照旧，下游对空值零感知。
+	targetPending := noExplicitTarget && !model.IsMachineCreator(creator) &&
+		(entry == "incident" || entry == "patrol" || entry == "query")
 	now := time.Now()
 	sess := &model.Session{
 		SessionID: fmt.Sprintf("sess-%s-%s", now.Format("0102"), randChars(6)),
 		// 8 字符随机段（31^8≈2.8e12）：CaseID 是报告查询/防重提判据/知识飞轮文件名的
 		// 关联键且无唯一索引，4 字符段（92 万/日）在常年运行下碰撞即跨会话串案。
-		CaseID:       fmt.Sprintf("%s-%s", now.Format("0102"), randChars(8)),
-		Entry:        entry,
-		Host:         host,
-		Status:       model.SessionCreated,
-		Title:        textutil.TruncEllipsis(input, 80),
-		PendingInput: input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
-		PinnedExpert: expertSlug,
-		Cluster:      cluster,
-		PolicyMode:   policyMode,
-		Creator:      creator, // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
+		CaseID:        fmt.Sprintf("%s-%s", now.Format("0102"), randChars(8)),
+		Entry:         entry,
+		Host:          host,
+		Status:        model.SessionCreated,
+		Title:         textutil.TruncEllipsis(input, 80),
+		PendingInput:  input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
+		PinnedExpert:  expertSlug,
+		Cluster:       cluster,
+		TargetPending: targetPending,
+		PolicyMode:    policyMode,
+		Creator:       creator, // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
 		// 匿名会话强制快档（spec 决策 6，auth.anon_force_fast 可关）：控 token 消耗的
 		// 第二杠杆——匿名不允许烧深度档长链。
 		Thinking: thinkingFor(v, s.anonForceFast),
@@ -713,7 +721,7 @@ func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
 // ResolveShare 解析活跃分享 → 会话 ID + 只读分享 JWT（撤销/不存在返回 not found 语义错误）。
 // share JWT（role=anonymous + share_session claim）：auth.enabled=true 后匿名持有者
 // 无法通过 Bearer 中间件，resolve 放行了、会话详情/事件仍全 401——分享页永远转圈
-//（2026-09-22 215 开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
+// （2026-09-22 215 开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
 // 下可读对应会话，撤销分享即失效；role=anonymous 不得管理面，提问走匿名配额。
 func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, string, error) {
 	row, err := repo.GetSessionShareByToken(ctx, s.db, token)

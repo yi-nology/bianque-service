@@ -591,6 +591,45 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 			if routerkit.KeywordHit(strings.ToLower(input), suppress) {
 				pending = termDonePrefix + suppress
 			}
+		case strings.HasPrefix(pending, targetAskPrefix):
+			// 目标反问衔接（意图驱动创建，target.go）：回答按状态机消解；消解后先按回答
+			// 重新分类（回答可能自带完整诉求与路由词），分类无真实路由时由挂起态恢复原
+			// 决策点——裸回答（「本机」「第一个」）分类不出路由词。集群消解后 PinnedExpert
+			// 已补粘，classifyFor 的 Cluster!="" 粘性分支自然接管后续轮次。答非所问=
+			// 换话题：清挂起与待确认位，回落创建缺省（本机），不与用户拉扯。
+			state, orig, wp := parseTargetAsk(strings.TrimPrefix(pending, targetAskPrefix))
+			step := s.resolveTargetStep(ctx, db, sess, state, input, strings.ToLower(input), orig, wp)
+			switch {
+			case step.resolved:
+				dec = s.classifyFor(ctx, sess, input, history)
+				if (dec.Target == TargetSelf || dec.Target == "") && orig != "" && orig != TargetSelf && s.d().Plug.Enabled(orig) {
+					demoteClarifyWinners(&dec)
+					dec.Target = orig
+					dec.Priority = "P1"
+					dec.Source = "clarify"
+					dec.Reason = "目标反问已消解（" + step.note + "），恢复原路由 " + orig
+					dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标确认 → 恢复 " + orig,
+						Hit: true, Winner: true, Detail: "被反问中断的原决策点由挂起态恢复，本轮回答仅确认目标"})
+				} else {
+					demoteClarifyWinners(&dec)
+				}
+				if wp == "1" {
+					dec.WantPlan = true
+				}
+				pending = ""
+				metrics.ObserveIntentClarify("target_resolved")
+			case step.ask:
+				dec = Decision{Action: "clarify", Question: step.question, Clarify: step.pending,
+					Options: step.options, Target: TargetSelf, Priority: "P5", Reason: step.note, Source: "clarify"}
+				pending = step.pending
+			default:
+				pending = ""
+				if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, sess.Host, sess.Cluster, false); err != nil {
+					s.logf("session=%s 目标待确认位清除失败: %v", sess.SessionID, err)
+				}
+				sess.TargetPending = false
+				dec = s.classifyFor(ctx, sess, input, history)
+			}
 		case pending != "":
 			if slug, prio, ok := s.d().Intent.ResolveClarify(pending, input); ok {
 				metrics.ObserveIntentClarify("resolved")
@@ -620,9 +659,14 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, pending); err != nil {
 			s.logf("session=%s 写澄清挂起态失败: %v", sess.SessionID, err)
 		}
-		// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
-		//（下一轮 @term: 前缀确定性衔接）。须在 updatePinned 之前——反问轮不动锚点。
-		s.maybeTermClarify(&dec, suppress, strings.ToLower(input))
+		// 目标确认反问（意图驱动创建，target.go）：先于标准化反问——目标是更基础的
+		// 分诊维度，一次只问一件事，两问都命中时症状维度等下一轮。命中即改写为 clarify
+		// 决策（下一轮 @target: 前缀确定性衔接）。须在 updatePinned 之前——反问轮不动锚点。
+		if !s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower(input)) {
+			// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
+			//（下一轮 @term: 前缀确定性衔接）。
+			s.maybeTermClarify(&dec, suppress, strings.ToLower(input))
+		}
 		// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
 		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
 		// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
@@ -698,7 +742,12 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 				s.logf("session=%s 记录澄清挂起态失败: %v", sess.SessionID, err)
 			}
 		}
-		return guidanceReport(symptomLine(sess.Host, input), dec.Question, "意图消歧：需澄清后继续"), nil
+		// 目标确认反问（target.go）的检测对象尚未成立——如实报「待确认」，不冒认 localhost。
+		symptom, summary := symptomLine(sess.Host, input), "意图消歧：需澄清后继续"
+		if strings.HasPrefix(dec.Clarify, targetAskPrefix) {
+			symptom, summary = "检测对象：待确认。"+input, "目标确认：需澄清后继续"
+		}
+		return guidanceReport(symptom, dec.Question, summary), nil
 	case dec.Action == "chain_disabled":
 		// 绑定链不存在/已停用（粘性直派前置裁决）：引导话术，不报错不裸派——
 		// 与 Chains 分支的「链已停用」同一话术形态。

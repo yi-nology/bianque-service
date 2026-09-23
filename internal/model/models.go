@@ -31,12 +31,18 @@ type Session struct {
 	Host    string `json:"host,omitempty"`
 	// Cluster K8s 集群诊断目标(=kubeconfig 凭证名,如 "106"):诊断目标为集群而非
 	// 单机时填此列(Host 留空)——k8sgpt 面经 sidecar 凭证取数,与 SSH Host 语义互斥。
-	Cluster     string `gorm:"size:64" json:"cluster,omitempty"`
-	Status      string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
-	CurrentStep string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
-	Title       string `json:"title,omitempty"`
-	FinalReport string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
-	TraceID     string `json:"trace_id,omitempty"`
+	Cluster string `gorm:"size:64" json:"cluster,omitempty"`
+	// TargetPending 目标待确认（意图驱动创建）：人工路径创建时未显式给目标（host 与
+	// cluster 均空）置位——首轮路由若文本也无目标信号（本机词面/IP/集群凭证名），调度器
+	// 在派发前主动反问「本机/远程主机/K8s 集群」，消解后写回 host/cluster 并清位
+	//（scheduler/target.go）。机器身份（告警/自动化/链）与 healthcheck/chain 入口不置位，
+	// 机器编排行为不变；host 仍按创建缺省落 localhost，下游零感知。
+	TargetPending bool   `gorm:"default:false" json:"target_pending,omitempty"`
+	Status        string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
+	CurrentStep   string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
+	Title         string `json:"title,omitempty"`
+	FinalReport   string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	TraceID       string `json:"trace_id,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
 	// 空 = confirm。创建后不可变更（一期不做运行中切换，防悬空审批竞态）。

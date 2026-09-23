@@ -2279,6 +2279,80 @@ A78_ADMIN_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/
 A78_LIST=$(curl -s -m 5 -H "Authorization: Bearer $A78_ADMIN_TOK" "$BASE/api/v1/feedback?limit=10")
 echo "$A78_LIST" | grep -q '"kind":"issue"' && echo "$A78_LIST" | grep -q '结论依据不足' && pass "A78 管理列表含现场快照与备注" || fail "A78 列表异常: $(echo "$A78_LIST" | head -c 200)"
 
+# ══════ TG：目标确认（意图驱动创建，scheduler/target.go，2026-09-23）══════
+# 人工路径创建不带目标（host/cluster 均空）时：文本有目标信号（本机词面/IP/集群凭证名）
+# 直接消解不反问；无信号主动反问「本机/远程主机/K8s 集群」，回答经 @target: 状态机
+# 确定性衔接并恢复原决策点。其余全部段落 create_session 显式传 host（缺省 localhost），
+# 机器身份（告警/自动化/链）与健康检查不置位——存量断言不受影响（本段即守门回归）。
+
+say "TG-1 目标反问：无信号反问 → 序数选本机 → 恢复原故障链路由"
+TG1_SID=$(create_session "服务器磁盘快满了，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG1_SID" 60)" = "succeeded" ] && pass "TG-1 反问轮 succeeded" || fail "TG-1 反问轮终态"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_clarify FROM bq_session WHERE session_id='$TG1_SID'" | grep -q '^@target:ask|workflow/fault-diagnosis|' \
+  && pass "TG-1 反问挂起 @target（含原决策点）" || fail "TG-1 挂起标记缺失"
+[ "$(events "$TG1_SID" "type='intent_routed' AND payload LIKE '%这次要诊断的目标是什么%'")" -ge 1 ] \
+  && pass "TG-1 反问话术留痕" || fail "TG-1 缺反问话术"
+[ "$(events "$TG1_SID" "type='intent_routed' AND payload LIKE '%本机（bianque 服务所在主机）%'")" -ge 1 ] \
+  && pass "TG-1 选项含本机快捷应答" || fail "TG-1 缺本机选项"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$TG1_SID/input" -d '{"text":"1"}' > /dev/null
+[ "$(wait_session "$TG1_SID" 60)" = "succeeded" ] && pass "TG-1 序数消解轮 succeeded" || fail "TG-1 消解轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_clarify FROM bq_session WHERE session_id='$TG1_SID'")" = "" ] \
+  && pass "TG-1 消解后挂起清空" || fail "TG-1 挂起未清空"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG1_SID'")" = "0" ] \
+  && pass "TG-1 待确认位清除" || fail "TG-1 待确认位残留"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG1_SID'")" = "localhost" ] \
+  && pass "TG-1 目标写回本机" || fail "TG-1 目标写回异常"
+[ "$(events "$TG1_SID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/fault-diagnosis'")" -ge 1 ] \
+  && pass "TG-1 消解轮恢复原故障链决策点" || fail "TG-1 原决策点未恢复"
+
+say "TG-2 目标信号：IP 直接消解不反问"
+TG2_SID=$(create_session "10.20.0.5 磁盘快满了，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG2_SID" 60)" = "succeeded" ] && pass "TG-2 IP 消解轮 succeeded" || fail "TG-2 终态"
+[ "$(events "$TG2_SID" "type='clarify_asked'")" = "0" ] && pass "TG-2 未反问" || fail "TG-2 不应反问"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG2_SID'")" = "10.20.0.5" ] \
+  && pass "TG-2 目标写回 IP 主机" || fail "TG-2 host 未写回"
+
+say "TG-3 目标信号：本机词面直接消解不反问"
+TG3_SID=$(create_session "本机内存占用过高，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG3_SID" 60)" = "succeeded" ] && pass "TG-3 本机消解轮 succeeded" || fail "TG-3 终态"
+[ "$(events "$TG3_SID" "type='clarify_asked'")" = "0" ] && pass "TG-3 未反问" || fail "TG-3 不应反问"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG3_SID'")" = "0" ] \
+  && pass "TG-3 待确认位清除" || fail "TG-3 待确认位残留"
+
+say "TG-4 K8s 语境零凭证：无集群项反问，回答本机消解"
+TG4_SID=$(create_session "k8s pod 频繁重启，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG4_SID" 60)" = "succeeded" ] && pass "TG-4 反问轮 succeeded" || fail "TG-4 反问轮终态"
+[ "$(events "$TG4_SID" "type='clarify_asked'")" -ge 1 ] && pass "TG-4 零凭证仍反问" || fail "TG-4 应反问"
+[ "$(events "$TG4_SID" "type='intent_routed' AND payload LIKE '%K8s 集群「%'")" = "0" ] \
+  && pass "TG-4 零凭证不给集群选项" || fail "TG-4 不应出现集群选项"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$TG4_SID/input" -d '{"text":"本机"}' > /dev/null
+[ "$(wait_session "$TG4_SID" 60)" = "succeeded" ] && pass "TG-4 回答本机消解轮 succeeded" || fail "TG-4 消解轮终态"
+
+say "TG-5 K8s 语境唯一凭证：自动绑定集群并补粘 k8s-health，不反问"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
+  -d '{"name":"tg-cluster","type":"kubeconfig","fields":{"kubeconfig":"apiVersion: v1\n"}}' > /dev/null
+TG5_SID=$(create_session "k8s pod 频繁重启，帮我排查" "" "" '"host":""')
+[ "$(wait_session "$TG5_SID" 90)" = "succeeded" ] && pass "TG-5 集群绑定轮 succeeded" || fail "TG-5 终态"
+[ "$(events "$TG5_SID" "type='clarify_asked'")" = "0" ] && pass "TG-5 唯一集群未反问" || fail "TG-5 不应反问"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT cluster FROM bq_session WHERE session_id='$TG5_SID'")" = "tg-cluster" ] \
+  && pass "TG-5 集群写回 tg-cluster" || fail "TG-5 cluster 未写回"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$TG5_SID'")" = "specialists/k8s-health" ] \
+  && pass "TG-5 补粘 k8s-health" || fail "TG-5 缺省专家未补粘"
+
+say "TG-6 两步推进：远程主机 → 待主机名 → 回答即主机标识"
+TG6_SID=$(create_session "服务器负载很高，帮我执行修复" "" "" '"host":""')
+[ "$(wait_session "$TG6_SID" 60)" = "succeeded" ] && pass "TG-6 初问轮 succeeded" || fail "TG-6 初问轮终态"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$TG6_SID/input" -d '{"text":"远程主机"}' > /dev/null
+[ "$(wait_session "$TG6_SID" 60)" = "succeeded" ] && pass "TG-6 推进轮 succeeded" || fail "TG-6 推进轮终态"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_clarify FROM bq_session WHERE session_id='$TG6_SID'" | grep -q '^@target:host|workflow/fault-diagnosis|' \
+  && pass "TG-6 推进待主机名态（含原决策点）" || fail "TG-6 未推进 host 态"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$TG6_SID/input" -d '{"text":"web-01"}' > /dev/null
+[ "$(wait_session "$TG6_SID" 60)" = "succeeded" ] && pass "TG-6 主机消解轮 succeeded" || fail "TG-6 消解轮终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG6_SID'")" = "web-01" ] \
+  && pass "TG-6 目标写回 web-01" || fail "TG-6 host 未写回"
+[ "$(events "$TG6_SID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/fault-diagnosis'")" -ge 1 ] \
+  && pass "TG-6 消解轮恢复原故障链决策点" || fail "TG-6 原决策点未恢复"
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

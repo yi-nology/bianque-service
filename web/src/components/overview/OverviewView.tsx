@@ -10,7 +10,6 @@ import {
   ExclamationCircleFilled,
   KeyOutlined,
   PlayCircleOutlined,
-  SafetyOutlined,
   SafetyCertificateOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -157,16 +156,11 @@ export function OverviewView() {
         <Col xs={24} md={8}>
           <Card size="small" title="快速发起">
             <Space direction="vertical" size={8} style={{ width: '100%' }}>
-              <Space size={8}>
-                <Button type="primary" icon={<AlertOutlined />} onClick={() => openCreate('incident')}>
-                  报障
-                </Button>
-                <Button icon={<SafetyOutlined />} onClick={() => openCreate('patrol')}>
-                  巡检
-                </Button>
-              </Space>
+              <Button type="primary" icon={<AlertOutlined />} onClick={() => openCreate()}>
+                发起诊断
+              </Button>
               <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                描述现象即可：分诊、专家编排与方案生成自动完成
+                描述现象即可：类型分诊与目标识别自动完成，识别不出会在会话里向你确认
               </Typography.Text>
             </Space>
           </Card>

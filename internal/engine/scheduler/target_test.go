@@ -1,0 +1,305 @@
+// 目标确认层单测（意图驱动创建）：词面/信号抽取、初问选项构造、反问改写与直接消解、
+// @target: 状态机回答衔接。HandleTask 全链路由 e2e TG 段覆盖。
+package scheduler
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+func TestTargetCuesAndSignals(t *testing.T) {
+	lower := strings.ToLower("检查本机内存")
+	if !hitTargetCue(lower, targetLocalCues) {
+		t.Fatal("「本机」应命中本机词面")
+	}
+	// 前置否定守门（KeywordHit 内核）：「不要查本机」不是本机目标。
+	if hitTargetCue(strings.ToLower("不要查本机了，看看 10.1.1.2"), targetLocalCues) {
+		t.Fatal("否定构式不应命中本机词面")
+	}
+	if got := firstTargetIP("10.20.0.5 磁盘告警排查"); got != "10.20.0.5" {
+		t.Fatalf("IP 抽取错误: %q", got)
+	}
+	if got := firstTargetIP("版本 v1.2.3 发布回滚"); got != "" {
+		t.Fatalf("三段版本号不应判为 IP: %q", got)
+	}
+	if got := matchTargetCluster("106 集群磁盘压力", []string{"106", "prod-cluster"}); got != "106" {
+		t.Fatalf("凭证名点名失败: %q", got)
+	}
+	if got := matchTargetCluster("看看 pod 日志", []string{"106"}); got != "" {
+		t.Fatalf("未点名不应命中: %q", got)
+	}
+	if state, orig, wp := parseTargetAsk("ask|workflow/fault-diagnosis|1"); state != "ask" || orig != "workflow/fault-diagnosis" || wp != "1" {
+		t.Fatalf("parseTargetAsk 解析错误: %q %q %q", state, orig, wp)
+	}
+}
+
+func TestTargetAskOptions(t *testing.T) {
+	if got := targetAskOptions(nil); len(got) != 2 {
+		t.Fatalf("零凭证应只有本机/主机两项: %d", len(got))
+	}
+	opts := targetAskOptions([]string{"106", "prod"})
+	if len(opts) != 4 || !strings.HasPrefix(opts[2].Label, "K8s 集群「106」") {
+		t.Fatalf("少量凭证应逐一列出: %+v", opts)
+	}
+	if got := targetAskOptions([]string{"a", "b", "c", "d"}); len(got) != 3 ||
+		!strings.HasPrefix(got[2].Label, "K8s 集群 / Pod") {
+		t.Fatalf("多凭证应收拢为一项: %+v", got)
+	}
+}
+
+func targetTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Session{}, &model.Credential{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []model.Credential{
+		{Name: "106", Type: "kubeconfig", Enabled: true},
+		{Name: "staging", Type: "kubeconfig", Enabled: false},
+	} {
+		if err := db.Create(&c).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func TestMaybeTargetClarify(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+
+	newSess := func(pending bool) *model.Session {
+		s := &model.Session{SessionID: "s1", Host: "localhost", TargetPending: pending}
+		if err := db.Create(s).Error; err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	// 不需要目标的分类（概念类）不反问。
+	sess := newSess(true)
+	dec := Decision{Target: TargetSelf}
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "k8s 和 docker 有什么区别") {
+		t.Fatal("概念类不应反问")
+	}
+
+	// 无目标信号 → 反问：clarify 改写 + 挂起标记携带原决策点 + 选项含唯一启用集群。
+	sess = newSess(true)
+	dec = Decision{Target: TargetFault, Priority: "P1", Source: "keyword-hard"}
+	s := &Scheduler{}
+	if !s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("磁盘快满了帮我排查")) {
+		t.Fatal("无信号应反问")
+	}
+	if dec.Action != "clarify" || dec.Target != TargetSelf ||
+		dec.Clarify != "@target:ask|workflow/fault-diagnosis|0" || len(dec.Options) != 3 {
+		t.Fatalf("反问改写错误: %+v", dec)
+	}
+
+	// 本机词面 → 直接消解不反问：endpoint 写回 + 待确认位清除。
+	sess = newSess(true)
+	dec = Decision{Target: TargetFault}
+	s = &Scheduler{}
+	if s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("检查本机内存")) {
+		t.Fatal("本机词面不应反问")
+	}
+	if sess.Host != "localhost" || sess.Cluster != "" || sess.TargetPending {
+		t.Fatalf("本机消解错误: %+v", sess)
+	}
+	var got model.Session
+	if err := db.Where("session_id = ?", "s1").First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.TargetPending {
+		t.Fatal("待确认位应已清除")
+	}
+
+	// IP 信号 → 直接消解。
+	sess = newSess(true)
+	dec = Decision{Target: TargetFault}
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("10.20.0.5 磁盘告警")) {
+		t.Fatal("IP 信号不应反问")
+	}
+	if sess.Host != "10.20.0.5" || sess.TargetPending {
+		t.Fatalf("IP 消解错误: %+v", sess)
+	}
+
+	// 点名集群凭证 → 直接消解（未显式绑专家 + Reg 缺省 → 不粘，包未装语义）。
+	sess = newSess(true)
+	dec = Decision{Target: TargetFault}
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("106 集群磁盘压力")) {
+		t.Fatal("点名凭证不应反问")
+	}
+	if sess.Cluster != "106" || sess.Host != "" || sess.TargetPending {
+		t.Fatalf("集群消解错误: host=%q cluster=%q pending=%v", sess.Host, sess.Cluster, sess.TargetPending)
+	}
+
+	// K8s 语境 + 唯一启用集群 → 无歧义直接绑定。
+	sess = newSess(true)
+	dec = Decision{Target: TargetFault}
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("k8s pod 频繁重启")) {
+		t.Fatal("唯一集群不应反问")
+	}
+	if sess.Cluster != "106" || sess.TargetPending {
+		t.Fatalf("唯一集群绑定错误: %+v", sess)
+	}
+}
+
+// TestMaybeTargetClarifyClusterPin 集群消解 + k8s-health 可用：补粘缺省专家并覆盖
+// 非巡检路由（创建语义镜像）；巡检保持 patrol。
+func TestMaybeTargetClarifyClusterPin(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	mf := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	fs := fstest.MapFS{
+		"_shared/agents.yaml":          mf("api_version: 1\nroute_groups: [kubernetes]\n"),
+		"_shared/scheduler.yaml":       mf("slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n"),
+		"_shared/fault-diagnosis.yaml": mf("slug: workflow/fault-diagnosis\nname: 诊断\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-plan.yaml":       mf("slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-execute.yaml":    mf("slug: workflow/heal-execute\nname: 执行\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/change-control.yaml":  mf("slug: compliance/change-control\nname: 变更\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/post-verify.yaml":     mf("slug: compliance/post-verify\nname: 验证\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/ask-ops.yaml":         mf("slug: platform/ask-ops\nname: 问答\nlayer: support\nkind: engine\npluggable: false\n"),
+		"_shared/security-guard.yaml":  mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: kubernetes\nroute_keywords: [入侵检测]\n"),
+		"_shared/tune.yaml":            mf("slug: specialists/tune\nname: 调优\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P2\nroute_group: kubernetes\nroute_keywords: [性能调优]\n"),
+		"_shared/plan.yaml":            mf("slug: specialists/plan\nname: 方案\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P3\nroute_group: kubernetes\nroute_keywords: [修复方案]\n"),
+		"_shared/kb.yaml":              mf("slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P4\nroute_group: kubernetes\nroute_keywords: [知识库检索]\n"),
+		"k8s/pack.yaml":                mf("api_version: 1\nname: k8s\nversion: 1.0.0\n"),
+		"k8s/pod/agent.yaml":           mf("slug: specialists/pod\nname: Pod\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: kubernetes\nsymptoms: [pod重启]\n"),
+		"k8s/health/agent.yaml":        mf("slug: specialists/k8s-health\nname: 健康\nlayer: expert\nkind: llm\nmax_iterations: 5\nprompt_file: prompt.md\nroute_priority: P1\nroute_group: kubernetes\nroute_keywords: [k8s健康]\n"),
+		"k8s/health/prompt.md":         mf("# 健康专家\n"),
+	}
+	out, err := agents.LoadExperts(fs, 5)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	s := &Scheduler{}
+	s.deps.Store(&Deps{Reg: out.Reg, Plug: agents.NewPlugboard(out.Reg.Slugs(), nil)})
+
+	sess := &model.Session{SessionID: "s1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: TargetFault}
+	if s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("k8s pod 频繁重启")) {
+		t.Fatal("唯一集群不应反问")
+	}
+	if sess.PinnedExpert != k8sDefaultTargetExpert || dec.Target != k8sDefaultTargetExpert {
+		t.Fatalf("应补粘并覆盖路由: pinned=%q target=%q", sess.PinnedExpert, dec.Target)
+	}
+
+	// 巡检路由保持 patrol（巡检域按 k8sgpt 就绪自动附加集群域）。
+	sess2 := &model.Session{SessionID: "s2", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec2 := Decision{Target: TargetPatrol}
+	s.maybeTargetClarify(ctx, db, &dec2, sess2, strings.ToLower("k8s 集群巡检一轮"))
+	if sess2.Cluster != "106" || dec2.Target != TargetPatrol {
+		t.Fatalf("巡检应保持 patrol: cluster=%q target=%q", sess2.Cluster, dec2.Target)
+	}
+}
+
+func TestResolveTargetStep(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+
+	// ask 态：序数「1」→ 本机消解。
+	sess := &model.Session{SessionID: "s1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{}
+	step := s.resolveTargetStep(ctx, db, sess, "ask", "1", "1", "workflow/fault-diagnosis", "0")
+	if !step.resolved || sess.Host != "localhost" || sess.TargetPending {
+		t.Fatalf("序数 1 应消解本机: %+v sess=%+v", step, sess)
+	}
+
+	// ask 态：序数「2」→ 推进待主机名态。
+	sess2 := &model.Session{SessionID: "s2", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess2, "ask", "2", "2", "workflow/fault-diagnosis", "0")
+	if step.resolved || !step.ask || step.pending != targetAskPrefix+"host|workflow/fault-diagnosis|0" ||
+		!strings.Contains(step.question, "主机") {
+		t.Fatalf("序数 2 应推进主机态: %+v", step)
+	}
+
+	// ask 态：序数「3」→ 唯一启用集群直达。
+	sess3 := &model.Session{SessionID: "s3", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess3).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess3, "ask", "3", "3", "workflow/fault-diagnosis", "0")
+	if !step.resolved || sess3.Cluster != "106" {
+		t.Fatalf("序数 3 应消解集群: %+v cluster=%q", step, sess3.Cluster)
+	}
+
+	// ask 态：答非所问 → 换话题逃逸（不清 endpoint，调用方清位）。
+	sess4 := &model.Session{SessionID: "s4", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess4).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess4, "ask", "就是内存泄漏那个问题", "就是内存泄漏那个问题", "workflow/fault-diagnosis", "0")
+	if step.resolved || step.ask {
+		t.Fatalf("答非所问应逃逸: %+v", step)
+	}
+
+	// host 态：回答即主机标识 / 序数选历史主机 / 答非所问逃逸。
+	sess5 := &model.Session{SessionID: "s5", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess5).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess5, "host", "web-01", "web-01", "workflow/fault-diagnosis", "0")
+	if !step.resolved || sess5.Host != "web-01" {
+		t.Fatalf("主机标识消解失败: %+v host=%q", step, sess5.Host)
+	}
+	if err := db.Create(&model.Session{SessionID: "s6", Host: "10.9.9.9"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sess7 := &model.Session{SessionID: "s7", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess7).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess7, "host", "第一个", "第一个", "workflow/fault-diagnosis", "0")
+	if !step.resolved || sess7.Host != "10.9.9.9" {
+		t.Fatalf("历史主机序数消解失败: %+v host=%q", step, sess7.Host)
+	}
+	sess8 := &model.Session{SessionID: "s8", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess8).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess8, "host", "看看内存泄漏", "看看内存泄漏", "workflow/fault-diagnosis", "0")
+	if step.resolved || step.ask {
+		t.Fatalf("host 态答非所问应逃逸: %+v", step)
+	}
+
+	// cluster 态：序数消解；越界逃逸。
+	sess9 := &model.Session{SessionID: "s9", Host: "", TargetPending: true}
+	if err := db.Create(sess9).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess9, "cluster", "1", "1", "workflow/fault-diagnosis", "0")
+	if !step.resolved || sess9.Cluster != "106" {
+		t.Fatalf("集群序数消解失败: %+v cluster=%q", step, sess9.Cluster)
+	}
+	sess10 := &model.Session{SessionID: "s10", Host: "", TargetPending: true}
+	if err := db.Create(sess10).Error; err != nil {
+		t.Fatal(err)
+	}
+	step = s.resolveTargetStep(ctx, db, sess10, "cluster", "第五个", "第五个", "workflow/fault-diagnosis", "0")
+	if step.resolved || step.ask {
+		t.Fatalf("集群序数越界应逃逸: %+v", step)
+	}
+}

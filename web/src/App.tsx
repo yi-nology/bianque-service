@@ -77,9 +77,8 @@ export default function App() {
   const view = useAssetNav((s) => s.view);
   const navigate = useAssetNav((s) => s.navigate);
   const [authOpen, setAuthOpen] = useState(false);
-  // 新建会话弹窗全局化（会话侧栏/空态/总览快捷入口三处共用），入口可预置
+  // 新建会话弹窗全局化（会话侧栏/空态/总览快捷入口三处共用）
   const createOpen = useCreateSessionStore((s) => s.open);
-  const createEntry = useCreateSessionStore((s) => s.entry);
   const openCreate = useCreateSessionStore((s) => s.openWith);
   const closeCreate = useCreateSessionStore((s) => s.close);
   // FR-11 定时化建议：时间线建议卡「创建定时任务」唤起的全局预填抽屉
@@ -256,7 +255,6 @@ export default function App() {
       <LoginDialog />
       <CreateSessionModal
         open={createOpen}
-        initialEntry={createEntry}
         onClose={closeCreate}
         onCreated={(id) => {
           refreshSessions();

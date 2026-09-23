@@ -91,13 +91,15 @@ print('' if d is None else d)
 # 规避手写 JSON 字面量的引号炸弹）。EXTRA 为顶层附加字段 JSON 对象字面量（如
 # '"policy_mode":"auto"'，可空）。→ 新会话 sid
 create_session() { # $1=输入 $2=entry(缺省 incident) $3=host(缺省 localhost) $4=EXTRA
+  # ${3-}（非 ${3:-}）：显式空串要放行——目标反问（TG 段）靠空 host 触发；${var:-word}
+  # 会把空串也替换成缺省值，是「传了空 host 却发出 localhost」陷阱的根源（批次实弹在案）。
   local body
   body=$(python3 -c "
 import json,sys
 b={'entry':sys.argv[2],'input':sys.argv[1],'host':sys.argv[3]}
 if sys.argv[4]:
     b.update(json.loads('{'+sys.argv[4]+'}'))
-print(json.dumps(b,ensure_ascii=False))" "$1" "${2:-incident}" "${3:-localhost}" "${4:-}")
+print(json.dumps(b,ensure_ascii=False))" "$1" "${2-incident}" "${3-localhost}" "${4-}")
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d "$body" | jget "data.session_id"
 }
 
@@ -2375,6 +2377,23 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/
 [ "$(wait_session "$TG8_SID" 60)" = "succeeded" ] && pass "TG-8 迁移轮 succeeded" || fail "TG-8 迁移轮终态"
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT host FROM bq_session WHERE session_id='$TG8_SID'")" = "10.30.0.9" ]   && pass "TG-8 目标随迁 10.30.0.9" || fail "TG-8 host 未随迁"
 [ "$(events "$TG8_SID" "type='clarify_asked'")" = "0" ] && pass "TG-8 未反问" || fail "TG-8 不应反问"
+
+say "TG-9 自动化集群目标：创建期凭证校验 + 到点会话绑定集群（二态互斥）"
+TG9_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
+  -d '{"title":"TG9 非法集群","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"patrol","input":"巡检集群","cluster":"no-such-cluster"}')
+echo "$TG9_BAD" | grep -q '不是启用中的 kubeconfig 凭证' && pass "TG-9 未知集群创建即 400 带指引" || fail "TG-9 未知集群应被创建期拦截: $(echo "$TG9_BAD" | head -c 120)"
+TG9_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" \
+  -d '{"title":"TG9 集群巡检","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"patrol","input":"巡检集群健康状态","cluster":"tg-cluster"}')
+echo "$TG9_RES" | grep -q '"code":0' && pass "TG-9 集群自动化创建成功" || fail "TG-9 创建失败: $(echo "$TG9_RES" | head -c 120)"
+TG9_ID=$(echo "$TG9_RES" | jget "data.automation.id")
+[ "$(echo "$TG9_RES" | jget "data.automation.cluster")" = "tg-cluster" ] && pass "TG-9 视图带集群" || fail "TG-9 视图缺集群"
+[ "$(echo "$TG9_RES" | jget "data.automation.host")" = "" ] && pass "TG-9 二态互斥（host 置空）" || fail "TG-9 host 应为空"
+TG9_SESS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'"$TG9_ID"'"}')
+TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
+[ -n "$TG9_SID" ] && pass "TG-9 手动触发建会话" || fail "TG-9 触发失败: $(echo "$TG9_SESS" | head -c 120)"
+[ "$(wait_session "$TG9_SID" 90)" = "succeeded" ] && pass "TG-9 集群会话 succeeded" || fail "TG-9 会话终态"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT cluster FROM bq_session WHERE session_id='$TG9_SID'")" = "tg-cluster" ]   && pass "TG-9 到点会话绑定集群" || fail "TG-9 会话未绑定集群"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG9_SID'")" = "0" ]   && pass "TG-9 机器路径不置待确认位" || fail "TG-9 机器路径不应反问"
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

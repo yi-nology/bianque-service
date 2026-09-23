@@ -218,15 +218,18 @@ func (Credential) TableName() string { return "bq_credential" }
 // 编排/审批/报告全链复用；调度经 ekit timertask 链式续约（任务 ID auto:<id>:<fire_ts>）。
 // 表 bq_automation。
 type Automation struct {
-	ID            string     `gorm:"size:32;primaryKey" json:"id"`
-	Title         string     `gorm:"size:128" json:"title"` // 人读名（保留用户排期原话）
-	Enabled       bool       `json:"enabled"`
-	TriggerType   string     `gorm:"size:8" json:"trigger_type"`   // cron | run_at
-	CronExpr      string     `gorm:"size:64" json:"cron_expr"`     // trigger_type=cron：ekit cron.Parse（5 字段或 @every/@daily 简语）
-	RunAt         *time.Time `json:"run_at"`                       // trigger_type=run_at：一次性触发时刻
-	Entry         string     `gorm:"size:16" json:"entry"`         // incident|patrol|query（同会话白名单）
-	Input         string     `gorm:"type:text" json:"input"`       // 到点会话输入（≤8000，同 maxInputLen）
-	Host          string     `json:"host"`                         // 空=localhost（同 Create 规则）
+	ID          string     `gorm:"size:32;primaryKey" json:"id"`
+	Title       string     `gorm:"size:128" json:"title"` // 人读名（保留用户排期原话）
+	Enabled     bool       `json:"enabled"`
+	TriggerType string     `gorm:"size:8" json:"trigger_type"` // cron | run_at
+	CronExpr    string     `gorm:"size:64" json:"cron_expr"`   // trigger_type=cron：ekit cron.Parse（5 字段或 @every/@daily 简语）
+	RunAt       *time.Time `json:"run_at"`                     // trigger_type=run_at：一次性触发时刻
+	Entry       string     `gorm:"size:16" json:"entry"`       // incident|patrol|query（同会话白名单）
+	Input       string     `gorm:"type:text" json:"input"`     // 到点会话输入（≤8000，同 maxInputLen）
+	Host        string     `json:"host"`                       // 空=localhost（同 Create 规则）
+	// Cluster K8s 集群目标（=kubeconfig 凭证名）：到点会话以集群面诊断（k8sgpt）；非空时
+	// host 置空（二态互斥）。Create/Update 校验须为启用中的凭证（到点才炸→创建时就明说）。
+	Cluster       string     `gorm:"size:64" json:"cluster"`
 	ExpertSlug    string     `gorm:"size:64" json:"expert_slug"`   // 绑定执行专家；空=按 entry 自动路由（存量不变）
 	OverlapPolicy string     `gorm:"size:8" json:"overlap_policy"` // skip（默认）| parallel
 	MaxRuns       int        `json:"max_runs"`                     // 0=无限

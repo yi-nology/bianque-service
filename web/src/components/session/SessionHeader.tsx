@@ -2,7 +2,7 @@
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
 import { App as AntApp, Badge, Button, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined } from '@ant-design/icons';
+import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { ShareButton } from './ShareButton';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
@@ -161,6 +161,13 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
             <Tooltip title="K8s 诊断目标集群（kubeconfig 凭证名）：经 k8sgpt 面做集群只读诊断">
               <Tag icon={<DeploymentUnitOutlined />} color="geekblue" style={{ cursor: 'default' }} className="mono">
                 K8s·{session.cluster}
+              </Tag>
+            </Tooltip>
+          ) : session.target_pending ? (
+            // 目标待确认（意图驱动创建反问轮中）：如实显示待确认，不冒认缺省 localhost。
+            <Tooltip title="诊断目标待确认：系统正在会话里向你确认目标（本机/远程主机/K8s 集群），回答后此处显示实际目标">
+              <Tag icon={<QuestionCircleOutlined />} color="orange" style={{ cursor: 'default' }}>
+                目标待确认
               </Tag>
             </Tooltip>
           ) : (

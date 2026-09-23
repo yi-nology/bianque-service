@@ -1,11 +1,12 @@
 // 自动化新建/编辑抽屉（共享组件）：AutomationsView（规则页）与时间线建议卡
 // （automationDraftStore 驱动）两个入口共用。editing 优先于 draft——编辑态整行回填，
 // 建议态按草稿预填（标题/入口/输入/目标机/cron 提示）。
-import { App as AntApp, Button, Collapse, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Space, Tag } from 'antd';
+import { App as AntApp, Button, Collapse, DatePicker, Drawer, Form, Input, InputNumber, Radio, Segmented, Select, Space, Tag } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listExperts } from '../../api/experts';
+import { listCredentials } from '../../api/credentials';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import type { AutomationView, ExpertView } from '../../types/api';
 import { errMsg } from '../../api/client';
@@ -37,7 +38,9 @@ interface FormValues {
   run_at_d: any; // dayjs 对象（DatePicker 受控），提交时转 RFC3339
   entry: string;
   input: string;
+  target_kind: 'host' | 'k8s';
   host?: string;
+  cluster?: string;
   expert_slug?: string;
   overlap: string;
   max_runs?: number;
@@ -62,6 +65,7 @@ export function AutomationFormDrawer({
   const [preview, setPreview] = useState<string[]>([]);
   // 执行专家候选（专家粘性会话）：抽屉打开时拉一次名册，仅列启用中的专家。
   const [experts, setExperts] = useState<ExpertView[]>([]);
+  const [clusters, setClusters] = useState<{ label: string; value: string }[]>([]);
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
 
@@ -83,7 +87,9 @@ export function AutomationFormDrawer({
       run_at_d: null,
       entry: editing?.entry ?? draft?.entry ?? 'patrol',
       input: editing?.input ?? draft?.input ?? '',
+      target_kind: editing?.cluster ? 'k8s' : 'host',
       host: editing?.host ?? draft?.host ?? '',
+      cluster: editing?.cluster ?? '',
       expert_slug: editing?.expert_slug ?? draft?.expert_slug ?? '',
       overlap: editing?.overlap ?? 'skip',
       max_runs: editing?.max_runs ?? 0,
@@ -93,6 +99,16 @@ export function AutomationFormDrawer({
     void listExperts()
       .then((r) => setExperts(r.experts ?? []))
       .catch(() => setExperts([])); // 名册拉取失败：下拉为空但「自动路由」仍可提交
+    // K8s 集群候选 = 启用中的 kubeconfig 凭证（配置页维护；服务端创建/更新时二次校验）
+    void listCredentials()
+      .then((r) =>
+        setClusters(
+          (r.credentials ?? [])
+            .filter((c) => c.type === 'kubeconfig' && c.enabled)
+            .map((c) => ({ label: c.name, value: c.name })),
+        ),
+      )
+      .catch(() => setClusters([]));
   }, [open, editing, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (v: FormValues) => {
@@ -104,7 +120,8 @@ export function AutomationFormDrawer({
       run_at: v.trigger_type === 'run_at' ? (v.run_at_d ? localRFC3339(v.run_at_d.toDate()) : '') : undefined,
       entry: v.entry,
       input: v.input,
-      host: v.host || undefined,
+      host: v.target_kind === 'host' ? v.host || undefined : undefined,
+      cluster: v.target_kind === 'k8s' ? v.cluster || undefined : undefined,
       expert_slug: v.expert_slug || undefined,
       overlap: v.overlap,
       max_runs: v.max_runs ?? 0,
@@ -207,8 +224,36 @@ export function AutomationFormDrawer({
             ]}
           />
         </Form.Item>
-        <Form.Item name="host" label="目标机（空 = localhost）">
-          <Input placeholder="主机名 / IP / SSH 别名" />
+        <Form.Item name="target_kind" label="诊断目标">
+          <Segmented
+            block
+            options={[
+              { value: 'host', label: '主机（SSH，空 = localhost）' },
+              { value: 'k8s', label: 'K8s 集群' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item noStyle shouldUpdate={(a, b) => a.target_kind !== b.target_kind}>
+          {({ getFieldValue }) =>
+            getFieldValue('target_kind') === 'k8s' ? (
+              <Form.Item
+                name="cluster"
+                label="K8s 集群"
+                rules={[{ required: true, message: '选择目标集群（凭证「配置」页维护）' }]}
+                extra="经 k8sgpt 对该集群做只读诊断；到点会话自动绑定 K8s 健康分析面"
+              >
+                <Select
+                  placeholder="选择目标集群"
+                  options={clusters}
+                  notFoundContent="暂无启用的 kubeconfig 凭证：先到「配置」页添加"
+                />
+              </Form.Item>
+            ) : (
+              <Form.Item name="host" label="目标主机">
+                <Input placeholder="主机名 / IP / SSH 别名（留空 = localhost）" />
+              </Form.Item>
+            )
+          }
         </Form.Item>
         {/* forceRender：折叠态也挂载字段，防懒挂载导致提交缺值（同 CreateSessionModal 注释坑）。 */}
         <Collapse

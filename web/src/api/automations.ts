@@ -18,6 +18,7 @@ export interface AutomationSpec {
   entry?: string;
   input: string;
   host?: string;
+  cluster?: string; // K8s 集群目标（=kubeconfig 凭证名）；非空时 host 置空（二态互斥）
   expert_slug?: string; // 绑定执行专家；空=自动路由
   overlap?: string;
   max_runs?: number;

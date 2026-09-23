@@ -47,6 +47,8 @@ type SessionView struct {
 	MemoryPendings int32 `thrift:"memory_pendings,25" form:"memory_pendings" json:"memory_pendings" query:"memory_pendings"`
 	// 对话模式 auto|quick|deep（空=auto，批次四十）
 	ConvMode string `thrift:"conv_mode,26" form:"conv_mode" json:"conv_mode" query:"conv_mode"`
+	// 目标待确认（意图驱动创建反问轮中；前端显示待确认徽标而非误导性 host）
+	TargetPending bool `thrift:"target_pending,27" form:"target_pending" json:"target_pending" query:"target_pending"`
 }
 
 func NewSessionView() *SessionView {
@@ -156,6 +158,10 @@ func (p *SessionView) GetConvMode() (v string) {
 	return p.ConvMode
 }
 
+func (p *SessionView) GetTargetPending() (v bool) {
+	return p.TargetPending
+}
+
 var fieldIDToName_SessionView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -182,6 +188,7 @@ var fieldIDToName_SessionView = map[int16]string{
 	24: "memory_summary",
 	25: "memory_pendings",
 	26: "conv_mode",
+	27: "target_pending",
 }
 
 func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
@@ -398,6 +405,14 @@ func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
 		case 26:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField26(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 27:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField27(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -707,6 +722,17 @@ func (p *SessionView) ReadField26(iprot thrift.TProtocol) error {
 	p.ConvMode = _field
 	return nil
 }
+func (p *SessionView) ReadField27(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TargetPending = _field
+	return nil
+}
 
 func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -812,6 +838,10 @@ func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField26(oprot); err != nil {
 			fieldId = 26
+			goto WriteFieldError
+		}
+		if err = p.writeField27(oprot); err != nil {
+			fieldId = 27
 			goto WriteFieldError
 		}
 	}
@@ -1255,6 +1285,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 26 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 26 end error: ", p), err)
+}
+
+func (p *SessionView) writeField27(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("target_pending", thrift.BOOL, 27); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.TargetPending); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 27 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 27 end error: ", p), err)
 }
 
 func (p *SessionView) String() string {
@@ -8483,8 +8530,9 @@ func (p *ShareView) String() string {
 }
 
 type ShareResolveView struct {
-	Token      string `thrift:"token,1" form:"token" json:"token" query:"token"`
-	SessionID  string `thrift:"session_id,2" form:"session_id" json:"session_id" query:"session_id"`
+	Token     string `thrift:"token,1" form:"token" json:"token" query:"token"`
+	SessionID string `thrift:"session_id,2" form:"session_id" json:"session_id" query:"session_id"`
+	// 只读分享 JWT：匿名持有者的会话读凭据（auth.enabled 下 resolve 401 缺口的闭合，2026-09-22）
 	ShareToken string `thrift:"share_token,3" form:"share_token" json:"share_token" query:"share_token"`
 }
 
@@ -8548,6 +8596,14 @@ func (p *ShareResolveView) Read(iprot thrift.TProtocol) (err error) {
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
 		default:
 			if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
@@ -8599,6 +8655,17 @@ func (p *ShareResolveView) ReadField2(iprot thrift.TProtocol) error {
 	p.SessionID = _field
 	return nil
 }
+func (p *ShareResolveView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ShareToken = _field
+	return nil
+}
 
 func (p *ShareResolveView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -8612,6 +8679,10 @@ func (p *ShareResolveView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -8664,6 +8735,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ShareResolveView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("share_token", thrift.STRING, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.ShareToken); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *ShareResolveView) String() string {

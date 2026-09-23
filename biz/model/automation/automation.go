@@ -32,6 +32,8 @@ type AutomationSpecReq struct {
 	ExpertSlug string `thrift:"expert_slug,10" form:"expert_slug" json:"expert_slug" query:"expert_slug"`
 	// 到点会话执行策略模式 confirm|auto|plan|full；空=conf 缺省档
 	PolicyMode *string `thrift:"policy_mode,11,optional" form:"policy_mode" json:"policy_mode,omitempty" query:"policy_mode"`
+	// K8s 集群目标（=kubeconfig 凭证名）；非空时 host 置空（二态互斥）；须为启用中的凭证
+	Cluster string `thrift:"cluster,12" form:"cluster" json:"cluster" query:"cluster"`
 }
 
 func NewAutomationSpecReq() *AutomationSpecReq {
@@ -90,6 +92,10 @@ func (p *AutomationSpecReq) GetPolicyMode() (v string) {
 	return *p.PolicyMode
 }
 
+func (p *AutomationSpecReq) GetCluster() (v string) {
+	return p.Cluster
+}
+
 var fieldIDToName_AutomationSpecReq = map[int16]string{
 	1:  "title",
 	2:  "trigger_type",
@@ -102,6 +108,7 @@ var fieldIDToName_AutomationSpecReq = map[int16]string{
 	9:  "max_runs",
 	10: "expert_slug",
 	11: "policy_mode",
+	12: "cluster",
 }
 
 func (p *AutomationSpecReq) IsSetPolicyMode() bool {
@@ -210,6 +217,14 @@ func (p *AutomationSpecReq) Read(iprot thrift.TProtocol) (err error) {
 		case 11:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -365,6 +380,17 @@ func (p *AutomationSpecReq) ReadField11(iprot thrift.TProtocol) error {
 	p.PolicyMode = _field
 	return nil
 }
+func (p *AutomationSpecReq) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Cluster = _field
+	return nil
+}
 
 func (p *AutomationSpecReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -414,6 +440,10 @@ func (p *AutomationSpecReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField11(oprot); err != nil {
 			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -623,6 +653,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
 }
 
+func (p *AutomationSpecReq) writeField12(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("cluster", thrift.STRING, 12); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Cluster); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
 func (p *AutomationSpecReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -646,6 +693,8 @@ type UpdateAutomationReq struct {
 	ExpertSlug string `thrift:"expert_slug,11" form:"expert_slug" json:"expert_slug" query:"expert_slug"`
 	// 覆盖执行策略模式 confirm|auto|plan|full；空=不改
 	PolicyMode *string `thrift:"policy_mode,12,optional" form:"policy_mode" json:"policy_mode,omitempty" query:"policy_mode"`
+	// 覆盖集群目标；空=不改（同 host 只覆盖不清空）；须为启用中的凭证
+	Cluster string `thrift:"cluster,13" form:"cluster" json:"cluster" query:"cluster"`
 }
 
 func NewUpdateAutomationReq() *UpdateAutomationReq {
@@ -708,6 +757,10 @@ func (p *UpdateAutomationReq) GetPolicyMode() (v string) {
 	return *p.PolicyMode
 }
 
+func (p *UpdateAutomationReq) GetCluster() (v string) {
+	return p.Cluster
+}
+
 var fieldIDToName_UpdateAutomationReq = map[int16]string{
 	1:  "automation_id",
 	2:  "title",
@@ -721,6 +774,7 @@ var fieldIDToName_UpdateAutomationReq = map[int16]string{
 	10: "max_runs",
 	11: "expert_slug",
 	12: "policy_mode",
+	13: "cluster",
 }
 
 func (p *UpdateAutomationReq) IsSetPolicyMode() bool {
@@ -839,6 +893,14 @@ func (p *UpdateAutomationReq) Read(iprot thrift.TProtocol) (err error) {
 		case 12:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField12(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 13:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField13(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1011,6 +1073,17 @@ func (p *UpdateAutomationReq) ReadField12(iprot thrift.TProtocol) error {
 	p.PolicyMode = _field
 	return nil
 }
+func (p *UpdateAutomationReq) ReadField13(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Cluster = _field
+	return nil
+}
 
 func (p *UpdateAutomationReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1064,6 +1137,10 @@ func (p *UpdateAutomationReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField12(oprot); err != nil {
 			fieldId = 12
+			goto WriteFieldError
+		}
+		if err = p.writeField13(oprot); err != nil {
+			fieldId = 13
 			goto WriteFieldError
 		}
 	}
@@ -1288,6 +1365,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
+func (p *UpdateAutomationReq) writeField13(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("cluster", thrift.STRING, 13); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Cluster); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
 }
 
 func (p *UpdateAutomationReq) String() string {
@@ -2084,6 +2178,8 @@ type AutomationView struct {
 	ExpertSlug string `thrift:"expert_slug,20" form:"expert_slug" json:"expert_slug" query:"expert_slug"`
 	// 执行策略模式；空=confirm
 	PolicyMode string `thrift:"policy_mode,21" form:"policy_mode" json:"policy_mode" query:"policy_mode"`
+	// K8s 集群目标（=kubeconfig 凭证名）；空=主机目标
+	Cluster string `thrift:"cluster,22" form:"cluster" json:"cluster" query:"cluster"`
 }
 
 func NewAutomationView() *AutomationView {
@@ -2177,6 +2273,10 @@ func (p *AutomationView) GetPolicyMode() (v string) {
 	return p.PolicyMode
 }
 
+func (p *AutomationView) GetCluster() (v string) {
+	return p.Cluster
+}
+
 var fieldIDToName_AutomationView = map[int16]string{
 	1:  "id",
 	2:  "title",
@@ -2199,6 +2299,7 @@ var fieldIDToName_AutomationView = map[int16]string{
 	19: "updated_at",
 	20: "expert_slug",
 	21: "policy_mode",
+	22: "cluster",
 }
 
 func (p *AutomationView) Read(iprot thrift.TProtocol) (err error) {
@@ -2383,6 +2484,14 @@ func (p *AutomationView) Read(iprot thrift.TProtocol) (err error) {
 		case 21:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField21(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 22:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField22(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2648,6 +2757,17 @@ func (p *AutomationView) ReadField21(iprot thrift.TProtocol) error {
 	p.PolicyMode = _field
 	return nil
 }
+func (p *AutomationView) ReadField22(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Cluster = _field
+	return nil
+}
 
 func (p *AutomationView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2737,6 +2857,10 @@ func (p *AutomationView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField21(oprot); err != nil {
 			fieldId = 21
+			goto WriteFieldError
+		}
+		if err = p.writeField22(oprot); err != nil {
+			fieldId = 22
 			goto WriteFieldError
 		}
 	}
@@ -3112,6 +3236,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 21 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 21 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField22(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("cluster", thrift.STRING, 22); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Cluster); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 22 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 22 end error: ", p), err)
 }
 
 func (p *AutomationView) String() string {

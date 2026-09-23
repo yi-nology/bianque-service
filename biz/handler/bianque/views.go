@@ -40,6 +40,7 @@ func toSessionView(s *model.Session) *session.SessionView {
 		Thinking:         s.Thinking,
 		AutoContinues:    int32(s.AutoContinues),
 		ConvMode:         s.ConvMode,
+		TargetPending:    s.TargetPending,
 	}
 }
 
@@ -206,7 +207,7 @@ func toAutomationView(a *model.Automation) *automation.AutomationView {
 		Status: a.Status, NextRunAt: optTimeString(a.NextRunAt), LastRunAt: optTimeString(a.LastRunAt),
 		LastSessionID: a.LastSessionID, CreatedBy: a.CreatedBy,
 		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
-		ExpertSlug: a.ExpertSlug, PolicyMode: a.PolicyMode,
+		ExpertSlug: a.ExpertSlug, PolicyMode: a.PolicyMode, Cluster: a.Cluster,
 	}
 }
 

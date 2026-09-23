@@ -31,6 +31,7 @@ struct SessionView {
     24: string memory_summary     (api.json="memory_summary") // 历史结论压缩摘要；空=尚未折叠过
     25: i32 memory_pendings       (api.json="memory_pendings") // 保留近轮结论原文条数
     26: string conv_mode          (api.json="conv_mode")  // 对话模式 auto|quick|deep（空=auto，批次四十）
+    27: bool target_pending       (api.json="target_pending") // 目标待确认（意图驱动创建反问轮中；前端显示待确认徽标而非误导性 host）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──

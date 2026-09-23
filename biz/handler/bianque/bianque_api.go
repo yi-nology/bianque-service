@@ -942,7 +942,7 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 	}
 	a, err := deps.Automations.Create(ctx, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
-		Entry: req.Entry, Input: req.Input, Host: req.Host, ExpertSlug: req.ExpertSlug,
+		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
 	}, c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
@@ -968,7 +968,7 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	}
 	a, err := deps.Automations.Update(ctx, req.AutomationID, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
-		Entry: req.Entry, Input: req.Input, Host: req.Host, ExpertSlug: req.ExpertSlug,
+		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
 	}, c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {

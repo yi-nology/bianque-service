@@ -210,6 +210,24 @@ func (s *AutomationSvc) PreviewCron(expr string) ([]string, error) {
 	return out, nil
 }
 
+// validateCluster 集群目标须为启用中的 kubeconfig 凭证——校验缺席会变成「定时任务到点
+// 才炸/静默空转 N 天」，创建/更新时就明说（netguard 同款前移纪律）。
+func (s *AutomationSvc) validateCluster(ctx context.Context, cluster string) error {
+	if cluster == "" {
+		return nil
+	}
+	names, err := repo.ListEnabledKubeconfigNames(ctx, s.db)
+	if err != nil {
+		return errors.NewBadRequestError("集群凭证校验失败，请重试")
+	}
+	for _, n := range names {
+		if n == cluster {
+			return nil
+		}
+	}
+	return errors.NewBadRequestError(fmt.Sprintf("cluster %q 不是启用中的 kubeconfig 凭证（「配置」页维护）", cluster))
+}
+
 // ─── CRUD ───
 
 func newAutomationID() string { return "auto-" + randChars(10) }
@@ -226,6 +244,11 @@ func normalizeSpec(a *model.Automation, requireFutureRunAt bool) error {
 	}
 	if a.Entry == "" {
 		a.Entry = "patrol"
+	}
+	// 目标二态互斥（意图驱动创建同款语义）：集群目标非空时 host 置空——到点会话由
+	// Session.Create 的集群缺省专家/粘性语义自然接管。
+	if a.Cluster = strings.TrimSpace(a.Cluster); a.Cluster != "" {
+		a.Host = ""
 	}
 	if a.OverlapPolicy == "" {
 		a.OverlapPolicy = "skip"
@@ -252,6 +275,10 @@ func optionalTime(t *time.Time) string {
 // Create 新建规则：校验 → 配额 → 落库 → 计算并预约首拍 → 审计。
 func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operator string) (*model.Automation, error) {
 	if err := normalizeSpec(a, true); err != nil {
+		return nil, err
+	}
+	// 集群目标凭证校验（normalizeSpec 已做二态互斥：cluster 非空 → host 置空）。
+	if err := s.validateCluster(ctx, a.Cluster); err != nil {
 		return nil, err
 	}
 	// 执行策略模式（spec 2026-09-14）：非空须合法；空=confirm（会话层缺省档兜底）。
@@ -312,6 +339,14 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	}
 	if in.Host != "" {
 		a.Host = in.Host // MVP：host 只支持覆盖不支持清空（清空=删除重建）
+	}
+	if in.Cluster != "" {
+		// 集群目标覆盖：须为启用中的 kubeconfig 凭证；二态互斥（选集群即清 host）。
+		if err := s.validateCluster(ctx, strings.TrimSpace(in.Cluster)); err != nil {
+			return nil, err
+		}
+		a.Cluster = strings.TrimSpace(in.Cluster)
+		a.Host = ""
 	}
 	if in.ExpertSlug != "" {
 		// 绑定专家覆盖：只校验请求携带值——存量值不复查（专家后来停用不该卡死普通编辑）。

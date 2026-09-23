@@ -335,5 +335,5 @@ func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*
 	// auto/full 的无人值守代批语义与会话链完全同一，自动化不提供任何绕过。
 	// creator=automation:<id>：自动化身份进提审分离链路（分离开启时代批走 system_policy
 	// 不受影响，人工 approve 与提审身份天然不同）。
-	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, "", slug, a.PolicyMode, model.CreatorAutomation+a.ID)
+	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, a.Cluster, slug, a.PolicyMode, model.CreatorAutomation+a.ID) // cluster=K8s 集群目标（二态互斥，normalizeSpec 已清 host）
 }

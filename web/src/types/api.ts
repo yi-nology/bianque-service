@@ -40,6 +40,7 @@ export interface SessionView {
   memory_summary?: string; // 跨轮结论压缩摘要（批次三十六；空=尚未折叠过）
   memory_pendings?: number; // 保留近轮结论原文条数
   conv_mode?: 'auto' | 'quick' | 'deep'; // 对话模式（批次三十九；空=auto 智能分诊）
+  target_pending?: boolean; // 目标待确认（意图驱动创建反问轮中）
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -489,6 +490,7 @@ export interface AutomationView {
   updated_at: string;
   expert_slug?: string; // 绑定执行专家；空=自动路由
   policy_mode?: PolicyMode; // 到点会话执行策略模式；空=confirm
+  cluster?: string; // K8s 集群目标（=kubeconfig 凭证名）；空=主机目标
 }
 
 export interface ListAutomationsResult {

@@ -135,7 +135,8 @@ export function AutomationsView() {
             <b style={{ fontSize: 13 }}>{r.title}</b>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
               {entryPlain(r.entry, '巡检')}
-              {r.host ? ` @ ${r.host}` : ' @ localhost'} · 由 {r.created_by || '-'} 创建
+              {/* 集群目标如实显示，不冒认 localhost（与会话头/起点卡诚实化同原则） */}
+              {r.cluster ? ` @ K8s·${r.cluster}` : r.host ? ` @ ${r.host}` : ' @ localhost'} · 由 {r.created_by || '-'} 创建
             </Typography.Text>
           </Space>
         </Space>

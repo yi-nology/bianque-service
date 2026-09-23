@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,54 @@ func (s *Scheduler) runFanoutChild(ctx context.Context, sess *model.Session, par
 
 // runAgentStep 创建环节 → Guard 校验 → 派发（stub/llm）→ 协议校验 → 落报告。
 // 派发被拒：返回错误（不转述不降级）；LLM 运行失败：降级低置信占位（不阻塞聚合、不编造）。
+// siblingInDomain 同域改派选家（批次五十三续）：路由表同 route_group、注册且启用中、
+// kind=llm 的其他专家，按路由优先级（P0<P1<… 字典序即优先序）与 slug 稳定排序取首个；
+// 无同域兄弟/失败者本身不可路由时返回空串（不改派）。
+func (s *Scheduler) siblingInDomain(slug string) string {
+	def, ok := s.d().Reg.Get(slug)
+	if !ok || def.Kind != agents.KindLLM {
+		return ""
+	}
+	group := ""
+	for _, e := range s.d().Reg.Routing().Entries() {
+		if e.Slug == slug {
+			group = e.RouteGroup
+			break
+		}
+	}
+	if group == "" {
+		return ""
+	}
+	type cand struct {
+		slug, prio string
+	}
+	var cands []cand
+	for _, e := range s.d().Reg.Routing().Entries() {
+		if e.Slug == slug || e.RouteGroup != group {
+			continue
+		}
+		if d, ok := s.d().Reg.Get(e.Slug); !ok || d.Kind != agents.KindLLM {
+			continue
+		}
+		cands = append(cands, cand{e.Slug, e.RoutePriority})
+	}
+	if len(cands) == 0 {
+		return ""
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].prio != cands[j].prio {
+			return cands[i].prio < cands[j].prio
+		}
+		return cands[i].slug < cands[j].slug
+	})
+	for _, cd := range cands {
+		if s.d().Plug.Enabled(cd.slug) {
+			return cd.slug
+		}
+	}
+	return ""
+}
+
 func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
 	caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report) (*model.CaseStep, *protocol.Report, error) {
 	db := s.d().DB
@@ -250,6 +299,24 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		} else if s.d().StepTimeout > 0 && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", s.d().StepTimeout)
+		}
+		// 粘性失败同域改派（批次五十三续，用户拍板 a 方案）：绑定专家（粘性直派）运行
+		// 失败时，路由表同 route_group 的其他可派 LLM 专家自动改派一次——同域容错，
+		// 二次失败即终态（改派专家 ≠ 绑定专家，天然不递归）。被改派与改派环节都在
+		// 时间线显形；引擎（kind=engine）与链顶不经此路径（编排自有降级）。
+		if sess.PinnedExpert == slug && def.Kind == agents.KindLLM && runErr != nil && ctx.Err() == nil {
+			if sib := s.siblingInDomain(slug); sib != "" {
+				s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+					map[string]any{"error": runErr.Error(), "fallback": "同域改派 → " + sib})
+				_, _ = repo.SetStepError(wctx, db, stepID, runErr.Error())
+				_, _ = repo.TransitionStep(wctx, db, stepID, stepRunning, stepFailed)
+				s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
+				_, rep2, err2 := s.runAgentStep(ctx, sess, parent, seq, caller, sib, stepType, instruction, depth, artifacts)
+				if err2 == nil {
+					return step, rep2, nil
+				}
+				runErr = fmt.Errorf("%w（已同域改派 %s 仍失败）", runErr, sib)
+			}
 		}
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
 		s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})

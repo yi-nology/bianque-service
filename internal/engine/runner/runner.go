@@ -677,5 +677,8 @@ var schedulerReadonlyTools = map[string]bool{
 // 金标准 r1，verdict reasoning 原文「There are no expert reports provided in this
 // conversation」），合议 3/7 丢输入与员工直派丢工单同此根因。故必须携带完整原 query。
 func retryQuery(q string) string {
-	return q + "\n\n【系统提示】上次输出未能完成有效答复。最终答复必须仅为一个符合统一报告 schema 的 JSON 对象。"
+	return q + "\n\n【系统提示】上次输出未能完成有效答复。重试要求：\n" +
+		"1. 最终答复必须仅为一个符合统一报告 schema 的 JSON 对象；\n" +
+		"2. 常见语法错误自查：字段间用英文逗号分隔（不得缺逗号）、键与字符串值一律双引号（禁单引号）、不得有尾逗号、不得包裹 markdown 栅栏；\n" +
+		"3. 若上轮已有近似内容，修正格式后复用，不要推倒重写。"
 }

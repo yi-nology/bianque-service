@@ -725,8 +725,10 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 	}
 	// config.skillIds → 落地技能名映射：内嵌技能优先，其次同名独立技能；都不存在则
 	// 剔除并报告（等价 optional 语义，不让整包 reload 失败）。
-	// 匹配分两档：先精确名，再规范化名（OO 的 skillIds 用 kebab-case，内嵌 zip 名常见
-	// CamelCase——"sre-engineer" 与 "SREEngineer" 规范化后同键）。
+	// 匹配五档：本人内嵌精确/规范化 → 独立技能精确/规范化 → 跨员工内嵌规范化
+	// （OO 的 skillIds 用 kebab-case，内嵌 zip 名常见 CamelCase——"sre-engineer" 与
+	// "SREEngineer" 规范化后同键；跨员工引用如 mysql-ops 员工引 mysql-dba 内嵌的
+	// sql-optimization，去重重构报告的「无对应」清单多为这两档缺口，2026-09-24 回补）。
 	for _, sid := range cfg.SkillIDs {
 		if name, ok := c.rename["emp:"+cfg.ID+":"+sid]; ok {
 			skillRefs = append(skillRefs, name)
@@ -737,6 +739,14 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 			continue
 		}
 		if name, ok := c.rename["skill:"+sid]; ok {
+			skillRefs = append(skillRefs, name)
+			continue
+		}
+		if name, ok := matchNormalized("skill:", sid, c.rename); ok {
+			skillRefs = append(skillRefs, name)
+			continue
+		}
+		if name, ok := matchEmbeddedNormalized(sid, c.rename); ok {
 			skillRefs = append(skillRefs, name)
 			continue
 		}
@@ -951,6 +961,28 @@ func scanPhantom(text, tag string, words []string, rep *ConvertReport) {
 
 func empCategory(empID string, idx MirrorIndex) string {
 	return "" // 员工列表 category 字段脏（spec §1），v1 一律走 fallback/人工 override
+}
+
+// matchEmbeddedNormalized 跨员工内嵌兜底：sid 对任意员工内嵌技能名做规范化匹配。
+// 键形如 "emp:<cfgID>:<name>"，取末段名字段比较；候选键排序保证确定性（map 迭代无序，
+// convert 产物要求字节级稳定）。
+func matchEmbeddedNormalized(sid string, rename map[string]string) (string, bool) {
+	want := normKey(sid)
+	var cands []string
+	for k, name := range rename {
+		if !strings.HasPrefix(k, "emp:") {
+			continue
+		}
+		if i := strings.LastIndex(k, ":"); i >= 0 && normKey(k[i+1:]) == want {
+			cands = append(cands, k+"→"+name)
+		}
+	}
+	if len(cands) == 0 {
+		return "", false
+	}
+	sort.Strings(cands)
+	name := cands[0][strings.Index(cands[0], "→")+len("→"):]
+	return name, true
 }
 
 // normKey 技能名规范化键：去分隔符 + 小写（OO skillIds kebab vs 内嵌 zip CamelCase 的桥）。

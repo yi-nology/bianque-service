@@ -115,6 +115,33 @@ func (s *Scheduler) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *
 		st, ferr := s.finalizeBudgetExhausted(ctx, db, sess, nil, reason)
 		return st, true, ferr
 	}
+	// Supervisor-lite（专家调度设计 2026-09-24 阶段二，conf scheduler.supervisor_enabled
+	// 总门）：续跑决策交 LLM 调度员四选一；失败/未启用 fail-open 按存量规则续跑。
+	if s.d().SupervisorEnabled {
+		d := s.supervisorDecide(ctx, sess, tgt, finalReport)
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info",
+			map[string]any{"target": "supervisor", "reason": "调度员决策：" + d.Action + "（" + d.Reason + "）",
+				"source": "supervisor", "supervisor_action": d.Action, "supervisor_target": d.Target})
+		switch d.Action {
+		case "finish":
+			// 建议结束：目标暂停（保留进度）+ needs_review 收敛（人工可注新输入重启）。
+			_, _ = repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetPaused, 0, "supervisor:"+d.Reason, "failed")
+			st, ferr := s.finalizeBudgetExhausted(ctx, db, sess, nil, "调度员建议结束："+d.Reason)
+			return st, true, ferr
+		case "escalate":
+			// 升级人工复核：目标暂停 + needs_review（人工看结论后注新输入或取消目标）。
+			_, _ = repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetPaused, 0, "supervisor:"+d.Reason, "failed")
+			st, ferr := s.finalizeBudgetExhausted(ctx, db, sess, nil, "调度员升级人工复核："+d.Reason)
+			return st, true, ferr
+		case "reassign":
+			// 改派：绑定调度员指定的专家，续跑消息带理由（下一轮粘性直派新专家）。
+			if err := repo.SetSessionPinned(ctx, db, sess.SessionID, d.Target); err != nil {
+				s.logf("session=%s 调度员改派落库失败（按原路线续跑）: %v", sess.SessionID, err)
+			} else {
+				nextAction = "调度员改派 → " + d.Target + "：" + d.Reason
+			}
+		}
+	}
 	// 未达成 + 预算未尽：轮次推进 + 合成续跑消息 + 回 created。
 	if ok, err := repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetActive, 1, nextAction, "failed"); err != nil || !ok {
 		s.logf("session=%s 目标轮次推进失败（按无目标收尾）: %v", sess.SessionID, err)

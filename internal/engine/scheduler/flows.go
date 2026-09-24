@@ -17,9 +17,23 @@ import (
 
 // simpleAgentFlow 单 agent 直派（ask-ops / security-assistant，P0/P4）。
 func (s *Scheduler) simpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error) {
-	_, report, err := s.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", slug, "readonly", input, 1, nil)
+	step, report, err := s.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", slug, "readonly", input, 1, nil)
 	if err != nil {
 		return nil, err
+	}
+	// 合议泛化（专家调度设计 2026-09-24 阶段二）：直派低置信且 conf verdict_judge.
+	// judge_flows 显式启用 "direct" 时，同域二次意见 + judge 校准——多源分裂才触发
+	// （judgeReason 触发门不变），门关/无兄弟/二次失败一律 fail-open 按原报告收口。
+	if s.judgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
+		if sib := s.siblingInDomain(slug); sib != "" {
+			_, rep2, err2 := s.runAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
+			if err2 == nil && rep2 != nil {
+				if merged := s.runVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
+					input, "second_opinion", []protocol.Report{*report, *rep2}); merged != nil {
+					report = merged
+				}
+			}
+		}
 	}
 	return report, nil
 }

@@ -1,10 +1,12 @@
-# MCP 面改进设计——对标 ZCode（提案待拍板）
+# MCP 面改进设计——对标 ZCode（已拍板待实施）
 
-> 状态：**提案待拍板**（2026-09-24 勘探成文）。本文盘 bianque MCP 面现状，对标
-> ZCode 源码（本机 `~/my_project/ZCode-ref`，TS monorepo）的 MCP 服务器设计，给
-> 分批改进方案与决策点；**未拍板不动代码**。证据两路并行勘探（ZCode 源码 + 本仓
-> 现状），三处承重结论（双重观察包装 / 工具列表无缓存 / InvokeTool 装饰缺口）经
-> 主会话亲读源码复核实锤。
+> 状态：**已拍板待实施**（2026-09-24：勘探成文 → 用户四点拍板「按推荐做、并发/串行
+> 可切换、oo- 旧段不保留、_meta 做、OAuth 做」，拍板记录见 §6）。本文盘 bianque
+> MCP 面现状，对标 ZCode 源码（本机 `~/my_project/ZCode-ref`，TS monorepo）的 MCP
+> 服务器设计。证据两路并行勘探（ZCode 源码 + 本仓现状），三处承重结论（双重观察
+> 包装 / 工具列表无缓存 / InvokeTool 装饰缺口）经主会话亲读源码复核实锤；§7 三项
+> 详细设计的关键可行性已在 mcp-go v0.43.0 模块源码逐一验证（file:line 在案）。
+> 实施分三批：A=P0+可切换并发、B=P1+_meta、C=OAuth（§7.4）。
 
 ## 1. bianque MCP 面现状（file:line）
 
@@ -76,9 +78,9 @@
 | 超时分层 | 五段分离+progress 重置 | 全局 2m+per-server 两段 | **抄（P1）** |
 | 结果预算分级 | 双预算+图片预算+分档 | 单一 64KB | **抄（P1）** |
 | 调用观测 | metrics 化+参数键日志 | 仅审计事件 | **抄（P1）** |
-| `_meta` 透传 | 请求/响应双向 | 无 | **抄（P1，视 mcp-go 支持）** |
+| `_meta` 透传 | 请求/响应双向 | 无 | **做（批次 B；两侧字段已验证 §7.2）** |
 | 运行时启停状态外显 | 设置页两态 | bq_mcp_toggle 与 conf 取与但页面只见其一 | **抄（P1，小）** |
-| OAuth 远程 | 全栈 | 无 | **缓（P2 大件）** |
+| OAuth 远程 | 全栈 | 无 | **做（批次 C；mcp-go 原生承载 §7.3）** |
 | 结果信任分级 | official 字段 | 无 | **缓（P2，市场包多起来再做）** |
 | ToolSearch 懒加载 | 未做（自认） | grants 白名单已控面 | **不抄** |
 | 宿主托管执行/凭据边界 | __zcode-plugin-host | BQ_TOOLS_BIN 一方二进制+包声明硬关 | **不抄（形态不同，安全目标已覆盖）** |
@@ -110,8 +112,8 @@
 4. **注解消费**：tools/serverkit Spec 增 Hints 声明（一方 server 全量补齐）；
    agentkit/mcp 列工具时把 mcp-go Annotations 带回 side-table。消费三处：
    a) 审计门 Mutating 判定优先注解、缺省回落动词启发（根治「run*」误报与白名单打补丁）；
-   b) url 串行化放宽：readOnly+idempotent 可并发，conf `mcp.concurrent_readonly`
-   **缺省关**（k8sgpt 并发崩溃前科，保守）；
+   b) url 并发/串行**可切换**（拍板 ①）：全局 `mcp.concurrency: serial|annotations`
+   缺省 serial（=现状），per-server 覆盖 serial|annotations|concurrent，实现见 §7.1；
    c) 控制台工具清单风险徽标（low/medium/high）。
 5. **配置面清账**：etc/config-local.yaml 旧 oo- MCP 段（:69-180，8 条含已消失的
    oo-k8s-manage-mcp）删除——包声明已是事实源，双源漂移在案；MCPServer conf 解析
@@ -126,15 +128,16 @@
    P2 信任分级的挂点。
 8. **调用观测面**：Prometheus `bq_mcp_tool_calls_total{server,tool,outcome}` + 延迟
    直方图；审计日志只记参数键名不记值（对标 ZCode 用户输入保护）。
-9. **`_meta` 请求上下文透传**：callTool `_meta["com.bianque/request-context"]` 带
-   session_id/trace_id/caller；tools/serverkit 读入 audit.log 关联字段。前置：探明
-   mcp-go 对 _meta 的支持度，不支持则降级登记不做。
+9. **`_meta` 请求上下文透传（已拍板做）**：callTool `_meta` 带
+   `com.bianque/{session_id,trace_id,caller}`；agentkit 池 client 装饰器注入，
+   tools/serverkit 读入 audit.log。详细设计见 §7.2（mcp-go 两侧字段已验证）。
 10. **启停两态外显**：状态端点暴露 conf_enabled/runtime_enabled 两列（排障不必登机看 yaml）。
 
 ### P2——大件/远期（按需求触发）
 
-11. **远程 MCP OAuth**（对标 ZCode §2.10 全栈）：接 SaaS 数据源数据平面时立项；
-    先落 conf `auth: {type: oauth2}` schema 占位 + 「不支持即拒绝启用」诚实报错。
+11. **远程 MCP OAuth（已拍板做，升批次 C）**：授权码+PKCE，浏览器环节由控制台承担；
+    mcp-go 原生承载（NewOAuthStreamableHttpClient/DCR/TokenStore/401 触发），详细
+    设计见 §7.3。
 12. **结果信任分级**：pack 声明 server 缺省 mask_output 开、结果不携带结构化信任标识；
     第三方市场包多起来时做。
 13. 既有挂账顺带登记：诊断码协议下沉 pack 校验器（PLUGIN_CONTAINER_SPEC 沉淀清单）。
@@ -150,12 +153,109 @@
 - **后台心跳探活**：ZCode 明确不做（ping 挂用户刷新路径）；bianque lease 闲置回收+
   探活已对齐，不加心跳。
 
-## 6. 决策点（拍板项）
+## 6. 决策点（2026-09-24 用户拍板记录）
 
-1. **P0-4b url 串行化放宽**是否随注解一起做？k8sgpt 上游并发崩溃有前科；方案已设
-   conf 缺省关，但也可以裁定「注解先只进审计门与徽标，并发放宽等上游修」。
-2. **P0-5 config-local 旧 oo- 段删除**确认：该段是当年 conf-merge 并入产物，包声明
-   已覆盖其职责；删还是留（留则加注释标注「已被包声明取代，勿编辑」）。
-3. **P1-9 `_meta` 透传**做不做：依赖 mcp-go 支持度探明；若不支持且短期不打算升级，
-   直接裁定不做省一个探明步骤。
-4. **P2-11 OAuth** 本期是否立项：大件，不做则挂账等 SaaS 数据源真需求。
+1. 注解消费 + 并发放宽：**按推荐做**，并发/串行**可切换**（落为 §7.1 三档开关）。
+2. config-local 旧 oo- 段：**不保留**，删除（P0-5 维持删除方案）。
+3. `_meta` 透传：**做**（P1-9 升级，可行性已验证，§7.2）。
+4. OAuth：**做**（P2-11 升批次 C，详细设计 §7.3）。
+
+## 7. 详细设计（拍板项落地）
+
+### 7.1 可切换并发（url 模式）
+
+**配置**：全局 `mcp.concurrency: serial|annotations`（缺省 `serial` = 现状）；per-server
+`mcp.servers.<n>.concurrency: serial|annotations|concurrent|default`（缺省 `default` 跟全局）。
+
+- `serial`：整 server 互斥（现状语义，k8sgpt 并发崩溃前科的保守档）。
+- `annotations`：注解驱动——readOnly+idempotent 工具共享读锁并发，其余互斥。
+- `concurrent`：全并发（自担风险档，给自研已知并发安全的 server）。
+
+**实现**：`WithURLSerial(server)` 泛化为 `WithURLConcurrency(server, mode, hints)`——
+per-server 锁对象三态：serial = `sync.Mutex`；annotations = `sync.RWMutex`（注解表
+命中 `ReadOnlyHint&&IdempotentHint` → RLock，否则 Lock）；concurrent = 无锁直通。
+注解表来自 tools/list 时 mcp-go `Tool.Annotations{ReadOnlyHint,IdempotentHint,
+DestructiveHint}`，装配层 side-table `map[server/tool]hints`，与 P0-2 工具列表缓存
+同生命周期、evict/self-heal redial 同失效。第三方 server 不带注解时按「非只读」
+处理走互斥——保守缺省。
+
+**边界**：并发治理只挂 url 模式（前科所在）；stdio 一方 server 并发安全由 serverkit
+无状态 handler 自担，不挂锁。验收：单测三态锁语义（读读并行/读写互斥/全串行）+
+e2e k8sgpt 串行档零回归 + concurrent 档 prom_query 并行不排队（时间戳断言）。
+
+### 7.2 `_meta` 请求上下文透传（批次 B）
+
+**键规范**（对标 ZCode `com.zcode/request-context`，adapters/src/mcp/index.ts:1767-1770）：
+`com.bianque/session_id`、`com.bianque/trace_id`、`com.bianque/caller`（expert slug /
+scheduler 节点 / manual / selfcheck）。
+
+**client 侧**：agentkit/mcp `Pool` 增 `RequestMeta func(ctx) map[string]any`（nil 安全）；
+在 `client()` 建连返回单点包装饰器 `metaClient`（初次建连与自愈 redial 同走此路）——
+embedding `client.MCPClient` 仅覆写 `CallTool`（interface.go:90，其余方法透传），前置
+`req.Params.Meta = mcp.NewMetaFromMap(metaFn(ctx))`（v0.43.0 `mcp/tools.go:63`
+`CallToolParams.Meta *Meta` 已验证；metaFn 返回空则不注入）。bianque 装配侧自实现
+metaFn 从 ctx 取值——agentkit 不感知业务键，边界干净。
+
+**server 侧**：tools/serverkit 工具 handler 读 `req.Params.Meta`（stdio 与 HTTP 同走
+JSON-RPC params，通吃），写入 audit.log 新增 `request_context` 字段；契约记入
+PACK_GUIDE §4.2.x。不做子进程 env 注入（魔法面，只进审计）。
+
+**验收**：agentkit 单测（注入/覆盖/nil 安全）+ e2e 断言 terminalx audit.log 出现
+session_id 与 caller 字段。
+
+### 7.3 远程 MCP OAuth（批次 C）
+
+**形态裁定**：授权码 + PKCE，**浏览器环节由控制台承担**——bianque 是无头服务端，
+ZCode 的本地 loopback 回调不适用；回调落在 bianque 固定端点
+`/api/v1/mcp/oauth/callback`（平台固定值，conf 不可覆盖，防开放重定向）。
+client_credentials 裁定不做：mcp-go v0.43.0 无此 grant，等真实 IdP 需求再自实现
+token fetch 塞 TokenStore。
+
+**mcp-go 原生承载**（均已在 v0.43.0 client/oauth.go + client/transport/oauth.go 验证）：
+`client.NewOAuthStreamableHttpClient(url, OAuthConfig{...})`；401 触发
+`OAuthAuthorizationRequiredError`（IsOAuthAuthorizationRequiredError/GetOAuthHandler）；
+PKCE GenerateCodeVerifier/Challenge/State；元数据发现 GetServerMetadata（conf
+`metadata_url` 可选，缺省从 base URL `.well-known` 发现）；DCR RegisterClient——
+conf 未给 client_id 时首次授权流程自动注册，注册结果持久化 DB setting 层（conf 保持
+声明式只读，与包声明/conf 双层语义同构）；IdP 不支持 DCR 则 conf `client_id` +
+`client_secret`（credentials `$ENV` 引用纪律）静态兜底。
+
+**流程**：
+1. 建连/健康检查遇 `OAuthAuthorizationRequiredError` → 取 handler 生成 state+PKCE →
+   `GetAuthorizationURL` → server 状态转 `authorization_required`（挂授权 URL）+
+   事件 `mcp_oauth_required`。
+2. 控制台 MCP Tab 该行「需要授权」→（admin 已登录）跳授权 URL → IdP 登录 → redirect
+   回 `/api/v1/mcp/oauth/callback?code&state`（requireAdmin + state 对账）→
+   `ProcessAuthorizationResponse` → token 落 TokenStore → 状态 connected + 事件
+   `mcp_oauth_authorized`。
+3. 运行期 `GetAuthorizationHeader` 自动 Bearer + refresh_token 自动续期（handler 内建
+   getValidToken/refreshToken）；续期失败/再 401 → 重走 1，工具调用如实报
+   「授权过期需重新授权」，不静默重试死循环。
+
+**TokenStore**：bianque 实现 `transport.TokenStore`（GetToken/SaveToken 接口，
+transport/oauth.go:51）——DB 存储 per-server 隔离，token 落库过既有密封加密；对标
+ZCode「共享凭据文件 + generation 防 ABA」简化为「DB + 密封加密 + server 键隔离」。
+
+**配置 schema**：`mcp.servers.<n>.auth: {type: oauth2, client_id?, client_secret?
+(credentials 引用), scopes?, metadata_url?}`；未知 type 报错拒载（严格校验同 P0-5）。
+
+**安全纪律**：state 对账防 CSRF（handler expectedState）；回调端点 requireAdmin；
+token 永不进日志/审计（P1-8 参数键名纪律同源）；授权单带 5min TTL（对标 ZCode
+oauth-interactive 事务 TTL），过期未完成即作废重发起。
+
+**e2e**：helper 内 net/http 假 IdP（`/.well-known/oauth-authorization-server` +
+`/register` + `/authorize` + `/token`）全链断言：401 触发 → 控制台回调授权 → 工具
+调用带 Bearer → token 过期 401 → 重授权闭环；控制台授权按钮走 IAB 真浏览器。
+
+### 7.4 实施分批（拍板后全景）
+
+- **批次 A（P0 + 可切换并发）**：双包裹修复 + 两路装饰对齐、tools/list 缓存、注解
+  消费（审计门 + 风险徽标）、可切换并发（§7.1）、配置清账（oo- 段删除 + 未知键拒载
+  + README 计数）。
+- **批次 B（P1 + _meta）**：状态面结构化（对标 /mcp status）、超时分层、结果预算
+  分级、观测面（Prometheus + 参数键名日志）、`_meta` 透传（§7.2）、启停两态外显。
+- **批次 C（OAuth）**：§7.3 全栈（conf schema + TokenStore + 回调端点 + 控制台授权
+  面 + 假 IdP e2e）。
+
+依赖关系：注解表与工具列表缓存同生命周期，A 内先做缓存再做注解表；B 的状态面是 C
+「需要授权」展示的挂点，B 先于 C；_meta 的 serverkit 侧与 C 无依赖可并行。

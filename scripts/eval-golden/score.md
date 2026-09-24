@@ -87,3 +87,48 @@
    cert-expiry 走 security；capacity-estimation 走 knowledge-base（KB 未命中如实说明）。
 4. 诚实降级全线达标：prom 数据源未配置如实报告、KB 未命中如实说明、macOS 环境工具缺失如实声明，
    零编造证据形态。
+
+---
+
+## r2（2026-09-24 下午 · 插件收敛两包后回归轮）
+
+> 触发：oo-devops 377→189 去重 + k8s-manage-employee 并入 + os-basics 兼并 k8s-pack
+> （专家池变动），对照 r1 基线看路由与质量回归。报告：`out/20260924-151445/`。
+> runner 本次修了两个引导 bug（见下），本轮为修复后首跑。
+
+### 总体：会话 19/20 succeeded（与 r1 持平）；校准口径路由 20/20（持平）；r1 两个 0 分户全部修复
+
+| 工单 | 状态 | 路由 | 备注 |
+|---|---|---|---|
+| cpu-load | succeeded | 2 | smart-qa 快答+ask-ops 直采（「负载」在 ask-ops symptoms=P5 设计面）；结论与 env-notes 演示场景交叉验证，Darwin 工具缺失如实声明 |
+| mem-oom | succeeded | 2 | **r1 零分户已修**：合议收到全部 5 份专家报告，诚实判「目标机为 macOS 非 Linux，指派疑似错误」 |
+| disk-full | succeeded | 2 | io-analysis 单域直派（同 r1） |
+| io-high | succeeded | 2 | io-analysis |
+| net-loss | succeeded | 2 | network-analysis |
+| port-conflict | succeeded | 2 | 故障链多域合议（同 r1 6 分款） |
+| sec-miner | succeeded | 2 | security-assistant |
+| patrol-full | succeeded | 2 | system-patrol + 多域扇出 |
+| nginx-502 | succeeded | 2 | 故障链（r1 校准口径：报障进故障链=主设计） |
+| redis-slow | succeeded | 2 | **r1 零分户已修**：员工接到用户输入、真实采集（uptime/disk）、诚实 WARN + 人工补采建议 |
+| mysql-slow | succeeded | 2 | mysql-dba-employee |
+| kafka-lag | succeeded | 2 | kafka-employee（r1 rootcause 域偏 1 分；本轮员工直派更优） |
+| es-yellow | succeeded | 2 | es-employee |
+| docker-restart | **pending-timeout** | 2 | 故障链已正确派发；与 r1 同款超时（r1 亦 pending-timeout）——本机无 docker+长链 900s 窗口，存量问题非本轮回归，维持挂账 |
+| prom-target-down | succeeded | 2 | platform/monitoring（同 r1 设计语义） |
+| zabbix-trigger | succeeded | 2 | 故障链（「告警」P1 词） |
+| systemd-crash | succeeded | 2 | 故障链（LLM 语义判故障） |
+| log-flood | succeeded | 2 | log-analysis 域 |
+| cert-expiry | succeeded | 2 | security-assistant |
+| capacity-estimation | succeeded | 2 | r1 走 knowledge-base，本轮 sre-employee 承接方法论咨询（公式+压测建议），同属概念类合法承接面 |
+
+### 结论/证据维度：抽查 6 份（cpu-load/mem-oom/redis-slow/capacity-estimation/disk-full/es-yellow 路径所见）
+
+- 诚实降级全线保持：Darwin 工具缺失、目标指派矛盾、数据源未配全部如实声明，零编造。
+- 结论/证据全维人工复打留待下轮与用户共同核对；本轮回归判定=「无回归 + r1 两处丢输入修复实锤」。
+
+### runner 引导修复（本轮实弹两次炸出，均已修）
+
+1. config-eval.yaml 生成在健康检查之后、二进制 `-env eval` 启动之前依赖它——文件被清
+   （部署侧清理 etc/ 即触发）首轮必挂且永远走不到生成步。已移到 go build 之前。
+2. `$EVAL_TOK` 裸引用从未在脚本内定义，`set -u` 下逐条建会话炸（今早能跑纯靠操作
+   shell 残留变量）。已改 `${EVAL_TOK:-}`（auth 关闭时 Bearer 本不被解析）。

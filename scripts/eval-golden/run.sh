@@ -24,18 +24,13 @@ mkdir -p "$DATA" "$OUT"
 export BQ_SERVER_PORT="$PORT"
 export BQ_SQLITE_PATH="$DATA/bianque.db"
 unset BQ_LLM_MOCK
-go build -o "$BIN" . || exit 1
-("./$BIN" -env eval > "$OUT/server.log" 2>&1 &)
-
-for i in $(seq 1 40); do
-  curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' && break
-  sleep 1
-done
-curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' || { echo "服务未就绪（见 $OUT/server.log）"; exit 1; }
 # 身份修复（2026-09-24）：auth.enabled=false 的实例仍受匿名提问配额（5 问/天）约束，
 # 第 6 条起全部 create-failed。配额覆盖走自生成 etc/config-eval.yaml（config-local +
 # anon_quota 放大；-mint admin token 不可行——auth 关闭时 Bearer 不被解析）。
 # A76 同款文本生成机制；勿把 anon_quota 写回 config-local（A76 生成器会撞重复键）。
+# 引导顺序修复（2026-09-24 续）：生成必须在二进制启动前——-env eval 依赖此文件，
+# 原先放在健康检查之后，文件一旦被清（部署侧随手清理 etc/ 即可触发）首轮必挂且
+# 永远走不到生成步（实弹：20260924-150937 服务未就绪）。
 python3 -c '
 import re
 src = open("etc/config-local.yaml", encoding="utf-8").read()
@@ -45,7 +40,15 @@ tail = re.sub(r"\n[ \t]*anon_quota:\n(\n|[ \t].*\n|\n)*", "\n", tail, count=1)
 quota = "  anon_quota:\n    daily_questions: 9999\n    ip_daily: 9999\n"
 open("etc/config-eval.yaml", "w", encoding="utf-8").write(head + sep + quota + tail)
 '
-curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' && echo "⚠ 8946 仍有存活实例（新配置未生效）"
+curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' && echo "⚠ 8946 仍有存活实例（本轮跑在旧配置上）"
+go build -o "$BIN" . || exit 1
+("./$BIN" -env eval > "$OUT/server.log" 2>&1 &)
+
+for i in $(seq 1 40); do
+  curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' && break
+  sleep 1
+done
+curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' || { echo "服务未就绪（见 $OUT/server.log）"; exit 1; }
 echo "服务就绪 :${PORT}，报告目录 $OUT"
 
 summary="$OUT/summary.csv"
@@ -53,7 +56,9 @@ echo "id,status,session_id,case_id" > "$summary"
 
 tail -n +2 "$CASES" | while IFS=$'\t' read -r id entry host input hint; do
   [ -n "$id" ] || continue
-  resp=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $EVAL_TOK" "$BASE/api/v1/sessions" \
+  # EVAL_TOK 可缺省（2026-09-24 续）：eval 实例 auth 关闭，Bearer 不被解析；此前裸引
+  # $EVAL_TOK 在 set -u 下未定义即炸（今早能跑纯靠操作 shell 残留变量，实弹两次）。
+  resp=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer ${EVAL_TOK:-}" "$BASE/api/v1/sessions" \
     -d "$(python3 -c 'import json,sys;print(json.dumps({"entry":sys.argv[1],"input":sys.argv[2],"host":sys.argv[3]}))' "$entry" "$input" "$host")")
   sid=$(echo "$resp" | python3 -c 'import sys,json;
 try: print(json.load(sys.stdin)["data"]["session_id"])

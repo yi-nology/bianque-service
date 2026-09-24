@@ -10,6 +10,7 @@ import { RoundFeed } from './ObservationFeed';
 import { groupByAgent } from '../../utils/rounds';
 import { UsageMuted } from '../shared/UsageMuted';
 import { useExpertNames } from '../../hooks/useExpertNames';
+import { envelopeDurationText } from '../../utils/datetime';
 
 function StatusDot({ node }: { node: StepNodeVM }) {
   const spinning = node.step.status === 'running' || node.step.status === 'created';
@@ -81,28 +82,13 @@ function sumUsage(steps: StepNodeVM[]): UsageDigest | undefined {
   return total;
 }
 
-// 组级耗时：成员起止时间的包络（并行组的真实墙钟时间）。
-function groupDuration(steps: StepNodeVM[]): string | null {
-  let minStart = Infinity;
-  let maxEnd = -Infinity;
-  for (const n of steps) {
-    const st = n.step.started_at ? new Date(n.step.started_at).getTime() : NaN;
-    const en = n.step.finished_at ? new Date(n.step.finished_at).getTime() : NaN;
-    if (!Number.isNaN(st)) minStart = Math.min(minStart, st);
-    if (!Number.isNaN(en)) maxEnd = Math.max(maxEnd, en);
-  }
-  if (!Number.isFinite(minStart) || !Number.isFinite(maxEnd) || maxEnd < minStart) return null;
-  const sec = (maxEnd - minStart) / 1000;
-  return sec >= 60 ? `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s` : `${sec.toFixed(1)}s`;
-}
-
 export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; observations: StepNodeVM['observations'] }) {
   const { title, steps, observations } = props;
   const agentName = useExpertNames();
   const anyRunning = steps.some((n) => n.step.status === 'running' || n.step.status === 'created');
   const reporters = steps.filter((n) => n.step.report);
   const usage = useMemo(() => sumUsage(steps), [steps]);
-  const duration = useMemo(() => groupDuration(steps), [steps]);
+  const duration = useMemo(() => envelopeDurationText(steps), [steps]);
 
   // 合并流按 agent 切分（保序），各专家独立走轮次视图；roundUsage 从成员节点取（同一 slug）。
   const perAgent = useMemo(() => groupByAgent(observations), [observations]);

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { createSessionShare, revokeSessionShare, type SessionShare } from '../../api/sessions';
 import type { SessionView } from '../../types/api';
 import { errMsg } from '../../api/client';
+import { copyText } from '../../utils/clipboard';
 
 export function ShareButton({ session }: { session: SessionView }) {
   const { message } = AntApp.useApp();
@@ -65,7 +66,7 @@ export function ShareButton({ session }: { session: SessionView }) {
             <Button
               type="primary"
               onClick={() => {
-                void navigator.clipboard.writeText(link).then(() => message.success('链接已复制'));
+                void copyText(link).then(() => message.success('链接已复制'));
               }}
             >
               复制链接

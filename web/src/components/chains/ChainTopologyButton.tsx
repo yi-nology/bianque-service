@@ -5,14 +5,13 @@ import { App as AntApp, Button, Drawer, Space, Tag, Tooltip, Typography } from '
 import { ApartmentOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { listChains, getChainDef } from '../../api/chains';
-import { listExperts } from '../../api/experts';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
-import type { ExpertView } from '../../types/api';
 import { parseChainSpec } from '../../utils/chainGraph';
 import type { ChainSpecVM } from '../../utils/chainGraph';
 import { chainRunStates, chainSlugOf } from '../../utils/chainRuntime';
 import { ChainCanvas } from './ChainCanvas';
+import { useExpertOptions } from '../../hooks/useExpertNames';
 
 // 图例：节点右上角状态点（与 ChainCanvas RUN_STATE_VISUAL 同色）。
 const LEGEND: { color: string; label: string }[] = [
@@ -30,15 +29,10 @@ export function ChainTopologyButton({ session }: { session: { entry?: string | n
   const [open, setOpen] = useState(false);
   const [spec, setSpec] = useState<ChainSpecVM | null>(null);
   const [missing, setMissing] = useState(false);
-  const [experts, setExperts] = useState<ExpertView[]>([]);
   const events = useSessionStore((s) => s.events);
+  const expertNames = useExpertOptions().bySlug;
 
   const states = useMemo(() => chainRunStates(events), [events]);
-  const expertNames = useMemo(() => {
-    const m: Record<string, string> = {};
-    for (const e of experts) m[e.slug] = e.name;
-    return m;
-  }, [experts]);
 
   // 打开时按 slug 寻结构：自定义链走模板表；包声明链（system-patrol/fault-diagnosis 等
   // 固定在 experts 资产）走 /chains/def 只读面。两处都没有 → 提示模板缺失。
@@ -58,9 +52,6 @@ export function ChainTopologyButton({ session }: { session: { entry?: string | n
         });
       })
       .catch((e) => message.error(errMsg(e, '链结构加载失败')));
-    void listExperts()
-      .then((r) => setExperts(r.experts ?? []))
-      .catch(() => {});
   }, [open, slug, message]);
 
   if (!slug) return null;

@@ -29,9 +29,6 @@ export const VIEW_KEYS: readonly AssetView[] = ROUTES.map((r) => r.key);
 // 导航；路由与 hash 深链（#/skills、#/mcp，专家抽屉/市场页跳转落点）保留。
 export const HIDDEN_NAV: readonly string[] = ['skills', 'mcp'];
 
-export const WORKBENCH_ROUTES = ROUTES.filter((r) => r.group === 'workbench');
-export const PLATFORM_ROUTES = ROUTES.filter((r) => r.group === 'platform' && !HIDDEN_NAV.includes(r.key));
-
 export function routeLabel(key: AssetView): string {
   return ROUTES.find((r) => r.key === key)?.label ?? key;
 }

@@ -1,16 +1,18 @@
 // 访问行为日志页（admin-only，spec 2026-09-21-identity-isolation-accesslog §6）：
 // 时间/IP/身份/行为/状态/耗时五要素 + 身份/IP 筛选。数据面 /api/v1/access-logs。
-import { Button, Input, Table, Tag, Space } from 'antd';
+import { Button, Input, Table, Tag, Space, App as AntApp } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { listAccessLogs } from '../../api/auth';
 import type { AccessLogItem } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
+import { fmtDateTime } from '../../utils/datetime';
 
 const STATUS_COLOR = (s: number) => (s < 400 ? 'green' : s < 500 ? 'orange' : 'red');
 
 export function AccessLogsView() {
+  const { message } = AntApp.useApp();
   const refresh = useAuthStore((s) => s.refresh);
   const [items, setItems] = useState<AccessLogItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -22,8 +24,10 @@ export function AccessLogsView() {
     try {
       const res = await listAccessLogs({ identity: qIdentity, ip: qIp, limit: 100 });
       setItems(res.items ?? []);
-    } catch {
+    } catch (e) {
+      // 故障如实显形：此前静默清空列表，服务不可达被伪装成「暂无记录」
       setItems([]);
+      message.error(errMsg(e, '访问日志加载失败'));
     } finally {
       setLoading(false);
     }
@@ -35,7 +39,7 @@ export function AccessLogsView() {
   }, []);
 
   const columns: ColumnsType<AccessLogItem> = [
-    { title: '时间', dataIndex: 'ts', width: 180, render: (v: string) => new Date(v).toLocaleString() },
+    { title: '时间', dataIndex: 'ts', width: 180, render: (v: string) => fmtDateTime(v) },
     { title: 'IP', dataIndex: 'ip', width: 130, render: (v: string, r) => (v === r.remote_ip ? v : `${v} (${r.remote_ip})`) },
     { title: '身份', dataIndex: 'identity', width: 180, ellipsis: true },
     { title: '角色', dataIndex: 'role', width: 90 },

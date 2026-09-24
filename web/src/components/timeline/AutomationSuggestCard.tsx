@@ -20,7 +20,11 @@ function dismissedSessions(): Set<string> {
 export function dismissSuggestion(sessionId: string) {
   const set = dismissedSessions();
   set.add(sessionId);
-  localStorage.setItem(DISMISS_KEY, JSON.stringify([...set]));
+  try {
+    localStorage.setItem(DISMISS_KEY, JSON.stringify([...set]));
+  } catch {
+    // 隐私模式等写失败：本次会话内仍生效（内存态），不打断「忽略」点击
+  }
 }
 
 export function AutomationSuggestCard({

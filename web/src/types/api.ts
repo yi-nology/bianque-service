@@ -353,18 +353,6 @@ export interface ListMcpResult {
   servers: McpServerView[];
 }
 
-// ── 血缘（完整版规划 Phase C：装配图焦点查询）──
-export interface LineageNodeView {
-  kind: 'expert' | 'skill' | 'server' | string;
-  name: string;
-}
-
-export interface LineageEdgeView {
-  from: LineageNodeView;
-  to: LineageNodeView;
-  relation: 'skill' | 'grants' | 'requires_mcp' | string;
-}
-
 // ── 凭证管理（spec 2026-09-11-credential-plane-design §10；与 idl/bianque.thrift 一一对应）──
 export interface FieldDefView {
   name: string;

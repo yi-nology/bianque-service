@@ -5,11 +5,11 @@ import { App as AntApp, Button, Collapse, DatePicker, Drawer, Form, Input, Input
 import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
-import { listExperts } from '../../api/experts';
 import { listCredentials } from '../../api/credentials';
 import type { AutomationSuggestDraft } from '../../types/domain';
-import type { AutomationView, ExpertView } from '../../types/api';
+import type { AutomationView } from '../../types/api';
 import { errMsg } from '../../api/client';
+import { useExpertOptions } from '../../hooks/useExpertNames';
 
 const { TextArea } = Input;
 
@@ -64,7 +64,7 @@ export function AutomationFormDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<string[]>([]);
   // 执行专家候选（专家粘性会话）：抽屉打开时拉一次名册，仅列启用中的专家。
-  const [experts, setExperts] = useState<ExpertView[]>([]);
+  const { experts } = useExpertOptions();
   const [clusters, setClusters] = useState<{ label: string; value: string }[]>([]);
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
@@ -96,9 +96,6 @@ export function AutomationFormDrawer({
       policy_mode: editing?.policy_mode ?? 'confirm',
     });
     fetchPreview(editing?.cron_expr ?? draft?.cron_hint ?? '0 9 * * *');
-    void listExperts()
-      .then((r) => setExperts(r.experts ?? []))
-      .catch(() => setExperts([])); // 名册拉取失败：下拉为空但「自动路由」仍可提交
     // K8s 集群候选 = 启用中的 kubeconfig 凭证（配置页维护；服务端创建/更新时二次校验）
     void listCredentials()
       .then((r) =>

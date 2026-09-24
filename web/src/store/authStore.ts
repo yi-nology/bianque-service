@@ -43,16 +43,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   anonEscaped: false,
 
   // bootstrap App 挂载时调用：有 token→me 恢复身份；无 token→匿名态（含额度可视）。
+  // 与 refresh 同一实现（曾逐字复制两份）。
   bootstrap: async () => {
-    try {
-      const info = await authApi.me();
-      set({ identity: info.identity, role: info.role, remaining: info.remaining });
-    } catch {
-      // 服务端不可达等：保持匿名缺省，不打断首屏
-    }
+    await get().refresh();
   },
 
-  // refresh 问答后刷新剩余额度（匿名额度可视）。
+  // refresh 问答后刷新剩余额度（匿名额度可视）；服务端不可达静默保持现态。
   refresh: async () => {
     try {
       const info = await authApi.me();

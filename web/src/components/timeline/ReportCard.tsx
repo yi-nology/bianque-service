@@ -10,25 +10,10 @@ import { useTypewriter } from '../../hooks/useTypewriter';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { createFeedback } from '../../api/feedback';
 import { errMsg } from '../../api/client';
+import { copyText } from '../../utils/clipboard';
 
 // react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
 const Markdown = lazy(() => import('./Markdown'));
-
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // 非 secure context（如局域网 http 访问）降级 execCommand
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-  }
-}
 
 export function ReportCard({
   sessionID,

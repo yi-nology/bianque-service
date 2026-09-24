@@ -22,6 +22,9 @@ import { IntentRouteCard } from './IntentRouteCard';
 import { NoticeNode } from './NoticeNode';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
+
+// 实质节点词表（模块级：每次 render 重建 Set 曾是无谓分配）。
+const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report']);
 import { StepNode } from './StepNode';
 import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
@@ -331,7 +334,6 @@ export function EventTimeline() {
   // 会话起点与"用户输入"回显不算）→ 插入心电动画节点告知引擎在工作。
   // 多轮续跑时按轮次边界判断：只看最后一个会话起点/用户消息之后的节点，
   // 否则上一轮的意图/步骤会永久压住等待屏（续跑轮意图分类 10s+ 全程干等）。
-  const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report']);
   const kinds = items.map((i) => i.kind);
   const roundBoundary = Math.max(kinds.lastIndexOf('session-start'), kinds.lastIndexOf('user-msg'));
   const roundTail = roundBoundary < 0 ? items : items.slice(roundBoundary + 1);

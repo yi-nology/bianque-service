@@ -15,6 +15,7 @@ import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
 import { UsageMuted } from '../shared/UsageMuted';
 import { useExpertNames } from '../../hooks/useExpertNames';
+import { durationText } from '../../utils/datetime';
 
 function StatusIcon({ node }: { node: StepNodeVM }) {
   const s = node.step.status;
@@ -26,20 +27,9 @@ function StatusIcon({ node }: { node: StepNodeVM }) {
   return <LoadingOutlined style={{ color }} />;
 }
 
-// 环节耗时（起止时间来自详情骨架；进行中不显示）。
-function durationText(node: StepNodeVM): string | null {
-  const { started_at, finished_at } = node.step;
-  if (!started_at || !finished_at) return null;
-  const start = new Date(started_at).getTime();
-  const end = new Date(finished_at).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
-  const sec = (end - start) / 1000;
-  return sec >= 60 ? `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s` : `${sec.toFixed(1)}s`;
-}
-
 export function StepNode({ node }: { node: StepNodeVM }) {
   const s = node.step;
-  const duration = durationText(node);
+  const duration = durationText(node.step.started_at, node.step.finished_at);
   const agentName = useExpertNames();
   const displayName = s.agent_slug ? agentName(s.agent_slug) : s.step_type;
 

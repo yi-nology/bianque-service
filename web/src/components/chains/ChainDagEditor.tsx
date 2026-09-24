@@ -22,7 +22,6 @@ import {
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as chainsApi from '../../api/chains';
-import { listExperts } from '../../api/experts';
 import { listMcp } from '../../api/inventory';
 import { errMsg } from '../../api/client';
 import type { ChainTemplateView, ChainValidateResult, ExpertView, McpServerView } from '../../types/api';
@@ -48,6 +47,7 @@ import {
 import type { ChainSpecVM, ChainStepVM } from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
+import { useExpertOptions } from '../../hooks/useExpertNames';
 
 const TYPE_OPTIONS = Object.entries(CHAIN_TYPE_META).map(([value, m]) => ({ value, label: `${m.label}·${m.desc}` }));
 
@@ -295,7 +295,7 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
   const [spec, setSpec] = useState<ChainSpecVM>(() => templateChainSpec('', '', ''));
   const [yamlText, setYamlText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
-  const [experts, setExperts] = useState<ExpertView[]>([]);
+  const { experts, bySlug: expertNames } = useExpertOptions();
   const [mcps, setMcps] = useState<McpServerView[]>([]);
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
@@ -328,21 +328,13 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
       }
     }
     // 画布视图由 ChainCanvas 的 fitKey 机制复位（打开/切换链自动适应）
-    // 名册与 MCP 工具面（agent/tool 节点选择器）
-    void listExperts()
-      .then((r) => setExperts(r.experts ?? []))
-      .catch(() => {});
+    // MCP 工具面（tool 节点选择器）；专家名册经 useExpertOptions 单源懒拉
     void listMcp()
       .then((r) => setMcps(r.servers ?? []))
       .catch(() => {});
   }, [open, creating, chain, message]);
 
   const problems = useMemo(() => validateChainSteps(spec.steps), [spec.steps]);
-  const expertNames = useMemo(() => {
-    const m: Record<string, string> = {};
-    for (const e of experts) m[e.slug] = e.name;
-    return m;
-  }, [experts]);
   const nodeCount = useMemo(() => flattenCount(spec.steps), [spec.steps]);
   const selectedStep = selected ? getStep(spec.steps, selected) : null;
 

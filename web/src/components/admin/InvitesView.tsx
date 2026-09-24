@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { createInvite, listInvites, revokeInvite } from '../../api/auth';
 import type { InviteCode } from '../../api/auth';
+import { fmtDateTime } from '../../utils/datetime';
 
 export function InvitesView() {
   const { message, modal } = AntApp.useApp();
@@ -64,8 +65,8 @@ export function InvitesView() {
       render: (_, r) =>
         r.revoked_at ? <Tag color="default">已作废</Tag> : r.used_by ? <Tag color="blue">已用·{r.used_by}</Tag> : <Tag color="green">可使用</Tag>,
     },
-    { title: '使用时间', dataIndex: 'used_at', width: 180, render: (v: string) => (v ? new Date(v).toLocaleString() : '—') },
-    { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v: string) => (v ? new Date(v).toLocaleString() : '—') },
+    { title: '使用时间', dataIndex: 'used_at', width: 180, render: (v: string) => fmtDateTime(v, '—') },
+    { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v: string) => fmtDateTime(v, '—') },
     {
       title: '操作',
       width: 90,

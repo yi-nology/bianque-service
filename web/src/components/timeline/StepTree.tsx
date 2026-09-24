@@ -8,16 +8,7 @@ import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
 import { formatTokens } from '../../utils/usage';
 import { useExpertNames } from '../../hooks/useExpertNames';
-
-function durationText(node: StepNodeVM): string | null {
-  const { started_at, finished_at } = node.step;
-  if (!started_at || !finished_at) return null;
-  const start = new Date(started_at).getTime();
-  const end = new Date(finished_at).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
-  const sec = (end - start) / 1000;
-  return sec >= 60 ? `${Math.floor(sec / 60)}m${Math.round(sec % 60)}s` : `${sec.toFixed(1)}s`;
-}
+import { durationText } from '../../utils/datetime';
 
 function statusColor(node: StepNodeVM): string {
   return stepTone(node.step.status).color;
@@ -26,7 +17,7 @@ function statusColor(node: StepNodeVM): string {
 function TreeCard({ vm }: { vm: StepTreeVM }) {
   const node = vm.node;
   const s = node.step;
-  const duration = durationText(node);
+  const duration = durationText(node.step.started_at, node.step.finished_at);
   const agentName = useExpertNames();
   const hasChildren = vm.children.length > 0;
   return (

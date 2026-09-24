@@ -21,22 +21,27 @@ import { errMsg } from '../../api/client';
 const FIELD_TIP = { color: 'var(--text-secondary)' };
 
 // 档案编辑行：提交载荷 + 掩码态 + 新建标记（新档桉名可填，既有档案名=ID 禁改）。
-type ProfileRow = UpdateProfilePayload & { api_key_set: boolean; api_key_masked: string; isNew: boolean };
-type PriceRow = { name: string; input_per_m: number; output_per_m: number };
+// 行 key 用模块级递增 _id 而非数组下标：可删行列表用 index 作 key 时，删中间行后
+// 受控输入的 DOM 复用错位（中文输入法合成态/焦点串行）。
+let nextRowSeq = 1;
+const nextRowId = () => nextRowSeq++;
+
+type ProfileRow = UpdateProfilePayload & { api_key_set: boolean; api_key_masked: string; isNew: boolean; _id: number };
+type PriceRow = { name: string; input_per_m: number; output_per_m: number; _id: number };
 
 function toProfileRow(p: {
   name: string; base_url: string; api_key_env: string; model: string; fallback_model: string;
   timeout_seconds: number; context_tokens: number; max_output_tokens: number;
   api_key_set: boolean; api_key_masked: string;
 }): ProfileRow {
-  return { ...p, api_key: '', isNew: false };
+  return { ...p, api_key: '', isNew: false, _id: nextRowId() };
 }
 
 function emptyProfile(): ProfileRow {
   return {
     name: '', base_url: '', api_key_env: 'OPENAI_API_KEY', model: '', fallback_model: '',
     timeout_seconds: 0, context_tokens: 0, max_output_tokens: 0,
-    api_key: '', api_key_set: false, api_key_masked: '', isNew: true,
+    api_key: '', api_key_set: false, api_key_masked: '', isNew: true, _id: nextRowId(),
   };
 }
 
@@ -99,7 +104,7 @@ export function SettingsView() {
         setRoles(s.roles);
         setPriceRows(
           Object.entries(s.pricing ?? {}).map(([name, e]) => ({
-            name, input_per_m: e.input_per_m, output_per_m: e.output_per_m,
+            name, input_per_m: e.input_per_m, output_per_m: e.output_per_m, _id: nextRowId(),
           })),
         );
       })
@@ -146,7 +151,7 @@ export function SettingsView() {
         setRoles(r.settings.roles);
         setPriceRows(
           Object.entries(r.settings.pricing ?? {}).map(([name, e]) => ({
-            name, input_per_m: e.input_per_m, output_per_m: e.output_per_m,
+            name, input_per_m: e.input_per_m, output_per_m: e.output_per_m, _id: nextRowId(),
           })),
         );
         setProbe(null);
@@ -209,7 +214,7 @@ export function SettingsView() {
         >
           {rows.map((row, idx) => (
             <div
-              key={idx}
+              key={row._id}
               style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', marginBottom: 12 }}
             >
               <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -390,7 +395,7 @@ export function SettingsView() {
               键=模型名精确匹配（与档案模型名一致才计价）；未配价的调用成本记 0。清空全部行=回落文件基座定价。
             </Typography.Text>
             {priceRows.map((r, i) => (
-              <Row key={i} gutter={8} style={{ marginBottom: 8 }} align="middle">
+              <Row key={r._id} gutter={8} style={{ marginBottom: 8 }} align="middle">
                 <Col span={10}>
                   <Input
                     value={r.name}
@@ -430,7 +435,7 @@ export function SettingsView() {
             <Button
               size="small"
               icon={<PlusOutlined />}
-              onClick={() => setPriceRows((rs) => [...rs, { name: '', input_per_m: 0, output_per_m: 0 }])}
+              onClick={() => setPriceRows((rs) => [...rs, { name: '', input_per_m: 0, output_per_m: 0, _id: nextRowId() }])}
             >
               添加模型定价
             </Button>

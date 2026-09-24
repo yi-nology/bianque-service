@@ -3,7 +3,7 @@
 // 排队气泡的时间线状态机在 utils/timeline.ts（已移除/已取消），这里管队列的管理操作。
 import { App as AntApp, Badge, Button, Dropdown, Drawer, Input, List, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import { AimOutlined, DeleteOutlined, FieldTimeOutlined, PlayCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { QueueItemView, SessionView } from '../../types/api';
 import {
   cancelSessionGoal,
@@ -37,7 +37,12 @@ function QueueDrawer({ sessionID, open, onClose }: { sessionID: string; open: bo
       .then((r) => setItems(r.items ?? []))
       .catch((e) => message.error(errMsg(e, '队列读取失败')))
       .finally(() => setLoaded(true));
-  if (open && !loaded) void reload();
+  // 副作用进 useEffect：render 期发起请求在 StrictMode/并发渲染下会双发，卸载后回包
+  // 还有 setState-after-unmount 风险。
+  useEffect(() => {
+    if (open && !loaded) void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, loaded]);
   const close = () => {
     setLoaded(false);
     onClose();

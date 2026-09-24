@@ -4,7 +4,7 @@
 // 缺失（老事件/回放）时按同一规则本地推断。纯函数。
 import type { ObservationVM, RoundVM, UsageDigest } from '../types/domain';
 
-export interface RoundsResult {
+interface RoundsResult {
   rounds: RoundVM[];
   // 轮次语义不适用的事件（执行器终端块等）原样透传，渲染层单独展示。
   others: ObservationVM[];

@@ -20,6 +20,7 @@ import (
 	"sort"
 
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+	"git.enjoye.top/enjoydream/bianque/tools/servers/a2ax"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/askops"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/datasources"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/kbx"
@@ -50,6 +51,12 @@ type Spec struct {
 // Description 源自各 server 的 pyproject.toml description，措辞已通用化（AIOps、
 // 多发行版），支持面以 platform/ 与各命令表的发行版集合为准。
 var all = []Spec{
+	{
+		Name:        "a2a",
+		APIVersion:  "0.1.0",
+		Description: "A2A federation bridge MCP Server - delegate tasks to remote A2A agents (agent card discovery + message/send, non-streaming minimal loop)",
+		Register:    a2ax.Register,
+	},
 	{
 		Name:        "ask-ops",
 		APIVersion:  "0.1.0",

@@ -128,11 +128,8 @@ type DispatchPolicy struct {
 }
 
 // Effective 解析指针语义：本条目声明优先，未声明字段回落表级缺省，再回落代码缺省 (1,false)。
-func (p *DispatchPolicy) Effective(def DispatchPolicy) DispatchPolicy {
+func (p DispatchPolicy) Effective(def DispatchPolicy) DispatchPolicy {
 	out := DispatchPolicy{SameDomainFailover: def.SameDomainFailover, CrossDomain: def.CrossDomain}
-	if p == nil {
-		return out
-	}
 	if p.SameDomainFailover != nil {
 		out.SameDomainFailover = p.SameDomainFailover
 	}
@@ -176,8 +173,8 @@ type RouteEntry struct {
 type RoutingTable struct {
 	Disambiguation   []DisambigRule  `yaml:"disambiguation"`
 	Agents           []*RouteEntry   `yaml:"agents"`
-	HardRules        []HardRule      `yaml:"-"` // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
-	TermMap          []TermEntry     `yaml:"-"` // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
+	HardRules        []HardRule      `yaml:"-"`                 // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
+	TermMap          []TermEntry     `yaml:"-"`                 // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
 	DispatchDefaults *DispatchPolicy `yaml:"dispatch_defaults"` // 表级调度策略缺省（_shared/agents.yaml；条目未声明段回落至此）
 
 	entries []*RouteEntry

@@ -37,6 +37,12 @@ mcp:
       enabled: true
       command: ["${BQ_TOOLS_BIN}", "script-assistant"]
       timeout: 2m
+    # A2A 联邦桥（专家调度设计 2026-09-24 阶段三，默认关）：把远端 A2A agent 桥接为
+    # 工具面——专家经 a2a_task_send 委派远端 agent（bq-markettool a2a-import 导入专家包）。
+    # a2a:
+    #   enabled: false
+    #   command: ["${BQ_TOOLS_BIN}", "a2a"]
+    #   timeout: 2m
     # K8s 场景扩展（A7 捷径，默认关；启用前装好 k8sgpt 二进制与 kubeconfig，见 docs/examples/k8s-pack/README.md）
     # k8sgpt:
     #   enabled: false

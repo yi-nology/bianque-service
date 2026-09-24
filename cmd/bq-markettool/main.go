@@ -9,7 +9,9 @@
 //	go run ./cmd/bq-markettool harvest  [-scope devops|all] [-mirror market/mirror] [-base-url https://openocta.com]
 //	go run ./cmd/bq-markettool convert [-mirror market/mirror] [-curation market/curation] \
 //	    [-experts experts] [-out experts] [-pack oo-devops] [-gen market/gen] [-force]
+//	go run ./cmd/bq-markettool a2a-import [-url https://agent.example] [-out experts] [-pack a2a-federation]
 //	（conf-merge 已退役：convert 直接产 <pack>/mcp/<server>.yaml definition 段）
+//	（a2a-import：远端 A2A agent card → 扁鹊专家包，专家调度设计 2026-09-24 阶段三）
 //
 // harvest 把三类资源全量拉成本地镜像（index.json + zip/详情缓存）；convert 依 curation 增强
 // 层把镜像批量归化为扁鹊原生领域包（含员工 MCP 包声明 definition 与市场 MCP 归化报告）；
@@ -34,6 +36,8 @@ func main() {
 		err = cmdConvert(os.Args[2:])
 	case "conf-merge":
 		err = cmdConfMerge(os.Args[2:])
+	case "a2a-import":
+		err = cmdA2AImport(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)

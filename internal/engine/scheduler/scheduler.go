@@ -116,16 +116,16 @@ type Deps struct {
 	ChainAllowExecute bool
 	// 专家调度面（专家调度设计 2026-09-24 阶段一/二）：改派策略 conf 全局旋钮（条目/表级
 	// 声明优先，未声明字段由旋钮覆盖）+ Supervisor-lite 门控与模型。
-	FailoverSameDomain *int                // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）
-	FailoverCrossDomain *bool              // 瞬态错误跨域兜底全局覆盖；nil=条目/表级/代码缺省（false）
-	SupervisorEnabled   bool                // Supervisor-lite 总门（conf scheduler.supervisor_enabled，缺省关）
+	FailoverSameDomain  *int                    // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）
+	FailoverCrossDomain *bool                   // 瞬态错误跨域兜底全局覆盖；nil=条目/表级/代码缺省（false）
+	SupervisorEnabled   bool                    // Supervisor-lite 总门（conf scheduler.supervisor_enabled，缺省关）
 	SupervisorModel     einomodel.BaseChatModel // 调度员决策模型（缺省复用意图面同款 chat model；nil=探针/决策静默回落存量规则）
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
 type Scheduler struct {
-	deps atomic.Pointer[Deps] // 平台化热替换：reload/启停后整体原子换新（Swap）
-	capMu sync.Mutex          // 能力画像缓存锁（dispatch.go；TTL 30s）
+	deps  atomic.Pointer[Deps] // 平台化热替换：reload/启停后整体原子换新（Swap）
+	capMu sync.Mutex           // 能力画像缓存锁（dispatch.go；TTL 30s）
 	cap   *capabilityCache
 
 	mu      sync.Mutex

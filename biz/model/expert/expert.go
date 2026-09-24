@@ -36,6 +36,10 @@ type ExpertView struct {
 	Overridden bool `thrift:"overridden,17" form:"overridden" json:"overridden" query:"overridden"`
 	// 授予的 MCP server（血缘：专家→server）
 	Grants []string `thrift:"grants,18,default,list<string>" form:"grants" json:"grants" query:"grants"`
+	// 能力画像：历史执行量（bq_case_step 聚合；0=无数据）
+	Runs int64 `thrift:"runs,19" form:"runs" json:"runs" query:"runs"`
+	// 能力画像：成功率 0~1（无数据=0，前端显示 —）
+	SuccessRate float64 `thrift:"success_rate,20" form:"success_rate" json:"success_rate" query:"success_rate"`
 }
 
 func NewExpertView() *ExpertView {
@@ -117,6 +121,14 @@ func (p *ExpertView) GetGrants() (v []string) {
 	return p.Grants
 }
 
+func (p *ExpertView) GetRuns() (v int64) {
+	return p.Runs
+}
+
+func (p *ExpertView) GetSuccessRate() (v float64) {
+	return p.SuccessRate
+}
+
 var fieldIDToName_ExpertView = map[int16]string{
 	1:  "slug",
 	2:  "name",
@@ -136,6 +148,8 @@ var fieldIDToName_ExpertView = map[int16]string{
 	16: "file_skills",
 	17: "overridden",
 	18: "grants",
+	19: "runs",
+	20: "success_rate",
 }
 
 func (p *ExpertView) Read(iprot thrift.TProtocol) (err error) {
@@ -296,6 +310,22 @@ func (p *ExpertView) Read(iprot thrift.TProtocol) (err error) {
 		case 18:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField18(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 19:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField19(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 20:
+			if fieldTypeId == thrift.DOUBLE {
+				if err = p.ReadField20(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -618,6 +648,28 @@ func (p *ExpertView) ReadField18(iprot thrift.TProtocol) error {
 	p.Grants = _field
 	return nil
 }
+func (p *ExpertView) ReadField19(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Runs = _field
+	return nil
+}
+func (p *ExpertView) ReadField20(iprot thrift.TProtocol) error {
+
+	var _field float64
+	if v, err := iprot.ReadDouble(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SuccessRate = _field
+	return nil
+}
 
 func (p *ExpertView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -695,6 +747,14 @@ func (p *ExpertView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField18(oprot); err != nil {
 			fieldId = 18
+			goto WriteFieldError
+		}
+		if err = p.writeField19(oprot); err != nil {
+			fieldId = 19
+			goto WriteFieldError
+		}
+		if err = p.writeField20(oprot); err != nil {
+			fieldId = 20
 			goto WriteFieldError
 		}
 	}
@@ -1078,6 +1138,40 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 18 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 18 end error: ", p), err)
+}
+
+func (p *ExpertView) writeField19(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("runs", thrift.I64, 19); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Runs); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 19 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 19 end error: ", p), err)
+}
+
+func (p *ExpertView) writeField20(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("success_rate", thrift.DOUBLE, 20); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteDouble(p.SuccessRate); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 20 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 20 end error: ", p), err)
 }
 
 func (p *ExpertView) String() string {

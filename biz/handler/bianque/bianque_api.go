@@ -406,6 +406,16 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	resp := &expert.ListExpertsView{Groups: groups}
+	// 能力画像（专家调度设计阶段三透出）：执行量/成功率随列表下发（查询失败=零值，前端显示 —）
+	caps, _ := repo.ListExpertCapabilities(ctx, deps.DB)
+	capOf := func(slug string) (int64, float64) {
+		for _, cp := range caps {
+			if cp.Slug == slug {
+				return cp.Runs, cp.SuccessRate
+			}
+		}
+		return 0, 0
+	}
 	for _, m := range allSkills {
 		provides := nonNil(m.Provides)
 		resp.AllSkills = append(resp.AllSkills, &expert.ExpertSkillView{
@@ -415,7 +425,8 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	for i := range rows {
-		resp.Experts = append(resp.Experts, toExpertView(rows[i]))
+		runs, rate := capOf(rows[i].Slug)
+		resp.Experts = append(resp.Experts, toExpertView(rows[i], runs, rate))
 	}
 	mw.SuccessResp(c, resp)
 }

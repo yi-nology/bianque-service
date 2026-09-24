@@ -141,7 +141,7 @@ func toAuditItemViews(events []model.Event) []*audit.AuditItemView {
 }
 
 // toExpertView 名册行 → thrift 视图（spec 2026-09-10 §5）。
-func toExpertView(r service.ExpertRow) *expert.ExpertView {
+func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.ExpertView {
 	// thrift list 零值 nil 会序列化为 null，前端 .length 直接炸——统一归一空数组。
 	keywords, domain, symptoms := nonNil(r.Keywords), nonNil(r.Domain), nonNil(r.Symptoms)
 	if r.Extras == nil {
@@ -195,6 +195,8 @@ func toExpertView(r service.ExpertRow) *expert.ExpertView {
 		FileSkills:    r.FileSkills,
 		Overridden:    r.Overridden,
 		Grants:        grants,
+		Runs:          capRuns,
+		SuccessRate:   capRate,
 	}
 }
 

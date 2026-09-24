@@ -71,6 +71,14 @@ function ExpertCardInner({
           <Tag style={{ marginRight: 0 }}>{expert.route_group}</Tag>
         )}
         <Tag style={{ marginRight: 0 }}>{expert.kind}</Tag>
+        {/* 能力画像（专家调度设计阶段三透出）：历史执行量+成功率，无数据不显示（0 值=无数据） */}
+        {expert.runs != null && expert.runs > 0 && (
+          <Tooltip title="能力画像：历史执行量与成功率（调度改派排序依据）">
+            <Tag color={expert.success_rate !== undefined && expert.success_rate >= 0.8 ? 'green' : expert.success_rate !== undefined && expert.success_rate >= 0.5 ? 'gold' : 'red'} style={{ marginRight: 0 }}>
+              {expert.runs} 次 · {Math.round((expert.success_rate ?? 0) * 100)}%
+            </Tag>
+          </Tooltip>
+        )}
       </div>
       {expert.route_desc && (
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 4 }}>

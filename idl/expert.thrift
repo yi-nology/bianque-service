@@ -20,6 +20,8 @@ struct ExpertView {
     16: list<string> file_skills (api.json="file_skills")      // 文件基座技能名（agent.yaml 原样）
     17: bool overridden (api.json="overridden")                // 是否存在页面挂摘覆盖
     18: list<string> grants (api.json="grants")                // 授予的 MCP server（血缘：专家→server）
+    19: i64 runs               (api.json="runs")               // 能力画像：历史执行量（bq_case_step 聚合；0=无数据）
+    20: double success_rate    (api.json="success_rate")       // 能力画像：成功率 0~1（无数据=0，前端显示 —）
 }
 
 struct ExpertSkillView {

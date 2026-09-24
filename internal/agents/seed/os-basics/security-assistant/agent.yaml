@@ -50,6 +50,11 @@ route_keywords:
 - SELinux
 - KYSEC
 - AppArmor
+- 证书过期
+- 证书到期
+- 证书有效期
+- HTTPS 证书
+- SSL 证书
 route_group: security
 domain:
 - 安全
@@ -68,4 +73,5 @@ symptoms:
 - AppArmor
 - PAM
 - SSH
+- 证书过期
 pluggable: false

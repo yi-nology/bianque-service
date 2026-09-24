@@ -112,7 +112,7 @@ func TestSiblingInDomain(t *testing.T) {
 	if got := s3.siblingInDomain("specialists/k8s-health"); got != "" {
 		t.Fatalf("全禁用应返回空: %q", got)
 	}
-	// 未注册专家（k8s-pack 未装）→ 空串。
+	// 未注册专家（不存在 slug）→ 空串。
 	if got := s.siblingInDomain("specialists/k8s-health-notexist"); got != "" {
 		t.Fatalf("未注册应返回空: %q", got)
 	}

@@ -129,7 +129,7 @@ internal/
 ├── logredact/     # 日志脱敏（URL 凭据/键值对/Bearer 打码）
 ├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
 └── conf/          # 配置
-experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared+os-basics+k8s-pack）
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared+os-basics（含 K8s 域，原 k8s-pack 已并入））
                    #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；
                    #   oo-devops（26 数字员工+383 技能）为 market 管线构建产物，fresh clone 不存在，
                    #   需 `make market` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）

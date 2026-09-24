@@ -193,7 +193,7 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
 // 首轮跳过选路直派；校验失败 400）。policyMode 执行策略模式（spec 2026-09-14）：
 // confirm|auto|plan|full，空=conf 缺省档；创建后不可变更（一期不做运行中切换）。
-// k8sDefaultExpert K8s 集群目标会话的缺省绑定专家（k8sgpt 诊断面；k8s-pack）。
+// k8sDefaultExpert K8s 集群目标会话的缺省绑定专家（k8sgpt 诊断面；os-basics K8s 域，原 k8s-pack 并入）。
 const k8sDefaultExpert = "specialists/k8s-health"
 
 func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer) (*model.Session, error) {

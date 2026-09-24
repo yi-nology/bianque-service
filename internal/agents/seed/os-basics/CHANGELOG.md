@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 1.2.0 (2026-09-24)
+
+- 合并 k8s-pack：specialists/k8s-health（P2，k8sgpt 分析桥）+ k8s-node-diagnosis 技能并入本包，
+  插件页收敛为「内置核心（os-basics）+ 市场包（oo-devops）」两层；slug 不变，调度链绑定
+  （scheduler/flows.go 巡检扇出）不受影响。原 k8s-pack 1.0.0~1.1.0 历史并入本包线。
+- analyzers.yaml 合并 sysprobe 域映射与 k8sgpt 检查源声明；kubeconfig 凭证前提仅 K8s 域消费。
+
 ## 1.1.1 (2026-09-24)
 
 - 门面定位化：本包为主机/OS 域唯一入口（oo-devops 主机巡检/资源监控类技能已让位收敛至此）。

@@ -1,7 +1,8 @@
 api_version: 1
 name: os-basics
-version: 1.1.1
-description: 主机/OS 域唯一入口：磁盘、网络、内存、IO、安全等系统域专家与巡检技能，开箱即用。
+version: 1.2.0
+description: 内置核心诊断包：主机/OS（巡检、性能、内存、IO、网络、安全）+ Kubernetes 集群诊断（k8s-health + k8sgpt 分析桥），开箱即用。
+requires_credentials: [kubeconfig] # 仅 K8s 域（k8s-health/k8sgpt）消费，警告级声明；主机域零凭证依赖
 
 provides:
   experts:
@@ -11,9 +12,11 @@ provides:
     - specialists/network-analysis
     - workflow/system-patrol
     - specialists/security-assistant
+    - specialists/k8s-health
   skills:
     - security-process-detection
     - security-root-login-detection
     - security-ssh-attack
     - security-sudo-detection
+    - k8s-node-diagnosis
 changelog: CHANGELOG.md

@@ -37,7 +37,7 @@ mcp:
       enabled: true
       command: ["${BQ_TOOLS_BIN}", "script-assistant"]
       timeout: 2m
-    # K8s 场景扩展（A7 捷径，默认关；启用前装好 k8sgpt 二进制与 kubeconfig，见 docs/examples/k8s-pack/README.md）
+    # K8s 场景扩展（A7 捷径，默认关；启用前装好 k8sgpt 二进制与 kubeconfig，见 os-basics 包 README「K8s 集群诊断域」段（docs/examples/k8s-pack 为历史示例））
     # k8sgpt:
     #   enabled: false
     #   command: ["/usr/local/bin/k8sgpt", "serve", "--mcp"]

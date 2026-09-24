@@ -398,7 +398,7 @@ func cmdConvert(args []string) error {
 		"api_version": 1,
 		"name":        *pack,
 		"version":     ctx.packVersion,
-		"description": fmt.Sprintf("OpenOcta 生态运维技能包：%d 位数字员工 × %d 项运维技能，覆盖中间件、数据库、CI/CD、可观测与云厂商运维（主机域归 os-basics、K8s 集群域归 k8s-pack）",
+		"description": fmt.Sprintf("OpenOcta 生态运维技能包：%d 位数字员工 × %d 项运维技能，覆盖中间件、数据库、CI/CD、可观测与云厂商运维（主机与 K8s 集群域归内置核心包 os-basics）",
 			len(ctx.emittedExperts), len(ctx.emittedSkills)),
 		"provides": map[string]any{
 			"experts": ctx.emittedExperts,
@@ -409,7 +409,7 @@ func cmdConvert(args []string) error {
 	changelog := fmt.Sprintf("# CHANGELOG\n\n## 1.1.0 (2026-09-24)\n\n"+
 		"- 三包去重定界：规范化同名技能只落一份（站点多挂载/员工内嵌复刻，%d 条去重）；\n"+
 		"- 剔除非运维噪音（AI 多媒体/浏览器爬虫/个人效率/agent 自我基建/编程教程）与主机域技能（归 os-basics）；\n"+
-		"- k8s-manage-employee 并入 k8s-employee（K8s 集群域唯一入口 k8s-pack）。\n\n"+
+		"- k8s-manage-employee 并入 k8s-employee（K8s 集群域唯一入口 os-basics k8s-health）。\n\n"+
 		"## 1.0.0 (2026-09-22)\n\n- 首个统一格式版本：26 位数字员工 + 377 项运维技能；包声明 MCP definition；技能 frontmatter 统一版本。\n",
 		len(ctx.rep.Deduped))
 	if err := os.WriteFile(filepath.Join(packDir, "CHANGELOG.md"), []byte(changelog), 0o644); err != nil {

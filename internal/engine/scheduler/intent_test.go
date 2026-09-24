@@ -137,8 +137,8 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 	}{
 		// ② 优先级层（P0 → P4）。
 		{"检查SSH暴力破解风险", "specialists/security-assistant", "P0", "keyword", false}, // 域词短路后 P0 红线词「暴力破解」确定性守门先于消歧(与粘性链 P0 先于消歧对齐)
-		// k8s 劫持修复用例(「k8s集群诊断:检查…」→ specialists/k8s-health)依赖外置 k8s-pack,
-		// 本地 SeedFS 无该包,见 215 实弹验收;explicitDomainKeyword 纯函数单测在同包。
+		// k8s 劫持修复用例(「k8s集群诊断:检查…」→ specialists/k8s-health)依赖 specialists/k8s-health（已随 os-basics 进 seed）,
+		// 包随 os-basics seed 落盘;explicitDomainKeyword 纯函数单测在同包。
 		{"帮我做一次全盘巡检", "workflow/system-patrol", "P1", "keyword", false},
 		{"服务器告警了", "workflow/fault-diagnosis", "P1", "keyword", false},
 		{"内存OOM了", "workflow/fault-diagnosis", "P1", "keyword", false},

@@ -348,7 +348,7 @@ d=json.load(sys.stdin)['data']
 print(len(d['experts']), ','.join(e['slug'] for e in d['experts']))
 " 2>/dev/null; }
 
-# P1 名册 + 基座锁（名册含 oo 归化员工/k8s-pack，随 dev 树伸缩；下限=基座 23）
+# P1 名册 + 基座锁（名册含 oo 归化员工/k8s-health（并入 os-basics），随 dev 树伸缩；下限=基座 23）
 P1=$(experts_of)
 P1N=$(echo "$P1" | cut -d' ' -f1)
 [ "${P1N:-0}" -ge 23 ] && pass "P1 名册专家数≥23 (${P1N})" || fail "P1 名册专家数异常: ${P1}"
@@ -602,9 +602,9 @@ curl -s -m 5 "$BASE/api/v1/experts" | grep -q "demo-e2e-pod" && fail "P11 禁用
 curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/enable" -d '{"enabled":true}' > /dev/null
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q "demo-e2e-pod" && pass "P11 重新启用回归" || fail "P11 启用未回归"
 
-[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/k8s-pack/enable" -d '{"enabled":false}')" = "403" ] \
+[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/enable" -d '{"enabled":false}')" = "403" ] \
   && pass "P11 core 禁用 403" || fail "P11 core 禁用应 403"
-[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/k8s-pack/uninstall" -d '{}')" = "403" ] \
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/uninstall" -d '{}')" = "403" ] \
   && pass "P11 core 卸载 403" || fail "P11 core 卸载应 403"
 
 sed -i.bak 's/version: 1.0.0/version: 1.0.1/' "$P11_BUNDLE/pack.yaml" && rm -f "$P11_BUNDLE/pack.yaml.bak"
@@ -917,7 +917,7 @@ echo "$RL2" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
 ws=[w for w in (d.get('warnings') or [])]
-# 只验本用例目标：demo-credpack 的 mysql 前提警告已消除。k8s-pack 的 kubeconfig/k8sgpt
+# 只验本用例目标：demo-credpack 的 mysql 前提警告已消除。os-basics 的 kubeconfig/k8sgpt（K8s 域 standing 警告）
 # 属场景 standing 警告（A7 环境常备、开发环境常缺），不在此清零。
 assert not any('mysql' in w and 'requires_credentials' in w for w in ws), 'warnings=' + ' '.join(ws)
 print('P20-clean')" 2>/dev/null | grep -q "P20-clean" && pass "P20 录实例后警告消除" || fail "P20 警告应消除: $RL2"
@@ -1639,7 +1639,7 @@ A62_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
   -d '{"entry":"patrol","input":"做一次全身体检","host":"localhost"}' \
   | jget "data.session_id")
 [ "$(wait_session "$A62_SID" 90)" = "succeeded" ] && pass "A62 巡检会话 succeeded" || fail "A62 会话终态"
-# 全量路径域数随 dev 树伸缩（k8s-pack 等扩展域 specialists/k8s-health 合法加入巡检）；
+# 全量路径域数随 dev 树伸缩（K8s 域 specialists/k8s-health 随 os-basics 合法加入巡检）；
 # 判别本意=「非 analyzer_first 单域全量」：≥4 保留判别力（单域路径=1），合议恰 1 条由下一条守。
 A62_SP=$(steps_of "$A62_SID" | grep -c 'specialists/')
 [ "${A62_SP:-0}" -ge 4 ] && pass "A62 全量路径≥4 域专家子步 (${A62_SP})" || fail "A62 解释域数异常 (${A62_SP}): $(steps_of "$A62_SID")"

@@ -1,5 +1,8 @@
 # k8s-pack：K8s 场景扩展包（A7 捷径——挂 k8sgpt，不自研 client-go）
 
+> **已归档（2026-09-24）**：本示例包已并入 os-basics（pack 1.2.0），现役内容与
+> 部署文档见 `internal/agents/seed/os-basics/README.md`「K8s 集群诊断域」段；本目录仅留档。
+
 > A7 改进项（spec docs/superpowers/specs/2026-09-14-aiops-uplift-design §7；
 > 立项拍板 docs/superpowers/specs/2026-09-15-a5-a7-kickoff-decision 决策点 2/5）。
 > k8sgpt 0.4.39 实测：**MCP 走 `--mcp-http` 的 streamable HTTP**（stdio 形态在同版本

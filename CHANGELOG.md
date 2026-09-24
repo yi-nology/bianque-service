@@ -3,6 +3,15 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-24 · 批次五十五：插件三包收敛为两包（oo-devops 去重 + os-basics 兼并 k8s-pack）
+
+### Changed
+- **oo-devops 去重**（b4e47d2）：377→189 技能——convert 内建规范化同名去重（normKey，-ooN 改名根治；
+  员工 skip slug 维度修复；内嵌技能员工域 skip）；curation 剔除 135 项非运维噪音与 5 项主机域让位；
+  k8s-manage-employee 并入 k8s-employee；门面计数动态化（1.1.0）。
+- **os-basics 1.2.0 兼并 k8s-pack**：specialists/k8s-health（P2，k8sgpt 桥）+ k8s-node-diagnosis 并入，
+  slug 不变调度链无感；插件页收敛为「内置核心 + 市场包」两层；kubeconfig 凭证前提随迁（警告级）。
+
 ## [Phase③] - 2026-09-21 · 批次四十四：模型调用并发治理（对标 ZCode workflow-concurrency-governor）
 
 背景：扇出场景（故障链 4 路并行专项、巡检多域、并行链分支）同时打同一模型端点，

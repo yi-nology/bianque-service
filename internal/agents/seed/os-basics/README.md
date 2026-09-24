@@ -1,4 +1,20 @@
-# k8s-pack：K8s 场景扩展包（A7 捷径——挂 k8sgpt，不自研 client-go）
+# os-basics：内置核心诊断包
+
+两域合一：**主机/OS**（巡检、性能、内存、IO、网络、安全，sysprobe 确定性分析器驱动，
+开箱即用）+ **Kubernetes 集群诊断**（k8s-health 专家 + k8sgpt 分析桥，A7 捷径——挂
+k8sgpt，不自研 client-go）。
+
+原 k8s-pack 已于 1.2.0 并入本包（slug `specialists/k8s-health` 不变，调度链绑定不受影响）；
+oo-devops（市场包）的主机巡检/资源监控类技能已让位收敛至本包。
+
+## 主机/OS 域
+
+- 专家：workflow/system-patrol（巡检 P1）、workflow/perf-tuning、specialists/{memory,io,
+  network,security}-analysis/assistant
+- 技能：安全域 4 项（ssh 爆破 / root 登录 / sudo / 进程）
+- analyzers.yaml：域 slug → sysprobe 检查器组映射（A1）；缺省 source 为 sysprobe
+
+## K8s 集群诊断域（原 k8s-pack）
 
 > A7 改进项（spec docs/superpowers/specs/2026-09-14-aiops-uplift-design §7；
 > 立项拍板 docs/superpowers/specs/2026-09-15-a5-a7-kickoff-decision 决策点 2/5）。
@@ -6,7 +22,7 @@
 > 会被 serve 基座的 metrics/api 端口绑定拖死），bianque 侧以 **url 模式**挂载。
 > 本包已按 0.4.39 实弹工具名终稿（2026-09-15，kind 集群实测）。
 
-## 1. 部署 k8sgpt sidecar（实例级前置）
+### 1. 部署 k8sgpt sidecar（实例级前置）
 
 ```bash
 brew install k8sgpt            # 或官方二进制
@@ -24,7 +40,7 @@ k8sgpt serve --mcp -b localai --mcp-http \
 端口注意：serve 基座**必然绑定** metrics/api 端口——多实例部署用不同 `-p/--metrics-port/
 --mcp-port` 区分，避免互踩。
 
-## 2. 挂载 bianque（etc/config-*.yaml → mcp.servers）
+### 2. 挂载 bianque（etc/config-*.yaml → mcp.servers）
 
 ```yaml
 mcp:
@@ -37,29 +53,28 @@ mcp:
       # 第三方二进制才需要显式 selfcheck: false。
 ```
 
-## 3. 包安装与实弹
+### 3. 启用与实弹
 
-1. `cp -r docs/examples/k8s-pack <experts 目录>/`（pack-lint 过校验矩阵）；
+1. 本包随 seed 落盘（无需安装）；确认 `experts/os-basics/` 名册含 specialists/k8s-health；
 2. 凭证页建 `kubeconfig` 凭证实例（staging 物化，sidecar `--kubeconfig` 指向）；
 3. 巡检输入带 K8s 症状词（pod重启/crashloop/节点NotReady…）→ trimPatrolDomains 命中
    k8s-health → analyzerFirst 经检查源适配器调 `analyze`（explain=false，纯诊断数据）→
    findings 映射统一信封（flows_k8sgpt.go）→ 仅涉事域解释子步；
 4. 单会话路径：创建会话绑定 `specialists/k8s-health`，专家按需调 k8sgpt 工具。
 
-## 4. 包结构
+### 4. K8s 域结构
 
 ```
-k8s-pack/
-├── pack.yaml            # api_version/name/version/requires_credentials=[kubeconfig]
-├── analyzers.yaml       # 域 slug → 检查器组 + source: k8sgpt（检查源适配器入口）
-├── k8s-health/          # 巡检域专家（agent.yaml + prompt.md）
-│   ├── agent.yaml
-│   └── prompt.md
-└── skills/
-    └── SKILL.md
+os-basics/
+├── analyzers.yaml       # 含 k8s-health → groups:[k8s] + source: k8sgpt（检查源适配器入口）
+└── k8s-health/          # 巡检域专家（agent.yaml + prompt.md）
+    ├── agent.yaml
+    └── prompt.md
 ```
 
-## 5. 版本与风险
+（技能 skills/k8s-node-diagnosis 与主机域技能同目录。）
+
+### 5. 版本与风险
 
 - 工具名以 0.4.39 实测为准：`analyze / cluster-info / get-logs / get-resource /
   list-events / list-namespaces / list-resources / list-filters / add-filters /

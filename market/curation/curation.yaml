@@ -18,7 +18,7 @@
 #
 # 去重分层（2026-09-24 三包去重重构）：规范化同名（CamelCase/kebab/员工内嵌复刻）由
 # convert 内建 normKey 去重根治（-ooN 不再产生）；本文件只做编辑决策（噪音/让位/刷量）。
-# 三包域边界：os-basics=主机/OS 唯一入口，k8s-pack=K8s 集群诊断唯一入口，oo-devops=
+# 两包域边界：os-basics=主机/OS+K8s 集群诊断唯一入口（k8s-health），oo-devops=
 # 生态组件运维（中间件/数据库/CI/CD/可观测/云厂商）。
 #
 # 关键词纪律：P6 禁裸泛词（须复合限定）；全部为 P6，跨员工不得重复同词；
@@ -64,7 +64,7 @@ skills:
   #   a) 非运维噪音：AI 多媒体生成/浏览器爬虫/个人效率/agent 自我基建/编程语言教程——
   #      站点分类树脏数据混入 DevOps 子树；
   #   b) 跨包让位：主机/OS 域唯一入口=os-basics（system-patrol 等 6 专家），oo 不留
-  #      主机巡检/资源监控类技能；K8s 集群诊断唯一入口=k8s-pack@P2；
+  #      主机巡检/资源监控类技能；K8s 集群诊断唯一入口=os-basics k8s-health@P2；
   #   c) 同题刷量副本：规范化同名（-ooN/大小写孪生）已由 convert 内建去重根治，此处只
   #      收规范化键不同但同题的刷量副本。
   skip:
@@ -225,7 +225,7 @@ skills:
 
 employees:
   # k8s-manage-employee 并入 k8s-employee（2026-09-24 三包去重）：同域双员工是能力重复，
-  # K8s 集群诊断唯一入口=k8s-pack@P2，oo 侧 k8s-employee 一个承接全部 P6 兜底词。
+  # K8s 集群诊断唯一入口=os-basics k8s-health@P2，oo 侧 k8s-employee 一个承接全部 P6 兜底词。
   skip: [k8s-manage-employee]
   # tools 工具面矩阵（接入重构 2026-09-19）——授予原则（员工=方法论+扁鹊自有工具面）：
   #   ask-ops              全员必授：主机采集面（只读，平台通用底座）
@@ -288,14 +288,14 @@ employees:
     k8s-employee:
       route_group: kubernetes
       # 2026-09-24 承接 k8s-manage-employee（已 skip）的运维/排障词；symptoms 不收
-      # 「节点NotReady/调度失败」：与 k8s-pack@P2 跨层重复（同原 k8s-manage 纪律）。
+      # 「节点NotReady/调度失败」：与 os-basics k8s-health@P2 跨层重复（同原 k8s-manage 纪律）。
       route_keywords: [k8s集群查询, pod管理, k8s运维, k8s故障排查]
       symptoms: [Pod重启循环, 镜像拉取失败, CrashLoopBackOff]
       tools: [{server: ask-ops}, {server: terminal-assistant}]
     k8s-manage-employee:           # 已 skip（2026-09-24 并入 k8s-employee），条目留档
       route_group: kubernetes
       route_keywords: []
-      # symptoms 不收「节点NotReady/调度失败」：与 k8s-pack@P2 跨层重复（警告噪音），
+      # symptoms 不收「节点NotReady/调度失败」：与 os-basics k8s-health@P2 跨层重复（警告噪音），
       # 且 P2 命中时 P6 兜底永不触达——重复词只留 P2 一份。
       symptoms: []
       tools: [{server: ask-ops}, {server: terminal-assistant}]

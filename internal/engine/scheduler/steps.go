@@ -167,9 +167,12 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 			OnViolation: func(v runner.IdentityViolation) {
 				violMu.Lock()
-				defer violMu.Unlock()
 				shortID, _ := pairer.annotateViolation(argsDigest(v.Args), v.Kind)
 				obs.violation(shortID, v.Kind)
+				violMu.Unlock()
+				// 发布在锁外：s.pub 同步落库（InsertEvent 5s 超时）+ 广播，DB 抖动时不拖住
+				// 并行工具 goroutine 的其余违规回调——锁只保护 pairer/obs 共享状态，事件间
+				// 相对次序本就无语义约束（call_id 可关联）。
 				s.pub(sid, cid, &stepID, eventbus.EventToolIdentityViolation, "error", map[string]any{
 					"agent": slug, "tool": v.Tool, "call_id": shortID, "violation": v.Kind,
 					"requested": v.Requested, "resolved": v.Resolved, "checksum": v.Checksum})

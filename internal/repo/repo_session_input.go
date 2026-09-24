@@ -114,6 +114,14 @@ func SettleSessionInputs(ctx context.Context, db *gorm.DB, sessionID, status, re
 	return res.RowsAffected, res.Error
 }
 
+// discardAdmitted 既有 admitted 条目按 takeover 语义结算（Takeover/Promote 双路径
+// 共用的结算 UPDATE 曾逐份手写两份）。
+func discardAdmitted(tx *gorm.DB, sessionID string) error {
+	return tx.Model(&model.SessionInput{}).
+		Where("session_id = ? AND status = ?", sessionID, InputAdmitted).
+		Updates(map[string]any{"status": InputDiscarded, "reason": InputReasonTakenOver, "consumed_at": time.Now()}).Error
+}
+
 // TakeoverSessionInput 接管覆写（P1-1）：既有 admitted 全部结算为 taken_over（文本仍在
 // user_input 事件流，下一轮历史不丢），新接管条目插入。status='running' 条件守卫——
 // 零行 = 会话已不在 running，调用方回退排队路径。
@@ -132,9 +140,7 @@ func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text stri
 		if res.RowsAffected == 0 {
 			return nil
 		}
-		if err := tx.Model(&model.SessionInput{}).
-			Where("session_id = ? AND status = ?", sessionID, InputAdmitted).
-			Updates(map[string]any{"status": InputDiscarded, "reason": InputReasonTakenOver, "consumed_at": time.Now()}).Error; err != nil {
+		if err := discardAdmitted(tx, sessionID); err != nil {
 			return err
 		}
 		if err := tx.Create(&model.SessionInput{
@@ -171,9 +177,7 @@ func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inp
 		if res.RowsAffected == 0 {
 			return nil
 		}
-		if err := tx.Model(&model.SessionInput{}).
-			Where("session_id = ? AND status = ?", sessionID, InputAdmitted).
-			Updates(map[string]any{"status": InputDiscarded, "reason": InputReasonTakenOver, "consumed_at": time.Now()}).Error; err != nil {
+		if err := discardAdmitted(tx, sessionID); err != nil {
 			return err
 		}
 		if err := tx.Model(&row).Updates(map[string]any{

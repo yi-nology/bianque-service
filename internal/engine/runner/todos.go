@@ -37,10 +37,16 @@ type TodoStore interface {
 	Replace(sessionID string, todos []Todo) []Todo
 }
 
+// memTodoCap 进程内清单的会话数上限：条目仅在各会话持续写入，此前无淘汰——长跑进程
+// 按历史会话数无界增长。清单是计划脚手架（会话终态后即无消费方），FIFO 驱逐最旧会话
+// 不损业务语义。
+const memTodoCap = 512
+
 // MemTodoStore 进程内实现（单副本缺省；重启丢失可接受=计划脚手架边界）。
 type MemTodoStore struct {
-	mu   sync.Mutex
-	data map[string][]Todo
+	mu    sync.Mutex
+	data  map[string][]Todo
+	order []string // 插入序（容量上限的 FIFO 驱逐依据；重复 Replace 不改序）
 }
 
 func NewMemTodoStore() *MemTodoStore { return &MemTodoStore{data: map[string][]Todo{}} }
@@ -56,6 +62,16 @@ func (s *MemTodoStore) Get(sessionID string) []Todo {
 func (s *MemTodoStore) Replace(sessionID string, todos []Todo) []Todo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.data == nil { // 直构零值兼容（tests）
+		s.data = map[string][]Todo{}
+	}
+	if _, exists := s.data[sessionID]; !exists {
+		s.order = append(s.order, sessionID)
+		if len(s.order) > memTodoCap {
+			delete(s.data, s.order[0])
+			s.order = s.order[1:]
+		}
+	}
 	out := make([]Todo, len(todos))
 	copy(out, todos)
 	s.data[sessionID] = out

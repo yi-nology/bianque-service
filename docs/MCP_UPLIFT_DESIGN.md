@@ -1,12 +1,15 @@
-# MCP 面改进设计——对标 ZCode（已拍板待实施）
+# MCP 面改进设计——对标 ZCode（批次 A 已实施）
 
-> 状态：**已拍板待实施**（2026-09-24：勘探成文 → 用户四点拍板「按推荐做、并发/串行
-> 可切换、oo- 旧段不保留、_meta 做、OAuth 做」，拍板记录见 §6）。本文盘 bianque
-> MCP 面现状，对标 ZCode 源码（本机 `~/my_project/ZCode-ref`，TS monorepo）的 MCP
-> 服务器设计。证据两路并行勘探（ZCode 源码 + 本仓现状），三处承重结论（双重观察
-> 包装 / 工具列表无缓存 / InvokeTool 装饰缺口）经主会话亲读源码复核实锤；§7 三项
-> 详细设计的关键可行性已在 mcp-go v0.43.0 模块源码逐一验证（file:line 在案）。
-> 实施分三批：A=P0+可切换并发、B=P1+_meta、C=OAuth（§7.4）。
+> 状态：**批次 A 已实施**（2026-09-25，分支 `feat/mcp-batch-a` 三笔 5f08a49..fb02813：
+> agentkit v0.10.19 目录层 + 双包裹摘除/InvokeTool 对齐 + 可切换并发三档 + 注解消费 +
+> 配置清账；单测 42 包全绿、lint/fmt/architecture 三门绿、**e2e 527/0 全绿**（隔离
+> 端口 8946 实测）。分支待主树并行批次落地后合并。批次 B（状态面/超时分层/预算
+> 分级/观测面/`_meta` 透传/启停两态/风险徽标，§7.4）与批次 C（OAuth，§7.3）未动工。
+> 本文盘 bianque MCP 面现状，对标 ZCode 源码（本机 `~/my_project/ZCode-ref`，
+> TS monorepo）的 MCP 服务器设计。证据两路并行勘探（ZCode 源码 + 本仓现状），三处
+> 承重结论（双重观察包装 / 工具列表无缓存 / InvokeTool 装饰缺口）经主会话亲读源码
+> 复核实锤；§7 三项详细设计的关键可行性已在 mcp-go v0.43.0 模块源码逐一验证
+> （file:line 在案）。
 
 ## 1. bianque MCP 面现状（file:line）
 

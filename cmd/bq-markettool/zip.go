@@ -178,22 +178,11 @@ func parseFlatFrontmatter(content string) (map[string]string, string) {
 }
 
 func sanitizeSkillName(s string) string {
-	s = strings.TrimSpace(s)
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	out := strings.Trim(b.String(), "-")
-	if out == "" {
-		out = "unnamed-skill"
-	}
+	out := sanitizeTo(strings.TrimSpace(s), func(r rune) bool {
+		return isASCIILetterDigit(r) || r == '-' || r == '_'
+	}, func(rune) byte { return '-' }, "-", "unnamed-skill")
 	if len(out) > 80 {
-		out = out[:80]
+		out = out[:80] // 白名单+替换后恒为 ASCII，按字节截断安全
 	}
 	return out
 }

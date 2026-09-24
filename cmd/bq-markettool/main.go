@@ -52,13 +52,15 @@ func usage() {
 	fmt.Fprint(os.Stderr, `bq-markettool — OpenOcta 三注册表本地镜像与离线归化
 
 用法:
-  bq-markettool harvest   [-scope devops|all] [-mirror market/mirror] [-base-url URL] [-delay-ms 60]
-  bq-markettool convert   [-mirror DIR] [-curation DIR] [-experts DIR] [-out DIR] [-pack NAME] [-gen DIR] [-force]
-  bq-markettool conf-merge -conf FILE -fragment FILE   （退役中，仅供存量站点）
+  bq-markettool harvest     [-scope devops|all] [-mirror market/mirror] [-base-url URL] [-delay-ms 60]
+  bq-markettool convert     [-mirror DIR] [-curation DIR] [-experts DIR] [-out DIR] [-pack NAME] [-gen DIR] [-force]
+  bq-markettool a2a-import  [-url URL] [-out experts] [-pack a2a-federation]
+  bq-markettool conf-merge  -conf FILE -fragment FILE   （退役中，仅供存量站点）
 
 子命令:
-  harvest     全量拉取三类资源到本地镜像（index.json + zip/详情缓存；重跑覆盖式刷新）
+  harvest     全量拉取三类资源到本地镜像（index.json + zip/详情缓存；重跑覆盖式刷新；单条失败 note-and-continue）
   convert     mirror+curation → 扁鹊原生领域包 + 员工 MCP 包声明 definition + 归化报告
+  a2a-import  远端 A2A agent card → 扁鹊专家包（专家调度设计 2026-09-24 阶段三）
   conf-merge  （退役中）把旧版 MCP conf 片段幂等并入目标 conf 的 mcp.servers
 `)
 }

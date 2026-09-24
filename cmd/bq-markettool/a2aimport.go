@@ -159,20 +159,14 @@ func fetchCardPublic(base string) (*a2aCard, error) {
 }
 
 func sanitizeSlug(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == '-' || r == '_' || r == ' ' || r == '.':
-			b.WriteByte('-')
+	return sanitizeTo(strings.ToLower(strings.TrimSpace(s)), func(r rune) bool {
+		return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+	}, func(r rune) byte {
+		if r == '-' || r == '_' || r == ' ' || r == '.' {
+			return '-'
 		}
-	}
-	out := strings.Trim(b.String(), "-")
-	if out == "" {
-		out = "agent"
-	}
-	return out
+		return 0 // 其余字符直接丢弃（原语义）
+	}, "-", "agent")
 }
 
 func yamlStr(s string) string {
@@ -208,5 +202,3 @@ func skillsList(c *a2aCard) string {
 }
 
 func orEmpty(s string) string { return strings.TrimSpace(s) }
-
-var _ = os.Stdout

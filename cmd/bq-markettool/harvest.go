@@ -107,9 +107,12 @@ func cmdHarvest(args []string) error {
 		}
 		entry := MirrorSkill{ID: s.Folder, Name: s.Name, Category: s.CategoryCn}
 
+		// 单条失败 note-and-continue（与 MCP/员工段同一容错口径——此前任一条抖动即整轮
+		// 作废，已下载的几百个 zip 不进 index，重跑从头再来）。
 		var det SkillDetail
 		if err := client.getJSON("/api/v1/skills/"+s.Folder, &det); err != nil {
-			return fmt.Errorf("技能 %s 详情: %w", s.Folder, err)
+			idx.Notes = append(idx.Notes, fmt.Sprintf("技能 %s(%s) 详情失败: %v", s.Name, s.Folder, err))
+			continue
 		}
 		detRel := filepath.ToSlash(filepath.Join("details", "skills", sanitizeName(s.Folder)+".json"))
 		if raw, err := json.MarshalIndent(det, "", "  "); err == nil {
@@ -122,7 +125,8 @@ func cmdHarvest(args []string) error {
 
 		zipRel := filepath.ToSlash(filepath.Join("zips", "skills", sanitizeName(s.Folder)+".zip"))
 		if err := client.saveZip("/api/v1/skills/"+s.Folder+"/download", filepath.Join(*mirror, zipRel)); err != nil {
-			return fmt.Errorf("技能 %s 下载: %w", s.Folder, err)
+			idx.Notes = append(idx.Notes, fmt.Sprintf("技能 %s(%s) 下载失败: %v", s.Name, s.Folder, err))
+			continue
 		}
 		entry.Zip = zipRel
 		if entry.Fingerprint == "" {
@@ -131,6 +135,9 @@ func cmdHarvest(args []string) error {
 		idx.Skills = append(idx.Skills, entry)
 	}
 	fmt.Printf("[skills] 收割 %d 条\n", len(idx.Skills))
+	// 分段落盘：skills 段收完先写一次——后续段崩溃时已收割技能仍可用（终版覆盖同一路径）。
+	// 部分版写盘失败不中断收割，终版写盘失败仍报错。
+	_ = writeIndex(filepath.Join(*mirror, "index.json"), idx)
 
 	// ── mcps ──
 	var mcps []MCPItem
@@ -177,12 +184,8 @@ func cmdHarvest(args []string) error {
 	}
 	fmt.Printf("[employees] 收割 %d 条\n", len(idx.Employees))
 
-	out, err := json.MarshalIndent(idx, "", "  ")
-	if err != nil {
-		return err
-	}
 	idxPath := filepath.Join(*mirror, "index.json")
-	if err := os.WriteFile(idxPath, out, 0o644); err != nil {
+	if err := writeIndex(idxPath, idx); err != nil {
 		return err
 	}
 	fmt.Printf("镜像快照 → %s（技能 %d / MCP %d / 员工 %d）\n", idxPath, len(idx.Skills), len(idx.MCPs), len(idx.Employees))
@@ -339,20 +342,18 @@ func subtreeNames(nodes []Category, rootName string) map[string]bool {
 }
 
 func sanitizeName(s string) string {
-	s = strings.TrimSpace(s)
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
+	return sanitizeTo(strings.TrimSpace(s), func(r rune) bool {
+		return isASCIILetterDigit(r) || r == '-' || r == '_' || r == '.'
+	}, func(rune) byte { return '_' }, "", "item")
+}
+
+// writeIndex 镜像索引落盘（skills 段收完先写部分版，全部段收完写终版覆盖同一路径）。
+func writeIndex(path string, idx MirrorIndex) error {
+	out, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
 	}
-	if b.Len() == 0 {
-		return "item"
-	}
-	return b.String()
+	return os.WriteFile(path, out, 0o644)
 }
 
 func fileSHA256(path string) string {

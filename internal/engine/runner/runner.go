@@ -64,7 +64,8 @@ type Runner struct {
 	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
 	builtin         map[string][]tool.BaseTool                                 // 内置工具（按 slug；兼容路径，授予化前遗留）
 	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
-	urlServers      map[string]bool                                            // url 模式 server 集（串行化包装判定，批次五十三续）
+	urlServers      map[string]bool                                            // url 模式 server 集（批次五十三续）
+	urlConcurrency  map[string]string                                          // url server 并发档 serial|annotations|concurrent（批次五十六；nil=全 serial 兼容旧装配）
 	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
@@ -141,11 +142,30 @@ func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
 	return r
 }
 
-// WithURLServers 注入 url 模式 server 集（这些 server 的工具调用走 per-server
-// 串行化——规避 k8sgpt 类上游并发崩溃，批次五十三续）。
+// WithURLServers 注入 url 模式 server 集（批次五十三续；这些 server 的工具调用走
+// per-server 并发治理，档位见 WithURLConcurrencyModes）。
 func (r *Runner) WithURLServers(m map[string]bool) *Runner {
 	r.urlServers = m
 	return r
+}
+
+// WithURLConcurrencyModes 注入 url server 生效并发档（server → serial|annotations|
+// concurrent；批次五十六可切换并发，conf mcp.concurrency 全局 + per-server 覆盖解析）。
+// 未注入的 url server 回落 serial（批次五十三语义，兼容旧装配与测试）。
+func (r *Runner) WithURLConcurrencyModes(m map[string]string) *Runner {
+	r.urlConcurrency = m
+	return r
+}
+
+// urlMode server 生效并发档（"" = 非 url server 或未装配）。
+func (r *Runner) urlMode(server string) string {
+	if m, ok := r.urlConcurrency[server]; ok {
+		return m
+	}
+	if r.urlServers[server] {
+		return "serial"
+	}
+	return ""
 }
 
 // WithAudit 注入操作审计门与留痕回调（链式；spec 2026-09-14-policy-modes-audit-gate-design）。
@@ -497,19 +517,21 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 	var mcpTools []tool.BaseTool
 	for _, t := range mcpGrants {
 		st, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
-		if err == nil {
-			st = mcpclient.WrapErrorAsObservation(st)
-		}
+		// 池出口已含 errorAsObservation + 自愈双层（agentkit v0.10.19 目录缓存），
+		// 这里不再二次包裹——bianque 旧副本双层包装已摘除。
 		if err != nil || len(st) == 0 {
 			mcpMissing = append(mcpMissing, t.Server)
 			continue
 		}
+		hints := r.pool.Hints(t.Server) // 目录注解快照（并发档与风险分级共用；v0.10.19）
+		mode := r.urlMode(t.Server)
 		for i, mt := range st {
 			if it, ok := mt.(tool.InvokableTool); ok {
-				// url server 串行化（批次五十三续）：per-server 排队规避上游并发崩溃。
-				if r.urlServers[t.Server] {
-					it = mcpclient.WithURLSerial(t.Server, it).(tool.InvokableTool)
-				}
+				name := toolName(mt)
+				safe := hints[name].ConcurrentSafe()
+				// url server 并发治理（批次五十六）：serial 整 server 互斥 /
+				// annotations 读读并行 / concurrent 直通。
+				it = mcpclient.WithURLConcurrency(t.Server, mode, safe, it).(tool.InvokableTool)
 				// 身份守卫最内层（先于一切包装——输出被截断/落盘/掩码后 checksum 校验即失效）；
 				// 非 use_skill 工具在守卫内部原样透传。
 				if r.guardEnabled && req.OnViolation != nil {
@@ -517,9 +539,15 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				}
 				wrapped := WithTimeoutFor(r.toolTimeout, it) // 请求级超时兜底（Pool.Timeout 只管建连）
 				if r.auditGate != nil && r.auditEmitter != nil {
-					name := toolName(mt)
+					// Mutating 判定（批次五十六）：注解显式只读 → 覆盖动词启发式
+					// （根治「run_analyzers」类「run*」误报）；注解缺失/非只读回落
+					// 动词启发——注解只降不升，第三方无注解工具不因缺注解升风险。
+					mutating := agentrun.IsMutatingTool(name)
+					if h, ok := hints[name]; ok && h.ReadOnly {
+						mutating = false
+					}
 					op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-						Tool: name, Mutating: agentrun.IsMutatingTool(name)}
+						Tool: name, Mutating: mutating}
 					wrapped = WithAuditGate(r.auditGate, op,
 						func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 				}
@@ -618,7 +646,8 @@ func toolName(t tool.BaseTool) string {
 }
 
 // InvokeTool 供编排面直调单个 MCP 工具（不经 LLM——A1 确定性巡检采集，spec
-// 2026-09-14-aiops-uplift-design §1）：复用采集面同一装饰链（超时+审计门），调用方
+// 2026-09-14-aiops-uplift-design §1）：与采集面同一装饰链（并发治理+超时+审计门+
+// 输出预算+掩码，批次五十六对齐——此前直调缺预算/掩码可无界炸上下文），调用方
 // 只传只读工具名；server 被页面禁用或池不可达即报错，由调度器回落存量路径。
 func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, argsJSON string) (string, error) {
 	if r.pool == nil {
@@ -628,10 +657,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		return "", fmt.Errorf("MCP server %s 已被禁用", server)
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
-	tools, err := r.pool.Tools(ctx, specs)
-	if err == nil {
-		tools = mcpclient.WrapErrorAsObservation(tools)
-	}
+	tools, err := r.pool.Tools(ctx, specs) // 池出口已含 errorAsObservation，不再二次包裹
 	if err != nil {
 		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, err)
 	}
@@ -645,20 +671,33 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	if found == nil {
 		return "", fmt.Errorf("工具不可用: %s/%s", server, name)
 	}
-	found2 := tool.BaseTool(found)
-	if r.urlServers[server] {
-		found2 = mcpclient.WithURLSerial(server, found2)
+	hints := r.pool.Hints(server)
+	inner := tool.InvokableTool(found)
+	if mode := r.urlMode(server); mode != "" && mode != "concurrent" {
+		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), found).(tool.InvokableTool)
 	}
-	found, _ = found2.(tool.InvokableTool)
-	wrapped := WithTimeoutFor(r.toolTimeout, found)
+	wrapped := WithTimeoutFor(r.toolTimeout, inner)
 	if r.auditGate != nil && r.auditEmitter != nil {
-		// 编排面直调工具白名单（curated 只读集，代码评审管控）：动词启发式对
-		// run_analyzers/healthcheck 类「run*」命名误报变异，白名单显式覆盖——
-		// 审计门语义不变（照常留痕，readonly → auto_proceed）。
+		// 编排面直调工具白名单（curated 只读集，代码评审管控）+ 注解只读覆盖（批次
+		// 五十六）：动词启发式对 run_analyzers/healthcheck 类「run*」命名误报变异，
+		// 白名单与注解显式只读双重豁免——审计门语义不变（照常留痕，readonly →
+		// auto_proceed）。
+		mutating := agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name]
+		if h, ok := hints[name]; ok && h.ReadOnly {
+			mutating = false
+		}
 		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-			Tool: name, Mutating: agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name]}
+			Tool: name, Mutating: mutating}
 		wrapped = WithAuditGate(r.auditGate, op,
 			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
+	}
+	if r.outputBudget > 0 {
+		wrapped = WithOutputBudget(r.outputBudget, r.spillRoot, req, wrapped)
+	}
+	if r.maskEnabled {
+		masker := logredact.NewMasker()
+		masker.AddSecret(req.Host)
+		wrapped = WithRedactMask(masker, wrapped)
 	}
 	return wrapped.InvokableRun(ctx, argsJSON)
 }

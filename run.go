@@ -73,6 +73,7 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
+		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                       // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).                                         // A3/A4 输出治理
 		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
 		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
@@ -80,7 +81,17 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithAudit(policyGate, auditEmit)
 }
 
-// builtinURLServers 从有效 MCP 配置提取 url 模式且启用的 server 集（串行化判定）。
+// urlConcurrencyModes 解析各 url server 生效并发档（per-server 覆盖全局，缺省 serial；
+// 非法值已在 conf 装载期拒载）。
+func urlConcurrencyModes(servers map[string]conf.MCPServer, global string, urlServers map[string]bool) map[string]string {
+	out := make(map[string]string, len(urlServers))
+	for name := range urlServers {
+		out[name] = conf.EffectiveMCPConcurrency(servers, global, name)
+	}
+	return out
+}
+
+// builtinURLServers 从有效 MCP 配置提取 url 模式且启用的 server 集（并发治理判定）。
 func builtinURLServers(servers map[string]conf.MCPServer) map[string]bool {
 	out := map[string]bool{}
 	for name, s := range servers {

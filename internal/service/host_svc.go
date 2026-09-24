@@ -14,7 +14,6 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 )
 
 // probeToolServer / probeToolName 承载探测的 MCP server 与工具名。
@@ -59,9 +58,6 @@ func ValidHost(host string) bool {
 // 调用方序列化（两路入参构造与序列化错误文案各异）；nil pool 由调用方前置守卫。
 func invokeMCPTool(ctx context.Context, pool *agentkitmcp.Pool, opLabel, server, name, argsJSON string) (out string, latencyMS int64, reason string) {
 	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
-	if err == nil {
-		tools = mcpclient.WrapErrorAsObservation(tools)
-	}
 	if err != nil {
 		return "", 0, opLabel + "服务不可用: " + err.Error()
 	}

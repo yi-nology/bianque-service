@@ -156,8 +156,8 @@ type Config struct {
 		// 缺陷的保守档）；annotations=注解驱动（readOnly+idempotent 读读并行、
 		// 其余互斥，依赖 agentkit v0.10.19 目录注解）。concurrent 全并发档仅在
 		// per-server 提供（自担风险，不给全局缺省）。
-		Concurrency string `yaml:"concurrency"`
-		ToolTimeout Duration             `yaml:"tool_timeout"` // 单次 MCP 工具调用超时（覆盖 agent 采集面；调度器真执行路径暂为固定 120s），缺省 2m
+		Concurrency string   `yaml:"concurrency"`
+		ToolTimeout Duration `yaml:"tool_timeout"` // 单次 MCP 工具调用超时（覆盖 agent 采集面；调度器真执行路径暂为固定 120s），缺省 2m
 		// OutputBudget 单次工具输出预算字节（A4，spec 2026-09-14-aiops-uplift-design §4）：
 		// 超限头尾截断+全文落盘 spill_dir。0=缺省 64KB；负数=关闭。
 		OutputBudget int `yaml:"output_budget_bytes"`

@@ -3,6 +3,37 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-24 · 批次五十六：MCP 面对标 ZCode 批次 A（实锤缺陷修复 + 注解消费 + 可切换并发）
+
+设计：`docs/MCP_UPLIFT_DESIGN.md`（四决策点已拍板；本批=批次 A，批次 B=状态面/_meta、C=OAuth 后续）。
+
+### Fixed
+- **双层观察包装摘除**（实锤缺陷）：agentkit mcp 池出口本已 `WrapErrorAsObservation`，
+  `toolsFor`/`InvokeTool`/`toolsForServer`/`invokeMCPTool` 四处再包 bianque 副本一层，
+  两套类型幂等检查互不识别——全部摘除，`internal/mcpclient/observe.go` 副本删除
+  （该文件自注「待 agentkit 内置后可摘」，v0.10.19 起兑现）。
+- **InvokeTool 装饰链对齐采集面**：直调路径补 OutputBudget（此前链节点确定性直调
+  可无预算炸上下文）+ RedactMask；此前仅超时+审计门。
+
+### Changed
+- **url 并发治理三档可切换**（前身=批次五十三全量串行化）：`mcp.concurrency`
+  全局 `serial|annotations`（缺省 serial）+ per-server `serial|annotations|concurrent|
+  default` 覆盖；annotations=注解驱动读读并行（`ConcurrentSafe`=readOnly+idempotent，
+  对标 ZCode）、serial=整 server 互斥（k8sgpt 上游并发缺陷保守档）、concurrent=直通。
+- **agentkit v0.10.19**（双远端已发）：工具目录层——tools/list 建连后仅走线一次缓存
+  （此前每次专家装配/直调全量走线）+ 注解归一提取 `Pool.Hints()`；eino-ext
+  components/tool/mcp 依赖随之移除（转换自持）。
+- **审计门 Mutating 注解覆盖**：注解显式只读 → 覆盖动词启发式（根治「run_analyzers」
+  类「run*」误报）；注解缺失/非只读回落动词启发——只降不升，第三方无注解工具不升险。
+- **tools/ 只读注解全量补齐**：`serverkit.ReadOnly()` 助手 + 35 个采集/查询类工具
+  挂注解（44 工具中 9 个执行/写类保持缺省 destructive）；README 计数 8/42→9/44 修正。
+
+### Added
+- **MCPServer conf 严格校验**（对标 ZCode 严格 schema）：未知配置键启动即拒载
+  （此前静默忽略成「看似生效实则缺省」潜伏），并发档非法值同处拒载；单测钉住。
+- etc/config-local.yaml 旧 OpenOcta 市场 MCP 段删除（8 条 enabled:false 与包声明
+  7 yaml 双事实源漂移，包声明已是唯一事实源）。
+
 ## [Phase③] - 2026-09-24 · 批次五十五：插件三包收敛为两包（oo-devops 去重 + os-basics 兼并 k8s-pack）
 
 ### Changed

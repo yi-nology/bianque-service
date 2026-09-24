@@ -249,8 +249,6 @@ otel: # OpenTelemetry 被动观测面；endpoint 空 = noop 零开销
 auth:
   enabled: false # 开发/联调模式：API 全放行（缺省翻转为 true，见 conf.AuthEnabled）
   admin_password: admin # 开发播种口令（显式 admin 值登录响应带改密标记；缺省随机生成）
-  # 匿名配额本地放大（缺省 5/天）：金标准评测 20 工单与联调会打满——auth 关闭时
-  # Bearer 不被解析（-mint 的 admin token 无效），放大配额是唯一解；生产 215 独立配置。
-  anon_quota:
-    daily_questions: 9999 # 注意：yaml 键是 daily_questions（非 daily——写错静默无效，实弹一次）
-    ip_daily: 9999
+  # 注意：勿在此加 anon_quota——eval-golden/A76 的配置生成器会文本注入自己的 anon_quota
+  # 块，重复键直接 YAML 报错（实弹 2026-09-24）；金标准评测的配额覆盖由 run.sh 生成
+  # etc/config-eval.yaml 自带。

@@ -25,7 +25,7 @@ export BQ_SERVER_PORT="$PORT"
 export BQ_SQLITE_PATH="$DATA/bianque.db"
 unset BQ_LLM_MOCK
 go build -o "$BIN" . || exit 1
-("./$BIN" -env local > "$OUT/server.log" 2>&1 &)
+("./$BIN" -env eval > "$OUT/server.log" 2>&1 &)
 
 for i in $(seq 1 40); do
   curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' && break
@@ -33,9 +33,19 @@ for i in $(seq 1 40); do
 done
 curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' || { echo "服务未就绪（见 $OUT/server.log）"; exit 1; }
 # 身份修复（2026-09-24）：auth.enabled=false 的实例仍受匿名提问配额（5 问/天）约束，
-# 第 6 条起全部 create-failed——mint admin token（admin 配额豁免）带身份调用。
-EVAL_TOK=$(./"$BIN" -env local -mint eval-runner 2>/dev/null | tail -1)
-[ -n "$EVAL_TOK" ] || { echo "mint 失败"; exit 1; }
+# 第 6 条起全部 create-failed。配额覆盖走自生成 etc/config-eval.yaml（config-local +
+# anon_quota 放大；-mint admin token 不可行——auth 关闭时 Bearer 不被解析）。
+# A76 同款文本生成机制；勿把 anon_quota 写回 config-local（A76 生成器会撞重复键）。
+python3 -c '
+import re
+src = open("etc/config-local.yaml", encoding="utf-8").read()
+head, sep, tail = src.partition("\nauth:\n")
+assert sep, "config-local 缺 auth 段，eval 前置假设漂移"
+tail = re.sub(r"\n[ \t]*anon_quota:\n(\n|[ \t].*\n|\n)*", "\n", tail, count=1)
+quota = "  anon_quota:\n    daily_questions: 9999\n    ip_daily: 9999\n"
+open("etc/config-eval.yaml", "w", encoding="utf-8").write(head + sep + quota + tail)
+'
+curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' && echo "⚠ 8946 仍有存活实例（新配置未生效）"
 echo "服务就绪 :${PORT}，报告目录 $OUT"
 
 summary="$OUT/summary.csv"

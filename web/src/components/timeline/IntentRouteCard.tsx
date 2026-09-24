@@ -118,7 +118,9 @@ export function IntentRouteCard(props: {
   const hasDetail = hasTrace || !!target || !!priority || !!slots;
   const showOptions = !!question && !!options && options.length > 0 && !!onAnswer;
   const plainSource = SOURCE_PLAIN[source];
-  const shortTarget = target ? target.split('/').pop() : '';
+  // self/websearch 不是专家：回落「意图分析」卡面，不渲染「已路由到 self 专家」误导句
+  const isConcept = target === 'self' || target === 'platform/websearch';
+  const shortTarget = target && !isConcept ? target.split('/').pop() : '';
 
   return (
     <Card size="small">

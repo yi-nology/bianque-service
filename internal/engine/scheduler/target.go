@@ -40,6 +40,11 @@ var targetK8sCues = []string{"k8s", "kubernetes", "集群", "pod", "命名空间
 // targetHostCues 远程主机词面：初问回答里点名「主机/SSH」等即推进到待主机名态。
 var targetHostCues = []string{"远程主机", "linux主机", "linux 主机", "ssh", "主机", "服务器", "机器"}
 
+// targetRemoteQualifiers 远程限定词：与主机词面**共现**时表达「某台非本机机器（未具名）」
+// ——「生产服务器磁盘满了」「线上机器负载高」直进待主机名态，不再落本机/远程/集群三选项
+// 笼统菜单。单独出现不构成信号（「服务器」可以是本机）。
+var targetRemoteQualifiers = []string{"远程", "线上", "生产", "机房", "别的机器", "另一台"}
+
 // targetIPRe 文本目标信号的 IP 抽取（四段十进制；hostRe 字符集天然合法）。
 var targetIPRe = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}`)
 
@@ -188,7 +193,7 @@ func targetAskOptions(creds []string) []ClarifyOption {
 // 消解（本机词面 > IP > 唯一集群 + K8s 词面 > 点名凭证），无信号才改写为 clarify 反问。
 // 返回 true=已改写为反问（maybeTermClarify 同轮让位——一次只问一件事，目标是更基础的
 // 分诊维度）。位置契约：与 maybeTermClarify 同位、updatePinned 之前（反问轮不动锚点）。
-func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower string) bool {
+func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, input, lower string) bool {
 	if dec == nil || dec.Action != "" || !sess.TargetPending {
 		return false
 	}
@@ -218,9 +223,30 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 	if dec.WantPlan {
 		wp = "1"
 	}
-	// LLM target_kind 槽（与选路同调用顺带提取）：词面抓不住的表述（「生产环境那台
-	// 机器」）兜底。host=跳过三选项菜单直进待主机名态；local=消解本机。词面信号已在
-	// 上方优先消费，槽位只补语义。
+	// 远程限定 + 主机词面共现（确定性）：语义明确指向某台未具名的非本机机器——直进
+	// 待主机名态，跳过三选项菜单（「生产服务器磁盘满了」问「本机还是远程」是废话）。
+	if hitTargetCue(lower, targetHostCues) && hitTargetCue(lower, targetRemoteQualifiers) {
+		s.rewriteTargetClarify(dec, s.askTargetHost(ctx, db, orig, wp))
+		metrics.ObserveIntentClarify("target_asked")
+		return true
+	}
+	// 意图补全（SlotProbe）：走到这里说明词面/槽位全灭、即将落笼统反问——硬规则/词表
+	// 层胜出的路径 LLM 语义面没跑、target_kind 槽缺席（「帮我执行修复，生产机器磁盘
+	// 满了」先命中执行硬规则）。反问轮本就是廉价终态轮，补一次槽位探测换问对问题。
+	if dec.Slots[SlotTarget].Value == "" && s.d().Intent != nil {
+		if probe, ok := s.d().Intent.SlotProbe(ctx, input); ok {
+			for _, name := range []string{SlotTarget, SlotPlan, SlotStandard} {
+				if st, has := probe[name]; has {
+					if _, exists := dec.Slots[name]; !exists {
+						dec.Slots = withSlot(dec.Slots, name, st)
+					}
+				}
+			}
+		}
+	}
+	// LLM target_kind 槽（与选路同调用顺带提取，或上方探针补齐）：词面抓不住的表述
+	//（「生产环境那台机器」）兜底。host=跳过三选项菜单直进待主机名态；local=消解本机。
+	// 词面信号已在上方优先消费，槽位只补语义。
 	if dec.Slots[SlotTarget].Value == "local" {
 		s.applyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "LLM 目标槽 local，目标=本机")
 		return false

@@ -256,6 +256,41 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 // llmClassifyTimeout 单次意图分类的 LLM 调用上限（会话取消随之生效；挂起的分类不冻结编排）。
 const llmClassifyTimeout = 60 * time.Second
 
+// SlotProbe 语义槽位探测（意图补全，2026-09-24）：硬规则/P0/消歧/词表层胜出的路径不经
+// LLM 语义面，target_kind 等语义槽位缺席——目标确认层（target.go）在「将落笼统反问」时
+// 调用本探针补一次槽位语义：只取槽位、忽略路由结论与置信门槛（低置信路由 ≠ 槽位不可用）。
+// 无 chat model（确定性部署/未装配）返回 false；探针失败静默——反问退化为通用菜单。
+// 只在「反问轮」调用：反问轮本就是廉价终态轮，多一次分类调用换来问对问题。
+func (r *IntentRouter) SlotProbe(ctx context.Context, input string) (Slots, bool) {
+	face := r.face.Load()
+	if face == nil || face.router == nil {
+		return nil, false
+	}
+	lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
+	defer cancel()
+	dec, err := face.router.Classify(lctx, input)
+	if err != nil {
+		return nil, false
+	}
+	slots := Slots{}
+	if raw, has := dec.Slots[SlotTarget]; has {
+		if s, ok := llmTargetKindSlot(raw); ok {
+			slots[SlotTarget] = s
+		}
+	}
+	if raw, has := dec.Slots[SlotPlan]; has {
+		if s, ok := llmPlanSlot(raw); ok {
+			slots[SlotPlan] = s
+		}
+	}
+	if raw, has := dec.Slots[SlotStandard]; has {
+		if s, ok := llmStandardSlot(raw, r.stdDims()); ok {
+			slots[SlotStandard] = s
+		}
+	}
+	return slots, len(slots) > 0
+}
+
 // firstWantPlanHit 全表扫 want_plan_keywords（P1→P6），返回首个命中的方案词及属主条目。
 // 方案/处置意图词与路由词同句共现时（「nginx 挂了，帮我重启一下」「磁盘满了，给个修复方案」），
 // 路由目标照常、方案意图不丢——WantPlan 是跨层意图槽位（故障链/包链据此衔接方案+审批环节），

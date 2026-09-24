@@ -665,7 +665,7 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		// 错目标比反问更糟）。均须在 updatePinned 之前——反问轮不动锚点。
 		lowerInput := strings.ToLower(input)
 		if sess.TargetPending {
-			if !s.maybeTargetClarify(ctx, db, &dec, sess, lowerInput) {
+			if !s.maybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
 				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
 				//（下一轮 @term: 前缀确定性衔接）。
 				s.maybeTermClarify(&dec, suppress, lowerInput)

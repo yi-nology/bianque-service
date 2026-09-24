@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
@@ -174,6 +176,89 @@ func TestMaybeTargetMigrate(t *testing.T) {
 	}
 }
 
+// TestMaybeTargetClarifyRemoteQualified 远程限定词+主机词面共现：直进待主机名态。
+func TestMaybeTargetClarifyRemoteQualified(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	sess := &model.Session{SessionID: "r1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: TargetFault}
+	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "生产服务器磁盘满了", strings.ToLower("生产服务器磁盘满了")) {
+		t.Fatal("远程限定应反问")
+	}
+	if !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
+		t.Fatalf("应直进待主机名态: %+v", dec)
+	}
+}
+
+// probeStubModel 意图分类桩（内部包最小版：Generate/Stream 固定 JSON 回复）。
+type probeStubModel struct{ reply string }
+
+func (m *probeStubModel) Generate(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+	return &schema.Message{Role: schema.Assistant, Content: m.reply}, nil
+}
+
+func (m *probeStubModel) Stream(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(&schema.Message{Role: schema.Assistant, Content: m.reply}, nil)
+	sw.Close()
+	return sr, nil
+}
+
+// TestMaybeTargetClarifySlotProbe 硬规则路径无槽位 → SlotProbe 补语义（意图补全）。
+func TestMaybeTargetClarifySlotProbe(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	mf := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	fs := fstest.MapFS{
+		"_shared/agents.yaml":          mf("api_version: 1\nroute_groups: [kubernetes]\n"),
+		"_shared/scheduler.yaml":       mf("slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n"),
+		"_shared/fault-diagnosis.yaml": mf("slug: workflow/fault-diagnosis\nname: 诊断\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-plan.yaml":       mf("slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-execute.yaml":    mf("slug: workflow/heal-execute\nname: 执行\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/change-control.yaml":  mf("slug: compliance/change-control\nname: 变更\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/post-verify.yaml":     mf("slug: compliance/post-verify\nname: 验证\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/ask-ops.yaml":         mf("slug: platform/ask-ops\nname: 问答\nlayer: support\nkind: engine\npluggable: false\n"),
+		"_shared/security-guard.yaml":  mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: kubernetes\nroute_keywords: [入侵检测]\n"),
+		"_shared/tune.yaml":            mf("slug: specialists/tune\nname: 调优\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P2\nroute_group: kubernetes\nroute_keywords: [性能调优]\n"),
+		"_shared/plan.yaml":            mf("slug: specialists/plan\nname: 方案\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P3\nroute_group: kubernetes\nroute_keywords: [修复方案]\n"),
+		"_shared/kb.yaml":              mf("slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P4\nroute_group: kubernetes\nroute_keywords: [知识库检索]\n"),
+		"k8s/pack.yaml":                mf("api_version: 1\nname: k8s\nversion: 1.0.0\n"),
+		"k8s/pod/agent.yaml":           mf("slug: specialists/pod\nname: Pod\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: kubernetes\nsymptoms: [pod重启]\n"),
+		"k8s/health/agent.yaml":        mf("slug: specialists/k8s-health\nname: 健康\nlayer: expert\nkind: llm\nmax_iterations: 5\nprompt_file: prompt.md\nroute_priority: P1\nroute_group: kubernetes\nroute_keywords: [k8s健康]\n"),
+		"k8s/health/prompt.md":         mf("# 健康专家\n"),
+	}
+	out, err := agents.LoadExperts(fs, 5)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	stub := &probeStubModel{reply: `{"route":"k8s-health","confidence":0.7,"reason":"磁盘","slots":{"target_kind":"host"}}`}
+	ir, err := NewIntentRouter(stub, out.Reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{}
+	s.deps.Store(&Deps{Reg: out.Reg, Plug: agents.NewPlugboard(out.Reg.Slugs(), nil), Intent: ir})
+
+	sess := &model.Session{SessionID: "p1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 硬规则胜出形态：dec 无槽位、来源 keyword-hard（「执行修复」族高频句式）
+	dec := Decision{Target: TargetFault, Priority: "P1", Source: "keyword-hard"}
+	if !s.maybeTargetClarify(ctx, db, &dec, sess, "帮我执行修复，应用完全起不来了", strings.ToLower("帮我执行修复，应用完全起不来了")) {
+		t.Fatal("探针补槽后应反问")
+	}
+	if !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
+		t.Fatalf("探针 host 槽应直进待主机名态: %+v", dec)
+	}
+	if st, ok := dec.Slots[SlotTarget]; !ok || st.Value != "host" || st.Source != "llm" {
+		t.Fatalf("探针槽位应并入决策: %+v", dec.Slots)
+	}
+}
+
 // TestMaybeTargetClarifyHostSlot host 槽直进待主机名态（跳过三选项菜单）。
 func TestMaybeTargetClarifyHostSlot(t *testing.T) {
 	ctx := context.Background()
@@ -183,7 +268,7 @@ func TestMaybeTargetClarifyHostSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: TargetFault, Slots: Slots{SlotTarget: {Value: "host", Source: "llm"}}}
-	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("生产环境那台机器磁盘告警了")) {
+	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "生产环境那台机器磁盘告警了", strings.ToLower("生产环境那台机器磁盘告警了")) {
 		t.Fatal("host 槽应反问")
 	}
 	if dec.Action != "clarify" || !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
@@ -240,7 +325,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// 不需要目标的分类（概念类）不反问。
 	sess := newSess(true)
 	dec := Decision{Target: TargetSelf}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "k8s 和 docker 有什么区别") {
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "k8s 和 docker 有什么区别", "k8s 和 docker 有什么区别") {
 		t.Fatal("概念类不应反问")
 	}
 
@@ -248,7 +333,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault, Priority: "P1", Source: "keyword-hard"}
 	s := &Scheduler{}
-	if !s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("磁盘快满了帮我排查")) {
+	if !s.maybeTargetClarify(ctx, db, &dec, sess, "磁盘快满了帮我排查", strings.ToLower("磁盘快满了帮我排查")) {
 		t.Fatal("无信号应反问")
 	}
 	if dec.Action != "clarify" || dec.Target != TargetSelf ||
@@ -260,7 +345,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
 	s = &Scheduler{}
-	if s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("检查本机内存")) {
+	if s.maybeTargetClarify(ctx, db, &dec, sess, "检查本机内存", strings.ToLower("检查本机内存")) {
 		t.Fatal("本机词面不应反问")
 	}
 	if sess.Host != "localhost" || sess.Cluster != "" || sess.TargetPending {
@@ -277,7 +362,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// IP 信号 → 直接消解。
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("10.20.0.5 磁盘告警")) {
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "10.20.0.5 磁盘告警", strings.ToLower("10.20.0.5 磁盘告警")) {
 		t.Fatal("IP 信号不应反问")
 	}
 	if sess.Host != "10.20.0.5" || sess.TargetPending {
@@ -287,7 +372,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// 点名集群凭证 → 直接消解（未显式绑专家 + Reg 缺省 → 不粘，包未装语义）。
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("106 集群磁盘压力")) {
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "106 集群磁盘压力", strings.ToLower("106 集群磁盘压力")) {
 		t.Fatal("点名凭证不应反问")
 	}
 	if sess.Cluster != "106" || sess.Host != "" || sess.TargetPending {
@@ -297,7 +382,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// K8s 语境 + 唯一启用集群 → 无歧义直接绑定。
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("k8s pod 频繁重启")) {
+	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "k8s pod 频繁重启", strings.ToLower("k8s pod 频繁重启")) {
 		t.Fatal("唯一集群不应反问")
 	}
 	if sess.Cluster != "106" || sess.TargetPending {
@@ -341,7 +426,7 @@ func TestMaybeTargetClarifyClusterPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: TargetFault}
-	if s.maybeTargetClarify(ctx, db, &dec, sess, strings.ToLower("k8s pod 频繁重启")) {
+	if s.maybeTargetClarify(ctx, db, &dec, sess, "k8s pod 频繁重启", strings.ToLower("k8s pod 频繁重启")) {
 		t.Fatal("唯一集群不应反问")
 	}
 	if sess.PinnedExpert != k8sDefaultTargetExpert || dec.Target != k8sDefaultTargetExpert {
@@ -354,7 +439,7 @@ func TestMaybeTargetClarifyClusterPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec2 := Decision{Target: TargetPatrol}
-	s.maybeTargetClarify(ctx, db, &dec2, sess2, strings.ToLower("k8s 集群巡检一轮"))
+	s.maybeTargetClarify(ctx, db, &dec2, sess2, "k8s 集群巡检一轮", strings.ToLower("k8s 集群巡检一轮"))
 	if sess2.Cluster != "106" || dec2.Target != TargetPatrol {
 		t.Fatalf("巡检应保持 patrol: cluster=%q target=%q", sess2.Cluster, dec2.Target)
 	}

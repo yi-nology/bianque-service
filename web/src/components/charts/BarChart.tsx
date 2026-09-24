@@ -1,18 +1,15 @@
 // 柱状图（类目对比）：纯 SVG——y 轴网格与刻度（基线 0）、x 类目标签抽稀、
 // 分组柱（多系列并排，单系列即普通柱）、hover 类目高亮 + 提示框。
-// 坐标基于 viewBox 计算，svg 以 width:100% 缩放；与 LineChart 同一交互范式。
+// 脚手架单源 chartShared，与 LineChart 同一交互范式；坐标基于 viewBox 计算。
 import { useMemo, useState } from 'react';
-import { Typography } from 'antd';
 import type { ChartSpecVM } from '../../types/domain';
 import { chartColor, fmtNum } from '../../utils/charts';
+import {
+  CHART_H as H, CHART_INNER_H as INNER_H, CHART_INNER_W as INNER_W, CHART_PAD as PAD, CHART_W as W,
+  ChartLegend, ChartTip, YGrid, labelSrcOf, labelStepOf, seriesName, vxOf,
+} from './chartShared';
 
 type BarSpec = Extract<ChartSpecVM, { kind: 'bar' }>;
-
-const W = 560;
-const H = 210;
-const PAD = { l: 46, r: 14, t: 12, b: 26 };
-const INNER_W = W - PAD.l - PAD.r;
-const INNER_H = H - PAD.t - PAD.b;
 
 export function BarChart({ spec }: { spec: BarSpec }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -39,14 +36,12 @@ export function BarChart({ spec }: { spec: BarSpec }) {
   const groupW = cats > 0 ? INNER_W / cats : INNER_W;
   const barW = Math.max(2, (groupW * 0.62) / Math.max(1, spec.series.length));
 
-  // x 标签抽稀（最多 6 个），类目名取最长系列的 t。
-  const labelSrc = spec.series.reduce((a, b) => (b.points.length > a.points.length ? b : a), spec.series[0]);
-  const labelStep = Math.max(1, Math.ceil(maxLen / 6));
+  const labelSrc = labelSrcOf(spec.series);
+  const labelStep = labelStepOf(maxLen);
   const xOf = (ci: number) => PAD.l + groupW * (ci + 0.5);
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const vx = ((e.clientX - rect.left) / rect.width) * W;
+    const vx = vxOf(e);
     if (vx < PAD.l - 6 || vx > W - PAD.r + 6) {
       setHoverIdx(null);
       return;
@@ -61,17 +56,7 @@ export function BarChart({ spec }: { spec: BarSpec }) {
     <div style={{ position: 'relative' }}>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" onMouseMove={onMove} onMouseLeave={() => setHoverIdx(null)}>
         {/* y 网格 + 刻度 */}
-        {ticks.map((tv, i) => {
-          const y = yOf(tv);
-          return (
-            <g key={i}>
-              <line x1={PAD.l} x2={W - PAD.r} y1={y} y2={y} style={{ stroke: 'var(--grid-line)' }} strokeWidth={1} />
-              <text x={PAD.l - 6} y={y + 3} textAnchor="end" fontSize={10} style={{ fill: 'var(--text-secondary)' }} className="mono">
-                {fmtNum(tv)}
-              </text>
-            </g>
-          );
-        })}
+        <YGrid ticks={ticks} yOf={yOf} />
         {/* hover 类目高亮带 */}
         {hoverIdx !== null && (
           <rect
@@ -98,7 +83,7 @@ export function BarChart({ spec }: { spec: BarSpec }) {
                 fill={chartColor(si)}
                 opacity={hoverIdx === null || hoverIdx === pi ? 1 : 0.45}
               >
-                <title>{`${s.label || `系列 ${si + 1}`} · ${p.t || pi + 1}：${fmtNum(p.v)}${spec.unit ?? ''}`}</title>
+                <title>{`${seriesName(s.label, si)} · ${p.t || pi + 1}：${fmtNum(p.v)}${spec.unit ?? ''}`}</title>
               </rect>
             );
           }),
@@ -113,47 +98,17 @@ export function BarChart({ spec }: { spec: BarSpec }) {
         )}
       </svg>
       {/* 图例（多系列才有区分意义） */}
-      {spec.series.length > 1 && (
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: -4 }}>
-          {spec.series.map((s, si) => (
-            <span key={si} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-secondary)' }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: chartColor(si) }} />
-              {s.label || `系列 ${si + 1}`}
-            </span>
-          ))}
-        </div>
-      )}
-      {/* hover 提示框 */}
+      {spec.series.length > 1 && <ChartLegend labels={spec.series.map((s, si) => seriesName(s.label, si))} />}
       {hoverIdx !== null && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 2,
-            left: `${Math.min(82, Math.max(18, (xOf(hoverIdx) / W) * 100))}%`,
-            transform: 'translateX(-50%)',
-            background: 'var(--bg-chart-tip)',
-            border: '1px solid var(--border)',
-            borderRadius: 6,
-            padding: '4px 8px',
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            zIndex: 2,
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontSize: 10, display: 'block' }}>
-            {hoverTip}
-          </Typography.Text>
-          {spec.series.map((s, si) => (
-            <div key={si} style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 5 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: chartColor(si) }} />
-              <span>{s.label || `系列 ${si + 1}`}</span>
-              <span className="mono" style={{ color: 'var(--text-strong)' }}>
-                {fmtNum(s.points[hoverIdx]?.v ?? 0)}
-                {spec.unit ?? ''}
-              </span>
-            </div>
-          ))}
-        </div>
+        <ChartTip
+          xPercent={(xOf(hoverIdx) / W) * 100}
+          title={hoverTip}
+          rows={spec.series.map((s, si) => ({
+            label: seriesName(s.label, si),
+            value: `${fmtNum(s.points[hoverIdx]?.v ?? 0)}${spec.unit ?? ''}`,
+            color: chartColor(si),
+          }))}
+        />
       )}
     </div>
   );

@@ -7,15 +7,16 @@ import {
   LoadingOutlined,
   MinusCircleOutlined,
 } from '@ant-design/icons';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { StepNodeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
 import { PlanReportView } from './PlanReportView';
-import { RoundFeed } from './ObservationFeed';
+import { RoundFeed, obsEqual } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
 import { UsageMuted } from '../shared/UsageMuted';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { durationText } from '../../utils/datetime';
+import { usageEqual } from '../../utils/usage';
 
 function StatusIcon({ node }: { node: StepNodeVM }) {
   const s = node.step.status;
@@ -27,7 +28,42 @@ function StatusIcon({ node }: { node: StepNodeVM }) {
   return <LoadingOutlined style={{ color }} />;
 }
 
-export function StepNode({ node }: { node: StepNodeVM }) {
+// roundUsage 值相等（按轮次键逐档比较）。
+function roundUsageEqual(a?: StepNodeVM['roundUsage'], b?: StepNodeVM['roundUsage']): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => usageEqual(a[+k], b[+k]));
+}
+
+// 值相等判定：流式期 buildTimeline 全量重建 VM（引用全变），逐字段值比较才能真正跳过
+// 未变环节卡——ObservationFeed 行级 memo 的同款缓解，此处覆盖步骤卡本体（10 次/秒
+// 全量重渲是长会话流式卡顿的主源）。
+function stepNodeEqual(a: { node: StepNodeVM }, b: { node: StepNodeVM }): boolean {
+  const x = a.node;
+  const y = b.node;
+  const sx = x.step;
+  const sy = y.step;
+  return (
+    sx.status === sy.status &&
+    sx.agent_slug === sy.agent_slug &&
+    sx.step_type === sy.step_type &&
+    sx.started_at === sy.started_at &&
+    sx.finished_at === sy.finished_at &&
+    sx.error === sy.error &&
+    sx.report === sy.report &&
+    x.confidence === y.confidence &&
+    x.evidenceCount === y.evidenceCount &&
+    usageEqual(x.usage, y.usage) &&
+    roundUsageEqual(x.roundUsage, y.roundUsage) &&
+    x.observations.length === y.observations.length &&
+    x.observations.every((o, i) => obsEqual(o, y.observations[i]))
+  );
+}
+
+export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
   const s = node.step;
   const duration = durationText(node.step.started_at, node.step.finished_at);
   const agentName = useExpertNames();
@@ -93,4 +129,4 @@ export function StepNode({ node }: { node: StepNodeVM }) {
       </Space>
     </Card>
   );
-}
+}, stepNodeEqual);

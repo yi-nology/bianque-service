@@ -5,7 +5,7 @@
 // （实弹 2026-09-09：打开已结束会话，REST 详情先并入 16 次调用，SSE 全量回放再 +16 → 2×）。
 // 展示层用 displayUsage 取 max——两个账本各自精确，max 永不翻倍，任一源缺/滞后时取更全者。
 import type { SessionView } from '../types/api';
-import type { UsageTally, WireEvent } from '../types/domain';
+import type { UsageDigest, UsageTally, WireEvent } from '../types/domain';
 
 export function emptyUsage(): UsageTally {
   return {
@@ -120,4 +120,14 @@ export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.floor(n));
   if (n < 1000_000) return `${(n / 1000).toFixed(1)}k`;
   return `${(n / 1000_000).toFixed(2)}M`;
+}
+
+// UsageDigest 值相等（VM 每次重建引用全变，memo comparator 用；undefined 与 undefined 相等）。
+export function usageEqual(a?: UsageDigest, b?: UsageDigest): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.prompt === b.prompt && a.completion === b.completion && a.calls === b.calls &&
+    a.cached === b.cached && a.reasoning === b.reasoning && a.costUsd === b.costUsd
+  );
 }

@@ -3,14 +3,13 @@
 // 同文本二次渲染（视图切换/重开会话）经 revealed 缓存秒出，不再重播。
 // 质量反馈（批次四十七，对标 ZCode feedback 现场预填）：卡片尾部「有帮助/有问题」
 // 一键提交，问题反馈可附备注；会话/案例/报告快照由服务端补齐，可溯源。
-import { App as AntApp, Button, Card, Input, Popconfirm, Space, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Tag, Typography } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
-import { createFeedback } from '../../api/feedback';
-import { errMsg } from '../../api/client';
 import { copyText } from '../../utils/clipboard';
+import { FeedbackBlock } from '../shared/FeedbackBlock';
 
 // react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
 const Markdown = lazy(() => import('./Markdown'));
@@ -28,22 +27,6 @@ export function ReportCard({
 }) {
   const { message } = AntApp.useApp();
   const { text, typing } = useTypewriter(markdown, animate !== false);
-  // 反馈状态：null=未反馈；反馈后卡片尾部定格「已反馈」——一份报告一个反馈锚点
-  const [given, setGiven] = useState<'helpful' | 'issue' | null>(null);
-  const [comment, setComment] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  const submit = (kind: 'helpful' | 'issue', withComment: string) => {
-    if (!sessionID) return;
-    setSubmitting(true);
-    void createFeedback(sessionID, kind, withComment)
-      .then(() => {
-        setGiven(kind);
-        message.success(kind === 'helpful' ? '感谢反馈' : '反馈已提交，会随诊断档案留档');
-      })
-      .catch((e) => message.error(errMsg(e, '反馈提交失败')))
-      .finally(() => setSubmitting(false));
-  };
 
   return (
     <Card
@@ -82,39 +65,7 @@ export function ReportCard({
         </div>
       )}
       {/* 质量反馈（打字机揭示完成后才出现——报告没读完时不催促评价） */}
-      {!typing && sessionID && given === null && (
-        <Space size={8} style={{ marginTop: 10 }}>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            这份报告对你有帮助吗？
-          </Typography.Text>
-          <Button size="small" onClick={() => submit('helpful', '')} disabled={submitting}>
-            👍 有帮助
-          </Button>
-          <Popconfirm
-            title="提交问题反馈？"
-            description={
-              <Input
-                placeholder="具体问题（可选，≤2000 字）"
-                value={comment}
-                onChange={(ev) => setComment(ev.target.value)}
-                style={{ width: 260, marginTop: 6 }}
-              />
-            }
-            okText="提交"
-            cancelText="取消"
-            onConfirm={() => submit('issue', comment)}
-          >
-            <Button size="small" disabled={submitting}>
-              ✎ 有问题
-            </Button>
-          </Popconfirm>
-        </Space>
-      )}
-      {given !== null && (
-        <div style={{ marginTop: 10 }}>
-          <Tag color="green">已反馈 · {given === 'helpful' ? '有帮助' : '有问题'}</Tag>
-        </div>
-      )}
+      {!typing && sessionID && <FeedbackBlock sessionId={sessionID} />}
     </Card>
   );
 }

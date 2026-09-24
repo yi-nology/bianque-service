@@ -5,7 +5,6 @@ import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
-import { createFeedback } from '../../api/feedback';
 import { operator, errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import type { ApprovalView } from '../../types/api';
@@ -13,6 +12,7 @@ import { PlanReportView } from './PlanReportView';
 import { RiskTag } from '../shared/RiskTag';
 import { APPROVAL_STATUS_VIEW } from '../shared/StatusTag';
 import { requestTypePlain } from '../../utils/vocab';
+import { FeedbackBlock } from '../shared/FeedbackBlock';
 
 function useCountdown(expiresAt: string, active: boolean): number | null {
   const [now, setNow] = useState(() => Date.now());
@@ -35,8 +35,6 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
   const [busy, setBusy] = useState(false);
   // 会话同类授权（批次五十一）：批准时可授「本会话同类不再确认」；L4 永不授予
   const [grantScope, setGrantScope] = useState(false);
-  const [fbGiven, setFbGiven] = useState<'helpful' | 'issue' | null>(null);
-  const [fbBusy, setFbBusy] = useState(false);
   const l4 = a.risk_level >= 4;
   const pending = a.status === 'pending';
   const remainSec = useCountdown(a.expires_at, pending);
@@ -169,25 +167,12 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
           </Typography.Text>
         )}
         {collapseItems.length > 0 && <Collapse size="small" items={collapseItems} />}
-        {/* 诊断质量反馈（批次四十七）：终态报告一键提交，匿名可提交 */}
-        {!pending && fbGiven === null && (
-          <Space size={6} style={{ marginTop: 6 }}>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>这份报告对你有帮助吗？</Typography.Text>
-            <Button size="small" disabled={fbBusy} onClick={() => {
-              setFbBusy(true);
-              void createFeedback(a.session_id || useSessionStore.getState().session?.session_id || '', 'helpful')
-                .then(() => { setFbGiven('helpful'); message.success('感谢反馈'); })
-                .catch((e) => message.error(errMsg(e, '提交失败')))
-                .finally(() => setFbBusy(false));
-            }}>👍 有帮助</Button>
-            <Button size="small" disabled={fbBusy} onClick={() => {
-              setFbBusy(true);
-              void createFeedback(a.session_id || useSessionStore.getState().session?.session_id || '', 'issue', '结论依据不足')
-                .then(() => { setFbGiven('issue'); message.success('反馈已留档'); })
-                .catch((e) => message.error(errMsg(e, '提交失败')))
-                .finally(() => setFbBusy(false));
-            }}>✎ 有问题</Button>
-          </Space>
+        {/* 诊断质量反馈（批次四十七）：终态报告一键提交，匿名可提交（快捷档：问题固定备注直提） */}
+        {!pending && (
+          <FeedbackBlock
+            sessionId={a.session_id || useSessionStore.getState().session?.session_id || ''}
+            issuePreset="结论依据不足"
+          />
         )}
       </Space>
     </Card>

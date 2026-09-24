@@ -175,7 +175,7 @@ function ObservationRow({ obs }: { obs: ObservationVM }) {
 }
 
 // 值相等判定：VM 每次重建引用全变，按展示字段的值比较才能真正跳过未变行。
-function obsEqual(x: ObservationVM, y: ObservationVM): boolean {
+export function obsEqual(x: ObservationVM, y: ObservationVM): boolean {
   if (x.type !== y.type) return false;
   switch (x.type) {
     case 'thought':

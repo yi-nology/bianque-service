@@ -1,17 +1,14 @@
 // 折线图（多系列时序）：纯 SVG——y 轴网格与刻度、x 标签抽稀、数据点、
-// hover 最近采样点竖线 + 提示框。坐标基于 viewBox 计算，svg 以 width:100% 缩放。
+// hover 最近采样点竖线 + 提示框。脚手架单源 chartShared；坐标基于 viewBox 计算。
 import { useMemo, useState } from 'react';
-import { Typography } from 'antd';
 import type { ChartSpecVM } from '../../types/domain';
 import { chartColor, fmtNum } from '../../utils/charts';
+import {
+  CHART_H as H, CHART_INNER_H as INNER_H, CHART_INNER_W as INNER_W, CHART_PAD as PAD, CHART_W as W,
+  ChartLegend, ChartTip, YGrid, labelSrcOf, labelStepOf, seriesName, vxOf,
+} from './chartShared';
 
 type LineSpec = Extract<ChartSpecVM, { kind: 'line' }>;
-
-const W = 560;
-const H = 210;
-const PAD = { l: 46, r: 14, t: 12, b: 26 };
-const INNER_W = W - PAD.l - PAD.r;
-const INNER_H = H - PAD.t - PAD.b;
 
 export function LineChart({ spec }: { spec: LineSpec }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -35,20 +32,18 @@ export function LineChart({ spec }: { spec: LineSpec }) {
     return { yMax: yTop, ticks: ticksLocal, maxLen: len, xy: toXY };
   }, [spec]);
 
-  // x 标签取最长系列的 t（全空则退化为序号），最多 6 个避免拥挤。
-  const labelSrc = spec.series.reduce((a, b) => (b.points.length > a.points.length ? b : a), spec.series[0]);
-  const labelStep = Math.max(1, Math.ceil(maxLen / 6));
+  const labelSrc = labelSrcOf(spec.series);
+  const labelStep = labelStepOf(maxLen);
+  const hoverStepX = maxLen > 1 ? INNER_W / (maxLen - 1) : INNER_W / 2;
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const vx = ((e.clientX - rect.left) / rect.width) * W;
+    const vx = vxOf(e);
     if (vx < PAD.l - 6 || vx > W - PAD.r + 6) {
       setHoverIdx(null);
       return;
     }
     // hover 列对齐最长系列（各系列 tooltip 值按同比例索引取就近点）。
-    const stepX = maxLen > 1 ? INNER_W / (maxLen - 1) : INNER_W / 2;
-    const idx = Math.round((vx - PAD.l) / stepX);
+    const idx = Math.round((vx - PAD.l) / hoverStepX);
     setHoverIdx(Math.max(0, Math.min(maxLen - 1, idx)));
   };
 
@@ -58,7 +53,7 @@ export function LineChart({ spec }: { spec: LineSpec }) {
       ? null
       : spec.series.map((s, si) => {
           const pi = Math.min(s.points.length - 1, Math.round((hoverIdx / Math.max(1, maxLen - 1)) * (s.points.length - 1)));
-          return { label: s.label || `系列 ${si + 1}`, point: s.points[pi], color: chartColor(si) };
+          return { label: seriesName(s.label, si), point: s.points[pi], color: chartColor(si) };
         });
   const hoverTip = labelSrc.points[hoverIdx ?? 0]?.t || `#${(hoverIdx ?? 0) + 1}`;
 
@@ -66,17 +61,7 @@ export function LineChart({ spec }: { spec: LineSpec }) {
     <div style={{ position: 'relative' }}>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" onMouseMove={onMove} onMouseLeave={() => setHoverIdx(null)}>
         {/* y 网格 + 刻度 */}
-        {ticks.map((tv, i) => {
-          const y = PAD.t + INNER_H * (1 - tv / yMax);
-          return (
-            <g key={i}>
-              <line x1={PAD.l} x2={W - PAD.r} y1={y} y2={y} style={{ stroke: 'var(--grid-line)' }} strokeWidth={1} />
-              <text x={PAD.l - 6} y={y + 3} textAnchor="end" fontSize={10} style={{ fill: 'var(--text-secondary)' }} className="mono">
-                {fmtNum(tv)}
-              </text>
-            </g>
-          );
-        })}
+        <YGrid ticks={ticks} yOf={(tv) => PAD.t + INNER_H * (1 - tv / yMax)} />
         {/* x 标签（抽稀） */}
         {labelSrc.points.map((p, i) =>
           i % labelStep === 0 || i === labelSrc.points.length - 1 ? (
@@ -93,17 +78,21 @@ export function LineChart({ spec }: { spec: LineSpec }) {
           ) : null,
         )}
         {/* hover 竖线 */}
-        {hoverIdx !== null &&
-          (() => {
-            const stepX = maxLen > 1 ? INNER_W / (maxLen - 1) : INNER_W / 2;
-            const x = PAD.l + hoverIdx * stepX;
-            return <line x1={x} x2={x} y1={PAD.t} y2={PAD.t + INNER_H} style={{ stroke: 'var(--grid-line-strong)' }} strokeDasharray="3 3" />;
-          })()}
+        {hoverIdx !== null && (
+          <line
+            x1={PAD.l + hoverIdx * hoverStepX}
+            x2={PAD.l + hoverIdx * hoverStepX}
+            y1={PAD.t}
+            y2={PAD.t + INNER_H}
+            style={{ stroke: 'var(--grid-line-strong)' }}
+            strokeDasharray="3 3"
+          />
+        )}
         {/* 系列折线 + 数据点 */}
         {spec.series.map((s, si) => {
           const pts = s.points.map((_, pi) => xy(si, pi));
           const d = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-          const sLabel = s.label || `系列 ${si + 1}`;
+          const sLabel = seriesName(s.label, si);
           return (
             <g key={si}>
               <path d={d} fill="none" stroke={chartColor(si)} strokeWidth={1.8} strokeLinejoin="round" />
@@ -116,46 +105,13 @@ export function LineChart({ spec }: { spec: LineSpec }) {
           );
         })}
       </svg>
-      {/* 图例 */}
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: -4 }}>
-        {spec.series.map((s, si) => (
-          <span key={si} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-secondary)' }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: chartColor(si) }} />
-            {s.label || `系列 ${si + 1}`}
-          </span>
-        ))}
-      </div>
-      {/* hover 提示框（跟随列位置，靠边翻转） */}
+      <ChartLegend labels={spec.series.map((s, si) => seriesName(s.label, si))} />
       {hoverInfo && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 2,
-            left: `${Math.min(82, Math.max(18, ((PAD.l + (hoverIdx ?? 0) * (maxLen > 1 ? INNER_W / (maxLen - 1) : INNER_W / 2)) / W) * 100))}%`,
-            transform: 'translateX(-50%)',
-            background: 'var(--bg-chart-tip)',
-            border: '1px solid var(--border)',
-            borderRadius: 6,
-            padding: '4px 8px',
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            zIndex: 2,
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontSize: 10, display: 'block' }}>
-            {hoverTip}
-          </Typography.Text>
-          {hoverInfo.map(({ label, point, color }, i) => (
-            <div key={i} style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 5 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: color }} />
-              <span>{label}</span>
-              <span className="mono" style={{ color: 'var(--text-strong)' }}>
-                {fmtNum(point.v)}
-                {spec.unit ?? ''}
-              </span>
-            </div>
-          ))}
-        </div>
+        <ChartTip
+          xPercent={((PAD.l + (hoverIdx ?? 0) * hoverStepX) / W) * 100}
+          title={hoverTip}
+          rows={hoverInfo.map(({ label, point, color }) => ({ label, value: `${fmtNum(point.v)}${spec.unit ?? ''}`, color }))}
+        />
       )}
     </div>
   );

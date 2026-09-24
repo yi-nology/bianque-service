@@ -72,14 +72,8 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 		case "agent":
 			// 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮报告，
 			// 不建环节行不烧 LLM；画布以 reused 标记留痕。
-			if n, ok := st.resume[path]; ok && n.Ref == node.Agent {
-				var rep protocol.Report
-				if err := json.Unmarshal([]byte(n.Report), &rep); err == nil {
-					st.append(&rep)
-					s.pubChainNode(sess, st, path, "agent", "succeeded", map[string]any{"reused": true})
-					metrics.ObserveChainNode("agent", "reused")
-					continue
-				}
+			if s.resumeReplay(sess, st, path, node.Agent, "agent") {
+				continue
 			}
 			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
 			//（此前主干传空串，模板作者在主干用 {{host}} 会拿到残句——2026-09-21 审计）。
@@ -98,14 +92,8 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 			metrics.ObserveChainNode("agent", "succeeded")
 			s.recordChainResume(sess, st, path, node.Agent, rep)
 		case "tool":
-			if n, ok := st.resume[path]; ok && n.Ref == node.Tool {
-				var rep protocol.Report
-				if err := json.Unmarshal([]byte(n.Report), &rep); err == nil {
-					st.append(&rep)
-					s.pubChainNode(sess, st, path, "tool", "succeeded", map[string]any{"reused": true})
-					metrics.ObserveChainNode("tool", "reused")
-					continue
-				}
+			if s.resumeReplay(sess, st, path, node.Tool, "tool") {
+				continue
 			}
 			rep := s.runToolNode(ctx, sess, topID, st, node, path)
 			st.append(rep)
@@ -679,13 +667,28 @@ func chainNodeTypeOf(node agents.ChainStep) string {
 	}
 }
 
+// resumeReplay 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮
+// 报告回放（不建环节行不烧 LLM），画布以 reused 标记留痕；agent/tool 双节点共用。
+// 返回 false = 无可复用报告（照常执行）。
+func (s *Scheduler) resumeReplay(sess *model.Session, st *chainRunState, path, ref, nodeType string) bool {
+	n, ok := st.resume[path]
+	if !ok || n.Ref != ref {
+		return false
+	}
+	var rep protocol.Report
+	if err := json.Unmarshal([]byte(n.Report), &rep); err != nil {
+		return false
+	}
+	st.append(&rep)
+	s.pubChainNode(sess, st, path, nodeType, "succeeded", map[string]any{"reused": true})
+	metrics.ObserveChainNode(nodeType, "reused")
+	return true
+}
+
 func chainStepTypeOf(node agents.ChainStep) string { return agents.ChainStepType(node) }
 
-// firstLineN 截前 N 字符（与 realrun 同语义的工具输出截断）。
+// firstLineN 截前 N 字符（rune 安全截断单源 executors.TruncRunes；此前按字节切
+// 多字节字符产生非法 UTF-8，落事件 payload 变乱码）。
 func firstLineN(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
+	return executors.TruncRunes(strings.TrimSpace(s), n)
 }

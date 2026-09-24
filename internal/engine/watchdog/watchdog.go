@@ -9,6 +9,7 @@ package watchdog
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 )
@@ -16,15 +17,25 @@ import (
 // Pub 告警发布（与调度器 pub 同一落库广播路径：repo.InsertEvent + Bus.Broadcast）。
 type Pub func(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any)
 
+// 残留清扫参数：事件总线对慢订阅丢帧/环节未收口的异常流会让部分 session|step 条目
+// 永远等不到 StepFinished（单协程消费，无人再删）——按最后活动时间过期（2h 无活动
+// 视为泄漏），低频清扫（10min 一轮）防长跑进程缓慢泄漏。
+const (
+	openIdleTTL = 2 * time.Hour
+	sweepEvery  = 10 * time.Minute
+)
+
 // Watcher 配对不变量监视器。Run 单协程消费事件通道，无需加锁。
 type Watcher struct {
-	pub  Pub
-	open map[string]map[string]string // key(session|step) → call_id → 工具名
+	pub        Pub
+	open       map[string]map[string]string // key(session|step) → call_id → 工具名
+	lastActive map[string]time.Time         // key → 最后活动时刻（TTL 清扫依据）
+	lastSweep  time.Time
 }
 
 // New 构造（pub 必填；nil 时告警静默丢弃——不阻塞事件流）。
 func New(pub Pub) *Watcher {
-	return &Watcher{pub: pub, open: map[string]map[string]string{}}
+	return &Watcher{pub: pub, open: map[string]map[string]string{}, lastActive: map[string]time.Time{}}
 }
 
 // Run 消费事件流直到 ctx 取消（main 装配期后台 goroutine）。
@@ -45,6 +56,7 @@ func (w *Watcher) Run(ctx context.Context, bus *eventbus.Bus) {
 }
 
 func (w *Watcher) observe(ev eventbus.Event) {
+	w.maybeSweep()
 	switch ev.Type {
 	case eventbus.EventToolCall:
 		callID, _ := ev.Payload["call_id"].(string)
@@ -57,6 +69,7 @@ func (w *Watcher) observe(ev eventbus.Event) {
 			w.open[key] = map[string]string{}
 		}
 		w.open[key][callID] = tool
+		w.lastActive[key] = time.Now()
 	case eventbus.EventToolResult:
 		callID, _ := ev.Payload["call_id"].(string)
 		if callID == "" {
@@ -65,6 +78,7 @@ func (w *Watcher) observe(ev eventbus.Event) {
 		key := w.key(ev)
 		if _, ok := w.open[key][callID]; ok {
 			delete(w.open[key], callID)
+			w.lastActive[key] = time.Now()
 			return
 		}
 		// 结果无对应 open 声明：重复回灌或事件流乱序丢声明——观测可信度告警
@@ -76,6 +90,22 @@ func (w *Watcher) observe(ev eventbus.Event) {
 			w.alert(ev, "declared_not_executed", callID, tool)
 		}
 		delete(w.open, key)
+		delete(w.lastActive, key)
+	}
+}
+
+// maybeSweep 低频 TTL 清扫：单协程消费内联触发，无锁。
+func (w *Watcher) maybeSweep() {
+	now := time.Now()
+	if now.Sub(w.lastSweep) < sweepEvery {
+		return
+	}
+	w.lastSweep = now
+	for key, last := range w.lastActive {
+		if now.Sub(last) > openIdleTTL {
+			delete(w.open, key)
+			delete(w.lastActive, key)
+		}
 	}
 }
 

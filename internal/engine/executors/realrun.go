@@ -179,21 +179,19 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 }
 
 func firstLineN(s string, n int) string {
-	if i := indexByte(s, '\n'); i >= 0 {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
+	return TruncRunes(s, n)
+}
+
+// TruncRunes rune 安全截断：超长截前 n 字符并补省略号（按字节切会把多字节字符
+// 切出非法 UTF-8，经 json.Marshal 落库/展示变 U+FFFD 乱码——chain_nodes 事件 payload
+// 实弹踩过）。
+func TruncRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) > n {
 		return string(r[:n]) + "…"
 	}
 	return s
-}
-
-func indexByte(s string, c byte) int {
-	for i := 0; i < len(s); i++ {
-		if s[i] == c {
-			return i
-		}
-	}
-	return -1
 }

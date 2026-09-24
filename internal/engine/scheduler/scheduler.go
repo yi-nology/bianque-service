@@ -203,6 +203,20 @@ func (s *Scheduler) logWarn(format string, args ...any) {
 
 func (s *Scheduler) instanceID() string { return s.d().InstanceID }
 
+// trackCancel 注册协作式取消句柄并返回注销 cleanup（defer trackCancel(id, cancel)()）。
+// HandleTask 与 resumeApproved 双消费点共用——注册/注销必须成对且仅在认领成功后注册
+// （败者的无条件 delete 曾把胜者句柄删掉，会话对 Cancel API 不可见）。
+func (s *Scheduler) trackCancel(sessionID string, cancel context.CancelCauseFunc) func() {
+	s.mu.Lock()
+	s.cancels[sessionID] = cancel
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		delete(s.cancels, sessionID)
+		s.mu.Unlock()
+	}
+}
+
 // execTimeout 调度器真执行路径（shell_execute 执行 / 性能快照采集）的单次工具调用超时——
 // 与 agent 采集面（toolsFor 内 WithTimeoutFor(r.toolTimeout)）共用同一 mcp.tool_timeout 配置。
 // 未配置=0，由 WithTimeoutFor 回落缺省 120s；tests 直构 &Scheduler{} 时 Runner 为 nil，防解引用。
@@ -337,14 +351,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}
 	// 取消句柄在认领成功后才注册：此前注册在认领前——并发重入时败者（认领零行退出）
 	// 的无条件 delete 会把胜者的句柄删掉，运行中会话从此对 Cancel API 不可见。
-	s.mu.Lock()
-	s.cancels[sess.SessionID] = cancel
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.cancels, sess.SessionID)
-		s.mu.Unlock()
-	}()
+	defer s.trackCancel(sess.SessionID, cancel)()
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
 		map[string]any{"entry": sess.Entry, "host": sess.Host, "cluster": sess.Cluster, "case_id": sess.CaseID})
 

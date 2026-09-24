@@ -81,17 +81,30 @@ type capabilityCache struct {
 
 func (s *Scheduler) capabilities(ctx context.Context, db *gorm.DB) map[string]expertCapability {
 	s.capMu.Lock()
+	if s.cap != nil && s.cap.queried && time.Since(s.cap.at) < capabilityCacheTTL {
+		defer s.capMu.Unlock()
+		return s.cap.cap
+	}
+	s.capMu.Unlock()
+
+	if db == nil { // 直构 Scheduler（tests）无 DB：无画像，排序退化表序
+		s.capMu.Lock()
+		defer s.capMu.Unlock()
+		if s.cap == nil {
+			s.cap = &capabilityCache{}
+		}
+		return s.cap.cap
+	}
+
+	// 查询在锁外做：TTL 过期后的首个触发者承担查询耗时，其余派发请求不再在锁上排队
+	// （结果覆盖写，并发窗口内多查一次可接受）。
+	stats, err := repo.ListExpertCapabilities(ctx, db)
+
+	s.capMu.Lock()
 	defer s.capMu.Unlock()
 	if s.cap == nil {
 		s.cap = &capabilityCache{}
 	}
-	if s.cap.queried && time.Since(s.cap.at) < capabilityCacheTTL {
-		return s.cap.cap
-	}
-	if db == nil {
-		return s.cap.cap // 直构 Scheduler（tests）无 DB：无画像，排序退化表序
-	}
-	stats, err := repo.ListExpertCapabilities(ctx, db)
 	s.cap.queried = true
 	s.cap.at = time.Now()
 	if err != nil {

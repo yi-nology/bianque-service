@@ -577,7 +577,6 @@ func (r *Runner) applyGuard(req RunRequest, tools []tool.BaseTool) []tool.BaseTo
 	return out
 }
 
-// toolName 从工具元信息取名（Info 失败回退空串——留痕的 tool 字段允许空，裁决不受影响）。
 // dedupeStrings 字符串去重（保序）。
 func dedupeStrings(in []string) []string {
 	seen := map[string]bool{}
@@ -610,6 +609,7 @@ func dedupTools(tools []tool.BaseTool) []tool.BaseTool {
 	return out
 }
 
+// toolName 从工具元信息取名（Info 失败回退空串——留痕的 tool 字段允许空，裁决不受影响）。
 func toolName(t tool.BaseTool) string {
 	if info, err := t.Info(context.Background()); err == nil && info != nil {
 		return info.Name

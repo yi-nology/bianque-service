@@ -490,21 +490,31 @@ func registerRouteKeyword(kwOwner map[string]kwFirst, kw, pack, prio string, dgs
 	return nil
 }
 
+// readSharedOptional 读 _shared 下可选文本资产：缺失返回空串（各面落内置基座/零值），
+// 读失败（权限等）即报错——半份配置不允许静默降级。
+func readSharedOptional(fsys fs.FS, rel string) (string, error) {
+	raw, err := fs.ReadFile(fsys, rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("读取 %s: %w", rel, err)
+	}
+	return string(raw), nil
+}
+
 // loadHardRules 读取 _shared/hard_rules.yaml（治理硬规则外置面）。文件缺失返回 nil
 // （RoutingTable.EffectiveHardRules 落到内置基座）；存在但解析失败即报错（fail-fast，
 // 拒绝半份处置意图词表静默上线）。
 func loadHardRules(fsys fs.FS) ([]HardRule, error) {
-	raw, err := fs.ReadFile(fsys, path.Join("_shared", "hard_rules.yaml"))
+	raw, err := readSharedOptional(fsys, path.Join("_shared", "hard_rules.yaml"))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("读取 _shared/hard_rules.yaml: %w", err)
+		return nil, err
 	}
 	var doc struct {
 		HardRules []HardRule `yaml:"hard_rules"`
 	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 		return nil, fmt.Errorf("_shared/hard_rules.yaml 解析: %w", err)
 	}
 	return doc.HardRules, nil
@@ -521,27 +531,21 @@ func loadTermMap(fsys fs.FS) ([]TermEntry, error) {
 // 空串（Registry.Soul 落到内置基座 DefaultSoul）；存在则为整段覆盖——剥离 HTML 注释后
 // 空白同样视为未覆盖（模板态不产生注入）。
 func loadSoulOverride(fsys fs.FS) (string, error) {
-	raw, err := fs.ReadFile(fsys, path.Join("_shared", "prompts", "soul.md"))
+	raw, err := readSharedOptional(fsys, path.Join("_shared", "prompts", "soul.md"))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
-		return "", fmt.Errorf("读取 _shared/prompts/soul.md: %w", err)
+		return "", err
 	}
-	return stripHTMLComments(string(raw)), nil
+	return stripHTMLComments(raw), nil
 }
 
 // loadEnvNotes 读取 _shared/env-notes.md（环境事实速查：部署侧静态备注，防把已知固化
 // 现象误判为故障）。文件缺失或剥离注释后为空=未配置（运行时不注入）；读失败即报错。
 func loadEnvNotes(fsys fs.FS) (string, error) {
-	raw, err := fs.ReadFile(fsys, path.Join("_shared", "env-notes.md"))
+	raw, err := readSharedOptional(fsys, path.Join("_shared", "env-notes.md"))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
-		return "", fmt.Errorf("读取 _shared/env-notes.md: %w", err)
+		return "", err
 	}
-	return stripHTMLComments(string(raw)), nil
+	return stripHTMLComments(raw), nil
 }
 
 // htmlCommentRe HTML 注释块（含跨行）：模板说明与用户注释不进提示词。

@@ -192,14 +192,7 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	// 执行段无法协作中止。
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	s.mu.Lock()
-	s.cancels[sess.SessionID] = cancel
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.cancels, sess.SessionID)
-		s.mu.Unlock()
-	}()
+	defer s.trackCancel(sess.SessionID, cancel)()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
 	_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, stepApproved)
 	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, agents.ChangeControlSlug, stepApproved)

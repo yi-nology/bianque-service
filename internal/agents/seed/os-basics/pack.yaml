@@ -1,7 +1,7 @@
 api_version: 1
 name: os-basics
-version: 1.1.0
-description: Linux/Unix 基础诊断包：磁盘、网络、内存、日志等系统域专家与巡检技能，开箱即用。
+version: 1.1.1
+description: 主机/OS 域唯一入口：磁盘、网络、内存、IO、安全等系统域专家与巡检技能，开箱即用。
 
 provides:
   experts:

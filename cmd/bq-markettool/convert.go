@@ -159,6 +159,7 @@ type ConvertReport struct {
 	Employees        int      `json:"experts_generated"`
 	Skipped          []string `json:"skipped"`
 	Renames          []string `json:"skill_renames"`
+	Deduped          []string `json:"deduped"` // 规范化同名去重（2026-09-24 重构）：≡ 幸存副本
 	MCPFragment      []string `json:"mcp_fragment_servers"`
 	MCPServicePreset []string `json:"mcp_service_presets_unsupported"`
 	PhantomTools     []string `json:"phantom_tool_hits"`
@@ -175,6 +176,7 @@ type convertCtx struct {
 	idx          MirrorIndex
 	taken        map[string]bool   // 现有 experts + 本批已落地名（技能跨包唯一铁律）
 	rename       map[string]string // OO 技能标识（folder 或 employee:skill）→ 落地名
+	normTaken    map[string]string // normKey → 幸存落地名（规范化同名去重，2026-09-24）
 	rep          *ConvertReport
 
 	packVersion    string            // 包版本（技能 version 缺省回退；changelog/provides 生成）
@@ -299,6 +301,7 @@ func writeLibrarian(c *convertCtx, e librarianEmp) error {
 	if err := os.MkdirAll(empDir, 0o755); err != nil {
 		return err
 	}
+	c.emittedExperts = append(c.emittedExperts, ag.Slug) // provides 登记（此前漏挂，插件页少 6 条）
 	if err := writeYAML(filepath.Join(empDir, "agent.yaml"), ag); err != nil {
 		return err
 	}
@@ -345,11 +348,12 @@ func cmdConvert(args []string) error {
 		mirror:       *mirror,
 		curationPath: *curationPath,
 		packDir:      packDir,
-		packVersion:  "1.0.0",
+		packVersion:  "1.1.0",
 		cur:          cur,
 		idx:          idx,
 		taken:        taken,
 		rename:       map[string]string{},
+		normTaken:    map[string]string{},
 		rep:          &ConvertReport{Pack: *pack},
 		skillHay:     map[string]string{},
 		refSkills:    map[string]bool{},
@@ -394,18 +398,25 @@ func cmdConvert(args []string) error {
 		"api_version": 1,
 		"name":        *pack,
 		"version":     ctx.packVersion,
-		"description": "OpenOcta 运维技能包：26 位数字员工 × 377 项运维技能，覆盖云原生、数据库、中间件与云厂商运维场景",
+		"description": fmt.Sprintf("OpenOcta 生态运维技能包：%d 位数字员工 × %d 项运维技能，覆盖中间件、数据库、CI/CD、可观测与云厂商运维（主机域归 os-basics、K8s 集群域归 k8s-pack）",
+			len(ctx.emittedExperts), len(ctx.emittedSkills)),
 		"provides": map[string]any{
 			"experts": ctx.emittedExperts,
 			"skills":  ctx.emittedSkills,
 		},
 		"changelog": "CHANGELOG.md",
 	}
-	changelog := "# CHANGELOG\n\n## 1.0.0 (2026-09-22)\n\n- 首个统一格式版本：26 位数字员工 + 377 项运维技能；包声明 MCP definition；技能 frontmatter 统一版本。\n"
+	changelog := fmt.Sprintf("# CHANGELOG\n\n## 1.1.0 (2026-09-24)\n\n"+
+		"- 三包去重定界：规范化同名技能只落一份（站点多挂载/员工内嵌复刻，%d 条去重）；\n"+
+		"- 剔除非运维噪音（AI 多媒体/浏览器爬虫/个人效率/agent 自我基建/编程教程）与主机域技能（归 os-basics）；\n"+
+		"- k8s-manage-employee 并入 k8s-employee（K8s 集群域唯一入口 k8s-pack）。\n\n"+
+		"## 1.0.0 (2026-09-22)\n\n- 首个统一格式版本：26 位数字员工 + 377 项运维技能；包声明 MCP definition；技能 frontmatter 统一版本。\n",
+		len(ctx.rep.Deduped))
 	if err := os.WriteFile(filepath.Join(packDir, "CHANGELOG.md"), []byte(changelog), 0o644); err != nil {
 		return err
 	}
-	readme := "# oo-devops（OpenOcta 运维技能包）\n\nbq-markettool convert 生成的市场归化包：26 位数字员工（专家）+ 377 项运维技能\n+ 8 个员工 MCP server 包声明（缺省硬关）。\n\n- 激活员工 MCP：etc/config-<env>.yaml 加同名条目 enabled: true\n- 构建产物禁手改；改内容走 market/curation/patches 后重跑 make market-convert\n"
+	readme := fmt.Sprintf("# oo-devops（OpenOcta 生态运维技能包）\n\nbq-markettool convert 生成的市场归化包：%d 位数字员工（专家）+ %d 项运维技能\n+ 员工 MCP server 包声明（缺省硬关）。\n\n- 激活员工 MCP：etc/config-<env>.yaml 加同名条目 enabled: true\n- 构建产物禁手改；改内容走 market/curation/patches 后重跑 make market-convert\n",
+		len(ctx.emittedExperts), len(ctx.emittedSkills))
 	if err := os.WriteFile(filepath.Join(packDir, "README.md"), []byte(readme), 0o644); err != nil {
 		return err
 	}
@@ -446,6 +457,9 @@ func cmdConvert(args []string) error {
 	fmt.Printf("市场 MCP 归化报告 → %s\n", filepath.Join(*gen, "mcp-report.md"))
 	if len(ctx.rep.Skipped) > 0 {
 		fmt.Printf("跳过 %d 条（详见报告）\n", len(ctx.rep.Skipped))
+	}
+	if len(ctx.rep.Deduped) > 0 {
+		fmt.Printf("规范化同名去重 %d 条（≡ 幸存副本，详见报告）\n", len(ctx.rep.Deduped))
 	}
 	fmt.Println("下一步: go run ./cmd/pack-lint -dir " + *out + "  验证生成包过全量校验矩阵")
 	return nil
@@ -602,6 +616,13 @@ func convertStandaloneSkills(c *convertCtx) error {
 			c.rep.Skipped = append(c.rep.Skipped, "skill:"+s.ID+"(正文空)")
 			continue
 		}
+		// 规范化同名去重（2026-09-24 重构）：站点同技能多挂载（CamelCase/kebab 双份等）
+		// 只落先到的一份；被去重 id 的引用经 rename 映射兜底到幸存副本。
+		if prev, ok := c.normTaken[normKey(s.ID)]; ok {
+			c.rename["skill:"+s.ID] = prev
+			c.rep.Deduped = append(c.rep.Deduped, "skill:"+s.ID+" ≡ "+prev)
+			continue
+		}
 		name := uniqueName(s.ID, taken)
 		if name != s.ID {
 			c.rep.Renames = append(c.rep.Renames, s.ID+" → "+name)
@@ -621,6 +642,7 @@ func convertStandaloneSkills(c *convertCtx) error {
 			return fmt.Errorf("写技能 %s: %w", name, err)
 		}
 		taken[strings.ToLower(name)] = true
+		c.normTaken[normKey(name)] = name
 		c.emittedSkills = append(c.emittedSkills, name)
 		c.skillHay[name] = strings.ToLower(name + " " + s.Category + " " + foldText(fmString(det.Frontmatter["description"])))
 		c.rep.Skills++
@@ -643,6 +665,12 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 		c.rep.Skipped = append(c.rep.Skipped, "employee:"+e.ID+"("+err.Error()+")")
 		return nil
 	}
+	// slug 维度 skip（2026-09-24 修）：镜像侧 e.ID 是数字序号，curation 人工口径是
+	// slug（与 overrides 同键）；此前只查 e.ID，skip 黑名单对 slug 恒不命中。
+	if _, skip := findSkip(cur.Employees.Skip, cfg.ID); skip {
+		c.rep.Skipped = append(c.rep.Skipped, "employee:"+cfg.ID)
+		return nil
+	}
 	if strings.TrimSpace(cfg.Prompt) == "" {
 		c.rep.Skipped = append(c.rep.Skipped, "employee:"+e.ID+"(无 prompt)")
 		return nil
@@ -657,11 +685,26 @@ func convertEmployee(c *convertCtx, e MirrorEmp, appendix string, frag *mcpFragm
 			return fmt.Errorf("员工 %s 技能包解压: %w", cfg.ID, err)
 		}
 		for _, is := range inner {
+			// 员工域 skip（curation skills.skip 键 = "<员工slug>/<内嵌技能名>"）：内嵌
+			// 技能没有独立市场 id，黑名单只能挂到员工维度。
+			if _, skip := findSkip(cur.Skills.Skip, cfg.ID+"/"+is.Name); skip {
+				c.rep.Skipped = append(c.rep.Skipped, "emp:"+cfg.ID+":"+is.Name)
+				continue
+			}
+			// 员工内嵌技能与独立技能同名（规范化）只落独立份——OO 员工 zip 普遍复刻
+			// 市场同名技能，此前靠 -ooN 改名双份共存（2026-09-24 重构根治）；引用经
+			// rename 兜底到幸存副本，员工 skillIds 不悬空。
+			if prev, ok := c.normTaken[normKey(is.Name)]; ok {
+				c.rename["emp:"+cfg.ID+":"+is.Name] = prev
+				c.rep.Deduped = append(c.rep.Deduped, "emp:"+cfg.ID+":"+is.Name+" ≡ "+prev)
+				continue
+			}
 			name := uniqueName(is.Name, c.taken)
 			if name != is.Name {
 				c.rep.Renames = append(c.rep.Renames, cfg.ID+":"+is.Name+" → "+name)
 			}
 			c.taken[strings.ToLower(name)] = true
+			c.normTaken[normKey(name)] = name
 			c.rename["emp:"+cfg.ID+":"+is.Name] = name
 			fm := skillFm{
 				Name:        name,

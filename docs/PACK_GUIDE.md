@@ -257,6 +257,22 @@ tools:
   `experts/_trash` 可找回）与包级启停（禁用=加载期整包跳过）
 - 坏 JSON 不拒包：仍判 market，仅损失 Origin
 
+### 4.2.4 市场归化去重与三包域边界（2026-09-24）
+
+convert 内建规范化同名去重（normKey：小写+去 `-_ `）：站点同技能多挂载（CamelCase/kebab
+孪生、员工 zip 内嵌复刻）只落先到的一份，被去重 id 的员工引用经 rename 兜底到幸存副本
+（`-ooN` 改名不再产生）。curation 层只做编辑决策，四类口径见 curation.yaml skills 段头：
+站点脏数据 / 非运维噪音 / 跨包让位 / 同题刷量副本；员工域内嵌技能 skip 键为
+`"<员工slug>/<内嵌技能名>"`。
+
+三包域边界（能力唯一入口）：
+
+| 包 | 域 | 说明 |
+|----|----|----|
+| os-basics | 主机/OS | system-patrol 等 6 域专家；oo 不留主机巡检/资源监控类技能 |
+| k8s-pack | K8s 集群诊断 | k8s-health + k8sgpt 桥；oo k8s 员工只做 P6 生态兜底（单员工） |
+| oo-devops | 生态组件运维 | 中间件/数据库/CI/CD/可观测/云厂商，25 员工 × 技能库 |
+
 ### 4.3 凭证类型随包分发（credentials/*.yaml，可选）
 
 凭证是第四平面：类型声明式、实例加密落库、staging 注入 MCP server（全貌见

@@ -35,7 +35,7 @@ MCP 直调四路归一两路；技能清单注入加确定性预算降级；市�
 | P2 | 技能扫描双实现：packs.go `collectSkillNames` 与 skills 库各扫一遍，漂移风险 | packs.go:806-848 vs `internal/skills/skills.go`（agentkit skill 别名壳） |
 | P3 | MCP 直调四条路，装饰链口径不齐：toolsFor（全装饰）/InvokeTool（审计门+超时）/invokeMCPTool（裸调）/runToolNode（自带超时+解析，无审计门） | runner.go:419/537、host_svc.go:60、scheduler/chain_nodes.go:213 |
 | P4 | pack `mcp/` 声明面（ToolManifest 工具契约）装配了但 experts/ 下零数据空转；oo- 市场 server 反而住在 conf 片段里 | expert_svc.go Reload 调 LoadToolManifests；etc/config-local.yaml「OpenOcta 市场 MCP」段 |
-| P5 | 技能清单注入无预算：oo-devops 377 技能若全量 on_demand，清单无限增长；全文无上限 | runner.go:341-361（assemble）/ agentkit skill.ListPrompt |
+| P5 | 技能清单注入无预算：oo-devops 海量技能若全量 on_demand，清单无限增长；全文无上限（2026-09-24 已有技能预算，convert 去重收敛至 189） | runner.go:341-361（assemble）/ agentkit skill.ListPrompt |
 | P6 | 双服务双锁（InventorySvc.mu 与 ExpertSvc.mu 各自为政）；reload 全量重扫 | inventory_svc.go:72-73、expert_svc.go:224 |
 | P7 | 插件无运行时状态模型：装/卸=手工放删目录+reload；无 market DB 表；PluginView 只读换皮 | idl/plugin.thrift（纯只读）、model/models.go（无 plugin 表） |
 | P8 | 遗留物：diagnosis-sop 指向不存在的 `.opencode/` 路径；38MB pack-lint 二进制入库 | experts/_shared/skills/diagnosis-sop/SKILL.md:12、仓库根 pack-lint |

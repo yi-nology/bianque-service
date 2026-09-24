@@ -4,7 +4,8 @@
 # 结构：
 #   defaults            机械归化的全局缺省
 #   route_group_map     OO 技能分类 → 扁鹊 route_group（员工分类脏，走 fallback）
-#   skills.skip         不归化的技能 folder（黑名单；站点跨分类脏数据在此剔除）
+#   skills.skip         不归化的技能 folder（黑名单；站点跨分类脏数据+非运维噪音+
+#                       跨包让位+同题刷量副本，四类口径见 skills 段头注释）
 #   skills.overrides    逐技能覆写（mode/maturity/version/requires_mcp）
 #   employees.skip      不归化的员工 id
 #   employees.overrides 逐员工覆写（route_keywords/symptoms/route_group/name/skip_mcp/
@@ -14,6 +15,11 @@
 #   mcps.skip           市场 MCP 归化报告中降为 skipped 的 id
 #   employee_appendix   员工 prompt 统一附加段（扁鹊平台纪律）
 #   phantom_tool_words  幻影工具扫描词表（OO 专有工具名，出现在正文即报告）
+#
+# 去重分层（2026-09-24 三包去重重构）：规范化同名（CamelCase/kebab/员工内嵌复刻）由
+# convert 内建 normKey 去重根治（-ooN 不再产生）；本文件只做编辑决策（噪音/让位/刷量）。
+# 三包域边界：os-basics=主机/OS 唯一入口，k8s-pack=K8s 集群诊断唯一入口，oo-devops=
+# 生态组件运维（中间件/数据库/CI/CD/可观测/云厂商）。
 #
 # 关键词纪律：P6 禁裸泛词（须复合限定）；全部为 P6，跨员工不得重复同词；
 # 改动后必须跑 `go run ./cmd/pack-lint -dir experts` 验证（同层重复=硬失败会被拦）。
@@ -54,23 +60,173 @@ route_group_map:
   DevOps: tooling
 
 skills:
-  # 站点跨分类脏数据（primary 分类为内容/业务/CRM 等，靠 categories[] 混入 DevOps 子树）
+  # ── 编辑剔除三原则（2026-09-24 三包去重重构）──
+  #   a) 非运维噪音：AI 多媒体生成/浏览器爬虫/个人效率/agent 自我基建/编程语言教程——
+  #      站点分类树脏数据混入 DevOps 子树；
+  #   b) 跨包让位：主机/OS 域唯一入口=os-basics（system-patrol 等 6 专家），oo 不留
+  #      主机巡检/资源监控类技能；K8s 集群诊断唯一入口=k8s-pack@P2；
+  #   c) 同题刷量副本：规范化同名（-ooN/大小写孪生）已由 convert 内建去重根治，此处只
+  #      收规范化键不同但同题的刷量副本。
   skip:
+    # 站点跨分类脏数据（primary 分类为内容/业务/CRM 等，靠 categories[] 混入 DevOps 子树）
     - kagi                         # 内容与媒体：Kagi 搜索 API
     - afrexai-business-automation  # 业务应用：销售/CRM 流程自动化
-    - vapi                         # 网络与安全：语音电话代理（非运维）
+    - vapi                         # 网络与安全（脏标）：语音电话代理（非运维）
     - zoho                         # CD（脏标）：Zoho CRM 套件
     - vibetunnel                   # 监控与可观测性（脏标）：个人终端会话面板
     - websocket-engineer           # DevOps（脏标）：应用开发向（WebSocket/Socket.IO 编码）
     - k8s-browser                  # 浏览器自动化（phantom: browser_navigate，非运维工具面）
-  overrides:
-    server-patrol:
-      mode: static                 # 巡检 SOP/流程型：全文注入专家系统提示
-      requires_mcp:
-        - server: ask-ops          # 巡检执行依赖平台采集面（警告级契约）
+    # ── AI 多媒体/语音/图像生成（非运维）──
+    - amber-voice-assistant        # OpenClaw 电话语音助手（Twilio+Realtime）
+    - qwen3-tts-instruct           # 语音合成
+    - nvidia-image-gen             # 图像生成
+    - volcengine-image-generate    # 图像生成
+    - qwenz-image-gen              # 图像生成
+    - gemini-image-proxy           # 图像生成
+    - alicloud-ai-contactcenter-ai # 云 Contact Center AI
+    - alicloud-ai-content-aicontent# AI 内容生成
+    - alicloud-ai-entry-modelstudio-test # Model Studio 技能测试矩阵
+    - alicloud-ai-image-qwen-image-edit  # 图像编辑
+    - alicloud-ai-image-zimage-turbo     # 图像生成
+    - alicloud-ai-recommend-airec  # 推荐系统
+    - alicloud-ai-search-dashvector# 向量检索 SDK
+    - alicloud-ai-video-wan-r2v    # 视频生成
+    # ── 浏览器自动化/爬虫/桌面自动化（非运维）──
+    - actionbook                   # 浏览器动作库
+    - apify-ultimate-scraper       # 通用爬虫
+    - browser-auto-download        # 浏览器自动下载
+    - browser-automation-stealth   # 反检测爬虫
+    - browser-use-local            # 浏览器自动化
+    - camoufox-stealth-browser     # 反检测浏览器
+    - cloudphone                   # 云手机 Android 自动化
+    - flaresolverr                 # Cloudflare 绕过
+    - hidpi-mouse                  # Linux 桌面自动化的鼠标处理
+    - obscura-skill-main           # 无头浏览器/E2E 抓取
+    # ── 个人效率/SaaS 效率工具/生活（非运维）──
+    - afrexai-kpi-tracker          # 业务 KPI 追踪
+    - aliyun-mail                  # 企业邮箱发邮件
+    - aliyun-oss-upload            # 文件上传工具（OSS 运维面由 ossutil 技能覆盖）
+    - app-store-changelog          # App Store 发布说明生成
+    - bot-status-api               # OpenClaw 机器人状态页
+    - clickup-observability        # ClickUp（任务管理 SaaS）API 集成
+    - customerio-observability     # Customer.io（营销 SaaS）集成
+    - daily-report                 # 晨报/晚报生成
+    - feishu-bridge                # 飞书机器人接入
+    - feishu-doc-manager           # 飞书文档管理
+    - feishu-drive                 # 飞书云盘管理
+    - knowledge-base-collector     # 个人知识库收集
+    - linear-observability         # Linear（项目管理 SaaS）集成
+    - miro-observability           # Miro（白板 SaaS）集成
+    - nft-skill                    # NFT 艺术代理
+    - portfolio-watcher            # 股票/加密货币持仓监控
+    - siyuan-task-skill            # 思源笔记任务管理
+    - tencent-ima-skill            # IMA 桌面应用控制
+    # ── agent 自我基建（OpenClaw/Claude agent 生态，非 IT 运维）──
+    - agent-context                # AI coding agent 记忆文件
+    - agent-context-system         # 同上孪生
+    - agent-skills-tools           # agent 技能包审计工具
+    - agent-team-orchestration     # 多 agent 编排
+    - agent-ui                     # agent 前端组件库
+    - agentos-sdk                  # agent 问责 SDK
+    - aegis-audit                  # agent 技能/MCP 行为审计
+    - bobagent-clawlist            # agent 任务编排
+    - bobagent-conventional-commits# commit message 规范
+    - bobagent-senior-devops       # agent 包装的 DevOps 杂烩
+    - cc-godmode                   # 自编排多智能体开发流
+    - claude-agent-sdk             # Claude Agent SDK 开发
+    - claude-code-supervisor       # 监控 tmux 里的 Claude Code
+    - clawdbot-backup              # OpenClaw 配置备份
+    - clawshield                   # OpenClaw 安全审计
+    - codesession                  # agent 会话成本跟踪
+    - comanda                      # 声明式 AI 流水线 CLI
+    - config-guardian              # OpenClaw 配置变更防护
+    - cost-aware-llm-pipeline      # LLM API 成本优化
+    - create-test-pool             # Uniswap 测试池部署
+    - devlog-agent-skill           # agent 开发日志
+    - docker-sandbox               # agent 代码沙箱 VM
+    - ecap-security-auditor        # agent 技能安全审计框架
+    - elite-longterm-memory        # agent 长期记忆系统
+    - elizacloud                   # elizaOS Cloud agent 部署
+    - eridian                      # OpenClaw agent 运行时加固
+    - goal-tracker                 # 个人目标追踪
+    - hefestoai-auditor            # AI 代码审计服务
+    - neural-memory                # agent 关联记忆
+    - one-skill-to-rule-them-all   # SKILL.md 审计技能
+    - openclaw-config-guide        # OpenClaw 配置指南
+    - openclaw-ledger              # OpenClaw 审计追踪
+    - openclaw-marshal             # OpenClaw 合规审计
+    - openclaw-security-audit      # OpenClaw 部署审计
+    - openpond-cli                 # OpenPond CLI
+    - perry-workspaces             # 隔离 Docker workspace
+    - prompt-log                   # agent 会话日志提取
+    - proactive-solvr              # 主动式 agent 运行
+    - rlm-controller               # 长上下文递归子调用
+    - safe-exec-0-3-2              # OpenClaw 安全命令执行
+    - samma-suit                   # OpenClaw 八层治理
+    - security-sentinel-skill      # prompt injection 检测（agent 自防）
+    - skill-generator              # 技能生成器
+    - skill-mixer                  # 技能聚类编排
+    - skillbench                   # 技能基准测试
+    - skills-for-openclaw          # 全栈开发技能集
+    - strykr-qa-bot                # 交易平台 QA 机器人
+    - switchboard-data-operator    # Solana/SVM 数据流操作员
+    - tavily-best-practices        # Tavily 搜索 API 集成
+    - test-omnia                   # agent 跨会话记忆/心跳
+    - testing-workflow             # 测试编排元技能
+    - trawl                        # agent 社交网络线索获取
+    - writing-skills               # 技能编写指南
+    # ── 编程语言/框架教程与开发期工具（开发域，非运维）──
+    - api-development              # API 开发生命周期编排
+    - azure-ai-agents-py           # Azure AI SDK 编码
+    - azure-cosmos-py              # Cosmos DB SDK 编码
+    - azure-resource-manager-redis-dotnet # .NET ARM SDK 编码
+    - azure-storage-blob-py        # Blob Storage SDK 编码
+    - chart-image                  # 通用图表生成
+    - cosmosdb-datamodeling        # Cosmos DB 数据建模
+    - csv-pipeline                 # CSV/JSON 数据处理
+    - django-patterns              # Django 框架模式
+    - e2e-testing-patterns         # Playwright/Cypress 测试
+    - expanso-json-to-yaml         # Expanso 产品 CLI
+    - expanso-json-validate        # Expanso 产品 CLI
+    - expanso-secrets-scan         # Expanso 产品 CLI
+    - fosmvvm-swiftui-app-setup    # SwiftUI 应用脚手架
+    - github-issue-creator         # issue 报告生成
+    - go-linter-configuration      # golangci-lint 配置
+    - java-development             # Apache Beam SDK 教程
+    - nodejs-patterns              # Node.js 后端模式
+    - postgres-job-queue           # PG job queue 应用开发
+    - python-pypi-package-builder  # PyPI 发布流水线
+    - reduce-unoptimized-query-oracle # CockroachDB roachtest 工具
+    - rose-container-tools         # ROSE 编译器工具
+    - rust-engineer                # Rust 编码
+    - spring-boot-engineer         # Spring Boot 编码
+    - springboot-patterns          # Spring Boot 模式
+    - webapp-testing               # Web 应用测试
+    # ── 杂项非运维 ──
+    - coreweave-observability      # GPU 云（AI 推理）监控
+    - deploy-on-render             # Render PaaS 部署
+    - git-helper                   # Git 快捷操作（开发工具）
+    - komodo                       # Komodo 基础设施管理
+    - runpod                       # GPU 租用云管理
+    - ub2-api-health-checker       # API 端点测试工具
+    # ── 跨包让位：主机/OS 域唯一入口 = os-basics ──
+    - server-patrol                # 主机巡检（os-basics system-patrol@P0 承接）
+    - server-health                # 主机健康速览（同上 + OpenClaw 网关杂讯）
+    - server-audit                 # SSH 远程安全巡检（os-basics security-assistant 承接）
+    - resource-monitor             # 资源监控（os-basics perf/memory/io 域承接）
+    - linux-admin                  # 系统管理泛读（os-basics 六专家承接）
+    # ── 同题刷量副本（规范化键不同，convert 内建去重覆盖不到）──
+    - zabbix-ops                   # zabbix 浅副本（564 行 vs 1199 行正主）
+    - ZabbixOps                    # 同上浅副本的 CamelCase 名（skip zabbix-ops 后会幸存，一并剔）
+    - "zabbix-employee/ZabbixOps"  # 员工内嵌浅副本（员工域 skip 键=员工slug/内嵌技能名）
+    - prometheus-110               # prometheus 查询向刷量副本（站点 xxx-110 刷数命名）
+    - gitlab-ci-skills             # gitlab-cli-skills 孪生（glab 用法，正文同）
+  overrides: {}                    # server-patrol static 覆写随技能剔除移除（2026-09-24）
 
 employees:
-  skip: []
+  # k8s-manage-employee 并入 k8s-employee（2026-09-24 三包去重）：同域双员工是能力重复，
+  # K8s 集群诊断唯一入口=k8s-pack@P2，oo 侧 k8s-employee 一个承接全部 P6 兜底词。
+  skip: [k8s-manage-employee]
   # tools 工具面矩阵（接入重构 2026-09-19）——授予原则（员工=方法论+扁鹊自有工具面）：
   #   ask-ops              全员必授：主机采集面（只读，平台通用底座）
   #   sysprobe             监控/巡检向：确定性巡检分析器（12 检查器只读）
@@ -131,12 +287,14 @@ employees:
       tools: [{server: ask-ops}, {server: script-assistant}]
     k8s-employee:
       route_group: kubernetes
-      route_keywords: [k8s集群查询, pod管理]
+      # 2026-09-24 承接 k8s-manage-employee（已 skip）的运维/排障词；symptoms 不收
+      # 「节点NotReady/调度失败」：与 k8s-pack@P2 跨层重复（同原 k8s-manage 纪律）。
+      route_keywords: [k8s集群查询, pod管理, k8s运维, k8s故障排查]
       symptoms: [Pod重启循环, 镜像拉取失败, CrashLoopBackOff]
       tools: [{server: ask-ops}, {server: terminal-assistant}]
-    k8s-manage-employee:
+    k8s-manage-employee:           # 已 skip（2026-09-24 并入 k8s-employee），条目留档
       route_group: kubernetes
-      route_keywords: [k8s运维, k8s故障排查]
+      route_keywords: []
       # symptoms 不收「节点NotReady/调度失败」：与 k8s-pack@P2 跨层重复（警告噪音），
       # 且 P2 命中时 P6 兜底永不触达——重复词只留 P2 一份。
       symptoms: []

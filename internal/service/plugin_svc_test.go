@@ -57,7 +57,7 @@ func pluginFixture(t *testing.T) (*PluginSvc, string, *[]string) {
 func TestPluginInstallRollbackAndRegister(t *testing.T) {
 	svc, root, calls := pluginFixture(t)
 	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-bundle", time.Now().Format("150405.000000000")), "demo")
-	defer os.RemoveAll(filepath.Dir(bundle))
+	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
 
 	if _, err := svc.Install(context.Background(), bundle, "tester"); err != nil {
 		t.Fatalf("install: %v", err)
@@ -85,7 +85,7 @@ func TestPluginInstallRollbackAndRegister(t *testing.T) {
 func TestPluginInstallReloadFailRollsBack(t *testing.T) {
 	svc, root, _ := pluginFixture(t)
 	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-bundle2", time.Now().Format("150405.000000000")), "demo")
-	defer os.RemoveAll(filepath.Dir(bundle))
+	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
 	svc.SetReload(func(ctx context.Context) error { return errReloadDenied{} })
 
 	if _, err := svc.Install(context.Background(), bundle, "tester"); err == nil {
@@ -133,7 +133,7 @@ func TestPluginUninstallMovesToTrash(t *testing.T) {
 	svc, root, calls := pluginFixture(t)
 	ctx := context.Background()
 	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-bundle3", time.Now().Format("150405.000000000")), "demo")
-	defer os.RemoveAll(filepath.Dir(bundle))
+	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
 	if _, err := svc.Install(ctx, bundle, "t"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,9 +188,9 @@ func makeZip(zipPath, srcDir string) error {
 	if err != nil {
 		return err
 	}
-	defer zf.Close()
+	defer func() { _ = zf.Close() }()
 	zw := zip.NewWriter(zf)
-	defer zw.Close()
+	defer func() { _ = zw.Close() }()
 	return filepath.WalkDir(srcDir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err

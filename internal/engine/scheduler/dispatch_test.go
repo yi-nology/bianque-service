@@ -21,12 +21,12 @@ func TestDispatchPolicyEffective(t *testing.T) {
 		t.Fatalf("条目覆盖失败: %d %v", n, c)
 	}
 	// 条目显式关闭改派（0）不被表级覆盖
-	n, c = (agents.DispatchPolicy{SameDomainFailover: intPtr(0)}).Effective(agents.DispatchPolicy{SameDomainFailover: intPtr(5)}).Resolved()
+	n, _ = (agents.DispatchPolicy{SameDomainFailover: intPtr(0)}).Effective(agents.DispatchPolicy{SameDomainFailover: intPtr(5)}).Resolved()
 	if n != 0 {
 		t.Fatalf("条目显式 0 应生效: %d", n)
 	}
 	// 条目未声明的字段回落表级
-	n, c = (agents.DispatchPolicy{}).Effective(agents.DispatchPolicy{CrossDomain: boolPtr(true)}).Resolved()
+	_, c = (agents.DispatchPolicy{}).Effective(agents.DispatchPolicy{CrossDomain: boolPtr(true)}).Resolved()
 	if !c {
 		t.Fatal("表级 cross_domain 应回落生效")
 	}

@@ -55,7 +55,7 @@ type agentCard struct {
 
 func fetchCard(ctx context.Context, base string) (*agentCard, error) {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	if base == "" || !(strings.HasPrefix(base, "http://") || strings.HasPrefix(base, "https://")) {
+	if base == "" || (!strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://")) {
 		return nil, fmt.Errorf("url 必须为 http(s) 地址")
 	}
 	client := &http.Client{Timeout: httpTimeout}
@@ -67,12 +67,12 @@ func fetchCard(ctx context.Context, base string) (*agentCard, error) {
 	if err != nil {
 		return nil, fmt.Errorf("agent card 拉取失败: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		// v0.2 兼容：旧路径 agent.json
 		req2, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/.well-known/agent.json", nil)
 		if resp2, err2 := client.Do(req2); err2 == nil {
-			defer resp2.Body.Close()
+			defer func() { _ = resp2.Body.Close() }()
 			if resp2.StatusCode == http.StatusOK {
 				var c agentCard
 				if err := json.NewDecoder(resp2.Body).Decode(&c); err == nil {
@@ -113,7 +113,7 @@ func sendTask(ctx context.Context, base, message string) (*taskResult, error) {
 		return nil, err
 	}
 	endpoint := strings.TrimRight(card.URL, "/")
-	if !(strings.HasPrefix(endpoint, "http://") || strings.HasPrefix(endpoint, "https://")) {
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		return nil, fmt.Errorf("agent card url 非法: %q", card.URL)
 	}
 	payload := map[string]any{
@@ -140,7 +140,7 @@ func sendTask(ctx context.Context, base, message string) (*taskResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("A2A 委派失败: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err

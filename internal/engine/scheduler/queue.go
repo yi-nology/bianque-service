@@ -152,7 +152,7 @@ func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessi
 		if detail == "" {
 			detail = "无产出"
 		}
-		b.WriteString(fmt.Sprintf("\n- %s（环节 #%d）：%s", st.AgentSlug, st.Seq, textutil.TruncEllipsis(detail, 120)))
+		fmt.Fprintf(&b, "\n- %s（环节 #%d）：%s", st.AgentSlug, st.Seq, textutil.TruncEllipsis(detail, 120))
 	}
 	if n == 0 {
 		return ""

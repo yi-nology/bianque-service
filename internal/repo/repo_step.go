@@ -91,8 +91,8 @@ type ExpertCapability struct {
 // ListExpertCapabilities 全专家画像（无数据专家不入列；调用方按缺省序兜底）。
 func ListExpertCapabilities(ctx context.Context, db *gorm.DB) ([]ExpertCapability, error) {
 	var out []ExpertCapability
-	err := db.WithContext(ctx).Raw("SELECT agent_slug AS slug, COUNT(*) AS runs, "+
-		"AVG(CASE WHEN status = 'succeeded' THEN 1.0 ELSE 0 END) AS success_rate "+
-		"FROM "+model.CaseStep{}.TableName()+" GROUP BY agent_slug").Scan(&out).Error
+	err := db.WithContext(ctx).Raw("SELECT agent_slug AS slug, COUNT(*) AS runs, " +
+		"AVG(CASE WHEN status = 'succeeded' THEN 1.0 ELSE 0 END) AS success_rate " +
+		"FROM " + model.CaseStep{}.TableName() + " GROUP BY agent_slug").Scan(&out).Error
 	return out, err
 }

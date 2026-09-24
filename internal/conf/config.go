@@ -596,7 +596,7 @@ func applyEnvOverrides(c *Config) {
 		c.Auth.JWTSecret = v
 	}
 	if v := os.Getenv("BQ_AUTH_ENABLED"); v != "" {
-		on := !(v == "0" || strings.EqualFold(v, "false"))
+		on := v != "0" && !strings.EqualFold(v, "false")
 		c.Auth.Enabled = &on
 	}
 	if v := os.Getenv("BQ_ADMIN_USER"); v != "" {
@@ -606,11 +606,11 @@ func applyEnvOverrides(c *Config) {
 		c.Auth.AdminPassword = v
 	}
 	if v := os.Getenv("BQ_ANON_FAST"); v != "" {
-		on := !(v == "0" || strings.EqualFold(v, "false"))
+		on := v != "0" && !strings.EqualFold(v, "false")
 		c.Auth.AnonForceFast = &on
 	}
 	if v := os.Getenv("BQ_AUTH_ISOLATION"); v != "" {
-		on := !(v == "0" || strings.EqualFold(v, "false"))
+		on := v != "0" && !strings.EqualFold(v, "false")
 		c.Auth.Isolation = &on
 	}
 	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {

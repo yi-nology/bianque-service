@@ -72,9 +72,9 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	auditEmit func(runner.RunRequest, string, policy.Decision)) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
-		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).              // A3/A4 输出治理
-		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                             // 批次五十三：技能清单预算/全文上限
-		WithGuardEnabled(cfg.GuardOn()).                                                                           // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
+		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).                                         // A3/A4 输出治理
+		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
+		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithAudit(policyGate, auditEmit)
 }
 
@@ -515,9 +515,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		RecoverStall:           time.Duration(cfg.Cluster.RecoverStall),
 		RecoverDeadOwner:       time.Duration(cfg.Cluster.RecoverDeadOwner),
 		SessionTimeout:         time.Duration(cfg.Scheduler.SessionTimeout),
-		MaxAutoContinues:       budgetConf(cfg.Scheduler.MaxAutoContinues),           // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
-		SessionTokenBudget:     cfg.Scheduler.SessionTokenBudget,                     // P1-4 token 预算（0=不限）
-		FailoverSameDomain:     cfg.Scheduler.FailoverSameDomain,                     // 改派策略全局旋钮（专家调度设计阶段一）
+		MaxAutoContinues:       budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
+		SessionTokenBudget:     cfg.Scheduler.SessionTokenBudget,           // P1-4 token 预算（0=不限）
+		FailoverSameDomain:     cfg.Scheduler.FailoverSameDomain,           // 改派策略全局旋钮（专家调度设计阶段一）
 		FailoverCrossDomain:    cfg.Scheduler.FailoverCrossDomain,
 		SupervisorEnabled:      cfg.Scheduler.SupervisorEnabled,                      // Supervisor-lite 总门（缺省关）
 		SupervisorModel:        intentModel(models),                                  // 调度员决策模型（复用意图面同款档）

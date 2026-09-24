@@ -139,7 +139,7 @@ func fetchCardPublic(base string) (*a2aCard, error) {
 			return nil, fmt.Errorf("agent card 拉取失败: %w", err)
 		}
 		func() {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != 200 {
 				return
 			}

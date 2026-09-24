@@ -65,14 +65,14 @@ func chainResumeFixture(t *testing.T) (*Scheduler, *gorm.DB, *atomic.Int64) {
 func TestChainResumeReuse(t *testing.T) {
 	s, db, calls := chainResumeFixture(t)
 	ctx := context.Background()
-	repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
 	ch := s.d().Chains[chainResumeSlug]
 
 	// 锚点：节点 0 已完成（同链+同输入）
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
 	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "0", Ref: "specialists/memory-analysis",
 		Report: `{"agent_name":"specialists/memory-analysis","domain":"内存","symptom":"x","conclusion":"上轮内存结论：RSS 峰值 92%","confidence":"high","summary":"上轮内存分析已完成","scope":"in"}`}})
-	repo.SaveChainResume(ctx, db, row)
+	_ = repo.SaveChainResume(ctx, db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	rep, err := s.runPackChain(ctx, sess, "同一输入", "同一输入", ch, false)
@@ -101,11 +101,11 @@ func TestChainResumeReuse(t *testing.T) {
 func TestChainResumeInputMismatchResets(t *testing.T) {
 	s, db, calls := chainResumeFixture(t)
 	ctx := context.Background()
-	repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("旧输入")}
 	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "0", Ref: "specialists/memory-analysis",
 		Report: `{"agent_name":"specialists/memory-analysis","domain":"内存","symptom":"x","conclusion":"旧结论","confidence":"high","summary":"旧","scope":"in"}`}})
-	repo.SaveChainResume(ctx, db, row)
+	_ = repo.SaveChainResume(ctx, db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	if _, err := s.runPackChain(ctx, sess, "换了的新输入", "换了的新输入", s.d().Chains[chainResumeSlug], false); err != nil {
@@ -123,7 +123,7 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 	// 编排中途被打断（ctx 取消）：锚点行保留已完成节点，供显式续跑
 	s, db, _ := chainResumeFixture(t)
 	ctx := context.Background()
-	repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	// 直接调 load+record 的进度语义：模拟节点 0 完成后进程死亡
 	st := &chainRunState{chainSlug: chainResumeSlug, input: "x"}

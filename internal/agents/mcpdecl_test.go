@@ -108,8 +108,8 @@ func TestEffectiveMCPServers(t *testing.T) {
 // url 带凭证引用——坏定义死在加载期（pack-lint/reload）而不是装包后进程启动。
 func TestLoadMCPDeclsInvalidDefinition(t *testing.T) {
 	cases := map[string]string{
-		"都配":  "definition:\n  command: [x]\n  url: http://x/mcp\n",
-		"都空":  "definition: {}\n",
+		"都配":    "definition:\n  command: [x]\n  url: http://x/mcp\n",
+		"都空":    "definition: {}\n",
 		"url凭证": "definition:\n  url: http://x/mcp\n  credentials: [ssh:*]\n",
 	}
 	for name, defYAML := range cases {

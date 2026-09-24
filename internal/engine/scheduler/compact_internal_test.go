@@ -193,13 +193,13 @@ func TestDialogueHistoryWithCompactSlots(t *testing.T) {
 	}
 	s := New(Deps{DB: db, Bus: eventbus.New()})
 	// 历史：两轮 user_input 事件 + 压缩面（摘要+一条更早结论）+ 上一轮结论
-	repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
+	_ = repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
 		Type: eventbus.EventUserInput, Payload: repo.MustPayload(map[string]any{"text": "查一下负载"}), CreatedAt: time.Now()})
-	repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
+	_ = repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
 		Type: eventbus.EventUserInput, Payload: repo.MustPayload(map[string]any{"text": "继续排查内存"}), CreatedAt: time.Now()})
 	row := &model.SessionCompact{SessionID: "s1", Summary: "此前已确认 CPU 压力来自 stress 进程"}
 	repo.SetSessionCompactPendings(row, []string{"## 结论1\n负载 92%"})
-	repo.SaveSessionCompact(context.Background(), db, row)
+	_ = repo.SaveSessionCompact(context.Background(), db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: "## 结论2\n内存正常"}
 	got := s.dialogueHistory(context.Background(), sess, "继续排查内存") // 末条事件=本轮输入，不计入历史
@@ -239,17 +239,17 @@ func TestCompactNow(t *testing.T) {
 	if _, _, _, err := s.CompactNow(context.Background(), db, "s-none"); err == nil {
 		t.Fatal("不存在会话应 404")
 	}
-	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s0", CaseID: "c0", Status: model.SessionSucceeded})
+	_ = repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s0", CaseID: "c0", Status: model.SessionSucceeded})
 	compacted, summary, n, err := s.CompactNow(context.Background(), db, "s0")
 	if err != nil || compacted || summary != "" || n != 0 {
 		t.Fatalf("无折叠行应幂等空操作: %v %v %q %d", err, compacted, summary, n)
 	}
 
 	// 分支2：只剩 preserved tail（1 条原文）→ 不折（原文底线不退化为纯摘要）
-	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionSucceeded})
+	_ = repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionSucceeded})
 	row := &model.SessionCompact{SessionID: "s1", Summary: "既有摘要"}
 	repo.SetSessionCompactPendings(row, []string{"最近一轮原文"})
-	repo.SaveSessionCompact(context.Background(), db, row)
+	_ = repo.SaveSessionCompact(context.Background(), db, row)
 	compacted, summary, n, err = s.CompactNow(context.Background(), db, "s1")
 	if err != nil || compacted || summary != "既有摘要" || n != 1 {
 		t.Fatalf("单条 preserved tail 不应折叠: %v %v %q %d", err, compacted, summary, n)
@@ -259,8 +259,8 @@ func TestCompactNow(t *testing.T) {
 	s2 := foldTestSched(t, db, llm.NewMockChatModel(), 10)
 	row2 := &model.SessionCompact{SessionID: "s2"}
 	repo.SetSessionCompactPendings(row2, []string{longCJKReport("更早结论", 30), "最近一轮原文B"})
-	repo.SaveSessionCompact(context.Background(), db, row2)
-	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s2", CaseID: "c2", Status: model.SessionSucceeded})
+	_ = repo.SaveSessionCompact(context.Background(), db, row2)
+	_ = repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s2", CaseID: "c2", Status: model.SessionSucceeded})
 	compacted, summary, n, err = s2.CompactNow(context.Background(), db, "s2")
 	if err != nil || !compacted || !strings.Contains(summary, "压缩摘要") || n != 1 {
 		t.Fatalf("手动压缩应折叠并保留尾轮: %v %v %q %d", err, compacted, summary, n)
@@ -276,7 +276,7 @@ func TestCompactNow(t *testing.T) {
 	}
 
 	// 分支4：running 会话拒绝（与编排并发会竞写压缩面）
-	repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s3", CaseID: "c3", Status: model.SessionRunning})
+	_ = repo.CreateSession(context.Background(), db, &model.Session{SessionID: "s3", CaseID: "c3", Status: model.SessionRunning})
 	if _, _, _, err = s2.CompactNow(context.Background(), db, "s3"); err == nil {
 		t.Fatal("running 会话应拒绝手动压缩")
 	}

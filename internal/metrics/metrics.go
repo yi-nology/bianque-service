@@ -96,6 +96,17 @@ var (
 		Help: "诊断链节点执行计数（type=agent|tool|condition|approval|notify|execute；outcome=succeeded|skipped|degraded|rejected|expired|gate_wait；spec 2026-09-18-chain-v2-workflow §6）",
 	}, []string{"type", "outcome"})
 
+	mcpToolCalls = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_mcp_tool_calls_total",
+		Help: "MCP 工具调用计数（批次五十六 B；server/tool=调用目标，outcome=ok|error；error=传输/超时类——isError 业务失败已由 errorAsObservation 降级为观察，不计 outcome）",
+	}, []string{"server", "tool", "outcome"})
+
+	mcpToolLatency = promauto.With(ekitmetrics.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "bianque_mcp_tool_latency_seconds",
+		Help:    "MCP 工具调用时延（批次五十六 B；含并发档排队外的真实调用时长）",
+		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120},
+	}, []string{"server", "tool"})
+
 	negationHits = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{
 		Name: "bianque_intent_negation_total",
 		Help: "词表否定守门作废计数（「不要执行」类命中被作废；异常增长=词面误判风险信号）",
@@ -131,6 +142,12 @@ func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).
 
 // ObserveChainNode 链节点执行计数（v2 五类节点 × 结局）。
 func ObserveChainNode(nodeType, outcome string) { chainNodes.WithLabelValues(nodeType, outcome).Inc() }
+
+// ObserveMCPTool MCP 工具调用计数+时延（批次五十六 B；采集面与编排直调双路统一挂点）。
+func ObserveMCPTool(server, toolName, outcome string, seconds float64) {
+	mcpToolCalls.WithLabelValues(server, toolName, outcome).Inc()
+	mcpToolLatency.WithLabelValues(server, toolName).Observe(seconds)
+}
 
 // SetAutomationQueue 暴露定时任务队列积压（sweep 周期采样）。
 func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }

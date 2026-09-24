@@ -66,6 +66,7 @@ type Runner struct {
 	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
 	urlServers      map[string]bool                                            // url 模式 server 集（批次五十三续）
 	urlConcurrency  map[string]string                                          // url server 并发档 serial|annotations|concurrent（批次五十六；nil=全 serial 兼容旧装配）
+	serverBudgets   map[string]int                                             // per-server 输出预算覆盖（批次五十六 B；0=跟全局，负=关）
 	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
@@ -154,6 +155,13 @@ func (r *Runner) WithURLServers(m map[string]bool) *Runner {
 // 未注入的 url server 回落 serial（批次五十三语义，兼容旧装配与测试）。
 func (r *Runner) WithURLConcurrencyModes(m map[string]string) *Runner {
 	r.urlConcurrency = m
+	return r
+}
+
+// WithServerBudgets 注入 per-server 输出预算覆盖（server → 字节；批次五十六 B 结果
+// 预算分级：负=该 server 关闭预算，0/缺省=跟全局 mcp.output_budget_bytes）。
+func (r *Runner) WithServerBudgets(m map[string]int) *Runner {
+	r.serverBudgets = m
 	return r
 }
 
@@ -264,6 +272,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			}
 		}
 	}
+
+	// 请求侧上下文（批次五十六 B）：session/caller 进 ctx，池 RequestMeta 注入每笔
+	// MCP 调用 _meta——serverkit 侧读出写审计关联（com.bianque/* 命名空间）。
+	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{
+		mcpclient.MetaSessionID: req.SessionID,
+		mcpclient.MetaCaller:    def.Slug,
+	})
 
 	cfg := agentrun.Config{
 		Name:          def.Slug,
@@ -529,6 +544,8 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 			if it, ok := mt.(tool.InvokableTool); ok {
 				name := toolName(mt)
 				safe := hints[name].ConcurrentSafe()
+				// 调用观测最内层（批次五十六 B：计真实调用时长，排队在锁外）。
+				it = withMCPMetrics(t.Server, name, it)
 				// url server 并发治理（批次五十六）：serial 整 server 互斥 /
 				// annotations 读读并行 / concurrent 直通。
 				it = mcpclient.WithURLConcurrency(t.Server, mode, safe, it).(tool.InvokableTool)
@@ -551,8 +568,12 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 					wrapped = WithAuditGate(r.auditGate, op,
 						func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 				}
-				if r.outputBudget > 0 {
-					wrapped = WithOutputBudget(r.outputBudget, r.spillRoot, req, wrapped)
+				budget := r.outputBudget
+				if b, ok := r.serverBudgets[t.Server]; ok && b != 0 {
+					budget = b // per-server 覆盖（负=关；0=跟全局）
+				}
+				if budget > 0 {
+					wrapped = WithOutputBudget(budget, r.spillRoot, req, wrapped)
 				}
 				st[i] = wrapped
 			}
@@ -672,9 +693,9 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		return "", fmt.Errorf("工具不可用: %s/%s", server, name)
 	}
 	hints := r.pool.Hints(server)
-	inner := tool.InvokableTool(found)
+	inner := withMCPMetrics(server, name, found) // 调用观测最内层（批次五十六 B）
 	if mode := r.urlMode(server); mode != "" && mode != "concurrent" {
-		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), found).(tool.InvokableTool)
+		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), inner).(tool.InvokableTool)
 	}
 	wrapped := WithTimeoutFor(r.toolTimeout, inner)
 	if r.auditGate != nil && r.auditEmitter != nil {
@@ -691,14 +712,22 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		wrapped = WithAuditGate(r.auditGate, op,
 			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 	}
-	if r.outputBudget > 0 {
-		wrapped = WithOutputBudget(r.outputBudget, r.spillRoot, req, wrapped)
+	budget := r.outputBudget
+	if b, ok := r.serverBudgets[server]; ok && b != 0 {
+		budget = b // per-server 覆盖（负=关；0=跟全局）
+	}
+	if budget > 0 {
+		wrapped = WithOutputBudget(budget, r.spillRoot, req, wrapped)
 	}
 	if r.maskEnabled {
 		masker := logredact.NewMasker()
 		masker.AddSecret(req.Host)
 		wrapped = WithRedactMask(masker, wrapped)
 	}
+	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{
+		mcpclient.MetaSessionID: req.SessionID,
+		mcpclient.MetaCaller:    "chain", // 编排面确定性直调（链 tool 节点）
+	})
 	return wrapped.InvokableRun(ctx, argsJSON)
 }
 

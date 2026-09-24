@@ -75,10 +75,22 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
 		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                       // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).                                         // A3/A4 输出治理
+		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                                                    // 批次五十六 B：per-server 预算覆盖
 		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
 		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithTodoStore(todoStore).                                                                                                             // 批次四十九：跨副本任务清单（nil=缺省进程内）
 		WithAudit(policyGate, auditEmit)
+}
+
+// serverBudgets 提取 per-server 输出预算覆盖（0=跟全局不进表；负=该 server 关预算）。
+func serverBudgets(servers map[string]conf.MCPServer) map[string]int {
+	out := map[string]int{}
+	for name, s := range servers {
+		if s.OutputBudget != 0 {
+			out[name] = s.OutputBudget
+		}
+	}
+	return out
 }
 
 // urlConcurrencyModes 解析各 url server 生效并发档（per-server 覆盖全局，缺省 serial；
@@ -200,7 +212,7 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 // 落盘 + env 追加）→ ServerConfig 构建。servers=有效配置视图（批次五十三：conf ⊕ 包声明，
 // EffectiveMCPServers 产出）。返回补发 credentials_staged 事件所需的装载账。
 func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
-	idleReap time.Duration, credReg *credentials.Registry,
+	idleReap time.Duration, connectTimeout time.Duration, credReg *credentials.Registry,
 	credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
 	for _, w := range credReg.ReloadPacks(expertsDir) {
@@ -252,6 +264,11 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		if sc.Timeout == 0 && connectTimeout > 0 {
+			// 超时分层（批次五十六 B）：per-server timeout 缺省时回落 mcp.connect_timeout
+			// 全局连接/列工具预算（调用超时仍走 mcp.tool_timeout，互不相干）。
+			sc.Timeout = connectTimeout
+		}
 		cfgs = append(cfgs, sc)
 	}
 	if len(cfgs) > 0 {
@@ -259,6 +276,9 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 		if idleReap > 0 { // 连接闲置回收（agentkit 租约面；Close 随停机停止）
 			pool.StartIdleReaper(idleReap, idleReap)
 		}
+		// 请求侧上下文透传（批次五十六 B）：session/trace/caller 经 ctx 注入每笔
+		// MCP 调用 _meta（agentkit v0.10.20 metaClient），serverkit 侧进审计。
+		pool.RequestMeta = mcpclient.RequestMetaFromCtx
 	}
 	return pool, stagedRefs, stagedOut, nil
 }
@@ -361,7 +381,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 
 	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
-		cfg.MCP.IdleReap.Std(), credReg, credStager, log)
+		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log)
 	if err != nil {
 		return err
 	}
@@ -610,6 +630,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ── 资产盘点（技能/MCP 独立管理页；mode 写回后走 experts.Reload 热生效）──
 	inventory := service.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
 	inventory.SetLineageHub(lineageHub)
+	if pool != nil {
+		// MCP 连接态探针（批次五十六 B 状态面）：惰性协议 ping（5s 预算），
+		// 未建连=unknown 不强拉建连；清单页即时返回不阻塞。
+		inventory.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
+			return mcpclient.ProbeServerStatus(ctx, pool, server)
+		})
+	}
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
 	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。
 	inventory.SetPackCredentialTypes(credReg.PackTypes)

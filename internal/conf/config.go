@@ -161,6 +161,10 @@ type Config struct {
 		// OutputBudget 单次工具输出预算字节（A4，spec 2026-09-14-aiops-uplift-design §4）：
 		// 超限头尾截断+全文落盘 spill_dir。0=缺省 64KB；负数=关闭。
 		OutputBudget int `yaml:"output_budget_bytes"`
+		// ConnectTimeout 连接+列工具缺省预算（批次五十六 B 超时分层：连接/列举与
+		// 调用分离；per-server timeout 覆盖此值；0=agentkit 缺省 30s）。探活另有
+		// 独立 5s 预算（agentkit DefaultProbeTimeout，不占本值）。
+		ConnectTimeout Duration `yaml:"connect_timeout"`
 		// SpillDir 预算溢出落盘根目录（实际路径 <spill_dir>/<session_id>/）；空=data/spills。
 		SpillDir string `yaml:"spill_dir"`
 		// MaskOutput 低敏感掩码回填（A3，spec §3）：工具输出 IPv4/会话主机 → «Tn» 进 LLM，
@@ -476,6 +480,9 @@ type MCPServer struct {
 	// serial=整 server 互斥；annotations=注解驱动读读并行；concurrent=全并发
 	// （自担风险，仅给自研已知并发安全的 server）。
 	Concurrency string `yaml:"concurrency"`
+	// OutputBudget per-server 输出预算覆盖（批次五十六 B 结果预算分级）：
+	// 0=跟 mcp.output_budget_bytes 全局；负=该 server 关闭预算（自研已知小输出）。
+	OutputBudget int `yaml:"output_budget_bytes"`
 	// Credentials 凭证引用（凭证平面）：条目 "type:*"（该类型全部 enabled 实例）或 "type:name"；
 	// 缺省=不注入任何凭证（安全默认）。boot 时由 Stager 物化（spec §7）。
 	Credentials []string `yaml:"credentials"`
@@ -503,7 +510,8 @@ func (m MCPServer) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
 // mcpServerKeys MCPServer 合法配置键白名单（FromPack 是运行时诊断字段不落配置，不入列）。
 var mcpServerKeys = map[string]struct{}{
 	"enabled": {}, "command": {}, "cwd": {}, "env": {}, "timeout": {},
-	"concurrency": {}, "credentials": {}, "url": {}, "headers": {}, "selfcheck": {},
+	"concurrency": {}, "output_budget_bytes": {}, "credentials": {}, "url": {},
+	"headers": {}, "selfcheck": {},
 }
 
 // UnmarshalYAML 严格校验（批次五十六，对标 ZCode 严格 schema 未知键拒载）：拼错的
@@ -514,7 +522,7 @@ func (m *MCPServer) UnmarshalYAML(value *yaml.Node) error {
 		for i := 0; i+1 < len(value.Content); i += 2 {
 			key := value.Content[i].Value
 			if _, ok := mcpServerKeys[key]; !ok {
-				return fmt.Errorf("mcp.servers: 未知配置键 %q（合法键: enabled/command/cwd/env/timeout/concurrency/credentials/url/headers/selfcheck）", key)
+				return fmt.Errorf("mcp.servers: 未知配置键 %q（合法键: enabled/command/cwd/env/timeout/concurrency/output_budget_bytes/credentials/url/headers/selfcheck）", key)
 			}
 		}
 	}

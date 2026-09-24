@@ -61,10 +61,12 @@ var (
 
 // SafetyGate 安全检查门：黑名单 → 风险评级 → 令牌验证/签发。action 空串等价
 // Python None（shell/ssh_execute 不带 action）。返回 "" 表示放行，非 "" 为
-// 拦截响应文本（调用方原样上送，不再加工）。
-func SafetyGate(tool, action, command, host, confirmToken, description string) string {
+// 拦截响应文本（调用方原样上送，不再加工）。meta 为请求侧上下文（变参向后
+// 兼容：存量调用与测试不传即无 request_context 审计字段）。
+func SafetyGate(tool, action, command, host, confirmToken, description string, meta ...map[string]string) string {
 	if CheckBlacklist(command) {
-		Audit(AuditOp{Host: host, Tool: tool, Command: command, ErrorCode: result.CodeBlacklisted})
+		Audit(AuditOp{Host: host, Tool: tool, Command: command, ErrorCode: result.CodeBlacklisted,
+			RequestContext: firstMeta(meta)})
 		return result.Err(result.CodeBlacklisted, "命令被安全策略禁止: "+command, "该命令不可执行，请使用替代方案")
 	}
 
@@ -100,12 +102,13 @@ const sudoPasswordMsg = "命令需要 sudo 密码，请配置 NOPASSWD 或使用
 
 // execAndLog 执行命令并记录审计日志：session_id 为空先做 check_host 预检
 // （HOST_UNREACHABLE），再 Dispatch；错误经 CodeFor 分类（except 链同序），
-// 成功审计 exit_code 并回 _ok 信封。
-func execAndLog(host, tool, action, command string, timeout int, sessionID string, confirmed bool) string {
+// 成功审计 exit_code 并回 _ok 信封。meta 变参=请求侧上下文（批次五十六 B，
+// 宿主 _meta 透传；不传即无 request_context 字段，与 Python 基线对齐不破）。
+func execAndLog(host, tool, action, command string, timeout int, sessionID string, confirmed bool, meta ...map[string]string) string {
 	if sessionID == "" {
 		if err := checkHostFn(host); err != nil {
 			Audit(AuditOp{Host: host, Tool: tool, Command: command, Confirmed: confirmed,
-				SessionID: sessionID, ErrorCode: result.CodeHostUnreachable})
+				SessionID: sessionID, ErrorCode: result.CodeHostUnreachable, RequestContext: firstMeta(meta)})
 			return result.Err(result.CodeHostUnreachable, err.Error(), "请检查目标主机地址与 SSH 端口可达性")
 		}
 	}
@@ -129,12 +132,41 @@ func execAndLog(host, tool, action, command string, timeout int, sessionID strin
 			msg, sug = "执行失败: "+err.Error(), "请检查目标主机网络连通性"
 		}
 		Audit(AuditOp{Host: host, Tool: tool, Command: command, Confirmed: confirmed,
-			SessionID: sessionID, ErrorCode: code})
+			SessionID: sessionID, ErrorCode: code, RequestContext: firstMeta(meta)})
 		return result.Err(code, msg, sug)
 	}
 	Audit(AuditOp{Host: host, Tool: tool, Command: command, ExitCode: &res.ExitCode,
-		Confirmed: confirmed, SessionID: sessionID})
+		Confirmed: confirmed, SessionID: sessionID, RequestContext: firstMeta(meta)})
 	return result.OK(execPayload(res))
+}
+
+// firstMeta 变参取首（nil 安全）。
+func firstMeta(meta []map[string]string) map[string]string {
+	if len(meta) > 0 {
+		return meta[0]
+	}
+	return nil
+}
+
+// requestContext 提取请求侧 _meta 的 com.bianque/* 键（批次五十六 B；非字符串值
+// 与他方命名空间一律不进审计）。
+func requestContext(req mcp.CallToolRequest) map[string]string {
+	if req.Params.Meta == nil {
+		return nil
+	}
+	var out map[string]string
+	for k, v := range req.Params.Meta.AdditionalFields {
+		if !strings.HasPrefix(k, "com.bianque/") {
+			continue
+		}
+		if s, ok := v.(string); ok {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[k] = s
+		}
+	}
+	return out
 }
 
 // ---- shell_quote（shlex.quote 等价，与 askops 同源实现）----
@@ -295,10 +327,10 @@ func shellExecuteHandler() server.ToolHandlerFunc {
 		token, hasToken := optString(req, "confirm_token")
 		timeout := req.GetInt("timeout", 30)
 		desc := fmt.Sprintf("执行命令: %s", command)
-		if blocked := SafetyGate("shell_execute", "", command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("shell_execute", "", command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
-		return text(execAndLog(host, "shell_execute", "", command, timeout, "", hasToken)), nil
+		return text(execAndLog(host, "shell_execute", "", command, timeout, "", hasToken, requestContext(req))), nil
 	}
 }
 
@@ -316,10 +348,10 @@ func sshExecuteHandler() server.ToolHandlerFunc {
 		token, hasToken := optString(req, "confirm_token")
 		timeout := req.GetInt("timeout", 30)
 		desc := fmt.Sprintf("在会话中执行: %s", command)
-		if blocked := SafetyGate("ssh_execute", "", command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("ssh_execute", "", command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
-		return text(execAndLog(host, "ssh_execute", "", command, timeout, sessionID, hasToken)), nil
+		return text(execAndLog(host, "ssh_execute", "", command, timeout, sessionID, hasToken, requestContext(req))), nil
 	}
 }
 
@@ -339,7 +371,7 @@ func terminalSessionHandler() server.ToolHandlerFunc {
 				return text(result.Err(result.CodeNotSupported, "本机不支持持久会话", "对本地目标请改用 shell_execute 直接执行命令")), nil
 			}
 			if cerr := checkHostFn(host); cerr != nil {
-				Audit(AuditOp{Host: host, Tool: "terminal_session", Command: "create", ErrorCode: result.CodeHostUnreachable})
+				Audit(AuditOp{Host: host, Tool: "terminal_session", Command: "create", ErrorCode: result.CodeHostUnreachable, RequestContext: requestContext(req)})
 				return text(result.Err(result.CodeHostUnreachable, cerr.Error(), "请检查目标主机地址与 SSH 端口可达性")), nil
 			}
 			sid, err := sessionPool().Create(host)
@@ -347,7 +379,7 @@ func terminalSessionHandler() server.ToolHandlerFunc {
 				return text(result.Err(result.CodeSSHError, fmt.Sprintf("创建会话失败: %v", err), "请检查主机连通性和凭据")), nil
 			}
 			rc := 0
-			Audit(AuditOp{Host: host, Tool: "terminal_session", Command: "create", ExitCode: &rc, SessionID: sid})
+			Audit(AuditOp{Host: host, Tool: "terminal_session", Command: "create", ExitCode: &rc, SessionID: sid, RequestContext: requestContext(req)})
 			return text(result.OK(createdSession{SessionID: sid, Host: host})), nil
 		case "close":
 			sid, _ := optString(req, "session_id")
@@ -429,10 +461,10 @@ func serviceManagerHandler() server.ToolHandlerFunc {
 		}
 		command := fmt.Sprintf("systemctl %s %s", action, shellQuote(service))
 		desc := fmt.Sprintf("对 %s 上的 %s 服务执行 %s", host, service, action)
-		if blocked := SafetyGate("service_manager", action, command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("service_manager", action, command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
-		return text(execAndLog(host, "service_manager", action, command, 30, "", hasToken)), nil
+		return text(execAndLog(host, "service_manager", action, command, 30, "", hasToken, requestContext(req))), nil
 	}
 }
 
@@ -494,10 +526,10 @@ func fileManagerHandler() server.ToolHandlerFunc {
 		}
 
 		desc := fmt.Sprintf("对 %s 上的 %s 执行 %s", host, path, action)
-		if blocked := SafetyGate("file_manager", action, command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("file_manager", action, command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
-		return text(execAndLog(host, "file_manager", action, command, 30, "", hasToken)), nil
+		return text(execAndLog(host, "file_manager", action, command, 30, "", hasToken, requestContext(req))), nil
 	}
 }
 
@@ -556,7 +588,7 @@ func configManagerHandler() server.ToolHandlerFunc {
 		}
 
 		desc := fmt.Sprintf("对 %s 上的配置文件 %s 执行 %s", host, path, action)
-		if blocked := SafetyGate("config_manager", action, command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("config_manager", action, command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
 
@@ -567,12 +599,12 @@ func configManagerHandler() server.ToolHandlerFunc {
 			}
 			if br.ExitCode != 0 {
 				Audit(AuditOp{Host: host, Tool: "config_manager", Command: backupCmd(qpath),
-					ExitCode: &br.ExitCode, Confirmed: hasToken, ErrorCode: result.CodeBackupFailed})
+					ExitCode: &br.ExitCode, Confirmed: hasToken, ErrorCode: result.CodeBackupFailed, RequestContext: requestContext(req)})
 				return text(result.Err(result.CodeBackupFailed, fmt.Sprintf("备份失败: %s", br.Stderr), "请检查路径存在性与权限")), nil
 			}
 		}
 
-		return text(execAndLog(host, "config_manager", action, command, 30, "", hasToken)), nil
+		return text(execAndLog(host, "config_manager", action, command, 30, "", hasToken, requestContext(req))), nil
 	}
 }
 
@@ -617,10 +649,10 @@ func packageManagerHandler() server.ToolHandlerFunc {
 			pkgDisp = "全部"
 		}
 		desc := fmt.Sprintf("在 %s 上%s软件包 %s", host, action, pkgDisp)
-		if blocked := SafetyGate("package_manager", action, command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("package_manager", action, command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
-		return text(execAndLog(host, "package_manager", action, command, 30, "", hasToken)), nil
+		return text(execAndLog(host, "package_manager", action, command, 30, "", hasToken, requestContext(req))), nil
 	}
 }
 
@@ -682,10 +714,10 @@ func systemManagerHandler() server.ToolHandlerFunc {
 		}
 
 		desc := fmt.Sprintf("在 %s 上管理系统参数: %s", host, action)
-		if blocked := SafetyGate("system_manager", action, command, host, token, desc); blocked != "" {
+		if blocked := SafetyGate("system_manager", action, command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
 		}
-		return text(execAndLog(host, "system_manager", action, command, 30, "", hasToken)), nil
+		return text(execAndLog(host, "system_manager", action, command, 30, "", hasToken, requestContext(req))), nil
 	}
 }
 

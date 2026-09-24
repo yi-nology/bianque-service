@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 )
 
 // probeToolServer / probeToolName 承载探测的 MCP server 与工具名。
@@ -57,6 +58,8 @@ func ValidHost(host string) bool {
 // 断言→调用+计时。失败返回 reason 文案（opLabel 区分「探测/测试」前缀）；argsJSON 由
 // 调用方序列化（两路入参构造与序列化错误文案各异）；nil pool 由调用方前置守卫。
 func invokeMCPTool(ctx context.Context, pool *agentkitmcp.Pool, opLabel, server, name, argsJSON string) (out string, latencyMS int64, reason string) {
+	// 请求侧上下文（批次五十六 B）：自检面调用同样带 caller 进 _meta（审计可辨来源）。
+	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{mcpclient.MetaCaller: "selfcheck"})
 	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
 	if err != nil {
 		return "", 0, opLabel + "服务不可用: " + err.Error()

@@ -38,6 +38,10 @@ type AuditOp struct {
 	Confirmed bool
 	SessionID string
 	ErrorCode string
+	// RequestContext 请求侧上下文（批次五十六 B：宿主经 _meta 透传的
+	// com.bianque/* 键；空=不渲染该字段——保持与 Python 基线逐字节对齐，
+	// 对拍请求不带 _meta 时行格式不变）。
+	RequestContext map[string]string
 }
 
 // auditNow 审计时钟源，测试可注入。
@@ -97,6 +101,9 @@ func auditLine(op AuditOp) string {
 	}
 	if op.ErrorCode != "" {
 		fields = append(fields, `"error_code": `+pythonValue(op.ErrorCode))
+	}
+	if len(op.RequestContext) > 0 {
+		fields = append(fields, `"request_context": `+pythonValue(op.RequestContext))
 	}
 	return "{" + strings.Join(fields, ", ") + "}"
 }

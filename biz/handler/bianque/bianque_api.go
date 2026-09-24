@@ -594,11 +594,20 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 		dt, ut := r.DeclaredTools, r.UndeclaredTools
 		dt = nonNil(dt)
 		ut = nonNil(ut)
+		var risks []*mcp.ToolRisk
+		for _, tr := range r.ToolRisks {
+			risks = append(risks, &mcp.ToolRisk{Name: tr.Name, Level: tr.Level})
+		}
 		resp.Servers = append(resp.Servers, &mcp.McpServerView{
 			Name: r.Name, Command: r.Command, Enabled: r.Enabled,
 			Overridden: r.Overridden, Tools: tn, GrantedBy: gb,
 			UsedBySkills:    ubs,
 			ManifestVersion: r.ManifestVersion, DeclaredTools: dt, UndeclaredTools: ut,
+			// 状态面（批次五十六 B）：两态启停 + 连接态 + 风险徽标。
+			ConfEnabled: r.ConfEnabled, RuntimeEnabled: r.RuntimeEnabled,
+			Status: r.Status, Transport: r.Transport,
+			ToolCount: int64(r.ToolCount), LastError: r.LastError,
+			FailureKind: r.FailureKind, ToolRisks: risks,
 		})
 	}
 	mw.SuccessResp(c, resp)

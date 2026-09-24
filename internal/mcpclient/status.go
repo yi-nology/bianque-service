@@ -1,0 +1,78 @@
+// per-server 连接态探针（批次五十六 B，对标 ZCode /mcp status 的结构化状态行：
+// contracts mcp.port.ts:104-126 status/transport/toolCount/error/failureKind）。
+// 惰性语义：探活走协议 ping（agentkit v0.10.20 独立 5s 预算），未建连返回 unknown
+// 而非强拉建连——清单页不触发批量建连（此前 PingHealth 全量 tools/list 实测的开销
+// 只留给 /health 聚合），避免「打开页面=唤醒全部 server」的副作用。
+package mcpclient
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+)
+
+// ServerStatus 单 server 连接态快照。
+type ServerStatus struct {
+	// Status connected|failed|unknown（unknown=懒建连未首次使用，不算失败）。
+	Status string
+	// LastError 最近探活错误原文（failed 时非空；页面内联展示免登机）。
+	LastError string
+	// FailureKind failed 归类：timeout|connection|protocol|unknown。
+	FailureKind string
+	// ToolCount 目录实列工具数（未建连=0；注解表随目录同源，v0.10.19）。
+	ToolCount int
+	// Risks 工具风险级（注解推导 name→level；空=未建连或 server 未列举）。
+	Risks map[string]string
+	// CheckedAt 探测时刻。
+	CheckedAt time.Time
+}
+
+// ProbeServerStatus 探测单 server 连接态（池不可达容错：pool nil → unknown）。
+func ProbeServerStatus(ctx context.Context, pool *agentkitmcp.Pool, server string) ServerStatus {
+	st := ServerStatus{Status: "unknown", CheckedAt: time.Now()}
+	if pool == nil {
+		return st
+	}
+	if hints := pool.Hints(server); len(hints) > 0 {
+		st.ToolCount = len(hints)
+		st.Risks = make(map[string]string, len(hints))
+		for name, h := range hints {
+			st.Risks[name] = h.RiskLevel()
+		}
+	}
+	err := pool.PingServer(ctx, server)
+	switch {
+	case err == nil:
+		st.Status = "connected"
+	case errors.Is(err, agentkitmcp.ErrNotConnected):
+		// 懒建连模型正常态：该 server 尚未被任何调用触发过
+	default:
+		st.Status = "failed"
+		st.LastError = err.Error()
+		st.FailureKind = ClassifyFailure(err)
+	}
+	return st
+}
+
+// ClassifyFailure 探活失败归类（错误文本关键词，与自愈判定同源形态）。
+func ClassifyFailure(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline"):
+		return "timeout"
+	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") ||
+		strings.Contains(msg, "unreachable") || strings.Contains(msg, "connect"):
+		return "connection"
+	case strings.Contains(msg, "protocol") || strings.Contains(msg, "json") ||
+		strings.Contains(msg, "unmarshal"):
+		return "protocol"
+	default:
+		return "unknown"
+	}
+}

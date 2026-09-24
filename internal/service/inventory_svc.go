@@ -21,6 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -56,7 +57,27 @@ type McpRow struct {
 	ManifestVersion string   // tool_manifest.version（无清单为空）
 	DeclaredTools   []string // 清单声明的工具面
 	UndeclaredTools []string // 显式授予但清单未声明（allow 空=全部工具，无法对账不在此列）
+	// 状态面（批次五十六 B，对标 ZCode /mcp status）：两态启停外显 + 连接态探针 +
+	// 风险徽标（注解推导）。探针惰性——未建连=unknown，不在清单页强拉建连。
+	ConfEnabled    bool
+	RuntimeEnabled bool
+	Status         string // connected|failed|disabled|off|unknown
+	Transport      string // stdio|http
+	ToolCount      int    // 目录实列工具数（未建连=0）
+	LastError      string
+	FailureKind    string
+	ToolRisks      []ToolRisk // 授予工具的注解风险级（无注解工具不进表）
 }
+
+// ToolRisk 工具风险级（server:tool → low|medium|high；注解 readOnly→low /
+// destructive→high / 其余 medium，对标 ZCode 风险映射）。
+type ToolRisk struct {
+	Name  string `json:"name"`
+	Level string `json:"level"`
+}
+
+// MCPStatusProvider 连接态探针注入（run.go 提供池侧实现；nil=状态列全 unknown）。
+type MCPStatusProvider func(ctx context.Context, server string) mcpclient.ServerStatus
 
 // InventorySvc 资产盘点（只读为主；唯一写操作=技能 mode 切换写回文件）。
 // MCP 工具列不建连——Pool.Tools 懒建连可能被慢 server 拖住（实测 30s+），清单页必须即时；
@@ -76,6 +97,8 @@ type InventorySvc struct {
 	// packCredTypes / credMissing 凭证平面归属与满足态（插件总览；main 注入，可 nil）
 	packCredTypes func() map[string][]string
 	credMissing   func(types []string) []string
+	// statusFn MCP 连接态探针（批次五十六 B；main 注入池侧实现，可 nil）
+	statusFn MCPStatusProvider
 }
 
 // NewInventorySvc 构造。
@@ -375,6 +398,12 @@ func rewriteFrontmatterDescription(content, description string) (string, error) 
 // ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。
 var ErrConfDisabled = errors.New("mcp server conf-disabled")
 
+// SetMCPStatusProvider 注入 MCP 连接态探针（批次五十六 B 状态面；run.go 提供池侧
+// 实现。nil=清单状态列全 unknown——测试与未装配池的部署形态）。
+func (s *InventorySvc) SetMCPStatusProvider(fn MCPStatusProvider) {
+	s.statusFn = fn
+}
+
 // SetMCPServerEnabled MCP server 运行时启停：写 DB → Resync（快照/Runner 热替换）→ 审计。
 // 仅能禁用配置层已启用的 server（运行时启用 conf-disabled 不可行——Pool 未装配）。
 func (s *InventorySvc) SetMCPServerEnabled(ctx context.Context, server string, enabled bool, operator string) error {
@@ -421,7 +450,7 @@ const McpToolUnlimited = "(全部工具)"
 
 // MCPServers MCP 工具底座清单（只读，不建连）：conf 配置 + 血缘单源（授予/声明依赖/契约面）。
 // 声明面 vs 授权面差集在此现算：UndeclaredTools = 显式授予 − 清单声明（灰色 Tag 数据源）。
-func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
+func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 	snap := s.store.Load()
 	if snap == nil {
 		return nil, fmt.Errorf("引擎快照未就绪")
@@ -472,6 +501,32 @@ func (s *InventorySvc) MCPServers(_ context.Context) ([]McpRow, error) {
 			UsedBySkills:    usedBySkill[n],
 			ManifestVersion: manifestVer[n],
 			DeclaredTools:   declared[n],
+			// 状态面（批次五十六 B）：两态启停 + 传输形态。
+			ConfEnabled:    cfg.IsEnabled(),
+			RuntimeEnabled: !runtimeOff,
+			Transport:      "stdio",
+		}
+		if cfg.URL != "" {
+			row.Transport = "http"
+		}
+		// 连接态探针（惰性：未建连=unknown，不在清单页强拉建连；探活 5s 预算）。
+		switch {
+		case !cfg.IsEnabled():
+			row.Status = "off"
+		case runtimeOff:
+			row.Status = "disabled"
+		case s.statusFn != nil:
+			st := s.statusFn(ctx, n)
+			row.Status = st.Status
+			row.ToolCount = st.ToolCount
+			row.LastError = st.LastError
+			row.FailureKind = st.FailureKind
+			for toolName, level := range st.Risks {
+				row.ToolRisks = append(row.ToolRisks, ToolRisk{Name: toolName, Level: level})
+			}
+			sort.Slice(row.ToolRisks, func(i, j int) bool { return row.ToolRisks[i].Name < row.ToolRisks[j].Name })
+		default:
+			row.Status = "unknown"
 		}
 		for t := range toolSet[n] {
 			row.ToolNames = append(row.ToolNames, t)

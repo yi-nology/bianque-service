@@ -12,6 +12,19 @@ struct McpServerView {
     8: string manifest_version (api.json="manifest_version") // tool_manifest 契约版本（无清单为空）
     9: list<string> declared_tools (api.json="declared_tools")     // 清单声明面
     10: list<string> undeclared_tools (api.json="undeclared_tools") // 显式授予但清单未声明（灰色 Tag）
+    11: bool conf_enabled    (api.json="conf_enabled")    // 配置层启用（批次五十六 B 两态外显：conf ∧ runtime 才有效）
+    12: bool runtime_enabled (api.json="runtime_enabled") // 运行时启停（bq_mcp_toggle）
+    13: string status        (api.json="status")          // 连接态 connected|failed|disabled|off|unknown（unknown=懒建连未首次使用）
+    14: string transport     (api.json="transport")       // stdio|http（并发档/探活方式随传输而异）
+    15: i64 tool_count       (api.json="tool_count")      // 目录实列工具数（未建连=0）
+    16: string last_error    (api.json="last_error")      // 最近探活错误内联（排障免登机）
+    17: string failure_kind  (api.json="failure_kind")    // failed 归类 timeout|connection|protocol|unknown
+    18: list<ToolRisk> tool_risks (api.json="tool_risks")  // 工具风险级（注解推导；批次五十六 A 注解消费）
+}
+
+struct ToolRisk {
+    1: string name  (api.json="name")
+    2: string level (api.json="level") // low|medium|high（readOnly→low/destructive→high/其余 medium，对标 ZCode）
 }
 
 struct SetMcpEnabledReq {

@@ -3,6 +3,8 @@
 // conf 层 enabled=false 是硬关，运行时不可启用（需改配置重启）。
 // 完整版规划 Phase E：契约面（tool_manifest 声明 vs 授权差集，未声明灰色 Tag）+
 // 血缘「跳转对侧」（授予专家 / 技能依赖可点跳页高亮）。
+// 批次五十六 B 状态面（对标 ZCode /mcp status）：连接态徽标（探活失败错误内联）+
+// 传输/目录工具数 + 工具标签按注解风险级着色（readOnly→low/destructive→high）。
 import { App as AntApp, Alert, Button, Card, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 
 import * as invApi from '../../api/inventory';
@@ -12,6 +14,18 @@ import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { useListResource } from '../../hooks/useListResource';
+
+// 连接态徽标（status 由后端探针惰性推导；unknown=懒建连未首次使用，非故障）。
+const STATUS_META: Record<string, { color: string; text: string }> = {
+  connected: { color: 'green', text: '已连接' },
+  failed: { color: 'red', text: '探活失败' },
+  disabled: { color: 'default', text: '运行时禁用' },
+  off: { color: 'default', text: '配置关闭' },
+  unknown: { color: 'orange', text: '未连接' },
+};
+
+// 工具注解风险级 → 标签色（无注解/未知=默认色，保守不标绿）。
+const RISK_COLOR: Record<string, string | undefined> = { low: 'green', medium: 'orange', high: 'red' };
 
 export function McpView() {
   const { message, modal } = AntApp.useApp();
@@ -87,21 +101,44 @@ export function McpView() {
                 <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
                   {r.command || '（未配置命令）'}
                 </Typography.Text>
+                {/* 状态面（批次五十六 B）：连接态徽标 + 传输 + 目录工具数；探活失败错误内联 */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                  {r.status && (
+                    <Tooltip title={r.last_error ? `最近探活错误：${r.last_error}` : r.status === 'unknown' ? '尚未被任何诊断调用触发过（懒建连），首次使用自动连接' : `传输 ${r.transport ?? '—'}`}>
+                      <Tag color={STATUS_META[r.status]?.color ?? 'default'} style={{ marginRight: 0, fontSize: 11 }}>
+                        {STATUS_META[r.status]?.text ?? r.status}
+                        {r.status === 'failed' && r.failure_kind ? `·${r.failure_kind}` : ''}
+                      </Tag>
+                    </Tooltip>
+                  )}
+                  <Tag style={{ marginRight: 0, fontSize: 11 }}>{r.transport === 'http' ? 'HTTP' : 'stdio'}</Tag>
+                  {!!r.tool_count && <Tag style={{ marginRight: 0, fontSize: 11 }}>目录 {r.tool_count} 工具</Tag>}
+                </div>
+                {r.status === 'failed' && !!r.last_error && (
+                  <Typography.Text type="danger" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
+                    {r.last_error}
+                  </Typography.Text>
+                )}
                 <Typography.Text style={{ fontSize: 11 }}>工具（{r.tools.length}）：</Typography.Text>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
                   {r.tools.length ? (
-                    r.tools.map((t) =>
-                      // 有清单时：显式授予但清单未声明 → 灰色 Tag（声明面 vs 授权面差集）。
-                      t === '(全部工具)' ? (
+                    r.tools.map((t) => {
+                      // 有清单时：显式授予但清单未声明 → 灰色虚线 Tag（契约差集）；
+                      // 注解风险级 → 标签色（批次五十六 A 注解消费的可见面）。
+                      const risk = r.tool_risks?.find((x) => x.name === t)?.level;
+                      const riskColor = RISK_COLOR[risk ?? ''];
+                      return t === '(全部工具)' ? (
                         <Tag key={t} style={{ marginRight: 0, fontSize: 11 }}>{t}</Tag>
                       ) : r.undeclared_tools?.includes(t) ? (
                         <Tooltip key={t} title="显式授予但 tool_manifest 未声明（授权面 ⊄ 契约面）——请更新清单或授予">
                           <Tag color="default" style={{ marginRight: 0, fontSize: 11, borderStyle: 'dashed' }}>⚠ {t}</Tag>
                         </Tooltip>
                       ) : (
-                        <Tag key={t} style={{ marginRight: 0, fontSize: 11 }}>{t}</Tag>
-                      ),
-                    )
+                        <Tooltip key={t} title={risk ? `注解风险级 ${risk}` : '无注解（第三方工具缺省按非只读对待）'}>
+                          <Tag color={riskColor} style={{ marginRight: 0, fontSize: 11 }}>{t}</Tag>
+                        </Tooltip>
+                      );
+                    })
                   ) : (
                     <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                       {r.enabled ? '（列表不可得或为空）' : '（禁用状态不建连）'}

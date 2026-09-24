@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-25 · 批次五十六 B：MCP 面对标 ZCode——状态面/超时分层/预算分级/观测面/_meta 透传
+
+设计：`docs/MCP_UPLIFT_DESIGN.md` §7.2/§7.4 批次 B。
+
+### Added
+- **MCP 状态面结构化**（对标 ZCode /mcp status）：`/api/v1/mcp` 清单新增
+  conf_enabled/runtime_enabled 两态外显 + status（connected|failed|disabled|off|
+  unknown）+ transport + tool_count + last_error/failure_kind 内联 + tool_risks
+  风险级；探针走协议 ping（agentkit v0.10.20 独立 5s 预算），**未建连=unknown
+  不强拉建连**——清单页即时返回无「打开页面唤醒全部 server」副作用；控制台
+  MCP Tab 状态徽标 + 失败错误内联 + 工具标签按注解风险级着色。
+- **`_meta` 请求上下文透传**（agentkit v0.10.20 `Pool.RequestMeta` 装饰器）：
+  session_id/trace_id/caller 经 ctx 携带注入每笔 MCP 调用 `_meta`
+  （com.bianque/* 命名空间，stdio/HTTP 通吃）；采集面（expert slug）/编排直调
+  （chain）/自检面（selfcheck）三路 caller 可辨；terminalx 审计行尾追加
+  request_context 字段（非空才渲染，Python 基线对拍不破）。
+- **MCP 调用观测面**：`bianque_mcp_tool_calls_total{server,tool,outcome}` +
+  `bianque_mcp_tool_latency_seconds` 直方图——采集面与编排直调双路统一挂点
+  （最内层计时，排队在锁外）；outcome=ok|error（isError 业务失败已降级不计）。
+- **超时分层**：`mcp.connect_timeout` 全局连接+列工具预算（per-server timeout
+  覆盖；0=agentkit 缺省 30s），与调用超时 tool_timeout 分离；探活独立 5s 预算。
+- **结果预算分级**：per-server `output_budget_bytes` 覆盖全局 64KB（负=该 server
+  关闭预算）。
+
+### Changed
+- MCPServer conf 严格校验键白名单扩容（concurrency/output_budget_bytes 同族）。
+
 ## [Phase③] - 2026-09-24 · 批次五十六：MCP 面对标 ZCode 批次 A（实锤缺陷修复 + 注解消费 + 可切换并发）
 
 设计：`docs/MCP_UPLIFT_DESIGN.md`（四决策点已拍板；本批=批次 A，批次 B=状态面/_meta、C=OAuth 后续）。

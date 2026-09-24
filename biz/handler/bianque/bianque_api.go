@@ -67,6 +67,7 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
 			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339), Cluster: s.Cluster,
+			TargetPending: s.TargetPending,
 		})
 	}
 	mw.SuccessResp(c, resp)

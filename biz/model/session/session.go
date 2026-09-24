@@ -2524,6 +2524,8 @@ type SessionSummaryView struct {
 	UpdatedAt string `thrift:"updated_at,10" form:"updated_at" json:"updated_at" query:"updated_at"`
 	// K8s 诊断目标集群（空=非集群目标）
 	Cluster string `thrift:"cluster,11" form:"cluster" json:"cluster" query:"cluster"`
+	// 目标待确认（反问轮中；侧栏显示待确认而非误导性 host）
+	TargetPending bool `thrift:"target_pending,12" form:"target_pending" json:"target_pending" query:"target_pending"`
 }
 
 func NewSessionSummaryView() *SessionSummaryView {
@@ -2577,6 +2579,10 @@ func (p *SessionSummaryView) GetCluster() (v string) {
 	return p.Cluster
 }
 
+func (p *SessionSummaryView) GetTargetPending() (v bool) {
+	return p.TargetPending
+}
+
 var fieldIDToName_SessionSummaryView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -2589,6 +2595,7 @@ var fieldIDToName_SessionSummaryView = map[int16]string{
 	9:  "host",
 	10: "updated_at",
 	11: "cluster",
+	12: "target_pending",
 }
 
 func (p *SessionSummaryView) Read(iprot thrift.TProtocol) (err error) {
@@ -2693,6 +2700,14 @@ func (p *SessionSummaryView) Read(iprot thrift.TProtocol) (err error) {
 		case 11:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2848,6 +2863,17 @@ func (p *SessionSummaryView) ReadField11(iprot thrift.TProtocol) error {
 	p.Cluster = _field
 	return nil
 }
+func (p *SessionSummaryView) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TargetPending = _field
+	return nil
+}
 
 func (p *SessionSummaryView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2897,6 +2923,10 @@ func (p *SessionSummaryView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField11(oprot); err != nil {
 			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -3102,6 +3132,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
+}
+
+func (p *SessionSummaryView) writeField12(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("target_pending", thrift.BOOL, 12); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.TargetPending); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
 }
 
 func (p *SessionSummaryView) String() string {

@@ -191,6 +191,10 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                               >
                                 K8s·{s.cluster}
                               </Tag>
+                            ) : s.target_pending ? (
+                              <Typography.Text style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}>
+                                目标待确认
+                              </Typography.Text>
                             ) : s.host ? (
                               <Typography.Text
                                 className="mono"

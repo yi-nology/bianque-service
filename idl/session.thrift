@@ -78,6 +78,7 @@ struct SessionSummaryView {
     9: string host                (api.json="host")
     10: string updated_at         (api.json="updated_at")  // RFC3339；侧栏会话历史时间分组锚点
     11: string cluster            (api.json="cluster")     // K8s 诊断目标集群（空=非集群目标）
+    12: bool target_pending       (api.json="target_pending") // 目标待确认（反问轮中；侧栏显示待确认而非误导性 host）
 }
 
 struct ListSessionsView {

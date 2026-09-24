@@ -213,6 +213,7 @@ type SessionSummary struct {
 	Title            string  `json:"title"`
 	Host             string  `json:"host"`
 	Cluster          string  `json:"cluster"`
+	TargetPending    bool    `json:"target_pending"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	LLMCalls         int64   `json:"llm_calls"`
@@ -227,7 +228,7 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner str
 	var out []SessionSummary
 	q := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster")
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster", "target_pending")
 	if owner != "" {
 		q = q.Where("creator = ?", owner)
 	}

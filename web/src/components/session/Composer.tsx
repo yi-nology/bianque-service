@@ -21,11 +21,12 @@ export function Composer(props: {
   convMode?: ConvMode;
   terminal?: boolean;
   running?: boolean;
+  targetPending?: boolean;
   onSubmit: (text: string) => Promise<boolean> | boolean | void;
   onTakeover?: (text: string) => Promise<boolean> | boolean | void;
   onStop?: () => void;
 }) {
-  const { sessionID, convMode, terminal, running, onSubmit, onTakeover, onStop } = props;
+  const { sessionID, convMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
   const { message } = AntApp.useApp();
   const retryDetail = useSessionStore((s) => s.retryDetail);
   const [value, setValue] = useState('');
@@ -74,9 +75,11 @@ export function Composer(props: {
     <div className="composer-dock">
       <Sender
         placeholder={
-          terminal
-            ? '这台机器有新问题？直接输入，重新发起一轮诊断'
-            : '随时补充信息（如日志片段、复现步骤），本轮结束后自动接着查'
+          targetPending
+            ? '回复选项序号，或直接输入目标（主机名 / IP / 集群名）'
+            : terminal
+              ? '这台机器有新问题？直接输入，重新发起一轮诊断'
+              : '随时补充信息（如日志片段、复现步骤），本轮结束后自动接着查'
         }
         value={value}
         onChange={setValue}

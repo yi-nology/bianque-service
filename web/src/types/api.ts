@@ -77,6 +77,7 @@ export interface SessionSummary {
   llm_calls: number;
   cost_usd: number;
   updated_at?: string; // RFC3339；侧栏会话历史时间分组锚点（缺省=旧服务端，落「更早」）
+  target_pending?: boolean; // 目标待确认（意图驱动创建反问轮中）
 }
 
 // IDL L44-46

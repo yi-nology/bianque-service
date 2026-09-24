@@ -189,7 +189,7 @@ export function CommandPalette() {
       ? []
       : sessions.filter((s) => {
           if (!words.length) return true;
-          const hay = `${s.title || ''} ${s.case_id} ${s.host ?? ''}`.toLowerCase();
+          const hay = `${s.title || ''} ${s.case_id} ${s.host ?? ''} ${s.target_pending ? '目标待确认' : ''}`.toLowerCase();
           return words.every((w) => hay.includes(w));
         });
 

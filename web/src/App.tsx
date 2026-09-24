@@ -237,6 +237,7 @@ export default function App() {
                 convMode={session.conv_mode ?? 'auto'}
                 terminal={['succeeded', 'failed', 'timed_out', 'cancelled'].includes(session.status)}
                 running={session.status === 'running'}
+                targetPending={session.target_pending ?? false}
                 onSubmit={(t) => void submitInput(t)}
                 onTakeover={(t) => void submitInput(t, true)}
                 onStop={() => void stopSession()}

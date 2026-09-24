@@ -32,6 +32,10 @@ for i in $(seq 1 40); do
   sleep 1
 done
 curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' || { echo "服务未就绪（见 $OUT/server.log）"; exit 1; }
+# 身份修复（2026-09-24）：auth.enabled=false 的实例仍受匿名提问配额（5 问/天）约束，
+# 第 6 条起全部 create-failed——mint admin token（admin 配额豁免）带身份调用。
+EVAL_TOK=$(./"$BIN" -env local -mint eval-runner 2>/dev/null | tail -1)
+[ -n "$EVAL_TOK" ] || { echo "mint 失败"; exit 1; }
 echo "服务就绪 :${PORT}，报告目录 $OUT"
 
 summary="$OUT/summary.csv"
@@ -39,7 +43,7 @@ echo "id,status,session_id,case_id" > "$summary"
 
 tail -n +2 "$CASES" | while IFS=$'\t' read -r id entry host input hint; do
   [ -n "$id" ] || continue
-  resp=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  resp=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $EVAL_TOK" "$BASE/api/v1/sessions" \
     -d "$(python3 -c 'import json,sys;print(json.dumps({"entry":sys.argv[1],"input":sys.argv[2],"host":sys.argv[3]}))' "$entry" "$input" "$host")")
   sid=$(echo "$resp" | python3 -c 'import sys,json;
 try: print(json.load(sys.stdin)["data"]["session_id"])

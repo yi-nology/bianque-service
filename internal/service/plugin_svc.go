@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -199,10 +200,14 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 		return nil, err
 	}
 	fingerprint, _ := fileFingerprint(filepath.Join(target, "pack.yaml"))
-	_ = repo.UpsertPlugin(ctx, s.db, &model.Plugin{Name: name, Source: row.Source, Origin: row.Origin,
+	if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{Name: name, Source: row.Source, Origin: row.Origin,
 		Version: readPackVersion(target), APIVersion: row.APIVersion, Fingerprint: fingerprint,
 		InstalledAt: row.InstalledAt, UpdatedAt: time.Now(), UpdatedBy: operator,
-		Disabled: row.Disabled})
+		Disabled: row.Disabled}); err != nil {
+		// 激活已成功、无法回退（回退会让运行时与磁盘不一致）；登记行停留旧版——留痕，
+		// 让「市场页版本没变」类报告有据可查。
+		log.Printf("[plugin] 包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
+	}
 	return s.viewOf(ctx, name)
 }
 

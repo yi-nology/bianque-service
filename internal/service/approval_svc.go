@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -364,6 +366,9 @@ func (s *ApprovalSvc) HasSamePlanHash(ctx context.Context, caseID, planHash stri
 func (s *ApprovalSvc) SweepExpired(ctx context.Context) {
 	ids, err := repo.ExpireDueApprovals(ctx, s.db, time.Now())
 	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			log.Printf("[approval] 到期审批扫描失败（本周期跳过）: %v", err)
+		}
 		return
 	}
 	for _, id := range ids {

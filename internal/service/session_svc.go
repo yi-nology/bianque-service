@@ -609,23 +609,33 @@ func (s *SessionSvc) GetGoal(ctx context.Context, sessionID string) (*model.Sess
 
 // ── 会话级思考档位（P2-4）──
 
-// SetThinking 设置会话思考档位：auto|on|off（空=auto）。下一轮编排生效（本轮进行中的
-// 调用按已读取档位跑完）。
-func (s *SessionSvc) SetThinking(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+// setSessionEnum 会话单列枚举档位设置的公共骨架：归一（TrimSpace+小写，空=auto）→
+// 枚举校验 → 会话存在性 → 单列写 → 回读。思考档位/对话模式共用，第三个同类档位
+// （如 effort）直接复用，不再复制 14 行。
+func (s *SessionSvc) setSessionEnum(ctx context.Context, sessionID, mode, allowed string,
+	apply func(ctx context.Context, sessionID, mode string) error) (*model.Session, error) {
 	mode = strings.TrimSpace(strings.ToLower(mode))
 	if mode == "" {
 		mode = "auto"
 	}
-	if mode != "auto" && mode != "on" && mode != "off" {
-		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("mode 非法: %q（auto|on|off）", mode))
+	if !strings.Contains(":"+allowed+":", ":"+mode+":") {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("mode 非法: %q（%s）", mode, strings.ReplaceAll(allowed, ":", "|")))
 	}
 	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
 		return nil, err
 	}
-	if err := repo.SetSessionThinking(ctx, s.db, sessionID, mode); err != nil {
+	if err := apply(ctx, sessionID, mode); err != nil {
 		return nil, err
 	}
 	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// SetThinking 设置会话思考档位：auto|on|off（空=auto）。下一轮编排生效（本轮进行中的
+// 调用按已读取档位跑完）。
+func (s *SessionSvc) SetThinking(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	return s.setSessionEnum(ctx, sessionID, mode, "auto:on:off", func(c context.Context, sid, m string) error {
+		return repo.SetSessionThinking(c, s.db, sid, m)
+	})
 }
 
 // Rename 会话标题重命名（任意状态；标题列单写——首条 user_input 事件原文不动，历史不丢）。
@@ -667,20 +677,9 @@ func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool
 // SetSessionMode 设置对话模式：auto|quick|deep（空=auto）。下一轮编排生效（进行中的
 // 轮按已读模式跑完）。模式只改流程选择，审批闸门/执行策略不受影响。
 func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
-	mode = strings.TrimSpace(strings.ToLower(mode))
-	if mode == "" {
-		mode = "auto"
-	}
-	if mode != "auto" && mode != "quick" && mode != "deep" {
-		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("mode 非法: %q（auto|quick|deep）", mode))
-	}
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
-		return nil, err
-	}
-	if err := repo.SetSessionConvMode(ctx, s.db, sessionID, mode); err != nil {
-		return nil, err
-	}
-	return repo.GetSession(ctx, s.db, sessionID)
+	return s.setSessionEnum(ctx, sessionID, mode, "auto:quick:deep", func(c context.Context, sid, m string) error {
+		return repo.SetSessionConvMode(c, s.db, sid, m)
+	})
 }
 
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——

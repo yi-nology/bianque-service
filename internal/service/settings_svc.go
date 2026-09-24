@@ -326,6 +326,30 @@ func (s *SettingsSvc) resolvePricing(ctx context.Context) (map[string]ModelPrice
 	return base, true, nil
 }
 
+// profileViews 档案视图装配（掩码/密钥有无判定单源：GetLLM 与 UpdateLLM 的保存后
+// 回显共用，字段增删只改这里）。
+func profileViews(profiles []ModelProfile, keys map[string]string) []ProfileView {
+	out := make([]ProfileView, 0, len(profiles))
+	for _, p := range profiles {
+		k := keys[p.Name]
+		out = append(out, ProfileView{
+			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
+			FallbackModel: p.FallbackModel, TimeoutSeconds: p.TimeoutSeconds,
+			ContextTokens: p.ContextTokens, MaxOutputTokens: p.MaxOutputTokens,
+			APIKeySet: k != "", APIKeyMasked: maskKey(k),
+		})
+	}
+	return out
+}
+
+// mockFlag mock 生效判定：env 强制 / fast 档缺密钥 / fast 档缺模型；换装后以实际链为准。
+func (s *SettingsSvc) mockFlag(fastKey, fastModel string) bool {
+	if s.router != nil {
+		return s.router.Mock()
+	}
+	return os.Getenv(llm.MockEnv) == "1" || fastKey == "" || fastModel == ""
+}
+
 // GetLLM 返回多档案+角色的生效视图。
 func (s *SettingsSvc) GetLLM(ctx context.Context) (*LLMSettings, error) {
 	st, keys, overridden, err := s.resolveLLMProfiles(ctx)
@@ -336,22 +360,12 @@ func (s *SettingsSvc) GetLLM(ctx context.Context) (*LLMSettings, error) {
 	if perr != nil {
 		return nil, perr
 	}
-	out := &LLMSettings{Roles: st.Roles, Overridden: overridden, Pricing: pricing}
-	fastKey := keys[st.Roles.Fast]
-	for _, p := range st.Profiles {
-		k := keys[p.Name]
-		out.Profiles = append(out.Profiles, ProfileView{
-			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
-			FallbackModel: p.FallbackModel, TimeoutSeconds: p.TimeoutSeconds,
-			ContextTokens: p.ContextTokens, MaxOutputTokens: p.MaxOutputTokens,
-			APIKeySet: k != "", APIKeyMasked: maskKey(k),
-		})
-	}
-	out.Mock = os.Getenv(llm.MockEnv) == "1" || fastKey == "" || s.fastProfile(st).Model == ""
-	if s.router != nil {
-		out.Mock = s.router.Mock() // 换装后以实际链为准
-	}
-	return out, nil
+	fast := s.fastProfile(st)
+	return &LLMSettings{
+		Roles: st.Roles, Overridden: overridden, Pricing: pricing,
+		Profiles: profileViews(st.Profiles, keys),
+		Mock:     s.mockFlag(keys[st.Roles.Fast], fast.Model),
+	}, nil
 }
 
 // fastProfile 取 fast 角色指向的档案（缺失回落首个）。
@@ -556,20 +570,8 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 	} else if pv, _, err := s.resolvePricing(ctx); err == nil {
 		out.Pricing = pv
 	}
-	fastKey := keys[req.Roles.Fast]
-	for _, p := range newProfiles {
-		k := keys[p.Name]
-		out.Profiles = append(out.Profiles, ProfileView{
-			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
-			FallbackModel: p.FallbackModel, TimeoutSeconds: p.TimeoutSeconds,
-			ContextTokens: p.ContextTokens, MaxOutputTokens: p.MaxOutputTokens,
-			APIKeySet: k != "", APIKeyMasked: maskKey(k),
-		})
-	}
-	out.Mock = os.Getenv(llm.MockEnv) == "1" || fastKey == "" || fast.Model == ""
-	if s.router != nil {
-		out.Mock = s.router.Mock()
-	}
+	out.Profiles = profileViews(newProfiles, keys)
+	out.Mock = s.mockFlag(keys[req.Roles.Fast], fast.Model)
 	return out, nil
 }
 
@@ -762,31 +764,30 @@ func (s *SettingsSvc) govBase() GovSettings {
 	return out
 }
 
-// loadGovOverrides 读覆盖层（无覆盖=零值结构，指针全 nil）。
-func (s *SettingsSvc) loadGovOverrides(ctx context.Context) (govOverrides, error) {
-	var o govOverrides
+// loadGovOverrides 读覆盖层（无覆盖=零值结构，指针全 nil）；exists=DB 存在覆盖行
+// （区别于「行存在但全空」——Overridden 以行为准）。
+func (s *SettingsSvc) loadGovOverrides(ctx context.Context) (o govOverrides, exists bool, err error) {
 	raw, err := repo.GetSetting(ctx, s.db, settingKeyGovernance)
 	if err != nil {
-		return o, fmt.Errorf("读治理覆盖层失败: %w", err)
+		return o, false, fmt.Errorf("读治理覆盖层失败: %w", err)
 	}
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &o); err != nil {
-			return o, fmt.Errorf("治理覆盖层损坏: %w", err)
-		}
+	if raw == "" {
+		return o, false, nil
 	}
-	return o, nil
+	if err := json.Unmarshal([]byte(raw), &o); err != nil {
+		return o, true, fmt.Errorf("治理覆盖层损坏: %w", err)
+	}
+	return o, true, nil
 }
 
 // resolveGov 基座 ⊕ 覆盖 → 生效视图。
 func (s *SettingsSvc) resolveGov(ctx context.Context) (GovSettings, error) {
 	g := s.govBase()
-	o, err := s.loadGovOverrides(ctx)
+	o, overridden, err := s.loadGovOverrides(ctx)
 	if err != nil {
 		return g, err
 	}
-	if raw, _ := repo.GetSetting(ctx, s.db, settingKeyGovernance); raw != "" {
-		g.Overridden = true
-	}
+	g.Overridden = overridden
 	if o.ApprovalTimeoutMinutes != nil {
 		g.ApprovalTimeoutMinutes = *o.ApprovalTimeoutMinutes
 	}

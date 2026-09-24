@@ -21,6 +21,19 @@ type LintResult struct {
 	Warnings []string `json:"warnings"`
 }
 
+// collectUsedSkills 注册表 → 技能名 → 引用它的专家 slug 列表（弃用窗口检查的入参；
+// reload 与 lint 双消费点，骨架曾逐份手写两份）。
+func collectUsedSkills(reg *agents.Registry) map[string][]string {
+	used := map[string][]string{}
+	for _, slug := range reg.Slugs() {
+		def, _ := reg.Get(slug)
+		for _, n := range def.Skills {
+			used[n] = append(used[n], slug)
+		}
+	}
+	return used
+}
+
 // LintAssets 只读校验 experts FS：结构（LoadExperts 校验矩阵）+ 技能库 + 契约清单 +
 // 版本区间（无挂摘语义）+ 包依赖 + 弃用窗口。mcpConf 可为 nil（跳过配置存在性类警告——
 // conf 在运行机 etc/ 里，CI 环境通常没有）。校验失败返回 error（fail 语义与 reload 一致）。
@@ -41,13 +54,7 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 		declared[name] = true
 	}
 	// 弃用窗口到期仍被引用 → 失败（与 reload 同语义）。
-	usedSkills := map[string][]string{}
-	for _, slug := range reg.Slugs() {
-		def, _ := reg.Get(slug)
-		for _, n := range def.Skills {
-			usedSkills[n] = append(usedSkills[n], slug)
-		}
-	}
+	usedSkills := collectUsedSkills(reg)
 	if expired := lib.DeprecatedExpiredInUse(usedSkills, time.Now()); len(expired) > 0 {
 		return nil, fmt.Errorf("技能弃用窗口已过且仍被引用: %v", expired)
 	}

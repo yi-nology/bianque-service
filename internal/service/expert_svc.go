@@ -243,13 +243,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	skillLib, manifests := out.Skills, out.Manifests
 	warns := out.Warnings()
 	// 解耦 MVP：弃用窗口到期且仍被引用 → fail-fast（逼迁移）。
-	usedSkills := map[string][]string{}
-	for _, slug := range reg.Slugs() {
-		def, _ := reg.Get(slug)
-		for _, n := range def.Skills {
-			usedSkills[n] = append(usedSkills[n], slug)
-		}
-	}
+	usedSkills := collectUsedSkills(reg)
 	if expired := skillLib.DeprecatedExpiredInUse(usedSkills, time.Now()); len(expired) > 0 {
 		sort.Strings(expired)
 		return nil, nil, fmt.Errorf("技能弃用窗口已过且仍被引用: %s（请迁移后删除或延长 remove_after）",
@@ -298,11 +292,25 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	}
 	warns = append(warns, providesDupWarn(skillLib)...)
 	// 技能级 requires_config（集成平面 P2）：声明类型缺 enabled 实例 → 警告（复用凭证检查器）。
+	// 检查器每次调用即一次全量凭证查询，先收集全部声明类型一次问询，再按声明逐条判缺失。
 	if s.credCheck != nil {
+		var cfgTypes []string
+		seenCfg := map[string]bool{}
 		for _, n := range skillLib.Names() {
-			meta := skillLib.Describe(n)
-			for _, typ := range meta.RequiresConfig {
-				if len(s.credCheck([]string{typ})) > 0 {
+			for _, typ := range skillLib.Describe(n).RequiresConfig {
+				if !seenCfg[typ] {
+					seenCfg[typ] = true
+					cfgTypes = append(cfgTypes, typ)
+				}
+			}
+		}
+		missingCfg := map[string]bool{}
+		for _, typ := range s.credCheck(cfgTypes) {
+			missingCfg[typ] = true
+		}
+		for _, n := range skillLib.Names() {
+			for _, typ := range skillLib.Describe(n).RequiresConfig {
+				if missingCfg[typ] {
 					warns = append(warns, fmt.Sprintf("技能 %s requires_config 类型 %q 无 enabled 实例", n, typ))
 				}
 			}

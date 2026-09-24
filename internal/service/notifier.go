@@ -235,16 +235,18 @@ func rollbackOf(a *model.Approval) string {
 // plain markdown → 纯文本（飞书 text / raw text 用）：剥标记符号、压空行。
 func plain(md string) string {
 	var b strings.Builder
+	var prev rune
 	for _, c := range md {
 		switch c {
 		case '*', '>', '#', '`':
 			continue
 		case '\n':
-			if strings.HasSuffix(b.String(), "\n") {
+			if prev == '\n' {
 				continue
 			}
 		}
 		b.WriteRune(c)
+		prev = c
 	}
 	return b.String()
 }

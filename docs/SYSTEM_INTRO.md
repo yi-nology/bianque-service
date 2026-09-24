@@ -23,6 +23,8 @@
   - 3.14 控制台与 JWT · 3.15 IDL 契约漂移测试 · 3.16 配置与交付 · 3.17 平台化运行时管控（专家/技能/MCP 页面级组合）
   - 3.18 三平面契约与装配血缘（版本区间/工具面清单/impact/pack-lint）· 3.19 凭证平面（第四平面）
   - 3.20 结论合议层（多专家裁决/置信度校准/否决权边界）
+  - 3.21 插件容器与插件市场（装包≠开洞/扩展中心三 Tab）· 3.22 身份与安全基线（登录/隔离/行为日志）
+  - 3.23 意图驱动创建与目标反问 · 3.24 专家调度三阶段（能力画像/Supervisor-lite/A2A）
 - [4. 端到端生命周期：一次 OOM 故障的处理（时序图）](#4-端到端生命周期一次-oom-故障的处理时序图)
 - [5. 数据模型（7+1 张表）](#5-数据模型71-张表)
 - [6. 质量与测试体系：治理被测试钉住](#6-质量与测试体系治理被测试钉住)
@@ -574,6 +576,22 @@ flowchart LR
 
 多专家报告聚合之后的一道独立复核（`workflow/verdict-judge` 结论合议 Agent，`_shared` 平台链成员，readonly 无派发边——链的终点）。**触发门是确定性代码判定**（`judgeReason`，不赌模型）：建议互斥（action_conflict）＞置信度分裂（high 与 low 并存）＞任一 low；单源报告/无分歧信号不合议。裁决三值 **adopt/dispute/reject**，逐份出具且必须引用证据说理，随 `verdict_judged` 事件留痕（控制台合议卡 + `bianque_verdict_judge_total / _stance_total / _confidence_delta_total` 三指标）。**置信度校准是引擎侧硬约束，不是提示词愿望**：基线=所采信（adopt）报告的最低值（无 adopt → low）；上调至多一级、且仅限「低值报告自述证据不足/未采集」类诚实信号；dispute 执行建议来源 → 综合置信度钳 ≤ medium 留痕。**否决权有边界**——合议无执行权限、不修改任何建议，唯一"牙齿"是 reject 了执行建议来源报告 → **阻塞自动进方案**（仅 fault_chain/pack_chain 两流的 wantPlan 路径）；巡检/健康检查无执行建议，合议仅裁决呈现。**fail-open**：开关关闭/门不命中/合议失败一律原样输出现状（聚合报告字节不变，skip_off/skip_gate/skip_error 指标区分）。接入范围四链：fault_chain/pack_chain/patrol/healthcheck（conf `verdict_judge`：`enabled` *bool 缺省开、flows nil 全开/`[]` 全关、max_artifacts=8 防超长上下文）；包链链顶 slug 装载期自动授予合议派发边，**包作者零改动**（见 `docs/PACK_GUIDE.md` §6 包作者须知）。
 
+### 3.21 插件容器与插件市场——装包≠开洞
+
+控制台市场页对标 ZCode marketplace 形态整页重做，扩展中心三 Tab 把技能/MCP 收编内嵌；`bq_plugin` 包运行时+管理 API（安装/启停/卸载，e2e P11 段）。**核心安全立场：装包只是文件落盘，不等于开洞**——包声明的 MCP definition **缺省硬关**，激活必须 conf 显式覆盖；convert 产 definition 且内容合法性 fail-fast；builtin 工具授予化（`server: platform` 是保留授予名，不是 MCP server）。加载可靠性做成容器协议：LoadOutcome+诊断码（加载失败给可运营定位的诊断码，不是裸 error），技能预算给每个包的技能注入封顶（防单包刷爆上下文）。配套底层收敛：平台治理/执行链 slug 常量单源（消费方禁自持字面量副本）。
+
+### 3.22 身份与安全基线——登录、隔离与行为日志
+
+简易登录（admin 播种 + JWT role claim）+ 会话隔离（他人 403、分享豁免、admin 全见）+ 行为日志（异步批量落 `bq_access_log`、30 天清扫——登录连败在台账可见）+ 匿名限额（5 问/天、IP 30/天，条件 UPDATE CAS 扣减）+ 邀请码注册。批次五十四四路安全审计收口：`auth.enabled` **缺省翻转（鉴权缺省开）**、28 端点补 `requireAdmin`、分享写旁路收口、cases 报告 IDOR、netguard SSRF 防护、登录限频；分享通道改签发**只读 JWT 凭据**（匿名分享页照常可看）。前端 401 面同步修（弹窗死循环闩/toast 静默/认证端点不劫持）。
+
+### 3.23 意图驱动创建与目标反问——创建入口去手选化
+
+诊断创建不再让用户填表手选目标类型：意图识别承接（`target_kind` LLM 槽位 + 主机名形状规则直取，形状规则防误伤），拿不准就进 `Session.TargetPending` **三态反问状态机**——主动反问、回答后自动续跑、`@target:` 直改。配套守卫：概念题守卫（裸词"Kubernetes"不再劫持进集群诊断）、SlotProbe 语义探针（硬规则路径的语义槽探测补全）、多轮目标迁移五重保守闸（换目标不能被一句话带偏）、K8s 集群目标全链。「目标待确认」在列表/侧栏/composer 多面诚实呈现。**立场：反问是产品能力不是失败——问一句比猜错好。**
+
+### 3.24 专家调度三阶段——意图定了之后，专家怎么被调度
+
+设计提案（`docs/EXPERT_DISPATCH_DESIGN.md`）三阶段全量落地。**阶段一**：调度策略数据化（参数出代码进配置）+ 改派泛化（粘性失败同域自动改派一次推广为全域规则）+ 能力画像 + 交接载荷结构化（DispatchContext，专家交接不再纯文本拼接）。**阶段二**：合议泛化（直派路径可请求二次意见）+ Supervisor-lite（调度质检员复审低置信派发；conf `scheduler.supervisor_enabled` 门控缺省关，灰度后定缺省）。**阶段三**：A2A 出向适配器——`tools/servers/a2ax` 桥 + `bq-markettool a2a-import` 导入外部 agent 卡（仅非流式最小闭环，流式/推送按真需求另立）。能力画像透出+会话头入口标签诚实化收尾。
+
 ---
 
 ## 4. 端到端生命周期：一次 OOM 故障的处理（时序图）
@@ -664,7 +682,7 @@ sequenceDiagram
 | `service/contracts_test.go` + `lineage_test.go` + `lint_test.go` + `skills/semver_test.go` + `agents/skillref_test.go` | 版本区间 / optional / manifest 对账分级、血缘构建 / DiffLineage（首帧无 diff）/ Focus 邻接、LintAssets seed 回退 + 悬空依赖负例、SkillRef 裸串与对象兼容 |
 | `credentials/*_test.go`（30 用例）+ `service/credential_svc_test.go` | 信封加密往返 + AAD 换名拒绝、schema 校验矩阵、ssh 跳板递归 / 环检测、staging 0600 + 原子落盘、ReloadPacks 四语义、换钥后旧钥不可解、测试信封解析信封优先 |
 
-工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，**300 项断言**：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**A28 自动化全链**（预览/触发/停用自愈/一次性/审计）、**A29 对话式定时化建议**（巡检成功后 automation_suggested 恰一条幂等）、**A30 澄清两轮闭环**（反问携带可枚举选项 → 注入回答 → source=clarify 确定性衔接）、**A33–A35 总览聚合/审批中心/L4 双确认**、**A36–A37 专家粘性与自动化绑定执行者**、**A38 运行中接管**（takeover 注入：ErrSteered 中断当前轮 → 环节摘要回 created → 立即开新一轮，steered/continued 事件留痕）、**A39 运行中停止**（cancel 协作中断 + 排队列清空 + 无幽灵续跑；mock 延时 `BQ_LLM_MOCK_DELAY_MS` 保证 running 窗口可捕捉）；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘；**A59–A63 结论合议**——触发门命中裁决、reject 阻塞自动进方案、fail-open 字节不变、总开关关闭（A57/A58 healthcheck findings 解释子步随本特性转绿））；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，**527 项断言**：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**A28 自动化全链**（预览/触发/停用自愈/一次性/审计）、**A29 对话式定时化建议**（巡检成功后 automation_suggested 恰一条幂等）、**A30 澄清两轮闭环**（反问携带可枚举选项 → 注入回答 → source=clarify 确定性衔接）、**A33–A35 总览聚合/审批中心/L4 双确认**、**A36–A37 专家粘性与自动化绑定执行者**、**A38 运行中接管**（takeover 注入：ErrSteered 中断当前轮 → 环节摘要回 created → 立即开新一轮，steered/continued 事件留痕）、**A39 运行中停止**（cancel 协作中断 + 排队列清空 + 无幽灵续跑；mock 延时 `BQ_LLM_MOCK_DELAY_MS` 保证 running 窗口可捕捉）；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘；**A59–A63 结论合议**——触发门命中裁决、reject 阻塞自动进方案、fail-open 字节不变、总开关关闭（A57/A58 healthcheck findings 解释子步随本特性转绿））；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -727,6 +745,14 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 ### 亮点 14：结论合议——给 AI 结论配"第二意见"，但会诊没有手术刀
 
 多专家结论互相打架时（建议互斥/置信度分裂/任一 low——触发门是纯代码判定），结论合议 Agent 逐份裁决（adopt/dispute/reject）并校准置信度。校准规则是**引擎侧硬约束**：基线取所采信报告的最低值，上调至多一级且仅限"自述证据不足"类诚实信号。**否决权有牙齿没手术刀**：reject 只能阻塞自动进方案，执行仍必经审批闸门；合议失败 fail-open 原样输出——学的是"会诊不代替主刀"。
+
+### 亮点 15：装包≠开洞——插件市场的安全默认
+
+市场装包只是把文件放进沙箱：包声明的 MCP definition **缺省硬关**，激活必须 conf 显式覆盖——生态开放与安全默认不矛盾，**默认最小面，开洞要签字**。加载失败给诊断码（LoadOutcome 容器）而不是裸报错；每个包的技能注入有预算封顶，防单包刷爆上下文。
+
+### 亮点 16：意图驱动创建——"问一句"是产品能力
+
+创建诊断不让用户填表选类型：意图识别承接目标（LLM 槽位+主机名形状规则），拿不准就进三态反问状态机主动问，答完自动续跑——**反问不是失败，猜错才是**。识别结果全部诚实透出（意图卡/「目标待确认」多面呈现）；调度侧用能力画像与 Supervisor-lite 兜住低置信派发。
 
 **开场金句备选：**
 - "让 LLM 看病，但不让它拿手术刀。"

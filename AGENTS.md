@@ -24,7 +24,16 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
 - macOS 新 SDK（27.0）与 CLT linker 不兼容 + Xcode 许可未接受：**一切 go build/test
   带 `CGO_ENABLED=0`**；根治 = 接受许可 + 升级 CLT（用户侧操作）。
 - e2e 用冷门端口（BQ_E2E_PORT=89xx）：多会话并行时 8900/8933 会互踩（pkill+rm
-  数据目录互删，实弹多次在案）。
+  数据目录互删，实弹多次在案）。**且沙箱段 A60–A76 内部写死 8934–8942**——外层
+  BQ_E2E_PORT 只能选 8933/8939/8943+，撞上即级联 pkill 别的实例假失败。
+- 金标准评测（scripts/eval-golden）：runner 须用 admin 身份——auth.anon_quota 缺省
+  5 问/天，第 6 条起用例全被拒（实弹在案）；单例预算 1800s（诊断段 85 次 LLM 调用
+  约 18 分钟，900s 会在审批出现前耗尽）；`etc/config-eval.yaml` 是 e2e A76 生成器
+  自产文件勿手编，config-local 手加 anon_quota 会撞生成器重复键。
+- `experts/` 是 gitignore 运行时目录（启动自 seed 落盘+reload 重扫）——专家/技能/
+  包定义的提交源在 `internal/agents/seed/`，直接改 experts/ 的改动会被冲掉。
+- 改 web/ 后 `make console-build` 与 go build 必须**成对**：控制台 embed 进二进制，
+  只跑一边=跑旧产物。
 
 ## 会话协作纪律（历史教训）
 

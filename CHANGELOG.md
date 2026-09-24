@@ -12,6 +12,87 @@
 - **os-basics 1.2.0 兼并 k8s-pack**：specialists/k8s-health（P2，k8sgpt 桥）+ k8s-node-diagnosis 并入，
   slug 不变调度链无感；插件页收敛为「内置核心 + 市场包」两层；kubeconfig 凭证前提随迁（警告级）。
 
+## [Phase③] - 2026-09-24 · 金标准评测基线 r2 + 工程卫生（lint 欠账清零）
+
+### Added
+- **金标准基线归档 2026-09-24**（23d0ccd，`scripts/eval-golden/score.md` + `out/baseline-20260924/`）：
+  意图驱动创建+概念守卫+SlotProbe 落地后首轮全量基线（mimo-v2.5-pro 真实 LLM）——
+  终态 **19/20 succeeded**（唯一 pending-timeout 为 docker-restart 执行超时，非路由错）、
+  **路由 38/40（95%）**：18 条精确/合理命中（redis/mysql-dba/kafka/es 四条 oo-devops
+  员工路由全中）；2 条部分分改进线入 baseline 文档（cert-expiry 落安全域词面已补，32d5106）。
+  r2 回归（da257c8）插件收敛后 19/20 持平、r1 零分户全修。
+- **评测基建四修**：runner 身份修复（205312f，匿名配额 5 问/天会拒掉第 6 条起用例）；
+  配额覆盖自生成 `etc/config-eval.yaml`（eb42ec8，config-local 手加 anon_quota 撞 A76
+  生成器重复键）；单例预算 900s→1800s（9f962cb，诊断段 85 次 LLM 调用约 18 分钟）；
+  审批轮询键名 `data.items` 修正（9bda84d，原误写 approvals 致自动批准从未生效）；
+  docker-restart 修复验证+断点续跑机制（0305516）。
+- 员工 skillIds 映射回补两档兜底（e524dd5：独立技能规范化+跨员工内嵌规范化）。
+
+### Fixed
+- **静态检查欠账清零**（64c4952）：31 条 lint+4 文件 gofmt，`make lint`/`fmt-check` 回绿。
+
+## [Phase③] - 2026-09-24 · 专家调度优化三阶段（设计提案全量实施）
+
+背景：意图驱动创建落地后（目标确认/意图补全），用户诉求的下一环即「意图定了之后，
+专家怎么被调度」。设计提案 6ede909（`docs/EXPERT_DISPATCH_DESIGN.md`）用户拍板
+「全部都做」，三阶段全部落地。
+
+### Added
+- **阶段一**（6a2c287）：调度策略数据化（调度参数出代码进配置）+ 改派泛化（粘性失败
+  改派从故障域推广到全域规则）+ 能力画像（专家画像供调度参考）+ 交接载荷结构化
+  （DispatchContext，专家间交接不再是纯文本拼接）。
+- **阶段二**（7645f93）：合议泛化（直派路径可请求二次意见）+ Supervisor-lite
+  （调度质检员复审低置信派发；conf `scheduler.supervisor_enabled` 门控缺省关）。
+- **阶段三**（c095343）：A2A 出向适配器——`tools/servers/a2ax` 桥 + `bq-markettool
+  a2a-import` 导入外部 agent 卡；仅非流式最小闭环（card + message/send），流式/推送
+  按真需求另立。
+- 能力画像透出+会话头入口标签诚实化（391c26e，调度画像运营可见）。
+
+## [Phase③] - 2026-09-23 · 意图驱动创建与目标反问（01cc857..b91f1e1）
+
+### Added
+- **意图驱动创建**（01cc857）：诊断创建去手选——目标类型由意图识别与主动反问承接；
+  `Session.TargetPending` 三态反问状态机 + `@target:` 直改目标。
+- 深挖清账（825122d）：主机名直取（形状规则防误伤）+ 概念题守卫
+  （裸词 Kubernetes 劫持概念类根因）+ 工具面断链根治（统一 `${BQ_TOOLS_BIN}`）。
+- 深度优化（a136d28）：多轮目标迁移（五重保守闸）+ `target_kind` LLM 槽位 +
+  ask 态补洞 + 形状收紧；K8s 集群目标全链打通+「目标待确认」透出（df78e89）；
+  列表目标显示诚实化（cf49fb5）；侧栏目标待确认透出+composer 反问态引导（e516c96）。
+- 意图补全（b91f1e1）：SlotProbe 语义探针（硬规则路径语义槽探测）+ 远程限定词直进 +
+  意图卡诚实化。
+- 验收：e2e 527/0 全绿 + 真浏览器走查 + 真实 LLM 验证。
+
+## [Phase③] - 2026-09-22 · 批次五十四：四路安全审计修复 + 分享 JWT 通道
+
+### Fixed
+- **四路审计 P0+P1**（604d607）：`auth.enabled` 缺省翻转（鉴权缺省开）+ 28 端点补
+  `requireAdmin` + 分享写旁路收口（canManage）+ cases 报告 IDOR + netguard SSRF 防护 +
+  登录限频；尾斜杠匿名前缀绕过 + 播种日志误报。
+- **前端 401 面四连修**：弹窗死循环闩 / toast 轰炸静默 / 认证端点不劫持 / 文案用户化。
+- **分享 JWT 通道**：resolve 签发只读凭据，匿名分享页复活。
+- 部署注意：升级须配 `trusted_proxies`（反代出口记账真实客户端）。
+
+## [Phase③] - 2026-09-22 · 批次五十三：插件容器模型 + 插件市场上线
+
+### Added
+- **插件容器**：LoadOutcome 容器+诊断码协议；技能预算（下沉 agentkit v0.10.18，
+  bianque 改薄）；MCP 直调归两路；**包声明 MCP definition 缺省硬关**——激活=conf 覆盖
+  （装包≠开洞），convert 产 definition+内容合法性 fail-fast（99edef2）；builtin 工具
+  授予化（`server: platform` 保留授予名，f81cee1）；平台治理/执行链 slug 常量单源。
+- **插件市场**：bq_plugin 市场运行时+管理 API（e2e P11 段 19 断言）；控制台市场页
+  整页重写（对标 ZCode marketplace 形态）+ 扩展中心三 Tab（技能/MCP 收编内嵌）；
+  三包门面重做（人话描述+版本透传修复，62cee63）+ 三包统一格式（provides/changelog）。
+- **员工↔技能亲和匹配**：产品词↔名/分类/描述包含命中（cap12/员工），137 处补挂
+  TOP 员工 5→17；**孤儿技能 6 管家员工承接 225 个**（未引用 199→2，专家 50→56）；
+  oo- 员工 domain 语义化+路由词派生（a3426a9）。
+- 续收：粘性失败同域自动改派一次（e15e8c0）；url 模式 MCP 探活进 /health（41a85f4，
+  无声死亡显形）；url server 串行化避上游并发崩溃（655483d）；runner 重试提示词具体化
+  点名 JSON 常见语法死法（ef2081d）。
+
+### Changed
+- MCP 工程收敛：独立仓 bianque-tools/aiops-tools 归档退役（attic/，9bb1144）——
+  工具面随主仓 `tools/` 单源。
+
 ## [Phase③] - 2026-09-21 · 批次四十四：模型调用并发治理（对标 ZCode workflow-concurrency-governor）
 
 背景：扇出场景（故障链 4 路并行专项、巡检多域、并行链分支）同时打同一模型端点，

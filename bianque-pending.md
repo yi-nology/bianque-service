@@ -25,7 +25,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | 四工具实弹绑定 | file/config/package/system_manager 治理就绪；RealRun 主路径仍是 shell_execute | bianque-tools `_safety_gate` 分级 + 目标机复验 |
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
 | 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
-| 诊断质量金标准评测 | ✅ 首轮 100/120 已归档基线；**P1 丢输入已修复关账（2026-09-19）**：根因=runner.retryQuery 丢弃参数 q，agentrun 重试为替换语义致重试轮只剩提示语（合议 3/7 与员工丢工单同根因，verdict reasoning 原文实锤）；重试轮现携带完整原 query，契约+行为双测试钉住，真实 LLM 复验通过 | 后续轮次对照 r1 基线回归（关注丢输入归零） |
+| 诊断质量金标准评测 | ✅ **r2 基线已归档（2026-09-24**，`scripts/eval-golden/score.md` + `out/baseline-20260924/`）**：终态 19/20 succeeded、路由 38/40（95%）**（mimo-v2.5-pro 真实 LLM；意图驱动创建+SlotProbe 落地后首轮全量）。唯一失败=docker-restart 执行超时（非路由错）；改进线 cert-expiry 已补安全域证书词面（32d5106）待下轮验证。历史：r1 100/120、丢输入 P1 已修关账（2026-09-19） | 后续轮次对照 r2 基线回归（关注 cert-expiry 转绿） |
 | ~~宽故障词劫持 oo 员工直派~~ | ✅ **2026-09-19 撤销误判关账**：复核词表，「排查」根本不在故障词表（fault-diagnosis 词=故障/告警/排障/oom/异常…）；r1 的 4 条「未命中」实为——mem-oom/zabbix-trigger 命中 P1 词（oom/告警）、nginx-502/systemd-crash 由 LLM 语义判故障（探活失败/反复 restart），每条都进了语义合理链路。**拍板：报障语境进故障链是平台主设计**（多专家+合议为主路径，员工=域咨询兜底；LLM 语义面已自然消歧——es-yellow/kafka-lag 无强故障词即直派员工）；cases.tsv hint 与 grade.py EXPECT 已按此校准 | 后续轮次按校准口径回归；若产品要「员工接告警」再立项（需翻多专家主路径设计） |
 
 ### P1 · 架构与工程（2026-09-19 批次二十五后全部收账）
@@ -48,6 +48,16 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | ~~真双进程跨副本 running 恢复实弹~~ | ✅ **2026-09-19 实测关账**：恢复阈值配置化（cluster.recover_stall/recover_dead_owner，0=缺省 10m/30m）；双进程杀主实测（docker PG+Redis，阈值 45s）：owner=kill-a 的 running 会话在 kill -9 后由 kill-b 于 26s 内收敛 failed，恢复路径留痕 | 实测配置即时清理，复跑步骤在本条目 |
 | ~~HandleTask 阻塞模型演进~~ | ✅ 维持现状（定性关账）：每会话 goroutine + AwaitDecision 阻塞，千级并发内无压力证据；「状态机暂停+事件驱动续跑」等规模信号再立项 | 触发条件：单副本在管会话千级/内存 RSS 告警 |
 | ~~双副本并发首启 migrate 竞态~~ | ✅ **2026-09-19 修复**：repo.Migrate 首败短退避（800ms，尊重 ctx 取消）重试一次——AutoMigrate 幂等，重试即落在对端已建好的表上；重试仍失败按真实错误启动失败不吞。重试语义四用例钉住（repo/migrate_retry_test.go：首败重试成/重试仍败返真实错误/退避中取消/首成零重试）；lease 表本就 IF NOT EXISTS 不动 | PG 并发实弹复验随部署侧双副本首启带上（触发有概率性，语义已由单测钉住） |
+
+### 新增挂账（2026-09-24 刷新，批次五十三~五十五/调度/评测）
+
+| 项 | 现状 | 备注 |
+|---|---|---|
+| Supervisor-lite 灰度转正 | 已实施，conf `scheduler.supervisor_enabled` 门控**缺省关**；待灰度观察低置信派发复审的误拦率后再定缺省开 | 见 docs/EXPERT_DISPATCH_DESIGN.md |
+| A2A 流式/推送 | 出向适配器仅非流式最小闭环（card + message/send）；流式与推送通道按真实需求出现再立 | 设计文档远期段 |
+| 诊断码下沉 agentkit | 插件容器 LoadOutcome 诊断码协议在 bianque 侧，通用化后下沉 agentkit（复制判据再评） | 批次五十三挂账 |
+| curation skillIds 精细化 + os-basics 扩域 | e524dd5 两档兜底已缓解映射缺口；精细级 curation 与 os-basics 扩域量大另批 | 批次五十三挂账 |
+| 金标准 cert-expiry 改进线 | 安全域证书词面已补（32d5106），待下轮 eval 验证转绿 | 对照 r2 基线（19/20、路由 38/40） |
 
 ### 已明确不做/暂缓（避免重复评估）
 

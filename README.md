@@ -4,7 +4,7 @@
 > `docs/superpowers/specs/`（头部带状态行），待办与已知缺口在 [`bianque-pending.md`](bianque-pending.md)。
 
 基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
-面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台「专家/技能/MCP/凭证」页可启停/重载/编辑；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入，见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md)）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
+面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台扩展中心（「专家/技能/MCP/凭证」页+插件市场）可启停/重载/编辑/装包；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入，见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md)）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
 
 - 设计文档：[`docs/PHASE1_PLAN.md`](docs/PHASE1_PLAN.md)（v1.3，双模式设计）｜Phase③：[`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md)
@@ -60,7 +60,8 @@ make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build 
 
 ```bash
 # 创建会话（报障入口；POST 须显式 JSON Content-Type）
-# 输入决定路由：域词+「检查」直派对应专家单域检查；故障/告警词走故障链；「巡检/健康/体检」走全量巡检
+# 输入决定路由：域词+「检查」直派对应专家单域检查；故障/告警词走故障链；「巡检/健康/体检」走全量巡检；
+# 目标类型（主机/K8s 集群）由意图识别承接，缺目标/模糊时创建期主动反问（目标待确认），回答后自动续跑
 curl -X POST -H 'Content-Type: application/json' :8900/api/v1/sessions \
   -d '{"entry":"incident","input":"系统出现内存OOM告警，排查一下","host":"localhost"}'
 
@@ -102,7 +103,11 @@ curl :8900/metrics
 | 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default）；手工会话终态报告卡（`notify.session_reports`，缺省开，url 非空才发送——**真实 IM 收卡联调待办**，见 bianque-pending.md） |
 | 知识飞轮 | 会话成功后自动归档 `knowledge/cases/`，rag.Rescan 增量索引 |
 | 可观测 | obsx stage 贯穿 + `/metrics`（会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ 日志脱敏（logredact） |
-| 专家面 | 基座 23 专家全真实现（prompt/MCP 工具名/技能库核对对齐，无 stub）+ 26 个 OpenOcta 归化数字员工（`oo-devops` 包，market 管线产物，已接扁鹊工具面：ask-ops/sysprobe/datasources/terminal/script/security 按域授予）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| 专家面 | **55 专家全真实现**（2 包/197 技能：os-basics 基座域专家含 K8s 域（原 k8s-pack 已并入）+ oo-devops 归化数字员工与技能管家；员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| 专家调度 | 调度策略数据化 + 改派泛化（粘性失败同域自动改派）+ 能力画像（专家画像透出，会话头入口标签）；合议泛化（直派二次意见）+ Supervisor-lite 低置信派发复审（`scheduler.supervisor_enabled` 门控缺省关）；A2A 出向适配器（`tools/servers/a2ax` + `bq-markettool a2a-import` 导入外部 agent 卡，非流式最小闭环）；设计见 [`docs/EXPERT_DISPATCH_DESIGN.md`](docs/EXPERT_DISPATCH_DESIGN.md) |
+| 意图驱动创建 | 诊断创建去手选：目标类型由意图识别+主动反问承接（`Session.TargetPending` 三态反问状态机，`@target:` 直改）；主机名直取（形状规则）+ 概念题守卫；多轮目标迁移（保守闸）；SlotProbe 语义探针补全意图槽；K8s 集群目标全链；「目标待确认」列表/侧栏/composer 多面呈现 |
+| 插件市场/扩展中心 | 控制台市场页（对标 ZCode marketplace 形态）+ 扩展中心三 Tab（技能/MCP 收编内嵌）；`bq_plugin` 包运行时+管理 API（安装/启停/卸载）；**包声明 MCP definition 缺省硬关**（装包≠开洞，激活=conf 覆盖）；插件容器诊断码协议+技能预算；契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §4.2 |
+| 身份与安全 | 简易登录（admin 播种+JWT role）+ 会话隔离（403/分享豁免/admin 全见）+ 行为日志（异步批量+30 天清扫）+ 匿名限额（5 问/天）+ 邀请码注册；`auth.enabled` 缺省开+28 端点 requireAdmin+netguard SSRF 防护+登录限频（批次五十四）；分享走 JWT 只读通道（匿名分享页可用） |
 | P5 概念类兜底 | 配置 `websearch.base_url`（SearXNG 自建实例，免 API key）后，概念/方法论类问题派发 `platform/websearch` 调研——检索公开资料、带源作答（多源一致才 high 置信）；未配置保持引导话术如实降级（零环节零 LLM 调用）。检索接口可插拔（`internal/search.Service`） |
 | 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例）；**现状：RealRun 主路径仅 shell_execute 实弹**，其余三工具待目标机绑定（见 bianque-pending.md） |
 | 诊断链 v2（workflow 模板） | spec 2026-09-18-chain-v2 已实施（批次二十四）：五类节点（agent/tool/condition/approval/notify）引擎执行器、`bq_chain_template` 模板服务（校验清单/启停/删除前置裁决）、三入口（粘性链直派/告警 labels.chain/entry=chain）、包链 v1 全兼容；控制台编排视图批次在途 |
@@ -131,8 +136,9 @@ internal/
 └── conf/          # 配置
 experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared+os-basics（含 K8s 域，原 k8s-pack 已并入））
                    #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；
-                   #   oo-devops（26 数字员工+383 技能）为 market 管线构建产物，fresh clone 不存在，
+                   #   oo-devops（归化数字员工+技能管家）为 market 管线构建产物，fresh clone 不存在，
                    #   需 `make market` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）
+                   #   ——现役全量 pack-lint 口径：2 包/55 专家/197 技能
 cmd/               # pack-lint（领域包静态校验，make pack-lint）/ cred-rotate（凭证主密钥轮换）CLI
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
 web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）

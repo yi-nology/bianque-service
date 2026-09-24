@@ -150,7 +150,13 @@ type Config struct {
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
 	MCP struct {
-		Servers     map[string]MCPServer `yaml:"servers"`
+		Servers map[string]MCPServer `yaml:"servers"`
+		// Concurrency url 模式 server 全局并发档（批次五十六，对标 ZCode 注解→
+		// concurrentSafe 映射）：serial=整 server 互斥（缺省，k8sgpt 类上游并发
+		// 缺陷的保守档）；annotations=注解驱动（readOnly+idempotent 读读并行、
+		// 其余互斥，依赖 agentkit v0.10.19 目录注解）。concurrent 全并发档仅在
+		// per-server 提供（自担风险，不给全局缺省）。
+		Concurrency string `yaml:"concurrency"`
 		ToolTimeout Duration             `yaml:"tool_timeout"` // 单次 MCP 工具调用超时（覆盖 agent 采集面；调度器真执行路径暂为固定 120s），缺省 2m
 		// OutputBudget 单次工具输出预算字节（A4，spec 2026-09-14-aiops-uplift-design §4）：
 		// 超限头尾截断+全文落盘 spill_dir。0=缺省 64KB；负数=关闭。
@@ -466,6 +472,10 @@ type MCPServer struct {
 	CWD     string   `yaml:"cwd"`
 	Env     []string `yaml:"env"`     // 纯名=透传进程 env，KEY=VALUE=字面注入
 	Timeout Duration `yaml:"timeout"` // 建连 + Initialize 超时（调用超时统一走 mcp.tool_timeout）
+	// Concurrency url 模式并发档覆盖（批次五十六）：default/空=跟 mcp.concurrency；
+	// serial=整 server 互斥；annotations=注解驱动读读并行；concurrent=全并发
+	// （自担风险，仅给自研已知并发安全的 server）。
+	Concurrency string `yaml:"concurrency"`
 	// Credentials 凭证引用（凭证平面）：条目 "type:*"（该类型全部 enabled 实例）或 "type:name"；
 	// 缺省=不注入任何凭证（安全默认）。boot 时由 Stager 物化（spec §7）。
 	Credentials []string `yaml:"credentials"`
@@ -489,6 +499,48 @@ func (m MCPServer) DoSelfcheck() bool { return m.Selfcheck == nil || *m.Selfchec
 
 // IsEnabled 缺省启用。
 func (m MCPServer) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
+
+// mcpServerKeys MCPServer 合法配置键白名单（FromPack 是运行时诊断字段不落配置，不入列）。
+var mcpServerKeys = map[string]struct{}{
+	"enabled": {}, "command": {}, "cwd": {}, "env": {}, "timeout": {},
+	"concurrency": {}, "credentials": {}, "url": {}, "headers": {}, "selfcheck": {},
+}
+
+// UnmarshalYAML 严格校验（批次五十六，对标 ZCode 严格 schema 未知键拒载）：拼错的
+// 键静默忽略会以「看似生效实则缺省」的形态潜伏（如 concurrency 拼错永远串行），
+// 未知键启动即拒。并发档非法值同处拒载。
+func (m *MCPServer) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			key := value.Content[i].Value
+			if _, ok := mcpServerKeys[key]; !ok {
+				return fmt.Errorf("mcp.servers: 未知配置键 %q（合法键: enabled/command/cwd/env/timeout/concurrency/credentials/url/headers/selfcheck）", key)
+			}
+		}
+	}
+	type plain MCPServer
+	if err := value.Decode((*plain)(m)); err != nil {
+		return err
+	}
+	switch m.Concurrency {
+	case "", "default", "serial", "annotations", "concurrent":
+	default:
+		return fmt.Errorf("mcp.servers: 非法 concurrency %q（合法值: default/serial/annotations/concurrent）", m.Concurrency)
+	}
+	return nil
+}
+
+// EffectiveMCPConcurrency 解析 url server 生效并发档：per-server 覆盖全局，
+// 缺省 serial（批次五十三语义——k8sgpt 类上游并发缺陷保守档）。
+func EffectiveMCPConcurrency(servers map[string]MCPServer, global, server string) string {
+	if s, ok := servers[server]; ok && s.Concurrency != "" && s.Concurrency != "default" {
+		return s.Concurrency
+	}
+	if global == "" {
+		return "serial"
+	}
+	return global
+}
 
 // Load 解析 -env（flag）并加载配置。
 func Load() (*Config, error) {

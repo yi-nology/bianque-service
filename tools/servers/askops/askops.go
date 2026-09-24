@@ -69,6 +69,7 @@ const hostDesc = "target hostname (localhost for local, others use SSH)"
 // Register 注册 ask-ops 的九工具（注册顺序对齐 tools.register）。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("get_hardware_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Collect hardware inventory. Includes CPU arch, memory, disk layout, LVM, network adapters, virtualization platform. USB devices are opt-in (section="usb"), excluded from default "all" (rarely needed in ops Q&A).`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("section", mcp.DefaultString("all"),
@@ -76,6 +77,7 @@ func Register(r *serverkit.Registrar) {
 	), hardwareSpec.handler())
 
 	r.Add(mcp.NewTool("get_system_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Collect system inventory. Includes system type (server/desktop), OS version, structured platform profile (os-release: distro_id/pretty_name/version/variant/family rpm|debian|unknown — use it to pick family-correct package manager/firewall commands), nkvers, kernel, cmdline, boot mode, enabled services, package count + key packages (both RPM and Debian families reported, labeled rpm:/deb:), crontab, sshd config, environment, activation (Kylin-only; N/A elsewhere), package sources ([yum]/[apt] sections), grub config, root disk, root/sudo. kernel modules (lsmod) and sysctl parameters are opt-in (section="kernel"), excluded from default "all" (verbose, rarely the focus).`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("section", mcp.DefaultString("all"),
@@ -83,11 +85,13 @@ func Register(r *serverkit.Registrar) {
 	), systemSpec.handler())
 
 	r.Add(mcp.NewTool("get_network_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Collect network inventory. Includes firewall status (iptables/firewalld/netfilter modules/ufw). For NIC interfaces/IP use get_hardware_inventory(section="network").`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), networkSpec.handler())
 
 	r.Add(mcp.NewTool("get_security_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("Collect security and compliance inventory. Includes Kylin security mode (security-switch), SELinux/AppArmor, audit, auth, disk encryption, third-party security software."),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("section", mcp.DefaultString("all"),
@@ -95,6 +99,7 @@ func Register(r *serverkit.Registrar) {
 	), securitySpec.handler())
 
 	r.Add(mcp.NewTool("get_performance_snapshot",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Collect a real-time performance snapshot. Includes load average/uptime, memory usage, top-N processes by CPU and by memory, and iostat IO summary. For answering "why is it slow / is it under load" questions.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("section", mcp.DefaultString("all"),
@@ -102,6 +107,7 @@ func Register(r *serverkit.Registrar) {
 	), perfSpec.handler())
 
 	r.Add(mcp.NewTool("get_logs",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Collect filtered logs. Returns journalctl entries at the given priority level within a time window, plus dmesg error-level messages. If a service is given, also returns that unit's recent journal.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("service", mcp.DefaultString(""),
@@ -113,6 +119,7 @@ func Register(r *serverkit.Registrar) {
 	), logsHandler())
 
 	r.Add(mcp.NewTool("get_processes",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("List processes sorted by a field, optionally filtered by name. Returns top-20 process list and a per-user process count summary."),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("sort", mcp.DefaultString("cpu"),
@@ -122,12 +129,14 @@ func Register(r *serverkit.Registrar) {
 	), processesHandler())
 
 	r.Add(mcp.NewTool("probe_host",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("Probe target SSH reachability (preflight before opening a session; runs no commands and collects nothing)."),
 		mcp.WithString("host", mcp.Required(),
 			mcp.Description("target hostname / IP / ssh_config alias (localhost for local)")),
 	), probeHandler())
 
 	r.Add(mcp.NewTool("get_listening_ports",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`List listening TCP and UDP ports with the owning process where available. For answering "what is listening / is port X open" questions.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), portSpec.handler())

@@ -140,6 +140,7 @@ func Register(r *serverkit.Registrar) {
 	hostDesc := "target hostname (localhost for local, others use SSH)"
 	invDesc := func(line1 string) string { return line1 + "\n        Args: host - " + hostDesc }
 	r.Add(mcp.NewTool("get_hardware_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(invDesc("Collect hardware inventory for OS upgrade assessment. Includes CPU arch, memory, disk layout, LVM, network adapters, USB devices, virtualization platform.")),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -157,6 +158,7 @@ func Register(r *serverkit.Registrar) {
 	})
 
 	r.Add(mcp.NewTool("get_system_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(invDesc("Collect system inventory for OS upgrade assessment. Includes system type (server detection), OS version, nkvers (Build info), kernel, cmdline, boot mode, enabled services, packages, kernel modules, sysctl, crontab, sshd config, environment, activation status, glibc version, yum repo config, grub default config, root partition free space, root/sudo availability.")),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -174,6 +176,7 @@ func Register(r *serverkit.Registrar) {
 	})
 
 	r.Add(mcp.NewTool("get_network_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(invDesc("Collect network inventory for OS upgrade assessment. Includes firewall status (iptables/firewalld/netfilter modules) that may affect repo access or post-upgrade connectivity.")),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -191,6 +194,7 @@ func Register(r *serverkit.Registrar) {
 	})
 
 	r.Add(mcp.NewTool("get_security_inventory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(invDesc("Collect security and compliance inventory for OS upgrade assessment. Includes Kylin security mode (security-switch), SELinux/AppArmor, audit, auth, disk encryption, third-party security software.")),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

@@ -106,16 +106,19 @@ func trimSlash(u string) string {
 // 配置态决定可用性；manifest 工具数恒 3 便于治理黄金表）。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("prom_query",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("Run an instant PromQL query against the configured Prometheus (read-only). Args: expr - PromQL expression; time - optional RFC3339/rfc3339Nano evaluation timestamp."),
 		mcp.WithString("expr", mcp.Required(), mcp.Description("PromQL expression, e.g. node_load1 > 4")),
 		mcp.WithString("time", mcp.Description("optional evaluation time (RFC3339)")),
 	), makePromHandler())
 
 	r.Add(mcp.NewTool("am_alerts",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("List currently firing/resolved alerts from the configured Alertmanager v2 API (read-only)."),
 	), makeAMHandler())
 
 	r.Add(mcp.NewTool("nms_alerts",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("List recent alerts from the configured Nightingale (n9e) instance (read-only). Args: status - optional: firing|resolved|all (default firing)."),
 		mcp.WithString("status", mcp.Description("firing|resolved|all (default firing)")),
 	), makeNMSHandler())

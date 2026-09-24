@@ -245,6 +245,7 @@ func securityInspectionHandler() server.ToolHandlerFunc {
 // 各描述为 server.py @mcp.tool docstring 首行逐字。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("collect_security_logs",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机安全相关日志（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("start_time"),
@@ -255,11 +256,13 @@ func Register(r *serverkit.Registrar) {
 	), securityLogsHandler())
 
 	r.Add(mcp.NewTool("collect_system_info",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机系统基础信息（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 	), systemInfoHandler())
 
 	r.Add(mcp.NewTool("collect_network_status",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机网络状态（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("interface"),
@@ -267,12 +270,14 @@ func Register(r *serverkit.Registrar) {
 	), networkStatusHandler())
 
 	r.Add(mcp.NewTool("collect_service_info",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机 systemd 服务信息（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("service_name"),
 	), serviceInfoHandler())
 
 	r.Add(mcp.NewTool("collect_process_info",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机进程信息（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("process_name"),
@@ -280,6 +285,7 @@ func Register(r *serverkit.Registrar) {
 	), processInfoHandler())
 
 	r.Add(mcp.NewTool("collect_filesystem",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机文件系统安全相关信息（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("path", mcp.DefaultString("/")),
@@ -288,12 +294,14 @@ func Register(r *serverkit.Registrar) {
 	), filesystemHandler())
 
 	r.Add(mcp.NewTool("collect_storage",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("采集 Linux 主机存储信息（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("device"),
 	), storageHandler())
 
 	r.Add(mcp.NewTool("read_file",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("读取指定文本文件的内容（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("path", mcp.Required()),
@@ -303,6 +311,7 @@ func Register(r *serverkit.Registrar) {
 	), readFileHandler())
 
 	r.Add(mcp.NewTool("tail_file",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("读取日志或文本文件最后若干行（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("path", mcp.Required()),
@@ -310,6 +319,7 @@ func Register(r *serverkit.Registrar) {
 	), tailFileHandler())
 
 	r.Add(mcp.NewTool("grep_file",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("在文本文件中搜索关键字（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("path", mcp.Required()),
@@ -320,6 +330,7 @@ func Register(r *serverkit.Registrar) {
 	), grepFileHandler())
 
 	r.Add(mcp.NewTool("list_directory",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("查看目录内容（结构化）。"),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("path", mcp.Required()),
@@ -329,6 +340,7 @@ func Register(r *serverkit.Registrar) {
 	), listDirectoryHandler())
 
 	r.Add(mcp.NewTool("security_inspection",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("对主机执行统一只读安全数据采集。"),
 		mcp.WithString("host", mcp.Required()),
 	), securityInspectionHandler())

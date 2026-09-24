@@ -46,6 +46,19 @@ func (r *Registrar) Add(t mcp.Tool, h server.ToolHandlerFunc) {
 	recordTools(r.server, ToolMeta{Name: t.Name, Desc: t.Description})
 }
 
+// ReadOnly 声明「只读幂等、非破坏」注解（批次五十六，作为 mcp.NewTool 的
+// ToolOption 使用）。消费面：宿主审计门据此豁免动词启发式误报（readOnly 显式
+// 覆盖 Mutating 判定）、url server annotations 并发档据此读读并行、控制台据此
+// 标 low 风险徽标。只用于不修改目标环境状态的采集/查询类工具——执行/写类工具
+// 保持 mcp-go 缺省（readOnly=false/destructive=true），宁缺勿错。
+func ReadOnly() mcp.ToolOption {
+	return func(t *mcp.Tool) {
+		mcp.WithReadOnlyHintAnnotation(true)(t)
+		mcp.WithIdempotentHintAnnotation(true)(t)
+		mcp.WithDestructiveHintAnnotation(false)(t)
+	}
+}
+
 // toolReg serverName → 注册快照（按 Add 调用顺序）。
 var (
 	regMu   sync.Mutex

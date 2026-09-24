@@ -523,6 +523,7 @@ func mockRun(host string, list []analyzer, mode string) map[string]any {
 // Register 注册 2 个只读工具。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("list_analyzers",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("List all deterministic host-check analyzers (id/group/title/platform). Call before run_analyzers to discover valid groups and analyzer ids. Read-only, no host access."),
 	), func(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		type item struct {
@@ -539,6 +540,7 @@ func Register(r *serverkit.Registrar) {
 	})
 
 	r.Add(mcp.NewTool("run_analyzers",
+		serverkit.ReadOnly(),
 		mcp.WithDescription("Run selected read-only host analyzers and return structured findings (evidence, not conclusions). Select by groups or analyzers (mutually exclusive); host=localhost for local execution, others use SSH config."),
 		mcp.WithString("host", mcp.Description("target hostname (default localhost)")),
 		mcp.WithArray("groups", mcp.Description("analyzer groups to run (see list_analyzers); omit for all")),

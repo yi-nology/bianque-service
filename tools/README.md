@@ -1,6 +1,6 @@
 # bianque-tools
 
-扁鹊（bianque）工具面：8 个 MCP server（stdio）、42 个工具、单静态二进制
+扁鹊（bianque）工具面：9 个 MCP server（stdio）、44 个工具（35 只读注解）、单静态二进制
 `bianque-tools`（子命令选 server），外加治理辅助子命令 `manifest`/`selfcheck`/`version`。
 服务 bianque 等宿主的诊断/执行/安全/脚本/知识库工具调用；Python 时代的实现
 退场为独立基线仓，仅作行为真相源与对拍基准（定位见 `legacypath`）。

@@ -376,6 +376,7 @@ const hostDesc = "target hostname (localhost for local, others use SSH)"
 // Register 注册 script-assistant 的两工具（注册顺序对齐 tools.register）。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("get_system_env",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Collect comprehensive target-host facts for script generation in a single SSH round-trip (or local subprocess batch). Read-only.
 Covers: OS release, kernel, arch, hostname, package manager (dnf/yum), SELinux mode,
 disk layout (lsblk) + usage (df), network interfaces + routes, firewall backend + current rules,
@@ -385,6 +386,7 @@ Args: host - target hostname (localhost for local, others use SSH)`),
 	), systemEnvHandler())
 
 	r.Add(mcp.NewTool("read_files",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Read text content of multiple files on the target host in one SSH round-trip.
 Each path is read independently; a missing/unreadable file yields a per-file
 {"error": ...} entry, others still succeed. host uses the same local-subprocess/SSH

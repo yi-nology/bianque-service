@@ -322,6 +322,7 @@ func health() healthResult {
 // 「工具名前缀 = server 名」注释）。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("retrieve",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`检索知识库文档分块（RAGFlow /api/v1/retrieval，chunk 级证据）。返回 {query, matches[]}；
 matches[].content 为命中文档分块，供蒸馏引用；检索数据集固化在代码（运维案例数据集）。`),
 		mcp.WithString("query", mcp.Required()),
@@ -329,6 +330,7 @@ matches[].content 为命中文档分块，供蒸馏引用；检索数据集固�
 	), retrieveHandler())
 
 	r.Add(mcp.NewTool("health",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`查询知识库服务状态（base_url/dataset_ids/API key 是否已配置）。`),
 	), healthHandler())
 }

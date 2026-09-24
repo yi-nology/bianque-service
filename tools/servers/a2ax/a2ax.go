@@ -25,6 +25,7 @@ const httpTimeout = 60 * time.Second
 // Register 注册两件工具（catalog 组合根消费）。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("a2a_agent_card",
+		serverkit.ReadOnly(),
 		mcp.WithDescription(`Fetch an A2A agent card (capability self-description) from a remote agent.
 Returns name/description/skills/endpoint. Use for capability discovery before delegating.
 Args: url - agent base URL (card fetched from <url>/.well-known/agent-card.json)`),

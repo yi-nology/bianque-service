@@ -3,7 +3,6 @@ package repo
 
 import (
 	"context"
-	"errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -29,15 +28,9 @@ func UpsertExpertToggle(ctx context.Context, db *gorm.DB, t *model.ExpertToggle)
 
 // GetExpertToggle 取单个插拔行（不存在返回 nil, nil）。
 func GetExpertToggle(ctx context.Context, db *gorm.DB, slug string) (*model.ExpertToggle, error) {
-	var t model.ExpertToggle
-	err := db.WithContext(ctx).Where("slug = ?", slug).First(&t).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return firstOrNil[model.ExpertToggle](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("slug = ?", slug)
+	})
 }
 
 // DeleteExpertTogglesNotIn 漂移清理：包卸载后残留的 toggle 行（重装同名包即重置启用）。
@@ -60,15 +53,9 @@ func ListMcpToggles(ctx context.Context, db *gorm.DB) ([]model.McpToggle, error)
 
 // GetMcpToggle 取单个启停行（不存在返回 nil, nil）。
 func GetMcpToggle(ctx context.Context, db *gorm.DB, server string) (*model.McpToggle, error) {
-	var t model.McpToggle
-	err := db.WithContext(ctx).Where("server = ?", server).First(&t).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return firstOrNil[model.McpToggle](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("server = ?", server)
+	})
 }
 
 // UpsertMcpToggle 双方言 upsert（server 冲突则更新状态/操作者/时间）。

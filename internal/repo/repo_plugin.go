@@ -19,15 +19,9 @@ func ListPlugins(ctx context.Context, db *gorm.DB) ([]model.Plugin, error) {
 
 // GetPlugin 取单个插件行（不存在返回 nil, nil）。
 func GetPlugin(ctx context.Context, db *gorm.DB, name string) (*model.Plugin, error) {
-	var p model.Plugin
-	err := db.WithContext(ctx).Where("name = ?", name).First(&p).Error
-	if err == gorm.ErrRecordNotFound {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
+	return firstOrNil[model.Plugin](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("name = ?", name)
+	})
 }
 
 // UpsertPlugin 幂等登记/更新（name 冲突则更新元数据；Disabled/InstalledAt 不被覆盖——

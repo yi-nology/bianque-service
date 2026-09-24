@@ -3,7 +3,7 @@ package repo
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -17,12 +17,9 @@ func CreateSession(ctx context.Context, db *gorm.DB, s *model.Session) error {
 
 // GetSession 按 session_id 取会话。
 func GetSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Session, error) {
-	var s model.Session
-	err := db.WithContext(ctx).Where("session_id = ?", sessionID).First(&s).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, notFoundf("会话 %s 不存在", sessionID)
-	}
-	return &s, err
+	return getOr404[model.Session](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("session_id = ?", sessionID)
+	}, fmt.Sprintf("会话 %s 不存在", sessionID))
 }
 
 // UpdateSessionStatus 条件更新会话状态（from 空 = 不限前置态）。

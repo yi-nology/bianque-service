@@ -41,7 +41,7 @@ func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]
 	if !NameRe.MatchString(name) {
 		return nil, fmt.Errorf("实例名 %q 非法（%s）: %w", name, NameRe.String(), ErrInvalid)
 	}
-	if err := s.checkFields(t, fields); err != nil {
+	if err := s.checkFields(ctx, t, fields); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	if _, err := s.Get(ctx, name); err == nil {
@@ -86,7 +86,7 @@ func (s *Store) Update(ctx context.Context, name string, fields map[string]strin
 		}
 		merged[k] = v
 	}
-	if err := s.checkFields(t, merged); err != nil {
+	if err := s.checkFields(ctx, t, merged); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	enc, masked, err := s.sealRow(name, row.Type, merged)
@@ -267,7 +267,8 @@ func (s *Store) sealRow(name, typ string, fields map[string]string) (enc, masked
 }
 
 // checkFields 实例字段校验：未知字段拒绝；required 缺失拒绝；int/enum/ref 按声明核。
-func (s *Store) checkFields(t *CredentialType, fields map[string]string) error {
+// ref 存在性检查透传调用方 ctx（保持取消/追踪链路）。
+func (s *Store) checkFields(ctx context.Context, t *CredentialType, fields map[string]string) error {
 	declared := map[string]FieldDef{}
 	for _, f := range t.Spec.Fields {
 		declared[f.Name] = f
@@ -302,7 +303,7 @@ func (s *Store) checkFields(t *CredentialType, fields map[string]string) error {
 				return fmt.Errorf("字段 %s 取值 %q 不在枚举内", f.Name, v)
 			}
 		case "credential_ref":
-			if _, err := s.Get(context.Background(), v); err != nil {
+			if _, err := s.Get(ctx, v); err != nil {
 				return fmt.Errorf("字段 %s 引用的实例 %q 不存在", f.Name, v)
 			}
 		}

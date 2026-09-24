@@ -35,7 +35,7 @@ const (
 // busyRetry SQLite 写锁竞态退避（API 面与编排协程并发写是常态）：gorm Transaction 默认
 // BEGIN DEFERRED，事务内「先读后写」在他连接持写锁时立即 SQLITE_BUSY（517）——
 // busy_timeout 对升级型冲突不生效，退避重试即可收敛；PG 行锁不产生该错误，重试不触发。
-func busyRetry(db *gorm.DB, fn func(tx *gorm.DB) error) error {
+func busyRetry(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
 	var err error
 	for i := 0; i < 3; i++ {
 		err = db.Transaction(fn)
@@ -44,7 +44,12 @@ func busyRetry(db *gorm.DB, fn func(tx *gorm.DB) error) error {
 		}
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked") {
-			time.Sleep(time.Duration(i+1) * 150 * time.Millisecond)
+			// 退避等待感知 ctx 取消：关停窗口内的重试不再拖住进程退出。
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(i+1) * 150 * time.Millisecond):
+			}
 			continue
 		}
 		return err
@@ -73,7 +78,7 @@ func ListAdmittedInputs(ctx context.Context, db *gorm.DB, sessionID string) ([]m
 // 的并发条目不在本事务快照内，自然留给下一轮——不丢不重。
 func ConsumeSessionInputs(ctx context.Context, db *gorm.DB, sessionID string) (string, error) {
 	var text string
-	err := busyRetry(db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		var rows []model.SessionInput
 		if err := tx.Where("session_id = ? AND status = ?", sessionID, InputAdmitted).
 			Order("id ASC").Find(&rows).Error; err != nil {
@@ -115,7 +120,7 @@ func SettleSessionInputs(ctx context.Context, db *gorm.DB, sessionID, status, re
 // 单事务保证「清旧+插新」原子，并发注入不会出现两条 takeover 同时存活。
 func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
 	var ok bool
-	err := busyRetry(db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		// 会话行守卫：带行锁语义的条件 UPDATE（方言中立——SELECT 后 UPDATE 在双方言
 		// 同语义，条件迁移零行即放弃）。
 		res := tx.Model(&model.Session{}).
@@ -148,7 +153,7 @@ func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text stri
 func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inputID uint64) (string, bool, error) {
 	var content string
 	var ok bool
-	err := busyRetry(db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		var row model.SessionInput
 		if err := tx.Where("id = ? AND session_id = ? AND status = ? AND takeover = ?",
 			inputID, sessionID, InputAdmitted, false).First(&row).Error; err != nil {
@@ -214,7 +219,7 @@ const (
 // iteration；cancelled/completed 后重设 = 重新激活从零计轮）。
 func SetSessionTarget(ctx context.Context, db *gorm.DB, sessionID, objective string) (*model.SessionTarget, error) {
 	var out model.SessionTarget
-	err := busyRetry(db.WithContext(ctx), func(tx *gorm.DB) error {
+	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		var existing model.SessionTarget
 		err := tx.Where("session_id = ? AND status = ?", sessionID, TargetActive).First(&existing).Error
 		switch {

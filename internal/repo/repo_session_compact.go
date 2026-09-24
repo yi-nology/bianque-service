@@ -5,7 +5,6 @@ package repo
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -13,15 +12,9 @@ import (
 
 // GetSessionCompact 取会话折叠行；无行返回 (nil, nil)——调用方按「无摘要」降级。
 func GetSessionCompact(ctx context.Context, db *gorm.DB, sessionID string) (*model.SessionCompact, error) {
-	var row model.SessionCompact
-	err := db.WithContext(ctx).Where("session_id = ?", sessionID).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
+	return firstOrNil[model.SessionCompact](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("session_id = ?", sessionID)
+	})
 }
 
 // SaveSessionCompact 保存折叠行（存在则更新，不存在则插入）。

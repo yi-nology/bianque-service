@@ -4,6 +4,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -18,14 +19,9 @@ func CreateAutomation(ctx context.Context, db *gorm.DB, a *model.Automation) err
 
 // GetAutomation 取单条规则（不存在 404）。
 func GetAutomation(ctx context.Context, db *gorm.DB, id string) (*model.Automation, error) {
-	var a model.Automation
-	if err := db.WithContext(ctx).Where("id = ?", id).First(&a).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, notFoundf("自动化不存在: %s", id)
-		}
-		return nil, err
-	}
-	return &a, nil
+	return getOr404[model.Automation](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("id = ?", id)
+	}, fmt.Sprintf("自动化不存在: %s", id))
 }
 
 // ListAutomations 全量规则（新建在前：created_at DESC + id DESC 稳定次序）。

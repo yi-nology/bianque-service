@@ -4,7 +4,7 @@ package repo
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
@@ -19,12 +19,9 @@ func CreateStep(ctx context.Context, db *gorm.DB, s *model.CaseStep) error {
 
 // GetStep 按 ID 取环节。
 func GetStep(ctx context.Context, db *gorm.DB, id uint64) (*model.CaseStep, error) {
-	var s model.CaseStep
-	err := db.WithContext(ctx).First(&s, id).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, notFoundf("环节 %d 不存在", id)
-	}
-	return &s, err
+	return getOr404[model.CaseStep](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("id = ?", id)
+	}, fmt.Sprintf("环节 %d 不存在", id))
 }
 
 // ListStepsBySession 会话全部环节（seq 排序）。

@@ -4,6 +4,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -17,12 +18,9 @@ func CreateApproval(ctx context.Context, db *gorm.DB, a *model.Approval) error {
 
 // GetApproval 按 approval_id 取审批单。
 func GetApproval(ctx context.Context, db *gorm.DB, approvalID string) (*model.Approval, error) {
-	var a model.Approval
-	err := db.WithContext(ctx).Where("approval_id = ?", approvalID).First(&a).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, notFoundf("审批单 %s 不存在", approvalID)
-	}
-	return &a, err
+	return getOr404[model.Approval](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("approval_id = ?", approvalID)
+	}, fmt.Sprintf("审批单 %s 不存在", approvalID))
 }
 
 // DecideApproval 条件决策（§5.3 并发守卫）：仅 pending 可迁移。
@@ -79,22 +77,26 @@ func LatestApprovalForSession(ctx context.Context, db *gorm.DB, sessionID string
 	return &a, err
 }
 
-// ExpireDueApprovals 扫描全部到期待批单置 expired，返回被撤销的 approval_id 列表（供事件/唤醒）。
+// ExpireDueApprovals 扫描全部到期待批单置 expired，返回到期的 approval_id 列表（供事件/唤醒）。
+// 单条条件 UPDATE 批量完成（此前逐行 UPDATE 的 N+1，审批堆积时 sweep 周期被放大）；
+// 竞态落败者（他方已决策）不会被更新，调用方经 ExpireApproval 复核后自然跳过。
 func ExpireDueApprovals(ctx context.Context, db *gorm.DB, now time.Time) ([]string, error) {
-	var due []model.Approval
-	if err := db.WithContext(ctx).
+	var due []string
+	if err := db.WithContext(ctx).Model(&model.Approval{}).
 		Where("status = ? AND expires_at <= ?", model.ApprovalPending, now).
-		Find(&due).Error; err != nil {
+		Pluck("approval_id", &due).Error; err != nil {
 		return nil, err
 	}
-	var ids []string
-	for _, a := range due {
-		ok, err := ExpireApproval(ctx, db, a.ApprovalID)
-		if err == nil && ok {
-			ids = append(ids, a.ApprovalID)
-		}
+	if len(due) == 0 {
+		return nil, nil
 	}
-	return ids, nil
+	res := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("approval_id IN ? AND status = ?", due, model.ApprovalPending).
+		Update("status", model.ApprovalExpired)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	return due, nil
 }
 
 // ConsumeToken 一次性核销执行凭据（哈希匹配 + 未使用），原子条件更新。

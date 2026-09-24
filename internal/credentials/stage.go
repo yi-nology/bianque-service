@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // SkipNote 跳过实例与原因（禁用/缺失/解密失败/引用环）——不阻塞其他实例（降级哲学）。
@@ -76,19 +78,20 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 
 	out := &Staged{}
 	keep := map[string]bool{} // 本次落盘绝对路径集（写-后-剪的保留清单）
+	res := &stageResolver{st: st, ctx: ctx, rows: map[string]stageEntry{}}
 	// 1) refs → 显式请求面（root 实例名）
-	roots, err := st.resolveRoots(ctx, refs, out)
+	roots, err := st.resolveRoots(res, refs, out)
 	if err != nil {
 		return nil, err
 	}
 	// 2) via（credential_ref 字段）递归展开：被引用者先物化；链上任一环不可用 → 根整体跳过
-	order := st.expandVias(ctx, roots, out)
+	order := st.expandVias(res, roots, out)
 	// 3) 按依赖序物化
-	if err := st.materialize(ctx, order, dir, out, keep); err != nil {
+	if err := st.materialize(res, order, dir, out, keep); err != nil {
 		return nil, err
 	}
 	// 4) env 组装：base 条目按绑定类型恒注入，per-instance 条目随实例追加（详见函数注释）
-	st.assembleEnv(ctx, refs, order, dir, out)
+	st.assembleEnv(res, refs, order, dir, out)
 	// 5) 剪除本次清单之外的陈旧文件与残留 .tmp（先文件后空目录；目录根保留）
 	pruneStale(dir, keep)
 
@@ -97,10 +100,71 @@ func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Sta
 	return out, nil
 }
 
+// stageResolver 单次 Stage 内的实例解析缓存：同一实例的 Get 与解密在 resolve/via/物化/
+// env 四阶段只做一次——此前每阶段独立取库解密，单次 Stage 每实例最多 3 次 AES-GCM+查询，
+// RestageBindings 串行重放全部 server 时线性放大。失败结论同样缓存（同一次 Stage 内
+// 重复询问结果一致，skip 留痕不再因阶段而异）。
+type stageResolver struct {
+	st    *Stager
+	ctx   context.Context
+	rows  map[string]stageEntry
+	list  []model.Credential // store.List 单次缓存（"type:*" 通配展开共享）
+	listd bool
+}
+
+type stageEntry struct {
+	row     *model.Credential
+	getErr  error
+	fields  map[string]string
+	decErr  error
+	decDone bool
+}
+
+// get 取实例行（仅查询不解密；resolveRoots 的类型/启用判断不需要明文）。
+func (r *stageResolver) get(name string) (*model.Credential, error) {
+	e, ok := r.rows[name]
+	if !ok {
+		row, err := r.st.store.Get(r.ctx, name)
+		e = stageEntry{row: row, getErr: err}
+		r.rows[name] = e
+	}
+	return e.row, e.getErr
+}
+
+// resolveFields 取实例行+解密字段（解密结果缓存）。
+func (r *stageResolver) resolveFields(name string) (*model.Credential, map[string]string, error) {
+	row, err := r.get(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	e := r.rows[name]
+	if !e.decDone {
+		fields, err := r.st.store.DecryptFields(r.ctx, row)
+		e.fields, e.decErr, e.decDone = fields, err, true
+		r.rows[name] = e
+	}
+	if e.decErr != nil {
+		return row, nil, e.decErr
+	}
+	return row, e.fields, nil
+}
+
+// listAll 全量实例行（通配 ref 展开共享一次 List）。
+func (r *stageResolver) listAll() ([]model.Credential, error) {
+	if !r.listd {
+		rows, err := r.st.store.List(r.ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.list, r.listd = rows, true
+	}
+	return r.list, nil
+}
+
 // resolveRoots 阶段①：refs → 显式请求面（root 实例名）。ref 类型未声明属配置错误报错
 // （conf fail-fast 的运行时兜底）；"type:*"/无 name → 该类型全部启用实例；实例不存在/
 // 已禁用属运行数据问题：跳过留痕不报错；类型不符属引用书写错误：报错。
-func (st *Stager) resolveRoots(ctx context.Context, refs []string, out *Staged) ([]string, error) {
+func (st *Stager) resolveRoots(res *stageResolver, refs []string, out *Staged) ([]string, error) {
 	var roots []string
 	for _, ref := range refs {
 		typ, name, hasName := strings.Cut(ref, ":")
@@ -108,7 +172,7 @@ func (st *Stager) resolveRoots(ctx context.Context, refs []string, out *Staged) 
 			return nil, fmt.Errorf("凭证引用 %q 类型未声明", ref)
 		}
 		if !hasName || name == "" || name == "*" {
-			rows, err := st.store.List(ctx)
+			rows, err := res.listAll()
 			if err != nil {
 				return nil, err
 			}
@@ -119,7 +183,7 @@ func (st *Stager) resolveRoots(ctx context.Context, refs []string, out *Staged) 
 			}
 			continue
 		}
-		row, err := st.store.Get(ctx, name)
+		row, err := res.get(name)
 		if err != nil {
 			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: "实例不存在"})
 			continue
@@ -138,7 +202,7 @@ func (st *Stager) resolveRoots(ctx context.Context, refs []string, out *Staged) 
 
 // expandVias 阶段②：via（credential_ref 字段）递归展开，产出按依赖序（被引用者在前）
 // 的物化清单；链上任一环不可用 → 根整体跳过（skip 留痕），深度 >3 报错防环。
-func (st *Stager) expandVias(ctx context.Context, roots []string, out *Staged) []string {
+func (st *Stager) expandVias(res *stageResolver, roots []string, out *Staged) []string {
 	expanded := map[string]bool{}
 	var order []string
 	var expand func(name string, depth int) error
@@ -149,16 +213,15 @@ func (st *Stager) expandVias(ctx context.Context, roots []string, out *Staged) [
 		if depth > 3 {
 			return fmt.Errorf("引用深度超限")
 		}
-		row, err := st.store.Get(ctx, name)
+		row, fields, err := res.resolveFields(name)
 		if err != nil {
-			return fmt.Errorf("实例不存在")
+			if row == nil {
+				return fmt.Errorf("实例不存在")
+			}
+			return err
 		}
 		if !row.Enabled {
 			return fmt.Errorf("已禁用")
-		}
-		fields, err := st.store.DecryptFields(ctx, row)
-		if err != nil {
-			return err
 		}
 		t, _ := st.reg.Get(row.Type)
 		for _, f := range t.Spec.Fields {
@@ -187,16 +250,15 @@ func (st *Stager) expandVias(ctx context.Context, roots []string, out *Staged) [
 
 // materialize 阶段③：按依赖序落盘文件（ContentFrom 直取 / renderer 渲染， confined 写）。
 // 物化时缺失/解密失败 skip 留痕；renderer 未注册/落盘失败属配置或环境故障：fail-fast。
-func (st *Stager) materialize(ctx context.Context, order []string, dir string, out *Staged, keep map[string]bool) error {
+func (st *Stager) materialize(res *stageResolver, order []string, dir string, out *Staged, keep map[string]bool) error {
 	for _, name := range order {
-		row, err := st.store.Get(ctx, name)
+		row, fields, err := res.resolveFields(name)
 		if err != nil {
-			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: "物化时缺失"})
-			continue
-		}
-		fields, err := st.store.DecryptFields(ctx, row)
-		if err != nil {
-			out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: err.Error()})
+			if row == nil {
+				out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: "物化时缺失"})
+			} else {
+				out.Skipped = append(out.Skipped, SkipNote{Name: name, Reason: err.Error()})
+			}
 			continue
 		}
 		t, _ := st.reg.Get(row.Type)
@@ -234,7 +296,7 @@ func (st *Stager) materialize(ctx context.Context, order []string, dir string, o
 // agentkit 懒拉起子进程的 env 在首次调用烘焙，resync 只写文件不补 env，自挖 bug ⑦）；
 // per-instance 条目（含 ${name}/${field}，如 KUBECONFIG 指向具体实例文件）随实例追加。
 // 同名值收集去重后":"拼接（kubeconfig 多文件合并语义）。
-func (st *Stager) assembleEnv(ctx context.Context, refs []string, order []string, dir string, out *Staged) {
+func (st *Stager) assembleEnv(res *stageResolver, refs []string, order []string, dir string, out *Staged) {
 	boundTypes := map[string]bool{}
 	for _, ref := range refs {
 		typ, _, _ := strings.Cut(ref, ":")
@@ -265,11 +327,7 @@ func (st *Stager) assembleEnv(ctx context.Context, refs []string, order []string
 		}
 	}
 	for _, name := range order {
-		row, err := st.store.Get(ctx, name)
-		if err != nil {
-			continue
-		}
-		fields, err := st.store.DecryptFields(ctx, row)
+		row, fields, err := res.resolveFields(name)
 		if err != nil {
 			continue
 		}

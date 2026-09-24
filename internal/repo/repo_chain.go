@@ -3,7 +3,7 @@ package repo
 
 import (
 	"context"
-	"errors"
+	"fmt"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
@@ -26,14 +26,9 @@ func CreateChainTemplate(ctx context.Context, db *gorm.DB, t *model.ChainTemplat
 
 // GetChainTemplate 取单条（不存在 404）。
 func GetChainTemplate(ctx context.Context, db *gorm.DB, id string) (*model.ChainTemplate, error) {
-	var t model.ChainTemplate
-	if err := db.WithContext(ctx).Where("id = ?", id).First(&t).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, notFoundf("链模板不存在: %s", id)
-		}
-		return nil, err
-	}
-	return &t, nil
+	return getOr404[model.ChainTemplate](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("id = ?", id)
+	}, fmt.Sprintf("链模板不存在: %s", id))
 }
 
 // ListChainTemplates 全量模板（新建在前，同 ListAutomations 次序）。

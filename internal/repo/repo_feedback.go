@@ -3,7 +3,6 @@ package repo
 
 import (
 	"context"
-	"errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -16,9 +15,7 @@ func CreateFeedback(ctx context.Context, db *gorm.DB, f *model.Feedback) error {
 
 // ListFeedback 管理列表（新→旧；limit 钳制语义同审批列表）。
 func ListFeedback(ctx context.Context, db *gorm.DB, limit int) ([]model.Feedback, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+	limit = ClampLimitFallback(limit)
 	var out []model.Feedback
 	err := db.WithContext(ctx).Order("id DESC").Limit(limit).Find(&out).Error
 	return out, err
@@ -36,15 +33,9 @@ func CountFeedbackBySession(ctx context.Context, db *gorm.DB, sessionID string) 
 
 // GetSessionTodoRow 取会话任务清单行；无行返回 (nil, nil)。
 func GetSessionTodoRow(ctx context.Context, db *gorm.DB, sessionID string) (*model.SessionTodo, error) {
-	var row model.SessionTodo
-	err := db.WithContext(ctx).Where("session_id = ?", sessionID).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
+	return firstOrNil[model.SessionTodo](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("session_id = ?", sessionID)
+	})
 }
 
 // SaveSessionTodoRow 保存任务清单行（upsert）。
@@ -67,13 +58,7 @@ func CreateSessionGrant(ctx context.Context, db *gorm.DB, g *model.SessionGrant)
 
 // GetSessionGrant 取会话同类授权；无 → (nil, nil)。
 func GetSessionGrant(ctx context.Context, db *gorm.DB, sessionID, grantKey string) (*model.SessionGrant, error) {
-	var row model.SessionGrant
-	err := db.WithContext(ctx).Where("session_id = ? AND grant_key = ?", sessionID, grantKey).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
+	return firstOrNil[model.SessionGrant](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("session_id = ? AND grant_key = ?", sessionID, grantKey)
+	})
 }

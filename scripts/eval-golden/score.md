@@ -132,3 +132,15 @@
    （部署侧清理 etc/ 即触发）首轮必挂且永远走不到生成步。已移到 go build 之前。
 2. `$EVAL_TOK` 裸引用从未在脚本内定义，`set -u` 下逐条建会话炸（今早能跑纯靠操作
    shell 残留变量）。已改 `${EVAL_TOK:-}`（auth 关闭时 Bearer 本不被解析）。
+
+### r2 补记（同日晚 · docker-restart 挂账破案）
+
+- **根因不是链也不是预算**：runner 审批轮询解析键写错（`data.approvals`，端点实为
+  `data.items`）→ 自动批准从未生效 → 链内审批节点过期 → 链停摆 → step_timeout
+  强制收敛。r1/r2 两轮同款超时均为本因；预算 900→1800s（9f962cb）治不了它。
+- **抽验证实**（sess-0924-ag4x3w，修复后人工复刻同工单）：审批单 ~7.5 分钟出现即被
+  发现并批准 → heal-execute 真实执行（无 docker 宿主上如实失败）→ log/rootcause/
+  verdict-judge 合议全跑完 → 终态 failed（~8 分钟收敛，非强杀）。
+- 键名修复与本补记同批提交；r3 起该用例按真实终态参与评分。
+- 语义备忘：heal-execute 失败但诊断/合议完整时终态=failed——「处置失败 vs 诊断失败」
+  的终态语义区分（needs_review?）沿用批次十一挂账，不在本轮展开。

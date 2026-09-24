@@ -12,7 +12,9 @@ PORT="${BQ_EVAL_PORT:-8946}"
 BASE="http://127.0.0.1:$PORT"
 BIN="bin/bianque-eval"
 DATA="data-eval"
-OUT="scripts/eval-golden/out/$(date +%Y%m%d-%H%M%S)"
+# 断点续跑（2026-09-24）：受限沙箱会收割 >15min 的后台任务，整轮 20 工单跑不完——
+# BQ_EVAL_OUT 指向既有目录即续跑模式（summary 已有 id 跳过），分多个后台块接力。
+OUT="${BQ_EVAL_OUT:-scripts/eval-golden/out/$(date +%Y%m%d-%H%M%S)}"
 CASES="scripts/eval-golden/cases.tsv"
 TIMEOUT_PER_CASE="${BQ_EVAL_TIMEOUT:-1800}"  # 真实链路预算（实测 2026-09-24：docker-restart 诊断段 85 次 LLM 调用约 18 分钟，审批 30min TTL——900s 会在审批出现前耗尽，当时口径 5min 已两度过时）
 
@@ -52,7 +54,8 @@ curl -s -m 2 "$BASE/health" | grep -q '"status":"ok"' || { echo "服务未就绪
 echo "服务就绪 :${PORT}，报告目录 $OUT"
 
 summary="$OUT/summary.csv"
-echo "id,status,session_id,case_id" > "$summary"
+# 续跑模式保留既有 summary（断点跳过依据）；新目录才写表头
+[ -f "$summary" ] || echo "id,status,session_id,case_id" > "$summary"
 
 tail -n +2 "$CASES" | while IFS=$'\t' read -r id entry host input hint; do
   [ -n "$id" ] || continue
@@ -63,6 +66,9 @@ tail -n +2 "$CASES" | while IFS=$'\t' read -r id entry host input hint; do
   sid=$(echo "$resp" | python3 -c 'import sys,json;
 try: print(json.load(sys.stdin)["data"]["session_id"])
 except Exception: print("")')
+  if grep -q "^$id," "$summary" 2>/dev/null; then
+    echo "↷ $id 已有记录（断点续跑跳过）"; continue
+  fi
   if [ -z "$sid" ]; then
     echo "$id,create-failed,,," >> "$summary"; echo "✗ $id 建会话失败"; continue
   fi
@@ -78,7 +84,9 @@ except Exception: print("")')
     if [ "$st" = "waiting_approval" ] && [ "$approved" -lt 3 ]; then
       aid=$(curl -s -m 3 "$BASE/api/v1/approvals?status=pending&limit=200" | python3 -c "import sys,json
 try:
-  items=json.load(sys.stdin)['data'].get('approvals') or []
+  # 端点键=items（2026-09-24 实弹：原误写 approvals → 自动批准从未生效，审批单
+  # 过期 → 链停摆 → step_timeout 强制收敛 failed；docker-restart 两轮金标准超时根因）
+  items=json.load(sys.stdin)['data'].get('items') or []
   print(next((a['approval_id'] for a in items if a.get('session_id')=='$sid'),''))
 except Exception: print('')")
       if [ -n "$aid" ]; then

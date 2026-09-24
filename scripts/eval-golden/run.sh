@@ -14,7 +14,7 @@ BIN="bin/bianque-eval"
 DATA="data-eval"
 OUT="scripts/eval-golden/out/$(date +%Y%m%d-%H%M%S)"
 CASES="scripts/eval-golden/cases.tsv"
-TIMEOUT_PER_CASE="${BQ_EVAL_TIMEOUT:-900}"   # 真实链路一轮 fault chain 5min+（实测 2026-09-19），300s 必超时
+TIMEOUT_PER_CASE="${BQ_EVAL_TIMEOUT:-1800}"  # 真实链路预算（实测 2026-09-24：docker-restart 诊断段 85 次 LLM 调用约 18 分钟，审批 30min TTL——900s 会在审批出现前耗尽，当时口径 5min 已两度过时）
 
 [ -f "$CASES" ] || { echo "缺 $CASES"; exit 1; }
 [ "${OPENAI_API_KEY:-}${BAILIAN_API_KEY:-}" = "" ] && echo "⚠ 未见 OPENAI_API_KEY/BAILIAN_API_KEY——若 llm.api_key_env 另有指定请自行导出，否则将静默回退 mock（评测无效）"

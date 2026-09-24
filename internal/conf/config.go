@@ -264,6 +264,16 @@ type Config struct {
 		// token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。
 		// 估算口径为字符÷3、CJK×2（scheduler.EstimateTokens），非 provider 真值。
 		CompactThresholdTokens int `yaml:"compact_threshold_tokens"`
+		// FailoverSameDomain 同域改派次数全局旋钮（专家调度设计 2026-09-24 阶段一）：
+		// 覆盖 agent.yaml 未显式声明的条目；nil=条目/表级/代码缺省（1）。
+		FailoverSameDomain *int `yaml:"failover_same_domain"`
+		// FailoverCrossDomain 瞬态错误跨域兜底全局旋钮：nil=条目/表级/代码缺省（false）。
+		// 权限/审批类错误任何配置下都不跨域。
+		FailoverCrossDomain *bool `yaml:"failover_cross_domain"`
+		// SupervisorEnabled Supervisor-lite 总门（专家调度设计 2026-09-24 阶段二，缺省关）：
+		// 仅开放型会话（目标驻留）每轮收尾由 LLM 调度员四选一（续当前/改派/升级合议/
+		// 建议结束）；确定性链不受影响。决策失败 fail-open 按存量规则续跑。
+		SupervisorEnabled bool `yaml:"supervisor_enabled"`
 	} `yaml:"scheduler"`
 
 	// IdentityGuard 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）：

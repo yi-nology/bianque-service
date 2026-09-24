@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,48 +57,13 @@ func (s *Scheduler) runFanoutChild(ctx context.Context, sess *model.Session, par
 // kind=llm 的其他专家，按路由优先级（P0<P1<… 字典序即优先序）与 slug 稳定排序取首个；
 // 无同域兄弟/失败者本身不可路由时返回空串（不改派）。
 func (s *Scheduler) siblingInDomain(slug string) string {
-	def, ok := s.d().Reg.Get(slug)
-	if !ok || def.Kind != agents.KindLLM {
-		return ""
-	}
-	group := ""
-	for _, e := range s.d().Reg.Routing().Entries() {
-		if e.Slug == slug {
-			group = e.RouteGroup
-			break
-		}
-	}
-	if group == "" {
-		return ""
-	}
-	type cand struct {
-		slug, prio string
-	}
-	var cands []cand
-	for _, e := range s.d().Reg.Routing().Entries() {
-		if e.Slug == slug || e.RouteGroup != group {
-			continue
-		}
-		if d, ok := s.d().Reg.Get(e.Slug); !ok || d.Kind != agents.KindLLM {
-			continue
-		}
-		cands = append(cands, cand{e.Slug, e.RoutePriority})
-	}
+	// 专家调度设计 2026-09-24：委托能力画像排序候选（无画像数据=优先级+slug 表序，与
+	// 既有语义一致）。保留本薄壳：verdict/judge 兄弟选家等既有消费方不动。
+	cands := s.failoverCandidates(slug, map[string]bool{slug: true}, true)
 	if len(cands) == 0 {
 		return ""
 	}
-	sort.Slice(cands, func(i, j int) bool {
-		if cands[i].prio != cands[j].prio {
-			return cands[i].prio < cands[j].prio
-		}
-		return cands[i].slug < cands[j].slug
-	})
-	for _, cd := range cands {
-		if s.d().Plug.Enabled(cd.slug) {
-			return cd.slug
-		}
-	}
-	return ""
+	return cands[0]
 }
 
 func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
@@ -300,22 +264,42 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", s.d().StepTimeout)
 		}
-		// 粘性失败同域改派（批次五十三续，用户拍板 a 方案）：绑定专家（粘性直派）运行
-		// 失败时，路由表同 route_group 的其他可派 LLM 专家自动改派一次——同域容错，
-		// 二次失败即终态（改派专家 ≠ 绑定专家，天然不递归）。被改派与改派环节都在
-		// 时间线显形；引擎（kind=engine）与链顶不经此路径（编排自有降级）。
+		// 粘性失败改派（专家调度设计 2026-09-24 泛化）：策略数据化——条目 dispatch > 表级
+		// dispatch_defaults > conf 旋钮 > 代码缺省（同域一次/不跨域，=存量 a 方案行为）。
+		// 候选按能力画像（成功率降序，无画像退化表序）排序；错误分类对齐主流共识：
+		// 瞬态（超时/连接类）同域耗尽后允许跨域兜底一次，权限/审批类换专家也是白跑
+		//（不跨域）。每个候选自立环节显形；引擎（kind=engine）与链顶不经此路径。
 		if sess.PinnedExpert == slug && def.Kind == agents.KindLLM && runErr != nil && ctx.Err() == nil {
-			if sib := s.siblingInDomain(slug); sib != "" {
-				s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
-					map[string]any{"error": runErr.Error(), "fallback": "同域改派 → " + sib})
+			sameDomain, crossDomain := s.resolveDispatchPolicy(slug)
+			tried := map[string]bool{slug: true}
+			sameCands := s.failoverCandidates(slug, tried, true)
+			if len(sameCands) > 0 || (crossDomain && dispatchErrorClass(runErr.Error()) == "transient") {
 				_, _ = repo.SetStepError(wctx, db, stepID, runErr.Error())
 				_, _ = repo.TransitionStep(wctx, db, stepID, stepRunning, stepFailed)
 				s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
+			}
+			for i := 0; i < sameDomain && i < len(sameCands); i++ {
+				sib := sameCands[i]
+				tried[sib] = true
+				s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+					map[string]any{"error": runErr.Error(), "fallback": "同域改派 → " + sib})
 				_, rep2, err2 := s.runAgentStep(ctx, sess, parent, seq, caller, sib, stepType, instruction, depth, artifacts)
 				if err2 == nil {
 					return step, rep2, nil
 				}
 				runErr = fmt.Errorf("%w（已同域改派 %s 仍失败）", runErr, sib)
+			}
+			if crossDomain && dispatchErrorClass(runErr.Error()) == "transient" {
+				if cands := s.failoverCandidates(slug, tried, false); len(cands) > 0 {
+					sib := cands[0]
+					s.pub(sid, cid, nil, eventbus.EventReportViolation, "warn",
+						map[string]any{"error": runErr.Error(), "fallback": "瞬态跨域兜底 → " + sib})
+					_, rep2, err2 := s.runAgentStep(ctx, sess, parent, seq, caller, sib, stepType, instruction, depth, artifacts)
+					if err2 == nil {
+						return step, rep2, nil
+					}
+					runErr = fmt.Errorf("%w（已跨域兜底 %s 仍失败）", runErr, sib)
+				}
 			}
 		}
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。

@@ -234,8 +234,9 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		return nil, fmt.Errorf("读取 _shared/agents.yaml: %w", err)
 	}
 	var shared struct {
-		APIVersion  int      `yaml:"api_version"`
-		RouteGroups []string `yaml:"route_groups"`
+		APIVersion       int             `yaml:"api_version"`
+		RouteGroups      []string        `yaml:"route_groups"`
+		DispatchDefaults *DispatchPolicy `yaml:"dispatch_defaults"`
 	}
 	if err := yaml.Unmarshal(sharedRaw, &shared); err != nil {
 		return nil, fmt.Errorf("_shared/agents.yaml 解析: %w", err)
@@ -440,7 +441,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		return nil, err
 	}
 
-	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries, HardRules: hardRules, TermMap: termMap}
+	tbl := &RoutingTable{Disambiguation: disamb, Agents: entries, HardRules: hardRules, TermMap: termMap, DispatchDefaults: shared.DispatchDefaults}
 	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, dgs)
 	if err != nil {
 		return nil, err

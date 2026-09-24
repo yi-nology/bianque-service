@@ -117,26 +117,68 @@ type DisambigRule struct {
 	Rules   []DisambigContext `yaml:"rules"`
 }
 
+// DispatchPolicy 专家调度策略（专家调度设计 2026-09-24 阶段一）：意图选路之后「失败怎么
+// 容错」的数据面。指针字段区分「未声明」（回落表级/代码缺省）与「显式声明（含显式关闭）」。
+type DispatchPolicy struct {
+	// SameDomainFailover 同 route_group 改派次数上限；0=禁用改派；nil=回落缺省（1）。
+	SameDomainFailover *int `yaml:"same_domain_failover"`
+	// CrossDomain 瞬态错误（超时/连接类）在同域改派耗尽后允许跨 route_group 兜底一次；
+	// 权限/审批类错误永不跨域。nil=回落缺省（false）。
+	CrossDomain *bool `yaml:"cross_domain"`
+}
+
+// Effective 解析指针语义：本条目声明优先，未声明字段回落表级缺省，再回落代码缺省 (1,false)。
+func (p *DispatchPolicy) Effective(def DispatchPolicy) DispatchPolicy {
+	out := DispatchPolicy{SameDomainFailover: def.SameDomainFailover, CrossDomain: def.CrossDomain}
+	if p == nil {
+		return out
+	}
+	if p.SameDomainFailover != nil {
+		out.SameDomainFailover = p.SameDomainFailover
+	}
+	if p.CrossDomain != nil {
+		out.CrossDomain = p.CrossDomain
+	}
+	return out
+}
+
+// Resolved 解析完成的策略值（指针已落定）。
+func (p DispatchPolicy) Resolved() (sameDomain int, crossDomain bool) {
+	n := 1 // 代码缺省：同域一次（存量行为）
+	if p.SameDomainFailover != nil {
+		n = *p.SameDomainFailover
+	}
+	if n < 0 {
+		n = 0
+	}
+	if p.CrossDomain != nil {
+		return n, *p.CrossDomain
+	}
+	return n, false
+}
+
 // RouteEntry 单个 agent 的路由条目。
 type RouteEntry struct {
-	Slug             string   `yaml:"slug"`
-	RoutePriority    string   `yaml:"route_priority"`     // P0-P6（登记即参与路由，"-" 条目不应出现在本表）
-	RouteKeywords    []string `yaml:"route_keywords"`     // 高区分度复合词，路由入口
-	WantPlanKeywords []string `yaml:"want_plan_keywords"` // bianque 扩展：命中即带方案意图（进故障链方案环节）
-	RouteGroup       string   `yaml:"route_group"`        // OS 领域分组，P6 兜底粗筛
-	Domain           []string `yaml:"domain"`             // 专业域，组内细分
-	Symptoms         []string `yaml:"symptoms"`           // 详细症状词（允许泛词），P6 组内精确匹配
-	RouteDesc        string   `yaml:"route_desc"`         // LLM 路由描述覆盖；缺省由 slug+keywords 生成
+	Slug             string          `yaml:"slug"`
+	RoutePriority    string          `yaml:"route_priority"`     // P0-P6（登记即参与路由，"-" 条目不应出现在本表）
+	RouteKeywords    []string        `yaml:"route_keywords"`     // 高区分度复合词，路由入口
+	WantPlanKeywords []string        `yaml:"want_plan_keywords"` // bianque 扩展：命中即带方案意图（进故障链方案环节）
+	RouteGroup       string          `yaml:"route_group"`        // OS 领域分组，P6 兜底粗筛
+	Domain           []string        `yaml:"domain"`             // 专业域，组内细分
+	Symptoms         []string        `yaml:"symptoms"`           // 详细症状词（允许泛词），P6 组内精确匹配
+	RouteDesc        string          `yaml:"route_desc"`         // LLM 路由描述覆盖；缺省由 slug+keywords 生成
+	Dispatch         *DispatchPolicy `yaml:"dispatch"`           // 调度策略覆盖（改派次数/跨域；nil=回落表级缺省）
 
 	pack string `yaml:"-"` // 来源领域包（跨包冲突判定与名册归属）
 }
 
 // RoutingTable 路由注册表（只读，并发安全；entries 已按 P0→P6 排序，同优先级保持登记序）。
 type RoutingTable struct {
-	Disambiguation []DisambigRule `yaml:"disambiguation"`
-	Agents         []*RouteEntry  `yaml:"agents"`
-	HardRules      []HardRule     `yaml:"-"` // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
-	TermMap        []TermEntry    `yaml:"-"` // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
+	Disambiguation   []DisambigRule  `yaml:"disambiguation"`
+	Agents           []*RouteEntry   `yaml:"agents"`
+	HardRules        []HardRule      `yaml:"-"` // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
+	TermMap          []TermEntry     `yaml:"-"` // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
+	DispatchDefaults *DispatchPolicy `yaml:"dispatch_defaults"` // 表级调度策略缺省（_shared/agents.yaml；条目未声明段回落至此）
 
 	entries []*RouteEntry
 	bySlug  map[string]*RouteEntry

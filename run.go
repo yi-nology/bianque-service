@@ -517,6 +517,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SessionTimeout:         time.Duration(cfg.Scheduler.SessionTimeout),
 		MaxAutoContinues:       budgetConf(cfg.Scheduler.MaxAutoContinues),           // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
 		SessionTokenBudget:     cfg.Scheduler.SessionTokenBudget,                     // P1-4 token 预算（0=不限）
+		FailoverSameDomain:     cfg.Scheduler.FailoverSameDomain,                     // 改派策略全局旋钮（专家调度设计阶段一）
+		FailoverCrossDomain:    cfg.Scheduler.FailoverCrossDomain,
+		SupervisorEnabled:      cfg.Scheduler.SupervisorEnabled,                      // Supervisor-lite 总门（缺省关）
+		SupervisorModel:        intentModel(models),                                  // 调度员决策模型（复用意图面同款档）
 		SharedWallClock:        cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
 		RetryQueuedOnFailure:   cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
 		CompactThresholdTokens: cfg.Scheduler.CompactThresholdTokens,                 // 批次三十六跨轮压缩压力阈值（0=缺省 2200，负=关）

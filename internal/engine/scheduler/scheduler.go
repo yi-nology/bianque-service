@@ -14,6 +14,7 @@ import (
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
+	einomodel "github.com/cloudwego/eino/components/model"
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -113,11 +114,19 @@ type Deps struct {
 	// 链内 execute 节点总闸（spec §14；conf chain.allow_execute，env BQ_CHAIN_ALLOW_EXECUTE）：
 	// false（缺省）= execute 节点一律降级留痕不执行——平台不开闸，模板写了也不跑。
 	ChainAllowExecute bool
+	// 专家调度面（专家调度设计 2026-09-24 阶段一/二）：改派策略 conf 全局旋钮（条目/表级
+	// 声明优先，未声明字段由旋钮覆盖）+ Supervisor-lite 门控与模型。
+	FailoverSameDomain *int                // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）
+	FailoverCrossDomain *bool              // 瞬态错误跨域兜底全局覆盖；nil=条目/表级/代码缺省（false）
+	SupervisorEnabled   bool                // Supervisor-lite 总门（conf scheduler.supervisor_enabled，缺省关）
+	SupervisorModel     einomodel.BaseChatModel // 调度员决策模型（缺省复用意图面同款 chat model；nil=探针/决策静默回落存量规则）
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
 type Scheduler struct {
 	deps atomic.Pointer[Deps] // 平台化热替换：reload/启停后整体原子换新（Swap）
+	capMu sync.Mutex          // 能力画像缓存锁（dispatch.go；TTL 30s）
+	cap   *capabilityCache
 
 	mu      sync.Mutex
 	cancels map[string]context.CancelCauseFunc // 运行中会话的协作式取消句柄（Cancel API 用，带取消原因）
@@ -726,6 +735,11 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 				if note := standardNote(reg.Routing(), dec.Slots); note != "" {
 					flowInput += "\n\n" + note
 				}
+			}
+			// 调度上下文结构段（阶段一·交接载荷结构化）：槽位证据/目标端点随链下发，
+			// 下游专家不再只见拼接文本（专家调度设计 2026-09-24）。
+			if note := dispatchContextNote(sess, dec); note != "" {
+				flowInput += "\n\n" + note
 			}
 		}
 	}

@@ -78,3 +78,21 @@ func SetStepError(ctx context.Context, db *gorm.DB, id uint64, msg string) (bool
 		Updates(map[string]any{"status": statemachine.StatusFailed, "error": msg, "finished_at": time.Now()})
 	return res.RowsAffected > 0, res.Error
 }
+
+// ExpertCapability 专家能力画像（专家调度设计 2026-09-24 阶段三）：按环节聚合的成功率
+// 与执行量——调度排序（同域改派/跨域兜底的候选次序）数据源。只做双方言同构的聚合
+// （AVG(CASE)），不碰方言时间函数。
+type ExpertCapability struct {
+	Slug        string  `json:"slug"`
+	Runs        int64   `json:"runs"`
+	SuccessRate float64 `json:"success_rate"`
+}
+
+// ListExpertCapabilities 全专家画像（无数据专家不入列；调用方按缺省序兜底）。
+func ListExpertCapabilities(ctx context.Context, db *gorm.DB) ([]ExpertCapability, error) {
+	var out []ExpertCapability
+	err := db.WithContext(ctx).Raw("SELECT agent_slug AS slug, COUNT(*) AS runs, "+
+		"AVG(CASE WHEN status = 'succeeded' THEN 1.0 ELSE 0 END) AS success_rate "+
+		"FROM "+model.CaseStep{}.TableName()+" GROUP BY agent_slug").Scan(&out).Error
+	return out, err
+}

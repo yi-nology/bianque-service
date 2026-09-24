@@ -31,7 +31,7 @@ func InitOTel(ctx context.Context, c conf.OTelConfig) (func(context.Context) err
 		otlptracegrpc.WithEndpoint(c.Endpoint),
 		otlptracegrpc.WithTimeout(10 * time.Second),
 	}
-	if c.Insecure {
+	if c.OTelInsecureOn() {
 		opts = append(opts, otlptracegrpc.WithInsecure())
 	}
 	exp, err := otlptracegrpc.New(ctx, opts...)

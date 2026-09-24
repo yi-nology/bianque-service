@@ -65,16 +65,18 @@ import (
 
 // buildRunner Runner 构造唯一出口（boot 与 reload-rebuild 共用）。overrides 在 boot 时
 // 为 nil——WithSkillOverrides 直存字段，nil 与「不调」等价（runner.go 直存语义）。
+// todoStore nil=进程内缺省实现（单副本）；cluster 模式传 DB 后端（跨副本认领共享）。
 func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter,
 	skillsLib *skills.Library, overrides map[string][]string, cfg *conf.Config,
 	builtin map[string][]tool.BaseTool, builtinRegistry map[string]tool.BaseTool,
 	urlServers map[string]bool, policyGate *policy.Gate,
-	auditEmit func(runner.RunRequest, string, policy.Decision)) *runner.Runner {
+	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).                                         // A3/A4 输出治理
 		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
 		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
+		WithTodoStore(todoStore).                                                                                                             // 批次四十九：跨副本任务清单（nil=缺省进程内）
 		WithAudit(policyGate, auditEmit)
 }
 
@@ -432,7 +434,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	auditEmit := func(req runner.RunRequest, toolName string, dec policy.Decision) {
 		sched.PublishOperationAudited(req.SessionID, req.CaseID, req.StepID, toolName, dec, policy.Normalize(req.PolicyMode))
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit)
+	// 会话任务清单跨副本后端（批次四十九）：多副本认领模型下轮次可能落在任一副本，
+	// todo 单行落库让任一副本的认领轮读到同一份计划；单副本保留进程内实现。
+	// （曾因适配器签名与接口不符 + `_ = todoStore` 掩盖，装配实际从未生效。）
+	var todoStore runner.TodoStore
+	if cfg.Mode == "cluster" {
+		todoStore = newDBTodoStore(db)
+		log.Infof("跨副本任务清单后端已启用（cluster 模式，单行落库共享）")
+	}
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore)
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug)
 	if err != nil {
@@ -498,10 +508,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	for _, f := range cfg.VerdictJudge.Flows {
 		judgeFlows[f] = true
 	}
-	// 会话任务清单跨副本后端（批次四十九）：多副本认领模型下轮次可能落在任一副本，
-	// todo 单行落 PG 让任一副本的认领轮读到同一份计划（进程内实现在单副本兼容路径保留）。
-	todoStore := newDBTodoStore(db)
-	_ = todoStore
 
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
@@ -575,7 +581,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit)
+		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug)
 		if err != nil {
 			return err
@@ -740,12 +746,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
 	// 访问行为日志（spec 2026-09-21-identity-isolation-accesslog §6）：须挂 auth 之后
-	//（身份取自其上下文注入）；异步批量落库，进程退出经 AddResource 逆序 flush。
+	//（身份取自其上下文注入）；异步批量落库。AddResource 注册在下方 hertz/db 之后——
+	// 逆序关停 = hertz 排空在途请求 → flush 尾批 → 才关 DB。
+	var accessLogger *accesslog.Logger
 	if cfg.AccessLogOn() {
-		alog := accesslog.New(db, trustedNets)
-		alog.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
-		h.Use(alog.Middleware())
-		app.AddResource("accesslog", func(ctx context.Context) error { alog.Stop(); return nil })
+		accessLogger = accesslog.New(db, trustedNets)
+		accessLogger.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
+		h.Use(accessLogger.Middleware())
 		log.Infof("访问行为日志已启用（保留 %d 天）", cfg.AccessLog.RetentionDays)
 	}
 	bianqueconsole.Register(h, webDist())
@@ -833,6 +840,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 在途 API 请求打在已关闭的 DB 上（审批/注入/建会话全部 500）。
 	app.AddResource("db", func(ctx context.Context) error { return sqlDB.Close() })
 	app.AddResource("hertz", func(ctx context.Context) error { return h.Shutdown(ctx) })
+	// 访问日志收尾必须在 hertz（drain 完不再产生新日志）之后、db 关闭之前——注册顺序
+	// 即逆序关停顺序。曾因注册在 hertz 之前，flush 打在已关闭的 DB 上被静默丢弃。
+	if accessLogger != nil {
+		app.AddResource("accesslog", func(ctx context.Context) error { accessLogger.Stop(); return nil })
+	}
 	app.AddResource("mcp-pool", func(ctx context.Context) error {
 		if pool != nil {
 			pool.Close()
@@ -852,7 +864,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	(&bgDeps{
 		cfg: cfg, db: db, bus: bus, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
-		kbLocal: kbLocal, nc: nc, obsCtx: obsCtx,
+		kbLocal: kbLocal, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",

@@ -5,6 +5,7 @@ package accesslog
 
 import (
 	"context"
+	"log"
 	"net"
 	"regexp"
 	"strings"
@@ -27,6 +28,7 @@ type Logger struct {
 	db    *gorm.DB
 	ch    chan model.AccessLog
 	drop  atomic.Int64 // 写满丢弃计数（观测面：日志丢 = 面板缺口，不是数据错误）
+	fail  atomic.Int64 // flush 失败计数（DB 抖动/关停时序异常；配合日志定位缺口）
 	done  chan struct{}
 	probe func(model.AccessLog) // 测试钩子（nil=仅落库）
 	// trusted 可信反代网段（XFF 采信边界；nil=不信任 X-Forwarded-For，IP 记直连地址）。
@@ -117,6 +119,9 @@ func (l *Logger) Middleware() app.HandlerFunc {
 // Dropped 已丢弃条数（观测/自检用）。
 func (l *Logger) Dropped() int64 { return l.drop.Load() }
 
+// FlushFailed 落库失败条数（观测面：正常应恒为 0，非零=DB 抖动或关停时序异常）。
+func (l *Logger) FlushFailed() int64 { return l.fail.Load() }
+
 // Stop 停止 worker 并 flush 余量（进程优雅退出路径；不等待落库完成外的额外时长）。
 func (l *Logger) Stop() {
 	close(l.ch)
@@ -124,6 +129,8 @@ func (l *Logger) Stop() {
 }
 
 // worker 批量落库：批满 64 或 500ms flush；Stop 关 channel 后收尾退出。
+// flush 定时必须走 ticker 消费——不能靠「channel 恰好为空」兜底，否则稳态低流量下
+// 逐条 INSERT，批量语义失效。
 func (l *Logger) worker() {
 	defer close(l.done)
 	batch := make([]model.AccessLog, 0, batchSize)
@@ -133,20 +140,27 @@ func (l *Logger) worker() {
 		if len(batch) == 0 {
 			return
 		}
-		_ = repo.InsertAccessLogs(context.Background(), l.db, batch)
+		if err := repo.InsertAccessLogs(context.Background(), l.db, batch); err != nil {
+			l.fail.Add(int64(len(batch)))
+			log.Printf("[accesslog] 批量落库失败 %d 条（累计失败 %d）: %v", len(batch), l.fail.Load(), err)
+		}
 		batch = batch[:0]
 	}
-	for row := range l.ch {
-		batch = append(batch, row)
-		if len(batch) >= batchSize {
-			flush()
-		}
-		// 收尾窗口内顺带 flush（select 非阻塞，主循环不让路）。
-		if len(l.ch) == 0 {
+	for {
+		select {
+		case row, ok := <-l.ch:
+			if !ok {
+				flush()
+				return
+			}
+			batch = append(batch, row)
+			if len(batch) >= batchSize {
+				flush()
+			}
+		case <-tick.C:
 			flush()
 		}
 	}
-	flush()
 }
 
 // RunCleaner 保留期清扫循环（每 6 小时一轮；ctx 取消即停）。

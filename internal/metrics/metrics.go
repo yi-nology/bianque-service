@@ -41,6 +41,16 @@ var (
 		Help: "事件总线慢订阅丢弃累计（订阅缓冲满被丢的事件数；持续增长=订阅侧消费过慢）",
 	})
 
+	accessLogDropped = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
+		Name: "bianque_accesslog_dropped_total",
+		Help: "访问日志写满丢弃累计（channel 1024 满被丢的条数；持续增长=落库侧消费过慢）",
+	})
+
+	accessLogFlushFailed = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
+		Name: "bianque_accesslog_flush_failed_total",
+		Help: "访问日志批量落库失败累计（DB 抖动/关停时序异常；非零=面板存在对应缺口）",
+	})
+
 	automationTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_automations_total",
 		Help: "自动化拍触发计数（result=created|skipped_overlap|failed）",
@@ -109,6 +119,12 @@ var (
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
 func SetBusDropped(n int64) { busDropped.Set(float64(n)) }
+
+// SetAccessLogDropped 暴露访问日志丢弃/落库失败计数（丢=面板缺口，失败=DB 异常信号）。
+func SetAccessLogDropped(dropped, flushFailed int64) {
+	accessLogDropped.Set(float64(dropped))
+	accessLogFlushFailed.Set(float64(flushFailed))
+}
 
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }

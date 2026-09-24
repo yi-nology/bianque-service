@@ -27,19 +27,20 @@ var version = "dev"
 // snapStore 引擎快照持有点（专家包热替换的唯一写入点；读侧 atomic 无锁）。
 var snapStore agents.SnapshotStore
 
+// initExperts --init-experts 绑定变量：flag 注册在包初始化期完成（conf.Load 的
+// flag.Parse 才不会因未知参数退出），Parse 后 initExpertsFlag 直读绑定值——
+// 此前注册进 flag 集却又手工二次扫描 os.Args，同一开关两处事实源。
+var initExperts = flag.Bool("init-experts", false, "强制补缺 experts 种子文件（不覆盖已有）")
+
 func main() {
 	log := logx.NewSlogLogger("bianque")
-
-	// --init-experts：注册进 flag 集（conf.Load 的 flag.Parse 才不会因未知参数退出）；
-	// 值由 runApp 里的 initExpertsFlag() 手工扫描读取（与 -mint/-env 同款约定）。
-	flag.Bool("init-experts", false, "强制补缺 experts 种子文件（不覆盖已有）")
 
 	// -mint <user>：签发 JWT 后退出（dev 便利；生产由 passport 签发）。参数位置无关。
 	if mintUser := flagValue("mint", ""); mintUser != "" {
 		cfg, err := conf.LoadFrom(flagValue("env", "local"))
 		if err != nil {
 			log.Errorf("配置加载失败: %v", err)
-			return
+			os.Exit(1) // CLI 语义：失败必须非零退出（`tok=$(bianque -mint u)` 否则把空串当成功）
 		}
 		a := bianqueauth.New(bianqueauth.Config{
 			Enabled: true, JWTSecret: cfg.Auth.JWTSecret, TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
@@ -49,7 +50,7 @@ func main() {
 		tok, err := a.MintWithRole(mintUser, bianqueauth.RoleAdmin)
 		if err != nil {
 			log.Errorf("签发失败: %v", err)
-			return
+			os.Exit(1)
 		}
 		fmt.Println(tok)
 		return
@@ -91,16 +92,9 @@ func flagValue(name, def string) string {
 	return def
 }
 
-// initExpertsFlag 扫描 --init-experts（参数位置无关；与 -mint 同款手工扫描）：
-// 强制对非空 experts 目录补缺种子文件（平台升级后找回被删的平台文件，如 _shared/scheduler.yaml）。
-func initExpertsFlag() bool {
-	for _, a := range os.Args[1:] {
-		if a == "--init-experts" || a == "-init-experts" {
-			return true
-		}
-	}
-	return false
-}
+// initExpertsFlag 读 --init-experts 绑定值（见 initExperts 变量注释）：强制对非空
+// experts 目录补缺种子文件（平台升级后找回被删的平台文件，如 _shared/scheduler.yaml）。
+func initExpertsFlag() bool { return initExperts != nil && *initExperts }
 
 // seedExperts 把内嵌种子模板落盘到 experts 目录（spec §3 init 种子）：
 // 自动模式=目录缺失或为空才落盘；force（--init-experts）=非空目录也补缺（升级后找回

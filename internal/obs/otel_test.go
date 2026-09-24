@@ -45,7 +45,7 @@ func TestInitOTelEndpointEmpty(t *testing.T) {
 // 导出为惰性后台重试，endpoint 不可达不影响业务。shutdown 的 flush 超时由 exporter
 // 的 10s 上限兜底（本用例因此有 ~10s 代价——守卫观测面的可接受测试成本）。
 func TestInitOTelEnabled(t *testing.T) {
-	shutdown, err := InitOTel(context.Background(), conf.OTelConfig{Enable: true, Endpoint: "127.0.0.1:4317", Insecure: true})
+	shutdown, err := InitOTel(context.Background(), conf.OTelConfig{Enable: true, Endpoint: "127.0.0.1:4317"})
 	if err != nil {
 		t.Fatal(err)
 	}

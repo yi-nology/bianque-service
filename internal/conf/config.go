@@ -425,8 +425,13 @@ type OTelConfig struct {
 	Enable      bool    `yaml:"enable"`       // 默认关（无 collector 部署不空转）
 	Endpoint    string  `yaml:"endpoint"`     // OTLP gRPC，如 collector:4317
 	SampleRatio float64 `yaml:"sample_ratio"` // 默认 1.0
-	Insecure    bool    `yaml:"insecure"`     // 默认 true（内网 collector 明文）
+	// Insecure 指针三态：nil=缺省明文（内网 collector）；显式 false=collector 走 TLS。
+	// 曾是 bool 且 applyDefaults 无条件强写 true——用户配 insecure: false 被静默改回明文。
+	Insecure *bool `yaml:"insecure"`
 }
+
+// OTelInsecureOn 明文导出开关（nil=true）。
+func (o OTelConfig) OTelInsecureOn() bool { return o.Insecure == nil || *o.Insecure }
 
 // VerdictJudgeConfig 结论合议层配置（spec 2026-09-15-verdict-judge-design）：多专家结论由
 // 合议 Agent 逐份裁决 + 校准置信度 + 综合总结。flows 键 ∈
@@ -754,7 +759,8 @@ func applyDefaults(c *Config) {
 	if c.OTel.SampleRatio == 0 {
 		c.OTel.SampleRatio = 1.0
 	}
-	c.OTel.Insecure = true
+	// OTel.Insecure 指针三态：nil 视为 true（内网明文缺省），显式 false 不再被强写回
+	//（此前无条件 c.OTel.Insecure = true，yaml 的 insecure 字段是死的）。
 }
 
 func (c *Config) validate() error {

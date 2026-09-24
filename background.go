@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 
+	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
@@ -42,7 +43,8 @@ type bgDeps struct {
 	alerts     *service.AlertSvc // 告警回写扫描（C1：callback_url 终态回推兜底）
 	notify     *service.Notifier // 审批/自动化/身份违规共用同一无状态通知器
 	kbLocal    *rag.Local
-	nc         *nats.Conn // nil = 未启用 NATS 外发
+	nc         *nats.Conn        // nil = 未启用 NATS 外发
+	accessLog  *accesslog.Logger // nil = 访问日志未启用（指标采样跳过）
 	obsCtx     context.Context
 }
 
@@ -167,7 +169,10 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		d.log.Warnf("知识 cases 目录创建失败: %v", err)
 	}
 	archMasker := logredact.NewMasker()
-	archive := func(sess *model.Session) {
+	// archive 只写盘返回是否新增；Rescan 由调用方批次收尾统一刷一次——全量重建索引
+	// 很贵（整目录重分块/重建 TF-IDF），此前逐条归档逐条 Rescan，sweep 补档 50 条 =
+	// 50 次全量重索引，启动兜底轮串行卡顿。
+	archive := func(sess *model.Session) bool {
 		// 归档副本重新掩码（实弹审计）：FinalReport 是掩码令牌 Restore 后的人读
 		// 文本，原样落盘会被 rag 索引并经 search_knowledge 无掩码回灌后续会话——
 		// 跨会话回灌面必须维持 A3 掩码边界。
@@ -182,9 +187,14 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		}
 		if werr != nil {
 			d.log.Warnf("知识飞轮归档失败: case=%s err=%v", sess.CaseID, werr)
-		} else if d.kbLocal != nil {
+			return false
+		}
+		d.log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
+		return true
+	}
+	rescan := func(n int) {
+		if n > 0 && d.kbLocal != nil {
 			d.kbLocal.Rescan()
-			d.log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
 		}
 	}
 	// 周期兜底（同通知兜底模式）：总线丢帧/崩溃窗口内的 succeeded 会话永久漏归档、
@@ -198,13 +208,17 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 			Order("updated_at ASC").Limit(50).Find(&sessions).Error; err != nil {
 			return
 		}
+		n := 0
 		for i := range sessions {
 			path := dirs + "/" + sessions[i].CaseID + ".md"
 			if _, err := os.Stat(path); err == nil {
 				continue
 			}
-			archive(&sessions[i])
+			if archive(&sessions[i]) {
+				n++
+			}
 		}
+		rescan(n)
 	}
 	app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
 		consumeBusWithTicker(ctx, d.bus, 5*time.Minute, true,
@@ -220,7 +234,9 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 					sess.FinalReport == "" || sess.CaseID == "" {
 					return
 				}
-				archive(&sess)
+				if archive(&sess) {
+					rescan(1)
+				}
 			},
 			sweep)
 	})
@@ -251,7 +267,12 @@ func (d *bgDeps) natsMirror(ctx context.Context) {
 func (d *bgDeps) metricsWriter(ctx context.Context) {
 	consumeBusWithTicker(ctx, d.bus, 30*time.Second, false,
 		func(ctx context.Context, ev eventbus.Event) { d.observeEvent(ctx, ev) },
-		func(ctx context.Context) { metrics.SetBusDropped(d.bus.Dropped()) })
+		func(ctx context.Context) {
+			metrics.SetBusDropped(d.bus.Dropped())
+			if d.accessLog != nil {
+				metrics.SetAccessLogDropped(d.accessLog.Dropped(), d.accessLog.FlushFailed())
+			}
+		})
 }
 
 func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {

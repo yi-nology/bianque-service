@@ -189,6 +189,11 @@ SID=$(create_session "变更前巡检，检查系统健康状态")
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A12 会话 succeeded" || fail "A12 会话终态"
 steps_of "$SID" | grep -q "workflow/system-patrol succeeded" && pass "A12 巡检编排" || fail "A12 巡检编排"
 [ "$(events "$SID" "json_extract(payload,'\$.tool') IN ('shell_execute','service_manager')")" = "0" ] && pass "A12 巡检零执行" || fail "A12 巡检出现执行"
+# 图表透传回归门（2026-09-25 绘图扩面批次）：聚合报告必须携带子报告 charts（Aggregate
+# 去重透传），且 mock 四图型含 topo 端到端到达聚合层——此前 N→1 聚合会丢 charts。
+A12_REPORT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT report_json FROM bq_case_step WHERE session_id='$SID' AND agent_slug='workflow/system-patrol' LIMIT 1")
+echo "$A12_REPORT" | grep -q '"charts":\[' && pass "A12 巡检聚合报告携带图表（透传回归门）" || fail "A12 聚合报告缺图表（Aggregate 透传回归）"
+echo "$A12_REPORT" | grep -q '"type":"topo"' && pass "A12 topo 图型端到端到达聚合层" || fail "A12 聚合报告缺 topo 图"
 
 # A13 脚本生成（含 script_validate）
 say "A13 脚本生成"

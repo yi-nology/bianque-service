@@ -411,3 +411,50 @@ func TestProbeHost(t *testing.T) {
 		}
 	})
 }
+
+// ---- get_dir_usage（Go 侧新增工具）：path 绝对路径校验、shellQuote、du 单层排行命令 ----
+
+func TestDirUsageHandler(t *testing.T) {
+	t.Run("默认根路径", func(t *testing.T) {
+		got := withExec(t, []string{"du"}, nil)
+		text, isErr := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost"})
+		if isErr {
+			t.Fatal("isError 应为 false")
+		}
+		if text != `{"dir_usage":"du"}` {
+			t.Fatalf("got %s", text)
+		}
+		want := "timeout 60 du -x -d 1 -k / 2>/dev/null | sort -rn | head -21"
+		if (*got)[0] != want {
+			t.Fatalf("cmd = %s, want %s", (*got)[0], want)
+		}
+	})
+
+	t.Run("自定义路径原样（安全字符不引）", func(t *testing.T) {
+		got := withExec(t, []string{"du"}, nil)
+		if _, isErr := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost", "path": "/var/log"}); isErr {
+			t.Fatal("path 应合法")
+		}
+		if !strings.Contains((*got)[0], "du -x -d 1 -k /var/log 2>/dev/null") {
+			t.Fatalf("path 未进命令: %v", *got)
+		}
+	})
+
+	t.Run("危险字符走 shellQuote", func(t *testing.T) {
+		got := withExec(t, []string{"du"}, nil)
+		if _, isErr := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost", "path": "/a;rm -rf"}); isErr {
+			t.Fatal("path 校验应放行给 shellQuote 兜底")
+		}
+		if !strings.Contains((*got)[0], `du -x -d 1 -k '/a;rm -rf'`) {
+			t.Fatalf("危险 path 未引用: %v", *got)
+		}
+	})
+
+	t.Run("相对路径拒绝", func(t *testing.T) {
+		withExec(t, nil, nil)
+		text, _ := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost", "path": "var/log"})
+		if !strings.Contains(text, "绝对路径") {
+			t.Fatalf("相对路径应拒绝: %s", text)
+		}
+	})
+}

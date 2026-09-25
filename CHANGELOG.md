@@ -19,12 +19,20 @@
   节点标签按显示宽度截断（CJK=1/半角=0.55）；hover 走 `<title>` 原生提示；
   归一期节点 ≤32/边 ≤64 防刷屏、两端解析不到的边剔除（宁缺毋滥）。`ChartBlock`
   四型分派（topo 无单位行）。
-- **专家 prompt 画图指引扩面（4→9 专家）**：perf-tuning（load 采样 line/TOP 进程
+- **专家 prompt 画图指引扩面（4→10 专家）**：perf-tuning（load 采样 line/TOP 进程
   bar/内存构成 pie）、k8s-health（节点 Pod 分布 pie/重启次数 bar/Node→Pod 部署
   topo）、log-analysis（时段错误量 line/错误来源 pie）、rootcause-analysis（故障
-  传播链 topo——未被证实假设节点不画）新增「数据可视化」节；network-analysis
-  （服务连接拓扑）与 security-assistant（风险路径拓扑）在既有节补 topo。
-  monitoring 输出散文数值表非统一报告 JSON，不加（诚实原则）。
+  传播链 topo——未被证实假设节点不画）、ask-ops（采样趋势 line/TOP 排行 bar/构成
+  pie——最高频报告产出方）新增「数据可视化」节；network-analysis（服务连接拓扑）
+  与 security-assistant（风险路径拓扑）在既有节补 topo。
+  monitoring/report-assistant 输出非数据采集形态（散文数值表/归档整理），不加
+  （诚实原则）。
+- **聚合/合议 charts 透传**：`Aggregate` 与 `mergeJudge` 此前把子报告的 charts 丢掉
+  （N→1 聚合只搬 evidence/steps）——现按 evidence 同语义透传，Type+Title 去重、
+  总量上限 8（`mergeCharts` 单源两处共用）；子专家画的图不再被聚合吃掉。
+- **巡检/健康检查确定性可视化**：analyzer_first 与 healthcheck 流在 findings 非零时
+  于聚合报告附「异常项分布」pie（findings 按域计数，数据来自检查器实测，零 LLM
+  编造面；标签取域 slug 尾段，计数降序+同数标签字典序保证确定性；零异常不画图）。
 - **mock 报告样例补拓扑图**：接入层 Nginx→应用层 app-01(warn)/app-02→数据层
   MySQL(down)/Redis 五节点五边，`BQ_LLM_MOCK=1` 演示开箱见图。
 
@@ -34,11 +42,14 @@
   空端点边丢弃、缺 type 推断、幽灵端点协议层保留。
 - vitest `charts.test.ts` topo 四组（正常解析/别名与推断/漂移容错与幽灵边剔除/
   脏数据去重）+ `TopologyChart.test.tsx` 组件冒烟（列排与组标题、路径+箭头计数、
-  状态描边、无 NaN 坐标）；go test 全量、vitest 182/182、console-build 与
-  go build 成对、architecture-check、e2e 全量 527/0（BQ_E2E_PORT=8944；
-  8943 会撞 A79 段写死的独立实例端口，主实例被级联 pkill 属假失败）通过；
-  mock 实例（:8945，embedded_console）真浏览器实测四图型同屏渲染
-  （饼/折线/柱/拓扑——拓扑图三列分组、状态描边高亮、箭头与端口标签均正常）。
+  状态描边、无 NaN 坐标）+ `TestAggregateChartsPassthrough`（去重/无标题不判重/
+  上限 8）+ `TestMergeJudgeChartsPassthrough`（orig 在前合议在后）+
+  `TestFindingsDomainChart`（降序+字典序+空 nil）；go test 全量、vitest 182/182、
+  console-build 与 go build 成对、architecture-check、e2e 全量 527/0 两轮
+  （BQ_E2E_PORT=8944；8943 会撞 A79 段写死的独立实例端口，主实例被级联 pkill
+  属假失败）通过；mock 实例（:8945，embedded_console）真浏览器实测四图型同屏
+  渲染（饼/折线/柱/拓扑——拓扑图三列分组、状态描边高亮、箭头与端口标签均正常）；
+  实弹 API 验证巡检聚合报告 5 子报告 ×4 图去重为 4 张全型保留。
 
 ## [Phase③] - 2026-09-25 · 批次五十六 C：MCP 远程 OAuth 全栈（授权码+PKCE，控制台授权）
 

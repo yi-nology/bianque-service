@@ -89,7 +89,15 @@ func defaultReply() string {
 			// 闭合 series] + line}；柱状图（类目对比）样例随后，charts] 由下一行收口；
 			// 报告对象保持开放，由末行 "scope":"in"} 收口（此前多写一个 } 会把 confidence/summary/scope 挤出对象外）。
 			`]},` +
-			`{"type":"bar","title":"TOP5 进程 CPU 占用","unit":"%%","series":[{"label":"cpu%%","points":[{"t":"mysqld","v":132.5},{"t":"node","v":88.2},{"t":"python","v":54.1},{"t":"nginx","v":12.7},{"t":"sshd","v":3.2}]}]}]` +
+			`{"type":"bar","title":"TOP5 进程 CPU 占用","unit":"%%","series":[{"label":"cpu%%","points":[{"t":"mysqld","v":132.5},{"t":"node","v":88.2},{"t":"python","v":54.1},{"t":"nginx","v":12.7},{"t":"sshd","v":3.2}]}]},` +
+			// 拓扑图样例：部署/依赖关系渲染（节点状态色 + 分层列排 + 状态边），数据为固定占位。
+			`{"type":"topo","title":"服务部署拓扑","nodes":[` +
+			`{"id":"lb","label":"Nginx","status":"ok","group":"接入层"},` +
+			`{"id":"app1","label":"app-01","status":"warn","group":"应用层"},` +
+			`{"id":"app2","label":"app-02","status":"ok","group":"应用层"},` +
+			`{"id":"db","label":"MySQL","status":"down","group":"数据层"},` +
+			`{"id":"cache","label":"Redis","status":"ok","group":"数据层"}],` +
+			`"edges":[{"from":"lb","to":"app1"},{"from":"lb","to":"app2"},{"from":"app1","to":"db","label":"3306"},{"from":"app2","to":"db"},{"from":"app2","to":"cache","label":"6379"}]}]` +
 			`,"confidence":"high","summary":"mock 模式固定回复","scope":"in"}`)
 }
 

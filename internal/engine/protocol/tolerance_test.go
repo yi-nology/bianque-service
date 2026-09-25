@@ -175,16 +175,17 @@ func TestDecisionSynonymAndFullWidth(t *testing.T) {
 	if r.Decision != "" {
 		t.Fatalf("hold 同义词应归一为空: %q", r.Decision)
 	}
-	// 未知自造枚举保留 → Validate critical 拦截。
+	// 未知自造枚举 → 一律归空（2026-09-25 结构收敛：打地鼠不可持续，decision 无治理语义；
+	// Validate 的白名单检查仅作直构报告后备——见 report_test.go TestDecisionWhitelist）。
 	r2, err := ParseReport(`{"agent_name":"X","confidence":"low","conclusion":"c","summary":"s","decision":"banana"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r2.Decision != "banana" {
-		t.Fatalf("未知枚举应保留交 Validate: %q", r2.Decision)
+	if r2.Decision != "" {
+		t.Fatalf("未知枚举应归一为空: %q", r2.Decision)
 	}
-	if _, verr := r2.Validate(); verr == nil {
-		t.Fatal("decision=banana 应被白名单拦截")
+	if _, verr := r2.Validate(); verr != nil {
+		t.Fatalf("归一后不应再被拦截: %v", verr)
 	}
 	// 全角标点（结构位）：，：混入 JSON 骨架 → 修复通道救回；字符串内部全角原样保留。
 	raw := `{"agent_name":"X"，"confidence":"low"，"conclusion":"内存不足，需处置"，"summary":"s"}`

@@ -450,24 +450,9 @@ var (
 	decisionAll     = map[string]bool{DecisionPending: true, DecisionApproved: true, DecisionRejected: true}
 	scopeAll        = map[string]bool{"in": true, "out": true}
 
-	// decisionNoneSynonyms 自造"无决策"枚举容错（实弹：模型输出 decision="hold"）：
-	// 这些同义词归一为空串（decision 可选，无决策语义）；其余非法值保留由 Validate 拦截。
-	// "info"（实弹 2026-09-09：巡检类 agent 用 info 表达"仅告知，无决策"）同此归一。
-	// 2026-09-09 复盘扩充：目标机不可达/平台不匹配时专家自述无法给出决策
-	// （host_unreachable/platform_mismatch_stop/degraded/awaiting_input…）——这些诚实信号
-	// 曾被全量拦截成"5 连违约"；decision 无治理语义，真正闸门在 action+requires_approval。
-	decisionNoneSynonyms = map[string]bool{
-		"hold": true, "none": true, "unknown": true, "na": true, "n/a": true,
-		"no_action": true, "defer": true, "observe": true, "hold_off": true,
-		"info": true, "informational": true,
-		"degraded": true, "blocked": true, "skipped": true, "not_applicable": true,
-		"host_unreachable": true, "unreachable": true, "host_unresolvable": true,
-		"platform_mismatch": true, "platform_mismatch_stop": true, "platform_unsupported": true,
-		"cannot_collect": true, "collection_blocked": true, "collection_failed": true,
-		"awaiting_input": true, "awaiting_info": true, "need_input": true,
-		"need_more_info": true, "clarification_needed": true, "needs_clarification": true,
-		"escalate": true, "escalated": true, "escalation": true, // 实弹 2026-09-10：平台无工具可用时表达"转人工升级"，无自动决策语义
-	}
+	// decisionNoneSynonyms 已删（2026-09-25）：normalizeDecision 对未知值一律归"无决策"，
+	// 逐词收录是打地鼠（实弹：target_scope_mismatch_no_action/redirect 两轮各一新词形）。
+	// 历史词族（hold/info/escalate/platform_mismatch/host_unreachable 等）自动被新语义覆盖。
 
 	// slugRe executed_steps 须为纯 slug（禁 ✓/✗/(命中) 等符号标记——AGENTS.md 协议规则）。
 	slugRe = regexp.MustCompile(`^(workflow|specialists|platform|compliance)/[\w-]+$`)

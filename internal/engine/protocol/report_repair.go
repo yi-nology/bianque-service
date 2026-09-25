@@ -307,9 +307,13 @@ func normalizeListKey(m map[string]any, k string, v any) {
 	}
 }
 
-// normalizeDecision decision 归一：字符串 → 小写化；白名单保留；同义"无决策"词 → 空串；
-// 其余非法值保留交 Validate 拦截。对象/数组形态（模型自造结构）→ 删除键（decision 可选，
-// 无决策语义）。
+// normalizeDecision decision 归一：字符串 → 小写化；白名单（pending_approval/approved/
+// rejected）保留；**其余任意值一律归空串（无决策）**。对象/数组形态（模型自造结构）→
+// 删除键。2026-09-25 两轮 215 实弹（target_scope_mismatch_no_action/redirect）证明
+// 逐词收录同义族是打地鼠——真模型持续自造诚实信号词（目标不匹配/转出/无判读对象…），
+// 每个漏网词都让整份专项报告被拦、巡检聚合缺域。decision 本无治理语义（真正闸门在
+// action+requires_approval，09-10 已裁定），未知值收敛为无决策零成本；Validate 的
+// 白名单检查保留作直构报告后备防线。
 func normalizeDecision(m map[string]any, k string, v any) {
 	switch v.(type) {
 	case map[string]any, []any:
@@ -322,14 +326,10 @@ func normalizeDecision(m map[string]any, k string, v any) {
 				m[k] = sd
 			case sd == "pending": // 常见缩写（实弹：模型输出 "pending"）→ 规范枚举
 				m[k] = DecisionPending
-			case decisionNoneSynonyms[sd]:
-				m[k] = ""
-			case decisionProse(sd):
-				// 散文化 decision（含空白/中文/标点等非枚举字符）→ 同归"无决策"
-				// （实弹："采集受限，需人工检查"）。枚举空间的未知 ASCII 词仍拦截。
-				m[k] = ""
 			default:
-				m[k] = sd
+				// 同义"无决策"词（hold/info/platform_mismatch…）与散文化表述、未知枚举形
+				// ASCII 词同待遇：一律无决策（历史词族清单见 2026-09-09/10 实弹记录）。
+				m[k] = ""
 			}
 			// 实弹 2026-09-10（macOS 只读检查）：模型把 pending_approval 当"待处理"用，
 			// 而报告无审批语义（requires_approval 缺失）→ 撞 Validate 一致性红线，

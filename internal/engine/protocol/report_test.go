@@ -597,6 +597,27 @@ func TestDecisionEscalateSynonym(t *testing.T) {
 	}
 }
 
+// T31 未知枚举形 decision 一律归"无决策"（2026-09-25 215 两轮实弹结构收敛）：
+// target_scope_mismatch_no_action（安全专家报 Alpine 容器无判读对象）与 redirect
+// （k8s 专家表达本域转出）是连续两轮各出现一枚的新词形——逐词收录同义族是打地鼠，
+// 真模型持续自造诚实信号词，每个漏网词都让整份专项报告被拦、巡检聚合缺域。
+// decision 无治理语义（真正闸门在 action+requires_approval），未知值归空零成本。
+func TestDecisionUnknownEnumNormalized(t *testing.T) {
+	for _, d := range []string{"target_scope_mismatch_no_action", "redirect", "target_scope_mismatch"} {
+		r, err := ParseReport(`{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",` +
+			`"decision":"` + d + `","recommendation":{"action":"none","requires_approval":false}}`)
+		if err != nil {
+			t.Fatalf("decision=%q 应归一为无决策: %v", d, err)
+		}
+		if r.Decision != "" {
+			t.Fatalf("decision=%q 应为空串: %q", d, r.Decision)
+		}
+		if _, verr := r.Validate(); verr != nil {
+			t.Fatalf("decision=%q 归一后应通过校验: %v", d, verr)
+		}
+	}
+}
+
 // T30 合议 verdicts 宽容解码：非法 stance/缺 agent 条目解码期丢弃、报告不炸；
 // 合法枚举兜底——手工构造的非法 stance 必须被 Validate 拦截。
 func TestVerdictsTolerantDecode(t *testing.T) {

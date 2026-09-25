@@ -15,13 +15,15 @@ import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { useListResource } from '../../hooks/useListResource';
 
-// 连接态徽标（status 由后端探针惰性推导；unknown=懒建连未首次使用，非故障）。
+// 连接态徽标（status 由后端探针惰性推导；unknown=懒建连未首次使用，非故障；
+// authorization_required=OAuth server 401 等待管理员授权）。
 const STATUS_META: Record<string, { color: string; text: string }> = {
   connected: { color: 'green', text: '已连接' },
   failed: { color: 'red', text: '探活失败' },
   disabled: { color: 'default', text: '运行时禁用' },
   off: { color: 'default', text: '配置关闭' },
   unknown: { color: 'orange', text: '未连接' },
+  authorization_required: { color: 'volcano', text: '需要授权' },
 };
 
 // 工具注解风险级 → 标签色（无注解/未知=默认色，保守不标绿）。
@@ -113,10 +115,22 @@ export function McpView() {
                   )}
                   <Tag style={{ marginRight: 0, fontSize: 11 }}>{r.transport === 'http' ? 'HTTP' : 'stdio'}</Tag>
                   {!!r.tool_count && <Tag style={{ marginRight: 0, fontSize: 11 }}>目录 {r.tool_count} 工具</Tag>}
+                  {/* OAuth（批次五十六 C）：授权单在途 → 「去授权」按钮（新窗跳 IdP，回调自动完成） */}
+                  {r.status === 'authorization_required' && r.auth_url && (
+                    <Button type="primary" size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }}
+                      onClick={() => window.open(r.auth_url, '_blank', 'noopener')}>
+                      去授权
+                    </Button>
+                  )}
                 </div>
                 {r.status === 'failed' && !!r.last_error && (
                   <Typography.Text type="danger" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
                     {r.last_error}
+                  </Typography.Text>
+                )}
+                {r.has_auth && r.status !== 'authorization_required' && (
+                  <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
+                    OAuth2 授权（授权码+PKCE，token 密封落库自动续期）
                   </Typography.Text>
                 )}
                 <Typography.Text style={{ fontSize: 11 }}>工具（{r.tools.length}）：</Typography.Text>

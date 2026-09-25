@@ -361,6 +361,8 @@ export interface McpServerView {
   last_error?: string; // 最近探活错误内联
   failure_kind?: string; // failed 归类 timeout|connection|protocol|unknown
   tool_risks?: ToolRisk[];
+  auth_url?: string; // authorization_required 时的在途授权 URL（按钮跳转）
+  has_auth?: boolean; // conf 配置了 OAuth2 授权
 }
 
 export interface ListMcpResult {

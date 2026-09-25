@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-25 · 批次五十六 C：MCP 远程 OAuth 全栈（授权码+PKCE，控制台授权）
+
+设计：`docs/MCP_UPLIFT_DESIGN.md` §7.3。配置：`mcp.servers.<n>.auth: {type: oauth2,
+client_id?, client_secret?($ENV), scopes?, metadata_url?}`——授权码+PKCE 单形态，
+client_credentials 裁定不做（mcp-go 无此 grant，等真实 IdP 需求）。
+
+### Added
+- **agentkit v0.10.21/22**（双远端）：`ServerConfig.OAuth` dial 分支走
+  NewOAuthStreamableHttpClient（PKCE 恒开，TokenStore 必填 fail-fast）；
+  OAuth 授权必需错误**不进部分失败容忍直通调用方**（401 是可行动确定态）。
+- **OAuthManager**（internal/mcpclient/oauth.go）：授权单 state+PKCE verifier 内存
+  登记复用（5min TTL 单次核销），HandleAuthRequired/CompleteCallback/事件
+  mcp_oauth_required|mcp_oauth_authorized；授权单进程内语义（cluster 需会话粘性，
+  回调落无单副本=重新发起）。
+- **密封 TokenStore**：mcp-go transport.TokenStore 的 DB 实现——token 序列化过
+  MasterKey 密封落 bq_setting（重 dial 跨连接存活；落库内容无明文，测试断言）。
+- **回调端点** `/api/v1/mcp/oauth/callback`：IdP 302 落点，**匿名+state 对账**
+  （设计修正：裸 GET 带不来 Bearer，requireAdmin 不可行；state 单次+TTL+服务端
+  持 verifier 即 CSRF 防护，token 交换需服务端凭据）；极简 HTML 自动关页。
+- **状态面**：OAuth server 走真实建连探针（`ProbeServerStatusDial`——授权必需态
+  只有 Initialize 撞 401 才暴露）；状态枚举增 authorization_required（挂授权
+  URL）；控制台「需要授权」徽标+「去授权」按钮（新窗跳 IdP，回调自动关页）。
+
+### Changed
+- redirect base 复用 `notify.base_url`（控制台外网前缀，空=127.0.0.1 回退）；
+  auth 段严格键校验（type 恒 oauth2，未知键/type 拒载）。
+- Go 全链测试钉住（httptest 假 IdP：401→授权单→回调→密封落库→Bearer 复连→
+  state 重放拒绝）。
+
 ## [Phase③] - 2026-09-25 · 批次五十六 B：MCP 面对标 ZCode——状态面/超时分层/预算分级/观测面/_meta 透传
 
 设计：`docs/MCP_UPLIFT_DESIGN.md` §7.2/§7.4 批次 B。

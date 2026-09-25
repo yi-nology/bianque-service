@@ -1,6 +1,6 @@
-# MCP 面改进设计——对标 ZCode（批次 A/B 已实施）
+# MCP 面改进设计——对标 ZCode（批次 A/B/C 已全量实施）
 
-> 状态：**批次 A/B 已实施**（master 直提）。批次 A（2026-09-25，5f08a49..807faac：
+> 状态：**批次 A/B/C 已全量实施**（master 直提）。批次 C（2026-09-25，7e4159d..8f7060c 三笔：agentkit v0.10.21/22 OAuth 客户端装配+授权必需错误直通 + OAuthManager 授权单/密封 TokenStore/匿名回调端点/状态面 authorization_required/控制台去授权按钮；Go 全链测试（httptest 假 IdP）钉住，e2e 527/0）。三批均 **e2e 527/0 全绿**、三门绿。批次 A（2026-09-25，5f08a49..807faac：
 > agentkit v0.10.19 目录层 + 双包裹摘除/InvokeTool 对齐 + 可切换并发三档 + 注解消费 +
 > 配置清账）。批次 B（2026-09-25，8fa8497..ee895df 四笔：agentkit v0.10.20
 > RequestMeta `_meta` 透传 + 状态面结构化 + 超时分层 + 结果预算分级 + 调用观测面 +

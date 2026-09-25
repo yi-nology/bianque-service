@@ -149,6 +149,17 @@ func ObserveMCPTool(server, toolName, outcome string, seconds float64) {
 	mcpToolLatency.WithLabelValues(server, toolName).Observe(seconds)
 }
 
+// PreseedMCPTool 启动期按血缘授予面预播种 0 值序列（批次五十六 C 收尾）：带 label 的
+// Vec 指标在首个 WithLabelValues 前不产生任何输出（client_golang 语义——无子序列=
+// 无 metric family），而 MCP 工具面是确定的部署清单（=授予并集），播种后 /metrics
+// 从 t0 即完整可见，告警 absent() 与看板不再有空窗。幂等（WithLabelValues 返回既有
+// 子序列）；histogram 只创建子序列不观测（count=0 语义准确，不引入 0s 样本）。
+// 只播 outcome=ok（error 序列首错自现，播种两态徒增基数）。
+func PreseedMCPTool(server, toolName string) {
+	mcpToolCalls.WithLabelValues(server, toolName, "ok")
+	mcpToolLatency.WithLabelValues(server, toolName)
+}
+
 // SetAutomationQueue 暴露定时任务队列积压（sweep 周期采样）。
 func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }
 

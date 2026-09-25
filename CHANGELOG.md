@@ -3,6 +3,43 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-25 · 报告绘图扩面：拓扑图（部署/依赖）+ 画图指引扩面
+
+### Added
+- **统一报告协议新增 `topo` 图型**（部署/架构/依赖关系可视化）：`ChartSpec` 增
+  `nodes[]`（id/label/status/group）与 `edges[]`（from/to/label/status）。
+  解码容错对齐既有哲学——type 别名归一（topology/architecture/deployment/拓扑/架构/
+  部署→topo；graph 等意外包含词只整词收）、id/label 互回退、状态词归一
+  （healthy/正常→ok、warning/警告→warn、down/error/宕机→down，未识别词保空不臆断）、
+  from/source/src 与 to/target/dst 键回退、空端点边丢弃；缺 type 按 nodes+edges
+  推断（仅 nodes 也推断）。未知端点的边协议层忠实保留，剔除交前端渲染层。
+- **控制台 `TopologyChart`（纯 SVG 零新依赖）**：节点按 group 分层列排（组序=首现序、
+  组内垂直居中，无 group 时省组标题行），warn/down 节点描边高亮；边=水平贝塞尔+
+  同色三角箭头（终点控制点与目标同高 ⇒ 入边方向恒水平），边标签中点带底色光环；
+  节点标签按显示宽度截断（CJK=1/半角=0.55）；hover 走 `<title>` 原生提示；
+  归一期节点 ≤32/边 ≤64 防刷屏、两端解析不到的边剔除（宁缺毋滥）。`ChartBlock`
+  四型分派（topo 无单位行）。
+- **专家 prompt 画图指引扩面（4→9 专家）**：perf-tuning（load 采样 line/TOP 进程
+  bar/内存构成 pie）、k8s-health（节点 Pod 分布 pie/重启次数 bar/Node→Pod 部署
+  topo）、log-analysis（时段错误量 line/错误来源 pie）、rootcause-analysis（故障
+  传播链 topo——未被证实假设节点不画）新增「数据可视化」节；network-analysis
+  （服务连接拓扑）与 security-assistant（风险路径拓扑）在既有节补 topo。
+  monitoring 输出散文数值表非统一报告 JSON，不加（诚实原则）。
+- **mock 报告样例补拓扑图**：接入层 Nginx→应用层 app-01(warn)/app-02→数据层
+  MySQL(down)/Redis 五节点五边，`BQ_LLM_MOCK=1` 演示开箱见图。
+
+### Tests
+- `protocol/report_test.go` T-charts-5：topo 正常解析、deployment 别名归一、
+  source/target 键回退、状态词归一（healthy/error/警告）、id/label 互回退、
+  空端点边丢弃、缺 type 推断、幽灵端点协议层保留。
+- vitest `charts.test.ts` topo 四组（正常解析/别名与推断/漂移容错与幽灵边剔除/
+  脏数据去重）+ `TopologyChart.test.tsx` 组件冒烟（列排与组标题、路径+箭头计数、
+  状态描边、无 NaN 坐标）；go test 全量、vitest 182/182、console-build 与
+  go build 成对、architecture-check、e2e 全量 527/0（BQ_E2E_PORT=8944；
+  8943 会撞 A79 段写死的独立实例端口，主实例被级联 pkill 属假失败）通过；
+  mock 实例（:8945，embedded_console）真浏览器实测四图型同屏渲染
+  （饼/折线/柱/拓扑——拓扑图三列分组、状态描边高亮、箭头与端口标签均正常）。
+
 ## [Phase③] - 2026-09-25 · 批次五十六 C：MCP 远程 OAuth 全栈（授权码+PKCE，控制台授权）
 
 设计：`docs/MCP_UPLIFT_DESIGN.md` §7.3。配置：`mcp.servers.<n>.auth: {type: oauth2,
@@ -55,6 +92,13 @@ client_credentials 裁定不做（mcp-go 无此 grant，等真实 IdP 需求）�
   覆盖；0=agentkit 缺省 30s），与调用超时 tool_timeout 分离；探活独立 5s 预算。
 - **结果预算分级**：per-server `output_budget_bytes` 覆盖全局 64KB（负=该 server
   关闭预算）。
+
+### Fixed
+- **/metrics 指标可见性挂账收口**：带 label 的 Vec 指标在首个样本前不出现在
+  /metrics（client_golang 语义——无子序列无 family；此前误判「注册时序」挂账）。
+  MCP 工具指标按血缘授予面（确定部署清单）启动预播种 0 值序列——t0 即完整可见
+  （215 实测 330 序列），告警 absent() 与看板无空窗；Unlimited server 无法枚举，
+  首调自现。其余带 label 指标（模型名等运行时形态）维持标准语义。
 
 ### Changed
 - MCPServer conf 严格校验键白名单扩容（concurrency/output_budget_bytes 同族）。

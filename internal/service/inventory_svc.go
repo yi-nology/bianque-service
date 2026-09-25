@@ -22,6 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -404,6 +405,30 @@ var ErrConfDisabled = errors.New("mcp server conf-disabled")
 // 实现。nil=清单状态列全 unknown——测试与未装配池的部署形态）。
 func (s *InventorySvc) SetMCPStatusProvider(fn MCPStatusProvider) {
 	s.statusFn = fn
+}
+
+// PreseedMCPToolMetrics 启动期按血缘授予面预播种 MCP 工具指标 0 值序列（批次五十
+// 六 C 收尾）：带 label 的 Vec 指标在首个样本前不出现在 /metrics（client_golang
+// 语义），而工具面是确定部署清单——播种后 t0 即完整可见。只覆盖 enabled server 的
+// 显式授予工具（Unlimited server 无法枚举，首次调用自现）；血缘未就绪时现场构建
+// （与 lineageView 同兜底）。幂等，reload 后无需重播（新工具名首调自现）。
+func (s *InventorySvc) PreseedMCPToolMetrics() {
+	lin := s.lineageView()
+	if lin == nil {
+		return
+	}
+	for server, e := range lin.MCPS {
+		if cfg, ok := s.mcpServers[server]; !ok || !cfg.IsEnabled() {
+			continue
+		}
+		names := append([]string(nil), e.Tools...)
+		sort.Strings(names)
+		for _, t := range names {
+			if t != "" {
+				metrics.PreseedMCPTool(server, t)
+			}
+		}
+	}
 }
 
 // SetMCPServerEnabled MCP server 运行时启停：写 DB → Resync（快照/Runner 热替换）→ 审计。

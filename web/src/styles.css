@@ -48,6 +48,7 @@ body {
    品牌色（蓝/绿/金/红）及其淡底两模式共用，不进变量。 */
 :root {
   --border: #2c3245;
+  --sider-bg: #171717; /* 与 theme.ts darkTheme Layout.siderBg 同源：侧栏 sticky 分组头遮底用 */
   --bg-terminal: rgba(0, 0, 0, 0.35);
   --bg-panel: rgba(255, 255, 255, 0.04);
   --bg-panel-soft: rgba(255, 255, 255, 0.02);
@@ -64,6 +65,7 @@ body {
 
 [data-theme='light'] {
   --border: #d9d9d9;
+  --sider-bg: #f9f9f9; /* 与 theme.ts lightTheme Layout.siderBg 同源 */
   --bg-terminal: rgba(0, 0, 0, 0.04);
   --bg-panel: rgba(0, 0, 0, 0.03);
   --bg-panel-soft: rgba(0, 0, 0, 0.02);
@@ -84,6 +86,16 @@ body {
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+}
+
+/* antd Sider 在 aside 与内容之间垫了一层 .ant-layout-sider-children（display:block），
+   不接回 flex 链则 side-body 的 flex:1 永远失效——侧栏内容按自然高度撑出视口被裁掉，
+   会话列表/导航都没有内部滚动（旧版长列表「看不见也滚不了」的根因）。 */
+.console-sider .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
 }
 
 .side-head {
@@ -108,10 +120,41 @@ body {
   padding: 0 8px;
 }
 
+/* 侧栏滚动区：自然高度、不够放时收缩为内部滚动（短窗口导航不再被 body overflow 静默裁掉）。
+   滚动条统一细样式；overscroll-contain 防滚到头把链带进外层页面。 */
 .side-scroll {
-  flex: 1;
-  min-height: 0;
+  flex: 0 1 auto;
+  min-height: 120px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.side-scroll,
+.side-history-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.side-scroll::-webkit-scrollbar,
+.side-history-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.side-scroll::-webkit-scrollbar-track,
+.side-history-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.side-scroll::-webkit-scrollbar-thumb,
+.side-history-list::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.side-scroll::-webkit-scrollbar-thumb:hover,
+.side-history-list::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
 }
 
 .side-section-label {
@@ -169,16 +212,54 @@ body {
   padding-right: 2px;
 }
 
-.history-group-label {
-  font-size: 11px;
-  color: var(--text-secondary);
-  padding: 10px 8px 4px;
-}
-
 .side-history-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 分组头=折叠开关（sticky 悬停遮底，滚过长列表时组名始终可见） */
+.history-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 8px 4px;
+  border: none;
+  border-radius: 0;
+  background: var(--sider-bg);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-group-head:hover {
+  color: var(--text-strong);
+}
+
+.history-group-caret {
+  font-size: 9px;
+  transition: transform 0.2s;
+}
+
+.history-group-head:not(.collapsed) .history-group-caret {
+  transform: rotate(90deg);
+}
+
+.history-group-label {
+  flex: none;
+}
+
+.history-group-count {
+  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.65;
 }
 
 .history-item {

@@ -5,6 +5,30 @@
 
 ## [Phase③] - 2026-09-25 · 215 实弹收敛：登录 401 竞态守卫 + 真实 LLM 画图验证
 
+### Added
+- **侧栏会话历史分组折叠 + 滚动面整修**（`web/src/components/layout/`）：
+  - 时间分组头（待审批/今天/昨天/7 天内/更早）可折叠：chevron 旋转、组内计数保留
+    （折叠了也知道里面有几条）、`aria-expanded` 无障碍语义；
+    localStorage（`bq.console.historyGroupsCollapsed`）持久化+非法键读回过滤；
+    过滤中强制全展开（否则搜不到被折叠组里的匹配，误判「没有匹配」）。
+  - 选中会话 scrollIntoView 跟随：⌘K/IM 深链/自动化回链打开的会话滚进侧栏可视区
+    （`block:nearest` 不打扰当前滚动位置）；行上落 `data-selected` 作查询锚点。
+  - **滚动根因修复**：antd Sider 在 aside 与内容之间垫的 `.ant-layout-sider-children`
+    是 `display:block`，侧栏内部 flex 高度约束链断裂——`side-body` 的 `flex:1` 从未
+    生效，列表按内容自然高度撑出视口、被 Sider `overflow:hidden` 静默裁掉（长会话
+    列表「看不见也滚不了」的真身）。补
+    `.console-sider .ant-layout-sider-children { display:flex; flex-direction:column;
+    height:100%; overflow:hidden }` 接回链路（footer 恢复钉底、列表恢复内部滚动）。
+  - 导航区（`.side-scroll`）去 inline `flex:none` 改 `flex:0 1 auto; min-height:120px`：
+    短窗口收缩为内部滚动（旧态导航被裁且不可滚）；侧栏滚动区统一细滚动条
+    （webkit 6px / Firefox thin，`--border` 色）+ `overscroll-behavior:contain`
+    防滚到头把链带进外层页面。
+  - 分组头 sticky 悬停：长列表滚动时组名钉在列表顶部，新增 `--sider-bg` 变量
+    （与 theme.ts `Layout.siderBg` 同源注释）做遮底。
+  - 测试：`SessionList.test.tsx` 新增 6 用例（分组渲染与选中标记/折叠/持久化重挂载/
+    过滤强制展开/scrollIntoView 跟随/空态），vitest 194/194；8947 隔离实例浏览器
+    实弹：折叠刷新保持、sticky 悬停遮底、短窗口导航收缩滚动+footer 钉底全过。
+
 ### Fixed
 - **ask-ops 新增 `get_dir_usage` 目录体积排行**（tools/servers/askops，8a23c83）：
   du -x（不跨挂载）-d 1（单层）-k（KB）+ timeout 60 守卫；BusyBox/GNU 双兼容；

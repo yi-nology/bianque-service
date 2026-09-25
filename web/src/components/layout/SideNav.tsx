@@ -196,7 +196,7 @@ export function SideNav(props: {
       </div>
 
       <div className="side-body">
-        <div className="side-scroll" style={{ flex: 'none' }}>
+        <div className="side-scroll">
           {!collapsed && <div className="side-section-label">工作台</div>}
           {renderGroup('workbench')}
           <Divider style={{ margin: '8px 0' }} />

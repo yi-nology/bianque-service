@@ -3,10 +3,19 @@
 // 分组锚点=updated_at（今天/昨天/7 天内/更早），组内新→旧；待审批是「需要行动」的会话，
 // 不按时间沉底、单独成组置顶（原状态过滤 Segmented 的替代——状态本身落在每行的状态标签上）。
 // 行内只留 标题+状态+主机；case_id / token / 成本收进整行悬浮 Tooltip。
+// 分组头可折叠（localStorage 持久化）；过滤中强制全展开（搜不到被折叠组里的匹配会误判「无结果」）。
+// 选中会话变化时 scrollIntoView 跟随（⌘K/深链/自动化回链打开的会话在列表里可见）。
 import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
-import { DeleteOutlined, DeploymentUnitOutlined, EditOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { useMemo, useRef, useState } from 'react';
+import {
+  DeleteOutlined,
+  DeploymentUnitOutlined,
+  EditOutlined,
+  ReloadOutlined,
+  RightOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { deleteSession, renameSession } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
@@ -19,6 +28,28 @@ type GroupKey = '待审批' | '今天' | '昨天' | '7 天内' | '更早';
 const GROUP_ORDER: GroupKey[] = ['待审批', '今天', '昨天', '7 天内', '更早'];
 
 const DAY_MS = 86_400_000;
+
+// 折叠分组持久化：只存组键数组，读回时过滤非法键（词表改名后旧数据不脏渲染）。
+const COLLAPSED_KEY = 'bq.console.historyGroupsCollapsed';
+
+function loadCollapsedGroups(): Set<GroupKey> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    const arr: unknown = raw ? JSON.parse(raw) : null;
+    if (!Array.isArray(arr)) return new Set();
+    return new Set(arr.filter((x): x is GroupKey => GROUP_ORDER.includes(x as GroupKey)));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsedGroups(s: Set<GroupKey>): void {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...s]));
+  } catch {
+    /* 隐私模式等存储不可用时静默降级为会话内状态 */
+  }
+}
 
 // 本地时区「当天零点」基准：按日历日划分而非 24h 滚动窗口（昨天=上一个日历日）。
 function bucketOf(iso?: string): GroupKey {
@@ -42,6 +73,22 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
   const [renameFor, setRenameFor] = useState<SessionSummary | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const clearSelected = useSessionStore((s) => s.clearSelected);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(loadCollapsedGroups);
+  const toggleGroup = (g: GroupKey) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(g)) next.delete(g);
+      else next.add(g);
+      saveCollapsedGroups(next);
+      return next;
+    });
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // 选中会话跟随：⌘K/深链/回链打开的会话滚进可视区（block:nearest 不打扰当前滚动位置）。
+  useEffect(() => {
+    if (!selectedId) return;
+    listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -67,6 +114,8 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
   }, [sessions, query]);
 
   const matched = [...groups.values()].reduce((n, arr) => n + arr.length, 0);
+  // 过滤中强制全展开：折叠组里藏着匹配项会误判「没有匹配」
+  const searching = query.trim().length > 0;
 
   const doRename = () => {
     if (!renameFor) return;
@@ -107,7 +156,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
           <Button type="text" size="small" icon={<ReloadOutlined />} onClick={refresh} aria-label="刷新会话列表" />
         </Tooltip>
       </div>
-      <div className="side-history-list">
+      <div className="side-history-list" ref={listRef}>
         {sessions.length === 0 ? (
           <Empty description="暂无会话：点上方「新建诊断」发起第一次诊断" imageStyle={{ height: 48 }} />
         ) : (
@@ -115,99 +164,112 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
             {GROUP_ORDER.map((g) => {
               const arr = groups.get(g);
               if (!arr?.length) return null;
+              const isCollapsed = !searching && collapsedGroups.has(g);
               return (
                 <div key={g}>
-                  <div className="history-group-label">{g}</div>
-                  {arr.map((s) => (
-                    <div
-                      key={s.session_id}
-                      className={`history-item fade-up${s.session_id === selectedId ? ' active' : ''}`}
-                      onClick={() => selectSession(s.session_id)}
-                    >
-                      <Tooltip
-                        title={
-                          <span className="mono" style={{ fontSize: 11 }}>
-                            case_id {s.case_id}
-                            {s.llm_calls > 0 &&
-                              ` · ⚡${formatTokens(s.prompt_tokens + s.completion_tokens)} tok${
-                                s.cost_usd > 0
-                                  ? ` · ≈$${s.cost_usd < 0.01 ? s.cost_usd.toFixed(4) : s.cost_usd.toFixed(2)}`
-                                  : ''
-                              }`}
-                          </span>
-                        }
+                  <button
+                    type="button"
+                    className={`history-group-head${isCollapsed ? ' collapsed' : ''}`}
+                    onClick={() => toggleGroup(g)}
+                    aria-expanded={!isCollapsed}
+                    aria-label={`${isCollapsed ? '展开' : '折叠'}${g}分组（${arr.length} 个会话）`}
+                  >
+                    <RightOutlined className="history-group-caret" />
+                    <span className="history-group-label">{g}</span>
+                    <span className="history-group-count">{arr.length}</span>
+                  </button>
+                  {!isCollapsed &&
+                    arr.map((s) => (
+                      <div
+                        key={s.session_id}
+                        className={`history-item fade-up${s.session_id === selectedId ? ' active' : ''}`}
+                        data-selected={s.session_id === selectedId || undefined}
+                        onClick={() => selectSession(s.session_id)}
                       >
-                        <div style={{ width: '100%' }}>
-                          <div
-                            style={{
-                              fontSize: 13, overflow: 'hidden', display: 'flex', alignItems: 'center',
-                            }}
-                          >
-                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {s.status === 'waiting_approval' && <Badge color="gold" style={{ marginRight: 6 }} />}
-                              {s.title || s.case_id}
+                        <Tooltip
+                          title={
+                            <span className="mono" style={{ fontSize: 11 }}>
+                              case_id {s.case_id}
+                              {s.llm_calls > 0 &&
+                                ` · ⚡${formatTokens(s.prompt_tokens + s.completion_tokens)} tok${
+                                  s.cost_usd > 0
+                                    ? ` · ≈$${s.cost_usd < 0.01 ? s.cost_usd.toFixed(4) : s.cost_usd.toFixed(2)}`
+                                    : ''
+                                }`}
                             </span>
-                            <span className="history-item-actions">
-                              <Button
-                                type="text"
-                                size="small"
-                                icon={<EditOutlined />}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setRenameFor(s);
-                                  setRenameTitle(s.title || '');
-                                }}
-                                aria-label="重命名会话"
-                              />
-                              <Popconfirm
-                                title="删除该会话？"
-                                description="级联清事件/环节/审批，不可恢复（仅终态可删）"
-                                okText="删除"
-                                cancelText="取消"
-                                onConfirm={(e) => {
-                                  e?.stopPropagation();
-                                  doDelete(s);
-                                }}
-                                onCancel={(e) => e?.stopPropagation()}
-                              >
+                          }
+                        >
+                          <div style={{ width: '100%' }}>
+                            <div
+                              style={{
+                                fontSize: 13, overflow: 'hidden', display: 'flex', alignItems: 'center',
+                              }}
+                            >
+                              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {s.status === 'waiting_approval' && <Badge color="gold" style={{ marginRight: 6 }} />}
+                                {s.title || s.case_id}
+                              </span>
+                              <span className="history-item-actions">
                                 <Button
                                   type="text"
                                   size="small"
-                                  danger
-                                  icon={<DeleteOutlined />}
-                                  onClick={(e) => e.stopPropagation()}
-                                  aria-label="删除会话"
+                                  icon={<EditOutlined />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setRenameFor(s);
+                                    setRenameTitle(s.title || '');
+                                  }}
+                                  aria-label="重命名会话"
                                 />
-                              </Popconfirm>
-                            </span>
+                                <Popconfirm
+                                  title="删除该会话？"
+                                  description="级联清事件/环节/审批，不可恢复（仅终态可删）"
+                                  okText="删除"
+                                  cancelText="取消"
+                                  onConfirm={(e) => {
+                                    e?.stopPropagation();
+                                    doDelete(s);
+                                  }}
+                                  onCancel={(e) => e?.stopPropagation()}
+                                >
+                                  <Button
+                                    type="text"
+                                    size="small"
+                                    danger
+                                    icon={<DeleteOutlined />}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label="删除会话"
+                                  />
+                                </Popconfirm>
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <SessionStatusTag status={s.status} />
+                              {s.cluster ? (
+                                <Tag
+                                  icon={<DeploymentUnitOutlined />}
+                                  color="geekblue"
+                                  style={{ marginRight: 0, fontSize: 11, lineHeight: '16px', padding: '0 6px' }}
+                                >
+                                  K8s·{s.cluster}
+                                </Tag>
+                              ) : s.target_pending ? (
+                                <Typography.Text style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}>
+                                  目标待确认
+                                </Typography.Text>
+                              ) : s.host ? (
+                                <Typography.Text
+                                  className="mono"
+                                  style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                                >
+                                  {s.host}
+                                </Typography.Text>
+                              ) : null}
+                            </div>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <SessionStatusTag status={s.status} />
-                            {s.cluster ? (
-                              <Tag
-                                icon={<DeploymentUnitOutlined />}
-                                color="geekblue"
-                                style={{ marginRight: 0, fontSize: 11, lineHeight: '16px', padding: '0 6px' }}
-                              >
-                                K8s·{s.cluster}
-                              </Tag>
-                            ) : s.target_pending ? (
-                              <Typography.Text style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}>
-                                目标待确认
-                              </Typography.Text>
-                            ) : s.host ? (
-                              <Typography.Text
-                                className="mono"
-                                style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                              >
-                                {s.host}
-                              </Typography.Text>
-                            ) : null}
-                          </div>
-                        </div>
-                      </Tooltip>
-                    </div>
-                  ))}
+                        </Tooltip>
+                      </div>
+                    ))}
                 </div>
               );
             })}

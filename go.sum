@@ -2,14 +2,10 @@ cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMT
 cloud.google.com/go v0.34.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMTw=
 filippo.io/edwards25519 v1.1.0 h1:FNf4tywRC1HmFuKW5xopWpigGjJKiJSV0Cqo0cJWDaA=
 filippo.io/edwards25519 v1.1.0/go.mod h1:BxyFTGdWcka3PhytdK4V28tE5sGfRvvvRV7EaN4VDT4=
-git.enjoye.top/enjoydream/agentkit v0.10.17 h1:VodFIv0YxVIleaqYxq6pUF0XAB5h7PEsHuQahtj1WiE=
-git.enjoye.top/enjoydream/agentkit v0.10.17/go.mod h1:TRWFS7WPEE41vP2OppoCWaczj3tZ1dwQ7ZNsTO9H7M4=
-git.enjoye.top/enjoydream/agentkit v0.10.18 h1:OtzNQHvqcviuq/ynLTQiy4BosO2if3EHnOE7EYG9v8I=
-git.enjoye.top/enjoydream/agentkit v0.10.18/go.mod h1:TRWFS7WPEE41vP2OppoCWaczj3tZ1dwQ7ZNsTO9H7M4=
-git.enjoye.top/enjoydream/agentkit v0.10.19 h1:IBvm3x+B38HblnzHmI8BhMCpvjItP3K6ImrTXKlRlO8=
-git.enjoye.top/enjoydream/agentkit v0.10.19/go.mod h1:ckHkAwSIc7Ty49NUSrktNa1zH424S8sRMX5ChG5+4/4=
-git.enjoye.top/enjoydream/agentkit v0.10.20 h1:Bh8W322vW8QFG1c6GbTWCliHVR4PWqIiGVDlvXHe1jI=
-git.enjoye.top/enjoydream/agentkit v0.10.20/go.mod h1:ckHkAwSIc7Ty49NUSrktNa1zH424S8sRMX5ChG5+4/4=
+git.enjoye.top/enjoydream/agentkit v0.10.21 h1:s6ebJMXAg5j5vlHmF6p7txB4b4YL8H5Df9jJi8YPf5w=
+git.enjoye.top/enjoydream/agentkit v0.10.21/go.mod h1:ckHkAwSIc7Ty49NUSrktNa1zH424S8sRMX5ChG5+4/4=
+git.enjoye.top/enjoydream/agentkit v0.10.22 h1:68V3y2w7hIoVxMzsdW50mv8qmnrO76muMxmJKQnH0f4=
+git.enjoye.top/enjoydream/agentkit v0.10.22/go.mod h1:ckHkAwSIc7Ty49NUSrktNa1zH424S8sRMX5ChG5+4/4=
 git.enjoye.top/enjoydream/ekit v0.27.2 h1:3El7fXKpxcZix+MWqK9fwK5k6IRUz0+VA3LyuoSQxyU=
 git.enjoye.top/enjoydream/ekit v0.27.2/go.mod h1:3sJ9PdzLZejRd9zig/H7PMq0K6elxiACu5ZMPtUNcMA=
 github.com/AndreasBriese/bbloom v0.0.0-20190306092124-e2d15f34fcf9/go.mod h1:bOvUY6CB00SOBii9/FifXqc0awNKxLFCL/+pkDPuyl8=
@@ -179,8 +175,6 @@ github.com/cloudwego/eino v0.9.19 h1:i71YUBK3nwY4L53dkzRgZpAcPSZ4v4eRponN7W9sDtk
 github.com/cloudwego/eino v0.9.19/go.mod h1:OBD1mrkfkt/pJa4rkg1P0VnaMeOVl7l8IAdEqY//3IQ=
 github.com/cloudwego/eino-ext/components/model/openai v0.1.13 h1:5XHRTiTD5bt9KQrMHcfvuWNklEC3tpm3XHejdozt9vM=
 github.com/cloudwego/eino-ext/components/model/openai v0.1.13/go.mod h1:mgIoqYYOc0eECCqvLbEYpOJrQNTNxkwXzSJzFU+v5sQ=
-github.com/cloudwego/eino-ext/components/tool/mcp v0.0.9 h1:3NqF4ggVj/JmUopEM+IOrYmU8N/PQyS8gOR0ZV1tSDs=
-github.com/cloudwego/eino-ext/components/tool/mcp v0.0.9/go.mod h1:zxP8sFkADBqflNc0a4qfKdLYQ+edzHPlkOaZF0A1X7o=
 github.com/cloudwego/eino-ext/libs/acl/openai v0.1.17 h1:EeVcR1TslRA2IdNW1h/2LaGbPlffwGhQm99jM3zWZiI=
 github.com/cloudwego/eino-ext/libs/acl/openai v0.1.17/go.mod h1:Zkcx6DPTR2NfWmtSXbhItswGw6hqUezNPhNcke0pOG8=
 github.com/cloudwego/gopkg v0.2.0 h1:EU8Ahrj0rCfKZQdah50zKnlrQ1o2AdPYM87UclIqLME=

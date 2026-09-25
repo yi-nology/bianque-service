@@ -177,6 +177,9 @@ service BianqueAPI {
     // MCP server 运行时启停（派发时工具不可见，Pool 进程不杀；conf 层禁用不可运行时启用）
     mcp.McpToggleView SetMcpEnabled(1: mcp.SetMcpEnabledReq req) (api.post="/api/v1/mcp/enabled")
 
+    // OAuth 授权回调落点（IdP 302 目标；匿名+state 对账，见 mcp.thrift 注释）
+    mcp.OAuthCallbackView McpOAuthCallback(1: mcp.OAuthCallbackReq req) (api.get="/api/v1/mcp/oauth/callback")
+
     // 血缘焦点查询（装配图邻接子图：谁依赖我 / 我依赖谁；未知焦点 404）
     lineage.LineageView GetLineage(1: lineage.GetLineageReq req) (api.get="/api/v1/lineage")
 

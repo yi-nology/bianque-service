@@ -26,6 +26,11 @@ type ServerStatus struct {
 	ToolCount int
 	// Risks 工具风险级（注解推导 name→level；空=未建连或 server 未列举）。
 	Risks map[string]string
+	// AuthURL authorization_required 时的在途授权 URL（OAuthManager 产出；
+	// 控制台「需要授权」按钮跳转落点）。
+	AuthURL string
+	// Err 原始探测错误（探针消费方——OAuthManager——据此识别授权必需形态）。
+	Err error
 	// CheckedAt 探测时刻。
 	CheckedAt time.Time
 }
@@ -53,6 +58,45 @@ func ProbeServerStatus(ctx context.Context, pool *agentkitmcp.Pool, server strin
 		st.Status = "failed"
 		st.LastError = err.Error()
 		st.FailureKind = ClassifyFailure(err)
+		st.Err = err
+	}
+	return st
+}
+
+// ProbeServerStatusDial 需要真实建连的探测（OAuth server 专用——授权必需态只有
+// 真正 Initialize 撞上 401 才能暴露；其余 server 走 ProbeServerStatus 惰性形态）。
+// 池对 OAuth 必需错误直通（agentkit v0.10.22 不进部分失败容忍），错误原样带回
+// 供 OAuthManager.HandleAuthRequired 识别。
+func ProbeServerStatusDial(ctx context.Context, pool *agentkitmcp.Pool, server string) ServerStatus {
+	st := ServerStatus{Status: "failed", CheckedAt: time.Now()}
+	if pool == nil {
+		st.Status = "unknown"
+		return st
+	}
+	if hints := pool.Hints(server); len(hints) > 0 {
+		st.ToolCount = len(hints)
+		st.Risks = make(map[string]string, len(hints))
+		for name, h := range hints {
+			st.Risks[name] = h.RiskLevel()
+		}
+	}
+	_, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server}})
+	switch err {
+	case nil:
+		st.Status = "connected"
+		if st.ToolCount == 0 {
+			st.ToolCount = len(pool.Hints(server))
+			for name, h := range pool.Hints(server) {
+				if st.Risks == nil {
+					st.Risks = map[string]string{}
+				}
+				st.Risks[name] = h.RiskLevel()
+			}
+		}
+	default:
+		st.LastError = err.Error()
+		st.FailureKind = ClassifyFailure(err)
+		st.Err = err
 	}
 	return st
 }

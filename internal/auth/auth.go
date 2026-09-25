@@ -39,8 +39,12 @@ const (
 // Alertmanager 不会带 JWT——auth.enabled 下若不豁免，A2 告警面被 JWT 中间件整体 401。
 // /api/v1/auth/login|register：登录/注册本身即获取身份的入口（豁免防鸡生蛋）。
 // /api/v1/shares/：只读分享 resolve 以 URL token 为凭据（匿名查看者的授权即 token 本身）。
+// /api/v1/mcp/oauth/callback：IdP 302 回调落点是裸 GET 不带 Bearer（批次五十六 C）——
+// CSRF 防护由 state 对账承担（单次+5min TTL+服务端持有 PKCE verifier），token 交换
+// 需服务端凭据，匿名可见不构成风险。
 var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics", "/favicon.ico",
-	"/api/v1/alerts/webhook", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/shares/"}
+	"/api/v1/alerts/webhook", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/shares/",
+	"/api/v1/mcp/oauth/callback"}
 
 // Config 鉴权配置。
 type Config struct {

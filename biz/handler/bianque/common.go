@@ -21,6 +21,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
@@ -32,18 +33,19 @@ type Deps struct {
 	Hosts       *service.HostSvc
 	Experts     *service.ExpertSvc
 	Inventory   *service.InventorySvc
-	Runbook     *service.RunbookSvc    // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
-	Credentials *service.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
-	Automations *service.AutomationSvc // 定时自动化（spec 2026-09-11-automation）
-	Chains      *service.ChainSvc      // 诊断链模板（spec 2026-09-18-chain-v2-workflow）
-	Overview    *service.OverviewSvc   // 平台总览聚合（控制台仪表盘）
-	Alerts      *service.AlertSvc      // 告警 webhook 接入（A2 告警驱动面）
-	Settings    *service.SettingsSvc   // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
-	Users       *service.UserSvc       // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
-	Feedback    *service.FeedbackSvc   // 诊断质量反馈（批次四十七，报告卡一键提交）
-	Plugins     *service.PluginSvc     // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
-	KB          *rag.Local             // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用）
-	KBDir       string                 // knowledge 目录（索引文档计数展示用）
+	Runbook     *service.RunbookSvc     // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
+	Credentials *service.CredentialSvc  // 凭证平面（spec 2026-09-11 §10）
+	Automations *service.AutomationSvc  // 定时自动化（spec 2026-09-11-automation）
+	Chains      *service.ChainSvc       // 诊断链模板（spec 2026-09-18-chain-v2-workflow）
+	Overview    *service.OverviewSvc    // 平台总览聚合（控制台仪表盘）
+	Alerts      *service.AlertSvc       // 告警 webhook 接入（A2 告警驱动面）
+	Settings    *service.SettingsSvc    // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
+	Users       *service.UserSvc        // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
+	Feedback    *service.FeedbackSvc    // 诊断质量反馈（批次四十七，报告卡一键提交）
+	Plugins     *service.PluginSvc      // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
+	KB          *rag.Local              // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用）
+	KBDir       string                  // knowledge 目录（索引文档计数展示用）
+	OAuth       *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
 	Bus         *eventbus.Bus
 	Log         logx.Logger
 	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。

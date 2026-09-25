@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	accesslog "git.enjoye.top/enjoydream/bianque/biz/model/accesslog"
@@ -608,6 +611,8 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 			Status: r.Status, Transport: r.Transport,
 			ToolCount: int64(r.ToolCount), LastError: r.LastError,
 			FailureKind: r.FailureKind, ToolRisks: risks,
+			// OAuth（批次五十六 C）：授权必需态挂 URL（控制台按钮跳转）。
+			AuthURL: r.AuthURL, HasAuth: r.HasAuth,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -2206,4 +2211,43 @@ func pluginOpView(v *service.PluginAdminView) *plugin.PluginOpView {
 		Description: v.Description, Disabled: v.Disabled, Experts: v.Experts,
 		Fingerprint: v.Fingerprint, InstalledAt: v.InstalledAt, DirPresent: v.DirPresent,
 	}}
+}
+
+// McpOAuthCallback OAuth 授权回调落点（批次五十六 C；IdP 302 目标，匿名+state 对账
+// ——见 idl/mcp.thrift 注释）。返回极简 HTML（自动关闭页），非 JSON 信封。
+// @router /api/v1/mcp/oauth/callback [GET]
+func McpOAuthCallback(ctx context.Context, c *app.RequestContext) {
+	var req mcp.OAuthCallbackReq
+	if err := c.BindAndValidate(&req); err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	page := func(ok bool, msg string) {
+		icon, color := "✅", "#388e3c"
+		if !ok {
+			icon, color = "❌", "#c62828"
+		}
+		body := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>MCP 授权</title>`+
+			`<body style="font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">`+
+			`<div style="text-align:center"><div style="font-size:42px">%s</div>`+
+			`<p style="color:%s">%s</p>`+
+			`<p style="color:#999;font-size:13px">完成后请回到控制台刷新 MCP 页面；此页可关闭。</p></div>`+
+			`<script>setTimeout(function(){window.close()},1500)</script>`, icon, color, msg)
+		c.Data(consts.StatusOK, "text/html; charset=utf-8", []byte(body))
+	}
+	if deps.OAuth == nil {
+		page(false, "本实例未启用 MCP OAuth")
+		return
+	}
+	if req.Code == "" || req.State == "" {
+		page(false, "回调缺少 code/state 参数（授权流程不完整）")
+		return
+	}
+	server, err := deps.OAuth.CompleteCallback(ctx, req.Code, req.State)
+	if err != nil {
+		deps.warnf("mcp oauth callback 失败: %v", err) // 错误细节只进日志——token/中间量不回浏览器
+		page(false, "授权失败：授权单不存在/已过期，或授权码交换被拒绝。请在 MCP 页面重新发起授权。")
+		return
+	}
+	page(true, "MCP server「"+server+"」授权成功")
 }

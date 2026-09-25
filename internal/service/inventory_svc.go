@@ -67,6 +67,8 @@ type McpRow struct {
 	LastError      string
 	FailureKind    string
 	ToolRisks      []ToolRisk // 授予工具的注解风险级（无注解工具不进表）
+	HasAuth        bool       // conf 配置了 OAuth2 授权（批次五十六 C）
+	AuthURL        string     // authorization_required 时的在途授权 URL
 }
 
 // ToolRisk 工具风险级（server:tool → low|medium|high；注解 readOnly→low /
@@ -525,9 +527,11 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 				row.ToolRisks = append(row.ToolRisks, ToolRisk{Name: toolName, Level: level})
 			}
 			sort.Slice(row.ToolRisks, func(i, j int) bool { return row.ToolRisks[i].Name < row.ToolRisks[j].Name })
+			row.AuthURL = st.AuthURL
 		default:
 			row.Status = "unknown"
 		}
+		row.HasAuth = cfg.Auth != nil
 		for t := range toolSet[n] {
 			row.ToolNames = append(row.ToolNames, t)
 			if hasManifest[n] && !slices.Contains(declared[n], t) {

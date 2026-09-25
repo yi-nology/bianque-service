@@ -483,6 +483,10 @@ type MCPServer struct {
 	// OutputBudget per-server 输出预算覆盖（批次五十六 B 结果预算分级）：
 	// 0=跟 mcp.output_budget_bytes 全局；负=该 server 关闭预算（自研已知小输出）。
 	OutputBudget int `yaml:"output_budget_bytes"`
+	// Auth OAuth2 授权配置（批次五十六 C，仅 url 模式生效；nil=不启用）。
+	// 授权码+PKCE，浏览器环节由控制台承担（回调=平台固定端点）；client_secret
+	// 支持 $ENV 引用（启动展开，空展开=拒载——密钥不落配置文件纪律）。
+	Auth *MCPAuth `yaml:"auth"`
 	// Credentials 凭证引用（凭证平面）：条目 "type:*"（该类型全部 enabled 实例）或 "type:name"；
 	// 缺省=不注入任何凭证（安全默认）。boot 时由 Stager 物化（spec §7）。
 	Credentials []string `yaml:"credentials"`
@@ -510,8 +514,42 @@ func (m MCPServer) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
 // mcpServerKeys MCPServer 合法配置键白名单（FromPack 是运行时诊断字段不落配置，不入列）。
 var mcpServerKeys = map[string]struct{}{
 	"enabled": {}, "command": {}, "cwd": {}, "env": {}, "timeout": {},
-	"concurrency": {}, "output_budget_bytes": {}, "credentials": {}, "url": {},
-	"headers": {}, "selfcheck": {},
+	"concurrency": {}, "output_budget_bytes": {}, "auth": {}, "credentials": {},
+	"url": {}, "headers": {}, "selfcheck": {},
+}
+
+// MCPAuth OAuth2 授权配置（批次五十六 C；仅 url 模式）。
+type MCPAuth struct {
+	Type         string   `yaml:"type"`          // 恒 "oauth2"（其他值拒载——授权码+PKCE 单形态）
+	ClientID     string   `yaml:"client_id"`     // 空=依赖 IdP DCR（动态注册）
+	ClientSecret string   `yaml:"client_secret"` // 支持 $ENV 引用；DCR+公开客户端可空
+	Scopes       []string `yaml:"scopes"`
+	MetadataURL  string   `yaml:"metadata_url"` // 空=从 base URL .well-known 发现
+}
+
+// mcpAuthKeys MCPAuth 合法键白名单。
+var mcpAuthKeys = map[string]struct{}{
+	"type": {}, "client_id": {}, "client_secret": {}, "scopes": {}, "metadata_url": {},
+}
+
+// UnmarshalYAML 严格校验（与 MCPServer 同纪律）。
+func (a *MCPAuth) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			key := value.Content[i].Value
+			if _, ok := mcpAuthKeys[key]; !ok {
+				return fmt.Errorf("mcp.servers.auth: 未知配置键 %q（合法键: type/client_id/client_secret/scopes/metadata_url）", key)
+			}
+		}
+	}
+	type plain MCPAuth
+	if err := value.Decode((*plain)(a)); err != nil {
+		return err
+	}
+	if a.Type != "oauth2" {
+		return fmt.Errorf("mcp.servers.auth: type 仅支持 oauth2（授权码+PKCE），得 %q", a.Type)
+	}
+	return nil
 }
 
 // UnmarshalYAML 严格校验（批次五十六，对标 ZCode 严格 schema 未知键拒载）：拼错的

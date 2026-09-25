@@ -605,3 +605,13 @@ func _listmarketMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _oauthMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _mcpoauthcallbackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

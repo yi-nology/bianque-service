@@ -20,11 +20,27 @@ struct McpServerView {
     16: string last_error    (api.json="last_error")      // 最近探活错误内联（排障免登机）
     17: string failure_kind  (api.json="failure_kind")    // failed 归类 timeout|connection|protocol|unknown
     18: list<ToolRisk> tool_risks (api.json="tool_risks")  // 工具风险级（注解推导；批次五十六 A 注解消费）
+    19: string auth_url      (api.json="auth_url")         // authorization_required 时的在途授权 URL（控制台按钮跳转）
+    20: bool has_auth        (api.json="has_auth")         // conf 配置了 OAuth2 授权
 }
 
 struct ToolRisk {
     1: string name  (api.json="name")
     2: string level (api.json="level") // low|medium|high（readOnly→low/destructive→high/其余 medium，对标 ZCode）
+}
+
+// OAuth 授权回调（批次五十六 C）：IdP 重定向落点。设计修正——端点匿名不挂
+// requireAdmin（IdP 302 回来是裸 GET，浏览器不带 Bearer）；CSRF 防护由 state
+// 对账承担（单次、5min TTL、服务端持有 verifier），code 一次性且交换需服务端
+// 密钥，匿名可见不构成风险。
+struct OAuthCallbackReq {
+    1: string code  (api.query="code")
+    2: string state (api.query="state")
+}
+
+struct OAuthCallbackView {
+    1: string server  (api.json="server")
+    2: string message (api.json="message")
 }
 
 struct SetMcpEnabledReq {

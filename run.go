@@ -29,6 +29,7 @@ import (
 	"git.enjoye.top/enjoydream/ekit/hertz/health"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/mark3labs/mcp-go/client/transport"
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
@@ -213,7 +214,7 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 // EffectiveMCPServers 产出）。返回补发 credentials_staged 事件所需的装载账。
 func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
 	idleReap time.Duration, connectTimeout time.Duration, credReg *credentials.Registry,
-	credStager *credentials.Stager, log logx.Logger) (*agentkitmcp.Pool,
+	credStager *credentials.Stager, log logx.Logger, oauth mcpclient.OAuthHooks) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
 	for _, w := range credReg.ReloadPacks(expertsDir) {
 		log.Warnf("凭证类型加载告警: %v", w)
@@ -260,7 +261,7 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 				log.Warnf("凭证 %s 未装载: %s（%s）", name, sk.Name, sk.Reason)
 			}
 		}
-		sc, err := mcpclient.BuildServerConfig(name, srv, envExtra)
+		sc, err := mcpclient.BuildServerConfig(name, srv, envExtra, oauth)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -380,8 +381,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
 
+	// OAuth 装配钩子（批次五十六 C）：TokenStore 走密封 DB；redirect base 复用
+	// notify.base_url（控制台外网前缀），空=本机回退。授权单 manager 构造于 bus
+	// 之后（事件钩子需要）。
+	oauthHooks := mcpclient.OAuthHooks{
+		RedirectURI: strings.TrimSuffix(cfg.Notify.BaseURL, "/") + "/api/v1/mcp/oauth/callback",
+		Tokens: func(server string) transport.TokenStore {
+			return mcpclient.NewSealedTokenStore(db, credKey, server)
+		},
+	}
+
 	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
-		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log)
+		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks)
 	if err != nil {
 		return err
 	}
@@ -390,6 +401,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// service.publishEvent），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
 	chainsSvc.SetBus(bus)
+
+	// OAuth 授权单管理（批次五十六 C）：required/authorized 两事件入系统事件流。
+	oauthMgr := mcpclient.NewOAuthManager(func(typ string, payload map[string]any) {
+		service.EmitSystemEvent(rootCtx, db, bus, typ, "info", payload)
+	})
 
 	if pool != nil {
 		// OnError 接线（agentkit v0.9.3 起提供但一直未赋值）：建连失败/列举失败/白名单
@@ -633,8 +649,25 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if pool != nil {
 		// MCP 连接态探针（批次五十六 B 状态面）：惰性协议 ping（5s 预算），
 		// 未建连=unknown 不强拉建连；清单页即时返回不阻塞。
+		// OAuth（批次五十六 C）：探活 401 → 授权单挂 URL，状态转 authorization_required。
 		inventory.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
-			return mcpclient.ProbeServerStatus(ctx, pool, server)
+			// OAuth server 走真实建连探测（授权必需态只有 Initialize 撞 401 才暴露）；
+			// 其余 server 惰性 ping（未建连=unknown 不强拉建连）。
+			var st mcpclient.ServerStatus
+			if effectiveMCP[server].Auth != nil {
+				st = mcpclient.ProbeServerStatusDial(ctx, pool, server)
+			} else {
+				st = mcpclient.ProbeServerStatus(ctx, pool, server)
+			}
+			if st.Status == "failed" && oauthMgr != nil {
+				if url, ok := oauthMgr.HandleAuthRequired(server, st.Err); ok {
+					st.Status = "authorization_required"
+					st.AuthURL = url
+					st.LastError = ""
+					st.FailureKind = ""
+				}
+			}
+			return st
 		})
 	}
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
@@ -865,6 +898,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		OAuth: oauthMgr,
 		Authn: authn, TrustedProxies: trustedNets,
 	})
 	bianqueapi.GeneratedRegister(h)

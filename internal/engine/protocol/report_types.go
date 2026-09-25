@@ -127,15 +127,99 @@ type ChartSeries struct {
 	Points []ChartPoint `json:"points"`
 }
 
+// ChartNode 拓扑图节点；ChartEdge 有向边（type=topo 用：部署/架构/依赖关系可视化）。
+type ChartNode struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Status string `json:"status,omitempty"` // ok|warn|down|空（漂移词在解码期归一）
+	Group  string `json:"group,omitempty"`  // 分层/分区名（接入层/应用层…）
+}
+
+type ChartEdge struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Label  string `json:"label,omitempty"`
+	Status string `json:"status,omitempty"` // ok|warn|down|空
+}
+
+// 状态词白名单（实弹模型词形：healthy/down/error/正常/宕机…）。
+var (
+	chartStatusOK   = map[string]bool{"ok": true, "healthy": true, "health": true, "normal": true, "up": true, "running": true, "online": true, "active": true, "green": true, "pass": true, "good": true, "正常": true, "健康": true, "在线": true}
+	chartStatusWarn = map[string]bool{"warn": true, "warning": true, "degraded": true, "pending": true, "yellow": true, "slow": true, "busy": true, "警告": true, "降级": true, "缓慢": true}
+	chartStatusDown = map[string]bool{"down": true, "error": true, "critical": true, "crit": true, "failed": true, "fail": true, "crash": true, "crashed": true, "offline": true, "dead": true, "red": true, "unreachable": true, "stopped": true, "宕机": true, "故障": true, "异常": true, "失败": true, "停止": true, "离线": true}
+)
+
+// chartStatus 状态词归一为 ok|warn|down|空；未识别词保持空（前端按未知态渲染，不臆断）。
+func chartStatus(s string) string {
+	t := strings.ToLower(strings.TrimSpace(s))
+	switch {
+	case t == "":
+	case chartStatusOK[t]:
+		return "ok"
+	case chartStatusWarn[t]:
+		return "warn"
+	case chartStatusDown[t]:
+		return "down"
+	}
+	return ""
+}
+
+// chartNodes 节点容错解码：id/label 互相回退（只写 name 时 id=label=name）、
+// 状态词归一、group 键回退；无 id 且无 label 的垃圾元素丢弃。
+func chartNodes(raw []map[string]any) []ChartNode {
+	out := make([]ChartNode, 0, len(raw))
+	for _, m := range raw {
+		id := chartText(chartField(m, "id", "key", "name"))
+		label := chartText(chartField(m, "label", "name", "title", "id"))
+		if id == "" && label == "" {
+			continue
+		}
+		if id == "" {
+			id = label
+		}
+		if label == "" {
+			label = id
+		}
+		out = append(out, ChartNode{
+			ID:     id,
+			Label:  label,
+			Status: chartStatus(chartText(chartField(m, "status", "state", "health"))),
+			Group:  chartText(chartField(m, "group", "layer", "zone", "tier", "cluster")),
+		})
+	}
+	return out
+}
+
+// chartEdges 边容错解码：from/to 键回退（source/src、target/dst/dest）、端点缺失整条丢弃。
+func chartEdges(raw []map[string]any) []ChartEdge {
+	out := make([]ChartEdge, 0, len(raw))
+	for _, m := range raw {
+		from := chartText(chartField(m, "from", "source", "src"))
+		to := chartText(chartField(m, "to", "target", "dst", "dest"))
+		if from == "" || to == "" {
+			continue
+		}
+		out = append(out, ChartEdge{
+			From:   from,
+			To:     to,
+			Label:  chartText(chartField(m, "label", "name")),
+			Status: chartStatus(chartText(chartField(m, "status", "state", "health"))),
+		})
+	}
+	return out
+}
+
 // ChartSpec 单个图表定义。真实 LLM 的形态漂移（type 写成 donut/bar_chart、
 // 数值写成 "62.4%"）在 UnmarshalJSON 内归一——畸形只损失该图表本身，
 // 绝不影响整份报告解析（宽容留给格式，拦截留给白名单）。
 type ChartSpec struct {
-	Type   string        `json:"type"` // pie|line|bar（空=无效 spec，调用方跳过）
+	Type   string        `json:"type"` // pie|line|bar|topo（空=无效 spec，调用方跳过）
 	Title  string        `json:"title,omitempty"`
 	Unit   string        `json:"unit,omitempty"`
 	Items  []ChartItem   `json:"items,omitempty"`
 	Series []ChartSeries `json:"series,omitempty"`
+	Nodes  []ChartNode   `json:"nodes,omitempty"` // type=topo 用
+	Edges  []ChartEdge   `json:"edges,omitempty"` // type=topo 用
 }
 
 // UnmarshalJSON 容错解码：type 漂移归一、数值字符串化容忍、无效数据点丢弃。
@@ -148,6 +232,8 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 		Unit   *string          `json:"unit"`
 		Items  []map[string]any `json:"items"`
 		Series []map[string]any `json:"series"`
+		Nodes  []map[string]any `json:"nodes"`
+		Edges  []map[string]any `json:"edges"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil
@@ -158,7 +244,8 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 	if raw.Unit != nil {
 		c.Unit = *raw.Unit
 	}
-	c.Type = normalizeChartType(raw.Type, len(raw.Items) > 0, len(raw.Series) > 0)
+	hasNodes, hasEdges := len(raw.Nodes) > 0, len(raw.Edges) > 0
+	c.Type = normalizeChartType(raw.Type, len(raw.Items) > 0, len(raw.Series) > 0, hasNodes, hasEdges)
 	switch c.Type {
 	case "pie":
 		for _, m := range raw.Items {
@@ -187,6 +274,9 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 				c.Series = append(c.Series, s)
 			}
 		}
+	case "topo":
+		c.Nodes = chartNodes(raw.Nodes)
+		c.Edges = chartEdges(raw.Edges)
 	}
 	// bar+items 漂移（bar_chart 配 items 是真实 LLM 常见形态）：类目数据转单系列，数据不丢。
 	if c.Type == "bar" && len(c.Series) == 0 {
@@ -206,9 +296,10 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 }
 
 // normalizeChartType 类型归一：pie/donut→pie、line/trend/timeseries→line、
-// bar/bar_chart/column/histogram→bar；缺失或未知时按数据形态推断
-// （有 items→pie、有 series→line），全无为空。
-func normalizeChartType(t *string, hasItems, hasSeries bool) string {
+// bar/bar_chart/column/histogram→bar、topology/architecture/deployment→topo；
+// 缺失或未知时按数据形态推断（nodes+edges→topo、有 items→pie、有 series→line、
+// 仅 nodes→topo），全无为空。
+func normalizeChartType(t *string, hasItems, hasSeries, hasNodes, hasEdges bool) string {
 	s := strings.ToLower(strings.TrimSpace(pointerText(t)))
 	switch {
 	case strings.Contains(s, "pie") || strings.Contains(s, "donut"):
@@ -218,12 +309,30 @@ func normalizeChartType(t *string, hasItems, hasSeries bool) string {
 	case strings.Contains(s, "line") || strings.Contains(s, "trend") ||
 		strings.Contains(s, "timeseries") || strings.Contains(s, "time_series"):
 		return "line"
+	case chartTypeTopo(s):
+		return "topo"
+	case hasNodes && hasEdges:
+		return "topo"
 	case hasItems:
 		return "pie"
 	case hasSeries:
 		return "line"
+	case hasNodes:
+		return "topo"
 	}
 	return ""
+}
+
+// chartTypeTopo 拓扑类别名：整词别名集合 + 含 topo/拓扑 的包含匹配
+// （"paragraph" 这类意外含 graph 的词不命中——graph 只整词收）。
+func chartTypeTopo(s string) bool {
+	switch s {
+	case "topo", "topology", "graph", "arch", "architecture", "deployment", "deploy",
+		"dependency", "dependencies", "flow", "flowchart", "tree",
+		"拓扑", "拓扑图", "架构", "架构图", "部署", "部署图", "依赖":
+		return true
+	}
+	return strings.Contains(s, "topo") || strings.Contains(s, "拓扑")
 }
 
 func pointerText(p *string) string {
@@ -314,7 +423,7 @@ type Report struct {
 	Symptom        string      `json:"symptom"` // 首句须含「检测对象：」标注
 	Conclusion     string      `json:"conclusion"`
 	Evidence       []Evidence  `json:"evidence,omitempty"`
-	Charts         []ChartSpec `json:"charts,omitempty"` // 可视化附件（占比→pie、时序→line），畸形由 ChartSpec 容错
+	Charts         []ChartSpec `json:"charts,omitempty"` // 可视化附件（占比→pie、时序→line、对比→bar、部署/依赖→topo），畸形由 ChartSpec 容错
 	Impact         string      `json:"impact,omitempty"`
 	Recommendation *Rec        `json:"recommendation,omitempty"`
 	RequestType    string      `json:"request_type,omitempty"` // 细粒度动作类别（风险分级用）

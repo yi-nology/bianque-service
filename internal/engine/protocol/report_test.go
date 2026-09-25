@@ -481,6 +481,51 @@ func TestChartsBar(t *testing.T) {
 	}
 }
 
+// T-charts-5 topo 拓扑图：正常解析、type/键名漂移（deployment、source/target）、
+// 状态词归一（healthy→ok、error→down、警告→warn）、id/label 互回退、空端点整条丢弃、
+// 缺 type 按 nodes+edges 推断；未知端点（ghost）协议层保留，剔除交前端渲染层。
+func TestChartsTopo(t *testing.T) {
+	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",
+		"charts":[
+			{"type":"topo","title":"服务部署拓扑","nodes":[
+				{"id":"nginx","label":"Nginx","status":"ok","group":"接入层"},
+				{"id":"app","label":"app-01","status":"down","group":"应用层"},
+				{"id":"db","name":"MySQL","status":"healthy","group":"数据层"}
+			],"edges":[
+				{"from":"nginx","to":"app","label":"反代"},
+				{"source":"app","target":"db","status":"error"},
+				{"from":"app","to":"ghost"},
+				{"from":"","to":"db"}
+			]},
+			{"type":"deployment","nodes":[{"label":"cache","state":"警告"}]},
+			{"nodes":[{"id":"a"},{"id":"b"}],"edges":[{"from":"a","to":"b"}]}
+		]}`
+	r := mustParse(t, raw)
+	if len(r.Charts) != 3 {
+		t.Fatalf("应解析出 3 个图表: %+v", r.Charts)
+	}
+	topo := r.Charts[0]
+	if topo.Type != "topo" || len(topo.Nodes) != 3 || len(topo.Edges) != 3 {
+		t.Fatalf("topo 解析异常: %+v", topo)
+	}
+	if topo.Nodes[2].ID != "db" || topo.Nodes[2].Label != "MySQL" || topo.Nodes[2].Status != "ok" {
+		t.Fatalf("label 键回退与 healthy 归一异常: %+v", topo.Nodes[2])
+	}
+	if topo.Edges[0].Label != "反代" || topo.Edges[1].Status != "down" {
+		t.Fatalf("边键回退与 error 归一异常: %+v", topo.Edges)
+	}
+	// deployment 别名归一；state=警告 → warn；id 缺省回退 label。
+	dep := r.Charts[1]
+	if dep.Type != "topo" || len(dep.Nodes) != 1 || dep.Nodes[0].ID != "cache" || dep.Nodes[0].Status != "warn" {
+		t.Fatalf("deployment/state=警告 漂移应归一: %+v", dep)
+	}
+	// 缺 type：nodes+edges 推断 topo。
+	inferred := r.Charts[2]
+	if inferred.Type != "topo" || len(inferred.Nodes) != 2 || len(inferred.Edges) != 1 {
+		t.Fatalf("缺 type 应按 nodes+edges 推断: %+v", inferred)
+	}
+}
+
 // T27 conclusion 数组形态（mimo 实弹 2026-09-09）：结构化条目数组 → 序号拼接文本，
 // 不因类型错让整份报告 ErrNotReport。
 func TestConclusionListTolerance(t *testing.T) {

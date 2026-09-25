@@ -6,6 +6,11 @@
 ## [Phase③] - 2026-09-25 · 215 实弹收敛：登录 401 竞态守卫 + 真实 LLM 画图验证
 
 ### Fixed
+- **ask-ops 新增 `get_dir_usage` 目录体积排行**（tools/servers/askops，8a23c83）：
+  du -x（不跨挂载）-d 1（单层）-k（KB）+ timeout 60 守卫；BusyBox/GNU 双兼容；
+  path 强制绝对路径+shellQuote；工具计数 9→10（manifest/selfcheck/注册测试同步）；
+  io-analysis/ask-ops 指引补工具（seed+experts 双改）。215 实弹：真模型三层下钻
+  （/→/app→/app/data）定位 spills 目录占已用 31%，出 bar 排行+pie 占比双图。
 - **ask-ops Alpine/BusyBox 兼容 + 网络计数器补采**（tools/servers/askops，bf40554）：
   BusyBox ps 无 `-eo/--sort`（静默空输出、2>/dev/null 吞错）——get_processes 与
   top_cpu/top_mem_procs 在 Alpine 容器全空，「应用占用」无数据可画（215 实弹）。

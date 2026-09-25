@@ -90,13 +90,17 @@ function timeoutSignal(ms: number): AbortSignal {
 // 401 全局处理唯一路径：触发回调并抛统一 ApiError（request/getText 共用）。
 // 文案面向使用者（登录框是唯一处置面）；轮询类 UI 对 401 静默（isAuthError），
 // 否则未登录态每 30s 轰一条 toast（2026-09-22 215 开鉴权首日实弹）。
-function throwIfUnauthorized(r: Response, url: string): void {
+// hadToken=请求发出时是否已带 token：未带而现在带 ⇒ 登录竞态（登录前在途请求的迟到
+// 401）——此时用户刚登录成功，弹框只会把刚关上的登录框又拉起来且闩已清永挂
+//（2026-09-25 215 实弹：登录成功后登录框不消失）；真实过期与纯匿名照常弹。
+function throwIfUnauthorized(r: Response, url: string, hadToken: boolean): void {
   // 认证端点自身的 401 携带业务语义（用户名或密码错误/旧密码错误/邀请码无效）：
   // 原样走信封解析交给表单内联呈现，不被通用文案劫持、不触发全局登录框
   //（2026-09-22 实弹：登录框里输错密码，看到的是「请先配置 JWT」的 dev 话术）。
   if (url.includes('/api/v1/auth/')) return;
   if (r.status === 401) {
-    unauthorizedHandler?.();
+    const loginRace = !hadToken && token() !== ''; // 发出时匿名、响应时已登录 ⇒ 登录竞态
+    if (!loginRace) unauthorizedHandler?.();
     throw new ApiError(401, '未登录或登录已过期，请重新登录');
   }
 }
@@ -107,12 +111,13 @@ export function isAuthError(e: unknown): boolean {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const hadToken = token() !== ''; // 发出时是否已带凭据（401 登录竞态判别，见 throwIfUnauthorized）
   const r = await fetch(url, {
     ...init,
     headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
     signal: timeoutSignal(TIMEOUT_MS),
   });
-  throwIfUnauthorized(r, url);
+  throwIfUnauthorized(r, url, hadToken);
   const body = (await r.json().catch(() => ({ code: r.status, message: r.statusText }))) as Partial<Envelope<T>>;
   if (body.code !== 0) throw new ApiError(body.code ?? r.status, body.message ?? '请求失败');
   return body.data as T;
@@ -138,8 +143,9 @@ export function del<T>(url: string): Promise<T> {
 
 // GET /cases/:id/report 为 Markdown 直出，不走信封。
 export async function getText(url: string): Promise<string> {
+  const hadToken = token() !== '';
   const r = await fetch(url, { headers: authHeaders(), signal: timeoutSignal(TIMEOUT_MS) });
-  throwIfUnauthorized(r, url); // 与 request() 同一 401 路径：报告端点未鉴权时也要弹鉴权框
+  throwIfUnauthorized(r, url, hadToken); // 与 request() 同一 401 路径：报告端点未鉴权时也要弹鉴权框
   if (!r.ok) throw new ApiError(r.status, `请求失败（HTTP ${r.status}）`);
   return r.text();
 }

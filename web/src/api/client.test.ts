@@ -52,6 +52,32 @@ describe('request 401 分流', () => {
       token: 't',
     });
   });
+
+  it('登录竞态：发出时无 token、响应处理时已登录（迟到匿名 401）→ 抛错但不弹全局框', async () => {
+    // 2026-09-25 215 实弹：登录成功的 set() 清了 anonEscaped 闩，登录前在途请求的
+    // 迟到 401 随即把刚关上的登录框又拉起且永不关闭。
+    const fn = vi.fn().mockImplementation(async () => {
+      localStorage.setItem('bianque_token', 'fresh'); // 响应回来前登录已生效
+      return new Response(JSON.stringify({ code: 401, message: 'x' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fn);
+    const spy = vi.fn();
+    setUnauthorizedHandler(spy);
+    await expect(post('/api/v1/sessions', {})).rejects.toMatchObject({ status: 401 });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('真实过期：发出时带 token 仍 401 → 照常弹全局框', async () => {
+    localStorage.setItem('bianque_token', 'expired');
+    mockFetchOnce(401, { code: 401, message: 'x' });
+    const spy = vi.fn();
+    setUnauthorizedHandler(spy);
+    await expect(post('/api/v1/sessions', {})).rejects.toMatchObject({ status: 401 });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ApiError 兜底口径（isAuthError 消费面）。

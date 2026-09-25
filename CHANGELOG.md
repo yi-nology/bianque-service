@@ -6,6 +6,16 @@
 ## [Phase③] - 2026-09-25 · 215 实弹收敛：登录 401 竞态守卫 + 真实 LLM 画图验证
 
 ### Fixed
+- **ask-ops Alpine/BusyBox 兼容 + 网络计数器补采**（tools/servers/askops，bf40554）：
+  BusyBox ps 无 `-eo/--sort`（静默空输出、2>/dev/null 吞错）——get_processes 与
+  top_cpu/top_mem_procs 在 Alpine 容器全空，「应用占用」无数据可画（215 实弹）。
+  修法：先取 GNU 形、空则回退 BusyBox 列形态（vsz/rss/stat/comm，无 %cpu/%mem、
+  排序退化默认序），filter 在选型后统一施加；macOS/BSD 同受益。网络计数器：
+  hardware network section 增 `net_dev`（/proc/net/dev 全接口 rx/tx 字节/包/错包）、
+  perf 增 `section=network`（间隔 2s 双采样，差值即速率——流量趋势图数据源）；
+  network-analysis 专家指引改用 get_performance_snapshot(section=network)。
+  tripwire 登记制：goSideCommands 豁免清单（反查防失真），工具主描述逐字钉保持、
+  计数器提示挪未钉的 section 参数描述。
 - **登录 401 竞态守卫**（`api/client.ts`）：登录成功的 `set()` 清 `anonEscaped` 闩后，
   登录前在途请求（会话列表 10s 轮询等）的迟到 401 随即触发全局登录框——刚关上的
   登录框被重新拉起（215 实弹复现）。判别式：请求发出时无 token 而现在已有 ⇒ 登录

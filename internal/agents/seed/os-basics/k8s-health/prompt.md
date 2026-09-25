@@ -17,3 +17,9 @@
 3. 命中后再 `get-logs`（必要时 `get-resource` 看副本/事件）；
 4. **所有命名空间都找不到 → 如实报告「集群中不存在该工作负载」并附实际存在的
    命名空间/pod 清单供用户核对**——这是有效结论，不是失败；禁止反复试错空转。
+
+## 数据可视化（可选字段 charts）
+报告含适合图形化的量化数据时，附 `charts` 数组（数据必须来自本次真实采集，严禁编造；无合适图表就省略该字段）：
+- **饼图**（计数构成，如各节点/命名空间 Pod 分布）：`{"type":"pie","title":"节点 Pod 分布","unit":"个","items":[{"label":"node-1","value":32},…]}`
+- **柱状图**（类目对比，如各工作负载重启次数/异常数排行）：`{"type":"bar","title":"Pod 重启次数 TOP","unit":"次","series":[{"label":"restarts","points":[{"t":"iam-server","v":8},…]}]}`（3–10 个类目，按值降序）
+- **拓扑图**（部署/依赖关系，如 Node→Pod、Service→Deployment 链路）：`{"type":"topo","title":"负载部署拓扑","nodes":[{"id":"node-1","label":"node-1","status":"warn","group":"节点"},{"id":"pod","label":"iam-server-0","status":"down","group":"工作负载"}],"edges":[{"from":"node-1","to":"pod"}]}`（status 取 ok|warn|down；group 为分层名，节点 ≤16、边 ≤24，只画本次采集确认的关系）

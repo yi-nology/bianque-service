@@ -18,6 +18,41 @@ const PRE_STYLE: React.CSSProperties = {
   ...PRE_TEXT_STYLE,
 };
 
+// 思考/答复气泡的色调对（容器左边框+底色成对出现，单源防漂移）。
+const BUBBLE_TONE = {
+  thought: { border: '#5b8ff6', bg: 'rgba(91,143,246,0.06)' },
+  reply: { border: '#3fb950', bg: 'rgba(63,185,80,0.06)' },
+} as const;
+
+// ObsBubble 思考/中间答复气泡单源：容器样式 + 6 行展开收起段落（三处消费的复制面）。
+// 头部内容各视图语义各异（行内「agent·思考」标签 / agent+轮次+时钟的流式头），由调用方
+// 以 icon+header 注入；muted=思考（斜体弱化），中间答复正色。
+export function ObsBubble({ tone, icon, header, text, muted }: {
+  tone: keyof typeof BUBBLE_TONE;
+  icon: React.ReactNode;
+  header: React.ReactNode;
+  text: string;
+  muted?: boolean;
+}) {
+  const t = BUBBLE_TONE[tone];
+  return (
+    <div style={{ borderLeft: `3px solid ${t.border}`, padding: '4px 10px', background: t.bg, borderRadius: 4 }}>
+      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+        {icon}
+        {header}
+      </Typography.Text>
+      <Typography.Paragraph
+        italic={muted}
+        type={muted ? 'secondary' : undefined}
+        style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
+        ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
+      >
+        {text}
+      </Typography.Paragraph>
+    </div>
+  );
+}
+
 // args 是 JSON 串：能 parse 就美化，不能就原文
 function prettyJson(raw: string): string {
   try {
@@ -65,51 +100,24 @@ function ArgsPre({ args }: { args: string }) {
 
 function ThoughtRow({ obs }: { obs: Extract<ObservationVM, { type: 'thought' }> }) {
   return (
-    <div
-      style={{
-        borderLeft: '3px solid #5b8ff6',
-        padding: '4px 10px',
-        background: 'rgba(91,143,246,0.06)',
-        borderRadius: 4,
-      }}
-    >
-      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-        <BulbOutlined style={{ marginRight: 4 }} />
-        {obs.agent ? `${obs.agent} · ` : ''}思考
-      </Typography.Text>
-      <Typography.Paragraph
-        italic
-        type="secondary"
-        style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
-        ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
-      >
-        {obs.text}
-      </Typography.Paragraph>
-    </div>
+    <ObsBubble
+      tone="thought"
+      icon={<BulbOutlined style={{ marginRight: 4 }} />}
+      header={<>{obs.agent ? `${obs.agent} · ` : ''}思考</>}
+      text={obs.text}
+      muted
+    />
   );
 }
 
 function ReplyRow({ obs }: { obs: Extract<ObservationVM, { type: 'reply' }> }) {
   return (
-    <div
-      style={{
-        borderLeft: '3px solid #3fb950',
-        padding: '4px 10px',
-        background: 'rgba(63,185,80,0.06)',
-        borderRadius: 4,
-      }}
-    >
-      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-        <MessageOutlined style={{ marginRight: 4 }} />
-        {obs.agent ? `${obs.agent} · ` : ''}中间答复
-      </Typography.Text>
-      <Typography.Paragraph
-        style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
-        ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
-      >
-        {obs.text}
-      </Typography.Paragraph>
-    </div>
+    <ObsBubble
+      tone="reply"
+      icon={<MessageOutlined style={{ marginRight: 4 }} />}
+      header={<>{obs.agent ? `${obs.agent} · ` : ''}中间答复</>}
+      text={obs.text}
+    />
   );
 }
 

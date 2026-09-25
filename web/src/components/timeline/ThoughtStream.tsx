@@ -2,11 +2,12 @@
 // 展示每条思考的归属环节、轮次与发生时间。数据来自 reasoning 事件（buildThoughtStream）。
 import { useMemo, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
-import { Empty, Segmented, Typography } from 'antd';
+import { Empty, Segmented } from 'antd';
 import { BulbOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
 import { buildThoughtStream, streamAgents } from '../../utils/thoughtStream';
 import { useExpertNames } from '../../hooks/useExpertNames';
+import { ObsBubble } from './ObservationFeed';
 
 export function ThoughtStream() {
   const steps = useSessionStore((s) => s.steps);
@@ -40,30 +41,20 @@ export function ThoughtStream() {
         />
       </div>
       {filtered.map((it) => (
-        <div
-          className="fade-up"
-          key={it.key}
-          style={{
-            borderLeft: '3px solid #5b8ff6',
-            padding: '4px 10px',
-            background: 'rgba(91,143,246,0.06)',
-            borderRadius: 4,
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            <BulbOutlined style={{ marginRight: 4 }} />
-            <span title={it.agent}>{agentName(it.agent)}</span>
-            {it.iteration !== undefined && ` · 第 ${it.iteration} 轮`}
-            <span className="mono" style={{ marginLeft: 8 }}>{fmtClock(it.occurredAt)}</span>
-          </Typography.Text>
-          <Typography.Paragraph
-            italic
-            type="secondary"
-            style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
-            ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
-          >
-            {it.text}
-          </Typography.Paragraph>
+        <div className="fade-up" key={it.key}>
+          <ObsBubble
+            tone="thought"
+            icon={<BulbOutlined style={{ marginRight: 4 }} />}
+            header={
+              <>
+                <span title={it.agent}>{agentName(it.agent)}</span>
+                {it.iteration !== undefined && ` · 第 ${it.iteration} 轮`}
+                <span className="mono" style={{ marginLeft: 8 }}>{fmtClock(it.occurredAt)}</span>
+              </>
+            }
+            text={it.text}
+            muted
+          />
         </div>
       ))}
     </div>

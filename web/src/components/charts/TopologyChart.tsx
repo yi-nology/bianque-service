@@ -86,7 +86,7 @@ export function TopologyChart({ spec }: { spec: TopoSpec }) {
 
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={spec.title || '部署拓扑图'}>
         {/* 组标题（列首） */}
         {showGroups &&
           cols.map((col, ci) => (

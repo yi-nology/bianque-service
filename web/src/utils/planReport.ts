@@ -91,8 +91,9 @@ export function parsePlanReport(raw: unknown): PlanReport | null {
 
 // collectChartsFromSteps 从各环节报告（steps[].report = plan_report JSON）聚合「关键
 // 图表」：终态报告卡（ReportCard 纯 Markdown）自身不含图表，图表散落在执行过程的
-// 本步结果里——汇总到答案面免钻步骤。去重（kind+title 同名保留首现）、保步骤序、
-// cap 截断（默认 6，防多环节长会话图表刷屏）。解析失败的 report 静默跳过。
+// 本步结果里——汇总到答案面免钻步骤。去重键 = kind+title+数据指纹（JSON 采样）：
+// 同名同数据（多环节重复画同一图）只留首现；同名不同数据（后续环节修正了数据）
+// 共存不丢——cap 截断（默认 6）兜底刷屏。解析失败的 report 静默跳过。
 export function collectChartsFromSteps(
   steps: { report?: string }[] | undefined,
   cap = 6,
@@ -104,7 +105,10 @@ export function collectChartsFromSteps(
     if (!s.report) continue;
     const parsed = parsePlanReport(s.report);
     for (const c of parsed?.charts ?? []) {
-      const key = `${c.kind}|${c.title ?? ''}`;
+      // 数据指纹：序列化采样（首 160 字符覆盖 items/series 头部数值区；全量序列化
+      // 对大 topo 是浪费）。同名图表数据变化（环节修正/更新）时指纹不同 → 共存。
+      const raw = JSON.stringify(c);
+      const key = `${c.kind}|${c.title ?? ''}|${raw.length}|${raw.slice(0, 160)}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(c);

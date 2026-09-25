@@ -11,6 +11,8 @@ const reportWith = (charts: unknown[]): string =>
   });
 
 const pie = (title: string) => ({ type: 'pie', title, items: [{ label: 'a', value: 3 }, { label: 'b', value: 1 }] });
+// 同名不同数据（数值分布不同——后续环节修正后的更新版）
+const pie2 = (title: string) => ({ type: 'pie', title, items: [{ label: 'a', value: 5 }, { label: 'b', value: 9 }] });
 const line = (title: string) => ({
   kind: 'line', title,
   series: [{ label: 'x', points: [{ t: '10:00', v: 1 }, { t: '10:05', v: 2 }] }],
@@ -26,14 +28,15 @@ describe('collectChartsFromSteps', () => {
     expect(out.map((c) => c.title)).toEqual(['CPU 占比', '负载趋势']);
   });
 
-  it('同 kind+title 去重保留首现', () => {
+  it('同名同数据去重保留首现；同名不同数据共存不丢', () => {
     const steps = [
       { report: reportWith([pie('CPU 占比')]) },
-      { report: reportWith([pie('CPU 占比'), { type: 'bar', title: '对比', series: [{ label: 'x', points: [{ t: 'a', v: 1 }] }] }]) },
+      { report: reportWith([pie('CPU 占比'), pie2('CPU 占比'), { type: 'bar', title: '对比', series: [{ label: 'x', points: [{ t: 'a', v: 1 }] }] }]) },
     ] as unknown as StepView[];
     const out = collectChartsFromSteps(steps);
-    expect(out).toHaveLength(2);
-    expect(out.map((c) => c.title)).toEqual(['CPU 占比', '对比']);
+    // 同名同数据（pie）去重；同名不同数据（pie2）共存；bar 新增
+    expect(out).toHaveLength(3);
+    expect(out.map((c) => c.title)).toEqual(['CPU 占比', 'CPU 占比', '对比']);
   });
 
   it('cap 截断与空/坏 report 跳过', () => {

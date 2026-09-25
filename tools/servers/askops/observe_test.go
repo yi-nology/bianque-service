@@ -46,10 +46,11 @@ func TestShellQuote(t *testing.T) {
 
 func TestObserveTables(t *testing.T) {
 	wantPerf := map[string][]string{
-		"load": {"loadavg"},
-		"mem":  {"mem_summary", "top_mem_procs"},
-		"cpu":  {"top_cpu_procs"},
-		"io":   {"io_stat"},
+		"load":    {"loadavg"},
+		"mem":     {"mem_summary", "top_mem_procs"},
+		"cpu":     {"top_cpu_procs"},
+		"io":      {"io_stat"},
+		"network": {"net_samples"},
 	}
 	if !reflect.DeepEqual(perfSections, wantPerf) {
 		t.Errorf("perfSections = %v, want %v", perfSections, wantPerf)
@@ -57,9 +58,10 @@ func TestObserveTables(t *testing.T) {
 	wantPerfCmds := []cmdEntry{
 		{"loadavg", "cat /proc/loadavg; echo '==='; uptime"},
 		{"mem_summary", "free -h; echo '==='; cat /proc/meminfo | head -5"},
-		{"top_cpu_procs", "ps -eo pid,ppid,user,%cpu,%mem,cmd --sort=-%cpu 2>/dev/null | head -11"},
-		{"top_mem_procs", "ps -eo pid,ppid,user,%cpu,%mem,rss,cmd --sort=-%mem 2>/dev/null | head -11"},
+		{"top_cpu_procs", "o=$(ps -eo pid,ppid,user,%cpu,%mem,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -11"},
+		{"top_mem_procs", "o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,cmd --sort=-%mem 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -11"},
 		{"io_stat", "command -v iostat >/dev/null 2>&1 && iostat -x 1 2 2>/dev/null | tail -15 || echo 'no iostat'"},
+		{"net_samples", "cat /proc/net/dev 2>/dev/null | tail -n +3; sleep 2; echo '==='; cat /proc/net/dev 2>/dev/null | tail -n +3"},
 	}
 	if !reflect.DeepEqual(perfCmds, wantPerfCmds) {
 		t.Errorf("perfCmds = %v, want %v", perfCmds, wantPerfCmds)
@@ -74,17 +76,17 @@ func TestObserveTables(t *testing.T) {
 }
 
 func TestPerfAndPortsHandlers(t *testing.T) {
-	t.Run("perf 默认全量 5 键", func(t *testing.T) {
-		got := withExec(t, []string{"l", "m", "c", "tm", "io"}, nil)
+	t.Run("perf 默认全量 6 键", func(t *testing.T) {
+		got := withExec(t, []string{"l", "m", "c", "tm", "io", "ns"}, nil)
 		text, isErr := callTool(t, perfSpec.handler(), map[string]any{"host": "localhost"})
 		if isErr {
 			t.Fatal("isError 应为 false")
 		}
-		want := `{"io_stat":"io","loadavg":"l","mem_summary":"m","top_cpu_procs":"c","top_mem_procs":"tm"}`
+		want := `{"io_stat":"io","loadavg":"l","mem_summary":"m","net_samples":"ns","top_cpu_procs":"c","top_mem_procs":"tm"}`
 		if text != want {
 			t.Fatalf("got %s, want %s", text, want)
 		}
-		wantCmds := []string{perfCmds[0].Cmd, perfCmds[1].Cmd, perfCmds[2].Cmd, perfCmds[3].Cmd, perfCmds[4].Cmd}
+		wantCmds := []string{perfCmds[0].Cmd, perfCmds[1].Cmd, perfCmds[2].Cmd, perfCmds[3].Cmd, perfCmds[4].Cmd, perfCmds[5].Cmd}
 		if !reflect.DeepEqual(*got, wantCmds) {
 			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
 		}
@@ -104,7 +106,7 @@ func TestPerfAndPortsHandlers(t *testing.T) {
 	t.Run("perf 非法 section 逐字节", func(t *testing.T) {
 		withExec(t, nil, nil)
 		text, _ := callTool(t, perfSpec.handler(), map[string]any{"host": "localhost", "section": "bogus"})
-		want := `{"error":"invalid section 'bogus'; valid: ['cpu', 'io', 'load', 'mem'] or 'all'"}`
+		want := `{"error":"invalid section 'bogus'; valid: ['cpu', 'io', 'load', 'mem', 'network'] or 'all'"}`
 		if text != want {
 			t.Fatalf("got %s, want %s", text, want)
 		}
@@ -238,8 +240,8 @@ func TestProcessesHandler(t *testing.T) {
 			t.Fatalf("got %s", text)
 		}
 		wantCmds := []string{
-			"ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null | head -21",
-			"ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10",
+			"o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -21",
+			"o=$(ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] || o=$(ps -o user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] && printf '%s\\n' \"$o\"",
 		}
 		if !reflect.DeepEqual(*got, wantCmds) {
 			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
@@ -276,7 +278,7 @@ func TestProcessesHandler(t *testing.T) {
 			map[string]any{"host": "localhost", "filter": " nginx "}); isErr {
 			t.Fatal("filter 应合法")
 		}
-		want := "ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null | grep -F -i nginx | head -21"
+		want := "o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); printf '%s\\n' \"$o\" | grep -F -i nginx | head -21"
 		if (*got)[0] != want {
 			t.Fatalf("list_cmd = %s, want %s", (*got)[0], want)
 		}

@@ -66,7 +66,7 @@ func keys(sel []cmdEntry) []string {
 }
 
 func TestSelectCmds(t *testing.T) {
-	hwAll := []string{"cpu", "memory", "disk", "lvm", "network_adapters", "virtualization"}
+	hwAll := []string{"cpu", "memory", "disk", "lvm", "network_adapters", "net_dev", "virtualization"}
 	cases := []struct {
 		name    string
 		cmds    []cmdEntry
@@ -109,12 +109,13 @@ func TestSelectCmds(t *testing.T) {
 	}
 }
 
-// ---- section 表 / opt_in 表 golden（tools.py:100-133, 158, 162-168 逐字）----
+// ---- section 表 / opt_in 表 golden（tools.py:100-133, 158, 162-168 逐字；
+// Go 侧适配新增项 net_dev/net_samples 除外，见 goSideCommands 登记）----
 
 func TestSectionTables(t *testing.T) {
 	wantHW := map[string][]string{
 		"cpu": {"cpu"}, "memory": {"memory"}, "disk": {"disk", "lvm"},
-		"network": {"network_adapters"}, "usb": {"usb_devices"}, "virt": {"virtualization"},
+		"network": {"network_adapters", "net_dev"}, "usb": {"usb_devices"}, "virt": {"virtualization"},
 	}
 	wantSys := map[string][]string{
 		"os":         {"os_version", "os_release", "platform", "kernel", "cmdline", "boot_mode", "nkvers", "glibc_version"},
@@ -147,9 +148,9 @@ func TestSectionTables(t *testing.T) {
 	if !reflect.DeepEqual(systemOptIn, map[string]bool{"kernel_modules": true, "kernel_parameters": true}) {
 		t.Errorf("systemOptIn = %v", systemOptIn)
 	}
-	if len(hardwareCmds) != 7 || len(systemCmds) != 20 || len(networkCmds) != 1 || len(securityCmds) != 7 ||
-		len(perfCmds) != 5 || len(portCmds) != 2 {
-		t.Fatalf("命令表条数 hw=%d sys=%d net=%d sec=%d perf=%d port=%d, want 7/20/1/7/5/2",
+	if len(hardwareCmds) != 8 || len(systemCmds) != 20 || len(networkCmds) != 1 || len(securityCmds) != 7 ||
+		len(perfCmds) != 6 || len(portCmds) != 2 {
+		t.Fatalf("命令表条数 hw=%d sys=%d net=%d sec=%d perf=%d port=%d, want 8/20/1/7/6/2",
 			len(hardwareCmds), len(systemCmds), len(networkCmds), len(securityCmds),
 			len(perfCmds), len(portCmds))
 	}
@@ -163,9 +164,29 @@ func TestCommandTablesVerbatimFromPython(t *testing.T) {
 	for _, table := range [][]cmdEntry{hardwareCmds, systemCmds, networkCmds, securityCmds, perfCmds, portCmds} {
 		for _, e := range table {
 			py := strings.ReplaceAll(e.Cmd, "\n", "\\n")
+			// Go 侧适配条目（goSideCommands 登记制：Alpine/BusyBox 兼容 + 计数器补采，
+			// Python 基线无原文）——反向钉死：必须登记且必须与 Python 原文不同。
+			if goSideCommands[e.Key] {
+				if strings.Contains(text, py) {
+					t.Errorf("key %q 登记为 Go 侧适配但与 Python 原文逐字相同（登记失真）:\n  %s", e.Key, e.Cmd)
+				}
+				continue
+			}
 			if !strings.Contains(text, py) {
 				t.Errorf("key %q 的命令未在 tools.py 逐字命中:\n  %s", e.Key, e.Cmd)
 			}
+		}
+	}
+	// 豁免名单反查：登记的 key 必须真实存在（防登记失真成摆设）。
+	existing := map[string]bool{}
+	for _, table := range [][]cmdEntry{hardwareCmds, systemCmds, networkCmds, securityCmds, perfCmds, portCmds} {
+		for _, e := range table {
+			existing[e.Key] = true
+		}
+	}
+	for k := range goSideCommands {
+		if !existing[k] {
+			t.Errorf("goSideCommands 登记了不存在的 key: %q", k)
 		}
 	}
 }
@@ -342,7 +363,7 @@ func TestSystemDerived(t *testing.T) {
 
 func TestHandlers(t *testing.T) {
 	t.Run("hardware 默认全量", func(t *testing.T) {
-		withExec(t, []string{"c", "m", "d", "l", "n", "v"}, nil)
+		withExec(t, []string{"c", "m", "d", "l", "n", "nd", "v"}, nil)
 		text, isErr := callTool(t, hardwareSpec.handler(), map[string]any{"host": "localhost"})
 		if isErr {
 			t.Fatal("isError 应为 false")
@@ -352,7 +373,7 @@ func TestHandlers(t *testing.T) {
 			t.Fatalf("text 非 JSON: %s", text)
 		}
 		want := map[string]any{"cpu": "c", "memory": "m", "disk": "d", "lvm": "l",
-			"network_adapters": "n", "virtualization": "v"}
+			"network_adapters": "n", "net_dev": "nd", "virtualization": "v"}
 		if !reflect.DeepEqual(out, want) {
 			t.Fatalf("got %v, want %v", out, want)
 		}

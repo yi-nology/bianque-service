@@ -16,7 +16,7 @@ var hardwareSections = map[string][]string{
 	"cpu":     {"cpu"},
 	"memory":  {"memory"},
 	"disk":    {"disk", "lvm"},
-	"network": {"network_adapters"},
+	"network": {"network_adapters", "net_dev"},
 	"usb":     {"usb_devices"},
 	"virt":    {"virtualization"},
 }
@@ -25,12 +25,26 @@ var hardwareSections = map[string][]string{
 // （Python _HARDWARE_OPT_IN）。
 var hardwareOptIn = map[string]bool{"usb_devices": true}
 
+// goSideCommands Go 侧适配新增/改写的条目 key：Python 基线（ask-ops/tools.py）无对应
+// 原文，逐字 tripwire（TestCommandTablesVerbatimFromPython）对这些 key 豁免——豁免即
+// 登记，防止静默漂移。动机：Alpine/BusyBox 兼容（busybox ps 无 -eo/--sort，GNU 形
+// 静默空输出）与网络计数器补采（/proc/net/dev）。
+var goSideCommands = map[string]bool{
+	"net_dev":     true,
+	"net_samples": true,
+	"top_cpu_procs": true,
+	"top_mem_procs": true,
+}
+
 var hardwareCmds = []cmdEntry{
 	{"cpu", "lscpu 2>/dev/null || cat /proc/cpuinfo | head -30"},
 	{"memory", "free -h; echo '==='; cat /proc/meminfo | head -10"},
 	{"disk", "lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT 2>/dev/null; echo '==='; df -h"},
 	{"lvm", "ls /dev/mapper/ 2>/dev/null; echo '==='; cat /proc/mounts 2>/dev/null | grep -i mapper"},
 	{"network_adapters", "ip -br link 2>/dev/null || ip link show; echo '==='; lspci -nn 2>/dev/null | grep -i ether || echo 'no pci nic info'"},
+	// Go 侧补采（goSideCommands）：每接口 rx/tx 字节/包/错包计数——流量速率与分布
+	// 判读的数据源（容器内 ip -br link 不带回环计数器，tools.py 原文无此采集）。
+	{"net_dev", "cat /proc/net/dev 2>/dev/null | tail -n +3"},
 	{"usb_devices", "command -v lsusb >/dev/null 2>&1 && lsusb || echo 'no lsusb'"},
 	{"virtualization", "systemd-detect-virt 2>/dev/null || echo 'unknown'; echo '==='; cat /sys/class/dmi/id/product_name 2>/dev/null || echo 'no dmi'; echo '==='; cat /sys/class/dmi/id/sys_vendor 2>/dev/null"},
 }
@@ -97,18 +111,25 @@ var securityCmds = []cmdEntry{
 }
 
 var perfSections = map[string][]string{
-	"load": {"loadavg"},
-	"mem":  {"mem_summary", "top_mem_procs"},
-	"cpu":  {"top_cpu_procs"},
-	"io":   {"io_stat"},
+	"load":    {"loadavg"},
+	"mem":     {"mem_summary", "top_mem_procs"},
+	"cpu":     {"top_cpu_procs"},
+	"io":      {"io_stat"},
+	"network": {"net_samples"},
 }
 
 var perfCmds = []cmdEntry{
 	{"loadavg", "cat /proc/loadavg; echo '==='; uptime"},
 	{"mem_summary", "free -h; echo '==='; cat /proc/meminfo | head -5"},
-	{"top_cpu_procs", "ps -eo pid,ppid,user,%cpu,%mem,cmd --sort=-%cpu 2>/dev/null | head -11"},
-	{"top_mem_procs", "ps -eo pid,ppid,user,%cpu,%mem,rss,cmd --sort=-%mem 2>/dev/null | head -11"},
+	// Go 侧改写（goSideCommands）：GNU ps -eo/--sort 在 BusyBox（Alpine）静默空输出
+	// （2>/dev/null 吞错）——先取 GNU 形，空则回退 BusyBox 列形态（无 %cpu/%mem，
+	// 排序退化为默认序）；macOS/BSD ps 同样无 --sort，走同一回退。数据优先于排序。
+	{"top_cpu_procs", "o=$(ps -eo pid,ppid,user,%cpu,%mem,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -11"},
+	{"top_mem_procs", "o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,cmd --sort=-%mem 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -11"},
 	{"io_stat", "command -v iostat >/dev/null 2>&1 && iostat -x 1 2 2>/dev/null | tail -15 || echo 'no iostat'"},
+	// Go 侧补采（goSideCommands）：双采样 /proc/net/dev（间隔 2s）——差值即各接口
+	// 收发速率，流量趋势图的数据源（模型按 network-analysis 指引做差换算）。
+	{"net_samples", "cat /proc/net/dev 2>/dev/null | tail -n +3; sleep 2; echo '==='; cat /proc/net/dev 2>/dev/null | tail -n +3"},
 }
 
 var portCmds = []cmdEntry{

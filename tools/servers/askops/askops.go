@@ -73,7 +73,7 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithDescription(`Collect hardware inventory. Includes CPU arch, memory, disk layout, LVM, network adapters, virtualization platform. USB devices are opt-in (section="usb"), excluded from default "all" (rarely needed in ops Q&A).`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("section", mcp.DefaultString("all"),
-			mcp.Description("subset to collect: cpu|memory|disk|network|usb|virt|all (default all; default excludes usb)")),
+			mcp.Description("subset to collect: cpu|memory|disk|network|usb|virt|all (default all; default excludes usb; network includes per-interface rx/tx counters from /proc/net/dev)")),
 	), hardwareSpec.handler())
 
 	r.Add(mcp.NewTool("get_system_inventory",
@@ -103,7 +103,7 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithDescription(`Collect a real-time performance snapshot. Includes load average/uptime, memory usage, top-N processes by CPU and by memory, and iostat IO summary. For answering "why is it slow / is it under load" questions.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("section", mcp.DefaultString("all"),
-			mcp.Description("subset to collect: load|mem|cpu|io|all (default all)")),
+			mcp.Description("subset to collect: load|mem|cpu|io|network|all (default all; network = two /proc/net/dev samples 2s apart, diff them for per-interface rx/tx rates)")),
 	), perfSpec.handler())
 
 	r.Add(mcp.NewTool("get_logs",

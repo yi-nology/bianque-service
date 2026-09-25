@@ -19,7 +19,7 @@
 
 ## 数据可视化（可选字段 charts）
 报告含适合图形化的量化数据时，附 `charts` 数组（数据必须来自本次真实采集，严禁编造；无合适图表就省略该字段）：
-- **折线图**（时序趋势，首选）：接口收发流量——间隔数秒两次读 `/proc/net/dev` 取差值换算速率，或用 `sar -n DEV` 历史记录，4–12 个采样点：`{"type":"line","title":"eth0 流量","unit":"MB/s","series":[{"label":"rx","points":[{"t":"14:00","v":12.4},…]},{"label":"tx","points":[…]}]}`
+- **折线图**（时序趋势，首选）：接口收发流量——用 `get_performance_snapshot(section="network")` 取间隔 2s 的 `/proc/net/dev` 双采样，对同一接口前后两列 rx/tx 做差换算速率（容器内仅 lo/eth0 属正常，画真实存在的接口），4–12 个采样点：`{"type":"line","title":"eth0 流量","unit":"MB/s","series":[{"label":"rx","points":[{"t":"14:00","v":12.4},…]},{"label":"tx","points":[…]}]}`
 - **柱状图**（类目对比，如 TOP 进程/目录/账号的量级排行）：`{"type":"bar","title":"TOP5 进程 CPU 占用","unit":"%","series":[{"label":"cpu%","points":[{"t":"mysqld","v":132.5},{"t":"node","v":88.2},…]}]}`（3–10 个类目，按值降序）
 - **饼图**（计数构成，如各监听端口连接数分布）：`{"type":"pie","title":"连接分布","unit":"条","items":[{"label":":443","value":120},…]}`
 - **拓扑图**（连接/调用关系，如本机服务与远端依赖的连接拓扑）：`{"type":"topo","title":"服务连接拓扑","nodes":[{"id":"local","label":"本机:443","status":"ok","group":"本端"},{"id":"db","label":"db-01:3306","status":"down","group":"远端"}],"edges":[{"from":"local","to":"db","label":"ESTAB 12"}]}`（status 取 ok|warn|down；group 为分层名，节点 ≤16、边 ≤24，只画本次采集确认的连接）

@@ -163,13 +163,23 @@ func processesHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultText(errText(invalidSortMsg(sortArg))), nil
 		}
 		filter := req.GetString("filter", "")
-		listCmd := fmt.Sprintf("ps -eo pid,ppid,user,%%cpu,%%mem,rss,stat,start,cmd --sort=%s 2>/dev/null | head -21", sortFlag)
+		// GNU ps -eo/--sort 在 BusyBox（Alpine）/BSD（macOS）静默空输出（2>/dev/null
+		// 吞错，实弹 2026-09-25 215 容器 get_processes 全空）——先取 GNU 形，空则回退
+		// BusyBox 列形态（无 %cpu/%mem，排序退化为默认序）；filter 在选型后统一施加，
+		// 两形态过滤语义一致（与 perfCmds top_*_procs 同款，2026-09-25 tools 实弹批次）。
+		gnu := fmt.Sprintf("ps -eo pid,ppid,user,%%cpu,%%mem,rss,stat,start,cmd --sort=%s 2>/dev/null", sortFlag)
+		busybox := "ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null"
+		var listCmd string
 		if f := strings.TrimSpace(filter); f != "" {
-			listCmd = fmt.Sprintf("ps -eo pid,ppid,user,%%cpu,%%mem,rss,stat,start,cmd --sort=%s 2>/dev/null | grep -F -i %s | head -21", sortFlag, shellQuote(f))
+			q := shellQuote(f)
+			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); printf '%%s\n' "$o" | grep -F -i %s | head -21`, gnu, busybox, q)
+		} else {
+			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); [ -n "$o" ] && printf '%%s\n' "$o" | head -21`, gnu, busybox)
 		}
+		procsByUser := `o=$(ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] || o=$(ps -o user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] && printf '%s\n' "$o"`
 		sel := []cmdEntry{
 			{"process_list", listCmd},
-			{"procs_by_user", "ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10"},
+			{"procs_by_user", procsByUser},
 		}
 		return mcp.NewToolResultText(marshalStr(runSelected(host, sel))), nil
 	}

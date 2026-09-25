@@ -109,10 +109,27 @@ export interface ChartSeriesVM {
   points: ChartPointVM[];
 }
 
+export type ChartNodeStatus = 'ok' | 'warn' | 'down';
+
+export interface ChartNodeVM {
+  id: string;
+  label: string;
+  status?: ChartNodeStatus;
+  group?: string;
+}
+
+export interface ChartEdgeVM {
+  from: string;
+  to: string;
+  label?: string;
+  status?: ChartNodeStatus;
+}
+
 export type ChartSpecVM =
   | { kind: 'pie'; title: string; unit?: string; items: ChartItemVM[] }
   | { kind: 'line'; title: string; unit?: string; series: ChartSeriesVM[] }
-  | { kind: 'bar'; title: string; unit?: string; series: ChartSeriesVM[] }; // 柱状图：类目对比，多系列=分组柱
+  | { kind: 'bar'; title: string; unit?: string; series: ChartSeriesVM[] } // 柱状图：类目对比，多系列=分组柱
+  | { kind: 'topo'; title: string; nodes: ChartNodeVM[]; edges: ChartEdgeVM[] }; // 拓扑图：部署/依赖关系，节点按 group 分层列排
 
 export interface PlanReport {
   agent_name: string;

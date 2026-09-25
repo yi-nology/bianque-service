@@ -126,6 +126,78 @@ describe('normalizeCharts bar', () => {
   });
 });
 
+describe('normalizeCharts topo', () => {
+  const asTopo = (s: ChartSpecVM): Extract<ChartSpecVM, { kind: 'topo' }> => s as Extract<ChartSpecVM, { kind: 'topo' }>;
+
+  it('topo 正常解析：节点 id/label、状态、group；边端点按 id 解析', () => {
+    const out = normalizeCharts([
+      {
+        type: 'topo',
+        title: '服务部署拓扑',
+        nodes: [
+          { id: 'nginx', label: 'Nginx', status: 'ok', group: '接入层' },
+          { id: 'app', label: 'app-01', status: 'down', group: '应用层' },
+        ],
+        edges: [{ from: 'nginx', to: 'app', label: '反代' }],
+      },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: 'topo', title: '服务部署拓扑' });
+    const topo = asTopo(out[0]);
+    expect(topo.nodes).toHaveLength(2);
+    expect(topo.nodes[1]).toMatchObject({ id: 'app', label: 'app-01', status: 'down', group: '应用层' });
+    expect(topo.edges).toEqual([{ from: 'nginx', to: 'app', label: '反代', status: undefined }]);
+  });
+
+  it('类型别名归一：deployment/topology/architecture→topo；缺 type 按 nodes+edges 推断；仅 nodes 也推断 topo', () => {
+    const g = { nodes: [{ id: 'a' }], edges: [{ from: 'a', to: 'a' }] };
+    for (const type of ['topo', 'topology', 'architecture', 'deployment', '拓扑图']) {
+      expect(normalizeCharts([{ type, ...g }])[0].kind).toBe('topo');
+    }
+    expect(normalizeCharts([{ ...g }])[0].kind).toBe('topo'); // 缺 type 推断
+    expect(normalizeCharts([{ type: 'topo', nodes: [{ id: 'a' }] }])[0].kind).toBe('topo'); // 仅 nodes
+  });
+
+  it('漂移容错：id/label 互回退、状态词归一（healthy/error/警告）、source/target 键回退、label 索引解析边', () => {
+    const out = normalizeCharts([
+      {
+        type: 'deployment',
+        nodes: [
+          { name: 'cache', state: '警告' },
+          { label: 'MySQL', status: 'healthy' },
+          { label: '孤儿', status: 'error' },
+        ],
+        edges: [
+          { source: 'cache', target: 'MySQL' },
+          { from: 'cache', to: 'MySQL' },
+          { from: 'cache', to: '幽灵' },
+        ],
+      },
+    ]);
+    expect(out).toHaveLength(1);
+    const topo = asTopo(out[0]);
+    expect(topo.nodes).toHaveLength(3);
+    expect(topo.nodes[0]).toMatchObject({ id: 'cache', label: 'cache', status: 'warn' });
+    expect(topo.nodes[1]).toMatchObject({ id: 'MySQL', status: 'ok' });
+    expect(topo.nodes[2]).toMatchObject({ id: '孤儿', status: 'down' });
+    expect(topo.edges).toHaveLength(2); // 幽灵端点解析不到，整条剔除
+    expect(topo.edges[0]).toMatchObject({ from: 'cache', to: 'MySQL', status: undefined });
+  });
+
+  it('脏数据剔除：无有效节点剔除 spec；空端点边、重复 id 去重、垃圾元素跳过', () => {
+    expect(normalizeCharts([{ type: 'topo', nodes: [{}, { id: '' }], edges: [] }])).toHaveLength(0);
+    const out = normalizeCharts([
+      {
+        type: 'topo',
+        nodes: [{ id: 'a', label: 'A' }, { id: 'a', label: 'A2' }],
+        edges: [{ from: '', to: 'a' }, { from: 'a' }, 'junk'],
+      },
+    ]);
+    expect(asTopo(out[0]).nodes).toHaveLength(1); // 重复 id 首个胜出
+    expect(asTopo(out[0]).edges).toHaveLength(0); // 空端点边丢弃
+  });
+});
+
 describe('fmtNum', () => {
   it('智能小数位', () => {
     expect(fmtNum(123.4)).toBe('123');

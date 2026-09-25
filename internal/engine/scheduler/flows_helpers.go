@@ -177,6 +177,30 @@ func groupFindingsByDomain(findings []patrolFinding, groupDomain map[string]stri
 	return byDomain
 }
 
+// findingsDomainChart 巡检/健康检查确定性可视化：findings 按域计数饼图。
+// 数据全部来自结构化 findings（检查器实测），零 LLM 编造面；标签取域 slug 尾段；
+// 计数降序、同数按标签字典序（确定性，测试可断言）。无 findings 返回 nil（零异常不画图）。
+func findingsDomainChart(title string, byDomain map[string][]patrolFinding) *protocol.ChartSpec {
+	if len(byDomain) == 0 {
+		return nil
+	}
+	items := make([]protocol.ChartItem, 0, len(byDomain))
+	for slug, fs := range byDomain {
+		label := slug
+		if i := strings.LastIndex(slug, "/"); i >= 0 {
+			label = slug[i+1:]
+		}
+		items = append(items, protocol.ChartItem{Label: label, Value: float64(len(fs))})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Value != items[j].Value {
+			return items[i].Value > items[j].Value
+		}
+		return items[i].Label < items[j].Label
+	})
+	return &protocol.ChartSpec{Type: "pie", Title: title, Unit: "条", Items: items}
+}
+
 // explainInvolvedDomains 涉事域解释子步（巡检 analyzerFirst/健康检查共用，批次二十八
 // 收敛）：域指令映射 → 插拔过滤 → 逐域 fanout 解释（findings JSON 附证据原文）。
 // leadFmt 为 findings 计数句（%d 占位，两路口径各异）；「逐条对应 analyzer_id、禁止

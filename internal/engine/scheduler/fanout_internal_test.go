@@ -28,3 +28,29 @@ func TestRunFanoutChildRecoversPanic(t *testing.T) {
 		t.Fatalf("收敛报告应归属故障子域: %+v", rep.AgentName)
 	}
 }
+
+// T-findings-chart 巡检确定性可视化：按域计数饼图、降序+同数标签字典序、slug 尾段标签、
+// 空 findings 返回 nil（零异常不画图）。
+func TestFindingsDomainChart(t *testing.T) {
+	byDomain := map[string][]patrolFinding{
+		"specialists/network-analysis": {{Group: "net"}, {Group: "net"}},
+		"specialists/io-analysis":      {{Group: "io"}},
+		"specialists/memory-analysis":  {{Group: "mem"}},
+	}
+	c := findingsDomainChart("巡检异常项分布", byDomain)
+	if c == nil || c.Type != "pie" || c.Title != "巡检异常项分布" || c.Unit != "条" {
+		t.Fatalf("图表规格异常: %+v", c)
+	}
+	want := []struct {
+		label string
+		val   float64
+	}{{"network-analysis", 2}, {"io-analysis", 1}, {"memory-analysis", 1}}
+	for i, w := range want {
+		if c.Items[i].Label != w.label || c.Items[i].Value != w.val {
+			t.Fatalf("第 %d 项应为 %s=%v: %+v", i, w.label, w.val, c.Items[i])
+		}
+	}
+	if findingsDomainChart("空", nil) != nil || findingsDomainChart("空", map[string][]patrolFinding{}) != nil {
+		t.Fatal("空 findings 应返回 nil")
+	}
+}

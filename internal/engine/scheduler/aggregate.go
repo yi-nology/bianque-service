@@ -8,7 +8,8 @@ import (
 )
 
 // Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：
-// evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；confidence 取最低；executed_steps 汇总。
+// evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；charts 同语义透传
+// （去重+上限）；confidence 取最低；executed_steps 汇总。
 // 第二返回值为执行建议来源 slug（第一个 action != none && requires_approval 的子报告 AgentName；无则空串）。
 func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, string) {
 	agg := protocol.Report{
@@ -27,6 +28,8 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 	for _, r := range reports {
 		// evidence 透传（不二次提炼）。
 		agg.Evidence = append(agg.Evidence, r.Evidence...)
+		// charts 可视化附件透传（visualization 跟着证据走，改写=篡改采集数据）。
+		agg.Charts = mergeCharts(agg.Charts, r.Charts)
 		// executed_steps 汇总（含子 agent 自身 slug）。
 		agg.ExecutedSteps = append(agg.ExecutedSteps, r.ExecutedSteps...)
 		if r.Conclusion != "" {
@@ -69,6 +72,35 @@ func joinNonEmpty(a, b, sep string) string {
 		return a
 	}
 	return a + sep + b
+}
+
+// mergeCharts 可视化附件透传合并：Type+Title 去重（无标题不判重）、总量上限防刷屏。
+// charts 是锦上添花的展示字段——聚合/合议只做忠实承载，绝不改写子报告的图数据。
+func mergeCharts(base []protocol.ChartSpec, extra ...[]protocol.ChartSpec) []protocol.ChartSpec {
+	const chartCap = 8
+	out := base
+	seen := make(map[string]bool, len(base))
+	for _, c := range base {
+		if c.Title != "" {
+			seen[c.Type+"|"+c.Title] = true
+		}
+	}
+	for _, src := range extra {
+		for _, c := range src {
+			if len(out) >= chartCap {
+				return out
+			}
+			if c.Title != "" {
+				key := c.Type + "|" + c.Title
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+			}
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // StubReport 占位专家固定报告（kind=stub，验证派发与协议往返；Phase② 替换真实实现）。

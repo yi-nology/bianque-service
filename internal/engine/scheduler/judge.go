@@ -240,6 +240,8 @@ func mergeJudge(judge, orig *protocol.Report) *protocol.Report {
 	out.Symptom = orig.Symptom
 	out.Evidence = append(append([]protocol.Evidence{}, orig.Evidence...), judge.Evidence...)
 	out.ExecutedSteps = append(append(protocol.StringList{}, orig.ExecutedSteps...), judge.ExecutedSteps...)
+	// charts 同 evidence 语义：orig 在前合议在后，去重透传（子专家画的图不能被合议吃掉）。
+	out.Charts = mergeCharts(orig.Charts, judge.Charts)
 	if orig.Recommendation != nil {
 		rec := *orig.Recommendation
 		out.Recommendation = &rec

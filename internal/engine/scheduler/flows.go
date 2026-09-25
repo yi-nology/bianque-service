@@ -291,6 +291,10 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	report.Symptom = symptomLine(sess.Host, input)
 	report.Domain = "巡检"
 	report.Summary += summaryNote
+	// 确定性可视化：findings 按域分布饼图（数据来自检查器实测，零编造面）。
+	if c := findingsDomainChart("巡检异常项分布", byDomain); c != nil {
+		report.Charts = mergeCharts(report.Charts, []protocol.ChartSpec{*c})
+	}
 	if len(disabled) > 0 {
 		report.Summary += "（涉事域已停用跳过：" + strings.Join(disabled, "、") + "）"
 	}
@@ -369,6 +373,10 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 		merged.Summary += "，涉事域已停用跳过：" + strings.Join(disabled, "、")
 	}
 	merged.Summary += "）"
+	// 确定性可视化：findings 按域分布饼图（与巡检 analyzer_first 同源同语义）。
+	if c := findingsDomainChart("健康检查异常项分布", byDomain); c != nil {
+		merged.Charts = mergeCharts(merged.Charts, []protocol.ChartSpec{*c})
+	}
 	s.finalizePatrolStep(ctx, sess, &topID, merged)
 	return merged, nil
 }

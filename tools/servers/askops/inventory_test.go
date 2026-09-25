@@ -191,6 +191,9 @@ func TestCommandTablesVerbatimFromPython(t *testing.T) {
 	}
 }
 
+// goSideTools Go 侧新增工具（Python 基线无对应，描述豁免逐字 tripwire）：登记制防漂移。
+var goSideTools = map[string]bool{"get_dir_usage": true}
+
 // ---- Python 风格渲染：repr 列表 / repr 字符串 ----
 
 func TestPyList(t *testing.T) {
@@ -457,7 +460,7 @@ func TestRegister(t *testing.T) {
 		"get_hardware_inventory", "get_system_inventory",
 		"get_network_inventory", "get_security_inventory",
 		"get_performance_snapshot", "get_logs", "get_processes",
-		"probe_host", "get_listening_ports",
+		"probe_host", "get_listening_ports", "get_dir_usage",
 	}
 	if len(metas) != len(wantNames) {
 		t.Fatalf("注册 %d 个工具, want %d", len(metas), len(wantNames))
@@ -471,7 +474,13 @@ func TestRegister(t *testing.T) {
 		}
 		if strings.TrimSpace(m.Desc) == "" {
 			t.Errorf("%s 描述为空", wantNames[i])
-		} else if !strings.Contains(text, m.Desc) {
+			continue
+		}
+		// Go 侧新增工具（Python 基线无对应）：描述无原文可钉，登记制豁免。
+		if goSideTools[wantNames[i]] {
+			continue
+		}
+		if !strings.Contains(text, m.Desc) {
 			t.Errorf("%s 描述未在 tools.py 逐字命中:\n  %s", wantNames[i], m.Desc)
 		}
 	}

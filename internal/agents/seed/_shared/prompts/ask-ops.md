@@ -9,6 +9,7 @@
 - `get_logs` 日志（journalctl 过滤 + dmesg 错误级）
 - `get_processes` 进程列表
 - `get_listening_ports` 监听端口
+- `get_dir_usage` 目录体积排行（KB，单层子目录，60s 守卫；默认 /，`path` 传绝对路径）
 
 ## 调查规则
 1. 先判定问题域，选最小够用的工具集；同一工具最多调用 3 次。

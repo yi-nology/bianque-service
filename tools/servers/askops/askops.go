@@ -140,4 +140,13 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithDescription(`List listening TCP and UDP ports with the owning process where available. For answering "what is listening / is port X open" questions.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), portSpec.handler())
+
+	// Go 侧新增（Python 基线无对应，goSideTools 登记）：目录体积单层排行。
+	r.Add(mcp.NewTool("get_dir_usage",
+		serverkit.ReadOnly(),
+		mcp.WithDescription(`Top-level directory size ranking (KB) under a path: one-shot du -x -d 1 -k with a 60s guard, sorted descending. For answering "which directories take the most space" — pair with df for mount-point usage. Note: scans may be truncated on huge trees (60s timeout).`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("path", mcp.DefaultString("/"),
+			mcp.Description("absolute path to scan (e.g. /, /var, /home); -x stays on one filesystem")),
+	), dirUsageHandler())
 }

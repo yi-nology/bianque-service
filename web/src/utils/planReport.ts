@@ -89,6 +89,31 @@ export function parsePlanReport(raw: unknown): PlanReport | null {
   };
 }
 
+// collectChartsFromSteps 从各环节报告（steps[].report = plan_report JSON）聚合「关键
+// 图表」：终态报告卡（ReportCard 纯 Markdown）自身不含图表，图表散落在执行过程的
+// 本步结果里——汇总到答案面免钻步骤。去重（kind+title 同名保留首现）、保步骤序、
+// cap 截断（默认 6，防多环节长会话图表刷屏）。解析失败的 report 静默跳过。
+export function collectChartsFromSteps(
+  steps: { report?: string }[] | undefined,
+  cap = 6,
+): NonNullable<PlanReport['charts']> {
+  const out: NonNullable<PlanReport['charts']> = [];
+  if (!steps) return out;
+  const seen = new Set<string>();
+  for (const s of steps) {
+    if (!s.report) continue;
+    const parsed = parsePlanReport(s.report);
+    for (const c of parsed?.charts ?? []) {
+      const key = `${c.kind}|${c.title ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(c);
+      if (out.length >= cap) return out;
+    }
+  }
+  return out;
+}
+
 // 解析失败时的原文兜底：字符串若是 JSON 先美化（风控报告等常为单行串），对象美化打印。
 export function rawText(raw: unknown): string {
   if (typeof raw === 'string') {

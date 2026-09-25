@@ -10,6 +10,8 @@ import { useTypewriter } from '../../hooks/useTypewriter';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { copyText } from '../../utils/clipboard';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
+import { ChartBlock } from '../charts/ChartBlock';
+import type { ChartSpecVM } from '../../types/domain';
 
 // react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
 const Markdown = lazy(() => import('./Markdown'));
@@ -19,11 +21,13 @@ export function ReportCard({
   markdown,
   animate,
   verdicts,
+  charts,
 }: {
   sessionID?: string;
   markdown: string;
   animate?: boolean;
   verdicts?: { agent: string; stance: string; reason?: string }[]; // 合议裁决（verdict_judged 留痕，无则不出区块）
+  charts?: ChartSpecVM[]; // 关键图表（执行过程 plan_report.charts 聚合；空=不出区块）
 }) {
   const { message } = AntApp.useApp();
   const { text, typing } = useTypewriter(markdown, animate !== false);
@@ -51,6 +55,20 @@ export function ReportCard({
           <Markdown text={text} />
         </Suspense>
       </div>
+      {/* 关键图表（来自执行过程各环节 plan_report.charts 聚合）：终态报告是纯 Markdown，
+          图表此前只能钻执行过程才看得到——汇总到答案面，读报告即见数据面。 */}
+      {charts && charts.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
+            关键图表（来自执行过程）
+          </Typography.Text>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 8 }}>
+            {charts.map((c, i) => (
+              <ChartBlock key={`${c.kind}-${c.title ?? i}`} spec={c} />
+            ))}
+          </div>
+        </div>
+      )}
       {Array.isArray(verdicts) && verdicts.length > 0 && (
         <div style={{ marginTop: 8 }}>
           <Typography.Text type="secondary">专家交叉复核：</Typography.Text>

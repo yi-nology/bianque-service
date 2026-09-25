@@ -706,3 +706,15 @@ body {
   0% { box-shadow: 0 0 0 3px rgba(250, 173, 20, 0.55); }
   100% { box-shadow: 0 0 0 3px rgba(250, 173, 20, 0); }
 }
+
+/* ── 报告图表入场（报告内图表体验批次）：淡入+微上移，缓和不喧宾；reduced-motion 直关 ── */
+.chart-enter {
+  animation: chart-enter 0.28s ease-out both;
+}
+@keyframes chart-enter {
+  0% { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-enter { animation: none; }
+}

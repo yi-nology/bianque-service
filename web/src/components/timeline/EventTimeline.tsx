@@ -11,7 +11,8 @@ import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
-import type { TimelineItem } from '../../types/domain';
+import type { ChartSpecVM, TimelineItem } from '../../types/domain';
+import { collectChartsFromSteps } from '../../utils/planReport';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
@@ -164,6 +165,7 @@ function findTextOf(it: TimelineItem): string {
 function toTimelineItem(
   item: TimelineItem,
   verdicts?: { agent: string; stance: string; reason?: string }[],
+  charts?: ChartSpecVM[],
 ): TimelineItemProps {
   switch (item.kind) {
     case 'session-start':
@@ -252,7 +254,7 @@ function toTimelineItem(
     case 'verdict':
       return { color: 'cyan', children: fadeUp(<VerdictCard node={item} />) };
     case 'report':
-      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} verdicts={verdicts} />) };
+      return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} verdicts={verdicts} charts={charts} />) };
   }
 }
 
@@ -268,6 +270,9 @@ export function EventTimeline() {
   // buildTimeline 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
   // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
   const throttledEvents = useThrottledValue(events, 100);
+  // 关键图表聚合（报告内图表体验）：终态报告卡是纯 Markdown，各环节 plan_report 的
+  // charts 只在本步结果里——汇总到报告卡免钻步骤。steps 变化（终态落齐）时重算。
+  const reportCharts = useMemo(() => collectChartsFromSteps(steps), [steps]);
   const items = useMemo(
     () => (session ? buildTimeline(session, steps, throttledEvents, approvals, report) : []),
     [session, steps, throttledEvents, approvals, report],
@@ -396,7 +401,7 @@ export function EventTimeline() {
     };
     for (const seg of rounds) {
       if (seg.kind === 'item' && seg.item) {
-        push(toTimelineItem(seg.item, verdicts), findTextOf(seg.item));
+        push(toTimelineItem(seg.item, verdicts, reportCharts), findTextOf(seg.item));
         continue;
       }
       const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
@@ -405,7 +410,7 @@ export function EventTimeline() {
         texts.push('');
         continue;
       }
-      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts), findTextOf(it));
+      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts, reportCharts), findTextOf(it));
       if (seg.collapsible) {
         const collapseProps = roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false })));
         props.push(collapseProps);
@@ -529,7 +534,7 @@ export function EventTimeline() {
           ) : (
             <>
               <StepTree roots={treeRoots} />
-              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} />}
+              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} />}
             </>
           )
         ) : view === 'thoughts' ? (

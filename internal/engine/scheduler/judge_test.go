@@ -178,3 +178,23 @@ func TestMergeJudgeRecommendationOwnership(t *testing.T) {
 		t.Fatalf("judge=nil 浅拷贝应保留 orig 建议: %+v", cp.Recommendation)
 	}
 }
+
+// T-merge-charts 合议合并不吃掉子专家画的图：orig 在前、合议在后、同名去重。
+func TestMergeJudgeChartsPassthrough(t *testing.T) {
+	orig := &protocol.Report{AgentName: "specialists/io-analysis", Charts: []protocol.ChartSpec{
+		{Type: "pie", Title: "磁盘用量分布"},
+	}}
+	judge := &protocol.Report{AgentName: "workflow/verdict-judge", Charts: []protocol.ChartSpec{
+		{Type: "pie", Title: "磁盘用量分布"},  // 同名：去重
+		{Type: "topo", Title: "故障传播路径"}, // 异名：保留
+	}}
+	out := mergeJudge(judge, orig)
+	if len(out.Charts) != 2 || out.Charts[0].Title != "磁盘用量分布" || out.Charts[1].Type != "topo" {
+		t.Fatalf("charts 应 orig+judge 去重合并: %+v", out.Charts)
+	}
+	// judge 为 nil：原样返回 orig（charts 保留）。
+	out2 := mergeJudge(nil, orig)
+	if len(out2.Charts) != 1 {
+		t.Fatalf("judge=nil 应原样透传: %+v", out2.Charts)
+	}
+}

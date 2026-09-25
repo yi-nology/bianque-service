@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { collectChartsFromSteps } from './planReport';
+import type { StepView } from '../types/api';
+
+// plan_report JSON 夹具（charts 经 normalizeCharts 归一后仍存活的最小形态：
+// pie 需 items[value>0]、line 需 series[points>=2]）
+const reportWith = (charts: unknown[]): string =>
+  JSON.stringify({
+    agent_name: 'a', conclusion: 'c', confidence: 'high', summary: 's',
+    charts,
+  });
+
+const pie = (title: string) => ({ type: 'pie', title, items: [{ label: 'a', value: 3 }, { label: 'b', value: 1 }] });
+const line = (title: string) => ({
+  kind: 'line', title,
+  series: [{ label: 'x', points: [{ t: '10:00', v: 1 }, { t: '10:05', v: 2 }] }],
+});
+
+describe('collectChartsFromSteps', () => {
+  it('聚合各环节 charts 并保步骤序', () => {
+    const steps = [
+      { report: reportWith([pie('CPU 占比')]) },
+      { report: reportWith([line('负载趋势')]) },
+    ] as unknown as StepView[];
+    const out = collectChartsFromSteps(steps);
+    expect(out.map((c) => c.title)).toEqual(['CPU 占比', '负载趋势']);
+  });
+
+  it('同 kind+title 去重保留首现', () => {
+    const steps = [
+      { report: reportWith([pie('CPU 占比')]) },
+      { report: reportWith([pie('CPU 占比'), { type: 'bar', title: '对比', series: [{ label: 'x', points: [{ t: 'a', v: 1 }] }] }]) },
+    ] as unknown as StepView[];
+    const out = collectChartsFromSteps(steps);
+    expect(out).toHaveLength(2);
+    expect(out.map((c) => c.title)).toEqual(['CPU 占比', '对比']);
+  });
+
+  it('cap 截断与空/坏 report 跳过', () => {
+    const steps = [
+      { report: 'not-a-report' },
+      { report: undefined },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        report: reportWith([pie(`图${i}`)]),
+      })),
+    ] as unknown as StepView[];
+    const out = collectChartsFromSteps(steps, 6);
+    expect(out).toHaveLength(6);
+    expect(collectChartsFromSteps(undefined)).toHaveLength(0);
+  });
+});

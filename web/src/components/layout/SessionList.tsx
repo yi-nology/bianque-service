@@ -83,12 +83,17 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       return next;
     });
   const listRef = useRef<HTMLDivElement>(null);
+  // 每个选中会话只滚一次：数据未到（⌘K/深链比 10s 轮询先到）时保持 pending，
+  // sessions 到货后补滚；此后轮询刷新不再反复把用户拽回选中行。
+  const scrolledForRef = useRef<string | null>(null);
 
-  // 选中会话跟随：⌘K/深链/回链打开的会话滚进可视区（block:nearest 不打扰当前滚动位置）。
   useEffect(() => {
-    if (!selectedId) return;
-    listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [selectedId]);
+    if (!selectedId || scrolledForRef.current === selectedId) return;
+    const el = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
+    if (!el) return;
+    scrolledForRef.current = selectedId;
+    el.scrollIntoView({ block: 'nearest' });
+  }, [selectedId, sessions]);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -165,6 +170,8 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
               const arr = groups.get(g);
               if (!arr?.length) return null;
               const isCollapsed = !searching && collapsedGroups.has(g);
+              // 折叠组里藏着当前选中会话：组头亮提示点，选中不因折叠「失踪」
+              const hasSelectedInside = isCollapsed && arr.some((s) => s.session_id === selectedId);
               return (
                 <div key={g}>
                   <button
@@ -172,10 +179,13 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                     className={`history-group-head${isCollapsed ? ' collapsed' : ''}`}
                     onClick={() => toggleGroup(g)}
                     aria-expanded={!isCollapsed}
-                    aria-label={`${isCollapsed ? '展开' : '折叠'}${g}分组（${arr.length} 个会话）`}
+                    aria-label={`${isCollapsed ? '展开' : '折叠'}${g}分组（${arr.length} 个会话${
+                      hasSelectedInside ? '，含选中会话' : ''
+                    }）`}
                   >
                     <RightOutlined className="history-group-caret" />
                     <span className="history-group-label">{g}</span>
+                    {hasSelectedInside && <span className="history-group-dot" aria-hidden="true" />}
                     <span className="history-group-count">{arr.length}</span>
                   </button>
                   {!isCollapsed &&
@@ -185,6 +195,14 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                         className={`history-item fade-up${s.session_id === selectedId ? ' active' : ''}`}
                         data-selected={s.session_id === selectedId || undefined}
                         onClick={() => selectSession(s.session_id)}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          // 键盘可达：行是 div 无原生激活语义，Enter/Space 等价点击
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            selectSession(s.session_id);
+                          }
+                        }}
                       >
                         <Tooltip
                           title={

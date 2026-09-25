@@ -1,5 +1,6 @@
-// SessionHistory 组件测试（jsdom）：时间分组折叠/持久化/过滤强制展开/选中跟随滚动。
-// store 用真实 zustand（setState 注入夹具），不 mock——分组映射与折叠持久化都走生产路径。
+// SessionHistory 组件测试（jsdom）：时间分组折叠/持久化/过滤强制展开/选中跟随滚动/
+// 折叠组选中提示点/键盘选中/深链数据后到补滚。
+// store 用真实 zustand（setState 注入夹具），仅 api 层 mock（键盘选中会触发详情拉取）。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntApp } from 'antd';
@@ -7,6 +8,14 @@ import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 import { SessionHistory } from './SessionList';
 import { useSessionStore } from '../../store/sessionStore';
 import type { SessionSummary } from '../../types/api';
+
+vi.mock('../../api/sessions', () => ({
+  deleteSession: vi.fn(async () => ({})),
+  renameSession: vi.fn(async () => ({})),
+  // 详情拉取永不落定：键盘选中用例只关心 selectedId 落store，不关心后续链路
+  getSession: vi.fn(() => new Promise(() => {})),
+  listSessions: vi.fn(async () => ({ sessions: [] })),
+}));
 
 const COLLAPSED_KEY = 'bq.console.historyGroupsCollapsed';
 
@@ -125,5 +134,46 @@ describe('SessionHistory 侧栏会话历史', () => {
     seedStore([]);
     render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
     expect(screen.getByText(/暂无会话/)).toBeTruthy();
+  });
+
+  it('折叠组含选中会话：组头亮提示点 + aria 提示，展开后消失', () => {
+    seedStore([todayRow, oldRow], 's-today');
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    fireEvent.click(screen.getByRole('button', { name: /折叠今天分组/ }));
+    const head = screen.getByRole('button', { name: /展开今天分组（1 个会话，含选中会话）/ });
+    expect(head.querySelector('.history-group-dot')).toBeTruthy();
+    // 非选中所在组（保持展开态）不亮点
+    expect(screen.getByRole('button', { name: /折叠更早分组/ }).querySelector('.history-group-dot')).toBeNull();
+    // 展开后行可见，提示点消失
+    fireEvent.click(screen.getByRole('button', { name: /展开今天分组/ }));
+    expect(screen.getByText('今晚会话')).toBeTruthy();
+    expect(document.querySelector('.history-group-dot')).toBeNull();
+  });
+
+  it('键盘可达：行聚焦后 Enter 选中（store selectedId 落账）', () => {
+    seedStore([todayRow, oldRow]);
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    const row = screen.getByText('陈年会话').closest('.history-item')!;
+    expect(row.getAttribute('tabindex')).toBe('0');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(useSessionStore.getState().selectedId).toBe('s-old');
+    expect(row.className).toContain('active');
+  });
+
+  it('深链数据后到：sessions 到货补滚一次，轮询刷新不重滚', () => {
+    seedStore([], 's-old');
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    const spy = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const before = spy.mock.calls.length;
+    // 10s 轮询把列表送来 → 补滚
+    act(() => {
+      seedStore([todayRow, oldRow], 's-old');
+    });
+    expect(spy.mock.calls.length).toBe(before + 1);
+    // 后续轮询刷新（新数组同选中）→ 不再拽回
+    act(() => {
+      seedStore([todayRow, oldRow], 's-old');
+    });
+    expect(spy.mock.calls.length).toBe(before + 1);
   });
 });

@@ -277,13 +277,32 @@ body {
   background: var(--bg-nav-active);
 }
 
-/* 会话行悬浮操作（重命名/删除）：默认隐藏，hover 浮现 */
+/* 会话行操作（重命名/删除）：默认透明禁命中，hover 或键盘 focus-within 浮现——
+   旧 display:none 会把操作钮整个摘出 Tab 序，键盘用户永远够不到。 */
 .history-item .history-item-actions {
-  display: none;
-  flex: none;
-}
-.history-item:hover .history-item-actions {
   display: inline-flex;
+  opacity: 0;
+  pointer-events: none;
+}
+.history-item:hover .history-item-actions,
+.history-item:focus-within .history-item-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 行聚焦环（div 无默认 focus 样式；offset 内缩避免贴边裁切） */
+.history-item:focus-visible {
+  outline: 2px solid #5b8ff6;
+  outline-offset: -2px;
+}
+
+/* 折叠组头提示点：组内藏着当前选中会话 */
+.history-group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d48806;
+  flex: none;
 }
 
 .side-footer {

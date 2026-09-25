@@ -28,6 +28,14 @@
   - 测试：`SessionList.test.tsx` 新增 6 用例（分组渲染与选中标记/折叠/持久化重挂载/
     过滤强制展开/scrollIntoView 跟随/空态），vitest 194/194；8947 隔离实例浏览器
     实弹：折叠刷新保持、sticky 悬停遮底、短窗口导航收缩滚动+footer 钉底全过。
+- **侧栏二轮打磨**（同日续批）：折叠组藏着当前选中会话时组头亮金色提示点+
+  aria「含选中会话」（选中不再因折叠失踪，展开即消失）；选中跟随改「每个会话只滚
+  一次」pending 机制——⌘K/深链比 10s 轮询先到时等 sessions 到货补滚，此后轮询刷新
+  不再把用户拽回选中行；会话行键盘可达（tabIndex+Enter/Space 等价点击），行操作钮
+  显隐从 `display:none` 改 `opacity+pointer-events`（旧法把重命名/删除整个摘出 Tab
+  序，键盘用户永远够不到；`focus-within` 聚焦行时浮现）+ 行 `:focus-visible` 焦点环；
+  导航「访问日志/邀请码」补缺失图标（Audit/Gift，此前纯文字与全列不一致）。
+  测试 +3 用例（提示点/键盘选中/深链补滚一次），vitest 197/197。
 
 ### Fixed
 - **ask-ops 新增 `get_dir_usage` 目录体积排行**（tools/servers/askops，8a23c83）：

@@ -45,9 +45,10 @@
   状态描边、无 NaN 坐标）+ `TestAggregateChartsPassthrough`（去重/无标题不判重/
   上限 8）+ `TestMergeJudgeChartsPassthrough`（orig 在前合议在后）+
   `TestFindingsDomainChart`（降序+字典序+空 nil）；go test 全量、vitest 182/182、
-  console-build 与 go build 成对、architecture-check、e2e 全量 527/0 两轮
+  console-build 与 go build 成对、architecture-check、e2e 全量 **529/0** 三轮
   （BQ_E2E_PORT=8944；8943 会撞 A79 段写死的独立实例端口，主实例被级联 pkill
-  属假失败）通过；mock 实例（:8945，embedded_console）真浏览器实测四图型同屏
+  属假失败；第三轮起含 A12 图表透传回归门两断言：聚合报告 charts 非空 +
+  topo 端到端到达聚合层）通过；mock 实例（:8945，embedded_console）真浏览器实测四图型同屏
   渲染（饼/折线/柱/拓扑——拓扑图三列分组、状态描边高亮、箭头与端口标签均正常）；
   实弹 API 验证巡检聚合报告 5 子报告 ×4 图去重为 4 张全型保留。
 

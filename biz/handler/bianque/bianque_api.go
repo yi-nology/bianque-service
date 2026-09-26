@@ -58,7 +58,9 @@ import (
 // ListSessions .
 // @router /api/v1/sessions [GET]
 func ListSessions(ctx context.Context, c *app.RequestContext) {
-	list, err := deps.Sessions.ListSummaries(ctx, 20, viewerOf(c))
+	// 200：侧栏时间分组（昨天/7 天内/更早）要见着老会话才有意义——写死 20 时第 21 条
+	// 以前根本不出现，「更早」组形同虚设。摘要列轻查询，200 条无压力。
+	list, err := deps.Sessions.ListSummaries(ctx, 200, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

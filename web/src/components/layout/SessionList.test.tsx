@@ -176,4 +176,58 @@ describe('SessionHistory 侧栏会话历史', () => {
     });
     expect(spy.mock.calls.length).toBe(before + 1);
   });
+
+  it('`/` 全局聚焦过滤框；Esc 有值清空、无值交焦', () => {
+    seedStore([todayRow, oldRow]);
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    const input = screen.getByPlaceholderText(/过滤当前列表/) as HTMLInputElement;
+    // `/` 在 body 上按下 → 聚焦过滤框
+    fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement).toBe(input);
+    // 输入框内按 `/` 不被劫持（不触发清空/焦点迁移逻辑）
+    fireEvent.change(input, { target: { value: '陈年' } });
+    fireEvent.keyDown(input, { key: '/' });
+    expect(input.value).toBe('陈年');
+    // Esc 有值 → 清空回全列表；无值 → blur
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(input.value).toBe('');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it('过滤匹配扩展 cluster 字段', () => {
+    const k8sRow = fixture({ session_id: 's-k8s', case_id: 'c-k8s', title: '集群诊断', cluster: 'prod-cluster' });
+    seedStore([todayRow, k8sRow]);
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    fireEvent.change(screen.getByPlaceholderText(/过滤当前列表/), { target: { value: 'prod-cluster' } });
+    expect(screen.getByText('集群诊断')).toBeTruthy();
+    expect(screen.queryByText('今晚会话')).toBeNull();
+  });
+
+  it('滚动位置保持：切页（卸载）返回（重挂载）恢复上次位置', () => {
+    // 先归零模块级残留（scroll 事件不触发则不写入）
+    const first = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    act(() => {
+      seedStore([todayRow, oldRow]);
+    });
+    const firstEl = first.container.querySelector('.side-history-list') as HTMLElement;
+    firstEl.scrollTop = 0;
+    firstEl.dispatchEvent(new Event('scroll'));
+    first.unmount();
+    // 第二次挂载：滚到 123（jsdom 赋值不派发 scroll 事件，手动触发模拟真实滚动）
+    const second = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    act(() => {
+      seedStore([todayRow, oldRow]);
+    });
+    const el = second.container.querySelector('.side-history-list') as HTMLElement;
+    el.scrollTop = 123;
+    el.dispatchEvent(new Event('scroll'));
+    second.unmount();
+    // 重挂载：数据到货后恢复 123
+    const third = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    act(() => {
+      seedStore([todayRow, oldRow]);
+    });
+    expect((third.container.querySelector('.side-history-list') as HTMLElement).scrollTop).toBe(123);
+  });
 });

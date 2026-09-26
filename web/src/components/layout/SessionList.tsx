@@ -4,7 +4,8 @@
 // 不按时间沉底、单独成组置顶（原状态过滤 Segmented 的替代——状态本身落在每行的状态标签上）。
 // 行内只留 标题+状态+主机；case_id / token / 成本收进整行悬浮 Tooltip。
 // 分组头可折叠（localStorage 持久化）；过滤中强制全展开（搜不到被折叠组里的匹配会误判「无结果」）。
-// 选中会话变化时 scrollIntoView 跟随（⌘K/深链/自动化回链打开的会话在列表里可见）。
+// 选中会话变化时 scrollIntoView 跟随（⌘K/深链/自动化回链打开的会话在列表里可见）；
+// 切页返回恢复上次滚动位置；`/` 全局聚焦过滤框，Esc 清空/交焦。
 import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import {
@@ -63,6 +64,10 @@ function bucketOf(iso?: string): GroupKey {
   return '更早';
 }
 
+// 会话列表滚动位置（切页返回恢复）。SPA 内组件随视图反复挂卸，模块级变量够用；
+// 刷新后从 0 开始（恢复语义只覆盖「离开又回来」，不值得进 localStorage）。
+let lastHistoryScrollTop = 0;
+
 export function SessionHistory({ refresh }: { refresh: () => void }) {
   const sessions = useSessionStore((s) => s.sessions);
   const selectedId = useSessionStore((s) => s.selectedId);
@@ -95,6 +100,39 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
     el.scrollIntoView({ block: 'nearest' });
   }, [selectedId, sessions]);
 
+  // 滚动位置恢复：挂载时置 pending，列表数据到货后一次性还原上次离开时的位置
+  // （只在有历史位置时应用，避免把深链补滚后的位置重置回 0）。
+  const restoreScrollRef = useRef(true);
+  useEffect(() => {
+    if (!restoreScrollRef.current || sessions.length === 0) return;
+    restoreScrollRef.current = false;
+    if (lastHistoryScrollTop > 0) listRef.current!.scrollTop = lastHistoryScrollTop;
+  }, [sessions]);
+  // 位置记录用 scroll 事件实时存——卸载 cleanup 跑在 DOM 摘除之后，彼时元素已脱离
+  // 文档、scrollTop 恒读 0（ref 同样早已置 null），卸载时机读不到任何东西。
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const onSave = () => {
+      lastHistoryScrollTop = el.scrollTop;
+    };
+    el.addEventListener('scroll', onSave, { passive: true });
+    return () => el.removeEventListener('scroll', onSave);
+  }, []);
+
+  // `/` 全局聚焦过滤框（⌘K 归命令面板；输入类元素聚焦时不劫持字面 `/`）。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const out = new Map<GroupKey, SessionSummary[]>();
@@ -103,7 +141,8 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
         q &&
         !(s.title || '').toLowerCase().includes(q) &&
         !s.case_id.toLowerCase().includes(q) &&
-        !(s.host || '').toLowerCase().includes(q)
+        !(s.host || '').toLowerCase().includes(q) &&
+        !(s.cluster || '').toLowerCase().includes(q)
       ) {
         continue;
       }
@@ -152,10 +191,17 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
           ref={inputRef}
           size="small"
           allowClear
-          placeholder="过滤当前列表（⌘K 全局搜索）"
+          placeholder="过滤当前列表（/ 聚焦 · Esc 清空）"
           prefix={<SearchOutlined style={{ color: 'var(--text-secondary)' }} />}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            // Esc：有值先清（回到全列表），无值则交出焦点
+            if (e.key === 'Escape') {
+              if (query) setQuery('');
+              else inputRef.current?.blur();
+            }
+          }}
         />
         <Tooltip title="刷新会话列表">
           <Button type="text" size="small" icon={<ReloadOutlined />} onClick={refresh} aria-label="刷新会话列表" />

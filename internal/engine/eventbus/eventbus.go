@@ -48,6 +48,11 @@ const (
 	EventToolResult = "tool_result"
 	EventLLMUsage   = "llm_usage"
 
+	// 报告增量流（SSE 真打字机）：终态成功收尾时把定稿报告按 markdown 行边界分片、
+	// 节奏化发布（seq/total/text）。经 s.pub 落库保 bq_event 游标不变量；回放重放
+	// 无害（同 seq 同文，前端按 seq 归并、终态权威报告覆盖）。
+	EventReportDelta = "report_delta"
+
 	// 用户输入事件（多轮对话的用户侧留痕）：创建/注入时由 SessionSvc 经调度器出口发布，
 	// 时间线可见，同时是下一轮对话历史（ListEventsByType）的数据源。
 	EventUserInput = "user_input"

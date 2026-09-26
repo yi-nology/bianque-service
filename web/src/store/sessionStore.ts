@@ -42,6 +42,7 @@ interface SessionState {
   events: WireEvent[]; // 按 id 升序去重累积
   approvals: Record<string, ApprovalView>;
   report: string | null; // null=未拉取/待重试（拉取失败也置回 null 以便下次重试）
+  reportDeltas: Record<number, string> | null; // report_delta 增量流归并桶（seq→text）；null=无流/权威报告已到。展示层按 seq 升序拼接
   connected: boolean;
   detailError: boolean; // 详情拉取失败（服务不可达/会话消失）——显式错误态替代永远转圈的加载态
   awaitingReply: boolean; // 终态追问已发出、新一轮尚未可见：send→session_created 空窗的等待指示
@@ -83,7 +84,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
   async function fetchReport(caseId: string, live: boolean): Promise<void> {
     try {
       const md = await reportsApi.getCaseReport(caseId);
-      if (get().session?.case_id === caseId) set({ report: md, reportLive: live });
+      // 权威报告到达即收增量桶：实况期间已按 delta 流式看过（同文，revealed 缓存秒出）
+      if (get().session?.case_id === caseId) set({ report: md, reportLive: live, reportDeltas: null });
     } catch {
       // 置回 null（而非 ''）：保留"未拉取"语义，下次 applyDetail 可重试，避免终态会话永远拉不到报告
       if (get().session?.case_id === caseId) set({ report: null });
@@ -127,7 +129,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     clearSelected: () =>
       set({
         selectedId: null, session: null, steps: [], events: [], approvals: {},
-        report: null, usage: emptyUsage(), serverUsage: null,
+        report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false,
       }),
     sessions: [],
@@ -137,6 +139,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     events: [],
     approvals: {},
     report: null,
+    reportDeltas: null,
     connected: false,
     detailError: false,
     awaitingReply: false,
@@ -169,6 +172,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         events: [],
         approvals: {},
         report: null,
+        reportDeltas: null,
         connected: false,
         detailError: false,
         awaitingReply: false,
@@ -223,10 +227,21 @@ export const useSessionStore = create<SessionState>((set, get) => {
       }
 
       switch (ev.type) {
+        case 'report_delta': {
+          // 报告增量流（SSE 真打字机）：按 seq 归并到桶，展示层升序拼接。防御：seq/text
+          // 非法帧直接丢弃；权威报告已到（report 非空）后迟到的 delta 不再入桶——
+          // 桶为 null = 流未开始，首帧负责开桶。
+          const seq = ev.payload?.seq;
+          const text = ev.payload?.text;
+          if (typeof seq !== 'number' || !Number.isInteger(seq) || seq <= 0) break;
+          if (typeof text !== 'string' || get().report !== null) break;
+          set((s) => ({ reportDeltas: { ...(s.reportDeltas ?? {}), [seq]: text } }));
+          break;
+        }
         case 'session_created':
           // 新一轮编排开始（多轮续跑）：上一轮报告卡作废（否则终态后仍挂旧报告），
           // 详情重拉把状态从终态切回 created/running；等待响应指示同步解除。
-          set({ report: null, awaitingReply: false, reportLive: false });
+          set({ report: null, reportDeltas: null, awaitingReply: false, reportLive: false });
           refetchDetail();
           break;
         case 'approval_requested':
@@ -267,3 +282,16 @@ export const useSessionStore = create<SessionState>((set, get) => {
     },
   };
 });
+
+// 实况报告增量归并（展示层选择器）：按 seq 升序拼接；无流/空桶返回 null——
+// 与「已到齐的空文本」区分，调用方以 null 判「没有实况报告卡」。
+export function liveReportText(deltas: Record<number, string> | null): string | null {
+  if (!deltas) return null;
+  const keys = Object.keys(deltas)
+    .map(Number)
+    .sort((a, b) => a - b);
+  if (keys.length === 0) return null;
+  let out = '';
+  for (const k of keys) out += deltas[k];
+  return out;
+}

@@ -49,6 +49,7 @@ const EVENT_TYPES = [
   'text',
   'tool_call',
   'tool_result',
+  'report_delta', // 报告增量流（SSE 真打字机）：seq/total/text，按 seq 归并、终态权威报告覆盖
   'execution_result',
   'execution_error',
   'llm_usage',

@@ -2,7 +2,7 @@
 // REST 详情与 SSE 回放的用量竞态（服务端汇总与事件账本分账，展示取 max 不相加）。
 import { describe, expect, it, vi } from 'vitest';
 import * as sessionsApi from '../api/sessions';
-import { useSessionStore } from './sessionStore';
+import { liveReportText, useSessionStore } from './sessionStore';
 import { displayUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
 import type { SessionDetail, SessionView } from '../types/api';
 import type { WireEvent } from '../types/domain';
@@ -36,6 +36,7 @@ function reset(): void {
     events: [],
     approvals: {},
     report: null,
+    reportDeltas: null,
     connected: false,
     detailError: false,
     awaitingReply: false,
@@ -216,5 +217,39 @@ describe('sessionStore 接管轮终局防闪烁', () => {
     useSessionStore.getState().applyEvent(ev({ id: 2, type: 'session_finished', payload: { status: 'cancelled' } }));
     await new Promise((r) => setTimeout(r, 260));
     expect(vi.mocked(sessionsApi.getSession).mock.calls.length).toBeGreaterThan(before);
+  });
+});
+
+describe('sessionStore 报告增量流（SSE 真打字机）', () => {
+  it('report_delta 按 seq 归并拼接，乱序到达不碎；非法 seq/缺 text 帧丢弃', () => {
+    reset();
+    useSessionStore.setState({ reportDeltas: null });
+    const apply = (id: number, payload: Record<string, unknown>) =>
+      useSessionStore.getState().applyEvent(ev({ id, type: 'report_delta', payload }));
+    apply(10, { seq: 2, total: 3, text: '第二节' });
+    apply(11, { seq: 1, total: 3, text: '第一节' });
+    apply(12, { seq: 0, total: 3, text: '坏seq' }); // seq 非正整数
+    apply(13, { seq: 3 }); // 缺 text
+    const st = useSessionStore.getState();
+    expect(liveReportText(st.reportDeltas)).toBe('第一节第二节');
+    expect(liveReportText(null)).toBeNull();
+  });
+
+  it('权威报告到达（桶收口）后，迟到的 delta 不再入桶', () => {
+    reset();
+    useSessionStore.setState({ reportDeltas: { 1: 'a', 2: 'b' } });
+    useSessionStore.setState({ report: 'ab', reportDeltas: null }); // fetchReport 成功分支同款收口
+    useSessionStore.getState().applyEvent(ev({ id: 20, type: 'report_delta', payload: { seq: 3, total: 3, text: 'c' } }));
+    expect(useSessionStore.getState().reportDeltas).toBeNull();
+    expect(liveReportText(useSessionStore.getState().reportDeltas)).toBeNull();
+  });
+
+  it('session_created 新一轮作废实况报告桶（与 report 作废同刻）', () => {
+    reset();
+    useSessionStore.setState({ report: '旧报告', reportDeltas: { 1: '旧' } });
+    useSessionStore.getState().applyEvent(ev({ id: 30, type: 'session_created' }));
+    const st = useSessionStore.getState();
+    expect(st.report).toBeNull();
+    expect(st.reportDeltas).toBeNull();
   });
 });

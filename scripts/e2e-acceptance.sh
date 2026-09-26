@@ -8,6 +8,9 @@ ROOT=$(pwd)
 # 任何退出路径都回收测试进程（此前依赖脚本尾部手动 pkill，中途失败会泄漏后台服务）
 trap 'pkill -f "$E2E_BIN" 2>/dev/null' EXIT
 # 端口可配：并行跑 e2e / 本地已有 8900 服务时避免互抢（默认保持原值兼容 CI）
+# 报告增量流直发（0=无节拍）：e2e 断言按事件类型查询不受影响，但省掉每成功会话
+# 约 0.5-1.5s 的分片节拍尾巴，套件整体提速。
+export BQ_REPORT_DELTA_INTERVAL_MS="${BQ_REPORT_DELTA_INTERVAL_MS:-0}"
 PORT="${BQ_E2E_PORT:-8900}"
 AUTH_PORT="${BQ_E2E_AUTH_PORT:-8901}"
 BASE="http://127.0.0.1:${PORT}"
@@ -1628,8 +1631,9 @@ A61_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 # 事件包络与 A59（剔除合议环节）一致：并行扇出子步的 reasoning/text/llm_usage 过程
 # 事件交错次序不保证（并发竞态），故比较类型计数包络（结构等价）而非原始 id 序列；
 # 合议环节自身的事件（verdict_judged + payload 带 verdict-judge 的步骤事件）双侧剔除。
-diff <(sqlite3 "$ROOT/$SAVED_DATA/bianque.db" "SELECT type||'='||COUNT(*) FROM bq_event WHERE session_id='$A59_SID' AND type!='verdict_judged' AND payload NOT LIKE '%verdict-judge%' GROUP BY type ORDER BY type") \
-     <(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT type||'='||COUNT(*) FROM bq_event WHERE session_id='$A61_SID' AND type!='verdict_judged' AND payload NOT LIKE '%verdict-judge%' GROUP BY type ORDER BY type") >/dev/null \
+# report_delta（报告增量流）同为呈现流：条数随报告长度变化、与合议开关无关，双侧剔除。
+diff <(sqlite3 "$ROOT/$SAVED_DATA/bianque.db" "SELECT type||'='||COUNT(*) FROM bq_event WHERE session_id='$A59_SID' AND type NOT IN ('verdict_judged','report_delta') AND payload NOT LIKE '%verdict-judge%' GROUP BY type ORDER BY type") \
+     <(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT type||'='||COUNT(*) FROM bq_event WHERE session_id='$A61_SID' AND type NOT IN ('verdict_judged','report_delta') AND payload NOT LIKE '%verdict-judge%' GROUP BY type ORDER BY type") >/dev/null \
   && pass "A61 事件包络与合议关闭前一致" || fail "A61 事件包络漂移"
 finish_bianque_at
 rm -f etc/config-e2e-nojudge.yaml

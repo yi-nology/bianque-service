@@ -519,7 +519,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		s.finalizeCancelled(db, sess, nil)
 		return model.SessionCancelled, nil
 	}
-	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
+	finalMD := protocol.Render(final)
+	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, finalMD)
+	// SSE 真打字机：定稿报告分片节奏化下发（走编排 ctx，取消/停机即停发——余量由
+	// 上面的 FinalReport 落库与 REST 报告端点兜底，绝不阻塞收尾簿记）。
+	s.streamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
 	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
 		s.logf("成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)

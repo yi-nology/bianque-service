@@ -53,6 +53,7 @@ var auditSessionFlowTypes = []string{
 	"step_started", "step_finished", "session_created", "session_finished",
 	"llm_usage", "report_validated", "report_violation", "intent_routed",
 	"session_status", "execution_result", "approval_decided",
+	"report_delta", // 报告增量流（SSE 真打字机）单会话数十条，不入会刷屏系统审计列表
 }
 
 func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit, offset int) ([]model.Event, error) {

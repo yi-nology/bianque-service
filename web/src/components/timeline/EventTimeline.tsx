@@ -11,6 +11,7 @@ import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
+import { liveReportText } from '../../store/sessionStore';
 import type { ChartSpecVM, TimelineItem } from '../../types/domain';
 import { collectChartsFromSteps } from '../../utils/planReport';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
@@ -264,6 +265,7 @@ export function EventTimeline() {
   const events = useSessionStore((s) => s.events);
   const approvals = useSessionStore((s) => s.approvals);
   const report = useSessionStore((s) => s.report);
+  const reportDeltas = useSessionStore((s) => s.reportDeltas);
   const awaitingReply = useSessionStore((s) => s.awaitingReply);
   const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>('stream');
 
@@ -273,6 +275,12 @@ export function EventTimeline() {
   // 关键图表聚合（报告内图表体验）：终态报告卡是纯 Markdown，各环节 plan_report 的
   // charts 只在本步结果里——汇总到报告卡免钻步骤。steps 变化（终态落齐）时重算。
   const reportCharts = useMemo(() => collectChartsFromSteps(steps), [steps]);
+  // 实况报告增量（SSE 真打字机）：delta 流进行中拼出实况 markdown；权威报告一旦
+  // 到达（REST 拉取）即以权威为准（revealed 缓存保证同文秒出无重播）。
+  const liveMarkdown = useMemo(
+    () => (report === null ? liveReportText(reportDeltas) : null),
+    [report, reportDeltas],
+  );
   const items = useMemo(
     () => (session ? buildTimeline(session, steps, throttledEvents, approvals, report) : []),
     [session, steps, throttledEvents, approvals, report],
@@ -417,11 +425,24 @@ export function EventTimeline() {
         texts.push('');
       }
     }
+    // 实况报告卡（SSE 真打字机）：delta 流到达即开卡，边收边渲染；权威报告到达后
+    // 本卡消失、由 buildTimeline 的 report 项接管（同文 revealed 缓存秒出，无跳变）。
+    if (liveMarkdown) {
+      push(
+        {
+          color: 'green',
+          children: fadeUp(
+            <ReportCard markdown={liveMarkdown} sessionID={session?.session_id} verdicts={verdicts} charts={reportCharts} />,
+          ),
+        },
+        liveMarkdown,
+      );
+    }
     if (awaitingTail) push(awaitingTail, '');
     if (diagnosingNode) push(diagnosingNode, '');
-    if (pendingReport) push(pendingReport, report ?? '');
+    if (pendingReport && !liveMarkdown) push(pendingReport, report ?? '');
     return { props, texts };
-  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report]);
+  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown]);
 
   // 查找匹配（多词 AND）+ 循环定位（对标 ZCode TaskFindDialog 的 1/N 计数与 Enter 循环）
   const findMatches = useMemo(() => {
@@ -535,6 +556,9 @@ export function EventTimeline() {
             <>
               <StepTree roots={treeRoots} />
               {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} />}
+              {(!report || session?.status !== 'succeeded') && liveMarkdown && (
+                <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
+              )}
             </>
           )
         ) : view === 'thoughts' ? (

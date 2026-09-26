@@ -3,7 +3,7 @@
 // RoundFeed 是 DeepSeek 式"LLM 轮次"视图（思考→工具→答复为一轮），StepNode 专用。
 // 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Typography } from 'antd';
 import { BulbOutlined, CodeOutlined, MessageOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
@@ -24,15 +24,17 @@ const BUBBLE_TONE = {
   reply: { border: '#3fb950', bg: 'rgba(63,185,80,0.06)' },
 } as const;
 
-// ObsBubble 思考/中间答复气泡单源：容器样式 + 6 行展开收起段落（三处消费的复制面）。
+// ObsBubble 思考/中间答复气泡单源：容器样式 + N 行展开收起段落（三处消费的复制面）。
 // 头部内容各视图语义各异（行内「agent·思考」标签 / agent+轮次+时钟的流式头），由调用方
-// 以 icon+header 注入；muted=思考（斜体弱化），中间答复正色。
-export function ObsBubble({ tone, icon, header, text, muted }: {
+// 以 icon+header 注入；muted=思考（斜体弱化），中间答复正色；rows=收起态行数
+// （对标 ZCode reasoning 一行式：思考在观测流里默认收一行，专读思考流仍 6 行）。
+export function ObsBubble({ tone, icon, header, text, muted, rows = 6 }: {
   tone: keyof typeof BUBBLE_TONE;
   icon: React.ReactNode;
   header: React.ReactNode;
   text: string;
   muted?: boolean;
+  rows?: number;
 }) {
   const t = BUBBLE_TONE[tone];
   return (
@@ -45,7 +47,7 @@ export function ObsBubble({ tone, icon, header, text, muted }: {
         italic={muted}
         type={muted ? 'secondary' : undefined}
         style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
-        ellipsis={{ rows: 6, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
+        ellipsis={{ rows, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
       >
         {text}
       </Typography.Paragraph>
@@ -60,6 +62,43 @@ function prettyJson(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+// 输出视口（对标 ZCode ToolLayout 输出 5 行视口+吸底）：收起态限高、默认吸底显示
+// 尾部（排障主证据=最后几行/错误），上滚脱离底部出现渐隐提示「下方还有」；展开看全文。
+// 输出本体不截断——视口只是阅读面收敛，展开后全文原样在 DOM（可选中复制）。
+function OutputPre({ text }: { text: string }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [tail, setTail] = useState(true);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (el && !open) el.scrollTop = el.scrollHeight; // 收起态永远先看尾部
+  }, [text, open]);
+  const onScroll = () => {
+    const el = boxRef.current;
+    if (!el) return;
+    // 跟随权语义（同 useAutoScroll）：贴底=尾部视图无渐隐；上滚脱离=渐隐提示下方还有
+    setTail(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+  };
+  return (
+    <div>
+      <div
+        ref={boxRef}
+        className={`obs-output${open ? ' open' : ''}${!open && !tail ? ' fade' : ''}`}
+        onScroll={onScroll}
+      >
+        <pre className="mono" style={PRE_STYLE}>{text}</pre>
+      </div>
+      <Typography.Text
+        type="secondary"
+        style={{ fontSize: 11, cursor: 'pointer', userSelect: 'none' }}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {open ? '收起输出' : '展开全文'}
+      </Typography.Text>
+    </div>
+  );
 }
 
 // args 默认收起为一行摘要（spec 2026-09-20-workbench-round2 M3）：参数体是排障细节
@@ -106,6 +145,7 @@ function ThoughtRow({ obs }: { obs: Extract<ObservationVM, { type: 'thought' }> 
       header={<>{obs.agent ? `${obs.agent} · ` : ''}思考</>}
       text={obs.text}
       muted
+      rows={1}
     />
   );
 }
@@ -141,7 +181,7 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
       <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
         ↳ {obs.tool || 'result'}
       </Typography.Text>
-      <pre className="mono" style={PRE_STYLE}>{obs.output}</pre>
+      <OutputPre text={obs.output} />
     </div>
   );
 }
@@ -157,7 +197,7 @@ function ExecutionRow({ obs }: { obs: Extract<ObservationVM, { type: 'execution'
         )}
         {obs.seq > 0 && <span style={{ color: 'var(--text-secondary)' }}> · 第 {obs.seq} 步</span>}
       </div>
-      {obs.output && <pre className="mono" style={PRE_STYLE}>{obs.output}</pre>}
+      {obs.output && <OutputPre text={obs.output} />}
       {obs.error && (
         <Typography.Text type="danger" style={{ fontSize: 11 }}>
           ✘ {obs.error}
@@ -260,7 +300,7 @@ function RoundBlock({ round }: { round: RoundVM }) {
               )}
             </Typography.Text>
             {c.args && <ArgsPre args={c.args} />}
-            {c.output && <pre className="mono" style={PRE_STYLE}>{c.output}</pre>}
+            {c.output && <OutputPre text={c.output} />}
           </div>
         ))}
         {round.reply && <ReplyRow obs={{ type: 'reply', agent: '', text: round.reply }} />}

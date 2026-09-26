@@ -972,3 +972,21 @@ body.sider-resizing .ant-layout-sider {
 @media (prefers-reduced-motion: reduce) {
   .conn-chip-dot { animation: none; }
 }
+
+/* ── 观测输出视口（整体优化二轮，对标 ZCode 工具输出 5 行视口+吸底）：收起态限高
+   看尾部（排障主证据=最后几行），上滚脱离底部渐隐提示「下方还有」，展开看全文。
+   渐隐用 mask（对文字本身淡出），容器落在任何底色上都正确 ── */
+.obs-output {
+  position: relative;
+  max-height: 132px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.obs-output.open {
+  max-height: none;
+  overflow-y: visible;
+}
+.obs-output.fade {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+}

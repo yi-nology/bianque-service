@@ -1,12 +1,48 @@
 // 用户消息气泡：多轮对话里「我说的话」的显性回显——右侧对齐 + 品牌蓝底气泡，
 // 运行中排队注入带状态标签（排队中/接管中 → 已续跑，取消后 → 已取消），
 // 让用户明确感知输入的接收与去向（含随取消作废的出口，治「排队中」永久卡死）。
-import { Tag, Typography } from 'antd';
+import { Button, Tag, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
 import { AimOutlined, UserOutlined } from '@ant-design/icons';
 import type { WireEvent } from '../../types/domain';
 
 const tagStyle = { fontSize: 11, lineHeight: '16px', marginInlineEnd: 0, borderRadius: 4 } as const;
+
+// 长消息折叠阈值（对标 ZCode ConversationUserInputBody 的 >120px 折叠+渐隐展开）：
+// 超限收起省纵向空间，底部渐隐暗示下方还有内容。
+const COLLAPSE_LIMIT_PX = 160;
+
+function CollapsibleMessageBody({ text }: { text: string }) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [over, setOver] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    // 收起态 max-height 不影响 scrollHeight（量的是内容全高），挂载后量一次即可
+    setOver((bodyRef.current?.scrollHeight ?? 0) > COLLAPSE_LIMIT_PX);
+  }, [text]);
+  return (
+    <>
+      <div
+        ref={bodyRef}
+        className={`user-msg-body${over && !open ? ' collapsed' : ''}`}
+        style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13 }}
+      >
+        {text}
+      </div>
+      {over && (
+        <Button
+          type="link"
+          size="small"
+          style={{ padding: 0, height: 18, fontSize: 11 }}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? '收起' : '展开全部'}
+        </Button>
+      )}
+    </>
+  );
+}
 
 export function UserMessage({
   text,
@@ -88,7 +124,7 @@ export function UserMessage({
             </Typography.Text>
           )}
         </div>
-        <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13 }}>{text}</div>
+        <CollapsibleMessageBody text={text} />
       </div>
     </div>
   );

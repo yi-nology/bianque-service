@@ -25,7 +25,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
 import { operator } from '../../api/client';
@@ -40,6 +40,29 @@ const BADGE_POLL_MS = 10_000;
 
 // 折叠态持久化：刷新/重开保持用户偏好（ChatGPT 侧栏记忆行为）。
 const COLLAPSE_KEY = 'bq.console.siderCollapsed';
+
+// 拖宽（对标 ZCode 侧栏 ResizablePanel）：范围钳制 + 主区保底宽（拖不进红线，
+// 等价 ZCode「主区过窄自动收侧栏」的防护语义），持久化到 localStorage。
+const WIDTH_KEY = 'bq.console.siderWidth';
+const WIDTH_DEFAULT = 264;
+const WIDTH_MIN = 200;
+const WIDTH_MAX = 420;
+const MAIN_MIN_WIDTH = 640;
+
+function clampSiderWidth(w: number): number {
+  const byMain = window.innerWidth - MAIN_MIN_WIDTH;
+  return Math.round(Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, byMain, w)));
+}
+
+function loadSiderWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(WIDTH_KEY));
+    if (Number.isFinite(v) && v >= WIDTH_MIN) return clampSiderWidth(v);
+  } catch {
+    /* 隐私模式等存储不可用时用默认宽 */
+  }
+  return WIDTH_DEFAULT;
+}
 
 const NAV_ICONS: Record<string, ReactNode> = {
   overview: <AppstoreOutlined />,
@@ -82,6 +105,56 @@ export function SideNav(props: {
       }
       return !c;
     });
+  // 拖宽状态：拖拽中 rAF 直写 DOM 宽度（不触发 React 渲染，ZCode 同款「松手才提交」），
+  // 松手一次性落 state + localStorage；双击复位默认宽。
+  const [width, setWidth] = useState(loadSiderWidth);
+  const resizeHandleRef = useRef<HTMLDivElement | null>(null);
+  const resetWidth = () => {
+    setWidth(clampSiderWidth(WIDTH_DEFAULT));
+    try {
+      localStorage.setItem(WIDTH_KEY, String(clampSiderWidth(WIDTH_DEFAULT)));
+    } catch {
+      /* 同上静默 */
+    }
+  };
+  const onResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (collapsed) return;
+    e.preventDefault();
+    const sider = resizeHandleRef.current?.closest<HTMLElement>('.ant-layout-sider');
+    const handle = resizeHandleRef.current;
+    if (!sider || !handle) return;
+    const startX = e.clientX;
+    const startW = sider.offsetWidth;
+    let nextW = startW;
+    let raf = 0;
+    handle.classList.add('dragging');
+    document.body.classList.add('sider-resizing');
+    const onMove = (ev: PointerEvent) => {
+      nextW = clampSiderWidth(startW + (ev.clientX - startX));
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          sider.style.width = `${nextW}px`;
+        });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (raf) cancelAnimationFrame(raf);
+      handle.classList.remove('dragging');
+      document.body.classList.remove('sider-resizing');
+      sider.style.width = ''; // 交还 React 受控样式（setWidth 与之同值，不闪跳）
+      setWidth(nextW);
+      try {
+        localStorage.setItem(WIDTH_KEY, String(nextW));
+      } catch {
+        /* 同上静默 */
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const hasRunning = useSessionStore((s) => s.sessions.some((x) => x.status === 'running'));
   const themeMode = useThemeStore((s) => s.mode);
   const toggleTheme = useThemeStore((s) => s.toggle);
@@ -154,7 +227,7 @@ export function SideNav(props: {
   return (
     <Layout.Sider
       className="console-sider"
-      width={264}
+      width={width}
       collapsedWidth={64}
       collapsed={collapsed}
       collapsible
@@ -234,6 +307,19 @@ export function SideNav(props: {
           )}
         </div>
       </div>
+
+      {!collapsed && (
+        <div
+          ref={resizeHandleRef}
+          className="sider-resize-handle"
+          onPointerDown={onResizePointerDown}
+          onDoubleClick={resetWidth}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整侧栏宽度，双击复位"
+          title="拖拽调宽 · 双击复位"
+        />
+      )}
     </Layout.Sider>
   );
 }

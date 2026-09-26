@@ -511,7 +511,7 @@ export function EventTimeline() {
       )}
       <div ref={scrollRef} className="chat-scroll">
       <div className="chat-wrap">
-        <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 8px', position: 'sticky', top: 0, zIndex: 2 }}>
+        <div className="timeline-switcher">
           <Space size={4}>
             <Segmented
               size="small"

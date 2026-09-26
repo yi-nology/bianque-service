@@ -83,6 +83,7 @@ body {
 /* ── ChatGPT 式布局壳：常驻可折叠左侧栏 + 居中内容列 ──
    侧栏（品牌/新建/导航/会话历史/底部操作区）与内容区（细顶栏 + 居中列）分层。 */
 .console-sider {
+  position: relative; /* 拖宽手柄的定位上下文（antd Sider 自身不保证） */
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -179,6 +180,7 @@ body {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
 .nav-item:hover {
@@ -267,6 +269,7 @@ body {
   margin-bottom: 1px;
   border-radius: 8px;
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
 .history-item:hover {
@@ -372,6 +375,11 @@ body {
   max-width: 880px;
   margin: 0 auto;
   padding: 4px 20px 16px;
+}
+
+/* 滚动条出现/消失不再引起居中列横跳 */
+.chat-scroll {
+  scrollbar-gutter: stable;
 }
 
 .composer-dock {
@@ -817,4 +825,117 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .chart-enter { animation: none; }
+}
+
+/* ── 全局滚动条治理（整体优化批）：细滚动条 + hover 加深推广到全部滚动区，
+   侧栏旧规则成为子集；颜色走双主题变量层 ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
+
+/* ── 侧栏拖宽手柄（对标 ZCode ResizablePanelGroup 侧栏拖宽）：右缘 5px 热区，
+   hover/拖拽中亮起品牌色细线；拖拽期 body 级 cursor+禁选中防抖动 ── */
+.sider-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 30;
+  touch-action: none;
+}
+.sider-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+.sider-resize-handle:hover::after,
+.sider-resize-handle.dragging::after {
+  background: #5b8ff6;
+}
+body.sider-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+/* 拖拽期关掉 antd Sider 的宽度过渡（transition:all 会让逐帧写宽变成橡皮筋） */
+body.sider-resizing .ant-layout-sider {
+  transition: none;
+}
+
+/* 会话行运行态脉冲点（对标 ZCode 任务行前置状态槽）：running 品牌蓝呼吸，
+   待审批金点（Badge）优先级更高、二者状态互斥不叠加 */
+.history-run-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5b8ff6;
+  flex: none;
+  margin-right: 6px;
+  animation: history-run-pulse 1.6s ease-in-out infinite;
+}
+@keyframes history-run-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(91, 143, 246, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(91, 143, 246, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-run-dot { animation: none; }
+}
+
+/* 时间线视图切换条：sticky 悬浮毛玻璃底——内容从条下穿过时不再透字交错；
+   背景下缘渐隐避免生硬切边（渐变只画背景，不 mask 子控件） */
+.timeline-switcher {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 8px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--chart-bg) 72%, transparent) 78%,
+    transparent
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* 用户消息长折叠（对标 ConversationUserInputBody）：超限收起 + 底部渐隐入气泡底色，
+   展开/收起按钮挂在气泡内尾部 */
+.user-msg-body {
+  position: relative;
+  overflow: hidden;
+}
+.user-msg-body.collapsed {
+  max-height: 160px;
+}
+.user-msg-body.collapsed::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  background: linear-gradient(to bottom, transparent, rgba(22, 119, 255, 0.14));
+  pointer-events: none;
 }

@@ -270,6 +270,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                               }}
                             >
                               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {s.status === 'running' && <span className="history-run-dot" aria-label="运行中" />}
                                 {s.status === 'waiting_approval' && <Badge color="gold" style={{ marginRight: 6 }} />}
                                 {s.title || s.case_id}
                               </span>

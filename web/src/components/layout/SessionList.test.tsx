@@ -81,6 +81,16 @@ describe('SessionHistory 侧栏会话历史', () => {
     expect(document.querySelector('[data-selected="true"]')?.textContent).toContain('今晚会话');
   });
 
+  it('行前置状态槽：running 行挂脉冲点，终态行不挂', () => {
+    const runningRow = fixture({ session_id: 's-run', case_id: 'c-run', title: '运行会话', status: 'running', updated_at: new Date().toISOString() });
+    seedStore([runningRow, todayRow]);
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    expect(document.querySelector('.history-run-dot')).not.toBeNull();
+    expect(screen.getByText('运行会话')).toBeTruthy();
+    // 终态行无脉冲点（整表仅 running 行一颗）
+    expect(document.querySelectorAll('.history-run-dot').length).toBe(1);
+  });
+
   it('分组可折叠：点组头收起本组行，计数保留在 aria 标签', () => {
     seedStore([todayRow, yesterdayRow]);
     render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);

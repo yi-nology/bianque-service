@@ -499,7 +499,7 @@ export function EventTimeline() {
           style={{
             position: 'absolute', top: 40, right: 16, zIndex: 6,
             display: 'flex', alignItems: 'center', gap: 4, padding: '4px 6px',
-            background: 'var(--bg, #fff)', border: '1px solid var(--border, #ddd)',
+            background: 'var(--chart-bg)', border: '1px solid var(--border)',
             borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
           }}
         >
@@ -520,7 +520,7 @@ export function EventTimeline() {
               }
             }}
             placeholder="会话内查找…"
-            style={{ width: 180, fontSize: 12, border: 'none', outline: 'none', background: 'transparent', color: 'var(--text, #333)' }}
+            style={{ width: 180, fontSize: 12, border: 'none', outline: 'none', background: 'transparent', color: 'var(--text-strong)' }}
           />
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
             {findQuery.trim() ? (findMatches.length ? `${findCursor + 1}/${findMatches.length}` : '无匹配') : ''}

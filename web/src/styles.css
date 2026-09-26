@@ -902,8 +902,9 @@ body.sider-resizing .ant-layout-sider {
   .history-run-dot { animation: none; }
 }
 
-/* 时间线视图切换条：sticky 悬浮毛玻璃底——内容从条下穿过时不再透字交错；
-   背景下缘渐隐避免生硬切边（渐变只画背景，不 mask 子控件） */
+/* 时间线视图切换条：sticky 悬浮底——内容从条下穿过时不再透字交错。
+   不用 backdrop-filter：实测（2026-09-26 实弹）内容滚入条下时合成出整块白底
+   （气泡被渲染成白色），暗色台上极扎眼；改为提高渐变不透明度达成同等的遮蔽读性 */
 .timeline-switcher {
   position: sticky;
   top: 0;
@@ -913,11 +914,9 @@ body.sider-resizing .ant-layout-sider {
   padding: 4px 8px;
   background: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--chart-bg) 72%, transparent) 78%,
+    color-mix(in srgb, var(--chart-bg) 90%, transparent) 78%,
     transparent
   );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 /* 用户消息长折叠（对标 ConversationUserInputBody）：超限收起 + 底部渐隐入气泡底色，

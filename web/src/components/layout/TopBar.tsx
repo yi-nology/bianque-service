@@ -2,9 +2,10 @@
 // 身份徽标（spec 2026-09-21：匿名额度可视 / 登录用户名 / ADMIN 徽标 + 登录·退出入口）。
 // 会话选中态不渲染本栏——SessionHeader 即该视图的顶栏（标题+元信息一体，不重复占行），
 // SSE 断连指示随选中会话挂在 SessionHeader；此处只在无选中场景兜底展示资产页断连。
-import { Badge, Button, Tag, Tooltip } from 'antd';
+import { Button, Tag, Tooltip } from 'antd';
 import { routeLabel } from '../../routes';
 import { useAuthStore } from '../../store/authStore';
+import { ConnectionChip } from '../shared/ConnectionChip';
 import type { AssetView } from '../../store/assetNavStore';
 
 export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconnect: boolean }) {
@@ -18,12 +19,11 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
 
   return (
     <div className="topbar">
-      <div className="topbar-title">{view === 'sessions' ? '会话' : routeLabel(view)}</div>
-      {showDisconnect && (
-        <Tooltip title="实时推送未连接，正在自动重试；期间新事件由轮询补齐，不影响使用">
-          <Badge status="error" text="连接断开" style={{ fontSize: 12 }} />
-        </Tooltip>
-      )}
+      {/* 断连指示贴标题走左簇：此前是 space-between 中间子元素，会被顶到栏中央悬着 */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <div className="topbar-title">{view === 'sessions' ? '会话' : routeLabel(view)}</div>
+        {showDisconnect && <ConnectionChip />}
+      </div>
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
         {loggedIn ? (
           <>

@@ -1,7 +1,7 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Badge, Button, Popconfirm, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { ShareButton } from './ShareButton';
 import { useState } from 'react';
@@ -13,6 +13,7 @@ import { distillSession, type SkillDraftResult } from '../../api/inventory';
 import { compactSession } from '../../api/sessions';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
+import { ConnectionChip } from '../shared/ConnectionChip';
 import { BianquePulse } from '../shared/BianqueMark';
 import { ChainTopologyButton } from '../chains/ChainTopologyButton';
 import { SessionControls } from './SessionControls';
@@ -215,11 +216,6 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
               <ShareButton session={session} />
             </>
           )}
-          {!connected && (
-            <Tooltip title="实时推送未连接，正在自动重试；期间新事件由轮询补齐，不影响使用">
-              <Badge status="error" text="连接断开" style={{ fontSize: 12 }} />
-            </Tooltip>
-          )}
           {!readonly && canDistill && (
             <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
               <Button size="small" loading={distilling} onClick={doDistill}>
@@ -230,6 +226,8 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           {!readonly && <ChainTopologyButton session={session} />}
         </div>
         <div className="session-topbar-meta">
+          {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
+          {!connected && <ConnectionChip />}
           <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
             {session.case_id}
           </Typography.Text>

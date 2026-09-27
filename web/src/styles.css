@@ -973,6 +973,108 @@ body.sider-resizing .ant-layout-sider {
   .conn-chip-dot { animation: none; }
 }
 
+/* ── 思维流卡（对标 ZCode reasoning 一行式）+ 树形子树折叠 ── */
+/* 扫光标签（对标 animated-gradient-text）：300% 渐变背景裁进文字、4s 一拍、50% 后停住；
+   运行态长期存在不用 spinner（省持续渲染），文案扫光即可 */
+.bq-shimmer {
+  background: linear-gradient(90deg, var(--text-strong) 0%, var(--text-strong) 34%, var(--text-secondary) 50%, var(--text-strong) 66%, var(--text-strong) 100%);
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: bq-gradient-flow 4s linear infinite;
+  will-change: background-position;
+  transform: translateZ(0);
+  font-size: 11px;
+}
+@keyframes bq-gradient-flow {
+  0% { background-position: 100% 0; }
+  50%, 100% { background-position: 0% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bq-shimmer { animation: none; color: var(--text-secondary); background: none; }
+}
+
+/* 思考卡：头部=折叠开关一行（caret+标签+耗时+时钟），正文=限高视口（吸底跟随由组件
+   控制）+溢出时底部渐隐 */
+.thought-card {
+  padding: 4px 10px;
+  background: rgba(91, 143, 246, 0.05);
+  border-radius: 4px;
+}
+.thought-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.thought-head:hover { color: var(--text-strong); }
+.thought-label {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+}
+.thought-dur { flex: none; color: var(--text-secondary); }
+.thought-clock { flex: none; margin-left: auto; font-size: 10px; opacity: 0.75; }
+.thought-caret {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 4px solid var(--text-secondary);
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  transition: transform 0.15s ease;
+}
+.thought-caret.open { transform: rotate(90deg); }
+.thought-body {
+  margin-top: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  scrollbar-width: thin;
+}
+.thought-body.fade-bottom {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+/* 树形子树：左导线缩进（对标 NESTED_TOOLCALL_CONTAINER_CLASS，不盒子套盒子）+ 折叠摘要行 */
+.tree-children {
+  margin-left: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+  margin-top: 4px;
+}
+.tree-subtree-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tree-subtree-summary:hover { color: var(--text-strong); }
+
 /* ── 观测输出视口（整体优化二轮，对标 ZCode 工具输出 5 行视口+吸底）：收起态限高
    看尾部（排障主证据=最后几行），上滚脱离底部渐隐提示「下方还有」，展开看全文。
    渐隐用 mask（对文字本身淡出），容器落在任何底色上都正确 ── */

@@ -2253,3 +2253,20 @@ func McpOAuthCallback(ctx context.Context, c *app.RequestContext) {
 	}
 	page(true, "MCP server「"+server+"」授权成功")
 }
+
+// GetChainAlertRoutes .
+// @router /api/v1/chains/routes [GET]
+func GetChainAlertRoutes(ctx context.Context, c *app.RequestContext) {
+	routes, err := deps.Chains.AlertRoutes(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	out := make([]*chain.ChainAlertRouteView, 0, len(routes))
+	for _, r := range routes {
+		out = append(out, &chain.ChainAlertRouteView{
+			Severity: r.Severity, Source: r.Source, Labels: r.Labels, Chain: r.Chain, Status: r.Status,
+		})
+	}
+	mw.SuccessResp(c, &chain.ChainAlertRoutesView{Routes: out})
+}

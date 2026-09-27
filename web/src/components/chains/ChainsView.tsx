@@ -6,7 +6,7 @@ import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch,
 import { ApartmentOutlined, CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import * as chainsApi from '../../api/chains';
-import type { ChainRun, ChainTemplateView } from '../../types/api';
+import type { ChainAlertRoute, ChainRun, ChainTemplateView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
@@ -17,6 +17,49 @@ import { formatTokens } from '../../utils/usage';
 import { useListResource } from '../../hooks/useListResource';
 import { ChainDagEditor } from './ChainDagEditor';
 import { ChainTopologyDrawer } from './ChainTopologyDrawer';
+
+// 告警→链路由规则状态 → 展示（管理面一期只读：规则在服务端 conf，修改重启生效）。
+const ROUTE_STATUS: Record<string, { color: string; label: string }> = {
+  enabled: { color: 'green', label: '启用模板' },
+  pack: { color: 'blue', label: '包链' },
+  disabled: { color: 'gold', label: '模板停用·回落' },
+  missing: { color: 'red', label: '链缺失·回落' },
+};
+
+function AlertRoutesPanel() {
+  const { rows } = useListResource<ChainAlertRoute>(
+    async () => (await chainsApi.getChainAlertRoutes()).routes ?? [],
+    '告警路由规则加载失败',
+  );
+  if (rows.length === 0) return null;
+  return (
+    <Alert
+      type={rows.some((r) => r.status === 'missing' || r.status === 'disabled') ? 'warning' : 'info'}
+      showIcon
+      style={{ padding: '6px 12px' }}
+      message={
+        <Space direction="vertical" size={2} style={{ width: '100%' }}>
+          <Typography.Text style={{ fontSize: 12 }}>
+            告警 → 诊断链路由（<b>{rows.length}</b> 条，自上而下首条命中生效）——规则由服务端 conf 配置（alert.chain_routes），修改后重启生效
+          </Typography.Text>
+          {rows.map((r, i) => {
+            const st = ROUTE_STATUS[r.status] ?? { color: 'default', label: r.status };
+            const cond = [
+              r.severity && `档位 ${r.severity}`,
+              r.source && `源 ${r.source}`,
+              ...Object.entries(r.labels ?? {}).map(([k, v]) => `${k}=${v}`),
+            ].filter(Boolean).join(' · ') || '任意告警';
+            return (
+              <Typography.Text key={i} style={{ fontSize: 12 }} className="mono">
+                {i + 1}. {cond} → {r.chain} <Tag color={st.color} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>{st.label}</Tag>
+              </Typography.Text>
+            );
+          })}
+        </Space>
+      }
+    />
+  );
+}
 
 export function ChainsView() {
   const { message } = AntApp.useApp();
@@ -117,6 +160,7 @@ export function ChainsView() {
           message="节点七类：agent（专家）/ tool（只读 MCP 工具）/ condition（确定性分支）/ approval（人工闸门）/ notify（通知）/ execute（预置处置）/ parallel（并行）"
           style={{ padding: '4px 12px' }}
         />
+        <AlertRoutesPanel />
         <Table<ChainTemplateView>
           rowKey="id"
           size="small"

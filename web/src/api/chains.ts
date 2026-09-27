@@ -1,6 +1,6 @@
 // 诊断链模板端点（spec 2026-09-18-chain-v2-workflow §7）：模板 CRUD/启停/手动触发。
 // 触发语义：run=entry "chain" 建会话，编排/审批全链与手工会话一致（治理零旁路）。
-import type { ChainDefGetResult, ChainRunsResult, ChainTemplateView, ChainValidateResult, CreateChainResult, ListChainsResult, RunChainResult } from '../types/api';
+import type { ChainAlertRoutesResult, ChainDefGetResult, ChainRunsResult, ChainTemplateView, ChainValidateResult, CreateChainResult, ListChainsResult, RunChainResult } from '../types/api';
 import { BASE, get, post } from './client';
 
 export interface ChainSpecInput {
@@ -51,6 +51,11 @@ export function validateChain(slug: string, spec_yaml: string): Promise<ChainVal
 // 包声明链 def 只读面（运行时拓扑按 slug 寻结构；slug 不在包链集合 → spec_yaml 空串）。
 export function getChainDef(slug: string): Promise<ChainDefGetResult> {
   return get(`${BASE}/chains/def?slug=${encodeURIComponent(slug)}`);
+}
+
+// 告警→链路由规则只读清单（含链可用性校验；规则由服务端 conf 配置，改后重启生效）。
+export function getChainAlertRoutes(): Promise<ChainAlertRoutesResult> {
+  return get(`${BASE}/chains/routes`);
 }
 
 export type { ChainTemplateView, ChainValidateResult, ChainDefGetResult };

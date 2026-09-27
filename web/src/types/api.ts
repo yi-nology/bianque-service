@@ -644,6 +644,19 @@ export interface ChainDefGetResult {
   spec_yaml: string;
 }
 
+// 告警→链路由规则（conf.Alert.ChainRoutes 只读面；管理面一期只读）
+export interface ChainAlertRoute {
+  severity: string; // 空=任意档
+  source: string; // 空=任意源
+  labels: Record<string, string>; // 全部键值命中才算命中
+  chain: string;
+  status: 'enabled' | 'disabled' | 'pack' | 'missing' | string;
+}
+
+export interface ChainAlertRoutesResult {
+  routes: ChainAlertRoute[];
+}
+
 export interface ListChainsResult {
   chains: ChainTemplateView[];
 }

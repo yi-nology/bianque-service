@@ -291,6 +291,9 @@ service BianqueAPI {
     // 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表，不入此端点）
     chain.ChainDefGetView GetChainDef(1: chain.ChainDefGetReq req) (api.get="/api/v1/chains/def")
 
+    // 告警→链路由规则只读清单（conf.Alert.ChainRoutes + 链可用性校验；管理面一期只读）
+    chain.ChainAlertRoutesView GetChainAlertRoutes() (api.get="/api/v1/chains/routes")
+
     // ─── 设置页（spec 2026-09-20-console-settings-page；LLM 服务配置）───
     // 读=当前生效值（文件基座⊕DB 覆盖）
     settings.LLMSettingsView GetLLMSettings() (api.get="/api/v1/settings/llm")

@@ -101,3 +101,15 @@ struct ChainDefGetView {
     1: string slug      (api.json="slug")
     2: string spec_yaml (api.json="spec_yaml")     // ChainDef YAML 文本；slug 不在包链集合为空串
 }
+
+struct ChainAlertRouteView {
+    1: string severity (api.json="severity")       // 空=任意档
+    2: string source   (api.json="source")         // 空=任意源
+    3: map<string,string> labels (api.json="labels") // 全部键值命中才算命中
+    4: string chain    (api.json="chain")          // 指向的链 slug
+    5: string status   (api.json="status")         // enabled|disabled|pack|missing（missing/disabled=命中回落缺省映射）
+}
+
+struct ChainAlertRoutesView {
+    1: list<ChainAlertRouteView> routes (api.json="routes") // conf 顺序=首条命中生效的优先序
+}

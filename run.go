@@ -766,6 +766,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)
+	// 告警→链路由只读面数据源（conf 快照；改规则重启生效——DB 化热更另批）。
+	chainsSvc.SetAlertRoutes(func() []conf.AlertChainRoute { return cfg.Alert.ChainRoutes })
 	autoSvc.SetLog(log)
 	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
 	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {

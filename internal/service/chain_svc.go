@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -36,6 +37,8 @@ type ChainSvc struct {
 	packChains func() map[string]*agents.ChainDef
 	// refresher 视图刷新缝（生产=experts.Resync：启停/删/改后重建引擎 Chains 视图）。
 	refresher func() error
+	// alertRoutes 告警→链路由规则缝（生产=conf.Alert.ChainRoutes 快照；只读管理面）。
+	alertRoutes func() []conf.AlertChainRoute
 }
 
 // NewChainSvc 构造；sessions 为空则 Run 不可用（400 收口）。
@@ -71,6 +74,62 @@ func (s *ChainSvc) SetPackChains(fn func() map[string]*agents.ChainDef) { s.pack
 
 // SetRefresher 注入视图刷新缝（启停/删除后重建引擎 Chains）。
 func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
+
+// SetAlertRoutes 注入告警→链路由规则缝（生产=conf.Alert.ChainRoutes；只读管理面数据源）。
+func (s *ChainSvc) SetAlertRoutes(fn func() []conf.AlertChainRoute) { s.alertRoutes = fn }
+
+// ChainRouteView 告警→链路由规则的只读展示项（管理面）：匹配条件 + 指向链的可用性。
+type ChainRouteView struct {
+	Severity string
+	Source   string
+	Labels   map[string]string
+	Chain    string
+	Status   string // enabled=启用模板 / disabled=模板停用 / pack=包链 / missing=缺失（命中即回落缺省映射）
+}
+
+// AlertRoutes 告警→链路由规则只读清单（含链可用性校验）：此前规则只在服务端 conf yaml
+// 里、改规则要登服务器重启——这是链价值兑现的最后一公里，一期先「可视化+校验缺失」，
+// DB 化热更另批。规则语义见 conf.AlertChainRoute（首条命中生效；缺失/停用回落缺省映射）。
+func (s *ChainSvc) AlertRoutes(ctx context.Context) ([]ChainRouteView, error) {
+	if s.alertRoutes == nil {
+		return nil, nil
+	}
+	routes := s.alertRoutes()
+	if len(routes) == 0 {
+		return nil, nil
+	}
+	tpls, err := repo.ListChainTemplates(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	tplState := make(map[string]string, len(tpls))
+	for _, t := range tpls {
+		if t.Enabled {
+			tplState[t.Slug] = "enabled"
+		} else {
+			tplState[t.Slug] = "disabled"
+		}
+	}
+	pack := map[string]bool{}
+	if s.packChains != nil {
+		for slug := range s.packChains() {
+			pack[slug] = true
+		}
+	}
+	out := make([]ChainRouteView, 0, len(routes))
+	for _, r := range routes {
+		st, ok := tplState[r.Chain]
+		if !ok {
+			if pack[r.Chain] {
+				st = "pack"
+			} else {
+				st = "missing"
+			}
+		}
+		out = append(out, ChainRouteView{Severity: r.Severity, Source: r.Source, Labels: r.Labels, Chain: r.Chain, Status: st})
+	}
+	return out, nil
+}
 
 // SetLog 注入引擎侧告警出口。
 func (s *ChainSvc) SetLog(l scheduler.Logger) { s.log = l }
@@ -298,7 +357,18 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 	if err != nil {
 		return nil, []string{err.Error()}
 	}
-	probs := agents.ValidateChainSteps(slug, def.Steps)
+	var probs []string
+	// slug 规则 + 专家撞名（2026-09-28 冲突审计真冲突 1/2 收口）：非 custom 格式或与注册
+	// 专家同名时，链仍能进 Chains 视图且派发优先于专家直派——等于无告警劫持该专家的
+	// 路由与粘性直派；非 custom 格式还会 Run 400/告警静默回落。四处入口
+	//（Create/Update/SetEnabled/PreviewSpec）都经本函数，一处收口。
+	if !agents.ValidCustomChainSlug(slug) {
+		probs = append(probs, "slug 必须为 workflow/custom/<名字>（小写字母/数字/连字符）：其他格式可建不可跑，且会劫持同名对象的派发")
+	}
+	if s.registered != nil && s.registered(slug) {
+		probs = append(probs, "slug 与已注册专家同名：该专家的路由与粘性直派会被本链劫持，请换 slug")
+	}
+	probs = append(probs, agents.ValidateChainSteps(slug, def.Steps)...)
 	if s.registered != nil {
 		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
 			if agents.ChainStepType(st) == "agent" && !s.registered(st.Agent) {

@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -151,5 +152,69 @@ func TestParseChainSpec(t *testing.T) {
 	}
 	if len(rt.Steps) != 1 || rt.Steps[0].Then == nil || len(rt.Steps[0].Then) != 1 || rt.Steps[0].Then[0].Prompt != "继续？" {
 		t.Fatalf("v2 嵌套 YAML 往返失真: %+v", rt)
+	}
+}
+
+func TestChainSvcSlugRuleAndExpertCollision(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	// 非 custom 前缀（冲突审计真冲突 2）：可解析可过 DSL，也必须 400 且指明 slug 规则
+	spec := "slug: plain-slug\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n"
+	if _, err := svc.Create(ctx, "plain-slug", "", "", spec, "u1"); err == nil || !strings.Contains(err.Error(), "workflow/custom") {
+		t.Fatalf("非 custom slug 应拒绝并指明规则: %v", err)
+	}
+	// 专家撞名（真冲突 1）：注册缝对 custom 形态 slug 也返回 true → 拒绝（劫持派发）
+	svc.SetRegistered(func(slug string) bool { return slug == "specialists/io-analysis" || slug == "workflow/custom/hijack" })
+	hijack := "slug: workflow/custom/hijack\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n"
+	if _, err := svc.Create(ctx, "workflow/custom/hijack", "", "", hijack, "u1"); err == nil || !strings.Contains(err.Error(), "劫持") {
+		t.Fatalf("撞名专家的 slug 应拒绝: %v", err)
+	}
+}
+
+func TestChainSvcAlertRoutes(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	if got, _ := svc.AlertRoutes(ctx); got != nil {
+		t.Fatalf("未注入缝应返回 nil")
+	}
+	// 建一条启用链 + 一条停用链，规则指向 启用/停用/包链/缺失 四态
+	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetEnabled(ctx, ok.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1")
+	_ = off
+	svc.SetAlertRoutes(func() []conf.AlertChainRoute {
+		return []conf.AlertChainRoute{
+			{Severity: "critical", Labels: map[string]string{"host": "db-01"}, Chain: "workflow/custom/on"},
+			{Source: "prometheus", Chain: "workflow/custom/off"},
+			{Severity: "warning", Chain: "workflow/system-patrol"},
+			{Chain: "workflow/custom/ghost"},
+		}
+	})
+	routes, err := svc.AlertRoutes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"workflow/custom/on":     "enabled",
+		"workflow/custom/off":    "disabled",
+		"workflow/system-patrol": "pack",
+		"workflow/custom/ghost":  "missing",
+	}
+	if len(routes) != 4 {
+		t.Fatalf("应 4 条规则，得 %d", len(routes))
+	}
+	for _, r := range routes {
+		if want[r.Chain] != r.Status {
+			t.Fatalf("链 %s 状态应 %s，得 %s", r.Chain, want[r.Chain], r.Status)
+		}
+	}
+	// 匹配条件原样透出
+	if routes[0].Severity != "critical" || routes[0].Labels["host"] != "db-01" {
+		t.Fatalf("匹配条件透出失真: %+v", routes[0])
 	}
 }

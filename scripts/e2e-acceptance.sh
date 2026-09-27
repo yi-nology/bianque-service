@@ -1968,6 +1968,41 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/de
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":false}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_X_ID\"}" > /dev/null
 
+# CH-8 冲突审计收口（2026-09-28）：slug 规则/chain_gate 审批键/告警路由只读面
+say "CH-8 slug 规则收口 + chain_gate 审批键 + 告警路由只读面"
+CH_PLAIN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
+  -d '{"slug":"plain-slug","name":"裸名链","spec_yaml":"slug: plain-slug\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: x {{input}}\n"}')
+echo "$CH_PLAIN" | grep -q 'workflow/custom' && pass "CH-8 非 custom slug 创建被拒并指明规则" || fail "CH-8 应拒绝裸名 slug: $CH_PLAIN"
+# chain_gate 审批键：approval 首节点链 → 审批行 request_type=chain_gate → 批准续链
+CH_GSPEC='slug: workflow/custom/e2e-gate
+name: E2E 闸门链
+steps:
+  - type: approval
+    prompt: "E2E 闸门：批准继续"
+  - agent: specialists/memory-analysis
+    instruction: "过闸后分析 {{input}}"
+'
+printf '%s\n' "$CH_GSPEC" > /tmp/ch-gate-e2e.yaml
+CH_GJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-gate','name':'E2E 闸门链','spec_yaml':open('/tmp/ch-gate-e2e.yaml').read()}))")
+CH_GCREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_GJSON")
+CH_G_ID=$(echo "$CH_GCREATE" | jget "data.chain.id")
+[ -n "$CH_G_ID" ] && pass "CH-8 闸门链创建" || fail "CH-8 闸门链创建失败: $CH_GCREATE"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_G_ID\",\"enabled\":true}" > /dev/null
+CH_G_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_G_ID\",\"input\":\"e2e 闸门链输入\"}" | jget "data.session_id")
+CH_G_AID=$(wait_approval "$CH_G_SID" 40)
+[ -n "$CH_G_AID" ] && pass "CH-8 闸门链提审审批单" || fail "CH-8 审批单未生成"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT request_type FROM bq_approval WHERE approval_id='$CH_G_AID'")" = "chain_gate" ] \
+  && pass "CH-8 审批键=chain_gate" || fail "CH-8 审批键应为 chain_gate"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$CH_G_AID/decide" -d '{"decision":"approved","operator":"e2e","scope":"session_same"}' | grep -q approved \
+  && pass "CH-8 同类授权 scope 批准（空键 400 已修）" || fail "CH-8 带授权 scope 批准失败"
+[ "$(wait_session "$CH_G_SID" 90)" = "succeeded" ] && pass "CH-8 批准后链继续跑完" || fail "CH-8 闸门链未收敛"
+# 告警路由只读面：端点 200 + 规则原样透出（e2e conf 无 chain_routes → 空清单也是合法态）
+CH_ROUTES=$(curl -s -m 5 "$BASE/api/v1/chains/routes")
+echo "$CH_ROUTES" | grep -q '"code":0' && pass "CH-8 告警路由端点可用" || fail "CH-8 路由端点异常: $CH_ROUTES"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$CH_G_SID'" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_G_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_G_ID\"}" > /dev/null
+
 say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
 mkdir -p knowledge/cases
 cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'

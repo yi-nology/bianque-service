@@ -272,6 +272,9 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.nextSeq(), AgentSlug: st.chainSlug, StepType: "approval", Depth: 2, Status: stepCreated}
 	// 闸门计划=纯问语（无 Recommendation → 无 token/无执行面）；risk 取最低档 1。
+	// RequestType=chain_gate（2026-09-28 冲突审计真冲突 3 收口）：审批行的授权键此前取
+	// plan.RequestType 为空串，带「同类授权」scope 批准时 GrantSessionSame 空键 400（决策
+	// 已落库但 API 报错）；补上后 chain_gate 自成授权键，同类闸门可一键放行。
 	gatePlan := &protocol.Report{
 		AgentName: st.chainSlug, Domain: "人工闸门",
 		Symptom:    symptomLine(sess.Host, st.input),
@@ -279,6 +282,7 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 		Confidence: protocol.ConfidenceMedium,
 		Summary:    "链内人工闸门：批准=继续跑链（不执行任何命令）",
 		Scope:      "in",
+		RequestType: "chain_gate",
 	}
 	out, err := s.runApprovalGate(ctx, sess, approvalGateSpec{
 		step: step, slug: st.chainSlug, plan: gatePlan, risk: 1,

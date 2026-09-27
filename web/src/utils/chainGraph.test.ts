@@ -20,6 +20,7 @@ import {
   replaceStep,
   stepType,
   validateChainSteps,
+  issuePathOf,
 } from './chainGraph';
 import type { ChainStepVM } from './chainGraph';
 
@@ -265,5 +266,18 @@ describe('buildChainGraph', () => {
     expect(steps[1].then?.[0].type).toBe('notify');
     expect(steps[1].then).toHaveLength(1);
     expect(replaceStep(steps, 'no/such/path', newStep('notify'))).toBe(false);
+  });
+});
+
+describe('issuePathOf 校验问题行提取节点路径', () => {
+  it('顶层/嵌套/并行分支路径都能提取', () => {
+    expect(issuePathOf('steps[2]: agent 节点缺 agent')).toBe('steps[2]');
+    expect(issuePathOf('steps[2].then[0]: agent 节点缺 instruction')).toBe('steps[2].then[0]');
+    expect(issuePathOf('steps[1].else[3].then[0]: condition 缺 when')).toBe('steps[1].else[3].then[0]');
+    expect(issuePathOf('steps[0].branches[1].steps[0]: 并行分支内仅允许 agent/tool')).toBe('steps[0].branches[1].steps[0]');
+  });
+  it('全局问题与普通文本返回 null', () => {
+    expect(issuePathOf('扁平节点总数 15 超上限 12')).toBeNull();
+    expect(issuePathOf('随便一句话')).toBeNull();
   });
 });

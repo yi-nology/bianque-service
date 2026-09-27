@@ -43,6 +43,7 @@ import {
   replaceStep,
   templateChainSpec,
   validateChainSteps,
+  issuePathOf,
 } from '../../utils/chainGraph';
 import type { ChainSpecVM, ChainStepVM } from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
@@ -417,7 +418,19 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
 
   const changeType = (type: string): void => {
     if (!selected) return;
-    mutate((steps) => (replaceStep(steps, selected, newStep(type)) ? selected : null));
+    mutate((steps) => {
+      const old = getStep(steps, selected);
+      const node = newStep(type);
+      // 换型保留新类型同样暴露的已填字段（误触换型不再清空 agent/tool 配置；
+      // 类型专属字段如 condition.when/parallel.branches 不跨型搬运）
+      if (old) {
+        if (node.agent !== undefined && old.agent) node.agent = old.agent;
+        if (node.instruction !== undefined && old.instruction) node.instruction = old.instruction;
+        if (node.tool !== undefined && old.tool) node.tool = old.tool;
+        if (node.args !== undefined && old.args && Object.keys(old.args).length > 0) node.args = old.args;
+      }
+      return replaceStep(steps, selected, node) ? selected : null;
+    });
   };
 
   const updateSelected = (patch: Partial<ChainStepVM>): void => {
@@ -696,9 +709,19 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
                   </Typography.Text>
                 ) : (
                   <ul className="dag-problems">
-                    {problems.map((p, i) => (
-                      <li key={i}>{p}</li>
-                    ))}
+                    {problems.map((p, i) => {
+                      const path = issuePathOf(p);
+                      return (
+                        <li
+                          key={i}
+                          style={path ? { cursor: 'pointer' } : undefined}
+                          onClick={() => path && setSelected(path)}
+                          title={path ? '点击定位该节点' : undefined}
+                        >
+                          {p}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
                 {serverCheck &&
@@ -722,11 +745,19 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
                       message="服务端校验未通过"
                       description={
                         <ul style={{ margin: 0, paddingLeft: 18 }}>
-                          {serverCheck.issues.map((iss: string, k: number) => (
-                            <li key={k} style={{ fontSize: 12 }}>
-                              {iss}
-                            </li>
-                          ))}
+                          {serverCheck.issues.map((iss: string, k: number) => {
+                            const path = issuePathOf(iss);
+                            return (
+                              <li
+                                key={k}
+                                style={{ fontSize: 12, ...(path ? { cursor: 'pointer' } : {}) }}
+                                onClick={() => path && setSelected(path)}
+                                title={path ? '点击定位该节点' : undefined}
+                              >
+                                {iss}
+                              </li>
+                            );
+                          })}
                         </ul>
                       }
                     />

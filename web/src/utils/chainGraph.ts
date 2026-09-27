@@ -308,6 +308,13 @@ function validateChainWhen(w: ChainWhenVM): string {
   return '';
 }
 
+// 校验问题行 → 节点路径前缀（"steps[2].then[0]: agent 缺 instruction" → "steps[2].then[0]"），
+// 供校验清单点击定位画布节点；无路径前缀的全局问题（如节点总数超限）返回 null。
+export function issuePathOf(issue: string): string | null {
+  const m = /^steps\[\d+\](?:\.(?:then|else|branches|steps)\[\d+\])*/.exec(issue);
+  return m ? m[0] : null;
+}
+
 // ── 路径寻址与树编辑（约定见文件头注释）──
 
 interface StepLoc {

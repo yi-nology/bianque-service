@@ -6,6 +6,7 @@ import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listCredentials } from '../../api/credentials';
+import { listChains } from '../../api/chains';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import type { AutomationView } from '../../types/api';
 import { errMsg } from '../../api/client';
@@ -66,8 +67,12 @@ export function AutomationFormDrawer({
   // 执行专家候选（专家粘性会话）：抽屉打开时拉一次名册，仅列启用中的专家。
   const { experts } = useExpertOptions();
   const [clusters, setClusters] = useState<{ label: string; value: string }[]>([]);
+  // 诊断链候选（entry=chain 派发面，spec 2026-09-18-chain-v2-workflow 三入口补 UI）：
+  // 链 slug 走 expert_slug 字段（服务端 ValidateExpertSlug 对链 slug 有白名单例外）。
+  const [chainOptions, setChainOptions] = useState<{ label: string; value: string }[]>([]);
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
+  const entryType = Form.useWatch('entry', form);
 
   const fetchPreview = (expr: string) => {
     setPreview([]);
@@ -106,6 +111,16 @@ export function AutomationFormDrawer({
         ),
       )
       .catch(() => setClusters([]));
+    // 诊断链候选 = 启用中的链模板（停用链到点触发会被 409 拦截，不进候选）
+    void listChains()
+      .then((r) =>
+        setChainOptions(
+          (r.chains ?? [])
+            .filter((c) => c.enabled)
+            .map((c) => ({ label: `${c.name}（${c.slug}）`, value: c.slug })),
+        ),
+      )
+      .catch(() => setChainOptions([]));
   }, [open, editing, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (v: FormValues) => {
@@ -218,7 +233,10 @@ export function AutomationFormDrawer({
               { label: '巡检', value: 'patrol' },
               { label: '报障', value: 'incident' },
               { label: '查询', value: 'query' },
+              { label: '诊断链', value: 'chain' },
             ]}
+            // 换入口清执行者：专家 slug 与链 slug 同字段不同族，跨族残留会被服务端拒绝
+            onChange={() => form.setFieldValue('expert_slug', undefined)}
           />
         </Form.Item>
         <Form.Item name="target_kind" label="诊断目标">
@@ -263,18 +281,40 @@ export function AutomationFormDrawer({
               forceRender: true,
               children: (
                 <>
-                  <Form.Item
-                    name="expert_slug"
-                    label="执行专家"
-                    extra="到点会话直接交给该专家处理（跳过自动分诊）；专家停用时该任务自动改回自动分诊"
-                  >
-                    <Select
-                      allowClear
-                      placeholder="自动路由（按入口决策链选专家）"
-                      options={experts
-                        .filter((e) => e.enabled)
-                        .map((e) => ({ label: `${e.name}（${e.slug}）`, value: e.slug }))}
-                    />
+                  {/* entry=chain 时同字段（expert_slug）承载链 slug——三入口补齐 UI 的最后一块 */}
+                  <Form.Item noStyle shouldUpdate={(a, b) => a.entry !== b.entry}>
+                    {({ getFieldValue }) =>
+                      getFieldValue('entry') === 'chain' ? (
+                        <Form.Item
+                          name="expert_slug"
+                          label="诊断链"
+                          rules={[{ required: true, message: '选择要派发的诊断链' }]}
+                          extra="到点以 entry=chain 建会话、按链节点编排（与报障同一治理链）；链停用时触发被 409 拦截"
+                        >
+                          <Select
+                            showSearch
+                            optionFilterProp="label"
+                            placeholder="选择启用的诊断链（链模板页维护）"
+                            options={chainOptions}
+                            notFoundContent="暂无启用的链模板：先到「诊断链」页新建并启用"
+                          />
+                        </Form.Item>
+                      ) : (
+                        <Form.Item
+                          name="expert_slug"
+                          label="执行专家"
+                          extra="到点会话直接交给该专家处理（跳过自动分诊）；专家停用时该任务自动改回自动分诊"
+                        >
+                          <Select
+                            allowClear
+                            placeholder="自动路由（按入口决策链选专家）"
+                            options={experts
+                              .filter((e) => e.enabled)
+                              .map((e) => ({ label: `${e.name}（${e.slug}）`, value: e.slug }))}
+                          />
+                        </Form.Item>
+                      )
+                    }
                   </Form.Item>
                   <Form.Item
                     name="policy_mode"

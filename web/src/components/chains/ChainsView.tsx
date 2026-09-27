@@ -2,8 +2,8 @@
 // 记录/编辑/删除）+ 画布编辑器（DAG 拓扑 + 属性面板 + YAML 直编 + 客户端预检/服务端校验）
 // + 触发弹窗（目标主机必填提示防 execute 静默落本机）。
 // 语义提醒：链可派发不可路由——触发只有手动 run / automation entry=chain / 告警 labels.chain。
-import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from 'antd';
-import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { ApartmentOutlined, CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import type { ChainRun, ChainTemplateView } from '../../types/api';
@@ -13,8 +13,10 @@ import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { errMsg } from '../../api/client';
 import { fmtDateTime } from '../../utils/datetime';
+import { formatTokens } from '../../utils/usage';
 import { useListResource } from '../../hooks/useListResource';
 import { ChainDagEditor } from './ChainDagEditor';
+import { ChainTopologyDrawer } from './ChainTopologyDrawer';
 
 export function ChainsView() {
   const { message } = AntApp.useApp();
@@ -26,6 +28,9 @@ export function ChainsView() {
   const [runsFor, setRunsFor] = useState<ChainTemplateView | null>(null);
   const [runs, setRuns] = useState<ChainRun[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
+  // 运行历史「拓扑」直达：selectSession 让该会话事件流经 store（SSE+回放），抽屉实况渲染。
+  // 不切页——链页保持挂载，抽屉关掉可继续看记录或「打开」进时间线。
+  const [topoFor, setTopoFor] = useState<{ slug: string; sessionId: string } | null>(null);
   const selectSession = useSessionStore((s) => s.selectSession);
   const openSession = useAssetNav((s) => s.openSession);
 
@@ -214,25 +219,59 @@ export function ChainsView() {
               ),
             },
             {
+              title: '用量',
+              width: 130,
+              render: (_, r) =>
+                r.llm_calls > 0 ? (
+                  <Tooltip title={`${r.llm_calls} 次 LLM 调用`}>
+                    <Typography.Text className="mono" type="secondary" style={{ fontSize: 11 }}>
+                      ⚡ {formatTokens(r.prompt_tokens + r.completion_tokens)} tok
+                      {r.cost_usd > 0 && ` · ≈$${r.cost_usd < 0.01 ? r.cost_usd.toFixed(4) : r.cost_usd.toFixed(2)}`}
+                    </Typography.Text>
+                  </Tooltip>
+                ) : null,
+            },
+            {
               title: '',
-              width: 70,
+              width: 110,
               render: (_, r) => (
-                <Button
-                  size="small"
-                  type="link"
-                  style={{ padding: 0 }}
-                  onClick={() => {
-                    setRunsFor(null);
-                    openSession(r.session_id);
-                  }}
-                >
-                  打开
-                </Button>
+                <Space size={4}>
+                  <Button
+                    size="small"
+                    type="link"
+                    style={{ padding: 0 }}
+                    icon={<ApartmentOutlined />}
+                    onClick={() => {
+                      selectSession(r.session_id);
+                      setTopoFor({ slug: runsFor?.slug ?? '', sessionId: r.session_id });
+                    }}
+                  >
+                    拓扑
+                  </Button>
+                  <Button
+                    size="small"
+                    type="link"
+                    style={{ padding: 0 }}
+                    onClick={() => {
+                      setRunsFor(null);
+                      openSession(r.session_id);
+                    }}
+                  >
+                    打开
+                  </Button>
+                </Space>
               ),
             },
           ]}
         />
       </Drawer>
+
+      <ChainTopologyDrawer
+        open={!!topoFor}
+        slug={topoFor?.slug ?? ''}
+        sessionId={topoFor?.sessionId ?? ''}
+        onClose={() => setTopoFor(null)}
+      />
 
       <Drawer
         title={`运行链：${runFor?.slug ?? ''}`}

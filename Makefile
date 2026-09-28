@@ -1,7 +1,16 @@
 BIN      := bianque
 ENV      ?= local
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS  := -s -w -X main.version=$(VERSION)
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+GIT_BRANCH := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
+BUILD_TIME := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
+EKIT_VER   := git.enjoye.top/enjoydream/ekit/version
+# main.version 喂 -version flag；ekit/version 四件套喂 /buildVersion 端点（health 包内联渲染）。
+LDFLAGS  := -s -w -X main.version=$(VERSION) \
+	-X $(EKIT_VER).Version=$(VERSION) \
+	-X $(EKIT_VER).BuildCommit=$(GIT_COMMIT) \
+	-X $(EKIT_VER).BuildBranch=$(GIT_BRANCH) \
+	-X $(EKIT_VER).BuildTime=$(BUILD_TIME)
 # GOPRIVATE：私有模块（ekit/agentkit）走 direct 拉取并跳过校验和（GONOSUMCHECK 兼容旧写法）。
 EXPORT   := GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*'
 # BQ_TOOLS_BIN 工具面二进制（etc/config-*.yaml 经 ${BQ_TOOLS_BIN} 引用；tools/ 随仓，make tools-dist 构建后即位）。

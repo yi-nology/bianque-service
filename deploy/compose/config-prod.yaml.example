@@ -117,3 +117,14 @@ otel: # 被动观测面；endpoint 空 = noop 零开销
   endpoint: ""
   sample_ratio: 1.0
   insecure: true
+
+# ── 向量检索预留面（Milvus，2026-09-28 基础设施先行）──
+# compose 已备 milvus 三件套（profiles: ["milvus"]，缺省不拉起）：
+#   docker compose --profile milvus up -d
+# 应用侧现状=知识检索走 TF-IDF 本地面（rag.KnowledgeService 预留 MilvusStore 形态，
+# 案例量>500 或语义检索需求出现再实现接线）——届时在此声明连接参数，形如：
+# rag:
+#   milvus:
+#     endpoint: "milvus:19530"      # compose 网络内服务名
+#     collection: "bianque_cases"
+#     # embedding 维度/模型取决于接线批次的选型，暂不预设

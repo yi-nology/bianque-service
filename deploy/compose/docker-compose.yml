@@ -68,7 +68,42 @@ services:
     volumes:
       - natsdata:/data
 
+  # ── Milvus 向量库（可选，单容器形态）──
+  # 现状：知识检索=TF-IDF 本地面（rag.KnowledgeService 预留 MilvusStore 形态，
+  # bianque-pending「Milvus 可插拔」暂缓关账）——本段是基础设施预留：应用侧尚未
+  # 消费，缺省不拉起（profiles: milvus），显式启用：
+  #   docker compose --profile milvus up -d
+  # 形态选择：embedded etcd（ETCD_USE_EMBED）+ local storage（COMMON_STORAGETYPE=local）
+  # ——单容器免 etcd/minio 两镜（内网镜像源对 coreos/etcd、minio/minio 有白名单限制，
+  # 实测 milvusdb 单镜像可经 daocloud 拉取）；放量再切三件套集群形态。
+  # 镜像离线约束同上（.env 覆盖 MILVUS_IMAGE；daocloud 源白名单内）。
+  milvus:
+    image: ${MILVUS_IMAGE:-docker.m.daocloud.io/milvusdb/milvus:v2.4.15}
+    restart: unless-stopped
+    profiles: ["milvus"]
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/embedded-etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+      # standalone 单机档位；鉴权缺省关（应用侧接线批次再开）
+      common.security.authorizationEnabled: "false"
+    volumes:
+      - ${MILVUS_ETCD_CONFIG:-./milvus-embedEtcd.yaml}:/milvus/configs/embedEtcd.yaml:ro
+      - milvusdata:/var/lib/milvus
+    ports:
+      - "127.0.0.1:19530:19530"   # gRPC：应用侧接入点（容器网络内走 milvus:19530）
+      - "127.0.0.1:9091:9091"     # metrics/http（healthz）
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+
 volumes:
   pgdata:
   redisdata:
   natsdata:
+  milvusdata:

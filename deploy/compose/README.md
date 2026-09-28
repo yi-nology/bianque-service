@@ -25,6 +25,15 @@ Docker Hub 的内网主机（产物全部本机预构建，构建期零拉取；
 （例：215 用本地已有 `postgres:18.4-alpine`，NATS 走
 `docker.m.daocloud.io/library/nats:2.10-alpine`）。
 
+**Milvus（可选，向量检索预留）**：compose 含 milvus standalone 三件套
+（milvus + etcd + minio），挂 `profiles: ["milvus"]`——缺省 `up -d` 不拉起，
+显式 `docker compose --profile milvus up -d` 启用。镜像可覆盖
+`MILVUS_IMAGE` / `MILVUS_ETCD_IMAGE` / `MILVUS_MINIO_IMAGE`（内网同法指向
+daocloud 源或本地已有）；gRPC 19530/metrics 9091 仅绑 127.0.0.1，应用侧
+经容器网络走 `milvus:19530`。**应用侧尚未消费**（知识检索现走 TF-IDF
+本地面，MilvusStore 为预留形态，bianque-pending 暂缓关账）——基础设施
+先行，接线批次另启。
+
 ## 2. 构建产物（部署机执行）
 
 ```bash

@@ -1,7 +1,7 @@
 // 链运行时状态折叠器单测：同 path 后事件覆盖前事件 / branch 与审批单随最新事件携带 /
 // 非法载荷忽略 / 链会话识别。
 import { describe, expect, it } from 'vitest';
-import { chainRunStates, chainSlugOf } from './chainRuntime';
+import { chainRunStates, chainSlugOf, flattenChainPaths } from './chainRuntime';
 import type { WireEvent } from '../types/domain';
 
 function ev(id: number, type: string, payload?: Record<string, unknown>): WireEvent {
@@ -58,3 +58,27 @@ describe('chainSlugOf', () => {
     expect(chainSlugOf({})).toBeNull();
   });
 });
+
+describe('flattenChainPaths 路径与引擎逐字对齐', () => {
+  it('主干/then/else/parallel 四形路径全对齐（含嵌套）', () => {
+    const spec: ChainSpecVM = {
+      slug: 'x', name: 'x', description: '',
+      steps: [
+        { type: 'agent', agent: 'workflow/a', instruction: 'i' },
+        { type: 'condition', when: { field: 'confidence', op: 'eq', value: 'low' },
+          then: [{ type: 'agent', agent: 'workflow/b', instruction: 'i' }, { type: 'tool', tool: 'sysprobe.x' }],
+          else: [{ type: 'notify', message: 'm' }] },
+        { type: 'parallel', branches: [
+          { name: 'p0', steps: [{ type: 'agent', agent: 'workflow/c', instruction: 'i' }] },
+          { name: 'p1', steps: [{ type: 'tool', tool: 'sysprobe.y' }] },
+        ] },
+      ],
+    };
+    const paths = flattenChainPaths(spec).map((n) => n.path);
+    expect(paths).toEqual(['0', '1', '1/then/0', '1/then/1', '1/else/0', '2', '2/branch/0/0', '2/branch/1/0']);
+    const labels = flattenChainPaths(spec).map((n) => n.label);
+    expect(labels[2]).toBe('workflow/b');
+    expect(labels[4]).toBe('通知');
+  });
+});
+import type { ChainSpecVM } from './chainGraph';

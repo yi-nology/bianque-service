@@ -49,3 +49,34 @@ export function chainSlugOf(session: { entry?: string | null; pinned_expert?: st
   const slug = session.pinned_expert ?? '';
   return slug.startsWith('workflow/') ? slug : null;
 }
+
+// ── 节点扁平序（迷你轨道灯/节点详情定位）：路径格式与引擎 walkChainPaths 逐字对齐
+//（"2"=主干第 3 步 / "2/then/0" / "2/else/1" / "3/branch/1/0"=并行分支）。──
+import type { ChainSpecVM, ChainStepVM } from './chainGraph';
+import { stepType } from './chainGraph';
+
+export interface ChainPathNode {
+  path: string;
+  type: string; // agent|tool|condition|approval|notify|execute|parallel
+  label: string; // 短标签（专家名/slug 或类型中文名）
+}
+
+export function flattenChainPaths(spec: ChainSpecVM): ChainPathNode[] {
+  const out: ChainPathNode[] = [];
+  const TYPE_CN: Record<string, string> = {
+    agent: '专家', tool: '工具', condition: '条件', approval: '闸门',
+    notify: '通知', execute: '处置', parallel: '并行',
+  };
+  const labelOf = (s: ChainStepVM): string => s.agent || s.tool || TYPE_CN[stepType(s)] || stepType(s);
+  const walk = (steps: ChainStepVM[], prefix: string): void => {
+    steps.forEach((s, i) => {
+      const p = `${prefix}${i}`;
+      out.push({ path: p, type: stepType(s), label: labelOf(s) });
+      if (s.then?.length) walk(s.then, `${p}/then/`);
+      if (s.else?.length) walk(s.else, `${p}/else/`);
+      (s.branches ?? []).forEach((b, bi) => walk(b.steps ?? [], `${p}/branch/${bi}/`));
+    });
+  };
+  walk(spec.steps ?? [], '');
+  return out;
+}

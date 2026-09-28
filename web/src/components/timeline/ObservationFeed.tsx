@@ -249,16 +249,96 @@ function FadeRow({ children }: { children: React.ReactNode }) {
   return <div className="fade-up">{children}</div>;
 }
 
-export function ObservationFeed({ items }: { items: ObservationVM[] }) {
+// 相邻工具调用聚组（对标 ZCode「相邻同类 ≥2 才升级父分组」）：连续 tool-call（含配对
+// tool-result）≥2 折成一组；组头运行感=最新工具名换条淡入（轮播-lite，无需队列）。
+// 单次调用保持原样——不制造只有一个孩子的「组」。
+function ToolGroup({ pairs }: { pairs: { call: ObservationVM; result?: ObservationVM }[] }) {
+  const [open, setOpen] = useState(false);
+  const latest = pairs[pairs.length - 1].call as Extract<ObservationVM, { type: 'tool-call' }>;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {items.map((o, i) => (
-        <FadeRow key={i}>
-          <ObservationRowMemo obs={o} />
-        </FadeRow>
-      ))}
+    <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px' }}>
+      <div
+        style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <ToolOutlined style={{ color: '#5b8ff6', fontSize: 12 }} />
+        <Typography.Text style={{ fontSize: 12 }}>
+          工具调用 ×{pairs.length}
+        </Typography.Text>
+        {/* 最新工具换条：key 变化触发淡入（fade-up 复用），不打扰已读内容 */}
+        <span key={latest.tool} className="fade-up" style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          最新 {latest.tool}
+        </span>
+        <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
+          {open ? '收起' : '展开'}
+        </Typography.Text>
+      </div>
+      {open && (
+        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {pairs.map((p, i) => (
+            <FadeRow key={i}>
+              <ObservationRowMemo obs={p.call} />
+              {p.result && (
+                <div style={{ marginTop: 4 }}>
+                  <ObservationRowMemo obs={p.result} />
+                </div>
+              )}
+            </FadeRow>
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+// 聚组扫描：tool-call 开run，配对 result（callId）归入当前对；连续 ≥2 对成组，否则散排。
+function groupObservations(items: ObservationVM[]): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let run: { call: ObservationVM; result?: ObservationVM }[] = [];
+  const flushRun = (): void => {
+    if (run.length >= 2) {
+      out.push(<ToolGroup key={`tg-${out.length}`} pairs={run} />);
+    } else {
+      run.forEach((p) => {
+        out.push(
+          <FadeRow key={`t-${out.length}`}>
+            <ObservationRowMemo obs={p.call} />
+            {p.result && (
+              <div style={{ marginTop: 4 }}>
+                <ObservationRowMemo obs={p.result} />
+              </div>
+            )}
+          </FadeRow>,
+        );
+      });
+    }
+    run = [];
+  };
+  for (const o of items) {
+    if (o.type === 'tool-call') {
+      run.push({ call: o });
+      continue;
+    }
+    if (o.type === 'tool-result' && run.length > 0) {
+      const pending = run[run.length - 1];
+      if (pending.result === undefined) {
+        pending.result = o;
+        continue;
+      }
+    }
+    flushRun();
+    out.push(
+      <FadeRow key={`o-${out.length}`}>
+        <ObservationRowMemo obs={o} />
+      </FadeRow>,
+    );
+  }
+  flushRun();
+  return out;
+}
+
+export function ObservationFeed({ items }: { items: ObservationVM[] }) {
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{groupObservations(items)}</div>;
 }
 
 // ── 轮次视图（DeepSeek 思维链形态）：思考 → 工具调用/返回 → 中间答复 为一轮 ──

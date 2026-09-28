@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -216,5 +217,59 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 	// 匹配条件原样透出
 	if routes[0].Severity != "critical" || routes[0].Labels["host"] != "db-01" {
 		t.Fatalf("匹配条件透出失真: %+v", routes[0])
+	}
+}
+
+func TestChainSvcToolWarnNonBlocking(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	svc.SetToolExists(func(server, tool string) bool { return server == "sysprobe" })
+	spec := "slug: workflow/custom/tw\nsteps:\n  - type: tool\n    tool: sysprobe.disk_usage\n  - type: tool\n    tool: ghost.nothing\n"
+	_, probs := svc.ValidateSpec("workflow/custom/tw", []byte(spec))
+	warn, block := 0, 0
+	for _, p := range probs {
+		if strings.HasPrefix(p, "⚠ ") {
+			warn++
+		} else {
+			block++
+		}
+	}
+	if warn != 1 || block != 0 {
+		t.Fatalf("应 1 警告 0 硬问题，得 warn=%d block=%d: %v", warn, block, probs)
+	}
+	// ⚠ 不阻断创建（工具面是动态面）；硬问题（引用非法）仍阻断
+	if _, err := svc.Create(ctx, "workflow/custom/tw", "", "", spec, "u1"); err != nil {
+		t.Fatalf("⚠ 警告不应阻断创建: %v", err)
+	}
+	badRef := "slug: workflow/custom/tb\nsteps:\n  - type: tool\n    tool: no-dot-ref\n"
+	if _, err := svc.Create(ctx, "workflow/custom/tb", "", "", badRef, "u1"); err == nil || !strings.Contains(err.Error(), "server.tool") {
+		t.Fatalf("非法引用应硬阻断: %v", err)
+	}
+}
+
+func TestChainSvcToolProbe(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	// 未装配缝 → 400
+	if _, err := svc.ToolProbe(ctx, "sysprobe.x", "{}", "", "u"); err == nil {
+		t.Fatal("未装配应 400")
+	}
+	svc.SetToolInvoker(func(_ context.Context, server, name, argsJSON, host string) (string, error) {
+		return "out:" + server + "/" + name + " args=" + argsJSON + " host=" + host, nil
+	})
+	out, err := svc.ToolProbe(ctx, " sysprobe.disk_usage ", `{"top":5}`, "web-01", "u")
+	if err != nil || out != "out:sysprobe/disk_usage args={\"top\":5} host=web-01" {
+		t.Fatalf("试调透传失真: out=%q err=%v", out, err)
+	}
+	// 失败也是诊断信息（200 带 output），不升 4xx
+	svc.SetToolInvoker(func(_ context.Context, _, _, _, _ string) (string, error) {
+		return "", fmt.Errorf("server 未装配")
+	})
+	out, err = svc.ToolProbe(ctx, "ghost.x", "{}", "", "u")
+	if err != nil || !strings.Contains(out, "试调失败") {
+		t.Fatalf("失败应 200 带文案: out=%q err=%v", out, err)
+	}
+	if _, err := svc.ToolProbe(ctx, "badref", "{}", "", "u"); err == nil {
+		t.Fatal("非法引用应 400")
 	}
 }

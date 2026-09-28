@@ -657,6 +657,11 @@ export interface ChainAlertRoutesResult {
   routes: ChainAlertRoute[];
 }
 
+// 工具节点试调结果（失败也 200 带 output 呈现）
+export interface ChainNodeProbeResult {
+  output: string;
+}
+
 export interface ListChainsResult {
   chains: ChainTemplateView[];
 }

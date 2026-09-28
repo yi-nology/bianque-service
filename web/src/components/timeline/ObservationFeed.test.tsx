@@ -46,3 +46,36 @@ describe('观测输出视口', () => {
     expect(box.classList.contains('fade')).toBe(false);
   });
 });
+
+describe('观测流同类聚组', () => {
+  afterEach(() => cleanup());
+
+  it('连续 2+ 工具调用折叠成组（默认收起），散件不受影响', async () => {
+    const items: ObservationVM[] = [
+      { type: 'thought', agent: 'a', iteration: 1, text: '想一想' },
+      { type: 'tool-call', agent: 'a', tool: 'sysprobe.a', callId: 'c1', args: '{}' },
+      { type: 'tool-result', agent: 'a', tool: 'sysprobe.a', callId: 'c1', output: 'r1' },
+      { type: 'tool-call', agent: 'a', tool: 'sysprobe.b', callId: 'c2', args: '{}' },
+      { type: 'tool-result', agent: 'a', tool: 'sysprobe.b', callId: 'c2', output: 'r2' },
+    ];
+    render(<ObservationFeed items={items} />);
+    // 组头存在且显示次数+最新工具
+    expect(screen.getByText('工具调用 ×2')).toBeTruthy();
+    expect(screen.getByText(/最新 sysprobe\.b/)).toBeTruthy();
+    // 收起态：不渲染工具行（只有组头）；思考行照常
+    expect(screen.queryByText('sysprobe.a')).toBeNull();
+    // 展开后工具行回来
+    fireEvent.click(screen.getByText(/最新 sysprobe\.b/).closest('div') ?? screen.getByText('工具调用 ×2'));
+    expect(document.querySelectorAll('.obs-output').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('单个工具调用不聚组（不制造单孩子组）', () => {
+    const items: ObservationVM[] = [
+      { type: 'tool-call', agent: 'a', tool: 'sysprobe.solo', callId: 'c9', args: '{}' },
+      { type: 'thought', agent: 'a', iteration: 1, text: '隔断' },
+    ];
+    render(<ObservationFeed items={items} />);
+    expect(screen.queryByText(/工具调用 ×/)).toBeNull();
+    expect(screen.getByText('sysprobe.solo')).toBeTruthy();
+  });
+});

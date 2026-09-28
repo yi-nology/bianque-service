@@ -1,6 +1,6 @@
 // 诊断链模板端点（spec 2026-09-18-chain-v2-workflow §7）：模板 CRUD/启停/手动触发。
 // 触发语义：run=entry "chain" 建会话，编排/审批全链与手工会话一致（治理零旁路）。
-import type { ChainAlertRoutesResult, ChainDefGetResult, ChainRunsResult, ChainTemplateView, ChainValidateResult, CreateChainResult, ListChainsResult, RunChainResult } from '../types/api';
+import type { ChainAlertRoutesResult, ChainDefGetResult, ChainNodeProbeResult, ChainRunsResult, ChainTemplateView, ChainValidateResult, CreateChainResult, ListChainsResult, RunChainResult } from '../types/api';
 import { BASE, get, post } from './client';
 
 export interface ChainSpecInput {
@@ -59,3 +59,8 @@ export function getChainAlertRoutes(): Promise<ChainAlertRoutesResult> {
 }
 
 export type { ChainTemplateView, ChainValidateResult, ChainDefGetResult };
+
+// 工具节点试调（单节点 dry-run）：只读直调一次；变异工具被审计门拦成待批文案。
+export function probeChainNode(tool: string, argsJson: string, host?: string): Promise<ChainNodeProbeResult> {
+  return post(`${BASE}/chains/node-probe`, { tool, args_json: argsJson, host: host ?? '' });
+}

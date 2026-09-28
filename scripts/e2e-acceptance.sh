@@ -2003,6 +2003,51 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_G_ID\",\"enabled\":false}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_G_ID\"}" > /dev/null
 
+# CH-9 链追问出域改派（2026-09-28 拍板方案 B）+ 工具试调/存在性 ⚠ 警告
+say "CH-9 链追问出域改派 + 工具试调 + 存在性警告"
+CH_ESPEC='slug: workflow/custom/e2e-escape
+name: E2E 出域链
+steps:
+  - agent: specialists/memory-analysis
+    instruction: "内存分析 {{input}}"
+'
+printf '%s\n' "$CH_ESPEC" > /tmp/ch-escape-e2e.yaml
+CH_EJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-escape','name':'E2E 出域链','spec_yaml':open('/tmp/ch-escape-e2e.yaml').read()}))")
+CH_E_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_EJSON" | jget "data.chain.id")
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_E_ID\",\"enabled\":true}" > /dev/null
+CH_E_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_E_ID\",\"input\":\"e2e 出域链首轮\"}" | jget "data.session_id")
+[ "$(wait_session "$CH_E_SID" 90)" = "succeeded" ] && pass "CH-9 出域链首轮 succeeded" || fail "CH-9 首轮未收敛"
+CH_CN_1=$(events "$CH_E_SID" "type='chain_node'")
+# 概念题追问 → 逃逸链直派（无新增 chain_node；不再重跑整链烧 LLM）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$CH_E_SID/input" -d '{"text":"什么是 load average"}' > /dev/null
+sleep 6
+[ "$(wait_session "$CH_E_SID" 90)" = "succeeded" ] && pass "CH-9 概念题追问收敛" || fail "CH-9 概念题追问未收敛"
+CH_CN_2=$(events "$CH_E_SID" "type='chain_node'")
+[ "$CH_CN_1" = "$CH_CN_2" ] && pass "CH-9 概念题逃逸（零新增 chain_node）" || fail "CH-9 概念题不应重跑整链 ($CH_CN_1 → $CH_CN_2)"
+# 链相关追问 → 回链重跑（chain_node 新增）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$CH_E_SID/input" -d '{"text":"继续检查内存占用情况"}' > /dev/null
+[ "$(wait_session "$CH_E_SID" 90)" = "succeeded" ] && pass "CH-9 链追问收敛" || fail "CH-9 链追问未收敛"
+CH_CN_3=$(events "$CH_E_SID" "type='chain_node'")
+[ "$CH_CN_3" -gt "$CH_CN_2" ] && pass "CH-9 链追问回链重跑" || fail "CH-9 链追问应重跑整链 ($CH_CN_2 → $CH_CN_3)"
+# 工具试调：非法引用 400 / ghost 失败也 200 / 真只读工具有输出
+CH_PB1=$(curl -s -m 8 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/node-probe" -d '{"tool":"no-dot","args_json":"{}"}')
+echo "$CH_PB1" | grep -q '"code":400' && pass "CH-9 试调非法引用 400" || fail "CH-9 应 400: $CH_PB1"
+CH_PB2=$(curl -s -m 8 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/node-probe" -d '{"tool":"ghost.nothing","args_json":"{}"}')
+echo "$CH_PB2" | grep -q '试调失败' && pass "CH-9 ghost 工具失败文案 200" || fail "CH-9 ghost 应带失败文案: $CH_PB2"
+CH_PB3=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/node-probe" -d '{"tool":"sysprobe.run_analyzers","args_json":"{}"}')
+echo "$CH_PB3" | grep -q '"code":0' && echo "$CH_PB3" | grep -qv '试调失败' && pass "CH-9 只读工具试调出结果" || fail "CH-9 run_analyzers 试调异常: $CH_PB3"
+# ⚠ 存在性警告非阻断：validate 提示 ghost 工具；create 同 spec 照样成功
+CH_TW='slug: workflow/custom/e2e-toolwarn\nsteps:\n  - type: tool\n    tool: ghost.nothing\n'
+CH_TWV=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/validate" -d "{\"slug\":\"workflow/custom/e2e-toolwarn\",\"spec_yaml\":\"$CH_TW\"}")
+echo "$CH_TWV" | grep -q '⚠' && pass "CH-9 存在性 ⚠ 警告呈现" || fail "CH-9 validate 应含 ⚠: $CH_TWV"
+CH_TWC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "{\"slug\":\"workflow/custom/e2e-toolwarn\",\"name\":\"TW\",\"spec_yaml\":\"$CH_TW\"}")
+echo "$CH_TWC" | grep -q '"code":0' && pass "CH-9 ⚠ 警告不阻断创建" || fail "CH-9 ⚠ 不应阻断: $CH_TWC"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$CH_E_SID'" > /dev/null
+CH_TW_ID=$(echo "$CH_TWC" | jget "data.chain.id")
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_TW_ID\"}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_E_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_E_ID\"}" > /dev/null
+
 say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
 mkdir -p knowledge/cases
 cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'

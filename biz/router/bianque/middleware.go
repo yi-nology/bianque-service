@@ -620,3 +620,8 @@ func _getchainalertroutesMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _probechainnodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

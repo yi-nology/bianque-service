@@ -39,6 +39,11 @@ type ChainSvc struct {
 	refresher func() error
 	// alertRoutes 告警→链路由规则缝（生产=conf.Alert.ChainRoutes 快照；只读管理面）。
 	alertRoutes func() []conf.AlertChainRoute
+	// toolExists 工具存在性探测缝（生产=Runner.ToolAvailable；nil=跳过该警告）。
+	toolExists func(server, tool string) bool
+	// toolInvoker 工具试调缝（生产=Runner.InvokeTool 合成请求；nil=端点 400 收口）。
+	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
+	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
 }
 
 // NewChainSvc 构造；sessions 为空则 Run 不可用（400 收口）。
@@ -77,6 +82,52 @@ func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
 
 // SetAlertRoutes 注入告警→链路由规则缝（生产=conf.Alert.ChainRoutes；只读管理面数据源）。
 func (s *ChainSvc) SetAlertRoutes(fn func() []conf.AlertChainRoute) { s.alertRoutes = fn }
+
+// SetToolExists 注入工具存在性探测缝（ValidateSpec ⚠ 级警告用）。
+func (s *ChainSvc) SetToolExists(fn func(server, tool string) bool) { s.toolExists = fn }
+
+// SetToolInvoker 注入工具试调缝（编辑器「试调」按钮：server.tool + args 真调一次）。
+func (s *ChainSvc) SetToolInvoker(fn func(ctx context.Context, server, name, argsJSON, host string) (string, error)) {
+	s.toolInvoker = fn
+}
+
+// splitToolRef "server.tool" → (server, tool)（首个点分段；与链执行器同法）。
+func splitToolRef(ref string) (string, string, bool) {
+	i := strings.Index(ref, ".")
+	if i <= 0 || i == len(ref)-1 {
+		return "", "", false
+	}
+	return ref[:i], ref[i+1:], true
+}
+
+// blockingProbs 过滤 ⚠ 前缀的建议级问题（工具面是运行时动态拉取面：server 未装配/
+// 页面临时禁用不应阻断保存与启用；硬问题照旧阻断）。
+func blockingProbs(probs []string) []string {
+	out := make([]string, 0, len(probs))
+	for _, p := range probs {
+		if !strings.HasPrefix(p, "\u26a0 ") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ToolProbe 工具节点试调（单节点 dry-run · tool 面）：只读面直接返回输出；变异工具由
+// 审计门按 confirm 策略拦成待批文案（不执行）——编辑器保存前验证工具引用与参数形态。
+func (s *ChainSvc) ToolProbe(ctx context.Context, toolRef, argsJSON, host, by string) (string, error) {
+	if s.toolInvoker == nil {
+		return "", ekiterrors.NewBadRequestError("试调未装配（MCP 面不可用）")
+	}
+	server, name, ok := splitToolRef(strings.TrimSpace(toolRef))
+	if !ok {
+		return "", ekiterrors.NewBadRequestError("工具引用非法（须 server.tool 形式）: " + toolRef)
+	}
+	out, err := s.toolInvoker(ctx, server, name, argsJSON, host)
+	if err != nil {
+		return "试调失败: " + err.Error(), nil // 失败也是诊断信息，走 200 带 output 呈现
+	}
+	return out, nil
+}
 
 // ChainRouteView 告警→链路由规则的只读展示项（管理面）：匹配条件 + 指向链的可用性。
 type ChainRouteView struct {
@@ -156,8 +207,8 @@ func (s *ChainSvc) PackDefYAML(slug string) (string, error) {
 // 新建默认停用：校验通过≠允许上生产，启用是显式治理动作（与专家 reload 同纪律）。
 func (s *ChainSvc) Create(ctx context.Context, slug, name, description, specYAML, by string) (*model.ChainTemplate, error) {
 	slug = strings.TrimSpace(slug)
-	if _, probs := s.ValidateSpec(slug, []byte(specYAML)); len(probs) > 0 {
-		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(probs, "; "))
+	if _, probs := s.ValidateSpec(slug, []byte(specYAML)); len(blockingProbs(probs)) > 0 {
+		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(blockingProbs(probs), "; "))
 	}
 	tpl := &model.ChainTemplate{
 		ID:          newChainTemplateID(),
@@ -184,8 +235,8 @@ func (s *ChainSvc) Update(ctx context.Context, id, name, description, specYAML s
 	if err != nil {
 		return nil, err
 	}
-	if _, probs := s.ValidateSpec(tpl.Slug, []byte(specYAML)); len(probs) > 0 {
-		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(probs, "; "))
+	if _, probs := s.ValidateSpec(tpl.Slug, []byte(specYAML)); len(blockingProbs(probs)) > 0 {
+		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(blockingProbs(probs), "; "))
 	}
 	if err := repo.UpdateChainTemplateSpec(ctx, s.db, id, strings.TrimSpace(name), strings.TrimSpace(description), []byte(specYAML)); err != nil {
 		return nil, err
@@ -235,8 +286,8 @@ func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*mo
 		return nil, err
 	}
 	if enabled {
-		if _, probs := s.ValidateSpec(tpl.Slug, tpl.Spec); len(probs) > 0 {
-			return nil, ekiterrors.NewBadRequestError("链模板当前不可启用（包面变化后校验未过）: " + strings.Join(probs, "; "))
+		if _, probs := s.ValidateSpec(tpl.Slug, tpl.Spec); len(blockingProbs(probs)) > 0 {
+			return nil, ekiterrors.NewBadRequestError("链模板当前不可启用（包面变化后校验未过）: " + strings.Join(blockingProbs(probs), "; "))
 		}
 		if s.packChains != nil {
 			if pack := s.packChains(); pack != nil && pack[tpl.Slug] != nil {
@@ -390,6 +441,24 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 		if pack := s.packChains(); pack != nil && pack[def.Slug] != nil {
 			probs = append(probs, "slug 与包声明链冲突（包链优先，请换 slug）: "+def.Slug)
 		}
+	}
+	// 工具存在性（⚠ 建议级，不阻断）：工具面是运行时动态拉取面，server 未装配/页面
+	// 禁用/工具名漂移只警告——此前保存期零校验（落地偏差，审计 D2 欠账），运行期降级
+	// 留痕兜底不变。
+	if s.toolExists != nil {
+		seen := map[string]bool{}
+		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
+			if agents.ChainStepType(st) != "tool" || seen[st.Tool] {
+				return
+			}
+			seen[st.Tool] = true
+			if server, name, ok := splitToolRef(st.Tool); !ok {
+				// 引用形态非法是硬问题（与运行期同判）
+				probs = append(probs, "tool 节点引用非法（须 server.tool 形式）: "+st.Tool)
+			} else if !s.toolExists(server, name) {
+				probs = append(probs, "\u26a0 工具未在 MCP 面发现（server 未装配/被禁用或工具名漂移）: "+st.Tool)
+			}
+		})
 	}
 	return def, probs
 }

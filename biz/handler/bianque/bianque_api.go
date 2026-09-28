@@ -2270,3 +2270,18 @@ func GetChainAlertRoutes(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &chain.ChainAlertRoutesView{Routes: out})
 }
+
+// ProbeChainNode .
+// @router /api/v1/chains/node-probe [POST]
+func ProbeChainNode(ctx context.Context, c *app.RequestContext) {
+	var req chain.ChainNodeProbeReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	out, err := deps.Chains.ToolProbe(ctx, req.Tool, req.ArgsJSON, req.Host, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &chain.ChainNodeProbeView{Output: out})
+}

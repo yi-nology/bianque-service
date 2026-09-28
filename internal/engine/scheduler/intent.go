@@ -422,6 +422,15 @@ func (r *IntentRouter) stdDims() map[string]bool {
 // Priority 用 P1 占位：粘性直派不参与优先级比较，仅决策树展示用。
 func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string) bool,
 	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
+	// 链会话追问出域（2026-09-28 拍板方案 B）：绑定对象是自定义链时，概念题逃逸粘性
+	// 直派落全量链（概念题守卫自答），不再重跑整链烧 LLM。显式路由词出域由下方既有
+	// 循环覆盖（链不入路由表，任何条目命中即出域）——classifyFor 的链分支放行后靠
+	// 本层放行，两处判定必须同语义（此前只改 classifyFor 被本层抓回，e2e CH-9 实锤）。
+	if agents.ValidCustomChainSlug(pinned) && conceptQuestion(lower) {
+		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "链出域（概念题）",
+			Detail: "绑定诊断链的纯概念发问不重跑整链，接全量路由自答"})
+		return Decision{}, false
+	}
 	if !en(pinned) {
 		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性直派（" + pinned + "）",
 			Detail: "绑定专家已停用，降级全量路由"})
@@ -1025,4 +1034,10 @@ func clarifyOptions(rule agents.DisambigRule) []ClarifyOption {
 		opts = append(opts, ClarifyOption{Label: label, Target: c.Target})
 	}
 	return opts
+}
+
+// chainPinnedEscape 链会话追问出域判定（2026-09-28 拍板方案 B）：概念题（conceptQuestion
+// 构式）或显式路由词命中 → 逃逸链直派落全量决策链；其余追问保持链语义（重跑整链）。
+func chainPinnedEscape(lower string, hasRouteWord bool) bool {
+	return conceptQuestion(lower) || hasRouteWord
 }

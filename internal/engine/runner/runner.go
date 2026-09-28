@@ -731,6 +731,24 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	return wrapped.InvokableRun(ctx, argsJSON)
 }
 
+// ToolAvailable 工具在当前 MCP 面是否可用（池装配+页面未禁用+真名存在；不发起调用）。
+// 链模板保存期「工具存在性」校验（chain_svc ⚠ 级警告）与试调前置提示的数据源。
+func (r *Runner) ToolAvailable(server, name string) bool {
+	if r.pool == nil || r.mcpDisabled[server] {
+		return false
+	}
+	tools, err := r.pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
+	if err != nil {
+		return false
+	}
+	for _, t := range tools {
+		if _, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+			return true
+		}
+	}
+	return false
+}
+
 // schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources /
 // A7 k8sgpt analyze——explain:false 纯诊断数据，无 AI 调用）。
 var schedulerReadonlyTools = map[string]bool{

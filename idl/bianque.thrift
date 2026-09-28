@@ -294,6 +294,9 @@ service BianqueAPI {
     // 告警→链路由规则只读清单（conf.Alert.ChainRoutes + 链可用性校验；管理面一期只读）
     chain.ChainAlertRoutesView GetChainAlertRoutes() (api.get="/api/v1/chains/routes")
 
+    // 工具节点试调（单节点 dry-run · tool 面）：只读直调一次；变异工具由审计门拦成待批
+    chain.ChainNodeProbeView ProbeChainNode(1: chain.ChainNodeProbeReq req) (api.post="/api/v1/chains/node-probe")
+
     // ─── 设置页（spec 2026-09-20-console-settings-page；LLM 服务配置）───
     // 读=当前生效值（文件基座⊕DB 覆盖）
     settings.LLMSettingsView GetLLMSettings() (api.get="/api/v1/settings/llm")

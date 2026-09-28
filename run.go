@@ -768,6 +768,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	chainsSvc.SetRefresher(experts.Resync)
 	// 告警→链路由只读面数据源（conf 快照；改规则重启生效——DB 化热更另批）。
 	chainsSvc.SetAlertRoutes(func() []conf.AlertChainRoute { return cfg.Alert.ChainRoutes })
+	// 工具存在性（⚠ 级警告）与试调（单节点 dry-run）：合成请求走 InvokeTool 单点出口
+	// ——禁用检查/超时/审计门全继承；confirm 策略下变异工具被拦成待批文案（不执行）。
+	chainsSvc.SetToolExists(rnr.ToolAvailable)
+	chainsSvc.SetToolInvoker(func(ctx context.Context, server, name, argsJSON, host string) (string, error) {
+		return rnr.InvokeTool(ctx, runner.RunRequest{
+			AgentSlug: "workflow/custom/tool-probe", SessionID: "probe-" + time.Now().Format("0102150405"),
+			Host: host, PolicyMode: "confirm",
+		}, server, name, argsJSON)
+	})
 	autoSvc.SetLog(log)
 	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
 	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {

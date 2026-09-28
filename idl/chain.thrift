@@ -113,3 +113,13 @@ struct ChainAlertRouteView {
 struct ChainAlertRoutesView {
     1: list<ChainAlertRouteView> routes (api.json="routes") // conf 顺序=首条命中生效的优先序
 }
+
+struct ChainNodeProbeReq {
+    1: required string tool      (api.json="tool")       // server.tool 引用（tool 节点同款）
+    2: string args_json          (api.json="args_json")  // 参数 JSON（缺省 {}）
+    3: string host               (api.json="host")       // 目标机（缺省本机；工具参数渲染用）
+}
+
+struct ChainNodeProbeView {
+    1: string output (api.json="output")   // 工具输出或失败/拦截文案（失败也 200 呈现）
+}

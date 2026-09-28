@@ -1,13 +1,15 @@
 // 单步骤节点：agent 名 + 状态图标/Tag + 置信度/证据数/耗时/用量 + 错误 + 执行过程（轮次视图）/本步报告折叠。
-import { Card, Collapse, Space, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Collapse, Space, Tag, Tooltip, Typography } from 'antd';
 import {
   CheckCircleFilled,
+  CopyOutlined,
   CloseCircleFilled,
   ExclamationCircleFilled,
   LoadingOutlined,
   MinusCircleOutlined,
 } from '@ant-design/icons';
 import { memo, useEffect, useRef, useState } from 'react';
+import { copyText } from '../../utils/clipboard';
 import type { StepNodeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
 import { PlanReportView } from './PlanReportView';
@@ -64,6 +66,7 @@ function stepNodeEqual(a: { node: StepNodeVM }, b: { node: StepNodeVM }): boolea
 }
 
 export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
+  const { message } = AntApp.useApp();
   const s = node.step;
   const duration = durationText(node.step.started_at, node.step.finished_at);
   const agentName = useExpertNames();
@@ -121,9 +124,24 @@ export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
           {node.usage && <UsageMuted usage={node.usage} />}
         </Space>
         {s.error && (
-          <Typography.Text type="danger" style={{ fontSize: 12 }}>
-            {s.error}
-          </Typography.Text>
+          <Tooltip title={s.error}>
+            <Typography.Text
+              type="danger"
+              style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: 'underline dotted' }}>
+                {s.error}
+              </span>
+              <Button
+                type="text"
+                size="small"
+                icon={<CopyOutlined style={{ fontSize: 11 }} />}
+                style={{ minWidth: 20, height: 18, padding: 0 }}
+                aria-label="复制错误详情"
+                onClick={() => void copyText(s.error ?? '').then(() => message.success('错误详情已复制'))}
+              />
+            </Typography.Text>
+          </Tooltip>
         )}
         {collapseItems.length > 0 && <Collapse size="small" items={collapseItems} />}
       </Space>

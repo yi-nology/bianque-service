@@ -927,9 +927,17 @@ func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input 
 		// （不在 Chains 视图）→ 引导话术收口，不报错不裸派。
 		if agents.ValidCustomChainSlug(pinned) {
 			if s.d().Chains != nil && s.d().Chains[pinned] != nil {
-				return Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
+				// 出域改派（2026-09-28 拍板方案 B）：概念题与显式路由词逃逸链直派——落
+				// 全量决策链（概念题守卫自答/专家路由命中），不再重跑整链烧 LLM；其余
+				// 追问保持链语义（重跑整链）。锚点不覆写：逃逸轮不改变会话绑定，下一轮
+				// 链相关追问仍回链（ClassifyPinned 对非名册 slug 必然降级全量链）。
+				lower := strings.ToLower(strings.TrimSpace(input))
+				if !chainPinnedEscape(lower, s.d().Intent != nil && s.d().Intent.HasExplicitRouteWord(lower)) {
+					return Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
+				}
+			} else {
+				return Decision{Action: "chain_disabled", Reason: "绑定诊断链不存在或已停用", Source: "pinned"}
 			}
-			return Decision{Action: "chain_disabled", Reason: "绑定诊断链不存在或已停用", Source: "pinned"}
 		}
 		// K8s 集群目标会话（2026-09-21）：所有采集/日志/状态诉求都应落在集群面
 		//（k8sgpt 工具覆盖 logs/events/resources/analyze）——出域改派会让诉求空转到
@@ -960,6 +968,12 @@ func (s *Scheduler) updatePinned(ctx context.Context, db *gorm.DB, sess *model.S
 	// 日志」类诉求出域后锚点漂到本地日志域，后续轮次全部在服务本机空转（2026-09-21
 	// k8s 106 用户实测）。
 	if sess.Cluster != "" {
+		return
+	}
+	// 链会话锚点恒保持（2026-09-28 方案 B 收口）：绑定对象是自定义链时，出域逃逸轮
+	//（概念题自答/路由词派专家）不覆写绑定——链是会话的持久身份，逃逸只是单轮绕行，
+	// 下一轮链相关追问仍回链（此前概念题自答 Target=self 清锚，会话永久脱离链）。
+	if agents.ValidCustomChainSlug(strings.TrimSpace(sess.PinnedExpert)) {
 		return
 	}
 	if dec.Action == "clarify" {

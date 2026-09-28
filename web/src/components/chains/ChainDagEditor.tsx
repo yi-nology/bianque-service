@@ -173,6 +173,44 @@ function tryParse(raw: string, fallback: unknown): unknown {
   }
 }
 
+// 工具节点试调（单节点 dry-run）：以当前参数真调一次（只读面直接出结果；变异工具被
+// 审计门按 confirm 策略拦成待批文案不执行）——保存前验证工具引用与参数形态。
+function ToolProbeButton({ tool, args }: { tool?: string; args?: Record<string, unknown> }): JSX.Element {
+  const { message } = AntApp.useApp();
+  const [busy, setBusy] = useState(false);
+  const [output, setOutput] = useState<string | null>(null);
+  const probe = (): void => {
+    if (!tool) {
+      message.warning('先选择工具');
+      return;
+    }
+    setBusy(true);
+    setOutput(null);
+    void chainsApi
+      .probeChainNode(tool, JSON.stringify(args ?? {}))
+      .then((r) => setOutput(r.output ?? '（空输出）'))
+      .catch((e) => message.error(errMsg(e, '试调失败')))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div>
+      <Space size={6}>
+        <Button size="small" loading={busy} onClick={probe}>
+          试调一次
+        </Button>
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          只读直调；变异工具会被审计门拦截（不执行）
+        </Typography.Text>
+      </Space>
+      {output !== null && (
+        <pre className="mono obs-output" style={{ marginTop: 6, fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+          {output}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function StepPropPanel({ step, experts, mcps, onChange }: PanelProps): JSX.Element {
   const t = step.type || 'agent';
   const expertOptions = experts
@@ -216,6 +254,7 @@ function StepPropPanel({ step, experts, mcps, onChange }: PanelProps): JSX.Eleme
             参数模板（值支持 {'{{input}}'} / {'{{host}}'}）
           </Typography.Text>
           {argsEditor(step, onChange)}
+          <ToolProbeButton tool={step.tool} args={step.args} />
         </>
       );
     case 'condition':

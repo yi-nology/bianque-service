@@ -1092,3 +1092,36 @@ body.sider-resizing .ant-layout-sider {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
 }
+
+/* ── 拓扑迷你轨道灯（对标 ZCode RunRail）：扁平节点点列，点态色同 RUN_STATE_VISUAL，
+   running 脉冲、选中描边；并行/嵌套节点按执行序展开（不做折叠窗口——链 ≤12 节点） ── */
+.topo-rail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel-soft);
+}
+.topo-rail-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.topo-rail-dot:hover { transform: scale(1.4); }
+.topo-rail-dot.sel { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 40%, transparent); outline: 2px solid #5b8ff6; outline-offset: 1px; }
+.topo-rail-dot.pulse { animation: topo-rail-pulse 1.4s ease-in-out infinite; }
+@keyframes topo-rail-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(91, 143, 246, 0.5); }
+  50% { box-shadow: 0 0 0 4px rgba(91, 143, 246, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topo-rail-dot.pulse { animation: none; }
+}

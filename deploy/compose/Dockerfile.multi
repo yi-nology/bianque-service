@@ -1,0 +1,68 @@
+# ── 多阶段构建：源码即构建上下文，工具链留在 builder 阶段，运行镜像仍是免 CGO alpine ──
+# 此前运行时镜像要求把「交叉编译产物+证书+zoneinfo」四件套手工搬进构建上下文
+#（deploy-215.sh --image 的 mktemp 拼装）；多阶段后 `docker build -f 本文件 .` 一个
+# 命令全包，CI / 未来 registry push 直接可用。
+#
+# 构建（仓库根目录）：
+#   docker buildx build --platform linux/amd64 \
+#     --build-arg VERSION=$(git rev-parse --short HEAD) \
+#     -t bianque:<tag> -f deploy/compose/Dockerfile.multi .
+#
+# go:embed 清单（改构建上下文必查）：internal/agents/seed、internal/credentials/defs、
+# internal/console/index.html（embedded 构建由 console_dist.go 嵌 web/dist）、
+# internal/engine/tools/validate.py——对应下方 COPY，缺一编译即炸。
+
+# ── 阶段 1：控制台（pnpm+vite → web/dist；web 源不变时命中缓存层）──
+FROM node:22-alpine AS console
+WORKDIR /src/web
+RUN corepack enable
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
+# ── 阶段 2：主程序（内嵌控制台；私有模块走 GOPRIVATE+netgo 拉取）──
+FROM golang:1.27-alpine AS build
+ARG VERSION=dev
+WORKDIR /src
+RUN apk add --no-cache git ca-certificates
+ENV GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*' GONOSUMDB='git.enjoye.top/*'
+COPY go.mod go.sum ./
+RUN go mod download
+COPY internal/ internal/
+COPY biz/ biz/
+COPY cmd/ cmd/
+COPY tools/ tools/
+COPY conf/ conf/
+COPY docs/ docs/
+COPY experts/ experts/
+COPY knowledge/ knowledge/
+COPY *.go ./
+COPY --from=console /src/web/dist web/dist
+RUN CGO_ENABLED=0 go build -tags embedded_console \
+    -ldflags "-s -w -X main.version=${VERSION} \
+      -X git.enjoye.top/enjoydream/ekit/version.Version=${VERSION} \
+      -X git.enjoye.top/enjoydream/ekit/version.BuildCommit=${VERSION}" \
+    -o /out/bianque .
+
+# ── 阶段 3：工具面（tools 模块无 embed，独立小构建）──
+FROM golang:1.27-alpine AS tools
+WORKDIR /src/tools
+COPY tools/go.mod tools/go.sum ./
+RUN go mod download
+COPY tools/ ./
+RUN CGO_ENABLED=0 go build -o /out/bianque-tools ./cmd/bianque-tools
+
+# ── 运行阶段：与旧运行时镜像同形态（alpine+免 CGO 双二进制+证书/时区）──
+FROM alpine:3.20
+COPY --from=build /out/bianque /app/bianque
+COPY --from=tools /out/bianque-tools /app/bin/bianque-tools
+RUN apk add --no-cache ca-certificates tzdata wget && chmod +x /app/bianque /app/bin/bianque-tools
+WORKDIR /app
+ENV TZ=Asia/Shanghai
+EXPOSE 8900
+# 健康检查自足（compose 的 wget healthcheck 不再依赖宿主 wget）
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:8900/health || exit 1
+ENTRYPOINT ["./bianque"]
+CMD ["-env", "prod"]

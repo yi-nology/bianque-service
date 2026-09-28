@@ -53,6 +53,21 @@ echo "── 备份现役（*.bak-pre-${VER}）"
 $SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
 
 if [ "${MODE}" = "image" ]; then
+  echo "── 拼装产物上下文 + buildx（Dockerfile.runtime，tag: bianque:${VER}）"
+  CTX="$(mktemp -d)"
+  cp bin/release/bianque-linux-amd64 bin/release/bianque-tools-linux-amd64 "${CTX}/"
+  cp /etc/ssl/cert.pem "${CTX}/ca-certificates.crt"
+  cp "$(go env GOROOT)/lib/time/zoneinfo.zip" "${CTX}/zoneinfo.zip"
+  # 基镜像可用性兜底：Docker Hub 不达时直接引用内网镜像源已缓存的 alpine:3.20
+  if ! docker buildx build --platform linux/amd64 -t "bianque:${VER}" \
+       -f deploy/compose/Dockerfile.runtime "${CTX}" >/dev/null 2>&1; then
+    echo "  alpine:3.20 直连失败，改用 daocloud 镜像源基镜像"
+    sed -i.bak 's|^FROM alpine:3.20$|FROM docker.m.daocloud.io/library/alpine:3.20|' deploy/compose/Dockerfile.runtime
+    docker buildx build --platform linux/amd64 -t "bianque:${VER}" \
+      -f deploy/compose/Dockerfile.runtime "${CTX}" >/dev/null
+    mv deploy/compose/Dockerfile.runtime.bak deploy/compose/Dockerfile.runtime
+  fi
+  rm -rf "${CTX}"
   echo "── 镜像传输（save | load）并 retag 现役名"
   docker save "bianque:${VER}" | $SSH "docker load"
   $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"

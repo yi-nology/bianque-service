@@ -35,6 +35,13 @@ var initExperts = flag.Bool("init-experts", false, "强制补缺 experts 种子�
 func main() {
 	log := logx.NewSlogLogger("bianque")
 
+	// -version：打印构建注入版本后退出（ldflags -X main.version；部署溯源用——
+	// 此前版本号只存在于 ldflags 与 .bak 文件名考古，运行实例无从查证）。
+	if flagValue("version", "") != "" || hasFlag("version") {
+		fmt.Println(version)
+		return
+	}
+
 	// -mint <user>：签发 JWT 后退出（dev 便利；生产由 passport 签发）。参数位置无关。
 	if mintUser := flagValue("mint", ""); mintUser != "" {
 		cfg, err := conf.LoadFrom(flagValue("env", "local"))
@@ -76,6 +83,17 @@ func main() {
 
 // flagValue 手工扫描 flag 值（参数位置无关；flag 包归 conf.Load，故此处自扫 os.Args）。
 // name 传 "mint"/"env"；def 为缺省返回（-mint 空=非 mint 模式，-env 空=local）。
+// hasFlag 无值开关探测（-version/--version 出现即真；flagValue 只取带值参数不适配）。
+func hasFlag(name string) bool {
+	dash := "-" + name
+	for _, a := range os.Args {
+		if a == dash || a == "--"+name || strings.HasPrefix(a, dash+"=") || strings.HasPrefix(a, "--"+name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 func flagValue(name, def string) string {
 	dash := "-" + name
 	for i, a := range os.Args {

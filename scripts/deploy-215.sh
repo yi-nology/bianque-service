@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# deploy-215.sh — 215 生产部署一条命令（两种模式，回滚点自动留）。
+#
+# 用法：
+#   scripts/deploy-215.sh                  # 默认 rsync 模式（现役形态）：交叉编译 → 备份 →
+#                                          #   rsync 二进制 → compose build → up -d
+#   scripts/deploy-215.sh --image          # 镜像模式：本地 buildx 构建带 commit tag 的镜像 →
+#                                          #   docker save|load 传 215 → retag bianque:local → up -d
+#   scripts/deploy-215.sh --experts        # 任意模式追加 experts 同步（仅 seed 变更后用；先备份 --delete）
+#
+# 机制说明：215 compose 把 experts 挂 ro、镜像内 COPY 二进制——experts 只能宿主机侧
+# rsync 维护；镜像模式=本地 buildx 用同一 Dockerfile 构建（构建位从服务器移到本地），
+# load 后 retag 成 compose 引用的 bianque:local，**compose 零改动**。回滚=load 旧 tag
+# 镜像（.bak 期二进制仍可 cp 回退 rsync 模式）。etc/knowledge 永不同步。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REMOTE="${BQ_DEPLOY_REMOTE:-root@10.44.129.215}"   # 直连（235 跳板 22 口不通，绕开 ProxyJump）
+DIR="${BQ_DEPLOY_DIR:-/opt/bianque}"
+SSH="ssh -o ProxyJump=none -o ConnectTimeout=15 ${REMOTE}"
+RSC="rsync -e ssh -o ProxyJump=none"
+
+MODE="rsync"; SYNC_EXPERTS=0
+for a in "$@"; do
+  case "$a" in
+    --image) MODE="image" ;;
+    --experts) SYNC_EXPERTS=1 ;;
+    *) echo "未知参数: $a（支持 --image / --experts）"; exit 1 ;;
+  esac
+done
+
+cd "${ROOT}"
+VER="$(git rev-parse --short HEAD)"
+echo "── 部署版本 ${VER}（模式: ${MODE}）"
+
+# ── 本地构建 ──
+echo "── 交叉编译（内嵌控制台 + tools）"
+make release-standalone >/dev/null
+[ -x tools/dist/bianque-tools-linux-amd64 ] || make -C tools build >/dev/null
+
+if [ "${MODE}" = "image" ]; then
+  echo "── 本地 buildx 镜像构建（复用 Dockerfile，tag: bianque:${VER}）"
+  CTX="$(mktemp -d)"
+  cp bin/release/bianque-linux-amd64 bin/release/bianque-tools-linux-amd64 "${CTX}/"
+  cp /etc/ssl/cert.pem "${CTX}/ca-certificates.crt"
+  cp "$(go env GOROOT)/lib/time/zoneinfo.zip" "${CTX}/zoneinfo.zip"
+  docker buildx build --platform linux/amd64 -t "bianque:${VER}" "${CTX}" >/dev/null
+  rm -rf "${CTX}"
+fi
+
+# ── 服务器侧：备份现役 ──
+echo "── 备份现役（*.bak-pre-${VER}）"
+$SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
+
+if [ "${MODE}" = "image" ]; then
+  echo "── 镜像传输（save | load）并 retag 现役名"
+  docker save "bianque:${VER}" | $SSH "docker load"
+  $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"
+else
+  echo "── rsync 二进制 + compose build"
+  $RSC bin/release/bianque-linux-amd64 "$REMOTE:${DIR}/bianque-linux-amd64"
+  $RSC tools/dist/bianque-tools-linux-amd64 "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  $SSH "cd $DIR && docker compose build bianque >/dev/null && docker compose up -d bianque"
+fi
+
+# ── experts（可选开关）──
+if [ "${SYNC_EXPERTS}" = "1" ]; then
+  echo "── 同步 experts（--delete，先备份）"
+  $SSH "cp -a ${DIR}/experts ${DIR}/experts.bak-pre-${VER}"
+  $RSC -r --delete experts/ "$REMOTE:${DIR}/experts/"
+fi
+
+# ── 健康验证 ──
+echo "── 健康验证（等 healthcheck）"
+sleep 30
+$SSH "curl -s -m 5 http://127.0.0.1:8900/health | head -c 120; echo; \
+      curl -s -m 5 -o /dev/null -w 'console=%{http_code}\n' http://127.0.0.1:8900/console; \
+      docker ps --format '{{.Names}} {{.Status}}' | grep 'bianque-bianque'"
+echo "── 版本核对"
+$SSH "docker exec bianque-bianque-1 /app/bianque -version"
+echo "═══ 部署完成：${VER}（${MODE}）═══"

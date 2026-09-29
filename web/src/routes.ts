@@ -2,6 +2,9 @@
 // 新增页面 = 在 ROUTES 追加一项 + App.tsx 页面映射表补一格（漏补编译报错）。
 // 分组语义（spec 2026-09-19-console-workbench-simplify）：workbench=运维用户日常
 // （默认直接可见），platform=平台作者工具（收进「平台管理」下拉，降低默认认知面）。
+// adminOnly（2026-09-29 权限面收口）：页面全部 API 均挂 requireAdmin，导航对非 admin
+// 隐藏（后端 403 兜底仍在）；未登录（anonymous）连 platform 组一起隐藏——侧栏不再
+// 给无身份用户展示必然 401/403 的入口。
 export const ROUTES = [
   { key: 'overview', label: '总览', group: 'workbench' },
   { key: 'sessions', label: '会话', group: 'workbench' },
@@ -14,9 +17,9 @@ export const ROUTES = [
   { key: 'plugins', label: '插件市场', group: 'platform' },
   { key: 'chains', label: '诊断链', group: 'platform' },
   { key: 'credentials', label: '配置', group: 'platform' },
-  { key: 'accesslogs', label: '访问日志', group: 'platform' },
-  { key: 'invites', label: '邀请码', group: 'platform' },
-  { key: 'settings', label: '设置', group: 'platform' },
+  { key: 'accesslogs', label: '访问日志', group: 'platform', adminOnly: true },
+  { key: 'invites', label: '邀请码', group: 'platform', adminOnly: true },
+  { key: 'settings', label: '设置', group: 'platform', adminOnly: true },
 ] as const;
 
 export type AssetView = (typeof ROUTES)[number]['key'];
@@ -31,6 +34,11 @@ export const HIDDEN_NAV: readonly string[] = ['skills', 'mcp'];
 
 export function routeLabel(key: AssetView): string {
   return ROUTES.find((r) => r.key === key)?.label ?? key;
+}
+
+// adminOnly 判定（in 收窄：as const 联合类型上部分成员才有该字段）。
+export function isAdminOnly(r: (typeof ROUTES)[number]): boolean {
+  return 'adminOnly' in r && r.adminOnly === true;
 }
 
 // hash 形态 '#/<key>'；非页面形态（含旧 #approval=/#session= 深链）返回 null，由调用方决定回落。

@@ -15,6 +15,7 @@ vi.mock('../../store/sessionStore', async (orig) => ({
 }));
 
 import { getOverview } from '../../api/overview';
+import { useAuthStore } from '../../store/authStore';
 
 const fixt1: OverviewData = {
   sessions: { total: 12, active: 2, waiting_approval: 1, succeeded: 8, failed: 1, cancelled: 0, today: 3 },
@@ -51,6 +52,8 @@ describe('OverviewView', () => {
   });
 
   it('渲染资产健康栅格与专家调用分布柱状卡', async () => {
+    // 资产健康/审计面板是 admin 运营面（2026-09-29 权限面），admin 态才渲染
+    useAuthStore.setState({ role: 'admin' });
     render(<OverviewView />);
     expect(await screen.findByText('资产健康')).toBeTruthy();
     expect(screen.getByText('专家 · 启用 20 / 20')).toBeTruthy();
@@ -58,6 +61,16 @@ describe('OverviewView', () => {
     expect(screen.getByText('专家调用分布（7 日）')).toBeTruthy();
     // 柱状图轴标签剥前缀
     expect(screen.getByText('io-analysis')).toBeTruthy();
+  });
+
+  it('非 admin 不渲染资产健康与审计面板（权限面收口）', async () => {
+    useAuthStore.setState({ role: 'user' });
+    render(<OverviewView />);
+    expect(await screen.findByText('7 日成本')).toBeTruthy();
+    expect(screen.queryByText('资产健康')).toBeNull();
+    expect(screen.queryByText('系统活动（审计）')).toBeNull();
+    // 属主面数据照常渲染
+    expect(screen.getByText('专家调用分布（7 日）')).toBeTruthy();
   });
 
   it('一切正常时不渲染系统状态行', async () => {

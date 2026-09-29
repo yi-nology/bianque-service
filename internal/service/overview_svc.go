@@ -98,7 +98,10 @@ func (s *OverviewSvc) SetLLMFunc(fn func() OverviewLLM) { s.llmFn = fn }
 
 // Aggregate 汇聚各面计数。DB 面（会话/审批）失败按错误上抛（库不可达时全站不可用，
 // 降级无意义）；内存/文件面单面失败降级计 0 并记 degraded。
-func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
+// creator 语义（权限面 2026-09-29）：空 = admin 全量视角；非空 = 普通用户视角——
+// 会话统计/用量/趋势/待审批全部按属主过滤，审计与资产健康是平台运营面直接不返回
+// （之前全量透出，普通用户可读全系统 token 用量与凭证审计记录，越权在案）。
+func (s *OverviewSvc) Aggregate(ctx context.Context, creator string) (*Overview, error) {
 	now := time.Now()
 	out := &Overview{LLM: s.llm}
 	if s.llmFn != nil {
@@ -106,7 +109,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	}
 
 	// ── 会话状态分布 ──
-	statusRows, err := repo.CountSessionsByStatus(ctx, s.db)
+	statusRows, err := repo.CountSessionsByStatus(ctx, s.db, creator)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +133,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	// Today 从趋势分桶行内推导（实弹审计）：同谓词的第二次全量聚合砍掉。
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	since := dayStart.AddDate(0, 0, -(trendDays - 1))
-	agg, err := repo.SumSessionUsage(ctx, s.db, since)
+	agg, err := repo.SumSessionUsage(ctx, s.db, since, creator)
 	if err != nil {
 		return nil, err
 	}
@@ -142,30 +145,35 @@ func (s *OverviewSvc) Aggregate(ctx context.Context) (*Overview, error) {
 	// Today 从趋势行内推导（实弹审计）：buildTrend 已按同窗口拉行，回传今日会话数，
 	// 砍掉同谓词的第二次全量聚合。
 	var today int
-	out.Trend, today = buildTrend(ctx, s.db, since, now)
+	out.Trend, today = buildTrend(ctx, s.db, since, now, creator)
 	out.Sessions.Today = int64(today)
 
 	// 专家环节调用分布（TOP8；bq_case_step 与会话同库面，失败同上抛）
-	out.AgentDist, err = repo.CountStepAgents(ctx, s.db, since, 8)
+	out.AgentDist, err = repo.CountStepAgents(ctx, s.db, since, 8, creator)
 	if err != nil {
 		return nil, err
 	}
 
 	// ── 待审批 ──
-	pending, err := repo.CountApprovals(ctx, s.db, model.ApprovalPending)
+	pending, err := repo.CountApprovals(ctx, s.db, model.ApprovalPending, creator)
 	if err != nil {
 		return nil, err
 	}
 	out.ApprovalsPending = pending
 
-	// ── 最近审计（复用凭证面审计读路径）──
-	if events, err := s.credentials.Audit(ctx, "", 8, 0); err == nil {
-		out.RecentAudit = events
-	} else {
-		s.degrade(&out.Assets, "audit")
+	// ── 最近审计（复用凭证面审计读路径；平台运营面，仅 admin 全量视角返回）──
+	if creator == "" {
+		if events, err := s.credentials.Audit(ctx, "", 8, 0); err == nil {
+			out.RecentAudit = events
+		} else {
+			s.degrade(&out.Assets, "audit")
+		}
 	}
 
-	// ── 资产面（单面失败降级）──
+	// ── 资产面（单面失败降级；同审计，仅 admin 视角聚合）──
+	if creator != "" {
+		return out, nil
+	}
 	if rows, _, _, err := s.experts.List(ctx); err == nil {
 		out.Assets.ExpertsTotal = int64(len(rows))
 		for _, r := range rows {
@@ -213,7 +221,8 @@ func (s *OverviewSvc) degrade(a *OverviewAssets, face string) {
 }
 
 // buildTrend 近 7 天逐日趋势：预填全日补零，再按行累加（拉行上限 trendCap）。
-func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) ([]OverviewTrendPoint, int) {
+// creator 非空时仅统计该属主会话（与 Aggregate 视角一致）。
+func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time, creator string) ([]OverviewTrendPoint, int) {
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	today := 0
 	buckets := make(map[string]*OverviewTrendPoint, trendDays)
@@ -223,7 +232,7 @@ func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time) ([]Overv
 		out = append(out, OverviewTrendPoint{Date: d})
 		buckets[d] = &out[len(out)-1] // 指针必须指向切片元素；指向局部变量则累加丢失
 	}
-	rows, err := repo.ListSessionsSince(ctx, db, since, trendCap)
+	rows, err := repo.ListSessionsSince(ctx, db, since, trendCap, creator)
 	if err != nil {
 		return out, 0 // 趋势属展示面：拉行失败返回空桶（日期轴仍在），不拖垮总览
 	}

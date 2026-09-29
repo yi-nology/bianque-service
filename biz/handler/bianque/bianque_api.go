@@ -293,6 +293,13 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
+	// 权限面（2026-09-29）：审批单详情仅提审人与 admin 可见。鉴权关闭形态（匿名）不收紧，
+	// 存量调用方（e2e/IM 回链）无身份，收紧即全灭；鉴权开启下匿名在 authz 层已被拒。
+	viewer := viewerOf(c)
+	if viewer.LoggedIn() && !viewer.Admin() && a.CreatedBy != viewer.Identity {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该审批单"))
+		return
+	}
 	// 不回显 decide_token_hash（安全）。session_id 供 IM 卡片决策回链定位会话。
 	mw.SuccessResp(c, toApprovalView(a))
 }
@@ -305,6 +312,20 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	operator := operatorOf(c)
+	// 权限面（2026-09-29）：已登录非 admin 仅可决策本人提审的审批单（预检属主，命中即拒）；
+	// 鉴权关闭形态（匿名）不收紧——存量 e2e/自动化的 decide 无身份，收紧即全灭。
+	viewer := viewerOf(c)
+	if viewer.LoggedIn() && !viewer.Admin() {
+		a, err := deps.Approvals.Get(ctx, req.ApprovalID)
+		if err != nil {
+			mw.Fail(ctx, c, err)
+			return
+		}
+		if a.CreatedBy != viewer.Identity {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅可决策本人提审的审批单"))
+			return
+		}
+	}
 	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1150,7 +1171,14 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 	}
 	limit := repo.ClampLimitCap(int(req.Limit))
 	offset := repo.ClampOffset(int(req.Offset))
-	rows, total, err := deps.Approvals.List(ctx, req.Status, limit, offset)
+	// 权限面（2026-09-29）：已登录非 admin 仅见自己提审的审批单；admin 空 creator 看全量。
+	// 鉴权关闭形态（e2e/旧内网部署，匿名无身份）不收紧——creator 恒空保持旧行为。
+	viewer := viewerOf(c)
+	creator := ""
+	if viewer.LoggedIn() && !viewer.Admin() {
+		creator = viewer.Identity
+	}
+	rows, total, err := deps.Approvals.List(ctx, req.Status, creator, limit, offset)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1163,9 +1191,15 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 }
 
 // GetOverview 平台总览聚合（控制台仪表盘）：DB 面失败上抛；资产面单面降级（degraded 留痕）。
+// 非 admin 按属主过滤统计面，审计/资产健康运营面不返回（svc 层 creator 语义）。
 // @router /api/v1/overview [GET]
 func GetOverview(ctx context.Context, c *app.RequestContext) {
-	ov, err := deps.Overview.Aggregate(ctx)
+	viewer := viewerOf(c)
+	creator := ""
+	if viewer.LoggedIn() && !viewer.Admin() {
+		creator = viewer.Identity
+	}
+	ov, err := deps.Overview.Aggregate(ctx, creator)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1415,9 +1449,13 @@ func countKnowledgeDocs(dir string) int64 {
 	return n
 }
 
-// GetLLMSettings .
+// GetLLMSettings 模型链配置读取（含端点/模型形态，密封 Key 不回显明文）——
+// 治理面仅 admin，与设置页导航 adminOnly 同口径（2026-09-29 权限面收口）。
 // @router /api/v1/settings/llm [GET]
 func GetLLMSettings(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	v, err := deps.Settings.GetLLM(ctx)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1503,9 +1541,12 @@ func toLLMSettingsView(v *service.LLMSettings) *settings.LLMSettingsView {
 	return out
 }
 
-// GetGovernanceSettings .
+// GetGovernanceSettings 治理策略读取（治理面仅 admin，与设置页 adminOnly 同口径）。
 // @router /api/v1/settings/governance [GET]
 func GetGovernanceSettings(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	v, err := deps.Settings.GetGovernance(ctx)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -2091,9 +2132,13 @@ func ListFeedback(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
-// ListPluginAdmin 插件管理视图（批次五十三市场运行时）。
+// ListPluginAdmin 插件管理视图（批次五十三市场运行时；治理面仅 admin——普通用户
+// 一直可读插件登记与安装指纹，2026-09-29 权限面收口）。
 // @router /api/v1/plugins/admin [GET]
 func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	rows, err := deps.Plugins.List(ctx)
 	if err != nil {
 		mw.ErrorResp(c, 500, "读插件登记失败: "+err.Error())

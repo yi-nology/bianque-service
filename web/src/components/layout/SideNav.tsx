@@ -29,8 +29,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
 import { operator } from '../../api/client';
-import { HIDDEN_NAV, ROUTES } from '../../routes';
+import { HIDDEN_NAV, ROUTES, isAdminOnly } from '../../routes';
 import type { AssetView } from '../../store/assetNavStore';
+import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useThemeStore } from '../../store/themeStore';
 import { BianqueMark } from '../shared/BianqueMark';
@@ -157,6 +158,8 @@ export function SideNav(props: {
   };
   const hasRunning = useSessionStore((s) => s.sessions.some((x) => x.status === 'running'));
   const themeMode = useThemeStore((s) => s.mode);
+  // 导航角色过滤（adminOnly / 未登录隐藏平台组）的唯一事实源
+  const role = useAuthStore((s) => s.role);
   const toggleTheme = useThemeStore((s) => s.toggle);
 
   // 窄窗口自动折叠（<992px）：只收不扩、不写 localStorage——手动折叠的持久化语义不被
@@ -193,7 +196,14 @@ export function SideNav(props: {
   }, []);
 
   const renderGroup = (group: 'workbench' | 'platform') =>
-    ROUTES.filter((r) => r.group === group && !HIDDEN_NAV.includes(r.key)).map((r) => {
+    ROUTES.filter((r) => {
+      if (r.group !== group || HIDDEN_NAV.includes(r.key)) return false;
+      // 权限面（2026-09-29）：未登录不展示平台管理组（匿名点进去只会撞 401）；
+      // adminOnly 页面（访问日志/邀请码/设置，API 全部 requireAdmin）对非 admin 隐藏。
+      if (group === 'platform' && role === 'anonymous') return false;
+      if (isAdminOnly(r) && role !== 'admin') return false;
+      return true;
+    }).map((r) => {
       const active = view === r.key;
       const item = (
         <button
@@ -276,9 +286,13 @@ export function SideNav(props: {
         <div className="side-scroll">
           {!collapsed && <div className="side-section-label">工作台</div>}
           {renderGroup('workbench')}
-          <Divider style={{ margin: '8px 0' }} />
-          {!collapsed && <div className="side-section-label">平台管理</div>}
-          {renderGroup('platform')}
+          {role !== 'anonymous' && (
+            <>
+              <Divider style={{ margin: '8px 0' }} />
+              {!collapsed && <div className="side-section-label">平台管理</div>}
+              {renderGroup('platform')}
+            </>
+          )}
         </div>
 
         {view === 'sessions' && (

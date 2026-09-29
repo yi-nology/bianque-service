@@ -16,10 +16,14 @@ type StatusCount struct {
 }
 
 // CountSessionsByStatus 会话状态分布（GROUP BY status；未知状态由调用方归类）。
-func CountSessionsByStatus(ctx context.Context, db *gorm.DB) ([]StatusCount, error) {
+// creator 非空时仅统计该属主会话（总览普通用户态），空 = 全量（admin）。
+func CountSessionsByStatus(ctx context.Context, db *gorm.DB, creator string) ([]StatusCount, error) {
 	var out []StatusCount
-	err := db.WithContext(ctx).Model(&model.Session{}).
-		Select("status", "COUNT(*) as n").
+	q := db.WithContext(ctx).Model(&model.Session{})
+	if creator != "" {
+		q = q.Where("creator = ?", creator)
+	}
+	err := q.Select("status", "COUNT(*) as n").
 		Group("status").
 		Scan(&out).Error
 	return out, err
@@ -34,12 +38,15 @@ type UsageAgg struct {
 	CostUSD          float64 `json:"cost_usd"`
 }
 
-// SumSessionUsage 自 since 起会话用量合计（总览 7 日窗口）。
-func SumSessionUsage(ctx context.Context, db *gorm.DB, since time.Time) (UsageAgg, error) {
+// SumSessionUsage 自 since 起会话用量合计（总览 7 日窗口）。creator 非空时仅该属主。
+func SumSessionUsage(ctx context.Context, db *gorm.DB, since time.Time, creator string) (UsageAgg, error) {
 	var agg UsageAgg
-	err := db.WithContext(ctx).Model(&model.Session{}).
-		Where("created_at >= ?", since).
-		Select("COUNT(*) as sessions",
+	q := db.WithContext(ctx).Model(&model.Session{}).
+		Where("created_at >= ?", since)
+	if creator != "" {
+		q = q.Where("creator = ?", creator)
+	}
+	err := q.Select("COUNT(*) as sessions",
 			"COALESCE(SUM(prompt_tokens),0) as prompt_tokens",
 			"COALESCE(SUM(completion_tokens),0) as completion_tokens",
 			"COALESCE(SUM(llm_calls),0) as llm_calls",
@@ -63,12 +70,16 @@ type AgentCount struct {
 }
 
 // CountStepAgents 自 since 起按 agent_slug 分组统计环节执行次数（降序取前 limit）。
-// 别名排序（ORDER BY n）双方言均支持输出列引用。
-func CountStepAgents(ctx context.Context, db *gorm.DB, since time.Time, limit int) ([]AgentCount, error) {
+// 别名排序（ORDER BY n）双方言均支持输出列引用。creator 非空时经会话属主子查询过滤
+// （bq_case_step 无属主列，归属以 bq_session.creator 为准）。
+func CountStepAgents(ctx context.Context, db *gorm.DB, since time.Time, limit int, creator string) ([]AgentCount, error) {
 	var out []AgentCount
-	err := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("created_at >= ?", since).
-		Select("agent_slug as agent", "COUNT(*) as n").
+	q := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Where("created_at >= ?", since)
+	if creator != "" {
+		q = q.Where("session_id IN (SELECT session_id FROM bq_session WHERE creator = ?)", creator)
+	}
+	err := q.Select("agent_slug as agent", "COUNT(*) as n").
 		Group("agent_slug").Order("n DESC").Limit(limit).
 		Scan(&out).Error
 	return out, err
@@ -76,12 +87,15 @@ func CountStepAgents(ctx context.Context, db *gorm.DB, since time.Time, limit in
 
 // ListSessionsSince 自 since 起会话用量行（老→新），供应用层按日分桶——
 // 时间分桶函数（strftime/date_trunc）双方言不同构，§6.0 约定在应用层做；
-// 上限 cap 截断（超大规模降级趋势精度，不阻塞页面）。
-func ListSessionsSince(ctx context.Context, db *gorm.DB, since time.Time, cap int) ([]SessionUsageRow, error) {
+// 上限 cap 截断（超大规模降级趋势精度，不阻塞页面）。creator 非空时仅该属主。
+func ListSessionsSince(ctx context.Context, db *gorm.DB, since time.Time, cap int, creator string) ([]SessionUsageRow, error) {
 	var out []SessionUsageRow
-	err := db.WithContext(ctx).Model(&model.Session{}).
-		Where("created_at >= ?", since).
-		Select("prompt_tokens", "completion_tokens", "cost_usd", "created_at").
+	q := db.WithContext(ctx).Model(&model.Session{}).
+		Where("created_at >= ?", since)
+	if creator != "" {
+		q = q.Where("creator = ?", creator)
+	}
+	err := q.Select("prompt_tokens", "completion_tokens", "cost_usd", "created_at").
 		Order("id ASC").Limit(cap).
 		Find(&out).Error
 	return out, err

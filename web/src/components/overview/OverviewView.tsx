@@ -18,6 +18,7 @@ import * as overviewApi from '../../api/overview';
 import type { OverviewAssetsView, OverviewView } from '../../types/api';
 import type { ChartSpecVM } from '../../types/domain';
 import { useAssetNav } from '../../store/assetNavStore';
+import { useAuthStore } from '../../store/authStore';
 import { useCreateSessionStore } from '../../store/createSessionStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { BarChart } from '../charts/BarChart';
@@ -105,6 +106,8 @@ export function OverviewView() {
   const sessions = useSessionStore((s) => s.sessions);
   const [data, setData] = useState<OverviewView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 资产健康/审计面板是平台运营面（后端对非 admin 已不返回），前端同步不渲染
+  const isAdmin = useAuthStore((s) => s.role === 'admin');
 
   usePolling(
     () => {
@@ -263,27 +266,30 @@ export function OverviewView() {
         </Card>
       )}
 
-      <Card size="small" title="资产健康" style={{ marginTop: 12 }}>
-        <Row gutter={[12, 12]}>
-          {ASSET_CARDS.map((c) => {
-            const degraded = degradedSet.has(c.face);
-            return (
-              <Col xs={12} md={4} key={c.face}>
-                <Card size="small" hoverable onClick={() => navigate(c.view)} style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: 18, marginBottom: 4 }}>
-                    {c.icon} <b>{degraded ? '?' : c.total(a)}</b>
-                  </div>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {degraded ? `${c.label}（降级）` : `${c.label} · ${c.detail(a)}`}
-                  </Typography.Text>
-                </Card>
-              </Col>
-            );
-          })}
-        </Row>
-      </Card>
+      {isAdmin && (
+        <Card size="small" title="资产健康" style={{ marginTop: 12 }}>
+          <Row gutter={[12, 12]}>
+            {ASSET_CARDS.map((c) => {
+              const degraded = degradedSet.has(c.face);
+              return (
+                <Col xs={12} md={4} key={c.face}>
+                  <Card size="small" hoverable onClick={() => navigate(c.view)} style={{ textAlign: 'center' }}>
+                    <div style={{ fontSize: 18, marginBottom: 4 }}>
+                      {c.icon} <b>{degraded ? '?' : c.total(a)}</b>
+                    </div>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {degraded ? `${c.label}（降级）` : `${c.label} · ${c.detail(a)}`}
+                    </Typography.Text>
+                  </Card>
+                </Col>
+              );
+            })}
+          </Row>
+        </Card>
+      )}
 
-      <Collapse
+      {isAdmin && (
+        <Collapse
         ghost
         size="small"
         style={{ marginTop: 12 }}
@@ -321,6 +327,7 @@ export function OverviewView() {
           },
         ]}
       />
+      )}
     </div>
   );
 }

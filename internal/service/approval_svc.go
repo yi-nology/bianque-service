@@ -425,12 +425,13 @@ func (s *ApprovalSvc) Get(ctx context.Context, approvalID string) (*model.Approv
 }
 
 // List 审批单列表（审批中心页，新→旧）：status 空=全部；返回过滤后的总数供分页。
-func (s *ApprovalSvc) List(ctx context.Context, status string, limit, offset int) ([]model.Approval, int64, error) {
-	rows, err := repo.ListApprovals(ctx, s.db, status, limit, offset)
+// creator 非空时仅返回该提审人的单据（普通用户只见自己的审批面，admin 传空看全量）。
+func (s *ApprovalSvc) List(ctx context.Context, status, creator string, limit, offset int) ([]model.Approval, int64, error) {
+	rows, err := repo.ListApprovals(ctx, s.db, status, creator, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
-	total, err := repo.CountApprovals(ctx, s.db, status)
+	total, err := repo.CountApprovals(ctx, s.db, status, creator)
 	if err != nil {
 		return nil, 0, err
 	}

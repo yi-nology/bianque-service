@@ -88,7 +88,7 @@ func TestOverviewAggregate(t *testing.T) {
 		must(db.Create(&st).Error)
 	}
 
-	out, err := ov.Aggregate(context.Background())
+	out, err := ov.Aggregate(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestApprovalListFilterAndTotal(t *testing.T) {
 		}
 	}
 
-	rows, total, err := approvals.List(ctx, "pending", 50, 0)
+	rows, total, err := approvals.List(ctx, "pending", "", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,18 +166,78 @@ func TestApprovalListFilterAndTotal(t *testing.T) {
 		t.Fatalf("排序错: 首行 %s, want p2", rows[0].ApprovalID)
 	}
 
-	_, total, err = approvals.List(ctx, "", 1, 0) // 全部 + 分页
+	_, total, err = approvals.List(ctx, "", "", 1, 0) // 全部 + 分页
 	if err != nil {
 		t.Fatal(err)
 	}
 	if total != 3 {
 		t.Fatalf("全部 total = %d, want 3", total)
 	}
-	rows, _, err = approvals.List(ctx, "", 1, 1)
+	rows, _, err = approvals.List(ctx, "", "", 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0].ApprovalID != "p2" {
 		t.Fatalf("offset=1 应取第二新 p2, got %+v", rows)
+	}
+}
+
+// 普通用户视角（creator 非空）：统计/用量/趋势/待审批按属主过滤；审计与资产健康
+// 运营面不返回（2026-09-29 权限面收口——此前普通用户可读全系统 token 用量与凭证审计）。
+func TestOverviewAggregateViewerScope(t *testing.T) {
+	ov, _, db := newOverviewFixture(t)
+	ctx := context.Background()
+	now := time.Now()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	todayMid := dayStart.Add(time.Since(dayStart) / 2)
+
+	for _, s := range []model.Session{
+		{SessionID: "sv-u1", CaseID: "cv-u1", Status: model.SessionSucceeded, Creator: "u1",
+			PromptTokens: 100, CompletionTokens: 50, CostUSD: 0.01, CreatedAt: todayMid, UpdatedAt: todayMid},
+		{SessionID: "sv-u2", CaseID: "cv-u2", Status: model.SessionSucceeded, Creator: "u2",
+			PromptTokens: 9000, CompletionTokens: 9000, CostUSD: 9.9, CreatedAt: todayMid, UpdatedAt: todayMid},
+	} {
+		if err := db.Create(&s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []model.Approval{
+		{ApprovalID: "av-u1", CaseID: "c1", SessionID: "sv-u1", Status: "pending", CreatedBy: "u1",
+			PlanReport: []byte(`{}`), PlanHash: "hv1", ExpiresAt: now.Add(time.Hour), CreatedAt: now},
+		{ApprovalID: "av-u2", CaseID: "c2", SessionID: "sv-u2", Status: "pending", CreatedBy: "u2",
+			PlanReport: []byte(`{}`), PlanHash: "hv2", ExpiresAt: now.Add(time.Hour), CreatedAt: now},
+	} {
+		if err := repo.CreateApproval(ctx, db, &a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.CaseStep{CaseID: "cv-u1", SessionID: "sv-u1", AgentSlug: "specialists/io-analysis", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.CaseStep{CaseID: "cv-u2", SessionID: "sv-u2", AgentSlug: "specialists/io-analysis", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Event{SessionID: "sv-u1", Type: "test_audit", Level: "info", Payload: []byte(`{}`), CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := ov.Aggregate(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Sessions.Total != 1 || out.Sessions.Succeeded != 1 {
+		t.Fatalf("属主过滤失效: %+v", out.Sessions)
+	}
+	if out.Usage.Sessions7d != 1 || out.Usage.PromptTokens != 100 {
+		t.Fatalf("用量未按属主过滤: %+v", out.Usage)
+	}
+	if out.ApprovalsPending != 1 {
+		t.Fatalf("待审批未按提审人过滤: %d", out.ApprovalsPending)
+	}
+	if len(out.AgentDist) != 1 || out.AgentDist[0].N != 1 {
+		t.Fatalf("专家分布未按属主过滤: %+v", out.AgentDist)
+	}
+	if len(out.RecentAudit) != 0 || out.Assets.ExpertsTotal != 0 {
+		t.Fatalf("运营面应对普通用户置空: audit=%d assets=%+v", len(out.RecentAudit), out.Assets)
 	}
 }

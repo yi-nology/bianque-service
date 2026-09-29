@@ -17,6 +17,7 @@ import { ConnectionChip } from '../shared/ConnectionChip';
 import { BianquePulse } from '../shared/BianqueMark';
 import { ChainTopologyButton } from '../chains/ChainTopologyButton';
 import { SessionControls } from './SessionControls';
+import { ContextCompositionBar } from './ContextCompositionBar';
 import { errMsg } from '../../api/client';
 
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
@@ -233,6 +234,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           </Typography.Text>
           {!session.host && !session.cluster && <span>主机 —</span>}
           <TokenBar session={session} />
+          <ContextCompositionBar />
         </div>
       </div>
       <RunbookDrawer open={!!draft} draft={draft} onClose={() => setDraft(null)} />

@@ -73,3 +73,25 @@ export function deprecateMemoryAtom(id: number): Promise<void> {
 export function resolveMemoryAtom(id: number, action: 'confirm' | 'reject'): Promise<void> {
   return post(`${BASE}/memory/atoms/${id}/resolve`, { action });
 }
+
+export interface MemorySubjectPageResult {
+  subject_kind: string;
+  subject: string;
+  content: string;
+  user_notes: string;
+  mock: boolean;
+  dirty: boolean;
+  generated_at: string;
+}
+
+export function getSubjectPage(kind: string, subject: string): Promise<MemorySubjectPageResult> {
+  return get(`${BASE}/memory/subjects/${encodeURIComponent(kind)}/${encodeURIComponent(subject)}/page`);
+}
+
+export function generateSubjectPage(kind: string, subject: string): Promise<MemorySubjectPageResult> {
+  return post(`${BASE}/memory/subjects/${encodeURIComponent(kind)}/${encodeURIComponent(subject)}/page/generate`, {});
+}
+
+export function saveSubjectNotes(kind: string, subject: string, notes: string): Promise<void> {
+  return post(`${BASE}/memory/subjects/${encodeURIComponent(kind)}/${encodeURIComponent(subject)}/page/notes`, { notes });
+}

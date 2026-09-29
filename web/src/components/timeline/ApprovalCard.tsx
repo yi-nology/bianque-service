@@ -1,6 +1,6 @@
 // 审批卡：批准/驳回 + L4 双确认短语 + 截止倒计时 + 方案详情结构化渲染。
 // 决策成功后拉全量视图回写 store；L4 首次批准仍 pending 时提示二次确认。
-import { App as AntApp, Badge, Button, Card, Checkbox, Collapse, Input, Space, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Card, Collapse, Input, Radio, Space, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
@@ -33,8 +33,9 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
   const [phrase, setPhrase] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  // 会话同类授权（批次五十一）：批准时可授「本会话同类不再确认」；L4 永不授予
-  const [grantScope, setGrantScope] = useState(false);
+  // 会话授权三档（批次五十一同类 + 批次八十一全放行，对标 Octop HITL）：ask=每次
+  // 确认（缺省）/ same=本会话同类不再确认 / all=本会话全部放行；L4 永不授予（隐藏选择）。
+  const [grantMode, setGrantMode] = useState<'ask' | 'same' | 'all'>('ask');
   const l4 = a.risk_level >= 4;
   const pending = a.status === 'pending';
   const remainSec = useCountdown(a.expires_at, pending);
@@ -42,7 +43,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
   const act = async (decision: 'approved' | 'rejected') => {
     setBusy(true);
     try {
-      const scope = decision === 'approved' && grantScope && !l4 ? 'session_same' : '';
+      const scope = decision === 'approved' && !l4 && grantMode !== 'ask' ? (grantMode === 'same' ? 'session_same' : 'session_all') : '';
       await approvalsApi.decide(a.approval_id, decision, operator(), phrase, note.trim(), scope);
       const fresh = await approvalsApi.getApproval(a.approval_id);
       upsertApproval(fresh);
@@ -52,6 +53,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
       } else {
         setPhrase('');
         setNote('');
+        setGrantMode('ask');
         message.success(decision === 'approved' ? '已批准' : '已驳回');
       }
     } catch (e) {
@@ -123,13 +125,16 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
               autoSize={{ minRows: 1, maxRows: 3 }}
             />
             {!l4 && (
-              <Checkbox
-                checked={grantScope}
-                onChange={(e) => setGrantScope(e.target.checked)}
+              <Radio.Group
+                size="small"
+                value={grantMode}
+                onChange={(e) => setGrantMode(e.target.value)}
                 style={{ fontSize: 12, marginBottom: 4 }}
               >
-                本会话同类方案不再确认
-              </Checkbox>
+                <Radio.Button value="ask">每次确认</Radio.Button>
+                <Radio.Button value="same">同类免确认</Radio.Button>
+                <Radio.Button value="all">全部放行</Radio.Button>
+              </Radio.Group>
             )}
             <Space.Compact style={{ width: '100%' }}>
               {l4 && (

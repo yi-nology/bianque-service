@@ -125,6 +125,23 @@ type Config struct {
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
 	} `yaml:"knowledge"`
 
+	// RAG 知识检索后端选择（2026-09-28 Milvus 解禁批）：backend=local（缺省，TF-IDF
+	// 零依赖）| milvus（向量语义检索，需 embedding 面配齐）。milvus 配置不全时启动
+	// 回退 local 并告警——检索面永不因向量面缺失而禁用。
+	RAG struct {
+		Backend string `yaml:"backend"` // local | milvus
+		Milvus  struct {
+			Address    string `yaml:"address"`    // host:port（compose 网络内 milvus:19530）
+			Collection string `yaml:"collection"` // 缺省 agentkit_knowledge
+		} `yaml:"milvus"`
+		Embedding struct {
+			BaseURL   string `yaml:"base_url"`   // OpenAI 兼容 /v1 根（不含 /embeddings）
+			APIKeyEnv string `yaml:"api_key_env"` // key 的环境变量名
+			Model     string `yaml:"model"`
+			Dim       int    `yaml:"dim"` // 向量维度（需与模型输出一致）
+		} `yaml:"embedding"`
+	} `yaml:"rag"`
+
 	// Experts 领域包根目录（平台化，spec §3）：专家定义外置唯一事实源；缺失或为空时
 	// 首次启动从内嵌 seed 模板自动落盘（只补缺不覆盖）。默认 ./experts（相对工作目录）。
 	Experts struct {

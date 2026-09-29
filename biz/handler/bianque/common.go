@@ -43,7 +43,7 @@ type Deps struct {
 	Users       *service.UserSvc        // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
 	Feedback    *service.FeedbackSvc    // 诊断质量反馈（批次四十七，报告卡一键提交）
 	Plugins     *service.PluginSvc      // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
-	KB          *rag.Local              // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用）
+	KB          rag.KnowledgeService    // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
 	KBDir       string                  // knowledge 目录（索引文档计数展示用）
 	OAuth       *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
 	Bus         *eventbus.Bus

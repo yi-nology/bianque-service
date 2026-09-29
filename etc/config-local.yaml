@@ -68,6 +68,20 @@ mcp:
       env: [KB_API_KEY, KB_BASE_URL]
 knowledge:
   dir: knowledge # 本地知识库（markdown，rag.Local TF-IDF 检索）
+
+# RAG 后端选择（2026-09-28 Milvus 解禁批）：local（缺省 TF-IDF）| milvus（向量语义检索，
+# 需 compose --profile milvus 起 Milvus + OpenAI 兼容 embedding 面）。milvus 配置不全或
+# 连接失败启动自动回退 local（日志告警）——检索面永不因向量面缺失而禁用。
+rag:
+  backend: milvus
+  # 回退验证：注释掉 embedding 段应自动回退 local
+  milvus:
+    address: 127.0.0.1:19530
+  embedding: # 本地假 embedding（链路验证用）；生产换真服务（dim 需与模型输出一致）
+    # base_url: http://127.0.0.1:18999/v1
+    # api_key_env: FAKE_EMBED_KEY
+    # model: fake-embed
+    # dim: 16
 # A2 告警 webhook（Bearer 鉴权；未配置=端点 403）。生产请换强随机值，勿用示例值。
 alert:
   webhook_token: "e2e-local-alert-token"

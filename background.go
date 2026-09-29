@@ -15,7 +15,6 @@ import (
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/nats-io/nats.go"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
@@ -42,7 +41,7 @@ type bgDeps struct {
 	autoSvc    *service.AutomationSvc
 	alerts     *service.AlertSvc // 告警回写扫描（C1：callback_url 终态回推兜底）
 	notify     *service.Notifier // 审批/自动化/身份违规共用同一无状态通知器
-	kbLocal    *rag.Local
+	kbRescan   func() // 知识索引刷新（local=Rescan 全量重建；milvus=目录逐文件重 Index）
 	nc         *nats.Conn        // nil = 未启用 NATS 外发
 	accessLog  *accesslog.Logger // nil = 访问日志未启用（指标采样跳过）
 	obsCtx     context.Context
@@ -193,8 +192,8 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		return true
 	}
 	rescan := func(n int) {
-		if n > 0 && d.kbLocal != nil {
-			d.kbLocal.Rescan()
+		if n > 0 && d.kbRescan != nil {
+			d.kbRescan()
 		}
 	}
 	// 周期兜底（同通知兜底模式）：总线丢帧/崩溃窗口内的 succeeded 会话永久漏归档、

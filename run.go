@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -434,18 +435,48 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	builtinRegistry := map[string]tool.BaseTool{"script_validate": scriptValidate}
 	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
 
-	// 知识检索（本机 rag.Local，TF-IDF；无外部依赖——替代 RAGFlow，A11）。
-	var kbLocal *rag.Local
-	if l, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
-		kbLocal = l
-		kbTool := l.AsTool()
-		builtinRegistry["search_knowledge"] = kbTool
-		builtin["platform/knowledge-base"] = []tool.BaseTool{kbTool}
-		log.Infof("知识库已索引: dir=%s", cfg.Knowledge.Dir)
-	} else {
-		log.Warnf("知识库目录不可用（%s），knowledge-base 将走降级: %v", cfg.Knowledge.Dir, err)
+	// 知识检索（rag.backend 选择：local=TF-IDF 零依赖 / milvus=向量语义检索）。
+	// milvus 配置不全或连接失败 → 回退 local 并告警——检索面永不因向量面缺失而禁用
+	//（2026-09-28 Milvus 解禁批；此前 pending 关账由用户拍板解禁）。
+	var kb rag.KnowledgeService
+	var kbMilvus *rag.MilvusStore
+	embedCfg := cfg.RAG.Embedding
+	embedReady := embedCfg.BaseURL != "" && embedCfg.APIKeyEnv != "" && embedCfg.Model != "" && embedCfg.Dim > 0
+	if strings.EqualFold(cfg.RAG.Backend, "milvus") {
+		if !embedReady {
+			log.Warnf("rag.backend=milvus 但 rag.embedding 配置不全（base_url/api_key_env/model/dim），回退 local TF-IDF")
+		} else if ms, err := rag.NewMilvusStore(context.Background(), rag.MilvusConfig{
+			Address:    cfg.RAG.Milvus.Address,
+			Collection: cfg.RAG.Milvus.Collection,
+		}, rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim)); err != nil {
+			log.Warnf("Milvus 连接失败（%s），回退 local TF-IDF: %v", cfg.RAG.Milvus.Address, err)
+		} else {
+			kbMilvus = ms
+			kb = ms
+			log.Infof("知识检索后端: milvus addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+		}
 	}
-
+	if kb == nil {
+		if l, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
+			kb = l
+			log.Infof("知识检索后端: local dir=%s", cfg.Knowledge.Dir)
+		} else {
+			log.Warnf("知识库初始化失败（检索面禁用）: dir=%s err=%v", cfg.Knowledge.Dir, err)
+		}
+	}
+	if kb != nil {
+		kbTool := kb.AsTool()
+		if kbTool != nil {
+			builtinRegistry["search_knowledge"] = kbTool
+			builtin["platform/knowledge-base"] = []tool.BaseTool{kbTool}
+		}
+	}
+	// milvus 首轮全量索引：异步不阻塞启动（embedding 逐文件网络调用，量随知识面增长）
+	kbRescanFn := func() {}
+	if kbMilvus != nil {
+		kbRescanFn = func() { rescanMilvusIndex(kbMilvus, cfg.Knowledge.Dir, log) }
+		go kbRescanFn()
+	}
 	// P5 概念类兜底检索（SearXNG 自建实例；base_url 空=关闭，概念类走引导话术降级——
 	// 不注入工具、不派发节点）。必须在 WithBuiltinTools 之前装配。
 	var websearchSvc search.Service
@@ -912,7 +943,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Runbook:     service.NewRunbookSvc(db, models),
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kbLocal, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 		OAuth: oauthMgr,
 		Authn: authn, TrustedProxies: trustedNets,
 	})
@@ -951,7 +982,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	(&bgDeps{
 		cfg: cfg, db: db, bus: bus, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
-		kbLocal: kbLocal, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
+		kbRescan: kbRescanFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",
@@ -970,4 +1001,65 @@ func budgetConf(p *int) int {
 		return -1
 	}
 	return *p
+}
+
+// milvusIndexMaxFiles 单轮重索引文件上限（按修改时间取最近）。
+const milvusIndexMaxFiles = 500
+
+// rescanMilvusIndex Milvus 后端的知识目录全量重索引（对标 Local.Rescan 语义）：
+// 遍历 knowledge 目录全部 .md（含 cases/），逐文件 Index（幂等：文件内先删后写）。
+// 文件名语义与 Local 对齐（相对 knowledge 根的路径，检索结果 Metadata["file"] 同形）。
+// embedding 是逐文件网络调用——文件多时耗时线性增长，调用方自行决定同步/异步。
+func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
+	if ms == nil || dir == "" {
+		return
+	}
+	// 上限保护（pending「案例量>500 再启」同阈值语义）：embedding 是逐文件网络调用，
+	// 知识面无限增长会把全量重索引拖成小时级+真金成本——超限按修改时间取最近 N 个，
+	// 更旧的不入向量面（Local TF-IDF 仍全量覆盖，两面互补）。
+	type candidate struct {
+		rel string
+		mod time.Time
+	}
+	var cands []candidate
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return nil //nolint:nilerr // 单文件不可读跳过继续（与 Local.Rescan 同语义）
+		}
+		rel, rerr := filepath.Rel(dir, path)
+		if rerr != nil {
+			return nil //nolint:nilerr
+		}
+		if info, ierr := d.Info(); ierr == nil {
+			cands = append(cands, candidate{rel: filepath.ToSlash(rel), mod: info.ModTime()})
+		} else {
+			cands = append(cands, candidate{rel: filepath.ToSlash(rel)})
+		}
+		return nil //nolint:nilerr
+	})
+	if err != nil {
+		log.Warnf("milvus 全量重索引遍历失败: dir=%s err=%v", dir, err)
+		return
+	}
+	if len(cands) > milvusIndexMaxFiles {
+		sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+		log.Warnf("milvus 索引面截断: 共 %d 个文档，按修改时间取最近 %d 个（其余由 Local TF-IDF 覆盖）",
+			len(cands), milvusIndexMaxFiles)
+		cands = cands[:milvusIndexMaxFiles]
+	}
+	n, fail := 0, 0
+	for _, c := range cands {
+		content, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
+		if rerr != nil {
+			fail++
+			continue
+		}
+		if ierr := ms.Index(context.Background(), c.rel, string(content)); ierr != nil {
+			log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
+			fail++
+			continue
+		}
+		n++
+	}
+	log.Infof("milvus 全量重索引完成: dir=%s ok=%d fail=%d", dir, n, fail)
 }

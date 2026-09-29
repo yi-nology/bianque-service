@@ -2435,6 +2435,80 @@ A80_ATOK=$(curl -s -m 5 -X POST -H "$A80_AH" "$AUTH_BASE/api/v1/auth/login" -d '
   && pass "A80 auth-on admin 建卡放行" || fail "A80 admin 建卡失败"
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port "$AUTH_PORT"
 
+
+# ══════ A81 会话全放行（批次八十一，对标 Octop HITL allow_all）：批准时授
+# session_all（通配 grant_key=*）→ 后续任意非 L4 方案经通配授权系统代批（note 带
+# 「全部放行」溯源）；L4 红线不变（GrantSessionAll 拒写 + 判定 llmRisk<4 双守卫）。══════
+say "A81 会话全放行：批准授 session_all → 后续方案自动放行（独立实例 8962，MOCK_PLAN 沙盘）"
+start_bianque_at 8962 local "BQ_MOCK_PLAN=$PLAN_JSON"
+A81_SID=$(create_session "A81 会话全放行验证，需要执行变更" "incident")
+A81_AID=$(wait_approval "$A81_SID" 40)
+if [ -n "$A81_AID" ]; then
+  pass "A81 首次方案挂审批"
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A81_AID/decide" \
+    -d '{"decision":"approved","scope":"session_all"}' > /dev/null
+  [ "$(wait_session "$A81_SID" 90)" = "succeeded" ] && pass "A81 首轮批准后 succeeded" || fail "A81 首轮未收敛"
+  A81_GRANT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session_grant WHERE session_id='$A81_SID' AND grant_key='*'")
+  [ "${A81_GRANT:-0}" = "1" ] && pass "A81 通配授权落 PG（grant_key=*）" || fail "A81 通配授权缺失"
+else
+  fail "A81 首次方案未挂审批（MOCK_PLAN 未生效？）"
+fi
+# 第二轮：同类方案经通配授权代批（note 语义与同类授权区分）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A81_SID/input" -d '{"text":"A81 再来一次变更执行（验通配）"}' > /dev/null
+[ "$(wait_session "$A81_SID" 120)" = "succeeded" ] && pass "A81 通配第二轮 succeeded" || fail "A81 第二轮未收敛"
+A81_AUTO=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_approval WHERE session_id='$A81_SID' AND decided_by='system_policy' AND decision_note LIKE '%全部放行%'")
+[ "${A81_AUTO:-0}" -ge 1 ] && pass "A81 方案经通配授权自动代批（note 带全部放行溯源）" || fail "A81 未命中通配授权代批"
+finish_bianque_at
+
+# ══════ A82 患者画像 + 上下文构成（批次八十一，对标 Octop EntityPage /
+# ContextWindowRing）：mock 画像生成/人工备注保护/事实卡变更置脏；
+# context_composition 事件按环节留痕（构成条数据源）。══════
+say "A82 患者画像与上下文构成：画像生成/备注/dirty + context_composition 留痕"
+A82_AH="Content-Type: application/json"
+# 画像：建卡 → 生成（mock 占位）→ 备注 → 再建卡 → dirty
+curl -s -m 5 -X POST -H "$A82_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"page-host","assertion":"A82 该主机 nginx 已升级到 1.25","kind":"decision","importance":"high"}' > /dev/null
+A82_GEN=$(curl -s -m 5 -X POST -H "$A82_AH" "$BASE/api/v1/memory/subjects/host/page-host/page/generate" -d '{}')
+echo "$A82_GEN" | grep -q 'mock 占位画像' && echo "$A82_GEN" | grep -q 'nginx 已升级到 1.25' \
+  && pass "A82 mock 画像生成（含事实卡正文）" || fail "A82 画像生成异常: $(echo "$A82_GEN" | head -c 200)"
+echo "$A82_GEN" | grep -q '"mock":true' && pass "A82 mock 标记如实" || fail "A82 mock 标记缺失"
+curl -s -m 5 -X POST -H "$A82_AH" "$BASE/api/v1/memory/subjects/host/page-host/page/notes" -d '{"notes":"变更窗口只在周二 02:00-04:00（人工备注）"}' > /dev/null
+A82_NOTES=$(curl -s -m 5 "$BASE/api/v1/memory/subjects/host/page-host/page")
+echo "$A82_NOTES" | grep -q '变更窗口只在周二' && echo "$A82_NOTES" | grep -q 'nginx 已升级到 1.25' \
+  && pass "A82 人工备注与画像共存（备注独立列）" || fail "A82 画像/备注异常: $(echo "$A82_NOTES" | head -c 200)"
+# 再生成：备注不被覆写（生成路径永不触碰 UserNotes）
+curl -s -m 5 -X POST -H "$A82_AH" "$BASE/api/v1/memory/subjects/host/page-host/page/generate" -d '{}' > /dev/null
+A82_REGEN=$(curl -s -m 5 "$BASE/api/v1/memory/subjects/host/page-host/page")
+echo "$A82_REGEN" | grep -q '变更窗口只在周二' && pass "A82 重生成不覆写人工备注" || fail "A82 重生成丢了备注"
+curl -s -m 5 -X POST -H "$A82_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"page-host","assertion":"A82 该主机磁盘 sda 扩容到 2T","kind":"fact","importance":"medium"}' > /dev/null
+A82_DIRTY=$(curl -s -m 5 "$BASE/api/v1/memory/subjects/host/page-host/page" | jget "data.dirty")
+[ "$A82_DIRTY" = "True" ] && pass "A82 事实卡变更置脏画像" || fail "A82 dirty 未置位: $A82_DIRTY"
+# 无锚点/无事实卡守卫
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "$A82_AH" "$BASE/api/v1/memory/subjects/host/ghost-host/page/generate" -d '{}')" = "400" ] \
+  && pass "A82 无事实卡锚点生成 400" || fail "A82 空锚点应 400"
+# 上下文构成：跑一轮 incident 会话 → context_composition 事件含 segs 分段
+A82_SID=$(create_session "A82 上下文构成留痕验证：磁盘异常请排查" "incident" "comp-host")
+[ "$(wait_session "$A82_SID" 90)" = "succeeded" ] && pass "A82 构成验证会话 succeeded" || fail "A82 会话未收敛"
+A82_SEG=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$A82_SID' AND type='context_composition' AND payload LIKE '%segs%'")
+[ "${A82_SEG:-0}" -ge 1 ] && pass "A82 context_composition 事件留痕（构成条数据源）" || fail "A82 构成事件缺失"
+A82_SEGDEF=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A82_SID' AND type='context_composition' LIMIT 1")
+echo "$A82_SEGDEF" | grep -q '"soul"' && echo "$A82_SEGDEF" | grep -q '"defense"' \
+  && pass "A82 分段键齐（soul/defense…）" || fail "A82 分段键缺失: $(echo "$A82_SEGDEF" | head -c 200)"
+
+# ══════ A83 ACP 入站桥（批次八十一，对标 Octop `octop acp`）：stdio JSON-RPC 对
+# 主实例实弹——initialize/session/new/session/prompt 全流程，定稿报告经
+# agent_message_chunk 回传、end_of_turn 收束。══════
+say "A83 ACP 入站桥：stdio JSON-RPC 全流程对主实例实弹"
+A83_OUT=$(printf '%s\n' \
+ '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+ '{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}' \
+ '{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acs-e2e","prompt":"A83 ACP 桥验证：帮我看看系统概况"}}' \
+ | "./$E2E_BIN" -acp -acp-base "$BASE" -acp-expert platform/ask-ops -acp-entry query)
+echo "$A83_OUT" | grep -q '"protocolVersion":1' && pass "A83 initialize 握手" || fail "A83 握手失败: $(echo "$A83_OUT" | head -c 200)"
+echo "$A83_OUT" | grep -q '"stopReason":"end_of_turn"' && pass "A83 prompt 收束 end_of_turn" || fail "A83 未收束"
+echo "$A83_OUT" | grep -q 'agent_message_chunk' && pass "A83 定稿经 chunk 通知回传" || fail "A83 缺 chunk 通知"
+
 # ══════ TG：目标确认（意图驱动创建，scheduler/target.go，2026-09-23）══════
 # 人工路径创建不带目标（host/cluster 均空）时：文本有目标信号（本机词面/IP/集群凭证名）
 # 直接消解不反问；无信号主动反问「本机/远程主机/K8s 集群」，回答经 @target: 状态机

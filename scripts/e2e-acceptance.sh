@@ -2375,6 +2375,66 @@ A78_ADMIN_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/
 A78_LIST=$(curl -s -m 5 -H "Authorization: Bearer $A78_ADMIN_TOK" "$BASE/api/v1/feedback?limit=10")
 echo "$A78_LIST" | grep -q '"kind":"issue"' && echo "$A78_LIST" | grep -q '结论依据不足' && pass "A78 管理列表含现场快照与备注" || fail "A78 列表异常: $(echo "$A78_LIST" | head -c 200)"
 
+# ══════ A80 分层记忆平面（批次八十，对标 Octop octop-memory）：患者档案事实卡
+# API 生命周期（建卡/签名幂等/枚举校验/列表/聚合/裁决/作废）+ 召回注入实证
+#（同锚点会话跑一轮 → hits 计数 ≥1，证明 runner WithMemoryRecall 闭包接线）；
+# 蒸馏链路 mock 跳过（真实 LLM 提取待 215 实弹），规则晋升由 service 单测钉住；
+# 写面守卫在 auth-on 沙盘验证（主实例 auth-off 受信形态放行是既有语义）。══════
+say "A80 分层记忆平面：事实卡生命周期 / 召回注入实证 / 写面 admin 守卫"
+A80_AH="Content-Type: application/json"
+# 主实例（auth-off 受信形态）：建卡/幂等/校验/列表/聚合
+A80_CREATE=$(curl -s -m 5 -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"node-a","assertion":"A80 该主机 /dev/sdb 已更换为 NVMe 盘","kind":"decision","importance":"high","quote":"e2e 种子"}')
+A80_ID=$(echo "$A80_CREATE" | jget "data.id")
+[ -n "$A80_ID" ] && pass "A80 人工建事实卡 #$A80_ID" || fail "A80 建卡失败: $A80_CREATE"
+A80_DUP=$(curl -s -m 5 -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"Node-A","assertion":"A80 该主机 /dev/sdb 已更换为 NVMe 盘","kind":"decision","importance":"high"}')
+[ "$(echo "$A80_DUP" | jget "data.id")" = "$A80_ID" ] && [ "$(echo "$A80_DUP" | jget "data.created")" = "False" ] \
+  && pass "A80 同签名幂等命中（锚点大小写归一）" || fail "A80 幂等语义漂移: $A80_DUP"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"node-a","assertion":"x","kind":"magic","importance":"low"}')" = "400" ] \
+  && pass "A80 非法 kind 400" || fail "A80 非法 kind 应 400"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"zone","subject":"z1","assertion":"x","kind":"fact","importance":"low"}')" = "400" ] \
+  && pass "A80 非法 subject_kind 400" || fail "A80 非法锚点类型应 400"
+A80_LIST=$(curl -s -m 5 "$BASE/api/v1/memory/atoms?status=active&subject=node-a")
+echo "$A80_LIST" | grep -q 'A80 该主机 /dev/sdb' && pass "A80 列表按锚点过滤命中" || fail "A80 列表异常: $(echo "$A80_LIST" | head -c 200)"
+A80_SUBJ=$(curl -s -m 5 "$BASE/api/v1/memory/subjects")
+echo "$A80_SUBJ" | grep -q '"subject":"node-a"' && echo "$A80_SUBJ" | grep -q '"active":1' \
+  && pass "A80 锚点聚合计数" || fail "A80 聚合异常: $(echo "$A80_SUBJ" | head -c 200)"
+# needs_review 裁决流：库内置待审 → resolve confirm → active（蒸馏送审路径的裁决面）
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "UPDATE bq_memory_atom SET status='needs_review' WHERE id=$A80_ID"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms/$A80_ID/resolve" -d '{"action":"confirm"}')" = "200" ] \
+  && pass "A80 待裁决确认 200" || fail "A80 确认调用失败"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_memory_atom WHERE id=$A80_ID")" = "active" ] \
+  && pass "A80 确认后 active" || fail "A80 确认后状态漂移"
+curl -s -m 5 -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms/$A80_ID/deprecate" -d '{}' > /dev/null
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_memory_atom WHERE id=$A80_ID")" = "deprecated" ] \
+  && pass "A80 作废生效" || fail "A80 作废未生效"
+# 召回注入实证：同锚点 active 卡 + 跑一轮会话 → hits≥1（assemble 记忆闭包命中计数）
+A80_RID=$(curl -s -m 5 -X POST -H "$A80_AH" "$BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"node-a","assertion":"A80 该主机 swap 已关闭","kind":"fact","importance":"high"}' | jget "data.id")
+A80_SID=$(create_session "A80 召回注入验证：这台机器磁盘异常告警，请排查" "incident" "node-a")
+[ "$(wait_session "$A80_SID" 90)" = "succeeded" ] && pass "A80 同锚点会话 succeeded" || fail "A80 召回验证会话未收敛"
+A80_HITS=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT hits FROM bq_memory_atom WHERE id=$A80_RID")
+[ "${A80_HITS:-0}" -ge 1 ] && pass "A80 召回注入实证（hits=${A80_HITS}）" || fail "A80 未发生召回注入（hits=0）——WithMemoryRecall 装配断链？"
+# 写面守卫（A24 同形态 auth 实例 8901：config-auth enabled:true + admin 播种；勿用
+# start_bianque_at——其内部重导 BQ_AUTH_ENABLED=false 会压掉 yaml 的 enabled:true，实弹在案）
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port "$AUTH_PORT"; sleep 1
+unset BQ_AUTH_ENABLED
+export BQ_SERVER_PORT="$AUTH_PORT"
+("./$E2E_BIN" -env auth > /tmp/bianque-e2e-auth.log 2>&1 &)
+unset BQ_SERVER_PORT
+wait_health "$AUTH_BASE" 20 || fail "A80 鉴权实例健康"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "$A80_AH" "$AUTH_BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"host","subject":"h","assertion":"x","kind":"fact","importance":"low"}')" = "401" ] \
+  && pass "A80 auth-on 匿名建卡 401（JWT 面；登录非 admin 才是 handler 403 档）" || fail "A80 匿名建卡应 401"
+A80_ATOK=$(curl -s -m 5 -X POST -H "$A80_AH" "$AUTH_BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
+[ -n "$(curl -s -m 5 -X POST -H "$A80_AH" -H "Authorization: Bearer $A80_ATOK" "$AUTH_BASE/api/v1/memory/atoms" \
+  -d '{"subject_kind":"cluster","subject":"prod","assertion":"A80 沙盘集群事实","kind":"fact","importance":"medium"}' | jget "data.id")" ] \
+  && pass "A80 auth-on admin 建卡放行" || fail "A80 admin 建卡失败"
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port "$AUTH_PORT"
+
 # ══════ TG：目标确认（意图驱动创建，scheduler/target.go，2026-09-23）══════
 # 人工路径创建不带目标（host/cluster 均空）时：文本有目标信号（本机词面/IP/集群凭证名）
 # 直接消解不反问；无信号主动反问「本机/远程主机/K8s 集群」，回答经 @target: 状态机

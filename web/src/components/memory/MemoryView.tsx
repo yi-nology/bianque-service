@@ -1,0 +1,311 @@
+// 记忆档案页（批次八十分层记忆平面，admin-only）：锚点聚合卡 + 事实卡表（状态过滤）
+// + needs_review 裁决/作废/人工补录。召回与 memory_search 工具在服务端，本页是治理面。
+import { App as AntApp, Button, Card, Col, Form, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { useCallback, useEffect, useState } from 'react';
+import { errMsg } from '../../api/client';
+import {
+  createMemoryAtom,
+  deprecateMemoryAtom,
+  listMemoryAtoms,
+  listMemorySubjects,
+  resolveMemoryAtom,
+} from '../../api/memory';
+import type { MemoryAtomItem, MemorySubjectItem } from '../../api/memory';
+import { fmtDateTime } from '../../utils/datetime';
+
+const STATUS_TAG: Record<string, { color: string; label: string }> = {
+  active: { color: 'green', label: '生效' },
+  needs_review: { color: 'orange', label: '待裁决' },
+  superseded: { color: 'purple', label: '已被更正' },
+  deprecated: { color: 'default', label: '已作废' },
+};
+
+const IMPORTANCE_COLOR: Record<string, string> = { high: 'red', medium: 'gold', low: 'default' };
+
+interface AddFormValues {
+  subject_kind: string;
+  subject: string;
+  assertion: string;
+  quote?: string;
+  kind: string;
+  importance: string;
+}
+
+export function MemoryView() {
+  const { message } = AntApp.useApp();
+  const [subjects, setSubjects] = useState<MemorySubjectItem[]>([]);
+  const [items, setItems] = useState<MemoryAtomItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [statusTab, setStatusTab] = useState('active');
+  const [subjectFilter, setSubjectFilter] = useState<{ subject_kind?: string; subject?: string }>({});
+  const [page, setPage] = useState(1);
+  const [addOpen, setAddOpen] = useState(false);
+  const [form] = Form.useForm<AddFormValues>();
+
+  const loadSubjects = useCallback(async () => {
+    try {
+      const res = await listMemorySubjects();
+      setSubjects(res.items ?? []);
+    } catch {
+      setSubjects([]); // 聚合卡失败不阻塞主表
+    }
+  }, []);
+
+  const load = useCallback(
+    async (p = page) => {
+      setLoading(true);
+      try {
+        const res = await listMemoryAtoms({ status: statusTab === 'all' ? undefined : statusTab, page: p, size: 50, ...subjectFilter });
+        setItems(res.items ?? []);
+        setTotal(res.total ?? 0);
+      } catch (e) {
+        setItems([]);
+        message.error(errMsg(e, '记忆档案加载失败'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [statusTab, subjectFilter, page, message],
+  );
+
+  useEffect(() => {
+    void load(1);
+    setPage(1);
+    void loadSubjects();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusTab, subjectFilter]);
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      message.success(ok);
+      await load();
+      await loadSubjects();
+    } catch (e) {
+      message.error(errMsg(e, '操作失败'));
+    }
+  };
+
+  const submitAdd = async () => {
+    const values = await form.validateFields();
+    try {
+      const res = await createMemoryAtom(values);
+      message.success(res.created ? `已收录事实卡 #${res.id}` : `同签名已存在（#${res.id}），幂等命中`);
+      setAddOpen(false);
+      form.resetFields();
+      await load();
+      await loadSubjects();
+    } catch (e) {
+      message.error(errMsg(e, '收录失败'));
+    }
+  };
+
+  const columns: ColumnsType<MemoryAtomItem> = [
+    { title: '#', dataIndex: 'id', width: 60 },
+    {
+      title: '锚点',
+      width: 170,
+      render: (_, r) => (
+        <Space size={4}>
+          <Tag>{r.subject_kind === 'cluster' ? '集群' : '主机'}</Tag>
+          <span>{r.subject || '—'}</span>
+        </Space>
+      ),
+    },
+    {
+      title: '事实 / 决策',
+      ellipsis: true,
+      render: (_, r) => (
+        <>
+          <div>{r.assertion}</div>
+          {r.quote ? <div style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>「{r.quote}」</div> : null}
+        </>
+      ),
+    },
+    {
+      title: '类别',
+      width: 90,
+      render: (_, r) => (
+        <Tag color={IMPORTANCE_COLOR[r.importance]}>
+          {r.kind === 'decision' ? '决策' : r.kind === 'preference' ? '偏好' : '事实'}·{r.importance}
+        </Tag>
+      ),
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (s: string, r) => {
+        const t = STATUS_TAG[s] ?? { color: 'default', label: s };
+        return (
+          <span>
+            <Tag color={t.color}>{t.label}</Tag>
+            {r.superseded_by ? <span style={{ fontSize: 12 }}>→ #{r.superseded_by}</span> : null}
+          </span>
+        );
+      },
+    },
+    {
+      title: '溯源',
+      width: 150,
+      ellipsis: true,
+      render: (_, r) =>
+        r.source_case_id ? (
+          <span>
+            {r.created_by === 'user' ? '人工' : '蒸馏'} · {r.source_case_id}
+          </span>
+        ) : (
+          '人工'
+        ),
+    },
+    { title: '命中', dataIndex: 'hits', width: 60 },
+    { title: '更新', dataIndex: 'updated_at', width: 150, render: (v: string) => fmtDateTime(v) },
+    {
+      title: '操作',
+      width: 170,
+      render: (_, r) => (
+        <Space size={4}>
+          {r.status === 'needs_review' ? (
+            <>
+              <Popconfirm title="确认为生效事实？" onConfirm={() => void act(() => resolveMemoryAtom(r.id, 'confirm'), '已确认')}>
+                <Button size="small" type="primary" ghost>
+                  确认
+                </Button>
+              </Popconfirm>
+              <Popconfirm title="驳回该条？" onConfirm={() => void act(() => resolveMemoryAtom(r.id, 'reject'), '已驳回')}>
+                <Button size="small" danger ghost>
+                  驳回
+                </Button>
+              </Popconfirm>
+            </>
+          ) : null}
+          {r.status === 'active' || r.status === 'needs_review' ? (
+            <Popconfirm title="作废后不再参与召回，确认？" onConfirm={() => void act(() => deprecateMemoryAtom(r.id), '已作废')}>
+              <Button size="small" danger ghost>
+                作废
+              </Button>
+            </Popconfirm>
+          ) : null}
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <div className="page">
+      <Space style={{ marginBottom: 12 }} wrap>
+        <Button type="primary" onClick={() => setAddOpen(true)}>
+          补录事实
+        </Button>
+        <Button onClick={() => void load()}>刷新</Button>
+      </Space>
+
+      <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
+        {subjects.map((s) => (
+          <Col key={`${s.subject_kind}:${s.subject}`}>
+            <Card
+              size="small"
+              hoverable
+              onClick={() =>
+                setSubjectFilter((prev) =>
+                  prev.subject === s.subject && prev.subject_kind === s.subject_kind
+                    ? {}
+                    : { subject_kind: s.subject_kind, subject: s.subject },
+                )
+              }
+              style={{ minWidth: 200 }}
+            >
+              <Card.Meta
+                title={
+                  <span>
+                    <Tag>{s.subject_kind === 'cluster' ? '集群' : s.subject_kind === 'global' ? '全局' : '主机'}</Tag>
+                    {s.subject || '（全局）'}
+                  </span>
+                }
+                description={`生效 ${s.active} · 待裁决 ${s.needs_review} · 共 ${s.total}`}
+              />
+            </Card>
+          </Col>
+        ))}
+      </Row>
+
+      {subjectFilter.subject ? (
+        <div style={{ marginBottom: 8 }}>
+          已按锚点筛选：{subjectFilter.subject_kind === 'cluster' ? '集群' : '主机'} {subjectFilter.subject}{' '}
+          <Button size="small" type="link" onClick={() => setSubjectFilter({})}>
+            清除
+          </Button>
+        </div>
+      ) : null}
+
+      <Tabs
+        activeKey={statusTab}
+        onChange={setStatusTab}
+        items={[
+          { key: 'active', label: '生效' },
+          { key: 'needs_review', label: '待裁决' },
+          { key: 'superseded', label: '版本链' },
+          { key: 'deprecated', label: '已作废' },
+          { key: 'all', label: '全部' },
+        ]}
+      />
+      <Table
+        size="small"
+        rowKey="id"
+        loading={loading}
+        columns={columns}
+        dataSource={items}
+        pagination={{ current: page, pageSize: 50, total, showSizeChanger: false, onChange: (p) => { setPage(p); void load(p); } }}
+        locale={{ emptyText: '暂无记忆（会话成功终稿蒸馏 + 人工补录在此沉淀）' }}
+      />
+
+      <Modal
+        title="补录事实卡"
+        open={addOpen}
+        onOk={() => void submitAdd()}
+        onCancel={() => setAddOpen(false)}
+        destroyOnClose
+      >
+        <Form form={form} layout="vertical" initialValues={{ subject_kind: 'host', kind: 'fact', importance: 'medium' }}>
+          <Form.Item name="subject_kind" label="锚点类型" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'host', label: '主机' },
+                { value: 'cluster', label: '集群' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="subject" label="锚点（主机名/IP 或集群名）" rules={[{ required: true, message: '锚点必填' }]}>
+            <Input placeholder="例如 node-1" />
+          </Form.Item>
+          <Form.Item name="assertion" label="事实/决策（一句话）" rules={[{ required: true, message: '断言必填' }]}>
+            <Input.TextArea rows={2} placeholder="例如：该主机 /dev/sdb 已于 2026-09-28 更换为 NVMe 盘" />
+          </Form.Item>
+          <Form.Item name="quote" label="原文引用（可选）">
+            <Input.TextArea rows={2} />
+          </Form.Item>
+          <Form.Item name="kind" label="类别">
+            <Select
+              options={[
+                { value: 'fact', label: '事实' },
+                { value: 'decision', label: '决策' },
+                { value: 'preference', label: '偏好' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="importance" label="重要性">
+            <Select
+              options={[
+                { value: 'high', label: 'high（优先召回）' },
+                { value: 'medium', label: 'medium' },
+                { value: 'low', label: 'low' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </div>
+  );
+}

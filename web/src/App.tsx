@@ -22,6 +22,7 @@ import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
 import { AutomationsView } from './components/automation/AutomationsView';
 import { ChainsView } from './components/chains/ChainsView';
+import { MemoryView } from './components/memory/MemoryView';
 import { KnowledgeView } from './components/knowledge/KnowledgeView';
 import { SettingsView } from './components/settings/SettingsView';
 import { AccessLogsView } from './components/admin/AccessLogsView';
@@ -57,6 +58,7 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   plugins: <PluginsView />,
   automation: <AutomationsView />,
   chains: <ChainsView />,
+  memory: <MemoryView />,
   knowledge: <KnowledgeView />,
   settings: <SettingsView />,
   accesslogs: <AccessLogsView />,

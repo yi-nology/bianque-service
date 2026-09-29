@@ -1379,9 +1379,15 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		for _, ch := range chunks {
+			// 出处键兼容：Local 填 path（相对 knowledge 根），MilvusStore 填 file——
+			// 后端可插拔后两形并存，依次取第一个非空（此前只认 path，milvus 命中出处全空）。
 			doc := ch.ID
-			if v, ok := ch.Metadata["path"]; ok && doc == "" {
-				doc = v
+			for _, k := range []string{"file", "path"} {
+				if doc == "" {
+					if v, ok := ch.Metadata[k]; ok {
+						doc = v
+					}
+				}
 			}
 			resp.Hits = append(resp.Hits, &knowledge.KnowledgeHitView{
 				Doc:     doc,

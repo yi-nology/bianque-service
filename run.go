@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
@@ -473,8 +474,20 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	// milvus 首轮全量索引：异步不阻塞启动（embedding 逐文件网络调用，量随知识面增长）
 	kbRescanFn := func() {}
+	kbIndexFilesFn := func(files []string) {}
 	if kbMilvus != nil {
 		kbRescanFn = func() { rescanMilvusIndex(kbMilvus, cfg.Knowledge.Dir, log) }
+		kbIndexFilesFn = func(files []string) {
+			for _, f := range files {
+				content, err := os.ReadFile(filepath.Join(cfg.Knowledge.Dir, filepath.FromSlash(f)))
+				if err != nil {
+					continue
+				}
+				if ierr := kbMilvus.Index(context.Background(), f, string(content)); ierr != nil {
+					log.Warnf("milvus 增量索引失败: file=%s err=%v", f, ierr)
+				}
+			}
+		}
 		go kbRescanFn()
 	}
 	// P5 概念类兜底检索（SearXNG 自建实例；base_url 空=关闭，概念类走引导话术降级——
@@ -982,7 +995,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	(&bgDeps{
 		cfg: cfg, db: db, bus: bus, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
-		kbRescan: kbRescanFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
+		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",
@@ -1047,19 +1060,53 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 			len(cands), milvusIndexMaxFiles)
 		cands = cands[:milvusIndexMaxFiles]
 	}
+	// 并发 2（实测 8 路触发 Milvus gRPC RateLimiter 拒绝 Flush）：摊总时长又不触限；
+	// 失败退避重试 3 次（限流是瞬时拒绝，retry 即成功）。
+	var mu sync.Mutex
 	n, fail := 0, 0
+	sem := make(chan struct{}, 2)
+	var wg sync.WaitGroup
 	for _, c := range cands {
-		content, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
-		if rerr != nil {
-			fail++
-			continue
-		}
-		if ierr := ms.Index(context.Background(), c.rel, string(content)); ierr != nil {
-			log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
-			fail++
-			continue
-		}
-		n++
+		wg.Add(1)
+		go func(c struct {
+			rel string
+			mod time.Time
+		}) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			content, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
+			if rerr != nil {
+				mu.Lock()
+				fail++
+				mu.Unlock()
+				return
+			}
+			var ierr error
+			for attempt := 0; attempt < 3; attempt++ {
+				if attempt > 0 {
+					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond) // 1s/2s 退避
+				}
+				ierr = ms.Index(context.Background(), c.rel, string(content))
+				if ierr == nil {
+					break
+				}
+				if !strings.Contains(ierr.Error(), "rate limit") {
+					break // 非限流错误不重试
+				}
+			}
+			if ierr != nil {
+				log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
+				mu.Lock()
+				fail++
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			n++
+			mu.Unlock()
+		}(c)
 	}
+	wg.Wait()
 	log.Infof("milvus 全量重索引完成: dir=%s ok=%d fail=%d", dir, n, fail)
 }

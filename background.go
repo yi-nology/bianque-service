@@ -31,20 +31,21 @@ import (
 
 // bgDeps 后台任务共享依赖集（装配期一次填充；只读）。
 type bgDeps struct {
-	cfg        *conf.Config
-	db         *gorm.DB
-	bus        *eventbus.Bus
-	log        logx.Logger
-	sched      *scheduler.Scheduler
-	approvals  *service.ApprovalSvc
-	dispatcher *service.Dispatcher
-	autoSvc    *service.AutomationSvc
-	alerts     *service.AlertSvc // 告警回写扫描（C1：callback_url 终态回推兜底）
-	notify     *service.Notifier // 审批/自动化/身份违规共用同一无状态通知器
-	kbRescan   func() // 知识索引刷新（local=Rescan 全量重建；milvus=目录逐文件重 Index）
-	nc         *nats.Conn        // nil = 未启用 NATS 外发
-	accessLog  *accesslog.Logger // nil = 访问日志未启用（指标采样跳过）
-	obsCtx     context.Context
+	cfg          *conf.Config
+	db           *gorm.DB
+	bus          *eventbus.Bus
+	log          logx.Logger
+	sched        *scheduler.Scheduler
+	approvals    *service.ApprovalSvc
+	dispatcher   *service.Dispatcher
+	autoSvc      *service.AutomationSvc
+	alerts       *service.AlertSvc    // 告警回写扫描（C1：callback_url 终态回推兜底）
+	notify       *service.Notifier    // 审批/自动化/身份违规共用同一无状态通知器
+	kbRescan     func()               // 知识索引全量刷新（local=Rescan 重建；milvus=目录逐文件重 Index，慢）
+	kbIndexFiles func(files []string) // 知识索引增量（milvus=逐文件 Index；local 忽略列表走全量）
+	nc           *nats.Conn           // nil = 未启用 NATS 外发
+	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
+	obsCtx       context.Context
 }
 
 // startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
@@ -191,8 +192,19 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		d.log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
 		return true
 	}
-	rescan := func(n int) {
-		if n > 0 && d.kbRescan != nil {
+	// 归档增量索引（2026-09-28 Milvus 解禁批）：新归档文件列表交给后端——
+	// local 忽略列表走 Rescan（全量重建本就批量收尾）；milvus 对新文件逐个
+	// Index（单文件幂等，秒级）——此前全目录重扫在 milvus 后端=每归档一条
+	// 重索引 500 文件×Flush，数分钟级不可接受。
+	rescan := func(n int, files []string) {
+		if n <= 0 {
+			return
+		}
+		if d.kbIndexFiles != nil && len(files) > 0 {
+			d.kbIndexFiles(files)
+			return
+		}
+		if d.kbRescan != nil {
 			d.kbRescan()
 		}
 	}
@@ -208,6 +220,7 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 			return
 		}
 		n := 0
+		var files []string
 		for i := range sessions {
 			path := dirs + "/" + sessions[i].CaseID + ".md"
 			if _, err := os.Stat(path); err == nil {
@@ -215,9 +228,10 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 			}
 			if archive(&sessions[i]) {
 				n++
+				files = append(files, "cases/"+sessions[i].CaseID+".md")
 			}
 		}
-		rescan(n)
+		rescan(n, files)
 	}
 	app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
 		consumeBusWithTicker(ctx, d.bus, 5*time.Minute, true,
@@ -234,7 +248,7 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 					return
 				}
 				if archive(&sess) {
-					rescan(1)
+					rescan(1, []string{"cases/" + sess.CaseID + ".md"})
 				}
 			},
 			sweep)

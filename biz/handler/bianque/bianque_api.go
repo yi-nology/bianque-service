@@ -31,6 +31,7 @@ import (
 	knowledge "git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
 	lineage "git.enjoye.top/enjoydream/bianque/biz/model/lineage"
 	mcp "git.enjoye.top/enjoydream/bianque/biz/model/mcp"
+	memory "git.enjoye.top/enjoydream/bianque/biz/model/memory"
 	overview "git.enjoye.top/enjoydream/bianque/biz/model/overview"
 	plugin "git.enjoye.top/enjoydream/bianque/biz/model/plugin"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
@@ -2335,4 +2336,142 @@ func ProbeChainNode(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &chain.ChainNodeProbeView{Output: out})
+}
+
+// ListMemoryAtoms .
+// @router /api/v1/memory/atoms [GET]
+func ListMemoryAtoms(ctx context.Context, c *app.RequestContext) {
+	var err error
+	var req memory.ListMemoryAtomsReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	page, size := int(req.GetPage()), int(req.GetSize())
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 {
+		size = 20
+	}
+	rows, total, err := deps.Memory.List(ctx, req.GetStatus(), req.GetSubjectKind(), req.GetSubject(), page, size)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &memory.MemoryAtomListView{Items: make([]*memory.MemoryAtomView, 0, len(rows)), Total: total}
+	for i := range rows {
+		resp.Items = append(resp.Items, memoryAtomView(&rows[i]))
+	}
+	c.JSON(consts.StatusOK, resp)
+}
+
+// memoryAtomView model 行 → 契约视图（单源）。
+func memoryAtomView(a *model.MemoryAtom) *memory.MemoryAtomView {
+	sb := int64(0)
+	if a.SupersededBy != nil {
+		sb = int64(*a.SupersededBy)
+	}
+	return &memory.MemoryAtomView{
+		ID: int64(a.ID), SubjectKind: a.SubjectKind, Subject: a.Subject,
+		Assertion: a.Assertion, Quote: a.Quote, Kind: a.Kind, Importance: a.Importance,
+		Status: a.Status, SupersededBy: sb,
+		SourceCaseID: a.SourceCaseID, SourceSessionID: a.SourceSessionID,
+		CreatedBy: a.CreatedBy, Hits: int32(a.Hits),
+		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
+	}
+}
+
+// CreateMemoryAtom .
+// @router /api/v1/memory/atoms [POST]
+func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var err error
+	var req memory.CreateMemoryAtomReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	kind := req.GetKind()
+	if kind == "" {
+		kind = "fact"
+	}
+	importance := req.GetImportance()
+	if importance == "" {
+		importance = "medium"
+	}
+	atom, created, err := deps.Memory.CreateManual(ctx, service.MemoryManualInput{
+		SubjectKind: req.GetSubjectKind(), Subject: req.GetSubject(),
+		Assertion: req.GetAssertion(), Quote: req.GetQuote(),
+		Kind: kind, Importance: importance,
+	}, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &memory.CreateMemoryAtomView{ID: int64(atom.ID), Created: created})
+}
+
+// ListMemorySubjects .
+// @router /api/v1/memory/subjects [GET]
+func ListMemorySubjects(ctx context.Context, c *app.RequestContext) {
+	var err error
+	rows, err := deps.Memory.Subjects(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &memory.MemorySubjectListView{Items: make([]*memory.MemorySubjectView, 0, len(rows))}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, &memory.MemorySubjectView{
+			SubjectKind: r.SubjectKind, Subject: r.Subject,
+			Active: r.Active, NeedsReview: r.NeedsReview, Total: r.Total,
+			UpdatedAt: r.UpdatedAt,
+		})
+	}
+	c.JSON(consts.StatusOK, resp)
+}
+
+// DeprecateMemoryAtom .
+// @router /api/v1/memory/atoms/:id/deprecate [POST]
+func DeprecateMemoryAtom(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var err error
+	var req memory.DeprecateMemoryAtomReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	if err := deps.Memory.Deprecate(ctx, uint64(req.GetID())); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// ResolveMemoryAtom .
+// @router /api/v1/memory/atoms/:id/resolve [POST]
+func ResolveMemoryAtom(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var err error
+	var req memory.ResolveMemoryAtomReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	if err := deps.Memory.Resolve(ctx, uint64(req.GetID()), req.GetAction()); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
 }

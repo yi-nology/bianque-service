@@ -162,7 +162,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
 		report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
-			Instruction: instruction, Host: sess.Host, Artifacts: artifacts,
+			Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
 			Thinking:   sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
 			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 			OnViolation: func(v runner.IdentityViolation) {

@@ -46,6 +46,7 @@ type bgDeps struct {
 	nc           *nats.Conn           // nil = 未启用 NATS 外发
 	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
 	obsCtx       context.Context
+	memory       *service.MemorySvc // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
 }
 
 // startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
@@ -103,6 +104,13 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	})
 	if d.cfg.IsFlywheel() {
 		d.startKnowledgeFlywheel(app)
+	}
+	// 分层记忆蒸馏（批次八十）：与 K1 飞轮同事件源姊妹闭环——飞轮归档原文，这里
+	// 蒸馏稳定事实。无周期兜底（v1）：蒸馏幂等靠签名去重，崩溃窗口漏一条不损正确性
+	//（原文已在 knowledge/cases 可人工/重跑补蒸馏），加 sweep 需「已蒸馏」标记位，
+	// 等真实丢帧案例再上。
+	if d.memory != nil {
+		d.startMemoryDistill(app)
 	}
 	// NATS 外发（可选）：bq_event 的实时镜像已由发布点同步落库，这里只订阅总线转发——
 	// 事件 ID 即 bq_event 自增主键，外部订阅者的顺序与回放一致。
@@ -252,6 +260,29 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 				}
 			},
 			sweep)
+	})
+}
+
+// startMemoryDistill 分层记忆蒸馏（批次八十）：succeeded 终稿 → LLM 提取候选 →
+// 纯规则晋升（service.Distill 单源；mock 模式内部自跳过）。失败只记日志——蒸馏
+// 是增益面，绝不影响归档/通知主链路。
+func (d *bgDeps) startMemoryDistill(app *bootstrap.App) {
+	app.GoBackground("memory-distill", func(ctx context.Context) {
+		consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
+			if ev.Type != eventbus.EventSessionFinished {
+				return
+			}
+			if ev.Payload["status"] != model.SessionSucceeded {
+				return
+			}
+			var sess model.Session
+			if err := d.db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil {
+				return
+			}
+			if err := d.memory.Distill(ctx, &sess); err != nil {
+				d.log.Warnf("记忆蒸馏失败: session=%s err=%v", ev.SessionID, err)
+			}
+		})
 	})
 }
 

@@ -512,3 +512,34 @@ type SessionGrant struct {
 }
 
 func (SessionGrant) TableName() string { return "bq_session_grant" }
+
+// MemoryAtom 分层记忆事实卡（批次八十，对标 Octop octop-memory 的 L2 AtomCard）：
+// 诊断终稿蒸馏出的稳定事实/决策，以 subject（主机/集群）为锚点供后续诊断召回注入。
+// 版本链 = append-only + supersede：更正不覆写旧行，写新行并把旧行 Status 置
+// superseded（SupersededBy 指向新行）；签名（subject+kind+断言规范化 sha256）唯一
+// 索引做创建期去重；疑似矛盾（同 subject 同 kind 高相似但断言不同）进 needs_review
+// 等人工裁决，裁决动作只改状态不再生成新行。
+type MemoryAtom struct {
+	ID uint64 `json:"id"`
+	// SubjectKind 锚点类型：host|cluster|global（global 用空 Subject 参与一切召回）。
+	SubjectKind string `gorm:"size:16;index:idx_bq_memory_subject,priority:1" json:"subject_kind"`
+	// Subject 锚点值（host 名/IP 或集群名；global 为空串）。
+	Subject    string `gorm:"size:128;index:idx_bq_memory_subject,priority:2" json:"subject,omitempty"`
+	Assertion  string `gorm:"size:500" json:"assertion"`       // 规范化事实（一句话）
+	Quote      string `gorm:"size:300" json:"quote,omitempty"` // 原文引用（≤200 字，溯源）
+	Kind       string `gorm:"size:16;index" json:"kind"`       // fact|decision|preference
+	Importance string `gorm:"size:8" json:"importance"`        // high|medium|low
+	// Signature 创建期去重签名（sha256 hex，48 位截断），唯一索引。
+	Signature    string  `gorm:"size:64;uniqueIndex:uq_bq_memory_signature" json:"-"`
+	Status       string  `gorm:"size:16;index" json:"status"` // active|needs_review|superseded|deprecated
+	SupersededBy *uint64 `json:"superseded_by,omitempty"`
+	// SourceCaseID/SourceSessionID 溯源（人工新建时留空/填 manual）。
+	SourceCaseID    string    `gorm:"size:64" json:"source_case_id,omitempty"`
+	SourceSessionID string    `gorm:"size:64" json:"source_session_id,omitempty"`
+	CreatedBy       string    `gorm:"size:32" json:"created_by"` // distill|user
+	Hits            int       `json:"hits"`                      // 召回命中计数（观测用）
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func (MemoryAtom) TableName() string { return "bq_memory_atom" }

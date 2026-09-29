@@ -155,6 +155,18 @@ func Register(r *server.Hertz) {
 				_market.GET("/entries", append(_listmarketMw(), bianque.ListMarket)...)
 			}
 			{
+				_memory := _v1.Group("/memory", _memoryMw()...)
+				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
+				_atoms := _memory.Group("/atoms", _atomsMw()...)
+				{
+					_id := _atoms.Group("/:id", _idMw()...)
+					_id.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
+					_id.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
+				}
+				_memory.POST("/atoms", append(_creatememoryatomMw(), bianque.CreateMemoryAtom)...)
+				_memory.GET("/subjects", append(_listmemorysubjectsMw(), bianque.ListMemorySubjects)...)
+			}
+			{
 				_settings := _v1.Group("/settings", _settingsMw()...)
 				_settings.GET("/governance", append(_getgovernancesettingsMw(), bianque.GetGovernanceSettings)...)
 				_governance := _settings.Group("/governance", _governanceMw()...)

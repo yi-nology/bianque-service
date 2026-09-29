@@ -625,3 +625,43 @@ func _probechainnodeMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _memoryMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _atomsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listmemoryatomsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deprecatememoryatomMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _resolvememoryatomMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _creatememoryatomMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listmemorysubjectsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -1,0 +1,174 @@
+// 记忆平面服务规则（批次八十）：候选解析、Jaccard 晋升三档（重复跳过/送审/放行）、
+// 召回排序与预算、人工入参校验。晋升为纯规则路径（不触 LLM，router 可为 nil）。
+package service
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func newMemorySvcDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("打开测试库失败: %v", err)
+	}
+	if err := db.AutoMigrate(&model.MemoryAtom{}); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	return db
+}
+
+func TestParseMemoryCandidates(t *testing.T) {
+	cases := []struct {
+		name, in string
+		want     int
+	}{
+		{"裸数组", `[{"assertion":"a","kind":"fact","importance":"high"}]`, 1},
+		{"围栏包裹", "```json\n[{\"assertion\":\"a\"}]\n```", 1},
+		{"前后垫散文", `好的，提取结果如下：\n[{"assertion":"a"}]\n以上。`, 1},
+		{"空数组", `[]`, 0},
+		{"非数组", `没有稳定事实。`, 0},
+	}
+	for _, tc := range cases {
+		if got := len(parseMemoryCandidates(tc.in)); got != tc.want {
+			t.Fatalf("%s: got=%d want=%d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestJaccardBigram(t *testing.T) {
+	if j := jaccardBigram("该主机磁盘 sdb 已更换", "该主机磁盘 sdb 已更换"); j != 1 {
+		t.Fatalf("同串应=1: %v", j)
+	}
+	if j := jaccardBigram("磁盘已更换", "网络超时"); j != 0 {
+		t.Fatalf("不交集应=0: %v", j)
+	}
+	similar := jaccardBigram("该主机内核参数已调优为推荐值", "该主机内核参数已调优为基线值")
+	if similar < 0.5 || similar > 0.99 {
+		t.Fatalf("近似改写应落在中档: %v", similar)
+	}
+}
+
+func TestPromoteReviewAndAdmit(t *testing.T) {
+	db := newMemorySvcDB(t)
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	sess := &model.Session{CaseID: "C-1", SessionID: "s1", Host: "h1", Status: model.SessionSucceeded}
+	base := []MemoryCandidate{{Assertion: "该主机内核参数 vm.swappiness 已调优为 10", Kind: "fact", Importance: "high"}}
+	if err := s.promote(ctx, model.MemorySubjectHost, "h1", sess, base); err != nil {
+		t.Fatalf("首轮晋升失败: %v", err)
+	}
+	// 同义改写（实测 Jaccard≈0.848）与矛盾更新（≈0.719）在词法上不可分——
+	// 灰区一律送审，宁送审不静默丢。
+	rephrase := []MemoryCandidate{{Assertion: "该主机内核参数 vm.swappiness 已调优为 10（推荐值）", Kind: "fact"}}
+	contradict := []MemoryCandidate{{Assertion: "该主机内核参数 vm.swappiness 已调回 60", Kind: "fact", Importance: "high"}}
+	for _, cands := range [][]MemoryCandidate{rephrase, contradict} {
+		if err := s.promote(ctx, model.MemorySubjectHost, "h1", sess, cands); err != nil {
+			t.Fatalf("送审晋升失败: %v", err)
+		}
+	}
+	var reviews int64
+	db.Model(&model.MemoryAtom{}).Where("status = ?", model.MemoryAtomNeedsReview).Count(&reviews)
+	if reviews != 2 {
+		t.Fatalf("改写+矛盾应各一条送审: n=%d", reviews)
+	}
+	if got := countActive(t, db); got != 1 {
+		t.Fatalf("送审不改变 active 数: %d", got)
+	}
+	// 无关新事实：直接 active（低于相似阈值，且签名未命中）。
+	fresh := []MemoryCandidate{{Assertion: "该主机磁盘 sdb 已更换为 NVMe", Kind: "decision", Importance: "high"}}
+	if err := s.promote(ctx, model.MemorySubjectHost, "h1", sess, fresh); err != nil {
+		t.Fatalf("新事实晋升失败: %v", err)
+	}
+	if got := countActive(t, db); got != 2 {
+		t.Fatalf("应累计两条 active: %d", got)
+	}
+}
+
+func countActive(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	var n int64
+	db.Model(&model.MemoryAtom{}).Where("status = ?", model.MemoryAtomActive).Count(&n)
+	return n
+}
+
+func TestPromoteSupersedesChain(t *testing.T) {
+	db := newMemorySvcDB(t)
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	sess := &model.Session{CaseID: "C-2", SessionID: "s2", Host: "h1", Status: model.SessionSucceeded}
+	old, _, _ := repo.CreateMemoryAtom(ctx, db, &model.MemoryAtom{
+		SubjectKind: model.MemorySubjectHost, Subject: "h1", Kind: "fact", Importance: "medium",
+		Assertion: "该主机 swap 未关闭", Status: model.MemoryAtomActive, CreatedBy: "distill"})
+	// supersedes 指向合法 active 行 → 版本链；同批候选还带中相似检测，但更正优先。
+	err := s.promote(ctx, model.MemorySubjectHost, "h1", sess, []MemoryCandidate{{
+		Assertion: "该主机 swap 已于本案例关闭", Kind: "fact", Importance: "high", Supersedes: old.ID}})
+	if err != nil {
+		t.Fatalf("版本链晋升失败: %v", err)
+	}
+	got, _ := repo.GetMemoryAtom(ctx, db, old.ID)
+	if got.Status != model.MemoryAtomSuperseded {
+		t.Fatalf("旧行应 superseded: %s", got.Status)
+	}
+}
+
+func TestRecallRankAndBudget(t *testing.T) {
+	db := newMemorySvcDB(t)
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	// 低价值在前建（updated_at 更早），high 在后：排序应把 high 提前。
+	low := &model.MemoryAtom{SubjectKind: model.MemorySubjectHost, Subject: "h1", Kind: "fact",
+		Importance: "low", Assertion: strings.Repeat("低价值历史 ", 40), Status: model.MemoryAtomActive, CreatedBy: "user", SourceCaseID: "C-9"}
+	if _, _, err := repo.CreateMemoryAtom(ctx, db, low); err != nil {
+		t.Fatal(err)
+	}
+	high := &model.MemoryAtom{SubjectKind: model.MemorySubjectHost, Subject: "h1", Kind: "decision",
+		Importance: "high", Assertion: "该主机根因曾为内存泄漏", Status: model.MemoryAtomActive, CreatedBy: "user", SourceCaseID: "C-8"}
+	if _, _, err := repo.CreateMemoryAtom(ctx, db, high); err != nil {
+		t.Fatal(err)
+	}
+	out := s.Recall(ctx, "h1", "")
+	if !strings.Contains(out, "该主机根因曾为内存泄漏") {
+		t.Fatalf("high 应优先入选: %q", out)
+	}
+	if len([]rune(out)) > memoryRecallBudget+200 { // 行内截断余量
+		t.Fatalf("召回应受预算约束: %d runes", len([]rune(out)))
+	}
+	if got := s.Recall(ctx, "", ""); got != "" {
+		t.Fatalf("无锚点不应召回: %q", got)
+	}
+}
+
+func TestCreateManualValidation(t *testing.T) {
+	db := newMemorySvcDB(t)
+	s := NewMemorySvc(db, nil)
+	ctx := context.Background()
+	if _, _, err := s.CreateManual(ctx, MemoryManualInput{SubjectKind: "ip", Subject: "x", Assertion: "a", Kind: "fact", Importance: "low"}, "u"); err == nil {
+		t.Fatal("非法 subject_kind 应拒绝")
+	}
+	if _, _, err := s.CreateManual(ctx, MemoryManualInput{SubjectKind: "host", Subject: "h1", Assertion: "", Kind: "fact", Importance: "low"}, "u"); err == nil {
+		t.Fatal("空 assertion 应拒绝")
+	}
+	if _, _, err := s.CreateManual(ctx, MemoryManualInput{SubjectKind: "host", Subject: "h1", Assertion: "a", Kind: "magic", Importance: "low"}, "u"); err == nil {
+		t.Fatal("非法 kind 应拒绝")
+	}
+	a, created, err := s.CreateManual(ctx, MemoryManualInput{SubjectKind: "host", Subject: " H1 ", Assertion: "该机已扩容", Kind: "fact", Importance: "high"}, "alice")
+	if err != nil || !created {
+		t.Fatalf("合法入参应成功: %v", err)
+	}
+	if a.Subject != "h1" {
+		t.Fatalf("subject 应归一小写: %q", a.Subject)
+	}
+	// subject 大小写归一后同签名 → 幂等。
+	if _, created, _ := s.CreateManual(ctx, MemoryManualInput{SubjectKind: "host", Subject: "h1", Assertion: "该机已扩容", Kind: "fact", Importance: "high"}, "bob"); created {
+		t.Fatal("归一后同签名应幂等")
+	}
+}

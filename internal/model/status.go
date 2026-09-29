@@ -57,3 +57,21 @@ const (
 func IsMachineCreator(creator string) bool {
 	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation)
 }
+
+// 记忆事实卡状态（bq_memory_atom.status，批次八十）：active 参与召回；needs_review
+// 疑似矛盾待人工裁决；superseded 已被更正（版本链中间态，保留溯源）；deprecated
+// 人工作废（含 needs_review 驳回）。
+const (
+	MemoryAtomActive      = "active"
+	MemoryAtomNeedsReview = "needs_review"
+	MemoryAtomSuperseded  = "superseded"
+	MemoryAtomDeprecated  = "deprecated"
+)
+
+// 记忆事实卡锚点类型（bq_memory_atom.subject_kind）：global（空 subject，参与一切
+// 召回）供跨主体平台级事实；host/cluster 与会话目标二态对齐。
+const (
+	MemorySubjectHost    = "host"
+	MemorySubjectCluster = "cluster"
+	MemorySubjectGlobal  = "global"
+)

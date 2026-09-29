@@ -73,6 +73,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.InviteCode{},
 		&model.QuotaUsage{},
 		&model.AccessLog{},
+		&model.MemoryAtom{},
 	)
 }
 

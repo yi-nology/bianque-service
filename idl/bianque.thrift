@@ -27,6 +27,7 @@ include "knowledge.thrift"
 include "settings.thrift"
 include "auth.thrift"
 include "accesslog.thrift"
+include "memory.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -312,4 +313,19 @@ service BianqueAPI {
 
     // 保存治理与通知覆盖层并热生效（审批/编排/推送逐次读，立即生效）
     settings.UpdateGovernanceSettingsView UpdateGovernanceSettings(1: settings.UpdateGovernanceSettingsReq req) (api.post="/api/v1/settings/governance/update")
+    // ─── 分层记忆平面（批次八十，对标 Octop octop-memory；患者档案事实卡）───
+    // 记忆事实卡列表（登录可读；status/锚点过滤）
+    memory.MemoryAtomListView ListMemoryAtoms(1: memory.ListMemoryAtomsReq req) (api.get="/api/v1/memory/atoms")
+
+    // 人工新建事实卡（admin；同签名幂等）
+    memory.CreateMemoryAtomView CreateMemoryAtom(1: memory.CreateMemoryAtomReq req) (api.post="/api/v1/memory/atoms")
+
+    // 锚点聚合（记忆档案页分组卡；登录可读）
+    memory.MemorySubjectListView ListMemorySubjects() (api.get="/api/v1/memory/subjects")
+
+    // 作废事实卡（admin）
+    common.EmptyResp DeprecateMemoryAtom(1: memory.DeprecateMemoryAtomReq req) (api.post="/api/v1/memory/atoms/:id/deprecate")
+
+    // 裁决待复核事实卡（admin；confirm=确认/reject=驳回）
+    common.EmptyResp ResolveMemoryAtom(1: memory.ResolveMemoryAtomReq req) (api.post="/api/v1/memory/atoms/:id/resolve")
 }

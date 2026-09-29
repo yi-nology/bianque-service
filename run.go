@@ -73,7 +73,8 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	skillsLib *skills.Library, overrides map[string][]string, cfg *conf.Config,
 	builtin map[string][]tool.BaseTool, builtinRegistry map[string]tool.BaseTool,
 	urlServers map[string]bool, policyGate *policy.Gate,
-	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore) *runner.Runner {
+	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
+	memoryRecall func(host, cluster string) string) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
 		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                       // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
@@ -82,6 +83,7 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
 		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithTodoStore(todoStore).                                                                                                             // 批次四十九：跨副本任务清单（nil=缺省进程内）
+		WithMemoryRecall(memoryRecall).                                                                                                       // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
 		WithAudit(policyGate, auditEmit)
 }
 
@@ -502,6 +504,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		websearchSvc = ws
 		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
 	}
+	// 分层记忆平面（批次八十，对标 Octop octop-memory）：管理/召回/蒸馏同一服务；
+	// memory_search 平台工具无条件注册（库空时返回未检索到，不构成噪音面），授予面
+	// 由 seed 声明控制哪些专家可见。
+	memorySvc := service.NewMemorySvc(db, models)
+	{
+		memTool := memorySvc.SearchTool()
+		builtinRegistry["memory_search"] = memTool
+		builtin["platform/memory"] = []tool.BaseTool{memTool}
+	}
+	// 召回闭包：runner assemble 经此取档案正文（engine 不依赖 repo；组合根注入）。
+	memoryRecall := func(host, cluster string) string {
+		return memorySvc.Recall(context.Background(), host, cluster)
+	}
 
 	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/
 	// operation_policy.yaml（seed 首启落盘；缺文件=内置基座），阈值 clamp 只降不升；
@@ -533,7 +548,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		todoStore = newDBTodoStore(db)
 		log.Infof("跨副本任务清单后端已启用（cluster 模式，单行落库共享）")
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore)
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall)
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug)
 	if err != nil {
@@ -672,7 +687,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore)
+		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug)
 		if err != nil {
 			return err
@@ -954,6 +969,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Hosts:   service.NewHostSvc(pool),
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
+		Memory:      memorySvc,
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
@@ -996,6 +1012,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		cfg: cfg, db: db, bus: bus, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
+		memory: memorySvc,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",

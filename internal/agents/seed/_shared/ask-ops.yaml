@@ -11,6 +11,8 @@ prompt_includes:
 tools:
 - server: ask-ops
   allow: []
+- server: platform
+  allow: [memory_search]
 dispatch_allow: []
 route_priority: P6
 route_group: status_query

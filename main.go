@@ -17,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )
@@ -60,6 +61,23 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(tok)
+		return
+	}
+
+	// -acp：ACP（Agent Client Protocol）入站桥（批次八十一，对标 Octop `octop acp`）——
+	// 把指定专家以 stdio JSON-RPC 暴露给 Zed/OpenCode 等 IDE/终端工具。桥接打到运行中
+	// 的扁鹊服务 HTTP API（不自起引擎，复用平台治理）；stdout 是协议通道，日志一律 stderr。
+	if hasFlag("acp") {
+		if err := acp.Serve(os.Stdin, os.Stdout, acp.Options{
+			BaseURL: flagValue("acp-base", "http://127.0.0.1:8900"),
+			Token:   flagValue("acp-token", ""),
+			Expert:  flagValue("acp-expert", "platform/ask-ops"),
+			Entry:   flagValue("acp-entry", "incident"),
+			Host:    flagValue("acp-host", "localhost"),
+		}); err != nil {
+			log.Errorf("ACP 桥退出: %v", err)
+			os.Exit(1)
+		}
 		return
 	}
 

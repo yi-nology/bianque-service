@@ -352,6 +352,14 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
+
+	// 会话全放行（批次八十一）：通配授权，L4 由服务层拒写（与同类授权同红线）。
+	if okDecided && req.Decision == model.ApprovalApproved && req.Scope == "session_all" {
+		if err := deps.Approvals.GrantSessionAll(ctx, a.SessionID, operator, int(a.RiskLevel)); err != nil {
+			mw.Fail(ctx, c, err)
+			return
+		}
+	}
 	mw.SuccessResp(c, &approval.DecideView{Status: a.Status})
 }
 
@@ -2470,6 +2478,82 @@ func ResolveMemoryAtom(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Memory.Resolve(ctx, uint64(req.GetID()), req.GetAction()); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// GetMemorySubjectPage .
+// @router /api/v1/memory/subjects/:kind/:subject/page [GET]
+func GetMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
+	var err error
+	var req memory.MemorySubjectPageReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	page, err := deps.Memory.SubjectPage(ctx, req.GetKind(), req.GetSubject())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view := &memory.MemorySubjectPageView{SubjectKind: req.GetKind(), Subject: strings.ToLower(strings.TrimSpace(req.GetSubject()))}
+	if page != nil {
+		view = memorySubjectPageView(page)
+	}
+	c.JSON(consts.StatusOK, view)
+}
+
+// memorySubjectPageView 画像行 → 契约视图（单源）。
+func memorySubjectPageView(p *model.MemorySubjectPage) *memory.MemorySubjectPageView {
+	gen := ""
+	if !p.GeneratedAt.IsZero() {
+		gen = isoTime(p.GeneratedAt)
+	}
+	return &memory.MemorySubjectPageView{
+		SubjectKind: p.SubjectKind, Subject: p.Subject,
+		Content: p.Content, UserNotes: p.UserNotes,
+		Mock: p.Mock, Dirty: p.Dirty, GeneratedAt: gen,
+	}
+}
+
+// GenerateMemorySubjectPage .
+// @router /api/v1/memory/subjects/:kind/:subject/page/generate [POST]
+func GenerateMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var err error
+	var req memory.MemorySubjectPageReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	page, err := deps.Memory.GenerateSubjectPage(ctx, req.GetKind(), req.GetSubject())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, memorySubjectPageView(page))
+}
+
+// SaveMemorySubjectNotes .
+// @router /api/v1/memory/subjects/:kind/:subject/page/notes [POST]
+func SaveMemorySubjectNotes(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var err error
+	var req memory.SaveSubjectNotesReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	if err := deps.Memory.SaveSubjectNotes(ctx, req.GetKind(), req.GetSubject(), req.GetNotes()); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}

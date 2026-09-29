@@ -191,3 +191,25 @@ func ListMemorySubjects(ctx context.Context, db *gorm.DB, limit int) ([]MemorySu
 		Limit(limit).Find(&out).Error
 	return out, err
 }
+
+// ── 患者画像页（批次八十一，bq_memory_subject_page）──
+
+// GetSubjectPage 取锚点画像行；无 → (nil, nil)。
+func GetSubjectPage(ctx context.Context, db *gorm.DB, subjectKind, subject string) (*model.MemorySubjectPage, error) {
+	return firstOrNil[model.MemorySubjectPage](ctx, db, func(q *gorm.DB) *gorm.DB {
+		return q.Where("subject_kind = ? AND subject = ?", subjectKind, subject)
+	})
+}
+
+// SaveSubjectPage 画像行 upsert（复合主键锚定；UserNotes 由调用方决定保留与否）。
+func SaveSubjectPage(ctx context.Context, db *gorm.DB, page *model.MemorySubjectPage) error {
+	return db.WithContext(ctx).Save(page).Error
+}
+
+// MarkSubjectPageDirty 事实卡变更置脏（行不存在时静默无操作——首张画像生成时
+// 自然覆盖最新事实卡，无需预建占位行）。
+func MarkSubjectPageDirty(ctx context.Context, db *gorm.DB, subjectKind, subject string) {
+	_ = db.WithContext(ctx).Model(&model.MemorySubjectPage{}).
+		Where("subject_kind = ? AND subject = ?", subjectKind, subject).
+		Update("dirty", true).Error
+}

@@ -57,6 +57,11 @@ const (
 	// 时间线可见，同时是下一轮对话历史（ListEventsByType）的数据源。
 	EventUserInput = "user_input"
 
+	// 上下文构成事件（批次八十一，对标 Octop ContextWindowRing）：每环节装配完成后
+	// 由 runner OnContext 回调发布，payload.segs=段名→字符数（soul/prompt/defense/
+	// skills/skills_list/memory/env_notes/todo/query/tools）——前端构成条的数据源。
+	EventContextComposition = "context_composition"
+
 	// 排队输入生命周期事件（真队列化 P1-1/P1-2/P2-3）：abandoned=失败/预算禁续等收尾
 	// 未消费的明示留痕；removed=队列管理面单条移除（气泡「已移除」判定依据）。
 	EventQueueAbandoned = "queue_abandoned"

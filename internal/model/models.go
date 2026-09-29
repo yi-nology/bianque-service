@@ -543,3 +543,20 @@ type MemoryAtom struct {
 }
 
 func (MemoryAtom) TableName() string { return "bq_memory_atom" }
+
+// MemorySubjectPage 患者画像页（批次八十一，对标 Octop EntityPage）：锚点级
+// markdown 摘要，LLM 从 active 事实卡生成（mock 确定性占位）。UserNotes 独列
+// 存储、生成路径永不触碰——比 Octop「重生成须保留用户区」更硬的隔离；事实卡
+// 变更置 Dirty（管理面按需重生成，旧画像保留至新画像成功落库）。
+type MemorySubjectPage struct {
+	SubjectKind string `gorm:"primaryKey;size:16" json:"subject_kind"`
+	Subject     string `gorm:"primaryKey;size:128" json:"subject"`
+	Content     string `gorm:"type:text" json:"content"`   // LLM/占位生成的画像 markdown
+	UserNotes   string `gorm:"type:text" json:"user_notes"` // 人工备注（生成永不覆写）
+	Mock        bool   `json:"mock"`                        // true=mock 占位画像（供链路验收）
+	Dirty       bool   `gorm:"index" json:"dirty"`          // 事实卡已变、画像待更新
+	GeneratedAt time.Time `json:"generated_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (MemorySubjectPage) TableName() string { return "bq_memory_subject_page" }

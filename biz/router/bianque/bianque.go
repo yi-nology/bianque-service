@@ -165,6 +165,17 @@ func Register(r *server.Hertz) {
 				}
 				_memory.POST("/atoms", append(_creatememoryatomMw(), bianque.CreateMemoryAtom)...)
 				_memory.GET("/subjects", append(_listmemorysubjectsMw(), bianque.ListMemorySubjects)...)
+				_subjects := _memory.Group("/subjects", _subjectsMw()...)
+				{
+					_kind := _subjects.Group("/:kind", _kindMw()...)
+					{
+						_subject := _kind.Group("/:subject", _subjectMw()...)
+						_subject.GET("/page", append(_getmemorysubjectpageMw(), bianque.GetMemorySubjectPage)...)
+						_page := _subject.Group("/page", _pageMw()...)
+						_page.POST("/generate", append(_generatememorysubjectpageMw(), bianque.GenerateMemorySubjectPage)...)
+						_page.POST("/notes", append(_savememorysubjectnotesMw(), bianque.SaveMemorySubjectNotes)...)
+					}
+				}
 			}
 			{
 				_settings := _v1.Group("/settings", _settingsMw()...)

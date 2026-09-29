@@ -455,3 +455,18 @@ func (s *ApprovalSvc) GrantSessionSame(ctx context.Context, sessionID, requestTy
 		RiskLevel: riskLevel, CreatedAt: time.Now(),
 	})
 }
+// GrantSessionAll 写「本会话全部放行」授权（批次八十一，通配 grant_key=*）：操作者
+// 明示信任本会话后续一切非 L4 方案。L4 拒写（与同类授权同一红线）；判定侧
+// llmRisk<4 才查通配，双保险。
+func (s *ApprovalSvc) GrantSessionAll(ctx context.Context, sessionID, approver string, riskLevel int) error {
+	if riskLevel >= 4 {
+		return ekiterrors.NewForbiddenError("L4 高危操作不支持会话放行授权（每次都须人工确认）")
+	}
+	if sessionID == "" {
+		return ekiterrors.NewBadRequestError("会话不能为空")
+	}
+	return repo.CreateSessionGrant(ctx, s.db, &model.SessionGrant{
+		SessionID: sessionID, GrantKey: model.SessionGrantKeyAll, Approver: approver,
+		RiskLevel: riskLevel, CreatedAt: time.Now(),
+	})
+}

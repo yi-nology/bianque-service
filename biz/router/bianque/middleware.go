@@ -665,3 +665,38 @@ func _listmemorysubjectsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _subjectsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _kindMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _subjectMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _pageMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getmemorysubjectpageMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _generatememorysubjectpageMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _savememorysubjectnotesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

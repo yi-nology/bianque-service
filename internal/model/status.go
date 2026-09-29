@@ -53,6 +53,11 @@ const (
 	CreatorAutomation = "automation:"
 )
 
+// SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop
+// HITL allow_all 档）：本会话内任意非 L4 方案类型自动放行。L4 恒每次确认——
+// GrantSessionAll 拒写 + plan.go 判定 llmRisk<4 才查通配，双重守卫。
+const SessionGrantKeyAll = "*"
+
 // IsMachineCreator 机器身份会话（alerts:webhook / automation:<id>）。
 func IsMachineCreator(creator string) bool {
 	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation)

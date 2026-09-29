@@ -328,4 +328,13 @@ service BianqueAPI {
 
     // 裁决待复核事实卡（admin；confirm=确认/reject=驳回）
     common.EmptyResp ResolveMemoryAtom(1: memory.ResolveMemoryAtomReq req) (api.post="/api/v1/memory/atoms/:id/resolve")
+
+    // 患者画像页（批次八十一，登录可读；content 空=未生成）
+    memory.MemorySubjectPageView GetMemorySubjectPage(1: memory.MemorySubjectPageReq req) (api.get="/api/v1/memory/subjects/:kind/:subject/page")
+
+    // 生成/更新画像（admin；active 事实卡 → LLM markdown，mock 确定性占位）
+    memory.MemorySubjectPageView GenerateMemorySubjectPage(1: memory.MemorySubjectPageReq req) (api.post="/api/v1/memory/subjects/:kind/:subject/page/generate")
+
+    // 保存人工备注（admin；生成路径永不覆写）
+    common.EmptyResp SaveMemorySubjectNotes(1: memory.SaveSubjectNotesReq req) (api.post="/api/v1/memory/subjects/:kind/:subject/page/notes")
 }

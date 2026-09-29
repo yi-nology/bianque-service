@@ -68,3 +68,24 @@ struct ResolveMemoryAtomReq {
     1: required i64 id        (api.path="id")
     2: required string action (api.json="action")   // confirm|reject
 }
+
+struct MemorySubjectPageReq {
+    1: required string kind    (api.path="kind")      // host|cluster
+    2: required string subject (api.path="subject")
+}
+
+struct MemorySubjectPageView {
+    1: string subject_kind (api.json="subject_kind")
+    2: string subject      (api.json="subject")
+    3: string content      (api.json="content")       // 画像 markdown（空=未生成）
+    4: string user_notes   (api.json="user_notes")    // 人工备注（生成永不覆写）
+    5: bool mock           (api.json="mock")          // true=mock 占位画像
+    6: bool dirty          (api.json="dirty")         // 事实卡已变、画像待更新
+    7: string generated_at (api.json="generated_at")  // 空=从未生成
+}
+
+struct SaveSubjectNotesReq {
+    1: required string kind    (api.path="kind")
+    2: required string subject (api.path="subject")
+    3: required string notes   (api.json="notes")     // ≤4000 字，空串=清空
+}

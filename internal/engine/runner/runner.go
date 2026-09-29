@@ -61,6 +61,10 @@ type RunRequest struct {
 	OnWarn      func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
 	OnViolation func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
 	Thinking    string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
+	// OnContext 上下文构成测量回调（批次八十一，ContextRing 数据源）：assemble+工具面
+	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
+	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
+	OnContext func(segs map[string]int)
 }
 
 // Runner agent 运行时。
@@ -238,12 +242,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		return nil, fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
 	}
 
-	system, query, onDemandSkills := r.assemble(def, req)
+	system, query, onDemandSkills, ctxSegs := r.assembleSegs(def, req)
 	// 任务清单提醒（批次四十八，对标 ZCode todo_reminder 通道）：有清单即注入系统
 	// 提示——计划一致性对齐，专家不重复已完成项。
 	if todos := r.todoStore.Get(req.SessionID); len(todos) > 0 {
 		if listing := FormatTodos(todos); listing != "" {
 			system += "\n\n" + listing
+			ctxSegs["todo"] = len([]rune(listing))
 		}
 	}
 	// 会话级思考档位（P2-4）：调用与归因同链解析——off=快档 / on=深度档 / auto=前缀路由。
@@ -252,6 +257,12 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	tools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
+	}
+	// 上下文构成测量（批次八十一，构成条数据源）：assemble 分段 + 工具面 schema 体积，
+	// 装配完成后回调一次（nil=未装配零开销）。
+	if req.OnContext != nil {
+		ctxSegs["tools"] = toolsSchemaChars(ctx, tools)
+		req.OnContext(ctxSegs)
 	}
 	if len(mcpMissing) > 0 {
 		// prompt-tools 一致性守卫（2026-09-20 真 LLM 评测挂因）：prompt 通告了采集工具
@@ -400,14 +411,33 @@ func (r *Runner) parseAndValidate(def *agents.AgentDef, out string, onWarn func(
 // assemble 组装系统提示与委派 query。上游产物以 JSON 数据注入（防线声明其为数据）。
 // assemble 系统提示与用户查询组装。第三返回值=on_demand 技能名单（决策式加载：
 // 系统提示只注入清单，正文由 Run 注册的 use_skill 工具按需提供）。
+// 批次八十一：实际实现收敛到 assembleSegs（追加返回各段字符数，构成条数据源），
+// 本签名保三返回值——存量调用方/测试零漂移。
 func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query string, onDemand []string) {
+	system, query, onDemand, _ = r.assembleSegs(def, req)
+	return system, query, onDemand
+}
+
+// segCounter 分段字符数累加器（assembleSegs 专用；Add 返回追加后的串）。
+type segCounter map[string]int
+
+func (m segCounter) add(name, s string) string {
+	m[name] += len([]rune(s))
+	return s
+}
+
+// assembleSegs assemble 全量实现 + 分段测量（seg 值=rune 数）。
+func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, query string, onDemand []string, seg segCounter) {
+	seg = segCounter{}
 	base, err := r.reg.Prompt(def.Slug)
 	if err != nil {
 		base = "" // 防御：加载器已校验存在，不会走到
 	}
 	// 平台灵魂段前置（身份先于角色）：引擎级注入、包不可剥离；外置覆盖见
 	// _shared/prompts/soul.md（缺省内置基座，与治理硬规则同一外置哲学）。
-	system = strings.TrimSpace(r.reg.Soul()) + "\n\n" + strings.TrimSpace(base) + "\n\n" + defensePrompt
+	system = seg.add("soul", strings.TrimSpace(r.reg.Soul())) + "\n\n" +
+		seg.add("prompt", strings.TrimSpace(base)) + "\n\n" +
+		seg.add("defense", defensePrompt)
 	effectiveSkills := def.Skills
 	if r.skillOverrides != nil {
 		if list, ok := r.skillOverrides[req.AgentSlug]; ok {
@@ -430,18 +460,18 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 		}
 	}
 	if len(staticLoaded) > 0 {
-		system += "\n\n" + strings.Join(staticLoaded, "\n\n")
+		system += "\n\n" + seg.add("skills", strings.Join(staticLoaded, "\n\n"))
 	}
 	if len(onDemandMetas) > 0 {
 		// 清单注入带确定性预算降级（机制单源 agentkit skill.RenderList；本侧只换算
 		// conf 生效值）——防技能大包把系统提示撑爆。
-		system += "\n\n" + skill.RenderList(onDemandMetas, r.skillListBudgetOrDefault())
+		system += "\n\n" + seg.add("skills_list", skill.RenderList(onDemandMetas, r.skillListBudgetOrDefault()))
 	}
 	// 分层记忆召回（批次八十）：技能段后、envNotes 前注入患者档案——历史事实先于
 	// 环境速查呈现；正文渲染（排序/预算）在闭包内，此处只包段头。
 	if r.memoryRecall != nil {
 		if block := strings.TrimSpace(r.memoryRecall(req.Host, req.Cluster)); block != "" {
-			system += "\n\n" + memoryRecallHeader + "\n" + block
+			system += "\n\n" + seg.add("memory", memoryRecallHeader+"\n"+block)
 		}
 	}
 
@@ -456,7 +486,11 @@ func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query s
 		b.WriteString("\n")
 	}
 	b.WriteString("\n请按要求输出统一报告 JSON（仅一个 JSON 对象）。")
-	return withEnvNotes(system, r.reg.EnvNotes()), b.String(), onDemand
+	seg.add("query", b.String())
+	// env_notes 只记正文（段头由 withEnvNotes 包装，不计入；空 notes 记 0——
+	// seg.add 对空串照样置 0 键，前端构成条保持段位稳定）。
+	seg.add("env_notes", r.reg.EnvNotes())
+	return withEnvNotes(system, r.reg.EnvNotes()), b.String(), onDemand, seg
 }
 
 // withEnvNotes 环境事实速查段拼接（系统提示末尾：身份→角色→协议→技能→环境事实）。
@@ -492,6 +526,26 @@ func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
 		d = defaultToolTimeout
 	}
 	return timeoutTool{timeout: d, InvokableTool: t}
+}
+
+// toolsSchemaChars 工具面 schema 总字符数（构成条的 tools 段）：逐工具取 Info 的
+// InputSchema JSON 长度；单工具失败记 0 不拖累（best-effort 测量，非正确性面）。
+func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
+	total := 0
+	for _, t := range tools {
+		info, err := t.Info(ctx)
+		if err != nil || info == nil || info.ParamsOneOf == nil {
+			continue // 无参工具（ParamsOneOf nil）不占 schema 体积
+		}
+		js, err := info.ParamsOneOf.ToJSONSchema()
+		if err != nil || js == nil {
+			continue
+		}
+		if data, err := json.Marshal(js); err == nil {
+			total += len(string(data))
+		}
+	}
+	return total
 }
 
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。

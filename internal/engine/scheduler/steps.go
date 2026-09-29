@@ -165,6 +165,12 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
 			Thinking:   sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
 			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+			// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
+			OnContext: func(segs map[string]int) {
+				s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{
+					"agent": slug, "segs": segs,
+				})
+			},
 			OnViolation: func(v runner.IdentityViolation) {
 				violMu.Lock()
 				shortID, _ := pairer.annotateViolation(argsDigest(v.Args), v.Kind)

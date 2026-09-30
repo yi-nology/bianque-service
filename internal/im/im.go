@@ -248,7 +248,11 @@ func (m *Manager) resolveBinding(ctx context.Context, msg InboundMessage, def Ch
 	bind, _ := repo.GetImBinding(ctx, m.db, key)
 	if bind != nil && bind.SessionID != "" {
 		if st, _, err := m.sessions.SessionState(bind.SessionID); err == nil && st != "" {
-			_ = m.sessions.InjectInput(bind.SessionID, msg.Text)
+			if ierr := m.sessions.InjectInput(bind.SessionID, msg.Text); ierr != nil {
+				// 注入失败（排队满/超长/状态竞态）不能吞——否则回投上一轮陈旧报告
+				// 冒充应答（审查 P1-1）。process 会以错误文本回投。
+				return nil, fmt.Errorf("追问投递失败: %w", ierr)
+			}
 			return bind, nil
 		}
 	}

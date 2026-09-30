@@ -2616,6 +2616,10 @@ func LoopbackInject(ctx context.Context, c *app.RequestContext) {
 // ListLoopbackOutbox .
 // @router /api/v1/im/loopback/outbox [GET]
 func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
+	// 回执是完整定稿诊断报告——与写面同档收紧（审查 P2-3）。
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var err error
 	var req im.LoopbackOutboxReq
 	err = c.BindAndValidate(&req)

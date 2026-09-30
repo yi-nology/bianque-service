@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 	larkdispatcher "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
@@ -39,10 +41,13 @@ func (l *LarkChannel) Start(ctx context.Context, handler func(InboundMessage)) e
 	if l.appID == "" || l.appSecret == "" {
 		return fmt.Errorf("飞书凭证缺失（app_id_env/app_secret_env 未展开，通道 %s）", l.id)
 	}
-	l.client = lark.NewClient(l.appID, l.appSecret)
+	l.client = lark.NewClient(l.appID, l.appSecret, lark.WithHttpClient(&http.Client{Timeout: 30 * time.Second}))
+	// 无超时的 DefaultClient 在网络黑洞下会卡死 Send → drain worker 永久阻塞、
+	// 该绑定键后续消息无限堆积（审查 P1-5）——30s 足够覆盖飞书 API 往返。
 	dispatcher := larkdispatcher.NewEventDispatcher("", "").
 		OnP2MessageReceiveV1(func(_ context.Context, event *larkim.P2MessageReceiveV1) error {
 			if msg := ParseLarkMessage(event); msg != nil {
+				msg.Channel = l.ID() // 平面路由键（缺省空串会被 channel() 判 nil 静默丢消息，实弹审查在案）
 				handler(*msg)
 			}
 			return nil

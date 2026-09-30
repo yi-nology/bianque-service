@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"git.enjoye.top/enjoydream/bianque/internal/im"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -98,19 +99,8 @@ func (s *ImSvc) LoopbackOutbox(subject string) ([]im.OutboundItem, error) {
 	return s.loop.Outbox(subject), nil
 }
 
-// loopSeq 回环消息号（进程内去重键）。
-var loopSeq struct {
-	ch  chan uint64
-	set bool
-}
+// loopSeq 回环消息号（进程内去重键；atomic——惰性 channel 初始化有并发竞争，
+// 双发会拿到重复号被平面 dedup 静默丢消息，审查 P1-2）。
+var loopSeq atomic.Uint64
 
-func nextLoopMsgID() uint64 {
-	if !loopSeq.set {
-		loopSeq.ch = make(chan uint64, 1)
-		loopSeq.ch <- 1
-		loopSeq.set = true
-	}
-	v := <-loopSeq.ch
-	loopSeq.ch <- v + 1
-	return v
-}
+func nextLoopMsgID() uint64 { return loopSeq.Add(1) }

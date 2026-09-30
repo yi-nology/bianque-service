@@ -51,9 +51,16 @@ func DeleteSessionTodoRow(ctx context.Context, db *gorm.DB, sessionID string) er
 // ── 会话同类授权（批次五十一）──
 
 // CreateSessionGrant 写会话同类授权（同会话同 grant_key 唯一，重复授予幂等保留首任
-// 操作者）。
+// 操作者——命中唯一索引时查回既有行静默成功：决策已落库的路径上授权写失败会把
+// 已放行的审批回滚成 500，审查 P1-4）。
 func CreateSessionGrant(ctx context.Context, db *gorm.DB, g *model.SessionGrant) error {
-	return db.WithContext(ctx).Create(g).Error
+	if err := db.WithContext(ctx).Create(g).Error; err != nil {
+		if exist, gerr := GetSessionGrant(ctx, db, g.SessionID, g.GrantKey); gerr == nil && exist != nil {
+			return nil // 幂等命中首任
+		}
+		return err
+	}
+	return nil
 }
 
 // GetSessionGrant 取会话同类授权；无 → (nil, nil)。

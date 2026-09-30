@@ -3,7 +3,7 @@
 // 完整版规划 Phase E：技能 chip 带版本区间/optional 约束（契约清单）、grants 血缘行可点跳 MCP 页、
 // 跳转 focus 高亮（data-asset-name）。
 import { Button, Card, Switch, Tag, Tooltip, Typography } from 'antd';
-import { LockOutlined } from '@ant-design/icons';
+import { LockOutlined, ThunderboltOutlined, ApiOutlined} from '@ant-design/icons';
 import type { ExpertView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { MaturityTag } from '../shared/MaturityTag';
@@ -112,7 +112,7 @@ function ExpertCardInner({
                   style={{ marginRight: 0, fontSize: 11, cursor: onEditSkills ? 'pointer' : undefined }}
                   onClick={() => onEditSkills?.(expert)}
                 >
-                  ⚡{sk.name}
+                  <ThunderboltOutlined style={{ fontSize: 10, marginRight: 2 }} />{sk.name}
                   {sk.version && sk.version !== '0.0.0' ? `@${sk.version}` : ''}
                   {sk.version_required ? ' ≈' : ''}
                 </Tag>
@@ -152,7 +152,7 @@ function ExpertCardInner({
             <Tooltip key={server} title={`授予 ${server} 工具（点击跳 MCP 页查看契约面与授权面）`}>
               <Button type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
                 onClick={() => navigate('mcp', server)}>
-                🔌{server}
+                <ApiOutlined style={{ fontSize: 11, marginRight: 2 }} />{server}
               </Button>
             </Tooltip>
           ))}

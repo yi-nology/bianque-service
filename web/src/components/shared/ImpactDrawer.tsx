@@ -1,5 +1,6 @@
 // reload 影响面 Drawer（完整版规划 Phase E）：结构化 impact 分组渲染 + 人读 warnings；
 // 每条 impact 的技能/专家/server 名可点跳转对侧页高亮定位。数据来自 expertsStore.reload。
+import { ApiOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Alert, Button, Drawer, Space, Tag, Tooltip, Typography } from 'antd';
 import type { ReloadImpactView } from '../../types/api';
 import { groupImpacts } from '../../utils/assetView';
@@ -13,7 +14,7 @@ function SubjectChip({ kind, name }: { kind: 'skill' | 'expert' | 'server'; name
   return (
     <Button type="link" size="small" style={{ padding: 0, fontSize: 12, height: 'auto' }}
       onClick={() => navigate(view, name)}>
-      {kind === 'skill' ? '⚡' : kind === 'server' ? '🔌 ' : ''}
+      {kind === 'skill' ? <ThunderboltOutlined style={{ fontSize: 11, marginRight: 2 }} /> : kind === 'server' ? <ApiOutlined style={{ fontSize: 11, marginRight: 2 }} /> : null}
       {name}
     </Button>
   );

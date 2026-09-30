@@ -4,11 +4,14 @@
 import { Badge, Button, Divider, Tooltip } from 'antd';
 import {
   ApartmentOutlined,
+  ApiOutlined,
   AppstoreOutlined,
   AuditOutlined,
   BlockOutlined,
   BookOutlined,
   ClusterOutlined,
+  CustomerServiceOutlined,
+  DatabaseOutlined,
   ExclamationCircleFilled,
   GiftOutlined,
   KeyOutlined,
@@ -76,6 +79,8 @@ const NAV_ICONS: Record<string, ReactNode> = {
   mcp: <ClusterOutlined />,
   plugins: <BlockOutlined />,
   chains: <ApartmentOutlined />,
+  memory: <DatabaseOutlined />,
+  im: <CustomerServiceOutlined />,
   credentials: <KeyOutlined />,
   accesslogs: <AuditOutlined />,
   invites: <GiftOutlined />,

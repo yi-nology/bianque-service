@@ -2,10 +2,11 @@
 // 启停带确认（停用改变路由语义）；基座锁定项开关禁用；重载失败弹错误清单（旧视图继续服务）。
 // 完整版规划 Phase E：重载影响面 Drawer（impact 分组+可跳转）、挂摘弹窗按 provides 分组、
 // 血缘跳转 focus 高亮。
-import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Modal, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Input, Modal, Space, Spin, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useExpertsStore } from '../../store/expertsStore';
+import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import type { ExpertSkillView, ExpertView } from '../../types/api';
@@ -36,6 +37,8 @@ export function ExpertsView() {
     useExpertsStore();
   // 技能挂摘弹窗状态：编辑目标 + 勾选集（覆盖集；「恢复文件默认」走 reset）
   const [editing, setEditing] = useState<ExpertView | null>(null);
+  // 挂摘弹窗技能过滤（视觉评审：196 项无搜索不可用）。
+  const [skillFilter, setSkillFilter] = useState('');
   const [checked, setChecked] = useState<string[]>([]);
   // 影响面 Drawer（reload 成功且有 impact/警告时弹出）
   const [impactOpen, setImpactOpen] = useState(false);
@@ -48,6 +51,11 @@ export function ExpertsView() {
   useEffect(() => {
     if (!loaded) void loadExperts();
   }, [loaded, loadExperts]);
+  // 登录态变化即重拉名册（视觉评审：登录后陈旧的「加载失败」告示需手动重试才消）。
+  const role = useAuthStore((s) => s.role);
+  useEffect(() => {
+    if (role !== 'anonymous') void loadExperts();
+  }, [role, loadExperts]);
 
   // 挂摘弹窗按 provides 分组浏览（Phase D2：辅助人工选型，不做自动选型）。
   const groupedSkillOptions = useMemo(() => {
@@ -77,6 +85,19 @@ export function ExpertsView() {
       .filter((sec) => sec.skills.length > 0);
   }, [allSkills]);
 
+  const filteredSkillSections = useMemo(() => {
+    const kw = skillFilter.trim().toLowerCase();
+    if (!kw) return groupedSkillOptions;
+    return groupedSkillOptions
+      .map((sec) => ({
+        ...sec,
+        skills: sec.skills.filter(
+          (s) => s.name.toLowerCase().includes(kw) || (s.description ?? '').toLowerCase().includes(kw),
+        ),
+      }))
+      .filter((sec) => sec.skills.length > 0);
+  }, [groupedSkillOptions, skillFilter]);
+
   const toggleSkill = (name: string, on: boolean) => {
     setChecked((prev) => (on ? [...prev, name] : prev.filter((n) => n !== name)));
   };
@@ -93,6 +114,7 @@ export function ExpertsView() {
       if (ok) message.success(reset ? '已恢复文件默认技能组合' : '技能组合已生效（新会话即时使用）');
       else message.error('保存失败，已回滚显示');
       setEditing(null);
+      setSkillFilter('');
     });
   };
 
@@ -225,6 +247,10 @@ export function ExpertsView() {
         okText="保存组合"
         cancelText="取消"
         onOk={() => saveSkills(false)}
+        onCancel={() => {
+          setEditing(null);
+          setSkillFilter('');
+        }}
         footer={[
           <Button
             key="reset"
@@ -233,7 +259,13 @@ export function ExpertsView() {
           >
             恢复文件默认
           </Button>,
-          <Button key="cancel" onClick={() => setEditing(null)}>
+          <Button
+            key="cancel"
+            onClick={() => {
+              setEditing(null);
+              setSkillFilter('');
+            }}
+          >
             取消
           </Button>,
           <Button key="save" type="primary" onClick={() => saveSkills(false)}>
@@ -245,8 +277,18 @@ export function ExpertsView() {
           勾选即该专家的技能组合（跨包自由选取），保存后立即生效；「恢复文件默认」清除页面覆盖、回到 agent.yaml 声明。
           按 provides 能力分组浏览——同名能力多实现时请人工确认选型。
         </Typography.Paragraph>
+        <Input
+          placeholder="按技能名 / 描述过滤…"
+          allowClear
+          value={skillFilter}
+          onChange={(e) => setSkillFilter(e.target.value)}
+          style={{ marginBottom: 8 }}
+        />
         <Space direction="vertical" size={10} style={{ width: '100%', maxHeight: 420, overflowY: 'auto' }}>
-          {groupedSkillOptions.map((sec) => (
+          {filteredSkillSections.length === 0 && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>无匹配技能（已勾选的不受过滤影响，保存时仍保留）</Typography.Text>
+          )}
+          {filteredSkillSections.map((sec) => (
             <div key={sec.key}>
               <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
                 <Tag color="gold" style={{ marginRight: 4, fontSize: 10 }}>{sec.label}</Tag>

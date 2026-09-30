@@ -80,7 +80,7 @@ describe('MemoryView', () => {
     expect(screen.getAllByText(/作\s*废/).length).toBeGreaterThanOrEqual(2); // 两行各一
   });
 
-  it('锚点卡点击设置筛选并带参重查；再点清除恢复全量', async () => {
+  it('锚点卡点击设置筛选并带参重查；关掉筛选 Tag 恢复全量', async () => {
     renderView();
     await screen.findByText('prod-k8s');
     fireEvent.click(screen.getByText('prod-k8s'));
@@ -89,8 +89,8 @@ describe('MemoryView', () => {
         expect.objectContaining({ subject_kind: 'cluster', subject: 'prod-k8s' }),
       ),
     );
-    expect(screen.getByText('清除')).toBeTruthy();
-    fireEvent.click(screen.getByText('清除'));
+    expect(screen.getByText(/已按锚点筛选/)).toBeTruthy();
+    fireEvent.click(document.querySelector('.ant-tag-close-icon')!);
     await waitFor(() => {
       const calls = mockListAtoms.mock.calls as unknown as Array<[Record<string, unknown>]>;
       const last = calls[calls.length - 1]?.[0];

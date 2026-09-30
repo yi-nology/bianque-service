@@ -161,6 +161,9 @@ export function MemoryView() {
     }
   };
 
+  // 待裁决全局积压（锚点聚合的总和）：常驻 Tab 标签，治理面一眼看到待办量。
+  const pendingTotal = subjects.reduce((n, s) => n + (s.needs_review ?? 0), 0);
+
   const columns: ColumnsType<MemoryAtomItem> = [
     { title: '#', dataIndex: 'id', width: 60 },
     {
@@ -304,10 +307,10 @@ export function MemoryView() {
 
       {subjectFilter.subject ? (
         <div style={{ marginBottom: 8 }}>
-          已按锚点筛选：{subjectFilter.subject_kind === 'cluster' ? '集群' : '主机'} {subjectFilter.subject}{' '}
-          <Button size="small" type="link" onClick={() => setSubjectFilter({})}>
-            清除
-          </Button>
+          已按锚点筛选：
+          <Tag closable color="blue" onClose={() => setSubjectFilter({})} style={{ marginLeft: 4 }}>
+            {subjectFilter.subject_kind === 'cluster' ? '集群' : '主机'} {subjectFilter.subject}
+          </Tag>
         </div>
       ) : null}
 
@@ -316,7 +319,7 @@ export function MemoryView() {
         onChange={setStatusTab}
         items={[
           { key: 'active', label: '生效' },
-          { key: 'needs_review', label: '待裁决' },
+          { key: 'needs_review', label: pendingTotal > 0 ? `待裁决 ${pendingTotal}` : '待裁决' },
           { key: 'superseded', label: '版本链' },
           { key: 'deprecated', label: '已作废' },
           { key: 'all', label: '全部' },

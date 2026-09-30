@@ -1,16 +1,21 @@
 // 时间格式化单源（批次三十一收敛三套同义实现与无守卫内联）：空/脏时间串统一回退
-// fallback，不再渲染 "Invalid Date"。
+// fallback，不再渲染 "Invalid Date"。输出固定 YYYY-MM-DD HH:mm——不随浏览器 locale
+// 漂移（英文环境曾渲染 "9/30/2026, 2:56:55 PM"，与中文界面相悖且列宽抖动）。
 export function fmtDateTime(v?: string | null, fallback = '-'): string {
   if (!v) return fallback;
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? fallback : d.toLocaleString();
+  if (Number.isNaN(d.getTime())) return fallback;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-// 时钟面（时:分:秒；时间线/思维流条目时间）。
+// 时钟面（时:分:秒；时间线/思维流条目时间）。固定 24 小时制，理由同上。
 export function fmtClock(v?: string | null, fallback = ''): string {
   if (!v) return fallback;
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? fallback : d.toLocaleTimeString();
+  if (Number.isNaN(d.getTime())) return fallback;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 // 秒段格式化：≥60s → "XmYs"，否则 "X.Xs"（环节卡/步骤树/专家组三处共用，曾三份复制）。

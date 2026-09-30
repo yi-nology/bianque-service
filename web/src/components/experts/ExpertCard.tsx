@@ -158,6 +158,22 @@ function ExpertCardInner({
           ))}
         </div>
       )}
+      {(expert.chain_refs?.length ?? 0) > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>链：</Typography.Text>
+          {expert.chain_refs!.map((slug) => (
+            <Tooltip key={slug} title="引用本专家的诊断链（点击跳链页）">
+              <Tag
+                color="geekblue"
+                style={{ marginRight: 0, fontSize: 11, cursor: 'pointer' }}
+                onClick={() => navigate('chains', slug)}
+              >
+                {slug}
+              </Tag>
+            </Tooltip>
+          ))}
+        </div>
+      )}
       {Object.entries(expert.extras ?? {}).map(([k, v]) => (
         <Typography.Text key={k} type="secondary" style={{ fontSize: 11, display: 'block' }}>
           {k}：{v}

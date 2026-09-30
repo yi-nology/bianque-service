@@ -398,6 +398,7 @@ type PluginView struct {
 	ProvidesSkills      []string                     `thrift:"provides_skills,13,default,list<string>" form:"provides_skills" json:"provides_skills" query:"provides_skills"`
 	ProvidesExperts     []string                     `thrift:"provides_experts,14,default,list<string>" form:"provides_experts" json:"provides_experts" query:"provides_experts"`
 	Changelog           string                       `thrift:"changelog,15" form:"changelog" json:"changelog" query:"changelog"`
+	Chains              []string                     `thrift:"chains,16,default,list<string>" form:"chains" json:"chains" query:"chains"`
 }
 
 func NewPluginView() *PluginView {

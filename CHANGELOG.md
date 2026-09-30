@@ -3,6 +3,39 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-09-30 · 插件市场/专家/诊断链三平面关系重构：链钉技能（spec 2026-09-30-chain-skill-pin）
+
+### Added
+- **链 agent 节点可选钉扎技能**（`internal/agents` + `internal/engine`）：链步骤从
+  「专家+自由文本委派」升级为「专家+可选钉技能+补充指令」——钉了=该步强制全文
+  注入技能执行确定程序（无视挂摘/运行模式），不钉=维持自由委派，两种形态并存。
+  治理节点（审批/执行/通知）不动，平台衔接铁律不变。
+  - `ChainStep.Skill *SkillRef`（YAML 裸串/`{name,version}` 双形态）；结构校验：
+    skill 仅 agent 节点、钉技能豁免 instruction 必填（两源一条法律，前端镜像逐字对齐）。
+  - 库联动校验：存在性/版本区间=阻断（包链装载 fail-fast；自定义链保存 400——
+    `ChainSvc.SetSkillCheck` 缝，生产=快照技能库+挂摘感知专家技能集）；未挂专家
+    技能集=⚠ 建议级（新诊断码 `chain_skill_unattached`，钉扎执行注入不依赖挂摘）。
+  - 执行侧：`runner.RunRequest.PinnedSkills` → assembleSegs 强制注入
+    （`skills_pinned` 构成段；on_demand 技能钉扎=移出 use_skill 名单转全文；
+    已 static=引用式强调不重复；库缺失=跳过回落自由委派）；链节点事件带
+    `skill` 字段（画布/审计可见）；instruction 钉技能留空时兜底「按钉扎技能执行」。
+- **市场门面第四资产「链」**：`PluginView.Chains`（快照 Chains 按来源包聚合，
+  `ChainDef.Pack()` 导出访问器）——包详情抽屉链 Section（点击直达链页）、卡片
+  「链 N」计数、搜索命中面并入。
+- **专家名册链反向血缘**：`ExpertView.ChainRefs`（`ExpertSvc.SetChainRefs` 缝，
+  run.go 聚合包链+启用自定义链）——专家卡「链」行点击直达链拓扑。
+- **链编辑器三段式节点面板**：选专家 → 钉技能（下拉=该专家有效技能，可清空，
+  未挂仍可钉带提示）→ 版本区间（可选）→ 补充指令（钉技能时可选）；画布 agent
+  节点副行「钉·技能名」；换型保属性含 skill 字段；YAML 往返映射形态无损。
+- e2e CH-10 段（夹具=seed 自带 security-assistant+security-ssh-attack）：缺失
+  钉技能 400 / 挂摘在位零警告 / outline 显技能 / 运行后 chain_node 带 skill +
+  context_composition 含 skills_pinned + 名册反向血缘。
+
+### Spec
+- `docs/superpowers/specs/2026-09-30-chain-skill-pin-design.md`：三层正交概念
+  （市场=资产分发/专家=能力/链=流程）与否决方案（链归专家所有/技能替代指令/
+  独立 skill 节点类型）留档。
+
 ## [Phase③] - 2026-09-25 · 215 实弹收敛：登录 401 竞态守卫 + 真实 LLM 画图验证
 
 ### Added

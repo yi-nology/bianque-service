@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // 诊断链 v2 校验（spec 2026-09-18-chain-v2-workflow §3）：节点五类、分支深度一层、
@@ -51,6 +53,9 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 	walk = func(ss []ChainStep, path string) {
 		for i, s := range ss {
 			at := fmt.Sprintf("%ssteps[%d]", path, i)
+			if ChainStepType(s) != "agent" && s.Skill != nil {
+				probs = append(probs, at+": skill 仅 agent 节点支持（钉扎技能须有执行者）")
+			}
 			switch ChainStepType(s) {
 			case "agent":
 				if s.Agent == "" {
@@ -58,8 +63,12 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 				} else if strings.HasPrefix(s.Agent, "workflow/") || s.Agent == "ops-scheduler" {
 					probs = append(probs, at+": 链步骤只能是叶子专家（禁 engine/workflow/ 前缀，治理闭环由平台衔接）")
 				}
-				if s.Instruction == "" {
+				// 钉技能时 instruction 可留空（技能即指令）；未钉则必填（文案与前端镜像逐字对齐）。
+				if s.Instruction == "" && s.Skill == nil {
 					probs = append(probs, at+": agent 节点缺 instruction")
+				}
+				if s.Skill != nil && s.Skill.Name == "" {
+					probs = append(probs, at+": agent 节点 skill 缺 name")
 				}
 			case "tool":
 				if s.Tool == "" {
@@ -144,6 +153,38 @@ func validateChainWhen(w ChainWhen) string {
 		return fmt.Sprintf("非法 when.field %q（confidence|has_exec_advice|keyword）", w.Field)
 	}
 	return ""
+}
+
+// ChainSkillProblem 链钉技能单条裁定（spec 2026-09-30-chain-skill-pin §2.2）：技能库
+// 存在性/版本区间=error 级（阻断文案）；attached 为步骤专家的有效技能名集（nil=跳过
+// 挂摘检查）。未挂=⚠ 前缀建议级（调用方按 ⚠ 前缀约定过滤阻断——与 tool 节点存在性
+// 警告同法）。包链装载与自定义链保存两调用点共用本裁定，两源一条法律。
+func ChainSkillProblem(lib *skills.Library, attached []string, ref SkillRef) string {
+	if lib == nil || ref.Name == "" {
+		return ""
+	}
+	if !lib.Has(ref.Name) {
+		return fmt.Sprintf("钉扎技能 %s 不存在（包未加载或已下线）", ref.Name)
+	}
+	if ref.Version != "" {
+		v := lib.Describe(ref.Name).Version
+		if ok, err := skills.VersionInRange(v, ref.Version); err != nil || !ok {
+			return fmt.Sprintf("钉扎技能 %s 版本 %s 不满足声明区间 %q", ref.Name, v, ref.Version)
+		}
+	}
+	if attached != nil && !containsStr(attached, ref.Name) {
+		return "⚠ 钉扎技能 " + ref.Name + " 未挂在该专家技能集（本步仍会注入执行，建议挂摘对齐）"
+	}
+	return ""
+}
+
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // WalkChainSteps 先序遍历全部节点（含 condition 分支与 parallel 分支内）；校验/注册检查

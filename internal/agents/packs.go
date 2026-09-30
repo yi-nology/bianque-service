@@ -84,6 +84,11 @@ type ChainStep struct {
 	Type        string         `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify|execute|parallel
 	Agent       string         `yaml:"agent"`       // agent 节点：叶子专家 slug（禁 engine 与 workflow/ 前缀）
 	Instruction string         `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
+	// Skill agent 节点专用可选（链钉技能，spec 2026-09-30-chain-skill-pin）：钉扎技能=
+	// 该步强制 static 注入技能全文执行（不靠 LLM 自觉 use_skill）；instruction 可留空
+	//（技能即指令）。YAML 兼容裸串与 {name,version} 双形态（SkillRef）。技能库联动
+	// 校验（存在性/版本=error、未挂专家=warning）在装载/保存两调用点，不在本结构体。
+	Skill        *SkillRef     `yaml:"skill,omitempty"`
 	Tool        string         `yaml:"tool"`        // tool 节点：MCP 工具真名（只读面）
 	Args        map[string]any `yaml:"args"`        // tool 节点：参数模板（值支持 {{input}}/{{host}}）
 	When        *ChainWhen     `yaml:"when"`        // condition 节点：判定条件
@@ -127,6 +132,9 @@ type ChainDef struct {
 	Dir           string      `yaml:"-"`
 	pack          string      `yaml:"-"`
 }
+
+// Pack 来源包名（消费方禁读私有字段；custom 链为 "custom"）。
+func (c *ChainDef) Pack() string { return c.pack }
 
 // PackMCPDep 包级 MCP 环境前提（Phase D depends_on.mcp）。
 type PackMCPDep struct {
@@ -310,6 +318,52 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 			}
 		}
 		entries = append(entries, entry)
+	}
+
+	// 链钉技能联动校验（spec 2026-09-30-chain-skill-pin §2.2）：技能库先行构建（上文），
+	// 此处全量 defs 已就位——存在性/版本=error fail-fast；未挂步骤专家文件基座技能集
+	// =warning 落 Diag（chain_skill_unattached）。链 slug 排序保证错误确定性。
+	if len(chains) > 0 {
+		order := make([]string, 0, len(chains))
+		for slug := range chains {
+			order = append(order, slug)
+		}
+		sort.Strings(order)
+		bySlug := make(map[string]*AgentDef, len(defs))
+		for _, d := range defs {
+			bySlug[d.Slug] = d
+		}
+		var skillErr error
+		for _, slug := range order {
+			if skillErr != nil {
+				break
+			}
+			ch := chains[slug]
+			WalkChainSteps(ch.Steps, func(st ChainStep) {
+				if skillErr != nil || st.Skill == nil || ChainStepType(st) != "agent" {
+					return
+				}
+				var attached []string
+				if def := bySlug[st.Agent]; def != nil {
+					attached = def.Skills
+					if attached == nil {
+						attached = []string{} // 专家在册但零技能=空集检查（nil 哨兵=专家不在册跳过）
+					}
+				}
+				p := ChainSkillProblem(skillLib, attached, *st.Skill)
+				if p == "" {
+					return
+				}
+				if strings.HasPrefix(p, "\u26a0 ") {
+					out.Warn(DiagChainSkillUnattached, ch.pack, "链 %s 步骤 %s:%s", slug, st.Agent, strings.TrimPrefix(p, "\u26a0"))
+				} else {
+					skillErr = fmt.Errorf("链 %s 步骤 %s: %s", slug, st.Agent, p)
+				}
+			})
+		}
+		if skillErr != nil {
+			return nil, skillErr
+		}
 	}
 
 	// A7 检查源适配器授权（注册即授权的对称面）：analyzerFirst 分区采集的解释子步由

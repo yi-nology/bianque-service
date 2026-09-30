@@ -826,11 +826,53 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)
+	// 专家名册链反向血缘（spec 2026-09-30-chain-skill-pin §4.2）：包链（快照）+ 启用
+	// 自定义链（模板表）两源聚合 expert slug → 引用链清单；停用链自动出列。
+	experts.SetChainRefs(func() map[string][]string {
+		out := map[string][]string{}
+		for slug, ch := range snapStore.Load().Chains {
+			agents.WalkChainSteps(ch.Steps, func(st agents.ChainStep) {
+				if agents.ChainStepType(st) == "agent" && st.Agent != "" {
+					out[st.Agent] = append(out[st.Agent], slug)
+				}
+			})
+		}
+		for slug, ch := range chainsSvc.EnabledChainDefs(rootCtx) {
+			agents.WalkChainSteps(ch.Steps, func(st agents.ChainStep) {
+				if agents.ChainStepType(st) == "agent" && st.Agent != "" {
+					out[st.Agent] = append(out[st.Agent], slug)
+				}
+			})
+		}
+		for k := range out {
+			sort.Strings(out[k])
+		}
+		return out
+	})
 	// 告警→链路由只读面数据源（conf 快照；改规则重启生效——DB 化热更另批）。
 	chainsSvc.SetAlertRoutes(func() []conf.AlertChainRoute { return cfg.Alert.ChainRoutes })
 	// 工具存在性（⚠ 级警告）与试调（单节点 dry-run）：合成请求走 InvokeTool 单点出口
 	// ——禁用检查/超时/审计门全继承；confirm 策略下变异工具被拦成待批文案（不执行）。
 	chainsSvc.SetToolExists(rnr.ToolAvailable)
+	// 钉技能校验缝（spec 2026-09-30-chain-skill-pin）：快照技能库做存在性/版本（阻断），
+	// 专家有效技能集（文件基座 ⊕ 页面挂摘覆盖）做未挂提示（⚠ 建议）。
+	chainsSvc.SetSkillCheck(func(agentSlug string, ref agents.SkillRef) string {
+		snap := snapStore.Load()
+		if snap == nil || snap.Skills == nil {
+			return ""
+		}
+		var attached []string
+		if def, ok := snap.Reg.Get(agentSlug); ok {
+			attached = def.Skills
+			if attached == nil {
+				attached = []string{} // 在册零技能=空集检查（nil 哨兵=不在册跳过）
+			}
+			if list, o := snap.SkillsOverride[agentSlug]; o {
+				attached = list
+			}
+		}
+		return agents.ChainSkillProblem(snap.Skills, attached, ref)
+	})
 	chainsSvc.SetToolInvoker(func(ctx context.Context, server, name, argsJSON, host string) (string, error) {
 		return rnr.InvokeTool(ctx, runner.RunRequest{
 			AgentSlug: "workflow/custom/tool-probe", SessionID: "probe-" + time.Now().Format("0102150405"),

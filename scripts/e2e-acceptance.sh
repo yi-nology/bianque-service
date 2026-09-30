@@ -2048,6 +2048,49 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/de
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_E_ID\",\"enabled\":false}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_E_ID\"}" > /dev/null
 
+say "CH-10 链钉技能（spec 2026-09-30-chain-skill-pin）：创建/运行/注入留痕/缺失拒绝"
+# 夹具=seed 自带 specialists/security-assistant + security-ssh-attack（on_demand 模式）——
+# 挂摘在位零警告；钉扎执行时强制全文注入（skills_pinned 段）。
+CH_PSPEC='slug: workflow/custom/e2e-pin
+name: E2E 钉技能链
+steps:
+  - agent: specialists/security-assistant
+    skill: security-ssh-attack
+    instruction: "按技能流程检查 {{input}}"
+'
+printf '%s\n' "$CH_PSPEC" > /tmp/ch-pin-e2e.yaml
+CH_PJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-pin','name':'E2E 钉技能链','spec_yaml':open('/tmp/ch-pin-e2e.yaml').read()}))")
+# 钉不存在技能 → 400（库联动校验阻断）
+CH_PGHOST='slug: workflow/custom/e2e-pin-bad\nsteps:\n  - agent: specialists/security-assistant\n    skill: ghost-sop-e2e\n'
+CH_PGBAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "{\"slug\":\"workflow/custom/e2e-pin-bad\",\"name\":\"坏钉\",\"spec_yaml\":\"$CH_PGHOST\"}")
+echo "$CH_PGBAD" | grep -q '不存在' && pass "CH-10 缺失钉技能 400 阻断" || fail "CH-10 应拒绝缺失技能: $CH_PGBAD"
+# 挂摘在位 → validate 零 ⚠（无未挂提示）
+CH_PVJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-pin','spec_yaml':open('/tmp/ch-pin-e2e.yaml').read()}))")
+CH_PV=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/validate" -d "$CH_PVJSON")
+echo "$CH_PV" | grep -q '"ok":true' && pass "CH-10 钉技能链校验通过" || fail "CH-10 校验未过: $CH_PV"
+echo "$CH_PV" | grep -q '未挂在该专家' && fail "CH-10 挂摘在位不应有未挂警告: $CH_PV" || pass "CH-10 挂摘在位零未挂警告"
+CH_PVOUT=$(echo "$CH_PV" | jget "data.outline")
+echo "$CH_PVOUT" | grep -q '技能: security-ssh-attack' && pass "CH-10 outline 显示钉扎技能" || fail "CH-10 outline 缺技能: $CH_PVOUT"
+# 创建 → 启用 → 运行 → 注入与留痕断言
+CH_P_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_PJSON" | jget "data.chain.id")
+[ -n "$CH_P_ID" ] && pass "CH-10 钉技能链创建" || fail "CH-10 创建失败"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":true}" > /dev/null
+CH_P_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_P_ID\",\"input\":\"e2e 钉技能触发\"}" | jget "data.session_id")
+[ -n "$CH_P_SID" ] && pass "CH-10 钉技能链运行建会话" || fail "CH-10 运行失败"
+[ "$(wait_session "$CH_P_SID" 90)" = "succeeded" ] && pass "CH-10 钉技能会话 succeeded" || fail "CH-10 会话未收敛"
+# chain_node 事件带 skill 字段（画布/审计可见本步钉了什么）
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_P_SID' AND type='chain_node' AND payload LIKE '%\"skill\":\"security-ssh-attack\"%' LIMIT 1" | grep -q 'security-ssh-attack' \
+  && pass "CH-10 chain_node 事件带钉扎技能" || fail "CH-10 chain_node 缺 skill 字段"
+# 上下文构成含 skills_pinned 段（runner 注入铁证；on_demand 技能钉扎=全文强制注入）
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_P_SID' AND type='context_composition' LIMIT 1" | grep -q 'skills_pinned' \
+  && pass "CH-10 context_composition 含 skills_pinned 段" || fail "CH-10 构成条缺 skills_pinned: $(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_P_SID' AND type='context_composition' LIMIT 1")"
+# 专家名册链反向血缘：security-assistant 被 e2e-pin 引用
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'workflow/custom/e2e-pin' \
+  && pass "CH-10 专家名册链反向血缘" || fail "CH-10 名册缺 chain_refs"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$CH_P_SID'" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_P_ID\"}" > /dev/null
+
 say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
 mkdir -p knowledge/cases
 cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'

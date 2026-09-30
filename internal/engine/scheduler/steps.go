@@ -65,8 +65,24 @@ func (s *Scheduler) siblingInDomain(slug string) string {
 	return cands[0]
 }
 
+// stepOpt runAgentStep 可选参数（variadic 保持 14 个既有调用点零改动）。
+type stepOpt func(*stepOpts)
+
+type stepOpts struct {
+	pinnedSkills []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
+}
+
+// withPinnedSkills 本步钉扎技能（强制 static 注入，spec 2026-09-30-chain-skill-pin）。
+func withPinnedSkills(names []string) stepOpt {
+	return func(o *stepOpts) { o.pinnedSkills = names }
+}
+
 func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
-	caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report) (*model.CaseStep, *protocol.Report, error) {
+	caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report, opts ...stepOpt) (*model.CaseStep, *protocol.Report, error) {
+	var so stepOpts
+	for _, fn := range opts {
+		fn(&so)
+	}
 	db := s.d().DB
 	def, ok := s.d().Reg.Get(slug)
 	if !ok {
@@ -160,10 +176,11 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			defer cancel()
 		}
 		var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
-		report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
-			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
-			Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
-			Thinking:   sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
+			report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
+				AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
+				Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
+				PinnedSkills: so.pinnedSkills, // 链钉技能（空=自由委派，零行为漂移）
+				Thinking:   sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
 			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 			// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 			OnContext: func(segs map[string]int) {

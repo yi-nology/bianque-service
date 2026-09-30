@@ -45,6 +45,39 @@ steps:
     instruction: "分析 {{input}}"
 `
 
+// TestChainSvcPinnedSkillCheck 钉技能校验缝（spec 2026-09-30-chain-skill-pin §2.2）：
+// 阻断文案拒绝创建；⚠ 前缀建议级不阻断（blockingProbs 过滤约定）。
+func TestChainSvcPinnedSkillCheck(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	pinnedSpec := "slug: workflow/custom/pin\nname: 钉技能链\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n    instruction: 可选补充\n"
+
+	// 缝未装配：仅结构层把门（可创建）
+	if _, err := svc.Create(ctx, "workflow/custom/pin", "", "", pinnedSpec, "u1"); err != nil {
+		t.Fatalf("缝未装配应跳过库校验: %v", err)
+	}
+	// 阻断：技能不存在 → 400
+	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
+		return "钉扎技能 ghost 不存在（包未加载或已下线）"
+	})
+	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1"); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("缺失技能应拒绝: %v", err)
+	}
+	// 建议级（⚠ 前缀）：不阻断创建
+	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
+		return "⚠ 钉扎技能 disk-sop 未挂在该专家技能集"
+	})
+	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1"); err != nil {
+		t.Fatalf("⚠ 建议级不应阻断: %v", err)
+	}
+	// Outline：agent 行显示钉扎技能（缝放行态）
+	svc.SetSkillCheck(func(string, agents.SkillRef) string { return "" })
+	ok, outline, _ := svc.PreviewSpec("workflow/custom/pin", pinnedSpec)
+	if !ok || !strings.Contains(outline, "技能: disk-sop") {
+		t.Fatalf("outline 应显示钉扎技能: ok=%v %q", ok, outline)
+	}
+}
+
 func TestChainSvcCreateValidation(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()

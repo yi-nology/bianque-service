@@ -41,6 +41,10 @@ type ChainSvc struct {
 	alertRoutes func() []conf.AlertChainRoute
 	// toolExists 工具存在性探测缝（生产=Runner.ToolAvailable；nil=跳过该警告）。
 	toolExists func(server, tool string) bool
+	// skillCheck 钉技能校验缝（spec 2026-09-30-chain-skill-pin：生产=快照技能库+专家
+	// 有效技能集（挂摘感知）；nil=跳过该两项校验，仅结构层把门）。返回文案 ⚠ 前缀=
+	// 建议级（blockingProbs 过滤），与 toolExists 同约定。
+	skillCheck func(agentSlug string, ref agents.SkillRef) string
 	// toolInvoker 工具试调缝（生产=Runner.InvokeTool 合成请求；nil=端点 400 收口）。
 	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
 	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
@@ -85,6 +89,9 @@ func (s *ChainSvc) SetAlertRoutes(fn func() []conf.AlertChainRoute) { s.alertRou
 
 // SetToolExists 注入工具存在性探测缝（ValidateSpec ⚠ 级警告用）。
 func (s *ChainSvc) SetToolExists(fn func(server, tool string) bool) { s.toolExists = fn }
+
+// SetSkillCheck 注入钉技能校验缝（ValidateSpec：存在性/版本=阻断，未挂专家=⚠ 建议）。
+func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref agents.SkillRef) string) { s.skillCheck = fn }
 
 // SetToolInvoker 注入工具试调缝（编辑器「试调」按钮：server.tool + args 真调一次）。
 func (s *ChainSvc) SetToolInvoker(fn func(ctx context.Context, server, name, argsJSON, host string) (string, error)) {
@@ -427,6 +434,18 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 			}
 		})
 	}
+	// 钉技能库联动（spec 2026-09-30-chain-skill-pin §2.2）：存在性/版本区间=阻断（坏
+	// 引用不让进视图）；未挂专家技能集=⚠ 建议（钉扎执行注入不依赖挂摘，页面可对齐）。
+	if s.skillCheck != nil {
+		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
+			if agents.ChainStepType(st) != "agent" || st.Skill == nil {
+				return
+			}
+			if p := s.skillCheck(st.Agent, *st.Skill); p != "" {
+				probs = append(probs, p)
+			}
+		})
+	}
 	if def.RoutePriority != "" {
 		if def.RoutePriority == "P0" {
 			probs = append(probs, "route_priority 禁用 P0（红线是专家域，链入口从 P1 起）")
@@ -540,7 +559,11 @@ func chainOutline(steps []agents.ChainStep, depth int) string {
 		for _, n := range nodes {
 			switch agents.ChainStepType(n) {
 			case "agent":
-				b.WriteString(pad + "- agent: " + n.Agent + "\n")
+				b.WriteString(pad + "- agent: " + n.Agent)
+				if n.Skill != nil && n.Skill.Name != "" {
+					b.WriteString(" · 技能: " + n.Skill.Name)
+				}
+				b.WriteString("\n")
 			case "tool":
 				b.WriteString(pad + "- tool: " + n.Tool + "\n")
 			case "condition":

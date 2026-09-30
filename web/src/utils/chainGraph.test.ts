@@ -281,3 +281,42 @@ describe('issuePathOf 校验问题行提取节点路径', () => {
     expect(issuePathOf('随便一句话')).toBeNull();
   });
 });
+
+describe('链钉技能（spec 2026-09-30-chain-skill-pin）', () => {
+  const BARE = `slug: workflow/custom/pin
+steps:
+  - agent: specialists/security-assistant
+    skill: security-ssh-attack
+`;
+  const MAPPED = `slug: workflow/custom/pin
+steps:
+  - agent: specialists/security-assistant
+    skill: {name: security-ssh-attack, version: '>=1.0.0'}
+    instruction: 补充说明 {{input}}
+`;
+
+  it('裸串/映射双形态解析；dump→parse 恒等（映射形态无损往返）', () => {
+    const bare = parseChainSpec(BARE);
+    expect(bare.steps[0].skill).toBe('security-ssh-attack');
+    expect(bare.steps[0].skill_version).toBeUndefined();
+    const mapped = parseChainSpec(MAPPED);
+    expect(mapped.steps[0].skill).toBe('security-ssh-attack');
+    expect(mapped.steps[0].skill_version).toBe('>=1.0.0');
+    for (const yaml of [BARE, MAPPED]) {
+      const once = parseChainSpec(yaml);
+      const twice = parseChainSpec(dumpChainSpec(once));
+      expect(twice).toEqual(once);
+    }
+    // dump 形态：带版本写映射、仅名写裸串
+    expect(dumpChainSpec(parseChainSpec(BARE))).toContain('skill: security-ssh-attack');
+    expect(dumpChainSpec(parseChainSpec(MAPPED))).toContain("version: '>=1.0.0'");
+  });
+
+  it('钉技能豁免 instruction 必填；非 agent 节点带 skill 拒绝（Go 镜像）', () => {
+    expect(validateChainSteps([{ type: 'agent', agent: 'specialists/a', skill: 'x-sop' }])).toEqual([]);
+    const probs = validateChainSteps([{ type: 'tool', tool: 'ask-ops.check', skill: 'x-sop' }]);
+    expect(probs).toContain('steps[0]: skill 仅 agent 节点支持（钉扎技能须有执行者）');
+    const noInstr = validateChainSteps([{ type: 'agent', agent: 'specialists/a' }]);
+    expect(noInstr).toContain('steps[0]: agent 节点缺 instruction');
+  });
+});

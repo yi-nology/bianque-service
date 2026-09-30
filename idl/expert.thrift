@@ -22,6 +22,7 @@ struct ExpertView {
     18: list<string> grants (api.json="grants")                // 授予的 MCP server（血缘：专家→server）
     19: i64 runs               (api.json="runs")               // 能力画像：历史执行量（bq_case_step 聚合；0=无数据）
     20: double success_rate    (api.json="success_rate")       // 能力画像：成功率 0~1（无数据=0，前端显示 —）
+    21: list<string> chain_refs (api.json="chain_refs")         // 引用本专家的链 slug（包链+启用自定义链；反向血缘）
 }
 
 struct ExpertSkillView {

@@ -21,6 +21,10 @@ export interface ChainStepVM {
   type: string; // ''|agent|tool|condition|approval|notify|execute|parallel（''=agent，v1 兼容）
   agent?: string;
   instruction?: string;
+  // agent 节点钉扎技能（spec 2026-09-30-chain-skill-pin）：skill=技能名；skill_version=
+  // 可选版本区间（YAML 往返映射形态 {name,version}，仅名=裸串；画布编辑无损保留）。
+  skill?: string;
+  skill_version?: string;
   tool?: string;
   args?: Record<string, unknown>;
   when?: ChainWhenVM;
@@ -90,6 +94,16 @@ function toSteps(v: unknown): ChainStepVM[] {
     if (o) {
       if (o.agent !== undefined) s.agent = str(o.agent);
       if (o.instruction !== undefined) s.instruction = str(o.instruction);
+      // 钉扎技能双形态：裸串=仅名；映射 {name,version} 取名与区间（画布编辑无损往返）
+      if (typeof o.skill === 'string') {
+        s.skill = o.skill;
+      } else {
+        const sk = asRecord(o.skill);
+        if (sk) {
+          s.skill = str(sk.name);
+          if (sk.version !== undefined) s.skill_version = str(sk.version);
+        }
+      }
       if (o.tool !== undefined) s.tool = str(o.tool);
       if (o.args !== undefined) {
         const args = asRecord(o.args);
@@ -143,6 +157,7 @@ function dumpSteps(steps: ChainStepVM[]): Record<string, unknown>[] {
     if (t !== 'agent') out.type = t;
     if (t === 'agent') {
       if (s.agent) out.agent = s.agent;
+      if (s.skill) out.skill = s.skill_version ? { name: s.skill, version: s.skill_version } : s.skill;
       if (s.instruction) out.instruction = s.instruction;
     } else if (t === 'tool') {
       if (s.tool) out.tool = s.tool;
@@ -234,12 +249,14 @@ export function validateChainSteps(steps: ChainStepVM[]): string[] {
   const walk = (ss: ChainStepVM[], path: string): void => {
     ss.forEach((s, i) => {
       const at = `${path}steps[${i}]`;
+      if (stepType(s) !== 'agent' && s.skill) probs.push(`${at}: skill 仅 agent 节点支持（钉扎技能须有执行者）`);
       switch (stepType(s)) {
         case 'agent':
           if (!s.agent) probs.push(`${at}: agent 节点缺 agent`);
           else if (s.agent.startsWith('workflow/') || s.agent === 'ops-scheduler')
             probs.push(`${at}: 链步骤只能是叶子专家（禁 engine/workflow/ 前缀，治理闭环由平台衔接）`);
-          if (!s.instruction) probs.push(`${at}: agent 节点缺 instruction`);
+          // 钉技能时 instruction 可留空（技能即指令）；文案与后端逐字对齐
+          if (!s.instruction && !s.skill) probs.push(`${at}: agent 节点缺 instruction`);
           break;
         case 'tool':
           if (!s.tool) probs.push(`${at}: tool 节点缺 tool（MCP 工具真名）`);
@@ -483,7 +500,13 @@ function stepTexts(s: ChainStepVM, expertNames?: Record<string, string>): { titl
       const slug = s.agent || '（未选专家）';
       const name = expertNames?.[slug];
       const title = name || (slug.includes('/') ? slug.split('/').pop()! : slug);
-      return { title, sub: s.instruction ? excerpt(s.instruction) : '（缺指令）' };
+      // 钉技能时副行优先显示「钉·技能名」（流程确定性一眼可见），指令其次
+      const sub = s.skill
+        ? `钉·${s.skill}`
+        : s.instruction
+          ? excerpt(s.instruction)
+          : '（缺指令）';
+      return { title, sub };
     }
     case 'tool':
       return {

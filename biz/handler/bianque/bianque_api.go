@@ -949,7 +949,7 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 		v := &plugin.PluginView{
 			Name: r.Name, Dir: r.Dir, Version: r.Version, Description: r.Description,
 			APIVersion: int32(r.APIVersion),
-			Experts:    r.Experts, Skills: r.Skills, McpManifests: r.MCPManifests,
+			Experts:    r.Experts, Skills: r.Skills, Chains: r.Chains, McpManifests: r.MCPManifests,
 			CredentialTypes: r.CredentialTypes, Changelog: r.Changelog,
 			DependsSkills: r.DependsSkills, ProvidesSkills: r.ProvidesSkills,
 			ProvidesExperts: r.ProvidesExperts,
@@ -962,6 +962,7 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 		}
 		v.Experts = nonNil(v.Experts)
 		v.Skills = nonNil(v.Skills)
+		v.Chains = nonNil(v.Chains)
 		v.McpManifests = nonNil(v.McpManifests)
 		v.CredentialTypes = nonNil(v.CredentialTypes)
 		v.RequiresCredentials = nonNil(v.RequiresCredentials)

@@ -259,6 +259,7 @@ export interface ExpertView {
   file_skills?: string[]; // 文件基座技能名
   overridden?: boolean; // 是否存在页面挂摘覆盖
   grants?: string[]; // 授予的 MCP server（血缘：专家→server）
+  chain_refs?: string[]; // 引用本专家的链 slug（包链+启用自定义链；反向血缘）
   runs?: number; // 能力画像：历史执行量（0=无数据）
   success_rate?: number; // 能力画像：成功率 0~1（0=无数据，前端显示 —）
 }
@@ -460,6 +461,7 @@ export interface PluginView {
   api_version: number;
   experts: string[];
   skills: string[];
+  chains?: string[]; // 包声明链 slug（门面第四资产）
   mcp_manifests: string[];
   credential_types: string[];
   requires_credentials: CredentialRequirementView[];

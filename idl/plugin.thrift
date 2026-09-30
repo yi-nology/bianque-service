@@ -28,6 +28,7 @@ struct PluginView {
     13: list<string> provides_skills (api.json="provides_skills")
     14: list<string> provides_experts (api.json="provides_experts")
     15: string changelog (api.json="changelog")
+    16: list<string> chains (api.json="chains") // 包声明链 slug（门面第四资产）
 }
 
 struct ListPluginsView {

@@ -599,6 +599,7 @@ type PluginView struct {
 	APIVersion          int                     `json:"api_version"`
 	Experts             []string                `json:"experts"`
 	Skills              []string                `json:"skills"`
+	Chains              []string                `json:"chains"` // 包声明链 slug（门面第四资产，spec 2026-09-30-chain-skill-pin §4.1）
 	MCPManifests        []string                `json:"mcp_manifests"`
 	CredentialTypes     []string                `json:"credential_types"`
 	RequiresCredentials []CredentialRequirement `json:"requires_credentials"`
@@ -653,6 +654,13 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			manifestsByPack[m.From] = append(manifestsByPack[m.From], server)
 		}
 	}
+	// 包声明链按来源包聚合（门面第四资产；custom 链 pack="custom" 不入任何包）
+	chainsByPack := map[string][]string{}
+	for slug, ch := range snap.Chains {
+		if p := ch.Pack(); p != "" && p != "custom" {
+			chainsByPack[p] = append(chainsByPack[p], slug)
+		}
+	}
 	isMissing := func(typ string) bool { return slices.Contains(missing, typ) }
 	out := make([]PluginView, 0, len(snap.Metas))
 	for _, m := range snap.Metas {
@@ -661,6 +669,7 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			APIVersion:      m.APIVersion,
 			Experts:         append([]string(nil), m.Experts...),
 			Skills:          skillsByPack[m.Dir],
+			Chains:          chainsByPack[m.Dir],
 			MCPManifests:    manifestsByPack[m.Dir],
 			CredentialTypes: packTypes[m.Dir],
 			Changelog:       m.Changelog,
@@ -681,6 +690,7 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			v.ProvidesExperts = append([]string(nil), m.Provides.Experts...)
 		}
 		sort.Strings(v.Skills)
+		sort.Strings(v.Chains)
 		sort.Strings(v.MCPManifests)
 		sort.Strings(v.CredentialTypes)
 		out = append(out, v)

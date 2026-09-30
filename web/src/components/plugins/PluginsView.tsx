@@ -134,7 +134,7 @@ export function PluginsView() {
   const hitInstalled = adminRows.filter((p) => {
     if (!q) return true;
     const comp = composeByName.get(p.name);
-    const hay = [p.name, p.description ?? '', p.version ?? '', ...(comp?.experts ?? []), ...(comp?.skills ?? [])]
+    const hay = [p.name, p.description ?? '', p.version ?? '', ...(comp?.experts ?? []), ...(comp?.skills ?? []), ...(comp?.chains ?? [])]
       .join(' ')
       .toLowerCase();
     return hay.includes(q);
@@ -302,6 +302,7 @@ export function PluginsView() {
                       <Space size={4} wrap>
                         {comp && <Tag color="blue">专家 {comp.experts.length}</Tag>}
                         {comp && <Tag color="cyan">技能 {comp.skills.length}</Tag>}
+                        {comp && (comp.chains?.length ?? 0) > 0 && <Tag color="geekblue">链 {comp.chains!.length}</Tag>}
                         {comp && <Tag color="purple">MCP 契约 {comp.mcp_manifests.length}</Tag>}
                         {comp?.requires_credentials.map((r) => (
                           <Tag key={r.type} color={r.satisfied ? 'green' : 'red'}>
@@ -421,6 +422,15 @@ export function PluginsView() {
                 </Tag>
               ))}
             </Section>
+            {(detail.chains?.length ?? 0) > 0 && (
+              <Section title={`链（${detail.chains!.length}）`}>
+                {detail.chains!.map((slug) => (
+                  <Tag key={slug} color="geekblue" style={{ cursor: 'pointer' }} onClick={() => navigate('chains', slug)}>
+                    {slug}
+                  </Tag>
+                ))}
+              </Section>
+            )}
             <Section title={`技能（${detail.skills.length}）`}>
               {detail.skills.slice(0, 30).map((n) => (
                 <Tag key={n} color="cyan" style={{ cursor: 'pointer' }} onClick={() => navigate('skills', n)}>

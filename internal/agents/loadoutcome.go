@@ -20,6 +20,7 @@ const (
 	DiagVerdictJudgeGrant       = "verdict_judge_grant"        // 包链顶自动授予合议派发边
 	DiagClosureAutoLock         = "closure_auto_lock"          // 平台治理节点自动锁定
 	DiagContractWarning         = "contract_warning"           // service 层契约校验告警（对账/版本区间/依赖）
+	DiagChainSkillUnattached    = "chain_skill_unattached"     // 链钉技能未挂步骤专家技能集（治理对齐提示，不阻断）
 )
 
 // Diagnostic 结构化诊断（对齐 ZCode 诊断码协议：单条可定位、可渲染、可过滤）。

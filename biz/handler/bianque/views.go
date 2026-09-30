@@ -176,6 +176,10 @@ func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.E
 	if grants == nil {
 		grants = []string{}
 	}
+	chainRefs := r.ChainRefs
+	if chainRefs == nil {
+		chainRefs = []string{}
+	}
 	return &expert.ExpertView{
 		Slug:          r.Slug,
 		Name:          r.Name,
@@ -195,6 +199,7 @@ func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.E
 		FileSkills:    r.FileSkills,
 		Overridden:    r.Overridden,
 		Grants:        grants,
+		ChainRefs:     chainRefs,
 		Runs:          capRuns,
 		SuccessRate:   capRate,
 	}

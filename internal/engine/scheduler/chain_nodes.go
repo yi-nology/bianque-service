@@ -78,8 +78,23 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
 			//（此前主干传空串，模板作者在主干用 {{host}} 会拿到残句——2026-09-21 审计）。
 			instruction := chainRender(node.Instruction, st, sess.Host)
-			s.pubChainNode(sess, st, path, "agent", "running", nil)
-			_, rep, err := s.runAgentStep(ctx, sess, topID, st.nextSeq(), st.chainSlug, node.Agent, "readonly", instruction, 2, st.chain)
+			// 钉扎技能（spec 2026-09-30-chain-skill-pin）：钉了=该步强制 static 注入技能
+			// 全文；instruction 留空时兜底一句按技能执行（RunRequest.Instruction 非空
+			// 是协议基线）。技能缺失已在装载/保存期校验，运行期漂移由 runner 跳过注入
+			// 回落自由委派（链节点事件仍带技能名可审计）。
+			var pinned []string
+			if node.Skill != nil && node.Skill.Name != "" {
+				pinned = []string{node.Skill.Name}
+				if strings.TrimSpace(instruction) == "" {
+					instruction = "按钉扎技能 " + node.Skill.Name + " 的操作流程执行"
+				}
+			}
+			pubExtra := map[string]any{}
+			if len(pinned) > 0 {
+				pubExtra["skill"] = pinned[0]
+			}
+			s.pubChainNode(sess, st, path, "agent", "running", pubExtra)
+			_, rep, err := s.runAgentStep(ctx, sess, topID, st.nextSeq(), st.chainSlug, node.Agent, "readonly", instruction, 2, st.chain, withPinnedSkills(pinned))
 			if err != nil || rep == nil {
 				dr := degradedReport(node.Agent, fmt.Errorf("链步骤失败: %v", err))
 				st.append(&dr)
@@ -88,7 +103,7 @@ func (s *Scheduler) execChainSteps(ctx context.Context, sess *model.Session, top
 				continue
 			}
 			st.append(rep)
-			s.pubChainNode(sess, st, path, "agent", "succeeded", nil)
+			s.pubChainNode(sess, st, path, "agent", "succeeded", pubExtra)
 			metrics.ObserveChainNode("agent", "succeeded")
 			s.recordChainResume(sess, st, path, node.Agent, rep)
 		case "tool":
@@ -435,8 +450,19 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 				npath := fmt.Sprintf("%s/branch/%d/%d", path, i, j)
 				switch agents.ChainStepType(n) {
 				case "agent":
-					s.pubChainNode(sess, bst, npath, "agent", "running", nil)
-					_, rep, err := s.runAgentStep(ctx, sess, topID, bst.nextSeq(), st.chainSlug, n.Agent, "readonly", chainRender(n.Instruction, bst, sess.Host), 2, arts)
+					// 钉扎技能与主干 agent 节点同语义（spec 2026-09-30-chain-skill-pin）。
+					bInstr := chainRender(n.Instruction, bst, sess.Host)
+					var bPinned []string
+					bExtra := map[string]any{}
+					if n.Skill != nil && n.Skill.Name != "" {
+						bPinned = []string{n.Skill.Name}
+						bExtra["skill"] = n.Skill.Name
+						if strings.TrimSpace(bInstr) == "" {
+							bInstr = "按钉扎技能 " + n.Skill.Name + " 的操作流程执行"
+						}
+					}
+					s.pubChainNode(sess, bst, npath, "agent", "running", bExtra)
+					_, rep, err := s.runAgentStep(ctx, sess, topID, bst.nextSeq(), st.chainSlug, n.Agent, "readonly", bInstr, 2, arts, withPinnedSkills(bPinned))
 					if err != nil || rep == nil {
 						dr := degradedReport(n.Agent, fmt.Errorf("并行分支步骤失败: %v", err))
 						bst.append(&dr)
@@ -445,7 +471,7 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 						continue
 					}
 					bst.append(rep)
-					s.pubChainNode(sess, bst, npath, "agent", "succeeded", nil)
+					s.pubChainNode(sess, bst, npath, "agent", "succeeded", bExtra)
 					metrics.ObserveChainNode("agent", "succeeded")
 				case "tool":
 					bst.append(s.runToolNode(ctx, sess, topID, bst, n, npath))

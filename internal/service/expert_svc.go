@@ -49,6 +49,7 @@ type ExpertRow struct {
 	Grants     []string           // 授予的 MCP server（血缘边）
 	FileSkills []string           // 文件基座技能名（agent.yaml skills 原样）
 	Overridden bool               // 是否存在页面挂摘覆盖
+	ChainRefs  []string           // 引用本专家的链 slug（包链+启用自定义链；反向血缘，spec 2026-09-30-chain-skill-pin §4.2）
 }
 
 // ExpertSvc 专家插拔服务。
@@ -62,6 +63,7 @@ type ExpertSvc struct {
 	credCheck  func(types []string) []string // 凭证类型前提检查器（凭证平面 P2；SetCredentialCheck 注入）
 	credReload func() []string               // 凭证 pack 类型热替换（P3；SetCredentialReload 注入）
 	lineage    *LineageHub                   // 可选：血缘单源 + impact diff（测试/降级路径可为 nil）
+	chainRefs  func() map[string][]string    // 链反向血缘（SetChainRefs 注入；nil=名册不显示）
 
 	mu *sync.Mutex // 写操作串行（各服务独立锁——批次五十三曾试插件域共享受挫：
 	// inventory 持锁调 reload/Resync 会与本锁自锁死锁；跨服务一致性由 DB 行级
@@ -109,6 +111,10 @@ func (s *ExpertSvc) mcpConf() map[string]conf.MCPServer {
 // SetRebuild 注入引擎重建钩子（toggle/reload 换视图后同步重建 Guard/Runner/Intent）。
 func (s *ExpertSvc) SetRebuild(fn func(*agents.Snapshot) error) { s.rebuild = fn }
 
+// SetChainRefs 注入链反向血缘缝（expert slug → 引用它的链 slug 清单；生产=快照包链
+// + chainsSvc 启用自定义链，run.go 装配——避免 service 互相直依；nil=名册不显示该行）。
+func (s *ExpertSvc) SetChainRefs(fn func() map[string][]string) { s.chainRefs = fn }
+
 // List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记 + 有效技能。排序（包名, slug）稳定。
 func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.SkillMeta, error) {
 	snap := s.store.Load()
@@ -120,6 +126,10 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 		allSkills = append(allSkills, snap.Skills.Describe(n))
 	}
 	sort.Slice(allSkills, func(i, j int) bool { return allSkills[i].Name < allSkills[j].Name })
+	var chainRefs map[string][]string
+	if s.chainRefs != nil {
+		chainRefs = s.chainRefs()
+	}
 	var out []ExpertRow
 	for _, slug := range snap.Reg.Slugs() {
 		def, _ := snap.Reg.Get(slug)
@@ -150,6 +160,7 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 			row.Keywords, row.Domain, row.Symptoms = e.RouteKeywords, e.Domain, e.Symptoms
 			row.RouteDesc = e.RouteDesc
 		}
+		row.ChainRefs = chainRefs[slug]
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool {

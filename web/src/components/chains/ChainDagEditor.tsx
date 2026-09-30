@@ -220,7 +220,16 @@ function StepPropPanel({ step, experts, mcps, onChange }: PanelProps): JSX.Eleme
     s.tools.map((tool) => ({ value: tool, label: `${tool}（${s.name}）`, disabled: !s.enabled })),
   );
   switch (t) {
-    case 'agent':
+    case 'agent': {
+      // 三段式（spec 2026-09-30-chain-skill-pin §4.3）：选专家 → 钉技能（可选，下拉=该
+      // 专家有效技能）→ 补充指令（钉技能时可选，技能即指令）。钉扎不强制挂摘在位——
+      // 未挂仍可钉（执行照注入，服务端 ⚠ 提示对齐）。
+      const ex = experts.find((e) => e.slug === step.agent);
+      const skillOptions = (ex?.skills ?? []).map((sk) => ({
+        value: sk.name,
+        label: `${sk.name}${sk.version && sk.version !== '0.0.0' ? `@${sk.version}` : ''}`,
+      }));
+      const unattached = !!step.skill && !skillOptions.some((o) => o.value === step.skill);
       return (
         <>
           <Select
@@ -231,14 +240,45 @@ function StepPropPanel({ step, experts, mcps, onChange }: PanelProps): JSX.Eleme
             options={expertOptions}
             onChange={(v) => onChange({ agent: v })}
           />
+          <Select
+            showSearch
+            allowClear
+            optionFilterProp="label"
+            placeholder="钉扎技能（可选）：本步强制按该技能流程执行"
+            value={step.skill || undefined}
+            options={skillOptions}
+            onChange={(v) =>
+              onChange(v ? { skill: v } : { skill: undefined, skill_version: undefined })
+            }
+            notFoundContent={
+              step.agent ? '该专家暂无挂载技能；仍可手输 slug 后在 YAML 面钉扎' : '请先选择专家'
+            }
+          />
+          {step.skill && (
+            <Input
+              placeholder='版本区间（可选，如 ">=1.0.0 <2.0.0"）'
+              value={step.skill_version ?? ''}
+              onChange={(e) => onChange({ skill_version: e.target.value })}
+            />
+          )}
+          {unattached && (
+            <Typography.Text type="warning" style={{ fontSize: 11 }}>
+              所钉技能未挂在该专家技能集（保存时服务端 ⚠ 提示；执行仍会注入，可在专家页挂摘对齐）
+            </Typography.Text>
+          )}
           <Input.TextArea
             rows={3}
-            placeholder="委派指令模板，{{input}} 占位用户输入"
+            placeholder={
+              step.skill
+                ? '补充指令（可选；已钉技能时技能正文即指令）'
+                : '委派指令模板，{{input}} 占位用户输入'
+            }
             value={step.instruction ?? ''}
             onChange={(e) => onChange({ instruction: e.target.value })}
           />
         </>
       );
+    }
     case 'tool':
       return (
         <>
@@ -465,6 +505,11 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
       if (old) {
         if (node.agent !== undefined && old.agent) node.agent = old.agent;
         if (node.instruction !== undefined && old.instruction) node.instruction = old.instruction;
+        // 钉扎技能随 agent 语义保属性（agent→其它→agent 往返不丢）
+        if (node.agent !== undefined && old.skill) {
+          node.skill = old.skill;
+          if (old.skill_version) node.skill_version = old.skill_version;
+        }
         if (node.tool !== undefined && old.tool) node.tool = old.tool;
         if (node.args !== undefined && old.args && Object.keys(old.args).length > 0) node.args = old.args;
       }

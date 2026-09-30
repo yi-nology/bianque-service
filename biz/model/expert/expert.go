@@ -40,6 +40,8 @@ type ExpertView struct {
 	Runs int64 `thrift:"runs,19" form:"runs" json:"runs" query:"runs"`
 	// 能力画像：成功率 0~1（无数据=0，前端显示 —）
 	SuccessRate float64 `thrift:"success_rate,20" form:"success_rate" json:"success_rate" query:"success_rate"`
+	// 引用本专家的链 slug（包链+启用自定义链；反向血缘）
+	ChainRefs []string `thrift:"chain_refs,21,default,list<string>" form:"chain_refs" json:"chain_refs" query:"chain_refs"`
 }
 
 func NewExpertView() *ExpertView {

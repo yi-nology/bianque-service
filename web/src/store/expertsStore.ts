@@ -1,4 +1,5 @@
 // 专家名册 store（平台化）：拉取名册 / 启停（乐观更新，失败回滚重拉）/ 重载（错误清单留痕）。
+import { errMsg } from '../api/client';
 import { create } from 'zustand';
 import * as expertsApi from '../api/experts';
 import type { ExpertSkillView, ExpertView, ReloadImpactView } from '../types/api';
@@ -9,6 +10,7 @@ interface ExpertsState {
   allSkills: ExpertSkillView[];
   loading: boolean;
   loaded: boolean;
+  loadError: string | null;
   reloadWarnings: string[];
   reloadImpact: ReloadImpactView[];
   reloadExpertCount: number;
@@ -23,7 +25,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
   groups: [],
   allSkills: [],
   loading: false,
-  loadError: null as string | null,
+  loadError: null,
   loaded: false,
   reloadWarnings: [],
   reloadImpact: [],

@@ -27,6 +27,10 @@
 - **链编辑器三段式节点面板**：选专家 → 钉技能（下拉=该专家有效技能，可清空，
   未挂仍可钉带提示）→ 版本区间（可选）→ 补充指令（钉技能时可选）；画布 agent
   节点副行「钉·技能名」；换型保属性含 skill 字段；YAML 往返映射形态无损。
+- **专家页「生成操作流程链」一键草稿（P3）**：专家卡新增「生成链」动作——按已挂
+  技能顺序（挂摘>文件基座）逐技能生成钉扎 agent 节点（version_required 随行）+
+  notify 收口，跨页经 chainDraftStore（读后清）递给链编辑器预填；超节点预算截断
+  提示；零技能禁用；保存仍走全量校验（草稿≠合法，治理动作留人）。
 - e2e CH-10 段（夹具=seed 自带 security-assistant+security-ssh-attack）：缺失
   钉技能 400 / 挂摘在位零警告 / outline 显技能 / 运行后 chain_node 带 skill +
   context_composition 含 skills_pinned + 名册反向血缘。

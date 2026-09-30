@@ -9,6 +9,8 @@ import { useExpertsStore } from '../../store/expertsStore';
 import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
+import { useChainDraftStore } from '../../store/chainDraftStore';
+import { expertFlowDraft } from '../../utils/expertFlowDraft';
 import type { ExpertSkillView, ExpertView } from '../../types/api';
 import { ExpertCard } from './ExpertCard';
 import { CreateSessionModal } from '../session/CreateSessionModal';
@@ -47,6 +49,17 @@ export function ExpertsView() {
   const [chatExpert, setChatExpert] = useState<string | null>(null);
   const selectSession = useSessionStore((s) => s.selectSession);
   const navigate = useAssetNav((s) => s.navigate);
+
+  // 「生成操作流程链」（P3，spec 2026-09-30-chain-skill-pin）：按已挂技能顺序预填
+  // 钉扎草稿 → 跨页递给链编辑器（chainDraftStore 读后清）；保存仍走全量校验。
+  const makeFlowChain = (e: ExpertView): void => {
+    const { spec, truncated } = expertFlowDraft(e);
+    useChainDraftStore.getState().setDraft({ spec, sourceExpert: e.slug });
+    if (truncated) {
+      message.warning(`技能数超出链节点预算，草稿已截取前 ${spec.steps.length - 1} 个技能（可在编辑器调整）`);
+    }
+    navigate('chains');
+  };
 
   useEffect(() => {
     if (!loaded) void loadExperts();
@@ -173,7 +186,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {members.map((e) => (
-            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} onChat={setChatExpert} />
+            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} onChat={setChatExpert} onMakeChain={makeFlowChain} />
           ))}
         </div>
       ),
@@ -195,7 +208,7 @@ export function ExpertsView() {
       children: (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
           {ungrouped.map((e) => (
-            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} onChat={setChatExpert} />
+            <ExpertCard key={e.slug} expert={e} focused={focused === e.slug} onToggle={(slug, enabled) => onToggle(e, enabled)} onEditSkills={openSkillsEditor} onChat={setChatExpert} onMakeChain={makeFlowChain} />
           ))}
         </div>
       ),

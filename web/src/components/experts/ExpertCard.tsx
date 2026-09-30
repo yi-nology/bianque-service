@@ -26,12 +26,14 @@ function ExpertCardInner({
   onToggle,
   onEditSkills,
   onChat,
+  onMakeChain,
 }: {
   expert: ExpertView;
   focused?: boolean;
   onToggle: (slug: string, enabled: boolean) => void;
   onEditSkills?: (expert: ExpertView) => void;
   onChat?: (slug: string) => void;
+  onMakeChain?: (expert: ExpertView) => void;
 }) {
   const stopped = !expert.enabled;
   const navigate = useAssetNav((s) => s.navigate);
@@ -131,6 +133,25 @@ function ExpertCardInner({
             {expert.overridden ? '（已覆盖）' : ''}
           </Button>
         )}
+        {onMakeChain && (
+          <Tooltip
+            title={
+              (expert.skills?.length ?? 0) === 0
+                ? '该专家未挂技能，无可生成的操作流程（先挂摘技能）'
+                : '以该专家为主角、按已挂技能顺序预填「操作流程链」草稿（每步钉扎对应技能），跳转链编辑器确认后保存'
+            }
+          >
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, fontSize: 11 }}
+              disabled={(expert.skills?.length ?? 0) === 0}
+              onClick={() => onMakeChain(expert)}
+            >
+              生成链
+            </Button>
+          </Tooltip>
+        )}
         {onChat && (
           <Tooltip title={stopped ? '专家已停用，启用后可对话' : '绑定该专家开新会话：输入直派、多轮追问不再重路由'}>
             <Button
@@ -189,8 +210,9 @@ export function ExpertCard(props: {
   onToggle: (slug: string, enabled: boolean) => void;
   onEditSkills?: (expert: ExpertView) => void;
   onChat?: (slug: string) => void;
+  onMakeChain?: (expert: ExpertView) => void;
 }) {
-  const { expert, focused, onToggle, onEditSkills, onChat } = props;
+  const { expert, focused, onToggle, onEditSkills, onChat, onMakeChain } = props;
   const Custom = expertUIRegistry[expert.slug];
   if (Custom) {
     return (
@@ -201,6 +223,6 @@ export function ExpertCard(props: {
     );
   }
   return (
-    <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} onChat={onChat} />
+    <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} onChat={onChat} onMakeChain={onMakeChain} />
   );
 }

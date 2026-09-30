@@ -4,11 +4,13 @@
 // 语义提醒：链可派发不可路由——触发只有手动 run / automation entry=chain / 告警 labels.chain。
 import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { ApartmentOutlined, CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import type { ChainAlertRoute, ChainRun, ChainTemplateView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
+import { useChainDraftStore } from '../../store/chainDraftStore';
+import type { ChainSpecVM } from '../../utils/chainGraph';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { errMsg } from '../../api/client';
@@ -82,8 +84,22 @@ export function ChainsView() {
     '链模板清单加载失败',
   );
 
+  // 专家页「生成操作流程链」草稿（P3）：视图条件渲染（切走即卸载），挂载时一次性
+  // 取走——有草稿即开编辑器预填；无草稿零行为。编辑器关闭清 initial，防陈旧草稿
+  // 污染后续「新建」。
+  const [initialSpec, setInitialSpec] = useState<ChainSpecVM | null>(null);
+  useEffect(() => {
+    const d = useChainDraftStore.getState().takeDraft();
+    if (d) {
+      setEditing(null);
+      setInitialSpec(d.spec);
+      setFormOpen(true);
+    }
+  }, []);
+
   const openCreate = () => {
     setEditing(null);
+    setInitialSpec(null);
     setFormOpen(true);
   };
 
@@ -227,7 +243,17 @@ export function ChainsView() {
         />
       </Space>
 
-      <ChainDagEditor open={formOpen} creating={!editing} chain={editing} onClose={() => setFormOpen(false)} onSaved={fetchList} />
+      <ChainDagEditor
+        open={formOpen}
+        creating={!editing}
+        chain={editing}
+        initialSpec={initialSpec}
+        onClose={() => {
+          setFormOpen(false);
+          setInitialSpec(null);
+        }}
+        onSaved={fetchList}
+      />
 
       <Drawer
         title={`运行记录：${runsFor?.slug ?? ''}`}

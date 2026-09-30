@@ -362,11 +362,12 @@ export interface ChainDagEditorProps {
   open: boolean;
   creating: boolean;
   chain: ChainTemplateView | null; // editing 时非空
+  initialSpec?: ChainSpecVM | null; // creating 时的预填草稿（专家页「生成操作流程链」P3；null=出厂模板）
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: ChainDagEditorProps) {
+export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, onSaved }: ChainDagEditorProps) {
   const { message } = AntApp.useApp();
   const [mode, setMode] = useState<'canvas' | 'yaml'>('canvas');
   const [slug, setSlug] = useState('');
@@ -382,18 +383,28 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
   const [serverCheck, setServerCheck] = useState<ChainValidateResult | null>(null);
   const canvasRef = useRef<ChainCanvasHandle | null>(null);
 
-  // 打开时装载初始内容；YAML 脏数据兜底：解析失败留在 YAML 面修复
+  // 打开时装载初始内容；YAML 脏数据兜底：解析失败留在 YAML 面修复。
+  // creating 时优先消费 initialSpec 草稿（专家页生成链 P3——slug/名称/步骤全预填，
+  // 技能钉扎节点直接可校验保存）；无草稿回出厂模板。
   useEffect(() => {
     if (!open) return;
     setSelected(null);
     setMode('canvas');
     if (creating) {
-      setSlug('workflow/custom/');
-      setName('');
-      setDescription('');
-      const s = templateChainSpec('', '我的诊断链', '示例：内存分析 → 低置信转人工闸门');
-      setSpec(s);
-      setYamlText('');
+      if (initialSpec) {
+        setSlug(initialSpec.slug || 'workflow/custom/');
+        setName(initialSpec.name ?? '');
+        setDescription(initialSpec.description ?? '');
+        setSpec(initialSpec);
+        setYamlText('');
+      } else {
+        setSlug('workflow/custom/');
+        setName('');
+        setDescription('');
+        const s = templateChainSpec('', '我的诊断链', '示例：内存分析 → 低置信转人工闸门');
+        setSpec(s);
+        setYamlText('');
+      }
     } else if (chain) {
       setSlug(chain.slug);
       setName(chain.name);
@@ -412,7 +423,7 @@ export function ChainDagEditor({ open, creating, chain, onClose, onSaved }: Chai
     void listMcp()
       .then((r) => setMcps(r.servers ?? []))
       .catch(() => {});
-  }, [open, creating, chain, message]);
+  }, [open, creating, chain, initialSpec, message]);
 
   const problems = useMemo(() => validateChainSteps(spec.steps), [spec.steps]);
   const nodeCount = useMemo(() => flattenCount(spec.steps), [spec.steps]);

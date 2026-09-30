@@ -258,12 +258,6 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
 	}
-	// 上下文构成测量（批次八十一，构成条数据源）：assemble 分段 + 工具面 schema 体积，
-	// 装配完成后回调一次（nil=未装配零开销）。
-	if req.OnContext != nil {
-		ctxSegs["tools"] = toolsSchemaChars(ctx, tools)
-		req.OnContext(ctxSegs)
-	}
 	if len(mcpMissing) > 0 {
 		// prompt-tools 一致性守卫（2026-09-20 真 LLM 评测挂因）：prompt 通告了采集工具
 		// 而 tools 参数缺失时，LLM 会编造 executed_steps/数据或幻觉调用未注册工具——
@@ -291,6 +285,14 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 会话任务清单工具（批次四十八，对标 ZCode TodoWrite/TodoRead）：进程内实现，
 	// 非 MCP——写全量替换、读直出；每专家运行独立构造，sessionID 闭包绑定会话作用域。
 	tools = append(tools, todoTools(r.todoStore, req.SessionID)...)
+
+	// 上下文构成测量（批次八十一，构成条数据源）：assemble 分段 + 工具面 schema 体积。
+	// 测量点在 use_skill/todo 追加**之后**——早测会漏掉技能清单与任务工具（审查 P2-5，
+	// tools 段系统性低估）。nil=未装配零开销。
+	if req.OnContext != nil {
+		ctxSegs["tools"] = toolsSchemaChars(ctx, tools)
+		req.OnContext(ctxSegs)
+	}
 
 	var masker *logredact.Masker
 	if r.maskEnabled {

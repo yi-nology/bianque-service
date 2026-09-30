@@ -291,6 +291,9 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 			s.pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventChainGateRequested, "info",
 				map[string]any{"chain": st.chainSlug, "path": path, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
 			s.pubChainNode(sess, st, path, "approval", "waiting", map[string]any{"approval_id": approvalID})
+			// 会话授权消费（审查 P1-3 收口）：批准链闸门时授过「同类（chain_gate）/
+			// 全部放行」→ 后续闸门系统代批自动放行；risk=1 恒 <4。
+			s.consumeSessionGrant(ctx, sess, approvalID, "chain_gate", 1)
 		},
 	})
 	if err != nil {

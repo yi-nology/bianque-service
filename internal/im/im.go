@@ -270,7 +270,9 @@ func (m *Manager) resolveBinding(ctx context.Context, msg InboundMessage, def Ch
 	}
 	nb, err := repo.UpsertImBinding(ctx, m.db, key, sid, creator)
 	if err != nil {
-		return nil, err
+		// 绑定落库失败不弃本轮（审查 P2-1）：诊断已在跑，丢绑定只影响续问
+		//（下一条消息会再建会话）——回内存绑定让本轮照常回投。
+		return &model.ImBinding{BindKey: key, SessionID: sid, Creator: creator}, nil
 	}
 	return nb, nil
 }

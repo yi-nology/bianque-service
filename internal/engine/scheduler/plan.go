@@ -118,23 +118,10 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 				if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
 					s.logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
 				}
-			} else if llmRisk < 4 {
-				// 会话授权命中（批次五十一同类 + 批次八十一全放行，对标 ZCode sessionRuleset
-				// / Octop HITL allow_all）：操作者在本会话批准时明示授予「同类不再确认」或
-				// 「全部放行」→ 系统代批（decided_by 带 session_grant 溯源）。同类优先于通配
-				//（更具体的授权先命中，note 文案区分两档）；L4 永不授予——任何宽松授予
-				// 不豁免高危确认。
-				if g, gerr := repo.GetSessionGrant(ctx, s.d().DB, sess.SessionID, plan.RequestType); gerr == nil && g != nil {
-					if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved,
-						fmt.Sprintf("session_grant:%d 本会话已批准同类方案（%s），自动放行", g.ID, plan.RequestType)); derr != nil || !ok {
-						s.logf("会话同类代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
-					}
-				} else if g, gerr := repo.GetSessionGrant(ctx, s.d().DB, sess.SessionID, model.SessionGrantKeyAll); gerr == nil && g != nil {
-					if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved,
-						fmt.Sprintf("session_grant:%d 本会话已明示全部放行（%s 自动放行；L4 仍每次确认）", g.ID, plan.RequestType)); derr != nil || !ok {
-						s.logf("会话全放行代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
-					}
-				}
+			} else {
+				// 会话授权命中（批次五十一同类 + 批次八十一全放行）：同类优先通配、
+				// L4 恒不豁免（consumeSessionGrant 单源，链内闸门同消费——审查 P1-3）。
+				s.consumeSessionGrant(ctx, sess, approvalID, plan.RequestType, llmRisk)
 			}
 		},
 	})
@@ -379,4 +366,26 @@ func (s *Scheduler) finalizePlanOnly(plan *protocol.Report) *protocol.Report {
 	marked := *plan
 	marked.Summary = strings.TrimSpace(marked.Summary) + "；【计划模式】方案已批准、未执行（执行请以此方案新发起会话）"
 	return &marked
+}
+
+// consumeSessionGrant 会话授权命中 → 系统代批（同类优先于通配；risk≥4 恒不查——
+// 任何宽松授予不豁免高危确认）。plan 提审与链内闸门两处消费同一单源（批次八十二
+// 收口：此前链闸门只写授权键不消费，勾「同类/全部放行」后依旧阻塞等人工）。
+func (s *Scheduler) consumeSessionGrant(ctx context.Context, sess *model.Session, approvalID, requestType string, riskLevel int) {
+	if riskLevel >= 4 {
+		return
+	}
+	if g, gerr := repo.GetSessionGrant(ctx, s.d().DB, sess.SessionID, requestType); gerr == nil && g != nil {
+		if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved,
+			fmt.Sprintf("session_grant:%d 本会话已批准同类方案（%s），自动放行", g.ID, requestType)); derr != nil || !ok {
+			s.logf("会话同类代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
+		}
+		return
+	}
+	if g, gerr := repo.GetSessionGrant(ctx, s.d().DB, sess.SessionID, model.SessionGrantKeyAll); gerr == nil && g != nil {
+		if ok, derr := s.d().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved,
+			fmt.Sprintf("session_grant:%d 本会话已明示全部放行（%s 自动放行；L4 仍每次确认）", g.ID, requestType)); derr != nil || !ok {
+			s.logf("会话全放行代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
+		}
+	}
 }

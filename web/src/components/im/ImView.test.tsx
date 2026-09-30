@@ -61,6 +61,7 @@ describe('ImView', () => {
   it('无通道时给出配置指引', async () => {
     vi.mocked(listImChannels).mockResolvedValueOnce({ items: [] });
     renderView();
-    expect(await screen.findByText('未配置通道（im.channels / BQ_IM_LOOPBACK=1）')).toBeTruthy();
+    expect(await screen.findByText('未配置通道')).toBeTruthy();
+    expect(screen.getByText(/BQ_IM_LOOPBACK=1/)).toBeTruthy();
   });
 });

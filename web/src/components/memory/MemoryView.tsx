@@ -1,6 +1,6 @@
 // 记忆档案页（批次八十分层记忆平面，admin-only）：锚点聚合卡 + 事实卡表（状态过滤）
 // + needs_review 裁决/作废/人工补录。召回与 memory_search 工具在服务端，本页是治理面。
-import { App as AntApp, Button, Card, Col, Drawer, Form, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Col, Drawer, Flex, Form, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errMsg } from '../../api/client';
@@ -16,6 +16,7 @@ import {
 } from '../../api/memory';
 import type { MemoryAtomItem, MemorySubjectItem, MemorySubjectPageResult } from '../../api/memory';
 import Markdown from '../timeline/Markdown';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { fmtDateTime } from '../../utils/datetime';
 
 const STATUS_TAG: Record<string, { color: string; label: string }> = {
@@ -26,6 +27,7 @@ const STATUS_TAG: Record<string, { color: string; label: string }> = {
 };
 
 const IMPORTANCE_COLOR: Record<string, string> = { high: 'red', medium: 'gold', low: 'default' };
+const IMPORTANCE_LABEL: Record<string, string> = { high: '高', medium: '中', low: '低' };
 
 interface AddFormValues {
   subject_kind: string;
@@ -186,7 +188,8 @@ export function MemoryView() {
       width: 90,
       render: (_, r) => (
         <Tag color={IMPORTANCE_COLOR[r.importance]}>
-          {r.kind === 'decision' ? '决策' : r.kind === 'preference' ? '偏好' : '事实'}·{r.importance}
+          {r.kind === 'decision' ? '决策' : r.kind === 'preference' ? '偏好' : '事实'}·
+          {IMPORTANCE_LABEL[r.importance] ?? r.importance}
         </Tag>
       ),
     },
@@ -217,7 +220,7 @@ export function MemoryView() {
           '人工'
         ),
     },
-    { title: '命中', dataIndex: 'hits', width: 60 },
+    { title: '召回', dataIndex: 'hits', width: 60 },
     { title: '更新', dataIndex: 'updated_at', width: 150, render: (v: string) => fmtDateTime(v) },
     {
       title: '操作',
@@ -252,12 +255,12 @@ export function MemoryView() {
 
   return (
     <div className="page">
-      <Space style={{ marginBottom: 12 }} wrap>
+      <Flex justify="space-between" align="center" style={{ marginBottom: 12 }}>
         <Button type="primary" onClick={() => setAddOpen(true)}>
           补录事实
         </Button>
         <Button onClick={() => void load()}>刷新</Button>
-      </Space>
+      </Flex>
 
       <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
         {subjects.map((s) => (
@@ -326,52 +329,74 @@ export function MemoryView() {
         columns={columns}
         dataSource={items}
         pagination={{ current: page, pageSize: 50, total, showSizeChanger: false, onChange: (p) => { setPage(p); void load(p); } }}
-        locale={{ emptyText: '暂无记忆（会话成功终稿蒸馏 + 人工补录在此沉淀）' }}
+        locale={{
+          emptyText: (
+            <div style={{ display: 'grid', placeItems: 'center', padding: '20px 0' }}>
+              <BianqueEmpty />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                暂无记忆——会话成功终稿蒸馏与人工补录在此沉淀
+              </Typography.Text>
+            </div>
+          ),
+        }}
       />
 
       <Modal
         title="补录事实卡"
         open={addOpen}
+        okText="收录"
         onOk={() => void submitAdd()}
         onCancel={() => setAddOpen(false)}
         destroyOnClose
       >
         <Form form={form} layout="vertical" initialValues={{ subject_kind: 'host', kind: 'fact', importance: 'medium' }}>
-          <Form.Item name="subject_kind" label="锚点类型" rules={[{ required: true }]}>
-            <Select
-              options={[
-                { value: 'host', label: '主机' },
-                { value: 'cluster', label: '集群' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="subject" label="锚点（主机名/IP 或集群名）" rules={[{ required: true, message: '锚点必填' }]}>
-            <Input placeholder="例如 node-1" />
-          </Form.Item>
-          <Form.Item name="assertion" label="事实/决策（一句话）" rules={[{ required: true, message: '断言必填' }]}>
+          <Row gutter={12}>
+            <Col flex="110px">
+              <Form.Item name="subject_kind" label="锚点类型" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { value: 'host', label: '主机' },
+                    { value: 'cluster', label: '集群' },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+            <Col flex="auto">
+              <Form.Item name="subject" label="锚点（主机名 / IP / 集群名）" rules={[{ required: true, message: '锚点必填' }]}>
+                <Input placeholder="例如 node-1" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="assertion" label="事实 / 决策（一句话）" rules={[{ required: true, message: '断言必填' }]}>
             <Input.TextArea rows={2} placeholder="例如：该主机 /dev/sdb 已于 2026-09-28 更换为 NVMe 盘" />
           </Form.Item>
           <Form.Item name="quote" label="原文引用（可选）">
-            <Input.TextArea rows={2} />
+            <Input.TextArea rows={2} placeholder="粘贴会话中的原文片段便于回溯，可留空" />
           </Form.Item>
-          <Form.Item name="kind" label="类别">
-            <Select
-              options={[
-                { value: 'fact', label: '事实' },
-                { value: 'decision', label: '决策' },
-                { value: 'preference', label: '偏好' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="importance" label="重要性">
-            <Select
-              options={[
-                { value: 'high', label: 'high（优先召回）' },
-                { value: 'medium', label: 'medium' },
-                { value: 'low', label: 'low' },
-              ]}
-            />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item name="kind" label="类别">
+                <Select
+                  options={[
+                    { value: 'fact', label: '事实' },
+                    { value: 'decision', label: '决策' },
+                    { value: 'preference', label: '偏好' },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="importance" label="重要性">
+                <Select
+                  options={[
+                    { value: 'high', label: '高（优先召回）' },
+                    { value: 'medium', label: '中' },
+                    { value: 'low', label: '低' },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
         </Form>
       </Modal>
 

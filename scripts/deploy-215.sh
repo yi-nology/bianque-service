@@ -18,7 +18,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE="${BQ_DEPLOY_REMOTE:-root@10.44.129.215}"   # 直连（235 跳板 22 口不通，绕开 ProxyJump）
 DIR="${BQ_DEPLOY_DIR:-/opt/bianque}"
 SSH="ssh -o ProxyJump=none -o ConnectTimeout=15 ${REMOTE}"
-RSC="rsync -e ssh -o ProxyJump=none"
+# RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
+export RSYNC_RSH="ssh -o ProxyJump=none"
 
 MODE="rsync"; SYNC_EXPERTS=0
 for a in "$@"; do
@@ -73,8 +74,8 @@ if [ "${MODE}" = "image" ]; then
   $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"
 else
   echo "── rsync 二进制 + compose build"
-  $RSC bin/release/bianque-linux-amd64 "$REMOTE:${DIR}/bianque-linux-amd64"
-  $RSC tools/dist/bianque-tools-linux-amd64 "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  rsync bin/release/bianque-linux-amd64 "$REMOTE:${DIR}/bianque-linux-amd64"
+  rsync tools/dist/bianque-tools-linux-amd64 "$REMOTE:${DIR}/bianque-tools-linux-amd64"
   $SSH "cd $DIR && docker compose build bianque >/dev/null && docker compose up -d bianque"
 fi
 
@@ -82,7 +83,7 @@ fi
 if [ "${SYNC_EXPERTS}" = "1" ]; then
   echo "── 同步 experts（--delete，先备份）"
   $SSH "cp -a ${DIR}/experts ${DIR}/experts.bak-pre-${VER}"
-  $RSC -r --delete experts/ "$REMOTE:${DIR}/experts/"
+  rsync -r --delete experts/ "$REMOTE:${DIR}/experts/"
 fi
 
 # ── 健康验证 ──

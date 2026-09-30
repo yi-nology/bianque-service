@@ -982,7 +982,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			if !imch.Enabled {
 				continue
 			}
-			log.Warnf("IM 通道 %s（kind=%s）暂无实现，跳过（真实通道随依赖放行接入）", imch.ID, imch.Kind)
+			switch imch.Kind {
+			case "lark":
+				imMgr.Register(im.NewLarkChannel(imch.ID, imch.AppIDEnv, imch.AppSecretEnv), im.ChannelDefaults{
+					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
+				})
+				log.Infof("IM 飞书通道已装配: %s（WS 长连接；凭证 %s/%s）", imch.ID, imch.AppIDEnv, imch.AppSecretEnv)
+			default:
+				log.Warnf("IM 通道 %s（kind=%s）暂无实现，跳过", imch.ID, imch.Kind)
+			}
 		}
 		app.GoBackground("im-channels", func(ctx context.Context) {
 			if err := imMgr.Run(ctx); err != nil && ctx.Err() == nil {

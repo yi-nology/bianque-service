@@ -17,6 +17,7 @@ export const ROUTES = [
   { key: 'plugins', label: '插件市场', group: 'platform' },
   { key: 'chains', label: '诊断链', group: 'platform' },
   { key: 'memory', label: '记忆档案', group: 'platform', adminOnly: true },
+  { key: 'im', label: 'IM 通道', group: 'platform', adminOnly: true },
   { key: 'credentials', label: '配置', group: 'platform' },
   { key: 'accesslogs', label: '访问日志', group: 'platform', adminOnly: true },
   { key: 'invites', label: '邀请码', group: 'platform', adminOnly: true },

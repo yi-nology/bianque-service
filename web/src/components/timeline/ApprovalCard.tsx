@@ -45,7 +45,14 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
     try {
       const scope = decision === 'approved' && !l4 && grantMode !== 'ask' ? (grantMode === 'same' ? 'session_same' : 'session_all') : '';
       await approvalsApi.decide(a.approval_id, decision, operator(), phrase, note.trim(), scope);
-      const fresh = await approvalsApi.getApproval(a.approval_id);
+      let fresh: ApprovalView;
+      try {
+        fresh = await approvalsApi.getApproval(a.approval_id);
+      } catch {
+        // 决策已生效，仅视图回读失败（评审 P2）：不得误报「决策失败」诱发重复决策。
+        message.success(decision === 'approved' ? '已批准（视图刷新失败，稍后自动对齐）' : '已驳回（视图刷新失败，稍后自动对齐）');
+        return;
+      }
       upsertApproval(fresh);
       onDecided?.(fresh); // 宿主列表即时收敛（审批中心行状态不 waits 轮询）
       if (decision === 'approved' && fresh.status === 'pending') {
@@ -145,10 +152,12 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
                   style={{ maxWidth: 320 }}
                 />
               )}
-              <Button danger type="primary" loading={busy} onClick={() => void act('approved')}>
+              {/* 色彩语义与全站对齐（评审 P1）：主色=批准、红=驳回——此前红色主按钮
+                  吸睛，急性子用户按「红=拒」直觉误点即放行高危变更。 */}
+              <Button type="primary" loading={busy} onClick={() => void act('approved')}>
                 {l4 ? (a.l4_first_at ? '批准（第二次·需短语）' : '批准（第一次）') : '批准'}
               </Button>
-              <Button loading={busy} onClick={() => void act('rejected')}>
+              <Button danger loading={busy} onClick={() => void act('rejected')}>
                 驳回
               </Button>
             </Space.Compact>

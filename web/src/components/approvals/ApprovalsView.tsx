@@ -4,7 +4,7 @@
 import { App as AntApp, Button, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { ReloadOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { useState , useRef} from 'react';
 import { listApprovals } from '../../api/approvals';
 import type { ApprovalView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -43,15 +43,20 @@ export function ApprovalsView() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
 
+  // 轮询失败只 toast 一次（评审 P1：10s 一条轰炸复发）；成功复位，恢复后再失败可再提示。
+  const failedRef = useRef(false);
   const fetchList = (status = tab) => {
     setLoading(true);
     void listApprovals(status)
       .then((r) => {
         setRows(r.items ?? []);
         setTotal(r.total ?? 0);
+        failedRef.current = false;
       })
       .catch((e) => {
-        if (!isAuthError(e)) message.error(errMsg(e, '审批单加载失败')); // 401：登录框已接管
+        if (isAuthError(e) || failedRef.current) return; // 401：登录框已接管
+        failedRef.current = true;
+        message.error(errMsg(e, '审批单加载失败'));
       })
       .finally(() => setLoading(false));
   };

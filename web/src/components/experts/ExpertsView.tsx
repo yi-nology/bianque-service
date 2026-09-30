@@ -32,7 +32,7 @@ function sortGroups(groups: string[]): string[] {
 
 export function ExpertsView() {
   const { message, modal } = AntApp.useApp();
-  const { experts, groups, allSkills, loading, loaded, reloadWarnings, reloadImpact, reloadExpertCount, loadExperts, toggle, reload, setSkills } =
+  const { experts, groups, allSkills, loading, loaded, loadError, reloadWarnings, reloadImpact, reloadExpertCount, loadExperts, toggle, reload, setSkills } =
     useExpertsStore();
   // 技能挂摘弹窗状态：编辑目标 + 勾选集（覆盖集；「恢复文件默认」走 reset）
   const [editing, setEditing] = useState<ExpertView | null>(null);
@@ -187,14 +187,23 @@ export function ExpertsView() {
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             专家定义外置于 experts/ 领域包（文件管定义、页面管启停）；新增专家无需改动前端。
           </Typography.Text>
-          <Button icon={<ReloadOutlined />} size="small" onClick={onReload}>
+          <Button icon={<ReloadOutlined />} size="small" loading={loading} onClick={onReload}>
             重载专家包
           </Button>
         </Space>
         {reloadWarnings.map((w, i) => (
           <Alert key={i} type="warning" showIcon message={w} />
         ))}
-        {experts.length === 0 ? (
+        {loadError && (
+          <Alert
+            type="error"
+            showIcon
+            message="专家名册加载失败"
+            description={loadError}
+            action={<Button size="small" onClick={() => void loadExperts()}>重试</Button>}
+          />
+        )}
+        {!loadError && experts.length === 0 ? (
           <Empty description="名册为空（experts 目录为空？点「重载专家包」或重启触发种子落盘）" />
         ) : (
           <Collapse

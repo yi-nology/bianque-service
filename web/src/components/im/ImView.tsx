@@ -3,7 +3,7 @@
 // 拉起，本页只读状态；回环面仅回环通道启用时出现。
 import { App as AntApp, Button, Card, Col, Input, Row, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { listImBindings, listImChannels, listLoopbackOutbox, loopbackInject } from '../../api/im';
 import type { ImBindingItem, ImChannelStatus, LoopbackOutboxItem } from '../../api/im';
@@ -23,6 +23,9 @@ export function ImView() {
   const [subject, setSubject] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // 注入后延迟刷新的定时器（卸载即清，防已卸载组件 setState/迟到 toast——评审 P2）。
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
   const hasLoopback = channels.some((c) => c.kind === 'loopback');
 
   const load = useCallback(async () => {
@@ -56,7 +59,7 @@ export function ImView() {
       await loopbackInject(subject.trim(), text.trim());
       message.success('已注入（诊断异步进行，回执稍后出现在下方）');
       setText('');
-      setTimeout(() => void load(), 3000);
+      reloadTimer.current = setTimeout(() => void load(), 3000);
     } catch (e) {
       message.error(errMsg(e, '注入失败'));
     } finally {

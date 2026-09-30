@@ -2,7 +2,7 @@
 // + needs_review 裁决/作废/人工补录。召回与 memory_search 工具在服务端，本页是治理面。
 import { App as AntApp, Button, Card, Col, Drawer, Form, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { errMsg } from '../../api/client';
 import {
   createMemoryAtom,
@@ -106,11 +106,15 @@ export function MemoryView() {
     }
   }, []);
 
+  // 过滤切换竞态守卫（评审 P1）：迟到回包按序号丢弃，防旧 Tab 数据渲染在新 Tab 下。
+  const reqSeq = useRef(0);
   const load = useCallback(
     async (p = page) => {
+      const seq = ++reqSeq.current;
       setLoading(true);
       try {
         const res = await listMemoryAtoms({ status: statusTab === 'all' ? undefined : statusTab, page: p, size: 50, ...subjectFilter });
+        if (seq !== reqSeq.current) return; // 已被更新的过滤请求取代
         setItems(res.items ?? []);
         setTotal(res.total ?? 0);
       } catch (e) {
@@ -173,7 +177,7 @@ export function MemoryView() {
       render: (_, r) => (
         <>
           <div>{r.assertion}</div>
-          {r.quote ? <div style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>「{r.quote}」</div> : null}
+          {r.quote ? <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>「{r.quote}」</div> : null}
         </>
       ),
     },

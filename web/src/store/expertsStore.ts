@@ -23,6 +23,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
   groups: [],
   allSkills: [],
   loading: false,
+  loadError: null as string | null,
   loaded: false,
   reloadWarnings: [],
   reloadImpact: [],
@@ -32,9 +33,10 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
     set({ loading: true });
     try {
       const r = await expertsApi.listExperts();
-      set({ experts: r.experts, groups: r.groups, allSkills: r.all_skills ?? [], loading: false, loaded: true });
-    } catch {
-      set({ loading: false });
+      set({ experts: r.experts, groups: r.groups, allSkills: r.all_skills ?? [], loading: false, loaded: true, loadError: null });
+    } catch (e) {
+      // 错误态如实显形（评审 P0）：静默吞会把故障伪装成「名册为空」误导空态。
+      set({ loading: false, loadError: errMsg(e, '专家名册加载失败') });
     }
   },
 

@@ -58,13 +58,13 @@ export function ContextCompositionBar() {
           <div key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '2px 0' }}>
             <span style={{ width: 8, height: 8, borderRadius: 2, background: m.color, flex: 'none' }} />
             <span style={{ flex: 1 }}>{m.label}</span>
-            <span style={{ color: '#999' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>
               {v.toLocaleString()} 字 · {pct}%
             </span>
           </div>
         );
       })}
-      <div style={{ borderTop: '1px solid #f0f0f0', marginTop: 6, paddingTop: 6, fontSize: 12, color: '#666' }}>
+      <div style={{ borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
         合计约 {total.toLocaleString()} 字符（最近一次环节装配）
       </div>
     </div>

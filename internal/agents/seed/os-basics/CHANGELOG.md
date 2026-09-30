@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 1.3.0 (2026-09-30)
+
+- 社区版首发（bianque-hub 上游化）：本包成为内置同名核心包的上游，slug/路由/技能
+  与内置版完全等位，升级即原位接管；平台速查段（platform-matrix）按契约引用平台
+  `_shared/` 共享层，参考副本随仓 knowledge/ 分发供非扁鹊运行时使用。
+- 新增 chain.yaml：workflow/host-quick-audit 主机快查链（安全基线 + 内存进程
+  事实两步；P3，路由词避开全域巡检域词）。
+
 ## 1.2.0 (2026-09-24)
 
 - 合并 k8s-pack：specialists/k8s-health（P2，k8sgpt 分析桥）+ k8s-node-diagnosis 技能并入本包，

@@ -262,7 +262,12 @@ tools:
   （无来源标记）仍拒。接管后 seed 落盘（含 `--init-experts` force 补缺）跳过该包
   目录，两源不缝合；卸载后跑一次 `--init-experts` 即还原内置版。上游仓与导入
   工具：`bq-markettool install -url <git> -pack <名> [--api HOST]`（API 模式走插件
-  市场接口原子安装，已存在自动转升级；`--dest` 模式直接落盘不登记）。
+  市场接口原子安装，探测登记面自动选 install/upgrade；`--dest` 模式直接落盘不登记）。
+- **单源纪律（seed-sync）**：上游仓（bianque-hub）是包内容唯一编辑点，本仓
+  `internal/agents/seed/` 只是随二进制分发的新机引导快照——`bq-markettool
+  seed-sync -hub <hub仓> --packs os-basics [--apply]` 单向同步（整目录替换防缝合、
+  剥 provenance 保 core 语义、空目录回收；缺省 dry-run）。直接改 seed 的内容会在
+  下次同步被覆盖。
 
 ### 4.2.4 市场归化去重与三包域边界（2026-09-24）
 

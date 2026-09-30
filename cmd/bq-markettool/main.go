@@ -1,21 +1,13 @@
-// bq-markettool OpenOcta 三注册表（skills/mcps/employees）本地镜像与离线归化工具。
+// bq-markettool 扁鹊内容资产工具集：OpenOcta 三注册表镜像归化（harvest/convert）、
+// bianque-hub 上游仓导入（install）、内嵌 seed 单向同步（seed-sync）、A2A 导入。
 //
-// 设计契约见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md（v2）：
-// 铁律 = mirror 是唯一事实源、curation 是唯一人工层、experts/ 生成包是纯构建产物（禁手改，
-// 手改在下次 convert 重生成时丢失；要改内容请改 curation/patches 或适配器）。
+// OpenOcta 归化线设计契约见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md
+// （v2）：铁律 = mirror 是唯一事实源、curation 是唯一人工层、experts/ 生成包是纯构建产物
+// （禁手改，手改在下次 convert 重生成时丢失；要改内容请改 curation/patches 或适配器）。
 //
-// 用法：
-//
-//	go run ./cmd/bq-markettool harvest  [-scope devops|all] [-mirror market/mirror] [-base-url https://openocta.com]
-//	go run ./cmd/bq-markettool convert [-mirror market/mirror] [-curation market/curation] \
-//	    [-experts experts] [-out experts] [-pack oo-devops] [-gen market/gen] [-force]
-//	go run ./cmd/bq-markettool a2a-import [-url https://agent.example] [-out experts] [-pack a2a-federation]
-//	（conf-merge 已退役：convert 直接产 <pack>/mcp/<server>.yaml definition 段）
-//	（a2a-import：远端 A2A agent card → 扁鹊专家包，专家调度设计 2026-09-24 阶段三）
-//
-// harvest 把三类资源全量拉成本地镜像（index.json + zip/详情缓存）；convert 依 curation 增强
-// 层把镜像批量归化为扁鹊原生领域包（含员工 MCP 包声明 definition 与市场 MCP 归化报告）；
-// conf-merge（退役中，仅供存量站点）把旧版 MCP conf 片段幂等并入运行环境 conf。
+// hub 线（bianque-hub，2026-09-30）：上游仓是包内容唯一编辑点——install 把上游包装进
+// 运行实例（API 模式原子安装/升级/core 接管）；seed-sync 把上游包同步进内嵌 seed
+// （新机引导快照，剥 provenance；直接改 seed 会在下次同步被覆盖）。
 package main
 
 import (
@@ -40,6 +32,8 @@ func main() {
 		err = cmdA2AImport(os.Args[2:])
 	case "install":
 		err = cmdInstall(os.Args[2:])
+	case "seed-sync":
+		err = cmdSeedSync(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -58,6 +52,7 @@ func usage() {
   bq-markettool convert     [-mirror DIR] [-curation DIR] [-experts DIR] [-out DIR] [-pack NAME] [-gen DIR] [-force]
   bq-markettool a2a-import  [-url URL] [-out experts] [-pack a2a-federation]
   bq-markettool install     -url GIT或本地路径 [-pack NAME] [-ref TAG] (--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR)
+  bq-markettool seed-sync   -hub HUB_DIR [-repo .] [-packs os-basics] [--apply]
   bq-markettool conf-merge  -conf FILE -fragment FILE   （退役中，仅供存量站点）
 
 子命令:
@@ -66,6 +61,8 @@ func usage() {
   a2a-import  远端 A2A agent card → 扁鹊专家包（专家调度设计 2026-09-24 阶段三）
   install     git 仓库/本地目录 → 安装或升级领域包（--api 走插件市场 API 原子安装，
               已存在自动转升级，core 包遇带 provenance 的 bundle=社区接管；--dest 直接落盘）
+  seed-sync   bianque-hub → 内嵌 seed 单向同步（hub 是唯一编辑点；剥 provenance、
+              整目录替换防缝合；缺省 dry-run，--apply 执行）
   conf-merge  （退役中）把旧版 MCP conf 片段幂等并入目标 conf 的 mcp.servers
 `)
 }

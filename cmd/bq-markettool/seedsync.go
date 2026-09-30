@@ -1,0 +1,213 @@
+// seed-sync 把 bianque-hub 上游仓的包内容单向同步进扁鹊内嵌 seed
+// （单源纪律：hub 是唯一编辑点，seed 只是随二进制分发的新机引导快照——直接改
+// seed 的内容会在下次同步被覆盖，这是特性不是缺陷）。
+//
+// 同步规则：
+//   - hub 的 packs/<name>/ → internal/agents/seed/<name>/：整目录替换（新增/修改/
+//     删除全对齐，防止残留旧文件造成两版缝合）；**剥离 provenance.json**——seed
+//     是 core 语义，带来源标记会在首启落盘后被装载器误判为 market 包；
+//   - hub 的 knowledge/platform-matrix.md → seed/_shared/prompts/platform-matrix.md
+//     （平台速查矩阵同以 hub 为上游；hub 没有该文件则跳过不动 seed 侧）；
+//   - 只同步 --packs 白名单（缺省 os-basics），不碰 seed 其余内容；
+//   - 缺省 dry-run 打印计划（ADD/MOD/DEL 逐文件），--apply 执行；apply 后提示
+//     跑 pack-lint（内嵌 seed 校验）与 go build（seed 是 go:embed，须重编译）。
+package main
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type syncOp struct {
+	kind string // ADD | MOD | DEL
+	src  string // hub 侧绝对路径（DEL 为空）
+	dst  string // seed 侧绝对路径
+}
+
+func (o syncOp) String() string {
+	rel := o.dst
+	if o.kind == "ADD" || o.kind == "MOD" {
+		data, err := os.ReadFile(o.src)
+		if err == nil && len(data) > 64*1024 {
+			return fmt.Sprintf("%-3s %s (%dKB)", o.kind, rel, len(data)/1024)
+		}
+	}
+	return fmt.Sprintf("%-3s %s", o.kind, rel)
+}
+
+func cmdSeedSync(args []string) error {
+	fs := flag.NewFlagSet("seed-sync", flag.ExitOnError)
+	hub := fs.String("hub", "", "bianque-hub 仓根目录（含 packs/ 与 knowledge/）")
+	repo := fs.String("repo", ".", "扁鹊仓根目录（seed 位于 internal/agents/seed）")
+	packs := fs.String("packs", "os-basics", "逗号分隔的同步包白名单")
+	apply := fs.Bool("apply", false, "执行同步（缺省 dry-run 只打印计划）")
+	fs.Parse(args)
+
+	if *hub == "" {
+		return fmt.Errorf("--hub 必填（bianque-hub 仓根目录）")
+	}
+	seedRoot := filepath.Join(*repo, "internal", "agents", "seed")
+	if _, err := os.Stat(filepath.Join(seedRoot, "_shared")); err != nil {
+		return fmt.Errorf("seed 目录不存在：%s（--repo 指向扁鹊仓根）", seedRoot)
+	}
+
+	var ops []syncOp
+	for _, name := range strings.Split(*packs, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" || name == "_shared" || strings.HasPrefix(name, "_") {
+			return fmt.Errorf("包名 %q 非法（保留名）", name)
+		}
+		src := filepath.Join(*hub, "packs", name)
+		if _, err := os.Stat(filepath.Join(src, "pack.yaml")); err != nil {
+			return fmt.Errorf("hub 包 %s 缺 pack.yaml：%s", name, src)
+		}
+		dst := filepath.Join(seedRoot, name)
+		plan, err := planDirSync(src, dst)
+		if err != nil {
+			return err
+		}
+		ops = append(ops, plan...)
+	}
+	// 平台速查矩阵：hub knowledge/ → seed _shared/prompts（存在才同步）。
+	if km := filepath.Join(*hub, "knowledge", "platform-matrix.md"); fileExists(km) {
+		dst := filepath.Join(seedRoot, "_shared", "prompts", "platform-matrix.md")
+		if !fileExists(dst) || !sameFile(km, dst) {
+			ops = append(ops, syncOp{kind: "MOD", src: km, dst: dst})
+		}
+	}
+
+	if len(ops) == 0 {
+		fmt.Println("seed 与 hub 一致，无操作。")
+		return nil
+	}
+	fmt.Printf("同步计划（hub → seed，%d 项）：\n", len(ops))
+	for _, op := range ops {
+		fmt.Println("  " + op.String())
+	}
+	if !*apply {
+		fmt.Println("\ndry-run：加 --apply 执行。")
+		return nil
+	}
+	if err := applySync(ops); err != nil {
+		return err
+	}
+	fmt.Printf("\n已应用 %d 项。后续：go run ./cmd/pack-lint（内嵌 seed 校验）+ go build（seed 为 go:embed 须重编译）。\n", len(ops))
+	return nil
+}
+
+// planDirSync 对齐 dst ≡ src（strip：provenance.json 不进 seed；dst 里的 strip 文件
+// 若存在则删除）。DEL 只允许出现在被替换的包目录内。
+func planDirSync(src, dst string) ([]syncOp, error) {
+	strip := func(rel string) bool { return rel == "provenance.json" }
+	srcFiles := map[string]bool{}
+	var ops []syncOp
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() == ".DS_Store" || d.Name() == ".git" {
+			return nil
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if strip(rel) {
+			return nil
+		}
+		srcFiles[rel] = true
+		target := filepath.Join(dst, rel)
+		if !fileExists(target) {
+			ops = append(ops, syncOp{kind: "ADD", src: p, dst: target})
+		} else if !sameFile(p, target) {
+			ops = append(ops, syncOp{kind: "MOD", src: p, dst: target})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// dst 有 src 没有的（含 strip 文件）→ 删除对齐。
+	if fileExists(dst) {
+		err = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || d.Name() == ".DS_Store" {
+				return err
+			}
+			rel, err := filepath.Rel(dst, p)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if !srcFiles[rel] {
+				ops = append(ops, syncOp{kind: "DEL", dst: p})
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(ops, func(i, j int) bool { return ops[i].dst < ops[j].dst })
+	return ops, nil
+}
+
+func applySync(ops []syncOp) error {
+	for _, op := range ops {
+		switch op.kind {
+		case "DEL":
+			if err := os.Remove(op.dst); err != nil {
+				return err
+			}
+			// 回收被清空的父目录（空目录残留同样是两版缝合；包根在 hub 侧必有
+			// pack.yaml，不会被误删到 seed 根之上）。
+			for dir := filepath.Dir(op.dst); ; dir = filepath.Dir(dir) {
+				if dir == "." || dir == string(filepath.Separator) {
+					break
+				}
+				entries, err := os.ReadDir(dir)
+				if err != nil || len(entries) > 0 {
+					break
+				}
+				if err := os.Remove(dir); err != nil {
+					break // 竞态下非空/占用即停，不阻断同步
+				}
+			}
+		case "ADD", "MOD":
+			if err := os.MkdirAll(filepath.Dir(op.dst), 0o755); err != nil {
+				return err
+			}
+			data, err := os.ReadFile(op.src)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(op.dst, data, 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func sameFile(a, b string) bool {
+	da, err := os.ReadFile(a)
+	if err != nil {
+		return false
+	}
+	db, err := os.ReadFile(b)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(da, db)
+}

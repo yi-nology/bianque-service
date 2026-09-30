@@ -1,0 +1,117 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// seed-sync 纯函数面：目录对齐计划（ADD/MOD/DEL）与 provenance 剥离。
+
+func mkTree(t *testing.T, base string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		p := filepath.Join(base, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPlanDirSync(t *testing.T) {
+	hub := t.TempDir()
+	seed := t.TempDir()
+	mkTree(t, hub, map[string]string{
+		"pack.yaml":            "v2",
+		"provenance.json":      `{"base_url":"x"}`, // 必须剥离
+		"pod/agent.yaml":       "a",
+		"skills/new/SKILL.md":  "n", // seed 没有 → ADD
+	})
+	mkTree(t, seed, map[string]string{
+		"pack.yaml":         "v1", // 内容异 → MOD
+		"pod/agent.yaml":    "a", // 相同 → KEEP（不在计划）
+		"stale/agent.yaml":  "s", // hub 没有 → DEL
+		"provenance.json":   "{}", // seed 侧残留（strip 集）→ DEL 对齐
+	})
+
+	ops, err := planDirSync(hub, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, op := range ops {
+		rel, err := filepath.Rel(seed, op.dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[filepath.ToSlash(rel)] = op.kind
+	}
+	expect := map[string]string{
+		"pack.yaml":        "MOD",
+		"skills/new/SKILL.md": "ADD",
+		"stale/agent.yaml":    "DEL",
+		"provenance.json":     "DEL",
+	}
+	for key, want := range expect {
+		if got[key] != want {
+			t.Fatalf("计划项 %s 应 %s：%v", key, want, got)
+		}
+	}
+	if len(ops) != len(expect) {
+		t.Fatalf("计划应恰 %d 项（相同文件不入计划），得到 %d：%v", len(expect), len(ops), ops)
+	}
+
+	// apply 后两侧对齐（除 provenance 只在 hub）。
+	if err := applySync(ops); err != nil {
+		t.Fatal(err)
+	}
+	after, err := planDirSync(hub, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 0 {
+		t.Fatalf("apply 后应收敛为零操作，残留：%v", after)
+	}
+	if _, err := os.Stat(filepath.Join(seed, "provenance.json")); err == nil {
+		t.Fatal("provenance.json 不得进 seed")
+	}
+	if _, err := os.Stat(filepath.Join(seed, "skills", "new", "SKILL.md")); err != nil {
+		t.Fatal("ADD 未生效")
+	}
+	if _, err := os.Stat(filepath.Join(seed, "stale")); err == nil {
+		t.Fatal("DEL 未生效")
+	}
+}
+
+func TestCmdSeedSyncDryRunNoTouch(t *testing.T) {
+	hubRoot := t.TempDir()
+	repo := t.TempDir()
+	mkTree(t, filepath.Join(hubRoot, "packs", "demo"), map[string]string{
+		"pack.yaml": "api_version: 1\nname: demo\n",
+	})
+	mkTree(t, filepath.Join(repo, "internal", "agents", "seed", "_shared"), map[string]string{
+		"agents.yaml": "x",
+	})
+	if err := cmdSeedSync([]string{"-hub", hubRoot, "-repo", repo, "-packs", "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "internal", "agents", "seed", "demo")); err == nil {
+		t.Fatal("dry-run 不得写 seed")
+	}
+	// apply 后落位。
+	if err := cmdSeedSync([]string{"-hub", hubRoot, "-repo", repo, "-packs", "demo", "-apply"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(repo, "internal", "agents", "seed", "demo", "pack.yaml"))
+	if err != nil || !strings.Contains(string(raw), "name: demo") {
+		t.Fatalf("apply 后 seed 缺包内容: %v", err)
+	}
+	// 保留名拒绝。
+	if err := cmdSeedSync([]string{"-hub", hubRoot, "-repo", repo, "-packs", "_shared"}); err == nil {
+		t.Fatal("保留名应拒绝")
+	}
+}

@@ -636,25 +636,6 @@ curl -s -m 5 "$BASE/api/v1/market/entries" | grep -q '"entries"' && pass "P11 �
 rm -rf data-e2e-8933/p11-bundle data-e2e-8933/p11-bad experts/_trash/demo-e2e-*
 pass "P11 夹具清理完成"
 
-# 社区接管（bianque-hub 上游化，2026-09-30）：core 包 os-basics 遇带 provenance 的
-# 等位 bundle 允许 Upgrade 原位接管。接管 bundle=内置版原样拷贝+来源标记（内容零
-# 漂移，后续段不受影响；实例终态 os-basics=market 属本用例预期）。
-rm -rf data-e2e-8933/p11-takeover
-mkdir -p data-e2e-8933/p11-takeover
-cp -R experts/os-basics data-e2e-8933/p11-takeover/os-basics
-printf '{"base_url":"https://github.com/e2e-takeover","pack":"os-basics"}' > data-e2e-8933/p11-takeover/os-basics/provenance.json
-P11_TAKE=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"data-e2e-8933/p11-takeover","operator":"e2e"}')
-echo "$P11_TAKE" | jget "data.plugin.source" | grep -q "market" && pass "P11 社区接管（core→market）" || fail "P11 接管失败: $P11_TAKE"
-echo "$P11_TAKE" | jget "data.plugin.origin" | grep -q "github.com" && pass "P11 接管 origin 取来源域名" || fail "P11 接管 origin 异常"
-[ -f experts/os-basics/provenance.json ] && pass "P11 接管后社区版在位" || fail "P11 接管目录异常"
-curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/security-assistant" && pass "P11 接管后名册无损" || fail "P11 接管后名册缺专家"
-[ "$(ls experts/_trash 2>/dev/null | grep -c '^os-basics-')" -ge 1 ] && pass "P11 旧内置版入 _trash" || fail "P11 _trash 缺旧版"
-# 匿名 bundle（无 provenance）对 market 行升级照常（来源标记只管 core 接管闸门）
-rm -f data-e2e-8933/p11-takeover/os-basics/provenance.json
-P11_TAKE2=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"data-e2e-8933/p11-takeover","operator":"e2e"}')
-echo "$P11_TAKE2" | jget "data.plugin.source" | grep -q "market" && pass "P11 接管后常规升级回归" || fail "P11 接管后升级失败: $P11_TAKE2"
-rm -rf data-e2e-8933/p11-takeover experts/_trash/os-basics-*
-pass "P11 接管夹具清理完成"
 
 # ── P10 三平面完整版契约（spec 2026-09-10-expert-skill-mcp-full-plan Phase A/B/C/D）──
 # 夹具目标：specialists/security-assistant（agent.yaml skills/tools）+ security-ssh-attack（1.0.0 stable）
@@ -2721,6 +2702,26 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT cluster FROM bq_session WHERE session_id='$TG9_SID'")" = "tg-cluster" ]   && pass "TG-9 到点会话绑定集群" || fail "TG-9 会话未绑定集群"
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG9_SID'")" = "0" ]   && pass "TG-9 机器路径不置待确认位" || fail "TG-9 机器路径不应反问"
 
+
+# 社区接管（bianque-hub 上游化，2026-09-30）：core 包 os-basics 遇带 provenance 的
+# 等位 bundle 允许 Upgrade 原位接管。置于套件末位执行——接管后实例终态
+# os-basics=market（market 可禁用/卸载），不再影响任何前置段断言。
+rm -rf data-e2e-8933/p11-takeover
+mkdir -p data-e2e-8933/p11-takeover
+cp -R experts/os-basics data-e2e-8933/p11-takeover/os-basics
+printf '{"base_url":"https://github.com/e2e-takeover","pack":"os-basics"}' > data-e2e-8933/p11-takeover/os-basics/provenance.json
+P11_TAKE=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"data-e2e-8933/p11-takeover","operator":"e2e"}')
+echo "$P11_TAKE" | jget "data.plugin.source" | grep -q "market" && pass "P11 社区接管（core→market）" || fail "P11 接管失败: $P11_TAKE"
+echo "$P11_TAKE" | jget "data.plugin.origin" | grep -q "github.com" && pass "P11 接管 origin 取来源域名" || fail "P11 接管 origin 异常"
+[ -f experts/os-basics/provenance.json ] && pass "P11 接管后社区版在位" || fail "P11 接管目录异常"
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/security-assistant" && pass "P11 接管后名册无损" || fail "P11 接管后名册缺专家"
+[ "$(ls experts/_trash 2>/dev/null | grep -c '^os-basics-')" -ge 1 ] && pass "P11 旧内置版入 _trash" || fail "P11 _trash 缺旧版"
+# 匿名 bundle（无 provenance）对 market 行升级照常（来源标记只管 core 接管闸门）
+rm -f data-e2e-8933/p11-takeover/os-basics/provenance.json
+P11_TAKE2=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"data-e2e-8933/p11-takeover","operator":"e2e"}')
+echo "$P11_TAKE2" | jget "data.plugin.source" | grep -q "market" && pass "P11 接管后常规升级回归" || fail "P11 接管后升级失败: $P11_TAKE2"
+rm -rf data-e2e-8933/p11-takeover experts/_trash/os-basics-*
+pass "P11 接管夹具清理完成"
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

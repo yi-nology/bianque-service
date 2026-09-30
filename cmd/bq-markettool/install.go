@@ -17,7 +17,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -164,8 +163,9 @@ func readPackMeta(packDir string) (string, int, error) {
 	return m.Name, m.APIVersion, nil
 }
 
-// apiInstall 经插件市场 API：install 冲突「已存在」自动转 upgrade（core 包=
-// 带 provenance 的社区接管）。reload 在服务端同步做，超时放宽。
+// apiInstall 经插件市场 API 安装：**探测式决策**（读插件登记面按在位状态直接选
+// install/upgrade，不靠错误文案匹配——文案会变，登记面是契约）。core 包升级=
+// 带 provenance 的社区接管（服务端闸门）。reload 在服务端同步做，超时放宽。
 func apiInstall(base, token, user, pass, packDir, name string) error {
 	base = strings.TrimRight(base, "/")
 	if !strings.Contains(base, "://") {
@@ -178,47 +178,86 @@ func apiInstall(base, token, user, pass, packDir, name string) error {
 		}
 		token = t
 	}
-	if token == "" {
-		return fmt.Errorf("--api 模式需要 --token 或 --user/--pass")
+	client := &http.Client{Timeout: 120 * time.Second}
+
+	source, exists, err := apiProbePack(client, base, token, name)
+	if err != nil {
+		return err
 	}
+	op := "install"
+	if exists {
+		op = "upgrade"
+		if source == "core" {
+			fmt.Println("目标为内置 core 包：以带来源标记的社区版接管（旧内置版入 _trash）…")
+		} else {
+			fmt.Println("包已存在（market），执行升级…")
+		}
+	}
+
 	abs, err := filepath.Abs(packDir)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 120 * time.Second}
-	body := func(op string) ([]byte, error) {
-		payload, _ := json.Marshal(map[string]string{"path": abs, "operator": "bq-markettool"})
-		url := base + "/api/v1/plugins/install"
-		if op == "upgrade" {
-			url = fmt.Sprintf("%s/api/v1/plugins/%s/upgrade", base, name)
-		}
-		req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
+	payload, _ := json.Marshal(map[string]string{"path": abs, "operator": "bq-markettool"})
+	url := base + "/api/v1/plugins/install"
+	if op == "upgrade" {
+		url = fmt.Sprintf("%s/api/v1/plugins/%s/upgrade", base, name)
+	}
+	req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode/100 != 2 {
-			return nil, &apiError{status: resp.StatusCode, body: raw}
-		}
-		return raw, nil
 	}
-
-	raw, err := body("install")
-	var apiErr *apiError
-	if err != nil && errors.As(err, &apiErr) && strings.Contains(string(apiErr.body), "已存在") {
-		fmt.Println("包已存在，转升级（core 包=社区接管）…")
-		raw, err = body("upgrade")
-	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		return &apiError{status: resp.StatusCode, body: raw}
 	}
 	fmt.Printf("完成：%s\n", compactJSON(raw))
 	fmt.Println("插件页可见（市场来源）；后续更新重复执行本命令即可。")
 	return nil
+}
+
+// apiProbePack 查插件登记面：返回 (source, 是否在位)。匿名可达（auth-off 部署）
+// 与 Bearer 两兼容；401/403 给出凭据提示而非裸状态码。
+func apiProbePack(client *http.Client, base, token, name string) (string, bool, error) {
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/v1/plugins/admin", nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", false, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", false, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin）", resp.StatusCode)
+	}
+	if resp.StatusCode/100 != 2 {
+		return "", false, &apiError{status: resp.StatusCode, body: raw}
+	}
+	var out struct {
+		Data struct {
+			Plugins []struct {
+				Name   string `json:"name"`
+				Source string `json:"source"`
+			} `json:"plugins"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", false, fmt.Errorf("登记面响应解析: %w", err)
+	}
+	for _, p := range out.Data.Plugins {
+		if p.Name == name {
+			return p.Source, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 type apiError struct {

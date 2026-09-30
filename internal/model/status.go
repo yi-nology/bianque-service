@@ -51,6 +51,7 @@ const (
 const (
 	CreatorAlerts     = "alerts:"
 	CreatorAutomation = "automation:"
+	CreatorIM         = "im:"
 )
 
 // SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop
@@ -60,7 +61,8 @@ const SessionGrantKeyAll = "*"
 
 // IsMachineCreator 机器身份会话（alerts:webhook / automation:<id>）。
 func IsMachineCreator(creator string) bool {
-	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation)
+	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation) ||
+		strings.HasPrefix(creator, CreatorIM)
 }
 
 // 记忆事实卡状态（bq_memory_atom.status，批次八十）：active 参与召回；needs_review

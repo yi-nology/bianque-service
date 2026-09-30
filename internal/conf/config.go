@@ -163,6 +163,16 @@ type Config struct {
 		Timeout Duration `yaml:"timeout"`  // 单次检索超时（默认 10s）
 	} `yaml:"websearch"`
 
+	// IM 入站通道（批次八十二，对标 Octop gateway「出站连接型」选型）：统一入站 →
+	// 会话绑定（同锚点续会话）→ 串行+连发合并 → 诊断 → 终态回投（缓冲合并档）。
+	// Loopback 回环通道供 e2e/本地演示（BQ_IM_LOOPBACK=1 强开）；Channels 配置驱动
+	// 拉起真实通道（飞书 WS 长连接等），缺省空=不拉起——装包≠开洞（MCP 同哲学）。
+	IM struct {
+		Enabled  bool        `yaml:"enabled"`  // 总闸（回环通道自证不依赖总闸）
+		Loopback bool        `yaml:"loopback"` // 回环通道：HTTP 注入 + 出站回执
+		Channels []IMChannel `yaml:"channels"`
+	} `yaml:"im"`
+
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
@@ -486,6 +496,20 @@ type AlertChainRoute struct {
 // GuardOn 身份守卫开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不强写）。
 func (c Config) GuardOn() bool { return c.IdentityGuard.Enable == nil || *c.IdentityGuard.Enable }
 
+// IMChannel 入站通道配置（conf im.channels[]）。凭证一律走 env 引用（app_id_env/
+// app_secret_env），密钥不落配置文件（MCP servers 同哲学）；Expert 钉住专家
+//（空=自动路由）。kind=v1 支持列表：lark（飞书 WS 长连接）。
+type IMChannel struct {
+	ID           string `yaml:"id"`
+	Kind         string `yaml:"kind"`
+	Enabled      bool   `yaml:"enabled"`
+	AppIDEnv     string `yaml:"app_id_env"`
+	AppSecretEnv string `yaml:"app_secret_env"`
+	Expert       string `yaml:"expert"`
+	Entry        string `yaml:"entry"` // 缺省 incident
+	Host         string `yaml:"host"`  // 缺省 localhost
+}
+
 // MCPServer 对应 agentkit mcp.ServerConfig 的装配输入。
 type MCPServer struct {
 	Enabled *bool    `yaml:"enabled"` // 缺省 true；本机未部署该 server 时置 false
@@ -708,6 +732,12 @@ func expandMCPRefs(c *Config) {
 func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_APPROVAL_SECRET"); v != "" {
 		c.Approval.Secret = v
+	}
+	if v := os.Getenv("BQ_IM_ENABLED"); v != "" {
+		c.IM.Enabled = v != "0" && !strings.EqualFold(v, "false")
+	}
+	if v := os.Getenv("BQ_IM_LOOPBACK"); v != "" {
+		c.IM.Loopback = v != "0" && !strings.EqualFold(v, "false")
 	}
 	if v := os.Getenv("BQ_PG_DSN"); v != "" {
 		c.Storage.Postgres.DSN = v

@@ -28,6 +28,7 @@ import (
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	feedback "git.enjoye.top/enjoydream/bianque/biz/model/feedback"
+	im "git.enjoye.top/enjoydream/bianque/biz/model/im"
 	knowledge "git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
 	lineage "git.enjoye.top/enjoydream/bianque/biz/model/lineage"
 	mcp "git.enjoye.top/enjoydream/bianque/biz/model/mcp"
@@ -2558,4 +2559,80 @@ func SaveMemorySubjectNotes(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// ListImChannels .
+// @router /api/v1/im/channels [GET]
+func ListImChannels(ctx context.Context, c *app.RequestContext) {
+	items := deps.IM.Channels()
+	resp := &im.ImChannelsView{Items: make([]*im.ImChannelStatusView, 0, len(items))}
+	for _, ch := range items {
+		resp.Items = append(resp.Items, &im.ImChannelStatusView{
+			ID: ch.ID, Kind: ch.Kind, Running: ch.Running,
+			Entry: ch.Defaults.Entry, Host: ch.Defaults.Host, Expert: ch.Defaults.Expert,
+		})
+	}
+	c.JSON(consts.StatusOK, resp)
+}
+
+// ListImBindings .
+// @router /api/v1/im/bindings [GET]
+func ListImBindings(ctx context.Context, c *app.RequestContext) {
+	rows, err := deps.IM.Bindings(ctx, 100)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &im.ImBindingsView{Items: make([]*im.ImBindingItemView, 0, len(rows))}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, &im.ImBindingItemView{
+			ID: int64(r.ID), BindKey: r.BindKey, SessionID: r.SessionID,
+			Creator: r.Creator, UpdatedAt: isoTime(r.UpdatedAt),
+		})
+	}
+	c.JSON(consts.StatusOK, resp)
+}
+
+// LoopbackInject .
+// @router /api/v1/im/loopback/inject [POST]
+func LoopbackInject(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var err error
+	var req im.LoopbackInjectReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	if err := deps.IM.LoopbackInject(req.GetSubject(), req.GetText()); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// ListLoopbackOutbox .
+// @router /api/v1/im/loopback/outbox [GET]
+func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
+	var err error
+	var req im.LoopbackOutboxReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	items, err := deps.IM.LoopbackOutbox(req.GetSubject())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &im.LoopbackOutboxView{Items: make([]*im.LoopbackOutboxItemView, 0, len(items))}
+	for _, it := range items {
+		resp.Items = append(resp.Items, &im.LoopbackOutboxItemView{
+			Subject: it.Subject, ChatType: it.ChatType, Text: it.Text, At: isoTime(it.At),
+		})
+	}
+	c.JSON(consts.StatusOK, resp)
 }

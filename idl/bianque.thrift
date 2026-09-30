@@ -28,6 +28,7 @@ include "settings.thrift"
 include "auth.thrift"
 include "accesslog.thrift"
 include "memory.thrift"
+include "im.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -337,4 +338,17 @@ service BianqueAPI {
 
     // 保存人工备注（admin；生成路径永不覆写）
     common.EmptyResp SaveMemorySubjectNotes(1: memory.SaveSubjectNotesReq req) (api.post="/api/v1/memory/subjects/:kind/:subject/page/notes")
+
+    // ─── IM 入站通道平面（批次八十二）───
+    // 通道状态（登录可读）
+    im.ImChannelsView ListImChannels() (api.get="/api/v1/im/channels")
+
+    // 会话绑定列表（登录可读）
+    im.ImBindingsView ListImBindings() (api.get="/api/v1/im/bindings")
+
+    // 回环注入（admin；模拟 IM 用户发言走诊断全链）
+    common.EmptyResp LoopbackInject(1: im.LoopbackInjectReq req) (api.post="/api/v1/im/loopback/inject")
+
+    // 回环出站回执（登录可读；回投文本留证）
+    im.LoopbackOutboxView ListLoopbackOutbox(1: im.LoopbackOutboxReq req) (api.get="/api/v1/im/loopback/outbox")
 }

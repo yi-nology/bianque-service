@@ -560,3 +560,16 @@ type MemorySubjectPage struct {
 }
 
 func (MemorySubjectPage) TableName() string { return "bq_memory_subject_page" }
+
+// ImBinding IM 入站会话绑定（批次八十二，bq_im_binding）：同一 IM 会话锚点
+//（channel:subject:chat_type）钉住同一扁鹊会话——跨消息续问、跨重启续绑
+//（Octop session_key 同款；机器身份 creator=im:<channel>）。
+type ImBinding struct {
+	ID        uint64    `json:"id"`
+	BindKey   string    `gorm:"size:192;uniqueIndex:uq_im_binding" json:"bind_key"` // <channel>:<subject>:<chat_type>
+	SessionID string    `gorm:"size:64" json:"session_id"`
+	Creator   string    `gorm:"size:64" json:"creator"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (ImBinding) TableName() string { return "bq_im_binding" }

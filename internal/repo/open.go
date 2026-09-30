@@ -75,6 +75,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.AccessLog{},
 		&model.MemoryAtom{},
 		&model.MemorySubjectPage{},
+		&model.ImBinding{},
 	)
 }
 

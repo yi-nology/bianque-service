@@ -700,3 +700,33 @@ func _savememorysubjectnotesMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _imMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listimbindingsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listimchannelsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _loopbackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _loopbackinjectMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listloopbackoutboxMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

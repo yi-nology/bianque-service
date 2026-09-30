@@ -50,6 +50,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
+	"git.enjoye.top/enjoydream/bianque/internal/im"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -964,12 +965,39 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
 	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
+	// IM 入站通道平面（批次八十二，对标 Octop gateway「出站连接型」）：回环通道
+	//（im.loopback / BQ_IM_LOOPBACK=1）+ 配置通道（im.channels；kind 无实现的跳过并
+	// 显形——飞书 WS 通道待依赖放行后接入，平面已按其形态预留）。装包≠开洞：全空
+	// 时不拉起平面。
+	var imLoop *im.LoopbackChannel
+	var imMgr *im.Manager
+	if cfg.IM.Loopback || cfg.IM.Enabled || len(cfg.IM.Channels) > 0 {
+		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db))
+		if cfg.IM.Loopback {
+			imLoop = im.NewLoopback("loopback")
+			imMgr.Register(imLoop, im.ChannelDefaults{Entry: "incident", Host: "localhost"})
+			log.Infof("IM 回环通道已启用（im.loopback）：POST /api/v1/im/loopback/inject")
+		}
+		for _, imch := range cfg.IM.Channels {
+			if !imch.Enabled {
+				continue
+			}
+			log.Warnf("IM 通道 %s（kind=%s）暂无实现，跳过（真实通道随依赖放行接入）", imch.ID, imch.Kind)
+		}
+		app.GoBackground("im-channels", func(ctx context.Context) {
+			if err := imMgr.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Errorf("IM 通道平面退出: %v", err)
+			}
+		})
+	}
+
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
 		Hosts:   service.NewHostSvc(pool),
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
 		Memory:      memorySvc,
+		IM:          service.NewImSvc(db, imMgr, imLoop),
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,

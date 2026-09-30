@@ -147,6 +147,16 @@ func Register(r *server.Hertz) {
 				_hosts.GET("/probe", append(_probehostMw(), bianque.ProbeHost)...)
 			}
 			{
+				_im := _v1.Group("/im", _imMw()...)
+				_im.GET("/bindings", append(_listimbindingsMw(), bianque.ListImBindings)...)
+				_im.GET("/channels", append(_listimchannelsMw(), bianque.ListImChannels)...)
+				{
+					_loopback := _im.Group("/loopback", _loopbackMw()...)
+					_loopback.POST("/inject", append(_loopbackinjectMw(), bianque.LoopbackInject)...)
+					_loopback.GET("/outbox", append(_listloopbackoutboxMw(), bianque.ListLoopbackOutbox)...)
+				}
+			}
+			{
 				_knowledge := _v1.Group("/knowledge", _knowledgeMw()...)
 				_knowledge.GET("/search", append(_searchknowledgeMw(), bianque.SearchKnowledge)...)
 			}

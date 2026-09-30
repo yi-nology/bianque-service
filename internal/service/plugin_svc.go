@@ -161,6 +161,11 @@ func (s *PluginSvc) Install(ctx context.Context, src, operator string) (*PluginA
 
 // Upgrade 升级 market 包：旧目录移入 _trash（可手工找回）→ 新 bundle 激活 → reload
 // （失败回滚旧目录）→ 登记更新（保留 Disabled/InstalledAt——升级不重置用户组合）。
+//
+// 社区接管（bianque-hub 上游化，2026-09-30）：目标为 core 包且新 bundle 自带
+// provenance.json（市场来源标记）时，允许 core→market 原位接管——内置包被社区
+// 上游版替换、登记翻为 market（此后可正常升级/卸载；卸载后 `--init-experts`
+// 补缺即还原内置版）。无来源标记的匿名 bundle 仍不得动 core 包（铁律不破）。
 func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*PluginAdminView, error) {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
@@ -169,9 +174,6 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 	if row == nil {
 		return nil, fmt.Errorf("插件 %s 未登记（安装请用 install）", name)
 	}
-	if row.Source != agents.PackSourceMarket {
-		return nil, ErrCorePlugin
-	}
 	newName, staged, err := s.stagePack(ctx, src)
 	if err != nil {
 		return nil, err
@@ -179,6 +181,14 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 	if newName != name {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("bundle 包名 %s 与目标 %s 不一致", newName, name)
+	}
+	takeover := false
+	if row.Source != agents.PackSourceMarket {
+		if _, perr := os.Stat(filepath.Join(staged, "provenance.json")); perr != nil {
+			_ = os.RemoveAll(staged)
+			return nil, ErrCorePlugin
+		}
+		takeover = true
 	}
 	target := filepath.Join(s.expertsDir, name)
 	trash := filepath.Join(s.expertsDir, "_trash", name+"-"+time.Now().Format("20060102-150405.000000000"))
@@ -200,7 +210,13 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 		return nil, err
 	}
 	fingerprint, _ := fileFingerprint(filepath.Join(target, "pack.yaml"))
-	if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{Name: name, Source: row.Source, Origin: row.Origin,
+	source, origin := row.Source, row.Origin
+	if takeover {
+		source = agents.PackSourceMarket
+		origin = readPackOrigin(target)
+		log.Printf("[plugin] core→market 接管：%s 由带来源标记的社区 bundle 接管（origin=%s，旧内置版已移入 _trash）", name, origin)
+	}
+	if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{Name: name, Source: source, Origin: origin,
 		Version: readPackVersion(target), APIVersion: row.APIVersion, Fingerprint: fingerprint,
 		InstalledAt: row.InstalledAt, UpdatedAt: time.Now(), UpdatedBy: operator,
 		Disabled: row.Disabled}); err != nil {
@@ -405,7 +421,12 @@ func (s *PluginSvc) readPackName(packDir string) (string, error) {
 	}
 	if existing, err := repo.GetPlugin(context.Background(), s.db, name); err == nil && existing != nil &&
 		existing.Source == agents.PackSourceCore {
-		return "", fmt.Errorf("包名 %s 与 core 包冲突（不可遮蔽平台包）", name)
+		// 社区接管例外（bianque-hub 上游化）：bundle 自带 provenance.json（市场来源
+		// 标记）时放行同名——与 core 等位的社区版经 Upgrade 原位接管；Install 路径
+		// 仍有「目录已存在」闸门兜底，不会出现遮蔽式双装。
+		if _, perr := os.Stat(filepath.Join(packDir, "provenance.json")); perr != nil {
+			return "", fmt.Errorf("包名 %s 与 core 包冲突（不可遮蔽平台包）", name)
+		}
 	}
 	return name, nil
 }

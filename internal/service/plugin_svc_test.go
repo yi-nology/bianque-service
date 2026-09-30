@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // mkBundle 造一个合法 bundle 目录（pack.yaml+单专家）。
@@ -214,4 +216,73 @@ func makeZip(zipPath, srcDir string) error {
 		_, err = w.Write(data)
 		return err
 	})
+}
+
+// TestPluginCoreTakeover 社区接管（bianque-hub 上游化）：core 包 Upgrade 遇带
+// provenance.json 的 bundle 允许原位接管——目录换血入 _trash、登记翻 market、
+// Origin 取自 provenance base_url；无来源标记的匿名 bundle 仍拒（铁律不破）。
+func TestPluginCoreTakeover(t *testing.T) {
+	svc, root, calls := pluginFixture(t)
+	ctx := context.Background()
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: "specialists/x", Name: "X", Layer: "expert", Kind: agents.KindEngine},
+	}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.store.Store(&agents.Snapshot{Reg: reg,
+		Metas: []agents.PackMeta{{Name: "os-basics", Source: agents.PackSourceCore}}})
+	if err := svc.SeedCore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// 内置包目录在位（Upgrade 会把它挪进 _trash）。
+	if err := os.MkdirAll(filepath.Join(root, "os-basics"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "os-basics", "pack.yaml"), []byte("api_version: 1\nname: os-basics\nversion: 1.2.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 匿名 bundle（无 provenance）：拒绝——stagePack 同名冲突闸门或 ErrCorePlugin
+	// 均为合法拦截（铁律=匿名 bundle 不得动 core 包）。
+	anon := mkBundle(t, t.TempDir(), "os-basics")
+	if _, err := svc.Upgrade(ctx, "os-basics", filepath.Join(anon, "demo"), "t"); err == nil {
+		t.Fatal("无 provenance 的 core 升级应被拒绝")
+	} else if err != ErrCorePlugin && !strings.Contains(err.Error(), "core 包冲突") {
+		t.Fatalf("拦截错误应为 ErrCorePlugin 或同名冲突闸门，得到 %v", err)
+	}
+
+	// 带 provenance 的社区 bundle：接管成功。
+	comm := mkBundle(t, t.TempDir(), "os-basics")
+	if err := os.WriteFile(filepath.Join(comm, "demo", "provenance.json"),
+		[]byte(`{"base_url":"https://github.com/yi-nology/bianque-hub","pack":"os-basics"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.Upgrade(ctx, "os-basics", filepath.Join(comm, "demo"), "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Source != agents.PackSourceMarket {
+		t.Fatalf("接管后 source 应翻 market，得到 %s", view.Source)
+	}
+	if view.Origin != "github.com" {
+		t.Fatalf("接管后 origin 应取 provenance 域名，得到 %q", view.Origin)
+	}
+	if _, err := os.Stat(filepath.Join(root, "os-basics", "provenance.json")); err != nil {
+		t.Fatal("接管后目标目录应为社区版（provenance.json 在位）")
+	}
+	trash, _ := filepath.Glob(filepath.Join(root, "_trash", "os-basics-*"))
+	if len(trash) != 1 {
+		t.Fatalf("旧内置版应入 _trash 恰一份，得到 %v", trash)
+	}
+	row, err := repo.GetPlugin(ctx, svc.db, "os-basics")
+	if err != nil || row == nil {
+		t.Fatalf("登记行应保留: %v", err)
+	}
+	if row.Source != agents.PackSourceMarket || row.Origin != "github.com" {
+		t.Fatalf("登记行应翻 market/github.com，得到 %s/%s", row.Source, row.Origin)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("接管应触发一次 reload，得到 %d", len(*calls))
+	}
 }

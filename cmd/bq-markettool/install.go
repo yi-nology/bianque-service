@@ -1,0 +1,311 @@
+// install 从 git 仓库或本地路径安装/升级领域包（bianque-hub 社区仓约定：包目录
+// 在仓内 packs/<name>/；本地任意含 pack.yaml 的目录/仓库同样可装）。
+//
+// 两种模式（二选一）：
+//
+//	--api http://127.0.0.1:8900  经扁鹊插件市场 API 安装（推荐）：原子校验+失败
+//	                             回滚+bq_plugin 登记+热重载；包已存在自动转 upgrade；
+//	                             core 包（如内置 os-basics）遇带 provenance.json 的
+//	                             bundle 即社区接管（原位替换，旧版入 _trash）
+//	--dest /path/to/experts     直接落盘（服务没起时用）：拷入 experts/<name>/，
+//	                             重启或控制台「重载」生效；不登记 bq_plugin（插件
+//	页不可见、无升级治理——长期用请走 --api）
+//
+// 鉴权（--api 模式，admin）：--token <JWT> 或 --user admin --pass <口令>（自动登录换 token）。
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// packAPIVersion 与平台 internal/agents.PackAPIVersion 同步（cmd 不引重包，漂移在
+// 平台 reload 校验兜底报错）。
+const packAPIVersion = 1
+
+func cmdInstall(args []string) error {
+	fs := flag.NewFlagSet("install", flag.ExitOnError)
+	srcURL := fs.String("url", "", "包来源：git URL（如 https://github.com/yi-nology/bianque-hub）或本地路径")
+	pack := fs.String("pack", "", "包名（仓内多包时必填；缺省=唯一包）")
+	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
+	api := fs.String("api", "", "扁鹊实例基址（API 模式，推荐），如 http://127.0.0.1:8900")
+	token := fs.String("token", "", "API 模式 Bearer token（与 --user/--pass 二选一）")
+	user := fs.String("user", "", "API 模式登录用户名（admin）")
+	pass := fs.String("pass", "", "API 模式登录口令")
+	dest := fs.String("dest", "", "落盘模式：experts 目录路径")
+	fs.Parse(args)
+
+	if *srcURL == "" {
+		return fmt.Errorf("--url 必填（git URL 或本地路径）")
+	}
+	if (*api == "") == (*dest == "") {
+		return fmt.Errorf("--api 与 --dest 二选一")
+	}
+
+	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	packDir, err := findPackDir(bundle, *pack)
+	if err != nil {
+		return err
+	}
+	name, ver, err := readPackMeta(packDir)
+	if err != nil {
+		return err
+	}
+	if ver != packAPIVersion {
+		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
+	}
+	fmt.Printf("包就绪：%s（%s，来自 %s）\n", name, packDir, *srcURL)
+
+	if *api != "" {
+		return apiInstall(*api, *token, *user, *pass, packDir, name)
+	}
+	return destInstall(*dest, packDir, name, *srcURL)
+}
+
+// resolveBundle 本地路径直接用；URL 走 git 浅克隆到临时目录。
+func resolveBundle(url, ref string) (string, func(), error) {
+	if _, err := os.Stat(url); err == nil {
+		return url, func() {}, nil
+	}
+	if !strings.Contains(url, "://") && !strings.HasPrefix(url, "git@") {
+		return "", nil, fmt.Errorf("--url 既不是存在的本地路径也不是 URL：%q", url)
+	}
+	tmp, err := os.MkdirTemp("", "bq-hub-*")
+	if err != nil {
+		return "", nil, err
+	}
+	args := []string{"clone", "--depth", "1", "--quiet"}
+	if ref != "" {
+		args = append(args, "--branch", ref)
+	}
+	args = append(args, url, tmp)
+	cmd := exec.Command("git", args...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		os.RemoveAll(tmp)
+		return "", nil, fmt.Errorf("git clone 失败: %v\n%s", err, out)
+	}
+	return tmp, func() { os.RemoveAll(tmp) }, nil
+}
+
+// findPackDir 定位包目录：显式包名找 <bundle>/<pack> 或 <bundle>/packs/<pack>；
+// 缺省扫描 packs/ 子目录与顶层，唯一即用、多个则列名让人选。
+func findPackDir(bundle, pack string) (string, error) {
+	if pack != "" {
+		for _, c := range []string{filepath.Join(bundle, pack), filepath.Join(bundle, "packs", pack)} {
+			if _, err := os.Stat(filepath.Join(c, "pack.yaml")); err == nil {
+				return c, nil
+			}
+		}
+		return "", fmt.Errorf("包 %s 未找到（找过 %s/{,%s}%s/pack.yaml）", pack, bundle, string(filepath.Separator), pack)
+	}
+	var found []string
+	if _, err := os.Stat(filepath.Join(bundle, "pack.yaml")); err == nil {
+		found = append(found, bundle)
+	}
+	for _, sub := range []string{bundle, filepath.Join(bundle, "packs")} {
+		entries, err := os.ReadDir(sub)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				if _, err := os.Stat(filepath.Join(sub, e.Name(), "pack.yaml")); err == nil {
+					found = append(found, filepath.Join(sub, e.Name()))
+				}
+			}
+		}
+	}
+	if len(found) == 0 {
+		return "", fmt.Errorf("%s 内未找到任何包（缺 pack.yaml）", bundle)
+	}
+	if len(found) > 1 {
+		names := make([]string, 0, len(found))
+		for _, f := range found {
+			names = append(names, filepath.Base(f))
+		}
+		return "", fmt.Errorf("仓内有多个包，请用 --pack 指定其一：%s", strings.Join(names, ", "))
+	}
+	return found[0], nil
+}
+
+// readPackMeta 轻量读 pack.yaml（名字+契约版本；完整校验在平台 reload）。
+func readPackMeta(packDir string) (string, int, error) {
+	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
+	if err != nil {
+		return "", 0, err
+	}
+	var m struct {
+		Name       string `yaml:"name"`
+		APIVersion int    `yaml:"api_version"`
+	}
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		return "", 0, fmt.Errorf("pack.yaml 解析: %w", err)
+	}
+	if m.Name == "" {
+		m.Name = filepath.Base(packDir)
+	}
+	return m.Name, m.APIVersion, nil
+}
+
+// apiInstall 经插件市场 API：install 冲突「已存在」自动转 upgrade（core 包=
+// 带 provenance 的社区接管）。reload 在服务端同步做，超时放宽。
+func apiInstall(base, token, user, pass, packDir, name string) error {
+	base = strings.TrimRight(base, "/")
+	if !strings.Contains(base, "://") {
+		base = "http://" + base
+	}
+	if token == "" && user != "" {
+		t, err := apiLogin(base, user, pass)
+		if err != nil {
+			return err
+		}
+		token = t
+	}
+	if token == "" {
+		return fmt.Errorf("--api 模式需要 --token 或 --user/--pass")
+	}
+	abs, err := filepath.Abs(packDir)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 120 * time.Second}
+	body := func(op string) ([]byte, error) {
+		payload, _ := json.Marshal(map[string]string{"path": abs, "operator": "bq-markettool"})
+		url := base + "/api/v1/plugins/install"
+		if op == "upgrade" {
+			url = fmt.Sprintf("%s/api/v1/plugins/%s/upgrade", base, name)
+		}
+		req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode/100 != 2 {
+			return nil, &apiError{status: resp.StatusCode, body: raw}
+		}
+		return raw, nil
+	}
+
+	raw, err := body("install")
+	var apiErr *apiError
+	if err != nil && errors.As(err, &apiErr) && strings.Contains(string(apiErr.body), "已存在") {
+		fmt.Println("包已存在，转升级（core 包=社区接管）…")
+		raw, err = body("upgrade")
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("完成：%s\n", compactJSON(raw))
+	fmt.Println("插件页可见（市场来源）；后续更新重复执行本命令即可。")
+	return nil
+}
+
+type apiError struct {
+	status int
+	body   []byte
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("API %d: %s", e.status, strings.TrimSpace(string(e.body))) }
+
+func apiLogin(base, user, pass string) (string, error) {
+	payload, _ := json.Marshal(map[string]string{"username": user, "password": pass, "client_id": "bq-markettool"})
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Post(base+"/api/v1/auth/login", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		return "", fmt.Errorf("登录失败 %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Data.Token == "" {
+		// 兼容非信封形态（顶层 token）
+		var flat struct {
+			Token string `json:"token"`
+		}
+		if json.Unmarshal(raw, &flat) == nil && flat.Token != "" {
+			return flat.Token, nil
+		}
+		return "", fmt.Errorf("登录响应无 token: %s", strings.TrimSpace(string(raw)))
+	}
+	return out.Data.Token, nil
+}
+
+// destInstall 落盘模式：拷入 experts/<name>/，缺 provenance.json 补来源标记。
+func destInstall(dest, packDir, name, srcURL string) error {
+	target := filepath.Join(dest, name)
+	if _, err := os.Stat(target); err == nil {
+		return fmt.Errorf("%s 已存在（升级请走 --api 模式，或先移除目录）", target)
+	}
+	if err := copyTree(packDir, target); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(target, "provenance.json")); err != nil {
+		prov, _ := json.MarshalIndent(map[string]string{
+			"base_url": srcURL, "pack": name, "generated_at": time.Now().Format("2006-01-02"),
+		}, "", "  ")
+		if err := os.WriteFile(filepath.Join(target, "provenance.json"), append(prov, '\n'), 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("已落盘：%s\n重启服务或控制台「重载」生效；落盘模式不登记 bq_plugin（插件页不可见），长期使用建议 --api 模式。\n", target)
+	return nil
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		if rel == "." {
+			return os.MkdirAll(dst, 0o755)
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if d.Name() == ".DS_Store" || d.Name() == ".git" {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+}
+
+func compactJSON(raw []byte) string {
+	var buf bytes.Buffer
+	if json.Indent(&buf, raw, "", "  ") == nil {
+		return buf.String()
+	}
+	return string(raw)
+}

@@ -149,11 +149,30 @@ func seedExperts(dir string, force bool, log logx.Logger) error {
 	if !empty && !force {
 		return nil
 	}
-	log.Infof("落盘内嵌种子参考包到 %s（幂等：只补缺不覆盖已有文件；force=%v）", dir, force)
+	// 社区接管保护（bianque-hub 上游化）：带 provenance.json 的包目录=市场接管包
+	//（如社区版 os-basics），force 补缺也不得往里塞种子文件——否则内置版残留文件
+	// 会混进社区版造成两源缝合。
+	marketPacks := map[string]bool{}
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), "_") {
+				if _, err := os.Stat(filepath.Join(dir, e.Name(), "provenance.json")); err == nil {
+					marketPacks[e.Name()] = true
+				}
+			}
+		}
+	}
+	log.Infof("落盘内嵌种子参考包到 %s（幂等：只补缺不覆盖已有文件；force=%v；跳过市场接管包 %d 个）", dir, force, len(marketPacks))
 	restored := 0
 	err := fs.WalkDir(agents.SeedFS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if root := strings.SplitN(p, "/", 2)[0]; p != "." && marketPacks[root] {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if d.IsDir() {
 			return os.MkdirAll(filepath.Join(dir, p), 0o755)

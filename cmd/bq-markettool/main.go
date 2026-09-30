@@ -38,6 +38,8 @@ func main() {
 		err = cmdConfMerge(os.Args[2:])
 	case "a2a-import":
 		err = cmdA2AImport(os.Args[2:])
+	case "install":
+		err = cmdInstall(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -55,12 +57,15 @@ func usage() {
   bq-markettool harvest     [-scope devops|all] [-mirror market/mirror] [-base-url URL] [-delay-ms 60]
   bq-markettool convert     [-mirror DIR] [-curation DIR] [-experts DIR] [-out DIR] [-pack NAME] [-gen DIR] [-force]
   bq-markettool a2a-import  [-url URL] [-out experts] [-pack a2a-federation]
+  bq-markettool install     -url GIT或本地路径 [-pack NAME] [-ref TAG] (--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR)
   bq-markettool conf-merge  -conf FILE -fragment FILE   （退役中，仅供存量站点）
 
 子命令:
   harvest     全量拉取三类资源到本地镜像（index.json + zip/详情缓存；重跑覆盖式刷新；单条失败 note-and-continue）
   convert     mirror+curation → 扁鹊原生领域包 + 员工 MCP 包声明 definition + 归化报告
   a2a-import  远端 A2A agent card → 扁鹊专家包（专家调度设计 2026-09-24 阶段三）
+  install     git 仓库/本地目录 → 安装或升级领域包（--api 走插件市场 API 原子安装，
+              已存在自动转升级，core 包遇带 provenance 的 bundle=社区接管；--dest 直接落盘）
   conf-merge  （退役中）把旧版 MCP conf 片段幂等并入目标 conf 的 mcp.servers
 `)
 }

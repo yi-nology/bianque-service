@@ -256,6 +256,13 @@ tools:
 - `core` 包不可卸载/禁用（治理铁律）；`market` 包支持安装/升级/卸载（卸载目录移入
   `experts/_trash` 可找回）与包级启停（禁用=加载期整包跳过）
 - 坏 JSON 不拒包：仍判 market，仅损失 Origin
+- **社区接管（2026-09-30，bianque-hub 上游化）**：core 包（如内置 os-basics）经
+  upgrade 装入**带 provenance.json 的等位 bundle** 时允许原位接管——目录换血
+  （旧内置版入 `_trash`）、登记翻 `market`（此后可正常升级/卸载）；匿名 bundle
+  （无来源标记）仍拒。接管后 seed 落盘（含 `--init-experts` force 补缺）跳过该包
+  目录，两源不缝合；卸载后跑一次 `--init-experts` 即还原内置版。上游仓与导入
+  工具：`bq-markettool install -url <git> -pack <名> [--api HOST]`（API 模式走插件
+  市场接口原子安装，已存在自动转升级；`--dest` 模式直接落盘不登记）。
 
 ### 4.2.4 市场归化去重与三包域边界（2026-09-24）
 

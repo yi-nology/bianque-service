@@ -2509,6 +2509,46 @@ echo "$A83_OUT" | grep -q '"protocolVersion":1' && pass "A83 initialize 握手" 
 echo "$A83_OUT" | grep -q '"stopReason":"end_of_turn"' && pass "A83 prompt 收束 end_of_turn" || fail "A83 未收束"
 echo "$A83_OUT" | grep -q 'agent_message_chunk' && pass "A83 定稿经 chunk 通知回传" || fail "A83 缺 chunk 通知"
 
+
+# ══════ A84 IM 入站通道平面（批次八十二，对标 Octop gateway「出站连接型」）：回环
+# 沙盘验全链——通道注册 → 注入（模拟 IM 发言）→ 机器身份建会话 → 终态回投 outbox →
+# 追问复用绑定续会话（不新建）。真实通道（飞书 WS）随依赖放行接入，平面同构。══════
+say "A84 IM 入站平面：回环注入全链（独立实例 8964，BQ_IM_LOOPBACK=1）"
+start_bianque_at 8964 local "BQ_IM_LOOPBACK=1"
+A84_AH="Content-Type: application/json"
+A84_CH=$(curl -s -m 5 "$BASE/api/v1/im/channels")
+echo "$A84_CH" | grep -q '"kind":"loopback"' && echo "$A84_CH" | grep -q '"running":true' \
+  && pass "A84 回环通道注册运行" || fail "A84 通道状态异常: $(echo "$A84_CH" | head -c 200)"
+curl -s -m 5 -X POST -H "$A84_AH" "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"im-user-1","text":"A84 回环验证：磁盘快满了帮我看看"}' > /dev/null
+A84_R1=""
+for _ in $(seq 1 60); do
+  A84_R1=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=im-user-1" | jget "data.items[0].text")
+  [ -n "$A84_R1" ] && break
+  sleep 2
+done
+[ -n "$A84_R1" ] && pass "A84 首轮回投（终稿报告进 outbox）" || fail "A84 无回投（120s）"
+A84_SID=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback:im-user-1:p2p'")
+[ -n "$A84_SID" ] && pass "A84 会话绑定落库" || fail "A84 绑定缺失"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A84_SID'")" = "succeeded" ] \
+  && pass "A84 机器身份会话 succeeded" || fail "A84 会话未收敛"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT creator FROM bq_session WHERE session_id='$A84_SID'")" = "im:loopback" ] \
+  && pass "A84 creator=im:loopback（机器身份）" || fail "A84 creator 漂移"
+# 追问：同 subject 再注入 → 复用绑定续会话（全程仅一会话）
+curl -s -m 5 -X POST -H "$A84_AH" "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"im-user-1","text":"A84 追问：再确认一下结论"}' > /dev/null
+for _ in $(seq 1 60); do
+  A84_N2=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=im-user-1" | python3 -c "import sys,json; print(len(json.load(sys.stdin)['data']['items']))" 2>/dev/null)
+  [ "${A84_N2:-0}" -ge 2 ] && break
+  sleep 2
+done
+[ "${A84_N2:-0}" -ge 2 ] && pass "A84 追问轮回投" || fail "A84 追问无回投"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback:im-user-1:p2p'")" = "$A84_SID" ] \
+  && pass "A84 追问复用绑定会话" || fail "A84 绑定漂移"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session WHERE creator='im:loopback'")" = "1" ] \
+  && pass "A84 全程仅一会话（续问不新建）" || fail "A84 续问建了新会话"
+finish_bianque_at
+
 # ══════ TG：目标确认（意图驱动创建，scheduler/target.go，2026-09-23）══════
 # 人工路径创建不带目标（host/cluster 均空）时：文本有目标信号（本机词面/IP/集群凭证名）
 # 直接消解不反问；无信号主动反问「本机/远程主机/K8s 集群」，回答经 @target: 状态机

@@ -32,7 +32,7 @@ func chainSvcFixture(t *testing.T) (*ChainSvc, *[]string) {
 	refreshed := []string{}
 	svc.SetRegistered(func(slug string) bool { return slug == "specialists/io-analysis" })
 	svc.SetPackChains(func() map[string]*agents.ChainDef {
-		return map[string]*agents.ChainDef{"workflow/system-patrol": {Slug: "workflow/system-patrol"}}
+		return map[string]*agents.ChainDef{"workflow/system-patrol": {Slug: "workflow/system-patrol", Name: "系统巡检", Steps: []agents.ChainStep{{Agent: "specialists/io-analysis", Instruction: "{{input}}"}}}}
 	})
 	svc.SetRefresher(func() error { refreshed = append(refreshed, "resync"); return nil })
 	return svc, &refreshed
@@ -304,5 +304,34 @@ func TestChainSvcToolProbe(t *testing.T) {
 	}
 	if _, err := svc.ToolProbe(ctx, "badref", "{}", "", "u"); err == nil {
 		t.Fatal("非法引用应 400")
+	}
+}
+
+// TestChainSvcListMergesPackChains 包链进名册（2026-10-01 rd1/106 实弹：装了包链在
+// 控制台不可见=能力黑洞）：List 合并 packChains（id=slug、created_by="pack:<包>"、
+// 恒启用）；DB 无行故启停/编辑/删除自然 404，Run 以 slug 兜底可触发。
+func TestChainSvcListMergesPackChains(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+
+	list, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pack *model.ChainTemplate
+	for i := range list {
+		if list[i].ID == "workflow/system-patrol" {
+			pack = &list[i]
+		}
+	}
+	if pack == nil {
+		t.Fatal("名册应含包链 workflow/system-patrol")
+	}
+	if pack.CreatedBy != "pack:" || pack.Enabled != true || len(pack.Spec) == 0 {
+		t.Fatalf("包链视图字段异常: %+v", pack)
+	}
+	// spec 可被编辑器同口径解析（YAML → ChainDef）。
+	if _, err := ParseChainSpec(pack.Slug, pack.Spec); err != nil {
+		t.Fatalf("包链 spec 解析失败: %v", err)
 	}
 }

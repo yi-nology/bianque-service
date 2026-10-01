@@ -63,6 +63,10 @@ function AlertRoutesPanel() {
   );
 }
 
+// 包声明链只读标记：created_by="pack:<包名>"（服务端 List 合并包链时打上）。
+// 定义在包文件里——启停归包级插件启停，编辑/删除无意义；运行/记录照常。
+const isPackChain = (t: ChainTemplateView): boolean => (t.created_by ?? '').startsWith('pack:');
+
 export function ChainsView() {
   const { message } = AntApp.useApp();
   const [formOpen, setFormOpen] = useState(false);
@@ -188,9 +192,14 @@ export function ChainsView() {
             {
               title: '启停',
               width: 70,
-              render: (_, t) => (
-                <Switch size="small" checked={t.enabled} onChange={(v) => void toggle(t, v)} />
-              ),
+              render: (_, t) =>
+                isPackChain(t) ? (
+                  <Tag color="blue" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>
+                    包链
+                  </Tag>
+                ) : (
+                  <Switch size="small" checked={t.enabled} onChange={(v) => void toggle(t, v)} />
+                ),
             },
             {
               title: '链',
@@ -209,7 +218,17 @@ export function ChainsView() {
               ),
             },
             { title: '节点', width: 70, render: (_, t) => <Tag>{t.node_count}</Tag> },
-            { title: '创建人', width: 110, dataIndex: 'created_by' },
+            {
+              title: '来源',
+              width: 110,
+              dataIndex: 'created_by',
+              render: (v: string) =>
+                v?.startsWith('pack:') ? (
+                  <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{v.slice(5)}</Tag>
+                ) : (
+                  v
+                ),
+            },
             {
               title: '操作',
               width: 300,
@@ -228,14 +247,18 @@ export function ChainsView() {
                   <Button size="small" icon={<HistoryOutlined />} onClick={() => openRuns(t)}>
                     记录
                   </Button>
-                  <Button size="small" onClick={() => openEdit(t)}>
-                    编辑
-                  </Button>
-                  <Popconfirm title="确认删除该链模板？" onConfirm={() => void remove(t)}>
-                    <Button size="small" danger>
-                      删除
-                    </Button>
-                  </Popconfirm>
+                  {!isPackChain(t) && (
+                    <>
+                      <Button size="small" onClick={() => openEdit(t)}>
+                        编辑
+                      </Button>
+                      <Popconfirm title="确认删除该链模板？" onConfirm={() => void remove(t)}>
+                        <Button size="small" danger>
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    </>
+                  )}
                 </Space>
               ),
             },

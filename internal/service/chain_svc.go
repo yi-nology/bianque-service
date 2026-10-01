@@ -9,7 +9,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -318,9 +320,50 @@ func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*mo
 	return latest, nil
 }
 
-// List 全量模板。
+// List 单源合并：自定义模板（DB）+ 包声明链（快照，只读——启停归包级插件启停，
+// 编辑/删除对文件定义无意义）。包链以 slug 作 id（custom id 为 32 位短码，无碰撞），
+// created_by="pack:<包名>" 供前端只读标记。装了包链在控制台不可见=能力黑洞
+// （2026-10-01 rd1/106 实弹：用户装 k8s-ops 后在链页找不到集群巡检链）。
 func (s *ChainSvc) List(ctx context.Context) ([]model.ChainTemplate, error) {
-	return repo.ListChainTemplates(ctx, s.db)
+	custom, err := repo.ListChainTemplates(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if s.packChains == nil {
+		return custom, nil
+	}
+	now := time.Now()
+	for slug, def := range s.packChains() {
+		raw, err := yaml.Marshal(def)
+		if err != nil {
+			continue
+		}
+		custom = append(custom, model.ChainTemplate{
+			ID: slug, Slug: slug, Name: def.Name, Description: def.RouteDesc,
+			Spec: raw, Enabled: true, CreatedBy: "pack:" + def.Pack(),
+			CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	sort.Slice(custom, func(i, j int) bool { return custom[i].Slug < custom[j].Slug })
+	return custom, nil
+}
+
+// packChainTemplate 包链的只读模板视图（id=slug）。不存在返回 nil。
+func (s *ChainSvc) packChainTemplate(id string) *model.ChainTemplate {
+	if s.packChains == nil {
+		return nil
+	}
+	def, ok := s.packChains()[id]
+	if !ok {
+		return nil
+	}
+	raw, err := yaml.Marshal(def)
+	if err != nil {
+		return nil
+	}
+	now := time.Now()
+	return &model.ChainTemplate{ID: id, Slug: id, Name: def.Name, Description: def.RouteDesc,
+		Spec: raw, Enabled: true, CreatedBy: "pack:" + def.Pack(), CreatedAt: now, UpdatedAt: now}
 }
 
 // Get 单条。
@@ -333,7 +376,11 @@ func (s *ChainSvc) Get(ctx context.Context, id string) (*model.ChainTemplate, er
 func (s *ChainSvc) Run(ctx context.Context, id, input, host, by string) (*model.Session, error) {
 	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
 	if err != nil {
-		return nil, err
+		// 包声明链不在 DB（id=slug）；文件定义即启用，无独立启停位。
+		tpl = s.packChainTemplate(id)
+		if tpl == nil {
+			return nil, err
+		}
 	}
 	if !tpl.Enabled {
 		return nil, ekiterrors.NewConflictError("链模板已停用，启用后再触发: " + tpl.Slug)

@@ -144,6 +144,10 @@ kill_port() {
 # ——A31 nomcp 第二实例先例的泛化（wait_session/steps_of/events 均随 BASE/E2E_DATA 指向）。
 start_bianque_at() { # $1=端口 $2=配置 env 名 $3=额外交互 env（可空串）
   SAVED_PORT=$PORT; SAVED_BIN=$E2E_BIN; SAVED_DATA=$E2E_DATA; SAVED_LOG=$E2E_LOG; SAVED_BASE=$BASE; SAVED_SQLITE=$BQ_SQLITE_PATH
+  # 记下本段要 export 的夹具名（finish 时拔钉）：start_bianque 经 `export "$1"` 把
+  # 夹具挂在脚本 shell 上，只在此处记住名字才能收得干净（拔钉清单手维护必漏）。
+  AT_EXTRA_ENV=""
+  [ -n "${3-}" ] && AT_EXTRA_ENV="${3%%=*}"
   PORT=$1
   E2E_BIN="bin/bianque-e2e-$PORT"; E2E_DATA="data-e2e-$PORT"; E2E_LOG="/tmp/bianque-e2e-$PORT.log"
   BASE="http://127.0.0.1:${PORT}"
@@ -159,6 +163,12 @@ finish_bianque_at() { # 收第二实例并还原主实例上下文
   # 段后仍挂在脚本 shell——A77 前置重启（b21f518 插入的 start_bianque ""）继承
   # 泄漏 env（匿名 2 问/天+isolation on → 主实例全线 429/403 假红）。收实例即回收。
   unset BQ_AUTH_ISOLATION BQ_ANON_QUOTA BQ_ANON_IP_QUOTA BQ_ANON_FAST
+  # 夹具拔钉泛化（A77 起 12 红根因，2026-10-02 实弹）：A79 的 BQ_MOCK_PLAN 经 _at
+  # export 后泄漏，A77 前置重启的新主实例继承之——故障链规划全部产出 requires_approval
+  # 钉值方案卡死 waiting_approval（wait_session 不视其为终态 → A77/A80/A82/TG 段全线
+  # 「会话未收敛」假红）。凡 _at 启动 export 过的夹具，收实例时一并拔除。
+  [ -n "${AT_EXTRA_ENV:-}" ] && unset "$AT_EXTRA_ENV"
+  AT_EXTRA_ENV=""
 }
 
 start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（缺省 local）
@@ -2859,14 +2869,14 @@ import sys,json
 d=json.load(sys.stdin)['data']
 ps=d.get('profiles') or []
 print(ps[0]['name'] if ps else '')")
-[ -n "$MP_PROF" ] && pass "MP-0 取现役档案名（$MP_PROF）" || fail "MP-0 无档案可引用"
+[ -n "$MP_PROF" ] && pass "MP-0 取现役档案名（${MP_PROF}）" || fail "MP-0 无档案可引用"
 
 MP_SET=$(python3 -c "
 import json,sys
 print(json.dumps({'policies':{'fast':[],'deep':[],'judge':[sys.argv[1]]}}))" "$MP_PROF")
 MP_PUT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/model-policies/update" -d "$MP_SET")
 echo "$MP_PUT" | jget "data.policies.judge[0]" | grep -q "$MP_PROF" \
-  && pass "MP-1 策略保存回读（judge→$MP_PROF）" || fail "MP-1 保存失败: $(echo "$MP_PUT" | head -c 120)"
+  && pass "MP-1 策略保存回读（judge→${MP_PROF}）" || fail "MP-1 保存失败: $(echo "$MP_PUT" | head -c 120)"
 MP_GET=$(curl -s -m 10 "$BASE/api/v1/model-policies")
 echo "$MP_GET" | jget "data.policies.judge[0]" | grep -q "$MP_PROF" && pass "MP-1 GET 回读一致" || fail "MP-1 GET 漂移"
 
@@ -3100,5 +3110,5 @@ pass "P11 接管夹具清理完成"
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"
-[ "$QUIET" = "1" ] && echo "（安静模式：逐条留痕 $RUN_LOG；BQ_E2E_QUIET=0 还原逐条输出）"
+[ "$QUIET" = "1" ] && echo "（安静模式：逐条留痕 ${RUN_LOG}；BQ_E2E_QUIET=0 还原逐条输出）"
 [ $FAIL -eq 0 ]

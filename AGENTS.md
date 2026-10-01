@@ -44,6 +44,9 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   （BQ_EXPERTS_DIR/BQ_KNOWLEDGE_DIR/BQ_RAG_BACKEND=local）+ 沙盘空目录起步由内嵌
   seed 首启落盘——e2e 不再读写本机 `experts/`、`knowledge/` 与共享 Milvus；
   改 e2e 脚本后必须 `bash -n` + 全量跑（批量路径改写曾打进单引号 JSON 体，实弹在案）。
+  跑套件省 token：非 TTY（代理/CI 管道）缺省安静模式——段头+失败全文，逐条 ✅ 折叠进
+  `/tmp/bianque-e2e-<port>-assert.log`；人肉终端保持逐条形态，`BQ_E2E_QUIET=0/1` 可强制
+  （2026-10-02）。查断言细节 grep 该留痕文件，勿重跑全量。
 - 知识库残留治理：`go run ./cmd/bq-kbclean`（缺省 dry-run 清点 e2e/mock 归档残留；
   `--apply [--milvus-addr 127.0.0.1:19530]` 才动手，Milvus 按 file 字段定点删不重建）。
 
@@ -53,3 +56,7 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   since read" 必须重读叠加；提交用 `git add <具体路径>`，**禁止 git add -A**
   （曾卷入 scratch 目录，实弹两次）。
 - 中文文档批量 Edit 后 grep U+FFFD 自检。
+- **macOS bash 3.2 多字节炸弹（2026-10-02 实弹在案）**：shell 脚本里 `$VAR` 后紧跟
+  中文/全角字符（如 `"$MP_PROF）"`），bash 3.2 会把多字节首字节吞进变量名，
+  `set -u` 下直接 `unbound variable` 崩掉整脚本——一律写 `${VAR}` 花括号形态；
+  排查法：正则 `\$[A-Za-z_]\w*(?=[^\x00-\x7f])` 全文扫描。

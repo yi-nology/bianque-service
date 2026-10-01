@@ -2834,7 +2834,7 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 # ── 会话附件面（批次八十三，ATT-*，spec COMPETENCE_UPLIFT_SPEC §2）：先传后绑全链 ──
 # 上传→携附件建会话/注入→user_input 事件带 attachments→下载回读一致→越权/未知 404
 # →条数钳制。注入块内容（文本内联/截断标注）由 attachment_svc 单测钉死，此处弱断言。
-say "A83 会话附件面"
+say "ATT 会话附件面（批次八十三）：先传后绑全链"
 
 printf 'BIANQUE-ATT-CONTENT-8f3a first log line\nsecond line\n' > "$E2E_DATA/att-app.log"
 ATT_UP=$(curl -s -m 10 -X POST "$BASE/api/v1/files" -F "file=@$E2E_DATA/att-app.log;filename=att-app.log")
@@ -2888,7 +2888,7 @@ echo "$ATT_OVER" | grep -q '"code":400' && pass "ATT-6 单消息 6 附件 400 �
 # ── 通用 webhook 事件源平面（批次八十四，WH-*，spec COMPETENCE_UPLIFT_SPEC §3）──
 # 接入管道正路径（模板渲染+机器 creator）与四负路径（坏 token/停用/限频/坏签名）+
 # 密钥重置旧失效 + admin CRUD 守卫。告警 webhook（A2 段）并存不受影响。
-say "A84 通用 webhook 事件源"
+say "WH 通用 webhook 事件源（批次八十四）：管道五段+管理面"
 [ -n "$P11_TOK" ] || P11_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
 
 # WH-1 建源：过滤 level=critical + 模板渲染 + 限频 5/min；密钥仅创建响应返回

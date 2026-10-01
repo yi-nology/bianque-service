@@ -344,6 +344,17 @@ body {
   white-space: nowrap;
 }
 
+/* 资产页通用容器（IM 通道/记忆档案/邀请码/访问日志等 className="page" 的视图）：
+   占满顶栏以下剩余高度、超高内部滚动+统一留白。此前该类无任何样式——内容怼着
+   侧栏边、超出视口被 Content 的 overflow:hidden 静默裁死（对齐设置/审批页的
+   flex:1 + overflowY + padding 形态）。 */
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 28px;
+}
+
 /* 时间线对话化：去点线脊柱（诊断语义由节点卡面承载），节点全宽成对话流——
    用户消息右对齐气泡（UserMessage 自带），引擎/专家卡全宽左侧。 */
 .chat-wrap .ant-timeline .ant-timeline-item-tail {

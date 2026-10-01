@@ -1,7 +1,7 @@
-// IM 通道页（批次八十二，platform/adminOnly）：通道状态卡 + 会话绑定表 + 回环调试
+// IM 通道页（批次八十二，platform/adminOnly）：通道卡片区 + 会话绑定表 + 回环调试
 // 面（注入模拟 IM 发言 / 出站回执流）。真实通道（飞书 WS）经 conf im.channels 配置
 // 拉起，本页只读状态；回环面仅回环通道启用时出现。
-import { App as AntApp, Alert, Button, Card, Col, Flex, Input, Row, Space, Table, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Col, Flex, Input, Row, Space, Table, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -15,6 +15,16 @@ const KIND_LABEL: Record<string, string> = {
   loopback: '回环（调试）',
   lark: '飞书',
 };
+
+// 区块卡右上角的计数角标（空态不显示，避免「共 0 条」噪音）
+function CountExtra({ n }: { n: number }) {
+  if (n <= 0) return null;
+  return (
+    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+      共 {n} 条
+    </Typography.Text>
+  );
+}
 
 export function ImView() {
   const { message } = AntApp.useApp();
@@ -91,8 +101,8 @@ export function ImView() {
 
   return (
     <div className="page">
-      <Flex justify="space-between" align="flex-start" gap={12} style={{ marginBottom: 16 }}>
-        <Typography.Text type="secondary" style={{ fontSize: 12, paddingTop: 4 }}>
+      <Flex justify="space-between" align="center" gap={12} style={{ marginBottom: 12 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
           通道全部以长连接主动连出（无公网回调面），由服务端配置拉起；装包≠开洞。
         </Typography.Text>
         <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
@@ -100,93 +110,89 @@ export function ImView() {
         </Button>
       </Flex>
 
-      <Typography.Title level={5} style={{ marginTop: 0, marginBottom: 8 }}>
-        通道
-      </Typography.Title>
-      {channels.length === 0 ? (
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="未配置通道"
-          description={
-            <span>
-              真实通道在配置文件 <Typography.Text code>im.channels</Typography.Text> 声明后由服务端拉起；本机调试可设环境
-              变量 <Typography.Text code>BQ_IM_LOOPBACK=1</Typography.Text> 启用回环通道。
-            </span>
-          }
-        />
-      ) : (
-        <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
-          {channels.map((c) => (
-            <Col key={c.id}>
-              <Card size="small" style={{ minWidth: 240 }}>
-                <Card.Meta
-                  title={
-                    <Space>
-                      <Tag color={c.running ? 'green' : 'default'}>{c.running ? '运行中' : '未运行'}</Tag>
-                      <span>
-                        {c.id} · {KIND_LABEL[c.kind] ?? c.kind}
-                      </span>
-                    </Space>
-                  }
-                  description={`入口 ${c.entry || 'incident'} · 主机 ${c.host || 'localhost'}${c.expert ? ` · 专家 ${c.expert}` : ' · 自动路由'}`}
-                />
-              </Card>
-            </Col>
-          ))}
-        </Row>
-      )}
-
-      <Typography.Title level={5} style={{ marginTop: 0, marginBottom: 8 }}>
-        会话绑定
-      </Typography.Title>
-      <Table
-        size="small"
-        rowKey="id"
-        columns={bindColumns}
-        dataSource={bindings}
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-        locale={{
-          emptyText: (
-            <div style={{ display: 'grid', placeItems: 'center', padding: '20px 0' }}>
-              <BianqueEmpty />
+      <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Card size="small" title="通道" extra={<CountExtra n={channels.length} />}>
+          {channels.length === 0 ? (
+            // 空态不放插画：下方会话绑定卡已有一个葫芦，同屏双插画重复；此卡主角是指引文案。
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '16px 0' }}>
+              <Typography.Text style={{ fontSize: 13 }}>未配置通道</Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                暂无 IM 会话——用户经通道发言后在此出现
+                真实通道在配置文件 <Typography.Text code>im.channels</Typography.Text> 声明后由服务端拉起；本机调试可设环境
+                变量 <Typography.Text code>BQ_IM_LOOPBACK=1</Typography.Text> 启用回环通道。
               </Typography.Text>
             </div>
-          ),
-        }}
-      />
+          ) : (
+            <Row gutter={[12, 12]}>
+              {channels.map((c) => (
+                <Col key={c.id}>
+                  <Card size="small" style={{ minWidth: 240 }}>
+                    <Card.Meta
+                      title={
+                        <Space>
+                          <Tag color={c.running ? 'green' : 'default'}>{c.running ? '运行中' : '未运行'}</Tag>
+                          <span>
+                            {c.id} · {KIND_LABEL[c.kind] ?? c.kind}
+                          </span>
+                        </Space>
+                      }
+                      description={`入口 ${c.entry || 'incident'} · 主机 ${c.host || 'localhost'}${c.expert ? ` · 专家 ${c.expert}` : ' · 自动路由'}`}
+                    />
+                  </Card>
+                </Col>
+              ))}
+            </Row>
+          )}
+        </Card>
 
-      {hasLoopback && (
-        <Card size="small" title="回环调试（模拟 IM 发言 → 诊断 → 回执）" style={{ marginTop: 12 }}>
-          <Space.Compact style={{ width: '100%', marginBottom: 8 }}>
-            <Input
-              style={{ maxWidth: 200 }}
-              placeholder="模拟用户标识（subject）"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-            />
-            <Input placeholder="发言内容（走诊断全链）" value={text} onChange={(e) => setText(e.target.value)} onPressEnter={() => void inject()} />
-            <Button type="primary" loading={busy} onClick={() => void inject()}>
-              注入
-            </Button>
-          </Space.Compact>
+        <Card size="small" title="会话绑定" extra={<CountExtra n={bindings.length} />}>
           <Table
             size="small"
-            rowKey={(r) => `${r.at}-${r.subject}`}
-            columns={[
-              { title: '时间', dataIndex: 'at', width: 160, render: (v: string) => fmtDateTime(v) },
-              { title: '对象', dataIndex: 'subject', width: 140 },
-              { title: '回投内容', dataIndex: 'text', ellipsis: true },
-            ]}
-            dataSource={outbox}
-            pagination={{ pageSize: 10, showSizeChanger: false }}
-            locale={{ emptyText: '暂无回执' }}
+            rowKey="id"
+            columns={bindColumns}
+            dataSource={bindings}
+            pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
+            locale={{
+              emptyText: (
+                <div style={{ display: 'grid', placeItems: 'center', padding: '20px 0' }}>
+                  <BianqueEmpty />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    暂无 IM 会话——用户经通道发言后在此出现
+                  </Typography.Text>
+                </div>
+              ),
+            }}
           />
         </Card>
-      )}
+
+        {hasLoopback && (
+          <Card size="small" title="回环调试（模拟 IM 发言 → 诊断 → 回执）">
+            <Space.Compact style={{ width: '100%', marginBottom: 8 }}>
+              <Input
+                style={{ maxWidth: 200 }}
+                placeholder="模拟用户标识（subject）"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+              />
+              <Input placeholder="发言内容（走诊断全链）" value={text} onChange={(e) => setText(e.target.value)} onPressEnter={() => void inject()} />
+              <Button type="primary" loading={busy} onClick={() => void inject()}>
+                注入
+              </Button>
+            </Space.Compact>
+            <Table
+              size="small"
+              rowKey={(r) => `${r.at}-${r.subject}`}
+              columns={[
+                { title: '时间', dataIndex: 'at', width: 160, render: (v: string) => fmtDateTime(v) },
+                { title: '对象', dataIndex: 'subject', width: 140 },
+                { title: '回投内容', dataIndex: 'text', ellipsis: true },
+              ]}
+              dataSource={outbox}
+              pagination={{ pageSize: 10, showSizeChanger: false }}
+              locale={{ emptyText: '暂无回执' }}
+            />
+          </Card>
+        )}
+      </Space>
     </div>
   );
 }

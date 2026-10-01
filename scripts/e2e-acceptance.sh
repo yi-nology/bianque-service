@@ -154,15 +154,11 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   kill_port "$PORT"
   sleep 1; rm -rf "$E2E_DATA"
   mkdir -p "$E2E_DATA" # 凭证主密钥落盘目录=sqlite 同目录（main 派生），此处为旧版本兼容兜底
-  # 沙盘专家源=当前仓 experts 根下的包目录快照（_staging/_trash 运行时目录跳过；空仓时
-  # 留空目录由内嵌 seed 首启落盘）；知识库空目录起步（K2 探针文档确定性命中）。
-  SRC_EXPERTS="$ROOT/experts"
+  # 沙盘专家目录**空目录起步**：首启由内嵌 seed 落盘（_shared + os-basics 1.3.0 含
+  # 快查链）——测试面=二进制实际分发物（发什么测什么），并彻底摆脱对本机 experts/
+  # 状态（用户手改/社区接管/装卸 market 包如 oo-devops）的依赖；知识库空目录起步
+  # （K2 探针文档确定性命中）。
   mkdir -p "$E2E_EXPERTS" "$BQ_KNOWLEDGE_DIR"
-  for __d in "$SRC_EXPERTS"/*/; do
-    [ -d "$__d" ] || continue
-    __name=$(basename "$__d")
-    [ "$__name" = "_staging" ] || [ "$__name" = "_trash" ] || cp -R "$__d" "$E2E_EXPERTS/$__name"
-  done
   export BQ_LLM_MOCK=1
   # mock 响应延时：热身后整轮仅数百毫秒，running 窗口抓不住（A38/A39 轮询必然落空）。
   # 拉长 mock 响应而不改语义；ctx 取消即中断，不影响取消/接管的收敛时序断言。

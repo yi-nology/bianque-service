@@ -286,3 +286,47 @@ func TestPluginCoreTakeover(t *testing.T) {
 		t.Fatalf("接管应触发一次 reload，得到 %d", len(*calls))
 	}
 }
+
+// TestSeedCoreRegistersMarketSource 落盘式 market 包（harvest/install --dest/手工拷贝，
+// 目录带 provenance.json）重启后按快照声明的 market 登记——此前硬编码 core 导致
+// 插件页错档、卸载/禁用保护语义与目录事实不一致。
+func TestSeedCoreRegistersMarketSource(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: "specialists/x", Name: "X", Layer: "expert", Kind: agents.KindEngine},
+	}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.store.Store(&agents.Snapshot{Reg: reg, Metas: []agents.PackMeta{
+		{Name: "os-basics", Source: agents.PackSourceCore},
+		{Name: "oo-devops", Source: agents.PackSourceMarket, Origin: "openocta.com"},
+	}})
+	if err := svc.SeedCore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	core, err := repo.GetPlugin(ctx, svc.db, "os-basics")
+	if err != nil || core == nil || core.Source != agents.PackSourceCore {
+		t.Fatalf("seed 包应登记 core: %+v %v", core, err)
+	}
+	market, err := repo.GetPlugin(ctx, svc.db, "oo-devops")
+	if err != nil || market == nil || market.Source != agents.PackSourceMarket {
+		t.Fatalf("落盘 market 包应登记 market: %+v %v", market, err)
+	}
+	if market.Origin != "openocta.com" {
+		t.Fatalf("market 登记应带 Origin，得到 %q", market.Origin)
+	}
+	// 幂等：已有行（含接管后的 market os-basics）不被 boot 重置回 core。
+	if err := repo.UpsertPlugin(ctx, svc.db, &model.Plugin{Name: "os-basics", Source: agents.PackSourceMarket,
+		Origin: "github.com", Version: "1.3.0", APIVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SeedCore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := repo.GetPlugin(ctx, svc.db, "os-basics")
+	if row.Source != agents.PackSourceMarket || row.Version != "1.3.0" {
+		t.Fatalf("boot 播种不得覆盖已有 market 行: %+v", row)
+	}
+}

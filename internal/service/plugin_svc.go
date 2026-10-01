@@ -81,8 +81,11 @@ func (s *PluginSvc) SetReload(fn func(ctx context.Context) error) { s.reload = f
 // SetMirrorDir 注入市场镜像目录（浏览安装源；可选）。
 func (s *PluginSvc) SetMirrorDir(dir string) { s.mirrorDir = dir }
 
-// SeedCore boot 播种：当前快照装配里的全部包按 core 登记（幂等；已有行不覆盖——
-// market 升级写入的版本等不被 boot 重置）。
+// SeedCore boot 播种：快照装配里未登记的包按**快照声明的来源**登记（幂等；已有行
+// 不覆盖——market 升级写入的版本等不被 boot 重置）。此前硬编码 core：经 harvest/
+// install --dest/手工落盘进 experts/ 的 market 包（目录带 provenance.json，装载
+// meta.Source=market）重启后被误登记为 core——插件页显示错档，卸载/禁用保护语义
+// 与目录事实不一致（2026-10-01 修）。
 func (s *PluginSvc) SeedCore(ctx context.Context) error {
 	snap := s.store.Load()
 	if snap == nil {
@@ -96,7 +99,7 @@ func (s *PluginSvc) SeedCore(ctx context.Context) error {
 			continue
 		}
 		if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{
-			Name: m.Name, Source: agents.PackSourceCore, Origin: m.Origin, Version: m.Version,
+			Name: m.Name, Source: m.Source, Origin: m.Origin, Version: m.Version,
 			APIVersion: m.APIVersion, InstalledAt: now, UpdatedAt: now,
 		}); err != nil {
 			return err

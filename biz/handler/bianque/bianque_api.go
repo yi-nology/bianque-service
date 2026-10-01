@@ -22,6 +22,7 @@ import (
 	accesslog "git.enjoye.top/enjoydream/bianque/biz/model/accesslog"
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
+	artifact "git.enjoye.top/enjoydream/bianque/biz/model/artifact"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	auth "git.enjoye.top/enjoydream/bianque/biz/model/auth"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
@@ -2875,4 +2876,92 @@ func ListWebhookEvents(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	mw.SuccessResp(c, &webhook.WebhookEventList{Items: items})
+}
+
+// RegisterSessionArtifact 产物登记（批次八十六）：同 (session, kind, title) 同产物
+// 重复登记即追加版本；写语义走 manageGuard（属主或 admin；导出按钮与集成方同口）。
+// @router /api/v1/sessions/:session_id/artifacts [POST]
+func RegisterSessionArtifact(ctx context.Context, c *app.RequestContext) {
+	var req artifact.RegisterArtifactReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	artifactID, seq, err := deps.Artifacts.Register(ctx, service.RegisterInput{
+		SessionID: req.SessionID, Kind: req.Kind, Title: req.Title,
+		MimeType: req.MimeType, Content: req.Content, Reason: req.Reason,
+		Creator: viewerOf(c).Identity,
+	})
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &artifact.RegisterArtifactView{ArtifactID: artifactID, Seq: int32(seq), Created: seq == 1})
+}
+
+// ListSessionArtifacts 会话产物聚合（读语义 sessGuard；版本列表最新在前，不含内容体）。
+// @router /api/v1/sessions/:session_id/artifacts [GET]
+func ListSessionArtifacts(ctx context.Context, c *app.RequestContext) {
+	var req artifact.ListSessionArtifactsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	views, err := deps.Artifacts.List(ctx, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*artifact.ArtifactItemView, 0, len(views))
+	for _, v := range views {
+		versions := make([]*artifact.ArtifactVersionView, 0, len(v.Versions))
+		for _, ver := range v.Versions {
+			versions = append(versions, &artifact.ArtifactVersionView{
+				Seq: int32(ver.Seq), MimeType: ver.MimeType, Size: int32(ver.Size),
+				Reason: ver.Reason, CreatedAt: ver.CreatedAt,
+			})
+		}
+		items = append(items, &artifact.ArtifactItemView{
+			ArtifactID: v.ArtifactID, Kind: v.Kind, Title: v.Title,
+			LatestSeq: int32(v.LatestSeq), CreatedBy: v.CreatedBy,
+			CreatedAt: v.CreatedAt, Versions: versions,
+		})
+	}
+	mw.SuccessResp(c, &artifact.ArtifactListView{Items: items})
+}
+
+// DownloadArtifact 产物版本下载（体直写例外：裸流+Content-Disposition——同附件下载
+// 先例；归属=产物所属会话的 CanView，机器会话对匿名同样 403）。
+// @router /api/v1/artifacts/:artifact_id [GET]
+func DownloadArtifact(ctx context.Context, c *app.RequestContext) {
+	var req artifact.DownloadArtifactReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	content, err := deps.Artifacts.OpenVersion(ctx, req.ArtifactID, int(req.GetVersion()))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	viewer := viewerOf(c)
+	ok, gerr := deps.Sessions.CanView(ctx, content.SessionID, viewer)
+	if gerr != nil {
+		mw.Fail(ctx, c, gerr)
+		return
+	}
+	if !ok {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该产物"))
+		return
+	}
+	name := fmt.Sprintf("%s.v%d", content.Title, content.Seq)
+	if disp := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disp != "" {
+		c.Header("Content-Disposition", disp)
+	}
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(c.Response.BodyWriter(), content.Content)
 }

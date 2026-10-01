@@ -186,16 +186,28 @@ attachments:
   群附件入站（事件含附件元数据+模板正文）、回投 chat_type=group；A84 1:1 段回归。
 - 出站回投群卡片（报告富文本/产物回投）留批次八十六 Artifacts 接线，不在本批。
 
-## §5 批次八十六：Artifacts 产物面
+## §5 批次八十六：Artifacts 产物面（已实现，2026-10-01）
 
-- `bq_artifact`（session_id/kind[file|code|image|report-section]/title/created_by）
-  + `bq_artifact_version`（artifact_id/seq/content 或 path/mime/size/create_reason）
-  两表，版本追加式（对齐 Event append-only 纪律）。
-- 产出路径一：专家报告的结构化产物段（现有 charts JSON 的推广）；路径二：工具
-  执行产物登记（skill/MCP 声明 produces 语义，先平台侧白名单登记不做猜测）。
-- 会话时间线「产物组」卡片：版本列表+预览（文本/图片/代码高亮）+下载；八十五的
-  群回投在此接线（artifact_delivery 对标）。
-- 验收：带产物会话 e2e+版本迭代链（同 artifact 两版本）+越权 404。
+- **两表**：bq_artifact（artifact_id 公开 ID/session/case/kind/title/latest_seq/
+  created_by）+ bq_artifact_version（artifact_id+seq 唯一/mime/size/content 内联
+  256KB 上限/reason/creator），版本追加式对齐 Event 纪律。同 (session, kind,
+  title) 即同一产物，重复登记 seq+1。
+- **kind 白名单**：script|report|data|file；mime 客户端声明限文本族，缺省按种类
+  （report→text/markdown、script→text/x-script）。二进制产物不在此面（走附件输入
+  通道）；超 256KB 拒绝（登记端明确 400，不静默剪）。
+- **端点**：POST /sessions/:id/artifacts（manageGuard 写语义：报告导出按钮与
+  webhook/链集成同口）+ GET /sessions/:id/artifacts（sessGuard 聚合列表，版本最新
+  在前）+ GET /artifacts/:artifact_id?version=N（体直写下载，归属随会话 CanView，
+  文件名 title.vN）。
+- **事件化**：登记即发布 artifact_registered（payload: artifact_id/kind/title/
+  seq/mime/size/reason）——时间线产物卡（kind 色标+标题+版本+体积+下载）与 SSE
+  实时刷新同一事件源；⌘F 可检索产物名。
+- **产出路径 v1**：报告卡「导出为产物」按钮（FinalReport Markdown → report 产物，
+  重复导出=新版本）+ 显式登记 API（webhook/自动化/链集成方把工具产物登记进会话）。
+  报告 markdown 猜测式自动提取（脚本块等）留 v2——不做猜测式解析。
+- **IM 群回投接线**留后续（IM 出站目前纯文本；产物以链接/卡片回投需富文本消息体）。
+- e2e AR-*：版本链（seq 1→2）/聚合列表/默认最新+指定版本下载/非法 kind/超限 400/
+  未知 404/事件落痕；归属守卫 403 由 handler+ISO 段语义覆盖（主实例隔离关不重复验）。
 
 ## §6 批次八十七：模型访问策略+配额成本
 

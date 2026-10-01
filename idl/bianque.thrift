@@ -31,6 +31,7 @@ include "memory.thrift"
 include "im.thrift"
 include "file.thrift"
 include "webhook.thrift"
+include "artifact.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -377,4 +378,14 @@ service BianqueAPI {
     webhook.ResetSecretView ResetWebhookSecret(1: webhook.SourceNameReq req) (api.post="/api/v1/webhook-sources/:name/reset-secret")
 
     webhook.WebhookEventList ListWebhookEvents(1: webhook.ListWebhookEventsReq req) (api.get="/api/v1/webhook-sources/:name/events")
+
+    // ─── 会话产物面（批次八十六，spec docs/COMPETENCE_UPLIFT_SPEC.md §5）───
+    // 登记（或同产物追加版本；manageGuard 写语义）
+    artifact.RegisterArtifactView RegisterSessionArtifact(1: artifact.RegisterArtifactReq req) (api.post="/api/v1/sessions/:session_id/artifacts")
+
+    // 会话产物聚合列表（sessGuard 读语义）
+    artifact.ArtifactListView ListSessionArtifacts(1: artifact.ListSessionArtifactsReq req) (api.get="/api/v1/sessions/:session_id/artifacts")
+
+    // 版本下载（体直写例外：裸流+Content-Disposition；归属随会话 CanView；?version=N 缺省最新）
+    common.EmptyResp DownloadArtifact(1: artifact.DownloadArtifactReq req) (api.get="/api/v1/artifacts/:artifact_id")
 }

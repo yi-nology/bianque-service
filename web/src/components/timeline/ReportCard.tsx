@@ -3,10 +3,12 @@
 // 同文本二次渲染（视图切换/重开会话）经 revealed 缓存秒出，不再重播。
 // 质量反馈（批次四十七，对标 ZCode feedback 现场预填）：卡片尾部「有帮助/有问题」
 // 一键提交，问题反馈可附备注；会话/案例/报告快照由服务端补齐，可溯源。
-import { App as AntApp, Button, Card, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Space, Tag, Typography } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
+import { registerArtifact } from '../../api/artifacts';
+import { errMsg } from '../../api/client';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { copyText } from '../../utils/clipboard';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
@@ -32,20 +34,46 @@ export function ReportCard({
   const { message } = AntApp.useApp();
   const { text, typing } = useTypewriter(markdown, animate !== false);
 
+  // 导出为会话产物（批次八十六）：报告 Markdown 版本化入库（同标题重复导出=新版本），
+  // 时间线出产物卡、可下载、可被 IM/webhook 链路引用。
+  const [exporting, setExporting] = useState(false);
+  const exportArtifact = () => {
+    if (!sessionID) return;
+    setExporting(true);
+    void registerArtifact({
+      sessionID,
+      kind: 'report',
+      title: '诊断报告',
+      content: markdown,
+      mime_type: 'text/markdown',
+      reason: 'export',
+    })
+      .then((r) => message.success(`已导出为会话产物（v${r.seq}，时间线可见可下载）`))
+      .catch((e) => message.error(errMsg(e, '导出失败')))
+      .finally(() => setExporting(false));
+  };
+
   return (
     <Card
       size="small"
       title="处理报告"
       extra={
-        <Button
-          size="small"
-          icon={<CopyOutlined />}
-          onClick={() => {
-            void copyText(markdown).then(() => message.success('报告 Markdown 已复制'));
-          }}
-        >
-          复制
-        </Button>
+        <Space size={6}>
+          {sessionID && (
+            <Button size="small" loading={exporting} onClick={exportArtifact}>
+              导出为产物
+            </Button>
+          )}
+          <Button
+            size="small"
+            icon={<CopyOutlined />}
+            onClick={() => {
+              void copyText(markdown).then(() => message.success('报告 Markdown 已复制'));
+            }}
+          >
+            复制
+          </Button>
+        </Space>
       }
     >
       {/* 复制永远给全文；揭示未完成时容器挂 typing 类，行尾光标由 CSS ::after 接管（react-markdown 不渲染内联 HTML）。

@@ -636,3 +636,38 @@ type WebhookEvent struct {
 }
 
 func (WebhookEvent) TableName() string { return "bq_webhook_event" }
+
+// Artifact 会话产物（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5，对标 CubePlex
+// artifacts 版本化交付物）：会话内可下载/可迭代的交付文件——报告导出、脚本、
+// 数据件、显式登记的工具产物。同 (session, kind, title) 视为同一产物，重复登记
+// 即追加版本（latest_seq 缓存当前版本号）；内容内联存储（文本类，上限 256KB），
+// append-only 对齐 Event 纪律。
+type Artifact struct {
+	ID        uint64    `json:"id"`
+	ArtifactID string   `gorm:"size:32;uniqueIndex" json:"artifact_id"`
+	SessionID string    `gorm:"size:64;index:idx_bq_artifact_session,priority:1" json:"session_id"`
+	CaseID    string    `gorm:"size:64" json:"case_id,omitempty"`
+	Kind      string    `gorm:"size:16;index:idx_bq_artifact_session,priority:2" json:"kind"` // script|report|data|file
+	Title     string    `gorm:"size:128" json:"title"`
+	LatestSeq int       `json:"latest_seq"`
+	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (Artifact) TableName() string { return "bq_artifact" }
+
+// ArtifactVersion 产物版本（追加式；unique (artifact_id, seq)）。
+type ArtifactVersion struct {
+	ID        uint64    `json:"id"`
+	ArtifactID string   `gorm:"size:32;uniqueIndex:uq_artifact_version,priority:1" json:"artifact_id"`
+	Seq       int       `gorm:"uniqueIndex:uq_artifact_version,priority:2" json:"seq"`
+	MimeType  string    `gorm:"size:128" json:"mime_type"`
+	Size      int       `json:"size"`
+	Content   string    `gorm:"type:text" json:"-"`
+	Reason    string    `gorm:"size:32" json:"reason,omitempty"` // export|manual|tool
+	Creator   string    `gorm:"size:64" json:"creator,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (ArtifactVersion) TableName() string { return "bq_artifact_version" }

@@ -277,6 +277,15 @@ export type TimelineItem =
       confidence: string;
       ev: WireEvent;
     }
+  | {
+      kind: 'artifact'; // 会话产物登记卡（批次八十六：版本化交付物，下载走产物端点）
+      artifactID: string;
+      artifactKind: string; // script|report|data|file
+      title: string;
+      seq: number;
+      size: number;
+      ev: WireEvent;
+    }
   | { kind: 'report'; markdown: string };
 
 // 定时化建议草稿（automation_suggested 事件 payload 镜像）：可直接预填进自动化抽屉。

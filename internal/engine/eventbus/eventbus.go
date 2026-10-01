@@ -96,6 +96,11 @@ const (
 	// 无独立可观测事件——补一条显式留痕（keyword/question 随 payload）。
 	EventClarifyAsked = "clarify_asked"
 
+	// 会话产物登记（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5）：版本化交付物
+	// 落库即发布（artifact_id/kind/title/seq/mime/size 随 payload）——时间线产物卡
+	// 与 SSE 实时刷新同一事件源。
+	EventArtifactRegistered = "artifact_registered"
+
 	// 平台化插拔审计事件（spec §4 操作审计）：无会话归属的系统级事件——启停/重载
 	// 的操作者/时间/slug 落台账，与决策树留痕同一套台账哲学。
 	EventExpertToggled   = "expert_toggled"

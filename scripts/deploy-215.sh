@@ -37,7 +37,7 @@ echo "── 部署版本 ${VER}（模式: ${MODE}）"
 # ── 本地构建 ──
 echo "── 交叉编译（内嵌控制台 + tools）"
 make release-standalone >/dev/null
-[ -x tools/dist/bianque-tools-linux-amd64 ] || make -C tools build >/dev/null
+[ -x tools/dist/bianque-tools-linux-amd64 ] || make -C tools cross >/dev/null
 
 if [ "${MODE}" = "image" ]; then
   echo "── 本地 buildx 镜像构建（复用 Dockerfile，tag: bianque:${VER}）"

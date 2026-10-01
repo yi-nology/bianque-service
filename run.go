@@ -674,6 +674,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
 
+	// 会话产物面（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5）：登记即发布
+	// artifact_registered（时间线产物卡与 SSE 实时刷新同一事件源）。
+	artifactSvc := service.NewArtifactSvc(db)
+	artifactSvc.SetPublisher(func(sessionID, caseID string, payload map[string]any) {
+		sched.Publish(sessionID, caseID, nil, eventbus.EventArtifactRegistered, "info", payload)
+	})
+
 	// 治理与通知组：执行侧就绪后推一遍「文件基座⊕DB 覆盖」（settings 页保存过则重启保持；
 	// 无覆盖时幂等重推文件值）。此后设置页保存经各 setter 热生效（spec 2026-09-20-console-settings-page）。
 	settingsSvc.AttachGovernance(approvals, sched, notify)
@@ -1112,7 +1119,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
-		Files: attSvc, Webhooks: webhookSvc,
+		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
 		OAuth: oauthMgr,
 		Authn: authn, TrustedProxies: trustedNets,
 	})

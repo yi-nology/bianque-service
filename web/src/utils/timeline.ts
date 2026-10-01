@@ -582,6 +582,21 @@ export function buildTimeline(
         items.push({ kind: 'notice', ...auditNotice(ev), ev });
         break;
 
+      case 'artifact_registered': {
+        // 会话产物登记（批次八十六）：版本化交付物卡——同产物多版本各自成卡（带 seq）。
+        flushGroup();
+        items.push({
+          kind: 'artifact',
+          artifactID: str(ev.payload?.artifact_id),
+          artifactKind: str(ev.payload?.kind) || 'file',
+          title: str(ev.payload?.title) || '（未命名产物）',
+          seq: Number(ev.payload?.seq) || 1,
+          size: Number(ev.payload?.size) || 0,
+          ev,
+        });
+        break;
+      }
+
       case 'alert_received':
         flushGroup();
         items.push({ kind: 'notice', ...alertNotice(ev), ev });

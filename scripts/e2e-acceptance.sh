@@ -2831,6 +2831,46 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG9_SID'")" = "0" ]   && pass "TG-9 机器路径不置待确认位" || fail "TG-9 机器路径不应反问"
 
 
+# ── 会话产物面（批次八十六，AR-*，spec COMPETENCE_UPLIFT_SPEC §5）：版本化交付物 ──
+# 登记→同产物追加版本（seq 链）→聚合列表→最新/指定版本下载→非法 kind/超限 400→
+# 未知产物 404→artifact_registered 事件落痕。归属守卫（sessGuard/CanView）由
+# handler 承担且 403 语义在 ISO 段已验，此处不重复。
+say "AR 会话产物面（批次八十六）：版本化交付物"
+AR_SID=$(create_session "AR 产物验证：看下系统负载" query localhost)
+[ "$(wait_session "$AR_SID" 90)" = "succeeded" ] && pass "AR-0 载体会话 succeeded" || fail "AR-0 会话未收敛: $AR_SID"
+
+AR_REG1=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" \
+  -d '{"kind":"report","title":"负载诊断报告","content":"# 负载报告 v1\nloadavg 高","mime_type":"text/markdown","reason":"export"}')
+AR_AID=$(echo "$AR_REG1" | jget "data.artifact_id")
+[ -n "$AR_AID" ] && [ "$(echo "$AR_REG1" | jget "data.seq")" = "1" ] \
+  && pass "AR-1 首版登记 seq=1" || fail "AR-1 登记失败: $(echo "$AR_REG1" | head -c 120)"
+AR_REG2=$(python3 -c "
+import json,sys
+print(json.dumps({'kind':'report','title':'负载诊断报告','content':'# 负载报告 v2\n已定位到 CPU 满载','mime_type':'text/markdown','reason':'export'},ensure_ascii=False))")
+AR_SEQ2=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" -d "$AR_REG2" | jget "data.seq")
+[ "$AR_SEQ2" = "2" ] && pass "AR-1 同产物重复登记追加 v2" || fail "AR-1 版本链断裂: seq=$AR_SEQ2"
+[ "$(events "$AR_SID" "type='artifact_registered'")" = "2" ] \
+  && pass "AR-1 artifact_registered 事件落痕" || fail "AR-1 事件缺失"
+
+AR_LIST=$(curl -s -m 10 "$BASE/api/v1/sessions/$AR_SID/artifacts")
+[ "$(echo "$AR_LIST" | jget "data.items[0].latest_seq")" = "2" ] \
+  && [ "$(echo "$AR_LIST" | jget "data.items[0].versions[0].seq")" = "2" ] \
+  && pass "AR-2 聚合列表（latest_seq 与版本倒序）" || fail "AR-2 列表异常: $(echo "$AR_LIST" | head -c 120)"
+
+AR_DL2=$(curl -s -m 10 "$BASE/api/v1/artifacts/$AR_AID")
+echo "$AR_DL2" | grep -q "v2" && pass "AR-3 默认下载=最新版" || fail "AR-3 内容不符: $(echo "$AR_DL2" | head -c 60)"
+AR_DL1=$(curl -s -m 10 "$BASE/api/v1/artifacts/$AR_AID?version=1")
+echo "$AR_DL1" | grep -q "v1" && pass "AR-3 指定版本下载" || fail "AR-3 v1 内容不符"
+
+AR_BADKIND=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" \
+  -d '{"kind":"wat","title":"x","content":"y"}')
+echo "$AR_BADKIND" | grep -q '"code":400' && pass "AR-4 非法 kind 400" || fail "AR-4 应 400: $AR_BADKIND"
+python3 -c "print('{\"kind\":\"file\",\"title\":\"大件\",\"content\":\"'+'x'*270336+'\"}')" > "$E2E_DATA/ar-big.json"
+AR_BIG=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" -d @"$E2E_DATA/ar-big.json")
+echo "$AR_BIG" | grep -q '"code":400' && pass "AR-4 超限 400（>256KB）" || fail "AR-4 应 400: $(echo "$AR_BIG" | head -c 80)"
+AR_NF=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$BASE/api/v1/artifacts/deadbeefdeadbeefdeadbeefdeadbeef")
+[ "$AR_NF" = "404" ] && pass "AR-5 未知产物 404" || fail "AR-5 应 404: $AR_NF"
+
 # ── 会话附件面（批次八十三，ATT-*，spec COMPETENCE_UPLIFT_SPEC §2）：先传后绑全链 ──
 # 上传→携附件建会话/注入→user_input 事件带 attachments→下载回读一致→越权/未知 404
 # →条数钳制。注入块内容（文本内联/截断标注）由 attachment_svc 单测钉死，此处弱断言。

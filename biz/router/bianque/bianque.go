@@ -96,6 +96,8 @@ func Register(r *server.Hertz) {
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), bianque.GetSession)...)
 			_session_id := _sessions.Group("/:session_id", _session_idMw()...)
+			_session_id.GET("/artifacts", append(_listsessionartifactsMw(), bianque.ListSessionArtifacts)...)
+			_session_id.POST("/artifacts", append(_registersessionartifactMw(), bianque.RegisterSessionArtifact)...)
 			_session_id.POST("/cancel", append(_cancelsessionMw(), bianque.CancelSession)...)
 			_session_id.POST("/compact", append(_compactsessionMw(), bianque.CompactSession)...)
 			_session_id.POST("/delete", append(_deletesessionMw(), bianque.DeleteSession)...)
@@ -140,6 +142,10 @@ func Register(r *server.Hertz) {
 			{
 				_approvals0 := _v1.Group("/approvals", _approvals0Mw()...)
 				_approvals0.GET("/:approval_id", append(_getapprovalMw(), bianque.GetApproval)...)
+			}
+			{
+				_artifacts := _v1.Group("/artifacts", _artifactsMw()...)
+				_artifacts.GET("/:artifact_id", append(_downloadartifactMw(), bianque.DownloadArtifact)...)
 			}
 			{
 				_auth := _v1.Group("/auth", _authMw()...)

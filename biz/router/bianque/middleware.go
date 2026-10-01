@@ -795,3 +795,23 @@ func _ingestwebhookMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _listsessionartifactsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _registersessionartifactMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _artifactsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _downloadartifactMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

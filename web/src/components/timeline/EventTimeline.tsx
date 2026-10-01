@@ -34,6 +34,7 @@ import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
 import { UserMessage } from './UserMessage';
 import VerdictCard from './VerdictCard';
+import { ArtifactCard } from './ArtifactCard';
 
 // 时间线条目入场：新节点（实时推送或首次回放）挂载时淡入上移一次；
 // 已渲染节点因 key 稳定不重挂、不会重播。
@@ -158,6 +159,8 @@ function findTextOf(it: TimelineItem): string {
       return `${it.approval.request_type} ${it.approval.status}`;
     case 'automation-suggest':
       return `${it.draft.title} ${it.draft.input}`;
+    case 'artifact':
+      return `${it.title} v${it.seq}`;
     case 'report':
       return it.markdown;
     default:
@@ -256,6 +259,8 @@ function toTimelineItem(
       };
     case 'verdict':
       return { color: 'cyan', children: fadeUp(<VerdictCard node={item} />) };
+    case 'artifact':
+      return { color: 'gold', children: fadeUp(<ArtifactCard item={item} />) };
     case 'report':
       return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} verdicts={verdicts} charts={charts} />) };
   }

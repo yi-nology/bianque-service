@@ -729,6 +729,10 @@ func expandMCPRefs(c *Config) {
 //   - BQ_SERVER_PORT     → server.port（e2e/并行实例避开端口冲突）
 //   - BQ_SQLITE_PATH     → storage.sqlite.path（e2e 与本机实例数据目录隔离——此前共用 data/
 //     致两个 e2e 或 e2e×用户实例互踩：脚本 pkill/清库会波及对方）
+//   - BQ_EXPERTS_DIR     → experts.dir（e2e 全沙盘化：文件级夹具改动不落用户 experts/，
+//     与 BQ_SQLITE_PATH 同族的隔离件——K2 检索污染/P10 直改文件互踩的根因）
+//   - BQ_KNOWLEDGE_DIR   → knowledge.dir（同上：e2e 归档不进用户知识库，用户库存量
+//     也不把 e2e 探针文档挤出命中）
 func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_APPROVAL_SECRET"); v != "" {
 		c.Approval.Secret = v
@@ -783,6 +787,15 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("BQ_SQLITE_PATH"); v != "" {
 		c.Storage.SQLite.Path = v
+	}
+	if v := os.Getenv("BQ_EXPERTS_DIR"); v != "" {
+		c.Experts.Dir = v
+	}
+	if v := os.Getenv("BQ_KNOWLEDGE_DIR"); v != "" {
+		c.Knowledge.Dir = v
+	}
+	if v := os.Getenv("BQ_RAG_BACKEND"); v != "" {
+		c.RAG.Backend = v // e2e 沙盘强制 local：不把测试文档灌进共享 Milvus 集合
 	}
 	if v := os.Getenv("BQ_CHAIN_ALLOW_EXECUTE"); v == "1" || strings.EqualFold(v, "true") {
 		c.Chain.AllowExecute = true // 链内 execute 节点总闸（缺省关；e2e 正路径用）

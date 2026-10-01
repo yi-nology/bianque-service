@@ -21,6 +21,13 @@ BASE="http://127.0.0.1:${PORT}"
 # 与本机 bin/bianque 用户实例也彻底无关。
 E2E_BIN="${BQ_E2E_BIN:-bin/bianque-e2e-$PORT}"
 E2E_DATA="${BQ_E2E_DATA:-data-e2e-$PORT}"
+# 全沙盘化（与 BQ_SQLITE_PATH 同族隔离件）：e2e 的包目录/知识库独立于用户运行时——
+# P10/P11 直改文件、飞轮归档、_trash 全落沙盘；用户专家目录与 etc/knowledge 不再被
+# e2e 写穿，用户库存量也不把 e2e 探针文档挤出命中（K2 检索污染根因）。
+E2E_EXPERTS="${BQ_E2E_EXPERTS:-$ROOT/$E2E_DATA/experts}"
+export BQ_EXPERTS_DIR="$E2E_EXPERTS"
+export BQ_KNOWLEDGE_DIR="${BQ_E2E_KNOWLEDGE:-$ROOT/$E2E_DATA/knowledge}"
+export E2E_EXPERTS
 export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
 E2E_LOG="/tmp/bianque-e2e-$PORT.log"
 PASS=0; FAIL=0
@@ -147,6 +154,15 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   kill_port "$PORT"
   sleep 1; rm -rf "$E2E_DATA"
   mkdir -p "$E2E_DATA" # 凭证主密钥落盘目录=sqlite 同目录（main 派生），此处为旧版本兼容兜底
+  # 沙盘专家源=当前仓 experts 根下的包目录快照（_staging/_trash 运行时目录跳过；空仓时
+  # 留空目录由内嵌 seed 首启落盘）；知识库空目录起步（K2 探针文档确定性命中）。
+  SRC_EXPERTS="$ROOT/experts"
+  mkdir -p "$E2E_EXPERTS" "$BQ_KNOWLEDGE_DIR"
+  for __d in "$SRC_EXPERTS"/*/; do
+    [ -d "$__d" ] || continue
+    __name=$(basename "$__d")
+    [ "$__name" = "_staging" ] || [ "$__name" = "_trash" ] || cp -R "$__d" "$E2E_EXPERTS/$__name"
+  done
   export BQ_LLM_MOCK=1
   # mock 响应延时：热身后整轮仅数百毫秒，running 窗口抓不住（A38/A39 轮询必然落空）。
   # 拉长 mock 响应而不改语义；ctx 取消即中断，不影响取消/接管的收敛时序断言。
@@ -165,6 +181,9 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   export BQ_TOOLS_BIN="${BQ_TOOLS_BIN:-$(pwd)/tools/dist/bianque-tools}"
   # 链内 execute 节点总闸（spec §14；沙盘显式开闸跑审批→执行正路径；生产缺省仍关）
   export BQ_CHAIN_ALLOW_EXECUTE="${BQ_CHAIN_ALLOW_EXECUTE:-1}"
+  # RAG 后端强制 local：e2e 检索确定性（沙盘知识目录起步为空）+ 不把测试文档灌进
+  # 共享 Milvus 集合（此前 rag.backend=milvus 时 e2e 持续污染生产向量库）
+  export BQ_RAG_BACKEND="${BQ_RAG_BACKEND:-local}"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
@@ -384,14 +403,14 @@ CODE3=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: ap
 [ "$CODE3" = "403" ] && pass "P3 基座停用 403" || fail "P3 基座停用应 403（实际 ${CODE3}）"
 
 # P4 拷 mock 领域包→重载→名册出现→路由可达（零编译插拔核心闭环）
-mkdir -p experts/demo-k8s/demo/demo
-cat > experts/demo-k8s/pack.yaml <<'YAML'
+mkdir -p "$E2E_EXPERTS"/demo-k8s/demo/demo
+cat > "$E2E_EXPERTS"/demo-k8s/pack.yaml <<'YAML'
 api_version: 1
 name: demo-k8s
 version: 0.1.0
 description: e2e 临时演示包
 YAML
-cat > experts/demo-k8s/demo/agent.yaml <<'YAML'
+cat > "$E2E_EXPERTS"/demo-k8s/demo/agent.yaml <<'YAML'
 slug: specialists/demo-k8s
 name: 演示K8s专家
 layer: expert
@@ -408,7 +427,7 @@ TARGETK=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT json_extract(payload,'$.t
 [ "$TARGETK" = "specialists/demo-k8s" ] && pass "P4 新专家路由可达 (target=${TARGETK})" || fail "P4 未路由到新专家 (落 ${TARGETK})"
 
 # P5 删包→重载→消失（重装=重置启用的重置语义随漂移清理一并生效）
-rm -rf experts/demo-k8s
+rm -rf "$E2E_EXPERTS"/demo-k8s
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 experts_of | grep -q "specialists/demo-k8s" && fail "P5 删包后仍在名册" || pass "P5 删包后名册移除"
 # P6 技能挂摘（页面运行时组合）：覆盖生效→名册 overridden→非法技能 400→reset 回基座
@@ -424,8 +443,8 @@ CODES=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: ap
 RS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","reset":true}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
 [ "$RS" = "False 1" ] && pass "P6 reset 回文件基座" || fail "P6 reset 异常: $RS"
 # P7 编排链数据化（包声明诊断链）：拷链包→重载→路由到链→步骤执行→删包消失
-mkdir -p experts/demo-k8s/demo
-cat > experts/demo-k8s/chain.yaml <<'YAML'
+mkdir -p "$E2E_EXPERTS"/demo-k8s/demo
+cat > "$E2E_EXPERTS"/demo-k8s/chain.yaml <<'YAML'
 slug: workflow/k8s-diagnosis
 name: K8s诊断链
 route_priority: P1
@@ -438,12 +457,12 @@ steps:
     instruction: "基于采集分析根因：{{input}}"
 YAML
 # demo-k8s 包（P4 已建专家目录被删，重建精简版：链 + 叶子）
-cat > experts/demo-k8s/pack.yaml <<'YAML'
+cat > "$E2E_EXPERTS"/demo-k8s/pack.yaml <<'YAML'
 api_version: 1
 name: demo-k8s
 version: 0.1.0
 YAML
-cat > experts/demo-k8s/demo/agent.yaml <<'YAML'
+cat > "$E2E_EXPERTS"/demo-k8s/demo/agent.yaml <<'YAML'
 slug: specialists/demo-k8s
 name: 演示K8s专家
 layer: expert
@@ -461,7 +480,7 @@ STEPS=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step 
 [ "$STEPS" -ge 2 ] && pass "P7 链步骤执行（2 步叶子）" || fail "P7 链步骤数异常: $STEPS"
 TOPC=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC' AND agent_slug='workflow/k8s-diagnosis' AND status='succeeded'")
 [ "$TOPC" = "1" ] && pass "P7 链聚合环节收口" || fail "P7 聚合环节异常: $TOPC"
-rm -rf experts/demo-k8s
+rm -rf "$E2E_EXPERTS"/demo-k8s
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC'" > /dev/null # noop 保持库活着
 pass "P7 链包删除清理完成"
@@ -506,7 +525,7 @@ EN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/
 [ "$EN" = "True" ] && pass "P8+ 重新启用" || fail "P8+ 重新启用失败: ${EN}"
 
 # 恢复正文（e2e 编辑会写库/文件，清洁退出）与 io-analysis
-cp "$ROOT/internal/agents/seed/os-basics/skills/security-ssh-attack/SKILL.md" experts/os-basics/skills/security-ssh-attack/SKILL.md
+cp "$ROOT/internal/agents/seed/os-basics/skills/security-ssh-attack/SKILL.md" "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/enabled" -d '{"slug":"specialists/io-analysis","enabled":true}' > /dev/null
 
@@ -541,21 +560,22 @@ r={x["name"]:x for x in d["data"]["servers"]}["security-assistant"]
 assert "security-ssh-attack" in (r.get("used_by_skills") or []), r
 PY
 # 弃用过期仍被引用 → reload 400（备份→改→验→还原）
-cp experts/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill.bak
-python3 - <<'PY'
+cp "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill.bak
+python3 - "$E2E_EXPERTS" <<'PY'
+import sys
 from pathlib import Path
-p=Path("experts/os-basics/skills/security-ssh-attack/SKILL.md")
+p=Path(sys.argv[1]+"/os-basics/skills/security-ssh-attack/SKILL.md")
 t=p.read_text().replace("maturity: stable","maturity: deprecated\ndeprecated:\n  remove_after: 2020-01-01")
 p.write_text(t)
 PY
 CODED=$(curl -s -m 10 -o /tmp/e2e-reload-dep.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 { [ "$CODED" = "400" ] && grep -q '弃用窗口' /tmp/e2e-reload-dep.json; } && pass "P9 过期弃用仍被引用 → reload 400" || fail "P9 过期弃用应 400（实际 ${CODED}）"
 # 先还原弃用夹具：过期技能在库时 reload 恒 400，后面的警告场景需要干净基线
-cp /tmp/e2e-ssh-skill.bak experts/os-basics/skills/security-ssh-attack/SKILL.md
+cp /tmp/e2e-ssh-skill.bak "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 # 未配置 requires_mcp server → 警告不挡加载
-mkdir -p experts/os-basics/skills/e2e-mcp-warn
-cat > experts/os-basics/skills/e2e-mcp-warn/SKILL.md <<'YAML'
+mkdir -p "$E2E_EXPERTS"/os-basics/skills/e2e-mcp-warn
+cat > "$E2E_EXPERTS"/os-basics/skills/e2e-mcp-warn/SKILL.md <<'YAML'
 ---
 name: e2e-mcp-warn
 description: e2e 用：依赖未配置 MCP
@@ -577,7 +597,7 @@ ws=d.get("data",{}).get("warnings") or []
 assert d.get("code")==0, d
 assert any("e2e-ghost-server" in w for w in ws), ws
 PY
-rm -rf experts/os-basics/skills/e2e-mcp-warn
+rm -rf "$E2E_EXPERTS"/os-basics/skills/e2e-mcp-warn
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 pass "P9 弃用/警告夹具清理完成"
 
@@ -587,8 +607,8 @@ P11_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 [ -n "$P11_TOK" ] && pass "P11 admin 登录" || fail "P11 admin 登录失败"
 
 # 夹具 bundle（system 组 stub 专家；v1.0.0 → 升级段改 1.0.1）
-P11_BUNDLE="data-e2e-8933/p11-bundle/demo-e2e"
-rm -rf data-e2e-8933/p11-bundle data-e2e-8933/p11-bad experts/demo-e2e experts/bad-pack
+P11_BUNDLE=""$E2E_DATA"/p11-bundle/demo-e2e"
+rm -rf "$E2E_DATA"/p11-bundle "$E2E_DATA"/p11-bad "$E2E_EXPERTS"/demo-e2e "$E2E_EXPERTS"/bad-pack
 mkdir -p "$P11_BUNDLE/pod"
 printf 'api_version: 1\nname: demo-e2e\nversion: 1.0.0\n' > "$P11_BUNDLE/pack.yaml"
 printf 'slug: specialists/demo-e2e-pod\nname: e2ePod\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: system\nsymptoms: [插件冒烟]\n' > "$P11_BUNDLE/pod/agent.yaml"
@@ -597,12 +617,12 @@ printf 'slug: specialists/demo-e2e-pod\nname: e2ePod\nlayer: expert\nkind: stub\
 [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/plugins/install" -d '{"path":"e2e-no-such-bundle"}')" = "400" ] \
   && pass "P11 install 不存在 bundle 400" || fail "P11 install 校验异常"
 
-P11_INSTALL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"data-e2e-8933/p11-bundle","operator":"e2e"}')
+P11_INSTALL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"'"$E2E_DATA"'/p11-bundle","operator":"e2e"}')
 echo "$P11_INSTALL" | jget "data.name" | grep -q "demo-e2e" && pass "P11 安装受理" || fail "P11 安装失败: $P11_INSTALL"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/demo-e2e-pod" && pass "P11 安装热生效（名册可见）" || fail "P11 名册缺新专家"
-[ -d experts/demo-e2e ] && pass "P11 包目录激活" || fail "P11 包目录未激活"
+[ -d "$E2E_EXPERTS"/demo-e2e ] && pass "P11 包目录激活" || fail "P11 包目录未激活"
 
-[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"data-e2e-8933/p11-bundle"}')" = "400" ] \
+[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"'"$E2E_DATA"'/p11-bundle"}')" = "400" ] \
   && pass "P11 重复安装 400" || fail "P11 重复安装应 400"
 
 curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/enable" -d '{"enabled":false}' > /dev/null
@@ -616,24 +636,24 @@ curl -s -m 5 "$BASE/api/v1/experts" | grep -q "demo-e2e-pod" && pass "P11 重新
   && pass "P11 core 卸载 403" || fail "P11 core 卸载应 403"
 
 sed -i.bak 's/version: 1.0.0/version: 1.0.1/' "$P11_BUNDLE/pack.yaml" && rm -f "$P11_BUNDLE/pack.yaml.bak"
-P11_UP=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/upgrade" -d '{"path":"data-e2e-8933/p11-bundle"}')
+P11_UP=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/upgrade" -d '{"path":"'"$E2E_DATA"'/p11-bundle"}')
 echo "$P11_UP" | jget "data.plugin.version" | grep -q "1.0.1" && pass "P11 升级版本更新" || fail "P11 升级失败: $P11_UP"
 
-mkdir -p data-e2e-8933/p11-bad/bad-pack/pod
-printf 'api_version: 1\nname: bad-pack\nversion: 1.0.0\n' > data-e2e-8933/p11-bad/bad-pack/pack.yaml
-printf 'slug: specialists/bad-pack-pod\nname: 坏\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: e2e-ghost-group\nsymptoms: [x]\n' > data-e2e-8933/p11-bad/bad-pack/pod/agent.yaml
-[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"data-e2e-8933/p11-bad"}')" = "400" ] \
+mkdir -p "$E2E_DATA"/p11-bad/bad-pack/pod
+printf 'api_version: 1\nname: bad-pack\nversion: 1.0.0\n' > "$E2E_DATA"/p11-bad/bad-pack/pack.yaml
+printf 'slug: specialists/bad-pack-pod\nname: 坏\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: e2e-ghost-group\nsymptoms: [x]\n' > "$E2E_DATA"/p11-bad/bad-pack/pod/agent.yaml
+[ "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"'"$E2E_DATA"'/p11-bad"}')" = "400" ] \
   && pass "P11 坏 bundle 400" || fail "P11 坏 bundle 应 400"
-[ ! -d experts/bad-pack ] && pass "P11 坏 bundle 回滚（无目录残留）" || fail "P11 回滚失败"
+[ ! -d "$E2E_EXPERTS"/bad-pack ] && pass "P11 坏 bundle 回滚（无目录残留）" || fail "P11 回滚失败"
 
 curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/uninstall" -d '{}' | grep -q '"ok":true' && pass "P11 卸载受理" || fail "P11 卸载失败"
-[ ! -d experts/demo-e2e ] && pass "P11 卸载目录移出" || fail "P11 卸载后目录残留"
-[ "$(ls experts/_trash 2>/dev/null | grep -c demo-e2e)" -ge 1 ] && pass "P11 _trash 可找回" || fail "P11 _trash 缺产物"
+[ ! -d "$E2E_EXPERTS"/demo-e2e ] && pass "P11 卸载目录移出" || fail "P11 卸载后目录残留"
+[ "$(ls "$E2E_EXPERTS"/_trash 2>/dev/null | grep -c demo-e2e)" -ge 1 ] && pass "P11 _trash 可找回" || fail "P11 _trash 缺产物"
 [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/uninstall" -d '{}')" = "400" ] \
   && pass "P11 重复卸载 400" || fail "P11 重复卸载应 400"
 curl -s -m 5 "$BASE/api/v1/market/entries" | grep -q '"entries"' && pass "P11 市场浏览端点" || fail "P11 市场端点异常"
 
-rm -rf data-e2e-8933/p11-bundle data-e2e-8933/p11-bad experts/_trash/demo-e2e-*
+rm -rf "$E2E_DATA"/p11-bundle "$E2E_DATA"/p11-bad "$E2E_EXPERTS"/_trash/demo-e2e-*
 pass "P11 夹具清理完成"
 
 
@@ -641,10 +661,11 @@ pass "P11 夹具清理完成"
 # 夹具目标：specialists/security-assistant（agent.yaml skills/tools）+ security-ssh-attack（1.0.0 stable）
 say "P10 完整版契约（版本区间/manifest/impact 血缘/包依赖）"
 # P10-A1 版本区间硬约束：无挂摘 → reload 400（带期望/实际）
-cp experts/os-basics/security-assistant/agent.yaml /tmp/e2e-sec-agent.bak
-python3 - <<'PY'
+cp "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml /tmp/e2e-sec-agent.bak
+python3 - "$E2E_EXPERTS" <<'PY'
+import sys
 from pathlib import Path
-p=Path("experts/os-basics/security-assistant/agent.yaml")
+p=Path(sys.argv[1]+"/os-basics/security-assistant/agent.yaml")
 t=p.read_text().replace("skills:\n- security-ssh-attack\n",'skills:\n- name: security-ssh-attack\n  version: ">=99.0.0"\n',1)
 p.write_text(t)
 PY
@@ -655,11 +676,12 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/s
 CODEA2=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 [ "$CODEA2" = "200" ] && pass "P10-A2 挂摘覆盖豁免区间校验 → reload 200" || fail "P10-A2 应 200（实际 ${CODEA2}）"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"specialists/security-assistant","reset":true}' > /dev/null
-cp /tmp/e2e-sec-agent.bak experts/os-basics/security-assistant/agent.yaml
+cp /tmp/e2e-sec-agent.bak "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml
 # P10-A3 optional 技能缺失 → 警告 + 有效集剔除（reload 200）
-python3 - <<'PY'
+python3 - "$E2E_EXPERTS" <<'PY'
+import sys
 from pathlib import Path
-p=Path("experts/os-basics/security-assistant/agent.yaml")
+p=Path(sys.argv[1]+"/os-basics/security-assistant/agent.yaml")
 t=p.read_text().replace("skills:\n- security-ssh-attack\n",'skills:\n- security-ssh-attack\n- name: e2e-ghost-skill\n  optional: true\n',1)
 p.write_text(t)
 PY
@@ -674,10 +696,10 @@ d2=json.load(urllib.request.urlopen(base+"/api/v1/experts"))
 sec={e["slug"]:e for e in d2["data"]["experts"]}["specialists/security-assistant"]
 assert "e2e-ghost-skill" not in (sec.get("file_skills") or []), sec
 PY
-cp /tmp/e2e-sec-agent.bak experts/os-basics/security-assistant/agent.yaml
+cp /tmp/e2e-sec-agent.bak "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml
 # P10-B tool_manifest 对账（全警告级）：allow 超集 + min_version 漂移
-mkdir -p experts/_shared/mcp
-cat > experts/_shared/mcp/security-assistant.yaml <<'YAML'
+mkdir -p "$E2E_EXPERTS"/_shared/mcp
+cat > "$E2E_EXPERTS"/_shared/mcp/security-assistant.yaml <<'YAML'
 name: security-assistant
 version: 0.0.1
 description: e2e 夹具：残缺契约清单
@@ -685,9 +707,10 @@ tools:
   - name: security_inspection
     desc: 只声明一个工具
 YAML
-python3 - <<'PY'
+python3 - "$E2E_EXPERTS" <<'PY'
+import sys
 from pathlib import Path
-p=Path("experts/os-basics/security-assistant/agent.yaml")
+p=Path(sys.argv[1]+"/os-basics/security-assistant/agent.yaml")
 t=p.read_text().replace("- server: security-assistant\n  allow:\n","- server: security-assistant\n  min_version: \"99.0.0\"\n  allow:\n",1)
 p.write_text(t)
 PY
@@ -706,14 +729,15 @@ assert m.get("manifest_version")=="0.0.1", m
 assert (m.get("declared_tools") or [])==["security_inspection"], m
 assert any(t!="security_inspection" for t in (m.get("undeclared_tools") or [])), m
 PY
-rm -rf experts/_shared/mcp
-cp /tmp/e2e-sec-agent.bak experts/os-basics/security-assistant/agent.yaml
+rm -rf "$E2E_EXPERTS"/_shared/mcp
+cp /tmp/e2e-sec-agent.bak "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 # P10-C impact diff + lineage 端点：技能升版 → impact 结构化可见；焦点查询邻接正确
-cp experts/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill2.bak
-python3 - <<'PY'
+cp "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill2.bak
+python3 - "$E2E_EXPERTS" <<'PY'
+import sys
 from pathlib import Path
-p=Path("experts/os-basics/skills/security-ssh-attack/SKILL.md")
+p=Path(sys.argv[1]+"/os-basics/skills/security-ssh-attack/SKILL.md")
 p.write_text(p.read_text().replace("version: 1.0.0","version: 1.0.1",1))
 PY
 python3 - "$BASE" <<'PY' && pass "P10-C1 reload impact 结构化（版本跃迁带 used_by）" || fail "P10-C1 impact 缺失"
@@ -743,15 +767,15 @@ try:
 except urllib.error.HTTPError as e:
     assert e.code==404, e.code
 PY
-cp /tmp/e2e-ssh-skill2.bak experts/os-basics/skills/security-ssh-attack/SKILL.md
+cp /tmp/e2e-ssh-skill2.bak "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 # P10-D pack.depends_on：悬空/区间不满足 → 400；mcp 未配置 → 警告
-cp experts/os-basics/pack.yaml /tmp/e2e-pack.bak
-printf 'depends_on:\n  skills:\n    - name: diagnosis-sop\n      version: ">=99.0.0"\n' >> experts/os-basics/pack.yaml
+cp "$E2E_EXPERTS"/os-basics/pack.yaml /tmp/e2e-pack.bak
+printf 'depends_on:\n  skills:\n    - name: diagnosis-sop\n      version: ">=99.0.0"\n' >> "$E2E_EXPERTS"/os-basics/pack.yaml
 CODED2=$(curl -s -m 10 -o /tmp/e2e-reload-dep2.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 { [ "$CODED2" = "400" ] && grep -q 'depends_on' /tmp/e2e-reload-dep2.json; } && pass "P10-D1 depends_on 区间不满足 → reload 400" || fail "P10-D1 应 400（实际 ${CODED2}）"
-cp /tmp/e2e-pack.bak experts/os-basics/pack.yaml
-printf 'depends_on:\n  skills:\n    - diagnosis-sop\n  mcp:\n    - name: e2e-ghost-server\n' >> experts/os-basics/pack.yaml
+cp /tmp/e2e-pack.bak "$E2E_EXPERTS"/os-basics/pack.yaml
+printf 'depends_on:\n  skills:\n    - diagnosis-sop\n  mcp:\n    - name: e2e-ghost-server\n' >> "$E2E_EXPERTS"/os-basics/pack.yaml
 python3 - "$BASE" <<'PY' && pass "P10-D2 depends_on mcp 未配置 → 警告" || fail "P10-D2 警告缺失"
 import json,sys,urllib.request
 base=sys.argv[1]
@@ -760,26 +784,26 @@ d=json.load(urllib.request.urlopen(req))
 assert d.get("code")==0, d
 assert any('depends_on mcp "e2e-ghost-server" 未在 mcp.servers 配置' in w for w in (d["data"].get("warnings") or [])), d["data"]
 PY
-cp /tmp/e2e-pack.bak experts/os-basics/pack.yaml
+cp /tmp/e2e-pack.bak "$E2E_EXPERTS"/os-basics/pack.yaml
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 pass "P10 夹具清理完成"
 
 # ── P11 作者工具链（完整版规划 Phase F）：pack-lint 与 reload 同一矩阵，本地/CI 可跑 ──
 say "P11 作者工具链（pack-lint）"
 go build -o bin/pack-lint ./cmd/pack-lint || fail "P11 pack-lint 构建失败"
-if ./bin/pack-lint -dir experts > /tmp/e2e-lint.out 2>&1; then
+if ./bin/pack-lint -dir "$E2E_EXPERTS" > /tmp/e2e-lint.out 2>&1; then
   pass "P11 pack-lint 正例通过（$(grep -o '[0-9]* 专家' /tmp/e2e-lint.out | head -1)）"
 else
   fail "P11 pack-lint 应通过: $(head -2 /tmp/e2e-lint.out)"
 fi
-cp experts/os-basics/pack.yaml /tmp/e2e-pack2.bak
-printf 'depends_on:\n  skills:\n    - name: e2e-ghost-dep\n' >> experts/os-basics/pack.yaml
-if ./bin/pack-lint -dir experts > /tmp/e2e-lint2.out 2>&1; then
+cp "$E2E_EXPERTS"/os-basics/pack.yaml /tmp/e2e-pack2.bak
+printf 'depends_on:\n  skills:\n    - name: e2e-ghost-dep\n' >> "$E2E_EXPERTS"/os-basics/pack.yaml
+if ./bin/pack-lint -dir "$E2E_EXPERTS" > /tmp/e2e-lint2.out 2>&1; then
   fail "P11 pack-lint 悬空 depends_on 应失败"
 else
   grep -q 'e2e-ghost-dep' /tmp/e2e-lint2.out && pass "P11 pack-lint 悬空依赖 → 非零退出+定位" || fail "P11 负例输出未定位到依赖: $(head -2 /tmp/e2e-lint2.out)"
 fi
-cp /tmp/e2e-pack2.bak experts/os-basics/pack.yaml
+cp /tmp/e2e-pack2.bak "$E2E_EXPERTS"/os-basics/pack.yaml
 
 
 # ── C 凭证平面（spec 2026-09-11-credential-plane-design；P12-P19）──
@@ -877,15 +901,15 @@ grep -q MIIEpA "$E2E_LOG" 2>/dev/null && fail "泄密复检: 服务日志含明�
 say "凭证平面 P2/P3 P20-P23"
 
 # P20+P21 pack 分发凭证类型（热替换）+ requires_credentials 警告闭环
-mkdir -p experts/demo-credpack/credentials experts/demo-credpack/demo/demo
-cat > experts/demo-credpack/pack.yaml <<'YAML'
+mkdir -p "$E2E_EXPERTS"/demo-credpack/credentials "$E2E_EXPERTS"/demo-credpack/demo/demo
+cat > "$E2E_EXPERTS"/demo-credpack/pack.yaml <<'YAML'
 api_version: 1
 name: demo-credpack
 version: 0.1.0
 description: e2e 凭证平面临时包
 requires_credentials: [mysql]
 YAML
-cat > experts/demo-credpack/credentials/mysql.yaml <<'YAML'
+cat > "$E2E_EXPERTS"/demo-credpack/credentials/mysql.yaml <<'YAML'
 api_version: credential.bianque.io/v1
 kind: CredentialType
 metadata:
@@ -904,7 +928,7 @@ spec:
     env:
       - {name: BQ_MYSQL_CONF_DIR, value: "${staging_dir}/mysql"}
 YAML
-cat > experts/demo-credpack/demo/agent.yaml <<'YAML'
+cat > "$E2E_EXPERTS"/demo-credpack/demo/agent.yaml <<'YAML'
 slug: specialists/demo-credpack
 name: 演示凭证包专家
 layer: expert
@@ -979,8 +1003,8 @@ print('OK' if cats.get('ssh')=='connection' and cats.get('jumpserver')=='service
 [ "$CT2" = "OK" ] && pass "P27 类型 category 分组" || fail "P27 category 异常: $CT2"
 
 # P28 skill 级 requires_config：demo-credpack 技能声明 s3（无实例）→ 警告；录实例 → 消除
-mkdir -p experts/demo-credpack/skills/s3-check
-cat > experts/demo-credpack/skills/s3-check/SKILL.md <<'YAML'
+mkdir -p "$E2E_EXPERTS"/demo-credpack/skills/s3-check
+cat > "$E2E_EXPERTS"/demo-credpack/skills/s3-check/SKILL.md <<'YAML'
 ---
 name: s3-check
 description: 演示技能：需要 s3 配置
@@ -990,7 +1014,7 @@ requires_config: [s3]
 ---
 演示正文
 YAML
-cat >> experts/demo-credpack/demo/agent.yaml <<'YAML'
+cat >> "$E2E_EXPERTS"/demo-credpack/demo/agent.yaml <<'YAML'
 skills: [s3-check]
 YAML
 RL3=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
@@ -1014,7 +1038,7 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentia
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-s3"}' > /dev/null
 
 # 清理：删包+reload+删实例（类型随包卸载热消失）
-rm -rf experts/demo-credpack
+rm -rf "$E2E_EXPERTS"/demo-credpack
 curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-mysql"}' > /dev/null
 curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && fail "P21 类型应随包卸载消失" || pass "P21 类型随包卸载热消失"
@@ -1127,7 +1151,7 @@ wait_session "$SID" 120 > /dev/null
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='execution_degraded' LIMIT 1" | grep -q 'mcp_pool_unavailable' && pass "A31 降级原因标注" || fail "A31 降级原因缺失"
 
 # A32 会话提炼 Runbook 闭环（2026-09-12-mcp-governance-and-runbook-distill）：成功会话 →
-# distill 出 mock 确定性草稿 → 入库 experts/os-basics/skills/ → 名册/正文可见 → 重复创建
+# distill 出 mock 确定性草稿 → 入库沙盘 os-basics/skills/ → 名册/正文可见 → 重复创建
 # 409 → 删仓库目录收尾。A31 结束时服务是 nomcp env 且 start_bianque 每次 rm -rf ${E2E_DATA}，
 # 故先重启回 local env（带 BQ_MOCK_PLAN 夹具）自建成功会话；会话与审批形态照抄 A29
 # （patrol 输入 + wait_approval + /decide + operator 字段）。置于全脚本末尾——本组最后
@@ -1170,9 +1194,9 @@ curl -s -m 5 "$BASE/api/v1/skills/content?name=$SKILL_NAME" | grep -q '"body"' &
 CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills" \
   -d "{\"pack\":\"os-basics\",\"name\":\"$SKILL_NAME\",\"description\":\"x\",\"content\":\"---\\nname: $SKILL_NAME\\ndescription: x\\nmode: on_demand\\nmaturity: experimental\\n---\\n\\nbody\"}")
 [ "$CODE" = "409" ] && pass "A32 重复创建 409" || fail "A32 防重失效（HTTP ${CODE}）"
-# 清理：技能写进了仓库 experts/ 目录，用后即删（保持工作树干净，pack-lint 无残留）；
+# 清理：技能写进了沙盘 experts 目录，用后即删（保持沙盘干净，pack-lint 无残留）；
 # 守卫空 SKILL_NAME：失败路径下变量为空时若不设防，rm -rf 会误删整个 seed 技能目录。
-[ -n "$SKILL_NAME" ] && rm -rf "experts/os-basics/skills/$SKILL_NAME"
+[ -n "$SKILL_NAME" ] && rm -rf ""$E2E_EXPERTS"/os-basics/skills/$SKILL_NAME"
 
 # A33 平台总览聚合（2026-09-13-console-overview-approvals）：现表聚合端点——会话分布/
 # 7 日趋势/资产健康/待审批/审计。复用 A32 服务与数据库（此刻至少一条成功巡检会话、
@@ -1664,10 +1688,10 @@ unset BQ_MOCK_SPECIALIST_LOW
 # ══════ A64-A65：监控数据源平面（A5，spec 2026-09-14-aiops-uplift-design §5 +
 # 2026-09-15-a5-a7-kickoff-decision 决策点 3/4）══════
 say "A64 监控数据源：凭证实例→渲染物化→MCP 工具出数"
-# monitoring 专家夹具：e2e 实例的 experts/ 是既有目录（种子补缺早退），显式落盘新
+# monitoring 专家夹具：沙盘 experts 是既有目录（种子补缺早退），显式落盘新
 # 专家文件并走公开 reload API 注册（route_groups 枚举由 boot 的升级合并自动补齐）。
-cp internal/agents/seed/_shared/monitoring.yaml experts/_shared/monitoring.yaml
-cp internal/agents/seed/_shared/prompts/monitoring.md experts/_shared/prompts/monitoring.md
+cp internal/agents/seed/_shared/monitoring.yaml "$E2E_EXPERTS"/_shared/monitoring.yaml
+cp internal/agents/seed/_shared/prompts/monitoring.md "$E2E_EXPERTS"/_shared/prompts/monitoring.md
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' | grep -q '"code":0' \
   && pass "A64 experts reload（注册 monitoring）" || fail "A64 experts reload 失败"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'platform/monitoring' \
@@ -2093,8 +2117,8 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/en
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_P_ID\"}" > /dev/null
 
 say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
-mkdir -p knowledge/cases
-cat > knowledge/cases/e2e-kb-probe.md <<'KBEOF'
+mkdir -p "$BQ_KNOWLEDGE_DIR"/cases
+cat > "$BQ_KNOWLEDGE_DIR"/cases/e2e-kb-probe.md <<'KBEOF'
 # e2e 知识探针
 
 处理经验：quartz-flux-probe-9d31 是本条独特标记词，用于知识检索 API 验收命中断言。
@@ -2115,7 +2139,7 @@ print('K2-hit')" 2>/dev/null | grep -q "K2-hit" && { K2_HIT=1; break; }
   sleep 2
 done
 [ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
-rm -f knowledge/cases/e2e-kb-probe.md
+rm -f "$BQ_KNOWLEDGE_DIR"/cases/e2e-kb-probe.md
 
 # ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，
 # spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════
@@ -2706,21 +2730,21 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 # 社区接管（bianque-hub 上游化，2026-09-30）：core 包 os-basics 遇带 provenance 的
 # 等位 bundle 允许 Upgrade 原位接管。置于套件末位执行——接管后实例终态
 # os-basics=market（market 可禁用/卸载），不再影响任何前置段断言。
-rm -rf data-e2e-8933/p11-takeover
-mkdir -p data-e2e-8933/p11-takeover
-cp -R experts/os-basics data-e2e-8933/p11-takeover/os-basics
-printf '{"base_url":"https://github.com/e2e-takeover","pack":"os-basics"}' > data-e2e-8933/p11-takeover/os-basics/provenance.json
-P11_TAKE=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"data-e2e-8933/p11-takeover","operator":"e2e"}')
+rm -rf "$E2E_DATA"/p11-takeover
+mkdir -p "$E2E_DATA"/p11-takeover
+cp -R "$E2E_EXPERTS"/os-basics "$E2E_DATA"/p11-takeover/os-basics
+printf '{"base_url":"https://github.com/e2e-takeover","pack":"os-basics"}' > "$E2E_DATA"/p11-takeover/os-basics/provenance.json
+P11_TAKE=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"'"$E2E_DATA"'/p11-takeover","operator":"e2e"}')
 echo "$P11_TAKE" | jget "data.plugin.source" | grep -q "market" && pass "P11 社区接管（core→market）" || fail "P11 接管失败: $P11_TAKE"
 echo "$P11_TAKE" | jget "data.plugin.origin" | grep -q "github.com" && pass "P11 接管 origin 取来源域名" || fail "P11 接管 origin 异常"
-[ -f experts/os-basics/provenance.json ] && pass "P11 接管后社区版在位" || fail "P11 接管目录异常"
+[ -f "$E2E_EXPERTS"/os-basics/provenance.json ] && pass "P11 接管后社区版在位" || fail "P11 接管目录异常"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/security-assistant" && pass "P11 接管后名册无损" || fail "P11 接管后名册缺专家"
-[ "$(ls experts/_trash 2>/dev/null | grep -c '^os-basics-')" -ge 1 ] && pass "P11 旧内置版入 _trash" || fail "P11 _trash 缺旧版"
+[ "$(ls "$E2E_EXPERTS"/_trash 2>/dev/null | grep -c '^os-basics-')" -ge 1 ] && pass "P11 旧内置版入 _trash" || fail "P11 _trash 缺旧版"
 # 匿名 bundle（无 provenance）对 market 行升级照常（来源标记只管 core 接管闸门）
-rm -f data-e2e-8933/p11-takeover/os-basics/provenance.json
-P11_TAKE2=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"data-e2e-8933/p11-takeover","operator":"e2e"}')
+rm -f "$E2E_DATA"/p11-takeover/os-basics/provenance.json
+P11_TAKE2=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/os-basics/upgrade" -d '{"path":"'"$E2E_DATA"'/p11-takeover","operator":"e2e"}')
 echo "$P11_TAKE2" | jget "data.plugin.source" | grep -q "market" && pass "P11 接管后常规升级回归" || fail "P11 接管后升级失败: $P11_TAKE2"
-rm -rf data-e2e-8933/p11-takeover experts/_trash/os-basics-*
+rm -rf "$E2E_DATA"/p11-takeover "$E2E_EXPERTS"/_trash/os-basics-*
 pass "P11 接管夹具清理完成"
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

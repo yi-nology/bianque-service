@@ -444,6 +444,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	//（2026-09-28 Milvus 解禁批；此前 pending 关账由用户拍板解禁）。
 	var kb rag.KnowledgeService
 	var kbMilvus *rag.MilvusStore
+	var kbLocal *rag.Local
 	embedCfg := cfg.RAG.Embedding
 	embedReady := embedCfg.BaseURL != "" && embedCfg.APIKeyEnv != "" && embedCfg.Model != "" && embedCfg.Dim > 0
 	if strings.EqualFold(cfg.RAG.Backend, "milvus") {
@@ -463,6 +464,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if kb == nil {
 		if l, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
 			kb = l
+			kbLocal = l
 			log.Infof("知识检索后端: local dir=%s", cfg.Knowledge.Dir)
 		} else {
 			log.Warnf("知识库初始化失败（检索面禁用）: dir=%s err=%v", cfg.Knowledge.Dir, err)
@@ -476,8 +478,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 	}
 	// milvus 首轮全量索引：异步不阻塞启动（embedding 逐文件网络调用，量随知识面增长）
+	// local 后端的飞轮重扫接线（修 2026-10-01）：此前 kbRescanFn 只在 milvus 分支装配，
+	// local 归档后仅靠检索期 10 分钟惰性重扫——新文档最长 10 分钟不可检索，K2 类
+	// 「归档→立即可检」契约在缺省后端下形同虚设。
 	kbRescanFn := func() {}
-	kbIndexFilesFn := func(files []string) {}
+	var kbIndexFilesFn func(files []string) // nil=local（走 Rescan 全量重建）；注释契约见 background.go rescan 闭包
+	if kbLocal != nil {
+		kbRescanFn = kbLocal.Rescan
+	}
 	if kbMilvus != nil {
 		kbRescanFn = func() { rescanMilvusIndex(kbMilvus, cfg.Knowledge.Dir, log) }
 		kbIndexFilesFn = func(files []string) {

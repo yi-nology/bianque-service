@@ -2409,6 +2409,9 @@ A79_AUTO=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_approva
 [ "${A79_AUTO:-0}" -ge 1 ] && pass "A79 同类方案经授权自动代批（note 带 session_grant 溯源）" || fail "A79 未命中会话授权代批"
 finish_bianque_at
 
+# A77 依赖独立实例：上一段（A79 ISO 沙盘）的 finish_bianque_at 已杀 8943 端口实例，
+# 不重启则 create_session 打到死端口——SID 恒空、段内断言级联红 + set -u 链死（实弹在案）。
+start_bianque ""
 
 say "A77 对话模式：quick 单环节直派 / deep 强制故障链 / 非法档 400"
 A77_Q=$(create_session "帮我看看系统概况" "query")
@@ -2419,7 +2422,7 @@ A77_BEFORE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A77_Q/input" -d '{"text":"什么是 load average？解释一下"}' > /dev/null
 [ "$(wait_session "$A77_Q" 60)" = "succeeded" ] && pass "A77 quick 轮 succeeded" || fail "A77 quick 轮未收敛"
 A77_AFTER=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_Q'")
-[ "$((A77_AFTER - A77_BEFORE))" = "1" ] && pass "A77 quick 轮恰 1 个新环节" || fail "A77 quick 应单环节: $A77_BEFORE→$A77_AFTER"
+[ "$((${A77_AFTER:-0} - ${A77_BEFORE:-0}))" = "1" ] && pass "A77 quick 轮恰 1 个新环节" || fail "A77 quick 应单环节: ${A77_BEFORE:-0}→${A77_AFTER:-0}"
 A77_ASK=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A77_Q' AND agent_slug='platform/ask-ops'")
 [ "${A77_ASK:-0}" -ge 1 ] && pass "A77 quick 直派问答专家" || fail "A77 未直派 ask-ops"
 

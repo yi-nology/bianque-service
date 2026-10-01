@@ -77,6 +77,8 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.MemorySubjectPage{},
 		&model.ImBinding{},
 		&model.Attachment{},
+		&model.WebhookSource{},
+		&model.WebhookEvent{},
 	)
 }
 

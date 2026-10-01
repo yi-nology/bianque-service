@@ -52,6 +52,7 @@ const (
 	CreatorAlerts     = "alerts:"
 	CreatorAutomation = "automation:"
 	CreatorIM         = "im:"
+	CreatorWebhook    = "webhook:"
 )
 
 // SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop
@@ -59,10 +60,11 @@ const (
 // GrantSessionAll 拒写 + plan.go 判定 llmRisk<4 才查通配，双重守卫。
 const SessionGrantKeyAll = "*"
 
-// IsMachineCreator 机器身份会话（alerts:webhook / automation:<id>）。
+// IsMachineCreator 机器身份会话（alerts:webhook / automation:<id> / im 通道 /
+// webhook:<事件源>，批次八十四事件源平面）。
 func IsMachineCreator(creator string) bool {
 	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation) ||
-		strings.HasPrefix(creator, CreatorIM)
+		strings.HasPrefix(creator, CreatorIM) || strings.HasPrefix(creator, CreatorWebhook)
 }
 
 // 记忆事实卡状态（bq_memory_atom.status，批次八十）：active 参与召回；needs_review

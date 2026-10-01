@@ -1,0 +1,256 @@
+// 通用 webhook 事件源单测（批次八十四）：签名/token 鉴权、限频窗口、过滤匹配、
+// 模板渲染、Ingest 全链（内存 SQLite + 直构 SessionSvc）。
+package service
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"testing"
+	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.WebhookSource{}, &model.WebhookEvent{}, &model.Session{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	// scheduler+bus 最小装配（Create 尾部 PublishUserInput 留痕依赖；alert_svc_test 先例）。
+	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	return NewWebhookSvc(db, sessions), db
+}
+
+func mustSource(t *testing.T, svc *WebhookSvc, in WebhookSourceInput) *model.WebhookSource {
+	t.Helper()
+	row, err := svc.Create(context.Background(), in)
+	if err != nil {
+		t.Fatalf("建源失败: %v", err)
+	}
+	return row
+}
+
+func TestWebhookCRUDAndValidation(t *testing.T) {
+	svc, _ := newWhSvc(t)
+	ctx := context.Background()
+
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "Bad_Name", Entry: "incident"}); err == nil {
+		t.Error("非法 slug 应 400")
+	}
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "ok-src", Entry: "nope"}); err == nil {
+		t.Error("非法 entry 应 400")
+	}
+	if _, err := svc.Create(ctx, WebhookSourceInput{
+		Name: "ok-src", Entry: "incident",
+		Filters: `[{"path":"a","op":"wat"}]`,
+	}); err == nil {
+		t.Error("非法过滤 op 应 400")
+	}
+	if _, err := svc.Create(ctx, WebhookSourceInput{
+		Name: "ok-src", Entry: "incident",
+		Filters: `[{"path":"a","op":"regex","value":"(["}]`,
+	}); err == nil {
+		t.Error("坏 regex 应 400")
+	}
+	row := mustSource(t, svc, WebhookSourceInput{Name: "ok-src", Entry: "incident", Host: "localhost"})
+	if row.Secret == "" || len(row.Secret) != 32 {
+		t.Errorf("密钥未生成: %q", row.Secret)
+	}
+	if !row.Enabled {
+		t.Error("创建缺省启用")
+	}
+	// 重名冲突
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "ok-src", Entry: "query"}); err == nil {
+		t.Error("重名应 409")
+	}
+	// 更新改档 + 密钥重置后旧密钥串失效
+	upd := WebhookSourceInput{Name: "ok-src", Entry: "query", RatePerMin: 3, Enabled: whBool(false)}
+	if _, err := svc.Update(ctx, "ok-src", upd); err != nil {
+		t.Fatalf("更新失败: %v", err)
+	}
+	got, _ := repo.GetWebhookSource(ctx, svc.db, "ok-src")
+	if got.Entry != "query" || got.RatePerMin != 3 || got.Enabled {
+		t.Errorf("更新未落: %+v", got)
+	}
+	newSecret, err := svc.ResetSecret(ctx, "ok-src")
+	if err != nil || newSecret == row.Secret {
+		t.Errorf("密钥重置异常: %v", err)
+	}
+	// 删除
+	if ok, _ := svc.Delete(ctx, "ok-src"); !ok {
+		t.Error("删除应命中")
+	}
+}
+
+func TestWebhookFilterAndTemplate(t *testing.T) {
+	payload := map[string]any{
+		"level": "critical", "count": float64(3),
+		"labels": map[string]any{"job": "apiserver", "ns": "prod"},
+		"items":  []any{"a", "b"},
+	}
+	// 过滤：AND 组合 + 数组下标 + exists
+	fs := `[{"path":"level","op":"eq","value":"critical"},{"path":"labels.job","op":"contains","value":"api"},{"path":"items.0","op":"eq","value":"a"},{"path":"missing","op":"exists","value":"false"}]`
+	if ok, _ := matchFilters(fs, payload); !ok {
+		t.Error("应全命中")
+	}
+	if ok, op := matchFilters(`[{"path":"level","op":"eq","value":"warn"}]`, payload); ok || op != "eq" {
+		t.Errorf("eq 不命中应返回 false+op: %v %s", ok, op)
+	}
+	if ok, _ := matchFilters(`[{"path":"level","op":"ne","value":"critical"}]`, payload); ok {
+		t.Error("ne 不应命中")
+	}
+	// 模板：占位/未知路径/_raw/_source
+	out := renderTemplate("告警 {{labels.ns}}/{{labels.job}} 级别 {{level}} 缺失[{{nope}}] 全文 {{_raw}} 源 {{_source}}", "ops-hook", payload)
+	for _, want := range []string{"prod/apiserver", "级别 critical", "缺失[]", `"count":3`, "源 ops-hook"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("渲染缺 %q: %s", want, out)
+		}
+	}
+	// 空模板缺省形态
+	def := renderTemplate("", "s", payload)
+	if !strings.Contains(def, "webhook 源: s") || !strings.Contains(def, `"level":"critical"`) {
+		t.Errorf("缺省渲染异常: %s", def)
+	}
+	// 超长截断
+	big := renderTemplate(strings.Repeat("x", 20000), "s", payload)
+	if !strings.Contains(big, "超限截断") {
+		t.Error("渲染超限未截断")
+	}
+}
+
+func TestWebhookIngestPipeline(t *testing.T) {
+	svc, _ := newWhSvc(t)
+	ctx := context.Background()
+
+	// 更新是整对象语义（name/secret 不可变）：filters/template 随全量提交覆写，不带的字段清空。
+	const filtersJSON = `[{"path":"level","op":"eq","value":"critical"}]`
+	const tmplText = "生产告警：{{labels.job}} 级别 {{level}}"
+	mustSource(t, svc, WebhookSourceInput{
+		Name: "ops", Entry: "incident", Host: "localhost", RatePerMin: 2,
+		Filters: filtersJSON, Template: tmplText,
+	})
+	secret := whSourceSecret(t, svc, "ops")
+
+	// 负路径：未知源 404 / 坏 token 401
+	if _, err := svc.Ingest(ctx, "nope", "", "", "", nil2Bytes(`{}`)); err == nil {
+		t.Error("未知源应 404")
+	}
+	if _, err := svc.Ingest(ctx, "ops", "Bearer wrong", "", "", nil2Bytes(`{}`)); err == nil {
+		t.Error("坏 token 应 401")
+	}
+	// 停用 403（整对象更新：filters/template 全量带上防被清）
+	fullUpd := WebhookSourceInput{
+		Name: "ops", Entry: "incident", Host: "localhost", RatePerMin: 2,
+		Filters: filtersJSON, Template: tmplText,
+	}
+	disabled := fullUpd
+	disabled.Enabled = whBool(false)
+	if _, err := svc.Update(ctx, "ops", disabled); err != nil {
+		t.Fatalf("停用更新失败: %v", err)
+	}
+	body := []byte(`{"level":"critical","labels":{"job":"apiserver"}}`)
+	if _, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body); err == nil {
+		t.Error("停用应 403")
+	}
+	enabled := fullUpd
+	enabled.Enabled = whBool(true)
+	if _, err := svc.Update(ctx, "ops", enabled); err != nil {
+		t.Fatalf("启用更新失败: %v", err)
+	}
+
+	// 正路径 ×2 → 第 3 次 429；过滤不命中 → filtered
+	svc.rl = map[string][]time.Time{} // 清窗
+	for i := 0; i < 2; i++ {
+		res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body)
+		if err != nil || !res.Accepted {
+			t.Fatalf("第 %d 次触发失败: %v %+v", i+1, err, res)
+		}
+	}
+	if _, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body); err == nil {
+		t.Error("超限应 429")
+	}
+	svc.rlMu.Lock()
+	svc.rl = map[string][]time.Time{} // 清窗：filtered 判定在限频之后，防串扰
+	svc.rlMu.Unlock()
+	res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", []byte(`{"level":"warn"}`))
+	if err != nil {
+		t.Fatalf("filtered 不应报错: %v", err)
+	}
+	if res.Accepted || res.Reason == "" {
+		t.Errorf("filtered 形态异常: %+v", res)
+	}
+
+	// 留痕：accepted 与各 rejected 原因均在案
+	evs, _ := svc.ListEvents(ctx, "ops", 50)
+	seen := map[string]bool{}
+	for _, e := range evs {
+		seen[e.Status+"/"+e.Reason] = true
+	}
+	for _, want := range []string{"accepted/", "rejected/rate_limited", "rejected/bad_token", "rejected/disabled", "rejected/filtered"} {
+		if !seen[want] {
+			t.Errorf("留痕缺 %s: %v", want, seen)
+		}
+	}
+	// 建出的会话是机器身份 + 模板已渲染
+	var sess model.Session
+	if err := svc.db.Where("creator = ?", model.CreatorWebhook+"ops").Order("id DESC").First(&sess).Error; err != nil {
+		t.Fatalf("机器会话未建: %v", err)
+	}
+	if !strings.Contains(sess.PendingInput, "apiserver") || !strings.Contains(sess.PendingInput, "critical") {
+		t.Errorf("模板未渲染进会话输入: %s", sess.PendingInput)
+	}
+	if !model.IsMachineCreator(sess.Creator) {
+		t.Error("creator 应为机器身份")
+	}
+}
+
+func TestWebhookSignature(t *testing.T) {
+	svc, _ := newWhSvc(t)
+	ctx := context.Background()
+	src := mustSource(t, svc, WebhookSourceInput{
+		Name: "sig-src", Entry: "query", Host: "localhost", SignatureRequired: whBool(true),
+	})
+	body := []byte(`{"q":"磁盘使用率"}`)
+	mac := hmac.New(sha256.New, []byte(src.Secret))
+	mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+
+	if _, err := svc.Ingest(ctx, "sig-src", "Bearer "+src.Secret, "", sig, body); err != nil {
+		t.Fatalf("正签名应通过（签名模式下裸 token 不收）: %v", err)
+	}
+	if _, err := svc.Ingest(ctx, "sig-src", "", "", "sha256=deadbeef", body); err == nil {
+		t.Error("坏签名应 401")
+	}
+	if _, err := svc.Ingest(ctx, "sig-src", "Bearer "+src.Secret, "", "", body); err == nil {
+		t.Error("签名模式下裸 token 应 401")
+	}
+}
+
+// 测试助手（避免测试内直接依赖 gorm 细节）。
+func nil2Bytes(s string) []byte { return []byte(s) }
+
+// whSourceSecret 取源当前密钥（更新/重置后重读）。
+func whSourceSecret(t *testing.T, svc *WebhookSvc, name string) string {
+	t.Helper()
+	row, err := repo.GetWebhookSource(context.Background(), svc.db, name)
+	if err != nil || row == nil {
+		t.Fatalf("取源失败: %v", err)
+	}
+	return row.Secret
+}
+
+func whBool(v bool) *bool { return &v }

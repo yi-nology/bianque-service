@@ -745,3 +745,53 @@ func _downloadfileMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _webhook_sourcesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listwebhooksourcesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _name0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deletewebhooksourceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listwebhookeventsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _resetwebhooksecretMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatewebhooksourceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createwebhooksourceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _hooksMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _ingestwebhookMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

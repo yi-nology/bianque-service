@@ -593,3 +593,40 @@ type Attachment struct {
 }
 
 func (Attachment) TableName() string { return "bq_attachment" }
+
+// WebhookSource 通用 webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3，
+// 对标 CubePlex triggers 管道）：外部事件按源接入——URL /api/v1/hooks/<name>，鉴权
+// Bearer token 或 HMAC 签名（二选一按 signature_required），过滤/模板渲染后建会话
+//（机器身份 creator=webhook:<name>）。告警 webhook（alert_svc，幂等+风暴合并+链路由
+// 领域语义）保持独立并存不迁移——本平面是泛化新面不是替代。
+type WebhookSource struct {
+	ID        uint64    `json:"id"`
+	Name      string    `gorm:"size:64;uniqueIndex" json:"name"` // slug：^[a-z0-9][a-z0-9-]{1,63}$（URL 段）
+	Secret    string    `gorm:"size:128" json:"-"`               // 接入密钥（仅创建/重置响应返回一次，列表不外露）
+	Entry     string    `gorm:"size:16" json:"entry"`            // incident|patrol|query|chain（healthcheck 无意义禁用）
+	ExpertSlug string   `gorm:"size:128" json:"expert_slug,omitempty"` // 显式绑定专家/链（链视图成员；空=自动路由）
+	Host      string    `gorm:"size:255" json:"host,omitempty"`  // 诊断目标（空=按事件文本自动识别）
+	Cluster   string    `gorm:"size:64" json:"cluster,omitempty"`// K8s 集群目标（与 host 互斥语义）
+	Filters   string    `gorm:"type:text" json:"filters,omitempty"` // JSON 数组 [{path,op,value}]，全部命中才放行
+	Template  string    `gorm:"type:text" json:"template,omitempty"` // 会话输入模板 {{path}} 占位；空=载荷原文
+	SignatureRequired bool `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
+	RatePerMin  int      `json:"rate_per_min,omitempty"`          // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
+	Enabled   bool      `gorm:"default:true" json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (WebhookSource) TableName() string { return "bq_webhook_source" }
+
+// WebhookEvent 事件源触发留痕（管理面「最近触发」数据源；rejection 带原因可溯源）。
+type WebhookEvent struct {
+	ID        uint64    `json:"id"`
+	Source    string    `gorm:"size:64;index:idx_bq_wh_evt_source,priority:1" json:"source"`
+	Status    string    `gorm:"size:16;index:idx_bq_wh_evt_source,priority:2" json:"status"` // accepted|rejected
+	Reason    string    `gorm:"size:64" json:"reason,omitempty"`                             // rejected 原因：bad_token|bad_signature|disabled|filtered|rate_limited|bad_payload|error
+	SessionID string    `gorm:"size:64;index" json:"session_id,omitempty"`
+	Payload   string    `gorm:"type:text" json:"payload,omitempty"` // 请求体快照（截 2000 字）
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (WebhookEvent) TableName() string { return "bq_webhook_event" }

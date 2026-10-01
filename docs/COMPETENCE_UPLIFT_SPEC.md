@@ -131,18 +131,34 @@ attachments:
 - `make architecture-check`（service 不依赖 biz 等红线）；`go build` + `console-build`
   成对；vitest 过；e2e 目标段+全量绿。
 
-## §3 批次八十四：通用 Webhook 事件触发器
+## §3 批次八十四：通用 Webhook 事件触发器（已实现，2026-10-01）
 
 把告警 webhook（alert_svc：token 幂等+风暴合并+治理链零旁路）泛化为**事件源平面**：
 
-- `bq_webhook_source` 表：name/token（hash）/绑定动作（创建会话|触发链|触发自动化）/
-  filter 表达式（事件字段匹配）/template（入参模板渲染）/enabled/rate_limit。
-- 管道五段对齐 CubePlex：`signature`（HMAC 头验签，可关）→`rate_limit`（令牌桶
-  每源）→`filter`（确定性地筛）→`template`（渲染会话 input/链参数）→`worker`
-  （异步消费，风暴合并沿 alert_svc 既有语义）。
-- 告警接入收敛为预置事件源（存量配置迁移或并存，e2e A2 段守门）。
-- 管理面：控制台「事件源」卡（CRUD+最近触发列表+密钥重置）。
-- 验收：外部事件→会话创建全链 e2e；签名拒绝/限频/过滤命中三负路径。
+- `bq_webhook_source` 表：name（slug）/secret/entry（incident|patrol|query|chain）/
+  expert_slug（专家或链绑定）/host/cluster/filters（JSON `[{path,op,value}]`，
+  op ∈ eq|ne|contains|exists|regex）/template（`{{path}}` 占位 + `_raw`/`_source`）/
+  signature_required/rate_per_min/enabled。
+- 管道：鉴权（Bearer/X-Webhook-Token 恒时比较；signature_required 强制 HMAC-SHA256
+  `X-Bianque-Signature: sha256=<hex>` 不收裸 token）→ 限频（每源 1min 滑动窗口，
+  超窗 429；内存态，cluster 按副本计）→ 过滤（全部命中才触发；不命中=送达但动作
+  200+accepted:false）→ 模板（确定性占位替换，空模板回退载荷原文）→ 建会话
+  （机器身份 `webhook:<name>`，creator=零目标反问/不受审批分离钳制；链入口与
+  chains/run 同机制 entry=chain+expert_slug=链 slug）。**每步落痕 bq_webhook_event**
+  （管理面「最近触发」+rejected 原因溯源），7 天启动清扫。
+- **告警接入并存不迁移**（裁定）：alert_svc 的幂等/风暴合并/链路由是领域语义，
+  泛化平面不重复实现；A2 段守门不变。
+- 管理面：控制台「事件源」页（platform 组 adminOnly）：CRUD+过滤器行编辑+密钥
+  仅创建/重置一次性弹窗展示+重置即旧密钥失效+触发留痕抽屉。
+- e2e WH-*：正路径（模板渲染+机器 creator+终态）/过滤不命中/坏 token/停用/限频 429/
+  HMAC 验签正负/重置密钥旧失效/CRUD 守卫。
+
+## §3a 已废弃的备选设计（记录防重挖）
+
+- 「告警收敛为预置事件源」：否——迁移会动 A2 全链语义（幂等占坑/风暴合并/链路由表），
+  收益仅为概念统一，风险不成比例。若未来告警面重写再议。
+- 异步 worker 队列：v1 同步建会话（Create 本就立即返回、dispatcher 异步认领），
+  响应可回带 session_id 供集成方调试；限频已挡洪水，异步化无增量价值。
 
 ## §4 批次八十五：IM 群聊平面
 

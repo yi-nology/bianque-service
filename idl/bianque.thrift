@@ -30,6 +30,7 @@ include "accesslog.thrift"
 include "memory.thrift"
 include "im.thrift"
 include "file.thrift"
+include "webhook.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -359,4 +360,21 @@ service BianqueAPI {
 
     // 下载（体直写例外：裸流+Content-Disposition，不经 JSON 信封；归属=本人或 admin）
     common.EmptyResp DownloadFile(1: file.DownloadFileReq req) (api.get="/api/v1/files/:file_id")
+
+    // ─── 通用 webhook 事件源平面（批次八十四，spec docs/COMPETENCE_UPLIFT_SPEC.md §3）───
+    // 接入端点（鉴权 Bearer/X-Webhook-Token 或 HMAC 签名按源；载荷原始 JSON 体直解析）
+    webhook.IngestWebhookView IngestWebhook(1: webhook.IngestWebhookReq req) (api.post="/api/v1/hooks/:source")
+
+    // 管理面（全部 admin）：源 CRUD + 密钥重置 + 最近触发留痕
+    webhook.WebhookSourceList ListWebhookSources() (api.get="/api/v1/webhook-sources")
+
+    webhook.WebhookSourceView CreateWebhookSource(1: webhook.CreateWebhookSourceReq req) (api.post="/api/v1/webhook-sources")
+
+    webhook.WebhookSourceView UpdateWebhookSource(1: webhook.UpdateWebhookSourceReq req) (api.post="/api/v1/webhook-sources/:name/update")
+
+    common.EmptyResp DeleteWebhookSource(1: webhook.SourceNameReq req) (api.post="/api/v1/webhook-sources/:name/delete")
+
+    webhook.ResetSecretView ResetWebhookSecret(1: webhook.SourceNameReq req) (api.post="/api/v1/webhook-sources/:name/reset-secret")
+
+    webhook.WebhookEventList ListWebhookEvents(1: webhook.ListWebhookEventsReq req) (api.get="/api/v1/webhook-sources/:name/events")
 }

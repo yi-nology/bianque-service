@@ -27,6 +27,7 @@ import { KnowledgeView } from './components/knowledge/KnowledgeView';
 import { SettingsView } from './components/settings/SettingsView';
 import { AccessLogsView } from './components/admin/AccessLogsView';
 import { InvitesView } from './components/admin/InvitesView';
+import { WebhooksView } from './components/admin/WebhooksView';
 import { LoginDialog } from './components/auth/LoginDialog';
 import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
 import { OverviewView } from './components/overview/OverviewView';
@@ -60,6 +61,7 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   chains: <ChainsView />,
   memory: <MemoryView />,
   im: <ImView />,
+  webhooks: <WebhooksView />,
   knowledge: <KnowledgeView />,
   settings: <SettingsView />,
   accesslogs: <AccessLogsView />,

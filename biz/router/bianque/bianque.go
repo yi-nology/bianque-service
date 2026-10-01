@@ -123,6 +123,16 @@ func Register(r *server.Hertz) {
 			_skills.POST("/content", append(_setskillcontentMw(), bianque.SetSkillContent)...)
 			_skills.POST("/mode", append(_setskillmodeMw(), bianque.SetSkillMode)...)
 			_v1.POST("/skills", append(_createskillMw(), bianque.CreateSkill)...)
+			_v1.GET("/webhook-sources", append(_listwebhooksourcesMw(), bianque.ListWebhookSources)...)
+			_webhook_sources := _v1.Group("/webhook-sources", _webhook_sourcesMw()...)
+			{
+				_name0 := _webhook_sources.Group("/:name", _name0Mw()...)
+				_name0.POST("/delete", append(_deletewebhooksourceMw(), bianque.DeleteWebhookSource)...)
+				_name0.GET("/events", append(_listwebhookeventsMw(), bianque.ListWebhookEvents)...)
+				_name0.POST("/reset-secret", append(_resetwebhooksecretMw(), bianque.ResetWebhookSecret)...)
+				_name0.POST("/update", append(_updatewebhooksourceMw(), bianque.UpdateWebhookSource)...)
+			}
+			_v1.POST("/webhook-sources", append(_createwebhooksourceMw(), bianque.CreateWebhookSource)...)
 			{
 				_alerts := _v1.Group("/alerts", _alertsMw()...)
 				_alerts.POST("/webhook", append(_alertwebhookMw(), bianque.AlertWebhook)...)
@@ -144,6 +154,10 @@ func Register(r *server.Hertz) {
 					_case_id := _cases.Group("/:case_id", _case_idMw()...)
 					_case_id.GET("/report", append(_getcasereportMw(), bianque.GetCaseReport)...)
 				}
+			}
+			{
+				_hooks := _v1.Group("/hooks", _hooksMw()...)
+				_hooks.POST("/:source", append(_ingestwebhookMw(), bianque.IngestWebhook)...)
 			}
 			{
 				_hosts := _v1.Group("/hosts", _hostsMw()...)

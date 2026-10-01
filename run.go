@@ -839,6 +839,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
 	sessions.SetCredentialAudit(credSvc.EmitUsed)
+	// 通用 webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3）：接入管道与
+	// 源管理共用一实例；留痕 7 天启动清扫（管理面「最近触发」不无限堆积）。
+	webhookSvc := service.NewWebhookSvc(db, sessions)
+	app.GoBackground("webhook-event-prune", func(ctx context.Context) {
+		if n, err := webhookSvc.PruneEvents(ctx); err != nil {
+			log.Warnf("事件源留痕清扫失败: %v", err)
+		} else if n > 0 {
+			log.Infof("事件源留痕清扫：回收 %d 条", n)
+		}
+	})
 	// 分离的两半：决策面拦自批（approval_svc.Decide）+ 策略面钳制（人为会话强制 confirm，
 	// 堵「自选 auto/full 让系统代批」的绕行——实弹审计 Critical）。机器身份会话不受钳制。
 	sessions.SetEnforceHumanConfirm(cfg.Approval.RequireSeparateApprover)
@@ -1081,7 +1091,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
-		Files: attSvc,
+		Files: attSvc, Webhooks: webhookSvc,
 		OAuth: oauthMgr,
 		Authn: authn, TrustedProxies: trustedNets,
 	})

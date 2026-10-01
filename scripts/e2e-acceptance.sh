@@ -2786,6 +2786,106 @@ ATT_OVER=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/
   -d "{\"entry\":\"incident\",\"input\":\"附件过多\",\"host\":\"localhost\",\"file_ids\":[${ATT_IDS%,}]}")
 echo "$ATT_OVER" | grep -q '"code":400' && pass "ATT-6 单消息 6 附件 400 钳制" || fail "ATT-6 应 400: $(echo "$ATT_OVER" | head -c 100)"
 
+
+# ── 通用 webhook 事件源平面（批次八十四，WH-*，spec COMPETENCE_UPLIFT_SPEC §3）──
+# 接入管道正路径（模板渲染+机器 creator）与四负路径（坏 token/停用/限频/坏签名）+
+# 密钥重置旧失效 + admin CRUD 守卫。告警 webhook（A2 段）并存不受影响。
+say "A84 通用 webhook 事件源"
+[ -n "$P11_TOK" ] || P11_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
+
+# WH-1 建源：过滤 level=critical + 模板渲染 + 限频 5/min；密钥仅创建响应返回
+WH_BODY=$(python3 -c "
+import json,sys
+print(json.dumps({'name':'e2e-ops','entry':'incident','host':'localhost','rate_per_min':5,
+'filters':sys.argv[1],'template':'外部事件源 e2e：{{labels.job}} 级别 {{level}}'},ensure_ascii=False))" \
+  '[{"path":"level","op":"eq","value":"critical"}]')
+WH_SECRET=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources" -d "$WH_BODY" | jget "data.secret")
+[ -n "$WH_SECRET" ] && pass "WH-1 建源返回一次性密钥" || fail "WH-1 建源失败: $(echo "$WH_BODY" | head -c 60)"
+WH_LIST=$(curl -s -m 5 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/webhook-sources")
+echo "$WH_LIST" | grep -q '"e2e-ops"' && pass "WH-1 管理列表可见" || fail "WH-1 列表缺源"
+echo "$WH_LIST" | grep -q "\"secret\":\"$WH_SECRET\"" && fail "WH-1 列表泄露 secret" || pass "WH-1 列表不外露 secret"
+
+# WH-2 正路径：命中载荷 → accepted+session_id → 机器 creator+模板已渲染 → 终态 succeeded
+WH_EVT='{"level":"critical","labels":{"job":"e2e-hook"}}'
+WH_RES=$(curl -s -m 10 -X POST -H "Authorization: Bearer $WH_SECRET" -H 'Content-Type: application/json' \
+  "$BASE/api/v1/hooks/e2e-ops" -d "$WH_EVT")
+WH_SID=$(echo "$WH_RES" | jget "data.session_id")
+[ -n "$WH_SID" ] && pass "WH-2 触发建会话" || fail "WH-2 触发失败: $(echo "$WH_RES" | head -c 120)"
+[ "$(wait_session "$WH_SID" 90)" = "succeeded" ] && pass "WH-2 事件会话 succeeded" || fail "WH-2 会话未收敛"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT creator FROM bq_session WHERE session_id='$WH_SID'")" = "webhook:e2e-ops" ] \
+  && pass "WH-2 机器身份 creator" || fail "WH-2 creator 非 webhook:e2e-ops"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$WH_SID' AND type='user_input'" | grep -q "e2e-hook" \
+  && pass "WH-2 模板渲染进会话输入" || fail "WH-2 模板未渲染"
+
+# WH-3 过滤不命中 → 200 + accepted=false（送达但动作）
+WH_FILT=$(curl -s -m 10 -X POST -H "Authorization: Bearer $WH_SECRET" -H 'Content-Type: application/json' \
+  "$BASE/api/v1/hooks/e2e-ops" -d '{"level":"warn"}')
+[ "$(echo "$WH_FILT" | jget "data.accepted")" = "False" ] && pass "WH-3 过滤不命中不动作" || fail "WH-3 应 filtered: $WH_FILT"
+
+# WH-4 负路径三连：坏 token 401 / 停用 403 / 重置密钥后旧 token 401
+# （update 布尔三态：不带字段=保持不变——部分提交绝不隐含停用，批次八十四实弹改指针语义）
+WH_BAD=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer wrong-token" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-ops" -d '{}')
+[ "$WH_BAD" = "401" ] && pass "WH-4 坏 token 401" || fail "WH-4 应 401: $WH_BAD"
+curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources/e2e-ops/update" -d '{"name":"e2e-ops","entry":"incident","host":"localhost","enabled":false}' -o /dev/null
+WH_DIS=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $WH_SECRET" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-ops" -d "$WH_EVT")
+[ "$WH_DIS" = "403" ] && pass "WH-4 停用源 403" || fail "WH-4 应 403: $WH_DIS"
+# 不带 enabled 的部分提交不得隐含停用：仍应 403（源保持停用），而非复活
+WH_KEEP=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources/e2e-ops/update" -d '{"name":"e2e-ops","entry":"incident","host":"localhost"}' -o /dev/null \
+  -w '%{http_code}'; curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $WH_SECRET" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-ops" -d "$WH_EVT")
+echo "$WH_KEEP" | grep -q "403$" && pass "WH-4 部分提交不隐含停用切换" || fail "WH-4 三态语义破: $WH_KEEP"
+curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources/e2e-ops/update" -d '{"name":"e2e-ops","entry":"incident","host":"localhost","enabled":true}' -o /dev/null
+WH_NEW_SECRET=$(curl -s -m 10 -X POST -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources/e2e-ops/reset-secret" -d '{"name":"e2e-ops"}' | jget "data.secret")
+WH_OLD=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $WH_SECRET" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-ops" -d "$WH_EVT")
+[ "$WH_OLD" = "401" ] && pass "WH-4 重置后旧密钥失效" || fail "WH-4 旧密钥应 401: $WH_OLD"
+WH_NEW=$(curl -s -m 10 -X POST -H "Authorization: Bearer $WH_NEW_SECRET" -H 'Content-Type: application/json' \
+  "$BASE/api/v1/hooks/e2e-ops" -d "$WH_EVT" | jget "data.accepted")
+[ "$WH_NEW" = "True" ] && pass "WH-4 新密钥可触发" || fail "WH-4 新密钥失败: $WH_NEW"
+
+# WH-5 限频：独立源 rate=2，第 3 次 429
+WH_RSECRET=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources" -d '{"name":"e2e-rate","entry":"query","host":"localhost","rate_per_min":2}' | jget "data.secret")
+for i in 1 2; do curl -s -m 10 -X POST -H "Authorization: Bearer $WH_RSECRET" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-rate" -d '{"q":"看下负载"}' -o /dev/null; done
+WH_RATE=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $WH_RSECRET" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-rate" -d '{"q":"看下负载"}')
+[ "$WH_RATE" = "429" ] && pass "WH-5 限频第 3 次 429" || fail "WH-5 应 429: $WH_RATE"
+
+# WH-6 HMAC 签名源：正签名通（裸 token 不收）、坏签名 401
+WH_SIG_SECRET=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/webhook-sources" -d '{"name":"e2e-sig","entry":"query","host":"localhost","signature_required":true}' | jget "data.secret")
+WH_SSIG=$(printf '%s' '{"q":"磁盘水位"}' | openssl dgst -sha256 -hmac "$WH_SIG_SECRET" | awk '{print $NF}')
+WH_SOK=$(curl -s -m 10 -X POST -H "X-Bianque-Signature: sha256=$WH_SSIG" -H 'Content-Type: application/json' \
+  "$BASE/api/v1/hooks/e2e-sig" -d '{"q":"磁盘水位"}' | jget "data.accepted")
+[ "$WH_SOK" = "True" ] && pass "WH-6 正签名触发" || fail "WH-6 正签名失败: $WH_SOK"
+WH_STOK=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $WH_SIG_SECRET" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-sig" -d '{"q":"磁盘水位"}')
+[ "$WH_STOK" = "401" ] && pass "WH-6 签名模式拒裸 token" || fail "WH-6 应 401: $WH_STOK"
+WH_SBAD=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H "X-Bianque-Signature: sha256=deadbeef" \
+  -H 'Content-Type: application/json' "$BASE/api/v1/hooks/e2e-sig" -d '{"q":"磁盘水位"}')
+[ "$WH_SBAD" = "401" ] && pass "WH-6 坏签名 401" || fail "WH-6 应 401: $WH_SBAD"
+
+# WH-7 触发留痕：rejected 原因在案 + 载荷快照入库（403 守卫由 requireAdmin 承担，
+# e2e 鉴权关闭态下 admin 面放行是全站既有语义，不在此重复断言）
+WH_EVS=$(curl -s -m 10 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/webhook-sources/e2e-ops/events")
+echo "$WH_EVS" | grep -q 'bad_token' && pass "WH-7 触发留痕含拒绝原因" || fail "WH-7 留痕缺 bad_token"
+echo "$WH_EVS" | grep -q 'e2e-hook' && pass "WH-7 留痕含载荷快照" || fail "WH-7 留痕缺载荷"
+# 清理三个 e2e 源（留痕保留）
+for s in e2e-ops e2e-rate e2e-sig; do
+  curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+    "$BASE/api/v1/webhook-sources/$s/delete" -d "{\"name\":\"$s\"}" -o /dev/null
+done
+WH_LEFT=$(curl -s -m 10 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/webhook-sources" | grep -c 'e2e-ops')
+[ "$WH_LEFT" = "0" ] && pass "WH-7 删除生效" || fail "WH-7 删除后仍可见"
+
 # 社区接管（bianque-hub 上游化，2026-09-30）：core 包 os-basics 遇带 provenance 的
 # 等位 bundle 允许 Upgrade 原位接管。置于套件末位执行——接管后实例终态
 # os-basics=market（market 可禁用/卸载），不再影响任何前置段断言。

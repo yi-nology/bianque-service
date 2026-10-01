@@ -41,6 +41,7 @@ import (
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
 	skill "git.enjoye.top/enjoydream/bianque/biz/model/skill"
+	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
 	hertzsse "git.enjoye.top/enjoydream/ekit/hertz/sse"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/network/streamx"
@@ -2649,7 +2650,7 @@ func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
 // 返回 file_id 供创建/注入请求绑定。上传不占提问配额（配额只计问）；归属身份与
 // 会话创建同源（viewerOf）。文件名优先取显式 filename 字段，缺省用 multipart 自带名。
 // 体直解析（不经 BindAndValidate）：hz 的 form 绑定对 multipart 文件字段不生效
-//（[]byte 字段只认表单值，required 校验会先报缺参）——multipart 由本 handler 手工取。
+// （[]byte 字段只认表单值，required 校验会先报缺参）——multipart 由本 handler 手工取。
 // @router /api/v1/files [POST]
 func UploadFile(ctx context.Context, c *app.RequestContext) {
 	fh, err := c.FormFile("file")
@@ -2699,4 +2700,177 @@ func DownloadFile(ctx context.Context, c *app.RequestContext) {
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("X-Content-Type-Options", "nosniff")
 	_, _ = io.Copy(c.Response.BodyWriter(), f)
+}
+
+// IngestWebhook 事件源接入（批次八十四）：载荷原始 JSON 体直解析（不经 BindAndValidate
+// ——鉴权头/签名头/原始字节都是 handler 语义，框架绑定层不沾）。硬拒绝走 mw.Fail
+//（BizError 自带状态码）；filtered 是成功送达（HTTP 200 + accepted=false）。
+// @router /api/v1/hooks/:source [POST]
+func IngestWebhook(ctx context.Context, c *app.RequestContext) {
+	var req webhook.IngestWebhookReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	body, _ := c.Body() // hertz 返回 (剩余未读, error)；请求体已全量入帧，错误按空体走载荷校验
+	if len(body) > service.WebhookBodyMaxBytes {
+		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("载荷超过上限 512KB"))
+		return
+	}
+	res, err := deps.Webhooks.Ingest(ctx, req.Source,
+		string(c.GetHeader("Authorization")), string(c.GetHeader("X-Webhook-Token")),
+		string(c.GetHeader("X-Bianque-Signature")), body)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &webhook.IngestWebhookView{Accepted: res.Accepted, Reason: res.Reason, SessionID: res.SessionID})
+}
+
+// toWebhookSourceView 行 → 视图（secret 仅出参非空时序列化——创建/重置响应）。
+func toWebhookSourceView(row *model.WebhookSource, secret string) *webhook.WebhookSourceView {
+	v := &webhook.WebhookSourceView{
+		Name: row.Name, Entry: row.Entry, ExpertSlug: row.ExpertSlug,
+		Host: row.Host, Cluster: row.Cluster, Filters: row.Filters, Template: row.Template,
+		SignatureRequired: row.SignatureRequired, RatePerMin: int32(row.RatePerMin),
+		Enabled: row.Enabled, Secret: secret,
+		CreatedAt: isoTime(row.CreatedAt), UpdatedAt: isoTime(row.UpdatedAt),
+	}
+	return v
+}
+
+func webhookSourceInputOf(name string, entry, expertSlug, host, cluster, filters, template string,
+	sigRequired, enabled *bool, ratePerMin int32) service.WebhookSourceInput {
+	return service.WebhookSourceInput{
+		Name: name, Entry: entry, ExpertSlug: expertSlug, Host: host, Cluster: cluster,
+		Filters: filters, Template: template,
+		SignatureRequired: sigRequired, Enabled: enabled, RatePerMin: int(ratePerMin),
+	}
+}
+
+// ListWebhookSources 事件源管理列表（admin；secret 不外露）。
+// @router /api/v1/webhook-sources [GET]
+func ListWebhookSources(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.Webhooks.ListSources(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*webhook.WebhookSourceView, 0, len(rows))
+	for i := range rows {
+		items = append(items, toWebhookSourceView(&rows[i], ""))
+	}
+	mw.SuccessResp(c, &webhook.WebhookSourceList{Items: items})
+}
+
+// CreateWebhookSource 建源（admin；secret 仅本响应返回一次）。
+// @router /api/v1/webhook-sources [POST]
+func CreateWebhookSource(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req webhook.CreateWebhookSourceReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	in := webhookSourceInputOf(req.Name, req.Entry, req.ExpertSlug, req.Host, req.Cluster,
+		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin)
+	row, err := deps.Webhooks.Create(ctx, in)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toWebhookSourceView(row, row.Secret))
+}
+
+// UpdateWebhookSource 改源（admin；name/secret 不可变）。布尔为三态：不带字段=保持
+// 不变（绝不隐含 false——部分提交静默停用源的坑，批次八十四实弹后改指针语义）。
+// @router /api/v1/webhook-sources/:name/update [POST]
+func UpdateWebhookSource(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req webhook.UpdateWebhookSourceReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	in := webhookSourceInputOf(req.Name, req.Entry, req.ExpertSlug, req.Host, req.Cluster,
+		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin)
+	row, err := deps.Webhooks.Update(ctx, req.Name, in)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toWebhookSourceView(row, ""))
+}
+
+// DeleteWebhookSource 删源（admin；触发留痕保留可溯源）。
+// @router /api/v1/webhook-sources/:name/delete [POST]
+func DeleteWebhookSource(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req webhook.SourceNameReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	ok, err := deps.Webhooks.Delete(ctx, req.Name)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	if !ok {
+		mw.Fail(ctx, c, ekiterrors.NewNotFoundError("事件源不存在"))
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// ResetWebhookSecret 重置接入密钥（admin；旧密钥立即失效，新密钥仅本响应返回）。
+// @router /api/v1/webhook-sources/:name/reset-secret [POST]
+func ResetWebhookSecret(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req webhook.SourceNameReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	secret, err := deps.Webhooks.ResetSecret(ctx, req.Name)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &webhook.ResetSecretView{Name: req.Name, Secret: secret})
+}
+
+// ListWebhookEvents 源最近触发留痕（admin；rejected 带原因可溯源）。
+// @router /api/v1/webhook-sources/:name/events [GET]
+func ListWebhookEvents(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req webhook.ListWebhookEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	limit := 50
+	if req.IsSetLimit() && int(req.GetLimit()) > 0 {
+		limit = int(req.GetLimit())
+	}
+	rows, err := deps.Webhooks.ListEvents(ctx, req.Name, limit)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*webhook.WebhookEventView, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, &webhook.WebhookEventView{
+			ID: int64(r.ID), Source: r.Source, Status: r.Status, Reason: r.Reason,
+			SessionID: r.SessionID, Payload: r.Payload, CreatedAt: isoTime(r.CreatedAt),
+		})
+	}
+	mw.SuccessResp(c, &webhook.WebhookEventList{Items: items})
 }

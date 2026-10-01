@@ -104,9 +104,11 @@ function ThoughtCard({
 export function ThoughtStream() {
   const steps = useSessionStore((s) => s.steps);
   const events = useSessionStore((s) => s.events);
+  const deltas = useSessionStore((s) => s.deltas);
   const agentName = useExpertNames();
 
-  const items = useMemo(() => buildThoughtStream(events, steps), [events, steps]);
+  // 真流式：仍在生成中的轮次以活卡挂在尾部，文本随分片实时增长（权威到达后由常规卡接管）
+  const items = useMemo(() => buildThoughtStream(events, steps, deltas), [events, steps, deltas]);
   const agents = useMemo(() => streamAgents(items), [items]);
   const [selected, setSelected] = useState<string>('all');
   // 切会话后原过滤的 agent 可能不存在了：失效时自动回落"全部"，避免空列表且无选中态

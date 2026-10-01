@@ -34,12 +34,26 @@ const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timed_ou
 // 详情重拉合并窗口：一批并发事件只触发一次 GET /sessions/:id。
 const REFETCH_DEBOUNCE_MS = 200;
 
+// 流式增量桶（真流式，reasoning_delta/text_delta 事件落地）：分片按 seq 追加成实况
+// 文本；同轮权威整段事件（reasoning/text）到达即整桶吸收——权威是回放/终稿口径，
+// 桶只存活于生成过程中。key=`${kind}:${step_id}:${iteration}`，agent 供思维流过滤。
+export interface DeltaBucket {
+  text: string;
+  lastSeq: number;
+  agent: string;
+}
+
+export function deltaKey(kind: string, stepId: number | undefined, iteration: number): string {
+  return `${kind}:${stepId ?? 0}:${iteration}`;
+}
+
 interface SessionState {
   sessions: SessionSummary[];
   selectedId: string | null;
   session: SessionView | null;
   steps: StepView[];
   events: WireEvent[]; // 按 id 升序去重累积
+  deltas: Record<string, DeltaBucket>; // 流式增量桶（真流式）：key=`${kind}:${step_id}:${iteration}`；权威快照到达即吸收，刻意不入 events（防裁剪污染时间线）
   approvals: Record<string, ApprovalView>;
   report: string | null; // null=未拉取/待重试（拉取失败也置回 null 以便下次重试）
   reportDeltas: Record<number, string> | null; // report_delta 增量流归并桶（seq→text）；null=无流/权威报告已到。展示层按 seq 升序拼接
@@ -128,7 +142,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
   return {
     clearSelected: () =>
       set({
-        selectedId: null, session: null, steps: [], events: [], approvals: {},
+        selectedId: null, session: null, steps: [], events: [], deltas: {}, approvals: {},
         report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false,
       }),
@@ -137,6 +151,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     session: null,
     steps: [],
     events: [],
+    deltas: {},
     approvals: {},
     report: null,
     reportDeltas: null,
@@ -170,6 +185,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         session: null,
         steps: [],
         events: [],
+        deltas: {},
         approvals: {},
         report: null,
         reportDeltas: null,
@@ -210,6 +226,32 @@ export const useSessionStore = create<SessionState>((set, get) => {
       // 后续 read），不校验会把旧会话事件串进新会话时间线与用量账本（审批拉取分支
       // 原有同款守卫，此处上提为全事件统一语义）。
       if (ev.session_id !== get().selectedId) return;
+
+      // 流式增量分片（真流式）：进独立桶、刻意不入 events——token 级分片量大，入
+      // events 会挤爆 MAX_EVENTS 观测窗口、污染时间线；桶在权威快照到达时被吸收。
+      if (ev.type === 'reasoning_delta' || ev.type === 'text_delta') {
+        const kind = ev.type === 'reasoning_delta' ? 'reasoning' : 'text';
+        const seq = ev.payload?.seq;
+        const text = ev.payload?.text;
+        if (typeof seq !== 'number' || !Number.isInteger(seq) || seq <= 0) return;
+        if (typeof text !== 'string' || text === '') return;
+        const it = typeof ev.payload?.iteration === 'number' ? ev.payload.iteration : 0;
+        const key = deltaKey(kind, ev.step_id, it);
+        const prevBucket = get().deltas[key];
+        if (prevBucket && seq <= prevBucket.lastSeq) return; // 重复/乱序帧防御
+        set((s) => ({
+          deltas: {
+            ...s.deltas,
+            [key]: {
+              text: (prevBucket?.text ?? '') + text,
+              lastSeq: seq,
+              agent: typeof ev.payload?.agent === 'string' ? ev.payload.agent : (prevBucket?.agent ?? ''),
+            },
+          },
+        }));
+        return;
+      }
+
       const prev = get().events;
       const last = prev[prev.length - 1];
       if (last && ev.id > last.id) {
@@ -227,6 +269,20 @@ export const useSessionStore = create<SessionState>((set, get) => {
       }
 
       switch (ev.type) {
+        case 'reasoning':
+        case 'text': {
+          // 权威整段快照到达：吸收同轮增量桶（桶只存活于生成过程中；回放/终稿以权威为准）
+          const it = typeof ev.payload?.iteration === 'number' ? ev.payload.iteration : 0;
+          const key = deltaKey(ev.type, ev.step_id, it);
+          if (get().deltas[key]) {
+            set((s) => {
+              const next = { ...s.deltas };
+              delete next[key];
+              return { deltas: next };
+            });
+          }
+          break;
+        }
         case 'report_delta': {
           // 报告增量流（SSE 真打字机）：按 seq 归并到桶，展示层升序拼接。防御：seq/text
           // 非法帧直接丢弃；权威报告已到（report 非空）后迟到的 delta 不再入桶——
@@ -241,7 +297,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         case 'session_created':
           // 新一轮编排开始（多轮续跑）：上一轮报告卡作废（否则终态后仍挂旧报告），
           // 详情重拉把状态从终态切回 created/running；等待响应指示同步解除。
-          set({ report: null, reportDeltas: null, awaitingReply: false, reportLive: false });
+          set({ report: null, reportDeltas: null, deltas: {}, awaitingReply: false, reportLive: false });
           refetchDetail();
           break;
         case 'approval_requested':

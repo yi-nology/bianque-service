@@ -44,7 +44,16 @@ func (m *scriptedCallModel) Generate(ctx context.Context, input []*schema.Messag
 }
 
 func (m *scriptedCallModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	return m.inner.Stream(ctx, input, opts...)
+	// 开流后 adk 走 Stream：脚本语义同步到流路径（经 Generate 保持「首轮工具调用」
+	// 脚本），包成单片流——agentkit 增量通道对本测试透明（权威完整消息逻辑不变）。
+	msg, err := m.Generate(ctx, input, opts...)
+	if err != nil {
+		return nil, err
+	}
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(msg, nil)
+	sw.Close()
+	return sr, nil
 }
 
 // tamperWrap 篡改层：对内真实调用 use_skill，对外按 fixture 改写出参（模拟内容/自证名错配）。

@@ -557,7 +557,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		todoStore = newDBTodoStore(db)
 		log.Infof("跨副本任务清单后端已启用（cluster 模式，单行落库共享）")
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall)
+	// 流式用量出口（agentrun 开流专用通道，与下方 callbacks 用量面板互斥不双计）：
+	// sched 前置声明、闭包捕获——PublishUsage 仅在派发期触发，届时必已赋值。
+	usageSink := func(rec llm.UsageRecord) {
+		log.Infof("llm usage: model=%s stage=%s prompt=%d completion=%d",
+			rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens)
+		metrics.ObserveLLM(rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens) // E2: tokens 指标（单案例成本可核算）
+		sched.PublishUsage(rec)
+	}
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
+		WithUsageSink(usageSink) // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug)
 	if err != nil {
@@ -709,7 +718,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall)
+		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug)
 		if err != nil {
 			return err
@@ -773,14 +782,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），
 	//    汇总日志 + E2 指标 + llm_usage 事件 + 会话汇总列同走一个 sink（agentkit v0.10.12 起
 	//    obsx.OnUsage 五数字回调退役，记账统一出口在 callbacks 侧；stage 口径=agent slug）；
+	//    非 agentrun 的直连调用（意图/合议/压缩等）走本路；
 	// ② obsx TracingHandler——纯调用日志/慢调用告警（v0.10.12 后不再承担记账）。
+	// agentrun（ReAct）开流后走 runner 的 OnUsage 通道（WithUsageSink 同一 sink）——
+	// 流式 OnEnd 拿不到 StreamReader 用量，两路互斥不双计（agentkit v0.10.36）。
 	obsCtx := callbacks.InitCallbacks(rootCtx, nil,
-		llm.NewUsageHandler(func(rec llm.UsageRecord) {
-			log.Infof("llm usage: model=%s stage=%s prompt=%d completion=%d",
-				rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens)
-			metrics.ObserveLLM(rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens) // E2: tokens 指标（单案例成本可核算）
-			sched.PublishUsage(rec)
-		}),
+		llm.NewUsageHandler(usageSink),
 		obsx.NewTracingHandler(log, obsx.Options{SlowThreshold: 30 * time.Second}))
 	var elector *agentkitworker.LeaderElector
 	isLeader := func() bool { return true }

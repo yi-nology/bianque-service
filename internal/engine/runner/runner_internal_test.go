@@ -199,7 +199,7 @@ func (f *flakyOnceModel) Stream(ctx context.Context, input []*schema.Message, op
 // （金标准 r1 实锤：合议 3/7 丢输入）。断言第二轮模型输入含完整原任务材料。
 func TestRetryRoundCarriesOriginalQuery(t *testing.T) {
 	orig := "【结论合议】专家报告 JSON 数组：[{\"agent\":\"memory\",\"conclusion\":\"异常\"}]（工单：内存占用 95%）"
-	fm := &flakyOnceModel{inner: llm.NewMockChatModel(), failGen: true}
+	fm := &flakyOnceModel{inner: llm.NewMockChatModel(), failStr: true} // 开流后 adk 走 Stream：首轮故障注入到流路径
 	out, err := agentrun.RunWithEventsAndRetry(context.Background(), agentrun.Config{
 		Name: "t-verdict", Instruction: "你是测试 agent，直接输出 {\"agent_name\":\"t\"}",
 		Model: fm,

@@ -1,0 +1,143 @@
+// 流式增量桶（真流式）测试：分片按 seq 追加、乱序/重复帧防御、不入 events 数组、
+// 权威整段快照吸收桶、切会话复位；buildThoughtStream 合成活卡（权威到达后让位）。
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { useSessionStore, deltaKey } from './sessionStore';
+import { buildThoughtStream } from '../utils/thoughtStream';
+import { LiveOutputStream } from '../components/timeline/LiveOutputStream';
+import type { WireEvent } from '../types/domain';
+
+function deltaEv(id: number, kind: 'reasoning_delta' | 'text_delta', seq: number, text: string, stepId = 7, iteration = 1): WireEvent {
+  return {
+    id, type: kind, session_id: 's1', occurred_at: '2026-10-01T10:00:00Z',
+    payload: { agent: 'specialists/io', iteration, seq, text }, step_id: stepId,
+  } as unknown as WireEvent;
+}
+
+function fullEv(id: number, kind: 'reasoning' | 'text', text: string, stepId = 7, iteration = 1): WireEvent {
+  return {
+    id, type: kind, session_id: 's1', occurred_at: '2026-10-01T10:00:01Z',
+    payload: { agent: 'specialists/io', iteration, text }, step_id: stepId,
+  } as unknown as WireEvent;
+}
+
+function step(id: number, status = 'running') {
+  return { id, agent_slug: 'specialists/io', status, started_at: '2026-10-01T10:00:00Z' };
+}
+
+describe('sessionStore 流式增量桶', () => {
+  beforeEach(() => {
+    useSessionStore.setState({ selectedId: 's1', session: null, events: [], deltas: {}, steps: [] });
+  });
+  afterEach(() => cleanup());
+
+  it('分片按 seq 追加进桶，不进 events 数组', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'reasoning_delta', 1, '先想'));
+    st.applyEvent(deltaEv(2, 'reasoning_delta', 2, '清楚'));
+    const s = useSessionStore.getState();
+    expect(s.deltas[deltaKey('reasoning', 7, 1)]?.text).toBe('先想清楚');
+    expect(s.deltas[deltaKey('reasoning', 7, 1)]?.lastSeq).toBe(2);
+    expect(s.events).toHaveLength(0);
+  });
+
+  it('重复/乱序 seq 帧丢弃', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'text_delta', 2, '第二片'));
+    st.applyEvent(deltaEv(2, 'text_delta', 2, '重复'));
+    st.applyEvent(deltaEv(3, 'text_delta', 1, '乱序'));
+    expect(useSessionStore.getState().deltas[deltaKey('text', 7, 1)]?.text).toBe('第二片');
+  });
+
+  it('非法载荷（非整数 seq/空文本）忽略', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'text_delta', 0, 'x'));
+    st.applyEvent(deltaEv(2, 'text_delta', 1.5, 'x'));
+    st.applyEvent(deltaEv(3, 'text_delta', 3, ''));
+    expect(useSessionStore.getState().deltas).toEqual({});
+  });
+
+  it('权威整段事件到达吸收同轮桶', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'reasoning_delta', 1, '生成中的思考'));
+    st.applyEvent(fullEv(2, 'reasoning', '完整思考'));
+    expect(useSessionStore.getState().deltas[deltaKey('reasoning', 7, 1)]).toBeUndefined();
+  });
+
+  it('不同轮次/类别桶互不干扰', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'text_delta', 1, 'r1', 7, 1));
+    st.applyEvent(deltaEv(2, 'text_delta', 1, 'r2', 7, 2));
+    st.applyEvent(deltaEv(3, 'reasoning_delta', 1, 'think', 7, 2));
+    const d = useSessionStore.getState().deltas;
+    expect(d[deltaKey('text', 7, 1)]?.text).toBe('r1');
+    expect(d[deltaKey('text', 7, 2)]?.text).toBe('r2');
+    expect(d[deltaKey('reasoning', 7, 2)]?.text).toBe('think');
+  });
+
+  it('切会话复位桶', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'text_delta', 1, 'x'));
+    useSessionStore.getState().selectSession('s2');
+    expect(useSessionStore.getState().deltas).toEqual({});
+  });
+});
+
+describe('buildThoughtStream 真流式活卡', () => {
+  it('未吸收的 reasoning 桶合成尾部活卡；权威到达后消失', () => {
+    const steps = [step(7)] as never[];
+    const deltas = { [deltaKey('reasoning', 7, 1)]: { text: '正在想', lastSeq: 1, agent: 'specialists/io' } };
+    const live = buildThoughtStream([], steps, deltas);
+    expect(live).toHaveLength(1);
+    expect(live[0].live).toBe(true);
+    expect(live[0].text).toBe('正在想');
+    expect(live[0].key).toBe(`live:${deltaKey('reasoning', 7, 1)}`);
+
+    // 权威到达 → 桶被 store 吸收，builder 只剩常规卡（此处直接以空桶断言让位语义）
+    const done = buildThoughtStream([fullEv(1, 'reasoning', '完整思考')], steps, {});
+    expect(done).toHaveLength(1);
+    expect(done[0].live).toBeUndefined();
+    expect(done[0].text).toBe('完整思考');
+  });
+});
+
+describe('LiveOutputStream', () => {
+  beforeEach(() => {
+    useSessionStore.setState({
+      selectedId: 's1',
+      session: { session_id: 's1', status: 'running' } as never,
+      events: [],
+      deltas: {},
+      steps: [],
+    });
+  });
+  afterEach(() => cleanup());
+
+  it('运行中：正文桶渲染「正在输出」实时流', () => {
+    useSessionStore.setState({ deltas: { [deltaKey('text', 7, 1)]: { text: '正在写报告', lastSeq: 1, agent: 'a' } } });
+    const { container } = render(<LiveOutputStream />);
+    expect(container.querySelector('[data-testid="live-output"]')?.textContent).toContain('正在输出');
+    expect(container.textContent).toContain('正在写报告');
+  });
+
+  it('无正文桶时思考桶渲染「正在思考」', () => {
+    useSessionStore.setState({ deltas: { [deltaKey('reasoning', 7, 1)]: { text: '推理中', lastSeq: 1, agent: 'a' } } });
+    const { container } = render(<LiveOutputStream />);
+    expect(container.textContent).toContain('正在思考');
+  });
+
+  it('终态不渲染', () => {
+    useSessionStore.setState({
+      session: { session_id: 's1', status: 'succeeded' } as never,
+      deltas: { [deltaKey('text', 7, 1)]: { text: 'x', lastSeq: 1, agent: 'a' } },
+    });
+    const { container } = render(<LiveOutputStream />);
+    expect(container.querySelector('[data-testid="live-output"]')).toBeNull();
+  });
+
+  it('空桶不渲染', () => {
+    const { container } = render(<LiveOutputStream />);
+    expect(container.querySelector('[data-testid="live-output"]')).toBeNull();
+  });
+});

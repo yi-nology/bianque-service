@@ -47,6 +47,8 @@ const EVENT_TYPES = [
   'session_finished',
   'reasoning',
   'text',
+  'reasoning_delta', // 思考流式增量分片（真流式）：生成中逐片到达，权威 reasoning 快照到达即吸收
+  'text_delta', // 正文流式增量分片（真流式）：seq 单调、text=分片非快照
   'tool_call',
   'tool_result',
   'todo_updated', // 任务清单变更（执行进程浮层数据源）：todos=完整清单，done/total=完成数/总数

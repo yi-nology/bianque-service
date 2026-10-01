@@ -42,6 +42,11 @@ func WithAttributionModel(ctx context.Context, model string) context.Context {
 	return ctx
 }
 
+// AttributionFrom 读回 ctx 归因（runner 流式用量面 OnUsage 闭包取值用；未注入 ok=false）。
+func AttributionFrom(ctx context.Context) (Attribution, bool) {
+	return attributionFrom(ctx)
+}
+
 func attributionFrom(ctx context.Context) (Attribution, bool) {
 	a, ok := ctx.Value(attributionKey{}).(Attribution)
 	return a, ok

@@ -42,11 +42,16 @@ const (
 	// 过程可观测事件（此前是调度器里的字符串字面量，收编进词表同源管理）：
 	// reasoning/text 为 agent 过程思考与中间答复；tool_call/tool_result 经 call_id 配对；
 	// llm_usage 为单次 LLM 调用真实用量（DeepSeek harness 式 token 面板的数据源）。
-	EventReasoning  = "reasoning"
-	EventAgentText  = "text"
-	EventToolCall   = "tool_call"
-	EventToolResult = "tool_result"
-	EventLLMUsage   = "llm_usage"
+	// reasoning_delta/text_delta 为流式增量分片（agentkit v0.10.32 默认开流）：生成过程
+	// 中按 ~400ms/200 字符节流发布（seq 单调、text=分片非快照），同轮权威 reasoning/
+	// text 快照到达即吸收——真流式渲染的数据源，回放/对账以权威快照为准。
+	EventReasoning      = "reasoning"
+	EventAgentText      = "text"
+	EventToolCall       = "tool_call"
+	EventToolResult     = "tool_result"
+	EventLLMUsage       = "llm_usage"
+	EventReasoningDelta = "reasoning_delta"
+	EventTextDelta      = "text_delta"
 
 	// 报告增量流（SSE 真打字机）：终态成功收尾时把定稿报告按 markdown 行边界分片、
 	// 节奏化发布（seq/total/text）。经 s.pub 落库保 bq_event 游标不变量；回放重放

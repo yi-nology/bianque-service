@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/agentrun"
@@ -95,6 +96,7 @@ type Runner struct {
 	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
+	usageSink       func(llm.UsageRecord)                                     // 流式用量出口（run.go 装配为 llm_usage 事件+汇总列；nil=不记）
 	outputBudget    int                                                        // 单次工具输出预算字节（A4；≤0=关闭）
 	spillRoot       string                                                     // 预算溢出落盘根目录（<root>/<sessionID>）
 	maskEnabled     bool                                                       // 低敏感掩码回填（A3；默认关）
@@ -166,6 +168,17 @@ func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
 // `tools: [{server: platform, allow: [...]}]` 授予的解析源）。
 func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
 	r.builtinRegistry = m
+	return r
+}
+
+// WithUsageSink 注入流式用量出口（agentkit v0.10.36 OnUsage；nil=不记）：开流后
+// eino callbacks OnEnd 拿到 StreamReader 无法取 Usage，agentrun 收流 concat 后逐轮
+// 回调，这里落 internal/llm.UsageRecord（归因/轮次在 Run 侧闭包补齐）。非流式调用
+// 不经此——与全局 callbacks 用量面板两路互斥不双计。组合根注入，engine 不依赖 repo。
+func (r *Runner) WithUsageSink(fn func(llm.UsageRecord)) *Runner {
+	if fn != nil {
+		r.usageSink = fn
+	}
 	return r
 }
 
@@ -330,6 +343,26 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		Model:         model,
 		Tools:         tools,
 		MaxIterations: def.MaxIterations,
+	}
+	if r.usageSink != nil {
+		var calls int64 // 本环节 LLM 调用轮次（1 起；OnUsage 每轮一次）
+		cfg.OnUsage = func(uctx context.Context, u agentrun.Usage) {
+			att, ok := llm.AttributionFrom(uctx)
+			if !ok || att.SessionID == "" {
+				return // 无归因（旁路调用）：静默跳过
+			}
+			r.usageSink(llm.UsageRecord{
+				SessionID: att.SessionID, CaseID: att.CaseID, StepID: att.StepID,
+				Agent: att.Agent, Model: att.Model,
+				PromptTokens:     u.PromptTokens,
+				CachedTokens:     u.CachedTokens,
+				CompletionTokens: u.CompletionTokens,
+				ReasoningTokens:  u.ReasoningTokens,
+				TotalTokens:      u.TotalTokens,
+				FinishReason:     u.FinishReason,
+				Iteration:        atomic.AddInt64(&calls, 1),
+			})
+		}
 	}
 
 	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，

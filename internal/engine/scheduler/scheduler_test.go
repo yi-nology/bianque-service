@@ -798,6 +798,12 @@ func (m *slowModel) Generate(ctx context.Context, _ []*schema.Message, _ ...eino
 }
 
 func (m *slowModel) Stream(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	// 开流后 adk 走 Stream：慢速语义必须同步到流路径（否则环节超时测试永不触发）
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(m.sleep):
+	}
 	sr, sw := schema.Pipe[*schema.Message](1)
 	sw.Send(&schema.Message{Role: schema.Assistant, Content: ""}, nil)
 	sw.Close()

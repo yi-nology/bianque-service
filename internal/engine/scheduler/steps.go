@@ -161,7 +161,19 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		counted := false
 		pairer := newToolPairer()
 		obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
-		defer func() { obs.end(runErr == nil, errString(runErr)) }()
+		pac := newDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
+		defer func() {
+			// 增量残尾收口（调用轮正文无权威快照，只在此落地），先于环节观测收尾
+			for _, d := range pac.flushAll() {
+				typ := eventbus.EventReasoningDelta
+				if d.Kind == "text" {
+					typ = eventbus.EventTextDelta
+				}
+				s.pub(sid, cid, &stepID, typ, "info", map[string]any{
+					"agent": slug, "iteration": d.Iteration, "seq": d.Seq, "text": d.Text})
+			}
+			obs.end(runErr == nil, errString(runErr))
+		}()
 		// 环节级运行上限（StepTimeout>0 时生效）：ReAct 循环理论上限 =
 		// MaxIterations×(LLM 超时+工具超时)，只要 reasoning/tool 事件持续产生，
 		// 恢复循环的「事件静默判死」就永不触发——环节卡死即会话卡死。到点强制
@@ -221,21 +233,43 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			OnEvent: func(ev agentrun.Event) {
 				// 执行过程全量可观测（bq_event / SSE）：思考 / 中间答复 / 工具调用（含参数与 call_id）/ 工具返回（含耗时）。
 				switch ev.Type {
+				case agentrun.EventReasoningDelta, agentrun.EventTextDelta:
+					// 流式增量分片（真流式，agentkit v0.10.32 默认开流）：节流合并发布，
+					// seq 在 (kind,round) 内单调；分片先于权威快照到达（计数归属同轮）。
+					if !counted {
+						round, counted = round+1, true
+					}
+					kind, typ := "reasoning", eventbus.EventReasoningDelta
+					if ev.Type == agentrun.EventTextDelta {
+						kind, typ = "text", eventbus.EventTextDelta
+					}
+					if d, ok := pac.offer(kind, round, ev.Text); ok {
+						s.pub(sid, cid, &stepID, typ, "info", map[string]any{
+							"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+					}
 				case agentrun.EventReasoning:
 					if !counted {
 						round, counted = round+1, true
 					}
+					pac.absorb("reasoning", round) // 权威快照收口该轮增量通道
 					s.pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
 						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
 				case agentrun.EventText:
 					if !counted {
 						round, counted = round+1, true
 					}
+					pac.absorb("text", round)
 					s.pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
 						"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
 				case agentrun.EventToolCall:
 					if !counted {
 						round, counted = round+1, true
+					}
+					// 调用轮前导正文没有权威快照（agentkit 只对终稿发整段 text）：冲刷+收口
+					if d, ok := pac.flush("text", round); ok {
+						pac.absorb("text", round)
+						s.pub(sid, cid, &stepID, eventbus.EventTextDelta, "info", map[string]any{
+							"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
 					}
 					digest := argsDigest(ev.Args)
 					callID := pairer.call(ev.CallID, ev.Tool, digest)

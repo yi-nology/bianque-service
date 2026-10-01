@@ -21,6 +21,7 @@ import { AutomationSuggestCard } from './AutomationSuggestCard';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { BianquePulse } from '../shared/BianqueMark';
 import { IntentRouteCard } from './IntentRouteCard';
+import { LiveOutputStream } from './LiveOutputStream';
 import { NoticeNode } from './NoticeNode';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
@@ -558,6 +559,7 @@ export function EventTimeline() {
           ) : (
             <>
               <StepTree roots={treeRoots} />
+              <LiveOutputStream />
               {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} />}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (
                 <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
@@ -575,6 +577,7 @@ export function EventTimeline() {
         ) : (
           <Timeline items={flat.props} />
         )}
+        <LiveOutputStream />
       </div>
       </div>
     </div>

@@ -5,7 +5,7 @@ import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
-import { operator, errMsg } from '../../api/client';
+import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import type { ApprovalView } from '../../types/api';
 import { PlanReportView } from './PlanReportView';
@@ -44,7 +44,7 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
     setBusy(true);
     try {
       const scope = decision === 'approved' && !l4 && grantMode !== 'ask' ? (grantMode === 'same' ? 'session_same' : 'session_all') : '';
-      await approvalsApi.decide(a.approval_id, decision, operator(), phrase, note.trim(), scope);
+      await approvalsApi.decide(a.approval_id, decision, phrase, note.trim(), scope);
       let fresh: ApprovalView;
       try {
         fresh = await approvalsApi.getApproval(a.approval_id);

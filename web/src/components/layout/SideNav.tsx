@@ -1,5 +1,5 @@
 // 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 工作台/平台管理两级导航 +
-// 会话历史（仅会话页展示）+ 底部操作者/主题/鉴权。可折叠为图标栏（折叠态靠 Tooltip 辨识）。
+// 会话历史（仅会话页展示）+ 底部身份/主题。可折叠为图标栏（折叠态靠 Tooltip 辨识）。
 // 待审批徽标与审批中心同源（pending 总数 10s 轮询，决策后即时归零）——自 AppHeader 迁入。
 import { Badge, Button, Divider, Tooltip } from 'antd';
 import {
@@ -15,7 +15,6 @@ import {
   ExclamationCircleFilled,
   GiftOutlined,
   KeyOutlined,
-  LockOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MessageOutlined,
@@ -31,7 +30,6 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
-import { operator } from '../../api/client';
 import { HIDDEN_NAV, ROUTES, isAdminOnly } from '../../routes';
 import type { AssetView } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
@@ -91,10 +89,9 @@ export function SideNav(props: {
   view: AssetView;
   onNavigate: (v: AssetView) => void;
   onCreate: () => void;
-  onOpenAuth: () => void;
   onRefreshSessions: () => void;
 }) {
-  const { view, onNavigate, onCreate, onOpenAuth, onRefreshSessions } = props;
+  const { view, onNavigate, onCreate, onRefreshSessions } = props;
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === '1';
@@ -165,6 +162,8 @@ export function SideNav(props: {
   const themeMode = useThemeStore((s) => s.mode);
   // 导航角色过滤（adminOnly / 未登录隐藏平台组）的唯一事实源
   const role = useAuthStore((s) => s.role);
+  const identity = useAuthStore((s) => s.identity);
+  const setLoginOpen = useAuthStore((s) => s.setLoginOpen);
   const toggleTheme = useThemeStore((s) => s.toggle);
 
   // 窄窗口自动折叠（<992px）：只收不扩、不写 localStorage——手动折叠的持久化语义不被
@@ -308,7 +307,17 @@ export function SideNav(props: {
       </div>
 
       <div className="side-footer" style={{ alignItems: collapsed ? 'center' : 'stretch' }}>
-        {!collapsed && <div className="side-operator">操作者 {operator()}</div>}
+        {/* 身份与 TopBar 徽标同源（authStore）：匿名态给一键登录入口（打开会话详情时
+            TopBar 被隐藏，这里是唯一的常驻登录入口）；登录后展示用户名。D-2 时代的手工
+            JWT「鉴权」弹窗已撤——token 只经登录/注册面签发（2026-10-01）。 */}
+        {!collapsed &&
+          (role === 'anonymous' ? (
+            <Button type="text" size="small" onClick={() => setLoginOpen(true)}>
+              未登录 · 点此登录
+            </Button>
+          ) : (
+            <div className="side-operator">{identity}</div>
+          ))}
         <div style={{ display: 'flex', gap: 4, justifyContent: collapsed ? 'center' : 'flex-end' }}>
           <Tooltip title={themeMode === 'dark' ? '切换为明亮模式' : '切换为暗黑模式'}>
             <Button
@@ -319,11 +328,6 @@ export function SideNav(props: {
               aria-label="切换主题"
             />
           </Tooltip>
-          {!collapsed && (
-            <Button type="text" size="small" icon={<LockOutlined />} onClick={onOpenAuth} aria-label="鉴权">
-              鉴权
-            </Button>
-          )}
         </div>
       </div>
 

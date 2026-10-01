@@ -5,7 +5,7 @@ import type {
   PluginAdminView,
   PluginOpResult,
 } from '../types/api';
-import { BASE, get, operator, post } from './client';
+import { BASE, get, post } from './client';
 
 export function listPlugins(): Promise<ListPluginsResult> {
   return get(`${BASE}/plugins`);
@@ -17,20 +17,21 @@ export function listPluginAdmin(): Promise<{ plugins: PluginAdminView[] }> {
   return get(`${BASE}/plugins/admin`);
 }
 
+// 管理面操作者身份服务端取自 JWT 上下文（operatorOf），请求体不再上报 operator。
 export function installPlugin(path: string): Promise<PluginOpResult> {
-  return post(`${BASE}/plugins/install`, { path, operator: operator() });
+  return post(`${BASE}/plugins/install`, { path });
 }
 
 export function upgradePlugin(name: string, path: string): Promise<PluginOpResult> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path, operator: operator() });
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path });
 }
 
 export function uninstallPlugin(name: string): Promise<PluginOpResult> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/uninstall`, { operator: operator() });
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/uninstall`, {});
 }
 
 export function setPluginEnabled(name: string, enabled: boolean): Promise<PluginOpResult> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled, operator: operator() });
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled });
 }
 
 export function listMarket(): Promise<ListMarketResult> {

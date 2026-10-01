@@ -35,20 +35,10 @@ export function token(): string {
   return localStorage.getItem('bianque_token') ?? '';
 }
 
-export function operator(): string {
-  return localStorage.getItem('bianque_operator') || 'interactive-user';
-}
-
 export function setToken(v: string): void {
   const t = v.trim();
   if (t) localStorage.setItem('bianque_token', t);
   else localStorage.removeItem('bianque_token');
-}
-
-export function setOperator(v: string): void {
-  const op = v.trim();
-  if (op) localStorage.setItem('bianque_operator', op);
-  else localStorage.removeItem('bianque_operator');
 }
 
 // clientId 匿名身份锚点（spec 2026-09-21-identity-isolation-accesslog）：首次访问
@@ -71,8 +61,6 @@ function authHeaders(): Record<string, string> {
   const h: Record<string, string> = {};
   const t = token();
   if (t) h['Authorization'] = `Bearer ${t}`;
-  const op = localStorage.getItem('bianque_operator');
-  if (op) h['X-Operator'] = op;
   h['X-Client-ID'] = clientId(); // 匿名身份锚点（后端隔离/配额键；登录态仅作冗余标识）
   return h;
 }

@@ -10,7 +10,6 @@ import { cancelSession, injectInput } from './api/sessions';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { SideNav } from './components/layout/SideNav';
 import { TopBar } from './components/layout/TopBar';
-import { AuthModal } from './components/session/AuthModal';
 import { Composer } from './components/session/Composer';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { Welcome } from './components/session/Welcome';
@@ -80,7 +79,6 @@ export default function App() {
   // 资产页视图全局化（血缘跳转对侧需跨组件切页：navigate(view, focus?)）
   const view = useAssetNav((s) => s.view);
   const navigate = useAssetNav((s) => s.navigate);
-  const [authOpen, setAuthOpen] = useState(false);
   // 新建会话弹窗全局化（会话侧栏/空态/总览快捷入口三处共用）
   const createOpen = useCreateSessionStore((s) => s.open);
   const openCreate = useCreateSessionStore((s) => s.openWith);
@@ -193,7 +191,6 @@ export default function App() {
         view={view}
         onNavigate={(v) => navigate(v)}
         onCreate={() => openCreate()}
-        onOpenAuth={() => setAuthOpen(true)}
         onRefreshSessions={refresh}
       />
       <Layout>
@@ -252,11 +249,6 @@ export default function App() {
       </Layout>
 
       <AutomationFormDrawer open={suggestOpen} editing={null} draft={suggestDraft} onClose={closeSuggest} />
-      <AuthModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onSaved={() => refreshSessions()}
-      />
       <LoginDialog />
       <CreateSessionModal
         open={createOpen}

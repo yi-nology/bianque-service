@@ -15,14 +15,13 @@ export function listApprovals(status: string, limit = 50, offset = 0): Promise<A
 export function decide(
   approvalID: string,
   decision: 'approved' | 'rejected',
-  operator: string,
   confirmPhrase: string,
   note: string,
   scope?: string,
 ): Promise<DecideResult> {
+  // 操作者身份服务端取自 JWT 上下文（operatorOf），请求体不再上报（D-2 遗留字段已撤）。
   return post(`${BASE}/approvals/${encodeURIComponent(approvalID)}/decide`, {
     decision,
-    operator,
     note,
     confirm_phrase: confirmPhrase,
     scope: scope || '',

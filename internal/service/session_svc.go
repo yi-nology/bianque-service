@@ -43,6 +43,9 @@ type SessionSvc struct {
 	// anonForceFast 匿名会话强制快档（conf auth.anon_force_fast，缺省 false=不钳，
 	// run.go 显式注入 cfg.AnonForceFastOn()）。
 	anonForceFast bool
+	// atts 会话附件面（批次八十三；SetAttachments 注入，可 nil=附件面未装配——
+	// 直构服务保持旧行为，携带 file_ids 的请求 400 明示）。
+	atts *AttachmentSvc
 }
 
 // WithDefaultMode 注入缺省执行策略模式（conf approval.default_mode；链式）。
@@ -70,6 +73,24 @@ func (s *SessionSvc) SetQuotaGate(fn func(Viewer) error) { s.quotaGate = fn }
 
 // SetAnonForceFast 注入匿名强制快档开关（conf auth.anon_force_fast，缺省 true）。
 func (s *SessionSvc) SetAnonForceFast(v bool) { s.anonForceFast = v }
+
+// SetAttachments 注入会话附件面（批次八十三；可 nil=未装配，直构测试保持旧行为）。
+func (s *SessionSvc) SetAttachments(a *AttachmentSvc) { s.atts = a }
+
+// toInputAtts 附件行 → 事件元数据（scheduler 线缆类型；payload attachments 数组）。
+func toInputAtts(rows []model.Attachment) []scheduler.InputAttachment {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]scheduler.InputAttachment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, scheduler.InputAttachment{
+			FileID: r.FileID, Filename: r.Filename, Size: r.Size,
+			MimeType: r.MimeType, Kind: r.Kind,
+		})
+	}
+	return out
+}
 
 // canView 归属可见判定（isolation 关或 admin 恒真）：属主本人真；其余查活跃分享
 // （分享链接持有者与控制台同权读取，撤销即失效）；系统/存量（creator 空或机器身份）
@@ -166,7 +187,9 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 		return ekiterrors.NewBadRequestError("调度器未装配，不可绑定专家")
 	}
 	dp := s.sched.Deps()
-	if agents.ValidCustomChainSlug(slug) {
+	if (dp.Chains != nil && dp.Chains[slug] != nil) || agents.ValidCustomChainSlug(slug) {
+		// 绑定对象是诊断链（custom 前缀或链视图成员——含包声明链，2026-10-01 与
+		// classifyFor 直派判定同语义化）；不在视图=不存在/停用。
 		if dp.Chains == nil || dp.Chains[slug] == nil {
 			return ekiterrors.NewBadRequestError(fmt.Sprintf("chain slug %q 不存在或已停用", slug))
 		}
@@ -193,10 +216,13 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
 // 首轮跳过选路直派；校验失败 400）。policyMode 执行策略模式（spec 2026-09-14）：
 // confirm|auto|plan|full，空=conf 缺省档；创建后不可变更（一期不做运行中切换）。
+// fileIDs 可变参（批次八十三，先传后绑）：会话行落库前完成归属/条数校验与绑定——
+// 绑定失败即创建失败，不留半建会话；元数据随 user_input 事件下发（时间线芯片），
+// 文本内容由 HandleTask 每轮消费注入。机器路径（告警/自动化/链）不传附件，存量零感知。
 // k8sDefaultExpert K8s 集群目标会话的缺省绑定专家（k8sgpt 诊断面；os-basics K8s 域，原 k8s-pack 并入）。
 const k8sDefaultExpert = "specialists/k8s-health"
 
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer) (*model.Session, error) {
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer, fileIDs ...string) (*model.Session, error) {
 	if err := validateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
@@ -268,10 +294,22 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		// 第二杠杆——匿名不允许烧深度档长链。
 		Thinking: thinkingFor(v, s.anonForceFast),
 	}
+	// 会话附件绑定（批次八十三）：会话行落库前完成——失败即创建失败，不留半建会话。
+	var atts []scheduler.InputAttachment
+	if len(fileIDs) > 0 {
+		if s.atts == nil {
+			return nil, ekiterrors.NewBadRequestError("附件面未装配")
+		}
+		rows, err := s.atts.Bind(ctx, fileIDs, sess.SessionID, creator, v.Admin())
+		if err != nil {
+			return nil, err
+		}
+		atts = toInputAtts(rows)
+	}
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {
 		return nil, err
 	}
-	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, false, false) // 用户侧留痕（时间线 + 下一轮历史）
+	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, false, false, atts) // 用户侧留痕（时间线 + 下一轮历史）
 	if s.credAudit != nil {
 		s.credAudit(sess.SessionID, sess.CaseID, host) // 凭证 per-use 归因（凭证平面 P2）
 	}
@@ -311,6 +349,11 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
 		// 真队列逐条结算（P1-1）：不残留 admitted 幽灵行（取消后队列列表/气泡可溯源）。
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
+		// 随取消作废的排队附件同步消费掉（批次八十三）：作废文本不进下一轮编排，
+		// 其附件也不得在后续轮被静默注入。
+		if s.atts != nil {
+			_ = s.atts.MarkAllConsumed(ctx, sessionID)
+		}
 		// 补发取消终局：created 态无编排协程，HandleTask 尾段不会发终态事件——
 		// 不补则时间线对取消无痕，排队气泡的 dropped 判定永不成立。
 		s.sched.PublishSessionCancelled(sessionID, sess.CaseID, "用户取消会话（尚未开始编排）")
@@ -398,12 +441,27 @@ func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session,
 // 预算闸放行自动续跑下一轮；takeover=true 且 running 时走接管：既有排队结算 taken_over +
 // 新接管条目入队 + ErrSteered 协作中止当前轮，收尾回 created 后 dispatcher 立即以本消息
 // 开新一轮。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），已自动降级为排队续跑。
-func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v Viewer) (*model.Session, bool, error) {
+// fileIDs 可变参（批次八十三）：准入前完成归属校验与绑定——无论后续落终态续跑/接管/
+// 排队哪条路，这批附件都由下一轮 HandleTask 消费注入。
+func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v Viewer, fileIDs ...string) (*model.Session, bool, error) {
 	if text == "" {
 		return nil, false, fmt.Errorf("text 必填")
 	}
 	if len(text) > maxInputLen {
 		return nil, false, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", maxInputLen))
+	}
+	// 会话附件绑定（批次八十三）：归属/条数/重复引用三道校验在准入前完成，元数据
+	// 随本轮 user_input 事件下发（排队注入的芯片也即时可见）。
+	var atts []scheduler.InputAttachment
+	if len(fileIDs) > 0 {
+		if s.atts == nil {
+			return nil, false, ekiterrors.NewBadRequestError("附件面未装配")
+		}
+		rows, err := s.atts.Bind(ctx, fileIDs, sessionID, v.Identity, v.Admin())
+		if err != nil {
+			return nil, false, err
+		}
+		atts = toInputAtts(rows)
 	}
 	// 追问同计一次提问（排队/接管/终态续跑三路都计——配额在准入前结算）。
 	if s.quotaGate != nil && v.Role != "" {
@@ -442,7 +500,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if res.RowsAffected == 0 {
 				continue
 			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false)
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			return got, false, err
 		case takeover && sess.Status == model.SessionRunning:
@@ -457,7 +515,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if !ok {
 				continue
 			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true)
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true, atts)
 			hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			if err != nil {
@@ -481,7 +539,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
 				return nil, false, err
 			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false)
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false, atts)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			return got, false, err
 		}
@@ -565,7 +623,15 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 	if gerr != nil {
 		return nil, false, gerr
 	}
-	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true)
+	// 附件元数据补发（批次八十三）：附件在排队时已绑定，Promote 只发布文本——
+	// 待消费行即本批附件，补查元数据供时间线芯片渲染。
+	var atts []scheduler.InputAttachment
+	if s.atts != nil {
+		if rows, qerr := s.atts.UnconsumedRows(ctx, sessionID); qerr == nil {
+			atts = toInputAtts(rows)
+		}
+	}
+	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true, atts)
 	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 	return got, !hit, nil
 }
@@ -693,6 +759,10 @@ func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
 	case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
 	default:
 		return ekiterrors.NewConflictError("仅终态会话可删除（succeeded/failed/cancelled/timed_out）；运行中请先停止")
+	}
+	// 附件级联（批次八十三）：库行与盘上文件一并清（失败不阻断会话删除——清扫面兜底）。
+	if s.atts != nil {
+		_ = s.atts.DeleteForSession(ctx, sessionID)
 	}
 	return repo.DeleteSessionCascade(ctx, s.db, sessionID)
 }

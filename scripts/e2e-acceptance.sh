@@ -476,6 +476,16 @@ STEPS=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step 
 [ "$STEPS" -ge 2 ] && pass "P7 链步骤执行（2 步叶子）" || fail "P7 链步骤数异常: $STEPS"
 TOPC=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC' AND agent_slug='workflow/k8s-diagnosis' AND status='succeeded'")
 [ "$TOPC" = "1" ] && pass "P7 链聚合环节收口" || fail "P7 聚合环节异常: $TOPC"
+# 包链直派回归（2026-10-01 215 实弹 bug）：链页「运行」按钮（chains/run，entry=chain
+# 锚点=链 slug）对**包链**曾因直派判定只认 workflow/custom/ 前缀而掉进泛粘性路由——
+# 输入含「体检」被 patrol 关键词劫走且锚点被改写、会话永久脱链。输入故意带域词验证。
+SIDR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d '{"chain_id":"workflow/k8s-diagnosis","input":"运行按钮验证：按链执行一轮","host":""}' | jget "data.session_id")
+[ "$(wait_session "$SIDR" 60)" = "succeeded" ] && pass "P7 包链直派运行 succeeded" || fail "P7 包链直派未终态"
+TOPR=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDR' AND agent_slug='workflow/k8s-diagnosis'")
+[ "$TOPR" = "1" ] && pass "P7 包链直派真跑链（中性输入直派，锚点为链）" || fail "P7 直派未跑链（聚合环节=${TOPR}）"
+PINR=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pinned_expert FROM bq_session WHERE session_id='$SIDR'")
+[ "$PINR" = "workflow/k8s-diagnosis" ] && pass "P7 包链锚点恒保持（未被路由改写）" || fail "P7 锚点被改写: ${PINR}"
+
 rm -rf "$E2E_EXPERTS"/demo-k8s
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$SIDC'" > /dev/null # noop 保持库活着
@@ -2722,6 +2732,59 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT cluster FROM bq_session WHERE session_id='$TG9_SID'")" = "tg-cluster" ]   && pass "TG-9 到点会话绑定集群" || fail "TG-9 会话未绑定集群"
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG9_SID'")" = "0" ]   && pass "TG-9 机器路径不置待确认位" || fail "TG-9 机器路径不应反问"
 
+
+# ── 会话附件面（批次八十三，ATT-*，spec COMPETENCE_UPLIFT_SPEC §2）：先传后绑全链 ──
+# 上传→携附件建会话/注入→user_input 事件带 attachments→下载回读一致→越权/未知 404
+# →条数钳制。注入块内容（文本内联/截断标注）由 attachment_svc 单测钉死，此处弱断言。
+say "A83 会话附件面"
+
+printf 'BIANQUE-ATT-CONTENT-8f3a first log line\nsecond line\n' > "$E2E_DATA/att-app.log"
+ATT_UP=$(curl -s -m 10 -X POST "$BASE/api/v1/files" -F "file=@$E2E_DATA/att-app.log;filename=att-app.log")
+ATT_FID=$(echo "$ATT_UP" | jget "data.file_id")
+[ -n "$ATT_FID" ] && pass "ATT-1 上传返回 file_id" || fail "ATT-1 上传失败: $(echo "$ATT_UP" | head -c 120)"
+[ "$(echo "$ATT_UP" | jget "data.kind")" = "text" ] && pass "ATT-1 kind=text（日志扩展名判定）" || fail "ATT-1 kind 异常: $(echo "$ATT_UP" | jget "data.kind")"
+
+# 无 file 字段的 multipart → 400
+ATT_NOF=$(curl -s -m 10 -X POST "$BASE/api/v1/files" -F "filename=orphan.log")
+echo "$ATT_NOF" | grep -q '"code":400' && pass "ATT-1 缺 file 字段 400" || fail "ATT-1 缺字段应拒绝: $(echo "$ATT_NOF" | head -c 100)"
+
+ATT_SID=$(create_session "分析附件 att-app.log 中的日志内容" incident localhost "\"file_ids\":[\"$ATT_FID\"]")
+[ -n "$ATT_SID" ] && pass "ATT-2 携附件建会话" || fail "ATT-2 建会话失败: $ATT_SID"
+[ "$(wait_session "$ATT_SID" 120)" = "succeeded" ] && pass "ATT-2 附件会话 succeeded" || fail "ATT-2 会话未收敛"
+[ "$(events "$ATT_SID" "type='user_input' AND payload LIKE '%att-app.log%'")" -ge 1 ] \
+  && pass "ATT-2 user_input 事件带附件元数据" || fail "ATT-2 事件缺 attachments"
+
+# 注入路径：终态会话携附件追问 → 事件同样带附件
+printf 'BIANQUE-ATT-INJECT-CONTENT follow-up\n' > "$E2E_DATA/att-follow.log"
+ATT_FID2=$(curl -s -m 10 -X POST "$BASE/api/v1/files" -F "file=@$E2E_DATA/att-follow.log" | jget "data.file_id")
+ATT_INJ=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$ATT_SID/input" \
+  -d "{\"text\":\"结合附件继续看\",\"file_ids\":[\"$ATT_FID2\"]}")
+echo "$ATT_INJ" | jget "data.session_id" | grep -q "$ATT_SID" && pass "ATT-3 携附件注入受理" || fail "ATT-3 注入失败: $(echo "$ATT_INJ" | head -c 120)"
+wait_session "$ATT_SID" 120 >/dev/null
+[ "$(events "$ATT_SID" "type='user_input' AND payload LIKE '%att-follow.log%'")" -ge 1 ] \
+  && pass "ATT-3 注入事件带附件元数据" || fail "ATT-3 注入事件缺 attachments"
+
+# 下载回读一致（同身份）
+ATT_DL=$(curl -s -m 10 "$BASE/api/v1/files/$ATT_FID")
+echo "$ATT_DL" | grep -q "BIANQUE-ATT-CONTENT-8f3a" && pass "ATT-4 下载回读一致" || fail "ATT-4 内容不符: $(echo "$ATT_DL" | head -c 80)"
+
+# 越权下载（他人匿名身份）→ 404 不泄露存在性
+ATT_OWN=$(curl -s -m 10 -H "X-Client-ID: att-other-user-xyz" -o /dev/null -w '%{http_code}' "$BASE/api/v1/files/$ATT_FID")
+[ "$ATT_OWN" = "404" ] && pass "ATT-5 越权下载 404" || fail "ATT-5 应 404，得到 $ATT_OWN"
+# 未知 file_id → 404
+ATT_NF=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$BASE/api/v1/files/deadbeefdeadbeefdeadbeefdeadbeef")
+[ "$ATT_NF" = "404" ] && pass "ATT-5 未知 file_id 404" || fail "ATT-5 应 404，得到 $ATT_NF"
+
+# 单消息条数钳制（缺省 5）：传 6 个引用 → 400
+ATT_IDS=""
+for i in 1 2 3 4 5 6; do
+  printf 'x%d\n' "$i" > "$E2E_DATA/att-m$i.txt"
+  FID=$(curl -s -m 10 -X POST "$BASE/api/v1/files" -F "file=@$E2E_DATA/att-m$i.txt" | jget "data.file_id")
+  ATT_IDS="$ATT_IDS\"$FID\","
+done
+ATT_OVER=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
+  -d "{\"entry\":\"incident\",\"input\":\"附件过多\",\"host\":\"localhost\",\"file_ids\":[${ATT_IDS%,}]}")
+echo "$ATT_OVER" | grep -q '"code":400' && pass "ATT-6 单消息 6 附件 400 钳制" || fail "ATT-6 应 400: $(echo "$ATT_OVER" | head -c 100)"
 
 # 社区接管（bianque-hub 上游化，2026-09-30）：core 包 os-basics 遇带 provenance 的
 # 等位 bundle 允许 Upgrade 原位接管。置于套件末位执行——接管后实例终态

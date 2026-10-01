@@ -624,8 +624,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		judgeFlows[f] = true
 	}
 
+	// 会话附件面（批次八十三，spec COMPETENCE_UPLIFT_SPEC §2）：conf 翻译为装配参数
+	//（service 不上溯 conf——依赖方向红线）；调度器注入面 + 会话服务绑定面共用同一实例。
+	attSvc := service.NewAttachmentSvc(db, service.AttachmentConfig{
+		Dir:            cfg.Attachments.Dir,
+		MaxFileBytes:   int64(cfg.Attachments.MaxFileMB) * 1024 * 1024,
+		MaxFiles:       cfg.Attachments.MaxFilesPerMessage,
+		InjectMaxBytes: cfg.Attachments.InjectMaxKB * 1024,
+		Enabled:        cfg.AttachmentsOn(),
+	})
+
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
+		Attachments: attSvc,
 		PolicyGate: policyGate,
 		Search:     websearchSvc, Plug: snap.Plug,
 		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
@@ -651,6 +662,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		JudgeFlows:             judgeFlows,
 		JudgeMaxArtifacts:      cfg.VerdictJudge.MaxArtifacts,
 	})
+	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
+	intent.SetChainProbe(sched.IsChainInView)
 
 	// 治理与通知组：执行侧就绪后推一遍「文件基座⊕DB 覆盖」（settings 页保存过则重启保持；
 	// 无覆盖时幂等重推文件值）。此后设置页保存经各 setter 热生效（spec 2026-09-20-console-settings-page）。
@@ -815,6 +828,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	authn := bianqueauth.New(authCfg)
 
 	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
+	sessions.SetAttachments(attSvc)
+	// 未绑定附件清扫（先传后绑的孤儿面：上传后未随会话提交的行+盘上文件，超期即清）。
+	app.GoBackground("attachment-sweep", func(ctx context.Context) {
+		if n, err := attSvc.SweepUnbound(ctx, time.Duration(cfg.Attachments.UnboundRetentionHours)*time.Hour); err != nil {
+			log.Warnf("附件清扫失败: %v", err)
+		} else if n > 0 {
+			log.Infof("附件清扫：回收未绑定孤儿 %d 个", n)
+		}
+	})
 	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
 	sessions.SetCredentialAudit(credSvc.EmitUsed)
 	// 分离的两半：决策面拦自批（approval_svc.Decide）+ 策略面钳制（人为会话强制 confirm，
@@ -1059,6 +1081,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Files: attSvc,
 		OAuth: oauthMgr,
 		Authn: authn, TrustedProxies: trustedNets,
 	})

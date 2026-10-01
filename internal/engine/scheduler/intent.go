@@ -126,10 +126,24 @@ type llmFace struct {
 // 路由描述同源生成）→ 优先级关键词 → P6 症状兜底。mock/无 LLM 时直接走确定性路径（测试可重放）。
 // plug 插拔视图（平台化）：nil=全启用；各层命中判定前先过闸，被禁条目 miss 留痕 layer=plug。
 type IntentRouter struct {
-	face      atomic.Pointer[llmFace] // LLM 语义面快照（nil=确定性模式）
-	table     *agents.RoutingTable
-	chatModel model.BaseChatModel // SwapPlug 重建 LLM 候选面用
-	plug      atomic.Pointer[agents.Plugboard]
+	face       atomic.Pointer[llmFace] // LLM 语义面快照（nil=确定性模式）
+	table      *agents.RoutingTable
+	chatModel  model.BaseChatModel // SwapPlug 重建 LLM 候选面用
+	plug       atomic.Pointer[agents.Plugboard]
+	chainProbe atomic.Value // func(string) bool 链视图成员探针（nil=退回 custom 前缀正则）
+}
+
+// SetChainProbe 注入链视图成员判定（生产=Scheduler.IsChainInView，装配期接线）。
+// 出域层的「绑定对象是链」判定与 classifyFor 直派分支必须同语义——探针化是为了
+// 包声明链（非 custom 前缀）在两层拿到同一答案（2026-10-01 包链直派 bug 修复件）。
+func (r *IntentRouter) SetChainProbe(fn func(string) bool) { r.chainProbe.Store(fn) }
+
+// isChainSlug 绑定对象是否为链：探针优先；未接线（测试/降级装配）退回 custom 前缀。
+func (r *IntentRouter) isChainSlug(slug string) bool {
+	if p, ok := r.chainProbe.Load().(func(string) bool); ok && p != nil {
+		return p(slug) || agents.ValidCustomChainSlug(slug)
+	}
+	return agents.ValidCustomChainSlug(slug)
 }
 
 // SetChatModel 热更换意图 LLM（settings 页模型换装跟随，spec 2026-09-20-console-settings-page）：
@@ -426,7 +440,7 @@ func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string)
 	// 直派落全量链（概念题守卫自答），不再重跑整链烧 LLM。显式路由词出域由下方既有
 	// 循环覆盖（链不入路由表，任何条目命中即出域）——classifyFor 的链分支放行后靠
 	// 本层放行，两处判定必须同语义（此前只改 classifyFor 被本层抓回，e2e CH-9 实锤）。
-	if agents.ValidCustomChainSlug(pinned) && conceptQuestion(lower) {
+	if r.isChainSlug(pinned) && conceptQuestion(lower) {
 		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "链出域（概念题）",
 			Detail: "绑定诊断链的纯概念发问不重跑整链，接全量路由自答"})
 		return Decision{}, false

@@ -120,6 +120,26 @@ type Deps struct {
 	FailoverCrossDomain *bool                   // 瞬态错误跨域兜底全局覆盖；nil=条目/表级/代码缺省（false）
 	SupervisorEnabled   bool                    // Supervisor-lite 总门（conf scheduler.supervisor_enabled，缺省关）
 	SupervisorModel     einomodel.BaseChatModel // 调度员决策模型（缺省复用意图面同款 chat model；nil=探针/决策静默回落存量规则）
+	// 会话附件注入面（批次八十三，spec docs/COMPETENCE_UPLIFT_SPEC.md §2）：HandleTask
+	// 每轮消费待注入附件（文本内联、图片/二进制报名字）。接口定义在本包——engine 不得
+	// 依赖 service（架构红线），实现在 AttachmentSvc；nil=附件面未装配（tests 直构语义不变）。
+	Attachments AttachmentInjector
+}
+
+// AttachmentInjector 附件按轮消费契约（scheduler 只认接口不认实现）。
+type AttachmentInjector interface {
+	// ConsumeForRound 取会话待消费附件并渲染注入块；渲染后即标 consumed（同批不重复注入）。
+	ConsumeForRound(ctx context.Context, sessionID string) (string, error)
+}
+
+// InputAttachment 用户输入随附附件的事件元数据（payload attachments 数组元素）：
+// 时间线芯片渲染与下一轮对话历史附注的共同数据源。
+type InputAttachment struct {
+	FileID   string `json:"file_id"`
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mime_type,omitempty"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 // Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。
@@ -379,12 +399,27 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		input = qtext
 	}
 
+	// 会话附件注入（批次八十三）：文本类附件内容拼 flowInput（LLM 面）；input 原样进
+	// 路由——词表/硬规则/消歧只认用户原文，附件文本不参与路由判定（与跨轮历史同纪律，
+	// 防日志里的「执行/检查」字样污染意图面）。附件面未装配或消费失败只降级不阻断编排。
+	attBlock := ""
+	if s.d().Attachments != nil {
+		if block, aerr := s.d().Attachments.ConsumeForRound(ctx, sess.SessionID); aerr != nil {
+			s.logf("session=%s 附件消费失败（跳过注入）: %v", sess.SessionID, aerr)
+		} else {
+			attBlock = strings.TrimSpace(block)
+		}
+	}
+
 	// 跨轮对话历史（多轮续跑的记忆面）：喂给 LLM 面（路由语义选路 + 专家 prompt）；
 	// 确定性词表匹配仍用原始输入，防历史文本污染硬规则/消歧。
 	history := s.dialogueHistory(ctx, sess, input)
 	flowInput := input
+	if attBlock != "" {
+		flowInput += "\n\n" + attBlock
+	}
 	if history != "" {
-		flowInput = history + "\n\n【本轮用户输入】\n" + input
+		flowInput = history + "\n\n【本轮用户输入】\n" + flowInput
 	}
 
 	// 会话对话模式（批次四十）：quick/deep 轮向 LLM 面声明当前模式（对标 ZCode
@@ -917,22 +952,46 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	return model.SessionTimedOut, nil
 }
 
+
+// isChainAnchor 锚点是否为诊断链：以引擎链视图成员（含包声明链）为准，custom 前缀
+// 兜底「已停用/未装载」链的判定（收口为引导话术而非裸路由）。classifyFor 直派分支、
+// classifyPinnedLayer 出域判定、updatePinned 锚点保持三处必须同语义（intent.go 注释
+// 在案：曾只改一处被另一层抓回）。2026-10-01 215 实弹：包链（workflow/k8s-cluster-audit）
+// 曾因只认 custom 前缀不进直派分支——链页「运行」按钮触发的会话被关键词劫去 patrol
+// 且锚点被覆写、会话永久脱链。
+func (s *Scheduler) isChainAnchor(slug string) bool {
+	return (s.d().Chains != nil && s.d().Chains[slug] != nil) || agents.ValidCustomChainSlug(slug)
+}
+
+// IsChainInView 链视图成员判定（IntentRouter 出域层探针；仅成员不含前缀兜底——停用
+// 链到不了该层）。
+func (s *Scheduler) IsChainInView(slug string) bool {
+	return s.d().Chains != nil && s.d().Chains[slug] != nil
+}
+
 // classifyFor 会话感知分类：绑定专家的会话走粘性路径（硬规则→P0→粘性判定→出域全量链，
 // spec 2026-09-13-expert-pinned-session §2），其余（含锚点为空白格）走全量决策链。
 // clarify 挂起的确定性衔接在 HandleTask 中先于本方法处理——其直派优先于粘性。
 func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input string, history string) Decision {
 	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
-		// 自定义链直派（spec 2026-09-18-chain-v2-workflow §4/§8）：链不在路由表（可派发
-		// 不可路由），ClassifyPinned 必然降级全量链——这里直接构造 pinned 决策。链被停用
-		// （不在 Chains 视图）→ 引导话术收口，不报错不裸派。
-		if agents.ValidCustomChainSlug(pinned) {
+		// 诊断链直派（spec 2026-09-18-chain-v2-workflow §4/§8；2026-10-01 扩到包链）：
+		// 链不在路由表（可派发不可路由），ClassifyPinned 必然降级全量链——这里直接构造
+		// pinned 决策。链被停用（不在 Chains 视图）→ 引导话术收口，不报错不裸派。
+		if s.isChainAnchor(pinned) {
 			if s.d().Chains != nil && s.d().Chains[pinned] != nil {
 				// 出域改派（2026-09-28 拍板方案 B）：概念题与显式路由词逃逸链直派——落
 				// 全量决策链（概念题守卫自答/专家路由命中），不再重跑整链烧 LLM；其余
 				// 追问保持链语义（重跑整链）。锚点不覆写：逃逸轮不改变会话绑定，下一轮
 				// 链相关追问仍回链（ClassifyPinned 对非名册 slug 必然降级全量链）。
 				lower := strings.ToLower(strings.TrimSpace(input))
-				if !chainPinnedEscape(lower, s.d().Intent != nil && s.d().Intent.HasExplicitRouteWord(lower)) {
+				// 路由词逃逸仅追问轮（history!=""）：首轮是运行按钮/告警链路由的显式分发，
+				// 输入是链自己的载荷而非追问——「快速体检」含巡检专家 P1 词「体检」时若照
+				// 逃逸，显式链运行被整单劫去别的对象（2026-10-01 215 实弹：快查链首轮被
+				// 劫去全域巡检，2.14M tok 烧错对象，entry=chain+pinned=专家的僵尸态打穿
+				// 链拓扑寻址，e2e P7 包链直派回归段即此形态）。概念题逃逸不分轮次：自答
+				// 无派发副作用，两轮次都省整链 LLM。
+				routeWord := history != "" && s.d().Intent != nil && s.d().Intent.HasExplicitRouteWord(lower)
+				if !chainPinnedEscape(lower, routeWord) {
 					return Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
 				}
 			} else {
@@ -970,10 +1029,11 @@ func (s *Scheduler) updatePinned(ctx context.Context, db *gorm.DB, sess *model.S
 	if sess.Cluster != "" {
 		return
 	}
-	// 链会话锚点恒保持（2026-09-28 方案 B 收口）：绑定对象是自定义链时，出域逃逸轮
-	//（概念题自答/路由词派专家）不覆写绑定——链是会话的持久身份，逃逸只是单轮绕行，
-	// 下一轮链相关追问仍回链（此前概念题自答 Target=self 清锚，会话永久脱离链）。
-	if agents.ValidCustomChainSlug(strings.TrimSpace(sess.PinnedExpert)) {
+	// 链会话锚点恒保持（2026-09-28 方案 B 收口；2026-10-01 扩到包链）：绑定对象是
+	// 诊断链时，出域逃逸轮（概念题自答/路由词派专家）不覆写绑定——链是会话的持久
+	// 身份，逃逸只是单轮绕行，下一轮链相关追问仍回链（此前概念题自答 Target=self
+	// 清锚，会话永久脱离链）。
+	if s.isChainAnchor(strings.TrimSpace(sess.PinnedExpert)) {
 		return
 	}
 	if dec.Action == "clarify" {

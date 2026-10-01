@@ -103,3 +103,34 @@ func TestClassifyPinnedDisabledFallback(t *testing.T) {
 		t.Fatalf("停用降级应留 pinned 非胜出痕迹, trace=%+v", d.Trace)
 	}
 }
+
+// 包链锚点同语义判定（2026-10-01 修复件）：非 custom 前缀的包声明链 slug 在探针
+// 接线后与 custom 链同待遇——概念题逃逸链粘性直派（否则概念追问会重跑整链）；
+// 未接线时退回 custom 前缀正则（包链不误判）。
+func TestClassifyPinnedPackChainProbe(t *testing.T) {
+	r := testRouter(t)
+	packSlug := "workflow/k8s-cluster-audit"
+
+	// 接线前（bug 形态存档）：泛粘性层对无路由词输入直派锚点本身——链 slug 被
+	// 当普通锚点直派（生产路径中 classifyFor 已先接管，此处仅记录层内语义）。
+	pre := r.ClassifyPinned(context.Background(), "继续深入看看", packSlug)
+	if pre.Target != packSlug {
+		t.Fatalf("泛粘性层应直派锚点本身, got %s", pre.Target)
+	}
+
+	// 接线链视图成员：概念题逃逸链直派（落全量路由自答），不再重跑整链。
+	r.SetChainProbe(func(slug string) bool { return slug == packSlug })
+	d := r.ClassifyPinned(context.Background(), "kubernetes 是什么", packSlug)
+	for _, n := range d.Trace {
+		if n.Layer == "pinned" && n.Label == "链出域（概念题）" {
+			goto escaped
+		}
+	}
+	t.Fatalf("接线后包链概念题应逃逸链直派, trace=%+v", d.Trace)
+escaped:
+	// 普通追问（无路由词）仍直派链锚点——两层同语义的另一半。
+	d2 := r.ClassifyPinned(context.Background(), "继续深入看看", packSlug)
+	if d2.Target != packSlug || d2.Source != "pinned" {
+		t.Fatalf("普通追问应直派链锚点, got target=%s source=%s", d2.Target, d2.Source)
+	}
+}

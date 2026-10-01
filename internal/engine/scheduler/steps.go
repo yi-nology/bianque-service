@@ -188,6 +188,19 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 					"agent": slug, "segs": segs,
 				})
 			},
+			// 任务清单留痕（执行进程浮层）：todo_plan 替换成功回调 → todo_updated 事件，
+			// 落库可回放——控制台会话页右上角进度浮层据此实时跟随（含打开历史会话重建）。
+			OnTodos: func(todos []runner.Todo) {
+				done := 0
+				for _, td := range todos {
+					if td.Status == "done" {
+						done++
+					}
+				}
+				s.pub(sid, cid, &stepID, eventbus.EventTodoUpdated, "info", map[string]any{
+					"agent": slug, "todos": todos, "done": done, "total": len(todos),
+				})
+			},
 			OnViolation: func(v runner.IdentityViolation) {
 				violMu.Lock()
 				shortID, _ := pairer.annotateViolation(argsDigest(v.Args), v.Kind)

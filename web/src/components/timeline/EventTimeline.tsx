@@ -24,6 +24,7 @@ import { IntentRouteCard } from './IntentRouteCard';
 import { NoticeNode } from './NoticeNode';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
+import { TodoProgressPanel } from '../session/TodoProgressPanel';
 
 // 实质节点词表（模块级：每次 render 重建 Set 曾是无谓分配）。
 const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report']);
@@ -530,6 +531,8 @@ export function EventTimeline() {
           <Button size="small" type="text" icon={<CloseOutlined />} onClick={() => setFindOpen(false)} aria-label="关闭查找" />
         </div>
       )}
+      {/* 执行进程浮层（右上角常驻可折叠）：会话任务清单进度，todo_updated 事件驱动 */}
+      <TodoProgressPanel />
       <div ref={scrollRef} className="chat-scroll">
       <div className="chat-wrap">
         <div className="timeline-switcher">

@@ -63,6 +63,40 @@ func TestTodoWriteToolValidation(t *testing.T) {
 	}
 }
 
+func TestTodoWriteOnTodosCallback(t *testing.T) {
+	s := NewMemTodoStore()
+	var got [][]Todo
+	w := &todoWriteTool{store: s, sessionID: "s1", onTodos: func(todos []Todo) {
+		got = append(got, todos)
+	}}
+
+	// 校验失败不回调——事件面只反映生效的替换。
+	if _, err := w.InvokableRun(context.Background(), `{"todos":[{"content":"x","status":"doing"}]}`); err == nil {
+		t.Fatal("非法 status 应报错")
+	}
+	if len(got) != 0 {
+		t.Fatalf("校验失败不应回调: %v", got)
+	}
+
+	// 生效替换回调全量清单，且与 store 终态一致。
+	if _, err := w.InvokableRun(context.Background(),
+		`{"todos":[{"content":"采集证据","status":"done"},{"content":"定论根因","status":"pending"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0]) != 2 || got[0][0].Status != "done" {
+		t.Fatalf("回调应携带替换后全量清单: %v", got)
+	}
+	if g := s.Get("s1"); len(g) != 2 || g[1].Status != "pending" {
+		t.Fatalf("store 终态不符: %v", g)
+	}
+
+	// nil 回调安全（存量装配路径零行为漂移）。
+	plain := &todoWriteTool{store: s, sessionID: "s1"}
+	if _, err := plain.InvokableRun(context.Background(), `{"todos":[{"content":"收尾","status":"pending"}]}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTodoReadAndFormat(t *testing.T) {
 	s := NewMemTodoStore()
 	r := &todoReadTool{store: s, sessionID: "s1"}

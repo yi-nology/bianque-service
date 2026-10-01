@@ -99,10 +99,12 @@ func FormatTodos(todos []Todo) string {
 }
 
 // todoWriteTool 会话任务清单写入工具（全量替换语义；非变更类——只写进程内计划，
-// 不触真机，不受重试守卫约束）。
+// 不触真机，不受重试守卫约束）。onTodos 非空时在替换成功后回调（执行进程浮层的
+// 事件源；nil=静默，存量行为）。
 type todoWriteTool struct {
 	store     TodoStore
 	sessionID string
+	onTodos   func([]Todo)
 }
 
 func (t *todoWriteTool) Info(_ context.Context) (*schema.ToolInfo, error) {
@@ -141,6 +143,9 @@ func (t *todoWriteTool) InvokableRun(ctx context.Context, argsIn string, _ ...to
 			done++
 		}
 	}
+	if t.onTodos != nil { // 只在替换生效后通知——校验失败的清单不进事件面
+		t.onTodos(out)
+	}
 	return fmt.Sprintf("任务清单已更新：共 %d 项，已完成 %d", len(out), done), nil
 }
 
@@ -169,10 +174,11 @@ var (
 	_ tool.InvokableTool = (*todoReadTool)(nil)
 )
 
-// todoTools 会话任务清单工具对（写入+读取；sessionID 闭包绑定会话作用域）。
-func todoTools(store TodoStore, sessionID string) []tool.BaseTool {
+// todoTools 会话任务清单工具对（写入+读取；sessionID 闭包绑定会话作用域；onTodos
+// 为写路径变更回调，可 nil）。
+func todoTools(store TodoStore, sessionID string, onTodos func([]Todo)) []tool.BaseTool {
 	return []tool.BaseTool{
-		&todoWriteTool{store: store, sessionID: sessionID},
+		&todoWriteTool{store: store, sessionID: sessionID, onTodos: onTodos},
 		&todoReadTool{store: store, sessionID: sessionID},
 	}
 }

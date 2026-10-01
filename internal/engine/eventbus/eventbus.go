@@ -62,6 +62,11 @@ const (
 	// skills/skills_list/memory/env_notes/todo/query/tools）——前端构成条的数据源。
 	EventContextComposition = "context_composition"
 
+	// 任务清单事件（执行进程浮层，对标 ZCode 进程面板）：todo_plan 全量替换成功后由
+	// runner OnTodos 回调发布，payload.todos=完整清单（[{content,status}]）、done/total
+	// =完成数/总数——控制台会话页右上角进度浮层数据源；经 s.pub 落库，回放自水合。
+	EventTodoUpdated = "todo_updated"
+
 	// 排队输入生命周期事件（真队列化 P1-1/P1-2/P2-3）：abandoned=失败/预算禁续等收尾
 	// 未消费的明示留痕；removed=队列管理面单条移除（气泡「已移除」判定依据）。
 	EventQueueAbandoned = "queue_abandoned"

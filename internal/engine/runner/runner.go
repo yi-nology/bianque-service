@@ -73,6 +73,9 @@ type RunRequest struct {
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
 	OnContext func(segs map[string]int)
+	// OnTodos 任务清单变更回调（执行进程浮层数据源）：todo_plan 全量替换成功后回调，
+	// 传替换后的完整清单。nil=静默（存量行为）。发布走调度器 s.pub（落库+SSE 同一出口）。
+	OnTodos func(todos []Todo)
 }
 
 // Runner agent 运行时。
@@ -292,7 +295,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// A3 低敏感掩码（可选）：工具输出进 LLM 前 IPv4/会话主机 → «Tn»；报告面 restoredReport 回填。
 	// 会话任务清单工具（批次四十八，对标 ZCode TodoWrite/TodoRead）：进程内实现，
 	// 非 MCP——写全量替换、读直出；每专家运行独立构造，sessionID 闭包绑定会话作用域。
-	tools = append(tools, todoTools(r.todoStore, req.SessionID)...)
+	tools = append(tools, todoTools(r.todoStore, req.SessionID, req.OnTodos)...)
 
 	// 上下文构成测量（批次八十一，构成条数据源）：assemble 分段 + 工具面 schema 体积。
 	// 测量点在 use_skill/todo 追加**之后**——早测会漏掉技能清单与任务工具（审查 P2-5，

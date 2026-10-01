@@ -1,0 +1,113 @@
+// 执行进程浮层（对标 ZCode 会话页进程面板）：从会话事件窗取最新 todo_updated，渲染
+// 会话任务清单进度（完成/总数 + 步骤态：完成划线/进行中高亮/待办空心）。浮在时间线
+// 右上角、可折叠；事件经 s.pub 落库，回放自水合——打开历史会话同样重建当时清单。
+// 无清单（旧会话/未用 todo_plan）不渲染。
+import { useEffect, useState } from 'react';
+import { CheckCircleFilled, CaretRightFilled, DownOutlined } from '@ant-design/icons';
+import { useSessionStore } from '../../store/sessionStore';
+import type { WireEvent } from '../../types/domain';
+
+interface TodoItem {
+  content: string;
+  status: string; // pending|in_progress|done（与 runner.Todo 同词表）
+}
+
+// latestTodos 最新清单（倒扫事件窗取最新一条 todo_updated；载荷非法视同无清单）。
+function latestTodos(events: WireEvent[]): TodoItem[] | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (ev.type !== 'todo_updated') continue;
+    const raw = ev.payload?.todos;
+    if (!Array.isArray(raw)) return null;
+    const out: TodoItem[] = [];
+    for (const t of raw) {
+      const o = t as { content?: unknown; status?: unknown };
+      if (typeof o?.content === 'string' && o.content.trim() !== '' && typeof o?.status === 'string') {
+        out.push({ content: o.content, status: o.status });
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
+export function TodoProgressPanel() {
+  const events = useSessionStore((s) => s.events);
+  const sessionID = useSessionStore((s) => s.session?.session_id);
+  const todos = latestTodos(events);
+  const [collapsed, setCollapsed] = useState(false);
+
+  // 换会话复位展开态（组件不随会话重挂，折叠偏好不跨会话漂移）。
+  useEffect(() => {
+    setCollapsed(false);
+  }, [sessionID]);
+
+  if (!todos || todos.length === 0) return null;
+  const done = todos.filter((t) => t.status === 'done').length;
+
+  return (
+    <div
+      aria-label="执行进程"
+      style={{
+        position: 'absolute', top: 40, right: 16, zIndex: 5, width: 272,
+        maxHeight: '46vh', display: 'flex', flexDirection: 'column',
+        background: 'var(--chart-bg)', border: '1px solid var(--border)', borderRadius: 8,
+        boxShadow: '0 4px 12px rgba(0,0,0,0.12)', fontSize: 12, overflow: 'hidden',
+      }}
+    >
+      <div
+        onClick={() => setCollapsed((c) => !c)}
+        role="button"
+        aria-expanded={!collapsed}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px',
+          cursor: 'pointer', userSelect: 'none', flex: 'none',
+          borderBottom: collapsed ? 'none' : '1px solid var(--border)',
+        }}
+      >
+        <span style={{ flex: 1, color: 'var(--text-strong)', fontWeight: 600 }}>执行进程</span>
+        <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+          {done}/{todos.length}
+        </span>
+        <DownOutlined
+          style={{ color: 'var(--text-secondary)', fontSize: 10, transition: 'transform 0.2s', transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+        />
+      </div>
+      {!collapsed && (
+        <div style={{ overflowY: 'auto', minHeight: 0, padding: '4px 10px 8px' }}>
+          {todos.map((t, i) => {
+            const isDone = t.status === 'done';
+            const isActive = t.status === 'in_progress';
+            return (
+              <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '3px 0', lineHeight: '18px' }}>
+                {isDone ? (
+                  <CheckCircleFilled style={{ color: '#52c41a', fontSize: 12, marginTop: 3, flex: 'none' }} />
+                ) : isActive ? (
+                  <CaretRightFilled style={{ color: '#1677ff', fontSize: 12, marginTop: 3, flex: 'none' }} />
+                ) : (
+                  <span
+                    style={{
+                      width: 10, height: 10, margin: '4px 1px 0', flex: 'none', boxSizing: 'border-box',
+                      border: '1.5px solid var(--text-secondary)', borderRadius: '50%', opacity: 0.55,
+                    }}
+                  />
+                )}
+                <span
+                  style={{
+                    flex: 1, wordBreak: 'break-word',
+                    color: isActive ? 'var(--text-strong)' : 'var(--text-secondary)',
+                    fontWeight: isActive ? 600 : 400,
+                    textDecoration: isDone ? 'line-through' : 'none',
+                    opacity: isDone ? 0.75 : 1,
+                  }}
+                >
+                  {t.content}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

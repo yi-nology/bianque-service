@@ -29,6 +29,7 @@ include "auth.thrift"
 include "accesslog.thrift"
 include "memory.thrift"
 include "im.thrift"
+include "file.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -351,4 +352,11 @@ service BianqueAPI {
 
     // 回环出站回执（登录可读；回投文本留证）
     im.LoopbackOutboxView ListLoopbackOutbox(1: im.LoopbackOutboxReq req) (api.get="/api/v1/im/loopback/outbox")
+
+    // ─── 会话附件面（批次八十三，spec docs/COMPETENCE_UPLIFT_SPEC.md §2）───
+    // 上传（multipart；先传后绑——返回 file_id 供创建/注入请求绑定）
+    file.UploadFileView UploadFile(1: file.UploadFileReq req) (api.post="/api/v1/files")
+
+    // 下载（体直写例外：裸流+Content-Disposition，不经 JSON 信封；归属=本人或 admin）
+    common.EmptyResp DownloadFile(1: file.DownloadFileReq req) (api.get="/api/v1/files/:file_id")
 }

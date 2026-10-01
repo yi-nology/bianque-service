@@ -3330,6 +3330,8 @@ type CreateSessionReq struct {
 	PolicyMode *string `thrift:"policy_mode,5,optional" form:"policy_mode" json:"policy_mode,omitempty" query:"policy_mode"`
 	// confirm|auto|plan|full；空=conf 缺省档
 	Cluster string `thrift:"cluster,6" form:"cluster" json:"cluster" query:"cluster"`
+	// 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
+	FileIds []string `thrift:"file_ids,7,default,list<string>" form:"file_ids" json:"file_ids" query:"file_ids"`
 }
 
 func NewCreateSessionReq() *CreateSessionReq {
@@ -3368,6 +3370,10 @@ func (p *CreateSessionReq) GetCluster() (v string) {
 	return p.Cluster
 }
 
+func (p *CreateSessionReq) GetFileIds() (v []string) {
+	return p.FileIds
+}
+
 var fieldIDToName_CreateSessionReq = map[int16]string{
 	1: "entry",
 	2: "input",
@@ -3375,6 +3381,7 @@ var fieldIDToName_CreateSessionReq = map[int16]string{
 	4: "expert_slug",
 	5: "policy_mode",
 	6: "cluster",
+	7: "file_ids",
 }
 
 func (p *CreateSessionReq) IsSetPolicyMode() bool {
@@ -3445,6 +3452,14 @@ func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3551,6 +3566,29 @@ func (p *CreateSessionReq) ReadField6(iprot thrift.TProtocol) error {
 	p.Cluster = _field
 	return nil
 }
+func (p *CreateSessionReq) ReadField7(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.FileIds = _field
+	return nil
+}
 
 func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3580,6 +3618,10 @@ func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -3702,6 +3744,31 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *CreateSessionReq) writeField7(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("file_ids", thrift.LIST, 7); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.FileIds)); err != nil {
+		return err
+	}
+	for _, v := range p.FileIds {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
 func (p *CreateSessionReq) String() string {
@@ -3903,6 +3970,8 @@ type InjectInputReq struct {
 	Text      string `thrift:"text,2,required" form:"text,required" json:"text,required" query:"text,required"`
 	// 接管：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
 	Takeover *bool `thrift:"takeover,3,optional" form:"takeover" json:"takeover,omitempty" query:"takeover"`
+	// 随附附件（批次八十三；准入前绑定，下一轮消费注入）
+	FileIds []string `thrift:"file_ids,4,default,list<string>" form:"file_ids" json:"file_ids" query:"file_ids"`
 }
 
 func NewInjectInputReq() *InjectInputReq {
@@ -3929,10 +3998,15 @@ func (p *InjectInputReq) GetTakeover() (v bool) {
 	return *p.Takeover
 }
 
+func (p *InjectInputReq) GetFileIds() (v []string) {
+	return p.FileIds
+}
+
 var fieldIDToName_InjectInputReq = map[int16]string{
 	1: "session_id",
 	2: "text",
 	3: "takeover",
+	4: "file_ids",
 }
 
 func (p *InjectInputReq) IsSetTakeover() bool {
@@ -3979,6 +4053,14 @@ func (p *InjectInputReq) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4052,6 +4134,29 @@ func (p *InjectInputReq) ReadField3(iprot thrift.TProtocol) error {
 	p.Takeover = _field
 	return nil
 }
+func (p *InjectInputReq) ReadField4(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.FileIds = _field
+	return nil
+}
 
 func (p *InjectInputReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4069,6 +4174,10 @@ func (p *InjectInputReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -4140,6 +4249,31 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *InjectInputReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("file_ids", thrift.LIST, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.FileIds)); err != nil {
+		return err
+	}
+	for _, v := range p.FileIds {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
 func (p *InjectInputReq) String() string {

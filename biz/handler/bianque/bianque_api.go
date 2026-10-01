@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"mime"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ import (
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	feedback "git.enjoye.top/enjoydream/bianque/biz/model/feedback"
+	file "git.enjoye.top/enjoydream/bianque/biz/model/file"
 	im "git.enjoye.top/enjoydream/bianque/biz/model/im"
 	knowledge "git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
 	lineage "git.enjoye.top/enjoydream/bianque/biz/model/lineage"
@@ -90,7 +93,7 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
 	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
 	viewer := viewerOf(c)
-	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), viewer.Identity, viewer)
+	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), viewer.Identity, viewer, req.FileIds...)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -142,7 +145,7 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
-	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover(), viewerOf(c))
+	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover(), viewerOf(c), req.FileIds...)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2640,4 +2643,60 @@ func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	c.JSON(consts.StatusOK, resp)
+}
+
+// UploadFile 会话附件上传（批次八十三，先传后绑）：multipart file 字段 → 落盘落库，
+// 返回 file_id 供创建/注入请求绑定。上传不占提问配额（配额只计问）；归属身份与
+// 会话创建同源（viewerOf）。文件名优先取显式 filename 字段，缺省用 multipart 自带名。
+// 体直解析（不经 BindAndValidate）：hz 的 form 绑定对 multipart 文件字段不生效
+//（[]byte 字段只认表单值，required 校验会先报缺参）——multipart 由本 handler 手工取。
+// @router /api/v1/files [POST]
+func UploadFile(ctx context.Context, c *app.RequestContext) {
+	fh, err := c.FormFile("file")
+	if err != nil {
+		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("multipart file 字段缺失"))
+		return
+	}
+	f, err := fh.Open()
+	if err != nil {
+		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("附件读取失败"))
+		return
+	}
+	defer f.Close()
+	name := strings.TrimSpace(c.PostForm("filename"))
+	if name == "" {
+		name = fh.Filename
+	}
+	att, err := deps.Files.Save(ctx, name, fh.Header.Get("Content-Type"), viewerOf(c).Identity, f)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &file.UploadFileView{
+		FileID: att.FileID, Filename: att.Filename, Size: att.Size,
+		MimeType: att.MimeType, Kind: att.Kind,
+	})
+}
+
+// DownloadFile 附件下载（体直写例外：裸流+Content-Disposition，不经 JSON 信封——
+// 同 SSE/报告直出先例）。归属=上传者本人或 admin，否则 404 不泄露存在性。
+// @router /api/v1/files/:file_id [GET]
+func DownloadFile(ctx context.Context, c *app.RequestContext) {
+	var req file.DownloadFileReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	viewer := viewerOf(c)
+	f, name, err := deps.Files.OpenForDownload(ctx, req.FileID, viewer.Identity, viewer.Admin())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	defer f.Close()
+	if disp := mime.FormatMediaType("attachment", map[string]string{"filename": name}); disp != "" {
+		c.Header("Content-Disposition", disp)
+	}
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("X-Content-Type-Options", "nosniff")
+	_, _ = io.Copy(c.Response.BodyWriter(), f)
 }

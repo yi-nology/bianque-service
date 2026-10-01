@@ -398,7 +398,8 @@ type PluginView struct {
 	ProvidesSkills      []string                     `thrift:"provides_skills,13,default,list<string>" form:"provides_skills" json:"provides_skills" query:"provides_skills"`
 	ProvidesExperts     []string                     `thrift:"provides_experts,14,default,list<string>" form:"provides_experts" json:"provides_experts" query:"provides_experts"`
 	Changelog           string                       `thrift:"changelog,15" form:"changelog" json:"changelog" query:"changelog"`
-	Chains              []string                     `thrift:"chains,16,default,list<string>" form:"chains" json:"chains" query:"chains"`
+	// 包声明链 slug（门面第四资产）
+	Chains []string `thrift:"chains,16,default,list<string>" form:"chains" json:"chains" query:"chains"`
 }
 
 func NewPluginView() *PluginView {
@@ -468,6 +469,10 @@ func (p *PluginView) GetChangelog() (v string) {
 	return p.Changelog
 }
 
+func (p *PluginView) GetChains() (v []string) {
+	return p.Chains
+}
+
 var fieldIDToName_PluginView = map[int16]string{
 	1:  "name",
 	2:  "dir",
@@ -484,6 +489,7 @@ var fieldIDToName_PluginView = map[int16]string{
 	13: "provides_skills",
 	14: "provides_experts",
 	15: "changelog",
+	16: "chains",
 }
 
 func (p *PluginView) Read(iprot thrift.TProtocol) (err error) {
@@ -620,6 +626,14 @@ func (p *PluginView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -927,6 +941,29 @@ func (p *PluginView) ReadField15(iprot thrift.TProtocol) error {
 	p.Changelog = _field
 	return nil
 }
+func (p *PluginView) ReadField16(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Chains = _field
+	return nil
+}
 
 func (p *PluginView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -992,6 +1029,10 @@ func (p *PluginView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -1337,6 +1378,31 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *PluginView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("chains", thrift.LIST, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Chains)); err != nil {
+		return err
+	}
+	for _, v := range p.Chains {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *PluginView) String() string {

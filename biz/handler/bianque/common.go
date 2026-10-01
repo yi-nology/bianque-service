@@ -45,6 +45,7 @@ type Deps struct {
 	Memory      *service.MemorySvc      // 分层记忆平面（批次八十：事实卡管理/召回/memory_search）
 	IM          *service.ImSvc          // IM 入站通道平面（批次八十二：通道状态/绑定/回环）
 	Plugins     *service.PluginSvc      // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
+	Files       *service.AttachmentSvc  // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
 	KB          rag.KnowledgeService    // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
 	KBDir       string                  // knowledge 目录（索引文档计数展示用）
 	OAuth       *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）

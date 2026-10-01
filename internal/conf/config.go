@@ -125,6 +125,18 @@ type Config struct {
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
 	} `yaml:"knowledge"`
 
+	// Attachments 会话附件面（批次八十三，对标 CubePlex 聊天附件）：先传后绑，
+	// 文本类内容按轮注入 LLM（路由面不污染），图片/二进制存盘可下载。
+	Attachments struct {
+		Enabled             *bool  `yaml:"enabled"`                // 总闸（缺省 true；false=上传 403，存量语义零变化）
+		MaxFileMB           int    `yaml:"max_file_mb"`            // 单文件上限（缺省 10）
+		MaxFilesPerMessage  int    `yaml:"max_files_per_message"`  // 单条消息附件数上限（缺省 5）
+		InjectMaxKB         int    `yaml:"inject_max_kb"`          // 单附件注入 LLM 的文本上限（缺省 48，超出截断标注）
+		Dir                 string `yaml:"dir"`                    // 落盘根（缺省 data/attachments，相对工作目录）
+		UnboundRetentionHours int  `yaml:"unbound_retention_hours"` // 未绑定文件留存（缺省 24h，启动清扫）
+	} `yaml:"attachments"`
+
+
 	// RAG 知识检索后端选择（2026-09-28 Milvus 解禁批）：backend=local（缺省，TF-IDF
 	// 零依赖）| milvus（向量语义检索，需 embedding 面配齐）。milvus 配置不全时启动
 	// 回退 local 并告警——检索面永不因向量面缺失而禁用。
@@ -895,6 +907,26 @@ func applyDefaults(c *Config) {
 		t := true
 		c.Knowledge.Flywheel = &t
 	}
+	// 附件面缺省（批次八十三）：总闸缺省开（指针三态同 Flywheel——nil=开，显式 false 保持关）。
+	if c.Attachments.Enabled == nil {
+		t := true
+		c.Attachments.Enabled = &t
+	}
+	if c.Attachments.MaxFileMB == 0 {
+		c.Attachments.MaxFileMB = 10
+	}
+	if c.Attachments.MaxFilesPerMessage == 0 {
+		c.Attachments.MaxFilesPerMessage = 5
+	}
+	if c.Attachments.InjectMaxKB == 0 {
+		c.Attachments.InjectMaxKB = 48
+	}
+	if c.Attachments.Dir == "" {
+		c.Attachments.Dir = "data/attachments"
+	}
+	if c.Attachments.UnboundRetentionHours == 0 {
+		c.Attachments.UnboundRetentionHours = 24
+	}
 	// 合议层缺省：四链全量（spec 2026-09-15-verdict-judge-design 拍板记录）。
 	// Enabled 为指针三态：nil=缺省开（JudgeOn 兜底），yaml 显式 false 保持关闭——
 	// 此处不强写，避免覆盖用户显式关闭（e2e A61 回归）。
@@ -974,3 +1006,6 @@ func (c *Config) validate() error {
 
 // IsFlywheel 知识飞轮缺省启用（config Knowledge.Flywheel 未显式 false 时）。
 func (c *Config) IsFlywheel() bool { return c.Knowledge.Flywheel == nil || *c.Knowledge.Flywheel }
+
+// AttachmentsOn 附件面总闸（批次八十三；nil=缺省开）。
+func (c *Config) AttachmentsOn() bool { return c.Attachments.Enabled == nil || *c.Attachments.Enabled }

@@ -26,6 +26,7 @@ export function createSession(
   expertSlug?: string,
   policyMode?: string,
   cluster?: string,
+  fileIds?: string[],
 ): Promise<CreateSessionResult> {
   // 意图驱动创建（2026-09-23）：控制台不再传 entry/host/cluster——业务类型由意图路由
   // 从文本决定，目标（本机/远程主机/K8s 集群）由系统识别或会话内反问（@target: 状态机）。
@@ -33,6 +34,7 @@ export function createSession(
   // expertSlug=显式绑定执行专家（专家粘性会话，出域自动改派）；空省略 = 自动路由。
   // policyMode=执行策略模式（confirm|auto|plan|full）；空省略 = 服务端缺省档。
   // cluster=K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）。
+  // fileIds=随附附件（批次八十三先传后绑：先 api/files.uploadFile 拿 id）。
   return post(`${BASE}/sessions`, {
     entry: entry || undefined,
     input,
@@ -40,6 +42,7 @@ export function createSession(
     cluster: cluster ?? '',
     expert_slug: expertSlug || undefined,
     policy_mode: policyMode || undefined,
+    file_ids: fileIds?.length ? fileIds : undefined,
   });
 }
 
@@ -50,12 +53,14 @@ export function getSession(sessionID: string): Promise<SessionDetail> {
 export function injectInput(
   sessionID: string,
   text: string,
-  opts?: { takeover?: boolean },
+  opts?: { takeover?: boolean; fileIds?: string[] },
 ): Promise<InjectInputResult> {
   // takeover=接管注入：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
+  // fileIds=随附附件（批次八十三）：准入前绑定，下一轮编排消费注入
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/input`, {
     text,
     takeover: opts?.takeover || undefined,
+    file_ids: opts?.fileIds?.length ? opts.fileIds : undefined,
   });
 }
 

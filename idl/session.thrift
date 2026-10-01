@@ -95,6 +95,7 @@ struct CreateSessionReq {
     5: optional string policy_mode (api.json="policy_mode") // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
                                                              // confirm|auto|plan|full；空=conf 缺省档
     6: string cluster             (api.json="cluster")      // K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）
+    7: list<string> file_ids      (api.json="file_ids")     // 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
 }
 
 struct CreateSessionView {
@@ -106,6 +107,7 @@ struct InjectInputReq {
     1: string session_id          (api.path="session_id")
     2: required string text       (api.json="text")
     3: optional bool takeover     (api.json="takeover")  // 接管：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
+    4: list<string> file_ids      (api.json="file_ids")  // 随附附件（批次八十三；准入前绑定，下一轮消费注入）
 }
 
 struct InjectInputView {

@@ -573,3 +573,23 @@ type ImBinding struct {
 }
 
 func (ImBinding) TableName() string { return "bq_im_binding" }
+
+// Attachment 会话附件（批次八十三，对标 CubePlex 聊天附件面，表 bq_attachment）：
+// 先传后绑——上传即落盘落库（session_id 空=未绑定，24h 启动清扫），创建/注入请求
+// 带 file_ids 完成绑定；文本类内容在 HandleTask 按轮消费注入 LLM（consumed 标记），
+// 路由词表只见原始输入不受附件污染（与跨轮历史同纪律）。落盘路径相对 storage 根。
+type Attachment struct {
+	ID        uint64    `json:"id"`
+	FileID    string    `gorm:"size:32;uniqueIndex" json:"file_id"`               // 公开 ID（32 hex 随机）
+	SessionID string    `gorm:"size:64;index" json:"session_id,omitempty"`        // 空=未绑定
+	Creator   string    `gorm:"size:64" json:"creator,omitempty"`                 // 上传者身份（归属校验依据）
+	Filename  string    `gorm:"size:255" json:"filename"`                         // sanitize 后展示名
+	MimeType  string    `gorm:"size:128" json:"mime_type,omitempty"`              // 客户端 mime（缺省按扩展名猜）
+	Kind      string    `gorm:"size:8" json:"kind"`                               // text|image|binary
+	Size      int64     `json:"size"`
+	Path      string    `gorm:"size:255" json:"-"`                                // 磁盘相对路径（不外露）
+	Consumed  bool      `json:"consumed"`                                         // 已注入 LLM 轮
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (Attachment) TableName() string { return "bq_attachment" }

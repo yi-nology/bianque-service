@@ -730,3 +730,18 @@ func _listloopbackoutboxMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _filesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _uploadfileMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _downloadfileMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

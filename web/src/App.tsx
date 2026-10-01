@@ -146,10 +146,10 @@ export default function App() {
   }, [selectSession, navigate]);
 
   // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）
-  const submitInput = async (text: string, takeover = false): Promise<boolean> => {
+  const submitInput = async (text: string, takeover = false, fileIds: string[] = []): Promise<boolean> => {
     if (!selectedId || !text.trim()) return false;
     try {
-      const r = await injectInput(selectedId, text.trim(), { takeover });
+      const r = await injectInput(selectedId, text.trim(), { takeover, fileIds });
       // 回包 status 是注入后的会话状态：created=终态已重开一轮；running/waiting_approval=运行中排队
       if (r.status === 'created') {
         message.success('已注入，新一轮编排已排入');
@@ -239,8 +239,8 @@ export default function App() {
                 terminal={['succeeded', 'failed', 'timed_out', 'cancelled'].includes(session.status)}
                 running={session.status === 'running'}
                 targetPending={session.target_pending ?? false}
-                onSubmit={(t) => void submitInput(t)}
-                onTakeover={(t) => void submitInput(t, true)}
+                onSubmit={(t, fids) => void submitInput(t, false, fids)}
+                onTakeover={(t, fids) => void submitInput(t, true, fids)}
                 onStop={() => void stopSession()}
               />
             </>

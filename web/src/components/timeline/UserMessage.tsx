@@ -1,13 +1,29 @@
 // 用户消息气泡：多轮对话里「我说的话」的显性回显——右侧对齐 + 品牌蓝底气泡，
 // 运行中排队注入带状态标签（排队中/接管中 → 已续跑，取消后 → 已取消），
 // 让用户明确感知输入的接收与去向（含随取消作废的出口，治「排队中」永久卡死）。
+// 附件芯片（批次八十三）：payload.attachments 渲染 PaperClip 芯片，点即鉴权下载。
 import { Button, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
-import { AimOutlined, UserOutlined } from '@ant-design/icons';
+import { AimOutlined, PaperClipOutlined, UserOutlined } from '@ant-design/icons';
+import { downloadFile, humanSize } from '../../api/files';
 import type { WireEvent } from '../../types/domain';
 
 const tagStyle = { fontSize: 11, lineHeight: '16px', marginInlineEnd: 0, borderRadius: 4 } as const;
+
+// InputAttachment user_input 事件 payload 的类型化子集（后端 scheduler.InputAttachment 镜像）。
+interface InputAttachment {
+  file_id: string;
+  filename: string;
+  size: number;
+  mime_type?: string;
+  kind?: 'text' | 'image' | 'binary';
+}
+
+function evAttachments(ev: WireEvent): InputAttachment[] {
+  const raw = ev.payload?.attachments;
+  return Array.isArray(raw) ? (raw as InputAttachment[]) : [];
+}
 
 // 长消息折叠阈值（对标 ZCode ConversationUserInputBody 的 >120px 折叠+渐隐展开）：
 // 超限收起省纵向空间，底部渐隐暗示下方还有内容。
@@ -64,6 +80,7 @@ export function UserMessage({
   ev: WireEvent;
 }) {
   const time = fmtClock(ev.occurred_at);
+  const attachments = evAttachments(ev);
   const stateTag = (() => {
     if (queued && consumed) return <Tag color="green" style={tagStyle}>已续跑</Tag>;
     if (queued && removed) return <Tag style={tagStyle}>已移除</Tag>;
@@ -125,6 +142,22 @@ export function UserMessage({
           )}
         </div>
         <CollapsibleMessageBody text={text} />
+        {attachments.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+            {attachments.map((a) => (
+              <Tag
+                key={a.file_id}
+                style={{ fontSize: 11, cursor: 'pointer', marginInlineEnd: 0, borderRadius: 4, display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                onClick={() => void downloadFile(a.file_id, a.filename).catch(() => undefined)}
+                title="点击下载"
+              >
+                <PaperClipOutlined style={{ fontSize: 10 }} />
+                {a.filename}
+                <span style={{ opacity: 0.7 }}>{humanSize(a.size)}</span>
+              </Tag>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

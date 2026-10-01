@@ -1,15 +1,18 @@
 // 底部输入条：@ant-design/x Sender（Enter 提交 / Shift+Enter 换行）。
 // 终态会话的注入重开一轮编排；运行中注入自动排队、本轮成功收尾后续跑（后端消费）；
 // 运行中另有「接管并重启」（takeover：中断当前轮立即开新一轮）与「停止」（取消编排）。
-// onSubmit/onTakeover 返回 false（注入失败）时保留输入——长故障描述打两遍是真痛苦。
-// composerDraftStore 外部预填（澄清快捷应答）：draft 变化即并入输入框，确认权在用户。
-// 模式切换器（批次三十九，对标 ZCode composer 左下模式簇）：auto 智能分诊 / quick 快答 /
-// deep 深诊——会话级档位即时生效，下一轮编排走对应流程。
-import { PauseCircleOutlined } from '@ant-design/icons';
+// onSubmit/onTakeover 返回 false（注入失败）时保留输入与待发附件——长故障描述打两遍
+// 是真痛苦。composerDraftStore 外部预填（澄清快捷应答）：draft 变化即并入输入框，
+// 确认权在用户。模式切换器（批次三十九，对标 ZCode composer 左下模式簇）：auto 智能
+// 分诊 / quick 快答 / deep 深诊——会话级档位即时生效，下一轮编排走对应流程。
+// 附件上传（批次八十三，先传后绑）：选中即传（Upload beforeUpload 拦截自传），待发
+// 芯片可移除；随提交下发 file_ids，成功即清、失败保留（与文本同纪律）。
+import { CloseOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Sender } from '@ant-design/x';
-import { App as AntApp, Button, Popconfirm, Segmented, Space, Tooltip } from 'antd';
+import { App as AntApp, Button, Popconfirm, Segmented, Space, Tag, Tooltip, Upload } from 'antd';
 import { useEffect, useState } from 'react';
 import { setSessionMode } from '../../api/sessions';
+import { humanSize, uploadFile, type UploadedFile } from '../../api/files';
 import { errMsg } from '../../api/client';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
@@ -22,8 +25,8 @@ export function Composer(props: {
   terminal?: boolean;
   running?: boolean;
   targetPending?: boolean;
-  onSubmit: (text: string) => Promise<boolean> | boolean | void;
-  onTakeover?: (text: string) => Promise<boolean> | boolean | void;
+  onSubmit: (text: string, fileIds: string[]) => Promise<boolean> | boolean | void;
+  onTakeover?: (text: string, fileIds: string[]) => Promise<boolean> | boolean | void;
   onStop?: () => void;
 }) {
   const { sessionID, convMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
@@ -31,6 +34,8 @@ export function Composer(props: {
   const retryDetail = useSessionStore((s) => s.retryDetail);
   const [value, setValue] = useState('');
   const [switching, setSwitching] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);
+  const [uploading, setUploading] = useState(false);
   const draft = useComposerDraftStore((s) => s.draft);
   const seq = useComposerDraftStore((s) => s.seq);
   const consume = useComposerDraftStore((s) => s.consume);
@@ -43,13 +48,38 @@ export function Composer(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seq]);
 
-  const takeoverSend = () => {
+  // 提交后清空（成功才清）；失败时文本与附件都保留重试。
+  const send = (fn?: (t: string, fids: string[]) => Promise<boolean> | boolean | void) => {
     const text = value.trim();
-    if (!text || !onTakeover) return;
+    if (!text || !fn) return;
+    const fids = pendingFiles.map((f) => f.file_id);
     setValue('');
-    void Promise.resolve(onTakeover(text)).then((ok) => {
-      if (ok === false) setValue(text);
+    void Promise.resolve(fn(text, fids)).then((ok) => {
+      if (ok === false) {
+        setValue(text);
+        return;
+      }
+      setPendingFiles([]);
     });
+  };
+
+  const takeoverSend = () => send(onTakeover);
+
+  // antd Upload 手动上传：multiple 选择时 beforeUpload 逐文件各触发一次（携带同一
+  // fileList）——此处单文件处理，杜绝整批重复上传；beforeUpload 返回 LIST_IGNORE
+  // 阻断默认列表，进度走待发芯片。
+  const pickOne = async (f: File) => {
+    setUploading(true);
+    try {
+      const att = await uploadFile(f);
+      setPendingFiles((prev) =>
+        prev.some((p) => p.file_id === att.file_id) ? prev : [...prev, att],
+      );
+    } catch (e) {
+      message.error(errMsg(e, `上传失败：${f.name}`));
+    } finally {
+      setUploading(false);
+    }
   };
 
   // 模式切换：会话级档位即时生效（进行中的轮按已读模式跑完，下一轮走新流程）
@@ -73,21 +103,54 @@ export function Composer(props: {
 
   return (
     <div className="composer-dock">
+      {pendingFiles.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+          {pendingFiles.map((f) => (
+            <Tag
+              key={f.file_id}
+              closable
+              closeIcon={<CloseOutlined style={{ fontSize: 10 }} />}
+              onClose={() => setPendingFiles((prev) => prev.filter((p) => p.file_id !== f.file_id))}
+              style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <PaperClipOutlined style={{ fontSize: 11 }} />
+              {f.filename}
+              <span style={{ color: 'var(--text-tertiary, #999)', fontSize: 11 }}>{humanSize(f.size)}</span>
+            </Tag>
+          ))}
+        </div>
+      )}
       <Sender
         placeholder={
           targetPending
             ? '回复选项序号，或直接输入目标（主机名 / IP / 集群名）'
             : terminal
               ? '这台机器有新问题？直接输入，重新发起一轮诊断'
-              : '随时补充信息（如日志片段、复现步骤），本轮结束后自动接着查'
+              : '随时补充信息（可附日志/配置文件），本轮结束后自动接着查'
         }
         value={value}
         onChange={setValue}
-        onSubmit={(text) => {
-          void Promise.resolve(onSubmit(text)).then((ok) => {
-            if (ok !== false) setValue('');
-          });
-        }}
+        onSubmit={(text) => send(onSubmit)}
+        prefix={
+          <Upload
+            multiple
+            showUploadList={false}
+            beforeUpload={(file) => {
+              void pickOne(file);
+              return Upload.LIST_IGNORE; // 手动接管：不进默认列表，进度走待发芯片
+            }}
+          >
+            <Tooltip title="附日志 / 配置 / 截图（文本类内容会随本轮诊断一并分析）">
+              <Button
+                size="small"
+                type="text"
+                loading={uploading}
+                icon={<PaperClipOutlined />}
+                aria-label="上传附件"
+              />
+            </Tooltip>
+          </Upload>
+        }
       />
       <Space size={8} style={{ marginTop: 6 }} align="center">
         <Tooltip

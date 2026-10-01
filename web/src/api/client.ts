@@ -137,3 +137,28 @@ export async function getText(url: string): Promise<string> {
   if (!r.ok) throw new ApiError(r.status, `请求失败（HTTP ${r.status}）`);
   return r.text();
 }
+
+// multipart 上传（批次八十三附件面）：Content-Type 由浏览器生成 boundary，勿手工设；
+// 大文件宽限 60s（单文件上限由后端 conf 钳制）。信封与 401 路径同 request()。
+export async function postForm<T>(url: string, form: FormData, timeoutMs = 60_000): Promise<T> {
+  const hadToken = token() !== '';
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: form,
+    signal: timeoutSignal(timeoutMs),
+  });
+  throwIfUnauthorized(r, url, hadToken);
+  const body = (await r.json().catch(() => ({ code: r.status, message: r.statusText }))) as Partial<Envelope<T>>;
+  if (body.code !== 0) throw new ApiError(body.code ?? r.status, body.message ?? '上传失败');
+  return body.data as T;
+}
+
+// 鉴权二进制下载（体直写端点，无信封）：大文件宽限 60s。
+export async function getBlob(url: string, timeoutMs = 60_000): Promise<Blob> {
+  const hadToken = token() !== '';
+  const r = await fetch(url, { headers: authHeaders(), signal: timeoutSignal(timeoutMs) });
+  throwIfUnauthorized(r, url, hadToken);
+  if (!r.ok) throw new ApiError(r.status, `下载失败（HTTP ${r.status}）`);
+  return r.blob();
+}

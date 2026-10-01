@@ -131,6 +131,10 @@ func (p *ExpertView) GetSuccessRate() (v float64) {
 	return p.SuccessRate
 }
 
+func (p *ExpertView) GetChainRefs() (v []string) {
+	return p.ChainRefs
+}
+
 var fieldIDToName_ExpertView = map[int16]string{
 	1:  "slug",
 	2:  "name",
@@ -152,6 +156,7 @@ var fieldIDToName_ExpertView = map[int16]string{
 	18: "grants",
 	19: "runs",
 	20: "success_rate",
+	21: "chain_refs",
 }
 
 func (p *ExpertView) Read(iprot thrift.TProtocol) (err error) {
@@ -328,6 +333,14 @@ func (p *ExpertView) Read(iprot thrift.TProtocol) (err error) {
 		case 20:
 			if fieldTypeId == thrift.DOUBLE {
 				if err = p.ReadField20(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 21:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField21(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -672,6 +685,29 @@ func (p *ExpertView) ReadField20(iprot thrift.TProtocol) error {
 	p.SuccessRate = _field
 	return nil
 }
+func (p *ExpertView) ReadField21(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.ChainRefs = _field
+	return nil
+}
 
 func (p *ExpertView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -757,6 +793,10 @@ func (p *ExpertView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField20(oprot); err != nil {
 			fieldId = 20
+			goto WriteFieldError
+		}
+		if err = p.writeField21(oprot); err != nil {
+			fieldId = 21
 			goto WriteFieldError
 		}
 	}
@@ -1174,6 +1214,31 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 20 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 20 end error: ", p), err)
+}
+
+func (p *ExpertView) writeField21(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("chain_refs", thrift.LIST, 21); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.ChainRefs)); err != nil {
+		return err
+	}
+	for _, v := range p.ChainRefs {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 21 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 21 end error: ", p), err)
 }
 
 func (p *ExpertView) String() string {

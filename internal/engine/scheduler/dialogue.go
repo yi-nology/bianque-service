@@ -49,6 +49,11 @@ func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, cu
 	for _, ev := range evs {
 		b.WriteString("\n用户：")
 		b.WriteString(textutil.TruncEllipsis(userInputText(ev), histMaxTurnLen))
+		// 附件附注（批次八十三）：历史轮带附件时给 LLM 留名字事实——后续追问「刚才
+		// 那个日志」有据可依；正文不重复内联（内容已随当轮消费）。
+		if names := attachmentNames(ev); len(names) > 0 {
+			b.WriteString("（附件：" + strings.Join(names, "、") + "）")
+		}
 	}
 	// 压缩面槽位（compact.go）：折叠/读取失败静默降级为无摘要（fail-open，不阻断编排）。
 	if row, cerr := repo.GetSessionCompact(ctx, s.d().DB, sess.SessionID); cerr == nil && row != nil {
@@ -80,6 +85,26 @@ func userInputText(ev model.Event) string {
 	return strings.TrimSpace(p.Text)
 }
 
+// attachmentNames 从 user_input 事件 payload 取附件名列表（历史附注用）；无附件返回 nil。
+func attachmentNames(ev model.Event) []string {
+	var p struct {
+		Attachments []InputAttachment `json:"attachments"`
+	}
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil
+	}
+	if len(p.Attachments) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(p.Attachments))
+	for _, a := range p.Attachments {
+		if a.Filename != "" {
+			names = append(names, a.Filename)
+		}
+	}
+	return names
+}
+
 // queuedInput 已被真队列消费面取代（queue.go queuedInputs，P1-1）——bq_session_input
 // 逐条记账后，收尾续跑判定读队列表而非 pending_input 列。
 
@@ -105,14 +130,18 @@ func (s *Scheduler) PublishSessionCancelRequested(sessionID, caseID, operator st
 // PublishUserInput 用户输入事件出口（SessionSvc 创建/注入时调用）：用户侧对话留痕——
 // 时间线可见，且是下一轮跨轮历史（dialogueHistory）的数据源。queued=true 表示运行中
 // 注入排队（本轮不消费）；takeover=true 表示接管注入（前端显示「接管中」，当前轮将以
-// 本消息重启——ErrSteered 协作中止，见 HandleTask 收尾）。
-func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, takeover bool) {
+// 本消息重启——ErrSteered 协作中止，见 HandleTask 收尾）。atts=随附附件元数据
+//（批次八十三；nil=无附件），时间线芯片与历史附注共同数据源。
+func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, takeover bool, atts []InputAttachment) {
 	payload := map[string]any{"text": textutil.TruncEllipsis(text, CapUserInputEvent)}
 	if queued {
 		payload["queued"] = true
 	}
 	if takeover {
 		payload["takeover"] = true
+	}
+	if len(atts) > 0 {
+		payload["attachments"] = atts
 	}
 	s.pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
 }

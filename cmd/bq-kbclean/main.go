@@ -22,15 +22,23 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/glebarez/sqlite"
+	milvusClient "github.com/milvus-io/milvus-sdk-go/v2/client"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 )
 
-var mockMarkers = []string{"mock 模式", "mock模式", "BQ_LLM_MOCK"}
+// mockMarkers 生成器固定话术（非泛词）——真实案例引用 mock 报告全文才会误中，
+// 逐条收紧自「mock 模式」泛匹配（2026-10-01 收紧：样例核验生成器三句式+段头）。
+var mockMarkers = []string{
+	"mock 模式占位结论",
+	"mock 模式固定回复",
+	"[mock] 占位证据",
+	"## mock-agent",
+	"BQ_LLM_MOCK",
+}
 
 func main() {
 	kbDir := flag.String("knowledge", "knowledge", "知识库根目录（cases/ 之下为归档）")
@@ -38,7 +46,43 @@ func main() {
 	milvusAddr := flag.String("milvus-addr", "", "Milvus 地址（空=只清盘不清向量库），如 127.0.0.1:19530")
 	collection := flag.String("collection", "agentkit_knowledge", "Milvus 集合名（缺省与平台一致）")
 	apply := flag.Bool("apply", false, "执行清理（缺省 dry-run 只出清点报告）")
+	filesFrom := flag.String("files-from", "", "从清单文件恢复执行（每行一个 cases/ 相对路径；磁盘已删容忍，Milvus 照删）——清理中断续跑")
 	flag.Parse()
+
+	// 断点续跑：磁盘阶段可能已在前次执行完成，仅剩 Milvus 欠账——按清单直接进入
+	// 清理阶段，不重扫知识库（重扫会把已删文件误判为「无可清理」）。
+	if *filesFrom != "" {
+		raw, err := os.ReadFile(*filesFrom)
+		if err != nil {
+			fatal(err)
+		}
+		var names []string
+		for _, line := range strings.Split(string(raw), "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				names = append(names, line)
+			}
+		}
+		fmt.Printf("续跑清单：%s → %d 项\n", *filesFrom, len(names))
+		if !*apply {
+			fmt.Println("dry-run：加 --apply 执行。")
+			return
+		}
+		deleted := 0
+		for _, name := range names {
+			if err := os.Remove(filepath.Join(*kbDir, filepath.FromSlash(name))); err != nil && !os.IsNotExist(err) {
+				fmt.Printf("  磁盘删除失败 %s: %v\n", name, err)
+				continue
+			}
+			deleted++
+		}
+		fmt.Printf("磁盘阶段完成（容忍已删）：%d/%d\n", deleted, len(names))
+		if *milvusAddr != "" {
+			if err := milvusPurge(*milvusAddr, *collection, names); err != nil {
+				fatal(err)
+			}
+		}
+		return
+	}
 
 	e2eCases, err := collectE2ECaseIDs(*dbGlob)
 	if err != nil {
@@ -91,7 +135,7 @@ func main() {
 }
 
 // collectE2ECaseIDs 扫 e2e 数据库的 bq_session，采集 session_id 与 case_id 两口径
-//（归档文件名=case_id；两口径都收防历史格式漂移）。
+// （归档文件名=case_id；两口径都收防历史格式漂移）。
 func collectE2ECaseIDs(glob string) (map[string]bool, error) {
 	out := map[string]bool{}
 	dbs, _ := filepath.Glob(glob)
@@ -156,25 +200,38 @@ func hasMockMarker(content string) bool {
 	return false
 }
 
-// milvusPurge 按 file 字段定点删除（DeleteFile 单条幂等；embedder 仅检索路径使用，
-// 传哑配置即可——本路径不触发向量计算）。
+// milvusPurge 按 file 字段批量表达式删除（`file in [...]` 分块直连 SDK——单条
+// DeleteFile 走查询删除在万级条目下小时级，实弹在案；批量 expr 数十次调用收口）。
 func milvusPurge(addr, collection string, files []string) error {
-	store, err := rag.NewMilvusStore(context.Background(), rag.MilvusConfig{
-		Address: addr, Collection: collection,
-	}, rag.NewOpenAIEmbedder("http://127.0.0.1:9", "", "dummy", 16))
+	if len(files) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	cli, err := milvusClient.NewClient(ctx, milvusClient.Config{Address: addr})
 	if err != nil {
 		return fmt.Errorf("Milvus 连接: %w", err)
 	}
-	defer store.Close()
+	defer cli.Close()
+	const chunk = 500
 	ok := 0
-	for _, f := range files {
-		if err := store.DeleteFile(context.Background(), f); err != nil {
-			fmt.Printf("  Milvus 删除失败 %s: %v\n", f, err)
+	for start := 0; start < len(files); start += chunk {
+		end := start + chunk
+		if end > len(files) {
+			end = len(files)
+		}
+		quoted := make([]string, 0, end-start)
+		for _, f := range files[start:end] {
+			quoted = append(quoted, `"`+strings.ReplaceAll(f, `"`, `\"`)+`"`)
+		}
+		expr := fmt.Sprintf("file in [%s]", strings.Join(quoted, ","))
+		if err := cli.Delete(ctx, collection, "", expr); err != nil {
+			fmt.Printf("  Milvus 批量删除失败（%d 条，自 %s）: %v\n", end-start, files[start], err)
 			continue
 		}
-		ok++
+		ok += end - start
 	}
-	fmt.Printf("Milvus 定点删除完成：%d/%d（集合 %s）\n", ok, len(files), collection)
+	fmt.Printf("Milvus 批量删除完成：%d/%d（集合 %s）\n", ok, len(files), collection)
 	return nil
 }
 

@@ -34,6 +34,18 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   包定义的提交源在 `internal/agents/seed/`，直接改 experts/ 的改动会被冲掉。
 - 改 web/ 后 `make console-build` 与 go build 必须**成对**：控制台 embed 进二进制，
   只跑一边=跑旧产物。
+- **内容资产单源纪律（2026-10-01）**：包内容唯一编辑点=上游仓 yi-nology/bianque-hub
+  （GitHub main 分支）；本仓 `internal/agents/seed/` 只是同步快照——改内容走
+  「hub → `bq-markettool seed-sync --hub <hub> --apply` → pack-lint（无 experts/ 的
+  cwd 才走内嵌源）+ go build」。直接改 seed 会在下次同步被覆盖。平台代码**不上
+  GitHub 任何形态**（主仓 origin=Forgejo git.enjoye.top/enjoydream/bianque，git push
+  直达；hub 仓 main 仅限内容资产）。
+- **e2e 已全沙盘化（2026-10-01）**：experts/knowledge/RAG 三隔离件
+  （BQ_EXPERTS_DIR/BQ_KNOWLEDGE_DIR/BQ_RAG_BACKEND=local）+ 沙盘空目录起步由内嵌
+  seed 首启落盘——e2e 不再读写本机 `experts/`、`knowledge/` 与共享 Milvus；
+  改 e2e 脚本后必须 `bash -n` + 全量跑（批量路径改写曾打进单引号 JSON 体，实弹在案）。
+- 知识库残留治理：`go run ./cmd/bq-kbclean`（缺省 dry-run 清点 e2e/mock 归档残留；
+  `--apply [--milvus-addr 127.0.0.1:19530]` 才动手，Milvus 按 file 字段定点删不重建）。
 
 ## 会话协作纪律（历史教训）
 

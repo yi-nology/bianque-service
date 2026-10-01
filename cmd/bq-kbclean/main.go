@@ -1,0 +1,188 @@
+// bq-kbclean 知识库治理：清点/清理 e2e 与 mock 运行残留在知识库的归档文档。
+//
+// 背景（fa389c7 e2e 全沙盘化之前）：e2e 与本机实例共享 ./knowledge——e2e 会话的
+// mock 报告被飞轮归档进 cases/ 并索引进共享 Milvus 集合，真实案例检索被淹没
+// （K2 假失败的根因面）。本工具把「e2e 起源」的归档找出来：磁盘删除 + Milvus
+// 按 file 字段定点 DeleteFile（不重建集合、不动真实归档）。
+//
+// e2e 起源判定（两源并集，均为候选、dry-run 可过目）：
+//  1. data-e2e-*/bianque.db 的 bq_session.case_id——e2e 数据目录里的会话产出是
+//     最硬的证据（飞轮归档文件名=case_id）；
+//  2. 正文 mock 标记兜底——捕获未留 DB 的历史 mock 归档。
+//
+// 缺省 dry-run 只出清点报告；--apply 执行磁盘删除（--milvus-addr 非空时同步清
+// Milvus；集合缺省 agentkit_knowledge）。
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+)
+
+var mockMarkers = []string{"mock 模式", "mock模式", "BQ_LLM_MOCK"}
+
+func main() {
+	kbDir := flag.String("knowledge", "knowledge", "知识库根目录（cases/ 之下为归档）")
+	dbGlob := flag.String("e2e-glob", "data-e2e-*/bianque.db", "e2e 数据库 glob（会话 case_id 采集源）")
+	milvusAddr := flag.String("milvus-addr", "", "Milvus 地址（空=只清盘不清向量库），如 127.0.0.1:19530")
+	collection := flag.String("collection", "agentkit_knowledge", "Milvus 集合名（缺省与平台一致）")
+	apply := flag.Bool("apply", false, "执行清理（缺省 dry-run 只出清点报告）")
+	flag.Parse()
+
+	e2eCases, err := collectE2ECaseIDs(*dbGlob)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("e2e 数据源：%s → 采集到 %d 个 case_id\n", *dbGlob, len(e2eCases))
+
+	files, stats, err := classify(*kbDir, e2eCases)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("知识库 %s/cases：e2e 起源 %d / mock 标记 %d / 保留 %d（共 %d）\n",
+		*kbDir, stats.e2eOrigin, stats.mockMarked, stats.keep, stats.total)
+
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Printf("  %-6s %s\n", files[name], name)
+	}
+	if len(files) == 0 {
+		fmt.Println("无可清理项。")
+		return
+	}
+	if !*apply {
+		fmt.Printf("\ndry-run：加 --apply 执行（磁盘删除 %d 个文件", len(files))
+		if *milvusAddr != "" {
+			fmt.Printf(" + Milvus %s 集合 %s 定点删除", *milvusAddr, *collection)
+		}
+		fmt.Println("）。")
+		return
+	}
+
+	deleted := 0
+	for _, name := range names {
+		if err := os.Remove(filepath.Join(*kbDir, filepath.FromSlash(name))); err != nil {
+			fmt.Printf("  磁盘删除失败 %s: %v\n", name, err)
+			continue
+		}
+		deleted++
+	}
+	fmt.Printf("磁盘删除完成：%d/%d\n", deleted, len(names))
+	if *milvusAddr != "" {
+		if err := milvusPurge(*milvusAddr, *collection, names); err != nil {
+			fatal(err)
+		}
+	}
+}
+
+// collectE2ECaseIDs 扫 e2e 数据库的 bq_session，采集 session_id 与 case_id 两口径
+//（归档文件名=case_id；两口径都收防历史格式漂移）。
+func collectE2ECaseIDs(glob string) (map[string]bool, error) {
+	out := map[string]bool{}
+	dbs, _ := filepath.Glob(glob)
+	for _, dbPath := range dbs {
+		db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			fmt.Printf("  跳过不可读库 %s: %v\n", dbPath, err)
+			continue
+		}
+		var ids []string
+		if err := db.Raw("SELECT session_id FROM bq_session UNION SELECT case_id FROM bq_session WHERE case_id != ''").Scan(&ids).Error; err != nil {
+			return nil, fmt.Errorf("读 %s: %w", dbPath, err)
+		}
+		for _, id := range ids {
+			if id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+func classify(kbDir string, e2eCases map[string]bool) (map[string]string, stats, error) {
+	var st stats
+	out := map[string]string{}
+	casesDir := filepath.Join(kbDir, "cases")
+	entries, err := os.ReadDir(casesDir)
+	if err != nil {
+		return nil, st, fmt.Errorf("读 %s: %w", casesDir, err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		st.total++
+		id := strings.TrimSuffix(e.Name(), ".md")
+		if e2eCases[id] {
+			out["cases/"+e.Name()] = "e2e"
+			st.e2eOrigin++
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(casesDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		if hasMockMarker(string(raw)) {
+			out["cases/"+e.Name()] = "mock"
+			st.mockMarked++
+			continue
+		}
+		st.keep++
+	}
+	return out, st, nil
+}
+
+func hasMockMarker(content string) bool {
+	for _, m := range mockMarkers {
+		if strings.Contains(content, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// milvusPurge 按 file 字段定点删除（DeleteFile 单条幂等；embedder 仅检索路径使用，
+// 传哑配置即可——本路径不触发向量计算）。
+func milvusPurge(addr, collection string, files []string) error {
+	store, err := rag.NewMilvusStore(context.Background(), rag.MilvusConfig{
+		Address: addr, Collection: collection,
+	}, rag.NewOpenAIEmbedder("http://127.0.0.1:9", "", "dummy", 16))
+	if err != nil {
+		return fmt.Errorf("Milvus 连接: %w", err)
+	}
+	defer store.Close()
+	ok := 0
+	for _, f := range files {
+		if err := store.DeleteFile(context.Background(), f); err != nil {
+			fmt.Printf("  Milvus 删除失败 %s: %v\n", f, err)
+			continue
+		}
+		ok++
+	}
+	fmt.Printf("Milvus 定点删除完成：%d/%d（集合 %s）\n", ok, len(files), collection)
+	return nil
+}
+
+type stats struct {
+	total, e2eOrigin, mockMarked, keep int
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "错误:", err)
+	os.Exit(1)
+}

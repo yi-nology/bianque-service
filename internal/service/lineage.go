@@ -83,11 +83,14 @@ type LineageHub struct {
 func NewLineageHub() *LineageHub { return &LineageHub{h: lineage.NewHub()} }
 
 // Update reload 后重建血缘并保留新清单（返回新图供 impact diff 前挂载）。
+// agentkit v0.11：Hub.Set 去返回值（返回的一直是调用方传入的图，零信息量）。
 func (h *LineageHub) Update(snap *agents.Snapshot, manifests map[string]*pack.ToolManifest) *Lineage {
+	lin := BuildLineage(snap, manifests)
 	if h == nil {
-		return BuildLineage(snap, manifests)
+		return lin
 	}
-	return h.h.Set(BuildLineage(snap, manifests), manifests)
+	h.h.Set(lin, manifests)
+	return lin
 }
 
 // Resync 以既有清单重建血缘（挂摘/禁用变化后 used_by 边随之刷新）。

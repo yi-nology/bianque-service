@@ -60,14 +60,17 @@ func ValidHost(host string) bool {
 func invokeMCPTool(ctx context.Context, pool *agentkitmcp.Pool, opLabel, server, name, argsJSON string) (out string, latencyMS int64, reason string) {
 	// 请求侧上下文（批次五十六 B）：自检面调用同样带 caller 进 _meta（审计可辨来源）。
 	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{mcpclient.MetaCaller: "selfcheck"})
-	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
+	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
 	if err != nil {
 		return "", 0, opLabel + "服务不可用: " + err.Error()
 	}
-	if len(tools) == 0 {
+	if ferr, ok := res.Failed[server]; ok { // agentkit v0.11：server 级被容忍失败显式透出
+		return "", 0, opLabel + "服务不可用: " + ferr.Error()
+	}
+	if len(res.Tools) == 0 {
 		return "", 0, server + " 未启用或缺少 " + name + " 工具"
 	}
-	inv, ok := tools[0].(tool.InvokableTool)
+	inv, ok := res.Tools[0].(tool.InvokableTool)
 	if !ok {
 		return "", 0, name + " 不可调用"
 	}

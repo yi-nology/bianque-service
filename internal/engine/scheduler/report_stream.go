@@ -8,8 +8,9 @@ import (
 	"context"
 	"os"
 	"strconv"
-	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 )
@@ -36,41 +37,11 @@ func reportDeltaInterval() time.Duration {
 	return time.Duration(n) * time.Millisecond
 }
 
-// splitReportChunks 把 markdown 切成增量片：按行边界凑片到 target，超长单行在
-// hard 处硬切。SplitAfter 保留行尾换行，join(所有片) 严格等于原文（前端按 seq
-// 归并即得全文，无需分隔符约定）。
-func splitReportChunks(md string, target, hard int) []string {
-	if strings.TrimSpace(md) == "" {
-		return nil
-	}
-	var chunks []string
-	var buf []rune
-	flush := func() {
-		if len(buf) > 0 {
-			chunks = append(chunks, string(buf))
-			buf = buf[:0]
-		}
-	}
-	for _, line := range strings.SplitAfter(md, "\n") {
-		runes := []rune(line)
-		for len(runes) > hard {
-			flush()
-			chunks = append(chunks, string(runes[:hard]))
-			runes = runes[hard:]
-		}
-		if len(buf)+len(runes) > target {
-			flush()
-		}
-		buf = append(buf, runes...)
-	}
-	flush()
-	return chunks
-}
-
 // streamReportDeltas 分片发布定稿报告。ctx 用编排 ctx：停机/接管/取消时立即停发
 // （余量由终态 REST 报告兜底），绝不阻塞收尾簿记——终态写走独立的 detached ctx。
+// 分片原语（行边界凑片 + 超长行硬切 + join 严格还原）单源 textutil.ChunkLines。
 func (s *Scheduler) streamReportDeltas(ctx context.Context, sessionID, caseID, markdown string) {
-	chunks := splitReportChunks(markdown, reportChunkTarget, reportChunkHard)
+	chunks := textutil.ChunkLines(markdown, reportChunkTarget, reportChunkHard)
 	if len(chunks) == 0 {
 		return
 	}

@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
 	"time"
 )
 
@@ -77,7 +79,7 @@ func cmdA2AImport(args []string) error {
 		"route_group: knowledge",
 		"route_keywords:",
 		"    - " + yamlStr(name+" 外部专家"),
-		"route_desc: " + yamlStr(truncateStr(oneLine(card.Description), 160)+"（A2A 外部联邦专家，经 a2a_task_send 委派远端 agent 处理）"),
+		"route_desc: " + yamlStr(ekitstringx.TruncEllipsis(oneLine(card.Description), 160)+"（A2A 外部联邦专家，经 a2a_task_send 委派远端 agent 处理）"),
 		"", // 尾行
 	}, "\n")
 
@@ -178,14 +180,6 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 }
 
-func truncateStr(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
-
 func skillsList(c *a2aCard) string {
 	if len(c.Skills) == 0 {
 		return "（agent card 未声明 skills——委派前可先用 a2a_agent_card 复查）"
@@ -194,7 +188,7 @@ func skillsList(c *a2aCard) string {
 	for _, sk := range c.Skills {
 		b.WriteString("- " + oneLine(sk.Name))
 		if sk.Description != "" {
-			b.WriteString("：" + truncateStr(oneLine(sk.Description), 120))
+			b.WriteString("：" + ekitstringx.TruncEllipsis(oneLine(sk.Description), 120))
 		}
 		b.WriteString("\n")
 	}

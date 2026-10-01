@@ -10,7 +10,6 @@ package service
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -25,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/ekit/pkg/ratelimit"
+	ekituidgen "git.enjoye.top/enjoydream/ekit/pkg/uidgen"
 	"gorm.io/gorm"
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
@@ -496,9 +496,5 @@ func (s *WebhookSvc) PruneEvents(ctx context.Context) (int64, error) {
 
 // newWebhookSecret 32 hex 随机接入密钥。
 func newWebhookSecret() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic("事件源密钥熵源不可用: " + err.Error())
-	}
-	return hex.EncodeToString(b)
+	return ekituidgen.RandomHex(16)
 }

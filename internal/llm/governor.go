@@ -13,55 +13,19 @@ package llm
 import (
 	"context"
 	"fmt"
-	"sync"
+
+	ekitsyncx "git.enjoye.top/enjoydream/ekit/pkg/syncx"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
-// KeyedGate 按键在飞上限闸门（并发安全；键集为模型名，量级恒小不回收）。
-type KeyedGate struct {
-	mu    sync.Mutex
-	cap   int
-	slots map[string]chan struct{}
-}
+// KeyedGate 按键在飞上限闸门：实现单源 ekit/pkg/syncx（ekit v0.34.0 起收编——
+// channel 令牌先到先得、ctx 取消排队退出、release 幂等；ekit 侧带完整单测）。
+type KeyedGate = ekitsyncx.KeyedGate
 
 // NewKeyedGate 构造；cap<=0 = 不限（Acquire 直通）。
-func NewKeyedGate(cap int) *KeyedGate {
-	return &KeyedGate{cap: cap, slots: map[string]chan struct{}{}}
-}
-
-func (g *KeyedGate) slot(key string) chan struct{} {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	ch, ok := g.slots[key]
-	if !ok {
-		ch = make(chan struct{}, g.cap)
-		g.slots[key] = ch
-	}
-	return ch
-}
-
-// Acquire 取一个在飞名额；ctx 取消（排队中等）时返回 ctx.Err()。release 幂等。
-func (g *KeyedGate) Acquire(ctx context.Context, key string) (func(), error) {
-	if g.cap <= 0 {
-		return func() {}, nil
-	}
-	ch := g.slot(key)
-	select {
-	case ch <- struct{}{}:
-		released := false
-		return func() {
-			if released {
-				return
-			}
-			released = true
-			<-ch
-		}, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
+func NewKeyedGate(cap int) *KeyedGate { return ekitsyncx.NewKeyedGate(cap) }
 
 // GovernorModel 并发治理装饰模型（与 BreakerModel 同形态：WithTools 派生共享闸门）。
 // 在飞数按模型名封顶；Generate/Stream 皆治理（Stream 的释放点在调用返回处——扁鹊

@@ -1,17 +1,25 @@
 // Package netguard 出站 URL 守卫（SSRF 防护）：告警回推、凭证连通性探测、IM 推送等
-// 「平台代发 HTTP」的出口统一过闸——scheme 白名单 + 目标地址解析后拒绝回环/链路本地
-// （含云元数据 169.254.0.0/16）/未指定/组播；RFC1918 私网默认放行（运维平台探测内网
-// 服务与内网 IM 网关是合法场景），allowPrivate=false 时一并拒绝。
+// 「平台代发 HTTP」的出口统一过闸——scheme 白名单 + 目标地址解析后逐 IP 过策略
+// （IP 策略单源 agentkit/egress：回环/未指定按 allowLoopback、RFC1918 私网按
+// allowPrivate 放行，链路本地（含云元数据）/组播/CGNAT/保留段一律拒绝——放行面
+// 只覆盖「目标在内网/本机是合法场景」的那部分；CGNAT 等保留段自此比旧版收紧）。
+// allowLoopback=false / allowPrivate=false 时对应族一并拒绝（告警回推/IM 推送等
+// 外部输入面）；凭证连通性探测传 (true, true)——探测本机/内网自建服务是能力本身，
+// 且写面已收 admin。
 //
 // 已知局限（纵深取舍）：DNS 解析与实际拨号之间存在 TOCTOU（rebinding 可绕过解析期
 // 检查）；要根除需 Transport DialContext Control 钩子在连接建立时复核对端地址，本批
-// 先拦住「字面量私网/元数据地址」这一渗透测试主路径。
+// 先拦住「字面量私网/元数据地址」这一渗透测试主路径。域名只在此处解析并逐 IP 判定
+// （不把域名交给 egress——其「localhost 域恒拒」是 LLM 可控 URL 的字面量层语义，
+// 本包 allowLoopback=true 的本机探测是合法场景，经解析后按 IP 过闸即可）。
 package netguard
 
 import (
 	"fmt"
 	"net"
 	"net/url"
+
+	"git.enjoye.top/enjoydream/agentkit/egress"
 )
 
 // CheckURL 校验出站 URL 是否允许平台代发。allowPrivate=false 时 RFC1918 私网一并拒绝；
@@ -37,18 +45,10 @@ func CheckURL(rawURL string, allowPrivate, allowLoopback bool) error {
 	} else {
 		ips = resolved
 	}
+	opts := egress.Options{AllowPrivate: allowPrivate, AllowLoopback: allowLoopback}
 	for _, ip := range ips {
-		if ip.IsLoopback() || ip.IsUnspecified() {
-			if !allowLoopback {
-				return fmt.Errorf("出站目标 %s 指向回环/本机地址，已拒绝", host)
-			}
-			continue
-		}
-		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-			return fmt.Errorf("出站目标 %s 指向链路本地（含云元数据）/组播地址，已拒绝", host)
-		}
-		if !allowPrivate && ip.IsPrivate() {
-			return fmt.Errorf("出站目标 %s 指向私网地址且当前策略不允许，已拒绝", host)
+		if err := egress.CheckHostWith(ip.String(), opts); err != nil {
+			return fmt.Errorf("出站目标 %s 已拒绝: %w", host, err)
 		}
 	}
 	return nil

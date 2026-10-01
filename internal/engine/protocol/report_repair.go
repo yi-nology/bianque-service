@@ -1,15 +1,18 @@
 package protocol
 
+// LLM 输出宽容解析与结构修复。格式修复半边（栅栏剥离 → 散文抽 JSON → 单遍
+// 字符串感知语法修复 → 标量归一骨架）自 ekit v0.34.0 起单源在 ekit/pkg/jsonrepair
+// （agentkit 同名实现一并下沉）；本文件只持报告域的两个面：StringKeys/ListKeys
+// 键集合，与 decision/scope/charts/布尔/证据语义归一 + recommendation 矛盾修复
+// （经 Schema.OnMap 域内钩子接线，children 先归一、父层后裁决）。
+
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
-)
 
-// LLM 输出宽容解析与结构修复：栅栏剥离 → 散文抽 JSON → 五级修复 → 标量归一。
+	"git.enjoye.top/enjoydream/ekit/pkg/jsonrepair"
+)
 
 // snippet 质量启发式：任一命中即视为含具体数据点（模式集与 kyaiops-filter.js / check_consistency.py 同源）。
 var snippetQuality = []*regexp.Regexp{
@@ -30,6 +33,13 @@ var snippetQuality = []*regexp.Regexp{
 // O(n·k)——2MB 已远超任何合法报告（max_output_tokens 上限约数百 KB），超限直接判非报告。
 const maxReportInput = 2 << 20
 
+// reportJSONSchema 报告解析的标量归一作用域（键集合为报告 schema 白名单面）。
+var reportJSONSchema = &jsonrepair.Schema{
+	StringKeys: stringKeys,
+	ListKeys:   listKeys,
+	OnMap:      normalizeReportMap,
+}
+
 func ParseReport(raw string) (*Report, error) {
 	if len(raw) > maxReportInput {
 		raw = raw[:maxReportInput]
@@ -46,7 +56,7 @@ func ParseReport(raw string) (*Report, error) {
 		return nil, ErrNotReport
 	}
 	tryParse := func(candidate string) (Report, bool) {
-		normalized, nerr := normalizeScalars(json.RawMessage(candidate))
+		normalized, nerr := jsonrepair.Normalize(json.RawMessage(candidate), reportJSONSchema)
 		if nerr == nil {
 			candidate = normalized
 		}
@@ -59,20 +69,21 @@ func ParseReport(raw string) (*Report, error) {
 	if r, ok := tryParse(candidate); ok {
 		return &r, nil
 	}
-	// 修复通道：模型常见语法损坏（无效转义 \|、尾逗号、未闭合括号）——修复后重试。
-	// 修复产物整体降置信 low + 追加 warn：能救回结构但字段完整性已不可证（截断报告
-	// 补括号后只剩 agent_name+confidence 的空壳曾以「解析成功」放行——实弹审计 Critical）。
-	if repaired := repairJSON(candidate); repaired != candidate {
+	// 修复通道：模型常见语法损坏（无效转义 \|、尾逗号、未闭合括号、全角结构标点）——
+	// 修复后重试。修复产物整体降置信 low（markRepaired）：能救回结构但字段完整性已
+	// 不可证（截断报告补括号后只剩 agent_name+confidence 的空壳曾以「解析成功」放行
+	// ——实弹审计 Critical）。
+	if repaired := jsonrepair.Repair(candidate); repaired != candidate {
 		if r, ok := tryParse(repaired); ok {
 			return markRepaired(&r), nil
 		}
 	}
 	// 提取通道：前缀散文/后缀散文包裹的 JSON 对象（"基于以上数据，输出统一报告：{...}供参考"）。
-	if extracted := extractJSONObject(candidate); extracted != "" {
-		if r, ok2 := tryParse(extracted); ok2 {
+	if extracted := jsonrepair.ExtractObject(candidate); extracted != "" {
+		if r, ok := tryParse(extracted); ok {
 			return &r, nil
 		}
-		if r, ok2 := tryParse(repairJSON(extracted)); ok2 {
+		if r, ok := tryParse(jsonrepair.Repair(extracted)); ok {
 			return markRepaired(&r), nil
 		}
 	}
@@ -85,133 +96,7 @@ func markRepaired(r *Report) *Report {
 	return r
 }
 
-// extractJSONObject 提取文本中第一个平衡的 JSON 对象（字符串字面量感知；
-// 未闭合则返回剩余文本由 repairJSON 补全括号）。无对象返回 ""。
-func extractJSONObject(s string) string {
-	start := strings.Index(s, "{")
-	if start < 0 {
-		return ""
-	}
-	depth, inStr, esc := 0, false, false
-	for i := start; i < len(s); i++ {
-		c := s[i]
-		if inStr {
-			switch {
-			case esc:
-				esc = false
-			case c == '\\':
-				esc = true
-			case c == '"':
-				inStr = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			inStr = true
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return s[start : i+1]
-			}
-		}
-	}
-	// 未闭合（截断）：剪掉最后一个 '}' 之后的垃圾，剩余缺口交 repairJSON 补全。
-	tail := s[start:]
-	if i := strings.LastIndex(tail, "}"); i >= 0 {
-		tail = tail[:i+1]
-	}
-	return tail
-}
-
-var (
-	invalidEscapeRe = regexp.MustCompile(`\\([^"\\/bfnrtu])`)
-	trailingCommaRe = regexp.MustCompile(`,\s*([}\]])`)
-)
-
-// repairJSON 轻量 JSON 修复：剥离非法转义（如 \| → |）、清除尾逗号。
-// 只处理语法级损坏；语义归一化仍由 normalizeScalars 承担。
-func repairJSON(s string) string {
-	s = fixFullWidth(s)
-	s = invalidEscapeRe.ReplaceAllString(s, "$1")
-	s = trailingCommaRe.ReplaceAllString(s, "$1")
-	// 补全未闭合括号（模型输出被截断的常见形态）；跳过字符串字面量内部。
-	var stack []byte
-	inStr, esc := false, false
-	for _, c := range s {
-		switch {
-		case esc:
-			esc = false
-		case c == '\\' && inStr:
-			esc = true
-		case c == '"':
-			inStr = !inStr
-		case !inStr && (c == '{' || c == '['):
-			stack = append(stack, byte(c))
-		case !inStr && (c == '}' || c == ']'):
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-		}
-	}
-	s += closeBrackets(stack)
-	return s
-}
-
-// 上一实现的逐次 `s += ...` 是 O(n·k) 整串拷贝——超大退化输入（{ 洪泛）会卡死会话协程
-// （实弹审计发现）。改为一次性按栈深构造补全后缀。
-func closeBrackets(stack []byte) string {
-	if len(stack) == 0 {
-		return ""
-	}
-	suffix := make([]byte, len(stack))
-	for i := len(stack) - 1; i >= 0; i-- {
-		if stack[i] == '{' {
-			suffix[len(stack)-1-i] = '}'
-		} else {
-			suffix[len(stack)-1-i] = ']'
-		}
-	}
-	return string(suffix)
-}
-
-// fixFullWidth 结构位全角标点修复（字符串感知）：JSON 结构位置的 ，： 等（LLM 中文语境常见污染）
-// 替换为 ASCII 结构符；字符串字面量内部原样保留。
-func fixFullWidth(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	inStr, esc := false, false
-	for _, r := range s {
-		if inStr {
-			b.WriteRune(r)
-			switch {
-			case esc:
-				esc = false
-			case r == '\\':
-				esc = true
-			case r == '"':
-				inStr = false
-			}
-			continue
-		}
-		switch r {
-		case '"':
-			inStr = true
-			b.WriteRune(r)
-		case '，':
-			b.WriteByte(',')
-		case '：':
-			b.WriteByte(':')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// stringKeys / stringItemKeys / listKeys：已知字符串键、字符串项列表键（标量容错归一化的作用范围）。
+// stringKeys / listKeys：已知字符串键、字符串项列表键（标量容错归一化的作用范围）。
 var (
 	stringKeys = map[string]bool{
 		"agent_name": true, "domain": true, "symptom": true, "conclusion": true, "impact": true,
@@ -224,27 +109,11 @@ var (
 	}
 )
 
-// normalizeScalars 把字符串位的 bool/数字统一转成文本（宽容留给格式，拦截留给白名单）。
-func normalizeScalars(raw json.RawMessage) (string, error) {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return "", err // 非法 JSON 原样返回，走后续 Unmarshal 的标准报错
-	}
-	walkNormalize(m)
-	out, err := json.Marshal(m)
-	if err != nil {
-		return string(raw), nil
-	}
-	return string(out), nil
-}
-
-func walkNormalize(m map[string]any) {
+// normalizeReportMap Schema.OnMap 域内钩子：调用时该 map 的子节点已归一完毕
+// （jsonrepair 递归序），域内键的语义收敛在此裁决。
+func normalizeReportMap(m map[string]any) {
 	for k, v := range m {
 		switch {
-		case stringKeys[k]:
-			normalizeStringKey(m, k, v)
-		case listKeys[k]:
-			normalizeListKey(m, k, v)
 		case k == "decision":
 			normalizeDecision(m, k, v)
 		case k == "scope":
@@ -256,53 +125,17 @@ func walkNormalize(m map[string]any) {
 		case k == "evidence":
 			normalizeEvidenceTools(m, k, v)
 		}
-		if sub, ok := v.(map[string]any); ok {
-			walkNormalize(sub)
-			fixRecommendationContradiction(sub)
-		}
-		if arr, ok := v.([]any); ok {
-			for _, item := range arr {
-				if sub, ok := item.(map[string]any); ok {
-					walkNormalize(sub)
-				}
-			}
-		}
 	}
+	normalizeNeedsFollowupScalar(m)
+	fixRecommendationContradiction(m)
 }
 
-// normalizeStringKey 字符串字段：标量 coerce；对象/数组形态（真实 LLM 会输出
-// redirect:{"to":..,"reason":..}、conclusion 输出结构化条目数组）→ 扁平化为文本。
-// 类型错会让整份报告 ErrNotReport，而内容本身完全成立——宁归一勿炸（实弹 2026-09-09）。
-func normalizeStringKey(m map[string]any, k string, v any) {
-	if s, ok := coerceString(v); ok {
-		m[k] = s
-	} else if flat, ok := flattenObject(v); ok {
-		m[k] = flat
-	} else if flat, ok := flattenList(v); ok {
-		m[k] = flat
-	}
-}
-
-// normalizeListKey 列表字段：标量形态 → needs_followup 布尔（无目标语义）→ 空数组，
-// 其余标量 → 单元素数组；数组保持并做元素级 coerce。
-func normalizeListKey(m map[string]any, k string, v any) {
-	if _, isArr := v.([]any); !isArr {
-		if s, ok := coerceString(v); ok {
-			if k == "needs_followup" && (s == "true" || s == "false") {
-				m[k] = []any{}
-			} else if s != "" {
-				m[k] = []any{s}
-			} else {
-				m[k] = []any{}
-			}
-		}
-		return
-	}
-	if arr, ok := v.([]any); ok {
-		for i, item := range arr {
-			if s, ok := coerceString(item); ok {
-				arr[i] = s
-			}
+// normalizeNeedsFollowupScalar needs_followup 标量形态是布尔（无目标语义）→
+// 空数组（jsonrepair ListKeys 通道产出 ["true"]/["false"] 单元素，在此收敛）。
+func normalizeNeedsFollowupScalar(m map[string]any) {
+	if arr, ok := m["needs_followup"].([]any); ok && len(arr) == 1 {
+		if s, isStr := arr[0].(string); isStr && (s == "true" || s == "false") {
+			m["needs_followup"] = []any{}
 		}
 	}
 }
@@ -319,7 +152,7 @@ func normalizeDecision(m map[string]any, k string, v any) {
 	case map[string]any, []any:
 		delete(m, k)
 	default:
-		if s, ok := coerceString(v); ok {
+		if s, ok := jsonrepair.CoerceString(v); ok {
 			sd := strings.ToLower(strings.TrimSpace(s))
 			switch {
 			case decisionAll[sd]:
@@ -410,80 +243,4 @@ func fixRecommendationContradiction(sub map[string]any) {
 			}
 		}
 	}
-}
-
-// coerceString bool/数字 → 文本；字符串原样；其余（nil/对象/数组）不处理。
-func coerceString(v any) (string, bool) {
-	switch t := v.(type) {
-	case string:
-		return t, true
-	case bool:
-		return fmt.Sprintf("%t", t), true
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64), true
-	}
-	return "", false
-}
-
-// flattenObject 已知字符串字段收到对象形态时的兜底归一化（宽容解析）：
-// 按 key 字典序取各标量值拼为「v1；v2」文本（如 redirect:{"to":..,"reason":..}）。
-// 全空对象返回 false（保持原样走标准报错）。
-func flattenObject(v any) (string, bool) {
-	m, ok := v.(map[string]any)
-	if !ok || len(m) == 0 {
-		return "", false
-	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if s, ok := coerceString(m[k]); ok && strings.TrimSpace(s) != "" {
-			parts = append(parts, s)
-		}
-	}
-	if len(parts) == 0 {
-		return "", false
-	}
-	return strings.Join(parts, "；"), true
-}
-
-// flattenList 已知字符串字段收到数组形态时的兜底归一化（宽容解析）：
-// 每项归一为文本后按「1. x；2. y」序号拼接为一段文字。结构化条目对象取
-// title/detail（id/status 等元数据键忽略），无 title/detail 退回 flattenObject。
-// 空数组/全空项返回 false（保持原样走标准报错）。
-func flattenList(v any) (string, bool) {
-	arr, ok := v.([]any)
-	if !ok || len(arr) == 0 {
-		return "", false
-	}
-	parts := make([]string, 0, len(arr))
-	for _, item := range arr {
-		var s string
-		if m, isMap := item.(map[string]any); isMap {
-			title, _ := coerceString(m["title"])
-			detail, _ := coerceString(m["detail"])
-			switch {
-			case title != "" && detail != "":
-				s = title + "：" + detail
-			case title != "":
-				s = title
-			case detail != "":
-				s = detail
-			default:
-				s, _ = flattenObject(m)
-			}
-		} else {
-			s, _ = coerceString(item)
-		}
-		if strings.TrimSpace(s) != "" {
-			parts = append(parts, fmt.Sprintf("%d. %s", len(parts)+1, s))
-		}
-	}
-	if len(parts) == 0 {
-		return "", false
-	}
-	return strings.Join(parts, "；"), true
 }

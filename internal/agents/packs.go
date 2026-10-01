@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/agentkit/clarify"
@@ -623,7 +625,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	if manifest.APIVersion != PackAPIVersion {
 		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
-	meta := &PackMeta{Name: orDefault(manifest.Name, pack), Dir: pack, Description: manifest.Description, Version: manifest.Version, APIVersion: manifest.APIVersion,
+	meta := &PackMeta{Name: ekitstringx.TakeOne(manifest.Name, pack), Dir: pack, Description: manifest.Description, Version: manifest.Version, APIVersion: manifest.APIVersion,
 		DependsOn: manifest.DependsOn, Provides: manifest.Provides, Changelog: manifest.Changelog,
 		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore}
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "provenance.json")); err == nil {
@@ -965,11 +967,4 @@ func readYAML[T any](fsys fs.FS, p string) (T, error) {
 		return out, fmt.Errorf("%s 解析: %w", p, err)
 	}
 	return out, nil
-}
-
-func orDefault(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }

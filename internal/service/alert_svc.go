@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -305,13 +307,17 @@ func (s *AlertSvc) claim(ctx context.Context, in AlertInput) (*model.Alert, bool
 // resolveLoser 并发败者收口：winner 已接待（session_id 已回填）→ 幂等返回；winner 在途
 // → 短暂等待回填；超时（winner 崩在占坑与回填之间）→ CAS 认领接管（received→creating，
 // 失败=他人恰已接手 → 重查按幂等返回）。返回 owned=true 表示本请求接管该 fingerprint。
+// 轮询骨架单源 ekit/pkg/retry.Poll（ekit v0.34.0 起收编：cond 错误立即透传、超时
+// ErrTimeout 供调用方继续走 CAS 兜底路径）。
 func (s *AlertSvc) resolveLoser(ctx context.Context, prev *model.Alert) (*model.Alert, bool, error) {
-	deadline := time.Now().Add(alertClaimWait)
-	for prev.SessionID == "" && time.Now().Before(deadline) {
-		time.Sleep(100 * time.Millisecond)
+	err := ekitretry.Poll(ctx, 100*time.Millisecond, alertClaimWait, func() (bool, error) {
 		if err := s.db.WithContext(ctx).Where("id=?", prev.ID).First(prev).Error; err != nil {
-			return nil, false, err
+			return false, err
 		}
+		return prev.SessionID != "", nil
+	})
+	if err != nil && !errors.Is(err, ekitretry.ErrTimeout) {
+		return nil, false, err
 	}
 	if prev.SessionID != "" {
 		return prev, false, nil

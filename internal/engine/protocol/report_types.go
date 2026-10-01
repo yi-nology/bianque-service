@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"git.enjoye.top/enjoydream/ekit/pkg/jsonrepair"
 )
 
 // 报告协议类型契约：LLM 输出的结构面（StringList/Evidence/Rec/Chart/Report）。
@@ -353,7 +355,7 @@ func chartField(m map[string]any, keys ...string) any {
 }
 
 func chartText(v any) string {
-	s, _ := coerceString(v)
+	s, _ := jsonrepair.CoerceString(v)
 	return s
 }
 

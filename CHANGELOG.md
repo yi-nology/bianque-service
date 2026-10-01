@@ -3,6 +3,49 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase③] - 2026-10-02 · 批次八十九 · SDK 下沉轮：agentkit v0.11.1 + ekit v0.34.0，扁鹊改薄
+
+### Changed（依赖）
+- **agentkit v0.10.36 → v0.11.1**（含并行批次 v0.10.37~41 的 ekit 升级轮与
+  通用件下沉轮：httpx/jsonrepair 删除、textutil 截断薄委托 ekit）；适配三处
+  破坏式变更：`agentrun` 入口族收敛（`RunWithEventsAndRetry` → `Run` +
+  `WithOnEvent`/`WithRetry` 正交组合）、`mcp.Pool.Tools` 返回 `ToolsResult`
+  （server 级被容忍失败进 `Failed` 面——探活/状态/直调/工具装配六处并判，
+  死 server 不再误报 connected）、`lineage.Hub.Set` 去返回值。
+- **ekit v0.27.2 → v0.34.0**：JWT 中间件家族迁 `middleware/contrib`（v0.29
+  breaking）；新消费 pkg/retry、pkg/syncx、pkg/cache、pkg/jsonrepair、
+  stringx.TruncEllipsis、uidgen.RandomHex/RandomString。
+
+### Changed（改薄——手写实现下沉 SDK 单源）
+- **报告宽容解析**（`internal/engine/protocol/report_repair.go` 489→289 行）：
+  格式修复半边（剥围栏/抽对象/语法修复/标量归一骨架）换 `ekit/pkg/jsonrepair`
+  ——旧正则版对字符串内合法序列的改写风险类随之消除；域内语义归一
+  （decision/scope/charts/布尔/证据/recommendation 矛盾修复）经 `Schema.OnMap`
+  钩子保留，行为面由既有容错测试全量钉住。
+- **流式增量节流**：deltaPacer 缓冲/窗口/帽/seq 单调/权威收口换 `agentkit/pacer`
+  （本仓只持 (kind,iteration) 键控与确定性扫序）；报告分片换 `textutil.ChunkLines`；
+  token 估算换 `textutil.EstTokensCJK`（CJK 计 2 单位，中文估算上修）。
+- **并发治理**：`KeyedGate` 换 `ekit/pkg/syncx`（含 FanIn——诊断扇出与链并行
+  节点两处「按 index 写结果免锁」goroutine 样板收编）。
+- **健康检查缓存**：SelfcheckHealth/PingHealth 双份 TTL+并发合并手写换
+  `ekit/pkg/cache.Checker`（母本「二次等待者假成功/挂起」缺陷随单源消除）；
+  PingHealth 适配 ToolsResult.Failed 并判。
+- **重试/轮询四件**：SQLite busy 退避、主密钥双副本回读、告警并发败者等待、
+  ACP 终态轮询 → `ekit/pkg/retry`（Do 线性退避 / Poll deadline 轮询）。
+- **随机串**：randHex/randToken/randChars 与产物 ID/webhook secret/附件 fileID
+  三处 16 字节 hex 抄写 → `ekit/pkg/uidgen`（拒绝采样均匀）。
+- **出口围栏**：netguard 的 IP 策略换 `agentkit/egress.CheckHostWith(Options)`
+  单源（自有 DNS 解析面保留；CGNAT/保留段自此收紧为拒绝）。
+- **机械收敛**：rune 截断三份抄写 → `stringx.TruncEllipsis`；去重两份 →
+  `slicex.Unique`；`containsStr`→`slicex.Contains`、`boolPtr`→`ptrx.Of`、
+  `orChainName`/packs `orDefault`→`stringx.TakeOne`；手写 `strings.HasPrefix`
+  （`hasPrefix`）删除；`joinArgs` 转义复用 `shellQuote`（同文件双份转义消除）；
+  UTF-8 边界回退 → `textutil.ClampRuneBoundary`。
+
+### Fixed
+- netguard 语义收紧：CGNAT（100.64/10）与 benchmark/文档保留段出站目标由
+  放行转为拒绝（egress 统一策略；私网/回环放行语义不变）。
+
 ## [Phase③] - 2026-09-30 · 插件市场/专家/诊断链三平面关系重构：链钉技能（spec 2026-09-30-chain-skill-pin）
 
 ### Added

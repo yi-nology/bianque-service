@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"

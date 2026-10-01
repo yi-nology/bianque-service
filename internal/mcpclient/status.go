@@ -80,8 +80,16 @@ func ProbeServerStatusDial(ctx context.Context, pool *agentkitmcp.Pool, server s
 			st.Risks[name] = h.RiskLevel()
 		}
 	}
-	_, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server}})
-	switch err {
+	// agentkit v0.11：Pool.Tools 返回 ToolsResult——被容忍的 server 级失败进
+	// Failed（err 只剩调用方取消类），探测面须两者并判，否则死 server 误报 connected。
+	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server}})
+	probeErr := err
+	if probeErr == nil {
+		if ferr, ok := res.Failed[server]; ok {
+			probeErr = ferr
+		}
+	}
+	switch probeErr {
 	case nil:
 		st.Status = "connected"
 		if st.ToolCount == 0 {
@@ -94,9 +102,9 @@ func ProbeServerStatusDial(ctx context.Context, pool *agentkitmcp.Pool, server s
 			}
 		}
 	default:
-		st.LastError = err.Error()
-		st.FailureKind = ClassifyFailure(err)
-		st.Err = err
+		st.LastError = probeErr.Error()
+		st.FailureKind = ClassifyFailure(probeErr)
+		st.Err = probeErr
 	}
 	return st
 }

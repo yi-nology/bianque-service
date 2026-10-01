@@ -13,11 +13,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
 )
 
 // Options 桥接配置（CLI -acp-* flags 直译）。
@@ -209,8 +212,10 @@ func (b *bridge) injectInput(sid, text string) error {
 }
 
 func (b *bridge) waitTerminal(sid string) (map[string]any, error) {
-	deadline := time.Now().Add(promptTimeout)
-	for time.Now().Before(deadline) {
+	// 轮询骨架单源 ekit/pkg/retry.Poll（ekit v0.34.0 起收编）：cond 错误立即透传，
+	// 超时统一收敛为业务文案。
+	var session map[string]any
+	err := ekitretry.Poll(nil, time.Second, promptTimeout, func() (bool, error) {
 		// 详情信封为 {data:{session:{...}}}（SessionDetailView；实弹：按 data.* 直读
 		// 状态恒空，轮询到超时——e2e A83 首跑在案）。
 		var out struct {
@@ -219,15 +224,22 @@ func (b *bridge) waitTerminal(sid string) (map[string]any, error) {
 			} `json:"data"`
 		}
 		if err := b.getJSON("/api/v1/sessions/"+sid, &out); err != nil {
-			return nil, err
+			return false, err
 		}
 		switch st, _ := out.Data.Session["status"].(string); st {
 		case "succeeded", "failed", "cancelled", "timed_out":
-			return out.Data.Session, nil
+			session = out.Data.Session
+			return true, nil
 		}
-		time.Sleep(time.Second)
+		return false, nil
+	})
+	if err != nil {
+		if errors.Is(err, ekitretry.ErrTimeout) {
+			return nil, fmt.Errorf("等待会话终态超时（%s）", promptTimeout)
+		}
+		return nil, err
 	}
-	return nil, fmt.Errorf("等待会话终态超时（%s）", promptTimeout)
+	return session, nil
 }
 
 func (b *bridge) entryOrDefault() string {

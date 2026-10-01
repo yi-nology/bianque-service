@@ -400,14 +400,17 @@ func (s *Scheduler) toolsForServer(ctx context.Context, server string, allow []s
 		return nil, fmt.Errorf("MCP 池未装配")
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: allow}}
-	tools, err := s.d().Pool.Tools(ctx, specs)
+	res, err := s.d().Pool.Tools(ctx, specs)
 	if err != nil {
 		return nil, err
 	}
-	if len(tools) == 0 {
+	if ferr, ok := res.Failed[server]; ok { // agentkit v0.11：server 级被容忍失败显式透出
+		return nil, ferr
+	}
+	if len(res.Tools) == 0 {
 		return nil, fmt.Errorf("server %q 未返回工具", server)
 	}
-	return tools[0], nil
+	return res.Tools[0], nil
 }
 
 // collectSnapshot 采集目标机性能快照原文（ask-ops get_performance_snapshot，只读），

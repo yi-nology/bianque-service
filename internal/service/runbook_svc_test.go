@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
 	"testing"
 
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -255,7 +257,7 @@ func TestDistillMaterialTruncation(t *testing.T) {
 	}
 	// 环节条目 = "### 环节 <slug>（<status>）" 前缀 + 截断后的报告 JSON 原文
 	wantStep := fmt.Sprintf("### 环节 %s（%s）\n%s", "io-analysis", "succeeded",
-		truncateRunes(`{"r":"`+strings.Repeat("步", 2000)+`"}`, maxStepBytes))
+		ekitstringx.TruncEllipsis(`{"r":"`+strings.Repeat("步", 2000)+`"}`, maxStepBytes))
 	if mat.Steps[0] != wantStep {
 		t.Fatalf("环节报告未按 %d rune 截断（len=%d）", maxStepBytes, len([]rune(mat.Steps[0])))
 	}

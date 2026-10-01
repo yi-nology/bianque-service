@@ -7,8 +7,6 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -18,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekituidgen "git.enjoye.top/enjoydream/ekit/pkg/uidgen"
 )
 
 // 产物口径：种类白名单、内容上限、登记原因。
@@ -224,9 +223,5 @@ func truncateReason(reason string) string {
 
 // newArtifactID 32 hex 随机（公开 ID）。
 func newArtifactID() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic("产物 ID 熵源不可用: " + err.Error())
-	}
-	return hex.EncodeToString(b)
+	return ekituidgen.RandomHex(16)
 }

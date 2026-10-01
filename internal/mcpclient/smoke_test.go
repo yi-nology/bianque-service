@@ -44,15 +44,15 @@ func TestAskOpsRealSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: "ask-ops"}})
+	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: "ask-ops"}})
 	if err != nil {
 		t.Fatalf("MCP 建连/取工具失败: %v", err)
 	}
-	t.Logf("ask-ops 暴露工具 %d 个", len(tools))
+	t.Logf("ask-ops 暴露工具 %d 个", len(res.Tools))
 
 	var snapshot tool.InvokableTool
 	names := []string{}
-	for _, tl := range tools {
+	for _, tl := range res.Tools {
 		it, ok := tl.(tool.InvokableTool)
 		if !ok {
 			continue
@@ -93,11 +93,11 @@ func TestTerminalSafetyGate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	tools, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: "terminal-assistant", Allow: []string{"shell_execute"}}})
-	if err != nil || len(tools) == 0 {
+	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: "terminal-assistant", Allow: []string{"shell_execute"}}})
+	if err != nil || len(res.Tools) == 0 {
 		t.Fatalf("shell_execute 绑定失败: %v", err)
 	}
-	inv, ok := tools[0].(tool.InvokableTool)
+	inv, ok := res.Tools[0].(tool.InvokableTool)
 	if !ok {
 		t.Fatal("shell_execute 不是 InvokableTool")
 	}

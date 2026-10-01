@@ -8,6 +8,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
 
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -182,16 +183,5 @@ func firstLineN(s string, n int) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	return TruncRunes(s, n)
-}
-
-// TruncRunes rune 安全截断：超长截前 n 字符并补省略号（按字节切会把多字节字符
-// 切出非法 UTF-8，经 json.Marshal 落库/展示变 U+FFFD 乱码——chain_nodes 事件 payload
-// 实弹踩过）。
-func TruncRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
+	return ekitstringx.TruncEllipsis(s, n)
 }

@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
+
+	"git.enjoye.top/enjoydream/agentkit/textutil"
+	syncx "git.enjoye.top/enjoydream/ekit/pkg/syncx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -434,53 +436,48 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 	base := st.seq + 1
 	st.seq += total                                     // 预分配序号段
 	arts := append([]protocol.Report(nil), st.chain...) // 并行期 artifacts 只读快照
-	results := make([][]protocol.Report, len(node.Branches))
-	var wg sync.WaitGroup
-	for i, br := range node.Branches {
-		wg.Add(1)
-		go func(i int, br agents.ChainBranch) {
-			defer wg.Done()
-			// 分支本地状态：seq 从本分支预分配段起点递进；chain/last 均为分支私有，
-			// wg.Wait 后由主协程统一合并（并行期对主状态零写）。
-			bst := &chainRunState{chainSlug: st.chainSlug, input: st.input, seq: base - 1}
-			for k := 0; k < i; k++ {
-				bst.seq += sizes[k]
-			}
-			for j, n := range br.Steps {
-				npath := fmt.Sprintf("%s/branch/%d/%d", path, i, j)
-				switch agents.ChainStepType(n) {
-				case "agent":
-					// 钉扎技能与主干 agent 节点同语义（spec 2026-09-30-chain-skill-pin）。
-					bInstr := chainRender(n.Instruction, bst, sess.Host)
-					var bPinned []string
-					bExtra := map[string]any{}
-					if n.Skill != nil && n.Skill.Name != "" {
-						bPinned = []string{n.Skill.Name}
-						bExtra["skill"] = n.Skill.Name
-						if strings.TrimSpace(bInstr) == "" {
-							bInstr = "按钉扎技能 " + n.Skill.Name + " 的操作流程执行"
-						}
+	// 按 index 写结果免锁的扇出骨架单源 syncx.FanIn。
+	results := syncx.FanIn(len(node.Branches), func(i int) []protocol.Report {
+		br := node.Branches[i]
+		// 分支本地状态：seq 从本分支预分配段起点递进；chain/last 均为分支私有，
+		// FanIn 收齐后由主协程统一合并（并行期对主状态零写）。
+		bst := &chainRunState{chainSlug: st.chainSlug, input: st.input, seq: base - 1}
+		for k := 0; k < i; k++ {
+			bst.seq += sizes[k]
+		}
+		for j, n := range br.Steps {
+			npath := fmt.Sprintf("%s/branch/%d/%d", path, i, j)
+			switch agents.ChainStepType(n) {
+			case "agent":
+				// 钉扎技能与主干 agent 节点同语义（spec 2026-09-30-chain-skill-pin）。
+				bInstr := chainRender(n.Instruction, bst, sess.Host)
+				var bPinned []string
+				bExtra := map[string]any{}
+				if n.Skill != nil && n.Skill.Name != "" {
+					bPinned = []string{n.Skill.Name}
+					bExtra["skill"] = n.Skill.Name
+					if strings.TrimSpace(bInstr) == "" {
+						bInstr = "按钉扎技能 " + n.Skill.Name + " 的操作流程执行"
 					}
-					s.pubChainNode(sess, bst, npath, "agent", "running", bExtra)
-					_, rep, err := s.runAgentStep(ctx, sess, topID, bst.nextSeq(), st.chainSlug, n.Agent, "readonly", bInstr, 2, arts, withPinnedSkills(bPinned))
-					if err != nil || rep == nil {
-						dr := degradedReport(n.Agent, fmt.Errorf("并行分支步骤失败: %v", err))
-						bst.append(&dr)
-						s.pubChainNode(sess, bst, npath, "agent", "failed", nil)
-						metrics.ObserveChainNode("agent", "degraded")
-						continue
-					}
-					bst.append(rep)
-					s.pubChainNode(sess, bst, npath, "agent", "succeeded", bExtra)
-					metrics.ObserveChainNode("agent", "succeeded")
-				case "tool":
-					bst.append(s.runToolNode(ctx, sess, topID, bst, n, npath))
 				}
+				s.pubChainNode(sess, bst, npath, "agent", "running", bExtra)
+				_, rep, err := s.runAgentStep(ctx, sess, topID, bst.nextSeq(), st.chainSlug, n.Agent, "readonly", bInstr, 2, arts, withPinnedSkills(bPinned))
+				if err != nil || rep == nil {
+					dr := degradedReport(n.Agent, fmt.Errorf("并行分支步骤失败: %v", err))
+					bst.append(&dr)
+					s.pubChainNode(sess, bst, npath, "agent", "failed", nil)
+					metrics.ObserveChainNode("agent", "degraded")
+					continue
+				}
+				bst.append(rep)
+				s.pubChainNode(sess, bst, npath, "agent", "succeeded", bExtra)
+				metrics.ObserveChainNode("agent", "succeeded")
+			case "tool":
+				bst.append(s.runToolNode(ctx, sess, topID, bst, n, npath))
 			}
-			results[i] = bst.chain
-		}(i, br)
-	}
-	wg.Wait()
+		}
+		return bst.chain
+	})
 
 	// 主协程合并：分支序追加 + last=木桶最低（确定性）。
 	var merged []protocol.Report
@@ -720,8 +717,8 @@ func (s *Scheduler) resumeReplay(sess *model.Session, st *chainRunState, path, r
 
 func chainStepTypeOf(node agents.ChainStep) string { return agents.ChainStepType(node) }
 
-// firstLineN 截前 N 字符（rune 安全截断单源 executors.TruncRunes；此前按字节切
+// firstLineN 截前 N 字符（rune 安全截断单源 textutil.TruncEllipsis；此前按字节切
 // 多字节字符产生非法 UTF-8，落事件 payload 变乱码）。
 func firstLineN(s string, n int) string {
-	return executors.TruncRunes(strings.TrimSpace(s), n)
+	return textutil.TruncEllipsis(strings.TrimSpace(s), n)
 }

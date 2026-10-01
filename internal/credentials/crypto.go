@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
 )
 
 // DefaultKeyEnv 主密钥环境变量缺省名（conf credentials.master_key_env 可覆盖）。
@@ -54,22 +56,12 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 		if os.IsExist(err) {
 			// 败者回读：胜者可能尚未写完（O_EXCL 命中≠写入可见），读到空/半截会误判
 			// 密钥非法——短退避重试后再判错（注释自述场景即「双副本同时首启」，恰是竞态窗口）。
-			var lastErr error
-			for i := 0; i < 5; i++ {
-				time.Sleep(200 * time.Millisecond)
-				raw, rerr := os.ReadFile(path)
-				if rerr != nil {
-					lastErr = rerr
-					continue
-				}
-				k, derr := decodeKey(string(raw))
-				if derr != nil {
-					lastErr = derr
-					continue
-				}
-				return &MasterKey{b: k}, nil
+			// 退避骨架单源 ekit/pkg/retry.Do（ekit v0.34.0；init 路径无 ctx 传 nil）。
+			k, rerr := readMasterKeyWithRetry(path)
+			if rerr != nil {
+				return nil, fmt.Errorf("主密钥回读失败（他进程写入未就绪?）: %w", rerr)
 			}
-			return nil, fmt.Errorf("主密钥回读失败（他进程写入未就绪?）: %w", lastErr)
+			return k, nil
 		}
 		return nil, fmt.Errorf("主密钥文件生成失败: %w", err)
 	}
@@ -81,6 +73,28 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 		return nil, cerr
 	}
 	return &MasterKey{b: b}, nil
+}
+
+// readMasterKeyWithRetry 双副本首启败者回读：5 次 × 200ms 固定退避，任一次读到
+// 合法密钥即成功；全败返回最后一次错误。
+func readMasterKeyWithRetry(path string) (*MasterKey, error) {
+	var k *MasterKey
+	err := ekitretry.Do(nil, ekitretry.Config{Attempts: 5, Delay: 200 * time.Millisecond}, func(_ int) error {
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		key, derr := decodeKey(string(raw))
+		if derr != nil {
+			return derr
+		}
+		k = &MasterKey{b: key}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return k, nil
 }
 
 func decodeKey(v string) ([]byte, error) {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	akskill "git.enjoye.top/enjoydream/agentkit/skill"
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
 	"github.com/cloudwego/eino/schema"
 	"gorm.io/gorm"
 
@@ -113,7 +114,7 @@ type distillMaterial struct {
 
 func (s *RunbookSvc) material(ctx context.Context, sess *model.Session) *distillMaterial {
 	mat := &distillMaterial{Title: sess.Title, Entry: sess.Entry, Host: sess.Host,
-		FinalReport: truncateRunes(sess.FinalReport, maxFinalReportBytes)}
+		FinalReport: ekitstringx.TruncEllipsis(sess.FinalReport, maxFinalReportBytes)}
 	evs, _ := repo.ListEventsByType(ctx, s.db, sess.SessionID, eventbus.EventUserInput, maxInputs)
 	for _, e := range evs {
 		var p struct {
@@ -121,7 +122,7 @@ func (s *RunbookSvc) material(ctx context.Context, sess *model.Session) *distill
 		}
 		_ = json.Unmarshal(e.Payload, &p)
 		if p.Text != "" {
-			mat.Inputs = append(mat.Inputs, truncateRunes(p.Text, maxInputBytes))
+			mat.Inputs = append(mat.Inputs, ekitstringx.TruncEllipsis(p.Text, maxInputBytes))
 		}
 	}
 	steps, _ := repo.ListStepsBySession(ctx, s.db, sess.SessionID)
@@ -133,7 +134,7 @@ func (s *RunbookSvc) material(ctx context.Context, sess *model.Session) *distill
 			break
 		}
 		mat.Steps = append(mat.Steps, fmt.Sprintf("### 环节 %s（%s）\n%s",
-			st.AgentSlug, st.Status, truncateRunes(string(st.ReportJSON), maxStepBytes)))
+			st.AgentSlug, st.Status, ekitstringx.TruncEllipsis(string(st.ReportJSON), maxStepBytes)))
 	}
 	return mat
 }
@@ -240,16 +241,6 @@ func slugify(title, fallback string) string {
 	}
 	return fmt.Sprintf("runbook-%d", time.Now().UnixNano())
 }
-
-// truncateRunes 按 rune 截断到 n 个字符，超长时补省略号「…」。
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
-
 // prefixEach 逐条加前缀（素材列表渲染成 markdown 列表项）。
 func prefixEach(items []string, p string) []string {
 	out := make([]string, len(items))

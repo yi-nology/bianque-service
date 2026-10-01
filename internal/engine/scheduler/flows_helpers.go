@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
+
+	"git.enjoye.top/enjoydream/ekit/pkg/syncx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
@@ -88,21 +89,15 @@ func (s *Scheduler) openFlowStep(ctx context.Context, sess *model.Session, slug,
 	return step.ID, nil
 }
 
-// fanoutReports 并行扇出子环节（按 index 写结果免锁），返回各子报告。
+// fanoutReports 并行扇出子环节（按 index 写结果免锁的骨架单源 syncx.FanIn），
+// 返回各子报告。
 func (s *Scheduler) fanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
 	parentSlug string, children []fanoutChild) []protocol.Report {
-	results := make([]protocol.Report, len(children))
-	var wg sync.WaitGroup
-	for i, c := range children {
-		wg.Add(1)
-		go func(i int, c fanoutChild) {
-			defer wg.Done()
-			results[i] = *s.runFanoutChild(ctx, sess, stepID, i+1,
-				parentSlug, c.slug, "readonly", c.instruction, 2)
-		}(i, c)
-	}
-	wg.Wait()
-	return results
+	return syncx.FanIn(len(children), func(i int) protocol.Report {
+		c := children[i]
+		return *s.runFanoutChild(ctx, sess, stepID, i+1,
+			parentSlug, c.slug, "readonly", c.instruction, 2)
+	})
 }
 
 // startChainStep 链子环节建行 + created→running（runToolNode/runExecuteNode 共用，

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -338,7 +340,7 @@ func (st *Stager) assembleEnv(res *stageResolver, refs []string, order []string,
 			}
 		}
 	}
-	for _, n := range dedup(envOrder) {
+	for _, n := range slicex.Unique(envOrder) {
 		out.Env = append(out.Env, n+"="+strings.Join(byName[n], ":"))
 	}
 }
@@ -456,15 +458,4 @@ func SkipByWhen(when string, fields map[string]string) bool {
 	field := strings.TrimPrefix(strings.TrimSpace(parts[0]), "'")
 	field = strings.TrimSuffix(field, "'")
 	return field != "" && fields[field] == ""
-}
-
-func dedup(list []string) []string {
-	seen, out := map[string]bool{}, make([]string, 0, len(list))
-	for _, v := range list {
-		if !seen[v] {
-			seen[v] = true
-			out = append(out, v)
-		}
-	}
-	return out
 }

@@ -10,9 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-	"unicode/utf8"
+
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
@@ -41,8 +42,8 @@ func (t budgetTool) InvokableRun(ctx context.Context, args string, opts ...tool.
 	if err != nil || len(out) <= t.budget {
 		return out, err
 	}
-	headLen := clampRuneBoundary(out, t.budget*2/5)
-	tailLen := clampRuneBoundary(out, t.budget*2/5)
+	headLen := textutil.ClampRuneBoundary(out, t.budget*2/5)
+	tailLen := textutil.ClampRuneBoundary(out, t.budget*2/5)
 	omit := len(out) - headLen - tailLen
 	note := fmt.Sprintf("\n…【输出超预算已截断：省略中段 %d 字节（全长 %d），建议改用工具的过滤/分页参数缩小范围重查】…\n", omit, len(out))
 	if p, werr := t.spill(out); werr == nil {
@@ -63,17 +64,6 @@ func (t budgetTool) spill(content string) (string, error) {
 		return "", err
 	}
 	return p, nil
-}
-
-// clampRuneBoundary 回退到 UTF-8 字符边界（工具输出常含中文，避免切出非法字节）。
-func clampRuneBoundary(s string, n int) int {
-	if n >= len(s) {
-		return len(s)
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return n
 }
 
 // redactTool 低敏感掩码装饰器：工具输出进 LLM 前掩码（«Tn»）；令牌回填在报告面 Restore。

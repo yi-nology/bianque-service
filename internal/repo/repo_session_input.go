@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
 )
@@ -35,26 +37,23 @@ const (
 // busyRetry SQLite 写锁竞态退避（API 面与编排协程并发写是常态）：gorm Transaction 默认
 // BEGIN DEFERRED，事务内「先读后写」在他连接持写锁时立即 SQLITE_BUSY（517）——
 // busy_timeout 对升级型冲突不生效，退避重试即可收敛；PG 行锁不产生该错误，重试不触发。
+// 退避骨架单源 ekit/pkg/retry.Do（ekit v0.34.0 起收编：线性递增 + busy 判定 + ctx
+// 感知——关停窗口内的重试不再拖住进程退出）。
 func busyRetry(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
-	var err error
-	for i := 0; i < 3; i++ {
-		err = db.Transaction(fn)
-		if err == nil {
-			return nil
-		}
-		msg := strings.ToLower(err.Error())
-		if strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked") {
-			// 退避等待感知 ctx 取消：关停窗口内的重试不再拖住进程退出。
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Duration(i+1) * 150 * time.Millisecond):
-			}
-			continue
-		}
-		return err
-	}
-	return err
+	return ekitretry.Do(ctx, ekitretry.Config{
+		Attempts:  3,
+		Delay:     150 * time.Millisecond,
+		Linear:    true,
+		Retryable: isBusyErr,
+	}, func(_ int) error {
+		return db.Transaction(fn)
+	})
+}
+
+// isBusyErr SQLite busy 类错误判定（退避可收敛的唯一错误族）。
+func isBusyErr(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")
 }
 
 // AdmitSessionInput 准入一条排队输入。幂等性由调用方的会话状态判定承担（两轮重判循环），

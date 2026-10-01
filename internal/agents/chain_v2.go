@@ -6,6 +6,10 @@ import (
 	"sort"
 	"strings"
 
+	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
+	ptrx "git.enjoye.top/enjoydream/ekit/pkg/ptrx"
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
@@ -172,19 +176,10 @@ func ChainSkillProblem(lib *skills.Library, attached []string, ref SkillRef) str
 			return fmt.Sprintf("钉扎技能 %s 版本 %s 不满足声明区间 %q", ref.Name, v, ref.Version)
 		}
 	}
-	if attached != nil && !containsStr(attached, ref.Name) {
+	if attached != nil && !slicex.Contains(attached, ref.Name) {
 		return "⚠ 钉扎技能 " + ref.Name + " 未挂在该专家技能集（本步仍会注入执行，建议挂摘对齐）"
 	}
 	return ""
-}
-
-func containsStr(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // WalkChainSteps 先序遍历全部节点（含 condition 分支与 parallel 分支内）；校验/注册检查
@@ -211,10 +206,10 @@ func ChainTopDef(def *ChainDef) *AgentDef {
 	edges := map[string]bool{}
 	top := &AgentDef{
 		Slug:      def.Slug,
-		Name:      orChainName(def.Name, def.Slug),
+		Name:      ekitstringx.TakeOne(def.Name, def.Slug),
 		Layer:     "flow",
 		Kind:      KindEngine,
-		Pluggable: boolPtr(true),
+		Pluggable: ptrx.Of(true),
 		baseDir:   def.Dir,
 	}
 	WalkChainSteps(def.Steps, func(st ChainStep) {
@@ -243,15 +238,6 @@ func CustomChainRouteEntry(ch *ChainDef) *RouteEntry {
 		pack:          "custom",
 	}
 }
-
-func orChainName(name, slug string) string {
-	if name == "" {
-		return slug
-	}
-	return name
-}
-
-func boolPtr(b bool) *bool { return &b }
 
 // MergeChainDefs 引擎视图 Chains 合并（包链 + 控制台自定义链）：同名冲突**包链优先**
 // （平台链是规范面，custom 拒绝同名由服务层保存期把门，这里再兜一道）。返回新 map，

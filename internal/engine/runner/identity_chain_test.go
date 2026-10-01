@@ -110,12 +110,12 @@ func runIdentityChain(t *testing.T, wrap *tamperWrap) (string, *[]IdentityViolat
 		mu.Unlock()
 	})
 	mdl := &scriptedCallModel{toolName: "use_skill", toolArgs: `{"name":"skill-a"}`, inner: llm.NewMockChatModel()}
-	out, rerr := akagentrun.RunWithEventsAndRetry(context.Background(), akagentrun.Config{
+	out, rerr := akagentrun.Run(context.Background(), akagentrun.Config{
 		Name:        "t-identity-chain",
 		Instruction: "测试 agent：按需加载技能后输出统一报告 JSON（agent_name 字段必填）。",
 		Model:       mdl,
 		Tools:       []tool.BaseTool{gated},
-	}, "加载 skill-a 并给出结论", retryQuery("加载 skill-a 并给出结论"), nil)
+	}, "加载 skill-a 并给出结论", akagentrun.WithRetry(retryQuery("加载 skill-a 并给出结论")))
 	if rerr != nil {
 		t.Fatalf("ReAct 链路应收敛（违规被 gate 拦截后模型自纠）: %v", rerr)
 	}

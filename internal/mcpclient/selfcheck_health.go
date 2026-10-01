@@ -6,13 +6,18 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/agentkit/mcp"
+	ekitcache "git.enjoye.top/enjoydream/ekit/pkg/cache"
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
+
+// 检查器缓存原语（TTL + 失败短 TTL + 刷新进行中并发合并 + 时钟注入）单源
+// ekit/pkg/cache.Checker（ekit v0.34.0 起收编——本文件此前的双份手写实现随删，
+// 含「二次等待者假成功」的母本缺陷一并消除）。
 
 // SelfcheckHealth 返回工具面健康检查器（ekit health.NamedChecker 形态，main 注册为
 // "mcp-tools" 检查项）：对 command 模式的 enabled server 逐个跑
@@ -45,7 +50,8 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 			out, err := exec.CommandContext(ctxRun, cfg.Command[0], "selfcheck", name).CombinedOutput()
 			cancel()
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("%s: %v: %s", name, err, firstRunes(string(out), 160)))
+				problems = append(problems, fmt.Sprintf("%s: %v: %s", name, err,
+					ekitstringx.TruncEllipsis(strings.TrimSpace(string(out)), 160)))
 			}
 		}
 		if len(problems) > 0 {
@@ -54,57 +60,7 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 		return nil
 	}
 
-	type result struct{ err error }
-	var mu sync.Mutex
-	var validUntil time.Time
-	var cachedErr error
-	var inflight chan result
-
-	return func(ctx context.Context) error {
-		mu.Lock()
-		if now().Before(validUntil) {
-			err := cachedErr
-			mu.Unlock()
-			return err
-		}
-		if inflight != nil {
-			// 刷新进行中：等待同一次刷新的结果，不再叠加一轮子进程 fan-out。
-			ch := inflight
-			mu.Unlock()
-			select {
-			case r := <-ch:
-				return r.err
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		ch := make(chan result, 1)
-		inflight = ch
-		mu.Unlock()
-
-		err := refresh(ctx)
-
-		mu.Lock()
-		cachedErr = err
-		validUntil = now().Add(ttl)
-		if err != nil {
-			validUntil = now().Add(failTTL)
-		}
-		inflight = nil
-		mu.Unlock()
-		ch <- result{err}
-		close(ch)
-		return err
-	}
-}
-
-// firstRunes 按字符截断（错误摘要入健康结果，防输出刷屏）。
-func firstRunes(s string, n int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return string(r)
+	return ekitcache.NewChecker(refresh, ttl, failTTL, ekitcache.WithClock(now)).Check
 }
 
 // PingHealth url 模式 server 的探活检查器（批次五十三续，接 agentkit v0.10.18
@@ -114,7 +70,9 @@ func firstRunes(s string, n int) string {
 // 失败（进程死/网络断/未激活即 conf 硬关不会进池）如实上报。TTL 缓存与并发
 // 合并语义同 SelfcheckHealth；失败短 TTL（恢复不被旧失败多压一个周期）。
 // pool 为 nil（无 url server 场景）时调用方不应注册本检查器。
-func PingHealth(pool *agentkitmcp.Pool, servers []string, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
+// agentkit v0.11：Tools 返回 ToolsResult——被容忍的 server 级失败在 Failed 面
+// （err 只剩调用方取消类），探活须两者并判，否则死 server 误报健康。
+func PingHealth(pool *mcp.Pool, servers []string, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
 	failTTL := ttl
 	if failTTL > 10*time.Second {
 		failTTL = 10 * time.Second
@@ -125,10 +83,14 @@ func PingHealth(pool *agentkitmcp.Pool, servers []string, ttl time.Duration, now
 		var problems []string
 		for _, name := range servers {
 			ctxRun, cancel := context.WithTimeout(ctx, 15*time.Second)
-			_, err := pool.Tools(ctxRun, []agentkitmcp.ToolSpec{{Server: name}})
+			res, err := pool.Tools(ctxRun, []mcp.ToolSpec{{Server: name}})
 			cancel()
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", name, err))
+				continue
+			}
+			if ferr, ok := res.Failed[name]; ok {
+				problems = append(problems, fmt.Sprintf("%s: %v", name, ferr))
 			}
 		}
 		if len(problems) > 0 {
@@ -137,41 +99,5 @@ func PingHealth(pool *agentkitmcp.Pool, servers []string, ttl time.Duration, now
 		return nil
 	}
 
-	type result struct{ err error }
-	var mu sync.Mutex
-	var validUntil time.Time
-	var cachedErr error
-	var inflight chan result
-
-	return func(ctx context.Context) error {
-		mu.Lock()
-		if now().Before(validUntil) {
-			err := cachedErr
-			mu.Unlock()
-			return err
-		}
-		if inflight != nil {
-			ch := inflight
-			mu.Unlock()
-			r := <-ch
-			return r.err
-		}
-		inflight = make(chan result, 1)
-		mu.Unlock()
-
-		err := probe(ctx)
-
-		mu.Lock()
-		cachedErr = err
-		if err != nil {
-			validUntil = now().Add(failTTL)
-		} else {
-			validUntil = now().Add(ttl)
-		}
-		ch := inflight
-		inflight = nil
-		mu.Unlock()
-		ch <- result{err}
-		return err
-	}
+	return ekitcache.NewChecker(probe, ttl, failTTL, ekitcache.WithClock(now)).Check
 }

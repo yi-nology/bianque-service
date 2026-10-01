@@ -22,6 +22,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 
+	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
+
 	"git.enjoye.top/enjoydream/agentkit/obsx"
 )
 
@@ -383,7 +385,8 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	wrapEvent := tracker.Wrap(onEvent)
 
 	run := func(q string) (string, error) {
-		return agentrun.RunWithEventsAndRetry(ctx, cfg, q, retryQuery(q), wrapEvent)
+		// agentkit v0.11 入口族收敛：Run + WithOnEvent/WithRetry 正交组合。
+		return agentrun.Run(ctx, cfg, q, agentrun.WithOnEvent(wrapEvent), agentrun.WithRetry(retryQuery(q)))
 	}
 
 	out, runErr := run(query)
@@ -695,7 +698,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				allMcp = append(allMcp, g.Server)
 			}
 		}
-		return r.applyGuard(req, builtins), dedupeStrings(append(mcpMissing, allMcp...)), nil
+		return r.applyGuard(req, builtins), slicex.Unique(append(mcpMissing, allMcp...)), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
@@ -704,14 +707,31 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		return r.applyGuard(req, builtins), append(mcpMissing, grantServers(mcpGrants)...), nil
 	}
 	var mcpTools []tool.BaseTool
+	missingSeen := map[string]bool{}
+	markMissing := func(server string) {
+		if !missingSeen[server] {
+			missingSeen[server] = true
+			mcpMissing = append(mcpMissing, server)
+		}
+	}
 	for _, t := range mcpGrants {
-		st, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
+		// agentkit v0.11：Pool.Tools 返回 ToolsResult{Tools; Failed}——被容忍的
+		// server 级失败程序化可见（旧口径靠 len==0 间接推断）。
+		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
 		// 池出口已含 errorAsObservation + 自愈双层（agentkit v0.10.19 目录缓存），
 		// 这里不再二次包裹——bianque 旧副本双层包装已摘除。
-		if err != nil || len(st) == 0 {
-			mcpMissing = append(mcpMissing, t.Server)
+		if err != nil {
+			markMissing(t.Server)
 			continue
 		}
+		for name := range res.Failed {
+			markMissing(name)
+		}
+		if len(res.Tools) == 0 {
+			markMissing(t.Server)
+			continue
+		}
+		st := res.Tools
 		hints := r.pool.Hints(t.Server) // 目录注解快照（并发档与风险分级共用；v0.10.19）
 		mode := r.urlMode(t.Server)
 		for i, mt := range st {
@@ -800,19 +820,6 @@ func (r *Runner) applyGuard(req RunRequest, tools []tool.BaseTool) []tool.BaseTo
 	return out
 }
 
-// dedupeStrings 字符串去重（保序）。
-func dedupeStrings(in []string) []string {
-	seen := map[string]bool{}
-	out := in[:0]
-	for _, s := range in {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // dedupTools 按工具注册名去重（保序）：legacy slug 注入与 platform 授予两种来源
 // 并存时防双注入（批次五十三续）。
 func dedupTools(tools []tool.BaseTool) []tool.BaseTool {
@@ -852,12 +859,15 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		return "", fmt.Errorf("MCP server %s 已被禁用", server)
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
-	tools, err := r.pool.Tools(ctx, specs) // 池出口已含 errorAsObservation，不再二次包裹
+	res, err := r.pool.Tools(ctx, specs) // 池出口已含 errorAsObservation，不再二次包裹
 	if err != nil {
 		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, err)
 	}
+	if ferr, ok := res.Failed[server]; ok {
+		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, ferr)
+	}
 	var found tool.InvokableTool
-	for _, t := range tools {
+	for _, t := range res.Tools {
 		if it, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
 			found = it
 			break
@@ -911,11 +921,11 @@ func (r *Runner) ToolAvailable(server, name string) bool {
 	if r.pool == nil || r.mcpDisabled[server] {
 		return false
 	}
-	tools, err := r.pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
-	if err != nil {
+	res, err := r.pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
+	if err != nil || len(res.Failed) > 0 {
 		return false
 	}
-	for _, t := range tools {
+	for _, t := range res.Tools {
 		if _, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
 			return true
 		}

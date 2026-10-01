@@ -104,15 +104,12 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// joinArgs 将参数列表拼接为可交给 sh -c 的串（每段单引号包裹，内嵌单引号转义）。
+// joinArgs 将参数列表拼接为可交给 sh -c 的串（每段经 shellQuote 单源转义——
+// 此前转义逻辑在本函数内联抄了一份，两处漂移风险）。
 func joinArgs(args []string) string {
-	out := ""
+	parts := make([]string, len(args))
 	for i, a := range args {
-		if i > 0 {
-			out += " "
-		}
-		// 单引号包裹 + 内嵌单引号转义（'\''），防 CWD/参数含引号时逃逸 sh -c 包装。
-		out += "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		parts[i] = shellQuote(a)
 	}
-	return out
+	return strings.Join(parts, " ")
 }

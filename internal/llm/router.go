@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -224,7 +225,7 @@ func bestPrefixKey[T any](m map[string]T, slug string) (string, bool) {
 	bestLen := 0
 	bestKey, found := "", false
 	for prefix := range m {
-		if len(prefix) > bestLen && hasPrefix(slug, prefix) {
+		if len(prefix) > bestLen && strings.HasPrefix(slug, prefix) {
 			bestKey, bestLen, found = prefix, len(prefix), true
 		}
 	}
@@ -283,7 +284,3 @@ func (r *ModelRouter) Resolve(slug, thinking string) (einomodel.BaseChatModel, s
 
 // Mock 返回是否处于 mock 模式。
 func (r *ModelRouter) Mock() bool { return r.state.Load().mock }
-
-func hasPrefix(s, prefix string) bool {
-	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
-}

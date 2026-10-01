@@ -18,6 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	jwtmw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
 )
 
 // OperatorContextKey 中间件注入操作者身份（JWT sub）的上下文键。
@@ -66,9 +67,9 @@ type Authenticator struct {
 // 同样依赖全局态，不能只在强制鉴权下可用。
 func New(cfg Config) *Authenticator {
 	a := &Authenticator{enabled: cfg.Enabled, user: cfg.User, secret: []byte(cfg.JWTSecret)}
-	mw.JWTAuth(
-		mw.WithJWTSecret([]byte(cfg.JWTSecret)),
-		mw.WithJWTTimeout(cfg.TokenTTL),
+	jwtmw.JWTAuth(
+		jwtmw.WithJWTSecret([]byte(cfg.JWTSecret)),
+		jwtmw.WithJWTTimeout(cfg.TokenTTL),
 	)
 	return a
 }
@@ -88,7 +89,7 @@ func (a *Authenticator) MintWithRole(user, role string) (string, error) {
 	if role != "" {
 		claims["role"] = role
 	}
-	return mw.JWTGenerateToken(claims)
+	return jwtmw.JWTGenerateToken(claims)
 }
 
 // Middleware 返回认证中间件（disabled 时透传但宽容解析 Bearer 注入身份；enabled 时
@@ -100,7 +101,7 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		return func(ctx context.Context, c *app.RequestContext) {
 			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
 			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
-				if claims, err := mw.JWTParse(token); err == nil && claims["exp"] != nil {
+				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
 					sub, _ := claims["sub"].(string)
 					if sub != "" {
 						c.Set(OperatorContextKey, sub)
@@ -130,7 +131,7 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			unauthorized(c, "缺少 Bearer token")
 			return
 		}
-		claims, err := mw.JWTParse(token)
+		claims, err := jwtmw.JWTParse(token)
 		if err != nil {
 			unauthorized(c, "token 无效: "+err.Error())
 			return

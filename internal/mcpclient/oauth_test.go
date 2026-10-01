@@ -128,14 +128,14 @@ func TestOAuthFullChain(t *testing.T) {
 	}
 
 	// 3) 重连：带 Bearer 建连成功（工具目录可取）。
-	tools, err := pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: "oa"}})
+	res, err := pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: "oa"}})
 	if err != nil {
 		t.Fatalf("授权后重连应成功: %v", err)
 	}
 	if authorized.Load() == 0 {
 		t.Fatal("服务端应收到过 Bearer 请求")
 	}
-	for _, tt := range tools {
+	for _, tt := range res.Tools {
 		if _, ok := tt.(tool.InvokableTool); !ok {
 			t.Fatal("工具应为 InvokableTool")
 		}

@@ -7,8 +7,6 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"mime"
@@ -24,6 +22,7 @@ import (
 	"gorm.io/gorm"
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekituidgen "git.enjoye.top/enjoydream/ekit/pkg/uidgen"
 )
 
 // textExts 文本类扩展名（注入 LLM 的判定面，白名单制——运维主载荷日志/配置/结构化
@@ -382,9 +381,5 @@ func humanSize(n int64) string {
 
 // newFileID 32 hex 随机（公开 ID 不含用户语义）。
 func newFileID() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic("附件 fileID 熵源不可用: " + err.Error())
-	}
-	return hex.EncodeToString(b)
+	return ekituidgen.RandomHex(16)
 }

@@ -559,7 +559,7 @@ export function EventTimeline() {
           ) : (
             <>
               <StepTree roots={treeRoots} />
-              <LiveOutputStream />
+              {/* 活输出已内嵌运行环节卡片（StepTree 按 step 归属过滤），不再树尾重复挂载 */}
               {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} />}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (
                 <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />

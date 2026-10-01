@@ -28,7 +28,7 @@ function step(id: number, status = 'running') {
 
 describe('sessionStore 流式增量桶', () => {
   beforeEach(() => {
-    useSessionStore.setState({ selectedId: 's1', session: null, events: [], deltas: {}, steps: [] });
+    useSessionStore.setState({ selectedId: 's1', session: null, events: [], deltas: {}, streamedLive: false, steps: [] });
   });
   afterEach(() => cleanup());
 
@@ -74,6 +74,19 @@ describe('sessionStore 流式增量桶', () => {
     expect(d[deltaKey('text', 7, 1)]?.text).toBe('r1');
     expect(d[deltaKey('text', 7, 2)]?.text).toBe('r2');
     expect(d[deltaKey('reasoning', 7, 2)]?.text).toBe('think');
+  });
+
+  it('streamedLive：text_delta 置位、reasoning_delta 不置位、session_created 复位', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'reasoning_delta', 1, '想'));
+    expect(useSessionStore.getState().streamedLive).toBe(false);
+    st.applyEvent(deltaEv(2, 'text_delta', 1, '答'));
+    expect(useSessionStore.getState().streamedLive).toBe(true);
+    useSessionStore.setState({
+      session: { session_id: 's1', case_id: 'c1', status: 'created' } as never,
+    });
+    st.applyEvent({ id: 3, type: 'session_created', session_id: 's1', payload: {}, occurred_at: '' } as unknown as WireEvent);
+    expect(useSessionStore.getState().streamedLive).toBe(false);
   });
 
   it('切会话复位桶', () => {
@@ -125,6 +138,24 @@ describe('LiveOutputStream', () => {
     useSessionStore.setState({ deltas: { [deltaKey('reasoning', 7, 1)]: { text: '推理中', lastSeq: 1, agent: 'a' } } });
     const { container } = render(<LiveOutputStream />);
     expect(container.textContent).toContain('正在思考');
+  });
+
+  it('stepId 过滤：桶归属匹配才渲染（树形内嵌防跨环节重复）', () => {
+    useSessionStore.setState({ deltas: { [deltaKey('text', 7, 1)]: { text: 'x', lastSeq: 1, agent: 'a' } } });
+    const mine = render(<LiveOutputStream stepId={7} />);
+    expect(mine.container.querySelector('[data-testid="live-output"]')).toBeTruthy();
+    cleanup();
+    const other = render(<LiveOutputStream stepId={8} />);
+    expect(other.container.querySelector('[data-testid="live-output"]')).toBeNull();
+    cleanup();
+  });
+
+  it('报告撰写态：正文累积为报告 JSON 时标签切「正在撰写报告」', () => {
+    const shaped = '{"agent_name":"x","conclusion":"c","confidence":"high","summary":"s","domain":"d","symptom":"s';
+    useSessionStore.setState({ deltas: { [deltaKey('text', 7, 1)]: { text: shaped, lastSeq: 1, agent: 'a' } } });
+    const { container } = render(<LiveOutputStream />);
+    expect(container.textContent).toContain('正在撰写报告');
+    expect(container.textContent).not.toContain('正在输出');
   });
 
   it('终态不渲染', () => {

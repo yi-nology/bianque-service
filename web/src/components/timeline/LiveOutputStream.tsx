@@ -1,31 +1,39 @@
 // 实时输出流（真流式观测面）：会话运行中从增量桶读正在生成的文本——正文分片优先
-// （模型正在作答/撰写报告），否则思考分片（正在推理）。流式/树形两视图尾部挂载；
-// 权威整段事件到达时桶被 store 吸收，本组件随之让位给时间线常规节点，回放零渲染。
+// （模型正在作答/撰写报告），否则思考分片（正在推理）。流式视图挂时间线尾部、
+// 树形视图内嵌运行环节卡片（stepId 过滤）；权威整段事件到达时桶被 store 吸收，
+// 本组件随之让位给时间线常规节点，回放零渲染。
 import { useEffect, useMemo, useRef } from 'react';
 import { BianquePulse } from '../shared/BianqueMark';
 import { useSessionStore } from '../../store/sessionStore';
+import { isReportShaped } from '../../utils/timeline';
 import type { DeltaBucket } from '../../store/sessionStore';
 
-// 取正在生成的桶：正文/思考各取最大 iteration（节流器按轮收口，通常至多各一）。
+// 取正在生成的桶：正文/思考各取最大 iteration（节流器按轮收口，通常至多各一），
+// 连同桶的 step 归属（树形内嵌按环节过滤用）。
 function activeBuckets(
   deltas: Record<string, DeltaBucket>,
-): { text?: DeltaBucket; reasoning?: DeltaBucket } {
+): { text?: DeltaBucket; reasoning?: DeltaBucket; stepId?: number } {
   let text: DeltaBucket | undefined;
   let reasoning: DeltaBucket | undefined;
   let textIt = -1;
   let reasoningIt = -1;
+  let stepId: number | undefined;
   for (const [key, b] of Object.entries(deltas)) {
     if (!b.text) continue;
-    const it = Number(key.split(':')[2]) || 0;
+    const parts = key.split(':');
+    const it = Number(parts[2]) || 0;
+    const sid = Number(parts[1]) || undefined;
     if (key.startsWith('text:') && it >= textIt) {
       text = b;
       textIt = it;
+      stepId = sid;
     } else if (key.startsWith('reasoning:') && it >= reasoningIt) {
       reasoning = b;
       reasoningIt = it;
+      stepId = sid;
     }
   }
-  return { text, reasoning };
+  return { text, reasoning, stepId };
 }
 
 // 跟随视口：内容增长贴底（用户上滚暂停跟随，滚回底部恢复）——与 ThoughtCard 同款。
@@ -48,16 +56,21 @@ function useFollowBottom(dep: unknown) {
   return ref;
 }
 
-export function LiveOutputStream() {
+export function LiveOutputStream({ stepId }: { stepId?: number }) {
   const deltas = useSessionStore((s) => s.deltas);
   const running = useSessionStore((s) => s.session?.status);
-  const { text, reasoning } = useMemo(() => activeBuckets(deltas), [deltas]);
-  const active = text ?? reasoning;
-  const bodyRef = useFollowBottom(active?.text);
+  const active = useMemo(() => activeBuckets(deltas), [deltas]);
+  const { text, reasoning } = active;
+  const bucket = text ?? reasoning;
+  const bodyRef = useFollowBottom(bucket?.text);
 
   if (running !== 'running' && running !== 'created') return null;
-  if (!active || !active.text) return null;
+  if (!bucket || !bucket.text) return null;
+  if (stepId !== undefined && active.stepId !== stepId) return null; // 树形内嵌：只归运行环节
   const isText = text !== undefined;
+  // 终稿轮的正文就是报告 JSON 本体（isReportShaped 同族判据）——语义是「撰写报告」，
+  // 收窄视口降 JSON 噪音；结构化渲染仍以终态报告卡为准。
+  const writing = isText && isReportShaped(bucket.text);
 
   return (
     <div
@@ -70,7 +83,12 @@ export function LiveOutputStream() {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
-        {isText ? (
+        {writing ? (
+          <>
+            <BianquePulse />
+            <span style={{ color: '#1677ff' }}>正在撰写报告</span>
+          </>
+        ) : isText ? (
           <>
             <BianquePulse />
             <span style={{ color: '#1677ff' }}>正在输出</span>
@@ -86,11 +104,12 @@ export function LiveOutputStream() {
       <div
         ref={bodyRef}
         style={{
-          maxHeight: 240, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+          maxHeight: writing ? 120 : 240, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
           fontSize: 12, lineHeight: '20px', color: 'var(--text-secondary)',
+          ...(writing ? { opacity: 0.72 } : {}),
         }}
       >
-        {active.text}
+        {bucket.text}
       </div>
     </div>
   );

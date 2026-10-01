@@ -65,6 +65,7 @@ interface SessionState {
   serverUsage: UsageTally | null; // 服务端账本：详情回包的汇总列独立记账；展示层 displayUsage 取 max，两源相加会重复计费
   liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
   reportLive: boolean; // 报告到达瞬间的实况快照：true 时报告卡启用打字机揭示（回放/刷新秒出）
+  streamedLive: boolean; // 真流式实况已看过（本会话出现过 text_delta 分片）：权威报告直接秒出，不再打字机重播一遍刚看过的内容
 
   refreshSessions(): void;
   selectSession(id: string | null): void;
@@ -99,7 +100,10 @@ export const useSessionStore = create<SessionState>((set, get) => {
     try {
       const md = await reportsApi.getCaseReport(caseId);
       // 权威报告到达即收增量桶：实况期间已按 delta 流式看过（同文，revealed 缓存秒出）
-      if (get().session?.case_id === caseId) set({ report: md, reportLive: live, reportDeltas: null });
+      if (get().session?.case_id === caseId) {
+        // 真流式实况看过正文（streamedLive）→ 报告秒出，不打字机重播刚看过的内容
+        set({ report: md, reportLive: live && !get().streamedLive, reportDeltas: null });
+      }
     } catch {
       // 置回 null（而非 ''）：保留"未拉取"语义，下次 applyDetail 可重试，避免终态会话永远拉不到报告
       if (get().session?.case_id === caseId) set({ report: null });
@@ -144,7 +148,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
       set({
         selectedId: null, session: null, steps: [], events: [], deltas: {}, approvals: {},
         report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
-        detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false,
+        detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false, streamedLive: false,
       }),
     sessions: [],
     selectedId: null,
@@ -163,6 +167,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     serverUsage: null,
     liveWatch: false,
     reportLive: false,
+    streamedLive: false,
 
     refreshSessions: () => {
       sessionsApi
@@ -197,6 +202,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         serverUsage: null,
         liveWatch: false,
         reportLive: false,
+        streamedLive: false,
       });
       if (!id) return;
       fetchDetail(id);
@@ -248,6 +254,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
               agent: typeof ev.payload?.agent === 'string' ? ev.payload.agent : (prevBucket?.agent ?? ''),
             },
           },
+          streamedLive: kind === 'text' ? true : s.streamedLive, // 真流式已实况：权威报告秒出不重播
         }));
         return;
       }
@@ -297,7 +304,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         case 'session_created':
           // 新一轮编排开始（多轮续跑）：上一轮报告卡作废（否则终态后仍挂旧报告），
           // 详情重拉把状态从终态切回 created/running；等待响应指示同步解除。
-          set({ report: null, reportDeltas: null, deltas: {}, awaitingReply: false, reportLive: false });
+          set({ report: null, reportDeltas: null, deltas: {}, streamedLive: false, awaitingReply: false, reportLive: false });
           refetchDetail();
           break;
         case 'approval_requested':

@@ -7,6 +7,7 @@ import { ThunderboltOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { StepNodeVM, StepTreeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
+import { LiveOutputStream } from './LiveOutputStream';
 import { RoundFeed } from './ObservationFeed';
 import { StepStatusTag } from '../shared/StatusTag';
 import { formatTokens } from '../../utils/usage';
@@ -131,6 +132,8 @@ function TreeCard({ vm }: { vm: StepTreeVM }) {
             ]}
           />
         )}
+        {/* 真流式内嵌：本环节正在生成时活输出跟随在观测面之后（桶 step 归属过滤，非本环节零渲染） */}
+        {RUNNING.has(s.status) && <LiveOutputStream stepId={s.id} />}
         {hasChildren &&
           (open ? (
             <div className="tree-children">

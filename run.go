@@ -1053,12 +1053,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 时不拉起平面。
 	var imLoop *im.LoopbackChannel
 	var imMgr *im.Manager
-	if cfg.IM.Loopback || cfg.IM.Enabled || len(cfg.IM.Channels) > 0 {
-		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db))
+	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(cfg.IM.Channels) > 0 {
+		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db, attSvc))
 		if cfg.IM.Loopback {
 			imLoop = im.NewLoopback("loopback")
 			imMgr.Register(imLoop, im.ChannelDefaults{Entry: "incident", Host: "localhost"})
 			log.Infof("IM 回环通道已启用（im.loopback）：POST /api/v1/im/loopback/inject")
+		}
+		if cfg.IM.LoopbackMember {
+			// 群路由 member 档回环（批次八十五）：与 loopback 同实例并存，e2e 双态验证。
+			imLoopM := im.NewLoopback("loopback-m")
+			imMgr.Register(imLoopM, im.ChannelDefaults{Entry: "incident", Host: "localhost", GroupRouting: "member"})
+			log.Infof("IM 回环通道（member 档）已启用：通道 loopback-m")
 		}
 		for _, imch := range cfg.IM.Channels {
 			if !imch.Enabled {
@@ -1068,8 +1074,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			case "lark":
 				imMgr.Register(im.NewLarkChannel(imch.ID, imch.AppIDEnv, imch.AppSecretEnv), im.ChannelDefaults{
 					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
+					GroupRouting: imch.GroupRouting,
 				})
-				log.Infof("IM 飞书通道已装配: %s（WS 长连接；凭证 %s/%s）", imch.ID, imch.AppIDEnv, imch.AppSecretEnv)
+				log.Infof("IM 飞书通道已装配: %s（WS 长连接；凭证 %s/%s；群路由 %s）",
+					imch.ID, imch.AppIDEnv, imch.AppSecretEnv, imch.GroupRouting)
+			case "loopback":
+				imMgr.Register(im.NewLoopback(imch.ID), im.ChannelDefaults{
+					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
+					GroupRouting: imch.GroupRouting,
+				})
+				log.Infof("IM 回环通道（配置驱动）已装配: %s（群路由 %s）", imch.ID, imch.GroupRouting)
 			default:
 				log.Warnf("IM 通道 %s（kind=%s）暂无实现，跳过", imch.ID, imch.Kind)
 			}

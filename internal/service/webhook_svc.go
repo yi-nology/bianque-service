@@ -24,6 +24,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/ekit/pkg/ratelimit"
 	"gorm.io/gorm"
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
@@ -68,12 +69,19 @@ const (
 type WebhookSvc struct {
 	db       *gorm.DB
 	sessions *SessionSvc
-	rlMu     sync.Mutex
-	rl       map[string][]time.Time // 每源 1min 滑动窗口（内存令牌；cluster 按副本计，文档注明）
+	rlMu      sync.Mutex
+	rlWindows map[string]*srcWindow // 每源滑动窗口（ekit ratelimit；limit 配置变更即重建）
+}
+
+// srcWindow 源限频档（KeyedLimiter 的 factory 是静态的，表达不了每源动态
+// rate_per_min——键编档重建窗口，换档即新窗）。
+type srcWindow struct {
+	perMin int
+	sw     *ratelimit.SlidingWindow
 }
 
 func NewWebhookSvc(db *gorm.DB, sessions *SessionSvc) *WebhookSvc {
-	return &WebhookSvc{db: db, sessions: sessions, rl: map[string][]time.Time{}}
+	return &WebhookSvc{db: db, sessions: sessions, rlWindows: map[string]*srcWindow{}}
 }
 
 // IngestResult 接入结果（filtered 也是成功送达——HTTP 200 由 handler 判 Accepted 定形态）。
@@ -153,27 +161,20 @@ func (s *WebhookSvc) record(ctx context.Context, source, reason, sessionID, snap
 	})
 }
 
-// allowRate 每源滑动窗口限频（0=不限）。窗口访问即剪枝，无独立后台任务。
+// allowRate 每源滑动窗口限频（0=不限；ekit ratelimit.SlidingWindow，1min 窗）。
+// 内存态：cluster 按副本计（文档已注明）。
 func (s *WebhookSvc) allowRate(name string, perMin int) bool {
 	if perMin <= 0 {
 		return true
 	}
-	now := time.Now()
-	cut := now.Add(-time.Minute)
 	s.rlMu.Lock()
-	defer s.rlMu.Unlock()
-	live := s.rl[name][:0]
-	for _, t := range s.rl[name] {
-		if t.After(cut) {
-			live = append(live, t)
-		}
+	cur := s.rlWindows[name]
+	if cur == nil || cur.perMin != perMin {
+		cur = &srcWindow{perMin: perMin, sw: ratelimit.NewSlidingWindow(time.Minute, perMin)}
+		s.rlWindows[name] = cur
 	}
-	if len(live) >= perMin {
-		s.rl[name] = live
-		return false
-	}
-	s.rl[name] = append(live, now)
-	return true
+	s.rlMu.Unlock()
+	return cur.sw.Allow()
 }
 
 // payloadSnap 载荷快照（留痕截断）。

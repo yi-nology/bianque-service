@@ -1,7 +1,7 @@
 // IM 通道页（批次八十二，platform/adminOnly）：通道卡片区 + 会话绑定表 + 回环调试
 // 面（注入模拟 IM 发言 / 出站回执流）。真实通道（飞书 WS）经 conf im.channels 配置
 // 拉起，本页只读状态；回环面仅回环通道启用时出现。
-import { App as AntApp, Button, Card, Col, Flex, Input, Row, Space, Table, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Col, Flex, Input, Row, Select, Space, Table, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -35,6 +35,11 @@ export function ImView() {
   const [subject, setSubject] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // 群态注入（批次八十五）：chat_type=group 时 subject=群 id、sender=成员标识；
+  // 附件名逗号分隔，合成同名附件走真实附件管线。
+  const [chatType, setChatType] = useState<'p2p' | 'group'>('p2p');
+  const [sender, setSender] = useState('');
+  const [attNames, setAttNames] = useState('');
   // 注入后延迟刷新的定时器（卸载即清，防已卸载组件 setState/迟到 toast——评审 P2）。
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
@@ -66,11 +71,24 @@ export function ImView() {
       message.warning('subject 与发言内容都必填');
       return;
     }
+    if (chatType === 'group' && !sender.trim()) {
+      message.warning('群注入需填成员标识（sender）');
+      return;
+    }
     setBusy(true);
     try {
-      await loopbackInject(subject.trim(), text.trim());
+      await loopbackInject({
+        subject: subject.trim(),
+        text: text.trim(),
+        chat_type: chatType,
+        sender: chatType === 'group' ? sender.trim() : undefined,
+        attachment_names: attNames.trim()
+          ? attNames.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+          : undefined,
+      });
       message.success('已注入（诊断异步进行，回执稍后出现在下方）');
       setText('');
+      setAttNames('');
       reloadTimer.current = setTimeout(() => void load(), 3000);
     } catch (e) {
       message.error(errMsg(e, '注入失败'));
@@ -93,6 +111,19 @@ export function ImView() {
           </Space>
         );
       },
+    },
+    {
+      title: '群态',
+      dataIndex: 'routing_mode',
+      width: 150,
+      render: (_, r) =>
+        r.routing_mode === 'shared' ? (
+          <Tag color="blue">群·共享</Tag>
+        ) : r.routing_mode === 'member' ? (
+          <Tag color="purple">群·按成员{r.sender_id ? `·${r.sender_id.slice(0, 8)}` : ''}</Tag>
+        ) : (
+          <Tag>私聊</Tag>
+        ),
     },
     { title: '扁鹊会话', dataIndex: 'session_id', ellipsis: true, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
     { title: '身份', dataIndex: 'creator', width: 130 },
@@ -167,17 +198,42 @@ export function ImView() {
         {hasLoopback && (
           <Card size="small" title="回环调试（模拟 IM 发言 → 诊断 → 回执）">
             <Space.Compact style={{ width: '100%', marginBottom: 8 }}>
+              <Select
+                value={chatType}
+                onChange={(v) => setChatType(v)}
+                style={{ width: 96 }}
+                options={[
+                  { value: 'p2p', label: '私聊' },
+                  { value: 'group', label: '群聊' },
+                ]}
+              />
               <Input
                 style={{ maxWidth: 200 }}
-                placeholder="模拟用户标识（subject）"
+                placeholder={chatType === 'group' ? '群 id（chat_id）' : '模拟用户标识（subject）'}
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
               />
+              {chatType === 'group' && (
+                <Input
+                  style={{ maxWidth: 160 }}
+                  placeholder="成员标识（sender）"
+                  value={sender}
+                  onChange={(e) => setSender(e.target.value)}
+                />
+              )}
               <Input placeholder="发言内容（走诊断全链）" value={text} onChange={(e) => setText(e.target.value)} onPressEnter={() => void inject()} />
               <Button type="primary" loading={busy} onClick={() => void inject()}>
                 注入
               </Button>
             </Space.Compact>
+            {chatType === 'group' && (
+              <Input
+                style={{ maxWidth: 480, marginBottom: 8 }}
+                placeholder="附件名（逗号分隔，可选；合成同名附件走真实附件管线，如 run.log,img.png）"
+                value={attNames}
+                onChange={(e) => setAttNames(e.target.value)}
+              />
+            )}
             <Table
               size="small"
               rowKey={(r) => `${r.at}-${r.subject}`}

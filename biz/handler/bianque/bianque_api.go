@@ -2593,6 +2593,7 @@ func ListImBindings(ctx context.Context, c *app.RequestContext) {
 		resp.Items = append(resp.Items, &im.ImBindingItemView{
 			ID: int64(r.ID), BindKey: r.BindKey, SessionID: r.SessionID,
 			Creator: r.Creator, UpdatedAt: isoTime(r.UpdatedAt),
+			ChatID: r.ChatID, SenderID: r.SenderID, RoutingMode: r.RoutingMode,
 		})
 	}
 	c.JSON(consts.StatusOK, resp)
@@ -2604,14 +2605,15 @@ func LoopbackInject(ctx context.Context, c *app.RequestContext) {
 	if !requireAdmin(ctx, c) {
 		return
 	}
-	var err error
 	var req im.LoopbackInjectReq
-	err = c.BindAndValidate(&req)
-	if err != nil {
-		c.String(consts.StatusBadRequest, err.Error())
+	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.IM.LoopbackInject(req.GetSubject(), req.GetText()); err != nil {
+	if err := deps.IM.LoopbackInject(service.LoopbackInjectInput{
+		Subject: req.Subject, Text: req.Text,
+		ChatType: req.ChatType, Sender: req.Sender, AttachmentNames: req.AttachmentNames,
+		Channel: req.Channel,
+	}); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -2704,7 +2706,7 @@ func DownloadFile(ctx context.Context, c *app.RequestContext) {
 
 // IngestWebhook 事件源接入（批次八十四）：载荷原始 JSON 体直解析（不经 BindAndValidate
 // ——鉴权头/签名头/原始字节都是 handler 语义，框架绑定层不沾）。硬拒绝走 mw.Fail
-//（BizError 自带状态码）；filtered 是成功送达（HTTP 200 + accepted=false）。
+// （BizError 自带状态码）；filtered 是成功送达（HTTP 200 + accepted=false）。
 // @router /api/v1/hooks/:source [POST]
 func IngestWebhook(ctx context.Context, c *app.RequestContext) {
 	var req webhook.IngestWebhookReq

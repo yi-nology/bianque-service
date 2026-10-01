@@ -545,12 +545,18 @@ func (p *ImChannelsView) String() string {
 
 type ImBindingItemView struct {
 	ID int64 `thrift:"id,1" form:"id" json:"id" query:"id"`
-	// <channel>:<subject>:<chat_type>
+	// p2p: <channel>:<subject>:p2p；群: <channel>:group:<chat_id>[:<sender>]
 	BindKey   string `thrift:"bind_key,2" form:"bind_key" json:"bind_key" query:"bind_key"`
 	SessionID string `thrift:"session_id,3" form:"session_id" json:"session_id" query:"session_id"`
 	// im:<kind>
 	Creator   string `thrift:"creator,4" form:"creator" json:"creator" query:"creator"`
 	UpdatedAt string `thrift:"updated_at,5" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 群锚点（批次八十五；p2p 空）
+	ChatID string `thrift:"chat_id,6" form:"chat_id" json:"chat_id" query:"chat_id"`
+	// member 档成员锚点
+	SenderID string `thrift:"sender_id,7" form:"sender_id" json:"sender_id" query:"sender_id"`
+	// ""=p2p | shared | member
+	RoutingMode string `thrift:"routing_mode,8" form:"routing_mode" json:"routing_mode" query:"routing_mode"`
 }
 
 func NewImBindingItemView() *ImBindingItemView {
@@ -580,12 +586,27 @@ func (p *ImBindingItemView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *ImBindingItemView) GetChatID() (v string) {
+	return p.ChatID
+}
+
+func (p *ImBindingItemView) GetSenderID() (v string) {
+	return p.SenderID
+}
+
+func (p *ImBindingItemView) GetRoutingMode() (v string) {
+	return p.RoutingMode
+}
+
 var fieldIDToName_ImBindingItemView = map[int16]string{
 	1: "id",
 	2: "bind_key",
 	3: "session_id",
 	4: "creator",
 	5: "updated_at",
+	6: "chat_id",
+	7: "sender_id",
+	8: "routing_mode",
 }
 
 func (p *ImBindingItemView) Read(iprot thrift.TProtocol) (err error) {
@@ -642,6 +663,30 @@ func (p *ImBindingItemView) Read(iprot thrift.TProtocol) (err error) {
 		case 5:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -731,6 +776,39 @@ func (p *ImBindingItemView) ReadField5(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *ImBindingItemView) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ChatID = _field
+	return nil
+}
+func (p *ImBindingItemView) ReadField7(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SenderID = _field
+	return nil
+}
+func (p *ImBindingItemView) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.RoutingMode = _field
+	return nil
+}
 
 func (p *ImBindingItemView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -756,6 +834,18 @@ func (p *ImBindingItemView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField5(oprot); err != nil {
 			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -859,6 +949,57 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *ImBindingItemView) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("chat_id", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.ChatID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *ImBindingItemView) writeField7(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sender_id", thrift.STRING, 7); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SenderID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *ImBindingItemView) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("routing_mode", thrift.STRING, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.RoutingMode); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *ImBindingItemView) String() string {
@@ -1030,10 +1171,18 @@ func (p *ImBindingsView) String() string {
 }
 
 type LoopbackInjectReq struct {
-	// 模拟 IM 用户标识
+	// 模拟 IM 用户标识（group 时=群 id）
 	Subject string `thrift:"subject,1,required" form:"subject,required" json:"subject,required" query:"subject,required"`
 	// 发言内容（走诊断全链）
 	Text string `thrift:"text,2,required" form:"text,required" json:"text,required" query:"text,required"`
+	// p2p（缺省）| group（批次八十五）
+	ChatType string `thrift:"chat_type,3" form:"chat_type" json:"chat_type" query:"chat_type"`
+	// group 时成员标识（member 路由键）
+	Sender string `thrift:"sender,4" form:"sender" json:"sender" query:"sender"`
+	// 合成同名附件（回环自证内容，走真实附件管线）
+	AttachmentNames []string `thrift:"attachment_names,5,default,list<string>" form:"attachment_names" json:"attachment_names" query:"attachment_names"`
+	// 回环通道 id（空=缺省 loopback；loopback-m=member 路由档）
+	Channel string `thrift:"channel,6" form:"channel" json:"channel" query:"channel"`
 }
 
 func NewLoopbackInjectReq() *LoopbackInjectReq {
@@ -1051,9 +1200,29 @@ func (p *LoopbackInjectReq) GetText() (v string) {
 	return p.Text
 }
 
+func (p *LoopbackInjectReq) GetChatType() (v string) {
+	return p.ChatType
+}
+
+func (p *LoopbackInjectReq) GetSender() (v string) {
+	return p.Sender
+}
+
+func (p *LoopbackInjectReq) GetAttachmentNames() (v []string) {
+	return p.AttachmentNames
+}
+
+func (p *LoopbackInjectReq) GetChannel() (v string) {
+	return p.Channel
+}
+
 var fieldIDToName_LoopbackInjectReq = map[int16]string{
 	1: "subject",
 	2: "text",
+	3: "chat_type",
+	4: "sender",
+	5: "attachment_names",
+	6: "channel",
 }
 
 func (p *LoopbackInjectReq) Read(iprot thrift.TProtocol) (err error) {
@@ -1092,6 +1261,38 @@ func (p *LoopbackInjectReq) Read(iprot thrift.TProtocol) (err error) {
 					goto ReadFieldError
 				}
 				issetText = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -1157,6 +1358,62 @@ func (p *LoopbackInjectReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Text = _field
 	return nil
 }
+func (p *LoopbackInjectReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ChatType = _field
+	return nil
+}
+func (p *LoopbackInjectReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Sender = _field
+	return nil
+}
+func (p *LoopbackInjectReq) ReadField5(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.AttachmentNames = _field
+	return nil
+}
+func (p *LoopbackInjectReq) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Channel = _field
+	return nil
+}
 
 func (p *LoopbackInjectReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1170,6 +1427,22 @@ func (p *LoopbackInjectReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
 			goto WriteFieldError
 		}
 	}
@@ -1222,6 +1495,82 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *LoopbackInjectReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("chat_type", thrift.STRING, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.ChatType); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *LoopbackInjectReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sender", thrift.STRING, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Sender); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *LoopbackInjectReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("attachment_names", thrift.LIST, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.AttachmentNames)); err != nil {
+		return err
+	}
+	for _, v := range p.AttachmentNames {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *LoopbackInjectReq) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("channel", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Channel); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
 }
 
 func (p *LoopbackInjectReq) String() string {

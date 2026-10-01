@@ -563,12 +563,18 @@ func (MemorySubjectPage) TableName() string { return "bq_memory_subject_page" }
 
 // ImBinding IM 入站会话绑定（批次八十二，bq_im_binding）：同一 IM 会话锚点
 //（channel:subject:chat_type）钉住同一扁鹊会话——跨消息续问、跨重启续绑
-//（Octop session_key 同款；机器身份 creator=im:<channel>）。
+//（Octop session_key 同款；机器身份 creator=im:<channel>）。批次八十五群聊平面：
+// 群绑定键改 `<channel>:group:<chat_id>`（shared）/`<channel>:group:<chat_id>:
+// <sender>`（member，按成员各一会话），chat_id/sender_id/routing_mode 三列透出
+// 群态（routing_mode 空=p2p 存量语义）。
 type ImBinding struct {
 	ID        uint64    `json:"id"`
-	BindKey   string    `gorm:"size:192;uniqueIndex:uq_im_binding" json:"bind_key"` // <channel>:<subject>:<chat_type>
+	BindKey   string    `gorm:"size:192;uniqueIndex:uq_im_binding" json:"bind_key"` // 见结构注释（p2p 沿用旧形态）
 	SessionID string    `gorm:"size:64" json:"session_id"`
 	Creator   string    `gorm:"size:64" json:"creator"`
+	ChatID    string    `gorm:"size:64;index" json:"chat_id,omitempty"`  // 群锚点（p2p 空=即 subject 本身）
+	SenderID  string    `gorm:"size:64" json:"sender_id,omitempty"`      // member 档成员锚点
+	RoutingMode string  `gorm:"size:8" json:"routing_mode,omitempty"`    // ""=p2p | shared | member
 	UpdatedAt time.Time `json:"updated_at"`
 }
 

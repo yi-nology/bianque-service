@@ -17,7 +17,7 @@ func TestParseLarkMessage(t *testing.T) {
 		},
 		Sender: &larkim.EventSender{SenderId: &larkim.UserId{OpenId: sp("ou1")}},
 	}}
-	m := ParseLarkMessage(ev)
+	m := (&LarkChannel{}).ParseLarkMessage(ev)
 	if m == nil || m.Subject != "oc1" || m.ChatType != "p2p" || m.MsgID != "om1" ||
 		m.Sender != "ou1" || m.Text != "磁盘快满了帮我看看" || m.Kind != "lark" {
 		t.Fatalf("解析不符: %+v", m)
@@ -31,7 +31,7 @@ func TestParseLarkMessageGroupMention(t *testing.T) {
 			MessageType: sp("text"), Content: sp(`{"text":"@_user_1 负载怎么样"}`),
 		},
 	}}
-	m := ParseLarkMessage(ev)
+	m := (&LarkChannel{}).ParseLarkMessage(ev)
 	if m == nil || m.ChatType != "group" || m.Text != "负载怎么样" {
 		t.Fatalf("群聊 @剥除不符: %+v", m)
 	}
@@ -41,7 +41,7 @@ func TestParseLarkMessageSkipsNonText(t *testing.T) {
 	ev := &larkim.P2MessageReceiveV1{Event: &larkim.P2MessageReceiveV1Data{
 		Message: &larkim.EventMessage{ChatId: sp("oc3"), MessageType: sp("image"), Content: sp(`{}`)},
 	}}
-	if m := ParseLarkMessage(ev); m != nil {
+	if m := (&LarkChannel{}).ParseLarkMessage(ev); m != nil {
 		t.Fatalf("富媒体应忽略: %+v", m)
 	}
 	// 纯 @无正文：忽略
@@ -51,7 +51,7 @@ func TestParseLarkMessageSkipsNonText(t *testing.T) {
 			Content: sp(`{"text":"@_user_1"}`),
 		},
 	}}
-	if m := ParseLarkMessage(ev2); m != nil {
+	if m := (&LarkChannel{}).ParseLarkMessage(ev2); m != nil {
 		t.Fatalf("纯 @应忽略: %+v", m)
 	}
 }

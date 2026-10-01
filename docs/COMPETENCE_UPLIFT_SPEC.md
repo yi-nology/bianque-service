@@ -160,17 +160,31 @@ attachments:
 - 异步 worker 队列：v1 同步建会话（Create 本就立即返回、dispatcher 异步认领），
   响应可回带 session_id 供集成方调试；限频已挡洪水，异步化无增量价值。
 
-## §4 批次八十五：IM 群聊平面
+## §4 批次八十五：IM 群聊平面（已实现，2026-10-01）
 
-底座：飞书 WS 通道（批次八十二）已在线，补群聊语义：
+底座：飞书 WS 通道（批次八十二）+ 回环自证通道。实现裁定与要点：
 
-- `ImBinding` 增群态：chat_id+topic 语义（飞书群消息 thread_id）、路由模式
-  （**共享会话**=群一个会话 vs **按成员**=open_id 各自会话，参考 CubePlex
-  conversation_resolver 的二态）。
-- @机器人 才响应（群内免打扰）；入站附件通道（飞书 message resource 下载→
-  批次八十三附件管线复用，kind/image 同语义）。
-- 出站：报告/产物回投群卡片（artifact 回投留到八十六接线）。
-- 验收：群聊两态路由 e2e（回环通道模拟）+附件入站；1:1 存量段回归。
+- **绑定模型**：ImBinding 增 `chat_id`/`sender_id`/`routing_mode`（""=p2p、shared、
+  member）三列。群绑定键脱离旧 `<channel>:<chat_id>:group` 形态——shared=
+  `<channel>:group:<chat_id>`、member=`<channel>:group:<chat_id>:<sender>`（sender
+  空退 shared）；旧群键自然失联重建（功能发布仅数日，无迁移价值）。p2p 键不动。
+- **二态路由**：通道级 conf（`im.channels[].group_routing: shared|member`，缺省
+  shared）+ 内置回环第二实例 `im.loopback_member / BQ_IM_LOOPBACK_MEMBER=1`（通道
+  loopback-m，member 档）供 e2e 双态同实例验证。回投统一到群 chat_id（member 档的
+  会话彼此独立，但回复都落群里——控制台按 creator=im:<kind> 与绑定表区分归属）。
+- **@门**：飞书平台投递语义即门——群聊仅 @机器人 的消息触发 receive 事件（单聊
+  全量投递），解析层不加身份比对；若平台行为变更在此补显式 mention 匹配（lark.go
+  注释在案）。
+- **群附件入站**：InboundMessage 增 `Files []InboundFile`（Name/Mime/惰性 Open 闭包
+  ——飞书按 message_id+file_key 现拉 image/file 资源）；Manager drain 合并连发附件
+  （总量钳 5，超量留名弃体）；SessionAPI 增 WithFiles 两方法，服务侧适配器走批次
+  八十三「先存后绑」管线（Save→file_ids→Create/Inject），user_input 事件带附件元
+  数据（控制台芯片+下载）。纯附件消息合成正文「（发来 N 个附件：…）」。
+- **管理面**：绑定列表/控制台 IM 页透出 chat_id/sender/routing；回环注入 API 增
+  chat_type/chat_id/sender/attachment_names（向后兼容：缺省 p2p）。
+- **e2e IG-\***：双通道同实例——shared 群两成员同会话、member 群两成员两会话、
+  群附件入站（事件含附件元数据+模板正文）、回投 chat_type=group；A84 1:1 段回归。
+- 出站回投群卡片（报告富文本/产物回投）留批次八十六 Artifacts 接线，不在本批。
 
 ## §5 批次八十六：Artifacts 产物面
 

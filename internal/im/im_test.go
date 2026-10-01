@@ -3,6 +3,7 @@
 package im
 
 import (
+	"io"
 	"context"
 	"fmt"
 	"strings"
@@ -19,12 +20,14 @@ import (
 
 // fakeSession 假会话面：记录调用、按脚本回放状态。
 type fakeSession struct {
-	mu       sync.Mutex
-	created  []string // 每元素 entry|host|expert|creator|input
-	injected []string // (sid, text)
-	states   map[string]string
-	reports  map[string]string
-	missing  map[string]bool // SessionState 报错（绑定失效模拟）
+	mu         sync.Mutex
+	created    []string // 每元素 entry|host|expert|creator|input
+	createdFiles []string // 每元素 sid序|file 名单（WithFiles 路径）
+	injected   []string // (sid, text)
+	injectedFiles []string
+	states     map[string]string
+	reports    map[string]string
+	missing    map[string]bool // SessionState 报错（绑定失效模拟）
 }
 
 func newFakeSession() *fakeSession {
@@ -40,10 +43,37 @@ func (f *fakeSession) CreateSession(entry, input, host, expert, creator string) 
 	return sid, nil
 }
 
+func (f *fakeSession) CreateSessionWithFiles(entry, input, host, expert, creator string, files []InboundFile) (string, error) {
+	f.mu.Lock()
+	sid := fmt.Sprintf("sess-%d", len(f.created)+1)
+	names := make([]string, 0, len(files))
+	for _, fl := range files {
+		names = append(names, fl.Name)
+	}
+	f.created = append(f.created, entry+"|"+host+"|"+expert+"|"+creator+"|"+input)
+	f.createdFiles = append(f.createdFiles, fmt.Sprintf("%d|%s", len(f.created), strings.Join(names, ",")))
+	f.states[sid] = "running"
+	f.mu.Unlock()
+	return sid, nil
+}
+
 func (f *fakeSession) InjectInput(sid, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.injected = append(f.injected, sid+"|"+text)
+	f.states[sid] = "running"
+	return nil
+}
+
+func (f *fakeSession) InjectInputWithFiles(sid, text string, files []InboundFile) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	names := make([]string, 0, len(files))
+	for _, fl := range files {
+		names = append(names, fl.Name)
+	}
+	f.injected = append(f.injected, sid+"|"+text)
+	f.injectedFiles = append(f.injectedFiles, fmt.Sprintf("%d|%s", len(f.injected), strings.Join(names, ",")))
 	f.states[sid] = "running"
 	return nil
 }
@@ -313,4 +343,173 @@ func TestLoopbackInjectOutbox(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// ── 批次八十五：群聊二态路由 + 附件入站 ──
+
+func TestGroupSharedRouting(t *testing.T) {
+	fs := newFakeSession()
+	m, ch := newTestManager(t, fs) // defaults 无 GroupRouting = shared
+	def := m.defaults["fake"]
+	go func() { time.Sleep(200 * time.Millisecond); fs.finish("sess-1", model.SessionSucceeded, "群报告") }()
+	feed(m,
+		InboundMessage{Channel: "fake", Kind: "fake", Subject: "chat-g1", ChatType: "group", Sender: "ou-A", Text: "群问题一", MsgID: "g1"},
+	)
+	waitSent(t, ch, 1)
+	bind, _ := repo.GetImBinding(context.Background(), m.db, "fake:group:chat-g1")
+	if bind == nil || bind.RoutingMode != "shared" || bind.ChatID != "chat-g1" {
+		t.Fatalf("shared 绑定应建: %+v", bind)
+	}
+	// 成员 B 同群追问 → 同键（同一会话注入，不建新会话）
+	go func() {
+		for i := 0; i < 200; i++ {
+			fs.mu.Lock(); n := len(fs.injected); fs.mu.Unlock()
+			if n == 1 { break }
+			time.Sleep(50 * time.Millisecond)
+		}
+		fs.finish("sess-1", model.SessionSucceeded, "群报告二")
+	}()
+	feed(m, InboundMessage{Channel: "fake", Kind: "fake", Subject: "chat-g1", ChatType: "group", Sender: "ou-B", Text: "成员B追问", MsgID: "g2"})
+	waitSent(t, ch, 2)
+	fs.mu.Lock(); createdN := len(fs.created); injectedN := len(fs.injected); fs.mu.Unlock()
+	if createdN != 1 || injectedN != 1 {
+		t.Fatalf("shared 群成员 B 应复用同会话: created=%d injected=%d", createdN, injectedN)
+	}
+	_ = def
+}
+
+func TestGroupMemberRouting(t *testing.T) {
+	fs := newFakeSession()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.ImBinding{}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(db, fs)
+	ch := &fakeChannel{id: "fake-m"}
+	m.Register(ch, ChannelDefaults{Entry: "incident", Host: "h1", GroupRouting: "member"})
+	go func() { time.Sleep(200 * time.Millisecond); fs.finish("sess-1", model.SessionSucceeded, "A 报告") }()
+	feed(m, InboundMessage{Channel: "fake-m", Kind: "fake", Subject: "chat-g2", ChatType: "group", Sender: "ou-A", Text: "A 的问题", MsgID: "m1"})
+	// 串行化（喂 A 等回投再喂 B）：并发双开会让 sqlite 测试库绑定 Create 撞单写锁
+	// 走内存绑定兜底（生产 PG 无此问题），断言要的是路由语义不是竞态窗口。
+	waitSent(t, ch, 1)
+	go func() { time.Sleep(300 * time.Millisecond); fs.finish("sess-2", model.SessionSucceeded, "B 报告") }()
+	feed(m, InboundMessage{Channel: "fake-m", Kind: "fake", Subject: "chat-g2", ChatType: "group", Sender: "ou-B", Text: "B 的问题", MsgID: "m2"})
+	waitSent(t, ch, 2)
+	bA, _ := repo.GetImBinding(context.Background(), m.db, "fake-m:group:chat-g2:ou-A")
+	bB, _ := repo.GetImBinding(context.Background(), m.db, "fake-m:group:chat-g2:ou-B")
+	if bA == nil || bB == nil || bA.SessionID == bB.SessionID {
+		t.Fatalf("member 群应按成员分会话: A=%+v B=%+v", bA, bB)
+	}
+	if bA.RoutingMode != "member" || bA.SenderID != "ou-A" || bB.SenderID != "ou-B" {
+		t.Fatalf("member 元数据缺失: A=%+v B=%+v", bA, bB)
+	}
+	// 回投仍统一落群 chat_id
+	ch.mu.Lock(); defer ch.mu.Unlock()
+	if len(ch.sent) != 2 {
+		t.Fatalf("两轮都应回投: %v", ch.sent)
+	}
+}
+
+func TestGroupAttachmentInbound(t *testing.T) {
+	fs := newFakeSession()
+	m, _ := newTestManager(t, fs)
+	files := []InboundFile{
+		{Name: "run.log", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("LOG")), nil }},
+		{Name: "dump.json", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("{}")), nil }},
+	}
+	feed(m, InboundMessage{Channel: "fake", Kind: "fake", Subject: "chat-g3", ChatType: "group", Sender: "ou-A", Text: "看附件", MsgID: "f1", Files: files})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		fs.mu.Lock(); n := len(fs.createdFiles); fs.mu.Unlock()
+		if n == 1 { break }
+		time.Sleep(50 * time.Millisecond)
+	}
+	fs.mu.Lock(); defer fs.mu.Unlock()
+	if len(fs.createdFiles) != 1 || !strings.Contains(fs.createdFiles[0], "run.log,dump.json") {
+		t.Fatalf("附件应随建会话下发: %v", fs.createdFiles)
+	}
+}
+
+func TestAttachmentOnlyMessageSynthesizesText(t *testing.T) {
+	fs := newFakeSession()
+	m, _ := newTestManager(t, fs)
+	files := []InboundFile{{Name: "img-1.png", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("PNG")), nil }}}
+	feed(m, InboundMessage{Channel: "fake", Kind: "fake", Subject: "u9", ChatType: "p2p", Text: "", MsgID: "a1", Files: files})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		fs.mu.Lock(); n := len(fs.created); fs.mu.Unlock()
+		if n == 1 { break }
+		time.Sleep(50 * time.Millisecond)
+	}
+	fs.mu.Lock(); defer fs.mu.Unlock()
+	if len(fs.created) != 1 || !strings.Contains(fs.created[0], "发来 1 个附件") {
+		t.Fatalf("纯附件应合成正文: %v", fs.created)
+	}
+}
+
+func TestMergeBurstCarriesFiles(t *testing.T) {
+	fs := newFakeSession()
+	m, _ := newTestManager(t, fs)
+	feed(m, InboundMessage{Channel: "fake", Subject: "u10", ChatType: "p2p", Text: "第一条", MsgID: "b1"})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		fs.mu.Lock(); n := len(fs.created); fs.mu.Unlock()
+		if n == 1 { break }
+		time.Sleep(50 * time.Millisecond)
+	}
+	// 首轮收敛释放 worker，忙时连发才进得了 pickup 合并；合并轮注入出现后再收敛释放。
+	go func() {
+		for i := 0; i < 200; i++ {
+			fs.mu.Lock(); n := len(fs.created); fs.mu.Unlock()
+			if n == 1 { break }
+			time.Sleep(50 * time.Millisecond)
+		}
+		fs.finish("sess-1", model.SessionSucceeded, "第一轮")
+		for i := 0; i < 200; i++ {
+			fs.mu.Lock(); n := len(fs.injected); fs.mu.Unlock()
+			if n == 1 { break }
+			time.Sleep(50 * time.Millisecond)
+		}
+		fs.finish("sess-1", model.SessionSucceeded, "合并轮报告")
+	}()
+	// 忙时连发两条带附件 → 第二轮合并两份附件+文本标注
+	feed(m, InboundMessage{Channel: "fake", Subject: "u10", ChatType: "p2p", Text: "带日志", MsgID: "b2",
+		Files: []InboundFile{{Name: "a.log", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("A")), nil }}}})
+	feed(m, InboundMessage{Channel: "fake", Subject: "u10", ChatType: "p2p", Text: "还有截图", MsgID: "b3",
+		Files: []InboundFile{{Name: "s.png", Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("S")), nil }}}})
+	deadline = time.Now().Add(8 * time.Second)
+	ok := false
+	for time.Now().Before(deadline) {
+		fs.mu.Lock()
+		hit := len(fs.injectedFiles) == 1 && strings.Contains(fs.injectedFiles[0], "a.log,s.png") &&
+			strings.Contains(fs.injected[0], "带日志") && strings.Contains(fs.injected[0], "还有截图")
+		fs.mu.Unlock()
+		if hit {
+			ok = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ok {
+		fs.mu.Lock(); defer fs.mu.Unlock()
+		t.Fatalf("连发附件应随合并轮下发: files=%v injected=%v", fs.injectedFiles, fs.injected)
+	}
+}
+
+// waitSent 等通道回投条数到位（异步轮询收敛）。
+func waitSent(t *testing.T, ch *fakeChannel, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		ch.mu.Lock(); got := len(ch.sent); ch.mu.Unlock()
+		if got >= n {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	ch.mu.Lock(); defer ch.mu.Unlock()
+	t.Fatalf("回投未收敛: 期望 %d 得到 %d", n, len(ch.sent))
 }

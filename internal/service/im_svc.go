@@ -1,11 +1,14 @@
 // im_svc.go — IM 入站平面服务层（批次八十二）：SessionAPI 适配（SessionSvc 的
 // 进程内桥——不走 HTTP，IM 轮次与控制台共享同一调度/审批/观测面）+ 管理面
-//（通道状态/绑定列表/回环注入与回执）。
+//（通道状态/绑定列表/回环注入与回执）。批次八十五群聊平面：适配器增附件变体
+//（先存后绑复用附件面），回环注入增群态（chat_type/chat_id/sender/附件名）。
 package service
 
 import (
 	"context"
 	"fmt"
+	"io"
+	"strings"
 	"sync/atomic"
 
 	"git.enjoye.top/enjoydream/bianque/internal/im"
@@ -16,10 +19,12 @@ import (
 )
 
 // sessionAPIAdapter SessionSvc → im.SessionAPI 适配（机器身份 Viewer{} 零值，
-// alerts:webhook 同款；状态直查 repo 避免绕经详情视图）。
+// alerts:webhook 同款；状态直查 repo 避免绕经详情视图）。atts 附件面（批次八十
+// 五群附件入站；可 nil=降级为纯文本——附件下载失败整轮报错回投，不静默吞）。
 type sessionAPIAdapter struct {
 	sessions *SessionSvc
 	db       *gorm.DB
+	atts     *AttachmentSvc
 }
 
 func (a *sessionAPIAdapter) CreateSession(entry, input, host, expert, creator string) (string, error) {
@@ -43,9 +48,61 @@ func (a *sessionAPIAdapter) SessionState(sessionID string) (string, string, erro
 	return sess.Status, sess.FinalReport, nil
 }
 
-// NewSessionAPI SessionSvc → im.SessionAPI 适配器构造（组合根装配 Manager 用）。
-func NewSessionAPI(sessions *SessionSvc, db *gorm.DB) im.SessionAPI {
-	return &sessionAPIAdapter{sessions: sessions, db: db}
+// saveFiles 附件先存（未绑定态），返回 file_ids 供建会话/注入绑定。
+func (a *sessionAPIAdapter) saveFiles(creator string, files []im.InboundFile) ([]string, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	if a.atts == nil {
+		return nil, fmt.Errorf("附件面未装配，无法带入 IM 附件")
+	}
+	ids := make([]string, 0, len(files))
+	for _, f := range files {
+		rc, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("附件 %s 拉取失败: %w", f.Name, err)
+		}
+		att, serr := a.atts.Save(context.Background(), f.Name, f.MimeType, creator, rc)
+		_ = rc.Close()
+		if serr != nil {
+			return nil, fmt.Errorf("附件 %s 保存失败: %w", f.Name, serr)
+		}
+		ids = append(ids, att.FileID)
+	}
+	return ids, nil
+}
+
+func (a *sessionAPIAdapter) CreateSessionWithFiles(entry, input, host, expert, creator string, files []im.InboundFile) (string, error) {
+	ids, err := a.saveFiles(creator, files)
+	if err != nil {
+		return "", err
+	}
+	sess, err := a.sessions.Create(context.Background(), entry, input, host, "", expert, "", creator, Viewer{}, ids...)
+	if err != nil {
+		return "", err
+	}
+	return sess.SessionID, nil
+}
+
+func (a *sessionAPIAdapter) InjectInputWithFiles(sessionID, text string, files []im.InboundFile) error {
+	// 附件归属取会话 creator（机器身份 im:<kind>）——控制台侧 IM 附件由 admin 查看
+	//（机器会话本就 admin 可见），避免空 creator 行。
+	creator := ""
+	if sess, err := repo.GetSession(context.Background(), a.db, sessionID); err == nil {
+		creator = sess.Creator
+	}
+	ids, err := a.saveFiles(creator, files)
+	if err != nil {
+		return err
+	}
+	_, _, err = a.sessions.InjectInput(context.Background(), sessionID, text, false, Viewer{}, ids...)
+	return err
+}
+
+// NewSessionAPI SessionSvc → im.SessionAPI 适配器构造（组合根装配 Manager 用；
+// atts 附件面可 nil=IM 附件降级不可用）。
+func NewSessionAPI(sessions *SessionSvc, db *gorm.DB, atts *AttachmentSvc) im.SessionAPI {
+	return &sessionAPIAdapter{sessions: sessions, db: db, atts: atts}
 }
 
 // ImSvc 管理面（handler 消费）：通道状态/绑定/回环。
@@ -73,21 +130,65 @@ func (s *ImSvc) Bindings(ctx context.Context, limit int) ([]model.ImBinding, err
 	return repo.ListImBindings(ctx, s.db, limit)
 }
 
+// LoopbackInjectInput 回环注入入参（批次八十五群态：chat_type=group 时 subject 即
+// 群 id，sender=成员 open_id；attachment_names 合成同名附件——内容为回环自证文本，
+// 走真实附件管线验证先存后绑。Channel 选目标回环通道：空=缺省 loopback，
+// loopback-m=member 路由档）。
+type LoopbackInjectInput struct {
+	Subject         string
+	Text            string
+	ChatType        string // p2p（缺省）| group
+	Sender          string // group 时成员标识；空退 shared 路由
+	AttachmentNames []string
+	Channel         string
+}
+
 // LoopbackInject 回环注入（模拟 IM 用户发言；处理异步，回执经 Outbox 查询）。
-func (s *ImSvc) LoopbackInject(subject, text string) error {
-	if s.loop == nil {
+func (s *ImSvc) LoopbackInject(in LoopbackInjectInput) error {
+	lb := s.loop
+	if in.Channel != "" {
+		if s.manager == nil {
+			return ekiterrors.NewBadRequestError("IM 平面未装配")
+		}
+		if lb = s.manager.LoopbackChannelByID(in.Channel); lb == nil {
+			return ekiterrors.NewNotFoundError("回环通道不存在或非回环实现: " + in.Channel)
+		}
+	}
+	if lb == nil {
 		return ekiterrors.NewBadRequestError("回环通道未启用（im.loopback / BQ_IM_LOOPBACK=1）")
 	}
-	if subject == "" || text == "" {
+	if in.Subject == "" || in.Text == "" {
 		return ekiterrors.NewBadRequestError("subject/text 必填")
 	}
-	if len([]rune(text)) > 4000 {
+	if len([]rune(in.Text)) > 4000 {
 		return ekiterrors.NewBadRequestError("text 超长（≤4000 字）")
 	}
-	s.loop.Inject(im.InboundMessage{
-		Channel: s.loop.ID(), Kind: "loopback", Subject: subject, ChatType: "p2p",
-		Text: text, Sender: subject, MsgID: fmt.Sprintf("lb-%d", nextLoopMsgID()),
-	})
+	chatType := in.ChatType
+	if chatType != "group" {
+		chatType = "p2p"
+	}
+	msg := im.InboundMessage{
+		Channel: lb.ID(), Kind: "loopback", Subject: in.Subject, ChatType: chatType,
+		Text: in.Text, Sender: in.Sender, MsgID: fmt.Sprintf("lb-%d", nextLoopMsgID()),
+	}
+	if chatType == "p2p" {
+		msg.Sender = in.Subject // 私聊发送者即锚点（存量语义）
+	}
+	for _, name := range in.AttachmentNames {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		msg.Files = append(msg.Files, im.InboundFile{
+			Name: name,
+			Open: func() (io.ReadCloser, error) {
+				// 回环自证内容：确定性文本（e2e 断言可回读），走真实 Save/绑定/注入管线。
+				return io.NopCloser(strings.NewReader(
+					"loopback 附件内容（e2e 自证平面生成）：" + name + "\nBIANQUE-LOOPBACK-ATTACHMENT-CONTENT")), nil
+			},
+		})
+	}
+	lb.Inject(msg)
 	return nil
 }
 

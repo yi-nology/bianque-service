@@ -2623,6 +2623,104 @@ done
   && pass "A84 全程仅一会话（续问不新建）" || fail "A84 续问建了新会话"
 finish_bianque_at
 
+# ══════ IG：IM 群聊平面（批次八十五，spec COMPETENCE_UPLIFT_SPEC §4）：双回环通道
+# 同实例验二态路由与群附件入站——loopback（shared 缺省）群一个会话；loopback-m
+# （member）按成员各一会话；附件注入走真实「先存后绑」管线（user_input 事件带
+# 附件元数据）。飞书平台 @门由投递语义兜底（群内仅 @机器人 消息进事件），回环
+# 模拟的是过门后的消息。══════
+say "A85 IM 群聊平面：二态路由+附件入站（独立实例 8965，BQ_IM_LOOPBACK_MEMBER=1）"
+start_bianque_at 8965 local "BQ_IM_LOOPBACK_MEMBER=1"
+IG_CH=$(curl -s -m 5 "$BASE/api/v1/im/channels")
+echo "$IG_CH" | grep -q '"id":"loopback-m"' && echo "$IG_CH" | grep -q '"id":"loopback"' \
+  && pass "IG-0 双回环通道注册（loopback + loopback-m）" || fail "IG-0 通道异常: $(echo "$IG_CH" | head -c 200)"
+
+# IG-1 shared：同群两成员先后注入 → 同一绑定同一会话
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"chat-g1","chat_type":"group","sender":"im-ua","text":"IG 群共享：磁盘满了帮我看看"}' > /dev/null
+IG_KEYS=""
+for _ in $(seq 1 15); do
+  IG_KEYS=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_im_binding WHERE bind_key='loopback:group:chat-g1'")
+  [ "$IG_KEYS" = "1" ] && break
+  sleep 2
+done
+[ "$IG_KEYS" = "1" ] && pass "IG-1 shared 群绑定建键（loopback:group:chat-g1）" || fail "IG-1 绑定未建"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT routing_mode FROM bq_im_binding WHERE bind_key='loopback:group:chat-g1'")" = "shared" ] \
+  && pass "IG-1 routing_mode=shared" || fail "IG-1 路由档异常"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT chat_id FROM bq_im_binding WHERE bind_key='loopback:group:chat-g1'")" = "chat-g1" ] \
+  && pass "IG-1 chat_id 落列" || fail "IG-1 chat_id 缺失"
+IG_SID1=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback:group:chat-g1'")
+# 终态经 outbox 轮询（IM 平面契约：回执只在轮终态后回投）——不能走 GET /sessions/:id：
+# IM 机器会话（creator=im:<kind>）对匿名 viewer 403（权限面属主校验语义，行为正确）。
+IG_OUT1=""
+for _ in $(seq 1 90); do
+  IG_OUT1=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=chat-g1" | jget "data.items[0].text")
+  [ -n "$IG_OUT1" ] && break
+  sleep 2
+done
+[ -n "$IG_OUT1" ] && pass "IG-1 群会话收敛（outbox 收到回执）" || fail "IG-1 会话未收敛: $IG_SID1"
+# 成员 B 同群追问 → 同键（复用会话，不新建）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"chat-g1","chat_type":"group","sender":"im-ub","text":"IG 成员B追问：还有多少空间"}' > /dev/null
+for _ in $(seq 1 20); do
+  IG_N=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$IG_SID1' AND type='user_input'")
+  [ "$IG_N" -ge 2 ] 2>/dev/null && break
+  sleep 2
+done
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback:group:chat-g1'")" = "$IG_SID1" ] \
+  && pass "IG-1 成员 B 复用同会话（绑定不漂移）" || fail "IG-1 绑定漂移"
+IG_OUT=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=chat-g1")
+echo "$IG_OUT" | grep -q '"chat_type":"group"' && pass "IG-1 回投落群（chat_type=group）" || fail "IG-1 回投形态异常"
+
+# IG-2 member：loopback-m 通道同群两成员 → 两个绑定两个会话
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"chat-g2","chat_type":"group","sender":"im-uc","text":"IG 成员档：A 的问题","channel":"loopback-m"}' > /dev/null
+for _ in $(seq 1 15); do
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_im_binding WHERE bind_key='loopback-m:group:chat-g2:im-uc'")" = "1" ] && break
+  sleep 2
+done
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"chat-g2","chat_type":"group","sender":"im-ud","text":"IG 成员档：B 的问题","channel":"loopback-m"}' > /dev/null
+for _ in $(seq 1 15); do
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_im_binding WHERE bind_key='loopback-m:group:chat-g2:im-ud'")" = "1" ] && break
+  sleep 2
+done
+IG_BUC=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback-m:group:chat-g2:im-uc'")
+IG_BUD=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback-m:group:chat-g2:im-ud'")
+[ -n "$IG_BUC" ] && [ -n "$IG_BUD" ] && [ "$IG_BUC" != "$IG_BUD" ] \
+  && pass "IG-2 member 群按成员分会话" || fail "IG-2 应两会话: uc=$IG_BUC ud=$IG_BUD"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT sender_id FROM bq_im_binding WHERE bind_key='loopback-m:group:chat-g2:im-ud'")" = "im-ud" ] \
+  && pass "IG-2 sender_id 落列" || fail "IG-2 sender_id 缺失"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$IG_BUD' AND type='user_input' AND payload LIKE '%成员档：B 的问题%' OR session_id='$IG_BUC' AND type='user_input' AND payload LIKE '%成员档：A 的问题%'")" -ge 1 ] \
+  && pass "IG-2 事件留痕含成员注入" || fail "IG-2 事件缺成员留痕"
+
+# IG-3 群附件入站：附件名注入 → 先存后绑全链（bq_attachment 行 + user_input 事件带元数据）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"chat-g3","chat_type":"group","sender":"im-ua","text":"IG 附件验证：看看这两个文件","attachment_names":["run.log","dump.json"]}' > /dev/null
+IG_ATT_SID=""
+for _ in $(seq 1 15); do
+  IG_ATT_SID=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_binding WHERE bind_key='loopback:group:chat-g3'")
+  [ -n "$IG_ATT_SID" ] && break
+  sleep 2
+done
+[ -n "$IG_ATT_SID" ] && pass "IG-3 附件群绑定建键" || fail "IG-3 绑定未建"
+IG_ATT_N=""
+for _ in $(seq 1 20); do
+  IG_ATT_N=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$IG_ATT_SID' AND type='user_input' AND payload LIKE '%run.log%' AND payload LIKE '%dump.json%'")
+  [ "$IG_ATT_N" -ge 1 ] 2>/dev/null && break
+  sleep 2
+done
+[ "$IG_ATT_N" -ge 1 ] && pass "IG-3 user_input 事件带附件元数据" || fail "IG-3 事件缺附件"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_attachment WHERE filename IN ('run.log','dump.json') AND session_id='$IG_ATT_SID'")" = "2" ] \
+  && pass "IG-3 附件先存后绑落库" || fail "IG-3 附件未绑定到会话"
+IG_OUT3=""
+for _ in $(seq 1 90); do
+  IG_OUT3=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=chat-g3" | jget "data.items[0].text")
+  [ -n "$IG_OUT3" ] && break
+  sleep 2
+done
+[ -n "$IG_OUT3" ] && pass "IG-3 附件群会话收敛（outbox 回执）" || fail "IG-3 会话未收敛"
+finish_bianque_at
+
 # ══════ TG：目标确认（意图驱动创建，scheduler/target.go，2026-09-23）══════
 # 人工路径创建不带目标（host/cluster 均空）时：文本有目标信号（本机词面/IP/集群凭证名）
 # 直接消解不反问；无信号主动反问「本机/远程主机/K8s 集群」，回答经 @target: 状态机

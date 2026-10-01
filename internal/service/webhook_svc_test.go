@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
-	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
@@ -173,7 +172,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	}
 
 	// 正路径 ×2 → 第 3 次 429；过滤不命中 → filtered
-	svc.rl = map[string][]time.Time{} // 清窗
+	svc.rlWindows = map[string]*srcWindow{} // 清窗
 	for i := 0; i < 2; i++ {
 		res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body)
 		if err != nil || !res.Accepted {
@@ -184,7 +183,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 		t.Error("超限应 429")
 	}
 	svc.rlMu.Lock()
-	svc.rl = map[string][]time.Time{} // 清窗：filtered 判定在限频之后，防串扰
+	svc.rlWindows = map[string]*srcWindow{} // 清窗：filtered 判定在限频之后，防串扰
 	svc.rlMu.Unlock()
 	res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", []byte(`{"level":"warn"}`))
 	if err != nil {

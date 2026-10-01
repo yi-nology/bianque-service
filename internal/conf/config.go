@@ -182,7 +182,10 @@ type Config struct {
 	IM struct {
 		Enabled  bool        `yaml:"enabled"`  // 总闸（回环通道自证不依赖总闸）
 		Loopback bool        `yaml:"loopback"` // 回环通道：HTTP 注入 + 出站回执
-		Channels []IMChannel `yaml:"channels"`
+		// LoopbackMember 第二回环实例（批次八十五，BQ_IM_LOOPBACK_MEMBER=1 强开）：
+		// 通道 loopback-m，群路由 member 档——e2e 同实例双态验证用。
+		LoopbackMember bool        `yaml:"loopback_member"`
+		Channels       []IMChannel `yaml:"channels"`
 	} `yaml:"im"`
 
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
@@ -520,6 +523,9 @@ type IMChannel struct {
 	Expert       string `yaml:"expert"`
 	Entry        string `yaml:"entry"` // 缺省 incident
 	Host         string `yaml:"host"`  // 缺省 localhost
+	// GroupRouting 群聊路由二态（批次八十五）：shared（缺省）=群一个会话；
+	// member=按成员各一会话（绑定键追加 sender）。仅影响 group 消息。
+	GroupRouting string `yaml:"group_routing"`
 }
 
 // MCPServer 对应 agentkit mcp.ServerConfig 的装配输入。
@@ -754,6 +760,12 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("BQ_IM_LOOPBACK"); v != "" {
 		c.IM.Loopback = v != "0" && !strings.EqualFold(v, "false")
+	}
+	if v := os.Getenv("BQ_IM_LOOPBACK_MEMBER"); v != "" {
+		c.IM.LoopbackMember = v != "0" && !strings.EqualFold(v, "false")
+		if c.IM.LoopbackMember {
+			c.IM.Loopback = true // member 回环的注入 API 依赖基础回环面，隐式同开
+		}
 	}
 	if v := os.Getenv("BQ_PG_DSN"); v != "" {
 		c.Storage.Postgres.DSN = v

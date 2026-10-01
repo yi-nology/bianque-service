@@ -18,6 +18,8 @@ import (
 
 	"gorm.io/gorm"
 
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+
 	einoschema "github.com/cloudwego/eino/schema"
 
 	agentkitllm "git.enjoye.top/enjoydream/agentkit/llm"
@@ -36,7 +38,10 @@ const (
 	settingKeyGovernance = "governance.overrides" // 治理/通知覆盖（JSON）
 	settingKeyProfiles   = "llm.profiles"         // 多模型档案+角色分配（JSON）
 	settingKeyPricing    = "llm.pricing"          // 定价覆盖（JSON map[模型名]单价）
-	profileKeyPrefix     = "llm.profile_key."     // 档案 API Key 密封行前缀（+档案名）
+	// settingKeyModelPolicy 角色模型策略（批次八十七）：role→允许档案集（JSON）——
+	// 换装守门（UpdateLLM 入口拒绝越权分配），空集/缺省=该角色不限。
+	settingKeyModelPolicy = "llm.model_policy"
+	profileKeyPrefix      = "llm.profile_key." // 档案 API Key 密封行前缀（+档案名）
 )
 
 // llmOverrides 覆盖层字段：指针三态——nil=未覆盖（用文件基座）；0 值语义由字段注释定。
@@ -453,6 +458,17 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 	for _, r := range []struct{ label, name string }{{"fast", req.Roles.Fast}, {"deep", req.Roles.Deep}, {"judge", req.Roles.Judge}} {
 		if r.name != "" && !seen[r.name] {
 			return nil, fmt.Errorf("角色 %s 指向不存在的档案: %s", r.label, r.name)
+		}
+	}
+	// 角色模型策略门（批次八十七）：存档策略非空的角色，分配必须落在允许集内——
+	// 治理护栏对设置页 admin 同样生效（策略即管理员自己的成本约束工具）。
+	policies, err := s.GetModelPolicies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range []struct{ label, name string }{{"fast", req.Roles.Fast}, {"deep", req.Roles.Deep}, {"judge", req.Roles.Judge}} {
+		if err := checkRolePolicy(r.label, r.name, policies.For(r.label)); err != nil {
+			return nil, err
 		}
 	}
 	if req.Roles.Fast == "" {
@@ -911,4 +927,87 @@ func (s *SettingsSvc) applyGov(g GovSettings) {
 			time.Duration(g.StepTimeoutSeconds)*time.Second,
 		)
 	}
+}
+
+// ── 角色模型策略（批次八十七，spec COMPETENCE_UPLIFT_SPEC §6）──
+
+// ModelPolicySet 角色→允许档案集（空数组/缺省=该角色不限）。
+type ModelPolicySet struct {
+	Fast  []string `json:"fast"`
+	Deep  []string `json:"deep"`
+	Judge []string `json:"judge"`
+}
+
+// For 取角色允许集（label ∈ fast|deep|judge）。
+func (p ModelPolicySet) For(label string) []string {
+	switch label {
+	case "fast":
+		return p.Fast
+	case "deep":
+		return p.Deep
+	case "judge":
+		return p.Judge
+	}
+	return nil
+}
+
+// checkRolePolicy 纯判定：允许集空=不限；非空时分配（空分配按不限——角色回落
+// 缺省链本就是合法态）必须在集内。违规 400 带指引。
+func checkRolePolicy(label, profile string, allowed []string) error {
+	if len(allowed) == 0 || profile == "" {
+		return nil
+	}
+	for _, a := range allowed {
+		if a == profile {
+			return nil
+		}
+	}
+	return ekiterrors.NewBadRequestError(fmt.Sprintf(
+		"角色 %s 指向档案 %q 不在策略允许集 [%s] 内（可在「模型策略」调整允许集）",
+		label, profile, strings.Join(allowed, ", ")))
+}
+
+// GetModelPolicies 读策略存档（无存档=全不限零值）。
+func (s *SettingsSvc) GetModelPolicies(ctx context.Context) (ModelPolicySet, error) {
+	var set ModelPolicySet
+	raw, err := repo.GetSetting(ctx, s.db, settingKeyModelPolicy)
+	if err != nil {
+		return set, err
+	}
+	if raw == "" {
+		return ModelPolicySet{}, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &set); err != nil {
+		return set, fmt.Errorf("模型策略存档损坏: %w", err)
+	}
+	return set, nil
+}
+
+// UpdateModelPolicies 整对象替换策略；允许集里的档案名必须真实存在（当前存档
+// 档案名核对），防策略先行指向幽灵档案把换装锁死。
+func (s *SettingsSvc) UpdateModelPolicies(ctx context.Context, set ModelPolicySet) (ModelPolicySet, error) {
+	st, _, _, err := s.resolveLLMProfiles(ctx)
+	if err != nil {
+		return set, err
+	}
+	known := map[string]bool{}
+	for _, p := range st.Profiles {
+		known[p.Name] = true
+	}
+	for _, r := range []struct{ label string; list []string }{{"fast", set.Fast}, {"deep", set.Deep}, {"judge", set.Judge}} {
+		for _, name := range r.list {
+			if !known[name] {
+				return set, ekiterrors.NewBadRequestError(
+					fmt.Sprintf("角色 %s 允许集含不存在的档案: %s", r.label, name))
+			}
+		}
+	}
+	buf, err := json.Marshal(set)
+	if err != nil {
+		return set, err
+	}
+	if err := repo.PutSetting(ctx, s.db, settingKeyModelPolicy, string(buf)); err != nil {
+		return set, err
+	}
+	return set, nil
 }

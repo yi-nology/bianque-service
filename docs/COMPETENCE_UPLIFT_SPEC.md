@@ -209,7 +209,7 @@ attachments:
 - e2e AR-*：版本链（seq 1→2）/聚合列表/默认最新+指定版本下载/非法 kind/超限 400/
   未知 404/事件落痕；归属守卫 403 由 handler+ISO 段语义覆盖（主实例隔离关不重复验）。
 
-## §6 批次八十七：模型访问策略+配额成本
+## §6 批次八十七：模型访问策略+配额成本（已实现，2026-10-01）
 
 - 角色模型授权：`bq_model_policy`（role→允许的模型档案/角色档 fast|deep|judge），
   设置页换装时按策略过滤可选集；越权档案分配在 SetChatModel 入口拒绝。
@@ -219,7 +219,7 @@ attachments:
   补按模型/按日时序+用户排行（admin 视角），数据源 bq_event llm_usage 零新表。
 - 验收：越权换装拒绝/配额耗尽 429/面板数字对账单测。
 
-## §7 批次八十八：Helm/K8s 部署资产
+## §7 批次八十八：Helm/K8s 部署资产（已实现，2026-10-01）
 
 - `deploy/kubernetes/helm/bianque/`：chart（Deployment+Service+Ingress+PVC
   [data/attachments、sqlite 可选 pg 切换]+ConfigMap[etc/config 渲染]+Secret[jwt]）。

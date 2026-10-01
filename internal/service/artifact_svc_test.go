@@ -1,12 +1,17 @@
 // 会话产物服务单测（批次八十六）：登记校验/版本链/聚合视图/版本取回/发布缝。
+// 批次八十七追加：模型策略门 + 用户 token 预算。
 package service
 
 import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -122,5 +127,94 @@ func TestArtifactVersionChain(t *testing.T) {
 	}
 	if (*events)[0]["seq"] != 1 || (*events)[1]["seq"] != 2 || (*events)[1]["artifact_id"] != id1 {
 		t.Errorf("事件 payload 异常: %+v", *events)
+	}
+}
+
+// ── 批次八十七：模型策略门 + 用户 token 预算 ──
+
+func TestCheckRolePolicy(t *testing.T) {
+	// 空允许集=不限
+	if err := checkRolePolicy("fast", "任意档案", nil); err != nil {
+		t.Errorf("空集应不限: %v", err)
+	}
+	// 空分配=不限（角色回落缺省链是合法态）
+	if err := checkRolePolicy("fast", "", []string{"p1"}); err != nil {
+		t.Errorf("空分配应不限: %v", err)
+	}
+	if err := checkRolePolicy("fast", "p1", []string{"p1", "p2"}); err != nil {
+		t.Errorf("集内分配应放行: %v", err)
+	}
+	if err := checkRolePolicy("deep", "p9", []string{"p1", "p2"}); err == nil {
+		t.Error("集外分配应 400")
+	}
+}
+
+func TestModelPolicyRoundtripAndGate(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewSettingsSvc(db, &conf.Config{}, nil) // resolveLLMProfiles 读文件基座（零值即无覆盖）
+	ctx := context.Background()
+
+	// 无存档=全不限
+	set, err := svc.GetModelPolicies(ctx)
+	if err != nil || (set.Fast != nil || set.Deep != nil || set.Judge != nil) {
+		t.Fatalf("无存档应零值: %+v %v", set, err)
+	}
+	// 幽灵档案拒绝
+	if _, err := svc.UpdateModelPolicies(ctx, ModelPolicySet{Fast: []string{"ghost"}}); err == nil {
+		t.Error("幽灵档案应 400")
+	}
+	// 存档案（llm.profiles 最小存档）+ 策略回环
+	if err := repo.PutSetting(ctx, db, "llm.profiles", `{"version":1,"profiles":[{"name":"cheap","base_url":"http://x","model":"m"}],"roles":{"fast":"cheap"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateModelPolicies(ctx, ModelPolicySet{Judge: []string{"cheap"}}); err != nil {
+		t.Fatalf("策略保存失败: %v", err)
+	}
+	got, _ := svc.GetModelPolicies(ctx)
+	if len(got.Judge) != 1 || got.Judge[0] != "cheap" {
+		t.Fatalf("策略回读异常: %+v", got)
+	}
+	// 换装门：judge→cheap 放行、judge→其他（存档无该档案，先撞存在性检查）
+	// 直接验证 checkRolePolicy 与策略联动的语义面（UpdateLLM 全链需 LLM 装配，门逻辑已单测钉死）
+	if err := checkRolePolicy("judge", "cheap", got.For("judge")); err != nil {
+		t.Errorf("集内应放行: %v", err)
+	}
+}
+
+func TestUserTokenBudget(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Session{}, &model.QuotaUsage{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Session{SessionID: "s1", Creator: "alice", Status: "succeeded",
+		PromptTokens: 600, CompletionTokens: 500}).Error; err != nil {
+		t.Fatal(err)
+	}
+	used, err := repo.SumSessionTokensByCreatorSince(context.Background(), db, "alice", quotaDayStart())
+	if err != nil || used != 1100 {
+		t.Fatalf("汇总异常: used=%d err=%v", used, err)
+	}
+	// 预算 1000 → 429；预算 2000 → 放行；他人不受影响
+	svc := NewUserSvc(db, time.Hour).SetUserTokenBudget(1000)
+	viewer := Viewer{Identity: "alice", Role: bianqueauth.RoleUser}
+	if err := svc.CheckQuestionQuota(context.Background(), viewer); err == nil {
+		t.Error("超预算应 429")
+	}
+	svc2 := NewUserSvc(db, time.Hour).SetUserTokenBudget(2000)
+	if err := svc2.CheckQuestionQuota(context.Background(), viewer); err != nil {
+		t.Errorf("预算内应放行: %v", err)
+	}
+	bob := Viewer{Identity: "bob", Role: bianqueauth.RoleUser}
+	if err := svc.CheckQuestionQuota(context.Background(), bob); err != nil {
+		t.Errorf("他人应不受影响: %v", err)
 	}
 }

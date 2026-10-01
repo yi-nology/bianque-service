@@ -61,3 +61,40 @@ struct OverviewView {
     7: list<KeyCountView> agent_dist    (api.json="agent_dist")           // 近 7 天专家环节调用 TOP8（柱状图）
     8: OverviewLlmView llm              (api.json="llm")
 }
+
+// ── 用量/成本报表（批次八十七；admin 视角）──
+
+struct UsageDailyRowView {
+    1: string date                 (api.json="date")
+    2: i32 sessions                (api.json="sessions")
+    3: i64 prompt_tokens           (api.json="prompt_tokens")
+    4: i64 completion_tokens       (api.json="completion_tokens")
+    5: double cost_usd             (api.json="cost_usd")
+}
+
+struct UsageCreatorRowView {
+    1: string creator              (api.json="creator")
+    2: i32 sessions                (api.json="sessions")
+    3: i64 prompt_tokens           (api.json="prompt_tokens")
+    4: i64 completion_tokens       (api.json="completion_tokens")
+    5: double cost_usd             (api.json="cost_usd")
+}
+
+struct UsageModelRowView {
+    1: string model                (api.json="model")
+    2: i32 calls                   (api.json="calls")
+    3: i64 prompt_tokens           (api.json="prompt_tokens")
+    4: i64 completion_tokens       (api.json="completion_tokens")
+}
+
+struct UsageReportView {
+    1: i32 days                    (api.json="days")
+    2: string generated_at         (api.json="generated_at")
+    3: list<UsageDailyRowView> daily      (api.json="daily")
+    4: list<UsageCreatorRowView> by_creator (api.json="by_creator")
+    5: list<UsageModelRowView> by_model     (api.json="by_model")
+}
+
+struct GetUsageReportReq {
+    1: optional i32 days           (api.query="days")   // 缺省 7，钳 1~90
+}

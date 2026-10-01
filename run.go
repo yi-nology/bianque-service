@@ -1048,7 +1048,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 会话隔离与配额闸门在此注入（conf auth.isolation / anon_quota / user_quota）。
 	users := service.NewUserSvc(db, cfg.Auth.TokenTTL.Std()).
 		SetSeed(cfg.Auth.AdminUser, cfg.Auth.AdminPassword).
-		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota())
+		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota()).
+		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget))
 	if err := users.SeedAdmin(rootCtx); err != nil {
 		return fmt.Errorf("admin 播种失败: %w", err)
 	}

@@ -2965,3 +2965,86 @@ func DownloadArtifact(ctx context.Context, c *app.RequestContext) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(c.Response.BodyWriter(), content.Content)
 }
+
+// policySetOf IDL 视图 → 服务入参。
+func policySetOf(v *settings.ModelPolicySetView) service.ModelPolicySet {
+	return service.ModelPolicySet{Fast: v.Fast, Deep: v.Deep, Judge: v.Judge}
+}
+
+func policyViewOf(set service.ModelPolicySet) *settings.ModelPolicySetView {
+	return &settings.ModelPolicySetView{Fast: set.Fast, Deep: set.Deep, Judge: set.Judge}
+}
+
+// GetModelPolicies 角色模型策略（admin；换装守门的允许集编选）。
+// @router /api/v1/model-policies [GET]
+func GetModelPolicies(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	set, err := deps.Settings.GetModelPolicies(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &settings.GetModelPoliciesView{Policies: policyViewOf(set)})
+}
+
+// UpdateModelPolicies 整对象替换策略（admin；允许集档案名需真实存在）。
+// @router /api/v1/model-policies/update [POST]
+func UpdateModelPolicies(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req settings.UpdateModelPoliciesReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	set, err := deps.Settings.UpdateModelPolicies(ctx, policySetOf(req.Policies))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &settings.UpdateModelPoliciesView{Policies: policyViewOf(set)})
+}
+
+// GetUsageReport 用量/成本报表（admin：按日/按创建者/按模型）。
+// @router /api/v1/overview/usage-report [GET]
+func GetUsageReport(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req overview.GetUsageReportReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rep, err := deps.Overview.UsageReport(ctx, int(req.GetDays()))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	daily := make([]*overview.UsageDailyRowView, 0, len(rep.Daily))
+	for _, d := range rep.Daily {
+		daily = append(daily, &overview.UsageDailyRowView{
+			Date: d.Date, Sessions: int32(d.Sessions), PromptTokens: d.PromptTokens,
+			CompletionTokens: d.CompletionTokens, CostUsd: d.CostUSD,
+		})
+	}
+	creators := make([]*overview.UsageCreatorRowView, 0, len(rep.ByCreator))
+	for _, cr := range rep.ByCreator {
+		creators = append(creators, &overview.UsageCreatorRowView{
+			Creator: cr.Creator, Sessions: int32(cr.Sessions), PromptTokens: cr.PromptTokens,
+			CompletionTokens: cr.CompletionTokens, CostUsd: cr.CostUSD,
+		})
+	}
+	models := make([]*overview.UsageModelRowView, 0, len(rep.ByModel))
+	for _, m := range rep.ByModel {
+		models = append(models, &overview.UsageModelRowView{
+			Model: m.Model, Calls: int32(m.Calls), PromptTokens: m.PromptTokens,
+			CompletionTokens: m.CompletionTokens,
+		})
+	}
+	mw.SuccessResp(c, &overview.UsageReportView{
+		Days: int32(rep.Days), GeneratedAt: rep.GeneratedAt,
+		Daily: daily, ByCreator: creators, ByModel: models,
+	})
+}

@@ -388,4 +388,13 @@ service BianqueAPI {
 
     // 版本下载（体直写例外：裸流+Content-Disposition；归属随会话 CanView；?version=N 缺省最新）
     common.EmptyResp DownloadArtifact(1: artifact.DownloadArtifactReq req) (api.get="/api/v1/artifacts/:artifact_id")
+
+    // ─── 模型策略+用量报表（批次八十七，spec docs/COMPETENCE_UPLIFT_SPEC.md §6）───
+    // 角色模型策略（admin；换装守门的允许集编选）
+    settings.GetModelPoliciesView GetModelPolicies() (api.get="/api/v1/model-policies")
+
+    settings.UpdateModelPoliciesView UpdateModelPolicies(1: settings.UpdateModelPoliciesReq req) (api.post="/api/v1/model-policies/update")
+
+    // 用量/成本报表（admin；按日/按创建者/按模型，?days=7 钳 1~90）
+    overview.UsageReportView GetUsageReport(1: overview.GetUsageReportReq req) (api.get="/api/v1/overview/usage-report")
 }

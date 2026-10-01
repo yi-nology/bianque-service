@@ -5,6 +5,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -250,4 +252,132 @@ func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time, creator 
 		}
 	}
 	return out, today
+}
+
+// ── 用量/成本报表（批次八十七，spec COMPETENCE_UPLIFT_SPEC §6；admin 视角）──
+
+// UsageDailyRow 按日聚合行。
+type UsageDailyRow struct {
+	Date             string  `json:"date"`
+	Sessions         int     `json:"sessions"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+// UsageCreatorRow 按创建者聚合行（排行）。
+type UsageCreatorRow struct {
+	Creator          string  `json:"creator"`
+	Sessions         int     `json:"sessions"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+// UsageModelRow 按模型聚合行（llm_usage 事件 payload 解析）。
+type UsageModelRow struct {
+	Model            string `json:"model"`
+	Calls            int    `json:"calls"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+}
+
+// UsageReport 管理报表（daily 全量、creator/model 各 top 10）。
+type UsageReport struct {
+	Days        int               `json:"days"`
+	GeneratedAt string            `json:"generated_at"`
+	Daily       []UsageDailyRow   `json:"daily"`
+	ByCreator   []UsageCreatorRow `json:"by_creator"`
+	ByModel     []UsageModelRow   `json:"by_model"`
+}
+
+// UsageReport 聚合时间窗内的会话用量（按日/按 creator，源 bq_session 聚合列）与
+// 模型调用（按 model，源 bq_event llm_usage payload）。聚合在 Go 侧做——双方言
+// 零 SQL 分叉；窗口内有界（天数钳 1~90）。
+func (s *OverviewSvc) UsageReport(ctx context.Context, days int) (*UsageReport, error) {
+	if days <= 0 || days > 90 {
+		days = 7
+	}
+	since := time.Now().AddDate(0, 0, -days)
+	sessions, err := repo.ListUsageSessionsSince(ctx, s.db, since)
+	if err != nil {
+		return nil, err
+	}
+	rep := &UsageReport{Days: days, GeneratedAt: time.Now().Format(time.RFC3339),
+		Daily: []UsageDailyRow{}, ByCreator: []UsageCreatorRow{}, ByModel: []UsageModelRow{}}
+
+	daily := map[string]*UsageDailyRow{}
+	creators := map[string]*UsageCreatorRow{}
+	for _, r := range sessions {
+		date := r.CreatedAt.Format("2006-01-02")
+		d, ok := daily[date]
+		if !ok {
+			d = &UsageDailyRow{Date: date}
+			daily[date] = d
+		}
+		d.Sessions++
+		d.PromptTokens += r.PromptTokens
+		d.CompletionTokens += r.CompletionTokens
+		d.CostUSD += r.CostUSD
+
+		c, ok := creators[r.Creator]
+		if !ok {
+			c = &UsageCreatorRow{Creator: r.Creator}
+			creators[r.Creator] = c
+		}
+		c.Sessions++
+		c.PromptTokens += r.PromptTokens
+		c.CompletionTokens += r.CompletionTokens
+		c.CostUSD += r.CostUSD
+	}
+	for _, d := range daily {
+		rep.Daily = append(rep.Daily, *d)
+	}
+	sort.Slice(rep.Daily, func(i, j int) bool { return rep.Daily[i].Date < rep.Daily[j].Date })
+	for _, c := range creators {
+		rep.ByCreator = append(rep.ByCreator, *c)
+	}
+	sort.Slice(rep.ByCreator, func(i, j int) bool {
+		ti := rep.ByCreator[i].PromptTokens + rep.ByCreator[i].CompletionTokens
+		tj := rep.ByCreator[j].PromptTokens + rep.ByCreator[j].CompletionTokens
+		return ti > tj
+	})
+	if len(rep.ByCreator) > 10 {
+		rep.ByCreator = rep.ByCreator[:10]
+	}
+
+	// 模型维：llm_usage 事件 payload（Go 侧解析，双方言零分叉）。
+	events, err := repo.ListLLMUsageSince(ctx, s.db, since)
+	if err != nil {
+		return nil, err
+	}
+	models := map[string]*UsageModelRow{}
+	for _, ev := range events {
+		var p struct {
+			Model            string `json:"model"`
+			PromptTokens     int64  `json:"prompt_tokens"`
+			CompletionTokens int64  `json:"completion_tokens"`
+		}
+		if json.Unmarshal(ev.Payload, &p) != nil || p.Model == "" {
+			continue
+		}
+		m, ok := models[p.Model]
+		if !ok {
+			m = &UsageModelRow{Model: p.Model}
+			models[p.Model] = m
+		}
+		m.Calls++
+		m.PromptTokens += p.PromptTokens
+		m.CompletionTokens += p.CompletionTokens
+	}
+	for _, m := range models {
+		rep.ByModel = append(rep.ByModel, *m)
+	}
+	sort.Slice(rep.ByModel, func(i, j int) bool {
+		return rep.ByModel[i].Calls > rep.ByModel[j].Calls
+	})
+	if len(rep.ByModel) > 10 {
+		rep.ByModel = rep.ByModel[:10]
+	}
+	return rep, nil
 }

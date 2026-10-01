@@ -17,6 +17,7 @@ import {
 } from '../../api/settings';
 import type { GovernanceSettings, LLMProbe, LLMRoles, LLMSettings } from '../../types/api';
 import { errMsg } from '../../api/client';
+import { ModelPolicyCard } from './ModelPolicyCard';
 
 const FIELD_TIP = { color: 'var(--text-secondary)' };
 
@@ -381,6 +382,8 @@ export function SettingsView() {
             ))}
           </div>
         </Card>
+
+        <ModelPolicyCard />
 
         <Form form={form} layout="vertical" requiredMark={false}>
           <Card

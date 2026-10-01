@@ -20,6 +20,7 @@ import type { ChartSpecVM } from '../../types/domain';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
 import { useCreateSessionStore } from '../../store/createSessionStore';
+import { UsageReportCard } from './UsageReportCard';
 import { useSessionStore } from '../../store/sessionStore';
 import { BarChart } from '../charts/BarChart';
 import { LineChart } from '../charts/LineChart';
@@ -264,6 +265,12 @@ export function OverviewView() {
             }}
           />
         </Card>
+      )}
+
+      {isAdmin && (
+        <div style={{ marginTop: 12 }}>
+          <UsageReportCard isAdmin />
+        </div>
       )}
 
       {isAdmin && (

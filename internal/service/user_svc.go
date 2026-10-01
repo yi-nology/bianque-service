@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -72,6 +72,9 @@ type UserSvc struct {
 	anonIPDaily int // 匿名按 IP 每日提问限额（0=关）
 	userDaily   int // 登录用户每日提问限额（0=不限）
 	regIPDaily  int // 注册端点按 IP 每日尝试上限（0=不限）
+	// userTokenBudget 登录用户每日 token 预算（批次八十七；0=不限）：按 creator 当日
+	// bq_session 用量汇总判定，超限 429——问答数之外的第二个成本杠杆。
+	userTokenBudget int64
 }
 
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
@@ -106,6 +109,12 @@ func (s *UserSvc) SeededNew() bool { return s.seededNew }
 // SetQuotas 注入每日限额（conf auth.anon_quota/user_quota 语义，0=对应层关闭）。
 func (s *UserSvc) SetQuotas(anonDaily, anonIPDaily, userDaily, regIPDaily int) *UserSvc {
 	s.anonDaily, s.anonIPDaily, s.userDaily, s.regIPDaily = anonDaily, anonIPDaily, userDaily, regIPDaily
+	return s
+}
+
+// SetUserTokenBudget 注入登录用户每日 token 预算（批次八十七；0=不限）。
+func (s *UserSvc) SetUserTokenBudget(budget int64) *UserSvc {
+	s.userTokenBudget = budget
 	return s
 }
 
@@ -352,7 +361,7 @@ func (s *UserSvc) CheckQuestionQuota(ctx context.Context, v Viewer) error {
 		return nil
 	}
 	if s.userDaily <= 0 {
-		return nil
+		return s.checkTokenBudget(ctx, v)
 	}
 	ok, err := repo.ConsumeQuota(ctx, s.db, v.Identity, day, s.userDaily)
 	if err != nil {
@@ -360,6 +369,22 @@ func (s *UserSvc) CheckQuestionQuota(ctx context.Context, v Viewer) error {
 	}
 	if !ok {
 		return quotaErrf("今日提问额度已用完（%d 问/天），请明日再试", s.userDaily)
+	}
+	return s.checkTokenBudget(ctx, v)
+}
+
+// checkTokenBudget 登录用户每日 token 预算（批次八十七）：creator 当日 bq_session
+// 用量汇总超限即 429。0=不限；与问答配额串联（任一杠杆触发即拒）。
+func (s *UserSvc) checkTokenBudget(ctx context.Context, v Viewer) error {
+	if s.userTokenBudget <= 0 || v.Identity == "" {
+		return nil
+	}
+	used, err := repo.SumSessionTokensByCreatorSince(ctx, s.db, v.Identity, quotaDayStart())
+	if err != nil {
+		return nil // 预算查询失败不拦提问（fail-open；配额主闸已过）
+	}
+	if used >= s.userTokenBudget {
+		return quotaErrf("今日 token 预算已用完（%d/%d），请明日再试", used, s.userTokenBudget)
 	}
 	return nil
 }
@@ -427,6 +452,12 @@ func validateNewUser(username, password string) error {
 
 // quotaDay 配额计数的自然日键（本地时区 YYYYMMDD；跨零点自然重置）。
 func quotaDay() string { return time.Now().Format("20060102") }
+
+// quotaDayStart 当日零点（token 预算的汇总起点，与 quotaDay 同一自然日语义）。
+func quotaDayStart() time.Time {
+	n := time.Now()
+	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, n.Location())
+}
 
 // quotaErrf 429 业务错误（ekit 信封；NewBizErrorWithStatus(biz, http, msg)）。
 func quotaErrf(format string, args ...any) error {

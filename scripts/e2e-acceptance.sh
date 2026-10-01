@@ -30,6 +30,13 @@ export BQ_KNOWLEDGE_DIR="${BQ_E2E_KNOWLEDGE:-$ROOT/$E2E_DATA/knowledge}"
 export E2E_EXPERTS
 export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
 E2E_LOG="/tmp/bianque-e2e-$PORT.log"
+# 输出模式（2026-10-02 token 瘦身）：非 TTY（代理/CI 管道）缺省安静——段头保留、
+# 逐条 ✅ 折叠进 RUN_LOG、❌ 恒全文打印；618 条断言的全量输出从 ~30KB 收敛到 ~3KB，
+# 套件覆盖与断言零改动。TTY（人肉终端）缺省保持旧逐条形态；BQ_E2E_QUIET=0/1 强制覆盖。
+QUIET="${BQ_E2E_QUIET:-}"
+if [ -z "$QUIET" ]; then if [ -t 1 ]; then QUIET=0; else QUIET=1; fi; fi
+RUN_LOG="/tmp/bianque-e2e-$PORT-assert.log"
+: > "$RUN_LOG"
 PASS=0; FAIL=0
 REAL=0
 for a in "$@"; do [ "$a" = "--real" ] && REAL=1; done
@@ -41,9 +48,12 @@ PLAN_JSON='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"
 # L4 夹具：request_type=delete → 引擎基准档 4（helpers.go RiskLevel）；action 须在白名单（tune）
 PLAN_L4='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK","uptime"],"requires_execution":true,"requires_approval":true},"request_type":"delete","risk":"高危删除类变更","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"L4 双确认夹具","decision":"pending_approval","scope":"in"'}
 
-say()  { echo "── $*"; }
-pass() { echo "  ✅ $*"; PASS=$((PASS+1)); }
-fail() { echo "  ❌ $*"; FAIL=$((FAIL+1)); }
+say()  { echo "── $*"; echo "── $*" >>"$RUN_LOG"; }
+pass() {
+  PASS=$((PASS+1)); echo "  ✅ $*" >>"$RUN_LOG"
+  [ "$QUIET" = "1" ] || echo "  ✅ $*"
+}
+fail() { FAIL=$((FAIL+1)); echo "  ❌ $*"; echo "  ❌ $*" >>"$RUN_LOG"; }
 
 # wait_health 轮询探活（替代固定 sleep 4：机器慢时不 flake，快时不空等）
 wait_health() { # $1=base $2=超时秒
@@ -145,6 +155,10 @@ finish_bianque_at() { # 收第二实例并还原主实例上下文
   kill_port "$PORT"
   PORT=$SAVED_PORT; E2E_BIN=$SAVED_BIN; E2E_DATA=$SAVED_DATA; E2E_LOG=$SAVED_LOG; BASE=$SAVED_BASE
   export BQ_SQLITE_PATH="$SAVED_SQLITE"
+  # ISO 段 extra env 拔钉（批次八十七实弹）：A76 的 export BQ_ANON_QUOTA=2 等
+  # 段后仍挂在脚本 shell——A77 前置重启（b21f518 插入的 start_bianque ""）继承
+  # 泄漏 env（匿名 2 问/天+isolation on → 主实例全线 429/403 假红）。收实例即回收。
+  unset BQ_AUTH_ISOLATION BQ_ANON_QUOTA BQ_ANON_IP_QUOTA BQ_ANON_FAST
 }
 
 start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（缺省 local）
@@ -1719,6 +1733,8 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.ThreadingHTTPServer(("127.0.0.1", 18940), H).serve_forever()
 PYEOF
 FAKEPROM_PID=$!
+# 脱离作业表：段末 kill 时 bash 作业控制会把整段 heredoc 命令当终止通知打进 stdout（纯噪音）
+disown "$FAKEPROM_PID" 2>/dev/null || true
 sleep 1
 A64_CREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
   -d '{"name":"e2e-prom","type":"datasources","fields":{"prometheus_url":"http://127.0.0.1:18940","alertmanager_url":"http://127.0.0.1:18940"}}')
@@ -2834,6 +2850,41 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT target_pending FROM bq_session WHERE session_id='$TG9_SID'")" = "0" ]   && pass "TG-9 机器路径不置待确认位" || fail "TG-9 机器路径不应反问"
 
 
+# ── 模型策略+用量报表（批次八十七，MP-*，spec COMPETENCE_UPLIFT_SPEC §6）──
+# 策略回环（PUT/GET）+ 幽灵档案拒绝 + 用量报表形态。策略门的换装拦截语义由
+# settings 单测钉死（checkRolePolicy + UpdateLLM 装配链），此处验管理面契约。
+say "MP 模型策略+用量报表（批次八十七）"
+MP_PROF=$(curl -s -m 5 "$BASE/api/v1/settings/llm" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+ps=d.get('profiles') or []
+print(ps[0]['name'] if ps else '')")
+[ -n "$MP_PROF" ] && pass "MP-0 取现役档案名（$MP_PROF）" || fail "MP-0 无档案可引用"
+
+MP_SET=$(python3 -c "
+import json,sys
+print(json.dumps({'policies':{'fast':[],'deep':[],'judge':[sys.argv[1]]}}))" "$MP_PROF")
+MP_PUT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/model-policies/update" -d "$MP_SET")
+echo "$MP_PUT" | jget "data.policies.judge[0]" | grep -q "$MP_PROF" \
+  && pass "MP-1 策略保存回读（judge→$MP_PROF）" || fail "MP-1 保存失败: $(echo "$MP_PUT" | head -c 120)"
+MP_GET=$(curl -s -m 10 "$BASE/api/v1/model-policies")
+echo "$MP_GET" | jget "data.policies.judge[0]" | grep -q "$MP_PROF" && pass "MP-1 GET 回读一致" || fail "MP-1 GET 漂移"
+
+MP_GHOST=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/model-policies/update" \
+  -d '{"policies":{"fast":[],"deep":[],"judge":["ghost-profile"]}}')
+echo "$MP_GHOST" | grep -q '"code":400' && pass "MP-2 幽灵档案 400" || fail "MP-2 应 400: $(echo "$MP_GHOST" | head -c 100)"
+# 还原全不限（段间隔离）
+curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/model-policies/update" \
+  -d '{"policies":{"fast":[],"deep":[],"judge":[]}}' -o /dev/null
+
+MP_REP=$(curl -s -m 10 "$BASE/api/v1/overview/usage-report?days=7")
+[ "$(echo "$MP_REP" | jget "data.days")" = "7" ] && pass "MP-3 报表 days 透传" || fail "MP-3 days 异常"
+MP_DAILY=$(echo "$MP_REP" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print(1 if d.get('daily') and d.get('by_creator') else 0)")
+[ "$MP_DAILY" = "1" ] && pass "MP-3 报表 daily/by_creator 非空（套件前置会话在案）" || fail "MP-3 报表空: $(echo "$MP_REP" | head -c 120)"
+
 # ── 会话产物面（批次八十六，AR-*，spec COMPETENCE_UPLIFT_SPEC §5）：版本化交付物 ──
 # 登记→同产物追加版本（seq 链）→聚合列表→最新/指定版本下载→非法 kind/超限 400→
 # 未知产物 404→artifact_registered 事件落痕。归属守卫（sessGuard/CanView）由
@@ -3049,4 +3100,5 @@ pass "P11 接管夹具清理完成"
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"
+[ "$QUIET" = "1" ] && echo "（安静模式：逐条留痕 $RUN_LOG；BQ_E2E_QUIET=0 还原逐条输出）"
 [ $FAIL -eq 0 ]

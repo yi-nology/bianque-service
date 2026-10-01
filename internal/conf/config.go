@@ -371,6 +371,9 @@ type Config struct {
 		UserQuota struct {
 			Daily *int `yaml:"daily"`
 		} `yaml:"user_quota"`
+		// UserTokenBudget 登录用户每日 token 预算（批次八十七；0=缺省不限）：按 creator
+		// 当日 bq_session 用量汇总判定，超限 429——问答数之外的第二个成本杠杆。
+		UserTokenBudget int `yaml:"user_token_budget"`
 		// RegIPDaily 注册端点按 IP 每日尝试上限（缺省 5；显式 0=不限，防脚本批量注册）。
 		RegIPDaily *int `yaml:"reg_ip_daily"`
 		// AnonForceFast 匿名会话强制快档（缺省开；显式 false=关——e2e 主实例关，

@@ -117,3 +117,23 @@ struct UpdateGovernanceSettingsReq {
 struct UpdateGovernanceSettingsView {
     1: GovernanceSettingsView settings (api.json="settings")
 }
+
+// ── 角色模型策略（批次八十七）：role→允许档案集（空=不限）；换装守门 ──
+
+struct ModelPolicySetView {
+    1: list<string> fast   (api.json="fast")
+    2: list<string> deep   (api.json="deep")
+    3: list<string> judge  (api.json="judge")
+}
+
+struct GetModelPoliciesView {
+    1: ModelPolicySetView policies (api.json="policies")
+}
+
+struct UpdateModelPoliciesReq {
+    1: required ModelPolicySetView policies (api.json="policies")
+}
+
+struct UpdateModelPoliciesView {
+    1: ModelPolicySetView policies (api.json="policies")
+}

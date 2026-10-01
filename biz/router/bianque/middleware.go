@@ -815,3 +815,28 @@ func _downloadartifactMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _model_policiesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getmodelpoliciesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatemodelpoliciesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _overviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getusagereportMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

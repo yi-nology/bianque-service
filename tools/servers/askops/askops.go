@@ -149,4 +149,17 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithString("path", mcp.DefaultString("/"),
 			mcp.Description("absolute path to scan (e.g. /, /var, /home); -x stays on one filesystem")),
 	), dirUsageHandler())
+
+	// Go 侧新增（Python 基线无对应，goSideTools 登记）：受审只读命令执行——
+	// 领域专家（mw-ops/db-ops/cicd-ops/obs-ops 等）的域 CLI 采集面。白名单 +
+	// 逐二进制参数守卫 + 结构层注入防线，见 readonly.go。
+	r.Add(mcp.NewTool("run_readonly_command",
+		serverkit.ReadOnly(),
+		mcp.WithDescription(`Run a vetted read-only diagnostic command on the target host (SSH): plain pipelines of allowlisted collect/diagnose CLIs only (redis-cli read commands / kafka-*.sh --describe / rabbitmqctl list_* / mysql -e 'SELECT|SHOW|...' / psql -c 'SELECT|...' / curl GET / docker+kubectl read subcommands / systemctl status...). Shell control characters (; & $() < > newline), non-allowlisted commands and write-side flags are rejected BEFORE execution. stdout only (stderr not captured); output tail-capped (last 400 lines / 32KB) — pipe through head yourself for the head of long listings; exit code parsed into exit_code. timeout cap 60s.`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("command", mcp.Required(),
+			mcp.Description(`read-only command to run, e.g. "redis-cli -h <host> INFO memory | head -40"; one plain pipeline (single quotes for args with spaces)`)),
+		mcp.WithString("timeout_seconds", mcp.DefaultString("30"),
+			mcp.Description("per-run budget in seconds, clamped to 5-60 (default 30)")),
+	), readonlyHandler())
 }

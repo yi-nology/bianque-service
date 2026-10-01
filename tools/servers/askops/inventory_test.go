@@ -192,7 +192,7 @@ func TestCommandTablesVerbatimFromPython(t *testing.T) {
 }
 
 // goSideTools Go 侧新增工具（Python 基线无对应，描述豁免逐字 tripwire）：登记制防漂移。
-var goSideTools = map[string]bool{"get_dir_usage": true}
+var goSideTools = map[string]bool{"get_dir_usage": true, "run_readonly_command": true}
 
 // ---- Python 风格渲染：repr 列表 / repr 字符串 ----
 
@@ -461,6 +461,7 @@ func TestRegister(t *testing.T) {
 		"get_network_inventory", "get_security_inventory",
 		"get_performance_snapshot", "get_logs", "get_processes",
 		"probe_host", "get_listening_ports", "get_dir_usage",
+		"run_readonly_command",
 	}
 	if len(metas) != len(wantNames) {
 		t.Fatalf("注册 %d 个工具, want %d", len(metas), len(wantNames))

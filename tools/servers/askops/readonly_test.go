@@ -1,0 +1,297 @@
+// run_readonly_command 测试：验证层（结构 + 逐二进制语义）表驱动全量用例、
+// handler 行为（退出码标记解析 / 尾部截断 / 超时形态 / 拒绝不触执行器）。
+package askops
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// TestValidateReadonly 守卫面全量用例：accepted 必须放行、rejected 必须拒绝
+//（拒绝串不钉死文案，只断言非空——文案演进不锁测试）。
+func TestValidateReadonly(t *testing.T) {
+	accepted := []string{
+		// 域 CLI（四领域包的采集面）
+		"redis-cli -h cache01 INFO memory",
+		"redis-cli -h cache01 -p 6380 -a 'secret word' SLOWLOG GET 20",
+		"redis-cli INFO stats | grep -E 'keyspace|evicted'",
+		"redis-cli --bigkeys",
+		"redis-cli -h cache01 CONFIG GET maxmemory",
+		"redis-cli -h cache01 CLUSTER INFO",
+		"redis-cli -h cache01 MEMORY USAGE mykey",
+		"kafka-consumer-groups.sh --bootstrap-server bs01:9092 --describe --group pay",
+		"/opt/kafka/bin/kafka-topics.sh --bootstrap-server bs01:9092 --describe --topic orders",
+		"kafka-topics.sh --list --bootstrap-server bs01:9092",
+		"kafka-log-dirs.sh --bootstrap-server bs01:9092 --describe --topic-list orders",
+		"rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers",
+		"rabbitmq-diagnostics cluster_status",
+		"mysql -h db01 -e 'SELECT @@max_connections'",
+		"mysql -h db01 --execute='SHOW GLOBAL STATUS LIKE \"Threads%\"'",
+		"mysql -e 'explain SELECT * FROM t WHERE id=1'",
+		"mysqladmin -h db01 processlist",
+		"psql -h pg01 -c 'SELECT count(*) FROM pg_stat_activity'",
+		"psql -h pg01 --command='SHOW max_connections'",
+		"psql -c 'with x as (select 1) select * from x'",
+		"curl -s https://prom.example.com/api/v1/targets",
+		"curl -s -k -H 'Accept: application/json' https://harbor.example.com/api/v2.0/health",
+		"curl -sm 5 http://localhost:9090/-/healthy",
+		"docker ps --format '{{.Names}}'",
+		"docker logs --tail 100 my-container",
+		"docker inspect redis01",
+		"docker network ls",
+		"kubectl get pods -A",
+		"kubectl --context prod describe pod api-7d9",
+		"kubectl logs -f api-7d9 -c app",
+		"kubectl top nodes",
+		"argocd app list",
+		"argocd app get my-app",
+		"argocd app diff my-app",
+		"gitlab-runner list",
+		"gitlab-runner status",
+		// 主机层只读
+		"systemctl status redis",
+		"systemctl is-active docker",
+		"journalctl -u redis -p err --since '1 hour ago' --no-pager | tail -30",
+		"df -h /var/lib/docker",
+		"du -x -d 1 -k /var | sort -rn | head -20",
+		"ss -tlnp | grep 6379",
+		"openssl s_client -connect harbor.example.com:443 | openssl x509 -noout -enddate",
+		"ip -br addr",
+		"sysctl net.ipv4.tcp_tw_reuse",
+		"ps -eo pid,user,%cpu,cmd --sort=-%cpu | head -11",
+		"echo hello",
+		"cat /etc/os-release",
+		// sudo 前缀与绝对路径
+		"sudo redis-cli INFO replication",
+		"/usr/bin/redis-cli INFO replication",
+		// 引号内管道符不应分段
+		`grep 'a|b' /var/log/app.log`,
+	}
+	rejected := map[string]string{
+		// 结构层
+		"cat /etc/passwd; rm -rf /":            "分号",
+		"cat a && cat b":                       "与号",
+		"cat `whoami`":                         "反引号",
+		"cat $(whoami)":                        "命令替换",
+		"echo pwned > /etc/passwd":             "重定向",
+		"mysql -h db01 -e 'SELECT 1' < f":      "输入重定向",
+		"cat a\nrm -rf /":                      "换行",
+		"ls || echo x":                         "空管道段",
+		"| grep x":                             "首段为空",
+		"grep x |":                             "尾段为空",
+		`(redis-cli FLUSHALL)`:                 "子壳",
+		"ls \\":                                "行接续",
+		`grep 'unterminated`:                   "未闭合引号",
+		// 白名单外
+		"rm -rf /":                             "删除",
+		"awk 'BEGIN{system(\"rm -rf /\")}' f":  "awk system",
+		"sed -i s/a/b/ /etc/hosts":             "sed 写",
+		"find / -name x -delete":               "find 删除",
+		"find / -name x -exec rm {} ;":         "find exec",
+		"xargs rm":                             "xargs",
+		"nc -z host 22":                        "nc",
+		"python3 -c 'print(1)'":                "解释器",
+		"sh -c 'redis-cli INFO'":               "sh",
+		"wget http://x/y":                      "wget",
+		"env":                                  "env 泄密面",
+		"chmod +x x":                           "chmod",
+		"kill -9 123":                          "kill",
+		"tcpdump -i any":                       "tcpdump",
+		"mount -o remount,rw /":                "mount",
+		// 域 CLI 写形态
+		"redis-cli FLUSHALL":                   "redis 清库",
+		"redis-cli -h cache01 CONFIG SET maxmemory 1G": "redis 写配置",
+		"redis-cli -h cache01 KEYS *":          "redis KEYS",
+		"redis-cli SHUTDOWN":                   "redis 关停",
+		"redis-cli -h cache01 REPLICAOF no one": "redis 提权切主",
+		"redis-cli EVAL 'return 1' 0":          "redis EVAL",
+		"redis-cli --latency":                  "redis 连续采样",
+		"mysql -h db01 -e 'DELETE FROM users'": "SQL 删除",
+		"mysql -h db01 -e 'SET GLOBAL x=1'":    "SQL SET",
+		"mysql -h db01 -e 'shutdown'":          "SQL 关停",
+		"mysql -h db01 --init-command='SET x=1' -e 'SELECT 1'": "init-command",
+		"mysql -h db01":                        "mysql 无 -e",
+		"psql -c '\\! rm -rf /'":               "psql shell 逃逸",
+		"psql -f dump.sql":                     "psql 脚本文件",
+		"psql -c 'VACUUM FULL t'":              "非只读动词",
+		"curl -X POST https://api.example.com": "curl 写方法",
+		"curl -d 'a=b' https://api.example.com": "curl 数据体",
+		"curl -o /tmp/x https://example.com":   "curl 落盘",
+		"curl file:///etc/shadow":              "curl file 协议",
+		"docker exec redis01 redis-cli FLUSHALL": "docker exec",
+		"docker restart redis01":               "docker 重启",
+		"docker run alpine":                    "docker run",
+		"docker cp a b":                        "docker cp",
+		"kubectl delete pod x":                 "kubectl 删",
+		"kubectl exec -it x -- sh":             "kubectl exec",
+		"kubectl apply -f x.yaml":              "kubectl apply",
+		"argocd app sync my-app":               "argocd sync",
+		"argocd login host":                    "argocd login",
+		"gitlab-runner register":               "runner 注册",
+		"rabbitmqctl stop_app":                 "rabbitmq 停",
+		"rabbitmqctl eval 'x'":                 "rabbitmq eval",
+		"systemctl restart redis":              "systemctl 重启",
+		"journalctl --vacuum-time=1d":          "journal 清理",
+		"sysctl -w net.core.somaxconn=1024":    "sysctl 写",
+		"kafka-consumer-groups.sh --group g --reset-offsets --to-earliest --execute --topic t": "kafka 位点重置",
+		"kafka-topics.sh --create --topic t":   "kafka 建题",
+		"kafka-topics.sh --bootstrap-server b --delete --topic t": "kafka 删题",
+		"kafka-configs.sh --alter --entity-type brokers --entity-name 1": "kafka 改配置",
+		"sudo sudo ls":                         "双层 sudo",
+		"../../usr/bin/redis-cli INFO":         "相对路径穿越",
+	}
+	for _, cmd := range accepted {
+		if err := validateReadonly(cmd); err != nil {
+			t.Errorf("validateReadonly(%q) 应放行，got %v", cmd, err)
+		}
+	}
+	for cmd, why := range rejected {
+		if err := validateReadonly(cmd); err == nil {
+			t.Errorf("validateReadonly(%q) 应拒绝（%s），got 放行", cmd, why)
+		}
+	}
+}
+
+// withExecSingle 注入假单命令执行器：返回预置 stdout，记录收到的脚本串。
+func withExecSingle(t *testing.T, out string, err error) *string {
+	t.Helper()
+	got := new(string)
+	prev := execSingleFn
+	execSingleFn = func(_, script string, _ int) (string, error) {
+		*got = script
+		return out, err
+	}
+	t.Cleanup(func() { execSingleFn = prev })
+	return got
+}
+
+func decodeRO(t *testing.T, text string) runReadonlyPayload {
+	t.Helper()
+	var p runReadonlyPayload
+	if err := json.Unmarshal([]byte(text), &p); err != nil {
+		t.Fatalf("非 RO 形态 JSON: %v\n%s", err, text)
+	}
+	return p
+}
+
+func TestReadonlyHandlerSuccess(t *testing.T) {
+	script := withExecSingle(t, "used_memory:2G\nmaxmemory:4G\n\n__BQ_RC_0\n", nil)
+	text, isErr := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "redis-cli INFO memory",
+	})
+	if isErr {
+		t.Fatalf("应非 isError: %s", text)
+	}
+	p := decodeRO(t, text)
+	if p.Command != "redis-cli INFO memory" || p.Output != "used_memory:2G\nmaxmemory:4G" {
+		t.Fatalf("command/output 不符: %+v", p)
+	}
+	if p.ExitCode == nil || *p.ExitCode != 0 {
+		t.Fatalf("exit_code 应 0: %+v", p)
+	}
+	if p.TimedOut || p.Truncated {
+		t.Fatalf("不应截断/超时: %+v", p)
+	}
+	// 后缀拼接形态：受审命令 + 自有标记（分号不在用户面）
+	if !strings.HasPrefix(*script, "redis-cli INFO memory; echo; echo __BQ_RC_$?") {
+		t.Fatalf("执行脚本形态不符: %q", *script)
+	}
+}
+
+func TestReadonlyHandlerRejectDoesNotExecute(t *testing.T) {
+	script := withExecSingle(t, "should not run", nil)
+	text, isErr := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "redis-cli FLUSHALL",
+	})
+	if isErr {
+		t.Fatalf("业务拒绝应 isError=false: %s", text)
+	}
+	if !strings.Contains(text, `"error"`) {
+		t.Fatalf("应回错误 dict: %s", text)
+	}
+	if *script != "" {
+		t.Fatalf("被拒命令不应触达执行器: %q", *script)
+	}
+}
+
+func TestReadonlyHandlerNonZeroExit(t *testing.T) {
+	withExecSingle(t, "some stdout\n\n__BQ_RC_127\n", nil)
+	text, _ := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "redis-cli INFO memory",
+	})
+	p := decodeRO(t, text)
+	if p.ExitCode == nil || *p.ExitCode != 127 {
+		t.Fatalf("exit_code 应 127: %+v", p)
+	}
+	if p.Output != "some stdout" {
+		t.Fatalf("output 不符: %q", p.Output)
+	}
+}
+
+func TestReadonlyHandlerMissingMarker(t *testing.T) {
+	withExecSingle(t, "", nil) // 本地超时/被杀：无标记
+	text, _ := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "df -h",
+	})
+	p := decodeRO(t, text)
+	if p.ExitCode != nil {
+		t.Fatalf("无标记时 exit_code 应缺省: %+v", p)
+	}
+}
+
+func TestReadonlyHandlerTimeout(t *testing.T) {
+	withExecSingle(t, "", errors.New("SSH batch to h failed: timed out"))
+	text, _ := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "df -h", "timeout_seconds": "5",
+	})
+	p := decodeRO(t, text)
+	if !p.TimedOut || p.Output != "" {
+		t.Fatalf("应回 timed_out 空输出形态: %+v", p)
+	}
+}
+
+func TestReadonlyHandlerTruncation(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 600; i++ {
+		b.WriteString("line-xxxxxxxxxxxx\n")
+	}
+	b.WriteString("__BQ_RC_0\n")
+	withExecSingle(t, b.String(), nil)
+	text, _ := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "journalctl -u x --no-pager",
+	})
+	p := decodeRO(t, text)
+	if !p.Truncated {
+		t.Fatalf("应 truncated: %+v", p)
+	}
+	if got := len(strings.Split(p.Output, "\n")); got != maxOutLines {
+		t.Fatalf("截断后应保 %d 行内容，got %d", maxOutLines, got)
+	}
+	if !strings.HasPrefix(p.Output, "line-") || strings.Contains(p.Output, "__BQ_RC_") {
+		t.Fatalf("截断应保尾部且剥标记: %q…", p.Output[:40])
+	}
+}
+
+func TestReadonlyHandlerBadTimeout(t *testing.T) {
+	text, _ := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "df -h", "timeout_seconds": "abc",
+	})
+	if !strings.Contains(text, "timeout_seconds") {
+		t.Fatalf("应回 timeout_seconds 错误: %s", text)
+	}
+}
+
+func TestTailCapBytes(t *testing.T) {
+	// 行数 ≤400 但字节超限：按字节尾部截断并对齐行首——巨型单行（64KB 的 x）
+	// 被视为半行整体丢弃，只保完整的尾部行。
+	big := strings.Repeat("x", 64*1024) + "\ntail-line\n"
+	got, truncated := tailCap(big)
+	if !truncated {
+		t.Fatal("应 truncated")
+	}
+	if got != "tail-line\n" {
+		t.Fatalf("应对齐行首只保完整尾行, got %q", got)
+	}
+}

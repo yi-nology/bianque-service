@@ -1,0 +1,859 @@
+// run_readonly_command 受审只读命令执行（Go 侧新增，Python 基线无对应——
+// goSideTools 登记）：面向领域专家（mw-ops/db-ops/cicd-ops/obs-ops 等）的
+// 域 CLI 采集面——redis-cli 只读命令族、kafka-*.sh --describe、rabbitmqctl
+// list_*、mysql -e 'SELECT/SHOW/…'、curl GET、docker/kubectl 只读子命令等。
+//
+// 安全模型（双层，任一层独立成立）：
+//  1. 结构层：命令串按 shell 词法拆管道段（引号态感知，引号内 | 不分段），
+//     硬拒命令替换/拼接/重定向/换行/控制字符/行接续反斜杠/子壳前缀——用户
+//     面输入不可能组合出 shell 二次解释；
+//  2. 语义层：每段 argv[0]（可带绝对路径/一层 sudo 前缀）必须在只读白名单，
+//     危险二进制逐个参数受审（redis 只读命令表、SQL 首词表、curl 写旗标黑、
+//     docker/kubectl/systemctl 子命令白、kafka 写操作旗标黑、journalctl
+//     --vacuum 黑等）。
+//
+// 可观测性：退出码经自有后缀 `; echo; echo __BQ_RC_$?` 回传（内核不查 rc），
+// 解析成 exit_code；stdout-only（stderr 不采，Batch 语义）；输出尾部截断
+// （400 行 / 32KB），truncated 如实标注。拒绝与业务错误一律裸 {"error": "..."}
+//（包内约定）。
+package askops
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
+)
+
+// ---- 词法：引号态感知的管道分段与 argv 切分 ----
+
+// splitPipeline 按未加引号的 | 切管道段。引号态：单引号全字面；双引号内 \ 转义；
+// 未闭合引号 / 空段报错。
+func splitPipeline(cmd string) ([]string, error) {
+	var segs []string
+	var b strings.Builder
+	var inSingle, inDouble bool
+	flush := func() error {
+		s := strings.TrimSpace(b.String())
+		if s == "" {
+			return fmt.Errorf("empty pipeline segment")
+		}
+		segs = append(segs, s)
+		b.Reset()
+		return nil
+	}
+	runes := []rune(cmd)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case inSingle:
+			if r == '\'' {
+				inSingle = false
+			}
+			b.WriteRune(r)
+		case inDouble:
+			if r == '\\' && i+1 < len(runes) {
+				b.WriteRune(r)
+				b.WriteRune(runes[i+1])
+				i++
+				continue
+			}
+			if r == '"' {
+				inDouble = false
+			}
+			b.WriteRune(r)
+		default:
+			switch r {
+			case '\'':
+				inSingle = true
+				b.WriteRune(r)
+			case '"':
+				inDouble = true
+				b.WriteRune(r)
+			case '|':
+				if err := flush(); err != nil {
+					return nil, err
+				}
+			default:
+				b.WriteRune(r)
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("unterminated quote in command")
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return segs, nil
+}
+
+// splitArgv 单段切 argv：空白分隔，引号成组并剥引号（双引号内 \"→"、\\→\，
+// 其余 \x 保留两字符；引号外 \ 转义下一字符）。引号闭合已由 splitPipeline 保证。
+func splitArgv(seg string) ([]string, error) {
+	var argv []string
+	var b strings.Builder
+	inSingle, inDouble := false, false
+	flushTok := func() {
+		if b.Len() > 0 {
+			argv = append(argv, b.String())
+			b.Reset()
+		}
+	}
+	runes := []rune(seg)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case inSingle:
+			if r == '\'' {
+				inSingle = false
+			} else {
+				b.WriteRune(r)
+			}
+		case inDouble:
+			if r == '\\' && i+1 < len(runes) {
+				n := runes[i+1]
+				if n == '"' || n == '\\' {
+					b.WriteRune(n)
+				} else {
+					b.WriteRune(r)
+					b.WriteRune(n)
+				}
+				i++
+				continue
+			}
+			if r == '"' {
+				inDouble = false
+			} else {
+				b.WriteRune(r)
+			}
+		default:
+			switch {
+			case r == '\'':
+				inSingle = true
+			case r == '"':
+				inDouble = true
+			case r == '\\':
+				if i+1 >= len(runes) {
+					return nil, fmt.Errorf("trailing backslash in command")
+				}
+				b.WriteRune(runes[i+1])
+				i++
+			case r == ' ' || r == '\t':
+				flushTok()
+			default:
+				b.WriteRune(r)
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("unterminated quote in command")
+	}
+	flushTok()
+	return argv, nil
+}
+
+// ---- 结构层守卫 ----
+
+// structuralReject 硬拒清单：任何命中即整体拒绝（管道 | 是唯一允许的组合形态，
+// 由 splitPipeline 拆段后逐段受审）。行接续反斜杠会污染后缀拼接，一并拒绝。
+func structuralReject(cmd string) string {
+	for _, bad := range []string{"\n", "\r", ";", "&", "`", "$(", "<", ">"} {
+		if strings.Contains(cmd, bad) {
+			return fmt.Sprintf("forbidden sequence %q (injection guard: only plain pipelines are accepted)", bad)
+		}
+	}
+	for _, r := range cmd {
+		if r < 0x20 || r == 0x7f {
+			return "control character in command (injection guard)"
+		}
+	}
+	if strings.HasSuffix(strings.TrimSpace(cmd), "\\") {
+		return "trailing backslash (line continuation) rejected"
+	}
+	return ""
+}
+
+// ---- 语义层：白名单与逐二进制守卫 ----
+
+// plainReadCmds 无参守卫的只读命令集（basename 匹配）。不入表的有明确理由：
+// awk(system())、sed(-i)、find(-exec/-delete)、xargs(执行任意命令)、nc/telnet
+//（建连）、tcpdump（抓包面）、env/printenv（泄密面）、一切解释器与写类工具。
+var plainReadCmds = map[string]bool{
+	// 观测与文本处理
+	"cat": true, "head": true, "tail": true, "grep": true, "egrep": true, "fgrep": true,
+	"sort": true, "uniq": true, "wc": true, "cut": true, "tr": true, "jq": true,
+	"echo": true, "stat": true, "file": true, "md5sum": true, "sha256sum": true,
+	"basename": true, "dirname": true,
+	// 主机资源与进程
+	"ps": true, "free": true, "uptime": true, "df": true, "du": true, "ls": true,
+	"iostat": true, "vmstat": true, "sar": true, "dmesg": true, "lsmod": true,
+	"lsof": true, "ss": true, "netstat": true,
+	// 网络诊断
+	"ping": true, "ping6": true, "dig": true, "nslookup": true, "host": true,
+	"ethtool": true, "findmnt": true,
+	// 存储/平台只读
+	"lsblk": true, "blkid": true, "vgdisplay": true, "lvdisplay": true, "pvdisplay": true,
+	"sestatus": true, "getenforce": true, "nkvers": true,
+	// 系统事实
+	"uname": true, "hostname": true, "date": true, "id": true, "whoami": true, "w": true,
+	"timedatectl": true,
+}
+
+// firstPositional 找首个非旗标 token（跳过值接旗标与其值）。返回 token 与下标。
+func firstPositional(argv []string, valueFlags map[string]bool) (string, int) {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if strings.HasPrefix(t, "-") && t != "-" {
+			if valueFlags[t] {
+				i++
+			}
+			continue
+		}
+		return t, i
+	}
+	return "", -1
+}
+
+// sqlFirstWord SQL 语句首词（大写化，剥前导空白/括号与 -- 注释行）。
+func sqlFirstWord(v string) string {
+	s := strings.TrimSpace(v)
+	s = strings.TrimLeft(s, "( \t")
+	if strings.HasPrefix(s, "--") {
+		if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+			s = strings.TrimLeft(strings.TrimSpace(s[idx+1:]), "( \t")
+		}
+	}
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimRight(fields[0], ";("))
+}
+
+// sqlReadVerbs 只读 SQL 首词表（mysql/psql 共用；ANALYZE TABLE 更新统计、
+// SET/CALL/源文件形态一律表外拒绝）。
+var sqlReadVerbs = map[string]bool{
+	"SELECT": true, "SHOW": true, "WITH": true, "EXPLAIN": true,
+	"DESCRIBE": true, "DESC": true,
+}
+
+// extractFlagValue 取旗标值：形如 `-e VALUE` / `--execute VALUE`（flagValue 形）
+// 或 `--execute=VALUE`（flagEq 形）。多见取首个，未见返回空。
+func extractFlagValue(argv []string, flagValue, flagEq []string) string {
+	for i := 1; i < len(argv); i++ {
+		for _, f := range flagValue {
+			if argv[i] == f && i+1 < len(argv) {
+				return argv[i+1]
+			}
+		}
+		for _, f := range flagEq {
+			if strings.HasPrefix(argv[i], f+"=") {
+				return strings.TrimPrefix(argv[i], f+"=")
+			}
+		}
+	}
+	return ""
+}
+
+// guardedBins 危险二进制的参数守卫：返回 "" 放行，非空为拒绝原因。
+var guardedBins = map[string]func(argv []string) string{
+	"redis-cli":            redisCliGuard,
+	"mysql":                mysqlGuard,
+	"mysqladmin":           mysqladminGuard,
+	"psql":                 psqlGuard,
+	"curl":                 curlGuard,
+	"docker":               dockerGuard,
+	"podman":               dockerGuard,
+	"kubectl":              kubectlGuard,
+	"argocd":               argocdGuard,
+	"gitlab-runner":        gitlabRunnerGuard,
+	"rabbitmqctl":          rabbitmqctlGuard,
+	"rabbitmq-diagnostics": rabbitmqDiagnosticsGuard,
+	"systemctl":            systemctlGuard,
+	"journalctl":           journalctlGuard,
+	"sysctl":               sysctlGuard,
+	"openssl":              opensslGuard,
+	"ip":                   ipGuard,
+}
+
+var kafkaBinRe = regexp.MustCompile(`^kafka-(consumer-groups|topics|log-dirs|get-offsets|broker-api-versions|configs)\.sh$`)
+
+// validateSegment 单管道段受审：argv[0] 白名单 + 逐二进制守卫。允许一层 sudo
+// 前缀（只读语义不因提权改变，SSH 用户本就持有其权限面）与绝对路径（basename
+// 必须命中白名单）。
+func validateSegment(seg string) string {
+	if strings.HasPrefix(seg, "(") {
+		return "subshell syntax rejected (injection guard)"
+	}
+	argv, err := splitArgv(seg)
+	if err != nil {
+		return err.Error()
+	}
+	if len(argv) == 0 {
+		return "empty segment"
+	}
+	if argv[0] == "sudo" {
+		argv = argv[1:]
+		if len(argv) == 0 {
+			return "sudo without command"
+		}
+	}
+	if strings.Contains(argv[0], "..") || strings.HasPrefix(argv[0], "~") {
+		return fmt.Sprintf("suspicious command path %q rejected", argv[0])
+	}
+	bin := path.Base(argv[0])
+	if kafkaBinRe.MatchString(bin) {
+		return kafkaGuard(bin, argv)
+	}
+	if guard, ok := guardedBins[bin]; ok {
+		if r := guard(argv); r != "" {
+			return bin + ": " + r
+		}
+		return ""
+	}
+	if plainReadCmds[bin] {
+		return ""
+	}
+	return fmt.Sprintf("command %q is not in the read-only allowlist", bin)
+}
+
+// validateReadonly 命令串整体受审入口。
+func validateReadonly(cmd string) error {
+	if strings.TrimSpace(cmd) == "" {
+		return fmt.Errorf("command is empty")
+	}
+	if r := structuralReject(cmd); r != "" {
+		return fmt.Errorf("%s", r)
+	}
+	segs, err := splitPipeline(cmd)
+	if err != nil {
+		return err
+	}
+	for _, seg := range segs {
+		if r := validateSegment(seg); r != "" {
+			return fmt.Errorf("rejected: %s", r)
+		}
+	}
+	return nil
+}
+
+// ---- 各二进制守卫 ----
+
+var redisValueFlags = map[string]bool{
+	"-h": true, "-p": true, "-a": true, "-n": true, "-u": true, "-s": true,
+	"--host": true, "--port": true, "--pass": true, "--user": true, "--uri": true, "--socket": true,
+}
+
+// redis 只读命令表：裸读命令 + 嵌套读子命令。KEYS 不入表（O(N) 生产危害，
+// SCAN/--bigkeys 覆盖）；FLUSH*/CONFIG SET/REPLICAOF/SHUTDOWN/EVAL 等写命令
+// 天然被表外拒绝。
+var redisBareReads = map[string]bool{
+	"INFO": true, "PING": true, "DBSIZE": true, "TIME": true, "SCAN": true,
+	"GET": true, "MGET": true, "TTL": true, "PTTL": true, "TYPE": true, "EXISTS": true,
+	"STRLEN": true, "HGETALL": true, "HKEYS": true, "HVALS": true, "HLEN": true, "HMGET": true,
+	"SMEMBERS": true, "SCARD": true, "SISMEMBER": true, "LRANGE": true, "LLEN": true, "LINDEX": true,
+	"ZRANGE": true, "ZREVRANGE": true, "ZCARD": true, "ZSCORE": true, "ZCOUNT": true, "ZRANK": true,
+	"RANDOMKEY": true, "ROLE": true, "LASTSAVE": true,
+}
+var redisNestedReads = map[string]map[string]bool{
+	"CONFIG":   {"GET": true},
+	"CLIENT":   {"LIST": true, "INFO": true, "GETNAME": true},
+	"SLOWLOG":  {"GET": true, "LEN": true},
+	"LATENCY":  {"HISTORY": true, "LATEST": true, "DOCTOR": true},
+	"CLUSTER":  {"INFO": true, "NODES": true, "SLOTS": true, "MYID": true, "COUNT-KEYS-IN-SLOT": true},
+	"SENTINEL": {"MASTERS": true, "MASTER": true, "SLAVES": true, "REPLICAS": true, "SENTINELS": true, "GET-MASTER-ADDR-BY-NAME": true},
+	"MEMORY":   {"USAGE": true, "DOCTOR": true, "STATS": true},
+	"OBJECT":   {"ENCODING": true, "FREQ": true, "IDLETIME": true, "REFCOUNT": true, "HELP": true},
+	"COMMAND":  {"COUNT": true, "DOCS": true, "INFO": true, "GETKEYS": true},
+	"ACL":      {"WHOAMI": true, "CAT": true},
+	"XINFO":    {"GROUPS": true, "STREAMS": true, "CONSUMERS": true},
+}
+
+// redisCliGuard：首个非旗标 token 为 redis 命令词，查只读表；无命令词时仅放行
+// 终止型采样旗标（--bigkeys/--hotkeys，SCAN 循环有界）。--latency/--stat 族
+// 连续采样不终止，不入表。
+func redisCliGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		switch argv[i] {
+		case "--bigkeys", "--hotkeys":
+			continue
+		case "--latency", "--latency-history", "--latency-dist", "--stat", "--monitor":
+			return "continuous sampling mode rejected (use INFO / SLOWLOG / --bigkeys instead)"
+		}
+	}
+	cmd, idx := firstPositional(argv, redisValueFlags)
+	if cmd == "" {
+		for i := 1; i < len(argv); i++ {
+			if argv[i] == "--bigkeys" || argv[i] == "--hotkeys" {
+				return ""
+			}
+		}
+		return "no redis command given"
+	}
+	cmd = strings.ToUpper(cmd)
+	if redisBareReads[cmd] {
+		return ""
+	}
+	if subs, ok := redisNestedReads[cmd]; ok {
+		if idx+1 < len(argv) && subs[strings.ToUpper(argv[idx+1])] {
+			return ""
+		}
+		return fmt.Sprintf("%s requires a read subcommand, got %q", cmd, argv[idx+1])
+	}
+	return fmt.Sprintf("redis command %q is not read-only", cmd)
+}
+
+// mysqlGuard：只接受显式只读语句（-e/--execute），拒绝 --init-command 与文件形态。
+func mysqlGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if strings.HasPrefix(t, "--init") {
+			return fmt.Sprintf("flag %q rejected (init command execution)", t)
+		}
+	}
+	sql := extractFlagValue(argv, []string{"-e", "--execute"}, []string{"--execute"})
+	if sql == "" {
+		return "requires an explicit read-only statement via -e/--execute (first word: " + keyList(sqlReadVerbs) + ")"
+	}
+	if w := sqlFirstWord(sql); !sqlReadVerbs[w] {
+		return fmt.Sprintf("statement must start with a read-only SQL verb (%s), got %q", keyList(sqlReadVerbs), w)
+	}
+	return ""
+}
+
+var mysqladminValueFlags = map[string]bool{
+	"-h": true, "-P": true, "-u": true, "-p": true,
+	"--host": true, "--port": true, "--user": true, "--password": true,
+}
+
+func mysqladminGuard(argv []string) string {
+	subs := map[string]bool{"processlist": true, "status": true, "variables": true, "version": true, "ping": true, "extended-status": true}
+	sub, _ := firstPositional(argv, mysqladminValueFlags)
+	if sub == "" || !subs[strings.ToLower(sub)] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+// psqlGuard：只接受 -c/--command 显式只读语句；拒绝 -f 脚本文件与 \ 反斜杠
+// 元命令（含 \! shell 逃逸）。
+func psqlGuard(argv []string) string {
+	verbs := cloneMap(sqlReadVerbs)
+	verbs["TABLE"] = true
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "-f" || argv[i] == "--file" {
+			return "-f (script file) rejected"
+		}
+	}
+	sql := extractFlagValue(argv, []string{"-c", "--command"}, []string{"--command"})
+	if sql == "" {
+		return "requires an explicit read-only statement via -c/--command (first word: " + keyList(verbs) + ")"
+	}
+	if strings.HasPrefix(strings.TrimSpace(sql), `\`) {
+		return `meta-commands (leading backslash, incl. \! shell escape) rejected`
+	}
+	if w := sqlFirstWord(sql); !verbs[w] {
+		return fmt.Sprintf("statement must start with a read-only SQL verb (%s), got %q", keyList(verbs), w)
+	}
+	return ""
+}
+
+// curl 写形态旗标：方法改写/数据体/落盘/配置文件/cookie 写入。
+var curlExactWriteFlags = map[string]bool{
+	"-T": true, "-X": true, "-o": true, "-O": true, "-K": true, "-c": true,
+	"-d": true, "-F": true,
+	"--request": true, "--output": true, "--remote-name": true, "--config": true,
+	"--cookie-jar": true, "--netrc-file": true, "--upload-file": true,
+}
+
+var curlWriteFlagPrefixes = []string{"--data", "--form", "--post", "--upload"}
+
+func curlGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if curlExactWriteFlags[t] {
+			return fmt.Sprintf("write-side flag %q rejected (GET-style probes only)", t)
+		}
+		if strings.HasPrefix(t, "-X") && len(t) > 2 {
+			return fmt.Sprintf("write-side flag %q rejected (GET-style probes only)", t)
+		}
+		for _, p := range curlWriteFlagPrefixes {
+			if strings.HasPrefix(t, p) {
+				return fmt.Sprintf("write-side flag %q rejected (GET-style probes only)", t)
+			}
+		}
+		if strings.Contains(t, "://") && !strings.HasPrefix(t, "http://") && !strings.HasPrefix(t, "https://") {
+			return fmt.Sprintf("non-http(s) URL %q rejected", t)
+		}
+	}
+	return ""
+}
+
+func dockerGuard(argv []string) string {
+	valueFlags := map[string]bool{
+		"--host": true, "-H": true, "--context": true, "--format": true, "--filter": true,
+		"-f": true, "--since": true, "--until": true, "--tail": true, "--last": true,
+	}
+	flat := map[string]bool{
+		"ps": true, "images": true, "logs": true, "inspect": true, "stats": true,
+		"version": true, "info": true, "top": true, "events": true, "port": true,
+		"history": true, "diff": true,
+	}
+	nested := map[string]map[string]bool{
+		"network": {"ls": true, "inspect": true},
+		"volume":  {"ls": true, "inspect": true},
+		"system":  {"info": true, "version": true, "df": true},
+	}
+	sub, idx := firstPositional(argv, valueFlags)
+	if sub == "" {
+		return "requires a read-only subcommand (ps/logs/inspect/stats/…)"
+	}
+	if flat[sub] {
+		return ""
+	}
+	if subs, ok := nested[sub]; ok {
+		if idx+1 < len(argv) && !strings.HasPrefix(argv[idx+1], "-") && subs[argv[idx+1]] {
+			return ""
+		}
+		return sub + " requires a read-only sub-subcommand (ls/inspect)"
+	}
+	return fmt.Sprintf("subcommand %q is not read-only (exec/run/… rejected)", sub)
+}
+
+func kubectlGuard(argv []string) string {
+	valueFlags := map[string]bool{
+		"--context": true, "--namespace": true, "-n": true, "--cluster": true, "--user": true,
+		"--kubeconfig": true, "--selector": true, "-l": true, "--field-selector": true,
+		"--output": true, "-o": true, "--container": true, "-c": true, "--sort-by": true,
+		"--since": true, "--tail": true, "--limit": true, "--chunk-size": true,
+	}
+	flat := map[string]bool{
+		"get": true, "describe": true, "logs": true, "top": true, "explain": true,
+		"api-resources": true, "api-versions": true, "version": true, "diff": true, "cluster-info": true,
+	}
+	sub, idx := firstPositional(argv, valueFlags)
+	if sub == "" {
+		return "requires a read-only subcommand (get/describe/logs/top/…)"
+	}
+	if flat[sub] {
+		return ""
+	}
+	if sub == "config" && idx+1 < len(argv) && argv[idx+1] == "view" {
+		return ""
+	}
+	return fmt.Sprintf("subcommand %q is not read-only (exec/apply/delete/… rejected)", sub)
+}
+
+func argocdGuard(argv []string) string {
+	sub, idx := firstPositional(argv, map[string]bool{"--server": true, "--port-forward-namespace": true})
+	switch sub {
+	case "version":
+		return ""
+	case "app":
+		appSubs := map[string]bool{"list": true, "get": true, "diff": true, "history": true, "manifests": true}
+		if idx+1 < len(argv) && appSubs[argv[idx+1]] {
+			return ""
+		}
+		return "app requires list/get/diff/history/manifests (sync/rollback/restart are change actions)"
+	case "":
+		return "requires a read-only subcommand (version / app list|get|diff)"
+	}
+	return fmt.Sprintf("subcommand %q is not read-only", sub)
+}
+
+func gitlabRunnerGuard(argv []string) string {
+	subs := map[string]bool{"list": true, "status": true, "verify": true, "version": true, "check": true}
+	sub, _ := firstPositional(argv, nil)
+	if sub == "" || !subs[sub] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+var rabbitValueFlags = map[string]bool{"-n": true, "--node": true, "-q": true, "--quiet": true, "--longnames": true}
+
+func rabbitmqctlGuard(argv []string) string {
+	subs := map[string]bool{
+		"status": true, "cluster_status": true, "environment": true,
+		"list_queues": true, "list_connections": true, "list_channels": true,
+		"list_exchanges": true, "list_users": true, "list_vhosts": true,
+		"list_policies": true, "list_operator_policies": true,
+	}
+	sub, _ := firstPositional(argv, rabbitValueFlags)
+	if sub == "" || !subs[sub] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+func rabbitmqDiagnosticsGuard(argv []string) string {
+	subs := map[string]bool{
+		"cluster_status": true, "is_running": true, "check_running": true,
+		"check_port_connectivity": true, "check_virtual_hosts": true,
+		"listeners": true, "consumers": true, "queue_state": true,
+		"check_local_alarms": true, "node_health_check": true,
+	}
+	sub, _ := firstPositional(argv, rabbitValueFlags)
+	if sub == "" || !subs[sub] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+func systemctlGuard(argv []string) string {
+	subs := map[string]bool{
+		"status": true, "is-active": true, "is-enabled": true, "is-failed": true,
+		"show": true, "cat": true, "list-units": true, "list-unit-files": true,
+		"list-timers": true, "list-sockets": true, "list-dependencies": true, "list-jobs": true,
+	}
+	valueFlags := map[string]bool{"--host": true, "-H": true, "--type": true, "--state": true, "--property": true, "-p": true}
+	sub, _ := firstPositional(argv, valueFlags)
+	if sub == "" || !subs[sub] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+func journalctlGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		if strings.HasPrefix(argv[i], "--vacuum") {
+			return "--vacuum* deletes journal files (maintenance op, not read-only)"
+		}
+	}
+	return ""
+}
+
+func sysctlGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "-w" || argv[i] == "--write" {
+			return "-w/--write mutates kernel parameters (rejected)"
+		}
+	}
+	return ""
+}
+
+func opensslGuard(argv []string) string {
+	subs := map[string]bool{"s_client": true, "x509": true, "version": true, "verify": true}
+	valueFlags := map[string]bool{"-connect": true, "-servername": true, "-CAfile": true, "-cert": true, "-key": true}
+	sub, _ := firstPositional(argv, valueFlags)
+	if sub == "" || !subs[sub] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+func ipGuard(argv []string) string {
+	subs := map[string]bool{"addr": true, "link": true, "route": true, "neigh": true, "rule": true, "maddr": true}
+	sub, _ := firstPositional(argv, nil)
+	if sub == "" || !subs[sub] {
+		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+// kafkaGuard kafka 脚本族：读旗标必须显式，写旗标黑名单拦截。
+func kafkaGuard(bin string, argv []string) string {
+	kind := strings.TrimSuffix(strings.TrimPrefix(bin, "kafka-"), ".sh")
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		switch kind {
+		case "consumer-groups":
+			if t == "--reset-offsets" || t == "--execute" || t == "--delete-offsets" {
+				return fmt.Sprintf("flag %q changes consumer state (rejected)", t)
+			}
+		case "topics":
+			if t == "--create" || t == "--alter" || t == "--delete" {
+				return fmt.Sprintf("flag %q mutates topics (rejected)", t)
+			}
+		case "configs":
+			if t == "--alter" || t == "--add" || t == "--delete" {
+				return fmt.Sprintf("flag %q mutates configs (rejected)", t)
+			}
+		}
+	}
+	switch kind {
+	case "consumer-groups":
+		if !hasFlag(argv, "--describe", "--list", "--state") {
+			return "requires --describe/--list/--state"
+		}
+	case "topics":
+		if !hasFlag(argv, "--describe", "--list") {
+			return "requires --describe/--list"
+		}
+	case "log-dirs":
+		if !hasFlag(argv, "--describe") {
+			return "requires --describe"
+		}
+	case "configs":
+		if !hasFlag(argv, "--describe", "--all") {
+			return "requires --describe"
+		}
+	}
+	return ""
+}
+
+func hasFlag(argv []string, flags ...string) bool {
+	for i := 1; i < len(argv); i++ {
+		for _, f := range flags {
+			if argv[i] == f {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// keyList map 键排序串（错误信息可复现；false 值条目跳过）。
+func keyList(m map[string]bool) string {
+	keys := make([]string, 0, len(m))
+	for k, v := range m {
+		if v {
+			keys = append(keys, k)
+		}
+	}
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
+		}
+	}
+	return strings.Join(keys, "/")
+}
+
+func cloneMap(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// ---- 执行与结果 ----
+
+// rcMarker 退出码回传标记。后缀 `; echo; echo __BQ_RC_$?` 里的分号与 $? 在
+// 受审命令之外、由本工具拼接，不构成注入面；前置裸 echo 保证标记恒在行首。
+const rcMarker = "__BQ_RC_"
+
+var rcLineRe = regexp.MustCompile(`(?m)^__BQ_RC_(-?\d+)\s*$`)
+
+// 输出上限：尾部截断（错误尾部对排障更有价值；长清单由调用方自行 pipe
+// head/tail 控量）。
+const (
+	maxOutBytes = 32 * 1024
+	maxOutLines = 400
+)
+
+// execSingleFn 执行槽位（可注入）：host 上一条命令，返回 stdout。timeout 上限
+// 60s 由 Batch/BatchLocal 的总预算钳制（min(timeout*1, 60)）。
+var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
+	if isLocalFn(host) {
+		outs := sshx.BatchLocal(host, []string{script}, timeoutSec)
+		return outs[0], nil
+	}
+	conn, err := dialFn(host, timeoutSec)
+	if err != nil {
+		return "", fmt.Errorf("SSH batch to %s failed: %v", host, err)
+	}
+	defer func() { _ = conn.Close() }()
+	outs, err := conn.Batch(host, []string{script}, timeoutSec, sshx.BatchDelim)
+	if err != nil {
+		return "", err
+	}
+	return outs[0], nil
+}
+
+// runReadonlyPayload run_readonly_command 的成功形态。
+type runReadonlyPayload struct {
+	Command   string `json:"command"`
+	Output    string `json:"output"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	Truncated bool   `json:"truncated"`
+	TimedOut  bool   `json:"timed_out,omitempty"`
+}
+
+// readonlyHandler run_readonly_command：受审 → 拼标记后缀 → 执行 → 解析退出码
+// 与尾部截断。超时（错误串含 "timed out"）回 timed_out 形态，其余错误走裸
+// {"error": ...}（包内约定）。
+func readonlyHandler() server.ToolHandlerFunc {
+	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		host, err := req.RequireString("host")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		cmd := req.GetString("command", "")
+		if verr := validateReadonly(cmd); verr != nil {
+			return mcp.NewToolResultText(errText(verr.Error())), nil
+		}
+		if cerr := checkHostFn(host); cerr != nil {
+			return mcp.NewToolResultText(errText(cerr.Error())), nil
+		}
+		timeout := 30
+		if ts := strings.TrimSpace(req.GetString("timeout_seconds", "")); ts != "" {
+			n, perr := strconv.Atoi(ts)
+			if perr != nil {
+				return mcp.NewToolResultText(errText("invalid timeout_seconds (integer 5-60 expected)")), nil
+			}
+			timeout = min(max(n, 5), 60)
+		}
+		script := strings.TrimSpace(cmd) + "; echo; echo " + rcMarker + "$?"
+		out, xerr := execSingleFn(host, script, timeout)
+		if xerr != nil {
+			if strings.Contains(xerr.Error(), "timed out") {
+				return mcp.NewToolResultText(marshalStr(runReadonlyPayload{
+					Command: strings.TrimSpace(cmd), TimedOut: true,
+				})), nil
+			}
+			return mcp.NewToolResultText(errText(xerr.Error())), nil
+		}
+		exitCode, out := parseRCMarker(out)
+		out, truncated := tailCap(out)
+		return mcp.NewToolResultText(marshalStr(runReadonlyPayload{
+			Command: strings.TrimSpace(cmd), Output: out, ExitCode: exitCode, Truncated: truncated,
+		})), nil
+	}
+}
+
+// parseRCMarker 剥最后一行 __BQ_RC_N 标记，返回退出码（缺失为 nil）与余下输出。
+func parseRCMarker(out string) (*int, string) {
+	locs := rcLineRe.FindAllStringIndex(out, -1)
+	if len(locs) == 0 {
+		return nil, out
+	}
+	loc := locs[len(locs)-1]
+	n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(out[loc[0]:loc[1]]), rcMarker))
+	if err != nil {
+		return nil, out
+	}
+	return &n, strings.TrimRight(out[:loc[0]]+out[loc[1]:], "\n")
+}
+
+// tailCap 尾部截断：先按行（≤400 行内容，trailing \n 的行终止形态保留），
+// 再按字节（≤32KB，字节截断后从下一行首对齐——半行丢弃）。
+func tailCap(out string) (string, bool) {
+	if len(out) <= maxOutBytes && strings.Count(out, "\n") <= maxOutLines {
+		return out, false
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) > maxOutLines {
+		if lines[len(lines)-1] == "" && len(lines) > maxOutLines+1 {
+			lines = append(lines[len(lines)-maxOutLines-1:len(lines)-1], "")
+		} else {
+			lines = lines[len(lines)-maxOutLines:]
+		}
+	}
+	s := strings.Join(lines, "\n")
+	if len(s) > maxOutBytes {
+		s = s[len(s)-maxOutBytes:]
+		if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+			s = s[idx+1:]
+		}
+	}
+	return s, true
+}

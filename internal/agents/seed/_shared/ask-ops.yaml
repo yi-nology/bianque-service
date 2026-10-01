@@ -9,8 +9,20 @@ prompt_file: _shared/prompts/ask-ops.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
 tools:
+# allow 显式钉死十工具固定清单面：run_readonly_command（受审只读命令，Go 侧新增）
+# 归领域专家（mw-ops/db-ops/cicd-ops/obs-ops 等）的域 CLI 采集面，不进问答 Agent。
 - server: ask-ops
-  allow: []
+  allow:
+  - get_hardware_inventory
+  - get_system_inventory
+  - get_network_inventory
+  - get_security_inventory
+  - get_performance_snapshot
+  - get_logs
+  - get_processes
+  - probe_host
+  - get_listening_ports
+  - get_dir_usage
 - server: platform
   allow: [memory_search]
 dispatch_allow: []

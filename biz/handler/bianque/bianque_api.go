@@ -2581,6 +2581,9 @@ func ListImChannels(ctx context.Context, c *app.RequestContext) {
 		resp.Items = append(resp.Items, &im.ImChannelStatusView{
 			ID: ch.Slug, Kind: ch.Kind, Running: ch.Running,
 			Entry: ch.Entry, Host: ch.Host, Expert: ch.Expert,
+			Enabled: ch.Enabled, GroupRouting: ch.GroupRouting,
+			CredentialRef: ch.CredentialRef, Source: ch.Source,
+			Error: ch.Error, Fixed: ch.Fixed,
 		})
 	}
 	c.JSON(consts.StatusOK, resp)
@@ -3138,4 +3141,94 @@ func oidcRedirectURI(c *app.RequestContext) string {
 		scheme = "http"
 	}
 	return scheme + "://" + string(c.Request.Host()) + "/api/v1/auth/oidc/callback"
+}
+
+// CreateImChannel 通道配置 DB 化（批次九十三；写面 admin，写后 Resync 动态生效）。
+// @router /api/v1/im/channels/create [POST]
+func CreateImChannel(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req im.ImChannelSaveReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.IM.CreateChannel(ctx, service.ChannelInput{
+		Slug: req.GetSlug(), Kind: req.GetKind(), Enabled: req.GetEnabled(),
+		Expert: req.GetExpert(), Entry: req.GetEntry(), Host: req.GetHost(),
+		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
+	}, operatorOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// UpdateImChannel 通道更新（slug 建后不可改，服务层拒收）。
+// @router /api/v1/im/channels/update [POST]
+func UpdateImChannel(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req im.ImChannelSaveReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.IM.UpdateChannel(ctx, req.GetSlug(), service.ChannelInput{
+		Slug: req.GetSlug(), Kind: req.GetKind(), Enabled: req.GetEnabled(),
+		Expert: req.GetExpert(), Entry: req.GetEntry(), Host: req.GetHost(),
+		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
+	}, operatorOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// DeleteImChannel 通道删除（绑定保留——历史留痕；长连接随 Resync 摘除断开）。
+// @router /api/v1/im/channels/delete [POST]
+func DeleteImChannel(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req im.ImChannelSlugReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.IM.DeleteChannel(ctx, req.GetSlug(), operatorOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// SetImChannelEnabled 通道启停（停用即断长连接——前端 confirmOnDisable）。
+// @router /api/v1/im/channels/enabled [POST]
+func SetImChannelEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req im.ImChannelEnabledReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.IM.SetChannelEnabled(ctx, req.GetSlug(), req.GetEnabled(), operatorOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// TestImChannel 用当前凭证实连一次飞书鉴权（LarkProbe；时延/错误文案回显）。
+// @router /api/v1/im/channels/test [POST]
+func TestImChannel(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req im.ImChannelSlugReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	ok, detail := deps.IM.TestChannel(ctx, req.GetSlug(), operatorOf(c))
+	mw.SuccessResp(c, &im.ImChannelTestView{Ok: ok, Detail: detail})
 }

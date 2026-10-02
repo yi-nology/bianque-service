@@ -860,3 +860,33 @@ func _oidcstatusMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _channelsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createimchannelMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleteimchannelMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setimchannelenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _testimchannelMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updateimchannelMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

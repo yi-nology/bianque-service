@@ -184,6 +184,12 @@ func Register(r *server.Hertz) {
 				_im := _v1.Group("/im", _imMw()...)
 				_im.GET("/bindings", append(_listimbindingsMw(), bianque.ListImBindings)...)
 				_im.GET("/channels", append(_listimchannelsMw(), bianque.ListImChannels)...)
+				_channels := _im.Group("/channels", _channelsMw()...)
+				_channels.POST("/create", append(_createimchannelMw(), bianque.CreateImChannel)...)
+				_channels.POST("/delete", append(_deleteimchannelMw(), bianque.DeleteImChannel)...)
+				_channels.POST("/enabled", append(_setimchannelenabledMw(), bianque.SetImChannelEnabled)...)
+				_channels.POST("/test", append(_testimchannelMw(), bianque.TestImChannel)...)
+				_channels.POST("/update", append(_updateimchannelMw(), bianque.UpdateImChannel)...)
 				{
 					_loopback := _im.Group("/loopback", _loopbackMw()...)
 					_loopback.POST("/inject", append(_loopbackinjectMw(), bianque.LoopbackInject)...)

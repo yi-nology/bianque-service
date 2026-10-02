@@ -365,6 +365,13 @@ service BianqueAPI {
     // 回环出站回执（登录可读；回投文本留证）
     im.LoopbackOutboxView ListLoopbackOutbox(1: im.LoopbackOutboxReq req) (api.get="/api/v1/im/loopback/outbox")
 
+    // ─── IM 通道配置 DB 化（批次九十三，写面 admin；写后 Resync 动态生效）───
+    common.EmptyResp CreateImChannel(1: im.ImChannelSaveReq req) (api.post="/api/v1/im/channels/create")
+    common.EmptyResp UpdateImChannel(1: im.ImChannelSaveReq req) (api.post="/api/v1/im/channels/update")
+    common.EmptyResp DeleteImChannel(1: im.ImChannelSlugReq req) (api.post="/api/v1/im/channels/delete")
+    common.EmptyResp SetImChannelEnabled(1: im.ImChannelEnabledReq req) (api.post="/api/v1/im/channels/enabled")
+    im.ImChannelTestView TestImChannel(1: im.ImChannelSlugReq req) (api.post="/api/v1/im/channels/test")
+
     // ─── 会话附件面（批次八十三，spec docs/COMPETENCE_UPLIFT_SPEC.md §2）───
     // 上传（multipart；先传后绑——返回 file_id 供创建/注入请求绑定）
     file.UploadFileView UploadFile(1: file.UploadFileReq req) (api.post="/api/v1/files")

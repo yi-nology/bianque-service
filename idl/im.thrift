@@ -9,6 +9,37 @@ struct ImChannelStatusView {
     4: string entry    (api.json="entry")    // 建会话缺省入口
     5: string host     (api.json="host")
     6: string expert   (api.json="expert")   // 空=自动路由
+    7: bool enabled    (api.json="enabled")              // 批次九十三：DB 行启用态（fixed 常驻恒 true）
+    8: string group_routing (api.json="group_routing")   // shared(空)|member
+    9: string credential_ref (api.json="credential_ref") // 凭证实例名（type=lark）
+    10: string source  (api.json="source")   // conf|user|（fixed 空）
+    11: string error   (api.json="error")    // 最近启动失败原因（空=无）
+    12: bool fixed     (api.json="fixed")    // 回环等常驻调试件（页面只读）
+}
+
+struct ImChannelSaveReq {
+    1: required string slug (api.json="slug")          // 通道实例 id（建后不可改）
+    2: required string kind (api.json="kind")          // v1=lark
+    3: required bool enabled (api.json="enabled")
+    4: string expert (api.json="expert")               // 空=自动路由
+    5: string entry (api.json="entry")                 // 缺省 incident
+    6: string host (api.json="host")                   // 缺省 localhost
+    7: string group_routing (api.json="group_routing") // shared(空)|member
+    8: string credential_ref (api.json="credential_ref") // 凭证实例名（type=lark）
+}
+
+struct ImChannelSlugReq {
+    1: required string slug (api.json="slug")
+}
+
+struct ImChannelEnabledReq {
+    1: required string slug (api.json="slug")
+    2: required bool enabled (api.json="enabled")
+}
+
+struct ImChannelTestView {
+    1: bool ok      (api.json="ok")
+    2: string detail (api.json="detail") // 时延或错误文案
 }
 
 struct ImChannelsView {

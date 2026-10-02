@@ -47,7 +47,7 @@ func TestImChannelCRUDAndAudit(t *testing.T) {
 	svc, db := newImChannelSvc(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := svc.creds.Create(ctx, "lark", "lk1", map[string]string{"app_id": "a", "app_secret": "s"}, nil); err != nil {
+	if _, err := svc.creds.Create(ctx, "lark", "lk1", map[string]string{"app_id": "a", "app_secret": "s"}, nil, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	in := ChannelInput{Slug: "lark-main", Kind: "lark", Enabled: true, CredentialRef: "lk1"}
@@ -65,7 +65,7 @@ func TestImChannelCRUDAndAudit(t *testing.T) {
 	if err := svc.CreateChannel(ctx, ChannelInput{Slug: "x2", Kind: "lark", CredentialRef: "nope"}, "t"); err == nil {
 		t.Fatal("凭证不存在应拒")
 	}
-	if _, err := svc.creds.Create(ctx, "ssh", "host1", map[string]string{"address": "h", "username": "u"}, nil); err != nil {
+	if _, err := svc.creds.Create(ctx, "ssh", "host1", map[string]string{"address": "h", "username": "u"}, nil, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.CreateChannel(ctx, ChannelInput{Slug: "x3", Kind: "lark", CredentialRef: "host1"}, "t"); err == nil {
@@ -119,7 +119,7 @@ func TestImChannelDesiredSpecsFollowsEnabled(t *testing.T) {
 	svc, _ := newImChannelSvc(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := svc.creds.Create(ctx, "lark", "lk1", map[string]string{"app_id": "a", "app_secret": "s"}, nil); err != nil {
+	if _, err := svc.creds.Create(ctx, "lark", "lk1", map[string]string{"app_id": "a", "app_secret": "s"}, nil, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.CreateChannel(ctx, ChannelInput{Slug: "on", Kind: "lark", Enabled: true, CredentialRef: "lk1"}, "t"); err != nil {

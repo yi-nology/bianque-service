@@ -305,7 +305,7 @@ func (s *ImSvc) SyncFromConf(ctx context.Context, channels []conf.IMChannel) {
 			credName := "conf-" + ch.ID
 			if _, err := s.creds.Get(ctx, credName); err != nil {
 				if _, cerr := s.creds.Create(ctx, "lark", credName,
-					map[string]string{"app_id": appID, "app_secret": appSecret}, nil); cerr != nil {
+					map[string]string{"app_id": appID, "app_secret": appSecret}, nil, "", "", ""); cerr != nil { // 批次九十四 Create 扩 scope/team/creator 三参（机器搬家=global）
 					fmt.Printf("[im] conf 通道 %s 凭证搬家失败: %v（落库为 disabled 待补）\n", ch.ID, cerr)
 					enabled = false
 				} else {

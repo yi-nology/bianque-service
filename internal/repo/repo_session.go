@@ -220,17 +220,28 @@ type SessionSummary struct {
 }
 
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧）。owner 非空时只取该归属的
-// 会话（隔离开启面：admin/关=空串全量；普通身份=本人会话，系统/存量自然不出现）。
-func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner string) ([]SessionSummary, error) {
+// 会话 + 所属团队共享会话（批次九十四：creator=owner OR team_id IN 本人团队；admin/
+// 关=owner 空串全量，系统/存量无主会话不出现）。
+func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner string, teamSlugs []string) ([]SessionSummary, error) {
 	var out []SessionSummary
 	q := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
 			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster", "target_pending")
 	if owner != "" {
-		q = q.Where("creator = ?", owner)
+		if len(teamSlugs) > 0 {
+			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
+		} else {
+			q = q.Where("creator = ?", owner)
+		}
 	}
 	err := q.Order("id DESC").Limit(limit).Find(&out).Error
 	return out, err
+}
+
+// SetSessionTeamID 会话挂/摘团队（批次九十四；服务层已完成守卫与存在性校验）。
+func SetSessionTeamID(ctx context.Context, db *gorm.DB, sessionID, teamSlug string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID).
+		Update("team_id", teamSlug).Error
 }
 
 // ListChainRunSummaries 链运行历史（entry=chain 且 pinned_expert=链 slug；新→旧）。

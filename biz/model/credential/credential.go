@@ -995,6 +995,10 @@ type CredentialView struct {
 	StagedServers []string `thrift:"staged_servers,12,default,list<string>" form:"staged_servers" json:"staged_servers" query:"staged_servers"`
 	// requires_credentials 引用该类型的领域包
 	UsedByPacks []string `thrift:"used_by_packs,13,default,list<string>" form:"used_by_packs" json:"used_by_packs" query:"used_by_packs"`
+	// 作用域（批次九十四）：global|team|user
+	Scope   string `thrift:"scope,14" form:"scope" json:"scope" query:"scope"`
+	TeamID  string `thrift:"team_id,15" form:"team_id" json:"team_id" query:"team_id"`
+	Creator string `thrift:"creator,16" form:"creator" json:"creator" query:"creator"`
 }
 
 func NewCredentialView() *CredentialView {
@@ -1056,6 +1060,18 @@ func (p *CredentialView) GetUsedByPacks() (v []string) {
 	return p.UsedByPacks
 }
 
+func (p *CredentialView) GetScope() (v string) {
+	return p.Scope
+}
+
+func (p *CredentialView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
+func (p *CredentialView) GetCreator() (v string) {
+	return p.Creator
+}
+
 var fieldIDToName_CredentialView = map[int16]string{
 	1:  "name",
 	2:  "type",
@@ -1070,6 +1086,9 @@ var fieldIDToName_CredentialView = map[int16]string{
 	11: "updated_at",
 	12: "staged_servers",
 	13: "used_by_packs",
+	14: "scope",
+	15: "team_id",
+	16: "creator",
 }
 
 func (p *CredentialView) Read(iprot thrift.TProtocol) (err error) {
@@ -1190,6 +1209,30 @@ func (p *CredentialView) Read(iprot thrift.TProtocol) (err error) {
 		case 13:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField13(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 14:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1421,6 +1464,39 @@ func (p *CredentialView) ReadField13(iprot thrift.TProtocol) error {
 	p.UsedByPacks = _field
 	return nil
 }
+func (p *CredentialView) ReadField14(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Scope = _field
+	return nil
+}
+func (p *CredentialView) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
+func (p *CredentialView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Creator = _field
+	return nil
+}
 
 func (p *CredentialView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1478,6 +1554,18 @@ func (p *CredentialView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField13(oprot); err != nil {
 			fieldId = 13
+			goto WriteFieldError
+		}
+		if err = p.writeField14(oprot); err != nil {
+			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -1752,6 +1840,57 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
+}
+
+func (p *CredentialView) writeField14(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("scope", thrift.STRING, 14); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Scope); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *CredentialView) writeField15(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 15); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *CredentialView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("creator", thrift.STRING, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Creator); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *CredentialView) String() string {
@@ -2586,6 +2725,10 @@ type CreateCredentialReq struct {
 	Type   string            `thrift:"type,2" form:"type" json:"type" query:"type"`
 	Fields map[string]string `thrift:"fields,3" form:"fields" json:"fields" query:"fields"`
 	Labels []string          `thrift:"labels,4,default,list<string>" form:"labels" json:"labels" query:"labels"`
+	// 作用域三档（批次九十四）：global|team|user；空=global
+	Scope string `thrift:"scope,5" form:"scope" json:"scope" query:"scope"`
+	// scope=team 必填（团队 slug）
+	TeamID string `thrift:"team_id,6" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewCreateCredentialReq() *CreateCredentialReq {
@@ -2611,11 +2754,21 @@ func (p *CreateCredentialReq) GetLabels() (v []string) {
 	return p.Labels
 }
 
+func (p *CreateCredentialReq) GetScope() (v string) {
+	return p.Scope
+}
+
+func (p *CreateCredentialReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_CreateCredentialReq = map[int16]string{
 	1: "name",
 	2: "type",
 	3: "fields",
 	4: "labels",
+	5: "scope",
+	6: "team_id",
 }
 
 func (p *CreateCredentialReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2664,6 +2817,22 @@ func (p *CreateCredentialReq) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2772,6 +2941,28 @@ func (p *CreateCredentialReq) ReadField4(iprot thrift.TProtocol) error {
 	p.Labels = _field
 	return nil
 }
+func (p *CreateCredentialReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Scope = _field
+	return nil
+}
+func (p *CreateCredentialReq) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *CreateCredentialReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2793,6 +2984,14 @@ func (p *CreateCredentialReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
 			goto WriteFieldError
 		}
 	}
@@ -2900,6 +3099,40 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
+func (p *CreateCredentialReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("scope", thrift.STRING, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Scope); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *CreateCredentialReq) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
 func (p *CreateCredentialReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -2913,6 +3146,10 @@ type UpdateCredentialReq struct {
 	// secret 留空=保持不变
 	Fields map[string]string `thrift:"fields,2" form:"fields" json:"fields" query:"fields"`
 	Labels []string          `thrift:"labels,3,default,list<string>" form:"labels" json:"labels" query:"labels"`
+	// 作用域调整（批次九十四）；空=保持不变
+	Scope string `thrift:"scope,4" form:"scope" json:"scope" query:"scope"`
+	// scope=team 必填
+	TeamID string `thrift:"team_id,5" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewUpdateCredentialReq() *UpdateCredentialReq {
@@ -2934,10 +3171,20 @@ func (p *UpdateCredentialReq) GetLabels() (v []string) {
 	return p.Labels
 }
 
+func (p *UpdateCredentialReq) GetScope() (v string) {
+	return p.Scope
+}
+
+func (p *UpdateCredentialReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_UpdateCredentialReq = map[int16]string{
 	1: "name",
 	2: "fields",
 	3: "labels",
+	4: "scope",
+	5: "team_id",
 }
 
 func (p *UpdateCredentialReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2978,6 +3225,22 @@ func (p *UpdateCredentialReq) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3075,6 +3338,28 @@ func (p *UpdateCredentialReq) ReadField3(iprot thrift.TProtocol) error {
 	p.Labels = _field
 	return nil
 }
+func (p *UpdateCredentialReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Scope = _field
+	return nil
+}
+func (p *UpdateCredentialReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *UpdateCredentialReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3092,6 +3377,14 @@ func (p *UpdateCredentialReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -3180,6 +3473,40 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *UpdateCredentialReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("scope", thrift.STRING, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Scope); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *UpdateCredentialReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *UpdateCredentialReq) String() string {

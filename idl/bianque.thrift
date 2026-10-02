@@ -32,6 +32,7 @@ include "im.thrift"
 include "file.thrift"
 include "webhook.thrift"
 include "artifact.thrift"
+include "team.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -68,6 +69,15 @@ service BianqueAPI {
 
     // 访问行为日志（admin；identity/ip/path 前缀筛选）
     accesslog.AccessLogListView ListAccessLogs(1: accesslog.ListAccessLogsReq req) (api.get="/api/v1/access-logs")
+
+    // ── 团队域（批次九十四，G2b；admin 管理面；mine 供登录用户取自身所属）──
+    team.TeamList ListTeams() (api.get="/api/v1/teams")
+    team.TeamView CreateTeam(1: team.CreateTeamReq req) (api.post="/api/v1/teams")
+    team.TeamView UpdateTeam(1: team.UpdateTeamReq req) (api.post="/api/v1/teams/:slug/update")
+    common.EmptyResp DeleteTeam(1: team.TeamSlugReq req) (api.post="/api/v1/teams/:slug/delete")
+    team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")
+    common.EmptyResp RemoveTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members/remove")
+    team.MyTeamsView MyTeams() (api.get="/api/v1/teams/mine")
 
     // 会话列表（最近 20 条）
     session.ListSessionsView ListSessions() (api.get="/api/v1/sessions")

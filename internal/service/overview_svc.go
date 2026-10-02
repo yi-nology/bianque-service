@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -201,7 +202,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context, creator string) (*Overview,
 	} else {
 		s.degrade(&out.Assets, "mcp")
 	}
-	if rows, err := s.credentials.List(ctx); err == nil {
+	if rows, err := s.credentials.List(ctx, Viewer{Role: bianqueauth.RoleAdmin}); err == nil { // 平台资产计数与同卡其余项同口径（全量，非 viewer 视角）
 		out.Assets.Credentials = int64(len(rows))
 	} else {
 		s.degrade(&out.Assets, "credentials")

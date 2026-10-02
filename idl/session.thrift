@@ -96,6 +96,7 @@ struct CreateSessionReq {
                                                              // confirm|auto|plan|full；空=conf 缺省档
     6: string cluster             (api.json="cluster")      // K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）
     7: list<string> file_ids      (api.json="file_ids")     // 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
+    8: string team_slug           (api.json="team_slug")    // 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
 }
 
 struct CreateSessionView {

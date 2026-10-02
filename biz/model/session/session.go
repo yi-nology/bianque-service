@@ -3332,6 +3332,8 @@ type CreateSessionReq struct {
 	Cluster string `thrift:"cluster,6" form:"cluster" json:"cluster" query:"cluster"`
 	// 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
 	FileIds []string `thrift:"file_ids,7,default,list<string>" form:"file_ids" json:"file_ids" query:"file_ids"`
+	// 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
+	TeamSlug string `thrift:"team_slug,8" form:"team_slug" json:"team_slug" query:"team_slug"`
 }
 
 func NewCreateSessionReq() *CreateSessionReq {
@@ -3374,6 +3376,10 @@ func (p *CreateSessionReq) GetFileIds() (v []string) {
 	return p.FileIds
 }
 
+func (p *CreateSessionReq) GetTeamSlug() (v string) {
+	return p.TeamSlug
+}
+
 var fieldIDToName_CreateSessionReq = map[int16]string{
 	1: "entry",
 	2: "input",
@@ -3382,6 +3388,7 @@ var fieldIDToName_CreateSessionReq = map[int16]string{
 	5: "policy_mode",
 	6: "cluster",
 	7: "file_ids",
+	8: "team_slug",
 }
 
 func (p *CreateSessionReq) IsSetPolicyMode() bool {
@@ -3460,6 +3467,14 @@ func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3589,6 +3604,17 @@ func (p *CreateSessionReq) ReadField7(iprot thrift.TProtocol) error {
 	p.FileIds = _field
 	return nil
 }
+func (p *CreateSessionReq) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamSlug = _field
+	return nil
+}
 
 func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3622,6 +3648,10 @@ func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -3769,6 +3799,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *CreateSessionReq) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamSlug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *CreateSessionReq) String() string {

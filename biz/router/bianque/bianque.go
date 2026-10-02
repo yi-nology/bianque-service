@@ -130,6 +130,18 @@ func Register(r *server.Hertz) {
 			_skills.POST("/content", append(_setskillcontentMw(), bianque.SetSkillContent)...)
 			_skills.POST("/mode", append(_setskillmodeMw(), bianque.SetSkillMode)...)
 			_v1.POST("/skills", append(_createskillMw(), bianque.CreateSkill)...)
+			_v1.GET("/teams", append(_listteamsMw(), bianque.ListTeams)...)
+			_teams := _v1.Group("/teams", _teamsMw()...)
+			_teams.GET("/mine", append(_myteamsMw(), bianque.MyTeams)...)
+			{
+				_slug := _teams.Group("/:slug", _slugMw()...)
+				_slug.POST("/delete", append(_deleteteamMw(), bianque.DeleteTeam)...)
+				_slug.POST("/members", append(_addteammemberMw(), bianque.AddTeamMember)...)
+				_members := _slug.Group("/members", _membersMw()...)
+				_members.POST("/remove", append(_removeteammemberMw(), bianque.RemoveTeamMember)...)
+				_slug.POST("/update", append(_updateteamMw(), bianque.UpdateTeam)...)
+			}
+			_v1.POST("/teams", append(_createteamMw(), bianque.CreateTeam)...)
 			_v1.GET("/webhook-sources", append(_listwebhooksourcesMw(), bianque.ListWebhookSources)...)
 			_webhook_sources := _v1.Group("/webhook-sources", _webhook_sourcesMw()...)
 			{

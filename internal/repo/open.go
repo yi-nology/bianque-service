@@ -78,6 +78,8 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.ImBinding{},
 		&model.ImChannel{},
 		&model.Attachment{},
+		&model.Team{},
+		&model.TeamMember{},
 		&model.WebhookSource{},
 		&model.WebhookEvent{},
 		&model.Artifact{},

@@ -43,6 +43,7 @@ import (
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
 	skill "git.enjoye.top/enjoydream/bianque/biz/model/skill"
+	team "git.enjoye.top/enjoydream/bianque/biz/model/team"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
 	hertzsse "git.enjoye.top/enjoydream/ekit/hertz/sse"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
@@ -100,6 +101,13 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
+	}
+	// 团队作用域（批次九十四）：属主/成员守卫与存在性校验在服务层；机创路径不经此处。
+	if req.TeamSlug != "" {
+		if err := deps.Sessions.SetSessionTeam(ctx, sess.SessionID, req.TeamSlug, viewer); err != nil {
+			mw.Fail(ctx, c, err)
+			return
+		}
 	}
 	mw.SuccessResp(c, &session.CreateSessionView{SessionID: sess.SessionID, CaseID: sess.CaseID})
 }
@@ -744,6 +752,7 @@ func credentialViewOf(r *service.CredentialRow) *credential.CredentialView {
 		Masked: r.Masked, Labels: r.Labels,
 		LastTestReason: r.LastTestReason, CreatedAt: isoTime(r.CreatedAt), UpdatedAt: isoTime(r.UpdatedAt),
 		StagedServers: r.StagedServers, UsedByPacks: r.UsedByPacks,
+		Scope: r.Scope, TeamID: r.TeamID, Creator: r.Creator,
 	}
 	if r.LastTestAt != nil {
 		v.LastTestAt = isoTime(*r.LastTestAt)
@@ -797,7 +806,7 @@ func ListCredentialTypes(ctx context.Context, c *app.RequestContext) {
 // ListCredentials .
 // @router /api/v1/credentials [GET]
 func ListCredentials(ctx context.Context, c *app.RequestContext) {
-	rows, err := deps.Credentials.List(ctx)
+	rows, err := deps.Credentials.List(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -820,7 +829,7 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	operator := operatorOf(c)
-	row, err := deps.Credentials.Create(ctx, req.Type, req.Name, req.Fields, req.Labels, operator)
+	row, err := deps.Credentials.Create(ctx, req.Type, req.Name, req.Fields, req.Labels, operator, req.Scope, req.TeamID)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
 		return
@@ -840,6 +849,12 @@ func UpdateCredential(ctx context.Context, c *app.RequestContext) {
 	}
 	operator := operatorOf(c)
 	row, err := deps.Credentials.Update(ctx, req.Name, req.Fields, req.Labels, operator)
+	if req.Scope != "" {
+		if row, err = deps.Credentials.UpdateScope(ctx, req.Name, req.Scope, req.TeamID, operator); err != nil {
+			writeCredentialErr(ctx, c, err)
+			return
+		}
+	}
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
 		return
@@ -3231,4 +3246,135 @@ func TestImChannel(ctx context.Context, c *app.RequestContext) {
 	}
 	ok, detail := deps.IM.TestChannel(ctx, req.GetSlug(), operatorOf(c))
 	mw.SuccessResp(c, &im.ImChannelTestView{Ok: ok, Detail: detail})
+}
+
+// teamViewOf 名册行 → 视图（成员名平铺）。
+func teamViewOf(t *service.TeamWithMembers) *team.TeamView {
+	return &team.TeamView{
+		Slug: t.Slug, Name: t.Name, CreatedBy: t.CreatedBy,
+		CreatedAt: isoTime(t.CreatedAt), Members: t.Members,
+	}
+}
+
+// ListTeams 团队名册（admin；成员名平铺）。
+// @router /api/v1/teams [GET]
+func ListTeams(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.Teams.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*team.TeamView, 0, len(rows))
+	for i := range rows {
+		items = append(items, teamViewOf(&rows[i]))
+	}
+	mw.SuccessResp(c, &team.TeamList{Items: items})
+}
+
+// CreateTeam 建团队（admin；slug 唯一、资源引用键不可改）。
+// @router /api/v1/teams [POST]
+func CreateTeam(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req team.CreateTeamReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	t, err := deps.Teams.Create(ctx, req.Slug, req.Name, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: []string{}}))
+}
+
+// UpdateTeam 改名（admin；slug 不可变）。
+// @router /api/v1/teams/:slug/update [POST]
+func UpdateTeam(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req team.UpdateTeamReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	t, err := deps.Teams.Update(ctx, req.Slug, req.Name)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	members, _ := deps.Teams.Members(ctx, req.Slug)
+	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members}))
+}
+
+// DeleteTeam 删团队（admin；非空团队/有在用资源拒删——服务层裁决）。
+// @router /api/v1/teams/:slug/delete [POST]
+func DeleteTeam(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req team.TeamSlugReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Teams.Delete(ctx, req.Slug); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// AddTeamMember 加成员（admin；username 须为既有账号）。
+// @router /api/v1/teams/:slug/members [POST]
+func AddTeamMember(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req team.TeamMemberReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	t, err := deps.Teams.Get(ctx, req.Slug)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	members, _ := deps.Teams.Members(ctx, req.Slug)
+	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members}))
+}
+
+// RemoveTeamMember 移除成员（admin）。
+// @router /api/v1/teams/:slug/members/remove [POST]
+func RemoveTeamMember(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req team.TeamMemberReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.Teams.RemoveMember(ctx, req.Slug, req.Username); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// MyTeams 当前登录者所属团队 slug 集（登录用户资源过滤面；匿名=空）。
+// @router /api/v1/teams/mine [GET]
+func MyTeams(ctx context.Context, c *app.RequestContext) {
+	v := viewerOf(c)
+	slugs := deps.Teams.SlugsOf(ctx, v.Identity)
+	if slugs == nil {
+		slugs = []string{}
+	}
+	mw.SuccessResp(c, &team.MyTeamsView{Slugs: slugs})
 }

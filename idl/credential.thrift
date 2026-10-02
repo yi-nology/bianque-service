@@ -37,6 +37,9 @@ struct CredentialView {
     11: string updated_at   (api.json="updated_at")
     12: list<string> staged_servers (api.json="staged_servers") // 当前装载该凭证的运行中 server
     13: list<string> used_by_packs (api.json="used_by_packs")   // requires_credentials 引用该类型的领域包
+    14: string scope   (api.json="scope")     // 作用域（批次九十四）：global|team|user
+    15: string team_id (api.json="team_id")
+    16: string creator (api.json="creator")
 }
 
 struct CredentialResyncView {
@@ -63,12 +66,16 @@ struct CreateCredentialReq {
     2: string type   (api.json="type")
     3: map<string,string> fields (api.json="fields")
     4: list<string> labels (api.json="labels")
+    5: string scope  (api.json="scope")    // 作用域三档（批次九十四）：global|team|user；空=global
+    6: string team_id (api.json="team_id") // scope=team 必填（团队 slug）
 }
 
 struct UpdateCredentialReq {
     1: string name   (api.json="name")
     2: map<string,string> fields (api.json="fields") // secret 留空=保持不变
     3: list<string> labels (api.json="labels")
+    4: string scope  (api.json="scope")    // 作用域调整（批次九十四）；空=保持不变
+    5: string team_id (api.json="team_id") // scope=team 必填
 }
 
 struct DeleteCredentialReq {

@@ -1,0 +1,38 @@
+// team.thrift — 团队域契约（批次九十四，G2b）：admin CRUD + 成员管理；资源 team 侧
+// 引用键=slug（改名不改 slug）。团队非空资源仅成员+admin 可见（写仍限属主/admin）。
+// 全部管理端点 requireAdmin；mine 供登录用户取自身所属（前端资源过滤用）。
+
+struct TeamView {
+    1: string slug          (api.json="slug")
+    2: string name          (api.json="name")
+    3: string created_by    (api.json="created_by")
+    4: string created_at    (api.json="created_at")
+    5: list<string> members (api.json="members")
+}
+
+struct TeamList {
+    1: list<TeamView> items (api.json="items")
+}
+
+struct CreateTeamReq {
+    1: required string slug (api.json="slug")   // ^[a-z0-9][a-z0-9-]{1,31}$（资源引用键，不可改）
+    2: string name          (api.json="name")   // 空=slug
+}
+
+struct UpdateTeamReq {
+    1: required string slug (api.path="slug")
+    2: required string name (api.json="name")
+}
+
+struct TeamSlugReq {
+    1: required string slug (api.path="slug")
+}
+
+struct TeamMemberReq {
+    1: required string slug     (api.path="slug")
+    2: required string username (api.json="username")
+}
+
+struct MyTeamsView {
+    1: list<string> slugs (api.json="slugs")
+}

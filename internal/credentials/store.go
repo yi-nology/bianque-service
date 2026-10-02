@@ -33,7 +33,7 @@ func NewStore(db *gorm.DB, key *MasterKey, reg *Registry) *Store {
 }
 
 // Create 录入实例：校验 → 加密 → 掩码随算随存。secret 类字段此处必填校验按 required。
-func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string) (*model.Credential, error) {
+func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, scope, teamID, creator string) (*model.Credential, error) {
 	t, ok := s.reg.Get(typ)
 	if !ok {
 		return nil, fmt.Errorf("未知凭证类型 %q: %w", typ, ErrInvalid)
@@ -55,7 +55,9 @@ func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]
 	}
 	row := model.Credential{
 		Name: name, Type: typ, PayloadEnc: enc, Masked: masked,
-		Labels: marshalLabels(labels), Enabled: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		Labels: marshalLabels(labels), Enabled: true,
+		Scope: scope, TeamID: teamID, Creator: creator,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "duplicate") {
@@ -353,4 +355,11 @@ func marshalLabels(labels []string) string {
 		return "[]"
 	}
 	return string(b)
+}
+
+// SetScope 调整实例作用域（批次九十四 G2b；作用域三档迁移，不触密文）。调用方已完成
+// scope 词表与 team 存在性校验。
+func (s *Store) SetScope(ctx context.Context, name, scope, teamID, creator string) error {
+	return s.db.WithContext(ctx).Model(&model.Credential{}).Where("name = ?", name).
+		Updates(map[string]any{"scope": scope, "team_id": teamID, "creator": creator}).Error
 }

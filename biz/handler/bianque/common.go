@@ -41,6 +41,7 @@ type Deps struct {
 	Alerts      *service.AlertSvc       // 告警 webhook 接入（A2 告警驱动面）
 	Settings    *service.SettingsSvc    // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
 	Users       *service.UserSvc        // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
+	Teams       *service.TeamSvc        // 团队域（批次九十四，G2b；CRUD/成员/可见性判定单源）
 	Oidc        *auth.OidcClient        // OIDC SSO 客户端（批次九十二；nil/未配置=端点 404、登录页无入口）
 	Feedback    *service.FeedbackSvc    // 诊断质量反馈（批次四十七，报告卡一键提交）
 	Memory      *service.MemorySvc      // 分层记忆平面（批次八十：事实卡管理/召回/memory_search）

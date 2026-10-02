@@ -22,6 +22,7 @@ import (
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 )
 
@@ -52,6 +53,9 @@ type CredentialRow struct {
 	UpdatedAt      time.Time         `json:"updated_at"`
 	StagedServers  []string          `json:"staged_servers"` // 当前装载该凭证的运行中 server
 	UsedByPacks    []string          `json:"used_by_packs"`  // requires_credentials 引用该类型的领域包
+	Scope          string            `json:"scope,omitempty"`  // 作用域三档（批次九十四）：global|team|user
+	TeamID         string            `json:"team_id,omitempty"`
+	Creator        string            `json:"creator,omitempty"`
 }
 
 // TestResult 连通性测试结论：Supported=false 表示类型未声明测试；Skipped=true 表示
@@ -75,9 +79,14 @@ type CredentialSvc struct {
 	stager *credentials.Stager
 	// warn 告警日志缝（SetWarn 注入；restage 失败等异常留痕，nil=静默）
 	warn func(format string, args ...any)
+	// teams 团队域（批次九十四；SetTeams 注入，可 nil=未启用——team 档过滤退化为不可见）。
+	teams *TeamSvc
 	// packRequires 领域包 requires_credentials 快照读取（used_by 血缘；main 注入，可 nil）
 	packRequires func() []agents.PackMeta
 }
+
+// SetTeams 注入团队域（批次九十四；可 nil=未启用）。
+func (s *CredentialSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // NewCredentialSvc 装配（pool 可为 nil：MCP 关闭部署下测试走不可用降级）。
 func NewCredentialSvc(db *gorm.DB, bus *eventbus.Bus, reg *credentials.Registry,
@@ -142,9 +151,13 @@ func (s *CredentialSvc) Types(ctx context.Context) []TypeMeta {
 	return out
 }
 
-// Create 录入并留痕。
-func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, operator string) (*CredentialRow, error) {
-	row, err := s.store.Create(ctx, typ, name, fields, labels)
+// Create 录入并留痕（scope/teamID：作用域三档，批次九十四——空=global 现状形态）。
+func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, operator, scope, teamID string) (*CredentialRow, error) {
+	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator)
+	if err != nil {
+		return nil, err
+	}
+	row, err := s.store.Create(ctx, typ, name, fields, labels, scope, teamID, operator)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +166,31 @@ func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map
 	s.restageAll(ctx, operator, "create")
 	s.emit(eventbus.EventCredentialCreated, "info", map[string]any{"name": name, "type": typ, "operator": operator})
 	return s.toRow(ctx, row), nil
+}
+
+// normalizeScope 作用域规整：空=global；词表 global|team|user；team 须团队存在且
+// teamID 必填；user 的属主=operator（管理面 admin 录入即属主）。返回规整后的二元组。
+func (s *CredentialSvc) normalizeScope(ctx context.Context, scope, teamID, operator string) (string, string, error) {
+	if scope == "" {
+		return model.CredentialScopeGlobal, "", nil
+	}
+	switch scope {
+	case model.CredentialScopeGlobal:
+		return model.CredentialScopeGlobal, "", nil
+	case model.CredentialScopeTeam:
+		teamID = strings.TrimSpace(teamID)
+		if teamID == "" {
+			return "", "", ekiterrors.NewBadRequestError("scope=team 需指定 team_id")
+		}
+		if _, err := repo.GetTeam(ctx, s.db, teamID); err != nil {
+			return "", "", ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamID))
+		}
+		return model.CredentialScopeTeam, teamID, nil
+	case model.CredentialScopeUser:
+		return model.CredentialScopeUser, "", nil
+	default:
+		return "", "", ekiterrors.NewBadRequestError("scope 非法（global|team|user）: " + scope)
+	}
 }
 
 // Update 部分更新（secret 留空保留）并留痕。落库后同步重物化——轮换密钥若不同步
@@ -203,15 +241,43 @@ func (s *CredentialSvc) SetEnabled(ctx context.Context, name string, enabled boo
 	return s.toRow(ctx, row), nil
 }
 
-// List 实例名册。
-func (s *CredentialSvc) List(ctx context.Context) ([]CredentialRow, error) {
+// List 实例名册（批次九十四作用域过滤：admin=全量；登录态=global + 本人团队 team 档 +
+// 本人 user 档；匿名/机器=仅 global——未配置作用域的存量实例恒 global 形态不变）。
+func (s *CredentialSvc) List(ctx context.Context, v Viewer) ([]CredentialRow, error) {
 	rows, err := s.store.List(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if v.Admin() {
+		out := make([]CredentialRow, 0, len(rows))
+		for i := range rows {
+			out = append(out, *s.toRow(ctx, &rows[i]))
+		}
+		return out, nil
+	}
+	mine := map[string]bool{}
+	if v.LoggedIn() && s.teams != nil {
+		for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
+			mine[slug] = true
+		}
+	}
 	out := make([]CredentialRow, 0, len(rows))
 	for i := range rows {
-		out = append(out, *s.toRow(ctx, &rows[i]))
+		r := rows[i]
+		switch r.Scope {
+		case "", model.CredentialScopeGlobal:
+		case model.CredentialScopeTeam:
+			if !mine[r.TeamID] {
+				continue
+			}
+		case model.CredentialScopeUser:
+			if r.Creator != v.Identity {
+				continue
+			}
+		default:
+			continue
+		}
+		out = append(out, *s.toRow(ctx, &r))
 	}
 	return out, nil
 }
@@ -377,6 +443,7 @@ func (s *CredentialSvc) toRow(ctx context.Context, row *model.Credential) *Crede
 		Masked: s.store.MaskOf(row), Labels: parseLabels(row.Labels),
 		LastTestAt: row.LastTestAt, LastTestOK: row.LastTestOK, LastTestReason: row.LastTestReason,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Scope: row.Scope, TeamID: row.TeamID, Creator: row.Creator,
 	}
 	out.StagedServers = s.stagedServers(row.Name)
 	out.UsedByPacks = s.usedByPacks(row.Type)
@@ -506,4 +573,23 @@ func marshalArgs(args map[string]string) (string, error) {
 		return "", fmt.Errorf("测试入参序列化失败: %w", err)
 	}
 	return string(b), nil
+}
+
+// UpdateScope 作用域迁移（批次九十四；Update 端点 scope 带值路径；admin 面）。
+func (s *CredentialSvc) UpdateScope(ctx context.Context, name, scope, teamID, operator string) (*CredentialRow, error) {
+	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.SetScope(ctx, name, scope, teamID, operator); err != nil {
+		return nil, err
+	}
+	row, err := s.store.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	s.emit(eventbus.EventCredentialUpdated, "info", map[string]any{
+		"name": name, "scope": scope, "team_id": teamID, "operator": operator,
+	})
+	return s.toRow(ctx, row), nil
 }

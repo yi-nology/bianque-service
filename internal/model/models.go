@@ -82,6 +82,10 @@ type Session struct {
 	// cancelled/手工会话）即标记——终态行该列为 NULL 即总线丢帧/进程崩溃窗口内漏推的
 	// 候选。值本身不外露、不参与视图。
 	OutcomeNotifiedAt *time.Time `gorm:"index" json:"-"`
+
+	// TeamID 团队作用域（批次九十四，G2b）：非空=团队共享会话（成员+admin 可见，
+	// 创作者恒可见，写操作仍限属主/admin）；空=既有归属语义。值=bq_team.slug。
+	TeamID string `gorm:"size:32;index" json:"team_id,omitempty"`
 }
 
 // CaseStep 案例环节（状态机节点；层级编排 = ParentStepID 树）。表 bq_case_step。
@@ -204,6 +208,12 @@ type Credential struct {
 	PayloadEnc     string     `gorm:"type:text" json:"-"`              // base64(nonce||ct||tag)，任何响应不序列化
 	Masked         string     `gorm:"type:text" json:"masked"`         // 掩码视图 JSON（写入时随算随存）
 	Labels         string     `gorm:"size:512" json:"labels"`          // JSON []string，v1 仅展示
+	// Scope 作用域三档（批次九十四，G2b；对齐 CubePlex）：global（缺省，现状全见）|
+	// team（TeamID 成员+admin 可见）| user（Creator 本人+admin 可见）。使用面（渲染/
+	// 装配）v1 不设闸——管理面可见性先行，使用面闸门待执行链身份透传后补。
+	Scope          string     `gorm:"size:8;default:global" json:"scope,omitempty"`
+	TeamID         string     `gorm:"size:32;index" json:"team_id,omitempty"`
+	Creator        string     `gorm:"size:64" json:"creator,omitempty"`
 	Enabled        bool       `json:"enabled"`
 	LastTestAt     *time.Time `json:"last_test_at"`
 	LastTestOK     *bool      `json:"last_test_ok"`
@@ -213,6 +223,13 @@ type Credential struct {
 }
 
 func (Credential) TableName() string { return "bq_credential" }
+
+// 凭证作用域三档（批次九十四，G2b；对齐 CubePlex org/workspace/user 作用域）。
+const (
+	CredentialScopeGlobal = "global" // 缺省：现状全见（存量行空串同义）
+	CredentialScopeTeam   = "team"   // TeamID 成员+admin 可见
+	CredentialScopeUser   = "user"   // Creator 本人+admin 可见
+)
 
 // Automation 定时自动化规则（spec 2026-09-11-automation）：到点动作=创建会话，
 // 编排/审批/报告全链复用；调度经 ekit timertask 链式续约（任务 ID auto:<id>:<fire_ts>）。
@@ -411,6 +428,30 @@ type User struct {
 }
 
 func (User) TableName() string { return "bq_user" }
+
+// Team 团队（批次九十四，G2b；对齐 CubePlex org/workspace 最小面）：admin 建、成员制。
+// 资源（会话/凭证）team 侧引用键=slug（改名不改 slug）；team 非空资源仅成员+admin 可见，
+// 空=既有全局语义（向后兼容，匿名/存量形态零漂移）。表 bq_team。
+type Team struct {
+	ID        uint64    `json:"id"`
+	Slug      string    `gorm:"size:32;uniqueIndex" json:"slug"` // ^[a-z0-9][a-z0-9-]{1,31}$
+	Name      string    `gorm:"size:64" json:"name"`
+	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (Team) TableName() string { return "bq_team" }
+
+// TeamMember 成员关系（username 引用 bq_user；删用户不级联——成员清理走管理面）。
+// 表 bq_team_member。
+type TeamMember struct {
+	ID        uint64    `json:"id"`
+	TeamSlug  string    `gorm:"size:32;uniqueIndex:uq_team_member,priority:1" json:"team_slug"`
+	Username  string    `gorm:"size:64;uniqueIndex:uq_team_member,priority:2" json:"username"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (TeamMember) TableName() string { return "bq_team_member" }
 
 // InviteCode 注册邀请码（受控开放注册的闸门）：admin 生成、一次性消费、可作废。
 // 表 bq_invite_code。

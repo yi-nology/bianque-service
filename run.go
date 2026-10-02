@@ -1068,6 +1068,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota()).
 		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget)).
 		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink)
+	// 团队域（批次九十四，G2b）：CRUD/成员/可见性判定单源；会话与凭证两面挂团队过滤
+	//（SetTeams 恒装配——无团队数据时过滤天然为空集，存量语义零漂移）。
+	teamsSvc := service.NewTeamSvc(db)
+	sessions.SetTeams(teamsSvc)
+	credSvc.SetTeams(teamsSvc)
+
 	// OIDC 登录客户端（批次九十二；三要素缺一=零行为）。AutoLink 指针三态：nil=缺省开。
 	oidcClient := bianqueauth.NewOidcClient(bianqueauth.OidcConfig{
 		Issuer: cfg.Auth.Oidc.Issuer, ClientID: cfg.Auth.Oidc.ClientID,
@@ -1159,6 +1165,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
+		Teams: teamsSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedNets,
 	})

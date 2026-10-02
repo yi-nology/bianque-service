@@ -37,6 +37,8 @@ type SessionSvc struct {
 	// isolation 会话数据隔离（spec 2026-09-21-identity-isolation-accesslog；conf auth.
 	// isolation，缺省 true）：true=非属主不可见/不可操作（admin 与分享豁免）；false=旧全员全见。
 	isolation bool
+	// teams 团队域（批次九十四；SetTeams 注入，可 nil=未启用）。
+	teams *TeamSvc
 	// quotaGate 提问扣额闸门（Create/InjectInput 入口；run.go 注入 UserSvc.CheckQuestionQuota
 	// 闭包，可 nil=不限）。
 	quotaGate func(Viewer) error
@@ -64,6 +66,9 @@ func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *ApprovalS
 
 // SetCredentialAudit 注入凭证使用归因回调：会话创建后按 host 命中凭证实例时留痕（可 nil）。
 func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string)) { s.credAudit = fn }
+
+// SetTeams 注入团队域（批次九十四，G2b；可 nil=团队面未启用——可见性退回既有归属语义）。
+func (s *SessionSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // SetIsolation 注入会话隔离开关（conf auth.isolation；缺省 false=旧全见行为，run.go 显式注入）。
 func (s *SessionSvc) SetIsolation(v bool) { s.isolation = v }
@@ -101,6 +106,11 @@ func (s *SessionSvc) canView(ctx context.Context, sess *model.Session, v Viewer)
 		return true
 	}
 	if sess.Creator != "" && !model.IsMachineCreator(sess.Creator) && sess.Creator == v.Identity {
+		return true
+	}
+	// 团队共享（批次九十四，G2b）：team 非空的会话对同队成员开放（读；写仍限属主/admin
+	// ——CanManage 不放开）。登录身份才谈成员关系，匿名锚点（anon:*）不命中。
+	if sess.TeamID != "" && v.LoggedIn() && s.teams != nil && s.teams.IsMember(ctx, sess.TeamID, v.Identity) {
 		return true
 	}
 	// 非属主兜底：活跃分享豁免（分享链接持有者与控制台同权读取，撤销即失效）；
@@ -414,13 +424,40 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 }
 
 // ListSummaries 会话列表摘要（API 列表页；此前 handler 直连 repo）。隔离开时按
-// viewer 过滤：admin/关=全量，否则仅本人会话（系统/存量会话不出现）。
+// viewer 过滤：admin/关=全量，否则本人会话 + 所属团队共享会话（批次九十四；系统/
+// 存量无主会话不出现）。
 func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v Viewer) ([]repo.SessionSummary, error) {
-	owner := ""
+	owner, teamSlugs := "", []string(nil)
 	if s.isolation && !v.Admin() {
 		owner = v.Identity
+		if s.teams != nil && v.LoggedIn() {
+			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
+		}
 	}
-	return repo.ListSessionSummaries(ctx, s.db, limit, owner)
+	return repo.ListSessionSummaries(ctx, s.db, limit, owner, teamSlugs)
+}
+
+// SetSessionTeam 会话挂团队（批次九十四）：属主或 admin 可挂；非 admin 须为团队成员；
+// 团队须存在。空 teamSlug=摘除（回既有归属语义）。机创会话（告警/自动化/链）不挂团队
+//——团队语义只对人为创建的会话成立。
+func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug string, v Viewer) error {
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return err
+	}
+	if ok, _ := s.CanManage(ctx, sessionID, v); !ok {
+		return ekiterrors.NewForbiddenError("仅属主或管理员可设置团队")
+	}
+	teamSlug = strings.TrimSpace(teamSlug)
+	if teamSlug == "" {
+		return repo.SetSessionTeamID(ctx, s.db, sessionID, "")
+	}
+	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamSlug))
+	}
+	if !v.Admin() && !s.teams.IsMember(ctx, teamSlug, v.Identity) {
+		return ekiterrors.NewForbiddenError(fmt.Sprintf("非团队成员不可挂团队 %s", teamSlug))
+	}
+	return repo.SetSessionTeamID(ctx, s.db, sessionID, teamSlug)
 }
 
 // Get 会话详情 + 环节列表。

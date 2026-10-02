@@ -1,0 +1,195 @@
+package service
+
+// 团队域 + 会话/凭证作用域单测（批次九十四，G2b）：团队 CRUD/成员/删除断联守卫；
+// 会话 canView 团队分支/列表过滤/SetSessionTeam 守卫；凭证三档 List 过滤。
+// 红线回归面：匿名与 isolation 关形态零漂移（无团队数据时全数退回既有语义）。
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+func TestTeamLifecycle(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"alice", "bob"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.Create(ctx, "team-a", "平台组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Create(ctx, "team-a", "x", "boss"); err == nil {
+		t.Fatal("slug 重复应拒")
+	}
+	if _, err := svc.Create(ctx, "Bad_Slug", "", "boss"); err == nil {
+		t.Fatal("非法 slug 应拒")
+	}
+	if err := svc.AddMember(ctx, "team-a", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddMember(ctx, "team-a", "ghost"); err == nil {
+		t.Fatal("不存在账号应拒")
+	}
+	if err := svc.AddMember(ctx, "team-a", "alice"); err == nil {
+		t.Fatal("重复加应拒")
+	}
+	if !svc.IsMember(ctx, "team-a", "alice") || svc.IsMember(ctx, "team-a", "bob") {
+		t.Fatal("成员判定错")
+	}
+	// 非空团队拒删；移除成员后可删
+	if err := svc.Delete(ctx, "team-a"); err == nil {
+		t.Fatal("非空团队应拒删")
+	}
+	if err := svc.RemoveMember(ctx, "team-a", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, "team-a"); err != nil {
+		t.Fatalf("清空后应可删: %v", err)
+	}
+	if _, err := svc.Get(ctx, "team-a"); err == nil {
+		t.Fatal("删除后应 404")
+	}
+}
+
+func TestSessionTeamScope(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.Credential{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	sessions := newIsoSvcOn(t, db, true, nil)
+	sessions.SetTeams(teams)
+	ctx := context.Background()
+	for _, u := range []string{"alice", "bob", "carol"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-a", "平台组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	_ = teams.AddMember(ctx, "team-a", "alice")
+	_ = teams.AddMember(ctx, "team-a", "bob")
+
+	// alice 建会话挂团队（属主+成员 ✓）
+	sess, err := sessions.Create(ctx, "incident", "排查", "h1", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.SetSessionTeam(ctx, sess.SessionID, "team-a", vAlice); err != nil {
+		t.Fatalf("属主挂团队应通过: %v", err)
+	}
+	// 可见性：同队 bob 可见（读），队外 carol 不可见，admin 恒可见
+	vCarol := Viewer{Identity: "carol", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
+	if ok, _ := sessions.CanView(ctx, sess.SessionID, vBob); !ok {
+		t.Fatal("同队成员应可见")
+	}
+	if ok, _ := sessions.CanView(ctx, sess.SessionID, vCarol); ok {
+		t.Fatal("队外成员不可见")
+	}
+	if ok, _ := sessions.CanView(ctx, sess.SessionID, vAdmin); !ok {
+		t.Fatal("admin 恒可见")
+	}
+	// 写守卫不放开：同队 bob 不可摘团队/注入走 CanManage 原语义
+	if ok, _ := sessions.CanManage(ctx, sess.SessionID, vBob); ok {
+		t.Fatal("团队共享只豁免读，写仍限属主/admin")
+	}
+	// 非 admin 挂不存在/非所属团队拒
+	if err := sessions.SetSessionTeam(ctx, sess.SessionID, "nope", vAlice); err == nil {
+		t.Fatal("不存在团队应拒")
+	}
+	if err := sessions.SetSessionTeam(ctx, sess.SessionID, "team-a", vBob); err == nil {
+		t.Fatal("bob 对该会话非属主（同队仅豁免读），挂团队应拒")
+	}
+	// 列表过滤：alice（成员+属主）见 1 条；carol 0 条；关 isolation=全量
+	if ls, _ := sessions.ListSummaries(ctx, 10, vAlice); len(ls) != 1 {
+		t.Fatalf("属主列表应 1 条，得 %d", len(ls))
+	}
+	if ls, _ := sessions.ListSummaries(ctx, 10, vCarol); len(ls) != 0 {
+		t.Fatalf("队外列表应 0 条，得 %d", len(ls))
+	}
+	if ls, _ := sessions.ListSummaries(ctx, 10, vAdmin); len(ls) != 1 {
+		t.Fatalf("admin 列表应 1 条，得 %d", len(ls))
+	}
+	sessions.SetIsolation(false)
+	if ls, _ := sessions.ListSummaries(ctx, 10, vCarol); len(ls) != 1 {
+		t.Fatalf("isolation 关=全量（旧语义），得 %d", len(ls))
+	}
+	// 匿名零漂移：无团队命中的匿名 viewer 不可见团会话（既有归属语义不因团队面松动）
+	sessions.SetIsolation(true)
+	if ok, _ := sessions.CanView(ctx, sess.SessionID, vAnon); ok {
+		t.Fatal("匿名不应因团队面可见")
+	}
+}
+
+func TestCredentialScopeFilter(t *testing.T) {
+	svc, db, _ := newCredSvc(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	svc.SetTeams(teams)
+	ctx := context.Background()
+	operator := "boss"
+	for _, u := range []string{"alice", "bob", operator} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-a", "平台组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "team-a", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, scope, team string }{
+		{"cred-global", "global", ""},
+		{"cred-team", "team", "team-a"},
+		{"cred-user", "user", ""},
+	} {
+		if _, err := svc.Create(ctx, "ssh", c.name,
+			map[string]string{"address": "10.0.0.9", "username": "ops"}, nil,
+			operator, c.scope, c.team); err != nil {
+			t.Fatalf("%s 创建失败: %v", c.name, err)
+		}
+	}
+	// admin 全量
+	if rows, _ := svc.List(ctx, vAdmin); len(rows) != 3 {
+		t.Fatalf("admin 应 3 条，得 %d", len(rows))
+	}
+	// alice（team-a 成员）：global + team 档；user 档是 boss 的 → 2 条
+	alice := Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
+	rows, _ := svc.List(ctx, alice)
+	if len(rows) != 2 || !strings.Contains(rows[0].Name+rows[1].Name, "cred-team") {
+		t.Fatalf("alice 应 2 条（global+team），得 %d", len(rows))
+	}
+	// bob（无团队）：仅 global
+	if rows, _ := svc.List(ctx, vBob); len(rows) != 1 {
+		t.Fatalf("bob 应 1 条（global），得 %d", len(rows))
+	}
+	// 匿名：仅 global
+	if rows, _ := svc.List(ctx, vAnon); len(rows) != 1 {
+		t.Fatalf("匿名应 1 条（global），得 %d", len(rows))
+	}
+	// team 档校验：不存在团队拒
+	if _, err := svc.Create(ctx, "ssh", "cred-bad", map[string]string{"address": "10.0.0.9", "username": "ops"}, nil, operator, "team", "nope"); err == nil {
+		t.Fatal("scope=team 指向不存在团队应拒")
+	}
+	// 作用域迁移：user → global（admin）
+	if _, err := svc.UpdateScope(ctx, "cred-user", "global", "", operator); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := svc.List(ctx, vBob); len(rows) != 2 {
+		t.Fatalf("迁移后 bob 应 2 条，得 %d", len(rows))
+	}
+}

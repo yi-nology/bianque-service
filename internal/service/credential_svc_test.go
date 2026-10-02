@@ -14,6 +14,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 )
 
 func newCredSvc(t *testing.T) (*CredentialSvc, *gorm.DB, *eventbus.Bus) {
@@ -43,7 +44,7 @@ func TestCredentialSvcCreateAndAudit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	row, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "tester")
+	row, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "tester", "", "")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -56,11 +57,11 @@ func TestCredentialSvcCreateAndAudit(t *testing.T) {
 		t.Fatalf("审计事件异常: %v %v", err, events)
 	}
 	// 重名 → ErrDuplicate（handler 映射 409）
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil, "t"); !errors.Is(err, credentials.ErrDuplicate) {
+	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil, "t", "", ""); !errors.Is(err, credentials.ErrDuplicate) {
 		t.Fatalf("应 ErrDuplicate: %v", err)
 	}
 	// 未知类型上抛
-	if _, err := svc.Create(ctx, "mysql", "m1", map[string]string{}, nil, "t"); err == nil {
+	if _, err := svc.Create(ctx, "mysql", "m1", map[string]string{}, nil, "t", "", ""); err == nil {
 		t.Fatal("未知类型应报错")
 	}
 }
@@ -70,7 +71,7 @@ func TestCredentialSvcTestDegrades(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t"); err != nil {
+	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	// pool=nil：ssh 可测试但设施不可用 → Supported=true, OK=false
@@ -80,7 +81,7 @@ func TestCredentialSvcTestDegrades(t *testing.T) {
 	}
 	// kubeconfig：2026-09-21 起类型声明了 HTTP 测试（${kubeconfig_server} 自动提取）——
 	// fixture 的 kubeconfig 无合法 server → Supported=true, OK=false（探测不可达，留痕）。
-	if _, err := svc.Create(ctx, "kubeconfig", "prod", map[string]string{"kubeconfig": "k"}, nil, "t"); err != nil {
+	if _, err := svc.Create(ctx, "kubeconfig", "prod", map[string]string{"kubeconfig": "k"}, nil, "t", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	res2, err := svc.Test(ctx, "prod", "t")
@@ -98,7 +99,7 @@ func TestCredentialSvcDeleteStagedHint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t"); err != nil {
+	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	// 未装配 Stager：staged_servers 为空但不报错
@@ -111,10 +112,10 @@ func TestCredentialSvcDeleteStagedHint(t *testing.T) {
 		t.Fatalf("deleted 事件缺失: %d", len(events))
 	}
 	// List 形态：masked 已解析、labels 已拆
-	if _, err := svc.Create(ctx, "ssh", "b", map[string]string{"address": "h", "username": "u"}, []string{"lab"}, "t"); err != nil {
+	if _, err := svc.Create(ctx, "ssh", "b", map[string]string{"address": "h", "username": "u"}, []string{"lab"}, "t", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := svc.List(ctx)
+	rows, err := svc.List(ctx, Viewer{Role: bianqueauth.RoleAdmin})
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("list: %v %v", rows, err)
 	}

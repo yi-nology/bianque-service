@@ -890,3 +890,53 @@ func _updateimchannelMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _teamsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listteamsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _myteamsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _slugMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleteteamMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _membersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _addteammemberMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _removeteammemberMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updateteamMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createteamMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -1,0 +1,186 @@
+// team_svc.go — 团队域服务（批次九十四，G2b）：admin CRUD + 成员管理 + 可见性判定。
+// 语义基线：资源（会话/凭证）team 非空 → 成员+admin 可见；空 → 既有全局/归属语义
+//（向后兼容，匿名/存量形态零漂移——权限面三态收口同款红线）。
+package service
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// teamSlugRe 团队 slug 词表（对齐 webhook 源形态：小写字母数字连字符）。
+var teamSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,31}$`)
+
+// TeamSvc 团队域（db 直依；无后台协程无外部依赖——直构单测免装配）。
+type TeamSvc struct {
+	db *gorm.DB
+}
+
+func NewTeamSvc(db *gorm.DB) *TeamSvc { return &TeamSvc{db: db} }
+
+// Create 建团队（admin；slug 唯一）。
+func (s *TeamSvc) Create(ctx context.Context, slug, name, creator string) (*model.Team, error) {
+	slug = strings.TrimSpace(slug)
+	if !teamSlugRe.MatchString(slug) {
+		return nil, ekiterrors.NewBadRequestError("slug 非法（小写字母数字连字符，2-32 位，字母或数字开头）: " + slug)
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = slug
+	}
+	if dup, _ := repo.GetTeam(ctx, s.db, slug); dup != nil {
+		return nil, ekiterrors.NewConflictError(fmt.Sprintf("团队已存在: %s", slug))
+	}
+	t := &model.Team{Slug: slug, Name: name, CreatedBy: creator, CreatedAt: time.Now()}
+	if err := repo.CreateTeam(ctx, s.db, t); err != nil {
+		if isDuplicateErr(err) {
+			return nil, ekiterrors.NewConflictError(fmt.Sprintf("团队已存在: %s", slug))
+		}
+		return nil, err
+	}
+	return t, nil
+}
+
+// Update 改名（slug 不可变——资源侧引用键）。
+func (s *TeamSvc) Update(ctx context.Context, slug, name string) (*model.Team, error) {
+	t, err := repo.GetTeam(ctx, s.db, slug)
+	if err != nil {
+		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", slug))
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, ekiterrors.NewBadRequestError("name 必填")
+	}
+	t.Name = name
+	if err := repo.SaveTeam(ctx, s.db, t); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// Delete 删团队：有成员先清（服务层拒删非空团队——防误删断联）；资源引用计数=会话/
+// 凭证 team 侧引用，非零即拒（显式迁走资源再删）。
+func (s *TeamSvc) Delete(ctx context.Context, slug string) error {
+	if _, err := repo.GetTeam(ctx, s.db, slug); err != nil {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", slug))
+	}
+	members, err := repo.ListTeamMembers(ctx, s.db, slug)
+	if err != nil {
+		return err
+	}
+	if len(members) > 0 {
+		return ekiterrors.NewConflictError(fmt.Sprintf("团队 %s 仍有 %d 名成员，请先移除", slug, len(members)))
+	}
+	var sessCnt, credCnt int64
+	_ = s.db.WithContext(ctx).Model(&model.Session{}).Where("team_id = ?", slug).Count(&sessCnt).Error
+	_ = s.db.WithContext(ctx).Model(&model.Credential{}).Where("team_id = ?", slug).Count(&credCnt).Error
+	if sessCnt > 0 || credCnt > 0 {
+		return ekiterrors.NewConflictError(fmt.Sprintf("团队 %s 仍有在用资源（会话 %d/凭证 %d），请先迁移", slug, sessCnt, credCnt))
+	}
+	if _, err := repo.DeleteTeam(ctx, s.db, slug); err != nil {
+		return err
+	}
+	return nil
+}
+
+// List 团队名册（含成员名；admin 管理面）。
+func (s *TeamSvc) List(ctx context.Context) ([]TeamWithMembers, error) {
+	teams, err := repo.ListTeams(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TeamWithMembers, 0, len(teams))
+	for i := range teams {
+		members, _ := repo.ListTeamMembers(ctx, s.db, teams[i].Slug)
+		names := make([]string, 0, len(members))
+		for _, m := range members {
+			names = append(names, m.Username)
+		}
+		out = append(out, TeamWithMembers{Team: teams[i], Members: names})
+	}
+	return out, nil
+}
+
+// TeamWithMembers 名册行（成员名平铺——管理面卡片直渲染）。
+type TeamWithMembers struct {
+	model.Team
+	Members []string `json:"members"`
+}
+
+// AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。
+func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) error {
+	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
+	}
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return ekiterrors.NewBadRequestError("username 必填")
+	}
+	if _, err := repo.GetUserByUsername(ctx, s.db, username); err != nil {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("账号不存在: %s", username))
+	}
+	if err := repo.AddTeamMember(ctx, s.db, teamSlug, username); err != nil {
+		if isDuplicateErr(err) {
+			return ekiterrors.NewConflictError(fmt.Sprintf("%s 已是成员", username))
+		}
+		return err
+	}
+	return nil
+}
+
+// RemoveMember 移除成员。
+func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) error {
+	ok, err := repo.RemoveTeamMember(ctx, s.db, teamSlug, username)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("%s 不是 %s 的成员", username, teamSlug))
+	}
+	return nil
+}
+
+// IsMember 团队可见性热路径判定（CanView/凭证过滤共用）。
+func (s *TeamSvc) IsMember(ctx context.Context, teamSlug, username string) bool {
+	if s == nil {
+		return false
+	}
+	return repo.IsTeamMember(ctx, s.db, teamSlug, username)
+}
+
+// SlugsOf 用户所属团队 slug 集（会话列表 IN 过滤源）。
+func (s *TeamSvc) SlugsOf(ctx context.Context, username string) []string {
+	if s == nil {
+		return nil
+	}
+	slugs, _ := repo.TeamSlugsOf(ctx, s.db, username)
+	return slugs
+}
+
+// Get 取单团队（成员管理回显用；不存在 404）。
+func (s *TeamSvc) Get(ctx context.Context, slug string) (*model.Team, error) {
+	return repo.GetTeam(ctx, s.db, slug)
+}
+
+// Members 团队成员名清单（回显平铺）。
+func (s *TeamSvc) Members(ctx context.Context, slug string) ([]string, error) {
+	members, err := repo.ListTeamMembers(ctx, s.db, slug)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(members))
+	for _, m := range members {
+		names = append(names, m.Username)
+	}
+	return names, nil
+}

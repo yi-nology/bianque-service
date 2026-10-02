@@ -1917,6 +1917,60 @@ echo "${A94_CLIST}" | grep -q "a94-cred-global" && pass "A94 global 档全员可
   && pass "A94 非空团队删 409" || fail "A94 删除断联破"
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8972
 rm -rf "${ROOT}/data-e2e-8972"
+# BQ_SQLITE_PATH 拔钉还原主路径（2026-10-02 三连 40 红实弹根因）：本段手工 export 了
+# 8972 独立库路径而不经 start_bianque_at 的 save/restore——泄漏到后续段后，A77 前置
+# 重启（start_bianque ""）的主实例把库写到已删除的 8972 路径，主路径库被 rm 后
+# sqlite 查询全线「no such table」（API 照常=实例健康但库在别处）——A77/A80/A82/ATT/WH
+# 连锁 40 红即此。凡手工 export 的隔离件，段尾必须还原（与 finish_bianque_at 同纪律）。
+export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
+
+# ══════ A95：MCP Server 形态（批次九十六，G6；本地实例 8973+MCP 独立口 8976，缺省硬关/token 鉴权）══════
+say "A95 MCP Server：拒启负例+tools/list+create→status→get 全链+无 token 401（实例 8973）"
+pkill -f "$E2E_BIN -env local" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true; sleep 1
+mkdir -p "${ROOT}/data-e2e-8973"
+export BQ_SERVER_PORT=8973
+export BQ_SQLITE_PATH="${ROOT}/data-e2e-8973/bianque.db"
+export BQ_MCP_SERVER_ENABLED=1
+export BQ_MCP_SERVER_TOKEN=a95-mcp-token
+export BQ_MCP_SERVER_ADDR=127.0.0.1:8976
+("./$E2E_BIN" -env local > /tmp/bianque-e2e-a95.log 2>&1 &)
+unset BQ_SERVER_PORT BQ_MCP_SERVER_TOKEN
+A95_BASE="http://127.0.0.1:8973"
+wait_health "${A95_BASE}" 20 && pass "A95 MCP 实例健康" || fail "A95 实例未起"
+A95_MCP_UP=0
+for _ in $(seq 1 10); do
+  lsof -ti:8976 >/dev/null 2>&1 && { A95_MCP_UP=1; break; }
+  sleep 0.5
+done
+[ "${A95_MCP_UP}" = "1" ] && pass "A95 MCP 端口就绪（8976）" || fail "A95 MCP 端口未监听"
+A95_MCPCALL="$(mktemp -d)/mcpcall"
+go build -o "${A95_MCPCALL}" ./cmd/mcpcall || fail "A95 mcpcall 构建失败"
+A95_TOOLS=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/list 2>/dev/null)
+echo "${A95_TOOLS}" | grep -q "create_session" && echo "${A95_TOOLS}" | grep -q "search_memory" && echo "${A95_TOOLS}" | grep -q "get_session" \
+  && pass "A95 tools/list 白名单（create/get/search 等）" || fail "A95 tools/list 异常: ${A95_TOOLS}"
+A95_SID=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/call -name create_session -args '{"entry":"query","input":"MCP Server 形态探针 a95","host":"localhost"}' 2>/dev/null | jget "session_id")
+[ -n "${A95_SID}" ] && pass "A95 create_session 建会话" || fail "A95 create 失败: ${A95_SID}"
+A95_ST=""
+for _ in $(seq 1 60); do
+  A95_ST=$(sqlite3 "${ROOT}/data-e2e-8973/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A95_SID}'" 2>/dev/null)
+  [ "${A95_ST}" = "succeeded" ] && break
+  sleep 1
+done
+[ "${A95_ST}" = "succeeded" ] && pass "A95 会话收敛 succeeded" || fail "A95 会话未收敛: ${A95_ST}"
+A95_STATUS=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/call -name run_status -args "{\"session_id\":\"${A95_SID}\"}" 2>/dev/null)
+echo "${A95_STATUS}" | grep -q '"status":"succeeded"' && pass "A95 run_status succeeded" || fail "A95 run_status 异常: ${A95_STATUS}"
+A95_REPORT=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/call -name get_session -args "{\"session_id\":\"${A95_SID}\"}" 2>/dev/null)
+echo "${A95_REPORT}" | grep -q "final_report" && pass "A95 get_session 报告面" || fail "A95 报告缺失: ${A95_REPORT:0:120}"
+A95_IN=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/call -name append_input -args "{\"session_id\":\"${A95_SID}\",\"text\":\"追问探针 a95\"}" 2>/dev/null)
+echo "${A95_IN}" | grep -q "session_id" && pass "A95 append_input 受理" || fail "A95 append 异常: ${A95_IN}"
+A95_SM=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/call -name search_memory -args '{"query":"oom"}' 2>/dev/null)
+echo "${A95_SM}" | grep -qv "error" && pass "A95 search_memory 形态" || fail "A95 search 异常: ${A95_SM}"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' http://127.0.0.1:8976/mcp -d '{}')" = "401" ] \
+  && pass "A95 无 token 401" || fail "A95 鉴权面破"
+pkill -f "$E2E_BIN -env local" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true
+unset BQ_MCP_SERVER_ENABLED BQ_MCP_SERVER_ADDR BQ_MCP_SERVER_TOKEN
+# BQ_SQLITE_PATH 拔钉还原主路径（A94 同款纪律：手工 export 的隔离件段尾必须还原）
+export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false

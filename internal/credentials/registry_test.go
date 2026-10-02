@@ -39,7 +39,7 @@ func TestBuiltinTypes(t *testing.T) {
 		// 2026-09-21 起声明 HTTP 可达性测试（${kubeconfig_server} 自动提取）
 		t.Fatal("kubeconfig 类型 test/http 声明缺失")
 	}
-	if len(reg.List()) != 7 { // ssh/kubeconfig/rag/s3/jumpserver/datasources/lark（批次九十三）内建
+	if len(reg.List()) != 8 { // ssh/kubeconfig/rag/s3/jumpserver/datasources/lark（批次九十三）/dingtalk（批次九十九）内建
 		t.Fatalf("类型数 = %d", len(reg.List()))
 	}
 	if ds, ok := reg.Get("datasources"); !ok {
@@ -110,7 +110,7 @@ func TestReloadPacks(t *testing.T) {
 			t.Fatalf("类型 %s 应已注册", want)
 		}
 	}
-	if len(reg.List()) != 9 { // 内建 7（含 datasources[A5]/lark[批次九十三]）+ mysql+redis
+	if len(reg.List()) != 10 { // 内建 8（含 datasources[A5]/lark[批次九十三]/dingtalk[批次九十九]）+ mysql+redis
 		t.Fatalf("类型数 = %d", len(reg.List()))
 	}
 	// 热替换-接管：删掉 pack-a 的 mysql → reload → pack-b 同名按字典序接管（仍存在）

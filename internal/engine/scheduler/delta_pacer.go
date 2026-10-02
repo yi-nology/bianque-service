@@ -18,7 +18,7 @@ import (
 
 const (
 	deltaFlushInterval = 400 * time.Millisecond
-	deltaFlushChars    = 200
+	deltaFlushBytes    = 200
 	deltaCapBytes      = 64 << 10 // 单轮单类增量发布总量帽（深度思考可极长），超帽静默停发
 )
 
@@ -56,7 +56,7 @@ func (p *deltaPacer) entry(kind string, iteration int) *deltaEntry {
 	e := p.entries[key]
 	if e == nil {
 		e = &deltaEntry{kind: kind, iteration: iteration,
-			stream: pacer.NewStream(deltaFlushInterval, deltaFlushChars, deltaCapBytes, pacer.WithClock(p.now))}
+			stream: pacer.NewStream(deltaFlushInterval, deltaFlushBytes, deltaCapBytes, pacer.WithClock(p.now))}
 		p.entries[key] = e
 	}
 	return e

@@ -157,10 +157,10 @@ func TestCrossTypeRefAllowed(t *testing.T) {
 	db := testDB(t)
 	s := NewStore(db, key, reg)
 	ctx := context.Background()
-	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
 	}
-	row, err := s.Create(ctx, "tunnel", "t1", map[string]string{"host": "10.1.1.5", "endpoint": "jump"}, nil)
+	row, err := s.Create(ctx, "tunnel", "t1", map[string]string{"host": "10.1.1.5", "endpoint": "jump"}, nil, "global", "", "tester")
 	if err != nil {
 		t.Fatalf("跨类型 ref 应允许: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestCrossTypeRefAllowed(t *testing.T) {
 		t.Fatalf("ref 字段应存储: %v %v", fields, err)
 	}
 	// ref 指向不存在实例仍拒绝（跨类型不豁免存在性）
-	if _, err := s.Create(ctx, "tunnel", "t2", map[string]string{"host": "h", "endpoint": "ghost"}, nil); err == nil {
+	if _, err := s.Create(ctx, "tunnel", "t2", map[string]string{"host": "h", "endpoint": "ghost"}, nil, "global", "", "tester"); err == nil {
 		t.Fatal("ref 指向不存在实例应拒绝")
 	}
 }

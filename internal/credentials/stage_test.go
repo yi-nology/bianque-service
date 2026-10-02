@@ -13,13 +13,13 @@ func newTestStager(t *testing.T) (*Stager, *Store) {
 	s := testStore(t)
 	ctx := context.Background()
 	// 跳板 + 目标机（via 链）+ kubeconfig 两条
-	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u", "private_key": "KJ"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u", "private_key": "KJ"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops", "private_key": "KP", "via": "jump"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops", "private_key": "KP", "via": "jump"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Create(ctx, "kubeconfig", "prod", map[string]string{"kubeconfig": "apiVersion: v1\n"}, nil); err != nil {
+	if _, err := s.Create(ctx, "kubeconfig", "prod", map[string]string{"kubeconfig": "apiVersion: v1\n"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "run", "credentials")
@@ -66,7 +66,7 @@ func TestStageSSH(t *testing.T) {
 func TestStageKubeconfigMulti(t *testing.T) {
 	st, s := newTestStager(t)
 	ctx := context.Background()
-	if _, err := s.Create(ctx, "kubeconfig", "staging", map[string]string{"kubeconfig": "apiVersion: v1\nkind: Config\n"}, nil); err != nil {
+	if _, err := s.Create(ctx, "kubeconfig", "staging", map[string]string{"kubeconfig": "apiVersion: v1\nkind: Config\n"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := st.Stage(ctx, "k8s-mcp", []string{"kubeconfig:*"})

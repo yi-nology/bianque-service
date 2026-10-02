@@ -34,7 +34,7 @@ func TestStoreCRUDAndMask(t *testing.T) {
 	ctx := context.Background()
 	row, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{
 		"address": "10.1.1.39", "username": "ops", "private_key": testPEM,
-	}, []string{"lab"})
+	}, []string{"lab"}, "global", "", "tester")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -47,17 +47,17 @@ func TestStoreCRUDAndMask(t *testing.T) {
 		t.Fatal("密文列泄露明文")
 	}
 	// 重名 409 语义
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil); err != ErrDuplicate {
+	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil, "global", "", "tester"); err != ErrDuplicate {
 		t.Fatalf("重名应 ErrDuplicate: %v", err)
 	}
 	// 未知类型 / 缺必填 / 非法实例名
-	if _, err := s.Create(ctx, "mysql", "m1", map[string]string{}, nil); err == nil {
+	if _, err := s.Create(ctx, "mysql", "m1", map[string]string{}, nil, "global", "", "tester"); err == nil {
 		t.Fatal("未知类型应报错")
 	}
-	if _, err := s.Create(ctx, "ssh", "bad name!", map[string]string{"address": "x", "username": "y"}, nil); err == nil {
+	if _, err := s.Create(ctx, "ssh", "bad name!", map[string]string{"address": "x", "username": "y"}, nil, "global", "", "tester"); err == nil {
 		t.Fatal("非法实例名应报错")
 	}
-	if _, err := s.Create(ctx, "ssh", "noaddr", map[string]string{"username": "y"}, nil); err == nil {
+	if _, err := s.Create(ctx, "ssh", "noaddr", map[string]string{"username": "y"}, nil, "global", "", "tester"); err == nil {
 		t.Fatal("缺必填字段应报错")
 	}
 	// 更新：secret 留空保留
@@ -94,14 +94,14 @@ func TestStoreCRUDAndMask(t *testing.T) {
 func TestStoreRefFieldValidation(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
 	}
 	// via 指向不存在的实例 → 拒绝
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "u", "via": "ghost"}, nil); err == nil {
+	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "u", "via": "ghost"}, nil, "global", "", "tester"); err == nil {
 		t.Fatal("via 指向不存在实例应报错")
 	}
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "u", "via": "jump"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "u", "via": "jump"}, nil, "global", "", "tester"); err != nil {
 		t.Fatalf("合法 via 应通过: %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestStoreListOrdered(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	for _, n := range []string{"c", "a", "b"} {
-		if _, err := s.Create(ctx, "ssh", n, map[string]string{"address": "h", "username": "u"}, nil); err != nil {
+		if _, err := s.Create(ctx, "ssh", n, map[string]string{"address": "h", "username": "u"}, nil, "global", "", "tester"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,7 +128,7 @@ func TestRotateMasterKey(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	for _, n := range []string{"a", "b"} {
-		if _, err := s.Create(ctx, "ssh", n, map[string]string{"address": "h", "username": "u", "private_key": "K" + n}, nil); err != nil {
+		if _, err := s.Create(ctx, "ssh", n, map[string]string{"address": "h", "username": "u", "private_key": "K" + n}, nil, "global", "", "tester"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,7 +159,7 @@ func TestMaskFieldsPlaintextForNonSecrets(t *testing.T) {
 	ctx := context.Background()
 	row, err := s.Create(ctx, "ssh", "mask-t", map[string]string{
 		"address": "10.1.1.39", "username": "ops", "private_key": testPEM,
-	}, nil)
+	}, nil, "global", "", "tester")
 	if err != nil {
 		t.Fatal(err)
 	}

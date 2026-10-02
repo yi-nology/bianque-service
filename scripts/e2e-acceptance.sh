@@ -1758,6 +1758,55 @@ A87_ATOMS2=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_m
 finish_bianque_at
 unset BQ_ALERT_CORRELATE_WINDOW BQ_ALERT_CHANGE_SOURCES
 
+# ══════ A88：OIDC SSO 登录（批次九十二；config-auth 实例 8967 + Go 假 IdP 18946）══════
+say "A88 OIDC：假 IdP 全链（status→302→authorize→callback token→me→link 幂等→坏 state）"
+pkill -f "fakeoidc" 2>/dev/null; kill_port 18946; sleep 0.5
+A88_IDP_BIN="$(mktemp -d)/fakeoidc"
+go build -o "${A88_IDP_BIN}" ./cmd/fakeoidc || fail "A88 fakeoidc 构建失败"
+("${A88_IDP_BIN}" -addr 127.0.0.1:18946 -client-id bianque -username sso-user > /tmp/bianque-fakeoidc.log 2>&1 &)
+disown 2>/dev/null || true
+sleep 1
+curl -s -m 3 "http://127.0.0.1:18946/.well-known/openid-configuration" | grep -q '"issuer"' \
+  && pass "A88 假 IdP 就绪" || fail "A88 假 IdP 未起"
+# OIDC 实例：config-auth（enabled:true 强制鉴权）+ oidc 三要素 env 注入；DB 共主实例
+#（A24 同形态——bq_user 断言走主数据目录）。
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8967; sleep 1
+unset BQ_AUTH_ENABLED # 鉴权开关取 config-auth.yaml 的 enabled:true（勿吃主实例 false 泄漏）
+export BQ_SERVER_PORT=8967
+export BQ_AUTH_OIDC_ISSUER=http://127.0.0.1:18946
+export BQ_AUTH_OIDC_CLIENT_ID=bianque
+export BQ_AUTH_OIDC_CLIENT_SECRET=e2e-secret
+("./$E2E_BIN" -env auth > /tmp/bianque-e2e-oidc.log 2>&1 &)
+unset BQ_SERVER_PORT
+A88_BASE="http://127.0.0.1:8967"
+wait_health "${A88_BASE}" 20 && pass "A88 OIDC 实例健康" || fail "A88 实例未起"
+A88_ST=$(curl -s -m 5 "${A88_BASE}/api/v1/auth/oidc/status")
+echo "${A88_ST}" | grep -q '"enabled":true' && pass "A88 status enabled:true" || fail "A88 status 异常: ${A88_ST}"
+A88_LOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_BASE}/api/v1/auth/oidc/login?client_id=cid-a88")
+echo "${A88_LOC}" | grep -q "18946/authorize" && echo "${A88_LOC}" | grep -q "code_challenge=" && echo "${A88_LOC}" | grep -q "state=" \
+  && pass "A88 login 302 形态（IdP 授权页+state+PKCE）" || fail "A88 login 异常: ${A88_LOC}"
+# 走 authorize（假 IdP 免交互直发码）→ 回调 302 带 token → me 恢复身份
+A88_CB=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_LOC}")
+A88_TOK=$(echo "${A88_CB}" | sed 's/.*[?&]token=//' | cut -d'&' -f1)
+[ -n "${A88_TOK}" ] && [ "${A88_TOK}" != "${A88_CB}" ] && pass "A88 callback 302 带 token" || fail "A88 callback 异常: ${A88_CB}"
+A88_ME=$(curl -s -m 5 -H "Authorization: Bearer ${A88_TOK}" "${A88_BASE}/api/v1/auth/me")
+echo "${A88_ME}" | grep -q '"identity":"sso-user"' && echo "${A88_ME}" | grep -q '"role":"user"' \
+  && pass "A88 me 身份/角色（sso-user/user）" || fail "A88 me 异常: ${A88_ME}"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A88_BASE}/api/v1/sessions")" = "401" ] \
+  && pass "A88 强制鉴权形态不破（无 token 401）" || fail "A88 鉴权形态破"
+# link 幂等：二次全链同 sub → 单行
+A88_LOC2=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_BASE}/api/v1/auth/oidc/login")
+curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_LOC2}" | grep -q "token=" \
+  && pass "A88 二次登录出 token" || fail "A88 二次登录异常"
+A88_N=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_user WHERE oidc_sub IS NOT NULL")
+[ "${A88_N}" = "1" ] && pass "A88 账号 link 幂等（oidc 账号单行）" || fail "A88 行数异常: ${A88_N}"
+# 坏 state：302 落回带 sso_error（前端弹登录框兜底）
+A88_BADLOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_BASE}/api/v1/auth/oidc/callback?code=x&state=forged")
+echo "${A88_BADLOC}" | grep -q "sso_error=" && pass "A88 坏 state 302 带 sso_error" || fail "A88 坏 state 异常: ${A88_BADLOC}"
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8967
+pkill -f fakeoidc 2>/dev/null; kill_port 18946
+unset BQ_AUTH_OIDC_ISSUER BQ_AUTH_OIDC_CLIENT_ID BQ_AUTH_OIDC_CLIENT_SECRET
+
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
 # 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。

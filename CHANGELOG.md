@@ -3,6 +3,50 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次九十八 · 会话分叉 + GitOps 钉版（G7）+ 夜班收口
+
+### Added
+- **会话分叉（fork/锚点接管）**：从既有会话锚点分叉新会话接管上下文（对标 ZCode fork）。
+- **GitOps 面三件**：Helm experts ConfigMap 渲染（声明式部署专家域）+ skills-lock 哈希钉版
+  （技能版本锁定防漂移）+ `cmd/mcpcall` MCP 客户端（devtools，六工具冒烟）。
+- **共享技能 brainstorming**（seed _shared）：superpowers:brainstorming 中文适配（三级路径
+  +确认硬门），平台纪律衔接（设计确认≠执行授权、变更仍走受审通道）。
+
+### Fixed
+- **eval 等终态口径放宽**（e453148）：回放会话挂 waiting_approval（处方类产出无人可批）
+  视为回放完成、原样记录——此前等满 15 分钟超时纯烧额度（真实 LLM 评测同患）。
+- **e2e 三连根因收口**（全量 757/0 定案）：A95 段首 pkill 主实例命令行形态连坐（CH 段
+  66 红）→ cp 独立二进制名起实例；A96 二跑断言漂移（route_hits:2→1，夹具改显式
+  expect_routes 后未跟改）；A94 BQ_SQLITE_PATH 泄漏 + 2dcb152 夹具错位（P9/P10 四红）。
+
+## [Phase④] - 2026-10-02 · 批次九十七 · 评测在线化（G5）
+
+### Added
+- **bq_eval 三表 + 评测域服务**：案例集导入（TSV/JSON，显式 expect_routes 宽口径判分）+
+  顺序回放 runner（单飞串行防烧额度；等终态含 waiting_approval 口径）+ 路由自动判分 +
+  成本快照；金标准期望路由表单源化（GoldenExpectRoutes，evalgrade 同源）。
+- **控制台评测页**（adminOnly）：案例集导入/跑批/运行矩阵/逐案表/两运行对比——真实 LLM
+  额度面。e2e A96 段（主实例 mock）全绿。
+
+## [Phase④] - 2026-10-02 · 批次九十六 · MCP Server 形态（G6）
+
+### Added
+- **平台能力暴露为 MCP Server**：缺省硬关 + token 鉴权 + 工具白名单六件
+  （create_session/get_session/run_status/append_input/search_memory 等）；MCP 独立口与
+  hertz 口分离；无 token 401/拒启负例在案（e2e A95 段独立实例形态）。
+
+## [Phase④] - 2026-10-02 · 批次九十四 · 团队/工作区作用域（G2b）
+
+### Added
+- **团队域**：Team/TeamMember（bq_team/bq_team_member，slug=资源引用键不可改）+ admin
+  CRUD/成员管理七端点（requireAdmin 全覆）。
+- **会话挂团队**：SetSessionTeam（属主/成员守卫）；canView 团队共享分支（成员+admin 可读，
+  写仍限属主/admin）；ListSummaries 按 creator OR 本人团队过滤；匿名与 isolation 关形态
+  零漂移（负例覆盖）。
+- **凭证 Scope 三档**（global|team|user）：Create 扩参+SetScope 迁移法；List 按 viewer 过滤
+  （admin 全量/登录态 global+本人团队+本人 user 档/匿名仅 global）；使用面闸门待执行链
+  身份透传（v1 边界）。控制台团队管理页（adminOnly）+ 凭证表单 scope 下拉。
+
 ## [Phase④] - 2026-10-02 · 批次九十五 · 受审变更执行通道 + hub「诊断+处方+受审执行」（修复半闭环 G3 一阶段）
 
 > 编号注：原排九十四，顺延九十五（批次九十四被团队/工作区作用域占用，PHASE4_PLAN 已对齐）。

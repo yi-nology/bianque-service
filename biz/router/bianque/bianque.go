@@ -185,6 +185,17 @@ func Register(r *server.Hertz) {
 				}
 			}
 			{
+				_evals := _v1.Group("/evals", _evalsMw()...)
+				_evals.GET("/runs", append(_listevalrunsMw(), bianque.ListEvalRuns)...)
+				_runs := _evals.Group("/runs", _runsMw()...)
+				_runs.GET("/:id", append(_getevalrunMw(), bianque.GetEvalRun)...)
+				_id := _runs.Group("/:id", _idMw()...)
+				_id.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
+				_evals.POST("/runs", append(_createevalrunMw(), bianque.CreateEvalRun)...)
+				_evals.GET("/sets", append(_listevalsetsMw(), bianque.ListEvalSets)...)
+				_evals.POST("/sets", append(_createevalsetMw(), bianque.CreateEvalSet)...)
+			}
+			{
 				_hooks := _v1.Group("/hooks", _hooksMw()...)
 				_hooks.POST("/:source", append(_ingestwebhookMw(), bianque.IngestWebhook)...)
 			}
@@ -221,9 +232,9 @@ func Register(r *server.Hertz) {
 				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
 				_atoms := _memory.Group("/atoms", _atomsMw()...)
 				{
-					_id := _atoms.Group("/:id", _idMw()...)
-					_id.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
-					_id.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
+					_id0 := _atoms.Group("/:id", _id0Mw()...)
+					_id0.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
+					_id0.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
 				}
 				_memory.POST("/atoms", append(_creatememoryatomMw(), bianque.CreateMemoryAtom)...)
 				_memory.GET("/subjects", append(_listmemorysubjectsMw(), bianque.ListMemorySubjects)...)

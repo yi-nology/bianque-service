@@ -33,6 +33,7 @@ include "file.thrift"
 include "webhook.thrift"
 include "artifact.thrift"
 include "team.thrift"
+include "eval.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -69,6 +70,14 @@ service BianqueAPI {
 
     // 访问行为日志（admin；identity/ip/path 前缀筛选）
     accesslog.AccessLogListView ListAccessLogs(1: accesslog.ListAccessLogsReq req) (api.get="/api/v1/access-logs")
+
+    // ── 评测在线化（批次九十七，G5；admin——真实 LLM 消耗额度面）──
+    eval.EvalSetList ListEvalSets() (api.get="/api/v1/evals/sets")
+    eval.EvalSetView CreateEvalSet(1: eval.CreateEvalSetReq req) (api.post="/api/v1/evals/sets")
+    eval.EvalRunList ListEvalRuns() (api.get="/api/v1/evals/runs")
+    eval.EvalRunView CreateEvalRun(1: eval.CreateEvalRunReq req) (api.post="/api/v1/evals/runs")
+    eval.EvalRunDetail GetEvalRun(1: eval.EvalRunIdReq req) (api.get="/api/v1/evals/runs/:id")
+    common.EmptyResp CancelEvalRun(1: eval.EvalRunIdReq req) (api.post="/api/v1/evals/runs/:id/cancel")
 
     // ── 团队域（批次九十四，G2b；admin 管理面；mine 供登录用户取自身所属）──
     team.TeamList ListTeams() (api.get="/api/v1/teams")

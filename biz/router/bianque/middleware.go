@@ -940,3 +940,48 @@ func _createteamMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _evalsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listevalrunsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getevalrunMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _cancelevalrunMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createevalrunMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listevalsetsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createevalsetMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _id0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

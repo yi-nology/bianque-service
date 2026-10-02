@@ -30,6 +30,7 @@ import (
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
+	eval "git.enjoye.top/enjoydream/bianque/biz/model/eval"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	feedback "git.enjoye.top/enjoydream/bianque/biz/model/feedback"
 	file "git.enjoye.top/enjoydream/bianque/biz/model/file"
@@ -3377,4 +3378,146 @@ func MyTeams(ctx context.Context, c *app.RequestContext) {
 		slugs = []string{}
 	}
 	mw.SuccessResp(c, &team.MyTeamsView{Slugs: slugs})
+}
+
+// evalSetViewOf / evalRunViewOf / evalCaseViewOf 行 → 视图（isoTime 统一）。
+func evalSetViewOf(r *model.EvalSet) *eval.EvalSetView {
+	return &eval.EvalSetView{ID: int64(r.ID), Name: r.Name, CaseCount: int32(r.CaseCount),
+		CreatedBy: r.CreatedBy, CreatedAt: isoTime(r.CreatedAt)}
+}
+
+func evalRunViewOf(r *model.EvalRun) *eval.EvalRunView {
+	return &eval.EvalRunView{ID: int64(r.ID), SetID: int64(r.SetID), SetName: r.SetName,
+		Status: r.Status, Total: int32(r.Total), Done: int32(r.Done), RouteHits: int32(r.RouteHits),
+		Note: r.Note, CreatedBy: r.CreatedBy, CreatedAt: isoTime(r.CreatedAt), UpdatedAt: isoTime(r.UpdatedAt)}
+}
+
+func evalCaseViewOf(r *model.EvalCaseResult) *eval.EvalCaseView {
+	return &eval.EvalCaseView{CaseID: r.CaseID, Entry: r.Entry, Host: r.Host,
+		SessionID: r.SessionID, Status: r.Status, RouteHit: r.RouteHit,
+		PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens,
+		LlmCalls: r.LLMCalls, CostUsd: r.CostUSD, Error: r.Error}
+}
+
+// ListEvalSets 案例集名册（admin；真实 LLM 额度面）。
+// @router /api/v1/evals/sets [GET]
+func ListEvalSets(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.Evals.ListSets(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*eval.EvalSetView, 0, len(rows))
+	for i := range rows {
+		items = append(items, evalSetViewOf(&rows[i]))
+	}
+	mw.SuccessResp(c, &eval.EvalSetList{Items: items})
+}
+
+// CreateEvalSet 导入案例集（admin；tsv 与 cases_json 二选一——TSV 与
+// eval-golden/cases.tsv 同构，JSON 可显式带 expect_routes）。
+// @router /api/v1/evals/sets [POST]
+func CreateEvalSet(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req eval.CreateEvalSetReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	var (
+		row *model.EvalSet
+		err error
+	)
+	if tsv := strings.TrimSpace(req.Tsv); tsv != "" {
+		row, err = deps.Evals.ImportSetTSV(ctx, req.Name, tsv, operatorOf(c))
+	} else if cj := strings.TrimSpace(req.CasesJSON); cj != "" {
+		row, err = deps.Evals.ImportSetJSON(ctx, req.Name, json.RawMessage(cj), operatorOf(c))
+	} else {
+		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("tsv 与 cases_json 二选一必填"))
+		return
+	}
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, evalSetViewOf(row))
+}
+
+// ListEvalRuns 运行名册（admin）。
+// @router /api/v1/evals/runs [GET]
+func ListEvalRuns(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.Evals.ListRuns(ctx, 50)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*eval.EvalRunView, 0, len(rows))
+	for i := range rows {
+		items = append(items, evalRunViewOf(&rows[i]))
+	}
+	mw.SuccessResp(c, &eval.EvalRunList{Items: items})
+}
+
+// CreateEvalRun 发起运行（admin；真实 LLM 消耗额度——串行单飞，冲突 409）。
+// @router /api/v1/evals/runs [POST]
+func CreateEvalRun(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req eval.CreateEvalRunReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	run, err := deps.Evals.StartRun(ctx, uint64(req.SetID), req.Note, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, evalRunViewOf(run))
+}
+
+// GetEvalRun 运行详情（run + 逐案结果）。
+// @router /api/v1/evals/runs/:id [GET]
+func GetEvalRun(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req eval.EvalRunIdReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	run, cases, err := deps.Evals.GetRun(ctx, uint64(req.ID))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	cvs := make([]*eval.EvalCaseView, 0, len(cases))
+	for i := range cases {
+		cvs = append(cvs, evalCaseViewOf(&cases[i]))
+	}
+	mw.SuccessResp(c, &eval.EvalRunDetail{Run: evalRunViewOf(run), Cases: cvs})
+}
+
+// CancelEvalRun 取消在途运行（当前案例跑完即停）。
+// @router /api/v1/evals/runs/:id/cancel [POST]
+func CancelEvalRun(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req eval.EvalRunIdReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Evals.Cancel(ctx, uint64(req.ID)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
 }

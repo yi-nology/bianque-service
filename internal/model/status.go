@@ -38,6 +38,16 @@ const (
 	AlertCorrelated     = "correlated"
 )
 
+// 评测运行状态（bq_eval_run.status，批次九十七）：running（逐案回放中）→
+// succeeded（全部案例落终态）/ failed（写入阶段故障）/ cancelled（管理面取消，
+// 在途案例跑完当前条即停）。
+const (
+	EvalRunRunning   = "running"
+	EvalRunSucceeded = "succeeded"
+	EvalRunFailed    = "failed"
+	EvalRunCancelled = "cancelled"
+)
+
 // 自动化 run 状态（bq_automation_run.status）。run_pending=已登记待建会话（登记与
 // 建会话间的窗口态）；created=会话已建成（唯一终态前进值）；skipped_overlap/failed_enqueue
 // =本拍跳过/入队失败的落账终态。
@@ -56,6 +66,7 @@ const (
 	CreatorIM         = "im:"
 	CreatorWebhook    = "webhook:"
 	CreatorMcp        = "mcp:"   // MCP Server 形态（批次九十六）：机器身份前缀（mcp:server）
+	CreatorEval       = "eval:"  // 评测运行（批次九十七）：机器身份前缀（eval:run:<id>）
 )
 
 // SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop

@@ -101,7 +101,7 @@ e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例�
 
 eval-golden: ## 金标准评测（真实 LLM 消耗额度；20 工单，见 scripts/eval-golden/README.md）
 	@echo "⚠ 真实 LLM 评测：确认已导出 key（缺 key 会静默回退 mock，评测无效）"
-	./scripts/eval-golden/run.sh
+	go run ./cmd/evalgolden
 
 tidy:
 	$(EXPORT) go mod tidy

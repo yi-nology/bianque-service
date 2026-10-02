@@ -1,7 +1,7 @@
 # 金标准评测打分表（真实 LLM）
 
 > 口径：每条工单跑完整诊断链（真实 LLM），对最终报告人工打分。
-> 先跑 `./scripts/eval-golden/run.sh`（会消耗 API 额度），再对照 `out/<ts>/<id>.md` 填本表。
+> 先跑 `go run ./cmd/evalgolden`（会消耗 API 额度），再对照 `out/<ts>/<id>.md` 填本表；路由维度可 `go run ./cmd/evalgrade <summary.csv> data-eval/bianque.db cases.tsv` 自动判分。
 > 归档约定：填完的表复制为 `baseline-<日期>.md` 留存，作为后续每轮质量回归的对照基线。
 
 ## 评分维度（每项 0–2 分，单条满分 6）

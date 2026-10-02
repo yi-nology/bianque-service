@@ -1,0 +1,320 @@
+// 金标准评测 runner（原 scripts/eval-golden/run.sh 的 Go 化；真实 LLM，花钱）：
+// 20 条运维工单逐条建会话 → 等终态（waiting_approval 自动批准）→ 抓报告。
+//
+// 用法：
+//
+//	export OPENAI_API_KEY=sk-...          # 或 etc llm.api_key_env 指定的 key 名
+//	export BQ_TOOLS_BIN=.../bianque-tools # 工具面二进制（可选，缺失=工具面降级）
+//	go run ./cmd/evalgolden               # 结果落 scripts/eval-golden/out/<ts>/
+//
+// 端口/库均隔离（BQ_EVAL_PORT=8946、data-eval/），不影响 8900 用户实例。评分见
+// scripts/eval-golden/score.md；路由维度可用 cmd/evalgrade 自动判分。
+//
+// 断点续跑：BQ_EVAL_OUT 指向既有目录即续跑模式（summary 已有 id 跳过），分多个
+// 块接力。与原 bash 版的既知偏差（改进）：断点检查前置——原版先建会话再跳过，
+// 会给续跑工单留下孤儿会话。
+package main
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	defaultPort        = 8946
+	defaultPerCaseWait = 1800 // 真实链路预算（秒）：实测 docker-restart 诊断段 85 次 LLM 调用约 18 分钟，审批 30min TTL——更短预算会在审批出现前耗尽
+)
+
+type caseRow struct {
+	id, entry, host, input string
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// str 宽容取值：map 链上任何一环缺失/类型不符返回 ""（对齐原 python try/except
+// 的兜底语义——响应形态漂移不炸 runner）。
+func str(m any, path ...string) string {
+	cur := m
+	for _, k := range path {
+		mm, ok := cur.(map[string]any)
+		if !ok {
+			return ""
+		}
+		cur = mm[k]
+	}
+	s, _ := cur.(string)
+	return s
+}
+
+// genEvalConfig 由 config-local.yaml 生成 config-eval.yaml：auth 段前插入放大
+// 的匿名配额（auth.enabled=false 的实例仍受匿名提问配额（5 问/天）约束，第 6 条
+// 起全部 create-failed；配额覆盖走独立文件——-mint admin token 不可行，auth
+// 关闭时 Bearer 不被解析）。生成必须在二进制启动前——-env eval 依赖此文件。
+// 勿把 anon_quota 写回 config-local（A76 生成器会撞重复键）。
+func genEvalConfig(src string) (string, error) {
+	idx := strings.Index(src, "\nauth:\n")
+	if idx < 0 {
+		return "", fmt.Errorf("config-local 缺 auth 段，eval 前置假设漂移")
+	}
+	head, sep, tail := src[:idx], "\nauth:\n", src[idx+len("\nauth:\n"):]
+	// 剥既有 anon_quota 块（若有）——替换为单个 \n（吞掉块首换行须补回）
+	re := regexp.MustCompile(`\n[ \t]*anon_quota:\n(\n|[ \t].*\n|\n)*`)
+	if loc := re.FindStringIndex(tail); loc != nil {
+		tail = tail[:loc[0]] + "\n" + tail[loc[1]:]
+	}
+	quota := "  anon_quota:\n    daily_questions: 9999\n    ip_daily: 9999\n"
+	return head + sep + quota + tail, nil
+}
+
+func httpJSON(method, url string, body []byte, bearer string) (any, int) {
+	req, err := http.NewRequest(method, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, 0
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var v any
+	_ = json.Unmarshal(raw, &v)
+	return v, resp.StatusCode
+}
+
+func main() {
+	port, _ := strconv.Atoi(envOr("BQ_EVAL_PORT", strconv.Itoa(defaultPort)))
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	bin := "bin/bianque-eval"
+	dataDir := "data-eval"
+	outDir := envOr("BQ_EVAL_OUT", fmt.Sprintf("scripts/eval-golden/out/%s", time.Now().Format("20060102-150405")))
+	casesPath := "scripts/eval-golden/cases.tsv"
+	perCase, _ := strconv.Atoi(envOr("BQ_EVAL_TIMEOUT", strconv.Itoa(defaultPerCaseWait)))
+	evalTok := os.Getenv("EVAL_TOK") // 可缺省：eval 实例 auth 关闭，Bearer 不被解析
+
+	if _, err := os.Stat(casesPath); err != nil {
+		fmt.Println("缺", casesPath)
+		os.Exit(1)
+	}
+	if os.Getenv("OPENAI_API_KEY") == "" && os.Getenv("BAILIAN_API_KEY") == "" {
+		fmt.Println("⚠ 未见 OPENAI_API_KEY/BAILIAN_API_KEY——若 llm.api_key_env 另有指定请自行导出，否则将静默回退 mock（评测无效）")
+	}
+
+	// 清理上一轮残留实例（原 pkill -f 语义）
+	_ = exec.Command("pkill", "-f", bin).Run()
+	_ = os.MkdirAll(dataDir, 0o755)
+	_ = os.MkdirAll(outDir, 0o755)
+
+	cfgSrc, err := os.ReadFile("etc/config-local.yaml")
+	if err != nil {
+		fmt.Println("读 etc/config-local.yaml:", err)
+		os.Exit(1)
+	}
+	cfg, err := genEvalConfig(string(cfgSrc))
+	if err != nil {
+		fmt.Println("生成 eval 配置:", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile("etc/config-eval.yaml", []byte(cfg), 0o644); err != nil {
+		fmt.Println("写 etc/config-eval.yaml:", err)
+		os.Exit(1)
+	}
+
+	if _, code := httpJSON(http.MethodGet, base+"/health", nil, ""); code == 200 {
+		fmt.Printf("⚠ %d 仍有存活实例（本轮跑在旧配置上）\n", port)
+	}
+
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Stdout, build.Stderr = os.Stdout, os.Stderr
+	if err := build.Run(); err != nil {
+		os.Exit(1)
+	}
+
+	serverLog, err := os.Create(filepath.Join(outDir, "server.log"))
+	if err != nil {
+		fmt.Println("开 server.log:", err)
+		os.Exit(1)
+	}
+	srv := exec.Command("./" + bin)
+	srv.Env = append(os.Environ(),
+		"BQ_SERVER_PORT="+strconv.Itoa(port),
+		"BQ_SQLITE_PATH="+dataDir+"/bianque.db")
+	srv.Stdout, srv.Stderr = serverLog, serverLog
+	if err := srv.Start(); err != nil {
+		fmt.Println("起服务:", err)
+		os.Exit(1)
+	}
+	defer func() { _ = srv.Process.Kill() }()
+
+	ready := false
+	for i := 0; i < 40; i++ {
+		if _, code := httpJSON(http.MethodGet, base+"/health", nil, ""); code == 200 {
+			ready = true
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if !ready {
+		fmt.Printf("服务未就绪（见 %s/server.log）\n", outDir)
+		os.Exit(1)
+	}
+	fmt.Printf("服务就绪 :%d，报告目录 %s\n", port, outDir)
+
+	summaryPath := filepath.Join(outDir, "summary.csv")
+	// 续跑模式保留既有 summary（断点跳过依据）；新目录才写表头
+	if _, err := os.Stat(summaryPath); err != nil {
+		_ = os.WriteFile(summaryPath, []byte("id,status,session_id,case_id\n"), 0o644)
+	}
+	done := map[string]bool{}
+	if raw, err := os.ReadFile(summaryPath); err == nil {
+		for _, line := range strings.Split(string(raw), "\n")[1:] {
+			if id := strings.SplitN(line, ",", 2); len(id) == 2 && id[0] != "" {
+				done[id[0]] = true
+			}
+		}
+	}
+
+	raw, err := os.ReadFile(casesPath)
+	if err != nil {
+		fmt.Println("读 cases:", err)
+		os.Exit(1)
+	}
+	tsv := csv.NewReader(bytes.NewReader(raw))
+	tsv.Comma = '\t'
+	recs, err := tsv.ReadAll()
+	if err != nil {
+		fmt.Println("cases.tsv 解析:", err)
+		os.Exit(1)
+	}
+
+	summary, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		fmt.Println("开 summary:", err)
+		os.Exit(1)
+	}
+	defer summary.Close()
+
+	for _, r := range recs[1:] {
+		if len(r) < 4 || r[0] == "" {
+			continue
+		}
+		c := caseRow{id: r[0], entry: r[1], host: r[2], input: r[3]}
+		if done[c.id] {
+			fmt.Println("↷", c.id, "已有记录（断点续跑跳过）")
+			continue
+		}
+		payload, _ := json.Marshal(map[string]string{"entry": c.entry, "input": c.input, "host": c.host})
+		resp, _ := httpJSON(http.MethodPost, base+"/api/v1/sessions", payload, evalTok)
+		sid := str(resp, "data", "session_id")
+		if sid == "" {
+			fmt.Fprintln(summary, c.id+",create-failed,,,")
+			fmt.Println("✗", c.id, "建会话失败")
+			continue
+		}
+		status := ""
+		approved := 0
+		for i := 0; i < perCase; i++ {
+			sr, _ := httpJSON(http.MethodGet, base+"/api/v1/sessions/"+sid, nil, evalTok)
+			st := str(sr, "data", "session", "status")
+			if st == "" {
+				st = str(sr, "data", "status")
+			}
+			// waiting_approval 自动批准（评测口径=评诊断质量，不评审批门；单工单最多批 3 次）
+			if st == "waiting_approval" && approved < 3 {
+				ar, _ := httpJSON(http.MethodGet, base+"/api/v1/approvals?status=pending&limit=200", nil, evalTok)
+				if aid := findApproval(ar, sid); aid != "" {
+					body, _ := json.Marshal(map[string]string{"decision": "approved", "decision_note": "eval-golden 自动批准"})
+					_, _ = httpJSON(http.MethodPost, base+"/api/v1/approvals/"+aid+"/decide", body, evalTok)
+					approved++
+					fmt.Printf("  · %s 审批单 %s 已自动批准\n", c.id, aid)
+				}
+			}
+			switch st {
+			case "succeeded", "failed", "timed_out", "cancelled", "needs_review":
+				status = st
+			}
+			if status != "" {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		if status == "" {
+			status = "pending-timeout"
+		}
+		cr, _ := httpJSON(http.MethodGet, base+"/api/v1/sessions/"+sid, nil, evalTok)
+		caseID := str(cr, "data", "session", "case_id")
+		if caseID == "" {
+			caseID = str(cr, "data", "case_id")
+		}
+		if caseID != "" {
+			// 报告体原样落盘（markdown 文本）
+			if b, err := httpGetBytes(base + "/api/v1/cases/" + caseID + "/report"); err == nil {
+				_ = os.WriteFile(filepath.Join(outDir, c.id+".md"), b, 0o644)
+			}
+		}
+		fmt.Fprintf(summary, "%s,%s,%s,%s\n", c.id, status, sid, caseID)
+		fmt.Printf("· %s → %s\n", c.id, status)
+	}
+
+	_ = srv.Process.Kill()
+	_ = exec.Command("pkill", "-f", bin).Run()
+	fmt.Printf("完成。逐条报告：%s/*.md；汇总：%s\n", outDir, summaryPath)
+	fmt.Println("下一步：对照 scripts/eval-golden/score.md 人工打分，归档为当轮基线；路由维度可 go run ./cmd/evalgrade <summary.csv> <sqlite> cases.tsv")
+}
+
+// digItems/findApproval 审批单匹配：data.items[] 中 session_id 相同者的 approval_id
+// （端点键=items——曾误写 approvals 导致自动批准从未生效，实弹教训在案）。
+func findApproval(root any, sid string) string {
+	data, _ := root.(map[string]any)
+	if data == nil {
+		return ""
+	}
+	items, _ := data["data"].(map[string]any)
+	if items == nil {
+		return ""
+	}
+	list, _ := items["items"].([]any)
+	for _, it := range list {
+		m, _ := it.(map[string]any)
+		if m == nil {
+			continue
+		}
+		if s, _ := m["session_id"].(string); s == sid {
+			if aid, _ := m["approval_id"].(string); aid != "" {
+				return aid
+			}
+		}
+	}
+	return ""
+}
+
+func httpGetBytes(url string) ([]byte, error) {
+	resp, err := http.DefaultClient.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
+}

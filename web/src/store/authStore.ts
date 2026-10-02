@@ -45,6 +45,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // bootstrap App 挂载时调用：有 token→me 恢复身份；无 token→匿名态（含额度可视）。
   // 与 refresh 同一实现（曾逐字复制两份）。
   bootstrap: async () => {
+    // OIDC 回调落流（批次九十二）：302 带 ?token=/?sso_error= 落 console——token 入库
+    // 即焚 URL（replaceState）；错误弹登录框（本地口令可兜底重试）。
+    const q = new URLSearchParams(window.location.search);
+    const ssoToken = q.get('token');
+    const ssoErr = q.get('sso_error');
+    if (ssoToken || ssoErr) {
+      if (ssoToken) setToken(ssoToken);
+      q.delete('token');
+      q.delete('sso_error');
+      const qs = q.toString();
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+      if (ssoErr) console.warn('[sso]', ssoErr);
+      if (ssoErr && !ssoToken) set({ loginOpen: true });
+    }
     await get().refresh();
   },
 

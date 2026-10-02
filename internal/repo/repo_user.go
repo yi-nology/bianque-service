@@ -125,3 +125,20 @@ func HasActiveSessionShare(ctx context.Context, db *gorm.DB, sessionID string) (
 		Where("session_id = ? AND revoked_at IS NULL", sessionID).Count(&n).Error
 	return n > 0, err
 }
+
+// GetUserByOidcSub 按 OIDC sub 取账号（批次九十二；NULL=本地账号不命中）。
+func GetUserByOidcSub(ctx context.Context, db *gorm.DB, sub string) (*model.User, error) {
+	var row model.User
+	err := db.WithContext(ctx).Where("oidc_sub = ?", sub).First(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// BindUserOidcSub 同名账号绑定 OIDC sub（批次九十二 auto_link 路径；唯一索引裁并发
+// 双绑——撞索引返回 duplicate 错误由调用方收口）。
+func BindUserOidcSub(ctx context.Context, db *gorm.DB, id uint64, sub string) error {
+	return db.WithContext(ctx).Model(&model.User{}).Where(&model.User{ID: id}).
+		Update("oidc_sub", sub).Error
+}

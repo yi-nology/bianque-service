@@ -28,6 +28,22 @@ struct MeView {
     4: i64 remaining     (api.json="remaining")  // 匿名今日剩余提问数；非匿名 -1=不限
 }
 
+// OIDC SSO（批次九十二）：status 供登录页渲染入口判据；login/callback 为全页 302 流转
+//（匿名端点，state 对账承担 CSRF），handler 直写重定向非 JSON 信封。
+struct OidcStatusView {
+    1: bool enabled      (api.json="enabled")
+}
+
+struct OidcLoginReq {
+    1: string client_id  (api.query="client_id")  // 匿名期会话收编锚点透传（回调收口用）
+}
+
+struct OidcCallbackReq {
+    1: string code       (api.query="code")
+    2: string state      (api.query="state")
+    3: string error      (api.query="error")      // IdP 侧拒绝/失败透传（展示用）
+}
+
 struct ChangePasswordReq {
     1: string old_password (api.body="old_password")
     2: string new_password (api.body="new_password")

@@ -1,14 +1,23 @@
 // 登录/注册对话框（spec 2026-09-21-identity-isolation-accesslog）：登录态获取与
-// 受控注册（邀请码闸门）双 tab。成功即写 token 并收编匿名期会话（后端按 client_id）。
+// 受控注册（邀请码闸门）双 tab；OIDC 实例加挂 SSO 入口（批次九十二，enabled 才渲染
+// ——发起走全页 302 非 fetch，成功经 bootstrap ?token= 落库）。
 import { Button, Form, Input, Modal, Tabs, App as AntApp } from 'antd';
-import { useState } from 'react';
-import { errMsg } from '../../api/client';
+import { useEffect, useState } from 'react';
+import { clientId, errMsg } from '../../api/client';
+import { oidcStatus } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
 
 export function LoginDialog() {
   const { message } = AntApp.useApp();
   const { loginOpen, setLoginOpen, setAnonEscaped, login, register } = useAuthStore();
   const [busy, setBusy] = useState(false);
+  const [ssoEnabled, setSsoEnabled] = useState(false);
+
+  // SSO 入口可用性：弹框打开时查一次（实例配置态；未配置即无按钮，本地形态零变化）。
+  useEffect(() => {
+    if (!loginOpen) return;
+    oidcStatus().then((s) => setSsoEnabled(s.enabled)).catch(() => setSsoEnabled(false));
+  }, [loginOpen]);
 
   const onLogin = async (values: { username: string; password: string }) => {
     setBusy(true);
@@ -57,6 +66,18 @@ export function LoginDialog() {
                     登录
                   </Button>
                 </Form.Item>
+                {ssoEnabled && (
+                  <Form.Item style={{ marginBottom: 4 }}>
+                    <Button
+                      block
+                      onClick={() => {
+                        window.location.href = `/api/v1/auth/oidc/login?client_id=${encodeURIComponent(clientId())}`;
+                      }}
+                    >
+                      企业账号登录（SSO）
+                    </Button>
+                  </Form.Item>
+                )}
                 <a
                   onClick={() => {
                     setAnonEscaped(true);

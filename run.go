@@ -1051,7 +1051,17 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	users := service.NewUserSvc(db, cfg.Auth.TokenTTL.Std()).
 		SetSeed(cfg.Auth.AdminUser, cfg.Auth.AdminPassword).
 		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota()).
-		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget))
+		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget)).
+		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink)
+	// OIDC 登录客户端（批次九十二；三要素缺一=零行为）。AutoLink 指针三态：nil=缺省开。
+	oidcClient := bianqueauth.NewOidcClient(bianqueauth.OidcConfig{
+		Issuer: cfg.Auth.Oidc.Issuer, ClientID: cfg.Auth.Oidc.ClientID,
+		ClientSecret:   cfg.Auth.Oidc.ClientSecret,
+		Scopes:         cfg.Auth.Oidc.Scopes,
+		UsernameClaim:  cfg.Auth.Oidc.UsernameClaim,
+		AutoLink:       cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink,
+		ConsoleRedirect: cfg.Auth.Oidc.ConsoleRedirect,
+	})
 	if err := users.SeedAdmin(rootCtx); err != nil {
 		return fmt.Errorf("admin 播种失败: %w", err)
 	}
@@ -1089,7 +1099,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 			switch imch.Kind {
 			case "lark":
-				imMgr.Register(im.NewLarkChannel(imch.ID, imch.AppIDEnv, imch.AppSecretEnv), im.ChannelDefaults{
+				// 批次九十三过渡形态（服务层 DB 化装配落地前，env 引用就地展开保语义）。
+				imMgr.Register(im.NewLarkChannel(imch.ID, os.Getenv(imch.AppIDEnv), os.Getenv(imch.AppSecretEnv)), im.ChannelDefaults{
 					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
 					GroupRouting: imch.GroupRouting,
 				})
@@ -1123,7 +1134,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
-		OAuth: oauthMgr,
+		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedNets,
 	})
 	bianqueapi.GeneratedRegister(h)

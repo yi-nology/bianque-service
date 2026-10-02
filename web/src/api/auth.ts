@@ -76,3 +76,8 @@ export function listAccessLogs(params: { identity?: string; ip?: string; path_pr
   });
   return get(`${BASE}/access-logs?${q.toString()}`);
 }
+
+// OIDC SSO（批次九十二）：enabled 供登录页渲染入口判据；发起走全页 302（非 fetch）。
+export function oidcStatus(): Promise<{ enabled: boolean }> {
+  return get(`${BASE}/auth/oidc/status`);
+}

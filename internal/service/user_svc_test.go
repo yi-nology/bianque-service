@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"github.com/glebarez/sqlite"
@@ -13,6 +15,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 func openUserSvcDB(t *testing.T) *gorm.DB {
@@ -252,4 +255,66 @@ func mustInvite(t *testing.T, svc *UserSvc, ctx context.Context) string {
 		t.Fatalf("建码: %v", err)
 	}
 	return inv.Code
+}
+
+// ── 批次九十二：LoginOidc 三级账号解析 ──
+
+// createLocalUser 直建本地口令账号（绕开邀请码注册闸门——闸门语义有自己的用例覆盖）。
+func createLocalUser(ctx context.Context, db *gorm.DB, username string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte("pass-123456"), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return repo.CreateUser(ctx, db, &model.User{Username: username, PwdHash: string(hash),
+		Role: bianqueauth.RoleUser, CreatedAt: time.Now()})
+}
+
+func TestLoginOidcLifecycle(t *testing.T) {
+	svc, db := newUserSvc(t)
+	ctx := context.Background()
+	// ③ 首登建号：role=user、OidcSub 绑定、无本地口令语义
+	r1, err := svc.LoginOidc(ctx, "sub-1", "sso-user", "cid-1")
+	if err != nil || r1.Token == "" || r1.Role != "user" {
+		t.Fatalf("首登应建号签发: %+v err=%v", r1, err)
+	}
+	// ① 复登幂等：同 sub 命中绑定，不建新行
+	r2, err := svc.LoginOidc(ctx, "sub-1", "sso-user", "cid-1")
+	if err != nil || r2.Username != "sso-user" {
+		t.Fatalf("复登应幂等: %+v err=%v", r2, err)
+	}
+	var cnt int64
+	db.Model(&model.User{}).Where("username=?", "sso-user").Count(&cnt)
+	if cnt != 1 {
+		t.Fatalf("同 sub 应单行，得 %d", cnt)
+	}
+	// ② autoLink：同名本地账号绑定 sub（存量账号零迁移上 SSO）
+	if err := createLocalUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r3, err := svc.LoginOidc(ctx, "sub-2", "alice", "cid-2")
+	if err != nil || r3.Username != "alice" {
+		t.Fatalf("autoLink 应绑定同名账号: %+v err=%v", r3, err)
+	}
+	var alice model.User
+	db.Where("username=?", "alice").First(&alice)
+	if alice.OidcSub == nil || *alice.OidcSub != "sub-2" {
+		t.Fatalf("sub 未绑定: %+v", alice.OidcSub)
+	}
+	// 已绑他 sub 的同名账号：再以新 sub 登录 → 拒（防身份劫持）
+	if _, err := svc.LoginOidc(ctx, "sub-3", "alice", ""); err == nil {
+		t.Fatal("同名已绑他 sub 应拒")
+	}
+	// autoLink 关：同名冲突即拒
+	db2 := openUserSvcDB(t)
+	svc2 := NewUserSvc(db2, time.Hour).SetSeed("boss", "seedpass").SetOidc(false)
+	if err := createLocalUser(ctx, db2, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc2.LoginOidc(ctx, "sub-9", "bob", ""); err == nil {
+		t.Fatal("autoLink 关同名应拒")
+	}
+	// sub/username 缺失拒
+	if _, err := svc.LoginOidc(ctx, "", "x", ""); err == nil {
+		t.Fatal("缺 sub 应拒")
+	}
 }

@@ -402,6 +402,9 @@ type User struct {
 	PwdHash  string `gorm:"size:128" json:"-"` // bcrypt（不外发）
 	// Role admin（全可见+管理面）| user（仅自己会话）。旧 JWT 无 role claim 按 admin 降级。
 	Role        string     `gorm:"size:16" json:"role,omitempty"`
+	// OidcSub OIDC 身份绑定（批次九十二）：IdP 的 sub claim；NULL=本地口令账号
+	//（uniqueIndex 下多账号空值须 NULL 而非空串——'' 会撞唯一索引）。
+	OidcSub     *string    `gorm:"size:128;uniqueIndex" json:"-"`
 	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -583,6 +586,29 @@ type ImBinding struct {
 }
 
 func (ImBinding) TableName() string { return "bq_im_binding" }
+
+// ImChannel IM 入站通道配置行（批次九十三 DB 化单源，表 bq_im_channel）：真实通道
+// （lark）在此声明、控制台 IM 页增删改启停、写后 Resync 动态生效。Slug=通道实例
+// id，进会话绑定键（<slug>:<subject>:p2p），**建后不可改**（改名=孤儿绑定）。
+// CredentialRef 名字直引凭证平面 type=lark 实例（密钥密封，不落本表）。
+// yaml im.channels 降级为一次性幂等 seed 源（Source=conf 留痕）；loopback 通道
+// 仍走 conf/env 装配不入库（调试件）。
+type ImChannel struct {
+	ID            uint   `gorm:"primaryKey" json:"id"`
+	Slug          string `gorm:"size:64;uniqueIndex" json:"slug"`
+	Kind          string `gorm:"size:32" json:"kind"` // v1=lark
+	Enabled       bool   `json:"enabled"`
+	Expert        string `gorm:"size:128" json:"expert"` // 空=自动路由
+	Entry         string `gorm:"size:64" json:"entry"`   // 缺省 incident
+	Host          string `gorm:"size:128" json:"host"`   // 缺省 localhost
+	GroupRouting  string `gorm:"size:16" json:"group_routing"`   // shared(缺省)|member
+	CredentialRef string `gorm:"size:128" json:"credential_ref"` // 凭证实例名（type=lark）
+	Source        string `gorm:"size:16" json:"source"`          // conf|user
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+func (ImChannel) TableName() string { return "bq_im_channel" }
 
 // Attachment 会话附件（批次八十三，对标 CubePlex 聊天附件面，表 bq_attachment）：
 // 先传后绑——上传即落盘落库（session_id 空=未绑定，24h 启动清扫），创建/注入请求

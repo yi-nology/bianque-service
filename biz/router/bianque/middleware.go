@@ -840,3 +840,23 @@ func _getusagereportMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _oidcMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _oidccallbackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _oidcloginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _oidcstatusMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

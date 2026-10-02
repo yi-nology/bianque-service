@@ -158,6 +158,12 @@ func Register(r *server.Hertz) {
 				_auth.GET("/me", append(_meMw(), bianque.Me)...)
 				_auth.POST("/password", append(_changepasswordMw(), bianque.ChangePassword)...)
 				_auth.POST("/register", append(_registerMw(), bianque.Register)...)
+				{
+					_oidc := _auth.Group("/oidc", _oidcMw()...)
+					_oidc.GET("/callback", append(_oidccallbackMw(), bianque.OidcCallback)...)
+					_oidc.GET("/login", append(_oidcloginMw(), bianque.OidcLogin)...)
+					_oidc.GET("/status", append(_oidcstatusMw(), bianque.OidcStatus)...)
+				}
 			}
 			{
 				_cases := _v1.Group("/cases", _casesMw()...)

@@ -367,6 +367,19 @@ type Config struct {
 		// 双空缺省 admin/admin——登录响应带 default_password 标记引导改密。
 		AdminUser     string `yaml:"admin_user"`
 		AdminPassword string `yaml:"admin_password"`
+		// Oidc OIDC 登录（批次九十二，G2a；authorization code + PKCE + RS256 JWKS 验签）。
+		// 三要素（issuer/client_id/client_secret）任一空=整体关闭（零行为：端点 404、
+		// 登录页无 SSO 入口，现网形态不变）。账号解析三级：sub 绑定 → 同名 auto_link →
+		// 建号（role=user、无口令）。
+		Oidc struct {
+			Issuer        string   `yaml:"issuer"`          // 发现文档 <issuer>/.well-known/openid-configuration
+			ClientID      string   `yaml:"client_id"`
+			ClientSecret  string   `yaml:"client_secret"` // 机密客户端（token 端点 POST 凭据）
+			Scopes        []string `yaml:"scopes"`        // 缺省 openid profile email
+			UsernameClaim string   `yaml:"username_claim"` // 账号映射 claim（缺省 preferred_username，回落 email→sub）
+			AutoLink      *bool    `yaml:"auto_link"`      // 同名本地账号自动绑定（缺省 true；false=冲突即拒）
+			ConsoleRedirect string `yaml:"console_redirect"` // 回调落回前端地址（缺省 /console/）
+		} `yaml:"oidc"`
 		// AnonQuota 匿名提问限额（控 token 消耗；指针三态：nil=缺省，显式 0=该层关闭）：
 		// DailyQuestions 按 client_id 每天提问数（缺省 5），IPDaily 按 IP 每天提问数
 		//（缺省 30，防清身份重置薅羊毛）。
@@ -833,6 +846,24 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("BQ_CHAIN_ALLOW_EXECUTE"); v == "1" || strings.EqualFold(v, "true") {
 		c.Chain.AllowExecute = true // 链内 execute 节点总闸（缺省关；e2e 正路径用）
+	}
+	if v := os.Getenv("BQ_ALERT_CORRELATE_WINDOW"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+			c.Alert.CorrelateWindow = Duration(d) // 关联降噪窗口（批次九十一；e2e A87 沙盘用）
+		}
+	}
+	if v := os.Getenv("BQ_ALERT_CHANGE_SOURCES"); v != "" {
+		c.Alert.ChangeSources = strings.Split(v, ",") // 变更关联事件源名单（逗号分隔）
+	}
+	// OIDC 三要素 env 覆盖（批次九十二；e2e 沙盘 + secret 不落 yaml 的卫生路径）。
+	if v := os.Getenv("BQ_AUTH_OIDC_ISSUER"); v != "" {
+		c.Auth.Oidc.Issuer = v
+	}
+	if v := os.Getenv("BQ_AUTH_OIDC_CLIENT_ID"); v != "" {
+		c.Auth.Oidc.ClientID = v
+	}
+	if v := os.Getenv("BQ_AUTH_OIDC_CLIENT_SECRET"); v != "" {
+		c.Auth.Oidc.ClientSecret = v
 	}
 }
 

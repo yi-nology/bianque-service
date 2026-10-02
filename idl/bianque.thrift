@@ -44,6 +44,16 @@ service BianqueAPI {
     // 当前身份（匿名附今日剩余提问额度）
     auth.MeView Me() (api.get="/api/v1/auth/me")
 
+    // OIDC SSO 状态（登录页渲染 SSO 入口的判据；未配置 enabled=false）
+    auth.OidcStatusView OidcStatus() (api.get="/api/v1/auth/oidc/status")
+
+    // OIDC 发起登录：302 跳 IdP 授权页（state+nonce+PKCE S256；未配置 404）。
+    // 返回 EmptyResp——handler 直写 302/404 不落信封（同 mcp/oauth/callback 形态）。
+    common.EmptyResp OidcLogin(1: auth.OidcLoginReq req) (api.get="/api/v1/auth/oidc/login")
+
+    // OIDC 回调：code 换 token → 验签 → 账号 link → 302 <console_redirect>?token=…（错误 ?error=…）
+    common.EmptyResp OidcCallback(1: auth.OidcCallbackReq req) (api.get="/api/v1/auth/oidc/callback")
+
     // 改密（登录态）
     common.EmptyResp ChangePassword(1: auth.ChangePasswordReq req) (api.post="/api/v1/auth/password")
 

@@ -75,13 +75,19 @@ type UserSvc struct {
 	// userTokenBudget 登录用户每日 token 预算（批次八十七；0=不限）：按 creator 当日
 	// bq_session 用量汇总判定，超限 429——问答数之外的第二个成本杠杆。
 	userTokenBudget int64
+	// oidcAutoLink OIDC 同名账号自动绑定（批次九十二；缺省 true——存量账号零迁移上 SSO）。
+	oidcAutoLink bool
 }
 
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
 	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{},
-		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0}
+		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
 }
+
+// SetOidc 注入 OIDC 账号解析策略（autoLink：同名本地账号自动绑定 sub；缺省开——
+// 企业 IdP 场景下存量本地账号零迁移上 SSO；显式关=冲突即拒，账号归口全靠管理员）。
+func (s *UserSvc) SetOidc(autoLink bool) *UserSvc { s.oidcAutoLink = autoLink; return s }
 
 // SetSeed 注入 admin 播种口令（password 空=随机生成 16 位口令，经 SeedPassword 取出
 // 打印；显式配置 admin 值时登录响应带 default_password 改密标记）。
@@ -191,13 +197,82 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		return nil, ekiterrors.NewForbiddenError("账户已停用")
 	}
 	s.clearLoginFails(key)
+	return s.finalizeLogin(ctx, u, clientID)
+}
+
+// finalizeLogin 登录收编公共尾（批次九十二重构抽取：本地口令/OIDC/注册三态共用）——
+// 签发带角色 JWT → 刷登录时刻 → 收编匿名期会话 → 统一响应形态。
+func (s *UserSvc) finalizeLogin(ctx context.Context, u *model.User, clientID string) (*LoginResult, error) {
 	tok, err := s.mint(u.Username, u.Role)
 	if err != nil {
 		return nil, err
 	}
 	repo.TouchUserLogin(ctx, s.db, u.ID)
-	s.claimAnonSessions(ctx, username, clientID)
+	s.claimAnonSessions(ctx, u.Username, clientID)
 	return &LoginResult{Token: tok, Username: u.Username, Role: u.Role, DefaultPassword: s.isDefaultPassword(u)}, nil
+}
+
+// LoginOidc OIDC 身份登录（批次九十二，G2a）：三级账号解析——①sub 绑定优先（幂等
+// 复登）→ ②同名本地账号 autoLink（缺省开，存量账号零迁移上 SSO；已绑他 sub/未开
+// autoLink 即拒）→ ③建号（role=user、PwdHash 随机串不可口令登录——SSO 账号无本地
+// 口令语义）。disabled 账号同本地语义拒绝。
+func (s *UserSvc) LoginOidc(ctx context.Context, sub, username, clientID string) (*LoginResult, error) {
+	sub, username = strings.TrimSpace(sub), strings.TrimSpace(username)
+	if sub == "" || username == "" {
+		return nil, ekiterrors.NewUnauthorizedError("OIDC 身份缺失（sub/username）")
+	}
+	u, err := repo.GetUserByOidcSub(ctx, s.db, sub)
+	switch {
+	case err == nil: // ① sub 绑定命中
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		lu, lerr := repo.GetUserByUsername(ctx, s.db, username)
+		switch {
+		case lerr == nil: // ② 同名本地账号
+			if !s.oidcAutoLink {
+				return nil, ekiterrors.NewConflictError(fmt.Sprintf("用户名 %s 已存在且 auto_link 关闭", username))
+			}
+			if lu.OidcSub != nil {
+				return nil, ekiterrors.NewConflictError("同名账号已绑定其他 OIDC 身份")
+			}
+			if err := repo.BindUserOidcSub(ctx, s.db, lu.ID, sub); err != nil {
+				return nil, err
+			}
+			u = lu
+		case errors.Is(lerr, gorm.ErrRecordNotFound): // ③ 建号
+			randPwd, rerr := bianqueauth.RandomHex(16)
+			if rerr != nil {
+				return nil, rerr
+			}
+			hash, herr := bcrypt.GenerateFromPassword([]byte(randPwd), bcrypt.DefaultCost)
+			if herr != nil {
+				return nil, herr
+			}
+			u = &model.User{Username: username, PwdHash: string(hash), Role: bianqueauth.RoleUser,
+				OidcSub: &sub, CreatedAt: time.Now()}
+			if cerr := repo.CreateUser(ctx, s.db, u); cerr != nil {
+				if isDuplicateErr(cerr) { // 并发首登同名竞态：改走绑定路径复验
+					if lu, lerr2 := repo.GetUserByUsername(ctx, s.db, username); lerr2 == nil && lu.OidcSub == nil {
+						if berr := repo.BindUserOidcSub(ctx, s.db, lu.ID, sub); berr != nil {
+							return nil, berr
+						}
+						u = lu
+					} else {
+						return nil, ekiterrors.NewConflictError(fmt.Sprintf("用户名 %s 已存在", username))
+					}
+				} else {
+					return nil, cerr
+				}
+			}
+		default:
+			return nil, lerr
+		}
+	default:
+		return nil, err
+	}
+	if u.DisabledAt != nil {
+		return nil, ekiterrors.NewForbiddenError("账户已停用")
+	}
+	return s.finalizeLogin(ctx, u, clientID)
 }
 
 // recordLoginFail 登录失败计数（达阈值即锁定一个窗口；持锁重取避免覆盖并发计数）。
@@ -270,12 +345,11 @@ func (s *UserSvc) Register(ctx context.Context, username, password, invite, clie
 		_ = s.db.WithContext(ctx).Where(&model.User{Username: username}).Delete(&model.User{}).Error
 		return nil, ekiterrors.NewBadRequestError("邀请码无效、已使用或已作废")
 	}
-	tok, err := s.mint(u.Username, u.Role)
-	if err != nil {
-		return nil, err
+	finalRes, ferr := s.finalizeLogin(ctx, u, clientID)
+	if ferr != nil {
+		return nil, ferr
 	}
-	s.claimAnonSessions(ctx, username, clientID)
-	return &LoginResult{Token: tok, Username: u.Username, Role: u.Role}, nil
+	return &LoginResult{Token: finalRes.Token, Username: finalRes.Username, Role: finalRes.Role}, nil
 }
 
 // ChangePassword 登录用户改密（旧口令核验；admin 改自己的也走此入口）。

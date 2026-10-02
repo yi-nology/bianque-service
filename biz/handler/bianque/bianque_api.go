@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -3047,4 +3048,90 @@ func GetUsageReport(ctx context.Context, c *app.RequestContext) {
 		Days: int32(rep.Days), GeneratedAt: rep.GeneratedAt,
 		Daily: daily, ByCreator: creators, ByModel: models,
 	})
+}
+
+// OidcStatus OIDC SSO 状态（登录页渲染 SSO 入口的判据；未配置 enabled=false）。
+// @router /api/v1/auth/oidc/status [GET]
+func OidcStatus(ctx context.Context, c *app.RequestContext) {
+	enabled := deps.Oidc != nil && deps.Oidc.Enabled()
+	mw.SuccessResp(c, &auth.OidcStatusView{Enabled: enabled})
+}
+
+// OidcLogin 发起 SSO：302 跳 IdP 授权页（state+nonce+PKCE S256）。redirect_uri 按
+// 请求 scheme+host 现场推导（反向代理须透传 Host/X-Forwarded-Proto）；未配置 404。
+// @router /api/v1/auth/oidc/login [GET]
+func OidcLogin(ctx context.Context, c *app.RequestContext) {
+	var req auth.OidcLoginReq
+	if err := c.BindAndValidate(&req); err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	if deps.Oidc == nil || !deps.Oidc.Enabled() {
+		c.String(consts.StatusNotFound, "OIDC 未配置")
+		return
+	}
+	loc, err := deps.Oidc.BeginLogin(ctx, oidcRedirectURI(c), strings.TrimSpace(req.ClientID))
+	if err != nil {
+		c.String(consts.StatusBadGateway, err.Error())
+		return
+	}
+	c.Redirect(consts.StatusFound, []byte(loc))
+}
+
+// OidcCallback 回调收口：code 换 token → 验签 → 账号 link → 302
+// <console_redirect>?token=…（错误 ?sso_error=…）。token 经 URL 明文一跳属已知权衡：
+// 同源下发（无第三方脚本可见面）+ 短 TTL JWT；前端落库即焚 URL（bootstrap 截参）。
+// @router /api/v1/auth/oidc/callback [GET]
+func OidcCallback(ctx context.Context, c *app.RequestContext) {
+	var req auth.OidcCallbackReq
+	if err := c.BindAndValidate(&req); err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	landing := func(token, ssoErr string) {
+		base := "/console/"
+		if deps.Oidc != nil {
+			base = deps.Oidc.ConsoleRedirect()
+		}
+		sep := "?"
+		if strings.Contains(base, "?") {
+			sep = "&"
+		}
+		loc := base
+		if ssoErr != "" {
+			loc += sep + "sso_error=" + url.QueryEscape(ssoErr)
+		} else {
+			loc += sep + "token=" + token
+		}
+		c.Redirect(consts.StatusFound, []byte(loc))
+	}
+	if req.Error != "" {
+		landing("", req.Error)
+		return
+	}
+	if deps.Oidc == nil || !deps.Oidc.Enabled() {
+		c.String(consts.StatusNotFound, "OIDC 未配置")
+		return
+	}
+	sub, username, clientID, err := deps.Oidc.CompleteLogin(ctx, req.Code, req.State, oidcRedirectURI(c))
+	if err != nil {
+		landing("", err.Error())
+		return
+	}
+	res, err := deps.Users.LoginOidc(ctx, sub, username, clientID)
+	if err != nil {
+		landing("", err.Error())
+		return
+	}
+	landing(res.Token, "")
+}
+
+// oidcRedirectURI 回调绝对地址：X-Forwarded-Proto 优先、缺省 http + 请求 Host
+// （反向代理 TLS 卸载形态下由代理注入 proto；Host 必须透传）。
+func oidcRedirectURI(c *app.RequestContext) string {
+	scheme := strings.TrimSpace(string(c.Request.Header.Peek("X-Forwarded-Proto")))
+	if scheme == "" {
+		scheme = "http"
+	}
+	return scheme + "://" + string(c.Request.Host()) + "/api/v1/auth/oidc/callback"
 }

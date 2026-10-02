@@ -1,0 +1,796 @@
+// 领域包装载主流程（自 packs.go 拆出）：LoadExperts 编排 + packLoader 分段（逐包/链合成/
+// 技能校验/巡检映射/引用闭包）+ loadPack 及其 chain/analyzers 子段 + _shared def 装载。
+package agents
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+
+	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	"gopkg.in/yaml.v3"
+
+	"git.enjoye.top/enjoydream/agentkit/pack"
+
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
+)
+
+// LoadExperts 扫描 experts 根（fsys）全量校验后构建组件流（fail-fast；批次五十三起
+// 返回 LoadOutcome 容器：注册表+路由表+技能库+契约清单+结构化诊断单点装配——
+// 对标 ZCode PluginLoadOutcome，service/engine 只消费容器不感知逐包解析）。
+// 任何硬校验失败整体报错，旧快照不受影响；警告级问题落 Diag（诊断码协议）。
+// 装载分段见 packLoader 各方法（本函数只保序编排）。
+func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, error) {
+	o := &loadOpts{}
+	for _, fn := range opts {
+		fn(o)
+	}
+	// 技能库单源先行（批次五十三：引用存在性校验与运行时注入同一份扫描，
+	// 收编原 collectSkillNames 双扫描）；重名/坏 frontmatter 在此 fail-fast。
+	skillLib, err := skills.LoadFromFS(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("技能库加载失败: %w", err)
+	}
+	// 契约清单（Phase B）：`_shared/mcp/` 基线 + 各包 `mcp/` 覆盖。
+	manifests, mWarns, err := pack.LoadToolManifests(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("tool_manifest 加载失败: %w", err)
+	}
+	// 包声明 MCP server（批次五十三）：`definition` 段（定义面；激活仍归 conf）。
+	decls, dWarns, err := LoadMCPDecls(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("MCP 声明加载失败: %w", err)
+	}
+	out := &LoadOutcome{Skills: skillLib, Manifests: manifests, MCPDecls: decls}
+	for _, w := range mWarns {
+		out.Warn(DiagContractWarning, "", "%s", w)
+	}
+	for _, w := range dWarns {
+		out.Warn(DiagContractWarning, "", "%s", w)
+	}
+
+	sharedRaw, err := fs.ReadFile(fsys, path.Join("_shared", "agents.yaml"))
+	if err != nil {
+		return nil, fmt.Errorf("读取 _shared/agents.yaml: %w", err)
+	}
+	var shared struct {
+		APIVersion       int             `yaml:"api_version"`
+		RouteGroups      []string        `yaml:"route_groups"`
+		DispatchDefaults *DispatchPolicy `yaml:"dispatch_defaults"`
+	}
+	if err := yaml.Unmarshal(sharedRaw, &shared); err != nil {
+		return nil, fmt.Errorf("_shared/agents.yaml 解析: %w", err)
+	}
+	if shared.APIVersion != PackAPIVersion {
+		return nil, fmt.Errorf("_shared/agents.yaml api_version=%d 与平台 %d 不兼容", shared.APIVersion, PackAPIVersion)
+	}
+
+	dirs, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	var packs []string
+	for _, d := range dirs {
+		if d.IsDir() && !strings.HasPrefix(d.Name(), "_") {
+			packs = append(packs, d.Name())
+		}
+	}
+	// 包名字典序：跨包判定与条目排序都与文件系统遍历顺序无关（确定性排序契约）。
+	sort.Strings(packs)
+
+	l := newPackLoader()
+	if err := l.loadAllPacks(fsys, packs, o.disabledPacks); err != nil {
+		return nil, err
+	}
+	// 平台级 def（_shared/）：scheduler/change-control/post-verify/链条成员等——不属于任何领域包。
+	sharedDefs, sharedEntries, err := loadSharedDefs(fsys, l.packOf, l.kwOwner, l.dgs)
+	if err != nil {
+		return nil, err
+	}
+	l.defs = append(l.defs, sharedDefs...)
+	l.entries = append(l.entries, sharedEntries...)
+
+	if err := l.synthesizeChainDefs(); err != nil {
+		return nil, err
+	}
+	if err := l.checkChainSkills(out, skillLib); err != nil {
+		return nil, err
+	}
+	l.grantAnalyzerSourceEdges()
+
+	reg, err := NewRegistry(l.defs, maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	reg.assets = fsys
+	reg.packOf = l.packOf
+	reg.changes = l.changeDefs // 编目变更块（批次九十四）：包级禁用即整包不可见（构造期已过滤）
+	if err := l.collectAnalyzerMaps(reg); err != nil {
+		return nil, err
+	}
+	if err := l.resolveSkillRefs(skillLib); err != nil {
+		return nil, err
+	}
+	if err := l.checkPromptAssets(fsys, reg); err != nil {
+		return nil, err
+	}
+
+	// 注册即授权（平台化语义：路由登记即权限边，包作者免改平台文件）：主调度器
+	//（layer=primary）dispatch_allow 自动并入全部路由条目 slug。静态最深链校验在
+	// NewRegistry 已做——autoGrant 发生在其后，新增边全部指向叶子专家（depth+1），
+	// 由 MaxDepth 闸门在运行时兜底。
+	autoGrantPrimary(reg, l.entries)
+
+	// 包链顶自动授予合议派发边（spec 2026-09-15-verdict-judge-design §7）：chains 此时已
+	// 填充完毕、注册表已建——链顶 slug 追加对 verdict-judge 的边，Task 9 runPackChain
+	// 合议接线依赖此边过 Guard。
+	autoGrantVerdictJudge(reg, l.chains, l.dgs)
+
+	// 引用闭包锁 + 平台执行链必需校验（spec §2.1）：消歧 target 不闭锁——闸门 2 对被禁
+	// 分支跳过落 "*" 兜底已自洽（禁用=接受兜底语义，trace 留痕可查）；锁死它们会让
+	// 「巡检 5 域禁 2 域」落空。
+	if err := closureLock(reg, l.packOf, l.dgs); err != nil {
+		return nil, err
+	}
+
+	// 治理硬规则（_shared/hard_rules.yaml，可选）：词面外置，调优不发版；缺文件用内置基座。
+	hardRules, err := loadHardRules(fsys)
+	if err != nil {
+		return nil, err
+	}
+	// 输入标准化词表（_shared/term_map.yaml，可选）：口语→标准症状术语，缺文件=零归一。
+	termMap, err := loadTermMap(fsys)
+	if err != nil {
+		return nil, err
+	}
+	// 平台灵魂段覆盖 + 环境事实速查（均可选外置；缺文件/纯注释=内置基座或不注入）。
+	soulOverride, err := loadSoulOverride(fsys)
+	if err != nil {
+		return nil, err
+	}
+	envNotes, err := loadEnvNotes(fsys)
+	if err != nil {
+		return nil, err
+	}
+
+	tbl := &RoutingTable{Disambiguation: l.disamb, Agents: l.entries, HardRules: hardRules, TermMap: termMap, DispatchDefaults: shared.DispatchDefaults}
+	built, err := ValidateAndBuild(tbl, reg, shared.RouteGroups, l.dgs)
+	if err != nil {
+		return nil, err
+	}
+	reg.routing = built // Routing() 消费方（patrolFlow 域裁剪）与旧装配路径同语义
+	reg.soulOverride, reg.envNotes = soulOverride, envNotes
+	// 禁用包的资产不进组件流：契约清单与 MCP 声明按归属包过滤（技能库为全局名字空间，
+	// 被跨包引用的技能保持可用——共享库语义；无引用即惰性元数据，不注入任何专家）。
+	if len(o.disabledPacks) > 0 {
+		for server, m := range manifests {
+			if o.disabledPacks[m.From] {
+				delete(manifests, server)
+			}
+		}
+		for server, d := range decls {
+			if o.disabledPacks[d.Pack] {
+				delete(decls, server)
+			}
+		}
+	}
+	out.Reg, out.Table, out.Metas, out.Chains = reg, built, l.metas, l.chains
+	out.Diag = append(out.Diag, l.dgs.items...)
+	return out, nil
+}
+
+// packLoader 装载累积器（LoadExperts 分段共享）：专家/路由/消歧/链/编目变更块与跨包
+// 判重账本（关键词首登、消歧首登、变更块首登）——分段方法只读写本结构，编排顺序由
+// LoadExperts 保序。
+type packLoader struct {
+	defs        []*AgentDef
+	entries     []*RouteEntry
+	disamb      []DisambigRule
+	metas       []PackMeta
+	chains      map[string]*ChainDef
+	packOf      map[string]string
+	kwOwner     map[string]kwFirst // 关键词/症状 → 首登（优先级+包）
+	disambOwner map[string]string  // 消歧 keyword → 首登包
+	changeOwner map[string]string  // 变更块 slug → 首登包（跨包唯一）
+	changeDefs  map[string]*ChangeDef
+	dgs         *diagSink
+}
+
+// newPackLoader 构造装载累积器。
+func newPackLoader() *packLoader {
+	return &packLoader{
+		chains:      map[string]*ChainDef{},
+		packOf:      map[string]string{},
+		kwOwner:     map[string]kwFirst{},
+		disambOwner: map[string]string{},
+		changeOwner: map[string]string{},
+		changeDefs:  map[string]*ChangeDef{},
+		dgs:         &diagSink{},
+	}
+}
+
+// loadAllPacks 逐包装载（专家/路由/消歧/链/编目变更块；包级禁用整包跳过）。
+func (l *packLoader) loadAllPacks(fsys fs.FS, packs []string, disabledPacks map[string]bool) error {
+	for _, pack := range packs {
+		if disabledPacks[pack] { // 包级禁用（bq_plugin.disabled）：整包跳过加载
+			continue
+		}
+		meta, err := loadPack(fsys, pack, &l.defs, &l.entries, &l.disamb, l.packOf, l.kwOwner, l.disambOwner, l.dgs, &l.chains)
+		if err != nil {
+			return fmt.Errorf("包 %s: %w", pack, err)
+		}
+		l.metas = append(l.metas, *meta)
+		// 编目变更块（批次九十四）：slug 跨包唯一（编目引用键全局名字空间）。
+		cdefs, err := loadPackChanges(fsys, pack)
+		if err != nil {
+			return fmt.Errorf("包 %s: %w", pack, err)
+		}
+		for _, cd := range cdefs {
+			if prev, dup := l.changeOwner[cd.Slug]; dup {
+				return fmt.Errorf("变更块 slug %q 跨包重复（%s 与 %s）", cd.Slug, prev, pack)
+			}
+			l.changeOwner[cd.Slug] = pack
+			l.changeDefs[cd.Slug] = cd
+		}
+	}
+	return nil
+}
+
+// synthesizeChainDefs 链 → 合成 def（engine/flow，页面可插拔）+ 路由条目；步骤叶子跨包解析。
+func (l *packLoader) synthesizeChainDefs() error {
+	for slug, ch := range l.chains {
+		if _, dup := l.packOf[slug]; dup {
+			return fmt.Errorf("链 slug 与专家重复: %s", slug)
+		}
+		l.packOf[slug] = ch.pack
+		pluggable := true
+		allow := make([]string, 0, len(ch.Steps))
+		for _, st := range ch.Steps {
+			allow = append(allow, st.Agent) // 链→步骤叶子的派发权限边（Guard 校验用）
+		}
+		l.defs = append(l.defs, &AgentDef{Slug: slug, Name: ch.Name, Layer: "flow", Kind: KindEngine,
+			Pluggable: &pluggable, DispatchAllow: allow, baseDir: ch.Dir})
+		entry := &RouteEntry{
+			Slug: slug, RoutePriority: ch.RoutePriority, RouteGroup: ch.RouteGroup,
+			RouteKeywords: ch.RouteKeywords, Symptoms: ch.Symptoms, RouteDesc: ch.RouteDesc,
+			pack: ch.pack,
+		}
+		// 链路由词与专家同规则：跨包同层冲突失败/跨层警告（不能因链声明绕过冲突纪律）
+		for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
+			if err := registerRouteKeyword(l.kwOwner, kw, ch.pack, entry.RoutePriority, l.dgs); err != nil {
+				return err
+			}
+		}
+		l.entries = append(l.entries, entry)
+	}
+	return nil
+}
+
+// checkChainSkills 链钉技能联动校验（spec 2026-09-30-chain-skill-pin §2.2）：技能库先行构建，
+// 此处全量 defs 已就位——存在性/版本=error fail-fast；未挂步骤专家文件基座技能集
+// =warning 落 Diag（chain_skill_unattached）。链 slug 排序保证错误确定性。
+func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *skills.Library) error {
+	if len(l.chains) == 0 {
+		return nil
+	}
+	order := make([]string, 0, len(l.chains))
+	for slug := range l.chains {
+		order = append(order, slug)
+	}
+	sort.Strings(order)
+	bySlug := make(map[string]*AgentDef, len(l.defs))
+	for _, d := range l.defs {
+		bySlug[d.Slug] = d
+	}
+	var skillErr error
+	for _, slug := range order {
+		if skillErr != nil {
+			break
+		}
+		ch := l.chains[slug]
+		WalkChainSteps(ch.Steps, func(st ChainStep) {
+			if skillErr != nil || st.Skill == nil || ChainStepType(st) != "agent" {
+				return
+			}
+			var attached []string
+			if def := bySlug[st.Agent]; def != nil {
+				attached = def.Skills
+				if attached == nil {
+					attached = []string{} // 专家在册但零技能=空集检查（nil 哨兵=专家不在册跳过）
+				}
+			}
+			p := ChainSkillProblem(skillLib, attached, *st.Skill)
+			if p == "" {
+				return
+			}
+			if strings.HasPrefix(p, "⚠ ") {
+				out.Warn(DiagChainSkillUnattached, ch.pack, "链 %s 步骤 %s:%s", slug, st.Agent, strings.TrimPrefix(p, "⚠"))
+			} else {
+				skillErr = fmt.Errorf("链 %s 步骤 %s: %s", slug, st.Agent, p)
+			}
+		})
+	}
+	return skillErr
+}
+
+// grantAnalyzerSourceEdges A7 检查源适配器授权（注册即授权的对称面）：analyzerFirst 分区
+// 采集的解释子步由巡检链顶派发——声明 k8sgpt 检查源的域自动获得 workflow/system-patrol →
+// 本域权限边。未装包=零新边，存量拓扑逐字节不变。
+func (l *packLoader) grantAnalyzerSourceEdges() {
+	for i := range l.defs {
+		if l.defs[i].Slug != "workflow/system-patrol" {
+			continue
+		}
+		for _, m := range l.metas {
+			for slug := range m.AnalyzerSources {
+				if !slices.Contains(l.defs[i].DispatchAllow, slug) {
+					l.defs[i].DispatchAllow = append(l.defs[i].DispatchAllow, slug)
+				}
+			}
+		}
+	}
+}
+
+// collectAnalyzerMaps A1 确定性巡检映射收集：域 slug → 检查器组（各包 analyzers.yaml 经
+// meta 汇出）；组跨包唯一（findings 按组键归并回声明域），k8sgpt 适配器 v1 仅支持单域。
+func (l *packLoader) collectAnalyzerMaps(reg *Registry) error {
+	reg.analyzers = make(map[string][]string)
+	reg.analyzerSource = make(map[string]string)
+	groupOwner := map[string]string{} // 组 → 域 slug（跨包唯一：findings 按组键归并回声明域）
+	k8sgptSources := 0                // k8sgpt 适配器 v1 单域映射：多域并存会全部记到 groups[0]
+	for i := range l.metas {
+		for slug, gs := range l.metas[i].AnalyzerMap {
+			for _, g := range gs {
+				if prev, dup := groupOwner[g]; dup {
+					return fmt.Errorf("检查器组 %q 跨包重复声明（%s 与 %s）——组→域归并会串域", g, prev, slug)
+				}
+				groupOwner[g] = slug
+			}
+			reg.analyzers[slug] = gs
+		}
+		for slug, src := range l.metas[i].AnalyzerSources {
+			if src == "k8sgpt" {
+				k8sgptSources++
+				if k8sgptSources > 1 {
+					return fmt.Errorf("k8sgpt 检查源域多于一个（%s 等）——适配器 v1 仅支持单域", slug)
+				}
+			}
+			reg.analyzerSource[slug] = src
+		}
+	}
+	return nil
+}
+
+// resolveSkillRefs 技能引用解析（spec 技能解耦 + 完整版 Phase A）：def.SkillRefs 引用的
+// 技能必须存在于技能库（批次五十三起与运行时注入同一份 Library 单源）；跨包引用合法
+// （全局唯一名字空间）。optional 技能缺失 → 警告 + 从有效集（def.Skills）剔除，专家照常
+// 装配；非 optional 缺失 → 失败（reload 400 旧视图继续）。版本区间求解在 service 层。
+func (l *packLoader) resolveSkillRefs(skillLib *skills.Library) error {
+	for _, def := range l.defs {
+		refs := def.SkillRefs
+		if len(refs) == 0 { // 直接构造（无 skills 键声明）的 def：名字列表即引用
+			refs = make([]SkillRef, 0, len(def.Skills))
+			for _, n := range def.Skills {
+				refs = append(refs, SkillRef{Name: n})
+			}
+		}
+		effective := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			if skillLib.Has(ref.Name) {
+				effective = append(effective, ref.Name)
+				continue
+			}
+			if ref.Optional {
+				l.dgs.warn(DiagSkillRefOptionalDropped, l.packOf[def.Slug], "%s: optional 技能 %q 不存在，已从有效集剔除（专家照常装配）", def.Slug, ref.Name)
+				continue
+			}
+			return fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, ref.Name, ref.Name)
+		}
+		def.Skills = effective
+	}
+	return nil
+}
+
+// checkPromptAssets kind=llm 的 prompt 及其 includes 必须存在（缺失=启动失败；路径已被
+// 逃逸校验约束在包内）。
+func (l *packLoader) checkPromptAssets(fsys fs.FS, reg *Registry) error {
+	for _, slug := range reg.Slugs() {
+		def, _ := reg.Get(slug)
+		if def.Kind != KindLLM {
+			continue
+		}
+		if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {
+			return fmt.Errorf("%s: %w", slug, err)
+		}
+		for _, inc := range def.PromptIncludes {
+			if _, err := resolveAsset(fsys, def, inc); err != nil {
+				return fmt.Errorf("%s: %w", slug, err)
+			}
+		}
+	}
+	return nil
+}
+
+// loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
+// → disambiguation.yaml。逐词做跨包冲突分层判定；provenance.json 判定包来源
+// （存在=market，Origin 取 base_url 域名；缺省 core）。
+func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry, disamb *[]DisambigRule,
+	packOf map[string]string, kwOwner map[string]kwFirst, disambOwner map[string]string, dgs *diagSink,
+	chains *map[string]*ChainDef) (*PackMeta, error) {
+	manifest, err := readYAML[PackManifest](fsys, path.Join(pack, "pack.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	if manifest.APIVersion != PackAPIVersion {
+		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
+	}
+	meta := &PackMeta{Name: ekitstringx.TakeOne(manifest.Name, pack), Dir: pack, Description: manifest.Description, Version: manifest.Version, APIVersion: manifest.APIVersion,
+		DependsOn: manifest.DependsOn, Provides: manifest.Provides, Changelog: manifest.Changelog,
+		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore}
+	if raw, err := fs.ReadFile(fsys, path.Join(pack, "provenance.json")); err == nil {
+		meta.Source = PackSourceMarket
+		var prov struct {
+			BaseURL string `json:"base_url"`
+		}
+		if json.Unmarshal(raw, &prov) == nil && prov.BaseURL != "" {
+			if u, err := url.Parse(prov.BaseURL); err == nil && u.Host != "" {
+				meta.Origin = u.Host
+			}
+		}
+	}
+
+	// chain.yaml 可选：包声明的诊断链。workflow/ 保留命名空间的白名单=平台已知链 + 本包链声明。
+	if err := loadPackChain(fsys, pack, *chains); err != nil {
+		return nil, err
+	}
+	// analyzers.yaml 可选（A1/A7 检查面）：解析与组内判重在子函数。
+	packAnalyzerMap, packAnalyzerSource, err := loadPackAnalyzers(fsys, pack)
+	if err != nil {
+		return nil, err
+	}
+
+	subDirs, err := fs.ReadDir(fsys, pack)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range subDirs {
+		if !d.IsDir() {
+			continue
+		}
+		switch d.Name() {
+		case "skills": // 包内技能资产目录（<包>/skills/<名>/SKILL.md），非专家
+			continue
+		case "mcp": // Phase B 契约清单目录（<包>/mcp/<server>.yaml），非专家
+			continue
+		case "credentials": // 凭证平面 P3：包分发的凭证类型定义（<包>/credentials/<type>.yaml），非专家
+			continue
+		case "changes": // 编目变更块目录（<包>/changes/<slug>.yaml，批次九十四），非专家
+			continue
+		}
+		baseDir := path.Join(pack, d.Name())
+		raw, err := fs.ReadFile(fsys, path.Join(baseDir, "agent.yaml"))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", baseDir, err)
+		}
+		def := &AgentDef{baseDir: baseDir}
+		if err := yaml.Unmarshal(raw, def); err != nil {
+			return nil, fmt.Errorf("%s/agent.yaml 解析: %w", baseDir, err)
+		}
+		def.deriveSkills()
+		if strings.HasPrefix(def.Slug, "workflow/") && !packKnownChains[def.Slug] {
+			if ch := *chains; ch[def.Slug] == nil {
+				return nil, fmt.Errorf("%s: slug %q 触碰 workflow/ 保留命名空间（包内仅允许平台已知链入口 %v 或本包 chain.yaml 声明的链）", baseDir, def.Slug, packKnownChains)
+			}
+		}
+		if def.Kind == KindLLM && def.PromptFile != "" {
+			if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {
+				return nil, fmt.Errorf("%s: %w", baseDir, err)
+			}
+		}
+		// ui.yaml 可选：extra_fields 声明（spec §6 卡片三层递进第二层）。
+		if ui, err := readYAML[map[string]string](fsys, path.Join(baseDir, "ui.yaml")); err == nil {
+			def.Extras = ui
+		}
+		entry := &RouteEntry{}
+		if err := yaml.Unmarshal(raw, entry); err != nil {
+			return nil, fmt.Errorf("%s/agent.yaml 路由段解析: %w", baseDir, err)
+		}
+		entry.pack = pack
+
+		// 跨包冲突分层判定（spec §2.2）：消歧 keyword 无优先级可仲裁→重复即失败；
+		// route_keywords/symptoms 同层重复→失败、跨层→警告。
+		for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
+			if err := registerRouteKeyword(kwOwner, kw, pack, entry.RoutePriority, dgs); err != nil {
+				return nil, err
+			}
+		}
+
+		packOf[def.Slug] = pack
+		meta.Experts = append(meta.Experts, def.Slug)
+		*defs = append(*defs, def)
+		if entry.Slug != "" && entry.RoutePriority != "" {
+			*entries = append(*entries, entry)
+		}
+	}
+
+	// analyzers.yaml 引用校验：映射只能指向本包专家（跨包映射在包边界上必然失配）。
+	for slug := range packAnalyzerMap {
+		if packOf[slug] != pack {
+			return nil, fmt.Errorf("analyzers.yaml 引用非本包专家: %s", slug)
+		}
+	}
+	if len(packAnalyzerMap) > 0 {
+		meta.AnalyzerMap = packAnalyzerMap
+	}
+	if len(packAnalyzerSource) > 0 {
+		meta.AnalyzerSources = packAnalyzerSource
+	}
+
+	if raw, err := fs.ReadFile(fsys, path.Join(pack, "disambiguation.yaml")); err == nil {
+		var dd struct {
+			Disambiguation []DisambigRule `yaml:"disambiguation"`
+		}
+		if err := yaml.Unmarshal(raw, &dd); err != nil {
+			return nil, fmt.Errorf("disambiguation.yaml 解析: %w", err)
+		}
+		for _, d := range dd.Disambiguation {
+			if prev, hit := disambOwner[d.Keyword]; hit {
+				return nil, fmt.Errorf("消歧 keyword %q 跨包重复（%s / %s）——消歧无优先级可仲裁", d.Keyword, prev, pack)
+			}
+			disambOwner[d.Keyword] = pack
+			*disamb = append(*disamb, d)
+		}
+	}
+	return meta, nil
+}
+
+// loadPackChain 解析包内可选 chain.yaml（缺失即无链，读失败同缺省语义）。workflow/ 保留
+// 命名空间校验、v2 节点规则（与控制台模板同源，两源一条法律）与链入口可路由校验在此。
+func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef) error {
+	raw, err := fs.ReadFile(fsys, path.Join(pack, "chain.yaml"))
+	if err != nil {
+		return nil
+	}
+	chain := &ChainDef{}
+	if err := yaml.Unmarshal(raw, chain); err != nil {
+		return fmt.Errorf("chain.yaml 解析: %w", err)
+	}
+	chain.Dir, chain.pack = pack, pack
+	if !strings.HasPrefix(chain.Slug, "workflow/") {
+		return fmt.Errorf("chain slug %q 必须 workflow/ 前缀（链是编排入口，命名空间归平台）", chain.Slug)
+	}
+	if len(chain.Steps) == 0 {
+		return fmt.Errorf("chain %s 无步骤", chain.Slug)
+	}
+	for _, st := range chain.Steps {
+		if strings.HasPrefix(st.Agent, "workflow/") {
+			return fmt.Errorf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, st.Agent)
+		}
+	}
+	// v2 节点规则与控制台模板同源（chain_v2.go）：包作者写 condition/approval/notify
+	// 也走同一套校验——两源一条法律（spec 2026-09-18-chain-v2-workflow §3）。
+	if probs := ValidateChainSteps(chain.Slug, chain.Steps); len(probs) > 0 {
+		return fmt.Errorf("chain %s 步骤校验失败: %s", chain.Slug, strings.Join(probs, "; "))
+	}
+	if chain.RoutePriority == "" {
+		return fmt.Errorf("chain %s 缺 route_priority（链入口须可路由）", chain.Slug)
+	}
+	if chain.RoutePriority == "P0" {
+		return fmt.Errorf("chain %s 禁用 P0（红线是专家域，链入口从 P1 起）", chain.Slug)
+	}
+	if chains[chain.Slug] != nil {
+		return fmt.Errorf("chain slug 跨包重复: %s", chain.Slug)
+	}
+	chains[chain.Slug] = chain
+	return nil
+}
+
+// loadPackAnalyzers 解析包内可选 analyzers.yaml（A1 确定性巡检，spec 2026-09-14-aiops-
+// uplift-design §1）：包声明 域 slug → 检查器组映射。缺失=零映射（patrolFlow 回落存量
+// 全量路径）；存在但解析失败/空壳即报错（fail-fast，拒绝半份映射静默上线）。组键合法性
+// 由检查源在调用时报错兜底（平台不耦合工具面组清单）。source 可选（A7）：缺省 sysprobe；
+// k8sgpt=该域 findings 由 k8sgpt analyze 采集（经检查源适配器映射为统一 Finding 信封，
+// 见 scheduler/flows_k8sgpt.go）。
+func loadPackAnalyzers(fsys fs.FS, pack string) (map[string][]string, map[string]string, error) {
+	packAnalyzerMap := map[string][]string{}
+	packGroupOwner := map[string]string{}
+	packAnalyzerSource := map[string]string{}
+	raw, err := fs.ReadFile(fsys, path.Join(pack, "analyzers.yaml"))
+	if err != nil {
+		return nil, nil, nil
+	}
+	var doc struct {
+		Analyzers []struct {
+			Slug   string   `yaml:"slug"`
+			Groups []string `yaml:"groups"`
+			Source string   `yaml:"source"`
+		} `yaml:"analyzers"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, nil, fmt.Errorf("analyzers.yaml 解析: %w", err)
+	}
+	if len(doc.Analyzers) == 0 {
+		return nil, nil, fmt.Errorf("analyzers.yaml 存在但为空（删除文件=零映射，不留空壳）")
+	}
+	for _, e := range doc.Analyzers {
+		if e.Slug == "" {
+			return nil, nil, fmt.Errorf("analyzers.yaml 条目缺 slug")
+		}
+		switch e.Source {
+		case "", "sysprobe", "k8sgpt": // 白名单：新检查源显式扩表
+		default:
+			return nil, nil, fmt.Errorf("analyzers.yaml 条目 %s source 非法: %q（sysprobe|k8sgpt）", e.Slug, e.Source)
+		}
+		if _, dup := packAnalyzerMap[e.Slug]; dup {
+			return nil, nil, fmt.Errorf("analyzers.yaml slug 重复: %s", e.Slug)
+		}
+		gs := make([]string, 0, len(e.Groups))
+		seen := map[string]bool{}
+		for _, g := range e.Groups {
+			g = strings.TrimSpace(g)
+			if g == "" || seen[g] {
+				continue
+			}
+			seen[g] = true
+			gs = append(gs, g)
+		}
+		if len(gs) == 0 {
+			return nil, nil, fmt.Errorf("analyzers.yaml 条目 %s 无有效 groups", e.Slug)
+		}
+		// 组→域必须一一对应（实弹审计）：findings 按组键归并回声明域，同名组被两个
+		// 域声明会串域解释/静默吞掉后声明域的检查面。
+		for _, g := range gs {
+			if prev, dup := packGroupOwner[g]; dup && prev != e.Slug {
+				return nil, nil, fmt.Errorf("analyzers.yaml 检查器组 %q 被 %s 与 %s 重复声明（组→域归并会串域）", g, prev, e.Slug)
+			}
+			packGroupOwner[g] = e.Slug
+		}
+		packAnalyzerMap[e.Slug] = gs
+		if e.Source != "" && e.Source != "sysprobe" {
+			packAnalyzerSource[e.Slug] = e.Source
+		}
+	}
+	return packAnalyzerMap, packAnalyzerSource, nil
+}
+
+// loadSharedDefs 平台级 def（_shared/*.yaml，不含 agents.yaml 与 prompts/）。
+// 与领域包 def 同构：def + 路由条目同文件声明，一并解析（链条成员 ask-ops/fault-diagnosis
+// /heal-plan 等的路由登记都在这里）。
+func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwFirst, dgs *diagSink) ([]*AgentDef, []*RouteEntry, error) {
+	infos, err := fs.ReadDir(fsys, "_shared")
+	if err != nil {
+		return nil, nil, err
+	}
+	var defs []*AgentDef
+	var entries []*RouteEntry
+	for _, info := range infos {
+		if info.IsDir() || !strings.HasSuffix(info.Name(), ".yaml") {
+			continue // agents.yaml（组枚举）与 hard_rules.yaml（治理硬规则）单独装载
+		}
+		if info.Name() == "agents.yaml" || info.Name() == "hard_rules.yaml" || info.Name() == "operation_policy.yaml" ||
+			info.Name() == "term_map.yaml" {
+			continue // agents.yaml（组枚举）/ hard_rules.yaml（治理硬规则）/ operation_policy.yaml（审计门策略）/ term_map.yaml（归一词表）单独装载
+		}
+		raw, err := fs.ReadFile(fsys, path.Join("_shared", info.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		def := &AgentDef{baseDir: "_shared"}
+		if err := yaml.Unmarshal(raw, def); err != nil {
+			return nil, nil, fmt.Errorf("_shared/%s 解析: %w", info.Name(), err)
+		}
+		def.deriveSkills()
+		if def.Slug == "" {
+			return nil, nil, fmt.Errorf("_shared/%s: 缺少 slug", info.Name())
+		}
+		packOf[def.Slug] = "_shared"
+		defs = append(defs, def)
+
+		entry := &RouteEntry{}
+		if err := yaml.Unmarshal(raw, entry); err != nil {
+			return nil, nil, fmt.Errorf("_shared/%s 路由段解析: %w", info.Name(), err)
+		}
+		entry.pack = "_shared"
+		if entry.Slug != "" && entry.RoutePriority != "" {
+			for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
+				if first, hit := kwOwner[kw]; hit && first.prio == entry.RoutePriority {
+					return nil, nil, fmt.Errorf("关键词/症状 %q 在 %s 与 _shared 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, entry.RoutePriority)
+				}
+			}
+			entries = append(entries, entry)
+		}
+	}
+	return defs, entries, nil
+}
+
+// resolveAsset 解析包内/共享资产引用并验证存在：_shared/ 前缀=根相对，否则包目录相对。
+// 逃逸拦截（FS 化后这是用户输入，embed 时代不存在此攻击面）：fs.ValidPath + 禁 .. 与绝对路径。
+func resolveAsset(fsys fs.FS, def *AgentDef, ref string) (string, error) {
+	if ref == "" {
+		return "", fmt.Errorf("空路径引用")
+	}
+	if strings.HasPrefix(ref, "/") || strings.Contains(ref, "..") || !fs.ValidPath(ref) {
+		return "", fmt.Errorf("非法路径引用 %q（禁绝对路径与 ..）", ref)
+	}
+	p := ref
+	if !strings.HasPrefix(ref, "_shared/") {
+		p = path.Join(def.baseDir, ref)
+	}
+	if _, err := fs.Stat(fsys, p); err != nil {
+		return "", fmt.Errorf("引用 %q 不存在", ref)
+	}
+	return p, nil
+}
+
+// autoGrantPrimary 注册即授权：主调度器 dispatch_allow 自动并入全部路由条目 slug。
+func autoGrantPrimary(reg *Registry, entries []*RouteEntry) {
+	for _, slug := range reg.Slugs() {
+		def, _ := reg.Get(slug)
+		if def.Layer != "primary" {
+			continue
+		}
+		for _, e := range entries {
+			if !slices.Contains(def.DispatchAllow, e.Slug) {
+				def.DispatchAllow = append(def.DispatchAllow, e.Slug)
+			}
+		}
+		return
+	}
+}
+
+// autoGrantVerdictJudge 结论合议链顶授权（spec 2026-09-15-verdict-judge-design §7）：
+// 包链顶 slug 装载期自动获得对 verdict-judge 的派发边，包作者无感、包拓扑零改动
+// （沿 autoGrantPrimary「注册即授权」先例）。边只是许可，是否调用由 conf
+// verdict_judge.flows 门控；合议未注册（裁剪包）时静默跳过。
+func autoGrantVerdictJudge(reg *Registry, chains map[string]*ChainDef, dgs *diagSink) {
+	if _, ok := reg.Get(JudgeWorkflowSlug); !ok {
+		return
+	}
+	for slug := range chains {
+		top, ok := reg.Get(slug)
+		if !ok {
+			continue
+		}
+		if !slices.Contains(top.DispatchAllow, JudgeWorkflowSlug) {
+			top.DispatchAllow = append(top.DispatchAllow, JudgeWorkflowSlug)
+			dgs.warn(DiagVerdictJudgeGrant, chains[slug].pack, "包链顶 %s 自动授予合议派发边（verdict-judge）", slug)
+		}
+	}
+}
+
+// closureLock 引用闭包锁 + 平台执行链必需校验：
+//   - platformChainEssentials 成员缺失=失败（执行/审批链硬引用，缺了运行时必断）；
+//     存在但未显式锁定=自动闭锁+警告（治理铁律不被静默插拔，spec §2.1）。
+//   - 消歧 target 不闭锁——闸门 2 对被禁分支跳过落 "*" 兜底已自洽。
+func closureLock(reg *Registry, packOf map[string]string, dgs *diagSink) error {
+	for _, target := range platformChainEssentials {
+		def, ok := reg.Get(target)
+		if !ok {
+			return fmt.Errorf("平台执行链校验失败: 必需成员 %s 未注册（scheduler 硬编码直派，缺了链路必断；检查 _shared/ 包内容）", target)
+		}
+		if !def.Locked() {
+			f := false
+			def.Pluggable = &f
+			dgs.warn(DiagClosureAutoLock, packOf[target], "平台治理节点自动锁定 %s（执行/审批链必需，未显式声明 pluggable:false）", target)
+		}
+	}
+	return nil
+}
+
+// readYAML 读取并解析 YAML 文件的泛型小工具。
+func readYAML[T any](fsys fs.FS, p string) (T, error) {
+	var out T
+	raw, err := fs.ReadFile(fsys, p)
+	if err != nil {
+		return out, err
+	}
+	if err := yaml.Unmarshal(raw, &out); err != nil {
+		return out, fmt.Errorf("%s 解析: %w", p, err)
+	}
+	return out, nil
+}

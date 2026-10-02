@@ -39,11 +39,11 @@ type ChangeParam struct {
 // ChangeDef 编目变更块。
 type ChangeDef struct {
 	APIVersion     int           `yaml:"api_version"`
-	Slug           string        `yaml:"slug"`         // 跨包唯一（编目引用键）
-	Title          string        `yaml:"title"`        // 审批卡人读标题
-	RequestType    string        `yaml:"request_type"` // 对齐平台 RequestType 枚举（kill|restart|tune|...）
-	Risk           int           `yaml:"risk"`         // 1-4（编目声明档；风险评估只升不降）
-	Rollback       string        `yaml:"rollback"`     // 回退说明（人读）
+	Slug           string        `yaml:"slug"`            // 跨包唯一（编目引用键）
+	Title          string        `yaml:"title"`           // 审批卡人读标题
+	RequestType    string        `yaml:"request_type"`    // 对齐平台 RequestType 枚举（kill|restart|tune|...）
+	Risk           int           `yaml:"risk"`            // 1-4（编目声明档；风险评估只升不降）
+	Rollback       string        `yaml:"rollback"`        // 回退说明（人读）
 	VerifyReadonly []string      `yaml:"verify_readonly"` // 变更后只读验证命令（走 run_readonly_commands）
 	Params         []ChangeParam `yaml:"params"`
 	Commands       []string      `yaml:"commands"` // 命令模板：{{param}} 占位；string_list 参数所在行按值展开

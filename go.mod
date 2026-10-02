@@ -16,6 +16,7 @@ require (
 	github.com/larksuite/oapi-sdk-go/v3 v3.12.0
 	github.com/mark3labs/mcp-go v1.1.1
 	github.com/nats-io/nats.go v1.53.1
+	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.24.1
 	github.com/prometheus/client_model v0.6.2
 	github.com/redis/go-redis/v9 v9.22.0
@@ -105,7 +106,7 @@ require (
 	github.com/gorilla/context v1.1.1 // indirect
 	github.com/gorilla/securecookie v1.1.1 // indirect
 	github.com/gorilla/sessions v1.2.1 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect; indirect // 间接钉版：清 GO-2026-6278（lark SDK 声明 v1.5.0；上游声明 >=v1.5.3 后此行可移除）
+	github.com/gorilla/websocket v1.5.3 // indirect // 间接钉版：清 GO-2026-6278（lark SDK 声明 v1.5.0；上游声明 >=v1.5.3 后此行可移除）
 	github.com/grpc-ecosystem/go-grpc-middleware v1.3.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.27.2 // indirect
 	github.com/hertz-contrib/autotls v0.0.1 // indirect

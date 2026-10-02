@@ -190,6 +190,9 @@ func (s *ImSvc) TestChannel(ctx context.Context, slug, operator string) (bool, s
 	}
 	start := time.Now()
 	perr := im.LarkProbe(fields["app_id"], fields["app_secret"])
+	if row.Kind == "dingtalk" {
+		perr = im.DingTalkProbe(fields["client_id"], fields["client_secret"])
+	}
 	detail := fmt.Sprintf("%.0fms", float64(time.Since(start).Microseconds())/1000)
 	if perr != nil {
 		detail = perr.Error()
@@ -260,6 +263,16 @@ func (s *ImSvc) DesiredSpecs(ctx context.Context) ([]im.ChannelSpec, error) {
 				}
 				return im.NewLarkChannel(r.Slug, appID, appSecret)
 			}
+		} else if r.Kind == "dingtalk" {
+			// 钉钉 Stream 通道（批次九十九）：凭证双字段 client_id/client_secret 与
+			// lark 同构（decryptLarkFields 复用，仅键名不同）。
+			clientID, clientSecret, reason := s.decryptDingTalkFields(ctx, r.CredentialRef)
+			spec.NewChannel = func() im.Channel {
+				if reason != "" {
+					return im.NewFailedChannel(r.Slug, "dingtalk", reason)
+				}
+				return im.NewDingTalkChannel(r.Slug, clientID, clientSecret)
+			}
 		} else {
 			spec.NewChannel = func() im.Channel {
 				return im.NewFailedChannel(r.Slug, r.Kind, "kind 无实现")
@@ -268,6 +281,22 @@ func (s *ImSvc) DesiredSpecs(ctx context.Context) ([]im.ChannelSpec, error) {
 		specs = append(specs, spec)
 	}
 	return specs, nil
+}
+
+// decryptDingTalkFields 钉钉凭证解密（批次九十九；闭包捕获同 decryptLarkFields）。
+func (s *ImSvc) decryptDingTalkFields(ctx context.Context, ref string) (clientID, clientSecret, reason string) {
+	if ref == "" {
+		return "", "", "未绑定凭证（credential_ref 为空）"
+	}
+	cred, err := s.creds.Get(ctx, ref)
+	if err != nil {
+		return "", "", fmt.Sprintf("凭证实例 %q 不存在", ref)
+	}
+	fields, err := s.creds.DecryptFields(ctx, cred)
+	if err != nil {
+		return "", "", fmt.Sprintf("凭证 %q 解密失败: %v", ref, err)
+	}
+	return fields["client_id"], fields["client_secret"], ""
 }
 
 // decryptLarkFields 凭证解密（闭包捕获；失败转 reason 文案——不中断其他通道装配）。

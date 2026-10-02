@@ -1969,8 +1969,50 @@ echo "${A95_SM}" | grep -qv "error" && pass "A95 search_memory 形态" || fail "
   && pass "A95 无 token 401" || fail "A95 鉴权面破"
 pkill -f "bianque-a95-mcp" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true
 unset BQ_MCP_SERVER_ENABLED BQ_MCP_SERVER_ADDR BQ_MCP_SERVER_TOKEN
-# BQ_SQLITE_PATH 拔钉还原主路径（A94 同款纪律：手工 export 的隔离件段尾必须还原）
 export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
+
+# ══════ A96：评测在线化（批次九十七，G5；主实例 mock——回放/判分/对比语义面）══════
+say "A96 评测在线化：TSV 导入→跑批→逐案结果→路由判分→两运行对比"
+A96_AH='Authorization: Bearer '"${P11_TOK}"
+A96_SET=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/evals/sets" \
+  -d '{"name":"e2e-eval-set","tsv":"id\tentry\thost\tinput\thint\ncase-hit\tincident\tlocalhost\t团队共享会话探针 a96 负载排查\tos-basics\ncase-bare\tquery\tlocalhost\t概念类容量估算问题 a96\t概念类"}')
+echo "${A96_SET}" | grep -q '"code":0' && pass "A96 TSV 案例集导入" || fail "A96 导入失败: ${A96_SET}"
+A96_RUN=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/evals/runs" \
+  -d '{"set_id":'"$(echo "${A96_SET}" | jget "data.id")"',"note":"A96 首跑"}')
+echo "${A96_RUN}" | grep -q '"status":"running"' && pass "A96 发起运行（running）" || fail "A96 发起失败: ${A96_RUN}"
+A96_RID=$(echo "${A96_RUN}" | jget "data.id")
+A96_DONE=""
+for _ in $(seq 1 60); do
+  A96_DONE=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID}" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['data']['run']
+print(d['status'], d['done'], d['total'])" 2>/dev/null)
+  [ "${A96_DONE%% *}" = "succeeded" ] && break
+  sleep 1
+done
+[ "${A96_DONE%% *}" = "succeeded" ] && [ "${A96_DONE#* }" = "2 2" ] \
+  && pass "A96 跑批收敛（2/2）" || fail "A96 跑批未收敛: ${A96_DONE}"
+A96_CASES=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID}")
+echo "${A96_CASES}" | grep -q '"route_hit":true' && echo "${A96_CASES}" | grep -q '"route_hit":false' \
+  && pass "A96 路由判分两态（命中+未中）" || fail "A96 路由判分异常"
+echo "${A96_CASES}" | grep -q '"session_id":"sess-' && pass "A96 逐案回放走治理链（会话落库）" || fail "A96 会话缺失"
+# 非法 scope/空集负例 + 管理面鉴权（auth 关闭形态=匿名 403）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/evals/sets" -d '{"name":"empty-set","tsv":"id\tentry\thost\tinput\thint\n"}')" = "400" ] \
+  && pass "A96 空集导入 400" || fail "A96 空集应 400"
+# 第二跑 + 对比端点（两次 mock 回放成本同构，对比=两运行并取）
+A96_RUN2=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/evals/runs" \
+  -d '{"set_id":'"$(echo "${A96_SET}" | jget "data.id")"',"note":"A96 二跑"}')
+A96_RID2=$(echo "${A96_RUN2}" | jget "data.id")
+for _ in $(seq 1 60); do
+  A96_D2=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID2}" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['data']['run']
+print(d['status'], d['done'])" 2>/dev/null)
+  [ "${A96_D2%% *}" = "succeeded" ] && break
+  sleep 1
+done
+A96_CMP=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID2}")
+echo "${A96_CMP}" | grep -q '"route_hits":2' && pass "A96 二跑路由命中 2（golden 宽口径回填）" || fail "A96 二跑判分异常: $(echo "$A96_CMP" | head -c 200)"
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false

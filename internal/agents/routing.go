@@ -276,7 +276,7 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, dgs *di
 		return nil, fmt.Errorf("路由表校验失败: 注册表缺少 layer=primary 的调度主节点")
 	}
 
-	// 组合法清单（平台化：数据化到 _shared/agents.yaml，新包可扩组；nil=内置默认）。
+	// 组合法性清单（平台化：数据化到 _shared/agents.yaml，新包可扩组；nil=内置默认）。
 	// "-"（未分组）是结构值而非领域组，任何清单下都合法（规范：flow 层可不分组）。
 	groupSet := validGroups
 	if groups != nil {
@@ -287,154 +287,17 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, dgs *di
 		groupSet["-"] = true
 	}
 
-	disambigKw := make(map[string]bool, len(tbl.Disambiguation))
-	for _, d := range tbl.Disambiguation {
-		disambigKw[d.Keyword] = true
+	if err := validateRouteEntries(tbl, reg, allow, groupSet); err != nil {
+		return nil, err
 	}
-
-	tbl.bySlug = make(map[string]*RouteEntry, len(tbl.Agents))
-	kwOwner := map[string]string{} // P0-P5 关键词 → 首个条目 slug（重叠检测）
-	covered := map[string]bool{}   // P0-P4 覆盖
-	for _, e := range tbl.Agents {
-		rank, ok := priorityRank[e.RoutePriority]
-		if !ok {
-			return nil, fmt.Errorf("路由表校验失败: %s 优先级非法 %q（P0-P6）", e.Slug, e.RoutePriority)
-		}
-		if _, dup := tbl.bySlug[e.Slug]; dup {
-			return nil, fmt.Errorf("路由表校验失败: 条目重复 %s", e.Slug)
-		}
-		def, registered := reg.Get(e.Slug)
-		if !registered {
-			return nil, fmt.Errorf("路由表校验失败: 悬空路由目标 %s（未在 defs 注册，先完成三步之①）", e.Slug)
-		}
-		if _, ok := allow[e.Slug]; !ok {
-			return nil, fmt.Errorf("路由表校验失败: 目标 %s 不在调度主节点 allow 边（登记后须开权限，三步之③）", e.Slug)
-		}
-		if rank <= 5 && def.Kind == KindStub {
-			return nil, fmt.Errorf("路由表校验失败: P0-P5 不得路由 stub 专家: %s（kind=stub）", e.Slug)
-		}
-		if e.RoutePriority == "P0" && !def.Locked() {
-			return nil, fmt.Errorf("路由表校验失败: P0 红线条目 %s 必须声明 pluggable: false（安全红线不插拔）", e.Slug)
-		}
-		if e.RouteGroup == "" {
-			e.RouteGroup = "-" // 流程层条目可不分组（规范：flow 层 route_group "-"）
-		}
-		if !groupSet[e.RouteGroup] {
-			return nil, fmt.Errorf("路由表校验失败: %s route_group 非法 %q（合法清单见 _shared/agents.yaml route_groups）", e.Slug, e.RouteGroup)
-		}
-		if rank == 6 {
-			for _, kw := range e.RouteKeywords {
-				if slices.Contains(bareWords, strings.ToLower(kw)) {
-					return nil, fmt.Errorf("路由表校验失败: P6 条目 %s route_keywords 含裸泛词 %q（须复合限定，如 磁盘满>磁盘）", e.Slug, kw)
-				}
-			}
-		}
-		if rank <= 5 {
-			for _, kw := range e.RouteKeywords {
-				if prev, hit := kwOwner[kw]; hit && prev != e.Slug && !disambigKw[kw] {
-					return nil, fmt.Errorf("路由表校验失败: 关键词 %q 在 P0-P5 重叠（%s / %s）且无同名消歧规则（规范：重叠必须补充消歧）", kw, prev, e.Slug)
-				} else if !hit {
-					kwOwner[kw] = e.Slug
-				}
-			}
-		}
-		if rank <= 4 {
-			covered[e.RoutePriority] = true
-		}
-		tbl.bySlug[e.Slug] = e
+	if err := validateDisambiguation(tbl, reg, allow); err != nil {
+		return nil, err
 	}
-	for _, p := range []string{"P0", "P1", "P2", "P3", "P4"} {
-		if !covered[p] {
-			return nil, fmt.Errorf("路由表校验失败: %s 层无任何路由条目（校验矩阵：每级有覆盖）", p)
-		}
+	if err := validateHardRules(tbl, reg, allow); err != nil {
+		return nil, err
 	}
-
-	// 消歧规则：兜底必填、目标合法、context_from_symptoms 派生展开（slug 必须已在表中）。
-	for di, d := range tbl.Disambiguation {
-		if len(d.Rules) == 0 {
-			return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 无 context 规则", d.Keyword)
-		}
-		hasFallback := false
-		for ci, c := range d.Rules {
-			if c.ContextFromSymptoms != "" {
-				src, ok := tbl.bySlug[c.ContextFromSymptoms]
-				if !ok {
-					return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 派生源 %s 不在路由表（context_from_symptoms 须指向已登记条目）", d.Keyword, c.ContextFromSymptoms)
-				}
-				// 派生 = 派生源 symptoms + route_keywords，追加在显式词之后（显式词作 extras 补充）。
-				merged := slices.Clone(c.Context)
-				merged = append(merged, src.Symptoms...)
-				merged = append(merged, src.RouteKeywords...)
-				tbl.Disambiguation[di].Rules[ci].Context = merged
-				c = tbl.Disambiguation[di].Rules[ci]
-			}
-			if slices.Equal(c.Context, []string{"*"}) {
-				hasFallback = true
-			}
-			if c.Action == "clarify" {
-				if c.Note == "" {
-					return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 的 clarify 分支缺 note（澄清话术）", d.Keyword)
-				}
-				continue
-			}
-			if c.Target == "" {
-				return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 存在无 target 且非 clarify 的分支", d.Keyword)
-			}
-			if _, ok := reg.Get(c.Target); !ok {
-				return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 悬空目标 %s", d.Keyword, c.Target)
-			}
-			if _, ok := allow[c.Target]; !ok {
-				return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 目标 %s 不在调度主节点 allow 边", d.Keyword, c.Target)
-			}
-		}
-		if !hasFallback {
-			return nil, fmt.Errorf("路由表校验失败: 消歧规则 %q 缺 context:\"*\" 兜底（校验矩阵：消歧有兜底）", d.Keyword)
-		}
-	}
-
-	// 治理硬规则校验：目标可达、非 stub、优先级合法、词表非空（处置意图是确定性兜底，
-	// 空词表等于红线裸奔）；目标必须与条目登记一致可达（与路由条目同一 allow 边）。
-	for _, hr := range tbl.HardRules {
-		if len(hr.Keywords) == 0 && len(hr.BoundaryKeywords) == 0 {
-			return nil, fmt.Errorf("路由表校验失败: 硬规则 %q 无任何命中词（keywords/boundary_keywords 至少一项）", hr.Reason)
-		}
-		if _, ok := priorityRank[hr.Priority]; !ok {
-			return nil, fmt.Errorf("路由表校验失败: 硬规则 %q 优先级非法 %q（P0-P6）", hr.Reason, hr.Priority)
-		}
-		def, registered := reg.Get(hr.Target)
-		if !registered {
-			return nil, fmt.Errorf("路由表校验失败: 硬规则悬空目标 %s", hr.Target)
-		}
-		if def.Kind == KindStub {
-			return nil, fmt.Errorf("路由表校验失败: 硬规则不得路由 stub 专家: %s", hr.Target)
-		}
-		if _, ok := allow[hr.Target]; !ok {
-			return nil, fmt.Errorf("路由表校验失败: 硬规则目标 %s 不在调度主节点 allow 边", hr.Target)
-		}
-	}
-
-	// 输入标准化词表校验（term_map）：内在校验（word 唯一/维度键规范/vague⟺clarify 完整）
-	// 已沉淀 agentkit/clarify（v0.9.7），此处委托并保留「路由表校验失败」前缀；宿主拓扑面
-	// 留在本文件——domain 已注册、vague 词条与专家 route_keywords 同词告警不阻塞（该词会被
-	// 反问劫持已能确定性路由的输入，属词面维护失误但可运行；路由优先级不变，反问只发生在
-	// 故障链/方案意图场景）。
-	if err := clarify.Validate(tbl.TermMap); err != nil {
-		return nil, fmt.Errorf("路由表校验失败: %w", err)
-	}
-	for i := range tbl.TermMap {
-		e := &tbl.TermMap[i]
-		if e.Domain != "" {
-			if _, ok := reg.Get(e.Domain); !ok {
-				return nil, fmt.Errorf("路由表校验失败: term_map %q domain 悬空 %s（须为已注册 slug）", e.Word, e.Domain)
-			}
-		}
-		if e.Vague {
-			for _, entry := range tbl.Agents {
-				if slices.Contains(entry.RouteKeywords, e.Word) {
-					dgs.warn(DiagContractWarning, "_shared", "term_map %q 与专家 %s 的 route_keywords 同词且 vague——该词路由会被标准化反问劫持，建议改词或去 vague", e.Word, entry.Slug)
-				}
-			}
-		}
+	if err := validateTermMap(tbl, reg, dgs); err != nil {
+		return nil, err
 	}
 
 	// 排序（稳定：同优先级保持登记序）+ LLM 路由名唯一性。
@@ -451,6 +314,173 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, dgs *di
 		tails[tail] = slug
 	}
 	return tbl, nil
+}
+
+// validateRouteEntries 路由条目校验矩阵（ValidateAndBuild 拆出）：优先级合法/条目唯一/
+// 悬空目标/allow 边可达/非 stub/P0 锁定/分组合法/P6 裸泛词/P0-P5 关键词重叠须消歧/
+// P0-P4 每级有覆盖；顺带建 bySlug 索引。
+func validateRouteEntries(tbl *RoutingTable, reg *Registry, allow map[string]struct{},
+	groupSet map[string]bool) error {
+	disambigKw := make(map[string]bool, len(tbl.Disambiguation))
+	for _, d := range tbl.Disambiguation {
+		disambigKw[d.Keyword] = true
+	}
+	tbl.bySlug = make(map[string]*RouteEntry, len(tbl.Agents))
+	kwOwner := map[string]string{} // P0-P5 关键词 → 首个条目 slug（重叠检测）
+	covered := map[string]bool{}   // P0-P4 覆盖
+	for _, e := range tbl.Agents {
+		rank, ok := priorityRank[e.RoutePriority]
+		if !ok {
+			return fmt.Errorf("路由表校验失败: %s 优先级非法 %q（P0-P6）", e.Slug, e.RoutePriority)
+		}
+		if _, dup := tbl.bySlug[e.Slug]; dup {
+			return fmt.Errorf("路由表校验失败: 条目重复 %s", e.Slug)
+		}
+		def, registered := reg.Get(e.Slug)
+		if !registered {
+			return fmt.Errorf("路由表校验失败: 悬空路由目标 %s（未在 defs 注册，先完成三步之①）", e.Slug)
+		}
+		if _, ok := allow[e.Slug]; !ok {
+			return fmt.Errorf("路由表校验失败: 目标 %s 不在调度主节点 allow 边（登记后须开权限，三步之③）", e.Slug)
+		}
+		if rank <= 5 && def.Kind == KindStub {
+			return fmt.Errorf("路由表校验失败: P0-P5 不得路由 stub 专家: %s（kind=stub）", e.Slug)
+		}
+		if e.RoutePriority == "P0" && !def.Locked() {
+			return fmt.Errorf("路由表校验失败: P0 红线条目 %s 必须声明 pluggable: false（安全红线不插拔）", e.Slug)
+		}
+		if e.RouteGroup == "" {
+			e.RouteGroup = "-" // 流程层条目可不分组（规范：flow 层 route_group "-"）
+		}
+		if !groupSet[e.RouteGroup] {
+			return fmt.Errorf("路由表校验失败: %s route_group 非法 %q（合法清单见 _shared/agents.yaml route_groups）", e.Slug, e.RouteGroup)
+		}
+		if rank == 6 {
+			for _, kw := range e.RouteKeywords {
+				if slices.Contains(bareWords, strings.ToLower(kw)) {
+					return fmt.Errorf("路由表校验失败: P6 条目 %s route_keywords 含裸泛词 %q（须复合限定，如 磁盘满>磁盘）", e.Slug, kw)
+				}
+			}
+		}
+		if rank <= 5 {
+			for _, kw := range e.RouteKeywords {
+				if prev, hit := kwOwner[kw]; hit && prev != e.Slug && !disambigKw[kw] {
+					return fmt.Errorf("路由表校验失败: 关键词 %q 在 P0-P5 重叠（%s / %s）且无同名消歧规则（规范：重叠必须补充消歧）", kw, prev, e.Slug)
+				} else if !hit {
+					kwOwner[kw] = e.Slug
+				}
+			}
+		}
+		if rank <= 4 {
+			covered[e.RoutePriority] = true
+		}
+		tbl.bySlug[e.Slug] = e
+	}
+	for _, p := range []string{"P0", "P1", "P2", "P3", "P4"} {
+		if !covered[p] {
+			return fmt.Errorf("路由表校验失败: %s 层无任何路由条目（校验矩阵：每级有覆盖）", p)
+		}
+	}
+	return nil
+}
+
+// validateDisambiguation 消歧规则校验矩阵（ValidateAndBuild 拆出）：兜底必填、目标合法、
+// context_from_symptoms 派生展开（slug 必须已在表中——展开就地写回规则体）。
+func validateDisambiguation(tbl *RoutingTable, reg *Registry, allow map[string]struct{}) error {
+	for di, d := range tbl.Disambiguation {
+		if len(d.Rules) == 0 {
+			return fmt.Errorf("路由表校验失败: 消歧规则 %q 无 context 规则", d.Keyword)
+		}
+		hasFallback := false
+		for ci, c := range d.Rules {
+			if c.ContextFromSymptoms != "" {
+				src, ok := tbl.bySlug[c.ContextFromSymptoms]
+				if !ok {
+					return fmt.Errorf("路由表校验失败: 消歧规则 %q 派生源 %s 不在路由表（context_from_symptoms 须指向已登记条目）", d.Keyword, c.ContextFromSymptoms)
+				}
+				// 派生 = 派生源 symptoms + route_keywords，追加在显式词之后（显式词作 extras 补充）。
+				merged := slices.Clone(c.Context)
+				merged = append(merged, src.Symptoms...)
+				merged = append(merged, src.RouteKeywords...)
+				tbl.Disambiguation[di].Rules[ci].Context = merged
+				c = tbl.Disambiguation[di].Rules[ci]
+			}
+			if slices.Equal(c.Context, []string{"*"}) {
+				hasFallback = true
+			}
+			if c.Action == "clarify" {
+				if c.Note == "" {
+					return fmt.Errorf("路由表校验失败: 消歧规则 %q 的 clarify 分支缺 note（澄清话术）", d.Keyword)
+				}
+				continue
+			}
+			if c.Target == "" {
+				return fmt.Errorf("路由表校验失败: 消歧规则 %q 存在无 target 且非 clarify 的分支", d.Keyword)
+			}
+			if _, ok := reg.Get(c.Target); !ok {
+				return fmt.Errorf("路由表校验失败: 消歧规则 %q 悬空目标 %s", d.Keyword, c.Target)
+			}
+			if _, ok := allow[c.Target]; !ok {
+				return fmt.Errorf("路由表校验失败: 消歧规则 %q 目标 %s 不在调度主节点 allow 边", d.Keyword, c.Target)
+			}
+		}
+		if !hasFallback {
+			return fmt.Errorf("路由表校验失败: 消歧规则 %q 缺 context:\"*\" 兜底（校验矩阵：消歧有兜底）", d.Keyword)
+		}
+	}
+	return nil
+}
+
+// validateHardRules 治理硬规则校验（ValidateAndBuild 拆出）：目标可达、非 stub、优先级
+// 合法、词表非空（处置意图是确定性兜底，空词表等于红线裸奔）；目标必须与条目登记
+// 一致可达（与路由条目同一 allow 边）。
+func validateHardRules(tbl *RoutingTable, reg *Registry, allow map[string]struct{}) error {
+	for _, hr := range tbl.HardRules {
+		if len(hr.Keywords) == 0 && len(hr.BoundaryKeywords) == 0 {
+			return fmt.Errorf("路由表校验失败: 硬规则 %q 无任何命中词（keywords/boundary_keywords 至少一项）", hr.Reason)
+		}
+		if _, ok := priorityRank[hr.Priority]; !ok {
+			return fmt.Errorf("路由表校验失败: 硬规则 %q 优先级非法 %q（P0-P6）", hr.Reason, hr.Priority)
+		}
+		def, registered := reg.Get(hr.Target)
+		if !registered {
+			return fmt.Errorf("路由表校验失败: 硬规则悬空目标 %s", hr.Target)
+		}
+		if def.Kind == KindStub {
+			return fmt.Errorf("路由表校验失败: 硬规则不得路由 stub 专家: %s", hr.Target)
+		}
+		if _, ok := allow[hr.Target]; !ok {
+			return fmt.Errorf("路由表校验失败: 硬规则目标 %s 不在调度主节点 allow 边", hr.Target)
+		}
+	}
+	return nil
+}
+
+// validateTermMap 输入标准化词表校验（ValidateAndBuild 拆出）：内在校验（word 唯一/
+// 维度键规范/vague⟺clarify 完整）已沉淀 agentkit/clarify（v0.9.7），此处委托并保留
+// 「路由表校验失败」前缀；宿主拓扑面留在此——domain 已注册、vague 词条与专家
+// route_keywords 同词告警不阻塞（该词会被反问劫持已能确定性路由的输入，属词面维护
+// 失误但可运行；路由优先级不变，反问只发生在故障链/方案意图场景）。
+func validateTermMap(tbl *RoutingTable, reg *Registry, dgs *diagSink) error {
+	if err := clarify.Validate(tbl.TermMap); err != nil {
+		return fmt.Errorf("路由表校验失败: %w", err)
+	}
+	for i := range tbl.TermMap {
+		e := &tbl.TermMap[i]
+		if e.Domain != "" {
+			if _, ok := reg.Get(e.Domain); !ok {
+				return fmt.Errorf("路由表校验失败: term_map %q domain 悬空 %s（须为已注册 slug）", e.Word, e.Domain)
+			}
+		}
+		if e.Vague {
+			for _, entry := range tbl.Agents {
+				if slices.Contains(entry.RouteKeywords, e.Word) {
+					dgs.warn(DiagContractWarning, "_shared", "term_map %q 与专家 %s 的 route_keywords 同词且 vague——该词路由会被标准化反问劫持，建议改词或去 vague", e.Word, entry.Slug)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // RouteTail slug 尾段（LLM 路由名：specialists/memory-analysis → memory-analysis）。

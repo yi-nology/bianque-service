@@ -1,0 +1,126 @@
+// 敏感项环境变量覆盖（自 config.go 拆出）：优先级高于 yaml——etc/*.yaml 里的密钥值
+// 只作为兜底，生产经环境变量注入真实值。
+package conf
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// applyEnvOverrides 敏感项环境变量覆盖（优先级高于 yaml）：etc/*.yaml 里的密钥值只作为
+// 本机联调缺省，生产一律经环境注入，避免真实密钥跟着配置文件入库。
+//   - BQ_APPROVAL_SECRET → approval.secret（审批 HMAC 跨副本密钥）
+//   - BQ_PG_DSN          → storage.postgres.dsn（PG 连接串，含口令）
+//   - BQ_JWT_SECRET      → auth.jwt_secret
+//   - BQ_NATS_URL        → nats.url
+//   - BQ_SERVER_PORT     → server.port（e2e/并行实例避开端口冲突）
+//   - BQ_SQLITE_PATH     → storage.sqlite.path（e2e 与本机实例数据目录隔离——此前共用 data/
+//     致两个 e2e 或 e2e×用户实例互踩：脚本 pkill/清库会波及对方）
+//   - BQ_EXPERTS_DIR     → experts.dir（e2e 全沙盘化：文件级夹具改动不落用户 experts/，
+//     与 BQ_SQLITE_PATH 同族的隔离件——K2 检索污染/P10 直改文件互踩的根因）
+//   - BQ_KNOWLEDGE_DIR   → knowledge.dir（同上：e2e 归档不进用户知识库，用户库存量
+//     也不把 e2e 探针文档挤出命中）
+func applyEnvOverrides(c *Config) {
+	if v := os.Getenv("BQ_APPROVAL_SECRET"); v != "" {
+		c.Approval.Secret = v
+	}
+	if v := os.Getenv("BQ_IM_ENABLED"); v != "" {
+		c.IM.Enabled = v != "0" && !strings.EqualFold(v, "false")
+	}
+	if v := os.Getenv("BQ_IM_LOOPBACK"); v != "" {
+		c.IM.Loopback = v != "0" && !strings.EqualFold(v, "false")
+	}
+	if v := os.Getenv("BQ_IM_LOOPBACK_MEMBER"); v != "" {
+		c.IM.LoopbackMember = v != "0" && !strings.EqualFold(v, "false")
+		if c.IM.LoopbackMember {
+			c.IM.Loopback = true // member 回环的注入 API 依赖基础回环面，隐式同开
+		}
+	}
+	if v := os.Getenv("BQ_PG_DSN"); v != "" {
+		c.Storage.Postgres.DSN = v
+	}
+	if v := os.Getenv("BQ_JWT_SECRET"); v != "" {
+		c.Auth.JWTSecret = v
+	}
+	if v := os.Getenv("BQ_AUTH_ENABLED"); v != "" {
+		on := v != "0" && !strings.EqualFold(v, "false")
+		c.Auth.Enabled = &on
+	}
+	if v := os.Getenv("BQ_ADMIN_USER"); v != "" {
+		c.Auth.AdminUser = v
+	}
+	if v := os.Getenv("BQ_ADMIN_PASSWORD"); v != "" {
+		c.Auth.AdminPassword = v
+	}
+	if v := os.Getenv("BQ_ANON_FAST"); v != "" {
+		on := v != "0" && !strings.EqualFold(v, "false")
+		c.Auth.AnonForceFast = &on
+	}
+	if v := os.Getenv("BQ_AUTH_ISOLATION"); v != "" {
+		on := v != "0" && !strings.EqualFold(v, "false")
+		c.Auth.Isolation = &on
+	}
+	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.Auth.AnonQuota.DailyQuestions = &n
+		}
+	}
+	if v := os.Getenv("BQ_ANON_IP_QUOTA"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.Auth.AnonQuota.IPDaily = &n
+		}
+	}
+	if v := os.Getenv("BQ_NATS_URL"); v != "" {
+		c.NATS.URL = v
+	}
+	if v := os.Getenv("BQ_SERVER_PORT"); v != "" {
+		if p, err := strconv.Atoi(v); err == nil && p > 0 {
+			c.Server.Port = p
+		}
+	}
+	if v := os.Getenv("BQ_SQLITE_PATH"); v != "" {
+		c.Storage.SQLite.Path = v
+	}
+	if v := os.Getenv("BQ_EXPERTS_DIR"); v != "" {
+		c.Experts.Dir = v
+	}
+	if v := os.Getenv("BQ_KNOWLEDGE_DIR"); v != "" {
+		c.Knowledge.Dir = v
+	}
+	if v := os.Getenv("BQ_RAG_BACKEND"); v != "" {
+		c.RAG.Backend = v // e2e 沙盘强制 local：不把测试文档灌进共享 Milvus 集合
+	}
+	if v := os.Getenv("BQ_CHAIN_ALLOW_EXECUTE"); v == "1" || strings.EqualFold(v, "true") {
+		c.Chain.AllowExecute = true // 链内 execute 节点总闸（缺省关；e2e 正路径用）
+	}
+	if v := os.Getenv("BQ_ALERT_CORRELATE_WINDOW"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+			c.Alert.CorrelateWindow = Duration(d) // 关联降噪窗口（批次九十一；e2e A87 沙盘用）
+		}
+	}
+	if v := os.Getenv("BQ_ALERT_CHANGE_SOURCES"); v != "" {
+		c.Alert.ChangeSources = strings.Split(v, ",") // 变更关联事件源名单（逗号分隔）
+	}
+	// OIDC 三要素 env 覆盖（批次九十二；e2e 沙盘 + secret 不落 yaml 的卫生路径）。
+	if v := os.Getenv("BQ_AUTH_OIDC_ISSUER"); v != "" {
+		c.Auth.Oidc.Issuer = v
+	}
+	if v := os.Getenv("BQ_AUTH_OIDC_CLIENT_ID"); v != "" {
+		c.Auth.Oidc.ClientID = v
+	}
+	if v := os.Getenv("BQ_AUTH_OIDC_CLIENT_SECRET"); v != "" {
+		c.Auth.Oidc.ClientSecret = v
+	}
+	// MCP Server 形态（批次九十六）：缺省硬关的显式开启面。
+	if os.Getenv("BQ_MCP_SERVER_ENABLED") == "1" || strings.EqualFold(os.Getenv("BQ_MCP_SERVER_ENABLED"), "true") {
+		c.McpServer.Enabled = true
+	}
+	if v := os.Getenv("BQ_MCP_SERVER_TOKEN"); v != "" {
+		c.McpServer.Token = v
+	}
+	if v := os.Getenv("BQ_MCP_SERVER_ADDR"); v != "" {
+		c.McpServer.Addr = v
+	}
+}

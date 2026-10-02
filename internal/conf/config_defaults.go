@@ -1,0 +1,143 @@
+// 配置缺省值填充（自 config.go 拆出；applyDefaults 原无文档注释，语义=各段零值回落）。
+package conf
+
+import "time"
+
+func applyDefaults(c *Config) {
+	if c.Mode == "" {
+		c.Mode = "standalone"
+	}
+	if c.Server.Host == "" {
+		c.Server.Host = "0.0.0.0"
+	}
+	if c.Server.Port == 0 {
+		c.Server.Port = 8900
+	}
+	if c.Storage.Mode == "" {
+		c.Storage.Mode = "sqlite"
+	}
+	if c.Storage.SQLite.Path == "" {
+		c.Storage.SQLite.Path = "data/bianque.db"
+	}
+	if c.Experts.Dir == "" {
+		c.Experts.Dir = "./experts"
+	}
+	if c.Credentials.MasterKeyEnv == "" {
+		c.Credentials.MasterKeyEnv = "BQ_CREDENTIAL_KEY" // 与 internal/credentials.DefaultKeyEnv 一致（conf 不反向 import 保持轻依赖）
+	}
+	if c.LLM.APIKeyEnv == "" {
+		c.LLM.APIKeyEnv = "BAILIAN_API_KEY"
+	}
+	if c.Approval.Timeout == 0 {
+		c.Approval.Timeout = Duration(30 * time.Minute)
+	}
+	if c.Approval.FastTrack.Timeout == 0 {
+		c.Approval.FastTrack.Timeout = Duration(5 * time.Minute)
+	}
+	if c.Approval.FastTrack.MaxRisk == 0 {
+		c.Approval.FastTrack.MaxRisk = 1
+	}
+	if c.Approval.DefaultMode == "" {
+		c.Approval.DefaultMode = "confirm"
+	}
+	if c.AccessLog.RetentionDays == 0 {
+		c.AccessLog.RetentionDays = 30
+	}
+	if c.MCP.OutputBudget == 0 {
+		c.MCP.OutputBudget = 64 * 1024
+	}
+	if c.MCP.SpillDir == "" {
+		c.MCP.SpillDir = "data/spills"
+	}
+	if c.Alert.MergeWindow == 0 {
+		c.Alert.MergeWindow = Duration(5 * time.Minute)
+	}
+	if c.Alert.MergeMax == 0 {
+		c.Alert.MergeMax = 10
+	}
+	if c.Notify.Channel == "" {
+		c.Notify.Channel = "wecom"
+	}
+	if c.Scheduler.MaxDepth == 0 {
+		c.Scheduler.MaxDepth = 5
+	}
+	if c.Scheduler.MaxAutoContinues == nil {
+		five := 5
+		c.Scheduler.MaxAutoContinues = &five
+	}
+	if c.Scheduler.ContinuationWallClock == "" {
+		c.Scheduler.ContinuationWallClock = "per_turn"
+	}
+	if c.Scheduler.StepTimeout == 0 {
+		c.Scheduler.StepTimeout = Duration(15 * time.Minute)
+	}
+	if c.LLM.Breaker.Trip == 0 {
+		c.LLM.Breaker.Trip = 3
+	}
+	if c.LLM.Breaker.Cooldown == 0 {
+		c.LLM.Breaker.Cooldown = Duration(2 * time.Minute)
+	}
+	if c.Knowledge.Dir == "" {
+		c.Knowledge.Dir = "knowledge"
+	}
+	if c.WebSearch.TopK == 0 {
+		c.WebSearch.TopK = 5
+	}
+	if c.WebSearch.Timeout == 0 {
+		c.WebSearch.Timeout = Duration(10 * time.Second)
+	}
+	if c.Auth.TokenTTL == 0 {
+		c.Auth.TokenTTL = Duration(12 * time.Hour)
+	}
+	if c.Auth.User == "" {
+		c.Auth.User = "operator"
+	}
+	if c.Knowledge.Flywheel == nil {
+		t := true
+		c.Knowledge.Flywheel = &t
+	}
+	// 附件面缺省（批次八十三）：总闸缺省开（指针三态同 Flywheel——nil=开，显式 false 保持关）。
+	if c.Attachments.Enabled == nil {
+		t := true
+		c.Attachments.Enabled = &t
+	}
+	if c.Attachments.MaxFileMB == 0 {
+		c.Attachments.MaxFileMB = 10
+	}
+	if c.Attachments.MaxFilesPerMessage == 0 {
+		c.Attachments.MaxFilesPerMessage = 5
+	}
+	if c.Attachments.InjectMaxKB == 0 {
+		c.Attachments.InjectMaxKB = 48
+	}
+	if c.Attachments.Dir == "" {
+		c.Attachments.Dir = "data/attachments"
+	}
+	if c.Attachments.UnboundRetentionHours == 0 {
+		c.Attachments.UnboundRetentionHours = 24
+	}
+	// 合议层缺省：四链全量（spec 2026-09-15-verdict-judge-design 拍板记录）。
+	// Enabled 为指针三态：nil=缺省开（JudgeOn 兜底），yaml 显式 false 保持关闭——
+	// 此处不强写，避免覆盖用户显式关闭（e2e A61 回归）。
+	// flows 显式空数组=全关（nil 与 [] 的区分靠 yaml 反序列化天然成立）。
+	if c.VerdictJudge.Flows == nil {
+		c.VerdictJudge.Flows = []string{"fault_chain", "pack_chain", "patrol", "healthcheck"}
+	}
+	if c.VerdictJudge.MaxArtifacts == 0 {
+		c.VerdictJudge.MaxArtifacts = 8
+	}
+	// 身份守卫缺省（spec 2026-09-15-tool-identity-otel-guard-design 拍板）：
+	// 守卫缺省开（Enable 三态，applyDefaults 不强写）；name 错配可自纠→fail_call，
+	// checksum 错配内容已污染→abort_step。违规动作词表校验在消费侧（scheduler/runner）。
+	if c.IdentityGuard.OnNameMismatch == "" {
+		c.IdentityGuard.OnNameMismatch = "fail_call"
+	}
+	if c.IdentityGuard.OnChecksumMismatch == "" {
+		c.IdentityGuard.OnChecksumMismatch = "abort_step"
+	}
+	if c.OTel.SampleRatio == 0 {
+		c.OTel.SampleRatio = 1.0
+	}
+	// OTel.Insecure 指针三态：nil 视为 true（内网明文缺省），显式 false 不再被强写回
+	//（此前无条件 c.OTel.Insecure = true，yaml 的 insecure 字段是死的）。
+}

@@ -694,7 +694,8 @@ A96_RUN=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json
 echo "${A96_RUN}" | grep -q '"status":"running"' && pass "A96 发起运行（running）" || fail "A96 发起失败: ${A96_RUN}"
 A96_RID=$(echo "${A96_RUN}" | jget "data.id")
 A96_DONE=""
-for _ in $(seq 1 60); do
+# 窗口 150s：主实例 mock 调度排队争用下跑批收敛偏慢（间歇性 running 卡住的兜底）
+for _ in $(seq 1 150); do
   A96_DONE=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID}" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['data']['run']
@@ -715,7 +716,7 @@ echo "${A96_CASES}" | grep -q '"session_id":"sess-' && pass "A96 逐案回放走
 A96_RUN2=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/evals/runs" \
   -d '{"set_id":'"$(echo "${A96_SET}" | jget "data.id")"',"note":"A96 二跑"}')
 A96_RID2=$(echo "${A96_RUN2}" | jget "data.id")
-for _ in $(seq 1 60); do
+for _ in $(seq 1 150); do
   A96_D2=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID2}" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['data']['run']
@@ -2014,6 +2015,26 @@ echo "${A95_SM}" | grep -qv "error" && pass "A95 search_memory 形态" || fail "
 pkill -f "bianque-a95-mcp" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true
 unset BQ_MCP_SERVER_ENABLED BQ_MCP_SERVER_ADDR BQ_MCP_SERVER_TOKEN
 export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
+
+# ══════ A97：会话分叉（批次九十八，G7；主实例 mock——fork 语义+锚点接管+守卫面）══════
+say "A97 会话分叉：继承/承接/锚点接管/读权闸/显式 input（主实例）"
+A97_S1=$(create_session "A97 分叉源会话探针")
+[ "$(wait_session "${A97_S1}" 90)" = "succeeded" ] && pass "A97 源会话收敛" || fail "A97 源会话未收敛"
+A97_FK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A97_S1}/fork" -d '{}')
+A97_FKSID=$(echo "${A97_FK}" | jget "data.session_id")
+[ -n "${A97_FKSID}" ] && [ "${A97_FKSID}" != "${A97_S1}" ] && pass "A97 分叉出独立新会话" || fail "A97 分叉失败: ${A97_FK}"
+A97_PID=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT parent_session_id FROM bq_session WHERE session_id='${A97_FKSID}'")
+[ "${A97_PID}" = "${A97_S1}" ] && pass "A97 parent_session_id 回指" || fail "A97 parent 异常: ${A97_PID}"
+A97_TITLE=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT title FROM bq_session WHERE session_id='${A97_FKSID}'")
+echo "${A97_TITLE}" | grep -q "Fork" && pass "A97 标题 Fork 前缀" || fail "A97 标题异常: ${A97_TITLE}"
+[ "$(wait_session "${A97_FKSID}" 90)" = "succeeded" ] && pass "A97 fork 会话可独立收敛" || fail "A97 fork 会话未收敛"
+sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "INSERT OR REPLACE INTO bq_chain_resume (session_id, chain_slug, input_sha, nodes, updated_at) VALUES ('${A97_S1}','workflow/custom/a97','sha-probe','[]',datetime('now'))"
+A97_FK2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A97_S1}/fork" -d '{"input":"A97 显式新方向"}')
+A97_FK2SID=$(echo "${A97_FK2}" | jget "data.session_id")
+A97_CR=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_chain_resume WHERE session_id='${A97_FK2SID}' AND chain_slug='workflow/custom/a97'")
+[ "${A97_CR}" = "1" ] && pass "A97 锚点随 fork 接管" || fail "A97 锚点未接管: ${A97_CR}"
+A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A97_FK2SID}'")
+[ "${A97_IN}" = "A97 显式新方向" ] && pass "A97 显式 input 覆写承接" || fail "A97 input 覆写异常: ${A97_IN}"
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false

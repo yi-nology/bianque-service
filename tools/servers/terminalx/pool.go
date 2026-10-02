@@ -18,6 +18,7 @@
 package terminalx
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -68,6 +69,10 @@ func NewSessions() *Sessions {
 		execFn: func(conn *sshx.Conn, host, command string, timeout int) (ExecResult, error) {
 			out, errOut, rc, err := conn.RunSingle(host, command, timeout, true)
 			if err != nil {
+				if errors.Is(err, sshx.ErrExecTimeout) {
+					// 超时部分输出随错误带回（同 Dispatch 远端分支口径）
+					return ExecResult{Stdout: out, Stderr: errOut, ExitCode: rc}, err
+				}
 				return ExecResult{}, err
 			}
 			return ExecResult{Stdout: out, Stderr: errOut, ExitCode: rc}, nil

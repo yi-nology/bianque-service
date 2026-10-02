@@ -37,6 +37,36 @@ func TestValidateReadonly(t *testing.T) {
 		// 附着值形态（-e'SQL' / -c'SQL' 引号紧贴，splitArgv 成组后为 -eVALUE）
 		"mysql -h db01 -e'SELECT @@max_connections'",
 		"psql -h pg01 -c'SELECT 1'",
+		// SQL 写形态扫描豁免面：函数调用形 INSERT()/REPLACE()、INTO @var
+		"mysql -e 'SELECT INSERT(\"abc\",1,2,\"x\")'",
+		"mysql -e 'SELECT REPLACE(name, \"a\", \"b\") FROM users'",
+		"mysql -e 'SELECT * FROM t INTO @v'",
+		"psql -c 'EXPLAIN ANALYZE SELECT count(*) FROM pg_stat_activity'",
+		"psql -c 'explain (analyze, buffers) select 1'",
+		// ip 动作审计：只读动作放行
+		"ip -s link",
+		"ip addr show dev eth0",
+		"ip route get 8.8.8.8",
+		"ip neigh show",
+		"ip -4 route show",
+		// 写形态族无参/只读旗标形态
+		"sort /etc/passwd | head -3",
+		"du -x /var | sort -k1 -rn | head",
+		"date '+%Y-%m-%d %H:%M:%S'",
+		"date -u",
+		"date -d yesterday",
+		"hostname",
+		"hostname -f",
+		"timedatectl",
+		"timedatectl status",
+		"timedatectl list-timezones | head -10",
+		"ethtool eth0",
+		"ethtool -i eth0",
+		"ethtool -k eth0",
+		"ethtool -S eth0 | head -20",
+		"curl -sv https://example.com | head -20",
+		"curl --trace-time -s https://example.com",
+		"redis-cli -r 5 -i 1 INFO stats",
 		"curl -s https://prom.example.com/api/v1/targets",
 		"curl -s -k -H 'Accept: application/json' https://harbor.example.com/api/v2.0/health",
 		"curl -sm 5 http://localhost:9090/-/healthy",
@@ -209,6 +239,54 @@ func TestValidateReadonly(t *testing.T) {
 		"docker logs -f my-container":           "docker logs 跟随",
 		"docker logs --follow my-container":     "docker logs 跟随(长旗标)",
 		"sudo tail -f /var/log/secure":          "sudo 前缀下的 tail 跟随",
+		// A1: mysql --pager/--tee（popen shell 执行 / 落盘）
+		"mysql --pager='less' -e 'SELECT 1'":                       "mysql pager 任意执行",
+		"mysql -e 'SELECT 1' --pager='/tmp/evil'":                  "mysql pager 任意执行(旗标后置)",
+		"mysql --tee=/tmp/out.log -e 'SELECT 1'":                   "mysql tee 落盘",
+		// A2: SQL 语句体写形态
+		"mysql -e 'SELECT * FROM users INTO OUTFILE \"/tmp/x\"'":  "SQL INTO OUTFILE 落盘",
+		"mysql -e 'SELECT * FROM users INTO DUMPFILE \"/tmp/x\"'": "SQL INTO DUMPFILE 落盘",
+		"mysql -e 'SELECT id FROM t WHERE id=1 FOR UPDATE'":        "SQL FOR UPDATE 锁读",
+		"mysql -e 'SELECT id FROM t LOCK IN SHARE MODE'":           "SQL 锁读(SHARE MODE)",
+		"psql -c 'SELECT * INTO newtable FROM users'":              "PG SELECT INTO 建表",
+		"psql -c 'EXPLAIN ANALYZE INSERT INTO t VALUES (1)'":       "PG EXPLAIN ANALYZE 执行 DML",
+		"psql -c 'WITH x AS (SELECT 1) DELETE FROM t'":             "PG 数据修改 CTE",
+		"mysql -e 'WITH x AS (SELECT 1) UPDATE t SET id=1'":        "MySQL8 数据修改 CTE",
+		"psql -o /tmp/out.txt -c 'SELECT 1'":                       "psql -o 落盘",
+		"psql --output=/tmp/out.txt -c 'SELECT 1'":                 "psql --output 落盘",
+		// A3: ip 动作/批量文件
+		"ip link set eth0 down":                    "ip 拔网卡",
+		"ip addr add 10.0.0.1/24 dev eth0":         "ip 加地址",
+		"ip route flush cache":                     "ip 路由刷新",
+		"ip neigh flush all":                       "ip ARP 清空",
+		"ip rule add blackhole 10.0.0.0/8":         "ip 策略路由",
+		"ip -batch /tmp/cmds route show":           "ip batch 文件绕审计",
+		// A4: 写形态族
+		"echo x | sort -o /tmp/pwned":                   "sort -o 落盘",
+		"sort --output=/tmp/pwned /etc/hosts":           "sort --output 落盘",
+		"date -s '2020-01-01 00:00:00'":                 "date 改时钟",
+		"sudo date --set='2020-01-01'":                  "sudo date 改时钟",
+		"hostname myhost":                               "hostname 改名",
+		"sudo hostnamectl set-hostname foo":             "hostnamectl 表外",
+		"timedatectl set-ntp false":                     "timedatectl 改 NTP",
+		"sudo timedatectl set-timezone Asia/Shanghai":   "timedatectl 改时区",
+		"ethtool -s eth0 autoneg off":                   "ethtool 改协商",
+		"sudo ethtool -K eth0 tso off":                  "ethtool 改 offload",
+		"ethtool --set-ring eth0 rx 4096":               "ethtool 改环形缓冲",
+		"ethtool -t eth0 online":                        "ethtool 破坏性自检",
+		"ethtool --flash eth0 /tmp/fw.bin":              "ethtool 刷固件",
+		// A5/A6
+		"curl -s --json '{\"a\":1}' https://api.example.com": "curl --json POST",
+		"curl -s -D /tmp/headers.txt https://example.com":      "curl 落响应头",
+		"curl --trace /tmp/trace.txt https://example.com":      "curl trace 落盘",
+		"curl -s --stderr /tmp/err.txt https://example.com":    "curl stderr 落盘",
+		"journalctl --rotate":                                  "journal 轮转",
+		"journalctl --flush":                                   "journal 落盘刷新",
+		"openssl x509 -in /tmp/c.pem -out /tmp/new.pem":        "openssl x509 落盘",
+		"PATH=/tmp/x cat /etc/passwd":                          "PATH 劫持",
+		"LD_PRELOAD=/tmp/evil.so cat /etc/passwd":              "LD_PRELOAD 劫持",
+		"sudo LD_LIBRARY_PATH=/tmp/x redis-cli INFO":           "sudo LD_LIBRARY_PATH 劫持",
+		"redis-cli -r -1 INFO":                                 "redis 无限重复",
 	}
 	for _, cmd := range accepted {
 		if err := validateReadonly(cmd); err != nil {
@@ -262,9 +340,11 @@ func TestReadonlyHandlerSuccess(t *testing.T) {
 	if p.TimedOut || p.Truncated {
 		t.Fatalf("不应截断/超时: %+v", p)
 	}
-	// 后缀拼接形态：受审命令 + 逐段 2>&1 合并 + 自有标记（重定向不在用户面）
-	if !strings.HasPrefix(*script, "redis-cli INFO memory 2>&1; echo; echo __BQ_RC_$?") {
-		t.Fatalf("执行脚本形态不符: %q", *script)
+	// 后缀拼接形态：受审命令 + 组级 2>&1 合并 + 自有标记（重定向不在用户面；
+	// } 前置换行保证组闭合词恒在命令位）
+	want := "{ redis-cli INFO memory\n} 2>&1; echo; echo __BQ_RC_$?"
+	if *script != want {
+		t.Fatalf("执行脚本形态不符:\n got %q\nwant %q", *script, want)
 	}
 }
 
@@ -454,7 +534,7 @@ func TestReadonlyBatchHandler(t *testing.T) {
 	if len(*got) != 1 || len((*got)[0]) != 2 {
 		t.Fatalf("应单连接整批执行 2 条: %v", *got)
 	}
-	if !strings.HasPrefix((*got)[0][0], "redis-cli INFO memory 2>&1; echo; echo __BQ_RC_$?") {
+	if want := "{ redis-cli INFO memory\n} 2>&1; echo; echo __BQ_RC_$?"; (*got)[0][0] != want {
 		t.Fatalf("脚本形态不符: %q", (*got)[0][0])
 	}
 }

@@ -155,6 +155,11 @@ func runRemote(host string, argv []string, timeout int, payload RunResult) RunRe
 			payload.Stderr = strings.TrimSpace(errOut)
 			return payload
 		}
+		// 超时：RunArgv 已带回已收部分 stdout——随 payload 保留（丢弃会让
+		// 采集面只见超时错误盲猜）；错误串钉点不变
+		if errors.Is(err, sshx.ErrExecTimeout) {
+			payload.Stdout = strings.TrimSpace(out)
+		}
 	}
 	payload.Stderr = fmt.Sprintf("remote execution error: %v", err)
 	Invalidate(host)

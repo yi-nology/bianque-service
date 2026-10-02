@@ -60,7 +60,7 @@ func TestBatchLocalStatusBudgetExhaustionMarked(t *testing.T) {
 // TestSyncBufRollingCap 超过 1MB 上界滚动丢头部：Dropped 显式计数，尾部窗口
 // 保留（Batch 定界切分面 dropped>0 即报错的依据）。
 func TestSyncBufRollingCap(t *testing.T) {
-	var b syncBuf
+	b := newSyncBuf(0)
 	chunk := strings.Repeat("x", 64*1024)
 	total := 0
 	for i := 0; i < 24; i++ { // 1.5MB
@@ -69,7 +69,7 @@ func TestSyncBufRollingCap(t *testing.T) {
 		}
 		total += len(chunk)
 	}
-	if b.buf.Len() > maxStreamBytes {
+	if b.buf.Len() > int(DefaultStreamCap) {
 		t.Fatalf("缓冲应不超过上界: %d", b.buf.Len())
 	}
 	if b.Dropped() != int64(total-b.buf.Len()) {
@@ -81,9 +81,22 @@ func TestSyncBufRollingCap(t *testing.T) {
 	}
 }
 
+// TestSyncBufZeroValueUncapped cap=0 直构造不做滚动（测试桩自由写入口径）。
+func TestSyncBufZeroValueUncapped(t *testing.T) {
+	var b syncBuf
+	for i := 0; i < 3; i++ {
+		if _, err := b.Write([]byte(strings.Repeat("x", 512*1024))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.dropped != 0 || b.buf.Len() <= int(DefaultStreamCap) {
+		t.Fatalf("cap=0 应不滚动: dropped=%d len=%d", b.dropped, b.buf.Len())
+	}
+}
+
 // TestCapBufferTruncationNotice capBuffer 超界后 String() 流尾补截断提示行。
 func TestCapBufferTruncationNotice(t *testing.T) {
-	var b capBuffer
+	b := newCapBuffer(0)
 	chunk := strings.Repeat("y", 512 * 1024)
 	for i := 0; i < 3; i++ { // 1.5MB
 		if _, err := b.Write([]byte(chunk)); err != nil {
@@ -97,7 +110,7 @@ func TestCapBufferTruncationNotice(t *testing.T) {
 	if !strings.Contains(s, "[bianque] output truncated") {
 		t.Fatal("流尾应含截断提示行")
 	}
-	if b.buf.Len() > maxStreamBytes {
+	if b.buf.Len() > int(DefaultStreamCap) {
 		t.Fatalf("缓冲应不超过上界: %d", b.buf.Len())
 	}
 }

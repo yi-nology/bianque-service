@@ -25,7 +25,7 @@ func withExec(t *testing.T, outs []string, err error) *[]string {
 	t.Helper()
 	got := &[]string{}
 	prev := execBatchFn
-	execBatchFn = func(_ string, cmds []string) ([]string, error) {
+	execBatchFn = func(_ string, cmds []string, _ int64) ([]string, error) {
 		*got = append([]string(nil), cmds...)
 		return outs, err
 	}
@@ -492,8 +492,13 @@ func TestReadFilesHandler(t *testing.T) {
 // ---- 执行层：随机定界符与 Dial 外壳 ----
 
 func TestRandomDelimiter(t *testing.T) {
+	// 2026-10-02 收编为 sshx.RandomDelimiter 单源：本测试改钉 batchDelimFn 缺省
+	// 指向与形态契约（前缀 + 32 hex 后缀）。
+	if batchDelimFn == nil {
+		t.Fatal("batchDelimFn 缺省不应为 nil")
+	}
 	for i := 0; i < 8; i++ {
-		d, err := randomDelimiter()
+		d, err := batchDelimFn()
 		if err != nil {
 			t.Fatalf("randomDelimiter: %v", err)
 		}
@@ -511,8 +516,8 @@ func TestRandomDelimiter(t *testing.T) {
 		}
 	}
 	// 两次调用不复用同一值（随机语义）。
-	a, _ := randomDelimiter()
-	b, _ := randomDelimiter()
+	a, _ := batchDelimFn()
+	b, _ := batchDelimFn()
 	if a == b {
 		t.Fatal("两次 randomDelimiter 结果相同，随机语义失效")
 	}
@@ -529,7 +534,7 @@ func TestExecBatchDialErrorWrapped(t *testing.T) {
 
 	const want = "SSH batch to remote-host failed: " +
 		"SSH connect to remote-host 超时/失败（>30s）: boom"
-	if _, err := execBatch("remote-host", []string{"cmd"}); err == nil || err.Error() != want {
+	if _, err := execBatch("remote-host", []string{"cmd"}, 0); err == nil || err.Error() != want {
 		t.Fatalf("execBatch err = %v, want %s", err, want)
 	}
 }

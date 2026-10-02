@@ -14,7 +14,9 @@ import (
 )
 
 // dirUsageHandler get_dir_usage：check_host → path 绝对路径校验 → shellQuote →
-// du 单层排行（timeout 60 守卫，-x 不跨挂载）。
+// du 单层排行（timeout 25 守卫与 execBatch 30s 预算对齐——此前内嵌 timeout 60
+// 永远轮不到、由内核 30s 硬杀；25s 让 du 优雅截断、管道仍产出部分排行，
+// -x 不跨挂载）。
 func dirUsageHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -32,7 +34,7 @@ func dirUsageHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultText(errText("path 必须为绝对路径（以 / 开头）")), nil
 		}
 		pq := shellQuote(path)
-		cmd := fmt.Sprintf("timeout 60 du -x -d 1 -k %s 2>/dev/null | sort -rn | head -21", pq)
+		cmd := fmt.Sprintf("timeout 25 du -x -d 1 -k %s 2>/dev/null | sort -rn | head -21", pq)
 		return mcp.NewToolResultText(marshalStr(runSelected(host, []cmdEntry{{"dir_usage", cmd}}))), nil
 	}
 }

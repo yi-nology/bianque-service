@@ -126,6 +126,11 @@ func Dispatch(host, command string, timeout int, sessionID string) (ExecResult, 
 	defer func() { _ = conn.Close() }()
 	out, errOut, rc, err := conn.RunSingle(host, command, timeout, true)
 	if err != nil {
+		if errors.Is(err, sshx.ErrExecTimeout) {
+			// 超时部分输出随错误带回（execAndLog 的 EXECUTION_TIMEOUT 分支
+			// 拼进错误消息——丢弃已收输出会让交互排障只见超时码盲猜）
+			return ExecResult{Stdout: out, Stderr: errOut, ExitCode: rc}, err
+		}
 		return ExecResult{}, err
 	}
 	return ExecResult{Stdout: out, Stderr: errOut, ExitCode: rc}, nil

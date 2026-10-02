@@ -10,8 +10,6 @@ package scriptx
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"slices"
@@ -46,28 +44,19 @@ var (
 	dialFn    = sshx.Dial
 )
 
-// randomDelimiter 每次调用生成随机批处理定界符：`__AIOPS_BATCH_DELIM__` +
-// hex(16 随机字节)（secrets.token_hex(16) 等价，32 个 hex 字符）。熵源故障时
-// 返回错误。
-func randomDelimiter() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("random delimiter: %v", err)
-	}
-	return sshx.BatchDelim + hex.EncodeToString(b[:]), nil
-}
+// batchDelimFn 定界符槽位（可注入，测试隔离随机性）；默认指向 sshx 的随机
+// 定界符单源（2026-10-02 收编：`__AIOPS_BATCH_DELIM__` + hex(16B)，碰撞归零）。
+var batchDelimFn = sshx.RandomDelimiter
 
-// batchDelimFn 定界符槽位（可注入，测试隔离随机性）；默认指向 randomDelimiter。
-var batchDelimFn = randomDelimiter
-
-// execBatch 生产执行器：is_local 判定 → 本地 BatchLocal / 远程 Dial+Batch。定界符每次调用随机
-// 。
+// execBatch 生产执行器：is_local 判定 → 本地 BatchLocalCap / 远程 Dial+BatchCap。
+// capBytes 为整批 stdout 捕获上界（≤0 取缺省 1MB）——read_files 单文件 10MB
+// 契约按 readFileCap×N+slack 放大，get_system_env 走缺省。定界符每次调用随机。
 //
 // 错误外壳钉点与 askops.execBatch 同构：Dial 分支失败补 Python 外层包装
 // "SSH batch to %s failed: %v"。
-func execBatch(host string, cmds []string) ([]string, error) {
+func execBatch(host string, cmds []string, capBytes int64) ([]string, error) {
 	if isLocalFn(host) {
-		return sshx.BatchLocal(host, cmds, execTimeout), nil
+		return sshx.BatchLocalCap(host, cmds, execTimeout, capBytes), nil
 	}
 	delim, err := batchDelimFn()
 	if err != nil {
@@ -78,7 +67,7 @@ func execBatch(host string, cmds []string) ([]string, error) {
 		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, cmds, execTimeout, delim)
+	return conn.BatchCap(host, cmds, execTimeout, delim, capBytes)
 }
 
 // execBatchFn 执行器槽位（可注入，测试假执行）；默认指向生产 execBatch。
@@ -394,7 +383,7 @@ func systemEnvHandler() server.ToolHandlerFunc {
 		for i, e := range envCmds {
 			cmds[i] = e.Cmd
 		}
-		outs, err := execBatchFn(host, cmds)
+		outs, err := execBatchFn(host, cmds, 0)
 		if err != nil {
 			return mcp.NewToolResultText(errText(err.Error())), nil
 		}
@@ -447,7 +436,10 @@ func readFilesHandler() server.ToolHandlerFunc {
 			idxMap = append(idxMap, i)
 		}
 		if len(cmds) > 0 {
-			outs, err := execBatchFn(host, cmds)
+			// 捕获上界随文件数放大：每文件 head -c 10MB 契约内读取永不触界，
+			// 合计超界（异常放大）才报错
+			capBytes := int64(readFileCap)*int64(len(cmds)) + 64*1024
+			outs, err := execBatchFn(host, cmds, capBytes)
 			if err != nil {
 				return mcp.NewToolResultText(errText(err.Error())), nil
 			}

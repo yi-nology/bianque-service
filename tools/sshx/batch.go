@@ -16,6 +16,8 @@
 package sshx
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -67,14 +69,33 @@ func utf8Replace(b []byte) string {
 	return strings.ToValidUTF8(string(b), "\uFFFD")
 }
 
+// RandomDelimiter 每批随机定界符：`__AIOPS_BATCH_DELIM__` + hex(16 随机字节)
+// （crypto/rand，scriptx 既有口径收编为单源——固定常量定界符可被命令输出撞车，
+// 随机化后碰撞概率归零）。熵源故障返回错误。
+func RandomDelimiter() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("random delimiter: %v", err)
+	}
+	return BatchDelim + hex.EncodeToString(b[:]), nil
+}
+
 // Batch 在一条 SSH 连接上批量执行 cmds，返回与 cmds 等长的 stdout 切片（顺序
 // 一致）。host 仅用于错误串（原始入参形态）；delimiter 参数化（ask-ops 传
-// BatchDelim）；timeout 为单命令预算，总预算 min(timeout*len(cmds), 60) 秒。
-// 远端 rc!=0 与远端 stderr 均不算错误；空 cmds 返回 nil。
+// BatchDelim，随机面用 RandomDelimiter）；timeout 为单命令预算，总预算
+// min(timeout*len(cmds), 60) 秒。远端 rc!=0 与远端 stderr 均不算错误；空 cmds
+// 返回 nil。捕获缓冲上界 DefaultStreamCap；大产出契约面用 BatchCap 放大。
 //
 // 错误串钉点：会话/执行失败 → "SSH batch to %s failed: %v"；定界符碰撞 →
 // "SSH batch delimiter collision: ..."（无外壳，见 splitBatchOut）。
 func (c *Conn) Batch(host string, cmds []string, timeout int, delimiter string) ([]string, error) {
+	return c.BatchCap(host, cmds, timeout, delimiter, DefaultStreamCap)
+}
+
+// BatchCap Batch 的捕获缓冲上界形参变体：capBytes 为整批 stdout 共享的滚动
+// 尾窗上界（≤0 取 DefaultStreamCap）——scriptx read_files（单文件 10MB 契约）
+// 按 readFileCap×N+slack 放大，其余调用面保持 1MB 缺省。
+func (c *Conn) BatchCap(host string, cmds []string, timeout int, delimiter string, capBytes int64) ([]string, error) {
 	if len(cmds) == 0 {
 		return nil, nil
 	}
@@ -89,8 +110,8 @@ func (c *Conn) Batch(host string, cmds []string, timeout int, delimiter string) 
 
 	// 输出缓冲须并发安全（syncBuf，RunSingle 同款）：超时路径 reaper 收口后
 	// Run 的输出拷贝 goroutine 可能仍在写，主流程随后只做快照。
-	var stdout, stderr syncBuf
-	session.Stdout, session.Stderr = &stdout, &stderr
+	stdout, stderr := newSyncBuf(capBytes), newSyncBuf(capBytes)
+	session.Stdout, session.Stderr = stdout, stderr
 	// Run 阻塞至远端 EOF，总墙钟由 budget 兜底。
 	done := make(chan error, 1)
 	go func() { done <- session.Run(script) }()
@@ -130,7 +151,7 @@ func (c *Conn) Batch(host string, cmds []string, timeout int, delimiter string) 
 		return nil, fmt.Errorf(
 			"SSH batch output exceeded the %dMB capture buffer (%d leading bytes dropped); "+
 				"per-command attribution is unreliable — bound each command with head/tail (host=%s)",
-			maxStreamBytes>>20, d, host)
+			DefaultStreamCap>>20, d, host)
 	}
 	// 远端 stderr 静默丢弃
 	return splitBatchOut(stdoutSnap, delimiter, host, len(cmds))

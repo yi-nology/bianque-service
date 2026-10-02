@@ -236,12 +236,14 @@ func structuralReject(cmd string) string {
 // plainReadCmds 无参守卫的只读命令集（basename 匹配）。不入表的有明确理由：
 // awk(system())、sed(-i)、find(-exec/-delete)、xargs(执行任意命令)、nc/telnet
 // （建连）、tcpdump（抓包面）、env/printenv（泄密面）、一切解释器与写类工具；
-// tail/dmesg/lsof/ping/vmstat/iostat/sar 七件在 guardedBins（流式/采样形态需
-// 逐参数受审，无参放行会让 LLM 高频的 `tail -f`/`ping x`/`vmstat 1` 挂满预算）。
+// tail/dmesg/lsof/ping/vmstat/iostat/sar（流式/采样挂起）与 sort(-o 落盘)/
+// date(-s 改时钟)/hostname(<名> 改主机名)/timedatectl(set-*)/ethtool(网卡写
+// 旗标) 十二件在 guardedBins 逐参数受审——无参放行会让 sudo 前缀下的写形态
+// （sort -o 落盘、date -s 改时钟等）直穿只读审计。
 var plainReadCmds = map[string]bool{
-	// 观测与文本处理（head/cat 无跟随形态，直接放行）
+	// 观测与文本处理（head/cat 无跟随与落盘形态，直接放行）
 	"cat": true, "head": true, "grep": true, "egrep": true, "fgrep": true,
-	"sort": true, "uniq": true, "wc": true, "cut": true, "tr": true, "jq": true,
+	"uniq": true, "wc": true, "cut": true, "tr": true, "jq": true,
 	"echo": true, "stat": true, "file": true, "md5sum": true, "sha256sum": true,
 	"basename": true, "dirname": true,
 	// 主机资源与进程
@@ -249,13 +251,12 @@ var plainReadCmds = map[string]bool{
 	"lsmod": true, "ss": true, "netstat": true,
 	// 网络诊断
 	"dig": true, "nslookup": true, "host": true,
-	"ethtool": true, "findmnt": true,
+	"findmnt": true,
 	// 存储/平台只读
 	"lsblk": true, "blkid": true, "vgdisplay": true, "lvdisplay": true, "pvdisplay": true,
 	"sestatus": true, "getenforce": true, "nkvers": true,
 	// 系统事实
-	"uname": true, "hostname": true, "date": true, "id": true, "whoami": true, "w": true,
-	"timedatectl": true,
+	"uname": true, "id": true, "whoami": true, "w": true,
 }
 
 // firstPositional 找首个非旗标 token（跳过值接旗标与其值）。返回 token 与下标。
@@ -351,6 +352,12 @@ var guardedBins = map[string]func(argv []string) string{
 	"vmstat": samplingGuard,
 	"iostat": samplingGuard,
 	"sar":    samplingGuard,
+	// 写形态族：无参只读、带写旗标即变写工具——sudo 前缀下就是 root 生效。
+	"sort":        sortGuard,
+	"date":        dateGuard,
+	"hostname":    hostnameGuard,
+	"timedatectl": timedatectlGuard,
+	"ethtool":     ethtoolGuard,
 }
 
 var kafkaBinRe = regexp.MustCompile(`^kafka-(consumer-groups|topics|log-dirs|get-offsets|broker-api-versions|configs)\.sh$`)
@@ -398,6 +405,12 @@ func validateSegment(seg string) string {
 		}
 	}
 	for len(argv) > 0 && envAssignRe.MatchString(argv[0]) {
+		name := strings.ToUpper(argv[0][:strings.IndexByte(argv[0], '=')])
+		// PATH/LD_* 劫持二进制与加载器解析：配合已落盘的同名/恶意 .so 可把
+		// 白名单命令换成任意执行面（2026-10-02 安全批）
+		if name == "PATH" || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") {
+			return fmt.Sprintf("environment assignment %q rejected (binary/loader resolution hijack)", argv[0])
+		}
 		argv = argv[1:]
 	}
 	if len(argv) == 0 {
@@ -446,6 +459,7 @@ func validateReadonly(cmd string) error {
 
 var redisValueFlags = map[string]bool{
 	"-h": true, "-p": true, "-a": true, "-n": true, "-u": true, "-s": true,
+	"-r": true, "-i": true, // -r 重复次数 / -i 重复间隔（值不作命令词判读）
 	"--host": true, "--port": true, "--pass": true, "--user": true, "--uri": true, "--socket": true,
 	"--pattern": true, // --scan 的键匹配模式（值不作命令词判读）
 }
@@ -486,6 +500,10 @@ func redisCliGuard(argv []string) string {
 			continue
 		case "--latency", "--latency-history", "--latency-dist", "--stat", "--monitor":
 			return "continuous sampling mode rejected (use INFO / SLOWLOG / --bigkeys instead)"
+		case "-r", "--repeat":
+			if i+1 < len(argv) && strings.HasPrefix(argv[i+1], "-") {
+				return "-r with a negative count repeats forever (rejected)"
+			}
 		}
 	}
 	cmd, idx := firstPositional(argv, redisValueFlags)
@@ -527,6 +545,12 @@ func mysqlGuard(argv []string) string {
 		if strings.HasPrefix(t, "--init") {
 			return fmt.Sprintf("flag %q rejected (init command execution)", t)
 		}
+		if strings.HasPrefix(t, "--pager") {
+			return fmt.Sprintf("flag %q rejected (--pager value is run via the shell = arbitrary command execution)", t)
+		}
+		if strings.HasPrefix(t, "--tee") {
+			return fmt.Sprintf("flag %q rejected (--tee appends all output to a file)", t)
+		}
 		if t == "-p" || t == "--password" {
 			return "bare -p/--password prompts for a password (batch stdin is empty → hangs until timeout); use client config (~/.my.cnf) or attached forms"
 		}
@@ -537,6 +561,10 @@ func mysqlGuard(argv []string) string {
 	}
 	if w := sqlFirstWord(sql); !sqlReadVerbs[w] {
 		return fmt.Sprintf("statement must start with a read-only SQL verb (%s), got %q", keyList(sqlReadVerbs), w)
+	}
+	// 语句体写形态：INTO OUTFILE/DUMPFILE 服务端落盘、FOR UPDATE 锁读等
+	if r := sqlWriteScan(sql); r != "" {
+		return r
 	}
 	return sqlNoInnerSemicolon(sql)
 }
@@ -564,6 +592,9 @@ func psqlGuard(argv []string) string {
 		if argv[i] == "-f" || argv[i] == "--file" {
 			return "-f (script file) rejected"
 		}
+		if argv[i] == "-o" || strings.HasPrefix(argv[i], "--output") {
+			return "-o/--output writes query output to a file (rejected)"
+		}
 		if argv[i] == "-W" || argv[i] == "--password" {
 			return "bare -W/--password prompts for a password (batch stdin is empty → hangs until timeout); use .pgpass or PGPASSWORD via host env"
 		}
@@ -578,15 +609,25 @@ func psqlGuard(argv []string) string {
 	if w := sqlFirstWord(sql); !verbs[w] {
 		return fmt.Sprintf("statement must start with a read-only SQL verb (%s), got %q", keyList(verbs), w)
 	}
+	// 语句体写形态：INTO TABLE 建表、FOR UPDATE 锁读、EXPLAIN ANALYZE 执行
+	// DML、数据修改 CTE（sqlWriteScan 与 mysql 共用）
+	if r := sqlWriteScan(sql); r != "" {
+		return r
+	}
 	return sqlNoInnerSemicolon(sql)
 }
 
 // curl 写形态旗标：方法改写/数据体/落盘/配置文件/cookie 写入。
 var curlExactWriteFlags = map[string]bool{
 	"-T": true, "-X": true, "-o": true, "-O": true, "-K": true, "-c": true,
-	"-d": true, "-F": true,
+	"-d": true, "-F": true, "-D": true,
 	"--request": true, "--output": true, "--remote-name": true, "--config": true,
 	"--cookie-jar": true, "--netrc-file": true, "--upload-file": true,
+	"--json": true, // curl ≥7.82：等价 -d 的 POST 形态（不在 --data 前缀族内）
+	"--dump-header": true,  // 落盘
+	"--stderr":      true,  // stderr 重定向落盘
+	"--trace":       true,  // 调试流落盘（--trace-time 是修饰符，exact 匹配不误伤）
+	"--trace-ascii": true,  // 调试流落盘
 }
 
 var curlWriteFlagPrefixes = []string{"--data", "--form", "--post", "--upload"}
@@ -783,10 +824,18 @@ func systemctlGuard(argv []string) string {
 	return ""
 }
 
+// journalMaintenance journal 维护写旗标（--vacuum 族之外的落盘/轮转面）。
+var journalMaintenance = map[string]bool{
+	"--rotate": true, "--flush": true, "--relinquish-variance": true,
+}
+
 func journalctlGuard(argv []string) string {
 	for i := 1; i < len(argv); i++ {
 		if strings.HasPrefix(argv[i], "--vacuum") {
 			return "--vacuum* deletes journal files (maintenance op, not read-only)"
+		}
+		if journalMaintenance[argv[i]] {
+			return fmt.Sprintf("%q rotates/flushes journal files (maintenance op, not read-only)", argv[i])
 		}
 		if argv[i] == "-f" || argv[i] == "--follow" {
 			return "-f/--follow streams forever (would eat the whole timeout); use a --since window with --no-pager"
@@ -811,14 +860,47 @@ func opensslGuard(argv []string) string {
 	if sub == "" || !subs[sub] {
 		return "subcommand must be one of " + keyList(subs)
 	}
+	if sub == "x509" {
+		for i := 1; i < len(argv); i++ {
+			if argv[i] == "-out" {
+				return "x509 -out writes a file (rejected)"
+			}
+		}
+	}
 	return ""
 }
 
+// ipGuard 对象白名单 + 动作审计（2026-10-02 安全批）：此前只审对象不审动作，
+// `ip link set eth0 down`/`ip addr add`/`ip route flush` 等变更动作直穿；
+// 动作限 {show,list,get}（缺省即 show），batch 文件模式整体拒（文件内容绕审计）。
 func ipGuard(argv []string) string {
 	subs := map[string]bool{"addr": true, "link": true, "route": true, "neigh": true, "rule": true, "maddr": true}
-	sub, _ := firstPositional(argv, nil)
+	valueFlags := map[string]bool{"-n": true, "-N": true, "--netns": true}
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "-b" || argv[i] == "-batch" || argv[i] == "-force" {
+			return fmt.Sprintf("flag %q executes commands from a file, bypassing this audit (rejected)", argv[i])
+		}
+	}
+	sub, idx := firstPositional(argv, valueFlags)
 	if sub == "" || !subs[sub] {
 		return "subcommand must be one of " + keyList(subs)
+	}
+	// sub 之后首个位置参数 = 动作词（动作在其实参之前，查首个即可）
+	action := ""
+	for i := idx + 1; i < len(argv); i++ {
+		t := argv[i]
+		if strings.HasPrefix(t, "-") && t != "-" {
+			if valueFlags[t] {
+				i++
+			}
+			continue
+		}
+		action = t
+		break
+	}
+	readActions := map[string]bool{"": true, "show": true, "list": true, "get": true}
+	if !readActions[action] {
+		return fmt.Sprintf("action %q mutates network state (rejected; read-only: show/list/get or none)", action)
 	}
 	return ""
 }
@@ -884,6 +966,73 @@ func samplingGuard(argv []string) string {
 	}
 	if n == 1 {
 		return "interval without a repeat count samples forever; add a count, e.g. `iostat -x 1 3` / `vmstat 1 5` / `sar -u 1 3`"
+	}
+	return ""
+}
+
+// sortGuard -o/--output 落盘（管道/stdout 输出不受影响）。
+func sortGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if t == "-o" || t == "--output" || strings.HasPrefix(t, "--output=") {
+			return fmt.Sprintf("flag %q writes a file (rejected)", t)
+		}
+	}
+	return ""
+}
+
+// dateGuard -s/--set 改系统时钟（sudo 前缀下即生效）。
+func dateGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if t == "-s" || t == "--set" || strings.HasPrefix(t, "--set=") {
+			return fmt.Sprintf("flag %q changes the system clock (rejected)", t)
+		}
+	}
+	return ""
+}
+
+// hostnameGuard 带位置参数 = 改主机名（sudo 下生效）；仅旗标形态放行。
+func hostnameGuard(argv []string) string {
+	if name, _ := firstPositional(argv, nil); name != "" {
+		return fmt.Sprintf("hostname with an argument (%q) renames the host (flags only)", name)
+	}
+	return ""
+}
+
+// timedatectlGuard 只放行只读子命令（无参=status）。
+func timedatectlGuard(argv []string) string {
+	subs := map[string]bool{"status": true, "show": true, "list-timezones": true, "timesync-status": true, "show-properties": true}
+	sub, _ := firstPositional(argv, nil)
+	if sub != "" && !subs[sub] {
+		return fmt.Sprintf("subcommand %q mutates clock/timezone (rejected; read-only: status/show/list-timezones/timesync-status)", sub)
+	}
+	return ""
+}
+
+// ethtoolGuard 网卡参数写旗标/破坏性自检黑名单（小写多为 show、大写多为 set，
+// 大小写敏感逐一列出）。
+var ethtoolWriteFlags = map[string]bool{
+	"-s": true, "-A": true, "-C": true, "-G": true, "-K": true, "-L": true,
+	"-X": true, "-W": true, "-r": true, "-p": true, "-w": true, "-f": true, "-t": true,
+}
+var ethtoolWriteFlagPrefixes = []string{
+	"--change", "--pause", "--coalesce", "--set-ring", "--set-channels",
+	"--rxfh", "--set-rxfh", "--offload", "--negotiate", "--identify",
+	"--set-dump", "--flash", "--test", "--physical-loc",
+}
+
+func ethtoolGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if ethtoolWriteFlags[t] {
+			return fmt.Sprintf("flag %q mutates NIC parameters / disruptive test (rejected)", t)
+		}
+		for _, p := range ethtoolWriteFlagPrefixes {
+			if strings.HasPrefix(t, p) {
+				return fmt.Sprintf("flag %q mutates NIC parameters / disruptive test (rejected)", t)
+			}
+		}
 	}
 	return ""
 }
@@ -979,22 +1128,16 @@ const (
 	maxOutLines = 400
 )
 
-// buildReadonlyScript 受审命令的执行脚本形态：按管道段逐段拼 ` 2>&1`——
-// stderr 合并回传（mysql 连不上/sudo 要密码/redis-cli 拒连等失败原因全走
-// stderr，丢弃=LLM 盲诊空猜）。重定向由工具在受审之后拼接，不构成注入面
-// （段内不可能出现 `>`）；exit_code 语义 = 管道末段退出码（POSIX sh 无
-// pipefail，首段失败经合并后的 stderr 文本可见）。cmd 已过 validateReadonly，
-// splitPipeline 不可能失败（防御性兜底原样返回）。
+// buildReadonlyScript 受审命令的执行脚本形态：`{ cmd\n} 2>&1` 组级合并 stderr
+// ——mysql 连不上/sudo 要密码/redis-cli 拒连等失败原因全走 stderr，丢弃=LLM
+// 盲诊空猜。组重定向（而非逐段 2>&1）使 stderr 免疫下游 grep/tail 过滤
+// （`redis-cli INFO | grep memory` 连不上时错误文本不再被 grep 滤掉）。重定向
+// 由工具在受审之后拼接，不构成注入面；`}` 前置换行保证组闭合词恒在命令位
+// （段内未引号 `}` 只可能是参数——出现在 `|` 后命令位的形态已被分段白名单
+// 拒绝）。exit_code 语义 = 管道末段退出码（POSIX sh 无 pipefail，首段失败经
+// 合并后的 stderr 文本可见）。cmd 已过 validateReadonly（无换行/行接续）。
 func buildReadonlyScript(cmd string) string {
-	segs, err := splitPipeline(cmd)
-	if err != nil {
-		return cmd
-	}
-	parts := make([]string, len(segs))
-	for i, s := range segs {
-		parts[i] = s + " 2>&1"
-	}
-	return strings.Join(parts, " | ") + "; echo; echo " + rcMarker + "$?"
+	return "{ " + cmd + "\n} 2>&1; echo; echo " + rcMarker + "$?"
 }
 
 // clampTimeout timeout_seconds 钳制（5-60s）。

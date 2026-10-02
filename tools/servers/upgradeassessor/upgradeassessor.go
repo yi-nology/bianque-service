@@ -84,12 +84,16 @@ func execBatch(host string, cmds []string, timeout int) ([]string, error) {
 	if sshx.IsLocal(host) {
 		return sshx.BatchLocal(host, cmds, timeout), nil
 	}
+	delim, derr := sshx.RandomDelimiter()
+	if derr != nil {
+		return nil, derr
+	}
 	conn, err := sshx.Dial(host, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("SSH batch to %s failed: %w", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, cmds, timeout, sshx.BatchDelim)
+	return conn.Batch(host, cmds, timeout, delim)
 }
 
 // errPayload 裸错误信封。

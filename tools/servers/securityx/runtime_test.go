@@ -656,6 +656,22 @@ func TestRunRemote(t *testing.T) {
 		}
 	})
 
+	t.Run("超时保留已收部分 stdout（2026-10-02 安全批）", func(t *testing.T) {
+		resetProbeState(t)
+		withStubSSH(t, func(cmd string, ch ssh.Channel) {
+			_, _ = ch.Write([]byte("partial line\n"))
+			time.Sleep(3 * time.Second) // 不退出：超时路径
+		})
+		withPool(t)
+		res := RunRemote("stub", []string{"sleep", "100"}, 1)
+		if res.Stderr != "remote execution error: timed out" {
+			t.Fatalf("stderr = %q", res.Stderr)
+		}
+		if res.Stdout != "partial line" {
+			t.Fatalf("部分 stdout 应保留, got %q", res.Stdout)
+		}
+	})
+
 	t.Run("Dial 失败 → 'remote execution error: ...' rc=nil 且不残留连接", func(t *testing.T) {
 		resetProbeState(t)
 		withProbeClock(t)

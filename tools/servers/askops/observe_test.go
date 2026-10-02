@@ -423,7 +423,7 @@ func TestDirUsageHandler(t *testing.T) {
 		if text != `{"dir_usage":"du"}` {
 			t.Fatalf("got %s", text)
 		}
-		want := "timeout 60 du -x -d 1 -k / 2>/dev/null | sort -rn | head -21"
+		want := "timeout 25 du -x -d 1 -k / 2>/dev/null | sort -rn | head -21"
 		if (*got)[0] != want {
 			t.Fatalf("cmd = %s, want %s", (*got)[0], want)
 		}

@@ -96,6 +96,11 @@ func execAndLog(host, tool, action, command string, timeout int, sessionID strin
 			msg, sug = sudoPasswordMsg, "请在目标主机为目标用户配置 NOPASSWD sudo，或使用 pkexec/直接写入等无需密码的方式"
 		case result.CodeExecutionTimeout:
 			msg, sug = err.Error(), "请检查命令是否需要交互输入，或增加 timeout 参数"
+			// 超时不再盲报：已收部分输出拼进错误消息（Dispatch/池执行器随
+			// ErrExecTimeout 带回——丢掉它排障只能重跑整条命令）
+			if block := partialOutputBlock(res.Stdout, res.Stderr); block != "" {
+				msg += block
+			}
 		case result.CodeSessionExpired:
 			// Python `raise KeyError(...)` 分支 str(e) 为 repr 形态（首尾单引号）
 			msg, sug = "'"+err.Error()+"'", "请重新创建会话"
@@ -121,6 +126,22 @@ func firstMeta(meta []map[string]string) map[string]string {
 		return meta[0]
 	}
 	return nil
+}
+
+// partialOutputBlock 超时错误消息的部分输出块（空输出返回 ""）：stderr 优先
+// 展示（失败原因面），stdout 截前 2KB 防消息膨胀。
+func partialOutputBlock(stdout, stderr string) string {
+	var b strings.Builder
+	if s := strings.TrimSpace(stderr); s != "" {
+		b.WriteString("\n--- partial stderr ---\n" + s)
+	}
+	if s := strings.TrimSpace(stdout); s != "" {
+		if len(s) > 2048 {
+			s = s[len(s)-2048:] + "\n…(truncated)"
+		}
+		b.WriteString("\n--- partial stdout ---\n" + s)
+	}
+	return b.String()
 }
 
 // requestContext 提取请求侧 _meta 的 com.bianque/* 键（批次五十六 B；非字符串值

@@ -33,24 +33,34 @@ var clock = time.Now
 // warnf 失败可观测性 warning（默认 stderr 兜底），测试可注入捕获。
 var warnf = log.Printf
 
-// execLocal 单条命令执行入口（可注入，测试隔离真实进程/时钟）。默认实现 execOne。
+// execLocal 单条命令执行入口（可注入，测试隔离真实进程/时钟）。默认实现 execOne；
+// capBytes 为该条输出捕获上界（滚动尾窗，≤0 取 DefaultStreamCap）。
 var execLocal = execOne
 
-// capBuffer 有界缓冲（滚动尾窗，与 syncBuf 同口径 1MB 上界）：本地执行内核的
-// 内存防线。写入单 goroutine（cmd.Run 内部拷贝），无需加锁；丢弃量在 String()
-// 流尾以提示行显式化。
+// capBuffer 有界缓冲（滚动尾窗，与 syncBuf 同口径）：本地执行内核的内存防线。
+// 写入单 goroutine（cmd.Run 内部拷贝），无需加锁；丢弃量在 String() 流尾以
+// 提示行显式化。
 type capBuffer struct {
+	cap     int64
 	buf     bytes.Buffer
 	dropped int64
 }
 
+// newCapBuffer 按上界构造（capBytes≤0 取 DefaultStreamCap）。
+func newCapBuffer(capBytes int64) *capBuffer {
+	if capBytes <= 0 {
+		capBytes = DefaultStreamCap
+	}
+	return &capBuffer{cap: capBytes}
+}
+
 func (b *capBuffer) Write(p []byte) (int, error) {
 	n, err := b.buf.Write(p)
-	if b.buf.Len() > maxStreamBytes {
-		keep := maxStreamBytes / 4 * 3
+	if b.cap > 0 && b.buf.Len() > int(b.cap) {
+		keep := b.cap / 4 * 3
 		src := b.buf.Bytes()
-		tail := append([]byte(nil), src[len(src)-keep:]...)
-		b.dropped += int64(len(src) - keep)
+		tail := append([]byte(nil), src[len(src)-int(keep):]...)
+		b.dropped += int64(len(src) - int(keep))
 		b.buf.Reset()
 		b.buf.Write(tail)
 	}
@@ -72,12 +82,12 @@ func (b *capBuffer) String() string {
 //     见 exitCode）；
 //   - 本函数自身超时触发的 kill 以 context.DeadlineExceeded 包装返回，
 //     供调用方区分超时与其他异常。
-func execOne(c string, timeout time.Duration) (string, string, error) {
+func execOne(c string, timeout time.Duration, capBytes int64) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	var stdout, stderr capBuffer
+	stdout, stderr := newCapBuffer(capBytes), newCapBuffer(capBytes)
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", c)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// WaitDelay 兜底：超时 kill 掉 /bin/sh 后，孙进程（如 sleep）会继承并占住
 	// stdout/stderr 管道，Wait 默认排空管道会一直阻塞到孙进程退出，导致超时
 	// 条目吞掉后续预算。此处给 100ms 余量收尾管道。
@@ -135,10 +145,16 @@ func cutBytes(s string, n int) string {
 // 结果映射：rc==0 → stdout 原样；rc!=0 且 stdout strip 为空且 stderr 非空 →
 // "[exit=N] " + stderr(strip 后截 300 字节)；其余 rc!=0 → stdout 原样；
 // 超时（TimeoutExpired 等价）或任何其他执行异常 → 空串（带状态变体
-// BatchLocalStatus 保留部分输出并逐条标注超时），不中断后续命令。
-// 结果条数恒等于输入条数；空 cmds 返回 nil。
+// BatchLocalStatusCap 保留部分输出并逐条标注超时），不中断后续命令。
+// 结果条数恒等于输入条数；空 cmds 返回 nil。捕获缓冲上界 DefaultStreamCap。
 func BatchLocal(host string, cmds []string, timeout int) []string {
-	outs, timedOut := BatchLocalStatus(host, cmds, timeout)
+	return BatchLocalCap(host, cmds, timeout, 0)
+}
+
+// BatchLocalCap BatchLocal 的捕获缓冲上界变体（≤0 取 DefaultStreamCap）——
+// scriptx read_files（单文件 10MB 契约）按 readFileCap×N+slack 放大。
+func BatchLocalCap(host string, cmds []string, timeout int, capBytes int64) []string {
+	outs, timedOut := BatchLocalStatusCap(host, cmds, timeout, capBytes)
 	for i := range outs {
 		if timedOut[i] {
 			outs[i] = "" // 既有契约：超时条目空串（部分输出仅 Status 口径保留）
@@ -147,10 +163,15 @@ func BatchLocal(host string, cmds []string, timeout int) []string {
 	return outs
 }
 
-// BatchLocalStatus BatchLocal 的带状态变体：超时条目保留已收部分输出（可为
+// BatchLocalStatus BatchLocal 的带状态变体（缺省捕获缓冲上界）。
+func BatchLocalStatus(host string, cmds []string, timeout int) ([]string, []bool) {
+	return BatchLocalStatusCap(host, cmds, timeout, 0)
+}
+
+// BatchLocalStatusCap BatchLocal 的带状态变体：超时条目保留已收部分输出（可为
 // 空串）并以布尔切片逐条标注（含预算耗尽未执行的尾部条目），供
 // run_readonly_command 的 timed_out 形态；其余结果映射与 BatchLocal 一致。
-func BatchLocalStatus(host string, cmds []string, timeout int) ([]string, []bool) {
+func BatchLocalStatusCap(host string, cmds []string, timeout int, capBytes int64) ([]string, []bool) {
 	if len(cmds) == 0 {
 		return nil, nil
 	}
@@ -173,7 +194,7 @@ func BatchLocalStatus(host string, cmds []string, timeout int) ([]string, []bool
 			break
 		}
 		cmdTimeout := min(time.Duration(timeout)*time.Second, max(remaining, time.Second))
-		out, errOut, err := execLocal(c, cmdTimeout)
+		out, errOut, err := execLocal(c, cmdTimeout, capBytes)
 		rc, exited := exitCode(err)
 		switch {
 		case err == nil:

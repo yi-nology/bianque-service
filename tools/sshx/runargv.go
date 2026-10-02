@@ -81,8 +81,8 @@ func (c *Conn) RunArgv(host string, argv []string, timeout int) (stdout, stderr 
 
 	// 输出缓冲须并发安全（syncBuf，RunSingle 同款）：超时路径 reaper 收口后
 	// Run 的输出拷贝 goroutine 可能仍在写，主流程随后只做快照。
-	var out, errOut syncBuf
-	session.Stdout, session.Stderr = &out, &errOut
+	out, errOut := newSyncBuf(0), newSyncBuf(0)
+	session.Stdout, session.Stderr = out, errOut
 	// Run 阻塞至远端 EOF，总墙钟由
 	// timeout 兜底（batch.go 同款模式）。
 	done := make(chan error, 1)

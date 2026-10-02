@@ -34,7 +34,7 @@ func withFakes(t *testing.T, steps []execStep) (*fakeClock, *[]execCall) {
 	origClock, origExec := clock, execLocal
 	clock = func() time.Time { return fc.now }
 	calls := []execCall{}
-	execLocal = func(c string, timeout time.Duration) (string, string, error) {
+	execLocal = func(c string, timeout time.Duration, _ int64) (string, string, error) {
 		if len(calls) >= len(steps) {
 			t.Errorf("execLocal 第 %d 次调用超出脚本范围（%d 步）", len(calls)+1, len(steps))
 			return "", "", nil

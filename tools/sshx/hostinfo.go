@@ -9,6 +9,7 @@
 package sshx
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -34,6 +35,25 @@ var fqdnFn = fqdn
 // selfAliasesFn 供 IsLocal 匹配的本机别名集来源，测试可注入。
 var selfAliasesFn = SelfAliases
 
+// dnsLookupTimeout DNS 解析 deadline：net.LookupIP/LookupAddr 缺省无超时——
+// 解析器抖动时每次工具调用的 fqdn/ValidateHost 都会拖满系统解析超时；统一
+// 5s 截止，超时按解析失败走各自回退分支。
+const dnsLookupTimeout = 5 * time.Second
+
+// lookupIP 带截止的正解（net.LookupIP 等价，超时按失败计）。
+func lookupIP(host string) ([]net.IPAddr, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
+	defer cancel()
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
+// lookupAddr 带截止的反解（net.LookupAddr 等价，超时按失败计）。
+func lookupAddr(addr string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
+	defer cancel()
+	return net.DefaultResolver.LookupAddr(ctx, addr)
+}
+
 // fqdn 等价 socket.getfqdn()：把 hostname 解析成地址再反查 canonical 名，
 // 仅用于补全域名后缀——进别名集的仍是"名字"，不做任何 IP→本机判定推断
 // （Kylin 的 /etc/hosts 把 hostname 映射成回环别名 127.0.1.1，只拿到回环
@@ -43,12 +63,12 @@ func fqdn() string {
 	if host == "" {
 		return ""
 	}
-	addrs, err := net.LookupIP(host)
+	addrs, err := lookupIP(host)
 	if err != nil {
 		return host
 	}
 	for _, addr := range addrs {
-		names, err := net.LookupAddr(addr.String())
+		names, err := lookupAddr(addr.String())
 		if err != nil {
 			continue
 		}
@@ -113,10 +133,10 @@ func ValidateHost(host string) error {
 		}
 		return nil
 	}
-	if _, err := net.LookupIP(h); err != nil {
+	if _, err := lookupIP(h); err != nil {
 		// 非 DNS 名：回退查 ssh_config 的 hostname 别名（如容器端口映射场景）
 		if resolved := configHostname(h); resolved != "" {
-			if _, err := net.LookupIP(resolved); err == nil {
+			if _, err := lookupIP(resolved); err == nil {
 				return nil
 			}
 		}

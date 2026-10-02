@@ -122,7 +122,8 @@ func errQuote(s string) string {
 }
 
 // runSelected 执行选择集：空选择 → {"error": "no commands matched"}；
-// 执行失败 → {"error": err}；成功 → key→stdout 映射（以 sel/outs 较短者为准）。
+// 执行失败 → {"error": err}（批超时路径内核带回的部分输出按键并入——已执行
+// 命令的结果照常可用）；成功 → key→stdout 映射（以 sel/outs 较短者为准）。
 func runSelected(host string, sel []cmdEntry) map[string]string {
 	if len(sel) == 0 {
 		return map[string]string{"error": "no commands matched"}
@@ -133,7 +134,12 @@ func runSelected(host string, sel []cmdEntry) map[string]string {
 	}
 	outs, err := execBatchFn(host, cmds)
 	if err != nil {
-		return map[string]string{"error": err.Error()}
+		out := map[string]string{"error": err.Error()}
+		// 部分输出仅批超时路径存在（其余错误 outs 恒 nil），直接按序并入
+		for i := 0; i < min(len(sel), len(outs)); i++ {
+			out[sel[i].Key] = outs[i]
+		}
+		return out
 	}
 	out := make(map[string]string, len(sel))
 	for i := 0; i < min(len(sel), len(outs)); i++ {

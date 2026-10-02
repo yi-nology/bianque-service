@@ -49,30 +49,40 @@ func HasSudoPasswordPrompt(text string) bool {
 // sudoSniffWait sudo 嗅探窗口，测试可注入。
 var sudoSniffWait = 5 * time.Second
 
-// maxStreamBytes 单流输出缓冲上界（1MB，滚动尾窗）：执行内核的内存防线——
-// cat 巨型文件这类失控输出不再无界吃内存；超限后保留尾部 3/4 窗口，丢弃量经
-// Dropped 显式化（Batch 定界切分路径 dropped>0 = 段归属不可靠 → 报错；RunSingle
-// 路径在流尾补截断提示行）。
-const maxStreamBytes = 1 << 20
+// DefaultStreamCap 输出捕获缓冲缺省上界（1MB，滚动尾窗）：执行内核的内存防线
+// ——cat 巨型文件这类失控输出不再无界吃内存；超限后保留尾部 3/4 窗口，丢弃量
+// 经 Dropped 显式化（Batch 定界切分路径 dropped>0 视为定界错位不可靠→报错；
+// RunSingle 路径在流尾补截断提示行）。大产出契约面（scriptx read_files 单文件
+// 10MB）经 BatchCap/BatchLocalCap 按批放大。
+var DefaultStreamCap int64 = 1 << 20
 
 // syncBuf 并发安全有界字节缓冲：session 的输出拷贝 goroutine 在等待期间持续
-// 写入，嗅探窗口内主流程需并发读取。超 maxStreamBytes 滚动丢头部（均摊 O(1)：
-// 压缩后回 3/4 窗口，再攒 1/4 才触发下次）。
+// 写入，嗅探窗口内主流程需并发读取。超 cap 滚动丢头部（均摊 O(1)：压缩后回
+// 3/4 窗口，再攒 1/4 才触发下次）。
 type syncBuf struct {
 	mu      sync.Mutex
+	cap     int64
 	buf     bytes.Buffer
 	dropped int64
+}
+
+// newSyncBuf 按上界构造（capBytes≤0 取 DefaultStreamCap）。
+func newSyncBuf(capBytes int64) *syncBuf {
+	if capBytes <= 0 {
+		capBytes = DefaultStreamCap
+	}
+	return &syncBuf{cap: capBytes}
 }
 
 func (b *syncBuf) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n, err := b.buf.Write(p)
-	if b.buf.Len() > maxStreamBytes {
-		keep := maxStreamBytes / 4 * 3
+	if b.cap > 0 && b.buf.Len() > int(b.cap) {
+		keep := b.cap / 4 * 3
 		src := b.buf.Bytes()
-		tail := append([]byte(nil), src[len(src)-keep:]...)
-		b.dropped += int64(len(src) - keep)
+		tail := append([]byte(nil), src[len(src)-int(keep):]...)
+		b.dropped += int64(len(src) - int(keep))
 		b.buf.Reset()
 		b.buf.Write(tail)
 	}
@@ -117,8 +127,8 @@ func (c *Conn) RunSingle(host string, command string, timeout int, sudoSniff boo
 	}
 	defer func() { _ = session.Close() }()
 
-	var out, errOut syncBuf
-	session.Stdout, session.Stderr = &out, &errOut
+	var out, errOut = newSyncBuf(0), newSyncBuf(0)
+	session.Stdout, session.Stderr = out, errOut
 	if err := session.Start(command); err != nil {
 		return "", "", -1, fmt.Errorf("SSH exec to %s failed: %v", host, err)
 	}

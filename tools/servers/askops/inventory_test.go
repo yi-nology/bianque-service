@@ -457,11 +457,12 @@ var goldenDescFingerprints = map[string]string{
 	"get_processes":            "5dfa5882db2e3f0bdac5190b0745a7bab7f476dcef1c3358a305ded837968371",
 	"probe_host":               "b68ada014d7e5e7d3138730217ae0592482df2c6c11a88e55f94e6365c2787d0",
 	"get_listening_ports":      "a01b29ede90c14c1c3fb7def6138cef25aa5753e07059c4fb0932eac397937c4",
-	"get_dir_usage":            "3b6086f3192d14d13607d4161b5f629c5bd3337cada659d5f49c2e888c9c7ebc",
 	// 2026-10-02 深度优化轮：两 readonly 工具描述同步（stderr 合并/超时部分
-	// 输出/流式跟随守卫清单）。
-	"run_readonly_command":     "80fe969746d9c59d98fe44640e60764119b6eacc338a0a8e78d31ff7aaf9be14",
+	// 输出/流式跟随守卫清单）；二轮安全批再同步（SQL 写形态/ip 动作/写形态族
+	// 守卫清单）+ get_dir_usage 25s 预算对齐。
+	"run_readonly_command":     "38261eae821742190a029aecbc254d29066daac116242648ea370b95ed39a909",
 	"run_readonly_commands":    "28609dc349408488cc5c6603194098144c949b184ecf8e198ce3284f6595b1d6",
+	"get_dir_usage":            "3f672b0a4de4ec6819b587d3d6ff5ab25bbcb1c3cd4275e8c15c66830648921c",
 }
 
 func TestRegister(t *testing.T) {

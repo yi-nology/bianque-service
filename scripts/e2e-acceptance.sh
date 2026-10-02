@@ -1758,53 +1758,53 @@ A87_ATOMS2=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_m
 finish_bianque_at
 unset BQ_ALERT_CORRELATE_WINDOW BQ_ALERT_CHANGE_SOURCES
 
-# ══════ A88：OIDC SSO 登录（批次九十二；config-auth 实例 8967 + Go 假 IdP 18946）══════
-say "A88 OIDC：假 IdP 全链（status→302→authorize→callback token→me→link 幂等→坏 state）"
-pkill -f "fakeoidc" 2>/dev/null; kill_port 18946; sleep 0.5
-A88_IDP_BIN="$(mktemp -d)/fakeoidc"
-go build -o "${A88_IDP_BIN}" ./cmd/fakeoidc || fail "A88 fakeoidc 构建失败"
-("${A88_IDP_BIN}" -addr 127.0.0.1:18946 -client-id bianque -username sso-user > /tmp/bianque-fakeoidc.log 2>&1 &)
+# ══════ A92：OIDC SSO 登录（批次九十二；config-auth 实例 8970 + Go 假 IdP 18949）══════
+say "A92 OIDC：假 IdP 全链（status→302→authorize→callback token→me→link 幂等→坏 state）"
+pkill -f "fakeoidc" 2>/dev/null; kill_port 18949; sleep 0.5
+A92_IDP_BIN="$(mktemp -d)/fakeoidc"
+go build -o "${A92_IDP_BIN}" ./cmd/fakeoidc || fail "A92 fakeoidc 构建失败"
+("${A92_IDP_BIN}" -addr 127.0.0.1:18949 -client-id bianque -username sso-user > /tmp/bianque-fakeoidc.log 2>&1 &)
 disown 2>/dev/null || true
 sleep 1
-curl -s -m 3 "http://127.0.0.1:18946/.well-known/openid-configuration" | grep -q '"issuer"' \
-  && pass "A88 假 IdP 就绪" || fail "A88 假 IdP 未起"
+curl -s -m 3 "http://127.0.0.1:18949/.well-known/openid-configuration" | grep -q '"issuer"' \
+  && pass "A92 假 IdP 就绪" || fail "A92 假 IdP 未起"
 # OIDC 实例：config-auth（enabled:true 强制鉴权）+ oidc 三要素 env 注入；DB 共主实例
 #（A24 同形态——bq_user 断言走主数据目录）。
-pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8967; sleep 1
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8970; sleep 1
 unset BQ_AUTH_ENABLED # 鉴权开关取 config-auth.yaml 的 enabled:true（勿吃主实例 false 泄漏）
-export BQ_SERVER_PORT=8967
-export BQ_AUTH_OIDC_ISSUER=http://127.0.0.1:18946
+export BQ_SERVER_PORT=8970
+export BQ_AUTH_OIDC_ISSUER=http://127.0.0.1:18949
 export BQ_AUTH_OIDC_CLIENT_ID=bianque
 export BQ_AUTH_OIDC_CLIENT_SECRET=e2e-secret
 ("./$E2E_BIN" -env auth > /tmp/bianque-e2e-oidc.log 2>&1 &)
 unset BQ_SERVER_PORT
-A88_BASE="http://127.0.0.1:8967"
-wait_health "${A88_BASE}" 20 && pass "A88 OIDC 实例健康" || fail "A88 实例未起"
-A88_ST=$(curl -s -m 5 "${A88_BASE}/api/v1/auth/oidc/status")
-echo "${A88_ST}" | grep -q '"enabled":true' && pass "A88 status enabled:true" || fail "A88 status 异常: ${A88_ST}"
-A88_LOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_BASE}/api/v1/auth/oidc/login?client_id=cid-a88")
-echo "${A88_LOC}" | grep -q "18946/authorize" && echo "${A88_LOC}" | grep -q "code_challenge=" && echo "${A88_LOC}" | grep -q "state=" \
-  && pass "A88 login 302 形态（IdP 授权页+state+PKCE）" || fail "A88 login 异常: ${A88_LOC}"
+A92_BASE="http://127.0.0.1:8970"
+wait_health "${A92_BASE}" 20 && pass "A92 OIDC 实例健康" || fail "A92 实例未起"
+A92_ST=$(curl -s -m 5 "${A92_BASE}/api/v1/auth/oidc/status")
+echo "${A92_ST}" | grep -q '"enabled":true' && pass "A92 status enabled:true" || fail "A92 status 异常: ${A92_ST}"
+A92_LOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_BASE}/api/v1/auth/oidc/login?client_id=cid-a88")
+echo "${A92_LOC}" | grep -q "18949/authorize" && echo "${A92_LOC}" | grep -q "code_challenge=" && echo "${A92_LOC}" | grep -q "state=" \
+  && pass "A92 login 302 形态（IdP 授权页+state+PKCE）" || fail "A92 login 异常: ${A92_LOC}"
 # 走 authorize（假 IdP 免交互直发码）→ 回调 302 带 token → me 恢复身份
-A88_CB=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_LOC}")
-A88_TOK=$(echo "${A88_CB}" | sed 's/.*[?&]token=//' | cut -d'&' -f1)
-[ -n "${A88_TOK}" ] && [ "${A88_TOK}" != "${A88_CB}" ] && pass "A88 callback 302 带 token" || fail "A88 callback 异常: ${A88_CB}"
-A88_ME=$(curl -s -m 5 -H "Authorization: Bearer ${A88_TOK}" "${A88_BASE}/api/v1/auth/me")
-echo "${A88_ME}" | grep -q '"identity":"sso-user"' && echo "${A88_ME}" | grep -q '"role":"user"' \
-  && pass "A88 me 身份/角色（sso-user/user）" || fail "A88 me 异常: ${A88_ME}"
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A88_BASE}/api/v1/sessions")" = "401" ] \
-  && pass "A88 强制鉴权形态不破（无 token 401）" || fail "A88 鉴权形态破"
+A92_CB=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_LOC}")
+A92_TOK=$(echo "${A92_CB}" | sed 's/.*[?&]token=//' | cut -d'&' -f1)
+[ -n "${A92_TOK}" ] && [ "${A92_TOK}" != "${A92_CB}" ] && pass "A92 callback 302 带 token" || fail "A92 callback 异常: ${A92_CB}"
+A92_ME=$(curl -s -m 5 -H "Authorization: Bearer ${A92_TOK}" "${A92_BASE}/api/v1/auth/me")
+echo "${A92_ME}" | grep -q '"identity":"sso-user"' && echo "${A92_ME}" | grep -q '"role":"user"' \
+  && pass "A92 me 身份/角色（sso-user/user）" || fail "A92 me 异常: ${A92_ME}"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A92_BASE}/api/v1/sessions")" = "401" ] \
+  && pass "A92 强制鉴权形态不破（无 token 401）" || fail "A92 鉴权形态破"
 # link 幂等：二次全链同 sub → 单行
-A88_LOC2=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_BASE}/api/v1/auth/oidc/login")
-curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_LOC2}" | grep -q "token=" \
-  && pass "A88 二次登录出 token" || fail "A88 二次登录异常"
-A88_N=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_user WHERE oidc_sub IS NOT NULL")
-[ "${A88_N}" = "1" ] && pass "A88 账号 link 幂等（oidc 账号单行）" || fail "A88 行数异常: ${A88_N}"
+A92_LOC2=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_BASE}/api/v1/auth/oidc/login")
+curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_LOC2}" | grep -q "token=" \
+  && pass "A92 二次登录出 token" || fail "A92 二次登录异常"
+A92_N=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_user WHERE oidc_sub IS NOT NULL")
+[ "${A92_N}" = "1" ] && pass "A92 账号 link 幂等（oidc 账号单行）" || fail "A92 行数异常: ${A92_N}"
 # 坏 state：302 落回带 sso_error（前端弹登录框兜底）
-A88_BADLOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A88_BASE}/api/v1/auth/oidc/callback?code=x&state=forged")
-echo "${A88_BADLOC}" | grep -q "sso_error=" && pass "A88 坏 state 302 带 sso_error" || fail "A88 坏 state 异常: ${A88_BADLOC}"
-pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8967
-pkill -f fakeoidc 2>/dev/null; kill_port 18946
+A92_BADLOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_BASE}/api/v1/auth/oidc/callback?code=x&state=forged")
+echo "${A92_BADLOC}" | grep -q "sso_error=" && pass "A92 坏 state 302 带 sso_error" || fail "A92 坏 state 异常: ${A92_BADLOC}"
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8970
+pkill -f fakeoidc 2>/dev/null; kill_port 18949
 unset BQ_AUTH_OIDC_ISSUER BQ_AUTH_OIDC_CLIENT_ID BQ_AUTH_OIDC_CLIENT_SECRET
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
@@ -2644,6 +2644,76 @@ done
   && pass "A84 追问复用绑定会话" || fail "A84 绑定漂移"
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session WHERE creator='im:loopback'")" = "1" ] \
   && pass "A84 全程仅一会话（续问不新建）" || fail "A84 续问建了新会话"
+finish_bianque_at
+
+# ══════ A92 IM 通道配置 DB 化（批次九十三，spec docs/superpowers/specs/
+# 2026-10-02-im-channel-db-design.md）：独立实例验全链——lark 凭证创建 → 通道
+# CRUD（建/失败显形/启停/更新/test/删除+slug 释放重建）→ 审计留痕 → loopback 回归。
+# lark 用假凭证不真连：探活被飞书拒绝或网络不可达都算「失败显形」（离线 CI 同样红
+# 不了）。══════
+say "A92 IM 通道 DB 化：CRUD 全链（独立实例 8970，BQ_IM_LOOPBACK=1）"
+start_bianque_at 8970 local "BQ_IM_LOOPBACK=1"
+A88_AH="Content-Type: application/json"
+A88_CH=$(curl -s -m 5 "$BASE/api/v1/im/channels")
+echo "$A88_CH" | grep -q '"id":"loopback"' && ! echo "$A88_CH" | grep -q 'lark-e2e' \
+  && pass "A92-0 初态仅回环（DB 无通道）" || fail "A92-0 初态异常: $(echo "$A88_CH" | head -c 200)"
+A88_CRED=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/credentials/create" \
+  -d '{"type":"lark","name":"e2e-lark","fields":{"app_id":"cli-e2e","app_secret":"sec-e2e"}}')
+echo "$A88_CRED" | grep -q '"code":0' && pass "A92-1 lark 凭证创建（密封）" || fail "A92-1 凭证失败: $(echo "$A88_CRED" | head -c 160)"
+A88_CR=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
+  -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark"}')
+echo "$A88_CR" | grep -q '"code":0' && pass "A92-2 通道创建（source=user）" || fail "A92-2 创建失败: $(echo "$A88_CR" | head -c 160)"
+A88_CR2=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
+  -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark"}')
+echo "$A88_CR2" | grep -q '"slug 已存在"' && pass "A92-3 重名 slug 拒绝" || fail "A92-3 重名未拒: $(echo "$A88_CR2" | head -c 160)"
+A88_EN=""
+for _ in $(seq 1 15); do
+  A88_EN=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
+  echo "$A88_EN" | grep -q '"enabled":true' && echo "$A88_EN" | grep -q '"source":"user"' && break
+  sleep 2
+done
+echo "$A88_EN" | grep -q '"enabled":true' && echo "$A88_EN" | grep -q '"source":"user"' \
+  && pass "A92-4 列表显形（enabled+source=user）" || fail "A92-4 显形异常: $A88_EN"
+# 假凭证失败显形（探活快速失败；不可达也算显形）
+A88_ERR=""
+for _ in $(seq 1 15); do
+  A88_ERR=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | grep -o '"error":"[^"]' | head -1)
+  [ -n "$A88_ERR" ] && break
+  sleep 2
+done
+[ -n "$A88_ERR" ] && pass "A92-5 假凭证失败显形（$A88_ERR）" || fail "A92-5 失败未显形"
+A88_LB=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"loopback"[^}]*' | head -1)
+echo "$A88_LB" | grep -q '"running":true' && pass "A92-6 坏通道不炸回环（loopback 仍运行）" || fail "A92-6 回环被波及: $A88_LB"
+curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/enabled" -d '{"slug":"lark-e2e","enabled":false}' | grep -q '"code":0' \
+  && pass "A92-7 停用" || fail "A92-7 停用失败"
+A88_DIS=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
+echo "$A88_DIS" | grep -q '"enabled":false' && pass "A92-8 停用态显形（error 清空）" || fail "A92-8 停用态异常: $A88_DIS"
+A88_UP=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/update" \
+  -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark","host":"h-e2e","group_routing":"member"}')
+echo "$A88_UP" | grep -q '"code":0' && pass "A92-9 更新（host/群路由 member）" || fail "A92-9 更新失败: $(echo "$A88_UP" | head -c 160)"
+A88_UPT=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
+echo "$A88_UPT" | grep -q '"host":"h-e2e"' && echo "$A88_UPT" | grep -q '"group_routing":"member"' \
+  && pass "A92-10 更新落库显形" || fail "A92-10 更新未显形: $A88_UPT"
+A88_TS=$(curl -s -m 20 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/test" -d '{"slug":"lark-e2e"}')
+echo "$A88_TS" | grep -q '"ok":false' && echo "$A88_TS" | grep -q '"detail":"' \
+  && pass "A92-11 test 探活假凭证如实报失败" || fail "A92-11 test 异常: $(echo "$A88_TS" | head -c 160)"
+curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/delete" -d '{"slug":"lark-e2e"}' | grep -q '"code":0' \
+  && pass "A92-12 删除" || fail "A92-12 删除失败"
+curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
+  -d '{"slug":"lark-e2e","kind":"lark","enabled":false,"credential_ref":"e2e-lark"}' | grep -q '"code":0' \
+  && pass "A92-13 slug 释放可重建" || fail "A92-13 重建失败"
+A88_EV=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(DISTINCT type) FROM bq_event WHERE type LIKE 'im_channel_%'")
+[ "${A88_EV:-0}" -ge 4 ] && pass "A92-14 审计留痕（created/updated/toggled/deleted/tested ≥4 类）" || fail "A92-14 审计缺失: $A88_EV"
+# loopback 回归：注入一发有回执（管理面改造不伤调试面）
+curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/loopback/inject" \
+  -d '{"subject":"a88-user","text":"A92 回环回归"}' > /dev/null
+A88_OB=""
+for _ in $(seq 1 30); do
+  A88_OB=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=a88-user" | jget "data.items[0].text" 2>/dev/null)
+  [ -n "$A88_OB" ] && break
+  sleep 2
+done
+[ -n "$A88_OB" ] && pass "A92-15 回环调试面回归（注入有回执）" || fail "A92-15 回环无回执"
 finish_bianque_at
 
 # ══════ IG：IM 群聊平面（批次八十五，spec COMPETENCE_UPLIFT_SPEC §4）：双回环通道

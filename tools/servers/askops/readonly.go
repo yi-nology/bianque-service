@@ -951,3 +951,88 @@ func tailCap(out string) (string, bool) {
 	}
 	return s, true
 }
+
+// ---- run_readonly_commands：批量形态 ----
+
+// maxBatchCommands 单批命令上限：多命令面板一次会话收口（一条 SSH 连接、一批
+// 定界符切分），超上限拒绝——批越大总预算被 min(timeout×N, 60s) 摊得越薄。
+const maxBatchCommands = 10
+
+// execMultiFn 批量执行槽位（可注入）：与 execSingleFn 同构，一次连接跑整批，
+// 返回逐命令 stdout。总预算 min(timeout×N, 60s) 由 Batch/BatchLocal 内核钳制。
+var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string, error) {
+	if isLocalFn(host) {
+		return sshx.BatchLocal(host, scripts, timeoutSec), nil
+	}
+	conn, err := dialFn(host, timeoutSec)
+	if err != nil {
+		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
+	}
+	defer func() { _ = conn.Close() }()
+	return conn.Batch(host, scripts, timeoutSec, sshx.BatchDelim)
+}
+
+// runReadonlyBatchPayload 批量形态：results 与入参命令一一对应。
+type runReadonlyBatchPayload struct {
+	Results []runReadonlyPayload `json:"results"`
+}
+
+// readonlyBatchHandler run_readonly_commands：全量受审（任一被拒整批拒绝并给
+// 出序号）→ 逐条拼标记后缀 → 单连接整批执行 → 逐条解析退出码与截断。
+// 整批超时（内核错误含 "timed out"）时无部分输出可用（Batch 超时丢弃已收
+// stdout），如实回 timed_out 形态。
+func readonlyBatchHandler() server.ToolHandlerFunc {
+	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		host, err := req.RequireString("host")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		cmds, err := req.RequireStringSlice("commands")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if len(cmds) == 0 || len(cmds) > maxBatchCommands {
+			return mcp.NewToolResultText(errText(fmt.Sprintf(
+				"commands must contain 1-%d entries, got %d", maxBatchCommands, len(cmds)))), nil
+		}
+		for i, c := range cmds {
+			if verr := validateReadonly(c); verr != nil {
+				return mcp.NewToolResultText(errText(fmt.Sprintf("commands[%d] %v", i, verr))), nil
+			}
+		}
+		timeout := 30
+		if ts := strings.TrimSpace(req.GetString("timeout_seconds", "")); ts != "" {
+			n, perr := strconv.Atoi(ts)
+			if perr != nil {
+				return mcp.NewToolResultText(errText("invalid timeout_seconds (integer 5-60 expected)")), nil
+			}
+			timeout = min(max(n, 5), 60)
+		}
+		scripts := make([]string, len(cmds))
+		for i, c := range cmds {
+			scripts[i] = strings.TrimSpace(c) + "; echo; echo " + rcMarker + "$?"
+		}
+		outs, xerr := execMultiFn(host, scripts, timeout)
+		if xerr != nil {
+			if strings.Contains(xerr.Error(), "timed out") {
+				return mcp.NewToolResultText(errText(fmt.Sprintf(
+					"batch timed out (budget = min(%ds×%d, 60s) shared across the batch, partial output is not recoverable — split the batch or lower per-command timeout)",
+					timeout, len(cmds)))), nil
+			}
+			return mcp.NewToolResultText(errText(xerr.Error())), nil
+		}
+		results := make([]runReadonlyPayload, 0, len(cmds))
+		for i, c := range cmds {
+			out := ""
+			if i < len(outs) {
+				out = outs[i]
+			}
+			exitCode, out := parseRCMarker(out)
+			out, truncated := tailCap(out)
+			results = append(results, runReadonlyPayload{
+				Command: strings.TrimSpace(c), Output: out, ExitCode: exitCode, Truncated: truncated,
+			})
+		}
+		return mcp.NewToolResultText(marshalStr(runReadonlyBatchPayload{Results: results})), nil
+	}
+}

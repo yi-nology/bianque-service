@@ -162,4 +162,16 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithString("timeout_seconds", mcp.DefaultString("30"),
 			mcp.Description("per-run budget in seconds, clamped to 5-60 (default 30)")),
 	), readonlyHandler())
+
+	// 批量形态：多命令面板（如五面板例检）一次 SSH 会话收口，逐命令独立
+	// 受审/退出码/截断；任一被拒整批拒绝。单命令场景仍用 run_readonly_command。
+	r.Add(mcp.NewTool("run_readonly_commands",
+		serverkit.ReadOnly(),
+		mcp.WithDescription(`Batch variant of run_readonly_command: run 1-10 vetted read-only pipelines in ONE SSH session (same allowlist & injection guard; whole batch is rejected if any command fails vetting, with the offending index). Each result carries its own exit_code and tail-capped output. Shared budget = min(timeout_seconds x N, 60s) — on overall timeout no partial output is recoverable, so keep panels <=6 commands or split. Prefer this over N single calls when the command list is known upfront.`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithArray("commands", mcp.Required(),
+			mcp.WithStringItems(mcp.Description("read-only pipeline, same vetting rules as run_readonly_command"))),
+		mcp.WithString("timeout_seconds", mcp.DefaultString("30"),
+			mcp.Description("per-command budget in seconds, clamped to 5-60 (default 30); total = min(xN, 60s)")),
+	), readonlyBatchHandler())
 }

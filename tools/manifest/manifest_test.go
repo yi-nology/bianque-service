@@ -46,7 +46,7 @@ func TestAllServersManifest(t *testing.T) {
 		tools   int
 	}{
 		"a2a":                {"0.1.0", 2},
-		"ask-ops":            {"0.1.0", 11},
+		"ask-ops":            {"0.1.0", 12},
 		"terminal-assistant": {"0.1.0", 8},
 		"security-assistant": {"0.1.0", 12},
 		"script-assistant":   {"0.1.0", 2},

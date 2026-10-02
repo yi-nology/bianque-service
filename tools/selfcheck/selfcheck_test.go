@@ -13,8 +13,8 @@ func TestChecksAskOpsPublicItems(t *testing.T) {
 		byName[c.Name] = c
 	}
 	c, ok := byName["tools_registered"]
-	if !ok || !c.OK || !strings.Contains(c.Detail, "11 tools") {
-		t.Fatalf("ask-ops tools_registered 应 11 工具 ok，got %+v", c)
+	if !ok || !c.OK || !strings.Contains(c.Detail, "12 tools") {
+		t.Fatalf("ask-ops tools_registered 应 12 工具 ok，got %+v", c)
 	}
 	if c, ok := byName["ssh_config_dir"]; !ok || !c.OK {
 		t.Fatalf("ssh_config_dir 缺失或失败: %+v", c)

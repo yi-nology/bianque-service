@@ -1,9 +1,10 @@
 # 扁鹊架构治理策略（批次四十六，对标 ZCode architecture-policy.yaml）
 #
 # 双面设计：本文件既是「声明面」（模块清单 + 依赖方向 + owner，供人阅读与 AI 对齐），
-# 也是「可执行面」（rules 段由 scripts/arch-check.py 逐条执行，`make architecture-check`
-# 门禁；违反即非零退出）。规则必须与仓库事实一致——新增例外走 exceptions 显式登记，
-# 不做静默豁免。
+# 也是「可执行面」（rules 段由 cmd/archcheck 逐条执行，`make architecture-check`
+# 门禁；违反即非零退出）。正则一律 RE2 语法（Go regexp 原生，不支持 (?!...)——
+# 负向前置用 negative_follow 结构化表达）。规则必须与仓库事实一致——新增例外走
+# exceptions 显式登记，不做静默豁免。
 #
 # 纪律（AGENTS.md 同源）：
 #   - 提交前跑 `make architecture-check`（增量心智：改了哪个模块就看哪条规则）；
@@ -58,7 +59,7 @@ modules:
     owner: console
     managed: true
 
-# ── 可执行规则（scripts/arch-check.py 逐条执行；ignore_test = 跳过 _test.go）──
+# ── 可执行规则（cmd/archcheck 逐条执行；ignore_test = 跳过 _test.go）──
 rules:
   - id: model-zero-internal
     desc: 纯数据层零内部导入
@@ -71,7 +72,10 @@ rules:
     scope: [internal/repo]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine/(?!statemachine/)|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)/"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine/|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)/"
+    negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine/ 豁免
+      - anchor: engine/
+        forbid_follow: statemachine/
   - id: engine-no-service
     desc: 编排引擎不得依赖业务服务层（测试文件豁免）
     scope: [internal/engine]
@@ -95,7 +99,7 @@ rules:
     scope: [web/src]
     include: ["*.ts", "*.tsx"]
     ignore_test: true
-    forbid_call_regex: "(?<![.\\w])fetch\\("
+    forbid_call_regex: "(^|[^.\\w])fetch\\(" # RE2 无后顾断言：行首或非 ./字元 前缀的裸 fetch(
     allow_paths:
       - web/src/api/
       - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）

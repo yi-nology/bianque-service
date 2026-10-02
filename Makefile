@@ -42,7 +42,7 @@ build-console: console-build ## 编译本机二进制（内嵌 React 控制台�
 	$(EXPORT) CGO_ENABLED=0 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
 
 architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
-	python3 scripts/arch-check.py $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
+	go run ./cmd/archcheck $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
 
 verify: fmt-check vet lint architecture-check web-test ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 

@@ -322,3 +322,81 @@ func TestTailCapBytes(t *testing.T) {
 		t.Fatalf("应对齐行首只保完整尾行, got %q", got)
 	}
 }
+
+// ---- run_readonly_commands 批量形态 ----
+
+func withExecMulti(t *testing.T, outs []string, err error) *[][]string {
+	t.Helper()
+	got := new([][]string)
+	prev := execMultiFn
+	execMultiFn = func(_ string, scripts []string, _ int) ([]string, error) {
+		*got = append([][]string(nil), scripts)
+		return outs, err
+	}
+	t.Cleanup(func() { execMultiFn = prev })
+	return got
+}
+
+func TestReadonlyBatchHandler(t *testing.T) {
+	got := withExecMulti(t, []string{"used:1G\n\n__BQ_RC_0\n", "no keys\n\n__BQ_RC_0\n"}, nil)
+	text, isErr := callTool(t, readonlyBatchHandler(), map[string]any{
+		"host": "localhost",
+		"commands": []any{"redis-cli INFO memory", "redis-cli DBSIZE"},
+	})
+	if isErr {
+		t.Fatalf("应非 isError: %s", text)
+	}
+	var p struct {
+		Results []runReadonlyPayload `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(text), &p); err != nil || len(p.Results) != 2 {
+		t.Fatalf("results 形态不符: %s", text)
+	}
+	if p.Results[0].Output != "used:1G" || p.Results[1].Output != "no keys" {
+		t.Fatalf("逐命令输出不符: %+v", p.Results)
+	}
+	if p.Results[0].ExitCode == nil || *p.Results[0].ExitCode != 0 {
+		t.Fatalf("逐命令 exit_code 应 0: %+v", p.Results)
+	}
+	if len(*got) != 1 || len((*got)[0]) != 2 {
+		t.Fatalf("应单连接整批执行 2 条: %v", *got)
+	}
+	if !strings.HasPrefix((*got)[0][0], "redis-cli INFO memory; echo; echo __BQ_RC_$?") {
+		t.Fatalf("脚本形态不符: %q", (*got)[0][0])
+	}
+}
+
+func TestReadonlyBatchRejectCarriesIndex(t *testing.T) {
+	withExecMulti(t, nil, nil)
+	text, isErr := callTool(t, readonlyBatchHandler(), map[string]any{
+		"host":     "localhost",
+		"commands": []any{"df -h", "rm -rf /"},
+	})
+	if isErr {
+		t.Fatalf("业务拒绝应 isError=false: %s", text)
+	}
+	if !strings.Contains(text, "commands[1]") || !strings.Contains(text, `"error"`) {
+		t.Fatalf("应带序号拒绝: %s", text)
+	}
+}
+
+func TestReadonlyBatchSizeLimit(t *testing.T) {
+	eleven := make([]any, 11)
+	for i := range eleven {
+		eleven[i] = "df -h"
+	}
+	text, _ := callTool(t, readonlyBatchHandler(), map[string]any{"host": "localhost", "commands": eleven})
+	if !strings.Contains(text, "1-10") {
+		t.Fatalf("应拒超上限: %s", text)
+	}
+}
+
+func TestReadonlyBatchTimeout(t *testing.T) {
+	withExecMulti(t, nil, errors.New("SSH batch to h failed: timed out"))
+	text, _ := callTool(t, readonlyBatchHandler(), map[string]any{
+		"host": "localhost", "commands": []any{"df -h", "du -x /var"},
+	})
+	if !strings.Contains(text, "batch timed out") || !strings.Contains(text, `"error"`) {
+		t.Fatalf("应回整批超时错误: %s", text)
+	}
+}

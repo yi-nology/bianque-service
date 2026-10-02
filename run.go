@@ -11,9 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/data/timertask"
@@ -23,13 +21,10 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/agentkit/obsx"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/hertz/health"
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/mark3labs/mcp-go/client/transport"
 
@@ -37,13 +32,10 @@ import (
 	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
-	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
@@ -51,21 +43,17 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
-	"git.enjoye.top/enjoydream/bianque/internal/im"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/search"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"gorm.io/gorm"
 
 	"github.com/cloudwego/eino/components/tool"
-	hertzapp "github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/app/server"
 )
 
 // buildRunner Runner 构造唯一出口（boot 与 reload-rebuild 共用）。overrides 在 boot 时
@@ -454,80 +442,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	builtinRegistry := map[string]tool.BaseTool{"script_validate": scriptValidate}
 	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
 
-	// 知识检索（rag.backend 选择：local=TF-IDF 零依赖 / milvus=向量语义检索）。
-	// milvus 配置不全或连接失败 → 回退 local 并告警——检索面永不因向量面缺失而禁用
-	//（2026-09-28 Milvus 解禁批；此前 pending 关账由用户拍板解禁）。
-	var kb rag.KnowledgeService
-	var kbMilvus *rag.MilvusStore
-	var kbLocal *rag.Local
-	embedCfg := cfg.RAG.Embedding
-	embedReady := embedCfg.BaseURL != "" && embedCfg.APIKeyEnv != "" && embedCfg.Model != "" && embedCfg.Dim > 0
-	if strings.EqualFold(cfg.RAG.Backend, "milvus") {
-		if !embedReady {
-			log.Warnf("rag.backend=milvus 但 rag.embedding 配置不全（base_url/api_key_env/model/dim），回退 local TF-IDF")
-		} else if ms, err := rag.NewMilvusStore(context.Background(), rag.MilvusConfig{
-			Address:    cfg.RAG.Milvus.Address,
-			Collection: cfg.RAG.Milvus.Collection,
-		}, rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim)); err != nil {
-			log.Warnf("Milvus 连接失败（%s），回退 local TF-IDF: %v", cfg.RAG.Milvus.Address, err)
-		} else {
-			kbMilvus = ms
-			kb = ms
-			log.Infof("知识检索后端: milvus addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
-		}
-	}
-	if kb == nil {
-		if l, err := rag.NewLocal(cfg.Knowledge.Dir); err == nil {
-			kb = l
-			kbLocal = l
-			log.Infof("知识检索后端: local dir=%s", cfg.Knowledge.Dir)
-		} else {
-			log.Warnf("知识库初始化失败（检索面禁用）: dir=%s err=%v", cfg.Knowledge.Dir, err)
-		}
-	}
-	if kb != nil {
-		kbTool := kb.AsTool()
-		if kbTool != nil {
-			builtinRegistry["search_knowledge"] = kbTool
-			builtin["platform/knowledge-base"] = []tool.BaseTool{kbTool}
-		}
-	}
-	// milvus 首轮全量索引：异步不阻塞启动（embedding 逐文件网络调用，量随知识面增长）
-	// local 后端的飞轮重扫接线（修 2026-10-01）：此前 kbRescanFn 只在 milvus 分支装配，
-	// local 归档后仅靠检索期 10 分钟惰性重扫——新文档最长 10 分钟不可检索，K2 类
-	// 「归档→立即可检」契约在缺省后端下形同虚设。
-	kbRescanFn := func() {}
-	var kbIndexFilesFn func(files []string) // nil=local（走 Rescan 全量重建）；注释契约见 background.go rescan 闭包
-	if kbLocal != nil {
-		kbRescanFn = kbLocal.Rescan
-	}
-	if kbMilvus != nil {
-		kbRescanFn = func() { rescanMilvusIndex(kbMilvus, cfg.Knowledge.Dir, log) }
-		kbIndexFilesFn = func(files []string) {
-			for _, f := range files {
-				content, err := os.ReadFile(filepath.Join(cfg.Knowledge.Dir, filepath.FromSlash(f)))
-				if err != nil {
-					continue
-				}
-				if ierr := kbMilvus.Index(context.Background(), f, string(content)); ierr != nil {
-					log.Warnf("milvus 增量索引失败: file=%s err=%v", f, ierr)
-				}
-			}
-		}
-		go kbRescanFn()
-	}
-	// P5 概念类兜底检索（SearXNG 自建实例；base_url 空=关闭，概念类走引导话术降级——
-	// 不注入工具、不派发节点）。必须在 WithBuiltinTools 之前装配。
-	var websearchSvc search.Service
-	if cfg.WebSearch.BaseURL != "" {
-		ws := search.NewSearxng(cfg.WebSearch.BaseURL, cfg.WebSearch.Timeout.Std())
-		ws.DefaultTopK = cfg.WebSearch.TopK
-		wsTool := ws.AsTool()
-		builtinRegistry["web_search"] = wsTool
-		builtin["platform/websearch"] = []tool.BaseTool{wsTool}
-		websearchSvc = ws
-		log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
-	}
+	// 知识检索（rag.backend 选型/回退语义/重扫飞轮接线见 run_knowledge.go）。
+	kbp := setupKnowledgeBackend(cfg, log)
+	kb := kbp.KB
+	registerKnowledgeTool(kb, builtin, builtinRegistry)
+	kbRescanFn := kbp.Rescan
+	kbIndexFilesFn := kbp.IndexFiles // nil=local（走 Rescan 全量重建）；注释契约见 background.go rescan 闭包
+	// P5 概念类兜底检索（SearXNG；装配见 run_knowledge.go，须在 WithBuiltinTools 之前）。
+	websearchSvc := setupWebSearch(cfg, log, builtin, builtinRegistry)
 	// 分层记忆平面（批次八十，对标 Octop octop-memory）：管理/召回/蒸馏同一服务；
 	// memory_search 平台工具无条件注册（库空时返回未检索到，不构成噪音面），授予面
 	// 由 seed 声明控制哪些专家可见。
@@ -626,17 +548,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if instanceID == "" {
 		instanceID, _ = os.Hostname()
 	}
-	if cfg.Approval.Secret == "bianque-cluster-secret" {
-		log.Warnf("approval.secret 使用仓库示例值：仅限本机联调；生产部署必须经 BQ_APPROVAL_SECRET 环境变量注入真实密钥")
-	}
-	// 其余示例密钥同源告警（2026-09-22 安全批：仓库里的 e2e 示例值被原样带上生产，
-	// 等于把 JWT 伪造/告警伪造能力公开）。
-	if strings.HasPrefix(cfg.Auth.JWTSecret, "e2e-only-") {
-		log.Warnf("auth.jwt_secret 使用仓库 e2e 示例值：任何拿到仓库的人可自签 admin token；生产必须经 BQ_JWT_SECRET 注入真实密钥")
-	}
-	if cfg.Alert.WebhookToken == "e2e-local-alert-token" {
-		log.Warnf("alert.webhook_token 使用仓库 e2e 示例值：任何拿到仓库的人可伪造告警触发诊断链；生产必须注入真实 token")
-	}
+	warnInsecureSecrets(cfg, log)
 	// 定价表（可选）：conf llm.pricing → llm_usage 落库时计价并累加会话 cost_usd。
 	pricing := make(map[string]scheduler.ModelPricing, len(cfg.LLM.Pricing))
 	for name, p := range cfg.LLM.Pricing {
@@ -661,9 +573,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 		Attachments: attSvc,
-		PolicyGate: policyGate,
+		PolicyGate:  policyGate,
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
-		Search:     websearchSvc, Plug: snap.Plug,
+		Search:      websearchSvc, Plug: snap.Plug,
 		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
@@ -892,7 +804,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// cluster=RedisBackend（集群定时器，ZSet 分片 + Lua 原子 claim 多副本单触发）。
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
-	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes) // 告警→链 conf 路由表（spec §13.2；重启生效）
+	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes)                                             // 告警→链 conf 路由表（spec §13.2；重启生效）
 	alertSvc.SetCorrelation(time.Duration(cfg.Alert.CorrelateWindow), cfg.Alert.ChangeSources) // 关联降噪+变更关联（批次九十一；窗口 0/名单空=关）
 	alertSvc.SetLog(log)
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
@@ -900,27 +812,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	chainsSvc.SetRefresher(experts.Resync)
 	// 专家名册链反向血缘（spec 2026-09-30-chain-skill-pin §4.2）：包链（快照）+ 启用
 	// 自定义链（模板表）两源聚合 expert slug → 引用链清单；停用链自动出列。
-	experts.SetChainRefs(func() map[string][]string {
-		out := map[string][]string{}
-		for slug, ch := range snapStore.Load().Chains {
-			agents.WalkChainSteps(ch.Steps, func(st agents.ChainStep) {
-				if agents.ChainStepType(st) == "agent" && st.Agent != "" {
-					out[st.Agent] = append(out[st.Agent], slug)
-				}
-			})
-		}
-		for slug, ch := range chainsSvc.EnabledChainDefs(rootCtx) {
-			agents.WalkChainSteps(ch.Steps, func(st agents.ChainStep) {
-				if agents.ChainStepType(st) == "agent" && st.Agent != "" {
-					out[st.Agent] = append(out[st.Agent], slug)
-				}
-			})
-		}
-		for k := range out {
-			sort.Strings(out[k])
-		}
-		return out
-	})
+	experts.SetChainRefs(chainRefsFunc(rootCtx, chainsSvc))
 	// 告警→链路由只读面数据源（conf 快照；改规则重启生效——DB 化热更另批）。
 	chainsSvc.SetAlertRoutes(func() []conf.AlertChainRoute { return cfg.Alert.ChainRoutes })
 	// 工具存在性（⚠ 级警告）与试调（单节点 dry-run）：合成请求走 InvokeTool 单点出口
@@ -928,23 +820,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	chainsSvc.SetToolExists(rnr.ToolAvailable)
 	// 钉技能校验缝（spec 2026-09-30-chain-skill-pin）：快照技能库做存在性/版本（阻断），
 	// 专家有效技能集（文件基座 ⊕ 页面挂摘覆盖）做未挂提示（⚠ 建议）。
-	chainsSvc.SetSkillCheck(func(agentSlug string, ref agents.SkillRef) string {
-		snap := snapStore.Load()
-		if snap == nil || snap.Skills == nil {
-			return ""
-		}
-		var attached []string
-		if def, ok := snap.Reg.Get(agentSlug); ok {
-			attached = def.Skills
-			if attached == nil {
-				attached = []string{} // 在册零技能=空集检查（nil 哨兵=不在册跳过）
-			}
-			if list, o := snap.SkillsOverride[agentSlug]; o {
-				attached = list
-			}
-		}
-		return agents.ChainSkillProblem(snap.Skills, attached, ref)
-	})
+	chainsSvc.SetSkillCheck(skillCheckFunc())
 	chainsSvc.SetToolInvoker(func(ctx context.Context, server, name, argsJSON, host string) (string, error) {
 		return rnr.InvokeTool(ctx, runner.RunRequest{
 			AgentSlug: "workflow/custom/tool-probe", SessionID: "probe-" + time.Now().Format("0102150405"),
@@ -977,83 +853,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Infof("自动化调度已启用（单机定时器）")
 	}
 
-	// ── HTTP ──
-	// 读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；2026-09-22 安全批）。不设
-	// WriteTimeout：SSE 事件流是长响应，按响应起点计的写超时会掐断心跳正常的流。
-	h := server.Default(
-		server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),
-		server.WithReadTimeout(30*time.Second),
-		server.WithIdleTimeout(120*time.Second),
-		server.WithMaxHeaderBytes(1<<20),
-	)
-	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
-		ServiceName: "bianque",
-		SkipPaths:   []string{"/metrics", "/ping", "/health", "/console"},
-	}) {
-		h.Use(m)
-	}
-	// 安全响应头（全局）：nosniff/防点击劫持/引用策略 + 基础 CSP。API 响应上 CSP 无效
-	// 但无害（浏览器只在 HTML 导航时执行）。
-	h.Use(func(ctx context.Context, c *hertzapp.RequestContext) {
-		c.Header("X-Content-Type-Options", "nosniff")
-		c.Header("X-Frame-Options", "DENY")
-		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
-		c.Header("Content-Security-Policy",
-			"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "+
-				"img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:")
-		c.Next(ctx)
-	})
-	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
-	h.Use(authn.Middleware())
-	// 访问行为日志（spec 2026-09-21-identity-isolation-accesslog §6）：须挂 auth 之后
-	//（身份取自其上下文注入）；异步批量落库。AddResource 注册在下方 hertz/db 之后——
-	// 逆序关停 = hertz 排空在途请求 → flush 尾批 → 才关 DB。
-	var accessLogger *accesslog.Logger
-	if cfg.AccessLogOn() {
-		accessLogger = accesslog.New(db, trustedNets)
-		accessLogger.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
-		h.Use(accessLogger.Middleware())
-		log.Infof("访问行为日志已启用（保留 %d 天）", cfg.AccessLog.RetentionDays)
-	}
-	bianqueconsole.Register(h, webDist())
-	// 健康检查：db 基础项 + 工具面（mcp-tools：command 模式 server 逐个跑本地 selfcheck，
-	// TTL 缓存；url 模式/disabled 跳过）——工具面坏了在 /health 直接显形，不必等首次诊断调用踩雷。
-	// selfcheck:false（第三方 MCP 二进制如 k8sgpt serve --mcp 无 selfcheck 子命令）在此
-	// 预过滤——可用性降级为首次 tools/list 懒探测，不判死 /health。
-	selfcheckCfgs := make(map[string]conf.MCPServer, len(cfg.MCP.Servers))
-	for name, sc := range cfg.MCP.Servers {
-		if sc.DoSelfcheck() {
-			selfcheckCfgs[name] = sc
-		}
-	}
-	healthCheckers := []*health.Checker{health.NamedDBChecker("db", sqlDB)}
-	// url 模式 server 探活（批次五十三续，接 agentkit PingHealth）：selfcheck 子命令
-	// 仅限本地二进制，url server（k8sgpt 等）此前完全无健康检查——崩溃后 /health
-	// 依旧全绿（无声死亡），靠首次诊断踩雷才暴露。强制建连+tools/list 实测。
-	var urlServers []string
-	for name, sc := range effectiveMCP {
-		if sc.IsEnabled() && sc.URL != "" {
-			urlServers = append(urlServers, name)
-		}
-	}
-	if len(urlServers) > 0 && pool != nil {
-		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-url",
-			mcpclient.PingHealth(pool, urlServers, time.Minute, time.Now)))
-	}
-	if len(selfcheckCfgs) > 0 {
-		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
-			mcpclient.SelfcheckHealth(selfcheckCfgs, time.Minute, time.Now)))
-	} else if len(cfg.MCP.Dropped) > 0 {
-		// 工具面「整体剔除」是最坏形态：不注册检查项时 /health 只剩 db 全绿，恰恰掩盖
-		// 故障（2026-09-20 真 LLM 评测三连挂的根因）——显式注册恒失败项，让缺失在探活
-		// 直接显形，等首次诊断踩雷才暴露。
-		dropped := strings.Join(cfg.MCP.Dropped, "、")
-		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
-			func(ctx context.Context) error {
-				return fmt.Errorf("0 个 MCP server 可用（启动时 env 展开为空被剔除: %s）；修复: export BQ_TOOLS_BIN=<bianque-tools> 等引用变量后重启", dropped)
-			}))
-	}
-	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
+	// ── HTTP ──（hertz 构造/中间件栈/安全头/鉴权/访问日志/健康检查见 run_http.go；
+	// 逆序关停契约的 AddResource 注册仍在下方原位。）
+	h, accessLogger := buildHTTPServer(rootCtx, cfg, log, authn, trustedNets, db, sqlDB, effectiveMCP, pool)
 	// 总览页 LLM 形态动态查询：模型链热换装后总览页即时跟随（不再吃构造期快照）。
 	overviewSvc := service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc,
 		service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")})
@@ -1076,34 +878,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetTeams(teamsSvc)
 	credSvc.SetTeams(teamsSvc)
 
-	// MCP Server 形态（批次九十六，G6）：缺省硬关；enabled 而 token 空=启动失败
-	//（裸奔 MCP=任意内网进程可建会话烧 token）。工具全走 service 治理链（机器身份）。
-	var mcpSrv *mcpserver.Server
-	if cfg.McpServer.Enabled {
-		if cfg.McpServer.Token == "" {
-			return fmt.Errorf("mcp_server.enabled 但 token 为空（裸奔 MCP 拒绝启动；配置 mcp_server.token 或 BQ_MCP_SERVER_TOKEN）")
-		}
-		addr := cfg.McpServer.Addr
-		if addr == "" {
-			addr = "127.0.0.1:8976"
-		}
-		mcpSrv = mcpserver.New(sessions, memorySvc, mcpserver.Config{Token: cfg.McpServer.Token, Addr: addr})
-		mcpAddr := addr
-		app.GoBackground("mcp-server", func(ctx context.Context) {
-			log.Warnf("MCP Server 形态已开启，监听 %s（工具 6 个，token 鉴权）", mcpAddr)
-			if err := mcpSrv.Start(); err != nil {
-				log.Errorf("MCP Server 退出: %v（端口占用/配置变化后需重启）", err)
-			}
-		})
+	// MCP Server 形态（批次九十六，G6；拉起细节见 run_http.go startMCPServerForm）。
+	if _, err := startMCPServerForm(cfg, app, log, sessions, memorySvc); err != nil {
+		return err
 	}
 
 	// OIDC 登录客户端（批次九十二；三要素缺一=零行为）。AutoLink 指针三态：nil=缺省开。
 	oidcClient := bianqueauth.NewOidcClient(bianqueauth.OidcConfig{
 		Issuer: cfg.Auth.Oidc.Issuer, ClientID: cfg.Auth.Oidc.ClientID,
-		ClientSecret:   cfg.Auth.Oidc.ClientSecret,
-		Scopes:         cfg.Auth.Oidc.Scopes,
-		UsernameClaim:  cfg.Auth.Oidc.UsernameClaim,
-		AutoLink:       cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink,
+		ClientSecret:    cfg.Auth.Oidc.ClientSecret,
+		Scopes:          cfg.Auth.Oidc.Scopes,
+		UsernameClaim:   cfg.Auth.Oidc.UsernameClaim,
+		AutoLink:        cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink,
 		ConsoleRedirect: cfg.Auth.Oidc.ConsoleRedirect,
 	})
 	if err := users.SeedAdmin(rootCtx); err != nil {
@@ -1118,64 +904,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
 	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
-	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化）：回环调试件走
-	// conf/env 装配（BQ_IM_LOOPBACK=1），真实通道（lark）以 bq_im_channel 表单源——
-	// 启动时 yaml im.channels 一次性幂等 seed（env 凭证顺手密封搬家），控制台 IM 页
-	// 增删改启停，写后 Resync 动态生效。装包≠开洞：全空时不拉起平面。
-	var imLoop *im.LoopbackChannel
-	var imMgr *im.Manager
-	imSvc := service.NewImSvc(db, nil, nil, credStore, bus)
-	imDBRows, _ := repo.ListImChannels(rootCtx, db)
-	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(cfg.IM.Channels) > 0 || len(imDBRows) > 0 {
-		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db, attSvc))
-		if cfg.IM.Loopback {
-			imLoop = im.NewLoopback("loopback")
-			imMgr.Register(imLoop, im.ChannelDefaults{Entry: "incident", Host: "localhost"})
-			log.Infof("IM 回环通道已启用（im.loopback）：POST /api/v1/im/loopback/inject")
-		}
-		if cfg.IM.LoopbackMember {
-			// 群路由 member 档回环（批次八十五）：与 loopback 同实例并存，e2e 双态验证。
-			imLoopM := im.NewLoopback("loopback-m")
-			imMgr.Register(imLoopM, im.ChannelDefaults{Entry: "incident", Host: "localhost", GroupRouting: "member"})
-			log.Infof("IM 回环通道（member 档）已启用：通道 loopback-m")
-		}
-		imSvc = service.NewImSvc(db, imMgr, imLoop, credStore, bus)
-		for _, imch := range cfg.IM.Channels {
-			switch imch.Kind {
-			case "loopback":
-				if !imch.Enabled {
-					continue
-				}
-				imMgr.Register(im.NewLoopback(imch.ID), im.ChannelDefaults{
-					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
-					GroupRouting: imch.GroupRouting,
-				})
-				log.Infof("IM 回环通道（配置驱动）已装配: %s（群路由 %s）", imch.ID, imch.GroupRouting)
-			default:
-				// lark 等真实通道走 DB seed+Resync（下方）；其余 kind 由 DesiredSpecs
-				// 以占位失败通道显形，不再 conf 直装配（批次九十三）。
-			}
-		}
-		imSvc.SetResync(func() error {
-			specs, err := imSvc.DesiredSpecs(rootCtx)
-			if err != nil {
-				return err
-			}
-			imMgr.Resync(rootCtx, specs)
-			return nil
-		})
-		if len(cfg.IM.Channels) > 0 {
-			imSvc.SyncFromConf(rootCtx, cfg.IM.Channels) // yaml 一次性 seed（幂等）
-		}
-		if err := imSvc.ResyncNow(); err != nil {
-			log.Errorf("IM 通道首拉对账失败: %v", err)
-		}
-		app.GoBackground("im-channels", func(ctx context.Context) {
-			if err := imMgr.Run(ctx); err != nil && ctx.Err() == nil {
-				log.Errorf("IM 通道平面退出: %v", err)
-			}
-		})
-	}
+	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
+	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)
 
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
@@ -1249,97 +979,16 @@ func budgetConf(p *int) int {
 	return *p
 }
 
-// milvusIndexMaxFiles 单轮重索引文件上限（按修改时间取最近）。
-const milvusIndexMaxFiles = 500
-
-// rescanMilvusIndex Milvus 后端的知识目录全量重索引（对标 Local.Rescan 语义）：
-// 遍历 knowledge 目录全部 .md（含 cases/），逐文件 Index（幂等：文件内先删后写）。
-// 文件名语义与 Local 对齐（相对 knowledge 根的路径，检索结果 Metadata["file"] 同形）。
-// embedding 是逐文件网络调用——文件多时耗时线性增长，调用方自行决定同步/异步。
-func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
-	if ms == nil || dir == "" {
-		return
+// warnInsecureSecrets 示例密钥同源告警（2026-09-22 安全批：仓库里的 e2e 示例值被原样
+// 带上生产，等于把 JWT 伪造/告警伪造能力公开）。
+func warnInsecureSecrets(cfg *conf.Config, log logx.Logger) {
+	if cfg.Approval.Secret == "bianque-cluster-secret" {
+		log.Warnf("approval.secret 使用仓库示例值：仅限本机联调；生产部署必须经 BQ_APPROVAL_SECRET 环境变量注入真实密钥")
 	}
-	// 上限保护（pending「案例量>500 再启」同阈值语义）：embedding 是逐文件网络调用，
-	// 知识面无限增长会把全量重索引拖成小时级+真金成本——超限按修改时间取最近 N 个，
-	// 更旧的不入向量面（Local TF-IDF 仍全量覆盖，两面互补）。
-	type candidate struct {
-		rel string
-		mod time.Time
+	if strings.HasPrefix(cfg.Auth.JWTSecret, "e2e-only-") {
+		log.Warnf("auth.jwt_secret 使用仓库 e2e 示例值：任何拿到仓库的人可自签 admin token；生产必须经 BQ_JWT_SECRET 注入真实密钥")
 	}
-	var cands []candidate
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil //nolint:nilerr // 单文件不可读跳过继续（与 Local.Rescan 同语义）
-		}
-		rel, rerr := filepath.Rel(dir, path)
-		if rerr != nil {
-			return nil //nolint:nilerr
-		}
-		if info, ierr := d.Info(); ierr == nil {
-			cands = append(cands, candidate{rel: filepath.ToSlash(rel), mod: info.ModTime()})
-		} else {
-			cands = append(cands, candidate{rel: filepath.ToSlash(rel)})
-		}
-		return nil //nolint:nilerr
-	})
-	if err != nil {
-		log.Warnf("milvus 全量重索引遍历失败: dir=%s err=%v", dir, err)
-		return
+	if cfg.Alert.WebhookToken == "e2e-local-alert-token" {
+		log.Warnf("alert.webhook_token 使用仓库 e2e 示例值：任何拿到仓库的人可伪造告警触发诊断链；生产必须注入真实 token")
 	}
-	if len(cands) > milvusIndexMaxFiles {
-		sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
-		log.Warnf("milvus 索引面截断: 共 %d 个文档，按修改时间取最近 %d 个（其余由 Local TF-IDF 覆盖）",
-			len(cands), milvusIndexMaxFiles)
-		cands = cands[:milvusIndexMaxFiles]
-	}
-	// 并发 2（实测 8 路触发 Milvus gRPC RateLimiter 拒绝 Flush）：摊总时长又不触限；
-	// 失败退避重试 3 次（限流是瞬时拒绝，retry 即成功）。
-	var mu sync.Mutex
-	n, fail := 0, 0
-	sem := make(chan struct{}, 2)
-	var wg sync.WaitGroup
-	for _, c := range cands {
-		wg.Add(1)
-		go func(c struct {
-			rel string
-			mod time.Time
-		}) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			content, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
-			if rerr != nil {
-				mu.Lock()
-				fail++
-				mu.Unlock()
-				return
-			}
-			var ierr error
-			for attempt := 0; attempt < 3; attempt++ {
-				if attempt > 0 {
-					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond) // 1s/2s 退避
-				}
-				ierr = ms.Index(context.Background(), c.rel, string(content))
-				if ierr == nil {
-					break
-				}
-				if !strings.Contains(ierr.Error(), "rate limit") {
-					break // 非限流错误不重试
-				}
-			}
-			if ierr != nil {
-				log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
-				mu.Lock()
-				fail++
-				mu.Unlock()
-				return
-			}
-			mu.Lock()
-			n++
-			mu.Unlock()
-		}(c)
-	}
-	wg.Wait()
-	log.Infof("milvus 全量重索引完成: dir=%s ok=%d fail=%d", dir, n, fail)
 }

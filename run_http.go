@@ -1,0 +1,136 @@
+// run_http.go — HTTP 服务装配（自 run.go 拆出）：hertz 构造/中间件栈/安全响应头/鉴权/
+// 访问日志/控制台注册/健康检查项，另收 MCP Server 形态拉起。
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"git.enjoye.top/enjoydream/ekit/bootstrap"
+	"git.enjoye.top/enjoydream/ekit/hertz/health"
+	mw "git.enjoye.top/enjoydream/ekit/middleware"
+	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+)
+
+// buildHTTPServer HTTP 服务装配：读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；
+// 2026-09-22 安全批）。不设 WriteTimeout：SSE 事件流是长响应，按响应起点计的写超时
+// 会掐断心跳正常的流。访问行为日志（spec 2026-09-21-identity-isolation-accesslog §6）
+// 须挂 auth 之后（身份取自其上下文注入）；异步批量落库——AddResource 注册在调用方
+// （hertz/db 之后，逆序关停 = hertz 排空在途请求 → flush 尾批 → 才关 DB）。
+func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger, authn *bianqueauth.Authenticator,
+	trustedNets []*net.IPNet, db *gorm.DB, sqlDB *sql.DB,
+	effectiveMCP map[string]conf.MCPServer, pool *agentkitmcp.Pool) (*server.Hertz, *accesslog.Logger) {
+	h := server.Default(
+		server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),
+		server.WithReadTimeout(30*time.Second),
+		server.WithIdleTimeout(120*time.Second),
+		server.WithMaxHeaderBytes(1<<20),
+	)
+	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
+		ServiceName: "bianque",
+		SkipPaths:   []string{"/metrics", "/ping", "/health", "/console"},
+	}) {
+		h.Use(m)
+	}
+	// 安全响应头（全局）：nosniff/防点击劫持/引用策略 + 基础 CSP。API 响应上 CSP 无效
+	// 但无害（浏览器只在 HTML 导航时执行）。
+	h.Use(func(ctx context.Context, c *app.RequestContext) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Header("Content-Security-Policy",
+			"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "+
+				"img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:")
+		c.Next(ctx)
+	})
+	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
+	h.Use(authn.Middleware())
+	var accessLogger *accesslog.Logger
+	if cfg.AccessLogOn() {
+		accessLogger = accesslog.New(db, trustedNets)
+		accessLogger.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
+		h.Use(accessLogger.Middleware())
+		log.Infof("访问行为日志已启用（保留 %d 天）", cfg.AccessLog.RetentionDays)
+	}
+	bianqueconsole.Register(h, webDist())
+	// 健康检查：db 基础项 + 工具面（mcp-tools：command 模式 server 逐个跑本地 selfcheck，
+	// TTL 缓存；url 模式/disabled 跳过）——工具面坏了在 /health 直接显形，不必等首次诊断调用踩雷。
+	// selfcheck:false（第三方 MCP 二进制如 k8sgpt serve --mcp 无 selfcheck 子命令）在此
+	// 预过滤——可用性降级为首次 tools/list 懒探测，不判死 /health。
+	selfcheckCfgs := make(map[string]conf.MCPServer, len(cfg.MCP.Servers))
+	for name, sc := range cfg.MCP.Servers {
+		if sc.DoSelfcheck() {
+			selfcheckCfgs[name] = sc
+		}
+	}
+	healthCheckers := []*health.Checker{health.NamedDBChecker("db", sqlDB)}
+	// url 模式 server 探活（批次五十三续，接 agentkit PingHealth）：selfcheck 子命令
+	// 仅限本地二进制，url server（k8sgpt 等）此前完全无健康检查——崩溃后 /health
+	// 依旧全绿（无声死亡），靠首次诊断踩雷才暴露。强制建连+tools/list 实测。
+	var urlServers []string
+	for name, sc := range effectiveMCP {
+		if sc.IsEnabled() && sc.URL != "" {
+			urlServers = append(urlServers, name)
+		}
+	}
+	if len(urlServers) > 0 && pool != nil {
+		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-url",
+			mcpclient.PingHealth(pool, urlServers, time.Minute, time.Now)))
+	}
+	if len(selfcheckCfgs) > 0 {
+		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
+			mcpclient.SelfcheckHealth(selfcheckCfgs, time.Minute, time.Now)))
+	} else if len(cfg.MCP.Dropped) > 0 {
+		// 工具面「整体剔除」是最坏形态：不注册检查项时 /health 只剩 db 全绿，恰恰掩盖
+		// 故障（2026-09-20 真 LLM 评测三连挂的根因）——显式注册恒失败项，让缺失在探活
+		// 直接显形，等首次诊断踩雷才暴露。
+		dropped := strings.Join(cfg.MCP.Dropped, "、")
+		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
+			func(ctx context.Context) error {
+				return fmt.Errorf("0 个 MCP server 可用（启动时 env 展开为空被剔除: %s）；修复: export BQ_TOOLS_BIN=<bianque-tools> 等引用变量后重启", dropped)
+			}))
+	}
+	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
+	return h, accessLogger
+}
+
+// startMCPServerForm MCP Server 形态（批次九十六，G6）：缺省硬关；enabled 而 token 空=
+// 启动失败（裸奔 MCP=任意内网进程可建会话烧 token）。工具全走 service 治理链（机器身份）。
+func startMCPServerForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
+	sessions *service.SessionSvc, memorySvc *service.MemorySvc) (*mcpserver.Server, error) {
+	if !cfg.McpServer.Enabled {
+		return nil, nil
+	}
+	if cfg.McpServer.Token == "" {
+		return nil, fmt.Errorf("mcp_server.enabled 但 token 为空（裸奔 MCP 拒绝启动；配置 mcp_server.token 或 BQ_MCP_SERVER_TOKEN）")
+	}
+	addr := cfg.McpServer.Addr
+	if addr == "" {
+		addr = "127.0.0.1:8976"
+	}
+	mcpSrv := mcpserver.New(sessions, memorySvc, mcpserver.Config{Token: cfg.McpServer.Token, Addr: addr})
+	mcpAddr := addr
+	app.GoBackground("mcp-server", func(ctx context.Context) {
+		log.Warnf("MCP Server 形态已开启，监听 %s（工具 6 个，token 鉴权）", mcpAddr)
+		if err := mcpSrv.Start(); err != nil {
+			log.Errorf("MCP Server 退出: %v（端口占用/配置变化后需重启）", err)
+		}
+	})
+	return mcpSrv, nil
+}

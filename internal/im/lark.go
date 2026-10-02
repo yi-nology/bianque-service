@@ -1,7 +1,7 @@
 // lark.go — 飞书通道（批次八十二）：WS 长连接收消息 + im/v1 回投——「出站连接型」
-// 首个真实通道（无公网回调/免证书免验签）。凭证经 env 引用展开（app_id_env/
-// app_secret_env，不落配置文件）；依赖放行条件：v3.12.0 精确锁版 + gorilla/
-// websocket v1.5.3 间接钉版（GO-2026-6278，上游声明 ≥v1.5.3 后可移除）。
+// 首个真实通道（无公网回调/免证书免验签）。凭证值由服务层从凭证平面解密直传
+//（批次九十三 DB 化，密钥密封不落配置文件）；依赖放行条件：v3.12.0 精确锁版 +
+// gorilla/websocket v1.5.3 间接钉版（GO-2026-6278，上游声明 ≥v1.5.3 后可移除）。
 package im
 
 import (
@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -27,9 +26,43 @@ type LarkChannel struct {
 	client               *lark.Client
 }
 
-// NewLarkChannel 构造（凭证从 env 展开；缺失时 Start 显形失败，不静默）。
-func NewLarkChannel(id, appIDEnv, appSecretEnv string) *LarkChannel {
-	return &LarkChannel{id: id, appID: os.Getenv(appIDEnv), appSecret: os.Getenv(appSecretEnv)}
+// NewLarkChannel 构造（批次九十三：凭证值由 svc 层从凭证平面解密直传——env 展开
+// 职责上移；缺失时 Start 探活快速显形失败，不静默）。
+func NewLarkChannel(id, appID, appSecret string) *LarkChannel {
+	return &LarkChannel{id: id, appID: appID, appSecret: appSecret}
+}
+
+// larkTokenURL 飞书自建应用 token 端点（包级变量：测试换 httpest 假端点）。
+var larkTokenURL = "https://open.feishu.cn/open-apis/auth/v3/app_access_token/internal"
+
+// LarkProbe 凭证探活：拿一次 app_access_token（批次九十三通道 Start 前置快速失败
+// +管理面 test 端点共用）。凭证无效/网络不通返回带原因的错误。
+func LarkProbe(appID, appSecret string) error {
+	if appID == "" || appSecret == "" {
+		return fmt.Errorf("凭证缺失（app_id/app_secret 为空）")
+	}
+	body := fmt.Sprintf(`{"app_id":%q,"app_secret":%q}`, appID, appSecret)
+	hc := &http.Client{Timeout: 10 * time.Second}
+	resp, err := hc.Post(larkTokenURL, "application/json", strings.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("飞书不可达: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return fmt.Errorf("飞书响应读取失败: %w", err)
+	}
+	var out struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("飞书响应非法（HTTP %d）", resp.StatusCode)
+	}
+	if out.Code != 0 {
+		return fmt.Errorf("飞书凭证被拒: code=%d msg=%s", out.Code, out.Msg)
+	}
+	return nil
 }
 
 func (l *LarkChannel) ID() string   { return l.id }
@@ -37,10 +70,11 @@ func (l *LarkChannel) Kind() string { return "lark" }
 
 func (l *LarkChannel) Connected() bool { return l.client != nil }
 
-// Start 阻塞运行 WS 长连接（ctx 取消退出；SDK 内置自动重连与心跳）。
+// Start 阻塞运行 WS 长连接（ctx 取消退出；SDK 内置自动重连与心跳）。先探活凭证
+// （假凭证/网络问题秒级显形，不进 SDK 重连黑洞）。
 func (l *LarkChannel) Start(ctx context.Context, handler func(InboundMessage)) error {
-	if l.appID == "" || l.appSecret == "" {
-		return fmt.Errorf("飞书凭证缺失（app_id_env/app_secret_env 未展开，通道 %s）", l.id)
+	if err := LarkProbe(l.appID, l.appSecret); err != nil {
+		return fmt.Errorf("通道 %s 凭证探活失败: %w", l.id, err)
 	}
 	l.client = lark.NewClient(l.appID, l.appSecret, lark.WithHttpClient(&http.Client{Timeout: 30 * time.Second}))
 	// 无超时的 DefaultClient 在网络黑洞下会卡死 Send → drain worker 永久阻塞、

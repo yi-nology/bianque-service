@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -85,10 +86,45 @@ type ChannelDefaults struct {
 
 // ChannelStatus 管理面通道视图。
 type ChannelStatus struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Running  bool   `json:"running"`
+	ID       string          `json:"id"`
+	Kind     string          `json:"kind"`
+	Running  bool            `json:"running"`
 	Defaults ChannelDefaults `json:"defaults"`
+	// Error 最近一次 Start 失败原因（批次九十三 Resync 动态生命周期：假凭证等
+	// 快速失败在此显形，不炸其他通道；空=无失败）。
+	Error string `json:"error,omitempty"`
+	// Fixed 组合根 Register 的常驻通道（回环调试件）——Resync 不可摘，页面只读。
+	Fixed bool `json:"fixed"`
+}
+
+// ChannelSpec 期望态通道描述（批次九十三 DB 化：svc 层由 bq_im_channel 行装配，
+// 凭证解密值封在 NewChannel 闭包里——密钥不进 Manager）。
+type ChannelSpec struct {
+	ID       string
+	Kind     string
+	Defaults ChannelDefaults
+	// NewChannel 构造闭包：每次（重）启动现造通道实例（重启换新凭证值）。
+	NewChannel func() Channel
+	// Rev 行版本戳（svc 层传 UpdatedAt.UnixNano()）：同 slug 任意写→Rev 变→重启。
+	// 凭证实例内容变更不在此列（v1 已知边界：用测试/停启用重启消化，页面有引导）。
+	Rev int64
+}
+
+// specHash 变更判定键（Resync diff 用）。
+func specHash(s ChannelSpec) string {
+	return fmt.Sprintf("%s|%s|%+v|%d", s.ID, s.Kind, s.Defaults, s.Rev)
+}
+
+// chanEntry 运行条目：fixed=组合根 Register 的常驻通道（回环调试件，Resync 不可
+// 摘）；spec=DB 驱动的动态通道（Resync 全权增删改重启）。
+type chanEntry struct {
+	ch       Channel
+	fixed    bool
+	spec     ChannelSpec
+	specHash string
+	cancel   context.CancelFunc
+	running  bool
+	err      string
 }
 
 // Manager 通道平面：通道生命周期 + 入站处理（串行/合并/绑定/回投）。
@@ -97,67 +133,155 @@ type Manager struct {
 	sessions SessionAPI
 	defaults map[string]ChannelDefaults
 
-	mu       sync.Mutex
-	chans    []Channel
-	pending  map[string][]InboundMessage // bindKey → 排队消息（处理中到达的，pickup 合并）
-	busy     map[string]bool            // bindKey → worker 在途（串行闸）
-	running  map[string]bool
-	dedup    map[string]time.Time
+	mu      sync.Mutex
+	chans   map[string]*chanEntry
+	pending map[string][]InboundMessage // bindKey → 排队消息（处理中到达的，pickup 合并）
+	busy    map[string]bool             // bindKey → worker 在途（串行闸）
+	dedup   map[string]time.Time
 }
 
-// NewManager 构造（channels 由组合根装配；db 为绑定持久化）。
+// NewManager 构造（fixed 通道由组合根 Register；db 为绑定持久化）。
 func NewManager(db *gorm.DB, sessions SessionAPI) *Manager {
 	return &Manager{
 		db: db, sessions: sessions,
 		defaults: map[string]ChannelDefaults{},
+		chans:    map[string]*chanEntry{},
 		pending:  map[string][]InboundMessage{},
 		busy:     map[string]bool{},
-		running:  map[string]bool{},
 		dedup:    map[string]time.Time{},
 	}
 }
 
-// Register 注册通道（Run 前调用；defaults 为该通道建会话缺省参）。
+// Register 注册常驻通道（Run 前调用；defaults 为该通道建会话缺省参）。仅回环等
+// 调试件走此路径——真实通道经 Resync（批次九十三 DB 化动态生命周期）。
 func (m *Manager) Register(ch Channel, defaults ChannelDefaults) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.chans = append(m.chans, ch)
+	m.chans[ch.ID()] = &chanEntry{ch: ch, fixed: true}
 	m.defaults[ch.ID()] = defaults
 }
 
-// Run 启动全部通道并阻塞到 ctx 取消（组合根挂 GoBackground）。
+// Run 启动常驻通道并阻塞到 ctx 取消（组合根挂 GoBackground）。DB 驱动的动态
+// 通道不在此列——由 Resync 以本 ctx 为父按需拉起/停止。
 func (m *Manager) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	m.mu.Lock()
-	chans := append([]Channel(nil), m.chans...)
-	for _, ch := range chans {
-		m.running[ch.ID()] = true
+	var fixed []*chanEntry
+	for _, e := range m.chans {
+		if e.fixed {
+			fixed = append(fixed, e)
+			e.running = true
+		}
 	}
 	m.mu.Unlock()
-	for _, ch := range chans {
+	for _, e := range fixed {
 		wg.Add(1)
-		go func(ch Channel) {
+		go func(e *chanEntry) {
 			defer wg.Done()
-			defer func() { m.mu.Lock(); m.running[ch.ID()] = false; m.mu.Unlock() }()
-			if err := ch.Start(ctx, m.HandleInbound); err != nil && ctx.Err() == nil {
-				fmt.Printf("[im] 通道 %s 退出: %v\n", ch.ID(), err) // stderr 语义（无 logger 依赖）
+			defer func() { m.mu.Lock(); e.running = false; m.mu.Unlock() }()
+			if err := e.ch.Start(ctx, m.HandleInbound); err != nil && ctx.Err() == nil {
+				fmt.Printf("[im] 通道 %s 退出: %v\n", e.ch.ID(), err) // stderr 语义（无 logger 依赖）
 			}
-		}(ch)
+		}(e)
 	}
 	<-ctx.Done()
 	wg.Wait()
 	return nil
 }
 
-// Statuses 管理面通道状态视图。
+// Resync 期望态对账（批次九十三）：锁内 diff——期望新增/变更（specHash 变）→
+// 重启；期望缺失（删除/停用）→ cancel 摘除；fixed 常驻通道不动。执行（造通道/
+// 起停 goroutine）在锁外——持锁段零回调零 IO（共享锁自锁教训）。
+// 期望集由 svc 层从 DB 全量装配；同 slug 重复调用安全（幂等对账）。
+func (m *Manager) Resync(ctx context.Context, desired []ChannelSpec) {
+	m.mu.Lock()
+	want := make(map[string]ChannelSpec, len(desired))
+	for _, s := range desired {
+		want[s.ID] = s
+	}
+	for id, e := range m.chans {
+		if e.fixed {
+			continue
+		}
+		s, ok := want[id]
+		if !ok { // 删除/停用：摘除并停 goroutine
+			if e.cancel != nil {
+				e.cancel()
+			}
+			delete(m.chans, id)
+			delete(m.defaults, id)
+			continue
+		}
+		if e.specHash != specHash(s) { // 配置变更：旧的摘除，下面按新增重启
+			if e.cancel != nil {
+				e.cancel()
+			}
+			delete(m.chans, id)
+		}
+	}
+	var starts []ChannelSpec
+	for id, s := range want {
+		if _, exists := m.chans[id]; !exists {
+			starts = append(starts, s)
+			m.defaults[id] = s.Defaults
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range starts {
+		m.launch(ctx, s)
+	}
+}
+
+// launch 造实例并起 goroutine（锁外调用；Start 失败 err 显形，条目保留供状态面）。
+func (m *Manager) launch(ctx context.Context, s ChannelSpec) {
+	if s.NewChannel == nil {
+		return
+	}
+	ch := s.NewChannel()
+	cctx, cancel := context.WithCancel(ctx)
+	m.mu.Lock()
+	if _, dup := m.chans[s.ID]; dup { // 并发对账兜底（svc 层写路径串行，理论不达）
+		cancel()
+		m.mu.Unlock()
+		return
+	}
+	m.chans[s.ID] = &chanEntry{ch: ch, spec: s, specHash: specHash(s), cancel: cancel, running: true}
+	m.mu.Unlock()
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			if e, ok := m.chans[s.ID]; ok && e.ch == ch {
+				e.running = false
+			}
+			m.mu.Unlock()
+		}()
+		if err := ch.Start(cctx, m.HandleInbound); err != nil && cctx.Err() == nil {
+			m.mu.Lock()
+			if e, ok := m.chans[s.ID]; ok && e.ch == ch {
+				e.err = err.Error()
+				e.running = false
+			}
+			m.mu.Unlock()
+			fmt.Printf("[im] 通道 %s 启动失败: %v\n", s.ID, err) // stderr 语义（无 logger 依赖）
+		}
+	}()
+}
+
+// Statuses 管理面通道状态视图（fixed + 动态，slug 升序稳定展示）。
 func (m *Manager) Statuses() []ChannelStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]ChannelStatus, 0, len(m.chans))
-	for _, ch := range m.chans {
+	ids := make([]string, 0, len(m.chans))
+	for id := range m.chans {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]ChannelStatus, 0, len(ids))
+	for _, id := range ids {
+		e := m.chans[id]
 		out = append(out, ChannelStatus{
-			ID: ch.ID(), Kind: ch.Kind(), Running: m.running[ch.ID()],
-			Defaults: m.defaults[ch.ID()],
+			ID: e.ch.ID(), Kind: e.ch.Kind(), Running: e.running,
+			Defaults: m.defaults[id], Error: e.err, Fixed: e.fixed,
 		})
 	}
 	return out
@@ -275,7 +399,7 @@ func (m *Manager) drain(key string) {
 }
 
 // process 单轮：绑定解析 → 建会话/续问 → 等终态 → 回投；任何失败以错误文本回投
-//（IM 侧不能静默吞——用户在等）。
+// （IM 侧不能静默吞——用户在等）。
 func (m *Manager) process(ctx context.Context, msg InboundMessage) {
 	ch := m.channel(msg.Channel)
 	if ch == nil {
@@ -413,10 +537,8 @@ func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg 
 func (m *Manager) channel(id string) Channel {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, ch := range m.chans {
-		if ch.ID() == id {
-			return ch
-		}
+	if e, ok := m.chans[id]; ok {
+		return e.ch
 	}
 	return nil
 }
@@ -426,13 +548,12 @@ func (m *Manager) channel(id string) Channel {
 func (m *Manager) LoopbackChannelByID(id string) *LoopbackChannel {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, ch := range m.chans {
-		if ch.ID() == id {
-			if lb, ok := ch.(*LoopbackChannel); ok {
-				return lb
-			}
-			return nil
-		}
+	e, ok := m.chans[id]
+	if !ok {
+		return nil
+	}
+	if lb, ok2 := e.ch.(*LoopbackChannel); ok2 {
+		return lb
 	}
 	return nil
 }

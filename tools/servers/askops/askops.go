@@ -1,15 +1,15 @@
-// Package askops 是 ask-ops MCP server 的 Go 移植（九工具全集）。
+// Package askops 是 ask-ops MCP server 的 Go 实现（十一工具：固定清单面十件 +
+// run_readonly_command 受审只读命令）。
 //
-// 工具描述 = ask-ops/tools.py 各 @mcp.tool docstring 首行逐字（serverkit 注册表
-// 快照即 manifest 单源，见 internal/manifest 的 RegisterHook 接线）；
-// schema 形态对齐 Python：host 必填 string，其余可选 string 各带缺省。
+// 工具描述经 serverkit 注册表快照即 manifest 单源（见 internal/manifest 的
+// RegisterHook 接线）；schema 形态：host 必填 string，其余可选 string 各带缺省。
 // handler 一律 NewToolResultText(result.Marshal(payload))——业务错误（check_host、
-// 非法 section/level/sort/service、SSH 失败）同 Python 以裸 {"error": "..."} dict
+// 非法 section/level/sort/service、SSH 失败、守卫拒绝）以裸 {"error": "..."} dict
 // 返回、isError=false（probe_host 例外：四分支形态返回、无 error 键）；
-// 仅 host 缺失这类 schema 违约走 isError（Python 侧由 FastMCP 入参校验承担）。
+// 仅 host 缺失这类 schema 违约走 isError。
 //
 // 工具分簇：inventory 四工具 + perf/ports 复用 inventorySpec 内核（commands.go
-// 命令表）；logs/processes/probe 见 observe.go。
+// 命令表）；logs/processes/probe 见 observe.go；readonly/dirusage 独立成文件。
 package askops
 
 import (
@@ -40,7 +40,7 @@ var (
 )
 
 // handler 组装工具 handler：check_host → _select → _run_selected（→ derive），
-// 顺序与 Python 各 handler 逐条对应。网络错误经裸 error dict 返回。
+// 顺序即批处理执行顺序。网络错误经裸 error dict 返回。
 func (s inventorySpec) handler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -63,7 +63,7 @@ func (s inventorySpec) handler() server.ToolHandlerFunc {
 	}
 }
 
-// hostDesc host 参数描述（tools.py 各 docstring Args 行逐字）。
+// hostDesc host 参数统一描述。
 const hostDesc = "target hostname (localhost for local, others use SSH)"
 
 // Register 注册 ask-ops 的九工具（注册顺序对齐 tools.register）。
@@ -141,7 +141,7 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 	), portSpec.handler())
 
-	// Go 侧新增（Python 基线无对应，goSideTools 登记）：目录体积单层排行。
+	// 目录体积单层排行。
 	r.Add(mcp.NewTool("get_dir_usage",
 		serverkit.ReadOnly(),
 		mcp.WithDescription(`Top-level directory size ranking (KB) under a path: one-shot du -x -d 1 -k with a 60s guard, sorted descending. For answering "which directories take the most space" — pair with df for mount-point usage. Note: scans may be truncated on huge trees (60s timeout).`),
@@ -150,7 +150,7 @@ func Register(r *serverkit.Registrar) {
 			mcp.Description("absolute path to scan (e.g. /, /var, /home); -x stays on one filesystem")),
 	), dirUsageHandler())
 
-	// Go 侧新增（Python 基线无对应，goSideTools 登记）：受审只读命令执行——
+	// 受审只读命令执行——
 	// 领域专家（mw-ops/db-ops/cicd-ops/obs-ops 等）的域 CLI 采集面。白名单 +
 	// 逐二进制参数守卫 + 结构层注入防线，见 readonly.go。
 	r.Add(mcp.NewTool("run_readonly_command",

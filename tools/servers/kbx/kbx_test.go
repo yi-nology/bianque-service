@@ -2,6 +2,8 @@ package kbx
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,7 +16,6 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"git.enjoye.top/enjoydream/bianque/tools/legacypath"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
@@ -105,7 +106,7 @@ func callTool(t *testing.T, h server.ToolHandlerFunc, args map[string]any) (stri
 	return tc.Text, res.IsError
 }
 
-// ---- 配置快照：进程启动读一次（Python 模块导入期等价）----
+// ---- 配置快照：进程启动读一次----
 
 func TestConfigSnapshot(t *testing.T) {
 	// KB_BASE_URL/KB_API_KEY 均未设置：base_url = 默认值（rstrip("/") 后形态不变），
@@ -127,7 +128,7 @@ func TestConfigSnapshot(t *testing.T) {
 		t.Errorf("startTime 过旧: %v", c.startTime)
 	}
 
-	// KB_BASE_URL 尾部斜杠全剥（Python rstrip("/")）；设但空 = 空串（os.environ.get
+	// KB_BASE_URL 尾部斜杠全剥；设但空 = 空串（os.environ.get
 	// 语义：设了空值返回空值，不回落默认——LookupEnv 对齐）。
 	for _, tc := range []struct{ raw, want string }{
 		{"http://x.example:9000/", "http://x.example:9000"},
@@ -244,8 +245,7 @@ func TestRetrieveNetworkError(t *testing.T) {
 	if !isErr {
 		t.Fatalf("isError = false, want true; text=%s", text)
 	}
-	// 外壳逐字一致；内层 errno 文案属语言层差异（Python "<urlopen error ...>"
-	// vs Go "Post ...: dial tcp ..."，NOTES 已知偏差）。
+	// 外壳逐字一致；内层 errno 文案属语言层差异。
 	if !strings.HasPrefix(text, "RAG 服务调用失败: ") {
 		t.Errorf("text = %q, want 前缀 %q", text, "RAG 服务调用失败: ")
 	}
@@ -297,7 +297,7 @@ func TestRetrieveTopKClamp(t *testing.T) {
 // ---- 场景 5：空/纯空白 query → {"query":<原文>,"matches":[]}，不发请求 ----
 
 func TestRetrieveEmptyQueryNoRequest(t *testing.T) {
-	// 无 key 也先行（Python 顺序：空 query 检查在 KB_API_KEY 检查之前）；
+	// 无 key 也先行；
 	// cfg 指向活假服务——若实现误发请求，计数非零即失败。
 	srv, got := newFakeRAG(t, 200, `{"code":0,"data":{"chunks":[]}}`)
 	withCfg(t, srv.URL, "")
@@ -405,7 +405,14 @@ func TestHealthPureMemory(t *testing.T) {
 	}
 }
 
-// ---- Register：两工具注册序/描述逐字/schema required；manifest 消费同一注册面 ----
+// ---- Register：两工具注册序/描述指纹/schema required；manifest 消费同一注册面 ----
+
+// goldenDescFingerprints 工具描述指纹（SHA-256，全量 desc）——描述是 LLM 触发面，
+// 防手滑漂移；有意变更请同步更新。
+var goldenDescFingerprints = map[string]string{
+	"retrieve": "aaf3c4d3ecbb0d1c60570f4eec6e7f762a82592df6d049e0ac330ca038f5c73d",
+	"health":   "1b18f521b330af5f869f6a6e1ede92da7696a3dd27731791176249b6878fe796",
+}
 
 func TestRegister(t *testing.T) {
 	const name = "knowledge-base@register-test"
@@ -415,8 +422,6 @@ func TestRegister(t *testing.T) {
 	if len(metas) != len(wantNames) {
 		t.Fatalf("注册 %d 个工具, want %d", len(metas), len(wantNames))
 	}
-	src := legacypath.PySource(t, "knowledge-base", "tools.py")
-	text := string(src)
 	for i, m := range metas {
 		if m.Name != wantNames[i] {
 			t.Errorf("metas[%d].Name = %q, want %q", i, m.Name, wantNames[i])
@@ -425,13 +430,9 @@ func TestRegister(t *testing.T) {
 			t.Errorf("%s 描述为空", wantNames[i])
 			continue
 		}
-		// 描述逐字 tripwire：desc 首行必须 = tools.py 对应 docstring 首行原文。
-		first := m.Desc
-		if j := strings.IndexByte(first, '\n'); j >= 0 {
-			first = first[:j]
-		}
-		if !strings.Contains(text, first) {
-			t.Errorf("%s 描述首行未在 tools.py 逐字命中:\n  %s", wantNames[i], first)
+		sum := sha256.Sum256([]byte(m.Desc))
+		if got := hex.EncodeToString(sum[:]); got != goldenDescFingerprints[m.Name] {
+			t.Errorf("%s 描述指纹漂移: %s\n有意变更请更新 goldenDescFingerprints", m.Name, got)
 		}
 	}
 	// schema required（parity 对齐面）：retrieve=[query]，health=[]；top_k 缺省 8。

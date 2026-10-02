@@ -1,24 +1,10 @@
 // 安全门：危险命令黑名单、风险评级、一次性确认令牌——terminalx 各工具的
-// 前置闸门，`rm -rf /` → BLACKLISTED 是与 Python 版对拍的硬断言。
+// 前置闸门，`rm -rf /` → BLACKLISTED 是对拍的硬断言。
 //
-// Python 语义要点（均有意保留）：
-//   - 正则一律 re.search 非锚定查找 → Go regexp 默认同义，原文照搬；
-//   - `rm\s+-rf\s+/\s*$` 的 $：Python 匹配串尾（或尾换行前），Go 无 (?m) 时
-//     仅匹配串尾——本模式 $ 前有 \s*，尾换行被 \s* 吃掉后两者均在真串尾命中
-//     （"rm -rf /\n" 双侧实测均 True），行为一致；
-//   - Python3 re 的 \s/\d/\w 默认 Unicode 类而 RE2 的 Perl 类仅 ASCII，直接
-//     移植会 fail-open（"rm\u00a0-rf /" 逃过黑名单）或降级（"kill -\u0661" 逃过
-//     HIGH_RISK）：正则保持与 Python 逐字一致，改在匹配前用 normalizeForMatch
-//     把 Unicode 空白/十进制数字折叠为 ASCII 对齐语义——这是对「纯字面输入」
-//     的有意偏离；\w 的非 ASCII 字母类差异按评审裁决不在折叠范围（既知残留）；
-//   - assess_risk 的 command/action 以真值判断进分支 → Go 空串等价 Python None；
-//   - 令牌一次性：pop 在所有校验之前，失败验证同样消费令牌；
-//   - TTL 严格大于（恰好 300s 仍有效）；过期惰性清扫仅在 Create 时触发。
-//
-// 既知差异：TokenStore 由 NewTokenStore 返回进程内单例对应 Python 模块级
-// _token_store；并发安全由 mutex 保证（Python GIL 逐操作原子，语义等价）。
-//
-// 真相源：terminal-assistant/safety.py 全文（106 行）。
+// 语义要点（消费方依赖）：
+//   - 正则一律非锚定查找（re.search 语义）；
+//   - `rm\s+-rf\s+/\s*$` 的 $ 前有 \s*，尾换行被吃掉后恒在真串尾命中。
+
 package terminalx
 
 import (
@@ -32,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// tokenTTL Python TOKEN_TTL=300（safety.py:9），秒。
+// tokenTTL Python TOKEN_TTL=300，秒。
 const tokenTTL = 300 * time.Second
 
 // ruleSet 一套完整安全门规则（正则已编译、action 集合已建）。
@@ -44,7 +30,7 @@ type ruleSet struct {
 	low       map[string]struct{}
 }
 
-// defaultRuleSet 内置默认规则（safety.py:11-29 原文）。外部规则文件未配置或
+// defaultRuleSet 内置默认规则。外部规则文件未配置或
 // 校验失败时回退到此——安全门永不静默失守。
 func defaultRuleSet() *ruleSet {
 	return &ruleSet{
@@ -68,7 +54,7 @@ func defaultRuleSet() *ruleSet {
 	}
 }
 
-// action 分级集合（safety.py:27-29）。均大小写敏感精确匹配。
+// action 分级集合。均大小写敏感精确匹配。
 var activeRules = defaultRuleSet()
 
 func newActionSet(actions ...string) map[string]struct{} {
@@ -79,7 +65,7 @@ func newActionSet(actions ...string) map[string]struct{} {
 	return set
 }
 
-// Risk 风险等级，取值 "low"/"medium"/"high"（Python RiskLevel 枚举值）。
+// Risk 风险等级，取值 "low"/"medium"/"high"。
 type Risk string
 
 const (
@@ -93,13 +79,11 @@ const (
 // 分隔符 U+001C-U+001F（FS/GS/RS/US）也折叠为空格。背景：Python3 re 的
 // \s/\d 默认 Unicode 语义而 RE2 的 Perl 类仅 ASCII，不归一化则
 // "rm\u00a0-rf /" 逃过黑名单（fail-open）、"kill -\u0661" 逃过 HIGH_RISK
-// （降级）；\x1c-\x1f 是 Python Py_UNICODE_ISSPACE 的成员（'\x1c'.isspace()
-// =True，Python 实跑 \s 命中）却不在 RE2 \s 的 [\t\n\f\r ] 内，同理 fail-open
+// （降级）；\x1c-\x1f 是 Python Py_UNICODE_ISSPACE 的成员却不在 RE2 \s 的 [\t\n\f\r ] 内，同理 fail-open
 // （"rm\x1c-rf\x1c/"）。10 条正则原文保持与 Python 逐字一致，靠输入归一化
 // 对齐语义——对「纯字面输入」的有意偏离。ASCII 输入原样返回（逐字节不变，
 // 保证既有路径零回归）；映射为逐 rune 替换，空串性保持，故不影响调用方的
-// 真值判断。action 集合匹配不走此函数（Python `in` 集合为精确等值，无正则
-// 类语义）。
+// 真值判断。action 集合匹配不走此函数。
 func normalizeForMatch(s string) string {
 	asciiOnly := true
 	for _, r := range s {
@@ -159,7 +143,7 @@ func decimalDigitValue(r rune) (rune, bool) {
 }
 
 // CheckBlacklist 命中任一黑名单正则返回 true（直接拒绝，不可确认）。
-// Python check_blacklist（safety.py:57-62）。
+// Python check_blacklist。
 func CheckBlacklist(command string) bool {
 	command = normalizeForMatch(command)
 	for _, re := range activeRules.blacklist {
@@ -171,10 +155,10 @@ func CheckBlacklist(command string) bool {
 }
 
 // AssessRisk 评估操作风险等级。action 空串等价 Python None；tool 仅保持
-// 签名对齐（Python 同样不使用）。顺序：命令命中 HIGH_RISK → high；
+// 签名对齐。顺序：命令命中 HIGH_RISK → high；
 // action ∈ HIGH → high；∈ MEDIUM → medium；∈ LOW → low；其余（含空
 // action）→ low。命令匹配前先 Unicode 归一化（见 normalizeForMatch）。
-// Python assess_risk（safety.py:65-80）。
+// Python assess_risk。
 func AssessRisk(tool, action string, command string) Risk {
 	_ = tool
 	if command != "" {
@@ -199,7 +183,7 @@ func AssessRisk(tool, action string, command string) Risk {
 	return RiskLow
 }
 
-// tokenPayload 对应 Python TokenPayload（safety.py:38-45）。
+// tokenPayload 对应 Python TokenPayload。
 type tokenPayload struct {
 	tool        string
 	action      string // 空串 = Python None
@@ -208,9 +192,7 @@ type tokenPayload struct {
 	createdAt   time.Time
 }
 
-// TokenStore 确认令牌存储：进程内单例（Python 模块级 _token_store，
-// safety.py:47），mutex 保护。时钟经 SetNow 注入以测 TTL（now 字段仅在
-// 持 mu 时读写，不存在锁外访问）。
+// TokenStore 确认令牌存储：进程内单例。
 type TokenStore struct {
 	mu     sync.Mutex
 	tokens map[string]tokenPayload
@@ -249,8 +231,7 @@ func (t *TokenStore) clockFunc() func() time.Time {
 	return time.Now
 }
 
-// purgeExpired 清理过期未使用的令牌（Python _purge_expired，safety.py:50-54；
-// 严格大于 TTL 才清）。调用方须持有 mu。
+// purgeExpired 清理过期未使用的令牌。调用方须持有 mu。
 func (t *TokenStore) purgeExpired(now time.Time) {
 	for tok, p := range t.tokens {
 		if now.Sub(p.createdAt) > tokenTTL {
@@ -261,7 +242,7 @@ func (t *TokenStore) purgeExpired(now time.Time) {
 
 // Create 创建确认令牌：crypto/rand 16 字节 hex 32 字符（secrets.token_hex(16)
 // 等价），创建前惰性清扫过期令牌。action 空串 = Python None。
-// Python create_token（safety.py:83-94）。
+// Python create_token。
 func (t *TokenStore) Create(tool, action, host, description string) string {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
@@ -285,9 +266,8 @@ func (t *TokenStore) Create(tool, action, host, description string) string {
 }
 
 // Validate 验证并消费令牌（一次性）。pop 在一切校验之前——无论后续 TTL
-// 还是绑定校验成败，令牌都被消费。tool/action/host 三重精确匹配（action
-// 空串与 Python None 同为精确绑定）。TTL 严格大于 300s 拒。
-// Python validate_token（safety.py:97-106）。
+// 还是绑定校验成败，令牌都被消费。tool/action/host 三重精确匹配。TTL 严格大于 300s 拒。
+// Python validate_token。
 func (t *TokenStore) Validate(token, tool, action, host string) bool {
 	t.mu.Lock()
 	payload, ok := t.tokens[token]

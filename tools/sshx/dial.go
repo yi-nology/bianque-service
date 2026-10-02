@@ -3,20 +3,15 @@
 // 校验（AutoAdd/Reject 语义）→ 直连 / 跳板 direct-tcpip 通道 / ssh -W
 // ProxyCommand 回退，连接全程硬超时 min(timeout+5, 30)s（AO 防冻结语义）。
 //
-// 与 Python 的既知差异（均有意为之）：
-//   - paramiko allow_agent/look_for_keys 默认 True 会尝试 ssh-agent 与
-//     ~/.ssh 默认密钥；Go 无 agent 等价物，认证链仅含 ssh_config 密钥与
-//     凭证密码（bianque 凭证平面下足够，方法列表顺序即回退链）。
-//   - paramiko connect 超时经 daemon 线程 join 实现（超时后线程残留）；
-//     Go 侧直连用 conn deadline、跳板/ProxyCommand 用 goroutine+回收，
-//     超时即干净终止，无残留。
-//   - known_hosts AutoAdd 落盘：paramiko 仅在 load_host_keys 注册过文件时
-//     回写（文件不存在时只加内存）；本侧按任务钉点始终 append（0600）。
-//   - 跳板递归 Dial 会处理跳板自身的 ProxyJump（Python _open_jump_channel
-//     忽略嵌套跳板）；bianque 部署为单层跳板，行为无差。
+// 实现口径：
+//   - 认证链仅含 ssh_config 密钥与凭证密码（不做 ssh-agent/~/.ssh 默认密钥
+//     探测；bianque 凭证平面下足够，方法列表顺序即回退链 publickey→password）。
+//   - 超时干净终止：直连用 conn deadline、跳板/ProxyCommand 用 goroutine+回收。
+//   - known_hosts AutoAdd 始终 append 落盘（0600）。
+//   - 跳板递归 Dial 会处理跳板自身的 ProxyJump；bianque 部署为单层跳板。
 //
 // 错误串钉点：Dial 失败 → "SSH connect to %s 超时/失败（>%ds）: %v"
-// （%d = min(timeout+5,30)，移植真相源 ask-ops/common.py:344-346）。
+// （%d = min(timeout+5,30)）。
 package sshx
 
 import (
@@ -49,8 +44,7 @@ import (
 type Conn struct {
 	client *ssh.Client
 	// owned 随 Conn 一并回收的辅助资源：跳板 Conn（递归 Dial 产物，可嵌套
-	// 自带更深资源）/ ssh -W ProxyCommand 子进程（Python finally 里
-	// _jump_client.close() 的等价物，链式资源由 owned 逐一承载）。
+	// 自带更深资源）/ ssh -W ProxyCommand 子进程。
 	owned []io.Closer
 }
 
@@ -73,8 +67,7 @@ type (
 	sshExitMissingError = ssh.ExitMissingError
 )
 
-// 环境来源可注入 var（Python 常量在 import 时读 env；本侧每次调用现读，
-// 与 ConfigFor 的"平台侧新建凭证即刻可测"一致）。
+// 环境来源可注入 var。
 var keyFileFn = func() string {
 	return orEnv("AIOPS_SSH_KEY_PATH", "~/.ssh/id_rsa")
 }
@@ -98,7 +91,7 @@ func orEnv(key, def string) string {
 	return def
 }
 
-// expandUser Python os.path.expanduser 子集：仅处理 "~" 与 "~/..." 前缀。
+// expandUser 用户目录展开子集：仅处理 "~" 与 "~/..." 前缀。
 func expandUser(p string) string {
 	if p != "~" && !strings.HasPrefix(p, "~"+string(filepath.Separator)) && !strings.HasPrefix(p, "~/") {
 		return p
@@ -114,15 +107,12 @@ func expandUser(p string) string {
 }
 
 // hardTimeout 连接硬超时：min(timeout+5, 30)s。
-// 移植真相源：ask-ops/common.py:343（_t.join(min(timeout + 5, 30))）。
 func hardTimeout(timeout int) time.Duration {
 	return time.Duration(min(timeout+5, 30)) * time.Second
 }
 
 // jumpAliasOf 取 ProxyJump 第一段并剥 "user@" 前缀（跳板别名，供 ConfigFor/
-// PasswordFor 查跳板凭证）。空白串返回 ""（调用方报错，等价 Python
-// split()[0] IndexError → SSHError；IndexError 本侧以显式错误承载防 panic）。
-// 移植真相源：ask-ops/common.py:313（proxyjump.split()[0].rsplit("@", 1)[-1]）。
+// PasswordFor 查跳板凭证）。空白串返回 ""。
 func jumpAliasOf(proxyJump string) string {
 	fields := strings.Fields(proxyJump)
 	if len(fields) == 0 {
@@ -135,9 +125,7 @@ func jumpAliasOf(proxyJump string) string {
 	return tok
 }
 
-// forwardChannelMsg direct-tcpip 通道打开载荷（x/crypto v0.56.0 未导出
-// NewForwardAddr，字段序对齐 ssh/tcpip.go channelOpenDirectMsg；等价 Python
-// open_channel("direct-tcpip", (target_host, int(target_port)), ("127.0.0.1", 0))）。
+// forwardChannelMsg direct-tcpip 通道打开载荷。
 type forwardChannelMsg struct {
 	raddr string
 	rport uint32
@@ -153,9 +141,8 @@ func newForwardAddr(host string, port int) []byte {
 
 // resolveAuth 认证链决策（纯逻辑）：keyFile = ConfigFor 密钥或
 // AIOPS_SSH_KEY_PATH（默认 ~/.ssh/id_rsa），~ 展开后文件存在才进链
-// （Python 密钥文件不存在不传 key_filename 的防错语义）；password =
+// ；password =
 // PasswordFor(host) 命中才进链。
-// 移植真相源：ask-ops/common.py:297-308。
 func resolveAuth(cfg HostCfg, host string) (keyFile string, haveKey bool, password string, havePassword bool) {
 	kf := cfg.KeyFile
 	if kf == "" {
@@ -173,9 +160,7 @@ func resolveAuth(cfg HostCfg, host string) (keyFile string, haveKey bool, passwo
 	return keyFile, haveKey, password, havePassword
 }
 
-// authMethods 认证方法回退链：publickey 在前、password 在后（paramiko 认证
-// 顺序公钥→密码，两者共存即回退链）。密钥解析失败返回错误（paramiko 同样
-// 在 connect 内抛出）。
+// authMethods 认证方法回退链：publickey 在前、password 在后。密钥解析失败返回错误。
 func authMethods(cfg HostCfg, host string) ([]ssh.AuthMethod, error) {
 	keyFile, haveKey, password, havePassword := resolveAuth(cfg, host)
 	var methods []ssh.AuthMethod
@@ -211,7 +196,7 @@ func loadSigner(path, passphrase string) (ssh.Signer, error) {
 }
 
 // dialUser 目标用户名：ssh_config User → AIOPS_SSH_USER → 当前系统用户
-// （paramiko username=None 时 getpass.getuser() 语义）。
+// 。
 func dialUser(cfg HostCfg) string {
 	if u := cfg.User; u != "" {
 		return u
@@ -225,8 +210,7 @@ func dialUser(cfg HostCfg) string {
 	return ""
 }
 
-// hostKeyCallback known_hosts 校验（paramiko load_host_keys + Reject/AutoAdd
-// 语义，见包注释的选型与限制）。
+// hostKeyCallback known_hosts 校验。
 func hostKeyCallback() ssh.HostKeyCallback {
 	file := expandUser(knownHostsFn())
 	strict := strictHostKeyFn()
@@ -240,7 +224,7 @@ func hostKeyCallback() ssh.HostKeyCallback {
 		}
 		base, err := knownhosts.New(file)
 		if err != nil {
-			return err // 解析失败 → 拒（paramiko load_host_keys 失败 connect 抛错）
+			return err // 解析失败 → 拒
 		}
 		err = base(hostname, remote, key)
 		if err == nil {
@@ -259,8 +243,7 @@ func hostKeyCallback() ssh.HostKeyCallback {
 }
 
 // autoAddHostKey 未知 host key 以 knownhosts line 格式（hostnames keytype
-// base64）追加进 known_hosts（0600）。落盘失败降级放行（paramiko 文件未
-// 注册时同样只在内存加、连接照常建立），不因写失败中断连接。
+// base64）追加进 known_hosts（0600）。落盘失败降级放行，不因写失败中断连接。
 func autoAddHostKey(file, hostname string, key ssh.PublicKey) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		warnf("known_hosts auto-add skipped: %v", err)
@@ -279,12 +262,10 @@ func autoAddHostKey(file, hostname string, key ssh.PublicKey) error {
 }
 
 // Dial 建立到 host 的 SSH 连接：ConfigFor 解析 → 认证链 → known_hosts 校验
-// → 直连或经跳板（ProxyJump 非空：先递归 Dial 跳板（timeout=10 硬编码对齐
-// Python），开 direct-tcpip 通道，其上建目标连接；失败回退 ssh -W 子进程）。
+// → 直连或经跳板（ProxyJump 非空：先递归 Dial 跳板，开 direct-tcpip 通道，其上建目标连接；失败回退 ssh -W 子进程）。
 // 连接全程硬超时 min(timeout+5, 30)s。
 //
 // 错误串钉点："SSH connect to %s 超时/失败（>%ds）: %v"。
-// 移植真相源：ask-ops/common.py:292-346。
 func Dial(host string, timeout int) (*Conn, error) {
 	hard := hardTimeout(timeout)
 	client, owned, err := dialHost(host, hard)
@@ -329,8 +310,8 @@ func dialHost(host string, hard time.Duration) (*ssh.Client, []io.Closer, error)
 		return client, nil, err
 	}
 
-	// 跳板优先 paramiko direct-tcpip 等价物（跳板凭证含密码时 BatchMode ssh
-	// 无法输密码）。回退边界（Python common.py:313-321 语义）：仅跳板不可达
+	// 跳板优先 direct-tcpip 通道（跳板凭证含密码时 BatchMode ssh
+	// 无法输密码）。回退边界：仅跳板不可达
 	// （Dial 失败）或 OpenChannel 失败才回退 ssh -W ProxyCommand；通道打开后
 	// 的目标 connect 失败原样传播（finally 关跳板、不重拨）——避免目标被二次
 	// 提交认证（fail2ban/锁定风险）、防冻结预算被消费两次、回退错误掩盖真因。
@@ -338,7 +319,7 @@ func dialHost(host string, hard time.Duration) (*ssh.Client, []io.Closer, error)
 	if jumpAlias == "" {
 		return nil, nil, fmt.Errorf("empty proxyjump %q", cfg.ProxyJump)
 	}
-	jumpConn, jerr := Dial(jumpAlias, 10) // Python timeout=10 硬编码
+	jumpConn, jerr := Dial(jumpAlias, 10) // 跳板探活硬编码 10s
 	if jerr == nil {
 		ch, in, cerr := jumpConn.client.OpenChannel("direct-tcpip", newForwardAddr(hostname, port))
 		if cerr == nil {
@@ -349,10 +330,10 @@ func dialHost(host string, hard time.Duration) (*ssh.Client, []io.Closer, error)
 				// 递归 Conn 可能自带嵌套跳板/ProxyCommand 资源，并入本 Conn 生命周期
 				return client, []io.Closer{jumpConn}, nil
 			}
-			_ = jumpConn.Close() // Python finally：目标 connect 失败关跳板
+			_ = jumpConn.Close() // 目标 connect 失败关跳板
 			return nil, nil, terr
 		}
-		_ = jumpConn.Close() // OpenChannel 失败：关跳板 → 回退（Python except 分支）
+		_ = jumpConn.Close() // OpenChannel 失败：关跳板 → 回退
 	}
 	pp, perr := startProxyCommandFn(cfg.ProxyJump, hostname, port)
 	if perr != nil {
@@ -414,7 +395,7 @@ func newClientConnHard(conn net.Conn, addr string, cfg *ssh.ClientConfig, hard t
 	}
 }
 
-// loopbackAddr 装饰性地址（Python ("127.0.0.1", 0) srcaddr 等价）。
+// loopbackAddr 装饰性地址。
 type loopbackAddr struct{}
 
 func (loopbackAddr) Network() string { return "tcp" }
@@ -433,8 +414,7 @@ func (c chanConn) SetDeadline(time.Time) error      { return nil }
 func (c chanConn) SetReadDeadline(time.Time) error  { return nil }
 func (c chanConn) SetWriteDeadline(time.Time) error { return nil }
 
-// proxyProc ssh -W ProxyCommand 回退子进程（paramiko ProxyCommand 等价：
-// shell 承载完整命令串，stdin/stdout 作为隧道字节流，stderr 捕获供排障），
+// proxyProc ssh -W ProxyCommand 回退子进程，
 // 同时充当握手载体 net.Conn（deadline no-op，硬超时经 unblock=Close）。
 type proxyProc struct {
 	cmd    *exec.Cmd
@@ -464,10 +444,9 @@ func (p *proxyProc) Close() error {
 	return nil
 }
 
-// startProxyCommand 启动 ssh -W 打洞子进程，参数与 Python 逐项一致
+// startProxyCommand 启动 ssh -W 打洞子进程（参数面见 ssh CLI 语义）
 // （ConnectTimeout/KeepAlive 防跳板链路半开挂死）。argv 直 exec 不经 shell——host/
 // proxyJump 即使混入 shell 元字符也不会被解释（2026-09-22 安全批，原 /bin/sh -c 拼接）。
-// 移植真相源：ask-ops/common.py:324-329。
 func startProxyCommand(proxyJump, targetHost string, targetPort int) (*proxyProc, error) {
 	cmd := exec.Command("ssh",
 		"-o", "BatchMode=yes",

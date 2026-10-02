@@ -2,6 +2,8 @@ package scriptx
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,16 +14,9 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"git.enjoye.top/enjoydream/bianque/tools/legacypath"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
-
-// pySrc 读取 Python 真相源并把信封前缀 token 归一：Python 端仍发 KYAIOPS_*，
-// Go 侧已通用化为 AIOPS_*，对照时把真相源归一到 Go 侧拼写。
-func pySrc(t testing.TB) string {
-	return strings.ReplaceAll(string(legacypath.PySource(t, "script-assistant", "tools.py")), "KYAIOPS", "AIOPS")
-}
 
 // ---- 测试基建：假 executor 注入（生产实现见 scriptx.go execBatchFn）----
 
@@ -57,7 +52,7 @@ func callTool(t *testing.T, h server.ToolHandlerFunc, args map[string]any) (stri
 	return tc.Text, res.IsError
 }
 
-// ---- 路径校验：_validate_read_path（tools.py:21-37）逐规则 + 敏感/允许表逐字 ----
+// ---- 路径校验：_validate_read_path逐规则 + 敏感/允许表逐字 ----
 
 func TestDeniedAndAllowedTablesVerbatim(t *testing.T) {
 	// 表内容与 tools.py:8-18 逐字一致（顺序敏感——错误串与命中优先级随序）。
@@ -155,13 +150,13 @@ func TestSplitExt(t *testing.T) {
 	}
 }
 
-// ---- _parse_file_out 三分支 golden（tools.py:58-77）----
+// ---- _parse_file_out 三分支 golden----
 
 func TestParseFileOut(t *testing.T) {
 	cases := []struct {
 		name string
 		out  string
-		want string // 期望 JSON（键序 = Python dict 插入序）
+		want string // 期望 JSON
 	}{
 		{"空输出 → unexpected output", "",
 			`{"path":"a.txt","error":"unexpected output"}`},
@@ -201,7 +196,7 @@ func TestParseFileOut(t *testing.T) {
 	}
 }
 
-// ---- _read_file_cmd golden（tools.py:40-55，逐字节）----
+// ---- _read_file_cmd golden----
 
 func TestReadFileCmd(t *testing.T) {
 	got := readFileCmd(shellQuote("/etc/hosts file"))
@@ -217,25 +212,9 @@ func TestReadFileCmd(t *testing.T) {
 	if got != want {
 		t.Fatalf("readFileCmd:\n got  %q\n want %q", got, want)
 	}
-	// 逐字 tripwire：模板主体必须子串命中 tools.py 原文（命中段避开 Python
-	// 源码中的 \" 转义与行尾 \n 字面量——那些在源文件里写作 \"、\\n）。
-	src := pySrc(t)
-	for _, seg := range []string{
-		"printf 'AIOPS_FILE_ERROR:no such file",
-		"printf 'AIOPS_FILE_ERROR:not a regular file",
-		"printf 'AIOPS_FILE_ERROR:permission denied",
-		"sz=$(stat -c %s ",
-		"stat -f %z ",
-		"printf 'AIOPS_SIZE:%s",
-		"head -c 10485760 ",
-	} {
-		if !strings.Contains(src, seg) {
-			t.Errorf("tripwire 段未在 tools.py 命中: %q", seg)
-		}
-	}
 }
 
-// ---- first-hit 解析（tools.py:117-136）：逐行 strip、首个合法成员命中 ----
+// ---- first-hit 解析：逐行 strip、首个合法成员命中 ----
 
 func TestFirstHit(t *testing.T) {
 	cases := []struct {
@@ -268,10 +247,13 @@ func TestFirstHit(t *testing.T) {
 	}
 }
 
-// ---- get_system_env：17 命令逐字 + 返回键序 = Python dict 插入序 ----
+// ---- get_system_env：17 命令 + 固定键序（返回映射的展示序依赖） ----
 
-func TestSystemEnvCmdsVerbatim(t *testing.T) {
-	text := pySrc(t)
+// envCmdsFingerprints 命令表黄金指纹（表序序列化 JSON 的 SHA-256）——有意变更
+// 命令表时同步更新。
+const envCmdsFingerprint = "1379858497ec0239d19828711bc3ce4f98c16027447d59e4ef102873cc159523"
+
+func TestSystemEnvCmdsGolden(t *testing.T) {
 	wantKeys := []string{
 		"os_release", "kernel", "arch", "hostname", "pm_detect", "selinux_mode",
 		"block_devices", "disk_usage", "net_ifaces", "net_routes", "fw_backend",
@@ -283,11 +265,16 @@ func TestSystemEnvCmdsVerbatim(t *testing.T) {
 	}
 	for i, e := range envCmds {
 		if e.Key != wantKeys[i] {
-			t.Errorf("envCmds[%d].Key = %q, want %q（Python cmds 元组序）", i, e.Key, wantKeys[i])
+			t.Errorf("envCmds[%d].Key = %q, want %q（表序即返回键序）", i, e.Key, wantKeys[i])
 		}
-		if !strings.Contains(text, e.Cmd) {
-			t.Errorf("envCmds[%d].Cmd 未在 tools.py 逐字命中: %q", i, e.Cmd)
-		}
+	}
+	b, err := json.Marshal(envCmds)
+	if err != nil {
+		t.Fatalf("marshal envCmds: %v", err)
+	}
+	sum := sha256.Sum256(b)
+	if got := hex.EncodeToString(sum[:]); got != envCmdsFingerprint {
+		t.Errorf("envCmds 指纹漂移: %s\n有意变更请更新 envCmdsFingerprint", got)
 	}
 }
 
@@ -379,7 +366,7 @@ func TestSystemEnvHandler(t *testing.T) {
 	})
 }
 
-// ---- read_files handler（tools.py:168-200）----
+// ---- read_files handler----
 
 func TestReadFilesHandler(t *testing.T) {
 	t.Run("paths 缺失 → paths 为空", func(t *testing.T) {
@@ -502,7 +489,7 @@ func TestReadFilesHandler(t *testing.T) {
 	})
 }
 
-// ---- 执行层：随机定界符（script-assistant/common.py:215-218）与 Dial 外壳 ----
+// ---- 执行层：随机定界符与 Dial 外壳 ----
 
 func TestRandomDelimiter(t *testing.T) {
 	for i := 0; i < 8; i++ {
@@ -547,7 +534,14 @@ func TestExecBatchDialErrorWrapped(t *testing.T) {
 	}
 }
 
-// ---- Register：两工具注册序/描述逐字/schema required；manifest 消费同一注册面 ----
+// ---- Register：两工具注册序/描述指纹/schema required；manifest 消费同一注册面 ----
+
+// goldenDescFingerprints 工具描述指纹（SHA-256，全量 desc）——描述是 LLM 触发面，
+// 防手滑漂移；有意变更请同步更新。
+var goldenDescFingerprints = map[string]string{
+	"get_system_env": "76d6d2a5fcbf3d24754b213825def4ee1876e87d860875d2cb455a4128a2964d",
+	"read_files":     "bf5b1709a10b4358c6640cc848cbfe7974c448abf824d54641db6a1a7ea36994",
+}
 
 func TestRegister(t *testing.T) {
 	const name = "script-assistant@register-test"
@@ -557,7 +551,6 @@ func TestRegister(t *testing.T) {
 	if len(metas) != len(wantNames) {
 		t.Fatalf("注册 %d 个工具, want %d", len(metas), len(wantNames))
 	}
-	text := pySrc(t)
 	for i, m := range metas {
 		if m.Name != wantNames[i] {
 			t.Errorf("metas[%d].Name = %q, want %q", i, m.Name, wantNames[i])
@@ -566,15 +559,9 @@ func TestRegister(t *testing.T) {
 			t.Errorf("%s 描述为空", wantNames[i])
 			continue
 		}
-		// 描述逐字 tripwire：desc 首行必须 = tools.py 对应 docstring 首行原文
-		// （docstring 续行在源码中带缩进，只对首行做子串命中——manifest 的
-		// desc 字段同为描述首行，口径一致）。
-		first := m.Desc
-		if j := strings.IndexByte(first, '\n'); j >= 0 {
-			first = first[:j]
-		}
-		if !strings.Contains(text, first) {
-			t.Errorf("%s 描述首行未在 tools.py 逐字命中:\n  %s", wantNames[i], first)
+		sum := sha256.Sum256([]byte(m.Desc))
+		if got := hex.EncodeToString(sum[:]); got != goldenDescFingerprints[m.Name] {
+			t.Errorf("%s 描述指纹漂移: %s\n有意变更请更新 goldenDescFingerprints", m.Name, got)
 		}
 	}
 	// schema required（parity 对齐面）：get_system_env=[host]，read_files=[host,paths]。

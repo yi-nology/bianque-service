@@ -1,4 +1,4 @@
-// 文件工具簇 payload 构建（server.py:561-619 预检 + :1192-1512 四工具逐字移植）：
+// 文件工具簇 payload 构建：
 // read_file / tail_file / grep_file / list_directory 与共享预检 _precheck_text_file。
 //
 // 预检三连（test -f → file -b → stat -c %s）失败即返回完整 SError 信封串
@@ -6,8 +6,7 @@
 // grep 的 rc==1/空输出不是失败（matched=false 仍 SOK）；list_directory 递归
 // find 60s、非递归 ls 默认 20s；depth 非递归恒 1。
 //
-// 真相源：security-assistant/server.py:561-619、:1192-1512；
-// _MAX_READABLE_FILE_SIZE = 100*1024*1024（server.py:135）。
+// _MAX_READABLE_FILE_SIZE = 100*1024*1024。
 package securityx
 
 import (
@@ -18,10 +17,10 @@ import (
 	"git.enjoye.top/enjoydream/bianque/tools/servers/securityx/parsers"
 )
 
-// maxReadableFileSize _MAX_READABLE_FILE_SIZE（server.py:135）。
+// maxReadableFileSize _MAX_READABLE_FILE_SIZE。
 const maxReadableFileSize = 100 * 1024 * 1024
 
-// precheckTextFile _precheck_text_file（server.py:561-619）：存在性/类型/大小
+// precheckTextFile _precheck_text_file：存在性/类型/大小
 // 三连校验，失败返回完整错误信封（"" = 可安全读取）。allowLarge 供 tail_file
 // 跳过 100MB 限制（tail 只读末尾少量行）。
 func precheckTextFile(host, path string, allowLarge bool) string {
@@ -59,15 +58,15 @@ func pathInvalidErr(path string) string {
 	return SError("path 参数非法", fmt.Sprintf("path 必须为绝对路径，实际: %s", pyQuote(path)))
 }
 
-// ---- Collect Tool 8：read_file（server.py:1192-1266）----
+// ---- Collect Tool 8：read_file----
 
-// lineRange 行号区间（server.py:1261：end = sl + total_returned - 1）。
+// lineRange 行号区间。
 type lineRange struct {
 	Start int `json:"start"`
 	End   int `json:"end"`
 }
 
-// readData 键序 = Python 插入序（server.py:1258-1265）。
+// readData 键序 = Python 插入序。
 type readData struct {
 	Path          string    `json:"path"`
 	Exists        bool      `json:"exists"`
@@ -77,7 +76,7 @@ type readData struct {
 	Content       string    `json:"content"`
 }
 
-// readFileJSON read_file 主体（server.py:1192-1266）。startLine/endLine 传 0
+// readFileJSON read_file 主体。startLine/endLine 传 0
 // 等价 Python None（ValidateInt 对 <minimum 的入参本就回落 default，两路同归）。
 // 行号归一：el = min(el, sl+ml-1)；`sed -n "{sl},{el}p" path`，绝不 cat。
 func readFileJSON(host, path string, startLine, endLine, maxLines int) string {
@@ -87,7 +86,7 @@ func readFileJSON(host, path string, startLine, endLine, maxLines int) string {
 	}
 	ml := ValidateInt(maxLines, 200, 1, 500)
 
-	// 行号归一（server.py:1225-1241）。
+	// 行号归一。
 	sl := 1
 	if startLine != 0 {
 		sl = ValidateInt(startLine, 1, 1, 10_000_000)
@@ -124,9 +123,9 @@ func readFileJSON(host, path string, startLine, endLine, maxLines int) string {
 	return SOK("file content read", data)
 }
 
-// ---- Collect Tool 9：tail_file（server.py:1276-1324）----
+// ---- Collect Tool 9：tail_file----
 
-// tailData 键序 = Python 插入序（server.py:1318-1323；lines = 实际返回行数）。
+// tailData 键序 = Python 插入序。
 type tailData struct {
 	Path      string `json:"path"`
 	Lines     int    `json:"lines"`
@@ -134,7 +133,7 @@ type tailData struct {
 	Content   string `json:"content"`
 }
 
-// tailFileJSON tail_file 主体（server.py:1276-1324）：allow_large 豁免 100MB
+// tailFileJSON tail_file 主体：allow_large 豁免 100MB
 // （tail 只读末尾），lines 钳 1..1000。
 func tailFileJSON(host, path string, lines int) string {
 	p := ValidatePath(path)
@@ -161,9 +160,9 @@ func tailFileJSON(host, path string, lines int) string {
 	return SOK("file tail read", data)
 }
 
-// ---- Collect Tool 10：grep_file（server.py:1334-1426）----
+// ---- Collect Tool 10：grep_file----
 
-// grepData 键序 = Python 插入序（server.py:1405-1410/1419-1425）。
+// grepData 键序 = Python 插入序。
 type grepData struct {
 	Path       string              `json:"path"`
 	Keyword    string              `json:"keyword"`
@@ -172,7 +171,7 @@ type grepData struct {
 	Results    []parsers.GrepMatch `json:"results"`
 }
 
-// grepFileJSON grep_file 主体（server.py:1334-1426）：`grep -m {mm} -n
+// grepFileJSON grep_file 主体：`grep -m {mm} -n
 // [-C {ctx}] [-i] -- {kw} {path}` 60s；rc>1 → SError；rc==1/空输出 →
 // matched=false 仍 SOK（未找到匹配不视为失败）。
 func grepFileJSON(host, path, keyword string, ignoreCase bool, context, maxMatches int) string {
@@ -226,9 +225,9 @@ func grepFileJSON(host, path, keyword string, ignoreCase bool, context, maxMatch
 	return SOK("grep completed", data)
 }
 
-// ---- Collect Tool 11：list_directory（server.py:1436-1512）----
+// ---- Collect Tool 11：list_directory----
 
-// listData 键序 = Python 插入序（server.py:1504-1511；depth 非递归恒 1）。
+// listData 键序 = Python 插入序。
 type listData struct {
 	Path       string `json:"path"`
 	Recursive  bool   `json:"recursive"`
@@ -238,7 +237,7 @@ type listData struct {
 	Entries    []any  `json:"entries"`
 }
 
-// listDirectoryJSON list_directory 主体（server.py:1436-1512）：递归
+// listDirectoryJSON list_directory 主体：递归
 // `find -maxdepth {d} -ls`（60s → ParseFindLS）；非递归 `ls -la`（→
 // ParseLSLong base_path=p skip_dots）。
 func listDirectoryJSON(host, path string, recursive bool, depth, maxEntries int) string {

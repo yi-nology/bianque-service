@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// 移植真相源：ask-ops/tools.py:20-57（_RPM_IDS/_DEBIAN_IDS/_FAMILY_LIKE_HINTS/_parse_platform）。
 func TestParseOSRelease(t *testing.T) {
 	tests := []struct {
 		name string
@@ -124,8 +123,6 @@ func TestProfileJSONKeys(t *testing.T) {
 		t.Fatalf("got %s want %s", b, want)
 	}
 }
-
-// 移植真相源：ask-ops/common.py:376-382（_detect_system_type）。
 func TestDetectSystemType(t *testing.T) {
 	tests := []struct {
 		raw  string

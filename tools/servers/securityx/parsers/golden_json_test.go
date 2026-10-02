@@ -68,8 +68,7 @@ func TestGoldenJSONKeyOrder(t *testing.T) {
 		{"UptimeInfo 未命中仅 raw", result.Marshal(ParseUptime("no match here\n")), `{"raw":"no match here"}`},
 		{"ParsePS 末列含空格", result.Marshal(ParsePS("  PID COMMAND ARGS\n  1234 bash bash -c echo hello world\n", []string{"pid", "comm", "args"})),
 			`[{"pid":"1234","comm":"bash","args":"bash -c echo hello world"}]`},
-		// HTML 字符全链不转义（KV.MarshalJSON 内层 SetEscapeHTML(false)，与
-		// 外层 result.Marshal / Python ensure_ascii=False 原文形态一致）。
+		// HTML 字符全链不转义。
 		{"ParsePS args 含 HTML 字符（KV 内层不转 \\u003c）", result.Marshal(ParsePS("  PID COMMAND ARGS\n  7 grep grep <pattern> & more\n", []string{"pid", "comm", "args"})),
 			`[{"pid":"7","comm":"grep","args":"grep <pattern> & more"}]`},
 		{"ParseKVPairs 值含 HTML 字符（KV 内层不转 \\u003c）", result.Marshal(ParseKVPairs("Match: <pattern> & more\n")),

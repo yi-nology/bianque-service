@@ -4,7 +4,7 @@ import "testing"
 
 // --- ShellQuote：shlex.quote 等价（security _run_remote 的 argv 引用） ---
 
-// 期望值全部按 CPython shlex.quote 逐一核对（shlex.py:_quote/_find_unsafe，
+// 期望值全部逐一核对（POSIX shell 引用语义黄金用例，
 // _find_unsafe = re.compile(r'[^\w@%+=:,./-]', re.ASCII)）。
 func TestShellQuote(t *testing.T) {
 	cases := []struct {

@@ -5,11 +5,10 @@ import (
 	"strings"
 )
 
-// journalRe 正则原文（_parsers.py:18-24，双时间戳分支：ISO「T/空格分隔 +
-// 可选 +HHMM」| syslog「缩写月 + 空格补位日」）。RE2 兼容（无回溯专有结构）。
+// journalRe 正则原文。RE2 兼容（无回溯专有结构）。
 // 既知差异：\d/\s Unicode 类 vs ASCII（入参 ASCII 日志行，不钉）；Python `$`
 // 的尾随换行豁免——本包输入为 splitLines 切分后的行、无尾随 \n，不可达
-// （直接以带尾随 \n 的整段调用本函数属超契约用法，Python/Go 结果不同不钉）。
+// 。
 var journalRe = regexp.MustCompile(
 	`^(?P<ts>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\+\d{4})?` +
 		`|[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+` +
@@ -37,15 +36,15 @@ type JournalLine struct {
 	Message   string  `json:"message"`
 }
 
-// ParseJournalLine 解析单条 journalctl/syslog 行（_parsers.py:27-38）；无法
-// 解析返回 nil（Python None）。
+// ParseJournalLine 解析单条 journalctl/syslog 行；无法
+// 解析返回 nil。
 func ParseJournalLine(line string) *JournalLine {
 	m := journalRe.FindStringSubmatch(line)
 	if m == nil {
 		return nil
 	}
 	var pid *string
-	if p := m[jrPid]; p != "" { // \d+ 不可能匹配空串：空 ⇔ 组未参与（Python None）
+	if p := m[jrPid]; p != "" { // \d+ 不可能匹配空串：空 ⇔ 组未参与
 		pid = &p
 	}
 	return &JournalLine{
@@ -57,8 +56,7 @@ func ParseJournalLine(line string) *JournalLine {
 	}
 }
 
-// JournalLogEntry ParseLogLines 命中解析的条目（parsed 键在前、source/type
-// 尾附，键序 = Python dict 构造序）。
+// JournalLogEntry ParseLogLines 命中解析的条目。
 type JournalLogEntry struct {
 	JournalLine
 	Source string `json:"source"`
@@ -72,8 +70,8 @@ type RawLogEntry struct {
 	Type   string `json:"type"`
 }
 
-// ParseLogLines 日志原始输出 → 结构化条目列表（_parsers.py:41-62）：空行跳过；
-// keyword 非空时按大小写不敏感子串过滤（空串 = Python falsy → 不过滤）；解析
+// ParseLogLines 日志原始输出 → 结构化条目列表：空行跳过；
+// keyword 非空时按大小写不敏感子串过滤；解析
 // 失败行回退 {"raw": line}；每条尾附 source/type。
 func ParseLogLines(output, source, logType, keyword string) []any {
 	var kw string

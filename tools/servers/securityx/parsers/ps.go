@@ -2,7 +2,7 @@ package parsers
 
 import "strings"
 
-// ParsePS “ps -eo“ 输出（_parsers.py:331-341）：整表跳过首行表头
+// ParsePS “ps -eo“ 输出：整表跳过首行表头
 // （splitlines()[1:]——空输出 → 0 行）；空行跳过；strip 后 split(None,
 // len(fields)-1) 使末列保留剩余内容（含空格）；不足 len(fields) 列的行跳过；
 // 行键序 = fields 顺序（动态键 → KV）。

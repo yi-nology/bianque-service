@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// withAuditClock 注入审计时钟（Python datetime.now(timezone.utc) 等价源）。
+// withAuditClock 注入审计时钟。
 func withAuditClock(t *testing.T, ts time.Time) {
 	t.Helper()
 	orig := auditNow
@@ -16,9 +16,7 @@ func withAuditClock(t *testing.T, ts time.Time) {
 	t.Cleanup(func() { auditNow = orig })
 }
 
-// --- 审计日志 golden（JSONL 字段序/分隔符与 Python json.dumps 逐字节对齐） ---
-
-// 移植真相源：terminal-assistant/audit.py:14-38（log_operation：字段
+// --- 审计日志 golden ---
 // ts/host/tool/command/exit_code/confirmed/session_id[/error_code]，error_code
 // 仅在非空时出现，session_id 无值 → null，ensure_ascii=False，UTF-8 追加写）。
 func TestAuditGolden(t *testing.T) {

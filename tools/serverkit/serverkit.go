@@ -116,8 +116,7 @@ func Run(serverName, apiVersion string, register func(*Registrar)) error {
 }
 
 // RunNamed 同 Run，但 serverInfo.name = infoName（与快照键解耦，见 BuildNamed）。
-// 生命周期日志行用 infoName（对齐 Python 端 logger/FastMCP 名——stderr 身份与
-// initialize 的 serverInfo 一致，如 security-mcp）；错误包装保持 serverName
+// 生命周期日志行用 infoName；错误包装保持 serverName
 // （对齐 main.go 子命令/manifest 的配置键视角，如 security-assistant）。
 func RunNamed(infoName, serverName, apiVersion string, register func(*Registrar)) error {
 	initLogging()
@@ -140,7 +139,7 @@ func RunNamed(infoName, serverName, apiVersion string, register func(*Registrar)
 	return nil
 }
 
-// ---- stderr 日志（对齐 Python logging：时间 级别 bianque-tools: 消息）----
+// ---- stderr 日志----
 
 type logLevel int
 
@@ -181,7 +180,7 @@ func parseLogLevel(s string) logLevel {
 }
 
 // stdLogger 带级别过滤的 stderr 日志，时间布局 2006-01-02 15:04:05.000
-// （Python asctime 的毫秒形态）。
+// 。
 type stdLogger struct {
 	mu  sync.Mutex
 	w   io.Writer

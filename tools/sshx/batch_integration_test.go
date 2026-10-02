@@ -42,7 +42,7 @@ func TestSSHIntegrationBatch(t *testing.T) {
 		t.Fatalf("第 3 条（无尾换行）= %q, want no_newline", got[2])
 	}
 
-	// 空命令列表 → nil（Python []）
+	// 空命令列表 → nil
 	if r, err := conn.Batch(host, nil, 5, BatchDelim); r != nil || err != nil {
 		t.Fatalf("空批应返回 nil/nil, got %v, %v", r, err)
 	}

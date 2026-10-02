@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// checkHostFn 默认实现的三分支（Python check_host common.py:142-150 同源）：
+// checkHostFn 默认实现的三分支：
 // 校验失败 → 校验错误串；本机 → nil；远端 → probeReasonFn（跳板感知）错误串。
 func TestCheckHostFnDefault(t *testing.T) {
 	// 校验失败：错误串逐字节（0.0.0.0 保留地址，探测前即拒）

@@ -1,12 +1,10 @@
-// 命令表：ask-ops inventory/perf/ports 工具的采集命令与 section 映射——逐字复制自
-// ask-ops/tools.py:100-198（_HARDWARE/_SYSTEM/_NETWORK/_SECURITY/_PERF/_PORT 六组）。
+// 命令表：inventory/perf/ports 工具的采集命令与 section 映射（六组）。
 //
-// 逐字守卫：TestCommandTablesVerbatimFromPython 以 ask-ops/tools.py 源码原文做
-// substring tripwire，防止移植手误漂移。表为有序切片（Python list of tuples），
-// 顺序即批处理命令顺序，不可重排。
+// 黄金指纹：TestCommandTablesGolden 以表序序列化 SHA-256 防手滑漂移——有意变更
+// 命令表时同步更新登记值。表为有序切片，顺序即批处理命令顺序，不可重排。
 package askops
 
-// cmdEntry 单条采集命令 (key, cmd)：Python _select/_run_selected 的元组等价物。
+// cmdEntry 单条采集命令 (key, cmd)，批处理按序执行。
 type cmdEntry struct {
 	Key string
 	Cmd string
@@ -21,20 +19,8 @@ var hardwareSections = map[string][]string{
 	"virt":    {"virtualization"},
 }
 
-// hardwareOptIn 冷门字段：默认 "all" 不采集，仅按对应 section 显式索取
-// （Python _HARDWARE_OPT_IN）。
+// hardwareOptIn 冷门字段：默认 "all" 不采集，仅按对应 section 显式索取。
 var hardwareOptIn = map[string]bool{"usb_devices": true}
-
-// goSideCommands Go 侧适配新增/改写的条目 key：Python 基线（ask-ops/tools.py）无对应
-// 原文，逐字 tripwire（TestCommandTablesVerbatimFromPython）对这些 key 豁免——豁免即
-// 登记，防止静默漂移。动机：Alpine/BusyBox 兼容（busybox ps 无 -eo/--sort，GNU 形
-// 静默空输出）与网络计数器补采（/proc/net/dev）。
-var goSideCommands = map[string]bool{
-	"net_dev":     true,
-	"net_samples": true,
-	"top_cpu_procs": true,
-	"top_mem_procs": true,
-}
 
 var hardwareCmds = []cmdEntry{
 	{"cpu", "lscpu 2>/dev/null || cat /proc/cpuinfo | head -30"},
@@ -42,8 +28,8 @@ var hardwareCmds = []cmdEntry{
 	{"disk", "lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT 2>/dev/null; echo '==='; df -h"},
 	{"lvm", "ls /dev/mapper/ 2>/dev/null; echo '==='; cat /proc/mounts 2>/dev/null | grep -i mapper"},
 	{"network_adapters", "ip -br link 2>/dev/null || ip link show; echo '==='; lspci -nn 2>/dev/null | grep -i ether || echo 'no pci nic info'"},
-	// Go 侧补采（goSideCommands）：每接口 rx/tx 字节/包/错包计数——流量速率与分布
-	// 判读的数据源（容器内 ip -br link 不带回环计数器，tools.py 原文无此采集）。
+	// 补采：每接口 rx/tx 字节/包/错包计数——流量速率与分布判读的数据源
+	// （容器内 ip -br link 不带回环计数器）。
 	{"net_dev", "cat /proc/net/dev 2>/dev/null | tail -n +3"},
 	{"usb_devices", "command -v lsusb >/dev/null 2>&1 && lsusb || echo 'no lsusb'"},
 	{"virtualization", "systemd-detect-virt 2>/dev/null || echo 'unknown'; echo '==='; cat /sys/class/dmi/id/product_name 2>/dev/null || echo 'no dmi'; echo '==='; cat /sys/class/dmi/id/sys_vendor 2>/dev/null"},
@@ -60,9 +46,8 @@ var systemSections = map[string][]string{
 }
 
 // systemOptIn 冗长/冷门字段：默认 "all" 不采集（lsmod/sysctl 输出长且少用），仅
-// section="kernel" 显式索取（Python _SYSTEM_OPT_IN）。注：os section 列出的
-// "platform" 在命令表中无对应条目（Python 同——该键来自结果后处理派生，见
-// systemDerived），section 过滤时天然不命中。
+// section="kernel" 显式索取。注：os section 列出的 "platform" 在命令表中无对应
+// 条目（该键来自结果后处理派生，见 systemDerived），section 过滤时天然不命中。
 var systemOptIn = map[string]bool{"kernel_modules": true, "kernel_parameters": true}
 
 var systemCmds = []cmdEntry{
@@ -121,14 +106,14 @@ var perfSections = map[string][]string{
 var perfCmds = []cmdEntry{
 	{"loadavg", "cat /proc/loadavg; echo '==='; uptime"},
 	{"mem_summary", "free -h; echo '==='; cat /proc/meminfo | head -5"},
-	// Go 侧改写（goSideCommands）：GNU ps -eo/--sort 在 BusyBox（Alpine）静默空输出
-	// （2>/dev/null 吞错）——先取 GNU 形，空则回退 BusyBox 列形态（无 %cpu/%mem，
-	// 排序退化为默认序）；macOS/BSD ps 同样无 --sort，走同一回退。数据优先于排序。
+	// BusyBox（Alpine）兼容：GNU ps -eo/--sort 在 BusyBox 静默空输出（2>/dev/null
+	// 吞错）——先取 GNU 形，空则回退 BusyBox 列形态（无 %cpu/%mem，排序退化为默认
+	// 序）；macOS/BSD ps 同样无 --sort，走同一回退。数据优先于排序。
 	{"top_cpu_procs", "o=$(ps -eo pid,ppid,user,%cpu,%mem,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -11"},
 	{"top_mem_procs", "o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,cmd --sort=-%mem 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -11"},
 	{"io_stat", "command -v iostat >/dev/null 2>&1 && iostat -x 1 2 2>/dev/null | tail -15 || echo 'no iostat'"},
-	// Go 侧补采（goSideCommands）：双采样 /proc/net/dev（间隔 2s）——差值即各接口
-	// 收发速率，流量趋势图的数据源（模型按 network-analysis 指引做差换算）。
+	// 双采样 /proc/net/dev（间隔 2s）——差值即各接口收发速率，流量趋势图的数据源
+	// （模型按 network-analysis 指引做差换算）。
 	{"net_samples", "cat /proc/net/dev 2>/dev/null | tail -n +3; sleep 2; echo '==='; cat /proc/net/dev 2>/dev/null | tail -n +3"},
 }
 

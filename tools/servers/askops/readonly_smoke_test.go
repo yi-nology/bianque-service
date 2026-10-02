@@ -1,5 +1,5 @@
 // run_readonly_command 端到端冒烟：经 serverkit.Build 的进程内 MCP 协议面
-//（HandleMessage tools/call，不走注入），本机真实执行——覆盖「注册表 → 词法 →
+// （HandleMessage tools/call，不走注入），本机真实执行——覆盖「注册表 → 词法 →
 // 守卫 → 真实本地执行内核 → 标记解析 → JSON 形态」全链路。不依赖网络与 SSH，
 // 命令恒为无副作用只读形态，CI 安全。
 package askops_test

@@ -86,8 +86,6 @@ func writeKeyPEM(t *testing.T, dir string, encrypted bool, pass string) string {
 }
 
 // --- 纯逻辑：hardTimeout / jumpAliasOf / newForwardAddr / resolveAuth ---
-
-// 移植真相源：ask-ops/common.py:343（_t.join(min(timeout + 5, 30))，防冻结）。
 func TestHardTimeout(t *testing.T) {
 	cases := []struct {
 		in   int
@@ -105,8 +103,6 @@ func TestHardTimeout(t *testing.T) {
 		}
 	}
 }
-
-// 移植真相源：ask-ops/common.py:313（proxyjump.split()[0].rsplit("@", 1)[-1]）。
 func TestJumpAliasOf(t *testing.T) {
 	cases := map[string]string{
 		"jump":           "jump",
@@ -138,7 +134,6 @@ func TestNewForwardAddr(t *testing.T) {
 	}
 }
 
-// 移植真相源：ask-ops/common.py:294-310（connect_kwargs 组装）：密钥文件不存在
 // 不进链（纯密码场景）；password 命中才进链；顺序 publickey→password 由
 // authMethods 组装顺序保证（方法列表即回退链）。
 func TestResolveAuth(t *testing.T) {
@@ -165,7 +160,7 @@ func TestResolveAuth(t *testing.T) {
 			t.Fatalf("password = %q, havePw = %v", pw, havePw)
 		}
 	})
-	t.Run("密钥文件不存在→不进链（纯密码，防 paramiko 报错语义）", func(t *testing.T) {
+	t.Run("密钥文件不存在→不进链", func(t *testing.T) {
 		kf, haveKey, _, havePw := resolveAuth(ConfigFor("nok"), "nok")
 		if haveKey || kf != "" {
 			t.Fatalf("缺失密钥不应进链: %q %v", kf, haveKey)
@@ -272,7 +267,7 @@ func TestHostKeyCallback(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("已知 host key 变更→一律拒绝（防 MITM，paramiko load_host_keys 语义）", func(t *testing.T) {
+	t.Run("已知 host key 变更→一律拒绝", func(t *testing.T) {
 		withKnownHosts(t, kh)
 		withStrictHostKey(t, false)
 		writeConf(t, kh, line("h:2223", key2)+"\n")
@@ -332,8 +327,6 @@ func TestHostKeyCallback(t *testing.T) {
 }
 
 // --- Dial 错误串钉点 ---
-
-// 移植真相源：ask-ops/common.py:344-346：
 // f"SSH connect to {host} 超时/失败（>{min(timeout + 5, 30)}s）: {err}"
 func TestDialConnectErrorPin(t *testing.T) {
 	dir := t.TempDir()
@@ -355,7 +348,7 @@ func TestDialConnectErrorPin(t *testing.T) {
 }
 
 // --- 跳板回退边界（评审 Important fix）---
-// Python common.py:313-321 语义：仅 _open_jump_channel 抛异常（跳板不可达 /
+// 语义：仅跳板通道建立抛异常（跳板不可达 /
 // OpenChannel 失败）才回退 ssh -W；通道打开后的目标 connect 失败原样传播
 // （finally 关跳板、不重拨）。
 
@@ -460,7 +453,7 @@ func TestJumpFallbackBoundary(t *testing.T) {
 			t.Fatal("通道已打开，不得回退 ssh -W（目标被二次提交认证的风险）")
 		}
 	})
-	t.Run("OpenChannel 被拒→回退 ssh -W（Python except 分支保持）", func(t *testing.T) {
+	t.Run("OpenChannel 被拒→回退 ssh -W", func(t *testing.T) {
 		writeJumpConf(t, dir, strings.TrimPrefix(startTestJumpServer(t, false), "127.0.0.1:"))
 		proxyCalled, targetCalled := stubDialHooks(t, errors.New("stub target must not run"), errors.New("stub proxy subprocess"))
 		_, err := Dial("target", 1)

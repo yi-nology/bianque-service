@@ -22,7 +22,7 @@ import (
 
 // 命令表：upgrade-assessor/tools.py:6-49 逐字复制为基（tripwire 对照 tools.py），
 // 另做双包族/非麒麟兜底扩展（package_count/key_packages/activation/yum_repos，
-// 见测试 goExtendedSegments）——麒麟专属段保留，Debian 系补 dpkg 对应段。
+// 麒麟专属段保留，Debian 系补 dpkg 对应段。
 var hardwareCmds = []cmdEntry{
 	{"cpu", "lscpu 2>/dev/null || cat /proc/cpuinfo | head -30"},
 	{"memory", "free -h; echo '==='; cat /proc/meminfo | head -10"},
@@ -74,9 +74,7 @@ type cmdEntry struct {
 	Cmd string
 }
 
-// execBatch 组合层执行：is_local 分流 BatchLocal / Dial+Batch（Python
-// upgrade-assessor/common.py 与 ask-ops 同血统的 ssh_exec_batch 语义——Dial 失败
-// 补 Python 外层错误壳）。注入点供测试。
+// execBatch 组合层执行：is_local 分流 BatchLocal / Dial+Batch。注入点供测试。
 var (
 	checkHostF = sshx.CheckHost
 	execBatchF = execBatch
@@ -94,7 +92,7 @@ func execBatch(host string, cmds []string, timeout int) ([]string, error) {
 	return conn.Batch(host, cmds, timeout, sshx.BatchDelim)
 }
 
-// errPayload 裸错误信封（{"error": "..."}，非 terminal 三信封——与 Python dict 返回对齐）。
+// errPayload 裸错误信封。
 func errPayload(err error) string {
 	return result.Marshal(struct {
 		Error string `json:"error"`
@@ -135,7 +133,7 @@ func deriveSystemType(inv map[string]string) map[string]string {
 
 func invError(err error) string { return errPayload(err) }
 
-// Register 注册 4 个工具（描述=tools.py docstring 原文：首行 + 换行 + 8 空格缩进的 Args 行）。
+// Register 注册 4 个工具。
 func Register(r *serverkit.Registrar) {
 	hostDesc := "target hostname (localhost for local, others use SSH)"
 	invDesc := func(line1 string) string { return line1 + "\n        Args: host - " + hostDesc }

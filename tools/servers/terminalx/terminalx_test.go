@@ -164,7 +164,7 @@ func auditReset(t *testing.T, dir string) {
 	}
 }
 
-// ---------- 安全门串联（server.py:78-95 _safety_gate）----------
+// ---------- 安全门串联----------
 
 // 黄金路径：黑名单 → BLACKLISTED；low → 放行；高危无令牌 → confirmation_required
 // → 带令牌重调放行 → 复用同令牌 → INVALID_TOKEN（一次性）。
@@ -291,7 +291,7 @@ func TestTokenFlowParity(t *testing.T) {
 	r3 := call(map[string]any{"host": "localhost", "command": "kill 1", "confirm_token": env.Data.Token})
 	t.Logf("R3: %s", mask(r3))
 
-	// 形态断言（与 Python R2/R3 的同位字段）
+	// 形态断言
 	if !strings.Contains(r2, `"success":true`) {
 		t.Fatalf("R2 应为放行 OK 信封: %s", r2)
 	}
@@ -300,7 +300,7 @@ func TestTokenFlowParity(t *testing.T) {
 	}
 }
 
-// ---------- shlexSplit（CPython shlex.split 实测对照，2026-09-13 python3.14）----------
+// ---------- shlexSplit----------
 
 func TestShlexSplit(t *testing.T) {
 	cases := []struct {
@@ -352,7 +352,7 @@ func TestShlexSplit(t *testing.T) {
 	}
 }
 
-// ---------- shell_execute（server.py:156-163）----------
+// ---------- shell_execute----------
 
 func TestShellExecute(t *testing.T) {
 	base := time.Date(2026, 9, 13, 8, 0, 0, 0, time.UTC)
@@ -438,7 +438,7 @@ func TestShellExecute(t *testing.T) {
 	})
 }
 
-// ---------- ssh_execute（server.py:166-173）----------
+// ---------- ssh_execute----------
 
 func TestSSHExecute(t *testing.T) {
 	base := time.Date(2026, 9, 13, 8, 0, 0, 0, time.UTC)
@@ -475,7 +475,7 @@ func TestSSHExecute(t *testing.T) {
 	})
 }
 
-// ---------- terminal_session（server.py:176-206，无安全门）----------
+// ---------- terminal_session----------
 
 func TestTerminalSession(t *testing.T) {
 	withAuditDir(t)
@@ -583,7 +583,7 @@ func TestTerminalSession(t *testing.T) {
 	})
 }
 
-// ---------- service_manager（server.py:209-220）----------
+// ---------- service_manager----------
 
 func TestServiceManager(t *testing.T) {
 	withCheckHostFn(t, func(string) error { return nil })
@@ -650,7 +650,7 @@ func TestServiceManager(t *testing.T) {
 	})
 }
 
-// ---------- file_manager（server.py:223-255）----------
+// ---------- file_manager----------
 
 func TestFileManager(t *testing.T) {
 	withCheckHostFn(t, func(string) error { return nil })
@@ -761,7 +761,7 @@ func TestFileManager(t *testing.T) {
 	})
 }
 
-// ---------- config_manager（server.py:258-295）----------
+// ---------- config_manager----------
 
 func TestConfigManager(t *testing.T) {
 	withCheckHostFn(t, func(string) error { return nil })
@@ -894,7 +894,7 @@ func TestConfigManager(t *testing.T) {
 	})
 }
 
-// ---------- package_manager（server.py:298-320）----------
+// ---------- package_manager----------
 
 func TestPackageManager(t *testing.T) {
 	withCheckHostFn(t, func(string) error { return nil })
@@ -954,7 +954,7 @@ func TestPackageManager(t *testing.T) {
 	})
 }
 
-// ---------- system_manager（server.py:323-360）----------
+// ---------- system_manager----------
 
 func TestSystemManager(t *testing.T) {
 	withCheckHostFn(t, func(string) error { return nil })
@@ -1077,7 +1077,7 @@ func TestSystemManager(t *testing.T) {
 	})
 }
 
-// ---------- execAndLog 错误映射（server.py:109-153 _exec_and_log）----------
+// ---------- execAndLog 错误映射----------
 
 func TestExecAndLogErrors(t *testing.T) {
 	withAuditDir(t)
@@ -1091,11 +1091,11 @@ func TestExecAndLogErrors(t *testing.T) {
 		sug     string
 		wantSub string // msg 含 Python KeyError repr 形态标记
 	}{
-		{"sudo 哨兵（服务器层上送 Python SudoPasswordError 原文）", sshx.ErrSudoPassword, "SUDO_PASSWORD_REQUIRED",
+		{"sudo 哨兵", sshx.ErrSudoPassword, "SUDO_PASSWORD_REQUIRED",
 			"命令需要 sudo 密码，请配置 NOPASSWD 或使用 pkexec 执行", "请在目标主机为目标用户配置 NOPASSWD sudo，或使用 pkexec/直接写入等无需密码的方式", ""},
 		{"本地超时", &parityError{msg: "命令执行超时 (30s): sleep 30", target: errExecutionTimeout}, "EXECUTION_TIMEOUT",
 			"命令执行超时 (30s): sleep 30", "请检查命令是否需要交互输入，或增加 timeout 参数", ""},
-		{"会话过期（Python str(KeyError) 带 repr 引号）", fmt.Errorf("%w: 会话 abc 不存在或已过期", ErrSessionExpired), "SESSION_EXPIRED",
+		{"会话过期", fmt.Errorf("%w: 会话 abc 不存在或已过期", ErrSessionExpired), "SESSION_EXPIRED",
 			"'SESSION_EXPIRED: 会话 abc 不存在或已过期'", "请重新创建会话", "'"},
 		{"host 必填", &parityError{msg: "未提供 host；host 现为必填参数", target: errHostRequired}, "INVALID_PARAMS",
 			"未提供 host；host 现为必填参数", "请显式传入 host 参数", ""},
@@ -1154,7 +1154,7 @@ func TestExecAndLogErrors(t *testing.T) {
 	})
 }
 
-// ---------- 注册（8 工具，name/required 与 Python FastMCP 对齐）----------
+// ---------- 注册----------
 
 func TestRegisterEightTools(t *testing.T) {
 	srv := serverkit.Build("terminal-assistant", "0.1.0", Register)

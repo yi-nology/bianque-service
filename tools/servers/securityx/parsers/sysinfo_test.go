@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestParseUname 缺位补空串（Python 字段恒在）。
+// TestParseUname 缺位补空串。
 func TestParseUname(t *testing.T) {
 	cases := []struct {
 		name string

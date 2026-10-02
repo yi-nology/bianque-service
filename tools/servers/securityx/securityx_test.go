@@ -351,7 +351,7 @@ func TestCollectNetworkStatusGolden(t *testing.T) {
 	if len(svcs) != 1 {
 		t.Fatalf("listening_services 条数错: %v", d)
 	}
-	// 摘要键序逐字节 port/address/protocol/process（server.py:866-874，信封原文断言）
+	// 摘要键序逐字节 port/address/protocol/process
 	frag := `{"port":"22","address":"0.0.0.0","protocol":"tcp","process":"users:((\"sshd\",pid=1))"}`
 	if !strings.Contains(got, frag) {
 		t.Errorf("listening_services 逐字节偏离（want 含 %s）:\n%s", frag, got)
@@ -489,7 +489,7 @@ func TestCollectServiceInfoAbnormal(t *testing.T) {
 	}
 	logs, has := d2["unit_logs"]
 	if !has {
-		t.Errorf("指定 name 时 unit_logs 键应恒在（server.py:976-978）: %v", d2)
+		t.Errorf("指定 name 时 unit_logs 键应恒在: %v", d2)
 	} else if l, ok := logs.([]any); !ok || len(l) != 0 {
 		t.Errorf("空日志应为 []: %v", logs)
 	}
@@ -751,7 +751,7 @@ func TestReadFileGolden(t *testing.T) {
 		t.Errorf("read data 错: %v", d)
 	}
 	lr, _ := d["line_range"].(map[string]any)
-	// end = sl + total_returned - 1（server.py:1261）
+	// end = sl + total_returned - 1
 	if lr["start"] != float64(2) || lr["end"] != float64(4) {
 		t.Errorf("line_range 错: %v", lr)
 	}

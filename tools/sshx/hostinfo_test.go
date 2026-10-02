@@ -43,7 +43,6 @@ func withHostname(t *testing.T, hostname, fqdn string) {
 	t.Cleanup(func() { hostnameFn, fqdnFn = origHost, origFqdn })
 }
 
-// 移植真相源：ask-ops/common.py:43-59（is_local）。回环覆盖 127/8 与 ::1
 // 及 ::ffff:127.0.0.1 展开形态（Go net.ParseIP 对该形态 IsLoopback()=true，
 // 已在真实环境验证）；别名命中走注入集（Kylin 坑：不做 IP 推断）。
 func TestIsLocal(t *testing.T) {
@@ -93,7 +92,6 @@ func TestIsLocalRealHostname(t *testing.T) {
 	}
 }
 
-// 移植真相源：ask-ops/common.py:31-40（_self_aliases）：小写归一、空名剔除、
 // 恒含 localhost；Go 侧追加升序输出保证确定性。
 func TestSelfAliases(t *testing.T) {
 	t.Run("hostname 与 fqdn 归一进集", func(t *testing.T) {
@@ -122,7 +120,6 @@ func TestSelfAliases(t *testing.T) {
 	})
 }
 
-// 移植真相源：ask-ops/common.py:62-91（validate_host）。错误串逐字节断言；
 // 回环/私网/公网 IP 不拒（本机判定归 is_local）。
 func TestValidateHost(t *testing.T) {
 	reserved := func(h string) string { return "host " + h + " 为保留/广播/链路本地地址" }
@@ -168,7 +165,7 @@ func TestValidateHost(t *testing.T) {
 	}
 }
 
-// ssh_config 别名回退钩子接线（Python: common.py:82-90）：主解析失败才回退；
+// ssh_config 别名回退钩子接线：主解析失败才回退；
 // 回退名可解析则通过；回退名仍不可解析则错误串仍用原始 host。
 func TestValidateHostConfigHook(t *testing.T) {
 	t.Run("回退名可解析 → 通过", func(t *testing.T) {
@@ -205,8 +202,7 @@ func TestValidateHostConfigHook(t *testing.T) {
 	})
 }
 
-// 移植真相源：ask-ops/common.py:94-96（PROBE_TIMEOUT）。env 现读（Go 契约
-// 显式钉死：解析失败回退 5.0，而非 Python 的 import 期崩溃）。
+// 显式钉死：解析失败回退 5.0）。
 func TestProbeTimeout(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -242,7 +238,6 @@ func TestProbeTimeout(t *testing.T) {
 	}
 }
 
-// 移植真相源：ask-ops/common.py:135-139（probe_host TCP 分支）。ProbeTCP
 // 返回底层拨号错误（OSError 等价），业务包装串由 CheckHost 负责。
 func TestProbeTCP(t *testing.T) {
 	t.Run("本机监听端口可达 → nil", func(t *testing.T) {
@@ -256,7 +251,7 @@ func TestProbeTCP(t *testing.T) {
 			t.Fatalf("ProbeTCP = %v, want nil", err)
 		}
 	})
-	t.Run("host 前后空白 strip（Python h=strip 语义）", func(t *testing.T) {
+	t.Run("host 前后空白 strip", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -334,7 +329,7 @@ func TestProbeReason(t *testing.T) {
 			t.Fatalf("探测 host = %q, want strip 后 1.2.3.4", gotHost)
 		}
 	})
-	t.Run("ssh_config HostName/Port 覆盖进探测与包装串（common.py:110-113）", func(t *testing.T) {
+	t.Run("ssh_config HostName/Port 覆盖进探测与包装串", func(t *testing.T) {
 		dir := t.TempDir()
 		conf := filepath.Join(dir, "lab.conf")
 		if err := os.WriteFile(conf, []byte("Host lab-alias\n  HostName 127.0.0.1\n  Port 2223\n"), 0600); err != nil {
@@ -357,7 +352,6 @@ func TestProbeReason(t *testing.T) {
 	})
 }
 
-// 移植真相源：ask-ops/common.py:142-150（check_host）：ValidateHost →
 // IsLocal 跳过探测 → ProbeTCP(22, ProbeTimeout) → 包装业务错误串。
 func TestCheckHost(t *testing.T) {
 	t.Run("空串透传校验错误", func(t *testing.T) {

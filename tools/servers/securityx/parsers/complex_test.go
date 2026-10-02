@@ -6,7 +6,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 )
 
-// 批次二解析器（_parsers.py:348-579）golden 测试。期望值全部经 python3 实跑
+// 批次二解析器golden 测试。期望值全部经 python3 实跑
 // 取证：
 //
 //	python3 -c "import sys; sys.path.insert(0,'security-assistant'); \
@@ -46,8 +46,7 @@ func TestParseStatLines(t *testing.T) {
 }
 
 // TestParseLSLong ls -la 长格式：split(None, 8) → 9 列、权限首字符限 d-lbcps、
-// 日期 3 列拼接；symlink 箭头整体并入 name（parts[8] 为尾段全文，Python 实跑
-// 同）；base_path 非空 → 尾附 path/type/mtime（rstrip('/') 去全部尾斜杠）；
+// 日期 3 列拼接；symlink 箭头整体并入 name；base_path 非空 → 尾附 path/type/mtime（rstrip('/') 去全部尾斜杠）；
 // skip_dots 剔除 . 与 ..。
 func TestParseLSLong(t *testing.T) {
 	lsSample := "total 24\n" +
@@ -124,10 +123,7 @@ func TestParseFindLS(t *testing.T) {
 	}
 }
 
-// TestIsTextFileType file -b 描述分类：文本关键词优先命中即真（"JSON data" 含
-// data 仍为文本；"Python script, ASCII text executable" 含 executable 仍为文
-// 本）；"Minix filesystem" 命中 ini（mi-ni-x 含子串 ini）→ 文本（Python 实跑
-// 钉死）；二进制关键词命中即假；未知默认非文本；大小写不敏感。
+// TestIsTextFileType file -b 描述分类：文本关键词优先命中即真；"Minix filesystem" 命中 ini（mi-ni-x 含子串 ini）→ 文本；二进制关键词命中即假；未知默认非文本；大小写不敏感。
 func TestIsTextFileType(t *testing.T) {
 	cases := []struct {
 		name string

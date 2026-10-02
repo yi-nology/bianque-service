@@ -5,24 +5,22 @@ import (
 	"strings"
 )
 
-// 批次二解析器（_parsers.py:348-579 逐行移植）：stat / ls -la / find -printf /
+// 批次二解析器：stat / ls -la / find -printf /
 // find -ls / file -b 分类 / grep -n -C 上下文状态机。返回形态沿用批次一约定：
-// 固定键 dict → 有序 struct（键序 = Python dict 构造序）；可变键 dict（stat
+// 固定键 dict → 有序 struct；可变键 dict（stat
 // 部分键、ls_long 的 base_path 分支）→ KV——部分行省键的 wire 形态与 Python
 // 完全一致（struct 会多出零值键）。
 
-// ---- stat -c 自定义格式（_parsers.py:348-375）----
+// ---- stat -c 自定义格式----
 
-// statFields `_STAT_FMT = "%n|%U|%G|%s|%A|%F|%x|%y|%z"` 的字段序（Python
-// _STAT_FIELDS 原文）。
+// statFields `_STAT_FMT = "%n|%U|%G|%s|%A|%F|%x|%y|%z"` 的字段序。
 var statFields = [...]string{
 	"name", "owner", "group", "size", "permissions",
 	"file_type", "access_time", "modify_time", "change_time",
 }
 
 // ParseStatLines `stat -c` 自定义格式输出（按 `|` 分隔）→ 行字典列表
-// （_parsers.py:363-375）：空行跳过；`line.split("|")` 非压缩切分（文件名含
-// | 时列偏移，Python 取前 9 列余列丢弃——实跑钉死）；每值两侧 strip；少于
+// ：空行跳过；`line.split("|")` 非压缩切分；每值两侧 strip；少于
 // 9 列 → 尾部键整个缺席（dict 推导 min(len(parts), 9) 语义，KV 省键对齐）。
 func ParseStatLines(output string) []*KV {
 	rows := []*KV{}
@@ -44,7 +42,7 @@ func ParseStatLines(output string) []*KV {
 	return rows
 }
 
-// ---- ls -la 长格式 / find -ls（_parsers.py:378-424, 546-579）----
+// ---- ls -la 长格式 / find -ls----
 
 // lsTypeMap `_LS_TYPE_MAP` 原文：权限首字符 → 类型名。
 var lsTypeMap = map[string]string{
@@ -57,8 +55,7 @@ var lsTypeMap = map[string]string{
 	"s": "socket",
 }
 
-// lsTypeName `_LS_TYPE_MAP.get(首字符, "unknown")`。首字符按 rune 取（Python
-// perms[0] 为首字符；权限列 ASCII 为主，rune 切分保多字节安全）。default
+// lsTypeName `_LS_TYPE_MAP.get(首字符, "unknown")`。首字符按 rune 取。default
 // "unknown"：调用方已限首字符 ∈ d-lbcps 时不可达，find -ls 路径可达。
 func lsTypeName(perms string) string {
 	prefix := perms
@@ -72,11 +69,11 @@ func lsTypeName(perms string) string {
 	return "unknown"
 }
 
-// ParseLSLong `ls -la` 长格式 → 条目列表（_parsers.py:389-424）。basePath 非
-// 空（Python falsy 语义）时尾附 path/type/mtime；skipDots 剔除 . 与 ..。
+// ParseLSLong `ls -la` 长格式 → 条目列表。basePath 非
+// 空时尾附 path/type/mtime；skipDots 剔除 . 与 ..。
 // split(None, 8) → 9 列：权限首字符须 ∈ "d-lbcps" 否则整行跳过（total 头、
 // 短行同此）；name = parts[8] 尾段全文——symlink 箭头「bin -> /usr/bin」整体
-// 并入 name（Python 实跑同）；日期 = parts[5:8] 三列单空格拼接；path =
+// 并入 name；日期 = parts[5:8] 三列单空格拼接；path =
 // rstrip('/') 后的 basePath + "/" + name（尾斜杠去全部，"/" → "/name"）。
 func ParseLSLong(output, basePath string, skipDots bool) []*KV {
 	entries := []*KV{}
@@ -108,7 +105,7 @@ func ParseLSLong(output, basePath string, skipDots bool) []*KV {
 	return entries
 }
 
-// firstRune 字符串首 rune（空串 → ""；Python s[:1] 语义）。
+// firstRune 字符串首 rune。
 func firstRune(s string) string {
 	for _, r := range s {
 		return string(r)
@@ -116,10 +113,9 @@ func firstRune(s string) string {
 	return ""
 }
 
-// ---- find -printf（_parsers.py:427-443）----
+// ---- find -printf----
 
-// FindPrintfRow `find -printf '%m %u %g %s %p'` 单行（键序 = Python dict 构
-// 造序）。
+// FindPrintfRow `find -printf '%m %u %g %s %p'` 单行。
 type FindPrintfRow struct {
 	Permissions string `json:"permissions"`
 	Owner       string `json:"owner"`
@@ -128,7 +124,7 @@ type FindPrintfRow struct {
 	Path        string `json:"path"`
 }
 
-// ParseFindPrintf `find -printf '%m %u %g %s %p'` 输出（_parsers.py:427-443）：
+// ParseFindPrintf `find -printf '%m %u %g %s %p'` 输出：
 // split(None, 4) → 5 列，尾列 path 含空格整体保留；不足 5 列跳过。
 func ParseFindPrintf(output string) []FindPrintfRow {
 	rows := []FindPrintfRow{}
@@ -142,10 +138,9 @@ func ParseFindPrintf(output string) []FindPrintfRow {
 	return rows
 }
 
-// ---- find -ls（_parsers.py:546-579）----
+// ---- find -ls----
 
-// FindLSEntry `find -ls`（= ls -dils）单行 11 列 → 8 键（inode/blocks 按规格
-// 不返回；键序 = Python dict 构造序）。
+// FindLSEntry `find -ls`（= ls -dils）单行 11 列 → 8 键。
 type FindLSEntry struct {
 	Name       string `json:"name"`
 	Path       string `json:"path"`
@@ -157,7 +152,7 @@ type FindLSEntry struct {
 	Mtime      string `json:"mtime"`
 }
 
-// ParseFindLS `find -ls` 输出（_parsers.py:546-579）：split(None, 10) → 11 列；
+// ParseFindLS `find -ls` 输出：split(None, 10) → 11 列；
 // name = path 末段（rsplit('/', 1)），无斜杠取原值；mtime = parts[7:10] 三列
 // （月日时）拼接。
 func ParseFindLS(output string) []FindLSEntry {
@@ -186,7 +181,7 @@ func ParseFindLS(output string) []FindLSEntry {
 	return entries
 }
 
-// ---- file -b 分类（_parsers.py:450-473）----
+// ---- file -b 分类----
 
 // textFileKeywords/binaryFileKeywords `_TEXT_FILE_KEYWORDS`/`_BINARY_FILE_KEYWORDS`
 // 原文（表序保留供比对；语义为「任一子串命中」与表序无关）。
@@ -202,9 +197,8 @@ var binaryFileKeywords = [...]string{
 	"data",
 }
 
-// IsTextFileType `file -b` 描述串 → 是否文本（_parsers.py:465-473）。文本关键
-// 词优先：命中即真（"JSON data" 含 data 仍为文本；"Minix filesystem" 因 mi-ni-x
-// 含子串 ini 判文本——Python 实跑钉死）；二进制关键词命中即假；未知默认非文
+// IsTextFileType `file -b` 描述串 → 是否文本。文本关键
+// 词优先：命中即真；二进制关键词命中即假；未知默认非文
 // 本。既知差异：str.lower 与 strings.ToLower 的特殊 Unicode 大小写（如 İ）
 // 归一不同——描述串 ASCII 为主，不钉。
 func IsTextFileType(fileDesc string) bool {
@@ -222,14 +216,12 @@ func IsTextFileType(fileDesc string) bool {
 	return false
 }
 
-// ---- grep -n -C 上下文解析（_parsers.py:480-539）----
+// ---- grep -n -C 上下文解析----
 
-// grepGroupSepRe 组分隔符 `^--$`（Python re.split MULTILINE 原文 → Go (?m)；
-// 两侧均「行首行尾恰为 --」：四连横线不命中、"--x"/"x--" 不命中）。RE2 兼容。
+// grepGroupSepRe 组分隔符 `^--$`。RE2 兼容。
 var grepGroupSepRe = regexp.MustCompile(`(?m)^--$`)
 
-// grepLineRe 匹配/上下文行 `^(\d+)([:-])(.*)$`（re.match 起锚 + 行内 $；输入
-// 为 splitLines 切分后的行、无尾随 \n，Python $ 的尾随换行豁免不可达）。RE2
+// grepLineRe 匹配/上下文行 `^(\d+)([:-])(.*)$`。RE2
 // 兼容。
 var grepLineRe = regexp.MustCompile(`^(\d+)([:-])(.*)$`)
 
@@ -240,8 +232,8 @@ const (
 	glText = 3
 )
 
-// GrepMatch 单个匹配项（键序 = Python dict 构造序）。context_before/after 恒
-// 非 nil（Python 恒为 list，空列表序列化为 [] 非 null）。
+// GrepMatch 单个匹配项。context_before/after 恒
+// 非 nil。
 type GrepMatch struct {
 	LineNumber    int      `json:"line_number"`
 	Content       string   `json:"content"`
@@ -256,13 +248,13 @@ type grepLine struct {
 	content string
 }
 
-// ParseGrepContext `grep -n -C` 输出 → 结构化匹配列表（_parsers.py:480-539）。
+// ParseGrepContext `grep -n -C` 输出 → 结构化匹配列表。
 // 流程：`(?m)^--$` 切组 → 组内逐行跳过空白行、正则解析为 (行号, 是否匹配,
 // 内容) → 组内匹配行各自归属前后文：before = 组内上一匹配（无则组首）之后到
 // 本匹配间的上下文行，after = 本匹配到组内下一匹配（无则组尾）间的上下文行
 // ——相邻匹配的边界上下文行双侧共享（同时出现在前者的 after 与后者的 before，
 // 实跑钉死）。max_matches 截断为「先追加后判界」：max <= 0 时仍返回 1 条
-// （Python 实跑同款语义）；截断即时返回、后续组不再扫描。
+// ；截断即时返回、后续组不再扫描。
 func ParseGrepContext(output string, maxMatches int) []GrepMatch {
 	results := []GrepMatch{}
 	for _, group := range grepGroupSepRe.Split(output, -1) {

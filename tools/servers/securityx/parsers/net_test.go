@@ -17,7 +17,7 @@ func TestSplitAddrPort(t *testing.T) {
 		{"*:*", "*", "*"},
 		{"noport", "noport", ""}, // 无冒号：原值 + 空 port
 		{":80", "", "80"},        // host 为空
-		{"::1", ":", "1"},        // 裸 IPv6（Python 实跑一致，保持原样）
+		{"::1", ":", "1"},        // 裸 IPv6
 		{"0.0.0.0:*", "0.0.0.0", "*"},
 	}
 	for _, c := range cases {

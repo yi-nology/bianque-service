@@ -23,7 +23,7 @@ func TestParseDF(t *testing.T) {
 			t.Fatalf("ParseDF = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("前导空白的 Filesystem 行不豁免（startswith 判定在原始行，Python 实跑一致）", func(t *testing.T) {
+	t.Run("前导空白的 Filesystem 行不豁免", func(t *testing.T) {
 		got := ParseDF(" Filesystem Size Used Avail Use% Mounted on\n")
 		want := []DFRow{{Filesystem: "Filesystem", Size: "Size", Used: "Used", Available: "Avail", UseRate: "Use%", MountPoint: "Mounted on"}}
 		if !reflect.DeepEqual(got, want) {

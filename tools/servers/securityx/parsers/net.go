@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// ssRe 正则原文（_parsers.py:69-72）。RE2 兼容；`$` 的尾随换行差异同
+// ssRe 正则原文。RE2 兼容；`$` 的尾随换行差异同
 // journalRe 注（ParseSS 链路按行切分，不可达）。
 var ssRe = regexp.MustCompile(
 	`^(?P<netid>\S+)\s+(?P<state>\S+)\s+(?P<recvq>\d+)\s+(?P<sendq>\d+)\s+` +
@@ -22,10 +22,9 @@ const (
 	ssProc  = 7
 )
 
-// SplitAddrPort "host:port" → (host, port)（_split_addr_port，_parsers.py:
-// 75-80）：rpartition 冒号——按最后一个冒号切分，host 允许为空；无冒号原值
+// SplitAddrPort "host:port" → (host, port)：rpartition 冒号——按最后一个冒号切分，host 允许为空；无冒号原值
 // 返回、port 为 ""。IPv6 形如 [::1]:22 → ("[::1]", "22")；裸 ::1 → (":", "1")
-// （Python 实跑一致，保持原样）。
+// 。
 func SplitAddrPort(token string) (string, string) {
 	if i := strings.LastIndex(token, ":"); i >= 0 {
 		return token[:i], token[i+1:]
@@ -47,8 +46,8 @@ type SocketConn struct {
 	Process      string `json:"process"`
 }
 
-// ParseSSLine 单行 ss 输出解析（_parsers.py:83-100）；无法解析返回 nil
-// （Python None）。
+// ParseSSLine 单行 ss 输出解析；无法解析返回 nil
+// 。
 func ParseSSLine(line string) *SocketConn {
 	m := ssRe.FindStringSubmatch(line)
 	if m == nil {
@@ -71,7 +70,7 @@ func ParseSSLine(line string) *SocketConn {
 	}
 }
 
-// ParseSS ss 全量输出 → socket 列表（_parsers.py:103-112）：空行与 "Netid"
+// ParseSS ss 全量输出 → socket 列表：空行与 "Netid"
 // 表头跳过（startswith 判定在原始行——前导空白行不豁免，但该行同样不匹配
 // ^ 锚、结果一致）；不可解析行静默跳过。
 func ParseSS(output string) []SocketConn {
@@ -87,15 +86,14 @@ func ParseSS(output string) []SocketConn {
 	return entries
 }
 
-// IPAddressRow ip -br addr 单行（interface/state/addresses 键序 = Python
-// dict 构造序）。
+// IPAddressRow ip -br addr 单行。
 type IPAddressRow struct {
 	Interface string   `json:"interface"`
 	State     string   `json:"state"`
 	Addresses []string `json:"addresses"`
 }
 
-// ParseIPBrAddr “ip -br addr“ 输出（_parsers.py:115-129）：不足 2 列的行
+// ParseIPBrAddr “ip -br addr“ 输出：不足 2 列的行
 // 跳过；addresses 可为空列表（JSON []）。
 func ParseIPBrAddr(output string) []IPAddressRow {
 	rows := []IPAddressRow{}

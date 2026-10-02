@@ -7,14 +7,10 @@
 //     （error_code 仅在非空时出现；session_id 无值 → null）；
 //   - 默认分隔符带空格（", " 与 ": "）；
 //   - ensure_ascii=False：HTML 字符与 UTF-8 原样（编码器须关 HTML 转义）；
-//   - ts 为 RFC3339 UTC（Python isoformat：微秒非零带 6 位小数、为零则无小数，
-//     偏移以 "+00:00" 呈现）。
+//   - ts 为 RFC3339 UTC。
 //
-// 写前递归建目录（Python 每次调用前 makedirs 同语义）；写失败不中断业务
-// （Python 同样会把 IO 异常抛给工具层，本侧降级为日志——审计不得反噬执行，
-// 记录在案的偏差）。
-//
-// 真相源：terminal-assistant/audit.py 全文（38 行）。
+// 写前递归建目录；写失败不中断业务
+// 。
 package terminalx
 
 import (
@@ -28,8 +24,7 @@ import (
 	"time"
 )
 
-// AuditOp 单条审计记录（exit_code 仅在拿到退出码时非 nil；错误分支无 rc →
-// nil，JSON null 与 Python None 一致；SessionID/ErrorCode 空串等价 Python None/空）。
+// AuditOp 单条审计记录。
 type AuditOp struct {
 	Host      string
 	Tool      string
@@ -38,9 +33,7 @@ type AuditOp struct {
 	Confirmed bool
 	SessionID string
 	ErrorCode string
-	// RequestContext 请求侧上下文（批次五十六 B：宿主经 _meta 透传的
-	// com.bianque/* 键；空=不渲染该字段——保持与 Python 基线逐字节对齐，
-	// 对拍请求不带 _meta 时行格式不变）。
+	// RequestContext 请求侧上下文。
 	RequestContext map[string]string
 }
 

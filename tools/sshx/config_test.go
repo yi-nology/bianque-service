@@ -41,10 +41,9 @@ func writeConf(t *testing.T, path, content string) {
 	}
 }
 
-// 移植真相源：ask-ops/common.py:158-170（sources 组装）：BQ_SSH_CONFIG_DIR 非空→
 // sorted(glob("*.conf"))；sources 为空才回退 ~/.ssh/config；每次调用重读。
 func TestConfigForSources(t *testing.T) {
-	t.Run("凭证目录两文件合并、优先于 HOME（同名键先见者胜，paramiko 5.0 lookup 语义）", func(t *testing.T) {
+	t.Run("凭证目录两文件合并、优先于 HOME", func(t *testing.T) {
 		dir := t.TempDir()
 		home := t.TempDir()
 		writeConf(t, filepath.Join(dir, "01.conf"), "Host web\n  User u1\n  HostName 10.0.0.1\n")
@@ -83,14 +82,14 @@ func TestConfigForSources(t *testing.T) {
 			t.Fatalf("ConfigFor(web) = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("回退源不存在 → 零值（paramiko 未解析任何源 → {}）", func(t *testing.T) {
+	t.Run("回退源不存在 → 零值", func(t *testing.T) {
 		withConfigDir(t, "")
 		withHome(t, t.TempDir()) // 无 .ssh/config
 		if got := ConfigFor("web"); got != (HostCfg{}) {
 			t.Fatalf("ConfigFor(web) = %+v, want 零值", got)
 		}
 	})
-	t.Run("目录内文件不可读 → 整体零值（Python open 异常 → {}）", func(t *testing.T) {
+	t.Run("目录内文件不可读 → 整体零值", func(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root 下 chmod 000 仍可读，无法构造")
 		}
@@ -133,8 +132,6 @@ func TestConfigForSources(t *testing.T) {
 		}
 	})
 }
-
-// 移植真相源：paramiko SSHConfig.lookup（先见值胜出）+ Host 模式 fnmatch 语义。
 func TestConfigForHostPatterns(t *testing.T) {
 	setup := func(t *testing.T, conf string) {
 		t.Helper()
@@ -189,8 +186,7 @@ func TestConfigForHostPatterns(t *testing.T) {
 	})
 }
 
-// 移植真相源：ask-ops/common.py:184-193（hostname/user/identityfile[0]/port/proxyjump
-// 提取）+ probe_host 的容器端口映射场景（common.py:104-106）。
+// 提取）+ probe_host 的容器端口映射场景。
 func TestConfigForExtraction(t *testing.T) {
 	setup := func(t *testing.T, conf string) {
 		t.Helper()
@@ -228,7 +224,7 @@ func TestConfigForExtraction(t *testing.T) {
 			t.Fatalf("ConfigFor(via2).ProxyJump = %q, want jumpuser@10.0.0.254:2222", got.ProxyJump)
 		}
 	})
-	t.Run("Key=Value 形态与 = 两侧空白（paramiko SETTINGS_REGEX 两种分隔）", func(t *testing.T) {
+	t.Run("Key=Value 形态与 = 两侧空白", func(t *testing.T) {
 		setup(t, "Host eq\n  HostName=1.2.3.4\n  User = spaced\n\tPort=2223\n")
 		got := ConfigFor("eq")
 		want := HostCfg{Hostname: "1.2.3.4", User: "spaced", Port: 2223}
@@ -261,7 +257,7 @@ func TestConfigForExtraction(t *testing.T) {
 			t.Fatalf("ConfigFor(ok) = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("垃圾行忽略不报错（paramiko 会 raise，Go 按规约放宽为跳过）", func(t *testing.T) {
+	t.Run("垃圾行忽略不报错", func(t *testing.T) {
 		setup(t, "Host g\n  User ug\n  !!!garbage\n")
 		got := ConfigFor("g")
 		want := HostCfg{User: "ug"}
@@ -269,7 +265,7 @@ func TestConfigForExtraction(t *testing.T) {
 			t.Fatalf("ConfigFor(g) = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("Port 非数字 → 整体零值（Python int() 异常 → {}，全键丢弃）", func(t *testing.T) {
+	t.Run("Port 非数字 → 整体零值", func(t *testing.T) {
 		setup(t, "Host badp\n  HostName 1.1.1.1\n  User u\n  Port notanumber\n")
 		if got := ConfigFor("badp"); got != (HostCfg{}) {
 			t.Fatalf("ConfigFor(badp) = %+v, want 零值", got)
@@ -292,7 +288,6 @@ func TestConfigForExtraction(t *testing.T) {
 	})
 }
 
-// 移植真相源：ask-ops/common.py:194-204（BQ_SSH_PASSWORDS_DIR/<host>，
 // 守卫 "/\\" 与 ".." 子串，读失败降级，.strip() 去首尾空白）。
 func TestPasswordFor(t *testing.T) {
 	t.Run("正常读取：去尾换行", func(t *testing.T) {
@@ -304,7 +299,7 @@ func TestPasswordFor(t *testing.T) {
 			t.Fatalf("PasswordFor(web1) = (%q, %v), want (s3cret, true)", pw, ok)
 		}
 	})
-	t.Run("首尾空白均剥离（Python .strip() 语义）", func(t *testing.T) {
+	t.Run("首尾空白均剥离", func(t *testing.T) {
 		dir := t.TempDir()
 		writeConf(t, filepath.Join(dir, "web1"), "\n  s3cret  \n")
 		withPasswordsDir(t, dir)
@@ -333,7 +328,7 @@ func TestPasswordFor(t *testing.T) {
 			t.Fatalf("PasswordFor(adir) = (%q, true), want false", pw)
 		}
 	})
-	t.Run("路径穿越拒绝（Python 守卫 any(c in \"/\\\\\") or \"..\" in host）", func(t *testing.T) {
+	t.Run("路径穿越拒绝", func(t *testing.T) {
 		dir := t.TempDir()
 		withPasswordsDir(t, dir)
 		for _, host := range []string{"../etc/passwd", "..", "a/b", `a\b`, "a..b", "abc/../.."} {

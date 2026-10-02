@@ -17,7 +17,7 @@ type KV struct {
 // NewKV 建空 KV。
 func NewKV() *KV { return &KV{vals: make(map[string]string)} }
 
-// Set 插入或原位覆盖（Python d[k] = v 语义：新键追加、旧键留位更新）。
+// Set 插入或原位覆盖。
 func (kv *KV) Set(k, v string) {
 	if _, ok := kv.vals[k]; !ok {
 		kv.keys = append(kv.keys, k)

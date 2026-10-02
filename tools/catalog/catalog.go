@@ -10,8 +10,7 @@
 // catalog → server 包（server 包不反向 import catalog，避免测试期成环），全表可 grep。
 //
 // Name 与 InfoName 分离：Name 是子命令名/bianque conf mcp.servers 键/manifest name
-// （治理键）；InfoName 是 MCP serverInfo.name（协议身份，security-assistant →
-// security-mcp 对齐 Python FastMCP）。
+// （治理键）；InfoName 是 MCP serverInfo.name。
 package catalog
 
 import (

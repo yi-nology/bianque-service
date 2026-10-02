@@ -13,8 +13,6 @@ import (
 )
 
 // --- sudo 密码提示正则（表驱动） ---
-
-// 移植真相源：terminal-assistant/ssh_pool.py:24-29：
 // re.compile(r"\[sudo\]\s+password\s+for\s+\w+|sudo.+密码：|请输入密码", re.IGNORECASE)
 // re.search 非锚定查找 → Go regexp 默认同义。
 func TestHasSudoPasswordPrompt(t *testing.T) {
@@ -227,7 +225,7 @@ func TestRunSingle(t *testing.T) {
 		}
 	})
 
-	t.Run("通道关闭无 exit-status → rc=-1 不算错误（Python exit_status None 语义）", func(t *testing.T) {
+	t.Run("通道关闭无 exit-status → rc=-1 不算错误", func(t *testing.T) {
 		withSniffWait(t, 200*time.Millisecond)
 		conn := dialTestExecServer(t, func(cmd string, ch ssh.Channel) {
 			_, _ = io.WriteString(ch, "partial")

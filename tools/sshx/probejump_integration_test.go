@@ -72,7 +72,7 @@ func TestProbeJumpAwareIntegration(t *testing.T) {
 
 	t.Run("通道失败回退ssh子进程rc255", func(t *testing.T) {
 		// dead-jump（127.0.0.1:1）→ 通道探活失败 → BatchMode ssh 子进程回退。
-		// ssh CLI 读不到临时 conf（Python 同源：无 -F 参数），别名解析失败 rc=255。
+		// ssh CLI 读不到临时 conf，别名解析失败 rc=255。
 		start := time.Now()
 		err := ProbeJumpAware("fake-target2", 5)
 		if err == nil {

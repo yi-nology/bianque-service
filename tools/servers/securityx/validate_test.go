@@ -7,7 +7,7 @@ import (
 
 // ---- 校验器表驱动（移植真相源 security-assistant/_utils.py，逐行核对） ----
 
-// TestValidateInt 非对称语义钉点（_utils.py:80-100）：
+// TestValidateInt 非对称语义钉点：
 //   - int() 强转失败（TypeError/ValueError）→ default
 //   - v < minimum → default（不是 clamp 到 min！）
 //   - v > maximum → clamp 到 maximum（不是 default！）
@@ -115,7 +115,7 @@ func TestValidateTime(t *testing.T) {
 		{"缺时分冒号", "2024-01-02 1030", ""},
 		{"超出 64 字符（max_len）", strings.Repeat("a", 65), ""},
 		{"仅时间无日期", "10:30", ""},
-		// 正则仅格式校验，不做日历校验（Python re 同）：13 月照过
+		// 正则仅格式校验，不做日历校验：13 月照过
 		{"非日历合法日期照过（正则语义）", "2024-13-99", "2024-13-99"},
 	}
 	for _, c := range cases {
@@ -173,7 +173,7 @@ func TestValidatePath(t *testing.T) {
 	}
 }
 
-// ---- 信封（_utils.py:39-51，键序即字段序，逐字节比对） ----
+// ---- 信封 ----
 
 func TestEnvelopes(t *testing.T) {
 	t.Run("SOK 键序 success/message/data", func(t *testing.T) {

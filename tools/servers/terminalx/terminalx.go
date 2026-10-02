@@ -1,33 +1,9 @@
-// 八工具接线 + 安全门串联：terminal-assistant MCP server 的 Go 移植主体。
+// 八工具接线 + 安全门串联：terminal-assistant MCP server 主体。
 //
-// 工具描述 = terminal-assistant/server.py 各 @mcp.tool docstring 逐字；
-// schema 形态对齐 Python（required 集与 FastMCP 一致——对拍 harness 的
-// tools/list 归一面只比 names+required）。业务错误一律以 _ok/_err/
-// _confirmation_required 信封（result 包）经 NewToolResultText 返回，
-// isError=false；仅 host/command/action/service/path 缺失这类 schema 违约
-// 走 isError（Python 侧由 FastMCP 入参校验承担，对齐 askops 惯例）。
-//
-// 安全门串联（_safety_gate，server.py:78-95）：黑名单 → 风险评级 →
-// 令牌验证/签发。SafetyGate 返回 ""=放行，非 ""=拦截响应文本（原样上送）。
-// 八工具中 terminal_session 无门（Python 同）；shell/ssh_execute 的 action
-// 为 None（Go 空串），其余工具传 action 参与分级。
-//
-// 真值语义对齐（Python falsy vs Go 零值，逐分支核实）：
-//   - `if confirm_token:`（真值）→ Go confirmToken != ""（门内）；
-//     `confirmed=confirm_token is not None` → optString 的 presence 位
-//     （显式传 "" 视同已确认——Python is not None 语义，测试钉点）；
-//   - `if not host/mode/owner/package/params` → Go == ""；
-//   - `value is None`（identity）→ optString presence（"" 合法，测试钉点）。
-//
-// 既知差异（记录在案）：
-//   - result 包信封为紧凑 JSON，Python json.dumps 缺省分隔符带空格——字节级
-//     形态差异由对拍 harness 的 json.loads/sort_keys 归一吸收（Task 2 裁决）；
-//   - timeout 非整数入参：FastMCP schema 校验拒绝，Go GetInt 回退默认 30；
-//   - dns 的 IP 校验 ipaddress.ip_address vs net.ParseIP：Python 3.9.5+ 拒
-//     前导零 IPv4，Go 同拒；其余实践覆盖一致。
-//
-// 真相源：terminal-assistant/server.py:156-360（八工具 handler 全文）；
-// :17（FastMCP("terminal-assistant")）。
+// 业务错误一律以 _ok/_err/_confirmation_required 信封（result 包）经
+// NewToolResultText 返回，isError=false；仅 host/command/action/service/path
+// 缺失这类 schema 违约走 isError。
+
 package terminalx
 
 import (
@@ -57,7 +33,7 @@ var (
 	sessionPool = DefaultSessions // pool = SSHPool()
 )
 
-// ---- 安全门（_safety_gate，server.py:78-95）----
+// ---- 安全门----
 
 // SafetyGate 安全检查门：黑名单 → 风险评级 → 令牌验证/签发。action 空串等价
 // Python None（shell/ssh_execute 不带 action）。返回 "" 表示放行，非 "" 为
@@ -87,23 +63,22 @@ func SafetyGate(tool, action, command, host, confirmToken, description string, m
 	return result.ConfirmationRequired(token, string(risk), description)
 }
 
-// ---- _exec_and_log（server.py:109-153）----
+// ---- _exec_and_log----
 
-// execPayload _ok 数据体（stdout/stderr/exit_code 键序同 Python dict 插入序）。
+// execPayload _ok 数据体。
 type execPayload struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	ExitCode int    `json:"exit_code"`
 }
 
-// sudoPasswordMsg Python SudoPasswordError 的缺省消息（ssh_pool.py:32-37）：
+// sudoPasswordMsg Python SudoPasswordError 的缺省消息：
 // 服务器层上送 Python 原文，sshx.ErrSudoPassword 的英文哨兵文本不外泄。
 const sudoPasswordMsg = "命令需要 sudo 密码，请配置 NOPASSWD 或使用 pkexec 执行"
 
 // execAndLog 执行命令并记录审计日志：session_id 为空先做 check_host 预检
 // （HOST_UNREACHABLE），再 Dispatch；错误经 CodeFor 分类（except 链同序），
-// 成功审计 exit_code 并回 _ok 信封。meta 变参=请求侧上下文（批次五十六 B，
-// 宿主 _meta 透传；不传即无 request_context 字段，与 Python 基线对齐不破）。
+// 成功审计 exit_code 并回 _ok 信封。meta 变参=请求侧上下文。
 func execAndLog(host, tool, action, command string, timeout int, sessionID string, confirmed bool, meta ...map[string]string) string {
 	if sessionID == "" {
 		if err := checkHostFn(host); err != nil {
@@ -169,9 +144,9 @@ func requestContext(req mcp.CallToolRequest) map[string]string {
 	return out
 }
 
-// ---- shell_quote（shlex.quote 等价，与 askops 同源实现）----
+// ---- shell_quote----
 
-// shlexUnsafe shlex.quote 的特殊字符判定（CPython shlex.py 逐字，re.ASCII）。
+// shlexUnsafe shlex.quote 的特殊字符判定。
 var shlexUnsafe = regexp.MustCompile(`[^\w@%+=:,./-]`)
 
 // shellQuote shlex.quote 等价：空串 → ”；无特殊字符原样；否则单引号包裹，
@@ -188,7 +163,7 @@ func shellQuote(s string) string {
 
 // ---- shlex.split 移植（system_manager network params 分词）----
 
-// isShlexSpace shlex.whitespace = ' \t\r\n'（Python 3.14 原文，无 \v/\f）。
+// isShlexSpace shlex.whitespace = ' \t\r\n'。
 func isShlexSpace(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\r' || r == '\n'
 }
@@ -196,7 +171,7 @@ func isShlexSpace(r rune) bool {
 // shlexSplit CPython shlex.split(s)（posix=True、whitespace_split=True、
 // commenters=”）的逐行移植：read_token 状态机（' '/'a'/引号/转义）+
 // 迭代终止（未引用的空 token → None）。期望值由 CPython 实测取证
-// （python3.14，2026-09-13，见 terminalx_test.go 用例表）。
+// 。
 func shlexSplit(s string) ([]string, error) {
 	runes := []rune(s)
 	var tokens []string
@@ -298,7 +273,7 @@ func readShlexToken(runes []rune, pos *int) (string, bool, error) {
 // ---- handler 公用 ----
 
 // optString 可选 string 参数：(值, 是否显式传入且非 null)。JSON null 视同未传
-// （Python None 语义）。非 string 类型 Python 侧由 FastMCP 入参校验拒绝，
+// 。非 string 类型 Python 侧由 FastMCP 入参校验拒绝，
 // 本侧回退零值（记录在案的边界差异）。
 func optString(req mcp.CallToolRequest, key string) (string, bool) {
 	v, ok := req.GetArguments()[key]
@@ -309,7 +284,7 @@ func optString(req mcp.CallToolRequest, key string) (string, bool) {
 	return s, true
 }
 
-// text 载荷响应（isError=false；业务错误同 Python 以信封 JSON 文本承载）。
+// text 载荷响应。
 func text(s string) *mcp.CallToolResult { return mcp.NewToolResultText(s) }
 
 // ---- 八工具 ----
@@ -398,7 +373,7 @@ func terminalSessionHandler() server.ToolHandlerFunc {
 	}
 }
 
-// createdSession/closedSession/sessionList _ok 数据体（键序同 Python dict）。
+// createdSession/closedSession/sessionList _ok 数据体。
 type createdSession struct {
 	SessionID string `json:"session_id"`
 	Host      string `json:"host"`
@@ -412,7 +387,7 @@ type sessionList struct {
 	Sessions []SessionView `json:"sessions"`
 }
 
-// ---- action 白名单（server.py:20-24 逐字）与排序清单（错误串用）----
+// ---- action 白名单与排序清单（错误串用）----
 // newActionSet 复用 safety.go 的实现。
 
 // sortedActions Python sorted(ACTIONS) 语义（错误串 "可选: ..." 清单）。
@@ -468,7 +443,7 @@ func serviceManagerHandler() server.ToolHandlerFunc {
 	}
 }
 
-// _MODE_RE/_OWNER_RE/_KEY_RE（server.py:26-28 原文；fullmatch → Go 锚定）。
+// _MODE_RE/_OWNER_RE/_KEY_RE。
 var (
 	keyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
 	modeRe  = regexp.MustCompile(`^[0-7]{3,4}$`)
@@ -538,7 +513,7 @@ func backupCmd(qpath string) string {
 	return fmt.Sprintf("cp %s %s.bak.$(date +%%Y%%m%%d%%H%%M%%S)", qpath, qpath)
 }
 
-// escapeSed sed 替换体转义（server.py:277 顺序：\ → / → &）。
+// escapeSed sed 替换体转义。
 func escapeSed(v string) string {
 	v = strings.ReplaceAll(v, `\`, `\\`)
 	v = strings.ReplaceAll(v, `/`, `\/`)

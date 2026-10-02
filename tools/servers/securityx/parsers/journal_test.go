@@ -28,7 +28,7 @@ func TestParseJournalLine(t *testing.T) {
 			&JournalLine{Timestamp: "2024-06-01T12:30:45+0800", Host: "h1", Program: "prog", PID: nil, Message: "msg with: colon and [brackets]"}},
 		{"syslog 单空格日", "Jun 1 12:30:45 h p: single-space month",
 			&JournalLine{Timestamp: "Jun 1 12:30:45", Host: "h", Program: "p", PID: nil, Message: "single-space month"}},
-		// 负例（Python None → Go nil）
+		// 负例
 		{"不可解析", "not a journal line", nil},
 		{"空串", "", nil},
 		{"空 pid 括号（ident 无法越过 [）", "2024-06-01T12:30:45+0800 h1 prog[]: empty pid brackets", nil},
@@ -44,7 +44,7 @@ func TestParseJournalLine(t *testing.T) {
 }
 
 // TestParseLogLines keyword 大小写不敏感子串过滤、空行跳过、失败行 raw 回退、
-// 每条尾附 source/type（_parsers.py:41-62）。
+// 每条尾附 source/type。
 func TestParseLogLines(t *testing.T) {
 	t.Run("keyword 大小写不敏感 + raw 回退 + source/type", func(t *testing.T) {
 		in := "2024-06-01T12:30:45+0800 h sshd[1]: ok ssh here\n\nnoise line\nplain sshd talk\n"
@@ -73,7 +73,7 @@ func TestParseLogLines(t *testing.T) {
 			t.Fatalf("ParseLogLines = %+v, want %+v", got, want)
 		}
 	})
-	t.Run("keyword 空串（Python falsy）→ 不过滤", func(t *testing.T) {
+	t.Run("keyword 空串→ 不过滤", func(t *testing.T) {
 		got := ParseLogLines("line1\n", "s", "t", "")
 		want := []any{RawLogEntry{RawEntry: RawEntry{Raw: "line1"}, Source: "s", Type: "t"}}
 		if !reflect.DeepEqual(got, want) {

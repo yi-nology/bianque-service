@@ -277,27 +277,37 @@ func TestStdioEndToEnd(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("stdout has %d response lines, want 2: %q", len(lines), out.String())
 	}
-	var resp struct {
-		ID     int            `json:"id"`
-		Result map[string]any `json:"result"`
+	// stdio 服务端并发处理请求：initialize 与 tools/list 的响应可能乱序——
+	// 按 id 匹配而非按行位置断言（此前按位置断言在乱序时 panic，flaky 实锤）。
+	byID := map[int]map[string]any{}
+	for _, ln := range lines {
+		var resp struct {
+			ID     int            `json:"id"`
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(ln), &resp); err != nil {
+			t.Fatalf("响应行非 JSON-RPC: %v (%q)", err, ln)
+		}
+		if _, dup := byID[resp.ID]; resp.ID != 0 && dup {
+			t.Fatalf("响应 id=%d 重复", resp.ID)
+		}
+		byID[resp.ID] = resp.Result
 	}
-	if err := json.Unmarshal([]byte(lines[0]), &resp); err != nil {
-		t.Fatalf("line0 not JSON-RPC: %v (%q)", err, lines[0])
+	if len(byID) != 2 {
+		t.Fatalf("应恰有 id=1/2 两条响应, got %v", byID)
 	}
-	if resp.ID != 1 {
-		t.Errorf("line0 id = %d, want 1", resp.ID)
+	info, ok := byID[1]["serverInfo"].(map[string]any)
+	if !ok {
+		t.Fatalf("initialize 响应缺 serverInfo: %v", byID[1])
 	}
-	info := resp.Result["serverInfo"].(map[string]any)
 	if info["name"] != "knowledge-base" || info["version"] != "0.1.0" {
 		t.Errorf("serverInfo = %v, want knowledge-base/0.1.0", info)
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &resp); err != nil {
-		t.Fatalf("line1 not JSON-RPC: %v (%q)", err, lines[1])
+	tools, ok := byID[2]["tools"].([]any)
+	if !ok {
+		t.Fatalf("tools/list 响应缺 tools: %v", byID[2])
 	}
-	if resp.ID != 2 {
-		t.Errorf("line1 id = %d, want 2", resp.ID)
-	}
-	if tools := resp.Result["tools"].([]any); len(tools) != 2 {
+	if len(tools) != 2 {
 		t.Errorf("tools/list via stdio = %d tools, want 2", len(tools))
 	}
 }

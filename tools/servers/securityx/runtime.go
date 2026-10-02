@@ -1,22 +1,18 @@
 // 执行层与连接池：security-assistant server.py 的运行时基座——统一命令入口
 // （RunLocal = _run_command：按 IsLocal 分派本地 subprocess / 池化 SSH）、
-// 错误不抛语义（一切执行异常写进 stderr，returncode 缺位以 nil 承载 Python
-// None）、探针结果短时缓存（CheckHostCached，TTL 10s）与线程安全连接池
+// 错误不抛语义、探针结果短时缓存（CheckHostCached，TTL 10s）与线程安全连接池
 // （Pool：命中先 keepalive 探活，失效重建；远端异常 invalidate）。
 //
-// 错误形态钉点（server.py:460-467/487-509）：
-//   - 本地 FileNotFoundError → "command not found: ..."（异常串为运行时各自
-//     表述，钉前缀；Python 是 "[Errno 2] No such file or directory: 'x'"）；
+// 错误形态钉点：
+//   - 本地 FileNotFoundError → "command not found: ..."；
 //   - 本地超时 → "command timed out after %ds"；
 //   - 其余本地异常 → "unexpected error: %v"；
 //   - 远端 check_host 失败 → stderr = 校验/探测错误串，rc=nil；
 //   - 远端 get/exec 任何异常 → "remote execution error: %v" + Invalidate(host)。
 //
-// server.py:112-118 的 paramiko 可选依赖语义（未安装时远程报配置错误、本地
 // 照常）在 Go 无对应概念：SSH 能力始终可用，该分支不移植，远程不可用错误
 // 形态归 _run_remote 的 "remote execution error: ..." 外壳。
 //
-// 真相源：security-assistant/server.py:144-156（env 快照——由 sshx 各 env 钩子
 // 承载）、:274-302（探针缓存）、:305-403（SSHConnectionPool）、:406-469
 // （_run_command/_run_local）、:472-510（_run_remote）、:513-558（_bound）。
 package securityx
@@ -40,7 +36,7 @@ import (
 // 原样 UTF-8，键序即 struct 字段序）。
 func resultMarshal(v any) string { return result.Marshal(v) }
 
-// ---- RunResult（_run_command 的 payload dict，键序 = Python 插入序） ----
+// ---- RunResult ----
 
 // RunResult 单条命令执行结果。ReturnCode 用 *int 承载 Python None（check_host
 // 失败/执行异常等 returncode 缺位场景序列化为 JSON null）。
@@ -51,7 +47,7 @@ type RunResult struct {
 	Stderr     string `json:"stderr"`
 }
 
-// RunLocal 统一命令入口（_run_command 逐字对齐，server.py:406-439）：按
+// RunLocal 统一命令入口：按
 // IsLocal(host) 分派——本机 subprocess 直跑（stdout/stderr strip + universal
 // newlines），否则池化 SSH 远程执行。command = " ".join(argv)。
 //
@@ -66,18 +62,16 @@ func RunLocal(host string, argv []string, timeout int) RunResult {
 	return runRemote(host, argv, timeout, payload)
 }
 
-// RunRemote 远程执行入口（_run_remote 直达形态，server.py:472-510）：不做
-// IsLocal 分派（Python 直调 _run_remote 同样不回退本地分支，仅经 check_host
-// 的 is_local 跳过探测）。
+// RunRemote 远程执行入口：不做
+// IsLocal 分派。
 func RunRemote(host string, argv []string, timeout int) RunResult {
 	return runRemote(host, argv, timeout, RunResult{Command: strings.Join(argv, " ")})
 }
 
-// runLocalProcess 本地分支（_run_local，server.py:442-469）：Python
+// runLocalProcess 本地分支：Python
 // subprocess.run(list, capture_output=True, text=True, timeout, check=False)
 // 等价——argv 直 exec 不经 shell；成功路径 stdout/stderr 经 universal newlines
-// 归一（text=True）后 strip；异常路径 stdout/stderr 保持 ""（Python 异常分支
-// 不触碰 payload 的输出键）。
+// 归一（text=True）后 strip；异常路径 stdout/stderr 保持 ""。
 func runLocalProcess(argv []string, timeout int, payload RunResult) RunResult {
 	if len(argv) == 0 {
 		// Python subprocess.run([]) 在 Popen 内 IndexError，被 _run_local 的
@@ -135,18 +129,16 @@ func localReturnCode(ee *exec.ExitError) int {
 }
 
 // isNotFound FileNotFoundError 等价判定：LookPath 失败（exec.ErrNotFound，
-// 经 exec.Error.Unwrap 传导）与已解析路径的文件缺失（*fs.PathError ENOENT，
-// Python FileNotFoundError 的另一形态）均算；权限拒绝等其他启动异常归
-// unexpected error（Python PermissionError 同）。
+// 经 exec.Error.Unwrap 传导）与已解析路径的文件缺失均算；权限拒绝等其他启动异常归
+// unexpected error。
 func isNotFound(err error) bool {
 	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
 }
 
-// runRemote 远程分支（_run_remote，server.py:472-510）：check_host（缓存版）
+// runRemote 远程分支：check_host（缓存版）
 // 失败 → stderr=错误串 rc=nil；池连接 get/exec 任何异常 → stderr =
 // "remote execution error: %v" 并 Invalidate(host)（下次重拨新传输）。
-// 远程 stdout/stderr strip 但**不归一换行**（Python bytes.decode().strip()，
-// 无 text=True；与本地分支的既知差异，见 RunArgv）。
+// 远程 stdout/stderr strip 但**不归一换行**。
 func runRemote(host string, argv []string, timeout int, payload RunResult) RunResult {
 	if err := CheckHostCached(host); err != nil {
 		payload.Stderr = err.Error()
@@ -169,17 +161,15 @@ func runRemote(host string, argv []string, timeout int, payload RunResult) RunRe
 	return payload
 }
 
-// ---- BoundLines（_bound，server.py:513-540） ----
+// ---- BoundLines ----
 
 // BoundLines 行级截断：stdout 超过 max 行时保留头（tail=false）或尾（tail=true）
 // max 行（"\n" join），返回 (截断后 stdout, 总行数, 是否截断)。未超限原样返回
-// 且 truncated=false（Python 不写 stdout_truncated/total_lines 键——Task 侧由
-// truncated 决定是否附键）。行切分基于 splitlines 语义：空串 0 行；入参来自
+// 且 truncated=false。行切分基于 splitlines 语义：空串 0 行；入参来自
 // RunLocal/RunRemote 已做 universal-newlines 归一（本地）或 strip（远端），
 // \r 形态不单独处理（splitlines 的 \v/\f/\u2028 等罕见边界不钉）。
 //
-// 既知差异：Python lines[-max:] 在 max=0 时因 -0==0 返回全部行（CPython 切片
-// 语义伪影，实际调用面 max_lines 经 ValidateInt 下限 ≥1 不可达），Go 侧按自然
+// 既知差异：Python lines[-max:] 在 max=0 时因 -0==0 返回全部行，Go 侧按自然
 // 切片返回空。
 func BoundLines(out string, max int, tail bool) (string, int, bool) {
 	lines := splitLines(out)
@@ -206,7 +196,7 @@ func splitLines(s string) []string {
 	return lines
 }
 
-// ---- 探针缓存（server.py:272-302） ----
+// ---- 探针缓存 ----
 
 // probeTTL 探测结果缓存时长（秒）：一次巡检对同一 host 发出大量命令，逐条
 // 重探徒增延迟且增加触发目标限流（fail2ban）的风险。Python _PROBE_TTL = 10.0。
@@ -224,8 +214,8 @@ var (
 	probeFn    = probeHost
 )
 
-// probeHost security probe_host 等价（server.py:255-269）：ssh_config 的
-// HostName/Port 覆盖（容器端口映射/别名机场景，server.py:259-264）+ 纯 TCP
+// probeHost security probe_host 等价：ssh_config 的
+// HostName/Port 覆盖+ 纯 TCP
 // 探测（无跳板分支——security 原语义即如此），错误串与 Python 逐字同源
 // （"host %s 不可达: SSH 端口 %d 连接失败 (%v)"）。复用 sshx.ProbeReason 单源
 // 消重：其语义与之完全同构（同为 ConfigFor 覆盖 + 纯 TCP + 同串；ask-ops 的
@@ -238,12 +228,11 @@ func probeHost(host string) error {
 	return nil
 }
 
-// CheckHostCached host 预检（check_host，server.py:285-302）：格式校验 +
+// CheckHostCached host 预检：格式校验 +
 // 远程可达性探测（本地 host 跳过探测），结果按 host（strip 后键）缓存
 // probeTTL；命中条件 now-at < TTL 严格小于（恰满 TTL 重新探测）。nil=通过。
 // 失败结果同样缓存（一次巡检内对不可达 host 不反复撞超时）。
-// 时间戳在探测前取（Python now = time.monotonic() 位于加锁与 probe 之前的
-// 语义——缓存条目龄期自本次检查起点起算，不含探测本身耗时）。
+// 时间戳在探测前取。
 func CheckHostCached(host string) error {
 	if err := sshx.ValidateHost(host); err != nil {
 		return err
@@ -265,16 +254,15 @@ func CheckHostCached(host string) error {
 	return err
 }
 
-// ---- 连接池（SSHConnectionPool，server.py:305-403） ----
+// ---- 连接池 ----
 
 // Pool 线程安全的 host→*sshx.Conn 缓存：一次巡检对同一 host 发大量命令，
 // 复用已认证连接免去逐命令重连重认证。Get 命中时经 keepalive 探活
-// （Python transport.is_active() 等价，见 sshx.Conn.Alive），失效丢弃重建。
+// ，失效丢弃重建。
 type Pool struct {
 	mu      sync.Mutex
 	clients map[string]*sshx.Conn
-	// dialFn 建连入口（默认 sshx.Dial(host, 10)——Python client.connect
-	// timeout=10 硬编码），测试可注入。
+	// dialFn 建连入口，测试可注入。
 	dialFn func(host string) (*sshx.Conn, error)
 }
 
@@ -287,8 +275,8 @@ func NewPool() *Pool {
 }
 
 // Get 返回 host 的存活连接，必要时（无缓存/探活失败）重建。与 Python 同序：
-// 锁内完成命中判定与重建（Python `with self._lock` 包裹 build client）——
-// 并发 Get 对不同 host 也串行，语义忠实优先（Python 同样串行化）。
+// 锁内完成命中判定与重建——
+// 并发 Get 对不同 host 也串行，语义忠实优先。
 func (p *Pool) Get(host string) (*sshx.Conn, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -309,7 +297,7 @@ func (p *Pool) Get(host string) (*sshx.Conn, error) {
 }
 
 // Invalidate 丢弃连接以便下次重建：host != "" 丢单条；host == "" 丢全部
-// （Python invalidate(None)/close_all 语义）。连接在锁外关闭（Go 不持锁做 IO）。
+// 。连接在锁外关闭（Go 不持锁做 IO）。
 func (p *Pool) Invalidate(host string) {
 	p.mu.Lock()
 	var victims []*sshx.Conn
@@ -329,7 +317,7 @@ func (p *Pool) Invalidate(host string) {
 	}
 }
 
-// defaultPool 进程级连接池单例（Python _SSH_POOL = SSHConnectionPool() 等价）。
+// defaultPool 进程级连接池单例。
 var defaultPool = NewPool()
 
 // GetConn 进程级池入口（_SSH_POOL.get）。

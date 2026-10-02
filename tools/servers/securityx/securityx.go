@@ -5,14 +5,12 @@
 // schema 形态对齐 FastMCP（required 集 = 无默认值参数——host 全工具必填，
 // path/grep_file 另加 keyword）。业务错误一律以 SOK/SError/SFail 信封
 // （validate.go）经 NewToolResultText 返回、isError=false；仅 host/path/
-// keyword 缺失这类 schema 违约走 isError（Python 侧由 FastMCP 入参校验承担，
-// 对齐 askops/terminalx 惯例）。
+// keyword 缺失这类 schema 违约走 isError。
 //
 // security_inspection 复用进程内 collect payload 函数（不经 MCP 自调用），
 // 子项异常 → sections[name] = SFail("subsection %s failed: %v")，不中断整体
-// 巡检（server.py:1537-1553 的 try/except 语义以 recover 承载）。
+// 巡检。
 //
-// 真相源：security-assistant/server.py:661-1553（十二工具 + 预检）；
 // FastMCP("security-mcp")（serverInfo 名，main.go 经 serverkit.RunNamed 接线）。
 package securityx
 
@@ -30,7 +28,7 @@ import (
 // ---- handler 公用 ----
 
 // optInt 可选 int 参数：(值, 是否显式传入且非 null)。JSON null 视同未传
-// （Python None 语义）。
+// 。
 func optInt(req mcp.CallToolRequest, key string) (int, bool) {
 	v, ok := req.GetArguments()[key]
 	if !ok || v == nil {
@@ -39,7 +37,7 @@ func optInt(req mcp.CallToolRequest, key string) (int, bool) {
 	return req.GetInt(key, 0), true
 }
 
-// text 载荷响应（isError=false；业务错误同 Python 以信封 JSON 文本承载）。
+// text 载荷响应。
 func text(s string) *mcp.CallToolResult { return mcp.NewToolResultText(s) }
 
 // ---- 十二工具 handler（参数提取 → payload 构建函数）----
@@ -190,10 +188,10 @@ func listDirectoryHandler() server.ToolHandlerFunc {
 	}
 }
 
-// ---- security_inspection（server.py:1521-1553）----
+// ---- security_inspection----
 
 // inspectData sections 键序 = Python collectors 列表序；值为子项完整信封的
-// 原样嵌入（json.RawMessage，与 Python dict 嵌套 dict 的 wire 形态一致）。
+// 原样嵌入。
 type inspectData struct {
 	SystemInfo    json.RawMessage `json:"system_info"`
 	NetworkStatus json.RawMessage `json:"network_status"`

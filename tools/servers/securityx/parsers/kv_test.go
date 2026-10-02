@@ -8,8 +8,7 @@ import (
 )
 
 // TestKV KV 保序映射本体：插入序、重复键原位覆盖、Get/Len、MarshalJSON 非
-// HTML 转义语义（<、>、& 原样，对齐 result.Marshal / Python
-// ensure_ascii=False——内层默认 json.Marshal 会转 \u003c 且外层不还原）。
+// HTML 转义语义。
 func TestKV(t *testing.T) {
 	kv := NewKV()
 	kv.Set("Z", "last-key-first-pos")

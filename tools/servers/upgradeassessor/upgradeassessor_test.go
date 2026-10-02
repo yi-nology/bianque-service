@@ -1,42 +1,43 @@
 package upgradeassessor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/tools/legacypath"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
-// goExtendedSegments Go 侧在 Python 真相源之上做双包族/非麒麟兜底扩展的命令：
-// tripwire 降级为「与 Python 共享的段逐字命中」，扩展段（dpkg/apt、麒麟判守卫）不对照。
-var goExtendedSegments = map[string][]string{
-	"key_packages":  {"rpm -q kernel kylin-release glibc openssl systemd kyupgrade kylin-pkgchecker extuner 2>/dev/null"},
-	"package_count": {"rpm -qa 2>/dev/null | wc -l"},
-	"activation":    {"ls -la /etc/.kyhwid 2>/dev/null && echo 'kyhwid exists' || echo 'no kyhwid'"},
-	"yum_repos":     {"cat /etc/yum.repos.d/*.repo 2>/dev/null || echo 'no repo files'"},
+// goldenTableFingerprints 命令表黄金指纹（表序序列化 JSON 的 SHA-256）。
+// Go 实现为唯一真相源；指纹防手滑漂移——有意改命令表（含双包族/麒麟判守卫
+// 扩展段）时同步更新登记值。
+var goldenTableFingerprints = map[string]string{
+	"hardware": "eb0e0cd14d3e29aaa2370a0688b206a048d53cd8d192dfe68f61e76557658fd4",
+	"system":   "3f073081a8eed9d2b6cff89456a1c064b62ef83466efe89615a57ff17f2ed615",
+	"network":  "d9bacbd79264b8aba75a5c54fa567f94c487bbea6fc67669b1aca12d77d16d0c",
+	"security": "5267c481a6a2b6d495412386c4cc464f0ceb0f7d1b040b16634bbd3e674e29e5",
 }
 
-// TestCommandTablesVerbatimFromPython 命令串逐字 tripwire：每条 Go 命令必须能在
-// upgrade-assessor/tools.py 源码中找到原文（key_packages 类转义同 ask-ops 处理）；
-// 双包族扩展命令按 goExtendedSegments 降级为共享段对照。
-func TestCommandTablesVerbatimFromPython(t *testing.T) {
-	src := string(legacypath.PySource(t, "upgrade-assessor", "tools.py"))
-	for _, table := range [][]cmdEntry{hardwareCmds, systemCmds, networkCmds, securityCmds} {
-		for _, e := range table {
-			if segs, ok := goExtendedSegments[e.Key]; ok {
-				for _, seg := range segs {
-					if !strings.Contains(src, seg) {
-						t.Errorf("key %q 的共享段未在 tools.py 逐字命中:\n  %s", e.Key, seg)
-					}
-				}
-				continue
-			}
-			py := strings.ReplaceAll(e.Cmd, "\n", "\\n")
-			if !strings.Contains(src, py) {
-				t.Errorf("key %q 的命令未在 tools.py 逐字命中:\n  %s", e.Key, e.Cmd)
-			}
+// TestCommandTablesGolden 命令表黄金指纹：表是采集行为的契约面（顺序即批处理
+// 顺序），任何条目/顺序变更都会翻指纹——有意变更请同步更新登记值。
+func TestCommandTablesGolden(t *testing.T) {
+	for _, tb := range []struct {
+		name string
+		cmds []cmdEntry
+	}{
+		{"hardware", hardwareCmds}, {"system", systemCmds},
+		{"network", networkCmds}, {"security", securityCmds},
+	} {
+		b, err := json.Marshal(tb.cmds)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", tb.name, err)
+		}
+		sum := sha256.Sum256(b)
+		if got := hex.EncodeToString(sum[:]); got != goldenTableFingerprints[tb.name] {
+			t.Errorf("命令表 %s 指纹漂移: %s\n有意变更请更新 goldenTableFingerprints", tb.name, got)
 		}
 	}
 }
@@ -101,13 +102,19 @@ func TestRegister(t *testing.T) {
 	if len(tools) != 4 {
 		t.Fatalf("注册工具数 = %d, want 4", len(tools))
 	}
-	src := string(legacypath.PySource(t, "upgrade-assessor", "tools.py"))
+	goldenDesc := map[string]string{
+		"get_hardware_inventory": "222999b62072999f9f61d44df3581304b0b93f8bbfe98112035b10489e715a1b",
+		"get_system_inventory":   "6261e6d4aa07b9e1bd199e71f37da7a3a94c7ccf92bbfab9579a29bbcede8c68",
+		"get_network_inventory":  "db679afd7c11825a7ce090adc65401aecd303d235064c6e9a24c19efc29515a9",
+		"get_security_inventory": "c76243512db18d512f2886fd0d727f98f783d35394b22d6ee19c6b73feceab1e",
+	}
 	for _, tm := range tools {
 		if tm.Name == "" || tm.Desc == "" {
 			t.Fatalf("工具 %q 缺 name/desc", tm.Name)
 		}
-		if !strings.Contains(src, tm.Desc) {
-			t.Errorf("%s 描述未在 tools.py 逐字命中:\n  %s", tm.Name, tm.Desc)
+		sum := sha256.Sum256([]byte(tm.Desc))
+		if got := hex.EncodeToString(sum[:]); got != goldenDesc[tm.Name] {
+			t.Errorf("%s 描述指纹漂移: %s\n有意变更请更新 goldenDesc", tm.Name, got)
 		}
 	}
 }

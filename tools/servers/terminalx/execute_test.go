@@ -13,8 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
-// withLocalSniffWait 注入本地 sudo 嗅探窗口（Python communicate(timeout=5) 硬编码
-// 5s，测试缩到毫秒级）。
+// withLocalSniffWait 注入本地 sudo 嗅探窗口。
 func withLocalSniffWait(t *testing.T, d time.Duration) {
 	t.Helper()
 	orig := localSniffWait
@@ -23,8 +22,6 @@ func withLocalSniffWait(t *testing.T, d time.Duration) {
 }
 
 // --- Dispatch 本地分支（真命令） ---
-
-// 移植真相源：terminal-assistant/server.py:57-75（_run_local）+ :98-106（_dispatch）。
 func TestDispatchLocal(t *testing.T) {
 	t.Run("echo hi → (hi\\n, \"\", 0, nil)", func(t *testing.T) {
 		withLocalSniffWait(t, 2*time.Second)
@@ -82,7 +79,7 @@ func TestDispatchLocal(t *testing.T) {
 		}
 	})
 
-	t.Run("空 host 无 session → INVALID_PARAMS 语义（Python ValueError）", func(t *testing.T) {
+	t.Run("空 host 无 session → INVALID_PARAMS 语义", func(t *testing.T) {
 		_, err := Dispatch("", "ls", 30, "")
 		if err == nil {
 			t.Fatal("期望错误")
@@ -129,8 +126,6 @@ func TestDispatchSessionRouting(t *testing.T) {
 }
 
 // --- 错误分类（表驱动，_exec_and_log except 链顺序） ---
-
-// 移植真相源：terminal-assistant/server.py:124-150：SudoPasswordError →
 // TimeoutError/TimeoutExpired → KeyError → ValueError → "auth" 字样 → 其余。
 func TestCodeFor(t *testing.T) {
 	cases := []struct {
@@ -159,7 +154,7 @@ func TestCodeFor(t *testing.T) {
 	}
 }
 
-// --- sshTimeout（config.py:39-42 AliasChoices） ---
+// --- sshTimeout ---
 
 func TestSSHTimeout(t *testing.T) {
 	t.Run("默认 30", func(t *testing.T) {
@@ -205,7 +200,7 @@ func TestDispatchLocalErrorMessageShape(t *testing.T) {
 // --- 输出上限 + 进程组击杀（批次四十三，对标 ZCode exec 安全机制）---
 
 // 输出超限：采集停在 cap（尾部挂截断标记），命令照常跑完不再是错误。
-// Python 对拍实现的 bytes.Buffer 无上限（与 Python 同缺陷）——此处为有意差异。
+// Python 对拍实现的 bytes.Buffer 无上限——此处为有意差异。
 func TestExecOutputCap(t *testing.T) {
 	withLocalSniffWait(t, 5*time.Second)
 	orig := execOutputCap
@@ -223,8 +218,7 @@ func TestExecOutputCap(t *testing.T) {
 	}
 }
 
-// 超时杀组：超窗取消时对负 PGID 整组 SIGKILL——后台孙进程（Python Popen kill 的
-// 孤儿缺陷）必须随组死亡。以 $! 取后台 PID，kill -0 探活验证。
+// 超时杀组：超窗取消时对负 PGID 整组 SIGKILL——后台孙进程必须随组死亡。以 $! 取后台 PID，kill -0 探活验证。
 func TestExecGroupKill(t *testing.T) {
 	withLocalSniffWait(t, 400*time.Millisecond)
 	pidFile := filepath.Join(t.TempDir(), "bg.pid")

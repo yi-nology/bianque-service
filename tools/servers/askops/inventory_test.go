@@ -2,6 +2,8 @@ package askops
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +14,6 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"git.enjoye.top/enjoydream/bianque/tools/legacypath"
 	"git.enjoye.top/enjoydream/bianque/tools/platform"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
@@ -52,7 +53,7 @@ func callTool(t *testing.T, h server.ToolHandlerFunc, args map[string]any) (stri
 	return tc.Text, res.IsError
 }
 
-// ---- selectCmds：Python _select 等价（tools.py:70-81）----
+// ---- selectCmds：Python _select 等价----
 
 func keys(sel []cmdEntry) []string {
 	if len(sel) == 0 {
@@ -80,7 +81,7 @@ func TestSelectCmds(t *testing.T) {
 		{"all 忽略大小写与空白", hardwareCmds, hardwareSections, hardwareOptIn, "  ALL ", hwAll, true},
 		{"usb → 仅 opt_in 项", hardwareCmds, hardwareSections, hardwareOptIn, "usb", []string{"usb_devices"}, true},
 		{"disk → 双键保序", hardwareCmds, hardwareSections, hardwareOptIn, "disk", []string{"disk", "lvm"}, true},
-		{"纯空白是非法 section（Python truthy）", hardwareCmds, hardwareSections, hardwareOptIn, "   ", nil, false},
+		{"纯空白是非法 section", hardwareCmds, hardwareSections, hardwareOptIn, "   ", nil, false},
 		{"非法 section", hardwareCmds, hardwareSections, hardwareOptIn, "bogus", nil, false},
 		{"system 默认全量剔除 2 个 opt_in", systemCmds, systemSections, systemOptIn, "", []string{
 			"os_version", "os_release", "kernel", "cmdline", "boot_mode", "enabled_services",
@@ -109,8 +110,7 @@ func TestSelectCmds(t *testing.T) {
 	}
 }
 
-// ---- section 表 / opt_in 表 golden（tools.py:100-133, 158, 162-168 逐字；
-// Go 侧适配新增项 net_dev/net_samples 除外，见 goSideCommands 登记）----
+// ---- section 表 / opt_in 表 golden----
 
 func TestSectionTables(t *testing.T) {
 	wantHW := map[string][]string{
@@ -156,47 +156,9 @@ func TestSectionTables(t *testing.T) {
 	}
 }
 
-// TestCommandTablesVerbatimFromPython 命令串逐字 tripwire：每条 Go 命令必须能在
-// ask-ops/tools.py 源码中找到原文（key_packages 的 \n 在 Python 源里是两字符转义）。
-func TestCommandTablesVerbatimFromPython(t *testing.T) {
-	src := legacypath.PySource(t, "ask-ops", "tools.py")
-	text := string(src)
-	for _, table := range [][]cmdEntry{hardwareCmds, systemCmds, networkCmds, securityCmds, perfCmds, portCmds} {
-		for _, e := range table {
-			py := strings.ReplaceAll(e.Cmd, "\n", "\\n")
-			// Go 侧适配条目（goSideCommands 登记制：Alpine/BusyBox 兼容 + 计数器补采，
-			// Python 基线无原文）——反向钉死：必须登记且必须与 Python 原文不同。
-			if goSideCommands[e.Key] {
-				if strings.Contains(text, py) {
-					t.Errorf("key %q 登记为 Go 侧适配但与 Python 原文逐字相同（登记失真）:\n  %s", e.Key, e.Cmd)
-				}
-				continue
-			}
-			if !strings.Contains(text, py) {
-				t.Errorf("key %q 的命令未在 tools.py 逐字命中:\n  %s", e.Key, e.Cmd)
-			}
-		}
-	}
-	// 豁免名单反查：登记的 key 必须真实存在（防登记失真成摆设）。
-	existing := map[string]bool{}
-	for _, table := range [][]cmdEntry{hardwareCmds, systemCmds, networkCmds, securityCmds, perfCmds, portCmds} {
-		for _, e := range table {
-			existing[e.Key] = true
-		}
-	}
-	for k := range goSideCommands {
-		if !existing[k] {
-			t.Errorf("goSideCommands 登记了不存在的 key: %q", k)
-		}
-	}
-}
-
-// goSideTools Go 侧新增工具（Python 基线无对应，描述豁免逐字 tripwire）：登记制防漂移。
-var goSideTools = map[string]bool{"get_dir_usage": true, "run_readonly_command": true}
-
 // ---- Python 风格渲染：repr 列表 / repr 字符串 ----
 
-func TestPyList(t *testing.T) {
+func TestErrList(t *testing.T) {
 	cases := []struct {
 		in   []string
 		want string
@@ -206,13 +168,13 @@ func TestPyList(t *testing.T) {
 		{[]string{"a"}, "['a']"},
 	}
 	for _, tc := range cases {
-		if got := pyList(tc.in); got != tc.want {
+		if got := errList(tc.in); got != tc.want {
 			t.Errorf("pyList(%v) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
 
-func TestPyQuote(t *testing.T) {
+func TestErrQuote(t *testing.T) {
 	cases := []struct {
 		in   string
 		want string
@@ -222,13 +184,13 @@ func TestPyQuote(t *testing.T) {
 		{`it's`, `"it's"`},
 	}
 	for _, tc := range cases {
-		if got := pyQuote(tc.in); got != tc.want {
+		if got := errQuote(tc.in); got != tc.want {
 			t.Errorf("pyQuote(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
 
-// TestInvalidSectionMsg 错误串逐字节（Python tools.py:213/227/262）。
+// TestInvalidSectionMsg 错误串逐字节。
 func TestInvalidSectionMsg(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -252,7 +214,7 @@ func TestInvalidSectionMsg(t *testing.T) {
 	}
 }
 
-// ---- runSelected：空选择 / 结果映射 / SSH 错误（tools.py:84-97）----
+// ---- runSelected：空选择 / 结果映射 / SSH 错误----
 
 func TestRunSelected(t *testing.T) {
 	t.Run("空选择 → no commands matched 且不触达 executor", func(t *testing.T) {
@@ -293,7 +255,7 @@ func TestRunSelected(t *testing.T) {
 	})
 }
 
-// ---- 远程分支：Dial 失败补 Python 外层外壳（common.py:344-346 → :352-354）----
+// ---- 远程分支：Dial 失败补 Python 外层外壳----
 
 func TestExecBatchDialErrorWrapped(t *testing.T) {
 	prevLocal, prevDial := isLocalFn, dialFn
@@ -309,14 +271,14 @@ func TestExecBatchDialErrorWrapped(t *testing.T) {
 	if _, err := execBatch("remote-host", []string{"cmd"}); err == nil || err.Error() != want {
 		t.Fatalf("execBatch err = %v, want %s", err, want)
 	}
-	// 经 runSelected 进 errPayload 的最终可观察形态（Python 端代理可见串同构）
+	// 经 runSelected 进 errPayload 的最终可观察形态
 	out := runSelected("remote-host", []cmdEntry{{"firewall", "cmd"}})
 	if s := marshalStr(out); s != `{"error":"`+want+`"}` {
 		t.Fatalf("payload = %s", s)
 	}
 }
 
-// ---- get_system_inventory 派生键（tools.py:228-235）----
+// ---- get_system_inventory 派生键----
 
 func TestSystemDerived(t *testing.T) {
 	t.Run("os_version → system_type；os_release 可解析 → platform", func(t *testing.T) {
@@ -387,7 +349,7 @@ func TestHandlers(t *testing.T) {
 		text, isErr := callTool(t, hardwareSpec.handler(),
 			map[string]any{"host": "localhost", "section": "bogus"})
 		if isErr {
-			t.Fatal("业务错误不走 isError（Python 全 dict 返回）")
+			t.Fatal("业务错误不走 isError")
 		}
 		want := `{"error":"invalid section 'bogus'; valid: ['cpu', 'disk', 'memory', 'network', 'usb', 'virt'] or 'all'"}`
 		if text != want {
@@ -450,39 +412,75 @@ func TestHandlers(t *testing.T) {
 	})
 }
 
-// ---- Register：注册快照九工具齐，描述逐字对齐 tools.py；manifest 消费同一注册面 ----
+// goldenTableFingerprints 命令表黄金指纹（表序序列化 JSON 的 SHA-256）。
+// Go 实现为唯一真相源；指纹防手滑漂移——有意改命令表时同步更新此处。
+var goldenTableFingerprints = map[string]string{
+	"hardware": "b2aecafcb69ce6ddd796ec4e8c25c46e35df5452922234a565db0ea1b73dd8b3",
+	"system":   "39d278a15479aa8724134b05d58924bc8b5c2c263979d2d818cba3c228c3d6f0",
+	"network":  "cc3e1d8d051b26b4b4006e3dae24af38fee6131dea231e497e512474d6a5205e",
+	"security": "5267c481a6a2b6d495412386c4cc464f0ceb0f7d1b040b16634bbd3e674e29e5",
+	"perf":     "83b74b4ddce031f10b8fad7e25b906cd10338a779cf0bcf47b25236667a77778",
+	"port":     "e3776fdb65a2d2a2e359e0bccef0551108a3401332fec0e50e845c9eec663bfe",
+}
+
+// TestCommandTablesGolden 命令表黄金指纹：表是采集行为的契约面（顺序即批处理
+// 顺序），任何条目/顺序变更都会翻指纹——有意变更请同步更新登记值。
+func TestCommandTablesGolden(t *testing.T) {
+	for _, tb := range []struct {
+		name string
+		cmds []cmdEntry
+	}{
+		{"hardware", hardwareCmds}, {"system", systemCmds}, {"network", networkCmds},
+		{"security", securityCmds}, {"perf", perfCmds}, {"port", portCmds},
+	} {
+		b, err := json.Marshal(tb.cmds)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", tb.name, err)
+		}
+		sum := sha256.Sum256(b)
+		if got := hex.EncodeToString(sum[:]); got != goldenTableFingerprints[tb.name] {
+			t.Errorf("命令表 %s 指纹漂移: %s\n有意变更请更新 goldenTableFingerprints", tb.name, got)
+		}
+	}
+}
+
+// ---- Register：注册快照 + 描述黄金指纹；manifest 消费同一注册面 ----
+
+// goldenDescFingerprints 工具描述指纹（SHA-256）——描述是 LLM 触发面，防手滑漂移。
+var goldenDescFingerprints = map[string]string{
+	"get_hardware_inventory":   "ce75b643d76f5a95bbb4c3de82ee02ea7f764e57320e87c1cfa3322f1c861181",
+	"get_system_inventory":     "6f205f9e47b83d442294694c7dda6437b5218784e1a590e1c7f48898e7e99ab1",
+	"get_network_inventory":    "dc23c88ec9402d6e00f94c36d291f5ade271243072816ad9299223c82008da9a",
+	"get_security_inventory":   "827f962d115bf2887612a2aa157b2a6bafd51ef9f4976286e55280052b04916d",
+	"get_performance_snapshot": "2dd8ea81c24f005c9e6e3574576e2cb421028f455c402f656bcd649b7446a124",
+	"get_logs":                 "90ffd79a1c8d6cb7869148318470e60327297ec4419d7793ec39ceeb8c9f44b5",
+	"get_processes":            "5dfa5882db2e3f0bdac5190b0745a7bab7f476dcef1c3358a305ded837968371",
+	"probe_host":               "b68ada014d7e5e7d3138730217ae0592482df2c6c11a88e55f94e6365c2787d0",
+	"get_listening_ports":      "a01b29ede90c14c1c3fb7def6138cef25aa5753e07059c4fb0932eac397937c4",
+	"get_dir_usage":            "3b6086f3192d14d13607d4161b5f629c5bd3337cada659d5f49c2e888c9c7ebc",
+	"run_readonly_command":     "a1039d664028aaa6e2d1320f589867424777b76973993bace283cefd86163aef",
+}
 
 func TestRegister(t *testing.T) {
 	const name = "ask-ops@register-test"
 	_ = serverkit.Build(name, "0.1.0", Register)
 	metas := serverkit.Tools(name)
-	wantNames := []string{
-		"get_hardware_inventory", "get_system_inventory",
-		"get_network_inventory", "get_security_inventory",
-		"get_performance_snapshot", "get_logs", "get_processes",
-		"probe_host", "get_listening_ports", "get_dir_usage",
-		"run_readonly_command",
+	if len(metas) != len(goldenDescFingerprints) {
+		t.Fatalf("注册 %d 个工具, want %d", len(metas), len(goldenDescFingerprints))
 	}
-	if len(metas) != len(wantNames) {
-		t.Fatalf("注册 %d 个工具, want %d", len(metas), len(wantNames))
-	}
-	// 描述逐字 tripwire：各 desc 必须 = tools.py 对应 docstring 首行原文（子串命中）。
-	src := legacypath.PySource(t, "ask-ops", "tools.py")
-	text := string(src)
-	for i, m := range metas {
-		if m.Name != wantNames[i] {
-			t.Errorf("metas[%d].Name = %q, want %q", i, m.Name, wantNames[i])
+	for _, m := range metas {
+		want, ok := goldenDescFingerprints[m.Name]
+		if !ok {
+			t.Errorf("工具 %q 未登记指纹", m.Name)
+			continue
 		}
 		if strings.TrimSpace(m.Desc) == "" {
-			t.Errorf("%s 描述为空", wantNames[i])
+			t.Errorf("%s 描述为空", m.Name)
 			continue
 		}
-		// Go 侧新增工具（Python 基线无对应）：描述无原文可钉，登记制豁免。
-		if goSideTools[wantNames[i]] {
-			continue
-		}
-		if !strings.Contains(text, m.Desc) {
-			t.Errorf("%s 描述未在 tools.py 逐字命中:\n  %s", wantNames[i], m.Desc)
+		sum := sha256.Sum256([]byte(m.Desc))
+		if got := hex.EncodeToString(sum[:]); got != want {
+			t.Errorf("%s 描述指纹漂移: %s\n有意变更请更新 goldenDescFingerprints", m.Name, got)
 		}
 	}
 	// manifest 单源互检已上移 manifest 包测试（catalog 组合根：server 测试不反向引用 manifest）。

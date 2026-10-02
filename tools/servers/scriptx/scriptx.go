@@ -1,30 +1,11 @@
-// Package scriptx 是 script-assistant MCP server 的 Go 移植（get_system_env /
-// read_files 两工具，真相源 script-assistant/tools.py 全文 200 行）。
-//
-// 与 ask-ops 共用 internal/sshx 执行底座；script-assistant Python 侧 common.py
-// 与 ask-ops 的语义差异经统一收敛后按如下方式落地（偏差记录，见 Task 16 包注释）：
-//   - 定界符：script-assistant 的 ssh_exec_batch 缺省（delimiter=None）生成
-//     每次调用随机定界符 `__AIOPS_BATCH_DELIM__+secrets.token_hex(16)`
-//     （common.py:215-218——read_files 会回传任意文件内容，固定定界符可能被
-//     文件内容命中导致整批作废）。两工具（get_system_env/read_files）调用时
-//     均未显式传 delimiter → 本侧 execBatch 经 randomDelimiter 生成随机值。
-//   - 本地分支无 [exit=N] stderr 注入：Python script-assistant 仅
-//     results.append(r.stdout)（无 ask-ops 的失败可观测性增强）。本侧按任务
-//     钉点复用 sshx.BatchLocal（含注入）——get_system_env 各命令均有
-//     2>/dev/null 守卫、read_files 错误分支打印 AIOPS_FILE_ERROR 且 rc=0，
-//     常规路径不可达，注入仅出现在异常环境的诊断通道。
-//   - validate_host 错误串：script-assistant 为 `host {h} 无法解析: {e}`
-//     且无 ssh_config 别名回退；本侧沿用 sshx.ValidateHost 统一串
-//     `host {h} 无法解析且无 ssh_config 别名`（带别名回退），与 ask-ops/
-//     terminal 移植一致收敛。
-//   - 探测/拨号的 ssh_config 覆盖（HostName/Port/ProxyJump/密码平面）为
-//     ask-ops 增强能力，script-assistant Python 原始语义是裸 ~/.ssh/config
-//     的 user/identityfile/port 三项；本侧统一走 sshx（部署裁决同 Task 14）。
-//
-// handler 形态：业务错误（check_host、paths 非法、SSH 失败）同 Python 以裸
-// {"error": "..."} dict 返回、isError=false；仅 host 缺失这类 schema 违约走
-// isError（Python 侧由 FastMCP 入参校验承担）。返回 struct 字段序 = Python
-// dict 插入序（JSON 键序即 Python 端可观察顺序）。
+// Package scriptx 是 script-assistant MCP server（get_system_env / read_files
+// 两工具）。与 ask-ops 共用 tools/sshx 执行底座，语义差异按既定口径落地：
+//   - 定界符：每次调用随机生成 `__AIOPS_BATCH_DELIM__+hex(16)` 防输出碰撞；
+//   - 本地分支无 [exit=N] stderr 注入（口径与 ask-ops 不同）；
+//   - handler 形态：业务错误（check_host、paths 非法、SSH 失败）以裸
+//     {"error": "..."} 返回、isError=false；仅 schema 违约走 isError；
+//   - 返回 struct 字段序固定（消费方对键序敏感）。
+
 package scriptx
 
 import (
@@ -67,7 +48,7 @@ var (
 
 // randomDelimiter 每次调用生成随机批处理定界符：`__AIOPS_BATCH_DELIM__` +
 // hex(16 随机字节)（secrets.token_hex(16) 等价，32 个 hex 字符）。熵源故障时
-// 返回错误（Python secrets 底层 os.urandom 失败同样抛异常路径）。
+// 返回错误。
 func randomDelimiter() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -79,12 +60,11 @@ func randomDelimiter() (string, error) {
 // batchDelimFn 定界符槽位（可注入，测试隔离随机性）；默认指向 randomDelimiter。
 var batchDelimFn = randomDelimiter
 
-// execBatch 生产执行器：is_local 判定 → 本地 BatchLocal / 远程 Dial+Batch（连接
-// 每工具新建即关，Python 每次新建 SSHClient 同构）。定界符每次调用随机
-// （script-assistant/common.py:215-218 默认行为，见包注释）。
+// execBatch 生产执行器：is_local 判定 → 本地 BatchLocal / 远程 Dial+Batch。定界符每次调用随机
+// 。
 //
 // 错误外壳钉点与 askops.execBatch 同构：Dial 分支失败补 Python 外层包装
-// "SSH batch to %s failed: %v"（Python 连接 raise 在 try 块内被二次包装）。
+// "SSH batch to %s failed: %v"。
 func execBatch(host string, cmds []string) ([]string, error) {
 	if isLocalFn(host) {
 		return sshx.BatchLocal(host, cmds, execTimeout), nil
@@ -104,12 +84,12 @@ func execBatch(host string, cmds []string) ([]string, error) {
 // execBatchFn 执行器槽位（可注入，测试假执行）；默认指向生产 execBatch。
 var execBatchFn = execBatch
 
-// ---- read_files：路径校验与文件读取协议（tools.py:6-77）----
+// ---- read_files：路径校验与文件读取协议----
 
 // readFileCap READ_FILE_CAP = 10 * 1024 * 1024（单文件 10MB 上限）。
 const readFileCap = 10 * 1024 * 1024
 
-// readFileAllowedExts READ_FILE_ALLOWED_EXTS 逐字（tools.py:8-12）：
+// readFileAllowedExts READ_FILE_ALLOWED_EXTS 逐字：
 // 仅允许脚本/配置文件类文本，防止任意文件（凭证等）外泄。
 var readFileAllowedExts = []string{
 	".py", ".sh", ".bash", ".zsh", ".yml", ".yaml", ".toml", ".conf", ".cfg",
@@ -117,7 +97,7 @@ var readFileAllowedExts = []string{
 	".list", ".sources", ".cnf", ".profile", ".bashrc",
 }
 
-// readFileDeniedParts READ_FILE_DENIED_PARTS 逐字（tools.py:13-18）：
+// readFileDeniedParts READ_FILE_DENIED_PARTS 逐字：
 // 敏感凭证路径子串拒绝列表（对 p.lower() 子串匹配）。
 var readFileDeniedParts = []string{
 	"/.ssh/", "id_rsa", "id_ed25519", "id_dsa", "id_ecdsa", ".aws/", ".kube/",
@@ -146,7 +126,6 @@ func splitExt(p string) string {
 // validateReadPath Python _validate_read_path 等价：返回 "" 允许；非空为拒绝
 // 原因（错误串逐字，含中文与 strip 后的路径）。规则：命中敏感子串一律拒绝；
 // 其余路径带扩展名则须在允许列表内，无扩展名（含隐藏文件）允许。
-// 移植真相源：script-assistant/tools.py:21-37。
 func validateReadPath(p any) string {
 	s, ok := p.(string)
 	if !ok || strings.TrimSpace(s) == "" {
@@ -165,9 +144,9 @@ func validateReadPath(p any) string {
 	return ""
 }
 
-// shellQuote shlex.quote 等价（与 askops 同源副本，CPython shlex.py 逐字）：
+// shellQuote shlex.quote 等价：
 // _find_unsafe = [^\w@%+=:,./-]（re.ASCII）；不安全字符单引号包裹，
-// 内嵌单引号按 '"'"' 拼接。read_files 的路径引用（tools.py:191）。
+// 内嵌单引号按 '"'"' 拼接。read_files 的路径引用。
 var shlexUnsafe = regexp.MustCompile(`[^\w@%+=:,./-]`)
 
 func shellQuote(s string) string {
@@ -182,7 +161,7 @@ func shellQuote(s string) string {
 
 // readFileCmd Python _read_file_cmd 等价：输出错误标记，或 size 头 + 截断正文。
 // quotedPath 须已经 shellQuote。错误分支不 exit shell——远端批处理串接多条
-// 同构命令，exit 会中止后续文件。模板逐字（tools.py:40-55）。
+// 同构命令，exit 会中止后续文件。模板逐字。
 func readFileCmd(quotedPath string) string {
 	return "f=" + quotedPath + `
 if [ ! -e "$f" ]; then printf 'AIOPS_FILE_ERROR:no such file\n'
@@ -195,13 +174,13 @@ else
 fi`
 }
 
-// fileError 单文件失败条目（键序 = Python {"path","error"} 插入序）。
+// fileError 单文件失败条目。
 type fileError struct {
 	Path  string `json:"path"`
 	Error string `json:"error"`
 }
 
-// fileOK 单文件成功条目（键序 = Python {"path","size","truncated","content"}）。
+// fileOK 单文件成功条目。
 type fileOK struct {
 	Path      string `json:"path"`
 	Size      int64  `json:"size"`
@@ -253,7 +232,7 @@ func pyStr(v any) string {
 	}
 }
 
-// ---- get_system_env：17 命令与结果组装（tools.py:80-166）----
+// ---- get_system_env：17 命令与结果组装----
 
 // cmdEntry 单条采集命令 (key, cmd)：Python cmds 元组列表等价物，顺序即批量序。
 type cmdEntry struct {
@@ -261,7 +240,7 @@ type cmdEntry struct {
 	Cmd string
 }
 
-// envCmds get_system_env 命令表（tools.py:91-109 逐字，17 条一次批量）。
+// envCmds get_system_env 命令表。
 var envCmds = []cmdEntry{
 	{"os_release", `cat /etc/kylin-release 2>/dev/null || head -3 /etc/os-release 2>/dev/null`},
 	{"kernel", `uname -r`},
@@ -282,7 +261,7 @@ var envCmds = []cmdEntry{
 	{"containers", `command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' 2>/dev/null; command -v podman >/dev/null 2>&1 && podman ps -a --format '{{.Names}} {{.Image}} {{.Status}}' 2>/dev/null`},
 }
 
-// firstHit Python「逐行取首个命中值」等价（tools.py:117-136）：对输出整体
+// firstHit Python「逐行取首个命中值」等价：对输出整体
 // strip 后逐行、行内 strip，行值属于 allowed 时返回该行；无命中回退 fallback。
 // 既知差异（不可达）：Python splitlines 另按 \v/\f/\x1c/\x85/\u2028 等切行，
 // Go 按 \n 切 + TrimSpace——行值命中集合（dnf/yum/... 等纯 token）不含这些
@@ -297,7 +276,7 @@ func firstHit(raw, fallback string, allowed ...string) string {
 }
 
 // envOS / envDisk / envNetwork / envServices / envContainers / systemEnv：
-// 返回嵌套 struct，字段序 = Python dict 插入序（tools.py:138-166）。
+// 返回嵌套 struct，字段序 = Python dict 插入序。
 type (
 	envOS struct {
 		Release  string `json:"release"`
@@ -335,9 +314,9 @@ type (
 	}
 )
 
-// buildEnvPayload dict(zip(keys, outs)) 后的逐键组装（tools.py:115-166）：
+// buildEnvPayload dict(zip(keys, outs)) 后的逐键组装：
 // first-hit 折叠三键 + 各原始输出 strip。outs 短于命令表时（协议外，批量执行
-// 契约恒等长）缺键以零值参与（Python dict 缺键会 KeyError——不可达路径）。
+// 契约恒等长）缺键以零值参与。
 func buildEnvPayload(d map[string]string) systemEnv {
 	return systemEnv{
 		OS: envOS{
@@ -368,9 +347,9 @@ func buildEnvPayload(d map[string]string) systemEnv {
 	}
 }
 
-// ---- 工具注册（tools.py:80/168 docstring 逐字）----
+// ---- 工具注册----
 
-// hostDesc host 参数描述（tools.py 各 docstring Args 行逐字）。
+// hostDesc host 参数描述。
 const hostDesc = "target hostname (localhost for local, others use SSH)"
 
 // Register 注册 script-assistant 的两工具（注册顺序对齐 tools.register）。
@@ -401,7 +380,7 @@ Args:
 }
 
 // systemEnvHandler get_system_env：check_host → 17 命令一次批量 → 逐键 strip +
-// first-hit 折叠（tools.py:82-166）。
+// first-hit 折叠。
 func systemEnvHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -427,13 +406,13 @@ func systemEnvHandler() server.ToolHandlerFunc {
 	}
 }
 
-// filesPayload read_files 返回形态：{"files": [...]}（键序 = Python dict 序）。
+// filesPayload read_files 返回形态：{"files": [...]}。
 type filesPayload struct {
 	Files []any `json:"files"`
 }
 
 // readFilesHandler read_files：check_host → paths 形状校验 → 逐路径校验（非法
-// 路径 per-file error，合法路径入批）→ 一次批量执行 → 逐条解析（tools.py:168-200）。
+// 路径 per-file error，合法路径入批）→ 一次批量执行 → 逐条解析。
 func readFilesHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -444,7 +423,7 @@ func readFilesHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultText(errText(cerr.Error())), nil
 		}
 		// Python `if not paths or not isinstance(paths, list)`：缺失/空/非列表
-		// 统一回 {"error": "paths 为空"}（任务钉点；FastMCP 类型违约形态不钉）。
+		// 统一回 {"error": "paths 为空"}。
 		raw := req.GetArguments()["paths"]
 		paths, ok := raw.([]any)
 		if !ok || len(paths) == 0 {

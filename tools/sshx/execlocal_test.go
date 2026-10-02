@@ -48,7 +48,7 @@ func withFakes(t *testing.T, steps []execStep) (*fakeClock, *[]execCall) {
 	return fc, &calls
 }
 
-// withWarnf 捕获 warning 日志（Python _log.warning 等价出口）。
+// withWarnf 捕获 warning 日志。
 func withWarnf(t *testing.T) *[]string {
 	t.Helper()
 	orig := warnf
@@ -58,7 +58,6 @@ func withWarnf(t *testing.T) *[]string {
 	return &msgs
 }
 
-// 移植真相源：ask-ops/common.py:273-279（subprocess.run 结果映射）。
 // rc==0 → stdout 原样；rc!=0 且 stdout strip 空且 stderr 非空 → 注入
 // "[exit=N] " + stderr(strip 截 300 字节)；其余 rc!=0 → stdout 原样。
 func TestBatchLocal(t *testing.T) {
@@ -93,8 +92,6 @@ func TestBatchLocal(t *testing.T) {
 		})
 	}
 }
-
-// Python: if not commands: return []
 func TestBatchLocalEmpty(t *testing.T) {
 	for name, cmds := range map[string][]string{"nil": nil, "空切片": {}} {
 		t.Run(name, func(t *testing.T) {
@@ -107,7 +104,6 @@ func TestBatchLocalEmpty(t *testing.T) {
 
 // 真实超时：超时条目 → ""，后续命令不中断；墙钟受 1s 独立超时约束
 // （总时长 < 2s，测试不依赖外部网络）。
-// 移植真相源：ask-ops/common.py:272,280-282（cmd_timeout 与 TimeoutExpired）。
 func TestBatchLocalTimeoutReal(t *testing.T) {
 	start := time.Now()
 	got := BatchLocal("local", []string{"sleep 5; echo slow", "echo after"}, 1)
@@ -127,7 +123,7 @@ func TestBatchLocalTimeoutReal(t *testing.T) {
 	}
 }
 
-// 共享 deadline 消耗（Python start/elapsed/remaining 共享时钟，非逐条重置）、
+// 共享 deadline 消耗、
 // 1s 底预算、60s 总封顶、异常不中断、预算≤0 直接补空——全部走假时钟/脚本
 // execLocal，确定性覆盖且零真实耗时。
 func TestBatchLocalSharedDeadline(t *testing.T) {

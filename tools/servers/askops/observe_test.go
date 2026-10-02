@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// ---- shellQuote：shlex.quote 等价（tools.py:302/331 的 since/filter 引用）----
+// ---- shellQuote：shlex.quote 等价----
 //
-// 期望值由 CPython shlex.quote 实测生成（2026-09-13，python3.9）：安全字符集
+// 期望值由 CPython shlex.quote 实测生成：安全字符集
 // [a-zA-Z0-9_@%+=:,./-]（re.ASCII 语义，非 ASCII 一律加引号）；含内嵌单引号时
 // 按段拼接 '"'"'。
 
@@ -124,8 +124,7 @@ func TestPerfAndPortsHandlers(t *testing.T) {
 	})
 }
 
-// ---- get_logs（tools.py:279-314 逐条：level 归一/非法、_safe_unit、shlex.quote(since)、
-// command -v 守卫命令组装、unit_journal 条件追加）----
+// ---- get_logs----
 
 func TestLogsHandler(t *testing.T) {
 	t.Run("默认参数：err + '1 hour ago'，双命令无 unit_journal", func(t *testing.T) {
@@ -205,7 +204,7 @@ func TestLogsHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("纯空白 level 非法（Python truthy 不因 strip 变缺省）", func(t *testing.T) {
+	t.Run("纯空白 level 非法", func(t *testing.T) {
 		withExec(t, nil, nil)
 		text, _ := callTool(t, logsHandler(), map[string]any{"host": "localhost", "level": "   "})
 		want := `{"error":"invalid level '   '; valid: ['alert', 'crit', 'debug', 'emerg', 'err', 'info', 'notice', 'warning']"}`
@@ -227,7 +226,7 @@ func TestLogsHandler(t *testing.T) {
 	})
 }
 
-// ---- get_processes（tools.py:316-344：_SORT_SPEC 映射、filter grep -F -i）----
+// ---- get_processes----
 
 func TestProcessesHandler(t *testing.T) {
 	t.Run("默认 sort=cpu 无 filter", func(t *testing.T) {
@@ -319,7 +318,7 @@ func TestProcessesHandler(t *testing.T) {
 	})
 }
 
-// ---- probe_host（tools.py:347-366 四分支；不发 {"error":...}）----
+// ---- probe_host----
 //
 // 校验/探测分步注入：isLocalFn（既有钩子）+ probeReasonFn（探测原因槽位）；
 // 校验分支走真 sshx.ValidateHost（0.0.0.0 恒定保留地址，无网络依赖）。
@@ -370,7 +369,7 @@ func TestProbeHost(t *testing.T) {
 		_ = got
 	})
 
-	t.Run("校验失败 → reason 在 host 前（Python 插入序），不探测", func(t *testing.T) {
+	t.Run("校验失败 → reason 在 host 前，不探测", func(t *testing.T) {
 		got := withExec(t, nil, nil)
 		pr := withProbeReason(t, "never")
 		text, _ := callTool(t, probeHandler(), map[string]any{"host": "0.0.0.0"})

@@ -2,19 +2,18 @@
 // BQ_SSH_PASSWORDS_DIR）的消费端，移植自 ask-ops/common.py:158-207
 // （_ssh_config_for 的 ssh_config 解析与密码文件读取）。
 //
-// 解析语义为 paramiko SSHConfig（uv.lock 锁定 paramiko>=5.0.0）的子集：
-//   - 先见值胜出（OpenSSH 语义，paramiko 5.0 `_lookup` 的 `if key not in options`），
+// 解析语义为 OpenSSH ssh_config 常用键子集：
+//   - 先见值胜出，
 //     同块内重复标量键亦先见者胜；Host 行多模式空格分隔，path.Match 逐模式
 //     尝试（fnmatch 的 POSIX 大小写敏感等价）。
-//   - 提取键仅 hostname/user/port/identityfile（取第一个）/proxyjump（盘点确认
-//     Python 实际用到的全集）；Match/Include/ProxyCommand 等未知键忽略不报错。
-//   - 文件顶部游离键（Host 行之前）归属隐式 `Host *` 全局块（paramiko parse 首块）。
+//   - 提取键仅 hostname/user/port/identityfile（取第一个）/proxyjump；Match/Include/ProxyCommand 等未知键忽略不报错。
+//   - 文件顶部游离键（Host 行之前）归属隐式 `Host *` 全局块。
 //
-// 与 Python 的既知差异（均有意为之，调用方行为等价）：
-//   - Python 侧 paramiko 在无显式 HostName 时把 hostname 缺省为查询名本身；
+// 实现口径（调用方行为等价）：
+//   - 无显式 HostName 时 hostname 缺省为查询名本身；
 //     Go 侧 Hostname 仅承载显式覆盖（空=无覆盖）。消费方（probe_host/
 //     validate_host）在该场景均为"回落原名"的 no-op，行为一致。
-//   - paramiko 对不可解析行 raise（Python 外层 except 吞成 {}）；Go 按任务
+//   - 对不可解析行：Go 按任务
 //     规约放宽为跳过该行继续解析。
 //   - 不做 %h/%d/~ 等变量展开（平台落盘 conf 使用绝对路径，盘点未用到）。
 package sshx
@@ -49,7 +48,7 @@ type sshStanza struct {
 	keys     map[string]string // 标量与 identityfile[0]：同块先见者胜
 }
 
-// supportedKeys 本子集提取的键（盘点确认 Python 实际用到）。
+// supportedKeys 本子集提取的键。
 var supportedKeys = map[string]bool{
 	"hostname": true, "user": true, "port": true,
 	"identityfile": true, "proxyjump": true,
@@ -58,37 +57,35 @@ var supportedKeys = map[string]bool{
 // ConfigFor 解析 host 的 ssh_config 配置。每次调用重读（不缓存），保证平台
 // 侧新建凭证即刻可测。解析顺序：BQ_SSH_CONFIG_DIR 非空 → sorted(glob("*.conf"))
 // 依次解析合并（优先）；sources 为空才回退 ~/.ssh/config；任一源不可读 →
-// 零值（Python open 异常 → {}）；Port 非数字 → 零值（Python int() 异常 → {}）。
-// 移植真相源：ask-ops/common.py:158-193。
+// 零值；Port 非数字 → 零值。
 func ConfigFor(host string) HostCfg {
 	sources := configSources()
 	stanzas := make([]sshStanza, 0, 8)
 	parsed := false
 	for _, src := range sources {
 		if _, err := os.Stat(src); err != nil {
-			continue // 不存在 → 跳过（Python src.exists() 分支）
+			continue // 不存在 → 跳过
 		}
 		data, err := os.ReadFile(src)
 		if err != nil {
-			return HostCfg{} // Python open() 异常被外层 except 吞成 {}
+			return HostCfg{} // 读取异常吞成零值
 		}
 		stanzas = append(stanzas, parseSSHConfig(string(data))...)
 		parsed = true
 	}
 	if !parsed {
-		return HostCfg{} // Python: 未解析任何源 → {}
+		return HostCfg{}
 	}
 	return lookupHost(stanzas, host)
 }
 
 // configSources 组装解析源：BQ_SSH_CONFIG_DIR 非空 → *.conf 升序（目录不存在
 // 时 glob 为空同样回退）；否则 ~/.ssh/config 单文件。
-// 移植真相源：ask-ops/common.py:162-170。
 func configSources() []string {
 	var sources []string
 	if dir := configDirFn(); dir != "" {
 		if matches, _ := filepath.Glob(filepath.Join(dir, "*.conf")); len(matches) > 0 {
-			sources = matches // filepath.Glob 结果已按文件名升序（= Python sorted(glob)）
+			sources = matches // filepath.Glob 结果已按文件名升序
 		}
 	}
 	if len(sources) == 0 {
@@ -102,8 +99,7 @@ func configSources() []string {
 }
 
 // parseSSHConfig 解析一份 ssh_config 文本为块列表。首块为隐式 `Host *`
-// 全局块（paramiko parse：Host 行之前的游离键对所有 host 生效）。
-// 移植真相源：paramiko config.py parse（SETTINGS_REGEX 两形态分隔、# 注释、
+// 全局块。
 // 大小写不敏感键名）+ 任务规约放宽（垃圾行/未知键跳过而非 raise）。
 func parseSSHConfig(data string) []sshStanza {
 	stanzas := []sshStanza{{patterns: []string{"*"}, keys: map[string]string{}}}
@@ -118,7 +114,7 @@ func parseSSHConfig(data string) []sshStanza {
 		}
 		switch key {
 		case "host":
-			// 多模式空格分隔（shlex 子集：不支持引号模式），逐模式 path.Match 尝试
+			// 多模式空格分隔，逐模式 path.Match 尝试
 			stanzas = append(stanzas, sshStanza{patterns: strings.Fields(val), keys: map[string]string{}})
 		case "match":
 			// 子集不评估 Match 条件：开新块但永不匹配，隔离其后的键
@@ -132,7 +128,7 @@ func parseSSHConfig(data string) []sshStanza {
 				continue // 同块重复键先见者胜（identityfile[0] 亦取首行）
 			}
 			if len(val) >= 2 && strings.HasPrefix(val, `"`) && strings.HasSuffix(val, `"`) {
-				val = val[1 : len(val)-1] // paramiko 剥两侧双引号
+				val = val[1 : len(val)-1] // 剥两侧双引号
 			}
 			cur.keys[key] = val
 		}
@@ -140,7 +136,7 @@ func parseSSHConfig(data string) []sshStanza {
 	return stanzas
 }
 
-// splitKV 按 paramiko SETTINGS_REGEX `(\w+)(?:\s*=\s*|\s+)(.+)` 拆键值：
+// splitKV 按正则 `(\w+)(?:\s*=\s*|\s+)(.+)` 拆键值：
 // Key=Value 与 Key Value 两形态（= 两侧空白可任选），值可含空格。
 func splitKV(line string) (key, val string, ok bool) {
 	i := 0
@@ -164,9 +160,8 @@ func isWordByte(b byte) bool {
 	return b == '_' || ('0' <= b && b <= '9') || ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z')
 }
 
-// lookupHost 跨块查找：按序遍历命中块，同名键先见者胜（paramiko 5.0
-// `_lookup` 语义：`if key not in options`；identityfile[0] 等价于全局首行）。
-// Port 非数字 → 零值（Python int() 异常被外层 except 吞成 {}，全键丢弃）。
+// lookupHost 跨块查找：按序遍历命中块，同名键先见者胜。
+// Port 非数字 → 零值。
 func lookupHost(stanzas []sshStanza, host string) HostCfg {
 	var cfg HostCfg
 	portStr := ""
@@ -221,8 +216,7 @@ func stanzaMatches(st sshStanza, host string) bool {
 // PasswordFor 读凭证密码文件 BQ_SSH_PASSWORDS_DIR/<host>：目录未设/为空、
 // host 为空、host 含 '/'、'\\' 或 ".." 子串 → ("", false)（防路径穿越——
 // 本服务可能被非 bianque 客户端直用）；读失败降级 ("", false)，不吞掉
-// ssh_config 解析结果；成功返回去首尾空白内容（Python .strip()）。
-// 移植真相源：ask-ops/common.py:194-204。
+// ssh_config 解析结果；成功返回去首尾空白内容。
 func PasswordFor(host string) (string, bool) {
 	dir := passwordsDirFn()
 	if dir == "" || host == "" {

@@ -86,7 +86,7 @@ func TestProbeJumpAwareDirectBranch(t *testing.T) {
 	if err == nil {
 		t.Fatal("直连失败应返回错误")
 	}
-	// 覆盖后 h 进包装串（Python TCP 分支 f-string 同源）
+	// 覆盖后 h 进包装串
 	want := "host 10.0.0.9 不可达: SSH 端口 2223 连接失败 (connect: connection refused)"
 	if err.Error() != want {
 		t.Fatalf("错误串逐字节\n got %q\nwant %q", err.Error(), want)
@@ -132,7 +132,7 @@ func TestProbeJumpAwareFallbackSuccess(t *testing.T) {
 }
 
 // 编排钉点：通道失败且子进程失败时，冒泡的是子进程错误串
-// （Python except: pass 吞掉通道异常，错误串只来自子进程路径）。
+// 。
 func TestProbeJumpPrefersSSHErrString(t *testing.T) {
 	withTempSSHConfig(t, jumpConf)
 	_ = stubChannelHook(t, errors.New("channel boom"))
@@ -164,7 +164,7 @@ func TestProbeJumpSSHRCErrString(t *testing.T) {
 	}
 }
 
-// stderr 超 150 字符截断（Python [:150] 字符切片语义）。
+// stderr 超 150 字符截断。
 func TestProbeJumpSSHStderrTruncated(t *testing.T) {
 	binDir := t.TempDir()
 	script := "#!/bin/sh\nprintf '%200s' x >&2\nexit 255\n"
@@ -211,7 +211,7 @@ func TestProbeJumpSSHTimeout(t *testing.T) {
 	}
 }
 
-// ssh 不存在（PATH 空）：Python subprocess FileNotFoundError → 异常分支。
+// ssh 不存在（PATH 空）：启动失败 → 异常分支。
 func TestProbeJumpSSHMissing(t *testing.T) {
 	t.Setenv("PATH", "/nonexistent-ssh-lookup-dir")
 
@@ -225,7 +225,7 @@ func TestProbeJumpSSHMissing(t *testing.T) {
 }
 
 // ProxyJump 带 user@：跳板别名剥 user 前缀（jumpAliasOf 复用），通道目标
-// 用 HostName 覆盖 + Port 覆盖（Python cfg.get("hostname")/int(cfg.get("port"))）。
+// 用 HostName 覆盖 + Port 覆盖。
 func TestProbeJumpChannelTargetAndAlias(t *testing.T) {
 	conf := `
 Host bridge

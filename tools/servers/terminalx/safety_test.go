@@ -5,8 +5,7 @@ import (
 	"time"
 )
 
-// ---------- 黑名单（Python check_blacklist 用例逐条对拍，期望值由
-// `python3 -c "from safety import check_blacklist; ..."` 实跑取证） ----------
+// ---------- 黑名单 ----------
 
 func TestCheckBlacklist(t *testing.T) {
 	cases := []struct {
@@ -17,7 +16,7 @@ func TestCheckBlacklist(t *testing.T) {
 		{"rm -rf /", true},                     // rm\s+-rf\s+/\s*$
 		{"rm -rf  /", true},                    // \s+ 吃多空格
 		{"rm -rf / ", true},                    // 尾随空格由 \s* 吃掉
-		{"rm -rf /\n", true},                   // 尾随换行：\s* 吃 \n 后 $ 在真串尾命中（Python/Go 行为一致，已实证）
+		{"rm -rf /\n", true},                   // 尾随换行：\s* 吃 \n 后 $ 在真串尾命中
 		{"sudo rm -rf /", true},                // re.search 非锚定，前缀无关
 		{"rm -rf /*", true},                    // rm\s+-rf\s+/\*
 		{"echo x; rm -rf /*", true},            // 串中间命中
@@ -30,8 +29,7 @@ func TestCheckBlacklist(t *testing.T) {
 		{"> /dev/sda", true},                   // >\s*/dev/sd[a-z]
 		{">/dev/sdb", true},                    // 无空格 + 末盘符
 		// 非 ASCII 归一化：Python3 re 的 \s/\d 为 Unicode 类而 RE2 的 Perl 类
-		// 仅 ASCII——归一化后必须同样命中，闭掉黑名单 fail-open（期望值由
-		// Python 实跑取证）
+		// 仅 ASCII——归一化后必须同样命中，闭掉黑名单 fail-open
 		{"rm\u00a0-rf /", true},                    // NBSP 当空白：Python True
 		{"rm\u3000-rf /*", true},                   // 全角空格当空白：Python True
 		{"dd\u2009if=/dev/zero of=/dev/sda", true}, // 细空格（Zs）当空白
@@ -55,7 +53,7 @@ func TestCheckBlacklist(t *testing.T) {
 	}
 }
 
-// ---------- 风险评级矩阵（Python assess_risk 顺序：命令 HIGH_RISK 优先于 action） ----------
+// ---------- 风险评级矩阵 ----------
 
 func TestAssessRisk(t *testing.T) {
 	cases := []struct {
@@ -70,7 +68,7 @@ func TestAssessRisk(t *testing.T) {
 		{"kill -9 PID", "shell_execute", "", "kill -9 1234", RiskHigh},
 		{"kill PID 无负号", "shell_execute", "", "kill 1234", RiskHigh},
 		{"kill123 无空白不命中", "shell_execute", "", "kill123", RiskLow},
-		// 非 ASCII 数字：Python \d 匹配 Unicode Nd 类（Python 实跑 high），
+		// 非 ASCII 数字：Python \d 匹配 Unicode Nd 类，
 		// RE2 仅 ASCII——归一化折成 0-9 后必须同样评 high，闭降级方向
 		{"kill -١٢٣ ١٢٣ 非ASCII数字", "shell_execute", "", "kill -\u0661\u0662\u0663 ١٢٣", RiskHigh},
 		{"service x stop", "service_manager", "start", "service nginx stop", RiskHigh},
@@ -109,9 +107,9 @@ func TestNormalizeForMatchC0Separators(t *testing.T) {
 	if got := normalizeForMatch("echo ok"); got != "echo ok" {
 		t.Errorf("常规 ASCII 应逐字节原样, got %q", got)
 	}
-	// 黑名单命中（Python re \s 对 '\x1c' 命中，实跑 True）
+	// 黑名单命中
 	if !CheckBlacklist("rm\x1c-rf\x1c/") {
-		t.Error(`CheckBlacklist("rm\x1c-rf\x1c/") = false, want true（Python 同输入 True）`)
+		t.Error(`CheckBlacklist("rm\x1c-rf\x1c/") = false, want true`)
 	}
 	// 常规 ASCII 命令回归：黑名单与 HIGH_RISK 路径行为不变
 	if CheckBlacklist("rm -rf /tmp") {
@@ -224,7 +222,7 @@ func TestTokenTTL(t *testing.T) {
 	base := time.Unix(1700000000, 0)
 	s, clock := withStore(t, base)
 
-	// 边界：恰好 300s 未过期（Python now-created > TTL 为严格大于）
+	// 边界：恰好 300s 未过期
 	tok := s.Create("shell_execute", "stop", "web01", "重启服务")
 	*clock = base.Add(300 * time.Second)
 	if got := s.Validate(tok, "shell_execute", "stop", "web01"); !got {
@@ -258,6 +256,6 @@ func TestTokenPurgeOnCreate(t *testing.T) {
 
 func TestTokenStoreSingleton(t *testing.T) {
 	if ts1, ts2 := NewTokenStore(), NewTokenStore(); ts1 != ts2 {
-		t.Errorf("NewTokenStore 应返回进程内单例（Python 模块级 _token_store 等价）")
+		t.Errorf("NewTokenStore 应返回进程内单例")
 	}
 }

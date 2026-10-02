@@ -49,7 +49,7 @@ func TestRunArgv(t *testing.T) {
 		}
 	})
 
-	t.Run("通道关闭无 exit-status → rc=-1 不算错误（paramiko recv_exit_status 语义）", func(t *testing.T) {
+	t.Run("通道关闭无 exit-status → rc=-1 不算错误", func(t *testing.T) {
 		conn := dialTestExecServer(t, func(cmd string, ch ssh.Channel) {
 			_, _ = io.WriteString(ch, "partial")
 			// 不发 exit-status，直接 return → 桩关通道

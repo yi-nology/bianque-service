@@ -26,8 +26,6 @@ func newTestSessions(t *testing.T, start time.Time) (*Sessions, func(time.Durati
 var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // --- Create ---
-
-// 移植真相源：terminal-assistant/ssh_pool.py:320-329（create_session：先 _connect
 // 成功才建 Session 入表；session_id = uuid.uuid4().hex[:12]）。
 func TestSessionsCreate(t *testing.T) {
 	t.Run("uuid4 hex[:12] 形态 + Dial 超时参数透传", func(t *testing.T) {
@@ -65,7 +63,7 @@ func TestSessionsCreate(t *testing.T) {
 		}
 	})
 
-	t.Run("id 唯一（1000 次无碰撞，Python 同概率域）", func(t *testing.T) {
+	t.Run("id 唯一", func(t *testing.T) {
 		s, _ := newTestSessions(t, time.Unix(1700000000, 0))
 		s.dialFn = func(string, int) (*sshx.Conn, error) { return fakeConn(), nil }
 		seen := map[string]bool{}
@@ -83,8 +81,6 @@ func TestSessionsCreate(t *testing.T) {
 }
 
 // --- List ---
-
-// 移植真相源：terminal-assistant/ssh_pool.py:352-363（list_sessions 字段集：
 // session_id/host/cwd/created_at/last_active，cwd 恒 "/"，迭代序=插入序）。
 func TestSessionsList(t *testing.T) {
 	base := time.Unix(1700000000, 500000000)
@@ -125,7 +121,7 @@ func TestSessionsList(t *testing.T) {
 		}
 	})
 
-	t.Run("空池 → 空切片（Python []）", func(t *testing.T) {
+	t.Run("空池 → 空切片", func(t *testing.T) {
 		empty, _ := newTestSessions(t, time.Unix(0, 0))
 		if views := empty.List(); len(views) != 0 {
 			t.Fatalf("= %v, want 空", views)
@@ -134,8 +130,6 @@ func TestSessionsList(t *testing.T) {
 }
 
 // --- Close ---
-
-// 移植真相源：terminal-assistant/ssh_pool.py:344-350（close_session：pop 语义，
 // 两次关同一 id → False）。
 func TestSessionsClose(t *testing.T) {
 	s, _ := newTestSessions(t, time.Unix(1700000000, 0))
@@ -155,8 +149,6 @@ func TestSessionsClose(t *testing.T) {
 }
 
 // --- ExecuteIn：TTL 惰性过期 ---
-
-// 移植真相源：terminal-assistant/ssh_pool.py:331-342（execute_in_session：缺失或
 // now - last_active > ttl → KeyError("SESSION_EXPIRED: ...")；恰好等于 ttl 仍有效；
 // 取出即刷新 last_active 再执行）。
 func TestSessionsExecuteInTTL(t *testing.T) {
@@ -233,7 +225,7 @@ func TestSessionsExecuteInTTL(t *testing.T) {
 		}
 	})
 
-	t.Run("执行出错不影响会话存续（Python 先刷新再执行）", func(t *testing.T) {
+	t.Run("执行出错不影响会话存续", func(t *testing.T) {
 		t.Setenv("SESSION_TTL", "1800")
 		s, advance, sid := newPool(t)
 		s.execFn = func(*sshx.Conn, string, string, int) (ExecResult, error) {

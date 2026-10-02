@@ -6,18 +6,15 @@
 //   - 过期判定严格大于：now - last_active > ttl（恰好 ttl 仍有效）；
 //   - 缺失与过期统一抛 SESSION_EXPIRED 语义（Python KeyError 字符串逐字同源：
 //     "SESSION_EXPIRED: 会话 {id} 不存在或已过期" / "已超时（TTL={ttl}s）"）；
-//   - 取出即刷新 last_active 再执行（Python execute_in_session 同序——执行
-//     出错也会话续命）；
+//   - 取出即刷新 last_active 再执行；
 //   - List 字段集 session_id/host/cwd/created_at/last_active，cwd 恒 "/"
-//     （Python Session dataclass 默认值，无更新路径），迭代序=插入序；
+//     ，迭代序=插入序；
 //   - created_at/last_active 为 epoch 秒浮点（time.time() 语义）；
-//   - TTL 读 env SESSION_TTL 默认 1800（config.py:43-46）。
+//   - TTL 读 env SESSION_TTL 默认 1800。
 //
 // 既知差异（均有意为之）：Python 在构造期不读配置防 import 崩溃，本侧 TTL/
 // 超时每次现读 env，语义等价且可测；conn 的 Close 在锁外执行（Go 无 GIL，
 // 不持锁做 IO）。
-//
-// 真相源：terminal-assistant/ssh_pool.py:201-374。
 package terminalx
 
 import (
@@ -43,7 +40,7 @@ type SessionView struct {
 	LastActive float64 `json:"last_active"`
 }
 
-// sessionEntry 单条持久会话（Python Session dataclass 等价）。
+// sessionEntry 单条持久会话。
 type sessionEntry struct {
 	id         string
 	host       string
@@ -56,7 +53,7 @@ type sessionEntry struct {
 type Sessions struct {
 	mu       sync.Mutex
 	sessions map[string]*sessionEntry
-	order    []string // 插入序（Python dict 迭代序等价）
+	order    []string // 插入序
 	nowFn    func() time.Time
 	dialFn   func(host string, timeout int) (*sshx.Conn, error)
 	execFn   func(conn *sshx.Conn, host, command string, timeout int) (ExecResult, error)
@@ -78,7 +75,7 @@ func NewSessions() *Sessions {
 	}
 }
 
-// defaultSessions 进程级会话池单例（Python 模块级 pool = SSHPool() 等价），
+// defaultSessions 进程级会话池单例，
 // Dispatch 的 session 分支与会话工具共用。
 var defaultSessions = NewSessions()
 
@@ -86,7 +83,7 @@ var defaultSessions = NewSessions()
 func DefaultSessions() *Sessions { return defaultSessions }
 
 // Create 建立到 host 的 SSH 连接并注册会话，返回 session_id（uuid4 hex[:12]）。
-// Dial 失败报错且不入表。拨号超时 = sshTimeout()（Python _connect 的 ssh_timeout）。
+// Dial 失败报错且不入表。拨号超时 = sshTimeout()。
 func (s *Sessions) Create(host string) (string, error) {
 	conn, err := s.dialFn(host, sshTimeout())
 	if err != nil {
@@ -101,7 +98,7 @@ func (s *Sessions) Create(host string) (string, error) {
 	return id, nil
 }
 
-// Close 关闭并移除会话；id 存在返回 true（Python close_session pop 语义）。
+// Close 关闭并移除会话；id 存在返回 true。
 func (s *Sessions) Close(id string) bool {
 	s.mu.Lock()
 	entry, ok := s.sessions[id]
@@ -116,7 +113,7 @@ func (s *Sessions) Close(id string) bool {
 	return ok
 }
 
-// List 列出活跃会话（插入序；空池返回空切片，JSON 形态 [] 与 Python [] 一致）。
+// List 列出活跃会话。
 func (s *Sessions) List() []SessionView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -134,8 +131,7 @@ func (s *Sessions) List() []SessionView {
 	return views
 }
 
-// ExecuteIn 在持久会话中执行命令：缺失或超过 TTL → ErrSessionExpired（消息与
-// Python KeyError 逐字一致）；否则取出即刷新 last_active 再执行。
+// ExecuteIn 在持久会话中执行命令：缺失或超过 TTL → ErrSessionExpired；否则取出即刷新 last_active 再执行。
 func (s *Sessions) ExecuteIn(id, command string, timeout int) (ExecResult, error) {
 	s.mu.Lock()
 	entry, ok := s.sessions[id]
@@ -158,7 +154,7 @@ func (s *Sessions) ExecuteIn(id, command string, timeout int) (ExecResult, error
 	return execFn(entry.conn, entry.host, command, timeout)
 }
 
-// sessionTTL 会话 TTL（秒）：env SESSION_TTL，默认 1800（config.py:43-46）。
+// sessionTTL 会话 TTL（秒）：env SESSION_TTL，默认 1800。
 func sessionTTL() int {
 	if v := strings.TrimSpace(os.Getenv("SESSION_TTL")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {

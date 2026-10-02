@@ -11,10 +11,9 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// 移植真相源：ask-ops/common.py:288-289（delimiter 组装）：
 // delimiter = "__AIOPS_BATCH_DELIM__"；combined = "\n".join(f"{c}\necho {delimiter}" for c in commands)。
 func TestBuildBatchScript(t *testing.T) {
-	t.Run("空命令列表→空脚本（Python join 空列表 = \"\"）", func(t *testing.T) {
+	t.Run("空命令列表→空脚本", func(t *testing.T) {
 		if got := buildBatchScript(nil, "D"); got != "" {
 			t.Fatalf("buildBatchScript(nil) = %q, want \"\"", got)
 		}
@@ -38,7 +37,6 @@ func TestBuildBatchScript(t *testing.T) {
 	})
 }
 
-// 移植真相源：ask-ops/common.py:361-373：
 // parts = raw.split(delimiter)；len(parts) > len(commands)+1 → 碰撞 SSHError（未包
 // "SSH batch to ... failed" 外壳）；len(parts) < len(commands) → 补 ""；
 // 返回 [p.lstrip("\n") for p in parts[:len(commands)]]。
@@ -87,7 +85,7 @@ func TestSplitBatchOut(t *testing.T) {
 			t.Fatalf("n+1 段不应报碰撞: %v", err)
 		}
 	})
-	t.Run("碰撞：段数 > n+1 → 错误串逐字节一致（Python 外层不包 SSH batch to 外壳）", func(t *testing.T) {
+	t.Run("碰撞：段数 > n+1 → 错误串逐字节一致", func(t *testing.T) {
 		_, err := splitBatchOut("a\nD\nbad D out\nb\nD\n", "D", "myhost", 2)
 		if err == nil {
 			t.Fatal("期望碰撞错误")
@@ -185,7 +183,7 @@ func dialViaFreezeProxy(t *testing.T, handler func(string, ssh.Channel)) (*Conn,
 // TestBatchTimeoutWedge 预算超时路径必须在预算内返回：半开连接下通道级
 // session.Close() 不解除本地 Run 阻塞，超时分支同步 <-done 会挂死（batch
 // 路径的调用方 execBatch 的 defer conn.Close 到不了这里）。断言返回与错误
-// 串语义不变（Python socket.timeout 的 str 即 "timed out"）。
+// 串语义不变。
 // 冻结时机：exec 已抵达桩（NewSession/Start 均已过线）之后——预算到期时
 // 发出的 CHANNEL_CLOSE 收口报文对端永远收不到、回显也回不来。
 func TestBatchTimeoutWedge(t *testing.T) {

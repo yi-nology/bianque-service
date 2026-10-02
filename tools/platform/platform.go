@@ -1,6 +1,4 @@
 // Package platform 移植自 ask-ops：/etc/os-release 解析、包族判定与系统类型判定。
-// 真相源：ask-ops/tools.py:20-57（_RPM_IDS/_DEBIAN_IDS/_FAMILY_LIKE_HINTS/_parse_platform）、
-// ask-ops/common.py:376-382（_detect_system_type）；Go 侧在真相源集合之上扩充多发行版
 // （SUSE 系、云厂商 Linux、Amazon Linux、NeoKylin、Kali 等），为超集。
 package platform
 
@@ -27,7 +25,7 @@ var debianIDs = map[string]bool{
 var familyLikeHints = []string{"rhel", "fedora", "suse", "centos", "debian"}
 
 // Profile /etc/os-release（KEY=VALUE）解析出的结构化平台画像
-// （多发行版支持：bianque 平台适配矩阵的机器可读源；JSON 键与 Python 端 dict 键对齐）。
+// 。
 type Profile struct {
 	DistroID   string `json:"distro_id"`
 	IDLike     string `json:"id_like"`

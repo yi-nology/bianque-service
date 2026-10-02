@@ -1,5 +1,5 @@
-// run_readonly_command 受审只读命令执行（Go 侧新增，Python 基线无对应——
-// goSideTools 登记）：面向领域专家（mw-ops/db-ops/cicd-ops/obs-ops 等）的
+// run_readonly_command 受审只读命令执行：面向领域专家（mw-ops/db-ops/cicd-ops/
+// obs-ops 等）的
 // 域 CLI 采集面——redis-cli 只读命令族、kafka-*.sh --describe、rabbitmqctl
 // list_*、mysql -e 'SELECT/SHOW/…'、curl GET、docker/kubectl 只读子命令等。
 //
@@ -15,7 +15,7 @@
 // 可观测性：退出码经自有后缀 `; echo; echo __BQ_RC_$?` 回传（内核不查 rc），
 // 解析成 exit_code；stdout-only（stderr 不采，Batch 语义）；输出尾部截断
 // （400 行 / 32KB），truncated 如实标注。拒绝与业务错误一律裸 {"error": "..."}
-//（包内约定）。
+// （包内约定）。
 package askops
 
 import (
@@ -167,6 +167,7 @@ func splitArgv(seg string) ([]string, error) {
 //   - 单引号内：全字面，放行（grep 'a|b&c'、SQL 括号等合法数据形态）；
 //   - 双引号内：反引号与 $( 仍会展开 → 仍拒；; & < > 是字面量 → 放行
 //     （curl "…?v&h=…" 这类 URL 形态解锁）。
+//
 // 错误串带命中点上下文片段，供调用方定位。
 func structuralReject(cmd string) string {
 	runes := []rune(cmd)
@@ -227,7 +228,7 @@ func structuralReject(cmd string) string {
 
 // plainReadCmds 无参守卫的只读命令集（basename 匹配）。不入表的有明确理由：
 // awk(system())、sed(-i)、find(-exec/-delete)、xargs(执行任意命令)、nc/telnet
-//（建连）、tcpdump（抓包面）、env/printenv（泄密面）、一切解释器与写类工具。
+// （建连）、tcpdump（抓包面）、env/printenv（泄密面）、一切解释器与写类工具。
 var plainReadCmds = map[string]bool{
 	// 观测与文本处理
 	"cat": true, "head": true, "tail": true, "grep": true, "egrep": true, "fgrep": true,
@@ -886,7 +887,7 @@ func readonlyHandler() server.ToolHandlerFunc {
 		// 与固定十工具不同，这里不做 check_host 预检：本工具的执行本身就是一次
 		// 拨号，失败时错误串等价（SSH batch to %s failed: ...）；预检只会把每次
 		// 调用的握手次数翻倍（一次诊断多轮调用，成本可观）。固定工具保留预检
-		// 是 Python 契约钉点，runner 无此包袱。
+		// 是既有行为契约，runner 无此包袱。
 		timeout := 30
 		if ts := strings.TrimSpace(req.GetString("timeout_seconds", "")); ts != "" {
 			n, perr := strconv.Atoi(ts)

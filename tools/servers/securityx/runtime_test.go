@@ -28,7 +28,7 @@ func withProbeFn(t *testing.T, fn func(host string) error) {
 	t.Cleanup(func() { probeFn = orig })
 }
 
-// withProbeClock 注入单调假时钟，返回推进函数（Python time.monotonic 等价）。
+// withProbeClock 注入单调假时钟，返回推进函数。
 func withProbeClock(t *testing.T) func(time.Duration) {
 	t.Helper()
 	orig := probeNow
@@ -38,7 +38,7 @@ func withProbeClock(t *testing.T) func(time.Duration) {
 	return func(d time.Duration) { cur = cur.Add(d) }
 }
 
-// resetProbeState 清空探针缓存（测试隔离；Python clear_probe_cache 等价）。
+// resetProbeState 清空探针缓存。
 func resetProbeState(t *testing.T) {
 	t.Helper()
 	probeMu.Lock()
@@ -242,7 +242,7 @@ func withStubSSHAddr(t *testing.T, addr string) {
 	t.Setenv("AIOPS_PROBE_TIMEOUT", "1")
 }
 
-// ---- BoundLines（server.py:513-540 _bound） ----
+// ---- BoundLines ----
 
 func TestBoundLines(t *testing.T) {
 	cases := []struct {
@@ -273,7 +273,7 @@ func TestBoundLines(t *testing.T) {
 	}
 }
 
-// ---- CheckHostCached：探针缓存 TTL 10s（server.py:274-302 check_host） ----
+// ---- CheckHostCached：探针缓存 TTL 10s ----
 
 func TestCheckHostCached(t *testing.T) {
 	newCountingProbe := func(err error) (func(string) error, *int) {
@@ -364,7 +364,7 @@ func TestCheckHostCached(t *testing.T) {
 	})
 }
 
-// ---- Pool（server.py:305-403 SSHConnectionPool） ----
+// ---- Pool ----
 
 func TestPool(t *testing.T) {
 	withStubSSH(t, func(cmd string, ch ssh.Channel) {
@@ -480,7 +480,7 @@ func TestPool(t *testing.T) {
 	})
 }
 
-// ---- RunLocal（_run_command/_run_local：server.py:406-469） ----
+// ---- RunLocal ----
 
 func TestRunLocal(t *testing.T) {
 	t.Run("本地分支：rc/stdout/stderr strip", func(t *testing.T) {
@@ -540,7 +540,7 @@ func TestRunLocal(t *testing.T) {
 		}
 	})
 
-	t.Run("空 argv → unexpected error 分支（Python IndexError 落 except Exception）", func(t *testing.T) {
+	t.Run("空 argv → unexpected error 分支", func(t *testing.T) {
 		res := RunLocal("localhost", nil, 10)
 		if res.ReturnCode != nil || !strings.HasPrefix(res.Stderr, "unexpected error: ") {
 			t.Fatalf("= (%v, %q), want (nil, 'unexpected error: ...')", res.ReturnCode, res.Stderr)
@@ -564,7 +564,7 @@ func TestRunLocal(t *testing.T) {
 	})
 }
 
-// ---- RunRemote（_run_remote：server.py:472-510） ----
+// ---- RunRemote ----
 
 func TestRunRemote(t *testing.T) {
 	t.Run("成功路径：argv 引用执行 + rc + strip（不归一换行）", func(t *testing.T) {
@@ -587,8 +587,8 @@ func TestRunRemote(t *testing.T) {
 		if res.Stdout != "a\r\nb" {
 			t.Fatalf("stdout = %q, want \"a\\r\\nb\"", res.Stdout)
 		}
-		// payload["command"] 是原始 " ".join(command)（server.py:432），不经
-		// shlex.quote（引号只作用于 exec 串，server.py:496）。
+		// payload["command"] 是原始 " ".join(command)，不经
+		// shlex.quote。
 		if want := "printf   a\r\nb  \n"; res.Command != want { // 分隔空格 + arg 自带两前导空格
 			t.Fatalf("command = %q, want %q（原始 join，无引号）", res.Command, want)
 		}

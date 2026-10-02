@@ -6,35 +6,24 @@ package main
 
 import (
 	"context"
-	cryptorand "crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
 	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
-	"github.com/cloudwego/eino/callbacks"
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/nats-io/nats.go"
-	"github.com/redis/go-redis/v9"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	"git.enjoye.top/enjoydream/agentkit/obsx"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/mark3labs/mcp-go/client/transport"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
@@ -46,7 +35,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -510,65 +498,24 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return err
 	}
 
-	// NATS 事件外发（可选）：cluster 模式配置 nats.url 时，bq_event 全量镜像到 NATS。
-	var nc *nats.Conn
-	if cfg.NATS.URL != "" {
-		var err error
-		// 无限重连：镜像是有损总线之外的可靠外发面，连接闪断（重连窗耗尽即永久 CLOSED、
-		// 外发静默全灭，实弹审计）后必须自愈。
-		nc, err = nats.Connect(cfg.NATS.URL, nats.Timeout(5*time.Second), nats.MaxReconnects(-1))
-		if err != nil {
-			return fmt.Errorf("NATS 连接失败: %w", err)
-		}
-		app.AddResource("nats", func(ctx context.Context) error {
-			_ = nc.Flush()
-			nc.Close()
-			return nil
-		})
-		log.Infof("NATS 已连接: %s（事件外发启用）", logredact.Redact(cfg.NATS.URL))
+	// NATS 事件外发（可选；重连语义见 run_services.go connectNATS）。
+	nc, err := connectNATS(cfg, app, log)
+	if err != nil {
+		return err
 	}
 
-	// 通知器单实例共享（审批/自动化/身份违规/链 notify 同一 url/channel 配置；Notifier
-	// 无状态——url/channel/baseURL/client 只读）。url 空=Notifier.send 内部空操作。
-	notify := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
-	notify.SetSessionReports(cfg.Notify.SessionReportsOn()) // 终态报告卡开关（settings 页可热改）
-	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
-		WithNotifier(notify)
-	approvals.SetRequireSeparateApprover(cfg.Approval.RequireSeparateApprover)
-	if cfg.Approval.FastTrack.Enabled { // N2：低风险短超时档；关闭时保持 Phase② 语义
-		approvals = approvals.WithFastTrack(cfg.Approval.FastTrack.Timeout.Std(), cfg.Approval.FastTrack.MaxRisk)
-		log.Infof("审批快速通道已启用: max_risk=%d timeout=%s",
-			cfg.Approval.FastTrack.MaxRisk, cfg.Approval.FastTrack.Timeout.Std())
-	}
-	if cfg.Notify.URL != "" {
-		log.Infof("审批 IM 推送已启用: channel=%s", cfg.Notify.Channel)
-	}
+	// 通知器+审批（装配见 run_services.go setupNotifyApprovals）。
+	notify, approvals := setupNotifyApprovals(cfg, db, bus, log)
 	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
 	instanceID := cfg.Cluster.InstanceID
 	if instanceID == "" {
 		instanceID, _ = os.Hostname()
 	}
 	warnInsecureSecrets(cfg, log)
-	// 定价表（可选）：conf llm.pricing → llm_usage 落库时计价并累加会话 cost_usd。
-	pricing := make(map[string]scheduler.ModelPricing, len(cfg.LLM.Pricing))
-	for name, p := range cfg.LLM.Pricing {
-		pricing[name] = scheduler.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
-	}
-	// 结论合议层按流开关（spec 2026-09-15-verdict-judge-design）：flows 列表 → 集合门。
-	judgeFlows := map[string]bool{}
-	for _, f := range cfg.VerdictJudge.Flows {
-		judgeFlows[f] = true
-	}
-
-	// 会话附件面（批次八十三，spec COMPETENCE_UPLIFT_SPEC §2）：conf 翻译为装配参数
-	//（service 不上溯 conf——依赖方向红线）；调度器注入面 + 会话服务绑定面共用同一实例。
-	attSvc := service.NewAttachmentSvc(db, service.AttachmentConfig{
-		Dir:            cfg.Attachments.Dir,
-		MaxFileBytes:   int64(cfg.Attachments.MaxFileMB) * 1024 * 1024,
-		MaxFiles:       cfg.Attachments.MaxFilesPerMessage,
-		InjectMaxBytes: cfg.Attachments.InjectMaxKB * 1024,
-		Enabled:        cfg.AttachmentsOn(),
-	})
+	pricing := buildPricing(cfg)       // 定价表：llm_usage 计价并累加会话 cost_usd（run_services.go）
+	judgeFlows := buildJudgeFlows(cfg) // 结论合议层按流开关集合门（run_services.go）
+	// 会话附件面（批次八十三；conf 翻译见 run_services.go newAttachmentSvc）。
+	attSvc := newAttachmentSvc(cfg, db)
 
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
@@ -609,34 +556,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		sched.Publish(sessionID, caseID, nil, eventbus.EventArtifactRegistered, "info", payload)
 	})
 
-	// 治理与通知组：执行侧就绪后推一遍「文件基座⊕DB 覆盖」（settings 页保存过则重启保持；
-	// 无覆盖时幂等重推文件值）。此后设置页保存经各 setter 热生效（spec 2026-09-20-console-settings-page）。
-	settingsSvc.AttachGovernance(approvals, sched, notify)
-	settingsSvc.ApplyGovernance(rootCtx)
-	// 定价/超时热更执行侧（settings 页保存即经闭包换 scheduler 类型并热生效）。
-	settingsSvc.AttachRuntimeAppliers(
-		func(pm map[string]service.ModelPrice) {
-			sp := make(map[string]scheduler.ModelPricing, len(pm))
-			for name, e := range pm {
-				sp[name] = scheduler.ModelPricing{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
-			}
-			sched.SetPricing(sp)
-		},
-		func(session, step time.Duration) { sched.SetTimeouts(session, step) },
-	)
-	// 意图链热跟随：模型换装时以新路由器重建意图 LLM 面（mock=确定性关键词模式），
-	// 并同步调度器的意图模型名（llm_usage 归因/定价键）。
-	settingsSvc.AttachIntentChain(func(r *llm.ModelRouter) error {
-		var m einomodel.BaseChatModel
-		if !r.Mock() { // mock 链不给意图——回落确定性关键词路径（原语义）
-			m = r.For("intent")
-		}
-		if err := intent.SetChatModel(m); err != nil {
-			return fmt.Errorf("意图链重建失败: %w", err)
-		}
-		sched.SetIntentModel(r.ModelName("intent"))
-		return nil
-	})
+	// 治理/定价/超时/意图链热更接线（spec 2026-09-20-console-settings-page；见
+	// run_services.go attachSettingsRuntime）。
+	attachSettingsRuntime(rootCtx, settingsSvc, approvals, sched, notify, intent)
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
@@ -668,42 +590,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return nil
 	})
 
-	// ── 资产盘点（技能/MCP 独立管理页；mode 写回后走 experts.Reload 热生效）──
-	inventory := service.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
-	inventory.SetLineageHub(lineageHub)
-	if pool != nil {
-		// MCP 连接态探针（批次五十六 B 状态面）：惰性协议 ping（5s 预算），
-		// 未建连=unknown 不强拉建连；清单页即时返回不阻塞。
-		// OAuth（批次五十六 C）：探活 401 → 授权单挂 URL，状态转 authorization_required。
-		inventory.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
-			// OAuth server 走真实建连探测（授权必需态只有 Initialize 撞 401 才暴露）；
-			// 其余 server 惰性 ping（未建连=unknown 不强拉建连）。
-			var st mcpclient.ServerStatus
-			if effectiveMCP[server].Auth != nil {
-				st = mcpclient.ProbeServerStatusDial(ctx, pool, server)
-			} else {
-				st = mcpclient.ProbeServerStatus(ctx, pool, server)
-			}
-			if st.Status == "failed" && oauthMgr != nil {
-				if url, ok := oauthMgr.HandleAuthRequired(server, st.Err); ok {
-					st.Status = "authorization_required"
-					st.AuthURL = url
-					st.LastError = ""
-					st.FailureKind = ""
-				}
-			}
-			return st
-		})
-	}
-	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
-	// MCP 工具指标启动预播种（批次五十六 C 收尾）：带 label 的 Vec 指标首样本前
-	// 不出现在 /metrics（client_golang 语义）——按血缘授予面（确定部署清单）播 0 值
-	// 序列，t0 即完整可见（告警 absent()/看板无空窗）。
-	inventory.PreseedMCPToolMetrics()
-	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。
-	inventory.SetPackCredentialTypes(credReg.PackTypes)
-	inventory.SetCredentialMissing(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
-	inventory.SetResync(experts.Resync)
+	// ── 资产盘点（技能/MCP 独立管理页；探针/预播种细节见 run_services.go setupInventory）──
+	inventory := setupInventory(rootCtx, cfg, db, bus, effectiveMCP, pool, oauthMgr, lineageHub, experts, credReg, credStore)
 
 	// ── 插件市场运行时（批次五十三：安装/升级/卸载/包级启停 + 市场浏览）──
 	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
@@ -713,100 +601,26 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err := plugins.SeedCore(rootCtx); err != nil {
 		return fmt.Errorf("core 插件播种失败: %w", err)
 	}
-	// 可观测 callbacks（单次注册，InitCallbacks 会整体替换 ctx 上的 handler 集）：
-	// ① UsageHandler——单次 LLM 调用完整用量（含 cached/reasoning tokens、finish_reason、耗时），
-	//    汇总日志 + E2 指标 + llm_usage 事件 + 会话汇总列同走一个 sink（agentkit v0.10.12 起
-	//    obsx.OnUsage 五数字回调退役，记账统一出口在 callbacks 侧；stage 口径=agent slug）；
-	//    非 agentrun 的直连调用（意图/合议/压缩等）走本路；
-	// ② obsx TracingHandler——纯调用日志/慢调用告警（v0.10.12 后不再承担记账）。
-	// agentrun（ReAct）开流后走 runner 的 OnUsage 通道（WithUsageSink 同一 sink）——
-	// 流式 OnEnd 拿不到 StreamReader 用量，两路互斥不双计（agentkit v0.10.36）。
-	obsCtx := callbacks.InitCallbacks(rootCtx, nil,
-		llm.NewUsageHandler(usageSink),
-		obsx.NewTracingHandler(log, obsx.Options{SlowThreshold: 30 * time.Second}))
-	var elector *agentkitworker.LeaderElector
-	isLeader := func() bool { return true }
-	if cfg.Mode == "cluster" {
-		ls := cluster.NewPGLeaseStore(sqlDB)
-		if err := ls.Migrate(rootCtx); err != nil {
-			return fmt.Errorf("租约表迁移失败: %w", err)
-		}
-		elector = agentkitworker.NewLeaderElector(ls, "bianque-leader", instanceID, 10*time.Second, 3*time.Second,
-			agentkitworker.WithOnGained(func() { log.Infof("已获得 leader（instance=%s）", instanceID) }),
-			agentkitworker.WithOnLost(func() { log.Warnf("leader 失去（instance=%s）", instanceID) }),
-		)
-		elector.Start(rootCtx)
-		app.AddResource("leader-elector", func(ctx context.Context) error { elector.Stop(); return nil })
-		isLeader = elector.IsLeader
+	// 可观测 callbacks + cluster leader 选举（见 run_services.go setupObservability）。
+	obsCtx, isLeader, err := setupObservability(rootCtx, cfg, app, log, sqlDB, instanceID, usageSink)
+	if err != nil {
+		return err
 	}
 
-	// 身份面（spec 2026-09-21）：登录/注册签发依赖 JWT 全局态。未配置 jwt_secret 时
-	// 每次启动随机生成——密钥不可伪造（防匿名面伪造 admin token 越权），代价是重启后
-	// 已签发 token 失效（匿名身份锚 client_id 不受影响，登录用户重登即可）。
-	// 2026-09-22 安全批：auth.enabled 缺省翻转为 true（三态），standalone 缺密钥不再
-	// 拒启（随机密钥兜底），cluster 模式仍要求显式共享密钥（conf.validate）。
-	jwtSecret := cfg.Auth.JWTSecret
-	if jwtSecret == "" {
-		buf := make([]byte, 32)
-		if _, err := cryptorand.Read(buf); err != nil {
-			return fmt.Errorf("随机 jwt 密钥生成失败: %w", err)
-		}
-		jwtSecret = hex.EncodeToString(buf)
-		if cfg.AuthEnabled() {
-			log.Warnf("auth.enabled=true 且 jwt_secret 未配置：已生成本次进程随机密钥，重启后登录态将失效（生产建议配置以保持登录态）")
-		}
+	// 身份面 + XFF 可信网段（见 run_services.go setupAuthn）。
+	authn, trustedNets, err := setupAuthn(cfg, log)
+	if err != nil {
+		return err
 	}
-	if !cfg.AuthEnabled() {
-		log.Warnf("auth.enabled=false：API 无鉴权（含凭证/设置/链执行等管理面），仅限本机或受信网络使用")
-	}
-	// XFF 可信反代网段：clientIP/accesslog 共用（缺省空=不信任 X-Forwarded-For，
-	// 直连场景伪造 XFF 可重置匿名 IP 配额；反代部署在 conf security.trusted_proxies
-	// 声明反代地址，如 openresty 前置：trusted_proxies: ["10.0.0.2/32"]）。
-	trustedNets := cfg.TrustedProxyNets()
-	authCfg := bianqueauth.Config{
-		Enabled: cfg.AuthEnabled(), JWTSecret: jwtSecret,
-		TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
-	}
-	authn := bianqueauth.New(authCfg)
 
-	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
-	sessions.SetAttachments(attSvc)
-	// 未绑定附件清扫（先传后绑的孤儿面：上传后未随会话提交的行+盘上文件，超期即清）。
-	app.GoBackground("attachment-sweep", func(ctx context.Context) {
-		if n, err := attSvc.SweepUnbound(ctx, time.Duration(cfg.Attachments.UnboundRetentionHours)*time.Hour); err != nil {
-			log.Warnf("附件清扫失败: %v", err)
-		} else if n > 0 {
-			log.Infof("附件清扫：回收未绑定孤儿 %d 个", n)
-		}
-	})
-	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
-	sessions.SetCredentialAudit(credSvc.EmitUsed)
-	// 通用 webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3）：接入管道与
-	// 源管理共用一实例；留痕 7 天启动清扫（管理面「最近触发」不无限堆积）。
-	webhookSvc := service.NewWebhookSvc(db, sessions)
-	webhookSvc.SetMemory(memorySvc) // sink=memory 事件→事实卡候选（批次九十一；memorySvc 519 行先于本行装配）
-	app.GoBackground("webhook-event-prune", func(ctx context.Context) {
-		if n, err := webhookSvc.PruneEvents(ctx); err != nil {
-			log.Warnf("事件源留痕清扫失败: %v", err)
-		} else if n > 0 {
-			log.Infof("事件源留痕清扫：回收 %d 条", n)
-		}
-	})
-	// 分离的两半：决策面拦自批（approval_svc.Decide）+ 策略面钳制（人为会话强制 confirm，
-	// 堵「自选 auto/full 让系统代批」的绕行——实弹审计 Critical）。机器身份会话不受钳制。
-	sessions.SetEnforceHumanConfirm(cfg.Approval.RequireSeparateApprover)
-	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
-	// 见 background.go startAll 的 dispatcher 传入 obsCtx。
-	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log)
+	// 会话平面：会话服务/附件清扫/webhook 事件源/dispatcher（见 run_services.go
+	// setupSessionsPlane）。
+	sessions, webhookSvc, dispatcher := setupSessionsPlane(cfg, app, db, sched, approvals, attSvc,
+		credSvc, memorySvc, instanceID, isLeader, log)
 
-	// ── 定时自动化（spec 2026-09-11-automation）：ekit timertask 双后端按模式装配 ──
-	// standalone=LocalBackend（单机定时器，内存预约，boot re-arm 重建）；
-	// cluster=RedisBackend（集群定时器，ZSet 分片 + Lua 原子 claim 多副本单触发）。
-	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
-	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
-	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes)                                             // 告警→链 conf 路由表（spec §13.2；重启生效）
-	alertSvc.SetCorrelation(time.Duration(cfg.Alert.CorrelateWindow), cfg.Alert.ChangeSources) // 关联降噪+变更关联（批次九十一；窗口 0/名单空=关）
-	alertSvc.SetLog(log)
+	// ── 定时自动化 + 告警面（spec 2026-09-11-automation；双后端装配见 run_services.go
+	// setupAutomationAndAlerts）──
+	autoSvc, alertSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)
@@ -827,31 +641,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			Host: host, PolicyMode: "confirm",
 		}, server, name, argsJSON)
 	})
-	autoSvc.SetLog(log)
-	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
-	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
-		notify.AutomationOutcome(a, sessionID, status, reason, needsReview, fmt.Sprintf("%s/console#session=%s", cfg.Notify.BaseURL, sessionID))
-	})
-	// 手工会话终态报告卡（闭环第一公里）：notify.session_reports 开关（缺省开；url 空=不推）。
-	// 开关走 notifier 实例（settings 页热改；初值由上方 SetSessionReports 随文件配置）。
-	autoSvc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) {
-		if notify.SessionReportsEnabled() {
-			notify.SessionFinished(sessionID, title, entry, status, reason, needsReview)
-		}
-	})
-	onAutoFailure := func(t *timertask.Task, err error) {
-		notify.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))
-	}
-	if cfg.Mode == "cluster" {
-		rdb := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{cfg.Redis.Addr}})
-		app.AddResource("automation-redis", func(ctx context.Context) error { _ = rdb.Close(); return nil })
-		autoSvc.SetBackend(timertask.NewRedisBackend("bianque.auto", rdb, autoSvc.HandleFire,
-			timertask.WithOnFailure(onAutoFailure)))
-		log.Infof("自动化调度已启用（集群定时器）: redis=%s", logredact.Redact(cfg.Redis.Addr))
-	} else {
-		autoSvc.SetBackend(timertask.NewLocalBackend(autoSvc.HandleFire, timertask.WithOnFailure(onAutoFailure)))
-		log.Infof("自动化调度已启用（单机定时器）")
-	}
 
 	// ── HTTP ──（hertz 构造/中间件栈/安全头/鉴权/访问日志/健康检查见 run_http.go；
 	// 逆序关停契约的 AddResource 注册仍在下方原位。）

@@ -592,8 +592,10 @@ assert "security-ssh-attack" in (r.get("used_by_skills") or []), r
 PY
 # 弃用过期仍被引用 → reload 400（备份→改→验→还原）
 cp "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill.bak
-printf 'version: 1.0.0' > /tmp/e2e-old.txt
-printf 'version: 1.0.1' > /tmp/e2e-new.txt
+# 弃用窗口夹具（2dcb152 夹具错位回归修复）：maturity→deprecated+过期 remove_after，
+# 触发 DeprecatedExpiredInUse 拒载；version 行并入锚点保证全文件唯一命中。
+printf 'version: 1.0.0\nmaturity: stable' > /tmp/e2e-old.txt
+printf 'version: 1.0.0\nmaturity: deprecated\ndeprecated:\n  remove_after: 2020-01-01' > /tmp/e2e-new.txt
 "$JX_BIN" replace "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" /tmp/e2e-old.txt /tmp/e2e-new.txt
 CODED=$(curl -s -m 10 -o /tmp/e2e-reload-dep.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 { [ "$CODED" = "400" ] && grep -q '弃用窗口' /tmp/e2e-reload-dep.json; } && pass "P9 过期弃用仍被引用 → reload 400" || fail "P9 过期弃用应 400（实际 ${CODED}）"
@@ -689,8 +691,10 @@ pass "P11 夹具清理完成"
 say "P10 完整版契约（版本区间/manifest/impact 血缘/包依赖）"
 # P10-A1 版本区间硬约束：无挂摘 → reload 400（带期望/实际）
 cp "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml /tmp/e2e-sec-agent.bak
-printf -- '- server: security-assistant\n  allow:\n' > /tmp/e2e-old.txt
-printf -- '- server: security-assistant\n  min_version: "99.0.0"\n  allow:\n' > /tmp/e2e-new.txt
+# 技能版本区间夹具（2dcb152 夹具错位回归修复）：skills 首项改带 >=99.0.0 区间声明，
+# validateSkillRanges 无挂摘时拒载；与 P10-B 的 MCP min_version 面（tools 段）是两回事。
+printf 'skills:\n- security-ssh-attack\n' > /tmp/e2e-old.txt
+printf 'skills:\n- name: security-ssh-attack\n  version: ">=99.0.0"\n' > /tmp/e2e-new.txt
 "$JX_BIN" replace "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" /tmp/e2e-old.txt /tmp/e2e-new.txt
 CODEA=$(curl -s -m 10 -o /tmp/e2e-reload-range.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 { [ "$CODEA" = "400" ] && grep -q '不满足声明区间' /tmp/e2e-reload-range.json; } && pass "P10-A1 版本区间不满足 → reload 400" || fail "P10-A1 应 400（实际 ${CODEA}）"
@@ -726,8 +730,10 @@ tools:
   - name: security_inspection
     desc: 只声明一个工具
 YAML
-printf 'skills:\n- security-ssh-attack\n' > /tmp/e2e-old.txt
-printf 'skills:\n- name: security-ssh-attack\n  version: ">=99.0.0"\n' > /tmp/e2e-new.txt
+# MCP 清单面夹具（2dcb152 夹具错位回归修复）：tools 段 min_version 99.0.0 对
+# 残缺 tool_manifest(0.0.1) → min_version 漂移警告（非区间校验，不拒载）。
+printf -- '- server: security-assistant\n  allow:\n' > /tmp/e2e-old.txt
+printf -- '- server: security-assistant\n  min_version: "99.0.0"\n  allow:\n' > /tmp/e2e-new.txt
 "$JX_BIN" replace "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" /tmp/e2e-old.txt /tmp/e2e-new.txt
 python3 - "$BASE" <<'PY' && pass "P10-B manifest 对账 → allow 超集+min_version 警告" || fail "P10-B 对账警告缺失"
 import json,sys,urllib.request
@@ -749,8 +755,10 @@ cp /tmp/e2e-sec-agent.bak "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 # P10-C impact diff + lineage 端点：技能升版 → impact 结构化可见；焦点查询邻接正确
 cp "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill2.bak
-printf 'maturity: stable' > /tmp/e2e-old.txt
-printf 'maturity: deprecated\ndeprecated:\n  remove_after: 2020-01-01' > /tmp/e2e-new.txt
+# 版本跃迁夹具（2dcb152 夹具错位回归修复）：1.0.0→1.0.1 出 skill_version_changed
+# impact；maturity 行并入锚点保证唯一命中（maturity 夹具是 P9 的语义）。
+printf 'version: 1.0.0\nmaturity: stable' > /tmp/e2e-old.txt
+printf 'version: 1.0.1\nmaturity: stable' > /tmp/e2e-new.txt
 "$JX_BIN" replace "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" /tmp/e2e-old.txt /tmp/e2e-new.txt
 python3 - "$BASE" <<'PY' && pass "P10-C1 reload impact 结构化（版本跃迁带 used_by）" || fail "P10-C1 impact 缺失"
 import json,sys,urllib.request

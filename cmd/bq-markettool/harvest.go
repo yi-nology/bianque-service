@@ -86,103 +86,19 @@ func cmdHarvest(args []string) error {
 
 	idx := MirrorIndex{HarvestedAt: time.Now().Format(time.RFC3339), BaseURL: *baseURL, Scope: *scope}
 
-	// ── skills ──
-	var cats []Category
-	if err := client.getJSON("/api/v1/categories?scope=skill", &cats); err != nil {
-		return fmt.Errorf("拉取技能分类树: %w", err)
+	if err := harvestSkills(client, *mirror, *scope, &idx); err != nil {
+		return err
 	}
-	var list []SkillItem
-	if err := client.getJSON("/api/v1/skills", &list); err != nil {
-		return fmt.Errorf("拉取技能列表: %w", err)
-	}
-	devopsIDs, ok := collectSubtree(cats, "DevOps")
-	if !ok {
-		return fmt.Errorf("分类树无 DevOps 节点")
-	}
-	devopsNames := subtreeNames(cats, "DevOps")
-	fmt.Printf("[skills] 全量 %d 条\n", len(list))
-	for _, s := range list {
-		if *scope == "devops" && !skillInDevops(s, devopsIDs, devopsNames) {
-			continue
-		}
-		entry := MirrorSkill{ID: s.Folder, Name: s.Name, Category: s.CategoryCn}
-
-		// 单条失败 note-and-continue（与 MCP/员工段同一容错口径——此前任一条抖动即整轮
-		// 作废，已下载的几百个 zip 不进 index，重跑从头再来）。
-		var det SkillDetail
-		if err := client.getJSON("/api/v1/skills/"+s.Folder, &det); err != nil {
-			idx.Notes = append(idx.Notes, fmt.Sprintf("技能 %s(%s) 详情失败: %v", s.Name, s.Folder, err))
-			continue
-		}
-		detRel := filepath.ToSlash(filepath.Join("details", "skills", sanitizeName(s.Folder)+".json"))
-		if raw, err := json.MarshalIndent(det, "", "  "); err == nil {
-			_ = os.WriteFile(filepath.Join(*mirror, detRel), raw, 0o644)
-		}
-		entry.Detail = detRel
-		if fp, _ := det.Frontmatter["fingerprint_md5"].(string); fp != "" {
-			entry.Fingerprint = fp
-		}
-
-		zipRel := filepath.ToSlash(filepath.Join("zips", "skills", sanitizeName(s.Folder)+".zip"))
-		if err := client.saveZip("/api/v1/skills/"+s.Folder+"/download", filepath.Join(*mirror, zipRel)); err != nil {
-			idx.Notes = append(idx.Notes, fmt.Sprintf("技能 %s(%s) 下载失败: %v", s.Name, s.Folder, err))
-			continue
-		}
-		entry.Zip = zipRel
-		if entry.Fingerprint == "" {
-			entry.Fingerprint = fileSHA256(filepath.Join(*mirror, zipRel))
-		}
-		idx.Skills = append(idx.Skills, entry)
-	}
-	fmt.Printf("[skills] 收割 %d 条\n", len(idx.Skills))
 	// 分段落盘：skills 段收完先写一次——后续段崩溃时已收割技能仍可用（终版覆盖同一路径）。
 	// 部分版写盘失败不中断收割，终版写盘失败仍报错。
 	_ = writeIndex(filepath.Join(*mirror, "index.json"), idx)
-
-	// ── mcps ──
-	var mcps []MCPItem
-	if err := client.getJSON("/api/v1/mcps", &mcps); err != nil {
-		return fmt.Errorf("拉取 MCP 列表: %w", err)
+	if err := harvestMCPs(client, *mirror, *scope, &idx); err != nil {
+		return err
 	}
-	mcpOpsNames := map[string]bool{}
-	for _, n := range defaultMCPCats {
-		mcpOpsNames[n] = true
+	// employees 段全量收割（列表 category 字段脏，不可用于过滤）。
+	if err := harvestEmployees(client, *mirror, &idx); err != nil {
+		return err
 	}
-	fmt.Printf("[mcps] 全量 %d 条\n", len(mcps))
-	for _, m := range mcps {
-		if *scope == "devops" && !mcpOpsNames[m.Category] {
-			continue
-		}
-		entry := MirrorMCP{ID: m.ID.String(), Name: m.Name, Category: m.Category}
-		zipRel := filepath.ToSlash(filepath.Join("zips", "mcps", sanitizeName(m.ID.String())+".zip"))
-		if err := client.saveZip("/api/v1/mcps/"+m.ID.String()+"/download", filepath.Join(*mirror, zipRel)); err != nil {
-			idx.Notes = append(idx.Notes, fmt.Sprintf("MCP %s(%s) 下载失败: %v", m.Name, m.ID.String(), err))
-			continue
-		}
-		entry.Fingerprint = fileSHA256(filepath.Join(*mirror, zipRel))
-		entry.Zip = zipRel
-		idx.MCPs = append(idx.MCPs, entry)
-	}
-	fmt.Printf("[mcps] 收割 %d 条\n", len(idx.MCPs))
-
-	// ── employees（全量：列表 category 字段脏，不可用于过滤）──
-	var emps []EmployeeItem
-	if err := client.getJSON("/api/v1/employees", &emps); err != nil {
-		return fmt.Errorf("拉取员工列表: %w", err)
-	}
-	fmt.Printf("[employees] 全量 %d 条\n", len(emps))
-	for _, e := range emps {
-		entry := MirrorEmp{ID: e.ID.String()}
-		zipRel := filepath.ToSlash(filepath.Join("zips", "employees", sanitizeName(e.ID.String())+".zip"))
-		if err := client.saveZip("/api/v1/employees/"+e.ID.String()+"/download", filepath.Join(*mirror, zipRel)); err != nil {
-			idx.Notes = append(idx.Notes, fmt.Sprintf("员工 %s(%s) 下载失败: %v", e.Name, e.ID.String(), err))
-			continue
-		}
-		entry.Fingerprint = fileSHA256(filepath.Join(*mirror, zipRel))
-		entry.Zip = zipRel
-		idx.Employees = append(idx.Employees, entry)
-	}
-	fmt.Printf("[employees] 收割 %d 条\n", len(idx.Employees))
 
 	idxPath := filepath.Join(*mirror, "index.json")
 	if err := writeIndex(idxPath, idx); err != nil {
@@ -198,6 +114,108 @@ func cmdHarvest(args []string) error {
 		}
 		fmt.Printf("增量 diff → %s\n", *diffOut)
 	}
+	return nil
+}
+
+// harvestSkills 技能段收割（cmdHarvest 拆出）：DevOps 子树过滤（scope=devops 时）→
+// 详情落盘 → zip 下载。单条失败 note-and-continue（与 MCP/员工段同一容错口径——此前
+// 任一条抖动即整轮作废，已下载的几百个 zip 不进 index，重跑从头再来）。
+func harvestSkills(client *registryClient, mirror, scope string, idx *MirrorIndex) error {
+	var cats []Category
+	if err := client.getJSON("/api/v1/categories?scope=skill", &cats); err != nil {
+		return fmt.Errorf("拉取技能分类树: %w", err)
+	}
+	var list []SkillItem
+	if err := client.getJSON("/api/v1/skills", &list); err != nil {
+		return fmt.Errorf("拉取技能列表: %w", err)
+	}
+	devopsIDs, ok := collectSubtree(cats, "DevOps")
+	if !ok {
+		return fmt.Errorf("分类树无 DevOps 节点")
+	}
+	devopsNames := subtreeNames(cats, "DevOps")
+	fmt.Printf("[skills] 全量 %d 条\n", len(list))
+	for _, s := range list {
+		if scope == "devops" && !skillInDevops(s, devopsIDs, devopsNames) {
+			continue
+		}
+		entry := MirrorSkill{ID: s.Folder, Name: s.Name, Category: s.CategoryCn}
+		var det SkillDetail
+		if err := client.getJSON("/api/v1/skills/"+s.Folder, &det); err != nil {
+			idx.Notes = append(idx.Notes, fmt.Sprintf("技能 %s(%s) 详情失败: %v", s.Name, s.Folder, err))
+			continue
+		}
+		detRel := filepath.ToSlash(filepath.Join("details", "skills", sanitizeName(s.Folder)+".json"))
+		if raw, err := json.MarshalIndent(det, "", "  "); err == nil {
+			_ = os.WriteFile(filepath.Join(mirror, detRel), raw, 0o644)
+		}
+		entry.Detail = detRel
+		if fp, _ := det.Frontmatter["fingerprint_md5"].(string); fp != "" {
+			entry.Fingerprint = fp
+		}
+		zipRel := filepath.ToSlash(filepath.Join("zips", "skills", sanitizeName(s.Folder)+".zip"))
+		if err := client.saveZip("/api/v1/skills/"+s.Folder+"/download", filepath.Join(mirror, zipRel)); err != nil {
+			idx.Notes = append(idx.Notes, fmt.Sprintf("技能 %s(%s) 下载失败: %v", s.Name, s.Folder, err))
+			continue
+		}
+		entry.Zip = zipRel
+		if entry.Fingerprint == "" {
+			entry.Fingerprint = fileSHA256(filepath.Join(mirror, zipRel))
+		}
+		idx.Skills = append(idx.Skills, entry)
+	}
+	fmt.Printf("[skills] 收割 %d 条\n", len(idx.Skills))
+	return nil
+}
+
+// harvestMCPs MCP 段收割（cmdHarvest 拆出）：scope=devops 时按运维向分类白名单过滤。
+func harvestMCPs(client *registryClient, mirror, scope string, idx *MirrorIndex) error {
+	var mcps []MCPItem
+	if err := client.getJSON("/api/v1/mcps", &mcps); err != nil {
+		return fmt.Errorf("拉取 MCP 列表: %w", err)
+	}
+	mcpOpsNames := map[string]bool{}
+	for _, n := range defaultMCPCats {
+		mcpOpsNames[n] = true
+	}
+	fmt.Printf("[mcps] 全量 %d 条\n", len(mcps))
+	for _, m := range mcps {
+		if scope == "devops" && !mcpOpsNames[m.Category] {
+			continue
+		}
+		entry := MirrorMCP{ID: m.ID.String(), Name: m.Name, Category: m.Category}
+		zipRel := filepath.ToSlash(filepath.Join("zips", "mcps", sanitizeName(m.ID.String())+".zip"))
+		if err := client.saveZip("/api/v1/mcps/"+m.ID.String()+"/download", filepath.Join(mirror, zipRel)); err != nil {
+			idx.Notes = append(idx.Notes, fmt.Sprintf("MCP %s(%s) 下载失败: %v", m.Name, m.ID.String(), err))
+			continue
+		}
+		entry.Fingerprint = fileSHA256(filepath.Join(mirror, zipRel))
+		entry.Zip = zipRel
+		idx.MCPs = append(idx.MCPs, entry)
+	}
+	fmt.Printf("[mcps] 收割 %d 条\n", len(idx.MCPs))
+	return nil
+}
+
+// harvestEmployees 员工段收割（cmdHarvest 拆出，全量——列表 category 字段脏不可过滤）。
+func harvestEmployees(client *registryClient, mirror string, idx *MirrorIndex) error {
+	var emps []EmployeeItem
+	if err := client.getJSON("/api/v1/employees", &emps); err != nil {
+		return fmt.Errorf("拉取员工列表: %w", err)
+	}
+	fmt.Printf("[employees] 全量 %d 条\n", len(emps))
+	for _, e := range emps {
+		entry := MirrorEmp{ID: e.ID.String()}
+		zipRel := filepath.ToSlash(filepath.Join("zips", "employees", sanitizeName(e.ID.String())+".zip"))
+		if err := client.saveZip("/api/v1/employees/"+e.ID.String()+"/download", filepath.Join(mirror, zipRel)); err != nil {
+			idx.Notes = append(idx.Notes, fmt.Sprintf("员工 %s(%s) 下载失败: %v", e.Name, e.ID.String(), err))
+			continue
+		}
+		entry.Fingerprint = fileSHA256(filepath.Join(mirror, zipRel))
+		entry.Zip = zipRel
+		idx.Employees = append(idx.Employees, entry)
+	}
+	fmt.Printf("[employees] 收割 %d 条\n", len(idx.Employees))
 	return nil
 }
 

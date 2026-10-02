@@ -985,3 +985,18 @@ func _id0Mw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _sessions0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _session_id0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _forksessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

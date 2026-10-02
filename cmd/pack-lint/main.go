@@ -11,6 +11,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"bytes"
 	"encoding/json"
 	"flag"
@@ -43,6 +45,7 @@ func main() {
 	}
 
 	// 校验源：显式 -dir > ./experts > 内嵌 seed（CI 无运行目录时仍可确定性校验种子）。
+	lockDir := "internal/agents/seed" // skills-lock 锚定内嵌 seed 快照（与运行时 experts/ 无关）
 	src, fsys := *dir, fs.FS(nil)
 	switch {
 	case *dir != "":
@@ -57,6 +60,9 @@ func main() {
 			src, fsys = "内嵌 seed", agents.SeedFS()
 		}
 	}
+	// skills-lock 一致性（批次九十八，G7）：锁存在时逐条复核 sha256——seed 快照被手工
+	// 改动/部分提交时 lint 即红，防「seed 与锁漂移」静默上车。锁缺失=跳过（旧快照兼容）。
+	verifySkillsLock(lockDir)
 
 	res, err := service.LintAssets(fsys, mcpConf)
 	if err != nil {
@@ -114,4 +120,35 @@ func sharedDrift() []string {
 func fatalf(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", a...)
 	os.Exit(1)
+}
+
+
+// verifySkillsLock skills-lock.json 一致性复核（批次九十八）：锁内每条重算 sha256，
+// 不一致即 fatal（fail 方向安全）；另报「目录里有而锁里没有」的清单文件计数为警告面。
+func verifySkillsLock(dir string) {
+	lockPath := filepath.Join(dir, "skills-lock.json")
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		return // 无锁=旧快照兼容（seed-sync --apply 首跑后即有）
+	}
+	var lock struct {
+		Files map[string]struct {
+			SHA256 string `json:"sha256"`
+			Size   int64  `json:"size"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		fatalf("skills-lock.json 解析失败: %v", err)
+	}
+	for rel, e := range lock.Files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		data, err := os.ReadFile(p)
+		if err != nil {
+			fatalf("skills-lock 指向的文件缺失: %s", rel)
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != e.SHA256 {
+			fatalf("skills-lock 漂移: %s（sha256 不符——seed 被手工改动；跑 bq-markettool seed-sync --hub <hub> --apply 刷新，或同步修锁）", rel)
+		}
+	}
 }

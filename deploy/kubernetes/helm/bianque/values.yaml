@@ -47,6 +47,9 @@ storage:
 # 预灌包内容的 PVC（hostPath/PV 均可），与 compose 的 ro 挂载同语义。
 experts:
   existingClaim: ""    # 留空=emptyDir
+  configMap: ""        # GitOps 形态（批次九十八，G7）：填 ConfigMap 名则只读挂载为 experts 源
+                       # （包内容经 kubectl create configmap --from-file=experts/... 声明式分发，
+                       # helm upgrade 即生效；优先级高于 existingClaim；内嵌 seed 仍为空目录兜底）
 knowledge:
   existingClaim: ""    # 留空=emptyDir
 

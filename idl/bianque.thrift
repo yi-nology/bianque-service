@@ -88,6 +88,10 @@ service BianqueAPI {
     common.EmptyResp RemoveTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members/remove")
     team.MyTeamsView MyTeams() (api.get="/api/v1/teams/mine")
 
+    // 会话分叉（批次九十八，G7）：复制既有会话为独立新会话（锚点接管+承接上下文）；
+    // 源读权限即可（CanView），产出归属操作者
+    session.CreateSessionView ForkSession(1: session.ForkSessionReq req) (api.post="/api/v1/sessions/:session_id/fork")
+
     // 会话列表（最近 20 条）
     session.ListSessionsView ListSessions() (api.get="/api/v1/sessions")
 

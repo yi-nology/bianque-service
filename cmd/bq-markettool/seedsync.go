@@ -14,6 +14,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"bytes"
 	"flag"
 	"fmt"
@@ -82,8 +85,12 @@ func cmdSeedSync(args []string) error {
 		}
 	}
 
+	// skills-lock 无论有无同步都刷新（首次落锁场景：锁文件不存在时「无操作」也要落）。
+	if err := writeSkillsLock(seedRoot); err != nil {
+		return fmt.Errorf("skills-lock 写入失败: %w", err)
+	}
 	if len(ops) == 0 {
-		fmt.Println("seed 与 hub 一致，无操作。")
+		fmt.Println("seed 与 hub 一致，无操作（skills-lock.json 已核对）。")
 		return nil
 	}
 	fmt.Printf("同步计划（hub → seed，%d 项）：\n", len(ops))
@@ -97,8 +104,52 @@ func cmdSeedSync(args []string) error {
 	if err := applySync(ops); err != nil {
 		return err
 	}
-	fmt.Printf("\n已应用 %d 项。后续：go run ./cmd/pack-lint（内嵌 seed 校验）+ go build（seed 为 go:embed 须重编译）。\n", len(ops))
+	fmt.Printf("\n已应用 %d 项（skills-lock.json 已刷新）。后续：go run ./cmd/pack-lint（内嵌 seed 校验）+ go build（seed 为 go:embed 须重编译）。\n", len(ops))
 	return nil
+}
+
+// writeSkillsLock 全 seed 技能/包清单哈希钉版（批次九十八，G7；CubePlex skills-lock
+// 借鉴）：遍历 internal/agents/seed 下全部 pack.yaml 与 SKILL.md，按相对路径 sha256
+// 落 skills-lock.json（内容寻址完整性锚）。pack-lint 校验一致性——seed 快照被手工
+// 改动/部分提交时 lint 即红，防「seed 与锁漂移」静默上车。
+func writeSkillsLock(seedRoot string) error {
+	type entry struct {
+		SHA256 string `json:"sha256"`
+		Size   int64  `json:"size"`
+	}
+	out := map[string]entry{}
+	err := filepath.WalkDir(seedRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() == ".DS_Store" {
+			return nil
+		}
+		if d.Name() != "SKILL.md" && d.Name() != "pack.yaml" && d.Name() != "agent.yaml" {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(seedRoot, p)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		out[filepath.ToSlash(rel)] = entry{
+			SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	blob, err := json.MarshalIndent(map[string]any{"algorithm": "sha256", "files": out}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(seedRoot, "skills-lock.json"), append(blob, '\n'), 0o644)
 }
 
 // planDirSync 对齐 dst ≡ src（strip：provenance.json 不进 seed；dst 里的 strip 文件

@@ -251,6 +251,13 @@ func Register(r *server.Hertz) {
 				}
 			}
 			{
+				_sessions0 := _v1.Group("/sessions", _sessions0Mw()...)
+				{
+					_session_id0 := _sessions0.Group("/:session_id", _session_id0Mw()...)
+					_session_id0.POST("/fork", append(_forksessionMw(), bianque.ForkSession)...)
+				}
+			}
+			{
 				_settings := _v1.Group("/settings", _settingsMw()...)
 				_settings.GET("/governance", append(_getgovernancesettingsMw(), bianque.GetGovernanceSettings)...)
 				_governance := _settings.Group("/governance", _governanceMw()...)

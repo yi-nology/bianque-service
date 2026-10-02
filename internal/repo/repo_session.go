@@ -2,6 +2,7 @@
 package repo
 
 import (
+	"errors"
 	"context"
 	"fmt"
 	"time"
@@ -289,4 +290,20 @@ func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) er
 		}
 		return tx.Where("session_id = ?", sessionID).Delete(&model.Session{}).Error
 	})
+}
+
+// CopyChainResume 链锚点随 fork 接管（批次九十八）：原会话的 bq_chain_resume 行复制到
+// 新会话名下（chain+nodes 原样；input_sha 同源沿用——fork 后以同输入续跑即命中锚点，
+// 换输入由 loadChainResume 既有语义自动重置）。原会话无锚点=无操作。
+func CopyChainResume(ctx context.Context, db *gorm.DB, fromSessionID, toSessionID string) error {
+	var row model.ChainResume
+	err := db.WithContext(ctx).Where("session_id = ?", fromSessionID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	row.SessionID = toSessionID
+	return db.WithContext(ctx).Create(&row).Error
 }

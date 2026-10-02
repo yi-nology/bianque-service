@@ -3521,3 +3521,22 @@ func CancelEvalRun(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
+
+// ForkSession 会话分叉（批次九十八，G7）：源读权限即可（sessGuard），产出归属操作者；
+// 锚点接管+承接上下文语义见 SessionSvc.Fork。
+// @router /api/v1/sessions/:session_id/fork [POST]
+func ForkSession(ctx context.Context, c *app.RequestContext) {
+	var req session.ForkSessionReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	forked, err := deps.Sessions.Fork(ctx, req.SessionID, req.Input, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.CreateSessionView{SessionID: forked.SessionID, CaseID: forked.CaseID})
+}

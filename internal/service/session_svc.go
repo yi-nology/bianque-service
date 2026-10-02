@@ -437,6 +437,58 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v Viewer) ([]
 	return repo.ListSessionSummaries(ctx, s.db, limit, owner, teamSlugs)
 }
 
+// Fork 分叉会话（批次九十八，G7）：从既有会话复制出一条独立新会话——继承 entry/目标/
+// 粘性专家/团队作用域/执行策略/对话模式，parent 链接留痕，产出归属操作者。链断点锚点
+// 一并接管（bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即
+// 命中锚点不重跑只读节点，换输入由 loadChainResume 既有语义自动重置。承接上下文语义：
+// 原 FinalReport 作为新会话 PendingInput（用户可注入追问）；input 显式给定则覆写。
+// 权限：源会话读权限即可分叉（CanView），写不改源——分享只读会话同样可 fork。
+func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer) (*model.Session, error) {
+	src, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if ok := s.canView(ctx, src, v); !ok {
+		return nil, ekiterrors.NewForbiddenError("无权访问该会话")
+	}
+	carry := input
+	if strings.TrimSpace(carry) == "" {
+		// 承接上下文：收敛会话承接原结论；在途/未跑会话回落其待编排输入（fork 在途形态）。
+		carry = src.FinalReport
+		if strings.TrimSpace(carry) == "" {
+			carry = src.PendingInput
+		}
+	}
+	forked := &model.Session{
+		SessionID:    fmt.Sprintf("sess-%s-f%s", time.Now().Format("0102"), randChars(6)),
+		CaseID:       fmt.Sprintf("case-%s-%s", time.Now().Format("0102"), randChars(6)),
+		Entry:        src.Entry,
+		Host:         src.Host,
+		Cluster:      src.Cluster,
+		PinnedExpert: src.PinnedExpert,
+		PolicyMode:   src.PolicyMode,
+		ConvMode:     src.ConvMode,
+		TeamID:       src.TeamID,
+		Creator:      v.Identity,
+		ParentSessionID: src.SessionID,
+		Status:          model.SessionCreated,
+		Title:           textutil.TruncEllipsis("Fork · "+src.Title, 128),
+		PendingInput:    carry,
+		CreatedAt:       time.Now(),
+		UpdatedAt:       time.Now(),
+	}
+	if err := repo.CreateSession(ctx, s.db, forked); err != nil {
+		return nil, err
+	}
+	if err := repo.CopyChainResume(ctx, s.db, src.SessionID, forked.SessionID); err != nil {
+		return nil, err
+	}
+	publishEvent(s.db, nil, forked.SessionID, forked.CaseID, nil, eventbus.EventSessionCreated, "info",
+		map[string]any{"entry": forked.Entry, "host": forked.Host, "cluster": forked.Cluster,
+			"case_id": forked.CaseID, "forked_from": src.SessionID}, nil)
+	return forked, nil
+}
+
 // SetSessionTeam 会话挂团队（批次九十四）：属主或 admin 可挂；非 admin 须为团队成员；
 // 团队须存在。空 teamSlug=摘除（回既有归属语义）。机创会话（告警/自动化/链）不挂团队
 // ——团队语义只对人为创建的会话成立。

@@ -230,3 +230,60 @@ func TestResolveShareIssuesReadOnlyJWT(t *testing.T) {
 		t.Fatal("撤销后 resolve 应 404")
 	}
 }
+
+// ── 批次九十八：会话分叉 ──
+
+func TestSessionFork(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.ChainResume{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newIsoSvcOn(t, db, true, nil)
+	ctx := context.Background()
+	src, err := svc.Create(ctx, "incident", "原始探针", "web-1", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 源读权限即可分叉：属主 alice 成功、他人 bob 403（CanView 闸）
+	fk, err := svc.Fork(ctx, src.SessionID, "", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.ParentSessionID != src.SessionID || fk.Creator != "alice" || fk.Status != model.SessionCreated {
+		t.Fatalf("fork 行形态错: %+v", fk)
+	}
+	if _, err := svc.Fork(ctx, src.SessionID, "", vBob); err == nil {
+		t.Fatal("无读权者 fork 应 403")
+	}
+	if fk.Entry != src.Entry || fk.Host != src.Host {
+		t.Fatalf("应继承 entry/host: %+v", fk)
+	}
+	// 承接上下文：原会话无 FinalReport 时 PendingInput 沿用原输入（Create 落的 PendingInput）
+	if fk.PendingInput == "" {
+		t.Fatal("fork 应承接 PendingInput/上下文")
+	}
+	// 匿名 fork 他人会话：403（CanView 闸）
+	if _, err := svc.Fork(ctx, src.SessionID, "", vAnon); err == nil {
+		t.Fatal("匿名 fork 他人会话应 403（isolation 收紧）")
+	}
+	// 锚点接管：源有 bq_chain_resume 行 → fork 后新会话同名锚点行
+	if err := db.Create(&model.ChainResume{SessionID: src.SessionID, ChainSlug: "workflow/custom/x",
+		InputSHA: "abc", Nodes: `[{"path":"1","ref":"specialists/io-analysis","report":"{}"}]`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	fk3, err := svc.Fork(ctx, src.SessionID, "换个方向查网络", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cr model.ChainResume
+	if err := db.Where("session_id = ?", fk3.SessionID).First(&cr).Error; err != nil {
+		t.Fatalf("锚点未接管: %v", err)
+	}
+	if cr.ChainSlug != "workflow/custom/x" {
+		t.Fatalf("锚点内容错: %+v", cr)
+	}
+	// 显式 input 覆写承接
+	if fk3.PendingInput != "换个方向查网络" {
+		t.Fatalf("显式 input 应覆写: %q", fk3.PendingInput)
+	}
+}

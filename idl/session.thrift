@@ -99,6 +99,11 @@ struct CreateSessionReq {
     8: string team_slug           (api.json="team_slug")    // 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
 }
 
+struct ForkSessionReq {
+    1: required string session_id (api.path="session_id")
+    2: string input               (api.json="input") // 显式新输入（空=承接原会话 FinalReport 作首轮上下文）
+}
+
 struct CreateSessionView {
     1: string session_id          (api.json="session_id")
     2: string case_id             (api.json="case_id")

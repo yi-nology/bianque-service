@@ -1,0 +1,69 @@
+{
+  "algorithm": "sha256",
+  "files": {
+    "_shared/skills/brainstorming/SKILL.md": {
+      "sha256": "cba454624de5018ef0462794e6ca5eeea253de508ba45f01ece62a326545d7a8",
+      "size": 5561
+    },
+    "_shared/skills/diagnosis-sop/SKILL.md": {
+      "sha256": "5927eeddcd6d2355f8d941f34bb1e258170edef2e1957176e0817067882862ce",
+      "size": 5003
+    },
+    "_shared/skills/log-analyzer-diag/SKILL.md": {
+      "sha256": "c7c698a8337b6d83f16259e7a1787f66058671d78662fc3295812d264c7e4a91",
+      "size": 2867
+    },
+    "os-basics/io-analysis/agent.yaml": {
+      "sha256": "06d074092dc567fe61c0deeea5446ac5963eebedff452e75ccdfc1aabe55b1f3",
+      "size": 539
+    },
+    "os-basics/k8s-health/agent.yaml": {
+      "sha256": "c9162579295213132faea20fbcb3f0c23dc779bcd77c339f9594d27cd78ed34e",
+      "size": 1461
+    },
+    "os-basics/memory-analysis/agent.yaml": {
+      "sha256": "4f64808d86c561e5b4ab3d418b4dff6339c08d664820dc56cb67eae59dfd2620",
+      "size": 511
+    },
+    "os-basics/network-analysis/agent.yaml": {
+      "sha256": "13fc850f49851e3287af84ca1003d4ace27c441a96a00b37c17a79e10832f041",
+      "size": 597
+    },
+    "os-basics/pack.yaml": {
+      "sha256": "1bce4c74a04c0120c51f542f3078ada49ea5c5c3796e2c8975a6da498d8a346b",
+      "size": 839
+    },
+    "os-basics/perf-tuning/agent.yaml": {
+      "sha256": "da5d10ceac953b01a6cf6894b046853e5fb6fed37a639ea278ada9acc38e00fd",
+      "size": 667
+    },
+    "os-basics/security-assistant/agent.yaml": {
+      "sha256": "002a4b8026c83b5a73ec3914c10c00717fb8380c4c0c8902fcaf60de7d42891a",
+      "size": 1170
+    },
+    "os-basics/skills/k8s-node-diagnosis/SKILL.md": {
+      "sha256": "a10fb9a69f2bf8312d974f291f09a6f428bbdbbdc4da40134bb7a880296f24eb",
+      "size": 776
+    },
+    "os-basics/skills/security-process-detection/SKILL.md": {
+      "sha256": "6cce3c340f8e7c5e78324b8c65cf72285945ac8c3ce72bfda8e8ad5b8427360c",
+      "size": 5505
+    },
+    "os-basics/skills/security-root-login-detection/SKILL.md": {
+      "sha256": "9d6a8612ba1c41e5ada495dcfe3d61a2233269579eadba6b0c71c1e00e36921d",
+      "size": 5611
+    },
+    "os-basics/skills/security-ssh-attack/SKILL.md": {
+      "sha256": "43607c275e8e3b1ac78642a98e7283172dadc6e446838a2c8003931c46f2b02e",
+      "size": 5851
+    },
+    "os-basics/skills/security-sudo-detection/SKILL.md": {
+      "sha256": "92eba085246d525549f6458ae3d0d3d01e2f34f481d31dc5d845856deb71a687",
+      "size": 4890
+    },
+    "os-basics/system-patrol/agent.yaml": {
+      "sha256": "a70bcd65c58d33453b85a98b8ef2ee6cd7dcd24d3dbd50555a3aaf7d568b1539",
+      "size": 744
+    }
+  }
+}

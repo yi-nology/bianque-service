@@ -80,7 +80,10 @@ spec:
             claimName: {{ include "bianque.fullname" . }}-data
           {{- end }}
         - name: experts
-          {{- if .Values.experts.existingClaim }}
+          {{- if .Values.experts.configMap }}
+          configMap:
+            name: {{ .Values.experts.configMap }}
+          {{- else if .Values.experts.existingClaim }}
           persistentVolumeClaim:
             claimName: {{ .Values.experts.existingClaim }}
           {{- else }}

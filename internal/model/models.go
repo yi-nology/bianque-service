@@ -86,6 +86,9 @@ type Session struct {
 	// TeamID 团队作用域（批次九十四，G2b）：非空=团队共享会话（成员+admin 可见，
 	// 创作者恒可见，写操作仍限属主/admin）；空=既有归属语义。值=bq_team.slug。
 	TeamID string `gorm:"size:32;index" json:"team_id,omitempty"`
+	// ParentSessionID 分叉来源（批次九十八，G7）：fork 出的新会话回指原会话；
+	// 空=原生会话。链锚点（bq_chain_resume）随 fork 接管——同链同输入续跑命中锚点。
+	ParentSessionID string `gorm:"size:64;index" json:"parent_session_id,omitempty"`
 }
 
 // CaseStep 案例环节（状态机节点；层级编排 = ParentStepID 树）。表 bq_case_step。

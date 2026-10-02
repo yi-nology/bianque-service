@@ -328,9 +328,14 @@ var guardedBins = map[string]func(argv []string) string{
 
 var kafkaBinRe = regexp.MustCompile(`^kafka-(consumer-groups|topics|log-dirs|get-offsets|broker-api-versions|configs)\.sh$`)
 
+// envAssignRe 形如 VAR=VALUE 的前导环境赋值（LC_ALL=C grep …）：跳过后审真实
+// argv[0]；赋值进环境无执行面，语义仍是只读。
+var envAssignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
 // validateSegment 单管道段受审：argv[0] 白名单 + 逐二进制守卫。允许一层 sudo
-// 前缀（只读语义不因提权改变，SSH 用户本就持有其权限面）与绝对路径（basename
-// 必须命中白名单）。
+// 前缀（含 sudo -u <user>/-g <group> 目标用户切换——sudo -u postgres psql 是
+// PG 诊断的常规路径，只读语义不因切换用户改变，SSH 用户本就持有其 sudoers 面）、
+// 前导 VAR=VALUE 环境赋值与绝对路径（basename 必须命中白名单）。
 func validateSegment(seg string) string {
 	if strings.HasPrefix(seg, "(") {
 		return "subshell syntax rejected (injection guard)"
@@ -344,9 +349,32 @@ func validateSegment(seg string) string {
 	}
 	if argv[0] == "sudo" {
 		argv = argv[1:]
+		// sudo 自身的身份切换旗标（-u root / --group=wheel）：剥掉再审目标命令
+		for len(argv) > 0 {
+			t := argv[0]
+			if t == "-u" || t == "-g" || t == "--user" || t == "--group" {
+				if len(argv) < 3 {
+					return "sudo -u/-g without target command"
+				}
+				argv = argv[2:]
+				continue
+			}
+			if strings.HasPrefix(t, "--user=") || strings.HasPrefix(t, "--group=") ||
+				(len(t) > 2 && (strings.HasPrefix(t, "-u") || strings.HasPrefix(t, "-g"))) {
+				argv = argv[1:]
+				continue
+			}
+			break
+		}
 		if len(argv) == 0 {
 			return "sudo without command"
 		}
+	}
+	for len(argv) > 0 && envAssignRe.MatchString(argv[0]) {
+		argv = argv[1:]
+	}
+	if len(argv) == 0 {
+		return "no command after env assignments"
 	}
 	if strings.Contains(argv[0], "..") || strings.HasPrefix(argv[0], "~") {
 		return fmt.Sprintf("suspicious command path %q rejected", argv[0])
@@ -470,6 +498,9 @@ func mysqlGuard(argv []string) string {
 		if strings.HasPrefix(t, "--init") {
 			return fmt.Sprintf("flag %q rejected (init command execution)", t)
 		}
+		if t == "-p" || t == "--password" {
+			return "bare -p/--password prompts for a password (batch stdin is empty → hangs until timeout); use client config (~/.my.cnf) or attached forms"
+		}
 	}
 	sql := extractFlagValue(argv, []string{"-e", "--execute"}, []string{"--execute"})
 	if sql == "" {
@@ -503,6 +534,9 @@ func psqlGuard(argv []string) string {
 	for i := 1; i < len(argv); i++ {
 		if argv[i] == "-f" || argv[i] == "--file" {
 			return "-f (script file) rejected"
+		}
+		if argv[i] == "-W" || argv[i] == "--password" {
+			return "bare -W/--password prompts for a password (batch stdin is empty → hangs until timeout); use .pgpass or PGPASSWORD via host env"
 		}
 	}
 	sql := extractFlagValue(argv, []string{"-c", "--command"}, []string{"--command"})

@@ -63,9 +63,15 @@ func TestValidateReadonly(t *testing.T) {
 		"ps -eo pid,user,%cpu,cmd --sort=-%cpu | head -11",
 		"echo hello",
 		"cat /etc/os-release",
-		// sudo 前缀与绝对路径
+		// sudo 前缀（含目标用户切换）与绝对路径
 		"sudo redis-cli INFO replication",
+		"sudo -u postgres psql -c 'SELECT count(*) FROM pg_stat_activity'",
+		"sudo --user=postgres psql -c 'SHOW max_connections'",
+		"sudo -u root redis-cli -h cache01 INFO replication",
 		"/usr/bin/redis-cli INFO replication",
+		// 前导环境赋值
+		"LC_ALL=C sort /tmp/x",
+		"LANG=C.UTF-8 df -h",
 		// 引号内管道符不应分段
 		`grep 'a|b' /var/log/app.log`,
 		// 引号感知（2026-10-02 二轮）：引号内的字面 & ; 与 URL 查询串放行
@@ -147,6 +153,11 @@ func TestValidateReadonly(t *testing.T) {
 		"kafka-topics.sh --bootstrap-server b --delete --topic t": "kafka 删题",
 		"kafka-configs.sh --alter --entity-type brokers --entity-name 1": "kafka 改配置",
 		"sudo sudo ls":                         "双层 sudo",
+		"sudo -u postgres bash":                "sudo -u 切到 shell",
+		"sudo -i":                              "sudo 登录 shell",
+		"FOO=bar":                              "只有环境赋值没有命令",
+		"mysql -h db01 -u root -p -e 'SELECT 1'": "mysql 分离密码挂起",
+		"psql -W -c 'SELECT 1'":                "psql 密码提示挂起",
 		"../../usr/bin/redis-cli INFO":         "相对路径穿越",
 		// 引号感知后的新拒面：双引号内仍展开的形态 + SQL 多语句 + stats 流式
 		"echo \"x`whoami`\"":                    "双引号内反引号",

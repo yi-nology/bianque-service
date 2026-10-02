@@ -557,13 +557,9 @@ assert "security-ssh-attack" in (r.get("used_by_skills") or []), r
 PY
 # 弃用过期仍被引用 → reload 400（备份→改→验→还原）
 cp "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill.bak
-python3 - "$E2E_EXPERTS" <<'PY'
-import sys
-from pathlib import Path
-p=Path(sys.argv[1]+"/os-basics/skills/security-ssh-attack/SKILL.md")
-t=p.read_text().replace("maturity: stable","maturity: deprecated\ndeprecated:\n  remove_after: 2020-01-01")
-p.write_text(t)
-PY
+printf 'version: 1.0.0' > /tmp/e2e-old.txt
+printf 'version: 1.0.1' > /tmp/e2e-new.txt
+"$JX_BIN" replace "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" /tmp/e2e-old.txt /tmp/e2e-new.txt
 CODED=$(curl -s -m 10 -o /tmp/e2e-reload-dep.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 { [ "$CODED" = "400" ] && grep -q '弃用窗口' /tmp/e2e-reload-dep.json; } && pass "P9 过期弃用仍被引用 → reload 400" || fail "P9 过期弃用应 400（实际 ${CODED}）"
 # 先还原弃用夹具：过期技能在库时 reload 恒 400，后面的警告场景需要干净基线
@@ -658,13 +654,9 @@ pass "P11 夹具清理完成"
 say "P10 完整版契约（版本区间/manifest/impact 血缘/包依赖）"
 # P10-A1 版本区间硬约束：无挂摘 → reload 400（带期望/实际）
 cp "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml /tmp/e2e-sec-agent.bak
-python3 - "$E2E_EXPERTS" <<'PY'
-import sys
-from pathlib import Path
-p=Path(sys.argv[1]+"/os-basics/security-assistant/agent.yaml")
-t=p.read_text().replace("skills:\n- security-ssh-attack\n",'skills:\n- name: security-ssh-attack\n  version: ">=99.0.0"\n',1)
-p.write_text(t)
-PY
+printf -- '- server: security-assistant\n  allow:\n' > /tmp/e2e-old.txt
+printf -- '- server: security-assistant\n  min_version: "99.0.0"\n  allow:\n' > /tmp/e2e-new.txt
+"$JX_BIN" replace "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" /tmp/e2e-old.txt /tmp/e2e-new.txt
 CODEA=$(curl -s -m 10 -o /tmp/e2e-reload-range.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
 { [ "$CODEA" = "400" ] && grep -q '不满足声明区间' /tmp/e2e-reload-range.json; } && pass "P10-A1 版本区间不满足 → reload 400" || fail "P10-A1 应 400（实际 ${CODEA}）"
 # P10-A2 挂摘覆盖豁免：同一违规区间下设挂摘 → reload 200（挂摘优先，版本约束未校验）
@@ -674,13 +666,9 @@ CODEA2=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: 
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"specialists/security-assistant","reset":true}' > /dev/null
 cp /tmp/e2e-sec-agent.bak "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml
 # P10-A3 optional 技能缺失 → 警告 + 有效集剔除（reload 200）
-python3 - "$E2E_EXPERTS" <<'PY'
-import sys
-from pathlib import Path
-p=Path(sys.argv[1]+"/os-basics/security-assistant/agent.yaml")
-t=p.read_text().replace("skills:\n- security-ssh-attack\n",'skills:\n- security-ssh-attack\n- name: e2e-ghost-skill\n  optional: true\n',1)
-p.write_text(t)
-PY
+printf 'skills:\n- security-ssh-attack\n' > /tmp/e2e-old.txt
+printf 'skills:\n- security-ssh-attack\n- name: e2e-ghost-skill\n  optional: true\n' > /tmp/e2e-new.txt
+"$JX_BIN" replace "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" /tmp/e2e-old.txt /tmp/e2e-new.txt
 python3 - "$BASE" <<'PY' && pass "P10-A3 optional 缺失 → 警告+剔除" || fail "P10-A3 optional 语义缺失"
 import json,sys,urllib.request
 base=sys.argv[1]
@@ -703,13 +691,9 @@ tools:
   - name: security_inspection
     desc: 只声明一个工具
 YAML
-python3 - "$E2E_EXPERTS" <<'PY'
-import sys
-from pathlib import Path
-p=Path(sys.argv[1]+"/os-basics/security-assistant/agent.yaml")
-t=p.read_text().replace("- server: security-assistant\n  allow:\n","- server: security-assistant\n  min_version: \"99.0.0\"\n  allow:\n",1)
-p.write_text(t)
-PY
+printf 'skills:\n- security-ssh-attack\n' > /tmp/e2e-old.txt
+printf 'skills:\n- name: security-ssh-attack\n  version: ">=99.0.0"\n' > /tmp/e2e-new.txt
+"$JX_BIN" replace "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" "$E2E_EXPERTS/os-basics/security-assistant/agent.yaml" /tmp/e2e-old.txt /tmp/e2e-new.txt
 python3 - "$BASE" <<'PY' && pass "P10-B manifest 对账 → allow 超集+min_version 警告" || fail "P10-B 对账警告缺失"
 import json,sys,urllib.request
 base=sys.argv[1]
@@ -730,12 +714,9 @@ cp /tmp/e2e-sec-agent.bak "$E2E_EXPERTS"/os-basics/security-assistant/agent.yaml
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 # P10-C impact diff + lineage 端点：技能升版 → impact 结构化可见；焦点查询邻接正确
 cp "$E2E_EXPERTS"/os-basics/skills/security-ssh-attack/SKILL.md /tmp/e2e-ssh-skill2.bak
-python3 - "$E2E_EXPERTS" <<'PY'
-import sys
-from pathlib import Path
-p=Path(sys.argv[1]+"/os-basics/skills/security-ssh-attack/SKILL.md")
-p.write_text(p.read_text().replace("version: 1.0.0","version: 1.0.1",1))
-PY
+printf 'maturity: stable' > /tmp/e2e-old.txt
+printf 'maturity: deprecated\ndeprecated:\n  remove_after: 2020-01-01' > /tmp/e2e-new.txt
+"$JX_BIN" replace "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" "$E2E_EXPERTS/os-basics/skills/security-ssh-attack/SKILL.md" /tmp/e2e-old.txt /tmp/e2e-new.txt
 python3 - "$BASE" <<'PY' && pass "P10-C1 reload impact 结构化（版本跃迁带 used_by）" || fail "P10-C1 impact 缺失"
 import json,sys,urllib.request
 base=sys.argv[1]
@@ -1651,22 +1632,10 @@ curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/
   && pass "A64 experts reload（注册 monitoring）" || fail "A64 experts reload 失败"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'platform/monitoring' \
   && pass "A64 monitoring 专家已注册" || fail "A64 monitoring 未注册"
-# 假 Prometheus：/api/v1/query 固定 42.5 响应（只读 GET；段末回收）
-python3 - <<'PYEOF' >/dev/null 2>&1 &
-import http.server, json
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = json.dumps({"status": "success", "data": {"result": [
-            {"metric": {"__name__": "up"}, "value": [0, "42.5"]}]}}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def log_message(self, *a):
-        pass
-http.server.ThreadingHTTPServer(("127.0.0.1", 18940), H).serve_forever()
-PYEOF
+# 假 Prometheus：固定 42.5（jx servejson；段末回收）
+printf '%s' '{"status":"success","data":{"result":[{"metric":{"__name__":"up"},"value":[0,"42.5"]}]}}' > /tmp/e2e-prom-fix.json
+"$JX_BIN" servejson 18940 /=/tmp/e2e-prom-fix.json >/dev/null 2>&1 &
+FAKEPROM_PID=$!
 FAKEPROM_PID=$!
 # 脱离作业表：段末 kill 时 bash 作业控制会把整段 heredoc 命令当终止通知打进 stdout（纯噪音）
 disown "$FAKEPROM_PID" 2>/dev/null || true
@@ -1684,33 +1653,7 @@ else
 fi
 # 渲染物化的声明文件直接喂 datasources server（stdio MCP）——prom_query 打到假源拿 42.5
 TOOLBIN="$(ls "$ROOT"/tools/dist/bianque-tools-* 2>/dev/null | head -1)"
-A64_MCP=$(TOOLBIN="$TOOLBIN" python3 - "$A64_FILE" <<'PYEOF'
-import subprocess, json, sys, threading, os
-cfg = sys.argv[1] if len(sys.argv) > 1 else ""
-toolbin = os.environ.get("TOOLBIN", "")
-p = subprocess.Popen([toolbin, "datasources"],
-                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                     text=True, env={"BQ_DATASOURCES_CONFIG": cfg, "PATH": "/usr/bin:/bin"})
-def send(o):
-    p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
-send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}})
-send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-      "params": {"name": "prom_query", "arguments": {"expr": "up"}}})
-seen = []
-def reader():
-    for line in p.stdout:
-        try: o = json.loads(line)
-        except: continue
-        if o.get("id") == 2:
-            seen.append(o.get("result", {}))
-            return
-th = threading.Thread(target=reader, daemon=True); th.start(); th.join(15)
-p.kill()
-print(json.dumps(seen[0]) if seen else "{}")
-PYEOF
-)
+A64_MCP=$("$JX_BIN" mcpcall "$TOOLBIN" datasources "BQ_DATASOURCES_CONFIG=$A64_FILE" -- prom_query '{"expr":"up"}')
 echo "$A64_MCP" | grep -q '42.5' && pass "A64 datasources 工具经 MCP 出数（假源 42.5）" || fail "A64 MCP 工具调用失败: $A64_MCP"
 kill $FAKEPROM_PID 2>/dev/null
 
@@ -1729,31 +1672,10 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$
 # ══════ A86：数据源五源面（批次九十）：Loki/ES 凭证渲染 + loki_query_range/loki_labels/es_search ══════
 say "A86 数据源五源：loki/elastic 渲染物化 + 三新工具出数"
 # 假 Loki/ES 上游：按路径分流固定 JSON（18944 避开 A64 的 18940 与沙盘段 8934-8942；只读 GET；段末回收）
-python3 - <<'PYEOF' >/dev/null 2>&1 &
-import http.server, json
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        p = self.path
-        if p.startswith("/loki/api/v1/labels"):
-            body = json.dumps({"status": "success", "data": ["job", "host"]}).encode()
-        elif p.startswith("/loki/api/v1/query_range"):
-            body = json.dumps({"status": "success", "data": {"resultType": "streams", "result": [
-                {"stream": {"job": "varlogs"},
-                 "values": [["1700000000000000000", "oom kill detected host-a"]]}]}}).encode()
-        elif "/_search" in p:
-            body = json.dumps({"took": 3, "hits": {"total": {"value": 1}, "hits": [
-                {"_index": "logs-2026.10", "_source": {"message": "OOMKill in host-a"}}]}}).encode()
-        else:
-            body = json.dumps({"status": "success", "data": {"result": []}}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def log_message(self, *a):
-        pass
-http.server.ThreadingHTTPServer(("127.0.0.1", 18944), H).serve_forever()
-PYEOF
+printf '%s' '{"status":"success","data":["job","host"]}' > /tmp/e2e-loki-labels.json
+printf '%s' '{"status":"success","data":{"resultType":"streams","result":[{"stream":{"job":"varlogs"},"values":[["1700000000000000000","oom kill detected host-a"]]}]}}' > /tmp/e2e-loki-range.json
+printf '%s' '{"took":3,"hits":{"total":{"value":1},"hits":[{"_index":"logs-2026.10","_source":{"message":"OOMKill in host-a"}}]}}' > /tmp/e2e-es-search.json
+"$JX_BIN" servejson 18944 /loki/api/v1/labels=/tmp/e2e-loki-labels.json /loki/api/v1/query_range=/tmp/e2e-loki-range.json '~_search=/tmp/e2e-es-search.json' >/dev/null 2>&1 &
 FAKELOKI_PID=$!
 disown "${FAKELOKI_PID}" 2>/dev/null || true
 sleep 1
@@ -1768,52 +1690,73 @@ else
 fi
 # 渲染声明直接喂 datasources server（stdio MCP）——顺序调三新工具，各自断言透传标记
 TOOLBIN="$(ls "${ROOT}"/tools/dist/bianque-tools-* 2>/dev/null | head -1)"
-A86_MCP=$(TOOLBIN="${TOOLBIN}" CFG="${A86_FILE}" python3 - <<'PYEOF'
-import subprocess, json, threading, os
-cfg = os.environ.get("CFG", "")
-toolbin = os.environ.get("TOOLBIN", "")
-p = subprocess.Popen([toolbin, "datasources"],
-                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                     text=True, env={"BQ_DATASOURCES_CONFIG": cfg, "PATH": "/usr/bin:/bin"})
-def send(o):
-    p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
-send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-    "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}})
-send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-for o in [
-    {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-     "params": {"name": "loki_query_range", "arguments": {"query": "{job=\"varlogs\"} |= \"OOMKill\""}}},
-    {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-     "params": {"name": "loki_labels", "arguments": {}}},
-    {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-     "params": {"name": "es_search", "arguments": {"q": "OOMKill", "index": "logs-2026.10"}}},
-]:
-    send(o)
-seen = {}
-def reader():
-    for line in p.stdout:
-        try:
-            o = json.loads(line)
-        except Exception:
-            continue
-        if isinstance(o.get("id"), int) and o["id"] >= 2:
-            seen[o["id"]] = json.dumps(o.get("result", {}))
-        if len(seen) == 3:
-            return
-th = threading.Thread(target=reader, daemon=True); th.start(); th.join(20)
-p.kill()
-print("A86_LOKI=" + seen.get(2, "{}"))
-print("A86_LABELS=" + seen.get(3, "{}"))
-print("A86_ES=" + seen.get(4, "{}"))
-PYEOF
-)
-echo "${A86_MCP}" | grep "^A86_LOKI=" | grep -q 'oom kill detected' \
-  && pass "A86 loki_query_range 出数（假源 oom kill）" || fail "A86 loki_query_range 失败: ${A86_MCP}"
-echo "${A86_MCP}" | grep "^A86_LABELS=" | grep -q '\\"host\\"' \
-  && pass "A86 loki_labels 出数（job/host）" || fail "A86 loki_labels 失败: ${A86_MCP}"
-echo "${A86_MCP}" | grep "^A86_ES=" | grep -q 'OOMKill' \
-  && pass "A86 es_search 出数（URI search）" || fail "A86 es_search 失败: ${A86_MCP}"
+A86_MCP=$("$JX_BIN" mcpcall "$TOOLBIN" datasources "BQ_DATASOURCES_CONFIG=$A86_FILE" -- \
+  loki_query_range '{"query":"{job=\"varlogs\"} |= \"OOMKill\""}' \
+  loki_labels '{}' \
+  es_search '{"q":"OOMKill","index":"logs-2026.10"}')
+A86_LOKI=$(echo "${A86_MCP}" | sed -n 1p)
+A86_LABELS=$(echo "${A86_MCP}" | sed -n 2p)
+A86_ES=$(echo "${A86_MCP}" | sed -n 3p)
+echo "$A86_LOKI" | grep -q 'oom kill detected' \
+  && pass "A86 loki_query_range 出数（假源 oom kill）" || fail "A86 loki_query_range 失败: $A86_LOKI"
+echo "$A86_LABELS" | grep -q 'host' \
+  && pass "A86 loki_labels 出数（job/host）" || fail "A86 loki_labels 失败: $A86_LABELS"
+echo "$A86_ES" | grep -q 'OOMKill' \
+  && pass "A86 es_search 出数（URI search）" || fail "A86 es_search 失败: $A86_ES"
 kill "${FAKELOKI_PID}" 2>/dev/null
+
+# ══════ A87：告警关联降噪 + 事件→记忆沉淀（批次九十一；独立实例 8966）══════
+say "A87 告警关联：同 host 聚组/critical 直建/变更关联/sink=memory（独立实例 8966）"
+export BQ_ALERT_CORRELATE_WINDOW=2m
+export BQ_ALERT_CHANGE_SOURCES=e2e-deploy
+# mock 拉长 1500ms/调用：组首会话在途窗口拉长，次条注入稳落 admitted（竞态防腐）
+start_bianque_at 8966 local "BQ_LLM_MOCK_DELAY_MS=1500"
+A87_AUTH='Authorization: Bearer e2e-local-alert-token'
+A87_DEP=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/webhook-sources" \
+  -d '{"name":"e2e-deploy","entry":"query","host":"corr-host-1","template":"部署事件：{{service}} v{{version}} → {{host}}"}')
+echo "${A87_DEP}" | grep -q '"code":0' && pass "A87 部署事件源创建" || fail "A87 部署源失败: ${A87_DEP}"
+A87_DEP_TOK=$(echo "${A87_DEP}" | jget "data.secret")
+A87_MEM=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/webhook-sources" \
+  -d '{"name":"e2e-memsink","entry":"query","host":"corr-host-1","sink":"memory","template":"该主机 {{service}} v{{version}} 已发布"}')
+echo "${A87_MEM}" | grep -q '"code":0' && pass "A87 sink=memory 事件源创建" || fail "A87 memsink 源失败: ${A87_MEM}"
+A87_MEM_TOK=$(echo "${A87_MEM}" | jget "data.secret")
+# 部署事件先进窗（变更关联素材），再打组首告警
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A87_DEP_TOK}" "$BASE/api/v1/hooks/e2e-deploy" \
+  -d '{"service":"gateway","version":"v2.3.1","host":"corr-host-1"}' | grep -q '"accepted":true' \
+  && pass "A87 部署事件送达" || fail "A87 部署事件失败"
+A87_R1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "${A87_AUTH}" "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"alertmanager","fingerprint":"a87-fp-1","severity":"warning","title":"磁盘使用率超 90%","labels":{"host":"corr-host-1"},"starts_at":"2026-10-02T12:00:00Z"}')
+A87_S1=$(echo "${A87_R1}" | jget "data.session_id")
+[ -n "${A87_S1}" ] && pass "A87 组首告警建会话" || fail "A87 组首失败: ${A87_R1}"
+# 变更关联断言锚=alert_received 事件载荷 change_events（会话输入认领即焚不可查，d054d9a）
+A87_EVT=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A87_S1}' AND type='alert_received' LIMIT 1")
+echo "${A87_EVT}" | grep -q '"change_events":1' \
+  && pass "A87 变更关联入留痕（部署事件在窗 change_events=1）" || fail "A87 变更关联缺失: ${A87_EVT}"
+# 次条（异指纹）+ 跨档：同 host 挂组注入既有会话
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "${A87_AUTH}" "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"alertmanager","fingerprint":"a87-fp-2","severity":"warning","title":"CPU 负载突增","labels":{"host":"corr-host-1"},"starts_at":"2026-10-02T12:00:30Z"}' > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "${A87_AUTH}" "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"nightingale","fingerprint":"a87-fp-3","severity":"info","title":"io wait 偏高","labels":{"host":"corr-host-1"},"starts_at":"2026-10-02T12:01:00Z"}' > /dev/null
+A87_CORR=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_alert WHERE correlation_key='corr-host-1' AND status='correlated' AND session_id='${A87_S1}'")
+[ "${A87_CORR}" = "2" ] && pass "A87 异指纹跨档告警挂组（2 条 correlated 同会话）" || fail "A87 挂组异常: ${A87_CORR}"
+# critical 恒不关联：同 host 独立新会话
+A87_R4=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "${A87_AUTH}" "$BASE/api/v1/alerts/webhook" \
+  -d '{"source":"alertmanager","fingerprint":"a87-fp-4","severity":"critical","title":"主机失联","labels":{"host":"corr-host-1"},"starts_at":"2026-10-02T12:01:30Z"}')
+A87_S4=$(echo "${A87_R4}" | jget "data.session_id")
+A87_C4=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT status FROM bq_alert WHERE fingerprint='a87-fp-4'")
+[ -n "${A87_S4}" ] && [ "${A87_S4}" != "${A87_S1}" ] && [ "${A87_C4}" = "session_created" ] \
+  && pass "A87 critical 同 host 独立建会话" || fail "A87 critical 关联异常: s4=${A87_S4} status=${A87_C4}"
+# sink=memory：事件→事实卡候选（needs_review，机器身份 event），重复幂等
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A87_MEM_TOK}" "$BASE/api/v1/hooks/e2e-memsink" \
+  -d '{"service":"gateway","version":"v2.3.1"}' | grep -q '"accepted":true' && pass "A87 memsink 事件受理" || fail "A87 memsink 事件失败"
+A87_ATOMS=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_memory_atom WHERE created_by='event' AND subject='corr-host-1' AND status='needs_review'")
+[ "${A87_ATOMS}" = "1" ] && pass "A87 事件→事实卡候选落库（needs_review/event）" || fail "A87 事实卡异常: ${A87_ATOMS}"
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A87_MEM_TOK}" "$BASE/api/v1/hooks/e2e-memsink" \
+  -d '{"service":"gateway","version":"v2.3.1"}' > /dev/null
+A87_ATOMS2=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_memory_atom WHERE created_by='event' AND subject='corr-host-1'")
+[ "${A87_ATOMS2}" = "1" ] && pass "A87 重复事件签名幂等不重复留痕" || fail "A87 幂等异常: ${A87_ATOMS2}"
+finish_bianque_at
+unset BQ_ALERT_CORRELATE_WINDOW BQ_ALERT_CHANGE_SOURCES
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false

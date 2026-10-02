@@ -40,6 +40,18 @@ type caseRow struct {
 	id, entry, host, input string
 }
 
+// evalEnv 评测运行环境（端口/目录/预算/token 的 env 装配产物）。
+type evalEnv struct {
+	port      int
+	base      string
+	bin       string
+	dataDir   string
+	outDir    string
+	casesPath string
+	perCase   int
+	evalTok   string // 可缺省：eval 实例 auth 关闭，Bearer 不被解析
+}
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -104,29 +116,37 @@ func httpJSON(method, url string, body []byte, bearer string) (any, int) {
 	return v, resp.StatusCode
 }
 
-func main() {
+// loadEvalEnv 装配评测环境（env 覆盖 + 前置检查 + 目录准备）。
+func loadEvalEnv() evalEnv {
 	port, _ := strconv.Atoi(envOr("BQ_EVAL_PORT", strconv.Itoa(defaultPort)))
-	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	bin := "bin/bianque-eval"
-	dataDir := "data-eval"
-	outDir := envOr("BQ_EVAL_OUT", fmt.Sprintf("scripts/eval-golden/out/%s", time.Now().Format("20060102-150405")))
-	casesPath := "scripts/eval-golden/cases.tsv"
-	perCase, _ := strconv.Atoi(envOr("BQ_EVAL_TIMEOUT", strconv.Itoa(defaultPerCaseWait)))
-	evalTok := os.Getenv("EVAL_TOK") // 可缺省：eval 实例 auth 关闭，Bearer 不被解析
-
-	if _, err := os.Stat(casesPath); err != nil {
-		fmt.Println("缺", casesPath)
+	e := evalEnv{
+		port:      port,
+		base:      fmt.Sprintf("http://127.0.0.1:%d", port),
+		bin:       "bin/bianque-eval",
+		dataDir:   "data-eval",
+		outDir:    envOr("BQ_EVAL_OUT", fmt.Sprintf("scripts/eval-golden/out/%s", time.Now().Format("20060102-150405"))),
+		casesPath: "scripts/eval-golden/cases.tsv",
+		perCase:   0,
+		evalTok:   os.Getenv("EVAL_TOK"),
+	}
+	e.perCase, _ = strconv.Atoi(envOr("BQ_EVAL_TIMEOUT", strconv.Itoa(defaultPerCaseWait)))
+	if _, err := os.Stat(e.casesPath); err != nil {
+		fmt.Println("缺", e.casesPath)
 		os.Exit(1)
 	}
 	if os.Getenv("OPENAI_API_KEY") == "" && os.Getenv("BAILIAN_API_KEY") == "" {
 		fmt.Println("⚠ 未见 OPENAI_API_KEY/BAILIAN_API_KEY——若 llm.api_key_env 另有指定请自行导出，否则将静默回退 mock（评测无效）")
 	}
-
 	// 清理上一轮残留实例（原 pkill -f 语义）
-	_ = exec.Command("pkill", "-f", bin).Run()
-	_ = os.MkdirAll(dataDir, 0o755)
-	_ = os.MkdirAll(outDir, 0o755)
+	_ = exec.Command("pkill", "-f", e.bin).Run()
+	_ = os.MkdirAll(e.dataDir, 0o755)
+	_ = os.MkdirAll(e.outDir, 0o755)
+	return e
+}
 
+// startEvalServer 生成 eval 配置 → 构建二进制 → 拉起隔离实例 → 等健康检查就绪。
+// 返回服务进程（调用方 defer/收尾 Kill）。
+func startEvalServer(e evalEnv) *exec.Cmd {
 	cfgSrc, err := os.ReadFile("etc/config-local.yaml")
 	if err != nil {
 		fmt.Println("读 etc/config-local.yaml:", err)
@@ -141,49 +161,44 @@ func main() {
 		fmt.Println("写 etc/config-eval.yaml:", err)
 		os.Exit(1)
 	}
-
-	if _, code := httpJSON(http.MethodGet, base+"/health", nil, ""); code == 200 {
-		fmt.Printf("⚠ %d 仍有存活实例（本轮跑在旧配置上）\n", port)
+	if _, code := httpJSON(http.MethodGet, e.base+"/health", nil, ""); code == 200 {
+		fmt.Printf("⚠ %d 仍有存活实例（本轮跑在旧配置上）\n", e.port)
 	}
-
-	build := exec.Command("go", "build", "-o", bin, ".")
+	build := exec.Command("go", "build", "-o", e.bin, ".")
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
 		os.Exit(1)
 	}
-
-	serverLog, err := os.Create(filepath.Join(outDir, "server.log"))
+	serverLog, err := os.Create(filepath.Join(e.outDir, "server.log"))
 	if err != nil {
 		fmt.Println("开 server.log:", err)
 		os.Exit(1)
 	}
-	srv := exec.Command("./" + bin)
+	srv := exec.Command("./" + e.bin)
 	srv.Env = append(os.Environ(),
-		"BQ_SERVER_PORT="+strconv.Itoa(port),
-		"BQ_SQLITE_PATH="+dataDir+"/bianque.db")
+		"BQ_SERVER_PORT="+strconv.Itoa(e.port),
+		"BQ_SQLITE_PATH="+e.dataDir+"/bianque.db")
 	srv.Stdout, srv.Stderr = serverLog, serverLog
 	if err := srv.Start(); err != nil {
 		fmt.Println("起服务:", err)
 		os.Exit(1)
 	}
-	defer func() { _ = srv.Process.Kill() }()
-
-	ready := false
 	for i := 0; i < 40; i++ {
-		if _, code := httpJSON(http.MethodGet, base+"/health", nil, ""); code == 200 {
-			ready = true
-			break
+		if _, code := httpJSON(http.MethodGet, e.base+"/health", nil, ""); code == 200 {
+			fmt.Printf("服务就绪 :%d，报告目录 %s\n", e.port, e.outDir)
+			return srv
 		}
 		time.Sleep(time.Second)
 	}
-	if !ready {
-		fmt.Printf("服务未就绪（见 %s/server.log）\n", outDir)
-		os.Exit(1)
-	}
-	fmt.Printf("服务就绪 :%d，报告目录 %s\n", port, outDir)
+	fmt.Printf("服务未就绪（见 %s/server.log）\n", e.outDir)
+	os.Exit(1)
+	return nil
+}
 
-	summaryPath := filepath.Join(outDir, "summary.csv")
-	// 续跑模式保留既有 summary（断点跳过依据）；新目录才写表头
+// loadResumeState 续跑态：summary.csv 既有 id 集合（断点跳过依据；新目录写表头）
+// 与追加写句柄。
+func loadResumeState(e evalEnv) (*os.File, map[string]bool) {
+	summaryPath := filepath.Join(e.outDir, "summary.csv")
 	if _, err := os.Stat(summaryPath); err != nil {
 		_ = os.WriteFile(summaryPath, []byte("id,status,session_id,case_id\n"), 0o644)
 	}
@@ -195,8 +210,17 @@ func main() {
 			}
 		}
 	}
+	summary, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		fmt.Println("开 summary:", err)
+		os.Exit(1)
+	}
+	return summary, done
+}
 
-	raw, err := os.ReadFile(casesPath)
+// loadCases 读取工单 TSV（跳过表头；至少 4 列且 id 非空）。
+func loadCases(e evalEnv) []caseRow {
+	raw, err := os.ReadFile(e.casesPath)
 	if err != nil {
 		fmt.Println("读 cases:", err)
 		os.Exit(1)
@@ -208,79 +232,90 @@ func main() {
 		fmt.Println("cases.tsv 解析:", err)
 		os.Exit(1)
 	}
-
-	summary, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
-	if err != nil {
-		fmt.Println("开 summary:", err)
-		os.Exit(1)
-	}
-	defer summary.Close()
-
+	var out []caseRow
 	for _, r := range recs[1:] {
 		if len(r) < 4 || r[0] == "" {
 			continue
 		}
-		c := caseRow{id: r[0], entry: r[1], host: r[2], input: r[3]}
+		out = append(out, caseRow{id: r[0], entry: r[1], host: r[2], input: r[3]})
+	}
+	return out
+}
+
+// runCase 单工单：建会话 → 等终态（waiting_approval 自动批准，评测口径=评诊断质量
+// 不评审批门，单工单最多批 3 次）→ 抓报告 markdown 落盘 → 追加 summary 行。
+func runCase(e evalEnv, summary *os.File, c caseRow) {
+	payload, _ := json.Marshal(map[string]string{"entry": c.entry, "input": c.input, "host": c.host})
+	resp, _ := httpJSON(http.MethodPost, e.base+"/api/v1/sessions", payload, e.evalTok)
+	sid := str(resp, "data", "session_id")
+	if sid == "" {
+		fmt.Fprintln(summary, c.id+",create-failed,,,")
+		fmt.Println("✗", c.id, "建会话失败")
+		return
+	}
+	status := ""
+	approved := 0
+	for i := 0; i < e.perCase; i++ {
+		sr, _ := httpJSON(http.MethodGet, e.base+"/api/v1/sessions/"+sid, nil, e.evalTok)
+		st := str(sr, "data", "session", "status")
+		if st == "" {
+			st = str(sr, "data", "status")
+		}
+		if st == "waiting_approval" && approved < 3 {
+			ar, _ := httpJSON(http.MethodGet, e.base+"/api/v1/approvals?status=pending&limit=200", nil, e.evalTok)
+			if aid := findApproval(ar, sid); aid != "" {
+				body, _ := json.Marshal(map[string]string{"decision": "approved", "decision_note": "eval-golden 自动批准"})
+				_, _ = httpJSON(http.MethodPost, e.base+"/api/v1/approvals/"+aid+"/decide", body, e.evalTok)
+				approved++
+				fmt.Printf("  · %s 审批单 %s 已自动批准\n", c.id, aid)
+			}
+		}
+		switch st {
+		case "succeeded", "failed", "timed_out", "cancelled", "needs_review":
+			status = st
+		}
+		if status != "" {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if status == "" {
+		status = "pending-timeout"
+	}
+	cr, _ := httpJSON(http.MethodGet, e.base+"/api/v1/sessions/"+sid, nil, e.evalTok)
+	caseID := str(cr, "data", "session", "case_id")
+	if caseID == "" {
+		caseID = str(cr, "data", "case_id")
+	}
+	if caseID != "" {
+		// 报告体原样落盘（markdown 文本）
+		if b, err := httpGetBytes(e.base + "/api/v1/cases/" + caseID + "/report"); err == nil {
+			_ = os.WriteFile(filepath.Join(e.outDir, c.id+".md"), b, 0o644)
+		}
+	}
+	fmt.Fprintf(summary, "%s,%s,%s,%s\n", c.id, status, sid, caseID)
+	fmt.Printf("· %s → %s\n", c.id, status)
+}
+
+func main() {
+	e := loadEvalEnv()
+	srv := startEvalServer(e)
+	defer func() { _ = srv.Process.Kill() }()
+
+	summary, done := loadResumeState(e)
+	defer summary.Close()
+
+	for _, c := range loadCases(e) {
 		if done[c.id] {
 			fmt.Println("↷", c.id, "已有记录（断点续跑跳过）")
 			continue
 		}
-		payload, _ := json.Marshal(map[string]string{"entry": c.entry, "input": c.input, "host": c.host})
-		resp, _ := httpJSON(http.MethodPost, base+"/api/v1/sessions", payload, evalTok)
-		sid := str(resp, "data", "session_id")
-		if sid == "" {
-			fmt.Fprintln(summary, c.id+",create-failed,,,")
-			fmt.Println("✗", c.id, "建会话失败")
-			continue
-		}
-		status := ""
-		approved := 0
-		for i := 0; i < perCase; i++ {
-			sr, _ := httpJSON(http.MethodGet, base+"/api/v1/sessions/"+sid, nil, evalTok)
-			st := str(sr, "data", "session", "status")
-			if st == "" {
-				st = str(sr, "data", "status")
-			}
-			// waiting_approval 自动批准（评测口径=评诊断质量，不评审批门；单工单最多批 3 次）
-			if st == "waiting_approval" && approved < 3 {
-				ar, _ := httpJSON(http.MethodGet, base+"/api/v1/approvals?status=pending&limit=200", nil, evalTok)
-				if aid := findApproval(ar, sid); aid != "" {
-					body, _ := json.Marshal(map[string]string{"decision": "approved", "decision_note": "eval-golden 自动批准"})
-					_, _ = httpJSON(http.MethodPost, base+"/api/v1/approvals/"+aid+"/decide", body, evalTok)
-					approved++
-					fmt.Printf("  · %s 审批单 %s 已自动批准\n", c.id, aid)
-				}
-			}
-			switch st {
-			case "succeeded", "failed", "timed_out", "cancelled", "needs_review":
-				status = st
-			}
-			if status != "" {
-				break
-			}
-			time.Sleep(2 * time.Second)
-		}
-		if status == "" {
-			status = "pending-timeout"
-		}
-		cr, _ := httpJSON(http.MethodGet, base+"/api/v1/sessions/"+sid, nil, evalTok)
-		caseID := str(cr, "data", "session", "case_id")
-		if caseID == "" {
-			caseID = str(cr, "data", "case_id")
-		}
-		if caseID != "" {
-			// 报告体原样落盘（markdown 文本）
-			if b, err := httpGetBytes(base + "/api/v1/cases/" + caseID + "/report"); err == nil {
-				_ = os.WriteFile(filepath.Join(outDir, c.id+".md"), b, 0o644)
-			}
-		}
-		fmt.Fprintf(summary, "%s,%s,%s,%s\n", c.id, status, sid, caseID)
-		fmt.Printf("· %s → %s\n", c.id, status)
+		runCase(e, summary, c)
 	}
 
 	_ = srv.Process.Kill()
-	_ = exec.Command("pkill", "-f", bin).Run()
-	fmt.Printf("完成。逐条报告：%s/*.md；汇总：%s\n", outDir, summaryPath)
+	_ = exec.Command("pkill", "-f", e.bin).Run()
+	fmt.Printf("完成。逐条报告：%s/*.md；汇总：%s\n", e.outDir, filepath.Join(e.outDir, "summary.csv"))
 	fmt.Println("下一步：对照 scripts/eval-golden/score.md 人工打分，归档为当轮基线；路由维度可 go run ./cmd/evalgrade <summary.csv> <sqlite> cases.tsv")
 }
 

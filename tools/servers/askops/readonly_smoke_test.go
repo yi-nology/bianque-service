@@ -77,3 +77,20 @@ func TestRunReadonlyCommandSmokeReject(t *testing.T) {
 		t.Fatalf("应回注入防线错误: %s", text)
 	}
 }
+
+// TestRunReadonlyCommandSmokeStderrVisible 失败可观测性端到端钉：命令失败原因
+// 走 stderr，逐段 2>&1 合并后必须随 output 回传（此前 stderr 静默丢弃=LLM
+// 只见空 output 盲猜）。
+func TestRunReadonlyCommandSmokeStderrVisible(t *testing.T) {
+	srv := serverkit.Build("ask-ops@smoke3", "0.1.0", askops.Register)
+	text, isErr := callToolMCP(t, srv, `{"host":"localhost","command":"ls /definitely-not-here-bianque-smoke"}`)
+	if isErr {
+		t.Fatalf("应非 isError: %s", text)
+	}
+	if !strings.Contains(text, "No such file or directory") {
+		t.Fatalf("stderr 失败原因应合并进 output: %s", text)
+	}
+	if !strings.Contains(text, `"exit_code":`) {
+		t.Fatalf("应有 exit_code 字段: %s", text)
+	}
+}

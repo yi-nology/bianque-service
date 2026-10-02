@@ -458,8 +458,10 @@ var goldenDescFingerprints = map[string]string{
 	"probe_host":               "b68ada014d7e5e7d3138730217ae0592482df2c6c11a88e55f94e6365c2787d0",
 	"get_listening_ports":      "a01b29ede90c14c1c3fb7def6138cef25aa5753e07059c4fb0932eac397937c4",
 	"get_dir_usage":            "3b6086f3192d14d13607d4161b5f629c5bd3337cada659d5f49c2e888c9c7ebc",
-	"run_readonly_command":     "a1039d664028aaa6e2d1320f589867424777b76973993bace283cefd86163aef",
-	"run_readonly_commands":    "e572ae718c0ca9ae86385a23d57fb736b814abae0f994d431317f9cfea115d4d",
+	// 2026-10-02 深度优化轮：两 readonly 工具描述同步（stderr 合并/超时部分
+	// 输出/流式跟随守卫清单）。
+	"run_readonly_command":     "80fe969746d9c59d98fe44640e60764119b6eacc338a0a8e78d31ff7aaf9be14",
+	"run_readonly_commands":    "28609dc349408488cc5c6603194098144c949b184ecf8e198ce3284f6595b1d6",
 }
 
 func TestRegister(t *testing.T) {

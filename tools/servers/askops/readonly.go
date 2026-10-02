@@ -10,16 +10,23 @@
 //  2. 语义层：每段 argv[0]（可带绝对路径/一层 sudo 前缀）必须在只读白名单，
 //     危险二进制逐个参数受审（redis 只读命令表、SQL 首词表、curl 写旗标黑、
 //     docker/kubectl/systemctl 子命令白、kafka 写操作旗标黑、journalctl
-//     --vacuum 黑等）。
+//     --vacuum 黑、tail -f/ping 无 -c/vmstat 无次数等流式挂起黑）。
+//
+// 失败可观测性（2026-10-02 深度优化轮）：执行脚本按管道段逐段拼 ` 2>&1`
+// ——stderr 合并回传（mysql/sudo/redis-cli 的失败原因全走 stderr，丢弃=
+// LLM 盲诊）；超时不再丢弃已收输出，部分结果随 timed_out 形态返回；流式/
+// 跟随型旗标（tail -f、journalctl -f、kubectl logs -f、ping 无 -c、
+// vmstat/iostat/sar 间隔无次数等）受审期拒绝——挂满预算零产出是误用。
 //
 // 可观测性：退出码经自有后缀 `; echo; echo __BQ_RC_$?` 回传（内核不查 rc），
-// 解析成 exit_code；stdout-only（stderr 不采，Batch 语义）；输出尾部截断
-// （400 行 / 32KB），truncated 如实标注。拒绝与业务错误一律裸 {"error": "..."}
-// （包内约定）。
+// 解析成 exit_code（管道语义=末段退出码）；输出尾部截断（400 行 / 32KB），
+// truncated 如实标注；执行缓冲另有 1MB 滚动上界（sshx 内核），丢过头部的批
+// 显式报错。拒绝与业务错误一律裸 {"error": "..."}（包内约定）。
 package askops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -228,19 +235,20 @@ func structuralReject(cmd string) string {
 
 // plainReadCmds 无参守卫的只读命令集（basename 匹配）。不入表的有明确理由：
 // awk(system())、sed(-i)、find(-exec/-delete)、xargs(执行任意命令)、nc/telnet
-// （建连）、tcpdump（抓包面）、env/printenv（泄密面）、一切解释器与写类工具。
+// （建连）、tcpdump（抓包面）、env/printenv（泄密面）、一切解释器与写类工具；
+// tail/dmesg/lsof/ping/vmstat/iostat/sar 七件在 guardedBins（流式/采样形态需
+// 逐参数受审，无参放行会让 LLM 高频的 `tail -f`/`ping x`/`vmstat 1` 挂满预算）。
 var plainReadCmds = map[string]bool{
-	// 观测与文本处理
-	"cat": true, "head": true, "tail": true, "grep": true, "egrep": true, "fgrep": true,
+	// 观测与文本处理（head/cat 无跟随形态，直接放行）
+	"cat": true, "head": true, "grep": true, "egrep": true, "fgrep": true,
 	"sort": true, "uniq": true, "wc": true, "cut": true, "tr": true, "jq": true,
 	"echo": true, "stat": true, "file": true, "md5sum": true, "sha256sum": true,
 	"basename": true, "dirname": true,
 	// 主机资源与进程
 	"ps": true, "free": true, "uptime": true, "df": true, "du": true, "ls": true,
-	"iostat": true, "vmstat": true, "sar": true, "dmesg": true, "lsmod": true,
-	"lsof": true, "ss": true, "netstat": true,
+	"lsmod": true, "ss": true, "netstat": true,
 	// 网络诊断
-	"ping": true, "ping6": true, "dig": true, "nslookup": true, "host": true,
+	"dig": true, "nslookup": true, "host": true,
 	"ethtool": true, "findmnt": true,
 	// 存储/平台只读
 	"lsblk": true, "blkid": true, "vgdisplay": true, "lvdisplay": true, "pvdisplay": true,
@@ -288,18 +296,26 @@ var sqlReadVerbs = map[string]bool{
 	"DESCRIBE": true, "DESC": true,
 }
 
-// extractFlagValue 取旗标值：形如 `-e VALUE` / `--execute VALUE`（flagValue 形）
-// 或 `--execute=VALUE`（flagEq 形）。多见取首个，未见返回空。
-func extractFlagValue(argv []string, flagValue, flagEq []string) string {
+// extractFlagValue 取旗标值：形如 `-e VALUE` / `--execute VALUE`（flagValue 形）、
+// `--execute=VALUE`（flagEq 形）或 `-eVALUE`（attached 形——单横旗标直接粘值，
+// `mysql -e'SELECT 1'` 引号紧贴形态经 splitArgv 成组后即此形，2026-10-02 补）。
+// 多见取首个，未见返回空。
+func extractFlagValue(argv []string, flagValue, flagEq, attached []string) string {
 	for i := 1; i < len(argv); i++ {
+		t := argv[i]
 		for _, f := range flagValue {
-			if argv[i] == f && i+1 < len(argv) {
+			if t == f && i+1 < len(argv) {
 				return argv[i+1]
 			}
 		}
 		for _, f := range flagEq {
-			if strings.HasPrefix(argv[i], f+"=") {
-				return strings.TrimPrefix(argv[i], f+"=")
+			if strings.HasPrefix(t, f+"=") {
+				return strings.TrimPrefix(t, f+"=")
+			}
+		}
+		for _, f := range attached {
+			if len(t) > len(f) && strings.HasPrefix(t, f) && !strings.HasPrefix(t, "--") {
+				return t[len(f):]
 			}
 		}
 	}
@@ -325,6 +341,16 @@ var guardedBins = map[string]func(argv []string) string{
 	"sysctl":               sysctlGuard,
 	"openssl":              opensslGuard,
 	"ip":                   ipGuard,
+	// 流式/采样族：无参放行会让 LLM 高频形态（tail -f / ping x / vmstat 1）
+	// 挂满预算——跟随与无界采样逐参数受审。
+	"tail":   tailGuard,
+	"dmesg":  dmesgGuard,
+	"lsof":   lsofGuard,
+	"ping":   pingGuard,
+	"ping6":  pingGuard,
+	"vmstat": samplingGuard,
+	"iostat": samplingGuard,
+	"sar":    samplingGuard,
 }
 
 var kafkaBinRe = regexp.MustCompile(`^kafka-(consumer-groups|topics|log-dirs|get-offsets|broker-api-versions|configs)\.sh$`)
@@ -421,6 +447,7 @@ func validateReadonly(cmd string) error {
 var redisValueFlags = map[string]bool{
 	"-h": true, "-p": true, "-a": true, "-n": true, "-u": true, "-s": true,
 	"--host": true, "--port": true, "--pass": true, "--user": true, "--uri": true, "--socket": true,
+	"--pattern": true, // --scan 的键匹配模式（值不作命令词判读）
 }
 
 // redis 只读命令表：裸读命令 + 嵌套读子命令。KEYS 不入表（O(N) 生产危害，
@@ -449,8 +476,9 @@ var redisNestedReads = map[string]map[string]bool{
 }
 
 // redisCliGuard：首个非旗标 token 为 redis 命令词，查只读表；无命令词时仅放行
-// 终止型采样旗标（--bigkeys/--hotkeys，SCAN 循环有界）。--latency/--stat 族
-// 连续采样不终止，不入表。
+// 终止型采样旗标（--bigkeys/--hotkeys 的 SCAN 循环有界、--scan 键空间遍历有界，
+// 2026-10-02 补 --scan——纯只读遍历此前被误拒）。--latency/--stat 族连续采样
+// 不终止，不入表。
 func redisCliGuard(argv []string) string {
 	for i := 1; i < len(argv); i++ {
 		switch argv[i] {
@@ -463,7 +491,7 @@ func redisCliGuard(argv []string) string {
 	cmd, idx := firstPositional(argv, redisValueFlags)
 	if cmd == "" {
 		for i := 1; i < len(argv); i++ {
-			if argv[i] == "--bigkeys" || argv[i] == "--hotkeys" {
+			if argv[i] == "--bigkeys" || argv[i] == "--hotkeys" || argv[i] == "--scan" {
 				return ""
 			}
 		}
@@ -503,7 +531,7 @@ func mysqlGuard(argv []string) string {
 			return "bare -p/--password prompts for a password (batch stdin is empty → hangs until timeout); use client config (~/.my.cnf) or attached forms"
 		}
 	}
-	sql := extractFlagValue(argv, []string{"-e", "--execute"}, []string{"--execute"})
+	sql := extractFlagValue(argv, []string{"-e", "--execute"}, []string{"--execute"}, []string{"-e"})
 	if sql == "" {
 		return "requires an explicit read-only statement via -e/--execute (first word: " + keyList(sqlReadVerbs) + ")"
 	}
@@ -540,7 +568,7 @@ func psqlGuard(argv []string) string {
 			return "bare -W/--password prompts for a password (batch stdin is empty → hangs until timeout); use .pgpass or PGPASSWORD via host env"
 		}
 	}
-	sql := extractFlagValue(argv, []string{"-c", "--command"}, []string{"--command"})
+	sql := extractFlagValue(argv, []string{"-c", "--command"}, []string{"--command"}, []string{"-c"})
 	if sql == "" {
 		return "requires an explicit read-only statement via -c/--command (first word: " + keyList(verbs) + ")"
 	}
@@ -603,6 +631,14 @@ func dockerGuard(argv []string) string {
 	if sub == "" {
 		return "requires a read-only subcommand (ps/logs/inspect/stats/…)"
 	}
+	// logs -f/--follow 无限跟随（--tail 也拦不住 follow 语义）。
+	if sub == "logs" {
+		for i := 1; i < len(argv); i++ {
+			if argv[i] == "-f" || argv[i] == "--follow" {
+				return "logs -f/--follow streams forever (would eat the whole timeout); use --tail <N> instead"
+			}
+		}
+	}
 	if sub == "stats" && !hasFlag(argv, "--no-stream") {
 		return "stats requires --no-stream (unbounded stream would eat the whole timeout budget)"
 	}
@@ -635,6 +671,16 @@ func kubectlGuard(argv []string) string {
 	sub, idx := firstPositional(argv, valueFlags)
 	if sub == "" {
 		return "requires a read-only subcommand (get/describe/logs/top/…)"
+	}
+	// watch/follow 族流式旗标恒拒（get -w、logs -f 挂满预算）。
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if t == "-w" || t == "--watch" || t == "--watch-only" {
+			return fmt.Sprintf("watch flag %q streams forever (rejected); poll instead", t)
+		}
+		if sub == "logs" && (t == "-f" || t == "--follow") {
+			return "logs -f/--follow streams forever (would eat the whole timeout); use --tail=<N> for the last N lines"
+		}
 	}
 	if flat[sub] {
 		return ""
@@ -720,6 +766,9 @@ func journalctlGuard(argv []string) string {
 		if strings.HasPrefix(argv[i], "--vacuum") {
 			return "--vacuum* deletes journal files (maintenance op, not read-only)"
 		}
+		if argv[i] == "-f" || argv[i] == "--follow" {
+			return "-f/--follow streams forever (would eat the whole timeout); use a --since window with --no-pager"
+		}
 	}
 	return ""
 }
@@ -748,6 +797,71 @@ func ipGuard(argv []string) string {
 	sub, _ := firstPositional(argv, nil)
 	if sub == "" || !subs[sub] {
 		return "subcommand must be one of " + keyList(subs)
+	}
+	return ""
+}
+
+// tailGuard -f/-F/--follow 流式跟随挂满预算（超时前颗粒无收）——指向有界形态。
+func tailGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		switch argv[i] {
+		case "-f", "-F", "--follow":
+			return "tail -f/-F follows forever (would eat the whole timeout); use `tail -n <N> <file>` for the last N lines"
+		}
+	}
+	return ""
+}
+
+// dmesgGuard -w/--follow 无限跟随拒（一次性快照默认形态放行）。
+func dmesgGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "-w" || argv[i] == "--follow" {
+			return "dmesg -w/--follow follows forever (would eat the whole timeout); drop it for a one-shot snapshot"
+		}
+	}
+	return ""
+}
+
+// lsofGuard -r/--repeat 循环采样拒。
+func lsofGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if t == "-r" || t == "--repeat" || (strings.HasPrefix(t, "-r") && len(t) > 2) {
+			return "lsof -r/--repeat loops forever (would eat the whole timeout); drop it for a one-shot snapshot"
+		}
+	}
+	return ""
+}
+
+// pingGuard 无 -c/-w 的 ping 永久泛洪——要求显式有界形态（分离/附着计数皆可，
+// `ping -c 3` 与 `ping -c3` 同义）。
+func pingGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		if t == "-c" || t == "-w" ||
+			(strings.HasPrefix(t, "-c") && len(t) > 2) ||
+			(strings.HasPrefix(t, "-w") && len(t) > 2) {
+			return ""
+		}
+	}
+	return "ping without -c/-w runs until killed; add a bound, e.g. `ping -c 3 <host>` or `ping -w 5 <host>`"
+}
+
+// numericRe 纯数字位置参数（采样间隔/次数）。
+var numericRe = regexp.MustCompile(`^[0-9]+$`)
+
+// samplingGuard vmstat/iostat/sar 的间隔采样语义：位置参数恰为一个纯数字
+// （只有 interval 没有 count）→ 无限采样拒；无数字（单次快照）或
+// interval+count 两数字（有界采样）放行。
+func samplingGuard(argv []string) string {
+	n := 0
+	for i := 1; i < len(argv); i++ {
+		if numericRe.MatchString(argv[i]) {
+			n++
+		}
+	}
+	if n == 1 {
+		return "interval without a repeat count samples forever; add a count, e.g. `iostat -x 1 3` / `vmstat 1 5` / `sar -u 1 3`"
 	}
 	return ""
 }
@@ -843,12 +957,68 @@ const (
 	maxOutLines = 400
 )
 
-// execSingleFn 执行槽位（可注入）：host 上一条命令，返回 stdout。timeout 上限
-// 60s 由 Batch/BatchLocal 的总预算钳制（min(timeout*1, 60)）。
+// buildReadonlyScript 受审命令的执行脚本形态：按管道段逐段拼 ` 2>&1`——
+// stderr 合并回传（mysql 连不上/sudo 要密码/redis-cli 拒连等失败原因全走
+// stderr，丢弃=LLM 盲诊空猜）。重定向由工具在受审之后拼接，不构成注入面
+// （段内不可能出现 `>`）；exit_code 语义 = 管道末段退出码（POSIX sh 无
+// pipefail，首段失败经合并后的 stderr 文本可见）。cmd 已过 validateReadonly，
+// splitPipeline 不可能失败（防御性兜底原样返回）。
+func buildReadonlyScript(cmd string) string {
+	segs, err := splitPipeline(cmd)
+	if err != nil {
+		return cmd
+	}
+	parts := make([]string, len(segs))
+	for i, s := range segs {
+		parts[i] = s + " 2>&1"
+	}
+	return strings.Join(parts, " | ") + "; echo; echo " + rcMarker + "$?"
+}
+
+// clampTimeout timeout_seconds 钳制（5-60s）。
+func clampTimeout(n int) int { return min(max(n, 5), 60) }
+
+// readTimeoutSeconds timeout_seconds 入参解析：schema 为 string，但 LLM 常传
+// 数字形态（JSON number → float64 / int）——数字宽容收下、非数字串显式报错
+// （静默回落缺省 30s 会让「要 60s」的调用悄悄变 30s）。缺省/空串 → 30。
+func readTimeoutSeconds(req mcp.CallToolRequest) (int, error) {
+	v, ok := req.GetArguments()["timeout_seconds"]
+	if !ok || v == nil {
+		return 30, nil
+	}
+	switch t := v.(type) {
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return 30, nil
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, errors.New("invalid timeout_seconds (integer 5-60 expected)")
+		}
+		return clampTimeout(n), nil
+	case float64:
+		return clampTimeout(int(t)), nil
+	case int:
+		return clampTimeout(t), nil
+	default:
+		return 0, errors.New("invalid timeout_seconds (integer 5-60 expected)")
+	}
+}
+
+// execSingleFn 执行槽位（可注入）：host 上一条命令，返回 stdout（超时路径为
+// 已收部分输出，错误串恒含 "timed out"——本地 BatchLocalStatus 无错误概念，
+// 合成同串保持两路同形态）。timeout 上限 60s 由 Batch/BatchLocal 的总预算钳制。
 var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
 	if isLocalFn(host) {
-		outs := sshx.BatchLocal(host, []string{script}, timeoutSec)
-		return outs[0], nil
+		outs, timedOut := sshx.BatchLocalStatus(host, []string{script}, timeoutSec)
+		if len(timedOut) > 0 && timedOut[0] {
+			return outs[0], errors.New("timed out")
+		}
+		if len(outs) > 0 {
+			return outs[0], nil
+		}
+		return "", nil
 	}
 	conn, err := dialFn(host, timeoutSec)
 	if err != nil {
@@ -857,7 +1027,13 @@ var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
 	defer func() { _ = conn.Close() }()
 	outs, err := conn.Batch(host, []string{script}, timeoutSec, sshx.BatchDelim)
 	if err != nil {
+		if len(outs) > 0 {
+			return outs[0], err // 超时部分输出随错误带回
+		}
 		return "", err
+	}
+	if len(outs) == 0 {
+		return "", nil
 	}
 	return outs[0], nil
 }
@@ -871,9 +1047,10 @@ type runReadonlyPayload struct {
 	TimedOut  bool   `json:"timed_out,omitempty"`
 }
 
-// readonlyHandler run_readonly_command：受审 → 拼标记后缀 → 执行 → 解析退出码
-// 与尾部截断。超时（错误串含 "timed out"）回 timed_out 形态，其余错误走裸
-// {"error": ...}（包内约定）。
+// readonlyHandler run_readonly_command：受审 → 拼合并脚本（逐段 2>&1 + 标记
+// 后缀）→ 执行 → 解析退出码与尾部截断。超时（错误串含 "timed out"）回
+// timed_out 形态，已收部分输出照常解析回传；其余错误走裸 {"error": ...}
+// （包内约定）。
 func readonlyHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -888,20 +1065,17 @@ func readonlyHandler() server.ToolHandlerFunc {
 		// 拨号，失败时错误串等价（SSH batch to %s failed: ...）；预检只会把每次
 		// 调用的握手次数翻倍（一次诊断多轮调用，成本可观）。固定工具保留预检
 		// 是既有行为契约，runner 无此包袱。
-		timeout := 30
-		if ts := strings.TrimSpace(req.GetString("timeout_seconds", "")); ts != "" {
-			n, perr := strconv.Atoi(ts)
-			if perr != nil {
-				return mcp.NewToolResultText(errText("invalid timeout_seconds (integer 5-60 expected)")), nil
-			}
-			timeout = min(max(n, 5), 60)
+		timeout, terr := readTimeoutSeconds(req)
+		if terr != nil {
+			return mcp.NewToolResultText(errText(terr.Error())), nil
 		}
-		script := strings.TrimSpace(cmd) + "; echo; echo " + rcMarker + "$?"
-		out, xerr := execSingleFn(host, script, timeout)
+		out, xerr := execSingleFn(host, buildReadonlyScript(strings.TrimSpace(cmd)), timeout)
 		if xerr != nil {
 			if strings.Contains(xerr.Error(), "timed out") {
+				_, partial := parseRCMarker(out)
+				capped, _ := tailCap(partial)
 				return mcp.NewToolResultText(marshalStr(runReadonlyPayload{
-					Command: strings.TrimSpace(cmd), TimedOut: true,
+					Command: strings.TrimSpace(cmd), Output: capped, TimedOut: true,
 				})), nil
 			}
 			return mcp.NewToolResultText(errText(xerr.Error())), nil
@@ -959,10 +1133,18 @@ func tailCap(out string) (string, bool) {
 const maxBatchCommands = 10
 
 // execMultiFn 批量执行槽位（可注入）：与 execSingleFn 同构，一次连接跑整批，
-// 返回逐命令 stdout。总预算 min(timeout×N, 60s) 由 Batch/BatchLocal 内核钳制。
+// 返回逐命令 stdout（超时路径为已收部分）。总预算 min(timeout×N, 60s) 由
+// Batch/BatchLocal 内核钳制；整批超时（远程）或任一条超时（本地）以
+// "timed out" 错误串合成返回，部分结果随返回值带回。
 var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string, error) {
 	if isLocalFn(host) {
-		return sshx.BatchLocal(host, scripts, timeoutSec), nil
+		outs, timedOut := sshx.BatchLocalStatus(host, scripts, timeoutSec)
+		for _, to := range timedOut {
+			if to {
+				return outs, errors.New("timed out")
+			}
+		}
+		return outs, nil
 	}
 	conn, err := dialFn(host, timeoutSec)
 	if err != nil {
@@ -978,9 +1160,10 @@ type runReadonlyBatchPayload struct {
 }
 
 // readonlyBatchHandler run_readonly_commands：全量受审（任一被拒整批拒绝并给
-// 出序号）→ 逐条拼标记后缀 → 单连接整批执行 → 逐条解析退出码与截断。
-// 整批超时（内核错误含 "timed out"）时无部分输出可用（Batch 超时丢弃已收
-// stdout），如实回 timed_out 形态。
+// 出序号）→ 逐条拼合并脚本（逐段 2>&1 + 标记后缀）→ 单连接整批执行 → 逐条
+// 解析退出码与截断。整批超时（错误串含 "timed out"）不再整体报错：已收部分
+// 输出照常切分，无标记（未完成）的条目逐条标 timed_out——完成的命令结果照常
+// 可用。
 func readonlyBatchHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -1000,25 +1183,17 @@ func readonlyBatchHandler() server.ToolHandlerFunc {
 				return mcp.NewToolResultText(errText(fmt.Sprintf("commands[%d] %v", i, verr))), nil
 			}
 		}
-		timeout := 30
-		if ts := strings.TrimSpace(req.GetString("timeout_seconds", "")); ts != "" {
-			n, perr := strconv.Atoi(ts)
-			if perr != nil {
-				return mcp.NewToolResultText(errText("invalid timeout_seconds (integer 5-60 expected)")), nil
-			}
-			timeout = min(max(n, 5), 60)
+		timeout, terr := readTimeoutSeconds(req)
+		if terr != nil {
+			return mcp.NewToolResultText(errText(terr.Error())), nil
 		}
 		scripts := make([]string, len(cmds))
 		for i, c := range cmds {
-			scripts[i] = strings.TrimSpace(c) + "; echo; echo " + rcMarker + "$?"
+			scripts[i] = buildReadonlyScript(strings.TrimSpace(c))
 		}
 		outs, xerr := execMultiFn(host, scripts, timeout)
-		if xerr != nil {
-			if strings.Contains(xerr.Error(), "timed out") {
-				return mcp.NewToolResultText(errText(fmt.Sprintf(
-					"batch timed out (budget = min(%ds×%d, 60s) shared across the batch, partial output is not recoverable — split the batch or lower per-command timeout)",
-					timeout, len(cmds)))), nil
-			}
+		timedOutBatch := xerr != nil && strings.Contains(xerr.Error(), "timed out")
+		if xerr != nil && !timedOutBatch {
 			return mcp.NewToolResultText(errText(xerr.Error())), nil
 		}
 		results := make([]runReadonlyPayload, 0, len(cmds))
@@ -1030,7 +1205,10 @@ func readonlyBatchHandler() server.ToolHandlerFunc {
 			exitCode, out := parseRCMarker(out)
 			out, truncated := tailCap(out)
 			results = append(results, runReadonlyPayload{
-				Command: strings.TrimSpace(c), Output: out, ExitCode: exitCode, Truncated: truncated,
+				Command: strings.TrimSpace(c), Output: out, ExitCode: exitCode,
+				Truncated: truncated,
+				// 完成的命令必有标记：无标记即未完成（超时/预算耗尽未执行）
+				TimedOut: timedOutBatch && exitCode == nil,
 			})
 		}
 		return mcp.NewToolResultText(marshalStr(runReadonlyBatchPayload{Results: results})), nil

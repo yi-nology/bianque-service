@@ -3,7 +3,8 @@
 //
 // 失败可观测性：rc!=0 且 stdout 为空且 stderr 非空时，把 stderr（strip 后截
 // 300 字节）作为 "[exit=N] ..." 注入对应位置，避免静默失败被误判为"无数据"；
-// 超时/执行异常补空串但不中断批处理。
+// 超时/执行异常补空串但不中断批处理（带状态变体 BatchLocalStatus 保留超时
+// 条目的部分输出并逐条标注超时）。
 //
 // 实现口径：
 //   - stderr 截断按字节（中文截断边界不钉）；
@@ -35,6 +36,35 @@ var warnf = log.Printf
 // execLocal 单条命令执行入口（可注入，测试隔离真实进程/时钟）。默认实现 execOne。
 var execLocal = execOne
 
+// capBuffer 有界缓冲（滚动尾窗，与 syncBuf 同口径 1MB 上界）：本地执行内核的
+// 内存防线。写入单 goroutine（cmd.Run 内部拷贝），无需加锁；丢弃量在 String()
+// 流尾以提示行显式化。
+type capBuffer struct {
+	buf     bytes.Buffer
+	dropped int64
+}
+
+func (b *capBuffer) Write(p []byte) (int, error) {
+	n, err := b.buf.Write(p)
+	if b.buf.Len() > maxStreamBytes {
+		keep := maxStreamBytes / 4 * 3
+		src := b.buf.Bytes()
+		tail := append([]byte(nil), src[len(src)-keep:]...)
+		b.dropped += int64(len(src) - keep)
+		b.buf.Reset()
+		b.buf.Write(tail)
+	}
+	return n, err
+}
+
+func (b *capBuffer) String() string {
+	s := b.buf.String()
+	if b.dropped > 0 {
+		s += string(streamTruncationNotice(b.dropped))
+	}
+	return s
+}
+
 // execOne 单条命令执行：/bin/sh -c 承载命令串，stdout/stderr 独立捕获；超时
 // 经 context SIGKILL 终止 shell（只 kill 直接子进程，不杀进程组）。返回
 // (stdout, stderr, error)：
@@ -45,7 +75,7 @@ var execLocal = execOne
 func execOne(c string, timeout time.Duration) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr capBuffer
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", c)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// WaitDelay 兜底：超时 kill 掉 /bin/sh 后，孙进程（如 sleep）会继承并占住
@@ -104,11 +134,25 @@ func cutBytes(s string, n int) string {
 //
 // 结果映射：rc==0 → stdout 原样；rc!=0 且 stdout strip 为空且 stderr 非空 →
 // "[exit=N] " + stderr(strip 后截 300 字节)；其余 rc!=0 → stdout 原样；
-// 超时（TimeoutExpired 等价）或任何其他执行异常 → 空串，不中断后续命令。
+// 超时（TimeoutExpired 等价）或任何其他执行异常 → 空串（带状态变体
+// BatchLocalStatus 保留部分输出并逐条标注超时），不中断后续命令。
 // 结果条数恒等于输入条数；空 cmds 返回 nil。
 func BatchLocal(host string, cmds []string, timeout int) []string {
+	outs, timedOut := BatchLocalStatus(host, cmds, timeout)
+	for i := range outs {
+		if timedOut[i] {
+			outs[i] = "" // 既有契约：超时条目空串（部分输出仅 Status 口径保留）
+		}
+	}
+	return outs
+}
+
+// BatchLocalStatus BatchLocal 的带状态变体：超时条目保留已收部分输出（可为
+// 空串）并以布尔切片逐条标注（含预算耗尽未执行的尾部条目），供
+// run_readonly_command 的 timed_out 形态；其余结果映射与 BatchLocal 一致。
+func BatchLocalStatus(host string, cmds []string, timeout int) ([]string, []bool) {
 	if len(cmds) == 0 {
-		return nil
+		return nil, nil
 	}
 	budget := int64(timeout) * int64(len(cmds))
 	if budget > 60 {
@@ -117,12 +161,14 @@ func BatchLocal(host string, cmds []string, timeout int) []string {
 	total := time.Duration(budget) * time.Second
 	start := clock()
 	results := make([]string, 0, len(cmds))
+	timedOut := make([]bool, 0, len(cmds))
 	for _, c := range cmds {
 		remaining := total - clock().Sub(start)
 		if remaining <= 0 {
-			// 预算耗尽：剩余条目全部补空串
+			// 预算耗尽：剩余条目全部补空串并标注超时（未执行）
 			for len(results) < len(cmds) {
 				results = append(results, "")
+				timedOut = append(timedOut, true)
 			}
 			break
 		}
@@ -132,6 +178,7 @@ func BatchLocal(host string, cmds []string, timeout int) []string {
 		switch {
 		case err == nil:
 			results = append(results, out)
+			timedOut = append(timedOut, false)
 		case exited && rc != 0:
 			// rc!=0 且 stdout 空：注入 stderr 摘要
 			if strings.TrimSpace(out) == "" {
@@ -140,14 +187,19 @@ func BatchLocal(host string, cmds []string, timeout int) []string {
 				}
 			}
 			results = append(results, out)
+			timedOut = append(timedOut, false)
 		default:
 			if errors.Is(err, context.DeadlineExceeded) {
 				warnf("local cmd timed out after %.1fs: %q", cmdTimeout.Seconds(), c)
+				// 部分输出保留（Status 口径）；BatchLocal 包装层回退空串
+				results = append(results, out)
+				timedOut = append(timedOut, true)
 			} else {
 				warnf("local cmd failed: %q: %v", c, err)
+				results = append(results, "")
+				timedOut = append(timedOut, false)
 			}
-			results = append(results, "")
 		}
 	}
-	return results
+	return results, timedOut
 }

@@ -34,6 +34,9 @@ func TestValidateReadonly(t *testing.T) {
 		"psql -h pg01 -c 'SELECT count(*) FROM pg_stat_activity'",
 		"psql -h pg01 --command='SHOW max_connections'",
 		"psql -c 'with x as (select 1) select * from x'",
+		// 附着值形态（-e'SQL' / -c'SQL' 引号紧贴，splitArgv 成组后为 -eVALUE）
+		"mysql -h db01 -e'SELECT @@max_connections'",
+		"psql -h pg01 -c'SELECT 1'",
 		"curl -s https://prom.example.com/api/v1/targets",
 		"curl -s -k -H 'Accept: application/json' https://harbor.example.com/api/v2.0/health",
 		"curl -sm 5 http://localhost:9090/-/healthy",
@@ -43,7 +46,7 @@ func TestValidateReadonly(t *testing.T) {
 		"docker network ls",
 		"kubectl get pods -A",
 		"kubectl --context prod describe pod api-7d9",
-		"kubectl logs -f api-7d9 -c app",
+		"kubectl logs --tail=100 api-7d9 -c app",
 		"kubectl top nodes",
 		"argocd app list",
 		"argocd app get my-app",
@@ -63,6 +66,22 @@ func TestValidateReadonly(t *testing.T) {
 		"ps -eo pid,user,%cpu,cmd --sort=-%cpu | head -11",
 		"echo hello",
 		"cat /etc/os-release",
+		// 流式/采样族的有界形态（守卫放行面）
+		"tail -n 100 /var/log/app.log",
+		"tail -20 /var/log/messages | grep -i error",
+		"dmesg | tail -30",
+		"dmesg --level=err,crit | head -20",
+		"lsof -i :6379 -P -n",
+		"ping -c 3 10.0.0.5",
+		"ping -w 5 gateway.local",
+		"vmstat 1 5",
+		"iostat -x 1 3",
+		"sar -u 1 3",
+		"iostat",
+		"vmstat",
+		// redis --scan 键空间遍历（终止型，此前误拒）
+		"redis-cli -h cache01 --scan",
+		"redis-cli --scan --pattern 'session:*'",
 		// sudo 前缀（含目标用户切换）与绝对路径
 		"sudo redis-cli INFO replication",
 		"sudo -u postgres psql -c 'SELECT count(*) FROM pg_stat_activity'",
@@ -168,6 +187,28 @@ func TestValidateReadonly(t *testing.T) {
 		"docker events":                                            "events 无 --until",
 		"docker events --since 10m":                                "events 无 --until",
 		"curl -s http://es.example.com:9200/_cat/shards?v&h=index": "未引号 &（shell 后台语义）",
+		// 流式/跟随族（2026-10-02 三轮）：挂满预算零产出的形态一律拒
+		"tail -f /var/log/app.log":              "tail 跟随",
+		"tail -F /var/log/app.log":              "tail 跟随(F)",
+		"tail -n 50 -f /var/log/app.log":        "tail 跟随(混合)",
+		"journalctl -u redis -f":                "journal 跟随",
+		"journalctl --follow -u redis":          "journal 跟随(长旗标)",
+		"dmesg -w":                              "dmesg 跟随",
+		"dmesg --follow":                        "dmesg 跟随(长旗标)",
+		"lsof -r /var/log/app.log":              "lsof 循环采样",
+		"lsof -r5 /var/log/app.log":             "lsof 循环采样(粘值)",
+		"ping 10.0.0.5":                         "ping 无界",
+		"ping6 ::1":                             "ping6 无界",
+		"vmstat 1":                              "vmstat 间隔无次数",
+		"iostat -x 1":                           "iostat 间隔无次数",
+		"sar -u 3":                              "sar 间隔无次数",
+		"kubectl get pods -w":                   "kubectl watch",
+		"kubectl get pods --watch":              "kubectl watch(长旗标)",
+		"kubectl logs -f api-7d9":               "kubectl logs 跟随",
+		"kubectl logs --follow api-7d9":         "kubectl logs 跟随(长旗标)",
+		"docker logs -f my-container":           "docker logs 跟随",
+		"docker logs --follow my-container":     "docker logs 跟随(长旗标)",
+		"sudo tail -f /var/log/secure":          "sudo 前缀下的 tail 跟随",
 	}
 	for _, cmd := range accepted {
 		if err := validateReadonly(cmd); err != nil {
@@ -221,8 +262,8 @@ func TestReadonlyHandlerSuccess(t *testing.T) {
 	if p.TimedOut || p.Truncated {
 		t.Fatalf("不应截断/超时: %+v", p)
 	}
-	// 后缀拼接形态：受审命令 + 自有标记（分号不在用户面）
-	if !strings.HasPrefix(*script, "redis-cli INFO memory; echo; echo __BQ_RC_$?") {
+	// 后缀拼接形态：受审命令 + 逐段 2>&1 合并 + 自有标记（重定向不在用户面）
+	if !strings.HasPrefix(*script, "redis-cli INFO memory 2>&1; echo; echo __BQ_RC_$?") {
 		t.Fatalf("执行脚本形态不符: %q", *script)
 	}
 }
@@ -276,6 +317,58 @@ func TestReadonlyHandlerTimeout(t *testing.T) {
 	p := decodeRO(t, text)
 	if !p.TimedOut || p.Output != "" {
 		t.Fatalf("应回 timed_out 空输出形态: %+v", p)
+	}
+}
+
+// TestReadonlyHandlerTimeoutKeepsPartial 超时不再丢已收输出：部分结果随
+// timed_out 形态回传（2026-10-02 深度优化轮契约）。
+func TestReadonlyHandlerTimeoutKeepsPartial(t *testing.T) {
+	withExecSingle(t, "load average: 2.1, 2.0, 1.9\nUser  System\n", errors.New(
+		"SSH batch to h failed: timed out (partial output returned)"))
+	text, isErr := callTool(t, readonlyHandler(), map[string]any{
+		"host": "localhost", "command": "vmstat 1 60", "timeout_seconds": "5",
+	})
+	if isErr {
+		t.Fatalf("超时应回业务形态非 isError: %s", text)
+	}
+	p := decodeRO(t, text)
+	if !p.TimedOut {
+		t.Fatalf("应标 timed_out: %+v", p)
+	}
+	if p.ExitCode != nil {
+		t.Fatalf("无标记时 exit_code 应缺省: %+v", p)
+	}
+	if !strings.Contains(p.Output, "load average") {
+		t.Fatalf("部分输出应保留: %+v", p)
+	}
+}
+
+// TestReadonlyHandlerNumericTimeout timeout_seconds 传数字形态（JSON number）
+// 宽容收下——此前 GetString 只认 string，LLM 传 60 会静默回落 30。
+func TestReadonlyHandlerNumericTimeout(t *testing.T) {
+	var gotTimeout int
+	prev := execSingleFn
+	execSingleFn = func(_ string, _ string, timeoutSec int) (string, error) {
+		gotTimeout = timeoutSec
+		return "ok\n\n__BQ_RC_0\n", nil
+	}
+	t.Cleanup(func() { execSingleFn = prev })
+	for _, tc := range []struct {
+		raw  any
+		want int
+	}{
+		{float64(45), 45},
+		{int(60), 60},
+		{"15", 15},
+		{"3", 5},    // 低于下限钳 5
+		{"999", 60}, // 高于上限钳 60
+	} {
+		text, _ := callTool(t, readonlyHandler(), map[string]any{
+			"host": "localhost", "command": "df -h", "timeout_seconds": tc.raw,
+		})
+		if gotTimeout != tc.want {
+			t.Fatalf("timeout_seconds=%v 应得 %d，got %d (%s)", tc.raw, tc.want, gotTimeout, text)
+		}
 	}
 }
 
@@ -361,7 +454,7 @@ func TestReadonlyBatchHandler(t *testing.T) {
 	if len(*got) != 1 || len((*got)[0]) != 2 {
 		t.Fatalf("应单连接整批执行 2 条: %v", *got)
 	}
-	if !strings.HasPrefix((*got)[0][0], "redis-cli INFO memory; echo; echo __BQ_RC_$?") {
+	if !strings.HasPrefix((*got)[0][0], "redis-cli INFO memory 2>&1; echo; echo __BQ_RC_$?") {
 		t.Fatalf("脚本形态不符: %q", (*got)[0][0])
 	}
 }
@@ -391,12 +484,28 @@ func TestReadonlyBatchSizeLimit(t *testing.T) {
 	}
 }
 
+// TestReadonlyBatchTimeout 整批超时不再整体报错：已收部分照常切分回传，
+// 无标记（未完成）条目逐条标 timed_out（2026-10-02 深度优化轮契约）。
 func TestReadonlyBatchTimeout(t *testing.T) {
-	withExecMulti(t, nil, errors.New("SSH batch to h failed: timed out"))
-	text, _ := callTool(t, readonlyBatchHandler(), map[string]any{
-		"host": "localhost", "commands": []any{"df -h", "du -x /var"},
+	withExecMulti(t, []string{"used:1G\n\n__BQ_RC_0\n", "load: 2.1\n"}, errors.New(
+		"SSH batch to h failed: timed out (partial output returned)"))
+	text, isErr := callTool(t, readonlyBatchHandler(), map[string]any{
+		"host": "localhost", "commands": []any{"redis-cli DBSIZE", "vmstat 1 60"},
 	})
-	if !strings.Contains(text, "batch timed out") || !strings.Contains(text, `"error"`) {
-		t.Fatalf("应回整批超时错误: %s", text)
+	if isErr {
+		t.Fatalf("超时应回业务形态非 isError: %s", text)
+	}
+	var p struct {
+		Results []runReadonlyPayload `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(text), &p); err != nil || len(p.Results) != 2 {
+		t.Fatalf("results 形态不符: %s", text)
+	}
+	r0, r1 := p.Results[0], p.Results[1]
+	if r0.TimedOut || r0.ExitCode == nil || *r0.ExitCode != 0 {
+		t.Fatalf("已完成条目应正常: %+v", r0)
+	}
+	if !r1.TimedOut || r1.ExitCode != nil || !strings.Contains(r1.Output, "load: 2.1") {
+		t.Fatalf("未完成条目应标 timed_out 且保部分输出: %+v", r1)
 	}
 }

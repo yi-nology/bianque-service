@@ -49,17 +49,41 @@ func HasSudoPasswordPrompt(text string) bool {
 // sudoSniffWait sudo 嗅探窗口，测试可注入。
 var sudoSniffWait = 5 * time.Second
 
-// syncBuf 并发安全字节缓冲：session 的输出拷贝 goroutine 在等待期间持续写入，
-// 嗅探窗口内主流程需并发读取。
+// maxStreamBytes 单流输出缓冲上界（1MB，滚动尾窗）：执行内核的内存防线——
+// cat 巨型文件这类失控输出不再无界吃内存；超限后保留尾部 3/4 窗口，丢弃量经
+// Dropped 显式化（Batch 定界切分路径 dropped>0 = 段归属不可靠 → 报错；RunSingle
+// 路径在流尾补截断提示行）。
+const maxStreamBytes = 1 << 20
+
+// syncBuf 并发安全有界字节缓冲：session 的输出拷贝 goroutine 在等待期间持续
+// 写入，嗅探窗口内主流程需并发读取。超 maxStreamBytes 滚动丢头部（均摊 O(1)：
+// 压缩后回 3/4 窗口，再攒 1/4 才触发下次）。
 type syncBuf struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	dropped int64
 }
 
 func (b *syncBuf) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	n, err := b.buf.Write(p)
+	if b.buf.Len() > maxStreamBytes {
+		keep := maxStreamBytes / 4 * 3
+		src := b.buf.Bytes()
+		tail := append([]byte(nil), src[len(src)-keep:]...)
+		b.dropped += int64(len(src) - keep)
+		b.buf.Reset()
+		b.buf.Write(tail)
+	}
+	return n, err
+}
+
+// Dropped 滚动丢弃的头部字节总量。
+func (b *syncBuf) Dropped() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dropped
 }
 
 func (b *syncBuf) Bytes() []byte {
@@ -72,6 +96,12 @@ func (b *syncBuf) String() string { return string(b.Bytes()) }
 
 // waitResult session.Wait 的跨 goroutine 结果（缓冲通道，超时路径回收不阻塞）。
 type waitResult struct{ err error }
+
+// streamTruncationNotice 流尾截断提示行（滚动丢头部后的可观察兜底，RunSingle
+// 本地/远端共用口径）。
+func streamTruncationNotice(dropped int64) []byte {
+	return []byte(fmt.Sprintf("\n[bianque] output truncated: dropped %d leading bytes (1MB capture buffer)", dropped))
+}
 
 // RunSingle 在 Conn 上开 exec session 执行 command（远端 shell 语义），返回
 // (stdout, stderr, rc, err)。sudoSniff=true 时先等 sudoSniffWait 窗口：
@@ -127,6 +157,12 @@ func (c *Conn) RunSingle(host string, command string, timeout int, sudoSniff boo
 	}()
 
 	outBytes, errOutBytes := out.Bytes(), errOut.Bytes()
+	if d := out.Dropped(); d > 0 {
+		outBytes = append(outBytes, streamTruncationNotice(d)...)
+	}
+	if d := errOut.Dropped(); d > 0 {
+		errOutBytes = append(errOutBytes, streamTruncationNotice(d)...)
+	}
 	if errors.Is(waitErr, ErrSudoPassword) || timedOut {
 		// channel.close 语义：本地发 CHANNEL_CLOSE 即返回，不等对端
 		// （sshd 要等命令退出才回 close，同步等会把 sudo/超时判定拖满整个命令时长；

@@ -1,6 +1,7 @@
 package sshx
 
 import (
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -209,9 +210,14 @@ func TestBatchTimeoutWedge(t *testing.T) {
 	freeze()
 	select {
 	case r := <-ch:
-		want := "SSH batch to stub failed: timed out"
+		// 2026-10-02 深度优化轮：超时不再丢已收输出——错误串追加
+		// " (partial output returned)" 且可 errors.Is ErrBatchTimeout。
+		want := "SSH batch to stub failed: timed out (partial output returned)"
 		if r.err == nil || r.err.Error() != want {
 			t.Fatalf("超时错误语义变化: %v, want %q", r.err, want)
+		}
+		if !errors.Is(r.err, ErrBatchTimeout) {
+			t.Fatalf("应可 errors.Is ErrBatchTimeout: %v", r.err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("Batch 预算(1s)到期 2s 后仍未返回：超时分支同步 <-done 被半开连接挂死")

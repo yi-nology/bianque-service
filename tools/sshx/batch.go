@@ -8,7 +8,9 @@
 //   - 定界符碰撞错误串不带 "SSH batch to %s failed" 外壳；
 //   - stdout utf-8 replace 解码（非法字节 → U+FFFD）；
 //   - 整批总墙钟 budget = min(timeout*len, 60)s——严格总预算，防慢速滴流
-//     无限续命冻结会话。
+//     无限续命冻结会话；
+//   - 超时（ErrBatchTimeout）：已收 stdout 照常切分随错误返回（部分结果可
+//     用）；stdout 缓冲滚动丢过头部（1MB 上界）→ 显式报错（段归属不可靠）。
 //
 // 既知形态：Conn 由 Dial 持有、调用方负责 Close（接口契约拆分 Dial/Batch）。
 package sshx
@@ -23,6 +25,11 @@ import (
 // BatchDelim ask-ops 固定批处理定界符（scriptx 后续传随机值，参数化入口见
 // (*Conn).Batch 的 delimiter 形参）。
 const BatchDelim = "__AIOPS_BATCH_DELIM__"
+
+// ErrBatchTimeout 整批总预算耗尽哨兵：超时路径不再丢弃已收 stdout——快照照常
+// 定界切分（不足段补 ""）随错误一起返回，供调用方回传部分结果。错误串保留
+// "timed out" 子串（消费方按子串判超时的既有口径兼容）。
+var ErrBatchTimeout = errors.New("timed out")
 
 // buildBatchScript 组装远端批处理脚本：每条命令后追加 echo DELIM，以 \n join。
 func buildBatchScript(cmds []string, delimiter string) string {
@@ -96,17 +103,35 @@ func (c *Conn) Batch(host string, cmds []string, timeout int, delimiter string) 
 		// 连接收口后由后台 reaper 回收（RunSingle 超时路径同款）——同步等
 		// <-done 会在半开连接上挂死击穿预算。
 		go func() { _ = session.Close(); <-done }()
-		runErr = errors.New("timed out")
+		runErr = ErrBatchTimeout
 	}
+	// stdout 快照一次：超时路径与正常路径共用（超时不再丢弃已收输出）。
+	stdoutSnap := utf8Replace(stdout.Bytes())
 	if runErr != nil {
-		// 不读 exit status：rc!=0 与"无 exit status 即断连"都不算错误，已收到的
-		// stdout 照常切分；仅传输层故障（Write/新建流失败等）走错误外壳。
+		// 超时：部分输出照常切分随哨兵错误返回；仅传输层故障（Write/新建流
+		// 失败等）走错误外壳。不读 exit status：rc!=0 与"无 exit status 即断
+		// 连"都不算错误，已收到的 stdout 照常切分。
+		if errors.Is(runErr, ErrBatchTimeout) {
+			outs, serr := splitBatchOut(stdoutSnap, delimiter, host, len(cmds))
+			if serr != nil {
+				return nil, fmt.Errorf("SSH batch to %s failed: %v", host, runErr)
+			}
+			return outs, fmt.Errorf("SSH batch to %s failed: %w (partial output returned)", host, runErr)
+		}
 		var exitErr *sshExitError
 		var missingErr *sshExitMissingError
 		if !errors.As(runErr, &exitErr) && !errors.As(runErr, &missingErr) {
 			return nil, fmt.Errorf("SSH batch to %s failed: %v", host, runErr)
 		}
 	}
+	// 缓冲滚动丢过头部：定界符边界已不完整，逐段归属不可靠——显式报错而非
+	// 静默错位（提示调用方用 head/tail 裁量输出）。
+	if d := stdout.Dropped(); d > 0 {
+		return nil, fmt.Errorf(
+			"SSH batch output exceeded the %dMB capture buffer (%d leading bytes dropped); "+
+				"per-command attribution is unreliable — bound each command with head/tail (host=%s)",
+			maxStreamBytes>>20, d, host)
+	}
 	// 远端 stderr 静默丢弃
-	return splitBatchOut(utf8Replace(stdout.Bytes()), delimiter, host, len(cmds))
+	return splitBatchOut(stdoutSnap, delimiter, host, len(cmds))
 }

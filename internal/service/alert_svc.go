@@ -53,10 +53,11 @@ type AlertInput struct {
 
 // AlertWebhookResult 接入结果。
 type AlertWebhookResult struct {
-	SessionID  string
-	Deduped    bool
-	Merged     bool
-	Correlated bool // 批次九十一：同拓扑键窗口内挂组进既有会话（关联降噪）
+	SessionID    string
+	Deduped      bool
+	Merged       bool
+	Correlated   bool // 批次九十一：同拓扑键窗口内挂组进既有会话（关联降噪）
+	ChangeEvents int  // 批次九十一：新建路径附带的变更关联事件数（0=无；emit 留痕用）
 }
 
 // AlertSvc 依赖：sessions 治理链入口 / bus 事件扇出；token 空=端点整体禁用。
@@ -163,7 +164,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// conf 规则表/缺省映射属隐式路由，降噪优先。变更关联附块仅新建路径携带（组首会话
 	// 已带，注入不重复）。
 	explicitChain := strings.TrimSpace(in.Labels["chain"]) != ""
-	changeCtx := s.recentChangeBlock(ctx)
+	changeCtx, changeN := s.recentChangeBlock(ctx)
 	if in.Severity != "critical" && !explicitChain {
 		if res, err := s.tryCorrelate(ctx, in, row); err != nil || res != nil {
 			return res, err
@@ -190,7 +191,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 		chainSlug = s.matchChainRoute(in)
 	}
 	if chainSlug != "" {
-		res, berr := s.tryChainSession(ctx, in, row, chainSlug, changeCtx)
+		res, berr := s.tryChainSession(ctx, in, row, chainSlug, changeCtx, changeN)
 		if res != nil {
 			return res, berr
 		}
@@ -206,7 +207,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 			return nil, err
 		}
 	}
-	res := &AlertWebhookResult{SessionID: sess.SessionID}
+	res := &AlertWebhookResult{SessionID: sess.SessionID, ChangeEvents: changeN}
 	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, model.AlertSessionCreated, in, res); err != nil {
 		return res, err
 	}
@@ -252,8 +253,8 @@ func (s *AlertSvc) matchChainRoute(in AlertInput) string {
 
 // tryChainSession 尝试建链会话（entry=chain，治理链零旁路）：链不在视图（未启用/不存在）
 // 或创建失败 → 返回 (nil, nil) 落回默认映射；成功走 backfill+emit 同主路径。changeCtx
-// 变更关联附块随输入下发（批次九十一）。
-func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug, changeCtx string) (*AlertWebhookResult, error) {
+// 变更关联附块随输入下发、changeN 计数进留痕（批次九十一）。
+func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug, changeCtx string, changeN int) (*AlertWebhookResult, error) {
 	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
 		return nil, nil
 	}
@@ -261,7 +262,7 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 	if err != nil {
 		return nil, nil
 	}
-	res := &AlertWebhookResult{SessionID: sess.SessionID}
+	res := &AlertWebhookResult{SessionID: sess.SessionID, ChangeEvents: changeN}
 	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, model.AlertSessionCreated, in, res); err != nil {
 		return res, err
 	}
@@ -325,16 +326,17 @@ const (
 // recentChangeBlock 变更关联（批次九十一，robusta「告警关联最近变更」先例）：名单内
 // webhook 事件源最近窗口的 accepted 事件摘要（时刻+源+载荷截片，logredact 后）拼为
 // 会话输入附块，供链做变更-告警归因。无名单/无命中/查询失败返回空串（增益面有损原则）。
-func (s *AlertSvc) recentChangeBlock(ctx context.Context) string {
+// 第二返回值=命中条数（emit 留痕 change_events；e2e 断言锚——输入文本认领即焚不可查）。
+func (s *AlertSvc) recentChangeBlock(ctx context.Context) (string, int) {
 	if len(s.changeSources) == 0 {
-		return ""
+		return "", 0
 	}
 	cutoff := time.Now().Add(-changeEventWindow)
 	var rows []model.WebhookEvent
 	if err := s.db.WithContext(ctx).
 		Where("source IN ? AND status=? AND created_at>?", s.changeSources, "accepted", cutoff).
 		Order("id desc").Limit(changeEventMax).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return ""
+		return "", 0
 	}
 	var b strings.Builder
 	b.WriteString("\n\n最近变更（30 分钟内 webhook 事件，供变更-告警归因参考）：")
@@ -342,7 +344,7 @@ func (s *AlertSvc) recentChangeBlock(ctx context.Context) string {
 		b.WriteString(fmt.Sprintf("\n- %s %s：%s", r.CreatedAt.Format("15:04:05"), r.Source,
 			textutil.TruncEllipsis(logredact.Redact(r.Payload), changeSnippetCap)))
 	}
-	return b.String()
+	return b.String(), len(rows)
 }
 
 // tryMerge 风暴合并窗口：同源同档（severity+host——异档语义不同、异主机不可混）达上限
@@ -460,7 +462,7 @@ func (s *AlertSvc) emit(sessionID, caseID string, in AlertInput, res *AlertWebho
 	publishEvent(s.db, s.bus, sessionID, caseID, nil, eventbus.EventAlertReceived, level, map[string]any{
 		"source": in.Source, "fingerprint": in.Fingerprint, "severity": in.Severity,
 		"title": in.Title, "session_id": res.SessionID, "deduped": res.Deduped, "merged": res.Merged,
-		"correlated": res.Correlated,
+		"correlated": res.Correlated, "change_events": res.ChangeEvents,
 	}, nil)
 }
 

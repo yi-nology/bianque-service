@@ -326,6 +326,9 @@ func TestAlertChangeContextBlock(t *testing.T) {
 	}
 	var sess model.Session
 	db.Where("session_id=?", res.SessionID).First(&sess)
+	if res.ChangeEvents != 1 {
+		t.Fatalf("变更关联计数应 1: %d", res.ChangeEvents)
+	}
 	if !strings.Contains(sess.PendingInput, "最近变更") || !strings.Contains(sess.PendingInput, "deploy-1") {
 		t.Fatalf("变更附块缺失: %.400s", sess.PendingInput)
 	}

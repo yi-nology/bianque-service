@@ -18,34 +18,34 @@ client_secret 任一 → 零行为（端点 404 语义、登录页无按钮、�
 
 ### Task 1 后端核（提交①）
 
-- [ ] conf `auth.oidc{issuer,client_id,client_secret,scopes,username_claim,auto_link,console_redirect}`
+- [x] conf `auth.oidc{issuer,client_id,client_secret,scopes,username_claim,auto_link,console_redirect}`
   + env `BQ_AUTH_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET`（e2e/密钥卫生）
-- [ ] model.User.OidcSub *string（uniqueIndex；NULL=本地账号）
-- [ ] internal/auth/oidc.go：discovery/JWKS 缓存、BeginLogin（state+nonce+PKCE S256）、
+- [x] model.User.OidcSub *string（uniqueIndex；NULL=本地账号）
+- [x] internal/auth/oidc.go：discovery/JWKS 缓存、BeginLogin（state+nonce+PKCE S256）、
   CompleteLogin（state 对账→code 换 token→RS256 验签 iss/aud/exp/nonce→claims）；
   anonymousPrefixes 加 `/api/v1/auth/oidc/`
-- [ ] UserSvc：finalizeLogin 重构抽取 + `LoginOidc`（三级账号解析）+ 单测（link 幂等/
+- [x] UserSvc：finalizeLogin 重构抽取 + `LoginOidc`（三级账号解析）+ 单测（link 幂等/
   auto_link/冲突拒）
-- [ ] oidc_test.go：httptest 假 IdP（discovery/jwks/token 内联 RSA）全链 + 坏 state/坏
+- [x] oidc_test.go：httptest 假 IdP（discovery/jwks/token 内联 RSA）全链 + 坏 state/坏
   audience 负例 → 绿 → 提交
 
 ### Task 2 IDL/handler/前端（提交②）
 
-- [ ] idl/auth.thrift `OidcStatusView`；idl/bianque.thrift 三 GET（status/login/callback，
+- [x] idl/auth.thrift `OidcStatusView`；idl/bianque.thrift 三 GET（status/login/callback，
   login/callback 返回 void——handler 直写 302，沿 mcp/oauth/callback 先例）；make idl-gen
-- [ ] handler：status→{enabled}；login→302 IdP（带 state/nonce/PKCE，client_id 入 state）；
+- [x] handler：status→{enabled}；login→302 IdP（带 state/nonce/PKCE，client_id 入 state）；
   callback→CompleteLogin→UserSvc.LoginOidc→302 `<console_redirect>?token=…`（错误→
   `?error=…`）；Deps.Oidc + run.go 装配
-- [ ] 前端：api/auth.ts `oidcStatus()`；authStore.bootstrap 截 `?token=`（入库即焚 URL）；
+- [x] 前端：api/auth.ts `oidcStatus()`；authStore.bootstrap 截 `?token=`（入库即焚 URL）；
   LoginDialog 登录 tab 增「企业账号登录（SSO）」（enabled 才渲染，window.location 跳转）
-- [ ] `make console-build` + `CGO_ENABLED=0 go build ./...` 成对 → 单测绿 → 提交
+- [x] `make console-build` + `CGO_ENABLED=0 go build ./...` 成对 → 单测绿 → 提交
 
 ### Task 3 fakeoidc + e2e A88（提交③）
 
-- [ ] cmd/fakeoidc：RSA 现场生成；/.well-known/openid-configuration、/authorize（302 回
+- [x] cmd/fakeoidc：RSA 现场生成；/.well-known/openid-configuration、/authorize（302 回
   callback 带 code，login_hint→preferred_username）、/token（PKCE S256 校验+一次性
   code→RS256 id_token）、/jwks.json
-- [ ] A88 段（`-env auth` 形态独立实例 8967 + BQ_AUTH_OIDC_* env）：status enabled→
+- [x] A88 段（`-env auth` 形态独立实例 8967 + BQ_AUTH_OIDC_* env）：status enabled→
   login 302 形态→走通 authorize→callback 302 带 token→/auth/me identity=sso-user
   role=user→二次登录同账号（bq_user 仍 1 行）→坏 state 400
-- [ ] bash -n + 全量（闪失归属核查）→ 提交；记忆同步
+- [x] bash -n + 全量（闪失归属核查）→ 提交；记忆同步

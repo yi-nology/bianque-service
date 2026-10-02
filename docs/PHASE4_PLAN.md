@@ -2,7 +2,8 @@
 
 > **执行方式**：每批次启动时按 `docs/superpowers/plans/` 惯例出各自的细节实施计划
 > （逐任务 TDD），再按 superpowers:subagent-driven-development 或 executing-plans 执行。
-> 本文件是批次分解与设计定向，编号撞车顺延（先例：批次八十八）。
+> 本文件是批次分解与设计定向，编号撞车顺延（先例：批次八十八；2026-10-02 实况：原规划
+批次九十三（团队/工作区作用域）被 IM 通道 DB 化占用，团队作用域随 OIDC 顺延重排）。
 
 **Goal**：补齐 `docs/OPEN_SOURCE_GAP_20261002.md` 全部差距（除 RAG 深度 G13——2026-10-02
 用户拍板「再等下」），让扁鹊从「纯诊断 Agent」补全为「带底盘、可交付企业的运维平台」。
@@ -77,7 +78,9 @@ netguard 拒内网元数据地址；obs-ops 技能被命中。
 **依赖**：无（九十三的软前置——身份源，但本地用户也能进团队，可并行）。
 **体量**：1 会话。
 
-## 批次九十三 · 团队/工作区作用域（G2b）
+## 批次九十四 · 团队/工作区作用域（G2b）
+
+> 编号注：原排批次九十三；IM 通道 DB 化（并行会话）先占九十三，本批顺延九十四。
 
 **目标**：org 面最小可用：团队表+资源作用域+凭证三档，多团队互不可见。
 
@@ -93,7 +96,20 @@ netguard 拒内网元数据地址；obs-ops 技能被命中。
 
 **依赖**：九十二软依赖。**体量**：1~2 会话（表+中间件+前端+越权审计）。
 
-## 批次九十四 · 修复半闭环（G3）
+## 批次九十五 · 修复半闭环（G3）
+
+> 编号注：原排九十四，顺延九十五（A92/A93/A94 段号已占）。
+
+**进度（2026-10-02 一阶段已落地）**：受审变更执行通道三仓一体——ask-ops
+run_approved_command(_s) + 执行凭据（approve-what-you-execute）+ 执行器分流 +
+remediation_executed 事件 + hub 编目变更块（changes/*.yaml + provides_changes +
+validator 第 6 层）+ approval.curated_only 站点收紧门（设计稿
+docs/superpowers/specs/2026-10-02-approved-change-channel-design.md，e2e A89 在套）。
+原规划子项裁撤/挂账说明：技能 frontmatter `remediation: true` 标记由 `provides_changes`
+编目体系取代（更强：参数化+模板固化）；decide `auto_execute` 语义未引入（现行语义本就是
+批准即执行，PHASE4 草案的 checkbox 是另一语义，若做属「批准不执行」分支，二阶段另议）。
+**二阶段挂账**：post-verify 接批次九十 datasources 查询（指标恢复确认→needs_review）、
+告警 callback remediation 字段回推、审批卡前端「未编目」标记与编目出处展示。
 
 **目标**：审批通过→受限自动执行→事后验证→回写，全程零审批旁路。
 
@@ -224,5 +240,6 @@ botkube 教训）。
 九十六(评测) / 九十七(MCP Server) / 九十八(GitOps+fork) / 一百(注册表)：独立，任意插排
 ```
 
-P0 三条=九十、九十一、九十二、九十三、九十四（前五批），建议按编号顺序推进；
-P1=九十五~九十八；P2=九十九~一百。
+P0 三条=九十~九十四（前五批，已全数落地）；P1=九十五~九十八；P2=九十九~一百。
+实际编号映射：九十遥测/九十一告警关联/九十二 OIDC/九十三 IM 通道 DB 化（并行会话）/
+九十四 团队作用域/九十五 修复半闭环（待做）。

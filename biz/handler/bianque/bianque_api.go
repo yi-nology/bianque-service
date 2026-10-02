@@ -2571,12 +2571,16 @@ func SaveMemorySubjectNotes(ctx context.Context, c *app.RequestContext) {
 // ListImChannels .
 // @router /api/v1/im/channels [GET]
 func ListImChannels(ctx context.Context, c *app.RequestContext) {
-	items := deps.IM.Channels()
+	items, err := deps.IM.Channels(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
 	resp := &im.ImChannelsView{Items: make([]*im.ImChannelStatusView, 0, len(items))}
 	for _, ch := range items {
 		resp.Items = append(resp.Items, &im.ImChannelStatusView{
-			ID: ch.ID, Kind: ch.Kind, Running: ch.Running,
-			Entry: ch.Defaults.Entry, Host: ch.Defaults.Host, Expert: ch.Defaults.Expert,
+			ID: ch.Slug, Kind: ch.Kind, Running: ch.Running,
+			Entry: ch.Entry, Host: ch.Host, Expert: ch.Expert,
 		})
 	}
 	c.JSON(consts.StatusOK, resp)

@@ -120,6 +120,14 @@ const (
 	EventCredentialTested  = "credential_tested"
 	EventCredentialsStaged = "credentials_staged"
 
+	// IM 通道审计事件（批次九十三 DB 化）：通道 CRUD/启停/测试留痕（bq_event，
+	// 经 /api/v1/audit?type=im_channel_ 前缀过滤可见；credentials 同款纪律）。
+	EventImChannelCreated = "im_channel_created"
+	EventImChannelUpdated = "im_channel_updated"
+	EventImChannelDeleted = "im_channel_deleted"
+	EventImChannelToggled = "im_channel_toggled"
+	EventImChannelTested  = "im_channel_tested"
+
 	// 自动化审计事件（spec 2026-09-11-automation）：规则 CRUD/启停/触发留痕（bq_event，
 	// 经 /api/v1/audit?type=automation_ 前缀过滤可见）。
 	EventAutomationCreated   = "automation_created"

@@ -1,7 +1,7 @@
 // im_svc.go — IM 入站平面服务层（批次八十二）：SessionAPI 适配（SessionSvc 的
 // 进程内桥——不走 HTTP，IM 轮次与控制台共享同一调度/审批/观测面）+ 管理面
-//（通道状态/绑定列表/回环注入与回执）。批次八十五群聊平面：适配器增附件变体
-//（先存后绑复用附件面），回环注入增群态（chat_type/chat_id/sender/附件名）。
+// （通道状态/绑定列表/回环注入与回执）。批次八十五群聊平面：适配器增附件变体
+// （先存后绑复用附件面），回环注入增群态（chat_type/chat_id/sender/附件名）。
 package service
 
 import (
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/im"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -105,24 +107,33 @@ func NewSessionAPI(sessions *SessionSvc, db *gorm.DB, atts *AttachmentSvc) im.Se
 	return &sessionAPIAdapter{sessions: sessions, db: db, atts: atts}
 }
 
-// ImSvc 管理面（handler 消费）：通道状态/绑定/回环。
+// ImSvc 管理面（handler 消费）：通道状态/绑定/回环 + 通道配置 CRUD（批次九十三
+// DB 化，CRUD 在 im_channel_svc.go）。
 type ImSvc struct {
 	db      *gorm.DB
 	manager *im.Manager
 	loop    *im.LoopbackChannel
+	creds   *credentials.Store // 通道凭证引用解密（批次九十三）
+	bus     *eventbus.Bus      // 审计事件
+	// resync 期望态对账闭包（组合根注入——DesiredSpecs+Manager.Resync 缝合在
+	// run.go，闭包持 rootCtx；写路径每次调用，动态生效）。
+	resync func() error
 }
 
-// NewImSvc 构造（manager/loop 可为 nil=未装配，端点回 503 语义错误）。
-func NewImSvc(db *gorm.DB, manager *im.Manager, loop *im.LoopbackChannel) *ImSvc {
-	return &ImSvc{db: db, manager: manager, loop: loop}
+// NewImSvc 构造（manager/loop/creds 可为 nil=未装配，相应面回 503 语义错误）。
+func NewImSvc(db *gorm.DB, manager *im.Manager, loop *im.LoopbackChannel, creds *credentials.Store, bus *eventbus.Bus) *ImSvc {
+	return &ImSvc{db: db, manager: manager, loop: loop, creds: creds, bus: bus}
 }
 
-// Channels 通道状态列表。
-func (s *ImSvc) Channels() []im.ChannelStatus {
-	if s.manager == nil {
-		return []im.ChannelStatus{}
+// SetResync 注入对账闭包（组合根装配：DesiredSpecs → Manager.Resync）。
+func (s *ImSvc) SetResync(fn func() error) { s.resync = fn }
+
+// ResyncNow 手动触发一次期望态对账（启动 seed 后首拉；写路径经 apply 自动触发）。
+func (s *ImSvc) ResyncNow() error {
+	if s.resync == nil {
+		return nil
 	}
-	return s.manager.Statuses()
+	return s.resync()
 }
 
 // Bindings 绑定列表。

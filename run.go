@@ -1074,13 +1074,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
 	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
-	// IM 入站通道平面（批次八十二，对标 Octop gateway「出站连接型」）：回环通道
-	//（im.loopback / BQ_IM_LOOPBACK=1）+ 配置通道（im.channels；kind 无实现的跳过并
-	// 显形——飞书 WS 通道待依赖放行后接入，平面已按其形态预留）。装包≠开洞：全空
-	// 时不拉起平面。
+	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化）：回环调试件走
+	// conf/env 装配（BQ_IM_LOOPBACK=1），真实通道（lark）以 bq_im_channel 表单源——
+	// 启动时 yaml im.channels 一次性幂等 seed（env 凭证顺手密封搬家），控制台 IM 页
+	// 增删改启停，写后 Resync 动态生效。装包≠开洞：全空时不拉起平面。
 	var imLoop *im.LoopbackChannel
 	var imMgr *im.Manager
-	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(cfg.IM.Channels) > 0 {
+	imSvc := service.NewImSvc(db, nil, nil, credStore, bus)
+	imDBRows, _ := repo.ListImChannels(rootCtx, db)
+	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(cfg.IM.Channels) > 0 || len(imDBRows) > 0 {
 		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db, attSvc))
 		if cfg.IM.Loopback {
 			imLoop = im.NewLoopback("loopback")
@@ -1093,28 +1095,36 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			imMgr.Register(imLoopM, im.ChannelDefaults{Entry: "incident", Host: "localhost", GroupRouting: "member"})
 			log.Infof("IM 回环通道（member 档）已启用：通道 loopback-m")
 		}
+		imSvc = service.NewImSvc(db, imMgr, imLoop, credStore, bus)
 		for _, imch := range cfg.IM.Channels {
-			if !imch.Enabled {
-				continue
-			}
 			switch imch.Kind {
-			case "lark":
-				// 批次九十三过渡形态（服务层 DB 化装配落地前，env 引用就地展开保语义）。
-				imMgr.Register(im.NewLarkChannel(imch.ID, os.Getenv(imch.AppIDEnv), os.Getenv(imch.AppSecretEnv)), im.ChannelDefaults{
-					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
-					GroupRouting: imch.GroupRouting,
-				})
-				log.Infof("IM 飞书通道已装配: %s（WS 长连接；凭证 %s/%s；群路由 %s）",
-					imch.ID, imch.AppIDEnv, imch.AppSecretEnv, imch.GroupRouting)
 			case "loopback":
+				if !imch.Enabled {
+					continue
+				}
 				imMgr.Register(im.NewLoopback(imch.ID), im.ChannelDefaults{
 					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
 					GroupRouting: imch.GroupRouting,
 				})
 				log.Infof("IM 回环通道（配置驱动）已装配: %s（群路由 %s）", imch.ID, imch.GroupRouting)
 			default:
-				log.Warnf("IM 通道 %s（kind=%s）暂无实现，跳过", imch.ID, imch.Kind)
+				// lark 等真实通道走 DB seed+Resync（下方）；其余 kind 由 DesiredSpecs
+				// 以占位失败通道显形，不再 conf 直装配（批次九十三）。
 			}
+		}
+		imSvc.SetResync(func() error {
+			specs, err := imSvc.DesiredSpecs(rootCtx)
+			if err != nil {
+				return err
+			}
+			imMgr.Resync(rootCtx, specs)
+			return nil
+		})
+		if len(cfg.IM.Channels) > 0 {
+			imSvc.SyncFromConf(rootCtx, cfg.IM.Channels) // yaml 一次性 seed（幂等）
+		}
+		if err := imSvc.ResyncNow(); err != nil {
+			log.Errorf("IM 通道首拉对账失败: %v", err)
 		}
 		app.GoBackground("im-channels", func(ctx context.Context) {
 			if err := imMgr.Run(ctx); err != nil && ctx.Err() == nil {
@@ -1129,7 +1139,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
 		Memory:      memorySvc,
-		IM:          service.NewImSvc(db, imMgr, imLoop),
+		IM:          imSvc,
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,

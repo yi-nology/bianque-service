@@ -85,27 +85,14 @@ wait_approval() { # $1=sid $2=超时秒 → pending approval_id（空=未生成�
   echo ""
 }
 
-steps_of() { curl -s -m 5 "$BASE/api/v1/sessions/$1" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-for s in d['steps']: print(s['agent_slug'],s['status'])
-" 2>/dev/null; }
+steps_of() { curl -s -m 5 "$BASE/api/v1/sessions/$1" | "$JX_BIN" steps 2>/dev/null; }
 
 # jget 按点分路径提取 JSON 字段（data.session_id；key[n]/[n] 数组下标；失败/缺失输出
 # 空串）。值输出与原 inline python3 print(d) 同语义（bool=True/False、数字原样、
 # dict/list 同 repr）——断言按原字面量匹配，勿改成 JSON 形态。批次三十二收敛 ~75 处提取样板。
 jget() { # $1=点分路径
-  python3 -c "
-import sys,json,re
-d=json.load(sys.stdin)
-for k in '$1'.split('.'):
-    m=re.match(r'^([A-Za-z_]*)\[(\d+)\]$',k)
-    if m:
-        d=(d[m.group(1)] if m.group(1) else d)[int(m.group(2))]
-    else:
-        d=(d or {}).get(k)
-print('' if d is None else d)
-" 2>/dev/null; }
+  "$JX_BIN" get "$1" 2>/dev/null
+}
 
 # create_session 建会话单源（三件套 + EXTRA 附加字段；input 经 json.dumps 安全转义，
 # 规避手写 JSON 字面量的引号炸弹）。EXTRA 为顶层附加字段 JSON 对象字面量（如
@@ -114,12 +101,7 @@ create_session() { # $1=输入 $2=entry(缺省 incident) $3=host(缺省 localhos
   # ${3-}（非 ${3:-}）：显式空串要放行——目标反问（TG 段）靠空 host 触发；${var:-word}
   # 会把空串也替换成缺省值，是「传了空 host 却发出 localhost」陷阱的根源（批次实弹在案）。
   local body
-  body=$(python3 -c "
-import json,sys
-b={'entry':sys.argv[2],'input':sys.argv[1],'host':sys.argv[3]}
-if sys.argv[4]:
-    b.update(json.loads('{'+sys.argv[4]+'}'))
-print(json.dumps(b,ensure_ascii=False))" "$1" "${2-incident}" "${3-localhost}" "${4-}")
+  body=$("$JX_BIN" body "$1" "${2-incident}" "${3-localhost}" "${4-}")
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d "$body" | jget "data.session_id"
 }
 
@@ -207,6 +189,10 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
   [ -n "$1" ] && export "$1"
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
+  # jx：JSON 提取/构建辅助（本脚本内联 python3 的 Go 替身；输出形态语义对齐
+  # 原 python print——断言按字面量 grep，改输出形态=改断言契约）
+  JX_BIN="$(mktemp -d)/jx"; export JX_BIN
+  go build -o "$JX_BIN" ./cmd/jx || { echo "jx build 失败"; exit 1; }
   ("./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
   wait_health "$BASE" 20 && pass "服务健康" || fail "服务健康"
 }
@@ -322,7 +308,7 @@ say "A21 API 错误路径"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident"}')" = "400" ] && pass "A21 缺 input 400" || fail "A21 缺 input 应为 400"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"x","host":"bad host;rm -rf /"}')" = "400" ] && pass "A21 非法 host 400" || fail "A21 非法 host 应为 400"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"hack","input":"x"}')" = "400" ] && pass "A21 非法 entry 400" || fail "A21 非法 entry 应为 400"
-BIG_JSON=$(python3 -c "print('{\"entry\":\"incident\",\"input\":\"' + 'A'*9000 + '\"}')")
+BIG_JSON="{\"entry\":\"incident\",\"input\":$(printf 'A%.0s' $(seq 1 9000))\"}"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d "$BIG_JSON")" = "400" ] && pass "A21 超长 input 400" || fail "A21 超长 input 应为 400"
 
 # A22 取消会话（waiting_approval → cancelled；审批单同步取消、零执行）
@@ -389,11 +375,7 @@ pkill -f "$E2E_BIN -env auth" 2>/dev/null
 # ── P 平台化插拔（spec 2026-09-10）：零编译插拔验收闭环 ──
 say "P 平台化插拔"
 
-experts_of() { curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-print(len(d['experts']), ','.join(e['slug'] for e in d['experts']))
-" 2>/dev/null; }
+experts_of() { curl -s -m 5 "$BASE/api/v1/experts" | "$JX_BIN" experts 2>/dev/null; }
 
 # P1 名册 + 基座锁（名册含 oo 归化员工/k8s-health（并入 os-basics），随 dev 树伸缩；下限=基座 23）
 P1=$(experts_of)
@@ -451,7 +433,7 @@ rm -rf "$E2E_EXPERTS"/demo-k8s
 curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}' > /dev/null
 experts_of | grep -q "specialists/demo-k8s" && fail "P5 删包后仍在名册" || pass "P5 删包后名册移除"
 # P6 技能挂摘（页面运行时组合）：覆盖生效→名册 overridden→非法技能 400→reset 回基座
-SK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["log-analyzer-diag","diagnosis-sop"]}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
+SK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["log-analyzer-diag","diagnosis-sop"]}' | "$JX_BIN" getm data.overridden len:data.skills 2>/dev/null)
 [ "$SK" = "True 2" ] && pass "P6 技能挂摘覆盖生效（2 技能 overridden）" || fail "P6 挂摘异常: $SK"
 OV=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
 import sys,json
@@ -460,7 +442,7 @@ print(','.join(e['slug'] for e in d['experts'] if e['overridden']))" 2>/dev/null
 echo "$OV" | grep -q "workflow/log-analysis" && pass "P6 名册 overridden 标记" || fail "P6 名册缺覆盖标记"
 CODES=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["不存在"]}')
 [ "$CODES" = "400" ] && pass "P6 非法技能 400" || fail "P6 非法技能应 400（实际 ${CODES}）"
-RS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","reset":true}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['overridden'],len(d['skills']))" 2>/dev/null)
+RS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","reset":true}' | "$JX_BIN" getm data.overridden len:data.skills 2>/dev/null)
 [ "$RS" = "False 1" ] && pass "P6 reset 回文件基座" || fail "P6 reset 异常: $RS"
 # P7 编排链数据化（包声明诊断链）：拷链包→重载→路由到链→步骤执行→删包消失
 mkdir -p "$E2E_EXPERTS"/demo-k8s/demo
@@ -524,7 +506,7 @@ SKN_N=$(echo "$SKN" | cut -d' ' -f1)
 [ "${SKN_N:-0}" -ge 6 ] && pass "P8 技能名册≥6 (${SKN_N})" || fail "P8 名册异常: $SKN"
 echo "$SKN" | grep -q "security-ssh-attack" && pass "P8 on_demand 标记（security-ssh-attack）" || fail "P8 缺 on_demand 标记"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills/mode" -d '{"name":"security-ssh-attack","mode":"static"}' | grep -q '"mode":"static"' && pass "P8 mode 切换受理" || fail "P8 mode 切换失败"
-BODY=$(curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['data']['body']))" 2>/dev/null)
+BODY=$(curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | "$JX_BIN" get len:data.body 2>/dev/null)
 [ "$BODY" -ge 10 ] && pass "P8 正文查看（${BODY} 字符）" || fail "P8 正文查看异常: $BODY"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/skills/content" -d '{"name":"security-ssh-attack","body":"# 检测方法论\n\ne2e 编辑标记 P8-MARK"}' | grep -q P8-MARK && pass "P8 正文保存受理" || fail "P8 正文保存失败"
 curl -s -m 5 "$BASE/api/v1/skills/content?name=security-ssh-attack" | grep -q "P8-MARK" && pass "P8 保存后读取可见" || fail "P8 保存后读取缺失"
@@ -542,7 +524,7 @@ d=json.load(sys.stdin)['data']
 print(len(d['servers']), ','.join(s['name'] for s in d['servers'] if s['granted_by']))" 2>/dev/null)
 echo "$MCPC" | grep -q "ask-ops" && pass "P8 MCP 清单+授予关系（${MCPC}）" || fail "P8 MCP 清单异常: $MCPC"
 # P8+ MCP 运行时启停（禁用=派发工具不可见；conf 层硬关不可运行时启用）
-MCPT=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ask-ops","enabled":false}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['enabled'])" 2>/dev/null)
+MCPT=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ask-ops","enabled":false}' | "$JX_BIN" get data.enabled 2>/dev/null)
 [ "$MCPT" = "False" ] && pass "P8+ ask-ops 运行时禁用受理" || fail "P8+ 禁用失败: ${MCPT}"
 OV=$(curl -s -m 5 "$BASE/api/v1/mcp" | python3 -c "
 import sys,json
@@ -1076,7 +1058,7 @@ curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && fail "P21 �
 # A28 自动化（spec 2026-09-11-automation §10）：定时规则到点自动创建会话，全链复用
 say "A28 自动化"
 # 预览：未来 5 次 + 秒级 6 字段拒绝
-PV=$(curl -s -m 5 "$BASE/api/v1/automations/preview?expr=0%209%20%2A%20%2A%20%2A" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['data']['times']))" 2>/dev/null)
+PV=$(curl -s -m 5 "$BASE/api/v1/automations/preview?expr=0%209%20%2A%20%2A%20%2A" | "$JX_BIN" count data.times 2>/dev/null)
 [ "$PV" = "5" ] && pass "A28 cron 预览未来 5 次" || fail "A28 预览异常: $PV"
 curl -s -m 5 "$BASE/api/v1/automations/preview?expr=%2A%20%2A%20%2A%20%2A%20%2A%20%2A" | grep -q '"code":400' && pass "A28 秒级 6 字段拒绝" || fail "A28 秒级应 400"
 # 周期触发：@every 3s，8s 内应 ≥2 拍且每拍建会话
@@ -1131,7 +1113,7 @@ done
 [ "$OS" = "completed 1" ] && pass "A28 一次性触发后完结" || fail "A28 一次性异常: $OS"
 # 删除：规则消失、历史保留可查
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d '{"automation_id":"'$OID'"}' > /dev/null
-HR=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$OID" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['data']['runs']))" 2>/dev/null)
+HR=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$OID" | "$JX_BIN" count data.runs 2>/dev/null)
 [ "${HR:-0}" -ge 1 ] && pass "A28 删除后历史保留" || fail "A28 历史应保留: $HR"
 # 审计留痕
 curl -s -m 5 "$BASE/api/v1/audit?type_prefix=automation_&limit=20" | grep -q 'automation_fired' && pass "A28 审计 automation_* 落库" || fail "A28 审计缺失"
@@ -1205,7 +1187,7 @@ assert d["mock"] is True, d
 assert d["name"], d
 assert d["content"].startswith("---"), d["content"][:30]
 ' && pass "A32 mock 草稿形态正确" || fail "A32 草稿形态异常"
-SKILL_NAME=$(echo "$DRAFT_JSON" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["name"])' 2>/dev/null)
+SKILL_NAME=$(echo "$DRAFT_JSON" | "$JX_BIN" get data.name 2>/dev/null)
 # 退化守卫：distill 返回异常时 SKILL_NAME 为空——不设防会污染后续名册/正文/防重断言的语义
 [ -n "$SKILL_NAME" ] || fail "A32 草稿名为空（distill 返回异常）"
 # 入库（content 含 frontmatter 换行 → python 组包；BASE 走 argv 避免引号嵌套）
@@ -1585,7 +1567,7 @@ for i in 0 1 2; do
     -d "{\"source\":\"alertmanager\",\"fingerprint\":\"e2e-fp-storm-$i\",\"severity\":\"warning\",\"title\":\"风暴告警 $i\",\"labels\":{\"host\":\"localhost\"},\"starts_at\":\"2026-09-14T12:0$i:00Z\"}" > /dev/null
 done
 A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d '{"source":"alertmanager","fingerprint":"e2e-fp-storm-3","severity":"warning","title":"风暴告警 3","labels":{"host":"localhost"},"starts_at":"2026-09-14T12:03:00Z"}')
-[ "$(echo "$A55_RES" | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['merged'])")" = "True" ] \
+[ "$(echo "$A55_RES" | "$JX_BIN" get data.merged)" = "True" ] \
   && pass "A55 超限并入既有会话" || fail "A55 合并窗口未生效"
 
 say "A56 告警 webhook：错误 token 403"

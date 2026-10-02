@@ -249,6 +249,20 @@ func readStdin() val {
 	return v
 }
 
+// evalPath 带前缀的路径求值：len:<path> 打印数组长度；裸路径走 pyPrint。
+func evalPath(root val, path string) string {
+	if strings.HasPrefix(path, "len:") {
+		switch l := nav(root, strings.TrimPrefix(path, "len:")); l.kind {
+		case 'a':
+			return strconv.Itoa(len(l.arr))
+		case 's':
+			return strconv.Itoa(len([]rune(l.str))) // python len(str)=字符数
+		}
+		return "0"
+	}
+	return pyPrint(nav(root, path))
+}
+
 func die(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "jx: "+format+"\n", a...)
 	os.Exit(2)
@@ -263,7 +277,31 @@ func main() {
 		if len(os.Args) < 3 {
 			die("get <path>")
 		}
-		fmt.Println(pyPrint(nav(readStdin(), os.Args[2])))
+		fmt.Println(evalPath(readStdin(), os.Args[2]))
+	case "getm":
+		if len(os.Args) < 3 {
+			die("getm <path>…（多值空格分隔，python print(a, b) 语义）")
+		}
+		root := readStdin()
+		parts := make([]string, 0, len(os.Args)-2)
+		for _, path := range os.Args[2:] {
+			parts = append(parts, evalPath(root, path))
+		}
+		fmt.Println(strings.Join(parts, " "))
+	case "joinstr":
+		if len(os.Args) < 4 {
+			die("joinstr <path> <sep>（字符串数组连接）")
+		}
+		list := nav(readStdin(), os.Args[2])
+		parts := []string{}
+		if list.kind == 'a' {
+			for _, e := range list.arr {
+				if e.kind == 's' {
+					parts = append(parts, e.str)
+				}
+			}
+		}
+		fmt.Println(strings.Join(parts, os.Args[3]))
 	case "count":
 		if len(os.Args) < 3 {
 			die("count <path> [k=v…]")

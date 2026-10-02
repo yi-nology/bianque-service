@@ -3,6 +3,50 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-02 · 批次九十五 · 受审变更执行通道 + hub「诊断+处方+受审执行」（修复半闭环 G3 一阶段）
+
+> 编号注：原排九十四，顺延九十五（批次九十四被团队/工作区作用域占用，PHASE4_PLAN 已对齐）。
+
+设计稿：docs/superpowers/specs/2026-10-02-approved-change-channel-design.md。三仓一体：
+tools（执行层）/ 主仓（裁决层）/ hub（声明层）。
+
+### Added
+- **ask-ops 受审变更命令对**（tools）：`run_approved_command`/`run_approved_commands`（对称
+  readonly 对）——门=平台审批签发的执行凭据（HMAC token 绑定命令原文 sha256/host/nonce/
+  短时效，approve-what-you-execute：批准后改写任何字节即拒）；灾难正则恒拒（rm -rf /、
+  mkfs、裸设备 dd/wipefs、fork 炸弹——与审批正交）；结构层拒命令替换/控制字符、放行
+  管道重定向（审批文本即执行文本）；变更预算放开只读面 60s 硬顶（单命令缺省 120s 钳
+  5-600s、整批 ≤900s，sshx BatchBudgetCap/BatchLocalStatusBudget）；全路径 JSONL 审计；
+  工具不进任何缺省 allow 白名单，无凭据调用返回指路审批流信封。
+- **执行凭据两分离**（主仓）：既有核销凭据（审批行字段可重推导+原子 CAS）不动；新增
+  派发时现签的执行凭据（approval_exec_token.go：payload=approvalID|caseID|cmdHash|host|
+  nonce|expiresAt，同 BQ_APPROVAL_SECRET 密钥，只传工具不落库明文）。组合根预生成
+  standalone 随机密钥并同源注入 ask-ops 子进程 env（此前随机密钥只在新 ApprovalSvc 内部，
+  子进程无从知晓）。契约单源=tools/docs/contracts/approval-token.md（golden vector 双侧
+  测试钉死）。
+- **执行器分流**（scheduler）：executeAndVerify 经 buildExecutor 优先 ask-ops 受审通道
+  （每步一张执行凭据，RealRun 逐步骨架不变、结果译回 shellResult 契约），工具不可用
+  回退 terminal-assistant shell_execute 既有路径；新事件 `remediation_executed`（执行器/
+  change_ref/步骤数汇总——修复闭环锚点）。
+- **编目变更块**（hub+主仓）：`<包>/changes/<slug>.yaml`（命令模板+params+request_type/
+  risk/rollback），专家处方 `recommendation.change_ref+change_params` 引用——LLM 只能给
+  参数，命令本体由编目模板固定（agents.ChangeDef.Render 单点渲染，planHash/审批卡/执行
+  凭据全以渲染后命令计）；SKILL.md frontmatter 开放键 `provides_changes`；站点收紧开关
+  `approval.curated_only`（true=仅编目处方可执行）。装包≠开洞对齐：变更块缺省惰性。
+  首批参考件：db-ops `pg-kill-idle-backend`、os-basics `sysctl-kv-tune`（hub 0.2.2/1.3.2
+  已同步 seed）。hub validator 第 6 层：slug 跨包唯一/契约门/模板结构层快检/引用闭包。
+- **PACK_GUIDE §4.2.5** 变更块契约成文；hub CONTRIBUTING 硬规则 10（变更块纪律）。
+
+### Changed
+- 报告协议 Rec 增 `change_ref`/`change_params`/`curated_risk`（编目声明风险档为引擎基线
+  下限，LLM 评估仍只升不降）；request_type 在编目处方下取编目声明（编目是权威）。
+- ask-ops 十二→十四工具（manifest/selfcheck/描述指纹表同步）。
+
+### e2e
+- A16 增量断言：执行回执 remediation_executed executor=ask-ops/run_approved_command；
+  新段 A89：编目渲染（审批单 plan_report 断言渲染后 steps/request_type）+ 变更块随包
+  落盘 + 工具清单含受审对 + 取消路径零执行（deny-by-default 无旁路）。
+
 ## [Phase④] - 2026-10-02 · 批次九十三 · IM 通道配置 DB 化（控制台可管 + 动态生效）
 
 ### Added

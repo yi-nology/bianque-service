@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -104,5 +106,114 @@ func TestNMSDefaultStatusAndToken(t *testing.T) {
 	if !strings.Contains(txt, `"dat":[]`) || gotAuth != "Bearer nms-tok" ||
 		gotPath != "/api/n9e/v1/alert-cur-events?status=firing" {
 		t.Fatalf("夜莺默认 firing+token 错: path=%s auth=%q out=%s", gotPath, gotAuth, txt)
+	}
+}
+
+// 批次九十：loki_query_range——query 转义+limit/since 缺省+token 头；start/end 纳秒窗≈1h。
+func TestLokiQueryRange(t *testing.T) {
+	var gotPath, gotAuth string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth = r.URL.RequestURI(), r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"streams","result":[]}}`))
+	}))
+	defer upstream.Close()
+	dir := t.TempDir()
+	cfg := "datasources:\n  loki:\n    url: " + upstream.URL + "\n    token: lk-tok\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+	res, herr := makeLokiHandler()(context.Background(), callReq("loki_query_range",
+		map[string]any{"query": `{job="varlogs"} |= "OOMKill"`, "limit": float64(10)}))
+	txt := textOf(t, res, herr)
+	if !strings.Contains(txt, `"resultType"`) {
+		t.Fatalf("应透传上游 JSON: %s", txt)
+	}
+	if !strings.HasPrefix(gotPath, `/loki/api/v1/query_range?query=%7Bjob%3D%22varlogs%22%7D+%7C%3D+%22OOMKill%22&limit=10&start=`) {
+		t.Fatalf("查询路径错: %s", gotPath)
+	}
+	if gotAuth != "Bearer lk-tok" {
+		t.Fatalf("token 未带上: %q", gotAuth)
+	}
+	var start, end int64
+	i := strings.Index(gotPath, "&start=")
+	j := strings.Index(gotPath, "&end=")
+	if i < 0 || j < 0 {
+		t.Fatalf("缺 start/end: %s", gotPath)
+	}
+	start, _ = strconv.ParseInt(gotPath[i+7:j], 10, 64)
+	end, _ = strconv.ParseInt(gotPath[j+5:], 10, 64)
+	if d := time.Duration(end - start); d < 55*time.Minute || d > 65*time.Minute {
+		t.Fatalf("缺省窗应≈1h: %v", d)
+	}
+}
+
+func TestLokiLabels(t *testing.T) {
+	var gotPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.RequestURI()
+		_, _ = w.Write([]byte(`{"status":"success","data":["job","host"]}`))
+	}))
+	defer upstream.Close()
+	dir := t.TempDir()
+	cfg := "datasources:\n  loki:\n    url: " + upstream.URL + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+	res, herr := makeLokiLabelsHandler()(context.Background(), callReq("loki_labels", nil))
+	txt := textOf(t, res, herr)
+	if gotPath != "/loki/api/v1/labels" || !strings.Contains(txt, `"host"`) {
+		t.Fatalf("labels 路径/透传错: path=%s out=%s", gotPath, txt)
+	}
+}
+
+// 批次九十：es_search——URI search 无 body；index/size/sort 组装与 `..` 消毒。
+func TestESSearch(t *testing.T) {
+	var gotPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.RequestURI()
+		_, _ = w.Write([]byte(`{"took":1,"hits":{"total":{"value":0},"hits":[]}}`))
+	}))
+	defer upstream.Close()
+	dir := t.TempDir()
+	cfg := "datasources:\n  elastic:\n    url: " + upstream.URL + "\n    token: es-tok\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+	res, herr := makeESHandler()(context.Background(), callReq("es_search", map[string]any{
+		"q": "status:500", "index": "../secret", "size": float64(10), "sort": "@timestamp:desc"}))
+	txt := textOf(t, res, herr)
+	if !strings.Contains(txt, `"hits"`) {
+		t.Fatalf("应透传上游 JSON: %s", txt)
+	}
+	if gotPath != "/secret/_search?q=status%3A500&size=10&sort=%40timestamp%3Adesc" {
+		t.Fatalf("URI search 组装/消毒错: %s", gotPath)
+	}
+	// 缺 index → _all；size 非法回退 50
+	res, herr = makeESHandler()(context.Background(), callReq("es_search", map[string]any{"q": "up"}))
+	if _, herr = res, herr; herr != nil {
+		t.Fatal(herr)
+	}
+	if tc := res.Content[0].(mcp.TextContent); !strings.Contains(tc.Text, `"hits"`) || gotPath != "/_all/_search?q=up&size=50" {
+		t.Fatalf("缺省 index/size 错: path=%s", gotPath)
+	}
+}
+
+// 批次九十：ConfiguredSources 自检面——配置了哪些源如实报，未配置=空。
+func TestConfiguredSources(t *testing.T) {
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(t.TempDir(), "absent.yaml"))
+	if got := ConfiguredSources(); len(got) != 0 {
+		t.Fatalf("未配置应空: %v", got)
+	}
+	dir := t.TempDir()
+	cfg := "datasources:\n  loki:\n    url: http://loki:3100\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+	if got := ConfiguredSources(); len(got) != 1 || got[0] != "loki" {
+		t.Fatalf("应只报 loki: %v", got)
 	}
 }

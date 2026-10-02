@@ -30,3 +30,29 @@ func TestRenderDatasourcesYAML(t *testing.T) {
 		t.Fatal("全空字段应拒绝（至少一个数据源地址）")
 	}
 }
+
+// 批次九十：Loki/ES 源渲染——两段物化、token 带出、缺 token 的段省略 token 行。
+func TestRenderDatasourcesLokiElastic(t *testing.T) {
+	out, err := renderDatasourcesYAML("obs", map[string]string{
+		"prometheus_url": "http://prom:9090",
+		"loki_url":       "http://loki:3100",
+		"loki_token":     "lk-tok",
+		"es_url":         "http://es:9200",
+	}, "/staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"loki:", "url: http://loki:3100", "token: lk-tok", "elastic:", "url: http://es:9200"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("输出缺 %q:\n%s", want, out)
+		}
+	}
+	// es 填了地址没填 token：合法匿名，token 行省略且不出孤儿行
+	if strings.Contains(out, "es_token") {
+		t.Fatalf("未填 token 不应物化:\n%s", out)
+	}
+	// 只填 loki_url 一项也应合法（五源任一非空即可）
+	if _, err := renderDatasourcesYAML("loki-only", map[string]string{"loki_url": "http://loki:3100"}, "/staging"); err != nil {
+		t.Fatalf("仅 Loki 源应合法: %v", err)
+	}
+}

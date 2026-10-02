@@ -15,7 +15,7 @@
 //	body <input> [entry] [host] [extra]  组装会话建主体（EXTRA 为顶层附加 JSON 段）
 //	obj k=v…                JSON 对象构建（v 支持 @file 内联文件全文）
 //	now [+24h]              UTC RFC3339（微秒 +00:00，对齐 datetime.isoformat）
-//	pick <path> <k>=<v> [field…]  列表内找首条匹配项并打印字段（空格分隔）
+//	//	pick <path> <k>=<v> [--json|field…]  找首条匹配项：--json 输出该条目 JSON（可管道接二次 jx）；否则打印字段
 //	any <path> k=v          存在匹配项 → 打印 True 退出 0；否则 False 退出 1
 package main
 
@@ -88,6 +88,37 @@ func fromRaw(raw any) val {
 	return val{kind: 'n'}
 }
 
+// JSON 序列化为紧凑 JSON（键排序），供 pick --json 二次管道消费。
+func (v val) JSON() string {
+	b, _ := json.Marshal(v.toAny())
+	return string(b)
+}
+
+func (v val) toAny() any {
+	switch v.kind {
+	case 'b':
+		return v.b
+	case 'd':
+		n, _ := strconv.ParseFloat(v.num, 64)
+		return n
+	case 's':
+		return v.str
+	case 'a':
+		out := make([]any, len(v.arr))
+		for i, e := range v.arr {
+			out[i] = e.toAny()
+		}
+		return out
+	case 'o':
+		out := make(map[string]any, len(v.keys))
+		for _, k := range v.keys {
+			out[k] = v.m[k].toAny()
+		}
+		return out
+	}
+	return nil
+}
+
 func sortStrings(s []string) {
 	for i := 1; i < len(s); i++ {
 		for j := i; j > 0 && s[j] < s[j-1]; j-- {
@@ -157,6 +188,9 @@ func pyPrint(v val) string {
 // ---- 路径导航 ----
 
 func nav(root val, path string) val {
+	if path == "" {
+		return root
+	}
 	cur := root
 	for _, seg := range strings.Split(path, ".") {
 		if cur.kind == 'n' {
@@ -209,6 +243,9 @@ func (v val) matchFilter(k, want string) bool {
 	if !ok {
 		return false
 	}
+	if want == "" { // 裸字段=python 真值过滤
+		return p.truthy()
+	}
 	switch p.kind {
 	case 'b':
 		return (p.b && strings.EqualFold(want, "true")) || (!p.b && strings.EqualFold(want, "false"))
@@ -228,7 +265,11 @@ func filterList(list val, filters []string) []val {
 		ok := true
 		for _, f := range filters {
 			kv := strings.SplitN(f, "=", 2)
-			if len(kv) != 2 || !e.matchFilter(kv[0], kv[1]) {
+			k, w := kv[0], ""
+			if len(kv) == 2 {
+				w = kv[1]
+			}
+			if !e.matchFilter(k, w) {
 				ok = false
 				break
 			}
@@ -286,6 +327,63 @@ func main() {
 		parts := make([]string, 0, len(os.Args)-2)
 		for _, path := range os.Args[2:] {
 			parts = append(parts, evalPath(root, path))
+		}
+		fmt.Println(strings.Join(parts, " "))
+	case "str":
+		// JSON 字符串安全转义（stdout 单行输出 json.Marshal 的串体，含首尾引号）
+		text := ""
+		if len(os.Args) > 2 {
+			text = os.Args[2]
+		} else {
+			raw, _ := os.ReadFile("/dev/stdin")
+			text = strings.TrimRight(string(raw), "\n")
+		}
+		b, _ := json.Marshal(text)
+		fmt.Println(string(b))
+	case "find":
+		// find <path> k=v [-j sep] [field…]：条件寻条目；-j 时字段值(数组/串)按 sep 连接
+		if len(os.Args) < 4 {
+			die("find <path> k=v [-j sep] [field…]")
+		}
+		list := nav(readStdin(), os.Args[2])
+		joinSep := ""
+		args := os.Args[3:]
+		if i := indexOfArg(args, "-j"); i >= 0 && i+1 < len(args) {
+			joinSep = args[i+1]
+			args = append(append([]string{}, args[:i]...), args[i+2:]...)
+		}
+		var found *val
+		for _, e := range filterList(list, []string{args[0]}) {
+			found = &e
+			break
+		}
+		if found == nil {
+			fmt.Println()
+			return
+		}
+		fields := args[1:]
+		if len(fields) == 0 {
+			fmt.Println(pyPrint(*found))
+			return
+		}
+		parts := make([]string, 0, len(fields))
+		for _, f := range fields {
+			p, ok := found.m[f]
+			if !ok {
+				parts = append(parts, "")
+				continue
+			}
+			if joinSep != "" && p.kind == 'a' {
+				var ss []string
+				for _, e := range p.arr {
+					if e.kind == 's' {
+						ss = append(ss, e.str)
+					}
+				}
+				parts = append(parts, strings.Join(ss, joinSep))
+				continue
+			}
+			parts = append(parts, pyPrint(*p))
 		}
 		fmt.Println(strings.Join(parts, " "))
 	case "joinstr":
@@ -418,6 +516,14 @@ func main() {
 		fmt.Println(string(b))
 	case "now":
 		offset := time.Duration(0)
+		layout := "2006-01-02T15:04:05.000000+00:00"
+		if len(os.Args) > 2 && os.Args[2] == "-f" {
+			if len(os.Args) < 4 {
+				die("now -f <layout> [+dur]")
+			}
+			layout = os.Args[3]
+			os.Args = append(os.Args[:2], os.Args[4:]...)
+		}
 		if len(os.Args) > 2 {
 			s := strings.TrimPrefix(os.Args[2], "+")
 			unit := s[len(s)-1:]
@@ -437,7 +543,7 @@ func main() {
 			}
 		}
 		t := time.Now().UTC().Add(offset)
-		fmt.Println(t.Format("2006-01-02T15:04:05.000000+00:00"))
+		fmt.Println(t.Format(layout))
 	case "pick":
 		if len(os.Args) < 4 {
 			die("pick <path> <k>=<v> [field…]")
@@ -456,8 +562,13 @@ func main() {
 			fmt.Println()
 			return
 		}
-		if len(os.Args) == 4 {
-			fmt.Println(pyPrint(*found))
+		jsonOut := len(os.Args) > 4 && os.Args[4] == "--json"
+		if len(os.Args) == 4 || jsonOut {
+			if jsonOut {
+				fmt.Println(found.JSON())
+			} else {
+				fmt.Println(pyPrint(*found))
+			}
 			return
 		}
 		parts := make([]string, 0, len(os.Args)-4)
@@ -469,6 +580,47 @@ func main() {
 			}
 		}
 		fmt.Println(strings.Join(parts, " "))
+	case "rows":
+		// rows <path> <f1> <f2> <sep>：逐条目打印 f1+sep+f2 行
+		if len(os.Args) < 6 {
+			die("rows <path> <f1> <f2> <sep>")
+		}
+		list := nav(readStdin(), os.Args[2])
+		f1, f2, sep := os.Args[3], os.Args[4], os.Args[5]
+		if list.kind != 'a' {
+			return
+		}
+		for _, e := range list.arr {
+			if e.kind != 'o' {
+				continue
+			}
+			a, b := "", ""
+			if p, ok := e.m[f1]; ok {
+				a = pyPrint(*p)
+			}
+			if p, ok := e.m[f2]; ok {
+				b = pyPrint(*p)
+			}
+			fmt.Printf("%s%s%s\n", a, sep, b)
+		}
+	case "replace":
+		// replace <in> <out> <oldfile> <newfile>：多行字面替换，count(old)≠1 即报错
+		if len(os.Args) != 6 {
+			die("replace <in> <out> <oldfile> <newfile>")
+		}
+		in, err1 := os.ReadFile(os.Args[2])
+		oldd, err2 := os.ReadFile(os.Args[4])
+		newd, err3 := os.ReadFile(os.Args[5])
+		if err1 != nil || err2 != nil || err3 != nil {
+			die("读文件失败: %v %v %v", err1, err2, err3)
+		}
+		src, old, rep := string(in), string(oldd), string(newd)
+		if c := strings.Count(src, old); c != 1 {
+			die("锚点出现 %d 次（须恰 1）：config 形态漂移", c)
+		}
+		if err := os.WriteFile(os.Args[3], []byte(strings.Replace(src, old, rep, 1)), 0o644); err != nil {
+			die("写 %s: %v", os.Args[3], err)
+		}
 	case "any":
 		if len(os.Args) < 4 {
 			die("any <path> k=v")
@@ -483,4 +635,30 @@ func main() {
 	default:
 		die("未知子命令 %q", os.Args[1])
 	}
+}
+
+func indexOfArg(args []string, want string) int {
+	for i, a := range args {
+		if a == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// truthy python 真值：false/None/空串/空数组/空对象 为假，其余为真。
+func (v val) truthy() bool {
+	switch v.kind {
+	case 'n':
+		return false
+	case 'b':
+		return v.b
+	case 's':
+		return v.str != ""
+	case 'a':
+		return len(v.arr) > 0
+	case 'o':
+		return len(v.keys) > 0
+	}
+	return false
 }

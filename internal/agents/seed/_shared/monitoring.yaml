@@ -12,6 +12,9 @@ tools:
   - prom_query
   - am_alerts
   - nms_alerts
+  - loki_query_range
+  - loki_labels
+  - es_search
 dispatch_allow: []
 route_priority: P3
 route_keywords:

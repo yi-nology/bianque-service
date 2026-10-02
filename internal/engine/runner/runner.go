@@ -938,6 +938,7 @@ func (r *Runner) ToolAvailable(server, name string) bool {
 var schedulerReadonlyTools = map[string]bool{
 	"run_analyzers": true, "list_analyzers": true,
 	"prom_query": true, "am_alerts": true, "nms_alerts": true,
+	"loki_query_range": true, "loki_labels": true, "es_search": true, // 批次九十 datasources 五源扩面
 	"analyze": true,
 }
 

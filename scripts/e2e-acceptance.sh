@@ -382,11 +382,7 @@ P1=$(experts_of)
 P1N=$(echo "$P1" | cut -d' ' -f1)
 [ "${P1N:-0}" -ge 23 ] && pass "P1 名册专家数≥23 (${P1N})" || fail "P1 名册专家数异常: ${P1}"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q '"slug":"specialists/security-assistant","name":"安全检测Agent","pack":"os-basics","layer":"expert","kind":"llm","route_priority":"P0"' || true
-LOCKED=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-print(','.join(e['slug'] for e in d['experts'] if e['locked']))
-" 2>/dev/null)
+LOCKED=$(curl -s -m 5 "$BASE/api/v1/experts" | "$JX_BIN" join data.experts slug , locked=true 2>/dev/null)
 echo "$LOCKED" | grep -q "specialists/security-assistant" && echo "$LOCKED" | grep -q "platform/ask-ops" && pass "P1 基座/红线锁定标记 (${LOCKED})" || fail "P1 锁定标记缺失: ${LOCKED}"
 
 # P2 启停→路由闸门：禁 io-analysis 后磁盘类输入 miss 落兜底且 trace 有 plug 留痕
@@ -435,10 +431,7 @@ experts_of | grep -q "specialists/demo-k8s" && fail "P5 删包后仍在名册" |
 # P6 技能挂摘（页面运行时组合）：覆盖生效→名册 overridden→非法技能 400→reset 回基座
 SK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["log-analyzer-diag","diagnosis-sop"]}' | "$JX_BIN" getm data.overridden len:data.skills 2>/dev/null)
 [ "$SK" = "True 2" ] && pass "P6 技能挂摘覆盖生效（2 技能 overridden）" || fail "P6 挂摘异常: $SK"
-OV=$(curl -s -m 5 "$BASE/api/v1/experts" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-print(','.join(e['slug'] for e in d['experts'] if e['overridden']))" 2>/dev/null)
+OV=$(curl -s -m 5 "$BASE/api/v1/experts" | "$JX_BIN" join data.experts slug , overridden=true 2>/dev/null)
 echo "$OV" | grep -q "workflow/log-analysis" && pass "P6 名册 overridden 标记" || fail "P6 名册缺覆盖标记"
 CODES=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/skills" -d '{"slug":"workflow/log-analysis","skills":["不存在"]}')
 [ "$CODES" = "400" ] && pass "P6 非法技能 400" || fail "P6 非法技能应 400（实际 ${CODES}）"
@@ -498,10 +491,7 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE se
 pass "P7 链包删除清理完成"
 
 # P8 技能/MCP 独立管理 API
-SKN=$(curl -s -m 5 "$BASE/api/v1/skills" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-print(len(d['skills']), ','.join(s['name'] for s in d['skills'] if s['mode']=='on_demand'))" 2>/dev/null)
+SKN=$(R=$(curl -s -m 5 "$BASE/api/v1/skills"); echo "$("$JX_BIN" get len:data.skills <<<"$R") $("$JX_BIN" join data.skills name , mode=on_demand <<<"$R")")
 SKN_N=$(echo "$SKN" | cut -d' ' -f1)
 [ "${SKN_N:-0}" -ge 6 ] && pass "P8 技能名册≥6 (${SKN_N})" || fail "P8 名册异常: $SKN"
 echo "$SKN" | grep -q "security-ssh-attack" && pass "P8 on_demand 标记（security-ssh-attack）" || fail "P8 缺 on_demand 标记"
@@ -518,18 +508,12 @@ d=json.load(sys.stdin)['data']
 kinds=sorted({json.loads(i['payload']).get('kind') for i in d['items']})
 assert kinds==['content','mode'], kinds
 print('audit-skill OK')" 2>/dev/null | grep -q "audit-skill OK" && pass "P8++ skill_updated 审计（mode+content）" || fail "P8++ skill_updated 审计缺失: $SKA"
-MCPC=$(curl -s -m 8 "$BASE/api/v1/mcp" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-print(len(d['servers']), ','.join(s['name'] for s in d['servers'] if s['granted_by']))" 2>/dev/null)
+MCPC=$(R=$(curl -s -m 8 "$BASE/api/v1/mcp"); echo "$("$JX_BIN" get len:data.servers <<<"$R") $("$JX_BIN" join data.servers name , granted_by <<<"$R")")
 echo "$MCPC" | grep -q "ask-ops" && pass "P8 MCP 清单+授予关系（${MCPC}）" || fail "P8 MCP 清单异常: $MCPC"
 # P8+ MCP 运行时启停（禁用=派发工具不可见；conf 层硬关不可运行时启用）
 MCPT=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ask-ops","enabled":false}' | "$JX_BIN" get data.enabled 2>/dev/null)
 [ "$MCPT" = "False" ] && pass "P8+ ask-ops 运行时禁用受理" || fail "P8+ 禁用失败: ${MCPT}"
-OV=$(curl -s -m 5 "$BASE/api/v1/mcp" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-print(','.join(s['name'] for s in d['servers'] if s['overridden']))" 2>/dev/null)
+OV=$(curl -s -m 5 "$BASE/api/v1/mcp" | "$JX_BIN" join data.servers name , overridden=true 2>/dev/null)
 echo "$OV" | grep -q "ask-ops" && pass "P8+ overridden 标记" || fail "P8+ 缺覆盖标记: ${OV}"
 CODEM=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/mcp/enabled" -d '{"name":"ghost-server","enabled":false}')
 [ "$CODEM" = "404" ] && pass "P8+ 未配置 server 404" || fail "P8+ 应 404 (实际 ${CODEM})"
@@ -833,10 +817,8 @@ print('OK' if ('ssh' in ts and 'kubeconfig' in ts and ts.get('ssh',{}).get('test
 [ "$CT" = "OK" ] && pass "P12 类型名册（ssh/kubeconfig/testable/via）" || fail "P12 类型名册异常: $CT"
 
 # P13 创建 + 指纹掩码 + 明文不回传 + 重名 409 + 未知类型 400
-CRED_PAYLOAD=$(python3 -c "
-import json
-pem='-----BEGIN TEST PRIVATE KEY-----\nMIIEpAIBAAK\n-----END TEST PRIVATE KEY-----\n'
-print(json.dumps({'name':'kylin-39','type':'ssh','fields':{'address':'10.1.1.39','username':'ops','private_key':pem},'labels':['lab']}))")
+PEM=$'-----BEGIN TEST PRIVATE KEY-----\nMIIEpAIBAAK\n-----END TEST PRIVATE KEY-----\n'
+CRED_PAYLOAD="{\"name\":\"kylin-39\",\"type\":\"ssh\",\"fields\":{\"address\":\"10.1.1.39\",\"username\":\"ops\",\"private_key\":$("$JX_BIN" str "$PEM")},\"labels\":[\"lab\"]}"
 CR=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d "$CRED_PAYLOAD")
 echo "$CR" | grep -q 'SHA256:' && pass "P13 创建+私钥指纹掩码" || fail "P13 创建异常: $CR"
 echo "$CR" | grep -q MIIEpA && fail "P13 响应泄露明文!" || pass "P13 明文不回传"
@@ -950,22 +932,12 @@ route_group: system
 symptoms: [demo凭证包炸了]
 YAML
 RL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
-echo "$RL" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-ws=' '.join(d.get('warnings') or [])
-assert 'mysql' in ws and 'requires_credentials' in ws, 'warnings=' + ws
-print('P20-warn')" 2>/dev/null | grep -q "P20-warn" && pass "P20 requires_credentials 缺实例 → reload 警告" || fail "P20 应有 mysql 前提警告: $RL"
+WS=$(echo "$RL" | "$JX_BIN" joinstr data.warnings " ")
+case "$WS" in *mysql*requires_credentials*|*requires_credentials*mysql*) echo P20-warn;; esac 2>/dev/null | grep -q "P20-warn" && pass "P20 requires_credentials 缺实例 → reload 警告" || fail "P20 应有 mysql 前提警告: $RL"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"e2e-mysql","type":"mysql","fields":{"host":"127.0.0.1","username":"root","password":"e2epw"}}' > /dev/null
 RL2=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
-echo "$RL2" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-ws=[w for w in (d.get('warnings') or [])]
-# 只验本用例目标：demo-credpack 的 mysql 前提警告已消除。os-basics 的 kubeconfig/k8sgpt（K8s 域 standing 警告）
-# 属场景 standing 警告（A7 环境常备、开发环境常缺），不在此清零。
-assert not any('mysql' in w and 'requires_credentials' in w for w in ws), 'warnings=' + ' '.join(ws)
-print('P20-clean')" 2>/dev/null | grep -q "P20-clean" && pass "P20 录实例后警告消除" || fail "P20 警告应消除: $RL2"
+WS=$(echo "$RL2" | "$JX_BIN" joinstr data.warnings " ")
+case "$WS" in *mysql*requires_credentials*|*requires_credentials*mysql*) ;; *) echo P20-clean;; esac 2>/dev/null | grep -q "P20-clean" && pass "P20 录实例后警告消除" || fail "P20 警告应消除: $RL2"
 curl -s -m 5 "$BASE/api/v1/credential-types" | grep -q '"mysql"' && pass "P21 pack 类型入名册（reload 热替换）" || fail "P21 mysql 类型缺失"
 
 # P25 插件总览：demo-credpack 聚合（组成/凭证前提满足态/MCP 清单归属）
@@ -987,23 +959,18 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentia
 curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/resync" -d '{}' > /dev/null
 
 # P23 used_by 血缘：mysql 凭证应标 demo-credpack 引用
-UB=$(curl -s -m 5 "$BASE/api/v1/credentials" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-for c in d['credentials']:
-    if c['name']=='e2e-mysql':
-        print(','.join(c.get('used_by_packs') or []))" 2>/dev/null)
+UB=$(curl -s -m 5 "$BASE/api/v1/credentials" | "$JX_BIN" find data.credentials name=e2e-mysql -j , used_by_packs 2>/dev/null)
 [ "$UB" = "demo-credpack" ] && pass "P23 used_by_packs 血缘" || fail "P23 used_by 异常: $UB"
 
 # P26-P28 集成平面扩展：http 探测 / skipped / category / skill 级 requires_config
 # P26 jumpserver（http 探测）：指向 bianque 自身，任意响应即可达
 JS=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d "{\"name\":\"e2e-jms\",\"type\":\"jumpserver\",\"fields\":{\"url\":\"$BASE\"}}" | jget "data.name")
 [ "$JS" = "e2e-jms" ] && pass "P26 jumpserver 实例创建" || fail "P26 创建失败: $JS"
-JT=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-jms"}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['supported'],d['skipped'],d['ok'])" 2>/dev/null)
+JT=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-jms"}' | "$JX_BIN" getm data.supported data.skipped data.ok 2>/dev/null)
 [ "$JT" = "True False True" ] && pass "P26 http 探测型测试（引擎直连可达）" || fail "P26 探测异常: $JT"
 # rag mode=local 无 base_url → skipped
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"e2e-rag","type":"rag","fields":{"mode":"local"}}' > /dev/null
-RT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-rag"}' | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];print(d['supported'],d['skipped'])" 2>/dev/null)
+RT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-rag"}' | "$JX_BIN" getm data.supported data.skipped 2>/dev/null)
 [ "$RT" = "True True" ] && pass "P26 rag local 守卫跳过（skipped）" || fail "P26 skipped 语义异常: $RT"
 
 # P27 category 分组（连接/服务）
@@ -1030,20 +997,12 @@ cat >> "$E2E_EXPERTS"/demo-credpack/demo/agent.yaml <<'YAML'
 skills: [s3-check]
 YAML
 RL3=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
-echo "$RL3" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-ws=' '.join(d.get('warnings') or [])
-assert 'requires_config' in ws and 's3' in ws, 'warnings=' + ws
-print('P28-warn')" 2>/dev/null | grep -q "P28-warn" && pass "P28 skill requires_config 缺实例 → 警告" || fail "P28 应有 s3 前提警告: $RL3"
+WS=$(echo "$RL3" | "$JX_BIN" joinstr data.warnings " ")
+case "$WS" in *requires_config*s3*|*s3*requires_config*) echo P28-warn;; esac 2>/dev/null | grep -q "P28-warn" && pass "P28 skill requires_config 缺实例 → 警告" || fail "P28 应有 s3 前提警告: $RL3"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"e2e-s3","type":"s3","fields":{"endpoint":"http://127.0.0.1:1"}}' > /dev/null
 RL4=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/reload" -d '{}')
-echo "$RL4" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-ws=' '.join(d.get('warnings') or [])
-assert 'requires_config' not in ws, 'warnings=' + ws
-print('P28-clean')" 2>/dev/null | grep -q "P28-clean" && pass "P28 录 s3 实例后警告消除" || fail "P28 警告应消除: $RL4"
+WS=$(echo "$RL4" | "$JX_BIN" joinstr data.warnings " ")
+case "$WS" in *requires_config*) ;; *) echo P28-clean;; esac 2>/dev/null | grep -q "P28-clean" && pass "P28 录 s3 实例后警告消除" || fail "P28 警告应消除: $RL4"
 # 清理 P26-P28 夹具
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-jms"}' > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-rag"}' > /dev/null
@@ -1065,49 +1024,33 @@ curl -s -m 5 "$BASE/api/v1/automations/preview?expr=%2A%20%2A%20%2A%20%2A%20%2A%
 AID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" -d '{"title":"e2e 每3秒巡检","trigger_type":"cron","cron_expr":"@every 3s","entry":"patrol","input":"执行例行巡检","overlap":"parallel"}' | jget "data.automation.id")
 [ -n "$AID" ] && pass "A28 创建周期自动化" || fail "A28 创建失败"
 sleep 8
-RC=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-for a in d['automations']:
-    if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
+RC=$(curl -s -m 5 "$BASE/api/v1/automations" | "$JX_BIN" find data.automations id=$AID run_count 2>/dev/null)
 [ "${RC:-0}" -ge 2 ] && pass "A28 到点自动触发（8s 内 ${RC} 拍）" || fail "A28 应≥2拍: $RC"
 # 方向性断言（≥ 而非 ==）：RC 读数与 runs 读数之间隔着实拍窗口，恰好落在窗口内的
 # 在途拍会让两计数短暂错位——行数不少证明「每拍必有 run 行」，静止性由停用段把关。
-RUNS=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$AID" | python3 -c "import sys,json;rs=json.load(sys.stdin)['data']['runs'];print(sum(1 for r in rs if r['status']=='created'))" 2>/dev/null)
+RUNS=$(curl -s -m 5 "$BASE/api/v1/automations/runs?automation_id=$AID" | "$JX_BIN" count data.runs status=created 2>/dev/null)
 [ "${RUNS:-0}" -ge "${RC:-0}" ] && pass "A28 运行历史行数≥触发数（${RUNS}≥${RC}）" || fail "A28 runs 异常: ${RUNS} vs ${RC}"
 # 停用 → 到点自愈丢弃。断言「停用生效后静止」而非「绝对零新增」：停用 API 落地前的
 # 在途拍是合法行为（锚点校验只挡改期不挡停用窗口），逐字节等值比对会间歇性假失败。
 # 流程：停用 → 等 3s 让在途拍落地 → 读基线 → 静置 8s（≈2.6 拍）→ 比对静止。
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/enabled" -d '{"automation_id":"'$AID'","enabled":false}' > /dev/null
 sleep 3
-RC2A=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-for a in d['automations']:
-    if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
+RC2A=$(curl -s -m 5 "$BASE/api/v1/automations" | "$JX_BIN" find data.automations id=$AID run_count 2>/dev/null)
 sleep 8
-RC2=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-for a in d['automations']:
-    if a['id']=='$AID': print(a['run_count'])" 2>/dev/null)
+RC2=$(curl -s -m 5 "$BASE/api/v1/automations" | "$JX_BIN" find data.automations id=$AID run_count 2>/dev/null)
 [ "$RC2" = "$RC2A" ] && pass "A28 停用后到点自愈丢弃（静止 ${RC}→${RC2A}→${RC2}）" || fail "A28 停用后仍触发: ${RC2A}→${RC2}"
 # 立即执行：手动拍建会话、不消耗排期
 TR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/trigger" -d '{"automation_id":"'$AID'"}' | jget "data.session_id")
 [ -n "$TR" ] && pass "A28 立即执行建会话" || fail "A28 触发失败"
 # 一次性 run_at：未来 2s → 触发后 completed
-AT=$(python3 -c "import datetime;print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=2)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+AT=$("$JX_BIN" now -f "2006-01-02T15:04:05Z" +2s)
 OID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/create" -d "{\"title\":\"e2e 一次性\",\"trigger_type\":\"run_at\",\"run_at\":\"$AT\",\"entry\":\"query\",\"input\":\"一次性查询\"}" | jget "data.automation.id")
 # 轮询等完结（固定 sleep 在负载下会与「到点→建会话→落账→完结」链路竞态；全套并行
 # 负载下单拍链路可能拖过 15s——预算 45s）
 OS=""
 for i in $(seq 1 45); do
   sleep 1
-  OS=$(curl -s -m 5 "$BASE/api/v1/automations" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-for a in d['automations']:
-    if a['id']=='$OID': print(a['status'],a['run_count'])" 2>/dev/null)
+  OS=$(curl -s -m 5 "$BASE/api/v1/automations" | "$JX_BIN" find data.automations id=$OID status run_count 2>/dev/null)
   [ "$OS" = "completed 1" ] && break
 done
 [ "$OS" = "completed 1" ] && pass "A28 一次性触发后完结" || fail "A28 一次性异常: $OS"
@@ -1783,6 +1726,95 @@ A65_SID=$(echo "$A65_RES" | jget "data.session_id")
 [ "$(wait_session "$A65_SID" 60)" = "succeeded" ] && pass "A65 enrich 会话 succeeded" || fail "A65 会话终态"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$A65_SID'"
 
+# ══════ A86：数据源五源面（批次九十）：Loki/ES 凭证渲染 + loki_query_range/loki_labels/es_search ══════
+say "A86 数据源五源：loki/elastic 渲染物化 + 三新工具出数"
+# 假 Loki/ES 上游：按路径分流固定 JSON（18944 避开 A64 的 18940 与沙盘段 8934-8942；只读 GET；段末回收）
+python3 - <<'PYEOF' >/dev/null 2>&1 &
+import http.server, json
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        p = self.path
+        if p.startswith("/loki/api/v1/labels"):
+            body = json.dumps({"status": "success", "data": ["job", "host"]}).encode()
+        elif p.startswith("/loki/api/v1/query_range"):
+            body = json.dumps({"status": "success", "data": {"resultType": "streams", "result": [
+                {"stream": {"job": "varlogs"},
+                 "values": [["1700000000000000000", "oom kill detected host-a"]]}]}}).encode()
+        elif "/_search" in p:
+            body = json.dumps({"took": 3, "hits": {"total": {"value": 1}, "hits": [
+                {"_index": "logs-2026.10", "_source": {"message": "OOMKill in host-a"}}]}}).encode()
+        else:
+            body = json.dumps({"status": "success", "data": {"result": []}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", 18944), H).serve_forever()
+PYEOF
+FAKELOKI_PID=$!
+disown "${FAKELOKI_PID}" 2>/dev/null || true
+sleep 1
+A86_CREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
+  -d '{"name":"e2e-ds5","type":"datasources","fields":{"prometheus_url":"http://127.0.0.1:18944","loki_url":"http://127.0.0.1:18944","loki_token":"lk-tok","es_url":"http://127.0.0.1:18944"}}')
+echo "${A86_CREATE}" | grep -q '"code":0' && pass "A86 五源凭证实例创建" || fail "A86 凭证实例创建失败: ${A86_CREATE}"
+A86_FILE=$(find "${ROOT}/${E2E_DATA}/run/credentials" -name "e2e-ds5.yaml" 2>/dev/null | head -1)
+if [ -n "${A86_FILE}" ] && grep -q "loki:" "${A86_FILE}" && grep -q "elastic:" "${A86_FILE}" && grep -q "token: lk-tok" "${A86_FILE}"; then
+  pass "A86 loki/elastic 段渲染物化（token 带出）"
+else
+  fail "A86 渲染文件缺段: ${A86_FILE}"
+fi
+# 渲染声明直接喂 datasources server（stdio MCP）——顺序调三新工具，各自断言透传标记
+TOOLBIN="$(ls "${ROOT}"/tools/dist/bianque-tools-* 2>/dev/null | head -1)"
+A86_MCP=$(TOOLBIN="${TOOLBIN}" CFG="${A86_FILE}" python3 - <<'PYEOF'
+import subprocess, json, threading, os
+cfg = os.environ.get("CFG", "")
+toolbin = os.environ.get("TOOLBIN", "")
+p = subprocess.Popen([toolbin, "datasources"],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                     text=True, env={"BQ_DATASOURCES_CONFIG": cfg, "PATH": "/usr/bin:/bin"})
+def send(o):
+    p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}})
+send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+for o in [
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+     "params": {"name": "loki_query_range", "arguments": {"query": "{job=\"varlogs\"} |= \"OOMKill\""}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+     "params": {"name": "loki_labels", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+     "params": {"name": "es_search", "arguments": {"q": "OOMKill", "index": "logs-2026.10"}}},
+]:
+    send(o)
+seen = {}
+def reader():
+    for line in p.stdout:
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(o.get("id"), int) and o["id"] >= 2:
+            seen[o["id"]] = json.dumps(o.get("result", {}))
+        if len(seen) == 3:
+            return
+th = threading.Thread(target=reader, daemon=True); th.start(); th.join(20)
+p.kill()
+print("A86_LOKI=" + seen.get(2, "{}"))
+print("A86_LABELS=" + seen.get(3, "{}"))
+print("A86_ES=" + seen.get(4, "{}"))
+PYEOF
+)
+echo "${A86_MCP}" | grep "^A86_LOKI=" | grep -q 'oom kill detected' \
+  && pass "A86 loki_query_range 出数（假源 oom kill）" || fail "A86 loki_query_range 失败: ${A86_MCP}"
+echo "${A86_MCP}" | grep "^A86_LABELS=" | grep -q '\\"host\\"' \
+  && pass "A86 loki_labels 出数（job/host）" || fail "A86 loki_labels 失败: ${A86_MCP}"
+echo "${A86_MCP}" | grep "^A86_ES=" | grep -q 'OOMKill' \
+  && pass "A86 es_search 出数（URI search）" || fail "A86 es_search 失败: ${A86_MCP}"
+kill "${FAKELOKI_PID}" 2>/dev/null
+
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
 # 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。
@@ -1813,10 +1845,7 @@ CH_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/
 echo "$CH_BAD" | grep -q '串行' && pass "CH-1 并行分支治理节点 400 逐条清单" || fail "CH-1 应拒绝分支内 approval: $CH_BAD"
 
 say "CH-2 合法模板创建（默认停用）"
-CH_JSON=$(python3 -c "
-import json
-print(json.dumps({'slug':'workflow/custom/e2e-chain','name':'E2E 分诊链','description':'e2e 沙盘链','spec_yaml':open('/tmp/ch-spec-e2e.yaml').read()}))
-")
+CH_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-chain name='E2E 分诊链' description='e2e 沙盘链' spec_yaml=@/tmp/ch-spec-e2e.yaml)
 CH_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_JSON" | jget "data.chain.id")
 [ -n "$CH_ID" ] && pass "CH-2 模板创建成功" || fail "CH-2 创建失败"
 CH_EN=$(curl -s -m 5 "$BASE/api/v1/chains/get?chain_id=$CH_ID" | jget "data.enabled")
@@ -1866,10 +1895,7 @@ steps:
     rollback: "无需回退"
 '
 printf '%s\n' "$CH_X_SPEC" > /tmp/ch-exec-e2e.yaml
-CH_X_JSON=$(python3 -c "
-import json
-print(json.dumps({'slug':'workflow/custom/e2e-exec','name':'E2E 预置处置链','description':'execute 节点正路径','spec_yaml':open('/tmp/ch-exec-e2e.yaml').read()}))
-")
+CH_X_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-exec name='E2E 预置处置链' description='execute 节点正路径' spec_yaml=@/tmp/ch-exec-e2e.yaml)
 CH_X_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_X_JSON" | jget "data.chain.id")
 [ -n "$CH_X_ID" ] && pass "CH-4c 含 execute 节点模板创建" || fail "CH-4c 模板创建失败"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_X_ID\",\"enabled\":true}" > /dev/null
@@ -1917,10 +1943,7 @@ steps:
         message: "有执行建议"
 '
 printf '%s\n' "$CH_P_SPEC" > /tmp/ch-parallel-e2e.yaml
-CH_P_JSON=$(python3 -c "
-import json
-print(json.dumps({'slug':'workflow/custom/e2e-parallel','name':'E2E 并行链','description':'parallel+嵌套 condition','spec_yaml':open('/tmp/ch-parallel-e2e.yaml').read()}))
-")
+CH_P_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-parallel name='E2E 并行链' description='parallel+嵌套 condition' spec_yaml=@/tmp/ch-parallel-e2e.yaml)
 CH_P_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_P_JSON" | jget "data.chain.id")
 [ -n "$CH_P_ID" ] && pass "CH-4d parallel+嵌套模板创建" || fail "CH-4d 模板创建失败"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":true}" > /dev/null
@@ -1942,10 +1965,7 @@ steps:
     instruction: "IO 分析 {{input}}"
 '
 printf '%s\n' "$CH_R_SPEC" > /tmp/ch-resume-e2e.yaml
-CH_R_JSON=$(python3 -c "
-import json
-print(json.dumps({'slug':'workflow/custom/e2e-resume','name':'E2E 断点续跑链','description':'断点续跑验证','spec_yaml':open('/tmp/ch-resume-e2e.yaml').read()}))
-")
+CH_R_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-resume name='E2E 断点续跑链' description='断点续跑验证' spec_yaml=@/tmp/ch-resume-e2e.yaml)
 CH_R_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_R_JSON" | jget "data.chain.id")
 [ -n "$CH_R_ID" ] && pass "CH-R 模板创建" || fail "CH-R 创建失败"
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_R_ID\",\"enabled\":true}" > /dev/null
@@ -2022,7 +2042,7 @@ steps:
     instruction: "过闸后分析 {{input}}"
 '
 printf '%s\n' "$CH_GSPEC" > /tmp/ch-gate-e2e.yaml
-CH_GJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-gate','name':'E2E 闸门链','spec_yaml':open('/tmp/ch-gate-e2e.yaml').read()}))")
+CH_GJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-gate name='E2E 闸门链' spec_yaml=@/tmp/ch-gate-e2e.yaml)
 CH_GCREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_GJSON")
 CH_G_ID=$(echo "$CH_GCREATE" | jget "data.chain.id")
 [ -n "$CH_G_ID" ] && pass "CH-8 闸门链创建" || fail "CH-8 闸门链创建失败: $CH_GCREATE"
@@ -2051,7 +2071,7 @@ steps:
     instruction: "内存分析 {{input}}"
 '
 printf '%s\n' "$CH_ESPEC" > /tmp/ch-escape-e2e.yaml
-CH_EJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-escape','name':'E2E 出域链','spec_yaml':open('/tmp/ch-escape-e2e.yaml').read()}))")
+CH_EJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-escape name='E2E 出域链' spec_yaml=@/tmp/ch-escape-e2e.yaml)
 CH_E_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$CH_EJSON" | jget "data.chain.id")
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_E_ID\",\"enabled\":true}" > /dev/null
 CH_E_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_E_ID\",\"input\":\"e2e 出域链首轮\"}" | jget "data.session_id")
@@ -2098,13 +2118,13 @@ steps:
     instruction: "按技能流程检查 {{input}}"
 '
 printf '%s\n' "$CH_PSPEC" > /tmp/ch-pin-e2e.yaml
-CH_PJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-pin','name':'E2E 钉技能链','spec_yaml':open('/tmp/ch-pin-e2e.yaml').read()}))")
+CH_PJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-pin name='E2E 钉技能链' spec_yaml=@/tmp/ch-pin-e2e.yaml)
 # 钉不存在技能 → 400（库联动校验阻断）
 CH_PGHOST='slug: workflow/custom/e2e-pin-bad\nsteps:\n  - agent: specialists/security-assistant\n    skill: ghost-sop-e2e\n'
 CH_PGBAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "{\"slug\":\"workflow/custom/e2e-pin-bad\",\"name\":\"坏钉\",\"spec_yaml\":\"$CH_PGHOST\"}")
 echo "$CH_PGBAD" | grep -q '不存在' && pass "CH-10 缺失钉技能 400 阻断" || fail "CH-10 应拒绝缺失技能: $CH_PGBAD"
 # 挂摘在位 → validate 零 ⚠（无未挂提示）
-CH_PVJSON=$(python3 -c "import json; print(json.dumps({'slug':'workflow/custom/e2e-pin','spec_yaml':open('/tmp/ch-pin-e2e.yaml').read()}))")
+CH_PVJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-pin spec_yaml=@/tmp/ch-pin-e2e.yaml)
 CH_PV=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/validate" -d "$CH_PVJSON")
 echo "$CH_PV" | grep -q '"ok":true' && pass "CH-10 钉技能链校验通过" || fail "CH-10 校验未过: $CH_PV"
 echo "$CH_PV" | grep -q '未挂在该专家' && fail "CH-10 挂摘在位不应有未挂警告: $CH_PV" || pass "CH-10 挂摘在位零未挂警告"
@@ -2269,7 +2289,7 @@ A74_ROW=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session_
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT summary FROM bq_session_compact WHERE session_id='$A74_SID'" | grep -q 'A74端到端压缩摘要铁证' \
   && pass "A74 摘要落库（mock 夹具回显）" || fail "A74 摘要缺失"
 [ "$(events "$A74_SID" "type='history_compacted'")" = "1" ] && pass "A74 history_compacted 恰 1 条" || fail "A74 压缩事件异常"
-A74_PEND=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pendings FROM bq_session_compact WHERE session_id='$A74_SID'" | python3 -c 'import sys,json;print(len(json.load(sys.stdin)))' 2>/dev/null)
+A74_PEND=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pendings FROM bq_session_compact WHERE session_id='$A74_SID'" | "$JX_BIN" get len: 2>/dev/null)
 [ "${A74_PEND:-0}" = "1" ] && pass "A74 preserved tail 保留最近一轮原文" || fail "A74 pendings 异常: $A74_PEND"
 steps_of "$A74_SID" | grep -q "workflow/verdict-judge succeeded" && pass "A74 【历史压缩】judge 环节留痕" || fail "A74 缺压缩环节"
 finish_bianque_at
@@ -2623,7 +2643,7 @@ A84_SID=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT session_id FROM bq_im_bin
 curl -s -m 5 -X POST -H "$A84_AH" "$BASE/api/v1/im/loopback/inject" \
   -d '{"subject":"im-user-1","text":"A84 追问：再确认一下结论"}' > /dev/null
 for _ in $(seq 1 60); do
-  A84_N2=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=im-user-1" | python3 -c "import sys,json; print(len(json.load(sys.stdin)['data']['items']))" 2>/dev/null)
+  A84_N2=$(curl -s -m 5 "$BASE/api/v1/im/loopback/outbox?subject=im-user-1" | "$JX_BIN" count data.items 2>/dev/null)
   [ "${A84_N2:-0}" -ge 2 ] && break
   sleep 2
 done
@@ -2846,16 +2866,10 @@ TG9_SID=$(echo "$TG9_SESS" | jget "data.session_id")
 # 策略回环（PUT/GET）+ 幽灵档案拒绝 + 用量报表形态。策略门的换装拦截语义由
 # settings 单测钉死（checkRolePolicy + UpdateLLM 装配链），此处验管理面契约。
 say "MP 模型策略+用量报表（批次八十七）"
-MP_PROF=$(curl -s -m 5 "$BASE/api/v1/settings/llm" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)['data']
-ps=d.get('profiles') or []
-print(ps[0]['name'] if ps else '')")
+MP_PROF=$(curl -s -m 5 "$BASE/api/v1/settings/llm" | "$JX_BIN" get data.profiles[0].name 2>/dev/null)
 [ -n "$MP_PROF" ] && pass "MP-0 取现役档案名（${MP_PROF}）" || fail "MP-0 无档案可引用"
 
-MP_SET=$(python3 -c "
-import json,sys
-print(json.dumps({'policies':{'fast':[],'deep':[],'judge':[sys.argv[1]]}}))" "$MP_PROF")
+MP_SET="{\"policies\":{\"fast\":[],\"deep\":[],\"judge\":[$("$JX_BIN" str "$MP_PROF")]}}"
 MP_PUT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/model-policies/update" -d "$MP_SET")
 echo "$MP_PUT" | jget "data.policies.judge[0]" | grep -q "$MP_PROF" \
   && pass "MP-1 策略保存回读（judge→${MP_PROF}）" || fail "MP-1 保存失败: $(echo "$MP_PUT" | head -c 120)"
@@ -2911,7 +2925,7 @@ echo "$AR_DL1" | grep -q "v1" && pass "AR-3 指定版本下载" || fail "AR-3 v1
 AR_BADKIND=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" \
   -d '{"kind":"wat","title":"x","content":"y"}')
 echo "$AR_BADKIND" | grep -q '"code":400' && pass "AR-4 非法 kind 400" || fail "AR-4 应 400: $AR_BADKIND"
-python3 -c "print('{\"kind\":\"file\",\"title\":\"大件\",\"content\":\"'+'x'*270336+'\"}')" > "$E2E_DATA/ar-big.json"
+python3 -c "printf '{\"kind\":\"file\",\"title\":\"大件\",\"content\":\"%s\"}' "$(printf 'x%.0s' $(seq 1 270336))"" > "$E2E_DATA/ar-big.json"
 AR_BIG=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" -d @"$E2E_DATA/ar-big.json")
 echo "$AR_BIG" | grep -q '"code":400' && pass "AR-4 超限 400（>256KB）" || fail "AR-4 应 400: $(echo "$AR_BIG" | head -c 80)"
 AR_NF=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$BASE/api/v1/artifacts/deadbeefdeadbeefdeadbeefdeadbeef")

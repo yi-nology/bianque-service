@@ -7,10 +7,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// renderDatasourcesYAML 组合 datasources server 的声明 YAML（A5，决策点 4）：仅输出
-// 填写了地址的源段；token 缺省省略该行（server 侧匿名访问）。字段校验由 def required
-// 与本渲染器的成对约束共同承担（url 填了 token 没填=合法匿名；token 填了 url 没填=
-// 该段不输出，token 静默不物化——声明面如实）。
+// renderDatasourcesYAML 组合 datasources server 的声明 YAML（A5，决策点 4；批次九十
+// 扩五源）：仅输出填写了地址的源段；token 缺省省略该行（server 侧匿名访问）。字段校验由
+// def required 与本渲染器的成对约束共同承担（url 填了 token 没填=合法匿名；token 填了
+// url 没填=该段不输出，token 静默不物化——声明面如实）。
 func renderDatasourcesYAML(name string, f map[string]string, stagingDir string) (string, error) {
 	_ = stagingDir // 文件落点由 def inject.files 声明；渲染器只产出内容
 	type source struct {
@@ -22,6 +22,8 @@ func renderDatasourcesYAML(name string, f map[string]string, stagingDir string) 
 			Prometheus   *source `yaml:"prometheus,omitempty"`
 			Alertmanager *source `yaml:"alertmanager,omitempty"`
 			Nightingale  *source `yaml:"nightingale,omitempty"`
+			Loki         *source `yaml:"loki,omitempty"`
+			Elastic      *source `yaml:"elastic,omitempty"`
 		} `yaml:"datasources"`
 	}{}
 	if u := strings.TrimSpace(f["prometheus_url"]); u != "" {
@@ -33,7 +35,15 @@ func renderDatasourcesYAML(name string, f map[string]string, stagingDir string) 
 	if u := strings.TrimSpace(f["nightingale_url"]); u != "" {
 		cfg.Datasources.Nightingale = &source{URL: u, Token: f["nightingale_token"]}
 	}
-	if cfg.Datasources.Prometheus == nil && cfg.Datasources.Alertmanager == nil && cfg.Datasources.Nightingale == nil {
+	if u := strings.TrimSpace(f["loki_url"]); u != "" {
+		cfg.Datasources.Loki = &source{URL: u, Token: f["loki_token"]}
+	}
+	if u := strings.TrimSpace(f["es_url"]); u != "" {
+		cfg.Datasources.Elastic = &source{URL: u, Token: f["es_token"]}
+	}
+	empty := cfg.Datasources.Prometheus == nil && cfg.Datasources.Alertmanager == nil &&
+		cfg.Datasources.Nightingale == nil && cfg.Datasources.Loki == nil && cfg.Datasources.Elastic == nil
+	if empty {
 		return "", fmt.Errorf("实例 %s 至少需要一个数据源地址", name)
 	}
 	out, err := yaml.Marshal(&cfg)

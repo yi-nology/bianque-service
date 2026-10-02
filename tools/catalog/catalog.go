@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/a2ax"
@@ -96,8 +97,18 @@ var all = []Spec{
 	{
 		Name:        "datasources",
 		APIVersion:  "0.1.0",
-		Description: "声明式数据源 MCP Server - Prometheus/Alertmanager/夜莺 只读查询（BQ_DATASOURCES_CONFIG 声明；未配置=工具报未配置）",
+		Description: "声明式数据源 MCP Server - Prometheus/Alertmanager/夜莺/Loki/Elasticsearch 只读查询（BQ_DATASOURCES_CONFIG 声明；未配置=工具报未配置）",
 		Register:    datasources.Register,
+		SelfChecks: []Check{
+			// health 语义：哪些源已配置只进 detail，ok 恒 true（未配置合法，工具调用时如实报）。
+			{Name: "datasources_configured", Run: func() (bool, string) {
+				srcs := datasources.ConfiguredSources()
+				if len(srcs) == 0 {
+					return true, "none"
+				}
+				return true, strings.Join(srcs, ",")
+			}},
+		},
 	},
 	{
 		Name:        "knowledge-base",

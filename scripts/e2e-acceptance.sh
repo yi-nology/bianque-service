@@ -1967,7 +1967,7 @@ A95_SM=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/call -
 echo "${A95_SM}" | grep -qv "error" && pass "A95 search_memory 形态" || fail "A95 search 异常: ${A95_SM}"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' http://127.0.0.1:8976/mcp -d '{}')" = "401" ] \
   && pass "A95 无 token 401" || fail "A95 鉴权面破"
-pkill -f "$E2E_BIN -env local" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true
+pkill -f "bianque-a95-mcp" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true
 unset BQ_MCP_SERVER_ENABLED BQ_MCP_SERVER_ADDR BQ_MCP_SERVER_TOKEN
 # BQ_SQLITE_PATH 拔钉还原主路径（A94 同款纪律：手工 export 的隔离件段尾必须还原）
 export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"

@@ -30,9 +30,10 @@ type evalCase struct {
 	ExpectRoutes []string `json:"expect_routes,omitempty"`
 }
 
-// goldenExpectRoutes 金标准 20 工单的期望路由（移植 cmd/evalgrade 宽口径表；按案例 id
-// 命中——TSV 导入不带显式路由时回填，用户自建案例集可用 expect_routes 显式声明）。
-var goldenExpectRoutes = map[string][]string{
+// GoldenExpectRoutes 金标准 20 工单的期望路由（宽口径表单源：service 跑批复填与
+// cmd/evalgrade 离线判分共同消费，防两份拷贝漂移；按案例 id 命中——TSV 导入不带
+// 显式路由时回填，用户自建案例集可用 expect_routes 显式声明）。
+var GoldenExpectRoutes = map[string][]string{
 	"cpu-load":            {"workflow/perf-tuning", "specialists/memory-analysis", "specialists/io-analysis", "workflow/system-patrol"},
 	"mem-oom":             {"specialists/memory-analysis"},
 	"disk-full":           {"specialists/io-analysis", "workflow/system-patrol"},
@@ -56,10 +57,10 @@ var goldenExpectRoutes = map[string][]string{
 }
 
 const (
-	evalCaseTimeout   = 15 * time.Minute // 单案例等终态上限（真实 LLM 长链兜底）
-	evalPollInterval  = 2 * time.Second
-	evalInputCap      = 200 // 结果行 input 截断
-	evalMaxCaseCount  = 50  // 单案例集上限（防误导入把额度烧穿）
+	evalCaseTimeout  = 15 * time.Minute // 单案例等终态上限（真实 LLM 长链兜底）
+	evalPollInterval = 2 * time.Second
+	evalInputCap     = 200 // 结果行 input 截断
+	evalMaxCaseCount = 50  // 单案例集上限（防误导入把额度烧穿）
 )
 
 // EvalSvc 评测域：sets/runs 持久化 + 顺序回放 runner（单飞；多运行排队互斥）。
@@ -122,7 +123,7 @@ func (s *EvalSvc) createSet(ctx context.Context, name string, cases []evalCase, 
 			c.Entry = "query"
 		}
 		if len(c.ExpectRoutes) == 0 {
-			c.ExpectRoutes = goldenExpectRoutes[c.ID] // 金标准 id 回填宽口径期望路由
+			c.ExpectRoutes = GoldenExpectRoutes[c.ID] // 金标准 id 回填宽口径期望路由
 		}
 	}
 	raw, err := json.Marshal(cases)
@@ -162,9 +163,6 @@ func parseEvalTSV(tsv string) ([]evalCase, error) {
 		}
 		c := evalCase{ID: strings.TrimSpace(cols[0]), Entry: strings.TrimSpace(cols[1]),
 			Host: strings.TrimSpace(cols[2]), Input: strings.TrimSpace(cols[3])}
-		if len(cols) > 4 {
-			c.Entry = c.Entry // entry 保留
-		}
 		out = append(out, c)
 	}
 	return out, nil
@@ -241,7 +239,7 @@ func (s *EvalSvc) StartRun(ctx context.Context, setID uint64, note, creator stri
 }
 
 // execute 顺序回放（单飞 goroutine；cancel 语义=当前案例跑完即停）。每案：建会话
-//（治理链机器路径，creator=eval:run:<id>）→ 等终态 → 路由判分 + 成本落结果行。
+// （治理链机器路径，creator=eval:run:<id>）→ 等终态 → 路由判分 + 成本落结果行。
 func (s *EvalSvc) execute(run *model.EvalRun, cases []evalCase) {
 	defer s.mu.Unlock()
 	bg := context.Background()
@@ -274,7 +272,7 @@ func (s *EvalSvc) execute(run *model.EvalRun, cases []evalCase) {
 // replayCase 单案例回放：建会话 → 等终态 → 路由判分 + 成本快照。
 func (s *EvalSvc) replayCase(ctx context.Context, runID uint64, c evalCase) model.EvalCaseResult {
 	result := model.EvalCaseResult{RunID: runID, CaseID: c.ID, Entry: c.Entry, Host: c.Host,
-		Input: c.Input[:min(len(c.Input), evalInputCap)],
+		Input:        c.Input[:min(len(c.Input), evalInputCap)],
 		ExpectRoutes: marshalJSON(c.ExpectRoutes), CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	sess, err := s.sessions.Create(ctx, c.Entry, c.Input, c.Host, "", "", "", fmt.Sprintf("%srun:%d", model.CreatorEval, runID), Viewer{})
 	if err != nil {

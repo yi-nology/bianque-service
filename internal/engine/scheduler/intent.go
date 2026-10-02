@@ -500,31 +500,24 @@ func (r *IntentRouter) classifyHard(lower string, en func(string) bool, trace *[
 			}
 			return agents.KeywordHitExcept(lower, kw, rule.Excludes)
 		}
-		hitOnce := ""
-		for _, kw := range rule.Keywords {
-			if !hitCheck(kw, false) {
-				continue
+		// 普通词与词边界词两轮扫描同构（仅 boundary 判定差异），收敛为一个闭包：
+		// 词在句中且目标可用即返回命中词；目标被停用转 plugNote 留痕不命中。
+		scan := func(kws []string, boundary bool) string {
+			for _, kw := range kws {
+				if !hitCheck(kw, boundary) {
+					continue
+				}
+				if !en(rule.Target) {
+					plugNote(trace, rule.Target)
+					continue
+				}
+				return kw
 			}
-			if !en(rule.Target) {
-				plugNote(trace, rule.Target)
-				continue
-			}
-			hitOnce = kw
-			break
+			return ""
 		}
-		for _, kw := range rule.BoundaryKeywords {
-			if hitOnce != "" {
-				break
-			}
-			if !hitCheck(kw, true) {
-				continue
-			}
-			if !en(rule.Target) {
-				plugNote(trace, rule.Target)
-				continue
-			}
-			hitOnce = kw
-			break
+		hitOnce := scan(rule.Keywords, false)
+		if hitOnce == "" {
+			hitOnce = scan(rule.BoundaryKeywords, true)
 		}
 		if hitOnce != "" {
 			*trace = append(*trace, TraceNode{Layer: "hard", Label: "硬规则「" + hitOnce + "」",

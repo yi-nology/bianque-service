@@ -17,31 +17,9 @@ import (
 	"strings"
 
 	_ "github.com/glebarez/sqlite"
-)
 
-// expect 工单 → 期望路由（与 cases.tsv hint 对应；宽口径=域命中即计分）。
-var expect = map[string][]string{
-	"cpu-load":            {"workflow/perf-tuning", "specialists/memory-analysis", "specialists/io-analysis", "workflow/system-patrol"},
-	"mem-oom":             {"specialists/memory-analysis"},
-	"disk-full":           {"specialists/io-analysis", "workflow/system-patrol"},
-	"io-high":             {"specialists/io-analysis"},
-	"net-loss":            {"specialists/network-analysis"},
-	"port-conflict":       {"specialists/network-analysis", "specialists/io-analysis"},
-	"sec-miner":           {"specialists/security-assistant"},
-	"patrol-full":         {"workflow/system-patrol"},
-	"nginx-502":           {"workflow/fault-diagnosis", "imports/nginx-employee"}, // 报障语境进故障链=设计语义
-	"redis-slow":          {"imports/redis-employee"},
-	"mysql-slow":          {"imports/mysql-dba-employee", "imports/mysql-ops-employee"},
-	"kafka-lag":           {"workflow/rootcause-analysis", "workflow/fault-diagnosis", "imports/kafka-employee"},
-	"es-yellow":           {"imports/es-employee", "imports/elk-employee"},
-	"docker-restart":      {"workflow/rootcause-analysis", "workflow/fault-diagnosis", "imports/docker-employee", "imports/k8s-employee"},
-	"prom-target-down":    {"imports/prometheus-employee", "platform/monitoring", "workflow/fault-diagnosis"},
-	"zabbix-trigger":      {"workflow/fault-diagnosis", "imports/zabbix-employee"}, // 「告警」P1=平台主语义
-	"systemd-crash":       {"workflow/fault-diagnosis", "workflow/log-analysis", "specialists/io-analysis"},
-	"log-flood":           {"specialists/io-analysis", "workflow/log-analysis"},
-	"cert-expiry":         {"specialists/security-assistant", "imports/vault-employee"},              // 安全域证书检查合理
-	"capacity-estimation": {"platform/knowledge-base", "platform/websearch", "imports/sre-employee"}, // 概念类知识路径
-}
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+)
 
 // pad 按字符（rune）左对齐补空格——与列宽语义对齐（CJK 列头不塌）。
 func pad(s string, w int) string {
@@ -118,7 +96,7 @@ func main() {
 			_ = res.Close()
 		}
 		mark := ""
-		if exp, ok := expect[r.id]; ok {
+		if exp, ok := service.GoldenExpectRoutes[r.id]; ok {
 			total++
 			hitOK := false
 			for _, e := range exp {

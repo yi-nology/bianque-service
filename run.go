@@ -219,7 +219,8 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 // EffectiveMCPServers 产出）。返回补发 credentials_staged 事件所需的装载账。
 func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
 	idleReap time.Duration, connectTimeout time.Duration, credReg *credentials.Registry,
-	credStager *credentials.Stager, log logx.Logger, oauth mcpclient.OAuthHooks) (*agentkitmcp.Pool,
+	credStager *credentials.Stager, log logx.Logger, oauth mcpclient.OAuthHooks,
+	approvalSecret string) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
 	for _, w := range credReg.ReloadPacks(expertsDir) {
 		log.Warnf("凭证类型加载告警: %v", w)
@@ -265,6 +266,12 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 			for _, sk := range staged.Skipped {
 				log.Warnf("凭证 %s 未装载: %s（%s）", name, sk.Name, sk.Reason)
 			}
+		}
+		// 受审变更执行通道密钥（批次九十四）：ask-ops 子进程校验执行凭据（BQ_APPROVAL_SECRET）
+		// 与审批签发同源；密钥经 env 注入不进 LLM 上下文（BQ_SSH_CONFIG_DIR 同例）。
+		// secret 缺省随机但组合根预生成后此处必非空——空值会让工具侧 fail-closed。
+		if name == "ask-ops" && approvalSecret != "" {
+			envExtra = append(envExtra, "BQ_APPROVAL_SECRET="+approvalSecret)
 		}
 		sc, err := mcpclient.BuildServerConfig(name, srv, envExtra, oauth)
 		if err != nil {
@@ -396,8 +403,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		},
 	}
 
+	// 审批密钥单源（批次九十四）：standalone 缺省随机密钥在组合根预生成——同源喂给
+	// NewApprovalSvc（签发）与 ask-ops 子进程 env（校验），受审执行凭据两端共享；
+	// 此前随机密钥只在 NewApprovalSvc 内部生成，子进程无从知晓（受审通道 fail-closed）。
+	if cfg.Approval.Secret == "" {
+		cfg.Approval.Secret = service.NewApprovalSecret()
+	}
 	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
-		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks)
+		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks,
+		cfg.Approval.Secret)
 	if err != nil {
 		return err
 	}
@@ -647,6 +661,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
 		Attachments: attSvc,
 		PolicyGate: policyGate,
+		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
 		Search:     websearchSvc, Plug: snap.Plug,
 		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝

@@ -68,10 +68,10 @@ type RunRequest struct {
 	// skill-pin）：assembleSegs 强制 static 全文注入（skills_pinned 段），无视挂摘/
 	// 运行模式——链步骤的确定程序优先于专家自由裁量。
 	PinnedSkills []string
-	OnEvent     func(agentrun.Event)
-	OnWarn      func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
-	OnViolation func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
-	Thinking    string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
+	OnEvent      func(agentrun.Event)
+	OnWarn       func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
+	OnViolation  func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
+	Thinking     string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
 	// OnContext 上下文构成测量回调（批次八十一，ContextRing 数据源）：assemble+工具面
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
@@ -98,7 +98,7 @@ type Runner struct {
 	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
-	usageSink       func(llm.UsageRecord)                                     // 流式用量出口（run.go 装配为 llm_usage 事件+汇总列；nil=不记）
+	usageSink       func(llm.UsageRecord)                                      // 流式用量出口（run.go 装配为 llm_usage 事件+汇总列；nil=不记）
 	outputBudget    int                                                        // 单次工具输出预算字节（A4；≤0=关闭）
 	spillRoot       string                                                     // 预算溢出落盘根目录（<root>/<sessionID>）
 	maskEnabled     bool                                                       // 低敏感掩码回填（A3；默认关）

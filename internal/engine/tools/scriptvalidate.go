@@ -20,8 +20,8 @@ var validatePy string
 
 // ScriptValidateArgs script_validate 工具入参。
 type ScriptValidateArgs struct {
-	// Script 完整脚本内容（bash/python/ansible yaml）。
-	Script string `json:"script" jsonschema:"required,description=完整脚本内容（bash/python/ansible）"`
+	// Script 完整脚本内容。
+	Script string `json:"script" jsonschema:"required,description=完整脚本内容"`
 }
 
 // NewScriptValidate 构造 script_validate 工具（eino InvokableTool，schema 自动推导）。
@@ -53,8 +53,7 @@ func run(ctx context.Context, script string) (string, error) {
 	}
 
 	// validate.py 用法：<script_path> <script_type>——类型从内容推断（shebang/特征）。
-	// 类型名必须与 validate.py 的通道名精确一致（"python"，不是 "py"——此前错位导致
-	// 所有 python 脚本落 unsupported 分支 fail，python 通道整体不可用）。
+	// 类型名必须与 validate.py 的通道名精确一致。
 	scriptType := "bash"
 	switch {
 	case strings.Contains(script, "python") || strings.Contains(script, "import "):

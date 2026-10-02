@@ -83,25 +83,25 @@ var packKnownChains = map[string]bool{
 // ChainStep 链步骤（v2：节点六类 agent|tool|condition|approval|notify|execute；type 缺省 agent
 // 即 v1 线性只读链，老 chain.yaml 零改动可跑）。校验规则见 chain_v2.go ValidateChainSteps。
 type ChainStep struct {
-	Type        string         `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify|execute|parallel
-	Agent       string         `yaml:"agent"`       // agent 节点：叶子专家 slug（禁 engine 与 workflow/ 前缀）
-	Instruction string         `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
+	Type        string `yaml:"type"`        // agent(缺省)|tool|condition|approval|notify|execute|parallel
+	Agent       string `yaml:"agent"`       // agent 节点：叶子专家 slug（禁 engine 与 workflow/ 前缀）
+	Instruction string `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
 	// Skill agent 节点专用可选（链钉技能，spec 2026-09-30-chain-skill-pin）：钉扎技能=
 	// 该步强制 static 注入技能全文执行（不靠 LLM 自觉 use_skill）；instruction 可留空
 	//（技能即指令）。YAML 兼容裸串与 {name,version} 双形态（SkillRef）。技能库联动
 	// 校验（存在性/版本=error、未挂专家=warning）在装载/保存两调用点，不在本结构体。
-	Skill        *SkillRef     `yaml:"skill,omitempty"`
-	Tool        string         `yaml:"tool"`        // tool 节点：MCP 工具真名（只读面）
-	Args        map[string]any `yaml:"args"`        // tool 节点：参数模板（值支持 {{input}}/{{host}}）
-	When        *ChainWhen     `yaml:"when"`        // condition 节点：判定条件
-	Then        []ChainStep    `yaml:"then"`        // condition 节点：命中分支（可嵌套 condition，spec §15.2）
-	Else        []ChainStep    `yaml:"else"`        // condition 节点：未命中分支（可省）
-	Prompt      string         `yaml:"prompt"`      // approval 节点：闸门问语（批准=继续跑链，不是命令执行）
-	Message     string         `yaml:"message"`     // notify 节点：通知文案模板
-	Reason      string         `yaml:"reason"`      // execute 节点：处置理由（审批卡/审计人读）
-	Steps       []string       `yaml:"steps"`       // execute 节点：预置命令（必过黑名单/审批闸门，spec §14）
-	Rollback    string         `yaml:"rollback"`    // execute 节点：回退说明（可选）
-	Branches    []ChainBranch  `yaml:"branches"`    // parallel 节点：并发分支（仅 agent/tool，spec §15.1）
+	Skill    *SkillRef      `yaml:"skill,omitempty"`
+	Tool     string         `yaml:"tool"`     // tool 节点：MCP 工具真名（只读面）
+	Args     map[string]any `yaml:"args"`     // tool 节点：参数模板（值支持 {{input}}/{{host}}）
+	When     *ChainWhen     `yaml:"when"`     // condition 节点：判定条件
+	Then     []ChainStep    `yaml:"then"`     // condition 节点：命中分支（可嵌套 condition，spec §15.2）
+	Else     []ChainStep    `yaml:"else"`     // condition 节点：未命中分支（可省）
+	Prompt   string         `yaml:"prompt"`   // approval 节点：闸门问语（批准=继续跑链，不是命令执行）
+	Message  string         `yaml:"message"`  // notify 节点：通知文案模板
+	Reason   string         `yaml:"reason"`   // execute 节点：处置理由（审批卡/审计人读）
+	Steps    []string       `yaml:"steps"`    // execute 节点：预置命令（必过黑名单/审批闸门，spec §14）
+	Rollback string         `yaml:"rollback"` // execute 节点：回退说明（可选）
+	Branches []ChainBranch  `yaml:"branches"` // parallel 节点：并发分支（仅 agent/tool，spec §15.1）
 }
 
 // ChainBranch 并行分支（spec 2026-09-18-chain-v2-workflow §15.1）：线性 agent/tool 节点，
@@ -276,6 +276,8 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	packOf := map[string]string{}
 	kwOwner := map[string]kwFirst{}    // 关键词/症状 → 首登（优先级+包）
 	disambOwner := map[string]string{} // 消歧 keyword → 首登包
+	changeOwner := map[string]string{} // 变更块 slug → 首登包（跨包唯一）
+	changeDefs := map[string]*ChangeDef{}
 
 	for _, pack := range packs {
 		if o.disabledPacks[pack] { // 包级禁用（bq_plugin.disabled）：整包跳过加载
@@ -286,6 +288,18 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 			return nil, fmt.Errorf("包 %s: %w", pack, err)
 		}
 		metas = append(metas, *meta)
+		// 编目变更块（批次九十四）：slug 跨包唯一（编目引用键全局名字空间）。
+		cdefs, err := loadPackChanges(fsys, pack)
+		if err != nil {
+			return nil, fmt.Errorf("包 %s: %w", pack, err)
+		}
+		for _, cd := range cdefs {
+			if prev, dup := changeOwner[cd.Slug]; dup {
+				return nil, fmt.Errorf("变更块 slug %q 跨包重复（%s 与 %s）", cd.Slug, prev, pack)
+			}
+			changeOwner[cd.Slug] = pack
+			changeDefs[cd.Slug] = cd
+		}
 	}
 	// 平台级 def（_shared/）：scheduler/change-control/post-verify/链条成员等——不属于任何领域包。
 	sharedDefs, sharedEntries, err := loadSharedDefs(fsys, packOf, kwOwner, dgs)
@@ -390,6 +404,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	reg.assets = fsys
 	reg.packOf = packOf
+	reg.changes = changeDefs // 编目变更块（批次九十四）：包级禁用即整包不可见（构造期已过滤）
 	// A1 确定性巡检映射收集：域 slug → 检查器组（各包 analyzers.yaml 经 meta 汇出）。
 	reg.analyzers = make(map[string][]string)
 	reg.analyzerSource = make(map[string]string)
@@ -753,6 +768,8 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		case "mcp": // Phase B 契约清单目录（<包>/mcp/<server>.yaml），非专家
 			continue
 		case "credentials": // 凭证平面 P3：包分发的凭证类型定义（<包>/credentials/<type>.yaml），非专家
+			continue
+		case "changes": // 编目变更块目录（<包>/changes/<slug>.yaml，批次九十四），非专家
 			continue
 		}
 		baseDir := path.Join(pack, d.Name())

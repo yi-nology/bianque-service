@@ -265,7 +265,9 @@ type apiError struct {
 	body   []byte
 }
 
-func (e *apiError) Error() string { return fmt.Sprintf("API %d: %s", e.status, strings.TrimSpace(string(e.body))) }
+func (e *apiError) Error() string {
+	return fmt.Sprintf("API %d: %s", e.status, strings.TrimSpace(string(e.body)))
+}
 
 func apiLogin(base, user, pass string) (string, error) {
 	payload, _ := json.Marshal(map[string]string{"username": user, "password": pass, "client_id": "bq-markettool"})

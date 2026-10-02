@@ -294,11 +294,11 @@ func (s *Scheduler) runApprovalNode(ctx context.Context, sess *model.Session, to
 	// 已落库但 API 报错）；补上后 chain_gate 自成授权键，同类闸门可一键放行。
 	gatePlan := &protocol.Report{
 		AgentName: st.chainSlug, Domain: "人工闸门",
-		Symptom:    symptomLine(sess.Host, st.input),
-		Conclusion: chainRender(node.Prompt, st, sess.Host),
-		Confidence: protocol.ConfidenceMedium,
-		Summary:    "链内人工闸门：批准=继续跑链（不执行任何命令）",
-		Scope:      "in",
+		Symptom:     symptomLine(sess.Host, st.input),
+		Conclusion:  chainRender(node.Prompt, st, sess.Host),
+		Confidence:  protocol.ConfidenceMedium,
+		Summary:     "链内人工闸门：批准=继续跑链（不执行任何命令）",
+		Scope:       "in",
 		RequestType: "chain_gate",
 	}
 	out, err := s.runApprovalGate(ctx, sess, approvalGateSpec{

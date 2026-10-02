@@ -37,7 +37,7 @@ func requireShellcheck(t *testing.T) {
 	}
 }
 
-// runValidate 走真实链路（临时目录写 validate.py + candidate → python3 子进程），
+// runValidate 走真实链路，
 // 把输出末行解析为 JSON（stderr 可能混入，取最后一个非空行最稳）。
 func runValidate(t *testing.T, script string) validateResult {
 	t.Helper()

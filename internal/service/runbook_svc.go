@@ -241,6 +241,7 @@ func slugify(title, fallback string) string {
 	}
 	return fmt.Sprintf("runbook-%d", time.Now().UnixNano())
 }
+
 // prefixEach 逐条加前缀（素材列表渲染成 markdown 列表项）。
 func prefixEach(items []string, p string) []string {
 	out := make([]string, len(items))

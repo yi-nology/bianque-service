@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cloudwego/eino/components/tool"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
@@ -36,6 +34,15 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 		}
 		if plan.Recommendation == nil || plan.Recommendation.Action == protocol.ActionNone {
 			return plan, nil // 方案权衡后无需执行
+		}
+		// 编目处方渲染（批次九十四）：change_ref+params → 模板代入得最终 steps——
+		// planHash/审批卡/执行凭据全部以渲染后命令计（LLM 只给参数不给命令本体）。
+		if plan.Recommendation.ChangeRef != "" {
+			if err := s.applyCuratedChange(plan); err != nil {
+				return nil, err
+			}
+		} else if s.d().CuratedOnly && plan.Recommendation.RequiresExecution {
+			return nil, fmt.Errorf("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
 		}
 		// 灾难命令黑名单前置到提审前：审批通过后才拦会白费整轮审批+凭据核销，驳回重提的
 		// 修订机会也随之丢失。命中即失败收敛（报告写明被拦命令）；MCP server 端 safety 门
@@ -90,6 +97,11 @@ func (s *Scheduler) submitForApproval(ctx context.Context, sess *model.Session,
 	llmRisk := riskFromText(ccReport.Risk)
 	if engineBase := riskLevel(plan); engineBase > llmRisk {
 		llmRisk = engineBase // 只升不降
+	}
+	// 编目声明风险档是引擎基线下限（批次九十四）：自定义 request_type 分档落 default=1
+	// 时，编目档抬升兜底；LLM 评估仍在上方只升不降。
+	if plan.Recommendation != nil && plan.Recommendation.CuratedRisk > llmRisk {
+		llmRisk = plan.Recommendation.CuratedRisk
 	}
 	llmAssessment, _ := json.Marshal(ccReport)
 
@@ -268,31 +280,23 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 	var exec *protocol.Report
 	var snaps []executors.Snapshots
 	if s.d().Pool != nil {
-		shellTool, terr := s.toolsForServer(ctx, "terminal-assistant", []string{"shell_execute"})
+		base, executorName, terr := s.buildExecutor(ctx, sess, approvalID, plan)
 		if terr != nil {
 			_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, terr.Error())
 			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
 			return nil, fmt.Errorf("取执行工具失败: %w", terr)
 		}
-		inv, iok := shellTool.(tool.InvokableTool)
-		if !iok {
-			// 类型断言失败同失败路径收尾：漏掉会把环节行永久留在 running（僵尸态）
-			_, _ = repo.SetStepError(ctx, s.d().DB, execStep.ID, "shell_execute 不是可调用工具")
-			s.pubStepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
-			return nil, fmt.Errorf("shell_execute 不是可调用工具")
-		}
-		inv = runner.WithTimeoutFor(s.execTimeout(), inv) // 真执行与 agent 采集面同防护：远端命令挂起不冻结会话协程；超时与 mcp.tool_timeout 同源
 		// 操作审计门（spec §5 插点二·执行面）：已批准步骤逐次审计复读（verdict 恒 auto，
 		// 审批+一次性凭据在上游把关）；deny 分支矩阵层不可达（execute_step 恒放行），留痕为审计主语义。
-		inv = runner.WithAuditGate(s.policyGate(),
-			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: "shell_execute", Mutating: true},
+		inv := runner.WithAuditGate(s.policyGate(),
+			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: executorShortName(executorName), Mutating: true},
 			func(op policy.Op, dec policy.Decision) {
 				s.pub(sess.SessionID, sess.CaseID, &execStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 					"op_type": "execute_step", "tool": op.Tool, "mode": string(op.Mode),
 					"verdict": string(dec.Verdict), "decider": string(dec.Decider),
 					"rule_id": dec.RuleID, "reason": dec.Reason,
 				})
-			}, inv)
+			}, base)
 		// 真实前后状态对比：执行前后各采一次只读性能快照，作 post-verify 对比证据
 		// （采集失败不阻塞执行链，快照缺失在验证报告中如实标注）。
 		beforeSnap := s.collectSnapshot(ctx, sess.Host)
@@ -303,6 +307,13 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		if afterSnap := s.collectSnapshot(ctx, sess.Host); beforeSnap != "" || afterSnap != "" {
 			snaps = append(snaps, executors.Snapshots{Before: beforeSnap, After: afterSnap})
 		}
+		// 受审变更执行回执（批次九十四）：执行器/编目出处/步骤数汇总留痕——
+		// 修复闭环（告警关联核销/审计检索）的锚点事件。
+		pub(eventbus.EventRemediationExecuted, "info", map[string]any{
+			"approval_id": approvalID, "host": sess.Host, "executor": executorName,
+			"change_ref": plan.Recommendation.ChangeRef, "steps": len(plan.Recommendation.Steps.Std()),
+			"curated":    plan.Recommendation.ChangeRef != "",
+		})
 	} else {
 		// Pool 未装配（MCP 全禁用/未配置）：已批准方案此前静默降级为演练——执行语义变了
 		// 却无任何留痕。显式发 warn 事件（时间线可见 + 审计可查），报告内 dry-run 标注不变。

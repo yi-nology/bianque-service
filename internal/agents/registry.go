@@ -102,6 +102,9 @@ type Registry struct {
 	maxDepth  int                 // 静态最深链上限（WithExtraDefs 克隆重校验复用）
 	// analyzerSource slug → 检查源（A7："k8sgpt"；缺省/未登记=sysprobe）。采集面按源分区。
 	analyzerSource map[string]string
+	// changes 编目变更块（批次九十四）：<包>/changes/*.yaml 装载；scheduler 处方
+	// 渲染（change_ref → 模板代入）唯一消费面。nil=无编目（存量包零影响）。
+	changes map[string]*ChangeDef
 	// soulOverride 平台灵魂段覆盖（_shared/prompts/soul.md，空=用 DefaultSoul）；
 	// envNotes 环境事实速查（_shared/env-notes.md 注释剥离后内容，空=未配置不注入）。
 	// 均 LoadExperts 装载、专家包热替换即热改。

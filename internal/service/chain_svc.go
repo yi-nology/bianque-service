@@ -93,7 +93,9 @@ func (s *ChainSvc) SetAlertRoutes(fn func() []conf.AlertChainRoute) { s.alertRou
 func (s *ChainSvc) SetToolExists(fn func(server, tool string) bool) { s.toolExists = fn }
 
 // SetSkillCheck 注入钉技能校验缝（ValidateSpec：存在性/版本=阻断，未挂专家=⚠ 建议）。
-func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref agents.SkillRef) string) { s.skillCheck = fn }
+func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref agents.SkillRef) string) {
+	s.skillCheck = fn
+}
 
 // SetToolInvoker 注入工具试调缝（编辑器「试调」按钮：server.tool + args 真调一次）。
 func (s *ChainSvc) SetToolInvoker(fn func(ctx context.Context, server, name, argsJSON, host string) (string, error)) {

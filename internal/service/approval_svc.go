@@ -455,6 +455,7 @@ func (s *ApprovalSvc) GrantSessionSame(ctx context.Context, sessionID, requestTy
 		RiskLevel: riskLevel, CreatedAt: time.Now(),
 	})
 }
+
 // GrantSessionAll 写「本会话全部放行」授权（批次八十一，通配 grant_key=*）：操作者
 // 明示信任本会话后续一切非 L4 方案。L4 拒写（与同类授权同一红线）；判定侧
 // llmRisk<4 才查通配，双保险。

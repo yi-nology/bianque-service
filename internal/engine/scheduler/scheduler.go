@@ -48,6 +48,11 @@ type ApprovalGate interface {
 	AwaitDecision(ctx context.Context, approvalID string) (status, token, note string, err error)
 	// ConsumeToken 一次性核销执行凭据；false = 凭据不可信，调用方必须拒绝执行。
 	ConsumeToken(ctx context.Context, approvalID, token string) (bool, error)
+	// MintExecToken 派发时现签执行凭据（批次九十四）：绑定 approvalID/host/单条命令
+	// cmd_hash/nonce/短时效，交 ask-ops run_approved_command 逐字校验——
+	// approve-what-you-execute。只传不存；一次性由 ConsumeToken（先核销后派发）
+	// 与工具侧 nonce 消费共同保证。审批单须已 approved。
+	MintExecToken(ctx context.Context, approvalID, host string, cmds []string) (string, error)
 	// HasSamePlanHash 该案例是否已提交过相同方案哈希（防驳回后原样重提）。
 	HasSamePlanHash(ctx context.Context, caseID, planHash string) (bool, error)
 	// DecideSystem 操作审计门的策略代批（auto/full 矩阵放行）：决策者=system_policy，
@@ -124,6 +129,9 @@ type Deps struct {
 	// 每轮消费待注入附件（文本内联、图片/二进制报名字）。接口定义在本包——engine 不得
 	// 依赖 service（架构红线），实现在 AttachmentSvc；nil=附件面未装配（tests 直构语义不变）。
 	Attachments AttachmentInjector
+	// 编目强制门（批次九十四，conf approval.curated_only）：true=执行类方案必须引用
+	// 已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审。
+	CuratedOnly bool
 }
 
 // AttachmentInjector 附件按轮消费契约（scheduler 只认接口不认实现）。
@@ -951,7 +959,6 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 		map[string]any{"status": model.SessionTimedOut, "error": ErrSessionDeadline.Error()})
 	return model.SessionTimedOut, nil
 }
-
 
 // isChainAnchor 锚点是否为诊断链：以引擎链视图成员（含包声明链）为准，custom 前缀
 // 兜底「已停用/未装载」链的判定（收口为引导话术而非裸路由）。classifyFor 直派分支、

@@ -188,12 +188,12 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			defer cancel()
 		}
 		var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
-			report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
-				AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
-				Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
-				PinnedSkills: so.pinnedSkills, // 链钉技能（空=自由委派，零行为漂移）
-				Thinking:   sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
-			PolicyMode: sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+		report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
+			AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
+			Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
+			PinnedSkills: so.pinnedSkills, // 链钉技能（空=自由委派，零行为漂移）
+			Thinking:     sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
+			PolicyMode:   sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 			// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 			OnContext: func(segs map[string]int) {
 				s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{

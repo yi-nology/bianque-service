@@ -251,6 +251,9 @@ type Config struct {
 			Enabled bool   `yaml:"enabled"`
 			Model   string `yaml:"model"` // 空=llm.model
 		} `yaml:"llm_arbiter"`
+		// CuratedOnly 编目强制门（批次九十四，默认关）：开启后执行类方案必须引用已装包
+		// 的编目变更块（recommendation.change_ref）——自由 steps 处方被拒绝提审。
+		CuratedOnly bool `yaml:"curated_only"`
 	} `yaml:"approval"`
 
 	// Patrol 巡检编排开关（A1 灰度门，spec 2026-09-14-aiops-uplift-design §1）：

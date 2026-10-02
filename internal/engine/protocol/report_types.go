@@ -103,12 +103,18 @@ func (e *Evidence) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Rec recommendation 子结构。
+// Rec recommendation 子结构（处方）。批次九十四起支持编目形态：change_ref+
+// change_params 引用已装包的变更块（<包>/changes/<slug>.yaml），平台渲染模板得
+// 最终 steps——LLM 只给参数不给命令本体；自由 steps（未编目）仍合法，审批卡
+// 标注「未编目」，站点可用 approval.curated_only 收紧为仅编目可执行。
 type Rec struct {
-	Action            string     `json:"action"` // kill_and_restart|tune|none
-	Steps             StringList `json:"steps"`
-	RequiresExecution bool       `json:"requires_execution"`
-	RequiresApproval  bool       `json:"requires_approval"`
+	Action            string            `json:"action"` // kill_and_restart|tune|none
+	Steps             StringList        `json:"steps"`
+	RequiresExecution bool              `json:"requires_execution"`
+	RequiresApproval  bool              `json:"requires_approval"`
+	ChangeRef         string            `json:"change_ref,omitempty"`     // 编目变更块 slug（可选）
+	ChangeParams      map[string]string `json:"change_params,omitempty"` // 编目参数（string_list 值逗号分隔）
+	CuratedRisk       int               `json:"curated_risk,omitempty"`  // 编目声明风险档 1-4（引擎基线下限；LLM 评估只升不降）
 }
 
 // ChartItem 饼图扇区；ChartPoint/ChartSeries 折线图数据点与系列。

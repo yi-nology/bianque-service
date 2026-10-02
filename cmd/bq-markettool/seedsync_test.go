@@ -26,16 +26,16 @@ func TestPlanDirSync(t *testing.T) {
 	hub := t.TempDir()
 	seed := t.TempDir()
 	mkTree(t, hub, map[string]string{
-		"pack.yaml":            "v2",
-		"provenance.json":      `{"base_url":"x"}`, // 必须剥离
-		"pod/agent.yaml":       "a",
-		"skills/new/SKILL.md":  "n", // seed 没有 → ADD
+		"pack.yaml":           "v2",
+		"provenance.json":     `{"base_url":"x"}`, // 必须剥离
+		"pod/agent.yaml":      "a",
+		"skills/new/SKILL.md": "n", // seed 没有 → ADD
 	})
 	mkTree(t, seed, map[string]string{
-		"pack.yaml":         "v1", // 内容异 → MOD
-		"pod/agent.yaml":    "a", // 相同 → KEEP（不在计划）
-		"stale/agent.yaml":  "s", // hub 没有 → DEL
-		"provenance.json":   "{}", // seed 侧残留（strip 集）→ DEL 对齐
+		"pack.yaml":        "v1", // 内容异 → MOD
+		"pod/agent.yaml":   "a",  // 相同 → KEEP（不在计划）
+		"stale/agent.yaml": "s",  // hub 没有 → DEL
+		"provenance.json":  "{}", // seed 侧残留（strip 集）→ DEL 对齐
 	})
 
 	ops, err := planDirSync(hub, seed)
@@ -51,7 +51,7 @@ func TestPlanDirSync(t *testing.T) {
 		got[filepath.ToSlash(rel)] = op.kind
 	}
 	expect := map[string]string{
-		"pack.yaml":        "MOD",
+		"pack.yaml":           "MOD",
 		"skills/new/SKILL.md": "ADD",
 		"stale/agent.yaml":    "DEL",
 		"provenance.json":     "DEL",

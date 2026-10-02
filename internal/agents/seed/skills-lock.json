@@ -2,8 +2,8 @@
   "algorithm": "sha256",
   "files": {
     "_shared/skills/brainstorming/SKILL.md": {
-      "sha256": "cba454624de5018ef0462794e6ca5eeea253de508ba45f01ece62a326545d7a8",
-      "size": 5561
+      "sha256": "b060ab8351298ebde6ef87d0dbf9764387084df3538f970ad3e67885c3ba2cc3",
+      "size": 6272
     },
     "_shared/skills/diagnosis-sop/SKILL.md": {
       "sha256": "5927eeddcd6d2355f8d941f34bb1e258170edef2e1957176e0817067882862ce",

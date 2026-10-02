@@ -411,6 +411,9 @@ export interface CredentialView {
   updated_at?: string;
   staged_servers?: string[];
   used_by_packs?: string[]; // requires_credentials 引用该类型的领域包（血缘）
+  scope?: string;  // 作用域三档（批次九十四）：global|team|user；空=global
+  team_id?: string;
+  creator?: string;
 }
 
 export interface ListCredentialsResult {

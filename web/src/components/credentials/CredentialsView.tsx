@@ -61,7 +61,7 @@ export function CredentialsView() {
 
   const typeOf = (name: string) => types.find((t) => t.name === name);
 
-  const submitForm = (values: { name: string; fields: Record<string, string>; labels: string[] }) => {
+  const submitForm = (values: { name: string; fields: Record<string, string>; labels: string[]; scope: string; team_id: string }) => {
     if (!formType) return;
     setSubmitting(true);
     const done = () => {
@@ -72,8 +72,8 @@ export function CredentialsView() {
       fetchAudit();
     };
     const req = editing
-      ? credApi.updateCredential(editing.name, values.fields, values.labels)
-      : credApi.createCredential({ name: values.name, type: formType.name, fields: values.fields, labels: values.labels });
+      ? credApi.updateCredential(editing.name, values.fields, values.labels, values.scope, values.team_id)
+      : credApi.createCredential({ name: values.name, type: formType.name, fields: values.fields, labels: values.labels, scope: values.scope, team_id: values.team_id });
     void req
       .then(() => {
         message.success(editing ? `已更新 ${values.name}` : `已创建 ${values.name}`);

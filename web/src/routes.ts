@@ -22,6 +22,7 @@ export const ROUTES = [
   { key: 'credentials', label: '配置', group: 'platform' },
   { key: 'accesslogs', label: '访问日志', group: 'platform', adminOnly: true },
   { key: 'invites', label: '邀请码', group: 'platform', adminOnly: true },
+  { key: 'teams', label: '团队', group: 'platform', adminOnly: true },
   { key: 'settings', label: '设置', group: 'platform', adminOnly: true },
 ] as const;
 

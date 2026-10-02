@@ -23,6 +23,8 @@ export function createCredential(body: {
   type: string;
   fields: Record<string, string>;
   labels?: string[];
+  scope?: string;   // 作用域三档（批次九十四）：global|team|user；缺省 global
+  team_id?: string; // scope=team 必填
 }): Promise<CredentialView> {
   return post(`${BASE}/credentials/create`, body);
 }
@@ -32,8 +34,10 @@ export function updateCredential(
   name: string,
   fields: Record<string, string>,
   labels?: string[],
+  scope?: string,   // 带值才迁移（空=保持不变）
+  teamId?: string,
 ): Promise<CredentialView> {
-  return post(`${BASE}/credentials/update`, { name, fields, labels });
+  return post(`${BASE}/credentials/update`, { name, fields, labels, scope, team_id: teamId });
 }
 
 export function deleteCredential(name: string): Promise<CredentialDeleteResult> {

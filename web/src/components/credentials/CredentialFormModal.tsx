@@ -8,6 +8,8 @@ export interface CredentialFormValues {
   name: string;
   fields: Record<string, string>;
   labels: string[];
+  scope: string;   // 作用域三档（批次九十四）：global|team|user；空=global
+  team_id: string; // scope=team 必填（团队 slug）
 }
 
 interface Props {
@@ -23,6 +25,7 @@ interface Props {
 export function CredentialFormModal({ open, type, initial, refOptions, submitting, onOk, onCancel }: Props) {
   const [form] = Form.useForm();
   const [fieldErrors, setFieldErrors] = useState<string[]>([]);
+  const scopeValue = Form.useWatch('scope', form) ?? 'global';
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +41,8 @@ export function CredentialFormModal({ open, type, initial, refOptions, submittin
       name: initial?.name,
       fields,
       labels: initial?.labels ?? [],
+      scope: initial?.scope || 'global',
+      team_id: initial?.team_id ?? '',
     });
   }, [open, initial, type, form]);
 
@@ -66,7 +71,13 @@ export function CredentialFormModal({ open, type, initial, refOptions, submittin
           return;
         }
         setFieldErrors([]);
-        onOk({ name: values.name.trim(), fields, labels: values.labels ?? [] });
+        onOk({
+          name: values.name.trim(),
+          fields,
+          labels: values.labels ?? [],
+          scope: (values as { scope?: string }).scope ?? 'global',
+          team_id: (values as { team_id?: string }).team_id ?? '',
+        });
       })
       .catch(() => undefined);
   };
@@ -106,6 +117,20 @@ export function CredentialFormModal({ open, type, initial, refOptions, submittin
         <Form.Item name="labels" label="标签（可选）">
           <Select mode="tags" open={false} placeholder="如 lab / 生产（回车添加）" />
         </Form.Item>
+        <Form.Item name="scope" label="作用域" tooltip="global=全员可用（现状）；team=指定团队可见；user=仅自己可见">
+          <Select
+            options={[
+              { value: 'global', label: 'global（全员）' },
+              { value: 'team', label: 'team（指定团队）' },
+              { value: 'user', label: 'user（仅自己）' },
+            ]}
+          />
+        </Form.Item>
+        {scopeValue === 'team' && (
+          <Form.Item name="team_id" label="团队 slug" rules={[{ required: true, message: 'scope=team 需填团队 slug' }]}>
+            <Input placeholder="团队 slug（团队页创建）" />
+          </Form.Item>
+        )}
         {fieldErrors.length > 0 && (
           <Typography.Text type="danger">必填字段未填：{fieldErrors.join('、')}</Typography.Text>
         )}

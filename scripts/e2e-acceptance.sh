@@ -45,6 +45,8 @@ if [ "$REAL" = "1" ]; then
 fi
 
 PLAN_JSON='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK","uptime"],"requires_execution":true,"requires_approval":true},"request_type":"tune","risk":"只读命令无系统影响","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"两步健康自检方案","decision":"pending_approval","scope":"in"}'
+# 编目处方夹具（批次九十四）：change_ref+params → 平台渲染模板得最终 steps（审批卡/plan_hash/执行凭据全以渲染后命令计）
+PLAN_CURATED='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。内核日志控制参数需要调整。","conclusion":"sysctl 调参两步（运行时+持久化）","recommendation":{"action":"tune","change_ref":"sysctl-kv-tune","change_params":{"key":"kernel.printk","value":"4 4 1 7"},"requires_execution":true,"requires_approval":true},"request_type":"tune","risk":"调参影响内核日志输出级别","rollback":"sysctl -w 恢复旧值","rollback_steps":["sysctl -w 恢复旧值"],"confidence":"high","summary":"编目 sysctl 调参方案","decision":"pending_approval","scope":"in"}'
 # L4 夹具：request_type=delete → 引擎基准档 4（helpers.go RiskLevel）；action 须在白名单（tune）
 PLAN_L4='{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：H。健康自检两步。","conclusion":"执行既定两步自检命令","recommendation":{"action":"tune","steps":["echo BIANQUE-HEALTH-OK","uptime"],"requires_execution":true,"requires_approval":true},"request_type":"delete","risk":"高危删除类变更","rollback":"无需回退","rollback_steps":["无需回退"],"confidence":"high","summary":"L4 双确认夹具","decision":"pending_approval","scope":"in"'}
 
@@ -290,8 +292,41 @@ if [ -n "$AID" ]; then
   [ "$(wait_session "$SID" 90)" = "succeeded" ] && pass "A16 会话终态" || fail "A16 会话终态"
   steps_of "$SID" | grep -q "workflow/heal-execute succeeded" && pass "A16 真执行环节成功" || fail "A16 真执行环节"
   steps_of "$SID" | grep -q "compliance/post-verify succeeded" && pass "A16 处置验证成功" || fail "A16 验证环节"
+  # 批次九十四：执行器分流断言——ask-ops 受审通道在位时远端/本地变更执行走
+  # run_approved_command（执行凭据逐字绑定），回执事件 remediation_executed。
+  A16_EXEC=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT json_extract(payload,'$.executor') FROM bq_event WHERE session_id='${SID}' AND type='remediation_executed' LIMIT 1")
+  [ "${A16_EXEC}" = "ask-ops/run_approved_command" ] && pass "A16 受审执行回执（ask-ops 通道）" || fail "A16 执行回执异常: ${A16_EXEC:-无}"
 else
   fail "A16 审批单未生成"
+fi
+
+# A89 受审变更执行：编目渲染 + 审批卡「批准即所见」+ 零旁路取消（批次九十四）
+# 夹具 PLAN_CURATED 带 change_ref=os-basics 的 sysctl-kv-tune → 平台渲染模板；
+# 断言落在审批单 plan_report（渲染后 steps/request_type）——不批准不执行
+#（sysctl 命令在 e2e 宿主（macOS）不可执行，取消路径断言零执行即可覆盖治理面）。
+say "A89 受审变更执行（编目渲染+零旁路取消）"
+pkill -f "$E2E_BIN" 2>/dev/null; sleep 1
+start_bianque "BQ_MOCK_PLAN=$PLAN_CURATED"
+A89_SID=$(create_session "执行内核日志参数调整方案两步命令")
+A89_AID=$(wait_approval "$A89_SID" 40)
+if [ -n "$A89_AID" ]; then
+  A89_STEP0=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT json_extract(plan_report,'$.recommendation.steps[0]') FROM bq_approval WHERE approval_id='${A89_AID}'")
+  A89_STEP1=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT json_extract(plan_report,'$.recommendation.steps[1]') FROM bq_approval WHERE approval_id='${A89_AID}'")
+  A89_RT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT json_extract(plan_report,'$.request_type') FROM bq_approval WHERE approval_id='${A89_AID}'")
+  echo "${A89_STEP0}" | grep -q "sysctl -w kernel.printk=4 4 1 7" && pass "A89 编目渲染 steps[0]（模板代入）" || fail "A89 steps[0] 异常: ${A89_STEP0}"
+  echo "${A89_STEP1}" | grep -q "/etc/sysctl.d/99-bq-tune.conf" && pass "A89 编目渲染 steps[1]（持久化）" || fail "A89 steps[1] 异常: ${A89_STEP1}"
+  [ "${A89_RT}" = "tune" ] && pass "A89 request_type 取编目声明" || fail "A89 request_type 异常: ${A89_RT}"
+  # 变更块在隔离 experts 目录落盘（内嵌 seed 首启携带 os-basics/changes/）
+  [ -f "$E2E_EXPERTS/os-basics/changes/sysctl-kv-tune.yaml" ] && pass "A89 变更块随包落盘" || fail "A89 变更块未落盘"
+  # 工具面：新二进制 manifest 含受审变更对（治理面可见性）
+  "$BQ_TOOLS_BIN" manifest ask-ops 2>/dev/null | grep -q "run_approved_command" && pass "A89 工具清单含受审变更对" || fail "A89 manifest 缺 run_approved_command"
+  # 不批准：取消会话 → 零执行（deny-by-default，无旁路）
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A89_SID/cancel" -o /dev/null
+  sleep 2 # 取消收尾（编排协程退出/审批单联动）落库后再断言
+  A89_EXEC_N=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='${A89_SID}' AND (type='execution_result' OR type='remediation_executed')")
+  [ "${A89_EXEC_N}" = "0" ] && pass "A89 取消路径零执行" || fail "A89 取消后有执行 (${A89_EXEC_N})"
+else
+  fail "A89 审批单未生成"
 fi
 
 # A5 注入负例
@@ -1808,6 +1843,72 @@ echo "${A92_BADLOC}" | grep -q "sso_error=" && pass "A92 坏 state 302 带 sso_e
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8970
 pkill -f fakeoidc 2>/dev/null; kill_port 18949
 unset BQ_AUTH_OIDC_ISSUER BQ_AUTH_OIDC_CLIENT_ID BQ_AUTH_OIDC_CLIENT_SECRET
+
+# ══════ A94：团队/工作区作用域（批次九十四；config-auth 实例 8972，独立 SQLite）══════
+say "A94 团队作用域：建团/挂团/可见性三态/写守卫/凭证三档/删除断联（实例 8972）"
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8972; sleep 1
+mkdir -p "${ROOT}/data-e2e-8972"
+export BQ_SERVER_PORT=8972
+export BQ_SQLITE_PATH="${ROOT}/data-e2e-8972/bianque.db"
+("./$E2E_BIN" -env auth > /tmp/bianque-e2e-teams.log 2>&1 &)
+unset BQ_SERVER_PORT
+A94_BASE="http://127.0.0.1:8972"
+wait_health "${A94_BASE}" 20 && pass "A94 团队实例健康" || fail "A94 实例未起"
+A94_ADMIN=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/login" -d '{"username":"admin","password":"admin","client_id":"a94-admin"}' | jget "data.token")
+A94_AH="Authorization: Bearer ${A94_ADMIN}"
+[ -n "${A94_ADMIN}" ] && pass "A94 admin 登录" || fail "A94 admin 登录失败"
+# 建号三枚：alice/bob 入队，carol 队外（邀请码注册闸门照走）
+for u in alice bob carol; do
+  A94_INV=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/invites" -d '{}' | jget "data.code")
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/register" -d "{\"username\":\"a94-$u\",\"password\":\"pass123\",\"invite_code\":\"${A94_INV}\",\"client_id\":\"a94-$u\"}" > /dev/null
+done
+A94_TEAM=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams" -d '{"slug":"e2e-team-a","name":"沙盘平台组"}')
+echo "${A94_TEAM}" | grep -q '"slug":"e2e-team-a"' && pass "A94 建团队" || fail "A94 建团队失败: ${A94_TEAM}"
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-team-a/members" -d '{"username":"a94-alice"}' | grep -q '"code":0' \
+  && pass "A94 加成员 alice" || fail "A94 加 alice 失败"
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-team-a/members" -d '{"username":"a94-bob"}' | grep -q '"code":0' \
+  && pass "A94 加成员 bob" || fail "A94 加 bob 失败"
+a94_login() { curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/login" -d "{\"username\":\"$1\",\"password\":\"pass123\",\"client_id\":\"a94\"}" | jget "data.token"; }
+A94_ALICE=$(a94_login a94-alice)
+A94_BOB=$(a94_login a94-bob)
+A94_CAROL=$(a94_login a94-carol)
+[ -n "${A94_ALICE}" ] && [ -n "${A94_BOB}" ] && [ -n "${A94_CAROL}" ] && pass "A94 三号登录" || fail "A94 登录失败"
+# alice 挂团建会话（属主+成员双守卫过）
+A94_S1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/sessions" \
+  -d '{"entry":"query","input":"团队共享会话探针 a94","host":"localhost","team_slug":"e2e-team-a"}' | jget "data.session_id")
+[ -n "${A94_S1}" ] && pass "A94 挂团建会话" || fail "A94 建会话失败"
+A94_TEAMID=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_session WHERE session_id='${A94_S1}'")
+[ "${A94_TEAMID}" = "e2e-team-a" ] && pass "A94 会话 team_id 落库" || fail "A94 team_id 异常: ${A94_TEAMID}"
+# 可见性三态：同队 bob 见 / 队外 carol 不见 / admin 见
+A94_BOBLIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_BOB}" "${A94_BASE}/api/v1/sessions")
+echo "${A94_BOBLIST}" | grep -q "团队共享会话探针 a94" && pass "A94 同队 bob 可见" || fail "A94 bob 不可见"
+A94_CAROLLIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_CAROL}" "${A94_BASE}/api/v1/sessions")
+echo "${A94_CAROLLIST}" | grep -q "团队共享会话探针 a94" && fail "A94 队外 carol 不应见" || pass "A94 队外 carol 不可见"
+curl -s -m 5 -H "${A94_AH}" "${A94_BASE}/api/v1/sessions" | grep -q "团队共享会话探针 a94" \
+  && pass "A94 admin 恒可见" || fail "A94 admin 不可见"
+# 详情读守卫：bob 200 / carol 403；写守卫：bob 注入仍 403（团队共享只豁免读）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${A94_BOB}" "${A94_BASE}/api/v1/sessions/${A94_S1}")" = "200" ] \
+  && pass "A94 同队详情 200" || fail "A94 bob 详情异常"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${A94_CAROL}" "${A94_BASE}/api/v1/sessions/${A94_S1}")" = "403" ] \
+  && pass "A94 队外详情 403" || fail "A94 carol 详情应 403"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_BOB}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/sessions/${A94_S1}/input" -d '{"text":"队内写探针"}')" = "403" ] \
+  && pass "A94 同队写仍 403（共享只豁免读）" || fail "A94 写守卫破"
+# 凭证三档：team 档队员可见/队外不见；global 恒可见
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a94-cred-global","type":"ssh","fields":{"address":"10.9.9.9","username":"ops"},"scope":"global"}' > /dev/null
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a94-cred-team","type":"ssh","fields":{"address":"10.9.9.8","username":"ops"},"scope":"team","team_id":"e2e-team-a"}' | grep -q '"code":0' \
+  && pass "A94 凭证 team 档建" || fail "A94 team 凭证失败"
+curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/credentials" | grep -q "a94-cred-team" \
+  && pass "A94 队员见 team 凭证" || fail "A94 alice 缺 team 凭证"
+A94_CLIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_CAROL}" "${A94_BASE}/api/v1/credentials")
+echo "${A94_CLIST}" | grep -q "a94-cred-team" && fail "A94 队外不应见 team 凭证" || pass "A94 队外不见 team 凭证"
+echo "${A94_CLIST}" | grep -q "a94-cred-global" && pass "A94 global 档全员可见" || fail "A94 global 缺失"
+# 删除断联：非空团队拒删
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-team-a/delete" -d '{"slug":"e2e-team-a"}')" = "409" ] \
+  && pass "A94 非空团队删 409" || fail "A94 删除断联破"
+pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8972
+rm -rf "${ROOT}/data-e2e-8972"
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false

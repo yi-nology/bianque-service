@@ -168,8 +168,9 @@ attachments:
   member）三列。群绑定键脱离旧 `<channel>:<chat_id>:group` 形态——shared=
   `<channel>:group:<chat_id>`、member=`<channel>:group:<chat_id>:<sender>`（sender
   空退 shared）；旧群键自然失联重建（功能发布仅数日，无迁移价值）。p2p 键不动。
-- **二态路由**：通道级 conf（`im.channels[].group_routing: shared|member`，缺省
-  shared）+ 内置回环第二实例 `im.loopback_member / BQ_IM_LOOPBACK_MEMBER=1`（通道
+- **二态路由**：通道级配置（批次九十三 DB 化后=IM 页通道表单的「群聊路由」；历史
+  形态为 `im.channels[].group_routing: shared|member`，缺省 shared）+ 内置回环第二
+  实例 `im.loopback_member / BQ_IM_LOOPBACK_MEMBER=1`（通道
   loopback-m，member 档）供 e2e 双态同实例验证。回投统一到群 chat_id（member 档的
   会话彼此独立，但回复都落群里——控制台按 creator=im:<kind> 与绑定表区分归属）。
 - **@门**：飞书平台投递语义即门——群聊仅 @机器人 的消息触发 receive 事件（单聊

@@ -3,6 +3,20 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-02 · 批次九十三 · IM 通道配置 DB 化（控制台可管 + 动态生效）
+
+### Added
+- **IM 通道配置迁库**：新表 `bq_im_channel` 单源（slug 建后不可改——进会话绑定键），
+  控制台 IM 页增删改/启停/凭证探活，写后 `Manager.Resync` 动态生效（锁内 diff 锁外
+  启停，每通道独立 ctx；失败显形不炸他通道）。yaml `im.channels` 降级为一次性幂等
+  seed 源（env 凭证就地展开密封为 `conf-<slug>` 凭证实例，升级零操作；env 空=落库
+  disabled 待补）；loopback 调试件维持 conf/env 装配不入库。
+- **凭证平面新类型 `lark`**（app_id + app_secret 密封）；通道经 `credential_ref`
+  名字直引（Automation.Cluster 同款）。通道写路径全量审计
+  （`im_channel_created/updated/deleted/toggled/tested`，/audit?type=im_channel_
+  前缀可查）；`POST /api/v1/im/channels/test` 实连飞书鉴权探测（LarkProbe 亦作
+  Start 前置——假凭证秒级显形，不进 SDK 重连黑洞）。
+
 ## [Phase③] - 2026-10-02 · 批次八十九 · SDK 下沉轮：agentkit v0.11.1 + ekit v0.34.0，扁鹊改薄
 
 ### Changed（依赖）

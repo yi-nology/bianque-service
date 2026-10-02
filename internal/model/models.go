@@ -282,7 +282,11 @@ type Alert struct {
 	// JSON（有损不阻塞；失败仅审计留痕）。
 	CallbackURL string     `gorm:"size:512" json:"callback_url,omitempty"`
 	NotifiedAt  *time.Time `json:"notified_at,omitempty"` // 出站回写已完成标记（回推成功落时刻）
-	CreatedAt   time.Time  `json:"created_at"`
+	// CorrelationKey 关联组拓扑键（批次九十一告警关联降噪）：host 优先、回落
+	// labels.cluster（字符集守卫同 host）。同键窗口内首条建会话、余者挂组注入既有会话；
+	// 空=不参与关联（键不可提取或特性关）。
+	CorrelationKey string `gorm:"size:128;index" json:"correlation_key,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 func (Alert) TableName() string { return "bq_alert" }
@@ -549,12 +553,12 @@ func (MemoryAtom) TableName() string { return "bq_memory_atom" }
 // 存储、生成路径永不触碰——比 Octop「重生成须保留用户区」更硬的隔离；事实卡
 // 变更置 Dirty（管理面按需重生成，旧画像保留至新画像成功落库）。
 type MemorySubjectPage struct {
-	SubjectKind string `gorm:"primaryKey;size:16" json:"subject_kind"`
-	Subject     string `gorm:"primaryKey;size:128" json:"subject"`
-	Content     string `gorm:"type:text" json:"content"`   // LLM/占位生成的画像 markdown
-	UserNotes   string `gorm:"type:text" json:"user_notes"` // 人工备注（生成永不覆写）
-	Mock        bool   `json:"mock"`                        // true=mock 占位画像（供链路验收）
-	Dirty       bool   `gorm:"index" json:"dirty"`          // 事实卡已变、画像待更新
+	SubjectKind string    `gorm:"primaryKey;size:16" json:"subject_kind"`
+	Subject     string    `gorm:"primaryKey;size:128" json:"subject"`
+	Content     string    `gorm:"type:text" json:"content"`    // LLM/占位生成的画像 markdown
+	UserNotes   string    `gorm:"type:text" json:"user_notes"` // 人工备注（生成永不覆写）
+	Mock        bool      `json:"mock"`                        // true=mock 占位画像（供链路验收）
+	Dirty       bool      `gorm:"index" json:"dirty"`          // 事实卡已变、画像待更新
 	GeneratedAt time.Time `json:"generated_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
@@ -562,20 +566,20 @@ type MemorySubjectPage struct {
 func (MemorySubjectPage) TableName() string { return "bq_memory_subject_page" }
 
 // ImBinding IM 入站会话绑定（批次八十二，bq_im_binding）：同一 IM 会话锚点
-//（channel:subject:chat_type）钉住同一扁鹊会话——跨消息续问、跨重启续绑
-//（Octop session_key 同款；机器身份 creator=im:<channel>）。批次八十五群聊平面：
+// （channel:subject:chat_type）钉住同一扁鹊会话——跨消息续问、跨重启续绑
+// （Octop session_key 同款；机器身份 creator=im:<channel>）。批次八十五群聊平面：
 // 群绑定键改 `<channel>:group:<chat_id>`（shared）/`<channel>:group:<chat_id>:
 // <sender>`（member，按成员各一会话），chat_id/sender_id/routing_mode 三列透出
 // 群态（routing_mode 空=p2p 存量语义）。
 type ImBinding struct {
-	ID        uint64    `json:"id"`
-	BindKey   string    `gorm:"size:192;uniqueIndex:uq_im_binding" json:"bind_key"` // 见结构注释（p2p 沿用旧形态）
-	SessionID string    `gorm:"size:64" json:"session_id"`
-	Creator   string    `gorm:"size:64" json:"creator"`
-	ChatID    string    `gorm:"size:64;index" json:"chat_id,omitempty"`  // 群锚点（p2p 空=即 subject 本身）
-	SenderID  string    `gorm:"size:64" json:"sender_id,omitempty"`      // member 档成员锚点
-	RoutingMode string  `gorm:"size:8" json:"routing_mode,omitempty"`    // ""=p2p | shared | member
-	UpdatedAt time.Time `json:"updated_at"`
+	ID          uint64    `json:"id"`
+	BindKey     string    `gorm:"size:192;uniqueIndex:uq_im_binding" json:"bind_key"` // 见结构注释（p2p 沿用旧形态）
+	SessionID   string    `gorm:"size:64" json:"session_id"`
+	Creator     string    `gorm:"size:64" json:"creator"`
+	ChatID      string    `gorm:"size:64;index" json:"chat_id,omitempty"` // 群锚点（p2p 空=即 subject 本身）
+	SenderID    string    `gorm:"size:64" json:"sender_id,omitempty"`     // member 档成员锚点
+	RoutingMode string    `gorm:"size:8" json:"routing_mode,omitempty"`   // ""=p2p | shared | member
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 func (ImBinding) TableName() string { return "bq_im_binding" }
@@ -586,15 +590,15 @@ func (ImBinding) TableName() string { return "bq_im_binding" }
 // 路由词表只见原始输入不受附件污染（与跨轮历史同纪律）。落盘路径相对 storage 根。
 type Attachment struct {
 	ID        uint64    `json:"id"`
-	FileID    string    `gorm:"size:32;uniqueIndex" json:"file_id"`               // 公开 ID（32 hex 随机）
-	SessionID string    `gorm:"size:64;index" json:"session_id,omitempty"`        // 空=未绑定
-	Creator   string    `gorm:"size:64" json:"creator,omitempty"`                 // 上传者身份（归属校验依据）
-	Filename  string    `gorm:"size:255" json:"filename"`                         // sanitize 后展示名
-	MimeType  string    `gorm:"size:128" json:"mime_type,omitempty"`              // 客户端 mime（缺省按扩展名猜）
-	Kind      string    `gorm:"size:8" json:"kind"`                               // text|image|binary
+	FileID    string    `gorm:"size:32;uniqueIndex" json:"file_id"`        // 公开 ID（32 hex 随机）
+	SessionID string    `gorm:"size:64;index" json:"session_id,omitempty"` // 空=未绑定
+	Creator   string    `gorm:"size:64" json:"creator,omitempty"`          // 上传者身份（归属校验依据）
+	Filename  string    `gorm:"size:255" json:"filename"`                  // sanitize 后展示名
+	MimeType  string    `gorm:"size:128" json:"mime_type,omitempty"`       // 客户端 mime（缺省按扩展名猜）
+	Kind      string    `gorm:"size:8" json:"kind"`                        // text|image|binary
 	Size      int64     `json:"size"`
-	Path      string    `gorm:"size:255" json:"-"`                                // 磁盘相对路径（不外露）
-	Consumed  bool      `json:"consumed"`                                         // 已注入 LLM 轮
+	Path      string    `gorm:"size:255" json:"-"` // 磁盘相对路径（不外露）
+	Consumed  bool      `json:"consumed"`          // 已注入 LLM 轮
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -603,23 +607,23 @@ func (Attachment) TableName() string { return "bq_attachment" }
 // WebhookSource 通用 webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3，
 // 对标 CubePlex triggers 管道）：外部事件按源接入——URL /api/v1/hooks/<name>，鉴权
 // Bearer token 或 HMAC 签名（二选一按 signature_required），过滤/模板渲染后建会话
-//（机器身份 creator=webhook:<name>）。告警 webhook（alert_svc，幂等+风暴合并+链路由
+// （机器身份 creator=webhook:<name>）。告警 webhook（alert_svc，幂等+风暴合并+链路由
 // 领域语义）保持独立并存不迁移——本平面是泛化新面不是替代。
 type WebhookSource struct {
-	ID        uint64    `json:"id"`
-	Name      string    `gorm:"size:64;uniqueIndex" json:"name"` // slug：^[a-z0-9][a-z0-9-]{1,63}$（URL 段）
-	Secret    string    `gorm:"size:128" json:"-"`               // 接入密钥（仅创建/重置响应返回一次，列表不外露）
-	Entry     string    `gorm:"size:16" json:"entry"`            // incident|patrol|query|chain（healthcheck 无意义禁用）
-	ExpertSlug string   `gorm:"size:128" json:"expert_slug,omitempty"` // 显式绑定专家/链（链视图成员；空=自动路由）
-	Host      string    `gorm:"size:255" json:"host,omitempty"`  // 诊断目标（空=按事件文本自动识别）
-	Cluster   string    `gorm:"size:64" json:"cluster,omitempty"`// K8s 集群目标（与 host 互斥语义）
-	Filters   string    `gorm:"type:text" json:"filters,omitempty"` // JSON 数组 [{path,op,value}]，全部命中才放行
-	Template  string    `gorm:"type:text" json:"template,omitempty"` // 会话输入模板 {{path}} 占位；空=载荷原文
-	SignatureRequired bool `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
-	RatePerMin  int      `json:"rate_per_min,omitempty"`          // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
-	Enabled   bool      `gorm:"default:true" json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID                uint64    `json:"id"`
+	Name              string    `gorm:"size:64;uniqueIndex" json:"name"`         // slug：^[a-z0-9][a-z0-9-]{1,63}$（URL 段）
+	Secret            string    `gorm:"size:128" json:"-"`                       // 接入密钥（仅创建/重置响应返回一次，列表不外露）
+	Entry             string    `gorm:"size:16" json:"entry"`                    // incident|patrol|query|chain（healthcheck 无意义禁用）
+	ExpertSlug        string    `gorm:"size:128" json:"expert_slug,omitempty"`   // 显式绑定专家/链（链视图成员；空=自动路由）
+	Host              string    `gorm:"size:255" json:"host,omitempty"`          // 诊断目标（空=按事件文本自动识别）
+	Cluster           string    `gorm:"size:64" json:"cluster,omitempty"`        // K8s 集群目标（与 host 互斥语义）
+	Filters           string    `gorm:"type:text" json:"filters,omitempty"`      // JSON 数组 [{path,op,value}]，全部命中才放行
+	Template          string    `gorm:"type:text" json:"template,omitempty"`     // 会话输入模板 {{path}} 占位；空=载荷原文
+	SignatureRequired bool      `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
+	RatePerMin        int       `json:"rate_per_min,omitempty"`                  // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
+	Enabled           bool      `gorm:"default:true" json:"enabled"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 func (WebhookSource) TableName() string { return "bq_webhook_source" }
@@ -643,31 +647,31 @@ func (WebhookEvent) TableName() string { return "bq_webhook_event" }
 // 即追加版本（latest_seq 缓存当前版本号）；内容内联存储（文本类，上限 256KB），
 // append-only 对齐 Event 纪律。
 type Artifact struct {
-	ID        uint64    `json:"id"`
-	ArtifactID string   `gorm:"size:32;uniqueIndex" json:"artifact_id"`
-	SessionID string    `gorm:"size:64;index:idx_bq_artifact_session,priority:1" json:"session_id"`
-	CaseID    string    `gorm:"size:64" json:"case_id,omitempty"`
-	Kind      string    `gorm:"size:16;index:idx_bq_artifact_session,priority:2" json:"kind"` // script|report|data|file
-	Title     string    `gorm:"size:128" json:"title"`
-	LatestSeq int       `json:"latest_seq"`
-	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         uint64    `json:"id"`
+	ArtifactID string    `gorm:"size:32;uniqueIndex" json:"artifact_id"`
+	SessionID  string    `gorm:"size:64;index:idx_bq_artifact_session,priority:1" json:"session_id"`
+	CaseID     string    `gorm:"size:64" json:"case_id,omitempty"`
+	Kind       string    `gorm:"size:16;index:idx_bq_artifact_session,priority:2" json:"kind"` // script|report|data|file
+	Title      string    `gorm:"size:128" json:"title"`
+	LatestSeq  int       `json:"latest_seq"`
+	CreatedBy  string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 func (Artifact) TableName() string { return "bq_artifact" }
 
 // ArtifactVersion 产物版本（追加式；unique (artifact_id, seq)）。
 type ArtifactVersion struct {
-	ID        uint64    `json:"id"`
-	ArtifactID string   `gorm:"size:32;uniqueIndex:uq_artifact_version,priority:1" json:"artifact_id"`
-	Seq       int       `gorm:"uniqueIndex:uq_artifact_version,priority:2" json:"seq"`
-	MimeType  string    `gorm:"size:128" json:"mime_type"`
-	Size      int       `json:"size"`
-	Content   string    `gorm:"type:text" json:"-"`
-	Reason    string    `gorm:"size:32" json:"reason,omitempty"` // export|manual|tool
-	Creator   string    `gorm:"size:64" json:"creator,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         uint64    `json:"id"`
+	ArtifactID string    `gorm:"size:32;uniqueIndex:uq_artifact_version,priority:1" json:"artifact_id"`
+	Seq        int       `gorm:"uniqueIndex:uq_artifact_version,priority:2" json:"seq"`
+	MimeType   string    `gorm:"size:128" json:"mime_type"`
+	Size       int       `json:"size"`
+	Content    string    `gorm:"type:text" json:"-"`
+	Reason     string    `gorm:"size:32" json:"reason,omitempty"` // export|manual|tool
+	Creator    string    `gorm:"size:64" json:"creator,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 func (ArtifactVersion) TableName() string { return "bq_artifact_version" }

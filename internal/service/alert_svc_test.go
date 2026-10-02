@@ -28,7 +28,7 @@ func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.Event{}, &model.Alert{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.Event{}, &model.Alert{}, &model.WebhookEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
@@ -228,5 +228,124 @@ func TestAlertSeverityEntryAndCriticalBypass(t *testing.T) {
 	db.Where("session_id=?", cres.SessionID).First(&csess)
 	if csess.Entry != "incident" {
 		t.Fatalf("critical 应走 incident, got %q", csess.Entry)
+	}
+}
+
+// ── 批次九十一：告警关联降噪 + 变更关联 ──
+
+func TestAlertCorrKey(t *testing.T) {
+	host := AlertInput{Labels: map[string]string{"host": "web-1", "cluster": "prod"}}
+	if k := alertCorrKey(host); k != "web-1" {
+		t.Fatalf("host 优先: %q", k)
+	}
+	clusterOnly := AlertInput{Labels: map[string]string{"cluster": "prod-1"}}
+	if k := alertCorrKey(clusterOnly); k != "prod-1" {
+		t.Fatalf("cluster 回落: %q", k)
+	}
+	if k := alertCorrKey(AlertInput{Labels: map[string]string{"cluster": "../etc"}}); k != "" {
+		t.Fatalf("脏 cluster 应不参与: %q", k)
+	}
+	if k := alertCorrKey(AlertInput{}); k != "" {
+		t.Fatalf("双空应不参与: %q", k)
+	}
+}
+
+func TestAlertCorrelationGroup(t *testing.T) {
+	svc, db := alertFixture(t, "tok", 10)
+	svc.SetCorrelation(2*time.Minute, nil)
+	ctx := context.Background()
+	mk := func(fp, sev, host, title string) AlertInput {
+		return AlertInput{Source: "alertmanager", Fingerprint: fp, Severity: sev,
+			Title: title, Labels: map[string]string{"host": host}, StartsAt: "2026-10-02T10:00:00Z"}
+	}
+	r1, err := svc.Webhook(ctx, mk("fp-1", "warning", "web-1", "disk high"))
+	if err != nil || r1.Correlated {
+		t.Fatalf("组首应新建: %+v err=%v", r1, err)
+	}
+	// 跨指纹同 host：挂组注入既有会话（跨档 info 同样命中——关联按拓扑键不分档）
+	r2, err := svc.Webhook(ctx, mk("fp-2", "warning", "web-1", "cpu high"))
+	if err != nil || !r2.Correlated || r2.SessionID != r1.SessionID {
+		t.Fatalf("次条应挂组: %+v err=%v", r2, err)
+	}
+	r3, err := svc.Webhook(ctx, mk("fp-3", "info", "web-1", "io high"))
+	if err != nil || !r3.Correlated || r3.SessionID != r1.SessionID {
+		t.Fatalf("跨档同键应挂组: %+v err=%v", r3, err)
+	}
+	var row model.Alert
+	db.Where("fingerprint=?", "fp-2").First(&row)
+	if row.Status != model.AlertCorrelated || row.CorrelationKey != "web-1" || row.SessionID != r1.SessionID {
+		t.Fatalf("挂组行落库形态错: %+v", row)
+	}
+	// critical 恒不关联：同 host 独立新会话
+	r4, err := svc.Webhook(ctx, mk("fp-4", "critical", "web-1", "down"))
+	if err != nil || r4.Correlated || r4.SessionID == r1.SessionID {
+		t.Fatalf("critical 不应挂组: %+v err=%v", r4, err)
+	}
+	// 异 host 不同键：独立新会话
+	r5, err := svc.Webhook(ctx, mk("fp-5", "warning", "web-2", "disk high"))
+	if err != nil || r5.Correlated || r5.SessionID == r1.SessionID {
+		t.Fatalf("异键不应挂组: %+v err=%v", r5, err)
+	}
+	// 窗口过期：组内行回拨出窗 → 放行新建
+	if err := db.Model(&model.Alert{}).Where("correlation_key=?", "web-1").
+		Update("created_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	r6, err := svc.Webhook(ctx, mk("fp-6", "warning", "web-1", "disk high again"))
+	if err != nil || r6.Correlated || r6.SessionID == r1.SessionID {
+		t.Fatalf("出窗后应新建: %+v err=%v", r6, err)
+	}
+	// 注入确实排队进组首会话（fp-2 的告警文本可见）
+	var cnt int64
+	db.Model(&model.SessionInput{}).Where("session_id=?", r1.SessionID).Count(&cnt)
+	if cnt < 1 {
+		t.Fatalf("挂组应注入排队输入，得 %d", cnt)
+	}
+}
+
+func TestAlertChangeContextBlock(t *testing.T) {
+	svc, db := alertFixture(t, "tok", 10)
+	svc.SetCorrelation(0, []string{"deploy-1", "cicd-2"})
+	ctx := context.Background()
+	now := time.Now()
+	for _, e := range []model.WebhookEvent{
+		{Source: "deploy-1", Status: "accepted", Payload: `{"env":"prod","token":"sk-live-999"}`, CreatedAt: now.Add(-time.Minute)},
+		{Source: "other-src", Status: "accepted", Payload: `{"x":1}`, CreatedAt: now.Add(-2 * time.Minute)},
+		{Source: "cicd-2", Status: "rejected", Reason: "filtered", Payload: `{"y":2}`, CreatedAt: now.Add(-3 * time.Minute)},
+		{Source: "deploy-1", Status: "accepted", Payload: `{"env":"staging"}`, CreatedAt: now.Add(-2 * time.Hour)}, // 出窗
+	} {
+		if err := db.Create(&e).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := svc.Webhook(ctx, AlertInput{Source: "alertmanager", Fingerprint: "fp-chg",
+		Severity: "warning", Title: "5xx spike", Labels: map[string]string{"host": "web-9"},
+		StartsAt: "2026-10-02T11:00:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sess model.Session
+	db.Where("session_id=?", res.SessionID).First(&sess)
+	if !strings.Contains(sess.PendingInput, "最近变更") || !strings.Contains(sess.PendingInput, "deploy-1") {
+		t.Fatalf("变更附块缺失: %.400s", sess.PendingInput)
+	}
+	if strings.Contains(sess.PendingInput, "sk-live-999") {
+		t.Fatalf("变更载荷未脱敏: %.400s", sess.PendingInput)
+	}
+	if strings.Contains(sess.PendingInput, "other-src") || strings.Contains(sess.PendingInput, "cicd-2") {
+		t.Fatalf("名单外/被拒事件不应入块: %.400s", sess.PendingInput)
+	}
+	// 名单空=关：无附块
+	svc2, db2 := alertFixture(t, "tok", 10)
+	res2, err := svc2.Webhook(ctx, AlertInput{Source: "alertmanager", Fingerprint: "fp-chg2",
+		Severity: "warning", Title: "t", Labels: map[string]string{"host": "web-9"},
+		StartsAt: "2026-10-02T11:00:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sess2 model.Session
+	db2.Where("session_id=?", res2.SessionID).First(&sess2)
+	if strings.Contains(sess2.PendingInput, "最近变更") {
+		t.Fatalf("未配置名单不应附块: %.200s", sess2.PendingInput)
 	}
 }

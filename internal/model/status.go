@@ -27,13 +27,15 @@ const (
 )
 
 // 告警行状态（bq_alert.status）：received（占坑待接待）→ creating（认领在途，会话
-// 未建成）→ session_created（已接待）/ merged（风暴合并进既有会话）。resolveLoser
-// 的 CAS 认领以 received 为守卫——新增状态时 Where 条件须同步（勿绕过常量写字面量）。
+// 未建成）→ session_created（已接待）/ merged（风暴合并进既有会话）/ correlated
+// （批次九十一关联降噪：同拓扑键窗口内挂组进既有会话）。resolveLoser 的 CAS 认领以
+// received 为守卫——新增状态时 Where 条件须同步（勿绕过常量写字面量）。
 const (
 	AlertReceived       = "received"
 	AlertCreating       = "creating"
 	AlertSessionCreated = "session_created"
 	AlertMerged         = "merged"
+	AlertCorrelated     = "correlated"
 )
 
 // 自动化 run 状态（bq_automation_run.status）。run_pending=已登记待建会话（登记与

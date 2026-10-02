@@ -128,14 +128,13 @@ type Config struct {
 	// Attachments 会话附件面（批次八十三，对标 CubePlex 聊天附件）：先传后绑，
 	// 文本类内容按轮注入 LLM（路由面不污染），图片/二进制存盘可下载。
 	Attachments struct {
-		Enabled             *bool  `yaml:"enabled"`                // 总闸（缺省 true；false=上传 403，存量语义零变化）
-		MaxFileMB           int    `yaml:"max_file_mb"`            // 单文件上限（缺省 10）
-		MaxFilesPerMessage  int    `yaml:"max_files_per_message"`  // 单条消息附件数上限（缺省 5）
-		InjectMaxKB         int    `yaml:"inject_max_kb"`          // 单附件注入 LLM 的文本上限（缺省 48，超出截断标注）
-		Dir                 string `yaml:"dir"`                    // 落盘根（缺省 data/attachments，相对工作目录）
-		UnboundRetentionHours int  `yaml:"unbound_retention_hours"` // 未绑定文件留存（缺省 24h，启动清扫）
+		Enabled               *bool  `yaml:"enabled"`                 // 总闸（缺省 true；false=上传 403，存量语义零变化）
+		MaxFileMB             int    `yaml:"max_file_mb"`             // 单文件上限（缺省 10）
+		MaxFilesPerMessage    int    `yaml:"max_files_per_message"`   // 单条消息附件数上限（缺省 5）
+		InjectMaxKB           int    `yaml:"inject_max_kb"`           // 单附件注入 LLM 的文本上限（缺省 48，超出截断标注）
+		Dir                   string `yaml:"dir"`                     // 落盘根（缺省 data/attachments，相对工作目录）
+		UnboundRetentionHours int    `yaml:"unbound_retention_hours"` // 未绑定文件留存（缺省 24h，启动清扫）
 	} `yaml:"attachments"`
-
 
 	// RAG 知识检索后端选择（2026-09-28 Milvus 解禁批）：backend=local（缺省，TF-IDF
 	// 零依赖）| milvus（向量语义检索，需 embedding 面配齐）。milvus 配置不全时启动
@@ -147,7 +146,7 @@ type Config struct {
 			Collection string `yaml:"collection"` // 缺省 agentkit_knowledge
 		} `yaml:"milvus"`
 		Embedding struct {
-			BaseURL   string `yaml:"base_url"`   // OpenAI 兼容 /v1 根（不含 /embeddings）
+			BaseURL   string `yaml:"base_url"`    // OpenAI 兼容 /v1 根（不含 /embeddings）
 			APIKeyEnv string `yaml:"api_key_env"` // key 的环境变量名
 			Model     string `yaml:"model"`
 			Dim       int    `yaml:"dim"` // 向量维度（需与模型输出一致）
@@ -180,8 +179,8 @@ type Config struct {
 	// Loopback 回环通道供 e2e/本地演示（BQ_IM_LOOPBACK=1 强开）；Channels 配置驱动
 	// 拉起真实通道（飞书 WS 长连接等），缺省空=不拉起——装包≠开洞（MCP 同哲学）。
 	IM struct {
-		Enabled  bool        `yaml:"enabled"`  // 总闸（回环通道自证不依赖总闸）
-		Loopback bool        `yaml:"loopback"` // 回环通道：HTTP 注入 + 出站回执
+		Enabled  bool `yaml:"enabled"`  // 总闸（回环通道自证不依赖总闸）
+		Loopback bool `yaml:"loopback"` // 回环通道：HTTP 注入 + 出站回执
 		// LoopbackMember 第二回环实例（批次八十五，BQ_IM_LOOPBACK_MEMBER=1 强开）：
 		// 通道 loopback-m，群路由 member 档——e2e 同实例双态验证用。
 		LoopbackMember bool        `yaml:"loopback_member"`
@@ -274,6 +273,14 @@ type Config struct {
 		// 有序表，首条命中生效；severity/source 空=任意档/任意源，labels 全部键值命中才算。
 		// 规则指向的链不存在/停用 → 落回 severity 缺省映射，绝不吞告警。重启生效。
 		ChainRoutes []AlertChainRoute `yaml:"chain_routes"`
+		// CorrelateWindow 告警关联降噪窗口（批次九十一，G1b）：同拓扑键（host，回落
+		// labels.cluster）窗口内首条建会话、余者挂组注入既有会话（跨指纹跨档；critical
+		// 恒不关联）。0=关闭（缺省——关联语义改变会话拓扑，交由实例显式开启）。
+		CorrelateWindow Duration `yaml:"correlate_window"`
+		// ChangeSources 变更关联 webhook 事件源名单（批次九十一，robusta「告警关联最近
+		// 变更」先例）：名单内源最近 30 分钟的 accepted 事件摘要附进告警会话输入（仅新建
+		// 路径携带）。空=关闭（缺省）。
+		ChangeSources []string `yaml:"change_sources"`
 	} `yaml:"alert"`
 
 	// Chain 链模板执行面（spec 2026-09-18-chain-v2-workflow §14）。
@@ -516,7 +523,7 @@ func (c Config) GuardOn() bool { return c.IdentityGuard.Enable == nil || *c.Iden
 
 // IMChannel 入站通道配置（conf im.channels[]）。凭证一律走 env 引用（app_id_env/
 // app_secret_env），密钥不落配置文件（MCP servers 同哲学）；Expert 钉住专家
-//（空=自动路由）。kind=v1 支持列表：lark（飞书 WS 长连接）。
+// （空=自动路由）。kind=v1 支持列表：lark（飞书 WS 长连接）。
 type IMChannel struct {
 	ID           string `yaml:"id"`
 	Kind         string `yaml:"kind"`

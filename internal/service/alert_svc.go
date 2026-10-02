@@ -53,9 +53,10 @@ type AlertInput struct {
 
 // AlertWebhookResult 接入结果。
 type AlertWebhookResult struct {
-	SessionID string
-	Deduped   bool
-	Merged    bool
+	SessionID  string
+	Deduped    bool
+	Merged     bool
+	Correlated bool // 批次九十一：同拓扑键窗口内挂组进既有会话（关联降噪）
 }
 
 // AlertSvc 依赖：sessions 治理链入口 / bus 事件扇出；token 空=端点整体禁用。
@@ -67,6 +68,8 @@ type AlertSvc struct {
 	mergeWindow    time.Duration
 	mergeMax       int
 	chainRoutes    []conf.AlertChainRoute // 告警→链路由规则表（spec §13.2；conf 装配期注入）
+	corrWindow     time.Duration          // 关联降噪窗口（批次九十一；0=关）
+	changeSources  []string               // 变更关联 webhook 事件源名单（空=关）
 	callbackClient *http.Client           // 轻量回写回推客户端（C1）
 	log            AlertLogger
 }
@@ -154,10 +157,17 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 		return &AlertWebhookResult{SessionID: row.SessionID, Deduped: true}, nil
 	}
 
-	// ③ 风暴合并：合并窗口内同源同档已建会话告警达上限 → 注入最新告警会话而非新建
-	//（告警风暴=会话风暴是最坏路径）。critical 不合并——每条 critical 独立诊断，
-	// 并入异档/异主机的会话会让 critical 处置语义失效。
-	if in.Severity != "critical" {
+	// ③ 关联降噪 + 风暴合并（均限非 critical——critical 每条独立诊断语义）：同拓扑键
+	// 窗口内有挂组/已接待告警 → 挂组注入既有会话（批次九十一）；否则风暴合并兜底；
+	// 都不命中放行新建。labels["chain"] 显式直指高于降噪（显式路由语义不被吸收）；
+	// conf 规则表/缺省映射属隐式路由，降噪优先。变更关联附块仅新建路径携带（组首会话
+	// 已带，注入不重复）。
+	explicitChain := strings.TrimSpace(in.Labels["chain"]) != ""
+	changeCtx := s.recentChangeBlock(ctx)
+	if in.Severity != "critical" && !explicitChain {
+		if res, err := s.tryCorrelate(ctx, in, row); err != nil || res != nil {
+			return res, err
+		}
 		if merged, err := s.tryMerge(ctx, in, row); err != nil || merged != nil {
 			return merged, err
 		}
@@ -180,7 +190,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 		chainSlug = s.matchChainRoute(in)
 	}
 	if chainSlug != "" {
-		res, berr := s.tryChainSession(ctx, in, row, chainSlug)
+		res, berr := s.tryChainSession(ctx, in, row, chainSlug, changeCtx)
 		if res != nil {
 			return res, berr
 		}
@@ -189,9 +199,9 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// enrich 语义（A5 决策点 3）：告警会话绑定 platform/monitoring（粘性直派），先给
 	// 当前指标/告警数值佐证；用户追问（「帮我看看为什么」）经多轮注入自然转诊断链。
 	// 专家未注册（包未加载）时 Create 校验会拒绝——此时回退自动路由，不吞告警。
-	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", slug, "", model.CreatorAlerts+"webhook", Viewer{})
+	sess, err := s.sessions.Create(ctx, entry, composeAlertInput(in)+changeCtx, alertHost(in.Labels), "", slug, "", model.CreatorAlerts+"webhook", Viewer{})
 	if err != nil {
-		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in), alertHost(in.Labels), "", "", "", model.CreatorAlerts+"webhook", Viewer{})
+		sess, err = s.sessions.Create(ctx, entry, composeAlertInput(in)+changeCtx, alertHost(in.Labels), "", "", "", model.CreatorAlerts+"webhook", Viewer{})
 		if err != nil {
 			return nil, err
 		}
@@ -205,6 +215,13 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 
 // SetChainRoutes 注入告警→链路由规则表（conf 装配期注入，重启生效；spec §13.2）。
 func (s *AlertSvc) SetChainRoutes(routes []conf.AlertChainRoute) { s.chainRoutes = routes }
+
+// SetCorrelation 注入关联降噪参数（conf alert.correlate_window / change_sources；批次
+// 九十一）。window<=0=关联关；sources 空=变更关关联。
+func (s *AlertSvc) SetCorrelation(window time.Duration, sources []string) {
+	s.corrWindow = window
+	s.changeSources = sources
+}
 
 // matchChainRoute conf 规则表首条命中（severity/source 空=任意档/任意源；labels 全部
 // 键值命中才算）；无命中返回空串。
@@ -234,12 +251,13 @@ func (s *AlertSvc) matchChainRoute(in AlertInput) string {
 }
 
 // tryChainSession 尝试建链会话（entry=chain，治理链零旁路）：链不在视图（未启用/不存在）
-// 或创建失败 → 返回 (nil, nil) 落回默认映射；成功走 backfill+emit 同主路径。
-func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug string) (*AlertWebhookResult, error) {
+// 或创建失败 → 返回 (nil, nil) 落回默认映射；成功走 backfill+emit 同主路径。changeCtx
+// 变更关联附块随输入下发（批次九十一）。
+func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug, changeCtx string) (*AlertWebhookResult, error) {
 	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
 		return nil, nil
 	}
-	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in), alertHost(in.Labels), "", chainSlug, "", model.CreatorAlerts+"webhook", Viewer{})
+	sess, err := s.sessions.Create(ctx, "chain", composeAlertInput(in)+changeCtx, alertHost(in.Labels), "", chainSlug, "", model.CreatorAlerts+"webhook", Viewer{})
 	if err != nil {
 		return nil, nil
 	}
@@ -248,6 +266,83 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 		return res, err
 	}
 	return res, nil
+}
+
+// tryCorrelate 告警关联降噪（批次九十一，G1b；Keep/incidentfox 关联层先例）：同拓扑键
+// （host，回落 labels.cluster）窗口内已有挂组/已接待告警 → 本条不新建，注入该组会话
+// （InjectInput 排队语义承接），占坑行转 correlated。窗内无组=本条即组首，放行新建；
+// 注入失败（会话已终态且不可续跑等）放行新建——降噪绝不吞告警。
+func (s *AlertSvc) tryCorrelate(ctx context.Context, in AlertInput, row *model.Alert) (*AlertWebhookResult, error) {
+	if s.corrWindow <= 0 {
+		return nil, nil
+	}
+	key := alertCorrKey(in)
+	if key == "" {
+		return nil, nil
+	}
+	cutoff := time.Now().Add(-s.corrWindow)
+	var last model.Alert
+	err := s.db.WithContext(ctx).
+		Where("correlation_key=? AND status IN ? AND session_id<>'' AND created_at>?", key,
+			[]string{model.AlertSessionCreated, model.AlertCorrelated}, cutoff).
+		Order("id desc").First(&last).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if _, _, err := s.sessions.InjectInput(ctx, last.SessionID, composeAlertInput(in), false, Viewer{}); err != nil {
+		return nil, nil // 放行新建
+	}
+	res := &AlertWebhookResult{SessionID: last.SessionID, Correlated: true}
+	if err := s.settleAlert(ctx, row.ID, last.SessionID, "", model.AlertCorrelated, in, res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// alertCorrKey 关联拓扑键：host 优先，回落 labels.cluster（字符集守卫同 host——脏键
+// 不关联但不拒收）；双空=不参与关联。
+func alertCorrKey(in AlertInput) string {
+	if h := alertHost(in.Labels); h != "" {
+		return h
+	}
+	c := strings.TrimSpace(in.Labels["cluster"])
+	if c != "" && alertHostRe.MatchString(c) {
+		return c
+	}
+	return ""
+}
+
+// 变更关联回看窗与摘要上限（固定口径一次说死，不做旋钮——临近性语义不需要配置面）。
+const (
+	changeEventWindow = 30 * time.Minute
+	changeEventMax    = 5
+	changeSnippetCap  = 120
+)
+
+// recentChangeBlock 变更关联（批次九十一，robusta「告警关联最近变更」先例）：名单内
+// webhook 事件源最近窗口的 accepted 事件摘要（时刻+源+载荷截片，logredact 后）拼为
+// 会话输入附块，供链做变更-告警归因。无名单/无命中/查询失败返回空串（增益面有损原则）。
+func (s *AlertSvc) recentChangeBlock(ctx context.Context) string {
+	if len(s.changeSources) == 0 {
+		return ""
+	}
+	cutoff := time.Now().Add(-changeEventWindow)
+	var rows []model.WebhookEvent
+	if err := s.db.WithContext(ctx).
+		Where("source IN ? AND status=? AND created_at>?", s.changeSources, "accepted", cutoff).
+		Order("id desc").Limit(changeEventMax).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n最近变更（30 分钟内 webhook 事件，供变更-告警归因参考）：")
+	for _, r := range rows {
+		b.WriteString(fmt.Sprintf("\n- %s %s：%s", r.CreatedAt.Format("15:04:05"), r.Source,
+			textutil.TruncEllipsis(logredact.Redact(r.Payload), changeSnippetCap)))
+	}
+	return b.String()
 }
 
 // tryMerge 风暴合并窗口：同源同档（severity+host——异档语义不同、异主机不可混）达上限
@@ -289,8 +384,9 @@ func (s *AlertSvc) claim(ctx context.Context, in AlertInput) (*model.Alert, bool
 		Severity: in.Severity, Host: alertHost(in.Labels),
 		Title:  textutil.TruncEllipsis(logredact.Redact(in.Title), 500),
 		Labels: string(labels), Annotations: string(annotations),
-		CallbackURL: strings.TrimSpace(in.CallbackURL),
-		Status:      model.AlertReceived, CreatedAt: time.Now(),
+		CorrelationKey: alertCorrKey(in),
+		CallbackURL:    strings.TrimSpace(in.CallbackURL),
+		Status:         model.AlertReceived, CreatedAt: time.Now(),
 	}
 	if err := s.db.WithContext(ctx).Create(row).Error; err == nil {
 		return row, true, nil
@@ -364,6 +460,7 @@ func (s *AlertSvc) emit(sessionID, caseID string, in AlertInput, res *AlertWebho
 	publishEvent(s.db, s.bus, sessionID, caseID, nil, eventbus.EventAlertReceived, level, map[string]any{
 		"source": in.Source, "fingerprint": in.Fingerprint, "severity": in.Severity,
 		"title": in.Title, "session_id": res.SessionID, "deduped": res.Deduped, "merged": res.Merged,
+		"correlated": res.Correlated,
 	}, nil)
 }
 

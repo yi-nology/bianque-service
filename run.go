@@ -876,6 +876,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
 	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes) // 告警→链 conf 路由表（spec §13.2；重启生效）
+	alertSvc.SetCorrelation(time.Duration(cfg.Alert.CorrelateWindow), cfg.Alert.ChangeSources) // 关联降噪+变更关联（批次九十一；窗口 0/名单空=关）
 	alertSvc.SetLog(log)
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)

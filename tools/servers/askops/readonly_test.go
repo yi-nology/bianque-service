@@ -68,6 +68,13 @@ func TestValidateReadonly(t *testing.T) {
 		"/usr/bin/redis-cli INFO replication",
 		// 引号内管道符不应分段
 		`grep 'a|b' /var/log/app.log`,
+		// 引号感知（2026-10-02 二轮）：引号内的字面 & ; 与 URL 查询串放行
+		`curl -s 'http://es.example.com:9200/_cat/shards?v&h=index,shard,prirep,state'`,
+		`curl -s "http://es.example.com:9200/_cat/nodes?v&h=heap.percent,disk.used_percent"`,
+		`grep 'a;b&c' /var/log/app.log`,
+		`mysql -h db01 -e 'SHOW GLOBAL STATUS LIKE "Threads%";'`,
+		"docker stats --no-stream",
+		"docker events --since 10m --until 1m",
 	}
 	rejected := map[string]string{
 		// 结构层
@@ -141,6 +148,15 @@ func TestValidateReadonly(t *testing.T) {
 		"kafka-configs.sh --alter --entity-type brokers --entity-name 1": "kafka 改配置",
 		"sudo sudo ls":                         "双层 sudo",
 		"../../usr/bin/redis-cli INFO":         "相对路径穿越",
+		// 引号感知后的新拒面：双引号内仍展开的形态 + SQL 多语句 + stats 流式
+		"echo \"x`whoami`\"":                    "双引号内反引号",
+		`echo "x$(whoami)"`:                    "双引号内命令替换",
+		`mysql -h db01 -e 'SELECT 1; DELETE FROM users'`: "SQL 多语句",
+		`psql -c 'SELECT 1; DROP TABLE x'`:     "psql 多语句",
+		"docker stats":                         "stats 无 --no-stream",
+		"docker events":                        "events 无 --until",
+		"docker events --since 10m":            "events 无 --until",
+		"curl -s http://es.example.com:9200/_cat/shards?v&h=index": "未引号 &（shell 后台语义）",
 	}
 	for _, cmd := range accepted {
 		if err := validateReadonly(cmd); err != nil {

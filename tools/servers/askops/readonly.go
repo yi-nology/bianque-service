@@ -162,17 +162,59 @@ func splitArgv(seg string) ([]string, error) {
 
 // ---- 结构层守卫 ----
 
-// structuralReject 硬拒清单：任何命中即整体拒绝（管道 | 是唯一允许的组合形态，
-// 由 splitPipeline 拆段后逐段受审）。行接续反斜杠会污染后缀拼接，一并拒绝。
+// structuralReject 引号感知的硬拒扫描：按 shell 语义分区域判读——
+//   - 引号外：; & ` $( < > 换行/控制字符一律拒（组合/替换/重定向面）；
+//   - 单引号内：全字面，放行（grep 'a|b&c'、SQL 括号等合法数据形态）；
+//   - 双引号内：反引号与 $( 仍会展开 → 仍拒；; & < > 是字面量 → 放行
+//     （curl "…?v&h=…" 这类 URL 形态解锁）。
+// 错误串带命中点上下文片段，供调用方定位。
 func structuralReject(cmd string) string {
-	for _, bad := range []string{"\n", "\r", ";", "&", "`", "$(", "<", ">"} {
-		if strings.Contains(cmd, bad) {
-			return fmt.Sprintf("forbidden sequence %q (injection guard: only plain pipelines are accepted)", bad)
-		}
+	runes := []rune(cmd)
+	quoteCtx := func(i int) string {
+		lo := max(0, i-12)
+		hi := min(len(runes), i+12)
+		return strings.TrimSpace(string(runes[lo:hi]))
 	}
-	for _, r := range cmd {
+	inSingle, inDouble := false, false
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if inSingle {
+			if r == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if r == '\\' && i+1 < len(runes) {
+				i++ // 双引号内转义：下一字符按字面
+				continue
+			}
+			switch r {
+			case '"':
+				inDouble = false
+			case '`':
+				return fmt.Sprintf("forbidden backtick inside double quotes near %q (command substitution)", quoteCtx(i))
+			case '$':
+				if i+1 < len(runes) && runes[i+1] == '(' {
+					return fmt.Sprintf("forbidden $( inside double quotes near %q (command substitution)", quoteCtx(i))
+				}
+			}
+			continue
+		}
 		if r < 0x20 || r == 0x7f {
 			return "control character in command (injection guard)"
+		}
+		switch r {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case ';', '&', '<', '>', '`':
+			return fmt.Sprintf("forbidden %q near %q (injection guard: only plain pipelines accepted; quote it if it is literal data)", string(r), quoteCtx(i))
+		case '$':
+			if i+1 < len(runes) && runes[i+1] == '(' {
+				return fmt.Sprintf("forbidden $( near %q (command substitution)", quoteCtx(i))
+			}
 		}
 	}
 	if strings.HasSuffix(strings.TrimSpace(cmd), "\\") {
@@ -411,7 +453,17 @@ func redisCliGuard(argv []string) string {
 	return fmt.Sprintf("redis command %q is not read-only", cmd)
 }
 
-// mysqlGuard：只接受显式只读语句（-e/--execute），拒绝 --init-command 与文件形态。
+// sqlNoInnerSemicolon 多语句防线：语句内部 ; 拒（尾随单个放行）。引号感知放行
+// 后，'SELECT 1; DELETE …' 形态绕过首词检查的唯一通道就是这里。
+func sqlNoInnerSemicolon(sql string) string {
+	if s := strings.TrimRight(strings.TrimSpace(sql), ";"); strings.Contains(s, ";") {
+		return "multi-statement SQL rejected (one read-only statement per call)"
+	}
+	return ""
+}
+
+// mysqlGuard：只接受显式只读语句（-e/--execute），拒绝 --init-command、文件形态
+// 与多语句。
 func mysqlGuard(argv []string) string {
 	for i := 1; i < len(argv); i++ {
 		t := argv[i]
@@ -426,7 +478,7 @@ func mysqlGuard(argv []string) string {
 	if w := sqlFirstWord(sql); !sqlReadVerbs[w] {
 		return fmt.Sprintf("statement must start with a read-only SQL verb (%s), got %q", keyList(sqlReadVerbs), w)
 	}
-	return ""
+	return sqlNoInnerSemicolon(sql)
 }
 
 var mysqladminValueFlags = map[string]bool{
@@ -463,7 +515,7 @@ func psqlGuard(argv []string) string {
 	if w := sqlFirstWord(sql); !verbs[w] {
 		return fmt.Sprintf("statement must start with a read-only SQL verb (%s), got %q", keyList(verbs), w)
 	}
-	return ""
+	return sqlNoInnerSemicolon(sql)
 }
 
 // curl 写形态旗标：方法改写/数据体/落盘/配置文件/cookie 写入。
@@ -515,6 +567,12 @@ func dockerGuard(argv []string) string {
 	sub, idx := firstPositional(argv, valueFlags)
 	if sub == "" {
 		return "requires a read-only subcommand (ps/logs/inspect/stats/…)"
+	}
+	if sub == "stats" && !hasFlag(argv, "--no-stream") {
+		return "stats requires --no-stream (unbounded stream would eat the whole timeout budget)"
+	}
+	if sub == "events" && !hasFlag(argv, "--until") {
+		return "events requires --until <ts> (unbounded stream would eat the whole timeout budget)"
 	}
 	if flat[sub] {
 		return ""
@@ -791,9 +849,10 @@ func readonlyHandler() server.ToolHandlerFunc {
 		if verr := validateReadonly(cmd); verr != nil {
 			return mcp.NewToolResultText(errText(verr.Error())), nil
 		}
-		if cerr := checkHostFn(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
-		}
+		// 与固定十工具不同，这里不做 check_host 预检：本工具的执行本身就是一次
+		// 拨号，失败时错误串等价（SSH batch to %s failed: ...）；预检只会把每次
+		// 调用的握手次数翻倍（一次诊断多轮调用，成本可观）。固定工具保留预检
+		// 是 Python 契约钉点，runner 无此包袱。
 		timeout := 30
 		if ts := strings.TrimSpace(req.GetString("timeout_seconds", "")); ts != "" {
 			n, perr := strconv.Atoi(ts)

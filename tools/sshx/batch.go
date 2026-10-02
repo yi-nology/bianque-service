@@ -81,8 +81,8 @@ func RandomDelimiter() (string, error) {
 }
 
 // Batch 在一条 SSH 连接上批量执行 cmds，返回与 cmds 等长的 stdout 切片（顺序
-// 一致）。host 仅用于错误串（原始入参形态）；delimiter 参数化（ask-ops 传
-// BatchDelim，随机面用 RandomDelimiter）；timeout 为单命令预算，总预算
+// 一致）。host 仅用于错误串（原始入参形态）；delimiter 参数化（各消费方一律
+// 经 RandomDelimiter 每批随机，固定常量仅供前缀识别）；timeout 为单命令预算，总预算
 // min(timeout*len(cmds), 60) 秒。远端 rc!=0 与远端 stderr 均不算错误；空 cmds
 // 返回 nil。捕获缓冲上界 DefaultStreamCap；大产出契约面用 BatchCap 放大。
 //

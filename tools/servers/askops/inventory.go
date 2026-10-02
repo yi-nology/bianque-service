@@ -46,12 +46,18 @@ func execBatch(host string, cmds []string) ([]string, error) {
 	if isLocalFn(host) {
 		return sshx.BatchLocal(host, cmds, execTimeout), nil
 	}
+	// 定界符每批随机：固定常量可被命令输出撞车（splitBatchOut 碰撞即整批报
+	// "results unreliable"），随机化后碰撞概率归零（与 scriptx/sysprobe 同源）
+	delim, derr := sshx.RandomDelimiter()
+	if derr != nil {
+		return nil, derr
+	}
 	conn, err := dialFn(host, execTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, cmds, execTimeout, sshx.BatchDelim)
+	return conn.Batch(host, cmds, execTimeout, delim)
 }
 
 // execBatchFn 执行器槽位（可注入，测试假执行）；默认指向生产 execBatch。

@@ -1185,12 +1185,16 @@ var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
 		}
 		return "", nil
 	}
+	delim, derr := sshx.RandomDelimiter()
+	if derr != nil {
+		return "", derr
+	}
 	conn, err := dialFn(host, timeoutSec)
 	if err != nil {
 		return "", fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	outs, err := conn.Batch(host, []string{script}, timeoutSec, sshx.BatchDelim)
+	outs, err := conn.Batch(host, []string{script}, timeoutSec, delim)
 	if err != nil {
 		if len(outs) > 0 {
 			return outs[0], err // 超时部分输出随错误带回
@@ -1300,7 +1304,8 @@ const maxBatchCommands = 10
 // execMultiFn 批量执行槽位（可注入）：与 execSingleFn 同构，一次连接跑整批，
 // 返回逐命令 stdout（超时路径为已收部分）。总预算 min(timeout×N, 60s) 由
 // Batch/BatchLocal 内核钳制；整批超时（远程）或任一条超时（本地）以
-// "timed out" 错误串合成返回，部分结果随返回值带回。
+// "timed out" 错误串合成返回，部分结果随返回值带回。定界符每批随机
+// （sshx.RandomDelimiter）——echo/grep 命中固定常量即打爆整批的碰撞面归零。
 var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string, error) {
 	if isLocalFn(host) {
 		outs, timedOut := sshx.BatchLocalStatus(host, scripts, timeoutSec)
@@ -1311,12 +1316,16 @@ var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string,
 		}
 		return outs, nil
 	}
+	delim, derr := sshx.RandomDelimiter()
+	if derr != nil {
+		return nil, derr
+	}
 	conn, err := dialFn(host, timeoutSec)
 	if err != nil {
 		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, scripts, timeoutSec, sshx.BatchDelim)
+	return conn.Batch(host, scripts, timeoutSec, delim)
 }
 
 // runReadonlyBatchPayload 批量形态：results 与入参命令一一对应。

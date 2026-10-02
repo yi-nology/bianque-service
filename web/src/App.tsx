@@ -28,6 +28,7 @@ import { SettingsView } from './components/settings/SettingsView';
 import { AccessLogsView } from './components/admin/AccessLogsView';
 import { InvitesView } from './components/admin/InvitesView';
 import { TeamsView } from './components/admin/TeamsView';
+import { EvalsView } from './components/admin/EvalsView';
 import { WebhooksView } from './components/admin/WebhooksView';
 import { LoginDialog } from './components/auth/LoginDialog';
 import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
@@ -68,6 +69,7 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   accesslogs: <AccessLogsView />,
   invites: <InvitesView />,
   teams: <TeamsView />,
+  evals: <EvalsView />,
 };
 
 export default function App() {

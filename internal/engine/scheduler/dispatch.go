@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,8 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -209,4 +212,62 @@ func dispatchContextNote(sess *model.Session, dec Decision) string {
 		b.WriteString("\n方案意图: 是（含处置/修复诉求，产出须落到可执行方案）")
 	}
 	return b.String()
+}
+
+// stepCall runAgentStep 的静态调用参数束（stickyFailover 改派重入同参换 slug 用）。
+type stepCall struct {
+	ctx         context.Context
+	wctx        context.Context // 编排 ctx 已死时的终态写句柄（detached）
+	db          *gorm.DB
+	sess        *model.Session
+	parent      *uint64
+	seq         int
+	caller      string
+	stepType    string
+	instruction string
+	depth       int
+	artifacts   []protocol.Report
+}
+
+// stickyFailover 粘性失败改派（专家调度设计 2026-09-24 泛化，自 steps.go 拆出）：策略
+// 数据化——条目 dispatch > 表级 dispatch_defaults > conf 旋钮 > 代码缺省（同域一次/
+// 不跨域，=存量 a 方案行为）。候选按能力画像（成功率降序，无画像退化表序）排序；错误
+// 分类对齐主流共识：瞬态（超时/连接类）同域耗尽后允许跨域兜底一次，权限/审批类换专家
+// 也是白跑（不跨域）。每个候选自立环节显形；引擎（kind=engine）与链顶不经此路径。
+// 返回 (rep, err)：rep 非 nil=改派成功；rep nil=未改派或全部仍失败，err 为累计错误
+// （无路径=原样返回），调用方据此走降级占位。
+func (s *Scheduler) stickyFailover(c stepCall, slug string, stepID uint64, runErr error) (*protocol.Report, error) {
+	sameDomain, crossDomain := s.resolveDispatchPolicy(slug)
+	tried := map[string]bool{slug: true}
+	sameCands := s.failoverCandidates(slug, tried, true)
+	sid, cid := c.sess.SessionID, c.sess.CaseID
+	if len(sameCands) > 0 || (crossDomain && dispatchErrorClass(runErr.Error()) == "transient") {
+		_, _ = repo.SetStepError(c.wctx, c.db, stepID, runErr.Error())
+		_, _ = repo.TransitionStep(c.wctx, c.db, stepID, stepRunning, stepFailed)
+		s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
+	}
+	for i := 0; i < sameDomain && i < len(sameCands); i++ {
+		sib := sameCands[i]
+		tried[sib] = true
+		s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+			map[string]any{"error": runErr.Error(), "fallback": "同域改派 → " + sib})
+		_, rep2, err2 := s.runAgentStep(c.ctx, c.sess, c.parent, c.seq, c.caller, sib, c.stepType, c.instruction, c.depth, c.artifacts)
+		if err2 == nil {
+			return rep2, nil
+		}
+		runErr = fmt.Errorf("%w（已同域改派 %s 仍失败）", runErr, sib)
+	}
+	if crossDomain && dispatchErrorClass(runErr.Error()) == "transient" {
+		if cands := s.failoverCandidates(slug, tried, false); len(cands) > 0 {
+			sib := cands[0]
+			s.pub(sid, cid, nil, eventbus.EventReportViolation, "warn",
+				map[string]any{"error": runErr.Error(), "fallback": "瞬态跨域兜底 → " + sib})
+			_, rep2, err2 := s.runAgentStep(c.ctx, c.sess, c.parent, c.seq, c.caller, sib, c.stepType, c.instruction, c.depth, c.artifacts)
+			if err2 == nil {
+				return rep2, nil
+			}
+			runErr = fmt.Errorf("%w（已跨域兜底 %s 仍失败）", runErr, sib)
+		}
+	}
+	return nil, runErr
 }

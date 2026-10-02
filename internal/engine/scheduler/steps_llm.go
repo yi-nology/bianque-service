@@ -1,0 +1,170 @@
+package scheduler
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"git.enjoye.top/enjoydream/agentkit/agentrun"
+	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+// LLM 环节执行体（steps.go runAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量
+// 节流、轮次计数、工具配对、身份守卫回调与环节观测全在此收敛。
+
+// runLLMStep 单个 LLM 环节的 ReAct 执行：过程事件按"LLM 轮次"组织（DeepSeek 思维链
+// 形态的前提）——同一 assistant 消息的 reasoning/tool_call 同轮（counted 去重），
+// tool_result 收口后进下一轮。tool_call/tool_result 经原生 CallID 直配（agentrun v0.10.3
+// 透传；native 空 FIFO 兜底），并行专家场景不张冠李戴，并记起点算单次工具耗时。
+// identityAborted 为身份守卫 abort_step 的输出位（checksum 违规时置真，调用方据此换话术）。
+func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, instruction string,
+	depth int, stepID uint64, sid, cid string, artifacts []protocol.Report,
+	pinnedSkills []string, identityAborted *atomic.Bool) (report *protocol.Report, runErr error) {
+	round := 0
+	counted := false
+	pairer := newToolPairer()
+	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
+	pac := newDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
+	defer func() {
+		// 增量残尾收口（调用轮正文无权威快照，只在此落地），先于环节观测收尾
+		for _, d := range pac.flushAll() {
+			typ := eventbus.EventReasoningDelta
+			if d.Kind == "text" {
+				typ = eventbus.EventTextDelta
+			}
+			s.pub(sid, cid, &stepID, typ, "info", map[string]any{
+				"agent": slug, "iteration": d.Iteration, "seq": d.Seq, "text": d.Text})
+		}
+		obs.end(runErr == nil, errString(runErr))
+	}()
+	// 环节级运行上限（StepTimeout>0 时生效）：ReAct 循环理论上限 =
+	// MaxIterations×(LLM 超时+工具超时)，只要 reasoning/tool 事件持续产生，
+	// 恢复循环的「事件静默判死」就永不触发——环节卡死即会话卡死。到点强制
+	// 收敛为环节失败（走既有降级占位语义），编排得以推进或收尾。
+	// runCtx 恒可取消：身份守卫 abort_step 策略（checksum 违规内容级污染不可自纠）
+	// 经同一句柄整环中断（spec 2026-09-15-tool-identity-otel-guard-design P2）。
+	runCtx, abortCancel := context.WithCancel(ctx)
+	defer abortCancel()
+	if s.d().StepTimeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(runCtx, s.d().StepTimeout)
+		defer cancel()
+	}
+	var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
+	report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
+		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
+		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
+		PinnedSkills: pinnedSkills,    // 链钉技能（空=自由委派，零行为漂移）
+		Thinking:     sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
+		PolicyMode:   sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
+		OnContext: func(segs map[string]int) {
+			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{
+				"agent": slug, "segs": segs,
+			})
+		},
+		// 任务清单留痕（执行进程浮层）：todo_plan 替换成功回调 → todo_updated 事件，
+		// 落库可回放——控制台会话页右上角进度浮层据此实时跟随（含打开历史会话重建）。
+		OnTodos: func(todos []runner.Todo) {
+			done := 0
+			for _, td := range todos {
+				if td.Status == "done" {
+					done++
+				}
+			}
+			s.pub(sid, cid, &stepID, eventbus.EventTodoUpdated, "info", map[string]any{
+				"agent": slug, "todos": todos, "done": done, "total": len(todos),
+			})
+		},
+		OnViolation: func(v runner.IdentityViolation) {
+			violMu.Lock()
+			shortID, _ := pairer.annotateViolation(argsDigest(v.Args), v.Kind)
+			obs.violation(shortID, v.Kind)
+			violMu.Unlock()
+			// 发布在锁外：s.pub 同步落库（InsertEvent 5s 超时）+ 广播，DB 抖动时不拖住
+			// 并行工具 goroutine 的其余违规回调——锁只保护 pairer/obs 共享状态，事件间
+			// 相对次序本就无语义约束（call_id 可关联）。
+			s.pub(sid, cid, &stepID, eventbus.EventToolIdentityViolation, "error", map[string]any{
+				"agent": slug, "tool": v.Tool, "call_id": shortID, "violation": v.Kind,
+				"requested": v.Requested, "resolved": v.Resolved, "checksum": v.Checksum})
+			// 分级响应（conf identity_guard 拍板缺省：checksum→abort_step，name→fail_call）。
+			if s.d().GuardChecksumAbort && v.Kind == runner.ViolationChecksumMismatch {
+				identityAborted.Store(true)
+				abortCancel() // 整环中断：污染内容已在本调用边界拒绝，但宁可整环收敛待人工复核
+			}
+		},
+		OnEvent: func(ev agentrun.Event) {
+			// 执行过程全量可观测（bq_event / SSE）：思考 / 中间答复 / 工具调用（含参数与 call_id）/ 工具返回（含耗时）。
+			switch ev.Type {
+			case agentrun.EventReasoningDelta, agentrun.EventTextDelta:
+				// 流式增量分片（真流式，agentkit v0.10.32 默认开流）：节流合并发布，
+				// seq 在 (kind,round) 内单调；分片先于权威快照到达（计数归属同轮）。
+				if !counted {
+					round, counted = round+1, true
+				}
+				kind, typ := "reasoning", eventbus.EventReasoningDelta
+				if ev.Type == agentrun.EventTextDelta {
+					kind, typ = "text", eventbus.EventTextDelta
+				}
+				if d, ok := pac.offer(kind, round, ev.Text); ok {
+					s.pub(sid, cid, &stepID, typ, "info", map[string]any{
+						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+				}
+			case agentrun.EventReasoning:
+				if !counted {
+					round, counted = round+1, true
+				}
+				pac.absorb("reasoning", round) // 权威快照收口该轮增量通道
+				s.pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
+					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
+			case agentrun.EventText:
+				if !counted {
+					round, counted = round+1, true
+				}
+				pac.absorb("text", round)
+				s.pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
+					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
+			case agentrun.EventToolCall:
+				if !counted {
+					round, counted = round+1, true
+				}
+				// 调用轮前导正文没有权威快照（agentkit 只对终稿发整段 text）：冲刷+收口
+				if d, ok := pac.flush("text", round); ok {
+					pac.absorb("text", round)
+					s.pub(sid, cid, &stepID, eventbus.EventTextDelta, "info", map[string]any{
+						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+				}
+				digest := argsDigest(ev.Args)
+				callID := pairer.call(ev.CallID, ev.Tool, digest)
+				obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
+				s.pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
+					"agent": slug, "iteration": round, "tool": ev.Tool,
+					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, CapToolArgs)})
+			case agentrun.EventToolResult:
+				counted = false
+				payload := map[string]any{
+					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(ev.Text, CapToolResult),
+				}
+				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
+					payload["call_id"] = pc.ID
+					latency := time.Since(pc.Start).Milliseconds()
+					payload["latency_ms"] = latency
+					if pc.Verdict != "" { // 身份守卫批注随结果透出（守卫违规另有独立 error 事件）
+						payload["identity_verdict"] = pc.Verdict
+					}
+					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
+				}
+				s.pub(sid, cid, &stepID, eventbus.EventToolResult, "info", payload)
+			}
+		},
+		OnWarn: func(warns []string) {
+			s.pub(sid, cid, &stepID, eventbus.EventReportValidated, "warn", map[string]any{"warns": warns})
+		},
+	})
+	return report, runErr
+}

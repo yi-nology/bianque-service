@@ -1,0 +1,234 @@
+package scheduler
+
+import (
+	"context"
+	"strings"
+
+	routerkit "git.enjoye.top/enjoydream/agentkit/router"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// 路由决策段（自 scheduler.go 迁出，批次二十九分段提取）：healthcheck 确定性入口 /
+// 澄清与 term 衔接状态机（resolveClarifyPending）/ 意图分类 → dec；随路写澄清挂起态、
+// 标准化反问改写、粘性锚点回写、路由事件留痕与症状标准化注入。
+
+// routeInput 路由决策段（HandleTask 分段提取，批次二十九）：healthcheck 确定性入口 /
+// 澄清与 term 衔接状态机 / 意图分类 → dec；随路写澄清挂起态、标准化反问改写、粘性
+// 锚点回写、路由事件留痕与症状标准化注入。返回（注入标准化段后的）flowInput。
+func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Session,
+	input, history, flowInput string) (string, Decision) {
+	// 澄清衔接（clarify 有状态化）：上一轮消歧反问后，用户回答先按挂起的关键词做
+	// 确定性分支匹配——「安全审计」「看看日志」这类回答直派对应专家，不再赌语义面
+	//（此前 mock/确定性模式下此类回答直接降级自答）。未命中（用户换了话题）清掉
+	// 挂起态走正常分类。@term:/@done: 前缀是标准化反问的挂起/抑制态（normalize.go，
+	// 复用本列；无前缀 = 既有消歧关键词，向后兼容）。
+	// A6 健康检查入口（entry=healthcheck，spec 2026-09-14-aiops-uplift-design §6）：
+	// 发布后自动验证是确定性管道，不经意图路由（路由的 LLM/词表在此没有发言权）；
+	// 零 findings 静默 succeeded 是降噪核心（无事不扰，异常才建会话面）。
+	var dec Decision
+	if sess.Entry == "healthcheck" {
+		dec = Decision{Target: TargetHealthcheck, Priority: "P1", Source: "entry", Reason: "健康检查入口（确定性管道，不经路由）"}
+	} else {
+		var pending, suppress string
+		dec, pending, suppress = s.resolveClarifyPending(ctx, db, sess, input, history)
+		if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, pending); err != nil {
+			s.logf("session=%s 写澄清挂起态失败: %v", sess.SessionID, err)
+		}
+		// 目标面（意图驱动创建，target.go）：先于标准化反问——目标是更基础的分诊维度，
+		// 一次只问一件事。待确认会话走反问门（命中即改写为 clarify 决策，下一轮 @target:
+		// 前缀确定性衔接）；已定目标会话走多轮迁移（文本显式点名另一目标随迁——静默
+		// 错目标比反问更糟）。均须在 updatePinned 之前——反问轮不动锚点。
+		lowerInput := strings.ToLower(input)
+		if sess.TargetPending {
+			if !s.maybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
+				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
+				//（下一轮 @term: 前缀确定性衔接）。
+				s.maybeTermClarify(&dec, suppress, lowerInput)
+			}
+		} else {
+			s.maybeTargetMigrate(ctx, db, &dec, sess, lowerInput, history)
+			s.maybeTermClarify(&dec, suppress, lowerInput)
+		}
+		// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
+		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
+		// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
+		s.updatePinned(ctx, db, sess, dec)
+		payload := map[string]any{
+			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
+		}
+		if dec.Question != "" {
+			payload["question"] = dec.Question
+		}
+		if dec.Clarify != "" {
+			payload["clarify"] = dec.Clarify
+		}
+		if len(dec.Options) > 0 {
+			payload["options"] = dec.Options
+		}
+		if dec.Arbitrated {
+			payload["arbitrated"] = true
+		}
+		// 意图槽位（plan/action，含来源与证据）：槽位化后随台账下发，决策复盘可见
+		// 「方案意图来自词表还是 LLM」。控制台未识别的 payload 键自动忽略（增量兼容）。
+		if len(dec.Slots) > 0 {
+			payload["slots"] = dec.Slots
+		}
+		if dec.Target == TargetSelf && s.d().Search != nil && dec.Action != "clarify" {
+			// 概念类且配了检索后端：实际派发 websearch 调研（下方 switch 同路径）。
+			// 路由事件如实报实际 target——路由台账与环节树/用量归因对得上账；
+			// 决策树同步补一个派发调整节点，落点与台账一致。clarify 例外：反问派发
+			// 不改道，target 保持 self。
+			// 注意：派发节点必须先 append 再装 payload——map 捕获的是 slice 头，
+			// 先装后 append 的节点不进事件（2026-09-12 审查发现的确定性 bug，已修）。
+			payload["target"] = TargetWebSearch
+			if len(dec.Trace) > 0 {
+				dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "调度调整 → " + TargetWebSearch,
+					Hit: true, Winner: true, Detail: "概念类且已配置检索后端，改派 websearch 调研"})
+			}
+		}
+		// 决策树留痕：路由决策链每层的 tried/hit/miss（硬规则→消歧→P0 守门→LLM→关键词→兜底），
+		// 控制台渲染为决策树；被抢跑分支（LLM 胜出但词表也会命中）是路由复盘的关键证据。
+		if len(dec.Trace) > 0 {
+			payload["trace"] = dec.Trace
+		}
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
+
+		// 症状标准化注入（输入标准化层）：归一结果作为补充段随 flowInput 全链下发
+		//（扇出指令/包链模板/直派/专家 prompt 同源消费这段字符串）；原始输入保持原文。
+		// 反问轮无编排，不注入。
+		if dec.Action != "clarify" {
+			if reg := s.d().Reg; reg != nil {
+				if note := standardNote(reg.Routing(), dec.Slots); note != "" {
+					flowInput += "\n\n" + note
+				}
+			}
+			// 调度上下文结构段（阶段一·交接载荷结构化）：槽位证据/目标端点随链下发，
+			// 下游专家不再只见拼接文本（专家调度设计 2026-09-24）。
+			if note := dispatchContextNote(sess, dec); note != "" {
+				flowInput += "\n\n" + note
+			}
+		}
+	}
+	return flowInput, dec
+}
+
+// resolveClarifyPending 澄清挂起态状态机（routeInput 拆出）：@term: 标准化反问衔接 /
+// @done: 抑制态生命周期 / @target: 目标反问衔接 / 裸关键词消歧衔接四态，无挂起走正常
+// 分类。返回本轮决策与写回挂起值（pending）、抑制词条（suppress——供 maybeTermClarify
+// 判持续抑制）。
+func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess *model.Session,
+	input, history string) (dec Decision, pending, suppress string) {
+	pending = strings.TrimSpace(sess.PendingClarify)
+	switch {
+	case strings.HasPrefix(pending, termAskPrefix):
+		word, origTarget, wantPlan := parseTermAsk(strings.TrimPrefix(pending, termAskPrefix))
+		dec = s.classifyFor(ctx, sess, input, history)
+		var entry *agents.TermEntry
+		if reg := s.d().Reg; reg != nil {
+			entry, _ = termEntryByWord(reg.Routing(), word)
+		}
+		if entry != nil {
+			if refined, _, matched := resolveTermAnswer(entry, input); matched {
+				annotateRefinedSlot(&dec, entry, refined)
+				// 原决策点由挂起态带回：裸回答（「第一个」「CPU」）分类不出路由词，
+				// 不恢复则反问反而中断了它想补齐的那个决策（故障链/方案意图）。
+				// 仅在分类结果**无真实路由**（self/空）时恢复（实弹审计）：答案自带
+				// 有效路由（「内存泄漏了，帮我检查」→ 巡检/内存域）时不被挂起态劫持，
+				// 只保留槽位回填。
+				if dec.Target == TargetSelf || dec.Target == "" {
+					s.restoreTermDecisionPoint(&dec, origTarget, wantPlan)
+				} else {
+					demoteClarifyWinners(&dec)
+				}
+				pending = termDonePrefix + word // 抑制标记：同词条命中期间不二次反问
+				metrics.ObserveIntentClarify("term_resolved")
+			} else {
+				pending = "" // 换话题：清挂起走正常分类（dec 已算）
+			}
+		} else {
+			pending = "" // 词表已变更：放弃衔接
+		}
+	case strings.HasPrefix(pending, termDonePrefix):
+		suppress = strings.TrimPrefix(pending, termDonePrefix)
+		dec = s.classifyFor(ctx, sess, input, history)
+		// 抑制态生命周期：输入仍命中被抑制词条 → 持续抑制（一次性清空会让隔轮
+		// 追问陷入奇偶循环）；不再命中（换话题/表述已具体）→ 解除，恢复正常反问资格。
+		// 用 KeywordHit 判命中（实弹审计）：normalizeTerms 首命中≠被抑制词——
+		// 「磁盘空间不足，负载也高」首命中磁盘会提前解除负载的抑制，隔轮二次反问。
+		pending = ""
+		if routerkit.KeywordHit(strings.ToLower(input), suppress) {
+			pending = termDonePrefix + suppress
+		}
+	case strings.HasPrefix(pending, targetAskPrefix):
+		// 目标反问衔接（意图驱动创建，target.go）：回答按状态机消解；消解后先按回答
+		// 重新分类（回答可能自带完整诉求与路由词），分类无真实路由时由挂起态恢复原
+		// 决策点——裸回答（「本机」「第一个」）分类不出路由词。集群消解后 PinnedExpert
+		// 已补粘，classifyFor 的 Cluster!="" 粘性分支自然接管后续轮次。答非所问=
+		// 换话题：清挂起与待确认位，回落创建缺省（本机），不与用户拉扯。
+		state, orig, wp := parseTargetAsk(strings.TrimPrefix(pending, targetAskPrefix))
+		step := s.resolveTargetStep(ctx, db, sess, state, input, strings.ToLower(input), orig, wp)
+		switch {
+		case step.resolved:
+			dec = s.classifyFor(ctx, sess, input, history)
+			if (dec.Target == TargetSelf || dec.Target == "") && orig != "" && orig != TargetSelf && s.d().Plug.Enabled(orig) {
+				demoteClarifyWinners(&dec)
+				dec.Target = orig
+				dec.Priority = "P1"
+				dec.Source = "clarify"
+				dec.Reason = "目标反问已消解（" + step.note + "），恢复原路由 " + orig
+				dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标确认 → 恢复 " + orig,
+					Hit: true, Winner: true, Detail: "被反问中断的原决策点由挂起态恢复，本轮回答仅确认目标"})
+			} else {
+				demoteClarifyWinners(&dec)
+			}
+			if wp == "1" {
+				dec.WantPlan = true
+			}
+			pending = ""
+			metrics.ObserveIntentClarify("target_resolved")
+		case step.ask:
+			dec = Decision{Action: "clarify", Question: step.question, Clarify: step.pending,
+				Options: step.options, Target: TargetSelf, Priority: "P5", Reason: step.note, Source: "clarify"}
+			pending = step.pending
+		default:
+			pending = ""
+			if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, sess.Host, sess.Cluster, false); err != nil {
+				s.logf("session=%s 目标待确认位清除失败: %v", sess.SessionID, err)
+			}
+			sess.TargetPending = false
+			dec = s.classifyFor(ctx, sess, input, history)
+		}
+	case pending != "":
+		if slug, prio, ok := s.d().Intent.ResolveClarify(pending, input); ok {
+			metrics.ObserveIntentClarify("resolved")
+			// 插拔兜底闸（spec §4）：clarify 衔接绕过 Classify 决策链，挂起期间专家被禁
+			// 时不得直派——转引导话术，插拔语义对旁路同样成立。
+			if !s.d().Plug.Enabled(slug) {
+				dec = Decision{Priority: "P5", Target: TargetSelf, Source: "clarify",
+					Reason:   "澄清目标已停用",
+					Question: "您此前澄清指向的「" + slug + "」专家已停用，请重新描述问题或联系管理员启用。",
+					Trace: []TraceNode{{Layer: "plug", Label: "插拔闸门（澄清衔接）",
+						Detail: slug + " 已停用，转引导话术"}},
+				}
+			} else {
+				dec = Decision{Priority: prio, Target: slug, Source: "clarify",
+					Reason: "澄清回答命中消歧「" + pending + "」分支，确定性衔接",
+					Trace: []TraceNode{{Layer: "clarify", Label: "澄清回答 → " + slug, Hit: true, Winner: true,
+						Detail: "上一轮消歧「" + pending + "」反问的回答，按分支词表确定性匹配"}},
+				}
+			}
+		} else {
+			dec = s.classifyFor(ctx, sess, input, history)
+		}
+		pending = ""
+	default:
+		dec = s.classifyFor(ctx, sess, input, history)
+	}
+	return dec, pending, suppress
+}

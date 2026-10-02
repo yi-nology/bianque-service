@@ -198,7 +198,9 @@ export function CredentialsView() {
                     {visibleRows.map((r) => {
                       const t = typeOf(r.type);
                       const staged = r.staged_servers ?? [];
-                      return (
+                       return (
+                        // 标题只留名称+类型：分类/成熟度标签下行放——头行右侧还有开关+三按钮，
+                        // 全挤一行会被 antd 标题 nowrap 拦腰截断（stable 只剩 stabl，实弹在案）
                         <Card
                           key={r.name}
                           size="small"
@@ -206,8 +208,6 @@ export function CredentialsView() {
                             <Space size={6}>
                               <b>{r.name}</b>
                               <Tag color="blue">{r.type}</Tag>
-                              <Tag>{CATEGORY_LABEL[categoryOf(r)] ?? categoryOf(r)}</Tag>
-                              {t && <MaturityTag maturity={t.maturity} />}
                             </Space>
                           }
                           extra={
@@ -234,6 +234,8 @@ export function CredentialsView() {
                               </Typography.Text>
                             ))}
                             <Space size={6} wrap>
+                              <Tag>{CATEGORY_LABEL[categoryOf(r)] ?? categoryOf(r)}</Tag>
+                              {t && <MaturityTag maturity={t.maturity} />}
                               <TestTag ok={r.last_test_ok} has={r.has_last_test} reason={r.last_test_reason} />
                               {staged.length > 0 && <Tag color="green">已装载: {staged.join('、')}</Tag>}
                               {(r.used_by_packs ?? []).map((pk) => (

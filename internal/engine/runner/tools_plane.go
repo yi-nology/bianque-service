@@ -1,0 +1,371 @@
+// 工具绑定面（自 runner.go 拆出）：MCP grants 解析/装饰链（观测→并发治理→身份守卫→
+// 超时→审计门→输出预算→掩码）/内置工具授予/编排面直调 InvokeTool 与可用性探测。
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"git.enjoye.top/enjoydream/agentkit/agentrun"
+	"git.enjoye.top/enjoydream/agentkit/logredact"
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	"github.com/cloudwego/eino/components/tool"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+
+	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
+)
+
+// defaultToolTimeout 单次 MCP 工具调用缺省超时（实弹教训：stdio server 串行处理 + 请求层
+// 无超时，远端命令挂起会冻结整个 agent——采集类 120s 足够覆盖跳板两跳 + 慢命令）。
+// 可经 mcp.tool_timeout 配置覆盖（WithToolTimeout）。
+const defaultToolTimeout = 120 * time.Second
+
+// timeoutTool MCP 工具调用超时包装：超时返回错误（agent 可如实降级），不永久阻塞。
+type timeoutTool struct {
+	timeout time.Duration
+	tool.InvokableTool
+}
+
+func (t timeoutTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	defer cancel()
+	return t.InvokableTool.InvokableRun(ctx, args, opts...)
+}
+
+// WithTimeoutFor 给工具套指定超时（≤0 回落默认）。
+func WithTimeoutFor(d time.Duration, t tool.InvokableTool) tool.InvokableTool {
+	if d <= 0 {
+		d = defaultToolTimeout
+	}
+	return timeoutTool{timeout: d, InvokableTool: t}
+}
+
+// toolsSchemaChars 工具面 schema 总字符数（构成条的 tools 段）：逐工具取 Info 的
+// InputSchema JSON 长度；单工具失败记 0 不拖累（best-effort 测量，非正确性面）。
+func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
+	total := 0
+	for _, t := range tools {
+		info, err := t.Info(ctx)
+		if err != nil || info == nil || info.ParamsOneOf == nil {
+			continue // 无参工具（ParamsOneOf nil）不占 schema 体积
+		}
+		js, err := info.ParamsOneOf.ToJSONSchema()
+		if err != nil || js == nil {
+			continue
+		}
+		if data, err := json.Marshal(js); err == nil {
+			total += len(string(data))
+		}
+	}
+	return total
+}
+
+// toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
+// 装配了操作审计门时，每个 MCP 工具调用外包审计装饰器（裁决留痕 + deny 拒绝）。
+// toolsFor 绑定专家工具面（MCP grants + 内置工具）。第二返回值 mcpMissing 是「声明了
+// grant 但一个工具都没绑上」的 server 名单（池未装配 / server 被剔除或禁用 / 建连失败 /
+// 白名单全 miss）——prompt-tools 一致性守卫消费（诚实性声明注入 + warns 留痕），防空
+// 工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，部分失败
+// 时可用工具照常返回（既有容忍语义不变）。
+func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, []string, error) {
+	var mcpMissing []string
+	builtins := r.builtin[def.Slug]
+	if len(def.Tools) == 0 {
+		return r.applyGuard(req, builtins), nil, nil
+	}
+	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
+	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
+	// 后共享定义被永久截短，重新启用也无法恢复），过滤结果只走局部变量。
+	active := def.Tools
+	if len(r.mcpDisabled) > 0 {
+		filtered := make([]agents.ToolGrant, 0, len(active))
+		for _, t := range active {
+			if !r.mcpDisabled[t.Server] {
+				filtered = append(filtered, t)
+			}
+		}
+		active = filtered
+	}
+	// platform 保留 server 拆分（批次五十三续）：授予驱动的内置工具，不经 MCP 池。
+	// 与 legacy 按 slug 注入合并，按工具名去重（新种子两种来源并存时防双注入）。
+	var mcpGrants []agents.ToolGrant
+	var grantBuiltins []tool.BaseTool
+	for _, g := range active {
+		if g.Server != agents.BuiltinServerName {
+			mcpGrants = append(mcpGrants, g)
+			continue
+		}
+		for _, name := range g.Allow {
+			if t, ok := r.builtinRegistry[name]; ok {
+				grantBuiltins = append(grantBuiltins, t)
+			} else {
+				mcpMissing = append(mcpMissing, agents.BuiltinServerName+"/"+name)
+			}
+		}
+	}
+	builtins = dedupTools(append(append([]tool.BaseTool{}, r.builtin[def.Slug]...), grantBuiltins...))
+	if len(mcpGrants) == 0 {
+		// 缺失名单按未过滤的 MCP 授予报（被禁用的 server 也要如实告知——toolsurface 纪律）；
+		// platform 授予不是 MCP，不入名单。
+		var allMcp []string
+		for _, g := range def.Tools {
+			if g.Server != agents.BuiltinServerName {
+				allMcp = append(allMcp, g.Server)
+			}
+		}
+		return r.applyGuard(req, builtins), slicex.Unique(append(mcpMissing, allMcp...)), nil
+	}
+	if r.pool == nil {
+		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
+		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
+		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
+		return r.applyGuard(req, builtins), append(mcpMissing, grantServers(mcpGrants)...), nil
+	}
+	var mcpTools []tool.BaseTool
+	missingSeen := map[string]bool{}
+	markMissing := func(server string) {
+		if !missingSeen[server] {
+			missingSeen[server] = true
+			mcpMissing = append(mcpMissing, server)
+		}
+	}
+	for _, t := range mcpGrants {
+		// agentkit v0.11：Pool.Tools 返回 ToolsResult{Tools; Failed}——被容忍的
+		// server 级失败程序化可见（旧口径靠 len==0 间接推断）。
+		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
+		// 池出口已含 errorAsObservation + 自愈双层（agentkit v0.10.19 目录缓存），
+		// 这里不再二次包裹——bianque 旧副本双层包装已摘除。
+		if err != nil {
+			markMissing(t.Server)
+			continue
+		}
+		for name := range res.Failed {
+			markMissing(name)
+		}
+		if len(res.Tools) == 0 {
+			markMissing(t.Server)
+			continue
+		}
+		st := res.Tools
+		hints := r.pool.Hints(t.Server) // 目录注解快照（并发档与风险分级共用；v0.10.19）
+		for i, mt := range st {
+			if it, ok := mt.(tool.InvokableTool); ok {
+				name := toolName(mt)
+				h := hints[name]
+				st[i] = r.wrapMCPTool(req, t.Server, name, h.ConcurrentSafe(), h.ReadOnly, it)
+			}
+		}
+		mcpTools = append(mcpTools, st...)
+	}
+	return r.applyGuard(req, append(mcpTools, builtins...)), mcpMissing, nil
+}
+
+// wrapMCPTool 单个 MCP 工具的装饰链（toolsFor 主循环体拆出，次序即语义）：
+//  1. 调用观测最内层（批次五十六 B：计真实调用时长，排队在锁外）；
+//  2. url server 并发治理（批次五十六）：serial 整 server 互斥 / annotations 读读
+//     并行 / concurrent 直通；
+//  3. 身份守卫（先于一切包装——输出被截断/落盘/掩码后 checksum 校验即失效；非
+//     use_skill 工具在守卫内部原样透传）；
+//  4. 请求级超时兜底（Pool.Timeout 只管建连）；
+//  5. 操作审计门：Mutating 判定（批次五十六）注解显式只读 → 覆盖动词启发式（根治
+//     「run_analyzers」类「run*」误报）；注解缺失/非只读回落动词启发——注解只降不升，
+//     第三方无注解工具不因缺注解升风险；
+//  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）。
+func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly bool,
+	it tool.InvokableTool) tool.InvokableTool {
+	it = withMCPMetrics(server, name, it)
+	it = mcpclient.WithURLConcurrency(server, r.urlMode(server), safe, it).(tool.InvokableTool)
+	if r.guardEnabled && req.OnViolation != nil {
+		it = WithIdentityGate(it, r.skills, req.OnViolation)
+	}
+	wrapped := WithTimeoutFor(r.toolTimeout, it)
+	if r.auditGate != nil && r.auditEmitter != nil {
+		mutating := agentrun.IsMutatingTool(name)
+		if readOnly {
+			mutating = false
+		}
+		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
+			Tool: name, Mutating: mutating}
+		wrapped = WithAuditGate(r.auditGate, op,
+			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
+	}
+	budget := r.outputBudget
+	if b, ok := r.serverBudgets[server]; ok && b != 0 {
+		budget = b // per-server 覆盖（负=关；0=跟全局）
+	}
+	if budget > 0 {
+		wrapped = WithOutputBudget(budget, r.spillRoot, req, wrapped)
+	}
+	return wrapped
+}
+
+// grantServers grant 列表的 server 名（去重保序）。
+func grantServers(grants []agents.ToolGrant) []string {
+	seen := map[string]bool{}
+	names := make([]string, 0, len(grants))
+	for _, g := range grants {
+		if !seen[g.Server] {
+			seen[g.Server] = true
+			names = append(names, g.Server)
+		}
+	}
+	return names
+}
+
+// missingToolsNotice prompt-tools 一致性守卫的诚实性声明段（注入系统提示尾段）。
+// 无数据口径的纪律：宁可报告「不可用」，不可编造——占位数据是评测与实弹共同钉死的
+// 红线（2026-09-14/09-20 两轮真 LLM 评测的挂因即此）。
+func missingToolsNotice(missing []string) string {
+	return "【工具面缺失声明（系统级纪律）】以下声明的 MCP 采集工具当前不可用：" +
+		strings.Join(missing, "、") +
+		"。原因是工具面未装配或不可达，属环境事实，不是需要你弥补的空缺。因此你必须：" +
+		"1) 绝不虚构工具调用记录（executed_steps）或任何采集数据；" +
+		"2) 无法采集的证据项在 evidence 中如实写「工具不可用，未能采集」，不得用占位内容填充；" +
+		"3) 置信度按无实测数据口径下调；" +
+		"4) 小结中明确提示需修复工具面后重新诊断。"
+}
+
+// applyGuard 内建工具的身份守卫覆盖（MCP 工具在 toolsFor 主循环已就地包裹）。
+// 守卫关闭或未回调时原样返回；非 use_skill 工具在守卫内部零成本透传。
+func (r *Runner) applyGuard(req RunRequest, tools []tool.BaseTool) []tool.BaseTool {
+	if !r.guardEnabled || req.OnViolation == nil {
+		return tools
+	}
+	out := make([]tool.BaseTool, len(tools))
+	for i, t := range tools {
+		if it, ok := t.(tool.InvokableTool); ok {
+			out[i] = WithIdentityGate(it, r.skills, req.OnViolation)
+		} else {
+			out[i] = t
+		}
+	}
+	return out
+}
+
+// dedupTools 按工具注册名去重（保序）：legacy slug 注入与 platform 授予两种来源
+// 并存时防双注入（批次五十三续）。
+func dedupTools(tools []tool.BaseTool) []tool.BaseTool {
+	seen := map[string]bool{}
+	out := make([]tool.BaseTool, 0, len(tools))
+	for _, t := range tools {
+		name := toolName(t)
+		if name == "" { // 无注册名（测试假体等）不参与去重，直接保留
+			out = append(out, t)
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// toolName 从工具元信息取名（Info 失败回退空串——留痕的 tool 字段允许空，裁决不受影响）。
+func toolName(t tool.BaseTool) string {
+	if info, err := t.Info(context.Background()); err == nil && info != nil {
+		return info.Name
+	}
+	return ""
+}
+
+// InvokeTool 供编排面直调单个 MCP 工具（不经 LLM——A1 确定性巡检采集，spec
+// 2026-09-14-aiops-uplift-design §1）：与采集面同一装饰链（并发治理+超时+审计门+
+// 输出预算+掩码，批次五十六对齐——此前直调缺预算/掩码可无界炸上下文），调用方
+// 只传只读工具名；server 被页面禁用或池不可达即报错，由调度器回落存量路径。
+func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, argsJSON string) (string, error) {
+	if r.pool == nil {
+		return "", fmt.Errorf("MCP 池未装配")
+	}
+	if r.mcpDisabled[server] {
+		return "", fmt.Errorf("MCP server %s 已被禁用", server)
+	}
+	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
+	res, err := r.pool.Tools(ctx, specs) // 池出口已含 errorAsObservation，不再二次包裹
+	if err != nil {
+		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, err)
+	}
+	if ferr, ok := res.Failed[server]; ok {
+		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, ferr)
+	}
+	var found tool.InvokableTool
+	for _, t := range res.Tools {
+		if it, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+			found = it
+			break
+		}
+	}
+	if found == nil {
+		return "", fmt.Errorf("工具不可用: %s/%s", server, name)
+	}
+	hints := r.pool.Hints(server)
+	inner := withMCPMetrics(server, name, found) // 调用观测最内层（批次五十六 B）
+	if mode := r.urlMode(server); mode != "" && mode != "concurrent" {
+		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), inner).(tool.InvokableTool)
+	}
+	wrapped := WithTimeoutFor(r.toolTimeout, inner)
+	if r.auditGate != nil && r.auditEmitter != nil {
+		// 编排面直调工具白名单（curated 只读集，代码评审管控）+ 注解只读覆盖（批次
+		// 五十六）：动词启发式对 run_analyzers/healthcheck 类「run*」命名误报变异，
+		// 白名单与注解显式只读双重豁免——审计门语义不变（照常留痕，readonly →
+		// auto_proceed）。
+		mutating := agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name]
+		if h, ok := hints[name]; ok && h.ReadOnly {
+			mutating = false
+		}
+		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
+			Tool: name, Mutating: mutating}
+		wrapped = WithAuditGate(r.auditGate, op,
+			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
+	}
+	budget := r.outputBudget
+	if b, ok := r.serverBudgets[server]; ok && b != 0 {
+		budget = b // per-server 覆盖（负=关；0=跟全局）
+	}
+	if budget > 0 {
+		wrapped = WithOutputBudget(budget, r.spillRoot, req, wrapped)
+	}
+	if r.maskEnabled {
+		masker := logredact.NewMasker()
+		masker.AddSecret(req.Host)
+		wrapped = WithRedactMask(masker, wrapped)
+	}
+	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{
+		mcpclient.MetaSessionID: req.SessionID,
+		mcpclient.MetaCaller:    "chain", // 编排面确定性直调（链 tool 节点）
+	})
+	return wrapped.InvokableRun(ctx, argsJSON)
+}
+
+// ToolAvailable 工具在当前 MCP 面是否可用（池装配+页面未禁用+真名存在；不发起调用）。
+// 链模板保存期「工具存在性」校验（chain_svc ⚠ 级警告）与试调前置提示的数据源。
+func (r *Runner) ToolAvailable(server, name string) bool {
+	if r.pool == nil || r.mcpDisabled[server] {
+		return false
+	}
+	res, err := r.pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
+	if err != nil || len(res.Failed) > 0 {
+		return false
+	}
+	for _, t := range res.Tools {
+		if _, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources /
+// A7 k8sgpt analyze——explain:false 纯诊断数据，无 AI 调用）。
+var schedulerReadonlyTools = map[string]bool{
+	"run_analyzers": true, "list_analyzers": true,
+	"prom_query": true, "am_alerts": true, "nms_alerts": true,
+	"loki_query_range": true, "loki_labels": true, "es_search": true, // 批次九十 datasources 五源扩面
+	"analyze": true,
+}

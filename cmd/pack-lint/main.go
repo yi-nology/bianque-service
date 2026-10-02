@@ -11,11 +11,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -60,6 +62,19 @@ func main() {
 	if err != nil {
 		fatalf("✗ 校验失败 [%s]: %v\n", src, err)
 	}
+	// 运行目录在位时，比对运行时 _shared 与内嵌 seed（seed 是唯一编辑点）——
+	// 漂移意味着实例实际装载的平台层与二进制种子不一致（工具授予缺失等实害，
+	// 曾在案：knowledge-base 运行时副本缺 platform/search_knowledge 授予）。
+	if src == "experts" {
+		if drifts := sharedDrift(); len(drifts) > 0 {
+			for _, d := range drifts {
+				fmt.Printf("  ✗ %s\n", d)
+			}
+			fatalf("✗ 运行时 _shared 与内嵌 seed 漂移（%d 处）：seed 是唯一编辑点，"+
+				"同步方向 seed → 运行时（go run ./cmd/bq-markettool seed-sync … 或手抄）；"+
+				"反向手改运行时副本不会回流 seed，只会被下次同步覆盖", len(drifts))
+		}
+	}
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -71,6 +86,29 @@ func main() {
 	for _, w := range res.Warnings {
 		fmt.Printf("  ⚠ %s\n", w)
 	}
+}
+
+// sharedDrift 逐文件比对 内嵌 seed/_shared 与 experts/_shared（字节级）。
+func sharedDrift() []string {
+	var out []string
+	_ = fs.WalkDir(agents.SeedFS(), "_shared", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		seedRaw, rerr := fs.ReadFile(agents.SeedFS(), p)
+		if rerr != nil {
+			return nil
+		}
+		rtRaw, oerr := os.ReadFile(filepath.Join("experts", filepath.FromSlash(p)))
+		switch {
+		case oerr != nil:
+			out = append(out, fmt.Sprintf("%s：运行时缺失", p))
+		case !bytes.Equal(seedRaw, rtRaw):
+			out = append(out, fmt.Sprintf("%s：与 seed 漂移（运行时 %d B ≠ seed %d B）", p, len(rtRaw), len(seedRaw)))
+		}
+		return nil
+	})
+	return out
 }
 
 func fatalf(format string, a ...any) {

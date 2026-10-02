@@ -509,3 +509,38 @@ func TestReadonlyBatchTimeout(t *testing.T) {
 		t.Fatalf("未完成条目应标 timed_out 且保部分输出: %+v", r1)
 	}
 }
+
+// ---- Secret 材料面与证书面守卫（2026-10-02 安加固）----
+
+func TestKubectlSecretsRejected(t *testing.T) {
+	for _, cmd := range []string{
+		"kubectl get secrets -A",
+		"kubectl get secret db-cred -o yaml",
+		"kubectl describe secret db-cred",
+		"kubectl -n prod get secrets",
+		"kubectl get pods", // 对照：非 secret 资源照常放行
+	} {
+		err := validateReadonly(cmd)
+		if strings.Contains(cmd, "secret") && err == nil {
+			t.Errorf("%q 应拒（secret 材料面）", cmd)
+		}
+		if !strings.Contains(cmd, "secret") && err != nil {
+			t.Errorf("%q 应放行: %v", cmd, err)
+		}
+	}
+}
+
+func TestKubectlConfigViewRawRejected(t *testing.T) {
+	if err := validateReadonly("kubectl config view --raw -o json"); err == nil {
+		t.Fatal("config view --raw 应拒（吐客户端证书/密钥）")
+	}
+	if err := validateReadonly("kubectl config view"); err != nil {
+		t.Fatalf("config view 应放行: %v", err)
+	}
+}
+
+func TestKubectlSecretsBehindValueFlag(t *testing.T) {
+	if err := validateReadonly("kubectl get -n prod secrets"); err == nil {
+		t.Fatal("-n prod secrets 应拒（值接旗标后资源词不得漏判）")
+	}
+}

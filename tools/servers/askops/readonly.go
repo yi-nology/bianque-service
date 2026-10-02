@@ -683,9 +683,31 @@ func kubectlGuard(argv []string) string {
 		}
 	}
 	if flat[sub] {
+		// Secret 材料面：get/describe secrets 会把凭证/证书内容倒进采集输出
+		//（LLM 上下文与报告），与平台脱敏纪律直接冲突——只读面拒收，
+		// 需要 Secret 内容的处置走审批面。
+		for i := idx + 1; i < len(argv); i++ {
+			t := argv[i]
+			if valueFlags[t] {
+				i++ // 值接旗标：跳过其值（-n prod 的 prod 不是资源词）
+				continue
+			}
+			if strings.HasPrefix(t, "-") {
+				continue
+			}
+			if t == "secret" || t == "secrets" {
+				return fmt.Sprintf("resource %q carries secret material (rejected; approval path required for secret contents)", t)
+			}
+			break // 首个资源词即可判（多资源形态罕见且同样该拒）
+		}
 		return ""
 	}
 	if sub == "config" && idx+1 < len(argv) && argv[idx+1] == "view" {
+		for i := idx + 2; i < len(argv); i++ {
+			if argv[i] == "--raw" {
+				return "config view --raw dumps client certificates/keys (rejected)"
+			}
+		}
 		return ""
 	}
 	return fmt.Sprintf("subcommand %q is not read-only (exec/apply/delete/… rejected)", sub)

@@ -685,8 +685,9 @@ curl -s -m 5 "$BASE/api/v1/market/entries" | grep -q '"entries"' && pass "P11 �
 # ══════ A96：评测在线化（批次九十七，G5；主实例 mock——回放/判分/对比语义面）══════
 say "A96 评测在线化：TSV 导入→跑批→逐案结果→路由判分→两运行对比"
 A96_AH='Authorization: Bearer '"${P11_TOK}"
+# expect_routes 显式声明（自造 id 不在 golden 回填表——hit 案例钉故障链步进 slug）
 A96_SET=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/evals/sets" \
-  -d '{"name":"e2e-eval-set","tsv":"id\tentry\thost\tinput\thint\ncase-hit\tincident\tlocalhost\t团队共享会话探针 a96 负载排查\tos-basics\ncase-bare\tquery\tlocalhost\t概念类容量估算问题 a96\t概念类"}')
+  -d '{"name":"e2e-eval-set","cases_json":"[{\"id\":\"case-hit\",\"entry\":\"incident\",\"host\":\"localhost\",\"input\":\"团队共享会话探针 a96 负载排查\",\"expect_routes\":[\"workflow/fault-diagnosis\"]},{\"id\":\"case-bare\",\"entry\":\"query\",\"input\":\"概念类容量估算问题 a96\"}]"}')
 echo "${A96_SET}" | grep -q '"code":0' && pass "A96 TSV 案例集导入" || fail "A96 导入失败: ${A96_SET}"
 A96_RUN=$(curl -s -m 5 -X POST -H "${A96_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/evals/runs" \
   -d '{"set_id":'"$(echo "${A96_SET}" | jget "data.id")"',"note":"A96 首跑"}')

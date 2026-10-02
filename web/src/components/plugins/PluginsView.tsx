@@ -127,7 +127,8 @@ export function PluginsView() {
           { key: 'skills', label: '技能资产' },
           { key: 'mcp', label: 'MCP 服务' },
         ]}
-        style={{ marginBottom: 8 }}
+        size="large"
+        style={{ padding: '0 44px', marginTop: 8, marginBottom: 8 }}
       />
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {hub === 'skills' ? (

@@ -463,6 +463,9 @@ var goldenDescFingerprints = map[string]string{
 	"run_readonly_command":     "38261eae821742190a029aecbc254d29066daac116242648ea370b95ed39a909",
 	"run_readonly_commands":    "28609dc349408488cc5c6603194098144c949b184ecf8e198ce3284f6595b1d6",
 	"get_dir_usage":            "3f672b0a4de4ec6819b587d3d6ff5ab25bbcb1c3cd4275e8c15c66830648921c",
+	// 2026-10-02 批次九十四：受审变更执行对（执行凭据门/灾难正则/指路文案）。
+	"run_approved_command":  "849225266e8cfd4f900d89643e45b4bbf56d106aaab6c243e974ccf42a29e989",
+	"run_approved_commands": "1996886c8e94213063797359b29cf773cafd855a760ff58ea533a1dd264f35e1",
 }
 
 func TestRegister(t *testing.T) {

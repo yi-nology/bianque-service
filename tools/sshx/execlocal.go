@@ -171,12 +171,28 @@ func BatchLocalStatus(host string, cmds []string, timeout int) ([]string, []bool
 // BatchLocalStatusCap BatchLocal 的带状态变体：超时条目保留已收部分输出（可为
 // 空串）并以布尔切片逐条标注（含预算耗尽未执行的尾部条目），供
 // run_readonly_command 的 timed_out 形态；其余结果映射与 BatchLocal 一致。
+// 整批总预算与远程 Batch 一致：min(timeout*len(cmds), 60) 秒。
 func BatchLocalStatusCap(host string, cmds []string, timeout int, capBytes int64) ([]string, []bool) {
+	return batchLocalStatus(host, cmds, timeout, 0, capBytes)
+}
+
+// BatchLocalStatusBudget BatchLocalStatusCap 的总预算形参变体（缺省捕获缓冲）：
+// maxTotalSec ≤0 取 60——变更类执行（run_approved_command）放开 60s 硬顶用。
+func BatchLocalStatusBudget(host string, cmds []string, timeout, maxTotalSec int) ([]string, []bool) {
+	return batchLocalStatus(host, cmds, timeout, maxTotalSec, 0)
+}
+
+// batchLocalStatus 带状态批量执行内核：totalSec 为整批总墙钟上界（≤0 取 60），
+// capBytes ≤0 取缺省捕获缓冲。
+func batchLocalStatus(host string, cmds []string, timeout, totalSec int, capBytes int64) ([]string, []bool) {
 	if len(cmds) == 0 {
 		return nil, nil
 	}
+	if totalSec <= 0 {
+		totalSec = 60
+	}
 	budget := int64(timeout) * int64(len(cmds))
-	if budget > 60 {
+	if budget > int64(totalSec) {
 		budget = 60
 	}
 	total := time.Duration(budget) * time.Second

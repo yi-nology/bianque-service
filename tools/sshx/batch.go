@@ -94,13 +94,25 @@ func (c *Conn) Batch(host string, cmds []string, timeout int, delimiter string) 
 
 // BatchCap Batch 的捕获缓冲上界形参变体：capBytes 为整批 stdout 共享的滚动
 // 尾窗上界（≤0 取 DefaultStreamCap）——scriptx read_files（单文件 10MB 契约）
-// 按 readFileCap×N+slack 放大，其余调用面保持 1MB 缺省。
+// 按 readFileCap×N+slack 放大，其余调用面保持 1MB 缺省。整批总预算与 Batch
+// 一致：min(timeout*len(cmds), 60) 秒。
 func (c *Conn) BatchCap(host string, cmds []string, timeout int, delimiter string, capBytes int64) ([]string, error) {
+	return c.BatchBudgetCap(host, cmds, timeout, 0, delimiter, capBytes)
+}
+
+// BatchBudgetCap Batch 的总预算形参变体：maxTotalSec 为整批总墙钟上界
+// （≤0 取 60，与 Batch/BatchCap 缺省一致）。变更类执行（ask-ops
+// run_approved_command：装包/重载服务等）单命令预算可到数百秒，60s 硬顶
+// 不够用——预算上界由此形参放开（调用方仍应给出有界值）。
+func (c *Conn) BatchBudgetCap(host string, cmds []string, timeout, maxTotalSec int, delimiter string, capBytes int64) ([]string, error) {
 	if len(cmds) == 0 {
 		return nil, nil
 	}
+	if maxTotalSec <= 0 {
+		maxTotalSec = 60
+	}
 	script := buildBatchScript(cmds, delimiter)
-	budget := time.Duration(min(int64(timeout)*int64(len(cmds)), 60)) * time.Second
+	budget := time.Duration(min(int64(timeout)*int64(len(cmds)), int64(maxTotalSec))) * time.Second
 
 	session, err := c.client.NewSession()
 	if err != nil {

@@ -1,5 +1,6 @@
-// Package askops 是 ask-ops MCP server 的 Go 实现（十一工具：固定清单面十件 +
-// run_readonly_command 受审只读命令）。
+// Package askops 是 ask-ops MCP server 的 Go 实现（十四工具：固定清单面十件 +
+// run_readonly_command(_s) 受审只读命令对 + run_approved_command(_s) 受审变更
+// 命令对）。
 //
 // 工具描述经 serverkit 注册表快照即 manifest 单源（见 internal/manifest 的
 // RegisterHook 接线）；schema 形态：host 必填 string，其余可选 string 各带缺省。
@@ -174,4 +175,35 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithString("timeout_seconds", mcp.DefaultString("30"),
 			mcp.Description("per-command budget in seconds, clamped to 5-60 (default 30); total = min(xN, 60s)")),
 	), readonlyBatchHandler())
+
+	// 受审变更执行——对称 readonly 对的变更面通道，见 approved.go。
+	// 门=平台审批签发的执行凭据（HMAC token 绑命令原文/host/过期/nonce），
+	// 非静态白名单；不在任何缺省 allow 白名单，引擎经 toolsForServer 直取。
+	// 注：保持 mcp-go 缺省注解（readOnly=false/destructive=true）——宁缺勿错。
+	r.Add(mcp.NewTool("run_approved_command",
+		mcp.WithDescription(`Execute ONE human-approved change command on the target host, VERBATIM as approved. Requires an execution token minted by the bianque approval plane after a human approves the prescription: the token cryptographically binds the exact command text (sha256), target host, approval id and a short expiry — nothing may be altered after approval. Calls without a valid token are ALWAYS rejected: to execute a change, emit it in recommendation.steps with requires_approval=true and let the platform approval flow drive execution. Catastrophic patterns (rm -rf /, mkfs, raw-device dd/wipefs, fork bombs) are rejected even with a token. stderr is merged into output; exit_code returned; on timeout partial output is returned with timed_out=true; output tail-capped (last 400 lines / 32KB). timeout_seconds default 120, clamped 5-600 (change ops like package installs legitimately need longer than read probes).`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithString("command", mcp.Required(),
+			mcp.Description(`change command to run, EXACTLY as it appeared in the approved prescription (whitespace-normalized); one plain command per call`)),
+		mcp.WithString("approval_id", mcp.Required(),
+			mcp.Description("approval id from the platform approval that authorized this change")),
+		mcp.WithString("token", mcp.Required(),
+			mcp.Description("one-time execution token minted by the platform on approval (binds command text/host/expiry)")),
+		mcp.WithString("timeout_seconds", mcp.DefaultString("120"),
+			mcp.Description("per-run budget in seconds, clamped to 5-600 (default 120)")),
+	), approvedHandler())
+
+	// 批量形态：整批共享一张执行凭据（cmd_hash 覆盖全批原文），单连接整批执行。
+	r.Add(mcp.NewTool("run_approved_commands",
+		mcp.WithDescription(`Batch variant of run_approved_command: run 1-10 human-approved change commands in ONE SSH session, each VERBATIM as approved. The execution token's command hash covers the WHOLE batch — partial substitution after approval is rejected. Same token gate, catastrophic-pattern rejection, stderr merge and tail-cap as the single variant. Shared total budget = min(timeout_seconds x N, 900s); per-command budget default 120s clamped 5-600. Prefer the single tool for one command.`),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+		mcp.WithArray("commands", mcp.Required(),
+			mcp.WithStringItems(mcp.Description("change commands, EXACTLY as approved (whitespace-normalized); whole batch must match the token's command hash"))),
+		mcp.WithString("approval_id", mcp.Required(),
+			mcp.Description("approval id from the platform approval that authorized this change")),
+		mcp.WithString("token", mcp.Required(),
+			mcp.Description("one-time execution token minted by the platform on approval (binds the whole command list/host/expiry)")),
+		mcp.WithString("timeout_seconds", mcp.DefaultString("120"),
+			mcp.Description("per-command budget in seconds, clamped to 5-600 (default 120); total = min(xN, 900s)")),
+	), approvedBatchHandler())
 }

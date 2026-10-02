@@ -22,7 +22,7 @@ sshx/                     SSH 基建：主机判定/校验/探测（含跳板感
 platform/                 Linux 通用原语：os-release 解析、rpm/debian 包族判定
                           （麒麟/openEuler/SUSE 系/UOS/云厂商 Linux 等多发行版）
 servers/                  领域 server（一个目录 = 一个 server = 一条 catalog 登记）
-    askops/               采集主力（9 工具：清单/快照/日志/进程/端口/探活）
+    askops/               采集主力（14 工具：清单/快照/日志/进程/端口/探活 + 受审只读命令对 + 受审变更命令对）
     terminalx/            执行面（8 工具：安全门黑名单/风险评级/确认令牌 + 执行审计）
     securityx/            只读安全采集（12 工具）+ parsers/（22 个输出解析器）
                           witty 日志检测的重构设计见 docs/witty-log-detection-redesign.md（分期实施中）

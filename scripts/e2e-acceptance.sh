@@ -2648,26 +2648,26 @@ done
   && pass "A84 全程仅一会话（续问不新建）" || fail "A84 续问建了新会话"
 finish_bianque_at
 
-# ══════ A92 IM 通道配置 DB 化（批次九十三，spec docs/superpowers/specs/
+# ══════ A93 IM 通道配置 DB 化（批次九十三，spec docs/superpowers/specs/
 # 2026-10-02-im-channel-db-design.md）：独立实例验全链——lark 凭证创建 → 通道
 # CRUD（建/失败显形/启停/更新/test/删除+slug 释放重建）→ 审计留痕 → loopback 回归。
 # lark 用假凭证不真连：探活被飞书拒绝或网络不可达都算「失败显形」（离线 CI 同样红
 # 不了）。══════
-say "A92 IM 通道 DB 化：CRUD 全链（独立实例 8970，BQ_IM_LOOPBACK=1）"
-start_bianque_at 8970 local "BQ_IM_LOOPBACK=1"
+say "A93 IM 通道 DB 化：CRUD 全链（独立实例 8971，BQ_IM_LOOPBACK=1）"
+start_bianque_at 8971 local "BQ_IM_LOOPBACK=1"
 A88_AH="Content-Type: application/json"
 A88_CH=$(curl -s -m 5 "$BASE/api/v1/im/channels")
 echo "$A88_CH" | grep -q '"id":"loopback"' && ! echo "$A88_CH" | grep -q 'lark-e2e' \
-  && pass "A92-0 初态仅回环（DB 无通道）" || fail "A92-0 初态异常: $(echo "$A88_CH" | head -c 200)"
+  && pass "A93-0 初态仅回环（DB 无通道）" || fail "A93-0 初态异常: $(echo "$A88_CH" | head -c 200)"
 A88_CRED=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/credentials/create" \
   -d '{"type":"lark","name":"e2e-lark","fields":{"app_id":"cli-e2e","app_secret":"sec-e2e"}}')
-echo "$A88_CRED" | grep -q '"code":0' && pass "A92-1 lark 凭证创建（密封）" || fail "A92-1 凭证失败: $(echo "$A88_CRED" | head -c 160)"
+echo "$A88_CRED" | grep -q '"code":0' && pass "A93-1 lark 凭证创建（密封）" || fail "A93-1 凭证失败: $(echo "$A88_CRED" | head -c 160)"
 A88_CR=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
   -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark"}')
-echo "$A88_CR" | grep -q '"code":0' && pass "A92-2 通道创建（source=user）" || fail "A92-2 创建失败: $(echo "$A88_CR" | head -c 160)"
+echo "$A88_CR" | grep -q '"code":0' && pass "A93-2 通道创建（source=user）" || fail "A93-2 创建失败: $(echo "$A88_CR" | head -c 160)"
 A88_CR2=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
   -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark"}')
-echo "$A88_CR2" | grep -q 'slug 已存在' && pass "A92-3 重名 slug 拒绝" || fail "A92-3 重名未拒: $(echo "$A88_CR2" | head -c 160)"
+echo "$A88_CR2" | grep -q 'slug 已存在' && pass "A93-3 重名 slug 拒绝" || fail "A93-3 重名未拒: $(echo "$A88_CR2" | head -c 160)"
 A88_EN=""
 for _ in $(seq 1 15); do
   A88_EN=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
@@ -2675,7 +2675,7 @@ for _ in $(seq 1 15); do
   sleep 2
 done
 echo "$A88_EN" | grep -q '"enabled":true' && echo "$A88_EN" | grep -q '"source":"user"' \
-  && pass "A92-4 列表显形（enabled+source=user）" || fail "A92-4 显形异常: $A88_EN"
+  && pass "A93-4 列表显形（enabled+source=user）" || fail "A93-4 显形异常: $A88_EN"
 # 假凭证失败显形（探活快速失败；不可达也算显形）
 A88_ERR=""
 for _ in $(seq 1 15); do
@@ -2683,29 +2683,29 @@ for _ in $(seq 1 15); do
   [ -n "$A88_ERR" ] && break
   sleep 2
 done
-[ -n "$A88_ERR" ] && pass "A92-5 假凭证失败显形（${A88_ERR}）" || fail "A92-5 失败未显形"
+[ -n "$A88_ERR" ] && pass "A93-5 假凭证失败显形（${A88_ERR}）" || fail "A93-5 失败未显形"
 A88_LB=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"loopback"[^}]*' | head -1)
-echo "$A88_LB" | grep -q '"running":true' && pass "A92-6 坏通道不炸回环（loopback 仍运行）" || fail "A92-6 回环被波及: $A88_LB"
+echo "$A88_LB" | grep -q '"running":true' && pass "A93-6 坏通道不炸回环（loopback 仍运行）" || fail "A93-6 回环被波及: $A88_LB"
 curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/enabled" -d '{"slug":"lark-e2e","enabled":false}' | grep -q '"code":0' \
-  && pass "A92-7 停用" || fail "A92-7 停用失败"
+  && pass "A93-7 停用" || fail "A93-7 停用失败"
 A88_DIS=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
-echo "$A88_DIS" | grep -q '"enabled":false' && pass "A92-8 停用态显形（error 清空）" || fail "A92-8 停用态异常: $A88_DIS"
+echo "$A88_DIS" | grep -q '"enabled":false' && pass "A93-8 停用态显形（error 清空）" || fail "A93-8 停用态异常: $A88_DIS"
 A88_UP=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/update" \
   -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark","host":"h-e2e","group_routing":"member"}')
-echo "$A88_UP" | grep -q '"code":0' && pass "A92-9 更新（host/群路由 member）" || fail "A92-9 更新失败: $(echo "$A88_UP" | head -c 160)"
+echo "$A88_UP" | grep -q '"code":0' && pass "A93-9 更新（host/群路由 member）" || fail "A93-9 更新失败: $(echo "$A88_UP" | head -c 160)"
 A88_UPT=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
 echo "$A88_UPT" | grep -q '"host":"h-e2e"' && echo "$A88_UPT" | grep -q '"group_routing":"member"' \
-  && pass "A92-10 更新落库显形" || fail "A92-10 更新未显形: $A88_UPT"
+  && pass "A93-10 更新落库显形" || fail "A93-10 更新未显形: $A88_UPT"
 A88_TS=$(curl -s -m 20 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/test" -d '{"slug":"lark-e2e"}')
 echo "$A88_TS" | grep -q '"ok":false' && echo "$A88_TS" | grep -q '"detail":"' \
-  && pass "A92-11 test 探活假凭证如实报失败" || fail "A92-11 test 异常: $(echo "$A88_TS" | head -c 160)"
+  && pass "A93-11 test 探活假凭证如实报失败" || fail "A93-11 test 异常: $(echo "$A88_TS" | head -c 160)"
 curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/delete" -d '{"slug":"lark-e2e"}' | grep -q '"code":0' \
-  && pass "A92-12 删除" || fail "A92-12 删除失败"
+  && pass "A93-12 删除" || fail "A93-12 删除失败"
 curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
   -d '{"slug":"lark-e2e","kind":"lark","enabled":false,"credential_ref":"e2e-lark"}' | grep -q '"code":0' \
-  && pass "A92-13 slug 释放可重建" || fail "A92-13 重建失败"
+  && pass "A93-13 slug 释放可重建" || fail "A93-13 重建失败"
 A88_EV=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(DISTINCT type) FROM bq_event WHERE type LIKE 'im_channel_%'")
-[ "${A88_EV:-0}" -ge 4 ] && pass "A92-14 审计留痕（created/updated/toggled/deleted/tested ≥4 类）" || fail "A92-14 审计缺失: $A88_EV"
+[ "${A88_EV:-0}" -ge 4 ] && pass "A93-14 审计留痕（created/updated/toggled/deleted/tested ≥4 类）" || fail "A93-14 审计缺失: $A88_EV"
 # loopback 回归：注入一发有回执（管理面改造不伤调试面）
 curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/loopback/inject" \
   -d '{"subject":"a88-user","text":"A92 回环回归"}' > /dev/null
@@ -2715,7 +2715,7 @@ for _ in $(seq 1 30); do
   [ -n "$A88_OB" ] && break
   sleep 2
 done
-[ -n "$A88_OB" ] && pass "A92-15 回环调试面回归（注入有回执）" || fail "A92-15 回环无回执"
+[ -n "$A88_OB" ] && pass "A93-15 回环调试面回归（注入有回执）" || fail "A93-15 回环无回执"
 finish_bianque_at
 
 # ══════ IG：IM 群聊平面（批次八十五，spec COMPETENCE_UPLIFT_SPEC §4）：双回环通道

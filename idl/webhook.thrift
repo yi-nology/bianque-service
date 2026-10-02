@@ -18,6 +18,7 @@ struct WebhookSourceView {
     11: string secret             (api.json="secret")       // 仅创建/重置响应非空
     12: string created_at         (api.json="created_at")
     13: string updated_at         (api.json="updated_at")
+    14: string sink               (api.json="sink")         // 空=建会话(现状)|memory=事件→事实卡候选(批次九十一)
 }
 
 struct WebhookSourceList {
@@ -35,6 +36,7 @@ struct CreateWebhookSourceReq {
     8: optional bool signature_required (api.json="signature_required")
     9: i32 rate_per_min               (api.json="rate_per_min")     // 0=不限
     10: optional bool enabled         (api.json="enabled")
+    11: string sink                   (api.json="sink")             // 空=建会话|memory=事件→事实卡候选（锚点 host/cluster 必配一）
 }
 
 struct UpdateWebhookSourceReq {
@@ -48,6 +50,7 @@ struct UpdateWebhookSourceReq {
     8: optional bool signature_required (api.json="signature_required")
     9: i32 rate_per_min               (api.json="rate_per_min")
     10: optional bool enabled         (api.json="enabled")
+    11: string sink                   (api.json="sink")             // 空=建会话|memory=事件→事实卡候选
 }
 
 struct SourceNameReq {

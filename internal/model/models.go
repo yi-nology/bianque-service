@@ -540,7 +540,7 @@ type MemoryAtom struct {
 	// SourceCaseID/SourceSessionID 溯源（人工新建时留空/填 manual）。
 	SourceCaseID    string    `gorm:"size:64" json:"source_case_id,omitempty"`
 	SourceSessionID string    `gorm:"size:64" json:"source_session_id,omitempty"`
-	CreatedBy       string    `gorm:"size:32" json:"created_by"` // distill|user
+	CreatedBy       string    `gorm:"size:32" json:"created_by"` // distill|user|event（批次九十一 webhook sink=memory）
 	Hits            int       `json:"hits"`                      // 召回命中计数（观测用）
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -619,6 +619,9 @@ type WebhookSource struct {
 	Cluster           string    `gorm:"size:64" json:"cluster,omitempty"`        // K8s 集群目标（与 host 互斥语义）
 	Filters           string    `gorm:"type:text" json:"filters,omitempty"`      // JSON 数组 [{path,op,value}]，全部命中才放行
 	Template          string    `gorm:"type:text" json:"template,omitempty"`     // 会话输入模板 {{path}} 占位；空=载荷原文
+	// Sink 事件去向（批次九十一）：空=建会话（现状）；memory=事件→事实卡候选
+	//（needs_review 待裁决，机器身份 createdBy=event；锚点 host/cluster 必配一，不建会话）。
+	Sink              string    `gorm:"size:16" json:"sink,omitempty"`
 	SignatureRequired bool      `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
 	RatePerMin        int       `json:"rate_per_min,omitempty"`                  // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
 	Enabled           bool      `gorm:"default:true" json:"enabled"`

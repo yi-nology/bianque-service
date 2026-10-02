@@ -856,6 +856,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 通用 webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3）：接入管道与
 	// 源管理共用一实例；留痕 7 天启动清扫（管理面「最近触发」不无限堆积）。
 	webhookSvc := service.NewWebhookSvc(db, sessions)
+	webhookSvc.SetMemory(memorySvc) // sink=memory 事件→事实卡候选（批次九十一；memorySvc 519 行先于本行装配）
 	app.GoBackground("webhook-event-prune", func(ctx context.Context) {
 		if n, err := webhookSvc.PruneEvents(ctx); err != nil {
 			log.Warnf("事件源留痕清扫失败: %v", err)

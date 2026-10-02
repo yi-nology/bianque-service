@@ -26,7 +26,7 @@ func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&model.WebhookSource{}, &model.WebhookEvent{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.WebhookSource{}, &model.WebhookEvent{}, &model.Session{}, &model.MemoryAtom{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	// scheduler+bus 最小装配（Create 尾部 PublishUserInput 留痕依赖；alert_svc_test 先例）。
@@ -253,3 +253,46 @@ func whSourceSecret(t *testing.T, svc *WebhookSvc, name string) string {
 }
 
 func whBool(v bool) *bool { return &v }
+
+// 批次九十一：sink=memory 事件→事实卡候选（不建会话；无锚点拒收；重复事件幂等）。
+func TestWebhookSinkMemory(t *testing.T) {
+	svc, db := newWhSvc(t)
+	svc.SetMemory(NewMemorySvc(db, nil))
+	ctx := context.Background()
+	row := mustSource(t, svc, WebhookSourceInput{
+		Name: "mem-src", Entry: "query", Host: "web-7", Sink: webhookSinkMemory,
+		Template: "发布事件：{{version}}",
+	})
+	res, err := svc.Ingest(ctx, row.Name, row.Secret, "", "", []byte(`{"version":"v2.3.1"}`))
+	if err != nil || !res.Accepted || res.SessionID != "" {
+		t.Fatalf("sink=memory 应受理且不建会话: %+v err=%v", res, err)
+	}
+	var atoms []model.MemoryAtom
+	db.Where("created_by=?", "event").Find(&atoms)
+	if len(atoms) != 1 || atoms[0].Status != model.MemoryAtomNeedsReview ||
+		atoms[0].Subject != "web-7" || !strings.Contains(atoms[0].Assertion, "v2.3.1") {
+		t.Fatalf("事实卡候选形态错: %+v", atoms)
+	}
+	// 重复事件：签名幂等不重复留痕
+	if _, err := svc.Ingest(ctx, row.Name, row.Secret, "", "", []byte(`{"version":"v2.3.1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	db.Where("created_by=?", "event").Find(&atoms)
+	if len(atoms) != 1 {
+		t.Fatalf("重复事件应幂等，得 %d 张", len(atoms))
+	}
+	// 无锚点源：拒收 + no_anchor 留痕
+	bad := mustSource(t, svc, WebhookSourceInput{Name: "mem-bad", Entry: "query", Sink: "memory"})
+	if _, err := svc.Ingest(ctx, bad.Name, bad.Secret, "", "", []byte(`{}`)); err == nil {
+		t.Fatal("无锚点应拒收")
+	}
+	var evt model.WebhookEvent
+	db.Where("source=? AND status=?", "mem-bad", "rejected").Order("id desc").First(&evt)
+	if evt.Reason != whRejNoAnchor {
+		t.Fatalf("留痕原因应为 no_anchor: %q", evt.Reason)
+	}
+	// 非法 sink 建源被拒
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "mem-bad2", Entry: "query", Sink: "redis"}); err == nil {
+		t.Fatal("非法 sink 应拒")
+	}
+}

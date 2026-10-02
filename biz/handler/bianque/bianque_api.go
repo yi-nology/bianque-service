@@ -2735,18 +2735,18 @@ func toWebhookSourceView(row *model.WebhookSource, secret string) *webhook.Webho
 		Name: row.Name, Entry: row.Entry, ExpertSlug: row.ExpertSlug,
 		Host: row.Host, Cluster: row.Cluster, Filters: row.Filters, Template: row.Template,
 		SignatureRequired: row.SignatureRequired, RatePerMin: int32(row.RatePerMin),
-		Enabled: row.Enabled, Secret: secret,
+		Enabled: row.Enabled, Secret: secret, Sink: row.Sink,
 		CreatedAt: isoTime(row.CreatedAt), UpdatedAt: isoTime(row.UpdatedAt),
 	}
 	return v
 }
 
 func webhookSourceInputOf(name string, entry, expertSlug, host, cluster, filters, template string,
-	sigRequired, enabled *bool, ratePerMin int32) service.WebhookSourceInput {
+	sigRequired, enabled *bool, ratePerMin int32, sink string) service.WebhookSourceInput {
 	return service.WebhookSourceInput{
 		Name: name, Entry: entry, ExpertSlug: expertSlug, Host: host, Cluster: cluster,
 		Filters: filters, Template: template,
-		SignatureRequired: sigRequired, Enabled: enabled, RatePerMin: int(ratePerMin),
+		SignatureRequired: sigRequired, Enabled: enabled, RatePerMin: int(ratePerMin), Sink: sink,
 	}
 }
 
@@ -2779,7 +2779,7 @@ func CreateWebhookSource(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	in := webhookSourceInputOf(req.Name, req.Entry, req.ExpertSlug, req.Host, req.Cluster,
-		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin)
+		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin, req.Sink)
 	row, err := deps.Webhooks.Create(ctx, in)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -2800,7 +2800,7 @@ func UpdateWebhookSource(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	in := webhookSourceInputOf(req.Name, req.Entry, req.ExpertSlug, req.Host, req.Cluster,
-		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin)
+		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin, req.Sink)
 	row, err := deps.Webhooks.Update(ctx, req.Name, in)
 	if err != nil {
 		mw.Fail(ctx, c, err)

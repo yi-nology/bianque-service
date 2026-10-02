@@ -164,6 +164,40 @@ func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, crea
 	return out, created, err
 }
 
+// CreateFromEvent 事件源沉淀（批次九十一 G14；webhook sink=memory 消费）：机器身份
+// 事件 → 事实卡候选，Status=needs_review 待裁决（机器生成不直接生效，与蒸馏晋升同
+// 纪律）；签名幂等（锚点+kind+assertion，repo 单源）命中旧行 created=false 不重复留痕。
+// 渲染后的会话输入文本在此当作 assertion（webhookInputCap 已在上游收口，此处再截
+// memoryAssertMax 双保险）。
+func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, assertion string) (*model.MemoryAtom, bool, error) {
+	switch subjectKind {
+	case model.MemorySubjectHost, model.MemorySubjectCluster:
+	default:
+		return nil, false, ekiterrors.NewBadRequestError("事件沉淀锚点限 host|cluster")
+	}
+	subject = strings.ToLower(strings.TrimSpace(subject))
+	if subject == "" {
+		return nil, false, ekiterrors.NewBadRequestError("事件沉淀锚点值必填")
+	}
+	assertion = strings.TrimSpace(assertion)
+	if assertion == "" {
+		return nil, false, ekiterrors.NewBadRequestError("事件沉淀 assertion 必填")
+	}
+	if len([]rune(assertion)) > memoryAssertMax {
+		assertion = string([]rune(assertion)[:memoryAssertMax])
+	}
+	atom := &model.MemoryAtom{
+		SubjectKind: subjectKind, Subject: subject, Assertion: assertion,
+		Kind: "fact", Importance: "low",
+		Status: model.MemoryAtomNeedsReview, CreatedBy: "event",
+	}
+	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)
+	if err == nil && created {
+		repo.MarkSubjectPageDirty(ctx, s.db, out.SubjectKind, out.Subject)
+	}
+	return out, created, err
+}
+
 // List 管理列表（status/锚点过滤 + 分页）。
 func (s *MemorySvc) List(ctx context.Context, status, subjectKind, subject string, page, size int) ([]model.MemoryAtom, int64, error) {
 	if subject != "" {

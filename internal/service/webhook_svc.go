@@ -64,11 +64,16 @@ const (
 	whRejBadPayload    = "bad_payload"
 	whRejFiltered      = "filtered"
 	whRejError         = "error"
+	whRejNoAnchor      = "no_anchor" // sink=memory 但源未配 host/cluster 锚点（批次九十一）
 )
 
+// webhookSinkMemory 事件去向取值：事件→事实卡候选（needs_review），不建会话。
+const webhookSinkMemory = "memory"
+
 type WebhookSvc struct {
-	db       *gorm.DB
-	sessions *SessionSvc
+	db        *gorm.DB
+	sessions  *SessionSvc
+	memory    *MemorySvc // sink=memory 沉淀面（SetMemory 注入；nil 时该类源报 error 留痕）
 	rlMu      sync.Mutex
 	rlWindows map[string]*srcWindow // 每源滑动窗口（ekit ratelimit；limit 配置变更即重建）
 }
@@ -83,6 +88,9 @@ type srcWindow struct {
 func NewWebhookSvc(db *gorm.DB, sessions *SessionSvc) *WebhookSvc {
 	return &WebhookSvc{db: db, sessions: sessions, rlWindows: map[string]*srcWindow{}}
 }
+
+// SetMemory 注入记忆面（sink=memory 沉淀用；批次九十一）。
+func (s *WebhookSvc) SetMemory(m *MemorySvc) { s.memory = m }
 
 // IngestResult 接入结果（filtered 也是成功送达——HTTP 200 由 handler 判 Accepted 定形态）。
 type IngestResult struct {
@@ -136,10 +144,32 @@ func (s *WebhookSvc) Ingest(ctx context.Context, name, bearer, whToken, signatur
 		s.record(ctx, name, whRejFiltered, "", snap)
 		return &IngestResult{Accepted: false, Reason: "filtered（" + fop + " 未命中）"}, nil
 	}
-	// 模板（第四段）→ 建会话（第五段，治理链零旁路：审批/执行策略与告警同语义；
-	// 机器身份不置目标待确认、不受审批分离钳制、豁免匿名配额）。链入口与 chains/run
-	// 同机制：entry=chain + expert_slug=链 slug（PinnedExpert 锚点，无输入前缀）。
+	// 模板（第四段）→ 事件去向分流 → 建会话（第五段，治理链零旁路：审批/执行策略与
+	// 告警同语义；机器身份不置目标待确认、不受审批分离钳制、豁免匿名配额）。链入口与
+	// chains/run 同机制：entry=chain + expert_slug=链 slug（PinnedExpert 锚点，无输入前缀）。
 	input := renderTemplate(src.Template, src.Name, payload)
+	// 事件去向（批次九十一 G14）：sink=memory → 事实卡候选（needs_review 待裁决），
+	// 不建会话；锚点二态 cluster 优先/host 回落（memorySubjectOf 同语义），双缺配拒收。
+	if src.Sink == webhookSinkMemory {
+		kind, subject := model.MemorySubjectCluster, strings.TrimSpace(src.Cluster)
+		if subject == "" {
+			kind, subject = model.MemorySubjectHost, strings.TrimSpace(src.Host)
+		}
+		if subject == "" {
+			s.record(ctx, name, whRejNoAnchor, "", snap)
+			return nil, ekiterrors.NewBadRequestError("sink=memory 事件源需配置 host 或 cluster 锚点")
+		}
+		if s.memory == nil {
+			s.record(ctx, name, whRejError, "", snap)
+			return nil, ekiterrors.NewBizErrorWithStatus(500, 500, "记忆面未装配（sink=memory 不可用）")
+		}
+		if _, _, err := s.memory.CreateFromEvent(ctx, kind, subject, input); err != nil {
+			s.record(ctx, name, whRejError, "", snap)
+			return nil, err
+		}
+		s.record(ctx, name, "", "", snap)
+		return &IngestResult{Accepted: true}, nil
+	}
 	sess, err := s.sessions.Create(ctx, src.Entry, input, src.Host, src.Cluster, src.ExpertSlug, "",
 		model.CreatorWebhook+src.Name, Viewer{})
 	if err != nil {
@@ -350,6 +380,7 @@ type WebhookSourceInput struct {
 	SignatureRequired *bool
 	RatePerMin        int
 	Enabled           *bool
+	Sink              string // 空=建会话|memory=事件→事实卡候选
 }
 
 // validateSource 源配置校验：slug/entry/filters JSON+op+regex/数值域。返回规整后的 input。
@@ -389,6 +420,12 @@ func validateSource(in WebhookSourceInput) (WebhookSourceInput, error) {
 	if len(in.Template) > webhookInputCap {
 		return in, ekiterrors.NewBadRequestError("template 过长")
 	}
+	in.Sink = strings.TrimSpace(in.Sink)
+	switch in.Sink {
+	case "", webhookSinkMemory:
+	default:
+		return in, ekiterrors.NewBadRequestError("sink 非法（空=建会话|memory=事实卡候选）: " + in.Sink)
+	}
 	return in, nil
 }
 
@@ -409,7 +446,7 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput) (*model.
 	row := &model.WebhookSource{
 		Name: in.Name, Secret: newWebhookSecret(), Entry: in.Entry,
 		ExpertSlug: in.ExpertSlug, Host: in.Host, Cluster: in.Cluster,
-		Filters: strings.TrimSpace(in.Filters), Template: in.Template,
+		Filters: strings.TrimSpace(in.Filters), Template: in.Template, Sink: in.Sink,
 		SignatureRequired: in.SignatureRequired != nil && *in.SignatureRequired,
 		RatePerMin:        in.RatePerMin,
 		Enabled:           in.Enabled == nil || *in.Enabled,
@@ -439,7 +476,7 @@ func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceIn
 		}
 	}
 	row.Entry, row.ExpertSlug, row.Host, row.Cluster = in.Entry, in.ExpertSlug, in.Host, in.Cluster
-	row.Filters, row.Template = strings.TrimSpace(in.Filters), in.Template
+	row.Filters, row.Template, row.Sink = strings.TrimSpace(in.Filters), in.Template, in.Sink
 	if in.SignatureRequired != nil {
 		row.SignatureRequired = *in.SignatureRequired
 	}

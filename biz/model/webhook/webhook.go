@@ -27,6 +27,8 @@ type WebhookSourceView struct {
 	Secret    string `thrift:"secret,11" form:"secret" json:"secret" query:"secret"`
 	CreatedAt string `thrift:"created_at,12" form:"created_at" json:"created_at" query:"created_at"`
 	UpdatedAt string `thrift:"updated_at,13" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 空=建会话(现状)|memory=事件→事实卡候选(批次九十一)
+	Sink string `thrift:"sink,14" form:"sink" json:"sink" query:"sink"`
 }
 
 func NewWebhookSourceView() *WebhookSourceView {
@@ -88,6 +90,10 @@ func (p *WebhookSourceView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *WebhookSourceView) GetSink() (v string) {
+	return p.Sink
+}
+
 var fieldIDToName_WebhookSourceView = map[int16]string{
 	1:  "name",
 	2:  "entry",
@@ -102,6 +108,7 @@ var fieldIDToName_WebhookSourceView = map[int16]string{
 	11: "secret",
 	12: "created_at",
 	13: "updated_at",
+	14: "sink",
 }
 
 func (p *WebhookSourceView) Read(iprot thrift.TProtocol) (err error) {
@@ -222,6 +229,14 @@ func (p *WebhookSourceView) Read(iprot thrift.TProtocol) (err error) {
 		case 13:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField13(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 14:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField14(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -399,6 +414,17 @@ func (p *WebhookSourceView) ReadField13(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *WebhookSourceView) ReadField14(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Sink = _field
+	return nil
+}
 
 func (p *WebhookSourceView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -456,6 +482,10 @@ func (p *WebhookSourceView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField13(oprot); err != nil {
 			fieldId = 13
+			goto WriteFieldError
+		}
+		if err = p.writeField14(oprot); err != nil {
+			fieldId = 14
 			goto WriteFieldError
 		}
 	}
@@ -697,6 +727,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
 }
 
+func (p *WebhookSourceView) writeField14(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sink", thrift.STRING, 14); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Sink); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
 func (p *WebhookSourceView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -881,6 +928,8 @@ type CreateWebhookSourceReq struct {
 	// 0=不限
 	RatePerMin int32 `thrift:"rate_per_min,9" form:"rate_per_min" json:"rate_per_min" query:"rate_per_min"`
 	Enabled    *bool `thrift:"enabled,10,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
+	// 空=建会话|memory=事件→事实卡候选（锚点 host/cluster 必配一）
+	Sink string `thrift:"sink,11" form:"sink" json:"sink" query:"sink"`
 }
 
 func NewCreateWebhookSourceReq() *CreateWebhookSourceReq {
@@ -940,6 +989,10 @@ func (p *CreateWebhookSourceReq) GetEnabled() (v bool) {
 	return *p.Enabled
 }
 
+func (p *CreateWebhookSourceReq) GetSink() (v string) {
+	return p.Sink
+}
+
 var fieldIDToName_CreateWebhookSourceReq = map[int16]string{
 	1:  "name",
 	2:  "entry",
@@ -951,6 +1004,7 @@ var fieldIDToName_CreateWebhookSourceReq = map[int16]string{
 	8:  "signature_required",
 	9:  "rate_per_min",
 	10: "enabled",
+	11: "sink",
 }
 
 func (p *CreateWebhookSourceReq) IsSetSignatureRequired() bool {
@@ -1059,6 +1113,14 @@ func (p *CreateWebhookSourceReq) Read(iprot thrift.TProtocol) (err error) {
 		case 10:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField10(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 11:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField11(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1214,6 +1276,17 @@ func (p *CreateWebhookSourceReq) ReadField10(iprot thrift.TProtocol) error {
 	p.Enabled = _field
 	return nil
 }
+func (p *CreateWebhookSourceReq) ReadField11(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Sink = _field
+	return nil
+}
 
 func (p *CreateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1259,6 +1332,10 @@ func (p *CreateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField10(oprot); err != nil {
 			fieldId = 10
+			goto WriteFieldError
+		}
+		if err = p.writeField11(oprot); err != nil {
+			fieldId = 11
 			goto WriteFieldError
 		}
 	}
@@ -1453,6 +1530,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
 }
 
+func (p *CreateWebhookSourceReq) writeField11(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sink", thrift.STRING, 11); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Sink); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
+}
+
 func (p *CreateWebhookSourceReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1472,6 +1566,8 @@ type UpdateWebhookSourceReq struct {
 	SignatureRequired *bool  `thrift:"signature_required,8,optional" form:"signature_required" json:"signature_required,omitempty" query:"signature_required"`
 	RatePerMin        int32  `thrift:"rate_per_min,9" form:"rate_per_min" json:"rate_per_min" query:"rate_per_min"`
 	Enabled           *bool  `thrift:"enabled,10,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
+	// 空=建会话|memory=事件→事实卡候选
+	Sink string `thrift:"sink,11" form:"sink" json:"sink" query:"sink"`
 }
 
 func NewUpdateWebhookSourceReq() *UpdateWebhookSourceReq {
@@ -1531,6 +1627,10 @@ func (p *UpdateWebhookSourceReq) GetEnabled() (v bool) {
 	return *p.Enabled
 }
 
+func (p *UpdateWebhookSourceReq) GetSink() (v string) {
+	return p.Sink
+}
+
 var fieldIDToName_UpdateWebhookSourceReq = map[int16]string{
 	1:  "name",
 	2:  "entry",
@@ -1542,6 +1642,7 @@ var fieldIDToName_UpdateWebhookSourceReq = map[int16]string{
 	8:  "signature_required",
 	9:  "rate_per_min",
 	10: "enabled",
+	11: "sink",
 }
 
 func (p *UpdateWebhookSourceReq) IsSetSignatureRequired() bool {
@@ -1650,6 +1751,14 @@ func (p *UpdateWebhookSourceReq) Read(iprot thrift.TProtocol) (err error) {
 		case 10:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField10(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 11:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField11(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1805,6 +1914,17 @@ func (p *UpdateWebhookSourceReq) ReadField10(iprot thrift.TProtocol) error {
 	p.Enabled = _field
 	return nil
 }
+func (p *UpdateWebhookSourceReq) ReadField11(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Sink = _field
+	return nil
+}
 
 func (p *UpdateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1850,6 +1970,10 @@ func (p *UpdateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField10(oprot); err != nil {
 			fieldId = 10
+			goto WriteFieldError
+		}
+		if err = p.writeField11(oprot); err != nil {
+			fieldId = 11
 			goto WriteFieldError
 		}
 	}
@@ -2042,6 +2166,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
+}
+
+func (p *UpdateWebhookSourceReq) writeField11(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sink", thrift.STRING, 11); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Sink); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
 }
 
 func (p *UpdateWebhookSourceReq) String() string {

@@ -172,3 +172,31 @@ func TestCreateManualValidation(t *testing.T) {
 		t.Fatal("归一后同签名应幂等")
 	}
 }
+
+// 批次九十一：事件源沉淀——needs_review 待裁决 + 签名幂等 + 锚点校验。
+func TestCreateFromEvent(t *testing.T) {
+	s := NewMemorySvc(newMemorySvcDB(t), nil)
+	ctx := context.Background()
+	a1, created, err := s.CreateFromEvent(ctx, "host", "Web-1", "v2.3.1 于 10:00 发布到该主机")
+	if err != nil || !created {
+		t.Fatalf("首条应创建: created=%v err=%v", created, err)
+	}
+	if a1.Status != model.MemoryAtomNeedsReview || a1.CreatedBy != "event" ||
+		a1.Kind != "fact" || a1.Subject != "web-1" {
+		t.Fatalf("候选形态错: %+v", a1)
+	}
+	// 同签名幂等（subject 归一小写后命中）
+	if _, created, err := s.CreateFromEvent(ctx, "host", "web-1", "v2.3.1 于 10:00 发布到该主机"); err != nil || created {
+		t.Fatalf("重复事件应幂等: created=%v err=%v", created, err)
+	}
+	// 锚点/内容校验
+	if _, _, err := s.CreateFromEvent(ctx, "global", "x", "a"); err == nil {
+		t.Fatal("global 锚点应拒（限 host|cluster）")
+	}
+	if _, _, err := s.CreateFromEvent(ctx, "host", "", "a"); err == nil {
+		t.Fatal("空锚点值应拒")
+	}
+	if _, _, err := s.CreateFromEvent(ctx, "host", "web-1", "  "); err == nil {
+		t.Fatal("空 assertion 应拒")
+	}
+}

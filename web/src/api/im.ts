@@ -8,6 +8,29 @@ export interface ImChannelStatus {
   entry: string;
   host: string;
   expert: string;
+  // 批次九十三 DB 化扩展
+  enabled: boolean;
+  group_routing?: string; // shared(空)|member
+  credential_ref?: string;
+  source?: string; // conf|user|（fixed 空）
+  error?: string; // 最近启动失败原因（空=无）
+  fixed: boolean; // 回环等常驻调试件（只读）
+}
+
+export interface ImChannelSaveInput {
+  slug: string;
+  kind: string; // v1=lark
+  enabled: boolean;
+  expert?: string;
+  entry?: string;
+  host?: string;
+  group_routing?: string;
+  credential_ref: string;
+}
+
+export interface ImChannelTestResult {
+  ok: boolean;
+  detail: string;
 }
 
 export interface ImBindingItem {
@@ -51,4 +74,26 @@ export function loopbackInject(input: LoopbackInjectInput): Promise<void> {
 export function listLoopbackOutbox(subject = ''): Promise<{ items: LoopbackOutboxItem[] }> {
   const q = subject ? `?subject=${encodeURIComponent(subject)}` : '';
   return get(`${BASE}/im/loopback/outbox${q}`);
+}
+
+// ─── 通道配置 DB 化（批次九十三；写面 admin，写后 Resync 动态生效）───
+
+export function createImChannel(input: ImChannelSaveInput): Promise<void> {
+  return post(`${BASE}/im/channels/create`, input);
+}
+
+export function updateImChannel(input: ImChannelSaveInput): Promise<void> {
+  return post(`${BASE}/im/channels/update`, input);
+}
+
+export function deleteImChannel(slug: string): Promise<void> {
+  return post(`${BASE}/im/channels/delete`, { slug });
+}
+
+export function setImChannelEnabled(slug: string, enabled: boolean): Promise<void> {
+  return post(`${BASE}/im/channels/enabled`, { slug, enabled });
+}
+
+export function testImChannel(slug: string): Promise<ImChannelTestResult> {
+  return post(`${BASE}/im/channels/test`, { slug });
 }

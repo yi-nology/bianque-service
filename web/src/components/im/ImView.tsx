@@ -1,19 +1,30 @@
-// IM 通道页（批次八十二，platform/adminOnly）：通道卡片区 + 会话绑定表 + 回环调试
-// 面（注入模拟 IM 发言 / 出站回执流）。真实通道（飞书 WS）经 conf im.channels 配置
-// 拉起，本页只读状态；回环面仅回环通道启用时出现。
-import { App as AntApp, Button, Card, Col, Flex, Input, Row, Select, Space, Table, Tag, Typography } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+// IM 通道页（批次八十二；批次九十三 DB 化管理面）：真实通道（lark）卡片增删改启停
+// （写后服务端 Resync 动态生效），回环等 fixed 常驻件只读；会话绑定表 + 回环调试
+// 面（注入模拟 IM 发言 / 出站回执流，仅回环通道启用时出现）。
+import { App as AntApp, Alert, Button, Card, Col, Flex, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errMsg } from '../../api/client';
-import { listImBindings, listImChannels, listLoopbackOutbox, loopbackInject } from '../../api/im';
-import type { ImBindingItem, ImChannelStatus, LoopbackOutboxItem } from '../../api/im';
+import { listCredentials } from '../../api/credentials';
+import {
+  createImChannel, deleteImChannel, listImBindings, listImChannels,
+  listLoopbackOutbox, loopbackInject, setImChannelEnabled, testImChannel, updateImChannel,
+} from '../../api/im';
+import type { ImBindingItem, ImChannelStatus, ImChannelSaveInput, LoopbackOutboxItem } from '../../api/im';
+import type { CredentialView } from '../../types/api';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { ImChannelFormModal } from './ImChannelFormModal';
 import { fmtDateTime } from '../../utils/datetime';
 
 const KIND_LABEL: Record<string, string> = {
   loopback: '回环（调试）',
   lark: '飞书',
+};
+
+const SOURCE_LABEL: Record<string, string> = {
+  conf: '来自配置文件（已接管）',
+  user: '页面创建',
 };
 
 // 区块卡右上角的计数角标（空态不显示，避免「共 0 条」噪音）
@@ -27,7 +38,7 @@ function CountExtra({ n }: { n: number }) {
 }
 
 export function ImView() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [channels, setChannels] = useState<ImChannelStatus[]>([]);
   const [bindings, setBindings] = useState<ImBindingItem[]>([]);
   const [outbox, setOutbox] = useState<LoopbackOutboxItem[]>([]);
@@ -40,6 +51,11 @@ export function ImView() {
   const [chatType, setChatType] = useState<'p2p' | 'group'>('p2p');
   const [sender, setSender] = useState('');
   const [attNames, setAttNames] = useState('');
+  // 通道管理（批次九十三）：表单 Modal 态 + lark 凭证候选 + 行级 busy。
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<ImChannelStatus | undefined>(undefined);
+  const [credOptions, setCredOptions] = useState<CredentialView[]>([]);
+  const [submitting, setSubmitting] = useState(false);
   // 注入后延迟刷新的定时器（卸载即清，防已卸载组件 setState/迟到 toast——评审 P2）。
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
@@ -65,6 +81,92 @@ export function ImView() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。
+  const openForm = async (ch?: ImChannelStatus) => {
+    setEditing(ch);
+    setFormOpen(true);
+    try {
+      const res = await listCredentials();
+      setCredOptions((res.credentials ?? []).filter((c) => c.type === 'lark' && c.enabled));
+    } catch {
+      setCredOptions([]); // 凭证面不可达：下拉空态引导文案兜底
+    }
+  };
+
+  const submitForm = async (values: ImChannelSaveInput) => {
+    setSubmitting(true);
+    try {
+      if (editing) {
+        await updateImChannel(values);
+        message.success('通道已更新并动态生效');
+      } else {
+        await createImChannel(values);
+        message.success('通道已创建并动态生效');
+      }
+      setFormOpen(false);
+      await load();
+    } catch (e) {
+      message.error(errMsg(e, editing ? '通道更新失败' : '通道创建失败'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleChannel = async (ch: ImChannelStatus, next: boolean) => {
+    const doToggle = async () => {
+      try {
+        await setImChannelEnabled(ch.id, next);
+        message.success(next ? '通道已启用' : '通道已停用（长连接已断开）');
+        await load();
+      } catch (e) {
+        message.error(errMsg(e, '启停失败'));
+      }
+    };
+    if (next) {
+      await doToggle();
+      return;
+    }
+    modal.confirm({
+      title: `停用通道 ${ch.id}？`,
+      content: '停用将立即断开长连接，IM 用户消息不再进入扁鹊；可随时重新启用。',
+      okText: '停用',
+      okButtonProps: { danger: true },
+      onOk: doToggle,
+    });
+  };
+
+  const removeChannel = (ch: ImChannelStatus) => {
+    modal.confirm({
+      title: `删除通道 ${ch.id}？`,
+      content: '删除后长连接立即断开；既有 IM 会话绑定保留为历史留痕（不再命中）。同 ID 可重建。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await deleteImChannel(ch.id);
+          message.success('通道已删除');
+          await load();
+        } catch (e) {
+          message.error(errMsg(e, '删除失败'));
+        }
+      },
+    });
+  };
+
+  const testChannel = async (ch: ImChannelStatus) => {
+    message.loading({ content: `正在探测 ${ch.id} …`, key: `im-test-${ch.id}`, duration: 0 });
+    try {
+      const r = await testImChannel(ch.id);
+      message.destroy(`im-test-${ch.id}`);
+      if (r.ok) message.success(`${ch.id} 凭证探活通过（${r.detail}）`);
+      else message.warning(`${ch.id} 探测失败：${r.detail}`);
+      await load();
+    } catch (e) {
+      message.destroy(`im-test-${ch.id}`);
+      message.error(errMsg(e, '探测失败'));
+    }
+  };
 
   const inject = async () => {
     if (!subject.trim() || !text.trim()) {
@@ -134,11 +236,16 @@ export function ImView() {
     <div className="page">
       <Flex justify="space-between" align="center" gap={12} style={{ marginBottom: 12 }}>
         <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-          通道全部以长连接主动连出（无公网回调面），由服务端配置拉起；装包≠开洞。
+          通道全部以长连接主动连出（无公网回调面）；增删改启停动态生效，无需重启。装包≠开洞。
         </Typography.Text>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
-          刷新
-        </Button>
+        <Space>
+          <Button icon={<PlusOutlined />} onClick={() => void openForm()}>
+            新建通道
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
+            刷新
+          </Button>
+        </Space>
       </Flex>
 
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
@@ -148,26 +255,75 @@ export function ImView() {
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '16px 0' }}>
               <Typography.Text style={{ fontSize: 13 }}>未配置通道</Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                真实通道在配置文件 <Typography.Text code>im.channels</Typography.Text> 声明后由服务端拉起；本机调试可设环境
-                变量 <Typography.Text code>BQ_IM_LOOPBACK=1</Typography.Text> 启用回环通道。
+                点右上「新建通道」接入飞书（需先在「凭证」页创建飞书自建应用凭证实例）；本机调试可设环境变量{' '}
+                <Typography.Text code>BQ_IM_LOOPBACK=1</Typography.Text> 启用回环通道。
               </Typography.Text>
             </div>
           ) : (
             <Row gutter={[12, 12]}>
               {channels.map((c) => (
                 <Col key={c.id}>
-                  <Card size="small" style={{ minWidth: 240 }}>
+                  <Card
+                    size="small"
+                    style={{ minWidth: 320 }}
+                    title={
+                      <Space>
+                        <Tag color={c.error ? 'red' : c.running ? 'green' : 'default'}>
+                          {c.error ? '失败' : c.running ? '运行中' : '未运行'}
+                        </Tag>
+                        <span>
+                          {c.id} · {KIND_LABEL[c.kind] ?? c.kind}
+                        </span>
+                        {c.source ? <Tooltip title={SOURCE_LABEL[c.source] ?? c.source}><Tag>{c.source}</Tag></Tooltip> : null}
+                      </Space>
+                    }
+                    extra={
+                      c.fixed ? null : (
+                        <Space size={4}>
+                          <Switch
+                            size="small"
+                            checked={c.enabled}
+                            checkedChildren="启用"
+                            unCheckedChildren="停用"
+                            onChange={(v) => void toggleChannel(c, v)}
+                          />
+                          <Tooltip title="编辑">
+                            <Button size="small" type="text" icon={<EditOutlined />} onClick={() => void openForm(c)} />
+                          </Tooltip>
+                          <Tooltip title="凭证探活">
+                            <Button size="small" type="text" icon={<ThunderboltOutlined />} onClick={() => void testChannel(c)} />
+                          </Tooltip>
+                          <Tooltip title="删除">
+                            <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => removeChannel(c)} />
+                          </Tooltip>
+                        </Space>
+                      )
+                    }
+                  >
                     <Card.Meta
-                      title={
-                        <Space>
-                          <Tag color={c.running ? 'green' : 'default'}>{c.running ? '运行中' : '未运行'}</Tag>
+                      description={
+                        <Space direction="vertical" size={2}>
                           <span>
-                            {c.id} · {KIND_LABEL[c.kind] ?? c.kind}
+                            {`入口 ${c.entry || 'incident'} · 主机 ${c.host || 'localhost'}${c.expert ? ` · 专家 ${c.expert}` : ' · 自动路由'}`}
+                            {c.kind === 'lark' || c.group_routing === 'member'
+                              ? ` · 群${c.group_routing === 'member' ? '按成员' : '共享'}`
+                              : ''}
+                          </span>
+                          <span style={{ fontSize: 12 }}>
+                            {c.credential_ref ? `凭证 ${c.credential_ref}` : c.fixed ? '内置调试件' : '未绑定凭证'}
                           </span>
                         </Space>
                       }
-                      description={`入口 ${c.entry || 'incident'} · 主机 ${c.host || 'localhost'}${c.expert ? ` · 专家 ${c.expert}` : ' · 自动路由'}`}
                     />
+                    {c.error ? (
+                      <Alert
+                        type="error"
+                        showIcon
+                        style={{ marginTop: 8 }}
+                        message="最近启动失败"
+                        description={c.error}
+                      />
+                    ) : null}
                   </Card>
                 </Col>
               ))}
@@ -249,6 +405,15 @@ export function ImView() {
           </Card>
         )}
       </Space>
+
+      <ImChannelFormModal
+        open={formOpen}
+        initial={editing}
+        credOptions={credOptions}
+        submitting={submitting}
+        onOk={(v) => void submitForm(v)}
+        onCancel={() => setFormOpen(false)}
+      />
     </div>
   );
 }

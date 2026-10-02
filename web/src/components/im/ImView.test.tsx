@@ -17,8 +17,8 @@ import { listImChannels } from '../../api/im';
 import type { ImChannelStatus, ImBindingItem } from '../../api/im';
 
 const channelsFixture: ImChannelStatus[] = [
-  { id: 'loopback', kind: 'loopback', running: true, entry: 'incident', host: 'localhost', expert: '' },
-  { id: 'lark-1', kind: 'lark', running: false, entry: 'incident', host: 'h1', expert: 'platform/ask-ops' },
+  { id: 'loopback', kind: 'loopback', running: true, entry: 'incident', host: 'localhost', expert: '', enabled: true, fixed: true },
+  { id: 'lark-1', kind: 'lark', running: false, entry: 'incident', host: 'h1', expert: 'platform/ask-ops', enabled: true, fixed: false, credential_ref: 'lk1', source: 'user' },
 ];
 const bindingsFixture: ImBindingItem[] = [
   { id: 1, bind_key: 'loopback:im-user-1:p2p', session_id: 'sess-1', creator: 'im:loopback', updated_at: '2026-09-30T10:00:00+08:00' },

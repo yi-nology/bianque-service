@@ -1782,13 +1782,14 @@ A92_BASE="http://127.0.0.1:8970"
 wait_health "${A92_BASE}" 20 && pass "A92 OIDC 实例健康" || fail "A92 实例未起"
 A92_ST=$(curl -s -m 5 "${A92_BASE}/api/v1/auth/oidc/status")
 echo "${A92_ST}" | grep -q '"enabled":true' && pass "A92 status enabled:true" || fail "A92 status 异常: ${A92_ST}"
-A92_LOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_BASE}/api/v1/auth/oidc/login?client_id=cid-a88")
+A92_LOC=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_BASE}/api/v1/auth/oidc/login?client_id=cid-a92")
 echo "${A92_LOC}" | grep -q "18949/authorize" && echo "${A92_LOC}" | grep -q "code_challenge=" && echo "${A92_LOC}" | grep -q "state=" \
   && pass "A92 login 302 形态（IdP 授权页+state+PKCE）" || fail "A92 login 异常: ${A92_LOC}"
-# 走 authorize（假 IdP 免交互直发码）→ 回调 302 带 token → me 恢复身份
+# 三跳全链：authorize 发码 → callback 换 token → 302 console 落流
 A92_CB=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_LOC}")
-A92_TOK=$(echo "${A92_CB}" | sed 's/.*[?&]token=//' | cut -d'&' -f1)
-[ -n "${A92_TOK}" ] && [ "${A92_TOK}" != "${A92_CB}" ] && pass "A92 callback 302 带 token" || fail "A92 callback 异常: ${A92_CB}"
+A92_LAND=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_CB}")
+A92_TOK=$(echo "${A92_LAND}" | sed 's/.*[?&]token=//' | cut -d'&' -f1)
+[ -n "${A92_TOK}" ] && [ "${A92_TOK}" != "${A92_LAND}" ] && pass "A92 callback 302 带 token" || fail "A92 callback 异常: ${A92_LAND}"
 A92_ME=$(curl -s -m 5 -H "Authorization: Bearer ${A92_TOK}" "${A92_BASE}/api/v1/auth/me")
 echo "${A92_ME}" | grep -q '"identity":"sso-user"' && echo "${A92_ME}" | grep -q '"role":"user"' \
   && pass "A92 me 身份/角色（sso-user/user）" || fail "A92 me 异常: ${A92_ME}"
@@ -1796,7 +1797,8 @@ echo "${A92_ME}" | grep -q '"identity":"sso-user"' && echo "${A92_ME}" | grep -q
   && pass "A92 强制鉴权形态不破（无 token 401）" || fail "A92 鉴权形态破"
 # link 幂等：二次全链同 sub → 单行
 A92_LOC2=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_BASE}/api/v1/auth/oidc/login")
-curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_LOC2}" | grep -q "token=" \
+A92_CB2=$(curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_LOC2}")
+curl -s -m 5 -o /dev/null -w '%{redirect_url}' "${A92_CB2}" | grep -q "token=" \
   && pass "A92 二次登录出 token" || fail "A92 二次登录异常"
 A92_N=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_user WHERE oidc_sub IS NOT NULL")
 [ "${A92_N}" = "1" ] && pass "A92 账号 link 幂等（oidc 账号单行）" || fail "A92 行数异常: ${A92_N}"
@@ -2665,7 +2667,7 @@ A88_CR=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
 echo "$A88_CR" | grep -q '"code":0' && pass "A92-2 通道创建（source=user）" || fail "A92-2 创建失败: $(echo "$A88_CR" | head -c 160)"
 A88_CR2=$(curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/create" \
   -d '{"slug":"lark-e2e","kind":"lark","enabled":true,"credential_ref":"e2e-lark"}')
-echo "$A88_CR2" | grep -q '"slug 已存在"' && pass "A92-3 重名 slug 拒绝" || fail "A92-3 重名未拒: $(echo "$A88_CR2" | head -c 160)"
+echo "$A88_CR2" | grep -q 'slug 已存在' && pass "A92-3 重名 slug 拒绝" || fail "A92-3 重名未拒: $(echo "$A88_CR2" | head -c 160)"
 A88_EN=""
 for _ in $(seq 1 15); do
   A88_EN=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"lark-e2e"[^}]*' | head -1)
@@ -2681,7 +2683,7 @@ for _ in $(seq 1 15); do
   [ -n "$A88_ERR" ] && break
   sleep 2
 done
-[ -n "$A88_ERR" ] && pass "A92-5 假凭证失败显形（$A88_ERR）" || fail "A92-5 失败未显形"
+[ -n "$A88_ERR" ] && pass "A92-5 假凭证失败显形（${A88_ERR}）" || fail "A92-5 失败未显形"
 A88_LB=$(curl -s -m 5 "$BASE/api/v1/im/channels" | grep -o '"id":"loopback"[^}]*' | head -1)
 echo "$A88_LB" | grep -q '"running":true' && pass "A92-6 坏通道不炸回环（loopback 仍运行）" || fail "A92-6 回环被波及: $A88_LB"
 curl -s -m 5 -X POST -H "$A88_AH" "$BASE/api/v1/im/channels/enabled" -d '{"slug":"lark-e2e","enabled":false}' | grep -q '"code":0' \

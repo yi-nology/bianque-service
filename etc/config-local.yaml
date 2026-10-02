@@ -77,11 +77,11 @@ rag:
   # 回退验证：注释掉 embedding 段应自动回退 local
   milvus:
     address: 127.0.0.1:19530
-  embedding: # 本地假 embedding（链路验证用）；生产换真服务（dim 需与模型输出一致）
-    # base_url: http://127.0.0.1:18999/v1
-    # api_key_env: FAKE_EMBED_KEY
-    # model: fake-embed
-    # dim: 16
+  embedding: # 本地假 embedding（调试用）；生产换真服务（dim 需与模型输出一致）
+    base_url: http://127.0.0.1:18999/v1
+    api_key_env: FAKE_EMBED_KEY
+    model: fake-embed
+    dim: 16
 # A2 告警 webhook（Bearer 鉴权；未配置=端点 403）。生产请换强随机值，勿用示例值。
 alert:
   webhook_token: "e2e-local-alert-token"

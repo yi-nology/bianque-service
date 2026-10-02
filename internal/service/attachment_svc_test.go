@@ -52,11 +52,11 @@ func TestKindByExt(t *testing.T) {
 
 func TestSanitizeFilename(t *testing.T) {
 	cases := map[string]string{
-		"../../etc/passwd":          "passwd",           // 路径穿越剥 base
-		`C:\Windows\evil.log`:       "evil.log",         // Windows 路径
-		"日志 文件.txt":                 "日志 文件.txt",        // 正常中文名保留
-		"..":                        "attachment",       // 全点回退
-		"":                          "attachment",       // 空回退
+		"../../etc/passwd":                "passwd",                          // 路径穿越剥 base
+		`C:\Windows\evil.log`:             "evil.log",                        // Windows 路径
+		"日志 文件.txt":                       "日志 文件.txt",                       // 正常中文名保留
+		"..":                              "attachment",                      // 全点回退
+		"":                                "attachment",                      // 空回退
 		strings.Repeat("a", 300) + ".log": strings.Repeat("a", 196) + ".log", // 超长保扩展名
 	}
 	for in, want := range cases {

@@ -1,5 +1,5 @@
 // 用量/成本报表数据访问（批次八十七）：登录用户 token 预算汇总 + 管理报表取数
-//（聚合在 Go 侧做——bq_session 列聚合与 bq_event payload 解析双方言零 SQL 分叉）。
+// （聚合在 Go 侧做——bq_session 列聚合与 bq_event payload 解析双方言零 SQL 分叉）。
 package repo
 
 import (

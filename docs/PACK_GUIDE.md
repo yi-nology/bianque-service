@@ -284,6 +284,43 @@ convert 内建规范化同名去重（normKey：小写+去 `-_ `）：站点同�
 | os-basics | 主机/OS + K8s 集群诊断 | system-patrol 等 6 域专家 + k8s-health@P2（k8sgpt 桥）；oo 不留主机巡检/资源监控类技能 |
 | oo-devops | 生态组件运维 | 中间件/数据库/CI/CD/可观测/云厂商，25 员工 × 技能库 |
 
+### 4.2.5 编目变更块（changes/*.yaml，可选——批次九十四「诊断+处方+受审执行」）
+
+hub 范式从「诊断+处方」扩展为「诊断+处方+受审执行」的声明层：包可携带结构化变更块
+编目，专家处方以 `recommendation.change_ref + change_params` 引用（SKILL.md frontmatter
+`provides_changes: [<slug>]` 登记）——**LLM 只能给参数，命令本体由编目模板固定**；
+平台渲染（`agents.ChangeDef.Render`）后的最终命令进治理闭环（planHash/审批卡/执行
+凭据全以渲染后命令计），执行走 ask-ops `run_approved_command`（执行凭据逐字绑定
+命令原文，approve-what-you-execute）。
+
+```yaml
+# <包>/changes/<slug>.yaml
+api_version: 1          # 变更块契约版本门（当前 1）
+slug: pg-kill-idle-backend   # 跨包唯一（编目引用键）
+title: 终止 idle in transaction 后端   # 审批卡人读标题
+request_type: kill      # 对齐平台 RequestType 枚举（kill|restart|tune|package_install|…）
+risk: 2                 # 1-4 声明档（引擎风险基线下限；LLM 评估只升不降）
+rollback: 连接级动作，无需回滚
+verify_readonly:        # 变更后只读验证命令（走 run_readonly_commands）
+  - "sudo -u postgres psql -c \"SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction'\""
+params:
+  - {name: pids, kind: string_list, required: true}   # kind: string|string_list
+commands:               # 命令模板：{{param}} 占位；string_list 参数所在行按值逐行展开
+  - "sudo -u postgres psql -c \"SELECT pg_terminate_backend({{pids}})\""
+```
+
+硬校验（装载期 fail-fast）：api_version 门、slug 跨包唯一、request_type/commands/risk
+最小契约、模板占位符与 params 双向闭包（引用未声明参数拒）、模板与渲染产物结构层快检
+（命令替换/控制字符拒；管道/重定向属审批文本合法组成）。治理红线不变：**治理环节
+（方案→风险评估→审批→执行→验证）归平台，包侧只声明编目**——变更块不写
+approval/execute 节点；`requires_approval`/`decision` 协议语义不许自创。
+
+治理对齐 §4.2.1「装包≠开洞」：变更块**缺省惰性**——装包只登记编目，执行面激活受
+站点 conf（ask-ops server enabled）+ 审批门 + `approval.curated_only`（true=仅编目
+处方可执行，自由 steps 拒绝提审）三重控制。执行凭据契约（token 格式/cmd_hash 口径/
+golden vector）单源在 `bianque-tools/docs/contracts/approval-token.md`，主仓
+`internal/service/approval_exec_token.go` 与 tools `approved.go` 双侧测试钉死。
+
 ### 4.3 凭证类型随包分发（credentials/*.yaml，可选）
 
 凭证是第四平面：类型声明式、实例加密落库、staging 注入 MCP server（全貌见

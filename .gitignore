@@ -5,9 +5,10 @@
 /tools/bianque-tools
 /coverage.out
 
-# 运行时数据（standalone SQLite 落盘；data-auth 为 e2e 鉴权用例库）
+# 运行时数据（standalone SQLite 落盘；data/ 为主库，data-*/ 统收各隔离配置的
+# 临时库——e2e 鉴权/冒烟/评测/隔离验证等按端口后缀自开目录，均不入库）
 /data/
-/data-auth/
+/data-*/
 
 # 领域包根目录（运行时外置专家定义 + init 种子落盘；不随仓库分发）
 /experts/
@@ -30,20 +31,16 @@ knowledge/cases/
 # 本机构建产物与调试运行数据（不入库）
 /bianque
 /pack-lint
-/data-smoke/
 /.playwright-mcp/
 
-# e2e 隔离沙盘（独立二进制与数据目录，见 scripts/e2e-acceptance.sh 头部）
-/data-e2e*/
+# e2e 隔离沙盘独立二进制（数据目录由 /data-*/ 统收，见 scripts/e2e-acceptance.sh 头部）
 /bin/bianque-e2e*
 
 # 本地工具 scratch（安全扫描历史 / 草稿 / 评测数据，均不入库）
 /.mimosa/
 /.v2c/
-/data-heimdallr-eval/
 
 /etc/config-real.yaml
-/data-real-8945/
 /bin/bianque-real
 /etc/config-cluster-x7.yaml
 /etc/config-cluster-y7.yaml
@@ -55,6 +52,5 @@ market/gen/
 etc/config-local.yaml.bak-markettool-*
 /bq-markettool
 
-# 金标准评测（报告产物与本轮数据不入库；cases/score 入库）
-/data-eval/
+# 金标准评测（报告产物不入库；cases/score 入库，data-eval 由 /data-*/ 统收）
 scripts/eval-golden/out/

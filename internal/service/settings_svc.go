@@ -994,7 +994,10 @@ func (s *SettingsSvc) UpdateModelPolicies(ctx context.Context, set ModelPolicySe
 	for _, p := range st.Profiles {
 		known[p.Name] = true
 	}
-	for _, r := range []struct{ label string; list []string }{{"fast", set.Fast}, {"deep", set.Deep}, {"judge", set.Judge}} {
+	for _, r := range []struct {
+		label string
+		list  []string
+	}{{"fast", set.Fast}, {"deep", set.Deep}, {"judge", set.Judge}} {
 		for _, name := range r.list {
 			if !known[name] {
 				return set, ekiterrors.NewBadRequestError(

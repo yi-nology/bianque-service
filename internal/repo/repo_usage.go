@@ -47,10 +47,10 @@ func SumSessionUsage(ctx context.Context, db *gorm.DB, since time.Time, creator 
 		q = q.Where("creator = ?", creator)
 	}
 	err := q.Select("COUNT(*) as sessions",
-			"COALESCE(SUM(prompt_tokens),0) as prompt_tokens",
-			"COALESCE(SUM(completion_tokens),0) as completion_tokens",
-			"COALESCE(SUM(llm_calls),0) as llm_calls",
-			"COALESCE(SUM(cost_usd),0) as cost_usd").
+		"COALESCE(SUM(prompt_tokens),0) as prompt_tokens",
+		"COALESCE(SUM(completion_tokens),0) as completion_tokens",
+		"COALESCE(SUM(llm_calls),0) as llm_calls",
+		"COALESCE(SUM(cost_usd),0) as cost_usd").
 		Scan(&agg).Error
 	return agg, err
 }

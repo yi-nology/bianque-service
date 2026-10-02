@@ -53,6 +53,11 @@ modules:
     requires: [] # 出站 URL 守卫（SSRF）：纯 stdlib 叶子层，service 出站发送面经它过闸
     owner: platform
     managed: true
+  - id: mcpserver
+    roots: [internal/mcpserver]
+    requires: [model, service, conf] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
+    owner: platform                  # 缺省硬关+token 认证；不得下探 engine/llm/agents/repo
+    managed: true
   - id: console-web
     roots: [web/src]
     requires: [] # 浏览器端：HTTP 只经 src/api 客户端封装（例外见 rules.web）
@@ -67,6 +72,12 @@ rules:
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/"
+  - id: mcpserver-leaf-boundary
+    desc: MCP Server 形态只依 service 面；内部其他模块不得上溯 mcpserver（装配仅在 run.go）
+    scope: [internal/mcpserver]
+    include: ["*.go"]
+    ignore_test: true
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)/"
   - id: repo-no-upward
     desc: 数据访问层不得上溯业务/编排/模型治理层
     scope: [internal/repo]

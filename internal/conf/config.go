@@ -223,6 +223,16 @@ type Config struct {
 		Dropped []string `yaml:"-" json:"-"`
 	} `yaml:"mcp"`
 
+	// McpServer MCP Server 形态（批次九十六，G6；对标 k8sgpt serve --mcp/MaxKB 双向）：
+	// 把平台能力（建会话/追问/状态/报告/记忆检索）暴露为 MCP server 供 IDE/IM/外部平台
+	// 编排。**缺省硬关**（装包≠开洞同纪律）；enabled 时 token 必填（空 token 启动即失败
+	// ——裸奔 MCP=任意内网进程可建会话烧 token）。env BQ_MCP_SERVER_ENABLED/TOKEN/ADDR。
+	McpServer struct {
+		Enabled bool   `yaml:"enabled"`
+		Addr    string `yaml:"addr"`  // 缺省 127.0.0.1:8976（独立端口：Streamable HTTP，非主服务面）
+		Token   string `yaml:"token"` // Bearer 凭据（常量时间比对）；空=enabled 拒启
+	} `yaml:"mcp_server"`
+
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
 	Credentials struct {
 		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key
@@ -871,6 +881,16 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("BQ_AUTH_OIDC_CLIENT_SECRET"); v != "" {
 		c.Auth.Oidc.ClientSecret = v
+	}
+	// MCP Server 形态（批次九十六）：缺省硬关的显式开启面。
+	if os.Getenv("BQ_MCP_SERVER_ENABLED") == "1" || strings.EqualFold(os.Getenv("BQ_MCP_SERVER_ENABLED"), "true") {
+		c.McpServer.Enabled = true
+	}
+	if v := os.Getenv("BQ_MCP_SERVER_TOKEN"); v != "" {
+		c.McpServer.Token = v
+	}
+	if v := os.Getenv("BQ_MCP_SERVER_ADDR"); v != "" {
+		c.McpServer.Addr = v
 	}
 }
 

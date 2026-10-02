@@ -40,6 +40,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
@@ -1073,6 +1074,27 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	teamsSvc := service.NewTeamSvc(db)
 	sessions.SetTeams(teamsSvc)
 	credSvc.SetTeams(teamsSvc)
+
+	// MCP Server 形态（批次九十六，G6）：缺省硬关；enabled 而 token 空=启动失败
+	//（裸奔 MCP=任意内网进程可建会话烧 token）。工具全走 service 治理链（机器身份）。
+	var mcpSrv *mcpserver.Server
+	if cfg.McpServer.Enabled {
+		if cfg.McpServer.Token == "" {
+			return fmt.Errorf("mcp_server.enabled 但 token 为空（裸奔 MCP 拒绝启动；配置 mcp_server.token 或 BQ_MCP_SERVER_TOKEN）")
+		}
+		addr := cfg.McpServer.Addr
+		if addr == "" {
+			addr = "127.0.0.1:8976"
+		}
+		mcpSrv = mcpserver.New(sessions, memorySvc, mcpserver.Config{Token: cfg.McpServer.Token, Addr: addr})
+		mcpAddr := addr
+		app.GoBackground("mcp-server", func(ctx context.Context) {
+			log.Warnf("MCP Server 形态已开启，监听 %s（工具 6 个，token 鉴权）", mcpAddr)
+			if err := mcpSrv.Start(); err != nil {
+				log.Errorf("MCP Server 退出: %v（端口占用/配置变化后需重启）", err)
+			}
+		})
+	}
 
 	// OIDC 登录客户端（批次九十二；三要素缺一=零行为）。AutoLink 指针三态：nil=缺省开。
 	oidcClient := bianqueauth.NewOidcClient(bianqueauth.OidcConfig{

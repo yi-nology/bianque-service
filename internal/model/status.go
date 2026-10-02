@@ -55,6 +55,7 @@ const (
 	CreatorAutomation = "automation:"
 	CreatorIM         = "im:"
 	CreatorWebhook    = "webhook:"
+	CreatorMcp        = "mcp:"   // MCP Server 形态（批次九十六）：机器身份前缀（mcp:server）
 )
 
 // SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop

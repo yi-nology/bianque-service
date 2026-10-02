@@ -112,7 +112,7 @@ type Rec struct {
 	Steps             StringList        `json:"steps"`
 	RequiresExecution bool              `json:"requires_execution"`
 	RequiresApproval  bool              `json:"requires_approval"`
-	ChangeRef         string            `json:"change_ref,omitempty"`     // 编目变更块 slug（可选）
+	ChangeRef         string            `json:"change_ref,omitempty"`    // 编目变更块 slug（可选）
 	ChangeParams      map[string]string `json:"change_params,omitempty"` // 编目参数（string_list 值逗号分隔）
 	CuratedRisk       int               `json:"curated_risk,omitempty"`  // 编目声明风险档 1-4（引擎基线下限；LLM 评估只升不降）
 }

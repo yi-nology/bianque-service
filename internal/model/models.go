@@ -202,12 +202,12 @@ func (Plugin) TableName() string { return "bq_plugin" }
 // Credential 凭证实例（凭证平面）：payload AES-256-GCM 加密落库，Masked 为掩码视图 JSON，
 // API 永不回传明文（spec 2026-09-11-credential-plane-design §6）。
 type Credential struct {
-	ID             uint       `gorm:"primaryKey" json:"id"`
-	Name           string     `gorm:"size:64;uniqueIndex" json:"name"` // 实例名（=SSH 别名，spec §6.5）
-	Type           string     `gorm:"size:32;index" json:"type"`       // ssh / kubeconfig / ...
-	PayloadEnc     string     `gorm:"type:text" json:"-"`              // base64(nonce||ct||tag)，任何响应不序列化
-	Masked         string     `gorm:"type:text" json:"masked"`         // 掩码视图 JSON（写入时随算随存）
-	Labels         string     `gorm:"size:512" json:"labels"`          // JSON []string，v1 仅展示
+	ID         uint   `gorm:"primaryKey" json:"id"`
+	Name       string `gorm:"size:64;uniqueIndex" json:"name"` // 实例名（=SSH 别名，spec §6.5）
+	Type       string `gorm:"size:32;index" json:"type"`       // ssh / kubeconfig / ...
+	PayloadEnc string `gorm:"type:text" json:"-"`              // base64(nonce||ct||tag)，任何响应不序列化
+	Masked     string `gorm:"type:text" json:"masked"`         // 掩码视图 JSON（写入时随算随存）
+	Labels     string `gorm:"size:512" json:"labels"`          // JSON []string，v1 仅展示
 	// Scope 作用域三档（批次九十四，G2b；对齐 CubePlex）：global（缺省，现状全见）|
 	// team（TeamID 成员+admin 可见）| user（Creator 本人+admin 可见）。使用面（渲染/
 	// 装配）v1 不设闸——管理面可见性先行，使用面闸门待执行链身份透传后补。
@@ -232,15 +232,15 @@ const (
 )
 
 // EvalSet 评测案例集（批次九十七，G5；golden 评测在线化）：cases_json 自包含
-//（[{id,entry,host,input,expect_routes[]}]，与 scripts/eval-golden/cases.tsv 同信息面）。
+// （[{id,entry,host,input,expect_routes[]}]，与 scripts/eval-golden/cases.tsv 同信息面）。
 // 表 bq_eval_set。
 type EvalSet struct {
-	ID         uint64    `json:"id"`
-	Name       string    `gorm:"size:64;uniqueIndex" json:"name"`
-	CasesJSON  string    `gorm:"type:text" json:"-"`
-	CaseCount  int       `json:"case_count"`
-	CreatedBy  string    `gorm:"size:64" json:"created_by,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID        uint64    `json:"id"`
+	Name      string    `gorm:"size:64;uniqueIndex" json:"name"`
+	CasesJSON string    `gorm:"type:text" json:"-"`
+	CaseCount int       `json:"case_count"`
+	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (EvalSet) TableName() string { return "bq_eval_set" }
@@ -248,17 +248,17 @@ func (EvalSet) TableName() string { return "bq_eval_set" }
 // EvalRun 评测运行（一批案例顺序回放；真实 LLM 消耗额度——admin 面）。
 // 表 bq_eval_run。
 type EvalRun struct {
-	ID         uint64    `json:"id"`
-	SetID      uint64    `gorm:"index" json:"set_id"`
-	SetName    string    `gorm:"size:64" json:"set_name"`
-	Status     string    `gorm:"size:16;index" json:"status"` // running|succeeded|failed|cancelled
-	Total      int       `json:"total"`
-	Done       int       `json:"done"`
-	RouteHits  int       `json:"route_hits"` // 路由维度自动判分命中数（宽口径=期望 slug 命中任一步骤）
-	Note       string    `gorm:"size:255" json:"note,omitempty"`
-	CreatedBy  string    `gorm:"size:64" json:"created_by,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID        uint64    `json:"id"`
+	SetID     uint64    `gorm:"index" json:"set_id"`
+	SetName   string    `gorm:"size:64" json:"set_name"`
+	Status    string    `gorm:"size:16;index" json:"status"` // running|succeeded|failed|cancelled
+	Total     int       `json:"total"`
+	Done      int       `json:"done"`
+	RouteHits int       `json:"route_hits"` // 路由维度自动判分命中数（宽口径=期望 slug 命中任一步骤）
+	Note      string    `gorm:"size:255" json:"note,omitempty"`
+	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (EvalRun) TableName() string { return "bq_eval_run" }
@@ -358,7 +358,7 @@ type Alert struct {
 	// CorrelationKey 关联组拓扑键（批次九十一告警关联降噪）：host 优先、回落
 	// labels.cluster（字符集守卫同 host）。同键窗口内首条建会话、余者挂组注入既有会话；
 	// 空=不参与关联（键不可提取或特性关）。
-	CorrelationKey string `gorm:"size:128;index" json:"correlation_key,omitempty"`
+	CorrelationKey string    `gorm:"size:128;index" json:"correlation_key,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
@@ -474,7 +474,7 @@ type User struct {
 	Username string `gorm:"size:64;uniqueIndex" json:"username"`
 	PwdHash  string `gorm:"size:128" json:"-"` // bcrypt（不外发）
 	// Role admin（全可见+管理面）| user（仅自己会话）。旧 JWT 无 role claim 按 admin 降级。
-	Role        string     `gorm:"size:16" json:"role,omitempty"`
+	Role string `gorm:"size:16" json:"role,omitempty"`
 	// OidcSub OIDC 身份绑定（批次九十二）：IdP 的 sub claim；NULL=本地口令账号
 	//（uniqueIndex 下多账号空值须 NULL 而非空串——'' 会撞唯一索引）。
 	OidcSub     *string    `gorm:"size:128;uniqueIndex" json:"-"`
@@ -691,16 +691,16 @@ func (ImBinding) TableName() string { return "bq_im_binding" }
 // yaml im.channels 降级为一次性幂等 seed 源（Source=conf 留痕）；loopback 通道
 // 仍走 conf/env 装配不入库（调试件）。
 type ImChannel struct {
-	ID            uint   `gorm:"primaryKey" json:"id"`
-	Slug          string `gorm:"size:64;uniqueIndex" json:"slug"`
-	Kind          string `gorm:"size:32" json:"kind"` // v1=lark
-	Enabled       bool   `json:"enabled"`
-	Expert        string `gorm:"size:128" json:"expert"` // 空=自动路由
-	Entry         string `gorm:"size:64" json:"entry"`   // 缺省 incident
-	Host          string `gorm:"size:128" json:"host"`   // 缺省 localhost
-	GroupRouting  string `gorm:"size:16" json:"group_routing"`   // shared(缺省)|member
-	CredentialRef string `gorm:"size:128" json:"credential_ref"` // 凭证实例名（type=lark）
-	Source        string `gorm:"size:16" json:"source"`          // conf|user
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	Slug          string    `gorm:"size:64;uniqueIndex" json:"slug"`
+	Kind          string    `gorm:"size:32" json:"kind"` // v1=lark
+	Enabled       bool      `json:"enabled"`
+	Expert        string    `gorm:"size:128" json:"expert"`         // 空=自动路由
+	Entry         string    `gorm:"size:64" json:"entry"`           // 缺省 incident
+	Host          string    `gorm:"size:128" json:"host"`           // 缺省 localhost
+	GroupRouting  string    `gorm:"size:16" json:"group_routing"`   // shared(缺省)|member
+	CredentialRef string    `gorm:"size:128" json:"credential_ref"` // 凭证实例名（type=lark）
+	Source        string    `gorm:"size:16" json:"source"`          // conf|user
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -733,15 +733,15 @@ func (Attachment) TableName() string { return "bq_attachment" }
 // （机器身份 creator=webhook:<name>）。告警 webhook（alert_svc，幂等+风暴合并+链路由
 // 领域语义）保持独立并存不迁移——本平面是泛化新面不是替代。
 type WebhookSource struct {
-	ID                uint64    `json:"id"`
-	Name              string    `gorm:"size:64;uniqueIndex" json:"name"`         // slug：^[a-z0-9][a-z0-9-]{1,63}$（URL 段）
-	Secret            string    `gorm:"size:128" json:"-"`                       // 接入密钥（仅创建/重置响应返回一次，列表不外露）
-	Entry             string    `gorm:"size:16" json:"entry"`                    // incident|patrol|query|chain（healthcheck 无意义禁用）
-	ExpertSlug        string    `gorm:"size:128" json:"expert_slug,omitempty"`   // 显式绑定专家/链（链视图成员；空=自动路由）
-	Host              string    `gorm:"size:255" json:"host,omitempty"`          // 诊断目标（空=按事件文本自动识别）
-	Cluster           string    `gorm:"size:64" json:"cluster,omitempty"`        // K8s 集群目标（与 host 互斥语义）
-	Filters           string    `gorm:"type:text" json:"filters,omitempty"`      // JSON 数组 [{path,op,value}]，全部命中才放行
-	Template          string    `gorm:"type:text" json:"template,omitempty"`     // 会话输入模板 {{path}} 占位；空=载荷原文
+	ID         uint64 `json:"id"`
+	Name       string `gorm:"size:64;uniqueIndex" json:"name"`       // slug：^[a-z0-9][a-z0-9-]{1,63}$（URL 段）
+	Secret     string `gorm:"size:128" json:"-"`                     // 接入密钥（仅创建/重置响应返回一次，列表不外露）
+	Entry      string `gorm:"size:16" json:"entry"`                  // incident|patrol|query|chain（healthcheck 无意义禁用）
+	ExpertSlug string `gorm:"size:128" json:"expert_slug,omitempty"` // 显式绑定专家/链（链视图成员；空=自动路由）
+	Host       string `gorm:"size:255" json:"host,omitempty"`        // 诊断目标（空=按事件文本自动识别）
+	Cluster    string `gorm:"size:64" json:"cluster,omitempty"`      // K8s 集群目标（与 host 互斥语义）
+	Filters    string `gorm:"type:text" json:"filters,omitempty"`    // JSON 数组 [{path,op,value}]，全部命中才放行
+	Template   string `gorm:"type:text" json:"template,omitempty"`   // 会话输入模板 {{path}} 占位；空=载荷原文
 	// Sink 事件去向（批次九十一）：空=建会话（现状）；memory=事件→事实卡候选
 	//（needs_review 待裁决，机器身份 createdBy=event；锚点 host/cluster 必配一，不建会话）。
 	Sink              string    `gorm:"size:16" json:"sink,omitempty"`

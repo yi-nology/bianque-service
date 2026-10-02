@@ -312,7 +312,7 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		pub(eventbus.EventRemediationExecuted, "info", map[string]any{
 			"approval_id": approvalID, "host": sess.Host, "executor": executorName,
 			"change_ref": plan.Recommendation.ChangeRef, "steps": len(plan.Recommendation.Steps.Std()),
-			"curated":    plan.Recommendation.ChangeRef != "",
+			"curated": plan.Recommendation.ChangeRef != "",
 		})
 	} else {
 		// Pool 未装配（MCP 全禁用/未配置）：已批准方案此前静默降级为演练——执行语义变了

@@ -22,9 +22,9 @@ type rsysChannel struct {
 	block chan struct{} // 非 nil 时 Start 阻塞到关闭（模拟长连接）
 }
 
-func (c *rsysChannel) ID() string   { return c.id }
-func (c *rsysChannel) Kind() string { return "rsys" }
-func (c *rsysChannel) Connected() bool { return true }
+func (c *rsysChannel) ID() string                { return c.id }
+func (c *rsysChannel) Kind() string              { return "rsys" }
+func (c *rsysChannel) Connected() bool           { return true }
 func (c *rsysChannel) Send(_, _, _ string) error { return nil }
 func (c *rsysChannel) Start(ctx context.Context, _ func(InboundMessage)) error {
 	if c.mu != nil && c.gen != nil {

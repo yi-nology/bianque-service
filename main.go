@@ -15,9 +15,9 @@ import (
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	einomodel "github.com/cloudwego/eino/components/model"
 
+	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )

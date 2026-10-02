@@ -24,21 +24,21 @@ type Event struct {
 
 // 事件类型词表（bq_event.type 同源）。
 const (
-	EventSessionCreated    = "session_created"
-	EventIntentRouted      = "intent_routed"
-	EventDispatchDenied    = "dispatch_denied"
-	EventStepStarted       = "step_started"
-	EventStepFinished      = "step_finished"
-	EventReportValidated   = "report_validated"
-	EventVerdictJudged     = "verdict_judged" // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）
-	EventReportViolation   = "report_violation"
-	EventApprovalRequested = "approval_requested"
-	EventApprovalDecided   = "approval_decided"
-	EventApprovalExpired   = "approval_expired"
-	EventExecutionDryrun   = "execution_dryrun"
-	EventExecutionDegraded = "execution_degraded" // 执行面缺失（MCP 池未装配），已批准方案降级 DryRun 的显式留痕
+	EventSessionCreated      = "session_created"
+	EventIntentRouted        = "intent_routed"
+	EventDispatchDenied      = "dispatch_denied"
+	EventStepStarted         = "step_started"
+	EventStepFinished        = "step_finished"
+	EventReportValidated     = "report_validated"
+	EventVerdictJudged       = "verdict_judged" // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）
+	EventReportViolation     = "report_violation"
+	EventApprovalRequested   = "approval_requested"
+	EventApprovalDecided     = "approval_decided"
+	EventApprovalExpired     = "approval_expired"
+	EventExecutionDryrun     = "execution_dryrun"
+	EventExecutionDegraded   = "execution_degraded"   // 执行面缺失（MCP 池未装配），已批准方案降级 DryRun 的显式留痕
 	EventRemediationExecuted = "remediation_executed" // 受审变更执行回执（批次九十四）：批准→执行完成后的汇总留痕（executor/change_ref/host/步骤数）
-	EventSessionFinished   = "session_finished"
+	EventSessionFinished     = "session_finished"
 
 	// 过程可观测事件（此前是调度器里的字符串字面量，收编进词表同源管理）：
 	// reasoning/text 为 agent 过程思考与中间答复；tool_call/tool_result 经 call_id 配对；

@@ -18,8 +18,8 @@ func NewFailedChannel(id, kind, reason string) Channel {
 	return &failedChannel{id: id, kind: kind, reason: reason}
 }
 
-func (c *failedChannel) ID() string   { return c.id }
-func (c *failedChannel) Kind() string { return c.kind }
+func (c *failedChannel) ID() string      { return c.id }
+func (c *failedChannel) Kind() string    { return c.kind }
 func (c *failedChannel) Connected() bool { return false }
 
 func (c *failedChannel) Start(context.Context, func(InboundMessage)) error {

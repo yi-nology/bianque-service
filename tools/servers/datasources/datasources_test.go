@@ -193,7 +193,7 @@ func TestESSearch(t *testing.T) {
 	}
 	// 缺 index → _all；size 非法回退 50
 	res, herr = makeESHandler()(context.Background(), callReq("es_search", map[string]any{"q": "up"}))
-	if _, herr = res, herr; herr != nil {
+	if herr != nil {
 		t.Fatal(herr)
 	}
 	if tc := res.Content[0].(mcp.TextContent); !strings.Contains(tc.Text, `"hits"`) || gotPath != "/_all/_search?q=up&size=50" {

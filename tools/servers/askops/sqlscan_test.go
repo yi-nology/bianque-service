@@ -36,19 +36,19 @@ func TestSqlWriteScan(t *testing.T) {
 	}
 	rejected := map[string]string{
 		// INTO 落盘/建表（含 PG 裸标识符表名与关键字形态）
-		"SELECT * FROM users INTO OUTFILE '/tmp/x'":          "mysql 落盘",
-		"SELECT * FROM users INTO OUTFILE '/tmp/x' FROM t":   "mysql 落盘(尾置)",
-		"SELECT * FROM users INTO DUMPFILE '/tmp/x'":         "mysql DUMPFILE",
-		"SELECT * INTO newtable FROM users":                  "PG SELECT INTO 裸表名",
-		"SELECT * INTO TABLE newtable FROM users":            "PG SELECT INTO TABLE",
-		"SELECT * INTO TEMPORARY TABLE tmpx FROM users":      "PG 临时表",
-		"WITH x AS (SELECT 1) SELECT * INTO y FROM x":        "CTE 主句 INTO",
-		"SELECT * FROM (SELECT 1) AS t INTO OUTFILE '/tmp'":  "子查询外 INTO",
+		"SELECT * FROM users INTO OUTFILE '/tmp/x'":         "mysql 落盘",
+		"SELECT * FROM users INTO OUTFILE '/tmp/x' FROM t":  "mysql 落盘(尾置)",
+		"SELECT * FROM users INTO DUMPFILE '/tmp/x'":        "mysql DUMPFILE",
+		"SELECT * INTO newtable FROM users":                 "PG SELECT INTO 裸表名",
+		"SELECT * INTO TABLE newtable FROM users":           "PG SELECT INTO TABLE",
+		"SELECT * INTO TEMPORARY TABLE tmpx FROM users":     "PG 临时表",
+		"WITH x AS (SELECT 1) SELECT * INTO y FROM x":       "CTE 主句 INTO",
+		"SELECT * FROM (SELECT 1) AS t INTO OUTFILE '/tmp'": "子查询外 INTO",
 		// 锁读
-		"SELECT * FROM users WHERE id=1 FOR UPDATE":            "FOR UPDATE",
-		"SELECT * FROM users FOR SHARE":                        "FOR SHARE",
-		"SELECT * FROM users LOCK IN SHARE MODE":               "LOCK IN SHARE MODE",
-		"WITH x AS (SELECT 1) SELECT * FROM x FOR UPDATE":      "CTE 主句锁读",
+		"SELECT * FROM users WHERE id=1 FOR UPDATE":       "FOR UPDATE",
+		"SELECT * FROM users FOR SHARE":                   "FOR SHARE",
+		"SELECT * FROM users LOCK IN SHARE MODE":          "LOCK IN SHARE MODE",
+		"WITH x AS (SELECT 1) SELECT * FROM x FOR UPDATE": "CTE 主句锁读",
 		// EXPLAIN ANALYZE 真执行 DML / 数据修改 CTE / 顶层写动词
 		"EXPLAIN ANALYZE INSERT INTO t VALUES (1)":            "PG EXPLAIN 执行 INSERT",
 		"EXPLAIN ANALYZE DELETE FROM users":                   "PG EXPLAIN 执行 DELETE",

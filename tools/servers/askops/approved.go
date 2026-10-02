@@ -252,15 +252,15 @@ func approvedStructuralReject(cmd string) string {
 // approvedDenyRe 恒拒灾难集——与审批正交：这类命令破坏的是机器本身，不属于
 // 「人可以批准的变更」。只收数据毁灭面；stop/kill/restart 等是合法变更动作。
 var approvedDenyRe = []*regexp.Regexp{
-	regexp.MustCompile(`rm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+/*\s*$`),      // rm -rf /（含旗标组合形态）
-	regexp.MustCompile(`rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+/\*`),            // rm -rf /*
-	regexp.MustCompile(`\bmkfs(\.\w+)?\b`),                               // mkfs / mkfs.ext4
-	regexp.MustCompile(`\bwipefs\b`),                                     // 抹签名
-	regexp.MustCompile(`\bblkdiscard\b`),                                 // 整盘丢弃
-	regexp.MustCompile(`dd\s+[^\n]*of=/dev/(sd|nvme|vd|hd|mmcblk)`),      // 裸设备写
-	regexp.MustCompile(`>\s*/dev/(sd|nvme|vd|hd|mmcblk)`),                // 重定向写裸设备
-	regexp.MustCompile(`:\(\)\s*\{\s*:\|:&\s*\}\s*;?\s*:`),               // fork 炸弹
-	regexp.MustCompile(`chmod\s+(-R\s+)?777\s+/\s*$`),                    // 全盘 777
+	regexp.MustCompile(`rm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+/*\s*$`),  // rm -rf /（含旗标组合形态）
+	regexp.MustCompile(`rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+/\*`),        // rm -rf /*
+	regexp.MustCompile(`\bmkfs(\.\w+)?\b`),                          // mkfs / mkfs.ext4
+	regexp.MustCompile(`\bwipefs\b`),                                // 抹签名
+	regexp.MustCompile(`\bblkdiscard\b`),                            // 整盘丢弃
+	regexp.MustCompile(`dd\s+[^\n]*of=/dev/(sd|nvme|vd|hd|mmcblk)`), // 裸设备写
+	regexp.MustCompile(`>\s*/dev/(sd|nvme|vd|hd|mmcblk)`),           // 重定向写裸设备
+	regexp.MustCompile(`:\(\)\s*\{\s*:\|:&\s*\}\s*;?\s*:`),          // fork 炸弹
+	regexp.MustCompile(`chmod\s+(-R\s+)?777\s+/\s*$`),               // 全盘 777
 }
 
 // approvedBlacklisted 命中任一灾难正则返回首个命中说明。

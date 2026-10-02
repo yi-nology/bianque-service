@@ -1,5 +1,5 @@
 // 架构治理检查器：消费 docs/architecture-policy.yaml 的 rules 段逐条执行
-//（原 scripts/arch-check.py 的 Go 化——提交门禁不再依赖 python3）。
+// （原 scripts/arch-check.py 的 Go 化——提交门禁不再依赖 python3）。
 //
 //   - forbid_import_regex：Go 导入扫描（scope 目录递归，ignore_test 跳过 _test.go）；
 //   - forbid_call_regex：源码调用扫描（web 侧 fetch 纪律），allow_paths 白名单；
@@ -45,7 +45,7 @@ type thresholds struct {
 }
 
 type policyFile struct {
-	Rules      []rule      `yaml:"rules"`
+	Rules      []rule     `yaml:"rules"`
 	Thresholds thresholds `yaml:"thresholds"`
 }
 

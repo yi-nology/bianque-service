@@ -18,12 +18,12 @@ import (
 
 // approvedAuditRecord 单条变更面审计记录。
 type approvedAuditRecord struct {
-	TS         string `json:"ts"` // RFC3339 UTC
-	Host       string `json:"host"`
-	ApprovalID string `json:"approval_id"`
+	TS         string   `json:"ts"` // RFC3339 UTC
+	Host       string   `json:"host"`
+	ApprovalID string   `json:"approval_id"`
 	Commands   []string `json:"commands"`
-	ExitCode   *int   `json:"exit_code"` // 单命令路径的退出码；批量/拒绝路径为 null
-	Error      string `json:"error"`     // 拒绝/失败原因；成功为空串
+	ExitCode   *int     `json:"exit_code"` // 单命令路径的退出码；批量/拒绝路径为 null
+	Error      string   `json:"error"`     // 拒绝/失败原因；成功为空串
 }
 
 // approvedAuditDir 落盘目录：env AIOPS_AUDIT_DIR 覆盖；否则 <exe 目录>/logs。
@@ -52,7 +52,7 @@ func auditApproved(host string, cmds []string, approvalID string, exitCode *int,
 	}
 	defer func() { _ = f.Close() }()
 	rec := approvedAuditRecord{
-		TS: approvedNowFn().UTC().Format("2006-01-02T15:04:05Z07:00"),
+		TS:   approvedNowFn().UTC().Format("2006-01-02T15:04:05Z07:00"),
 		Host: host, ApprovalID: approvalID, Commands: cmds,
 		ExitCode: exitCode, Error: errMsg,
 	}

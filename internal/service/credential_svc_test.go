@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
-	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 )
 
 func newCredSvc(t *testing.T) (*CredentialSvc, *gorm.DB, *eventbus.Bus) {

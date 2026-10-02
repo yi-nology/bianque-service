@@ -51,9 +51,9 @@ type CredentialRow struct {
 	LastTestReason string            `json:"last_test_reason"`
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
-	StagedServers  []string          `json:"staged_servers"` // 当前装载该凭证的运行中 server
-	UsedByPacks    []string          `json:"used_by_packs"`  // requires_credentials 引用该类型的领域包
-	Scope          string            `json:"scope,omitempty"`  // 作用域三档（批次九十四）：global|team|user
+	StagedServers  []string          `json:"staged_servers"`  // 当前装载该凭证的运行中 server
+	UsedByPacks    []string          `json:"used_by_packs"`   // requires_credentials 引用该类型的领域包
+	Scope          string            `json:"scope,omitempty"` // 作用域三档（批次九十四）：global|team|user
 	TeamID         string            `json:"team_id,omitempty"`
 	Creator        string            `json:"creator,omitempty"`
 }

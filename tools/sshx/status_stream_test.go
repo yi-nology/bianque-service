@@ -14,7 +14,7 @@ import (
 func TestBatchLocalStatusTimeoutKeepsPartial(t *testing.T) {
 	withWarnf(t)
 	withFakes(t, []execStep{
-		{out: "used:1G", advance: 2},                                        // 完成
+		{out: "used:1G", advance: 2},                                       // 完成
 		{out: "partial output", err: context.DeadlineExceeded, advance: 0}, // 超时，部分输出
 	})
 	outs, timedOut := BatchLocalStatus("h", []string{"c1", "c2"}, 10)
@@ -97,7 +97,7 @@ func TestSyncBufZeroValueUncapped(t *testing.T) {
 // TestCapBufferTruncationNotice capBuffer 超界后 String() 流尾补截断提示行。
 func TestCapBufferTruncationNotice(t *testing.T) {
 	b := newCapBuffer(0)
-	chunk := strings.Repeat("y", 512 * 1024)
+	chunk := strings.Repeat("y", 512*1024)
 	for i := 0; i < 3; i++ { // 1.5MB
 		if _, err := b.Write([]byte(chunk)); err != nil {
 			t.Fatal(err)

@@ -331,8 +331,8 @@ func TestApprovedBatchHandler(t *testing.T) {
 	t.Cleanup(func() { execApprovedMultiFn = prev })
 
 	text, isErr := callTool(t, approvedBatchHandler(), map[string]any{
-		"host": "web-1",
-		"commands": []any{"systemctl restart nginx", "systemctl is-active nginx"},
+		"host":        "web-1",
+		"commands":    []any{"systemctl restart nginx", "systemctl is-active nginx"},
 		"approval_id": "a77", "token": tok,
 	})
 	if isErr {
@@ -350,8 +350,8 @@ func TestApprovedBatchHandler(t *testing.T) {
 	// 部分改写后 cmd_hash 不匹配：整批拒绝。
 	resetNonceStore()
 	text2, _ := callTool(t, approvedBatchHandler(), map[string]any{
-		"host": "web-1",
-		"commands": []any{"systemctl restart nginx", "systemctl is-active httpd"},
+		"host":        "web-1",
+		"commands":    []any{"systemctl restart nginx", "systemctl is-active httpd"},
 		"approval_id": "a77", "token": tok,
 	})
 	if !strings.Contains(text2, "cmd_hash mismatch") {

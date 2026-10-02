@@ -439,7 +439,7 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v Viewer) ([]
 
 // SetSessionTeam 会话挂团队（批次九十四）：属主或 admin 可挂；非 admin 须为团队成员；
 // 团队须存在。空 teamSlug=摘除（回既有归属语义）。机创会话（告警/自动化/链）不挂团队
-//——团队语义只对人为创建的会话成立。
+// ——团队语义只对人为创建的会话成立。
 func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug string, v Viewer) error {
 	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
 		return err

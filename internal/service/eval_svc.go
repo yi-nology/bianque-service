@@ -313,6 +313,12 @@ func (s *EvalSvc) waitTerminalPoll(ctx context.Context, sessionID string) (*mode
 		switch cur.Status {
 		case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
 			return cur, nil
+		case model.SessionWaitingApproval:
+			// 回放完成口径（非终态）：评测对象是路由/链路形态而非治理执行——处方类
+			// 产出挂 waiting_approval 无人可批，等下去只会烧满 15 分钟超时（e2e A96
+			// 四红实弹：mock 方案夹具的 incident 案例即此形态）。视为回放完成，原样
+			// 返回（结果行 status 忠实记录 waiting_approval，人工可判）。
+			return cur, nil
 		}
 		if time.Now().After(deadline) {
 			return &model.Session{SessionID: sessionID, Status: model.SessionTimedOut}, nil

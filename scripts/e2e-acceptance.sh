@@ -725,7 +725,14 @@ print(d['status'], d['done'])" 2>/dev/null)
   sleep 1
 done
 A96_CMP=$(curl -s -m 5 -H "${A96_AH}" "$BASE/api/v1/evals/runs/${A96_RID2}")
-echo "${A96_CMP}" | grep -q '"route_hits":2' && pass "A96 二跑路由命中 2（golden 宽口径回填）" || fail "A96 二跑判分异常: $(echo "$A96_CMP" | head -c 200)"
+# 二跑判分口径对齐夹具（106c26c 改显式 expect_routes 后的断言漂移）：case-hit 命中
+# （宽口径）+case-bare 无期望不计分 → route_hits 恒 1；首跑「路由判分两态」断言已覆盖
+# 命中/未中语义，二跑验 run 级收敛与判分复现一致性（python 解析，对键序/空白免疫）。
+printf '%s' "${A96_CMP}" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['data']['run']
+sys.exit(0 if (d['status']=='succeeded' and d['route_hits']==1 and d['done']==2) else 1)" \
+  && pass "A96 二跑判分与首跑一致（succeeded 2/2，hits=1）" || fail "A96 二跑判分异常: $(echo "$A96_CMP" | head -c 200)"
 
 rm -rf "$E2E_DATA"/p11-bundle "$E2E_DATA"/p11-bad "$E2E_EXPERTS"/_trash/demo-e2e-*
 pass "P11 夹具清理完成"
@@ -1971,14 +1978,19 @@ export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
 
 # ══════ A95：MCP Server 形态（批次九十六，G6；本地实例 8973+MCP 独立口 8976，缺省硬关/token 鉴权）══════
 say "A95 MCP Server：拒启负例+tools/list+create→status→get 全链+无 token 401（实例 8973）"
-pkill -f "$E2E_BIN -env local" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true; sleep 1
-mkdir -p "${ROOT}/data-e2e-8973"
+# 段首只清本段残留（bianque-a95-mcp 独立名）——禁 pkill 主实例命令行形态
+#（aa7334e 只修了段尾：段首 `pkill -f "$E2E_BIN -env local"` 一进段就杀掉主实例，
+# 段尾 kill_port 8973 后主实例已死无人重启，CH 段起全线打死端口——8951 隔离轮
+# 66 红实弹定案）。实例以 cp 出的独立二进制名启动，段尾 pkill 精确命中。
+pkill -f "bianque-a95-mcp" 2>/dev/null || true; kill_port 8973 || true; kill_port 8976 || true; sleep 1
+mkdir -p "${ROOT}/data-e2e-8973" bin
 export BQ_SERVER_PORT=8973
 export BQ_SQLITE_PATH="${ROOT}/data-e2e-8973/bianque.db"
 export BQ_MCP_SERVER_ENABLED=1
 export BQ_MCP_SERVER_TOKEN=a95-mcp-token
 export BQ_MCP_SERVER_ADDR=127.0.0.1:8976
-("./$E2E_BIN" -env local > /tmp/bianque-e2e-a95.log 2>&1 &)
+cp "./$E2E_BIN" ./bin/bianque-a95-mcp
+("./bin/bianque-a95-mcp" -env local > /tmp/bianque-e2e-a95.log 2>&1 &)
 unset BQ_SERVER_PORT BQ_MCP_SERVER_TOKEN
 A95_BASE="http://127.0.0.1:8973"
 wait_health "${A95_BASE}" 20 && pass "A95 MCP 实例健康" || fail "A95 实例未起"

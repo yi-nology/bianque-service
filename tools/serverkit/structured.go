@@ -10,11 +10,19 @@ import (
 	"encoding/json"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"git.enjoye.top/enjoydream/bianque/tools/result"
 )
 
+// Structured 载荷直出的规范双写（result.Marshal 单源序列化，字节与历史
+// NewToolResultText(result.Marshal(payload)) 完全一致）。
+func Structured(payload any) *mcp.CallToolResult {
+	return StructuredRawResult(result.Marshal(payload))
+}
+
 // StructuredRawResult 已序列化内层信封（result.Marshal 产物）的双写 CallToolResult。
-// terminalx/askops 的返回点全部经序列化助手（result.OK/Err/ConfirmationRequired、
-// errText/marshalStr），统一走本形态。
+// 预序列化路径（getJSON/mustJSON/各 server 序列化助手）统一走本形态——保持各自
+// 原有序列化字节，只补 structuredContent 通道。
 func StructuredRawResult(raw string) *mcp.CallToolResult {
 	b := []byte(raw)
 	return &mcp.CallToolResult{

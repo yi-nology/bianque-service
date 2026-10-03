@@ -38,7 +38,6 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
@@ -329,13 +328,13 @@ func retrieveHandler() server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return mcp.NewToolResultText(result.Marshal(payload)), nil
+		return serverkit.Structured(payload), nil
 	}
 }
 
 // healthHandler health：无入参、纯内存、恒成功。
 func healthHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return mcp.NewToolResultText(result.Marshal(health())), nil
+		return serverkit.Structured(health()), nil
 	}
 }

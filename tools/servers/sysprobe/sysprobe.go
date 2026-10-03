@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 
@@ -524,7 +523,7 @@ func Register(r *serverkit.Registrar) {
 		for _, a := range analyzers {
 			items = append(items, item{ID: a.ID, Group: a.Group, Title: a.Title, Platform: a.Platform})
 		}
-		return mcp.NewToolResultText(result.Marshal(map[string]any{"analyzers": items, "groups": Groups()})), nil
+		return serverkit.Structured(map[string]any{"analyzers": items, "groups": Groups()}), nil
 	})
 
 	r.Add(mcp.NewTool("run_analyzers",
@@ -541,19 +540,19 @@ func Register(r *serverkit.Registrar) {
 		groups := stringSlice(req, "groups")
 		ids := stringSlice(req, "analyzers")
 		if len(groups) > 0 && len(ids) > 0 {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": "groups 与 analyzers 二选一"})), nil
+			return serverkit.Structured(map[string]string{"error": "groups 与 analyzers 二选一"}), nil
 		}
 		list, err := selectAnalyzers(groups, ids)
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		if mode := mockMode(); mode != "" {
-			return mcp.NewToolResultText(result.Marshal(mockRun(host, list, mode))), nil
+			return serverkit.Structured(mockRun(host, list, mode)), nil
 		}
 		if err := checkHostF(host); err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return mcp.NewToolResultText(result.Marshal(runAnalyzers(host, list))), nil
+		return serverkit.Structured(runAnalyzers(host, list)), nil
 	})
 }
 

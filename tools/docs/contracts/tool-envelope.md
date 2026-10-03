@@ -20,7 +20,11 @@
 - `shell_execute`（terminalx）→ `SchemaShellExec`（anyOf 三形态）。
 - `probe_host`（askops）→ `SchemaProbeHost`（四分支同键面 local/reachable/reason/host）。
 
-其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张）。
+其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张——schema 必须逐工具对拍载荷后加，防声明与实现脱节）。
+
+### 落地范围与禁用形态（批次一百零九起）
+
+`tools/` 全部 server（askops/terminalx/scriptx/securityx/kbx/datasources/sysprobe/upgradeassessor/a2ax）与 bianque `internal/mcpserver` 的**全部**工具返回点已收口 `serverkit.Structured`（载荷直出）或 `serverkit.StructuredRawResult`（预序列化直通）。直接构造 `mcp.NewToolResultText` 属禁用形态——新代码一律走 serverkit 双写入口；评审与自查锚点即全仓 grep `NewToolResultText`（仅本契约文档与 serverkit 实现应命中）。`isError=true` 的传输层错误（`NewToolResultError`）不受此约束（协议错误无业务载荷）。
 
 ## 三形态（terminal 系定义）
 

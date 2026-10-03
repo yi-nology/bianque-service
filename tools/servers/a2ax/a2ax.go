@@ -221,7 +221,7 @@ func cardHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		out, _ := json.MarshalIndent(card, "", "  ")
-		return mcp.NewToolResultText(string(out)), nil
+		return serverkit.StructuredRawResult(string(out)), nil
 	}
 }
 
@@ -240,6 +240,6 @@ func taskHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		out, _ := json.MarshalIndent(res, "", "  ")
-		return mcp.NewToolResultText(string(out)), nil
+		return serverkit.StructuredRawResult(string(out)), nil
 	}
 }

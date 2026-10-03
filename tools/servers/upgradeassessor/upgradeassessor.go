@@ -137,9 +137,9 @@ func Register(r *serverkit.Registrar) {
 		}
 		inv, err := runSelected(host, hardwareCmds)
 		if err != nil {
-			return mcp.NewToolResultText(invError(err)), nil
+			return serverkit.StructuredRawResult(invError(err)), nil
 		}
-		return mcp.NewToolResultText(invResult(inv)), nil
+		return serverkit.StructuredRawResult(invResult(inv)), nil
 	})
 
 	r.Add(mcp.NewTool("get_system_inventory",
@@ -155,9 +155,9 @@ func Register(r *serverkit.Registrar) {
 		}
 		inv, err := runSelected(host, systemCmds)
 		if err != nil {
-			return mcp.NewToolResultText(invError(err)), nil
+			return serverkit.StructuredRawResult(invError(err)), nil
 		}
-		return mcp.NewToolResultText(invResult(deriveSystemType(inv))), nil
+		return serverkit.StructuredRawResult(invResult(deriveSystemType(inv))), nil
 	})
 
 	r.Add(mcp.NewTool("get_network_inventory",
@@ -173,9 +173,9 @@ func Register(r *serverkit.Registrar) {
 		}
 		inv, err := runSelected(host, networkCmds)
 		if err != nil {
-			return mcp.NewToolResultText(invError(err)), nil
+			return serverkit.StructuredRawResult(invError(err)), nil
 		}
-		return mcp.NewToolResultText(invResult(inv)), nil
+		return serverkit.StructuredRawResult(invResult(inv)), nil
 	})
 
 	r.Add(mcp.NewTool("get_security_inventory",
@@ -191,8 +191,8 @@ func Register(r *serverkit.Registrar) {
 		}
 		inv, err := runSelected(host, securityCmds)
 		if err != nil {
-			return mcp.NewToolResultText(invError(err)), nil
+			return serverkit.StructuredRawResult(invError(err)), nil
 		}
-		return mcp.NewToolResultText(invResult(inv)), nil
+		return serverkit.StructuredRawResult(invResult(inv)), nil
 	})
 }

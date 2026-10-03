@@ -183,17 +183,17 @@ func makePromHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		expr, err := req.RequireString("expr")
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		q := "?query=" + queryEscape(expr)
 		if tm := req.GetString("time", ""); tm != "" {
 			q += "&time=" + queryEscape(tm)
 		}
-		return mcp.NewToolResultText(getJSON(ctx, cfg.Datasources.Prometheus, "/api/v1/query"+q)), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, cfg.Datasources.Prometheus, "/api/v1/query"+q)), nil
 	}
 }
 
@@ -201,9 +201,9 @@ func makeAMHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return mcp.NewToolResultText(getJSON(ctx, cfg.Datasources.Alertmanager, "/api/v2/alerts")), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, cfg.Datasources.Alertmanager, "/api/v2/alerts")), nil
 	}
 }
 
@@ -215,9 +215,9 @@ func makeNMSHandler() server.ToolHandlerFunc {
 		}
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return mcp.NewToolResultText(getJSON(ctx, cfg.Datasources.Nightingale, "/api/n9e/v1/alert-cur-events?status="+queryEscape(status))), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, cfg.Datasources.Nightingale, "/api/n9e/v1/alert-cur-events?status="+queryEscape(status))), nil
 	}
 }
 
@@ -226,11 +226,11 @@ func makeLokiHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		query, err := req.RequireString("query")
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		d := time.Hour
 		if s := strings.TrimSpace(req.GetString("since", "")); s != "" {
@@ -242,7 +242,7 @@ func makeLokiHandler() server.ToolHandlerFunc {
 		q := fmt.Sprintf("?query=%s&limit=%d&start=%d&end=%d",
 			queryEscape(query), clampLimit(req.GetInt("limit", 100), 1000, 100),
 			now.Add(-d).UnixNano(), now.UnixNano())
-		return mcp.NewToolResultText(getJSON(ctx, cfg.Datasources.Loki, "/loki/api/v1/query_range"+q)), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, cfg.Datasources.Loki, "/loki/api/v1/query_range"+q)), nil
 	}
 }
 
@@ -250,9 +250,9 @@ func makeLokiLabelsHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return mcp.NewToolResultText(getJSON(ctx, cfg.Datasources.Loki, "/loki/api/v1/labels")), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, cfg.Datasources.Loki, "/loki/api/v1/labels")), nil
 	}
 }
 
@@ -262,11 +262,11 @@ func makeESHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		q, err := req.RequireString("q")
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		index := strings.Trim(strings.ReplaceAll(strings.TrimSpace(req.GetString("index", "")), "..", ""), "/")
 		if index == "" {
@@ -276,7 +276,7 @@ func makeESHandler() server.ToolHandlerFunc {
 		if sort := strings.TrimSpace(req.GetString("sort", "")); sort != "" {
 			path += "&sort=" + queryEscape(sort)
 		}
-		return mcp.NewToolResultText(getJSON(ctx, cfg.Datasources.Elastic, path)), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, cfg.Datasources.Elastic, path)), nil
 	}
 }
 
@@ -326,13 +326,13 @@ func makeN8nWorkflowsHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		q := fmt.Sprintf("?limit=%d", clampLimit(req.GetInt("limit", 50), 100, 50))
 		if tag := strings.TrimSpace(req.GetString("tag", "")); tag != "" {
 			q += "&tag=" + queryEscape(tag)
 		}
-		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows"+q)), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows"+q)), nil
 	}
 }
 
@@ -340,13 +340,13 @@ func makeN8nWorkflowHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, err := req.RequireString("id")
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows/"+pathID(id))), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows/"+pathID(id))), nil
 	}
 }
 
@@ -354,7 +354,7 @@ func makeN8nExecutionsHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		q := fmt.Sprintf("?limit=%d", clampLimit(req.GetInt("limit", 20), 100, 20))
 		if st := strings.TrimSpace(req.GetString("status", "")); st != "" {
@@ -363,7 +363,7 @@ func makeN8nExecutionsHandler() server.ToolHandlerFunc {
 		if wid := strings.TrimSpace(req.GetString("workflow_id", "")); wid != "" {
 			q += "&workflowId=" + queryEscape(wid)
 		}
-		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/executions"+q)), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), "/api/v1/executions"+q)), nil
 	}
 }
 
@@ -371,13 +371,13 @@ func makeN8nExecutionHandler() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, err := req.RequireString("id")
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
 		cfg, err := loadConfig()
 		if err != nil {
-			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/executions/"+pathID(id))), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), "/api/v1/executions/"+pathID(id))), nil
 	}
 }
 

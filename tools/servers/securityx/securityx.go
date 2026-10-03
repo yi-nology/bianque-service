@@ -4,7 +4,7 @@
 // 工具描述 = security-assistant/server.py 各 @mcp.tool docstring 首行逐字；
 // schema 形态对齐 FastMCP（required 集 = 无默认值参数——host 全工具必填，
 // path/grep_file 另加 keyword）。业务错误一律以 SOK/SError/SFail 信封
-// （validate.go）经 NewToolResultText 返回、isError=false；仅 host/path/
+// （validate.go）经 text()=serverkit 双写返回、isError=false；仅 host/path/
 // keyword 缺失这类 schema 违约走 isError。
 //
 // security_inspection 复用进程内 collect payload 函数（不经 MCP 自调用），
@@ -38,7 +38,7 @@ func optInt(req mcp.CallToolRequest, key string) (int, bool) {
 }
 
 // text 载荷响应。
-func text(s string) *mcp.CallToolResult { return mcp.NewToolResultText(s) }
+func text(s string) *mcp.CallToolResult { return serverkit.StructuredRawResult(s) }
 
 // ---- 十二工具 handler（参数提取 → payload 构建函数）----
 

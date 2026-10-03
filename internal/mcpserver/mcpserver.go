@@ -29,6 +29,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
 // Version MCP serverInfo.version（随包 API 面；工具集变更时递增）。
@@ -153,7 +154,7 @@ func (s *Server) toolListSessions(ctx context.Context, req mcp.CallToolRequest) 
 	}
 	rows, err := s.sessions.ListSummaries(ctx, limit, machineViewer())
 	if err != nil {
-		return mcp.NewToolResultText(fmt.Sprintf(`{"error":%q}`, err.Error())), nil
+		return serverkit.StructuredRawResult(fmt.Sprintf(`{"error":%q}`, err.Error())), nil
 	}
 	type row struct {
 		SessionID string `json:"session_id"`
@@ -166,7 +167,7 @@ func (s *Server) toolListSessions(ctx context.Context, req mcp.CallToolRequest) 
 	for _, r := range rows {
 		out = append(out, row{r.SessionID, r.Status, r.Title, r.Host, r.UpdatedAt.Format(time.RFC3339)})
 	}
-	return mcp.NewToolResultText(mustJSON(out)), nil
+	return serverkit.StructuredRawResult(mustJSON(out)), nil
 }
 
 func (s *Server) toolGetSession(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -188,7 +189,7 @@ func (s *Server) toolGetSession(ctx context.Context, req mcp.CallToolRequest) (*
 		"title": sess.Title, "host": sess.Host, "creator": sess.Creator,
 		"final_report": report, "report_truncated": truncated,
 	}
-	return mcp.NewToolResultText(mustJSON(out)), nil
+	return serverkit.StructuredRawResult(mustJSON(out)), nil
 }
 
 func (s *Server) toolCreateSession(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -208,7 +209,7 @@ func (s *Server) toolCreateSession(ctx context.Context, req mcp.CallToolRequest)
 	if err != nil {
 		return textErr(err), nil
 	}
-	return mcp.NewToolResultText(mustJSON(map[string]string{
+	return serverkit.StructuredRawResult(mustJSON(map[string]string{
 		"session_id": sess.SessionID, "case_id": sess.CaseID, "status": sess.Status,
 	})), nil
 }
@@ -226,7 +227,7 @@ func (s *Server) toolAppendInput(ctx context.Context, req mcp.CallToolRequest) (
 	if err != nil {
 		return textErr(err), nil
 	}
-	return mcp.NewToolResultText(mustJSON(map[string]string{
+	return serverkit.StructuredRawResult(mustJSON(map[string]string{
 		"session_id": sess.SessionID, "status": sess.Status,
 	})), nil
 }
@@ -240,7 +241,7 @@ func (s *Server) toolRunStatus(ctx context.Context, req mcp.CallToolRequest) (*m
 	if err != nil {
 		return textErr(err), nil
 	}
-	return mcp.NewToolResultText(mustJSON(map[string]any{
+	return serverkit.StructuredRawResult(mustJSON(map[string]any{
 		"session_id": sess.SessionID, "status": sess.Status,
 		"current_step": sess.CurrentStep, "title": sess.Title,
 	})), nil
@@ -252,25 +253,25 @@ func (s *Server) toolSearchMemory(ctx context.Context, req mcp.CallToolRequest) 
 		return textErr(err), nil
 	}
 	if s.memory == nil {
-		return mcp.NewToolResultText(`{"error":"记忆面未装配"}`), nil
+		return serverkit.StructuredRawResult(`{"error":"记忆面未装配"}`), nil
 	}
 	// 复用 memory_search 工具闭包（同一检索/排序/预算语义，单一事实源）。
 	args := fmt.Sprintf(`{"query":%q,"subject":%q}`, query, strings.TrimSpace(req.GetString("subject", "")))
 	invokable, iok := s.memory.SearchTool().(tool.InvokableTool)
 	if !iok {
-		return mcp.NewToolResultText(`{"error":"memory_search 不可调用"}`), nil
+		return serverkit.StructuredRawResult(`{"error":"memory_search 不可调用"}`), nil
 	}
 	out, err := invokable.InvokableRun(ctx, args)
 	if err != nil {
 		return textErr(err), nil
 	}
-	return mcp.NewToolResultText(out), nil
+	return serverkit.StructuredRawResult(out), nil
 }
 
 // ── 小助手 ──
 
 func textErr(err error) *mcp.CallToolResult {
-	return mcp.NewToolResultText(fmt.Sprintf(`{"error":%q}`, err.Error()))
+	return serverkit.StructuredRawResult(fmt.Sprintf(`{"error":%q}`, err.Error()))
 }
 
 func mustJSON(v any) string {

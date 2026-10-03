@@ -347,7 +347,7 @@ func systemEnvHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := sshx.CheckHost(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
 		}
 		cmds := make([]string, len(envCmds))
 		for i, e := range envCmds {
@@ -355,13 +355,13 @@ func systemEnvHandler() server.ToolHandlerFunc {
 		}
 		outs, err := execBatchFn(host, cmds, 0)
 		if err != nil {
-			return mcp.NewToolResultText(errText(err.Error())), nil
+			return serverkit.StructuredRawResult(errText(err.Error())), nil
 		}
 		d := make(map[string]string, len(envCmds))
 		for i := 0; i < min(len(envCmds), len(outs)); i++ {
 			d[envCmds[i].Key] = outs[i]
 		}
-		return mcp.NewToolResultText(marshalStr(buildEnvPayload(d))), nil
+		return serverkit.StructuredRawResult(marshalStr(buildEnvPayload(d))), nil
 	}
 }
 
@@ -379,14 +379,14 @@ func readFilesHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := sshx.CheckHost(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
 		}
 		// Python `if not paths or not isinstance(paths, list)`：缺失/空/非列表
 		// 统一回 {"error": "paths 为空"}。
 		raw := req.GetArguments()["paths"]
 		paths, ok := raw.([]any)
 		if !ok || len(paths) == 0 {
-			return mcp.NewToolResultText(errText("paths 为空")), nil
+			return serverkit.StructuredRawResult(errText("paths 为空")), nil
 		}
 		cmds := make([]string, 0, len(paths))
 		idxMap := make([]int, 0, len(paths))
@@ -411,7 +411,7 @@ func readFilesHandler() server.ToolHandlerFunc {
 			capBytes := int64(readFileCap)*int64(len(cmds)) + 64*1024
 			outs, err := execBatchFn(host, cmds, capBytes)
 			if err != nil {
-				return mcp.NewToolResultText(errText(err.Error())), nil
+				return serverkit.StructuredRawResult(errText(err.Error())), nil
 			}
 			for j, i := range idxMap {
 				out := ""
@@ -429,6 +429,6 @@ func readFilesHandler() server.ToolHandlerFunc {
 				files = append(files, r)
 			}
 		}
-		return mcp.NewToolResultText(marshalStr(filesPayload{Files: files})), nil
+		return serverkit.StructuredRawResult(marshalStr(filesPayload{Files: files})), nil
 	}
 }

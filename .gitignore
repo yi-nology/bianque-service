@@ -56,4 +56,7 @@ etc/config-local.yaml.bak-markettool-*
 scripts/eval-golden/out/
 
 # 本地构建产物（devtools/工具二进制）
-/mcpcall/evalgolden/archcheck/bq-kbclean
+/mcpcall
+/evalgolden
+/archcheck
+/bq-kbclean

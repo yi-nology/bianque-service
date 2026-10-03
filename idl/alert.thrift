@@ -18,3 +18,57 @@ struct AlertWebhookView {
     2: bool deduped                (api.json="deduped")   // true=同指纹+starts_at 已建会话，复用未重开
     3: bool merged                 (api.json="merged")    // true=命中风暴合并窗口，注入既有会话
 }
+
+// ── 告警→链/团队路由规则（批次一百一十二 DB 化管理面）：conf chain_routes 降级一次性
+// 幂等 seed（origin=conf），控制台单源增删改启停；命中路由的 team_id 决定告警产出
+// 会话团队归属（入口挂团收官）；chain 空=纯挂团路由。写面守卫同入口平面（admin 全局/
+// 成员本队）。──
+
+struct AlertRouteView {
+    1: i64 id                    (api.json="id")
+    2: string name               (api.json="name")
+    3: string severity           (api.json="severity")     // 空=任意档
+    4: string source             (api.json="source")       // 空=任意源
+    5: string labels             (api.json="labels")       // JSON map 全键值命中
+    6: string chain              (api.json="chain")        // 空=纯挂团路由
+    7: string team_id            (api.json="team_id")      // 命中路由的产出会话归属团队
+    8: bool enabled              (api.json="enabled")
+    9: string origin             (api.json="origin")       // conf|user
+    10: string created_by        (api.json="created_by")
+    11: string created_at        (api.json="created_at")
+    12: string updated_at        (api.json="updated_at")
+}
+
+struct AlertRouteList {
+    1: list<AlertRouteView> items (api.json="items")
+}
+
+struct AlertRouteSaveReq {
+    1: string name               (api.json="name")
+    2: string severity           (api.json="severity")
+    3: string source             (api.json="source")
+    4: string labels             (api.json="labels")
+    5: string chain              (api.json="chain")
+    6: string team_id            (api.json="team_id")      // 空=全局（仅 admin）
+    7: optional bool enabled     (api.json="enabled")
+}
+
+struct AlertRouteUpdateReq {
+    1: required i64 id           (api.path="id")
+    2: string name               (api.json="name")
+    3: string severity           (api.json="severity")
+    4: string source             (api.json="source")
+    5: string labels             (api.json="labels")
+    6: string chain              (api.json="chain")
+    7: string team_id            (api.json="team_id")      // 空=改回全局（仅 admin 可为）
+    8: optional bool enabled     (api.json="enabled")
+}
+
+struct AlertRouteIDReq {
+    1: required i64 id           (api.path="id")
+}
+
+struct AlertRouteEnabledReq {
+    1: required i64 id           (api.path="id")
+    2: required bool enabled     (api.json="enabled")
+}

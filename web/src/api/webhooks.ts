@@ -20,6 +20,7 @@ export interface WebhookSource {
   rate_per_min: number;
   enabled: boolean;
   secret?: string; // 仅创建/重置响应非空
+  team_id?: string; // 团队作用域（批次一百一十二；空=全局）
   created_at?: string;
   updated_at?: string;
 }
@@ -35,6 +36,7 @@ export interface WebhookSourceInput {
   signature_required?: boolean;
   rate_per_min?: number;
   enabled?: boolean;
+  team_id?: string; // 团队作用域（批次一百一十二；空=全局仅 admin）
 }
 
 export interface WebhookEvent {
@@ -69,4 +71,52 @@ export function resetWebhookSecret(name: string): Promise<{ name: string; secret
 
 export function listWebhookEvents(name: string, limit = 50): Promise<{ items: WebhookEvent[] }> {
   return get(`${BASE}/webhook-sources/${encodeURIComponent(name)}/events?limit=${limit}`);
+}
+
+// ─── 告警路由规则（批次一百一十二 DB 化管理面）：命中路由的 team_id 决定告警产出
+// 会话团队归属；chain 空=纯挂团路由。──
+
+export interface AlertRoute {
+  id: number;
+  name?: string;
+  severity?: string;
+  source?: string;
+  labels?: string; // JSON map 字符串
+  chain?: string; // 空=纯挂团路由
+  team_id?: string;
+  enabled: boolean;
+  origin: string; // conf|user
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AlertRouteInput {
+  name?: string;
+  severity?: string;
+  source?: string;
+  labels?: string;
+  chain?: string;
+  team_id?: string;
+  enabled?: boolean;
+}
+
+export function listAlertRoutes(): Promise<{ items?: AlertRoute[] }> {
+  return get(`${BASE}/alert-routes`);
+}
+
+export function createAlertRoute(input: AlertRouteInput): Promise<AlertRoute> {
+  return post(`${BASE}/alert-routes`, input);
+}
+
+export function updateAlertRoute(id: number, input: AlertRouteInput): Promise<AlertRoute> {
+  return post(`${BASE}/alert-routes/${id}/update`, input);
+}
+
+export function setAlertRouteEnabled(id: number, enabled: boolean): Promise<AlertRoute> {
+  return post(`${BASE}/alert-routes/${id}/enabled`, { id, enabled });
+}
+
+export function deleteAlertRoute(id: number): Promise<void> {
+  return post(`${BASE}/alert-routes/${id}/delete`, { id });
 }

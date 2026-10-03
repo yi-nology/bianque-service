@@ -22,6 +22,15 @@ func Register(r *server.Hertz) {
 		{
 			_v1 := _api.Group("/v1", _v1Mw()...)
 			_v1.GET("/access-logs", append(_listaccesslogsMw(), bianque.ListAccessLogs)...)
+			_v1.GET("/alert-routes", append(_listalertroutesMw(), bianque.ListAlertRoutes)...)
+			_alert_routes := _v1.Group("/alert-routes", _alert_routesMw()...)
+			{
+				_id := _alert_routes.Group("/:id", _idMw()...)
+				_id.POST("/delete", append(_deletealertrouteMw(), bianque.DeleteAlertRoute)...)
+				_id.POST("/enabled", append(_setalertrouteenabledMw(), bianque.SetAlertRouteEnabled)...)
+				_id.POST("/update", append(_updatealertrouteMw(), bianque.UpdateAlertRoute)...)
+			}
+			_v1.POST("/alert-routes", append(_createalertrouteMw(), bianque.CreateAlertRoute)...)
 			_v1.GET("/approvals", append(_listapprovalsMw(), bianque.ListApprovals)...)
 			_approvals := _v1.Group("/approvals", _approvalsMw()...)
 			{
@@ -198,8 +207,8 @@ func Register(r *server.Hertz) {
 				_evals.GET("/runs", append(_listevalrunsMw(), bianque.ListEvalRuns)...)
 				_runs := _evals.Group("/runs", _runsMw()...)
 				_runs.GET("/:id", append(_getevalrunMw(), bianque.GetEvalRun)...)
-				_id := _runs.Group("/:id", _idMw()...)
-				_id.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
+				_id0 := _runs.Group("/:id", _id0Mw()...)
+				_id0.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
 				_evals.POST("/runs", append(_createevalrunMw(), bianque.CreateEvalRun)...)
 				_evals.GET("/sets", append(_listevalsetsMw(), bianque.ListEvalSets)...)
 				_evals.POST("/sets", append(_createevalsetMw(), bianque.CreateEvalSet)...)
@@ -249,9 +258,9 @@ func Register(r *server.Hertz) {
 				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
 				_atoms := _memory.Group("/atoms", _atomsMw()...)
 				{
-					_id0 := _atoms.Group("/:id", _id0Mw()...)
-					_id0.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
-					_id0.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
+					_id1 := _atoms.Group("/:id", _id1Mw()...)
+					_id1.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
+					_id1.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
 				}
 				_memory.POST("/atoms", append(_creatememoryatomMw(), bianque.CreateMemoryAtom)...)
 				_memory.GET("/subjects", append(_listmemorysubjectsMw(), bianque.ListMemorySubjects)...)

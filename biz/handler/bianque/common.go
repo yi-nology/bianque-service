@@ -48,6 +48,7 @@ type Deps struct {
 	Memory        *service.MemorySvc       // 分层记忆平面（批次八十：事实卡管理/召回/memory_search）
 	IM            *service.ImSvc           // IM 入站通道平面（批次八十二：通道状态/绑定/回环）
 	TicketSources *service.TicketSourceSvc // 工单双向取单（批次一百零二：取单源 CRUD/启停）
+	AlertRoutes   *service.AlertRouteSvc   // 告警路由规则（批次一百一十二 DB 化：守卫/seed/匹配单源）
 	Plugins       *service.PluginSvc       // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
 	Files         *service.AttachmentSvc   // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
 	Webhooks      *service.WebhookSvc      // 通用 webhook 事件源（批次八十四：接入管道+源 CRUD，spec §3）

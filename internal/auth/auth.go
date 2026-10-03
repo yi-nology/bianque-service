@@ -38,14 +38,17 @@ const (
 // /favicon.ico：浏览器隐式请求不带 JWT，401 只会在控制台刷噪音（控制台 HTML 未引用图标）。
 // /api/v1/alerts/webhook：自带凭据的机器面（Bearer webhook_token，handler 常量时间比对），
 // Alertmanager 不会带 JWT——auth.enabled 下若不豁免，A2 告警面被 JWT 中间件整体 401。
+// /api/v1/hooks/：同款自带凭据机器面（批次八十四事件源 Bearer 源密钥/HMAC 签名，handler
+// 恒时比对）——豁免缺席使 authn 部署上事件源整体 401 不可达（批次一百一十二 A94d 实弹
+// 抓出：A87 起存量，e2e 主实例 authn 关故从未显形）。
 // /api/v1/auth/login|register：登录/注册本身即获取身份的入口（豁免防鸡生蛋）。
 // /api/v1/shares/：只读分享 resolve 以 URL token 为凭据（匿名查看者的授权即 token 本身）。
 // /api/v1/mcp/oauth/callback：IdP 302 回调落点是裸 GET 不带 Bearer（批次五十六 C）——
 // CSRF 防护由 state 对账承担（单次+5min TTL+服务端持有 PKCE verifier），token 交换
 // 需服务端凭据，匿名可见不构成风险。
 var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics", "/favicon.ico",
-	"/api/v1/alerts/webhook", "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/shares/",
-	"/api/v1/mcp/oauth/callback", "/api/v1/auth/oidc/"}
+	"/api/v1/alerts/webhook", "/api/v1/hooks/", "/api/v1/auth/login", "/api/v1/auth/register",
+	"/api/v1/shares/", "/api/v1/mcp/oauth/callback", "/api/v1/auth/oidc/"}
 
 // Config 鉴权配置。
 type Config struct {

@@ -74,6 +74,7 @@ type WebhookSvc struct {
 	db        *gorm.DB
 	sessions  *SessionSvc
 	memory    *MemorySvc // sink=memory 沉淀面（SetMemory 注入；nil 时该类源报 error 留痕）
+	teams     *TeamSvc   // 团队域（批次一百一十二入口平面团队化收官；可 nil=退化 global 语义）
 	rlMu      sync.Mutex
 	rlWindows map[string]*srcWindow // 每源滑动窗口（ekit ratelimit；limit 配置变更即重建）
 }
@@ -91,6 +92,9 @@ func NewWebhookSvc(db *gorm.DB, sessions *SessionSvc) *WebhookSvc {
 
 // SetMemory 注入记忆面（sink=memory 沉淀用；批次九十一）。
 func (s *WebhookSvc) SetMemory(m *MemorySvc) { s.memory = m }
+
+// SetTeams 注入团队域（批次一百一十二；组合根装配）。
+func (s *WebhookSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // IngestResult 接入结果（filtered 也是成功送达——HTTP 200 由 handler 判 Accepted 定形态）。
 type IngestResult struct {
@@ -175,6 +179,12 @@ func (s *WebhookSvc) Ingest(ctx context.Context, name, bearer, whToken, signatur
 	if err != nil {
 		s.record(ctx, name, whRejError, "", snap)
 		return nil, err
+	}
+	// 产出会话随源落团（批次一百一十二入口平面收官）：best-effort，留痕不炸主流程。
+	if src.TeamID != "" {
+		if terr := repo.SetSessionTeamID(ctx, s.db, sess.SessionID, src.TeamID); terr != nil {
+			fmt.Printf("[webhook] 源 %s 产出会话 %s 落团队 %s 失败: %v\n", name, sess.SessionID, src.TeamID, terr)
+		}
 	}
 	s.record(ctx, name, "", sess.SessionID, snap)
 	return &IngestResult{Accepted: true, SessionID: sess.SessionID}, nil
@@ -381,6 +391,7 @@ type WebhookSourceInput struct {
 	RatePerMin        int
 	Enabled           *bool
 	Sink              string // 空=建会话|memory=事件→事实卡候选
+	TeamID            string // 团队作用域（批次一百一十二）：空=全局仅 admin；非空=本队源
 }
 
 // validateSource 源配置校验：slug/entry/filters JSON+op+regex/数值域。返回规整后的 input。
@@ -429,8 +440,16 @@ func validateSource(in WebhookSourceInput) (WebhookSourceInput, error) {
 	return in, nil
 }
 
-// Create 建源：校验 → 专家/链绑定存在性 → 密钥生成（仅本次响应返回）。
-func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput) (*model.WebhookSource, error) {
+// Create 建源（批次一百一十二接 Viewer：admin 任意含全局；成员须挂本队——入口平面
+// 守卫原语同款）。
+func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput, v Viewer) (*model.WebhookSource, error) {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !entryTeamWriteAllowed(v, in.TeamID, mine) {
+		return nil, ekiterrors.NewForbiddenError("全局事件源仅管理员可建；团队源须挂本队")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		return nil, err
+	}
 	in, err := validateSource(in)
 	if err != nil {
 		return nil, err
@@ -450,6 +469,7 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput) (*model.
 		SignatureRequired: in.SignatureRequired != nil && *in.SignatureRequired,
 		RatePerMin:        in.RatePerMin,
 		Enabled:           in.Enabled == nil || *in.Enabled,
+		TeamID:            in.TeamID,
 	}
 	if err := repo.CreateWebhookSource(ctx, s.db, row); err != nil {
 		return nil, err
@@ -457,8 +477,10 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput) (*model.
 	return row, nil
 }
 
-// Update 整对象更新（name/secret 不可变；enabled 显式字段）。
-func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceInput) (*model.WebhookSource, error) {
+// Update 整对象更新（name/secret 不可变；enabled 显式字段）。批次一百一十二接
+// Viewer：非 admin 仅本队源；整对象语义下 in.TeamID 空即回全局——成员操作本队源
+// 传空会被守卫拒（成员不可降级为全局）。
+func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceInput, v Viewer) (*model.WebhookSource, error) {
 	in, err := validateSource(in)
 	if err != nil {
 		return nil, err
@@ -469,6 +491,13 @@ func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceIn
 	}
 	if row == nil {
 		return nil, ekiterrors.NewNotFoundError("事件源不存在")
+	}
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可改该事件源")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		return nil, err
 	}
 	if in.ExpertSlug != "" && in.ExpertSlug != row.ExpertSlug && s.sessions != nil {
 		if err := s.sessions.ValidateExpertSlug(in.ExpertSlug); err != nil {
@@ -484,14 +513,25 @@ func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceIn
 		row.Enabled = *in.Enabled
 	}
 	row.RatePerMin = in.RatePerMin
+	row.TeamID = in.TeamID
 	if err := repo.SaveWebhookSource(ctx, s.db, row); err != nil {
 		return nil, err
 	}
 	return row, nil
 }
 
-// Delete 删源（留痕保留——历史可溯源）。
-func (s *WebhookSvc) Delete(ctx context.Context, name string) (bool, error) {
+// Delete 删源（留痕保留——历史可溯源）。批次一百一十二：非 admin 仅本队源。
+func (s *WebhookSvc) Delete(ctx context.Context, name string, v Viewer) (bool, error) {
+	row, err := repo.GetWebhookSource(ctx, s.db, name)
+	if err != nil {
+		return false, err
+	}
+	if row == nil {
+		return false, ekiterrors.NewNotFoundError("事件源不存在")
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mineTeamsOf(ctx, s.teams, v)) {
+		return false, ekiterrors.NewForbiddenError("仅管理员或本队成员可删该事件源")
+	}
 	n, err := repo.DeleteWebhookSource(ctx, s.db, name)
 	if err != nil {
 		return false, err
@@ -499,14 +539,18 @@ func (s *WebhookSvc) Delete(ctx context.Context, name string) (bool, error) {
 	return n > 0, nil
 }
 
-// ResetSecret 重置密钥（旧密钥立即失效；仅本次响应返回新密钥）。
-func (s *WebhookSvc) ResetSecret(ctx context.Context, name string) (string, error) {
+// ResetSecret 重置密钥（旧密钥立即失效；仅本次响应返回新密钥）。批次一百一十二：
+// 非 admin 仅本队源。
+func (s *WebhookSvc) ResetSecret(ctx context.Context, name string, v Viewer) (string, error) {
 	row, err := repo.GetWebhookSource(ctx, s.db, name)
 	if err != nil {
 		return "", err
 	}
 	if row == nil {
 		return "", ekiterrors.NewNotFoundError("事件源不存在")
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mineTeamsOf(ctx, s.teams, v)) {
+		return "", ekiterrors.NewForbiddenError("仅管理员或本队成员可重置该事件源密钥")
 	}
 	row.Secret = newWebhookSecret()
 	if err := repo.SaveWebhookSource(ctx, s.db, row); err != nil {
@@ -515,9 +559,24 @@ func (s *WebhookSvc) ResetSecret(ctx context.Context, name string) (string, erro
 	return row.Secret, nil
 }
 
-// ListSources 管理列表（secret 不出层——视图由 handler 组装）。
-func (s *WebhookSvc) ListSources(ctx context.Context) ([]model.WebhookSource, error) {
-	return repo.ListWebhookSources(ctx, s.db)
+// ListSources 管理列表（secret 不出层——视图由 handler 组装）。批次一百零六读面
+// 过滤：admin 全量；成员=全局+本队（读面收口由 handler requireLogin）。
+func (s *WebhookSvc) ListSources(ctx context.Context, v Viewer) ([]model.WebhookSource, error) {
+	rows, err := repo.ListWebhookSources(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if v.Admin() {
+		return rows, nil
+	}
+	mine := mineTeamsOf(ctx, s.teams, v)
+	out := make([]model.WebhookSource, 0, len(rows))
+	for _, r := range rows {
+		if r.TeamID == "" || mine[r.TeamID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // ListEvents 最近触发留痕。

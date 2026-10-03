@@ -34,7 +34,7 @@ type AutomationSpecReq struct {
 	PolicyMode *string `thrift:"policy_mode,11,optional" form:"policy_mode" json:"policy_mode,omitempty" query:"policy_mode"`
 	// K8s 集群目标（=kubeconfig 凭证名）；非空时 host 置空（二态互斥）；须为启用中的凭证
 	Cluster string `thrift:"cluster,12" form:"cluster" json:"cluster" query:"cluster"`
-	// 团队作用域（批次一百零五；空=全局仅 admin，非空=成员可管本队、产出落团）
+	// 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
 	TeamID string `thrift:"team_id,13" form:"team_id" json:"team_id" query:"team_id"`
 }
 
@@ -2274,7 +2274,7 @@ type AutomationView struct {
 	PolicyMode string `thrift:"policy_mode,21" form:"policy_mode" json:"policy_mode" query:"policy_mode"`
 	// K8s 集群目标（=kubeconfig 凭证名）；空=主机目标
 	Cluster string `thrift:"cluster,22" form:"cluster" json:"cluster" query:"cluster"`
-	// 团队作用域（批次一百零五；空=全局）
+	// 团队作用域（批次一百零六；空=全局）
 	TeamID string `thrift:"team_id,23" form:"team_id" json:"team_id" query:"team_id"`
 }
 

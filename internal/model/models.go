@@ -799,11 +799,37 @@ type WebhookSource struct {
 	SignatureRequired bool      `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
 	RatePerMin        int       `json:"rate_per_min,omitempty"`                  // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
 	Enabled           bool      `gorm:"default:true" json:"enabled"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	// TeamID 团队作用域（批次一百一十二，入口平面团队化收官）：空=全局仅 admin；
+	// 非空=成员可管本队源，事件产出会话随源落团（成员只读可见）。
+	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (WebhookSource) TableName() string { return "bq_webhook_source" }
+
+// AlertRoute 告警→链/团队路由规则（批次一百一十二 DB 化：conf alert.chain_routes 降级
+// 一次性幂等 seed 源，Origin=conf 留痕——复用 IM 通道 DB 化同套路）。按 id 升序首条
+// 命中（seed 保序）；Severity/Source 空=任意档/任意源；Labels JSON map 全键值命中；
+// Chain 空=纯挂团路由（不改动默认 severity 映射，仅落团）；命中路由的 TeamID 决定
+// 告警产出会话的团队归属（未命中路由=全局机器会话）。表 bq_alert_route。
+type AlertRoute struct {
+	ID        uint64    `json:"id"`
+	Name      string    `gorm:"size:128" json:"name,omitempty"`    // 人读名（管理面展示；可空）
+	Severity  string    `gorm:"size:16" json:"severity,omitempty"` // critical|warning|…（空=任意）
+	Source    string    `gorm:"size:64" json:"source,omitempty"`   // 告警源标识（空=任意）
+	Labels    string    `gorm:"type:text" json:"labels,omitempty"` // JSON map 全键值命中
+	Chain     string    `gorm:"size:128" json:"chain,omitempty"`   // 诊断链 slug（空=不绑链，纯落团路由）
+	// TeamID 团队作用域：命中路由的告警产出会话落该团队（入口挂团语义）。
+	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
+	Enabled   bool      `json:"enabled"`
+	Origin    string    `gorm:"size:16" json:"origin"` // conf|user（conf seed 留痕）
+	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (AlertRoute) TableName() string { return "bq_alert_route" }
 
 // WebhookEvent 事件源触发留痕（管理面「最近触发」数据源；rejection 带原因可溯源）。
 type WebhookEvent struct {

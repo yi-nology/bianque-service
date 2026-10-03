@@ -268,10 +268,11 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 // 单触发）。告警关联降噪+变更关联（批次九十一；窗口 0/名单空=关）。
 func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	bus *eventbus.Bus, sessions *service.SessionSvc, notify *service.Notifier,
-	log logx.Logger) (*service.AutomationSvc, *service.AlertSvc) {
+	log logx.Logger) (*service.AutomationSvc, *service.AlertSvc, *service.AlertRouteSvc) {
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
-	alertSvc.SetChainRoutes(cfg.Alert.ChainRoutes)                                             // 告警→链 conf 路由表（spec §13.2；重启生效）
+	alertRouteSvc := service.NewAlertRouteSvc(db, bus)
+	alertRouteSvc.SyncFromConf(context.Background(), cfg.Alert.ChainRoutes) // conf 路由一次性幂等 seed（批次一百一十二 DB 化：控制台此后单源）
 	alertSvc.SetCorrelation(time.Duration(cfg.Alert.CorrelateWindow), cfg.Alert.ChangeSources) // 关联降噪+变更关联
 	alertSvc.SetLog(log)
 	autoSvc.SetLog(log)
@@ -299,7 +300,7 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 		autoSvc.SetBackend(timertask.NewLocalBackend(autoSvc.HandleFire, timertask.WithOnFailure(onAutoFailure)))
 		log.Infof("自动化调度已启用（单机定时器）")
 	}
-	return autoSvc, alertSvc
+	return autoSvc, alertSvc, alertRouteSvc
 }
 
 // attachSettingsRuntime settings 热更接线（spec 2026-09-20-console-settings-page）：

@@ -44,6 +44,10 @@ llm:
   model: mimo-v2.5-pro
   strong_model: mimo-v2.5-pro
 
+# 告警 webhook token（批次一百一十二 e2e：A94 团队实例验告警路由落团；无此配置端点 403 不裸奔）
+alert:
+  webhook_token: "a94-alert-token"
+
 approval:
   timeout: 30m
 

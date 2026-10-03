@@ -325,6 +325,13 @@ service BianqueAPI {
     // 告警 webhook 接入（A2 告警驱动面）：外部告警 → 幂等/风暴合并 → 会话（治理链零旁路）
     alert.AlertWebhookView AlertWebhook(1: alert.AlertWebhookReq req) (api.post="/api/v1/alerts/webhook")
 
+    // ─── 告警路由规则平面（批次一百一十二 DB 化：conf seed→控制台单源；命中落团）───
+    alert.AlertRouteList ListAlertRoutes() (api.get="/api/v1/alert-routes")
+    alert.AlertRouteView CreateAlertRoute(1: alert.AlertRouteSaveReq req) (api.post="/api/v1/alert-routes")
+    alert.AlertRouteView UpdateAlertRoute(1: alert.AlertRouteUpdateReq req) (api.post="/api/v1/alert-routes/:id/update")
+    alert.AlertRouteView SetAlertRouteEnabled(1: alert.AlertRouteEnabledReq req) (api.post="/api/v1/alert-routes/:id/enabled")
+    common.EmptyResp DeleteAlertRoute(1: alert.AlertRouteIDReq req) (api.post="/api/v1/alert-routes/:id/delete")
+
     // 链运行历史（entry=chain 会话，新→旧；slug=pinned_expert 查询键）
     chain.ChainRunsView ListChainRuns(1: chain.ChainRunsReq req) (api.get="/api/v1/chains/runs")
 

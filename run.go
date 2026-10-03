@@ -621,7 +621,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// ── 定时自动化 + 告警面（spec 2026-09-11-automation；双后端装配见 run_services.go
 	// setupAutomationAndAlerts）──
-	autoSvc, alertSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)
+	autoSvc, alertSvc, alertRouteSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)
@@ -721,6 +721,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	ticketSrcSvc.SetTeams(teamsSvc)
 	// 自动化/巡检 cron 同平面团队化（批次一百零六）：规则挂团队+产出落团同款 stamp 缝。
 	autoSvc.SetTeams(teamsSvc)
+	// 入口平面团队化收官（批次一百一十二）：告警路由/webhook 源挂团+产出落团。
+	alertRouteSvc.SetTeams(teamsSvc)
+	webhookSvc.SetTeams(teamsSvc)
 
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
@@ -733,7 +736,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
-		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc,
+		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedNets,
 	})

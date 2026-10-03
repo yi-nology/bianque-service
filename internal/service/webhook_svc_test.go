@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -31,12 +32,14 @@ func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
 	}
 	// scheduler+bus 最小装配（Create 尾部 PublishUserInput 留痕依赖；alert_svc_test 先例）。
 	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
-	return NewWebhookSvc(db, sessions), db
+	svc := NewWebhookSvc(db, sessions)
+	svc.SetTeams(NewTeamSvc(db))
+	return svc, db
 }
 
 func mustSource(t *testing.T, svc *WebhookSvc, in WebhookSourceInput) *model.WebhookSource {
 	t.Helper()
-	row, err := svc.Create(context.Background(), in)
+	row, err := svc.Create(context.Background(), in, adminViewerOf())
 	if err != nil {
 		t.Fatalf("建源失败: %v", err)
 	}
@@ -47,22 +50,22 @@ func TestWebhookCRUDAndValidation(t *testing.T) {
 	svc, _ := newWhSvc(t)
 	ctx := context.Background()
 
-	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "Bad_Name", Entry: "incident"}); err == nil {
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "Bad_Name", Entry: "incident"}, adminViewerOf()); err == nil {
 		t.Error("非法 slug 应 400")
 	}
-	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "ok-src", Entry: "nope"}); err == nil {
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "ok-src", Entry: "nope"}, adminViewerOf()); err == nil {
 		t.Error("非法 entry 应 400")
 	}
 	if _, err := svc.Create(ctx, WebhookSourceInput{
 		Name: "ok-src", Entry: "incident",
 		Filters: `[{"path":"a","op":"wat"}]`,
-	}); err == nil {
+	}, adminViewerOf()); err == nil {
 		t.Error("非法过滤 op 应 400")
 	}
 	if _, err := svc.Create(ctx, WebhookSourceInput{
 		Name: "ok-src", Entry: "incident",
 		Filters: `[{"path":"a","op":"regex","value":"(["}]`,
-	}); err == nil {
+	}, adminViewerOf()); err == nil {
 		t.Error("坏 regex 应 400")
 	}
 	row := mustSource(t, svc, WebhookSourceInput{Name: "ok-src", Entry: "incident", Host: "localhost"})
@@ -73,24 +76,24 @@ func TestWebhookCRUDAndValidation(t *testing.T) {
 		t.Error("创建缺省启用")
 	}
 	// 重名冲突
-	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "ok-src", Entry: "query"}); err == nil {
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "ok-src", Entry: "query"}, adminViewerOf()); err == nil {
 		t.Error("重名应 409")
 	}
 	// 更新改档 + 密钥重置后旧密钥串失效
 	upd := WebhookSourceInput{Name: "ok-src", Entry: "query", RatePerMin: 3, Enabled: whBool(false)}
-	if _, err := svc.Update(ctx, "ok-src", upd); err != nil {
+	if _, err := svc.Update(ctx, "ok-src", upd, adminViewerOf()); err != nil {
 		t.Fatalf("更新失败: %v", err)
 	}
 	got, _ := repo.GetWebhookSource(ctx, svc.db, "ok-src")
 	if got.Entry != "query" || got.RatePerMin != 3 || got.Enabled {
 		t.Errorf("更新未落: %+v", got)
 	}
-	newSecret, err := svc.ResetSecret(ctx, "ok-src")
+	newSecret, err := svc.ResetSecret(ctx, "ok-src", adminViewerOf())
 	if err != nil || newSecret == row.Secret {
 		t.Errorf("密钥重置异常: %v", err)
 	}
 	// 删除
-	if ok, _ := svc.Delete(ctx, "ok-src"); !ok {
+	if ok, _ := svc.Delete(ctx, "ok-src", adminViewerOf()); !ok {
 		t.Error("删除应命中")
 	}
 }
@@ -158,7 +161,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	}
 	disabled := fullUpd
 	disabled.Enabled = whBool(false)
-	if _, err := svc.Update(ctx, "ops", disabled); err != nil {
+	if _, err := svc.Update(ctx, "ops", disabled, adminViewerOf()); err != nil {
 		t.Fatalf("停用更新失败: %v", err)
 	}
 	body := []byte(`{"level":"critical","labels":{"job":"apiserver"}}`)
@@ -167,7 +170,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	}
 	enabled := fullUpd
 	enabled.Enabled = whBool(true)
-	if _, err := svc.Update(ctx, "ops", enabled); err != nil {
+	if _, err := svc.Update(ctx, "ops", enabled, adminViewerOf()); err != nil {
 		t.Fatalf("启用更新失败: %v", err)
 	}
 
@@ -292,7 +295,88 @@ func TestWebhookSinkMemory(t *testing.T) {
 		t.Fatalf("留痕原因应为 no_anchor: %q", evt.Reason)
 	}
 	// 非法 sink 建源被拒
-	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "mem-bad2", Entry: "query", Sink: "redis"}); err == nil {
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "mem-bad2", Entry: "query", Sink: "redis"}, adminViewerOf()); err == nil {
 		t.Fatal("非法 sink 应拒")
+	}
+}
+
+// TestWebhookSourceTeamScope 团队作用域（批次一百一十二入口收官）：成员建管本队源/
+// 全局仅 admin/读过滤/事件产出会话随源落团（Ingest stamp）。
+func TestWebhookSourceTeamScope(t *testing.T) {
+	svc, db := newWhSvc(t)
+	ctx := context.Background()
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	admin := Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}
+	alice := Viewer{Identity: "alice", Role: bianqueauth.RoleUser}
+	teams := NewTeamSvc(db)
+	if _, err := teams.Create(ctx, "sre", "SRE", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLocalUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "sre", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	// 成员建全局：拒；挂他队：拒
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "g-src", Entry: "query"}, alice); err == nil {
+		t.Fatal("成员建全局源应拒")
+	}
+	if _, err := svc.Create(ctx, WebhookSourceInput{Name: "x-src", Entry: "query", TeamID: "dev"}, alice); err == nil {
+		t.Fatal("成员挂他队应拒")
+	}
+	// 成员建本队：过；admin 建全局对照
+	teamSrc, err := svc.Create(ctx, WebhookSourceInput{Name: "sre-src", Entry: "query", TeamID: "sre"}, alice)
+	if err != nil {
+		t.Fatalf("成员建本队源: %v", err)
+	}
+	glbSrc, err := svc.Create(ctx, WebhookSourceInput{Name: "glb-src", Entry: "query"}, admin)
+	if err != nil {
+		t.Fatalf("admin 建全局源: %v", err)
+	}
+	// 读过滤
+	got, err := svc.ListSources(ctx, alice)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("成员应见全局+本队两源: %+v %v", got, err)
+	}
+	// 写守卫：成员改/删/重置全局源 403
+	upd := WebhookSourceInput{Name: "glb-src", Entry: "query"}
+	if _, err := svc.Update(ctx, "glb-src", upd, alice); err == nil {
+		t.Fatal("成员改全局源应拒")
+	}
+	if _, err := svc.ResetSecret(ctx, "glb-src", alice); err == nil {
+		t.Fatal("成员重置全局源密钥应拒")
+	}
+	if ok, _ := svc.Delete(ctx, "glb-src", alice); ok {
+		t.Fatal("成员删全局源应拒")
+	}
+	// Ingest 产出会话随源落团（stamp）：本队源走通鉴权与建会话，验会话行 team_id
+	sess, err := svc.sessions.Create(ctx, "query", "事件探针", "localhost", "", "", "",
+		model.CreatorWebhook+"seed", Viewer{}) // 伪装基线：确认 SessionSvc 可用
+	if err != nil {
+		t.Fatalf("会话面不可用: %v", err)
+	}
+	_ = sess
+	res, err := svc.Ingest(ctx, teamSrc.Name, teamSrc.Secret, "", "", []byte(`{"k":"v"}`))
+	if err != nil || !res.Accepted {
+		t.Fatalf("本队源 Ingest: %+v %v", res, err)
+	}
+	row, err := repo.GetSession(ctx, db, res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.TeamID != "sre" {
+		t.Fatalf("事件产出会话应落团队 sre: %q", row.TeamID)
+	}
+	// 全局源产出不挂团
+	res2, err := svc.Ingest(ctx, glbSrc.Name, glbSrc.Secret, "", "", []byte(`{"k":"v"}`))
+	if err != nil || !res2.Accepted {
+		t.Fatalf("全局源 Ingest: %+v %v", res2, err)
+	}
+	row2, _ := repo.GetSession(ctx, db, res2.SessionID)
+	if row2.TeamID != "" {
+		t.Fatalf("全局源产出会话不挂团: %q", row2.TeamID)
 	}
 }

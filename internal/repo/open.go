@@ -59,6 +59,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.Automation{},
 		&model.AutomationRun{},
 		&model.Alert{},
+		&model.AlertRoute{},
 		&model.ChainTemplate{},
 		&model.Setting{},
 		&model.SessionShare{},

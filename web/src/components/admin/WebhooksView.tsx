@@ -5,17 +5,20 @@
 // 一次）、空态=三步接入向导、触发留痕会话可跳转。
 import { App as AntApp, Button, Card, Descriptions, Drawer, Dropdown, Form, Input, InputNumber, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { CopyOutlined, EllipsisOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, EllipsisOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import {
   createWebhookSource, deleteWebhookSource, listWebhookEvents, listWebhookSources,
   resetWebhookSecret, updateWebhookSource,
-  type WebhookEvent, type WebhookFilter, type WebhookSource,
+  createAlertRoute, deleteAlertRoute, listAlertRoutes, setAlertRouteEnabled,
+  type AlertRoute, type WebhookEvent, type WebhookFilter, type WebhookSource,
 } from '../../api/webhooks';
 import { fmtDateTime } from '../../utils/datetime';
 import { copyText } from '../../utils/clipboard';
 import { useAssetNav } from '../../store/assetNavStore';
+import { useAuthStore } from '../../store/authStore';
+import { listTeams, myTeams } from '../../api/teams';
 import { Tile } from '../shared/Tile';
 
 const HOOK_BASE = '/api/v1/hooks';
@@ -54,10 +57,61 @@ interface SourceForm {
   signature_required: boolean;
   rate_per_min?: number;
   enabled: boolean;
+  team_id?: string;
 }
 
 export function WebhooksView() {
   const { message, modal } = AntApp.useApp();
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
+  const [teamOptions, setTeamOptions] = useState<{ label: string; value: string }[]>([]);
+  const [routes, setRoutes] = useState<AlertRoute[]>([]);
+  const [routeTeamDraft, setRouteTeamDraft] = useState<string | undefined>(undefined);
+
+  const loadRoutes = useCallback(async () => {
+    try {
+      const r = await listAlertRoutes();
+      setRoutes(r.items ?? []);
+    } catch {
+      setRoutes([]); // 路由面不可达不阻塞事件源主面（503 语义=旧实例）
+    }
+  }, []);
+
+  const addRoute = async () => {
+    try {
+      await createAlertRoute({ team_id: routeTeamDraft || undefined });
+      message.success('路由已建（默认全匹配落团；编辑 labels/severity 后生效过滤）');
+      await loadRoutes();
+    } catch (e) {
+      message.error(errMsg(e, '路由创建失败'));
+    }
+  };
+
+  const toggleRoute = async (r: AlertRoute, next: boolean) => {
+    try {
+      await setAlertRouteEnabled(r.id, next);
+      await loadRoutes();
+    } catch (e) {
+      message.error(errMsg(e, '路由启停失败'));
+    }
+  };
+
+  const removeRoute = (r: AlertRoute) => {
+    modal.confirm({
+      title: `删除路由 #${r.id}？`,
+      content: '删除后对应告警回落 severity 缺省映射（产出全局会话）。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await deleteAlertRoute(r.id);
+          message.success('路由已删除');
+          await loadRoutes();
+        } catch (e) {
+          message.error(errMsg(e, '删除失败'));
+        }
+      },
+    });
+  };
   const openSession = useAssetNav((s) => s.openSession);
   const [items, setItems] = useState<WebhookSource[]>([]);
   const [loading, setLoading] = useState(false);
@@ -79,7 +133,21 @@ export function WebhooksView() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadRoutes();
+  }, [load, loadRoutes]);
+
+  useEffect(() => {
+    if (!editor.open) return;
+    if (isAdmin) {
+      void listTeams()
+        .then((r) => setTeamOptions((r.items ?? []).map((t) => ({ label: t.name ? `${t.name}（${t.slug}）` : t.slug, value: t.slug }))))
+        .catch(() => setTeamOptions([]));
+    } else {
+      void myTeams()
+        .then((r) => setTeamOptions((r.slugs ?? []).map((slug) => ({ label: slug, value: slug }))))
+        .catch(() => setTeamOptions([]));
+    }
+  }, [editor.open, isAdmin]);
 
   const openCreate = () => {
     setEditor({ open: true, editing: null });
@@ -100,7 +168,7 @@ export function WebhooksView() {
     form.setFieldsValue({
       name: s.name, entry: s.entry, expert_slug: s.expert_slug, host: s.host, cluster: s.cluster,
       rows, template: s.template, signature_required: s.signature_required,
-      rate_per_min: s.rate_per_min, enabled: s.enabled,
+      rate_per_min: s.rate_per_min, enabled: s.enabled, team_id: s.team_id ?? undefined,
     });
   };
 
@@ -123,6 +191,7 @@ export function WebhooksView() {
       signature_required: v.signature_required ?? false,
       rate_per_min: v.rate_per_min ?? 0,
       enabled: v.enabled ?? true,
+      team_id: v.team_id || undefined,
     };
     try {
       if (editor.editing) {
@@ -300,6 +369,52 @@ export function WebhooksView() {
         </Space>
       </div>
 
+      {/* 告警路由（批次一百一十二 DB 化）：命中路由的 team_id 决定告警产出会话归属 */}
+      <Card size="small" style={{ maxWidth: 860, marginBottom: 12 }} title="告警路由（labels 匹配 → 链 / 团队）"
+        extra={
+          <Space size={4}>
+            <Select
+              size="small" style={{ width: 150 }} allowClear
+              placeholder="新建：挂团队（可空=全局）"
+              value={routeTeamDraft}
+              onChange={setRouteTeamDraft}
+              options={teamOptions}
+            />
+            <Button size="small" icon={<PlusOutlined />} onClick={() => void addRoute()}
+              disabled={!isAdmin && !routeTeamDraft}
+              title={!isAdmin && !routeTeamDraft ? '成员建路由须挂本队' : '新建路由（severity/labels 后续在行内补）'}
+            >新建路由</Button>
+          </Space>
+        }
+      >
+        {routes.length === 0 ? (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            暂无路由：告警走 severity 缺省映射（产出全局会话）。conf chain_routes 已一次性 seed 入此表，此后以本页为单源。
+          </Typography.Text>
+        ) : (
+          <div style={{ display: 'grid', gap: 6 }}>
+            {routes.map((r) => (
+              <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Switch size="small" checked={r.enabled} onChange={(next) => void toggleRoute(r, next)} />
+                <code style={{ fontSize: 12 }}>#{r.id}</code>
+                {r.name && <span style={{ fontSize: 12 }}>{r.name}</span>}
+                {r.severity && <Tag style={{ marginRight: 0 }}>{r.severity}</Tag>}
+                {r.source && <Tag style={{ marginRight: 0 }}>{r.source}</Tag>}
+                {r.labels && <code style={{ fontSize: 11 }}>{r.labels}</code>}
+                <span style={{ fontSize: 12 }}>→</span>
+                {r.chain ? <Tag color="blue" style={{ marginRight: 0 }}>{r.chain}</Tag> : <Tag style={{ marginRight: 0 }}>默认映射</Tag>}
+                {r.team_id ? <Tag color="geekblue" style={{ marginRight: 0 }}>团队 {r.team_id}</Tag> : <Tag style={{ marginRight: 0 }}>全局</Tag>}
+                {r.origin === 'conf' && <Tooltip title="conf seed 行（控制台此后单源）"><Tag style={{ marginRight: 0 }}>conf</Tag></Tooltip>}
+                <Button size="small" type="text" danger icon={<DeleteOutlined />}
+                  onClick={() => void removeRoute(r)}
+                  title="删除路由"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       {items.length === 0 && !loading ? (
         /* 空态=三步接入向导 */
         <Card style={{ maxWidth: 860, marginTop: 8 }} styles={{ body: { padding: '20px 24px' } }}>
@@ -349,6 +464,13 @@ export function WebhooksView() {
                       <Space size={6} style={{ minWidth: 0 }}>
                         <code>{s.name}</code>
                         <Tag style={{ marginRight: 0 }}>{s.entry}</Tag>
+                        {s.team_id ? (
+                          <Tooltip title="团队源：本队成员可管理，事件产出的会话归属该团队">
+                            <Tag color="geekblue" style={{ marginRight: 0 }}>团队 {s.team_id}</Tag>
+                          </Tooltip>
+                        ) : (
+                          <Tag style={{ marginRight: 0 }}>全局</Tag>
+                        )}
                         {s.signature_required && <Tag color="purple" style={{ marginRight: 0 }}>HMAC 签名</Tag>}
                         {!s.enabled && <Tag color="warning" style={{ marginRight: 0 }}>停用</Tag>}
                       </Space>

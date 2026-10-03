@@ -3,6 +3,99 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-04 · 批次一百一十三 · e2e 夹具泄漏根治——CH 全族「会话未收敛」43 级联红清账
+
+### Fixed
+- **根因（e2e 脚本，非引擎）**：`start_bianque "$1"` 把段夹具 `export` 进脚本 shell
+  永驻——A99 段（原 1604 行）带 `BQ_MOCK_PLAN=$PLAN_JSON` 重启主实例后无拔钉，后续
+  「自带重启会洗掉夹具」的假设失效（重启是**继承**不是洗掉）：CH 段服务进程 init 读
+  到夹具，mock 全部默认回复变成 `requires_execution:true` 待审批方案 → 链步骤产出
+  执行建议 → DSL 条件判 else + 引擎注入 heal-plan/change-control 治理闭环 → 审批无人
+  决策 → 会话永久卡 `waiting_approval`（wait_session 不视其为终态）→ CH-4/4b/4c/
+  4d/5/6/8/9/10/R + K2 全族「会话未收敛」43 级联红。与 2026-10-02 A77 12 红同根因
+  （当时逐点拔钉补丁，本次拔生成病根）。
+- **根治**：`start_bianque` 段夹具改 `env "$1"` 前缀只进子进程环境，不再污染脚本
+  shell——无 `$1` 的重启即真洗掉，整类泄漏（含未来新段）一次收口；
+  `finish_bianque_at` 拔钉降级为防御纵深。
+- **A29 去隐式耦合**：审批分支改可选（带夹具形态=批准后续跑/无夹具形态=直通
+  succeeded，FR-11 契约只认「succeeded → automation_suggested」，两形态皆被断言
+  覆盖）——此前该段靠泄漏夹具才有审批单。
+
+### Verification
+- 单实例沙盘双向复现：无夹具=链收敛全事件正确（branch=then/1/else/0 skip/
+  notify_skipped）；带夹具=逐字节复现套件失败形态（waiting_approval + else +
+  heal-plan/change-control 注入 + 挂起审批单）。
+- 全量 e2e（worktree 隔离）：**806/5**（基线 768/43）——CH 全族 + K2 + A70/A72 全绿；
+  剩余 A64/A86 空错误串=并行套件抢固定夹具端口（18940/18944）已归档签名。
+
+### Notes
+- 教训在案：库证据会被后续段主库重建冲掉，套件内取证须跑动中抓（CH 抓捕器：
+  断言红出现即倾倒该会话 status/steps/events/approvals）。
+
+## [Phase④] - 2026-10-03 · 批次一百一十二 · 告警路由+Webhook 事件源挂团（入口平面收官）
+
+### Added
+- **告警路由 DB 化**（批次一百一十二；复用 IM 通道九十三套路）：新表 `bq_alert_route`
+  （severity/source/labels 匹配 + chain + team_id + enabled + origin），conf
+  `alert.chain_routes` 降级一次性幂等 seed（origin=conf 保序，五元组签名判重），
+  控制台此后单源。`matchChainRoute`（conf 注入）退役改 `matchRoute` 查库——id 升序
+  首条命中；labels["chain"] 直指保持显式最高（无团队语义）。
+- **命中路由落团**（入口挂团收官）：路由 TeamID 决定告警产出会话归属——链路径
+  （tryChainSession）与默认路径（纯挂团路由 Chain 空=只落团不改路由）双路径后置
+  stamp，失败 warnf 不吞告警；未命中路由=全局机器会话。
+- **Webhook 事件源挂团**：`bq_webhook_source` 加可选 team_id；Create/Update/Delete/
+  ResetSecret 接 Viewer 守卫（admin 任意含全局/成员限本队/整对象语义 team 空即回
+  全局——成员降级被拒）；Ingest 产出会话随源落团 stamp；List 读面过滤+requireLogin。
+- **管理面**：/api/v1/alert-routes 五端点（IDL alert.thrift+bianque.thrift 方法），
+  写面守卫同入口平面；WebhooksView 页新增告警路由卡（启停/删除/团队下拉新建/纯挂团
+  路由标）+事件源卡团队标签与表单团队下拉（admin 留空=全局/成员本队必选）。
+- **测试**：路由匹配单测改 DB 版（catchall/停用行/坏 labels 行不炸主路径）+
+  `TestAlertRouteTeamScope`（纯挂团路由 match 空 chain+team）+ conf seed 幂等保序 +
+  `TestWebhookSourceTeamScope`（守卫三向/读过滤/Ingest 产出落团 stamp）；e2e A94d
+  断言块（源/路由守卫三向、读过滤、Ingest 与告警双路径落团 sqlite 验、链缺失回落
+  全局）；config-auth 补 alert.webhook_token（原端点 403 无法验落团）。
+
+### Notes
+- 批次号勘误：规划文档 P0 原编一百零七被并行「会话平面十项根治」占用，本批顺延为
+  一百一十二（同日第四次撞号）。
+- sink=memory 事实卡暂不落团（记忆团队维度=规划一百零九批）。
+
+## [Phase④] - 2026-10-03 · 批次一百一十一 · outputSchema 客户端校验闭环（声明单源注册表）
+
+### Changed
+- **设计转向：声明不走线上**。原计划经 agentkit 目录层透传 outputSchema，勘探判死：
+  mcp-go `ToolArgumentsSchema` 类型化反序列化丢 `anyOf`（有损——schema 常量全用
+  anyOf 形态，线上通道不可用）；client 接口无原始请求逃生口，保真透传需重构建连层，
+  风险配不上 SHOULD 级特性。改为**仓内声明单源**：`serverkit` 注册表
+  （`(server, tool) → outputSchema`）——server 侧 `Registrar.Add` 自动挂接
+  （手设不一致=注册即 panic，漂移在部署窗口暴露），bianque 消费侧 `protocol.ValidateStructured`
+  据同表校验；同 Go 模块编译进双方，声明与消费不可能漂移。七处注册点手设声明撤销，
+  agentkit 零改动、零发版。
+- **客户端 SHOULD 校验落地**：`protocol.ValidateStructured`（santhosh-tekuri/jsonschema
+  v6 升直接依赖，编译缓存按 schema 原文键）；接线两路程序化消费——`invokeMCPTool`
+  骨架（host 探测/credential 连通性）与 `RealRun` 执行通道（`RealRunDeps.Executor`
+  传执行通道键，同一通道覆盖 shell_execute 与受审变更两形态）。**漂移只观测不阻断**：
+  `bianque_tool_schema_violations_total{server,tool}` 计数 + 执行通道 `schema_violation`
+  warn 事件——text 镜像谓词兜底仍成立，宁可告警不断链。
+- 契约文档「声明单源与客户端校验」登记。
+
+## [Phase④] - 2026-10-03 · 批次一百一十 · outputSchema 声明面扩张（受审命令四件+会话管理）
+
+### Changed
+- **五工具补声明 outputSchema**（serverkit schema 注册表）：`run_readonly_command(_commands)`
+  → `SchemaRunReadonly(Batch)`（裸载荷 ∪ 裸错误 dict——readonly/approved 系不经
+  result.OK 包裹的形态如实声明）、`run_approved_command(_commands)` →
+  `SchemaRunApproved(Batch)`（多恒在 approval_id）、`terminal_session` →
+  `SchemaTerminalSession`（_ok/_err 信封，data 按 action 三形态 anyOf，SessionView
+  五键全 required）。全部 `additionalProperties:false` 加牙齿。
+- **对拍口径升级为真实序列化产物**：askops/terminalx 各自包内 conformance 测试以
+  真实 payload struct 的 `result.Marshal` 产物对拍声明 schema（正例=成功/超时/截断/
+  错误全谱，反例=缺恒在键/类型漂移/多余键/错信封形态全拒）——服务端 MUST conform
+  的兜底从「手写形态」升级为「实际字节」。
+- **盘点结论落档**（契约文档）：inventory/datasources/sysprobe/kbx/a2ax 为动态键或
+  上游透传、securityx 为独立子信封、terminalx 文件/包/网络/系统管理器为 action
+  分派异构载荷——均暂不声明，防止 schema 与实现脱节。
+
 ## [Phase④] - 2026-10-03 · 批次一百零九 · bianque-tools 全面重构（全 server 双写收口+裸错误信封单源+序列化归一）
 
 ### Changed

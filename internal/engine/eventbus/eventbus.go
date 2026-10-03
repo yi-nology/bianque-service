@@ -161,6 +161,12 @@ const (
 	// （fingerprint/severity/deduped/merged 随 payload），会话时间线渲染「来源告警」卡。
 	EventAlertReceived = "alert_received"
 
+	// 告警路由规则面事件（批次一百一十一 DB 化管理面）：CRUD/启停审计留痕。
+	EventAlertRouteCreated = "alert_route_created"
+	EventAlertRouteUpdated = "alert_route_updated"
+	EventAlertRouteToggled = "alert_route_toggled"
+	EventAlertRouteDeleted = "alert_route_deleted"
+
 	// 工具身份守卫事件（spec 2026-09-15-tool-identity-otel-guard-design P4）：
 	// violation 为热路径守卫实锤（requested/resolved/checksum/violation 随 payload）；
 	// pairing_leak 为被动 watcher 配对不变量告警（reason=declared_not_executed|duplicate_result）。

@@ -25,7 +25,6 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
@@ -68,7 +67,6 @@ type AlertSvc struct {
 	token          string
 	mergeWindow    time.Duration
 	mergeMax       int
-	chainRoutes    []conf.AlertChainRoute // 告警→链路由规则表（spec §13.2；conf 装配期注入）
 	corrWindow     time.Duration          // 关联降噪窗口（批次九十一；0=关）
 	changeSources  []string               // 变更关联 webhook 事件源名单（空=关）
 	callbackClient *http.Client           // 轻量回写回推客户端（C1）
@@ -187,11 +185,12 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	// 最高）→ conf 规则表首条命中 → severity 缺省映射。规则指向的链不存在/停用/建失败
 	// → 逐层回落，绝不因路由失败吞告警。
 	chainSlug := strings.TrimSpace(in.Labels["chain"])
+	routeTeam := ""
 	if chainSlug == "" {
-		chainSlug = s.matchChainRoute(in)
+		chainSlug, routeTeam = s.matchRoute(ctx, in) // 直指=显式最高（无团队语义，产出全局）
 	}
 	if chainSlug != "" {
-		res, berr := s.tryChainSession(ctx, in, row, chainSlug, changeCtx, changeN)
+		res, berr := s.tryChainSession(ctx, in, row, chainSlug, changeCtx, changeN, routeTeam)
 		if res != nil {
 			return res, berr
 		}
@@ -207,15 +206,13 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 			return nil, err
 		}
 	}
+	s.stampTeam(ctx, sess.SessionID, routeTeam) // 命中路由的团队归属（纯挂团路由 Chain 空也走此路径）
 	res := &AlertWebhookResult{SessionID: sess.SessionID, ChangeEvents: changeN}
 	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, model.AlertSessionCreated, in, res); err != nil {
 		return res, err
 	}
 	return res, nil
 }
-
-// SetChainRoutes 注入告警→链路由规则表（conf 装配期注入，重启生效；spec §13.2）。
-func (s *AlertSvc) SetChainRoutes(routes []conf.AlertChainRoute) { s.chainRoutes = routes }
 
 // SetCorrelation 注入关联降噪参数（conf alert.correlate_window / change_sources；批次
 // 九十一）。window<=0=关联关；sources 空=变更关关联。
@@ -224,37 +221,45 @@ func (s *AlertSvc) SetCorrelation(window time.Duration, sources []string) {
 	s.changeSources = sources
 }
 
-// matchChainRoute conf 规则表首条命中（severity/source 空=任意档/任意源；labels 全部
-// 键值命中才算）；无命中返回空串。
-func (s *AlertSvc) matchChainRoute(in AlertInput) string {
-	for _, r := range s.chainRoutes {
-		if r.Chain == "" {
-			continue
-		}
+// matchRoute 路由表首条命中（批次一百一十二 DB 化：bq_alert_route id 升序=匹配次序，
+// enabled 才参与）。返回 (链 slug, 团队 slug)：Chain 空=纯挂团路由（不绑链仅落团），
+// TeamID 空=全局。severity/source 空=任意档/任意源；labels 全部键值命中才算。查库
+// 失败=无路由可用（绝不因路由面故障吞告警）。conf 静态表已退役（seed 进 DB）。
+func (s *AlertSvc) matchRoute(ctx context.Context, in AlertInput) (string, string) {
+	routes, err := repo.EnabledAlertRoutes(ctx, s.db)
+	if err != nil {
+		return "", ""
+	}
+	for _, r := range routes {
 		if r.Severity != "" && r.Severity != in.Severity {
 			continue
 		}
 		if r.Source != "" && r.Source != in.Source {
 			continue
 		}
-		ok := true
-		for k, v := range r.Labels {
-			if in.Labels[k] != v {
-				ok = false
-				break
-			}
+		if !routeLabelsMatch(r.Labels, in.Labels) {
+			continue
 		}
-		if ok {
-			return r.Chain
-		}
+		return r.Chain, r.TeamID
 	}
-	return ""
+	return "", ""
+}
+
+// stampTeam 告警产出会话落团（批次一百一十二入口挂团收官）：best-effort——会话已建
+// 成功，stamp 失败留痕不吞告警主路径。
+func (s *AlertSvc) stampTeam(ctx context.Context, sessionID, teamID string) {
+	if teamID == "" {
+		return
+	}
+	if err := repo.SetSessionTeamID(ctx, s.db, sessionID, teamID); err != nil {
+		s.warnf("告警产出会话 %s 落团队 %s 失败: %v", sessionID, teamID, err)
+	}
 }
 
 // tryChainSession 尝试建链会话（entry=chain，治理链零旁路）：链不在视图（未启用/不存在）
 // 或创建失败 → 返回 (nil, nil) 落回默认映射；成功走 backfill+emit 同主路径。changeCtx
 // 变更关联附块随输入下发、changeN 计数进留痕（批次九十一）。
-func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug, changeCtx string, changeN int) (*AlertWebhookResult, error) {
+func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *model.Alert, chainSlug, changeCtx string, changeN int, routeTeam string) (*AlertWebhookResult, error) {
 	if err := s.sessions.ValidateExpertSlug(chainSlug); err != nil {
 		return nil, nil
 	}
@@ -262,6 +267,7 @@ func (s *AlertSvc) tryChainSession(ctx context.Context, in AlertInput, row *mode
 	if err != nil {
 		return nil, nil
 	}
+	s.stampTeam(ctx, sess.SessionID, routeTeam)
 	res := &AlertWebhookResult{SessionID: sess.SessionID, ChangeEvents: changeN}
 	if err := s.settleAlert(ctx, row.ID, sess.SessionID, sess.CaseID, model.AlertSessionCreated, in, res); err != nil {
 		return res, err

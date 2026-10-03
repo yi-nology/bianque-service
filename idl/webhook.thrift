@@ -19,6 +19,7 @@ struct WebhookSourceView {
     12: string created_at         (api.json="created_at")
     13: string updated_at         (api.json="updated_at")
     14: string sink               (api.json="sink")         // 空=建会话(现状)|memory=事件→事实卡候选(批次九十一)
+    15: string team_id            (api.json="team_id")      // 团队作用域（批次一百一十二；空=全局）
 }
 
 struct WebhookSourceList {
@@ -37,6 +38,7 @@ struct CreateWebhookSourceReq {
     9: i32 rate_per_min               (api.json="rate_per_min")     // 0=不限
     10: optional bool enabled         (api.json="enabled")
     11: string sink                   (api.json="sink")             // 空=建会话|memory=事件→事实卡候选（锚点 host/cluster 必配一）
+    12: string team_id                (api.json="team_id")          // 团队作用域（批次一百一十二；空=全局，仅 admin）
 }
 
 struct UpdateWebhookSourceReq {
@@ -51,6 +53,7 @@ struct UpdateWebhookSourceReq {
     9: i32 rate_per_min               (api.json="rate_per_min")
     10: optional bool enabled         (api.json="enabled")
     11: string sink                   (api.json="sink")             // 空=建会话|memory=事件→事实卡候选
+    12: string team_id                (api.json="team_id")          // 团队作用域（批次一百一十二；空=改回全局仅 admin 可为）
 }
 
 struct SourceNameReq {

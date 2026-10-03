@@ -29,6 +29,8 @@ type WebhookSourceView struct {
 	UpdatedAt string `thrift:"updated_at,13" form:"updated_at" json:"updated_at" query:"updated_at"`
 	// 空=建会话(现状)|memory=事件→事实卡候选(批次九十一)
 	Sink string `thrift:"sink,14" form:"sink" json:"sink" query:"sink"`
+	// 团队作用域（批次一百一十一；空=全局）
+	TeamID string `thrift:"team_id,15" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewWebhookSourceView() *WebhookSourceView {
@@ -94,6 +96,10 @@ func (p *WebhookSourceView) GetSink() (v string) {
 	return p.Sink
 }
 
+func (p *WebhookSourceView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_WebhookSourceView = map[int16]string{
 	1:  "name",
 	2:  "entry",
@@ -109,6 +115,7 @@ var fieldIDToName_WebhookSourceView = map[int16]string{
 	12: "created_at",
 	13: "updated_at",
 	14: "sink",
+	15: "team_id",
 }
 
 func (p *WebhookSourceView) Read(iprot thrift.TProtocol) (err error) {
@@ -237,6 +244,14 @@ func (p *WebhookSourceView) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField15(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -425,6 +440,17 @@ func (p *WebhookSourceView) ReadField14(iprot thrift.TProtocol) error {
 	p.Sink = _field
 	return nil
 }
+func (p *WebhookSourceView) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *WebhookSourceView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -486,6 +512,10 @@ func (p *WebhookSourceView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
 			goto WriteFieldError
 		}
 	}
@@ -744,6 +774,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
 }
 
+func (p *WebhookSourceView) writeField15(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 15); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
 func (p *WebhookSourceView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -930,6 +977,8 @@ type CreateWebhookSourceReq struct {
 	Enabled    *bool `thrift:"enabled,10,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
 	// 空=建会话|memory=事件→事实卡候选（锚点 host/cluster 必配一）
 	Sink string `thrift:"sink,11" form:"sink" json:"sink" query:"sink"`
+	// 团队作用域（批次一百一十一；空=全局，仅 admin）
+	TeamID string `thrift:"team_id,12" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewCreateWebhookSourceReq() *CreateWebhookSourceReq {
@@ -993,6 +1042,10 @@ func (p *CreateWebhookSourceReq) GetSink() (v string) {
 	return p.Sink
 }
 
+func (p *CreateWebhookSourceReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_CreateWebhookSourceReq = map[int16]string{
 	1:  "name",
 	2:  "entry",
@@ -1005,6 +1058,7 @@ var fieldIDToName_CreateWebhookSourceReq = map[int16]string{
 	9:  "rate_per_min",
 	10: "enabled",
 	11: "sink",
+	12: "team_id",
 }
 
 func (p *CreateWebhookSourceReq) IsSetSignatureRequired() bool {
@@ -1121,6 +1175,14 @@ func (p *CreateWebhookSourceReq) Read(iprot thrift.TProtocol) (err error) {
 		case 11:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1287,6 +1349,17 @@ func (p *CreateWebhookSourceReq) ReadField11(iprot thrift.TProtocol) error {
 	p.Sink = _field
 	return nil
 }
+func (p *CreateWebhookSourceReq) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *CreateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1336,6 +1409,10 @@ func (p *CreateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField11(oprot); err != nil {
 			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -1547,6 +1624,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
 }
 
+func (p *CreateWebhookSourceReq) writeField12(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 12); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
 func (p *CreateWebhookSourceReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1568,6 +1662,8 @@ type UpdateWebhookSourceReq struct {
 	Enabled           *bool  `thrift:"enabled,10,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
 	// 空=建会话|memory=事件→事实卡候选
 	Sink string `thrift:"sink,11" form:"sink" json:"sink" query:"sink"`
+	// 团队作用域（批次一百一十一；空=改回全局仅 admin 可为）
+	TeamID string `thrift:"team_id,12" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewUpdateWebhookSourceReq() *UpdateWebhookSourceReq {
@@ -1631,6 +1727,10 @@ func (p *UpdateWebhookSourceReq) GetSink() (v string) {
 	return p.Sink
 }
 
+func (p *UpdateWebhookSourceReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_UpdateWebhookSourceReq = map[int16]string{
 	1:  "name",
 	2:  "entry",
@@ -1643,6 +1743,7 @@ var fieldIDToName_UpdateWebhookSourceReq = map[int16]string{
 	9:  "rate_per_min",
 	10: "enabled",
 	11: "sink",
+	12: "team_id",
 }
 
 func (p *UpdateWebhookSourceReq) IsSetSignatureRequired() bool {
@@ -1759,6 +1860,14 @@ func (p *UpdateWebhookSourceReq) Read(iprot thrift.TProtocol) (err error) {
 		case 11:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1925,6 +2034,17 @@ func (p *UpdateWebhookSourceReq) ReadField11(iprot thrift.TProtocol) error {
 	p.Sink = _field
 	return nil
 }
+func (p *UpdateWebhookSourceReq) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *UpdateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1974,6 +2094,10 @@ func (p *UpdateWebhookSourceReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField11(oprot); err != nil {
 			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -2183,6 +2307,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
+}
+
+func (p *UpdateWebhookSourceReq) writeField12(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 12); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
 }
 
 func (p *UpdateWebhookSourceReq) String() string {

@@ -1055,3 +1055,38 @@ func _slug1Mw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _alert_routesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listalertroutesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deletealertrouteMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setalertrouteenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatealertrouteMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createalertrouteMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _id1Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

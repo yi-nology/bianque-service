@@ -2787,28 +2787,30 @@ func toWebhookSourceView(row *model.WebhookSource, secret string) *webhook.Webho
 		Name: row.Name, Entry: row.Entry, ExpertSlug: row.ExpertSlug,
 		Host: row.Host, Cluster: row.Cluster, Filters: row.Filters, Template: row.Template,
 		SignatureRequired: row.SignatureRequired, RatePerMin: int32(row.RatePerMin),
-		Enabled: row.Enabled, Secret: secret, Sink: row.Sink,
+		Enabled: row.Enabled, Secret: secret, Sink: row.Sink, TeamID: row.TeamID,
 		CreatedAt: isoTime(row.CreatedAt), UpdatedAt: isoTime(row.UpdatedAt),
 	}
 	return v
 }
 
 func webhookSourceInputOf(name string, entry, expertSlug, host, cluster, filters, template string,
-	sigRequired, enabled *bool, ratePerMin int32, sink string) service.WebhookSourceInput {
+	sigRequired, enabled *bool, ratePerMin int32, sink, teamID string) service.WebhookSourceInput {
 	return service.WebhookSourceInput{
 		Name: name, Entry: entry, ExpertSlug: expertSlug, Host: host, Cluster: cluster,
 		Filters: filters, Template: template,
 		SignatureRequired: sigRequired, Enabled: enabled, RatePerMin: int(ratePerMin), Sink: sink,
+		TeamID: teamID,
 	}
 }
 
-// ListWebhookSources 事件源管理列表（admin；secret 不外露）。
+// ListWebhookSources 事件源管理列表（批次一百一十二：requireLogin 读面收口+Viewer
+// 过滤——admin 全量，成员=全局+本队；secret 不外露）。
 // @router /api/v1/webhook-sources [GET]
 func ListWebhookSources(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
-	rows, err := deps.Webhooks.ListSources(ctx)
+	rows, err := deps.Webhooks.ListSources(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2820,19 +2822,18 @@ func ListWebhookSources(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &webhook.WebhookSourceList{Items: items})
 }
 
-// CreateWebhookSource 建源（admin；secret 仅本响应返回一次）。
+// CreateWebhookSource 建源（批次一百一十二团队化：admin 任意含全局，成员建本队；
+// secret 仅本响应返回一次）。
 // @router /api/v1/webhook-sources [POST]
 func CreateWebhookSource(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req webhook.CreateWebhookSourceReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	in := webhookSourceInputOf(req.Name, req.Entry, req.ExpertSlug, req.Host, req.Cluster,
-		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin, req.Sink)
-	row, err := deps.Webhooks.Create(ctx, in)
+		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin, req.Sink,
+		req.TeamID)
+	row, err := deps.Webhooks.Create(ctx, in, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2840,20 +2841,18 @@ func CreateWebhookSource(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, toWebhookSourceView(row, row.Secret))
 }
 
-// UpdateWebhookSource 改源（admin；name/secret 不可变）。布尔为三态：不带字段=保持
-// 不变（绝不隐含 false——部分提交静默停用源的坑，批次八十四实弹后改指针语义）。
+// UpdateWebhookSource 改源（非 admin 限本队；name/secret 不可变）。布尔为三态：不带
+// 字段=保持不变（绝不隐含 false——部分提交静默停用源的坑，批次八十四实弹后改指针语义）。
 // @router /api/v1/webhook-sources/:name/update [POST]
 func UpdateWebhookSource(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req webhook.UpdateWebhookSourceReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
 	in := webhookSourceInputOf(req.Name, req.Entry, req.ExpertSlug, req.Host, req.Cluster,
-		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin, req.Sink)
-	row, err := deps.Webhooks.Update(ctx, req.Name, in)
+		req.Filters, req.Template, req.SignatureRequired, req.Enabled, req.RatePerMin, req.Sink,
+		req.TeamID)
+	row, err := deps.Webhooks.Update(ctx, req.Name, in, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2861,17 +2860,14 @@ func UpdateWebhookSource(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, toWebhookSourceView(row, ""))
 }
 
-// DeleteWebhookSource 删源（admin；触发留痕保留可溯源）。
+// DeleteWebhookSource 删源（非 admin 限本队；触发留痕保留可溯源）。
 // @router /api/v1/webhook-sources/:name/delete [POST]
 func DeleteWebhookSource(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req webhook.SourceNameReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	ok, err := deps.Webhooks.Delete(ctx, req.Name)
+	ok, err := deps.Webhooks.Delete(ctx, req.Name, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2883,17 +2879,14 @@ func DeleteWebhookSource(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// ResetWebhookSecret 重置接入密钥（admin；旧密钥立即失效，新密钥仅本响应返回）。
+// ResetWebhookSecret 重置接入密钥（非 admin 限本队源；旧密钥立即失效，新密钥仅本响应返回）。
 // @router /api/v1/webhook-sources/:name/reset-secret [POST]
 func ResetWebhookSecret(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req webhook.SourceNameReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	secret, err := deps.Webhooks.ResetSecret(ctx, req.Name)
+	secret, err := deps.Webhooks.ResetSecret(ctx, req.Name, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3686,6 +3679,101 @@ func DeleteTicketSource(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if _, err := deps.TicketSources.Delete(ctx, req.GetSlug(), entryViewerOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// alertRouteViewOf 路由行 → 视图（isoTime 统一）。
+func alertRouteViewOf(r *model.AlertRoute) *alert.AlertRouteView {
+	return &alert.AlertRouteView{
+		ID: int64(r.ID), Name: r.Name, Severity: r.Severity, Source: r.Source,
+		Labels: r.Labels, Chain: r.Chain, TeamID: r.TeamID, Enabled: r.Enabled,
+		Origin: r.Origin, CreatedBy: r.CreatedBy,
+		CreatedAt: isoTime(r.CreatedAt), UpdatedAt: isoTime(r.UpdatedAt),
+	}
+}
+
+// ListAlertRoutes 路由名册（批次一百一十二：requireLogin 读面收口 + Viewer 过滤——
+// admin 全量，成员=全局+本队）。
+// @router /api/v1/alert-routes [GET]
+func ListAlertRoutes(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	rows, err := deps.AlertRoutes.List(ctx, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &alert.AlertRouteList{Items: make([]*alert.AlertRouteView, 0, len(rows))}
+	for i := range rows {
+		resp.Items = append(resp.Items, alertRouteViewOf(&rows[i]))
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// CreateAlertRoute 建路由（批次一百一十二团队化：admin 任意含全局，成员建本队——
+// 守卫在 service 层按 Viewer 裁决）。
+// @router /api/v1/alert-routes [POST]
+func CreateAlertRoute(ctx context.Context, c *app.RequestContext) {
+	var req alert.AlertRouteSaveReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	row, err := deps.AlertRoutes.Create(ctx, service.AlertRouteInput{
+		Name: req.Name, Severity: req.Severity, Source: req.Source, Labels: req.Labels,
+		Chain: req.Chain, TeamID: req.TeamID, Enabled: req.Enabled,
+	}, entryViewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, alertRouteViewOf(row))
+}
+
+// UpdateAlertRoute 改路由（非 admin 限本队；整对象语义，team_id 空即回全局）。
+// @router /api/v1/alert-routes/:id/update [POST]
+func UpdateAlertRoute(ctx context.Context, c *app.RequestContext) {
+	var req alert.AlertRouteUpdateReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	row, err := deps.AlertRoutes.Update(ctx, uint64(req.ID), service.AlertRouteInput{
+		Name: req.Name, Severity: req.Severity, Source: req.Source, Labels: req.Labels,
+		Chain: req.Chain, TeamID: req.TeamID, Enabled: req.Enabled,
+	}, entryViewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, alertRouteViewOf(row))
+}
+
+// SetAlertRouteEnabled 启停（非 admin 限本队）。
+// @router /api/v1/alert-routes/:id/enabled [POST]
+func SetAlertRouteEnabled(ctx context.Context, c *app.RequestContext) {
+	var req alert.AlertRouteEnabledReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	row, err := deps.AlertRoutes.SetEnabled(ctx, uint64(req.ID), req.Enabled, entryViewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, alertRouteViewOf(row))
+}
+
+// DeleteAlertRoute 删路由（非 admin 限本队）。
+// @router /api/v1/alert-routes/:id/delete [POST]
+func DeleteAlertRoute(ctx context.Context, c *app.RequestContext) {
+	var req alert.AlertRouteIDReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.AlertRoutes.Delete(ctx, uint64(req.ID), entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}

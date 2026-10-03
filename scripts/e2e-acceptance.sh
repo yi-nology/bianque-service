@@ -1614,13 +1614,14 @@ PYEOF
   python3 /tmp/a99-sink.py &
   A99_CB_PID=$!
   sleep 1
-  printf '{"source":"alertmanager","fingerprint":"e2e-fp-cb-1","severity":"critical","title":"闭环回执探针","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://%s:8998/cb"}' "${A99_IP}" > /tmp/a99-alert.json
+  # title 带处置强词：首轮即走 heal-plan 提审（注入路径被告警会话的专家粘性劫持——
+  # A65 enrich 粘性 pinned platform/monitoring，续轮直派监控专家不出方案）。
+  printf '{"source":"alertmanager","fingerprint":"e2e-fp-cb-2","severity":"critical","title":"CPU 告警：执行健康自检两步命令","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://%s:8998/cb"}' "${A99_IP}" > /tmp/a99-alert.json
   A99_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d @/tmp/a99-alert.json)
   A99_SID=$(echo "$A99_RES" | jget "data.session_id")
   if [ -n "${A99_SID}" ]; then
     pass "A99 告警建会话（带 callback_url）"
-    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A99_SID/input" -d '{"text":"执行健康自检两步命令"}' > /dev/null
-    A99_AID=$(wait_approval "$A99_SID" 60)
+    A99_AID=$(wait_approval "$A99_SID" 90)
     if [ -n "${A99_AID}" ]; then
       curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A99_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
       [ "$(wait_session "$A99_SID" 90)" = "succeeded" ] && pass "A99 受审执行收敛" || fail "A99 会话未终态"

@@ -12,23 +12,11 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/tools/platform"
-	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // execTimeout 单命令预算（秒）。
 const execTimeout = 30
-
-// errPayload 裸错误 dict——注意不是 terminal 三信封（result.Err）。
-type errPayload struct {
-	Error string `json:"error"`
-}
-
-// marshalStr 便捷包装：result.Marshal（ensure_ascii=False 对齐，不转义 HTML）。
-func marshalStr(v any) string { return result.Marshal(v) }
-
-// errText 裸错误 dict 的 JSON 文本。
-func errText(msg string) string { return marshalStr(errPayload{Error: msg}) }
 
 // isLocalFn / dialFn 可注入钩子（默认 sshx 真实现），测试隔离本机判定与真实拨号。
 var (

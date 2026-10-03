@@ -42,6 +42,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
+	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
@@ -238,7 +239,7 @@ type runApprovedPayload struct {
 // 文案指路平台审批流——readonly.go kubectlGuard 的 "approval path required"
 // 预留文案在此成为真实通道。
 func approvalDeniedText(msg string) string {
-	return errText(msg + "; approved change execution requires a platform approval: submit the change as a prescription (requires_approval) and let the human approval flow mint a one-time execution token")
+	return result.BareError(msg + "; approved change execution requires a platform approval: submit the change as a prescription (requires_approval) and let the human approval flow mint a one-time execution token")
 }
 
 // approvedHandler run_approved_command：受审（凭据→结构→黑名单）→ 执行 →
@@ -252,12 +253,12 @@ func approvedHandler() server.ToolHandlerFunc {
 		cmds := []string{req.GetString("command", "")}
 		approvalID, aerr := readApprovalID(req)
 		if aerr != nil {
-			return serverkit.StructuredRawResult(errText(aerr.Error())), nil
+			return serverkit.StructuredRawResult(result.BareError(aerr.Error())), nil
 		}
 		token := req.GetString("token", "")
 		timeout, terr := readApprovedTimeoutSeconds(req)
 		if terr != nil {
-			return serverkit.StructuredRawResult(errText(terr.Error())), nil
+			return serverkit.StructuredRawResult(result.BareError(terr.Error())), nil
 		}
 		execute := func(script string) (string, error) {
 			return execApprovedSingleFn(host, script, timeout, min(timeout, approvedTotalBudgetMax))
@@ -282,12 +283,12 @@ func runApprovedOne(host string, cmds []string, approvalID string, token string,
 	out, xerr := execute(script)
 	if xerr != nil && !strings.Contains(xerr.Error(), "timed out") {
 		auditApproved(host, cmds, approvalID, nil, xerr.Error())
-		return errText(xerr.Error())
+		return result.BareError(xerr.Error())
 	}
 	exitCode, out := parseRCMarker(out)
 	out, truncated := tailCap(out)
 	auditApproved(host, cmds, approvalID, exitCode, "")
-	return marshalStr(runApprovedPayload{
+	return result.Marshal(runApprovedPayload{
 		Command: strings.TrimSpace(cmds[0]), ApprovalID: payload.ApprovalID,
 		Output: out, ExitCode: exitCode, Truncated: truncated,
 		TimedOut: xerr != nil,
@@ -307,17 +308,17 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if len(rawCmds) == 0 || len(rawCmds) > maxBatchCommands {
-			return serverkit.StructuredRawResult(errText(fmt.Sprintf(
+			return serverkit.StructuredRawResult(result.BareError(fmt.Sprintf(
 				"commands must contain 1-%d entries, got %d", maxBatchCommands, len(rawCmds)))), nil
 		}
 		approvalID, aerr := readApprovalID(req)
 		token := req.GetString("token", "")
 		if aerr != nil {
-			return serverkit.StructuredRawResult(errText(aerr.Error())), nil
+			return serverkit.StructuredRawResult(result.BareError(aerr.Error())), nil
 		}
 		timeout, terr := readApprovedTimeoutSeconds(req)
 		if terr != nil {
-			return serverkit.StructuredRawResult(errText(terr.Error())), nil
+			return serverkit.StructuredRawResult(result.BareError(terr.Error())), nil
 		}
 		total := min(timeout*len(rawCmds), approvedTotalBudgetMax)
 
@@ -338,7 +339,7 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 		timedOutBatch := xerr != nil && strings.Contains(xerr.Error(), "timed out")
 		if xerr != nil && !timedOutBatch {
 			auditApproved(host, rawCmds, approvalID, nil, xerr.Error())
-			return serverkit.StructuredRawResult(errText(xerr.Error())), nil
+			return serverkit.StructuredRawResult(result.BareError(xerr.Error())), nil
 		}
 		results := make([]runApprovedPayload, 0, len(rawCmds))
 		for i, c := range rawCmds {
@@ -355,8 +356,8 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 			})
 		}
 		auditApproved(host, rawCmds, approvalID, nil, "")
-		return serverkit.StructuredRawResult(marshalStr(struct {
+		return serverkit.Structured(struct {
 			Results []runApprovedPayload `json:"results"`
-		}{Results: results})), nil
+		}{Results: results}), nil
 	}
 }

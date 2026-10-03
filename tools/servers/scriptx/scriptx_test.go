@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"git.enjoye.top/enjoydream/bianque/tools/result"
+
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
@@ -189,7 +191,7 @@ func TestParseFileOut(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := marshalStr(parseFileOut("a.txt", tc.out)); got != tc.want {
+			if got := result.Marshal(parseFileOut("a.txt", tc.out)); got != tc.want {
 				t.Fatalf("parseFileOut = %s, want %s", got, tc.want)
 			}
 		})

@@ -29,6 +29,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
@@ -154,7 +155,7 @@ func (s *Server) toolListSessions(ctx context.Context, req mcp.CallToolRequest) 
 	}
 	rows, err := s.sessions.ListSummaries(ctx, limit, machineViewer())
 	if err != nil {
-		return serverkit.StructuredRawResult(fmt.Sprintf(`{"error":%q}`, err.Error())), nil
+		return serverkit.StructuredRawResult(result.BareError(err.Error())), nil
 	}
 	type row struct {
 		SessionID string `json:"session_id"`
@@ -271,7 +272,7 @@ func (s *Server) toolSearchMemory(ctx context.Context, req mcp.CallToolRequest) 
 // ── 小助手 ──
 
 func textErr(err error) *mcp.CallToolResult {
-	return serverkit.StructuredRawResult(fmt.Sprintf(`{"error":%q}`, err.Error()))
+	return serverkit.StructuredRawResult(result.BareError(err.Error()))
 }
 
 func mustJSON(v any) string {

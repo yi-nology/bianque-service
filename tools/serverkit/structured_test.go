@@ -66,7 +66,7 @@ func TestSchemasConformance(t *testing.T) {
 	}
 	shellBad := []string{
 		`{"success":true}`, // 缺 data 三键
-		`{"success":true,"data":{"stdout":"o","stderr":"e"}}`, // 缺 exit_code
+		`{"success":true,"data":{"stdout":"o","stderr":"e"}}`,  // 缺 exit_code
 		`{"success":false,"error":{"code":"X","message":"m"}}`, // 缺 suggestion
 		`{"success":false}`, // 三形态皆不匹配
 	}
@@ -79,7 +79,7 @@ func TestSchemasConformance(t *testing.T) {
 		`{"local":false,"reachable":true,"host":"h"}`,
 	}
 	probeBad := []string{
-		`{"local":true}`, // 缺 reachable
+		`{"local":true}`,                    // 缺 reachable
 		`{"reachable":false,"local":"yes"}`, // local 类型漂移
 		`{"local":false,"reachable":false,"extra":1}`,
 	}

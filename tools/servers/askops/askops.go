@@ -20,6 +20,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
@@ -50,18 +51,18 @@ func (s inventorySpec) handler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := checkHostFn(host); cerr != nil {
-			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(result.BareError(cerr.Error())), nil
 		}
 		section := req.GetString("section", "all")
 		sel, ok := selectCmds(s.cmds, s.sections, section, s.optIn)
 		if !ok {
-			return serverkit.StructuredRawResult(errText(invalidSectionMsg(section, s.sections))), nil
+			return serverkit.StructuredRawResult(result.BareError(invalidSectionMsg(section, s.sections))), nil
 		}
 		inv := runSelected(host, sel)
 		if s.derive != nil {
-			return serverkit.StructuredRawResult(marshalStr(s.derive(inv))), nil
+			return serverkit.Structured(s.derive(inv)), nil
 		}
-		return serverkit.StructuredRawResult(marshalStr(inv)), nil
+		return serverkit.Structured(inv), nil
 	}
 }
 

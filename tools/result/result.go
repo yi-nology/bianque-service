@@ -46,6 +46,15 @@ func Marshal(v any) string {
 
 func OK(data any) string { return Marshal(OKEnvelope{true, data}) }
 
+// BareError 裸错误 dict（`{"error":"..."}`）——ask-ops/script-assistant 等数据面工具
+// 的业务错误形态（注意不是 terminal 三信封的 ErrEnvelope）。原在 askops/scriptx
+// 各持一份 errPayload+errText/marshalStr 逐字拷贝，批次一百零九单源到本契约权威包。
+type bareError struct {
+	Error string `json:"error"`
+}
+
+func BareError(msg string) string { return Marshal(bareError{Error: msg}) }
+
 func Err(code, msg, sug string) string {
 	return Marshal(ErrEnvelope{false, ErrBody{code, msg, sug}})
 }

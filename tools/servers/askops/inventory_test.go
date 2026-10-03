@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"git.enjoye.top/enjoydream/bianque/tools/result"
+
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
@@ -224,7 +226,7 @@ func TestRunSelected(t *testing.T) {
 			t.Fatalf("executor 被调用: %v", *got)
 		}
 		want := `{"error":"no commands matched"}`
-		if s := marshalStr(out); s != want {
+		if s := result.Marshal(out); s != want {
 			t.Fatalf("got %s, want %s", s, want)
 		}
 	})
@@ -273,7 +275,7 @@ func TestExecBatchDialErrorWrapped(t *testing.T) {
 	}
 	// 经 runSelected 进 errPayload 的最终可观察形态
 	out := runSelected("remote-host", []cmdEntry{{"firewall", "cmd"}})
-	if s := marshalStr(out); s != `{"error":"`+want+`"}` {
+	if s := result.Marshal(out); s != `{"error":"`+want+`"}` {
 		t.Fatalf("payload = %s", s)
 	}
 }
@@ -318,7 +320,7 @@ func TestSystemDerived(t *testing.T) {
 		want := `{"os_release":"ID=kylin\n","os_version":"Kylin Linux Advanced Server V10",` +
 			`"platform":{"distro_id":"kylin","id_like":"","pretty_name":"","version":"","variant":"","family":"rpm"},` +
 			`"system_type":"server"}`
-		if s := marshalStr(got); s != want {
+		if s := result.Marshal(got); s != want {
 			t.Fatalf("got:\n  %s\nwant:\n  %s", s, want)
 		}
 	})

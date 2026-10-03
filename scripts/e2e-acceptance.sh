@@ -1597,6 +1597,11 @@ A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authoriza
 # notified_at 幂等锚落库。收点绑私网 IP（netguard 放行 private、拦 loopback）。
 # （段号 A99：A97 已被会话分叉段占用、A98 被 fork 后续占用——编号顺延。）
 say "A99 修复闭环回执：受审执行→回推 remediation"
+# 段首带方案夹具重启（A16 同款）：A49 前的「重启服务」段已把 BQ_MOCK_PLAN 洗掉——
+# 无夹具区 heal-plan mock 不产处方，提审无从发生（R2/R3 三轮同根因）。段内数据自洽
+# （告警行/执行会话均本段新建），rm 主库无碍；后续段（A57+）自带重启会再洗掉夹具。
+pkill -f "$E2E_BIN" 2>/dev/null; sleep 1; rm -rf "$E2E_DATA"
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON"
 A99_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
 if [ -n "${A99_IP}" ]; then
   rm -f /tmp/a99-cb.json

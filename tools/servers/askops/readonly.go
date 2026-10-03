@@ -35,6 +35,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
@@ -273,7 +274,7 @@ func readonlyHandler() server.ToolHandlerFunc {
 		}
 		cmd := req.GetString("command", "")
 		if verr := validateReadonly(cmd); verr != nil {
-			return mcp.NewToolResultText(errText(verr.Error())), nil
+			return serverkit.StructuredRawResult(errText(verr.Error())), nil
 		}
 		// 与固定十工具不同，这里不做 check_host 预检：本工具的执行本身就是一次
 		// 拨号，失败时错误串等价（SSH batch to %s failed: ...）；预检只会把每次
@@ -281,22 +282,22 @@ func readonlyHandler() server.ToolHandlerFunc {
 		// 是既有行为契约，runner 无此包袱。
 		timeout, terr := readTimeoutSeconds(req)
 		if terr != nil {
-			return mcp.NewToolResultText(errText(terr.Error())), nil
+			return serverkit.StructuredRawResult(errText(terr.Error())), nil
 		}
 		out, xerr := execSingleFn(host, buildReadonlyScript(strings.TrimSpace(cmd)), timeout)
 		if xerr != nil {
 			if strings.Contains(xerr.Error(), "timed out") {
 				_, partial := parseRCMarker(out)
 				capped, _ := tailCap(partial)
-				return mcp.NewToolResultText(marshalStr(runReadonlyPayload{
+				return serverkit.StructuredRawResult(marshalStr(runReadonlyPayload{
 					Command: strings.TrimSpace(cmd), Output: capped, TimedOut: true,
 				})), nil
 			}
-			return mcp.NewToolResultText(errText(xerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(xerr.Error())), nil
 		}
 		exitCode, out := parseRCMarker(out)
 		out, truncated := tailCap(out)
-		return mcp.NewToolResultText(marshalStr(runReadonlyPayload{
+		return serverkit.StructuredRawResult(marshalStr(runReadonlyPayload{
 			Command: strings.TrimSpace(cmd), Output: out, ExitCode: exitCode, Truncated: truncated,
 		})), nil
 	}
@@ -399,17 +400,17 @@ func readonlyBatchHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if len(cmds) == 0 || len(cmds) > maxBatchCommands {
-			return mcp.NewToolResultText(errText(fmt.Sprintf(
+			return serverkit.StructuredRawResult(errText(fmt.Sprintf(
 				"commands must contain 1-%d entries, got %d", maxBatchCommands, len(cmds)))), nil
 		}
 		for i, c := range cmds {
 			if verr := validateReadonly(c); verr != nil {
-				return mcp.NewToolResultText(errText(fmt.Sprintf("commands[%d] %v", i, verr))), nil
+				return serverkit.StructuredRawResult(errText(fmt.Sprintf("commands[%d] %v", i, verr))), nil
 			}
 		}
 		timeout, terr := readTimeoutSeconds(req)
 		if terr != nil {
-			return mcp.NewToolResultText(errText(terr.Error())), nil
+			return serverkit.StructuredRawResult(errText(terr.Error())), nil
 		}
 		scripts := make([]string, len(cmds))
 		for i, c := range cmds {
@@ -418,7 +419,7 @@ func readonlyBatchHandler() server.ToolHandlerFunc {
 		outs, xerr := execMultiFn(host, scripts, timeout)
 		timedOutBatch := xerr != nil && strings.Contains(xerr.Error(), "timed out")
 		if xerr != nil && !timedOutBatch {
-			return mcp.NewToolResultText(errText(xerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(xerr.Error())), nil
 		}
 		results := make([]runReadonlyPayload, 0, len(cmds))
 		for i, c := range cmds {
@@ -435,6 +436,6 @@ func readonlyBatchHandler() server.ToolHandlerFunc {
 				TimedOut: timedOutBatch && exitCode == nil,
 			})
 		}
-		return mcp.NewToolResultText(marshalStr(runReadonlyBatchPayload{Results: results})), nil
+		return serverkit.StructuredRawResult(marshalStr(runReadonlyBatchPayload{Results: results})), nil
 	}
 }

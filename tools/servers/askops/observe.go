@@ -24,6 +24,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
@@ -62,7 +63,7 @@ func logsHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := checkHostFn(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
 		}
 		level := req.GetString("level", "err")
 		lvl := level
@@ -71,11 +72,11 @@ func logsHandler() server.ToolHandlerFunc {
 		}
 		lvl = strings.ToLower(strings.TrimSpace(lvl))
 		if !slices.Contains(logLevels, lvl) {
-			return mcp.NewToolResultText(errText(invalidLevelMsg(level))), nil
+			return serverkit.StructuredRawResult(errText(invalidLevelMsg(level))), nil
 		}
 		unit, uerr := safeUnit(req.GetString("service", ""))
 		if uerr != "" {
-			return mcp.NewToolResultText(errText(uerr)), nil
+			return serverkit.StructuredRawResult(errText(uerr)), nil
 		}
 		since := req.GetString("since", "1 hour ago")
 		if since == "" {
@@ -89,7 +90,7 @@ func logsHandler() server.ToolHandlerFunc {
 		if unit != "" {
 			sel = append(sel, cmdEntry{"unit_journal", fmt.Sprintf("command -v journalctl >/dev/null 2>&1 && journalctl -u %s --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'", unit)})
 		}
-		return mcp.NewToolResultText(marshalStr(runSelected(host, sel))), nil
+		return serverkit.StructuredRawResult(marshalStr(runSelected(host, sel))), nil
 	}
 }
 
@@ -125,7 +126,7 @@ func processesHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := checkHostFn(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
 		}
 		sortArg := req.GetString("sort", "cpu")
 		s := sortArg
@@ -141,7 +142,7 @@ func processesHandler() server.ToolHandlerFunc {
 			}
 		}
 		if sortFlag == "" {
-			return mcp.NewToolResultText(errText(invalidSortMsg(sortArg))), nil
+			return serverkit.StructuredRawResult(errText(invalidSortMsg(sortArg))), nil
 		}
 		filter := req.GetString("filter", "")
 		// GNU ps -eo/--sort 在 BusyBox（Alpine）/BSD（macOS）静默空输出（2>/dev/null
@@ -162,7 +163,7 @@ func processesHandler() server.ToolHandlerFunc {
 			{"process_list", listCmd},
 			{"procs_by_user", procsByUser},
 		}
-		return mcp.NewToolResultText(marshalStr(runSelected(host, sel))), nil
+		return serverkit.StructuredRawResult(marshalStr(runSelected(host, sel))), nil
 	}
 }
 
@@ -237,6 +238,6 @@ func probeHandler() server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		return mcp.NewToolResultText(marshalStr(probePayload(host))), nil
+		return serverkit.StructuredRawResult(marshalStr(probePayload(host))), nil
 	}
 }

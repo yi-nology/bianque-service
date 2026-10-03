@@ -476,8 +476,9 @@ func parseLabels(raw string) []string {
 	return out
 }
 
-// unwrapMCPJSON MCP 信封双形态解析（content[0].text 内层 JSON / 直接内层）——信封骨架
-// 单源 protocol.EnvelopeCandidates（批次二十八），谓词（非空 map）留在本处。
+// unwrapMCPJSON MCP 工具返回解析（structuredContent 优先，text 内层/直接内层兜底）——
+// 信封骨架单源 protocol.PayloadCandidates（批次二十八信封骨架+一百零八 structured
+// 主通道），谓词（非空 map）留在本处。
 func unwrapMCPJSON(raw string) (map[string]any, bool) {
 	try := func(s string) (map[string]any, bool) {
 		m := map[string]any{}
@@ -489,8 +490,9 @@ func unwrapMCPJSON(raw string) (map[string]any, bool) {
 		}
 		return m, true
 	}
-	// 信封优先：外层 {content:[…]} 本身也是合法 map，直解会误命中，故先探信封再回退直解。
-	for _, cand := range protocol.EnvelopeCandidates(raw, true) {
+	// 信封优先：外层 {content:[…]} 本身也是合法 map，直解会误命中，故 structured/内层
+	// 先行、直解兜底。
+	for _, cand := range protocol.PayloadCandidates(raw, true) {
 		if m, ok := try(cand); ok {
 			return m, true
 		}

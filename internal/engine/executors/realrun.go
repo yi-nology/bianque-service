@@ -53,8 +53,8 @@ func parseShellResult(raw string) (shellResult, bool) {
 		}
 		return r, true
 	}
-	// 裸串在前（success 键谓词能拒绝信封形态），信封内层兜底——骨架单源 protocol。
-	for _, cand := range protocol.EnvelopeCandidates(raw, false) {
+	// structuredContent 优先（批次一百零八），裸串/信封内层兜底——骨架单源 protocol。
+	for _, cand := range protocol.PayloadCandidates(raw, false) {
 		if r, ok := try(cand); ok {
 			return r, true
 		}

@@ -1,12 +1,26 @@
 # 契约：工具出参信封（Tool Envelope）
 
-权威源：`result/result.go`。消费端：bianque `internal/engine/executors`（`shell_execute` 内层硬解析）、`internal/engine/protocol`（MCP `content[0].text` 剥离）。构造端：各 bianque 生态工具。
+权威源：`result/result.go`。消费端：bianque `internal/engine/executors`（`shell_execute` 内层硬解析）、`internal/engine/protocol`（MCP 双通道剥离，`structuredContent` 优先）。构造端：各 bianque 生态工具。
 
 任何改动必须先改本文档与 `result_test.go` 的逐字节 golden，再动代码，并重跑消费方对拍。
 
 ## 传输层
 
-工具经 MCP stdio 返回；正文在标准 MCP 信封 `{"content":[{"type":"text","text":"<本契约的 JSON 文本>"}]}` 的 `text` 字段内。序列化规则：`ensure_ascii=False` 等价（原样 UTF-8，不转义 `<>&`，Go 侧 `SetEscapeHTML(false)`）；顶层键序 = 下述 struct 字段序。
+工具经 MCP stdio 返回；正文按 MCP 2025-06-18 规范**双通道同字节双写**：
+
+- `structuredContent`：程序化消费主通道（规范为此新增；bianque 侧 `protocol.PayloadCandidates` 优先读取）。
+- `content[0].text`：向后兼容镜像——LLM 观测与既有消费方继续走此通道，形态不变。
+
+两通道出自**同一次** `result.Marshal`（`serverkit.StructuredRawResult` 经 `RawStructuredContent` 直通，保证逐字节一致）；程序化判定以 `structuredContent` 为准，text 镜像仅为兼容。序列化规则：`ensure_ascii=False` 等价（原样 UTF-8，不转义 `<>&`，Go 侧 `SetEscapeHTML(false)`）；顶层键序 = 下述 struct 字段序。
+
+### outputSchema 声明（platform 消费工具）
+
+声明了 `outputSchema` 的工具，服务端 MUST 保证 `structuredContent` 符合 schema（schema 常量单源 `serverkit`，单测对拍内层信封类型）；客户端 SHOULD 校验。现状：
+
+- `shell_execute`（terminalx）→ `SchemaShellExec`（anyOf 三形态）。
+- `probe_host`（askops）→ `SchemaProbeHost`（四分支同键面 local/reachable/reason/host）。
+
+其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张）。
 
 ## 三形态（terminal 系定义）
 

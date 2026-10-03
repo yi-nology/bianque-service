@@ -117,9 +117,9 @@ func (s *HostSvc) Probe(ctx context.Context, host string) HostProbe {
 	}
 }
 
-// parseProbeResult 解析 MCP 信封（content[0].text 内层 JSON，兼容直接返回内层形态）——
-// 信封骨架单源 protocol.EnvelopeCandidates（批次二十八），契约谓词（local/reachable 键
-// 判别）留在本处。
+// parseProbeResult 解析 MCP 工具返回（structuredContent 优先，text 内层/直接内层
+// 兜底）——信封骨架单源 protocol.PayloadCandidates（批次二十八信封骨架+一百零八
+// structured 主通道），契约谓词（local/reachable 键判别）留在本处。
 func parseProbeResult(raw string) (probeToolResult, bool) {
 	try := func(s string) (probeToolResult, bool) {
 		var r probeToolResult
@@ -132,7 +132,7 @@ func parseProbeResult(raw string) (probeToolResult, bool) {
 		}
 		return r, true
 	}
-	for _, cand := range protocol.EnvelopeCandidates(raw, false) {
+	for _, cand := range protocol.PayloadCandidates(raw, false) {
 		if r, ok := try(cand); ok {
 			return r, true
 		}

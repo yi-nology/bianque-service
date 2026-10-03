@@ -4,7 +4,8 @@
 //
 // 工具描述经 serverkit 注册表快照即 manifest 单源（见 internal/manifest 的
 // RegisterHook 接线）；schema 形态：host 必填 string，其余可选 string 各带缺省。
-// handler 一律 NewToolResultText(result.Marshal(payload))——业务错误（check_host、
+// handler 一律 serverkit.StructuredRawResult（规范双写：structuredContent 主通道 +
+// text 兼容镜像，契约见 docs/contracts/tool-envelope.md）——业务错误（check_host、
 // 非法 section/level/sort/service、SSH 失败、守卫拒绝）以裸 {"error": "..."} dict
 // 返回、isError=false（probe_host 例外：四分支形态返回、无 error 键）；
 // 仅 host 缺失这类 schema 违约走 isError。
@@ -49,18 +50,18 @@ func (s inventorySpec) handler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := checkHostFn(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
 		}
 		section := req.GetString("section", "all")
 		sel, ok := selectCmds(s.cmds, s.sections, section, s.optIn)
 		if !ok {
-			return mcp.NewToolResultText(errText(invalidSectionMsg(section, s.sections))), nil
+			return serverkit.StructuredRawResult(errText(invalidSectionMsg(section, s.sections))), nil
 		}
 		inv := runSelected(host, sel)
 		if s.derive != nil {
-			return mcp.NewToolResultText(marshalStr(s.derive(inv))), nil
+			return serverkit.StructuredRawResult(marshalStr(s.derive(inv))), nil
 		}
-		return mcp.NewToolResultText(marshalStr(inv)), nil
+		return serverkit.StructuredRawResult(marshalStr(inv)), nil
 	}
 }
 
@@ -131,6 +132,7 @@ func Register(r *serverkit.Registrar) {
 
 	r.Add(mcp.NewTool("probe_host",
 		serverkit.ReadOnly(),
+		serverkit.WithRawOutputSchema(serverkit.SchemaProbeHost),
 		mcp.WithDescription("Probe target SSH reachability (preflight before opening a session; runs no commands and collects nothing)."),
 		mcp.WithString("host", mcp.Required(),
 			mcp.Description("target hostname / IP / ssh_config alias (localhost for local)")),

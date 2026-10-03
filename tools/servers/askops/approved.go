@@ -42,6 +42,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
 // ---- 执行凭据（契约：docs/contracts/approval-token.md；实现单源 internal/approvaltoken，2026-10-03 起主仓签发侧与本校验侧共用）----
@@ -251,17 +252,17 @@ func approvedHandler() server.ToolHandlerFunc {
 		cmds := []string{req.GetString("command", "")}
 		approvalID, aerr := readApprovalID(req)
 		if aerr != nil {
-			return mcp.NewToolResultText(errText(aerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(aerr.Error())), nil
 		}
 		token := req.GetString("token", "")
 		timeout, terr := readApprovedTimeoutSeconds(req)
 		if terr != nil {
-			return mcp.NewToolResultText(errText(terr.Error())), nil
+			return serverkit.StructuredRawResult(errText(terr.Error())), nil
 		}
 		execute := func(script string) (string, error) {
 			return execApprovedSingleFn(host, script, timeout, min(timeout, approvedTotalBudgetMax))
 		}
-		return mcp.NewToolResultText(runApprovedOne(host, cmds, approvalID, token, execute)), nil
+		return serverkit.StructuredRawResult(runApprovedOne(host, cmds, approvalID, token, execute)), nil
 	}
 }
 
@@ -306,28 +307,28 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if len(rawCmds) == 0 || len(rawCmds) > maxBatchCommands {
-			return mcp.NewToolResultText(errText(fmt.Sprintf(
+			return serverkit.StructuredRawResult(errText(fmt.Sprintf(
 				"commands must contain 1-%d entries, got %d", maxBatchCommands, len(rawCmds)))), nil
 		}
 		approvalID, aerr := readApprovalID(req)
 		token := req.GetString("token", "")
 		if aerr != nil {
-			return mcp.NewToolResultText(errText(aerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(aerr.Error())), nil
 		}
 		timeout, terr := readApprovedTimeoutSeconds(req)
 		if terr != nil {
-			return mcp.NewToolResultText(errText(terr.Error())), nil
+			return serverkit.StructuredRawResult(errText(terr.Error())), nil
 		}
 		total := min(timeout*len(rawCmds), approvedTotalBudgetMax)
 
 		if verr := vetApprovedCommands(rawCmds); verr != nil {
 			auditApproved(host, rawCmds, approvalID, nil, verr.Error())
-			return mcp.NewToolResultText(approvalDeniedText(verr.Error())), nil
+			return serverkit.StructuredRawResult(approvalDeniedText(verr.Error())), nil
 		}
 		payload, verr := verifyExecToken(os.Getenv(approvalSecretEnv), token, host, approvalID, rawCmds)
 		if verr != nil {
 			auditApproved(host, rawCmds, approvalID, nil, verr.Error())
-			return mcp.NewToolResultText(approvalDeniedText(verr.Error())), nil
+			return serverkit.StructuredRawResult(approvalDeniedText(verr.Error())), nil
 		}
 		scripts := make([]string, len(rawCmds))
 		for i, c := range rawCmds {
@@ -337,7 +338,7 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 		timedOutBatch := xerr != nil && strings.Contains(xerr.Error(), "timed out")
 		if xerr != nil && !timedOutBatch {
 			auditApproved(host, rawCmds, approvalID, nil, xerr.Error())
-			return mcp.NewToolResultText(errText(xerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(xerr.Error())), nil
 		}
 		results := make([]runApprovedPayload, 0, len(rawCmds))
 		for i, c := range rawCmds {
@@ -354,7 +355,7 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 			})
 		}
 		auditApproved(host, rawCmds, approvalID, nil, "")
-		return mcp.NewToolResultText(marshalStr(struct {
+		return serverkit.StructuredRawResult(marshalStr(struct {
 			Results []runApprovedPayload `json:"results"`
 		}{Results: results})), nil
 	}

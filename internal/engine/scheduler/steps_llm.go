@@ -147,8 +147,10 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, CapToolArgs)})
 			case agentrun.EventToolResult:
 				counted = false
+				// 观测面脱信封（批次一百零八）：snippet 配额留给内层有效数据而非
+				// MCP 包装层——双写后信封加倍，不脱壳 2000 字符窗会被包装层吃掉一半。
 				payload := map[string]any{
-					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(ev.Text, CapToolResult),
+					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), CapToolResult),
 				}
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
 					payload["call_id"] = pc.ID

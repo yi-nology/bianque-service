@@ -1,8 +1,8 @@
 // 八工具接线 + 安全门串联：terminal-assistant MCP server 主体。
 //
-// 业务错误一律以 _ok/_err/_confirmation_required 信封（result 包）经
-// NewToolResultText 返回，isError=false；仅 host/command/action/service/path
-// 缺失这类 schema 违约走 isError。
+// 业务错误一律以 _ok/_err/_confirmation_required 信封（result 包）经 text()（规范
+// 双写：structuredContent 主通道 + text 兼容镜像）返回，isError=false；仅
+// host/command/action/service/path 缺失这类 schema 违约走 isError。
 
 package terminalx
 
@@ -169,14 +169,16 @@ func optString(req mcp.CallToolRequest, key string) (string, bool) {
 	return s, true
 }
 
-// text 载荷响应。
-func text(s string) *mcp.CallToolResult { return mcp.NewToolResultText(s) }
+// text 载荷响应：规范双写（structuredContent 主通道 + text 兼容镜像，同一次
+// result.Marshal 字节；批次一百零八）——调用点形态不变。
+func text(s string) *mcp.CallToolResult { return serverkit.StructuredRawResult(s) }
 
 // ---- 八工具 ----
 
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("shell_execute",
 		mcp.WithDescription("在目标主机执行单条命令（无状态，每次新建连接）。host 命中本机时走本地 shell，否则走 SSH"),
+		serverkit.WithRawOutputSchema(serverkit.SchemaShellExec),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("command", mcp.Required()),
 		mcp.WithNumber("timeout", mcp.DefaultNumber(30)),

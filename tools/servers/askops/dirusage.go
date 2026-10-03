@@ -12,6 +12,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
@@ -26,17 +27,17 @@ func dirUsageHandler() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if cerr := checkHostFn(host); cerr != nil {
-			return mcp.NewToolResultText(errText(cerr.Error())), nil
+			return serverkit.StructuredRawResult(errText(cerr.Error())), nil
 		}
 		path := strings.TrimSpace(req.GetString("path", "/"))
 		if path == "" {
 			path = "/"
 		}
 		if !strings.HasPrefix(path, "/") {
-			return mcp.NewToolResultText(errText("path 必须为绝对路径（以 / 开头）")), nil
+			return serverkit.StructuredRawResult(errText("path 必须为绝对路径（以 / 开头）")), nil
 		}
 		pq := sshx.ShellQuote(path)
 		cmd := fmt.Sprintf("timeout 25 du -x -d 1 -k %s 2>/dev/null | sort -rn | head -21", pq)
-		return mcp.NewToolResultText(marshalStr(runSelected(host, []cmdEntry{{"dir_usage", cmd}}))), nil
+		return serverkit.StructuredRawResult(marshalStr(runSelected(host, []cmdEntry{{"dir_usage", cmd}}))), nil
 	}
 }

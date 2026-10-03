@@ -11,6 +11,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // dirUsageHandler get_dir_usage：check_host → path 绝对路径校验 → shellQuote →
@@ -33,7 +35,7 @@ func dirUsageHandler() server.ToolHandlerFunc {
 		if !strings.HasPrefix(path, "/") {
 			return mcp.NewToolResultText(errText("path 必须为绝对路径（以 / 开头）")), nil
 		}
-		pq := shellQuote(path)
+		pq := sshx.ShellQuote(path)
 		cmd := fmt.Sprintf("timeout 25 du -x -d 1 -k %s 2>/dev/null | sort -rn | head -21", pq)
 		return mcp.NewToolResultText(marshalStr(runSelected(host, []cmdEntry{{"dir_usage", cmd}}))), nil
 	}

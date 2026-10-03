@@ -15,6 +15,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"git.enjoye.top/enjoydream/bianque/tools/result"
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 func shellExecuteHandler() server.ToolHandlerFunc {
@@ -162,7 +163,7 @@ func serviceManagerHandler() server.ToolHandlerFunc {
 		if _, ok := serviceActionSet[action]; !ok {
 			return text(invalidAction(action, serviceActionSet)), nil
 		}
-		command := fmt.Sprintf("systemctl %s %s", action, shellQuote(service))
+		command := fmt.Sprintf("systemctl %s %s", action, sshx.ShellQuote(service))
 		desc := fmt.Sprintf("对 %s 上的 %s 服务执行 %s", host, service, action)
 		if blocked := SafetyGate("service_manager", action, command, host, token, desc, requestContext(req)); blocked != "" {
 			return text(blocked), nil
@@ -197,7 +198,7 @@ func fileManagerHandler() server.ToolHandlerFunc {
 			return text(invalidAction(action, fileActionSet)), nil
 		}
 
-		qpath := shellQuote(path)
+		qpath := sshx.ShellQuote(path)
 		var command string
 		switch action {
 		case "write":
@@ -268,7 +269,7 @@ func configManagerHandler() server.ToolHandlerFunc {
 			return text(invalidAction(action, configActionSet)), nil
 		}
 
-		qpath := shellQuote(path)
+		qpath := sshx.ShellQuote(path)
 		var command string
 		switch action {
 		case "read":
@@ -332,7 +333,7 @@ func packageManagerHandler() server.ToolHandlerFunc {
 
 		qpkg := ""
 		if pkg != "" {
-			qpkg = shellQuote(pkg)
+			qpkg = sshx.ShellQuote(pkg)
 		}
 		var command string
 		switch action {
@@ -379,13 +380,13 @@ func systemManagerHandler() server.ToolHandlerFunc {
 		switch action {
 		case "hostname":
 			if params != "" {
-				command = fmt.Sprintf("hostnamectl set-hostname %s", shellQuote(params))
+				command = fmt.Sprintf("hostnamectl set-hostname %s", sshx.ShellQuote(params))
 			} else {
 				command = "hostnamectl"
 			}
 		case "time":
 			if params != "" {
-				command = fmt.Sprintf("timedatectl set-time %s", shellQuote(params))
+				command = fmt.Sprintf("timedatectl set-time %s", sshx.ShellQuote(params))
 			} else {
 				command = "timedatectl"
 			}
@@ -399,7 +400,7 @@ func systemManagerHandler() server.ToolHandlerFunc {
 				}
 				quoted := make([]string, len(tokens))
 				for i, tk := range tokens {
-					quoted[i] = shellQuote(tk)
+					quoted[i] = sshx.ShellQuote(tk)
 				}
 				command = fmt.Sprintf("nmcli connection modify %s", strings.Join(quoted, " "))
 			}

@@ -4,23 +4,8 @@ package terminalx
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 )
-
-var shlexUnsafe = regexp.MustCompile(`[^\w@%+=:,./-]`)
-
-// shellQuote shlex.quote 等价：空串 → ”；无特殊字符原样；否则单引号包裹，
-// 内嵌单引号按 '"'"' 拼接。
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !shlexUnsafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
-}
 
 // ---- shlex.split 移植（system_manager network params 分词）----
 

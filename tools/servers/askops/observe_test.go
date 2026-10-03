@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // ---- shellQuote：shlex.quote 等价----
@@ -36,7 +38,7 @@ func TestShellQuote(t *testing.T) {
 		{`a'b'c`, `'a'"'"'b'"'"'c'`},
 	}
 	for _, tc := range cases {
-		if got := shellQuote(tc.in); got != tc.want {
+		if got := sshx.ShellQuote(tc.in); got != tc.want {
 			t.Errorf("shellQuote(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}

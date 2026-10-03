@@ -199,7 +199,7 @@ func TestParseFileOut(t *testing.T) {
 // ---- _read_file_cmd golden----
 
 func TestReadFileCmd(t *testing.T) {
-	got := readFileCmd(shellQuote("/etc/hosts file"))
+	got := readFileCmd(sshx.ShellQuote("/etc/hosts file"))
 	want := "f='/etc/hosts file'\n" +
 		"if [ ! -e \"$f\" ]; then printf 'AIOPS_FILE_ERROR:no such file\\n'\n" +
 		"elif [ ! -f \"$f\" ] || [ -d \"$f\" ]; then printf 'AIOPS_FILE_ERROR:not a regular file\\n'\n" +
@@ -424,9 +424,9 @@ func TestReadFilesHandler(t *testing.T) {
 		// 执行合法路径三条（shadow 被校验层拦截），strip 后 shlex.quote；outs
 		// 仅两条 → /nonexistent 兜底空串 → unexpected output。
 		wantCmds := []string{
-			readFileCmd(shellQuote("/etc/hosts")),
-			readFileCmd(shellQuote("/tmp/run.sh")),
-			readFileCmd(shellQuote("/nonexistent")),
+			readFileCmd(sshx.ShellQuote("/etc/hosts")),
+			readFileCmd(sshx.ShellQuote("/tmp/run.sh")),
+			readFileCmd(sshx.ShellQuote("/nonexistent")),
 		}
 		if !reflect.DeepEqual(*got, wantCmds) {
 			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
@@ -446,7 +446,7 @@ func TestReadFilesHandler(t *testing.T) {
 		if text != want {
 			t.Fatalf("got:\n  %s\nwant:\n  %s", text, want)
 		}
-		if !reflect.DeepEqual(*got, []string{readFileCmd(shellQuote("/etc/hosts"))}) {
+		if !reflect.DeepEqual(*got, []string{readFileCmd(sshx.ShellQuote("/etc/hosts"))}) {
 			t.Fatalf("executor 收到 %v", *got)
 		}
 	})

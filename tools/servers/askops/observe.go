@@ -27,22 +27,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
-// shlexUnsafe shell 词法特殊字符判定（POSIX shell 引用语义）：
-// _find_unsafe = re.compile(r'[^\w@%+=:,./-]', re.ASCII)；Go 的 \w 天然 ASCII。
-var shlexUnsafe = regexp.MustCompile(`[^\w@%+=:,./-]`)
-
-// shellQuote shell 引用：空串 → ”；无特殊字符原样返回；否则单引号包裹，
-// 内嵌单引号按 shlex 语义拼 '"'"'。
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !shlexUnsafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
-}
-
 // ---- get_logs ----
 
 // logLevels journalctl 优先级全集；切片保持 sorted 序供错误串。
@@ -97,7 +81,7 @@ func logsHandler() server.ToolHandlerFunc {
 		if since == "" {
 			since = "1 hour ago"
 		}
-		sinceQ := shellQuote(strings.TrimSpace(since))
+		sinceQ := sshx.ShellQuote(strings.TrimSpace(since))
 		sel := []cmdEntry{
 			{"journal_errors", fmt.Sprintf("command -v journalctl >/dev/null 2>&1 && journalctl -p %s --since %s --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'", lvl, sinceQ)},
 			{"dmesg_errors", "command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'"},
@@ -168,7 +152,7 @@ func processesHandler() server.ToolHandlerFunc {
 		busybox := "ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null"
 		var listCmd string
 		if f := strings.TrimSpace(filter); f != "" {
-			q := shellQuote(f)
+			q := sshx.ShellQuote(f)
 			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); printf '%%s\n' "$o" | grep -F -i %s | head -21`, gnu, busybox, q)
 		} else {
 			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); [ -n "$o" ] && printf '%%s\n' "$o" | head -21`, gnu, busybox)

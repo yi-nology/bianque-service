@@ -11,7 +11,6 @@ package scriptx
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,21 +130,6 @@ func validateReadPath(p any) string {
 		return fmt.Sprintf("路径 %s 扩展名 %s 不在允许列表（脚本/配置文件）内", sp, ext)
 	}
 	return ""
-}
-
-// shellQuote shlex.quote 等价：
-// _find_unsafe = [^\w@%+=:,./-]（re.ASCII）；不安全字符单引号包裹，
-// 内嵌单引号按 '"'"' 拼接。read_files 的路径引用。
-var shlexUnsafe = regexp.MustCompile(`[^\w@%+=:,./-]`)
-
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !shlexUnsafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
 // readFileCmd Python _read_file_cmd 等价：输出错误标记，或 size 头 + 截断正文。
@@ -432,7 +416,7 @@ func readFilesHandler() server.ToolHandlerFunc {
 			// Python shlex.quote(p.strip())：引用 strip 后的路径。
 			sp := strings.TrimSpace(p.(string))
 			stripped[i] = sp
-			cmds = append(cmds, readFileCmd(shellQuote(sp)))
+			cmds = append(cmds, readFileCmd(sshx.ShellQuote(sp)))
 			idxMap = append(idxMap, i)
 		}
 		if len(cmds) > 0 {

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 )
@@ -79,5 +83,63 @@ func TestDestInstall(t *testing.T) {
 	// 重复落盘拒绝。
 	if err := destInstall(dest, packDir, "demo", ""); err == nil {
 		t.Fatal("目标已存在应拒绝")
+	}
+}
+
+// 批次一百：skills-lock computedHash 校验——一致过/篡改拒/无锁跳过（旧 hub 兼容）。
+func TestVerifyLockAt(t *testing.T) {
+	root := t.TempDir()
+	packDir := writeMiniPack(t, root, "demo")
+	skillDir := filepath.Join(packDir, "skills", "demo-skill")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: demo\n---"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 生成与锁同构的 entries（sha256 按 rel-to-bundle）
+	sum := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+	lock := map[string]any{
+		"algorithm": "sha256",
+		"files": map[string]any{
+			"demo/pack.yaml":                      map[string]string{"sha256": sum(filepath.Join(root, "demo", "pack.yaml"))},
+			"demo/skills/demo-skill/SKILL.md":     map[string]string{"sha256": sum(filepath.Join(skillDir, "SKILL.md"))},
+			"other/pack.yaml":                     map[string]string{"sha256": "not-this-pack"},
+		},
+	}
+	blob, _ := json.Marshal(lock)
+	if err := os.WriteFile(filepath.Join(root, "skills-lock.json"), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 一致 → 通过（且只核本包范围：other/ 的坏哈希不炸）
+	if err := verifyLockAt(root, packDir); err != nil {
+		t.Fatalf("一致锁应通过: %v", err)
+	}
+	// 篡改包内文件 → 拒
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyLockAt(root, packDir); err == nil || !strings.Contains(err.Error(), "skills-lock 漂移") {
+		t.Fatalf("篡改应拒: %v", err)
+	}
+	// 锁指向文件缺失 → 拒
+	if err := os.Remove(filepath.Join(skillDir, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyLockAt(root, packDir); err == nil || !strings.Contains(err.Error(), "缺失") {
+		t.Fatalf("锁文件缺失应拒: %v", err)
+	}
+	// 无锁 → 跳过（旧 hub 兼容）
+	root2 := t.TempDir()
+	packDir2 := writeMiniPack(t, root2, "demo")
+	if err := verifyLockAt(root2, packDir2); err != nil {
+		t.Fatalf("无锁应跳过: %v", err)
 	}
 }

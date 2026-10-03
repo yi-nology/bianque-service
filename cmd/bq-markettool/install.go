@@ -16,6 +16,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -61,6 +63,11 @@ func cmdInstall(args []string) error {
 
 	packDir, err := findPackDir(bundle, *pack)
 	if err != nil {
+		return err
+	}
+	// computedHash 校验（批次一百，G11 收官）：远端 bundle 根带 skills-lock.json 时逐条
+	// 复核包内文件 sha256——防远端被篡改/部分提交的包静默上车。锁缺失=旧 hub 兼容跳过。
+	if err := verifyLockAt(bundle, packDir); err != nil {
 		return err
 	}
 	name, ver, err := readPackMeta(packDir)
@@ -349,4 +356,54 @@ func compactJSON(raw []byte) string {
 		return buf.String()
 	}
 	return string(raw)
+}
+
+
+// verifyLockAt 远端 bundle 的 skills-lock.json 一致性复核（批次一百，G11；CubePlex
+// computedHash 借鉴）：锁存在时，凡路径落在包目录内的条目重算 sha256 比对——缺失/
+// 不符即拒装（fail 方向安全）；锁缺失=旧 hub 兼容跳过。锁由 hub 侧 seed-sync --apply
+// 生成（批次九十八同格式：{algorithm,files:{rel:{sha256,size}}}）。
+func verifyLockAt(bundle, packDir string) error {
+	lockPath := filepath.Join(bundle, "skills-lock.json")
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		return nil // 无锁=旧 hub 兼容
+	}
+	var lock struct {
+		Files map[string]struct {
+			SHA256 string `json:"sha256"`
+			Size   int64  `json:"size"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		return fmt.Errorf("skills-lock.json 解析失败: %w", err)
+	}
+	rel, err := filepath.Rel(bundle, packDir)
+	if err != nil {
+		return err
+	}
+	rel = filepath.ToSlash(rel)
+	prefix := ""
+	if rel != "." {
+		prefix = rel + "/"
+	}
+	checked := 0
+	for entry, meta := range lock.Files {
+		if prefix != "" && !strings.HasPrefix(entry, prefix) {
+			continue // 只核本包范围的条目（多包仓按需安装）
+		}
+		data, err := os.ReadFile(filepath.Join(bundle, filepath.FromSlash(entry)))
+		if err != nil {
+			return fmt.Errorf("skills-lock 指向的文件缺失: %s", entry)
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != meta.SHA256 {
+			return fmt.Errorf("skills-lock 漂移: %s（sha256 不符——远端与锁不一致，拒装；确认 hub 侧 seed-sync 刷新后重试）", entry)
+		}
+		checked++
+	}
+	if checked > 0 {
+		fmt.Printf("skills-lock 校验通过（%d 文件）。\n", checked)
+	}
+	return nil
 }

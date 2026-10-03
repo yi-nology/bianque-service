@@ -263,6 +263,9 @@ tools:
   目录，两源不缝合；卸载后跑一次 `--init-experts` 即还原内置版。上游仓与导入
   工具：`bq-markettool install -url <git> -pack <名> [--api HOST]`（API 模式走插件
   市场接口原子安装，探测登记面自动选 install/upgrade；`--dest` 模式直接落盘不登记）。
+  **computedHash 校验（批次一百，G11）**：远端 bundle 根带 `skills-lock.json`（hub 侧
+  `seed-sync --apply` 生成）时，安装前逐条复核包内文件 sha256——缺失/漂移即拒装
+  （防远端篡改/部分提交静默上车）；锁缺失=旧 hub 兼容跳过。
 - **单源纪律（seed-sync）**：上游仓（bianque-hub）是包内容唯一编辑点，本仓
   `internal/agents/seed/` 只是随二进制分发的新机引导快照——`bq-markettool
   seed-sync -hub <hub仓> --packs os-basics [--apply]` 单向同步（整目录替换防缝合、

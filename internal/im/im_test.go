@@ -34,23 +34,23 @@ func newFakeSession() *fakeSession {
 	return &fakeSession{states: map[string]string{}, reports: map[string]string{}, missing: map[string]bool{}}
 }
 
-func (f *fakeSession) CreateSession(entry, input, host, expert, creator string) (string, error) {
+func (f *fakeSession) CreateSession(entry, input, host, expert, creator, teamSlug string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	sid := fmt.Sprintf("sess-%d", len(f.created)+1)
-	f.created = append(f.created, entry+"|"+host+"|"+expert+"|"+creator+"|"+input)
+	f.created = append(f.created, entry+"|"+host+"|"+expert+"|"+creator+"|"+teamSlug+"|"+input)
 	f.states[sid] = "running"
 	return sid, nil
 }
 
-func (f *fakeSession) CreateSessionWithFiles(entry, input, host, expert, creator string, files []InboundFile) (string, error) {
+func (f *fakeSession) CreateSessionWithFiles(entry, input, host, expert, creator, teamSlug string, files []InboundFile) (string, error) {
 	f.mu.Lock()
 	sid := fmt.Sprintf("sess-%d", len(f.created)+1)
 	names := make([]string, 0, len(files))
 	for _, fl := range files {
 		names = append(names, fl.Name)
 	}
-	f.created = append(f.created, entry+"|"+host+"|"+expert+"|"+creator+"|"+input)
+	f.created = append(f.created, entry+"|"+host+"|"+expert+"|"+creator+"|"+teamSlug+"|"+input)
 	f.createdFiles = append(f.createdFiles, fmt.Sprintf("%d|%s", len(f.created), strings.Join(names, ",")))
 	f.states[sid] = "running"
 	f.mu.Unlock()

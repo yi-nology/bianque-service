@@ -9,7 +9,8 @@ import (
 
 // ticket.thrift — 工单双向取单管理面（批次一百零二，G8 闭环末段）：定时搜 Jira
 // 新工单建会话（机器身份 creator=ticket:<slug>），会话终态后结论评论回写。
-// 源行仅 admin 可管；credential_ref 直引 jira 类型凭证实例（同 IM 通道先例）。
+// credential_ref 直引 jira 类型凭证实例（同 IM 通道先例）；批次一百零三入口平面
+// 团队化：源行可挂团队——成员可管本队源，取单产出会话随入口落团。
 type TicketSourceView struct {
 	Slug            string `thrift:"slug,1" form:"slug" json:"slug" query:"slug"`
 	CredentialRef   string `thrift:"credential_ref,2" form:"credential_ref" json:"credential_ref" query:"credential_ref"`
@@ -22,6 +23,8 @@ type TicketSourceView struct {
 	CreatedBy       string `thrift:"created_by,9" form:"created_by" json:"created_by" query:"created_by"`
 	CreatedAt       string `thrift:"created_at,10" form:"created_at" json:"created_at" query:"created_at"`
 	UpdatedAt       string `thrift:"updated_at,11" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 团队作用域（批次一百零三；空=全局）
+	TeamID string `thrift:"team_id,12" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewTicketSourceView() *TicketSourceView {
@@ -75,6 +78,10 @@ func (p *TicketSourceView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *TicketSourceView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_TicketSourceView = map[int16]string{
 	1:  "slug",
 	2:  "credential_ref",
@@ -87,6 +94,7 @@ var fieldIDToName_TicketSourceView = map[int16]string{
 	9:  "created_by",
 	10: "created_at",
 	11: "updated_at",
+	12: "team_id",
 }
 
 func (p *TicketSourceView) Read(iprot thrift.TProtocol) (err error) {
@@ -191,6 +199,14 @@ func (p *TicketSourceView) Read(iprot thrift.TProtocol) (err error) {
 		case 11:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -346,6 +362,17 @@ func (p *TicketSourceView) ReadField11(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *TicketSourceView) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *TicketSourceView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -395,6 +422,10 @@ func (p *TicketSourceView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField11(oprot); err != nil {
 			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -602,6 +633,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
 }
 
+func (p *TicketSourceView) writeField12(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 12); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
 func (p *TicketSourceView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -778,6 +826,8 @@ type TicketSourceSaveReq struct {
 	Project         string `thrift:"project,5" form:"project" json:"project" query:"project"`
 	PollIntervalSec int32  `thrift:"poll_interval_sec,6" form:"poll_interval_sec" json:"poll_interval_sec" query:"poll_interval_sec"`
 	Enabled         *bool  `thrift:"enabled,7,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
+	// 团队作用域（批次一百零三；空=全局，仅 admin）
+	TeamID string `thrift:"team_id,8" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewTicketSourceSaveReq() *TicketSourceSaveReq {
@@ -820,6 +870,10 @@ func (p *TicketSourceSaveReq) GetEnabled() (v bool) {
 	return *p.Enabled
 }
 
+func (p *TicketSourceSaveReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_TicketSourceSaveReq = map[int16]string{
 	1: "slug",
 	2: "credential_ref",
@@ -828,6 +882,7 @@ var fieldIDToName_TicketSourceSaveReq = map[int16]string{
 	5: "project",
 	6: "poll_interval_sec",
 	7: "enabled",
+	8: "team_id",
 }
 
 func (p *TicketSourceSaveReq) IsSetEnabled() bool {
@@ -908,6 +963,14 @@ func (p *TicketSourceSaveReq) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1030,6 +1093,17 @@ func (p *TicketSourceSaveReq) ReadField7(iprot thrift.TProtocol) error {
 	p.Enabled = _field
 	return nil
 }
+func (p *TicketSourceSaveReq) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *TicketSourceSaveReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1063,6 +1137,10 @@ func (p *TicketSourceSaveReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -1204,6 +1282,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
+func (p *TicketSourceSaveReq) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
 func (p *TicketSourceSaveReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1220,6 +1315,8 @@ type TicketSourceUpdateReq struct {
 	Project         string `thrift:"project,5" form:"project" json:"project" query:"project"`
 	PollIntervalSec int32  `thrift:"poll_interval_sec,6" form:"poll_interval_sec" json:"poll_interval_sec" query:"poll_interval_sec"`
 	Enabled         *bool  `thrift:"enabled,7,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
+	// 团队作用域（批次一百零三；空=全局，仅 admin）
+	TeamID string `thrift:"team_id,8" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewTicketSourceUpdateReq() *TicketSourceUpdateReq {
@@ -1262,6 +1359,10 @@ func (p *TicketSourceUpdateReq) GetEnabled() (v bool) {
 	return *p.Enabled
 }
 
+func (p *TicketSourceUpdateReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_TicketSourceUpdateReq = map[int16]string{
 	1: "slug",
 	2: "credential_ref",
@@ -1270,6 +1371,7 @@ var fieldIDToName_TicketSourceUpdateReq = map[int16]string{
 	5: "project",
 	6: "poll_interval_sec",
 	7: "enabled",
+	8: "team_id",
 }
 
 func (p *TicketSourceUpdateReq) IsSetEnabled() bool {
@@ -1350,6 +1452,14 @@ func (p *TicketSourceUpdateReq) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1472,6 +1582,17 @@ func (p *TicketSourceUpdateReq) ReadField7(iprot thrift.TProtocol) error {
 	p.Enabled = _field
 	return nil
 }
+func (p *TicketSourceUpdateReq) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *TicketSourceUpdateReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1505,6 +1626,10 @@ func (p *TicketSourceUpdateReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -1644,6 +1769,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *TicketSourceUpdateReq) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *TicketSourceUpdateReq) String() string {

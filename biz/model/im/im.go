@@ -32,6 +32,8 @@ type ImChannelStatusView struct {
 	Error string `thrift:"error,11" form:"error" json:"error" query:"error"`
 	// 回环等常驻调试件（页面只读）
 	Fixed bool `thrift:"fixed,12" form:"fixed" json:"fixed" query:"fixed"`
+	// 团队作用域（批次一百零三；空=全局）
+	TeamID string `thrift:"team_id,13" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewImChannelStatusView() *ImChannelStatusView {
@@ -89,6 +91,10 @@ func (p *ImChannelStatusView) GetFixed() (v bool) {
 	return p.Fixed
 }
 
+func (p *ImChannelStatusView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_ImChannelStatusView = map[int16]string{
 	1:  "id",
 	2:  "kind",
@@ -102,6 +108,7 @@ var fieldIDToName_ImChannelStatusView = map[int16]string{
 	10: "source",
 	11: "error",
 	12: "fixed",
+	13: "team_id",
 }
 
 func (p *ImChannelStatusView) Read(iprot thrift.TProtocol) (err error) {
@@ -214,6 +221,14 @@ func (p *ImChannelStatusView) Read(iprot thrift.TProtocol) (err error) {
 		case 12:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField12(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 13:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField13(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -380,6 +395,17 @@ func (p *ImChannelStatusView) ReadField12(iprot thrift.TProtocol) error {
 	p.Fixed = _field
 	return nil
 }
+func (p *ImChannelStatusView) ReadField13(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *ImChannelStatusView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -433,6 +459,10 @@ func (p *ImChannelStatusView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField12(oprot); err != nil {
 			fieldId = 12
+			goto WriteFieldError
+		}
+		if err = p.writeField13(oprot); err != nil {
+			fieldId = 13
 			goto WriteFieldError
 		}
 	}
@@ -657,6 +687,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
 }
 
+func (p *ImChannelStatusView) writeField13(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 13); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
+}
+
 func (p *ImChannelStatusView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -681,6 +728,8 @@ type ImChannelSaveReq struct {
 	GroupRouting string `thrift:"group_routing,7" form:"group_routing" json:"group_routing" query:"group_routing"`
 	// 凭证实例名（type=lark）
 	CredentialRef string `thrift:"credential_ref,8" form:"credential_ref" json:"credential_ref" query:"credential_ref"`
+	// 团队作用域（批次一百零三；空=全局，仅 admin）
+	TeamID string `thrift:"team_id,9" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewImChannelSaveReq() *ImChannelSaveReq {
@@ -722,6 +771,10 @@ func (p *ImChannelSaveReq) GetCredentialRef() (v string) {
 	return p.CredentialRef
 }
 
+func (p *ImChannelSaveReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_ImChannelSaveReq = map[int16]string{
 	1: "slug",
 	2: "kind",
@@ -731,6 +784,7 @@ var fieldIDToName_ImChannelSaveReq = map[int16]string{
 	6: "host",
 	7: "group_routing",
 	8: "credential_ref",
+	9: "team_id",
 }
 
 func (p *ImChannelSaveReq) Read(iprot thrift.TProtocol) (err error) {
@@ -817,6 +871,14 @@ func (p *ImChannelSaveReq) Read(iprot thrift.TProtocol) (err error) {
 		case 8:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField8(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 9:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField9(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -955,6 +1017,17 @@ func (p *ImChannelSaveReq) ReadField8(iprot thrift.TProtocol) error {
 	p.CredentialRef = _field
 	return nil
 }
+func (p *ImChannelSaveReq) ReadField9(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *ImChannelSaveReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -992,6 +1065,10 @@ func (p *ImChannelSaveReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField8(oprot); err != nil {
 			fieldId = 8
+			goto WriteFieldError
+		}
+		if err = p.writeField9(oprot); err != nil {
+			fieldId = 9
 			goto WriteFieldError
 		}
 	}
@@ -1146,6 +1223,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
+func (p *ImChannelSaveReq) writeField9(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 9); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
 }
 
 func (p *ImChannelSaveReq) String() string {

@@ -14,8 +14,10 @@ import {
 import type { ImBindingItem, ImChannelStatus, ImChannelSaveInput, LoopbackOutboxItem } from '../../api/im';
 import type { CredentialView } from '../../types/api';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
-import { ImChannelFormModal } from './ImChannelFormModal';
+import { ImChannelFormModal, type TeamOption } from './ImChannelFormModal';
 import { fmtDateTime } from '../../utils/datetime';
+import { listTeams, myTeams } from '../../api/teams';
+import { useAuthStore } from '../../store/authStore';
 
 const KIND_LABEL: Record<string, string> = {
   loopback: '回环（调试）',
@@ -55,7 +57,9 @@ export function ImView() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ImChannelStatus | undefined>(undefined);
   const [credOptions, setCredOptions] = useState<CredentialView[]>([]);
+  const [teamOptions, setTeamOptions] = useState<TeamOption[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
   // 注入后延迟刷新的定时器（卸载即清，防已卸载组件 setState/迟到 toast——评审 P2）。
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
@@ -82,7 +86,8 @@ export function ImView() {
     void load();
   }, [load]);
 
-  // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。
+  // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。团队候选随角色分源：
+  // admin=全量名册（可建全局）；成员=本队（必挂）。
   const openForm = async (ch?: ImChannelStatus) => {
     setEditing(ch);
     setFormOpen(true);
@@ -91,6 +96,17 @@ export function ImView() {
       setCredOptions((res.credentials ?? []).filter((c) => c.type === 'lark' && c.enabled));
     } catch {
       setCredOptions([]); // 凭证面不可达：下拉空态引导文案兜底
+    }
+    try {
+      if (isAdmin) {
+        const res = await listTeams();
+        setTeamOptions((res.items ?? []).map((t) => ({ slug: t.slug, name: t.name })));
+      } else {
+        const mine = await myTeams();
+        setTeamOptions((mine.slugs ?? []).map((slug) => ({ slug, name: '' })));
+      }
+    } catch {
+      setTeamOptions([]);
     }
   };
 
@@ -275,6 +291,7 @@ export function ImView() {
                           {c.id} · {KIND_LABEL[c.kind] ?? c.kind}
                         </span>
                         {c.source ? <Tooltip title={SOURCE_LABEL[c.source] ?? c.source}><Tag>{c.source}</Tag></Tooltip> : null}
+                        {c.team_id ? <Tooltip title="团队通道：成员可管理本队通道，IM 产出会话归属该团队"><Tag color="geekblue">团队 {c.team_id}</Tag></Tooltip> : !c.fixed ? <Tooltip title="全局通道：仅管理员可管理"><Tag>全局</Tag></Tooltip> : null}
                       </Space>
                     }
                     extra={
@@ -410,6 +427,8 @@ export function ImView() {
         open={formOpen}
         initial={editing}
         credOptions={credOptions}
+        teamOptions={teamOptions}
+        isAdmin={isAdmin}
         submitting={submitting}
         onOk={(v) => void submitForm(v)}
         onCancel={() => setFormOpen(false)}

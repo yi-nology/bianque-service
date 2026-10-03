@@ -276,6 +276,7 @@ func ticketSourceViewOf(s *model.TicketSource) *ticket.TicketSourceView {
 		Slug: s.Slug, CredentialRef: s.CredentialRef, Jql: s.JQL, Entry: s.Entry,
 		Project: s.Project, PollIntervalSec: int32(s.PollIntervalSec), Enabled: s.Enabled,
 		CreatedBy: s.CreatedBy, CreatedAt: isoTime(s.CreatedAt), UpdatedAt: isoTime(s.UpdatedAt),
+		TeamID: s.TeamID,
 	}
 	if s.LastPollAt != nil {
 		v.LastPollAt = isoTime(*s.LastPollAt)

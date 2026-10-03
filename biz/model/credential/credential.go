@@ -593,7 +593,7 @@ type CredentialTypeView struct {
 	Maturity string          `thrift:"maturity,3" form:"maturity" json:"maturity" query:"maturity"`
 	Fields   []*FieldDefView `thrift:"fields,4,default,list<FieldDefView>" form:"fields" json:"fields" query:"fields"`
 	Testable bool            `thrift:"testable,5" form:"testable" json:"testable" query:"testable"`
-	// credential|connection|service（配置中心分组）
+	// 领域分组（配置中心）：hosts|kubernetes|observability|knowledge|collab|itsm|storage；空=未分组（控制台归「其他」）
 	Category string `thrift:"category,6" form:"category" json:"category" query:"category"`
 }
 

@@ -29,12 +29,24 @@ type sessionAPIAdapter struct {
 	atts     *AttachmentSvc
 }
 
-func (a *sessionAPIAdapter) CreateSession(entry, input, host, expert, creator string) (string, error) {
+func (a *sessionAPIAdapter) CreateSession(entry, input, host, expert, creator, teamSlug string) (string, error) {
 	sess, err := a.sessions.Create(context.Background(), entry, input, host, "", expert, "", creator, Viewer{})
 	if err != nil {
 		return "", err
 	}
+	a.stampTeam(sess.SessionID, teamSlug)
 	return sess.SessionID, nil
+}
+
+// stampTeam 产出会话落团队（批次一百零四入口平面团队化）：best-effort——会话已建
+// 成功，stamp 失败（团队行被删/瞬时 DB 错）不炸本轮诊断，错误留痕 stderr 语义。
+func (a *sessionAPIAdapter) stampTeam(sessionID, teamSlug string) {
+	if teamSlug == "" {
+		return
+	}
+	if err := repo.SetSessionTeamID(context.Background(), a.db, sessionID, teamSlug); err != nil {
+		fmt.Printf("[im] 会话 %s 落团队 %s 失败: %v\n", sessionID, teamSlug, err)
+	}
 }
 
 func (a *sessionAPIAdapter) InjectInput(sessionID, text string) error {
@@ -74,7 +86,7 @@ func (a *sessionAPIAdapter) saveFiles(creator string, files []im.InboundFile) ([
 	return ids, nil
 }
 
-func (a *sessionAPIAdapter) CreateSessionWithFiles(entry, input, host, expert, creator string, files []im.InboundFile) (string, error) {
+func (a *sessionAPIAdapter) CreateSessionWithFiles(entry, input, host, expert, creator, teamSlug string, files []im.InboundFile) (string, error) {
 	ids, err := a.saveFiles(creator, files)
 	if err != nil {
 		return "", err
@@ -83,6 +95,7 @@ func (a *sessionAPIAdapter) CreateSessionWithFiles(entry, input, host, expert, c
 	if err != nil {
 		return "", err
 	}
+	a.stampTeam(sess.SessionID, teamSlug)
 	return sess.SessionID, nil
 }
 
@@ -115,10 +128,16 @@ type ImSvc struct {
 	loop    *im.LoopbackChannel
 	creds   *credentials.Store // 通道凭证引用解密（批次九十三）
 	bus     *eventbus.Bus      // 审计事件
+	// teams 团队域（批次一百零四入口平面团队化；SetTeams 注入，可 nil=全退化为
+	// global 语义——与 credential_svc 同款降级）。
+	teams *TeamSvc
 	// resync 期望态对账闭包（组合根注入——DesiredSpecs+Manager.Resync 缝合在
 	// run.go，闭包持 rootCtx；写路径每次调用，动态生效）。
 	resync func() error
 }
+
+// SetTeams 注入团队域（批次一百零四；组合根装配）。
+func (s *ImSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // NewImSvc 构造（manager/loop/creds 可为 nil=未装配，相应面回 503 语义错误）。
 func NewImSvc(db *gorm.DB, manager *im.Manager, loop *im.LoopbackChannel, creds *credentials.Store, bus *eventbus.Bus) *ImSvc {
@@ -136,9 +155,29 @@ func (s *ImSvc) ResyncNow() error {
 	return s.resync()
 }
 
-// Bindings 绑定列表。
-func (s *ImSvc) Bindings(ctx context.Context, limit int) ([]model.ImBinding, error) {
-	return repo.ListImBindings(ctx, s.db, limit)
+// Bindings 绑定列表（批次一百零四接 Viewer 过滤：按可见通道 slug 集截取——
+// bind_key 首段=通道 id；admin 全量，成员=global+本队+fixed 调试件）。
+func (s *ImSvc) Bindings(ctx context.Context, limit int, v Viewer) ([]model.ImBinding, error) {
+	rows, err := repo.ListImBindings(ctx, s.db, limit)
+	if err != nil {
+		return nil, err
+	}
+	if v.Admin() {
+		return rows, nil
+	}
+	visible := map[string]bool{}
+	if chans, err := s.Channels(ctx, v); err == nil {
+		for _, ch := range chans {
+			visible[ch.Slug] = true
+		}
+	}
+	out := make([]model.ImBinding, 0, len(rows))
+	for _, r := range rows {
+		if ch, _, found := strings.Cut(r.BindKey, ":"); found && visible[ch] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // LoopbackInjectInput 回环注入入参（批次八十五群态：chat_type=group 时 subject 即

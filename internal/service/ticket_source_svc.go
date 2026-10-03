@@ -26,12 +26,16 @@ type TicketSourceSvc struct {
 	sessions *SessionSvc
 	creds    *credentials.Store
 	tickets  *TicketSvc // jira 原语（搜索/回写）
+	teams    *TeamSvc   // 团队域（批次一百零四入口平面团队化；可 nil=退化 global 语义）
 	mu       sync.Mutex // 轮询单飞
 	// searchIssues 等终态缝（SetSearchFn 注入；nil=生产走 tickets.SearchJiraIssues）。
 	searchFn func(ctx context.Context, tgt TicketTarget, jql string, max int) ([]JiraIssue, error)
 	// postComment 回写缝（SetPostFn 注入；nil=生产走 tickets.PostComment）。
 	postFn func(ctx context.Context, tgt TicketTarget, p TicketPayload) (string, error)
 }
+
+// SetTeams 注入团队域（批次一百零四；组合根装配）。
+func (s *TicketSourceSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 func NewTicketSourceSvc(db *gorm.DB, sessions *SessionSvc, creds *credentials.Store) *TicketSourceSvc {
 	return &TicketSourceSvc{db: db, sessions: sessions, creds: creds}
@@ -62,6 +66,9 @@ type TicketSourceInput struct {
 	Project         string // 自动开单项目键（可选；取单会话不消费，创建工单面用）
 	PollIntervalSec int
 	Enabled         *bool
+	// TeamID 团队作用域（批次一百零四）：空=全局（仅 admin）；非空=本队源，取单
+	// 产出会话随入口落团。
+	TeamID string
 }
 
 // Validate 结构校验（slug/轮询间隔界限）。
@@ -77,14 +84,17 @@ func (in *TicketSourceInput) Validate() error {
 }
 
 // validateJiraCredRef 凭证深校验（IM 通道同款前移纪律——建源时就明说，别等取单才炸）：
-// 存在 + type=jira + enabled。
-func (s *TicketSourceSvc) validateJiraCredRef(ctx context.Context, ref string) error {
+// 存在 + type=jira + enabled；非 admin 加作用域约束（只可引可见凭证，批次一百零四）。
+func (s *TicketSourceSvc) validateJiraCredRef(ctx context.Context, ref string, v Viewer, mine map[string]bool) error {
 	if s.creds == nil {
 		return nil
 	}
 	row, err := s.creds.Get(ctx, ref)
 	if err != nil {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 不存在（「凭证」页维护）", ref))
+	}
+	if !v.Admin() && !credentialVisibleTo(row, v, mine) {
+		return ekiterrors.NewForbiddenError(fmt.Sprintf("凭证实例 %q 不在可见范围内（作用域 %s）", ref, row.Scope))
 	}
 	if row.Type != "jira" {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 类型为 %s，需 type=jira", ref, row.Type))
@@ -95,12 +105,19 @@ func (s *TicketSourceSvc) validateJiraCredRef(ctx context.Context, ref string) e
 	return nil
 }
 
-// Create 建源（admin；slug 唯一；凭证深校验）。
-func (s *TicketSourceSvc) Create(ctx context.Context, in TicketSourceInput, creator string) (*model.TicketSource, error) {
+// Create 建源（批次一百零四接 Viewer：admin 任意含全局；成员须挂本队且凭证可见）。
+func (s *TicketSourceSvc) Create(ctx context.Context, in TicketSourceInput, v Viewer) (*model.TicketSource, error) {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !entryTeamWriteAllowed(v, in.TeamID, mine) {
+		return nil, ekiterrors.NewForbiddenError("全局取单源仅管理员可建；团队源须挂本队")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		return nil, err
+	}
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	if err := s.validateJiraCredRef(ctx, in.CredentialRef); err != nil {
+	if err := s.validateJiraCredRef(ctx, in.CredentialRef, v, mine); err != nil {
 		return nil, err
 	}
 	if dup, _ := repo.GetTicketSource(ctx, s.db, in.Slug); dup != nil {
@@ -110,7 +127,8 @@ func (s *TicketSourceSvc) Create(ctx context.Context, in TicketSourceInput, crea
 		JQL: in.JQL, Entry: orDefault(in.Entry, "query"), Project: in.Project,
 		PollIntervalSec: orDefaultInt(in.PollIntervalSec, 300),
 		Enabled:         in.Enabled == nil || *in.Enabled,
-		CreatedBy:       creator, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		TeamID:          in.TeamID,
+		CreatedBy:       v.Identity, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := repo.CreateTicketSource(ctx, s.db, row); err != nil {
 		if isDuplicateErr(err) {
 			return nil, ekiterrors.NewConflictError(fmt.Sprintf("取单源已存在: %s", in.Slug))
@@ -120,28 +138,51 @@ func (s *TicketSourceSvc) Create(ctx context.Context, in TicketSourceInput, crea
 	return row, nil
 }
 
-// List 名册。
-func (s *TicketSourceSvc) List(ctx context.Context) ([]model.TicketSource, error) {
-	return repo.ListTicketSources(ctx, s.db)
+// List 名册（批次一百零四接 Viewer 过滤：admin 全量；成员=全局+本队）。
+func (s *TicketSourceSvc) List(ctx context.Context, v Viewer) ([]model.TicketSource, error) {
+	rows, err := repo.ListTicketSources(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if v.Admin() {
+		return rows, nil
+	}
+	mine := mineTeamsOf(ctx, s.teams, v)
+	out := make([]model.TicketSource, 0, len(rows))
+	for _, r := range rows {
+		if r.TeamID == "" || mine[r.TeamID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
-// Update 更新可变字段（slug/创建者不可改；同 UpdateEnabled 复用 Save）。
-func (s *TicketSourceSvc) Update(ctx context.Context, slug string, in TicketSourceInput) (*model.TicketSource, error) {
-	if err := in.Validate(); err != nil {
-		return nil, err
-	}
-	if err := s.validateJiraCredRef(ctx, in.CredentialRef); err != nil {
-		return nil, err
-	}
+// Update 更新可变字段（slug/创建者不可改；同 UpdateEnabled 复用 Save；非 admin 仅
+// 本队源，批次一百零四）。
+func (s *TicketSourceSvc) Update(ctx context.Context, slug string, in TicketSourceInput, v Viewer) (*model.TicketSource, error) {
+	mine := mineTeamsOf(ctx, s.teams, v)
 	row, err := repo.GetTicketSource(ctx, s.db, slug)
 	if err != nil {
 		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("取单源不存在: %s", slug))
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可改该取单源")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		return nil, err
+	}
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+	if err := s.validateJiraCredRef(ctx, in.CredentialRef, v, mine); err != nil {
+		return nil, err
 	}
 	row.CredentialRef = in.CredentialRef
 	row.JQL = in.JQL
 	row.Entry = orDefault(in.Entry, "query")
 	row.Project = in.Project
 	row.PollIntervalSec = orDefaultInt(in.PollIntervalSec, 300)
+	row.TeamID = in.TeamID
 	if in.Enabled != nil {
 		row.Enabled = *in.Enabled
 	}
@@ -152,19 +193,31 @@ func (s *TicketSourceSvc) Update(ctx context.Context, slug string, in TicketSour
 	return row, nil
 }
 
-// UpdateEnabled 启停（admin）。
-func (s *TicketSourceSvc) UpdateEnabled(ctx context.Context, slug string, enabled bool) error {
+// UpdateEnabled 启停（非 admin 仅本队源，批次一百零四）。
+func (s *TicketSourceSvc) UpdateEnabled(ctx context.Context, slug string, enabled bool, v Viewer) error {
+	mine := mineTeamsOf(ctx, s.teams, v)
 	row, err := repo.GetTicketSource(ctx, s.db, slug)
 	if err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("取单源不存在: %s", slug))
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return ekiterrors.NewForbiddenError("仅管理员或本队成员可启停该取单源")
 	}
 	row.Enabled = enabled
 	row.UpdatedAt = time.Now()
 	return repo.SaveTicketSource(ctx, s.db, row)
 }
 
-// Delete 删源（admin；链路行保留留痕）。
-func (s *TicketSourceSvc) Delete(ctx context.Context, slug string) (bool, error) {
+// Delete 删源（链路行保留留痕；非 admin 仅本队源，批次一百零四）。
+func (s *TicketSourceSvc) Delete(ctx context.Context, slug string, v Viewer) (bool, error) {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	row, err := repo.GetTicketSource(ctx, s.db, slug)
+	if err != nil {
+		return false, ekiterrors.NewNotFoundError(fmt.Sprintf("取单源不存在: %s", slug))
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return false, ekiterrors.NewForbiddenError("仅管理员或本队成员可删该取单源")
+	}
 	return repo.DeleteTicketSource(ctx, s.db, slug)
 }
 
@@ -219,6 +272,13 @@ func (s *TicketSourceSvc) pollSource(ctx context.Context, src *model.TicketSourc
 				IssueKey: iss.Key, Status: "failed",
 				Error: err.Error()[:minInt(len(err.Error()), 255)], CreatedAt: time.Now(), UpdatedAt: time.Now()})
 			continue
+		}
+		// 产出会话随入口落团（批次一百零四）：源行挂了团队即 stamp——best-effort，
+		// 链路已建，stamp 失败不影响取单闭环。
+		if src.TeamID != "" {
+			if terr := repo.SetSessionTeamID(ctx, s.db, sess.SessionID, src.TeamID); terr != nil {
+				fmt.Printf("[ticket] 取单会话 %s 落团队 %s 失败: %v\n", sess.SessionID, src.TeamID, terr)
+			}
 		}
 		_ = repo.CreateTicketLink(ctx, s.db, &model.TicketLink{SourceSlug: src.Slug,
 			IssueKey: iss.Key, SessionID: sess.SessionID, Status: "running",

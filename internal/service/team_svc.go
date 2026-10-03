@@ -184,3 +184,40 @@ func (s *TeamSvc) Members(ctx context.Context, slug string) ([]string, error) {
 	}
 	return names, nil
 }
+
+// mineTeamsOf viewer 本队 slug 集（入口平面守卫/凭证引用校验共用；匿名=空集）。
+func mineTeamsOf(ctx context.Context, teams *TeamSvc, v Viewer) map[string]bool {
+	mine := map[string]bool{}
+	if v.LoggedIn() && teams != nil {
+		for _, slug := range teams.SlugsOf(ctx, v.Identity) {
+			mine[slug] = true
+		}
+	}
+	return mine
+}
+
+// entryTeamWriteAllowed 入站平面写权限判定（批次一百零四，入口平面团队化）：
+// admin 恒真；登录成员=目标行挂本队（rowTeam 空=全局行仅 admin）；其余（匿名）
+// 拒绝。authn 关闭的特权语义由 handler 以特权 Viewer 表达——本函数不感知 authn
+// （requireAdmin 关闭态放行同款回退，mock/e2e/单机演示零漂移）。
+func entryTeamWriteAllowed(v Viewer, rowTeam string, mine map[string]bool) bool {
+	if v.Admin() {
+		return true
+	}
+	return v.LoggedIn() && rowTeam != "" && mine[rowTeam]
+}
+
+// entryTeamClaimable 建/改时挂团队合法性（批次一百零四）：空=回全局（仅 admin 达
+// 此分支，调用方保证）；团队须存在；非 admin 须本队。返回语义错误文案。
+func entryTeamClaimable(ctx context.Context, db *gorm.DB, teams *TeamSvc, v Viewer, teamSlug string, mine map[string]bool) error {
+	if teamSlug == "" {
+		return nil
+	}
+	if _, err := repo.GetTeam(ctx, db, teamSlug); err != nil {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamSlug))
+	}
+	if !v.Admin() && !mine[teamSlug] {
+		return ekiterrors.NewForbiddenError(fmt.Sprintf("非团队成员不可挂团队 %s", teamSlug))
+	}
+	return nil
+}

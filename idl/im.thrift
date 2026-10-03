@@ -15,6 +15,7 @@ struct ImChannelStatusView {
     10: string source  (api.json="source")   // conf|user|（fixed 空）
     11: string error   (api.json="error")    // 最近启动失败原因（空=无）
     12: bool fixed     (api.json="fixed")    // 回环等常驻调试件（页面只读）
+    13: string team_id (api.json="team_id")  // 团队作用域（批次一百零三；空=全局）
 }
 
 struct ImChannelSaveReq {
@@ -26,6 +27,7 @@ struct ImChannelSaveReq {
     6: string host (api.json="host")                   // 缺省 localhost
     7: string group_routing (api.json="group_routing") // shared(空)|member
     8: string credential_ref (api.json="credential_ref") // 凭证实例名（type=lark）
+    9: string team_id (api.json="team_id")             // 团队作用域（批次一百零三；空=全局，仅 admin）
 }
 
 struct ImChannelSlugReq {

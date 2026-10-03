@@ -1,6 +1,7 @@
 // IM 通道录入/编辑 Modal（批次九十三 DB 化）：lark 通道参数 + 凭证实例引用下拉。
 // 编辑态 slug 禁用（进会话绑定键，建后不可改）；凭证下拉列 type=lark 启用实例，
-// 无实例时空态引导去「凭证」页创建。
+// 无实例时空态引导去「凭证」页创建。批次一百零四团队作用域：admin 可留空=全局，
+// 成员须挂本队（产出会话随入口落团）。
 import { Alert, Form, Input, Modal, Select, Switch, Typography } from 'antd';
 import { useEffect } from 'react';
 import type { CredentialView } from '../../types/api';
@@ -8,10 +9,17 @@ import type { ImChannelStatus, ImChannelSaveInput } from '../../api/im';
 
 export interface ImChannelFormValues extends ImChannelSaveInput {}
 
+export interface TeamOption {
+  slug: string;
+  name: string;
+}
+
 interface Props {
   open: boolean;
   initial?: ImChannelStatus; // 有值 = 编辑态
   credOptions: CredentialView[]; // type=lark 且启用的凭证实例
+  teamOptions: TeamOption[]; // 可挂团队（admin=全量团队；成员=本队）
+  isAdmin: boolean; // admin 可建全局通道（团队留空）
   submitting?: boolean;
   onOk: (values: ImChannelFormValues) => void;
   onCancel: () => void;
@@ -22,7 +30,7 @@ const ROUTING_OPTIONS = [
   { value: 'member', label: '按成员（每成员各一会话）' },
 ];
 
-export function ImChannelFormModal({ open, initial, credOptions, submitting, onOk, onCancel }: Props) {
+export function ImChannelFormModal({ open, initial, credOptions, teamOptions, isAdmin, submitting, onOk, onCancel }: Props) {
   const [form] = Form.useForm();
   const editing = Boolean(initial);
 
@@ -37,6 +45,7 @@ export function ImChannelFormModal({ open, initial, credOptions, submitting, onO
       host: initial?.host && initial.host !== '' ? initial.host : 'localhost',
       group_routing: initial?.group_routing && initial.group_routing !== '' ? initial.group_routing : 'shared',
       credential_ref: initial?.credential_ref ?? undefined,
+      team_id: initial?.team_id ?? undefined,
     });
   }, [open, initial, form]);
 
@@ -51,6 +60,7 @@ export function ImChannelFormModal({ open, initial, credOptions, submitting, onO
         host: (values.host ?? '').trim() || 'localhost',
         group_routing: values.group_routing ?? 'shared',
         credential_ref: values.credential_ref,
+        team_id: values.team_id,
       });
     });
   };
@@ -94,6 +104,22 @@ export function ImChannelFormModal({ open, initial, credOptions, submitting, onO
           <Select
             placeholder="选择 type=lark 的凭证实例"
             options={credOptions.map((c) => ({ value: c.name, label: c.name }))}
+          />
+        </Form.Item>
+        <Form.Item
+          name="team_id"
+          label="所属团队"
+          rules={isAdmin ? [] : [{ required: true, message: '成员建通道须挂本队' }]}
+          extra={
+            isAdmin
+              ? '留空=全局通道（仅管理员可管）；挂团队后成员可管理本队通道，IM 产出的会话归属该团队'
+              : '成员建通道须挂本队：IM 产出的会话归属该团队（本队成员可见）'
+          }
+        >
+          <Select
+            allowClear={isAdmin}
+            placeholder={isAdmin ? '留空=全局通道' : '选择本队（必选）'}
+            options={teamOptions.map((t) => ({ value: t.slug, label: t.name ? `${t.name}（${t.slug}）` : t.slug }))}
           />
         </Form.Item>
         <Form.Item name="enabled" label="创建后立即启用" valuePropName="checked">

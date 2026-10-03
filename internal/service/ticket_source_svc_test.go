@@ -1,5 +1,6 @@
 // ticket_source_svc_test.go — 工单双向取单单测（批次一百零二）：CRUD 纪律、取单
 // 闭环三腿（水位 JQL 拼装/链路去重/终态回写）、凭证解密目标、停用源跳过。
+// 批次一百零四叠加团队作用域：成员建管本队源、读过滤、取单产出会话随入口落团。
 // netguard 回环拒语义不放开：搜索与回写均走缝注入（SetSearchFn/SetPostFn）。
 package service
 
@@ -12,6 +13,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
@@ -28,7 +30,8 @@ func newTicketSourceSvc(t *testing.T) (*TicketSourceSvc, *SessionSvc, *credentia
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{},
-		&model.Event{}, &model.Credential{}, &model.TicketSource{}, &model.TicketLink{}); err != nil {
+		&model.Event{}, &model.Credential{}, &model.TicketSource{}, &model.TicketLink{},
+		&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	reg, errs := credentials.NewRegistry()
@@ -42,6 +45,7 @@ func newTicketSourceSvc(t *testing.T) (*TicketSourceSvc, *SessionSvc, *credentia
 	store := credentials.NewStore(db, key, reg)
 	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc := NewTicketSourceSvc(db, sessions, store)
+	svc.SetTeams(NewTeamSvc(db))
 	return svc, sessions, store, db
 }
 
@@ -54,13 +58,17 @@ func mustJiraCred(t *testing.T, store *credentials.Store) {
 	}
 }
 
+// adminViewerOf 测试特权视图（批次一百零四前这些路径由 string operator 表达 admin）。
+func adminViewerOf() Viewer { return Viewer{Identity: "tester", Role: bianqueauth.RoleAdmin} }
+
 func TestTicketSourceCRUD(t *testing.T) {
 	svc, _, store, _ := newTicketSourceSvc(t)
 	mustJiraCred(t, store)
 	ctx := context.Background()
+	admin := Viewer{Identity: "tester", Role: bianqueauth.RoleAdmin}
 
 	in := TicketSourceInput{Slug: "ops-jira", CredentialRef: "jr1", JQL: `project=OPS AND type=Bug`}
-	row, err := svc.Create(ctx, in, "tester")
+	row, err := svc.Create(ctx, in, admin)
 	if err != nil || row.Slug != "ops-jira" || !row.Enabled {
 		t.Fatalf("create: row=%+v err=%v", row, err)
 	}
@@ -69,44 +77,113 @@ func TestTicketSourceCRUD(t *testing.T) {
 		t.Fatalf("缺省值错: %+v", row)
 	}
 	// slug 唯一
-	if _, err := svc.Create(ctx, in, "tester"); err == nil {
+	if _, err := svc.Create(ctx, in, admin); err == nil {
 		t.Fatal("重名应拒")
 	}
 	// slug 界限
-	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "x", CredentialRef: "jr1"}, "t"); err == nil {
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "x", CredentialRef: "jr1"}, admin); err == nil {
 		t.Fatal("过短 slug 应拒")
 	}
 	// 凭证深校验：不存在/类型不符
-	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "no-cred", CredentialRef: "ghost"}, "t"); err == nil {
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "no-cred", CredentialRef: "ghost"}, admin); err == nil {
 		t.Fatal("凭证不存在应拒")
 	}
 	if _, err := store.Create(ctx, "ssh", "host1", map[string]string{"address": "h", "username": "u"}, nil, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "bad-type", CredentialRef: "host1"}, "t"); err == nil {
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "bad-type", CredentialRef: "host1"}, admin); err == nil {
 		t.Fatal("非 jira 类型凭证应拒")
 	}
 	// 启停
-	if err := svc.UpdateEnabled(ctx, "ops-jira", false); err != nil {
+	if err := svc.UpdateEnabled(ctx, "ops-jira", false, admin); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := svc.List(ctx)
+	rows, _ := svc.List(ctx, admin)
 	if len(rows) != 1 || rows[0].Enabled {
 		t.Fatalf("启停未落库: %+v", rows)
 	}
 	// 更新可变字段
 	up, err := svc.Update(ctx, "ops-jira", TicketSourceInput{Slug: "ops-jira", CredentialRef: "jr1",
-		JQL: `project=OPS AND type=Incident`, Project: "OPS", PollIntervalSec: 120})
+		JQL: `project=OPS AND type=Incident`, Project: "OPS", PollIntervalSec: 120}, admin)
 	if err != nil || up.JQL != `project=OPS AND type=Incident` || up.PollIntervalSec != 120 || up.Project != "OPS" {
 		t.Fatalf("update: %+v err=%v", up, err)
 	}
 	// 删除（链路行保留由 e2e 验证；此处验源行消失）
-	ok, err := svc.Delete(ctx, "ops-jira")
+	ok, err := svc.Delete(ctx, "ops-jira", admin)
 	if err != nil || !ok {
 		t.Fatalf("delete: ok=%v err=%v", ok, err)
 	}
-	if err := svc.UpdateEnabled(ctx, "ops-jira", true); err == nil {
+	if err := svc.UpdateEnabled(ctx, "ops-jira", true, admin); err == nil {
 		t.Fatal("删后启停应 404")
+	}
+}
+
+// TestTicketSourceTeamScope 团队作用域（批次一百零四）：成员建本队源/全局仅 admin/
+// 读过滤/取单产出会话随入口落团。
+func TestTicketSourceTeamScope(t *testing.T) {
+	svc, _, store, db := newTicketSourceSvc(t)
+	mustJiraCred(t, store)
+	ctx := context.Background()
+	admin := Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}
+	alice := Viewer{Identity: "alice", Role: bianqueauth.RoleUser}
+	teams := NewTeamSvc(db)
+	if _, err := teams.Create(ctx, "sre", "SRE", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLocalUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "sre", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	// 成员建全局源：拒
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "g-src", CredentialRef: "jr1"}, alice); err == nil {
+		t.Fatal("成员建全局源应拒")
+	}
+	// 成员挂他队：拒
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "x-src", CredentialRef: "jr1", TeamID: "dev"}, alice); err == nil {
+		t.Fatal("成员挂他队应拒")
+	}
+	// 成员建本队源：过；admin 建全局源对照
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "sre-src", CredentialRef: "jr1", TeamID: "sre"}, alice); err != nil {
+		t.Fatalf("成员建本队源: %v", err)
+	}
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "glb-src", CredentialRef: "jr1"}, admin); err != nil {
+		t.Fatalf("admin 建全局源: %v", err)
+	}
+	// 读过滤：admin 全量；成员=全局+本队
+	got, err := svc.List(ctx, alice)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("成员应见全局+本队两源: %+v %v", got, err)
+	}
+	got, _ = svc.List(ctx, admin)
+	if len(got) != 2 {
+		t.Fatalf("admin 应见两源: %+v", got)
+	}
+	// 成员改他队（全局）源：拒
+	if _, err := svc.Update(ctx, "glb-src", TicketSourceInput{Slug: "glb-src", CredentialRef: "jr1"}, alice); err == nil {
+		t.Fatal("成员改全局源应拒")
+	}
+	// 取单产出会话随入口落团
+	svc.SetSearchFn(func(context.Context, TicketTarget, string, int) ([]JiraIssue, error) {
+		return []JiraIssue{{Key: "SRE-1", Summary: "节点 NotReady", Status: "Open"}}, nil
+	})
+	if err := svc.PollSources(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var sess model.Session
+	if err := db.Where("creator = ?", "ticket:sre-src").First(&sess).Error; err != nil {
+		t.Fatalf("取单会话未建: %v", err)
+	}
+	if sess.TeamID != "sre" {
+		t.Fatalf("取单会话应落团队 sre: %+v", sess.TeamID)
+	}
+	var glb model.Session
+	if err := db.Where("creator = ?", "ticket:glb-src").First(&glb).Error; err != nil {
+		t.Fatal(err)
+	}
+	if glb.TeamID != "" {
+		t.Fatalf("全局源产出会话不挂团: %+v", glb.TeamID)
 	}
 }
 
@@ -116,7 +193,7 @@ func TestTicketPollClosedLoop(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "ops-jira", CredentialRef: "jr1",
-		JQL: `project=OPS AND type=Bug`, PollIntervalSec: 300}, "tester"); err != nil {
+		JQL: `project=OPS AND type=Bug`, PollIntervalSec: 300}, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,7 +283,7 @@ func TestTicketPollDisabledAndCreateFail(t *testing.T) {
 	mustJiraCred(t, store)
 	ctx := context.Background()
 	dis := false
-	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "off-src", CredentialRef: "jr1", Enabled: &dis}, "t"); err != nil {
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "off-src", CredentialRef: "jr1", Enabled: &dis}, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	called := false
@@ -222,7 +299,7 @@ func TestTicketPollDisabledAndCreateFail(t *testing.T) {
 	}
 
 	// 建会话失败（input 超长）→ 链路 failed 留痕不炸轮询
-	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "boom-src", CredentialRef: "jr1"}, "t"); err != nil {
+	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "boom-src", CredentialRef: "jr1"}, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	svc.SetSearchFn(func(context.Context, TicketTarget, string, int) ([]JiraIssue, error) {
@@ -245,7 +322,7 @@ func TestTicketPollWatermarkFirstRun(t *testing.T) {
 	mustJiraCred(t, store)
 	ctx := context.Background()
 	if _, err := svc.Create(ctx, TicketSourceInput{Slug: "wm-src", CredentialRef: "jr1",
-		JQL: "project=OPS", PollIntervalSec: 60}, "t"); err != nil {
+		JQL: "project=OPS", PollIntervalSec: 60}, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	var gotJQL string

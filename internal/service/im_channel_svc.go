@@ -32,6 +32,9 @@ type ChannelInput struct {
 	Host          string
 	GroupRouting  string
 	CredentialRef string
+	// TeamID 团队作用域（批次一百零四）：空=全局（仅 admin 可建）；非空=本队通道
+	//（成员可建可管，产出会话随入口落团）。
+	TeamID string
 }
 
 // ChannelRow 管理面合并视图（DB 行 ⊕ 运行态）。
@@ -45,6 +48,7 @@ type ChannelRow struct {
 	Host          string `json:"host"`
 	GroupRouting  string `json:"group_routing"`
 	CredentialRef string `json:"credential_ref"`
+	TeamID        string `json:"team_id,omitempty"` // 空=全局（批次一百零四）
 	Source        string `json:"source"`
 	Error         string `json:"error,omitempty"`
 	Fixed         bool   `json:"fixed"` // 回环等常驻调试件（Resync 不可摘，页面只读）
@@ -74,10 +78,15 @@ func validateChannelInput(in *ChannelInput) error {
 
 // validateCredentialRefForKind 按通道 kind 的凭证类型期望校验（批次一百零一）：
 // lark/dingtalk/wecom 通道分别要求同名类型凭证；未知 kind 回落 lark（v1 兼容）。
-func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref string) error {
+// 批次一百零四加作用域约束：非 admin 只能引用对自己可见的凭证（global/本队 team 档/
+// 本人 user 档）——与「凭证」页 List 过滤单源 credentialVisibleTo。
+func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref string, v Viewer, mine map[string]bool) error {
 	row, err := s.creds.Get(ctx, ref)
 	if err != nil {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 不存在（「凭证」页维护）", ref))
+	}
+	if !v.Admin() && !credentialVisibleTo(row, v, mine) {
+		return ekiterrors.NewForbiddenError(fmt.Sprintf("凭证实例 %q 不在可见范围内（作用域 %s）", ref, row.Scope))
 	}
 	expect := kind
 	if row.Type != expect {
@@ -126,12 +135,20 @@ func (s *ImSvc) apply(ctx context.Context, fn func() error, typ, slug, operator 
 	return nil
 }
 
-// CreateChannel 新建通道。
-func (s *ImSvc) CreateChannel(ctx context.Context, in ChannelInput, operator string) error {
+// CreateChannel 新建通道（批次一百零四接 Viewer：admin 任意含全局；成员须挂本队且
+// 凭证可见——守卫/校验单源在 service 层，handler 只透传身份）。
+func (s *ImSvc) CreateChannel(ctx context.Context, in ChannelInput, v Viewer) error {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !entryTeamWriteAllowed(v, in.TeamID, mine) {
+		return ekiterrors.NewForbiddenError("全局通道仅管理员可建；团队通道须挂本队")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		return err
+	}
 	if err := validateChannelInput(&in); err != nil {
 		return err
 	}
-	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef); err != nil {
+	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef, v, mine); err != nil {
 		return err
 	}
 	if _, err := repo.GetImChannelBySlug(ctx, s.db, in.Slug); err == nil {
@@ -140,27 +157,35 @@ func (s *ImSvc) CreateChannel(ctx context.Context, in ChannelInput, operator str
 	row := &model.ImChannel{
 		Slug: in.Slug, Kind: in.Kind, Enabled: in.Enabled,
 		Expert: in.Expert, Entry: defaultStr(in.Entry, "incident"), Host: defaultStr(in.Host, "localhost"),
-		GroupRouting: in.GroupRouting, CredentialRef: in.CredentialRef, Source: "user",
+		GroupRouting: in.GroupRouting, CredentialRef: in.CredentialRef, TeamID: in.TeamID, Source: "user",
 	}
 	return s.apply(ctx, func() error { return repo.CreateImChannel(ctx, s.db, row) },
-		eventbus.EventImChannelCreated, in.Slug, operator,
-		map[string]any{"kind": in.Kind, "credential_ref": in.CredentialRef})
+		eventbus.EventImChannelCreated, in.Slug, v.Identity,
+		map[string]any{"kind": in.Kind, "credential_ref": in.CredentialRef, "team_id": in.TeamID})
 }
 
 // UpdateChannel 更新通道（slug 不可改； Rev 随 UpdatedAt 走 → Resync 必重启）。
-func (s *ImSvc) UpdateChannel(ctx context.Context, slug string, in ChannelInput, operator string) error {
+// 非 admin 仅可改本队通道（批次一百零四）。
+func (s *ImSvc) UpdateChannel(ctx context.Context, slug string, in ChannelInput, v Viewer) error {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	row, err := repo.GetImChannelBySlug(ctx, s.db, slug)
+	if err != nil {
+		return ekiterrors.NewNotFoundError("通道不存在: " + slug)
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return ekiterrors.NewForbiddenError("仅管理员或本队成员可改该通道")
+	}
 	if in.Slug != "" && in.Slug != slug {
 		return ekiterrors.NewBadRequestError("slug 建后不可改（进会话绑定键；如需更名请新建后删除）")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		return err
 	}
 	if err := validateChannelInput(&ChannelInput{Slug: slug, Kind: in.Kind, CredentialRef: in.CredentialRef, GroupRouting: in.GroupRouting}); err != nil {
 		return err
 	}
-	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef); err != nil {
+	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef, v, mine); err != nil {
 		return err
-	}
-	row, err := repo.GetImChannelBySlug(ctx, s.db, slug)
-	if err != nil {
-		return ekiterrors.NewNotFoundError("通道不存在: " + slug)
 	}
 	row.Kind = in.Kind
 	row.Enabled = in.Enabled
@@ -169,34 +194,52 @@ func (s *ImSvc) UpdateChannel(ctx context.Context, slug string, in ChannelInput,
 	row.Host = defaultStr(in.Host, "localhost")
 	row.GroupRouting = in.GroupRouting
 	row.CredentialRef = in.CredentialRef
+	row.TeamID = in.TeamID
 	return s.apply(ctx, func() error { return repo.UpdateImChannel(ctx, s.db, row) },
-		eventbus.EventImChannelUpdated, slug, operator,
-		map[string]any{"kind": in.Kind, "credential_ref": in.CredentialRef, "enabled": in.Enabled})
+		eventbus.EventImChannelUpdated, slug, v.Identity,
+		map[string]any{"kind": in.Kind, "credential_ref": in.CredentialRef, "enabled": in.Enabled, "team_id": in.TeamID})
 }
 
 // DeleteChannel 删除通道（会话绑定保留——历史留痕，绑定键永不命中即无害）。
-func (s *ImSvc) DeleteChannel(ctx context.Context, slug, operator string) error {
-	if _, err := repo.GetImChannelBySlug(ctx, s.db, slug); err != nil {
+// 非 admin 仅可删本队通道（批次一百零四）。
+func (s *ImSvc) DeleteChannel(ctx context.Context, slug string, v Viewer) error {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	row, err := repo.GetImChannelBySlug(ctx, s.db, slug)
+	if err != nil {
 		return ekiterrors.NewNotFoundError("通道不存在: " + slug)
 	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return ekiterrors.NewForbiddenError("仅管理员或本队成员可删该通道")
+	}
 	return s.apply(ctx, func() error { return repo.DeleteImChannel(ctx, s.db, slug) },
-		eventbus.EventImChannelDeleted, slug, operator, nil)
+		eventbus.EventImChannelDeleted, slug, v.Identity, nil)
 }
 
 // SetChannelEnabled 启停（停用=摘出 Resync 期望集，长连接随之断开）。
-func (s *ImSvc) SetChannelEnabled(ctx context.Context, slug string, enabled bool, operator string) error {
-	if _, err := repo.GetImChannelBySlug(ctx, s.db, slug); err != nil {
+// 非 admin 仅可启停本队通道（批次一百零四）。
+func (s *ImSvc) SetChannelEnabled(ctx context.Context, slug string, enabled bool, v Viewer) error {
+	mine := mineTeamsOf(ctx, s.teams, v)
+	row, err := repo.GetImChannelBySlug(ctx, s.db, slug)
+	if err != nil {
 		return ekiterrors.NewNotFoundError("通道不存在: " + slug)
 	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return ekiterrors.NewForbiddenError("仅管理员或本队成员可启停该通道")
+	}
 	return s.apply(ctx, func() error { return repo.SetImChannelEnabled(ctx, s.db, slug, enabled) },
-		eventbus.EventImChannelToggled, slug, operator, map[string]any{"enabled": enabled})
+		eventbus.EventImChannelToggled, slug, v.Identity, map[string]any{"enabled": enabled})
 }
 
-// TestChannel 用当前凭证实连一次飞书鉴权（LarkProbe），返回时延/错误文案。
-func (s *ImSvc) TestChannel(ctx context.Context, slug, operator string) (bool, string) {
+// TestChannel 用当前凭证实连一次（LarkProbe/DingTalkProbe/WecomProbe），返回时延/
+// 错误文案。视作写面守卫（解密凭证+外呼）——非 admin 仅本队通道（批次一百零四）。
+func (s *ImSvc) TestChannel(ctx context.Context, slug string, v Viewer) (bool, string) {
+	mine := mineTeamsOf(ctx, s.teams, v)
 	row, err := repo.GetImChannelBySlug(ctx, s.db, slug)
 	if err != nil {
 		return false, "通道不存在: " + slug
+	}
+	if !entryTeamWriteAllowed(v, row.TeamID, mine) {
+		return false, "仅管理员或本队成员可测试该通道"
 	}
 	cred, err := s.creds.Get(ctx, row.CredentialRef)
 	if err != nil {
@@ -220,20 +263,23 @@ func (s *ImSvc) TestChannel(ctx context.Context, slug, operator string) (bool, s
 		detail = perr.Error()
 	}
 	publishEvent(s.db, s.bus, "", "", nil, eventbus.EventImChannelTested, "info",
-		map[string]any{"slug": slug, "ok": perr == nil, "operator": operator}, nil)
+		map[string]any{"slug": slug, "ok": perr == nil, "operator": v.Identity}, nil)
 	return perr == nil, detail
 }
 
-// Channels 管理面合并视图：fixed 常驻（回环）+ DB 行 ⊕ 运行态。
-func (s *ImSvc) Channels(ctx context.Context) ([]ChannelRow, error) {
+// Channels 管理面合并视图：fixed 常驻（回环）+ DB 行 ⊕ 运行态。批次一百零四接
+// Viewer 过滤：admin 全量；登录成员=fixed+全局+本队；匿名（authn 关闭特权视图=
+// admin）全量。
+func (s *ImSvc) Channels(ctx context.Context, v Viewer) ([]ChannelRow, error) {
 	runtime := map[string]im.ChannelStatus{}
 	if s.manager != nil {
 		for _, st := range s.manager.Statuses() {
 			runtime[st.ID] = st
 		}
 	}
+	mine := mineTeamsOf(ctx, s.teams, v)
 	out := make([]ChannelRow, 0, len(runtime))
-	for id, st := range runtime { // fixed 常驻通道（无 DB 行）
+	for id, st := range runtime { // fixed 常驻通道（无 DB 行，全局调试件恒显）
 		if st.Fixed {
 			out = append(out, ChannelRow{
 				Slug: id, Kind: st.Kind, Running: st.Running, Fixed: true, Error: st.Error,
@@ -247,10 +293,13 @@ func (s *ImSvc) Channels(ctx context.Context) ([]ChannelRow, error) {
 		return nil, err
 	}
 	for _, r := range rows {
+		if !v.Admin() && r.TeamID != "" && !mine[r.TeamID] {
+			continue // 他队通道不可见（读过滤与凭证 List 同口径）
+		}
 		row := ChannelRow{
 			Slug: r.Slug, Kind: r.Kind, Enabled: r.Enabled,
 			Expert: r.Expert, Entry: r.Entry, Host: r.Host,
-			GroupRouting: r.GroupRouting, CredentialRef: r.CredentialRef, Source: r.Source,
+			GroupRouting: r.GroupRouting, CredentialRef: r.CredentialRef, TeamID: r.TeamID, Source: r.Source,
 		}
 		if st, ok := runtime[r.Slug]; ok {
 			row.Running = st.Running
@@ -275,7 +324,7 @@ func (s *ImSvc) DesiredSpecs(ctx context.Context) ([]im.ChannelSpec, error) {
 		}
 		spec := im.ChannelSpec{
 			ID: r.Slug, Kind: r.Kind, Rev: r.UpdatedAt.UnixNano(),
-			Defaults: im.ChannelDefaults{Entry: r.Entry, Host: r.Host, Expert: r.Expert, GroupRouting: r.GroupRouting},
+			Defaults: im.ChannelDefaults{Entry: r.Entry, Host: r.Host, Expert: r.Expert, GroupRouting: r.GroupRouting, TeamID: r.TeamID},
 		}
 		if r.Kind == "lark" {
 			appID, appSecret, reason := s.decryptLarkFields(ctx, r.CredentialRef)

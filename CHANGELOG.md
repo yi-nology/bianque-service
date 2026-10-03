@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百零四 · 入站平面团队作用域（IM 通道/工单源挂团）
+
+### Added
+- **入口平面团队化**（演化批次九十四「机创会话不挂团队」立场：入口行挂了团队，
+  产出随入口落团）：`bq_im_channel`/`bq_ticket_source` 加可选 `team_id`（空=全局，
+  现状零漂移）；穿链 `im.ChannelDefaults.TeamID → SessionAPI.Create*` → 产出会话
+  stamp `bq_session.team_id`（成员只读可见，写仍限属主/admin）；工单取单源同构
+  （pollSource 建会话后落团）。
+- **成员自助管理本队入口**：写守卫 `entryTeamWriteAllowed`（admin 恒可；成员限本队
+  行；全局行仅 admin）+ `entryTeamClaimable`（团队存在性+成员关系）单源在
+  team_svc；IM 通道/工单源 create/update/delete/enabled/test 全接入。
+- **凭证引用作用域约束**：`credentialVisibleTo` 从凭证 List 内联抽单源——非 admin
+  建改入口只能引可见凭证（global/本队 team 档/本人 user 档）。
+- **读面收口+过滤**：`GET /im/channels`、`/im/bindings`、`/ticket-sources` 从无守卫
+  改 requireLogin（authn 关闭放行=现状）；列表按 Viewer 过滤（admin 全量；成员=
+  全局+本队；绑定按可见通道 slug 集截取）。
+- **特权 Viewer 模式**：handler 侧 `entryViewerOf`——authn 关闭升格 admin 角色
+  （requireAdmin 关闭态放行同款回退，mock/e2e 零漂移）；`requireLogin` 同分档。
+- **控制台**：IM 页通道卡片团队标签（全局/团队 N）、新建/编辑弹窗团队下拉
+  （admin=全量可留空建全局；成员=本队必选）；`api/im.ts` 类型扩展。
+- **测试**：service 层 `TestImChannelTeamScope`/`TestTicketSourceTeamScope`（成员
+  建管本队/全局 403/他队不可见/凭证可见约束/期望集与取单产出落团 stamp）；e2e
+  A94 段扩 A94b 断言块（成员建管本队通道与取单源/队外 403/读过滤/匿名读 403）。
+
+### Notes
+- 管理权不下放全局：全局通道/取单源仍仅 admin；团队自助仅限挂本队的入口行——
+  「入口挂团队（产出归属）、资产三档 scope、内容与治理留平台」三段式落地第一段。
+- 自动化/巡检 cron 的产出落团列为后续批次候选（同款 stamp 缝已就位）。
+
 ## [Phase④] - 2026-10-03 · 批次一百零二 · 工单双向取单（G8 闭环收官）
 
 ### Added

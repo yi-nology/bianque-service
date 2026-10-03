@@ -2091,6 +2091,32 @@ func requireAdmin(ctx context.Context, c *app.RequestContext) bool {
 	return true
 }
 
+// requireLogin 登录守卫（批次一百零四，入口平面读面收口：通道清单/绑定/取单源
+// 不再对匿名暴露）。语义随鉴权总闸分档：
+//   - auth.enabled=true：登录身份（user/admin）才放行。
+//   - auth.enabled=false（受信网络模式）：放行（单机演示/mock 现状零漂移）。
+func requireLogin(ctx context.Context, c *app.RequestContext) bool {
+	if deps.Authn == nil || !deps.Authn.Enabled() {
+		return true
+	}
+	if viewerOf(c).LoggedIn() {
+		return true
+	}
+	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("登录后可见"))
+	return false
+}
+
+// entryViewerOf 入站平面守卫视图（批次一百零四，入口平面团队化）：写权限判定在
+// service 层按 Viewer 裁决（admin 恒可；成员限本队），authn 关闭时这里升格为
+// admin 角色——对齐 requireAdmin 关闭态放行语义（identity 保留，审计留痕不变）。
+func entryViewerOf(c *app.RequestContext) service.Viewer {
+	v := viewerOf(c)
+	if deps.Authn == nil || !deps.Authn.Enabled() {
+		v.Role = bianqueauth.RoleAdmin
+	}
+	return v
+}
+
 // toInviteView 邀请码行 → 视图（时间零值不外发）。
 func toInviteView(inv *model.InviteCode) *auth.InviteCodeView {
 	v := &auth.InviteCodeView{Code: inv.Code, CreatedBy: inv.CreatedBy, UsedBy: inv.UsedBy}
@@ -2585,10 +2611,14 @@ func SaveMemorySubjectNotes(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// ListImChannels .
+// ListImChannels 通道清单（批次一百零四：requireLogin 读面收口 + Viewer 过滤——
+// admin 全量，成员=fixed+全局+本队）。
 // @router /api/v1/im/channels [GET]
 func ListImChannels(ctx context.Context, c *app.RequestContext) {
-	items, err := deps.IM.Channels(ctx)
+	if !requireLogin(ctx, c) {
+		return
+	}
+	items, err := deps.IM.Channels(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2600,16 +2630,19 @@ func ListImChannels(ctx context.Context, c *app.RequestContext) {
 			Entry: ch.Entry, Host: ch.Host, Expert: ch.Expert,
 			Enabled: ch.Enabled, GroupRouting: ch.GroupRouting,
 			CredentialRef: ch.CredentialRef, Source: ch.Source,
-			Error: ch.Error, Fixed: ch.Fixed,
+			Error: ch.Error, Fixed: ch.Fixed, TeamID: ch.TeamID,
 		})
 	}
 	c.JSON(consts.StatusOK, resp)
 }
 
-// ListImBindings .
+// ListImBindings 绑定清单（批次一百零四：requireLogin + 按可见通道过滤）。
 // @router /api/v1/im/bindings [GET]
 func ListImBindings(ctx context.Context, c *app.RequestContext) {
-	rows, err := deps.IM.Bindings(ctx, 100)
+	if !requireLogin(ctx, c) {
+		return
+	}
+	rows, err := deps.IM.Bindings(ctx, 100, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3160,12 +3193,10 @@ func oidcRedirectURI(c *app.RequestContext) string {
 	return scheme + "://" + string(c.Request.Host()) + "/api/v1/auth/oidc/callback"
 }
 
-// CreateImChannel 通道配置 DB 化（批次九十三；写面 admin，写后 Resync 动态生效）。
+// CreateImChannel 通道配置 DB 化（批次九十三；写后 Resync 动态生效）。批次一百
+// 零三团队化：admin 建任意含全局，成员建本队——守卫在 service 层按 Viewer 裁决。
 // @router /api/v1/im/channels/create [POST]
 func CreateImChannel(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req im.ImChannelSaveReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -3174,19 +3205,17 @@ func CreateImChannel(ctx context.Context, c *app.RequestContext) {
 		Slug: req.GetSlug(), Kind: req.GetKind(), Enabled: req.GetEnabled(),
 		Expert: req.GetExpert(), Entry: req.GetEntry(), Host: req.GetHost(),
 		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
-	}, operatorOf(c)); err != nil {
+		TeamID: req.GetTeamID(),
+	}, entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// UpdateImChannel 通道更新（slug 建后不可改，服务层拒收）。
+// UpdateImChannel 通道更新（slug 建后不可改，服务层拒收；非 admin 限本队）。
 // @router /api/v1/im/channels/update [POST]
 func UpdateImChannel(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req im.ImChannelSaveReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -3195,58 +3224,52 @@ func UpdateImChannel(ctx context.Context, c *app.RequestContext) {
 		Slug: req.GetSlug(), Kind: req.GetKind(), Enabled: req.GetEnabled(),
 		Expert: req.GetExpert(), Entry: req.GetEntry(), Host: req.GetHost(),
 		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
-	}, operatorOf(c)); err != nil {
+		TeamID: req.GetTeamID(),
+	}, entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// DeleteImChannel 通道删除（绑定保留——历史留痕；长连接随 Resync 摘除断开）。
+// DeleteImChannel 通道删除（绑定保留——历史留痕；长连接随 Resync 摘除断开；
+// 非 admin 限本队）。
 // @router /api/v1/im/channels/delete [POST]
 func DeleteImChannel(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req im.ImChannelSlugReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.IM.DeleteChannel(ctx, req.GetSlug(), operatorOf(c)); err != nil {
+	if err := deps.IM.DeleteChannel(ctx, req.GetSlug(), entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// SetImChannelEnabled 通道启停（停用即断长连接——前端 confirmOnDisable）。
+// SetImChannelEnabled 通道启停（停用即断长连接——前端 confirmOnDisable；非 admin
+// 限本队）。
 // @router /api/v1/im/channels/enabled [POST]
 func SetImChannelEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req im.ImChannelEnabledReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.IM.SetChannelEnabled(ctx, req.GetSlug(), req.GetEnabled(), operatorOf(c)); err != nil {
+	if err := deps.IM.SetChannelEnabled(ctx, req.GetSlug(), req.GetEnabled(), entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// TestImChannel 用当前凭证实连一次飞书鉴权（LarkProbe；时延/错误文案回显）。
+// TestImChannel 用当前凭证实连一次（时延/错误文案回显；非 admin 限本队）。
 // @router /api/v1/im/channels/test [POST]
 func TestImChannel(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req im.ImChannelSlugReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	ok, detail := deps.IM.TestChannel(ctx, req.GetSlug(), operatorOf(c))
+	ok, detail := deps.IM.TestChannel(ctx, req.GetSlug(), entryViewerOf(c))
 	mw.SuccessResp(c, &im.ImChannelTestView{Ok: ok, Detail: detail})
 }
 
@@ -3587,13 +3610,14 @@ func WecomMessage(ctx context.Context, c *app.RequestContext) {
 	_ = sig
 }
 
-// ListTicketSources 取单源名册（批次一百零二，G8 双向取单；admin）。
+// ListTicketSources 取单源名册（批次一百零二，G8 双向取单）。批次一百零四：
+// requireLogin 读面收口 + Viewer 过滤（admin 全量，成员=全局+本队）。
 // @router /api/v1/ticket-sources [GET]
 func ListTicketSources(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
-	rows, err := deps.TicketSources.List(ctx)
+	rows, err := deps.TicketSources.List(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3605,12 +3629,10 @@ func ListTicketSources(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
-// CreateTicketSource 建取单源（admin；slug 唯一，credential_ref 须为 jira 实例）。
+// CreateTicketSource 建取单源（slug 唯一，credential_ref 须为 jira 实例；批次一百
+// 零三团队化：admin 建任意含全局，成员建本队——守卫在 service 层）。
 // @router /api/v1/ticket-sources [POST]
 func CreateTicketSource(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req ticket.TicketSourceSaveReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -3619,7 +3641,8 @@ func CreateTicketSource(ctx context.Context, c *app.RequestContext) {
 		Slug: req.GetSlug(), CredentialRef: req.GetCredentialRef(), JQL: req.GetJql(),
 		Entry: req.GetEntry(), Project: req.GetProject(),
 		PollIntervalSec: int(req.GetPollIntervalSec()), Enabled: req.Enabled,
-	}, operatorOf(c))
+		TeamID: req.GetTeamID(),
+	}, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3627,12 +3650,9 @@ func CreateTicketSource(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, ticketSourceViewOf(row))
 }
 
-// UpdateTicketSource 改源（admin；slug/创建者不可变；enabled 三态=不带保持）。
+// UpdateTicketSource 改源（slug/创建者不可变；enabled 三态=不带保持；非 admin 限本队）。
 // @router /api/v1/ticket-sources/:slug/update [POST]
 func UpdateTicketSource(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req ticket.TicketSourceUpdateReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -3641,7 +3661,8 @@ func UpdateTicketSource(ctx context.Context, c *app.RequestContext) {
 		Slug: req.GetSlug(), CredentialRef: req.GetCredentialRef(), JQL: req.GetJql(),
 		Entry: req.GetEntry(), Project: req.GetProject(),
 		PollIntervalSec: int(req.GetPollIntervalSec()), Enabled: req.Enabled,
-	})
+		TeamID: req.GetTeamID(),
+	}, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3649,34 +3670,28 @@ func UpdateTicketSource(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, ticketSourceViewOf(row))
 }
 
-// SetTicketSourceEnabled 启停（停用即退出取单轮询，链路行保留）。
+// SetTicketSourceEnabled 启停（停用即退出取单轮询，链路行保留；非 admin 限本队）。
 // @router /api/v1/ticket-sources/:slug/enabled [POST]
 func SetTicketSourceEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req ticket.TicketEnabledReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.TicketSources.UpdateEnabled(ctx, req.GetSlug(), req.GetEnabled()); err != nil {
+	if err := deps.TicketSources.UpdateEnabled(ctx, req.GetSlug(), req.GetEnabled(), entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// DeleteTicketSource 删源（admin；链路行保留——工单↔会话历史留痕）。
+// DeleteTicketSource 删源（链路行保留——工单↔会话历史留痕；非 admin 限本队）。
 // @router /api/v1/ticket-sources/:slug/delete [POST]
 func DeleteTicketSource(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req ticket.TicketSlugReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if _, err := deps.TicketSources.Delete(ctx, req.GetSlug()); err != nil {
+	if _, err := deps.TicketSources.Delete(ctx, req.GetSlug(), entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}

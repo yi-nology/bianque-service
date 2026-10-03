@@ -264,22 +264,29 @@ func (s *CredentialSvc) List(ctx context.Context, v Viewer) ([]CredentialRow, er
 	out := make([]CredentialRow, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
-		switch r.Scope {
-		case "", model.CredentialScopeGlobal:
-		case model.CredentialScopeTeam:
-			if !mine[r.TeamID] {
-				continue
-			}
-		case model.CredentialScopeUser:
-			if r.Creator != v.Identity {
-				continue
-			}
-		default:
+		if !credentialVisibleTo(&r, v, mine) {
 			continue
 		}
 		out = append(out, *s.toRow(ctx, &r))
 	}
 	return out, nil
+}
+
+// credentialVisibleTo 凭证作用域可见性判定单源（批次一百零四从 List 内联抽出）：
+// global（空/词表）恒真；team=mine 含 TeamID；user=本人；未知词表=不可见。
+// 入口平面引用校验（IM 通道/工单源建改时「非 admin 只能引可见凭证」）同源消费，
+// 避免第二份 switch 副本漂移。mine=调用方预取的本队 slug 集（admin/匿名传空）。
+func credentialVisibleTo(r *model.Credential, v Viewer, mine map[string]bool) bool {
+	switch r.Scope {
+	case "", model.CredentialScopeGlobal:
+		return true
+	case model.CredentialScopeTeam:
+		return mine[r.TeamID]
+	case model.CredentialScopeUser:
+		return r.Creator != "" && r.Creator == v.Identity
+	default:
+		return false
+	}
 }
 
 // ResyncResult 重物化结果（单 server）。

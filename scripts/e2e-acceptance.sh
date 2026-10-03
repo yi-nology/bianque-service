@@ -2037,6 +2037,60 @@ echo "${A94_CLIST}" | grep -q "a94-cred-global" && pass "A94 global 档全员可
 # 删除断联：非空团队拒删
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-team-a/delete" -d '{"slug":"e2e-team-a"}')" = "409" ] \
   && pass "A94 非空团队删 409" || fail "A94 删除断联破"
+
+# ── A94b 入站平面团队作用域（批次一百零四）：IM 通道/工单源 成员自助管本队+读过滤+读面收口 ──
+# 产出会话随入口落团（stamp 穿链）由 service 层单测覆盖（TestImChannelTeamScope/
+# TestTicketSourceTeamScope）；本段验 HTTP 管理面守卫与可见性过滤（lark 实连失败
+# 不影响断言——通道行落库即证守卫过，Resync 失败显形为 error 字段非本段关注点）。
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a94-lark-g","type":"lark","fields":{"app_id":"cli-a94g","app_secret":"s-a94g"},"scope":"global"}' | grep -q '"code":0' \
+  && pass "A94b 全局 lark 凭证" || fail "A94b 全局 lark 凭证失败"
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a94-lark-t","type":"lark","fields":{"app_id":"cli-a94t","app_secret":"s-a94t"},"scope":"team","team_id":"e2e-team-a"}' > /dev/null
+# 成员建全局通道：403（全局仅 admin）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/create" -d '{"slug":"a94-g-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-g"}')" = "403" ] \
+  && pass "A94b 成员建全局通道 403" || fail "A94b 成员建全局通道应拒"
+# 队外成员挂他队：403
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_CAROL}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/create" -d '{"slug":"a94-x-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-t","team_id":"e2e-team-a"}')" = "403" ] \
+  && pass "A94b 队外挂他队 403" || fail "A94b 队外挂他队应拒"
+# 成员建本队通道（引本队 team 档凭证）：200
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/create" -d '{"slug":"a94-sre-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-t","team_id":"e2e-team-a"}')" = "200" ] \
+  && pass "A94b 成员建本队通道" || fail "A94b 成员建本队通道失败"
+# admin 建全局通道 + 二团队 + 他队通道（对照读过滤）
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/create" \
+  -d '{"slug":"a94-glb-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-g"}' > /dev/null
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams" -d '{"slug":"e2e-team-b","name":"沙盘二队"}' > /dev/null
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/create" \
+  -d '{"slug":"a94-b-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-g","team_id":"e2e-team-b"}' > /dev/null
+# 读过滤：alice=全局+本队，不含他队 b 队通道
+A94B_ALIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/im/channels")
+echo "${A94B_ALIST}" | grep -q '"id":"a94-sre-ch"' && echo "${A94B_ALIST}" | grep -q '"id":"a94-glb-ch"' \
+  && pass "A94b 成员见全局+本队" || fail "A94b 成员列表缺通道"
+echo "${A94B_ALIST}" | grep -q '"id":"a94-b-ch"' && fail "A94b 他队通道不应见" || pass "A94b 他队通道不可见"
+# 写守卫：alice 改/删 admin 全局通道 403；改本队 200；启停本队 200
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/update" -d '{"slug":"a94-glb-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-g"}')" = "403" ] \
+  && pass "A94b 成员改全局通道 403" || fail "A94b 成员改全局通道应拒"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/update" -d '{"slug":"a94-sre-ch","kind":"lark","enabled":false,"credential_ref":"a94-lark-t","team_id":"e2e-team-a"}')" = "200" ] \
+  && pass "A94b 成员改本队通道" || fail "A94b 成员改本队失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/im/channels/delete" -d '{"slug":"a94-sre-ch"}')" = "200" ] \
+  && pass "A94b 成员删本队通道" || fail "A94b 成员删本队失败"
+# 读面收口：无 token 列通道 401（authn on——JWT 中间件对缺 Bearer 先落地 401，
+# 到不了 handler 的 requireLogin；该守卫为中间件旁路场景兜底。批次一百零四前可读）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A94_BASE}/api/v1/im/channels")" = "401" ] \
+  && pass "A94b 匿名读通道 401（读面收口）" || fail "A94b 匿名读应拒"
+# 工单源同构：jira 全局凭证；alice 建本队源（停用态防外呼）200 / carol 403 / 列表过滤
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a94-jira-g","type":"jira","fields":{"base_url":"https://jira.example.com","username":"ops@a94","api_token":"tok"},"scope":"global"}' > /dev/null
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/ticket-sources" -d '{"slug":"a94-sre-src","credential_ref":"a94-jira-g","enabled":false,"team_id":"e2e-team-a"}')" = "200" ] \
+  && pass "A94b 成员建本队取单源" || fail "A94b 成员建本队源失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_CAROL}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/ticket-sources" -d '{"slug":"a94-c-src","credential_ref":"a94-jira-g","enabled":false,"team_id":"e2e-team-a"}')" = "403" ] \
+  && pass "A94b 队外建源 403" || fail "A94b 队外建源应拒"
+A94B_TLIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/ticket-sources")
+echo "${A94B_TLIST}" | grep -q '"slug":"a94-sre-src"' && pass "A94b 成员见本队源" || fail "A94b 成员源列表缺"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/ticket-sources/a94-sre-src/delete" -d '{"slug":"a94-sre-src"}')" = "200" ] \
+  && pass "A94b 成员删本队源" || fail "A94b 成员删源失败"
+# 收尾：本段通道/源清场（独立实例即删，防污染后续无——实例随段尾销毁，无需清理）
+
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8972
 rm -rf "${ROOT}/data-e2e-8972"
 # BQ_SQLITE_PATH 拔钉还原主路径（2026-10-02 三连 40 红实弹根因）：本段手工 export 了

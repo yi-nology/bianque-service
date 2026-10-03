@@ -63,14 +63,17 @@ type Channel interface {
 
 // SessionAPI 会话操作面（组合根适配 SessionSvc；Create 首轮建会话，机器身份）。
 type SessionAPI interface {
-	CreateSession(entry, input, host, expert, creator string) (sessionID string, err error)
+	// CreateSession 建会话；teamSlug 非空=产出会话落该团队（批次一百零四入口平面
+	// 团队化：通道挂团队则产出随入口落团，成员只读可见）。实现方对不存在团队静默
+	// 忽略（通道回投不因 stamp 失败而炸）。
+	CreateSession(entry, input, host, expert, creator, teamSlug string) (sessionID string, err error)
 	InjectInput(sessionID, text string) error
 	// SessionState 返回会话状态与定稿报告（非终态时 report 空）。
 	SessionState(sessionID string) (status, finalReport string, err error)
 	// 带附件变体（批次八十五）：服务侧先存后绑（Save→file_ids→Create/Inject），
 	// user_input 事件携带附件元数据（控制台芯片+下载）。实现方保证 files 空时与
 	// 无附件路径同语义。
-	CreateSessionWithFiles(entry, input, host, expert, creator string, files []InboundFile) (sessionID string, err error)
+	CreateSessionWithFiles(entry, input, host, expert, creator, teamSlug string, files []InboundFile) (sessionID string, err error)
 	InjectInputWithFiles(sessionID, text string, files []InboundFile) error
 }
 
@@ -82,6 +85,9 @@ type ChannelDefaults struct {
 	// GroupRouting 群聊路由二态（批次八十五）：shared（缺省）=群一个会话；member=
 	// 按成员各一会话（绑定键追加 sender）。仅影响 group 消息的绑定键。
 	GroupRouting string
+	// TeamID 团队作用域（批次一百零四）：该通道产出会话落 bq_team.slug；空=全局
+	// 机器会话（现状语义）。随 specHash 变更→Resync 重启。
+	TeamID string
 }
 
 // ChannelStatus 管理面通道视图。
@@ -460,9 +466,9 @@ func (m *Manager) resolveBinding(ctx context.Context, msg InboundMessage, def Ch
 	var sid string
 	var err error
 	if len(msg.Files) > 0 {
-		sid, err = m.sessions.CreateSessionWithFiles(entry, msg.Text, host, def.Expert, creator, msg.Files)
+		sid, err = m.sessions.CreateSessionWithFiles(entry, msg.Text, host, def.Expert, creator, def.TeamID, msg.Files)
 	} else {
-		sid, err = m.sessions.CreateSession(entry, msg.Text, host, def.Expert, creator)
+		sid, err = m.sessions.CreateSession(entry, msg.Text, host, def.Expert, creator, def.TeamID)
 	}
 	if err != nil {
 		return nil, err
@@ -554,6 +560,28 @@ func (m *Manager) LoopbackChannelByID(id string) *LoopbackChannel {
 	}
 	if lb, ok2 := e.ch.(*LoopbackChannel); ok2 {
 		return lb
+	}
+	return nil
+}
+
+// WecomCallbackChannel 企微 HTTP 回调形态通道（批次一百零一）：非阻塞 Start + 显式
+// 回调处理入口——Channel 接口的回调形态扩展。
+type WecomCallbackChannel interface {
+	Channel
+	HandleCallback(ctx context.Context, msgSignature, timestamp, nonce, body string) (encrypted, signature string, err error)
+	VerifyURL(msgSignature, timestamp, nonce, echostr string) (string, error)
+}
+
+// CallbackChannel 按 id 取回调形态通道（类型断言失败/不存在=nil）。
+func (m *Manager) CallbackChannel(id string) WecomCallbackChannel {
+	m.mu.Lock()
+	e := m.chans[id]
+	m.mu.Unlock()
+	if e == nil {
+		return nil
+	}
+	if wcc, ok := e.ch.(WecomCallbackChannel); ok {
+		return wcc
 	}
 	return nil
 }

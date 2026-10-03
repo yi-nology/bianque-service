@@ -1,4 +1,4 @@
-// IM 入站通道平面（批次八十二；批次八十五群聊二态+附件入站）。
+// IM 入站通道平面（批次八十二；批次八十五群聊二态+附件入站；批次一百零四团队作用域）。
 import { BASE, get, post } from './client';
 
 export interface ImChannelStatus {
@@ -15,6 +15,7 @@ export interface ImChannelStatus {
   source?: string; // conf|user|（fixed 空）
   error?: string; // 最近启动失败原因（空=无）
   fixed: boolean; // 回环等常驻调试件（只读）
+  team_id?: string; // 团队作用域（批次一百零四；空=全局）
 }
 
 export interface ImChannelSaveInput {
@@ -26,6 +27,7 @@ export interface ImChannelSaveInput {
   host?: string;
   group_routing?: string;
   credential_ref: string;
+  team_id?: string; // 团队作用域（批次一百零四；空=全局，仅 admin 可建）
 }
 
 export interface ImChannelTestResult {

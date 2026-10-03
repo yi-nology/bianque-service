@@ -1,0 +1,139 @@
+// 调度器契约面（自 scheduler.go 拆出）：日志/审批闸门接口、Deps 依赖集（含热替换面
+// 与各平面开关的完整注释）、附件注入契约与输入附件元数据。
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	einomodel "github.com/cloudwego/eino/components/model"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/search"
+)
+
+type Logger interface {
+	Errorf(format string, args ...any)
+	Warnf(format string, args ...any)
+}
+
+// ApprovalGate 审批闸门抽象（service/approval_svc 实现，PHASE1_PLAN §5）。
+type ApprovalGate interface {
+	// Submit 创建审批单并注册超时撤销任务（token 在 approve 时才签发，§5.2）。
+	Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (approvalID string, err error)
+	// AwaitDecision 阻塞等待决策（含超时置 expired）；返回终态（approved|rejected|expired）、token 与决策备注。
+	AwaitDecision(ctx context.Context, approvalID string) (status, token, note string, err error)
+	// ConsumeToken 一次性核销执行凭据；false = 凭据不可信，调用方必须拒绝执行。
+	ConsumeToken(ctx context.Context, approvalID, token string) (bool, error)
+	// MintExecToken 派发时现签执行凭据（批次九十四）：绑定 approvalID/host/单条命令
+	// cmd_hash/nonce/短时效，交 ask-ops run_approved_command 逐字校验——
+	// approve-what-you-execute。只传不存；一次性由 ConsumeToken（先核销后派发）
+	// 与工具侧 nonce 消费共同保证。审批单须已 approved。
+	MintExecToken(ctx context.Context, approvalID, host string, cmds []string) (string, error)
+	// HasSamePlanHash 该案例是否已提交过相同方案哈希（防驳回后原样重提）。
+	HasSamePlanHash(ctx context.Context, caseID, planHash string) (bool, error)
+	// DecideSystem 操作审计门的策略代批（auto/full 矩阵放行）：决策者=system_policy，
+	// 审批单/事件/token 与人工决策同一语义。L4/过期单由实现内部拒绝。
+	DecideSystem(ctx context.Context, approvalID, decision, reason string) (bool, error)
+}
+
+// ModelPricing 单模型定价（USD / 1M tokens；来自 conf llm.pricing，键=模型名精确匹配）。
+type ModelPricing struct {
+	InputPerM  float64
+	OutputPerM float64
+}
+
+// Deps 调度器依赖。
+type Deps struct {
+	DB             *gorm.DB
+	Reg            *agents.Registry
+	Guard          *dispatch.Guard
+	Runner         *runner.Runner
+	Bus            *eventbus.Bus
+	Intent         *IntentRouter
+	Gate           ApprovalGate
+	PolicyGate     *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
+	Pool           *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Search         search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Log            Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID     string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
+	Plug           *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
+	Chains         map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled    map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
+	Pricing        map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
+	IntentModel    string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	StepTimeout    time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
+	SessionTimeout time.Duration               // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
+	AnalyzerFirst  bool                        // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
+	// 身份守卫策略（spec 2026-09-15-tool-identity-otel-guard-design；conf identity_guard 平铺）：
+	// 守卫开关本身在 runner 装配侧（WithGuardEnabled）；调度器只持分级策略——
+	// checksum 违规是否升级整环中断（true=abort_step，false=fail_call 只拒本次调用）。
+	GuardChecksumAbort bool
+	// 恢复阈值（conf cluster.recover_stall / recover_dead_owner；0=包内缺省 10m/30m）。
+	RecoverStall     time.Duration
+	RecoverDeadOwner time.Duration
+	// 自动续跑预算（P1-4，conf scheduler 平铺）：MaxAutoContinues 负=禁自动续跑、0=不限
+	//（零值=存量行为）、正=上限（conf 归一后缺省 5，显式 0 由 run.go 翻译为 -1）；
+	// SessionTokenBudget 会话累计 token 预算 0=不限；
+	// SharedWallClock=续跑轮沿用首轮墙钟锚点（bq_session.deadline_at）；RetryQueuedOnFailure
+	// =失败路径排队自动重试（缺省关，重试仍受预算约束）。
+	MaxAutoContinues     int
+	SessionTokenBudget   int64
+	SharedWallClock      bool
+	RetryQueuedOnFailure bool
+	// 跨轮压缩压力阈值（批次三十六，conf scheduler.compact_threshold_tokens）：摘要+
+	// 近轮结论估算 token 超过才起【历史压缩】环节做 LLM 折叠；0=缺省 2200、负=压缩面
+	// 整体关闭（不折叠不存储，行为=现状）。估算口径见 tokens.go EstimateTokens。
+	CompactThresholdTokens int
+	// 结论合议层三开关（spec 2026-09-15-verdict-judge-design；conf verdict_judge 平铺）：
+	// 编排入口按 JudgeEnabled 总门 + JudgeFlows 按流门控；JudgeMaxArtifacts 0=调用侧兜底 8。
+	JudgeEnabled      bool
+	JudgeFlows        map[string]bool // 键 ∈ fault_chain|pack_chain|patrol|healthcheck；true=该流启用合议
+	JudgeMaxArtifacts int             // 单次合议最大裁决工件数；0=调用侧兜底 8
+	// 链模板 notify 节点推送缝（spec 2026-09-18-chain-v2-workflow §6；生产=Notifier.ChainNotify）：
+	// 返回 false=未配置/失败 → 节点降级留痕不阻塞链；nil=一律降级（观测有损原则）。
+	ChainNotify func(chainSlug, text string) bool
+	// 链内 execute 节点总闸（spec §14；conf chain.allow_execute，env BQ_CHAIN_ALLOW_EXECUTE）：
+	// false（缺省）= execute 节点一律降级留痕不执行——平台不开闸，模板写了也不跑。
+	ChainAllowExecute bool
+	// 专家调度面（专家调度设计 2026-09-24 阶段一/二）：改派策略 conf 全局旋钮（条目/表级
+	// 声明优先，未声明字段由旋钮覆盖）+ Supervisor-lite 门控与模型。
+	FailoverSameDomain  *int                    // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）
+	FailoverCrossDomain *bool                   // 瞬态错误跨域兜底全局覆盖；nil=条目/表级/代码缺省（false）
+	SupervisorEnabled   bool                    // Supervisor-lite 总门（conf scheduler.supervisor_enabled，缺省关）
+	SupervisorModel     einomodel.BaseChatModel // 调度员决策模型（缺省复用意图面同款 chat model；nil=探针/决策静默回落存量规则）
+	// 会话附件注入面（批次八十三，spec docs/COMPETENCE_UPLIFT_SPEC.md §2）：HandleTask
+	// 每轮消费待注入附件（文本内联、图片/二进制报名字）。接口定义在本包——engine 不得
+	// 依赖 service（架构红线），实现在 AttachmentSvc；nil=附件面未装配（tests 直构语义不变）。
+	Attachments AttachmentInjector
+	// 编目强制门（批次九十四，conf approval.curated_only）：true=执行类方案必须引用
+	// 已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审。
+	CuratedOnly bool
+}
+
+// AttachmentInjector 附件按轮消费契约（scheduler 只认接口不认实现）。
+type AttachmentInjector interface {
+	// ConsumeForRound 取会话待消费附件并渲染注入块；渲染后即标 consumed（同批不重复注入）。
+	ConsumeForRound(ctx context.Context, sessionID string) (string, error)
+}
+
+// InputAttachment 用户输入随附附件的事件元数据（payload attachments 数组元素）：
+// 时间线芯片渲染与下一轮对话历史附注的共同数据源。
+type InputAttachment struct {
+	FileID   string `json:"file_id"`
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mime_type,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+}
+
+// Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。

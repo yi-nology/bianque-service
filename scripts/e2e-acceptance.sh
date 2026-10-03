@@ -1589,58 +1589,64 @@ A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authoriza
 [ "$(echo "$A55_RES" | "$JX_BIN" get data.merged)" = "True" ] \
   && pass "A55 超限并入既有会话" || fail "A55 合并窗口未生效"
 
-# ── A97 修复闭环回执（批次九十五二阶段）：告警→受审执行→callback 回推 remediation ──
+# ── A99 修复闭环回执（批次九十五二阶段）：告警→受审执行→callback 回推 remediation ──
 # 全链形态：告警带 callback_url 建会话 → 注入执行指令触发 mock 方案提审 → 人工批准 →
 # ask-ops 受审通道执行 → 会话终态实时回推，回推体断言 remediation 回执（executed/执行器/
-# 步骤数/curated=false 自由处方）。收点用本机私网 IP（netguard 放行 private、拦 loopback）。
-say "A97 修复闭环回执：告警→受审执行→回推 remediation"
-A97_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
-if [ -n "${A97_IP}" ]; then
-  rm -f /tmp/a97-cb.json
-  python3 -c "
+# 步骤数/curated=false 自由处方）。收点绑私网 IP（netguard 放行 private、拦 loopback）。
+# （段号 A99：A97 已被会话分叉段占用、A98 被 fork 后续占用——编号顺延。）
+say "A99 修复闭环回执：告警→受审执行→回推 remediation"
+A99_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
+if [ -n "${A99_IP}" ]; then
+  rm -f /tmp/a99-cb.json
+  cat > /tmp/a99-sink.py <<'PYEOF'
 from http.server import HTTPServer, BaseHTTPRequestHandler
 class H(BaseHTTPRequestHandler):
     def do_POST(self):
-        n=int(self.headers.get('Content-Length',0)); body=self.rfile.read(n)
-        open('/tmp/a97-cb.json','ab').write(body+b'
-')
+        n = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(n)
+        with open('/tmp/a99-cb.json', 'ab') as f:
+            f.write(body + b'\n')
         self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
-    def log_message(self,*a): pass
-import threading
-HTTPServer(('0.0.0.0',8998),H).serve_forever()" &
-  A97_CB_PID=$!
+    def log_message(self, *a):
+        pass
+HTTPServer(('0.0.0.0', 8998), H).serve_forever()
+PYEOF
+  python3 /tmp/a99-sink.py &
+  A99_CB_PID=$!
   sleep 1
-  A97_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d "{"source":"alertmanager","fingerprint":"e2e-fp-cb-1","severity":"critical","title":"闭环回执探针","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://${A97_IP}:8998/cb"}")
-  A97_SID=$(echo "$A97_RES" | jget "data.session_id")
-  if [ -n "$A97_SID" ]; then
-    pass "A97 告警建会话（带 callback_url）"
-    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A97_SID/input" -d '{"text":"执行健康自检两步命令"}' > /dev/null
-    A97_AID=$(wait_approval "$A97_SID" 60)
-    if [ -n "$A97_AID" ]; then
-      curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A97_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
-      [ "$(wait_session "$A97_SID" 90)" = "succeeded" ] && pass "A97 受审执行收敛" || fail "A97 会话未终态"
+  printf '{"source":"alertmanager","fingerprint":"e2e-fp-cb-1","severity":"critical","title":"闭环回执探针","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://%s:8998/cb"}' "${A99_IP}" > /tmp/a99-alert.json
+  A99_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d @/tmp/a99-alert.json)
+  A99_SID=$(echo "$A99_RES" | jget "data.session_id")
+  if [ -n "${A99_SID}" ]; then
+    pass "A99 告警建会话（带 callback_url）"
+    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A99_SID/input" -d '{"text":"执行健康自检两步命令"}' > /dev/null
+    A99_AID=$(wait_approval "$A99_SID" 60)
+    if [ -n "${A99_AID}" ]; then
+      curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A99_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+      [ "$(wait_session "$A99_SID" 90)" = "succeeded" ] && pass "A99 受审执行收敛" || fail "A99 会话未终态"
       sleep 3
-      if [ -s /tmp/a97-cb.json ]; then
-        echo "$(tail -1 /tmp/a97-cb.json)" | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-r=d.get('remediation') or {}
-assert d.get('status')=='succeeded', d
-assert r.get('executed') is True and r.get('executor')=='ask-ops/run_approved_command' and r.get('steps')==2, r
-assert r.get('curated') is False, r"           && pass "A97 回推体含 remediation 回执（executed/ask-ops 通道/2 步/未编目）" || fail "A97 回执形态不符: $(tail -c 200 /tmp/a97-cb.json)"
+      if [ -s /tmp/a99-cb.json ]; then
+        tail -1 /tmp/a99-cb.json | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+r = d.get('remediation') or {}
+assert d.get('status') == 'succeeded', d
+assert r.get('executed') is True and r.get('executor') == 'ask-ops/run_approved_command' and r.get('steps') == 2, r
+assert r.get('curated') is False, r" \
+          && pass "A99 回推体含 remediation 回执（executed/ask-ops 通道/2 步/未编目）" || fail "A99 回执形态不符: $(tail -c 200 /tmp/a99-cb.json)"
       else
-        fail "A97 回推未送达收点（守卫拦截或回推缺失）"
+        fail "A99 回推未送达收点（守卫拦截或回推缺失）"
       fi
     else
-      fail "A97 审批单未生成（注入未触发提审）"
+      fail "A99 审批单未生成（注入未触发提审）"
     fi
   else
-    fail "A97 告警建会话失败（callback_url 被拒？）: $(echo "$A97_RES" | head -c 120)"
+    fail "A99 告警建会话失败（callback_url 被拒？）: $(echo "$A99_RES" | head -c 120)"
   fi
-  kill $A97_CB_PID 2>/dev/null
-  rm -f /tmp/a97-cb.json
+  kill ${A99_CB_PID} 2>/dev/null
+  rm -f /tmp/a99-cb.json /tmp/a99-sink.py /tmp/a99-alert.json
 else
-  fail "A97 本机私网 IP 不可得（收点无法起）"
+  fail "A99 本机私网 IP 不可得（收点无法起）"
 fi
 
 say "A56 告警 webhook：错误 token 403"

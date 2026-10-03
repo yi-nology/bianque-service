@@ -145,7 +145,19 @@ func splitArgv(seg string) ([]string, error) {
 //     （curl "…?v&h=…" 这类 URL 形态解锁）。
 //
 // 错误串带命中点上下文片段，供调用方定位。
-func structuralReject(cmd string) string {
+func structuralReject(cmd string) string { return structuralScan(cmd, true) }
+
+// structuralScan 引号感知结构扫描单源（readonly/approved 双口径共用，2026-10-03
+// 复用批收敛——此前两份 ~55 行镜像只差三处策略）：
+//   - plainOnly=true（只读面）：引号外 ; & < > 一律拒（注入守卫）；
+//   - plainOnly=false（受审面）：; & < > 是审批文本的合法组成（tune 类处方天然
+//     需要 `echo ... > /etc/sysctl.d/...`），放行；
+//   - 双面同拒：命令替换面（反引号与 $(，双引号内恒拒）、控制字符、未闭合引号、
+//     行接续反斜杠。
+//
+// 错误串带命中点上下文片段；控制字符文案按面区分（只读=injection guard /
+// 受审=one plain command per entry）。
+func structuralScan(cmd string, plainOnly bool) string {
 	runes := []rune(cmd)
 	quoteCtx := func(i int) string {
 		lo := max(0, i-12)
@@ -179,20 +191,30 @@ func structuralReject(cmd string) string {
 			continue
 		}
 		if r < 0x20 || r == 0x7f {
-			return "control character in command (injection guard)"
+			if plainOnly {
+				return "control character in command (injection guard)"
+			}
+			return "control character in command (one plain command per entry)"
 		}
 		switch r {
 		case '\'':
 			inSingle = true
 		case '"':
 			inDouble = true
-		case ';', '&', '<', '>', '`':
-			return fmt.Sprintf("forbidden %q near %q (injection guard: only plain pipelines accepted; quote it if it is literal data)", string(r), quoteCtx(i))
+		case ';', '&', '<', '>':
+			if plainOnly {
+				return fmt.Sprintf("forbidden %q near %q (injection guard: only plain pipelines accepted; quote it if it is literal data)", string(r), quoteCtx(i))
+			}
+		case '`':
+			return fmt.Sprintf("forbidden backtick near %q (command substitution)", quoteCtx(i))
 		case '$':
 			if i+1 < len(runes) && runes[i+1] == '(' {
 				return fmt.Sprintf("forbidden $( near %q (command substitution)", quoteCtx(i))
 			}
 		}
+	}
+	if inSingle || inDouble {
+		return "unterminated quote in command"
 	}
 	if strings.HasSuffix(strings.TrimSpace(cmd), "\\") {
 		return "trailing backslash (line continuation) rejected"

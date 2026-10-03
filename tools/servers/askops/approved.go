@@ -117,67 +117,12 @@ func resetNonceStore() {
 
 // ---- 结构层（变更面口径：拒控制字符/命令替换/未闭合引号；放行管道重定向）----
 
-// approvedStructuralReject 变更命令的结构层扫描。与 readonly 的 structuralReject
-// 的差异：引号外的 ; & | < > 是审批文本的合法组成（tune 类处方天然需要
-// `echo ... > /etc/sysctl.d/...`），不拒；仍拒的是一切命令替换面（未加单引号
-// 的反引号与 $(）、控制字符/换行（逐条单命令不变式）与行接续。
-func approvedStructuralReject(cmd string) string {
-	runes := []rune(cmd)
-	quoteCtx := func(i int) string {
-		lo := max(0, i-12)
-		hi := min(len(runes), i+12)
-		return strings.TrimSpace(string(runes[lo:hi]))
-	}
-	inSingle, inDouble := false, false
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		if inSingle {
-			if r == '\'' {
-				inSingle = false
-			}
-			continue
-		}
-		if inDouble {
-			if r == '\\' && i+1 < len(runes) {
-				i++
-				continue
-			}
-			switch r {
-			case '"':
-				inDouble = false
-			case '`':
-				return fmt.Sprintf("forbidden backtick inside double quotes near %q (command substitution)", quoteCtx(i))
-			case '$':
-				if i+1 < len(runes) && runes[i+1] == '(' {
-					return fmt.Sprintf("forbidden $( inside double quotes near %q (command substitution)", quoteCtx(i))
-				}
-			}
-			continue
-		}
-		if r < 0x20 || r == 0x7f {
-			return "control character in command (one plain command per entry)"
-		}
-		switch r {
-		case '\'':
-			inSingle = true
-		case '"':
-			inDouble = true
-		case '`':
-			return fmt.Sprintf("forbidden backtick near %q (command substitution)", quoteCtx(i))
-		case '$':
-			if i+1 < len(runes) && runes[i+1] == '(' {
-				return fmt.Sprintf("forbidden $( near %q (command substitution)", quoteCtx(i))
-			}
-		}
-	}
-	if inSingle || inDouble {
-		return "unterminated quote in command"
-	}
-	if strings.HasSuffix(strings.TrimSpace(cmd), "\\") {
-		return "trailing backslash (line continuation) rejected"
-	}
-	return ""
-}
+// approvedStructuralReject 变更命令的结构层扫描（单源 readonly_parse.go
+// structuralScan(plainOnly=false)：引号外 ; & | < > 是审批文本的合法组成
+// （tune 类处方天然需要 `echo ... > /etc/sysctl.d/...`），不拒；仍拒的是一切
+// 命令替换面（未加单引号的反引号与 $(）、控制字符/换行（逐条单命令不变式）、
+// 未闭合引号与行接续。
+func approvedStructuralReject(cmd string) string { return structuralScan(cmd, false) }
 
 // ---- 黑名单层：灾难正则（terminalx safety.go 灾难集平移）----
 

@@ -324,6 +324,8 @@ var guardedBins = map[string]func(argv []string) string{
 	"docker":               dockerGuard,
 	"podman":               dockerGuard,
 	"kubectl":              kubectlGuard,
+	"helm":                 helmGuard,
+	"kubeadm":              kubeadmGuard,
 	"argocd":               argocdGuard,
 	"gitlab-runner":        gitlabRunnerGuard,
 	"rabbitmqctl":          rabbitmqctlGuard,

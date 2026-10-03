@@ -274,6 +274,65 @@ func kubectlGuard(argv []string) string {
 	return fmt.Sprintf("subcommand %q is not read-only (exec/apply/delete/… rejected)", sub)
 }
 
+// helmValueFlags helm 只读形态的值接旗标（-n prod 的 prod 不作子命令词判读）。
+var helmValueFlags = map[string]bool{
+	"-n": true, "--namespace": true, "--kubeconfig": true, "--context": true,
+	"-o": true, "--output": true, "--time-format": true, "--date-format": true,
+	"--revision": true, "--kube-version": true,
+}
+
+// helm 平面只读子命令（status/history 带资源名位参）。
+var helmFlatReads = map[string]bool{
+	"version": true, "env": true, "list": true, "status": true, "history": true,
+}
+
+// helm 嵌套只读子命令：get values/manifest 等、show chart/values 等、
+// search hub/repo、repo list、plugin list。
+var helmNestedReads = map[string]map[string]bool{
+	"get":    {"all": true, "values": true, "manifest": true, "notes": true, "hooks": true, "metadata": true},
+	"show":   {"all": true, "chart": true, "crds": true, "readme": true, "values": true},
+	"search": {"hub": true, "repo": true},
+	"repo":   {"list": true},
+	"plugin": {"list": true},
+}
+
+// helmGuard 只读子命令白：install/upgrade/rollback/uninstall/push/pull/template
+// 等变更/制品面一律表外拒（应急回滚走审批面的编目变更块 k8s-helm-rollback）。
+func helmGuard(argv []string) string {
+	sub, idx := firstPositional(argv, helmValueFlags)
+	if sub == "" {
+		return "requires a read-only subcommand (list/history/get/status/…)"
+	}
+	if helmFlatReads[sub] {
+		return ""
+	}
+	if subs, ok := helmNestedReads[sub]; ok {
+		if idx+1 < len(argv) && !strings.HasPrefix(argv[idx+1], "-") && subs[argv[idx+1]] {
+			return ""
+		}
+		return sub + " requires a read-only sub-subcommand (values/manifest/list/…)"
+	}
+	return fmt.Sprintf("subcommand %q is not read-only (install/upgrade/rollback/uninstall … rejected)", sub)
+}
+
+// kubeadmGuard 只读面收窄到 version 与 certs check-expiration：token list/create
+// 回显 bootstrap token 凭证材料（Secret 材料面纪律，只读采集禁入）；renew/reset/
+// join/upgrade 是变更/破坏面，表外拒（证书续期走审批面的编目变更块
+// k8s-kubeadm-certs-renew）。
+func kubeadmGuard(argv []string) string {
+	sub, idx := firstPositional(argv, map[string]bool{"--config": true})
+	if sub == "version" {
+		return ""
+	}
+	if sub == "certs" && idx+1 < len(argv) && argv[idx+1] == "check-expiration" {
+		return ""
+	}
+	if sub == "" {
+		return "requires a read-only subcommand (version / certs check-expiration)"
+	}
+	return fmt.Sprintf("subcommand %q is not read-only (renew/reset/join/upgrade/token … rejected)", sub)
+}
+
 func argocdGuard(argv []string) string {
 	sub, idx := firstPositional(argv, map[string]bool{"--server": true, "--port-forward-namespace": true})
 	switch sub {

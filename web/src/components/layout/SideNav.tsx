@@ -1,6 +1,7 @@
-// 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 工作台/平台管理两级导航 +
-// 会话历史（仅会话页展示）+ 底部身份/主题。可折叠为图标栏（折叠态靠 Tooltip 辨识）。
-// 待审批徽标与审批中心同源（pending 总数 10s 轮询，决策后即时归零）——自 AppHeader 迁入。
+// 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 最近会话常驻块 + 三段导航
+// （工作台 / 平台[能力·集成] / 管理）+ 底部设置·主题·身份。可折叠为图标栏（折叠态靠
+// Tooltip 辨识，最近会话块随之隐藏）。待审批徽标与审批中心同源（pending 总数 10s 轮询，
+// 决策后即时归零）。导航结构唯一事实源在 routes.ts（批次一百零五信息架构重设计）。
 import { Badge, Button, Divider, Tooltip } from 'antd';
 import {
   ApartmentOutlined,
@@ -13,7 +14,9 @@ import {
   CustomerServiceOutlined,
   DatabaseOutlined,
   ExclamationCircleFilled,
+  ExperimentOutlined,
   GiftOutlined,
+  GroupOutlined,
   KeyOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -30,12 +33,14 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
-import { HIDDEN_NAV, ROUTES, isAdminOnly } from '../../routes';
+import { HIDDEN_NAV, ROUTES, isAdminOnly, subOf } from '../../routes';
+import type { RouteGroup } from '../../routes';
 import type { AssetView } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useThemeStore } from '../../store/themeStore';
 import { BianqueMark } from '../shared/BianqueMark';
+import { RecentSessions } from './RecentSessions';
 import { SessionHistory } from './SessionList';
 
 const BADGE_POLL_MS = 10_000;
@@ -79,9 +84,12 @@ const NAV_ICONS: Record<string, ReactNode> = {
   chains: <ApartmentOutlined />,
   memory: <DatabaseOutlined />,
   im: <CustomerServiceOutlined />,
+  webhooks: <ApiOutlined />,
   credentials: <KeyOutlined />,
   accesslogs: <AuditOutlined />,
   invites: <GiftOutlined />,
+  teams: <GroupOutlined />,
+  evals: <ExperimentOutlined />,
   settings: <SettingOutlined />,
 };
 
@@ -199,15 +207,29 @@ export function SideNav(props: {
     };
   }, []);
 
-  const renderGroup = (group: 'workbench' | 'platform') =>
-    ROUTES.filter((r) => {
+  // 组渲染（批次一百零五：组间小标题「能力/集成」由 routes 的 sub 字段驱动，组内首次
+  // 出现时插一行；折叠态小标题隐藏靠图标+Tooltip 辨识）。
+  const renderGroup = (group: RouteGroup) => {
+    const visible = ROUTES.filter((r) => {
       if (r.group !== group || HIDDEN_NAV.includes(r.key)) return false;
-      // 权限面（2026-09-29）：未登录不展示平台管理组（匿名点进去只会撞 401）；
-      // adminOnly 页面（访问日志/邀请码/设置，API 全部 requireAdmin）对非 admin 隐藏。
-      if (group === 'platform' && role === 'anonymous') return false;
+      // 权限面（2026-09-29）：未登录不展示平台/管理组（匿名点进去只会撞 401）；
+      // adminOnly 页面（API 全部 requireAdmin）对非 admin 隐藏，后端 403 兜底仍在。
+      if (group !== 'workbench' && role === 'anonymous') return false;
       if (isAdminOnly(r) && role !== 'admin') return false;
       return true;
-    }).map((r) => {
+    });
+    const out: ReactNode[] = [];
+    let lastSub: string | undefined;
+    for (const r of visible) {
+      const sub = subOf(r);
+      if (!collapsed && sub && sub !== lastSub) {
+        out.push(
+          <div key={`sub:${group}:${sub}`} className="side-sub-label">
+            {sub}
+          </div>,
+        );
+        lastSub = sub;
+      }
       const active = view === r.key;
       const item = (
         <button
@@ -229,14 +251,18 @@ export function SideNav(props: {
           {!collapsed && <span className="nav-label">{r.label}</span>}
         </button>
       );
-      return collapsed ? (
-        <Tooltip key={r.key} title={r.label} placement="right">
-          {item}
-        </Tooltip>
-      ) : (
-        item
+      out.push(
+        collapsed ? (
+          <Tooltip key={r.key} title={r.label} placement="right">
+            {item}
+          </Tooltip>
+        ) : (
+          item
+        ),
       );
-    });
+    }
+    return out;
+  };
 
   return (
     <Layout.Sider
@@ -288,13 +314,18 @@ export function SideNav(props: {
 
       <div className="side-body">
         <div className="side-scroll">
+          {/* 最近会话常驻块：非会话页展示（会话页由完整 SessionHistory 顶替），折叠态隐藏 */}
+          {view !== 'sessions' && !collapsed && <RecentSessions />}
           {!collapsed && <div className="side-section-label">工作台</div>}
           {renderGroup('workbench')}
           {role !== 'anonymous' && (
             <>
               <Divider style={{ margin: '8px 0' }} />
-              {!collapsed && <div className="side-section-label">平台管理</div>}
+              {!collapsed && <div className="side-section-label">平台</div>}
               {renderGroup('platform')}
+              <Divider style={{ margin: '8px 0' }} />
+              {!collapsed && <div className="side-section-label">管理</div>}
+              {renderGroup('admin')}
             </>
           )}
         </div>
@@ -319,6 +350,16 @@ export function SideNav(props: {
             <div className="side-operator">{identity}</div>
           ))}
         <div style={{ display: 'flex', gap: 4, justifyContent: collapsed ? 'center' : 'flex-end' }}>
+          {/* 设置入口全员可见（个人段无需 admin）；平台段页内再按角色分层 */}
+          <Tooltip title="设置" placement="top">
+            <Button
+              type="text"
+              size="small"
+              icon={<SettingOutlined />}
+              onClick={() => onNavigate('settings')}
+              aria-label="打开设置"
+            />
+          </Tooltip>
           <Tooltip title={themeMode === 'dark' ? '切换为明亮模式' : '切换为暗黑模式'}>
             <Button
               type="text"

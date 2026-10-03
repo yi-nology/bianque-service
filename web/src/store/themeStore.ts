@@ -23,12 +23,12 @@ export function applyTheme(mode: ThemeMode) {
 interface ThemeState {
   mode: ThemeMode;
   toggle: () => void;
+  setMode: (mode: ThemeMode) => void;
 }
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   mode: resolveInitialMode(),
-  toggle: () => {
-    const mode: ThemeMode = get().mode === 'dark' ? 'light' : 'dark';
+  setMode: (mode: ThemeMode) => {
     try {
       localStorage.setItem(STORAGE_KEY, mode);
     } catch {
@@ -37,4 +37,6 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     applyTheme(mode);
     set({ mode });
   },
+  // toggle 与设置页外观 Tab 的显式 setMode 共用一条落库路径（避免两份持久化实现漂移）。
+  toggle: () => get().setMode(get().mode === 'dark' ? 'light' : 'dark'),
 }));

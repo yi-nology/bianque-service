@@ -214,8 +214,9 @@ botkube 教训）。
 
 ## 批次一百 · 远程技能注册表（G11）
 
-> 落地注记：skills-lock 哈希钉版已在批次九十八先行落地（seed-sync 刷新+pack-lint 一致性
-> 复核）；本批剩余=GitHub/skills.sh 在线安装源（远端 pull+computedHash 校验）。
+> **已收官（2026-10-03，45c12bb）**：install 远端流程接 skills-lock computedHash 校验
+> （一致/篡改/无锁三态单测）；在线安装源本身早已支持（resolveBundle git 浅克隆）。
+> skills-lock 钉版在批次九十八先行落地。**PHASE4 计划批次全部收官。**
 
 **目标**：hub 注册表在线安装+哈希钉版，离线单源纪律保持（hub 仍唯一编辑点）。
 

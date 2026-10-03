@@ -56,3 +56,24 @@ func TestRenderDatasourcesLokiElastic(t *testing.T) {
 		t.Fatalf("仅 Loki 源应合法: %v", err)
 	}
 }
+
+// n8n 源渲染（n8n-ops 包批次）：url+api_key 两段物化；孤儿 key 不输出。
+func TestRenderDatasourcesN8n(t *testing.T) {
+	out, err := renderDatasourcesYAML("auto", map[string]string{
+		"prometheus_url": "http://prom:9090",
+		"n8n_url":        "http://n8n:5678",
+		"n8n_api_key":    "nk-1",
+	}, "/staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"n8n:", "url: http://n8n:5678", "token: nk-1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("输出缺 %q:\n%s", want, out)
+		}
+	}
+	// 只填 n8n_api_key 没填地址：段不输出，token 静默不物化；其余源也空时拒绝
+	if _, err := renderDatasourcesYAML("orphan", map[string]string{"n8n_api_key": "nk-2"}, "/staging"); err == nil {
+		t.Fatal("孤儿 key 应随全空拒绝")
+	}
+}

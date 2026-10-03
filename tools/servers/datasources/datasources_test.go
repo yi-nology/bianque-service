@@ -217,3 +217,95 @@ func TestConfiguredSources(t *testing.T) {
 		t.Fatalf("应只报 loki: %v", got)
 	}
 }
+
+// n8n 源（n8n-ops 包批次）：token→X-N8N-API-KEY 头映射、列表/详情路径、status/workflowId
+// 过滤串、路径段消毒；显式 headers 优先于 token 映射。
+func TestN8nAuthHeaderAndPaths(t *testing.T) {
+	var gotPath, gotKey, gotBearer string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.RequestURI()
+		gotKey = r.Header.Get("X-N8N-API-KEY")
+		gotBearer = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"data":[],"nextCursor":null}`))
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	cfg := "datasources:\n  n8n:\n    url: " + upstream.URL + "\n    token: nk-1\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+
+	res, herr := makeN8nWorkflowsHandler()(context.Background(), callReq("n8n_list_workflows", map[string]any{"limit": 200, "tag": "prod"}))
+	if txt := textOf(t, res, herr); !strings.Contains(txt, `"data":[]`) {
+		t.Fatalf("应透传上游 JSON: %s", txt)
+	}
+	if gotPath != "/api/v1/workflows?limit=100&tag=prod" {
+		t.Fatalf("列表路径/钳制错: %s", gotPath)
+	}
+	if gotKey != "nk-1" || gotBearer != "" {
+		t.Fatalf("token 应映射为 X-N8N-API-KEY 而非 Bearer: key=%q auth=%q", gotKey, gotBearer)
+	}
+
+	makeN8nExecutionsHandler()(context.Background(), callReq("n8n_list_executions", map[string]any{"status": "error", "workflow_id": "w1"}))
+	if gotPath != "/api/v1/executions?limit=20&status=error&workflowId=w1" {
+		t.Fatalf("执行列表过滤串错: %s", gotPath)
+	}
+
+	makeN8nExecutionHandler()(context.Background(), callReq("n8n_get_execution", map[string]any{"id": "../../etc"}))
+	if gotPath != "/api/v1/executions/etc" {
+		t.Fatalf("路径段消毒错: %s", gotPath)
+	}
+
+	makeN8nWorkflowHandler()(context.Background(), callReq("n8n_get_workflow", map[string]any{"id": "3VI4CsipAhVfi5x8"}))
+	if gotPath != "/api/v1/workflows/3VI4CsipAhVfi5x8" {
+		t.Fatalf("工作流详情路径错: %s", gotPath)
+	}
+}
+
+// 显式 headers 优先于 token 映射；未配置报「未配置」信封。
+func TestN8nExplicitHeaderWinsAndUnconfigured(t *testing.T) {
+	var gotKey string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("X-N8N-API-KEY")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	cfg := "datasources:\n  n8n:\n    url: " + upstream.URL + "\n    token: nk-1\n    headers:\n      X-N8N-API-KEY: explicit-2\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+	if _, herr := makeN8nWorkflowsHandler()(context.Background(), callReq("n8n_list_workflows", nil)); herr != nil {
+		t.Fatal(herr)
+	}
+	if gotKey != "explicit-2" {
+		t.Fatalf("显式 headers 应优先: %q", gotKey)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "empty.yaml"), []byte("datasources:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "empty.yaml"))
+	res, herr := makeN8nWorkflowsHandler()(context.Background(), callReq("n8n_list_workflows", nil))
+	if txt := textOf(t, res, herr); !strings.Contains(txt, "未配置") {
+		t.Fatalf("未配置应报信封: %s", txt)
+	}
+}
+
+// ConfiguredSources 纳入 n8n。
+func TestConfiguredSourcesN8n(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "datasources:\n  n8n:\n    url: http://n8n:5678\n    token: nk\n"
+	if err := os.WriteFile(filepath.Join(dir, "ds.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BQ_DATASOURCES_CONFIG", filepath.Join(dir, "ds.yaml"))
+	got := ConfiguredSources()
+	if len(got) != 1 || got[0] != "n8n" {
+		t.Fatalf("应只报 n8n: %v", got)
+	}
+}

@@ -1,6 +1,6 @@
 // Package datasources 提供「声明式数据源」MCP server（A5，spec
-// 2026-09-14-aiops-uplift-design §5；批次九十扩五源）：Prometheus / Alertmanager /
-// 夜莺 / Loki / Elasticsearch 五类只读查询源。
+// 2026-09-14-aiops-uplift-design §5；批次九十扩五源；n8n 源随 n8n-ops 包批次加入）：
+// Prometheus / Alertmanager / 夜莺 / Loki / Elasticsearch / n8n 六类只读查询源。
 //
 // 数据源经 YAML 声明（url + 可选 headers），路径取 env BQ_DATASOURCES_CONFIG；缺文件
 // = 零数据源（工具调用时如实报「未配置」，server 本身可正常起——挂载即治理，配没配
@@ -42,6 +42,7 @@ type config struct {
 		Nightingale  *Source `yaml:"nightingale"`
 		Loki         *Source `yaml:"loki"`
 		Elastic      *Source `yaml:"elastic"`
+		N8n          *Source `yaml:"n8n"`
 	} `yaml:"datasources"`
 }
 
@@ -106,8 +107,8 @@ func trimSlash(u string) string {
 	return u
 }
 
-// Register 注册 6 个只读查询工具（未配置的数据源调用时如实报「未配置」——工具面稳定，
-// 配置态决定可用性；manifest 工具数恒 6 便于治理黄金表）。
+// Register 注册 10 个只读查询工具（未配置的数据源调用时如实报「未配置」——工具面稳定，
+// 配置态决定可用性；manifest 工具数与治理黄金表同步，改这里须同步 manifest_test）。
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("prom_query",
 		serverkit.ReadOnly(),
@@ -148,6 +149,33 @@ func Register(r *serverkit.Registrar) {
 		mcp.WithNumber("size", mcp.Description("hits size 1-100 (default 50)")),
 		mcp.WithString("sort", mcp.Description("sort expression, e.g. @timestamp:desc")),
 	), makeESHandler())
+
+	r.Add(mcp.NewTool("n8n_list_workflows",
+		serverkit.ReadOnly(),
+		mcp.WithDescription("List workflows from the configured n8n public API (read-only). Args: limit - optional max entries 1-100 (default 50); tag - optional filter by tag name."),
+		mcp.WithNumber("limit", mcp.Description("max entries 1-100 (default 50)")),
+		mcp.WithString("tag", mcp.Description("filter by tag name")),
+	), makeN8nWorkflowsHandler())
+
+	r.Add(mcp.NewTool("n8n_get_workflow",
+		serverkit.ReadOnly(),
+		mcp.WithDescription("Fetch one workflow (definition incl. active flag and nodes) from the configured n8n public API (read-only). Args: id - workflow id (required)."),
+		mcp.WithString("id", mcp.Required(), mcp.Description("workflow id")),
+	), makeN8nWorkflowHandler())
+
+	r.Add(mcp.NewTool("n8n_list_executions",
+		serverkit.ReadOnly(),
+		mcp.WithDescription("List workflow executions from the configured n8n public API (read-only). Args: status - optional error|success|running|waiting; workflow_id - optional filter; limit - optional 1-100 (default 20)."),
+		mcp.WithString("status", mcp.Description("error|success|running|waiting")),
+		mcp.WithString("workflow_id", mcp.Description("filter by workflow id")),
+		mcp.WithNumber("limit", mcp.Description("max entries 1-100 (default 20)")),
+	), makeN8nExecutionsHandler())
+
+	r.Add(mcp.NewTool("n8n_get_execution",
+		serverkit.ReadOnly(),
+		mcp.WithDescription("Fetch one execution (status, per-node error/details) from the configured n8n public API (read-only). Args: id - execution id (required)."),
+		mcp.WithString("id", mcp.Required(), mcp.Description("execution id")),
+	), makeN8nExecutionHandler())
 }
 
 // make*Handler handler 构造器（与注册解耦，测试直调）。
@@ -264,6 +292,95 @@ func clampLimit(n, max, def int) int {
 	return n
 }
 
+// ── n8n 源（公共 API /api/v1，认证 X-N8N-API-KEY 头：声明侧仍用 token 字段承载，
+// handler 侧映射为头——配置面六源统一 url+token 形态，n8n 特有契约留在工具实现）──
+
+// n8nSource 取已声明的 n8n 源并把 token 映射成 API key 头（每次调用浅拷贝，不污染
+// 配置对象；token 为空=配置里没填 key，交给 getJSON 原样发匿名请求由上游 401 定性）。
+func n8nSource(cfg *config) *Source {
+	src := cfg.Datasources.N8n
+	if src == nil || src.URL == "" {
+		return nil
+	}
+	if src.Token == "" {
+		return src
+	}
+	clone := *src
+	clone.Token = "" // token 已映射为 API key 头，清掉防 getJSON 再发一份 Bearer
+	clone.Headers = map[string]string{}
+	for k, v := range src.Headers { // 显式 headers 优先于 token 映射
+		clone.Headers[k] = v
+	}
+	if _, dup := clone.Headers["X-N8N-API-KEY"]; !dup {
+		clone.Headers["X-N8N-API-KEY"] = src.Token
+	}
+	return &clone
+}
+
+// pathID 路径段消毒（同 ES index 口径：剔 ..、trim 斜杠）。
+func pathID(s string) string {
+	return strings.Trim(strings.ReplaceAll(strings.TrimSpace(s), "..", ""), "/")
+}
+
+func makeN8nWorkflowsHandler() server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		cfg, err := loadConfig()
+		if err != nil {
+			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+		}
+		q := fmt.Sprintf("?limit=%d", clampLimit(req.GetInt("limit", 50), 100, 50))
+		if tag := strings.TrimSpace(req.GetString("tag", "")); tag != "" {
+			q += "&tag=" + queryEscape(tag)
+		}
+		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows"+q)), nil
+	}
+}
+
+func makeN8nWorkflowHandler() server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireString("id")
+		if err != nil {
+			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+		}
+		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows/"+pathID(id))), nil
+	}
+}
+
+func makeN8nExecutionsHandler() server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		cfg, err := loadConfig()
+		if err != nil {
+			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+		}
+		q := fmt.Sprintf("?limit=%d", clampLimit(req.GetInt("limit", 20), 100, 20))
+		if st := strings.TrimSpace(req.GetString("status", "")); st != "" {
+			q += "&status=" + queryEscape(st)
+		}
+		if wid := strings.TrimSpace(req.GetString("workflow_id", "")); wid != "" {
+			q += "&workflowId=" + queryEscape(wid)
+		}
+		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/executions"+q)), nil
+	}
+}
+
+func makeN8nExecutionHandler() server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		id, err := req.RequireString("id")
+		if err != nil {
+			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			return mcp.NewToolResultText(result.Marshal(map[string]string{"error": err.Error()})), nil
+		}
+		return mcp.NewToolResultText(getJSON(ctx, n8nSource(cfg), "/api/v1/executions/"+pathID(id))), nil
+	}
+}
+
 // ConfiguredSources 返回已配置源名（health 自检 detail 用；未配置合法，加载失败返回 nil）。
 func ConfiguredSources() []string {
 	cfg, err := loadConfig()
@@ -280,6 +397,7 @@ func ConfiguredSources() []string {
 		{"nightingale", cfg.Datasources.Nightingale},
 		{"loki", cfg.Datasources.Loki},
 		{"elastic", cfg.Datasources.Elastic},
+		{"n8n", cfg.Datasources.N8n},
 	} {
 		if e.src != nil && e.src.URL != "" {
 			out = append(out, e.name)

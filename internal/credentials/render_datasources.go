@@ -24,6 +24,7 @@ func renderDatasourcesYAML(name string, f map[string]string, stagingDir string) 
 			Nightingale  *source `yaml:"nightingale,omitempty"`
 			Loki         *source `yaml:"loki,omitempty"`
 			Elastic      *source `yaml:"elastic,omitempty"`
+			N8n          *source `yaml:"n8n,omitempty"`
 		} `yaml:"datasources"`
 	}{}
 	if u := strings.TrimSpace(f["prometheus_url"]); u != "" {
@@ -41,8 +42,12 @@ func renderDatasourcesYAML(name string, f map[string]string, stagingDir string) 
 	if u := strings.TrimSpace(f["es_url"]); u != "" {
 		cfg.Datasources.Elastic = &source{URL: u, Token: f["es_token"]}
 	}
+	if u := strings.TrimSpace(f["n8n_url"]); u != "" {
+		cfg.Datasources.N8n = &source{URL: u, Token: f["n8n_api_key"]}
+	}
 	empty := cfg.Datasources.Prometheus == nil && cfg.Datasources.Alertmanager == nil &&
-		cfg.Datasources.Nightingale == nil && cfg.Datasources.Loki == nil && cfg.Datasources.Elastic == nil
+		cfg.Datasources.Nightingale == nil && cfg.Datasources.Loki == nil && cfg.Datasources.Elastic == nil &&
+		cfg.Datasources.N8n == nil
 	if empty {
 		return "", fmt.Errorf("实例 %s 至少需要一个数据源地址", name)
 	}

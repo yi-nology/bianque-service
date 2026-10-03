@@ -81,7 +81,12 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	})
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Second, func(ctx context.Context) { d.approvals.SweepExpired(ctx) })
-		// 告警回写扫描（C1）：带 callback_url 的告警在会话终态后回推结果 JSON（有损不阻塞）。
+	})
+	// 告警回写扫描（C1）：带 callback_url 的告警在会话终态后回推结果 JSON（有损不阻塞）。
+	// 独立 goroutine（2026-10-03 A99 挖出死代码：原与 SweepExpired 同 fn 顺序双
+	// loopTicker——第一个无限循环永不返回，本 ticker 从未注册，回推 sweep 自上线
+	// 即失效；实时总线入口未接线时回推整体不可达）。
+	app.GoBackground("alert-callback-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Minute, func(ctx context.Context) { d.alerts.SweepCallbacks(ctx) })
 	})
 	// 跨副本取消监视（P2-1）：轮询 bq_event 的取消控制事件命中本副本句柄——Cancel API

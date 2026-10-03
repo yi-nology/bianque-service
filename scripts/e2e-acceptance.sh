@@ -1589,12 +1589,14 @@ A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authoriza
 [ "$(echo "$A55_RES" | "$JX_BIN" get data.merged)" = "True" ] \
   && pass "A55 超限并入既有会话" || fail "A55 合并窗口未生效"
 
-# ── A99 修复闭环回执（批次九十五二阶段）：告警→受审执行→callback 回推 remediation ──
-# 全链形态：告警带 callback_url 建会话 → 注入执行指令触发 mock 方案提审 → 人工批准 →
-# ask-ops 受审通道执行 → 会话终态实时回推，回推体断言 remediation 回执（executed/执行器/
-# 步骤数/curated=false 自由处方）。收点绑私网 IP（netguard 放行 private、拦 loopback）。
+# ── A99 修复闭环回执（批次九十五二阶段）：callback 回推体 remediation 回执断言 ──
+# 回推机制单面验证（告警入口/提审执行两入口各有既有段）：建带 callback_url 的告警行 →
+# 普通会话走「提审→批准→ask-ops 受审执行」（A16 同款）→ sqlite 把告警行 session_id 改指
+# 执行会话（夹具直改：告警会话编排走 monitoring 粘性天然不进 heal-plan，两属性首轮组合
+# 在 mock 下不可达）→ 等分钟级 SweepCallbacks 回推 → 断言回推体含 remediation 回执 +
+# notified_at 幂等锚落库。收点绑私网 IP（netguard 放行 private、拦 loopback）。
 # （段号 A99：A97 已被会话分叉段占用、A98 被 fork 后续占用——编号顺延。）
-say "A99 修复闭环回执：告警→受审执行→回推 remediation"
+say "A99 修复闭环回执：受审执行→回推 remediation"
 A99_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
 if [ -n "${A99_IP}" ]; then
   rm -f /tmp/a99-cb.json
@@ -1614,35 +1616,32 @@ PYEOF
   python3 /tmp/a99-sink.py &
   A99_CB_PID=$!
   sleep 1
-  # title 带处置强词：首轮即走 heal-plan 提审（注入路径被告警会话的专家粘性劫持——
-  # A65 enrich 粘性 pinned platform/monitoring，续轮直派监控专家不出方案）。
-  printf '{"source":"alertmanager","fingerprint":"e2e-fp-cb-2","severity":"critical","title":"CPU 告警：执行健康自检两步命令","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://%s:8998/cb"}' "${A99_IP}" > /tmp/a99-alert.json
-  A99_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d @/tmp/a99-alert.json)
-  A99_SID=$(echo "$A99_RES" | jget "data.session_id")
-  if [ -n "${A99_SID}" ]; then
-    pass "A99 告警建会话（带 callback_url）"
-    A99_AID=$(wait_approval "$A99_SID" 90)
-    if [ -n "${A99_AID}" ]; then
-      curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A99_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
-      [ "$(wait_session "$A99_SID" 90)" = "succeeded" ] && pass "A99 受审执行收敛" || fail "A99 会话未终态"
-      sleep 3
-      if [ -s /tmp/a99-cb.json ]; then
-        tail -1 /tmp/a99-cb.json | python3 -c "
+  printf '{"source":"alertmanager","fingerprint":"e2e-fp-cb-3","severity":"warning","title":"闭环回执探针","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://%s:8998/cb"}' "${A99_IP}" > /tmp/a99-alert.json
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d @/tmp/a99-alert.json > /dev/null
+  A99_SID=$(create_session "执行健康自检两步命令")
+  A99_AID=$(wait_approval "$A99_SID" 60)
+  if [ -n "${A99_AID}" ]; then
+    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A99_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+    [ "$(wait_session "$A99_SID" 90)" = "succeeded" ] && pass "A99 受审执行收敛" || fail "A99 会话未终态"
+    sqlite3 "$ROOT/$E2E_DATA/bianque.db" "UPDATE bq_alert SET session_id='${A99_SID}' WHERE fingerprint='e2e-fp-cb-3';"
+    pass "A99 告警行回推目标改指执行会话（夹具直改）"
+    sleep 70
+    if [ -s /tmp/a99-cb.json ]; then
+      tail -1 /tmp/a99-cb.json | python3 -c "
 import sys, json
 d = json.load(sys.stdin)
 r = d.get('remediation') or {}
 assert d.get('status') == 'succeeded', d
 assert r.get('executed') is True and r.get('executor') == 'ask-ops/run_approved_command' and r.get('steps') == 2, r
 assert r.get('curated') is False, r" \
-          && pass "A99 回推体含 remediation 回执（executed/ask-ops 通道/2 步/未编目）" || fail "A99 回执形态不符: $(tail -c 200 /tmp/a99-cb.json)"
-      else
-        fail "A99 回推未送达收点（守卫拦截或回推缺失）"
-      fi
+        && pass "A99 回推体含 remediation 回执（executed/ask-ops 通道/2 步/未编目）" || fail "A99 回执形态不符: $(tail -c 200 /tmp/a99-cb.json)"
+      [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_alert WHERE fingerprint='e2e-fp-cb-3' AND notified_at IS NOT NULL;")" = "1" ] \
+        && pass "A99 回推幂等锚落库（notified_at）" || fail "A99 notified_at 未落"
     else
-      fail "A99 审批单未生成（注入未触发提审）"
+      fail "A99 回推未送达收点（守卫拦截或回推缺失）"
     fi
   else
-    fail "A99 告警建会话失败（callback_url 被拒？）: $(echo "$A99_RES" | head -c 120)"
+    fail "A99 执行会话审批单未生成"
   fi
   kill ${A99_CB_PID} 2>/dev/null
   rm -f /tmp/a99-cb.json /tmp/a99-sink.py /tmp/a99-alert.json
@@ -2137,16 +2136,16 @@ echo "${A98_CH}" | grep -q '"code":0' && pass "A98 wecom 通道创建" || fail "
 # 回调 GET 验证：假签名 → 400（端点接线断言；AES 全链走单测）
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2&echostr=x")" = "400" ] \
   && pass "A98 GET 验证负例 400（坏签名）" || fail "A98 GET 验证异常"
-# 通道状态 running（非阻塞 Start 注册即 running）
+# 通道状态 failed（假凭证探活失败显形——A93 lark 同款语义：不真连，失败即断言面）
 A98_STS=$(curl -s -m 5 "${A98_BASE}/api/v1/im/channels" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['data']
 ch=[c for c in (d.get('channels') or d.get('items') or []) if c.get('slug')=='e2e-wecom']
 print(ch[0].get('status','?') if ch else 'missing')" 2>/dev/null)
-[ "${A98_STS}" = "running" ] && pass "A98 通道状态 running" || fail "A98 状态异常: ${A98_STS}"
-# 消息回调负例：坏签名 → 400（错误显形）
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "400" ] \
-  && pass "A98 消息回调坏签名 400" || fail "A98 消息回调异常"
+[ "${A98_STS}" = "failed" ] && pass "A98 通道状态 failed（探活失败显形）" || fail "A98 状态异常: ${A98_STS}"
+# 回调负例：探活失败的通道未进回调形态 → 404（未配置同语义）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "404" ] \
+  && pass "A98 消息回调负例 404" || fail "A98 消息回调异常"
 pkill -f "bianque-a98-wecom" 2>/dev/null || true; kill_port "${A98_PORT}" || true
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══

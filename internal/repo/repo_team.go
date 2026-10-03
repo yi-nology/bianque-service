@@ -54,7 +54,20 @@ func DeleteTeam(ctx context.Context, db *gorm.DB, slug string) (bool, error) {
 }
 
 func AddTeamMember(ctx context.Context, db *gorm.DB, teamSlug, username string) error {
-	return db.WithContext(ctx).Create(&model.TeamMember{TeamSlug: teamSlug, Username: username, CreatedAt: time.Now()}).Error
+	return AddTeamMemberRole(ctx, db, teamSlug, username, "member")
+}
+
+// AddTeamMemberRole 带角色入队（批次一百一十四：owner=团队长 | member=普通成员）。
+func AddTeamMemberRole(ctx context.Context, db *gorm.DB, teamSlug, username, role string) error {
+	return db.WithContext(ctx).Create(&model.TeamMember{TeamSlug: teamSlug, Username: username, Role: role, CreatedAt: time.Now()}).Error
+}
+
+// TeamOwners 团队长名清单（role=owner 行）。
+func TeamOwners(ctx context.Context, db *gorm.DB, teamSlug string) ([]string, error) {
+	var out []string
+	err := db.WithContext(ctx).Model(&model.TeamMember{}).
+		Where(&model.TeamMember{TeamSlug: teamSlug, Role: "owner"}).Pluck("username", &out).Error
+	return out, err
 }
 
 func RemoveTeamMember(ctx context.Context, db *gorm.DB, teamSlug, username string) (bool, error) {
@@ -88,4 +101,14 @@ func TeamSlugsOf(ctx context.Context, db *gorm.DB, username string) ([]string, e
 	err := db.WithContext(ctx).Model(&model.TeamMember{}).
 		Where(&model.TeamMember{Username: username}).Pluck("team_slug", &out).Error
 	return out, err
+}
+
+// MemberRole 单成员角色（不在队=空串；批次一百一十四 owner 判定用）。
+func MemberRole(ctx context.Context, db *gorm.DB, teamSlug, username string) (string, error) {
+	var row model.TeamMember
+	err := db.WithContext(ctx).Where(&model.TeamMember{TeamSlug: teamSlug, Username: username}).First(&row).Error
+	if err != nil {
+		return "", err
+	}
+	return row.Role, nil
 }

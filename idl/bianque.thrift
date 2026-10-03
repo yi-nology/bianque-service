@@ -87,6 +87,7 @@ service BianqueAPI {
     // ── 团队域（批次九十四，G2b；admin 管理面；mine 供登录用户取自身所属）──
     team.TeamList ListTeams() (api.get="/api/v1/teams")
     team.TeamView CreateTeam(1: team.CreateTeamReq req) (api.post="/api/v1/teams")
+    team.TeamView GetTeam(1: team.TeamSlugReq req) (api.get="/api/v1/teams/:slug")
     team.TeamView UpdateTeam(1: team.UpdateTeamReq req) (api.post="/api/v1/teams/:slug/update")
     common.EmptyResp DeleteTeam(1: team.TeamSlugReq req) (api.post="/api/v1/teams/:slug/delete")
     team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")

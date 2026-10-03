@@ -1,18 +1,24 @@
-// 团队管理页（admin-only，批次九十四 G2b）：建团队/改名/成员增删/删除（非空拒删由
-// 后端裁决）。数据面 /api/v1/teams；资源（会话/凭证）team 侧引用键=slug。
-import { App as AntApp, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag } from 'antd';
+// 团队页（批次九十四 G2b admin 面；批次一百一十四团队长自治）：admin=全量名册管理
+//（建团/改名/成员/删除）；非 admin=本队视图（myTeams→getTeam），团队长可改名/成员
+// 增删/删空队（后端 requireTeamManager 裁决，前端按钮随角色显隐）。资源（会话/凭证）
+// team 侧引用键=slug。
+import { App as AntApp, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
-import { addTeamMember, createTeam, deleteTeam, listTeams, removeTeamMember } from '../../api/teams';
+import { addTeamMember, createTeam, deleteTeam, getTeam, listTeams, myTeams, removeTeamMember, updateTeam } from '../../api/teams';
 import type { TeamView } from '../../api/teams';
 import { fmtDateTime } from '../../utils/datetime';
+import { useAuthStore } from '../../store/authStore';
 
 export function TeamsView() {
   const { message } = AntApp.useApp();
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
   const [items, setItems] = useState<TeamView[]>([]);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<TeamView | null>(null);
+  const [renameForm] = Form.useForm<{ name: string }>();
   const [createForm] = Form.useForm<{ slug: string; name: string }>();
   const [memberTarget, setMemberTarget] = useState<TeamView | null>(null);
   const [memberForm] = Form.useForm<{ username: string }>();
@@ -20,14 +26,23 @@ export function TeamsView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await listTeams();
-      setItems(res.items ?? []);
+      if (isAdmin) {
+        const res = await listTeams();
+        setItems(res.items ?? []);
+      } else {
+        // 本队视图：myTeams slugs → getTeam 逐个取详情（成员/团队长平铺）。
+        const mine = await myTeams();
+        const rows = await Promise.all(
+          (mine.slugs ?? []).map((slug) => getTeam(slug).catch(() => null)),
+        );
+        setItems(rows.filter((r): r is TeamView => r != null));
+      }
     } catch (e) {
       message.error(errMsg(e, '团队列表加载失败'));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, isAdmin]);
 
   useEffect(() => {
     void load();
@@ -74,6 +89,19 @@ export function TeamsView() {
     }
   };
 
+  const submitRename = async () => {
+    if (!renameTarget) return;
+    const v = await renameForm.validateFields();
+    try {
+      await updateTeam(renameTarget.slug, v.name.trim());
+      message.success('已改名');
+      setRenameTarget(null);
+      await load();
+    } catch (e) {
+      message.error(errMsg(e, '改名失败'));
+    }
+  };
+
   const del = async (team: TeamView) => {
     try {
       await deleteTeam(team.slug);
@@ -90,34 +118,50 @@ export function TeamsView() {
     {
       title: '成员',
       dataIndex: 'members',
-      render: (members: string[], row) => (
-        <Space wrap size={4}>
-          {(members ?? []).map((m) => (
-            <Tag key={m} closable onClose={() => void removeMember(row, m)}>
-              {m}
-            </Tag>
-          ))}
-          <Button size="small" type="dashed" onClick={() => void addMember(row)}>
-            + 成员
-          </Button>
-        </Space>
-      ),
+      render: (members: string[], row) => {
+        const owners = new Set(row.owners ?? [row.created_by]);
+        return (
+          <Space wrap size={4}>
+            {(members ?? []).map((m) => (
+              <Tag key={m} closable={owners.has(m)} onClose={() => void removeMember(row, m)}
+                color={owners.has(m) ? 'gold' : undefined}
+              >
+                {owners.has(m) ? `★ ${m}` : m}
+              </Tag>
+            ))}
+            <Button size="small" type="dashed" onClick={() => void addMember(row)}>
+              + 成员
+            </Button>
+          </Space>
+        );
+      },
     },
     { title: '创建者', dataIndex: 'created_by', width: 120 },
     { title: '创建时间', dataIndex: 'created_at', width: 160, render: (t: string) => fmtDateTime(t) },
     {
       title: '操作',
-      width: 100,
+      width: 140,
       render: (_, row) => (
-        <Popconfirm
-          title="删除团队？"
-          description="有成员或在用资源会被拒绝"
-          onConfirm={() => void del(row)}
-        >
-          <Button size="small" danger>
-            删除
+        <Space size={4}>
+          <Button
+            size="small"
+            onClick={() => {
+              setRenameTarget(row);
+              renameForm.setFieldsValue({ name: row.name });
+            }}
+          >
+            改名
           </Button>
-        </Popconfirm>
+          <Popconfirm
+            title="删除团队？"
+            description="有成员或在用资源会被拒绝"
+            onConfirm={() => void del(row)}
+          >
+            <Button size="small" danger>
+              删除
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -125,10 +169,17 @@ export function TeamsView() {
   return (
     <div className="page">
       <Space style={{ marginBottom: 12 }}>
-        <Button type="primary" onClick={() => setCreateOpen(true)}>
-          新建团队
-        </Button>
+        {isAdmin && (
+          <Button type="primary" onClick={() => setCreateOpen(true)}>
+            新建团队
+          </Button>
+        )}
         <Button onClick={() => void load()}>刷新</Button>
+        {!isAdmin && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            本队视图：★ 为团队长（可改名/管理成员/删空队）；建团队=控制台右上角账户菜单入口暂缺，可由管理员代建
+          </Typography.Text>
+        )}
       </Space>
       <Table<TeamView>
         rowKey="slug"
@@ -157,6 +208,19 @@ export function TeamsView() {
           </Form.Item>
           <Form.Item name="name">
             <Input placeholder="名称（空=slug）" />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title={`改名（${renameTarget?.slug ?? ''}）`}
+        open={renameTarget != null}
+        onOk={() => void submitRename()}
+        onCancel={() => setRenameTarget(null)}
+        destroyOnClose
+      >
+        <Form form={renameForm} layout="vertical">
+          <Form.Item name="name" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input placeholder="团队名称" />
           </Form.Item>
         </Form>
       </Modal>

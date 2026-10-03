@@ -2132,6 +2132,30 @@ A94C_STEAM=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/delete" -d "{\"automation_id\":\"${A94C_TID}\"}")" = "200" ] \
   && pass "A94c 成员删本队规则" || fail "A94c 成员删本队规则失败"
 
+# ── A94e 团队长角色（批次一百一十四）：登录自助建团（建团者=owner）+本队成员自治+
+# 非 owner 拒+owner 端点放宽（改名/成员/删空队）──
+A94E_INV=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/invites" -d '{}' | jget "data.code")
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/register" -d "{\"username\":\"a94-dave\",\"password\":\"pass123\",\"invite_code\":\"${A94E_INV}\",\"client_id\":\"a94-dave\"}" > /dev/null
+A94E_DAVE=$(a94_login a94-dave)
+[ -n "${A94E_DAVE}" ] && pass "A94e dave 注册登录" || fail "A94e dave 登录失败"
+A94E_TEAM=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams" -d '{"slug":"e2e-dave-team","name":"dave 自治队"}')
+echo "${A94E_TEAM}" | grep -q '"slug":"e2e-dave-team"' && pass "A94e 登录自助建团" || fail "A94e 自助建团失败: ${A94E_TEAM}"
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/members" -d '{"username":"a94-carol"}' | grep -q '"code":0' \
+  && pass "A94e 团队长加成员" || fail "A94e owner 加成员失败"
+A94E_DETAIL=$(curl -s -m 5 -H "Authorization: Bearer ${A94E_DAVE}" "${A94_BASE}/api/v1/teams/e2e-dave-team")
+echo "${A94E_DETAIL}" | grep -q '"owners"' && echo "${A94E_DETAIL}" | grep -q 'a94-dave' \
+  && pass "A94e 团队详情 owners 含建团者" || fail "A94e owners 异常: ${A94E_DETAIL:0:160}"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_CAROL}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/update" -d '{"slug":"e2e-dave-team","name":"x"}')" = "403" ] \
+  && pass "A94e 非 owner 改名 403" || fail "A94e 非 owner 改名应拒"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_CAROL}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/members" -d '{"username":"a94-bob"}')" = "403" ] \
+  && pass "A94e 非 owner 加人 403" || fail "A94e 非 owner 加人应拒"
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/members/remove" -d '{"username":"a94-carol"}' | grep -q '"code":0' \
+  && pass "A94e 团队长移除成员" || fail "A94e owner 移除成员失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/update" -d '{"slug":"e2e-dave-team","name":"dave 队·改名"}')" = "200" ] \
+  && pass "A94e 团队长改名" || fail "A94e owner 改名失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/delete" -d '{"slug":"e2e-dave-team"}')" = "200" ] \
+  && pass "A94e 团队长删空队" || fail "A94e owner 删空队失败"
+
 # ── A94d 告警路由+Webhook 事件源挂团（批次一百一十二，入口平面收官）──
 # Webhook 源：守卫三向/读过滤/Ingest 产出落团；告警路由：纯挂团路由+链路由（链缺失
 # 回落默认路径仍落团）双路径 stamp。ingest/alert 产出即时落库（sqlite 验），不等收敛。

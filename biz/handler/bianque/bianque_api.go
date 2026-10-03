@@ -3265,7 +3265,25 @@ func teamViewOf(t *service.TeamWithMembers) *team.TeamView {
 	return &team.TeamView{
 		Slug: t.Slug, Name: t.Name, CreatedBy: t.CreatedBy,
 		CreatedAt: isoTime(t.CreatedAt), Members: t.Members,
+		Owners:    t.Owners,
 	}
+}
+
+// requireTeamManager 团队管理守卫（批次一百一十四）：admin 恒可；团队长（owner）可管
+// 本队；authn 关闭放行（requireAdmin 关闭态同款回退）。非 admin 且非 owner 403。
+func requireTeamManager(ctx context.Context, c *app.RequestContext, teamSlug string) bool {
+	v := viewerOf(c)
+	if deps.Authn == nil || !deps.Authn.Enabled() {
+		return true
+	}
+	if v.Admin() {
+		return true
+	}
+	if v.LoggedIn() && deps.Teams.IsOwner(ctx, teamSlug, v.Identity) {
+		return true
+	}
+	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员或团队长可管理该团队"))
+	return false
 }
 
 // ListTeams 团队名册（admin；成员名平铺）。
@@ -3286,10 +3304,11 @@ func ListTeams(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &team.TeamList{Items: items})
 }
 
-// CreateTeam 建团队（admin；slug 唯一、资源引用键不可改）。
+// CreateTeam 建团队（批次一百一十四放开为登录自助：建团者即团队长（CreatedBy 兜底
+// owner），本队成员/资源自治，admin 恒超集；slug 唯一、资源引用键不可改）。
 // @router /api/v1/teams [POST]
 func CreateTeam(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
 	var req team.CreateTeamReq
@@ -3307,11 +3326,11 @@ func CreateTeam(ctx context.Context, c *app.RequestContext) {
 // UpdateTeam 改名（admin；slug 不可变）。
 // @router /api/v1/teams/:slug/update [POST]
 func UpdateTeam(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req team.UpdateTeamReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
 	t, err := deps.Teams.Update(ctx, req.Slug, req.Name)
@@ -3320,17 +3339,17 @@ func UpdateTeam(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	members, _ := deps.Teams.Members(ctx, req.Slug)
-	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members}))
+	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
 }
 
-// DeleteTeam 删团队（admin；非空团队/有在用资源拒删——服务层裁决）。
+// DeleteTeam 删团队（admin 或团队长；非空团队/有在用资源拒删——服务层裁决）。
 // @router /api/v1/teams/:slug/delete [POST]
 func DeleteTeam(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req team.TeamSlugReq
 	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
 	if err := deps.Teams.Delete(ctx, req.Slug); err != nil {
@@ -3340,14 +3359,14 @@ func DeleteTeam(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// AddTeamMember 加成员（admin；username 须为既有账号）。
+// AddTeamMember 加成员（admin 或团队长；username 须为既有账号）。
 // @router /api/v1/teams/:slug/members [POST]
 func AddTeamMember(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req team.TeamMemberReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
 	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username); err != nil {
@@ -3360,17 +3379,17 @@ func AddTeamMember(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	members, _ := deps.Teams.Members(ctx, req.Slug)
-	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members}))
+	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
 }
 
-// RemoveTeamMember 移除成员（admin）。
+// RemoveTeamMember 移除成员（admin 或团队长；团队长行不可移除）。
 // @router /api/v1/teams/:slug/members/remove [POST]
 func RemoveTeamMember(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req team.TeamMemberReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
 	if err := deps.Teams.RemoveMember(ctx, req.Slug, req.Username); err != nil {
@@ -3778,4 +3797,29 @@ func DeleteAlertRoute(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// GetTeam 单团队详情（批次一百一十四：admin 恒可；登录成员可查本队——owner 自治
+// 视图数据源；非成员 403）。
+// @router /api/v1/teams/:slug [GET]
+func GetTeam(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req team.TeamSlugReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	v := viewerOf(c)
+	t, err := deps.Teams.Get(ctx, req.Slug)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	if !v.Admin() && !deps.Teams.IsMember(ctx, req.Slug, v.Identity) {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅团队成员可查看该团队"))
+		return
+	}
+	members, _ := deps.Teams.Members(ctx, req.Slug)
+	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
 }

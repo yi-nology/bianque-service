@@ -8,6 +8,7 @@ struct TeamView {
     3: string created_by    (api.json="created_by")
     4: string created_at    (api.json="created_at")
     5: list<string> members (api.json="members")
+    6: list<string> owners  (api.json="owners")   // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
 }
 
 struct TeamList {
@@ -35,4 +36,10 @@ struct TeamMemberReq {
 
 struct MyTeamsView {
     1: list<string> slugs (api.json="slugs")
+}
+
+// GetTeam 单团队详情（批次一百一十四：登录成员可查本队——owner 自治视图数据源；
+// admin 恒可。团队名册 List 仍 admin 专属）。
+struct TeamSlugReq2 {
+    1: required string slug (api.path="slug")
 }

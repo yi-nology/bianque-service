@@ -7,10 +7,16 @@ export interface TeamView {
   created_by: string;
   created_at: string;
   members: string[];
+  owners?: string[]; // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
 }
 
 export function listTeams(): Promise<{ items: TeamView[] }> {
   return get(`${BASE}/teams`);
+}
+
+// getTeam 单团队详情（批次一百一十四：登录成员可查本队——owner 自治视图数据源）。
+export function getTeam(slug: string): Promise<TeamView> {
+  return get(`${BASE}/teams/${encodeURIComponent(slug)}`);
 }
 
 export function createTeam(slug: string, name: string): Promise<TeamView> {

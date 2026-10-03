@@ -106,7 +106,7 @@ func (s *TeamSvc) List(ctx context.Context) ([]TeamWithMembers, error) {
 		for _, m := range members {
 			names = append(names, m.Username)
 		}
-		out = append(out, TeamWithMembers{Team: teams[i], Members: names})
+		out = append(out, TeamWithMembers{Team: teams[i], Members: names, Owners: s.Owners(ctx, teams[i].Slug)})
 	}
 	return out, nil
 }
@@ -115,6 +115,7 @@ func (s *TeamSvc) List(ctx context.Context) ([]TeamWithMembers, error) {
 type TeamWithMembers struct {
 	model.Team
 	Members []string `json:"members"`
+	Owners  []string `json:"owners"` // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
 }
 
 // AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。
@@ -139,7 +140,15 @@ func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) erro
 }
 
 // RemoveMember 移除成员。
+// RemoveMember 从团队移除成员（批次一百一十四：owner 角色行与创建者不可移除——
+// 所有权锚点；转让所有权另批）。
 func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) error {
+	if t, err := repo.GetTeam(ctx, s.db, teamSlug); err == nil && t.CreatedBy == username {
+		return ekiterrors.NewForbiddenError("团队创建者不可移除（所有权锚点）")
+	}
+	if role, rerr := repo.MemberRole(ctx, s.db, teamSlug, username); rerr == nil && role == "owner" {
+		return ekiterrors.NewForbiddenError("团队长不可移除（先转让所有权）")
+	}
 	ok, err := repo.RemoveTeamMember(ctx, s.db, teamSlug, username)
 	if err != nil {
 		return err
@@ -220,4 +229,43 @@ func entryTeamClaimable(ctx context.Context, db *gorm.DB, teams *TeamSvc, v View
 		return ekiterrors.NewForbiddenError(fmt.Sprintf("非团队成员不可挂团队 %s", teamSlug))
 	}
 	return nil
+}
+
+// IsOwner 团队长判定（批次一百一十四）：owner 角色行或建团者兜底（存量团队零迁移）。
+// 平台 admin 恒超集（调用方叠加）。
+func (s *TeamSvc) IsOwner(ctx context.Context, teamSlug, username string) bool {
+	if s == nil || teamSlug == "" || username == "" {
+		return false
+	}
+	if t, err := repo.GetTeam(ctx, s.db, teamSlug); err == nil && t.CreatedBy == username {
+		return true
+	}
+	owners, err := repo.TeamOwners(ctx, s.db, teamSlug)
+	if err != nil {
+		return false
+	}
+	for _, o := range owners {
+		if o == username {
+			return true
+		}
+	}
+	return false
+}
+
+// Owners 团队长名清单（member 行 role=owner ∪ CreatedBy 兜底，去重）。
+func (s *TeamSvc) Owners(ctx context.Context, slug string) []string {
+	owners, _ := repo.TeamOwners(ctx, s.db, slug)
+	set := map[string]bool{}
+	out := make([]string, 0, len(owners)+1)
+	if t, err := repo.GetTeam(ctx, s.db, slug); err == nil && t.CreatedBy != "" {
+		set[t.CreatedBy] = true
+		out = append(out, t.CreatedBy)
+	}
+	for _, o := range owners {
+		if !set[o] {
+			set[o] = true
+			out = append(out, o)
+		}
+	}
+	return out
 }

@@ -1090,3 +1090,8 @@ func _id1Mw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getteamMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

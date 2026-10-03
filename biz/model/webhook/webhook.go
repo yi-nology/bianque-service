@@ -29,7 +29,7 @@ type WebhookSourceView struct {
 	UpdatedAt string `thrift:"updated_at,13" form:"updated_at" json:"updated_at" query:"updated_at"`
 	// 空=建会话(现状)|memory=事件→事实卡候选(批次九十一)
 	Sink string `thrift:"sink,14" form:"sink" json:"sink" query:"sink"`
-	// 团队作用域（批次一百一十一；空=全局）
+	// 团队作用域（批次一百一十二；空=全局）
 	TeamID string `thrift:"team_id,15" form:"team_id" json:"team_id" query:"team_id"`
 }
 
@@ -977,7 +977,7 @@ type CreateWebhookSourceReq struct {
 	Enabled    *bool `thrift:"enabled,10,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
 	// 空=建会话|memory=事件→事实卡候选（锚点 host/cluster 必配一）
 	Sink string `thrift:"sink,11" form:"sink" json:"sink" query:"sink"`
-	// 团队作用域（批次一百一十一；空=全局，仅 admin）
+	// 团队作用域（批次一百一十二；空=全局，仅 admin）
 	TeamID string `thrift:"team_id,12" form:"team_id" json:"team_id" query:"team_id"`
 }
 
@@ -1662,7 +1662,7 @@ type UpdateWebhookSourceReq struct {
 	Enabled           *bool  `thrift:"enabled,10,optional" form:"enabled" json:"enabled,omitempty" query:"enabled"`
 	// 空=建会话|memory=事件→事实卡候选
 	Sink string `thrift:"sink,11" form:"sink" json:"sink" query:"sink"`
-	// 团队作用域（批次一百一十一；空=改回全局仅 admin 可为）
+	// 团队作用域（批次一百一十二；空=改回全局仅 admin 可为）
 	TeamID string `thrift:"team_id,12" form:"team_id" json:"team_id" query:"team_id"`
 }
 

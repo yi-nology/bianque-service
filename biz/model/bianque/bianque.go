@@ -81,6 +81,8 @@ type BianqueAPI interface {
 
 	CreateTeam(ctx context.Context, req *team.CreateTeamReq) (r *team.TeamView, err error)
 
+	GetTeam(ctx context.Context, req *team.TeamSlugReq) (r *team.TeamView, err error)
+
 	UpdateTeam(ctx context.Context, req *team.UpdateTeamReq) (r *team.TeamView, err error)
 
 	DeleteTeam(ctx context.Context, req *team.TeamSlugReq) (r *common.EmptyResp, err error)
@@ -247,7 +249,7 @@ type BianqueAPI interface {
 	RunChain(ctx context.Context, req *chain.RunChainReq) (r *chain.RunChainView, err error)
 	// 告警 webhook 接入（A2 告警驱动面）：外部告警 → 幂等/风暴合并 → 会话（治理链零旁路）
 	AlertWebhook(ctx context.Context, req *alert.AlertWebhookReq) (r *alert.AlertWebhookView, err error)
-	// ─── 告警路由规则平面（批次一百一十一 DB 化：conf seed→控制台单源；命中落团）───
+	// ─── 告警路由规则平面（批次一百一十二 DB 化：conf seed→控制台单源；命中落团）───
 	ListAlertRoutes(ctx context.Context) (r *alert.AlertRouteList, err error)
 
 	CreateAlertRoute(ctx context.Context, req *alert.AlertRouteSaveReq) (r *alert.AlertRouteView, err error)
@@ -567,6 +569,15 @@ func (p *BianqueAPIClient) CreateTeam(ctx context.Context, req *team.CreateTeamR
 	_args.Req = req
 	var _result BianqueAPICreateTeamResult
 	if err = p.Client_().Call(ctx, "CreateTeam", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) GetTeam(ctx context.Context, req *team.TeamSlugReq) (r *team.TeamView, err error) {
+	var _args BianqueAPIGetTeamArgs
+	_args.Req = req
+	var _result BianqueAPIGetTeamResult
+	if err = p.Client_().Call(ctx, "GetTeam", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -1776,6 +1787,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("WecomMessage", &bianqueAPIProcessorWecomMessage{handler: handler})
 	self.AddToProcessorMap("ListTeams", &bianqueAPIProcessorListTeams{handler: handler})
 	self.AddToProcessorMap("CreateTeam", &bianqueAPIProcessorCreateTeam{handler: handler})
+	self.AddToProcessorMap("GetTeam", &bianqueAPIProcessorGetTeam{handler: handler})
 	self.AddToProcessorMap("UpdateTeam", &bianqueAPIProcessorUpdateTeam{handler: handler})
 	self.AddToProcessorMap("DeleteTeam", &bianqueAPIProcessorDeleteTeam{handler: handler})
 	self.AddToProcessorMap("AddTeamMember", &bianqueAPIProcessorAddTeamMember{handler: handler})
@@ -2919,6 +2931,54 @@ func (p *bianqueAPIProcessorCreateTeam) Process(ctx context.Context, seqId int32
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("CreateTeam", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorGetTeam struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorGetTeam) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIGetTeamArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("GetTeam", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIGetTeamResult{}
+	var retval *team.TeamView
+	if retval, err2 = p.handler.GetTeam(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetTeam: "+err2.Error())
+		oprot.WriteMessageBegin("GetTeam", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("GetTeam", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -15169,6 +15229,300 @@ func (p *BianqueAPICreateTeamResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPICreateTeamResult(%+v)", *p)
+
+}
+
+type BianqueAPIGetTeamArgs struct {
+	Req *team.TeamSlugReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIGetTeamArgs() *BianqueAPIGetTeamArgs {
+	return &BianqueAPIGetTeamArgs{}
+}
+
+func (p *BianqueAPIGetTeamArgs) InitDefault() {
+}
+
+var BianqueAPIGetTeamArgs_Req_DEFAULT *team.TeamSlugReq
+
+func (p *BianqueAPIGetTeamArgs) GetReq() (v *team.TeamSlugReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIGetTeamArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIGetTeamArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIGetTeamArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIGetTeamArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetTeamArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetTeamArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := team.NewTeamSlugReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIGetTeamArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetTeam_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetTeamArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetTeamArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetTeamArgs(%+v)", *p)
+
+}
+
+type BianqueAPIGetTeamResult struct {
+	Success *team.TeamView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIGetTeamResult() *BianqueAPIGetTeamResult {
+	return &BianqueAPIGetTeamResult{}
+}
+
+func (p *BianqueAPIGetTeamResult) InitDefault() {
+}
+
+var BianqueAPIGetTeamResult_Success_DEFAULT *team.TeamView
+
+func (p *BianqueAPIGetTeamResult) GetSuccess() (v *team.TeamView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIGetTeamResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIGetTeamResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIGetTeamResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIGetTeamResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetTeamResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetTeamResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := team.NewTeamView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIGetTeamResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetTeam_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetTeamResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetTeamResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetTeamResult(%+v)", *p)
 
 }
 

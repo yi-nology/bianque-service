@@ -3,6 +3,31 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百一十四 · 团队长角色与本队自治（自助闭环补环）
+
+### Added
+- **团队长角色**（批次一百零八规划落地）：`bq_team_member` 加 `role`（owner/member，
+  gorm default:member 零值安全）；`IsOwner` 双源判定（owner 角色行 ∪ 建团者 CreatedBy
+  兜底——存量团队零迁移）；`Owners` 名册（TeamView.owners 随视图下发）。
+- **建团放开为登录自助**（自治闭环前提——原 requireAdmin 下 owner 恒为 admin 角色无
+  意义）：CreateTeam 改 requireLogin，建团者即团队长；admin 恒超集。
+- **owner 端点放宽**：新守卫 `requireTeamManager`（admin 恒可/owner 本队/authn 关闭
+  放行）——teams 改名/删除/成员增删四端点从 requireAdmin 放宽；创建者与 owner 行
+  不可移除（所有权锚点，转让所有权另批）。
+- **GetTeam 单队详情端点**（新）：admin 恒可/登录成员查本队/非成员 403——owner 自治
+  视图数据源（名册 List 仍 admin 专属）。
+- **控制台**：teams 导航去 adminOnly（非 admin 可见本队视图）；TeamsView 双模式
+  （admin 全量名册/非 admin myTeams→getTeam 本队视图）+ ★团队长标注（金色 Tag）+
+  改名按钮（owner 可用）+建团按钮 admin 限定。
+- **测试**：`TestTeamOwnerRole`（owner 双源判定/owner 行与创建者不可移除/普通成员
+  可移除）；e2e A94e 断言块（dave 自助建团→加成员→owners 详情→非 owner 双 403→
+  移除成员→改名→删空队 全闭环）。
+
+### Notes
+- 删团仍非空 409（owner 只能删空队，拍板采纳）；所有权转让、owner 行可视化管理
+  （升级/降级成员角色）列后续批。
+- gorm default:member 陷阱对冲：repo 写入恒显式带 Role 值，不走零值路径。
+
 ## [Phase④] - 2026-10-04 · 批次一百一十三 · e2e 夹具泄漏根治——CH 全族「会话未收敛」43 级联红清账
 
 ### Fixed

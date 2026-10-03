@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -191,5 +192,55 @@ func TestCredentialScopeFilter(t *testing.T) {
 	}
 	if rows, _ := svc.List(ctx, vBob); len(rows) != 2 {
 		t.Fatalf("迁移后 bob 应 2 条，得 %d", len(rows))
+	}
+}
+
+// TestTeamOwnerRole 团队长角色（批次一百一十四）：owner 判定双源（角色行 ∪ 建团者
+// 兜底）、owner 行与创建者不可移除、角色入队。
+func TestTeamOwnerRole(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"boss2", "carol2", "dave2"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.Create(ctx, "team-o", "拥有者组", "boss2"); err != nil {
+		t.Fatal(err)
+	}
+	// 建团者兜底（无成员行也判 owner）
+	if !svc.IsOwner(ctx, "team-o", "boss2") {
+		t.Fatal("建团者应判 owner")
+	}
+	if svc.IsOwner(ctx, "team-o", "carol2") {
+		t.Fatal("普通成员不应判 owner")
+	}
+	// 角色入队 + owner 判定
+	if err := svc.AddMember(ctx, "team-o", "carol2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.AddTeamMemberRole(ctx, db, "team-o", "dave2", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.IsOwner(ctx, "team-o", "dave2") {
+		t.Fatal("owner 角色行应判 owner")
+	}
+	owners := svc.Owners(ctx, "team-o")
+	if len(owners) != 2 { // CreatedBy(boss2) ∪ dave2
+		t.Fatalf("owners 应为建团者+owner 行两条: %v", owners)
+	}
+	// owner 行不可移除；创建者不可移除（即便无行）
+	if err := svc.RemoveMember(ctx, "team-o", "dave2"); err == nil {
+		t.Fatal("owner 行不可移除")
+	}
+	if err := svc.RemoveMember(ctx, "team-o", "boss2"); err == nil {
+		t.Fatal("创建者不可移除")
+	}
+	if err := svc.RemoveMember(ctx, "team-o", "carol2"); err != nil {
+		t.Fatalf("普通成员应可移除: %v", err)
 	}
 }

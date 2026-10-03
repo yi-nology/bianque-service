@@ -550,6 +550,9 @@ type TeamMember struct {
 	ID        uint64    `json:"id"`
 	TeamSlug  string    `gorm:"size:32;uniqueIndex:uq_team_member,priority:1" json:"team_slug"`
 	Username  string    `gorm:"size:64;uniqueIndex:uq_team_member,priority:2" json:"username"`
+	// Role 团队长角色（批次一百一十四）：owner=团队长（管本队成员/资源）| member=普通
+	// 成员。建团即插 owner 行；存量团队 CreatedBy 兜底（IsOwner 双判）。
+	Role      string    `gorm:"size:8;default:member" json:"role,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

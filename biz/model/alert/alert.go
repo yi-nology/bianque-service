@@ -780,7 +780,7 @@ func (p *AlertWebhookView) String() string {
 
 }
 
-// ── 告警→链/团队路由规则（批次一百一十一 DB 化管理面）：conf chain_routes 降级一次性
+// ── 告警→链/团队路由规则（批次一百一十二 DB 化管理面）：conf chain_routes 降级一次性
 // 幂等 seed（origin=conf），控制台单源增删改启停；命中路由的 team_id 决定告警产出
 // 会话团队归属（入口挂团收官）；chain 空=纯挂团路由。写面守卫同入口平面（admin 全局/
 // 成员本队）。──

@@ -23,7 +23,7 @@ export const ROUTES = [
   { key: 'credentials', label: '凭证', group: 'admin' },
   { key: 'accesslogs', label: '访问日志', group: 'admin', adminOnly: true },
   { key: 'invites', label: '邀请码', group: 'admin', adminOnly: true },
-  { key: 'teams', label: '团队', group: 'admin', adminOnly: true },
+  { key: 'teams', label: '团队', group: 'admin' }, // 批次一百一十四：非 admin 可见（团队长自治视图；名册仍 admin）
   { key: 'evals', label: '评测', group: 'admin', adminOnly: true },
   { key: 'settings', label: '设置', group: 'admin' },
 ] as const;

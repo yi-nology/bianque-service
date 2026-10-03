@@ -2053,6 +2053,44 @@ A97_CR=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_chain
 A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A97_FK2SID}'")
 [ "${A97_IN}" = "A97 显式新方向" ] && pass "A97 显式 input 覆写承接" || fail "A97 input 覆写异常: ${A97_IN}"
 
+# ══════ A98：企微智能机器人回调通道（批次一百零一；独立实例 8975，wecom 回调面）══════
+say "A98 wecom 回调：未配置 404/凭证建通/GET 验证负例/通道状态（独立实例 8975）"
+A98_PORT=8975
+pkill -f "bianque-a98-wecom" 2>/dev/null || true; kill_port "${A98_PORT}" || true; sleep 1
+A98_BIN="$(mktemp -d)/bianque-a98-wecom"; cp "$E2E_BIN" "${A98_BIN}"
+mkdir -p "${ROOT}/data-e2e-${A98_PORT}"
+export BQ_SERVER_PORT="${A98_PORT}"
+export BQ_SQLITE_PATH="${ROOT}/data-e2e-${A98_PORT}/bianque.db"
+("${A98_BIN}" -env local > /tmp/bianque-e2e-a98.log 2>&1 &)
+unset BQ_SERVER_PORT BQ_SQLITE_PATH
+A98_BASE="http://127.0.0.1:${A98_PORT}"
+wait_health "${A98_BASE}" 20 && pass "A98 wecom 实例健康" || fail "A98 实例未起"
+# 主实例未配 wecom 通道 → 主实例回调 404
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/wecom/e2e-wecom/callback?msg_signature=x&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "404" ] \
+  && pass "A98 主实例未配置 404" || fail "A98 主实例应 404"
+# 凭证+通道（独立实例鉴权关=匿名直建）
+A98_CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a98-wecom-cred","type":"wecom","fields":{"token":"a98-token","encoding_aes_key":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","corp_id":"ww-x","corp_secret":"sec-x","agent_id":"1000002"}}')
+echo "${A98_CRED}" | grep -q '"code":0' && pass "A98 wecom 凭证创建" || fail "A98 凭证失败: ${A98_CRED}"
+A98_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/channels" \
+  -d '{"slug":"e2e-wecom","kind":"wecom","entry":"query","credential_ref":"a98-wecom-cred"}')
+echo "${A98_CH}" | grep -q '"code":0' && pass "A98 wecom 通道创建" || fail "A98 通道失败: ${A98_CH}"
+# 回调 GET 验证：假签名 → 400（端点接线断言；AES 全链走单测）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2&echostr=x")" = "400" ] \
+  && pass "A98 GET 验证负例 400（坏签名）" || fail "A98 GET 验证异常"
+# 通道状态 running（非阻塞 Start 注册即 running）
+A98_STS=$(curl -s -m 5 "${A98_BASE}/api/v1/im/channels" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['data']
+ch=[c for c in (d.get('channels') or d.get('items') or []) if c.get('slug')=='e2e-wecom']
+print(ch[0].get('status','?') if ch else 'missing')" 2>/dev/null)
+[ "${A98_STS}" = "running" ] && pass "A98 通道状态 running" || fail "A98 状态异常: ${A98_STS}"
+# 消息回调负例：坏签名 → 400（错误显形）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "400" ] \
+  && pass "A98 消息回调坏签名 400" || fail "A98 消息回调异常"
+pkill -f "bianque-a98-wecom" 2>/dev/null || true; kill_port "${A98_PORT}" || true
+rm -rf "${ROOT}/data-e2e-${A98_PORT}"
+
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
 # 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。

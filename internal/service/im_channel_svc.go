@@ -72,8 +72,26 @@ func validateChannelInput(in *ChannelInput) error {
 	return nil
 }
 
-// validateCredentialRef 凭证深校验：存在 + type=lark + enabled（automation 的
-// validateCluster 同款前移纪律——建通道时就明说，别等启动才炸）。
+// validateCredentialRefForKind 按通道 kind 的凭证类型期望校验（批次一百零一）：
+// lark/dingtalk/wecom 通道分别要求同名类型凭证；未知 kind 回落 lark（v1 兼容）。
+func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref string) error {
+	row, err := s.creds.Get(ctx, ref)
+	if err != nil {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 不存在（「凭证」页维护）", ref))
+	}
+	expect := kind
+	if row.Type != expect {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 类型为 %s，通道 %s 需 type=%s", ref, row.Type, kind, expect))
+	}
+	if !row.Enabled {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 已停用", ref))
+	}
+	return nil
+}
+
+// validateCredentialRef 凭证深校验：存在 + 类型与通道匹配 + enabled（automation 的
+// validateCluster 同款前移纪律——建通道时就明说，别等启动才炸）。批次一百零一起按
+// 通道 kind 分派期望类型：lark→lark / dingtalk→dingtalk / wecom→wecom。
 func (s *ImSvc) validateCredentialRef(ctx context.Context, ref string) error {
 	row, err := s.creds.Get(ctx, ref)
 	if err != nil {
@@ -113,7 +131,7 @@ func (s *ImSvc) CreateChannel(ctx context.Context, in ChannelInput, operator str
 	if err := validateChannelInput(&in); err != nil {
 		return err
 	}
-	if err := s.validateCredentialRef(ctx, in.CredentialRef); err != nil {
+	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef); err != nil {
 		return err
 	}
 	if _, err := repo.GetImChannelBySlug(ctx, s.db, in.Slug); err == nil {
@@ -137,7 +155,7 @@ func (s *ImSvc) UpdateChannel(ctx context.Context, slug string, in ChannelInput,
 	if err := validateChannelInput(&ChannelInput{Slug: slug, Kind: in.Kind, CredentialRef: in.CredentialRef, GroupRouting: in.GroupRouting}); err != nil {
 		return err
 	}
-	if err := s.validateCredentialRef(ctx, in.CredentialRef); err != nil {
+	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef); err != nil {
 		return err
 	}
 	row, err := repo.GetImChannelBySlug(ctx, s.db, slug)

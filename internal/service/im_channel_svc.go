@@ -51,7 +51,7 @@ type ChannelRow struct {
 }
 
 // imChannelKinds v1 支持的 DB 化通道类型（loopback 调试件不入库）。
-var imChannelKinds = map[string]bool{"lark": true}
+var imChannelKinds = map[string]bool{"lark": true, "dingtalk": true, "wecom": true} // dingtalk=批次九十九/wecom=批次一百零一
 
 // validateChannelInput 结构校验（create/update 共用；凭证引用深校验单独走）。
 func validateChannelInput(in *ChannelInput) error {

@@ -40,6 +40,7 @@ struct CreateMemoryAtomReq {
     4: string quote                 (api.json="quote")
     5: string kind                  (api.json="kind")            // 缺省 fact
     6: string importance            (api.json="importance")      // 缺省 medium
+    7: string team_id               (api.json="team_id")         // 团队维度（批次一百一十五；空=global，非空须本队成员）
 }
 
 struct CreateMemoryAtomView {

@@ -52,7 +52,7 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	builtin map[string][]tool.BaseTool, builtinRegistry map[string]tool.BaseTool,
 	urlServers map[string]bool, policyGate *policy.Gate,
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
-	memoryRecall func(host, cluster string) string) *runner.Runner {
+	memoryRecall func(sessionID, host, cluster string) string) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
 		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                       // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
@@ -449,8 +449,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		builtin["platform/memory"] = []tool.BaseTool{memTool}
 	}
 	// 召回闭包：runner assemble 经此取档案正文（engine 不依赖 repo；组合根注入）。
-	memoryRecall := func(host, cluster string) string {
-		return memorySvc.Recall(context.Background(), host, cluster)
+	// 批次一百一十五团队分层：按会话 team 召回 global+本队 两层（sessionID 泛型参数，
+	// engine 不感知团队语义；会话行查不到/未挂团=仅 global）。
+	memoryRecall := func(sessionID, host, cluster string) string {
+		teamID := ""
+		if sess, err := repo.GetSession(context.Background(), db, sessionID); err == nil {
+			teamID = sess.TeamID
+		}
+		return memorySvc.RecallForTeam(context.Background(), host, cluster, teamID)
 	}
 
 	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/
@@ -721,6 +727,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	ticketSrcSvc.SetTeams(teamsSvc)
 	// 自动化/巡检 cron 同平面团队化（批次一百零六）：规则挂团队+产出落团同款 stamp 缝。
 	autoSvc.SetTeams(teamsSvc)
+	// 记忆团队维度（批次一百一十五）：事实卡挂团+召回分层（global+本队）。
+	memorySvc.SetTeams(teamsSvc)
 	// 入口平面团队化收官（批次一百一十二）：告警路由/webhook 源挂团+产出落团。
 	alertRouteSvc.SetTeams(teamsSvc)
 	webhookSvc.SetTeams(teamsSvc)

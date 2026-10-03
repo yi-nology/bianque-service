@@ -78,7 +78,7 @@ type Runner struct {
 	guardEnabled    bool                                                       // 身份守卫（默认关；conf identity_guard.enable 注入）
 	skillListBudget int                                                        // on_demand 清单注入预算（批次五十三；0=未配置用缺省，负=不限）
 	skillContentCap int                                                        // use_skill 全文上限（批次五十三；0=未配置用缺省，负=不限）
-	memoryRecall    func(host, cluster string) string                          // 分层记忆召回（批次八十；nil=未装配=存量行为，闭包由组合根注入保依赖方向）
+	memoryRecall    func(sessionID, host, cluster string) string               // 分层记忆召回（批次八十；批次一百一十五加 sessionID 首参——组合根按会话团队上下文分层召回；nil=未装配）
 }
 
 // NewRunner 构造。
@@ -160,7 +160,7 @@ func (r *Runner) WithUsageSink(fn func(llm.UsageRecord)) *Runner {
 // WithMemoryRecall 注入分层记忆召回（批次八十）：返回该目标（host/cluster 二态
 // 锚点）的渲染正文，空串=无记忆不注入；段头包装（数据声明+防回声标记）在
 // assemble 单源完成。闭包实现由组合根（run.go）注入，engine 不依赖 repo。
-func (r *Runner) WithMemoryRecall(f func(host, cluster string) string) *Runner {
+func (r *Runner) WithMemoryRecall(f func(sessionID, host, cluster string) string) *Runner {
 	r.memoryRecall = f
 	return r
 }

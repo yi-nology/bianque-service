@@ -690,7 +690,10 @@ type MemoryAtom struct {
 	SourceCaseID    string    `gorm:"size:64" json:"source_case_id,omitempty"`
 	SourceSessionID string    `gorm:"size:64" json:"source_session_id,omitempty"`
 	CreatedBy       string    `gorm:"size:32" json:"created_by"` // distill|user|event（批次九十一 webhook sink=memory）
-	Hits            int       `json:"hits"`                      // 召回命中计数（观测用）
+	// TeamID 团队维度（批次一百一十五）：空=global（全员可召回）；非空=bq_team.slug
+	//（团队经验事实，成员召回 global+本队 两层；管理面成员可见本队行）。
+	TeamID string    `gorm:"size:32;index" json:"team_id,omitempty"`
+	Hits   int       `json:"hits"` // 召回命中计数（观测用）
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }

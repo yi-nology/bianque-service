@@ -3,6 +3,20 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百一十五 · 记忆团队维度（经验资产归属）
+
+### Added
+- **事实卡挂团**：`bq_memory_atom` 加可选 `team_id`（空=global 全员可召回；非空=
+  团队经验，异队不可见）。
+- **召回分层**：`RecallForTeam(host, cluster, teamID)`——global+本队 两层后置过滤
+  （记忆库规模小无索引需求）；引擎召回闭包签名加 sessionID 首参（组合根按会话行
+  查 team，engine 不感知团队语义，依赖方向不变）；未挂团会话=仅 global。
+- **写入面**：CreateManual 加 team_id（挂团建卡须本队成员/admin，handler 守卫）；
+  webhook sink=memory 事实卡随源落团（CreateFromEvent 扩 teamID 参）。
+- **管理面**：List 接 Viewer 过滤（admin 全量/成员=global+本队）+requireLogin 读面
+  收口；写面（deprecate/resolve）维持 admin。
+- **测试**：`TestMemoryTeamScope`（三层卡可见性+召回冒烟）。
+
 ## [Phase④] - 2026-10-03 · 批次一百一十四 · 团队长角色与本队自治（自助闭环补环）
 
 ### Added

@@ -9,7 +9,7 @@ import (
 
 // TestAssembleMemoryRecall 记忆段注入位置与内容：技能段之后、段头带数据声明。
 func TestAssembleMemoryRecall(t *testing.T) {
-	r := testRunnerForTools(t).WithMemoryRecall(func(host, cluster string) string {
+	r := testRunnerForTools(t).WithMemoryRecall(func(_, host, cluster string) string {
 		if host != "h1" {
 			t.Errorf("锚点 host 应透传: %q", host)
 		}
@@ -34,7 +34,7 @@ func TestAssembleMemoryRecall(t *testing.T) {
 
 // TestAssembleMemoryRecallEmpty 闭包返回空=无记忆不注入（不出现空段头）。
 func TestAssembleMemoryRecallEmpty(t *testing.T) {
-	r := testRunnerForTools(t).WithMemoryRecall(func(string, string) string { return "" })
+	r := testRunnerForTools(t).WithMemoryRecall(func(string, string, string) string { return "" })
 	def, _ := r.reg.Get("specialists/io-analysis")
 	system, _, _ := r.assemble(def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
 	if strings.Contains(system, memoryRecallHeader) {

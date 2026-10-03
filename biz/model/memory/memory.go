@@ -1398,6 +1398,8 @@ type CreateMemoryAtomReq struct {
 	Kind string `thrift:"kind,5" form:"kind" json:"kind" query:"kind"`
 	// 缺省 medium
 	Importance string `thrift:"importance,6" form:"importance" json:"importance" query:"importance"`
+	// 团队维度（批次一百一十五；空=global，非空须本队成员）
+	TeamID string `thrift:"team_id,7" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewCreateMemoryAtomReq() *CreateMemoryAtomReq {
@@ -1431,6 +1433,10 @@ func (p *CreateMemoryAtomReq) GetImportance() (v string) {
 	return p.Importance
 }
 
+func (p *CreateMemoryAtomReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_CreateMemoryAtomReq = map[int16]string{
 	1: "subject_kind",
 	2: "subject",
@@ -1438,6 +1444,7 @@ var fieldIDToName_CreateMemoryAtomReq = map[int16]string{
 	4: "quote",
 	5: "kind",
 	6: "importance",
+	7: "team_id",
 }
 
 func (p *CreateMemoryAtomReq) Read(iprot thrift.TProtocol) (err error) {
@@ -1508,6 +1515,14 @@ func (p *CreateMemoryAtomReq) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1624,6 +1639,17 @@ func (p *CreateMemoryAtomReq) ReadField6(iprot thrift.TProtocol) error {
 	p.Importance = _field
 	return nil
 }
+func (p *CreateMemoryAtomReq) ReadField7(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *CreateMemoryAtomReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1653,6 +1679,10 @@ func (p *CreateMemoryAtomReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -1773,6 +1803,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *CreateMemoryAtomReq) writeField7(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 7); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
 func (p *CreateMemoryAtomReq) String() string {

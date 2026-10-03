@@ -44,6 +44,7 @@ const (
 type MemorySvc struct {
 	db     *gorm.DB
 	router *llm.ModelRouter
+	teams  *TeamSvc // 团队域（批次一百一十五记忆团队维度；可 nil=全量退化）
 	mu     sync.Mutex // 蒸馏串行（LLM 调用秒级，防并发烧钱；runbook 同款）
 
 	mockOverride *bool // 仅测试注入：强制 mock/真实路径
@@ -52,6 +53,9 @@ type MemorySvc struct {
 func NewMemorySvc(db *gorm.DB, router *llm.ModelRouter) *MemorySvc {
 	return &MemorySvc{db: db, router: router}
 }
+
+// SetTeams 注入团队域（批次一百一十五；组合根装配）。
+func (s *MemorySvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // ── 锚点与渲染 ──
 
@@ -71,11 +75,26 @@ var memoryImportanceRank = map[string]int{"high": 0, "medium": 1, "low": 2}
 // Recall 渲染召回段正文（runner 经闭包消费；空串=无记忆不注入）。排序：重要性
 // 降序（同级新→旧），预算内截断；命中计数 best-effort。
 func (s *MemorySvc) Recall(ctx context.Context, host, cluster string) string {
+	return s.RecallForTeam(ctx, host, cluster, "")
+}
+
+// RecallForTeam 团队分层召回（批次一百一十五）：global + 本队两层（teamID 空=仅
+// global，引擎兼容路径）。后置过滤即可——记忆库规模小（无索引需求，同 search 注释）。
+func (s *MemorySvc) RecallForTeam(ctx context.Context, host, cluster, teamID string) string {
 	kind, subject := memorySubjectOf(host, cluster)
 	if subject == "" {
 		return "" // 无锚点会话（罕见）不召回：global 事实也需挂在一个具体诊断语境下
 	}
 	atoms, err := repo.ListActiveMemoryAtoms(ctx, s.db, kind, subject, 100)
+	if err == nil && teamID != "" {
+		filtered := atoms[:0]
+		for _, a := range atoms {
+			if a.TeamID == "" || a.TeamID == teamID { // global ∪ 本队
+				filtered = append(filtered, a)
+			}
+		}
+		atoms = filtered
+	}
 	if err != nil || len(atoms) == 0 {
 		return ""
 	}
@@ -111,6 +130,7 @@ type MemoryManualInput struct {
 	Quote       string
 	Kind        string
 	Importance  string
+	TeamID     string // 团队维度（批次一百一十五）：空=global；非空=本队经验（建卡人须为本队成员/admin）
 }
 
 // validateMemoryInput 枚举与长度校验（人工入口与蒸馏晋升共用）。
@@ -155,7 +175,7 @@ func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, crea
 		SubjectKind: in.SubjectKind, Subject: strings.ToLower(strings.TrimSpace(in.Subject)),
 		Assertion: in.Assertion, Quote: strings.TrimSpace(in.Quote),
 		Kind: in.Kind, Importance: in.Importance,
-		Status: model.MemoryAtomActive, CreatedBy: "user",
+		Status: model.MemoryAtomActive, CreatedBy: "user", TeamID: strings.TrimSpace(in.TeamID),
 	}
 	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)
 	if err == nil && created {
@@ -169,7 +189,7 @@ func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, crea
 // 纪律）；签名幂等（锚点+kind+assertion，repo 单源）命中旧行 created=false 不重复留痕。
 // 渲染后的会话输入文本在此当作 assertion（webhookInputCap 已在上游收口，此处再截
 // memoryAssertMax 双保险）。
-func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, assertion string) (*model.MemoryAtom, bool, error) {
+func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, assertion, teamID string) (*model.MemoryAtom, bool, error) {
 	switch subjectKind {
 	case model.MemorySubjectHost, model.MemorySubjectCluster:
 	default:
@@ -188,6 +208,7 @@ func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, a
 	}
 	atom := &model.MemoryAtom{
 		SubjectKind: subjectKind, Subject: subject, Assertion: assertion,
+		TeamID:      strings.TrimSpace(teamID),
 		Kind: "fact", Importance: "low",
 		Status: model.MemoryAtomNeedsReview, CreatedBy: "event",
 	}
@@ -199,11 +220,27 @@ func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, a
 }
 
 // List 管理列表（status/锚点过滤 + 分页）。
-func (s *MemorySvc) List(ctx context.Context, status, subjectKind, subject string, page, size int) ([]model.MemoryAtom, int64, error) {
+// List 管理名册（批次一百一十五接 Viewer 过滤：admin 全量；登录成员=global+本队；
+// authn 关闭特权视图=全量）。teams 注入可 nil（退化全量，与凭证/入口平面同款降级）。
+func (s *MemorySvc) List(ctx context.Context, status, subjectKind, subject string, page, size int, v Viewer) ([]model.MemoryAtom, int64, error) {
 	if subject != "" {
 		subject = strings.ToLower(strings.TrimSpace(subject))
 	}
-	return repo.ListMemoryAtoms(ctx, s.db, status, subjectKind, subject, size, (page-1)*size)
+	rows, total, err := repo.ListMemoryAtoms(ctx, s.db, status, subjectKind, subject, size, (page-1)*size)
+	if err != nil || v.Admin() || s.teams == nil {
+		return rows, total, err
+	}
+	mine := map[string]bool{}
+	for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
+		mine[slug] = true
+	}
+	out := make([]model.MemoryAtom, 0, len(rows))
+	for _, r := range rows {
+		if r.TeamID == "" || mine[r.TeamID] {
+			out = append(out, r)
+		}
+	}
+	return out, int64(len(out)), nil
 }
 
 // Subjects 锚点聚合（记忆档案页分组卡）。

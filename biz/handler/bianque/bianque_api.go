@@ -2391,9 +2391,13 @@ func ProbeChainNode(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &chain.ChainNodeProbeView{Output: out})
 }
 
-// ListMemoryAtoms .
+// ListMemoryAtoms 事实卡名册（批次一百一十五：requireLogin 读面收口+Viewer 过滤——
+// admin 全量，成员=global+本队；写面仍 admin）。
 // @router /api/v1/memory/atoms [GET]
 func ListMemoryAtoms(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
 	var err error
 	var req memory.ListMemoryAtomsReq
 	err = c.BindAndValidate(&req)
@@ -2408,7 +2412,7 @@ func ListMemoryAtoms(ctx context.Context, c *app.RequestContext) {
 	if size < 1 {
 		size = 20
 	}
-	rows, total, err := deps.Memory.List(ctx, req.GetStatus(), req.GetSubjectKind(), req.GetSubject(), page, size)
+	rows, total, err := deps.Memory.List(ctx, req.GetStatus(), req.GetSubjectKind(), req.GetSubject(), page, size, viewerOf(c)) // 批次一百一十五：成员=global+本队
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -2457,10 +2461,17 @@ func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 	if importance == "" {
 		importance = "medium"
 	}
+	// 团队维度守卫（批次一百一十五）：挂团建卡须本队成员（admin 恒可）。
+	v := viewerOf(c)
+	teamID := req.GetTeamID()
+	if teamID != "" && !v.Admin() && !deps.Teams.IsMember(ctx, teamID, v.Identity) {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+		return
+	}
 	atom, created, err := deps.Memory.CreateManual(ctx, service.MemoryManualInput{
 		SubjectKind: req.GetSubjectKind(), Subject: req.GetSubject(),
 		Assertion: req.GetAssertion(), Quote: req.GetQuote(),
-		Kind: kind, Importance: importance,
+		Kind: kind, Importance: importance, TeamID: teamID,
 	}, operatorOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -3265,7 +3276,7 @@ func teamViewOf(t *service.TeamWithMembers) *team.TeamView {
 	return &team.TeamView{
 		Slug: t.Slug, Name: t.Name, CreatedBy: t.CreatedBy,
 		CreatedAt: isoTime(t.CreatedAt), Members: t.Members,
-		Owners:    t.Owners,
+		Owners: t.Owners,
 	}
 }
 

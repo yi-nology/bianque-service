@@ -167,7 +167,7 @@ func (s *WebhookSvc) Ingest(ctx context.Context, name, bearer, whToken, signatur
 			s.record(ctx, name, whRejError, "", snap)
 			return nil, ekiterrors.NewBizErrorWithStatus(500, 500, "记忆面未装配（sink=memory 不可用）")
 		}
-		if _, _, err := s.memory.CreateFromEvent(ctx, kind, subject, input); err != nil {
+		if _, _, err := s.memory.CreateFromEvent(ctx, kind, subject, input, src.TeamID); err != nil { // 事实卡随源落团（批次一百一十五）
 			s.record(ctx, name, whRejError, "", snap)
 			return nil, err
 		}

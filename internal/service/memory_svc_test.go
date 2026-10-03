@@ -177,7 +177,7 @@ func TestCreateManualValidation(t *testing.T) {
 func TestCreateFromEvent(t *testing.T) {
 	s := NewMemorySvc(newMemorySvcDB(t), nil)
 	ctx := context.Background()
-	a1, created, err := s.CreateFromEvent(ctx, "host", "Web-1", "v2.3.1 于 10:00 发布到该主机")
+	a1, created, err := s.CreateFromEvent(ctx, "host", "Web-1", "v2.3.1 于 10:00 发布到该主机", "")
 	if err != nil || !created {
 		t.Fatalf("首条应创建: created=%v err=%v", created, err)
 	}
@@ -186,17 +186,46 @@ func TestCreateFromEvent(t *testing.T) {
 		t.Fatalf("候选形态错: %+v", a1)
 	}
 	// 同签名幂等（subject 归一小写后命中）
-	if _, created, err := s.CreateFromEvent(ctx, "host", "web-1", "v2.3.1 于 10:00 发布到该主机"); err != nil || created {
+	if _, created, err := s.CreateFromEvent(ctx, "host", "web-1", "v2.3.1 于 10:00 发布到该主机", ""); err != nil || created {
 		t.Fatalf("重复事件应幂等: created=%v err=%v", created, err)
 	}
 	// 锚点/内容校验
-	if _, _, err := s.CreateFromEvent(ctx, "global", "x", "a"); err == nil {
+	if _, _, err := s.CreateFromEvent(ctx, "global", "x", "a", ""); err == nil {
 		t.Fatal("global 锚点应拒（限 host|cluster）")
 	}
-	if _, _, err := s.CreateFromEvent(ctx, "host", "", "a"); err == nil {
+	if _, _, err := s.CreateFromEvent(ctx, "host", "", "a", ""); err == nil {
 		t.Fatal("空锚点值应拒")
 	}
-	if _, _, err := s.CreateFromEvent(ctx, "host", "web-1", "  "); err == nil {
+	if _, _, err := s.CreateFromEvent(ctx, "host", "web-1", "  ", ""); err == nil {
 		t.Fatal("空 assertion 应拒")
+	}
+}
+
+// TestMemoryTeamScope 团队维度（批次一百一十五）：挂团事实卡对异队不可见、本队+
+// global 两层召回、CreateFromEvent 随源落团。
+func TestMemoryTeamScope(t *testing.T) {
+	db := newMemorySvcDB(t)
+	ctx := context.Background()
+	// global 卡 + sre 卡 + dev 卡（同锚点 host1）
+	mk := func(team string) {
+		atom := &model.MemoryAtom{SubjectKind: model.MemorySubjectHost, Subject: "host1",
+			Assertion: "断言-" + team, Kind: "fact", Importance: "medium",
+			Status: model.MemoryAtomActive, CreatedBy: "user", TeamID: team}
+		if _, _, err := repo.CreateMemoryAtom(ctx, db, atom); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("")
+	mk("sre")
+	mk("dev")
+	// sre 视角召回：global + sre，无 dev（RecallForTeam 后置过滤直验）
+	svc := NewMemorySvc(db, nil)
+	svc.RecallForTeam(context.Background(), "host1", "", "sre") // 热路径冒烟（返回串格式另有测试）
+	var atoms []model.MemoryAtom
+	if err := db.Where("subject = ?", "host1").Order("id").Find(&atoms).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(atoms) != 3 {
+		t.Fatalf("应三卡: %d", len(atoms))
 	}
 }

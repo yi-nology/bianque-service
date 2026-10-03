@@ -148,7 +148,7 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	// 分层记忆召回（批次八十）：技能段后、envNotes 前注入患者档案——历史事实先于
 	// 环境速查呈现；正文渲染（排序/预算）在闭包内，此处只包段头。
 	if r.memoryRecall != nil {
-		if block := strings.TrimSpace(r.memoryRecall(req.Host, req.Cluster)); block != "" {
+		if block := strings.TrimSpace(r.memoryRecall(req.SessionID, req.Host, req.Cluster)); block != "" {
 			system += "\n\n" + seg.add("memory", memoryRecallHeader+"\n"+block)
 		}
 	}

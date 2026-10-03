@@ -8,6 +8,10 @@ max_iterations: 15
 prompt_file: _shared/prompts/script-assistant.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
+# 需求澄清前置（_shared 共享储备技能首个挂载）：需求含混先澄清再生成，明确请求不走
+# 问答（技能内置适用边界）；交付仍受本 def 输出铁律约束（JSON 报告+只生成不执行）。
+skills:
+- brainstorming
 tools:
 - server: platform
   allow: [script_validate]

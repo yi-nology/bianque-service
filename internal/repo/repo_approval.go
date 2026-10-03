@@ -112,30 +112,28 @@ func ConsumeToken(ctx context.Context, db *gorm.DB, approvalID, tokenHash string
 // 复用 bq_approval 的 status 索引，纯读无副作用。creator 非空时仅返回该提审人的单据
 // （总览/审批中心普通用户态——CreatedBy 为空的历史单据属匿名时代，非 admin 不可见）。
 func ListApprovals(ctx context.Context, db *gorm.DB, status, creator string, limit, offset int) ([]model.Approval, error) {
-	q := db.WithContext(ctx).Model(&model.Approval{})
+	var out []model.Approval
+	err := approvalFilters(db.WithContext(ctx).Model(&model.Approval{}), status, creator).
+		Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, err
+}
+
+// approvalFilters List/Count 共用的条件过滤（空串=不过滤；两入口同口径单源）。
+func approvalFilters(q *gorm.DB, status, creator string) *gorm.DB {
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
 	if creator != "" {
 		q = q.Where("created_by = ?", creator)
 	}
-	var out []model.Approval
-	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
-	return out, err
+	return q
 }
 
 // CountApprovals 计数：status 空 = 全部总数，非空 = 该状态总数（分页判据）。
 // creator 非空时仅该提审人（与 ListApprovals 同口径）。
 func CountApprovals(ctx context.Context, db *gorm.DB, status, creator string) (int64, error) {
-	q := db.WithContext(ctx).Model(&model.Approval{})
-	if status != "" {
-		q = q.Where("status = ?", status)
-	}
-	if creator != "" {
-		q = q.Where("created_by = ?", creator)
-	}
 	var n int64
-	err := q.Count(&n).Error
+	err := approvalFilters(db.WithContext(ctx).Model(&model.Approval{}), status, creator).Count(&n).Error
 	return n, err
 }
 

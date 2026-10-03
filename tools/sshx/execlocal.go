@@ -36,23 +36,59 @@ var warnf = log.Printf
 // capBytes 为该条输出捕获上界（滚动尾窗，≤0 取 DefaultStreamCap）。
 var execLocal = execOne
 
+// BatchRunDeps 批执行策略缝（测试注入点；nil 字段 = 生产默认 IsLocal/Dial/
+// RandomDelimiter）。工具面的可注入执行器（askops/scriptx）经 ExecBatchVia 共享
+// 内核：缝在调用点取值，包级 var 的测试热替换即时生效——单源不牺牲注入点。
+type BatchRunDeps struct {
+	IsLocal func(host string) bool
+	Dial    func(host string, timeout int) (*Conn, error)
+	Delim   func() (string, error)
+}
+
 // ExecBatch 本地/SSH 批执行单源（sysprobe/upgradeassessor 此前的同构私有副本
-// 收敛，2026-10-03 复用批）：local → BatchLocal；remote → Dial+Batch。错误外壳
-// 钉点 "SSH batch to %s failed: %w"（连接失败可观察口径，两消费方 e2e 同断言）。
+// 收敛，2026-10-03 复用批）：零缝生产形态 = ExecBatchVia(BatchRunDeps{}, …, 0)。
+// local → BatchLocal；remote → Dial+Batch。错误外壳钉点
+// "SSH batch to %s failed: %w"（连接失败可观察口径，两消费方 e2e 同断言）。
 func ExecBatch(host string, cmds []string, timeout int) ([]string, error) {
-	if IsLocal(host) {
-		return BatchLocal(host, cmds, timeout), nil
+	return ExecBatchVia(BatchRunDeps{}, host, cmds, timeout, 0)
+}
+
+// ExecBatchVia 带策略缝与捕获上界的批执行内核：local → BatchLocal(Cap)、
+// remote → Dial+Batch(Cap)（capBytes≤0 取缺省捕获缓冲；与 BatchLocal≡
+// BatchLocalCap(0)、Batch≡BatchCap(0) 同源等价）。%w 外壳与历史 %v 文案逐字
+// 同形，另获 errors.Is/As 解包能力。
+func ExecBatchVia(d BatchRunDeps, host string, cmds []string, timeout int, capBytes int64) ([]string, error) {
+	isLocal := d.IsLocal
+	if isLocal == nil {
+		isLocal = IsLocal
 	}
-	delim, derr := RandomDelimiter()
-	if derr != nil {
-		return nil, derr
+	if isLocal(host) {
+		if capBytes <= 0 {
+			return BatchLocal(host, cmds, timeout), nil
+		}
+		return BatchLocalCap(host, cmds, timeout, capBytes), nil
 	}
-	conn, err := Dial(host, timeout)
+	delimFn := d.Delim
+	if delimFn == nil {
+		delimFn = RandomDelimiter
+	}
+	delim, err := delimFn()
+	if err != nil {
+		return nil, err
+	}
+	dial := d.Dial
+	if dial == nil {
+		dial = Dial
+	}
+	conn, err := dial(host, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("SSH batch to %s failed: %w", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, cmds, timeout, delim)
+	if capBytes <= 0 {
+		return conn.Batch(host, cmds, timeout, delim)
+	}
+	return conn.BatchCap(host, cmds, timeout, delim, capBytes)
 }
 
 // capString 有界缓冲输出 + 丢弃量流尾提示（capBuffer 并入 syncBuf 后的同契约

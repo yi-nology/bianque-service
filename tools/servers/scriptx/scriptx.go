@@ -47,26 +47,12 @@ var (
 // 定界符单源（2026-10-02 收编：`__AIOPS_BATCH_DELIM__` + hex(16B)，碰撞归零）。
 var batchDelimFn = sshx.RandomDelimiter
 
-// execBatch 生产执行器：is_local 判定 → 本地 BatchLocalCap / 远程 Dial+BatchCap。
-// capBytes 为整批 stdout 捕获上界（≤0 取缺省 1MB）——read_files 单文件 10MB
-// 契约按 readFileCap×N+slack 放大，get_system_env 走缺省。定界符每次调用随机。
-//
-// 错误外壳钉点与 askops.execBatch 同构：Dial 分支失败补 Python 外层包装
-// "SSH batch to %s failed: %v"。
+// execBatch 生产执行器——转发 sshx.ExecBatchVia 内核（2026-10-03 复用批）：
+// is_local 判定 → 本地 BatchLocalCap / 远程 Dial+BatchCap；capBytes 为整批 stdout
+// 捕获上界（≤0 取缺省 1MB——read_files 单文件 10MB 契约按 readFileCap×N+slack
+// 放大）。isLocalFn/dialFn/batchDelimFn 缝在调用点取值（测试热替换即时生效）。
 func execBatch(host string, cmds []string, capBytes int64) ([]string, error) {
-	if isLocalFn(host) {
-		return sshx.BatchLocalCap(host, cmds, execTimeout, capBytes), nil
-	}
-	delim, err := batchDelimFn()
-	if err != nil {
-		return nil, err
-	}
-	conn, err := dialFn(host, execTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
-	}
-	defer func() { _ = conn.Close() }()
-	return conn.BatchCap(host, cmds, execTimeout, delim, capBytes)
+	return sshx.ExecBatchVia(sshx.BatchRunDeps{IsLocal: isLocalFn, Dial: dialFn, Delim: batchDelimFn}, host, cmds, execTimeout, capBytes)
 }
 
 // execBatchFn 执行器槽位（可注入，测试假执行）；默认指向生产 execBatch。

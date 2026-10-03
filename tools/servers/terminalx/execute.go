@@ -22,7 +22,6 @@
 package terminalx
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -72,30 +71,8 @@ var localSniffWait = 5 * time.Second
 // 的 bytes.Buffer 无上限，`yes` 类命令数秒即可耗尽内存。
 var execOutputCap = 1 << 20
 
-// cappedBuffer 带上限的输出缓冲：写满后继续吞字节（恒报告全量写入，子进程永不因
-// 写失败阻塞），超出部分丢弃并置 truncated。
-type cappedBuffer struct {
-	max       int
-	buf       bytes.Buffer
-	truncated bool
-}
-
-func (b *cappedBuffer) String() string { return b.buf.String() }
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.buf.Len(); room > 0 {
-		n := len(p)
-		if n > room {
-			b.buf.Write(p[:room])
-			b.truncated = true
-		} else {
-			b.buf.Write(p)
-		}
-	} else {
-		b.truncated = true
-	}
-	return len(p), nil
-}
+// cappedBuffer 已上移 sshx.HeadCapBuffer（保头弃尾策略与滚动尾窗 syncBuf 成对
+// 归档，2026-10-03 复用批）；截断标记文案（truncationMark）留本包。
 
 // truncationMark 截断标记（stdout/stderr 各自独立标注）。
 func truncationMark(capBytes int) string {
@@ -142,7 +119,7 @@ func Dispatch(host, command string, timeout int, sessionID string) (ExecResult, 
 func runLocal(command string, timeout int) (ExecResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), localSniffWait)
 	defer cancel()
-	stdout, stderr := &cappedBuffer{max: execOutputCap}, &cappedBuffer{max: execOutputCap}
+	stdout, stderr := sshx.NewHeadCapBuffer(execOutputCap), sshx.NewHeadCapBuffer(execOutputCap)
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	// 进程组（批次四十三，对标 ZCode 两阶段杀树的简版）：Setpgid 让 /bin/sh 自成
 	// 进程组，超时取消经 Cancel 对负 PGID 整组 SIGKILL——CommandContext 默认只杀
@@ -160,10 +137,10 @@ func runLocal(command string, timeout int) (ExecResult, error) {
 	cmd.WaitDelay = 100 * time.Millisecond
 	err := cmd.Run()
 	out, errOut := sshx.UniNL(stdout.String()), sshx.UniNL(stderr.String())
-	if stdout.truncated {
+	if stdout.Truncated() {
 		out += truncationMark(execOutputCap)
 	}
-	if stderr.truncated {
+	if stderr.Truncated() {
 		errOut += truncationMark(execOutputCap)
 	}
 	if err != nil && ctx.Err() != nil {

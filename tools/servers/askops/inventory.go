@@ -3,7 +3,7 @@
 //
 // 错误形态钉点：本工具簇不抛协议异常，全部以裸 dict `{"error": "..."}` 经
 // result.Marshal 返回。错误串契约：invalid section / no commands matched /
-// check_host / SSH 错误透传（远程拨号失败另补外层外壳，见 execBatch）。
+// check_host / SSH 错误透传（远程拨号失败另补外层外壳，见 execInventoryBatch）。
 package askops
 
 import (
@@ -36,32 +36,15 @@ var (
 	dialFn    = sshx.Dial
 )
 
-// execBatch 生产执行器：is_local 判定 → 本地 BatchLocal / 远程 Dial+Batch（连接
-// 每工具新建即关；Session/连接池归 terminalx）。
-//
-// 错误外壳钉点：连接失败的可观察串恒为 "SSH batch to %s failed: SSH connect
-// to ... 超时/失败..."（外层包装在 Dial 分支补齐）；连接后的批量执行失败由
-// sshx.Batch 自带单层外壳；定界符碰撞错误无外壳——三态与消费方约定一一对应。
-func execBatch(host string, cmds []string) ([]string, error) {
-	if isLocalFn(host) {
-		return sshx.BatchLocal(host, cmds, execTimeout), nil
-	}
-	// 定界符每批随机：固定常量可被命令输出撞车（splitBatchOut 碰撞即整批报
-	// "results unreliable"），随机化后碰撞概率归零（与 scriptx/sysprobe 同源）
-	delim, derr := sshx.RandomDelimiter()
-	if derr != nil {
-		return nil, derr
-	}
-	conn, err := dialFn(host, execTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
-	}
-	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, cmds, execTimeout, delim)
+// execInventoryBatch get_system_inventory 的生产执行器（自 execBatch 改名：只服务
+// 分节采集面，与通用名错位；2026-10-03 复用批）——转发 sshx.ExecBatchVia 内核，
+// isLocalFn/dialFn 缝在调用点取值（测试热替换即时生效）。
+func execInventoryBatch(host string, cmds []string) ([]string, error) {
+	return sshx.ExecBatchVia(sshx.BatchRunDeps{IsLocal: isLocalFn, Dial: dialFn}, host, cmds, execTimeout, 0)
 }
 
-// execBatchFn 执行器槽位（可注入，测试假执行）；默认指向生产 execBatch。
-var execBatchFn = execBatch
+// execBatchFn 执行器槽位（可注入，测试假执行）；默认指向生产 execInventoryBatch。
+var execBatchFn = execInventoryBatch
 
 // selectCmds section 选择：为空或 strip+lower 后为 "all" → 全量（剔除 optIn
 // 冷门项）；具体合法 section → wanted 交集（保序，opt_in 项按需索取）。

@@ -268,7 +268,7 @@ func TestExecBatchDialErrorWrapped(t *testing.T) {
 
 	const want = "SSH batch to remote-host failed: " +
 		"SSH connect to remote-host 超时/失败（>30s）: boom"
-	if _, err := execBatch("remote-host", []string{"cmd"}); err == nil || err.Error() != want {
+	if _, err := execInventoryBatch("remote-host", []string{"cmd"}); err == nil || err.Error() != want {
 		t.Fatalf("execBatch err = %v, want %s", err, want)
 	}
 	// 经 runSelected 进 errPayload 的最终可观察形态

@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百零五 · 侧栏信息架构（会话常驻+导航三段分组+设置 Tab 分层）
+
+### Changed
+- **最近会话常驻块**：侧栏新增 RecentSessions——除会话页外所有视图展示最近 6 条
+  （运行中脉冲点/待审批金点/计数/可折叠 localStorage 持久化），点击跳会话页选中；
+  数据零新拉取（订阅 App 级 useSessionPolling 供养的 sessionStore），会话页仍由完整
+  SessionHistory 顶替。跨页盯不到诊断的缝隙收口。
+- **导航三段分组**：routes.ts group 扩为 workbench/platform/admin；平台组内 `sub`
+  字段驱动「能力/集成」小标题；「配置」改名「凭证」消歧（与设置语义打架）；
+  补 webhooks/teams/evals 三枚漏配图标（Api/Group/Experiment）。
+- **设置 Tab 化分层**：settings 从 adminOnly 导航项改为侧栏底部齿轮全员入口
+  （收编 HIDDEN_NAV）；SettingsView 重构为左菜单「个人（外观/账户）/平台（模型/
+  治理/通知）」——个人段首次给非 admin 用户（主题偏好升格+我的团队可见）；
+  平台段数据按角色门控拉取（后端 requireAdmin 兜底不变）；tab 走 hash 深链
+  `#/settings?tab=…`。
+
+### Fixed
+- parseViewHash 对带 query 的深链（`#/settings?tab=x`）此前返回 null 回落会话页；
+  正则扩容后正确解析（顺带修复存量深链 bug）。
+
+### Notes
+- 明确不做（YAGNI）：全局团队切换器（待团队作用域方案拍板）、二级折叠菜单、
+  个人通知偏好后端、语言/密度设置。
+- 验收：worktree 沙盘实例（config-auth+mock LLM+隔离目录）Playwright 实弹——
+  admin/匿名双角色分组结构、改名、常驻块跳转、五 Tab 渲染、深链直达、主题落库
+  全过；e2e 无 DOM 级断言，无导航文本依赖（grep 在案）。
+
 ## [Phase④] - 2026-10-03 · 批次一百零四 · 入站平面团队作用域（IM 通道/工单源挂团）
 
 ### Added

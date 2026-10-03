@@ -1860,8 +1860,13 @@ A92_IDP_BIN="$(mktemp -d)/fakeoidc"
 go build -o "${A92_IDP_BIN}" ./cmd/fakeoidc || fail "A92 fakeoidc 构建失败"
 ("${A92_IDP_BIN}" -addr 127.0.0.1:18949 -client-id bianque -username sso-user > /tmp/bianque-fakeoidc.log 2>&1 &)
 disown 2>/dev/null || true
-sleep 1
-curl -s -m 3 "http://127.0.0.1:18949/.well-known/openid-configuration" | grep -q '"issuer"' \
+# 就绪轮询（原 sleep 1 单探在负载高时竞态假红：IdP 下一秒才就绪，段内后续断言全绿）
+A92_READY=0
+for _ in 1 2 3 4 5 6 7 8; do
+  curl -s -m 2 "http://127.0.0.1:18949/.well-known/openid-configuration" | grep -q '"issuer"' && { A92_READY=1; break; }
+  sleep 1
+done
+[ "${A92_READY}" = "1" ] \
   && pass "A92 假 IdP 就绪" || fail "A92 假 IdP 未起"
 # OIDC 实例：config-auth（enabled:true 强制鉴权）+ oidc 三要素 env 注入；DB 共主实例
 #（A24 同形态——bq_user 断言走主数据目录）。

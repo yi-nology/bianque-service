@@ -84,6 +84,9 @@ export function TopologyChart({ spec }: { spec: TopoSpec }) {
   const edgeOpacity = (i: number, base: number): number =>
     adj ? (adj.edges.has(i) ? Math.max(base, 0.95) : 0.12) : base;
 
+  // 状态图例：任一节点/边带状态才出（纯健康拓扑不占位），三档全列布局稳定。
+  const hasStatus = spec.nodes.some((n) => n.status) || spec.edges.some((e) => e.status);
+
   return (
     <div>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={spec.title || '部署拓扑图'}>
@@ -160,6 +163,16 @@ export function TopologyChart({ spec }: { spec: TopoSpec }) {
           );
         })}
       </svg>
+      {hasStatus && (
+        <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', marginTop: 2, fontSize: 10, color: 'var(--text-secondary)' }}>
+          {(Object.keys(STATUS_TEXT) as ChartNodeStatus[]).map((s) => (
+            <span key={s} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: STATUS_COLOR[s] }} />
+              {STATUS_TEXT[s]}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

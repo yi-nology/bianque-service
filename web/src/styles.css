@@ -25,10 +25,85 @@ body {
   70% { box-shadow: 0 0 0 6px rgba(212, 136, 6, 0.25); }
 }
 
+/* ── 报告 Markdown 展示层 ── */
 .report-md h1, .report-md h2 { font-size: 16px; margin: 8px 0 4px; }
+.report-md h3, .report-md h4 { font-size: 14px; margin: 8px 0 4px; }
 .report-md p, .report-md li { font-size: 13px; line-height: 1.7; }
-.report-md table { border-collapse: collapse; }
-.report-md td, .report-md th { border: 1px solid var(--border); padding: 2px 8px; }
+.report-md a { color: #5b8ff6; text-decoration: none; }
+.report-md a:hover { text-decoration: underline; }
+.report-md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+.report-md img { max-width: 100%; border-radius: 6px; }
+.report-md blockquote {
+  margin: 6px 0; padding: 2px 12px; color: var(--text-secondary);
+  border-left: 3px solid var(--border);
+}
+/* 表格：外层横滚容器（components.table 包裹）+ 表头底色 + 斑马纹 */
+.report-md .bq-md-table-wrap { overflow-x: auto; margin: 6px 0; }
+.report-md table { border-collapse: collapse; margin: 0; }
+.report-md td, .report-md th { border: 1px solid var(--border); padding: 4px 10px; font-size: 12px; }
+.report-md th { background: var(--bg-panel); font-weight: 600; text-align: left; white-space: nowrap; }
+.report-md tbody tr:nth-child(2n) { background: var(--bg-panel); }
+/* 任务列表勾选框跟品牌色 */
+.report-md li input[type='checkbox'] { accent-color: #5b8ff6; margin-right: 4px; }
+/* 内联 code 与代码块（components.pre 包 .bq-code 容器，右上角悬浮复制钮）。
+   容器样式挂 .report-md pre 兜底（.bq-code 只补定位上下文与边距归零）。 */
+.report-md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; background: var(--bg-panel); padding: 1px 5px; border-radius: 4px;
+}
+.report-md pre {
+  margin: 6px 0; padding: 10px 12px; overflow-x: auto; font-size: 12px; line-height: 1.6;
+  background: var(--bg-terminal); border: 1px solid var(--border); border-radius: 8px;
+}
+.report-md .bq-code { position: relative; }
+.report-md .bq-code pre { margin: 0; }
+.report-md pre code { background: none; padding: 0; font-size: 12px; }
+.report-md .bq-code-copy {
+  position: absolute; top: 6px; right: 6px; padding: 1px 8px; font-size: 11px;
+  color: var(--text-secondary); background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity 0.15s;
+}
+.report-md .bq-code:hover .bq-code-copy { opacity: 1; }
+.report-md .bq-code-copy:hover { color: var(--text-strong); }
+/* 语法高亮（rehype-highlight 类 → 主题变量五组；未命中 token 走默认文字色） */
+.report-md .hljs-keyword, .report-md .hljs-selector-tag, .report-md .hljs-literal,
+.report-md .hljs-section, .report-md .hljs-doctag, .report-md .hljs-type, .report-md .hljs-name {
+  color: var(--code-keyword);
+}
+.report-md .hljs-string, .report-md .hljs-regexp, .report-md .hljs-addition,
+.report-md .hljs-attribute, .report-md .hljs-meta .hljs-string {
+  color: var(--code-string);
+}
+.report-md .hljs-number, .report-md .hljs-symbol, .report-md .hljs-bullet, .report-md .hljs-link {
+  color: var(--code-number);
+}
+.report-md .hljs-title, .report-md .hljs-function, .report-md .hljs-built_in,
+.report-md .hljs-variable, .report-md .hljs-template-variable, .report-md .hljs-attr {
+  color: var(--code-func);
+}
+.report-md .hljs-comment, .report-md .hljs-quote, .report-md .hljs-deletion {
+  color: var(--code-comment); font-style: italic;
+}
+
+/* ── 图表入场动画（chart-enter 容器内，尊重 prefers-reduced-motion）──
+   柱自零线生长（scaleY + fill-box 底边原点）；折线按 pathLength=1 描画；
+   面积/数据点延迟淡入跟随描画节奏。 */
+@media (prefers-reduced-motion: no-preference) {
+  .chart-enter rect.bq-bar {
+    animation: bq-bar-grow 0.5s cubic-bezier(0.22, 0.8, 0.36, 1) backwards;
+    transform-box: fill-box; transform-origin: 50% 100%;
+  }
+  @keyframes bq-bar-grow { from { transform: scaleY(0.02); } }
+  .chart-enter path.bq-line {
+    stroke-dasharray: 1 1;
+    animation: bq-line-draw 0.9s ease-out backwards;
+  }
+  @keyframes bq-line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  .chart-enter .bq-area, .chart-enter circle.bq-dot {
+    animation: bq-chart-fade 0.5s ease-out 0.45s backwards;
+  }
+  @keyframes bq-chart-fade { from { opacity: 0; } }
+}
 
 /* 打字机光标：报告逐字揭示期间挂在最后一个块级元素的行尾闪烁（react-markdown 不渲染
    内联 HTML，无法往文本流插 <span>，用容器 ::after 承接）；打完随 typing 类摘除。 */
@@ -61,6 +136,21 @@ body {
   --text-secondary: #8c8c8c;
   --text-arg: #bfbfbf;
   --text-strong: #d9d9d9;
+  /* 图表调色板（utils/charts.ts chartColor 单源引用）：暗色高亮饱和 */
+  --chart-c0: #5b8ff6;
+  --chart-c1: #3fb950;
+  --chart-c2: #fadb14;
+  --chart-c3: #ff7a45;
+  --chart-c4: #9254de;
+  --chart-c5: #36cfc9;
+  --chart-c6: #ff85c0;
+  --chart-c7: #ffa940;
+  /* markdown 代码高亮（github-dark 取向，五组覆盖 shell/yaml/json/go 高频 token） */
+  --code-keyword: #d2a8ff;
+  --code-string: #7ee787;
+  --code-number: #ffa657;
+  --code-func: #79c0ff;
+  --code-comment: #8b949e;
 }
 
 [data-theme='light'] {
@@ -78,6 +168,20 @@ body {
   --text-secondary: #595959;
   --text-arg: #595959;
   --text-strong: #262626;
+  /* 亮色取深一档（白底对比度），色相与暗色同族可辨 */
+  --chart-c0: #2f7de1;
+  --chart-c1: #389e0d;
+  --chart-c2: #d4b106;
+  --chart-c3: #d46b08;
+  --chart-c4: #722ed1;
+  --chart-c5: #13a8a8;
+  --chart-c6: #c41d7f;
+  --chart-c7: #ad6800;
+  --code-keyword: #8250df;
+  --code-string: #116329;
+  --code-number: #953800;
+  --code-func: #0550ae;
+  --code-comment: #6e7781;
 }
 
 /* ── ChatGPT 式布局壳：常驻可折叠左侧栏 + 居中内容列 ──

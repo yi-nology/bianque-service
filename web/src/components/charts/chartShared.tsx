@@ -48,15 +48,33 @@ export function YGrid({ ticks, yOf }: { ticks: number[]; yOf: (v: number) => num
 }
 
 // ChartLegend 多系列图例（颜色按系列序号取调色板；单系列是否有图例由调用方定）。
-export function ChartLegend({ labels }: { labels: string[] }) {
+// 传 onToggle 即进入点击显隐形态：点图例切换对应系列的可见性（hidden 集合受控于调用方），
+// 隐藏项 40% 透明——多系列对比里临时摘掉噪声系列的轻交互。
+export function ChartLegend({ labels, hidden, onToggle }: {
+  labels: string[];
+  hidden?: Set<number>;
+  onToggle?: (i: number) => void;
+}) {
+  const interactive = typeof onToggle === 'function';
   return (
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: -4 }}>
-      {labels.map((lb, si) => (
-        <span key={si} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-secondary)' }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: chartColor(si) }} />
-          {lb}
-        </span>
-      ))}
+      {labels.map((lb, si) => {
+        const off = hidden?.has(si) ?? false;
+        return (
+          <span
+            key={si}
+            title={interactive ? '点击显示/隐藏该系列' : undefined}
+            onClick={interactive ? () => onToggle(si) : undefined}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-secondary)',
+              cursor: interactive ? 'pointer' : undefined, opacity: off ? 0.4 : 1, userSelect: interactive ? 'none' : undefined,
+            }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: chartColor(si) }} />
+            {lb}
+          </span>
+        );
+      })}
     </div>
   );
 }

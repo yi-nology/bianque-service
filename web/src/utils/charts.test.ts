@@ -203,6 +203,6 @@ describe('fmtNum', () => {
     expect(fmtNum(123.4)).toBe('123');
     expect(fmtNum(12.34)).toBe('12.3');
     expect(fmtNum(0.456)).toBe('0.46');
-    expect(fmtNum(0)).toBe('0.00');
+    expect(fmtNum(0)).toBe('0'); // 展示层批次：零值整写（坐标轴 0.00 刻度观感差）
   });
 });

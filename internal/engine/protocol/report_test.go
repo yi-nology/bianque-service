@@ -643,3 +643,23 @@ func TestVerdictsTolerantDecode(t *testing.T) {
 		t.Fatal("手工构造的非法 stance 必须被 Validate 拦截")
 	}
 }
+
+// T23 Render 剥离模型自带步骤编号/列表前缀（展示层双编号修复）：无前缀步骤原样保留。
+func TestRenderStripsModelStepOrdinals(t *testing.T) {
+	r := validReport()
+	r.Recommendation = &Rec{
+		Action: ActionTune,
+		Steps:  []string{"1. 检查磁盘水位", "2、清理过期日志", "（3）重启服务", "- 观察指标", "kill -9 1234"},
+	}
+	out := Render(r)
+	for _, want := range []string{"1. 检查磁盘水位", "2. 清理过期日志", "3. 重启服务", "4. 观察指标", "5. kill -9 1234"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("渲染缺剥离后步骤 %q:\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"1. 1.", "2. 2、", "3. （3）", "4. - 观察指标"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("双编号残留 %q:\n%s", bad, out)
+		}
+	}
+}

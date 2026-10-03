@@ -2,10 +2,20 @@ package protocol
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // 报告 → Markdown 渲染（控制台/最终报告同一出口）。
+
+// stepOrdinalRe 模型自带的步骤编号/列表前缀（"1. "、"2、"、"（3）"、"- "）——模型不总守
+// 协议，Render 侧统一补号，不剥离会叠加成 "1. 1. xxx" 双编号。条件剥离：无前缀的步骤
+// 原样保留，既有输出零漂移。
+var stepOrdinalRe = regexp.MustCompile(`^(?:\d{1,3}[.、)）]|[（(]\d{1,3}[)）]|[-*+•])\s*`)
+
+func stripStepOrdinal(s string) string {
+	return strings.TrimSpace(stepOrdinalRe.ReplaceAllString(strings.TrimSpace(s), ""))
+}
 
 func Render(r *Report) string {
 	var b strings.Builder
@@ -39,7 +49,7 @@ func Render(r *Report) string {
 	if rec := r.Recommendation; rec != nil && rec.Action != ActionNone {
 		fmt.Fprintf(&b, "**方案与下一步**（动作：%s）\n\n", rec.Action)
 		for i, step := range rec.Steps {
-			fmt.Fprintf(&b, "%d. %s\n", i+1, step)
+			fmt.Fprintf(&b, "%d. %s\n", i+1, stripStepOrdinal(step))
 		}
 		b.WriteString("\n")
 		switch r.Decision {

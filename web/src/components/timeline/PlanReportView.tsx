@@ -1,17 +1,28 @@
-// plan_report 结构化渲染：结论 → 图表 → 执行步骤 → 证据 → 回滚预案 → 元信息 Tag；
-// 解析失败回退原文 <pre>（兼容旧对象/异常串形态）。
+// plan_report 结构化渲染：报告头（专家/域/审批结论/现象）→ 结论 → 图表 → 执行步骤 →
+// 证据 → 回滚预案 → 已执行留痕 → 元信息 Tag；解析失败回退原文 <pre>（兼容旧对象/异常串形态）。
+// 展示层升级批次：agent_name/domain/symptom/decision/executed_steps 协议字段此前零消费，
+// 风险由纯文本 Tag 升级为 L1-L4 分级（复用 RiskTag）；步骤渲染统一剥离模型自带编号
+// （utils/planReport.stripStepOrdinal，与 Go 侧 Render 同语义）。
 import { Alert, Collapse, Space, Tag, Tooltip, Typography } from 'antd';
 import { useMemo } from 'react';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { PlanReport } from '../../types/domain';
-import { parsePlanReport, rawText } from '../../utils/planReport';
+import { parsePlanReport, rawText, riskLevelOf, stripStepOrdinal } from '../../utils/planReport';
 import { ChartBlock } from '../charts/ChartBlock';
+import { RiskTag } from '../shared/RiskTag';
 import { requestTypePlain } from '../../utils/vocab';
 
 const PRE_STYLE: React.CSSProperties = {
   margin: 0,
   fontSize: 12,
   ...PRE_TEXT_STYLE,
+};
+
+// decision → 展示词表（protocol Decision* 枚举；未知值原样透出）。
+const DECISION_META: Record<string, { color: string; label: string }> = {
+  pending_approval: { color: 'gold', label: '待审批' },
+  approved: { color: 'green', label: '已批准' },
+  rejected: { color: 'red', label: '已驳回' },
 };
 
 function EvidenceList({ plan }: { plan: PlanReport }) {
@@ -44,11 +55,33 @@ export function PlanReportView({ raw }: { raw: unknown }) {
 
   const rec = parsed.recommendation;
   const summary = parsed.conclusion || parsed.summary;
+  const decision = parsed.decision ? DECISION_META[parsed.decision] ?? { color: 'default', label: parsed.decision } : null;
+  const riskLevel = riskLevelOf(parsed.risk);
 
   return (
     <Space direction="vertical" size={8} style={{ width: '100%' }}>
+      {(parsed.agent_name || parsed.domain || decision) && (
+        <Space wrap size={4}>
+          {parsed.agent_name && (
+            <Tag color="geekblue" style={{ marginRight: 0 }}>
+              {parsed.agent_name}
+            </Tag>
+          )}
+          {parsed.domain && <Tag style={{ marginRight: 0 }}>{parsed.domain}</Tag>}
+          {decision && (
+            <Tag color={decision.color} style={{ marginRight: 0 }}>
+              {decision.label}
+            </Tag>
+          )}
+        </Space>
+      )}
       {summary && (
         <Typography.Paragraph style={{ marginBottom: 0, fontSize: 13 }}>{summary}</Typography.Paragraph>
+      )}
+      {parsed.symptom && parsed.symptom !== summary && (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          现象：{parsed.symptom}
+        </Typography.Text>
       )}
       {parsed.impact && (
         <Typography.Text type="warning" style={{ fontSize: 12 }}>
@@ -80,7 +113,9 @@ export function PlanReportView({ raw }: { raw: unknown }) {
           )}
           <ol style={{ margin: '4px 0 0', paddingLeft: 20 }}>
             {rec.steps.map((s, i) => (
-              <li key={i} style={{ fontSize: 13, lineHeight: 1.7 }}>{s}</li>
+              <li key={i} style={{ fontSize: 13, lineHeight: 1.7 }}>
+                {stripStepOrdinal(s)}
+              </li>
             ))}
           </ol>
         </div>
@@ -100,16 +135,28 @@ export function PlanReportView({ raw }: { raw: unknown }) {
             parsed.rollback_steps && (
               <ol style={{ margin: 0, paddingLeft: 20 }}>
                 {parsed.rollback_steps.map((s, i) => (
-                  <li key={i} style={{ fontSize: 12 }}>{s}</li>
+                  <li key={i} style={{ fontSize: 12 }}>{stripStepOrdinal(s)}</li>
                 ))}
               </ol>
             )
           }
         />
       )}
+      {parsed.executed_steps && parsed.executed_steps.length > 0 && (
+        <Space wrap size={4}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            已执行环节：
+          </Typography.Text>
+          {parsed.executed_steps.map((s) => (
+            <Tag key={s} color="success" style={{ marginRight: 0, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11 }}>
+              {s}
+            </Tag>
+          ))}
+        </Space>
+      )}
       <Space wrap size={4}>
         {parsed.confidence && <Tag color="cyan" style={{ marginRight: 0 }}>置信度 {parsed.confidence}</Tag>}
-        {parsed.risk && <Tag color="orange" style={{ marginRight: 0 }}>风险 {parsed.risk}</Tag>}
+        {riskLevel !== null ? <RiskTag level={riskLevel} /> : parsed.risk && <Tag color="orange" style={{ marginRight: 0 }}>风险 {parsed.risk}</Tag>}
         {parsed.request_type && (
           <Tooltip title={parsed.request_type}>
             <Tag style={{ marginRight: 0 }}>{requestTypePlain(parsed.request_type)}</Tag>

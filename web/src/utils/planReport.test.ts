@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectChartsFromSteps } from './planReport';
+import { collectChartsFromSteps, riskLevelOf, stripStepOrdinal } from './planReport';
 import type { StepView } from '../types/api';
 
 // plan_report JSON 夹具（charts 经 normalizeCharts 归一后仍存活的最小形态：
@@ -50,5 +50,25 @@ describe('collectChartsFromSteps', () => {
     const out = collectChartsFromSteps(steps, 6);
     expect(out).toHaveLength(6);
     expect(collectChartsFromSteps(undefined)).toHaveLength(0);
+  });
+});
+
+// 展示层升级批次：步骤编号剥离（与 Go 侧 protocol.stripStepOrdinal 同语义）+ 风险分级提取。
+describe('stripStepOrdinal / riskLevelOf', () => {
+  it('剥离模型自带编号/列表前缀；无前缀原样保留', () => {
+    expect(stripStepOrdinal('1. 检查磁盘水位')).toBe('检查磁盘水位');
+    expect(stripStepOrdinal('2、清理过期日志')).toBe('清理过期日志');
+    expect(stripStepOrdinal('（3）重启服务')).toBe('重启服务');
+    expect(stripStepOrdinal('- 观察指标')).toBe('观察指标');
+    expect(stripStepOrdinal('kill -9 1234')).toBe('kill -9 1234');
+    expect(stripStepOrdinal('  12) 第十二步 ')).toBe('第十二步');
+  });
+
+  it('riskLevelOf 只认 L1-L4 前缀形态，自由文本不臆断', () => {
+    expect(riskLevelOf('L2')).toBe(2);
+    expect(riskLevelOf('l3 中危')).toBe(3);
+    expect(riskLevelOf('kill 可能导致短时业务中断')).toBeNull();
+    expect(riskLevelOf('影响 3 个实例')).toBeNull();
+    expect(riskLevelOf(undefined)).toBeNull();
   });
 });

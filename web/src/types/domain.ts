@@ -154,6 +154,8 @@ export interface PlanReport {
   confidence: string;
   summary: string;
   verdicts?: { agent: string; stance: VerdictStance; reason?: string }[]; // 合议裁决（workflow/verdict-judge 专属）
+  decision?: string; // 审批结论（pending_approval|approved|rejected；展示层补全批次起消费）
+  executed_steps?: string[]; // 已执行环节 slug 留痕（对照建议步骤读执行面）
 }
 
 // ── 时间线视图模型（utils/timeline.ts 的产物）──

@@ -3,11 +3,10 @@
 // type 归一/键名回退/数值容错与 internal/engine/protocol/report.go 同语义。
 import type { ChartEdgeVM, ChartItemVM, ChartNodeStatus, ChartNodeVM, ChartPointVM, ChartSeriesVM, ChartSpecVM } from '../types/domain';
 
-// 深色主题图表调色板（饼图扇区/折线系列共用，按序循环）。
-const CHART_COLORS = ['#5b8ff6', '#3fb950', '#fadb14', '#ff7a45', '#9254de', '#36cfc9', '#ff85c0', '#ffa940'];
-
+// 图表调色板（饼图扇区/折线系列共用，按序循环）：色值单源在 styles.css 的
+// --chart-c0..c7 变量层，暗/亮主题各一套——chartColor 只回传变量引用，图表自动跟随主题。
 export function chartColor(i: number): string {
-  return CHART_COLORS[i % CHART_COLORS.length];
+  return `var(--chart-c${i % 8})`;
 }
 
 // 数值容错：数字直收；字符串剥 % 与空白后转数；非有限值一律无效。
@@ -187,8 +186,9 @@ export function normalizeCharts(raw: unknown): ChartSpecVM[] {
   return out;
 }
 
-// fmtNum 坐标轴/图例数值格式：≥100 取整，≥1 一位小数，否则两位。
+// fmtNum 坐标轴/图例数值格式：0 整写；≥100 取整，≥1 一位小数，否则两位。
 export function fmtNum(v: number): string {
+  if (v === 0) return '0';
   const abs = Math.abs(v);
   if (abs >= 100) return v.toFixed(0);
   if (abs >= 1) return v.toFixed(1);

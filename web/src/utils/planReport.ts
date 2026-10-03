@@ -62,6 +62,22 @@ function looksLikeReport(o: Record<string, unknown>): boolean {
   return Boolean(o.conclusion || o.summary || o.agent_name);
 }
 
+// stepOrdinalRe 模型自带的步骤编号/列表前缀——与 Go 侧 protocol.stripStepOrdinal 同语义
+// （internal/engine/protocol/report_render.go）：结构化 <ol> 渲染统一补号，不剥离会
+// 双编号（"1. 1. xxx"）。条件剥离：无前缀步骤原样保留。
+const stepOrdinalRe = /^(?:\d{1,3}[.、)）]|[（(]\d{1,3}[)）]|[-*+•])\s*/;
+
+export function stripStepOrdinal(s: string): string {
+  return s.trim().replace(stepOrdinalRe, '').trim();
+}
+
+// riskLevelOf 从 risk 文本提取 L1-L4 等级（协议形态 "L2"/"L3 中危"）；提不出返回 null
+// 由调用方回退纯文本 Tag——自由文本里的散数字（"影响 3 个实例"）不臆断成分级。
+export function riskLevelOf(risk: string | undefined): number | null {
+  const m = /^L([1-4])\b/i.exec((risk ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
 export function parsePlanReport(raw: unknown): PlanReport | null {
   let obj: unknown = raw;
   if (typeof raw === 'string') {
@@ -87,6 +103,8 @@ export function parsePlanReport(raw: unknown): PlanReport | null {
     needs_followup: strListOrUndef(o.needs_followup),
     confidence: str(o.confidence),
     summary: str(o.summary),
+    decision: strOrUndef(o.decision),
+    executed_steps: strListOrUndef(o.executed_steps),
   };
 }
 

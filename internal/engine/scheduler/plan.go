@@ -302,7 +302,8 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		beforeSnap := s.collectSnapshot(ctx, sess.Host)
 		exec, err = executors.RealRun(ctx, plan, executors.RealRunDeps{
 			Host: sess.Host, ShellTool: inv,
-			Publish: func(typ, level string, payload map[string]any) { pub(typ, level, payload) },
+			Executor: executorName,
+			Publish:  func(typ, level string, payload map[string]any) { pub(typ, level, payload) },
 		})
 		if afterSnap := s.collectSnapshot(ctx, sess.Host); beforeSnap != "" || afterSnap != "" {
 			snaps = append(snaps, executors.Snapshots{Before: beforeSnap, After: afterSnap})

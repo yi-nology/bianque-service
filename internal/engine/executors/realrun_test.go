@@ -140,3 +140,39 @@ func TestRealRunLongCommandVerifyPairing(t *testing.T) {
 		t.Fatalf("长命令执行成功应验证通过（high），实际: %s / %s", verdict.Conclusion, verdict.Confidence)
 	}
 }
+
+// TestRealRunSchemaViolation 只告警不阻断（批次一百一十一）：structuredContent
+// 违反声明 schema 时发 schema_violation warn 事件，但载荷仍可解析——执行按既有
+// 成败语义收敛，不做失败收口。
+func TestRealRunSchemaViolation(t *testing.T) {
+	resp := `{"content":[{"type":"text","text":"{}"}],"structuredContent":{"success":true,"data":{"stdout":"o","stderr":"","exit_code":0},"junk":1}}`
+	var published []map[string]any
+	plan := &protocol.Report{
+		Recommendation: &protocol.Rec{
+			Action:            protocol.ActionKillAndRestart,
+			Steps:             protocol.StringList{"systemctl restart tomcat"},
+			RequiresExecution: true,
+		},
+		Symptom: "检测对象：web-2。测试。",
+	}
+	_, err := RealRun(context.Background(), plan, RealRunDeps{
+		Host:      "web-2",
+		ShellTool: &fakeShellTool{resp: resp},
+		Executor:  "terminal-assistant/shell_execute",
+		Publish:   func(typ, level string, payload map[string]any) { published = append(published, payload) },
+	})
+	if err != nil {
+		t.Fatalf("漂移不应阻断执行: %v", err)
+	}
+	hasWarn := false
+	for _, p := range published {
+		if p["executor"] == "terminal-assistant/shell_execute" && p["error"] != nil {
+			if _, isWarn := p["seq"]; isWarn {
+				hasWarn = true
+			}
+		}
+	}
+	if !hasWarn {
+		t.Errorf("未发漂移告警载荷: %v", published)
+	}
+}

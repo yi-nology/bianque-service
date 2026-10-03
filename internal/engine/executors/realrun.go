@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -94,7 +96,10 @@ func (r shellResult) outputText() string {
 type RealRunDeps struct {
 	Host      string
 	ShellTool tool.InvokableTool // terminal-assistant MCP 的 shell_execute
-	Publish   func(typ, level string, payload map[string]any)
+	// Executor 执行通道 "server/tool"（批次一百一十一：outputSchema 注册表校验键，
+	// 调度器传入；空串=不校验）。同一 RealRun 通道承载 shell_execute 与受审变更两形态。
+	Executor string
+	Publish  func(typ, level string, payload map[string]any)
 }
 
 // RealRun 确定性执行器：逐步骤调 shell_execute 真实执行已批准方案（PHASE2 WP6）。
@@ -127,6 +132,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 			}
 			return nil, fmt.Errorf("第 %d 步执行失败: %w", i+1, err)
 		}
+		d.checkSchema(i, step, raw)
 		res, ok := parseShellResult(raw)
 		if !ok {
 			// 无结构化结果无法证实成败：按失败收口（宁可误报失败，不做假成功）
@@ -184,4 +190,26 @@ func firstLineN(s string, n int) string {
 		s = s[:i]
 	}
 	return ekitstringx.TruncEllipsis(s, n)
+}
+
+// checkSchema structuredContent 客户端校验（批次一百一十一）：执行通道在册工具的
+// 返回漂移经 Publish warn 事件可视化 + metrics 计数——不阻断执行主流程，text 镜像
+// 谓词兜底仍成立；Executor 空（测试桩/直调）或通道未声明 schema 时为 no-op。
+func (d RealRunDeps) checkSchema(seq int, cmd, raw string) {
+	server, toolName, ok := strings.Cut(d.Executor, "/")
+	if !ok {
+		return
+	}
+	schema, ok := serverkit.OutputSchema(server, toolName)
+	if !ok {
+		return
+	}
+	if err := protocol.ValidateStructured(schema, raw); err != nil {
+		metrics.ObserveToolSchemaViolation(server, toolName)
+		if d.Publish != nil {
+			d.Publish("schema_violation", "warn", map[string]any{
+				"seq": seq + 1, "cmd": cmd, "host": d.Host, "executor": d.Executor, "error": err.Error(),
+			})
+		}
+	}
 }

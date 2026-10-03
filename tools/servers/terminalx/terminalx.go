@@ -178,7 +178,6 @@ func text(s string) *mcp.CallToolResult { return serverkit.StructuredRawResult(s
 func Register(r *serverkit.Registrar) {
 	r.Add(mcp.NewTool("shell_execute",
 		mcp.WithDescription("在目标主机执行单条命令（无状态，每次新建连接）。host 命中本机时走本地 shell，否则走 SSH"),
-		serverkit.WithRawOutputSchema(serverkit.SchemaShellExec),
 		mcp.WithString("host", mcp.Required()),
 		mcp.WithString("command", mcp.Required()),
 		mcp.WithNumber("timeout", mcp.DefaultNumber(30)),
@@ -195,7 +194,6 @@ func Register(r *serverkit.Registrar) {
 	), sshExecuteHandler())
 
 	r.Add(mcp.NewTool("terminal_session",
-		serverkit.WithRawOutputSchema(serverkit.SchemaTerminalSession),
 		mcp.WithDescription("管理持久 SSH 会话生命周期（create/close/list）。\ncreate 需要 host 且 host 须为远程（本机不支持持久会话）；close/list 只需 session_id。"),
 		mcp.WithString("action", mcp.Required()),
 		mcp.WithString("host"),

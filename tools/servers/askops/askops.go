@@ -133,7 +133,6 @@ func Register(r *serverkit.Registrar) {
 
 	r.Add(mcp.NewTool("probe_host",
 		serverkit.ReadOnly(),
-		serverkit.WithRawOutputSchema(serverkit.SchemaProbeHost),
 		mcp.WithDescription("Probe target SSH reachability (preflight before opening a session; runs no commands and collects nothing)."),
 		mcp.WithString("host", mcp.Required(),
 			mcp.Description("target hostname / IP / ssh_config alias (localhost for local)")),
@@ -159,7 +158,6 @@ func Register(r *serverkit.Registrar) {
 	// 逐二进制参数守卫 + 结构层注入防线，见 readonly.go。
 	r.Add(mcp.NewTool("run_readonly_command",
 		serverkit.ReadOnly(),
-		serverkit.WithRawOutputSchema(serverkit.SchemaRunReadonly),
 		mcp.WithDescription(`Run a vetted read-only diagnostic command on the target host (SSH): plain pipelines of allowlisted collect/diagnose CLIs only (redis-cli read commands / kafka-*.sh --describe / rabbitmqctl list_* / mysql -e 'SELECT|SHOW|...' / psql -c 'SELECT|...' / curl GET / docker+kubectl read subcommands / systemctl status...). Unquoted shell control characters (; & $() < > newline), non-allowlisted commands, write-side flags, SQL write forms (INSERT/UPDATE/DELETE/INTO OUTFILE/FOR UPDATE/EXPLAIN ANALYZE on writes), streaming/follow forms (tail -f/-F, journalctl -f, dmesg -w, kubectl logs -f / get -w, docker logs -f, ping without -c/-w, vmstat|sar|iostat interval without count, lsof -r), and mutation actions (ip set/add/flush, sort -o, date -s, ethtool setters, mysql --pager/--tee, psql -o) are rejected BEFORE execution — quote URLs/patterns containing & ; | (e.g. curl -s 'http://es:9200/_cat/shards?v&h=index'). stderr is MERGED into output (connection failures / permission errors are visible); exit_code is the last pipeline stage's. On timeout the partial output received so far is returned with timed_out=true. Output is tail-capped (last 400 lines / 32KB) — pipe through head yourself for the head of long listings. timeout cap 60s.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("command", mcp.Required(),
@@ -172,7 +170,6 @@ func Register(r *serverkit.Registrar) {
 	// 受审/退出码/截断；任一被拒整批拒绝。单命令场景仍用 run_readonly_command。
 	r.Add(mcp.NewTool("run_readonly_commands",
 		serverkit.ReadOnly(),
-		serverkit.WithRawOutputSchema(serverkit.SchemaRunReadonlyBatch),
 		mcp.WithDescription(`Batch variant of run_readonly_command: run 1-10 vetted read-only pipelines in ONE SSH session (same allowlist, injection guard, stderr merge and streaming/follow rejections; whole batch is rejected if any command fails vetting, with the offending index). Each result carries its own exit_code, tail-capped output and timed_out flag. Shared budget = min(timeout_seconds x N, 60s) — on overall timeout the results received so far are returned per-command (unfinished ones flagged timed_out), so keep panels <=6 commands or split. Prefer this over N single calls when the command list is known upfront.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithArray("commands", mcp.Required(),
@@ -186,7 +183,6 @@ func Register(r *serverkit.Registrar) {
 	// 非静态白名单；不在任何缺省 allow 白名单，引擎经 toolsForServer 直取。
 	// 注：保持 mcp-go 缺省注解（readOnly=false/destructive=true）——宁缺勿错。
 	r.Add(mcp.NewTool("run_approved_command",
-		serverkit.WithRawOutputSchema(serverkit.SchemaRunApproved),
 		mcp.WithDescription(`Execute ONE human-approved change command on the target host, VERBATIM as approved. Requires an execution token minted by the bianque approval plane after a human approves the prescription: the token cryptographically binds the exact command text (sha256), target host, approval id and a short expiry — nothing may be altered after approval. Calls without a valid token are ALWAYS rejected: to execute a change, emit it in recommendation.steps with requires_approval=true and let the platform approval flow drive execution. Catastrophic patterns (rm -rf /, mkfs, raw-device dd/wipefs, fork bombs) are rejected even with a token. stderr is merged into output; exit_code returned; on timeout partial output is returned with timed_out=true; output tail-capped (last 400 lines / 32KB). timeout_seconds default 120, clamped 5-600 (change ops like package installs legitimately need longer than read probes).`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("command", mcp.Required(),
@@ -201,7 +197,6 @@ func Register(r *serverkit.Registrar) {
 
 	// 批量形态：整批共享一张执行凭据（cmd_hash 覆盖全批原文），单连接整批执行。
 	r.Add(mcp.NewTool("run_approved_commands",
-		serverkit.WithRawOutputSchema(serverkit.SchemaRunApprovedBatch),
 		mcp.WithDescription(`Batch variant of run_approved_command: run 1-10 human-approved change commands in ONE SSH session, each VERBATIM as approved. The execution token's command hash covers the WHOLE batch — partial substitution after approval is rejected. Same token gate, catastrophic-pattern rejection, stderr merge and tail-cap as the single variant. Shared total budget = min(timeout_seconds x N, 900s); per-command budget default 120s clamped 5-600. Prefer the single tool for one command.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithArray("commands", mcp.Required(),

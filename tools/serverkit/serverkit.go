@@ -41,7 +41,10 @@ type Registrar struct {
 }
 
 // Add 注册一个工具及其 handler。
+// Add 注册一个工具及其 handler：先按 outputSchema 注册表自动挂接声明（registry.go，
+// 声明单源；手设不一致=panic），再入 mcp-go server 并记入包内注册表快照。
 func (r *Registrar) Add(t mcp.Tool, h server.ToolHandlerFunc) {
+	attachOutputSchema(r.server, &t)
 	r.srv.AddTool(t, h)
 	recordTools(r.server, ToolMeta{Name: t.Name, Desc: t.Description})
 }

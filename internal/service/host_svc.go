@@ -15,6 +15,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
 // probeToolServer / probeToolName 承载探测的 MCP server 与工具名。
@@ -79,6 +81,13 @@ func invokeMCPTool(ctx context.Context, pool *agentkitmcp.Pool, opLabel, server,
 	latencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		return "", latencyMS, opLabel + "调用失败: " + err.Error()
+	}
+	// structuredContent 客户端校验（批次一百一十一）：仅注册表在册工具生效；
+	// 漂移只计数不阻断——text 镜像谓词兜底仍成立。
+	if schema, ok := serverkit.OutputSchema(server, name); ok {
+		if verr := protocol.ValidateStructured(schema, out); verr != nil {
+			metrics.ObserveToolSchemaViolation(server, name)
+		}
 	}
 	return out, latencyMS, ""
 }

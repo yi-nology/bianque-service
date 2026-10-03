@@ -161,6 +161,18 @@ func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).
 // ObserveChainNode 链节点执行计数（v2 五类节点 × 结局）。
 func ObserveChainNode(nodeType, outcome string) { chainNodes.WithLabelValues(nodeType, outcome).Inc() }
 
+// ObserveToolSchemaViolation structuredContent 违反声明 schema 计数（批次一百一十一）。
+func ObserveToolSchemaViolation(server, toolName string) {
+	toolSchemaViolations.WithLabelValues(server, toolName).Inc()
+}
+
+// toolSchemaViolations structuredContent 违反声明 outputSchema 计数（批次一百一十一
+// 客户端 SHOULD 校验；漂移=服务端信号，不阻断主流程）。
+var toolSchemaViolations = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+	Name: "bianque_tool_schema_violations_total",
+	Help: "工具 structuredContent 违反声明 outputSchema 计数（按 server/tool）",
+}, []string{"server", "tool"})
+
 // ObserveMCPTool MCP 工具调用计数+时延（批次五十六 B；采集面与编排直调双路统一挂点）。
 func ObserveMCPTool(server, toolName, outcome string, seconds float64) {
 	mcpToolCalls.WithLabelValues(server, toolName, outcome).Inc()

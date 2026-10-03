@@ -25,6 +25,10 @@
 
 其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张——schema 必须逐工具对拍载荷后加，防声明与实现脱节。盘点结论：inventory/datasources/sysprobe/kbx/a2ax 为动态键或上游透传、securityx 为独立子信封、terminalx 文件/包/网络/系统管理器为 action 分派异构载荷，均暂不声明）。
 
+### 声明单源与客户端校验（批次一百一十一）
+
+声明单源=`serverkit` 注册表（`registry.go`，`(server, tool) → outputSchema`）：server 侧 `Registrar.Add` 自动挂接（手设不一致=注册即 panic），bianque 消费侧 `protocol.ValidateStructured` 据同表做客户端 SHOULD 校验——同 Go 模块编译进双方，声明与消费不可能漂移。**不透传 tools/list 线上 schema**：mcp-go `ToolArgumentsSchema` 类型化反序列化丢 `anyOf`（有损），线上通道不可用作 schema 通道。校验失败=服务端漂移信号：`bianque_tool_schema_violations_total{server,tool}` 计数 + 执行通道 `schema_violation` warn 事件，不阻断主流程（text 镜像谓词兜底仍成立）。
+
 ### 落地范围与禁用形态（批次一百零九起）
 
 `tools/` 全部 server（askops/terminalx/scriptx/securityx/kbx/datasources/sysprobe/upgradeassessor/a2ax）与 bianque `internal/mcpserver` 的**全部**工具返回点已收口 `serverkit.Structured`（载荷直出）或 `serverkit.StructuredRawResult`（预序列化直通）。直接构造 `mcp.NewToolResultText` 属禁用形态——新代码一律走 serverkit 双写入口；评审与自查锚点即全仓 grep `NewToolResultText`（仅本契约文档与 serverkit 实现应命中）。`isError=true` 的传输层错误（`NewToolResultError`）不受此约束（协议错误无业务载荷）。

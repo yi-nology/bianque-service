@@ -96,19 +96,9 @@ func errList(items []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-// errQuote 错误串契约的单引号 repr 子集：默认单引号；含 ' 且不含 " 时改双引号；
-// 两者皆有回单引号并转义 '。入参是短 token，控制字符/反斜杠转义不处理（协议外
-// 输入按原样拒绝即可）。
-func errQuote(s string) string {
-	switch {
-	case strings.Contains(s, "'") && !strings.Contains(s, `"`):
-		return `"` + s + `"`
-	case strings.Contains(s, "'") && strings.Contains(s, `"`):
-		return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
-	default:
-		return "'" + s + "'"
-	}
-}
+// errQuote 错误串契约的单引号 repr 子集——单源 sshx.ReprQuote（securityx
+// pyQuote 同源收敛，2026-10-03 复用批）。
+func errQuote(s string) string { return sshx.ReprQuote(s) }
 
 // runSelected 执行选择集：空选择 → {"error": "no commands matched"}；
 // 执行失败 → {"error": err}（批超时路径内核带回的部分输出按键并入——已执行

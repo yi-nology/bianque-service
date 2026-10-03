@@ -161,8 +161,10 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 	return out, nil
 }
 
-// changeTainted 变更模板/渲染产物的结构层快检（tools 侧 approvedStructuralReject
-// 的装载期子集：命令替换与控制字符/换行；管道重定向属审批文本合法组成不拦）。
+// changeTainted 变更模板/渲染产物的结构层快检——askops structuralScan 的装载期
+// **刻意弱子集**（不识双引号；拦命令替换/控制字符/未闭合单引号；短中文文案是
+// changes_test 契约）：刻意不合并单源——合并会放宽双引号内撇号形态的装载期拒绝
+// 并改文案契约（2026-10-03 复用批复核留案）。
 func changeTainted(s string) string {
 	inSingle := false
 	runes := []rune(s)

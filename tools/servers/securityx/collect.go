@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/tools/servers/securityx/parsers"
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // runFn 命令执行单缝（生产 = RunLocal；测试注入假 executor）。
@@ -101,19 +102,9 @@ func runBounded(host string, argv []string, maxLines int, tail bool, timeout int
 
 // ---- pyQuote/pyList----
 
-// pyQuote repr 的字符串子集：默认单引号；含 ' 且不含 " 时改双引号；两者皆有
-// 回单引号并转义 '。控制字符/反斜杠转义不钉（入参为工具参数字符串，协议外
-// 输入与 askops 同口径）。
-func pyQuote(s string) string {
-	switch {
-	case strings.Contains(s, "'") && !strings.Contains(s, `"`):
-		return `"` + s + `"`
-	case strings.Contains(s, "'") && strings.Contains(s, `"`):
-		return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
-	default:
-		return "'" + s + "'"
-	}
-}
+// pyQuote repr 的字符串子集——单源 sshx.ReprQuote（askops errQuote 同源收敛，
+// 2026-10-03 复用批）。控制字符/反斜杠转义不钉（协议外输入上游按原样拒绝）。
+func pyQuote(s string) string { return sshx.ReprQuote(s) }
 
 // pyList sorted(list) 的 repr 形态 `['a', 'b']`。
 func pyList(items []string) string {

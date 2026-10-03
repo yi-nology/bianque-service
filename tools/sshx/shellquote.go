@@ -30,3 +30,18 @@ func ShellQuote(s string) string {
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
+
+// ReprQuote Python repr 的字符串引号子集（跨工具面单源，2026-10-03 复用批——
+// askops errQuote 与 securityx pyQuote 此前的逐字同构副本收敛）：默认单引号；
+// 含 ' 且不含 " 时改双引号；两者皆有回单引号并转义 '。入参是短 token——控制
+// 字符/反斜杠转义不处理（协议外输入由上游按原样拒绝）。
+func ReprQuote(s string) string {
+	switch {
+	case strings.Contains(s, "'") && !strings.Contains(s, `"`):
+		return `"` + s + `"`
+	case strings.Contains(s, "'") && strings.Contains(s, `"`):
+		return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
+	default:
+		return "'" + s + "'"
+	}
+}

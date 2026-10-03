@@ -470,8 +470,13 @@ func (s *PluginSvc) viewOf(ctx context.Context, name string) (*PluginAdminView, 
 	return nil, fmt.Errorf("插件 %s 视图缺失", name)
 }
 
-// copyDir 递归拷贝目录。
-func copyDir(src, dst string) error {
+// copyDir 递归拷贝目录（无跳过表；单源 CopyDir）。
+func copyDir(src, dst string) error { return CopyDir(src, dst, nil) }
+
+// CopyDir 递归拷贝目录树（导出单源：插件运行时安装与 bq-markettool install
+// CLI 此前的两份同构 WalkDir 拷贝收敛，2026-10-03 复用批）。skip 非 nil 时
+// 按文件名跳过（macOS .DS_Store / .git 等垃圾文件）；目录结构原样重建。
+func CopyDir(src, dst string, skip func(name string) bool) error {
 	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -483,6 +488,9 @@ func copyDir(src, dst string) error {
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
+		}
+		if skip != nil && skip(d.Name()) {
+			return nil
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {

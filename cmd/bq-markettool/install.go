@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"gopkg.in/yaml.v3"
 )
 
@@ -327,26 +328,8 @@ func destInstall(dest, packDir, name, srcURL string) error {
 }
 
 func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		if rel == "." {
-			return os.MkdirAll(dst, 0o755)
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if d.Name() == ".DS_Store" || d.Name() == ".git" {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
+	return service.CopyDir(src, dst, func(name string) bool {
+		return name == ".DS_Store" || name == ".git" // macOS/仓库垃圾文件不入包
 	})
 }
 
@@ -357,7 +340,6 @@ func compactJSON(raw []byte) string {
 	}
 	return string(raw)
 }
-
 
 // verifyLockAt 远端 bundle 的 skills-lock.json 一致性复核（批次一百，G11；CubePlex
 // computedHash 借鉴）：锁存在时，凡路径落在包目录内的条目重算 sha256 比对——缺失/

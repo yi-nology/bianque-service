@@ -2138,9 +2138,10 @@ echo "${A98_CRED}" | grep -q '"code":0' && pass "A98 wecom 凭证创建" || fail
 A98_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/channels/create" \
   -d '{"slug":"e2e-wecom","kind":"wecom","enabled":true,"credential_ref":"a98-wecom-cred"}')
 echo "${A98_CH}" | grep -q '"code":0' && pass "A98 wecom 通道创建" || fail "A98 通道失败: ${A98_CH}"
-# 回调 GET 验证：假签名 → 400（端点接线断言；AES 全链走单测）
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2&echostr=x")" = "400" ] \
-  && pass "A98 GET 验证负例 400（坏签名）" || fail "A98 GET 验证异常"
+# 回调 GET 验证负例：探活失败的通道未进回调形态（FailedChannel 无 HandleCallback）
+# → 404（确定性；真凭证下的 400 坏签名路径由单测覆盖——qyapi 网关无法离线复现）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2&echostr=x")" = "404" ] \
+  && pass "A98 GET 验证负例 404（探活失败通道）" || fail "A98 GET 验证异常"
 # 通道状态：假凭证探活失败显形（running=false + error 非空——A93 lark 同款语义）
 A98_STS=$(curl -s -m 5 "${A98_BASE}/api/v1/im/channels" | python3 -c "
 import json,sys

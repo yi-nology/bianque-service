@@ -3540,3 +3540,48 @@ func ForkSession(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &session.CreateSessionView{SessionID: forked.SessionID, CaseID: forked.CaseID})
 }
+
+// WecomVerify 企微回调 URL 验证（GET）：解密 echostr 明文原样返回（企微比对）。
+// @router /api/v1/im/wecom/:slug/callback [GET]
+func WecomVerify(ctx context.Context, c *app.RequestContext) {
+	var q im.WecomCallbackQuery
+	if !bindReq(c, &q, "请求参数非法") {
+		return
+	}
+	ch := deps.IM.WecomCallbackChannel(c.Param("slug"))
+	if ch == nil {
+		c.String(consts.StatusNotFound, "wecom 通道未配置")
+		return
+	}
+	plain, err := ch.VerifyURL(q.MsgSignature, q.Timestamp, q.Nonce, q.Echostr)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	c.String(consts.StatusOK, plain)
+}
+
+// WecomMessage 企微消息回调（POST）：验签解密 → 派发入站 → 同步加密回复
+//（响应体=加密 JSON，Content-Type=text；错误=400 明文）。
+// @router /api/v1/im/wecom/:slug/callback [POST]
+func WecomMessage(ctx context.Context, c *app.RequestContext) {
+	q := im.WecomCallbackQuery{
+		MsgSignature: c.Query("msg_signature"),
+		Timestamp:    c.Query("timestamp"),
+		Nonce:        c.Query("nonce"),
+	}
+	body := c.Request.Body()
+	ch := deps.IM.WecomCallbackChannel(c.Param("slug"))
+	if ch == nil {
+		c.String(consts.StatusNotFound, "wecom 通道未配置")
+		return
+	}
+	enc, sig, err := ch.HandleCallback(ctx, q.MsgSignature, q.Timestamp, q.Nonce, string(body))
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	c.Header("Content-Type", "application/json")
+	_, _ = c.Write([]byte(enc))
+	_ = sig
+}

@@ -218,6 +218,14 @@ func Register(r *server.Hertz) {
 					_loopback.POST("/inject", append(_loopbackinjectMw(), bianque.LoopbackInject)...)
 					_loopback.GET("/outbox", append(_listloopbackoutboxMw(), bianque.ListLoopbackOutbox)...)
 				}
+				{
+					_wecom := _im.Group("/wecom", _wecomMw()...)
+					{
+						_slug0 := _wecom.Group("/:slug", _slug0Mw()...)
+						_slug0.GET("/callback", append(_wecomverifyMw(), bianque.WecomVerify)...)
+						_slug0.POST("/callback", append(_wecommessageMw(), bianque.WecomMessage)...)
+					}
+				}
 			}
 			{
 				_knowledge := _v1.Group("/knowledge", _knowledgeMw()...)

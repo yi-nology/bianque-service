@@ -1000,3 +1000,23 @@ func _forksessionMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _wecomMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _slug0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _wecomverifyMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _wecommessageMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

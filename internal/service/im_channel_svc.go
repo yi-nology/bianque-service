@@ -396,3 +396,12 @@ func defaultStr(v, def string) string {
 	}
 	return v
 }
+
+// WecomCallbackChannel 企微回调通道查找（批次一百零一；biz 回调 handler 消费——
+// 不存在/类型不符=nil→handler 404）。
+func (s *ImSvc) WecomCallbackChannel(slug string) im.WecomCallbackChannel {
+	if s.manager == nil {
+		return nil
+	}
+	return s.manager.CallbackChannel(slug)
+}

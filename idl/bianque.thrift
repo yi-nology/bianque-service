@@ -79,6 +79,10 @@ service BianqueAPI {
     eval.EvalRunDetail GetEvalRun(1: eval.EvalRunIdReq req) (api.get="/api/v1/evals/runs/:id")
     common.EmptyResp CancelEvalRun(1: eval.EvalRunIdReq req) (api.post="/api/v1/evals/runs/:id/cancel")
 
+    // 企微智能机器人回调（批次一百零一；公开回调面验签+AES，未配置通道 → 404）
+    common.EmptyResp WecomVerify(1: im.WecomCallbackReq req, 2: im.WecomCallbackQuery q) (api.get="/api/v1/im/wecom/:slug/callback")
+    common.EmptyResp WecomMessage(1: im.WecomCallbackReq req, 2: im.WecomCallbackQuery q) (api.post="/api/v1/im/wecom/:slug/callback")
+
     // ── 团队域（批次九十四，G2b；admin 管理面；mine 供登录用户取自身所属）──
     team.TeamList ListTeams() (api.get="/api/v1/teams")
     team.TeamView CreateTeam(1: team.CreateTeamReq req) (api.post="/api/v1/teams")

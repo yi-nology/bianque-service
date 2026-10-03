@@ -84,3 +84,18 @@ struct LoopbackOutboxItemView {
     3: string text      (api.json="text")
     4: string at        (api.json="at")
 }
+
+
+// ── 企微智能机器人回调（批次一百零一）：公开回调面（验签+AES），biz handler 直写
+// 加密响应非 JSON 信封（同 alerts webhook 形态）。未配置通道 → 404。──
+
+struct WecomCallbackReq {
+    1: required string slug        (api.path="slug")
+}
+
+struct WecomCallbackQuery {
+    1: string msg_signature (api.query="msg_signature")
+    2: string timestamp     (api.query="timestamp")
+    3: string nonce         (api.query="nonce")
+    4: string echostr       (api.query="echostr")
+}

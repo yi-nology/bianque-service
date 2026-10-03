@@ -119,3 +119,185 @@ const SchemaProbeHost = `{
     "host": {"type": "string"}
   }
 }`
+
+// SchemaRunReadonly run_readonly_command 出参契约（批次一百一十声明面扩张）：
+// 裸载荷形态（readonly/approved 系不经 result.OK 包裹）anyOf 裸错误 dict——
+// 键面=readonly.go runReadonlyPayload（command/output/truncated 恒在，
+// exit_code/timed_out omitempty）∪ result.BareError。
+const SchemaRunReadonly = `{
+  "type": "object",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "output", "truncated"],
+      "properties": {
+        "command": {"type": "string"},
+        "output": {"type": "string"},
+        "exit_code": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "timed_out": {"type": "boolean"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {"error": {"type": "string"}}
+    }
+  ]
+}`
+
+// SchemaRunReadonlyBatch run_readonly_commands 批量出参（readonly.go
+// runReadonlyBatchPayload，results 数组项同单条键面）。
+const SchemaRunReadonlyBatch = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["results"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "output", "truncated"],
+        "properties": {
+          "command": {"type": "string"},
+          "output": {"type": "string"},
+          "exit_code": {"type": "integer"},
+          "truncated": {"type": "boolean"},
+          "timed_out": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}`
+
+// SchemaRunApproved run_approved_command 出参契约（approved.go
+// runApprovedPayload：较 readonly 多恒在的 approval_id）anyOf 裸错误 dict。
+const SchemaRunApproved = `{
+  "type": "object",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "approval_id", "output", "truncated"],
+      "properties": {
+        "command": {"type": "string"},
+        "approval_id": {"type": "string"},
+        "output": {"type": "string"},
+        "exit_code": {"type": "integer"},
+        "truncated": {"type": "boolean"},
+        "timed_out": {"type": "boolean"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {"error": {"type": "string"}}
+    }
+  ]
+}`
+
+// SchemaRunApprovedBatch run_approved_commands 批量出参（approved.go _s handler
+// 内联 {results:[runApprovedPayload]}）。
+const SchemaRunApprovedBatch = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["results"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "approval_id", "output", "truncated"],
+        "properties": {
+          "command": {"type": "string"},
+          "approval_id": {"type": "string"},
+          "output": {"type": "string"},
+          "exit_code": {"type": "integer"},
+          "truncated": {"type": "boolean"},
+          "timed_out": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}`
+
+// SchemaTerminalSession terminal_session 出参契约：_ok/_err 信封（terminalx 走
+// result.OK/Err 包裹），data 按 action 三形态 anyOf——created{session_id,host} /
+// closed{closed} / list{sessions:[SessionView 五键全在]}。
+const SchemaTerminalSession = `{
+  "type": "object",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["success", "data"],
+      "properties": {
+        "success": {"const": true},
+        "data": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["session_id", "host"],
+              "properties": {
+                "session_id": {"type": "string"},
+                "host": {"type": "string"}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["closed"],
+              "properties": {"closed": {"type": "string"}}
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessions"],
+              "properties": {
+                "sessions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["session_id", "host", "cwd", "created_at", "last_active"],
+                    "properties": {
+                      "session_id": {"type": "string"},
+                      "host": {"type": "string"},
+                      "cwd": {"type": "string"},
+                      "created_at": {"type": "number"},
+                      "last_active": {"type": "number"}
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["success", "error"],
+      "properties": {
+        "success": {"const": false},
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "suggestion"],
+          "properties": {
+            "code": {"type": "string"},
+            "message": {"type": "string"},
+            "suggestion": {"type": "string"}
+          }
+        }
+      }
+    }
+  ]
+}`

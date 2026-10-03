@@ -195,6 +195,7 @@ func Register(r *serverkit.Registrar) {
 	), sshExecuteHandler())
 
 	r.Add(mcp.NewTool("terminal_session",
+		serverkit.WithRawOutputSchema(serverkit.SchemaTerminalSession),
 		mcp.WithDescription("管理持久 SSH 会话生命周期（create/close/list）。\ncreate 需要 host 且 host 须为远程（本机不支持持久会话）；close/list 只需 session_id。"),
 		mcp.WithString("action", mcp.Required()),
 		mcp.WithString("host"),

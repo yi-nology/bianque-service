@@ -15,12 +15,15 @@
 
 ### outputSchema 声明（platform 消费工具）
 
-声明了 `outputSchema` 的工具，服务端 MUST 保证 `structuredContent` 符合 schema（schema 常量单源 `serverkit`，单测对拍内层信封类型）；客户端 SHOULD 校验。现状：
+声明了 `outputSchema` 的工具，服务端 MUST 保证 `structuredContent` 符合 schema（schema 常量单源 `serverkit`，各 server 包内 conformance 测试以真实 payload 序列化产物对拍）；客户端 SHOULD 校验。现状（批次一百零八两件 + 一百一十扩张五件）：
 
 - `shell_execute`（terminalx）→ `SchemaShellExec`（anyOf 三形态）。
 - `probe_host`（askops）→ `SchemaProbeHost`（四分支同键面 local/reachable/reason/host）。
+- `run_readonly_command` / `run_readonly_commands`（askops）→ `SchemaRunReadonly` / `SchemaRunReadonlyBatch`（裸载荷 ∪ 裸错误 dict）。
+- `run_approved_command` / `run_approved_commands`（askops）→ `SchemaRunApproved` / `SchemaRunApprovedBatch`（多恒在 approval_id）。
+- `terminal_session`（terminalx）→ `SchemaTerminalSession`（_ok/_err 信封，data 按 action 三形态 anyOf）。
 
-其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张——schema 必须逐工具对拍载荷后加，防声明与实现脱节）。
+其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张——schema 必须逐工具对拍载荷后加，防声明与实现脱节。盘点结论：inventory/datasources/sysprobe/kbx/a2ax 为动态键或上游透传、securityx 为独立子信封、terminalx 文件/包/网络/系统管理器为 action 分派异构载荷，均暂不声明）。
 
 ### 落地范围与禁用形态（批次一百零九起）
 

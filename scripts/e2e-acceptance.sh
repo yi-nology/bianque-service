@@ -1594,7 +1594,7 @@ A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authoriza
 # ask-ops 受审通道执行 → 会话终态实时回推，回推体断言 remediation 回执（executed/执行器/
 # 步骤数/curated=false 自由处方）。收点用本机私网 IP（netguard 放行 private、拦 loopback）。
 say "A97 修复闭环回执：告警→受审执行→回推 remediation"
-A97_IP=
+A97_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
 if [ -n "${A97_IP}" ]; then
   rm -f /tmp/a97-cb.json
   python3 -c "

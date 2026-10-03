@@ -54,3 +54,6 @@ etc/config-local.yaml.bak-markettool-*
 
 # 金标准评测（报告产物不入库；cases/score 入库，data-eval 由 /data-*/ 统收）
 scripts/eval-golden/out/
+
+# 本地构建产物（devtools/工具二进制）
+/mcpcall/evalgolden/archcheck/bq-kbclean

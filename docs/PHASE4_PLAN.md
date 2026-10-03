@@ -219,6 +219,8 @@ botkube 教训）。
 > **已收官（2026-10-03，45c12bb）**：install 远端流程接 skills-lock computedHash 校验
 > （一致/篡改/无锁三态单测）；在线安装源本身早已支持（resolveBundle git 浅克隆）。
 > skills-lock 钉版在批次九十八先行落地。**PHASE4 计划批次全部收官。**
+> skills.sh 评估结论（2026-10-03）：无开放注册表 API，条目=GitHub 仓引用——已由
+> `install -url <git>` 覆盖，无需独立适配器。
 
 **目标**：hub 注册表在线安装+哈希钉版，离线单源纪律保持（hub 仍唯一编辑点）。
 

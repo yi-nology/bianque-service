@@ -1589,6 +1589,60 @@ A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authoriza
 [ "$(echo "$A55_RES" | "$JX_BIN" get data.merged)" = "True" ] \
   && pass "A55 超限并入既有会话" || fail "A55 合并窗口未生效"
 
+# ── A97 修复闭环回执（批次九十五二阶段）：告警→受审执行→callback 回推 remediation ──
+# 全链形态：告警带 callback_url 建会话 → 注入执行指令触发 mock 方案提审 → 人工批准 →
+# ask-ops 受审通道执行 → 会话终态实时回推，回推体断言 remediation 回执（executed/执行器/
+# 步骤数/curated=false 自由处方）。收点用本机私网 IP（netguard 放行 private、拦 loopback）。
+say "A97 修复闭环回执：告警→受审执行→回推 remediation"
+A97_IP=
+if [ -n "${A97_IP}" ]; then
+  rm -f /tmp/a97-cb.json
+  python3 -c "
+from http.server import HTTPServer, BaseHTTPRequestHandler
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length',0)); body=self.rfile.read(n)
+        open('/tmp/a97-cb.json','ab').write(body+b'
+')
+        self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
+    def log_message(self,*a): pass
+import threading
+HTTPServer(('0.0.0.0',8998),H).serve_forever()" &
+  A97_CB_PID=$!
+  sleep 1
+  A97_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d "{"source":"alertmanager","fingerprint":"e2e-fp-cb-1","severity":"critical","title":"闭环回执探针","labels":{"host":"localhost"},"starts_at":"2026-10-03T12:00:00Z","callback_url":"http://${A97_IP}:8998/cb"}")
+  A97_SID=$(echo "$A97_RES" | jget "data.session_id")
+  if [ -n "$A97_SID" ]; then
+    pass "A97 告警建会话（带 callback_url）"
+    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A97_SID/input" -d '{"text":"执行健康自检两步命令"}' > /dev/null
+    A97_AID=$(wait_approval "$A97_SID" 60)
+    if [ -n "$A97_AID" ]; then
+      curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A97_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+      [ "$(wait_session "$A97_SID" 90)" = "succeeded" ] && pass "A97 受审执行收敛" || fail "A97 会话未终态"
+      sleep 3
+      if [ -s /tmp/a97-cb.json ]; then
+        echo "$(tail -1 /tmp/a97-cb.json)" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)
+r=d.get('remediation') or {}
+assert d.get('status')=='succeeded', d
+assert r.get('executed') is True and r.get('executor')=='ask-ops/run_approved_command' and r.get('steps')==2, r
+assert r.get('curated') is False, r"           && pass "A97 回推体含 remediation 回执（executed/ask-ops 通道/2 步/未编目）" || fail "A97 回执形态不符: $(tail -c 200 /tmp/a97-cb.json)"
+      else
+        fail "A97 回推未送达收点（守卫拦截或回推缺失）"
+      fi
+    else
+      fail "A97 审批单未生成（注入未触发提审）"
+    fi
+  else
+    fail "A97 告警建会话失败（callback_url 被拒？）: $(echo "$A97_RES" | head -c 120)"
+  fi
+  kill $A97_CB_PID 2>/dev/null
+  rm -f /tmp/a97-cb.json
+else
+  fail "A97 本机私网 IP 不可得（收点无法起）"
+fi
+
 say "A56 告警 webhook：错误 token 403"
 A56_CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer wrong-token' "$BASE/api/v1/alerts/webhook" -d '{"fingerprint":"fp-x"}')
 [ "$A56_CODE" = "403" ] && pass "A56 错误 token 403" || fail "A56 应 403，得 $A56_CODE"

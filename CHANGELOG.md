@@ -3,6 +3,21 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次九十九 · 钉钉 Stream 入站 + 工单回写（G8 闭环末段）
+
+### Added
+- **钉钉 Stream 入站通道**（internal/im/dingtalk）：出站连接型 WS（免公网回调，与飞书
+  WS 同形态）；探活 oauth2/accessToken + CALLBACK 订阅机器人消息 + sessionWebhook 记忆
+  回投；通道工厂 dingtalk 分支 + defs/dingtalk.yaml 凭证类型 + 管理面 test 分派。
+  SDK dingtalk-stream-sdk-go v0.9.1 精确锁版（lark v3.12.0 同纪律）。
+- **工单回写适配器**（internal/service/ticket_svc）：Jira REST 评论（Basic 认证，
+  Cloud/Server 同构）+ PagerDuty Events v2 备注（dedup_key=会话 id）；netguard 出站闸
+  + 回写体脱敏截断——「告警→诊断→回写工单」闭环末段（v1=结论回写；创建/流转 v2）。
+
+### Notes
+- WS 长连/真网关全链依赖钉钉官方网关（SDK 硬编码无 URI 覆盖）——e2e 走探活/解析/回投
+  三层单测+回环通道全链（飞书同策略）；回环 loopback 通道继续承担管理面全链覆盖。
+
 ## [Phase④] - 2026-10-03 · 批次九十八 · 会话分叉 + GitOps 钉版（G7）+ 夜班收口
 
 ### Added
@@ -10,7 +25,9 @@
 - **GitOps 面三件**：Helm experts ConfigMap 渲染（声明式部署专家域）+ skills-lock 哈希钉版
   （技能版本锁定防漂移）+ `cmd/mcpcall` MCP 客户端（devtools，六工具冒烟）。
 - **共享技能 brainstorming**（seed _shared）：superpowers:brainstorming 中文适配（三级路径
-  +确认硬门），平台纪律衔接（设计确认≠执行授权、变更仍走受审通道）。
+  +确认硬门），平台纪律衔接（设计确认≠执行授权、变更仍走受审通道）+适用边界（诊断/
+  查询/明确单步变更不走问答）+无人值守降级口径。脚本开发助手为首个挂载方
+  （`skills: [brainstorming]`，static 注入；需求含混先澄清再生成，交付铁律不变）。
 
 ### Fixed
 - **eval 等终态口径放宽**（e453148）：回放会话挂 waiting_approval（处方类产出无人可批）

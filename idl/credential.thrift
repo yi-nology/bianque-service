@@ -20,7 +20,7 @@ struct CredentialTypeView {
     3: string maturity (api.json="maturity")
     4: list<FieldDefView> fields (api.json="fields")
     5: bool testable   (api.json="testable")
-    6: string category (api.json="category") // credential|connection|service（配置中心分组）
+    6: string category (api.json="category") // 领域分组（配置中心）：hosts|kubernetes|observability|knowledge|collab|itsm|storage；空=未分组（控制台归「其他」）
 }
 
 struct CredentialView {

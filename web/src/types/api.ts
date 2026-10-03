@@ -388,7 +388,7 @@ export interface CredentialTypeView {
   name: string;
   title: string;
   maturity?: string;
-  category?: 'credential' | 'connection' | 'service' | string; // 配置中心分组
+  category?: 'hosts' | 'kubernetes' | 'observability' | 'knowledge' | 'collab' | 'itsm' | 'storage' | string; // 领域分组，空=未分组（归「其他」）
   fields: FieldDefView[];
   testable: boolean;
 }

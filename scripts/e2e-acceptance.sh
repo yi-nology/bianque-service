@@ -1049,13 +1049,13 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentia
 RT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-rag"}' | "$JX_BIN" getm data.supported data.skipped 2>/dev/null)
 [ "$RT" = "True True" ] && pass "P26 rag local 守卫跳过（skipped）" || fail "P26 skipped 语义异常: $RT"
 
-# P27 category 分组（连接/服务）
+# P27 category 领域分组（主机/K8s/知识库…）
 CT2=$(curl -s -m 5 "$BASE/api/v1/credential-types" | python3 -c "
 import sys,json
 d=json.load(sys.stdin)['data']
 cats={t['name']:t.get('category') for t in d['types']}
-print('OK' if cats.get('ssh')=='connection' and cats.get('jumpserver')=='service' and cats.get('rag')=='service' else 'BAD:'+json.dumps(cats))" 2>/dev/null)
-[ "$CT2" = "OK" ] && pass "P27 类型 category 分组" || fail "P27 category 异常: $CT2"
+print('OK' if cats.get('ssh')=='hosts' and cats.get('jumpserver')=='hosts' and cats.get('kubeconfig')=='kubernetes' and cats.get('rag')=='knowledge' and cats.get('lark')=='collab' else 'BAD:'+json.dumps(cats))" 2>/dev/null)
+[ "$CT2" = "OK" ] && pass "P27 类型 category 领域分组" || fail "P27 category 异常: $CT2"
 
 # P28 skill 级 requires_config：demo-credpack 技能声明 s3（无实例）→ 警告；录实例 → 消除
 mkdir -p "$E2E_EXPERTS"/demo-credpack/skills/s3-check

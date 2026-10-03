@@ -1,18 +1,29 @@
 // 凭证管理页（凭证平面，spec 2026-09-11 §11）：实例卡片（掩码视图/启停/测试/删除）
 // + 按类型 schema 动态表单 + 审计轨迹。
 // 语义提醒：凭证在 MCP server 进程启动时装载（staging-at-boot），修改需重启生效。
-import { App as AntApp, Alert, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Alert, Button, Card, Empty, Input, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import * as credApi from '../../api/credentials';
 import type { AuditItemView, CredentialTypeView, CredentialView } from '../../types/api';
 
-// 配置中心分组标签（集成平面：凭据/连接/服务）。
+// 配置中心领域分组标签（对应 defs yaml 的 category 字段；空=未分组归「其他」）。
 const CATEGORY_LABEL: Record<string, string> = {
-  credential: '凭据',
-  connection: '连接',
-  service: '服务',
+  hosts: '主机接入',
+  kubernetes: 'Kubernetes',
+  observability: '监控与数据源',
+  knowledge: '知识库',
+  collab: '协作与 IM',
+  itsm: '工单',
+  storage: '对象存储',
+  other: '其他',
+};
+// 分组展示顺序（未列出的组按字母序缀在后面）。
+const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage'];
+const categoryRank = (c: string) => {
+  const i = CATEGORY_ORDER.indexOf(c);
+  return i === -1 ? CATEGORY_ORDER.length : i;
 };
 import { MaturityTag } from '../shared/MaturityTag';
 import { CredentialFormModal } from './CredentialFormModal';
@@ -30,11 +41,35 @@ export function CredentialsView() {
   const [pickOpen, setPickOpen] = useState(false);
   const [formType, setFormType] = useState<CredentialTypeView | null>(null);
   const [editing, setEditing] = useState<CredentialView | undefined>(undefined);
-  // 配置中心分组筛选（凭据/连接/服务；全部=不过滤）
+  // 配置中心分组筛选（领域分组；全部=不过滤）+ 名称搜索
   const [catFilter, setCatFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
 
-  const categoryOf = (r: CredentialView) => types.find((t) => t.name === r.type)?.category ?? 'connection';
-  const visibleRows = catFilter === 'all' ? rows : rows.filter((r) => categoryOf(r) === catFilter);
+  const categoryOf = (r: CredentialView) => types.find((t) => t.name === r.type)?.category || 'other';
+  const kw = search.trim().toLowerCase();
+  const visibleRows = rows
+    .filter((r) => catFilter === 'all' || categoryOf(r) === catFilter)
+    .filter((r) => !kw || r.name.toLowerCase().includes(kw));
+  // 分组筛选项：按类型注册表派生（组内 0 实例也显示，保持新建入口可发现），带实例计数
+  const catOptions = [
+    { label: `全部 ${rows.length}`, value: 'all' },
+    ...[...new Set(types.map((t) => t.category || 'other'))]
+      .sort((a, b) => categoryRank(a) - categoryRank(b))
+      .map((c) => ({
+        label: `${CATEGORY_LABEL[c] ?? c} ${rows.filter((r) => categoryOf(r) === c).length}`,
+        value: c,
+      })),
+  ];
+  // 新建弹窗按同口径分组展示类型
+  const typeGroups = useMemo(() => {
+    const groups = new Map<string, CredentialTypeView[]>();
+    for (const t of types) {
+      const c = t.category || 'other';
+      if (!groups.has(c)) groups.set(c, []);
+      groups.get(c)!.push(t);
+    }
+    return [...groups.entries()].sort((a, b) => categoryRank(a[0]) - categoryRank(b[0]));
+  }, [types]);
 
   const fetchList = () => {
     setLoading(true);
@@ -176,15 +211,14 @@ export function CredentialsView() {
           <Button icon={<ReloadOutlined />} onClick={() => { fetchList(); fetchAudit(); }}>
             刷新
           </Button>
-          <Segmented
-            value={catFilter}
-            onChange={(v) => setCatFilter(v as string)}
-            options={[
-              { label: `全部 ${rows.length}`, value: 'all' },
-              { label: '凭据', value: 'credential' },
-              { label: '连接', value: 'connection' },
-              { label: '服务', value: 'service' },
-            ]}
+          <Segmented value={catFilter} onChange={(v) => setCatFilter(v as string)} options={catOptions} />
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            placeholder="按名称搜索"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ width: 200 }}
           />
         </Space>
         <Spin spinning={loading}>
@@ -254,6 +288,11 @@ export function CredentialsView() {
                         </Card>
                       );
                     })}
+                    {rows.length > 0 && visibleRows.length === 0 && (
+                      <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 32 }}>
+                        <Empty description="没有匹配的凭证——试试切换分组或清空搜索" />
+                      </div>
+                    )}
                     {rows.length === 0 && !loading && <BianqueCredEmpty />}
                   </div>
                 ),
@@ -282,32 +321,39 @@ export function CredentialsView() {
         footer={null}
         onCancel={() => setPickOpen(false)}
       >
-        <Space direction="vertical" style={{ width: '100%' }}>
-          {types.map((t) => (
-            <Card
-              key={t.name}
-              size="small"
-              hoverable
-              onClick={() => {
-                setPickOpen(false);
-                setFormType(t);
-                setEditing(undefined);
-              }}
-              title={
-                <Space size={6}>
-                  <b>{t.title}</b>
-                  <Tag color="blue">{t.name}</Tag>
-                  <MaturityTag maturity={t.maturity} />
-                </Space>
-              }
-            >
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                字段：{t.fields.map((f) => f.title).join('、')}
-                {t.testable ? '；支持连通性测试' : ''}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {typeGroups.map(([cat, ts]) => (
+            <Fragment key={cat}>
+              <Typography.Text type="secondary" strong style={{ fontSize: 12 }}>
+                {CATEGORY_LABEL[cat] ?? cat}（{ts.length}）
               </Typography.Text>
-            </Card>
+              {ts.map((t) => (
+                <Card
+                  key={t.name}
+                  size="small"
+                  hoverable
+                  onClick={() => {
+                    setPickOpen(false);
+                    setFormType(t);
+                    setEditing(undefined);
+                  }}
+                  title={
+                    <Space size={6}>
+                      <b>{t.title}</b>
+                      <Tag color="blue">{t.name}</Tag>
+                      <MaturityTag maturity={t.maturity} />
+                    </Space>
+                  }
+                >
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    字段：{t.fields.map((f) => f.title).join('、')}
+                    {t.testable ? '；支持连通性测试' : ''}
+                  </Typography.Text>
+                </Card>
+              ))}
+            </Fragment>
           ))}
-        </Space>
+        </div>
       </Modal>
 
       {formType && (

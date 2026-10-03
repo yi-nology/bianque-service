@@ -33,14 +33,11 @@ type TypeName struct {
 	Name     string `yaml:"name"`
 	Title    string `yaml:"title"`
 	Maturity string `yaml:"maturity"` // 对齐领域包词表：experimental|stable|frozen|deprecated
-	Category string `yaml:"category"` // 配置中心分组：credential(凭据)|connection(连接)|service(服务)；缺省 connection
+	Category string `yaml:"category"` // 领域分组（控制台配置中心）：hosts|kubernetes|observability|knowledge|collab|itsm|storage；缺省空=未分组
 }
 
-// Category 分组（缺省 connection）。
+// Category 分组（缺省空=未分组，控制台归入「其他」）。
 func (t *CredentialType) Category() string {
-	if t.Metadata.Category == "" {
-		return "connection"
-	}
 	return t.Metadata.Category
 }
 

@@ -47,8 +47,10 @@ func TestBuiltinTypes(t *testing.T) {
 	} else if !ds.Testable() {
 		t.Fatal("datasources 应 testable（prometheus http 探针）")
 	}
-	if reg.List()[0].Category() == "" {
-		t.Fatal("category 缺省应归 connection")
+	for _, ct := range reg.List() { // 领域分组契约：内建类型必须显式声明 category（hosts/kubernetes/…），空=未分组只留给包类型
+		if ct.Category() == "" {
+			t.Fatalf("内建类型 %s 缺 category 领域分组", ct.Metadata.Name)
+		}
 	}
 }
 

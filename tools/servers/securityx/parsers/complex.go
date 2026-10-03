@@ -24,7 +24,7 @@ var statFields = [...]string{
 // 9 列 → 尾部键整个缺席（dict 推导 min(len(parts), 9) 语义，KV 省键对齐）。
 func ParseStatLines(output string) []*KV {
 	rows := []*KV{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -77,7 +77,7 @@ func lsTypeName(perms string) string {
 // rstrip('/') 后的 basePath + "/" + name（尾斜杠去全部，"/" → "/name"）。
 func ParseLSLong(output, basePath string, skipDots bool) []*KV {
 	entries := []*KV{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		parts := pySplitN(line, 8)
 		if len(parts) < 9 || !strings.Contains("d-lbcps", firstRune(parts[0])) {
 			continue
@@ -128,7 +128,7 @@ type FindPrintfRow struct {
 // split(None, 4) → 5 列，尾列 path 含空格整体保留；不足 5 列跳过。
 func ParseFindPrintf(output string) []FindPrintfRow {
 	rows := []FindPrintfRow{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		parts := pySplitN(line, 4)
 		if len(parts) < 5 {
 			continue
@@ -157,7 +157,7 @@ type FindLSEntry struct {
 // （月日时）拼接。
 func ParseFindLS(output string) []FindLSEntry {
 	entries := []FindLSEntry{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		parts := pySplitN(line, 10)
 		if len(parts) < 11 {
 			continue
@@ -259,7 +259,7 @@ func ParseGrepContext(output string, maxMatches int) []GrepMatch {
 	results := []GrepMatch{}
 	for _, group := range grepGroupSepRe.Split(output, -1) {
 		var parsed []grepLine
-		for _, line := range splitLines(group) {
+		for _, line := range SplitLines(group) {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}

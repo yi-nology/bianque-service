@@ -56,7 +56,7 @@ func parsedT[T any](res RunResult, fn func(string) T, def T) T {
 // splitList str.splitlines() 等价且恒非 nil（JSON [] 而非 null；securityx
 // 的 splitLines 空串返 nil，此处归一）。
 func splitList(s string) []string {
-	out := splitLines(s)
+	out := parsers.SplitLines(s)
 	if out == nil {
 		return []string{}
 	}

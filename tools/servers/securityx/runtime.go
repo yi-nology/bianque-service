@@ -28,6 +28,8 @@ import (
 	"syscall"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/tools/servers/securityx/parsers"
+
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
@@ -177,7 +179,7 @@ func runRemote(host string, argv []string, timeout int, payload RunResult) RunRe
 // 既知差异：Python lines[-max:] 在 max=0 时因 -0==0 返回全部行，Go 侧按自然
 // 切片返回空。
 func BoundLines(out string, max int, tail bool) (string, int, bool) {
-	lines := splitLines(out)
+	lines := parsers.SplitLines(out)
 	if len(lines) <= max {
 		return out, len(lines), false
 	}
@@ -186,19 +188,6 @@ func BoundLines(out string, max int, tail bool) (string, int, bool) {
 		kept = lines[len(lines)-max:]
 	}
 	return strings.Join(kept, "\n"), len(lines), true
-}
-
-// splitLines str.splitlines 子集（\n 切分；空串 → 0 行；尾随 \n 不产生空末行
-// ——"a\nb\n" 为 2 行，Go Split 会得 3）。
-func splitLines(s string) []string {
-	if s == "" {
-		return nil
-	}
-	lines := strings.Split(s, "\n")
-	if strings.HasSuffix(s, "\n") {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
 }
 
 // ---- 探针缓存 ----

@@ -8,7 +8,7 @@ import "strings"
 // 行键序 = fields 顺序（动态键 → KV）。
 func ParsePS(output string, fields []string) []*KV {
 	rows := []*KV{}
-	lines := splitLines(output)
+	lines := SplitLines(output)
 	if len(lines) > 1 { // splitlines()[1:]：空/仅表头 → 0 行
 		lines = lines[1:]
 	} else {

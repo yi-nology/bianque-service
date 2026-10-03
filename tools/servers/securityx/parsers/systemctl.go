@@ -15,7 +15,7 @@ type SystemctlUnitRow struct {
 // 前 4 列 + 第 5 列整段描述；不足 4 列跳过，恰 4 列描述为空串。
 func ParseSystemctlList(output string) []SystemctlUnitRow {
 	rows := []SystemctlUnitRow{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		s := strings.TrimSpace(line)
 		if s == "" ||
 			strings.HasPrefix(s, "UNIT") ||
@@ -47,7 +47,7 @@ type SystemctlFileRow struct {
 // split(None, 2) → unit/state/preset；不足 2 列跳过，恰 2 列 preset 为空串。
 func ParseSystemctlFiles(output string) []SystemctlFileRow {
 	rows := []SystemctlFileRow{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		s := strings.TrimSpace(line)
 		if s == "" || strings.HasPrefix(s, "UNIT") || strings.Contains(s, "unit files listed") {
 			continue
@@ -80,7 +80,7 @@ var statusPrefixes = [...]struct{ prefix, key string }{
 // 空 KV（JSON {}）。前缀必含冒号故 SplitN 第二元素恒存在。
 func ParseSystemctlStatus(output string) *KV {
 	info := NewKV()
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		s := strings.TrimSpace(line)
 		if strings.HasPrefix(s, "●") {
 			info.Set("unit_line", strings.TrimSpace(strings.TrimLeft(s, "●")))

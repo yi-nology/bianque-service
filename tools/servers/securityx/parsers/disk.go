@@ -20,7 +20,7 @@ type DFRow struct {
 // 保留）；不足 6 列的行跳过。
 func ParseDF(output string) []DFRow {
 	rows := []DFRow{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "Filesystem") {
 			continue
 		}
@@ -41,7 +41,7 @@ var lsblkKVRe = regexp.MustCompile(`(\w+)="((?:[^"\\]|\\.)*)"`)
 // 键值（键序 = 行内出现序，重复键原位覆盖，动态键 → KV）；空行与无键值行跳过。
 func ParseLSBLK(output string) []*KV {
 	rows := []*KV{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -83,7 +83,7 @@ type MountEntry struct {
 // （如 macOS 无 type 段）→ {"raw": strip 后原行}。
 func ParseMount(output string) []any {
 	rows := []any{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		s := strings.TrimSpace(line)
 		if s == "" {
 			continue

@@ -32,7 +32,7 @@ func ParseUname(output string) UnameInfo {
 // （"Empty:" → ""）；重复键原位覆盖。
 func ParseKVPairs(output string) *KV {
 	d := NewKV()
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		i := strings.Index(line, ":")
 		if i < 0 {
 			continue
@@ -63,7 +63,7 @@ type FreeInfo struct {
 // 为 mem/swap 的行，数值列按 keys 元组位置对齐并以 min(列数, 6) 截断。
 func ParseFree(output string) *FreeInfo {
 	info := &FreeInfo{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		parts := strings.Fields(line)
 		if len(parts) == 0 {
 			continue

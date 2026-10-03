@@ -75,7 +75,7 @@ func ParseSSLine(line string) *SocketConn {
 // ^ 锚、结果一致）；不可解析行静默跳过。
 func ParseSS(output string) []SocketConn {
 	entries := []SocketConn{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "Netid") {
 			continue
 		}
@@ -97,7 +97,7 @@ type IPAddressRow struct {
 // 跳过；addresses 可为空列表（JSON []）。
 func ParseIPBrAddr(output string) []IPAddressRow {
 	rows := []IPAddressRow{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		parts := strings.Fields(line)
 		if len(parts) < 2 {
 			continue

@@ -79,7 +79,7 @@ func ParseLogLines(output, source, logType, keyword string) []any {
 		kw = strings.ToLower(keyword)
 	}
 	entries := []any{}
-	for _, line := range splitLines(output) {
+	for _, line := range SplitLines(output) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

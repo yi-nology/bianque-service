@@ -28,9 +28,9 @@ type RawEntry struct {
 	Raw string `json:"raw"`
 }
 
-// splitLines str.splitlines 子集（\n 切分；空串 → 0 行；尾随 \n 不产生空末行
-// ——与 securityx.splitLines 同款语义）。
-func splitLines(s string) []string {
+// SplitLines str.splitlines 子集（\n 切分；空串 → 0 行；尾随 \n 不产生空末行）。
+// 导出单源：securityx 根包此前的同款私有副本已收敛至此（2026-10-03 复用批）。
+func SplitLines(s string) []string {
 	if s == "" {
 		return nil
 	}

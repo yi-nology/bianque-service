@@ -207,7 +207,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context, creator string) (*Overview,
 	} else {
 		s.degrade(&out.Assets, "credentials")
 	}
-	if rows, err := s.automations.List(ctx); err == nil {
+	if rows, err := s.automations.List(ctx, Viewer{Role: bianqueauth.RoleAdmin}); err == nil { // 平台资产计数与同卡其余项同口径（全量 admin 视角；批次一百零六 List 接 Viewer）
 		for _, a := range rows {
 			if a.Enabled {
 				out.Assets.AutomationsActive++

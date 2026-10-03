@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listCredentials } from '../../api/credentials';
 import { listChains } from '../../api/chains';
+import { listTeams, myTeams } from '../../api/teams';
+import { useAuthStore } from '../../store/authStore';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import type { AutomationView } from '../../types/api';
 import { errMsg } from '../../api/client';
@@ -46,6 +48,7 @@ interface FormValues {
   overlap: string;
   max_runs?: number;
   policy_mode?: string;
+  team_id?: string;
 }
 
 export function AutomationFormDrawer({
@@ -70,6 +73,9 @@ export function AutomationFormDrawer({
   // 诊断链候选（entry=chain 派发面，spec 2026-09-18-chain-v2-workflow 三入口补 UI）：
   // 链 slug 走 expert_slug 字段（服务端 ValidateExpertSlug 对链 slug 有白名单例外）。
   const [chainOptions, setChainOptions] = useState<{ label: string; value: string }[]>([]);
+  // 团队作用域（批次一百零六）：admin 可留空=全局；成员须挂本队（产出会话落团）。
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
+  const [teamOptions, setTeamOptions] = useState<{ label: string; value: string }[]>([]);
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
   const entryType = Form.useWatch('entry', form);
@@ -99,6 +105,7 @@ export function AutomationFormDrawer({
       overlap: editing?.overlap ?? 'skip',
       max_runs: editing?.max_runs ?? 0,
       policy_mode: editing?.policy_mode ?? 'confirm',
+      team_id: editing?.team_id ?? undefined,
     });
     fetchPreview(editing?.cron_expr ?? draft?.cron_hint ?? '0 9 * * *');
     // K8s 集群候选 = 启用中的 kubeconfig 凭证（配置页维护；服务端创建/更新时二次校验）
@@ -121,6 +128,16 @@ export function AutomationFormDrawer({
         ),
       )
       .catch(() => setChainOptions([]));
+    // 团队候选按角色分源：admin=全量名册（可建全局）；成员=本队（必挂）
+    if (isAdmin) {
+      void listTeams()
+        .then((r) => setTeamOptions((r.items ?? []).map((t) => ({ label: t.name ? `${t.name}（${t.slug}）` : t.slug, value: t.slug }))))
+        .catch(() => setTeamOptions([]));
+    } else {
+      void myTeams()
+        .then((r) => setTeamOptions((r.slugs ?? []).map((slug) => ({ label: slug, value: slug }))))
+        .catch(() => setTeamOptions([]));
+    }
   }, [open, editing, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (v: FormValues) => {
@@ -138,6 +155,7 @@ export function AutomationFormDrawer({
       overlap: v.overlap,
       max_runs: v.max_runs ?? 0,
       policy_mode: v.policy_mode || undefined,
+      team_id: v.team_id || undefined,
     };
     const req = editing
       ? autoApi.updateAutomation(editing.id, spec).then(() => message.success('已更新'))
@@ -237,6 +255,22 @@ export function AutomationFormDrawer({
             ]}
             // 换入口清执行者：专家 slug 与链 slug 同字段不同族，跨族残留会被服务端拒绝
             onChange={() => form.setFieldValue('expert_slug', undefined)}
+          />
+        </Form.Item>
+        <Form.Item
+          name="team_id"
+          label="所属团队"
+          rules={isAdmin ? [] : [{ required: true, message: '成员建规则须挂本队' }]}
+          extra={
+            isAdmin
+              ? '留空=全局规则（仅管理员可管）；挂团队后成员可管理本队规则，到点产出的会话归属该团队'
+              : '成员建规则须挂本队：到点产出的会话归属该团队（本队成员可见）'
+          }
+        >
+          <Select
+            allowClear={isAdmin}
+            placeholder={isAdmin ? '留空=全局规则' : '选择本队（必选）'}
+            options={teamOptions}
           />
         </Form.Item>
         <Form.Item name="target_kind" label="诊断目标">

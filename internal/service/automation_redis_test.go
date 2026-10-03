@@ -106,7 +106,7 @@ func TestClusterSingleFirePerBeat(t *testing.T) {
 	a, err := f.svcs[0].Create(ctx, &model.Automation{
 		Title: "集群巡检", TriggerType: "cron", CronExpr: "@every 1s",
 		Entry: "patrol", Input: "集群模式巡检", OverlapPolicy: "parallel", // 不做重叠限制，考验纯幂等
-	}, "alice")
+	}, adminViewerOf())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestClusterDuplicateSendIdempotent(t *testing.T) {
 	a, err := f.svcs[0].Create(context.Background(), &model.Automation{
 		Title: "幂等预约", TriggerType: "cron", CronExpr: "0 9 * * *",
 		Entry: "patrol", Input: "x",
-	}, "alice")
+	}, adminViewerOf())
 	if err != nil {
 		t.Fatal(err)
 	}

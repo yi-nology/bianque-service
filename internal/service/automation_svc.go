@@ -28,6 +28,9 @@ type AutomationSvc struct {
 	sessions *SessionSvc
 	notifier *Notifier
 	log      scheduler.Logger
+	// teams 团队域（批次一百零六入口平面团队化延伸；SetTeams 注入，可 nil=退化
+	// global 语义——与 credential/im 同款降级）。
+	teams *TeamSvc
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；测试注入假实现断言触发参数）。
 	// creator 参数：自动化触发会话的身份标识（"automation:<id>"，提审分离链路起点）。
@@ -74,6 +77,9 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 
 // SetValidateExpert 注入绑定专家校验缝（测试用）。
 func (s *AutomationSvc) SetValidateExpert(fn func(string) error) { s.validateExpert = fn }
+
+// SetTeams 注入团队域（批次一百零六；组合根装配）。
+func (s *AutomationSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // SetBackend 注入定时任务后端（Run 阻塞消费；注入前创建的规则由 ArmAll/扫描兜底补挂）。
 func (s *AutomationSvc) SetBackend(b automationQueue) { s.backend = b }
@@ -123,7 +129,15 @@ func (s *AutomationSvc) emitAudit(ctx context.Context, typ string, a *model.Auto
 // ─── 校验与表达式 ───
 
 // Create 新建规则：校验 → 配额 → 落库 → 计算并预约首拍 → 审计。
-func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operator string) (*model.Automation, error) {
+func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, v Viewer) (*model.Automation, error) {
+	// 团队作用域守卫（批次一百零六，入口平面同款）：admin 任意含全局；成员须挂本队。
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !entryTeamWriteAllowed(v, a.TeamID, mine) {
+		return nil, errors.NewForbiddenError("全局规则仅管理员可建；团队规则须挂本队")
+	}
+	if err := entryTeamClaimable(ctx, s.db, s.teams, v, a.TeamID, mine); err != nil {
+		return nil, err
+	}
 	if err := normalizeSpec(a, true); err != nil {
 		return nil, err
 	}
@@ -150,7 +164,7 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operato
 	a.ID = newAutomationID()
 	a.Enabled = true
 	a.Status = "active"
-	a.CreatedBy = operator
+	a.CreatedBy = v.Identity
 	if err := repo.CreateAutomation(ctx, s.db, a); err != nil {
 		return nil, err
 	}
@@ -161,15 +175,26 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, operato
 		_, _ = repo.DeleteAutomation(ctx, s.db, a.ID)
 		return nil, fmt.Errorf("首拍预约失败，规则未创建（可重试）: %w", err)
 	}
-	s.emitAudit(ctx, eventbus.EventAutomationCreated, a, map[string]any{"operator": operator})
+	s.emitAudit(ctx, eventbus.EventAutomationCreated, a, map[string]any{"operator": v.Identity})
 	return a, nil
 }
 
 // Update 更新规则：触发面变更才重算锚点/复活完结态（旧锚点在途任务由 HandleFire 锚点校验丢弃）；普通编辑不动排期。
-func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automation, operator string) (*model.Automation, error) {
+// 批次一百零六接 Viewer：非 admin 仅本队规则；团队覆盖同 host 只覆盖不清空 MVP（改回全局=删除重建）。
+func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automation, v Viewer) (*model.Automation, error) {
 	a, err := repo.GetAutomation(ctx, s.db, id)
 	if err != nil {
 		return nil, err
+	}
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !entryTeamWriteAllowed(v, a.TeamID, mine) {
+		return nil, errors.NewForbiddenError("仅管理员或本队成员可改该规则")
+	}
+	if in.TeamID != "" {
+		if err := entryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+			return nil, err
+		}
+		a.TeamID = in.TeamID
 	}
 	// 触发面是否变化：决定锚点重算与 completed 复活——改标题/输入等不动排期，
 	// 已完结（一次性已触发 / max_runs 达标）的规则不被一次普通编辑意外复活重触发。
@@ -257,12 +282,20 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	if triggerChanged && a.Enabled && a.NextRunAt != nil {
 		s.armTask(a.ID, *a.NextRunAt) // 停用中的规则不挂任务（启用时 SetEnabled 会重挂）
 	}
-	s.emitAudit(ctx, eventbus.EventAutomationUpdated, a, map[string]any{"operator": operator})
+	s.emitAudit(ctx, eventbus.EventAutomationUpdated, a, map[string]any{"operator": v.Identity})
 	return a, nil
 }
 
 // SetEnabled 启停：只改开关，已挂任务到点自愈丢弃（不续约），恢复启用由 ArmAll/扫描兜底重挂。
-func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool, operator string) (*model.Automation, error) {
+// 批次一百零六：非 admin 仅本队规则。
+func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool, v Viewer) (*model.Automation, error) {
+	a, err := repo.GetAutomation(ctx, s.db, id)
+	if err != nil {
+		return nil, err
+	}
+	if !entryTeamWriteAllowed(v, a.TeamID, mineTeamsOf(ctx, s.teams, v)) {
+		return nil, errors.NewForbiddenError("仅管理员或本队成员可启停该规则")
+	}
 	ok, err := repo.SetAutomationEnabled(ctx, s.db, id, enabled)
 	if err != nil {
 		return nil, err
@@ -270,7 +303,7 @@ func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool,
 	if !ok {
 		return nil, errors.NewNotFoundError(fmt.Sprintf("自动化不存在: %s", id))
 	}
-	a, err := repo.GetAutomation(ctx, s.db, id)
+	a, err = repo.GetAutomation(ctx, s.db, id)
 	if err != nil {
 		return nil, err
 	}
@@ -282,12 +315,20 @@ func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool,
 			return a, fmt.Errorf("已启用但排期预约失败，请稍后重试: %w", err)
 		}
 	}
-	s.emitAudit(ctx, eventbus.EventAutomationToggled, a, map[string]any{"operator": operator, "enabled": enabled})
+	s.emitAudit(ctx, eventbus.EventAutomationToggled, a, map[string]any{"operator": v.Identity, "enabled": enabled})
 	return a, nil
 }
 
 // Delete 硬删规则（run 历史保留）；已挂任务到点发现规则缺失即丢弃（spec §4.2 自愈）。
-func (s *AutomationSvc) Delete(ctx context.Context, id, operator string) error {
+// 批次一百零六：非 admin 仅本队规则。
+func (s *AutomationSvc) Delete(ctx context.Context, id string, v Viewer) error {
+	a, err := repo.GetAutomation(ctx, s.db, id)
+	if err != nil {
+		return err
+	}
+	if !entryTeamWriteAllowed(v, a.TeamID, mineTeamsOf(ctx, s.teams, v)) {
+		return errors.NewForbiddenError("仅管理员或本队成员可删该规则")
+	}
 	ok, err := repo.DeleteAutomation(ctx, s.db, id)
 	if err != nil {
 		return err
@@ -295,27 +336,59 @@ func (s *AutomationSvc) Delete(ctx context.Context, id, operator string) error {
 	if !ok {
 		return errors.NewNotFoundError(fmt.Sprintf("自动化不存在: %s", id))
 	}
-	s.emitAudit(ctx, eventbus.EventAutomationDeleted, &model.Automation{ID: id}, map[string]any{"operator": operator})
+	s.emitAudit(ctx, eventbus.EventAutomationDeleted, &model.Automation{ID: id, TeamID: a.TeamID}, map[string]any{"operator": v.Identity})
 	return nil
 }
 
-// List 全量规则（新建在前）。
-func (s *AutomationSvc) List(ctx context.Context) ([]model.Automation, error) {
-	return repo.ListAutomations(ctx, s.db)
+// List 全量规则（新建在前）。批次一百零六接 Viewer 过滤：admin 全量；成员=全局+本队。
+func (s *AutomationSvc) List(ctx context.Context, v Viewer) ([]model.Automation, error) {
+	rows, err := repo.ListAutomations(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if v.Admin() {
+		return rows, nil
+	}
+	mine := mineTeamsOf(ctx, s.teams, v)
+	out := make([]model.Automation, 0, len(rows))
+	for _, r := range rows {
+		if r.TeamID == "" || mine[r.TeamID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // Runs 运行历史分页（规则删除后仍可查——历史独立保留，spec「删除=硬删规则、历史留追溯」）。
-func (s *AutomationSvc) Runs(ctx context.Context, automationID string, limit, offset int) ([]model.AutomationRun, error) {
+// 批次一百零六：不可见规则的运行历史一并守卫（admin 全量；成员=全局+本队规则的
+// history）；规则已硬删时无团队可守卫——放行查历史（删除后留痕可溯契约）。
+func (s *AutomationSvc) Runs(ctx context.Context, automationID string, limit, offset int, v Viewer) ([]model.AutomationRun, error) {
+	var row model.Automation
+	err := s.db.WithContext(ctx).Select("team_id").Where("id = ?", automationID).First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return repo.ListAutomationRuns(ctx, s.db, automationID, limit, offset)
+	}
+	if err != nil {
+		return nil, err
+	}
+	mine := mineTeamsOf(ctx, s.teams, v)
+	if !(v.Admin() || row.TeamID == "" || mine[row.TeamID]) {
+		return nil, errors.NewForbiddenError("仅管理员或本队成员可查该规则运行历史")
+	}
 	return repo.ListAutomationRuns(ctx, s.db, automationID, limit, offset)
 }
 
 // TriggerNow 立即执行：绕过排期直接建一拍会话（人工显式意图，不受重叠 skip 约束、
 // 不消耗 max_runs 配额、不动排期锚点）。run 的 fire_ts 取负时刻占位——与排期拍的锚点
-// 唯一空间分离，规避「手动触发恰逢同秒排期拍」的唯一键碰撞。
-func (s *AutomationSvc) TriggerNow(ctx context.Context, id, operator string) (*model.Session, error) {
+// 唯一空间分离，规避「手动触发恰逢同秒排期拍」的唯一键碰撞。批次一百零六：非 admin
+// 仅本队规则。
+func (s *AutomationSvc) TriggerNow(ctx context.Context, id string, v Viewer) (*model.Session, error) {
 	a, err := repo.GetAutomation(ctx, s.db, id)
 	if err != nil {
 		return nil, err
+	}
+	if !entryTeamWriteAllowed(v, a.TeamID, mineTeamsOf(ctx, s.teams, v)) {
+		return nil, errors.NewForbiddenError("仅管理员或本队成员可触发该规则")
 	}
 	manual := -time.Now().Unix()
 	run := &model.AutomationRun{AutomationID: a.ID, FireTS: manual, Status: model.AutomationRunCreated}
@@ -331,7 +404,7 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id, operator string) (*m
 		return nil, err
 	}
 	_ = repo.TouchAutomationLastRun(ctx, s.db, a.ID, sess.SessionID)
-	s.emitAudit(ctx, eventbus.EventAutomationTriggered, a, map[string]any{"operator": operator, "manual": true, "session_id": sess.SessionID})
+	s.emitAudit(ctx, eventbus.EventAutomationTriggered, a, map[string]any{"operator": v.Identity, "manual": true, "session_id": sess.SessionID})
 	metrics.ObserveAutomation("created")
 	return sess, nil
 }

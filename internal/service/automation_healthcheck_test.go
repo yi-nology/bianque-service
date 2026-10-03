@@ -22,7 +22,7 @@ func TestAutomationHealthcheckEntryAccepted(t *testing.T) {
 		TriggerType: "cron", CronExpr: "@every 30m",
 		Entry: "healthcheck", Input: "发布后健康验证：检查本轮发布目标机系统健康状态",
 		Host: "target-host-01", PolicyMode: "auto", OverlapPolicy: "skip", MaxRuns: 12,
-	}, "tester")
+	}, adminViewerOf())
 	if err != nil {
 		t.Fatalf("entry=healthcheck 应被自动化门禁接受: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestAutomationBogusEntryRejected(t *testing.T) {
 	_, err := f.svc.Create(context.Background(), &model.Automation{
 		ID: "auto-bad", Title: "坏入口规则", TriggerType: "cron", CronExpr: "@every 30m",
 		Entry: "upgrade", Input: "x",
-	}, "tester")
+	}, adminViewerOf())
 	if err == nil || !strings.Contains(err.Error(), "healthcheck") {
 		t.Fatalf("非法入口应拒绝且提示含 healthcheck: %v", err)
 	}

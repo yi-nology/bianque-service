@@ -11,6 +11,9 @@ import (
 	"git.enjoye.top/enjoydream/ekit/pkg/errors"
 	"gorm.io/gorm"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/glebarez/sqlite"
@@ -84,7 +87,7 @@ func autoSpec() *model.Automation {
 
 func (f *autoFixture) create(t *testing.T, a *model.Automation) *model.Automation {
 	t.Helper()
-	got, err := f.svc.Create(context.Background(), a, "alice")
+	got, err := f.svc.Create(context.Background(), a, adminViewerOf())
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -139,7 +142,7 @@ func TestAutomationCreateRejectsBadSpec(t *testing.T) {
 	for _, tc := range cases {
 		spec := autoSpec()
 		tc.mutate(spec)
-		if _, err := f.svc.Create(context.Background(), spec, "alice"); err == nil {
+		if _, err := f.svc.Create(context.Background(), spec, adminViewerOf()); err == nil {
 			t.Errorf("%s: 期望拒绝，实际通过", tc.name)
 		}
 	}
@@ -169,7 +172,7 @@ func TestAutomationQuota(t *testing.T) {
 	f.svc.SetMaxTotal(1)
 	f.create(t, autoSpec())
 	err := func() error {
-		_, e := f.svc.Create(context.Background(), autoSpec(), "alice")
+		_, e := f.svc.Create(context.Background(), autoSpec(), adminViewerOf())
 		return e
 	}()
 	if e, ok := errors.AsBizError(err); !ok || e.HTTPCode != 409 {
@@ -256,7 +259,7 @@ func TestAutomationDisabledSelfHeals(t *testing.T) {
 	f := newAutoFixture(t)
 	a := f.create(t, autoSpec())
 	// 场景 4（spec §10）：停用后已挂任务仍会到点投递 → 必须丢弃且不建会话不续约
-	if _, err := f.svc.SetEnabled(context.Background(), a.ID, false, "alice"); err != nil {
+	if _, err := f.svc.SetEnabled(context.Background(), a.ID, false, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	fireTS := f.sent[len(f.sent)-1].EndTime
@@ -413,7 +416,7 @@ func TestAutomationSweepDueFiresAndReArms(t *testing.T) {
 func TestAutomationTriggerNowManual(t *testing.T) {
 	f := newAutoFixture(t)
 	a := f.create(t, autoSpec())
-	sess, err := f.svc.TriggerNow(context.Background(), a.ID, "bob")
+	sess, err := f.svc.TriggerNow(context.Background(), a.ID, adminViewerOf())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +510,7 @@ func TestAutomationCompletedStaysCompletedOnPlainEdit(t *testing.T) {
 		t.Fatalf("前置：应已 completed: %s", fresh.Status)
 	}
 	n := len(f.sent)
-	upd, err := f.svc.Update(context.Background(), a.ID, &model.Automation{Input: "改一下输入"}, "alice")
+	upd, err := f.svc.Update(context.Background(), a.ID, &model.Automation{Input: "改一下输入"}, adminViewerOf())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +534,7 @@ func TestAutomationCompletedRevivesOnTriggerChange(t *testing.T) {
 	}
 	future := time.Now().Add(2 * time.Hour)
 	upd, err := f.svc.Update(context.Background(), a.ID,
-		&model.Automation{RunAt: ptrTime(future)}, "alice")
+		&model.Automation{RunAt: ptrTime(future)}, adminViewerOf())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +561,7 @@ func TestAutomationExpertSlug(t *testing.T) {
 	// 校验不过：创建被拒
 	bad := autoSpec()
 	bad.ExpertSlug = "specialists/gone"
-	if _, err := f.svc.Create(context.Background(), bad, "alice"); err == nil {
+	if _, err := f.svc.Create(context.Background(), bad, adminViewerOf()); err == nil {
 		t.Fatal("绑定校验失败应拒绝创建")
 	}
 	// 校验通过：创建落库 + 触发透传
@@ -609,7 +612,7 @@ func TestAutomationExpertSlugUpdatePersists(t *testing.T) {
 	spec.ExpertSlug = "specialists/security-assistant"
 	a := f.create(t, spec)
 	if _, err := f.svc.Update(context.Background(), a.ID,
-		&model.Automation{ExpertSlug: "specialists/memory-analysis"}, "alice"); err != nil {
+		&model.Automation{ExpertSlug: "specialists/memory-analysis"}, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
@@ -636,7 +639,7 @@ func TestAutomationPolicyModeUpdatePersists(t *testing.T) {
 	spec.PolicyMode = "full"
 	a := f.create(t, spec)
 	if _, err := f.svc.Update(context.Background(), a.ID,
-		&model.Automation{PolicyMode: "confirm"}, "alice"); err != nil {
+		&model.Automation{PolicyMode: "confirm"}, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
@@ -682,5 +685,96 @@ func TestAutomationRenewalSelfLockRescued(t *testing.T) {
 	}
 	if after.NextRunAt == nil || after.NextRunAt.Unix() <= stuckAnchor {
 		t.Fatalf("锚点应已前移: %v", after.NextRunAt)
+	}
+}
+
+// TestAutomationTeamScope 团队作用域（批次一百零六）：成员建管本队规则/全局仅 admin/
+// 读过滤/到点产出会话随入口落团（真实 SessionSvc 走生产 sessionCreator 闭包，同票
+// TestTicketSourceTeamScope 的 stamp 断言口径）。
+func TestAutomationTeamScope(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{},
+		&model.Session{}, &model.SessionInput{}, &model.SessionTarget{},
+		&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	admin := Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}
+	alice := Viewer{Identity: "alice", Role: bianqueauth.RoleUser}
+	teams := NewTeamSvc(db)
+	if _, err := teams.Create(ctx, "sre", "SRE", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLocalUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "sre", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	svc := NewAutomationSvc(db, nil, sessions, nil)
+	svc.SetTeams(teams)
+
+	spec := func(teamID string) *model.Automation {
+		return &model.Automation{Title: "每天巡检", TriggerType: "cron", CronExpr: "0 9 * * *",
+			Entry: "query", Input: "例行巡检探针", OverlapPolicy: "skip", TeamID: teamID}
+	}
+	// 成员建全局规则：拒；挂他队：拒；团队不存在：拒
+	if _, err := svc.Create(ctx, spec(""), alice); err == nil {
+		t.Fatal("成员建全局规则应拒")
+	}
+	if _, err := svc.Create(ctx, spec("dev"), alice); err == nil {
+		t.Fatal("成员挂他队应拒")
+	}
+	if _, err := svc.Create(ctx, spec("nope"), alice); err == nil {
+		t.Fatal("团队不存在应拒")
+	}
+	// 成员建本队规则：过；admin 建全局规则对照
+	teamRule, err := svc.Create(ctx, spec("sre"), alice)
+	if err != nil {
+		t.Fatalf("成员建本队规则: %v", err)
+	}
+	glbRule, err := svc.Create(ctx, spec(""), admin)
+	if err != nil {
+		t.Fatalf("admin 建全局规则: %v", err)
+	}
+	// 读过滤：admin 全量；成员=全局+本队
+	got, err := svc.List(ctx, alice)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("成员应见全局+本队两规则: %+v %v", got, err)
+	}
+	got, _ = svc.List(ctx, admin)
+	if len(got) != 2 {
+		t.Fatalf("admin 应见两规则: %+v", got)
+	}
+	// 写守卫：alice 改/删 admin 全局规则 403
+	if _, err := svc.SetEnabled(ctx, glbRule.ID, false, alice); err == nil {
+		t.Fatal("成员启停全局规则应拒")
+	}
+	if err := svc.Delete(ctx, glbRule.ID, alice); err == nil {
+		t.Fatal("成员删全局规则应拒")
+	}
+	// 到点产出会话随入口落团：TriggerNow 本队规则 → 会话 team_id=sre；全局规则 → 空
+	sess, err := svc.TriggerNow(ctx, teamRule.ID, alice)
+	if err != nil {
+		t.Fatalf("成员触发本队规则: %v", err)
+	}
+	row, err := repo.GetSession(ctx, db, sess.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.TeamID != "sre" {
+		t.Fatalf("产出会话应落团队 sre: %q", row.TeamID)
+	}
+	sess2, err := svc.TriggerNow(ctx, glbRule.ID, admin)
+	if err != nil {
+		t.Fatalf("admin 触发全局规则: %v", err)
+	}
+	row2, _ := repo.GetSession(ctx, db, sess2.SessionID)
+	if row2.TeamID != "" {
+		t.Fatalf("全局规则产出会话不挂团: %q", row2.TeamID)
 	}
 }

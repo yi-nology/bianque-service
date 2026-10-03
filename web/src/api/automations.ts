@@ -23,6 +23,7 @@ export interface AutomationSpec {
   overlap?: string;
   max_runs?: number;
   policy_mode?: string; // 到点会话执行策略模式（confirm|auto|plan|full）；空=服务端缺省档
+  team_id?: string; // 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
 }
 
 export function listAutomations(): Promise<ListAutomationsResult> {

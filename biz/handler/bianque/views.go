@@ -216,6 +216,7 @@ func toAutomationView(a *model.Automation) *automation.AutomationView {
 		LastSessionID: a.LastSessionID, CreatedBy: a.CreatedBy,
 		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
 		ExpertSlug: a.ExpertSlug, PolicyMode: a.PolicyMode, Cluster: a.Cluster,
+		TeamID: a.TeamID,
 	}
 }
 

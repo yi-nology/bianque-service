@@ -503,6 +503,7 @@ export interface AutomationView {
   expert_slug?: string; // 绑定执行专家；空=自动路由
   policy_mode?: PolicyMode; // 到点会话执行策略模式；空=confirm
   cluster?: string; // K8s 集群目标（=kubeconfig 凭证名）；空=主机目标
+  team_id?: string; // 团队作用域（批次一百零六；空=全局仅 admin 管理）
 }
 
 export interface ListAutomationsResult {

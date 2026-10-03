@@ -14,6 +14,7 @@ struct AutomationSpecReq {
     10: string expert_slug   (api.json="expert_slug")     // 绑定执行专家；空=按 entry 自动路由
     11: optional string policy_mode (api.json="policy_mode") // 到点会话执行策略模式 confirm|auto|plan|full；空=conf 缺省档
     12: string cluster       (api.json="cluster")         // K8s 集群目标（=kubeconfig 凭证名）；非空时 host 置空（二态互斥）；须为启用中的凭证
+    13: string team_id        (api.json="team_id")         // 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
 }
 
 struct UpdateAutomationReq {
@@ -30,6 +31,7 @@ struct UpdateAutomationReq {
     11: string expert_slug   (api.json="expert_slug")     // 覆盖绑定专家；空=不改（同 host 只覆盖不清空）
     12: optional string policy_mode (api.json="policy_mode") // 覆盖执行策略模式 confirm|auto|plan|full；空=不改
     13: string cluster       (api.json="cluster")         // 覆盖集群目标；空=不改（同 host 只覆盖不清空）；须为启用中的凭证
+    14: string team_id        (api.json="team_id")         // 覆盖团队作用域；空=不改（同 host 只覆盖不清空 MVP）
 }
 
 struct AutomationIDReq {
@@ -74,6 +76,7 @@ struct AutomationView {
     20: string expert_slug   (api.json="expert_slug")     // 绑定执行专家；空=自动路由
     21: string policy_mode   (api.json="policy_mode")     // 执行策略模式；空=confirm
     22: string cluster       (api.json="cluster")         // K8s 集群目标（=kubeconfig 凭证名）；空=主机目标
+    23: string team_id        (api.json="team_id")         // 团队作用域（批次一百零六；空=全局）
 }
 
 struct ListAutomationsView {

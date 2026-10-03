@@ -3,6 +3,28 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百零六 · 自动化/巡检 cron 同平面团队化
+
+### Added
+- **规则挂团队**（批次一百零四入口平面团队化延伸，同款 stamp 缝）：`bq_automation`
+  加可选 `team_id`（空=全局仅 admin；非空=成员可管本队规则，巡检 cron 属此平面）；
+  `fireSession` 产出会话后置 stamp `bq_session.team_id`——建会话瞬间落库，失败
+  warnf 不炸触发（复用 repo.SetSessionTeamID，不扩 sessionCreator 缝签名）。
+- **守卫/过滤全接入**：create/update/enabled/delete/trigger 六写端点撤 requireAdmin
+  改 service 层 Viewer 裁决（entryTeamWriteAllowed/entryTeamClaimable 单源）；List
+  接 Viewer 过滤（admin 全量/成员=全局+本队）+ requireLogin 读面收口；Runs 运行
+  历史按规则团队一并守卫；overview 资产计数显式 admin 视角。
+- **控制台**：自动化表单抽屉团队下拉（admin 留空=全局/成员本队必选，角色分源拉
+  名册），规则行团队/全局标签；`api/automations.ts`+types 扩展。
+- **测试**：`TestAutomationTeamScope`（成员建管本队/三向拒/读过滤/TriggerNow 产出
+  落团 stamp——真实 SessionSvc 走生产 sessionCreator 闭包）；e2e A94c 断言块
+  （守卫 403 三向/读过滤/巡检产出会话落团 sqlite 验/删本队）。
+
+### Notes
+- Update 语义沿用自动化 MVP「只覆盖不清空」：team_id 空不改，改回全局=删除重建。
+- 告警 webhook 建会话不入本批（用户圈定自动化/巡检 cron；告警源无团队归属语义，
+  待告警路由挂团队后另批）。
+
 ## [Phase④] - 2026-10-03 · 批次一百零五 · 侧栏信息架构（会话常驻+导航三段分组+设置 Tab 分层）
 
 ### Changed

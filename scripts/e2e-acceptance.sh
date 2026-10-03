@@ -2089,7 +2089,38 @@ A94B_TLIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/a
 echo "${A94B_TLIST}" | grep -q '"slug":"a94-sre-src"' && pass "A94b 成员见本队源" || fail "A94b 成员源列表缺"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/ticket-sources/a94-sre-src/delete" -d '{"slug":"a94-sre-src"}')" = "200" ] \
   && pass "A94b 成员删本队源" || fail "A94b 成员删源失败"
-# 收尾：本段通道/源清场（独立实例即删，防污染后续无——实例随段尾销毁，无需清理）
+
+# ── A94c 自动化/巡检 cron 同平面团队化（批次一百零六）：守卫/读过滤/产出落团 stamp ──
+# 产出落团断言走 sqlite（auth 实例无 mock LLM，会话不收敛不影响 team_id 即建即落）。
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/create" -d '{"title":"a94 全局探针","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"query","input":"探针"}')" = "403" ] \
+  && pass "A94c 成员建全局规则 403" || fail "A94c 成员建全局规则应拒"
+A94C_TEAM=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/create" \
+  -d '{"title":"a94 本队巡检","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"query","input":"本队巡检探针","team_id":"e2e-team-a"}')
+A94C_TID=$(echo "${A94C_TEAM}" | jget "data.automation.id")
+[ -n "${A94C_TID}" ] && pass "A94c 成员建本队规则" || fail "A94c 成员建本队规则失败: ${A94C_TEAM}"
+A94C_GLB=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/create" \
+  -d '{"title":"a94 全局巡检","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"query","input":"全局巡检探针"}' | jget "data.automation.id")
+[ -n "${A94C_GLB}" ] && pass "A94c admin 建全局规则" || fail "A94c admin 建全局规则失败"
+# 读过滤：成员列表含本队+全局，不含他队（再建一条 e2e-team-b 规则对照）
+curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/create" \
+  -d '{"title":"a94 b队巡检","trigger_type":"cron","cron_expr":"0 9 * * *","entry":"query","input":"b队探针","team_id":"e2e-team-b"}' > /dev/null
+A94C_ALIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/automations")
+echo "${A94C_ALIST}" | grep -q 'a94 本队巡检' && echo "${A94C_ALIST}" | grep -q 'a94 全局巡检' \
+  && pass "A94c 成员见全局+本队规则" || fail "A94c 成员规则列表缺"
+echo "${A94C_ALIST}" | grep -q 'a94 b队巡检' && fail "A94c 他队规则不应见" || pass "A94c 他队规则不可见"
+# 写守卫：成员启停/删除 admin 全局规则 403。（-d 转义 JSON 在 bash 3.2 的
+# [ "$(...)" ] 三层嵌套下会被劈成两个词——-d 只剩 "automation_id":"…"，实弹在案；
+# 引号拼接形态绕开。trigger 行同为 $() 但无 [ ] 包装故无恙。）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/enabled" -d '{"automation_id":"'"${A94C_GLB}"'","enabled":false}')" = "403" ] \
+  && pass "A94c 成员启停全局规则 403" || fail "A94c 成员启停全局规则应拒"
+# 产出落团：成员触发本队规则 → 会话行 team_id=e2e-team-a（stamp 即建即落，不等收敛）
+A94C_SESS=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/trigger" -d "{\"automation_id\":\"${A94C_TID}\"}" | jget "data.session_id")
+[ -n "${A94C_SESS}" ] && pass "A94c 成员触发本队规则" || fail "A94c 触发失败"
+A94C_STEAM=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_session WHERE session_id='${A94C_SESS}'")
+[ "${A94C_STEAM}" = "e2e-team-a" ] && pass "A94c 巡检产出会话落团队（stamp）" || fail "A94c 落团异常: ${A94C_STEAM}"
+# 清场：成员删本队规则
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/delete" -d "{\"automation_id\":\"${A94C_TID}\"}")" = "200" ] \
+  && pass "A94c 成员删本队规则" || fail "A94c 成员删本队规则失败"
 
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8972
 rm -rf "${ROOT}/data-e2e-8972"

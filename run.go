@@ -714,10 +714,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
 	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
 	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
-	// 团队域注入（批次一百零三入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
+	// 团队域注入（批次一百零四入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
 	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)
 	imSvc.SetTeams(teamsSvc)
 	ticketSrcSvc.SetTeams(teamsSvc)
+	// 自动化/巡检 cron 同平面团队化（批次一百零六）：规则挂团队+产出落团同款 stamp 缝。
+	autoSvc.SetTeams(teamsSvc)
 
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,

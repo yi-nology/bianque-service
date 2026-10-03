@@ -351,9 +351,13 @@ type Automation struct {
 	LastRunAt     *time.Time `json:"last_run_at"`
 	LastSessionID string     `gorm:"size:64" json:"last_session_id"`
 	PolicyMode    string     `gorm:"size:16" json:"policy_mode"` // 到点会话的执行策略模式（同 Session.PolicyMode）；空=confirm
-	CreatedBy     string     `gorm:"size:64" json:"created_by"`  // JWT sub
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// TeamID 团队作用域（批次一百零六，入口平面团队化延伸）：语义同 ImChannel/TicketSource
+	//——空=全局仅 admin 管理；非空=成员可管理本队规则（巡检 cron 属此平面），到点产出
+	// 会话随入口落团（成员只读可见）。只在创建/覆盖时设置（同 host 只覆盖不清空 MVP）。
+	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
+	CreatedBy string    `gorm:"size:64" json:"created_by"` // JWT sub
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (Automation) TableName() string { return "bq_automation" }

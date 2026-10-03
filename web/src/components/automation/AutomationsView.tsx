@@ -132,7 +132,18 @@ export function AutomationsView() {
         <Space size={6}>
           <Badge status={r.enabled ? (r.status === 'active' ? 'processing' : 'default') : 'warning'} />
           <Space size={4} direction="vertical" style={{ lineHeight: 1.2 }}>
-            <b style={{ fontSize: 13 }}>{r.title}</b>
+            <Space size={4}>
+              <b style={{ fontSize: 13 }}>{r.title}</b>
+              {r.team_id ? (
+                <Tooltip title="团队规则：本队成员可管理，到点产出的会话归属该团队">
+                  <Tag color="geekblue" style={{ fontSize: 11, lineHeight: '16px' }}>团队 {r.team_id}</Tag>
+                </Tooltip>
+              ) : (
+                <Tooltip title="全局规则：仅管理员可管理，产出的会话为全局机器会话">
+                  <Tag style={{ fontSize: 11, lineHeight: '16px' }}>全局</Tag>
+                </Tooltip>
+              )}
+            </Space>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
               {entryPlain(r.entry, '巡检')}
               {/* 集群目标如实显示，不冒认 localhost（与会话头/起点卡诚实化同原则） */}

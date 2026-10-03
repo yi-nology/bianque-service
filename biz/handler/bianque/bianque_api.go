@@ -998,10 +998,14 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
-// ListAutomations .
+// ListAutomations 规则名册（批次一百零六：requireLogin 读面收口 + Viewer 过滤——
+// admin 全量，成员=全局+本队）。
 // @router /api/v1/automations [GET]
 func ListAutomations(ctx context.Context, c *app.RequestContext) {
-	list, err := deps.Automations.List(ctx)
+	if !requireLogin(ctx, c) {
+		return
+	}
+	list, err := deps.Automations.List(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1009,12 +1013,10 @@ func ListAutomations(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &automation.ListAutomationsView{Automations: toAutomationViews(list)})
 }
 
-// CreateAutomation .
+// CreateAutomation 建规则（批次一百零六团队化：admin 建任意含全局，成员建本队——
+// 守卫在 service 层按 Viewer 裁决，巡检 cron 同平面）。
 // @router /api/v1/automations/create [POST]
 func CreateAutomation(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req automation.AutomationSpecReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1027,7 +1029,8 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
-	}, c.GetString(bianqueauth.OperatorContextKey))
+		TeamID: req.GetTeamID(),
+	}, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1035,12 +1038,9 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &automation.CreateAutomationView{Automation: toAutomationView(a)})
 }
 
-// UpdateAutomation .
+// UpdateAutomation 改规则（非 admin 限本队；团队覆盖同 host 只覆盖不清空）。
 // @router /api/v1/automations/update [POST]
 func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req automation.UpdateAutomationReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -1053,7 +1053,8 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
-	}, c.GetString(bianqueauth.OperatorContextKey))
+		TeamID: req.GetTeamID(),
+	}, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1061,17 +1062,14 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, toAutomationView(a))
 }
 
-// SetAutomationEnabled .
+// SetAutomationEnabled 启停（非 admin 限本队）。
 // @router /api/v1/automations/enabled [POST]
 func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req automation.SetAutomationEnabledReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, c.GetString(bianqueauth.OperatorContextKey))
+	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1079,34 +1077,28 @@ func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, toAutomationView(a))
 }
 
-// DeleteAutomation .
+// DeleteAutomation 删规则（非 admin 限本队）。
 // @router /api/v1/automations/delete [POST]
 func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req automation.AutomationIDReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.Automations.Delete(ctx, req.AutomationID, c.GetString(bianqueauth.OperatorContextKey)); err != nil {
+	if err := deps.Automations.Delete(ctx, req.AutomationID, entryViewerOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
-// TriggerAutomation .
+// TriggerAutomation 立即执行（非 admin 限本队；产出会话随规则落团）。
 // @router /api/v1/automations/trigger [POST]
 func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req automation.AutomationIDReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, c.GetString(bianqueauth.OperatorContextKey))
+	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1114,9 +1106,13 @@ func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &automation.TriggerAutomationView{SessionID: sess.SessionID, CaseID: sess.CaseID})
 }
 
-// ListAutomationRuns .
+// ListAutomationRuns 运行历史（批次一百零六：requireLogin + 按规则团队守卫——
+// 不可见规则的 history 一并拒）。
 // @router /api/v1/automations/runs [GET]
 func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
 	var req automation.AutomationRunsReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
@@ -1129,7 +1125,7 @@ func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
 	if req.Offset != nil {
 		offset = *req.Offset
 	}
-	runs, err := deps.Automations.Runs(ctx, req.AutomationID, int(limit), int(offset))
+	runs, err := deps.Automations.Runs(ctx, req.AutomationID, int(limit), int(offset), viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

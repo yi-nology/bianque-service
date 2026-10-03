@@ -335,5 +335,16 @@ func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*
 	// auto/full 的无人值守代批语义与会话链完全同一，自动化不提供任何绕过。
 	// creator=automation:<id>：自动化身份进提审分离链路（分离开启时代批走 system_policy
 	// 不受影响，人工 approve 与提审身份天然不同）。
-	return s.sessionCreator(ctx, a.Entry, a.Input, a.Host, a.Cluster, slug, a.PolicyMode, model.CreatorAutomation+a.ID) // cluster=K8s 集群目标（二态互斥，normalizeSpec 已清 host）
+	sess, err := s.sessionCreator(ctx, a.Entry, a.Input, a.Host, a.Cluster, slug, a.PolicyMode, model.CreatorAutomation+a.ID) // cluster=K8s 集群目标（二态互斥，normalizeSpec 已清 host）
+	if err != nil {
+		return nil, err
+	}
+	// 产出会话随入口落团（批次一百零六入口平面团队化延伸）：规则挂了团队即 stamp——
+	// best-effort，会话已建成功，stamp 失败不炸本轮触发。
+	if a.TeamID != "" {
+		if terr := repo.SetSessionTeamID(ctx, s.db, sess.SessionID, a.TeamID); terr != nil {
+			s.warnf("自动化 %s 产出会话 %s 落团队 %s 失败: %v", a.ID, sess.SessionID, a.TeamID, terr)
+		}
+	}
+	return sess, nil
 }

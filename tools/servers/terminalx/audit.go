@@ -17,11 +17,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/tools/auditlog"
 )
 
 // AuditOp 单条审计记录。
@@ -40,36 +39,11 @@ type AuditOp struct {
 // auditNow 审计时钟源，测试可注入。
 var auditNow = func() time.Time { return time.Now() }
 
-// auditDir 落盘目录：env AIOPS_AUDIT_DIR 覆盖；否则 <exe 目录>/logs；
-// exe 路径不可得回退相对 logs/。
-func auditDir() string {
-	if d := os.Getenv("AIOPS_AUDIT_DIR"); d != "" {
-		return d
-	}
-	if exe, err := os.Executable(); err == nil {
-		return filepath.Join(filepath.Dir(exe), "logs")
-	}
-	return "logs"
-}
-
-// Audit 追加一条审计记录到 <dir>/audit.log（JSONL）。写前 makedirs；IO 失败
-// 记日志不中断调用方业务。
+// Audit 追加一条审计记录到 <dir>/audit.log（JSONL）。落盘骨架单源
+// tools/auditlog（目录解析/建目录/追加写/失败不中断，2026-10-03 复用批——
+// askops 变更面审计同骨架）；行渲染留本包（Python 逐字节契约）。
 func Audit(op AuditOp) {
-	dir := auditDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("audit: mkdir %s: %v", dir, err)
-		return
-	}
-	path := filepath.Join(dir, "audit.log")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		log.Printf("audit: open %s: %v", path, err)
-		return
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.WriteString(auditLine(op) + "\n"); err != nil {
-		log.Printf("audit: write %s: %v", path, err)
-	}
+	auditlog.Append("audit", auditlog.Dir(), "audit.log", auditLine(op))
 }
 
 // auditLine 渲染一条记录（无尾换行），与 Python json.dumps(..., ensure_ascii=False)

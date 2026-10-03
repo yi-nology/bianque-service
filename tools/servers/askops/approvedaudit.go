@@ -10,10 +10,9 @@ package askops
 import (
 	"bytes"
 	"encoding/json"
-	"log"
-	"os"
-	"path/filepath"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/tools/auditlog"
 )
 
 // approvedAuditRecord 单条变更面审计记录。
@@ -26,31 +25,9 @@ type approvedAuditRecord struct {
 	Error      string   `json:"error"`     // 拒绝/失败原因；成功为空串
 }
 
-// approvedAuditDir 落盘目录：env AIOPS_AUDIT_DIR 覆盖；否则 <exe 目录>/logs。
-func approvedAuditDir() string {
-	if d := os.Getenv("AIOPS_AUDIT_DIR"); d != "" {
-		return d
-	}
-	if exe, err := os.Executable(); err == nil {
-		return filepath.Join(filepath.Dir(exe), "logs")
-	}
-	return "logs"
-}
-
-// auditApproved 追加一条变更面审计（IO 失败记日志不中断业务）。
+// auditApproved 追加一条变更面审计：落盘骨架单源 tools/auditlog（目录解析/建
+// 目录/追加写/失败不中断）；行渲染留本包（标准编码器，字段面向审批回联）。
 func auditApproved(host string, cmds []string, approvalID string, exitCode *int, errMsg string) {
-	dir := approvedAuditDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("approved-audit: mkdir %s: %v", dir, err)
-		return
-	}
-	path := filepath.Join(dir, "approved-audit.log")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		log.Printf("approved-audit: open %s: %v", path, err)
-		return
-	}
-	defer func() { _ = f.Close() }()
 	rec := approvedAuditRecord{
 		TS:   approvedNowFn().UTC().Format("2006-01-02T15:04:05Z07:00"),
 		Host: host, ApprovalID: approvalID, Commands: cmds,
@@ -60,7 +37,5 @@ func auditApproved(host string, cmds []string, approvalID string, exitCode *int,
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(rec)
-	if _, err := f.WriteString(strings.TrimSuffix(buf.String(), "\n") + "\n"); err != nil {
-		log.Printf("approved-audit: write %s: %v", path, err)
-	}
+	auditlog.Append("approved-audit", auditlog.Dir(), "approved-audit.log", strings.TrimSuffix(buf.String(), "\n"))
 }

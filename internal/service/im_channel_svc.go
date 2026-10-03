@@ -193,6 +193,10 @@ func (s *ImSvc) TestChannel(ctx context.Context, slug, operator string) (bool, s
 	if row.Kind == "dingtalk" {
 		perr = im.DingTalkProbe(fields["client_id"], fields["client_secret"])
 	}
+	if row.Kind == "wecom" {
+		perr = im.NewWecomChannel(row.Slug, fields["token"], fields["encoding_aes_key"],
+			fields["corp_id"], fields["corp_secret"], fields["agent_id"]).Probe()
+	}
 	detail := fmt.Sprintf("%.0fms", float64(time.Since(start).Microseconds())/1000)
 	if perr != nil {
 		detail = perr.Error()
@@ -263,6 +267,16 @@ func (s *ImSvc) DesiredSpecs(ctx context.Context) ([]im.ChannelSpec, error) {
 				}
 				return im.NewLarkChannel(r.Slug, appID, appSecret)
 			}
+		} else if r.Kind == "wecom" {
+			// 企微智能机器人回调通道（批次一百零一）：凭证五字段（回调 token/aes_key +
+			// 应用消息 corp_id/corp_secret/agent_id）。
+			token, aesKey, corpID, corpSecret, agentID, reason := s.decryptWecomFields(ctx, r.CredentialRef)
+			spec.NewChannel = func() im.Channel {
+				if reason != "" {
+					return im.NewFailedChannel(r.Slug, "wecom", reason)
+				}
+				return im.NewWecomChannel(r.Slug, token, aesKey, corpID, corpSecret, agentID)
+			}
 		} else if r.Kind == "dingtalk" {
 			// 钉钉 Stream 通道（批次九十九）：凭证双字段 client_id/client_secret 与
 			// lark 同构（decryptLarkFields 复用，仅键名不同）。
@@ -281,6 +295,22 @@ func (s *ImSvc) DesiredSpecs(ctx context.Context) ([]im.ChannelSpec, error) {
 		specs = append(specs, spec)
 	}
 	return specs, nil
+}
+
+// decryptWecomFields 企微凭证五字段解密（批次一百零一；闭包捕获同 decryptLarkFields）。
+func (s *ImSvc) decryptWecomFields(ctx context.Context, ref string) (token, aesKey, corpID, corpSecret, agentID, reason string) {
+	if ref == "" {
+		return "", "", "", "", "", "未绑定凭证（credential_ref 为空）"
+	}
+	cred, err := s.creds.Get(ctx, ref)
+	if err != nil {
+		return "", "", "", "", "", fmt.Sprintf("凭证实例 %q 不存在", ref)
+	}
+	fields, err := s.creds.DecryptFields(ctx, cred)
+	if err != nil {
+		return "", "", "", "", "", fmt.Sprintf("凭证 %q 解密失败: %v", ref, err)
+	}
+	return fields["token"], fields["encoding_aes_key"], fields["corp_id"], fields["corp_secret"], fields["agent_id"], ""
 }
 
 // decryptDingTalkFields 钉钉凭证解密（批次九十九；闭包捕获同 decryptLarkFields）。

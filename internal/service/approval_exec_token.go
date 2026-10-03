@@ -6,22 +6,18 @@
 //     不落库明文，管「approve-what-you-execute」——工具侧逐字校验，批准后无
 //     任何路径改写命令。
 //
-// 契约单源：bianque-tools/docs/contracts/approval-token.md（两仓无法互相
-// import，golden vector 双侧测试钉死口径漂移）。
+// 契约文档：docs/contracts/approval-token.md；实现单源 internal/approvaltoken
+// （2026-10-03 起与校验端 tools/servers/askops 共用，golden vector 测试在包内钉形态）。
 package service
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -30,42 +26,16 @@ import (
 // nonce 防同进程重放，TTL 是跨进程窗口的第三道。
 const execTokenTTL = 10 * time.Minute
 
-// execTokenPayload 执行凭据载荷——字段名/序与 tools/servers/askops 的
-// execTokenPayload 同构（契约文档 §2；MAC 覆盖 b64url 后载荷串，字段序只在
-// 本侧编码、对校验无感）。
-type execTokenPayload struct {
-	ApprovalID string `json:"approval_id"`
-	CaseID     string `json:"case_id"`
-	CmdHash    string `json:"cmd_hash"`
-	Host       string `json:"host"`
-	Nonce      string `json:"nonce"`
-	ExpiresAt  int64  `json:"expires_at"`
-}
+// execTokenPayload 执行凭据载荷（单源 internal/approvaltoken.Payload 的别名）。
+type execTokenPayload = approvaltoken.Payload
 
-// CanonicalCmdHash 命令集规范化哈希（与 tools 侧 canonicalCmdHash 同源）：
-// 逐条 TrimSpace 后以 "\n" join，sha256 hex 小写。
-func CanonicalCmdHash(cmds []string) string {
-	trimmed := make([]string, len(cmds))
-	for i, c := range cmds {
-		trimmed[i] = strings.TrimSpace(c)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(trimmed, "\n")))
-	return hex.EncodeToString(sum[:])
-}
+// CanonicalCmdHash 命令集规范化哈希（单源 internal/approvaltoken；导出面保持）。
+func CanonicalCmdHash(cmds []string) string { return approvaltoken.CanonicalCmdHash(cmds) }
 
-// signExecToken 封装签发（纯函数：golden vector 测试直调；MintExecToken 的内核）。
+// signExecToken 封装签发（单源 internal/approvaltoken.Sign；golden vector 测试直调，
+// MintExecToken 的内核）。
 func signExecToken(secret []byte, p execTokenPayload) (string, error) {
-	if len(secret) == 0 {
-		return "", errors.New("approval secret 未配置")
-	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	body := base64.RawURLEncoding.EncodeToString(raw)
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(body))
-	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	return approvaltoken.Sign(string(secret), p)
 }
 
 // MintExecToken 派发时现签执行凭据：按命令清单逐条签发（RealRun 逐步执行，

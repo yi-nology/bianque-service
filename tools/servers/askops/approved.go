@@ -29,12 +29,6 @@ package askops
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -46,99 +40,39 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
 )
 
-// ---- 执行凭据（契约：docs/contracts/approval-token.md，与主仓 approval_svc 双源同构）----
+// ---- 执行凭据（契约：docs/contracts/approval-token.md；实现单源 internal/approvaltoken，2026-10-03 起主仓签发侧与本校验侧共用）----
 
 // approvalSecretEnv 执行凭据 HMAC 密钥 env——由主仓凭证 staging 注入子进程
 // （BQ_SSH_CONFIG_DIR 同例），值 = 主仓 conf approval.secret（BQ_APPROVAL_SECRET）。
 const approvalSecretEnv = "BQ_APPROVAL_SECRET"
 
-// execTokenPayload 执行凭据载荷。字段序即 JSON 序（主仓同构 struct 序列化，
-// MAC 覆盖 b64url 后的载荷串，字段序差异不影响校验——只在主仓侧编码）。
-type execTokenPayload struct {
-	ApprovalID string `json:"approval_id"` // 平台审批单 id（appr-<case>-<rand> 字符串）
-	CaseID     string `json:"case_id"`
-	CmdHash    string `json:"cmd_hash"`
-	Host       string `json:"host"`
-	Nonce      string `json:"nonce"`
-	ExpiresAt  int64  `json:"expires_at"` // unix 秒
-}
-
-var tokenB64 = base64.RawURLEncoding
+// execTokenPayload 执行凭据载荷（单源 internal/approvaltoken.Payload 的别名；
+// MAC 覆盖 b64url 后的载荷串，字段序只在签发侧编码、对校验无感）。
+type execTokenPayload = approvaltoken.Payload
 
 // approvedNowFn 校验时钟源，测试可注入。
 var approvedNowFn = func() time.Time { return time.Now() }
 
-// canonicalCmdHash 命令集规范化哈希：逐条 TrimSpace 后以 "\n" join，sha256 hex。
-// 主仓在渲染命令集后按同一口径计 hash 入 token；本侧对入参命令重算比对——
-// 两端漂移由契约文档 golden vector + 双侧测试钉死。
-func canonicalCmdHash(cmds []string) string {
-	trimmed := make([]string, len(cmds))
-	for i, c := range cmds {
-		trimmed[i] = strings.TrimSpace(c)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(trimmed, "\n")))
-	return hex.EncodeToString(sum[:])
-}
-
-// mintExecToken 测试/契约文档用签发器（主仓 approval_svc.MintExecToken 同构；
-// 运行时本包只校验不签发）。
+// mintExecToken 测试/契约文档用签发器转发（主仓 approval_svc.MintExecToken 同一
+// 内核；运行时本包只校验不签发）。
 func mintExecToken(secret string, p execTokenPayload) (string, error) {
-	if secret == "" {
-		return "", errors.New("empty approval secret")
-	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	body := tokenB64.EncodeToString(raw)
-	return body + "." + signTokenMAC(secret, body), nil
+	return approvaltoken.Sign(secret, p)
 }
 
-func signTokenMAC(secret, body string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	return tokenB64.EncodeToString(mac.Sum(nil))
-}
-
-// verifyExecToken 三段校验：MAC（常数时间比对）→ 载荷绑定（host/approval_id/
-// cmd_hash）→ 时效与一次性（expires_at + nonce 进程内消费）。
+// verifyExecToken 校验：密钥未配置 fail-closed → 三段内核（approvaltoken.Verify：
+// MAC 常数时间比对/载荷绑定/时效）→ 一次性（nonce 进程内消费）。
 // 返回解封载荷供审计；任何一段失败返回带指路的错误。
 func verifyExecToken(secret, token, host, approvalID string, cmds []string) (execTokenPayload, error) {
 	if secret == "" {
 		return execTokenPayload{}, errors.New("approved execution disabled: BQ_APPROVAL_SECRET is not configured on the ask-ops server (platform staging must inject it)")
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return execTokenPayload{}, errors.New("invalid execution token format (expected payload.mac)")
-	}
-	mac := signTokenMAC(secret, parts[0])
-	if subtle.ConstantTimeCompare([]byte(mac), []byte(parts[1])) != 1 {
-		return execTokenPayload{}, errors.New("invalid execution token signature")
-	}
-	raw, err := tokenB64.DecodeString(parts[0])
+	p, err := approvaltoken.Verify(secret, token, host, approvalID, cmds, approvedNowFn())
 	if err != nil {
-		return execTokenPayload{}, fmt.Errorf("invalid execution token payload: %v", err)
-	}
-	var p execTokenPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return execTokenPayload{}, fmt.Errorf("invalid execution token payload: %v", err)
-	}
-	if p.ExpiresAt <= approvedNowFn().Unix() {
-		return execTokenPayload{}, fmt.Errorf("execution token expired (expires_at %d)", p.ExpiresAt)
-	}
-	if p.Host != host {
-		return execTokenPayload{}, fmt.Errorf("execution token is bound to host %q, refusing to run on %q", p.Host, host)
-	}
-	if p.ApprovalID != approvalID {
-		return execTokenPayload{}, fmt.Errorf("execution token is bound to approval_id %s, got %s", p.ApprovalID, approvalID)
-	}
-	if want := canonicalCmdHash(cmds); p.CmdHash != want {
-		return execTokenPayload{}, errors.New("execution token does not match the submitted commands (cmd_hash mismatch): commands must be executed verbatim as approved")
-	}
-	if p.Nonce == "" {
-		return execTokenPayload{}, errors.New("execution token missing nonce")
+		return execTokenPayload{}, err
 	}
 	if !nonceConsume(p.Nonce) {
 		return execTokenPayload{}, errors.New("execution token nonce already used (replay rejected)")

@@ -1,6 +1,8 @@
 package askops
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
+
 	"encoding/json"
 	"errors"
 	"os"
@@ -24,16 +26,16 @@ const (
 )
 
 func TestCanonicalCmdHashGolden(t *testing.T) {
-	if got := canonicalCmdHash([]string{goldenCmd}); got != goldenCmdHash {
+	if got := approvaltoken.CanonicalCmdHash([]string{goldenCmd}); got != goldenCmdHash {
 		t.Fatalf("canonicalCmdHash golden 漂移: %s", got)
 	}
 	// 规范化：首尾空白剔除后等价。
-	if got := canonicalCmdHash([]string{"  " + goldenCmd + "\t"}); got != goldenCmdHash {
+	if got := approvaltoken.CanonicalCmdHash([]string{"  " + goldenCmd + "\t"}); got != goldenCmdHash {
 		t.Fatalf("TrimSpace 规范化失效: %s", got)
 	}
 	// 多命令 join 口径：逐条 "\n"。
-	two := canonicalCmdHash([]string{"systemctl restart nginx", "systemctl status nginx"})
-	manual := canonicalCmdHash([]string{"systemctl restart nginx\nsystemctl status nginx"})
+	two := approvaltoken.CanonicalCmdHash([]string{"systemctl restart nginx", "systemctl status nginx"})
+	manual := approvaltoken.CanonicalCmdHash([]string{"systemctl restart nginx\nsystemctl status nginx"})
 	if two != manual {
 		t.Fatalf("多命令 join 口径漂移")
 	}
@@ -276,7 +278,7 @@ func TestApprovedHandlerBlacklistedEvenWithToken(t *testing.T) {
 	goldenEnv(t)
 	cmd := "rm -rf /"
 	tok, err := mintExecToken(goldenSecret, execTokenPayload{
-		ApprovalID: "a2", CmdHash: canonicalCmdHash([]string{cmd}), Host: "web-1",
+		ApprovalID: "a2", CmdHash: approvaltoken.CanonicalCmdHash([]string{cmd}), Host: "web-1",
 		Nonce: "bl-1", ExpiresAt: time.Now().Add(time.Hour).Unix(),
 	})
 	if err != nil {
@@ -315,7 +317,7 @@ func TestApprovedBatchHandler(t *testing.T) {
 	goldenEnv(t)
 	cmds := []string{"systemctl restart nginx", "systemctl is-active nginx"}
 	tok, err := mintExecToken(goldenSecret, execTokenPayload{
-		ApprovalID: "a77", CmdHash: canonicalCmdHash(cmds), Host: "web-1",
+		ApprovalID: "a77", CmdHash: approvaltoken.CanonicalCmdHash(cmds), Host: "web-1",
 		Nonce: "batch-1", ExpiresAt: time.Now().Add(time.Hour).Unix(),
 	})
 	if err != nil {

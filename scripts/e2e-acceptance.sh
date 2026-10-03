@@ -147,10 +147,10 @@ finish_bianque_at() { # 收第二实例并还原主实例上下文
   # 段后仍挂在脚本 shell——A77 前置重启（b21f518 插入的 start_bianque ""）继承
   # 泄漏 env（匿名 2 问/天+isolation on → 主实例全线 429/403 假红）。收实例即回收。
   unset BQ_AUTH_ISOLATION BQ_ANON_QUOTA BQ_ANON_IP_QUOTA BQ_ANON_FAST
-  # 夹具拔钉泛化（A77 起 12 红根因，2026-10-02 实弹）：A79 的 BQ_MOCK_PLAN 经 _at
-  # export 后泄漏，A77 前置重启的新主实例继承之——故障链规划全部产出 requires_approval
-  # 钉值方案卡死 waiting_approval（wait_session 不视其为终态 → A77/A80/A82/TG 段全线
-  # 「会话未收敛」假红）。凡 _at 启动 export 过的夹具，收实例时一并拔除。
+  # 夹具拔钉（A77 起 12 红根因，2026-10-02 实弹；2026-10-04 起为防御纵深）：_at 的 $1
+  # 夹具已改 env 前缀只进子进程、不再 export 进脚本 shell（根治 CH 全族 43 红同根因
+  # ——「重启=继承非洗掉」），本函数的 unset 对 $1 路径成为 no-op，留作直接 export
+  # 形态调用方的兜底。
   [ -n "${AT_EXTRA_ENV:-}" ] && unset "$AT_EXTRA_ENV"
   AT_EXTRA_ENV=""
 }
@@ -189,13 +189,21 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   # 共享 Milvus 集合（此前 rag.backend=milvus 时 e2e 持续污染生产向量库）
   export BQ_RAG_BACKEND="${BQ_RAG_BACKEND:-local}"
   [ "$REAL" = "1" ] && unset BQ_LLM_MOCK # --real：真实 LLM（消费 API 额度）
-  [ -n "$1" ] && export "$1"
+  # 段夹具只随子进程环境，不 export 进脚本 shell（2026-10-04 根治夹具泄漏生成病根）：
+  # 旧形态 `export "$1"` 让夹具在脚本 shell 永驻——「后续段自带重启会洗掉」的假设失真
+  # （重启是继承不是洗掉），A77 12 红（2026-10-02）与 CH 全族 43 红（会话卡
+  # waiting_approval）同根因。env 前缀传递后，无 $1 的重启即真洗掉；
+  # finish_bianque_at 的拔钉保留为防御纵深（自此对 $1 路径是 no-op）。
   go build -o "$E2E_BIN" . || { echo "build 失败"; exit 1; }
   # jx：JSON 提取/构建辅助（本脚本内联 python3 的 Go 替身；输出形态语义对齐
   # 原 python print——断言按字面量 grep，改输出形态=改断言契约）
   JX_BIN="$(mktemp -d)/jx"; export JX_BIN
   go build -o "$JX_BIN" ./cmd/jx || { echo "jx build 失败"; exit 1; }
-  ("./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
+  if [ -n "$1" ]; then
+    (env "$1" "./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
+  else
+    ("./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
+  fi
   wait_health "$BASE" 20 && pass "服务健康" || fail "服务健康"
 }
 
@@ -1140,14 +1148,15 @@ curl -s -m 5 "$BASE/api/v1/audit?type_prefix=automation_&limit=20" | grep -q 'au
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automations/delete" -d '{"automation_id":"'$AID'"}' > /dev/null
 
 # A29 对话式定时化建议（FR-11）：巡检会话成功后时间线出现 automation_suggested。
-# 注：A16 重启后服务带 BQ_MOCK_PLAN（requires_approval=true），巡检方案会挂
-# waiting_approval——先批准再等终态，建议仅在 succeeded 后发出。
+# 审批分支可选（2026-10-04 夹具根治后，A5x 段前的长命实例分两种形态：带方案夹具
+# 时巡检方案挂 waiting_approval 须先批准；无夹具时直通 succeeded）——FR-11 契约只
+# 关心「succeeded → 建议」，两种形态都被下面的 succeeded 等待与建议断言覆盖。
 SIDS=$(create_session "执行例行巡检并输出负载结论" "patrol")
 NAID=$(wait_approval "$SIDS" 40)
 if [ -n "$NAID" ]; then
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$NAID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null && pass "A29 巡检方案批准" || fail "A29 批准失败"
 else
-  fail "A29 审批单未生成，无法走到终态"
+  pass "A29 巡检方案免审（无夹具实例形态）"
 fi
 [ "$(wait_session "$SIDS" 120)" = "succeeded" ] && pass "A29 巡检会话 succeeded" || fail "A29 巡检终态"
 [ "$(events "$SIDS" "type='automation_suggested'")" -ge 1 ] && pass "A29 巡检成功后出现定时化建议" || fail "A29 缺 automation_suggested 事件"
@@ -1597,9 +1606,10 @@ A55_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authoriza
 # notified_at 幂等锚落库。收点绑私网 IP（netguard 放行 private、拦 loopback）。
 # （段号 A99：A97 已被会话分叉段占用、A98 被 fork 后续占用——编号顺延。）
 say "A99 修复闭环回执：受审执行→回推 remediation"
-# 段首带方案夹具重启（A16 同款）：A49 前的「重启服务」段已把 BQ_MOCK_PLAN 洗掉——
-# 无夹具区 heal-plan mock 不产处方，提审无从发生（R2/R3 三轮同根因）。段内数据自洽
-# （告警行/执行会话均本段新建），rm 主库无碍；后续段（A57+）自带重启会再洗掉夹具。
+# 段首带方案夹具重启（A16 同款）：无夹具区 heal-plan mock 不产处方，提审无从发生
+#（R2/R3 三轮同根因）。段内数据自洽（告警行/执行会话均本段新建），rm 主库无碍。
+# 夹具只进本段子进程（start_bianque env 前缀传递，2026-10-04 根治泄漏）——后续段
+# 无 $1 重启即真洗掉，不再依赖「重启=洗掉」的失效假设（CH 全族 43 红根因）。
 pkill -f "$E2E_BIN" 2>/dev/null; sleep 1; rm -rf "$E2E_DATA"
 start_bianque "BQ_MOCK_PLAN=$PLAN_JSON"
 A99_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
@@ -2121,6 +2131,50 @@ A94C_STEAM=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_
 # 清场：成员删本队规则
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/automations/delete" -d "{\"automation_id\":\"${A94C_TID}\"}")" = "200" ] \
   && pass "A94c 成员删本队规则" || fail "A94c 成员删本队规则失败"
+
+# ── A94d 告警路由+Webhook 事件源挂团（批次一百一十二，入口平面收官）──
+# Webhook 源：守卫三向/读过滤/Ingest 产出落团；告警路由：纯挂团路由+链路由（链缺失
+# 回落默认路径仍落团）双路径 stamp。ingest/alert 产出即时落库（sqlite 验），不等收敛。
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/webhook-sources" -d '{"name":"a94-g-src","entry":"query"}')" = "403" ] \
+  && pass "A94d 成员建全局事件源 403" || fail "A94d 成员建全局源应拒"
+A94D_SRC=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/webhook-sources" \
+  -d '{"name":"a94-sre-src","entry":"query","team_id":"e2e-team-a"}')
+echo "${A94D_SRC}" | grep -q '"secret"' && pass "A94d 成员建本队事件源" || fail "A94d 建本队源失败: ${A94D_SRC}"
+A94D_SEC=$(echo "${A94D_SRC}" | jget "data.secret")
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_CAROL}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/webhook-sources" -d '{"name":"a94-x-src","entry":"query","team_id":"e2e-team-a"}')" = "403" ] \
+  && pass "A94d 队外建源 403" || fail "A94d 队外建源应拒"
+A94D_LIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/webhook-sources")
+echo "${A94D_LIST}" | grep -q '"name":"a94-sre-src"' && pass "A94d 成员见本队源" || fail "A94d 成员源列表缺"
+# Ingest 本队源 → 会话落团（token 鉴权无需登录态）
+A94D_SID=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94D_SEC}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/hooks/a94-sre-src" -d '{"k":"v"}' | jget "data.session_id")
+[ -n "${A94D_SID}" ] && pass "A94d 事件源 Ingest 建会话" || fail "A94d Ingest 失败"
+A94D_STEAM=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_session WHERE session_id='${A94D_SID}'")
+[ "${A94D_STEAM}" = "e2e-team-a" ] && pass "A94d 事件产出会话落团队（stamp）" || fail "A94d 源落团异常: ${A94D_STEAM}"
+# 告警路由：admin 先建全局链路由（labels env=prod→链缺失回落默认路径、不落团），
+# alice 再建本队纯挂团路由（chain 空=catchall 落团）——id 升序首条命中保序验证。
+A94D_RG=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/alert-routes" \
+  -d '{"name":"prod→链","labels":"{\"env\":\"prod\"}","chain":"workflow/custom/e2e-missing"}' | jget "data.id")
+[ -n "${A94D_RG}" ] && pass "A94d admin 建全局链路由" || fail "A94d 建全局路由失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/alert-routes" -d '{"chain":"workflow/custom/g"}')" = "403" ] \
+  && pass "A94d 成员建全局路由 403" || fail "A94d 成员建全局路由应拒"
+A94D_RT=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/alert-routes" \
+  -d '{"name":"sre 落团","team_id":"e2e-team-a"}' | jget "data.id")
+[ -n "${A94D_RT}" ] && pass "A94d 成员建本队纯挂团路由" || fail "A94d 建本队路由失败"
+A94D_RLIST=$(curl -s -m 5 -H "Authorization: Bearer ${A94_ALICE}" "${A94_BASE}/api/v1/alert-routes")
+echo "${A94D_RLIST}" | grep -q '"team_id":"e2e-team-a"' && pass "A94d 成员见本队路由" || fail "A94d 成员路由列表缺"
+# 告警落团双路径：env=dev→纯挂团路由→落团；env=prod→链路由（链缺失）→默认路径全局
+A94D_A1=$(curl -s -m 5 -X POST -H "Authorization: Bearer a94-alert-token" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/alerts/webhook" \
+  -d '{"fingerprint":"a94d-dev-1","severity":"warning","title":"A94d 落团探针","labels":{"env":"dev"}}' | jget "data.session_id")
+[ -n "${A94D_A1}" ] && pass "A94d 告警接入（路由命中）" || fail "A94d 告警接入失败"
+A94D_T1=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_session WHERE session_id='${A94D_A1}'")
+[ "${A94D_T1}" = "e2e-team-a" ] && pass "A94d 告警产出落团队（纯挂团路由）" || fail "A94d 落团异常: ${A94D_T1}"
+A94D_A2=$(curl -s -m 5 -X POST -H "Authorization: Bearer a94-alert-token" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/alerts/webhook" \
+  -d '{"fingerprint":"a94d-prod-1","severity":"critical","title":"A94d 链路由探针","labels":{"env":"prod"}}' | jget "data.session_id")
+A94D_T2=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_session WHERE session_id='${A94D_A2}'")
+[ -n "${A94D_A2}" ] && [ -z "${A94D_T2}" ] && pass "A94d 链路由缺失回落全局（不落团）" || fail "A94d 回落路径异常: ${A94D_T2}"
+# 清场
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/webhook-sources/a94-sre-src/delete" > /dev/null
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_ALICE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/alert-routes/${A94D_RT}/delete" > /dev/null
 
 pkill -f "$E2E_BIN -env auth" 2>/dev/null; kill_port 8972
 rm -rf "${ROOT}/data-e2e-8972"

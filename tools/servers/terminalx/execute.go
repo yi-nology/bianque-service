@@ -186,21 +186,9 @@ func runLocal(command string, timeout int) (ExecResult, error) {
 	return ExecResult{Stdout: out, Stderr: errOut, ExitCode: 0}, nil
 }
 
-// procExitCode 提取命令退出码（Popen.returncode 语义）：正常退出即 rc；被信号
-// 杀死为 -signum。false 表示非命令退出。
-func procExitCode(err error) (int, bool) {
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) {
-		return 0, false
-	}
-	if rc := ee.ExitCode(); rc != -1 {
-		return rc, true
-	}
-	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return -int(ws.Signal()), true
-	}
-	return -1, true
-}
+// procExitCode 提取命令退出码（Popen.returncode 语义）——单源 sshx.ExitCode
+// （信号死亡 -signum、非命令退出 false，2026-10-03 复用批收敛）。
+func procExitCode(err error) (int, bool) { return sshx.ExitCode(err) }
 
 // CodeFor 错误 → terminal-assistant 错误码（_exec_and_log 的 except 链同序：
 // sudo → 超时 → 会话 → 参数 → "auth" 字样 → 其余）。nil → ""（成功分支）。

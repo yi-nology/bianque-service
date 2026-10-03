@@ -94,17 +94,18 @@ func TestSyncBufZeroValueUncapped(t *testing.T) {
 	}
 }
 
-// TestCapBufferTruncationNotice capBuffer 超界后 String() 流尾补截断提示行。
+// TestCapBufferTruncationNotice 有界缓冲超界后 capString 流尾补截断提示行
+//（capBuffer 并入 syncBuf 后，提示契约由 capString 承载——execOne 输出口径钉点）。
 func TestCapBufferTruncationNotice(t *testing.T) {
-	b := newCapBuffer(0)
+	b := newSyncBuf(0)
 	chunk := strings.Repeat("y", 512*1024)
 	for i := 0; i < 3; i++ { // 1.5MB
 		if _, err := b.Write([]byte(chunk)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s := b.String()
-	if b.dropped == 0 {
+	s := capString(b)
+	if b.Dropped() == 0 {
 		t.Fatal("应已滚动丢弃")
 	}
 	if !strings.Contains(s, "[bianque] output truncated") {

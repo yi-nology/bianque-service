@@ -15,7 +15,6 @@
 package sshx
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -37,40 +36,12 @@ var warnf = log.Printf
 // capBytes 为该条输出捕获上界（滚动尾窗，≤0 取 DefaultStreamCap）。
 var execLocal = execOne
 
-// capBuffer 有界缓冲（滚动尾窗，与 syncBuf 同口径）：本地执行内核的内存防线。
-// 写入单 goroutine（cmd.Run 内部拷贝），无需加锁；丢弃量在 String() 流尾以
-// 提示行显式化。
-type capBuffer struct {
-	cap     int64
-	buf     bytes.Buffer
-	dropped int64
-}
-
-// newCapBuffer 按上界构造（capBytes≤0 取 DefaultStreamCap）。
-func newCapBuffer(capBytes int64) *capBuffer {
-	if capBytes <= 0 {
-		capBytes = DefaultStreamCap
-	}
-	return &capBuffer{cap: capBytes}
-}
-
-func (b *capBuffer) Write(p []byte) (int, error) {
-	n, err := b.buf.Write(p)
-	if b.cap > 0 && b.buf.Len() > int(b.cap) {
-		keep := b.cap / 4 * 3
-		src := b.buf.Bytes()
-		tail := append([]byte(nil), src[len(src)-int(keep):]...)
-		b.dropped += int64(len(src) - int(keep))
-		b.buf.Reset()
-		b.buf.Write(tail)
-	}
-	return n, err
-}
-
-func (b *capBuffer) String() string {
-	s := b.buf.String()
-	if b.dropped > 0 {
-		s += string(streamTruncationNotice(b.dropped))
+// capString 有界缓冲输出 + 丢弃量流尾提示（capBuffer 并入 syncBuf 后的同契约
+// 封装：String 本体不带提示，这里按 Dropped 补挂——与原 capBuffer.String 逐字节同形）。
+func capString(b *syncBuf) string {
+	s := UniNL(b.String())
+	if d := b.Dropped(); d > 0 {
+		s += UniNL(string(streamTruncationNotice(d)))
 	}
 	return s
 }
@@ -85,7 +56,7 @@ func (b *capBuffer) String() string {
 func execOne(c string, timeout time.Duration, capBytes int64) (string, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	stdout, stderr := newCapBuffer(capBytes), newCapBuffer(capBytes)
+	stdout, stderr := newSyncBuf(capBytes), newSyncBuf(capBytes)
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", c)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// WaitDelay 兜底：超时 kill 掉 /bin/sh 后，孙进程（如 sleep）会继承并占住
@@ -93,7 +64,7 @@ func execOne(c string, timeout time.Duration, capBytes int64) (string, string, e
 	// 条目吞掉后续预算。此处给 100ms 余量收尾管道。
 	cmd.WaitDelay = 100 * time.Millisecond
 	err := cmd.Run()
-	out, errOut := UniNL(stdout.String()), UniNL(stderr.String())
+	out, errOut := capString(stdout), capString(stderr)
 	if err != nil && ctx.Err() != nil {
 		// 唯一取消源是本次超时：Run 失败且 ctx 已 done → TimeoutExpired 等价。
 		return out, errOut, fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
@@ -107,12 +78,12 @@ func UniNL(s string) string {
 	return strings.ReplaceAll(s, "\r", "\n")
 }
 
-// exitCode 提取命令退出码：正常退出即 rc；被信号杀死为 -signum（Go ExitCode
+// ExitCode 提取命令退出码（导出：terminalx 等工具面同语义复用）：正常退出即 rc；被信号杀死为 -signum（Go ExitCode
 // 对信号统一返回 -1，需经 WaitStatus 还原——与 POSIX shell 的 128+n 口径不同，
 // 沿用负号标记信号死亡的既定契约）。超时触发的 kill 已被 execOne 包装为
 // DeadlineExceeded（ExitError 不在解包链上），不会在此误提取为负值。
 // 第二个返回值 false 表示非命令退出（启动失败/超时等）。
-func exitCode(err error) (int, bool) {
+func ExitCode(err error) (int, bool) {
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {
 		return 0, false
@@ -211,7 +182,7 @@ func batchLocalStatus(host string, cmds []string, timeout, totalSec int, capByte
 		}
 		cmdTimeout := min(time.Duration(timeout)*time.Second, max(remaining, time.Second))
 		out, errOut, err := execLocal(c, cmdTimeout, capBytes)
-		rc, exited := exitCode(err)
+		rc, exited := ExitCode(err)
 		switch {
 		case err == nil:
 			results = append(results, out)

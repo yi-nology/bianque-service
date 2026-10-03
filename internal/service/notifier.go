@@ -58,8 +58,8 @@ func (n *Notifier) ApprovalRequested(a *model.Approval) {
 	if n == nil || a == nil {
 		return
 	}
-	md := fmt.Sprintf("**扁鹊审批单待决策**\n> %s（案例 %s）\n> 类型：%s ｜ 风险：%s\n> 回退：%s\n> 截止：%s\n%s",
-		a.ApprovalID, a.CaseID, a.RequestType, riskText(a.RiskLevel), rollbackOf(a),
+	md := fmt.Sprintf("**扁鹊审批单待决策**\n> %s（案例 %s）\n> 类型：%s ｜ 风险：%s\n> 处方：%s\n> 回退：%s\n> 截止：%s\n%s",
+		a.ApprovalID, a.CaseID, a.RequestType, riskText(a.RiskLevel), curatedOf(a), rollbackOf(a),
 		a.ExpiresAt.Format("15:04:05"), n.decisionLink(a.ApprovalID))
 	n.send(md, plain(md))
 }
@@ -212,6 +212,23 @@ func riskText(level int) string {
 		return fmt.Sprintf("L%d 中危", level)
 	}
 	return fmt.Sprintf("L%d 低危", level)
+}
+
+// curatedOf 从方案快照提取处方出处（批次九十五二阶段：编目变更块 slug vs 未编目
+// 自由处方——审批人一眼分辨命令本体来自受审编目还是模型自由生成）。
+func curatedOf(a *model.Approval) string {
+	var plan struct {
+		Recommendation *struct {
+			ChangeRef string `json:"change_ref"`
+		} `json:"recommendation"`
+	}
+	if err := json.Unmarshal(a.PlanReport, &plan); err != nil || plan.Recommendation == nil {
+		return "未编目（自由处方）"
+	}
+	if plan.Recommendation.ChangeRef == "" {
+		return "未编目（自由处方）"
+	}
+	return "编目 " + plan.Recommendation.ChangeRef
 }
 
 // rollbackOf 从方案快照提取回退方案（N-1 卡片要求）。

@@ -94,6 +94,8 @@ export interface RecVM {
   steps: string[];
   requires_execution: boolean;
   requires_approval: boolean;
+  /** 编目变更块出处（批次九十五「受审执行」）：命令本体来自受审编目；空=未编目自由处方 */
+  change_ref?: string;
 }
 
 // ── 报告图表（protocol.Report.charts；utils/charts.ts 归一后的干净形态，组件只画）──

@@ -110,8 +110,10 @@ docs/superpowers/specs/2026-10-02-approved-change-channel-design.md，e2e A89 �
 原规划子项裁撤/挂账说明：技能 frontmatter `remediation: true` 标记由 `provides_changes`
 编目体系取代（更强：参数化+模板固化）；decide `auto_execute` 语义未引入（现行语义本就是
 批准即执行，PHASE4 草案的 checkbox 是另一语义，若做属「批准不执行」分支，二阶段另议）。
-**二阶段挂账**：post-verify 接批次九十 datasources 查询（指标恢复确认→needs_review）、
-告警 callback remediation 字段回推、审批卡前端「未编目」标记与编目出处展示。
+**二阶段已落地（2026-10-03，挂账清零）**：post-verify 恢复确认（告警解除 am_alerts 溯源+
+编目 verify_readonly 自动执行，未通过→验证低置信→既有 needs_review 判据自动接手）、告警
+callback remediation 回执回推、审批卡编目标记（web PlanReportView+IM 卡）——修复闭环
+「告警→诊断→受审执行→恢复确认→回推」全链贯通。
 
 **目标**：审批通过→受限自动执行→事后验证→回写，全程零审批旁路。
 

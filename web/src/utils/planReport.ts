@@ -53,6 +53,7 @@ function recVM(v: unknown): RecVM | undefined {
     steps,
     requires_execution: o.requires_execution === true,
     requires_approval: o.requires_approval === true,
+    change_ref: strOrUndef(o.change_ref),
   };
 }
 

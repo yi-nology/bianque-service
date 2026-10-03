@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB) {
@@ -350,5 +351,32 @@ func TestAlertChangeContextBlock(t *testing.T) {
 	db2.Where("session_id=?", res2.SessionID).First(&sess2)
 	if strings.Contains(sess2.PendingInput, "最近变更") {
 		t.Fatalf("未配置名单不应附块: %.200s", sess2.PendingInput)
+	}
+}
+
+// TestCallbackRemediation 回推体 remediation 字段溯源（批次九十五二阶段）：会话有
+// remediation_executed 事件 → 回推体带编目出处/执行器/步骤数；无执行 → 字段缺省。
+func TestCallbackRemediation(t *testing.T) {
+	ctx := context.Background()
+	svc, db := alertFixture(t, "tok", 10)
+	sess := &model.Session{SessionID: "sess-cb-1", CaseID: "case-cb", Status: model.SessionSucceeded, Title: "告警处置"}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	ev := &model.Event{SessionID: "sess-cb-1", CaseID: "case-cb", Type: eventbus.EventRemediationExecuted,
+		Level: "info", Payload: json.RawMessage(`{"approval_id":"appr-1","host":"web-1","executor":"ask-ops/run_approved_command","change_ref":"sysctl-kv-tune","steps":2,"curated":true}`)}
+	if err := repo.InsertEvent(ctx, db, ev); err != nil {
+		t.Fatal(err)
+	}
+	rem := svc.remediationOf(ctx, "sess-cb-1")
+	if rem == nil || !rem.Executed || !rem.Curated {
+		t.Fatalf("回执应带执行与编目标记: %+v", rem)
+	}
+	if rem.ChangeRef != "sysctl-kv-tune" || rem.Executor != "ask-ops/run_approved_command" || rem.Steps != 2 {
+		t.Fatalf("回执字段溯源不符: %+v", rem)
+	}
+	// 无执行会话 → nil（回推体 remediation 字段缺省）
+	if rem2 := svc.remediationOf(ctx, "sess-none"); rem2 != nil {
+		t.Fatalf("无执行会话不应带回执: %+v", rem2)
 	}
 }

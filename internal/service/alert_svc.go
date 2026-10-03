@@ -523,6 +523,43 @@ type CallbackPayload struct {
 	Status      string `json:"status"`
 	Title       string `json:"title"`
 	Summary     string `json:"summary,omitempty"`
+	// Remediation 受审执行回执（批次九十五二阶段）：告警→诊断→受审执行→回推的
+	// 闭环最后一块——源系统据此标记「已自动处置」。会话未发生执行（纯诊断/被拒）为 nil。
+	Remediation *CallbackRemediation `json:"remediation,omitempty"`
+}
+
+// CallbackRemediation 受审执行回执（remediation_executed 事件溯源，scheduler 单源发布）。
+type CallbackRemediation struct {
+	Executed   bool   `json:"executed"`             // 恒 true（字段存在即执行发生过）
+	ChangeRef  string `json:"change_ref,omitempty"` // 编目变更块出处；空=未编目自由处方
+	Curated    bool   `json:"curated"`
+	Executor   string `json:"executor,omitempty"` // ask-ops/run_approved_command 等
+	ApprovalID string `json:"approval_id,omitempty"`
+	Steps      int    `json:"steps"`
+	Host       string `json:"host,omitempty"`
+}
+
+// remediationOf 会话的受审执行回执（remediation_executed 事件单源溯源；无执行返回 nil）。
+func (s *AlertSvc) remediationOf(ctx context.Context, sessionID string) *CallbackRemediation {
+	evs, err := repo.ListEventsByType(ctx, s.db, sessionID, eventbus.EventRemediationExecuted, 1)
+	if err != nil || len(evs) == 0 {
+		return nil
+	}
+	var p struct {
+		ApprovalID string `json:"approval_id"`
+		Host       string `json:"host"`
+		Executor   string `json:"executor"`
+		ChangeRef  string `json:"change_ref"`
+		Steps      int    `json:"steps"`
+		Curated    bool   `json:"curated"`
+	}
+	if json.Unmarshal([]byte(evs[0].Payload), &p) != nil {
+		return nil
+	}
+	return &CallbackRemediation{
+		Executed: true, ChangeRef: p.ChangeRef, Curated: p.Curated,
+		Executor: p.Executor, ApprovalID: p.ApprovalID, Steps: p.Steps, Host: p.Host,
+	}
 }
 
 // SweepCallbacks 周期扫描回推：已终态但未回推的告警行补推（background 周期调用；
@@ -563,6 +600,9 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 		Source: row.Source, Fingerprint: row.Fingerprint, SessionID: row.SessionID,
 		Status: sess.Status, Title: row.Title,
 		Summary: textutil.TruncEllipsis(logredact.Redact(sess.FinalReport), 400),
+	}
+	if rem := s.remediationOf(ctx, row.SessionID); rem != nil {
+		payload.Remediation = rem
 	}
 	buf, err := json.Marshal(payload)
 	if err != nil {

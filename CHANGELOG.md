@@ -18,6 +18,23 @@
 - WS 长连/真网关全链依赖钉钉官方网关（SDK 硬编码无 URI 覆盖）——e2e 走探活/解析/回投
   三层单测+回环通道全链（飞书同策略）；回环 loopback 通道继续承担管理面全链覆盖。
 
+## [Phase④] - 2026-10-03 · 批次九十五二阶段 · 修复闭环收口（G3 挂账清零）
+
+### Added
+- **post-verify 恢复确认**（`scheduler/postverify_recovery.go`）：执行后两路确定性确认并入验证
+  报告证据——①告警解除确认：告警建会话溯源 `alert_received` 事件 fingerprint，经 datasources
+  `am_alerts` 查当前活动告警（仍在 firing=未恢复）；②编目只读验证：处方引用变更块且声明
+  `verify_readonly` → 参数代换（`ChangeDef.RenderVerify`，与 Commands 同口径）后经 ask-ops
+  `run_readonly_commands` 执行（**变更块「声明性元数据」自此接入自动执行**）。确认未通过 →
+  验证置信降 low——既有 needsReviewOutcome 自动落会话 needs_review 终态标记（零新增状态机）；
+  工具不可用/溯源缺失=增益证据缺失不阻塞（观测有损）。
+- **告警 callback 回推 remediation 回执**：会话终态回推体新增 `remediation` 字段
+  （remediation_executed 事件单源溯源：编目出处/执行器/审批号/步骤数/host）——告警→诊断→
+  受审执行→回推源系统的闭环最后一块；无执行会话字段缺省。
+- **审批卡编目标记**（web+IM）：PlanReportView 执行步骤段呈现「编目处方 · <slug>」/
+  「未编目」Tag（命令本体来自受审编目 vs 模型自由生成，审批人一眼分辨）；IM 审批卡增
+  「处方」行（curatedOf）；`approval.curated_only` 收紧口径在 Tag tooltip 透出。
+
 ## [Phase④] - 2026-10-03 · 批次九十八 · 会话分叉 + GitOps 钉版（G7）+ 夜班收口
 
 ### Added

@@ -67,6 +67,17 @@ export function PlanReportView({ raw }: { raw: unknown }) {
           <Typography.Text strong style={{ fontSize: 12 }}>
             执行步骤{rec.requires_approval ? '（需审批）' : ''}
           </Typography.Text>
+          {rec.change_ref ? (
+            <Tooltip title="命令本体来自包内受审变更块（changes/ 编目，参数化模板固化）——模型只提供参数">
+              <Tag color="geekblue" style={{ marginLeft: 8 }}>编目处方 · {rec.change_ref}</Tag>
+            </Tooltip>
+          ) : (
+            rec.requires_execution && (
+              <Tooltip title="命令由模型自由生成（未引用编目变更块）；站点可用 approval.curated_only 收紧为仅编目可执行">
+                <Tag color="default" style={{ marginLeft: 8 }}>未编目</Tag>
+              </Tooltip>
+            )
+          )}
           <ol style={{ margin: '4px 0 0', paddingLeft: 20 }}>
             {rec.steps.map((s, i) => (
               <li key={i} style={{ fontSize: 13, lineHeight: 1.7 }}>{s}</li>

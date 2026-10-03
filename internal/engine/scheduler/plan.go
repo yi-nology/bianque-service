@@ -341,6 +341,18 @@ func (s *Scheduler) executeAndVerify(ctx context.Context, sess *model.Session, p
 		return nil, fmt.Errorf("验证派发被拓扑拒绝: %w", err)
 	}
 	verify := executors.VerifyReport(plan, exec, snaps...)
+	// 恢复确认（批次九十五二阶段）：告警解除确认 + 编目 verify_readonly 两路增益证据；
+	// 未通过 → 验证置信降 low（既有 needsReviewOutcome 自动落会话 needs_review 终态标记）。
+	if rec := s.verifyRemediation(ctx, sess, plan); len(rec.evidence) > 0 || rec.degraded {
+		verify.Evidence = append(verify.Evidence, rec.evidence...)
+		if rec.degraded {
+			verify.Confidence = protocol.ConfidenceLow
+			verify.Conclusion = strings.TrimSpace(verify.Conclusion) + "；恢复确认未通过（告警未解除/编目只读验证非零）——结果存疑，转人工复核"
+			pub(eventbus.EventReportViolation, "warn", map[string]any{
+				"reason": "recovery_check_failed", "notes": rec.notes,
+			})
+		}
+	}
 	vStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStepID, Seq: 5, AgentSlug: agents.PostVerifySlug,
 		StepType: "verify", Depth: 2, Status: stepCreated}

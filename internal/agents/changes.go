@@ -75,12 +75,26 @@ func (c *ChangeDef) Render(params map[string]string) ([]string, error) {
 	if len(c.Commands) == 0 {
 		return nil, fmt.Errorf("变更块 %s 无命令模板", c.Slug)
 	}
+	return c.renderLines(c.Commands, "命令模板", params)
+}
+
+// RenderVerify 渲染变更后只读验证命令（批次九十五二阶段：post-verify 自动执行面；
+// 与 Commands 同一代换规则与结构层快检）。无 verify_readonly 声明返回 nil。
+func (c *ChangeDef) RenderVerify(params map[string]string) ([]string, error) {
+	if len(c.VerifyReadonly) == 0 {
+		return nil, nil
+	}
+	return c.renderLines(c.VerifyReadonly, "验证命令", params)
+}
+
+// renderLines 参数代换内核（Render/RenderVerify 共用；label 进错误文案定位模板面）。
+func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]string) ([]string, error) {
 	var out []string
-	for _, tmpl := range c.Commands {
+	for _, tmpl := range cmds {
 		names := changePlaceholderRe.FindAllStringSubmatch(tmpl, -1)
 		if len(names) == 0 {
 			if msg := changeTainted(tmpl); msg != "" {
-				return nil, fmt.Errorf("变更块 %s 命令模板非法: %s", c.Slug, msg)
+				return nil, fmt.Errorf("变更块 %s %s非法: %s", c.Slug, label, msg)
 			}
 			out = append(out, tmpl)
 			continue

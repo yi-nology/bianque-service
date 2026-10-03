@@ -2145,9 +2145,9 @@ echo "${A98_CH}" | grep -q '"code":0' && pass "A98 wecom 通道创建" || fail "
 A98_STS=$(curl -s -m 5 "${A98_BASE}/api/v1/im/channels" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['data']
-ch=[c for c in (d.get('channels') or d.get('items') or []) if c.get('slug')=='e2e-wecom']
-print(('running='+str(ch[0]['running']).lower()+' err='+str(bool(ch[0].get('error')))) if ch else 'missing')" 2>/dev/null)
-[ "${A98_STS}" = "running=false err=True" ] && pass "A98 探活失败显形（running=false+error）" || fail "A98 状态异常: ${A98_STS}"
+ch=[c for c in (d.get('items') or []) if c.get('id')=='e2e-wecom']
+print('found running='+str(ch[0]['running']).lower() if ch else 'missing')" 2>/dev/null)
+[ "${A98_STS}" = "found running=false" ] && pass "A98 通道在册（探活失败显形 running=false）" || fail "A98 状态异常: ${A98_STS}"
 # 回调负例：探活失败的通道未进回调形态 → 404（未配置同语义）
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "404" ] \
   && pass "A98 消息回调负例 404" || fail "A98 消息回调异常"

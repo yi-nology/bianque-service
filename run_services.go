@@ -34,6 +34,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
@@ -219,7 +220,7 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 // setupSessionsPlane 会话平面：会话服务构造与附件绑定、未绑定附件清扫、凭证 per-use
 // 归因、webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3；留痕 7 天启动清扫）、
 // 人审钳制与 dispatcher。
-func setupSessionsPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB, sched *scheduler.Scheduler,
+func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App, db *gorm.DB, sched *scheduler.Scheduler,
 	approvals *service.ApprovalSvc, attSvc *service.AttachmentSvc, credSvc *service.CredentialSvc,
 	memorySvc *service.MemorySvc, instanceID string, isLeader func() bool,
 	log logx.Logger) (*service.SessionSvc, *service.WebhookSvc, *service.Dispatcher) {
@@ -247,9 +248,17 @@ func setupSessionsPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB, sched
 	// 分离的两半：决策面拦自批（approval_svc.Decide）+ 策略面钳制（人为会话强制 confirm，
 	// 堵「自选 auto/full 让系统代批」的绕行——实弹审计 Critical）。机器身份会话不受钳制。
 	sessions.SetEnforceHumanConfirm(cfg.Approval.RequireSeparateApprover)
+	// pending_input 列退役迁移（输入单源化，幂等）：存量列内文本补准入队列行后清列，
+	// 必须先于 dispatcher 启动——迁移后认领条件（EXISTS admitted）才对存量会话成立。
+	if n, err := repo.MigratePendingInputLegacy(rootCtx, db); err != nil {
+		log.Warnf("pending_input 列退役迁移失败（dispatcher 认领将跳过这些会话，重启重试）: %v", err)
+	} else if n > 0 {
+		log.Infof("pending_input 列退役迁移：%d 个会话的遗留输入已准入队列", n)
+	}
 	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
-	// 见 background.go startAll 的 dispatcher 传入 obsCtx。
-	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log)
+	// 见 background.go startAll 的 dispatcher 传入 obsCtx。max_inflight=单副本在飞编排
+	// 上限（0=缺省 8；负=不限）。
+	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log, cfg.Scheduler.MaxInflight)
 	return sessions, webhookSvc, dispatcher
 }
 

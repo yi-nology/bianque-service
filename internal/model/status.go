@@ -17,6 +17,43 @@ const (
 	SessionTimedOut        = "timed_out"
 )
 
+// SessionTransitions 会话状态迁移白名单（状态机显式化，2026-10-03 会话平面审计）：
+// 此前 24 处条件 UPDATE 散落 service/scheduler/repo，正确性论证全在注释里——本表把
+// 「谁可以到谁」收成代码不变式，repo.TransitionSessionStatus 迁移前校验，非法迁移
+// 响亮报错而非静默零行。新增写路径先改本表再写代码（与 architecture-policy 同纪律）。
+//
+//	from="" (不限前置) 仅为恢复循环强制收敛 failed 保留——不经本表校验。
+var SessionTransitions = map[string][]string{
+	// created：认领编排（HandleTask）/ 未开跑即取消（Cancel API）。
+	SessionCreated: {SessionRunning, SessionCancelled},
+	// running：编排收尾全族（续跑回 created/终态三分/接管）+ 审批进出（plan.go 提审/
+	// 恢复重入）。
+	SessionRunning: {SessionCreated, SessionWaitingApproval, SessionSucceeded, SessionFailed,
+		SessionCancelled, SessionTimedOut},
+	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛。
+	SessionWaitingApproval: {SessionRunning, SessionCancelled, SessionTimedOut},
+	// 终态续跑（InjectInput）：终态可携新队列输入回 created 重开一轮；succeeded→created
+	// 另服务成功收尾窗口的接管兜底（finalizeTaskSuccess 尾段）。timed_out 不回
+	// created——超时产出存疑须人工显性复核后再续（InjectInput 终态分支不含 timed_out）。
+	SessionSucceeded: {SessionCreated},
+	SessionFailed:    {SessionCreated},
+	SessionCancelled: {SessionCreated},
+}
+
+// CanTransitionSession from→to 是否在白名单内。from 空 = 不限前置（仅恢复循环强收敛
+// failed 的保留语义，调用方自律）。
+func CanTransitionSession(from, to string) bool {
+	if from == "" {
+		return true
+	}
+	for _, t := range SessionTransitions[from] {
+		if t == to {
+			return true
+		}
+	}
+	return false
+}
+
 // 审批状态（bq_approval.status）。
 const (
 	ApprovalPending   = "pending"

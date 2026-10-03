@@ -38,7 +38,8 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 	}
 
 	// 轮 1：负载（vague）+ 执行（硬规则→故障链）→ 反问拦截。
-	if status, err := f.sched.HandleTask(context.Background(), sess, "服务器负载很高，帮我执行修复"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, sess.SessionID, "服务器负载很高，帮我执行修复")
+	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("反问轮应成功: %s %v", status, err)
 	}
 	var after1 model.Session
@@ -62,7 +63,8 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
-	if status, err := f.sched.HandleTask(context.Background(), row, "第一个"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, row.SessionID, "第一个")
+	if status, err := f.sched.HandleTask(context.Background(), row); err != nil || status != "succeeded" {
 		t.Fatalf("消解轮应成功: %s %v", status, err)
 	}
 	var after2 model.Session
@@ -90,7 +92,8 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
 	// 抑制轮：输入仍命中同词条 → 反问不触发且抑制持续（一次性清空会让隔轮追问陷入
 	// 奇偶循环）；后续链路（mock）失败也不影响本断言——只看 pending。
-	_, _ = f.sched.HandleTask(context.Background(), row, "负载还是高，帮我执行修复")
+	mustAdmit(t, f.db, row.SessionID, "负载还是高，帮我执行修复")
+	_, _ = f.sched.HandleTask(context.Background(), row)
 	var after3 model.Session
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after3).Error; err != nil {
 		t.Fatal(err)
@@ -104,7 +107,8 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
-	_, _ = f.sched.HandleTask(context.Background(), row, "今天天气怎么样")
+	mustAdmit(t, f.db, row.SessionID, "今天天气怎么样")
+	_, _ = f.sched.HandleTask(context.Background(), row)
 	var after4 model.Session
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after4).Error; err != nil {
 		t.Fatal(err)
@@ -121,7 +125,8 @@ func TestTermClarifyFallbackEscape(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	if status, err := f.sched.HandleTask(context.Background(), sess, "服务器负载很高，帮我执行修复"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, sess.SessionID, "服务器负载很高，帮我执行修复")
+	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("反问轮应成功: %s %v", status, err)
 	}
 	if err := f.db.Model(&model.Session{}).Where("session_id = ?", sess.SessionID).
@@ -129,7 +134,8 @@ func TestTermClarifyFallbackEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
-	if status, err := f.sched.HandleTask(context.Background(), row, "不清楚，全面查"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, row.SessionID, "不清楚，全面查")
+	if status, err := f.sched.HandleTask(context.Background(), row); err != nil || status != "succeeded" {
 		t.Fatalf("逃生轮应成功: %s %v", status, err)
 	}
 	var after model.Session
@@ -153,7 +159,8 @@ func TestTermClarifyNegativeCases(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	if status, err := f.sched.HandleTask(context.Background(), sess, "磁盘满了，帮我看看哪里的问题"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, sess.SessionID, "磁盘满了，帮我看看哪里的问题")
+	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("非 vague 轮应成功: %s %v", status, err)
 	}
 	var after model.Session
@@ -174,7 +181,8 @@ func TestTermClarifyNegativeCases(t *testing.T) {
 	if err := f.db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
-	if status, err := f.sched.HandleTask(context.Background(), sess2, "服务器负载很高帮我看看"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, sess2.SessionID, "服务器负载很高帮我看看")
+	if status, err := f.sched.HandleTask(context.Background(), sess2); err != nil || status != "succeeded" {
 		t.Fatalf("查询轮应成功: %s %v", status, err)
 	}
 	var after2 model.Session
@@ -204,7 +212,8 @@ func TestFlowInputStandardNoteInjection(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	if status, err := sched.HandleTask(context.Background(), sess, "服务器磁盘满了，帮我看看哪里的问题"); err != nil || status != "succeeded" {
+	mustAdmit(t, f.db, sess.SessionID, "服务器磁盘满了，帮我看看哪里的问题")
+	if status, err := sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("编排应成功: %s %v", status, err)
 	}
 	mu.Lock()

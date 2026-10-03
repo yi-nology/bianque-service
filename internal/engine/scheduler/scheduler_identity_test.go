@@ -140,7 +140,8 @@ func TestIdentityGuardFailCall(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sched.HandleTask(context.Background(), sess, "对主机做一次安全审计"); err != nil {
+	mustAdmit(t, f.db, sess.SessionID, "对主机做一次安全审计")
+	if _, err := sched.HandleTask(context.Background(), sess); err != nil {
 		t.Fatalf("fail_call 不应中断编排: %v", err)
 	}
 
@@ -188,7 +189,8 @@ func TestIdentityGuardAbortStep(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, _ = sched.HandleTask(context.Background(), sess, "对主机做一次安全审计") // 终态可能是 succeeded（降级占位）——断言聚焦环节与事件
+	mustAdmit(t, f.db, sess.SessionID, "对主机做一次安全审计")
+	_, _ = sched.HandleTask(context.Background(), sess) // 终态可能是 succeeded（降级占位）——断言聚焦环节与事件
 
 	var ev model.Event
 	if err := f.db.Where("session_id=? AND type=?", sess.SessionID, "tool_identity_violation").

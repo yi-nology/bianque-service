@@ -257,15 +257,18 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		return true
 	}
 
-	// 实时订阅先行建立（过滤本会话），再回放——窗口期内发布的事件由下方轮询兜底，不丢。
-	watchCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ch, stop := deps.Bus.Subscribe(watchCtx)
-	defer stop()
+	// 实时订阅（Hub 按会话键控，SSE 单路桥接）：连接只收本会话事件——旧形态每连接
+	// 订阅全实例总线自行过滤 + 每秒一次 PG 轮询兜底，成本 = 连接数 × 全局事件数 +
+	// 连接数 QPS 的 DB 查询；现在跨副本/丢帧由后台 event-tail（1s 全局尾随）补灌
+	// Hub，本副本实时帧由 pub 直投（零延迟），重复帧被下方游标幂等吸收。
+	if deps.Hub == nil {
+		mw.ErrorResp(c, 503, "事件流未装配（Hub 缺省），请重启服务")
+		return
+	}
+	hch, hstop := deps.Hub.Subscribe(sessionID)
+	defer hstop()
 	keep := time.NewTicker(15 * time.Second)
 	defer keep.Stop()
-	poll := time.NewTicker(time.Second) // PG 轮询：跨副本事件读取 + 总线丢帧兜底
-	defer poll.Stop()
 
 	if !replay() {
 		_ = sink.Close()
@@ -282,14 +285,9 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 				_ = sink.Close()
 				return
 			}
-		case <-poll.C:
-			if !replay() {
-				_ = sink.Close()
-				return
-			}
-		case ev := <-ch:
-			if ev.SessionID != sessionID || ev.ID <= after {
-				continue
+		case ev := <-hch:
+			if ev.ID <= after {
+				continue // 游标去重：pub 直投 + tail 补灌双路重叠帧
 			}
 			if !emit(ev) {
 				_ = sink.Close()

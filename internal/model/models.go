@@ -14,7 +14,10 @@ type Session struct {
 	ID           uint64 `json:"id,omitempty"`
 	SessionID    string `json:"session_id,omitempty"`
 	CaseID       string `gorm:"index" json:"case_id,omitempty"`
-	Owner        string `gorm:"size:64" json:"owner,omitempty"`           // 认领副本（worker 拉起语义）
+	Owner        string `gorm:"size:64" json:"owner,omitempty"` // 认领副本（worker 拉起语义）
+	// Deprecated: 待编排输入已单源 bq_session_input（2026-10-03 输入单源化）——旧列只剩
+	// 启动迁移读取（repo.MigratePendingInputLegacy）与 fork 在途承接的兼容读，新写入路径
+	// 一律走队列准入；列本身待存量数据迁移完成后的清理批再撤。
 	PendingInput string `gorm:"type:text" json:"pending_input,omitempty"` // 待编排输入（dispatcher 认领后消费）
 	// PendingClarify 消歧澄清挂起态：上一轮路由反问的消歧关键词（如「审计」）。下一轮输入
 	// 先按该关键词的消歧规则做确定性分支匹配（澄清衔接），命中即直派、不赌语义面；空 = 无挂起。

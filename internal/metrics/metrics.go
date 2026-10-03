@@ -41,6 +41,18 @@ var (
 		Help: "事件总线慢订阅丢弃累计（订阅缓冲满被丢的事件数；持续增长=订阅侧消费过慢）",
 	})
 
+	// 事件落库失败与会话 Hub 丢帧（2026-10-03 会话平面审计）：落库失败=审计+SSE 双丢
+	// （非零即 DB 面异常）；Hub 丢帧由 event-tail 1s 兜底补灌，持续增长=某会话连接消费过慢。
+	eventsDropped = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
+		Name: "bianque_events_insert_failed_total",
+		Help: "事件落库失败累计（审计+SSE 双丢；非零即 DB 面异常）",
+	})
+
+	hubDropped = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
+		Name: "bianque_session_hub_dropped_total",
+		Help: "会话 Hub 慢订阅丢帧累计（event-tail 兜底补灌；持续增长=某会话连接消费过慢）",
+	})
+
 	accessLogDropped = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
 		Name: "bianque_accesslog_dropped_total",
 		Help: "访问日志写满丢弃累计（channel 1024 满被丢的条数；持续增长=落库侧消费过慢）",
@@ -130,6 +142,12 @@ var (
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
 func SetBusDropped(n int64) { busDropped.Set(float64(n)) }
+
+// SetEventsDropped 暴露事件落库失败累计（pub 失败=审计+SSE 双丢）。
+func SetEventsDropped(n int64) { eventsDropped.Set(float64(n)) }
+
+// SetHubDropped 暴露会话 Hub 慢订阅丢帧累计。
+func SetHubDropped(n int64) { hubDropped.Set(float64(n)) }
 
 // SetAccessLogDropped 暴露访问日志丢弃/落库失败计数（丢=面板缺口，失败=DB 异常信号）。
 func SetAccessLogDropped(dropped, flushFailed int64) {

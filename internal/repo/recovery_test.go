@@ -38,6 +38,10 @@ func TestClaimPendingSessionsDoubleClaim(t *testing.T) {
 	if err := repo.CreateSession(ctx, db, s); err != nil {
 		t.Fatal(err)
 	}
+	// 输入单源（2026-10-03）：认领条件含 EXISTS admitted——created 必有工可领。
+	if err := repo.AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "sess-claim1", Content: "干活"}); err != nil {
+		t.Fatal(err)
+	}
 	// A 认领成功
 	got, err := repo.ClaimPendingSessions(ctx, db, "replica-a", 10)
 	if err != nil || len(got) != 1 || got[0].Owner != "replica-a" {

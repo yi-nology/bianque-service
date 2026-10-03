@@ -40,7 +40,7 @@ func (f fixture) newSchedWithSearch(t *testing.T, svc search.Service) *scheduler
 func TestP5ConceptDegraded(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
 	sess := newSession(t, f, "什么是 Kubernetes")
-	status, err := f.sched.HandleTask(context.Background(), sess, "什么是 Kubernetes")
+	status, err := f.sched.HandleTask(context.Background(), sess)
 	if err != nil || status != "succeeded" {
 		t.Fatalf("期望 succeeded, got %s err=%v", status, err)
 	}
@@ -66,7 +66,7 @@ func TestP5ConceptWebsearchDispatch(t *testing.T) {
 	svc := &stubSearch{}
 	sched := f.newSchedWithSearch(t, svc)
 	sess := newSession(t, f, "什么是 Kubernetes")
-	status, err := sched.HandleTask(context.Background(), sess, "什么是 Kubernetes")
+	status, err := sched.HandleTask(context.Background(), sess)
 	if err != nil || status != "succeeded" {
 		t.Fatalf("期望 succeeded, got %s err=%v", status, err)
 	}

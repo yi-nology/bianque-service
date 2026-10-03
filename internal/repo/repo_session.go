@@ -23,14 +23,43 @@ func GetSession(ctx context.Context, db *gorm.DB, sessionID string) (*model.Sess
 	}, fmt.Sprintf("会话 %s 不存在", sessionID))
 }
 
-// UpdateSessionStatus 条件更新会话状态（from 空 = 不限前置态）。
+// UpdateSessionStatus 条件更新会话状态（from 空 = 不限前置态，仅恢复循环强收敛保留）。
+// 迁移合法性由 model.SessionTransitions 白名单校验（非法迁移报错而非静默零行）。
 func UpdateSessionStatus(ctx context.Context, db *gorm.DB, sessionID, from, to string) (bool, error) {
-	q := db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ?", sessionID)
-	if from != "" {
-		q = q.Where("status = ?", from)
+	return TransitionSessionStatus(ctx, db, sessionID, to, from)
+}
+
+// TransitionSessionStatus 会话状态迁移统一入口（状态机显式化）：froms 为空 = 不限前置
+// （恢复循环强收敛语义）；非法 from→to 组合（不在 model.SessionTransitions 白名单）
+// 返回错误——调用方代码 bug 在此暴露，而不是静默零行被竞态逻辑吞掉。
+func TransitionSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to string, froms ...string) (bool, error) {
+	for _, from := range froms {
+		if !model.CanTransitionSession(from, to) {
+			return false, fmt.Errorf("非法会话状态迁移 %q→%q（session=%s）——见 model.SessionTransitions 白名单", from, to, sessionID)
+		}
+	}
+	q := db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID)
+	switch {
+	case len(froms) == 1:
+		if froms[0] != "" {
+			q = q.Where("status = ?", froms[0])
+		}
+	case len(froms) > 1:
+		q = q.Where("status IN ?", froms)
 	}
 	res := q.Update("status", to)
+	return res.RowsAffected > 0, res.Error
+}
+
+// ReopenTerminalSession 终态续跑（InjectInput）：终态→created + 清认领标记单写。输入
+// 单源化后本函数不再回写 pending_input 列——新输入已在 bq_session_input（admitted），
+// 认领条件含 EXISTS admitted，状态回 created 即有工可领。timed_out 不在白名单（超时
+// 产出存疑，须人工复核后走取消→续跑显性路径）。
+func ReopenTerminalSession(ctx context.Context, db *gorm.DB, sessionID string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ? AND status IN ?", sessionID,
+			[]string{model.SessionSucceeded, model.SessionFailed, model.SessionCancelled}).
+		Updates(map[string]any{"status": model.SessionCreated, "owner": ""})
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -69,28 +98,6 @@ func SetSessionFinalReport(ctx context.Context, db *gorm.DB, sessionID, report s
 	return db.WithContext(ctx).Model(&model.Session{}).
 		Where("session_id = ?", sessionID).
 		Update("final_report", report).Error
-}
-
-// QueueSessionInput 运行中注入排队：pending_input 原子追加（并发注入不互相覆盖；
-// SQLite/PG 的 || 串接同语义）。fromStatuses 非空时作状态守卫——与编排终态收敛竞态时
-// 零行返回 false，调用方按新状态重判。输入在下一轮认领时消费（ClearSessionPendingInput）。
-func QueueSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string, fromStatuses []string) (bool, error) {
-	q := db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID)
-	if len(fromStatuses) > 0 {
-		q = q.Where("status IN ?", fromStatuses)
-	}
-	res := q.Update("pending_input", gorm.Expr(
-		"CASE WHEN pending_input = '' OR pending_input IS NULL THEN ? ELSE pending_input || ? || ? END",
-		text, "\n", text))
-	return res.RowsAffected > 0, res.Error
-}
-
-// ClearSessionPendingInput 消费待编排输入（HandleTask 认领迁移成功后调用）：
-// 输入已随参数进入本轮编排，不清列会让收尾的自动续跑把本轮输入误判为新增补充。
-func ClearSessionPendingInput(ctx context.Context, db *gorm.DB, sessionID string) error {
-	return db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ?", sessionID).
-		Update("pending_input", "").Error
 }
 
 // SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。
@@ -179,13 +186,39 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 }
 
 // ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
-// SELECT created 且未认领/本副本认领 的会话 → 条件 UPDATE 打 owner 标记。
-// 方言中立：先 SELECT 后逐行条件 UPDATE（SQLite/PG 同语义），HandleTask 的
-// created→running 条件迁移再兜底一次。认领的会话由调用方编排。
+// status=created 且**存在 admitted 队列行**（输入单源不变式：created 必有工可领——
+// 无工不认领，接管/续跑竞态窗口不再产出空轮）+ owner 未占/本副本。认领只打 owner
+// 标记，created→running 迁移由 HandleTask 二次条件守卫。
+// 方言：PG 走单语句 CTE（FOR UPDATE SKIP LOCKED——多副本认领不重合不互阻，替代旧
+// 「SELECT 后逐行 UPDATE」N+1）；SQLite（tests）保持先 SELECT 后逐行条件 UPDATE 的
+// 同语义路径。
 func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
+	if db.Dialector.Name() == "postgres" {
+		var claimed []model.Session
+		err := db.WithContext(ctx).Raw(`
+			UPDATE bq_session SET owner = ?
+			WHERE id IN (
+				SELECT id FROM bq_session
+				WHERE status = ? AND (owner = '' OR owner IS NULL OR owner = ?)
+				  AND EXISTS (
+					SELECT 1 FROM bq_session_input
+					WHERE bq_session_input.session_id = bq_session.session_id
+					  AND bq_session_input.status = ?
+				  )
+				ORDER BY id ASC LIMIT ?
+				FOR UPDATE SKIP LOCKED
+			) RETURNING *`,
+			owner, model.SessionCreated, owner, InputAdmitted, limit).
+			Scan(&claimed).Error
+		return claimed, err
+	}
 	var candidates []model.Session
 	if err := db.WithContext(ctx).
-		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", model.SessionCreated, owner).
+		Where("status = ? AND (owner = '' OR owner IS NULL OR owner = ?) AND EXISTS (?)",
+			model.SessionCreated, owner,
+			db.Model(&model.SessionInput{}).Select("1").
+				Where("bq_session_input.session_id = bq_session.session_id").
+				Where("bq_session_input.status = ?", InputAdmitted)).
 		Order("id ASC").Limit(limit).Find(&candidates).Error; err != nil {
 		return nil, err
 	}
@@ -275,18 +308,52 @@ func UpdateSessionTitle(ctx context.Context, db *gorm.DB, sessionID, title strin
 		Update("title", title).Error
 }
 
-// DeleteSessionCascade 终态会话硬删（列表清理用）：级联清事件/环节/审批，单事务——
-// 半删状态比不删更糟。仅终态可删的校验在 service 层。
+// cascadeSessionTables 会话派生表清单（DeleteSessionCascade 据此清理；反射守卫测试
+// repo_session_cascade_test.go 强制每个带 SessionID 的模型在此表或 keepSessionRefTables
+// 显式登记——新增会话派生表漏级联会在测试期暴露，而不是留下孤儿行）。
+// 附件（Attachment）不在此清单：service 层 Delete 走 atts.DeleteForSession 连盘上文件
+// 一并清，库行删除跟随文件面。
+var cascadeSessionTables = []string{
+	model.Event{}.TableName(), model.CaseStep{}.TableName(), model.Approval{}.TableName(),
+	model.SessionInput{}.TableName(), model.SessionTarget{}.TableName(),
+	model.SessionShare{}.TableName(), model.SessionCompact{}.TableName(),
+	model.ChainResume{}.TableName(), model.SessionTodo{}.TableName(),
+	model.Feedback{}.TableName(), model.SessionGrant{}.TableName(),
+	model.ImBinding{}.TableName(), model.TicketLink{}.TableName(),
+	model.Artifact{}.TableName(),
+	// ArtifactVersion 无 session_id 列（经 artifact_id 关联），删除前先按会话产物
+	// id 清版本（见 DeleteSessionCascade）——不入本清单。
+}
+
+// keepSessionRefTables 带 session_id 引用但**不随会话删除**的台账/审计表（显式登记，
+// 与级联清单互斥）：评测回放台账/自动化 run 台账/告警台账/访问审计/知识面溯源/
+// 事件源留痕（自带保留窗口清扫）/自动化规则的最后会话指针。
+var keepSessionRefTables = []string{
+	model.EvalCaseResult{}.TableName(), model.AutomationRun{}.TableName(),
+	model.Alert{}.TableName(), model.AccessLog{}.TableName(),
+	model.MemoryAtom{}.TableName(), model.WebhookEvent{}.TableName(),
+	model.Automation{}.TableName(),
+}
+
+// DeleteSessionCascade 终态会话硬删（列表清理用）：级联清全部会话派生表（清单见
+// cascadeSessionTables），单事务——半删状态比不删更糟。仅终态可删的校验在 service 层。
 func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("session_id = ?", sessionID).Delete(&model.Event{}).Error; err != nil {
+		// 产物版本经 artifact_id 关联（无 session_id 列），先查后删。
+		var artifactIDs []string
+		if err := tx.Model(&model.Artifact{}).Where("session_id = ?", sessionID).
+			Pluck("artifact_id", &artifactIDs).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("session_id = ?", sessionID).Delete(&model.CaseStep{}).Error; err != nil {
-			return err
+		if len(artifactIDs) > 0 {
+			if err := tx.Where("artifact_id IN ?", artifactIDs).Delete(&model.ArtifactVersion{}).Error; err != nil {
+				return err
+			}
 		}
-		if err := tx.Where("session_id = ?", sessionID).Delete(&model.Approval{}).Error; err != nil {
-			return err
+		for _, table := range cascadeSessionTables {
+			if err := tx.Exec("DELETE FROM "+table+" WHERE session_id = ?", sessionID).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Where("session_id = ?", sessionID).Delete(&model.Session{}).Error
 	})

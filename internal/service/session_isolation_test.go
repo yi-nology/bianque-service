@@ -26,7 +26,7 @@ func openIsoDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionShare{}, &model.QuotaUsage{}, &model.SessionInput{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionShare{}, &model.QuotaUsage{}, &model.SessionInput{}, &model.ChainResume{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
@@ -258,9 +258,10 @@ func TestSessionFork(t *testing.T) {
 	if fk.Entry != src.Entry || fk.Host != src.Host {
 		t.Fatalf("应继承 entry/host: %+v", fk)
 	}
-	// 承接上下文：原会话无 FinalReport 时 PendingInput 沿用原输入（Create 落的 PendingInput）
-	if fk.PendingInput == "" {
-		t.Fatal("fork 应承接 PendingInput/上下文")
+	// 承接上下文：原会话无 FinalReport 时队列承接原输入（输入单源：fork 承接走
+	// bq_session_input，PendingInput 列已退役）
+	if qtext := queuedInputText(t, db, fk.SessionID); qtext == "" {
+		t.Fatal("fork 应承接上下文（队列首输入）")
 	}
 	// 匿名 fork 他人会话：403（CanView 闸）
 	if _, err := svc.Fork(ctx, src.SessionID, "", vAnon); err == nil {
@@ -283,7 +284,7 @@ func TestSessionFork(t *testing.T) {
 		t.Fatalf("锚点内容错: %+v", cr)
 	}
 	// 显式 input 覆写承接
-	if fk3.PendingInput != "换个方向查网络" {
-		t.Fatalf("显式 input 应覆写: %q", fk3.PendingInput)
+	if qtext := queuedInputText(t, db, fk3.SessionID); qtext != "换个方向查网络" {
+		t.Fatalf("显式 input 应覆写: %q", qtext)
 	}
 }

@@ -3,6 +3,110 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百零九 · bianque-tools 全面重构（全 server 双写收口+裸错误信封单源+序列化归一）
+
+### Changed
+- **契约面全量收口（R1）**：datasources(25)/upgradeassessor(8)/scriptx(7)/sysprobe(6)/
+  securityx(2)/kbx(2)/a2ax(2) 全部返回点与 `internal/mcpserver`(10) 同规格改
+  `serverkit.Structured`（载荷直出）或 `StructuredRawResult`（预序列化直通）——至此
+  bianque 全部工具面（tools 九 server + bianque-as-server）双通道双写，LLM 消费的
+  text 通道字节不变、程序化消费的 structuredContent 通道全量在位。契约文档立
+  「禁用形态」条款：`mcp.NewToolResultText` 退役，新代码一律 serverkit 双写入口
+  （grep 锚点仅契约文档与实现应命中）。selfcheck 保持无副作用探针定位，不引入
+  调 handler 的形态检查（会真执行命令）。
+- **裸错误信封单源（R3）**：`result.BareError` 新增入契约权威包；askops/scriptx
+  逐字拷贝的 `errPayload`+`errText`+`marshalStr` 三件套删除；mcpserver 的
+  `fmt.Sprintf("%q")` 手拼错误串收口（JSON 转义单源）；a2ax `MarshalIndent` 美化
+  序列化归一 `result.Marshal`（紧凑+不转义 HTML，与生态同字节口径，省 LLM token）。
+- **结构盘点结论**：长函数均为声明式注册表/tokenizer 状态机，强拆有害，保留；
+  staticcheck U1000+SA 类全零——工具树无死代码、无缺陷类发现（近批纪律建设红利）。
+
+### 边界与留白
+- schema 声明面维持批次一百零八两工具（shell_execute/probe_host）——其余工具的
+  outputSchema 必须逐工具对拍载荷后加，防声明与实现脱节。
+- agentkit（lacus 独立模块）不在本批：其 invokableTool 已透传 structuredContent
+  （一百零八已验），目录层 outputSchema 元数据透传留待 agentkit 版本批。
+
+## [Phase④] - 2026-10-03 · 批次一百零八 · 工具返回双通道（MCP structuredContent 主通道 + outputSchema 声明）
+
+### Changed
+- **工具出参对齐 MCP 2025-06-18 structured tool output**：terminalx 全部返回（`text()`
+  单点收口）与 askops 全部返回点（38 处四助手形态）改 `serverkit.StructuredRawResult`
+  规范双写——`structuredContent` 主通道 + `content[0].text` 兼容镜像，同一次
+  `result.Marshal` 经 `RawStructuredContent` 字节直通，text 镜像与历史形态逐字节相同
+  （契约 golden 与既有消费方零感知）。
+- **平台消费工具声明 outputSchema**：`shell_execute`（`SchemaShellExec`=三形态 anyOf）、
+  `probe_host`（`SchemaProbeHost`=四分支同键面），对象层 `additionalProperties:false`
+  加牙齿；schema 常量单源 serverkit，santhosh-tekuri/jsonschema v6 真校验对拍内层
+  信封（正例=三形态+四分支全谱、反例=缺键/类型漂移/多键全拒）。双通道字节一致与
+  线上 MarshalJSON 形态有单测钉死。
+- **程序化消费面切主通道**：`protocol` 新增 `StructuredPayload`/`PayloadCandidates`
+  （structured 优先、`null` 占位视为缺省、信封骨架兜底），realrun `parseShellResult` /
+  host `parseProbeResult` / credential `unwrapMCPJSON` 三处解析器切换；
+  `EnvelopeCandidates` 保留为纯信封骨架（LLM/文本路径 `UnwrapMCPText` 不变）。
+- **观测面脱信封**：scheduler `tool_result` 事件载荷经 `UnwrapMCPText` 后再截
+  2000 字——双写信封加倍后不脱壳 2000 字符窗会被包装层吃掉一半（snippet 配额留给
+  有效数据）。
+- **契约文档先行**：`tools/docs/contracts/tool-envelope.md`「传输层」改双通道同字节
+  双写 + outputSchema 声明登记（shell_execute/probe_host）。
+
+### 已知留白
+- 消费端运行时 schema 校验（clients SHOULD validate）未做：schema 元数据在
+  tools/list 目录层，agentkit catalog 未透传至消费方，登记为后续批（服务端符合性
+  已由 serverkit 对拍单测兜住）。
+
+## [Phase④] - 2026-10-03 · 批次一百零七 · 会话平面十项根治（fork 准入/并发闸/事件保留/SSE 单路桥接/输入单源/状态机白名单）
+
+### Fixed
+- **fork 准入洞（安全）**：`Fork` 原样复制源会话 `PolicyMode` 且不扣配额——审批分离
+  开启时「自提自批」从 fork 侧回归，分享只读持有者可零配额白嫖 LLM 编排。新增
+  `admitSessionPolicy` 准入单源（配额闸+分离钳制+模式归一），Create/Fork 共用。
+- **编排并发无上限（稳定性）**：dispatcher 每 300ms 认领 10 条直接起协程，全链路无
+  在飞上限——告警风暴即无界并发烧 LLM/DB。新增 `scheduler.max_inflight`（缺省 8，
+  负=不限）槽位信号量，认领量不超空闲槽位；`ClaimPendingSessions` PG 走单语句
+  `FOR UPDATE SKIP LOCKED`（替代 SELECT 后逐行 UPDATE 的 N+1）。
+- **bq_event 只增不清（运维）**：append-only 事件表无任何保留策略，SSE 回放/审计
+  查询随表龄线性变慢。新增 `events.retention_days`（缺省 30，负=永保留）批量清扫
+  循环；`pub` 落库失败此前只有一行日志——补计数器并经 `metrics.SetEventsDropped`
+  暴露（注释称「响亮告警」实现只有 logf 的欠账一并清）。
+- **SSE 扇出形态**：每连接订阅全实例总线自行过滤 + 每秒一次 PG 轮询兜底，成本=
+  连接数×全局事件数 + 连接数 QPS 的 DB 查询。新增按会话键控的 `eventbus.Hub`
+  （发布只投该会话订阅者）+ 后台 `event-tail` 全局尾随（1s 从 bq_event 补灌，
+  跨副本/丢帧统一兜底）；SSE 连接只订 Hub，逐连接 DB 轮询撤除。Hub 丢帧经
+  `metrics.SetHubDropped` 暴露。
+- **接管空轮竞态**：`finalizeSteered` 无条件回 created——接管条目已被本轮消费时
+  开出无输入空轮。收尾段改 queue-aware：队列空按常规成功/失败收敛，不再重开。
+
+### Changed
+- **输入单源化**：「下一轮输入」双源（`bq_session_input` 队列 + `pending_input` 列）
+  收敛为队列唯一源——Create/Fork 首输入走队列准入；接管/晋升守卫改 `updated_at`
+  触碰；认领条件加 `EXISTS admitted`（created 必有工可领，无工不认领）；启动迁移
+  `MigratePendingInputLegacy` 把存量列文补准入后清列（幂等，先于 dispatcher）。
+  列本身保留待清理批再撤。
+- **状态机显式化**：24 处条件 UPDATE 的合法迁移收进 `model.SessionTransitions`
+  白名单，`repo.TransitionSessionStatus` 迁移前校验（非法迁移报错而非静默零行），
+  `UpdateSessionStatus` 成为其薄壳——全仓调用点零改动获得校验。
+- **删除级联全表**：`DeleteSessionCascade` 此前只清事件/环节/审批——share/compact/
+  target/chain_resume/队列/反馈/todo/grant/IM 绑定/工单关联/产物（含版本）全补入；
+  反射守卫测试强制每个带 `*SessionID` 字段的模型在「级联清单或保留清单」显式登记
+  （台账面：评测/自动化 run/告警/访问日志/知识溯源/事件源留痕）。
+- **degraded 接管显性化**：接管降级排队的前端提示从易淹没的 info 升为 8 秒 warning，
+  话术明示「本轮跑完后以新指令续跑」。
+- **SessionID 随机段 6→8 字符**：CaseID 的碰撞数学（31^6 常年运行可撞）用到会话
+  主键上，Create/Fork 同步。
+
+### Tests
+- 新增：状态迁移白名单表测（合法边/危险边/空 from 强收敛）、级联反射守卫、
+  `MigratePendingInputLegacy` 三形态幂等、认领 EXISTS 语义（无工不认领/他副本不重领/
+  本副本可重入）、`PruneOldEvents` 分批收敛、Hub 五态（定向投递/退订/丢帧计数/并发
+  -race）、fork 准入两闸（配额扣减+分离钳制回 confirm）。
+- 存量迁移：46 处 `HandleTask` 测试调用点改队列准入夹具（`mustAdmit`）；旧列断言
+  迁 `bq_session_input`；e2e A39/A97 两处 `pending_input` 断言改队列口径。
+
+### Notes
+- 架构治理：`make architecture-check` 四红线全绿；全量 `go test ./...` 通过；
+  console-build 与 go build 成对重跑。
+
 ## [Phase④] - 2026-10-03 · 批次一百零六 · 自动化/巡检 cron 同平面团队化
 
 ### Added

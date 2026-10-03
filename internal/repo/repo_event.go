@@ -17,6 +17,56 @@ func InsertEvent(ctx context.Context, db *gorm.DB, e *model.Event) error {
 	return db.WithContext(ctx).Create(e).Error
 }
 
+// MaxEventID 全表最大事件 ID（SSE 全局尾随游标初始化；空表=0）。
+func MaxEventID(ctx context.Context, db *gorm.DB) (uint64, error) {
+	var max any
+	err := db.WithContext(ctx).Raw("SELECT MAX(id) FROM " + model.Event{}.TableName()).Row().Scan(&max)
+	if err != nil || max == nil {
+		return 0, err
+	}
+	switch v := max.(type) {
+	case int64:
+		return uint64(v), nil
+	case uint64:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("MaxEventID: 未知的 MAX(id) 类型 %T", max)
+	}
+}
+
+// ListEventsGtID 全局按 ID 尾随（跨副本 SSE 桥接用）：id 升序取 afterID 之后的新事件。
+// bq_event 自增 ID 是唯一单调空间（pub 落库取号），全局尾随即跨副本事件流的补齐路径。
+func ListEventsGtID(ctx context.Context, db *gorm.DB, afterID uint64, limit int) ([]model.Event, error) {
+	var out []model.Event
+	err := db.WithContext(ctx).
+		Where("id > ?", afterID).
+		Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// PruneOldEvents 保留窗口外事件批量清扫（bq_event 无界膨胀治理）：按 id 分批删除
+// （大批量单 DELETE 长事务锁表/拖垮复制），返回累计删除行数。只清过程留痕——
+// 会话行/FinalReport/用量台账不动。
+func PruneOldEvents(ctx context.Context, db *gorm.DB, olderThan time.Time, batch int) (int64, error) {
+	if batch <= 0 {
+		batch = 5000
+	}
+	var total int64
+	for {
+		res := db.WithContext(ctx).Exec(
+			"DELETE FROM "+model.Event{}.TableName()+" WHERE id IN (?)",
+			db.Model(&model.Event{}).Select("id").Where("created_at < ?", olderThan).Limit(batch),
+		)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += res.RowsAffected
+		if res.RowsAffected < int64(batch) {
+			return total, nil
+		}
+	}
+}
+
 // ListEvents 会话事件（SSE 断线续看按 afterID）。
 func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint64, limit int) ([]model.Event, error) {
 	var out []model.Event

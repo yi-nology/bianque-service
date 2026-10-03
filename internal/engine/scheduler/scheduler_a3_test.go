@@ -61,7 +61,7 @@ func TestA3ReviseFlow(t *testing.T) {
 		}
 	}()
 
-	status, err := f.sched.HandleTask(context.Background(), sess, "需要 kill 占内存进程X，给修复方案")
+	status, err := f.sched.HandleTask(context.Background(), sess)
 	if err != nil || status != "succeeded" {
 		for _, s := range func() []model.CaseStep {
 			var out []model.CaseStep

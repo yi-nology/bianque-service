@@ -34,6 +34,7 @@ type bgDeps struct {
 	cfg          *conf.Config
 	db           *gorm.DB
 	bus          *eventbus.Bus
+	hub          *eventbus.Hub // 按会话键控分发（SSE 单路桥接；event-tail 跨副本补灌）
 	log          logx.Logger
 	sched        *scheduler.Scheduler
 	approvals    *service.ApprovalSvc
@@ -94,6 +95,59 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	app.GoBackground("cancel-watcher", func(ctx context.Context) {
 		d.sched.WatchCancelRequests(ctx, time.Second)
 	})
+	// bq_event 保留清扫（2026-10-03 会话平面审计）：append-only 表无保留策略即无限
+	// 膨胀——SSE 回放/审计查询随表龄线性变慢。retention 负数=永保留（旧行为）。
+	if d.cfg.Events.RetentionDays >= 0 {
+		retention := d.cfg.Events.RetentionDays
+		if retention == 0 {
+			retention = 30
+		}
+		app.GoBackground("event-prune", func(ctx context.Context) {
+			loopTicker(ctx, 10*time.Minute, func(ctx context.Context) {
+				cut := time.Now().Add(-time.Duration(retention) * 24 * time.Hour)
+				if n, err := repo.PruneOldEvents(ctx, d.db, cut, 5000); err != nil {
+					d.log.Warnf("事件保留清扫失败: %v", err)
+				} else if n > 0 {
+					d.log.Infof("事件保留清扫：回收 %d 条（窗口 %d 天）", n, retention)
+				}
+			})
+		})
+	}
+	// event-tail 全局尾随（SSE 单路桥接的跨副本半边）：每秒读 id>游标的新事件回灌
+	// 会话 Hub——他副本发布的事件、本副本 pub 直投前的窗口缺口都由此 ≤1s 补达；
+	// 本副本实时帧由 pub 直投（零延迟），重复帧被 SSE 游标（ev.ID<=after）幂等吸收。
+	// SSE 连接自此不再各自轮询 DB——连接成本随活跃会话数而非开着的标签页数增长。
+	if d.hub != nil {
+		app.GoBackground("event-tail", func(ctx context.Context) {
+			var lastID uint64
+			inited := false
+			loopTicker(ctx, time.Second, func(ctx context.Context) {
+				if !inited {
+					max, err := repo.MaxEventID(ctx, d.db)
+					if err != nil {
+						d.log.Warnf("事件尾随游标初始化失败: %v", err)
+						return
+					}
+					lastID, inited = max, true
+					return
+				}
+				evs, err := repo.ListEventsGtID(ctx, d.db, lastID, 1000)
+				if err != nil {
+					return // 瞬时 DB 抖动：游标不动，下一拍补读（append-only 幂等）
+				}
+				for i := range evs {
+					e := evs[i]
+					var payload map[string]any
+					_ = json.Unmarshal(e.Payload, &payload)
+					d.hub.Publish(eventbus.Event{
+						ID: e.ID, SessionID: e.SessionID, CaseID: e.CaseID, StepID: e.StepID,
+						Type: e.Type, Level: e.Level, Payload: payload, OccurredAt: e.CreatedAt,
+					})
+					lastID = e.ID
+				}
+			})
+		})
+	}
 	// 中断恢复（实弹缺口）：①approved 未核销的单据重入执行尾段；②running 搁浅（编排进程
 	// 死于执行中，重启后无人认领）按事件静默超阈收敛 failed——deny by default，不自动重跑。
 	// 条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
@@ -318,6 +372,10 @@ func (d *bgDeps) metricsWriter(ctx context.Context) {
 		func(ctx context.Context, ev eventbus.Event) { d.observeEvent(ctx, ev) },
 		func(ctx context.Context) {
 			metrics.SetBusDropped(d.bus.Dropped())
+			if d.hub != nil {
+				metrics.SetHubDropped(d.hub.Dropped())
+			}
+			metrics.SetEventsDropped(d.sched.EventsDropped())
 			if d.accessLog != nil {
 				metrics.SetAccessLogDropped(d.accessLog.Dropped(), d.accessLog.FlushFailed())
 			}

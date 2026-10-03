@@ -39,7 +39,7 @@ type SessionSvc struct {
 	isolation bool
 	// teams 团队域（批次九十四；SetTeams 注入，可 nil=未启用）。
 	teams *TeamSvc
-	// quotaGate 提问扣额闸门（Create/InjectInput 入口；run.go 注入 UserSvc.CheckQuestionQuota
+	// quotaGate 提问扣额闸门（Create/InjectInput/Fork 入口；run.go 注入 UserSvc.CheckQuestionQuota
 	// 闭包，可 nil=不限）。
 	quotaGate func(Viewer) error
 	// anonForceFast 匿名会话强制快档（conf auth.anon_force_fast，缺省 false=不钳，
@@ -232,26 +232,17 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // k8sDefaultExpert K8s 集群目标会话的缺省绑定专家（k8sgpt 诊断面；os-basics K8s 域，原 k8s-pack 并入）。
 const k8sDefaultExpert = "specialists/k8s-health"
 
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer, fileIDs ...string) (*model.Session, error) {
-	if err := validateSessionInput(entry, input, host); err != nil {
-		return nil, err
-	}
+// admitSessionPolicy 会话准入单源（Create/Fork 共用，2026-10-03 会话平面审计）：提问
+// 配额扣减 + 审批分离钳制 + 策略模式归一校验。此前 Fork 原样复制源会话 PolicyMode 且
+// 不扣配额——分享只读持有者可零配额分叉并继承 auto/full 模式，审批分离与匿名限额从
+// fork 侧双回归；本函数把「人为会话进入系统的两道闸」收成单一入口，后续新增创建路径
+// 必须经此（与 model.SessionTransitions 同纪律：不变式进代码不进注释）。
+func (s *SessionSvc) admitSessionPolicy(v Viewer, creator, policyMode string) (string, error) {
 	// 提问扣额（匿名 5/天+IP 层、user 配额开时按名扣；admin/机器路径豁免）。
 	if s.quotaGate != nil && v.Role != "" {
 		if err := s.quotaGate(v); err != nil {
-			return nil, err
+			return "", err
 		}
-	}
-	expertSlug = strings.TrimSpace(expertSlug)
-	// K8s 集群目标缺省绑定 K8s 健康分析专家（2026-09-21 用户实测：集群会话的
-	// 「捞 pod 日志」诉求被派到本地日志域，在服务本机空转）。集群会话的日志/事件/
-	// 资源诉求全部应走 k8sgpt 面；显式指定专家时不覆盖；专家未注册（包未加载）则
-	// 回落自动路由。
-	if cluster != "" && expertSlug == "" && s.ValidateExpertSlug(k8sDefaultExpert) == nil {
-		expertSlug = k8sDefaultExpert
-	}
-	if err := s.ValidateExpertSlug(expertSlug); err != nil {
-		return nil, err
 	}
 	policyMode = strings.TrimSpace(policyMode)
 	if policyMode == "" {
@@ -268,7 +259,29 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		policyMode = string(policy.ModeConfirm)
 	}
 	if !policy.ValidMode(policyMode) {
-		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", policyMode))
+		return "", ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", policyMode))
+	}
+	return policyMode, nil
+}
+
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer, fileIDs ...string) (*model.Session, error) {
+	if err := validateSessionInput(entry, input, host); err != nil {
+		return nil, err
+	}
+	policyMode, err := s.admitSessionPolicy(v, creator, policyMode)
+	if err != nil {
+		return nil, err
+	}
+	expertSlug = strings.TrimSpace(expertSlug)
+	// K8s 集群目标缺省绑定 K8s 健康分析专家（2026-09-21 用户实测：集群会话的
+	// 「捞 pod 日志」诉求被派到本地日志域，在服务本机空转）。集群会话的日志/事件/
+	// 资源诉求全部应走 k8sgpt 面；显式指定专家时不覆盖；专家未注册（包未加载）则
+	// 回落自动路由。
+	if cluster != "" && expertSlug == "" && s.ValidateExpertSlug(k8sDefaultExpert) == nil {
+		expertSlug = k8sDefaultExpert
+	}
+	if err := s.ValidateExpertSlug(expertSlug); err != nil {
+		return nil, err
 	}
 	noExplicitTarget := host == "" && cluster == ""
 	if noExplicitTarget {
@@ -286,7 +299,9 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		(entry == "incident" || entry == "patrol" || entry == "query")
 	now := time.Now()
 	sess := &model.Session{
-		SessionID: fmt.Sprintf("sess-%s-%s", now.Format("0102"), randChars(6)),
+		// 8 字符随机段（31^8≈8.5e11）：随机段是全库唯一键，6 字符段（31^6≈8.9e8）
+		// 在常年运行下碰撞即创建失败；CaseID 先行升 8 的同一碰撞数学用到会话主键上。
+		SessionID: fmt.Sprintf("sess-%s-%s", now.Format("0102"), randChars(8)),
 		// 8 字符随机段（31^8≈2.8e12）：CaseID 是报告查询/防重提判据/知识飞轮文件名的
 		// 关联键且无唯一索引，4 字符段（92 万/日）在常年运行下碰撞即跨会话串案。
 		CaseID:        fmt.Sprintf("%s-%s", now.Format("0102"), randChars(8)),
@@ -294,7 +309,6 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		Host:          host,
 		Status:        model.SessionCreated,
 		Title:         textutil.TruncEllipsis(input, 80),
-		PendingInput:  input, // worker 拉起语义：输入落库，dispatcher 认领后消费（Create 不再直起编排）
 		PinnedExpert:  expertSlug,
 		Cluster:       cluster,
 		TargetPending: targetPending,
@@ -317,6 +331,11 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		atts = toInputAtts(rows)
 	}
 	if err := repo.CreateSession(ctx, s.db, sess); err != nil {
+		return nil, err
+	}
+	// 输入单源（worker 拉起语义）：首条输入走 bq_session_input 准入——dispatcher 认领
+	// 条件含 EXISTS admitted，状态 created 即有工可领；pending_input 列已退役。
+	if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sess.SessionID, Content: input}); err != nil {
 		return nil, err
 	}
 	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, false, false, atts) // 用户侧留痕（时间线 + 下一轮历史）
@@ -354,10 +373,8 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		if !ok {
 			return nil, false, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
 		}
-		// 排队输入随取消作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；
-		// 不清会让前端气泡永远卡「排队中」，且下次注入被静默覆写。
-		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
-		// 真队列逐条结算（P1-1）：不残留 admitted 幽灵行（取消后队列列表/气泡可溯源）。
+		// 排队输入随取消作废：真队列逐条结算（P1-1），不残留 admitted 幽灵行
+		//（取消后队列列表/气泡可溯源）。
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 		// 随取消作废的排队附件同步消费掉（批次八十三）：作废文本不进下一轮编排，
 		// 其附件也不得在后续轮被静默注入。
@@ -391,7 +408,6 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			// 恰逢批准：流程已转 running——信号已发，调用方按 running 语义重试即可。
 			return nil, false, ekiterrors.NewConflictError("会话状态已变化（审批刚被决策），请重试取消")
 		}
-		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	case model.SessionRunning:
 		if !signalled {
@@ -414,7 +430,6 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		if !ok {
 			return nil, false, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
 		}
-		_ = repo.ClearSessionPendingInput(ctx, s.db, sessionID)
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	default:
 		return nil, false, ekiterrors.NewConflictError(fmt.Sprintf("会话已终态（status=%s），无可取消对象", sess.Status))
@@ -438,11 +453,13 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v Viewer) ([]
 }
 
 // Fork 分叉会话（批次九十八，G7）：从既有会话复制出一条独立新会话——继承 entry/目标/
-// 粘性专家/团队作用域/执行策略/对话模式，parent 链接留痕，产出归属操作者。链断点锚点
-// 一并接管（bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即
-// 命中锚点不重跑只读节点，换输入由 loadChainResume 既有语义自动重置。承接上下文语义：
-// 原 FinalReport 作为新会话 PendingInput（用户可注入追问）；input 显式给定则覆写。
+// 粘性专家/团队作用域/对话模式，parent 链接留痕，产出归属操作者。链断点锚点一并接管
+//（bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即命中锚点
+// 不重跑只读节点，换输入由 loadChainResume 既有语义自动重置。承接上下文语义：原
+// FinalReport 作为新会话的首条队列输入（用户可注入追问）；input 显式给定则覆写。
 // 权限：源会话读权限即可分叉（CanView），写不改源——分享只读会话同样可 fork。
+// 准入（2026-10-03 审计修复）：Fork 走 admitSessionPolicy 单源——配额照扣、审批分离
+// 钳制对继承的 PolicyMode 照常生效（此前原样复制源模式可绕开分离开关）。
 func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer) (*model.Session, error) {
 	src, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -453,32 +470,51 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer
 	}
 	carry := input
 	if strings.TrimSpace(carry) == "" {
-		// 承接上下文：收敛会话承接原结论；在途/未跑会话回落其待编排输入（fork 在途形态）。
+		// 承接上下文：收敛会话承接原结论；在途/未跑会话回落其队列输入（输入单源；
+		// PendingInput 为单源化前的遗留列，仅最后兜底兼容读）。
 		carry = src.FinalReport
+		if strings.TrimSpace(carry) == "" {
+			if rows, rerr := repo.ListAdmittedInputs(ctx, s.db, src.SessionID); rerr == nil && len(rows) > 0 {
+				parts := make([]string, 0, len(rows))
+				for _, r := range rows {
+					parts = append(parts, r.Content)
+				}
+				carry = strings.Join(parts, "\n")
+			}
+		}
 		if strings.TrimSpace(carry) == "" {
 			carry = src.PendingInput
 		}
 	}
+	policyMode, err := s.admitSessionPolicy(v, v.Identity, src.PolicyMode)
+	if err != nil {
+		return nil, err
+	}
 	forked := &model.Session{
-		SessionID:       fmt.Sprintf("sess-%s-f%s", time.Now().Format("0102"), randChars(6)),
-		CaseID:          fmt.Sprintf("case-%s-%s", time.Now().Format("0102"), randChars(6)),
+		SessionID:       fmt.Sprintf("sess-%s-f%s", time.Now().Format("0102"), randChars(8)),
+		CaseID:          fmt.Sprintf("case-%s-%s", time.Now().Format("0102"), randChars(8)),
 		Entry:           src.Entry,
 		Host:            src.Host,
 		Cluster:         src.Cluster,
 		PinnedExpert:    src.PinnedExpert,
-		PolicyMode:      src.PolicyMode,
+		PolicyMode:      policyMode,
 		ConvMode:        src.ConvMode,
 		TeamID:          src.TeamID,
 		Creator:         v.Identity,
 		ParentSessionID: src.SessionID,
 		Status:          model.SessionCreated,
 		Title:           textutil.TruncEllipsis("Fork · "+src.Title, 128),
-		PendingInput:    carry,
 		CreatedAt:       time.Now(),
 		UpdatedAt:       time.Now(),
 	}
 	if err := repo.CreateSession(ctx, s.db, forked); err != nil {
 		return nil, err
+	}
+	// 输入单源：承接文本走队列准入（空 carry=fork 一个纯骨架会话，由用户注入开轮）。
+	if strings.TrimSpace(carry) != "" {
+		if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: forked.SessionID, Content: carry}); err != nil {
+			return nil, err
+		}
 	}
 	if err := repo.CopyChainResume(ctx, s.db, src.SessionID, forked.SessionID); err != nil {
 		return nil, err
@@ -568,9 +604,11 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 		switch {
 		case sess.Status == model.SessionSucceeded || sess.Status == model.SessionFailed || sess.Status == model.SessionCancelled:
 			// 终态续跑：直接以新输入开新一轮（遗留排队结算 superseded——文本仍在
-			// user_input 事件流，下一轮历史不丢；旧列覆写保持兼容读路径）。
+			// user_input 事件流，下一轮历史不丢）。
 			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
 			// 「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认会话。
+			// 准入先于状态回写：输入单源后认领条件含 EXISTS admitted，先有工再回
+			// created，认领窗口不会领到无工会话。
 			// 零行 = 状态在读写间隙被他路收敛（并发注入另一注方已置 created）：
 			// 与函数头契约一致 continue 重判，否则消息不进队列永不被消费，
 			// 调用方还拿到假成功响应。
@@ -580,13 +618,11 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
 				return nil, false, err
 			}
-			res := s.db.WithContext(ctx).Model(&model.Session{}).
-				Where("session_id = ? AND status IN ?", sessionID, []string{model.SessionSucceeded, model.SessionFailed, model.SessionCancelled}).
-				Updates(map[string]any{"status": model.SessionCreated, "pending_input": text, "owner": ""})
-			if res.Error != nil {
-				return nil, false, res.Error
+			ok, err := repo.ReopenTerminalSession(ctx, s.db, sessionID)
+			if err != nil {
+				return nil, false, err
 			}
-			if res.RowsAffected == 0 {
+			if !ok {
 				continue
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
@@ -612,11 +648,12 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			}
 			return got, !hit, nil
 		default:
-			// 排队（P1-1）：准入钳制（条数/总字节）→ 行记账 → 旧列追加（兼容读路径）。
+			// 排队（P1-1）：准入钳制（条数/总字节）→ 带状态守卫的队列准入（输入单源：
+			// 行记账 + 未终态守卫单事务；旧 pending_input 追加载体已退役）。
 			if err := s.queueClampCheck(ctx, sessionID, len(text)); err != nil {
 				return nil, false, err
 			}
-			ok, err := repo.QueueSessionInput(ctx, s.db, sessionID, text,
+			ok, err := repo.AdmitSessionInputGuarded(ctx, s.db, sessionID, text,
 				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
 			if err != nil {
 				return nil, false, err
@@ -624,9 +661,6 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if !ok {
 				// 恰好收敛进终态：重读后走终态续跑分支。
 				continue
-			}
-			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
-				return nil, false, err
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false, atts)
 			got, err := repo.GetSession(ctx, s.db, sessionID)

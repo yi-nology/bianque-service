@@ -59,6 +59,7 @@ type Deps struct {
 	Guard          *dispatch.Guard
 	Runner         *runner.Runner
 	Bus            *eventbus.Bus
+	Hub            *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
 	Intent         *IntentRouter
 	Gate           ApprovalGate
 	PolicyGate     *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）

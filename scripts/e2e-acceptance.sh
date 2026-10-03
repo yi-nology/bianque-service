@@ -1378,7 +1378,7 @@ if [ "$A39_RUNNING" = "1" ]; then
   sleep 0.3
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/${A39_SID}/cancel" | grep -q '"status":"cancelled"' && pass "A39 取消受理" || fail "A39 取消受理"
   [ "$(wait_session "${A39_SID}" 60)" = "cancelled" ] && pass "A39 终态 cancelled" || fail "A39 应为 cancelled"
-  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A39_SID}'")" = "" ] && pass "A39 排队列已清空" || fail "A39 pending_input 残留"
+  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session_input WHERE session_id='${A39_SID}' AND status='admitted'")" = "0" ] && pass "A39 排队列已清空" || fail "A39 队列 admitted 残留"
   sleep 3
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='${A39_SID}'")" = "cancelled" ] && pass "A39 无幽灵续跑" || fail "A39 取消后状态漂移"
   # 结算语义（批次三十五裁定）：cancelled_by_user=取消时仍在队（标准路径）；consumed=取消前
@@ -2200,8 +2200,8 @@ A97_FK2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 A97_FK2SID=$(echo "${A97_FK2}" | jget "data.session_id")
 A97_CR=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_chain_resume WHERE session_id='${A97_FK2SID}' AND chain_slug='workflow/custom/a97'")
 [ "${A97_CR}" = "1" ] && pass "A97 锚点随 fork 接管" || fail "A97 锚点未接管: ${A97_CR}"
-A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT pending_input FROM bq_session WHERE session_id='${A97_FK2SID}'")
-[ "${A97_IN}" = "A97 显式新方向" ] && pass "A97 显式 input 覆写承接" || fail "A97 input 覆写异常: ${A97_IN}"
+A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT content FROM bq_session_input WHERE session_id='${A97_FK2SID}' AND status='admitted' LIMIT 1")
+[ "${A97_IN}" = "A97 显式新方向" ] && pass "A97 显式 input 覆写承接（队列单源）" || fail "A97 input 覆写异常: ${A97_IN}"
 
 # ══════ A98：企微智能机器人回调通道（批次一百零一；独立实例 8975，wecom 回调面）══════
 say "A98 wecom 回调：未配置 404/凭证建通/GET 验证负例/通道状态（独立实例 8975）"

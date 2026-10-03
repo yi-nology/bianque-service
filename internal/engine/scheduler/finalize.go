@@ -20,7 +20,7 @@ import (
 // 停机分支）/ 进程停机（不落终态留给恢复循环）；其余走失败终态 + P1-2 排队重试裁决。
 func (s *Scheduler) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *model.Session, err error) (string, error) {
 	switch {
-	case context.Cause(ctx) == ErrSteered:
+	case context.Cause(ctx) == ErrSteered && len(s.queuedInputs(ctx, sess.SessionID)) > 0:
 		// 接管：不落终态——写环节摘要后回 created，dispatcher 认领即以接管消息开新一轮
 		//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
 		// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
@@ -28,6 +28,19 @@ func (s *Scheduler) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		defer dcancel()
 		s.foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
 		return s.finalizeSteered(dctx, db, sess)
+	case context.Cause(ctx) == ErrSteered:
+		// 接管信号但队列已空：接管条目已被本轮消费（消息已处理过），本轮中断不再回
+		// created 开空轮——按失败收敛（输入单源化补的 queue-aware 判定）。收尾写走
+		// detached ctx（编排 ctx 已取消，GORM 会直接中止查询）。
+		dctx, dcancel := detachedCtx()
+		defer dcancel()
+		s.foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
+		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID))
+		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
+		s.abandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
+			map[string]any{"error": err.Error(), "steered": true})
+		return model.SessionFailed, err
 	case context.Cause(ctx) == ErrUserCancelled:
 		// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 		// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
@@ -79,9 +92,11 @@ func (s *Scheduler) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *model.Session, final *protocol.Report) (string, error) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
-	// 接管收尾优先于排队续跑：ErrSteered 已命中时接管消息才是下一轮主语（环节摘要作
-	// 本轮报告、事件 cancelled+steered+continued），不得走下方排队续跑分支。
-	if context.Cause(ctx) == ErrSteered {
+	// 接管收尾优先于排队续跑：ErrSteered 已命中且仍有 admitted 条目（接管行待消费）时
+	// 接管消息才是下一轮主语（环节摘要作本轮报告、事件 cancelled+steered+continued），
+	// 不得走下方排队续跑分支。队列已空 = 条目已被本轮消费（消息已处理），按常规成功
+	// 收尾——不再回 created 开空轮。队列读走 dctx（编排 ctx 已取消时读库会失败误判空）。
+	if context.Cause(ctx) == ErrSteered && len(s.queuedInputs(dctx, sess.SessionID)) > 0 {
 		s.foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论
 		return s.finalizeSteered(dctx, db, sess)
 	}
@@ -117,9 +132,9 @@ func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	if status, handled, gerr := s.tryGoalContinuation(dctx, db, sess, ctx, protocol.Render(final), 1); handled {
 		return status, gerr
 	}
-	// queuedInput 未命中但接管信号恰在读取之后落地（排队已清、文本已覆写 pending）：
-	// 终态写前复查一次，接管收尾优先于成功收尾。
-	if context.Cause(ctx) == ErrSteered {
+	// queuedInput 未命中但接管信号恰在读取之后落地：终态写前复查一次（仍有 admitted
+	// 条目才接管收尾），接管收尾优先于成功收尾。
+	if context.Cause(ctx) == ErrSteered && len(s.queuedInputs(dctx, sess.SessionID)) > 0 {
 		return s.finalizeSteered(dctx, db, sess)
 	}
 	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
@@ -147,9 +162,10 @@ func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 		}
 		return "", fmt.Errorf("收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 	}
-	// succeeded 已落库，接管信号仍可能恰在终态写与本检查之间落地（接管文本已挂
-	// pending_input 而排队判定未命中）：迁移回 created 续跑，避免「成功 + 待消费注入」僵尸。
-	if context.Cause(ctx) == ErrSteered {
+	// succeeded 已落库，接管信号仍可能恰在终态写与本检查之间落地：仍有 admitted 条目
+	// 才迁移回 created 续跑（避免「成功 + 待消费注入」僵尸）；队列空 = 接管条目已被
+	// 本轮消费，保持 succeeded 不开空轮。
+	if context.Cause(ctx) == ErrSteered && len(s.queuedInputs(dctx, sess.SessionID)) > 0 {
 		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionSucceeded, model.SessionCreated); ok {
 			s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
 				map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})

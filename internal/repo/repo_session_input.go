@@ -63,6 +63,35 @@ func AdmitSessionInput(ctx context.Context, db *gorm.DB, in *model.SessionInput)
 	return db.WithContext(ctx).Create(in).Error
 }
 
+// AdmitSessionInputGuarded 带状态守卫的准入（InjectInput 排队路径，输入单源化后取代
+// QueueSessionInput 旧列追加）：会话行条件 touch（updated_at）充当「未终态」守卫——
+// 与编排终态收敛竞态时零行返回 false，调用方按新状态重判；命中即在 bq_session_input
+// 落 admitted 行，两写单事务。旧实现以 pending_input 追加为守卫兼载体（双源），列退役。
+func AdmitSessionInputGuarded(ctx context.Context, db *gorm.DB, sessionID, text string, fromStatuses []string) (bool, error) {
+	var ok bool
+	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
+		q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
+		if len(fromStatuses) > 0 {
+			q = q.Where("status IN ?", fromStatuses)
+		}
+		res := q.Update("updated_at", time.Now())
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		if err := tx.Create(&model.SessionInput{
+			SessionID: sessionID, Status: InputAdmitted, Content: text,
+		}).Error; err != nil {
+			return err
+		}
+		ok = true
+		return nil
+	})
+	return ok, err
+}
+
 // ListAdmittedInputs 按准入序（id ASC）取会话全部 admitted 条目。
 func ListAdmittedInputs(ctx context.Context, db *gorm.DB, sessionID string) ([]model.SessionInput, error) {
 	var out []model.SessionInput
@@ -121,10 +150,11 @@ func discardAdmitted(tx *gorm.DB, sessionID string) error {
 		Updates(map[string]any{"status": InputDiscarded, "reason": InputReasonTakenOver, "consumed_at": time.Now()}).Error
 }
 
-// TakeoverSessionInput 接管覆写（P1-1）：既有 admitted 全部结算为 taken_over（文本仍在
+// TakeoverSessionInput 接管准入（P1-1）：既有 admitted 全部结算为 taken_over（文本仍在
 // user_input 事件流，下一轮历史不丢），新接管条目插入。status='running' 条件守卫——
-// 零行 = 会话已不在 running，调用方回退排队路径。
-// 单事务保证「清旧+插新」原子，并发注入不会出现两条 takeover 同时存活。
+// 零行 = 会话已不在 running，调用方回退排队路径。输入单源化后守卫改为会话行 updated_at
+// 触碰（旧实现覆写 pending_input 列兼作载体——列退役）。单事务保证「清旧+插新」原子，
+// 并发注入不会出现两条 takeover 同时存活。
 func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
 	var ok bool
 	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
@@ -132,7 +162,7 @@ func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text stri
 		// 同语义，条件迁移零行即放弃）。
 		res := tx.Model(&model.Session{}).
 			Where("session_id = ? AND status = ?", sessionID, model.SessionRunning).
-			Update("pending_input", text)
+			Update("updated_at", time.Now())
 		if res.Error != nil {
 			return res.Error
 		}
@@ -169,7 +199,7 @@ func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inp
 		}
 		res := tx.Model(&model.Session{}).
 			Where("session_id = ? AND status = ?", sessionID, model.SessionRunning).
-			Update("pending_input", row.Content)
+			Update("updated_at", time.Now())
 		if res.Error != nil {
 			return res.Error
 		}
@@ -206,6 +236,45 @@ func DiscardSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inp
 	res := db.WithContext(ctx).Model(&row).
 		Updates(map[string]any{"status": InputDiscarded, "reason": InputReasonUserRemoved, "consumed_at": time.Now()})
 	return row.Content, res.RowsAffected > 0, res.Error
+}
+
+// MigratePendingInputLegacy pending_input 列退役迁移（幂等，启动期一次，输入单源化）：
+// 列内仍有文本的会话——无 admitted 行则准入补一条（created 会话的遗留首输入、接管窗口
+// 的在途文本都会被既有收尾/恢复路径自然消费或结算，admitted 行落终态会话不悬挂），
+// 随后清列。列只在迁移与兼容读（fork 在途承接）里出现，新写入路径全部走 bq_session_input。
+func MigratePendingInputLegacy(ctx context.Context, db *gorm.DB) (int, error) {
+	var rows []model.Session
+	if err := db.WithContext(ctx).
+		Where("pending_input <> '' AND pending_input IS NOT NULL").
+		Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := range rows {
+		err := busyRetry(ctx, db, func(tx *gorm.DB) error {
+			var cnt int64
+			if err := tx.Model(&model.SessionInput{}).
+				Where("session_id = ? AND status = ?", rows[i].SessionID, InputAdmitted).
+				Count(&cnt).Error; err != nil {
+				return err
+			}
+			if cnt == 0 {
+				if err := tx.Create(&model.SessionInput{
+					SessionID: rows[i].SessionID, Status: InputAdmitted, Content: rows[i].PendingInput,
+				}).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Model(&model.Session{}).
+				Where("session_id = ?", rows[i].SessionID).
+				Update("pending_input", "").Error
+		})
+		if err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // ── 会话目标驻留（P3-1）──

@@ -13,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // 会话级墙钟上限（scheduler.session_timeout）：到点强制 timed_out 终态，不落 succeeded
@@ -38,7 +39,7 @@ func TestSessionDeadlineTimedOut(t *testing.T) {
 	})
 
 	sess := newSession(t, f, "检查内存")
-	status, err := sched.HandleTask(context.Background(), sess, "检查内存")
+	status, err := sched.HandleTask(context.Background(), sess)
 	if status != "timed_out" {
 		t.Fatalf("期望 timed_out, got %q err=%v", status, err)
 	}
@@ -93,11 +94,10 @@ func TestSessionDeadlineBeatsQueuedInput(t *testing.T) {
 
 	sess := newSession(t, f, "检查内存")
 	// 编排开始前预置排队输入：若无 deadline 优先判定，成功收尾段会回 created 续跑。
-	if err := f.db.Model(&model.Session{}).Where("session_id = ?", sess.SessionID).
-		Update("pending_input", "再看看CPU").Error; err != nil {
+	if err := repo.AdmitSessionInput(context.Background(), f.db, &model.SessionInput{SessionID: sess.SessionID, Content: "再看看CPU"}); err != nil {
 		t.Fatal(err)
 	}
-	status, err := sched.HandleTask(context.Background(), sess, "检查内存")
+	status, err := sched.HandleTask(context.Background(), sess)
 	if status != "timed_out" {
 		t.Fatalf("排队输入存在时超时仍应 timed_out（不得续跑）, got %q err=%v", status, err)
 	}

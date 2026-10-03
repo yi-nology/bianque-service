@@ -26,7 +26,7 @@ func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&model.WebhookSource{}, &model.WebhookEvent{}, &model.Session{}, &model.MemoryAtom{}); err != nil {
+	if err := db.AutoMigrate(&model.WebhookSource{}, &model.WebhookEvent{}, &model.Session{}, &model.SessionInput{}, &model.MemoryAtom{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	// scheduler+bus 最小装配（Create 尾部 PublishUserInput 留痕依赖；alert_svc_test 先例）。
@@ -209,8 +209,8 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	if err := svc.db.Where("creator = ?", model.CreatorWebhook+"ops").Order("id DESC").First(&sess).Error; err != nil {
 		t.Fatalf("机器会话未建: %v", err)
 	}
-	if !strings.Contains(sess.PendingInput, "apiserver") || !strings.Contains(sess.PendingInput, "critical") {
-		t.Errorf("模板未渲染进会话输入: %s", sess.PendingInput)
+	if qtext := queuedInputText(t, svc.db, sess.SessionID); !strings.Contains(qtext, "apiserver") || !strings.Contains(qtext, "critical") {
+		t.Errorf("模板未渲染进会话输入: %s", qtext)
 	}
 	if !model.IsMachineCreator(sess.Creator) {
 		t.Error("creator 应为机器身份")

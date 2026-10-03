@@ -396,6 +396,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /
 	// service.publishEvent），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
 	bus := eventbus.New()
+	hub := eventbus.NewHub() // 按会话键控分发（SSE 单路桥接；跨副本由 event-tail 补灌）
 	chainsSvc.SetBus(bus)
 
 	// OAuth 授权单管理（批次五十六 C）：required/authorized 两事件入系统事件流。
@@ -518,7 +519,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	attSvc := newAttachmentSvc(cfg, db)
 
 	sched = scheduler.New(scheduler.Deps{
-		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Intent: intent, Gate: approvals, Pool: pool,
+		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Hub: hub, Intent: intent, Gate: approvals, Pool: pool,
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
@@ -615,7 +616,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 会话平面：会话服务/附件清扫/webhook 事件源/dispatcher（见 run_services.go
 	// setupSessionsPlane）。
-	sessions, webhookSvc, dispatcher := setupSessionsPlane(cfg, app, db, sched, approvals, attSvc,
+	sessions, webhookSvc, dispatcher := setupSessionsPlane(rootCtx, cfg, app, db, sched, approvals, attSvc,
 		credSvc, memorySvc, instanceID, isLeader, log)
 
 	// ── 定时自动化 + 告警面（spec 2026-09-11-automation；双后端装配见 run_services.go
@@ -730,7 +731,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		IM:          imSvc,
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
 		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
@@ -769,7 +770,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 后台任务统一注册（dispatcher/自动化/审批/恢复/飞轮/镜像/指标，见 background.go）。
 	(&bgDeps{
-		cfg: cfg, db: db, bus: bus, log: log, sched: sched,
+		cfg: cfg, db: db, bus: bus, hub: hub, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
 		memory: memorySvc,

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,8 @@ type Scheduler struct {
 
 	mu      sync.Mutex
 	cancels map[string]context.CancelCauseFunc // 运行中会话的协作式取消句柄（Cancel API 用，带取消原因）
+
+	eventsDropped atomic.Int64 // 事件落库失败累计（审计+SSE 双丢，非零即 DB 面异常；指标面直读）
 }
 
 // New 构造。
@@ -136,8 +139,8 @@ func detachedCtx() (context.Context, context.CancelFunc) {
 }
 
 // pub 引擎事件唯一出口：先同步落库 bq_event（拿自增 ID 作 SSE after 游标的唯一单调空间，
-// 跨重启/跨副本成立），再广播到进程内总线（SSE/NATS/指标实时面）。
-// 落库失败=审计事件丢失：响亮告警并放弃广播——宁可 SSE 少一帧，不可游标出现伪造 ID。
+// 跨重启/跨副本成立），再广播到进程内总线（后台消费方）与会话 Hub（SSE 按会话秒达）。
+// 落库失败=审计事件丢失：计数+告警并放弃广播——宁可 SSE 少一帧，不可游标出现伪造 ID。
 func (s *Scheduler) pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
 	// 载荷脱敏（落库与 SSE 同一出口）：工具参数/返回文本可能携带凭据。
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
@@ -148,14 +151,24 @@ func (s *Scheduler) pub(sessionID, caseID string, stepID *uint64, typ, level str
 		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
 	}
 	if err := repo.InsertEvent(ctx, s.d().DB, &row); err != nil {
-		s.logf("事件落库失败（已丢弃，不进 SSE/审计）: type=%s session=%s err=%v", typ, sessionID, err)
+		n := s.eventsDropped.Add(1)
+		s.logf("事件落库失败（已丢弃，不进 SSE/审计；累计 %d）: type=%s session=%s err=%v", n, typ, sessionID, err)
 		return
 	}
-	s.d().Bus.Broadcast(eventbus.Event{
+	ev := eventbus.Event{
 		ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
 		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	})
+	}
+	s.d().Bus.Broadcast(ev)
+	// Hub 直投：本副本 SSE 连接零延迟收到（跨副本/丢帧由 event-tail ≤1s 从 bq_event
+	// 补灌 Hub，重复帧被 SSE 游标幂等吸收）。
+	if h := s.d().Hub; h != nil {
+		h.Publish(ev)
+	}
 }
+
+// EventsDropped 事件落库失败累计（指标面直读）。
+func (s *Scheduler) EventsDropped() int64 { return s.eventsDropped.Load() }
 
 // pubStepFinished 环节收口事件（step_finished）：前端据此即时刷新环节状态/耗时——
 // 此前环节完成只落库不发事件，控制台状态标签要等会话结束的详情重拉才收敛（存量缺口）。
@@ -204,10 +217,11 @@ var ErrSteered = errors.New("会话被用户新输入接管")
 var ErrSessionDeadline = errors.New("会话超过会话级时限")
 
 // HandleTask 会话主循环：意图 → 路由 → 环节编排 → 审批等待 → 汇总渲染。
-// 返回会话终态（succeeded|failed；"" = 未接手——会话已被他路认领或已取消）。
+// 本轮输入取自 bq_session_input 队列（admitted 按准入序拼接，输入单源——pending_input
+// 列已退役）。返回会话终态（succeeded|failed；"" = 未接手——会话已被他路认领或已取消）。
 // panic 就地转失败收敛（进程存活）：编排代码 panic 此前会杀死整个服务，
 // 正是"running 会话搁浅"的产生源之一。
-func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input string) (finalStatus string, err error) {
+func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalStatus string, err error) {
 	defer s.recoverPanic(ctx, sess)
 
 	// 协作式取消：注册句柄（带取消原因）。用户取消与进程停机都表现为 ctx 中止，
@@ -238,10 +252,6 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 	}
 
 	db := s.d().DB
-	// 消费待编排输入（兼容清理旧列；真队列消费在认领迁移成功后进行，P1-1）：
-	// 先清后迁——若先迁 running 再清，「迁 running→清列」窗口内接管覆写
-	//（以 status='running' 为条件）会被清掉。
-	_ = repo.ClearSessionPendingInput(ctx, db, sess.SessionID)
 
 	// 认领迁移：零行 = 已被他路接手（dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
 	// 同一会话可能并发产出两套环节/审批单）或已被取消。未接手者不产出任何环节与事件。
@@ -272,14 +282,17 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session, input s
 		}
 	}
 
-	// 真队列消费（P1-1）：本轮输入 = 队列全部 admitted 条目按准入序拼接（接管条目是
-	// 唯一 admitted 行时自然成为本轮主语）。空则沿用认领捕获的 PendingInput（Create
-	// 直写列的存量路径 / 测试直构）。条目逐条标 consumed，消费与入队两侧竞态由事务
-	// 快照隔离——消费窗口内新插入的条目留给下一轮，不丢不重。
-	if qtext, qerr := repo.ConsumeSessionInputs(ctx, db, sess.SessionID); qerr != nil {
-		s.logf("session=%s 队列消费失败（回退 PendingInput）: %v", sess.SessionID, qerr)
-	} else if strings.TrimSpace(qtext) != "" {
-		input = qtext
+	// 真队列消费（输入单源）：本轮输入 = 队列全部 admitted 条目按准入序拼接（接管条目是
+	// 唯一 admitted 行时自然成为本轮主语）。条目逐条标 consumed，消费与入队两侧竞态由
+	// 事务快照隔离——消费窗口内新插入的条目留给下一轮，不丢不重。
+	// 空轮 = 输入单源不变式破坏（认领条件含 EXISTS admitted；接管竞态由收尾段
+	// queue-aware 判定兜住）——响亮收敛 failed，不静默空转烧路由/LLM。
+	input, qerr := repo.ConsumeSessionInputs(ctx, db, sess.SessionID)
+	if qerr != nil {
+		return s.finalizeTaskError(ctx, db, sess, fmt.Errorf("队列消费失败: %w", qerr))
+	}
+	if strings.TrimSpace(input) == "" {
+		return s.finalizeTaskError(ctx, db, sess, errors.New("空轮：认领会话无 admitted 输入（输入单源不变式破坏，请排查认领/收尾竞态）"))
 	}
 
 	// 会话附件注入（批次八十三）：文本类附件内容拼 flowInput（LLM 面）；input 原样进

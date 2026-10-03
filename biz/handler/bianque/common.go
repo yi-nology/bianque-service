@@ -56,6 +56,7 @@ type Deps struct {
 	KBDir         string                   // knowledge 目录（索引文档计数展示用）
 	OAuth         *mcpclient.OAuthManager  // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
 	Bus           *eventbus.Bus
+	Hub           *eventbus.Hub // 按会话键控分发（SSE 单路桥接）：连接只收本会话事件，不再全量订阅过滤；nil=未装配（直构测试，GetSessionEvents 走 503 明示）
 	Log           logx.Logger
 	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。
 	Authn *auth.Authenticator

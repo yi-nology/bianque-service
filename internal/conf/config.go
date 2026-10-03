@@ -345,7 +345,19 @@ type Config struct {
 		// 仅开放型会话（目标驻留）每轮收尾由 LLM 调度员四选一（续当前/改派/升级合议/
 		// 建议结束）；确定性链不受影响。决策失败 fail-open 按存量规则续跑。
 		SupervisorEnabled bool `yaml:"supervisor_enabled"`
+		// MaxInflight 单副本在飞编排上限（2026-10-03 会话平面审计）：dispatcher 认领量
+		// 不超过空闲槽位，超出部分留 created 等下一拍——告警风暴/自动化批量触发不再
+		// 无界并发烧 LLM/DB。0=缺省 8；负数=不限（旧行为）。
+		MaxInflight int `yaml:"max_inflight"`
 	} `yaml:"scheduler"`
+
+	// Events 会话事件面（bq_event）治理：append-only 单调空间（SSE 游标/审计共源），
+	// 无保留策略即无限膨胀——SSE 回放与审计查询随表龄线性变慢。
+	Events struct {
+		// RetentionDays 事件保留天数（按 created_at 批量清扫，只清过程留痕，会话行/
+		// 报告/用量台账不动）：0=缺省 30；负数=永保留（旧行为）。
+		RetentionDays int `yaml:"retention_days"`
+	} `yaml:"events"`
 
 	// IdentityGuard 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2）：
 	// use_skill 结果自证校验——「声明 A 实得 B」在执行边界即拒绝。违规分级响应：

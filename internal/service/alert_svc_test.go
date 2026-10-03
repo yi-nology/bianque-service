@@ -330,14 +330,16 @@ func TestAlertChangeContextBlock(t *testing.T) {
 	if res.ChangeEvents != 1 {
 		t.Fatalf("变更关联计数应 1: %d", res.ChangeEvents)
 	}
-	if !strings.Contains(sess.PendingInput, "最近变更") || !strings.Contains(sess.PendingInput, "deploy-1") {
-		t.Fatalf("变更附块缺失: %.400s", sess.PendingInput)
+	// 输入单源：附块在 bq_session_input 首行（PendingInput 列已退役）。
+	qtext := queuedInputText(t, db, sess.SessionID)
+	if !strings.Contains(qtext, "最近变更") || !strings.Contains(qtext, "deploy-1") {
+		t.Fatalf("变更附块缺失: %.400s", qtext)
 	}
-	if strings.Contains(sess.PendingInput, "sk-live-999") {
-		t.Fatalf("变更载荷未脱敏: %.400s", sess.PendingInput)
+	if strings.Contains(qtext, "sk-live-999") {
+		t.Fatalf("变更载荷未脱敏: %.400s", qtext)
 	}
-	if strings.Contains(sess.PendingInput, "other-src") || strings.Contains(sess.PendingInput, "cicd-2") {
-		t.Fatalf("名单外/被拒事件不应入块: %.400s", sess.PendingInput)
+	if strings.Contains(qtext, "other-src") || strings.Contains(qtext, "cicd-2") {
+		t.Fatalf("名单外/被拒事件不应入块: %.400s", qtext)
 	}
 	// 名单空=关：无附块
 	svc2, db2 := alertFixture(t, "tok", 10)
@@ -349,8 +351,8 @@ func TestAlertChangeContextBlock(t *testing.T) {
 	}
 	var sess2 model.Session
 	db2.Where("session_id=?", res2.SessionID).First(&sess2)
-	if strings.Contains(sess2.PendingInput, "最近变更") {
-		t.Fatalf("未配置名单不应附块: %.200s", sess2.PendingInput)
+	if qtext2 := queuedInputText(t, db2, sess2.SessionID); strings.Contains(qtext2, "最近变更") {
+		t.Fatalf("未配置名单不应附块: %.200s", qtext2)
 	}
 }
 
@@ -379,4 +381,18 @@ func TestCallbackRemediation(t *testing.T) {
 	if rem2 := svc.remediationOf(ctx, "sess-none"); rem2 != nil {
 		t.Fatalf("无执行会话不应带回执: %+v", rem2)
 	}
+}
+
+// queuedInputText 会话队列 admitted 行拼接（输入单源后的断言助手）。
+func queuedInputText(t *testing.T, db *gorm.DB, sessionID string) string {
+	t.Helper()
+	rows, err := repo.ListAdmittedInputs(context.Background(), db, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := make([]string, 0, len(rows))
+	for _, r := range rows {
+		parts = append(parts, r.Content)
+	}
+	return strings.Join(parts, "\n")
 }

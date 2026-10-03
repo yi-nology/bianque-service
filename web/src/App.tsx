@@ -161,7 +161,9 @@ export default function App() {
         message.success('已注入，新一轮编排已排入');
         beginAwaitReply(); // 空窗期等待指示（状态翻转后由诊断等待屏接管）
       } else if (takeover && r.degraded) {
-        message.info('本轮即将结束，消息将在收尾后自动续跑');
+        // degraded = 取消句柄未命中（编排恰在收尾/他副本）——接管降级为排队。这是
+        // 与用户「已打断」预期相反的语义，warning 长驻提示而非易淹没的 info。
+        message.warning('当前轮次无法立即打断：本轮跑完后将以你的新指令自动续跑', 8);
       } else if (takeover) {
         message.success('已接管，正在停止当前编排并以新指令重启');
       } else {

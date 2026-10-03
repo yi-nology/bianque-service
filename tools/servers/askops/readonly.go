@@ -173,43 +173,55 @@ func buildReadonlyScript(cmd string) string {
 	return "{ " + cmd + "\n} 2>&1; echo; echo " + rcMarker + "$?"
 }
 
-// clampTimeout timeout_seconds 钳制（5-60s）。
-func clampTimeout(n int) int { return min(max(n, 5), 60) }
-
-// readTimeoutSeconds timeout_seconds 入参解析：schema 为 string，但 LLM 常传
-// 数字形态（JSON number → float64 / int）——数字宽容收下、非数字串显式报错
-// （静默回落缺省 30s 会让「要 60s」的调用悄悄变 30s）。缺省/空串 → 30。
-func readTimeoutSeconds(req mcp.CallToolRequest) (int, error) {
+// readTimeoutParam timeout_seconds 入参解析单源（readonly 缺省 30/钳 5-60 与
+// approved 缺省 120/钳 5-600 两口径共用）：schema 为 string，但 LLM 常传数字
+// 形态（JSON number → float64 / int）——数字宽容收下、非数字串显式报错
+// （静默回落缺省会让「要 60s」的调用悄悄变 30s）。缺省/空串 → def，钳制 5-hi。
+func readTimeoutParam(req mcp.CallToolRequest, def, hi int) (int, error) {
 	v, ok := req.GetArguments()["timeout_seconds"]
 	if !ok || v == nil {
-		return 30, nil
+		return def, nil
 	}
+	clamp := func(n int) int { return min(max(n, 5), hi) }
 	switch t := v.(type) {
 	case string:
 		s := strings.TrimSpace(t)
 		if s == "" {
-			return 30, nil
+			return def, nil
 		}
 		n, err := strconv.Atoi(s)
 		if err != nil {
-			return 0, errors.New("invalid timeout_seconds (integer 5-60 expected)")
+			return 0, fmt.Errorf("invalid timeout_seconds (integer 5-%d expected)", hi)
 		}
-		return clampTimeout(n), nil
+		return clamp(n), nil
 	case float64:
-		return clampTimeout(int(t)), nil
+		return clamp(int(t)), nil
 	case int:
-		return clampTimeout(t), nil
+		return clamp(t), nil
 	default:
-		return 0, errors.New("invalid timeout_seconds (integer 5-60 expected)")
+		return 0, fmt.Errorf("invalid timeout_seconds (integer 5-%d expected)", hi)
 	}
+}
+
+// readTimeoutSeconds 只读面口径：缺省 30、钳制 5-60s。
+func readTimeoutSeconds(req mcp.CallToolRequest) (int, error) {
+	return readTimeoutParam(req, 30, 60)
 }
 
 // execSingleFn 执行槽位（可注入）：host 上一条命令，返回 stdout（超时路径为
 // 已收部分输出，错误串恒含 "timed out"——本地 BatchLocalStatus 无错误概念，
 // 合成同串保持两路同形态）。timeout 上限 60s 由 Batch/BatchLocal 的总预算钳制。
 var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
+	return execSingleCore(host, script, timeoutSec, 0)
+}
+
+// execSingleCore 单命令执行内核（readonly 缺省预算 / approved 放开上界共用）：
+// totalSec<=0 取 60s 缺省——BatchLocalStatusBudget 与 BatchLocalStatus、
+// BatchBudgetCap 与 Batch 在该取值下语义等价（sshx 单源）。超时路径为已收
+// 部分输出，错误串恒含 "timed out"。
+func execSingleCore(host, script string, timeoutSec, totalSec int) (string, error) {
 	if isLocalFn(host) {
-		outs, timedOut := sshx.BatchLocalStatus(host, []string{script}, timeoutSec)
+		outs, timedOut := sshx.BatchLocalStatusBudget(host, []string{script}, timeoutSec, totalSec)
 		if len(timedOut) > 0 && timedOut[0] {
 			return outs[0], errors.New("timed out")
 		}
@@ -227,7 +239,7 @@ var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
 		return "", fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	outs, err := conn.Batch(host, []string{script}, timeoutSec, delim)
+	outs, err := conn.BatchBudgetCap(host, []string{script}, timeoutSec, totalSec, delim, sshx.DefaultStreamCap)
 	if err != nil {
 		if len(outs) > 0 {
 			return outs[0], err // 超时部分输出随错误带回
@@ -340,8 +352,13 @@ const maxBatchCommands = 10
 // "timed out" 错误串合成返回，部分结果随返回值带回。定界符每批随机
 // （sshx.RandomDelimiter）——echo/grep 命中固定常量即打爆整批的碰撞面归零。
 var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string, error) {
+	return execMultiCore(host, scripts, timeoutSec, 0)
+}
+
+// execMultiCore 批量执行内核（execSingleCore 的整批形态，一次连接跑完整批）。
+func execMultiCore(host string, scripts []string, timeoutSec, totalSec int) ([]string, error) {
 	if isLocalFn(host) {
-		outs, timedOut := sshx.BatchLocalStatus(host, scripts, timeoutSec)
+		outs, timedOut := sshx.BatchLocalStatusBudget(host, scripts, timeoutSec, totalSec)
 		for _, to := range timedOut {
 			if to {
 				return outs, errors.New("timed out")
@@ -358,7 +375,7 @@ var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string,
 		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, scripts, timeoutSec, delim)
+	return conn.BatchBudgetCap(host, scripts, timeoutSec, totalSec, delim, sshx.DefaultStreamCap)
 }
 
 // runReadonlyBatchPayload 批量形态：results 与入参命令一一对应。

@@ -46,8 +46,6 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
-
-	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // ---- 执行凭据（契约：docs/contracts/approval-token.md，与主仓 approval_svc 双源同构）----
@@ -299,33 +297,10 @@ const (
 	approvedTotalBudgetMax = 900
 )
 
-func clampApprovedTimeout(n int) int { return min(max(n, 5), approvedTimeoutMax) }
-
-// readApprovedTimeoutSeconds timeout_seconds 解析（宽容数字形态，同
-// readTimeoutSeconds 口径），缺省 120、钳制 5-600。
+// readApprovedTimeoutSeconds 变更面口径：缺省 120、钳制 5-600（解析单源
+// readonly.go readTimeoutParam）。
 func readApprovedTimeoutSeconds(req mcp.CallToolRequest) (int, error) {
-	v, ok := req.GetArguments()["timeout_seconds"]
-	if !ok || v == nil {
-		return approvedTimeoutDefault, nil
-	}
-	switch t := v.(type) {
-	case string:
-		s := strings.TrimSpace(t)
-		if s == "" {
-			return approvedTimeoutDefault, nil
-		}
-		n, err := strconv.Atoi(s)
-		if err != nil {
-			return 0, errors.New("invalid timeout_seconds (integer 5-600 expected)")
-		}
-		return clampApprovedTimeout(n), nil
-	case float64:
-		return clampApprovedTimeout(int(t)), nil
-	case int:
-		return clampApprovedTimeout(t), nil
-	default:
-		return 0, errors.New("invalid timeout_seconds (integer 5-600 expected)")
-	}
+	return readTimeoutParam(req, approvedTimeoutDefault, approvedTimeoutMax)
 }
 
 // readApprovalID approval_id 解析：平台审批单 id 为字符串（appr-<case>-<rand>），
@@ -354,61 +329,16 @@ func readApprovalID(req mcp.CallToolRequest) (string, error) {
 }
 
 // execApprovedSingleFn 单命令执行槽位（可注入）：与 execSingleFn 同构，差异
-// 仅在整批总预算上界（变更面放开 60s 硬顶，由 totalSec 传入）。
+// 仅在整批总预算上界（变更面放开 60s 硬顶，由 totalSec 传入）——内核已收敛
+// readonly.go execSingleCore（totalSec<=0=缺省 60s，两形态语义等价见 sshx）。
 var execApprovedSingleFn = func(host, script string, timeoutSec, totalSec int) (string, error) {
-	if isLocalFn(host) {
-		outs, timedOut := sshx.BatchLocalStatusBudget(host, []string{script}, timeoutSec, totalSec)
-		if len(timedOut) > 0 && timedOut[0] {
-			return outs[0], errors.New("timed out")
-		}
-		if len(outs) > 0 {
-			return outs[0], nil
-		}
-		return "", nil
-	}
-	delim, derr := sshx.RandomDelimiter()
-	if derr != nil {
-		return "", derr
-	}
-	conn, err := dialFn(host, timeoutSec)
-	if err != nil {
-		return "", fmt.Errorf("SSH batch to %s failed: %v", host, err)
-	}
-	defer func() { _ = conn.Close() }()
-	outs, err := conn.BatchBudgetCap(host, []string{script}, timeoutSec, totalSec, delim, sshx.DefaultStreamCap)
-	if err != nil {
-		if len(outs) > 0 {
-			return outs[0], err // 超时部分输出随错误带回
-		}
-		return "", err
-	}
-	if len(outs) == 0 {
-		return "", nil
-	}
-	return outs[0], nil
+	return execSingleCore(host, script, timeoutSec, totalSec)
 }
 
-// execApprovedMultiFn 批量执行槽位（可注入）：execMultiFn 的预算放开变体。
+// execApprovedMultiFn 批量执行槽位（可注入）：execMultiFn 的预算放开变体
+// （内核 readonly.go execMultiCore）。
 var execApprovedMultiFn = func(host string, scripts []string, timeoutSec, totalSec int) ([]string, error) {
-	if isLocalFn(host) {
-		outs, timedOut := sshx.BatchLocalStatusBudget(host, scripts, timeoutSec, totalSec)
-		for _, to := range timedOut {
-			if to {
-				return outs, errors.New("timed out")
-			}
-		}
-		return outs, nil
-	}
-	delim, derr := sshx.RandomDelimiter()
-	if derr != nil {
-		return nil, derr
-	}
-	conn, err := dialFn(host, timeoutSec)
-	if err != nil {
-		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
-	}
-	defer func() { _ = conn.Close() }()
-	return conn.BatchBudgetCap(host, scripts, timeoutSec, totalSec, delim, sshx.DefaultStreamCap)
+	return execMultiCore(host, scripts, timeoutSec, totalSec)
 }
 
 // ---- 结果形态 ----

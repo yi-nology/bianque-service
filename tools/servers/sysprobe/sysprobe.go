@@ -309,29 +309,13 @@ func Groups() []string {
 // Injected for tests（与 upgradeassessor 同一套替换点）。
 var (
 	checkHostF = sshx.CheckHost
-	execBatchF = execBatch
+	execBatchF = sshx.ExecBatch
 	unameF     = uname
 )
 
-func execBatch(host string, cmds []string, timeout int) ([]string, error) {
-	if sshx.IsLocal(host) {
-		return sshx.BatchLocal(host, cmds, timeout), nil
-	}
-	delim, derr := sshx.RandomDelimiter()
-	if derr != nil {
-		return nil, derr
-	}
-	conn, err := sshx.Dial(host, timeout)
-	if err != nil {
-		return nil, fmt.Errorf("SSH batch to %s failed: %w", host, err)
-	}
-	defer func() { _ = conn.Close() }()
-	return conn.Batch(host, cmds, timeout, delim)
-}
-
 // uname 目标机平台探测（本地/SSH 同路径），失败返回空串（按不支持处理）。
 func uname(host string) string {
-	outs, err := execBatch(host, []string{"uname -s"}, 10)
+	outs, err := sshx.ExecBatch(host, []string{"uname -s"}, 10)
 	if err != nil || len(outs) == 0 {
 		return ""
 	}

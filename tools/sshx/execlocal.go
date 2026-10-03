@@ -36,6 +36,25 @@ var warnf = log.Printf
 // capBytes 为该条输出捕获上界（滚动尾窗，≤0 取 DefaultStreamCap）。
 var execLocal = execOne
 
+// ExecBatch 本地/SSH 批执行单源（sysprobe/upgradeassessor 此前的同构私有副本
+// 收敛，2026-10-03 复用批）：local → BatchLocal；remote → Dial+Batch。错误外壳
+// 钉点 "SSH batch to %s failed: %w"（连接失败可观察口径，两消费方 e2e 同断言）。
+func ExecBatch(host string, cmds []string, timeout int) ([]string, error) {
+	if IsLocal(host) {
+		return BatchLocal(host, cmds, timeout), nil
+	}
+	delim, derr := RandomDelimiter()
+	if derr != nil {
+		return nil, derr
+	}
+	conn, err := Dial(host, timeout)
+	if err != nil {
+		return nil, fmt.Errorf("SSH batch to %s failed: %w", host, err)
+	}
+	defer func() { _ = conn.Close() }()
+	return conn.Batch(host, cmds, timeout, delim)
+}
+
 // capString 有界缓冲输出 + 丢弃量流尾提示（capBuffer 并入 syncBuf 后的同契约
 // 封装：String 本体不带提示，这里按 Dropped 补挂——与原 capBuffer.String 逐字节同形）。
 func capString(b *syncBuf) string {

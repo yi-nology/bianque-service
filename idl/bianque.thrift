@@ -31,6 +31,7 @@ include "memory.thrift"
 include "im.thrift"
 include "file.thrift"
 include "webhook.thrift"
+include "ticket.thrift"
 include "artifact.thrift"
 include "team.thrift"
 include "eval.thrift"
@@ -441,4 +442,15 @@ service BianqueAPI {
 
     // 用量/成本报表（admin；按日/按创建者/按模型，?days=7 钳 1~90）
     overview.UsageReportView GetUsageReport(1: overview.GetUsageReportReq req) (api.get="/api/v1/overview/usage-report")
+
+    // ─── 工单双向取单管理面（批次一百零二，G8 闭环末段；全部 admin）───
+    ticket.TicketSourceList ListTicketSources() (api.get="/api/v1/ticket-sources")
+
+    ticket.TicketSourceView CreateTicketSource(1: ticket.TicketSourceSaveReq req) (api.post="/api/v1/ticket-sources")
+
+    ticket.TicketSourceView UpdateTicketSource(1: ticket.TicketSourceUpdateReq req) (api.post="/api/v1/ticket-sources/:slug/update")
+
+    common.EmptyResp SetTicketSourceEnabled(1: ticket.TicketEnabledReq req) (api.post="/api/v1/ticket-sources/:slug/enabled")
+
+    common.EmptyResp DeleteTicketSource(1: ticket.TicketSlugReq req) (api.post="/api/v1/ticket-sources/:slug/delete")
 }

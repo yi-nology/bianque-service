@@ -87,6 +87,8 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.WebhookEvent{},
 		&model.Artifact{},
 		&model.ArtifactVersion{},
+		&model.TicketSource{},
+		&model.TicketLink{},
 	)
 }
 

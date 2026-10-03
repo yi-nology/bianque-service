@@ -290,6 +290,39 @@ type EvalCaseResult struct {
 
 func (EvalCaseResult) TableName() string { return "bq_eval_case" }
 
+// TicketSource 工单取单源（批次一百零二，G8 双向取单）：定时搜索 Jira 新工单 →
+// 建诊断会话 → 结论评论回写工单（闭环）。表 bq_ticket_source。
+type TicketSource struct {
+	ID              uint64    `json:"id"`
+	Slug            string    `gorm:"size:64;uniqueIndex" json:"slug"`
+	CredentialRef   string    `gorm:"size:64" json:"credential_ref"` // jira 类型凭证实例名
+	JQL             string    `gorm:"size:512" json:"jql,omitempty"` // 叠加过滤（与内置 created 过滤 AND）
+	Entry           string    `gorm:"size:16" json:"entry,omitempty"` // 取单会话入口（缺省 query）
+	Project         string    `gorm:"size:32" json:"project,omitempty"` // 自动开单项目键（可选）
+	PollIntervalSec int       `json:"poll_interval_sec"`                 // 缺省 300
+	Enabled         bool      `json:"enabled"` // 缺省 true 由服务层给（gorm default:true 会吞零值 false）
+	LastPollAt      *time.Time `json:"last_poll_at,omitempty"`
+	CreatedBy       string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func (TicketSource) TableName() string { return "bq_ticket_source" }
+
+// TicketLink 取单链路（issue → 会话 → 结论回写状态）。表 bq_ticket_link。
+type TicketLink struct {
+	ID        uint64    `json:"id"`
+	SourceSlug string   `gorm:"size:64;uniqueIndex:uq_ticket_link,priority:1" json:"source_slug"`
+	IssueKey  string    `gorm:"size:64;uniqueIndex:uq_ticket_link,priority:2" json:"issue_key"`
+	SessionID string    `gorm:"size:64;index" json:"session_id,omitempty"`
+	Status    string    `gorm:"size:24;index" json:"status"` // running|commented|failed
+	Error     string    `gorm:"size:255" json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (TicketLink) TableName() string { return "bq_ticket_link" }
+
 // Automation 定时自动化规则（spec 2026-09-11-automation）：到点动作=创建会话，
 // 编排/审批/报告全链复用；调度经 ekit timertask 链式续约（任务 ID auto:<id>:<fire_ts>）。
 // 表 bq_automation。

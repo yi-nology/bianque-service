@@ -142,6 +142,15 @@ func Register(r *server.Hertz) {
 				_slug.POST("/update", append(_updateteamMw(), bianque.UpdateTeam)...)
 			}
 			_v1.POST("/teams", append(_createteamMw(), bianque.CreateTeam)...)
+			_v1.GET("/ticket-sources", append(_listticketsourcesMw(), bianque.ListTicketSources)...)
+			_ticket_sources := _v1.Group("/ticket-sources", _ticket_sourcesMw()...)
+			{
+				_slug0 := _ticket_sources.Group("/:slug", _slug0Mw()...)
+				_slug0.POST("/delete", append(_deleteticketsourceMw(), bianque.DeleteTicketSource)...)
+				_slug0.POST("/enabled", append(_setticketsourceenabledMw(), bianque.SetTicketSourceEnabled)...)
+				_slug0.POST("/update", append(_updateticketsourceMw(), bianque.UpdateTicketSource)...)
+			}
+			_v1.POST("/ticket-sources", append(_createticketsourceMw(), bianque.CreateTicketSource)...)
 			_v1.GET("/webhook-sources", append(_listwebhooksourcesMw(), bianque.ListWebhookSources)...)
 			_webhook_sources := _v1.Group("/webhook-sources", _webhook_sourcesMw()...)
 			{
@@ -221,9 +230,9 @@ func Register(r *server.Hertz) {
 				{
 					_wecom := _im.Group("/wecom", _wecomMw()...)
 					{
-						_slug0 := _wecom.Group("/:slug", _slug0Mw()...)
-						_slug0.GET("/callback", append(_wecomverifyMw(), bianque.WecomVerify)...)
-						_slug0.POST("/callback", append(_wecommessageMw(), bianque.WecomMessage)...)
+						_slug1 := _wecom.Group("/:slug", _slug1Mw()...)
+						_slug1.GET("/callback", append(_wecomverifyMw(), bianque.WecomVerify)...)
+						_slug1.POST("/callback", append(_wecommessageMw(), bianque.WecomMessage)...)
 					}
 				}
 			}

@@ -65,8 +65,9 @@ const (
 	CreatorAutomation = "automation:"
 	CreatorIM         = "im:"
 	CreatorWebhook    = "webhook:"
-	CreatorMcp        = "mcp:"  // MCP Server 形态（批次九十六）：机器身份前缀（mcp:server）
-	CreatorEval       = "eval:" // 评测运行（批次九十七）：机器身份前缀（eval:run:<id>）
+	CreatorMcp        = "mcp:"    // MCP Server 形态（批次九十六）：机器身份前缀（mcp:server）
+	CreatorTicket     = "ticket:" // 工单取单源（批次一百零二）：机器身份前缀（ticket:<slug>）
+	CreatorEval       = "eval:"   // 评测运行（批次九十七）：机器身份前缀（eval:run:<id>）
 )
 
 // SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop
@@ -75,10 +76,11 @@ const (
 const SessionGrantKeyAll = "*"
 
 // IsMachineCreator 机器身份会话（alerts:webhook / automation:<id> / im 通道 /
-// webhook:<事件源>，批次八十四事件源平面）。
+// webhook:<事件源> / ticket:<取单源>，批次八十四事件源平面+批次一百零二工单取单）。
 func IsMachineCreator(creator string) bool {
 	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation) ||
-		strings.HasPrefix(creator, CreatorIM) || strings.HasPrefix(creator, CreatorWebhook)
+		strings.HasPrefix(creator, CreatorIM) || strings.HasPrefix(creator, CreatorWebhook) ||
+		strings.HasPrefix(creator, CreatorTicket)
 }
 
 // 记忆事实卡状态（bq_memory_atom.status，批次八十）：active 参与召回；needs_review

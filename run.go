@@ -667,6 +667,26 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetTeams(teamsSvc)
 	credSvc.SetTeams(teamsSvc)
 
+	// 工单双向取单（批次一百零二，G8 闭环末段）：定时搜 Jira 新工单建会话，
+	// 会话终态后结论评论回写（PostComment）。源行启用才参与；ticketSvc 供 admin 面。
+	ticketSvc := service.NewTicketSvc()
+	ticketSrcSvc := service.NewTicketSourceSvc(db, sessions, credStore)
+	ticketSrcSvc.SetTickets(ticketSvc)
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-rootCtx.Done():
+				return
+			case <-ticker.C:
+				if err := ticketSrcSvc.PollSources(rootCtx); err != nil {
+					log.Warnf("工单取单轮询失败: %v", err)
+				}
+			}
+		}
+	}()
+
 	// MCP Server 形态（批次九十六，G6；拉起细节见 run_http.go startMCPServerForm）。
 	if _, err := startMCPServerForm(cfg, app, log, sessions, memorySvc); err != nil {
 		return err
@@ -707,7 +727,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
-		Teams: teamsSvc, Evals: evalsSvc,
+		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedNets,
 	})

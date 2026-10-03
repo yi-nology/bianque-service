@@ -45,6 +45,7 @@ import (
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
 	skill "git.enjoye.top/enjoydream/bianque/biz/model/skill"
 	team "git.enjoye.top/enjoydream/bianque/biz/model/team"
+	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
 	hertzsse "git.enjoye.top/enjoydream/ekit/hertz/sse"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
@@ -3562,7 +3563,7 @@ func WecomVerify(ctx context.Context, c *app.RequestContext) {
 }
 
 // WecomMessage 企微消息回调（POST）：验签解密 → 派发入站 → 同步加密回复
-//（响应体=加密 JSON，Content-Type=text；错误=400 明文）。
+// （响应体=加密 JSON，Content-Type=text；错误=400 明文）。
 // @router /api/v1/im/wecom/:slug/callback [POST]
 func WecomMessage(ctx context.Context, c *app.RequestContext) {
 	q := im.WecomCallbackQuery{
@@ -3584,4 +3585,100 @@ func WecomMessage(ctx context.Context, c *app.RequestContext) {
 	c.Header("Content-Type", "application/json")
 	_, _ = c.Write([]byte(enc))
 	_ = sig
+}
+
+// ListTicketSources 取单源名册（批次一百零二，G8 双向取单；admin）。
+// @router /api/v1/ticket-sources [GET]
+func ListTicketSources(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.TicketSources.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &ticket.TicketSourceList{Items: make([]*ticket.TicketSourceView, 0, len(rows))}
+	for i := range rows {
+		resp.Items = append(resp.Items, ticketSourceViewOf(&rows[i]))
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// CreateTicketSource 建取单源（admin；slug 唯一，credential_ref 须为 jira 实例）。
+// @router /api/v1/ticket-sources [POST]
+func CreateTicketSource(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req ticket.TicketSourceSaveReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	row, err := deps.TicketSources.Create(ctx, service.TicketSourceInput{
+		Slug: req.GetSlug(), CredentialRef: req.GetCredentialRef(), JQL: req.GetJql(),
+		Entry: req.GetEntry(), Project: req.GetProject(),
+		PollIntervalSec: int(req.GetPollIntervalSec()), Enabled: req.Enabled,
+	}, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, ticketSourceViewOf(row))
+}
+
+// UpdateTicketSource 改源（admin；slug/创建者不可变；enabled 三态=不带保持）。
+// @router /api/v1/ticket-sources/:slug/update [POST]
+func UpdateTicketSource(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req ticket.TicketSourceUpdateReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	row, err := deps.TicketSources.Update(ctx, req.GetSlug(), service.TicketSourceInput{
+		Slug: req.GetSlug(), CredentialRef: req.GetCredentialRef(), JQL: req.GetJql(),
+		Entry: req.GetEntry(), Project: req.GetProject(),
+		PollIntervalSec: int(req.GetPollIntervalSec()), Enabled: req.Enabled,
+	})
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, ticketSourceViewOf(row))
+}
+
+// SetTicketSourceEnabled 启停（停用即退出取单轮询，链路行保留）。
+// @router /api/v1/ticket-sources/:slug/enabled [POST]
+func SetTicketSourceEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req ticket.TicketEnabledReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if err := deps.TicketSources.UpdateEnabled(ctx, req.GetSlug(), req.GetEnabled()); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}
+
+// DeleteTicketSource 删源（admin；链路行保留——工单↔会话历史留痕）。
+// @router /api/v1/ticket-sources/:slug/delete [POST]
+func DeleteTicketSource(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req ticket.TicketSlugReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if _, err := deps.TicketSources.Delete(ctx, req.GetSlug()); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
 }

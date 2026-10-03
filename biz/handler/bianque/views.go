@@ -13,6 +13,7 @@ import (
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
+	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -268,4 +269,16 @@ func toAutomationRunViews(list []model.AutomationRun) []*automation.AutomationRu
 		out = append(out, toAutomationRunView(&list[i]))
 	}
 	return out
+}
+
+func ticketSourceViewOf(s *model.TicketSource) *ticket.TicketSourceView {
+	v := &ticket.TicketSourceView{
+		Slug: s.Slug, CredentialRef: s.CredentialRef, Jql: s.JQL, Entry: s.Entry,
+		Project: s.Project, PollIntervalSec: int32(s.PollIntervalSec), Enabled: s.Enabled,
+		CreatedBy: s.CreatedBy, CreatedAt: isoTime(s.CreatedAt), UpdatedAt: isoTime(s.UpdatedAt),
+	}
+	if s.LastPollAt != nil {
+		v.LastPollAt = isoTime(*s.LastPollAt)
+	}
+	return v
 }

@@ -3,6 +3,24 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百零二 · 工单双向取单（G8 闭环收官）
+
+### Added
+- **取单源平面**（internal/service/ticket_source_svc + repo + model 两表）：定时搜 Jira
+  新工单（JQL 叠加 created 水位，首跑只记水位不回放历史防工单风暴）→ 建诊断会话
+  （机器身份 creator=ticket:<slug>，不反问目标不受人工钳制）→ 链路行唯一索引去重 →
+  会话终态后结论评论回写 Jira（PostComment）。逐源串行有损隔离（单源失败不阻塞）；
+  组合根 60s ticker 驱动。searchFn/postFn 双缝注入，netguard 回环拒语义零放开。
+- **jira 凭证类型**（internal/credentials/defs/jira.yaml）：base_url/username/api_token
+  密封存储；建源/改源凭证深校验前移（存在+type=jira+enabled，IM 通道同款纪律）。
+- **管理面五端点**（idl/ticket.thrift + /api/v1/ticket-sources*）：名册/建/改/启停/删
+  （全 admin；slug 建后不可变；enabled 三态=不带保持；删除链路行保留留痕）。
+- **e2e TS 段**：源 CRUD/深校验/启停/更新显形/匿名拒/删除释放重建 12 断言。
+
+### Fixed
+- TicketSource.Enabled `gorm:"default:true"` 零值陷阱：Create 时 false 被省略列、DB 缺省
+  补 true——停用源落库即启用；缺省语义收敛到服务层，模型去 default tag。
+
 ## [Phase④] - 2026-10-03 · 批次九十九 · 钉钉 Stream 入站 + 工单回写（G8 闭环末段）
 
 ### Added

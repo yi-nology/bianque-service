@@ -1020,3 +1020,38 @@ func _wecommessageMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _ticket_sourcesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listticketsourcesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleteticketsourceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setticketsourceenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updateticketsourceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createticketsourceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _slug1Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

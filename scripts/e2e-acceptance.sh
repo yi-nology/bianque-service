@@ -3512,6 +3512,64 @@ P11_TAKE2=$(curl -s -m 30 -X POST -H 'Content-Type: application/json' -H "Author
 echo "$P11_TAKE2" | jget "data.plugin.source" | grep -q "market" && pass "P11 接管后常规升级回归" || fail "P11 接管后升级失败: $P11_TAKE2"
 rm -rf "$E2E_DATA"/p11-takeover "$E2E_EXPERTS"/_trash/os-basics-*
 pass "P11 接管夹具清理完成"
+
+# ── TS 工单双向取单管理面（批次一百零二，G8 闭环）：源 CRUD/凭证深校验/启停/轮询安全 ──
+say "TS 工单双向取单（批次一百零二）：源管理面 + 闭环装配安全"
+[ -n "$P11_TOK" ] || P11_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
+
+# TS-1 jira 凭证 + 建源（缺省 entry=query / 间隔 300）
+curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/credentials/create" -d '{"name":"e2e-jira","type":"jira","fields":{"base_url":"https://jira.example.com","username":"ops@example.com","api_token":"tok-e2e"}}' -o /dev/null
+TS_CR=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/ticket-sources" -d '{"slug":"e2e-jira-main","credential_ref":"e2e-jira","jql":"project=OPS AND type=Bug"}')
+echo "$TS_CR" | jget "data.slug" | grep -q "e2e-jira-main" && pass "TS-1 建源受理" || fail "TS-1 建源失败: $(echo "$TS_CR" | head -c 160)"
+echo "$TS_CR" | jget "data.poll_interval_sec" | grep -q "300" && pass "TS-2 缺省间隔 300" || fail "TS-2 缺省值异常: $TS_CR"
+
+# TS-3 名册显形 / TS-4 重名拒
+TS_LIST=$(curl -s -m 5 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources")
+echo "$TS_LIST" | grep -q "e2e-jira-main" && pass "TS-3 名册显形" || fail "TS-3 名册缺源: $TS_LIST"
+TS_DUP=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/ticket-sources" -d '{"slug":"e2e-jira-main","credential_ref":"e2e-jira"}')
+[ "$TS_DUP" = "409" ] && pass "TS-4 重名 slug 409" || fail "TS-4 重名未拒: $TS_DUP"
+
+# TS-5 凭证深校验：不存在 / 非 jira 类型
+TS_GHOST=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/ticket-sources" -d '{"slug":"e2e-jira-ghost","credential_ref":"no-such-cred"}')
+echo "$TS_GHOST" | grep -q "不存在" && pass "TS-5 幽灵凭证建源拒" || fail "TS-5 未深校验: $(echo "$TS_GHOST" | head -c 120)"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/credentials/create" -d '{"name":"e2e-ssh-x","type":"ssh","fields":{"address":"h","username":"u"}}' -o /dev/null
+TS_TYPE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/ticket-sources" -d '{"slug":"e2e-jira-badtype","credential_ref":"e2e-ssh-x"}')
+echo "$TS_TYPE" | grep -q "type=jira" && pass "TS-6 非 jira 凭证类型拒" || fail "TS-6 类型校验缺: $(echo "$TS_TYPE" | head -c 120)"
+
+# TS-7 停用/启用 + TS-8 更新 JQL 落库显形
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources/e2e-jira-main/enabled" -d '{"enabled":false}' -o /dev/null
+TS_DIS=$(curl -s -m 5 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources" | jget "data.items[0].enabled")
+[ "$TS_DIS" = "False" ] && pass "TS-7 停用落库" || fail "TS-7 停用异常: $TS_DIS"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources/e2e-jira-main/update" \
+  -d '{"slug":"e2e-jira-main","credential_ref":"e2e-jira","jql":"project=OPS AND type=Incident","project":"OPS","poll_interval_sec":120}' -o /dev/null
+TS_UP=$(curl -s -m 5 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources")
+echo "$TS_UP" | grep -q "type=Incident" && echo "$TS_UP" | grep -q '"poll_interval_sec":120' && pass "TS-8 更新落库显形" || fail "TS-8 更新未显形: $TS_UP"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources/e2e-jira-main/enabled" -d '{"enabled":true}' -o /dev/null
+
+# TS-9 路由注册守护：缺省鉴权关（A24 独立实例验 401/403），匿名应透传 code:0 而非 404
+TS_ANON=$(curl -s -m 5 "$BASE/api/v1/ticket-sources")
+echo "$TS_ANON" | grep -q '"code":0' && pass "TS-9 缺省鉴权关透传（路由注册）" || fail "TS-9 匿名异常: $(echo "$TS_ANON" | head -c 120)"
+
+# TS-10 取单轮询共存安全：建源+停启后服务健康（轮询 ticker 已在后台跑）
+curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/" && pass "TS-10 轮询装配后服务健康" || fail "TS-10 服务被波及"
+
+# TS-11 清理：删源 → 名册消失 → slug 释放可重建
+curl -s -m 5 -X POST -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources/e2e-jira-main/delete" -o /dev/null
+TS_GONE=$(curl -s -m 5 -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources")
+echo "$TS_GONE" | grep -q "e2e-jira-main" && fail "TS-11 删除未生效" || pass "TS-11 删除生效"
+TS_RE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" \
+  "$BASE/api/v1/ticket-sources" -d '{"slug":"e2e-jira-main","credential_ref":"e2e-jira"}')
+echo "$TS_RE" | jget "data.slug" | grep -q "e2e-jira-main" && pass "TS-12 slug 释放可重建" || fail "TS-12 重建失败: $TS_RE"
+curl -s -m 5 -X POST -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-sources/e2e-jira-main/delete" -o /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-jira"}' -o /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-ssh-x"}' -o /dev/null
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

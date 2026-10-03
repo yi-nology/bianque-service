@@ -2,7 +2,7 @@
 // 非法载荷/空清单不渲染。
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, beforeEach } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { TodoProgressPanel } from './TodoProgressPanel';
 import { useSessionStore } from '../../store/sessionStore';
 import type { WireEvent } from '../../types/domain';
@@ -89,5 +89,26 @@ describe('TodoProgressPanel', () => {
     const panel = container.querySelector('[aria-label="执行进程"]')!;
     expect(panel.textContent).toContain('0/1');
     expect(panel.textContent).toContain('有效项');
+  });
+
+  it('完成度进度条：宽度=完成占比，全绿收尾；折叠态保留', () => {
+    useSessionStore.setState({ events: [todoEv(1, THREE)] });
+    const { container } = render(<TodoProgressPanel />);
+    const panel = container.querySelector('[aria-label="执行进程"]')!;
+    const bar = panel.querySelector('div[aria-hidden] > div') as HTMLElement;
+    expect(bar).toBeTruthy();
+    expect(bar.style.width).toBe('33%');
+    // 全部完成：宽度 100% 且切换完成色（中途 setState 需 act 触发同步刷帧）
+    act(() => {
+      useSessionStore.setState({
+        events: [todoEv(2, THREE.map((t) => ({ ...t, status: 'done' })))],
+      });
+    });
+    const bar2 = (container.querySelector('[aria-label="执行进程"]')!.querySelector('div[aria-hidden] > div')) as HTMLElement;
+    expect(bar2.style.width).toBe('100%');
+    expect(bar2.style.background).toBe('rgb(82, 196, 26)'); // #52c41a
+    // 折叠：进度条仍在（折叠可读进度）
+    fireEvent.click(container.querySelector('[role="button"]')!);
+    expect(container.querySelector('[aria-label="执行进程"]')!.querySelector('div[aria-hidden] > div')).toBeTruthy();
   });
 });

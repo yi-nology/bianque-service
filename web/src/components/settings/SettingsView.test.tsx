@@ -18,6 +18,15 @@ vi.mock('../../api/settings', async (orig) => {
   };
 });
 
+vi.mock('../../api/usage', async (orig) => {
+  const actual = await orig<typeof import('../../api/usage')>();
+  return {
+    ...actual,
+    getModelPolicies: vi.fn(async () => ({ policies: { fast: [], deep: [], judge: [] } })),
+    updateModelPolicies: vi.fn(),
+  };
+});
+
 import { getLLMSettings } from '../../api/settings';
 
 const fixt1: LLMSettings = {
@@ -79,7 +88,8 @@ describe('SettingsView', () => {
 
   it('角色分配三行：快速/深度思考/裁决', async () => {
     render(<SettingsView />);
-    expect(await screen.findByText('快速模型（切片）')).toBeTruthy();
+    // 快速模型（切片）在角色分配行与模型策略卡两处合法出现 → 多匹配断言
+    expect((await screen.findAllByText('快速模型（切片）')).length).toBeGreaterThanOrEqual(2);
     expect(await screen.findByText('深度思考模型')).toBeTruthy();
     expect(await screen.findByText('裁决模型（结论合议）')).toBeTruthy();
   });

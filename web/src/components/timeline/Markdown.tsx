@@ -18,11 +18,24 @@ function textOf(node: ReactNode): string {
   return props ? textOf(props.children) : '';
 }
 
-// CodeBlock pre 覆盖：右上角悬浮复制钮（hover 才现身，不抢正文视觉）。
+// langOf 从子 code 元素的 language-* 类取语言名（rehype-highlight 高亮时才有；裸块空串）。
+function langOf(node: ReactNode): string {
+  const arr = Array.isArray(node) ? node : [node];
+  for (const n of arr) {
+    const cls = (n as { props?: { className?: string } } | null)?.props?.className ?? '';
+    const m = /language-([\w-]+)/.exec(cls);
+    if (m) return m[1];
+  }
+  return '';
+}
+
+// CodeBlock pre 覆盖：右上角悬浮复制钮 + 语言标签（hover 成组显形，不抢正文视觉）。
 function CodeBlock({ children }: { children?: ReactNode }) {
   const [copied, setCopied] = useState(false);
+  const lang = langOf(children);
   return (
     <div className="bq-code">
+      {lang && <span className="bq-code-lang">{lang}</span>}
       <pre>{children}</pre>
       <button
         type="button"

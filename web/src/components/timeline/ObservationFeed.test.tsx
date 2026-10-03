@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ObservationFeed } from './ObservationFeed';
+import { ObsBubble, ObservationFeed } from './ObservationFeed';
 import type { ObservationVM } from '../../types/domain';
 
 const longOutput = Array.from({ length: 60 }, (_, i) => `line-${i}`).join('\n');
@@ -77,5 +77,28 @@ describe('观测流同类聚组', () => {
     render(<ObservationFeed items={items} />);
     expect(screen.queryByText(/工具调用 ×/)).toBeNull();
     expect(screen.getByText('sysprobe.solo')).toBeTruthy();
+  });
+});
+
+// 展示层升级批次：ObsBubble 展开态切 Markdown 渲染（折叠态保持纯文本 ellipsis 前提）。
+// antd 展开钮依赖真实溢出检测（jsdom 无布局不渲染），故用 defaultExpanded 驱动两态断言。
+describe('ObsBubble 展开态 Markdown', () => {
+  afterEach(() => cleanup());
+
+  const replyText = ['结论如下：', '', '```bash', 'df -h | grep /data', '```', '', '- 磁盘水位 78%'].join('\n');
+
+  it('折叠态纯文本：整段文本在、无 markdown 结构（ellipsis 测量前提）', () => {
+    render(<ObsBubble tone="reply" icon={null} header="日志分析 · 中间答复" text={replyText} />);
+    expect(screen.getByText(/df -h \| grep/)).toBeTruthy();
+    expect(document.querySelector('.report-md pre')).toBeNull();
+    expect(document.querySelector('.report-md li')).toBeNull();
+  });
+
+  it('展开态切 Markdown：围栏代码块出 pre 容器与复制钮，列表出 <li>', async () => {
+    render(<ObsBubble tone="reply" icon={null} header="日志分析 · 中间答复" text={replyText} defaultExpanded />);
+    expect(await screen.findByText('复制', {}, { timeout: 8000 })).toBeTruthy(); // 懒 chunk（react-markdown+高亮）并发下加载可超默认 1s
+    const pre = document.querySelector('.report-md pre');
+    expect(pre?.textContent).toContain('df -h | grep /data');
+    expect(document.querySelector('.report-md li')?.textContent).toContain('磁盘水位 78%');
   });
 });

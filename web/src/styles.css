@@ -61,9 +61,16 @@ body {
 .report-md .bq-code-copy {
   position: absolute; top: 6px; right: 6px; padding: 1px 8px; font-size: 11px;
   color: var(--text-secondary); background: var(--bg-panel); border: 1px solid var(--border);
-  border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity 0.15s;
+  border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity 0.15s, right 0.15s;
 }
-.report-md .bq-code:hover .bq-code-copy { opacity: 1; }
+.report-md .bq-code-lang {
+  position: absolute; top: 6px; right: 6px; padding: 1px 7px; font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-secondary); background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 5px; opacity: 0; transition: opacity 0.15s; pointer-events: none;
+}
+.report-md .bq-code:hover .bq-code-copy { opacity: 1; right: 44px; }
+.report-md .bq-code:hover .bq-code-lang { opacity: 0.85; }
 .report-md .bq-code-copy:hover { color: var(--text-strong); }
 /* 语法高亮（rehype-highlight 类 → 主题变量五组；未命中 token 走默认文字色） */
 .report-md .hljs-keyword, .report-md .hljs-selector-tag, .report-md .hljs-literal,
@@ -84,6 +91,13 @@ body {
 .report-md .hljs-comment, .report-md .hljs-quote, .report-md .hljs-deletion {
   color: var(--code-comment); font-style: italic;
 }
+
+/* 观测气泡内嵌 markdown（ObservationFeed ObsBubble 展开态）：复用 report-md 全套，
+   字号/间距收到气泡尺度 */
+.obs-md > :first-child { margin-top: 2px; }
+.obs-md p, .obs-md li { font-size: 12px; }
+.obs-md h1, .obs-md h2, .obs-md h3, .obs-md h4 { font-size: 13px; margin: 6px 0 3px; }
+.obs-md pre { font-size: 11px; padding: 8px 10px; margin: 4px 0; }
 
 /* ── 图表入场动画（chart-enter 容器内，尊重 prefers-reduced-motion）──
    柱自零线生长（scaleY + fill-box 底边原点）；折线按 pathLength=1 描画；

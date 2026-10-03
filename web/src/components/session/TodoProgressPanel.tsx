@@ -44,6 +44,7 @@ export function TodoProgressPanel() {
 
   if (!todos || todos.length === 0) return null;
   const done = todos.filter((t) => t.status === 'done').length;
+  const pct = Math.round((done / todos.length) * 100);
 
   return (
     <div
@@ -71,6 +72,16 @@ export function TodoProgressPanel() {
         </span>
         <DownOutlined
           style={{ color: 'var(--text-secondary)', fontSize: 10, transition: 'transform 0.2s', transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+        />
+      </div>
+      {/* 完成度进度条：宽度过渡跟随 todo_updated 快照，收起态也保留（折叠仍可读进度） */}
+      <div style={{ height: 2, flex: 'none', background: 'var(--bg-hover)' }} aria-hidden>
+        <div
+          style={{
+            width: `${pct}%`, height: '100%',
+            background: pct >= 100 ? '#52c41a' : '#1677ff',
+            transition: 'width 0.35s ease, background 0.2s',
+          }}
         />
       </div>
       {!collapsed && (

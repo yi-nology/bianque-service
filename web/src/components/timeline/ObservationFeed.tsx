@@ -3,13 +3,17 @@
 // RoundFeed 是 DeepSeek 式"LLM 轮次"视图（思考→工具→答复为一轮），StepNode 专用。
 // 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Typography } from 'antd';
 import { BulbOutlined, CodeOutlined, MessageOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { ObservationVM, RoundVM } from '../../types/domain';
 import { buildRounds } from '../../utils/rounds';
 import { formatTokens } from '../../utils/usage';
+
+// Markdown 渲染（与报告卡共用同一懒加载 chunk，不新增包体）：ObsBubble 展开态才挂载——
+// 中间答复/思考常含命令、JSON、列表，纯文本展开后代码块与结构全糊成一行。
+const Markdown = lazy(() => import('./Markdown'));
 
 const PRE_STYLE: React.CSSProperties = {
   margin: '4px 0 0',
@@ -28,15 +32,19 @@ const BUBBLE_TONE = {
 // 头部内容各视图语义各异（行内「agent·思考」标签 / agent+轮次+时钟的流式头），由调用方
 // 以 icon+header 注入；muted=思考（斜体弱化），中间答复正色；rows=收起态行数
 // （对标 ZCode reasoning 一行式：思考在观测流里默认收一行，专读思考流仍 6 行）。
-export function ObsBubble({ tone, icon, header, text, muted, rows = 6 }: {
+// 展示层升级批次：折叠态保持纯文本（ellipsis 测量前提），展开态切 Markdown 渲染
+// （受控 expanded——antd 收起按钮仍在，切回时恢复纯文本省渲染）。
+export function ObsBubble({ tone, icon, header, text, muted, rows = 6, defaultExpanded = false }: {
   tone: keyof typeof BUBBLE_TONE;
   icon: React.ReactNode;
   header: React.ReactNode;
   text: string;
   muted?: boolean;
   rows?: number;
+  defaultExpanded?: boolean; // 初始即展开（测试/深链用；日常交互走 antd 溢出检测的展开钮）
 }) {
   const t = BUBBLE_TONE[tone];
+  const [expanded, setExpanded] = useState(defaultExpanded);
   return (
     <div style={{ borderLeft: `3px solid ${t.border}`, padding: '4px 10px', background: t.bg, borderRadius: 4 }}>
       <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -44,12 +52,27 @@ export function ObsBubble({ tone, icon, header, text, muted, rows = 6 }: {
         {header}
       </Typography.Text>
       <Typography.Paragraph
-        italic={muted}
+        italic={muted && !expanded}
         type={muted ? 'secondary' : undefined}
-        style={{ marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}
-        ellipsis={{ rows, expandable: 'collapsible', symbol: (expanded) => (expanded ? '收起' : '展开') }}
+        style={{ marginBottom: 0, fontSize: 12, whiteSpace: expanded ? 'normal' : 'pre-wrap' }}
+        ellipsis={{
+          rows,
+          expandable: 'collapsible',
+          expanded,
+          onExpand: (_e, info) => setExpanded(info.expanded),
+          symbol: (e) => (e ? '收起' : '展开'),
+        }}
       >
-        {text}
+        {expanded ? (
+          // report-md 复用报告卡的全部 markdown 样式（代码块/表格/列表），obs-md 收字号
+          <div className="report-md obs-md">
+            <Suspense fallback={text}>
+              <Markdown text={text} />
+            </Suspense>
+          </div>
+        ) : (
+          text
+        )}
       </Typography.Paragraph>
     </div>
   );

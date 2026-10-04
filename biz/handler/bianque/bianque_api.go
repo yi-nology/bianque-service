@@ -1297,7 +1297,7 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 // chainManageGuard 链模板写守卫（批次一百一十六）：全局链仅 admin；团队链=本队成员
 // （admin 恒可）。tpl 由调用方取好。
 func chainManageGuard(ctx context.Context, c *app.RequestContext, tpl *model.ChainTemplate) bool {
-	v := viewerOf(c)
+	v := entryViewerOf(c) // authn 关闭升格 admin（受信网络模式现状零漂移）
 	if v.Admin() {
 		return true
 	}
@@ -1334,7 +1334,7 @@ func CreateChain(ctx context.Context, c *app.RequestContext) {
 	}
 	// 团队作用域守卫（批次一百一十六，拍板「链=资产」）：admin 任意含全局；成员须挂
 	// 本队（团队须存在）；全局链仅 admin。
-	v := viewerOf(c)
+	v := entryViewerOf(c) // authn 关闭升格 admin（受信网络模式现状零漂移）
 	teamID := req.GetTeamID()
 	if teamID != "" {
 		if _, err := deps.Teams.Get(ctx, teamID); err != nil {
@@ -1448,14 +1448,17 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
-	if err0 != nil {
+	// 包声明链不入 bq_chain_template（取行 notfound）——跳过团队守卫回落原语义
+	//（authn 关=放行；authn 开=admin，批次一百一十六实弹：P7 包链直派被 404 打死）。
+	if tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID); err0 == nil {
+		if !chainManageGuard(ctx, c, tpl0) {
+			return
+		}
+	} else if !entryViewerOf(c).Admin() {
 		mw.Fail(ctx, c, err0)
 		return
 	}
-	if !chainManageGuard(ctx, c, tpl0) {
-		return
-	}
+
 	sess, err := deps.Chains.Run(ctx, req.ChainID, req.Input, req.Host,
 		c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
@@ -2515,12 +2518,15 @@ func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 	if importance == "" {
 		importance = "medium"
 	}
-	// 团队维度守卫（批次一百一十五）：挂团建卡须本队成员（admin 恒可）。
-	v := viewerOf(c)
+	// 团队维度守卫（批次一百一十五）：挂团建卡须本队成员（admin 恒可；authn 关闭
+	// 特权升格）。
 	teamID := req.GetTeamID()
-	if teamID != "" && !v.Admin() && !deps.Teams.IsMember(ctx, teamID, v.Identity) {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
-		return
+	if teamID != "" {
+		ve := entryViewerOf(c)
+		if !ve.Admin() && !deps.Teams.IsMember(ctx, teamID, ve.Identity) {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+			return
+		}
 	}
 	atom, created, err := deps.Memory.CreateManual(ctx, service.MemoryManualInput{
 		SubjectKind: req.GetSubjectKind(), Subject: req.GetSubject(),
@@ -3500,7 +3506,7 @@ func evalCaseViewOf(r *model.EvalCaseResult) *eval.EvalCaseView {
 // evalTeamGuard 评测集团队守卫（批次一百一十六）：admin 任意含全局；成员须本队
 // （团队须存在）。失败已响应并返回 false。
 func evalTeamGuard(ctx context.Context, c *app.RequestContext, teamID string) bool {
-	v := viewerOf(c)
+	v := entryViewerOf(c) // authn 关闭升格 admin（受信网络模式现状零漂移）
 	if teamID == "" {
 		if !v.Admin() {
 			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("全局案例集仅管理员可建；团队集须挂本队"))
@@ -3910,7 +3916,7 @@ func GetTeam(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	if !v.Admin() && !deps.Teams.IsMember(ctx, req.Slug, v.Identity) {
+	if !v.Admin() && !deps.Teams.IsMember(ctx, req.Slug, v.Identity) && !deps.Teams.IsOwner(ctx, req.Slug, v.Identity) {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅团队成员可查看该团队"))
 		return
 	}

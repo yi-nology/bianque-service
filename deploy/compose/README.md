@@ -79,3 +79,11 @@ ssh 215 'cd /opt/bianque && docker compose up -d --build'
 compose（cluster 存储形态：PG + Redis + NATS）。存储在 config 里由
 `storage.mode: sqlite|postgres` 切换；单机小规模用 SQLite 时可把 compose 里
 postgres/redis 服务删掉、配置改回 standalone。
+
+## TDAI 记忆栈（tdai-memory.yml，批次一百三十六）
+
+TencentDB-Agent-Memory 三容器（memory-core 8420 / memory-hub 8125+8424 / memory-proxy
+8096）拼装段，`--profile memory` 缺省不拉起；应用侧零接线。推荐消费路径=①proxy 零代码
+试点（主诊断链 deep 档案 base_url 指 `http://memory-proxy:8096/proxy/<space>`，开闸前
+必须实测记忆注入对诊断链 JSON 嵌出/思维流的影响）；②/v3/tools 包装为 MCP 专家工具
+（二期）。镜像版本钉定与 daocloud 可达性待实测（文件头注）；生命周期三坑见文件头注。

@@ -3,6 +3,38 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百三十四/一百三十五/一百三十六 · 挂账清欠三连（浮层治本/诊断大脑/材料面）
+
+### 一百三十四 · 执行进程浮层二轮不更新（治本）+台账卫生
+- **清单提醒补三时点指令**（todos.go FormatTodos+todo_plan 工具 Desc）：新任务先重建
+  清单/做完一项立即标 done/输出最终答复前全部收口 done——2026-10-02 实弹（第二轮模型
+  整轮不调 todo_plan、浮层挂轮 1 旧清单）的取证修法①落地，治本一条收口两症状。
+- **浮层沿用标注**（TodoProgressPanel）：最新 todo_updated 之后出现过 user_input
+  （新轮已开、清单未更新）→ 降透明+「沿用上轮」徽标，旧清单不再伪装当前进度。
+- 台账卫生：BATCHES 一百二十三行勘正（实为已随 a113051 发版）+10 个 /tmp 旧部署
+  worktree 清理。附带核验：报告 steps 双编号缺陷已被并行批次修复双侧落地（Go Render
+  与前端 planReport 同正则剥编号）——该挂账销账。
+
+### 一百三十五 · 诊断大脑观测台一期（参考 evolve 观测台）
+- **memory_recalled 事件补缺**：分层记忆召回此前只有 DB Hits 滞后计数无事件——runner
+  新增 OnMemoryRecall 回调（召回装配非空时），调度器发布 memory_recalled（chars/
+  preview），观测台海马区数据源就位。
+- **BrainView 会话级观测台**：矢状面 SVG 九脑区（丘脑意图路由/前额叶调度/基底节审批/
+  眶额叶合议/杏仁核告警守卫/海马记忆/前瞻目标/小脑工具/语言区报告），纯前端从事件窗
+  派生；编码纪律=颜色是解剖分组（身份）、半径+光晕是活跃度量级（刻意不画状态色）；
+  丘脑投射线=意图路由通路；**回放 scrubber**（事件轴逐帧回放，evolve 没有的历史会话
+  增强）；+N 徽标/悬停卡/点选详情。会话页头部「大脑」入口全屏抽屉，历史会话可看。
+
+### 一百三十六 · 材料与编排面
+- **TDAI 三容器 compose 模板**（deploy/compose/tdai-memory.yml）：memory-core/hub/
+  proxy，--profile memory 缺省不拉起、端口 127.0.0.1、应用侧零接线；生命周期三坑
+  （admin key/GATEWAY_API_KEY 必空/KNOWLEDGE_SERVICE_KEY）与镜像钉版/daocloud 可达性
+  待实测项显式头注。
+- **oo-devops 迁 hub A 案 runbook**（docs/OO_DEVOPS_MIGRATION_RUNBOOK.md）：再生链
+  本机实证（25 专家/189 技能/7 MCP，pack-lint 过）、管线保留理由（唯一再生路径）、
+  迁移六步+扰动面清单、**关键决策点**=是否随 seed 缺省分发（产品级足迹）待拍板。
+- **n8n ACL 归因材料固化**（docs/OPS_N8N_ACL_20261005.md）：给网管的证据链入仓。
+
 ## [Phase④] - 2026-10-05 · 批次一百三十三 · checkpoint 恢复面补救：实例心跳租约+恢复冲突显式分类
 
 ### Added

@@ -1,0 +1,46 @@
+# TDAI（TencentDB-Agent-Memory）三容器模板（批次一百三十六，提案=2026-09-30）：
+# 应用侧零接线——本文件是 215 compose 的拼装段（docker compose -f docker-compose.yml
+# -f tdai-memory.yml up -d），默认不拉起（--profile memory 显式开）。
+# 端口全绑 127.0.0.1（扁鹊经内网 docker 网络直连，不暴露宿主外）。
+# ⚠ 待实测项（提案在案）：①agentmemory/* 镜像 tag 以 Docker Hub 实查为准（下方版本
+#   占位 v2.0.0，钉版勿 latest）；②daocloud 命名空间是否代理该镜像未验证——拉不动时
+#   改走镜像直拉。生命周期坑：admin user_key 首次 init-admin 生成 sk-mem-* 存 .admin-key；
+#   MEMORY_CORE_GATEWAY_API_KEY 必须留空（proxy 不发 Bearer，开 gate 废掉直连）；
+#   KNOWLEDGE_SERVICE_KEY 由 start 脚本自动生成的语义此处改为 .env 显式注入。
+services:
+  memory-core:
+    image: ${TDAI_CORE_IMAGE:-agentmemory/memory-core:v2.0.0}
+    profiles: ["memory"]
+    environment:
+      MEMORY_LLM_BASE_URL: ${MEMORY_LLM_BASE_URL:-}
+      MEMORY_LLM_API_KEY: ${MEMORY_LLM_API_KEY:-}
+      MEMORY_LLM_MODEL: ${MEMORY_LLM_MODEL:-}
+      MEMORY_CORE_GATEWAY_API_KEY: "" # 必须留空：proxy 不发 Bearer
+    volumes:
+      - ${TDAI_DATA_ROOT:-./tdai}/core:/data
+    ports:
+      - "127.0.0.1:8420:8420"
+    networks: [default]
+
+  memory-hub:
+    image: ${TDAI_HUB_IMAGE:-agentmemory/memory-hub:v2.0.0}
+    profiles: ["memory"]
+    environment:
+      KNOWLEDGE_SERVICE_KEY: ${KNOWLEDGE_SERVICE_KEY:?在 .env 显式注入}
+    volumes:
+      - ${TDAI_DATA_ROOT:-./tdai}/hub:/data
+    ports:
+      - "127.0.0.1:8125:8125"
+      - "127.0.0.1:8424:8424"
+    networks: [default]
+
+  memory-proxy:
+    image: ${TDAI_PROXY_IMAGE:-agentmemory/memory-proxy:v2.0.0}
+    profiles: ["memory"]
+    environment:
+      PROXY_UPSTREAM_BASE_URL: ${PROXY_UPSTREAM_BASE_URL:?上游 LLM base_url 必填}
+      PROXY_UPSTREAM_API_KEY: ${PROXY_UPSTREAM_API_KEY:?上游 LLM key 必填}
+      PROXY_UPSTREAM_MODEL: ${PROXY_UPSTREAM_MODEL:?上游模型必填}
+    ports:
+      - "127.0.0.1:8096:8096"
+    networks: [default]

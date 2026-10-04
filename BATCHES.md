@@ -19,6 +19,7 @@
 | 一百二十七 | 多专家接力注入面升级（对标 ZCode/Codex subagent 形态）：artifacts 分级摘要视图+总字节预算+报告元数据信封（meta）+结构化接力指令（followups+{{followups}}）；追加 hub chain-starter 0.1.1 模板增强+seed 快照+seed-sync 锁时序修复+模板变量守门 | 会话 B（ZCode 本会话） | 已提交（c13bc19+追加，e2e 全量 840/0） |
 | 一百二十八 | 合议精准度补救：合议证据档位（digest 视图消费者分级）+裁决选边落终报+verdicts 覆盖校验（recSource 缺裁决从严）+观测面四件（trigger 指标/校准钳制事件标记/裁剪丢弃注记） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 | 一百二十九 | 合议批二（P2）：身份口径统一（只读复核合法化）+触发门语义盲区收窄（同型多执行建议窄门 semantic_conflict） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
+| 一百三十 | 合议批三（残余盲区收口）：同域「处置 vs 明确无恙」窄门 benign_conflict+触发门缺省档细分（actionable_no_conflict=带执行建议却无分歧信号的暴露面量化） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

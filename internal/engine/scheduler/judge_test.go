@@ -44,12 +44,43 @@ func TestJudgeReasonTruthTable(t *testing.T) {
 		{"同型异标触发", "semantic_conflict", true, []protocol.Report{
 			repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "systemctl restart nginx"),
 			repSteps("b", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "kill -9 1234")}},
-		{"同型同标不触发", "no_conflict_signal", false, []protocol.Report{
+		{"同型同标缺省档细分", "actionable_no_conflict", false, []protocol.Report{
 			repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "systemctl restart nginx"),
 			repSteps("b", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "systemctl restart nginx")}},
 		{"同型异标无步集触发", "semantic_conflict", true, []protocol.Report{
 			repSteps("a", protocol.ConfidenceHigh, protocol.ActionTune, "sysctl -w vm.swappiness=10"),
 			rep("b", protocol.ConfidenceHigh, protocol.ActionTune)}},
+		// 批次一百三十：同域「处置 vs 明确无恙」窄门——同域两份对同一对象的相反判定
+		// 是确定性矛盾；跨域 benign+actionable 是正常互补（内存无恙+CPU 异常可同真）。
+		{"同域处置vs无恙触发", "benign_conflict", true, func() []protocol.Report {
+			a := repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "kill -9 1234")
+			a.Domain = "内存"
+			b := rep("b", protocol.ConfidenceHigh, "")
+			b.Domain = "内存"
+			b.Conclusion = "内存维度未见异常"
+			return []protocol.Report{a, b}
+		}()},
+		{"跨域处置vs无恙不触发", "actionable_no_conflict", false, func() []protocol.Report {
+			a := repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "kill -9 1234")
+			a.Domain = "CPU"
+			b := rep("b", protocol.ConfidenceHigh, "")
+			b.Domain = "内存"
+			b.Conclusion = "内存维度未见异常"
+			return []protocol.Report{a, b}
+		}()},
+		{"域缺省不判同域", "actionable_no_conflict", false, func() []protocol.Report {
+			a := repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "kill -9 1234")
+			b := rep("b", protocol.ConfidenceHigh, "")
+			b.Conclusion = "该域未见异常"
+			return []protocol.Report{a, b}
+		}()},
+		{"无恙词面无建议集不触发", "no_conflict_signal", false, func() []protocol.Report {
+			a := rep("a", protocol.ConfidenceHigh, "")
+			a.Conclusion = "未见异常"
+			b := rep("b", protocol.ConfidenceHigh, "")
+			b.Conclusion = "一切正常"
+			return []protocol.Report{a, b}
+		}()},
 	}
 	for _, c := range cases {
 		got, hit := judgeReason(c.in)

@@ -33,6 +33,11 @@ const (
 
 var honestSignalRe = regexp.MustCompile(`未采集|无法采集|证据不足|数据不足|采集失败|超时|不可达`)
 
+// benignVerdictRe 「明确无恙」词面（批次一百三十 benign_conflict 窄门判据）：结论整体
+// 断言无异常/无需处置类——裸「正常」不入表（「内存正常但磁盘异常」类局部陈述误伤），
+// 仅收全称无恙断言；配合同域约束把误伤面压到「同域两份对同一对象的相反判定」。
+var benignVerdictRe = regexp.MustCompile(`未见异常|无异常|未发现异常|未发现明显异常|一切正常|运行正常|状态正常|无需处置|无需处理|无需变更`)
+
 var confRank = map[string]int{protocol.ConfidenceHigh: 3, protocol.ConfidenceMedium: 2, protocol.ConfidenceLow: 1}
 
 func isPlaceholder(r protocol.Report) bool {
@@ -51,7 +56,9 @@ func validReports(reports []protocol.Report) []protocol.Report {
 }
 
 // judgeReason 触发门：返回 (reason, true)=需要合议。判据顺序即优先级
-// （建议互斥 > 置信度分裂 > 低置信 > 同型异标 > 无分歧信号）。
+// （建议互斥 > 置信度分裂 > 低置信 > 同型异标 > 同域处置vs无恙 > 无分歧信号）；
+// 缺省档细分（批次一百三十）：带执行建议却无任何分歧信号=actionable_no_conflict
+// （「建议直进终报未经合议」暴露面的量化口径），纯只读集=no_conflict_signal。
 func judgeReason(valid []protocol.Report) (string, bool) {
 	if len(valid) < 2 {
 		return "single_source", false
@@ -59,6 +66,7 @@ func judgeReason(valid []protocol.Report) (string, bool) {
 	actions := map[string]bool{}
 	conf := map[string]bool{}
 	low := false
+	hasRec := false
 	for _, r := range valid {
 		conf[r.Confidence] = true
 		if r.Confidence == protocol.ConfidenceLow {
@@ -66,6 +74,7 @@ func judgeReason(valid []protocol.Report) (string, bool) {
 		}
 		if r.Recommendation != nil && r.Recommendation.Action != protocol.ActionNone {
 			actions[r.Recommendation.Action] = true
+			hasRec = true
 		}
 	}
 	if len(actions) >= 2 {
@@ -97,7 +106,47 @@ func judgeReason(valid []protocol.Report) (string, bool) {
 			return "semantic_conflict", true
 		}
 	}
+	// 同域「处置 vs 明确无恙」窄门（批次一百三十，残余盲区可确定性收口的部分）：
+	// 一份带执行建议、另一份（同 Domain 非空且相同）结论词面明确断言无恙/无需处置
+	// ——同域两份对同一对象的相反判定是确定性矛盾；跨域 benign+actionable 是正常
+	// 互补（内存域无恙+CPU 域异常可同真），不触发。词面误报由「同域+全称无恙词表」
+	// 双重收窄，rare 路径成本=一次合议调用，fail-open 不变。
+	if hasBenignConflict(valid) {
+		return "benign_conflict", true
+	}
+	if hasRec {
+		return "actionable_no_conflict", false
+	}
 	return "no_conflict_signal", false
+}
+
+// hasBenignConflict 同域「处置 vs 明确无恙」矛盾对检测（判据见 judgeReason 内注释）。
+func hasBenignConflict(valid []protocol.Report) bool {
+	for i := range valid {
+		a := &valid[i]
+		if a.Recommendation == nil || a.Recommendation.Action == "" || a.Recommendation.Action == protocol.ActionNone {
+			continue
+		}
+		if a.Domain == "" {
+			continue
+		}
+		for j := range valid {
+			if i == j {
+				continue
+			}
+			b := &valid[j]
+			if b.Domain != a.Domain {
+				continue
+			}
+			if b.Recommendation != nil && b.Recommendation.Action != "" && b.Recommendation.Action != protocol.ActionNone {
+				continue // b 也有执行建议：动作轴已由 action_conflict/semantic_conflict 覆盖
+			}
+			if benignVerdictRe.MatchString(b.Conclusion) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // recStepsKey 建议标的规范化指纹（步集排序拼接）：同型建议的步集全同视为同一标的

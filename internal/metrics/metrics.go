@@ -146,7 +146,7 @@ var (
 
 	verdictTriggerTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_verdict_trigger_total",
-		Help: "合议触发门分布（action_conflict/confidence_split/low_confidence/no_conflict_signal/single_source；批次一百二十八）",
+		Help: "合议触发门分布（action_conflict/confidence_split/low_confidence/semantic_conflict/benign_conflict/no_conflict_signal/actionable_no_conflict/single_source；批次一百二十八/一百二十九/一百三十）",
 	}, []string{"trigger"})
 )
 

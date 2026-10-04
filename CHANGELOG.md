@@ -3,6 +3,45 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百三十三 · checkpoint 恢复面补救：实例心跳租约+恢复冲突显式分类
+
+### Added
+- **实例心跳租约（对标 CubePlex touch_run_heartbeat）**：新表 `bq_instance_heartbeat`，
+  每副本后台 15s 一拍 upsert（启动即拍，重建租约快）。`RecoverInterrupted` 判定分两路：
+  owner=本副本/空仍走事件静默（hostname 稳定的副本重启后由自己收割旧孤儿——重启后
+  心跳新鲜的是新进程，免检只适用于他副本，自副本静默恰是孤儿安全网）；owner=他副本
+  先看租约——心跳新鲜免检（**关键修复：长 LLM 调用/慢工具的事件静默期不再被他副本
+  按 30m 死主阈值误收**）、租约过期（TTL+30s 宽限）不等静默立即回收（by=dead-lease）、
+  无心跳行回落存量事件静默（滚动升级/心跳面读失败降级兼容）。conf `cluster.lease_ttl`
+  （0=缺省 60s，负=关闭心跳面）。
+- **恢复面冲突分类（对标 CubePlex ResumeNoPending/InFlight/StaleState）**：取消/续跑/
+  队列执行面六处冲突点从「一律 409+文案」改为稳定 biz_code（4090=NoPending 无待处置
+  对象/4091=InFlight 他方流程处理中/4092=StaleState 状态翻动重试），HTTP 恒 409；
+  控制台/IM/webhook 消费者按 code 分流不再解析文案。code 为新增值段，前端只匹配
+  401/404，无破坏面。
+
+### Changed
+- 恢复循环死主回收消息区分口径（事件静默 vs 心跳丢失），观测 by 标记补
+  recovery:dead-lease；被中断环节的产出留存语义复核（interruptedStepsNote 注记+
+  artifacts 落表+跨轮历史）——半成品保留的剩余增量（生成中 token 级快照）评估为
+  复杂度/收益不成比例，不排期。
+
+## [Phase④] - 2026-10-05 · 批次一百三十二 · 合议收官：多建议保全+golden 冲突用例
+
+### Changed
+- **Aggregate Phase② 多建议保全（preserveDroppedRecs）**：聚合维持单执行建议载体
+  （协议/审批面/执行链按单建议设计，多建议合并不改载体）——未入聚合的异标执行建议
+  逐份写 Followup+needs_followup 双写（By=建议来源、Why 记被采纳来源可溯源），合议/
+  注入视图/方案环节/终报跟进栏均可见，此前静默丢弃是信息缺口。步集同源（recStepsKey
+  同）=同标的共识不写防噪音。与批次一百二十八选边互补：选边管「终报携带谁的建议」，
+  保全管「落选建议可被谁看见」。
+- **金标准补合议冲突用例 ×3**（cases.tsv，真实 LLM 跑分面）：consensus-cross-domain
+  （多域各给执行建议→action/semantic_conflict 门+选边+保全全链）、consensus-single-
+  strong（单建议直达审批的 actionable_no_conflict 形态基准）、consensus-divergent-
+  signals（信号矛盾诱导低置信+诚实信号校准，期待 low+补采清单而非编造）。
+- **evalgolden -only 定向旗标**：id 子串过滤，补冲突类用例不重烧全量额度；可与断点
+  续跑（BQ_EVAL_OUT 复用）叠加。
+
 ## [Phase④] - 2026-10-05 · 批次一百三十一 · 合议批四：收口四件（铁律补口/注释勘误/口径守门/合议卡展示）
 
 ### Changed

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -16,5 +17,31 @@ func TestLintAssetsSeed(t *testing.T) {
 	}
 	if res.Experts == 0 || res.Skills == 0 || res.Packs == 0 {
 		t.Fatalf("seed 统计异常: %+v", res)
+	}
+}
+
+// TestLintRouteWordFaceSeed seed 词面基线（批次一百一十八 C 项）：① 零跨条目重复——
+// 重复=优先级序隐式 precedence，seed 不许有（新包带入重复在 lint 报 warning 后由词面
+// 评审处置）；② 过广词黑名单只告警不阻断，seed 存量在册风险（「日志」「健康」等）必须
+// 如实出现——断言 lint 通道本身有效，防黑名单被清空后静默失效。
+func TestLintRouteWordFaceSeed(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warns := lintRouteWordFace(reg.Routing())
+	for _, w := range warns {
+		if strings.Contains(w, "跨条目重复") || strings.Contains(w, "方案词交叠") {
+			t.Fatalf("seed 词面出现重复/交叠（禁入基线）：%s", w)
+		}
+	}
+	found := false
+	for _, w := range warns {
+		if strings.Contains(w, "裸泛词") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("seed 已知过广词（如「日志」「健康」）应产出裸泛词告警——词面 lint 通道失效")
 	}
 }

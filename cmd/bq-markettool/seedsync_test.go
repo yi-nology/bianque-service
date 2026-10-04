@@ -110,6 +110,14 @@ func TestCmdSeedSyncDryRunNoTouch(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "name: demo") {
 		t.Fatalf("apply 后 seed 缺包内容: %v", err)
 	}
+	// 批次一百二十七回归：apply 后锁必须钉住新包条目（首刷在 apply 前，ADD 项不在盘上）。
+	lockRaw, err := os.ReadFile(filepath.Join(repo, "internal", "agents", "seed", "skills-lock.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lockRaw), "demo/pack.yaml") {
+		t.Fatalf("apply 后 skills-lock 应含新包条目 demo/pack.yaml:\n%s", lockRaw)
+	}
 	// 保留名拒绝。
 	if err := cmdSeedSync([]string{"-hub", hubRoot, "-repo", repo, "-packs", "_shared"}); err == nil {
 		t.Fatal("保留名应拒绝")

@@ -189,8 +189,11 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
 	reg, tbl, metas := out.Reg, out.Table, out.Metas
-	if len(reg.Slugs()) != 25 {
-		t.Fatalf("seed slug 数应为 25（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5] + specialists/k8s-health[2026-09-24 k8s-pack 源归位] + workflow/host-quick-audit[2026-09-30 cc60fed hub 单源批 seed-sync 带入，断言漏更补账]）: %d", len(reg.Slugs()))
+	if len(reg.Slugs()) != 27 {
+		t.Fatalf("seed slug 数应为 27（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5] + specialists/k8s-health[2026-09-24 k8s-pack 源归位] + workflow/host-quick-audit[2026-09-30 cc60fed hub 单源批 seed-sync 带入，断言漏更补账] + imports/starter-analyst 与 workflow/starter-chain 链顶[2026-10-04 批次一百二十七 chain-starter 0.1.1 seed-sync 带入]）: %d", len(reg.Slugs()))
+	}
+	if _, ok := reg.Get("imports/starter-analyst"); !ok {
+		t.Fatal("imports/starter-analyst 未登记（chain-starter seed-sync）")
 	}
 	if _, ok := tbl.BySlug("specialists/k8s-health"); !ok {
 		t.Fatal("specialists/k8s-health 未登记路由（k8s-pack seed 归位）")

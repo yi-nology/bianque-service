@@ -86,6 +86,9 @@ func cmdSeedSync(args []string) error {
 	}
 
 	// skills-lock 无论有无同步都刷新（首次落锁场景：锁文件不存在时「无操作」也要落）。
+	// 批次一百二十七实弹：此处首刷只兜无操作/干跑路径——ADD 项此刻尚未落盘，先刷会把
+	// 新包永远关在锁外（chain-starter 首发 3 条全漏，pack-lint 只对锁内条目验哈希，
+	// 缺失方向不设防＝「seed 与锁漂移静默上车」在此复现）；apply 后必须重刷。
 	if err := writeSkillsLock(seedRoot); err != nil {
 		return fmt.Errorf("skills-lock 写入失败: %w", err)
 	}
@@ -103,6 +106,10 @@ func cmdSeedSync(args []string) error {
 	}
 	if err := applySync(ops); err != nil {
 		return err
+	}
+	// apply 后重刷：ADD/MOD 的文件此刻才在盘上，锁必须钉住新内容。
+	if err := writeSkillsLock(seedRoot); err != nil {
+		return fmt.Errorf("skills-lock 回刷失败: %w", err)
 	}
 	fmt.Printf("\n已应用 %d 项（skills-lock.json 已刷新）。后续：go run ./cmd/pack-lint（内嵌 seed 校验）+ go build（seed 为 go:embed 须重编译）。\n", len(ops))
 	return nil

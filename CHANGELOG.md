@@ -27,6 +27,16 @@
   跨轮对话历史进链中专家的唯一通道（链节点 instruction 为模板固定文本）——摘要视图
   对该字段按 4200 rune 上限全量渲染（TestMultiTurnQueueAndAutoContinue 钉住语义），
   不随 evidence/charts 一起降级。
+- **seed-sync 锁时序修复**（实弹）：writeSkillsLock 原在 applySync 之前执行——新增
+  包（ADD 项）落盘晚于刷锁，锁永远缺新包条目（chain-starter 首发 3 条全漏），而
+  pack-lint 只对锁内条目验哈希、缺失方向不设防，恰构成注释所要防的「seed 与锁漂移
+  静默上车」。改为 apply 后重刷；回归断言进 TestCmdSeedSyncDryRunNoTouch。
+- **链模板变量拼写守门**（TestSeedChainTemplateVariablesKnown）：chainRender 用
+  Replacer 精确匹配，拼错占位符会按字面量进下游 prompt 且无任何层报错——装载级
+  测试校验全部链模板变量 ∈ {input,host,summary,followups}，引擎加变量时同步扩充。
+- **hub 内容增强**（c863add，GitHub main）：chain-starter 0.1.1 链模板点名
+  `{{host}}/{{summary}}/{{followups}}` 并补变量词表头注；seed 快照同步带入
+  （seed slug 计数断言补账 25→27），mock 实例实弹两步链收敛验证。
 
 ## [Phase④] - 2026-10-04 · 批次一百二十六 · 批次一百一十八遗留清账（控制台词条/e2e 全量/端口守卫）
 

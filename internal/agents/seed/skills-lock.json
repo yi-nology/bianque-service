@@ -13,6 +13,18 @@
       "sha256": "c7c698a8337b6d83f16259e7a1787f66058671d78662fc3295812d264c7e4a91",
       "size": 2867
     },
+    "chain-starter/pack.yaml": {
+      "sha256": "4198078d8fe7e4963c8a00bad7ee26fca8807c43dbe2227382ded2b8bda76e6e",
+      "size": 327
+    },
+    "chain-starter/skills/starter-method/SKILL.md": {
+      "sha256": "34a6d97d8f490b028154dd5875e503c925416d65b2282d03ac2144df53228ec4",
+      "size": 1085
+    },
+    "chain-starter/starter-analyst/agent.yaml": {
+      "sha256": "9189111fc8be7e115d7893a9abd572b1894fde4373e2017e50ddb909d30dd5f1",
+      "size": 436
+    },
     "os-basics/io-analysis/agent.yaml": {
       "sha256": "06d074092dc567fe61c0deeea5446ac5963eebedff452e75ccdfc1aabe55b1f3",
       "size": 539

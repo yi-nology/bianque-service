@@ -50,6 +50,17 @@
 - e2e ar-big.json 生成行 `python3 -c` 内嵌 shell 语法的陈年旧疤（测试此前靠空文件
   碰巧 400 通过）。
 
+## [Phase④] - 2026-10-04 · 批次一百二十二 · 假 embedding 语义层关闸（实弹 23 红归因）
+
+### Fixed
+- **config-local 显式 `enabled:false` 关停语义路由层**（409315d）：config-local 的
+  rag.embedding 残留 Milvus 调试期假服务（127.0.0.1:18999 常量向量），批次一百一十八
+  语义层「配置齐即激活」对着假向量接管 golden 路由（demo集群→host-quick-audit、
+  负载→rootcause 等 23 断言红）。修复后全量 e2e 8945：PASS=840 FAIL=0（历史最高，
+  A1/直达×3/P4 路由/A36/A47 全转绿）；生产 215 无 rag.embedding 配置=语义层事实旁路。
+- 治理沉淀：AGENTS.md 新增「配置齐即激活须显性化」硬纪律 + rag.embedding 双主人
+  （RAG 索引/意图语义）schema 注释互指。
+
 ## [Phase④] - 2026-10-04 · 批次一百二十一 · 质量收敛（设计模式/深度优化/lint 清账/装载骨架）
 
 ### Changed
@@ -103,6 +114,37 @@
 ### Notes
 - 知识库团队分片挂账跨仓：rag 在 agentkit（归属边界=运行时泛型），团队过滤需泛型
   Filter 穿会话上下文 + Milvus 标量字段迁移，属独立跨仓批次（设计要点已记）。
+
+## [Phase④] - 2026-10-04 · 批次一百一十八 · 意图路由对标行业八项（A–H 全量落地）
+
+### Added
+- **embedding 语义路由层**（A）：条目路由描述向量化预计算（SetSemanticFace 复用
+  rag.embedding 配置），classifyTail 头插语义层——cosine 过线即路由（layer=semantic
+  全量留痕），同义改写不再依赖手补词表，命中省一次 LLM 分类调用；插拔闸门判定时点
+  过滤、未装配/失败一律静默旁路，确定性链路照常兜底（零配置行为逐字节不变，测试
+  门禁）；观测面 bianque_intent_semantic_total。
+- **路由 golden 回归集+门禁**（B）：testdata/golden_routing.yaml 19 条事故用例 +
+  TestGoldenRouting 门禁 + `cmd/bq-routecheck` CLI（-dir experts 检运行时副本；
+  -semantic 校准模式=批量向量化+top-1 报告+阈值扫描，建议=负类零误接管档-0.05）。
+- **pack-lint 路由词面卫生**（C）：lintRouteWordFace（warning 级）跨条目词重复/交叠 +
+  拉丁 rune<4 + 中文过广词黑名单（P0 豁免）；seed 基线=零重复+8 条在册告警。
+- **追问轮编排器选路面**（F，对标 2026 行业 handoff/supervisor）：多轮追问改主 LLM 以
+  tool call 在专家+链目录（chain:<tail>）+concept+stay 候选上选路（desc 与路由表同源），
+  粘性会话追加 stay（保持当前绑定，转派才是显式动作）；llmTried 防双 LLM 调用；构建/
+  分类失败/低置信落回确定性路径——首轮、机器入口、确定性部署零变化。
+- **意图路由 GenAI span + 成本档位注记**（G/H）。
+
+### Changed
+- **消歧挂起态 JSON 结构化**（E）：四态状态机显式化（disambig|term|done|target），
+  ParsePendingState 三代一——新写入恒 JSON、存量前缀行懒解析兼容；列宽 64→256；
+  e2e A47/A48/TG1/TG6 断言同步。
+- **置信门槛配置化**（D）：intent.min_confidence 可配（原 0.6 常量），
+  SetChatModel/SwapPlug/SetMinConfidence 三条热更路径收敛 rebuildLLMFace 单源
+  （concept 伪路由随面重建补齐——收敛时漏加会静默丢概念出口）。
+- **显式域词优先补齐词表尾段**（真缺陷顺手修，2026-09-21 审计拍板落地）：
+  「k8s集群诊断:检查节点健康」不再被 patrol P1 泛词「健康」劫持；补齐时堵出两个语义
+  缺口——否定守门（「没有内存泄漏」不算显式点名）+ 故障链统筹位（同句含链词时链先
+  接管）。
 
 ## [Phase④] - 2026-10-03 · 批次一百一十七 · OIDC groups→team 同步 + 工单源控制台页（团队化收官）
 

@@ -19,6 +19,7 @@ const LAYER_NAMES: Record<string, string> = {
   hard: '硬规则',
   disambig: '消歧',
   p0: 'P0 红线',
+  semantic: '语义向量',
   llm: 'LLM 语义面',
   keyword: '关键词',
   fallback: 'P6 兜底',
@@ -27,6 +28,7 @@ const LAYER_NAMES: Record<string, string> = {
   clarify: '澄清衔接',
   plug: '插拔闸门',
   pinned: '粘性直派',
+  mode: '模式判定',
 };
 
 // 路由依据人话化（与后端 IntentRoute.Source 词表同源：keyword|keyword-hard|disambig|fallback|llm|clarify|pinned）。
@@ -34,10 +36,13 @@ const SOURCE_PLAIN: Record<string, string> = {
   keyword: '依据症状关键词',
   'keyword-hard': '依据症状关键词',
   llm: '依据语义理解',
+  semantic: '依据语义向量匹配',
   disambig: '经追问确认',
   clarify: '经追问确认',
   pinned: '指定专家处理',
   fallback: '未明确匹配，按通用流程处理',
+  mode: '对话模式判定',
+  entry: '健康检查入口',
 };
 
 // 槽位名中文化（与后端 slots.go 同源）。
@@ -54,6 +59,7 @@ const SLOT_SOURCES: Record<string, string> = {
   llm: 'LLM',
   disambig: '消歧',
   clarify: '澄清',
+  rule: '规则',
 };
 
 function TraceRow(props: { node: RouteTraceNode; prevLayer?: string; last: boolean }) {

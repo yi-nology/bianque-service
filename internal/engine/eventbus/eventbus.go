@@ -73,6 +73,11 @@ const (
 	// =完成数/总数——控制台会话页右上角进度浮层数据源；经 s.pub 落库，回放自水合。
 	EventTodoUpdated = "todo_updated"
 
+	// 记忆召回事件（批次一百三十五，「诊断大脑」观测台一期缺口补齐）：分层记忆召回
+	// 装配非空时由 runner OnMemoryRecall 回调发布，payload.chars=召回块字符数、
+	// preview=首 240 字——此前召回只有 DB Hits 滞后计数无事件，脑图海马区活跃度数据源。
+	EventMemoryRecalled = "memory_recalled"
+
 	// 排队输入生命周期事件（真队列化 P1-1/P1-2/P2-3）：abandoned=失败/预算禁续等收尾
 	// 未消费的明示留痕；removed=队列管理面单条移除（气泡「已移除」判定依据）。
 	EventQueueAbandoned = "queue_abandoned"

@@ -52,6 +52,7 @@ export const EVENT_TYPES = [
   'tool_call',
   'tool_result',
   'todo_updated', // 任务清单变更（执行进程浮层数据源）：todos=完整清单，done/total=完成数/总数
+  'memory_recalled', // 记忆召回留痕（批次一百三十五，诊断大脑海马区数据源）：chars/preview
   'report_delta', // 报告增量流（SSE 真打字机）：seq/total/text，按 seq 归并、终态权威报告覆盖
   'execution_result',
   'execution_error',

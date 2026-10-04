@@ -150,6 +150,9 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	if r.memoryRecall != nil {
 		if block := strings.TrimSpace(r.memoryRecall(req.SessionID, req.Host, req.Cluster)); block != "" {
 			system += "\n\n" + seg.add("memory", memoryRecallHeader+"\n"+block)
+			if req.OnMemoryRecall != nil { // 批次一百三十五：非空召回留痕（观测台海马区）
+				req.OnMemoryRecall(memoryRecallHeader + "\n" + block)
+			}
 		}
 	}
 

@@ -1,8 +1,8 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Button, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { App as AntApp, Button, Drawer, Popconfirm, Tag, Tooltip, Typography } from 'antd';
+import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { ShareButton } from './ShareButton';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
@@ -18,6 +18,7 @@ import { BianquePulse } from '../shared/BianqueMark';
 import { ChainTopologyButton } from '../chains/ChainTopologyButton';
 import { SessionControls } from './SessionControls';
 import { ContextCompositionBar } from './ContextCompositionBar';
+import { BrainView } from './BrainView';
 import { errMsg } from '../../api/client';
 
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
@@ -225,6 +226,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
             </Tooltip>
           )}
           {!readonly && <ChainTopologyButton session={session} />}
+          <BrainButton />
         </div>
         <div className="session-topbar-meta">
           {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
@@ -238,6 +240,30 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
         </div>
       </div>
       <RunbookDrawer open={!!draft} draft={draft} onClose={() => setDraft(null)} />
+    </>
+  );
+}
+
+// 诊断大脑入口（批次一百三十五）：会话级观测台抽屉——9 脑区活跃度+回放 scrubber，
+// 纯前端从事件窗派生（含历史会话回放）。分享只读页同享（只读面无操作项，观测本就只读）。
+function BrainButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Tooltip title="诊断大脑：会话事件的脑区活跃度观测与回放">
+        <Button size="small" icon={<ThunderboltOutlined />} onClick={() => setOpen(true)}>
+          大脑
+        </Button>
+      </Tooltip>
+      <Drawer
+        title="诊断大脑"
+        open={open}
+        onClose={() => setOpen(false)}
+        width="min(920px, 94vw)"
+        destroyOnClose
+      >
+        <BrainView />
+      </Drawer>
     </>
   );
 }

@@ -72,6 +72,17 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 				"agent": slug, "segs": segs,
 			})
 		},
+		// 记忆召回留痕（批次一百三十五，「诊断大脑」海马区数据源）：召回装配非空时
+		// memory_recalled 事件（chars=召回块字符数、preview=首 240 字）。
+		OnMemoryRecall: func(block string) {
+			preview := []rune(block)
+			if len(preview) > 240 {
+				preview = preview[:240]
+			}
+			s.pub(sid, cid, &stepID, eventbus.EventMemoryRecalled, "info", map[string]any{
+				"agent": slug, "chars": len([]rune(block)), "preview": string(preview),
+			})
+		},
 		// 任务清单留痕（执行进程浮层）：todo_plan 替换成功回调 → todo_updated 事件，
 		// 落库可回放——控制台会话页右上角进度浮层据此实时跟随（含打开历史会话重建）。
 		OnTodos: func(todos []runner.Todo) {

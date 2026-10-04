@@ -52,6 +52,10 @@ type RunRequest struct {
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
 	OnContext func(segs map[string]int)
+	// OnMemoryRecall 记忆召回回调（批次一百三十五，「诊断大脑」海马区数据源）：分层
+	// 记忆召回装配非空时回调一次，传召回块原文（含段头）——调度器侧发布 memory_recalled
+	// 事件（chars/preview）。nil=静默（存量行为）。
+	OnMemoryRecall func(block string)
 	// OnTodos 任务清单变更回调（执行进程浮层数据源）：todo_plan 全量替换成功后回调，
 	// 传替换后的完整清单。nil=静默（存量行为）。发布走调度器 s.pub（落库+SSE 同一出口）。
 	OnTodos func(todos []Todo)

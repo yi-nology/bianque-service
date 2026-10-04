@@ -1,0 +1,92 @@
+# 路由 golden 回归集（批次一百一十八 B 项）：历史实弹事故的「输入→期望路由」固化门禁。
+# 词面/路由 YAML/pack 任何变更后必过（go test ./internal/engine/scheduler -run Golden；
+# 或 go run ./cmd/bq-routecheck -dir experts 针对运行时目录补检）。新增事故 = 补一条带
+# 出处 comment 的 case，勿改断言语义；期望值编码的是「事故复盘后的正确行为」，不是当下
+# 行为快照——两者冲突时先修路由再收期望。
+cases:
+  # ── 概念题守卫（2026-09-24 实弹：亲和补挂产出的裸词 Kubernetes 曾在 P6 劫持概念问句）──
+  - name: 概念题不被裸泛词劫持
+    input: 什么是Kubernetes
+    want_target: self
+    comment: 2026-09-24 概念题守卫；构式+尾部排除词双闸
+  - name: 概念题·LVM
+    input: 什么是 LVM
+    want_target: self
+  - name: 概念题·介绍构式
+    input: 介绍一下 BGP
+    want_target: self
+
+  # ── 显式域词优先（2026-09-21 k8s 106 审计：泛词「健康」P1 曾劫持显式词「k8s集群诊断」
+  #    P2——批次一百一十八补齐词表尾段的一致性，消歧短路/LLM 仲裁已有同语义）──
+  - name: 显式领域词不被泛词劫持
+    input: k8s集群诊断:检查节点健康
+    want_target: specialists/k8s-health
+    comment: 消歧让位+词表尾段显式优先（rune≥4 复合短语）
+
+  # ── 硬规则（处置/执行意图确定性命中，不咨询 LLM）──
+  - name: kill 词边界命中硬规则
+    input: 帮我 kill 掉占用内存最高的进程
+    want_target: workflow/fault-diagnosis
+    want_plan: true
+    want_source: keyword-hard
+  - name: 执行意图进故障链方案环节
+    input: 执行数据库迁移脚本
+    want_target: workflow/fault-diagnosis
+    want_plan: true
+    want_source: keyword-hard
+  - name: 否定守门·不要执行
+    input: 不要执行这个操作
+    want_not: [workflow/fault-diagnosis]
+    comment: 「不要执行」不触发执行链（硬规则否定前置守门）
+  - name: 词边界防误伤·skill 不是 kill
+    input: skill 分享
+    want_not: [workflow/fault-diagnosis]
+
+  # ── 词表 vs LLM 分歧的经典案（2026-09-10 实弹：负载曲线被 LLM 判进巡检兜底）──
+  - name: 负载曲线归 ask-ops
+    input: 负载曲线持续走高
+    want_target: platform/ask-ops
+    comment: 词表 P6「负载」症状兜底；LLM 面分歧时高优词表仲裁翻案的同源依据
+
+  # ── 方案意图跨层携带（want_plan 是跨层槽位，不被路由目标吞掉）──
+  - name: 磁盘满+方案意图
+    input: 磁盘满了，给个修复方案
+    want_target: specialists/io-analysis
+    want_plan: true
+  - name: 故障+处置动词
+    input: nginx 挂了，帮我重启一下
+    want_target: workflow/fault-diagnosis
+    want_plan: true
+
+  # ── 消歧与 P0 红线 ──
+  - name: 裸「检查」走消歧兜底
+    input: 检查
+    want_target: workflow/system-patrol
+    comment: 泛动词无上下文→消歧兜底分支归巡检（disambiguation.yaml 既定缺省，
+      非 clarify——有歧义分支的词才反问）
+  - name: 安全审计词P0守门
+    input: 安全审计
+    want_target: specialists/security-assistant
+  - name: SSH 爆破风险P0
+    input: 查下这台机器的 ssh 暴力破解风险
+    want_target: specialists/security-assistant
+
+  # ── 域词直派 ──
+  - name: 巡检词归巡检流
+    input: 巡检一下生产环境
+    want_target: workflow/system-patrol
+  - name: 归因问句不构成概念题
+    input: 内存占用过高是什么原因
+    want_target: workflow/rootcause-analysis
+    comment: 尾部排除词「原因」拦住概念题构式误判——问的是原因不是定义
+  - name: 网络域症状兜底
+    input: 帮我看下网络延迟
+    want_target: specialists/network-analysis
+  - name: IO 域症状兜底
+    input: 磁盘io等待高
+    want_target: specialists/io-analysis
+  - name: 本机错误日志归日志域
+    input: 捞一下 pod 错误日志
+    want_target: workflow/log-analysis
+    comment: 无集群语境的本机日志域；集群会话由 Cluster 粘性保 k8s-health——
+      空格变体「pod 错误日志」等改写由语义层（intent.semantic）覆盖，词面不追

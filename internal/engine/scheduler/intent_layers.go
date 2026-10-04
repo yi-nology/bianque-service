@@ -240,6 +240,22 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 		note("llm", "LLM 语义面", "未配置（确定性模式）")
 	}
 
+	// 显式域词优先（批次一百一十八，golden 回归集抓出的存量缺陷）：输入完整命中 rune≥4
+	// 复合短语时，短语属主条目直接胜出——泛词（如 patrol 的 P1「健康」）不得劫持显式
+	// 领域词（「k8s集群诊断:检查节点健康」曾落容器自检冒充集群）。与消歧短路、closeLLMWin
+	// 域词短路一致性三处同语义（显式点名优先于优先级，2026-09-21 k8s 106 审计拍板）。
+	// P0 不在此列：红线守门在先，能到这里说明其词未命中。
+	if slug, kw, explicit := longestDomainKeyword(r.table.Entries(), lower, en); explicit {
+		if e, ok := r.table.BySlug(slug); ok {
+			winT("keyword", "「"+kw+"」→ "+e.Slug, e.Slug,
+				"显式领域词（rune≥4）优先于泛词命中"+planSuffix(kwSlots))
+			return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
+				Slots:  kwSlots,
+				Reason: "显式领域词命中「" + kw + "」（" + e.RoutePriority + "，泛词让位）",
+				Source: "keyword", Trace: *trace}
+		}
+	}
+
 	// ③ 优先级路由 P1→P6（P0 已守门）：与既有语义一致，先全表扫 route_keywords
 	// 再全表扫 want_plan_keywords（词序不变，避免行为漂移；want_plan 命中即带方案意图）。
 	// route 词命中时同步补带 want_plan 槽位（见 firstWantPlanHit）。

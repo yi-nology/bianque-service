@@ -266,6 +266,14 @@ tools:
   **computedHash 校验（批次一百，G11）**：远端 bundle 根带 `skills-lock.json`（hub 侧
   `seed-sync --apply` 生成）时，安装前逐条复核包内文件 sha256——缺失/漂移即拒装
   （防远端篡改/部分提交静默上车）；锁缺失=旧 hub 兼容跳过。
+- **专家级子集安装（2026-10-05）**：`bq-markettool install -url <git> -pack <名>
+  --expert <专家目录名>`（可重复，须与 `--pack` 同用）——按闭包现场合成迷你包
+  （专家目录 + 其技能 + 技能 provides_changes 引用的变更块 + tools server 的包内
+  mcp 契约 + analyzers 单条目；chain.yaml/消歧等包级资产不带），插件名
+  `<包>.<专家>`，走同一插件管线独立升级/卸载/启停。与整包安装**互斥**（同 slug
+  撞车，安装器预检登记面/落盘目录拒绝——已装整包时如只需某专家，用专家级启停
+  或先卸整包）。hub 侧配套校验：专家技能引用跨包=CI 拦、契约缺席 WARN
+  （bianque-hub validator 硬规则 11）。
 - **单源纪律（seed-sync）**：上游仓（bianque-hub）是包内容唯一编辑点，本仓
   `internal/agents/seed/` 只是随二进制分发的新机引导快照——`bq-markettool
   seed-sync -hub <hub仓> --packs os-basics [--apply]` 单向同步（整目录替换防缝合、

@@ -269,7 +269,7 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 	}
 	dec.Action = "clarify"
 	dec.Question = "这次要诊断的目标是什么？（本机 / 远程主机 / K8s 集群或 Pod）"
-	dec.Clarify = targetAskPrefix + "ask|" + orig + "|" + wp
+	dec.Clarify = EncodePending(PendingState{Kind: pendingTarget, Stage: "ask", Orig: orig, Plan: wp})
 	dec.Options = targetAskOptions(creds)
 	dec.Target = TargetSelf
 	dec.Priority = "P5"
@@ -301,7 +301,7 @@ func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decisio
 	case len(creds) > 1:
 		return askTargetCluster(creds, orig, wp)
 	default:
-		return targetStep{ask: true, pending: targetAskPrefix + "ask|" + orig + "|" + wp,
+		return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "ask", Orig: orig, Plan: wp}),
 			question: "K8s 诊断需要先在「配置」页添加 kubeconfig 凭证；或回复 1（本机）/ 2（远程主机）继续",
 			options:  targetAskOptions(creds), note: "K8s 语境但零集群凭证，带指引反问"}
 	}
@@ -498,7 +498,7 @@ func (s *Scheduler) askTargetHost(ctx context.Context, db *gorm.DB, orig, wp str
 			opts = append(opts, ClarifyOption{Label: h})
 		}
 	}
-	return targetStep{ask: true, pending: targetAskPrefix + "host|" + orig + "|" + wp,
+	return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "host", Orig: orig, Plan: wp}),
 		question: "要连接哪台主机？直接回复主机名或 IP" + hint,
 		options:  opts, note: "目标=远程主机，待主机标识"}
 }
@@ -509,7 +509,7 @@ func askTargetCluster(creds []string, orig, wp string) targetStep {
 	for _, c := range creds {
 		opts = append(opts, ClarifyOption{Label: c})
 	}
-	return targetStep{ask: true, pending: targetAskPrefix + "cluster|" + orig + "|" + wp,
+	return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "cluster", Orig: orig, Plan: wp}),
 		question: "要诊断哪个集群？回复序号或集群名",
 		options:  opts, note: "目标=K8s 集群，待选集群"}
 }

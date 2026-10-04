@@ -244,8 +244,11 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 	// 复合短语时，短语属主条目直接胜出——泛词（如 patrol 的 P1「健康」）不得劫持显式
 	// 领域词（「k8s集群诊断:检查节点健康」曾落容器自检冒充集群）。与消歧短路、closeLLMWin
 	// 域词短路一致性三处同语义（显式点名优先于优先级，2026-09-21 k8s 106 审计拍板）。
-	// P0 不在此列：红线守门在先，能到这里说明其词未命中。
-	if slug, kw, explicit := longestDomainKeyword(r.table.Entries(), lower, en); explicit {
+	// 三重守门：① 短语须过否定守门（「没有内存泄漏，就是告警多」的被否定短语不是显式
+	// 点名）；② 故障链统筹位例外（faultChainSupremacy——同句含链词时链先接管，域专家由
+	// 链内环节承载）；③ P0 不在此列——红线守门在先，能到这里说明其词未命中。
+	if slug, kw, explicit := longestDomainKeyword(r.table.Entries(), lower, en); explicit &&
+		agents.KeywordHit(lower, kw) && !r.faultChainSupremacy(lower, en, slug) {
 		if e, ok := r.table.BySlug(slug); ok {
 			winT("keyword", "「"+kw+"」→ "+e.Slug, e.Slug,
 				"显式领域词（rune≥4）优先于泛词命中"+planSuffix(kwSlots))
@@ -391,6 +394,26 @@ func conceptQuestion(lower string) bool {
 		}
 	}
 	return true
+}
+
+// faultChainSupremacy 故障链统筹位（显式域词优先的例外，批次一百一十八）：故障链是
+// 事件统筹入口（采集→分析→方案→审批），同句同时出现显式域词与链泛词（告警/挂了/宕机…）
+// 时链先接管——域专家诉求由链内环节承载（「内存泄漏没清干净，系统一直告警」归故障链，
+// 不是钻进内存域）。仅当显式词属主不是链本身时生效（链自己的显式短语走属主胜出）。
+func (r *IntentRouter) faultChainSupremacy(lower string, en func(string) bool, explicitSlug string) bool {
+	if explicitSlug == TargetFault {
+		return false
+	}
+	e, ok := r.table.BySlug(TargetFault)
+	if !ok || (en != nil && !en(TargetFault)) {
+		return false
+	}
+	for _, kw := range e.RouteKeywords {
+		if agents.KeywordHit(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasExplicitRouteWord 输入命中任一已启用条目的 route_keywords（P0 红线词在更早层已接管，

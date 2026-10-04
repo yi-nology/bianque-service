@@ -19,9 +19,10 @@ type Session struct {
 	// 启动迁移读取（repo.MigratePendingInputLegacy）与 fork 在途承接的兼容读，新写入路径
 	// 一律走队列准入；列本身待存量数据迁移完成后的清理批再撤。
 	PendingInput string `gorm:"type:text" json:"pending_input,omitempty"` // 待编排输入（dispatcher 认领后消费）
-	// PendingClarify 消歧澄清挂起态：上一轮路由反问的消歧关键词（如「审计」）。下一轮输入
-	// 先按该关键词的消歧规则做确定性分支匹配（澄清衔接），命中即直派、不赌语义面；空 = 无挂起。
-	PendingClarify string `gorm:"size:64" json:"pending_clarify,omitempty"`
+	// PendingClarify 消歧澄清挂起态（批次一百一十八 E 项结构化）：pendingState 的 JSON
+	// （k=disambig|term|done|target 四态 + 词条/阶段/原路由/方案位）。存量前缀协议字符串
+	// （@term:/@done:/@target:/裸关键词）读路径懒解析兼容，新写入恒 JSON。空 = 无挂起。
+	PendingClarify string `gorm:"size:256" json:"pending_clarify,omitempty"`
 	// PinnedExpert 粘性锚点（专家粘性会话）：非空时后续轮次先走粘性直派路径
 	//（硬规则→P0→粘性判定→出域才全量路由，spec 2026-09-13-expert-pinned-session §2）。
 	// 空=未绑定（存量行为）；self/概念类落点不粘。

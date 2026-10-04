@@ -118,20 +118,19 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 	return flowInput, dec
 }
 
-// resolveClarifyPending 澄清挂起态状态机（routeInput 拆出）：@term: 标准化反问衔接 /
-// @done: 抑制态生命周期 / @target: 目标反问衔接 / 裸关键词消歧衔接四态，无挂起走正常
-// 分类。返回本轮决策与写回挂起值（pending）、抑制词条（suppress——供 maybeTermClarify
-// 判持续抑制）。
+// resolveClarifyPending 澄清挂起态状态机（routeInput 拆出；批次一百一十八 E 项结构化）：
+// pendingState 四态（term/done/target/disambig，pending.go 统一解析三代格式）分派，
+// 无挂起走正常分类。返回本轮决策与写回挂起值（pending）、抑制词条（suppress——供
+// maybeTermClarify 判持续抑制）。
 func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess *model.Session,
 	input, history string) (dec Decision, pending, suppress string) {
-	pending = strings.TrimSpace(sess.PendingClarify)
-	switch {
-	case strings.HasPrefix(pending, termAskPrefix):
-		word, origTarget, wantPlan := parseTermAsk(strings.TrimPrefix(pending, termAskPrefix))
+	ps := ParsePendingState(sess.PendingClarify)
+	switch ps.Kind {
+	case pendingTerm:
 		dec = s.classifyFor(ctx, sess, input, history)
 		var entry *agents.TermEntry
 		if reg := s.d().Reg; reg != nil {
-			entry, _ = termEntryByWord(reg.Routing(), word)
+			entry, _ = termEntryByWord(reg.Routing(), ps.Word)
 		}
 		if entry != nil {
 			if refined, _, matched := resolveTermAnswer(entry, input); matched {
@@ -142,11 +141,11 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 				// 有效路由（「内存泄漏了，帮我检查」→ 巡检/内存域）时不被挂起态劫持，
 				// 只保留槽位回填。
 				if dec.Target == TargetSelf || dec.Target == "" {
-					s.restoreTermDecisionPoint(&dec, origTarget, wantPlan)
+					s.restoreTermDecisionPoint(&dec, ps.Orig, ps.Plan)
 				} else {
 					demoteClarifyWinners(&dec)
 				}
-				pending = termDonePrefix + word // 抑制标记：同词条命中期间不二次反问
+				pending = EncodePending(PendingState{Kind: pendingDone, Word: ps.Word}) // 抑制标记：同词条命中期间不二次反问
 				metrics.ObserveIntentClarify("term_resolved")
 			} else {
 				pending = "" // 换话题：清挂起走正常分类（dec 已算）
@@ -154,8 +153,8 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 		} else {
 			pending = "" // 词表已变更：放弃衔接
 		}
-	case strings.HasPrefix(pending, termDonePrefix):
-		suppress = strings.TrimPrefix(pending, termDonePrefix)
+	case pendingDone:
+		suppress = ps.Word
 		dec = s.classifyFor(ctx, sess, input, history)
 		// 抑制态生命周期：输入仍命中被抑制词条 → 持续抑制（一次性清空会让隔轮
 		// 追问陷入奇偶循环）；不再命中（换话题/表述已具体）→ 解除，恢复正常反问资格。
@@ -163,31 +162,30 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 		// 「磁盘空间不足，负载也高」首命中磁盘会提前解除负载的抑制，隔轮二次反问。
 		pending = ""
 		if routerkit.KeywordHit(strings.ToLower(input), suppress) {
-			pending = termDonePrefix + suppress
+			pending = EncodePending(PendingState{Kind: pendingDone, Word: suppress})
 		}
-	case strings.HasPrefix(pending, targetAskPrefix):
+	case pendingTarget:
 		// 目标反问衔接（意图驱动创建，target.go）：回答按状态机消解；消解后先按回答
 		// 重新分类（回答可能自带完整诉求与路由词），分类无真实路由时由挂起态恢复原
 		// 决策点——裸回答（「本机」「第一个」）分类不出路由词。集群消解后 PinnedExpert
 		// 已补粘，classifyFor 的 Cluster!="" 粘性分支自然接管后续轮次。答非所问=
 		// 换话题：清挂起与待确认位，回落创建缺省（本机），不与用户拉扯。
-		state, orig, wp := parseTargetAsk(strings.TrimPrefix(pending, targetAskPrefix))
-		step := s.resolveTargetStep(ctx, db, sess, state, input, strings.ToLower(input), orig, wp)
+		step := s.resolveTargetStep(ctx, db, sess, ps.Stage, input, strings.ToLower(input), ps.Orig, ps.Plan)
 		switch {
 		case step.resolved:
 			dec = s.classifyFor(ctx, sess, input, history)
-			if (dec.Target == TargetSelf || dec.Target == "") && orig != "" && orig != TargetSelf && s.d().Plug.Enabled(orig) {
+			if (dec.Target == TargetSelf || dec.Target == "") && ps.Orig != "" && ps.Orig != TargetSelf && s.d().Plug.Enabled(ps.Orig) {
 				demoteClarifyWinners(&dec)
-				dec.Target = orig
+				dec.Target = ps.Orig
 				dec.Priority = "P1"
 				dec.Source = "clarify"
-				dec.Reason = "目标反问已消解（" + step.note + "），恢复原路由 " + orig
-				dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标确认 → 恢复 " + orig,
+				dec.Reason = "目标反问已消解（" + step.note + "），恢复原路由 " + ps.Orig
+				dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标确认 → 恢复 " + ps.Orig,
 					Hit: true, Winner: true, Detail: "被反问中断的原决策点由挂起态恢复，本轮回答仅确认目标"})
 			} else {
 				demoteClarifyWinners(&dec)
 			}
-			if wp == "1" {
+			if ps.Plan == "1" {
 				dec.WantPlan = true
 			}
 			pending = ""
@@ -204,8 +202,8 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 			sess.TargetPending = false
 			dec = s.classifyFor(ctx, sess, input, history)
 		}
-	case pending != "":
-		if slug, prio, ok := s.d().Intent.ResolveClarify(pending, input); ok {
+	case pendingDisambig:
+		if slug, prio, ok := s.d().Intent.ResolveClarify(ps.Word, input); ok {
 			metrics.ObserveIntentClarify("resolved")
 			// 插拔兜底闸（spec §4）：clarify 衔接绕过 Classify 决策链，挂起期间专家被禁
 			// 时不得直派——转引导话术，插拔语义对旁路同样成立。
@@ -218,9 +216,9 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 				}
 			} else {
 				dec = Decision{Priority: prio, Target: slug, Source: "clarify",
-					Reason: "澄清回答命中消歧「" + pending + "」分支，确定性衔接",
+					Reason: "澄清回答命中消歧「" + ps.Word + "」分支，确定性衔接",
 					Trace: []TraceNode{{Layer: "clarify", Label: "澄清回答 → " + slug, Hit: true, Winner: true,
-						Detail: "上一轮消歧「" + pending + "」反问的回答，按分支词表确定性匹配"}},
+						Detail: "上一轮消歧「" + ps.Word + "」反问的回答，按分支词表确定性匹配"}},
 				}
 			}
 		} else {

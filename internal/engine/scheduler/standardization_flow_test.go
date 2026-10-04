@@ -3,6 +3,8 @@ package scheduler_test
 import (
 	"context"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"sync"
 	"testing"
 	"time"
@@ -47,7 +49,8 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 挂起态携带被中断的原决策点（word|origTarget|wantPlan）——消解轮据此恢复故障链。
-	if !strings.HasPrefix(after1.PendingClarify, "@term:负载|workflow/fault-diagnosis|") {
+	ps1 := scheduler.ParsePendingState(after1.PendingClarify)
+	if ps1.Kind != "term" || ps1.Word != "负载" || ps1.Orig != "workflow/fault-diagnosis" {
 		t.Fatalf("应挂起标准化反问标记（含原决策点）, got %q", after1.PendingClarify)
 	}
 	p := lastIntentEvent(t, f.db, sess.SessionID)
@@ -71,7 +74,7 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after2).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after2.PendingClarify != "@done:负载" {
+	if ps2 := scheduler.ParsePendingState(after2.PendingClarify); ps2.Kind != "done" || ps2.Word != "负载" {
 		t.Fatalf("消解后应转 @done 抑制标记, got %q", after2.PendingClarify)
 	}
 	p = lastIntentEvent(t, f.db, sess.SessionID)
@@ -98,7 +101,7 @@ func TestTermClarifyRoundTrip(t *testing.T) {
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after3).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after3.PendingClarify != "@done:负载" {
+	if ps3 := scheduler.ParsePendingState(after3.PendingClarify); ps3.Kind != "done" || ps3.Word != "负载" {
 		t.Fatalf("同词命中期间抑制应持续, pending=%q", after3.PendingClarify)
 	}
 	// 解除轮：输入不再命中被抑制词条（换话题）→ 挂起清空，恢复正常反问资格。
@@ -142,7 +145,7 @@ func TestTermClarifyFallbackEscape(t *testing.T) {
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after.PendingClarify != "@done:负载" {
+	if ps4 := scheduler.ParsePendingState(after.PendingClarify); ps4.Kind != "done" || ps4.Word != "负载" {
 		t.Fatalf("逃生选项应转 @done, got %q", after.PendingClarify)
 	}
 	p := lastIntentEvent(t, f.db, sess.SessionID)

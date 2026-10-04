@@ -196,7 +196,8 @@ func TestMaybeTermClarifyGate(t *testing.T) {
 	if !s.maybeTermClarify(dec, "", "") {
 		t.Fatal("故障链+vague 应触发反问")
 	}
-	if dec.Action != "clarify" || dec.Clarify != "@term:负载|workflow/fault-diagnosis|0" || dec.Target != TargetSelf || len(dec.Options) != 4 {
+	ps := ParsePendingState(dec.Clarify)
+	if dec.Action != "clarify" || ps.Kind != "term" || ps.Word != "负载" || ps.Orig != "workflow/fault-diagnosis" || ps.Plan != "0" || dec.Target != TargetSelf || len(dec.Options) != 4 {
 		t.Fatalf("反问改写不符: %+v", dec)
 	}
 	if s.maybeTermClarify(mk(), "负载", "") {

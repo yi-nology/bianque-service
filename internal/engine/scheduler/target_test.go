@@ -92,13 +92,14 @@ func TestTargetK8sFlow(t *testing.T) {
 	s := &Scheduler{}
 	// 零凭证：ask 且挂起维持 ask 态（不逃逸），话术带配置指引。
 	step := s.targetK8sFlow(ctx, db, nil, sess, nil, "workflow/fault-diagnosis", "0")
-	if !step.ask || step.resolved || !strings.HasPrefix(step.pending, targetAskPrefix+"ask|") ||
+	tps := ParsePendingState(step.pending)
+	if !step.ask || step.resolved || tps.Kind != "target" || tps.Stage != "ask" ||
 		!strings.Contains(step.question, "kubeconfig") {
 		t.Fatalf("零凭证应带指引反问: %+v", step)
 	}
 	// 多凭证：推进待选集群态。
 	step = s.targetK8sFlow(ctx, db, nil, sess, []string{"a", "b"}, "workflow/fault-diagnosis", "0")
-	if !step.ask || !strings.HasPrefix(step.pending, targetAskPrefix+"cluster|") {
+	if !step.ask || ParsePendingState(step.pending).Stage != "cluster" {
 		t.Fatalf("多凭证应推进待选集群态: %+v", step)
 	}
 	// 单凭证：直绑消解。
@@ -188,7 +189,7 @@ func TestMaybeTargetClarifyRemoteQualified(t *testing.T) {
 	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "生产服务器磁盘满了", strings.ToLower("生产服务器磁盘满了")) {
 		t.Fatal("远程限定应反问")
 	}
-	if !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
+	if ParsePendingState(dec.Clarify).Stage != "host" {
 		t.Fatalf("应直进待主机名态: %+v", dec)
 	}
 }
@@ -251,7 +252,7 @@ func TestMaybeTargetClarifySlotProbe(t *testing.T) {
 	if !s.maybeTargetClarify(ctx, db, &dec, sess, "帮我执行修复，应用完全起不来了", strings.ToLower("帮我执行修复，应用完全起不来了")) {
 		t.Fatal("探针补槽后应反问")
 	}
-	if !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
+	if ParsePendingState(dec.Clarify).Stage != "host" {
 		t.Fatalf("探针 host 槽应直进待主机名态: %+v", dec)
 	}
 	if st, ok := dec.Slots[SlotTarget]; !ok || st.Value != "host" || st.Source != "llm" {
@@ -271,7 +272,7 @@ func TestMaybeTargetClarifyHostSlot(t *testing.T) {
 	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "生产环境那台机器磁盘告警了", strings.ToLower("生产环境那台机器磁盘告警了")) {
 		t.Fatal("host 槽应反问")
 	}
-	if dec.Action != "clarify" || !strings.HasPrefix(dec.Clarify, targetAskPrefix+"host|") {
+	if dec.Action != "clarify" || ParsePendingState(dec.Clarify).Stage != "host" {
 		t.Fatalf("应直进待主机名态: %+v", dec)
 	}
 }
@@ -337,7 +338,8 @@ func TestMaybeTargetClarify(t *testing.T) {
 		t.Fatal("无信号应反问")
 	}
 	if dec.Action != "clarify" || dec.Target != TargetSelf ||
-		dec.Clarify != "@target:ask|workflow/fault-diagnosis|0" || len(dec.Options) != 3 {
+		ParsePendingState(dec.Clarify).Stage != "ask" ||
+		ParsePendingState(dec.Clarify).Orig != "workflow/fault-diagnosis" || len(dec.Options) != 3 {
 		t.Fatalf("反问改写错误: %+v", dec)
 	}
 
@@ -466,7 +468,8 @@ func TestResolveTargetStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	step = s.resolveTargetStep(ctx, db, sess2, "ask", "2", "2", "workflow/fault-diagnosis", "0")
-	if step.resolved || !step.ask || step.pending != targetAskPrefix+"host|workflow/fault-diagnosis|0" ||
+	askps := ParsePendingState(step.pending)
+	if step.resolved || !step.ask || askps.Kind != "target" || askps.Stage != "host" || askps.Orig != "workflow/fault-diagnosis" ||
 		!strings.Contains(step.question, "主机") {
 		t.Fatalf("序数 2 应推进主机态: %+v", step)
 	}

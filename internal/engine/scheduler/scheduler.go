@@ -367,7 +367,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		}
 		// 目标确认反问（target.go）的检测对象尚未成立——如实报「待确认」，不冒认 localhost。
 		symptom, summary := symptomLine(sess.Host, input), "意图消歧：需澄清后继续"
-		if strings.HasPrefix(dec.Clarify, targetAskPrefix) {
+		if ParsePendingState(dec.Clarify).Kind == pendingTarget {
 			symptom, summary = "检测对象：待确认。"+input, "目标确认：需澄清后继续"
 		}
 		return guidanceReport(symptom, dec.Question, summary), nil

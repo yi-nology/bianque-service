@@ -260,7 +260,7 @@ func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string) bool
 	}
 	dec.Action = "clarify"
 	dec.Question = e.Clarify.Question
-	dec.Clarify = termAskPrefix + e.Word + "|" + orig + "|" + wp
+	dec.Clarify = EncodePending(PendingState{Kind: pendingTerm, Word: e.Word, Orig: orig, Plan: wp})
 	dec.Options = opts
 	dec.Target = TargetSelf
 	dec.Priority = "P5"

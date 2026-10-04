@@ -3,6 +3,28 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-04 · 批次一百二十三 · 测评全量修复（语义层/守卫/卫生件）
+
+### Changed
+- **语义层澄清恢复豁免**（route.go，假 embedding 事件的结构性收口）：挂起态消解后的
+  重选路不再被语义层弱命中劫持——`Source=semantic` 的胜者视同「无真实路由」回落挂起
+  前原决策点（pendingTerm/pendingTarget 两处恢复条件+胜者降级对齐）。语义层重开+校准
+  后此 class 的误劫持不再复发。
+- **golden 扩充 19→26 例**：假 embedding 事件全部 fixture 入册（A1/A13/A20/A25 直达
+  组），语义层重开后此组仍须绿——语义接管不得劫持词面确定性路由。
+- **LLM 档案出站守卫前移**（settings_llm）：Update/Test 的 base_url 过 `netguard.CheckURL`
+  （(true,true)=内网自建网关合法，链路本地/云元数据恒拒）——同 alert 回调/凭证探测纪律。
+- **语义层未校准激活 WARN**（run.go）：min_score 未显式配置时启动告警并给出校准命令。
+- **工程卫生**：golangci 迁移 v2 失效旧键（issues.exclude-rules→linters.exclusions，
+  原 _test.go 豁免实为 inert）+errcheck 惯例豁免登记（Close/flag.Parse/os.Remove/
+  Fprint 四类带论证）+残项 `_ =` 显式化；`.gitignore` 补 bq-routecheck 产物；BATCHES.md
+  批次号领用台账+AGENTS 纪律行（撞号一天五连在案）；e2e ar-big 生成行 python 语法修复。
+- **测试**：EvalsView 组件测试补课（重写批后唯一无保护的前端件）；前端 268/268。
+
+### Fixed
+- e2e ar-big.json 生成行 `python3 -c` 内嵌 shell 语法的陈年旧疤（测试此前靠空文件
+  碰巧 400 通过）。
+
 ## [Phase④] - 2026-10-04 · 批次一百二十一 · 质量收敛（设计模式/深度优化/lint 清账/装载骨架）
 
 ### Changed

@@ -45,21 +45,24 @@ func evalChainWhen(w agents.ChainWhen, input string, last *protocol.Report) bool
 	return false
 }
 
-func chainCmp(op, got string, want any) bool {
-	switch op {
-	case "eq":
-		return got == strings.ToLower(chainString(want))
-	case "ne":
-		return got != strings.ToLower(chainString(want))
-	case "in":
+// chainWhenOps 条件判定算子注册表（此前 chainCmp switch，2026-10-04 收口）：判定域
+// 归 evalChainWhen 按字段分派，算子语义单源本表——新算子加一行即生效。
+var chainWhenOps = map[string]func(got string, want any) bool{
+	"eq": func(got string, want any) bool { return got == strings.ToLower(chainString(want)) },
+	"ne": func(got string, want any) bool { return got != strings.ToLower(chainString(want)) },
+	"in": func(got string, want any) bool {
 		for _, v := range chainStringList(want) {
 			if got == strings.ToLower(v) {
 				return true
 			}
 		}
 		return false
-	}
-	return false
+	},
+}
+
+func chainCmp(op, got string, want any) bool {
+	fn, ok := chainWhenOps[op]
+	return ok && fn(got, want)
 }
 
 func chainString(v any) string {

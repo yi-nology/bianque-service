@@ -3,7 +3,7 @@
 import { App as AntApp, Badge, Button, Card, Collapse, Input, Radio, Space, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
@@ -13,14 +13,10 @@ import { RiskTag } from '../shared/RiskTag';
 import { APPROVAL_STATUS_VIEW } from '../shared/StatusTag';
 import { requestTypePlain } from '../../utils/vocab';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
+import { useNow } from '../../hooks/useNow';
 
 function useCountdown(expiresAt: string, active: boolean): number | null {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active || !expiresAt) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [active, expiresAt]);
+  const now = useNow(active && !!expiresAt);
   if (!expiresAt) return null;
   const remain = (new Date(expiresAt).getTime() - now) / 1000;
   return Number.isFinite(remain) ? Math.max(0, Math.floor(remain)) : null;

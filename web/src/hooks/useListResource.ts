@@ -29,3 +29,30 @@ export function useListResource<T>(apiFn: () => Promise<T[]>, errorFallback: str
   }, []);
   return { rows, loading, refetch };
 }
+
+// useAsyncResource 多响应聚合装载骨架（useListResource 的非列表泛化，2026-10-04）：
+// apiFn 返回任意 T——多端点 Promise.all、角色分支聚合、条件附加拉取都由调用方在闭包
+// 里组装；mount 自动拉取，refetch 供操作后刷新。错误口径与 useListResource 同一
+// （isAuthError 静默 + errMsg 兜底 toast）。数据以单对象持有，消费侧 `data?.x ?? 初值` 解包。
+export function useAsyncResource<T>(apiFn: () => Promise<T>, errorFallback: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(false);
+  const { message } = App.useApp();
+  const latest = useRef({ apiFn, errorFallback, message });
+  latest.current = { apiFn, errorFallback, message };
+  const refetch = () => {
+    setLoading(true);
+    void latest.current
+      .apiFn()
+      .then(setData)
+      .catch((e) => {
+        if (isAuthError(e)) return; // 未登录/过期：登录框已接管
+        latest.current.message.error(errMsg(e, latest.current.errorFallback));
+      })
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => {
+    refetch();
+  }, []);
+  return { data, loading, refetch };
+}

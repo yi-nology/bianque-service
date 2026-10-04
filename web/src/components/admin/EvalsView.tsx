@@ -1,46 +1,17 @@
 // 评测页（admin-only，批次九十七 G5）：案例集导入（TSV 粘贴）→ 跑批 → 运行矩阵
-// （逐案状态/路由/成本）→ 两运行对比。数据面 /api/v1/evals；真实 LLM 额度面（admin）。
+// （逐案状态/路由/成本）→ 两运行对比。数据面 /api/v1/evals（域模块 api/evals.ts）；
+// 真实 LLM 额度面（admin）。装载/轮询走 useListResource/usePolling 单源（2026-10-04
+// 收敛：此前手写 load+setInterval 是全项目孤例，401 不静默会重复轰 toast）。
 import { App as AntApp, Button, Form, Input, Modal, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
-import { BASE, get, post } from '../../api/client';
+import { useState } from 'react';
 import { errMsg } from '../../api/client';
+import { getEvalRun, importEvalSet, listEvalRuns, listEvalSets, startEvalRun } from '../../api/evals';
+import type { EvalRunDetail } from '../../api/evals';
+import { useListResource } from '../../hooks/useListResource';
+import { usePolling } from '../../hooks/usePolling';
+import type { EvalCase, EvalRun, EvalSet } from '../../types/api';
 import { fmtDateTime } from '../../utils/datetime';
-
-interface EvalSet {
-  id: number;
-  name: string;
-  case_count: number;
-  created_by: string;
-  created_at: string;
-}
-
-interface EvalRun {
-  id: number;
-  set_id: number;
-  set_name: string;
-  status: string;
-  total: number;
-  done: number;
-  route_hits: number;
-  note: string;
-  created_at: string;
-  updated_at: string;
-}
-
-interface EvalCase {
-  case_id: string;
-  entry: string;
-  host: string;
-  session_id: string;
-  status: string;
-  route_hit: boolean;
-  prompt_tokens: number;
-  completion_tokens: number;
-  llm_calls: number;
-  cost_usd: number;
-  error: string;
-}
 
 const statusTag = (s: string) => (
   <Tag color={s === 'succeeded' ? 'green' : s === 'running' ? 'blue' : s === 'failed' ? 'red' : 'default'}>{s}</Tag>
@@ -48,49 +19,37 @@ const statusTag = (s: string) => (
 
 export function EvalsView() {
   const { message } = AntApp.useApp();
-  const [sets, setSets] = useState<EvalSet[]>([]);
-  const [runs, setRuns] = useState<EvalRun[]>([]);
-  const [loading, setLoading] = useState(false);
+  const setsRes = useListResource<EvalSet>(listEvalSets, '评测面加载失败');
+  const runsRes = useListResource<EvalRun>(listEvalRuns, '评测面加载失败');
+  const sets = setsRes.rows;
+  const runs = runsRes.rows;
   const [importOpen, setImportOpen] = useState(false);
   const [importForm] = Form.useForm<{ name: string; tsv: string; team_id?: string }>();
-  const [detail, setDetail] = useState<{ run: EvalRun; cases: EvalCase[] } | null>(null);
+  const [detail, setDetail] = useState<EvalRunDetail | null>(null);
   const [cmp, setCmp] = useState<{ a: number; b: number } | null>(null);
   const [cmpBody, setCmpBody] = useState<string>('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [s, r] = await Promise.all([get(`${BASE}/evals/sets`), get(`${BASE}/evals/runs`)]);
-      setSets((s as { items: EvalSet[] }).items ?? []);
-      setRuns((r as { items: EvalRun[] }).items ?? []);
-    } catch (e) {
-      message.error(errMsg(e, '评测面加载失败'));
-    } finally {
-      setLoading(false);
+  // 有运行在跑才轮询（usePolling mount 即拍一拍：此刻 runs 尚空，自然空转）。
+  usePolling(() => {
+    if (runs.some((r) => r.status === 'running')) {
+      setsRes.refetch();
+      runsRes.refetch();
     }
-  }, [message]);
+  }, 3000);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const refreshRunning = useCallback(() => {
-    if (runs.some((r) => r.status === 'running')) void load();
-  }, [runs, load]);
-
-  useEffect(() => {
-    const t = setInterval(refreshRunning, 3000);
-    return () => clearInterval(t);
-  }, [refreshRunning]);
+  const refreshAll = () => {
+    setsRes.refetch();
+    runsRes.refetch();
+  };
 
   const doImport = async () => {
     const v = await importForm.validateFields();
     try {
-      await post(`${BASE}/evals/sets`, { name: v.name.trim(), tsv: v.tsv, team_id: v.team_id || undefined });
+      await importEvalSet({ name: v.name.trim(), tsv: v.tsv, team_id: v.team_id || undefined });
       message.success('案例集已导入');
       setImportOpen(false);
       importForm.resetFields();
-      await load();
+      refreshAll();
     } catch (e) {
       message.error(errMsg(e, '导入失败'));
     }
@@ -98,9 +57,9 @@ export function EvalsView() {
 
   const startRun = async (set: EvalSet) => {
     try {
-      await post(`${BASE}/evals/runs`, { set_id: set.id, note: '' });
+      await startEvalRun(set.id);
       message.success('运行已发起（真实 LLM 额度面，逐案回放）');
-      await load();
+      runsRes.refetch();
     } catch (e) {
       message.error(errMsg(e, '发起失败'));
     }
@@ -108,8 +67,7 @@ export function EvalsView() {
 
   const openDetail = async (run: EvalRun) => {
     try {
-      const d = await get(`${BASE}/evals/runs/${run.id}`);
-      setDetail(d as unknown as { run: EvalRun; cases: EvalCase[] });
+      setDetail(await getEvalRun(run.id));
     } catch (e) {
       message.error(errMsg(e, '详情加载失败'));
     }
@@ -117,20 +75,15 @@ export function EvalsView() {
 
   const compare = async (a: number, b: number) => {
     try {
-      const [da, db_] = await Promise.all([
-        get(`${BASE}/evals/runs/${a}`),
-        get(`${BASE}/evals/runs/${b}`),
-      ]);
-      const A = (da as unknown as { run: EvalRun; cases: EvalCase[] });
-      const B = (db_ as unknown as { run: EvalRun; cases: EvalCase[] });
+      const [da, db_] = await Promise.all([getEvalRun(a), getEvalRun(b)]);
       const sum = (cs: EvalCase[]) => ({
         cost: cs.reduce((s, c) => s + (c.cost_usd || 0), 0).toFixed(4),
         ptok: cs.reduce((s, c) => s + (c.prompt_tokens || 0), 0),
         ctok: cs.reduce((s, c) => s + (c.completion_tokens || 0), 0),
         hits: cs.filter((c) => c.route_hit).length,
       });
-      const sa = sum(A.cases ?? []);
-      const sb = sum(B.cases ?? []);
+      const sa = sum(da.cases ?? []);
+      const sb = sum(db_.cases ?? []);
       setCmp({ a, b });
       setCmpBody(
         `路由命中 ${sa.hits} vs ${sb.hits}｜cost $${sa.cost} vs $${sb.cost}｜tokens ${sa.ptok}+${sa.ctok} vs ${sb.ptok}+${sb.ctok}`,
@@ -188,7 +141,7 @@ export function EvalsView() {
         <Button type="primary" onClick={() => setImportOpen(true)}>
           导入案例集（TSV）
         </Button>
-        <Button onClick={() => void load()}>刷新</Button>
+        <Button onClick={refreshAll}>刷新</Button>
         {cmp && <Tag closable onClose={() => setCmp(null)}>对比基准 #{cmp.a}</Tag>}
         {cmpBody && <Tag color="blue">{cmpBody}</Tag>}
       </Space>
@@ -218,7 +171,7 @@ export function EvalsView() {
       <Table<EvalRun>
         rowKey="id"
         size="small"
-        loading={loading}
+        loading={runsRes.loading}
         dataSource={runs}
         pagination={false}
         columns={runColumns}

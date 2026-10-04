@@ -433,16 +433,53 @@ export interface CredentialDeleteResult {
   staged_servers?: string[];
 }
 
+// AuditItemView 审计行视图（审计页与总览 recent_audit 共用——此前同名定义两份，2026-10-04 收敛）。
 export interface AuditItemView {
   id: number;
   type: string;
   level: string;
-  payload: string; // JSON 字符串（服务端已脱敏）
+  payload: string; // JSON 字符串（服务端已脱敏；总览面直传同一视图）
   created_at: string;
 }
 
 export interface ListAuditResult {
   items: AuditItemView[];
+}
+
+// ── 评测面（批次九十七 G5；admin-only 真实 LLM 额度面，与 idl/eval.thrift 对应）──
+export interface EvalSet {
+  id: number;
+  name: string;
+  case_count: number;
+  created_by: string;
+  created_at: string;
+}
+
+export interface EvalRun {
+  id: number;
+  set_id: number;
+  set_name: string;
+  status: string;
+  total: number;
+  done: number;
+  route_hits: number;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalCase {
+  case_id: string;
+  entry: string;
+  host: string;
+  session_id: string;
+  status: string;
+  route_hit: boolean;
+  prompt_tokens: number;
+  completion_tokens: number;
+  llm_calls: number;
+  cost_usd: number;
+  error: string;
 }
 
 // ── 插件总览（插件化可视化页；与 idl/bianque.thrift 一一对应）──
@@ -574,14 +611,6 @@ export interface OverviewAssetsView {
   credentials: number;
   automations_active: number;
   degraded: string[]; // 聚合失败降级的面（该面计 0）
-}
-
-export interface AuditItemView {
-  id: number;
-  type: string;
-  level: string;
-  payload: string; // JSON 字符串直传
-  created_at: string;
 }
 
 export interface KeyCountView {

@@ -32,7 +32,7 @@ export type VerdictStance = 'adopt' | 'dispute' | 'reject';
 
 // 事件词表运行时清单：SSE 帧带命名 event 字段，EventSource 需按类型注册监听。
 // 与 eventbus.go 词表 + 调度器/执行器附加类型（tool_call/tool_result/execution_*）同源。
-const EVENT_TYPES = [
+export const EVENT_TYPES = [
   'session_created',
   'intent_routed',
   'dispatch_denied',

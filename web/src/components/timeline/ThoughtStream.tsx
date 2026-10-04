@@ -12,23 +12,13 @@ import type { StepView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { buildThoughtStream, streamAgents } from '../../utils/thoughtStream';
 import { useExpertNames } from '../../hooks/useExpertNames';
+import { useNow } from '../../hooks/useNow';
 
 // 用户交互优先（对标 autoCollapseKey/userInteractedRef）：VM 每帧全量重建，交互状态
 // 只能外置——key=事件 id，Map 记用户最后选择；未交互过的卡走默认态（运行开/完成收）。
 const userOpen = new Map<string, boolean>();
 
 const RUNNING_STATUS = new Set(['running', 'created']);
-
-// 运行中的卡需要实时耗时：流内存在运行环节时 1s 一跳（不逐卡起 interval）。
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [active]);
-  return now;
-}
 
 function ThoughtCard({
   it,

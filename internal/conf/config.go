@@ -152,6 +152,8 @@ type Config struct {
 	} `yaml:"rag"`
 
 	// Intent 意图路由面调优（批次一百一十八）：LLM 分类置信度门槛与 embedding 语义路由层。
+	// 成本档位：意图分类模型链独立于诊断链（llm 模型表 intent 前缀，settings 页换装跟随），
+	// 建议配低成本档；语义层启用后大部分请求在 embedding 层收口，LLM 分类调用量随之下降。
 	Intent struct {
 		// MinConfidence LLM 分类置信度门槛（0-1 开区间；0=缺省 0.6）。校准方法：
 		// golden 路由集（internal/engine/scheduler/testdata/golden_routing.yaml）+

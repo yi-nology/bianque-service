@@ -32,7 +32,38 @@ const (
 	attrIter     = "bq.iteration"        // LLM 轮次（属性承载，不开子 span——避免 span churn）
 	attrVerdict  = "bq.identity.verdict" // ok | name_mismatch | checksum_mismatch
 	attrLatency  = "bq.latency_ms"
+
+	// GenAI 语义约定属性（批次一百一十八 G 项，OTel GenAI semconv 命名空间）：意图路由
+	// 面的模型归属与决策落点——后端按 gen_ai.* 聚合各模型的路由调用量/延迟，bq.intent.*
+	// 下钻到具体落点。属性名即检测面契约，改动须同步采集侧。
+	attrGenAIOp    = "gen_ai.operation.name"
+	attrGenAIModel = "gen_ai.request.model"
+	attrGenAISys   = "gen_ai.system"
+	attrIntentTgt  = "bq.intent.target"
+	attrIntentPrio = "bq.intent.priority"
+	attrIntentSrc  = "bq.intent.source"
 )
+
+// intentSpan 意图路由段 span（HandleTask 路由决策段包裹；otel.enable=false 时全局 noop
+// tracer 零开销）。收口补决策落点三属性——路由质量与模型成本在同一 trace 内对账。
+func intentSpan(ctx context.Context, sid, cid, model string) (context.Context, trace.Span) {
+	return tracer.Start(ctx, "intent.route", trace.WithAttributes(
+		attribute.String(attrGenAIOp, "intent_routing"),
+		attribute.String(attrGenAISys, "bianque"),
+		attribute.String(attrGenAIModel, model),
+		attribute.String(attrSession, sid),
+		attribute.String(attrCase, cid),
+	))
+}
+
+func intentSpanEnd(sp trace.Span, dec Decision) {
+	sp.SetAttributes(
+		attribute.String(attrIntentTgt, dec.Target),
+		attribute.String(attrIntentPrio, dec.Priority),
+		attribute.String(attrIntentSrc, dec.Source),
+	)
+	sp.End()
+}
 
 // stepObserve 环节级 span 跟踪器。
 // 并发：toolStart/toolEnd 在 drain 循环顺序调用，violation 来自并行工具 goroutine——全程持锁。

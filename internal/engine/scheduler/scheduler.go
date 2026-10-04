@@ -335,11 +335,14 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 路由决策与留痕（routeInput）：healthcheck 确定性入口 / 澄清与 term 衔接状态机 /
 	// 意图分类 → dec；随路写澄清挂起态、反问改写、粘性锚点回写、路由事件与标准化注入。
 	// quick/deep 模式轮跳过分诊（模式本身就是用户给的分诊答案，直接构造确定性 dec）。
+	// GenAI span 包裹（批次一百一十八 G 项）：gen_ai.* 模型归属 + bq.intent.* 决策落点。
 	var dec Decision
 	if modeDec := s.modeDecision(sess); modeDec.Target != "" {
 		dec = modeDec
 	} else {
-		flowInput, dec = s.routeInput(ctx, db, sess, input, history, flowInput)
+		rctx, rsp := intentSpan(ctx, sess.SessionID, sess.CaseID, s.d().IntentModel)
+		flowInput, dec = s.routeInput(rctx, db, sess, input, history, flowInput)
+		intentSpanEnd(rsp, dec)
 	}
 	final, err := s.dispatchFlow(ctx, db, sess, input, flowInput, dec)
 	if err != nil {

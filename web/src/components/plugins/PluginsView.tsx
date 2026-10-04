@@ -185,6 +185,8 @@ export function PluginsView() {
                         <Tag color={p.source === 'core' ? 'gold' : 'purple'} style={{ marginRight: 0 }}>{p.source}</Tag>
                         {p.disabled && <Tag color="warning" style={{ marginRight: 0 }}>已禁用</Tag>}
                         {!p.dir_present && <Tag color="red" style={{ marginRight: 0 }}>目录漂移</Tag>}
+                        {p.derived_from && <Tag color="geekblue" style={{ marginRight: 0 }}>自 {p.derived_from.pack} v{p.derived_from.version} 派生 · {p.derived_from.expert}</Tag>}
+                        {p.derived_stale && <Tag color="orange" style={{ marginRight: 0 }}>源包已更新，建议重派生</Tag>}
                       </Space>
                       <Space size={4}>
                         <Switch

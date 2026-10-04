@@ -330,3 +330,64 @@ func TestSeedCoreRegistersMarketSource(t *testing.T) {
 		t.Fatalf("boot 播种不得覆盖已有 market 行: %+v", row)
 	}
 }
+
+// 血缘装配（2026-10-05 专家级子集安装批次）：迷你包 provenance.json 的
+// derived_from 进插件视图；源包在位且版本不一致 = derived_stale 提示。
+func TestPluginListDerivedFrom(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	ctx := context.Background()
+	// 迷你包目录（派生形态：provenance.json 带 derived_from）
+	write := func(rel, content string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("os-basics.system-patrol/pack.yaml", "api_version: 1\nname: os-basics.system-patrol\nversion: 1.3.0\n")
+	write("os-basics.system-patrol/provenance.json", `{"base_url":"https://github.com/yi-nology/bianque-hub",`+
+		`"derived_from":{"pack":"os-basics","version":"1.3.0","expert":"system-patrol"}}`)
+	write("os-basics.system-patrol/patrol/agent.yaml", "slug: specialists/system-patrol\nname: Patrol\nkind: stub\n")
+	// 整包对照（无血缘）
+	write("plain/pack.yaml", "api_version: 1\nname: plain\nversion: 2.0.0\n")
+	write("plain/provenance.json", `{"base_url":"https://github.com/yi-nology/bianque-hub"}`)
+
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: "specialists/system-patrol", Name: "Patrol", Layer: "expert", Kind: agents.KindStub},
+	}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.store.Store(&agents.Snapshot{Reg: reg, Metas: []agents.PackMeta{
+		{Name: "os-basics", Source: agents.PackSourceCore, Version: "1.3.2"}, // 源包已前进
+		{Name: "os-basics.system-patrol", Source: agents.PackSourceMarket, Version: "1.3.0"},
+		{Name: "plain", Source: agents.PackSourceMarket, Version: "2.0.0"},
+	}})
+	if err := svc.SeedCore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]PluginAdminView{}
+	for _, r := range rows {
+		byName[r.Name] = r
+	}
+	mini := byName["os-basics.system-patrol"]
+	if mini.Name == "" || mini.DerivedFrom == nil {
+		t.Fatalf("迷你包应带血缘: %+v", mini)
+	}
+	if mini.DerivedFrom.Pack != "os-basics" || mini.DerivedFrom.Version != "1.3.0" || mini.DerivedFrom.Expert != "system-patrol" {
+		t.Fatalf("血缘字段不符: %+v", mini.DerivedFrom)
+	}
+	if mini.DerivedStale == nil || !*mini.DerivedStale {
+		t.Fatalf("源包 1.3.0→1.3.2 应标 stale: %+v", mini.DerivedStale)
+	}
+	plain := byName["plain"]
+	if plain.DerivedFrom != nil || plain.DerivedStale != nil {
+		t.Fatalf("整包不得误标血缘: %+v", plain)
+	}
+}

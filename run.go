@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -581,6 +582,27 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
+	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时
+	// 经 sched.Swap 生效，IntentRouter 不随链变更重建。
+	intent.SetChainCatalog(func() []scheduler.ChainRoute {
+		chains := sched.Deps().Chains
+		if len(chains) == 0 {
+			return nil
+		}
+		out := make([]scheduler.ChainRoute, 0, len(chains))
+		for slug, cd := range chains {
+			desc := cd.RouteDesc
+			if desc == "" {
+				desc = cd.Name + "（诊断链）"
+			}
+			if len(cd.RouteKeywords) > 0 {
+				desc += "\n触发词：" + strings.Join(cd.RouteKeywords, "、")
+			}
+			out = append(out, scheduler.ChainRoute{Slug: slug, Desc: desc, Priority: cd.RoutePriority})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+		return out
+	})
 
 	// 会话产物面（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5）：登记即发布
 	// artifact_registered（时间线产物卡与 SSE 实时刷新同一事件源）。

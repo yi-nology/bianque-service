@@ -110,15 +110,26 @@ type llmFace struct {
 // IntentRouter 意图路由：硬规则 → 消歧（确定性）→ P0 守门 → 语义层（embedding，A 项）
 // → LLM 选路（agentkit router，路由描述同源生成）→ 优先级关键词 → P6 症状兜底。
 // mock/无 LLM 时直接走确定性路径（测试可重放）。语义面未装配时该层静默旁路。
+// 追问轮（history!=""）走 followup 面（F 项）：候选=专家+链+concept（粘性会话再加
+// stay），首轮与确定性部署维持原面。
 // plug 插拔视图（平台化）：nil=全启用；各层命中判定前先过闸，被禁条目 miss 留痕 layer=plug。
 type IntentRouter struct {
-	face       atomic.Pointer[llmFace] // LLM 语义面快照（nil=确定性模式）
-	semFace    atomic.Pointer[semanticFace] // embedding 语义面快照（nil=层旁路，A 项）
-	table      *agents.RoutingTable
-	chatModel  model.BaseChatModel // SwapPlug 重建 LLM 候选面用
-	plug       atomic.Pointer[agents.Plugboard]
-	chainProbe atomic.Value // func(string) bool 链视图成员探针（nil=退回 custom 前缀正则）
-	minConf    atomic.Value // float64 LLM 分类置信度门槛（零值=未设，取 minLLMConfidence 缺省）
+	face         atomic.Pointer[llmFace] // LLM 语义面快照（nil=确定性模式）
+	semFace      atomic.Pointer[semanticFace] // embedding 语义面快照（nil=层旁路，A 项）
+	table        *agents.RoutingTable
+	chatModel    model.BaseChatModel // SwapPlug 重建 LLM 候选面用
+	plug         atomic.Pointer[agents.Plugboard]
+	chainProbe   atomic.Value  // func(string) bool 链视图成员探针（nil=退回 custom 前缀正则）
+	chainCatalog atomic.Value  // func() []ChainRoute 链候选目录（F 项追问轮选路面；nil=无链候选）
+	minConf      atomic.Value  // float64 LLM 分类置信度门槛（零值=未设，取 minLLMConfidence 缺省）
+}
+
+// ChainRoute 追问轮选路的链候选（F 项）：Slug/Desc/Priority 三元组由装配侧从链视图
+// 派生（SetChainCatalog 注入 provider 而非快照——链启停运行时生效，无需重建 IntentRouter）。
+type ChainRoute struct {
+	Slug     string
+	Desc     string
+	Priority string
 }
 
 // minConfidence 当前门槛（未设置=缺省 0.6；conf intent.min_confidence 可配，批次一百一十八）。

@@ -144,9 +144,11 @@ func (r *IntentRouter) classifyP0Layer(lower string, en func(string) bool,
 
 // classifyTail 选路尾段：LLM 语义面 → 优先级 P1→P6 关键词 → P6 兜底 → 降级自答。
 // 全量链与粘性出域两条路径共用；history 只进 LLM 面（词表层必须只匹配本轮输入，
-// 历史里的「执行」「检查」等词会把追问误判成处置/巡检意图）。
+// 历史里的「执行」「检查」等词会把追问误判成处置/巡检意图）。llmTried：粘性分支已试过
+// 追问轮选路面（F 项）时为真——非粘性追问轮在本函数首段补试（含链候选），试过即跳过
+// 基础面（候选是其子集，不烧第二次分类调用）。
 func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
-	en func(string) bool, kwSlots Slots, trace *[]TraceNode, history ...string) Decision {
+	en func(string) bool, kwSlots Slots, trace *[]TraceNode, llmTried bool, history ...string) Decision {
 	note := func(layer, label string, detail string) {
 		*trace = append(*trace, TraceNode{Layer: layer, Label: label, Detail: detail})
 	}
@@ -161,9 +163,18 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 		return d
 	}
 
+	// 追问轮编排器选路（F 项，非粘性路径）：候选=启用专家+链目录+concept，带全量历史。
+	// 失败/低置信落回下方确定性词表层——与粘性路径同一回退语义。
+	if !llmTried && r.chatModel != nil && len(history) > 0 {
+		llmTried = true
+		if d, done := r.classifyFollowupFace(ctx, input, lower, history[0], "", en, kwSlots, trace); done {
+			return d
+		}
+	}
+
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
-	if face := r.face.Load(); face != nil && face.router != nil {
+	if face := r.face.Load(); !llmTried && face != nil && face.router != nil {
 		llmInput := input
 		if len(history) > 0 && strings.TrimSpace(history[0]) != "" {
 			llmInput = strings.TrimSpace(history[0]) + "\n\n【本轮用户输入】\n" + input

@@ -110,6 +110,10 @@ type Config struct {
 		RecoverStall Duration `yaml:"recover_stall"`
 		// RecoverDeadOwner 他副本死主回收阈值（0=缺省 30m）。杀主实测可调短。
 		RecoverDeadOwner Duration `yaml:"recover_dead_owner"`
+		// LeaseTTL 实例心跳租约 TTL（批次一百三十三，0=缺省 60s；负=关闭心跳判定回落
+		// 纯事件静默）。打点间隔 15s——调小须同步评估丢拍余量。心跳存活的他副本名下
+		// running 会话免检（长步骤事件静默不再误收），租约过期名下会话快速回收。
+		LeaseTTL Duration `yaml:"lease_ttl"`
 	} `yaml:"cluster"`
 
 	// Automation 定时自动化（spec 2026-09-11-automation）：调度引擎按 mode 自动选

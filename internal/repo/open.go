@@ -67,6 +67,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.SessionTarget{},
 		&model.SessionCompact{},
 		&model.ChainResume{},
+		&model.InstanceHeartbeat{},
 		&model.Feedback{},
 		&model.SessionTodo{},
 		&model.SessionGrant{},

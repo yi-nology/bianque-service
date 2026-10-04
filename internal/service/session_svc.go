@@ -377,7 +377,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
+			return nil, false, errStaleState("会话状态已变化，请刷新后重试")
 		}
 		// 排队输入随取消作废：真队列逐条结算（P1-1），不残留 admitted 幽灵行
 		//（取消后队列列表/气泡可溯源）。
@@ -406,13 +406,13 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			// 窗口（cluster 下信号未命中）或编排进程已死。此时照样迁移 cancelled 会让
 			// 已批准的方案（可能含高危变更）在被「取消」的会话里照常执行完——拒绝，
 			// 存活副本路径按 running 语义重试，死编排路径由恢复循环收敛。
-			return nil, false, ekiterrors.NewConflictError("审批已决策且会话不在本副本编排，无法取消；请刷新后重试")
+			return nil, false, errInFlight("审批已决策且会话不在本副本编排，无法取消；请刷新后重试")
 		}
 		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionWaitingApproval, model.SessionCancelled); err != nil {
 			return nil, false, err
 		} else if !ok {
 			// 恰逢批准：流程已转 running——信号已发，调用方按 running 语义重试即可。
-			return nil, false, ekiterrors.NewConflictError("会话状态已变化（审批刚被决策），请重试取消")
+			return nil, false, errStaleState("会话状态已变化（审批刚被决策），请重试取消")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	case model.SessionRunning:
@@ -434,11 +434,11 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
+			return nil, false, errStaleState("会话状态已变化，请刷新后重试")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	default:
-		return nil, false, ekiterrors.NewConflictError(fmt.Sprintf("会话已终态（status=%s），无可取消对象", sess.Status))
+		return nil, false, errNoPending(fmt.Sprintf("会话已终态（status=%s），无可取消对象", sess.Status))
 	}
 	got, err := repo.GetSession(ctx, s.db, sessionID)
 	return got, false, err

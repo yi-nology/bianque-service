@@ -82,6 +82,11 @@ type Deps struct {
 	// 恢复阈值（conf cluster.recover_stall / recover_dead_owner；0=包内缺省 10m/30m）。
 	RecoverStall     time.Duration
 	RecoverDeadOwner time.Duration
+	// 实例心跳租约 TTL（批次一百三十三，conf cluster.lease_ttl；0=包内缺省 60s，负=关闭
+	// 心跳判定回落纯事件静默）。打点间隔 15s（background.go instance-heartbeat，与本处
+	// 耦合——调 TTL 至少留 3 拍余量）。owner=本副本/空的会话不走心跳判定，仍按事件静默
+	// （hostname 稳定的副本重启后由自己收割旧孤儿，见 RecoverInterrupted 注释）。
+	LeaseTTL time.Duration
 	// 自动续跑预算（P1-4，conf scheduler 平铺）：MaxAutoContinues 负=禁自动续跑、0=不限
 	//（零值=存量行为）、正=上限（conf 归一后缺省 5，显式 0 由 run.go 翻译为 -1）；
 	// SessionTokenBudget 会话累计 token 预算 0=不限；

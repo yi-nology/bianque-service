@@ -55,7 +55,8 @@ func (s *Scheduler) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		return s.finalizeTimedOut(dctx, db, sess, nil)
 	case ctx.Err() != nil:
 		// 进程停机：不落终态、不写"失败"报告——running/waiting_approval 留给
-		// RecoverInterrupted / RecoverApproved 按恢复语义收敛（恢复循环以事件静默判死）。
+		// RecoverInterrupted / RecoverApproved 按恢复语义收敛（恢复循环以心跳租约/
+		// 事件静默判死，批次一百三十三）。
 		return "", ctx.Err()
 	}
 	s.foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论（重试轮保持连续性）

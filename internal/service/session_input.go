@@ -123,7 +123,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			return got, false, err
 		}
 	}
-	return nil, false, ekiterrors.NewConflictError("会话状态连续变化，请刷新后重试")
+	return nil, false, errStaleState("会话状态连续变化，请刷新后重试")
 }
 
 // queueClampCheck 排队准入钳制（P1-1）：admitted 条数与累计字节上限，超限 400 带明确
@@ -180,7 +180,7 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 		return nil, false, err
 	}
 	if !ok {
-		return nil, false, ekiterrors.NewConflictError("条目不可执行（已消费/已移除，或会话不在编排中）")
+		return nil, false, errNoPending("条目不可执行（已消费/已移除，或会话不在编排中）")
 	}
 	got, gerr := repo.GetSession(ctx, s.db, sessionID)
 	if gerr != nil {

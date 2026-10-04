@@ -116,17 +116,29 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 // 期间，reasoning/tool_call/执行进度事件也在持续产生），判定编排已死。
 const recoverStall = 10 * time.Minute
 
-// recoverDeadOwner 他副本死主回收阈值（跨副本）：owner 非本副本的 running 会话静默超过
-// 该时长才收敛。无实例心跳表时以事件静默近似存活——活跃副本会持续打事件，不会误伤；
-// 死副本静默超阈后由任一存活副本收敛。是 recoverStall 的 3 倍，给慢步骤与网络抖动留余量。
+// recoverDeadOwner 他副本死主回收阈值（跨副本、无心跳行的回落路径）：owner 非本副本且
+// 心跳表无该副本行（存量版本副本/心跳面读失败降级）时，以事件静默近似存活——活跃副本
+// 会持续打事件，不会误伤；死副本静默超阈后由任一存活副本收敛。是 recoverStall 的 3 倍，
+// 给慢步骤与网络抖动留余量。
 const recoverDeadOwner = 30 * time.Minute
+
+// recoverLease 心跳租约缺省 TTL（批次一百三十三）：他副本 last_beat 超过该时长即判死，
+// 名下 running 会话不等事件静默直接回收（打点间隔 15s，容忍 3 拍丢失）。conf
+// cluster.lease_ttl 可调（0=缺省，负=关闭心跳判定回落纯事件静默）。长步骤（大 LLM
+// 调用/慢工具）期间事件可能静默数分钟，心跳是主动续约——存活副本名下的会话不再被
+// 他副本按静默阈值误收，死副本的会话回收也从「等满 30m 静默」提前到「租约过期+宽限」。
+const recoverLease = 60 * time.Second
 
 // RecoverInterrupted running 搁浅回收。语义取 deny by default：不做步骤级重放（诊断链重跑
 // 会产生重复环节与二次审批，执行段可能有副作用），而是收敛为 failed 并写明恢复路径
 // （用户可注入新输入续跑）。
-// 两档阈值：
-//   - owner 空/本副本：recoverStall（孤儿与本进程死亡，快速回收）；
-//   - owner 为他副本：recoverDeadOwner（跨副本死主——此前永久搁浅，见 PHASE3_PLAN C-6 缺口）。
+// 判定分两路（批次一百三十三）：
+//   - owner=本副本/空：事件静默（recoverStall）——hostname 稳定的副本重启后旧孤儿由
+//     自己按此路收割（心跳新鲜的是「新进程」，它没有旧编排的取消句柄，心跳免检只适用
+//     于他副本，自副本走静默恰是重启孤儿的安全网）；
+//   - owner=他副本：先看心跳租约——心跳行存在且新鲜（含租约刚过期的重启重打宽限窗）
+//     则免检；租约过期则不等事件静默立即回收；无心跳行（存量副本/心跳面降级）回落
+//     事件静默（recoverDeadOwner）。
 func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 	db := s.d().DB
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 50)
@@ -135,14 +147,26 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 	}
 	self := s.instanceID()
 	now := time.Now()
-	// 阈值经 conf cluster.recover_stall / recover_dead_owner 可配（双进程杀主实测/慢链路
-	// 环境调档）；0=包内缺省 10m/30m。
+	// 阈值经 conf cluster.recover_stall / recover_dead_owner / lease_ttl 可配（双进程杀主
+	// 实测/慢链路环境调档）；0=包内缺省 10m/30m/60s，lease_ttl 负=关闭心跳面。
 	stall, deadOwner := recoverStall, recoverDeadOwner
 	if d := s.d().RecoverStall; d > 0 {
 		stall = d
 	}
 	if d := s.d().RecoverDeadOwner; d > 0 {
 		deadOwner = d
+	}
+	lease := recoverLease
+	if d := s.d().LeaseTTL; d != 0 {
+		lease = d
+	}
+	// 心跳面读失败降级为 nil=全体走事件静默判定（存量行为），恢复不因观测面抖动停摆。
+	var beats map[string]time.Time
+	if lease > 0 {
+		beats, err = repo.ListInstanceBeats(ctx, db)
+		if err != nil {
+			beats = nil
+		}
 	}
 	for i := range sessions {
 		sess := &sessions[i]
@@ -151,18 +175,39 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		if !mine {
 			threshold = deadOwner
 		}
-		last, err := repo.LastEventAt(ctx, db, sess.SessionID)
-		if err != nil {
-			continue
+		// 心跳租约判定（仅他副本）：live=免检；leaseDead=跳过静默检查直接回收。
+		leaseDead := false
+		if !mine && beats != nil {
+			if beat, ok := beats[sess.Owner]; ok {
+				quiet := now.Sub(beat)
+				if quiet < lease+recoverGrace {
+					continue // 心跳新鲜或租约刚过期（重启副本重打窗口内）：活编排名下免检
+				}
+				leaseDead = true
+			}
 		}
-		if last.IsZero() {
-			last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
+		if !leaseDead {
+			last, err := repo.LastEventAt(ctx, db, sess.SessionID)
+			if err != nil {
+				continue
+			}
+			if last.IsZero() {
+				last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
+			}
+			if now.Sub(last) < threshold {
+				continue
+			}
 		}
-		if now.Sub(last) < threshold {
-			continue
+		cause := fmt.Sprintf("编排中断（进程重启或副本切换，事件静默超过 %s）", threshold)
+		by := "recovery"
+		if leaseDead {
+			cause = fmt.Sprintf("编排中断（Owner 副本心跳丢失超过 %s）", lease+recoverGrace)
+			by = "recovery:dead-lease"
+		} else if !mine {
+			by = "recovery:dead-owner"
 		}
 		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed,
-			fmt.Sprintf("## 会话失败\n\n编排中断（进程重启或副本切换，事件静默超过 %s），按 deny by default 收敛为失败。请重新发起或注入新输入续跑。", threshold)+
+			"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
 				s.interruptedStepsNote(ctx, db, sess.SessionID))
 		if err != nil || !ok { // 他方已处理
 			continue
@@ -170,13 +215,9 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		// 排队输入不跨中断存活（P1-1，对标 ZCode session_resumed 语义）：搁浅会话收敛
 		// 时明示结算 admitted 残留——文本仍在 user_input 事件流，重新发起时历史不丢。
 		_, _ = repo.SettleSessionInputs(ctx, db, sess.SessionID, repo.InputDiscarded, repo.InputReasonSessionResumed)
-		by := "recovery"
-		if !mine {
-			by = "recovery:dead-owner"
-		}
 		s.settleOrphanRunningSteps(ctx, sess)
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
-			map[string]any{"error": "编排中断恢复：事件静默超阈，会话按失败收敛（by=" + by + "）"})
+			map[string]any{"error": "编排中断恢复：会话按失败收敛（by=" + by + "）"})
 	}
 	return nil
 }

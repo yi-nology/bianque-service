@@ -240,8 +240,7 @@ func TestRecoverInterruptedConvergesStalledSession(t *testing.T) {
 }
 
 // 跨副本死主回收：owner=他副本 的 running 会话，静默 <30m 不碰、>30m 收敛（两档阈值）。
-func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {
-	f := newFixture(t, 30*time.Second)
+func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {	f := newFixture(t, 30*time.Second)
 	ctx := context.Background()
 	// 给本副本一个身份（owner 判定用）
 	deps := f.sched.Deps()
@@ -287,5 +286,119 @@ func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {
 	}
 	if !strings.Contains(stale.FinalReport, "编排中断") {
 		t.Fatalf("失败报告应写明恢复路径: %s", stale.FinalReport)
+	}
+}
+
+// 心跳租约·活副本免检（批次一百三十三关键修复）：owner=他副本且心跳新鲜，即便事件
+// 长期静默（长 LLM 调用/慢工具期间无事件）也不得被他副本按死主阈值误收——此前
+// TestRecoverInterruptedDeadOwnerThreshold 的静默近似存活口径会在 30m 静默后误收。
+func TestRecoverInterruptedLeaseAliveSkips(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	deps := f.sched.Deps()
+	deps.InstanceID = "replica-self"
+	f.sched.Swap(deps)
+
+	if err := f.db.Create(&model.Session{
+		SessionID: "sess-lease-live", CaseID: "lease-alive", Entry: "incident",
+		Host: "localhost", Status: "running", Owner: "replica-other",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 心跳 30s 前（租约 60s 内=新鲜）；事件静默 40m（远超 30m 死主阈值）
+	if err := f.db.Create(&model.InstanceHeartbeat{InstanceID: "replica-other",
+		LastBeat: time.Now().Add(-30 * time.Second)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&model.Event{
+		SessionID: "sess-lease-live", CaseID: "lease-alive", Type: "session_created", Level: "info",
+		Payload:   repo.MustPayload(map[string]any{"entry": "incident"}),
+		CreatedAt: time.Now().Add(-40 * time.Minute),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.sched.RecoverInterrupted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetSession(context.Background(), f.db, "sess-lease-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "running" {
+		t.Fatalf("心跳新鲜的活副本名下会话不得被回收: %s", got.Status)
+	}
+}
+
+// 心跳租约·死主快速回收：owner=他副本租约过期（超过 TTL+宽限），不等事件静默立即收敛，
+// 失败报告写明心跳口径、by 标记 dead-lease。
+func TestRecoverInterruptedLeaseDeadConverges(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	deps := f.sched.Deps()
+	deps.InstanceID = "replica-self"
+	f.sched.Swap(deps)
+
+	if err := f.db.Create(&model.Session{
+		SessionID: "sess-lease-dead", CaseID: "lease-dead", Entry: "incident",
+		Host: "localhost", Status: "running", Owner: "replica-other",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 心跳 5m 前（租约 60s+宽限 30s 之外）；事件仅 1m 前（远未到任何静默阈值）——
+	// 证明回收由租约驱动而非静默。
+	if err := f.db.Create(&model.InstanceHeartbeat{InstanceID: "replica-other",
+		LastBeat: time.Now().Add(-5 * time.Minute)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&model.Event{
+		SessionID: "sess-lease-dead", CaseID: "lease-dead", Type: "session_created", Level: "info",
+		Payload:   repo.MustPayload(map[string]any{"entry": "incident"}),
+		CreatedAt: time.Now().Add(-time.Minute),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.sched.RecoverInterrupted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetSession(context.Background(), f.db, "sess-lease-dead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("租约过期的死主会话应立即收敛 failed: %s", got.Status)
+	}
+	if !strings.Contains(got.FinalReport, "心跳丢失") {
+		t.Fatalf("失败报告应写明心跳租约口径: %s", got.FinalReport)
+	}
+}
+
+// 心跳租约·刚过期宽限窗：租约过期但在重启重打宽限窗（TTL+30s）内不收——避免与快速
+// 重启的副本竞态。
+func TestRecoverInterruptedLeaseGraceWindow(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	deps := f.sched.Deps()
+	deps.InstanceID = "replica-self"
+	f.sched.Swap(deps)
+
+	if err := f.db.Create(&model.Session{
+		SessionID: "sess-lease-grace", CaseID: "lease-grace", Entry: "incident",
+		Host: "localhost", Status: "running", Owner: "replica-other",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 心跳 70s 前：租约 60s 已过、但 90s（60+30 宽限）内
+	if err := f.db.Create(&model.InstanceHeartbeat{InstanceID: "replica-other",
+		LastBeat: time.Now().Add(-70 * time.Second)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sched.RecoverInterrupted(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetSession(context.Background(), f.db, "sess-lease-grace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "running" {
+		t.Fatalf("租约刚过期（宽限窗内）不应回收: %s", got.Status)
 	}
 }

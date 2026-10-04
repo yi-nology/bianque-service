@@ -148,9 +148,23 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			})
 		})
 	}
+	// 实例心跳租约（批次一百三十三）：每 15s 一拍 upsert 本副本存活标记——RecoverInterrupted
+	// 以此判定他副本存活（心跳新鲜名下 running 会话免检，租约过期快速回收）。启动即拍
+	// 一拍（loopTicker 先等后拍）——重启副本尽快重建租约。读侧阈值与间隔的耦合关系见
+	// scheduler.LeaseTTL 注释。
+	app.GoBackground("instance-heartbeat", func(ctx context.Context) {
+		instanceID := d.sched.Deps().InstanceID
+		beat := func(ctx context.Context) {
+			if err := repo.BeatInstance(ctx, d.db, instanceID, time.Now()); err != nil {
+				d.log.Warnf("实例心跳打点失败 instance=%s: %v", instanceID, err)
+			}
+		}
+		beat(ctx)
+		loopTicker(ctx, 15*time.Second, beat)
+	})
 	// 中断恢复（实弹缺口）：①approved 未核销的单据重入执行尾段；②running 搁浅（编排进程
-	// 死于执行中，重启后无人认领）按事件静默超阈收敛 failed——deny by default，不自动重跑。
-	// 条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
+	// 死于执行中，重启后无人认领）按心跳租约/事件静默超阈收敛 failed——deny by default，
+	// 不自动重跑。条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
 	app.GoBackground("approval-recovery", func(ctx context.Context) {
 		loopTicker(ctx, 15*time.Second, func(ctx context.Context) {
 			if err := d.sched.RecoverApproved(ctx); err != nil {

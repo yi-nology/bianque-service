@@ -630,6 +630,17 @@ type ChainResume struct {
 
 func (ChainResume) TableName() string { return "bq_chain_resume" }
 
+// InstanceHeartbeat 实例心跳租约（批次一百三十三）：每副本后台周期 upsert 存活标记。
+// RecoverInterrupted 借此判定他副本存活——心跳新鲜的副本名下 running 会话免检（长步骤
+// 事件静默期不再被他副本按死主静默阈值误收）；租约过期的副本名下会话不等静默阈值
+// 快速回收。行数=副本数，量级极小。表 bq_instance_heartbeat。
+type InstanceHeartbeat struct {
+	InstanceID string `gorm:"primaryKey;size:64" json:"instance_id"`
+	LastBeat   time.Time `json:"last_beat"`
+}
+
+func (InstanceHeartbeat) TableName() string { return "bq_instance_heartbeat" }
+
 // Feedback 诊断质量反馈（批次四十七，对标 ZCode feedback 的「现场预填」形态）：
 // 报告卡尾部一键提交（有帮助/有问题+备注），现场快照（会话/案例/报告首段）由服务端
 // 从会话详情补齐——反馈与诊断结果天然可溯源。状态机 open→acked（管理面消费，v1 只

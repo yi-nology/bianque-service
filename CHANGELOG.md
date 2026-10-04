@@ -3,6 +3,40 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-04 · 批次一百二十一 · 质量收敛（设计模式/深度优化/lint 清账/装载骨架）
+
+### Changed
+- **后端注册表/策略收口**：IM 通道 kind 四处事实合一 `channelKindRegistry`（分发/工厂/
+  解密投影/词表派生单源）；notifier payload builder 策略表（未知渠道回落 raw 透传）；
+  webhook 过滤算子注册表（校验词表由键派生，校验与执行永不分叉）；链条件算子
+  `chainWhenOps`。
+- **谓词单源**：`model.IsSessionTerminal`/`IsSessionReopenable`（可续跑=终态剔除
+  timed_out，语义非漂移）——9 处四元组字面量收口（通知扫描/取单回写/IM 轮询/删除
+  准入/InjectInput/reopen CAS）。
+- **链节点执行器合一**：主干与并行分支 ~25 行逐字双份复制 → `runAgentNode`（差异
+  参数化；续跑复用/记录保持主干调用侧——并行分支不作续跑进度是既有语义）。
+- **团队行级过滤单源**：`teamRowVisible`/`teamRowsVisible` 泛型收口 9 处 List 过滤
+  （admin 全量前置短路语义保留）。
+- **审批骨架合一**：`expiredFor` 红线谓词 + `commitDecision` 落定尾（CAS→settle）——
+  守卫差异留各入口段（L4 首次确认「非终态提前成功」不适合责任链；六个审批测试文件
+  红线覆盖在案）。
+- **session_svc 拆分**：932 行 → session_svc（生命周期主干）/session_input（输入面）/
+  session_meta（属性治理面）三文件，同包零行为变化。
+- **前端**：EvalsView 收敛进 `api/evals.ts` 域模块+useListResource/usePolling（全项目
+  唯一绕过 api 域模块的组件清零，401 静默口径统一）；`AuditItemView` 类型去重；
+  `useNow` 收敛两份心跳时钟；EventTimeline 查找穷尽保护（去 default，新 kind 漏登记
+  =编译错）+obsFindText 去重；`ChainNodeType` 单源钉图标/面板表；`useAsyncResource`
+  泛化变体+Invites/Teams/Webhooks/Im 四视图接入（净删 ~90 行样板）；ShareButton 撤销
+  busy 态补接线；SettingsView 存量 4 红修复（Tab 分层欠账：平台段需 admin 角色+hash
+  深链前提）。
+- **测试**：registries_test/chain_when_ops_test/status_test 锁测试 3 文件 8 函数
+  （chainCmp eq 单侧归一、in 单串列表、exists 空 Value=期待存在等契约精确化）。
+
+### Fixed
+- staticcheck 真修 4 处（ekitretry nil Context→TODO、De Morgan 归一 teamRowVisible
+  惯用法、Fprintf ×2）+ eslint 15 处清零（ShareButton 撤销 loading、EventTimeline
+  memo 依赖两处真缺陷，余为未使用导入清理）。
+
 ## [Phase④] - 2026-10-03 · 批次一百一十九/一百二十 · 所有权转让 + 团队每日配额（可选件收官）
 
 ### Added

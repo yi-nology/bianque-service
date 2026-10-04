@@ -88,7 +88,7 @@ func (s *TicketSvc) PostComment(ctx context.Context, t TicketTarget, p TicketPay
 // commentBody 组装回写正文（脱敏+截断 2000；标题/状态/回链/摘要四段）。
 func commentBody(p TicketPayload) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("[扁鹊诊断] %s（会话 %s，终态 %s）\n\n", p.Title, p.SessionID, p.Status))
+	fmt.Fprintf(&b, "[扁鹊诊断] %s（会话 %s，终态 %s）\n\n", p.Title, p.SessionID, p.Status)
 	b.WriteString(textutil.TruncEllipsis(logredact.Redact(p.Summary), 1600))
 	if p.URL != "" {
 		b.WriteString("\n\n回链: " + p.URL)

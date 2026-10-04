@@ -3,6 +3,7 @@
 package credentials
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -79,7 +80,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 // 合法密钥即成功；全败返回最后一次错误。
 func readMasterKeyWithRetry(path string) (*MasterKey, error) {
 	var k *MasterKey
-	err := ekitretry.Do(nil, ekitretry.Config{Attempts: 5, Delay: 200 * time.Millisecond}, func(_ int) error {
+	err := ekitretry.Do(context.TODO(), ekitretry.Config{Attempts: 5, Delay: 200 * time.Millisecond}, func(_ int) error {
 		raw, rerr := os.ReadFile(path)
 		if rerr != nil {
 			return rerr

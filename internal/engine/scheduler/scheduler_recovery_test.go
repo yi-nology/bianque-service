@@ -402,3 +402,84 @@ func TestRecoverInterruptedLeaseGraceWindow(t *testing.T) {
 		t.Fatalf("租约刚过期（宽限窗内）不应回收: %s", got.Status)
 	}
 }
+
+// 工具产出抢救（批次一百三十三追加）：被中断环节（interrupted）与恢复清算的孤儿环节
+// （running，清算前置）的已完成 tool_result 事件按 step_id 点名进失败报告——次数+末次
+// 产出片段；续跑轮据此判断证据已采到，不再一律「无产出」。
+func TestRecoverInterruptedSalvagesToolTrail(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	deps := f.sched.Deps()
+	deps.InstanceID = "replica-self"
+	f.sched.Swap(deps)
+	ctx := context.Background()
+
+	// owner 留空：走自副本 stall 阈值（10m），同一恢复收敛路径。
+	sess := &model.Session{SessionID: "sess-trail", CaseID: "trail", Entry: "incident",
+		Host: "localhost", Status: "running"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	// interrupted 环节（优雅中断态）+ running 环节（恢复清算前置态）各一。
+	itStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
+		AgentSlug: "diagnose/resource", StepType: "diagnosis", Depth: 1, Seq: 1, Status: "interrupted"}
+	if err := f.db.Create(itStep).Error; err != nil {
+		t.Fatal(err)
+	}
+	runStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
+		AgentSlug: "diagnose/network", StepType: "diagnosis", Depth: 1, Seq: 2, Status: "running"}
+	if err := f.db.Create(runStep).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 事件静默超阈（10m）驱动收敛。
+	if err := f.db.Create(&model.Event{SessionID: sess.SessionID, CaseID: sess.CaseID,
+		Type: "session_created", Level: "info",
+		Payload:   repo.MustPayload(map[string]any{"entry": "incident"}),
+		CreatedAt: time.Now().Add(-15 * time.Minute)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 两环节各挂两条 tool_result（running 环节 3 条验「末尾 3 条」截取），step_id 关联。
+	mkTool := func(stepID uint64, tool, result string, offset time.Duration) {
+		if err := f.db.Create(&model.Event{SessionID: sess.SessionID, CaseID: sess.CaseID,
+			StepID: &stepID, Type: "tool_result", Level: "info",
+			Payload:   repo.MustPayload(map[string]any{"tool": tool, "result": result}),
+			CreatedAt: time.Now().Add(offset)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkTool(itStep.ID, "cpu_info", "load=8.9 OOM 嫌疑", -14*time.Minute)
+	mkTool(runStep.ID, "net_stat", "retrans=31%", -13*time.Minute)
+	mkTool(runStep.ID, "net_stat", "retrans=45%", -12*time.Minute)
+	mkTool(runStep.ID, "conn_track", "nf_conntrack_count=65535 满", -11*time.Minute)
+	mkTool(runStep.ID, "disk_io", "await=820ms 打满", -10*time.Minute)
+
+	if err := f.sched.RecoverInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetSession(ctx, f.db, sess.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("应收敛 failed: %s", got.Status)
+	}
+	rep := got.FinalReport
+	for _, want := range []string{
+		"diagnose/resource", "已完成 1 次工具调用", "cpu_info=load=8.9",
+		"diagnose/network", "已完成 4 次工具调用", "conn_track=nf_conntrack_count=65535",
+	} {
+		if !strings.Contains(rep, want) {
+			t.Fatalf("失败报告缺工具产出抢救 [%s]:\n%s", want, rep)
+		}
+	}
+	// 末尾 3 条截取：running 环节最早的一条（net_stat retrans=31%）不应出现。
+	if strings.Contains(rep, "retrans=31%") {
+		t.Fatalf("应只展示末尾 %d 条产出:\n%s", 3, rep)
+	}
+	// 清算后环节行已 failed，报告清单不依赖清算后状态（回归：清算前置抓取）。
+	var stillListed int64
+	f.db.Model(&model.CaseStep{}).Where("session_id = ? AND agent_slug = ?", sess.SessionID, "diagnose/network").
+		Count(&stillListed)
+	if stillListed != 1 {
+		t.Fatalf("环节行应存在: %d", stillListed)
+	}
+}

@@ -208,7 +208,7 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		}
 		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed,
 			"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
-				s.interruptedStepsNote(ctx, db, sess.SessionID))
+				s.interruptedStepsNote(ctx, db, sess.SessionID, true))
 		if err != nil || !ok { // 他方已处理
 			continue
 		}

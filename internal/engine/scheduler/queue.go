@@ -6,6 +6,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -133,15 +134,21 @@ func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, se
 // interruptedStepsNote 被中断环节清单（P1-3）：steered/cancelled/timed_out 收尾报告与
 // 恢复收敛报告携带，下一轮对话历史（上一轮结论槽）随之进入 LLM 面——续跑轮自行决定
 // 重做或跳过（对标 ZCode「[Tool execution was interrupted before resume]」占位语义）。
-func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessionID string) string {
+// includeRunning=true 供恢复收敛路径：孤儿 running 环节在清算前置为 running，只认
+// interrupted 会漏列（清算后即 failed，清单反而永远抓不到）。
+// 工具产出抢救（批次一百三十三追加）：tool_result 事件已按 step_id 落库（发布侧已按
+// CapToolResult 截断），此处点名每环节中断前的调用次数与末次产出片段——续跑轮据此
+// 判断证据已采到可跳过重采，不再一律当「无产出」；全文仍在 bq_event 时间线可回放。
+func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessionID string, includeRunning bool) string {
 	steps, err := repo.ListStepsBySession(ctx, db, sessionID)
 	if err != nil {
 		return ""
 	}
+	toolCalls, toolTrail := interruptedToolTrail(ctx, db, sessionID)
 	var b strings.Builder
 	n := 0
 	for _, st := range steps {
-		if st.Status != stepInterrupted {
+		if st.Status != stepInterrupted && !(includeRunning && st.Status == stepRunning) {
 			continue
 		}
 		if n == 0 {
@@ -152,12 +159,52 @@ func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessi
 		if detail == "" {
 			detail = "无产出"
 		}
-		fmt.Fprintf(&b, "\n- %s（环节 #%d）：%s", st.AgentSlug, st.Seq, textutil.TruncEllipsis(detail, 120))
+		fmt.Fprintf(&b, "\n- %s（环节 #%d）：%s", st.AgentSlug, st.Seq, textutil.TruncEllipsis(detail, CapInterruptedDetail))
+		if c := toolCalls[st.ID]; c > 0 {
+			fmt.Fprintf(&b, "；中断前已完成 %d 次工具调用，末次产出：", c)
+			for _, t := range toolTrail[st.ID] {
+				fmt.Fprintf(&b, "\n  · %s", t)
+			}
+		}
 	}
 	if n == 0 {
 		return ""
 	}
 	return b.String()
+}
+
+// interruptedToolTrail 从 bq_event 抢救被中断环节的已完成工具产出：step_id → (调用次数,
+// 末尾至多 MaxInterruptedTools 条「tool=结果片段」)。事件读取失败降级为空（清单退回
+// 无产出文案，不阻塞收敛）。
+func interruptedToolTrail(ctx context.Context, db *gorm.DB, sessionID string) (map[uint64]int, map[uint64][]string) {
+	counts := map[uint64]int{}
+	trail := map[uint64][]string{}
+	evs, err := repo.ListEventsByType(ctx, db, sessionID, eventbus.EventToolResult, 400)
+	if err != nil {
+		return counts, trail
+	}
+	type toolPayload struct {
+		Tool   string `json:"tool"`
+		Result string `json:"result"`
+	}
+	for i := range evs {
+		ev := &evs[i]
+		if ev.StepID == nil {
+			continue
+		}
+		id := *ev.StepID
+		counts[id]++
+		var p toolPayload
+		if json.Unmarshal(ev.Payload, &p) == nil && p.Tool != "" {
+			trail[id] = append(trail[id], p.Tool+"="+textutil.TruncEllipsis(p.Result, CapInterruptedTool))
+		}
+	}
+	for id, ts := range trail {
+		if len(ts) > MaxInterruptedTools {
+			trail[id] = ts[len(ts)-MaxInterruptedTools:]
+		}
+	}
+	return counts, trail
 }
 
 // watchOnce 取消控制事件单次扫描（WatchCancelRequests 循环体）：命中本副本取消句柄即

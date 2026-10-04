@@ -35,7 +35,7 @@ func (s *Scheduler) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
 		s.foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
-		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID))
+		_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID, false))
 		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
 		s.abandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
@@ -214,7 +214,7 @@ func (s *Scheduler) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	defer dcancel()
 	_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCancelled)
 	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID,
-		"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID))
+		"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID, false))
 	// 取消即排队作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；逐条结算让
 	// 队列管理面/气泡状态可溯源（P1-1）。
 	_, _ = repo.SettleSessionInputs(dctx, db, sess.SessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
@@ -231,7 +231,7 @@ func (s *Scheduler) finalizeSteered(ctx context.Context, db *gorm.DB, sess *mode
 	// P1-3：接管摘要附被中断环节清单——接管消息开新轮时，上一轮结论槽（即本报告）
 	// 让 LLM 知道哪些环节半途而废。
 	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID,
-		steeredReport(ctx, db, sess.SessionID)+s.interruptedStepsNote(ctx, db, sess.SessionID))
+		steeredReport(ctx, db, sess.SessionID)+s.interruptedStepsNote(ctx, db, sess.SessionID, false))
 	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
 			map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
@@ -251,7 +251,7 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	if final != nil {
 		report = protocol.Render(final) + "\n\n---\n\n> 会话超过会话级时限被强制收敛：以上为超时前已完成的环节产物，结果存疑，请人工复核。"
 	}
-	report += s.interruptedStepsNote(ctx, db, sess.SessionID)
+	report += s.interruptedStepsNote(ctx, db, sess.SessionID, false)
 	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, report)
 	// 迁移起点双状态：超时可能打在编排段（running），也可能打在等待审批段
 	//（waiting_approval——session_timeout 误配为小于审批 TTL 时）；后者不迁移会搁浅到

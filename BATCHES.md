@@ -12,7 +12,7 @@
 | 一百一十九/一百二十 | 所有权转让+团队每日配额（含收编会话 A 的 session 三拆/TeamsView 转换） | 会话 B | 已提交（e3cfa9e+三笔 clone 自洽补提交） |
 | 一百二十一 | 质量收敛七串（设计模式/深度优化/lint 清账/装载骨架/EvalsView 域模块） | 会话 A（ZCode） | 已提交已发版 34 次（49caee8..a113051） |
 | 一百二十二 | 假 embedding 语义层关闸（config-local enabled:false） | 会话 A | 已提交已推送（409315d） |
-| 一百二十三 | 测评全量修复：语义层恢复豁免+golden 扩充+LLM 档案出站守卫+卫生件 | 会话 A | **领用中** |
+| 一百二十三 | 测评全量修复：语义层恢复豁免+golden 扩充+LLM 档案出站守卫+卫生件 | 会话 A | 已提交已发版（随 a113051 同 HEAD 上 215，124 批次记忆勘证；台账漏更正补记） |
 | 一百二十四 | 侧栏会话列表全视图单源（SessionHistory 常驻顶部+行点击 openSession 跳转+撤 RecentSessions 双形态分叉） | 会话 B（ZCode 本会话） | 已提交已上 215（25a1d0f，35 次发版） |
 | 一百二十五 | 侧栏信息架构学 ZCode 收敛：平台/管理十二项收编设置页三段菜单（能力/集成/管理），旧资产深链统一翻译 #/settings?tab= | 会话 B（ZCode 本会话） | 已提交 |
 | 一百二十六 | 批次一百一十八遗留清账：控制台 semantic/mode/rule 词条+CHANGELOG 补一百一十八/一百二十二+e2e 全量清账（840/0）+外层端口保留段守卫（A95 撞车实弹） | 会话 B（ZCode 本会话） | 已提交（06ecab1、bf227dd） |
@@ -22,7 +22,7 @@
 | 一百三十 | 合议批三（残余盲区收口）：同域「处置 vs 明确无恙」窄门 benign_conflict+触发门缺省档细分（actionable_no_conflict=带执行建议却无分歧信号的暴露面量化） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 | 一百三十一 | 合议批四（收口四件）：选边候选排除合议自身（无执行权防御补口）+选边注释时序失实修正+三处口径漂移守门测试+前端合议卡补 trigger/calibration/coverage_gap 展示 | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 | 一百三十二 | 合议收官：Aggregate Phase② 多建议保全（未入聚合执行建议 Followups 化+同标去重）+golden 补合议冲突用例 | 会话 B（ZCode 本会话） | 已提交已推（b1344f6，e2e 840/0；golden 三用例机制通、真 LLM 打分挂账=token-plan key 401 待续期）；215 发版=本行同 HEAD worktree 部署 |
-| 一百三十三 | checkpoint 恢复面行业对标补救：实例心跳租约（RecoverInterrupted 从事件静默近似换心跳判定）+恢复冲突显式分类（typed 错误+HTTP 映射，对标 CubePlex 四类） | 会话 B（ZCode 本会话） | 已提交（80e4379；CHANGELOG/台账行随一百三十二提交捎带入库） |
+| 一百三十三 | checkpoint 恢复面行业对标补救：实例心跳租约（RecoverInterrupted 从事件静默近似换心跳判定）+恢复冲突显式分类（typed 错误+HTTP 映射，对标 CubePlex 四类）+追加：被中断环节工具产出抢救（includeRunning+tool_result 点名） | 会话 B（ZCode 本会话） | 已提交（80e4379+追加；CHANGELOG/台账行随一百三十二提交捎带入库） |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

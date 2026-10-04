@@ -22,8 +22,12 @@
 
 ### Changed
 - 恢复循环死主回收消息区分口径（事件静默 vs 心跳丢失），观测 by 标记补
-  recovery:dead-lease；被中断环节的产出留存语义复核（interruptedStepsNote 注记+
-  artifacts 落表+跨轮历史）——半成品保留的剩余增量（生成中 token 级快照）评估为
+  recovery:dead-lease。
+- **追加：被中断环节工具产出抢救（P3 落地）**：interruptedStepsNote 补 includeRunning
+  形参——恢复收敛路径在孤儿清算前置抓清单（此前只认 interrupted 态，恢复路径孤儿
+ 环节根本不进失败报告，清算后即 failed 永远抓不到）；并从 bq_event 按 step_id 抢救
+  已完成 tool_result（调用次数+末尾 3 条产出片段，CapInterruptedTool=160），续跑轮
+  据此判断证据已采到可跳过重采，全文仍在时间线可回放。生成中 token 级快照仍评估为
   复杂度/收益不成比例，不排期。
 
 ## [Phase④] - 2026-10-05 · 批次一百三十二 · 合议收官：多建议保全+golden 冲突用例

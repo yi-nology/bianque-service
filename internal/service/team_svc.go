@@ -22,8 +22,14 @@ import (
 var teamSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,31}$`)
 
 // TeamSvc 团队域（db 直依；无后台协程无外部依赖——直构单测免装配）。
+// sync 三参（批次一百一十七）：OIDC groups→team 同步配置（SyncConfigure 注入）。
 type TeamSvc struct {
 	db *gorm.DB
+
+	// OIDC groups→team 同步配置（批次一百一十七；SyncConfigure 注入，缺省关）。
+	syncEnabled    bool
+	syncPrefix     string
+	syncAutoCreate bool
 }
 
 func NewTeamSvc(db *gorm.DB) *TeamSvc { return &TeamSvc{db: db} }
@@ -266,6 +272,68 @@ func (s *TeamSvc) Owners(ctx context.Context, slug string) []string {
 			set[o] = true
 			out = append(out, o)
 		}
+	}
+	return out
+}
+
+// SyncUserGroups OIDC groups→team 同步（批次一百一十七）：登录 claims groups 映射
+// 成员关系——只增不删（手工入队与团队长授予不受同步影响）；team 不存在按 AutoCreate
+// 决定是否自动建（slug=group 名 slug 化，CreatedBy=oidc-sync）。异步容错：单 group
+// 失败跳过不阻断登录（同步是有益副作用，非准入闸门）。SyncEnabled/GroupPrefix 由
+// 组合根按 conf 注入（SyncConfigure）；未配置=直接返回零行为。
+func (s *TeamSvc) SyncUserGroups(ctx context.Context, username string, groups []string) {
+	username = strings.TrimSpace(username)
+	if !s.syncEnabled || username == "" || len(groups) == 0 {
+		return
+	}
+	for _, g := range groups {
+		g = strings.TrimSpace(g)
+		if g == "" || (s.syncPrefix != "" && !strings.HasPrefix(g, s.syncPrefix)) {
+			continue
+		}
+		slug := groupSlug(g)
+		if _, err := repo.GetTeam(ctx, s.db, slug); err != nil {
+			if !s.syncAutoCreate {
+				continue
+			}
+			if _, err := s.Create(ctx, slug, g, "oidc-sync"); err != nil {
+				continue
+			}
+		}
+		if s.IsMember(ctx, slug, username) {
+			continue
+		}
+		_ = s.AddMember(ctx, slug, username) // 普通成员角色（owner 只来自建团者/手工授予）
+	}
+}
+
+// SyncConfigure 注入同步配置（批次一百一十七；组合根按 conf auth.oidc.team_sync 装配）。
+func (s *TeamSvc) SyncConfigure(enabled bool, prefix string, autoCreate bool) {
+	s.syncEnabled = enabled
+	s.syncPrefix = prefix
+	s.syncAutoCreate = autoCreate
+}
+
+// groupSlug group 名 → 合法 team slug（非法字符折叠连字符、小写化；超长截断；
+// 折叠后空=丢弃）。
+func groupSlug(group string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range strings.ToLower(group) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+			lastDash = false
+		default:
+			if !lastDash && b.Len() > 0 {
+				b.WriteRune('-')
+				lastDash = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 32 {
+		out = out[:32]
 	}
 	return out
 }

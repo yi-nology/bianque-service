@@ -3222,7 +3222,7 @@ func OidcCallback(ctx context.Context, c *app.RequestContext) {
 		c.String(consts.StatusNotFound, "OIDC 未配置")
 		return
 	}
-	sub, username, clientID, err := deps.Oidc.CompleteLogin(ctx, req.Code, req.State, oidcRedirectURI(c))
+	sub, username, clientID, groups, err := deps.Oidc.CompleteLogin(ctx, req.Code, req.State, oidcRedirectURI(c))
 	if err != nil {
 		landing("", err.Error())
 		return
@@ -3231,6 +3231,9 @@ func OidcCallback(ctx context.Context, c *app.RequestContext) {
 	if err != nil {
 		landing("", err.Error())
 		return
+	}
+	if len(groups) > 0 && deps.Teams != nil { // groups→team 同步（批次一百一十七；只增不删）
+		deps.Teams.SyncUserGroups(ctx, username, groups)
 	}
 	landing(res.Token, "")
 }

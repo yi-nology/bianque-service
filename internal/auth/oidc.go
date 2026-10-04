@@ -274,9 +274,9 @@ func (c *OidcClient) BeginLogin(ctx context.Context, redirectURI, clientID strin
 // CompleteLogin 回调收口：state 对账（单次+TTL，防重放）→ code 换 token（PKCE
 // verifier + 机密客户端凭据）→ ID token RS256/JWKS 验签（iss/aud/exp + nonce 对账）
 // → (sub, username, clientID)。
-func (c *OidcClient) CompleteLogin(ctx context.Context, code, state, redirectURI string) (sub, username, clientID string, err error) {
+func (c *OidcClient) CompleteLogin(ctx context.Context, code, state, redirectURI string) (sub, username, clientID string, groups []string, err error) {
 	if !c.cfg.Enabled() {
-		return "", "", "", ErrOidcDisabled
+		return "", "", "", nil, ErrOidcDisabled
 	}
 	c.mu.Lock()
 	flow, ok := c.flows[state]
@@ -285,11 +285,11 @@ func (c *OidcClient) CompleteLogin(ctx context.Context, code, state, redirectURI
 	}
 	c.mu.Unlock()
 	if !ok || time.Since(flow.CreatedAt) > oidcFlowTTL {
-		return "", "", "", errors.New("state 无效或已过期")
+		return "", "", "", nil, errors.New("state 无效或已过期")
 	}
 	doc, err := c.discover(ctx)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -301,27 +301,27 @@ func (c *OidcClient) CompleteLogin(ctx context.Context, code, state, redirectURI
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, doc.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", "", "", fmt.Errorf("token 端点请求失败: %w", err)
+		return "", "", "", nil, fmt.Errorf("token 端点请求失败: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
-		return "", "", "", fmt.Errorf("token 端点响应 %d: %.200s", resp.StatusCode, body)
+		return "", "", "", nil, fmt.Errorf("token 端点响应 %d: %.200s", resp.StatusCode, body)
 	}
 	var tokResp struct {
 		IDToken string `json:"id_token"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokResp); err != nil || tokResp.IDToken == "" {
-		return "", "", "", errors.New("token 响应缺 id_token")
+		return "", "", "", nil, errors.New("token 响应缺 id_token")
 	}
 	claims, err := c.parseIDToken(ctx, tokResp.IDToken, flow.Nonce)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
 	sub, _ = claims["sub"].(string)
 	username, _ = claims[c.cfg.usernameClaim()].(string)
@@ -331,7 +331,15 @@ func (c *OidcClient) CompleteLogin(ctx context.Context, code, state, redirectURI
 	if username == "" {
 		username = sub // IdP 不发账号 claim 时以 sub 兜底（本地呈现形态=技术账号名）
 	}
-	return sub, username, flow.ClientID, nil
+	// groups claim（批次一百一十七团队同步源）：数组形态宽松解析，非字符串元素跳过。
+	if raw, ok := claims["groups"].([]any); ok {
+		for _, g := range raw {
+			if gs, ok2 := g.(string); ok2 && gs != "" {
+				groups = append(groups, gs)
+			}
+		}
+	}
+	return sub, username, flow.ClientID, groups, nil
 }
 
 // parseIDToken JWKS 验签 + 标准校验：RS256 强制、iss 精确、aud 含 client_id、exp 由

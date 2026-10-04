@@ -403,6 +403,15 @@ type Config struct {
 			UsernameClaim   string   `yaml:"username_claim"`   // 账号映射 claim（缺省 preferred_username，回落 email→sub）
 			AutoLink        *bool    `yaml:"auto_link"`        // 同名本地账号自动绑定（缺省 true；false=冲突即拒）
 			ConsoleRedirect string   `yaml:"console_redirect"` // 回调落回前端地址（缺省 /console/）
+			// TeamSync groups→team 自动同步（批次一百一十七）：登录 claims["groups"] 映射
+			// 团队成员关系（登录即入队免拉人）。Enabled=false（缺省）零行为；GroupPrefix
+			// 过滤（空=全部 groups 采纳）；AutoCreate=true 时团队不存在自动建（slug=group
+			// 名 slug 化，CreatedBy=oidc-sync）；同步语义=只增不删（成员手工入队不受影响）。
+			TeamSync struct {
+				Enabled     *bool  `yaml:"enabled"`
+				GroupPrefix string `yaml:"group_prefix"`
+				AutoCreate  *bool  `yaml:"auto_create"`
+			} `yaml:"team_sync"`
 		} `yaml:"oidc"`
 		// AnonQuota 匿名提问限额（控 token 消耗；指针三态：nil=缺省，显式 0=该层关闭）：
 		// DailyQuestions 按 client_id 每天提问数（缺省 5），IPDaily 按 IP 每天提问数

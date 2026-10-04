@@ -19,6 +19,7 @@ export const ROUTES = [
   { key: 'chains', label: '诊断链', group: 'platform', sub: '能力' },
   { key: 'im', label: 'IM 通道', group: 'platform', sub: '集成', adminOnly: true },
   { key: 'webhooks', label: '事件源', group: 'platform', sub: '集成', adminOnly: true },
+  { key: 'tickets', label: '工单源', group: 'platform', sub: '集成', adminOnly: true }, // 批次一百一十七补页（端点九十二起）
   { key: 'memory', label: '记忆档案', group: 'platform', sub: '集成', adminOnly: true },
   { key: 'credentials', label: '凭证', group: 'admin' },
   { key: 'accesslogs', label: '访问日志', group: 'admin', adminOnly: true },

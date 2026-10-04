@@ -732,6 +732,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链模板+评测集团队作用域（批次一百一十六，拍板「按资产」）。
 	chainsSvc.SetTeams(teamsSvc)
 	evalsSvc.SetTeams(teamsSvc)
+	// OIDC groups→team 同步配置（批次一百一十七；缺省关，conf 显式开才生效）。
+	teamsSvc.SyncConfigure(
+		cfg.Auth.Oidc.TeamSync.Enabled != nil && *cfg.Auth.Oidc.TeamSync.Enabled,
+		cfg.Auth.Oidc.TeamSync.GroupPrefix,
+		cfg.Auth.Oidc.TeamSync.AutoCreate != nil && *cfg.Auth.Oidc.TeamSync.AutoCreate)
 	// 入口平面团队化收官（批次一百一十二）：告警路由/webhook 源挂团+产出落团。
 	alertRouteSvc.SetTeams(teamsSvc)
 	webhookSvc.SetTeams(teamsSvc)

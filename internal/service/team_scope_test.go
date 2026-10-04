@@ -244,3 +244,52 @@ func TestTeamOwnerRole(t *testing.T) {
 		t.Fatalf("普通成员应可移除: %v", err)
 	}
 }
+
+// TestSyncUserGroups OIDC groups→team 同步（批次一百一十七）：映射入队/前缀过滤/
+// 自动建团/只增不删（手工授予与成员不受影响）/未配置零行为。
+func TestSyncUserGroups(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"oidc-u1", "oidc-u2"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 未配置=零行为
+	svc.SyncUserGroups(ctx, "oidc-u1", []string{"sre"})
+	if svc.IsMember(ctx, "sre", "oidc-u1") {
+		t.Fatal("未配置同步不应入队")
+	}
+	// 配置开 + 自动建团 + 前缀过滤
+	svc.SyncConfigure(true, "team-", true)
+	svc.SyncUserGroups(ctx, "oidc-u1", []string{"team-sre", "misc", "team-dev ops"})
+	if !svc.IsMember(ctx, "team-sre", "oidc-u1") {
+		t.Fatal("team-sre 应自动建并入队")
+	}
+	if !svc.IsMember(ctx, "team-dev-ops", "oidc-u1") {
+		t.Fatal("空格 group 应 slug 化入队（team-dev-ops）")
+	}
+	if svc.IsMember(ctx, "misc", "oidc-u1") || svc.IsMember(ctx, "misc", "oidc-u2") {
+		t.Fatal("前缀外 group 不采纳")
+	}
+	// 二次登录幂等（只增不删、不重复报错）
+	svc.SyncUserGroups(ctx, "oidc-u1", []string{"team-sre"})
+	// 手工加另一成员不受同步影响
+	if err := svc.AddMember(ctx, "team-sre", "oidc-u2"); err != nil {
+		t.Fatal(err)
+	}
+	svc.SyncUserGroups(ctx, "oidc-u1", []string{"team-sre"})
+	if !svc.IsMember(ctx, "team-sre", "oidc-u2") {
+		t.Fatal("手工成员不应被同步移除")
+	}
+	// auto_create 关：未知团队不入队
+	svc.SyncConfigure(true, "", false)
+	svc.SyncUserGroups(ctx, "oidc-u2", []string{"unknown-crew"})
+	if svc.IsMember(ctx, "unknown-crew", "oidc-u2") {
+		t.Fatal("auto_create 关不应自动建团")
+	}
+}

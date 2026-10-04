@@ -3,6 +3,18 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百一十七 · OIDC groups→team 同步 + 工单源控制台页（团队化收官）
+
+### Added
+- **OIDC groups 同步**（规划 P2）：conf `auth.oidc.team_sync`（enabled/group_prefix/
+  auto_create，缺省关）；CompleteLogin 提取 claims["groups"]（宽松数组解析）；回调后
+  `TeamSvc.SyncUserGroups` 映射入队——group 名 slug 化（非法字符折叠连字符）、前缀
+  过滤、不存在按 AutoCreate 自动建（CreatedBy=oidc-sync）；**只增不删**（手工入队/
+  团队长授予不受同步影响；同步=有益副作用非准入闸门，失败跳过不阻断登录）。
+- **工单源控制台页**（批次一百零二端点补 UI）：TicketsView 新页（routes 集成组）——
+  源 CRUD/启停/JQL 叠加/轮询间隔/jira 凭证下拉/团队字段（admin 空=全局、成员必选
+  本队，守卫后端裁决）；api client tickets.ts。
+
 ## [Phase④] - 2026-10-03 · 批次一百一十六 · 链模板+评测集团队作用域（拍板「按资产」）
 
 ### Added

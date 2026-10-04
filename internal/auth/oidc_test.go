@@ -138,7 +138,7 @@ func TestOidcClientRoundtrip(t *testing.T) {
 		t.Fatalf("流转态缺失: %+v", flow)
 	}
 	code := p.issueCode(oidcS256(flow.Verifier), flow.Nonce)
-	sub, username, clientID, err := c.CompleteLogin(context.Background(), code, q.Get("state"), redirect)
+	sub, username, clientID, _, err := c.CompleteLogin(context.Background(), code, q.Get("state"), redirect)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestOidcClientRoundtrip(t *testing.T) {
 		t.Fatalf("claims 提取错: %s/%s/%s", sub, username, clientID)
 	}
 	// state 单次消费：重放即拒
-	if _, _, _, err := c.CompleteLogin(context.Background(), code, q.Get("state"), redirect); err == nil {
+	if _, _, _, _, err := c.CompleteLogin(context.Background(), code, q.Get("state"), redirect); err == nil {
 		t.Fatal("state 重放应拒")
 	}
 }
@@ -156,7 +156,7 @@ func TestOidcClientNegatives(t *testing.T) {
 	defer p.srv.Close()
 	// 坏 state
 	c := NewOidcClient(OidcConfig{Issuer: p.iss, ClientID: "bianque", ClientSecret: "sec"})
-	if _, _, _, err := c.CompleteLogin(context.Background(), "code", "forged-state", "http://x/cb"); err == nil {
+	if _, _, _, _, err := c.CompleteLogin(context.Background(), "code", "forged-state", "http://x/cb"); err == nil {
 		t.Fatal("坏 state 应拒")
 	}
 	// aud 不匹配：客户端配置的 client_id 与 IdP 签发 aud 不符
@@ -174,7 +174,7 @@ func TestOidcClientNegatives(t *testing.T) {
 	}()
 	flow := flowOf(c2, q.Get("state"))
 	code := p.issueCode(oidcS256(flow.Verifier), flow.Nonce)
-	_, _, _, err = c2.CompleteLogin(context.Background(), code, q.Get("state"), "http://x/cb")
+	_, _, _, _, err = c2.CompleteLogin(context.Background(), code, q.Get("state"), "http://x/cb")
 	if err == nil || !strings.Contains(err.Error(), "aud") {
 		t.Fatalf("aud 不匹配应拒: %v", err)
 	}

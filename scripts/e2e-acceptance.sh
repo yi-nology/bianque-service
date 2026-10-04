@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 # 任何退出路径都回收测试进程（此前依赖脚本尾部手动 pkill，中途失败会泄漏后台服务）
-trap 'pkill -f "$E2E_BIN" 2>/dev/null' EXIT
+trap 'pkill -f "${E2E_BIN:-__e2e_bin_undef__}" 2>/dev/null' EXIT
 # 端口可配：并行跑 e2e / 本地已有 8900 服务时避免互抢（默认保持原值兼容 CI）
 # 报告增量流直发（0=无节拍）：e2e 断言按事件类型查询不受影响，但省掉每成功会话
 # 约 0.5-1.5s 的分片节拍尾巴，套件整体提速。
@@ -14,6 +14,21 @@ export BQ_REPORT_DELTA_INTERVAL_MS="${BQ_REPORT_DELTA_INTERVAL_MS:-0}"
 PORT="${BQ_E2E_PORT:-8900}"
 AUTH_PORT="${BQ_E2E_AUTH_PORT:-8901}"
 BASE="http://127.0.0.1:${PORT}"
+# 外层端口保留段守卫（2026-10-04 实弹：外层 8973 撞 A95 段的 kill_port 8973 → 主实例
+# 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
+# kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
+# 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8941 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8975 8976 18940 18944 18949"
+for _rp in $RESERVED_PORTS; do
+  if [ "$PORT" = "$_rp" ]; then
+    echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
+    exit 2
+  fi
+done
+if [ "$PORT" = "$AUTH_PORT" ]; then
+  echo "FATAL: BQ_E2E_PORT 与 BQ_E2E_AUTH_PORT 同为 ${PORT}——主实例与 auth 实例必互踩，请分开" >&2
+  exit 2
+fi
 # 隔离三件套：独立二进制 + 独立数据目录 + 独立端口（BQ_E2E_PORT）——脚本的一切
 # pkill/清库只作用于自身沙盘，绝不波及本机在跑的 bin/bianque 用户实例（此前共用
 # bin/bianque + data/ 导致 e2e×用户实例/e2e×e2e 并行互踩，症状是随机段落的假失败）。

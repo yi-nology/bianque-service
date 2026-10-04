@@ -46,3 +46,45 @@ func TestCanTransitionSession(t *testing.T) {
 		t.Error("空 from 应放行（恢复循环强收敛语义）")
 	}
 }
+
+// 终态/可续跑谓词真值表（2026-10-04 谓词单源收口的直接锁：新增会话状态漏登记=此处红）。
+func TestIsSessionTerminal(t *testing.T) {
+	cases := map[string]bool{
+		SessionSucceeded:       true,
+		SessionFailed:          true,
+		SessionCancelled:       true,
+		SessionTimedOut:        true,
+		SessionCreated:         false,
+		SessionRunning:         false,
+		SessionWaitingApproval: false,
+		"":                     false,
+		"degraded":             false, // 未登记的新值按非终态（deny by default）
+	}
+	for status, want := range cases {
+		if got := IsSessionTerminal(status); got != want {
+			t.Errorf("IsSessionTerminal(%q) = %v, want %v", status, got, want)
+		}
+	}
+}
+
+func TestIsSessionReopenable(t *testing.T) {
+	cases := map[string]bool{
+		SessionSucceeded:       true,
+		SessionFailed:          true,
+		SessionCancelled:       true,
+		SessionTimedOut:        false, // 超时产出存疑须人工显性复核（上方非法边同款论证）
+		SessionCreated:         false,
+		SessionRunning:         false,
+		SessionWaitingApproval: false,
+	}
+	for status, want := range cases {
+		if got := IsSessionReopenable(status); got != want {
+			t.Errorf("IsSessionReopenable(%q) = %v, want %v", status, got, want)
+		}
+	}
+	// 不变式：可续跑集=终态集剔除 timed_out（两词表今后同增同改）。
+	if len(SessionReopenableStatuses) != len(SessionTerminalStatuses)-1 {
+		t.Errorf("可续跑集应=终态集-1（timed_out）：reopenable=%d terminal=%d",
+			len(SessionReopenableStatuses), len(SessionTerminalStatuses))
+	}
+}

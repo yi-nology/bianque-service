@@ -22,7 +22,7 @@ func ListSessionsUnnotifiedOutcome(ctx context.Context, db *gorm.DB, since time.
 	var out []model.Session
 	err := db.WithContext(ctx).
 		Where("status IN ? AND outcome_notified_at IS NULL AND updated_at >= ?",
-			[]string{model.SessionFailed, model.SessionTimedOut, model.SessionSucceeded, model.SessionCancelled}, since).
+			model.SessionTerminalStatuses, since).
 		Order("updated_at ASC").Limit(limit).Find(&out).Error
 	return out, err
 }

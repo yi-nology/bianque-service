@@ -521,10 +521,10 @@ func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg 
 		if err != nil {
 			return "", "", err
 		}
-		switch st {
-		case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
+		switch {
+		case model.IsSessionTerminal(st):
 			return st, report, nil
-		case model.SessionWaitingApproval:
+		case st == model.SessionWaitingApproval:
 			if !notified {
 				notified = true
 				_ = ch.Send(msg.Subject, msg.ChatType,

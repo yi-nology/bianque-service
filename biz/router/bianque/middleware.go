@@ -1095,3 +1095,8 @@ func _getteamMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _transferownershipMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

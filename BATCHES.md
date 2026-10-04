@@ -23,9 +23,9 @@
 | 一百三十一 | 合议批四（收口四件）：选边候选排除合议自身（无执行权防御补口）+选边注释时序失实修正+三处口径漂移守门测试+前端合议卡补 trigger/calibration/coverage_gap 展示 | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 | 一百三十二 | 合议收官：Aggregate Phase② 多建议保全（未入聚合执行建议 Followups 化+同标去重）+golden 补合议冲突用例 | 会话 B（ZCode 本会话） | 已提交已推（b1344f6，e2e 840/0；golden 三用例机制通、真 LLM 打分挂账=token-plan key 401 待续期）；215 发版=本行同 HEAD worktree 部署 |
 | 一百三十三 | checkpoint 恢复面行业对标补救：实例心跳租约（RecoverInterrupted 从事件静默近似换心跳判定）+恢复冲突显式分类（typed 错误+HTTP 映射，对标 CubePlex 四类）+追加：被中断环节工具产出抢救（includeRunning+tool_result 点名） | 会话 B（ZCode 本会话） | 已提交（80e4379+追加；CHANGELOG/台账行随一百三十二提交捎带入库） |
-| 一百三十四 | 挂账清欠一：执行浮层二轮不更新治本（清单提醒+todo_plan 工具补三时点指令）+浮层沿用上轮清单降透明标注+台账卫生（123 行勘正+旧 worktree 清理） | 会话 B（ZCode 本会话） | **领用中** |
-| 一百三十五 | 挂账清欠二·诊断大脑观测台一期（参考 evolve）：9 脑区活跃度 SVG+回放 scrubber+memory_recalled 事件补缺（runner OnMemoryRecall→海马区数据源）+会话页「大脑」入口 | 会话 B（ZCode 本会话） | **领用中** |
-| 一百三十六 | 挂账清欠三·材料与编排面：TDAI 三容器 compose 模板（profile memory 零接线+三坑头注）+oo-devops 迁 hub A 案 runbook（再生链实证+关键决策点）+n8n ACL 归因材料固化 docs | 会话 B（ZCode 本会话） | **领用中** |
+| 一百三十四 | 挂账清欠一：执行浮层二轮不更新治本（清单提醒+todo_plan 工具补三时点指令）+浮层沿用上轮清单降透明标注+台账卫生（123 行勘正+旧 worktree 清理） | 会话 B（ZCode 本会话） | 已提交已推（aaacd85，e2e 840/0） |
+| 一百三十五 | 挂账清欠二·诊断大脑观测台一期（参考 evolve）：9 脑区活跃度 SVG+回放 scrubber+memory_recalled 事件补缺（runner OnMemoryRecall→海马区数据源）+会话页「大脑」入口 | 会话 B（ZCode 本会话） | 已提交已推（4278242，e2e 840/0） |
+| 一百三十六 | 挂账清欠三·材料与编排面：TDAI 三容器 compose 模板（profile memory 零接线+三坑头注）+oo-devops 迁 hub A 案 runbook（再生链实证+关键决策点）+n8n ACL 归因材料固化 docs | 会话 B（ZCode 本会话） | 已提交已推（4842f58，e2e 840/0） |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
@@ -66,5 +67,56 @@ func TestAggregateFollowupsPassthrough(t *testing.T) {
 	agg, _ := Aggregate("workflow/fault-diagnosis", reports)
 	if len(agg.Followups) != 2 || agg.Followups[0].What != "扩容观察" || agg.Followups[1].What != "补采集" {
 		t.Fatalf("followups 应透传合并: %+v", agg.Followups)
+	}
+}
+
+// 批次一百三十二 Phase②：未入聚合载体的执行建议保全——异标写 Followup+needs_followup
+// 双写（By=建议来源、Why 记被采纳来源可溯源）；同标共识与单建议不写（防噪音）；
+// 无建议被聚合采纳（recSource 空）不写。
+func TestAggregateDroppedRecsPreserved(t *testing.T) {
+	reports := []protocol.Report{
+		{AgentName: "specialists/a", Confidence: protocol.ConfidenceHigh,
+			Recommendation: &protocol.Rec{Action: protocol.ActionKillAndRestart, RequiresApproval: true,
+				Steps: protocol.StringList{"systemctl restart nginx"}}},
+		{AgentName: "specialists/b", Confidence: protocol.ConfidenceMedium,
+			Recommendation: &protocol.Rec{Action: protocol.ActionTune, RequiresApproval: true,
+				Steps: protocol.StringList{"sysctl -w vm.swappiness=10"}}},
+		{AgentName: "specialists/c", Confidence: protocol.ConfidenceMedium}, // 无建议
+	}
+	agg, source := Aggregate("workflow/fault-diagnosis", reports)
+	if source != "specialists/a" {
+		t.Fatalf("首个建议来源不变: %q", source)
+	}
+	if len(agg.Followups) != 1 || agg.Followups[0].By != "specialists/b" ||
+		!strings.Contains(agg.Followups[0].What, "action=tune") ||
+		!strings.Contains(agg.Followups[0].Why, "来源 specialists/a") {
+		t.Fatalf("异标未采纳建议应保全: %+v", agg.Followups)
+	}
+	if len(agg.NeedsFollowup) != 1 || !strings.Contains(agg.NeedsFollowup[0], "[specialists/b]") {
+		t.Fatalf("needs_followup 应双写: %+v", agg.NeedsFollowup)
+	}
+	// 同标共识（步集同源）不写。
+	same := []protocol.Report{
+		{AgentName: "a", Confidence: protocol.ConfidenceHigh,
+			Recommendation: &protocol.Rec{Action: protocol.ActionKillAndRestart, RequiresApproval: true,
+				Steps: protocol.StringList{"systemctl restart nginx"}}},
+		{AgentName: "b", Confidence: protocol.ConfidenceHigh,
+			Recommendation: &protocol.Rec{Action: protocol.ActionKillAndRestart, RequiresApproval: true,
+				Steps: protocol.StringList{"systemctl restart nginx"}}},
+	}
+	agg2, _ := Aggregate("workflow/fault-diagnosis", same)
+	if len(agg2.Followups) != 0 || len(agg2.NeedsFollowup) != 0 {
+		t.Fatalf("同标共识不应写保全: %+v %+v", agg2.Followups, agg2.NeedsFollowup)
+	}
+	// recSource 空（无 requires_approval 建议）不写。
+	none := []protocol.Report{
+		{AgentName: "a", Recommendation: &protocol.Rec{Action: protocol.ActionNone}},
+		{AgentName: "b", Confidence: protocol.ConfidenceHigh,
+			Recommendation: &protocol.Rec{Action: protocol.ActionTune, RequiresApproval: true}},
+	}
+	agg3, _ := Aggregate("workflow/fault-diagnosis", none)
+	// a 无建议、b 建议被采纳（b=recSource）→ 无第三者，零保全。
+	if len(agg3.Followups) != 0 || len(agg3.NeedsFollowup) != 0 {
+		t.Fatalf("无第三者建议不应写保全: %+v", agg3.Followups)
 	}
 }

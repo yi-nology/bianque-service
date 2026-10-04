@@ -16,6 +16,8 @@ export OPENAI_API_KEY=sk-...              # 缺 key 会静默回退 mock——�
 export BQ_TOOLS_BIN=.../bianque-tools-darwin-arm64   # 可选；无则工具面降级
 go run ./cmd/evalgolden
 # 或 make eval-golden
+# 定向补跑（批次一百三十二）：-only 子串过滤 id，不重烧全量额度，可与断点续跑叠加
+go run ./cmd/evalgolden -only consensus
 ```
 
 ## 纪律

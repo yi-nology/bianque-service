@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -298,6 +299,10 @@ func runCase(e evalEnv, summary *os.File, c caseRow) {
 }
 
 func main() {
+	// -only 定向补跑（批次一百三十二）：id 含该子串的用例才执行——补冲突类用例时
+	// 不重烧全量额度；断点续跑（BQ_EVAL_OUT 复用）语义不变，两者可叠加。
+	only := flag.String("only", "", "只跑 id 含该子串的用例（定向补跑；缺省全量）")
+	flag.Parse()
 	e := loadEvalEnv()
 	srv := startEvalServer(e)
 	defer func() { _ = srv.Process.Kill() }()
@@ -306,6 +311,9 @@ func main() {
 	defer summary.Close()
 
 	for _, c := range loadCases(e) {
+		if *only != "" && !strings.Contains(c.id, *only) {
+			continue
+		}
 		if done[c.id] {
 			fmt.Println("↷", c.id, "已有记录（断点续跑跳过）")
 			continue

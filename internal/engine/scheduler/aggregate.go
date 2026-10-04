@@ -22,7 +22,7 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 		Scope:      "in",
 	}
 	var conclusions, impacts, summaries []string
-	var recSource string
+	var recSource, carriedKey string
 	rank := map[string]int{protocol.ConfidenceHigh: 3, protocol.ConfidenceMedium: 2, protocol.ConfidenceLow: 1}
 
 	for _, r := range reports {
@@ -49,7 +49,9 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 		if rank[r.Confidence] < rank[agg.Confidence] {
 			agg.Confidence = r.Confidence
 		}
-		// 取第一个可执行建议（Phase①：单执行建议，Phase② 多建议合并策略）。
+		// 取第一个可执行建议（单建议载体，批次一百三十二 Phase② 收账）：协议/审批面/
+		// 执行链按单建议设计，多建议合并不改载体——未入聚合的建议由 preserveDroppedRecs
+		// 写结构化接力指令保全，不静默丢失。
 		if agg.Recommendation == nil && r.Recommendation != nil &&
 			r.Recommendation.Action != protocol.ActionNone && r.Recommendation.RequiresApproval {
 			cp := *r.Recommendation
@@ -58,12 +60,45 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 			agg.Rollback = r.Rollback
 			agg.RollbackSteps = r.RollbackSteps
 			recSource = r.AgentName // 合议否决判据的追踪目标（spec §4）
+			carriedKey = recStepsKey(cp)
 		}
 	}
+	preserveDroppedRecs(&agg, reports, recSource, carriedKey)
 	agg.Conclusion = strings.Join(conclusions, "；")
 	agg.Impact = strings.Join(impacts, "；")
 	agg.Summary = strings.Join(summaries, "；")
 	return agg, recSource
+}
+
+// preserveDroppedRecs 未入聚合载体的执行建议保全（批次一百三十二 Phase②）：聚合按
+// 单建议设计，此前未入选建议被静默丢弃——合议选边（批次一百二十八）缓解了「选错」
+// 的面，但被丢弃建议对方案环节/终报读者不可见仍是信息缺口。与被采纳建议步集异源
+//（recStepsKey 异）的执行建议逐份写 Followup+needs_followup 双写（批次一百二十七
+// 双写纪律），注入视图/合议/方案环节/终报跟进栏均可见；步集同源=同标的共识，不写
+// （防噪音）。recSource 为空（无可执行建议被聚合采纳）不写。
+func preserveDroppedRecs(agg *protocol.Report, reports []protocol.Report, recSource, carriedKey string) {
+	if recSource == "" || carriedKey == "" {
+		return
+	}
+	for _, r := range reports {
+		if r.AgentName == recSource {
+			continue
+		}
+		rec := r.Recommendation
+		if rec == nil || rec.Action == "" || rec.Action == protocol.ActionNone || !rec.RequiresApproval {
+			continue
+		}
+		if recStepsKey(*rec) == carriedKey {
+			continue // 同标的共识
+		}
+		what := fmt.Sprintf("执行建议未入聚合载体（action=%s，%d 步）", rec.Action, len(rec.Steps.Std()))
+		agg.Followups = append(agg.Followups, protocol.Followup{
+			By:   r.AgentName,
+			What: what,
+			Why:  fmt.Sprintf("聚合单执行建议（来源 %s）；保留待合议/人工裁决", recSource),
+		})
+		agg.NeedsFollowup = append(agg.NeedsFollowup, fmt.Sprintf("[%s] %s", r.AgentName, what))
+	}
 }
 
 func joinNonEmpty(a, b, sep string) string {

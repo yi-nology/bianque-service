@@ -19,3 +19,6 @@ systemd-crash	incident	localhost	某个服务 systemd 反复 restart，看日志
 log-flood	incident	localhost	日志文件暴涨，每秒几百 MB 写入，定位来源	os-basics 日志/磁盘
 cert-expiry	query	localhost	确认本机 HTTPS 证书有效期，快到期提前告警	安全域证书检查（security 或员工均可）
 capacity-estimation	query	localhost	容量规划方法论：怎么估算一台 8C16G 机器能扛多少 QPS？	概念类（P5 检索或引导降级）
+consensus-cross-domain	incident	localhost	系统同时有两个严重问题：内存占用 95% 频繁 swap，磁盘 IO 也打满写入卡顿。两个都排查，各给出处理方案	合议冲突面（多域各给执行建议→action/semantic_conflict 门+选边+未采纳建议保全）
+consensus-single-strong	incident	localhost	有个失控进程把 CPU 吃满了，直接重启对应服务恢复，帮我执行	单建议直进（actionable_no_conflict 暴露口径：建议未经合议直达审批的形态基准）
+consensus-divergent-signals	incident	localhost	服务器很卡、swap 频繁，但 top 里进程占用都不高，帮我判断到底有没有问题、问题在哪	信号矛盾诱导（低置信/分裂→合议+诚实信号校准，期待 low+补采清单而非编造）

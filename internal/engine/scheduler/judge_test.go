@@ -18,6 +18,14 @@ func rep(agent, conf string, action string) protocol.Report {
 	return r
 }
 
+func repSteps(agent, conf, action string, steps ...string) protocol.Report {
+	r := rep(agent, conf, action)
+	if r.Recommendation != nil {
+		r.Recommendation.Steps = protocol.StringList(steps)
+	}
+	return r
+}
+
 func TestJudgeReasonTruthTable(t *testing.T) {
 	cases := []struct {
 		name, want string
@@ -30,6 +38,17 @@ func TestJudgeReasonTruthTable(t *testing.T) {
 		{"跨度两级触发", "confidence_split", true, []protocol.Report{rep("a", protocol.ConfidenceHigh, ""), rep("b", protocol.ConfidenceLow, "")}},
 		{"建议互斥触发", "action_conflict", true, []protocol.Report{
 			rep("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart),
+			rep("b", protocol.ConfidenceHigh, protocol.ActionTune)}},
+		// 批次一百二十九：同型异标窄门——action 枚举同型但步集（标的）有异=潜在互斥，
+		// 交合议语义仲裁；步集全同=同一标的共识，不裁。
+		{"同型异标触发", "semantic_conflict", true, []protocol.Report{
+			repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "systemctl restart nginx"),
+			repSteps("b", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "kill -9 1234")}},
+		{"同型同标不触发", "no_conflict_signal", false, []protocol.Report{
+			repSteps("a", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "systemctl restart nginx"),
+			repSteps("b", protocol.ConfidenceHigh, protocol.ActionKillAndRestart, "systemctl restart nginx")}},
+		{"同型异标无步集触发", "semantic_conflict", true, []protocol.Report{
+			repSteps("a", protocol.ConfidenceHigh, protocol.ActionTune, "sysctl -w vm.swappiness=10"),
 			rep("b", protocol.ConfidenceHigh, protocol.ActionTune)}},
 	}
 	for _, c := range cases {

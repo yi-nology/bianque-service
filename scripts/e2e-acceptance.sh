@@ -3518,7 +3518,10 @@ echo "$AR_DL1" | grep -q "v1" && pass "AR-3 指定版本下载" || fail "AR-3 v1
 AR_BADKIND=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" \
   -d '{"kind":"wat","title":"x","content":"y"}')
 echo "$AR_BADKIND" | grep -q '"code":400' && pass "AR-4 非法 kind 400" || fail "AR-4 应 400: $AR_BADKIND"
-python3 -c "printf '{\"kind\":\"file\",\"title\":\"大件\",\"content\":\"%s\"}' "$(printf 'x%.0s' $(seq 1 270336))"" > "$E2E_DATA/ar-big.json"
+python3 -c "
+import json
+print(json.dumps({'kind': 'file', 'title': '大件', 'content': 'x' * 270336}, ensure_ascii=False))
+" > "$E2E_DATA/ar-big.json"
 AR_BIG=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$AR_SID/artifacts" -d @"$E2E_DATA/ar-big.json")
 echo "$AR_BIG" | grep -q '"code":400' && pass "AR-4 超限 400（>256KB）" || fail "AR-4 应 400: $(echo "$AR_BIG" | head -c 80)"
 AR_NF=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$BASE/api/v1/artifacts/deadbeefdeadbeefdeadbeefdeadbeef")

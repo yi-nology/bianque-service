@@ -50,6 +50,7 @@ type ChainSvc struct {
 	// toolInvoker 工具试调缝（生产=Runner.InvokeTool 合成请求；nil=端点 400 收口）。
 	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
 	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
+	teams *TeamSvc // 团队域（批次一百一十六链资产团队化；可 nil=全量退化）
 }
 
 // NewChainSvc 构造；sessions 为空则 Run 不可用（400 收口）。
@@ -65,6 +66,9 @@ func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc) *ChainSvc
 
 // SetRegistered 注入步骤专家注册校验缝。
 func (s *ChainSvc) SetRegistered(fn func(slug string) bool) { s.registered = fn }
+
+// SetTeams 注入团队域（批次一百一十六；组合根装配）。
+func (s *ChainSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // SetBus 注入事件总线（装配序晚于服务建立时补挂；nil=审计只落库不广播）。
 func (s *ChainSvc) SetBus(b *eventbus.Bus) { s.bus = b }
@@ -216,7 +220,9 @@ func (s *ChainSvc) PackDefYAML(slug string) (string, error) {
 
 // Create 新建模板（slug 全局唯一 + spec 全量校验，失败 400 逐条清单）。
 // 新建默认停用：校验通过≠允许上生产，启用是显式治理动作（与专家 reload 同纪律）。
-func (s *ChainSvc) Create(ctx context.Context, slug, name, description, specYAML, by string) (*model.ChainTemplate, error) {
+// Create 建链模板（批次一百一十六接 teamID：空=全局（调用方守卫 admin）；非空=本队
+// 链（守卫在 handler/service 调用方——team 须存在且建者为成员）。
+func (s *ChainSvc) Create(ctx context.Context, slug, name, description, specYAML, by, teamID string) (*model.ChainTemplate, error) {
 	slug = strings.TrimSpace(slug)
 	if _, probs := s.ValidateSpec(slug, []byte(specYAML)); len(blockingProbs(probs)) > 0 {
 		return nil, ekiterrors.NewBadRequestError("链模板校验失败: " + strings.Join(blockingProbs(probs), "; "))
@@ -228,6 +234,7 @@ func (s *ChainSvc) Create(ctx context.Context, slug, name, description, specYAML
 		Description: strings.TrimSpace(description),
 		Spec:        []byte(specYAML),
 		Enabled:     false,
+		TeamID:      strings.TrimSpace(teamID),
 		CreatedBy:   by,
 	}
 	if tpl.Name == "" {
@@ -267,6 +274,11 @@ func (s *ChainSvc) Update(ctx context.Context, id, name, description, specYAML s
 }
 
 // Delete 删除（仅停用态；有 automation 绑定拒绝——绑定列是弱外键，删链会留死绑定）。
+// GetByID 单模板行（批次一百一十六写守卫取行用）。
+func (s *ChainSvc) GetByID(ctx context.Context, id string) (*model.ChainTemplate, error) {
+	return repo.GetChainTemplate(ctx, s.db, id)
+}
+
 func (s *ChainSvc) Delete(ctx context.Context, id string) error {
 	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
 	if err != nil {
@@ -326,10 +338,25 @@ func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*mo
 // 编辑/删除对文件定义无意义）。包链以 slug 作 id（custom id 为 32 位短码，无碰撞），
 // created_by="pack:<包名>" 供前端只读标记。装了包链在控制台不可见=能力黑洞
 // （2026-10-01 rd1/106 实弹：用户装 k8s-ops 后在链页找不到集群巡检链）。
-func (s *ChainSvc) List(ctx context.Context) ([]model.ChainTemplate, error) {
+// List 链名册（批次一百一十六接 Viewer：admin 全量；登录成员=全局+本队 custom 行；
+// pack 声明链=平台内容恒显。匿名/authn 关闭由调用方传特权 Viewer）。
+func (s *ChainSvc) List(ctx context.Context, v Viewer) ([]model.ChainTemplate, error) {
 	custom, err := repo.ListChainTemplates(ctx, s.db)
 	if err != nil {
 		return nil, err
+	}
+	if !v.Admin() && s.teams != nil {
+		mine := map[string]bool{}
+		for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
+			mine[slug] = true
+		}
+		filtered := custom[:0]
+		for _, r := range custom {
+			if r.TeamID == "" || mine[r.TeamID] {
+				filtered = append(filtered, r)
+			}
+		}
+		custom = filtered
 	}
 	if s.packChains == nil {
 		return custom, nil

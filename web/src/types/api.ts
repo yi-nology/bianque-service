@@ -617,6 +617,7 @@ export interface ChainTemplateView {
   created_by: string;
   created_at: string;
   updated_at: string;
+  team_id?: string; // 团队作用域（批次一百一十六；空=全局）
 }
 
 // 链运行历史条目（entry=chain 会话摘要，slug=pinned_expert 查询键）。

@@ -71,11 +71,15 @@ type EvalSvc struct {
 	// waitTerminal 等终态缝（SetWaitTerminal 注入；nil=生产轮询路径——测试注入即时
 	// 收敛桩，mock 调度夹具在 scheduler 内部测试包无法上探）。
 	waitTerminal func(ctx context.Context, db *gorm.DB, sessionID string) (*model.Session, error)
+	teams        *TeamSvc // 团队域（批次一百一十六评测集团队化；可 nil=全量退化）
 }
 
 func NewEvalSvc(db *gorm.DB, sessions *SessionSvc) *EvalSvc {
 	return &EvalSvc{db: db, sessions: sessions}
 }
+
+// SetTeams 注入团队域（批次一百一十六；组合根装配）。
+func (s *EvalSvc) SetTeams(t *TeamSvc) { s.teams = t }
 
 // SetWaitTerminal 注入等终态缝（测试用；生产 nil=轮询 repo.GetSession 至终态/超时）。
 func (s *EvalSvc) SetWaitTerminal(fn func(ctx context.Context, db *gorm.DB, sessionID string) (*model.Session, error)) {
@@ -84,24 +88,24 @@ func (s *EvalSvc) SetWaitTerminal(fn func(ctx context.Context, db *gorm.DB, sess
 
 // ImportSetTSV 导入 TSV 案例集（表头 id/entry/host/input/hint，与
 // eval-golden/cases.tsv 同构；hint 作期望域提示展示，路由期望按 golden 表回填）。
-func (s *EvalSvc) ImportSetTSV(ctx context.Context, name, tsv, creator string) (*model.EvalSet, error) {
+func (s *EvalSvc) ImportSetTSV(ctx context.Context, name, tsv, creator, teamID string) (*model.EvalSet, error) {
 	cases, err := parseEvalTSV(tsv)
 	if err != nil {
 		return nil, err
 	}
-	return s.createSet(ctx, name, cases, creator)
+	return s.createSet(ctx, name, cases, creator, teamID)
 }
 
 // ImportSetJSON 导入 JSON 案例集（expect_routes 显式声明形态）。
-func (s *EvalSvc) ImportSetJSON(ctx context.Context, name string, raw json.RawMessage, creator string) (*model.EvalSet, error) {
+func (s *EvalSvc) ImportSetJSON(ctx context.Context, name string, raw json.RawMessage, creator, teamID string) (*model.EvalSet, error) {
 	var cases []evalCase
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		return nil, ekiterrors.NewBadRequestError("cases JSON 非法: " + err.Error())
 	}
-	return s.createSet(ctx, name, cases, creator)
+	return s.createSet(ctx, name, cases, creator, teamID)
 }
 
-func (s *EvalSvc) createSet(ctx context.Context, name string, cases []evalCase, creator string) (*model.EvalSet, error) {
+func (s *EvalSvc) createSet(ctx context.Context, name string, cases []evalCase, creator, teamID string) (*model.EvalSet, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ekiterrors.NewBadRequestError("案例集名必填")
@@ -131,7 +135,7 @@ func (s *EvalSvc) createSet(ctx context.Context, name string, cases []evalCase, 
 		return nil, err
 	}
 	set := &model.EvalSet{Name: name, CasesJSON: string(raw), CaseCount: len(cases),
-		CreatedBy: creator, CreatedAt: time.Now()}
+		TeamID: strings.TrimSpace(teamID), CreatedBy: creator, CreatedAt: time.Now()}
 	if err := repo.CreateEvalSet(ctx, s.db, set); err != nil {
 		if isDuplicateErr(err) {
 			return nil, ekiterrors.NewConflictError(fmt.Sprintf("案例集已存在: %s", name))
@@ -176,8 +180,24 @@ func min(a, b int) int {
 }
 
 // ListSets / GetSetCases 名册与案例明细。
-func (s *EvalSvc) ListSets(ctx context.Context) ([]model.EvalSet, error) {
-	return repo.ListEvalSets(ctx, s.db)
+// ListSets 名册（批次一百一十六接 Viewer：admin 全量；成员=global+本队；authn 关闭
+// 特权视图全量）。
+func (s *EvalSvc) ListSets(ctx context.Context, v Viewer) ([]model.EvalSet, error) {
+	rows, err := repo.ListEvalSets(ctx, s.db)
+	if err != nil || v.Admin() || s.teams == nil {
+		return rows, err
+	}
+	mine := map[string]bool{}
+	for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
+		mine[slug] = true
+	}
+	out := make([]model.EvalSet, 0, len(rows))
+	for _, r := range rows {
+		if r.TeamID == "" || mine[r.TeamID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (s *EvalSvc) GetSetCases(ctx context.Context, id uint64) ([]evalCase, error) {

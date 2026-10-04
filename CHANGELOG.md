@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百一十六 · 链模板+评测集团队作用域（拍板「按资产」）
+
+### Added
+- **链模板挂团**（规划拍板点落定：链=用户创建的 workflow 资产而非内容包）：
+  `bq_chain_template` 加可选 team_id（空=全局仅 admin；非空=本队链异队不可见）。
+  建链放开 requireLogin（成员建本队链）；List 接 Viewer 过滤（pack 声明链=平台内容
+  恒显不受影响）；Update/Delete/Enabled/Run 四写端点 `chainManageGuard`（全局仅
+  admin/团队链本队成员）。包声明链不入本表不受影响。
+- **评测集挂团**：`bq_eval_set` 加可选 team_id；Import TSV/JSON 扩参+`evalTeamGuard`
+  （admin 全局/成员本队）；ListSets 接 Viewer 过滤+requireLogin 读面收口；运行/判分
+  留平台（规划口径）。
+- **控制台**：链 DAG 编辑器 creating 态团队下拉（admin 空=全局/成员必选本队）；
+  EvalsView 导入表单团队字段；api/types 扩展。
+- 组合根 SetTeams：ChainSvc/EvalSvc 注入。
+
+### Notes
+- 团队链按 slug 全局注册（启用后 automation/告警路由仍可跨队引用——slug 寻址是
+  运行时面，团队化只覆盖管理面可见性与建改权）；导入 TSV 契约不变。
+
 ## [Phase④] - 2026-10-03 · 批次一百一十五 · 记忆团队维度（经验资产归属）
 
 ### Added

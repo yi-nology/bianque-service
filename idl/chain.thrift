@@ -7,6 +7,7 @@ struct CreateChainReq {
     2: string name        (api.json="name")         // 人读名；空=取 slug
     3: string description (api.json="description")
     4: string spec_yaml   (api.json="spec_yaml")    // agents.ChainDef 的 YAML 文本（前端编辑面）
+    5: string team_id     (api.json="team_id")      // 团队作用域（批次一百一十六；空=全局仅 admin，非空须本队成员）
 }
 
 struct UpdateChainReq {
@@ -46,6 +47,7 @@ struct ChainTemplateView {
     8: string created_by  (api.json="created_by")
     9: string created_at  (api.json="created_at")
     10: string updated_at (api.json="updated_at")
+    11: string team_id    (api.json="team_id")   // 团队作用域（批次一百一十六；空=全局）
 }
 
 struct ListChainsView {

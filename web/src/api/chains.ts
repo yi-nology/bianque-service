@@ -8,6 +8,7 @@ export interface ChainSpecInput {
   name?: string;
   description?: string;
   spec_yaml: string;
+  team_id?: string; // 团队作用域（批次一百一十六；空=全局仅 admin，非空=本队链）
 }
 
 export function listChains(): Promise<ListChainsResult> {

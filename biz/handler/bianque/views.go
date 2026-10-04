@@ -239,6 +239,7 @@ func toChainView(t *model.ChainTemplate) *chain.ChainTemplateView {
 		ID: t.ID, Slug: t.Slug, Name: t.Name, Description: t.Description,
 		SpecYaml: string(t.Spec), Enabled: t.Enabled, NodeCount: nodeCount,
 		CreatedBy: t.CreatedBy, CreatedAt: isoTime(t.CreatedAt), UpdatedAt: isoTime(t.UpdatedAt),
+		TeamID: t.TeamID,
 	}
 }
 

@@ -245,6 +245,8 @@ type EvalSet struct {
 	Name      string    `gorm:"size:64;uniqueIndex" json:"name"`
 	CasesJSON string    `gorm:"type:text" json:"-"`
 	CaseCount int       `json:"case_count"`
+	// TeamID 团队作用域（批次一百一十六）：空=全局；非空=团队案例集（异队不可见）。
+	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
 	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -420,9 +422,13 @@ type ChainTemplate struct {
 	Description string    `gorm:"size:512" json:"description"`
 	Spec        []byte    `gorm:"type:text" json:"spec"` // agents.ChainDef JSON
 	Enabled     bool      `json:"enabled"`
-	CreatedBy   string    `gorm:"size:64" json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// TeamID 团队作用域（批次一百一十六，拍板点落定「按资产」）：空=全局（admin 建，
+	// 全员可用）；非空=团队自有链（建团者/owner/成员建，异队不可见不可用）。包声明链
+	// （packChains）不落本表不受影响——团队化只覆盖用户创建的自定义链。
+	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
+	CreatedBy string    `gorm:"size:64" json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (ChainTemplate) TableName() string { return "bq_chain_template" }

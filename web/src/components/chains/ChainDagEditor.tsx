@@ -49,6 +49,8 @@ import type { ChainSpecVM, ChainStepVM } from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
 import { useExpertOptions } from '../../hooks/useExpertNames';
+import { useAuthStore } from '../../store/authStore';
+import { listTeams, myTeams } from '../../api/teams';
 
 const TYPE_OPTIONS = Object.entries(CHAIN_TYPE_META).map(([value, m]) => ({ value, label: `${m.label}·${m.desc}` }));
 
@@ -373,6 +375,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  // 团队作用域（批次一百一十六，链=资产）：creating 时可选挂本队（空=全局仅 admin）。
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
+  const [teamId, setTeamId] = useState<string | undefined>(undefined);
+  const [teamOptions, setTeamOptions] = useState<{ label: string; value: string }[]>([]);
   const [spec, setSpec] = useState<ChainSpecVM>(() => templateChainSpec('', '', ''));
   const [yamlText, setYamlText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -386,6 +392,19 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   // 打开时装载初始内容；YAML 脏数据兜底：解析失败留在 YAML 面修复。
   // creating 时优先消费 initialSpec 草稿（专家页生成链 P3——slug/名称/步骤全预填，
   // 技能钉扎节点直接可校验保存）；无草稿回出厂模板。
+  useEffect(() => {
+    if (!open || !creating) return;
+    if (isAdmin) {
+      void listTeams()
+        .then((r) => setTeamOptions((r.items ?? []).map((t) => ({ label: t.name ? `${t.name}（${t.slug}）` : t.slug, value: t.slug }))))
+        .catch(() => setTeamOptions([]));
+    } else {
+      void myTeams()
+        .then((r) => setTeamOptions((r.slugs ?? []).map((slug) => ({ label: slug, value: slug }))))
+        .catch(() => setTeamOptions([]));
+    }
+  }, [open, creating, isAdmin]);
+
   useEffect(() => {
     if (!open) return;
     setSelected(null);
@@ -626,7 +645,12 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     try {
       const spec_yaml = dumpChainSpec(mergedSpec(final));
       if (creating) {
-        await chainsApi.createChain({ slug: slug.trim(), name: name.trim(), description: description.trim(), spec_yaml });
+        if (!isAdmin && !teamId) {
+          message.warning('成员建链须挂本队（团队=资产归属，产出会话落团）');
+          setSaving(false);
+          return;
+        }
+        await chainsApi.createChain({ slug: slug.trim(), name: name.trim(), description: description.trim(), spec_yaml, team_id: teamId });
         message.success('链模板已创建（默认停用，启用后可触发）');
       } else if (chain) {
         await chainsApi.updateChain(chain.id, { name: name.trim(), description: description.trim(), spec_yaml });
@@ -671,6 +695,16 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
             status={slugInvalid ? 'error' : undefined}
           />
           <Input style={{ width: 180 }} addonBefore="名称" value={name} onChange={(e) => setName(e.target.value)} />
+          {creating && (
+            <Select
+              style={{ width: 190 }}
+              allowClear={isAdmin}
+              placeholder={isAdmin ? '团队（空=全局）' : '所属团队（必选）'}
+              value={teamId}
+              onChange={(v) => setTeamId(v)}
+              options={teamOptions}
+            />
+          )}
           <Input
             style={{ width: 280 }}
             addonBefore="描述"

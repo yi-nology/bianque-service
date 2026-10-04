@@ -52,7 +52,7 @@ export function EvalsView() {
   const [runs, setRuns] = useState<EvalRun[]>([]);
   const [loading, setLoading] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [importForm] = Form.useForm<{ name: string; tsv: string }>();
+  const [importForm] = Form.useForm<{ name: string; tsv: string; team_id?: string }>();
   const [detail, setDetail] = useState<{ run: EvalRun; cases: EvalCase[] } | null>(null);
   const [cmp, setCmp] = useState<{ a: number; b: number } | null>(null);
   const [cmpBody, setCmpBody] = useState<string>('');
@@ -86,7 +86,7 @@ export function EvalsView() {
   const doImport = async () => {
     const v = await importForm.validateFields();
     try {
-      await post(`${BASE}/evals/sets`, { name: v.name.trim(), tsv: v.tsv });
+      await post(`${BASE}/evals/sets`, { name: v.name.trim(), tsv: v.tsv, team_id: v.team_id || undefined });
       message.success('案例集已导入');
       setImportOpen(false);
       importForm.resetFields();
@@ -235,6 +235,9 @@ export function EvalsView() {
         <Form form={importForm} layout="vertical">
           <Form.Item name="name" rules={[{ required: true, message: '请输入名称' }]}>
             <Input placeholder="案例集名称" />
+          </Form.Item>
+          <Form.Item name="team_id" label="所属团队" extra="留空=全局案例集（仅管理员）；挂团队后本队成员可见（批次一百一十六）">
+            <Input placeholder="团队 slug（可空=全局）" />
           </Form.Item>
           <Form.Item
             name="tsv"

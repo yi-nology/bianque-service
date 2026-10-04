@@ -40,7 +40,7 @@ const evalTSV = "id\tentry\thost\tinput\thint\n" +
 
 func TestImportSetTSV(t *testing.T) {
 	svc, db := newEvalSvc(t)
-	set, err := svc.ImportSetTSV(context.Background(), "golden-子集", evalTSV, "boss")
+	set, err := svc.ImportSetTSV(context.Background(), "golden-子集", evalTSV, "boss", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +60,11 @@ func TestImportSetTSV(t *testing.T) {
 		t.Fatalf("非 golden id 不应回填: %+v", c)
 	}
 	// 重名拒
-	if _, err := svc.ImportSetTSV(context.Background(), "golden-子集", evalTSV, "boss"); err == nil {
+	if _, err := svc.ImportSetTSV(context.Background(), "golden-子集", evalTSV, "boss", ""); err == nil {
 		t.Fatal("重名应拒")
 	}
 	// 空集拒
-	if _, err := svc.ImportSetTSV(context.Background(), "empty", "id\tentry\thost\tinput\thint\n", "boss"); err == nil {
+	if _, err := svc.ImportSetTSV(context.Background(), "empty", "id\tentry\thost\tinput\thint\n", "boss", ""); err == nil {
 		t.Fatal("空集应拒")
 	}
 	_ = db
@@ -80,7 +80,7 @@ func TestEvalRunLifecycle(t *testing.T) {
 	_ = db
 	ctx := context.Background()
 	set, err := svc.ImportSetJSON(ctx, "smoke", json.RawMessage(
-		`[{"id":"case-a","entry":"query","input":"MCP 形态探针"},{"id":"case-b","entry":"query","input":"第二条探针","expect_routes":["specialists/ghost"]}]`), "boss")
+		`[{"id":"case-a","entry":"query","input":"MCP 形态探针"},{"id":"case-b","entry":"query","input":"第二条探针","expect_routes":["specialists/ghost"]}]`), "boss", "")
 	if err != nil {
 		t.Fatalf("JSON 导入失败: %v", err)
 	}

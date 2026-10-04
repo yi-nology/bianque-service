@@ -9,6 +9,7 @@ struct EvalSetView {
     3: i32 case_count   (api.json="case_count")
     4: string created_by (api.json="created_by")
     5: string created_at (api.json="created_at")
+    6: string team_id   (api.json="team_id")   // 团队作用域（批次一百一十六；空=全局）
 }
 
 struct EvalSetList {
@@ -19,6 +20,7 @@ struct CreateEvalSetReq {
     1: required string name        (api.json="name")
     2: string tsv                  (api.json="tsv")         // 五列 TSV（id/entry/host/input/hint）
     3: string cases_json           (api.json="cases_json")  // JSON 数组（可带 expect_routes）
+    4: string team_id              (api.json="team_id")     // 团队作用域（批次一百一十六；空=全局仅 admin，非空须本队成员）
 }
 
 struct EvalRunView {

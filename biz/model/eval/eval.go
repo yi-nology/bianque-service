@@ -17,6 +17,8 @@ type EvalSetView struct {
 	CaseCount int32  `thrift:"case_count,3" form:"case_count" json:"case_count" query:"case_count"`
 	CreatedBy string `thrift:"created_by,4" form:"created_by" json:"created_by" query:"created_by"`
 	CreatedAt string `thrift:"created_at,5" form:"created_at" json:"created_at" query:"created_at"`
+	// 团队作用域（批次一百一十六；空=全局）
+	TeamID string `thrift:"team_id,6" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewEvalSetView() *EvalSetView {
@@ -46,12 +48,17 @@ func (p *EvalSetView) GetCreatedAt() (v string) {
 	return p.CreatedAt
 }
 
+func (p *EvalSetView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_EvalSetView = map[int16]string{
 	1: "id",
 	2: "name",
 	3: "case_count",
 	4: "created_by",
 	5: "created_at",
+	6: "team_id",
 }
 
 func (p *EvalSetView) Read(iprot thrift.TProtocol) (err error) {
@@ -108,6 +115,14 @@ func (p *EvalSetView) Read(iprot thrift.TProtocol) (err error) {
 		case 5:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -197,6 +212,17 @@ func (p *EvalSetView) ReadField5(iprot thrift.TProtocol) error {
 	p.CreatedAt = _field
 	return nil
 }
+func (p *EvalSetView) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *EvalSetView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -222,6 +248,10 @@ func (p *EvalSetView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField5(oprot); err != nil {
 			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
 			goto WriteFieldError
 		}
 	}
@@ -325,6 +355,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *EvalSetView) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
 }
 
 func (p *EvalSetView) String() string {
@@ -501,6 +548,8 @@ type CreateEvalSetReq struct {
 	Tsv string `thrift:"tsv,2" form:"tsv" json:"tsv" query:"tsv"`
 	// JSON 数组（可带 expect_routes）
 	CasesJSON string `thrift:"cases_json,3" form:"cases_json" json:"cases_json" query:"cases_json"`
+	// 团队作用域（批次一百一十六；空=全局仅 admin，非空须本队成员）
+	TeamID string `thrift:"team_id,4" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewCreateEvalSetReq() *CreateEvalSetReq {
@@ -522,10 +571,15 @@ func (p *CreateEvalSetReq) GetCasesJSON() (v string) {
 	return p.CasesJSON
 }
 
+func (p *CreateEvalSetReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_CreateEvalSetReq = map[int16]string{
 	1: "name",
 	2: "tsv",
 	3: "cases_json",
+	4: "team_id",
 }
 
 func (p *CreateEvalSetReq) Read(iprot thrift.TProtocol) (err error) {
@@ -568,6 +622,14 @@ func (p *CreateEvalSetReq) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -641,6 +703,17 @@ func (p *CreateEvalSetReq) ReadField3(iprot thrift.TProtocol) error {
 	p.CasesJSON = _field
 	return nil
 }
+func (p *CreateEvalSetReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *CreateEvalSetReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -658,6 +731,10 @@ func (p *CreateEvalSetReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -727,6 +804,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *CreateEvalSetReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
 func (p *CreateEvalSetReq) String() string {

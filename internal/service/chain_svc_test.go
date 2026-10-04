@@ -53,21 +53,21 @@ func TestChainSvcPinnedSkillCheck(t *testing.T) {
 	pinnedSpec := "slug: workflow/custom/pin\nname: 钉技能链\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n    instruction: 可选补充\n"
 
 	// 缝未装配：仅结构层把门（可创建）
-	if _, err := svc.Create(ctx, "workflow/custom/pin", "", "", pinnedSpec, "u1"); err != nil {
+	if _, err := svc.Create(ctx, "workflow/custom/pin", "", "", pinnedSpec, "u1", ""); err != nil {
 		t.Fatalf("缝未装配应跳过库校验: %v", err)
 	}
 	// 阻断：技能不存在 → 400
 	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
 		return "钉扎技能 ghost 不存在（包未加载或已下线）"
 	})
-	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1"); err == nil || !strings.Contains(err.Error(), "不存在") {
+	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("缺失技能应拒绝: %v", err)
 	}
 	// 建议级（⚠ 前缀）：不阻断创建
 	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
 		return "⚠ 钉扎技能 disk-sop 未挂在该专家技能集"
 	})
-	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1"); err != nil {
+	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1", ""); err != nil {
 		t.Fatalf("⚠ 建议级不应阻断: %v", err)
 	}
 	// Outline：agent 行显示钉扎技能（缝放行态）
@@ -82,19 +82,19 @@ func TestChainSvcCreateValidation(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
 	// 非法 slug
-	if _, err := svc.Create(ctx, "workflow/other/x", "", "", chainSpecOK, "u1"); err == nil || !strings.Contains(err.Error(), "非法") && !strings.Contains(err.Error(), "校验失败") {
+	if _, err := svc.Create(ctx, "workflow/other/x", "", "", chainSpecOK, "u1", ""); err == nil || !strings.Contains(err.Error(), "非法") && !strings.Contains(err.Error(), "校验失败") {
 		t.Fatalf("非法 slug 应拒绝: %v", err)
 	}
 	// DSL 问题清单（缺 instruction）
-	if _, err := svc.Create(ctx, "workflow/custom/a", "", "", "slug: workflow/custom/a\nsteps:\n  - agent: specialists/io-analysis\n", "u1"); err == nil || !strings.Contains(err.Error(), "缺 instruction") {
+	if _, err := svc.Create(ctx, "workflow/custom/a", "", "", "slug: workflow/custom/a\nsteps:\n  - agent: specialists/io-analysis\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "缺 instruction") {
 		t.Fatalf("坏 DSL 应 400 带清单: %v", err)
 	}
 	// 步骤专家未注册
-	if _, err := svc.Create(ctx, "workflow/custom/a", "", "", "slug: workflow/custom/a\nsteps:\n  - agent: specialists/ghost\n    instruction: x\n", "u1"); err == nil || !strings.Contains(err.Error(), "未注册") {
+	if _, err := svc.Create(ctx, "workflow/custom/a", "", "", "slug: workflow/custom/a\nsteps:\n  - agent: specialists/ghost\n    instruction: x\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "未注册") {
 		t.Fatalf("未注册专家应拒绝: %v", err)
 	}
 	// 包链 slug 冲突
-	if _, err := svc.Create(ctx, "workflow/system-patrol", "", "", "slug: workflow/system-patrol\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x\n", "u1"); err == nil || !strings.Contains(err.Error(), "冲突") {
+	if _, err := svc.Create(ctx, "workflow/system-patrol", "", "", "slug: workflow/system-patrol\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "冲突") {
 		t.Fatalf("包链冲突应拒绝: %v", err)
 	}
 }
@@ -102,7 +102,7 @@ func TestChainSvcCreateValidation(t *testing.T) {
 func TestChainSvcLifecycle(t *testing.T) {
 	svc, refreshed := chainSvcFixture(t)
 	ctx := context.Background()
-	tpl, err := svc.Create(ctx, "workflow/custom/a", "A", "d", chainSpecOK, "u1")
+	tpl, err := svc.Create(ctx, "workflow/custom/a", "A", "d", chainSpecOK, "u1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestChainSvcLifecycle(t *testing.T) {
 func TestChainSvcRun(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
-	tpl, err := svc.Create(ctx, "workflow/custom/a", "A", "", chainSpecOK, "u1")
+	tpl, err := svc.Create(ctx, "workflow/custom/a", "A", "", chainSpecOK, "u1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,13 +194,13 @@ func TestChainSvcSlugRuleAndExpertCollision(t *testing.T) {
 	ctx := context.Background()
 	// 非 custom 前缀（冲突审计真冲突 2）：可解析可过 DSL，也必须 400 且指明 slug 规则
 	spec := "slug: plain-slug\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n"
-	if _, err := svc.Create(ctx, "plain-slug", "", "", spec, "u1"); err == nil || !strings.Contains(err.Error(), "workflow/custom") {
+	if _, err := svc.Create(ctx, "plain-slug", "", "", spec, "u1", ""); err == nil || !strings.Contains(err.Error(), "workflow/custom") {
 		t.Fatalf("非 custom slug 应拒绝并指明规则: %v", err)
 	}
 	// 专家撞名（真冲突 1）：注册缝对 custom 形态 slug 也返回 true → 拒绝（劫持派发）
 	svc.SetRegistered(func(slug string) bool { return slug == "specialists/io-analysis" || slug == "workflow/custom/hijack" })
 	hijack := "slug: workflow/custom/hijack\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n"
-	if _, err := svc.Create(ctx, "workflow/custom/hijack", "", "", hijack, "u1"); err == nil || !strings.Contains(err.Error(), "劫持") {
+	if _, err := svc.Create(ctx, "workflow/custom/hijack", "", "", hijack, "u1", ""); err == nil || !strings.Contains(err.Error(), "劫持") {
 		t.Fatalf("撞名专家的 slug 应拒绝: %v", err)
 	}
 }
@@ -212,14 +212,14 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 		t.Fatalf("未注入缝应返回 nil")
 	}
 	// 建一条启用链 + 一条停用链，规则指向 启用/停用/包链/缺失 四态
-	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1")
+	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetEnabled(ctx, ok.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1")
+	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1", "")
 	_ = off
 	svc.SetAlertRoutes(func() []conf.AlertChainRoute {
 		return []conf.AlertChainRoute{
@@ -271,11 +271,11 @@ func TestChainSvcToolWarnNonBlocking(t *testing.T) {
 		t.Fatalf("应 1 警告 0 硬问题，得 warn=%d block=%d: %v", warn, block, probs)
 	}
 	// ⚠ 不阻断创建（工具面是动态面）；硬问题（引用非法）仍阻断
-	if _, err := svc.Create(ctx, "workflow/custom/tw", "", "", spec, "u1"); err != nil {
+	if _, err := svc.Create(ctx, "workflow/custom/tw", "", "", spec, "u1", ""); err != nil {
 		t.Fatalf("⚠ 警告不应阻断创建: %v", err)
 	}
 	badRef := "slug: workflow/custom/tb\nsteps:\n  - type: tool\n    tool: no-dot-ref\n"
-	if _, err := svc.Create(ctx, "workflow/custom/tb", "", "", badRef, "u1"); err == nil || !strings.Contains(err.Error(), "server.tool") {
+	if _, err := svc.Create(ctx, "workflow/custom/tb", "", "", badRef, "u1", ""); err == nil || !strings.Contains(err.Error(), "server.tool") {
 		t.Fatalf("非法引用应硬阻断: %v", err)
 	}
 }
@@ -314,7 +314,7 @@ func TestChainSvcListMergesPackChains(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
 
-	list, err := svc.List(ctx)
+	list, err := svc.List(ctx, adminViewerOf())
 	if err != nil {
 		t.Fatal(err)
 	}

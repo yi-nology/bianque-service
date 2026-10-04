@@ -18,6 +18,8 @@ type CreateChainReq struct {
 	Description string `thrift:"description,3" form:"description" json:"description" query:"description"`
 	// agents.ChainDef 的 YAML 文本（前端编辑面）
 	SpecYaml string `thrift:"spec_yaml,4" form:"spec_yaml" json:"spec_yaml" query:"spec_yaml"`
+	// 团队作用域（批次一百一十六；空=全局仅 admin，非空须本队成员）
+	TeamID string `thrift:"team_id,5" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewCreateChainReq() *CreateChainReq {
@@ -43,11 +45,16 @@ func (p *CreateChainReq) GetSpecYaml() (v string) {
 	return p.SpecYaml
 }
 
+func (p *CreateChainReq) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_CreateChainReq = map[int16]string{
 	1: "slug",
 	2: "name",
 	3: "description",
 	4: "spec_yaml",
+	5: "team_id",
 }
 
 func (p *CreateChainReq) Read(iprot thrift.TProtocol) (err error) {
@@ -96,6 +103,14 @@ func (p *CreateChainReq) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -174,6 +189,17 @@ func (p *CreateChainReq) ReadField4(iprot thrift.TProtocol) error {
 	p.SpecYaml = _field
 	return nil
 }
+func (p *CreateChainReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *CreateChainReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -195,6 +221,10 @@ func (p *CreateChainReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -281,6 +311,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *CreateChainReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *CreateChainReq) String() string {
@@ -1336,6 +1383,8 @@ type ChainTemplateView struct {
 	CreatedBy string `thrift:"created_by,8" form:"created_by" json:"created_by" query:"created_by"`
 	CreatedAt string `thrift:"created_at,9" form:"created_at" json:"created_at" query:"created_at"`
 	UpdatedAt string `thrift:"updated_at,10" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 团队作用域（批次一百一十六；空=全局）
+	TeamID string `thrift:"team_id,11" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewChainTemplateView() *ChainTemplateView {
@@ -1385,6 +1434,10 @@ func (p *ChainTemplateView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *ChainTemplateView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_ChainTemplateView = map[int16]string{
 	1:  "id",
 	2:  "slug",
@@ -1396,6 +1449,7 @@ var fieldIDToName_ChainTemplateView = map[int16]string{
 	8:  "created_by",
 	9:  "created_at",
 	10: "updated_at",
+	11: "team_id",
 }
 
 func (p *ChainTemplateView) Read(iprot thrift.TProtocol) (err error) {
@@ -1492,6 +1546,14 @@ func (p *ChainTemplateView) Read(iprot thrift.TProtocol) (err error) {
 		case 10:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField10(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 11:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField11(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1636,6 +1698,17 @@ func (p *ChainTemplateView) ReadField10(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *ChainTemplateView) ReadField11(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *ChainTemplateView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1681,6 +1754,10 @@ func (p *ChainTemplateView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField10(oprot); err != nil {
 			fieldId = 10
+			goto WriteFieldError
+		}
+		if err = p.writeField11(oprot); err != nil {
+			fieldId = 11
 			goto WriteFieldError
 		}
 	}
@@ -1869,6 +1946,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
+}
+
+func (p *ChainTemplateView) writeField11(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 11); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
 }
 
 func (p *ChainTemplateView) String() string {

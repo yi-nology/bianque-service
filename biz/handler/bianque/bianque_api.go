@@ -1294,10 +1294,27 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &alert.AlertWebhookView{SessionID: res.SessionID, Deduped: res.Deduped, Merged: res.Merged})
 }
 
-// ListChains 链模板名册（spec 2026-09-18-chain-v2-workflow §7）。
+// chainManageGuard 链模板写守卫（批次一百一十六）：全局链仅 admin；团队链=本队成员
+// （admin 恒可）。tpl 由调用方取好。
+func chainManageGuard(ctx context.Context, c *app.RequestContext, tpl *model.ChainTemplate) bool {
+	v := viewerOf(c)
+	if v.Admin() {
+		return true
+	}
+	if tpl.TeamID != "" && deps.Teams.IsMember(ctx, tpl.TeamID, v.Identity) {
+		return true
+	}
+	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员或本队成员可管理该链"))
+	return false
+}
+
+// ListChains 链模板名册（spec 2026-09-18-chain-v2-workflow §7；批次一百一十六读过滤）。
 // @router /api/v1/chains [GET]
 func ListChains(ctx context.Context, c *app.RequestContext) {
-	list, err := deps.Chains.List(ctx)
+	if !requireLogin(ctx, c) {
+		return
+	}
+	list, err := deps.Chains.List(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1308,15 +1325,32 @@ func ListChains(ctx context.Context, c *app.RequestContext) {
 // CreateChain 创建模板（slug 规则/DSL 校验/包链冲突，失败 400 带逐条清单）。
 // @router /api/v1/chains/create [POST]
 func CreateChain(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
 	var req chain.CreateChainReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	// 团队作用域守卫（批次一百一十六，拍板「链=资产」）：admin 任意含全局；成员须挂
+	// 本队（团队须存在）；全局链仅 admin。
+	v := viewerOf(c)
+	teamID := req.GetTeamID()
+	if teamID != "" {
+		if _, err := deps.Teams.Get(ctx, teamID); err != nil {
+			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("团队不存在: "+teamID))
+			return
+		}
+		if !v.Admin() && !deps.Teams.IsMember(ctx, teamID, v.Identity) {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+			return
+		}
+	} else if !v.Admin() {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("全局链仅管理员可建；团队链须挂本队"))
+		return
+	}
 	tpl, err := deps.Chains.Create(ctx, req.Slug, req.Name, req.Description, req.SpecYaml,
-		c.GetString(bianqueauth.OperatorContextKey))
+		operatorOf(c), teamID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1327,11 +1361,16 @@ func CreateChain(ctx context.Context, c *app.RequestContext) {
 // UpdateChain 更新（slug 不可变；spec 全量替换；启用中即时刷新引擎视图）。
 // @router /api/v1/chains/update [POST]
 func UpdateChain(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req chain.UpdateChainReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
+	if err0 != nil {
+		mw.Fail(ctx, c, err0)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl0) {
 		return
 	}
 	tpl, err := deps.Chains.Update(ctx, req.ChainID, req.Name, req.Description, req.SpecYaml)
@@ -1360,11 +1399,16 @@ func GetChain(ctx context.Context, c *app.RequestContext) {
 // SetChainEnabled 启停（启用=当前 spec 全量复验；停用=从引擎视图摘除）。
 // @router /api/v1/chains/enabled [POST]
 func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req chain.SetChainEnabledReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
+	if err0 != nil {
+		mw.Fail(ctx, c, err0)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl0) {
 		return
 	}
 	tpl, err := deps.Chains.SetEnabled(ctx, req.ChainID, req.Enabled)
@@ -1378,11 +1422,16 @@ func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
 // DeleteChain 删除（仅停用态；被 automation 绑定 409）。
 // @router /api/v1/chains/delete [POST]
 func DeleteChain(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req chain.ChainIDReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
+	if err0 != nil {
+		mw.Fail(ctx, c, err0)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl0) {
 		return
 	}
 	if err := deps.Chains.Delete(ctx, req.ChainID); err != nil {
@@ -1395,11 +1444,16 @@ func DeleteChain(ctx context.Context, c *app.RequestContext) {
 // RunChain 手动触发（entry=chain 建会话，治理链零旁路；停用 409）。
 // @router /api/v1/chains/run [POST]
 func RunChain(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
 	var req chain.RunChainReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
+	if err0 != nil {
+		mw.Fail(ctx, c, err0)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl0) {
 		return
 	}
 	sess, err := deps.Chains.Run(ctx, req.ChainID, req.Input, req.Host,
@@ -3424,7 +3478,7 @@ func MyTeams(ctx context.Context, c *app.RequestContext) {
 // evalSetViewOf / evalRunViewOf / evalCaseViewOf 行 → 视图（isoTime 统一）。
 func evalSetViewOf(r *model.EvalSet) *eval.EvalSetView {
 	return &eval.EvalSetView{ID: int64(r.ID), Name: r.Name, CaseCount: int32(r.CaseCount),
-		CreatedBy: r.CreatedBy, CreatedAt: isoTime(r.CreatedAt)}
+		CreatedBy: r.CreatedBy, CreatedAt: isoTime(r.CreatedAt), TeamID: r.TeamID}
 }
 
 func evalRunViewOf(r *model.EvalRun) *eval.EvalRunView {
@@ -3440,13 +3494,36 @@ func evalCaseViewOf(r *model.EvalCaseResult) *eval.EvalCaseView {
 		LlmCalls: r.LLMCalls, CostUsd: r.CostUSD, Error: r.Error}
 }
 
-// ListEvalSets 案例集名册（admin；真实 LLM 额度面）。
+// evalTeamGuard 评测集团队守卫（批次一百一十六）：admin 任意含全局；成员须本队
+// （团队须存在）。失败已响应并返回 false。
+func evalTeamGuard(ctx context.Context, c *app.RequestContext, teamID string) bool {
+	v := viewerOf(c)
+	if teamID == "" {
+		if !v.Admin() {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("全局案例集仅管理员可建；团队集须挂本队"))
+			return false
+		}
+		return true
+	}
+	if _, err := deps.Teams.Get(ctx, teamID); err != nil {
+		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("团队不存在: "+teamID))
+		return false
+	}
+	if !v.Admin() && !deps.Teams.IsMember(ctx, teamID, v.Identity) {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+		return false
+	}
+	return true
+}
+
+// ListEvalSets 案例集名册（批次一百一十六：requireLogin 读面收口+Viewer 过滤——
+// admin 全量，成员=global+本队；真实 LLM 额度面写守卫见 CreateEvalSet）。
 // @router /api/v1/evals/sets [GET]
 func ListEvalSets(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
-	rows, err := deps.Evals.ListSets(ctx)
+	rows, err := deps.Evals.ListSets(ctx, viewerOf(c)) // 批次一百一十六：成员=global+本队
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3462,11 +3539,14 @@ func ListEvalSets(ctx context.Context, c *app.RequestContext) {
 // eval-golden/cases.tsv 同构，JSON 可显式带 expect_routes）。
 // @router /api/v1/evals/sets [POST]
 func CreateEvalSet(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
 	var req eval.CreateEvalSetReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !evalTeamGuard(ctx, c, req.GetTeamID()) {
 		return
 	}
 	var (
@@ -3474,9 +3554,9 @@ func CreateEvalSet(ctx context.Context, c *app.RequestContext) {
 		err error
 	)
 	if tsv := strings.TrimSpace(req.Tsv); tsv != "" {
-		row, err = deps.Evals.ImportSetTSV(ctx, req.Name, tsv, operatorOf(c))
+		row, err = deps.Evals.ImportSetTSV(ctx, req.Name, tsv, operatorOf(c), req.GetTeamID())
 	} else if cj := strings.TrimSpace(req.CasesJSON); cj != "" {
-		row, err = deps.Evals.ImportSetJSON(ctx, req.Name, json.RawMessage(cj), operatorOf(c))
+		row, err = deps.Evals.ImportSetJSON(ctx, req.Name, json.RawMessage(cj), operatorOf(c), req.GetTeamID())
 	} else {
 		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("tsv 与 cases_json 二选一必填"))
 		return

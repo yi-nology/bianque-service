@@ -2261,6 +2261,9 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 			Name: r.Name, Source: r.Source, Origin: r.Origin, Version: r.Version,
 			Description: r.Description, Disabled: r.Disabled, Experts: r.Experts,
 			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt, DirPresent: r.DirPresent,
+			// 专家级迷你包血缘与源包漂移（服务层从 provenance.json 装配；nil=无/未知）。
+			DerivedFrom:  mapDerivedFrom(r.DerivedFrom),
+			DerivedStale: r.DerivedStale,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -2348,6 +2351,13 @@ func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: req.Name})
 }
 
+// mapDerivedFrom 血缘 DTO 转换（service 与 biz 各有同构类型；nil 透传）。
+func mapDerivedFrom(v *service.PluginDerivedFrom) *plugin.PluginDerivedFrom {
+	if v == nil {
+		return nil
+	}
+	return &plugin.PluginDerivedFrom{Pack: v.Pack, Version: v.Version, Expert: v.Expert}
+}
 
 // pluginOpView 管理操作结果视图组装。
 func pluginOpView(v *service.PluginAdminView) *plugin.PluginOpView {

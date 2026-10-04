@@ -48,6 +48,16 @@ struct PluginAdminView {
     8: string fingerprint (api.json="fingerprint") // pack.yaml sha256
     9: string installed_at (api.json="installed_at")
     10: bool dir_present  (api.json="dir_present") // experts/ 目录在位（漂移可见）
+    11: optional PluginDerivedFrom derived_from (api.json="derived_from") // 专家级迷你包血缘（子集安装产物，2026-10-05 批）
+    12: optional bool derived_stale (api.json="derived_stale") // 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
+}
+
+// 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；
+// spec 2026-10-05-per-expert-install §3）。
+struct PluginDerivedFrom {
+    1: string pack (api.json="pack")
+    2: string version (api.json="version")
+    3: string expert (api.json="expert")
 }
 
 struct ListPluginAdminView {

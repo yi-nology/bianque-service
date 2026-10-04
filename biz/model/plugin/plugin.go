@@ -1590,6 +1590,10 @@ type PluginAdminView struct {
 	InstalledAt string `thrift:"installed_at,9" form:"installed_at" json:"installed_at" query:"installed_at"`
 	// experts/ 目录在位（漂移可见）
 	DirPresent bool `thrift:"dir_present,10" form:"dir_present" json:"dir_present" query:"dir_present"`
+	// 专家级迷你包血缘（子集安装产物，2026-10-05 批）
+	DerivedFrom *PluginDerivedFrom `thrift:"derived_from,11,optional" form:"derived_from" json:"derived_from,omitempty" query:"derived_from"`
+	// 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
+	DerivedStale *bool `thrift:"derived_stale,12,optional" form:"derived_stale" json:"derived_stale,omitempty" query:"derived_stale"`
 }
 
 func NewPluginAdminView() *PluginAdminView {
@@ -1639,6 +1643,24 @@ func (p *PluginAdminView) GetDirPresent() (v bool) {
 	return p.DirPresent
 }
 
+var PluginAdminView_DerivedFrom_DEFAULT *PluginDerivedFrom
+
+func (p *PluginAdminView) GetDerivedFrom() (v *PluginDerivedFrom) {
+	if !p.IsSetDerivedFrom() {
+		return PluginAdminView_DerivedFrom_DEFAULT
+	}
+	return p.DerivedFrom
+}
+
+var PluginAdminView_DerivedStale_DEFAULT bool
+
+func (p *PluginAdminView) GetDerivedStale() (v bool) {
+	if !p.IsSetDerivedStale() {
+		return PluginAdminView_DerivedStale_DEFAULT
+	}
+	return *p.DerivedStale
+}
+
 var fieldIDToName_PluginAdminView = map[int16]string{
 	1:  "name",
 	2:  "source",
@@ -1650,6 +1672,16 @@ var fieldIDToName_PluginAdminView = map[int16]string{
 	8:  "fingerprint",
 	9:  "installed_at",
 	10: "dir_present",
+	11: "derived_from",
+	12: "derived_stale",
+}
+
+func (p *PluginAdminView) IsSetDerivedFrom() bool {
+	return p.DerivedFrom != nil
+}
+
+func (p *PluginAdminView) IsSetDerivedStale() bool {
+	return p.DerivedStale != nil
 }
 
 func (p *PluginAdminView) Read(iprot thrift.TProtocol) (err error) {
@@ -1746,6 +1778,22 @@ func (p *PluginAdminView) Read(iprot thrift.TProtocol) (err error) {
 		case 10:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField10(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 11:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1902,6 +1950,25 @@ func (p *PluginAdminView) ReadField10(iprot thrift.TProtocol) error {
 	p.DirPresent = _field
 	return nil
 }
+func (p *PluginAdminView) ReadField11(iprot thrift.TProtocol) error {
+	_field := NewPluginDerivedFrom()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.DerivedFrom = _field
+	return nil
+}
+func (p *PluginAdminView) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.DerivedStale = _field
+	return nil
+}
 
 func (p *PluginAdminView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1947,6 +2014,14 @@ func (p *PluginAdminView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField10(oprot); err != nil {
 			fieldId = 10
+			goto WriteFieldError
+		}
+		if err = p.writeField11(oprot); err != nil {
+			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -2145,11 +2220,283 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
 }
 
+func (p *PluginAdminView) writeField11(oprot thrift.TProtocol) (err error) {
+	if p.IsSetDerivedFrom() {
+		if err = oprot.WriteFieldBegin("derived_from", thrift.STRUCT, 11); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.DerivedFrom.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
+}
+
+func (p *PluginAdminView) writeField12(oprot thrift.TProtocol) (err error) {
+	if p.IsSetDerivedStale() {
+		if err = oprot.WriteFieldBegin("derived_stale", thrift.BOOL, 12); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.DerivedStale); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
 func (p *PluginAdminView) String() string {
 	if p == nil {
 		return "<nil>"
 	}
 	return fmt.Sprintf("PluginAdminView(%+v)", *p)
+
+}
+
+// 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；
+// spec 2026-10-05-per-expert-install §3）。
+type PluginDerivedFrom struct {
+	Pack    string `thrift:"pack,1" form:"pack" json:"pack" query:"pack"`
+	Version string `thrift:"version,2" form:"version" json:"version" query:"version"`
+	Expert  string `thrift:"expert,3" form:"expert" json:"expert" query:"expert"`
+}
+
+func NewPluginDerivedFrom() *PluginDerivedFrom {
+	return &PluginDerivedFrom{}
+}
+
+func (p *PluginDerivedFrom) InitDefault() {
+}
+
+func (p *PluginDerivedFrom) GetPack() (v string) {
+	return p.Pack
+}
+
+func (p *PluginDerivedFrom) GetVersion() (v string) {
+	return p.Version
+}
+
+func (p *PluginDerivedFrom) GetExpert() (v string) {
+	return p.Expert
+}
+
+var fieldIDToName_PluginDerivedFrom = map[int16]string{
+	1: "pack",
+	2: "version",
+	3: "expert",
+}
+
+func (p *PluginDerivedFrom) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_PluginDerivedFrom[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *PluginDerivedFrom) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Pack = _field
+	return nil
+}
+func (p *PluginDerivedFrom) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Version = _field
+	return nil
+}
+func (p *PluginDerivedFrom) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Expert = _field
+	return nil
+}
+
+func (p *PluginDerivedFrom) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("PluginDerivedFrom"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *PluginDerivedFrom) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("pack", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Pack); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *PluginDerivedFrom) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("version", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Version); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *PluginDerivedFrom) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("expert", thrift.STRING, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Expert); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *PluginDerivedFrom) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("PluginDerivedFrom(%+v)", *p)
 
 }
 

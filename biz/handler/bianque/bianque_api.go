@@ -2492,7 +2492,7 @@ func memoryAtomView(a *model.MemoryAtom) *memory.MemoryAtomView {
 		Assertion: a.Assertion, Quote: a.Quote, Kind: a.Kind, Importance: a.Importance,
 		Status: a.Status, SupersededBy: sb,
 		SourceCaseID: a.SourceCaseID, SourceSessionID: a.SourceSessionID,
-		CreatedBy: a.CreatedBy, Hits: int32(a.Hits),
+		CreatedBy: a.CreatedBy, Hits: int32(a.Hits), TeamID: a.TeamID,
 		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
 	}
 }
@@ -2500,7 +2500,7 @@ func memoryAtomView(a *model.MemoryAtom) *memory.MemoryAtomView {
 // CreateMemoryAtom .
 // @router /api/v1/memory/atoms [POST]
 func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requireLogin(ctx, c) {
 		return
 	}
 	var err error

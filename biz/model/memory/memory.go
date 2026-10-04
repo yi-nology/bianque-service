@@ -31,6 +31,8 @@ type MemoryAtomView struct {
 	Hits      int32  `thrift:"hits,13" form:"hits" json:"hits" query:"hits"`
 	CreatedAt string `thrift:"created_at,14" form:"created_at" json:"created_at" query:"created_at"`
 	UpdatedAt string `thrift:"updated_at,15" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 团队维度（批次一百一十五；空=global）
+	TeamID string `thrift:"team_id,16" form:"team_id" json:"team_id" query:"team_id"`
 }
 
 func NewMemoryAtomView() *MemoryAtomView {
@@ -100,6 +102,10 @@ func (p *MemoryAtomView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *MemoryAtomView) GetTeamID() (v string) {
+	return p.TeamID
+}
+
 var fieldIDToName_MemoryAtomView = map[int16]string{
 	1:  "id",
 	2:  "subject_kind",
@@ -116,6 +122,7 @@ var fieldIDToName_MemoryAtomView = map[int16]string{
 	13: "hits",
 	14: "created_at",
 	15: "updated_at",
+	16: "team_id",
 }
 
 func (p *MemoryAtomView) Read(iprot thrift.TProtocol) (err error) {
@@ -252,6 +259,14 @@ func (p *MemoryAtomView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -451,6 +466,17 @@ func (p *MemoryAtomView) ReadField15(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *MemoryAtomView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamID = _field
+	return nil
+}
 
 func (p *MemoryAtomView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -516,6 +542,10 @@ func (p *MemoryAtomView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -789,6 +819,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *MemoryAtomView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_id", thrift.STRING, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *MemoryAtomView) String() string {

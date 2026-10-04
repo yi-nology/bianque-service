@@ -18,6 +18,7 @@ struct MemoryAtomView {
     13: i32 hits              (api.json="hits")
     14: string created_at     (api.json="created_at")
     15: string updated_at     (api.json="updated_at")
+    16: string team_id        (api.json="team_id")   // 团队维度（批次一百一十五；空=global）
 }
 
 struct ListMemoryAtomsReq {

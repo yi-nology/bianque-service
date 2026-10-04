@@ -386,7 +386,10 @@ func judgeEndorsedSlug(judge *protocol.Report, reports []protocol.Report, recSou
 	}
 	endorsed := ""
 	for _, r := range reports {
-		if r.AgentName == recSource || stanceOn(judge, r.AgentName) != protocol.VerdictAdopt {
+		// 合议自身永不入候选（批次一百三十一防御补口）：若合议 LLM 越权自产 recommendation
+		// 且 verdicts 含对自身的 adopt，endorsed=合议本身会让其自产建议经 applyJudgeEndorsement
+		// 回流终报，绕开 mergeJudge 的「合议无执行权」剥离——铁律边界不做概率假设。
+		if r.AgentName == JudgeSlug || r.AgentName == recSource || stanceOn(judge, r.AgentName) != protocol.VerdictAdopt {
 			continue
 		}
 		if r.Recommendation == nil || r.Recommendation.Action == "" || r.Recommendation.Action == protocol.ActionNone {
@@ -402,8 +405,10 @@ func judgeEndorsedSlug(judge *protocol.Report, reports []protocol.Report, recSou
 
 // applyJudgeEndorsement 选边落终报（批次一百二十八）：把被采信报告的建议换入聚合报告。
 // 建议仍来自子报告而非合议自产——「合议无执行权限」边界不变（mergeJudge 剥的是合议
-// 报告体里的建议字段）；Followup+summary 留痕 provenance；返回更新后的 recSource，
-// 下游 dispute 钳制（applyDisputeCap）与事件 source_slug 随新来源生效。无候选原样返回。
+// 报告体里的建议字段）；Followup+summary 留痕 provenance（verdict_judged 事件在合议
+// 环节内已发布、先于选边发生，故事件 source_slug 恒为原来源——选边 provenance 以终报
+// summary/followups 为准，批次一百三十一注释勘误）；返回更新后的 recSource，下游
+// dispute 钳制（applyDisputeCap）随新来源生效。无候选原样返回。
 // 必须在 judgeBlocksAutoExec 判定之后调用（reject 阻塞语义不被选边中和）、mergeJudge
 // 之前调用（orig 携带被采信建议进终报）。
 func applyJudgeEndorsement(agg *protocol.Report, judge *protocol.Report, reports []protocol.Report, recSource string) string {

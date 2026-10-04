@@ -407,6 +407,35 @@ describe('buildTimeline verdict_judged 合议卡', () => {
     expect(item.ev.payload?.skipped).toBe('judge_error');
   });
 
+  it('批次一百三十一：trigger/calibration/coverage_gap 入卡载荷（异常形态不炸）', () => {
+    const judged = ev({
+      id: 1,
+      type: 'verdict_judged',
+      payload: {
+        flow: 'fault_chain',
+        trigger: 'action_conflict',
+        stances: [{ agent: 'specialists/a', stance: 'adopt' }],
+        confidence: 'medium',
+        calibration: 'clamped_over',
+        coverage_gap: ['specialists/b', 'specialists/c'],
+      },
+    });
+    const [item] = verdictItems(buildTimeline(session, [], [judged], {}, null));
+    expect(item.trigger).toBe('action_conflict');
+    expect(item.calibration).toBe('clamped_over');
+    expect(item.coverageGap).toEqual(['specialists/b', 'specialists/c']);
+    // 异常形态：非字符串/非数组一律 undefined，不炸不误显。
+    const bad = ev({
+      id: 2,
+      type: 'verdict_judged',
+      payload: { trigger: 42, calibration: { x: 1 }, coverage_gap: 'oops' },
+    });
+    const [badItem] = verdictItems(buildTimeline(session, [], [bad], {}, null));
+    expect(badItem.trigger).toBeUndefined();
+    expect(badItem.calibration).toBeUndefined();
+    expect(badItem.coverageGap).toBeUndefined();
+  });
+
   it('异常 stances 形态（非数组）不炸；合议卡入列前先收口并行专家组', () => {
     const events = [
       ev({ id: 1, type: 'step_started', step_id: 2, payload: { depth: 2, agent: 'specialists/a' } }),

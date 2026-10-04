@@ -3,6 +3,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百三十一 · 合议批四：收口四件（铁律补口/注释勘误/口径守门/合议卡展示）
+
+### Changed
+- **选边候选排除合议自身（「合议无执行权」防御补口）**：judgeEndorsedSlug 候选循环
+  显式跳过 JudgeSlug——若合议 LLM 越权自产 recommendation 且 verdicts 含对自身 adopt，
+  此前可经选边回流终报绕开 mergeJudge 的建议剥离；铁律边界不做概率假设，测试钉住。
+- **前端合议卡补全（用户面）**：VerdictCard 补 trigger（触发门人话：建议互斥/置信度
+  分裂/低置信/同型异标/处置与无恙矛盾…，词表 VERDICT_TRIGGER_META）、calibration
+  （置信度已钳制/已回退）、coverage_gap（漏裁补记·N）三个标记；timeline.ts verdict
+  载荷类型同步扩展，异常形态（非字符串/非数组）一律 undefined 不炸。用户从此在会话
+  页看得见「为什么触发合议、置信度是否被引擎钳过、有没有漏裁补记」。
+- **三处口径漂移守门**（批次一百二十七模板变量守门同型先例）：TestVerdictJudgeScope-
+  Consistency 钉住「只读复核合法化」口径在引擎指令与 seed persona 两处的关键短语
+  （只读复核/不重新诊断/不产出新方案+注入防线节在位），改一边忘一边在测试炸。
+
+### Fixed
+- 批次一百二十八两处注释勘误：applyJudgeEndorsement 与 flows 两处「事件 source_slug
+  随新来源生效」与实际时序不符（verdict_judged 事件在合议环节内发布、先于选边发生）
+  ——provenance 以终报 summary/followups 为准，事件 source_slug 恒为原来源。
+
 ## [Phase④] - 2026-10-05 · 批次一百三十 · 合议批三：残余盲区收口（同域处置vs无恙窄门+缺省档细分）
 
 ### Changed

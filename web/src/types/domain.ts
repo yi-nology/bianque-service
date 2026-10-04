@@ -279,6 +279,9 @@ export type TimelineItem =
       kind: 'verdict'; // 结论合议裁决卡（verdict_judged；跳过态由 ev.payload.skipped 识别）
       stances: { agent: string; stance: VerdictStance; reason?: string }[];
       confidence: string;
+      trigger?: string; // 触发门（批次一百三十：action_conflict/…/actionable_no_conflict）
+      calibration?: string; // 校准钳制标记（批次一百二十八：clamped_over/clamped_no_signal）
+      coverageGap?: string[]; // 漏裁补记的报告 agent 列表（批次一百二十八）
       ev: WireEvent;
     }
   | {

@@ -70,3 +70,21 @@ export const VERDICT_STANCE_META: Record<string, { color: string; label: string 
   dispute: { color: 'orange', label: '存疑' },
   reject: { color: 'red', label: '否决' },
 };
+
+// 结论合议触发门（批次一百三十一：verdict_judged payload.trigger 人话化；未知值不渲染）。
+export const VERDICT_TRIGGER_META: Record<string, string> = {
+  action_conflict: '建议互斥',
+  confidence_split: '置信度分裂',
+  low_confidence: '低置信',
+  semantic_conflict: '同型异标',
+  benign_conflict: '处置与无恙矛盾',
+  actionable_no_conflict: '无分歧·带建议',
+  no_conflict_signal: '无分歧信号',
+  single_source: '单源',
+};
+
+// 结论合议校准钳制标记（批次一百二十八引擎侧 calibration 字段人话化）。
+export const VERDICT_CALIBRATION_META: Record<string, { color: string; label: string }> = {
+  clamped_over: { color: 'orange', label: '置信度已钳制（上调超限）' },
+  clamped_no_signal: { color: 'orange', label: '置信度已回退（缺诚实信号）' },
+};

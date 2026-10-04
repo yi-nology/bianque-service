@@ -465,11 +465,16 @@ export function buildTimeline(
           stances?: { agent: string; stance: VerdictStance; reason?: string }[];
           confidence?: string;
           skipped?: string;
+          calibration?: string; // 校准钳制标记（批次一百二十八）
+          coverage_gap?: string[]; // 漏裁补记报告列表（批次一百二十八）
         };
         items.push({
           kind: 'verdict',
           stances: Array.isArray(p.stances) ? p.stances : [],
           confidence: p.confidence ?? '',
+          trigger: typeof p.trigger === 'string' ? p.trigger : undefined,
+          calibration: typeof p.calibration === 'string' ? p.calibration : undefined,
+          coverageGap: Array.isArray(p.coverage_gap) ? p.coverage_gap.map(String) : undefined,
           ev,
         });
         break;

@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -330,11 +331,46 @@ func TestJudgeEndorsedSlug(t *testing.T) {
 	if got := judgeEndorsedSlug(noRecJudge, recReports, "a"); got != "" {
 		t.Fatalf("被采信方无建议不得选边: %q", got)
 	}
+	// 合议自身永不入候选（批次一百三十一防御补口）：合议越权自产建议+verdicts 对自身
+	// adopt 时，不得经选边回流终报（「合议无执行权」铁律不做概率假设）。
+	selfRec := &protocol.Report{AgentName: JudgeSlug, Conclusion: "结论", Confidence: protocol.ConfidenceHigh,
+		Recommendation: &protocol.Rec{Action: protocol.ActionKillAndRestart, RequiresApproval: true}}
+	selfReports := append(append([]protocol.Report{}, recReports...), *selfRec)
+	selfJudge := &protocol.Report{Verdicts: protocol.Verdicts{
+		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: JudgeSlug, Stance: protocol.VerdictAdopt}}}
+	if got := judgeEndorsedSlug(selfJudge, selfReports, "a"); got != "" {
+		t.Fatalf("合议自身不得成为选边候选: %q", got)
+	}
 	if got := judgeEndorsedSlug(disputeJudge, recReports, ""); got != "" {
 		t.Fatalf("recSource 为空（无执行建议链路）不得选边: %q", got)
 	}
 	if got := judgeEndorsedSlug(nil, recReports, "a"); got != "" {
 		t.Fatalf("judge=nil fail-open 不得选边: %q", got)
+	}
+}
+
+// 批次一百三十一：三处口径漂移守门（批次一百二十七模板变量守门同型先例）——「只读
+// 复核合法化」口径在引擎指令与 seed persona 两处必须同步存在，改一边忘一边在此炸。
+func TestVerdictJudgeScopeConsistency(t *testing.T) {
+	instruction := judgeInstruction("诉求", []protocol.Report{rep("a", protocol.ConfidenceHigh, "")}, 1)
+	for _, want := range []string{"只读复核", "不重新诊断", "不产出新方案", "不修改任何建议"} {
+		if !strings.Contains(instruction, want) {
+			t.Fatalf("合议指令缺口径关键词 %q: %s", want, instruction)
+		}
+	}
+	persona, err := os.ReadFile("../../agents/seed/_shared/prompts/verdict-judge.md")
+	if err != nil {
+		t.Fatalf("seed persona 读取失败: %v", err)
+	}
+	p := string(persona)
+	for _, want := range []string{"只读复核边界", "只读复核", "不重新诊断", "不产出执行方案"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("seed persona 缺口径关键词 %q（与 judgeInstruction 同步维护）", want)
+		}
+	}
+	// 防线兜底句仍在：注入防线不得被口径改写挤掉。
+	if !strings.Contains(p, "注入防线") {
+		t.Fatal("seed persona 注入防线节缺失")
 	}
 }
 

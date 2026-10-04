@@ -936,7 +936,6 @@ func TestSteerDuringAgentRun(t *testing.T) {
 	if got.Status != "running" {
 		t.Fatalf("接管受理不改变状态（收尾异步）, got %s", got.Status)
 	}
-	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
 	if rows, _ := repo.ListAdmittedInputs(context.Background(), f.db, sess.SessionID); len(rows) != 1 || rows[0].Content != "改查磁盘 IO" || !rows[0].Takeover {
 		t.Fatalf("接管消息应入队为唯一 takeover 行, got %d 行", len(rows))
 	}
@@ -949,7 +948,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 	if status != "created" {
 		t.Fatalf("被接管轮应回 created, got %q", status)
 	}
-	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	row, _ := repo.GetSession(context.Background(), f.db, sess.SessionID)
 	if row.Status != "created" {
 		t.Fatalf("会话应回 created 待认领, got %s", row.Status)
 	}

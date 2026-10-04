@@ -210,7 +210,7 @@ func milvusPurge(addr, collection string, files []string) error {
 	defer cancel()
 	cli, err := milvusClient.NewClient(ctx, milvusClient.Config{Address: addr})
 	if err != nil {
-		return fmt.Errorf("Milvus 连接: %w", err)
+		return fmt.Errorf("连接 Milvus: %w", err)
 	}
 	defer func() { _ = cli.Close() }()
 	const chunk = 500

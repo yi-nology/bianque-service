@@ -16,8 +16,7 @@ func fakeBianque(t *testing.T, calls *[]string) *httptest.Server {
 	var mu sync.Mutex
 	sessionStatus := "running"
 	report := ""
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		*calls = append(*calls, r.Method+" "+r.URL.Path)

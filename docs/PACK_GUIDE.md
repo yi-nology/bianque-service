@@ -324,6 +324,36 @@ approval/execute 节点；`requires_approval`/`decision` 协议语义不许自�
 golden vector）单源在 `bianque-tools/docs/contracts/approval-token.md`，主仓
 `internal/service/approval_exec_token.go` 与 tools `approved.go` 双侧测试钉死。
 
+### 4.2.6 工具出参契约：双通道双写（批次一百零八~一百一十一）
+
+包自带 MCP server（§4.2.1 definition 段）的**每一个工具返回**都必须走规范双写
+（MCP 2025-06-18 structured tool output）：
+
+- **构造入口**：`tools/serverkit` 的 `Structured(payload)`（载荷直出，result.Marshal
+  单源序列化）或 `StructuredRawResult(raw)`（已序列化信封直通）。两者同时产出
+  `structuredContent` 主通道 + `content[0].text` 兼容镜像，同一次序列化字节直通，
+  两通道逐字节一致。**直接构造 `mcp.NewToolResultText` 是禁用形态**（全仓 grep
+  即自查锚点，契约文档与 serverkit 实现外不应命中）；`NewToolResultError` 仅限
+  host 缺失这类 schema 违约（传输层协议错误，无业务载荷）。
+- **内层信封三形态**（terminal 系）：`_ok`/`_err`/`_confirm` 走 `result` 包
+  （OK/Err/ConfirmationRequired）；数据面工具的裸错误 dict 走 `result.BareError`；
+  securityx 系自有子信封独立维持。逐字段契约（键序/suggestion 空键保留/错误码
+  全集/golden）权威源：**`tools/docs/contracts/tool-envelope.md`**——改契约先改
+  该文档与 `result_test.go` golden，再动代码。
+- **成败语义**：业务失败在信封内（`_err`/裸 error dict）、`isError=false`——程序化
+  消费方以信封内 `success`/`exit_code` 为准，绝不以「有没有返回文本」为准。
+- **outputSchema 声明**：程序化消费的工具应声明出参 schema。平台内建工具的声明
+  单源在 `serverkit` 注册表（`registry.go`，`(server, tool) → outputSchema`，
+  Registrar.Add 自动挂接；手设不一致=注册即 panic）。第三方包 server 暂不进注册表
+  的，用 `serverkit.WithRawOutputSchema(<schema 原文>)` 自行声明——**必须逐工具对拍
+  真实载荷后加**（包内 conformance 测试：正例=真实 payload 序列化产物、反例=漂移
+  全拒），动态键/上游透传/action 异构载荷不声明。声明经 tools/list 线上透传不可用
+  （mcp-go 类型化反序列化丢 anyOf，有损）——agentkit v0.12.5 起由原始 tools/list
+  通道无损透传，但**声明单源永远在代码注册表，不在线上**。
+- **消费端**：LLM 走 text 镜像（自由文本，不受契约约束）；平台程序化解析走
+  `protocol.PayloadCandidates`（structuredContent 优先、信封骨架兜底）+ 在册工具
+  `protocol.ValidateStructured` 客户端校验（漂移只计数告警不阻断）。
+
 ### 4.3 凭证类型随包分发（credentials/*.yaml，可选）
 
 凭证是第四平面：类型声明式、实例加密落库、staging 注入 MCP server（全貌见

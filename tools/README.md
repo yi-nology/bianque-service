@@ -1,6 +1,6 @@
 # bianque-tools
 
-扁鹊（bianque）工具面：9 个 MCP server（stdio）、44 个工具（35 只读注解）、单静态二进制
+扁鹊（bianque）工具面：9 个 MCP server（stdio）、56 个工具（45 只读注解）、单静态二进制
 `bianque-tools`（子命令选 server），外加治理辅助子命令 `manifest`/`selfcheck`/`version`。
 服务 bianque 等宿主的诊断/执行/安全/脚本/知识库工具调用；Python 时代的实现
 退场为独立基线仓，仅作行为真相源与对拍基准（定位见 `legacypath`）。
@@ -13,8 +13,13 @@ catalog/                  ★ 扩展点：ServerSpec 注册表（组合根）
     Spec{Name, InfoName, APIVersion, Description, Register, SelfChecks}
     manifest / selfcheck / 子命令分发全部消费它——新增 server 只改这一处
 serverkit/                MCP stdio 骨架：Registrar/Build/Run(Named)、优雅退出、
-                          stdout 纯净规约、stderr 日志、注册表快照（Tools）
-result/                   工具信封契约：_ok/_err/_confirmation_required + 错误码
+                          stdout 纯净规约、stderr 日志、注册表快照（Tools）；
+                          出参规范双写构造（Structured/StructuredRawResult：
+                          structuredContent 主通道 + text 兼容镜像同字节，
+                          NewToolResultText 禁用）与 outputSchema 声明注册表
+                          （(server,tool)→schema，Add 自动挂接，批次一百零八~一百一十一）
+result/                   工具信封契约：_ok/_err/_confirmation_required + 裸错误 dict
+                          （BareError）+ 错误码
                           （bianque 解析端共用同一类型，漂移=编译期暴露）
 sshx/                     SSH 基建：主机判定/校验/探测（含跳板感知）、凭证 staging
                           消费、拨号（密钥/密码认证链/跳板 direct-tcpip/known_hosts）、
@@ -26,9 +31,12 @@ servers/                  领域 server（一个目录 = 一个 server = 一条 
     terminalx/            执行面（8 工具：安全门黑名单/风险评级/确认令牌 + 执行审计）
     securityx/            只读安全采集（12 工具）+ parsers/（22 个输出解析器）
                           witty 日志检测的重构设计见 docs/witty-log-detection-redesign.md（分期实施中）
+    datasources/          声明式数据源（10 工具：prometheus/alertmanager/loki/elastic/nightingale/n8n 渲染物化出数）
     scriptx/              脚本环境采集与多文件读取（2 工具）
     kbx/                  RAGFlow 检索与健康（2 工具）
     upgradeassessor/      OS 升级评估采集（4 工具：硬件/系统/网络/安全清单）
+    sysprobe/             系统探针分析器（2 工具：findings 分析/分组元数据）
+    a2ax/                 A2A 卡片抓取与任务投递（2 工具）
 manifest/ selfcheck/      治理子命令：清单 YAML（对齐 agentkit pack.ToolManifest）/
                           启动快速自检 JSON——均从 catalog 派生，零手写表
 docs/contracts/           契约规范唯一权威源：工具信封 / 凭证 staging 布局 / manifest schema
@@ -41,7 +49,10 @@ legacypath/               测试辅助：定位 Python 真相源基线仓（默�
 治理子命令 → `catalog + serverkit`。无环；server 包不反向 import catalog。
 
 **扩展：新增一个 server 三步**
-1. `servers/<name>/` 实现 `Register(*serverkit.Registrar)`（工具用 `result` 信封出参）；
+1. `servers/<name>/` 实现 `Register(*serverkit.Registrar)`（工具用 `serverkit.Structured`
+   规范双写出参——禁 `NewToolResultText`；信封形态见 `result` 包与
+   `docs/contracts/tool-envelope.md`；程序化消费工具的 outputSchema 声明入
+   serverkit 注册表，逐工具对拍载荷后加）；
 2. `catalog/catalog.go` 的 `All()` 登记一条 Spec（Name/InfoName/APIVersion/Description/Register）；
 3. 可选：登记 `SelfChecks`（自检附加项；工具数与 ssh config 目录是公共项）。
 

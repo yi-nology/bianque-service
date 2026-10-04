@@ -40,8 +40,8 @@ repo 层                  eventbus                      engine/
 外部仓库：
   agentkit v0.10.3 —— 版本化引入（非 replace），Agent 内核原语库（clarify/router/skill/
                       pack/mcp/policy/logredact/agentrun/progress/worker/lineage/obsx…）
-  bianque-tools  —— go.mod replace 本地仓；MCP 工具面（catalog 8 server / 37 工具）；
-                      bianque 直接 import 其 result 契约类型，键名漂移编译期暴露
+  bianque-tools  —— 本仓 tools/ 子树（同模块零 replace）；MCP 工具面（catalog 9 server /
+                      56 工具）；bianque 直接 import 其 result 契约类型，键名漂移编译期暴露
 ```
 
 ---
@@ -571,15 +571,22 @@ BQ_CREDENTIAL_KEY，仅 port 与 instance_id 不同。
   agentrun/worker/obsx/llm/progress/policy/lineage/rag/dispatch。定位分工：**agentkit 供
   「Agent 内核原语」，bianque 供「运维域编排与产品面」**。词面调优（词表/路由/硬规则）是
   YAML 数据不发版。
-- **bianque-tools**（go.mod replace 本地仓）：MCP 工具面，单静态二进制子命令选 server；
-  catalog 实际登记 8 个 Spec（ask-ops 采集主力 / terminal-assistant 执行面带安全门+确认令牌 /
-  security-assistant 只读采集 / script-assistant / upgrade-assessor / sysprobe（A1 确定性
-  分析器）/ datasources（A5 声明式数据源）/ knowledge-base），共 37 工具。契约信封
-  （`_ok/_err/_confirmation_required`）在 result 包，**bianque 解析端 import 同一类型，
-  漂移=编译期暴露**——这是 replace 的真正原因。连接配置在 etc `mcp.servers.*.command`
-  （stdio 子进程），子进程环境只给白名单（PATH/HOME 基础集 + 声明条目，绝不继承全量 environ，
-  agentkit pool.go:241-267）。健康探测 `/health` 的 `mcp-tools` 项逐 server 跑
-  `bianque-tools selfcheck`（本地毫秒级、TTL 缓存 + inflight 合并）。
+- **bianque-tools**（本仓 `tools/` 子树，同 Go 模块——`tools/...` 导入零 replace）：
+  MCP 工具面，单静态二进制子命令选 server；catalog 实际登记 9 个 Spec（a2a / ask-ops
+  采集主力 / terminal-assistant 执行面带安全门+确认令牌 / security-assistant 只读采集 /
+  script-assistant / upgrade-assessor / sysprobe（A1 确定性分析器）/ datasources（A5
+  声明式数据源）/ knowledge-base），共 56 工具。工具出参为 **MCP 2025-06-18 双通道
+  双写**（批次一百零八~一百一十一）：`structuredContent` 主通道 + `content[0].text`
+  兼容镜像同字节（serverkit.Structured/StructuredRawResult 单源构造，
+  `NewToolResultText` 禁用）；受审执行/会话管理等程序化消费工具声明 outputSchema
+  （声明单源 serverkit 注册表，client 侧 protocol.ValidateStructured 校验、漂移只
+  观测不阻断）。内层信封契约（`_ok/_err/_confirmation_required` + 裸错误 dict）在
+  result 包，**bianque 解析端 import 同一类型，漂移=编译期暴露**；逐字节契约与
+  outputSchema 登记权威源：`tools/docs/contracts/tool-envelope.md`。连接配置在 etc
+  `mcp.servers.*.command`（stdio 子进程），子进程环境只给白名单（PATH/HOME 基础集 +
+  声明条目，绝不继承全量 environ，agentkit pool.go）。健康探测 `/health` 的
+  `mcp-tools` 项逐 server 跑 `bianque-tools selfcheck`（本地毫秒级、TTL 缓存 +
+  inflight 合并）。
 - **ekit**（v0.27.2）：自家基础库——bootstrap 优雅停机、mw（JWT/信封/访问日志）、timertask、
   stack、BizError 等。
 

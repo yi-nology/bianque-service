@@ -56,3 +56,15 @@ func TestAggregateChartsPassthrough(t *testing.T) {
 		t.Fatalf("应截断至 8 张: %d", len(agg2.Charts))
 	}
 }
+
+// 批次一百二十七：结构化接力指令与 evidence 同口径透传合并（子报告 followups 不被聚合吃掉）。
+func TestAggregateFollowupsPassthrough(t *testing.T) {
+	reports := []protocol.Report{
+		{AgentName: "specialists/a", Followups: []protocol.Followup{{By: "specialists/a", What: "扩容观察"}}},
+		{AgentName: "specialists/b", Followups: []protocol.Followup{{By: "specialists/b", What: "补采集"}}},
+	}
+	agg, _ := Aggregate("workflow/fault-diagnosis", reports)
+	if len(agg.Followups) != 2 || agg.Followups[0].What != "扩容观察" || agg.Followups[1].What != "补采集" {
+		t.Fatalf("followups 应透传合并: %+v", agg.Followups)
+	}
+}

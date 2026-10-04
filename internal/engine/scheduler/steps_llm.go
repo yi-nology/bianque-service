@@ -27,6 +27,8 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 	pinnedSkills []string, identityAborted *atomic.Bool) (report *protocol.Report, runErr error) {
 	round := 0
 	counted := false
+	toolDone := 0 // 已收口工具调用数（批次一百二十七 Meta.ToolCalls）
+	started := time.Now()
 	pairer := newToolPairer()
 	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
 	pac := newDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
@@ -147,6 +149,7 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, CapToolArgs)})
 			case agentrun.EventToolResult:
 				counted = false
+				toolDone++
 				// 观测面脱信封（批次一百零八）：snippet 配额留给内层有效数据而非
 				// MCP 包装层——双写后信封加倍，不脱壳 2000 字符窗会被包装层吃掉一半。
 				payload := map[string]any{
@@ -168,5 +171,15 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 			s.pub(sid, cid, &stepID, eventbus.EventReportValidated, "warn", map[string]any{"warns": warns})
 		},
 	})
+	// 环节元数据回填（批次一百二十七）：耗时/工具调用数/LLM 轮次随报告落库并在注入
+	// 视图披露（信封级质量信号，与报告内容分离）。Runner.Run 返回即事件流收口，
+	// 计数不再变化；失败路径 report 为 nil 不回填。
+	if report != nil {
+		report.Meta = &protocol.StepMeta{
+			DurationMS: time.Since(started).Milliseconds(),
+			ToolCalls:  toolDone,
+			Iterations: round,
+		}
+	}
 	return report, runErr
 }

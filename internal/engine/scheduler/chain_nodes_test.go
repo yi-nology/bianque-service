@@ -70,6 +70,24 @@ func TestChainRender(t *testing.T) {
 	}
 }
 
+// TestChainRenderFollowups {{followups}} 模板变量（批次一百二十七）：结构化接力指令
+// 优先、回退 needs_followup、无报告为空。
+func TestChainRenderFollowups(t *testing.T) {
+	st := &chainRunState{input: "查磁盘", chainSlug: "workflow/custom/a"}
+	st.last = &protocol.Report{Followups: []protocol.Followup{{By: "workflow/x", What: "重跑链"}}}
+	if got := chainRender("待办：{{followups}}", st, "h"); got != "待办：workflow/x: 重跑链" {
+		t.Fatalf("结构化 followups 渲染失真: %q", got)
+	}
+	st.last = &protocol.Report{NeedsFollowup: protocol.StringList{"旧字符串"}}
+	if got := chainRender("待办：{{followups}}", st, "h"); got != "待办：旧字符串" {
+		t.Fatalf("回退 needs_followup 失真: %q", got)
+	}
+	st.last = nil
+	if got := chainRender("待办：{{followups}}", st, "h"); got != "待办：" {
+		t.Fatalf("无报告应为空: %q", got)
+	}
+}
+
 // TestChainLowestUnknownAsLowest 木桶语义：白名单外的置信度按最低档参与（不能冒充
 // 最高）；平手取先出现者——condition 判定域确定性可重放（2026-09-21 审计收口）。
 func TestChainLowestUnknownAsLowest(t *testing.T) {

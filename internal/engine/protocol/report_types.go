@@ -424,6 +424,26 @@ func (v *Verdicts) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// Followup 结构化接力指令（批次一百二十七）：谁（By）该做什么（What）、为什么（Why）。
+// 与 NeedsFollowup 字符串列表双通道过渡——引擎侧新增接力语义走本类型（注入视图/模板
+// 变量 {{followups}} 消费），旧字符串字段保留供存量前端渲染；LLM 输出协议不含本字段
+// （防线段字段清单不收、repair 层不游走），由引擎侧（合议否决/链终止/聚合透传）填写。
+// 前端跟进作栏后撤 needs_followup 字符串双写。
+type Followup struct {
+	By   string `json:"by,omitempty"`
+	What string `json:"what"`
+	Why  string `json:"why,omitempty"`
+}
+
+// StepMeta 环节执行元数据（批次一百二十七，引擎回填非 LLM 输出）：环节耗时/工具调用
+// 次数/LLM 轮次——信封级质量信号，注入视图与聚合面可引用，与报告内容分离（对标 ZCode
+// AgentCompletedOutput 的 usage/耗时字段）。报告落库随 meta 序列化；LLM 产出不经此字段。
+type StepMeta struct {
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	ToolCalls  int   `json:"tool_calls,omitempty"`
+	Iterations int   `json:"iterations,omitempty"`
+}
+
 // Report 统一报告协议（所有专业/流程/治理层 agent 的最终消息）。
 type Report struct {
 	AgentName      string      `json:"agent_name"`
@@ -441,6 +461,8 @@ type Report struct {
 	NeedsFollowup  StringList  `json:"needs_followup,omitempty"`
 	Confidence     string      `json:"confidence"`         // high|medium|low
 	Verdicts       Verdicts    `json:"verdicts,omitempty"` // 合议裁决（workflow/verdict-judge 专属）
+	Followups      []Followup  `json:"followups,omitempty"` // 结构化接力指令（批次一百二十七；引擎侧填写，非 LLM 输出字段）
+	Meta           *StepMeta   `json:"meta,omitempty"`      // 环节执行元数据（批次一百二十七；引擎回填，非 LLM 输出字段）
 	Summary        string      `json:"summary"`
 	Scope          string      `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
 	Redirect       string      `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层

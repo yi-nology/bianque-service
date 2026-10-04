@@ -3,6 +3,31 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-04 · 批次一百二十七 · 多专家接力注入面升级（对标 ZCode/Codex subagent 形态）
+
+### Changed
+- **artifacts 分级摘要视图**（runner/artifacts_view.go）：下游专家 prompt 的「上游蒸馏
+  产物」从全量 JSON MarshalIndent 直灌改为结构化摘要块——每份上游报告渲染「检测对象
+  与上下文（跨轮历史通道，全量保留）/结论/摘要/干了啥（executed_steps）/建议动作/
+  待跟进/证据首 2 条+计数」，evidence 与 charts 全文退出注入面（消费方是 Aggregate/
+  合议代码路径与会话环节台账，不经下游 prompt）。
+- **注入总预算**：`scheduler.artifacts_budget`（缺省 120KB，对标 ZCode Agent 工具
+  maxInlineBytes；负=不限）——超限从最旧报告起降级为单行（近的保全量），极端场景
+  rune 安全截断收尾。
+- **报告元数据信封**（`Report.Meta`）：环节耗时/工具调用数/LLM 轮次由引擎回填
+  （steps_llm 收口处），随报告落库并在注入视图披露——信封级质量信号与报告内容分离。
+- **结构化接力指令**（`Report.Followups` + 模板变量 `{{followups}}`）：合议否决
+  （annotateJudgeVeto）与链闸终止改双写结构化 Followup{By/What/Why}，Aggregate/
+  mergeJudge 按 evidence 同款语义透传合并；链模板指令可 `{{followups}}` 点名引用
+  最近报告的待跟进事项。needs_followup 字符串字段保留双写（前端跟进作栏后撤）；
+  两字段均不进 LLM 输出协议（防线段字段清单与 repair 层不收）。
+
+### Fixed
+- **跨轮历史接力保真**：勘探实弹发现 Symptom（`symptomLine(host, flowInput)`）是
+  跨轮对话历史进链中专家的唯一通道（链节点 instruction 为模板固定文本）——摘要视图
+  对该字段按 4200 rune 上限全量渲染（TestMultiTurnQueueAndAutoContinue 钉住语义），
+  不随 evidence/charts 一起降级。
+
 ## [Phase④] - 2026-10-04 · 批次一百二十六 · 批次一百一十八遗留清账（控制台词条/e2e 全量/端口守卫）
 
 ### Changed

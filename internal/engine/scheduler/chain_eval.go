@@ -10,6 +10,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -90,12 +91,15 @@ func chainStringList(v any) []string {
 	return nil
 }
 
-// chainRender 模板渲染：{{input}}/{{host}}/{{summary}}（summary=最近报告摘要；无则空串）。
+// chainRender 模板渲染：{{input}}/{{host}}/{{summary}}/{{followups}}
+//（summary=最近报告摘要；followups=最近报告的待跟进单行，结构化优先回退 needs_followup；
+// 无则空串）。
 func chainRender(tpl string, st *chainRunState, host string) string {
 	r := strings.NewReplacer(
 		"{{input}}", st.input,
 		"{{host}}", host,
 		"{{summary}}", summaryOf(st.last),
+		"{{followups}}", followupsOf(st.last),
 	)
 	return r.Replace(tpl)
 }
@@ -112,6 +116,15 @@ func summaryOf(rep *protocol.Report) string {
 		return ""
 	}
 	return rep.Summary
+}
+
+// followupsOf 最近报告的待跟进单行（批次一百二十七；与注入视图 followupsLine 同源，
+// runner.FollowupsLine 导出包装——链模板作者可在下游节点指令里点名接力事项）。
+func followupsOf(rep *protocol.Report) string {
+	if rep == nil {
+		return ""
+	}
+	return runner.FollowupsLine(rep)
 }
 
 func confidenceString(rep *protocol.Report) string {

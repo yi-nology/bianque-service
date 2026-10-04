@@ -432,6 +432,12 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	if st.aborted != "" {
 		report.Summary = strings.TrimSpace(report.Summary) + "；【链终止】" + st.aborted
 		report.NeedsFollowup = append(report.NeedsFollowup, st.aborted+"（人工闸门语义，重跑链需重新触发）")
+		// 批次一百二十七：结构化接力指令与 needs_followup 字符串双写过渡。
+		report.Followups = append(report.Followups, protocol.Followup{
+			By:   st.chainSlug,
+			What: "重跑链需重新触发（人工闸门语义）",
+			Why:  st.aborted,
+		})
 	}
 	s.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,
 		map[string]any{"confidence": report.Confidence, "evidence": len(report.Evidence)})

@@ -78,6 +78,7 @@ type Runner struct {
 	guardEnabled    bool                                                       // 身份守卫（默认关；conf identity_guard.enable 注入）
 	skillListBudget int                                                        // on_demand 清单注入预算（批次五十三；0=未配置用缺省，负=不限）
 	skillContentCap int                                                        // use_skill 全文上限（批次五十三；0=未配置用缺省，负=不限）
+	artifactsBudget int                                                        // 上游产物注入视图总预算字节（批次一百二十七；0=未配置用缺省 120KB，负=不限）
 	memoryRecall    func(sessionID, host, cluster string) string               // 分层记忆召回（批次八十；批次一百一十五加 sessionID 首参——组合根按会话团队上下文分层召回；nil=未装配）
 }
 

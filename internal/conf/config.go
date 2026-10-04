@@ -353,6 +353,10 @@ type Config struct {
 		// token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。
 		// 估算口径为字符÷3、CJK×2（scheduler.EstimateTokens），非 provider 真值。
 		CompactThresholdTokens int `yaml:"compact_threshold_tokens"`
+		// ArtifactsBudget 上游产物注入视图总预算（批次一百二十七，字节）：runner 组装把
+		// artifacts 按分级摘要渲染进下游 prompt，超限从最旧报告起降级为单行（近的保全量）。
+		// 0=缺省 120KB；负=不限（不做总量降级，保留字段级截断）。
+		ArtifactsBudget int `yaml:"artifacts_budget"`
 		// FailoverSameDomain 同域改派次数全局旋钮（专家调度设计 2026-09-24 阶段一）：
 		// 覆盖 agent.yaml 未显式声明的条目；nil=条目/表级/代码缺省（1）。
 		FailoverSameDomain *int `yaml:"failover_same_domain"`

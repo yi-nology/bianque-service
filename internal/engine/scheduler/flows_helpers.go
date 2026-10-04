@@ -238,10 +238,16 @@ func (s *Scheduler) finalizeStepReport(ctx context.Context, sess *model.Session,
 // mergeJudge 之后的存活报告上——mergeJudge 的 Summary/NeedsFollowup 取自合议报告，
 // 写在聚合报告上到不了最终报告（死副作用，2026-09-15 审查修复）。留痕条件与门禁同源
 // （同一 judgeBlocksAutoExec 判定），调用方负责判定。
+// 批次一百二十七：同步写结构化接力指令（Followups），needs_followup 字符串双写过渡。
 func annotateJudgeVeto(r *protocol.Report) {
 	r.Summary = strings.TrimSpace(r.Summary) +
 		"；【合议否决】执行建议来源报告未被采信，未自动进入方案（理由见 verdicts）"
 	r.NeedsFollowup = append(r.NeedsFollowup, "合议否决执行建议，补采核实后再议（见 verdicts 否决理由）")
+	r.Followups = append(r.Followups, protocol.Followup{
+		By:   JudgeSlug,
+		What: "补采核实后再议",
+		Why:  "合议否决执行建议来源报告（理由见 verdicts）",
+	})
 }
 
 // finalizeWithPlan 终局组装（faultChain/runPackChain 共用）：合议报告为体（裁决/校准

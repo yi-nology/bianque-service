@@ -240,6 +240,10 @@ func mergeJudge(judge, orig *protocol.Report) *protocol.Report {
 	out.Symptom = orig.Symptom
 	out.Evidence = append(append([]protocol.Evidence{}, orig.Evidence...), judge.Evidence...)
 	out.ExecutedSteps = append(append(protocol.StringList{}, orig.ExecutedSteps...), judge.ExecutedSteps...)
+	// 结构化接力指令同 evidence 语义合并透传（批次一百二十七）：合议自己的 followup
+	// （若有）追加在子报告之后；annotateJudgeVeto 的否决留痕写在合并后的存活报告上，
+	// 不受本合并影响。
+	out.Followups = append(append([]protocol.Followup{}, orig.Followups...), judge.Followups...)
 	// charts 同 evidence 语义：orig 在前合议在后，去重透传（子专家画的图不能被合议吃掉）。
 	out.Charts = mergeCharts(orig.Charts, judge.Charts)
 	if orig.Recommendation != nil {

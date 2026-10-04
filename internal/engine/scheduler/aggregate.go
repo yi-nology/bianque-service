@@ -28,6 +28,8 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 	for _, r := range reports {
 		// evidence 透传（不二次提炼）。
 		agg.Evidence = append(agg.Evidence, r.Evidence...)
+		// 结构化接力指令透传（批次一百二十七）：与 needs_followup 字符串同口径合并。
+		agg.Followups = append(agg.Followups, r.Followups...)
 		// charts 可视化附件透传（visualization 跟着证据走，改写=篡改采集数据）。
 		agg.Charts = mergeCharts(agg.Charts, r.Charts)
 		// executed_steps 汇总（含子 agent 自身 slug）。

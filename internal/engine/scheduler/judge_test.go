@@ -198,3 +198,17 @@ func TestMergeJudgeChartsPassthrough(t *testing.T) {
 		t.Fatalf("judge=nil 应原样透传: %+v", out2.Charts)
 	}
 }
+
+// 批次一百二十七：结构化接力指令与 evidence 同款合并语义——orig 在前合议在后，
+// annotateJudgeVeto 写在合并后的存活报告上不受本合并影响。
+func TestMergeJudgeFollowupsPassthrough(t *testing.T) {
+	orig := &protocol.Report{Followups: []protocol.Followup{{By: "specialists/a", What: "子报告待办"}}}
+	judge := &protocol.Report{Followups: []protocol.Followup{{By: JudgeSlug, What: "合议待办"}}}
+	out := mergeJudge(judge, orig)
+	if len(out.Followups) != 2 || out.Followups[0].By != "specialists/a" || out.Followups[1].By != JudgeSlug {
+		t.Fatalf("followups 应 orig+judge 合并: %+v", out.Followups)
+	}
+	if cp := mergeJudge(nil, orig); len(cp.Followups) != 1 {
+		t.Fatalf("judge=nil 应浅拷保留: %+v", cp.Followups)
+	}
+}

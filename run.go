@@ -61,6 +61,7 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).                                         // A3/A4 输出治理
 		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                                                    // 批次五十六 B：per-server 预算覆盖
 		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
+		WithArtifactsBudget(cfg.Scheduler.ArtifactsBudget).                                                                                   // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
 		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithTodoStore(todoStore).                                                                                                             // 批次四十九：跨副本任务清单（nil=缺省进程内）
 		WithMemoryRecall(memoryRecall).                                                                                                       // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）

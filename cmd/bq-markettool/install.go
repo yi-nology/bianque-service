@@ -71,10 +71,11 @@ func cmdInstall(args []string) error {
 	if err := verifyLockAt(bundle, packDir); err != nil {
 		return err
 	}
-	name, ver, err := readPackMeta(packDir)
+	name, packVer, ver, err := readPackMeta(packDir)
 	if err != nil {
 		return err
 	}
+	_ = packVer // Task 2 传入专家级派生
 	if ver != packAPIVersion {
 		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
 	}
@@ -153,22 +154,23 @@ func findPackDir(bundle, pack string) (string, error) {
 }
 
 // readPackMeta 轻量读 pack.yaml（名字+契约版本；完整校验在平台 reload）。
-func readPackMeta(packDir string) (string, int, error) {
+func readPackMeta(packDir string) (string, string, int, error) {
 	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
-		return "", 0, err
+		return "", "", 0, err
 	}
 	var m struct {
 		Name       string `yaml:"name"`
+		Version    string `yaml:"version"`
 		APIVersion int    `yaml:"api_version"`
 	}
 	if err := yaml.Unmarshal(raw, &m); err != nil {
-		return "", 0, fmt.Errorf("pack.yaml 解析: %w", err)
+		return "", "", 0, fmt.Errorf("pack.yaml 解析: %w", err)
 	}
 	if m.Name == "" {
 		m.Name = filepath.Base(packDir)
 	}
-	return m.Name, m.APIVersion, nil
+	return m.Name, m.Version, m.APIVersion, nil
 }
 
 // apiInstall 经插件市场 API 安装：**探测式决策**（读插件登记面按在位状态直接选

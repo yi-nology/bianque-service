@@ -1,12 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,9 +52,9 @@ func TestFindPackDir(t *testing.T) {
 func TestReadPackMetaDefaults(t *testing.T) {
 	dir := t.TempDir()
 	packDir := writeMiniPack(t, dir, "demo")
-	name, ver, err := readPackMeta(packDir)
-	if err != nil || name != "demo" || ver != 1 {
-		t.Fatalf("读元失败: %s/%d/%v", name, ver, err)
+	name, packVer, ver, err := readPackMeta(packDir)
+	if err != nil || name != "demo" || ver != 1 || packVer != "0.1.0" {
+		t.Fatalf("读元失败: %s/%s/%d/%v", name, packVer, ver, err)
 	}
 	// name 缺省取目录名。
 	p2 := filepath.Join(dir, "noname")
@@ -64,7 +64,7 @@ func TestReadPackMetaDefaults(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p2, "pack.yaml"), []byte("api_version: 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if name, _, err := readPackMeta(p2); err != nil || name != "noname" {
+	if name, _, _, err := readPackMeta(p2); err != nil || name != "noname" {
 		t.Fatalf("name 缺省应取目录名: %s/%v", name, err)
 	}
 }
@@ -109,9 +109,9 @@ func TestVerifyLockAt(t *testing.T) {
 	lock := map[string]any{
 		"algorithm": "sha256",
 		"files": map[string]any{
-			"demo/pack.yaml":                      map[string]string{"sha256": sum(filepath.Join(root, "demo", "pack.yaml"))},
-			"demo/skills/demo-skill/SKILL.md":     map[string]string{"sha256": sum(filepath.Join(skillDir, "SKILL.md"))},
-			"other/pack.yaml":                     map[string]string{"sha256": "not-this-pack"},
+			"demo/pack.yaml":                  map[string]string{"sha256": sum(filepath.Join(root, "demo", "pack.yaml"))},
+			"demo/skills/demo-skill/SKILL.md": map[string]string{"sha256": sum(filepath.Join(skillDir, "SKILL.md"))},
+			"other/pack.yaml":                 map[string]string{"sha256": "not-this-pack"},
 		},
 	}
 	blob, _ := json.Marshal(lock)

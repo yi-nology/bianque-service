@@ -1,4 +1,6 @@
 // 侧栏会话历史（ChatGPT 式）：内联过滤框 + 时间分组（待审批组永远置顶）。
+// 批次一百二十三起全视图单源常驻（撤「非会话页 RecentSessions 紧凑块」分叉）：
+// 行点击统一走 assetNav.openSession——非会话页跳转到会话页并选中，会话页等价原 selectSession。
 // ⌘K 归命令面板（CommandPalette，全局跳转），本框只过滤当前列表——职责分离不抢键。
 // 分组锚点=updated_at（今天/昨天/7 天内/更早），组内新→旧；待审批是「需要行动」的会话，
 // 不按时间沉底、单独成组置顶（原状态过滤 Segmented 的替代——状态本身落在每行的状态标签上）。
@@ -20,6 +22,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { deleteSession, renameSession } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
+import { useAssetNav } from '../../store/assetNavStore';
 import type { SessionSummary } from '../../types/api';
 import { formatTokens } from '../../utils/usage';
 import { SessionStatusTag } from '../shared/StatusTag';
@@ -71,7 +74,7 @@ let lastHistoryScrollTop = 0;
 export function SessionHistory({ refresh }: { refresh: () => void }) {
   const sessions = useSessionStore((s) => s.sessions);
   const selectedId = useSessionStore((s) => s.selectedId);
-  const selectSession = useSessionStore((s) => s.selectSession);
+  const openSession = useAssetNav((s) => s.openSession);
   const [query, setQuery] = useState('');
   const inputRef = useRef<InputRef>(null);
   const { message } = AntApp.useApp();
@@ -240,13 +243,13 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                         key={s.session_id}
                         className={`history-item fade-up${s.session_id === selectedId ? ' active' : ''}`}
                         data-selected={s.session_id === selectedId || undefined}
-                        onClick={() => selectSession(s.session_id)}
+                        onClick={() => openSession(s.session_id)}
                         tabIndex={0}
                         onKeyDown={(e) => {
                           // 键盘可达：行是 div 无原生激活语义，Enter/Space 等价点击
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            selectSession(s.session_id);
+                            openSession(s.session_id);
                           }
                         }}
                       >

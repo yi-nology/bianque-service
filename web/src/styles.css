@@ -322,7 +322,7 @@ body {
   min-height: 160px;
   display: flex;
   flex-direction: column;
-  padding: 0 4px;
+  padding: 4px 4px 0;
 }
 
 .side-history-head {
@@ -449,108 +449,6 @@ body {
   color: var(--text-secondary);
   opacity: 0.75;
   padding: 8px 6px 2px;
-  white-space: nowrap;
-}
-
-/* ── 最近会话常驻块（非会话页展示；批次一百零五）── */
-.recent-sessions {
-  margin-bottom: 4px;
-}
-
-.recent-sessions-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-}
-
-.recent-sessions-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  padding: 10px 6px 4px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.recent-sessions-toggle:hover {
-  color: var(--text-strong);
-}
-
-.recent-sessions-caret {
-  font-size: 9px;
-  transition: transform 0.2s;
-}
-
-.recent-sessions-toggle:not(.collapsed) .recent-sessions-caret {
-  transform: rotate(90deg);
-}
-
-.recent-sessions-count {
-  margin-left: auto;
-  font-size: 10px;
-  opacity: 0.65;
-}
-
-.recent-sessions-all {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-  padding: 10px 2px 4px;
-  white-space: nowrap;
-}
-
-.recent-sessions-all:hover {
-  color: var(--text-strong);
-  text-decoration: underline;
-}
-
-.recent-sessions-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 5px 8px;
-  margin-bottom: 1px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.recent-sessions-row:hover {
-  background: var(--bg-hover);
-}
-
-.recent-sessions-row.active {
-  background: var(--bg-nav-active);
-  font-weight: 600;
-}
-
-.recent-sessions-row:focus-visible {
-  outline: 2px solid #5b8ff6;
-  outline-offset: -2px;
-}
-
-.recent-sessions-title {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

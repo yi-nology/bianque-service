@@ -1,7 +1,9 @@
-// 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 最近会话常驻块 + 三段导航
-// （工作台 / 平台[能力·集成] / 管理）+ 底部设置·主题·身份。可折叠为图标栏（折叠态靠
-// Tooltip 辨识，最近会话块随之隐藏）。待审批徽标与审批中心同源（pending 总数 10s 轮询，
-// 决策后即时归零）。导航结构唯一事实源在 routes.ts（批次一百零五信息架构重设计）。
+// 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 会话历史常驻块 + 三段导航
+// （工作台 / 平台[能力·集成] / 管理）+ 底部设置·主题·身份。会话列表全视图单源
+// SessionHistory（批次一百二十三统一：撤批次一百零五「非会话页紧凑块/会话页完整列表」
+// 的双形态分叉——任何页面同位置同形态，行点击经 openSession 跳会话页）。可折叠为图标栏
+// （折叠态靠 Tooltip 辨识，会话块随之隐藏）。待审批徽标与审批中心同源（pending 总数 10s
+// 轮询，决策后即时归零）。导航结构唯一事实源在 routes.ts。
 import { Badge, Button, Divider, Tooltip } from 'antd';
 import {
   ApartmentOutlined,
@@ -40,7 +42,6 @@ import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useThemeStore } from '../../store/themeStore';
 import { BianqueMark } from '../shared/BianqueMark';
-import { RecentSessions } from './RecentSessions';
 import { SessionHistory } from './SessionList';
 
 const BADGE_POLL_MS = 10_000;
@@ -313,9 +314,13 @@ export function SideNav(props: {
       </div>
 
       <div className="side-body">
+        {/* 会话历史常驻块：全视图单源（同位置同形态），折叠态卸载；导航组随之移到列表下方 */}
+        {!collapsed && (
+          <div className="side-history">
+            <SessionHistory refresh={onRefreshSessions} />
+          </div>
+        )}
         <div className="side-scroll">
-          {/* 最近会话常驻块：非会话页展示（会话页由完整 SessionHistory 顶替），折叠态隐藏 */}
-          {view !== 'sessions' && !collapsed && <RecentSessions />}
           {!collapsed && <div className="side-section-label">工作台</div>}
           {renderGroup('workbench')}
           {role !== 'anonymous' && (
@@ -329,12 +334,6 @@ export function SideNav(props: {
             </>
           )}
         </div>
-
-        {view === 'sessions' && (
-          <div className="side-history" style={{ display: collapsed ? 'none' : undefined }}>
-            <SessionHistory refresh={onRefreshSessions} />
-          </div>
-        )}
       </div>
 
       <div className="side-footer" style={{ alignItems: collapsed ? 'center' : 'stretch' }}>

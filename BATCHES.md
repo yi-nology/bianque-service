@@ -13,6 +13,7 @@
 | 一百二十一 | 质量收敛七串（设计模式/深度优化/lint 清账/装载骨架/EvalsView 域模块） | 会话 A（ZCode） | 已提交已发版 34 次（49caee8..a113051） |
 | 一百二十二 | 假 embedding 语义层关闸（config-local enabled:false） | 会话 A | 已提交已推送（409315d） |
 | 一百二十三 | 测评全量修复：语义层恢复豁免+golden 扩充+LLM 档案出站守卫+卫生件 | 会话 A | **领用中** |
+| 一百二十四 | 侧栏会话列表全视图单源（SessionHistory 常驻顶部+行点击 openSession 跳转+撤 RecentSessions 双形态分叉） | 会话 B（ZCode 本会话） | 已提交 |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

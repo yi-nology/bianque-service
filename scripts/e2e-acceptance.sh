@@ -703,7 +703,6 @@ curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bea
 [ "$(ls "$E2E_EXPERTS"/_trash 2>/dev/null | grep -c demo-e2e)" -ge 1 ] && pass "P11 _trash 可找回" || fail "P11 _trash 缺产物"
 [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/demo-e2e/uninstall" -d '{}')" = "400" ] \
   && pass "P11 重复卸载 400" || fail "P11 重复卸载应 400"
-curl -s -m 5 "$BASE/api/v1/market/entries" | grep -q '"entries"' && pass "P11 市场浏览端点" || fail "P11 市场端点异常"
 
 # ══════ A96：评测在线化（批次九十七，G5；主实例 mock——回放/判分/对比语义面）══════
 say "A96 评测在线化：TSV 导入→跑批→逐案结果→路由判分→两运行对比"

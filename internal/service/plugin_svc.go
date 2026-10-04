@@ -49,6 +49,19 @@ type PluginAdminView struct {
 	Fingerprint string   `json:"fingerprint,omitempty"`
 	InstalledAt string   `json:"installed_at,omitempty"`
 	DirPresent  bool     `json:"dir_present"` // experts/ 目录在位（登记与目录漂移可见）
+	// DerivedFrom 专家级迷你包血缘（provenance.json derived_from；非空=子集安装产物）。
+	DerivedFrom *PluginDerivedFrom `json:"derived_from,omitempty"`
+	// DerivedStale 血缘漂移：源包当前在位版本 ≠ 派生时版本（源包升级后未重派生）。
+	// 源包不在位无法判定，nil=未知不提示。
+	DerivedStale *bool `json:"derived_stale,omitempty"`
+}
+
+// PluginDerivedFrom 专家级迷你包的派生血缘（bq-markettool install --expert 写入
+// provenance.json；spec 2026-10-05-per-expert-install §3）。
+type PluginDerivedFrom struct {
+	Pack    string `json:"pack"`
+	Version string `json:"version"`
+	Expert  string `json:"expert"`
 }
 
 // MarketEntry 市场索引条目（mirror index.json 的浏览投影）。
@@ -128,6 +141,15 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 			DirPresent: true}
 		if m, ok := metas[r.Name]; ok {
 			v.Experts = m.Experts
+			// 血缘装配：迷你包 provenance.json 的 derived_from + 源包版本漂移判定
+			//（源包=内置 core 时几乎恒在位，提示最有效；源包不在位=未知不提示）。
+			if df := readDerivedFrom(filepath.Join(s.expertsDir, r.Name, "provenance.json")); df != nil {
+				v.DerivedFrom = df
+				if m2, ok2 := metas[df.Pack]; ok2 && m2.Version != "" && m2.Version != df.Version {
+					stale := true
+					v.DerivedStale = &stale
+				}
+			}
 		} else {
 			v.DirPresent = false // 登记在而目录不在：漂移（手工删目录/发版清理），reload 会清行
 		}
@@ -468,6 +490,25 @@ func (s *PluginSvc) viewOf(ctx context.Context, name string) (*PluginAdminView, 
 		}
 	}
 	return nil, fmt.Errorf("插件 %s 视图缺失", name)
+}
+
+// readDerivedFrom provenance.json 的 derived_from 血缘。缺失/坏 JSON/字段不全 =
+// nil（血缘是增强面，不拦路；整包安装的 provenance 无此键 = nil）。
+func readDerivedFrom(path string) *PluginDerivedFrom {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var prov struct {
+		DerivedFrom *PluginDerivedFrom `json:"derived_from"`
+	}
+	if json.Unmarshal(raw, &prov) != nil {
+		return nil
+	}
+	if prov.DerivedFrom == nil || prov.DerivedFrom.Pack == "" || prov.DerivedFrom.Expert == "" {
+		return nil
+	}
+	return prov.DerivedFrom
 }
 
 // copyDir 递归拷贝目录（无跳过表；单源 CopyDir）。

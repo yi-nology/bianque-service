@@ -26,6 +26,7 @@
 | 一百三十四 | 挂账清欠一：执行浮层二轮不更新治本（清单提醒+todo_plan 工具补三时点指令）+浮层沿用上轮清单降透明标注+台账卫生（123 行勘正+旧 worktree 清理） | 会话 B（ZCode 本会话） | 已提交已推（aaacd85，e2e 840/0） |
 | 一百三十五 | 挂账清欠二·诊断大脑观测台一期（参考 evolve）：9 脑区活跃度 SVG+回放 scrubber+memory_recalled 事件补缺（runner OnMemoryRecall→海马区数据源）+会话页「大脑」入口 | 会话 B（ZCode 本会话） | 已提交已推（4278242，e2e 840/0） |
 | 一百三十六 | 挂账清欠三·材料与编排面：TDAI 三容器 compose 模板（profile memory 零接线+三坑头注）+oo-devops 迁 hub A 案 runbook（再生链实证+关键决策点）+n8n ACL 归因材料固化 docs | 会话 B（ZCode 本会话） | 已提交已推（4842f58，e2e 840/0） |
+| 一百三十七 | 挂账清欠四·oo-devops 迁 hub 落地：packs/oo-devops 迁入（hub 0e421e3，A 案 b 形态=托管源+可选装不进白名单）+收割管线全面退役（markettool 七文件/market 目录/svc 市场面/market entries 路由链+IDL/web 死客户端/e2e 断言） | 会话 B（ZCode 本会话） | **领用中** |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

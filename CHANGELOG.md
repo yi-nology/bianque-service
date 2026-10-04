@@ -3,6 +3,19 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百三十七 · oo-devops 迁 hub 落地+收割管线退役
+
+### Changed
+- **oo-devops 迁入 bianque-hub**（hub main 0e421e3）：`packs/oo-devops/`（25 专家/189
+  技能/7 MCP 声明）成为内容唯一编辑点；形态=A 案 b 形态——**不进 seed-sync 白名单**，
+  缺省足迹不变，可选装（zip 打包走控制台安装 bundle），随时可升级为进白名单全量分发。
+- **收割管线全面退役**：`cmd/bq-markettool` harvest/convert/convert_match/convert_types/
+  registry/mcp/zip 七文件与 main.go 分发、Makefile market-* targets、plugin_svc
+  mirrorDir/MarketEntries/zipExists、`/api/v1/market/entries` 路由+handler+IDL 三处、
+  run.go 装配、`market/` 目录、e2e P11 市场浏览断言、web 死客户端。**保留** hub 桥
+  （install/seed-sync/a2a-import/conf-merge/pack-expert）；「source=market」来源词表
+  保留（已装机 provenance 判定不变）。执行存档见 docs/OO_DEVOPS_MIGRATION_RUNBOOK.md。
+
 ## [Phase④] - 2026-10-05 · 批次一百三十四/一百三十五/一百三十六 · 挂账清欠三连（浮层治本/诊断大脑/材料面）
 
 ### 一百三十四 · 执行进程浮层二轮不更新（治本）+台账卫生

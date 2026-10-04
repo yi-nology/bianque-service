@@ -1,6 +1,5 @@
-// 插件域端点：只读总览（组成聚合）+ 管理/市场面（批次五十三市场运行时）。
+// 插件域端点：只读总览（组成聚合）+ 管理面（批次五十三市场运行时；市场镜像浏览随管线退役摘除）。
 import type {
-  ListMarketResult,
   ListPluginsResult,
   PluginAdminView,
   PluginOpResult,
@@ -32,8 +31,4 @@ export function uninstallPlugin(name: string): Promise<PluginOpResult> {
 
 export function setPluginEnabled(name: string, enabled: boolean): Promise<PluginOpResult> {
   return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled });
-}
-
-export function listMarket(): Promise<ListMarketResult> {
-  return get(`${BASE}/market/entries`);
 }

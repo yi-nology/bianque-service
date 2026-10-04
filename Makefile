@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: market-harvest market-convert market-test market run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone architecture-check clean
+.PHONY: run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone architecture-check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -79,16 +79,9 @@ cover-gate: ## 覆盖率阈值门禁：低于 COV_MIN 则失败（此前 cover �
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/pack-lint
 
-market-harvest: ## OpenOcta 三注册表收割到本地镜像（devops 范围；重跑覆盖刷新+增量 diff）
-	go run ./cmd/bq-markettool harvest -scope devops
 
-market-convert: ## mirror+curation → 归化领域包 + 员工 MCP 片段 + 报告
-	go run ./cmd/bq-markettool convert
 
-market-test: ## markettool 单元+fixture 测试
-	go test ./cmd/bq-markettool/
 
-market: market-test market-harvest market-convert pack-lint ## 市场管线全链（测试→收割→归化→包校验）
 
 check: fmt-check vet lint race cover-gate pack-lint tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2）
 

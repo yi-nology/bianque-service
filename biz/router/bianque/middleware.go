@@ -596,16 +596,6 @@ func _upgradepluginMw() []app.HandlerFunc {
 	return nil
 }
 
-func _marketMw() []app.HandlerFunc {
-	// your code...
-	return nil
-}
-
-func _listmarketMw() []app.HandlerFunc {
-	// your code...
-	return nil
-}
-
 func _oauthMw() []app.HandlerFunc {
 	// your code...
 	return nil

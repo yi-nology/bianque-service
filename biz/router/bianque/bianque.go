@@ -250,10 +250,6 @@ func Register(r *server.Hertz) {
 				_knowledge.GET("/search", append(_searchknowledgeMw(), bianque.SearchKnowledge)...)
 			}
 			{
-				_market := _v1.Group("/market", _marketMw()...)
-				_market.GET("/entries", append(_listmarketMw(), bianque.ListMarket)...)
-			}
-			{
 				_memory := _v1.Group("/memory", _memoryMw()...)
 				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
 				_atoms := _memory.Group("/atoms", _atomsMw()...)

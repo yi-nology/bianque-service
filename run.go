@@ -670,7 +670,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
 	plugins := service.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
-	plugins.SetMirrorDir(filepath.Join("market", "mirror"))
 	if err := plugins.SeedCore(rootCtx); err != nil {
 		return fmt.Errorf("core 插件播种失败: %w", err)
 	}

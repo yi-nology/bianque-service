@@ -2348,22 +2348,6 @@ func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: req.Name})
 }
 
-// ListMarket 市场浏览（mirror 索引；无 mirror 部署=空列表）。
-// @router /api/v1/market/entries [GET]
-func ListMarket(ctx context.Context, c *app.RequestContext) {
-	entries, err := deps.Plugins.MarketEntries(ctx)
-	if err != nil {
-		mw.ErrorResp(c, 500, "读市场索引失败: "+err.Error())
-		return
-	}
-	resp := &plugin.ListMarketView{Entries: []*plugin.MarketEntryView{}}
-	for _, e := range entries {
-		resp.Entries = append(resp.Entries, &plugin.MarketEntryView{
-			ID: e.ID, Name: e.Name, Category: e.Category, Installable: e.Installable,
-		})
-	}
-	mw.SuccessResp(c, resp)
-}
 
 // pluginOpView 管理操作结果视图组装。
 func pluginOpView(v *service.PluginAdminView) *plugin.PluginOpView {

@@ -275,7 +275,6 @@ service BianqueAPI {
     plugin.PluginOpView SetPluginEnabled(1: plugin.SetPluginEnabledReq req) (api.post="/api/v1/plugins/:name/enable")
 
     // 市场浏览（mirror index.json；无 mirror 部署返回空列表）
-    plugin.ListMarketView ListMarket() (api.get="/api/v1/market/entries")
 
     // ─── 自动化（spec 2026-09-11-automation）───
     // 规则名册（新建在前）

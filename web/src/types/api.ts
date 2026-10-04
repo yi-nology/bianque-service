@@ -723,6 +723,10 @@ export interface PluginAdminView {
   fingerprint?: string;
   installed_at?: string;
   dir_present: boolean;
+  // 专家级迷你包血缘（bq-markettool install --expert 产物；2026-10-05 批）。
+  derived_from?: { pack: string; version: string; expert: string };
+  // 源包在位版本 ≠ 派生时版本（源包升级后未重派生）；undefined=源包不在位无法判定。
+  derived_stale?: boolean;
 }
 
 export interface ListPluginAdminResult {
@@ -733,15 +737,4 @@ export interface PluginOpResult {
   ok: boolean;
   name: string;
   plugin?: PluginAdminView;
-}
-
-export interface MarketEntryView {
-  id: string;
-  name: string;
-  category?: string;
-  installable: boolean;
-}
-
-export interface ListMarketResult {
-  entries: MarketEntryView[];
 }

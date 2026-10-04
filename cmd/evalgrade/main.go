@@ -78,7 +78,7 @@ func main() {
 	if err != nil {
 		fatal("开 sqlite: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	fmt.Printf("%s %s %s\n", pad("工单", 18), pad("终态", 10), "环节专家")
 	fmt.Println(strings.Repeat("-", 90))

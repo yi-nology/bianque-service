@@ -13,15 +13,33 @@ linters:
     - staticcheck   # 可疑结构/废弃 API
     - ineffassign   # 无效赋值（赋值后未使用）
     - misspell      # 拼写
+  settings:
+    errcheck:
+      # 平台惯例豁免（2026-10-04 分诊登记——每类都有「错误无处置面」的论证；
+      # 新增豁免先在此登记论证，勿裸放）：
+      exclude-functions:
+        - (*os.File).Close     # 读侧句柄关闭，错误无处置面
+        - (io.Closer).Close    # resp.Body.Close 同族（读侧排空后关闭）
+        - (*flag.FlagSet).Parse # flag.ExitOnError 恒不返回错误
+  exclusions:
+    # 生成物不检查（hz 生成三层）。
+    paths:
+      - biz/model
+      - biz/router
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+      - linters:
+          - errcheck
+        text: "\\.Close\\(\\)` is not checked"  # 关闭族：读侧/一次性句柄，错误无处置面
+      - linters:
+          - errcheck
+        text: "os\\.Remove"                     # best-effort 清理（暂存/安装器）
+      - linters:
+          - errcheck
+        text: "fmt\\.Fprint"                    # CLI 标准输出打印
 
 issues:
-  # 生成物不检查（hz 生成三层；handler 体手写但以样板为主）。
-  exclude-dirs:
-    - biz/model
-    - biz/router
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - errcheck
   max-issues-per-linter: 50
   max-same-issues: 0

@@ -115,12 +115,18 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 		minScore := cfg.Intent.Semantic.MinScore
 		if err := intent.SetSemanticFace(emb, minScore); err != nil {
 			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
+		} else if minScore <= 0 {
+			// 未显式配置阈值=未走校准（SetSemanticFace 以缺省 0.5 兜底）。端点向量质量
+			// 未知时语义层会乱接管（2026-10-04 假 embedding 实弹：调试假服务致 e2e 23 红）。
+			log.Warnf("意图语义层已装配但 intent.semantic.min_score 未配置（缺省 %.2f 兜底）——"+
+				"请 go run ./cmd/bq-routecheck -semantic 校准后显式配置，或 intent.semantic.enabled=false 关闸",
+				scheduler.DefaultSemanticMinScore)
 		} else {
-			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f", emb, cfg.Intent.Semantic.MinScore)
+			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f", emb, minScore)
 		}
 	}
 	if mc := cfg.Intent.MinConfidence; mc > 0 && mc < 1 {
-		intent.SetMinConfidence(mc)
+		_ = intent.SetMinConfidence(mc) // 阈值已过范围闸，set 恒成功（错误无处置面）
 	}
 	return intent, nil
 }

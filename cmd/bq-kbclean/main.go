@@ -212,7 +212,7 @@ func milvusPurge(addr, collection string, files []string) error {
 	if err != nil {
 		return fmt.Errorf("Milvus 连接: %w", err)
 	}
-	defer cli.Close()
+	defer func() { _ = cli.Close() }()
 	const chunk = 500
 	ok := 0
 	for start := 0; start < len(files); start += chunk {

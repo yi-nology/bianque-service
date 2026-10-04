@@ -21,7 +21,7 @@
 | 一百二十九 | 合议批二（P2）：身份口径统一（只读复核合法化）+触发门语义盲区收窄（同型多执行建议窄门 semantic_conflict） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 | 一百三十 | 合议批三（残余盲区收口）：同域「处置 vs 明确无恙」窄门 benign_conflict+触发门缺省档细分（actionable_no_conflict=带执行建议却无分歧信号的暴露面量化） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 | 一百三十一 | 合议批四（收口四件）：选边候选排除合议自身（无执行权防御补口）+选边注释时序失实修正+三处口径漂移守门测试+前端合议卡补 trigger/calibration/coverage_gap 展示 | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
-| 一百三十二 | 合议收官：Aggregate Phase② 多建议保全（未入聚合执行建议 Followups 化+同标去重）+golden 补合议冲突用例 | 会话 B（ZCode 本会话） | **领用中** |
+| 一百三十二 | 合议收官：Aggregate Phase② 多建议保全（未入聚合执行建议 Followups 化+同标去重）+golden 补合议冲突用例 | 会话 B（ZCode 本会话） | 已提交已推（b1344f6，e2e 840/0；golden 三用例机制通、真 LLM 打分挂账=token-plan key 401 待续期）；215 发版=本行同 HEAD worktree 部署 |
 | 一百三十三 | checkpoint 恢复面行业对标补救：实例心跳租约（RecoverInterrupted 从事件静默近似换心跳判定）+恢复冲突显式分类（typed 错误+HTTP 映射，对标 CubePlex 四类） | 会话 B（ZCode 本会话） | **领用中** |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见

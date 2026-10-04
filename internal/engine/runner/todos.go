@@ -79,12 +79,14 @@ func (s *MemTodoStore) Replace(sessionID string, todos []Todo) []Todo {
 }
 
 // Format 清单 → 注入文本（空清单返回空串）。
+// 提醒不是无指令快照（2026-10-02 实弹：第二轮模型整轮不调 todo_plan，浮层挂轮 1 旧
+// 清单伪装当前进度）——三条时点纪律随注入下达：新任务先重建/做完即标/答复前收口。
 func FormatTodos(todos []Todo) string {
 	if len(todos) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("【当前任务清单】（维护会话计划一致性，完成情况以此为准）")
+	b.WriteString("【当前任务清单】（会话进度以此为准。纪律：①接到新任务/新诉求先用 todo_plan 重建清单再动手；②做完一项立即标 done，进行中保持恰一项；③输出最终答复前必须把全部项收口为 done——收口动作在答复之前完成）")
 	for _, td := range todos {
 		mark := "□"
 		switch td.Status {
@@ -110,7 +112,7 @@ type todoWriteTool struct {
 func (t *todoWriteTool) Info(_ context.Context) (*schema.ToolInfo, error) {
 	return &schema.ToolInfo{
 		Name: "todo_plan",
-		Desc: "维护本会话的诊断计划（全量替换：每次传入完整清单）。复杂诊断先用它列计划，做完一项更新一项状态（pending 待办/in_progress 进行中/done 已完成）。",
+		Desc: "维护本会话的诊断计划（全量替换：每次传入完整清单）。时点约束：接到新任务/新诉求先重建整份清单再开始执行；做完一项立即更新状态（pending 待办/in_progress 进行中/done 已完成）；输出最终答复前把所有项更新为 done。",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"todos": {
 				Type:     "array",

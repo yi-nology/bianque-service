@@ -116,10 +116,20 @@ func TestTodoReadAndFormat(t *testing.T) {
 }
 
 func TestFormatTodosInjection(t *testing.T) {
-	// 提醒注入格式：runner.Run 会把它前置到 system——格式里带清单头与勾选状态
+	// 提醒注入格式：runner.Run 会把它前置到 system——格式里带清单头与勾选状态；
+	// 批次一百三十四：三条时点纪律必须随注入下达（治「第二轮模型不调 todo_plan、
+	// 浮层挂旧清单」——提醒原是无指令快照，对标 ZCode todo_reminder 只搬注入没搬指令）。
 	todos := []Todo{{Content: "采集证据", Status: "done"}, {Content: "定论根因", Status: "pending"}}
 	got := FormatTodos(todos)
 	if !strings.HasPrefix(got, "【当前任务清单】") || !strings.Contains(got, "☑ 采集证据") || !strings.Contains(got, "□ 定论根因") {
 		t.Fatalf("注入格式异常: %q", got)
+	}
+	for _, want := range []string{"重建清单", "立即标 done", "收口为 done"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("提醒缺时点纪律 %q: %q", want, got)
+		}
+	}
+	if FormatTodos(nil) != "" {
+		t.Fatal("空清单应返回空串")
 	}
 }

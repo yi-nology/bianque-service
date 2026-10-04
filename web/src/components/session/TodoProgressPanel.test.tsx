@@ -111,4 +111,31 @@ describe('TodoProgressPanel', () => {
     fireEvent.click(container.querySelector('[role="button"]')!);
     expect(container.querySelector('[aria-label="执行进程"]')!.querySelector('div[aria-hidden] > div')).toBeTruthy();
   });
+
+  // 批次一百三十四：新轮 user_input 后无 todo_updated → 旧清单标「沿用上轮」降透明；
+  // 新轮有更新 → 不标。
+  it('沿用上轮标注：user_input 后无 todo_updated 触发，新轮更新后解除', () => {
+    const userInput = (id: number) => ({ id, type: 'user_input', payload: {} }) as unknown as WireEvent;
+    useSessionStore.setState({ events: [todoEv(1, THREE), userInput(2)] });
+    const { container } = render(<TodoProgressPanel />);
+    let panel = container.querySelector('[aria-label="执行进程"]')!;
+    expect(panel.textContent).toContain('沿用上轮');
+    const body = panel.querySelector('div[style*="overflow-y"]') as HTMLElement;
+    expect(body.style.opacity).toBe('0.55');
+    // 新轮清单更新：标注解除、透明度复原
+    act(() => {
+      useSessionStore.setState({ events: [todoEv(1, THREE), userInput(2), todoEv(3, THREE)] });
+    });
+    panel = container.querySelector('[aria-label="执行进程"]')!;
+    expect(panel.textContent).not.toContain('沿用上轮');
+    expect((panel.querySelector('div[style*="overflow-y"]') as HTMLElement).style.opacity).toBe('1');
+    // user_input 之前无任何 todo_updated：不渲染面板（无清单可沿用）
+  });
+
+  it('user_input 先于任何 todo_updated：无清单不渲染', () => {
+    const userInput = (id: number) => ({ id, type: 'user_input', payload: {} }) as unknown as WireEvent;
+    useSessionStore.setState({ events: [userInput(1), userInput(2)] });
+    const { container } = render(<TodoProgressPanel />);
+    expect(container.querySelector('[aria-label="执行进程"]')).toBeNull();
+  });
 });

@@ -31,10 +31,28 @@ function latestTodos(events: WireEvent[]): TodoItem[] | null {
   return null;
 }
 
+// staleRound 沿用判定（批次一百三十四）：倒扫事件窗，最新一条 todo_updated 之后若出
+// 现过 user_input（新轮已开、模型整轮没再调 todo_plan），旧清单是「上一轮的进度」而
+// 非当前——面板降透明+标注，防旧清单伪装当前进度（2026-10-02 实弹：浮层挂轮 1 清单
+// 整轮不动）。事件数组按 id 升序追加，位置即时序。
+function staleRound(events: WireEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].type === 'todo_updated') return false;
+    if (events[i].type === 'user_input') {
+      for (let j = i - 1; j >= 0; j--) {
+        if (events[j].type === 'todo_updated') return true;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
 export function TodoProgressPanel() {
   const events = useSessionStore((s) => s.events);
   const sessionID = useSessionStore((s) => s.session?.session_id);
   const todos = latestTodos(events);
+  const stale = staleRound(events);
   const [collapsed, setCollapsed] = useState(false);
 
   // 换会话复位展开态（组件不随会话重挂，折叠偏好不跨会话漂移）。
@@ -45,6 +63,7 @@ export function TodoProgressPanel() {
   if (!todos || todos.length === 0) return null;
   const done = todos.filter((t) => t.status === 'done').length;
   const pct = Math.round((done / todos.length) * 100);
+  const bodyOpacity = stale ? 0.55 : 1;
 
   return (
     <div
@@ -67,6 +86,17 @@ export function TodoProgressPanel() {
         }}
       >
         <span style={{ flex: 1, color: 'var(--text-strong)', fontWeight: 600 }}>执行进程</span>
+        {stale && (
+          <span
+            title="本轮尚未更新清单，以下为上一轮进度"
+            style={{
+              fontSize: 10, padding: '0 6px', lineHeight: '16px', borderRadius: 8,
+              color: 'var(--text-secondary)', border: '1px solid var(--border)',
+            }}
+          >
+            沿用上轮
+          </span>
+        )}
         <span className="mono" style={{ color: 'var(--text-secondary)' }}>
           {done}/{todos.length}
         </span>
@@ -85,7 +115,7 @@ export function TodoProgressPanel() {
         />
       </div>
       {!collapsed && (
-        <div style={{ overflowY: 'auto', minHeight: 0, padding: '4px 10px 8px' }}>
+        <div style={{ overflowY: 'auto', minHeight: 0, padding: '4px 10px 8px', opacity: bodyOpacity }}>
           {todos.map((t, i) => {
             const isDone = t.status === 'done';
             const isActive = t.status === 'in_progress';

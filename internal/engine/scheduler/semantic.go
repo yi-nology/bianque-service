@@ -108,6 +108,33 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 	return Decision{}, false
 }
 
+// SemanticConfusable 自混淆审计的产出条目：两 RoutingTable 条目向量近邻过阈——查询
+// 落到两者任意措辞上都可能摇摆（路由冲突对，需词表消歧、描述改写或合并处理）。
+type SemanticConfusable struct {
+	A, B  string
+	Score float64
+}
+
+// SemanticConfusables 全语义面自混淆审计（校准样本薄的补位审计——golden 只测查询侧，
+// 本审计测专家条目之间的语义距离）：对语义面全部条目两两 cosine，报告 ≥ minScore 的
+// 冲突对（分数降序）。语义面未装配返回 nil。
+func (r *IntentRouter) SemanticConfusables(minScore float64) []SemanticConfusable {
+	face := r.semFace.Load()
+	if face == nil {
+		return nil
+	}
+	var out []SemanticConfusable
+	for i := range face.entries {
+		for j := i + 1; j < len(face.entries); j++ {
+			if s := cosine(face.entries[i].vec, face.entries[j].vec); s >= minScore {
+				out = append(out, SemanticConfusable{A: face.entries[i].slug, B: face.entries[j].slug, Score: s})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	return out
+}
+
 // SetSemanticFace 装配/重建语义面（boot 与 reload-rebuild 经 buildIntentRouter 共用；
 // nil embedder=卸载）。向量化的候选文本 = route_desc（缺省按领域+触发词合成，与 LLM 面
 // buildRoutes 同源）+ 触发词行——给向量同时锚定语义与词面两路信号。构建失败=层关闭并

@@ -276,6 +276,34 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 	} else {
 		fmt.Println("\n无满足「负类零误接管」的档位——条目描述与负类输入在该 embedding 模型上区分度不足，先换模型再校准")
 	}
+
+	// 自混淆审计：条目两两 cosine ≥ 建议档的冲突对——这类对无论阈值如何校准都会互相
+	// 干扰（查询落到两者任意措辞上都可能摇摆），需要词表消歧、描述改写或合并处理。
+	if best < 0 {
+		return
+	}
+	th := rows[best].th
+	type pair struct {
+		a, b  string
+		score float64
+	}
+	var conf []pair
+	for i := range evs {
+		for j := i + 1; j < len(evs); j++ {
+			if s := cosine(evs[i], evs[j]); s >= th {
+				conf = append(conf, pair{entries[i].slug, entries[j].slug, s})
+			}
+		}
+	}
+	sort.Slice(conf, func(a, b int) bool { return conf[a].score > conf[b].score })
+	fmt.Printf("\n== 自混淆审计（条目对 cosine ≥ %.2f）==\n共 %d 对\n", th, len(conf))
+	for i, c := range conf {
+		if i >= 25 {
+			fmt.Printf("…（其余 %d 对略）\n", len(conf)-25)
+			break
+		}
+		fmt.Printf("%.3f  %s  ↔  %s\n", c.score, c.a, c.b)
+	}
 }
 
 // isNegativeCase 负类：概念/自答（期望语义层让位）或禁入名单用例——语义层达线接管即误。

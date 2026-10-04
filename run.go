@@ -123,6 +123,16 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 				scheduler.DefaultSemanticMinScore)
 		} else {
 			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f", emb, minScore)
+			// 装配即自审：语义面里近邻过阈的条目对=查询在两专家间会摇摆的冲突对，
+			// 启动时显形（假 embedding 事故若有此告警当日即知）。
+			if conf := intent.SemanticConfusables(minScore); len(conf) > 0 {
+				names := make([]string, 0, len(conf))
+				for _, c := range conf {
+					names = append(names, fmt.Sprintf("%.2f %s↔%s", c.Score, c.A, c.B))
+				}
+				log.Warnf("语义面自混淆审计: %d 对条目近邻过阈，查询在下列专家间可能摇摆（建议词表消歧或改写 route_desc）: %s",
+					len(conf), strings.Join(names, "；"))
+			}
 		}
 	}
 	if mc := cfg.Intent.MinConfidence; mc > 0 && mc < 1 {

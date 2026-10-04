@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,5 +144,71 @@ func TestVerifyLockAt(t *testing.T) {
 	packDir2 := writeMiniPack(t, root2, "demo")
 	if err := verifyLockAt(root2, packDir2); err != nil {
 		t.Fatalf("无锁应跳过: %v", err)
+	}
+}
+
+// 专家级安装（spec 2026-10-05-per-expert-install §4/§5）：--expert 须与 --pack
+// 同用；整包在位预检拒绝；dest 模式端到端落盘为 <pack>.<expert> 独立插件。
+func TestCmdInstallExpertRequiresPack(t *testing.T) {
+	root := t.TempDir()
+	writeExpertPack(t, filepath.Join(root, "packs"), "demo")
+	err := cmdInstall([]string{"--url", root, "--expert", "e1", "--dest", t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "--pack") {
+		t.Fatalf("--expert 缺 --pack 应报错: %v", err)
+	}
+}
+
+func TestCmdInstallExpertDest(t *testing.T) {
+	root := t.TempDir()
+	writeExpertPack(t, filepath.Join(root, "packs"), "demo")
+	dest := t.TempDir()
+	if err := cmdInstall([]string{"--url", root, "--pack", "demo", "--expert", "e1", "--dest", dest}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "demo.e1", "pack.yaml")); err != nil {
+		t.Fatal("应落盘 demo.e1 迷你包")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "demo")); err == nil {
+		t.Fatal("整包不得落盘")
+	}
+	// 重复落盘拒绝（destInstall 既有口径）。
+	if err := cmdInstall([]string{"--url", root, "--pack", "demo", "--expert", "e1", "--dest", dest}); err == nil {
+		t.Fatal("dest 重复落盘应拒绝")
+	}
+}
+
+func TestCmdInstallExpertPrecheckDest(t *testing.T) {
+	root := t.TempDir()
+	writeExpertPack(t, filepath.Join(root, "packs"), "demo")
+	dest := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dest, "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdInstall([]string{"--url", root, "--pack", "demo", "--expert", "e1", "--dest", dest})
+	if err == nil || !strings.Contains(err.Error(), "互斥") {
+		t.Fatalf("整包在位应预检拒绝: %v", err)
+	}
+}
+
+func TestCmdInstallExpertPrecheckAPI(t *testing.T) {
+	root := t.TempDir()
+	writeExpertPack(t, filepath.Join(root, "packs"), "demo")
+	var precheckHit bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/plugins/admin") {
+			precheckHit = true
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"code":0,"data":{"plugins":[{"name":"demo","source":"market"}]}}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	err := cmdInstall([]string{"--url", root, "--pack", "demo", "--expert", "e1", "--api", srv.URL})
+	if err == nil || !strings.Contains(err.Error(), "互斥") {
+		t.Fatalf("整包在位（API 登记面）应预检拒绝: %v", err)
+	}
+	if !precheckHit {
+		t.Fatal("预检应探测登记面")
 	}
 }

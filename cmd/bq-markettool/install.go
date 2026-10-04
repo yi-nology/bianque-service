@@ -11,6 +11,9 @@
 //	                             重启或控制台「重载」生效；不登记 bq_plugin（插件
 //	页不可见、无升级治理——长期用请走 --api）
 //
+// 专家级子集安装：--expert <目录名>（可重复，须与 --pack 同用）——按闭包合成
+// 迷你包（<pack>.<expert>）走同一安装管线，独立升级/卸载/启停；与整包安装互斥。
+//
 // 鉴权（--api 模式，admin）：--token <JWT> 或 --user admin --pass <口令>（自动登录换 token）。
 package main
 
@@ -37,6 +40,19 @@ import (
 // 平台 reload 校验兜底报错）。
 const packAPIVersion = 1
 
+// expertFlags 可重复 --expert（亦容忍逗号分隔）。
+type expertFlags []string
+
+func (f *expertFlags) String() string { return strings.Join(*f, ",") }
+func (f *expertFlags) Set(v string) error {
+	for _, e := range strings.Split(v, ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			*f = append(*f, e)
+		}
+	}
+	return nil
+}
+
 func cmdInstall(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	srcURL := fs.String("url", "", "包来源：git URL（如 https://github.com/yi-nology/bianque-hub）或本地路径")
@@ -47,6 +63,8 @@ func cmdInstall(args []string) error {
 	user := fs.String("user", "", "API 模式登录用户名（admin）")
 	pass := fs.String("pass", "", "API 模式登录口令")
 	dest := fs.String("dest", "", "落盘模式：experts 目录路径")
+	var experts expertFlags
+	fs.Var(&experts, "expert", "专家目录名（可重复/逗号分隔；须与 --pack 同用）——按闭包合成迷你包逐个独立安装")
 	fs.Parse(args)
 
 	if *srcURL == "" {
@@ -54,6 +72,9 @@ func cmdInstall(args []string) error {
 	}
 	if (*api == "") == (*dest == "") {
 		return fmt.Errorf("--api 与 --dest 二选一")
+	}
+	if len(experts) > 0 && *pack == "" {
+		return fmt.Errorf("--expert 必须与 --pack 同用（专家在包内寻址）")
 	}
 
 	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
@@ -75,12 +96,60 @@ func cmdInstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	_ = packVer // Task 2 传入专家级派生
+	_ = packVer // 派生迷你包承源包版本（deriveExpertPack 自读）
 	if ver != packAPIVersion {
 		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
 	}
+	// 整包与迷你包互斥（同 slug 撞车，reloadStrict 必败）——预检登记面/落盘目录，
+	// 拒绝并给出替代路径（专家级启停或先卸整包），不把原子回滚当正常流程用。
+	if len(experts) > 0 && *api != "" {
+		base := strings.TrimRight(*api, "/")
+		if !strings.Contains(base, "://") {
+			base = "http://" + base
+		}
+		tok := *token
+		if tok == "" && *user != "" {
+			t, err := apiLogin(base, *user, *pass)
+			if err != nil {
+				return err
+			}
+			tok = t
+		}
+		if _, exists, err := apiProbePack(&http.Client{Timeout: 120 * time.Second}, base, tok, *pack); err != nil {
+			return err
+		} else if exists {
+			return fmt.Errorf("整包 %s 已在位：与专家级安装互斥（slug 撞车）。只需某专家请先卸载整包再装，或对已装整包用专家级启停（插件页 toggle）", *pack)
+		}
+	}
+	if len(experts) > 0 && *dest != "" {
+		if _, err := os.Stat(filepath.Join(*dest, *pack)); err == nil {
+			return fmt.Errorf("整包 %s 已在 %s：与专家级安装互斥（slug 撞车）。只需某专家请先移除整包目录再装", *pack, *dest)
+		}
+	}
 	fmt.Printf("包就绪：%s（%s，来自 %s）\n", name, packDir, *srcURL)
 
+	if len(experts) > 0 {
+		for _, e := range experts {
+			dir, dname, dcleanup, err := deriveExpertPack(packDir, e, *srcURL)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("专家迷你包就绪：%s（自 %s 闭包派生）\n", dname, name)
+			if *api != "" {
+				if err := apiInstall(*api, *token, *user, *pass, dir, dname); err != nil {
+					dcleanup()
+					return fmt.Errorf("专家 %s 安装失败: %w", e, err)
+				}
+			} else {
+				if err := destInstall(*dest, dir, dname, *srcURL); err != nil {
+					dcleanup()
+					return fmt.Errorf("专家 %s 落盘失败: %w", e, err)
+				}
+			}
+			dcleanup()
+		}
+		return nil
+	}
 	if *api != "" {
 		return apiInstall(*api, *token, *user, *pass, packDir, name)
 	}

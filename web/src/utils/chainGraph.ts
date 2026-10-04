@@ -45,8 +45,19 @@ export interface ChainSpecVM {
   steps: ChainStepVM[];
 }
 
+// 节点类型全集（键域单源）：CHAIN_TYPE_META/图标表/面板表都以它为键——新增节点类型
+// 在联合类型加一项后，META 漏登记、下游图标表漏配都会编译期报错（此前两表各自枚举
+// 七类，漏一处即画布/菜单静默无图标或「未知类型」）。
+export type ChainNodeType = 'agent' | 'tool' | 'condition' | 'approval' | 'notify' | 'execute' | 'parallel';
+
+export interface ChainTypeMeta {
+  label: string;
+  color: string;
+  desc: string;
+}
+
 // 七类节点元数据：label 术语与后端校验文案同源（平台管理组词汇准确性优先，不人话化）。
-export const CHAIN_TYPE_META: Record<string, { label: string; color: string; desc: string }> = {
+export const CHAIN_TYPE_META: Record<ChainNodeType, ChainTypeMeta> = {
   agent: { label: '专家', color: '#5b8ff6', desc: '叶子专家委派' },
   tool: { label: '工具', color: '#36cfc9', desc: '只读 MCP 工具' },
   condition: { label: '条件', color: '#faad14', desc: '确定性分支判定' },
@@ -55,6 +66,11 @@ export const CHAIN_TYPE_META: Record<string, { label: string; color: string; des
   execute: { label: '处置', color: '#ff4d4f', desc: '预置命令处置（必过审批）' },
   parallel: { label: '并行', color: '#f759ab', desc: '并发只读子图' },
 };
+
+// 动态键访问（YAML 手编的 step.type 可能是任意串）：查表 miss 回 undefined 由调用方兜底。
+export function chainTypeMeta(t: string): ChainTypeMeta | undefined {
+  return (CHAIN_TYPE_META as Record<string, ChainTypeMeta>)[t];
+}
 
 export function stepType(s: ChainStepVM): string {
   return s.type || 'agent';
@@ -490,7 +506,7 @@ function whenText(w: ChainWhenVM): string {
 }
 
 export function stepBadgeText(kind: string): string {
-  return CHAIN_TYPE_META[kind]?.label ?? kind;
+  return chainTypeMeta(kind)?.label ?? kind;
 }
 
 function stepTexts(s: ChainStepVM, expertNames?: Record<string, string>): { title: string; sub: string } {

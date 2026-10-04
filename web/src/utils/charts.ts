@@ -1,7 +1,7 @@
 // Report.charts 归一化：Go 侧 ChartSpec 容错解码之后的二次把关（宽容留给格式）。
 // 产出判别联合 ChartSpecVM——组件只画干净数据；无有效数据的 spec 剔除（宁缺毋滥）。
 // type 归一/键名回退/数值容错与 internal/engine/protocol/report.go 同语义。
-import type { ChartEdgeVM, ChartItemVM, ChartNodeStatus, ChartNodeVM, ChartPointVM, ChartSeriesVM, ChartSpecVM } from '../types/domain';
+import type { ChartItemVM, ChartNodeStatus, ChartNodeVM, ChartPointVM, ChartSeriesVM, ChartSpecVM } from '../types/domain';
 
 // 图表调色板（饼图扇区/折线系列共用，按序循环）：色值单源在 styles.css 的
 // --chart-c0..c7 变量层，暗/亮主题各一套——chartColor 只回传变量引用，图表自动跟随主题。

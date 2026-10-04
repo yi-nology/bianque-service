@@ -2,7 +2,7 @@
 // 有无显隐、注入校验提示。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { ImView } from './ImView';
 

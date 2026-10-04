@@ -4,7 +4,7 @@
 // 这里只保留两个高级项：执行策略与专家粘性（ ExpertsView「与 TA 对话」入口复用本弹窗）。
 import { App as AntApp, Form, Input, Modal, Select, Typography } from 'antd';
 import { useState } from 'react';
-import { ApiError, errMsg } from '../../api/client';
+import { ApiError } from '../../api/client';
 import { createSession } from '../../api/sessions';
 import { POLICY_MODE_OPTIONS, policyModePlain } from '../../utils/vocab';
 

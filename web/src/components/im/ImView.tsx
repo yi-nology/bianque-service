@@ -1,23 +1,24 @@
 // IM 通道页（批次八十二；批次九十三 DB 化管理面）：真实通道（lark）卡片增删改启停
 // （写后服务端 Resync 动态生效），回环等 fixed 常驻件只读；会话绑定表 + 回环调试
 // 面（注入模拟 IM 发言 / 出站回执流，仅回环通道启用时出现）。
-import { App as AntApp, Alert, Button, Card, Col, Flex, Input, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Alert, Button, Card, Col, Flex, Input, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { listCredentials } from '../../api/credentials';
 import {
   createImChannel, deleteImChannel, listImBindings, listImChannels,
   listLoopbackOutbox, loopbackInject, setImChannelEnabled, testImChannel, updateImChannel,
 } from '../../api/im';
-import type { ImBindingItem, ImChannelStatus, ImChannelSaveInput, LoopbackOutboxItem } from '../../api/im';
+import type { ImBindingItem, ImChannelStatus, ImChannelSaveInput } from '../../api/im';
 import type { CredentialView } from '../../types/api';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { ImChannelFormModal, type TeamOption } from './ImChannelFormModal';
 import { fmtDateTime } from '../../utils/datetime';
 import { listTeams, myTeams } from '../../api/teams';
 import { useAuthStore } from '../../store/authStore';
+import { useAsyncResource } from '../../hooks/useListResource';
 
 const KIND_LABEL: Record<string, string> = {
   loopback: '回环（调试）',
@@ -41,10 +42,20 @@ function CountExtra({ n }: { n: number }) {
 
 export function ImView() {
   const { message, modal } = AntApp.useApp();
-  const [channels, setChannels] = useState<ImChannelStatus[]>([]);
-  const [bindings, setBindings] = useState<ImBindingItem[]>([]);
-  const [outbox, setOutbox] = useState<LoopbackOutboxItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  // 三面（通道/绑定/回环出站）聚合装载走 useAsyncResource 单源（2026-10-04 收敛：
+  // 「loopback 存在才拉出站」的分支留在 apiFn 闭包里；refetch 别名 load 调用点零改动）。
+  const { data: im, loading, refetch: load } = useAsyncResource(
+    async () => {
+      const [ch, bd] = await Promise.all([listImChannels(), listImBindings()]);
+      const hasLoopbackNow = (ch.items ?? []).some((c) => c.kind === 'loopback');
+      const ob = hasLoopbackNow ? await listLoopbackOutbox() : null;
+      return { channels: ch.items ?? [], bindings: bd.items ?? [], outbox: ob?.items ?? [] };
+    },
+    'IM 通道状态加载失败',
+  );
+  const channels = im?.channels ?? [];
+  const bindings = im?.bindings ?? [];
+  const outbox = im?.outbox ?? [];
   const [subject, setSubject] = useState('');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -64,27 +75,6 @@ export function ImView() {
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
   const hasLoopback = channels.some((c) => c.kind === 'loopback');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [ch, bd] = await Promise.all([listImChannels(), listImBindings()]);
-      setChannels(ch.items ?? []);
-      setBindings(bd.items ?? []);
-      if ((ch.items ?? []).some((c) => c.kind === 'loopback')) {
-        const ob = await listLoopbackOutbox();
-        setOutbox(ob.items ?? []);
-      }
-    } catch (e) {
-      message.error(errMsg(e, 'IM 通道状态加载失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, [message]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。团队候选随角色分源：
   // admin=全量名册（可建全局）；成员=本队（必挂）。

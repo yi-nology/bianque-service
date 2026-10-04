@@ -78,7 +78,6 @@ export function AutomationFormDrawer({
   const [teamOptions, setTeamOptions] = useState<{ label: string; value: string }[]>([]);
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
-  const entryType = Form.useWatch('entry', form);
 
   const fetchPreview = (expr: string) => {
     setPreview([]);

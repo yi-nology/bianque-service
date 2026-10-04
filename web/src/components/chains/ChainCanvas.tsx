@@ -2,7 +2,7 @@
 // 边几何（含 bypass 侧弧与箭头）、节点/列头/端点渲染、运行态叠加（states）。
 // 结构编辑与属性面板归 ChainDagEditor；这里不持有业务状态，states 由调用方折叠注入。
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { buildChainGraph, CHAIN_TYPE_META } from '../../utils/chainGraph';
+import { buildChainGraph, chainTypeMeta } from '../../utils/chainGraph';
 import type { ChainSpecVM, DagEdgeVM } from '../../utils/chainGraph';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 
@@ -229,7 +229,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
               ]
                 .filter(Boolean)
                 .join(' ')}
-              style={{ left: n.x, top: n.y, width: n.w, height: n.h, ['--dag-c' as string]: CHAIN_TYPE_META[n.kind]?.color }}
+              style={{ left: n.x, top: n.y, width: n.w, height: n.h, ['--dag-c' as string]: chainTypeMeta(n.kind)?.color }}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={() => onSelect?.(n.id)}
             >

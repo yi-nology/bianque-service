@@ -60,7 +60,7 @@ export function ShareButton({ session }: { session: SessionView }) {
                 cancelText="取消"
                 onConfirm={doRevoke}
               >
-                <Button danger>撤销分享</Button>
+                <Button danger loading={revoking}>撤销分享</Button>
               </Popconfirm>
             )}
             <Button

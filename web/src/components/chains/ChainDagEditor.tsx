@@ -28,6 +28,7 @@ import type { ChainTemplateView, ChainValidateResult, ExpertView, McpServerView 
 import {
   CHAIN_NODE_MAX,
   CHAIN_TYPE_META,
+  chainTypeMeta,
   cloneSteps,
   dumpChainSpec,
   flattenCount,
@@ -45,7 +46,7 @@ import {
   validateChainSteps,
   issuePathOf,
 } from '../../utils/chainGraph';
-import type { ChainSpecVM, ChainStepVM } from '../../utils/chainGraph';
+import type { ChainNodeType, ChainSpecVM, ChainStepVM } from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
 import { useExpertOptions } from '../../hooks/useExpertNames';
@@ -213,142 +214,165 @@ function ToolProbeButton({ tool, args }: { tool?: string; args?: Record<string, 
   );
 }
 
-function StepPropPanel({ step, experts, mcps, onChange }: PanelProps): JSX.Element {
-  const t = step.type || 'agent';
+type PanelComponent = (props: PanelProps) => JSX.Element;
+
+function AgentPanel({ step, experts, onChange }: PanelProps): JSX.Element {
+  // 三段式（spec 2026-09-30-chain-skill-pin §4.3）：选专家 → 钉技能（可选，下拉=该
+  // 专家有效技能）→ 补充指令（钉技能时可选，技能即指令）。钉扎不强制挂摘在位——
+  // 未挂仍可钉（执行照注入，服务端 ⚠ 提示对齐）。
   const expertOptions = experts
     .filter((e) => !e.slug.startsWith('workflow/') && e.slug !== 'ops-scheduler')
     .map((e) => ({ value: e.slug, label: `${e.name}（${e.slug}）` }));
+  const ex = experts.find((e) => e.slug === step.agent);
+  const skillOptions = (ex?.skills ?? []).map((sk) => ({
+    value: sk.name,
+    label: `${sk.name}${sk.version && sk.version !== '0.0.0' ? `@${sk.version}` : ''}`,
+  }));
+  const unattached = !!step.skill && !skillOptions.some((o) => o.value === step.skill);
+  return (
+    <>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        placeholder="选择叶子专家（禁 workflow/ 前缀）"
+        value={step.agent || undefined}
+        options={expertOptions}
+        onChange={(v) => onChange({ agent: v })}
+      />
+      <Select
+        showSearch
+        allowClear
+        optionFilterProp="label"
+        placeholder="钉扎技能（可选）：本步强制按该技能流程执行"
+        value={step.skill || undefined}
+        options={skillOptions}
+        onChange={(v) =>
+          onChange(v ? { skill: v } : { skill: undefined, skill_version: undefined })
+        }
+        notFoundContent={
+          step.agent ? '该专家暂无挂载技能；仍可手输 slug 后在 YAML 面钉扎' : '请先选择专家'
+        }
+      />
+      {step.skill && (
+        <Input
+          placeholder='版本区间（可选，如 ">=1.0.0 <2.0.0"）'
+          value={step.skill_version ?? ''}
+          onChange={(e) => onChange({ skill_version: e.target.value })}
+        />
+      )}
+      {unattached && (
+        <Typography.Text type="warning" style={{ fontSize: 11 }}>
+          所钉技能未挂在该专家技能集（保存时服务端 ⚠ 提示；执行仍会注入，可在专家页挂摘对齐）
+        </Typography.Text>
+      )}
+      <Input.TextArea
+        rows={3}
+        placeholder={
+          step.skill
+            ? '补充指令（可选；已钉技能时技能正文即指令）'
+            : '委派指令模板，{{input}} 占位用户输入'
+        }
+        value={step.instruction ?? ''}
+        onChange={(e) => onChange({ instruction: e.target.value })}
+      />
+    </>
+  );
+}
+
+function ToolPanel({ step, mcps, onChange }: PanelProps): JSX.Element {
   const toolOptions = mcps.flatMap((s) =>
     s.tools.map((tool) => ({ value: tool, label: `${tool}（${s.name}）`, disabled: !s.enabled })),
   );
-  switch (t) {
-    case 'agent': {
-      // 三段式（spec 2026-09-30-chain-skill-pin §4.3）：选专家 → 钉技能（可选，下拉=该
-      // 专家有效技能）→ 补充指令（钉技能时可选，技能即指令）。钉扎不强制挂摘在位——
-      // 未挂仍可钉（执行照注入，服务端 ⚠ 提示对齐）。
-      const ex = experts.find((e) => e.slug === step.agent);
-      const skillOptions = (ex?.skills ?? []).map((sk) => ({
-        value: sk.name,
-        label: `${sk.name}${sk.version && sk.version !== '0.0.0' ? `@${sk.version}` : ''}`,
-      }));
-      const unattached = !!step.skill && !skillOptions.some((o) => o.value === step.skill);
-      return (
-        <>
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择叶子专家（禁 workflow/ 前缀）"
-            value={step.agent || undefined}
-            options={expertOptions}
-            onChange={(v) => onChange({ agent: v })}
-          />
-          <Select
-            showSearch
-            allowClear
-            optionFilterProp="label"
-            placeholder="钉扎技能（可选）：本步强制按该技能流程执行"
-            value={step.skill || undefined}
-            options={skillOptions}
-            onChange={(v) =>
-              onChange(v ? { skill: v } : { skill: undefined, skill_version: undefined })
-            }
-            notFoundContent={
-              step.agent ? '该专家暂无挂载技能；仍可手输 slug 后在 YAML 面钉扎' : '请先选择专家'
-            }
-          />
-          {step.skill && (
-            <Input
-              placeholder='版本区间（可选，如 ">=1.0.0 <2.0.0"）'
-              value={step.skill_version ?? ''}
-              onChange={(e) => onChange({ skill_version: e.target.value })}
-            />
-          )}
-          {unattached && (
-            <Typography.Text type="warning" style={{ fontSize: 11 }}>
-              所钉技能未挂在该专家技能集（保存时服务端 ⚠ 提示；执行仍会注入，可在专家页挂摘对齐）
-            </Typography.Text>
-          )}
-          <Input.TextArea
-            rows={3}
-            placeholder={
-              step.skill
-                ? '补充指令（可选；已钉技能时技能正文即指令）'
-                : '委派指令模板，{{input}} 占位用户输入'
-            }
-            value={step.instruction ?? ''}
-            onChange={(e) => onChange({ instruction: e.target.value })}
-          />
-        </>
-      );
-    }
-    case 'tool':
-      return (
-        <>
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="选择只读 MCP 工具（真名）"
-            value={step.tool || undefined}
-            options={toolOptions}
-            onChange={(v) => onChange({ tool: v })}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            参数模板（值支持 {'{{input}}'} / {'{{host}}'}）
-          </Typography.Text>
-          {argsEditor(step, onChange)}
-          <ToolProbeButton tool={step.tool} args={step.args} />
-        </>
-      );
-    case 'condition':
-      return (
-        <>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            判定对象=最近一份产出报告的节点；判定是确定性代码（engine 侧执行，非 LLM）
-          </Typography.Text>
-          {whenValueEditor(step, onChange)}
-        </>
-      );
-    case 'approval':
-      return (
-        <Input.TextArea
-          rows={3}
-          placeholder="闸门问语（批准=继续跑链，不是命令执行）"
-          value={step.prompt ?? ''}
-          onChange={(e) => onChange({ prompt: e.target.value })}
-        />
-      );
-    case 'notify':
-      return (
-        <Input.TextArea
-          rows={3}
-          placeholder="通知文案模板"
-          value={step.message ?? ''}
-          onChange={(e) => onChange({ message: e.target.value })}
-        />
-      );
-    case 'execute':
-      return (
-        <>
-          <Input
-            placeholder="处置理由（审批卡/审计人读）"
-            value={step.reason ?? ''}
-            onChange={(e) => onChange({ reason: e.target.value })}
-          />
-          <Input.TextArea
-            rows={3}
-            placeholder={'预置命令（每行一条；执行期逐条过黑名单/审批闸门）'}
-            value={(step.steps ?? []).join('\n')}
-            onChange={(e) => onChange({ steps: e.target.value.split('\n') })}
-          />
-          <Input placeholder="回退说明（可选）" value={step.rollback ?? ''} onChange={(e) => onChange({ rollback: e.target.value })} />
-        </>
-      );
-    default:
-      return <Typography.Text type="secondary">未知类型</Typography.Text>;
-  }
+  return (
+    <>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        placeholder="选择只读 MCP 工具（真名）"
+        value={step.tool || undefined}
+        options={toolOptions}
+        onChange={(v) => onChange({ tool: v })}
+      />
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        参数模板（值支持 {'{{input}}'} / {'{{host}}'}）
+      </Typography.Text>
+      {argsEditor(step, onChange)}
+      <ToolProbeButton tool={step.tool} args={step.args} />
+    </>
+  );
 }
 
-const TYPE_ICONS: Record<string, JSX.Element> = {
+function ConditionPanel({ step, onChange }: PanelProps): JSX.Element {
+  return (
+    <>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        判定对象=最近一份产出报告的节点；判定是确定性代码（engine 侧执行，非 LLM）
+      </Typography.Text>
+      {whenValueEditor(step, onChange)}
+    </>
+  );
+}
+
+function ApprovalPanel({ step, onChange }: PanelProps): JSX.Element {
+  return (
+    <Input.TextArea
+      rows={3}
+      placeholder="闸门问语（批准=继续跑链，不是命令执行）"
+      value={step.prompt ?? ''}
+      onChange={(e) => onChange({ prompt: e.target.value })}
+    />
+  );
+}
+
+function NotifyPanel({ step, onChange }: PanelProps): JSX.Element {
+  return (
+    <Input.TextArea
+      rows={3}
+      placeholder="通知文案模板"
+      value={step.message ?? ''}
+      onChange={(e) => onChange({ message: e.target.value })}
+    />
+  );
+}
+
+function ExecutePanel({ step, onChange }: PanelProps): JSX.Element {
+  return (
+    <>
+      <Input
+        placeholder="处置理由（审批卡/审计人读）"
+        value={step.reason ?? ''}
+        onChange={(e) => onChange({ reason: e.target.value })}
+      />
+      <Input.TextArea
+        rows={3}
+        placeholder={'预置命令（每行一条；执行期逐条过黑名单/审批闸门）'}
+        value={(step.steps ?? []).join('\n')}
+        onChange={(e) => onChange({ steps: e.target.value.split('\n') })}
+      />
+      <Input placeholder="回退说明（可选）" value={step.rollback ?? ''} onChange={(e) => onChange({ rollback: e.target.value })} />
+    </>
+  );
+}
+
+// 节点属性面板分发表：键域=ChainNodeType（键拼错编译期报错）。parallel 无属性面板
+// （分支结构在画布编排）→ 查表 miss 走「未知类型」兜底，与历史 switch default 同行为。
+const TYPE_PANELS: Partial<Record<ChainNodeType, PanelComponent>> = {
+  agent: AgentPanel,
+  tool: ToolPanel,
+  condition: ConditionPanel,
+  approval: ApprovalPanel,
+  notify: NotifyPanel,
+  execute: ExecutePanel,
+};
+
+function StepPropPanel(props: PanelProps): JSX.Element {
+  const Panel = TYPE_PANELS[(props.step.type || 'agent') as ChainNodeType];
+  return Panel ? <Panel {...props} /> : <Typography.Text type="secondary">未知类型</Typography.Text>;
+}
+
+// 图标表键域钉在 ChainNodeType（META 的键全集）：新节点类型漏配图标编译期报错
+// （此前与 META 各自枚举，漏一处即画布/添加菜单静默无图标）。
+const TYPE_ICONS: Record<ChainNodeType, JSX.Element> = {
   agent: <UserSwitchOutlined />,
   tool: <ThunderboltOutlined />,
   condition: <ForkOutlined />,
@@ -728,7 +752,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
               <Space size={4} wrap>
                 <Dropdown
                   menu={{
-                    items: TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label, icon: TYPE_ICONS[o.value] })),
+                    items: TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label, icon: TYPE_ICONS[o.value as ChainNodeType] })),
                     onClick: ({ key }) => addNode(key),
                   }}
                 >
@@ -778,8 +802,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
               {selectedStep ? (
                 <>
                   <Space size={6} style={{ marginBottom: 8 }}>
-                    <Tag color={CHAIN_TYPE_META[selectedStep.type || 'agent']?.color} style={{ margin: 0 }}>
-                      {CHAIN_TYPE_META[selectedStep.type || 'agent']?.label}
+                    <Tag color={chainTypeMeta(selectedStep.type || 'agent')?.color} style={{ margin: 0 }}>
+                      {chainTypeMeta(selectedStep.type || 'agent')?.label}
                     </Tag>
                     <Typography.Text type="secondary" code style={{ fontSize: 12 }}>
                       {selected}

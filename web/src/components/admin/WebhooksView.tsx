@@ -19,6 +19,7 @@ import { copyText } from '../../utils/clipboard';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
 import { listTeams, myTeams } from '../../api/teams';
+import { useListResource } from '../../hooks/useListResource';
 import { Tile } from '../shared/Tile';
 
 const HOOK_BASE = '/api/v1/hooks';
@@ -113,28 +114,19 @@ export function WebhooksView() {
     });
   };
   const openSession = useAssetNav((s) => s.openSession);
-  const [items, setItems] = useState<WebhookSource[]>([]);
-  const [loading, setLoading] = useState(false);
+  // 源列表装载走 useListResource 单源（告警路由 loadRoutes 仍独立：双面各自刷新）。
+  // 2026-10-04 收敛。
+  const { rows: items, loading, refetch: load } = useListResource<WebhookSource>(
+    async () => (await listWebhookSources()).items ?? [],
+    '事件源列表加载失败',
+  );
   const [editor, setEditor] = useState<{ open: boolean; editing: WebhookSource | null }>({ open: false, editing: null });
   const [events, setEvents] = useState<{ open: boolean; source: string; rows: WebhookEvent[] }>({ open: false, source: '', rows: [] });
   const [form] = Form.useForm<SourceForm>();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await listWebhookSources();
-      setItems(res.items ?? []);
-    } catch (e) {
-      message.error(errMsg(e, '事件源列表加载失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, [message]);
-
   useEffect(() => {
-    void load();
     void loadRoutes();
-  }, [load, loadRoutes]);
+  }, [loadRoutes]);
 
   useEffect(() => {
     if (!editor.open) return;

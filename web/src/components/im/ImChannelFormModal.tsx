@@ -7,7 +7,7 @@ import { useEffect } from 'react';
 import type { CredentialView } from '../../types/api';
 import type { ImChannelStatus, ImChannelSaveInput } from '../../api/im';
 
-export interface ImChannelFormValues extends ImChannelSaveInput {}
+export type ImChannelFormValues = ImChannelSaveInput;
 
 export interface TeamOption {
   slug: string;

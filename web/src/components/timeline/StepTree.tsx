@@ -5,7 +5,7 @@
 import { Card, Collapse, Empty, Space, Tag, Typography } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import type { StepNodeVM, StepTreeVM } from '../../types/domain';
+import type { StepTreeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
 import { LiveOutputStream } from './LiveOutputStream';
 import { RoundFeed } from './ObservationFeed';

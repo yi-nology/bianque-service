@@ -60,7 +60,7 @@ export default function Markdown({ text }: { text: string }) {
       rehypePlugins={[rehypeHighlight]}
       components={{
         pre: CodeBlock,
-        table: ({ node, ...props }) => (
+        table: ({ node: _node, ...props }) => (
           <div className="bq-md-table-wrap">
             <table {...props} />
           </div>

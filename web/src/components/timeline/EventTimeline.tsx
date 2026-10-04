@@ -12,7 +12,7 @@ import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
-import type { ChartSpecVM, TimelineItem } from '../../types/domain';
+import type { ChartSpecVM, ObservationVM, TimelineItem } from '../../types/domain';
 import { collectChartsFromSteps } from '../../utils/planReport';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
@@ -126,7 +126,19 @@ function diagnosingItem(since: number): TimelineItemProps {
   return { color: 'blue', children: <DiagnosingPane since={since} /> };
 }
 
-// 会话内查找的条目文本提取（批次四十二）：按 kind 取主要人话字段。
+// 观测 → 查找文本（step/step-group 同一映射；此前 lambda 两份逐字复制）。
+function obsFindText(o: ObservationVM): string {
+  return o.type === 'tool-call'
+    ? `${o.tool} ${o.args}`
+    : o.type === 'tool-result'
+      ? o.output
+      : o.type === 'execution'
+        ? `${o.cmd} ${o.output}`
+        : o.text ?? '';
+}
+
+// 会话内查找的条目文本提取（批次四十二）：按 kind 取主要人话字段。无 default——
+// 新增 TimelineItem kind 而漏登记时此处编译期报错（杜绝 ⌘F 查找静默缺席）。
 function findTextOf(it: TimelineItem): string {
   switch (it.kind) {
     case 'user-msg':
@@ -139,17 +151,13 @@ function findTextOf(it: TimelineItem): string {
       return [
         it.node.step.agent_slug,
         it.node.confidence ?? '',
-        ...it.node.observations.map((o) =>
-          o.type === 'tool-call' ? `${o.tool} ${o.args}` : o.type === 'tool-result' ? o.output : o.type === 'execution' ? `${o.cmd} ${o.output}` : o.text ?? '',
-        ),
+        ...it.node.observations.map(obsFindText),
       ].join(' ');
     case 'step-group':
       return [
         it.title,
         ...it.steps.map((n) => n.step.agent_slug),
-        ...it.observations.map((o) =>
-          o.type === 'tool-call' ? `${o.tool} ${o.args}` : o.type === 'tool-result' ? o.output : o.type === 'execution' ? `${o.cmd} ${o.output}` : o.text ?? '',
-        ),
+        ...it.observations.map(obsFindText),
       ].join(' ');
     case 'notice':
       return it.text;
@@ -163,8 +171,6 @@ function findTextOf(it: TimelineItem): string {
       return `${it.title} v${it.seq}`;
     case 'report':
       return it.markdown;
-    default:
-      return '';
   }
 }
 
@@ -449,7 +455,7 @@ export function EventTimeline() {
     if (diagnosingNode) push(diagnosingNode, '');
     if (pendingReport && !liveMarkdown) push(pendingReport, report ?? '');
     return { props, texts };
-  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown]);
+  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown, reportCharts, session?.session_id]);
 
   // 查找匹配（多词 AND）+ 循环定位（对标 ZCode TaskFindDialog 的 1/N 计数与 Enter 循环）
   const findMatches = useMemo(() => {

@@ -1,32 +1,19 @@
 // 邀请码管理页（admin-only）：生成一次性注册码 / 列表 / 作废。数据面 /api/v1/invites。
 import { App as AntApp, Button, Popconfirm, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { createInvite, listInvites, revokeInvite } from '../../api/auth';
 import type { InviteCode } from '../../api/auth';
+import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
 
 export function InvitesView() {
   const { message, modal } = AntApp.useApp();
-  const [items, setItems] = useState<InviteCode[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await listInvites();
-      setItems(res.items ?? []);
-    } catch (e) {
-      message.error(errMsg(e, '邀请码列表加载失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, [message]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // 装载走 useListResource 单源（2026-10-04 收敛：401 静默口径随 hook 对齐）。
+  const { rows: items, loading, refetch: load } = useListResource<InviteCode>(
+    async () => (await listInvites()).items ?? [],
+    '邀请码列表加载失败',
+  );
 
   const gen = async () => {
     try {

@@ -130,7 +130,7 @@ export function Composer(props: {
         }
         value={value}
         onChange={setValue}
-        onSubmit={(text) => send(onSubmit)}
+        onSubmit={(_text) => send(onSubmit)}
         prefix={
           <Upload
             multiple

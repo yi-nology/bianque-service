@@ -76,7 +76,7 @@ describe('UserMessage 长消息折叠', () => {
         attachments: [{ file_id: 'fid-1', filename: 'app.log', size: 2048, kind: 'text' }],
       },
     } as unknown as WireEvent;
-    const { container } = render(<UserMessage text="带日志" {...base} ev={attEv} />);
+    render(<UserMessage text="带日志" {...base} ev={attEv} />);
     expect(screen.getByText('app.log')).not.toBeNull();
     expect(screen.getByText('2048B')).not.toBeNull();
     fireEvent.click(screen.getByText('app.log'));

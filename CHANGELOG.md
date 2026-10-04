@@ -48,6 +48,24 @@
   （非会话页点击行即跳会话页并选中，会话页语义不变）；`/` 聚焦过滤框随常驻化升格为
   全局快捷键。
 
+## [Phase④] - 2026-10-04 · 批次一百二十四 · 215 embedding 自建上线 + 已知问题清账
+
+### Added
+- **215 自建 TEI embedding 上线**（独立容器 + 内存护栏 + ORT 后端 bge-small-zh-v1.5
+  512d）：语义路由层校准开闸（min_score 0.60=负类零误接管档，bq-routecheck -semantic
+  实扫）；装配时语义面自混淆审计启动 WARN（近邻条目对显形）；routecheck 校准输出增
+  自混淆审计段；运维 runbook docs/EMBEDDING_RUNBOOK.md（部署/校准/开闸/观察期审计/
+  已知坑全记录）。
+
+### Fixed
+- **webhook 事件保留 DELETE 恒败**（repo_webhook）：int64 秒值直喂 timestamptz 列
+  报 "cannot find encode plan"、事件表无限增长——签名改 time.Time（生产日志实弹）。
+- scheduler_test 死赋值（SA4006）/acp 测试变量声明（S1021）/bq-kbclean 错误文案
+  （ST1005）。
+
+### Changed
+- golangci errcheck 豁免登记迁移 v2 正确键位（原 issues.exclude-rules 实为 inert）。
+
 ## [Phase④] - 2026-10-04 · 批次一百二十三 · 测评全量修复（语义层/守卫/卫生件）
 
 ### Changed

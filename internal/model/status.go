@@ -54,6 +54,30 @@ func CanTransitionSession(from, to string) bool {
 	return false
 }
 
+// SessionTerminalStatuses 会话终态全集（成功/失败/取消/超时——行内容不再变化）。
+var SessionTerminalStatuses = []string{SessionSucceeded, SessionFailed, SessionCancelled, SessionTimedOut}
+
+// SessionReopenableStatuses 终态续跑白名单（终态剔除 timed_out：超时产出存疑，须人工
+// 显性复核后走取消→续跑，见上方 SessionTransitions 注释）。
+var SessionReopenableStatuses = []string{SessionSucceeded, SessionFailed, SessionCancelled}
+
+// IsSessionTerminal 会话是否已终态（IM 轮询/取单回写/告警回调/删除准入/通知扫描等
+// 「等终态」判定的单一词表——此前四元组字面量散落 7 处，新增终态必漏改）。
+func IsSessionTerminal(status string) bool { return statusIn(status, SessionTerminalStatuses) }
+
+// IsSessionReopenable 终态会话能否直接携新输入回 created 续跑（InjectInput 准入与
+// repo.ReopenTerminalSession 的共享白名单）。
+func IsSessionReopenable(status string) bool { return statusIn(status, SessionReopenableStatuses) }
+
+func statusIn(status string, set []string) bool {
+	for _, s := range set {
+		if s == status {
+			return true
+		}
+	}
+	return false
+}
+
 // 审批状态（bq_approval.status）。
 const (
 	ApprovalPending   = "pending"

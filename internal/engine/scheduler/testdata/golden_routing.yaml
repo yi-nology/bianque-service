@@ -90,3 +90,34 @@ cases:
     want_target: workflow/log-analysis
     comment: 无集群语境的本机日志域；集群会话由 Cluster 粘性保 k8s-health——
       空格变体「pod 错误日志」等改写由语义层（intent.semantic）覆盖，词面不追
+
+  # ── 2026-10-04 假 embedding 事件 fixture 入册（语义层误接管 23 红的回归门；
+  #    语义层重开+校准后此组仍须绿——语义接管不得劫持词面确定性路由）──
+  - name: OOM 告警排查入故障链
+    input: 系统出现内存OOM告警，排查一下
+    want_target: workflow/fault-diagnosis
+    comment: A1 fixture；语义层曾以高相似度劫至单专家（409315d 事故复盘）
+  - name: 负载执行修复入故障链
+    input: 服务器负载很高，帮我执行修复
+    want_target: workflow/fault-diagnosis
+    comment: 反问消解后重选路曾丢硬规则链（route.go 恢复条件语义层豁免即此案）
+  - name: 脚本生成直达 script-assistant
+    input: 写一个清理 /tmp 下大文件的脚本
+    want_target: platform/script-assistant
+    comment: A13 fixture
+  - name: 根因分析直达
+    input: 分析一下为什么内存占用这么高
+    want_target: workflow/rootcause-analysis
+    comment: A25 fixture
+  - name: 历史案例检索直达
+    input: 帮我查一下历史案例，类似问题的处理经验
+    want_target: platform/knowledge-base
+    comment: A25 fixture
+  - name: 处理过程汇总直达
+    input: 把这次的处理过程汇总一下
+    want_target: platform/report-assistant
+    comment: A25 fixture
+  - name: 磁盘清理问句入 IO 域
+    input: 磁盘满了怎么清理
+    want_target: specialists/io-analysis
+    comment: A20 fixture；假 embedding 曾劫至 host-quick-audit

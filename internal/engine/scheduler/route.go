@@ -135,12 +135,13 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 		if entry != nil {
 			if refined, _, matched := resolveTermAnswer(entry, input); matched {
 				annotateRefinedSlot(&dec, entry, refined)
-				// 原决策点由挂起态带回：裸回答（「第一个」「CPU」）分类不出路由词，
-				// 不恢复则反问反而中断了它想补齐的那个决策（故障链/方案意图）。
-				// 仅在分类结果**无真实路由**（self/空）时恢复（实弹审计）：答案自带
-				// 有效路由（「内存泄漏了，帮我检查」→ 巡检/内存域）时不被挂起态劫持，
-				// 只保留槽位回填。
-				if dec.Target == TargetSelf || dec.Target == "" {
+				// 仅在分类结果**无真实路由**（self/空）或胜者来自语义层时恢复（实弹审计+
+				// 2026-10-04 假 embedding 事件）：答案自带有效路由（「内存泄漏了，帮我检查」
+				// → 巡检/内存域）时不被挂起态劫持，只保留槽位回填；语义层胜者是对**回答
+				// 文本**的弱相似度判定（回答往往只是「web-01」这类主机标识），不足以推翻
+				// 挂起前对完整请求的原决策点。
+				if dec.Target == TargetSelf || dec.Target == "" || dec.Source == "semantic" {
+					demoteClarifyWinners(&dec) // 语义胜者随恢复降级（与 pendingTarget 恢复分支同纪律）
 					s.restoreTermDecisionPoint(&dec, ps.Orig, ps.Plan)
 				} else {
 					demoteClarifyWinners(&dec)
@@ -174,7 +175,10 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 		switch {
 		case step.resolved:
 			dec = s.classifyFor(ctx, sess, input, history)
-			if (dec.Target == TargetSelf || dec.Target == "") && ps.Orig != "" && ps.Orig != TargetSelf && s.d().Plug.Enabled(ps.Orig) {
+			// 恢复条件含语义层豁免（2026-10-04 假 embedding 事件）：回答文本的弱相似度
+			// 命中（Source=semantic）不构成「答案自带有效路由」——否则重选路丢掉挂起前
+			// 的硬规则/词面决策点（负载执行修复→rootcause 单步直派实弹）。
+			if (dec.Target == TargetSelf || dec.Target == "" || dec.Source == "semantic") && ps.Orig != "" && ps.Orig != TargetSelf && s.d().Plug.Enabled(ps.Orig) {
 				demoteClarifyWinners(&dec)
 				dec.Target = ps.Orig
 				dec.Priority = "P1"

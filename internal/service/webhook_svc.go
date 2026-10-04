@@ -52,7 +52,33 @@ type WebhookFilter struct {
 	Value string `json:"value,omitempty"`
 }
 
-var webhookFilterOps = map[string]bool{"eq": true, "ne": true, "contains": true, "exists": true, "regex": true}
+// webhookFilterBuilders op→判定策略表（此前词表 map 与 filterHit switch 两处各持一半，
+// 2026-10-04 收口为注册表）：has 门槛由各算子自表（取值缺失时仅 exists 与 ne 可命中）；
+// 校验侧合法值 webhookFilterOps 由本表键派生——新增算子只加一行，校验与执行永不分叉。
+var webhookFilterBuilders = map[string]func(f WebhookFilter, v any, has bool) bool{
+	"exists": func(f WebhookFilter, _ any, has bool) bool { return has == (f.Value == "true" || f.Value == "") },
+	"ne":     func(f WebhookFilter, v any, has bool) bool { return has && stringify(v) != f.Value },
+	"eq":     func(f WebhookFilter, v any, has bool) bool { return has && stringify(v) == f.Value },
+	"contains": func(f WebhookFilter, v any, has bool) bool {
+		return has && strings.Contains(stringify(v), f.Value)
+	},
+	"regex": func(f WebhookFilter, v any, has bool) bool {
+		if !has {
+			return false
+		}
+		re, err := regexp.Compile(f.Value)
+		return err == nil && re.MatchString(stringify(v))
+	},
+}
+
+// webhookFilterOps 合法算子词表（由策略表键派生）。
+var webhookFilterOps = func() map[string]bool {
+	ops := make(map[string]bool, len(webhookFilterBuilders))
+	for op := range webhookFilterBuilders {
+		ops[op] = true
+	}
+	return ops
+}()
 
 // 拒绝原因（bq_webhook_event.reason；留痕可溯源）。
 const (
@@ -263,31 +289,10 @@ func matchFilters(raw string, payload map[string]any) (bool, string) {
 	return true, ""
 }
 
-// filterHit 单条目判定：取值缺失时仅 exists(false) 与 ne（缺≠值）可命中。
+// filterHit 单条目判定：未登记 op 恒 false（deny by default）；has 门槛在策略表内表达。
 func filterHit(f WebhookFilter, v any, has bool) bool {
-	switch f.Op {
-	case "exists":
-		return has == (f.Value == "true" || f.Value == "")
-	case "ne":
-		return has && stringify(v) != f.Value
-	}
-	if !has {
-		return false
-	}
-	switch f.Op {
-	case "eq":
-		return stringify(v) == f.Value
-	case "contains":
-		return strings.Contains(stringify(v), f.Value)
-	case "regex":
-		re, err := regexp.Compile(f.Value)
-		if err != nil {
-			return false
-		}
-		return re.MatchString(stringify(v))
-	default:
-		return false
-	}
+	build, ok := webhookFilterBuilders[f.Op]
+	return ok && build(f, v, has)
 }
 
 // lookupPath 点分路径取值：map 逐层下钻 + 数组数字下标；返回 (值, 是否存在)。
@@ -569,14 +574,7 @@ func (s *WebhookSvc) ListSources(ctx context.Context, v Viewer) ([]model.Webhook
 	if v.Admin() {
 		return rows, nil
 	}
-	mine := mineTeamsOf(ctx, s.teams, v)
-	out := make([]model.WebhookSource, 0, len(rows))
-	for _, r := range rows {
-		if r.TeamID == "" || mine[r.TeamID] {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return teamRowsVisible(rows, mineTeamsOf(ctx, s.teams, v), func(r model.WebhookSource) string { return r.TeamID }), nil
 }
 
 // ListEvents 最近触发留痕。

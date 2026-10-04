@@ -160,23 +160,33 @@ func (n *Notifier) decisionLink(approvalID string) string {
 	return fmt.Sprintf("[去决策](%s/console#approval=%s)", n.baseURL, approvalID)
 }
 
-// send 组装 channel 对应的机器人 JSON 并异步 POST。
+// notifyPayloadBuilders channel→payload 组装策略表：机器人 JSON 契约各异，此前是
+// send 里的 switch——新渠道/模板网关只应加一行（发送骨架：出站守卫/超时/排空保持单点）。
+var notifyPayloadBuilders = map[string]func(md, text string) any{
+	"wecom": func(md, _ string) any { // 企业微信群机器人
+		return map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": md}}
+	},
+	"dingtalk": func(md, _ string) any { // 钉钉群机器人
+		return map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": "扁鹊审批", "text": md}}
+	},
+	"feishu": func(_, text string) any { // 飞书自定义机器人（text 简版；交互卡片经 octopus 模板）
+		return map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
+	},
+	"raw": func(md, text string) any { // octopus 网关透传（Phase④ 模板渲染）
+		return map[string]any{"title": "扁鹊审批", "markdown": md, "text": text}
+	},
+}
+
+// send 组装 channel 对应的机器人 JSON 并异步 POST（未知渠道回落 raw 透传）。
 func (n *Notifier) send(md, text string) {
 	if n.url == "" {
 		return
 	}
-	var body any
-	switch n.channel {
-	case "wecom": // 企业微信群机器人
-		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": md}}
-	case "dingtalk": // 钉钉群机器人
-		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": "扁鹊审批", "text": md}}
-	case "feishu": // 飞书自定义机器人（text 简版；交互卡片经 octopus 模板）
-		body = map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
-	default: // raw：octopus 网关透传（Phase④ 模板渲染）
-		body = map[string]any{"title": "扁鹊审批", "markdown": md, "text": text}
+	build := notifyPayloadBuilders[n.channel]
+	if build == nil {
+		build = notifyPayloadBuilders["raw"]
 	}
-	data, err := json.Marshal(body)
+	data, err := json.Marshal(build(md, text))
 	if err != nil {
 		return
 	}

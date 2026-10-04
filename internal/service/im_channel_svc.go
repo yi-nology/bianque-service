@@ -11,6 +11,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -54,16 +56,72 @@ type ChannelRow struct {
 	Fixed         bool   `json:"fixed"` // 回环等常驻调试件（Resync 不可摘，页面只读）
 }
 
-// imChannelKinds v1 支持的 DB 化通道类型（loopback 调试件不入库）。
-var imChannelKinds = map[string]bool{"lark": true, "dingtalk": true, "wecom": true} // dingtalk=批次九十九/wecom=批次一百零一
+// channelKindDef DB 化通道 kind 注册表项：kind 的事实此前散在四处（DesiredSpecs 分发
+// /TestChannel 分发/三份雷同解密函数/imChannelKinds 词表）——新增通道类型只应改这一张
+// 表（注册表+工厂+策略收口）。
+type channelKindDef struct {
+	// secretFields 凭证实例密文字段键（解密投影单源；与「凭证」页对应 type 字段一致）。
+	secretFields []string
+	// build 用解密后字段装配运行态通道（DesiredSpecs 工厂）。
+	build func(slug string, f map[string]string) im.Channel
+	// probe 用解密后字段实连一次（TestChannel 连通性测试）。
+	probe func(slug string, f map[string]string) error
+}
+
+// channelKindRegistry kind→定义（loopback 为内置调试件不入库，故不在表内）。
+var channelKindRegistry = map[string]channelKindDef{
+	// lark（批次九十三）：app_id/app_secret 双字段。
+	"lark": {
+		secretFields: []string{"app_id", "app_secret"},
+		build: func(slug string, f map[string]string) im.Channel {
+			return im.NewLarkChannel(slug, f["app_id"], f["app_secret"])
+		},
+		probe: func(_ string, f map[string]string) error {
+			return im.LarkProbe(f["app_id"], f["app_secret"])
+		},
+	},
+	// dingtalk（批次九十九）：client_id/client_secret 与 lark 同构。
+	"dingtalk": {
+		secretFields: []string{"client_id", "client_secret"},
+		build: func(slug string, f map[string]string) im.Channel {
+			return im.NewDingTalkChannel(slug, f["client_id"], f["client_secret"])
+		},
+		probe: func(_ string, f map[string]string) error {
+			return im.DingTalkProbe(f["client_id"], f["client_secret"])
+		},
+	},
+	// wecom（批次一百零一）：回调 token/aes_key + 应用消息 corp 三件，共五字段。
+	"wecom": {
+		secretFields: []string{"token", "encoding_aes_key", "corp_id", "corp_secret", "agent_id"},
+		build: func(slug string, f map[string]string) im.Channel {
+			return im.NewWecomChannel(slug, f["token"], f["encoding_aes_key"],
+				f["corp_id"], f["corp_secret"], f["agent_id"])
+		},
+		probe: func(slug string, f map[string]string) error {
+			return im.NewWecomChannel(slug, f["token"], f["encoding_aes_key"],
+				f["corp_id"], f["corp_secret"], f["agent_id"]).Probe()
+		},
+	},
+}
+
+// supportedChannelKinds 受支持 kind 清单（字典序；校验文案随注册表单源派生）。
+func supportedChannelKinds() []string {
+	kinds := make([]string, 0, len(channelKindRegistry))
+	for k := range channelKindRegistry {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	return kinds
+}
 
 // validateChannelInput 结构校验（create/update 共用；凭证引用深校验单独走）。
 func validateChannelInput(in *ChannelInput) error {
 	if !credentials.NameRe.MatchString(in.Slug) || len(in.Slug) > 64 {
 		return ekiterrors.NewBadRequestError("slug 非法（字母数字开头的 1-64 位 [A-Za-z0-9._-]）")
 	}
-	if !imChannelKinds[in.Kind] {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("kind %q 暂不支持（v1: lark；loopback 为内置调试件不入库）", in.Kind))
+	if _, ok := channelKindRegistry[in.Kind]; !ok {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("kind %q 暂不支持（支持: %s；loopback 为内置调试件不入库）",
+			in.Kind, strings.Join(supportedChannelKinds(), "/")))
 	}
 	if in.CredentialRef == "" {
 		return ekiterrors.NewBadRequestError("credential_ref 必填（「凭证」页维护 type=lark 实例）")
@@ -230,7 +288,7 @@ func (s *ImSvc) SetChannelEnabled(ctx context.Context, slug string, enabled bool
 		eventbus.EventImChannelToggled, slug, v.Identity, map[string]any{"enabled": enabled})
 }
 
-// TestChannel 用当前凭证实连一次（LarkProbe/DingTalkProbe/WecomProbe），返回时延/
+// TestChannel 用当前凭证实连一次（channelKindRegistry 按 kind 取探针），返回时延/
 // 错误文案。视作写面守卫（解密凭证+外呼）——非 admin 仅本队通道（批次一百零四）。
 func (s *ImSvc) TestChannel(ctx context.Context, slug string, v Viewer) (bool, string) {
 	mine := mineTeamsOf(ctx, s.teams, v)
@@ -249,15 +307,12 @@ func (s *ImSvc) TestChannel(ctx context.Context, slug string, v Viewer) (bool, s
 	if err != nil {
 		return false, fmt.Sprintf("凭证 %q 解密失败: %v", row.CredentialRef, err)
 	}
+	def, ok := channelKindRegistry[row.Kind]
+	if !ok {
+		return false, "kind 无实现: " + row.Kind
+	}
 	start := time.Now()
-	perr := im.LarkProbe(fields["app_id"], fields["app_secret"])
-	if row.Kind == "dingtalk" {
-		perr = im.DingTalkProbe(fields["client_id"], fields["client_secret"])
-	}
-	if row.Kind == "wecom" {
-		perr = im.NewWecomChannel(row.Slug, fields["token"], fields["encoding_aes_key"],
-			fields["corp_id"], fields["corp_secret"], fields["agent_id"]).Probe()
-	}
+	perr := def.probe(row.Slug, fields)
 	detail := fmt.Sprintf("%.0fms", float64(time.Since(start).Microseconds())/1000)
 	if perr != nil {
 		detail = perr.Error()
@@ -293,7 +348,7 @@ func (s *ImSvc) Channels(ctx context.Context, v Viewer) ([]ChannelRow, error) {
 		return nil, err
 	}
 	for _, r := range rows {
-		if !v.Admin() && r.TeamID != "" && !mine[r.TeamID] {
+		if !v.Admin() && !teamRowVisible(r.TeamID, mine) {
 			continue // 他队通道不可见（读过滤与凭证 List 同口径）
 		}
 		row := ChannelRow{
@@ -326,90 +381,45 @@ func (s *ImSvc) DesiredSpecs(ctx context.Context) ([]im.ChannelSpec, error) {
 			ID: r.Slug, Kind: r.Kind, Rev: r.UpdatedAt.UnixNano(),
 			Defaults: im.ChannelDefaults{Entry: r.Entry, Host: r.Host, Expert: r.Expert, GroupRouting: r.GroupRouting, TeamID: r.TeamID},
 		}
-		if r.Kind == "lark" {
-			appID, appSecret, reason := s.decryptLarkFields(ctx, r.CredentialRef)
-			spec.NewChannel = func() im.Channel {
-				if reason != "" {
-					return im.NewFailedChannel(r.Slug, "lark", reason)
-				}
-				return im.NewLarkChannel(r.Slug, appID, appSecret)
-			}
-		} else if r.Kind == "wecom" {
-			// 企微智能机器人回调通道（批次一百零一）：凭证五字段（回调 token/aes_key +
-			// 应用消息 corp_id/corp_secret/agent_id）。
-			token, aesKey, corpID, corpSecret, agentID, reason := s.decryptWecomFields(ctx, r.CredentialRef)
-			spec.NewChannel = func() im.Channel {
-				if reason != "" {
-					return im.NewFailedChannel(r.Slug, "wecom", reason)
-				}
-				return im.NewWecomChannel(r.Slug, token, aesKey, corpID, corpSecret, agentID)
-			}
-		} else if r.Kind == "dingtalk" {
-			// 钉钉 Stream 通道（批次九十九）：凭证双字段 client_id/client_secret 与
-			// lark 同构（decryptLarkFields 复用，仅键名不同）。
-			clientID, clientSecret, reason := s.decryptDingTalkFields(ctx, r.CredentialRef)
-			spec.NewChannel = func() im.Channel {
-				if reason != "" {
-					return im.NewFailedChannel(r.Slug, "dingtalk", reason)
-				}
-				return im.NewDingTalkChannel(r.Slug, clientID, clientSecret)
-			}
-		} else {
+		def, ok := channelKindRegistry[r.Kind]
+		if !ok { // 未知 kind 不静默丢：占位失败通道显形（Resync 状态面可见）
 			spec.NewChannel = func() im.Channel {
 				return im.NewFailedChannel(r.Slug, r.Kind, "kind 无实现")
 			}
+			specs = append(specs, spec)
+			continue
+		}
+		fields, reason := s.decryptFields(ctx, r.CredentialRef, def.secretFields)
+		spec.NewChannel = func() im.Channel {
+			if reason != "" {
+				return im.NewFailedChannel(r.Slug, r.Kind, reason)
+			}
+			return def.build(r.Slug, fields)
 		}
 		specs = append(specs, spec)
 	}
 	return specs, nil
 }
 
-// decryptWecomFields 企微凭证五字段解密（批次一百零一；闭包捕获同 decryptLarkFields）。
-func (s *ImSvc) decryptWecomFields(ctx context.Context, ref string) (token, aesKey, corpID, corpSecret, agentID, reason string) {
+// decryptFields 凭证实例按注册表字段键解密（三类失败转 reason 文案——不中断其他通道
+// 装配；返回仅含 kind 所需字段的投影，密钥瞬时存在不落日志不回前端）。
+func (s *ImSvc) decryptFields(ctx context.Context, ref string, keys []string) (map[string]string, string) {
 	if ref == "" {
-		return "", "", "", "", "", "未绑定凭证（credential_ref 为空）"
+		return nil, "未绑定凭证（credential_ref 为空）"
 	}
 	cred, err := s.creds.Get(ctx, ref)
 	if err != nil {
-		return "", "", "", "", "", fmt.Sprintf("凭证实例 %q 不存在", ref)
+		return nil, fmt.Sprintf("凭证实例 %q 不存在", ref)
 	}
-	fields, err := s.creds.DecryptFields(ctx, cred)
+	all, err := s.creds.DecryptFields(ctx, cred)
 	if err != nil {
-		return "", "", "", "", "", fmt.Sprintf("凭证 %q 解密失败: %v", ref, err)
+		return nil, fmt.Sprintf("凭证 %q 解密失败: %v", ref, err)
 	}
-	return fields["token"], fields["encoding_aes_key"], fields["corp_id"], fields["corp_secret"], fields["agent_id"], ""
-}
-
-// decryptDingTalkFields 钉钉凭证解密（批次九十九；闭包捕获同 decryptLarkFields）。
-func (s *ImSvc) decryptDingTalkFields(ctx context.Context, ref string) (clientID, clientSecret, reason string) {
-	if ref == "" {
-		return "", "", "未绑定凭证（credential_ref 为空）"
+	fields := make(map[string]string, len(keys))
+	for _, k := range keys {
+		fields[k] = all[k]
 	}
-	cred, err := s.creds.Get(ctx, ref)
-	if err != nil {
-		return "", "", fmt.Sprintf("凭证实例 %q 不存在", ref)
-	}
-	fields, err := s.creds.DecryptFields(ctx, cred)
-	if err != nil {
-		return "", "", fmt.Sprintf("凭证 %q 解密失败: %v", ref, err)
-	}
-	return fields["client_id"], fields["client_secret"], ""
-}
-
-// decryptLarkFields 凭证解密（闭包捕获；失败转 reason 文案——不中断其他通道装配）。
-func (s *ImSvc) decryptLarkFields(ctx context.Context, ref string) (appID, appSecret, reason string) {
-	if ref == "" {
-		return "", "", "未绑定凭证（credential_ref 为空）"
-	}
-	cred, err := s.creds.Get(ctx, ref)
-	if err != nil {
-		return "", "", fmt.Sprintf("凭证实例 %q 不存在", ref)
-	}
-	fields, err := s.creds.DecryptFields(ctx, cred)
-	if err != nil {
-		return "", "", fmt.Sprintf("凭证 %q 解密失败: %v", ref, err)
-	}
-	return fields["app_id"], fields["app_secret"], ""
+	return fields, ""
 }
 
 // SyncFromConf yaml im.channels 一次性幂等 seed（批次九十三兼容迁移）：slug 不存在

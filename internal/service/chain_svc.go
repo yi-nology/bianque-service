@@ -350,13 +350,7 @@ func (s *ChainSvc) List(ctx context.Context, v Viewer) ([]model.ChainTemplate, e
 		for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
 			mine[slug] = true
 		}
-		filtered := custom[:0]
-		for _, r := range custom {
-			if r.TeamID == "" || mine[r.TeamID] {
-				filtered = append(filtered, r)
-			}
-		}
-		custom = filtered
+		custom = teamRowsVisible(custom, mine, func(r model.ChainTemplate) string { return r.TeamID })
 	}
 	if s.packChains == nil {
 		return custom, nil

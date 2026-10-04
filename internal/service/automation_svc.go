@@ -350,13 +350,7 @@ func (s *AutomationSvc) List(ctx context.Context, v Viewer) ([]model.Automation,
 		return rows, nil
 	}
 	mine := mineTeamsOf(ctx, s.teams, v)
-	out := make([]model.Automation, 0, len(rows))
-	for _, r := range rows {
-		if r.TeamID == "" || mine[r.TeamID] {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return teamRowsVisible(rows, mine, func(r model.Automation) string { return r.TeamID }), nil
 }
 
 // Runs 运行历史分页（规则删除后仍可查——历史独立保留，spec「删除=硬删规则、历史留追溯」）。
@@ -372,7 +366,7 @@ func (s *AutomationSvc) Runs(ctx context.Context, automationID string, limit, of
 		return nil, err
 	}
 	mine := mineTeamsOf(ctx, s.teams, v)
-	if !(v.Admin() || row.TeamID == "" || mine[row.TeamID]) {
+	if !v.Admin() && !teamRowVisible(row.TeamID, mine) {
 		return nil, errors.NewForbiddenError("仅管理员或本队成员可查该规则运行历史")
 	}
 	return repo.ListAutomationRuns(ctx, s.db, automationID, limit, offset)
@@ -460,9 +454,7 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 			status = sess.Status
 		}
 	}
-	switch status {
-	case model.SessionFailed, model.SessionTimedOut, model.SessionSucceeded, model.SessionCancelled:
-	default:
+	if !model.IsSessionTerminal(status) {
 		return // 非终态：防御性忽略（不标记，等待终态事件）
 	}
 	a, err := repo.GetAutomationForSession(ctx, s.db, sessionID)

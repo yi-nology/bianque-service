@@ -191,13 +191,7 @@ func (s *EvalSvc) ListSets(ctx context.Context, v Viewer) ([]model.EvalSet, erro
 	for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
 		mine[slug] = true
 	}
-	out := make([]model.EvalSet, 0, len(rows))
-	for _, r := range rows {
-		if r.TeamID == "" || mine[r.TeamID] {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return teamRowsVisible(rows, mine, func(r model.EvalSet) string { return r.TeamID }), nil
 }
 
 func (s *EvalSvc) GetSetCases(ctx context.Context, id uint64) ([]evalCase, error) {
@@ -330,10 +324,10 @@ func (s *EvalSvc) waitTerminalPoll(ctx context.Context, sessionID string) (*mode
 		if err != nil {
 			return nil, err
 		}
-		switch cur.Status {
-		case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
+		switch {
+		case model.IsSessionTerminal(cur.Status):
 			return cur, nil
-		case model.SessionWaitingApproval:
+		case cur.Status == model.SessionWaitingApproval:
 			// 回放完成口径（非终态）：评测对象是路由/链路形态而非治理执行——处方类
 			// 产出挂 waiting_approval 无人可批，等下去只会烧满 15 分钟超时（e2e A96
 			// 四红实弹：mock 方案夹具的 incident 案例即此形态）。视为回放完成，原样

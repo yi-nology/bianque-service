@@ -347,8 +347,8 @@ func (s *AlertSvc) recentChangeBlock(ctx context.Context) (string, int) {
 	var b strings.Builder
 	b.WriteString("\n\n最近变更（30 分钟内 webhook 事件，供变更-告警归因参考）：")
 	for _, r := range rows {
-		b.WriteString(fmt.Sprintf("\n- %s %s：%s", r.CreatedAt.Format("15:04:05"), r.Source,
-			textutil.TruncEllipsis(logredact.Redact(r.Payload), changeSnippetCap)))
+		fmt.Fprintf(&b, "\n- %s %s：%s", r.CreatedAt.Format("15:04:05"), r.Source,
+			textutil.TruncEllipsis(logredact.Redact(r.Payload), changeSnippetCap))
 	}
 	return b.String(), len(rows)
 }
@@ -597,9 +597,7 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 	if err != nil {
 		return // 会话行还没落/已清：留给下轮扫描
 	}
-	switch sess.Status {
-	case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
-	default:
+	if !model.IsSessionTerminal(sess.Status) {
 		return // 仍在途
 	}
 	payload := CallbackPayload{

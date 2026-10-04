@@ -214,6 +214,25 @@ func (s *ApprovalSvc) settle(approvalID, typ, level string, payload map[string]a
 	s.notify(approvalID)
 }
 
+// expiredFor deny-by-default 红线判定（Decide/DecideSystem 同一谓词，此前两处各写一遍
+// 同款条件）：仅约束 approve 方向——reject 是 deny 方向恒允许（红线论证见 rejectExpired）。
+func expiredFor(a *model.Approval, decision string) bool {
+	return decision == model.ApprovalApproved && !a.ExpiresAt.After(time.Now())
+}
+
+// commitDecision 守卫全通过后的落定尾（CAS 条件 UPDATE → settle 收尾，两决策入口共用）：
+// !ok = 竞态失败（他方已决策/已过期）→ 调用方按 409/回退人工审批路径处理。守卫差异
+// （审批分离/L4 双确认/L4 永不代批）留在各入口守卫段——L4 首次确认有「非终态提前
+// 成功」路径，硬套责任链会把红线埋进调度器，故只收「落库+留痕+唤醒」不变式。
+func (s *ApprovalSvc) commitDecision(ctx context.Context, approvalID, decision, by, note, tokenHash string, payload map[string]any) (bool, error) {
+	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, by, note, tokenHash)
+	if err != nil || !ok {
+		return ok, err
+	}
+	s.settle(approvalID, eventbus.EventApprovalDecided, "info", payload, decision, by)
+	return true, nil
+}
+
 // Decide 审批决策（API 入口）：仅 pending 可迁移（条件 UPDATE，§5.3）；
 // approve 时签发一次性执行 token（明文仅入引擎内存）。
 func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string) (bool, error) {
@@ -230,8 +249,8 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	if decision == model.ApprovalApproved && s.requireSeparate && a.CreatedBy != "" && by == a.CreatedBy {
 		return false, ekiterrors.NewForbiddenError("审批分离：提审人（" + a.CreatedBy + "）不得批准自己的方案，请由其他操作者决策")
 	}
-	// deny by default 红线见 rejectExpired。
-	if decision == model.ApprovalApproved && !a.ExpiresAt.After(time.Now()) {
+	// deny by default 红线见 rejectExpired（谓词单源 expiredFor）。
+	if expiredFor(a, decision) {
 		return false, s.rejectExpired(ctx, approvalID, "批准；可重新发起方案")
 	}
 	tokenHash := ""
@@ -259,13 +278,8 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 		}
 		tokenHash = s.mintTokenHash(a)
 	}
-	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, by, note, tokenHash)
-	if err != nil || !ok {
-		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 409
-	}
-	s.settle(approvalID, eventbus.EventApprovalDecided, "info",
-		map[string]any{"approval_id": approvalID, "status": decision, "by": by}, decision, by)
-	return true, nil
+	return s.commitDecision(ctx, approvalID, decision, by, note, tokenHash,
+		map[string]any{"approval_id": approvalID, "status": decision, "by": by})
 }
 
 // DecideSystem 操作审计门的策略代批（spec 2026-09-14-policy-modes-audit-gate-design §5
@@ -283,21 +297,15 @@ func (s *ApprovalSvc) DecideSystem(ctx context.Context, approvalID, decision, re
 	if a.RiskLevel >= 4 {
 		return false, ekiterrors.NewConflictError("L4 高危变更不允许策略代批（须人工双确认）")
 	}
-	if decision == model.ApprovalApproved && !a.ExpiresAt.After(time.Now()) {
+	if expiredFor(a, decision) {
 		return false, s.rejectExpired(ctx, approvalID, "代批")
 	}
 	tokenHash := ""
 	if decision == model.ApprovalApproved {
 		tokenHash = s.mintTokenHash(a)
 	}
-	ok, err := repo.DecideApproval(ctx, s.db, approvalID, decision, "system_policy", "策略代批: "+reason, tokenHash)
-	if err != nil || !ok {
-		return ok, err // !ok = 竞态失败（他方已决策/已过期）→ 调用方回退人工审批路径
-	}
-	s.settle(approvalID, eventbus.EventApprovalDecided, "info",
-		map[string]any{"approval_id": approvalID, "status": decision, "by": "system_policy", "policy_reason": reason},
-		decision, "system_policy")
-	return true, nil
+	return s.commitDecision(ctx, approvalID, decision, "system_policy", "策略代批: "+reason, tokenHash,
+		map[string]any{"approval_id": approvalID, "status": decision, "by": "system_policy", "policy_reason": reason})
 }
 
 // CancelPending 用户取消待批审批单（会话取消 API 的 waiting_approval 分支）。

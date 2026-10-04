@@ -183,14 +183,7 @@ func (s *AlertRouteSvc) List(ctx context.Context, v Viewer) ([]model.AlertRoute,
 	if v.Admin() {
 		return rows, nil
 	}
-	mine := mineTeamsOf(ctx, s.teams, v)
-	out := make([]model.AlertRoute, 0, len(rows))
-	for _, r := range rows {
-		if r.TeamID == "" || mine[r.TeamID] {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return teamRowsVisible(rows, mineTeamsOf(ctx, s.teams, v), func(r model.AlertRoute) string { return r.TeamID }), nil
 }
 
 // SyncFromConf yaml alert.chain_routes 一次性幂等 seed（批次一百一十二兼容迁移）：

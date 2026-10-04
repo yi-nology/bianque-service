@@ -148,13 +148,7 @@ func (s *TicketSourceSvc) List(ctx context.Context, v Viewer) ([]model.TicketSou
 		return rows, nil
 	}
 	mine := mineTeamsOf(ctx, s.teams, v)
-	out := make([]model.TicketSource, 0, len(rows))
-	for _, r := range rows {
-		if r.TeamID == "" || mine[r.TeamID] {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return teamRowsVisible(rows, mine, func(r model.TicketSource) string { return r.TeamID }), nil
 }
 
 // Update 更新可变字段（slug/创建者不可改；同 UpdateEnabled 复用 Save；非 admin 仅
@@ -294,8 +288,8 @@ func (s *TicketSourceSvc) pollSource(ctx context.Context, src *model.TicketSourc
 		if err != nil {
 			continue
 		}
-		switch sess.Status {
-		case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
+		switch {
+		case model.IsSessionTerminal(sess.Status):
 			tgt, terr := s.jiraTarget(ctx, src)
 			if terr != nil {
 				_ = repo.SetTicketLinkStatus(ctx, s.db, l.ID, "failed", terr.Error())

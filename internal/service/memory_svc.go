@@ -234,12 +234,7 @@ func (s *MemorySvc) List(ctx context.Context, status, subjectKind, subject strin
 	for _, slug := range s.teams.SlugsOf(ctx, v.Identity) {
 		mine[slug] = true
 	}
-	out := make([]model.MemoryAtom, 0, len(rows))
-	for _, r := range rows {
-		if r.TeamID == "" || mine[r.TeamID] {
-			out = append(out, r)
-		}
-	}
+	out := teamRowsVisible(rows, mine, func(r model.MemoryAtom) string { return r.TeamID })
 	return out, int64(len(out)), nil
 }
 

@@ -3,6 +3,7 @@ package repo
 
 import (
 	"context"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -56,8 +57,10 @@ func ListWebhookEvents(ctx context.Context, db *gorm.DB, source string, limit in
 }
 
 // PruneWebhookEvents 清理留痕（启动清扫：保留窗口外全删）；返回删除行数。
-func PruneWebhookEvents(ctx context.Context, db *gorm.DB, beforeUnix int64) (int64, error) {
-	res := db.WithContext(ctx).Where("created_at < ?", beforeUnix).
+// before 用 time.Time（timestamptz 列需时间类型编码——曾传 int64 秒值致 DELETE
+// 恒败 "cannot find encode plan"，事件表无限增长，2026-10-04 生产日志实弹修复）。
+func PruneWebhookEvents(ctx context.Context, db *gorm.DB, before time.Time) (int64, error) {
+	res := db.WithContext(ctx).Where("created_at < ?", before).
 		Delete(&model.WebhookEvent{})
 	return res.RowsAffected, res.Error
 }

@@ -585,7 +585,7 @@ func (s *WebhookSvc) ListEvents(ctx context.Context, source string, limit int) (
 // PruneEvents 启动清扫：清理保留窗口外留痕。
 func (s *WebhookSvc) PruneEvents(ctx context.Context) (int64, error) {
 	cut := time.Now().Add(-webhookEventsRetentionDays * 24 * time.Hour)
-	return repo.PruneWebhookEvents(ctx, s.db, cut.Unix())
+	return repo.PruneWebhookEvents(ctx, s.db, cut)
 }
 
 // newWebhookSecret 32 hex 随机接入密钥。

@@ -65,6 +65,7 @@ func cmdInstall(args []string) error {
 	dest := fs.String("dest", "", "落盘模式：experts 目录路径")
 	var experts expertFlags
 	fs.Var(&experts, "expert", "专家目录名（可重复/逗号分隔；须与 --pack 同用）——按闭包合成迷你包逐个独立安装")
+	expertAll := fs.Bool("expert-all", false, "包内全部专家各自安装为独立插件（与 --expert 互斥）")
 	fs.Parse(args)
 
 	if *srcURL == "" {
@@ -73,8 +74,11 @@ func cmdInstall(args []string) error {
 	if (*api == "") == (*dest == "") {
 		return fmt.Errorf("--api 与 --dest 二选一")
 	}
-	if len(experts) > 0 && *pack == "" {
-		return fmt.Errorf("--expert 必须与 --pack 同用（专家在包内寻址）")
+	if *expertAll && len(experts) > 0 {
+		return fmt.Errorf("--expert-all 与 --expert 互斥（全量与挑选二选一）")
+	}
+	if (len(experts) > 0 || *expertAll) && *pack == "" {
+		return fmt.Errorf("--expert/--expert-all 必须与 --pack 同用（专家在包内寻址）")
 	}
 
 	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
@@ -100,22 +104,24 @@ func cmdInstall(args []string) error {
 	if ver != packAPIVersion {
 		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
 	}
-	// 整包与迷你包互斥（同 slug 撞车，reloadStrict 必败）——预检登记面/落盘目录，
-	// 拒绝并给出替代路径（专家级启停或先卸整包），不把原子回滚当正常流程用。
+	if *expertAll {
+		sums, err := packExperts(packDir)
+		if err != nil {
+			return err
+		}
+		if len(sums) == 0 {
+			return fmt.Errorf("包 %s 内无专家可装", name)
+		}
+		for _, s := range sums {
+			experts = append(experts, s.Dir)
+		}
+		fmt.Printf("展开 --expert-all：包 %s 共 %d 专家（各自独立插件）\n", name, len(experts))
+	}
+	// 整包与迷你包互斥（同 slug 撞车，reloadStrict 必败）——双向预检：
+	// 装迷你包 → 探整包在位；装整包 → 探同名迷你包在位。拒绝并给出替代路径
+	// （专家级启停 / 先卸对侧），不把原子回滚当正常流程用。
 	if len(experts) > 0 && *api != "" {
-		base := strings.TrimRight(*api, "/")
-		if !strings.Contains(base, "://") {
-			base = "http://" + base
-		}
-		tok := *token
-		if tok == "" && *user != "" {
-			t, err := apiLogin(base, *user, *pass)
-			if err != nil {
-				return err
-			}
-			tok = t
-		}
-		if _, exists, err := apiProbePack(&http.Client{Timeout: 120 * time.Second}, base, tok, *pack); err != nil {
+		if _, exists, err := apiProbePackAt(*api, *token, *user, *pass, *pack); err != nil {
 			return err
 		} else if exists {
 			return fmt.Errorf("整包 %s 已在位：与专家级安装互斥（slug 撞车）。只需某专家请先卸载整包再装，或对已装整包用专家级启停（插件页 toggle）", *pack)
@@ -124,6 +130,22 @@ func cmdInstall(args []string) error {
 	if len(experts) > 0 && *dest != "" {
 		if _, err := os.Stat(filepath.Join(*dest, *pack)); err == nil {
 			return fmt.Errorf("整包 %s 已在 %s：与专家级安装互斥（slug 撞车）。只需某专家请先移除整包目录再装", *pack, *dest)
+		}
+	}
+	if len(experts) == 0 && *api != "" {
+		if minis, err := apiProbePackPrefixAt(*api, *token, *user, *pass, *pack+"."); err != nil {
+			return err
+		} else if len(minis) > 0 {
+			return fmt.Errorf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先卸载这些迷你包再装整包；若本意是逐专家安装，改用 --expert/--expert-all", strings.Join(minis, ", "))
+		}
+	}
+	if len(experts) == 0 && *dest != "" {
+		if hits, _ := filepath.Glob(filepath.Join(*dest, *pack+".*")); len(hits) > 0 {
+			names := make([]string, 0, len(hits))
+			for _, h := range hits {
+				names = append(names, filepath.Base(h))
+			}
+			return fmt.Errorf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先移除再装整包", strings.Join(names, ", "))
 		}
 	}
 	fmt.Printf("包就绪：%s（%s，来自 %s）\n", name, packDir, *srcURL)
@@ -337,6 +359,75 @@ func apiProbePack(client *http.Client, base, token, name string) (string, bool, 
 		}
 	}
 	return "", false, nil
+}
+
+// apiProbePackAt 带 --api/--token/--user/--pass 上下文的单包在位探测
+// （登录换 token 语义与 apiInstall 一致；专家级预检用）。
+func apiProbePackAt(apiBase, token, user, pass, name string) (string, bool, error) {
+	base := strings.TrimRight(apiBase, "/")
+	if !strings.Contains(base, "://") {
+		base = "http://" + base
+	}
+	tok := token
+	if tok == "" && user != "" {
+		t, err := apiLogin(base, user, pass)
+		if err != nil {
+			return "", false, err
+		}
+		tok = t
+	}
+	return apiProbePack(&http.Client{Timeout: 120 * time.Second}, base, tok, name)
+}
+
+// apiProbePackPrefixAt 登记面按前缀列插件名（整包安装的反向互斥预检：
+// 该包的 <pack>.<expert> 迷你包是否在位）。
+func apiProbePackPrefixAt(apiBase, token, user, pass, prefix string) ([]string, error) {
+	base := strings.TrimRight(apiBase, "/")
+	if !strings.Contains(base, "://") {
+		base = "http://" + base
+	}
+	tok := token
+	if tok == "" && user != "" {
+		t, err := apiLogin(base, user, pass)
+		if err != nil {
+			return nil, err
+		}
+		tok = t
+	}
+	client := &http.Client{Timeout: 120 * time.Second}
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/v1/plugins/admin", nil)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin）", resp.StatusCode)
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, &apiError{status: resp.StatusCode, body: raw}
+	}
+	var out struct {
+		Data struct {
+			Plugins []struct {
+				Name string `json:"name"`
+			} `json:"plugins"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("登记面响应解析: %w", err)
+	}
+	var hits []string
+	for _, p := range out.Data.Plugins {
+		if strings.HasPrefix(p.Name, prefix) {
+			hits = append(hits, p.Name)
+		}
+	}
+	return hits, nil
 }
 
 type apiError struct {

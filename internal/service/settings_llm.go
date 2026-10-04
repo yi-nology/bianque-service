@@ -16,6 +16,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -418,8 +419,17 @@ func normalizeLLMProfiles(req UpdateLLMReq) ([]ModelProfile, map[string]bool, er
 			return nil, nil, fmt.Errorf("模型档案名重复: %s", name)
 		}
 		seen[name] = true
+		// 出站守卫前移（同 alert 回调/凭证探测纪律）：base_url 是平台代发 LLM 请求的
+		// 目标——写面即校验，别等探测/调用才炸。(true,true)=内网自建网关合法，链路
+		// 本地/云元数据段恒拒（netguard 包注释）。
+		baseURL := strings.TrimSpace(p.BaseURL)
+		if baseURL != "" {
+			if err := netguard.CheckURL(baseURL, true, true); err != nil {
+				return nil, nil, fmt.Errorf("档案 %s base_url 出站守卫拒绝: %w", name, err)
+			}
+		}
 		newProfiles = append(newProfiles, ModelProfile{
-			Name: name, BaseURL: strings.TrimSpace(p.BaseURL), APIKeyEnv: strings.TrimSpace(p.APIKeyEnv),
+			Name: name, BaseURL: baseURL, APIKeyEnv: strings.TrimSpace(p.APIKeyEnv),
 			Model: strings.TrimSpace(p.Model), FallbackModel: strings.TrimSpace(p.FallbackModel),
 			TimeoutSeconds: p.TimeoutSeconds, ContextTokens: p.ContextTokens, MaxOutputTokens: p.MaxOutputTokens,
 		})
@@ -535,6 +545,10 @@ func (s *SettingsSvc) TestLLM(ctx context.Context, req TestLLMReq) (*LLMProbe, e
 	baseURL := req.BaseURL
 	if baseURL == "" {
 		baseURL = fallback.BaseURL
+	}
+	// 出站守卫（同 UpdateLLM 写面前移）：探测是平台代发 HTTP，目标过闸后才出网。
+	if err := netguard.CheckURL(baseURL, true, true); err != nil {
+		return nil, err
 	}
 	modelName := req.Model
 	if modelName == "" {

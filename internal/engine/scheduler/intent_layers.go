@@ -155,6 +155,12 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 			Target: target, Detail: detail})
 	}
 
+	// 语义层（批次一百一十八 A 项）：embedding 近邻过线即路由，省一次 LLM 分类调用；
+	// 未装配/不过线/失败静默旁路（层内自留痕），确定性词表与 LLM 面照常兜底。
+	if d, ok := r.semanticRoute(ctx, lower, en, kwSlots, trace); ok {
+		return d
+	}
+
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
 	if face := r.face.Load(); face != nil && face.router != nil {

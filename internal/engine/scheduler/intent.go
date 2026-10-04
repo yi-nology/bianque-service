@@ -32,6 +32,53 @@ func (r *IntentRouter) isChainSlug(slug string) bool {
 	return agents.ValidCustomChainSlug(slug)
 }
 
+// SetMinConfidence 热更 LLM 分类置信度门槛（conf intent.min_confidence，批次一百一十八 D 项；
+// settings 热更也可挂）。非法值忽略；已设值触发 LLM 候选面重建（门槛是 agentkit router
+// 构造参数），重建失败保留旧门槛与旧面（与 SwapPlug 同一回滚语义）。
+func (r *IntentRouter) SetMinConfidence(v float64) error {
+	if v <= 0 || v >= 1 {
+		return fmt.Errorf("意图置信度门槛非法: %v（须 0-1 开区间）", v)
+	}
+	old := r.minConfidence()
+	r.minConf.Store(v)
+	if r.chatModel == nil {
+		return nil // 确定性模式无候选面，门槛下次构造生效
+	}
+	if err := r.rebuildLLMFace(); err != nil {
+		r.minConf.Store(old)
+		return err
+	}
+	return nil
+}
+
+// rebuildLLMFace 按当前 chatModel+plug+门槛重建 LLM 候选面并原子换新。SetChatModel /
+// SwapPlug / SetMinConfidence 三条热更路径共用（此前三处内联重复，门槛可配后收敛单源）。
+// concept 伪路由在此追加（P5 概念自答无 agent，不属于路由表条目；原构造期内联，收敛后
+// 随面重建——漏加会让热更后的面丢概念类出口，实弹预防）。
+func (r *IntentRouter) rebuildLLMFace() error {
+	var enabledFn func(string) bool
+	if p := r.plug.Load(); p != nil {
+		enabledFn = r.enabled()
+	}
+	routes, byPath := buildRoutes(r.table, enabledFn)
+	routes = append(routes, agentkitrouter.Route{
+		Name:        "concept",
+		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
+		Handle: func(ctx context.Context, input string) (string, error) {
+			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
+		},
+	})
+	rr, err := agentkitrouter.New(&agentkitrouter.Config{
+		Model: r.chatModel, ModelName: "intent",
+		Routes: routes, MinConfidence: r.minConfidence(), Slots: routerSlots(r.table),
+	})
+	if err != nil {
+		return fmt.Errorf("LLM 候选面重建失败: %w", err)
+	}
+	r.face.Store(&llmFace{router: rr, byPath: byPath})
+	return nil
+}
+
 // SetChatModel 热更换意图 LLM（settings 页模型换装跟随，spec 2026-09-20-console-settings-page）：
 // nil=回落确定性关键词模式。按当前插拔视图重建 LLM 候选面，失败回滚保留旧面（与
 // SwapPlug 同一回滚语义）。plug 未注入时按全启用建面（与构造期一致）。
@@ -42,20 +89,10 @@ func (r *IntentRouter) SetChatModel(m model.BaseChatModel) error {
 		r.face.Store(nil)
 		return nil
 	}
-	var enabledFn func(string) bool
-	if p := r.plug.Load(); p != nil {
-		enabledFn = r.enabled()
-	}
-	routes, byPath := buildRoutes(r.table, enabledFn)
-	rr, err := agentkitrouter.New(&agentkitrouter.Config{
-		Model: m, ModelName: "intent",
-		Routes: routes, MinConfidence: minLLMConfidence, Slots: routerSlots(r.table),
-	})
-	if err != nil {
+	if err := r.rebuildLLMFace(); err != nil {
 		r.chatModel = old
 		return fmt.Errorf("意图 LLM 面重建失败（保留旧面）: %w", err)
 	}
-	r.face.Store(&llmFace{router: rr, byPath: byPath})
 	return nil
 }
 
@@ -70,16 +107,10 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	if r.chatModel == nil {
 		return nil // 确定性模式无 LLM 候选面
 	}
-	routes, byPath := buildRoutes(r.table, r.enabled())
-	rr, err := agentkitrouter.New(&agentkitrouter.Config{
-		Model: r.chatModel, ModelName: "intent",
-		Routes: routes, MinConfidence: minLLMConfidence, Slots: routerSlots(r.table),
-	})
-	if err != nil {
+	if err := r.rebuildLLMFace(); err != nil {
 		r.plug.Store(old) // 回滚：旧候选面继续服务
 		return fmt.Errorf("LLM 候选面重建失败（保留旧面）: %w", err)
 	}
-	r.face.Store(&llmFace{router: rr, byPath: byPath})
 	return nil
 }
 
@@ -96,29 +127,12 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 		return nil, errors.New("intent: 缺少路由表（registry 未加载 agents.yaml）")
 	}
 	ir := &IntentRouter{table: tbl, chatModel: chatModel}
-	routes, byPath := buildRoutes(tbl, nil)
-	// concept：P5 概念自答（无 agent），不属于路由表条目。
-	routes = append(routes, agentkitrouter.Route{
-		Name:        "concept",
-		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
-		Handle: func(ctx context.Context, input string) (string, error) {
-			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
-		},
-	})
 	if chatModel == nil {
 		return ir, nil
 	}
-	r, err := agentkitrouter.New(&agentkitrouter.Config{
-		Model:         chatModel,
-		ModelName:     "intent",
-		Routes:        routes,
-		MinConfidence: minLLMConfidence, // 门槛由 Classify 自守（低置信/未知名返回错误）
-		Slots:         routerSlots(tbl),
-	})
-	if err != nil {
+	if err := ir.rebuildLLMFace(); err != nil {
 		return nil, err
 	}
-	ir.face.Store(&llmFace{router: r, byPath: byPath})
 	return ir, nil
 }
 

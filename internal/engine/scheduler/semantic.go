@@ -1,0 +1,173 @@
+// embedding 语义路由层（批次一百一十八 A 项，对标 2026 行业主流的「快层在前、LLM 在后」
+// 混合级联）：条目路由描述向量化预计算，输入向量近邻匹配，cosine 过线即路由——同义改写
+// 不再依赖手补词表（历史事故的最大来源：负载曲线/捞 pod 日志/k8s集群诊断 全是词面覆盖
+// 不足的实弹），且命中时省一次 LLM 分类调用。
+//
+// 层序：P0 红线守门之后、LLM 语义面之前（classifyTail 尾段头部）。被禁专家（插拔）在
+// 命中判定时过滤——语义面构建时不过闸，SwapPlug 无需重建向量面（en() 每次判定即时生效）。
+// embedding 端点复用 rag.embedding 配置；未装配/构建失败/单次向量化失败一律静默旁路，
+// 确定性链路照常兜底——语义层是加速与覆盖增益件，不是正确性依赖件。
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+)
+
+// DefaultSemanticMinScore cosine 近邻缺省下限。宁缺勿滥：语义层误派的代价（进错专家烧
+// 一轮 LLM）高于漏派（落到 LLM 面，多一次分类调用）。阈值校准走 golden 路由集扫参。
+const DefaultSemanticMinScore = 0.5
+
+// semanticTimeout 面构建（批量向量化）与单次输入向量化的上限。构建失败=层关闭；
+// 输入向量化失败=本轮旁路。挂起不冻结编排（与 llmClassifyTimeout 同纪律）。
+const semanticTimeout = 60 * time.Second
+
+// semanticEntry 候选条目：描述向量预计算，命中判定纯内存 cosine（零额外网络调用）。
+type semanticEntry struct {
+	slug     string
+	priority string
+	vec      []float32
+}
+
+// semanticFace 语义面不可变快照（与 llmFace 同构：整体原子换新，读侧一次 Load 一致视图）。
+type semanticFace struct {
+	embedder rag.Embedder
+	entries  []semanticEntry
+	minScore float64
+}
+
+// semScore 命中判定的数据载体（排序选优 + 留痕文案）。
+type semScore struct {
+	slug     string
+	priority string
+	score    float64
+}
+
+// semanticRoute 语义层判定（classifyTail 头部调用）。hit=true 时 dec 为最终决策；
+// 未装配/未过线/失败返回 false 落后续层。各结局全量留痕（layer=semantic），观测计数
+// hit/miss/error 三态——持续性 error 即 embedding 端点异常的告警面。
+func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(string) bool,
+	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
+	face := r.semFace.Load()
+	if face == nil {
+		return Decision{}, false
+	}
+	lctx, cancel := context.WithTimeout(ctx, semanticTimeout)
+	defer cancel()
+	vecs, err := face.embedder.Embed(lctx, []string{lower})
+	if err != nil || len(vecs) != 1 || len(vecs[0]) == 0 {
+		detail := "空向量"
+		if err != nil {
+			detail = err.Error()
+		}
+		*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义面",
+			Detail: "输入向量化失败，旁路落 LLM 面（" + detail + "）"})
+		metrics.ObserveIntentSemantic("error")
+		return Decision{}, false
+	}
+	input := vecs[0]
+	var hits []semScore
+	for _, e := range face.entries {
+		if s := cosine(input, e.vec); s >= face.minScore {
+			hits = append(hits, semScore{slug: e.slug, priority: e.priority, score: s})
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	// 插拔闸门即时生效：最高分候选被禁时顺位取下一个启用条目（与 LLM 面构建期过滤不同——
+	// 语义面跨 SwapPlug 存活，闸门只能在判定时点执行）。
+	for _, h := range hits {
+		if !en(h.slug) {
+			plugNote(trace, h.slug)
+			continue
+		}
+		*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义匹配「" + h.slug + "」",
+			Hit: true, Winner: true, Target: h.slug,
+			Detail: fmt.Sprintf("cosine=%.2f ≥ %.2f，embedding 语义层接管（省一次 LLM 分类）",
+				h.score, face.minScore)})
+		metrics.ObserveIntentSemantic("hit")
+		return Decision{Priority: h.priority, Target: h.slug, WantPlan: kwSlots.PlanTrue(),
+			Slots:  kwSlots,
+			Reason: fmt.Sprintf("embedding 语义匹配 %.2f → %s", h.score, h.slug),
+			Source: "semantic", Trace: *trace}, true
+	}
+	top := "无候选"
+	if len(hits) > 0 {
+		top = fmt.Sprintf("最高 %s %.2f", hits[0].slug, hits[0].score)
+	}
+	*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义面",
+		Detail: fmt.Sprintf("无候选过线（%s < %.2f），落 LLM 面", top, face.minScore)})
+	metrics.ObserveIntentSemantic("miss")
+	return Decision{}, false
+}
+
+// SetSemanticFace 装配/重建语义面（boot 与 reload-rebuild 经 buildIntentRouter 共用；
+// nil embedder=卸载）。向量化的候选文本 = route_desc（缺省按领域+触发词合成，与 LLM 面
+// buildRoutes 同源）+ 触发词行——给向量同时锚定语义与词面两路信号。构建失败=层关闭并
+// 返回错误（调用方告警不阻断启动——语义层缺位只影响覆盖不影响正确性）。
+func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64) error {
+	if embedder == nil {
+		r.semFace.Store(nil)
+		return nil
+	}
+	if minScore <= 0 || minScore >= 1 {
+		minScore = DefaultSemanticMinScore
+	}
+	var texts []string
+	var entries []semanticEntry
+	for _, e := range r.table.Entries() {
+		desc := e.RouteDesc
+		if desc == "" {
+			desc = fmt.Sprintf("%s（触发词：%s）", strings.Join(e.Domain, "/"), strings.Join(e.RouteKeywords, "/"))
+		}
+		if len(e.RouteKeywords) > 0 {
+			desc += "\n触发词：" + strings.Join(e.RouteKeywords, "、")
+		}
+		texts = append(texts, desc)
+		entries = append(entries, semanticEntry{slug: e.Slug, priority: e.RoutePriority})
+	}
+	if len(texts) == 0 {
+		r.semFace.Store(nil)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), semanticTimeout)
+	defer cancel()
+	vecs, err := embedder.Embed(ctx, texts)
+	if err != nil {
+		r.semFace.Store(nil)
+		return fmt.Errorf("语义路由面向量化失败（层关闭）: %w", err)
+	}
+	if len(vecs) != len(entries) {
+		r.semFace.Store(nil)
+		return fmt.Errorf("语义路由面向量化条数不符（%d != %d，层关闭）", len(vecs), len(entries))
+	}
+	for i := range entries {
+		entries[i].vec = vecs[i]
+	}
+	r.semFace.Store(&semanticFace{embedder: embedder, entries: entries, minScore: minScore})
+	return nil
+}
+
+// cosine 向量夹角余弦（零向量/维度不齐返回 0——维度不齐说明模型输出异常，按不过线处理）。
+func cosine(a, b []float32) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / math.Sqrt(na*nb)
+}

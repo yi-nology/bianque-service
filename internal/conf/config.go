@@ -151,6 +151,22 @@ type Config struct {
 		} `yaml:"embedding"`
 	} `yaml:"rag"`
 
+	// Intent 意图路由面调优（批次一百一十八）：LLM 分类置信度门槛与 embedding 语义路由层。
+	Intent struct {
+		// MinConfidence LLM 分类置信度门槛（0-1 开区间；0=缺省 0.6）。校准方法：
+		// golden 路由集（internal/engine/scheduler/testdata/golden_routing.yaml）+
+		// go run ./cmd/bq-routecheck，在真实 LLM 档上扫阈值取召回/误派平衡点。
+		MinConfidence float64 `yaml:"min_confidence"`
+		// Semantic embedding 语义路由层：条目路由描述向量化后与输入近邻匹配，过线即
+		// 路由（layer=semantic）——同义改写不再依赖手补词表，且命中时省一次 LLM 分类
+		// 调用。embedding 端点复用 rag.embedding 配置；未配置/构建失败/调用失败=层
+		// 静默旁路，确定性链路照常兜底（零行为退化）。
+		Semantic struct {
+			Enabled  *bool   `yaml:"enabled"`   // 总闸（缺省 true；embedding 未配=事实关闭）
+			MinScore float64 `yaml:"min_score"` // cosine 近邻下限（0-1；0=缺省 0.5）
+		} `yaml:"semantic"`
+	} `yaml:"intent"`
+
 	// Experts 领域包根目录（平台化，spec §3）：专家定义外置唯一事实源；缺失或为空时
 	// 首次启动从内嵌 seed 模板自动落盘（只补缺不覆盖）。默认 ./experts（相对工作目录）。
 	Experts struct {

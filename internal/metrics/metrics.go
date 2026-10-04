@@ -88,6 +88,11 @@ var (
 		Help: "澄清计数（result=asked 消歧反问挂起|resolved 下一轮确定性衔接成功|term_asked 标准化反问挂起|term_resolved 标准化反问消解成功）",
 	}, []string{"result"})
 
+	intentSemantic = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_semantic_total",
+		Help: "embedding 语义路由层计数（result=hit 过线接管|miss 不过线落 LLM 面|error 向量化失败旁路）",
+	}, []string{"result"})
+
 	termNormalized = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intent_normalized_total",
 		Help: "输入标准化归一计数（source=rule 词表命中|llm 语义面槽位；持续为零=词表覆盖不足）",
@@ -213,6 +218,13 @@ func ObserveIntentArbitration(from, to string) {
 // term_asked/term_resolved = 标准化反问的挂起与消解）。
 func ObserveIntentClarify(result string) {
 	intentClarify.WithLabelValues(result).Inc()
+}
+
+// ObserveIntentSemantic embedding 语义路由层（批次一百一十八）：hit=过线接管路由（省一次
+// LLM 分类调用），miss=不过线落 LLM 语义面，error=向量化失败旁路（持续性 error=embedding
+// 端点异常，语义层事实失效）。
+func ObserveIntentSemantic(result string) {
+	intentSemantic.WithLabelValues(result).Inc()
 }
 
 // ObserveTermNormalized 输入标准化归一（attachStandard 出口驱动：rule=词表命中，llm=语义面）。

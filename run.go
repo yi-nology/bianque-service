@@ -16,6 +16,7 @@ import (
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -98,9 +99,10 @@ func builtinURLServers(servers map[string]conf.MCPServer) map[string]bool {
 }
 
 // buildIntentRouter 意图路由构造唯一出口（boot 与 reload-rebuild 共用）：构造 + 插拔视图
-// 注入（路由各层闸门 + LLM 候选面）。
+// 注入（路由各层闸门 + LLM 候选面）+ embedding 语义层装配（批次一百一十八 A 项；embedding
+// 未配置=层旁路，构建失败=告警不阻断——语义层是覆盖增益件不是正确性依赖件）。
 func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
-	plug *agents.Plugboard) (*scheduler.IntentRouter, error) {
+	plug *agents.Plugboard, cfg *conf.Config, log logx.Logger) (*scheduler.IntentRouter, error) {
 	intent, err := scheduler.NewIntentRouter(intentModel(models), tbl)
 	if err != nil {
 		return nil, fmt.Errorf("意图路由装配失败: %w", err)
@@ -108,7 +110,31 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	if err := intent.SetPlug(plug); err != nil {
 		return nil, fmt.Errorf("意图路由插拔视图注入失败: %w", err)
 	}
+	if emb := semanticEmbedder(cfg); emb != nil {
+		minScore := cfg.Intent.Semantic.MinScore
+		if err := intent.SetSemanticFace(emb, minScore); err != nil {
+			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
+		} else {
+			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f", emb, cfg.Intent.Semantic.MinScore)
+		}
+	}
+	if mc := cfg.Intent.MinConfidence; mc > 0 && mc < 1 {
+		intent.SetMinConfidence(mc)
+	}
 	return intent, nil
+}
+
+// semanticEmbedder 意图语义层的 embedding 客户端（复用 rag.embedding 配置；总闸关闭或
+// 配置不全=返回 nil，语义层静默旁路）。
+func semanticEmbedder(cfg *conf.Config) rag.Embedder {
+	if cfg.Intent.Semantic.Enabled != nil && !*cfg.Intent.Semantic.Enabled {
+		return nil
+	}
+	ec := cfg.RAG.Embedding
+	if ec.BaseURL == "" || ec.APIKeyEnv == "" || ec.Model == "" || ec.Dim <= 0 {
+		return nil
+	}
+	return rag.NewOpenAIEmbedder(ec.BaseURL, os.Getenv(ec.APIKeyEnv), ec.Model, ec.Dim)
 }
 
 // setupCredentialPlane 凭证平面装配（spec 2026-09-11-credential-plane-design §2）：
@@ -500,7 +526,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
 		WithUsageSink(usageSink) // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 
-	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug)
+	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -583,7 +609,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
 		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
-		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug)
+		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err
 		}

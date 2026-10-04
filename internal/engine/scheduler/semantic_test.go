@@ -1,0 +1,247 @@
+// 语义路由层测试（批次一百一十八 A 项）：面构建/命中接管/不过线旁路/向量化失败旁路/
+// 插拔闸门即时生效 + 置信度门槛可配（D 项）。向量桩按调用形态区分：多文本=面构建（
+// one-hot 逐条分配），单文本=分类输入（脚本序列）。
+package scheduler_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+)
+
+// semStub 向量桩：面构建（len(texts)>1）给第 i 条文本 one-hot(i)（维度=条数，条目间
+// 两两正交——胜者由输入向量唯一点名）；分类输入按 inputQueue 依序消费（nil=模拟端点故障）。
+type semStub struct {
+	inputQueue [][]float32
+	buildCalls int
+	inCalls    int
+}
+
+func (s *semStub) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	if len(texts) > 1 {
+		s.buildCalls++
+		out := make([][]float32, len(texts))
+		for i := range out {
+			v := make([]float32, len(texts))
+			v[i] = 1
+			out[i] = v
+		}
+		return out, nil
+	}
+	s.inCalls++
+	if len(s.inputQueue) == 0 {
+		return nil, errors.New("stub 队列耗尽")
+	}
+	v := s.inputQueue[0]
+	s.inputQueue = s.inputQueue[1:]
+	if v == nil {
+		return nil, errors.New("embedding 端点不可达")
+	}
+	return [][]float32{v}, nil
+}
+
+func (s *semStub) Dim() int { return 0 } // 桩维度随构建动态，路由面不消费 Dim
+
+// newSemanticRouter 装配确定性路由器（无 LLM）；stub 非 nil 时装配语义面（真表+向量桩）。
+// 注意 stub 判空须在接口转换前——typed-nil 包进 rag.Embedder 后 != nil。
+func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*scheduler.IntentRouter, *agents.Registry) {
+	t.Helper()
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := scheduler.NewIntentRouter(nil, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub != nil {
+		if err := r.SetSemanticFace(stub, minScore); err != nil {
+			t.Fatalf("语义面装配失败: %v", err)
+		}
+	}
+	return r, reg
+}
+
+func traceLayers(dec scheduler.Decision) []string {
+	var out []string
+	for _, n := range dec.Trace {
+		out = append(out, n.Layer)
+	}
+	return out
+}
+
+// TestSemanticOffByDefault 未装配语义面时 Classify 完全无感知：trace 无 semantic 节点，
+// 行为与既有决策链逐字节一致（零行为退化门禁）。
+func TestSemanticOffByDefault(t *testing.T) {
+	r := testRouter(t)
+	dec := r.Classify(context.Background(), "负载曲线异常")
+	for _, l := range traceLayers(dec) {
+		if l == "semantic" {
+			t.Fatalf("未装配语义面却出现 semantic 留痕: %+v", dec.Trace)
+		}
+	}
+}
+
+// TestSemanticHitTakesOverBeforeTail 语义过线即接管：胜于词表尾段与 LLM 面（本例输入
+// 同时含 ask-ops 词面词「负载」，若语义层未接管词表层会命中）——胜者由输入向量点名的
+// 首条目唯一确定。
+func TestSemanticHitTakesOverBeforeTail(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	n := len(reg.Routing().Entries())
+	iv := make([]float32, n)
+	iv[0] = 1
+	stub := &semStub{inputQueue: [][]float32{iv}} // 输入 one-hot 点名构建序首条 → cosine=1.0 唯一胜者
+	if err := r.SetSemanticFace(stub, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "负载高") // 词面词在场也要被语义层抢跑
+	if dec.Source != "semantic" {
+		t.Fatalf("期望语义层接管，got source=%s target=%s", dec.Source, dec.Target)
+	}
+	found := false
+	for _, n := range dec.Trace {
+		if n.Layer == "semantic" && n.Winner {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("缺 semantic winner 节点: %+v", dec.Trace)
+	}
+}
+
+// TestSemanticMissFallsThrough 不过线旁路：语义节点留痕（miss），决策落回词表尾段。
+func TestSemanticMissFallsThrough(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	stub := &semStub{inputQueue: [][]float32{make([]float32, len(reg.Routing().Entries()))}} // 零向量与所有条目正交
+	if err := r.SetSemanticFace(stub, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "负载曲线异常")
+	if dec.Source == "semantic" {
+		t.Fatalf("正交向量不应被语义层接管: %+v", dec)
+	}
+	found := false
+	for _, n := range dec.Trace {
+		if n.Layer == "semantic" && !n.Hit {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("缺 semantic miss 留痕: %+v", dec.Trace)
+	}
+	if dec.Target == "" {
+		t.Fatal("旁路后应落词表尾段产出目标")
+	}
+}
+
+// TestSemanticErrorBypasses 向量化失败旁路：留痕 error，决策链照常（embedding 端点故障
+// 不影响路由可用性）。
+func TestSemanticErrorBypasses(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	if err := r.SetSemanticFace(&semStub{inputQueue: [][]float32{nil}}, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	_ = reg
+	dec := r.Classify(context.Background(), "负载曲线异常")
+	if dec.Source == "semantic" {
+		t.Fatalf("向量化失败不应产出语义决策: %+v", dec)
+	}
+	found := false
+	for _, n := range dec.Trace {
+		if n.Layer == "semantic" && strings.Contains(n.Detail, "不可达") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("缺语义层错误留痕: %+v", dec.Trace)
+	}
+	if dec.Target == "" {
+		t.Fatal("旁路后应落词表尾段产出目标")
+	}
+}
+
+// TestSemanticPlugGate 插拔闸门即时生效：语义面构建时不看插拔视图（跨 SwapPlug 存活），
+// 被禁条目在命中判定时被过滤——最高分候选被禁应顺位取下一个启用条目，而非漏派或打回。
+func TestSemanticPlugGate(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	n := len(reg.Routing().Entries())
+	iv := make([]float32, n)
+	iv[0] = 1
+	stub := &semStub{inputQueue: [][]float32{iv}}
+	if err := r.SetSemanticFace(stub, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	var slugs []string
+	for _, e := range reg.Routing().Entries() {
+		slugs = append(slugs, e.Slug)
+	}
+	first := slugs[0]
+	// 停用首条目后，同样本只余 plugNote（其余条目正交不过线）→ 旁路落词表。
+	r.SetPlug(agents.NewPlugboard(slugs, map[string]bool{first: true}))
+	dec := r.Classify(context.Background(), "负载曲线异常")
+	if dec.Source == "semantic" {
+		t.Fatalf("被禁条目不得经语义层接管: %+v", dec)
+	}
+	plugNoted := false
+	for _, n := range dec.Trace {
+		if n.Layer == "plug" && strings.Contains(n.Detail, first) {
+			plugNoted = true
+		}
+	}
+	if !plugNoted {
+		t.Fatalf("被禁最高分候选缺插拔留痕: %+v", dec.Trace)
+	}
+}
+
+// TestSemanticFaceBuildFailureCloses 端点故障时面构建失败=层关闭（后续 Classify 不再
+// 尝试，旁路路径零开销）。
+func TestSemanticFaceBuildFailureCloses(t *testing.T) {
+	reg, err := agents.LoadFS(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := scheduler.NewIntentRouter(nil, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetSemanticFace(failEmbedder{}, 0.5); err == nil {
+		t.Fatal("面构建失败应返回错误")
+	}
+	dec := r.Classify(context.Background(), "负载曲线异常")
+	for _, l := range traceLayers(dec) {
+		if l == "semantic" {
+			t.Fatalf("面已关闭不应有 semantic 留痕: %+v", dec.Trace)
+		}
+	}
+}
+
+type failEmbedder struct{}
+
+func (failEmbedder) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, errors.New("端点不可达")
+}
+func (failEmbedder) Dim() int { return 3 }
+
+// 编译期契约：语义面装配接受 rag.Embedder 形态（生产=rag.NewOpenAIEmbedder）。
+var _ rag.Embedder = (*semStub)(nil)
+
+// TestMinConfidenceConfigurable 置信度门槛可配（批次一百一十八 D 项）：非法值拒绝且不
+// 改状态；合法值生效于后续面重建（门槛是 agentkit router 构造参数，热更须重建）。
+func TestMinConfidenceConfigurable(t *testing.T) {
+	r := testRouter(t) // nil chatModel：确定性模式，门槛只存不建面
+	if err := r.SetMinConfidence(0); err == nil {
+		t.Fatal("0 应被拒绝")
+	}
+	if err := r.SetMinConfidence(1.0); err == nil {
+		t.Fatal("1.0 应被拒绝（开区间）")
+	}
+	if err := r.SetMinConfidence(0.75); err != nil {
+		t.Fatalf("合法门槛不应报错: %v", err)
+	}
+}

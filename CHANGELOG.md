@@ -3,6 +3,31 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-04 · 批次一百二十八 · 合议精准度补救（证据档位/选边/覆盖校验/观测面）
+
+### Changed
+- **合议证据档位**（runner/artifacts_view.go + RunRequest.ArtifactsView）：注入视图
+  加消费者分级——下游专家维持 standard 摘要档（证据首 2 条/160 rune）；合议步传
+  evidence 档（首 6 条/400 rune，对齐 clipForJudge 原边界），修掉批次一百二十七的
+  副作用：指令要求「逐份裁决引用证据说理/按证据强度裁决」的合议被统一摘要档断粮。
+  未知档位一律回落 standard，总字节预算闸照旧生效。
+- **裁决选边落终报**（judgeEndorsedSlug/applyJudgeEndorsement + fault_chain/
+  pack_chain 两流接入）：recSource 被 dispute 且恰有唯一另一份被 adopt 的带执行建议
+  报告时，终报建议换为被采信方（建议仍来自子报告，「合议无执行权限」边界不变），
+  Followup+summary 留痕 provenance，recSource 随选边更新（下游 dispute 钳制与事件
+  source_slug 同步）。reject 不选边——阻塞牙齿（judgeBlocksAutoExec）不被中和。
+- **verdicts 覆盖校验**（uncoveredSlugs）：persona 要求「逐份不漏」首次有引擎侧兜底
+  ——漏裁报告从严按 dispute 补记（条目显式标注引擎来源），recSource 恰被漏裁时
+  judgeBlocksAutoExec 不再被「漏写」静默绕过；verdict_judged 事件增 coverage_gap。
+- **观测面三件**：`bianque_verdict_trigger_total` 触发门分布指标（run/skip 各路径
+  统一计数，语义冲突盲区量化口径）；校准钳制随事件 calibration 字段留痕
+  （clamped_over/clamped_no_signal，「合议自我抬轿率」统计口径）；裁剪丢弃数显式
+  写进合议指令（>8 份时不再静默缺份）。
+
+### Fixed
+- 合议指令「逐份不漏」措辞与覆盖校验闭环（此前仅 persona 软约束）；选边与阻塞判定
+  次序契约钉死在 flows 注释与单测（TestJudgeEndorsedSlug/TestApplyJudgeEndorsement）。
+
 ## [Phase④] - 2026-10-04 · 批次一百二十七 · 多专家接力注入面升级（对标 ZCode/Codex subagent 形态）
 
 ### Changed

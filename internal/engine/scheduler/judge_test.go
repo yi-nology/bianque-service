@@ -84,19 +84,28 @@ func TestApplyCalibrationClampAndBasis(t *testing.T) {
 		Verdicts: protocol.Verdicts{
 			{Agent: "low-agent", Stance: protocol.VerdictAdopt},
 			{Agent: "high-agent", Stance: protocol.VerdictAdopt}}}
-	delta := applyCalibration(judge, valid)
+	delta, clamp := applyCalibration(judge, valid)
 	if judge.Confidence != protocol.ConfidenceMedium || !strings.Contains(judge.Summary, "钳制") {
 		t.Fatalf("超限上调必须钳到 medium+注记: %s %s", judge.Confidence, judge.Summary)
 	}
 	if delta != 1 {
 		t.Fatalf("delta 应为 +1: %d", delta)
 	}
+	if clamp != "clamped_over" {
+		t.Fatalf("钳制原因应留痕 clamped_over: %q", clamp)
+	}
 	// 多数派 high 逼宫：低值报告无诚实信号 → 上调被回退。
 	noSignal := rep("low-agent", protocol.ConfidenceLow, "")
 	judge2 := &protocol.Report{Confidence: protocol.ConfidenceMedium,
 		Verdicts: protocol.Verdicts{{Agent: "low-agent", Stance: protocol.VerdictAdopt}}}
-	if d := applyCalibration(judge2, []protocol.Report{noSignal, highRep}); judge2.Confidence != protocol.ConfidenceLow || d != 0 {
-		t.Fatalf("无诚实信号依据的上调必须回退: %s d=%d", judge2.Confidence, d)
+	if d, c := applyCalibration(judge2, []protocol.Report{noSignal, highRep}); judge2.Confidence != protocol.ConfidenceLow || d != 0 || c != "clamped_no_signal" {
+		t.Fatalf("无诚实信号依据的上调必须回退: %s d=%d clamp=%q", judge2.Confidence, d, c)
+	}
+	// 未钳制路径：clamp 为空串（verdict_judged 事件 calibration 字段省略语义）。
+	judge3 := &protocol.Report{Confidence: protocol.ConfidenceLow,
+		Verdicts: protocol.Verdicts{{Agent: "low-agent", Stance: protocol.VerdictAdopt}}}
+	if _, c := applyCalibration(judge3, []protocol.Report{rep("low-agent", protocol.ConfidenceLow, "")}); c != "" {
+		t.Fatalf("未钳制时 clamp 应为空: %q", c)
 	}
 }
 
@@ -210,5 +219,110 @@ func TestMergeJudgeFollowupsPassthrough(t *testing.T) {
 	}
 	if cp := mergeJudge(nil, orig); len(cp.Followups) != 1 {
 		t.Fatalf("judge=nil 应浅拷保留: %+v", cp.Followups)
+	}
+}
+
+// 批次一百二十八：裁剪丢弃必须显式告知（「全部专家报告」声称与静默缺份的矛盾）。
+func TestJudgeInstructionClipNote(t *testing.T) {
+	reps := []protocol.Report{rep("a", protocol.ConfidenceHigh, ""), rep("b", protocol.ConfidenceHigh, "")}
+	full := judgeInstruction("诉求", reps, 2)
+	if strings.Contains(full, "未纳入") {
+		t.Fatalf("无裁剪不得出现丢弃注记: %s", full)
+	}
+	if !strings.HasPrefix(full, "【结论合议】") {
+		t.Fatal("【结论合议】嗅探标记不得改动")
+	}
+	clipped := judgeInstruction("诉求", reps[:1], 2)
+	if !strings.Contains(clipped, "另有 1 份报告未纳入") || !strings.Contains(clipped, "仅限下发的 1 份") {
+		t.Fatalf("裁剪丢弃数必须显式告知: %s", clipped)
+	}
+}
+
+// 批次一百二十八：verdicts 覆盖校验——漏裁可检出，补记条目带引擎来源标注。
+func TestUncoveredSlugs(t *testing.T) {
+	valid := []protocol.Report{rep("a", protocol.ConfidenceHigh, ""), rep("b", protocol.ConfidenceMedium, ""), rep("c", protocol.ConfidenceLow, "")}
+	if got := uncoveredSlugs(valid, protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}}); len(got) != 2 || got[0] != "b" || got[1] != "c" {
+		t.Fatalf("漏裁报告应全数检出: %v", got)
+	}
+	if got := uncoveredSlugs(valid, protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}, {Agent: "b", Stance: protocol.VerdictDispute}, {Agent: "c", Stance: protocol.VerdictReject}}); len(got) != 0 {
+		t.Fatalf("全覆盖应零漏裁: %v", got)
+	}
+}
+
+// 批次一百二十八：裁决选边候选判定——仅 dispute+唯一被采信带建议者可选；reject 不选边
+// （阻塞牙齿不被中和）；多份被采信=裁决不自洽，保守不选。
+func TestJudgeEndorsedSlug(t *testing.T) {
+	recReports := []protocol.Report{
+		rep("a", protocol.ConfidenceHigh, protocol.ActionTune),             // recSource（被存疑）
+		rep("b", protocol.ConfidenceMedium, protocol.ActionKillAndRestart), // 被采信候选
+		rep("c", protocol.ConfidenceHigh, ""),                              // 无建议
+	}
+	disputeJudge := &protocol.Report{Verdicts: protocol.Verdicts{
+		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: "b", Stance: protocol.VerdictAdopt}, {Agent: "c", Stance: protocol.VerdictAdopt}}}
+	if got := judgeEndorsedSlug(disputeJudge, recReports, "a"); got != "b" {
+		t.Fatalf("dispute 来源+唯一带建议被采信者应选边: %q", got)
+	}
+	rejectJudge := &protocol.Report{Verdicts: protocol.Verdicts{
+		{Agent: "a", Stance: protocol.VerdictReject}, {Agent: "b", Stance: protocol.VerdictAdopt}}}
+	if got := judgeEndorsedSlug(rejectJudge, recReports, "a"); got != "" {
+		t.Fatalf("reject 来源不得选边（阻塞牙齿不被中和）: %q", got)
+	}
+	// 两份被采信带建议报告并存=裁决不自洽，保守不选。
+	twoAdoptRecs := append(append([]protocol.Report{}, recReports...), rep("d", protocol.ConfidenceHigh, protocol.ActionTune))
+	twoJudge := &protocol.Report{Verdicts: protocol.Verdicts{
+		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: "b", Stance: protocol.VerdictAdopt}, {Agent: "d", Stance: protocol.VerdictAdopt}}}
+	if got := judgeEndorsedSlug(twoJudge, twoAdoptRecs, "a"); got != "" {
+		t.Fatalf("两份被采信建议并存不得选边: %q", got)
+	}
+	// 被采信方无执行建议：不构成选边候选。
+	noRecJudge := &protocol.Report{Verdicts: protocol.Verdicts{
+		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: "c", Stance: protocol.VerdictAdopt}}}
+	if got := judgeEndorsedSlug(noRecJudge, recReports, "a"); got != "" {
+		t.Fatalf("被采信方无建议不得选边: %q", got)
+	}
+	if got := judgeEndorsedSlug(disputeJudge, recReports, ""); got != "" {
+		t.Fatalf("recSource 为空（无执行建议链路）不得选边: %q", got)
+	}
+	if got := judgeEndorsedSlug(nil, recReports, "a"); got != "" {
+		t.Fatalf("judge=nil fail-open 不得选边: %q", got)
+	}
+}
+
+// 批次一百二十八：选边落终报——建议/回滚随被采信报告换入、provenance 双留痕、
+// recSource 更新；无候选时报告与 recSource 逐字节原样。
+func TestApplyJudgeEndorsement(t *testing.T) {
+	agg := rep("workflow/fault-diagnosis", protocol.ConfidenceMedium, protocol.ActionTune)
+	agg.RequestType = "tune"
+	reports := []protocol.Report{
+		agg,
+		{AgentName: "b", Conclusion: "结论", Confidence: protocol.ConfidenceMedium,
+			Recommendation: &protocol.Rec{Action: protocol.ActionKillAndRestart, RequiresApproval: true},
+			RequestType:    "restart", Rollback: "回退", RollbackSteps: protocol.StringList{"systemctl revert"}},
+	}
+	judge := &protocol.Report{Verdicts: protocol.Verdicts{
+		{Agent: "workflow/fault-diagnosis", Stance: protocol.VerdictDispute, Reason: "依据不足"},
+		{Agent: "b", Stance: protocol.VerdictAdopt, Reason: "证据自洽"}}}
+	got := applyJudgeEndorsement(&agg, judge, reports, "workflow/fault-diagnosis")
+	if got != "b" {
+		t.Fatalf("recSource 应更新为被采信方: %q", got)
+	}
+	if agg.Recommendation == nil || agg.Recommendation.Action != protocol.ActionKillAndRestart || !agg.Recommendation.RequiresApproval {
+		t.Fatalf("建议应换为被采信报告的: %+v", agg.Recommendation)
+	}
+	if agg.RequestType != "restart" || agg.Rollback != "回退" || len(agg.RollbackSteps) != 1 {
+		t.Fatalf("request_type/rollback 应随选边换入: %+v", agg)
+	}
+	if !strings.Contains(agg.Summary, "【合议选边】执行建议改采 b") {
+		t.Fatalf("summary 应留痕选边: %s", agg.Summary)
+	}
+	if len(agg.Followups) != 1 || agg.Followups[0].By != JudgeSlug || !strings.Contains(agg.Followups[0].Why, "dispute") {
+		t.Fatalf("followup 应留痕 provenance: %+v", agg.Followups)
+	}
+	// 无候选：逐字节原样。
+	agg2 := rep("agg", protocol.ConfidenceHigh, protocol.ActionTune)
+	origRec := *agg2.Recommendation
+	got2 := applyJudgeEndorsement(&agg2, judge, reports, "agg")
+	if got2 != "agg" || agg2.Recommendation.Action != origRec.Action || len(agg2.Followups) != 0 {
+		t.Fatalf("无候选应原样返回: %q %+v", got2, agg2)
 	}
 }

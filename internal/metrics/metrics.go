@@ -143,6 +143,11 @@ var (
 		Name: "bianque_verdict_confidence_delta_total",
 		Help: "合议校准相对取最低基线的偏移（up/down/same）",
 	}, []string{"delta"})
+
+	verdictTriggerTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_verdict_trigger_total",
+		Help: "合议触发门分布（action_conflict/confidence_split/low_confidence/no_conflict_signal/single_source；批次一百二十八）",
+	}, []string{"trigger"})
 )
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
@@ -282,3 +287,7 @@ func VerdictStanceInc(stance string) { verdictStanceTotal.WithLabelValues(stance
 
 // VerdictDeltaInc 合议校准相对取最低基线的偏移计数（delta=up|down|same）。
 func VerdictDeltaInc(delta string) { verdictDeltaTotal.WithLabelValues(delta).Inc() }
+
+// VerdictTriggerInc 合议触发门分布计数（批次一百二十八；run/skip 各路径统一计数——
+// 回答「线上冲突来自哪类门」「语义冲突盲区有多大」）。
+func VerdictTriggerInc(trigger string) { verdictTriggerTotal.WithLabelValues(trigger).Inc() }

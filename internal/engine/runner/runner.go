@@ -36,7 +36,10 @@ type RunRequest struct {
 	Host        string            // 目标机
 	Cluster     string            // 集群名（K8s 目标二态，与 Host 互斥；记忆召回的第二锚点）
 	PolicyMode  string            // 会话执行策略模式（空=confirm；操作审计门裁决入参，spec 2026-09-14）
-	Artifacts   []protocol.Report // 上游蒸馏产物（数据）
+	Artifacts []protocol.Report // 上游蒸馏产物（数据）
+	// ArtifactsView 上游产物注入视图档位（批次一百二十八）：空/standard=摘要档；
+	// evidence=证据增强档（合议裁决专用，见 artifacts_view.go）。未知值按 standard。
+	ArtifactsView string
 	// PinnedSkills 本步钉扎技能名（链 agent 节点 skill 字段，spec 2026-09-30-chain-
 	// skill-pin）：assembleSegs 强制 static 全文注入（skills_pinned 段），无视挂摘/
 	// 运行模式——链步骤的确定程序优先于专家自由裁量。

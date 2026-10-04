@@ -114,6 +114,42 @@ func TestRenderArtifactsDigestEmpty(t *testing.T) {
 	}
 }
 
+// 批次一百二十八：消费者档位——standard 维持首 2 条摘要；evidence 档（合议裁决专用）
+// 放宽到首 6 条/400 rune；未知档位回落 standard（传错不放大注入面）。
+func TestRenderArtifactsDigestViewProfile(t *testing.T) {
+	reps := digestReports(1)
+	long := strings.Repeat("证", 500)
+	reps[0].Evidence = []protocol.Evidence{
+		{Tool: "t1", Snippet: long}, {Tool: "t2", Snippet: "s2"}, {Tool: "t3", Snippet: "s3"},
+	}
+	std := renderArtifactsDigestView(reps, 0, ArtifactsViewStandard)
+	if !strings.Contains(std, "[t1] 证") || !strings.Contains(std, "[t2] s2") || strings.Contains(std, "[t3]") || strings.Contains(std, "s3") {
+		t.Fatalf("standard 档应保留首 2 条（其余计数）:\n%s", std)
+	}
+	// 500 rune snippet 在 standard 档截 160：不应全量出现。
+	if strings.Count(std, "证") > 161 {
+		t.Fatalf("standard 档 snippet 应截 160 rune: %d", strings.Count(std, "证"))
+	}
+	ev := renderArtifactsDigestView(reps, 0, ArtifactsViewEvidence)
+	for _, want := range []string{"[t1]", "[t2]", "[t3]"} {
+		if !strings.Contains(ev, want) {
+			t.Fatalf("evidence 档应含前 3 条证据:\n%s", ev)
+		}
+	}
+	// 500 rune snippet 在 evidence 档截 400 rune（…占 1 位）。
+	if strings.Count(ev, "证") > 401 {
+		t.Fatalf("evidence 档 snippet 应截 400 rune: %d", strings.Count(ev, "证"))
+	}
+	unknown := renderArtifactsDigestView(reps, 0, "bogus")
+	if unknown != std {
+		t.Fatal("未知档位必须回落 standard")
+	}
+	// renderArtifactsDigest 旧签名 = standard 档（存量调用点零漂移）。
+	if renderArtifactsDigest(reps, 0) != std {
+		t.Fatal("旧签名应等价 standard 档")
+	}
+}
+
 func TestArtifactsBudgetOrDefault(t *testing.T) {
 	r := &Runner{}
 	if got := r.artifactsBudgetOrDefault(); got != DefaultArtifactsBudget {

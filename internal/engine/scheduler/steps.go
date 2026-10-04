@@ -64,12 +64,18 @@ func (s *Scheduler) siblingInDomain(slug string) string {
 type stepOpt func(*stepOpts)
 
 type stepOpts struct {
-	pinnedSkills []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
+	pinnedSkills  []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
+	artifactsView string   // 上游产物注入视图档位（批次一百二十八：合议步传 evidence 证据档）
 }
 
 // withPinnedSkills 本步钉扎技能（强制 static 注入，spec 2026-09-30-chain-skill-pin）。
 func withPinnedSkills(names []string) stepOpt {
 	return func(o *stepOpts) { o.pinnedSkills = names }
+}
+
+// withArtifactsView 本步注入视图档位（runner.ArtifactsViewEvidence=合议证据增强档）。
+func withArtifactsView(view string) stepOpt {
+	return func(o *stepOpts) { o.artifactsView = view }
 }
 
 func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
@@ -149,7 +155,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		report = &sr
 	case agents.KindLLM:
 		report, runErr = s.runLLMStep(ctx, sess, slug, instruction, depth, stepID, sid, cid,
-			artifacts, so.pinnedSkills, identityAborted)
+			artifacts, so.pinnedSkills, so.artifactsView, identityAborted)
 	default:
 		runErr = fmt.Errorf("%s: kind=%s 由调度器直接驱动，不经 runAgentStep", slug, def.Kind)
 	}

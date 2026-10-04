@@ -22,9 +22,10 @@ import (
 // tool_result 收口后进下一轮。tool_call/tool_result 经原生 CallID 直配（agentrun v0.10.3
 // 透传；native 空 FIFO 兜底），并行专家场景不张冠李戴，并记起点算单次工具耗时。
 // identityAborted 为身份守卫 abort_step 的输出位（checksum 违规时置真，调用方据此换话术）。
+// artifactsView 注入视图档位（批次一百二十八；空=standard 摘要档，合议步传 evidence）。
 func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, instruction string,
 	depth int, stepID uint64, sid, cid string, artifacts []protocol.Report,
-	pinnedSkills []string, identityAborted *atomic.Bool) (report *protocol.Report, runErr error) {
+	pinnedSkills []string, artifactsView string, identityAborted *atomic.Bool) (report *protocol.Report, runErr error) {
 	round := 0
 	counted := false
 	toolDone := 0 // 已收口工具调用数（批次一百二十七 Meta.ToolCalls）
@@ -61,9 +62,10 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 	report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
-		PinnedSkills: pinnedSkills,    // 链钉技能（空=自由委派，零行为漂移）
-		Thinking:     sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
-		PolicyMode:   sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+		ArtifactsView: artifactsView,  // 注入视图档位（批次一百二十八；空=standard）
+		PinnedSkills:  pinnedSkills,   // 链钉技能（空=自由委派，零行为漂移）
+		Thinking:      sess.Thinking,  // 会话级思考档位（P2-4；空=auto 前缀路由）
+		PolicyMode:    sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 		OnContext: func(segs map[string]int) {
 			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{

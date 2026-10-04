@@ -17,6 +17,7 @@
 | 一百二十五 | 侧栏信息架构学 ZCode 收敛：平台/管理十二项收编设置页三段菜单（能力/集成/管理），旧资产深链统一翻译 #/settings?tab= | 会话 B（ZCode 本会话） | 已提交 |
 | 一百二十六 | 批次一百一十八遗留清账：控制台 semantic/mode/rule 词条+CHANGELOG 补一百一十八/一百二十二+e2e 全量清账（840/0）+外层端口保留段守卫（A95 撞车实弹） | 会话 B（ZCode 本会话） | 已提交（06ecab1、bf227dd） |
 | 一百二十七 | 多专家接力注入面升级（对标 ZCode/Codex subagent 形态）：artifacts 分级摘要视图+总字节预算+报告元数据信封（meta）+结构化接力指令（followups+{{followups}}）；追加 hub chain-starter 0.1.1 模板增强+seed 快照+seed-sync 锁时序修复+模板变量守门 | 会话 B（ZCode 本会话） | 已提交（c13bc19+追加，e2e 全量 840/0） |
+| 一百二十八 | 合议精准度补救：合议证据档位（digest 视图消费者分级）+裁决选边落终报+verdicts 覆盖校验（recSource 缺裁决从严）+观测面四件（trigger 指标/校准钳制事件标记/裁剪丢弃注记） | 会话 B（ZCode 本会话） | 已提交（e2e 全量 840/0） |
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

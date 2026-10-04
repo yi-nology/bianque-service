@@ -161,7 +161,9 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 		// 批次一百二十七：分级摘要视图（结论/干了啥/建议/待跟进/证据摘要）替代全量
 		// JSON 直灌——证据全文的消费方是 Aggregate/合议（代码）与环节台账（DB），
 		// 不经下游 prompt；预算超限从最旧报告起降级单行（近的保全量）。
-		b.WriteString("\n" + seg.add("artifacts", renderArtifactsDigest(req.Artifacts, r.artifactsBudgetOrDefault())) + "\n")
+		// 批次一百二十八：消费者档位——合议（ArtifactsView=evidence）放宽证据视野
+		// （首 6 条/400 rune，对齐 clipForJudge），其余节点维持摘要档。
+		b.WriteString("\n" + seg.add("artifacts", renderArtifactsDigestView(req.Artifacts, r.artifactsBudgetOrDefault(), req.ArtifactsView)) + "\n")
 	}
 	b.WriteString("\n请按要求输出统一报告 JSON（仅一个 JSON 对象）。")
 	seg.add("query", b.String())

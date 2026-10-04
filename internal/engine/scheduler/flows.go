@@ -92,6 +92,10 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	if hasExec && judgeBlocksAutoExec(judgeRep, diagRecSource) {
 		hasExec = false
 	}
+	// 裁决选边（批次一百二十八）：dispute 场景把被采信报告的执行建议换入聚合（reject
+	// 保持阻塞不选边，牙齿不被中和），recSource 随选边更新——下游 dispute 钳制与事件
+	// source_slug 随新来源；必须在阻塞判定之后、mergeJudge 之前（orig 携带被采信建议）。
+	diagRecSource = applyJudgeEndorsement(&diagReport, judgeRep, judgeInput, diagRecSource)
 	// ④' 收尾（concludeFlow 共用骨架）：只读分支在此 mergeJudge（diagReport 自 ③ 起
 	// 未再变化，hasExec 判据沿用）；方案分支 base 传原始聚合报告。
 	return s.concludeFlow(ctx, sess, input, chain, judgeRep,
@@ -426,6 +430,11 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	} else if hasExec && judgeBlocksAutoExec(judgeRep, recSource) {
 		hasExec = false
 	}
+	// 裁决选边（批次一百二十八）：dispute 场景把被采信报告的执行建议换入聚合（reject
+	// 保持阻塞不选边，牙齿不被中和），recSource 随选边更新——下游 dispute 钳制与事件
+	// source_slug 随新来源；必须在阻塞判定之后、mergeJudge 之前（orig 携带被采信建议）。
+	// chain 此刻已含合议报告：候选循环天然跳过（合议报告无执行建议、也不会被自己 adopt）。
+	recSource = applyJudgeEndorsement(&report, judgeRep, chain, recSource)
 	base := report // 原始链聚合快照（concludeFlow 的 planBase）
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)

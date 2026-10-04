@@ -52,6 +52,9 @@ const { Content } = Layout;
 
 // 页面映射表：key 来自 routes.ts 注册表，Record 穷尽性由编译器保证——
 // ROUTES 新增页面而此处漏配会直接编译失败。
+// 批次一百二十五：设置组资产键（experts/credentials/…）在 assetNavStore 统一翻译为
+// #/settings?tab=<key> 后不再落进本表渲染（SettingsView 内嵌 ASSET_PANES 承接）；
+// 条目保留仅为 Record 穷尽性（React 元素描述符，不挂载零成本）。
 const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   overview: <OverviewView />,
   approvals: <ApprovalsView />,

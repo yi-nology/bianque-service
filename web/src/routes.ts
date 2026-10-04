@@ -1,32 +1,32 @@
 // 页面注册表：导航顺序、分组、标签文案、AssetView 类型从这里唯一派生。
 // 新增页面 = 在 ROUTES 追加一项 + App.tsx 页面映射表补一格（漏补编译报错）。
-// 分组语义（批次一百零五侧栏信息架构重设计）：workbench=运维用户日常；
-// platform=平台资产，sub 再分「能力/集成」两小节；admin=治理与管理。
-// adminOnly（2026-09-29 权限面收口）：页面全部 API 均挂 requireAdmin，导航对非 admin
-// 隐藏（后端 403 兜底仍在）；未登录（anonymous）连 platform/admin 组一起隐藏——侧栏
-// 不再给无身份用户展示必然 401/403 的入口。settings 不占导航组：入口固定在侧栏底部
-// （全员可见，页内个人段/平台段分层），路由保留供深链（#/settings?tab=…）。
+// 分组语义（批次一百二十五信息架构重排，学 ZCode 极简侧栏）：
+//   workbench=侧栏导航（运维日常五项）；settings=设置页内嵌 Tab（sub 分「能力/集成/管理」
+//   三小节，经侧栏底部齿轮进入）。旧资产深链（#/experts 等）由 assetNavStore 统一翻译为
+//   #/settings?tab=<key>，外链/自动化回链不断。
+// adminOnly（2026-09-29 权限面收口）：页面全部 API 均挂 requireAdmin，菜单对非 admin
+// 隐藏（后端 403 兜底仍在）；未登录（anonymous）只见个人段——必然 401/403 的入口不展示。
 export const ROUTES = [
   { key: 'overview', label: '总览', group: 'workbench' },
   { key: 'sessions', label: '会话', group: 'workbench' },
   { key: 'approvals', label: '审批', group: 'workbench' },
   { key: 'automation', label: '自动化', group: 'workbench' },
   { key: 'knowledge', label: '知识', group: 'workbench' },
-  { key: 'experts', label: '专家', group: 'platform', sub: '能力' },
-  { key: 'skills', label: '技能', group: 'platform', sub: '能力' },
-  { key: 'mcp', label: 'MCP', group: 'platform', sub: '能力' },
-  { key: 'plugins', label: '插件市场', group: 'platform', sub: '能力' },
-  { key: 'chains', label: '诊断链', group: 'platform', sub: '能力' },
-  { key: 'im', label: 'IM 通道', group: 'platform', sub: '集成', adminOnly: true },
-  { key: 'webhooks', label: '事件源', group: 'platform', sub: '集成', adminOnly: true },
-  { key: 'tickets', label: '工单源', group: 'platform', sub: '集成', adminOnly: true }, // 批次一百一十七补页（端点九十二起）
-  { key: 'memory', label: '记忆档案', group: 'platform', sub: '集成', adminOnly: true },
-  { key: 'credentials', label: '凭证', group: 'admin' },
-  { key: 'accesslogs', label: '访问日志', group: 'admin', adminOnly: true },
-  { key: 'invites', label: '邀请码', group: 'admin', adminOnly: true },
-  { key: 'teams', label: '团队', group: 'admin' }, // 批次一百一十四：非 admin 可见（团队长自治视图；名册仍 admin）
-  { key: 'evals', label: '评测', group: 'admin', adminOnly: true },
-  { key: 'settings', label: '设置', group: 'admin' },
+  { key: 'experts', label: '专家', group: 'settings', sub: '能力' },
+  { key: 'skills', label: '技能', group: 'settings', sub: '能力' },
+  { key: 'mcp', label: 'MCP', group: 'settings', sub: '能力' },
+  { key: 'plugins', label: '插件市场', group: 'settings', sub: '能力' },
+  { key: 'chains', label: '诊断链', group: 'settings', sub: '能力' },
+  { key: 'im', label: 'IM 通道', group: 'settings', sub: '集成', adminOnly: true },
+  { key: 'webhooks', label: '事件源', group: 'settings', sub: '集成', adminOnly: true },
+  { key: 'tickets', label: '工单源', group: 'settings', sub: '集成', adminOnly: true }, // 批次一百一十七补页（端点九十二起）
+  { key: 'memory', label: '记忆档案', group: 'settings', sub: '集成', adminOnly: true },
+  { key: 'credentials', label: '凭证', group: 'settings', sub: '管理' },
+  { key: 'accesslogs', label: '访问日志', group: 'settings', sub: '管理', adminOnly: true },
+  { key: 'invites', label: '邀请码', group: 'settings', sub: '管理', adminOnly: true },
+  { key: 'teams', label: '团队', group: 'settings', sub: '管理' }, // 批次一百一十四：非 admin 可见（团队长自治视图；名册仍 admin）
+  { key: 'evals', label: '评测', group: 'settings', sub: '管理', adminOnly: true },
+  { key: 'settings', label: '设置', group: 'settings' },
 ] as const;
 
 export type AssetView = (typeof ROUTES)[number]['key'];
@@ -34,9 +34,8 @@ export type RouteGroup = (typeof ROUTES)[number]['group'];
 
 export const VIEW_KEYS: readonly AssetView[] = ROUTES.map((r) => r.key);
 
-// 导航隐藏但路由保留（深链可达）：skills/mcp 已作为「插件市场」页的内嵌资产 Tab
-// （扩展中心）；settings 入口固定在侧栏底部（不占导航组）。
-// 批次五十三续 + 批次一百零五。
+// 设置菜单里不展示、但路由保留（深链可达）的键：skills/mcp 已作为「插件市场」页的
+// 内嵌资产 Tab（扩展中心）；settings 是本页自身。批次五十三续 + 批次一百零五。
 export const HIDDEN_NAV: readonly string[] = ['skills', 'mcp', 'settings'];
 
 export function routeLabel(key: AssetView): string {
@@ -48,7 +47,7 @@ export function isAdminOnly(r: (typeof ROUTES)[number]): boolean {
   return 'adminOnly' in r && r.adminOnly === true;
 }
 
-// 平台组内小节标题（能力/集成）；其余组无小节。
+// 设置组内小节标题（能力/集成/管理）；工作台组无小节。
 export function subOf(r: (typeof ROUTES)[number]): string | undefined {
   return 'sub' in r ? r.sub : undefined;
 }
@@ -59,4 +58,25 @@ export function parseViewHash(hash: string): AssetView | null {
   const m = hash.match(/^#\/([a-z]+)(?:\?.*)?$/);
   if (!m) return null;
   return (VIEW_KEYS as readonly string[]).includes(m[1]) ? (m[1] as AssetView) : null;
+}
+
+// ── 设置页内嵌资产 Tab（批次一百二十五）──
+// group=settings 且不在 HIDDEN_NAV 的键 = 设置页左菜单的资产段；旧深链翻译目标。
+export const SETTINGS_TAB_KEYS: readonly AssetView[] = ROUTES
+  .filter((r) => r.group === 'settings' && !HIDDEN_NAV.includes(r.key))
+  .map((r) => r.key);
+
+// 资产键 → 设置页 tab 深链；非资产键返回 null（assetNavStore 导航与 hashchange 同步
+// 都经此处翻译，保证 #/experts 形态的外链/回链落到设置页对应段）。
+export function settingsHashOf(view: AssetView): string | null {
+  return SETTINGS_TAB_KEYS.includes(view) ? `#/settings?tab=${view}` : null;
+}
+
+// 设置菜单可见性（与旧侧栏规则同源）：匿名整段不可见；非 admin 隐 adminOnly 项。
+export function visibleSettingsTabs(role: 'admin' | 'user' | 'anonymous'): readonly AssetView[] {
+  if (role === 'anonymous') return [];
+  return SETTINGS_TAB_KEYS.filter((k) => {
+    const r = ROUTES.find((x) => x.key === k);
+    return r ? !isAdminOnly(r) || role === 'admin' : false;
+  });
 }

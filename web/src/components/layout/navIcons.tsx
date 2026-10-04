@@ -1,0 +1,47 @@
+// 导航图标单源（批次一百二十五）：SideNav 工作台组与 SettingsView 资产段菜单共用，
+// 免两处字面量副本漂移。key=routes.ts 的 AssetView。
+import {
+  ApartmentOutlined,
+  ApiOutlined,
+  AppstoreOutlined,
+  AuditOutlined,
+  BlockOutlined,
+  BookOutlined,
+  ClusterOutlined,
+  CustomerServiceOutlined,
+  DatabaseOutlined,
+  ExclamationCircleFilled,
+  ExperimentOutlined,
+  GiftOutlined,
+  GroupOutlined,
+  KeyOutlined,
+  MessageOutlined,
+  ScheduleOutlined,
+  SettingOutlined,
+  TeamOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
+import type { ReactNode } from 'react';
+
+export const NAV_ICONS: Record<string, ReactNode> = {
+  overview: <AppstoreOutlined />,
+  sessions: <MessageOutlined />,
+  approvals: <ExclamationCircleFilled />,
+  automation: <ScheduleOutlined />,
+  knowledge: <BookOutlined />,
+  experts: <TeamOutlined />,
+  skills: <ThunderboltOutlined />,
+  mcp: <ClusterOutlined />,
+  plugins: <BlockOutlined />,
+  chains: <ApartmentOutlined />,
+  memory: <DatabaseOutlined />,
+  im: <CustomerServiceOutlined />,
+  webhooks: <ApiOutlined />,
+  tickets: <ApiOutlined />,
+  credentials: <KeyOutlined />,
+  accesslogs: <AuditOutlined />,
+  invites: <GiftOutlined />,
+  teams: <GroupOutlined />,
+  evals: <ExperimentOutlined />,
+  settings: <SettingOutlined />,
+};

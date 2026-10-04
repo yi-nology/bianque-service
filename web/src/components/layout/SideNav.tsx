@@ -1,41 +1,22 @@
-// 左侧导航栏（ChatGPT 式布局壳）：品牌 + 新建诊断 + 会话历史常驻块 + 三段导航
-// （工作台 / 平台[能力·集成] / 管理）+ 底部设置·主题·身份。会话列表全视图单源
-// SessionHistory（批次一百二十三统一：撤批次一百零五「非会话页紧凑块/会话页完整列表」
-// 的双形态分叉——任何页面同位置同形态，行点击经 openSession 跳会话页）。可折叠为图标栏
-// （折叠态靠 Tooltip 辨识，会话块随之隐藏）。待审批徽标与审批中心同源（pending 总数 10s
-// 轮询，决策后即时归零）。导航结构唯一事实源在 routes.ts。
-import { Badge, Button, Divider, Tooltip } from 'antd';
+// 左侧导航栏（ChatGPT/ZCode 式布局壳）：品牌 + 新建诊断 + 会话历史常驻块 + 工作台导航。
+// 批次一百二十五信息架构重排：平台/管理十二项整体收编进「设置」页三段菜单
+// （routes.ts group=settings 单源，旧深链经 assetNavStore 翻译），侧栏只留运维日常
+// 工作台五项。会话列表全视图单源 SessionHistory（批次一百二十三）。可折叠为图标栏
+// （折叠态靠 Tooltip 辨识，会话块随之隐藏）。待审批徽标与审批中心同源（pending 总数
+// 10s 轮询，决策后即时归零）。导航结构唯一事实源在 routes.ts。
+import { Badge, Button, Tooltip } from 'antd';
 import {
-  ApartmentOutlined,
-  ApiOutlined,
-  AppstoreOutlined,
-  AuditOutlined,
-  BlockOutlined,
-  BookOutlined,
-  ClusterOutlined,
-  CustomerServiceOutlined,
-  DatabaseOutlined,
-  ExclamationCircleFilled,
-  ExperimentOutlined,
-  GiftOutlined,
-  GroupOutlined,
-  KeyOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  MessageOutlined,
   MoonOutlined,
   PlusOutlined,
-  ScheduleOutlined,
   SettingOutlined,
   SunOutlined,
-  TeamOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
-import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
-import { HIDDEN_NAV, ROUTES, isAdminOnly, subOf } from '../../routes';
+import { HIDDEN_NAV, ROUTES } from '../../routes';
 import type { RouteGroup } from '../../routes';
 import type { AssetView } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
@@ -43,6 +24,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { useThemeStore } from '../../store/themeStore';
 import { BianqueMark } from '../shared/BianqueMark';
 import { SessionHistory } from './SessionList';
+import { NAV_ICONS } from './navIcons';
 
 const BADGE_POLL_MS = 10_000;
 
@@ -71,28 +53,6 @@ function loadSiderWidth(): number {
   }
   return WIDTH_DEFAULT;
 }
-
-const NAV_ICONS: Record<string, ReactNode> = {
-  overview: <AppstoreOutlined />,
-  sessions: <MessageOutlined />,
-  approvals: <ExclamationCircleFilled />,
-  automation: <ScheduleOutlined />,
-  knowledge: <BookOutlined />,
-  experts: <TeamOutlined />,
-  skills: <ThunderboltOutlined />,
-  mcp: <ClusterOutlined />,
-  plugins: <BlockOutlined />,
-  chains: <ApartmentOutlined />,
-  memory: <DatabaseOutlined />,
-  im: <CustomerServiceOutlined />,
-  webhooks: <ApiOutlined />,
-  credentials: <KeyOutlined />,
-  accesslogs: <AuditOutlined />,
-  invites: <GiftOutlined />,
-  teams: <GroupOutlined />,
-  evals: <ExperimentOutlined />,
-  settings: <SettingOutlined />,
-};
 
 export function SideNav(props: {
   view: AssetView;
@@ -208,33 +168,13 @@ export function SideNav(props: {
     };
   }, []);
 
-  // 组渲染（批次一百零五：组间小标题「能力/集成」由 routes 的 sub 字段驱动，组内首次
-  // 出现时插一行；折叠态小标题隐藏靠图标+Tooltip 辨识）。
-  const renderGroup = (group: RouteGroup) => {
-    const visible = ROUTES.filter((r) => {
-      if (r.group !== group || HIDDEN_NAV.includes(r.key)) return false;
-      // 权限面（2026-09-29）：未登录不展示平台/管理组（匿名点进去只会撞 401）；
-      // adminOnly 页面（API 全部 requireAdmin）对非 admin 隐藏，后端 403 兜底仍在。
-      if (group !== 'workbench' && role === 'anonymous') return false;
-      if (isAdminOnly(r) && role !== 'admin') return false;
-      return true;
-    });
-    const out: ReactNode[] = [];
-    let lastSub: string | undefined;
-    for (const r of visible) {
-      const sub = subOf(r);
-      if (!collapsed && sub && sub !== lastSub) {
-        out.push(
-          <div key={`sub:${group}:${sub}`} className="side-sub-label">
-            {sub}
-          </div>,
-        );
-        lastSub = sub;
-      }
+  // 组渲染：批次一百二十五后侧栏仅工作台组——adminOnly/匿名隐藏的权限分层随平台/
+  // 管理组收编进 SettingsView 菜单（visibleSettingsTabs 同源规则），此处不再判角色。
+  const renderGroup = (group: RouteGroup) =>
+    ROUTES.filter((r) => r.group === group && !HIDDEN_NAV.includes(r.key)).map((r) => {
       const active = view === r.key;
       const item = (
         <button
-          key={r.key}
           type="button"
           className={`nav-item${active ? ' active' : ''}`}
           onClick={() => onNavigate(r.key)}
@@ -252,18 +192,14 @@ export function SideNav(props: {
           {!collapsed && <span className="nav-label">{r.label}</span>}
         </button>
       );
-      out.push(
-        collapsed ? (
-          <Tooltip key={r.key} title={r.label} placement="right">
-            {item}
-          </Tooltip>
-        ) : (
-          item
-        ),
+      return collapsed ? (
+        <Tooltip key={r.key} title={r.label} placement="right">
+          {item}
+        </Tooltip>
+      ) : (
+        item
       );
-    }
-    return out;
-  };
+    });
 
   return (
     <Layout.Sider
@@ -321,18 +257,9 @@ export function SideNav(props: {
           </div>
         )}
         <div className="side-scroll">
+          {/* 平台/管理组已收编进设置页（批次一百二十五）：入口=底部齿轮 */}
           {!collapsed && <div className="side-section-label">工作台</div>}
           {renderGroup('workbench')}
-          {role !== 'anonymous' && (
-            <>
-              <Divider style={{ margin: '8px 0' }} />
-              {!collapsed && <div className="side-section-label">平台</div>}
-              {renderGroup('platform')}
-              <Divider style={{ margin: '8px 0' }} />
-              {!collapsed && <div className="side-section-label">管理</div>}
-              {renderGroup('admin')}
-            </>
-          )}
         </div>
       </div>
 

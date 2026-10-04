@@ -3,10 +3,19 @@
 // 会话选中态不渲染本栏——SessionHeader 即该视图的顶栏（标题+元信息一体，不重复占行），
 // SSE 断连指示随选中会话挂在 SessionHeader；此处只在无选中场景兜底展示资产页断连。
 import { Button, Tag, Tooltip } from 'antd';
-import { routeLabel } from '../../routes';
+import { useEffect, useState } from 'react';
+import { routeLabel, SETTINGS_TAB_KEYS } from '../../routes';
 import { useAuthStore } from '../../store/authStore';
 import { ConnectionChip } from '../shared/ConnectionChip';
 import type { AssetView } from '../../store/assetNavStore';
+
+// 设置页资产段标题（批次一百二十五）：资产 Tab 只变 hash 不变 view（assetNav 停在
+// settings），标题要跟随 tab——本组件自听 hashchange 读 ?tab= 换算标签。
+function readSettingsTabLabel(): string | null {
+  const m = window.location.hash.match(/[?&]tab=([a-z]+)/);
+  const k = m?.[1];
+  return k && (SETTINGS_TAB_KEYS as readonly string[]).includes(k) ? routeLabel(k as AssetView) : null;
+}
 
 export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconnect: boolean }) {
   const identity = useAuthStore((s) => s.identity);
@@ -16,12 +25,24 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
   const setLoginOpen = useAuthStore((s) => s.setLoginOpen);
   const logout = useAuthStore((s) => s.logout);
   const loggedIn = role === 'admin' || role === 'user';
+  const [settingsTabLabel, setSettingsTabLabel] = useState<string | null>(readSettingsTabLabel);
+  useEffect(() => {
+    const onHash = () => setSettingsTabLabel(readSettingsTabLabel());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const title =
+    view === 'sessions'
+      ? '会话'
+      : view === 'settings' && settingsTabLabel
+        ? `设置 · ${settingsTabLabel}`
+        : routeLabel(view);
 
   return (
     <div className="topbar">
       {/* 断连指示贴标题走左簇：此前是 space-between 中间子元素，会被顶到栏中央悬着 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-        <div className="topbar-title">{view === 'sessions' ? '会话' : routeLabel(view)}</div>
+        <div className="topbar-title">{title}</div>
         {showDisconnect && <ConnectionChip />}
       </div>
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -1,6 +1,9 @@
-// 设置页（spec 2026-09-20-console-settings-page；批次一百零五重构为左 Tab 分层）：
-// 个人段（外观/账户）全员可见，平台段（模型/治理/通知）仅管理员——导航入口固定在
-// 侧栏底部齿轮（routes HIDDEN_NAV），tab 走 hash 深链（#/settings?tab=model）。
+// 设置页（spec 2026-09-20-console-settings-page；批次一百零五重构为左 Tab 分层；
+// 批次一百二十五收编侧栏平台/管理十二项为「能力/集成/管理」三段资产 Tab）：
+// 个人段（外观/账户）全员可见，平台段（模型/治理/通知）仅管理员，资产段按
+// visibleSettingsTabs 角色规则（匿名不可见 / 非 admin 隐 adminOnly 项）。导航入口固定在
+// 侧栏底部齿轮（routes HIDDEN_NAV），tab 走 hash 深链（#/settings?tab=model）；旧资产
+// 深链（#/experts 等）由 assetNavStore 翻译进对应资产 Tab。
 // 语义：etc 文件配置为基座，本页保存写 DB 覆盖层（重启保持），保存即热生效——
 // LLM 走模型链重建换装（fast 切片 / deep 深度思考 / judge 裁决三角色）；治理/通知组经
 // 各执行侧 setter（审批逐单、编排逐 run、推送逐次读）。API Key 写-only，留空保持现有。
@@ -9,6 +12,7 @@
 import { App as AntApp, Alert, Button, Card, Col, Form, Input, InputNumber, Menu, Popconfirm, Row, Segmented, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { ApiOutlined, NotificationOutlined, PlusOutlined, QuestionCircleOutlined, SafetyCertificateOutlined, SaveOutlined, SkinOutlined, UserOutlined } from '@ant-design/icons';
+import type { ComponentType } from 'react';
 import { useEffect, useState } from 'react';
 import {
   getGovernanceSettings,
@@ -26,6 +30,21 @@ import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
 import type { ThemeMode } from '../../store/themeStore';
 import { ModelPolicyCard } from './ModelPolicyCard';
+import { routeLabel, ROUTES, SETTINGS_TAB_KEYS, subOf, visibleSettingsTabs } from '../../routes';
+import type { AssetView } from '../../routes';
+import { NAV_ICONS } from '../layout/navIcons';
+import { ExpertsView } from '../experts/ExpertsView';
+import { PluginsView } from '../plugins/PluginsView';
+import { ChainsView } from '../chains/ChainsView';
+import { ImView } from '../im/ImView';
+import { WebhooksView } from '../admin/WebhooksView';
+import { TicketsView } from '../admin/TicketsView';
+import { MemoryView } from '../memory/MemoryView';
+import { CredentialsView } from '../credentials/CredentialsView';
+import { AccessLogsView } from '../admin/AccessLogsView';
+import { InvitesView } from '../admin/InvitesView';
+import { TeamsView } from '../admin/TeamsView';
+import { EvalsView } from '../admin/EvalsView';
 
 const FIELD_TIP = { color: 'var(--text-secondary)' };
 
@@ -33,14 +52,35 @@ const PLATFORM_FOOTNOTE =
   '保存值写入数据库覆盖层（重启保持）；字段清空/置 0=回落 etc/config 文件基座。进行中的编排与已创建的审批单按创建时的配置执行。';
 
 // ── Tab 注册与 hash 深链（#/settings?tab=<key>；非法/缺省回落外观）──
-type SettingsTab = 'appearance' | 'account' | 'model' | 'governance' | 'notify';
+// 批次一百二十五：资产段 Tab 键=routes 的 SETTINGS_TAB_KEYS（能力/集成/管理三段），
+// 内容区全宽嵌入对应视图组件（ASSET_PANES）；基础五键保持原有 860px 表单列。
+type BaseTab = 'appearance' | 'account' | 'model' | 'governance' | 'notify';
+type SettingsTab = BaseTab | AssetView;
 
-const PERSONAL_TABS: SettingsTab[] = ['appearance', 'account'];
+const PERSONAL_TABS: BaseTab[] = ['appearance', 'account'];
+const ADMIN_TABS: BaseTab[] = ['model', 'governance', 'notify'];
+const BASE_TABS: readonly string[] = [...PERSONAL_TABS, ...ADMIN_TABS, ...SETTINGS_TAB_KEYS];
+
+// 资产段视图映射：键集=SETTINGS_TAB_KEYS，与 routes 注册表一一对应（批次一百二十五）。
+const ASSET_PANES: Record<string, ComponentType> = {
+  experts: ExpertsView,
+  plugins: PluginsView,
+  chains: ChainsView,
+  im: ImView,
+  webhooks: WebhooksView,
+  tickets: TicketsView,
+  memory: MemoryView,
+  credentials: CredentialsView,
+  accesslogs: AccessLogsView,
+  invites: InvitesView,
+  teams: TeamsView,
+  evals: EvalsView,
+};
 
 function readTab(): SettingsTab {
   try {
     const m = window.location.hash.match(/[?&]tab=([a-z]+)/);
-    if (m && ['appearance', 'account', 'model', 'governance', 'notify'].includes(m[1])) {
+    if (m && BASE_TABS.includes(m[1])) {
       return m[1] as SettingsTab;
     }
   } catch {
@@ -136,7 +176,7 @@ function AccountPane() {
             </div>
             {role === 'admin' && (
               <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 8 }}>
-                团队增删与成员管理在「管理 → 团队」。
+                团队增删与成员管理在「设置 → 管理 → 团队」。
               </Typography.Text>
             )}
           </div>
@@ -237,9 +277,14 @@ export function SettingsView() {
     else setTab(key);
   };
 
-  // 角色钳制：非 admin 深链到平台段时显示回落外观（菜单里也没有平台组）。
-  const activeTab: SettingsTab =
-    !isAdmin && !PERSONAL_TABS.includes(tab) ? 'appearance' : tab;
+  // 角色钳制：深链到当前角色不可见的段（平台段非 admin、adminOnly 资产段非 admin）
+  // 时回落外观——菜单里同样不渲染这些项，两侧规则同源（visibleSettingsTabs）。
+  const allowedTabs: readonly string[] = isAdmin
+    ? BASE_TABS
+    : [...PERSONAL_TABS, ...visibleSettingsTabs(role)];
+  const activeTab: SettingsTab = allowedTabs.includes(tab) ? tab : 'appearance';
+  // 资产段当前 Tab 对应的视图组件（基础五键为 undefined → 走 860px 表单列）。
+  const AssetPane: ComponentType | undefined = ASSET_PANES[activeTab];
 
   const load = () => {
     void getLLMSettings()
@@ -352,6 +397,22 @@ export function SettingsView() {
 
   // 治理/通知两个 Tab 共用同一 form 实例（Form component={false} 无 DOM 包裹）：
   // 未挂载 Tab 的字段值仍在 form store，任一 Tab 保存都是整份治理载荷（语义与单页版一致）。
+  // 资产段菜单（批次一百二十五）：小标题=routes 的 sub（能力/集成/管理），条目=
+  // visibleSettingsTabs(role)——与旧侧栏可见性规则同源（匿名整段不可见/非 admin 隐
+  // adminOnly 项）；skills/mcp 仍在 HIDDEN_NAV（插件市场页内嵌 Tab）。
+  const assetGroupItems: MenuProps['items'] = (['能力', '集成', '管理'] as const)
+    .map((sub) => ({
+      sub,
+      keys: visibleSettingsTabs(role).filter((k) => subOf(ROUTES.find((r) => r.key === k)!) === sub),
+    }))
+    .filter((g) => g.keys.length > 0)
+    .map((g) => ({
+      key: `g-asset-${g.sub}`,
+      type: 'group' as const,
+      label: g.sub,
+      children: g.keys.map((k) => ({ key: k, icon: NAV_ICONS[k], label: routeLabel(k) })),
+    }));
+
   const menuItems: MenuProps['items'] = [
     {
       key: 'g-personal',
@@ -376,6 +437,7 @@ export function SettingsView() {
           },
         ]
       : []),
+    ...assetGroupItems,
   ];
 
   return (
@@ -391,6 +453,13 @@ export function SettingsView() {
           />
         </div>
         <div className="settings-content">
+          {AssetPane ? (
+            /* 资产段（批次一百二十五）：全宽嵌入原视图——.page/flex 根在本壳内自适应，
+               留白与内部滚动由各视图自带样式承担 */
+            <div className="settings-embed">
+              <AssetPane />
+            </div>
+          ) : (
           <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24 }}>
             {activeTab === 'appearance' && <AppearancePane />}
             {activeTab === 'account' && <AccountPane />}
@@ -816,6 +885,7 @@ export function SettingsView() {
               </>
             )}
           </div>
+          )}
         </div>
       </div>
     </Form>

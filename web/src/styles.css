@@ -443,15 +443,6 @@ body {
   white-space: nowrap;
 }
 
-/* 组内小标题（平台组的「能力/集成」，批次一百零五）：比组标题更弱一档 */
-.side-sub-label {
-  font-size: 10px;
-  color: var(--text-secondary);
-  opacity: 0.75;
-  padding: 8px 6px 2px;
-  white-space: nowrap;
-}
-
 /* ── 设置页左 Tab 双栏（批次一百零五）：左菜单固定宽，右内容列内部滚动 ── */
 .settings-shell {
   flex: 1;
@@ -473,6 +464,15 @@ body {
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* 资产段嵌入壳（批次一百二十五）：专家/凭证/评测等原整页视图收编进设置右列——
+   纵向 flex 链 + min-height 撑满视口高，.page/flex 根在其内自适应（留白/内部滚动
+   由各视图自带样式承担）。 */
+.settings-embed {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
 /* 细顶栏：仅页名 + 全局异常提示，导航已上收侧栏（ChatGPT 式布局） */

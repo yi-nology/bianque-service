@@ -3,6 +3,21 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-04 · 批次一百二十五 · 侧栏信息架构学 ZCode 收敛
+
+### Changed
+- **平台/管理十二项收编设置页**：专家/插件市场/诊断链/IM 通道/事件源/工单源/记忆档案/
+  凭证/访问日志/邀请码/团队/评测从侧栏撤出，收编为设置页左菜单「能力/集成/管理」三段
+  （routes.ts group=settings 单源，角色可见性规则与旧侧栏同源：匿名不可见、非 admin 隐
+  adminOnly 项）。侧栏收敛为 ZCode 式极简形态：新建诊断 + 会话历史 + 工作台五项。
+- **旧资产深链统一翻译**：`#/experts` 等旧键经 assetNavStore 的 settingsHashOf 翻译为
+  `#/settings?tab=<key>`（navigate/首载/hashchange 三处同一翻译点，replaceState 重写不留
+  中间历史），外链/自动化回链不断；`#/settings?tab=` 的 query 不被规范化抹掉（曾把页面
+  打回外观，测试钉死）。
+- **导航图标单源**：navIcons.tsx 供给侧栏工作台组与设置页资产段菜单；TopBar 设置页标题
+  跟随资产段（`设置 · 专家`）；设置内容区新增全宽嵌入壳（.settings-embed）承载原整页
+  视图，860px 表单列仅服务基础五键。
+
 ## [Phase④] - 2026-10-04 · 批次一百二十四 · 侧栏会话列表全视图单源
 
 ### Changed

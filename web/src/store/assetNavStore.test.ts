@@ -13,10 +13,19 @@ beforeEach(() => {
 });
 
 describe('初始解析', () => {
-  it('#/experts 直达专家页', async () => {
+  it('资产键深链 #/experts 翻译为设置页 tab（批次一百二十五）', async () => {
     window.location.hash = '#/experts';
     const { useAssetNav } = await load();
-    expect(useAssetNav.getState().view).toBe('experts');
+    expect(useAssetNav.getState().view).toBe('settings');
+    // 地址同步重写：SettingsView 的 readTab 才能读到 ?tab= 定位对应段
+    expect(window.location.hash).toBe('#/settings?tab=experts');
+  });
+
+  it('设置页 tab 深链原样保留（query 不被规范化抹掉）', async () => {
+    window.location.hash = '#/settings?tab=model';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('settings');
+    expect(window.location.hash).toBe('#/settings?tab=model');
   });
 
   it('空 hash 回落会话页', async () => {
@@ -38,11 +47,18 @@ describe('初始解析', () => {
 });
 
 describe('navigate 与 hashchange', () => {
-  it('navigate 写 hash 并切页', async () => {
+  it('navigate 工作台键写 hash 并切页', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('overview');
+    expect(window.location.hash).toBe('#/overview');
+    expect(useAssetNav.getState().view).toBe('overview');
+  });
+
+  it('navigate 资产键翻译为设置页 tab', async () => {
     const { useAssetNav } = await load();
     useAssetNav.getState().navigate('chains');
-    expect(window.location.hash).toBe('#/chains');
-    expect(useAssetNav.getState().view).toBe('chains');
+    expect(window.location.hash).toBe('#/settings?tab=chains');
+    expect(useAssetNav.getState().view).toBe('settings');
   });
 
   it('外部 hash 变更（前进/后退/手改）同步回 store', async () => {
@@ -57,7 +73,15 @@ describe('navigate 与 hashchange', () => {
     useAssetNav.getState().navigate('experts');
     window.location.hash = '#approval=x1';
     await flush();
-    expect(useAssetNav.getState().view).toBe('experts');
+    expect(useAssetNav.getState().view).toBe('settings');
+  });
+
+  it('hashchange 同步不抹掉设置页 tab query', async () => {
+    const { useAssetNav } = await load();
+    window.location.hash = '#/settings?tab=model';
+    await flush();
+    expect(useAssetNav.getState().view).toBe('settings');
+    expect(window.location.hash).toBe('#/settings?tab=model');
   });
 
   it('navigate 同页幂等：不误触发 hashchange 副作用', async () => {

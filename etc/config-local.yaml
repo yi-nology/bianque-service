@@ -95,6 +95,14 @@ rag:
 #   semantic:
 #     min_score: 0.55 # cosine 下限（校准报告建议档）
 #     enabled: true
+intent:
+  semantic:
+    # 2026-10-04 实弹：上行 rag.embedding 仍指向 18999 假服务（Milvus 调试遗留进程
+    # fake-embe），语义层缺省激活后乱接管 e2e golden 路由——demo集群→host-quick-audit、
+    # 负载→rootcause 单步直派等 23 断言红；bq-routecheck golden 19/19 绿=词面/LLM 层
+    # 无恙，纯语义层误接管。显式关闸至真 embedding 就位+校准完成（总闸关闭=层事实
+    # 旁路，路由回归词面/LLM 级联；rag.embedding 段保留供 routecheck -semantic 校准）。
+    enabled: false
 # A2 告警 webhook（Bearer 鉴权；未配置=端点 403）。生产请换强随机值，勿用示例值。
 alert:
   webhook_token: "e2e-local-alert-token"

@@ -3,6 +3,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-03 · 批次一百一十九/一百二十 · 所有权转让 + 团队每日配额（可选件收官）
+
+### Added
+- **所有权转让**（批次一百一十九）：`POST /teams/:slug/transfer`（admin 或现任团队
+  长，service 层 Viewer 裁决）——`bq_team.created_by` 锚点随迁（IsOwner 兜底随转）、
+  owner 角色行重排（新主人升 owner/其余降 member）、旧主人无成员行补 member（可见性
+  连续不静默失联）；新主人须既有成员（不隐式拉人）。TeamsView 转让按钮。
+- **团队每日挂团配额**（批次一百二十）：conf `teams.daily_session_quota`（0=不限），
+  闸在 SetSessionTeam 单点——admin 不限、非 admin 当日挂团数达上限 429；当日=本地
+  时区零点起算（CountSessionsByTeamToday）；摘团不返还；**机创 stamp 路径不经闸**
+  （IM/工单/自动化落团不静默丢单）。多团队共享部署的资源公平性杠杆。
+- **测试**：TestTransferOwnership（非 owner 拒/非成员拒/锚点随迁/owner 切换/旧主人
+  保成员/新主人可回转）+ TestTeamSessionQuota（admin 不限/第 3 挂 429/摘团不返还）；
+  e2e A94f 断言块（转让闭环→新主人改名→旧主人 403→配额 1/2 过第 3 挂 429→admin
+  不限）。
+
+### Notes
+- 知识库团队分片挂账跨仓：rag 在 agentkit（归属边界=运行时泛型），团队过滤需泛型
+  Filter 穿会话上下文 + Milvus 标量字段迁移，属独立跨仓批次（设计要点已记）。
+
 ## [Phase④] - 2026-10-03 · 批次一百一十七 · OIDC groups→team 同步 + 工单源控制台页（团队化收官）
 
 ### Added

@@ -3923,3 +3923,21 @@ func GetTeam(ctx context.Context, c *app.RequestContext) {
 	members, _ := deps.Teams.Members(ctx, req.Slug)
 	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
 }
+
+// TransferOwnership .
+// @router /api/v1/teams/:slug/transfer [POST]
+func TransferOwnership(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req team.TransferOwnershipReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	// 守卫在 service 层（admin 恒可/现任团队长；authn 关闭走特权视图升格）。
+	if err := deps.Teams.TransferOwnership(ctx, req.Slug, req.Username, entryViewerOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &common.EmptyResp{})
+}

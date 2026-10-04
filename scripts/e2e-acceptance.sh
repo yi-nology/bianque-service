@@ -2156,6 +2156,27 @@ curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: a
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-dave-team/delete" -d '{"slug":"e2e-dave-team"}')" = "200" ] \
   && pass "A94e 团队长删空队" || fail "A94e owner 删空队失败"
 
+# ── A94f 所有权转让+团队配额（批次一百一十九/一百二十）──
+# 转让：dave 建队加 carol → 转让给 carol → carol 改名 200 / dave 改名 403（锚点已迁）。
+A94F_TEAM=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams" -d '{"slug":"e2e-tr-team","name":"转让组"}')
+echo "${A94F_TEAM}" | grep -q '"slug":"e2e-tr-team"' && pass "A94f 建队" || fail "A94f 建队失败"
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-tr-team/members" -d '{"username":"a94-carol"}' > /dev/null
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-tr-team/transfer" -d '{"slug":"e2e-tr-team","username":"a94-carol"}')" = "200" ] \
+  && pass "A94f 所有权转让" || fail "A94f 转让失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94_CAROL}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-tr-team/update" -d '{"slug":"e2e-tr-team","name":"carol 队"}')" = "200" ] \
+  && pass "A94f 新主人改名 200" || fail "A94f 新主人改名失败"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-tr-team/update" -d '{"slug":"e2e-tr-team","name":"dave 回抢"}')" = "403" ] \
+  && pass "A94f 旧主人失管理权 403" || fail "A94f 旧主人应失权"
+# 配额：daily_session_quota=2（config-auth）——carol（非 admin）第 1/2 挂过、第 3 挂 429
+A94F_S1=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer ${A94_CAROL}" "${A94_BASE}/api/v1/sessions" -d '{"entry":"query","input":"配额探针1","host":"localhost","team_slug":"e2e-tr-team"}' | jget "data.session_id")
+A94F_S2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer ${A94_CAROL}" "${A94_BASE}/api/v1/sessions" -d '{"entry":"query","input":"配额探针2","host":"localhost","team_slug":"e2e-tr-team"}' | jget "data.session_id")
+[ -n "${A94F_S1}" ] && [ -n "${A94F_S2}" ] && pass "A94f 配额内挂团 1/2" || fail "A94f 配额内挂团失败"
+A94F_S3=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer ${A94_CAROL}" "${A94_BASE}/api/v1/sessions" -d '{"entry":"query","input":"配额探针3","host":"localhost","team_slug":"e2e-tr-team"}')
+echo "${A94F_S3}" | grep -q '"code":429' && pass "A94f 第 3 挂 429（配额闸）" || fail "A94f 配额闸未生效: ${A94F_S3:0:120}"
+A94F_S4=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer ${A94_AH}" "${A94_BASE}/api/v1/sessions" -d '{"entry":"query","input":"配额 admin 探针","host":"localhost","team_slug":"e2e-tr-team"}' | jget "data.session_id")
+[ -n "${A94F_S4}" ] && pass "A94f admin 挂团不限" || fail "A94f admin 挂团失败"
+curl -s -m 5 -X POST -H "Authorization: Bearer ${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-tr-team/delete" -d '{"slug":"e2e-tr-team"}' > /dev/null
+
 # ── A94d 告警路由+Webhook 事件源挂团（批次一百一十二，入口平面收官）──
 # Webhook 源：守卫三向/读过滤/Ingest 产出落团；告警路由：纯挂团路由+链路由（链缺失
 # 回落默认路径仍落团）双路径 stamp。ingest/alert 产出即时落库（sqlite 验），不等收敛。

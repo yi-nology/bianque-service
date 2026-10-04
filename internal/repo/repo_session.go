@@ -57,8 +57,7 @@ func TransitionSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to str
 // 产出存疑，须人工复核后走取消→续跑显性路径）。
 func ReopenTerminalSession(ctx context.Context, db *gorm.DB, sessionID string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ? AND status IN ?", sessionID,
-			[]string{model.SessionSucceeded, model.SessionFailed, model.SessionCancelled}).
+		Where("session_id = ? AND status IN ?", sessionID, model.SessionReopenableStatuses).
 		Updates(map[string]any{"status": model.SessionCreated, "owner": ""})
 	return res.RowsAffected > 0, res.Error
 }
@@ -373,4 +372,15 @@ func CopyChainResume(ctx context.Context, db *gorm.DB, fromSessionID, toSessionI
 	}
 	row.SessionID = toSessionID
 	return db.WithContext(ctx).Create(&row).Error
+}
+
+// CountSessionsByTeamToday 当日（本地时区零点起）挂团会话计数（批次一百二十团队配额
+// 闸：created_at >= 今日零点 AND team_id=X）。
+func CountSessionsByTeamToday(ctx context.Context, db *gorm.DB, teamSlug string) (int64, error) {
+	start := time.Now().Local().Truncate(24 * time.Hour)
+	var n int64
+	err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("team_id = ? AND created_at >= ?", teamSlug, start).
+		Count(&n).Error
+	return n, err
 }

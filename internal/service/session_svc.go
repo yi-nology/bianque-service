@@ -8,9 +8,7 @@ import (
 	"strings"
 	"time"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
-	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
@@ -23,6 +21,8 @@ import (
 )
 
 // SessionSvc 会话管理：创建（dispatcher 认领拉起编排）、查询、取消、注入输入（多轮续跑）。
+// 同域拆分件：输入面 session_input.go（注入/队列）、属性治理面 session_meta.go
+// （挂团/档位/记忆/删除/分享）——本文件留生命周期主干与准入守卫。
 type SessionSvc struct {
 	db        *gorm.DB
 	sched     *scheduler.Scheduler
@@ -48,6 +48,8 @@ type SessionSvc struct {
 	// atts 会话附件面（批次八十三；SetAttachments 注入，可 nil=附件面未装配——
 	// 直构服务保持旧行为，携带 file_ids 的请求 400 明示）。
 	atts *AttachmentSvc
+
+	teamSessionQuota int // 团队每日挂团配额（批次一百二十；0=不限）
 }
 
 // WithDefaultMode 注入缺省执行策略模式（conf approval.default_mode；链式）。
@@ -69,6 +71,10 @@ func (s *SessionSvc) SetCredentialAudit(fn func(sessionID, caseID, host string))
 
 // SetTeams 注入团队域（批次九十四，G2b；可 nil=团队面未启用——可见性退回既有归属语义）。
 func (s *SessionSvc) SetTeams(t *TeamSvc) { s.teams = t }
+
+// SetTeamSessionQuota 注入团队每日挂团会话配额（批次一百二十；0=不限。只闸人工挂团
+// 路径 SetSessionTeam——机创 stamp 不经该函数不闸，防 IM/工单静默丢单）。
+func (s *SessionSvc) SetTeamSessionQuota(n int) { s.teamSessionQuota = n }
 
 // SetIsolation 注入会话隔离开关（conf auth.isolation；缺省 false=旧全见行为，run.go 显式注入）。
 func (s *SessionSvc) SetIsolation(v bool) { s.isolation = v }
@@ -454,7 +460,7 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v Viewer) ([]
 
 // Fork 分叉会话（批次九十八，G7）：从既有会话复制出一条独立新会话——继承 entry/目标/
 // 粘性专家/团队作用域/对话模式，parent 链接留痕，产出归属操作者。链断点锚点一并接管
-//（bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即命中锚点
+// （bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即命中锚点
 // 不重跑只读节点，换输入由 loadChainResume 既有语义自动重置。承接上下文语义：原
 // FinalReport 作为新会话的首条队列输入（用户可注入追问）；input 显式给定则覆写。
 // 权限：源会话读权限即可分叉（CanView），写不改源——分享只读会话同样可 fork。
@@ -525,29 +531,6 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer
 	return forked, nil
 }
 
-// SetSessionTeam 会话挂团队（批次九十四）：属主或 admin 可挂；非 admin 须为团队成员；
-// 团队须存在。空 teamSlug=摘除（回既有归属语义）。机创会话（告警/自动化/链）不挂团队
-// ——团队语义只对人为创建的会话成立。
-func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug string, v Viewer) error {
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
-		return err
-	}
-	if ok, _ := s.CanManage(ctx, sessionID, v); !ok {
-		return ekiterrors.NewForbiddenError("仅属主或管理员可设置团队")
-	}
-	teamSlug = strings.TrimSpace(teamSlug)
-	if teamSlug == "" {
-		return repo.SetSessionTeamID(ctx, s.db, sessionID, "")
-	}
-	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamSlug))
-	}
-	if !v.Admin() && !s.teams.IsMember(ctx, teamSlug, v.Identity) {
-		return ekiterrors.NewForbiddenError(fmt.Sprintf("非团队成员不可挂团队 %s", teamSlug))
-	}
-	return repo.SetSessionTeamID(ctx, s.db, sessionID, teamSlug)
-}
-
 // Get 会话详情 + 环节列表。
 func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session, []model.CaseStep, error) {
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
@@ -559,376 +542,4 @@ func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session,
 		return nil, nil, err
 	}
 	return sess, steps, nil
-}
-
-// InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中
-// （created/waiting_approval）准入 bq_session_input 行排队，本轮成功收尾后由 HandleTask
-// 预算闸放行自动续跑下一轮；takeover=true 且 running 时走接管：既有排队结算 taken_over +
-// 新接管条目入队 + ErrSteered 协作中止当前轮，收尾回 created 后 dispatcher 立即以本消息
-// 开新一轮。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），已自动降级为排队续跑。
-// fileIDs 可变参（批次八十三）：准入前完成归属校验与绑定——无论后续落终态续跑/接管/
-// 排队哪条路，这批附件都由下一轮 HandleTask 消费注入。
-func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v Viewer, fileIDs ...string) (*model.Session, bool, error) {
-	if text == "" {
-		return nil, false, fmt.Errorf("text 必填")
-	}
-	if len(text) > maxInputLen {
-		return nil, false, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", maxInputLen))
-	}
-	// 会话附件绑定（批次八十三）：归属/条数/重复引用三道校验在准入前完成，元数据
-	// 随本轮 user_input 事件下发（排队注入的芯片也即时可见）。
-	var atts []scheduler.InputAttachment
-	if len(fileIDs) > 0 {
-		if s.atts == nil {
-			return nil, false, ekiterrors.NewBadRequestError("附件面未装配")
-		}
-		rows, err := s.atts.Bind(ctx, fileIDs, sessionID, v.Identity, v.Admin())
-		if err != nil {
-			return nil, false, err
-		}
-		atts = toInputAtts(rows)
-	}
-	// 追问同计一次提问（排队/接管/终态续跑三路都计——配额在准入前结算）。
-	if s.quotaGate != nil && v.Role != "" {
-		if err := s.quotaGate(v); err != nil {
-			return nil, false, err
-		}
-	}
-	// 状态在读写间隙可能被编排收敛（running→succeeded 等），两个状态集合恰补全值域：
-	// 一路零行就按新状态重判一次，两轮后仍落空再报冲突（正常调度节奏下不可达）。
-	for i := 0; i < 2; i++ {
-		sess, err := repo.GetSession(ctx, s.db, sessionID)
-		if err != nil {
-			return nil, false, err
-		}
-		switch {
-		case sess.Status == model.SessionSucceeded || sess.Status == model.SessionFailed || sess.Status == model.SessionCancelled:
-			// 终态续跑：直接以新输入开新一轮（遗留排队结算 superseded——文本仍在
-			// user_input 事件流，下一轮历史不丢）。
-			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
-			// 「检查本机内存」一路漂成「继续」「继续啊」，列表里无法辨认会话。
-			// 准入先于状态回写：输入单源后认领条件含 EXISTS admitted，先有工再回
-			// created，认领窗口不会领到无工会话。
-			// 零行 = 状态在读写间隙被他路收敛（并发注入另一注方已置 created）：
-			// 与函数头契约一致 continue 重判，否则消息不进队列永不被消费，
-			// 调用方还拿到假成功响应。
-			if _, err := repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
-				return nil, false, err
-			}
-			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
-				return nil, false, err
-			}
-			ok, err := repo.ReopenTerminalSession(ctx, s.db, sessionID)
-			if err != nil {
-				return nil, false, err
-			}
-			if !ok {
-				continue
-			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
-			got, err := repo.GetSession(ctx, s.db, sessionID)
-			return got, false, err
-		case takeover && sess.Status == model.SessionRunning:
-			// 接管（P1-1）：既有排队结算 taken_over + 新条目入队，单事务原子；条件守卫
-			// 0 行 = 恰好收敛出 running，重读重判回退排队 → 事件 → ErrSteered 协作中止。
-			// CancelCause 未命中不报错——编排收尾的排队检查会自动续跑本消息，体验降级
-			// 为「本轮结束后续跑」（degraded 供前端提示）。
-			ok, err := repo.TakeoverSessionInput(ctx, s.db, sessionID, text)
-			if err != nil {
-				return nil, false, err
-			}
-			if !ok {
-				continue
-			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true, atts)
-			hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
-			got, err := repo.GetSession(ctx, s.db, sessionID)
-			if err != nil {
-				return nil, false, err
-			}
-			return got, !hit, nil
-		default:
-			// 排队（P1-1）：准入钳制（条数/总字节）→ 带状态守卫的队列准入（输入单源：
-			// 行记账 + 未终态守卫单事务；旧 pending_input 追加载体已退役）。
-			if err := s.queueClampCheck(ctx, sessionID, len(text)); err != nil {
-				return nil, false, err
-			}
-			ok, err := repo.AdmitSessionInputGuarded(ctx, s.db, sessionID, text,
-				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
-			if err != nil {
-				return nil, false, err
-			}
-			if !ok {
-				// 恰好收敛进终态：重读后走终态续跑分支。
-				continue
-			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false, atts)
-			got, err := repo.GetSession(ctx, s.db, sessionID)
-			return got, false, err
-		}
-	}
-	return nil, false, ekiterrors.NewConflictError("会话状态连续变化，请刷新后重试")
-}
-
-// queueClampCheck 排队准入钳制（P1-1）：admitted 条数与累计字节上限，超限 400 带明确
-// 原因（对齐 ZCode 队列 input_too_large 语义——「不跑」在准入时就明说，不静默吞）。
-func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, incoming int) error {
-	rows, err := repo.ListAdmittedInputs(ctx, s.db, sessionID)
-	if err != nil {
-		return err
-	}
-	if len(rows) >= repo.QueueMaxItems {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("排队已满（≥%d 条），请等待本轮结束后再补充输入", repo.QueueMaxItems))
-	}
-	total := incoming
-	for _, r := range rows {
-		total += len(r.Content)
-	}
-	if total > repo.QueueMaxBytes {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("排队总量超限（>%d 字节），请精简或稍后再试", repo.QueueMaxBytes))
-	}
-	return nil
-}
-
-// ReportByCase 案例最终报告（Markdown）。
-func (s *SessionSvc) ReportByCase(ctx context.Context, caseID string) (string, error) {
-	var sess model.Session
-	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", ekiterrors.NewNotFoundError(fmt.Sprintf("案例 %s 不存在", caseID))
-	}
-	if err != nil {
-		return "", err
-	}
-	if sess.FinalReport == "" {
-		return "", ekiterrors.NewConflictError(fmt.Sprintf("报告尚未生成（status=%s）", sess.Status))
-	}
-	return sess.FinalReport, nil
-}
-
-// ── 队列管理面（P2-3）──
-
-// QueueList 会话排队条目（admitted，准入序）。
-func (s *SessionSvc) QueueList(ctx context.Context, sessionID string) ([]model.SessionInput, error) {
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
-		return nil, err
-	}
-	return repo.ListAdmittedInputs(ctx, s.db, sessionID)
-}
-
-// QueueDelete 单条移除：仅 admitted 可移除；移除留痕 queue_removed 事件（前端气泡
-// 「已移除」判定与审计依据）。
-func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID uint64) (bool, error) {
-	content, ok, err := repo.DiscardSessionInput(ctx, s.db, sessionID, inputID)
-	if err != nil || !ok {
-		return ok, err
-	}
-	if sess, serr := repo.GetSession(ctx, s.db, sessionID); serr == nil {
-		s.sched.Publish(sessionID, sess.CaseID, nil, eventbus.EventQueueRemoved, "info",
-			map[string]any{"input_id": inputID, "reason": repo.InputReasonUserRemoved,
-				"text": textutil.TruncEllipsis(content, 80)})
-	}
-	return true, nil
-}
-
-// QueuePromote 队列条目立即执行（对标 ZCode sendNow）：条目翻转为接管语义（既有排队
-// 结算 taken_over + 本条接管入队）+ ErrSteered 协作中止当前轮。会话不在 running 时
-// 返回冲突。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），降级排队续跑。
-func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID uint64) (*model.Session, bool, error) {
-	content, ok, err := repo.PromoteSessionInput(ctx, s.db, sessionID, inputID)
-	if err != nil {
-		return nil, false, err
-	}
-	if !ok {
-		return nil, false, ekiterrors.NewConflictError("条目不可执行（已消费/已移除，或会话不在编排中）")
-	}
-	got, gerr := repo.GetSession(ctx, s.db, sessionID)
-	if gerr != nil {
-		return nil, false, gerr
-	}
-	// 附件元数据补发（批次八十三）：附件在排队时已绑定，Promote 只发布文本——
-	// 待消费行即本批附件，补查元数据供时间线芯片渲染。
-	var atts []scheduler.InputAttachment
-	if s.atts != nil {
-		if rows, qerr := s.atts.UnconsumedRows(ctx, sessionID); qerr == nil {
-			atts = toInputAtts(rows)
-		}
-	}
-	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true, atts)
-	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
-	return got, !hit, nil
-}
-
-// ── 会话目标驻留（P3-1）──
-
-// SetGoal 绑定/替换会话目标：active 目标覆写 objective；终态目标重设=重新激活从零计轮。
-func (s *SessionSvc) SetGoal(ctx context.Context, sessionID, objective string) (*model.SessionTarget, error) {
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
-		return nil, err
-	}
-	objective = strings.TrimSpace(objective)
-	if objective == "" {
-		return nil, ekiterrors.NewBadRequestError("objective 必填")
-	}
-	if len(objective) > maxInputLen {
-		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("objective 超长（>%d 字节）", maxInputLen))
-	}
-	tgt, err := repo.SetSessionTarget(ctx, s.db, sessionID, objective)
-	if err != nil {
-		return nil, err
-	}
-	s.sched.Publish(sessionID, "", nil, eventbus.EventGoalSet, "info",
-		map[string]any{"goal_id": tgt.ID, "iteration": tgt.Iteration, "objective": textutil.TruncEllipsis(objective, 200)})
-	return tgt, nil
-}
-
-// CancelGoal 取消会话目标（active→cancelled 条件迁移；paused 目标亦可经此关闭）。
-func (s *SessionSvc) CancelGoal(ctx context.Context, sessionID string) (bool, error) {
-	tgt, err := repo.GetActiveTarget(ctx, s.db, sessionID)
-	if err != nil || tgt == nil {
-		return false, err
-	}
-	return repo.TransitionSessionTarget(ctx, s.db, tgt.ID, repo.TargetActive, repo.TargetCancelled, 0, "", "")
-}
-
-// GetGoal 会话当前 active 目标（无则 nil）。
-func (s *SessionSvc) GetGoal(ctx context.Context, sessionID string) (*model.SessionTarget, error) {
-	return repo.GetActiveTarget(ctx, s.db, sessionID)
-}
-
-// ── 会话级思考档位（P2-4）──
-
-// setSessionEnum 会话单列枚举档位设置的公共骨架：归一（TrimSpace+小写，空=auto）→
-// 枚举校验 → 会话存在性 → 单列写 → 回读。思考档位/对话模式共用，第三个同类档位
-// （如 effort）直接复用，不再复制 14 行。
-func (s *SessionSvc) setSessionEnum(ctx context.Context, sessionID, mode, allowed string,
-	apply func(ctx context.Context, sessionID, mode string) error) (*model.Session, error) {
-	mode = strings.TrimSpace(strings.ToLower(mode))
-	if mode == "" {
-		mode = "auto"
-	}
-	if !strings.Contains(":"+allowed+":", ":"+mode+":") {
-		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("mode 非法: %q（%s）", mode, strings.ReplaceAll(allowed, ":", "|")))
-	}
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
-		return nil, err
-	}
-	if err := apply(ctx, sessionID, mode); err != nil {
-		return nil, err
-	}
-	return repo.GetSession(ctx, s.db, sessionID)
-}
-
-// SetThinking 设置会话思考档位：auto|on|off（空=auto）。下一轮编排生效（本轮进行中的
-// 调用按已读取档位跑完）。
-func (s *SessionSvc) SetThinking(ctx context.Context, sessionID, mode string) (*model.Session, error) {
-	return s.setSessionEnum(ctx, sessionID, mode, "auto:on:off", func(c context.Context, sid, m string) error {
-		return repo.SetSessionThinking(c, s.db, sid, m)
-	})
-}
-
-// Rename 会话标题重命名（任意状态；标题列单写——首条 user_input 事件原文不动，历史不丢）。
-func (s *SessionSvc) Rename(ctx context.Context, sessionID, title string) (*model.Session, error) {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return nil, ekiterrors.NewBadRequestError("标题不能为空")
-	}
-	if len([]rune(title)) > 120 {
-		return nil, ekiterrors.NewBadRequestError("标题过长（≤120 字）")
-	}
-	if err := repo.UpdateSessionTitle(ctx, s.db, sessionID, title); err != nil {
-		return nil, err
-	}
-	return repo.GetSession(ctx, s.db, sessionID)
-}
-
-// ── 跨轮记忆面（批次三十六）──
-
-// SessionMemory 会话压缩面行（详情页记忆面下发；无折叠行=nil）。
-func (s *SessionSvc) SessionMemory(ctx context.Context, sessionID string) (*model.SessionCompact, error) {
-	return repo.GetSessionCompact(ctx, s.db, sessionID)
-}
-
-// CompactSession 手动压缩（页面「立即压缩」，对标 ZCode /compact）：调度器 CompactNow
-// 无视压力阈值强制折叠一轮；running/waiting_approval 由调度器拒绝。
-func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool, string, int, error) {
-	if s.sched == nil {
-		return false, "", 0, ekiterrors.NewBadRequestError("调度器未装配")
-	}
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
-		return false, "", 0, err
-	}
-	return s.sched.CompactNow(ctx, s.db, sessionID)
-}
-
-// ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
-
-// SetSessionMode 设置对话模式：auto|quick|deep（空=auto）。下一轮编排生效（进行中的
-// 轮按已读模式跑完）。模式只改流程选择，审批闸门/执行策略不受影响。
-func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
-	return s.setSessionEnum(ctx, sessionID, mode, "auto:quick:deep", func(c context.Context, sid, m string) error {
-		return repo.SetSessionConvMode(c, s.db, sid, m)
-	})
-}
-
-// Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——
-// 先取消收敛到终态再删；列表清理语义，不做软删（会话非审计主体，审计事件在 audit 面）。
-func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
-	sess, err := repo.GetSession(ctx, s.db, sessionID)
-	if err != nil {
-		return err
-	}
-	switch sess.Status {
-	case model.SessionSucceeded, model.SessionFailed, model.SessionCancelled, model.SessionTimedOut:
-	default:
-		return ekiterrors.NewConflictError("仅终态会话可删除（succeeded/failed/cancelled/timed_out）；运行中请先停止")
-	}
-	// 附件级联（批次八十三）：库行与盘上文件一并清（失败不阻断会话删除——清扫面兜底）。
-	if s.atts != nil {
-		_ = s.atts.DeleteForSession(ctx, sessionID)
-	}
-	return repo.DeleteSessionCascade(ctx, s.db, sessionID)
-}
-
-// ── 只读分享（token 制，可撤销）：链接 = /console#/share/<token>；查看走普通会话
-// 详情/事件接口（查看者与控制台同权），撤销即失效。同一会话至多一条活跃分享，
-// 重复分享复用同 token（链接稳定），撤销后再次分享换新 token。
-func (s *SessionSvc) Share(ctx context.Context, sessionID, operator string) (*model.SessionShare, error) {
-	sess, err := repo.GetSession(ctx, s.db, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	row, err := repo.UpsertActiveSessionShare(ctx, s.db, sess.SessionID, randChars(24), operator)
-	if err != nil {
-		return nil, err
-	}
-	return row, nil
-}
-
-// RevokeShare 撤销会话分享（幂等；撤销后旧链接 404）。
-func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
-	return repo.RevokeSessionShare(ctx, s.db, sessionID)
-}
-
-// ResolveShare 解析活跃分享 → 会话 ID + 只读分享 JWT（撤销/不存在返回 not found 语义错误）。
-// share JWT（role=anonymous + share_session claim）：auth.enabled=true 后匿名持有者
-// 无法通过 Bearer 中间件，resolve 放行了、会话详情/事件仍全 401——分享页永远转圈
-// （2026-09-22 215 开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
-// 下可读对应会话，撤销分享即失效；role=anonymous 不得管理面，提问走匿名配额。
-func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, string, error) {
-	row, err := repo.GetSessionShareByToken(ctx, s.db, token)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", "", ekiterrors.NewNotFoundError("分享不存在或已撤销")
-		}
-		return "", "", err
-	}
-	sid := row.SessionID
-	shareJWT, err := mw.JWTGenerateToken(jwt.MapClaims{
-		"sub": "share-reader", "role": "anonymous", "share_session": sid,
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return sid, shareJWT, nil
 }

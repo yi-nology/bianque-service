@@ -43,3 +43,9 @@ struct MyTeamsView {
 struct TeamSlugReq2 {
     1: required string slug (api.path="slug")
 }
+
+// TransferOwnershipReq 所有权转让（批次一百一十九）：新主人须既有成员。
+struct TransferOwnershipReq {
+    1: required string slug     (api.path="slug")
+    2: required string username (api.json="username")
+}

@@ -42,3 +42,8 @@ export function removeTeamMember(slug: string, username: string): Promise<void> 
 export function myTeams(): Promise<{ slugs: string[] }> {
   return get(`${BASE}/teams/mine`);
 }
+
+// transferOwnership 所有权转让（批次一百一十九）：admin 或现任团队长；新主人须既有成员。
+export function transferOwnership(slug: string, username: string): Promise<void> {
+  return post(`${BASE}/teams/${encodeURIComponent(slug)}/transfer`, { slug, username });
+}

@@ -211,6 +211,24 @@ func mineTeamsOf(ctx context.Context, teams *TeamSvc, v Viewer) map[string]bool 
 	return mine
 }
 
+// teamRowVisible List 读面团队过滤单行谓词（批次九十四起各资产 List 逐字同款条件，
+// 2026-10-04 收口）：全局行（空 team）恒可见，挂团行仅本队成员可见。admin 全量由
+// 各 List 前置短路——勿对 admin 走本谓词（mine 为空集会滤掉全部挂团行）。
+func teamRowVisible(teamID string, mine map[string]bool) bool {
+	return teamID == "" || mine[teamID]
+}
+
+// teamRowsVisible List 读面团队过滤切片形态（teamOf 取行挂团 slug）。
+func teamRowsVisible[T any](rows []T, mine map[string]bool, teamOf func(T) string) []T {
+	out := make([]T, 0, len(rows))
+	for _, r := range rows {
+		if teamRowVisible(teamOf(r), mine) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // entryTeamWriteAllowed 入站平面写权限判定（批次一百零四，入口平面团队化）：
 // admin 恒真；登录成员=目标行挂本队（rowTeam 空=全局行仅 admin）；其余（匿名）
 // 拒绝。authn 关闭的特权语义由 handler 以特权 Viewer 表达——本函数不感知 authn
@@ -336,4 +354,58 @@ func groupSlug(group string) string {
 		out = out[:32]
 	}
 	return out
+}
+
+// TransferOwnership 所有权转让（批次一百一十九）：admin 或现任团队长发起；新主人须
+// 为既有成员（显式先入队——转让是慎重操作，不隐式拉人）。语义：team.created_by 改指
+// 新主人（IsOwner 兜底锚点随迁）、owner 角色行重排（新主人行=owner，其余 owner 行
+// 降 member）、旧主人若无成员行则补 member 行（保持可见性连续）。不可转让给匿名/
+// 不存在账号。
+func (s *TeamSvc) TransferOwnership(ctx context.Context, teamSlug, newOwner string, v Viewer) error {
+	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
+	}
+	// 守卫：admin 恒可；否则须现任团队长（owner 角色行或建团者兜底）。
+	if !v.Admin() && !s.IsOwner(ctx, teamSlug, v.Identity) {
+		return ekiterrors.NewForbiddenError("仅管理员或现任团队长可转让")
+	}
+	newOwner = strings.TrimSpace(newOwner)
+	if newOwner == "" {
+		return ekiterrors.NewBadRequestError("username 必填")
+	}
+	if _, err := repo.GetUserByUsername(ctx, s.db, newOwner); err != nil {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("账号不存在: %s", newOwner))
+	}
+	t, _ := repo.GetTeam(ctx, s.db, teamSlug)
+	if t.CreatedBy == newOwner {
+		return ekiterrors.NewBadRequestError("该成员已是团队长")
+	}
+	if !s.IsMember(ctx, teamSlug, newOwner) {
+		return ekiterrors.NewBadRequestError("新主人须为既有成员（先入队再转让）")
+	}
+	// owner 角色行重排：旧 owner 行（含建团者的显式行）降 member；新主人行升 owner。
+	if owners, err := repo.TeamOwners(ctx, s.db, teamSlug); err == nil {
+		for _, o := range owners {
+			if o == newOwner {
+				continue
+			}
+			_ = s.db.WithContext(ctx).Model(&model.TeamMember{}).
+				Where(&model.TeamMember{TeamSlug: teamSlug, Username: o}).
+				Update("role", "member").Error
+		}
+	}
+	if s.IsMember(ctx, teamSlug, newOwner) {
+		_ = s.db.WithContext(ctx).Model(&model.TeamMember{}).
+			Where(&model.TeamMember{TeamSlug: teamSlug, Username: newOwner}).
+			Update("role", "owner").Error
+	}
+	// 旧主人无成员行则补 member 行（转让后仍可见本队，不静默失联）。
+	oldOwner := t.CreatedBy
+	if err := repo.UpdateTeamCreatedBy(ctx, s.db, teamSlug, newOwner); err != nil {
+		return err
+	}
+	if oldOwner != "" && !s.IsMember(ctx, teamSlug, oldOwner) {
+		_ = repo.AddTeamMemberRole(ctx, s.db, teamSlug, oldOwner, "member")
+	}
+	return nil
 }

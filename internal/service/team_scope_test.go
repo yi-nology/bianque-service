@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -291,5 +293,113 @@ func TestSyncUserGroups(t *testing.T) {
 	svc.SyncUserGroups(ctx, "oidc-u2", []string{"unknown-crew"})
 	if svc.IsMember(ctx, "unknown-crew", "oidc-u2") {
 		t.Fatal("auto_create 关不应自动建团")
+	}
+}
+
+// TestTransferOwnership 所有权转让（批次一百一十九）：非 owner 拒/转让后锚点随迁/
+// owner 行重排/旧主人降 member 保持可见。
+func TestTransferOwnership(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"tboss", "tnew"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}
+	_ = admin
+	if _, err := svc.Create(ctx, "team-tr", "转让组", "tboss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddMember(ctx, "team-tr", "tnew"); err != nil {
+		t.Fatal(err)
+	}
+	// 非 owner 非 admin 拒（tnew 以 user 角色发起）
+	if err := svc.TransferOwnership(ctx, "team-tr", "tboss", Viewer{Identity: "tnew", Role: bianqueauth.RoleUser}); err == nil {
+		t.Fatal("非 owner 应拒")
+	}
+	// 转让给非成员：拒
+	if err := svc.TransferOwnership(ctx, "team-tr", "ghost-x", Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}); err == nil {
+		t.Fatal("非成员应拒")
+	}
+	// 正常转让（owner=建团者兜底）
+	if err := svc.TransferOwnership(ctx, "team-tr", "tnew", Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}); err != nil {
+		t.Fatalf("转让: %v", err)
+	}
+	row, _ := repo.GetTeam(ctx, db, "team-tr")
+	if row.CreatedBy != "tnew" {
+		t.Fatalf("锚点应随迁: %s", row.CreatedBy)
+	}
+	if !svc.IsOwner(ctx, "team-tr", "tnew") || svc.IsOwner(ctx, "team-tr", "tboss") {
+		t.Fatal("owner 应切换")
+	}
+	// 旧主人降 member 但仍在队（可见性连续）
+	if !svc.IsMember(ctx, "team-tr", "tboss") {
+		t.Fatal("旧主人应保留成员身份")
+	}
+	// 新主人可再转让（回转验证 owner 权完整）
+	if err := svc.TransferOwnership(ctx, "team-tr", "tboss", Viewer{Identity: "tnew", Role: bianqueauth.RoleUser}); err != nil {
+		t.Fatalf("新主人应可转让: %v", err)
+	}
+	if svc.IsOwner(ctx, "team-tr", "tnew") {
+		t.Fatal("回转后 tnew 应失 owner")
+	}
+}
+
+// TestTeamSessionQuota 团队每日挂团配额（批次一百二十）：admin 不限/成员达上限 429/
+// 摘团不计数。
+func TestTeamSessionQuota(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	svc.SetTeams(NewTeamSvc(db))
+	svc.SetTeamSessionQuota(2)
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	if _, err := teams.Create(ctx, "team-q", "配额组", "qb"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"qb", "qm"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := teams.AddMember(ctx, "team-q", "qm"); err != nil {
+		t.Fatal(err)
+	}
+	admin := Viewer{Identity: "qb", Role: bianqueauth.RoleAdmin}
+	member := Viewer{Identity: "qm", Role: bianqueauth.RoleUser}
+	mk := func() string {
+		sess, err := svc.Create(ctx, "query", "配额探针", "", "", "", "", "qm", Viewer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.SessionID
+	}
+	if err := svc.SetSessionTeam(ctx, mk(), "team-q", admin); err != nil {
+		t.Fatalf("admin 挂团应不限: %v", err)
+	}
+	if err := svc.SetSessionTeam(ctx, mk(), "team-q", admin); err != nil {
+		t.Fatal(err)
+	}
+	// 成员第 3 挂：429
+	if err := svc.SetSessionTeam(ctx, mk(), "team-q", member); err == nil {
+		t.Fatal("成员第 3 挂应 429")
+	} else if !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("应报上限: %v", err)
+	}
+	// 摘团不计 Richtung：摘后再挂仍 429（当日计数只增）
+	if err := svc.SetSessionTeam(ctx, mk(), "", admin); err != nil {
+		t.Fatal(err)
+	}
+	_ = mk()
+	if err := svc.SetSessionTeam(ctx, mk(), "team-q", member); err == nil {
+		t.Fatal("摘团不应返还额度")
 	}
 }

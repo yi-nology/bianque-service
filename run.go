@@ -780,6 +780,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链模板+评测集团队作用域（批次一百一十六，拍板「按资产」）。
 	chainsSvc.SetTeams(teamsSvc)
 	evalsSvc.SetTeams(teamsSvc)
+	// 团队每日挂团配额（批次一百二十；0=不限）。
+	sessions.SetTeamSessionQuota(cfg.Teams.DailySessionQuota)
 	// OIDC groups→team 同步配置（批次一百一十七；缺省关，conf 显式开才生效）。
 	teamsSvc.SyncConfigure(
 		cfg.Auth.Oidc.TeamSync.Enabled != nil && *cfg.Auth.Oidc.TeamSync.Enabled,

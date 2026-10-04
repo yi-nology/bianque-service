@@ -112,3 +112,9 @@ func MemberRole(ctx context.Context, db *gorm.DB, teamSlug, username string) (st
 	}
 	return row.Role, nil
 }
+
+// UpdateTeamCreatedBy 改建团者锚点（批次一百一十九所有权转让：IsOwner 兜底随迁）。
+func UpdateTeamCreatedBy(ctx context.Context, db *gorm.DB, teamSlug, newOwner string) error {
+	return db.WithContext(ctx).Model(&model.Team{}).Where(&model.Team{Slug: teamSlug}).
+		Update("created_by", newOwner).Error
+}

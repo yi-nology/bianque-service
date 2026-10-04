@@ -4,49 +4,37 @@
 // team 侧引用键=slug。
 import { App as AntApp, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { errMsg } from '../../api/client';
-import { addTeamMember, createTeam, deleteTeam, getTeam, listTeams, myTeams, removeTeamMember, updateTeam } from '../../api/teams';
+import { addTeamMember, createTeam, deleteTeam, getTeam, listTeams, myTeams, removeTeamMember, transferOwnership, updateTeam } from '../../api/teams';
 import type { TeamView } from '../../api/teams';
+import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
 import { useAuthStore } from '../../store/authStore';
 
 export function TeamsView() {
   const { message } = AntApp.useApp();
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
-  const [items, setItems] = useState<TeamView[]>([]);
-  const [loading, setLoading] = useState(false);
+  // 装载走 useListResource 单源（apiFn 闭包角色分支；hook 经 ref 恒取最新闭包，
+  // 登录态/角色变化后的 refetch 自动换道）。2026-10-04 收敛。
+  const { rows: items, loading, refetch: load } = useListResource<TeamView>(
+    async () => {
+      if (isAdmin) return (await listTeams()).items ?? [];
+      // 本队视图：myTeams slugs → getTeam 逐个取详情（成员/团队长平铺）。
+      const mine = await myTeams();
+      const rows = await Promise.all((mine.slugs ?? []).map((slug) => getTeam(slug).catch(() => null)));
+      return rows.filter((r): r is TeamView => r != null);
+    },
+    '团队列表加载失败',
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<TeamView | null>(null);
   const [renameForm] = Form.useForm<{ name: string }>();
   const [createForm] = Form.useForm<{ slug: string; name: string }>();
   const [memberTarget, setMemberTarget] = useState<TeamView | null>(null);
   const [memberForm] = Form.useForm<{ username: string }>();
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      if (isAdmin) {
-        const res = await listTeams();
-        setItems(res.items ?? []);
-      } else {
-        // 本队视图：myTeams slugs → getTeam 逐个取详情（成员/团队长平铺）。
-        const mine = await myTeams();
-        const rows = await Promise.all(
-          (mine.slugs ?? []).map((slug) => getTeam(slug).catch(() => null)),
-        );
-        setItems(rows.filter((r): r is TeamView => r != null));
-      }
-    } catch (e) {
-      message.error(errMsg(e, '团队列表加载失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, [message, isAdmin]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [transferTarget, setTransferTarget] = useState<TeamView | null>(null);
+  const [transferForm] = Form.useForm<{ username: string }>();
 
   const onCreate = async () => {
     const v = await createForm.validateFields();
@@ -102,6 +90,19 @@ export function TeamsView() {
     }
   };
 
+  const submitTransfer = async () => {
+    if (!transferTarget) return;
+    const v = await transferForm.validateFields();
+    try {
+      await transferOwnership(transferTarget.slug, v.username.trim());
+      message.success(`所有权已转让给 ${v.username.trim()}`);
+      setTransferTarget(null);
+      await load();
+    } catch (e) {
+      message.error(errMsg(e, '转让失败'));
+    }
+  };
+
   const del = async (team: TeamView) => {
     try {
       await deleteTeam(team.slug);
@@ -152,6 +153,14 @@ export function TeamsView() {
           >
             改名
           </Button>
+          <Tooltip title="所有权转让：新主人须既有成员；原团队长降为成员">
+            <Button size="small" onClick={() => {
+              setTransferTarget(row);
+              transferForm.resetFields();
+            }}>
+              转让
+            </Button>
+          </Tooltip>
           <Popconfirm
             title="删除团队？"
             description="有成员或在用资源会被拒绝"
@@ -208,6 +217,19 @@ export function TeamsView() {
           </Form.Item>
           <Form.Item name="name">
             <Input placeholder="名称（空=slug）" />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title={`转让所有权（${transferTarget?.slug ?? ''}）`}
+        open={transferTarget != null}
+        onOk={() => void submitTransfer()}
+        onCancel={() => setTransferTarget(null)}
+        destroyOnClose
+      >
+        <Form form={transferForm} layout="vertical">
+          <Form.Item name="username" rules={[{ required: true, message: '请输入新主人账号' }]} extra="新主人须为既有成员；原团队长降为成员（可见性连续）">
+            <Input placeholder="新主人账号名" />
           </Form.Item>
         </Form>
       </Modal>

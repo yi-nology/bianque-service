@@ -48,6 +48,10 @@ llm:
 alert:
   webhook_token: "a94-alert-token"
 
+# 团队每日挂团配额（批次一百二十 e2e：A94f 验第 3 挂 429；admin 不限）
+teams:
+  daily_session_quota: 2
+
 approval:
   timeout: 30m
 

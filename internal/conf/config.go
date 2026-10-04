@@ -452,6 +452,13 @@ type Config struct {
 		AnonForceFast *bool `yaml:"anon_force_fast"`
 	} `yaml:"auth"`
 
+	// Teams 团队域配额（批次一百二十）：DailySessionQuota=每团队每日可挂团会话数上限
+	//（0=不限；只闸人工挂团路径 SetSessionTeam——IM/工单/自动化机器 stamp 不受闸，
+	// 防静默丢单；当日=本地时区零点起算）。多团队共享部署的资源公平性杠杆。
+	Teams struct {
+		DailySessionQuota int `yaml:"daily_session_quota"`
+	} `yaml:"teams"`
+
 	// AccessLog HTTP 访问行为日志面（spec §3/§6）：中间件落库 + admin 查询 + 保留期清扫。
 	AccessLog struct {
 		Enable        *bool `yaml:"enable"`         // 三态，nil=缺省开

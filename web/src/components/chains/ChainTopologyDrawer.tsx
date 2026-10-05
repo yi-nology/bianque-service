@@ -2,8 +2,7 @@
 // 状态源 = sessionStore 事件账本（调用方须先 selectSession 让 SSE/回放流入）。
 // 二轮（对标 ZCode）：迷你轨道灯（节点扁平序点列，点击定位画布节点）+ 节点点击详情
 //（状态迁移时间线/耗时/approval_id 复制/agent 节点唯一定位时的本步结果摘要）。
-import { App as AntApp, Button, Drawer, Empty, Space, Tag, Tooltip, Typography } from 'antd';
-import { CopyOutlined } from '@ant-design/icons';
+import { App as AntApp, Drawer, Empty, Space, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { listChains, getChainDef } from '../../api/chains';
 import { errMsg } from '../../api/client';
@@ -11,7 +10,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { parseChainSpec } from '../../utils/chainGraph';
 import type { ChainSpecVM } from '../../utils/chainGraph';
 import { chainRunStates, flattenChainPaths } from '../../utils/chainRuntime';
-import { copyText } from '../../utils/clipboard';
+import { CopyButton } from '../shared/CopyButton';
 import { durationText, fmtClock } from '../../utils/datetime';
 import { ChainCanvas, RUN_STATE_VISUAL } from './ChainCanvas';
 import { PlanReportView } from '../timeline/PlanReportView';
@@ -47,7 +46,6 @@ function nodeEventsOf(events: { type: string; occurred_at: string; payload?: Rec
 function NodeDetail({ spec, path, slug, sessionId }: { spec: ChainSpecVM; path: string; slug: string; sessionId: string }) {
   const events = useSessionStore((s) => s.events);
   const steps = useSessionStore((s) => s.steps);
-  const { message } = AntApp.useApp();
   const flat = useMemo(() => flattenChainPaths(spec), [spec]);
   const node = flat.find((n) => n.path === path);
   const evs = useMemo(() => nodeEventsOf(events, path), [events, path]);
@@ -105,15 +103,9 @@ function NodeDetail({ spec, path, slug, sessionId }: { spec: ChainSpecVM; path: 
       )}
       {approvalID && (
         <div style={{ marginTop: 6 }}>
-          <Tooltip title="复制审批单号，到「审批」页粘贴检索">
-            <Button
-              size="small"
-              icon={<CopyOutlined />}
-              onClick={() => void copyText(approvalID).then(() => message.success('审批单号已复制'))}
-            >
-              审批单 {approvalID}
-            </Button>
-          </Tooltip>
+          <CopyButton text={approvalID} tip="复制审批单号，到「审批」页粘贴检索">
+            审批单 {approvalID}
+          </CopyButton>
         </div>
       )}
       {step?.report && (

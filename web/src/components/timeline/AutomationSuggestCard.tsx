@@ -5,26 +5,21 @@ import { ClockCircleOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
 import { entryPlain } from '../../utils/vocab';
 
 const DISMISS_KEY = 'bianque_auto_suggest_dismissed';
 
 function dismissedSessions(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(DISMISS_KEY) ?? '[]') as string[]);
-  } catch {
-    return new Set();
-  }
+  const arr = lsGetJSON(DISMISS_KEY);
+  if (!Array.isArray(arr)) return new Set();
+  return new Set(arr.filter((x): x is string => typeof x === 'string'));
 }
 
 export function dismissSuggestion(sessionId: string) {
   const set = dismissedSessions();
   set.add(sessionId);
-  try {
-    localStorage.setItem(DISMISS_KEY, JSON.stringify([...set]));
-  } catch {
-    // 隐私模式等写失败：本次会话内仍生效（内存态），不打断「忽略」点击
-  }
+  lsSetJSON(DISMISS_KEY, [...set]);
 }
 
 export function AutomationSuggestCard({

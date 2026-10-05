@@ -10,14 +10,14 @@
 // 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
 // 段折叠默认收起（技术噪声墙不顶在主流里）。
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
-import { CopyOutlined, PrinterOutlined } from '@ant-design/icons';
+import { PrinterOutlined } from '@ant-design/icons';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { registerArtifact } from '../../api/artifacts';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
-import { copyText } from '../../utils/clipboard';
+import { CopyButton } from '../shared/CopyButton';
 import { sanitizeReportMd, splitEvidenceSection } from '../../utils/reportSanitize';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
 import { ChartBlock } from '../charts/ChartBlock';
@@ -102,15 +102,9 @@ export function ReportCard({
           <Button size="small" icon={<PrinterOutlined />} onClick={() => window.print()}>
             打印/PDF
           </Button>
-          <Button
-            size="small"
-            icon={<CopyOutlined />}
-            onClick={() => {
-              void copyText(clean).then(() => message.success('报告 Markdown 已复制'));
-            }}
-          >
+          <CopyButton text={clean} tip="复制报告 Markdown">
             复制
-          </Button>
+          </CopyButton>
         </Space>
       }
     >

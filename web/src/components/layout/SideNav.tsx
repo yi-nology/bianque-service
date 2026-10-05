@@ -22,6 +22,7 @@ import type { AssetView } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useThemeStore } from '../../store/themeStore';
+import { lsGetString, lsSetString } from '../../utils/localStorage';
 import { BianqueMark } from '../shared/BianqueMark';
 import { SessionHistory } from './SessionList';
 import { NAV_ICONS } from './navIcons';
@@ -45,12 +46,9 @@ function clampSiderWidth(w: number): number {
 }
 
 function loadSiderWidth(): number {
-  try {
-    const v = Number(localStorage.getItem(WIDTH_KEY));
-    if (Number.isFinite(v) && v >= WIDTH_MIN) return clampSiderWidth(v);
-  } catch {
-    /* 隐私模式等存储不可用时用默认宽 */
-  }
+  // Number(null)=0 < WIDTH_MIN 自然落到默认宽（存储缺失/不可用同路）。
+  const v = Number(lsGetString(WIDTH_KEY));
+  if (Number.isFinite(v) && v >= WIDTH_MIN) return clampSiderWidth(v);
   return WIDTH_DEFAULT;
 }
 
@@ -61,20 +59,10 @@ export function SideNav(props: {
   onRefreshSessions: () => void;
 }) {
   const { view, onNavigate, onCreate, onRefreshSessions } = props;
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(COLLAPSE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [collapsed, setCollapsed] = useState(() => lsGetString(COLLAPSE_KEY) === '1');
   const toggleCollapsed = () =>
     setCollapsed((c) => {
-      try {
-        localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1');
-      } catch {
-        /* 隐私模式等存储不可用时静默降级为会话内状态 */
-      }
+      lsSetString(COLLAPSE_KEY, c ? '0' : '1');
       return !c;
     });
   // 拖宽状态：拖拽中 rAF 直写 DOM 宽度（不触发 React 渲染，ZCode 同款「松手才提交」），
@@ -83,11 +71,7 @@ export function SideNav(props: {
   const resizeHandleRef = useRef<HTMLDivElement | null>(null);
   const resetWidth = () => {
     setWidth(clampSiderWidth(WIDTH_DEFAULT));
-    try {
-      localStorage.setItem(WIDTH_KEY, String(clampSiderWidth(WIDTH_DEFAULT)));
-    } catch {
-      /* 同上静默 */
-    }
+    lsSetString(WIDTH_KEY, String(clampSiderWidth(WIDTH_DEFAULT)));
   };
   const onResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (collapsed) return;
@@ -118,11 +102,7 @@ export function SideNav(props: {
       document.body.classList.remove('sider-resizing');
       sider.style.width = ''; // 交还 React 受控样式（setWidth 与之同值，不闪跳）
       setWidth(nextW);
-      try {
-        localStorage.setItem(WIDTH_KEY, String(nextW));
-      } catch {
-        /* 同上静默 */
-      }
+      lsSetString(WIDTH_KEY, String(nextW));
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);

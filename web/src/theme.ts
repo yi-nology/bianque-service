@@ -47,15 +47,25 @@ export interface StepTone {
   preset: 'green' | 'red' | 'gray' | 'gold' | 'blue';
 }
 
+// ── 语义状态色单源：非状态机场景（同环比徽标/严重度分级/复制成功反馈）的十六进制
+// 唯一定义点——此前同款 hex 字面量散布 22 个文件。状态机颜色仍走 stepTone()。
+export const TONE = {
+  success: '#52c41a',
+  danger: '#ff4d4f',
+  warning: '#d48806',
+  info: '#1677ff',
+  accent: '#5b8ff6',
+} as const;
+
 const STEP_TONES: Record<string, StepTone> = {
-  succeeded: { color: '#52c41a', border: '#389e0d', preset: 'green' },
-  approved: { color: '#52c41a', border: '#389e0d', preset: 'green' },
-  failed: { color: '#ff4d4f', border: '#a61d24', preset: 'red' },
-  rejected: { color: '#ff4d4f', border: '#a61d24', preset: 'red' },
+  succeeded: { color: TONE.success, border: '#389e0d', preset: 'green' },
+  approved: { color: TONE.success, border: '#389e0d', preset: 'green' },
+  failed: { color: TONE.danger, border: '#a61d24', preset: 'red' },
+  rejected: { color: TONE.danger, border: '#a61d24', preset: 'red' },
   expired: { color: '#8c8c8c', border: '#8c8c8c', preset: 'gray' },
   cancelled: { color: '#8c8c8c', border: '#595959', preset: 'gray' },
-  waiting_approval: { color: '#d48806', border: '#d48806', preset: 'gold' },
-  interrupted: { color: '#faad14', border: '#d48806', preset: 'gold' },
+  waiting_approval: { color: TONE.warning, border: TONE.warning, preset: 'gold' },
+  interrupted: { color: '#faad14', border: TONE.warning, preset: 'gold' },
 };
 
 const STEP_TONE_DEFAULT: StepTone = { color: '#5b8ff6', border: '#5b8ff6', preset: 'blue' };

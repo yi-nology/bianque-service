@@ -1,5 +1,6 @@
 // fetch 统一封装：信封解包、ApiError、401 全局回调、超时、强制 JSON POST。
 import type { Envelope } from '../types/api';
+import { lsGetString, lsRemove, lsSetString } from '../utils/localStorage';
 
 const BASE = '/api/v1';
 const TIMEOUT_MS = 10_000;
@@ -32,26 +33,26 @@ export function notifyUnauthorized(): void {
 }
 
 export function token(): string {
-  return localStorage.getItem('bianque_token') ?? '';
+  return lsGetString('bianque_token') ?? '';
 }
 
 export function setToken(v: string): void {
   const t = v.trim();
-  if (t) localStorage.setItem('bianque_token', t);
-  else localStorage.removeItem('bianque_token');
+  if (t) lsSetString('bianque_token', t);
+  else lsRemove('bianque_token');
 }
 
 // clientId 匿名身份锚点（spec 2026-09-21-identity-isolation-accesslog）：首次访问
 // 生成 UUID 持久化，之后每请求经 X-Client-ID 头上送——匿名会话归属与每日配额都锚在它。
 // crypto.randomUUID 缺省兜底（麒麟等老内核）：时间戳+随机段拼接。
 export function clientId(): string {
-  let id = localStorage.getItem('bianque_client_id') ?? '';
+  let id = lsGetString('bianque_client_id') ?? '';
   if (!id) {
     id =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-    localStorage.setItem('bianque_client_id', id);
+    lsSetString('bianque_client_id', id);
   }
   return id;
 }

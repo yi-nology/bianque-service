@@ -23,6 +23,7 @@ import type { AssetView } from '../../store/assetNavStore';
 import { useCreateSessionStore } from '../../store/createSessionStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { SessionSummary } from '../../types/api';
+import { lsGetJSON, lsRemove, lsSetJSON } from '../../utils/localStorage';
 
 const HISTORY_KEY = 'bianque:cmdk-history';
 const HISTORY_MAX = 12;
@@ -75,22 +76,14 @@ function HighlightText({ text, query }: { text: string; query: string }) {
 }
 
 function readHistory(): string[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    const arr = raw ? (JSON.parse(raw) as string[]) : [];
-    return Array.isArray(arr) ? arr.slice(0, HISTORY_MAX) : [];
-  } catch {
-    return [];
-  }
+  const arr = lsGetJSON(HISTORY_KEY);
+  if (!Array.isArray(arr)) return [];
+  return arr.filter((x): x is string => typeof x === 'string').slice(0, HISTORY_MAX);
 }
 
 function pushHistory(text: string): string[] {
   const next = [text, ...readHistory().filter((t) => t !== text)].slice(0, HISTORY_MAX);
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    /* 存储满/禁用：历史丢了不碍事 */
-  }
+  lsSetJSON(HISTORY_KEY, next);
   return next;
 }
 
@@ -325,7 +318,7 @@ export function CommandPalette() {
           <Typography.Link
             style={{ fontSize: 11 }}
             onClick={() => {
-              localStorage.removeItem(HISTORY_KEY);
+              lsRemove(HISTORY_KEY);
               setHistory([]);
             }}
           >

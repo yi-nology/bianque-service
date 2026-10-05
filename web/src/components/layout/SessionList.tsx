@@ -25,6 +25,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import type { SessionSummary } from '../../types/api';
 import { formatTokens } from '../../utils/usage';
+import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
 import { SessionStatusTag } from '../shared/StatusTag';
 
 type GroupKey = '待审批' | '今天' | '昨天' | '7 天内' | '更早';
@@ -37,22 +38,13 @@ const DAY_MS = 86_400_000;
 const COLLAPSED_KEY = 'bq.console.historyGroupsCollapsed';
 
 function loadCollapsedGroups(): Set<GroupKey> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_KEY);
-    const arr: unknown = raw ? JSON.parse(raw) : null;
-    if (!Array.isArray(arr)) return new Set();
-    return new Set(arr.filter((x): x is GroupKey => GROUP_ORDER.includes(x as GroupKey)));
-  } catch {
-    return new Set();
-  }
+  const arr = lsGetJSON(COLLAPSED_KEY);
+  if (!Array.isArray(arr)) return new Set();
+  return new Set(arr.filter((x): x is GroupKey => GROUP_ORDER.includes(x as GroupKey)));
 }
 
 function saveCollapsedGroups(s: Set<GroupKey>): void {
-  try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...s]));
-  } catch {
-    /* 隐私模式等存储不可用时静默降级为会话内状态 */
-  }
+  lsSetJSON(COLLAPSED_KEY, [...s]);
 }
 
 // 本地时区「当天零点」基准：按日历日划分而非 24h 滚动窗口（昨天=上一个日历日）。

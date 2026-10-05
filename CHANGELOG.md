@@ -3,6 +3,53 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十三 · 前端高内聚低耦合治理（web 控制台结构债清偿）
+
+### Changed
+- **横向单源收编**（消重复=消耦合，全部带单测或既有测试罩住）：
+  - `utils/localStorage.ts`：隐私模式/配额满安全包装单源（lsGetString/lsSetString/
+    lsRemove/lsGetJSON/lsSetJSON），收编 9 文件 21 处裸调与三套内联 try-catch
+    （OverviewView/api client/authStore/themeStore/SideNav/CommandPalette/SessionList/
+    AutomationSuggestCard/brain.ts）。
+  - `utils/coerce.ts`：弱类型 JSON 宽容解析单源（str 严格版/strCoerce 强转版/num/
+    asRecord/prettyMultiline）——timeline 与 chainGraph 的 str 语义本不同，双名保留
+    不悄悄统一行为。
+  - `hooks/useTeamInfos.ts`：团队候选按角色分源（admin=listTeams/成员=myTeams）单源
+    hook + toTeamOptions 标准形态，消 ChainDagEditor/WebhooksView/TicketsView/
+    AutomationFormDrawer/ImView 六处逐字拷贝。
+  - `shared/CopyButton.tsx`（复制→已复制图标两态 2s 回落）与 `shared/DeltaBadge.tsx`
+    （同环比徽标）提升共享原语；`theme.ts` 新增 `TONE` 语义状态色单源（22 文件裸
+    hex 的唯一定义点）。
+- **巨型文件拆分**（barrel/同文件夹子组件，DOM 零变化、既有测试文件零改动）：
+  - `types/api.ts`（831 行 94 接口）→ `types/api/` 15 域文件 + index barrel——任何
+    域改动不再挤同一冲突热点文件。
+  - `utils/timeline.ts`（862）→ mappers/assemble/postprocess/rounds 四件 + barrel；
+    `utils/chainGraph.ts`（764）→ types/spec/treeOps/layout 四件 + barrel（强转 str
+    经 `strCoerce as str` 别名保几十个调用点零改动）。
+  - `OverviewView` 625→338（8 个卡/常量子组件）；`SettingsView` 893→186（5 pane +
+    useSettingsTab hook，治理/通知共享 govForm 留壳防互清）；`ChainDagEditor` 920→587
+    （editor/ 面板+常量+纯工具，编辑器状态机留主文件）；`WebhooksView` 629→331
+    （源编辑/触发记录双 Drawer + webhookHelpers）。
+- **YAGNI 边界（明确不做）**：sessionStore 数据层不强拆（状态机与取数高内聚，强拆
+  伤内聚）；列表页骨架不统一 ResourceTable（e2e 647 断言面风险>收益）；i18n 不做
+  （批一百四十四已定）。
+
+## [Phase④] - 2026-10-06 · 批次一百六十一 · 意图识别 ZCode 式自主化
+
+### Added
+- **自主压缩交互**：机器身份会话（告警/自动化/IM/webhook/工单）首轮分诊不再反问——
+  消歧反问自动取首选分支直派（全候选留痕决策树），标准化反问跳过（模糊维度随链
+  全量排查）。此前凌晨告警自建的会话会停在「您指的是 A 还是 B」无人应答。
+  人类接入后的追问轮零漂移，照常可被反问。
+- **记忆先读路由提示面**（`intent.memory_hint.enabled`，缺省关+开启启动 WARN）：
+  机器首轮七层路由全部未命中（落概念自答）时，沿用同主机近期成功会话的专家绑定
+  作为经验路由——主机维度的「上次这类问题谁处理的」。命中必过插拔闸，失败静默旁路。
+
+### Changed
+- `intent_routed` 事件新增 `autonomy` 标记（`clarify_auto`/`term_skipped`/
+  `memory_hint`）：反问被压缩、经验路由接管在决策树与会话台账可辨，事后可审。
+
+
 ## [Phase④] - 2026-10-06 · 批次一百六十二 · 攻击面收敛二轮
 
 ### Added

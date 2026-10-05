@@ -14,10 +14,10 @@ import {
 import type { ImBindingItem, ImChannelStatus, ImChannelSaveInput } from '../../api/im';
 import type { CredentialView } from '../../types/api';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
-import { ImChannelFormModal, type TeamOption } from './ImChannelFormModal';
+import { ImChannelFormModal } from './ImChannelFormModal';
 import { fmtDateTime } from '../../utils/datetime';
-import { listTeams, myTeams } from '../../api/teams';
 import { useAuthStore } from '../../store/authStore';
+import { useTeamInfos } from '../../hooks/useTeamInfos';
 import { useAsyncResource } from '../../hooks/useListResource';
 
 const KIND_LABEL: Record<string, string> = {
@@ -74,7 +74,9 @@ export function ImView() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ImChannelStatus | undefined>(undefined);
   const [credOptions, setCredOptions] = useState<CredentialView[]>([]);
-  const [teamOptions, setTeamOptions] = useState<TeamOption[]>([]);
+  // 团队候选按角色分源走 useTeamInfos 单源 hook（TeamInfo={slug,name} 与
+  // ImChannelFormModal 的 TeamOption 同构，标签格式在该组件内映射，原样不动）。
+  const teamInfos = useTeamInfos(true);
   const [submitting, setSubmitting] = useState(false);
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
   // 注入后延迟刷新的定时器（卸载即清，防已卸载组件 setState/迟到 toast——评审 P2）。
@@ -82,8 +84,7 @@ export function ImView() {
   useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
   const hasLoopback = channels.some((c) => c.kind === 'loopback');
 
-  // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。团队候选随角色分源：
-  // admin=全量名册（可建全局）；成员=本队（必挂）。
+  // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。
   const openForm = async (ch?: ImChannelStatus) => {
     setEditing(ch);
     setFormOpen(true);
@@ -94,17 +95,6 @@ export function ImView() {
       ));
     } catch {
       setCredOptions([]); // 凭证面不可达：下拉空态引导文案兜底
-    }
-    try {
-      if (isAdmin) {
-        const res = await listTeams();
-        setTeamOptions((res.items ?? []).map((t) => ({ slug: t.slug, name: t.name })));
-      } else {
-        const mine = await myTeams();
-        setTeamOptions((mine.slugs ?? []).map((slug) => ({ slug, name: '' })));
-      }
-    } catch {
-      setTeamOptions([]);
     }
   };
 
@@ -425,7 +415,7 @@ export function ImView() {
         open={formOpen}
         initial={editing}
         credOptions={credOptions}
-        teamOptions={teamOptions}
+        teamOptions={teamInfos}
         isAdmin={isAdmin}
         submitting={submitting}
         onOk={(v) => void submitForm(v)}

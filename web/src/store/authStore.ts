@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import * as authApi from '../api/auth';
 import { clientId, setToken } from '../api/client';
+import { lsRemove, lsSetString } from '../utils/localStorage';
 
 export type Role = 'admin' | 'user' | 'anonymous';
 
@@ -26,12 +27,8 @@ interface AuthState {
 
 function applyResult(r: authApi.LoginResult) {
   setToken(r.token);
-  try {
-    localStorage.setItem('bianque_role', r.role);
-    localStorage.setItem('bianque_username', r.username);
-  } catch {
-    // 隐私模式等：内存态兜底
-  }
+  lsSetString('bianque_role', r.role);
+  lsSetString('bianque_username', r.username);
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -88,12 +85,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: () => {
     setToken('');
-    try {
-      localStorage.removeItem('bianque_role');
-      localStorage.removeItem('bianque_username');
-    } catch {
-      // 忽略
-    }
+    lsRemove('bianque_role');
+    lsRemove('bianque_username');
     set({ identity: 'anon', role: 'anonymous', defaultPassword: false });
     void get().refresh();
   },

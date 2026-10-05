@@ -12,8 +12,8 @@ import {
   type TicketSource,
 } from '../../api/tickets';
 import { listCredentials } from '../../api/credentials';
-import { listTeams, myTeams } from '../../api/teams';
 import { useAuthStore } from '../../store/authStore';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import { fmtDateTime } from '../../utils/datetime';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 
@@ -39,10 +39,11 @@ export function TicketsView() {
   const [items, setItems] = useState<TicketSource[]>([]);
   const [loading, setLoading] = useState(false);
   const [credOptions, setCredOptions] = useState<{ label: string; value: string }[]>([]);
-  const [teamOptions, setTeamOptions] = useState<{ label: string; value: string }[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<TicketSource | null>(null);
   const [form] = Form.useForm<SourceForm>();
+  // 团队候选按角色分源走 useTeamInfos 单源 hook（表单 Modal 开着才拉）。
+  const teamOptions = toTeamOptions(useTeamInfos(formOpen));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,15 +77,6 @@ export function TicketsView() {
     void listCredentials()
       .then((r) => setCredOptions((r.credentials ?? []).filter((c) => c.type === 'jira' && c.enabled).map((c) => ({ label: c.name, value: c.name }))))
       .catch(() => setCredOptions([]));
-    if (isAdmin) {
-      void listTeams()
-        .then((r) => setTeamOptions((r.items ?? []).map((t) => ({ label: t.name ? `${t.name}（${t.slug}）` : t.slug, value: t.slug }))))
-        .catch(() => setTeamOptions([]));
-    } else {
-      void myTeams()
-        .then((r) => setTeamOptions((r.slugs ?? []).map((slug) => ({ label: slug, value: slug }))))
-        .catch(() => setTeamOptions([]));
-    }
   };
 
   const submit = async () => {

@@ -5,6 +5,7 @@
 // 布局常量固定，禁缩放平移（滚轮抢页面滚动）。事件类型→脑区映射见 REGION_DEFS，
 // 调度通路→连线见 PATHWAYS（宽度=流量）；基线对比=本机同类会话分布的本地样本。
 import type { WireEvent } from '../types/domain';
+import { lsGetJSON, lsSetJSON } from './localStorage';
 
 export interface BrainRegion {
   key: string;
@@ -243,15 +244,9 @@ export function regionDistribution(events: WireEvent[]): number[] {
 }
 
 export function loadBaselines(): Record<string, BaselineSample[]> {
-  try {
-    const raw = localStorage.getItem(BASELINE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, BaselineSample[]>;
-    if (typeof parsed !== 'object' || parsed === null) return {};
-    return parsed;
-  } catch {
-    return {};
-  }
+  const parsed = lsGetJSON(BASELINE_KEY);
+  if (typeof parsed !== 'object' || parsed === null) return {};
+  return parsed as Record<string, BaselineSample[]>;
 }
 
 // recordSample 按会话 id upsert（同会话反复打开抽屉不重复累积），超容量丢最旧；
@@ -266,11 +261,7 @@ export function recordSample(
   bucket.push({ sid, dist });
   const trimmed = bucket.slice(-BASELINE_CAP);
   all[label] = trimmed;
-  try {
-    localStorage.setItem(BASELINE_KEY, JSON.stringify(all));
-  } catch {
-    // 隐私模式/配额满：基线静默降级为不可用，不影响观测本体
-  }
+  lsSetJSON(BASELINE_KEY, all);
   if (trimmed.length < BASELINE_MIN) return { samples: trimmed.length, mean: null };
   const mean = REGION_DEFS.map((_, i) => trimmed.reduce((s, x) => s + (x.dist[i] ?? 0), 0) / trimmed.length);
   return { samples: trimmed.length, mean };

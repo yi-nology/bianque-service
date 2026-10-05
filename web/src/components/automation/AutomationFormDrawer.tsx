@@ -7,12 +7,12 @@ import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listCredentials } from '../../api/credentials';
 import { listChains } from '../../api/chains';
-import { listTeams, myTeams } from '../../api/teams';
 import { useAuthStore } from '../../store/authStore';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import type { AutomationView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useExpertOptions } from '../../hooks/useExpertNames';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 
 const { TextArea } = Input;
 
@@ -74,8 +74,9 @@ export function AutomationFormDrawer({
   // 链 slug 走 expert_slug 字段（服务端 ValidateExpertSlug 对链 slug 有白名单例外）。
   const [chainOptions, setChainOptions] = useState<{ label: string; value: string }[]>([]);
   // 团队作用域（批次一百零六）：admin 可留空=全局；成员须挂本队（产出会话落团）。
+  // 团队候选按角色分源走 useTeamInfos 单源 hook（抽屉开着才拉）。
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
-  const [teamOptions, setTeamOptions] = useState<{ label: string; value: string }[]>([]);
+  const teamOptions = toTeamOptions(useTeamInfos(open));
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
 
@@ -127,16 +128,6 @@ export function AutomationFormDrawer({
         ),
       )
       .catch(() => setChainOptions([]));
-    // 团队候选按角色分源：admin=全量名册（可建全局）；成员=本队（必挂）
-    if (isAdmin) {
-      void listTeams()
-        .then((r) => setTeamOptions((r.items ?? []).map((t) => ({ label: t.name ? `${t.name}（${t.slug}）` : t.slug, value: t.slug }))))
-        .catch(() => setTeamOptions([]));
-    } else {
-      void myTeams()
-        .then((r) => setTeamOptions((r.slugs ?? []).map((slug) => ({ label: slug, value: slug }))))
-        .catch(() => setTeamOptions([]));
-    }
   }, [open, editing, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (v: FormValues) => {

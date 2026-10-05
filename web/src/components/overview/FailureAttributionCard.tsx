@@ -1,0 +1,34 @@
+// 总览失败归因卡（洞察面）：关键词启发式分桶计数，整卡点击跳会话列表。
+import { Card, Col, Typography } from 'antd';
+import type { OverviewFailuresView } from '../../types/api';
+import { FAILURE_LABELS } from './overviewConstants';
+
+// 失败归因卡：total=0 显空态；否则分桶计数横排（标签走中文映射，未识别 key 原样显形）。
+export function FailureAttributionCard(props: { failures: OverviewFailuresView; onOpenSessions: () => void }) {
+  const { failures, onOpenSessions } = props;
+  return (
+    <Col xs={24} md={8}>
+      <Card size="small" title="失败归因" hoverable onClick={onOpenSessions}>
+        {failures.total === 0 ? (
+          <Typography.Text type="secondary">窗口内无失败会话</Typography.Text>
+        ) : (
+          <>
+            <Typography.Text style={{ fontSize: 13 }}>
+              {failures.total} 次失败
+              <Typography.Text type="secondary" style={{ fontSize: 11, marginInlineStart: 8 }}>
+                关键词启发式分桶，点击看会话明细
+              </Typography.Text>
+            </Typography.Text>
+            <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+              {failures.buckets.map((b) => (
+                <Typography.Text key={b.key} style={{ fontSize: 12 }}>
+                  {FAILURE_LABELS[b.key] ?? b.key} <b>{b.n}</b>
+                </Typography.Text>
+              ))}
+            </div>
+          </>
+        )}
+      </Card>
+    </Col>
+  );
+}

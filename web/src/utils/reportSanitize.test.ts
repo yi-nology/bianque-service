@@ -59,6 +59,16 @@ describe('sanitizeReportMd', () => {
     expect(out).not.toContain('诊断目标: y');
     expect(out).toContain('**结论**：正常。');
   });
+
+  it('膨胀标题降级为粗体段落（整段结论塞进标题行，批次一百五十九）', () => {
+    const longTail = 'CPU 处于低水位。'.repeat(10); // ~90 rune
+    const md = `## workflow/system-patrol\n\n## 结论：[ask-ops-qa] ${longTail}\n\n**小结**：正常。`;
+    const out = sanitizeReportMd(md);
+    expect(out).not.toMatch(/^## 结论/m); // 巨型标题不再以 heading 渲染
+    expect(out).toContain(`**结论：[ask-ops-qa] ${longTail}**`);
+    expect(out).toContain('## workflow/system-patrol'); // 正常短标题保留
+    expect(out).toContain('**小结**：正常。');
+  });
 });
 
 describe('splitEvidenceSection', () => {

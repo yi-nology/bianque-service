@@ -233,9 +233,15 @@ export const useSessionStore = create<SessionState>((set, get) => {
     // 终态追问发出后的等待态：立即重拉详情让状态翻 created/running（诊断等待屏接管
     // 后续动画），本轮 session_created 到达时清除。仅终态注入路径使用——运行中排队
     // 路径由气泡「排队中」标签承担反馈。
+    // 60s 兜底解除（批次一百五十九）：SSE 断连时 session_created 经 REST 详情重拉
+    // 合并不走 applyEvent，指示器曾永久卡死（本地 vite 实弹 observed；生产 SSE 抖动
+    // 同型）——正常路径秒清在前，兜底只兜死路；迟到事件到达后集合幂等无副作用。
     beginAwaitReply: () => {
       set({ awaitingReply: true });
       refetchDetail();
+      setTimeout(() => {
+        if (get().awaitingReply) set({ awaitingReply: false });
+      }, 60_000);
     },
 
     setConnected: (connected) => set({ connected }),

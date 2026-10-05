@@ -1,7 +1,7 @@
 // 流式增量桶（真流式）测试：分片按 seq 追加、乱序/重复帧防御、不入 events 数组、
 // 权威整段快照吸收桶、切会话复位；buildThoughtStream 合成活卡（权威到达后让位）。
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { useSessionStore, deltaKey } from './sessionStore';
 import { buildThoughtStream } from '../utils/thoughtStream';
@@ -170,5 +170,30 @@ describe('LiveOutputStream', () => {
   it('空桶不渲染', () => {
     const { container } = render(<LiveOutputStream />);
     expect(container.querySelector('[data-testid="live-output"]')).toBeNull();
+  });
+});
+
+// awaitingReply 60s 兜底解除（批次一百五十九）：SSE 断连时 session_created 走不到
+// applyEvent，指示器曾永久卡死——兜底定时只兜死路，正常路径秒清不受影响。
+describe('beginAwaitReply 兜底解除', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('60s 后自动解除；期间 session_created 先到则提前清（幂等）', async () => {
+    const { useSessionStore: useS } = await import('./sessionStore');
+    useS.getState().beginAwaitReply();
+    expect(useS.getState().awaitingReply).toBe(true);
+    // 正常路径：session_created 到达即清（applyEvent 直清，非定时器）
+    useS.setState({ awaitingReply: false });
+    vi.advanceTimersByTime(60_000);
+    expect(useS.getState().awaitingReply).toBe(false);
+
+    // 死路兜底：置位后无事件到达，60s 定时解除
+    useS.getState().beginAwaitReply();
+    expect(useS.getState().awaitingReply).toBe(true);
+    vi.advanceTimersByTime(59_999);
+    expect(useS.getState().awaitingReply).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(useS.getState().awaitingReply).toBe(false);
   });
 });

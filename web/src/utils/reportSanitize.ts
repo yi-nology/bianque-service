@@ -24,6 +24,30 @@ function isScaffoldPara(p: string): boolean {
   return SCAFFOLD_MARKERS.some((m) => t.startsWith(m));
 }
 
+// 多专家结论分段：聚合器以 `；` 拼接各专家结论（aggregate.go），`;[slug]` 边界转
+// markdown 列表行——数千字单段墙变按专家分条。前瞻限定英文 slug 方括号，中文分号
+// 后接普通文本不受影响。
+const EXPERT_BOUNDARY_RE = /；(?=\[[a-z][a-z0-9_-]*\])/g;
+
+// ATX 标题行：`#{1,6} text`。
+const HEADING_RE = /^(#{1,6})\s+(.+)$/;
+
+// 膨胀标题阈值：正文标题（环节名/字段名）都在 30 rune 内；超过 80 必然是模型把整段
+// 结论塞进了标题行（sess-1005-afzbzq9q `## 结论：…` 三千字实锤）——渲染成巨型标题
+// 且锚点/目录语义全废。降级为粗体段落，标题文字原样保留。
+const BLOATED_HEADING_RUNES = 80;
+
+function demoteBloatedHeadings(md: string): string {
+  return md
+    .split('\n')
+    .map((line) => {
+      const m = HEADING_RE.exec(line);
+      if (!m || [...m[2]].length <= BLOATED_HEADING_RUNES) return line;
+      return `**${m[2].trim()}**`;
+    })
+    .join('\n');
+}
+
 export function sanitizeReportMd(md: string): string {
   if (!md) return md;
   let out = md.replace(REMINDER_RE, '');
@@ -40,7 +64,9 @@ export function sanitizeReportMd(md: string): string {
   // 多专家结论分段：聚合器以 `；` 拼接各专家结论（aggregate.go），`;[slug]` 边界转
   // markdown 列表行——数千字单段墙变按专家分条。前瞻限定英文 slug 方括号，中文分号
   // 后接普通文本不受影响。
-  out = out.replace(/；(?=\[[a-z][a-z0-9_-]*\])/g, '；\n- ');
+  out = out.replace(EXPERT_BOUNDARY_RE, '；\n- ');
+  // 膨胀标题降级（批次一百五十九）：整段结论塞进标题行的最终兜底。
+  out = demoteBloatedHeadings(out);
   // 净化产生的连续空行收敛（标签/整段剔除后的残留）。
   return out.replace(/\n{3,}/g, '\n\n');
 }

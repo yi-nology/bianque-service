@@ -78,7 +78,7 @@ export function useOverviewActivity(enabled: boolean, max = 30): { items: Activi
           while ((idx = buf.indexOf('\n\n')) !== -1) {
             const frame = buf.slice(0, idx);
             buf = buf.slice(idx + 2);
-            let data: string[] = [];
+            const data: string[] = [];
             for (const line of frame.split('\n')) {
               if (line.startsWith(':')) continue; // SSE 注释/心跳
               if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));

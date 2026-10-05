@@ -50,6 +50,24 @@ describe('brain 脑区映射与活跃度', () => {
     expect(regionOf('execution_degraded')?.key).toBe('cerebellum');
   });
 
+  it('一百五十五真机对拍补盲区：llm_usage→语言区 / 链编排→前额叶 / 上下文面→海马 / 配对泄漏·MCP 池错→小脑', () => {
+    expect(regionOf('llm_usage')?.key).toBe('language');
+    expect(regionOf('notify_skipped')?.key).toBe('language');
+    expect(regionOf('todo_updated')?.key).toBe('prefrontal');
+    expect(regionOf('chain_triggered')?.key).toBe('prefrontal');
+    expect(regionOf('chain_node')?.key).toBe('prefrontal');
+    expect(regionOf('chain_condition')?.key).toBe('prefrontal');
+    expect(regionOf('chain_execute_blocked')?.key).toBe('basal');
+    expect(regionOf('context_composition')?.key).toBe('hippocampus');
+    expect(regionOf('history_compacted')?.key).toBe('hippocampus');
+    expect(regionOf('tool_pairing_leak')?.key).toBe('cerebellum');
+    expect(regionOf('mcp_pool_error')?.key).toBe('cerebellum');
+    expect(regionOf('credential_used')?.key).toBe('cerebellum');
+    expect(regionOf('artifact_registered')?.key).toBe('cerebellum');
+    expect(regionOf('queue_abandoned')?.key).toBe('thalamus');
+    expect(regionOf('queue_removed')?.key).toBe('thalamus');
+  });
+
   it('活跃度：计数与 sqrt 归一（最大区=1，零事件区=0 且仍在解剖位）', () => {
     const events = [
       ev(1, 'tool_call'), ev(2, 'tool_result'), ev(3, 'tool_call'), ev(4, 'tool_result'),
@@ -78,12 +96,20 @@ describe('brain 脑区映射与活跃度', () => {
     expect(full.find((a) => a.region.key === 'cerebellum')!.recent[0].id).toBe(3);
   });
 
-  it('事件卡文本：时间+类型+摘要位（preview 优先，tool_call 取 tool；intent 取 target）', () => {
+  it('事件卡文本：时间+类型+摘要位（preview 优先，tool_call/tool_result 取 tool；intent 取 target）', () => {
     expect(eventCardText(ev(1, 'memory_recalled', { preview: '患者档案…' }))).toContain('memory_recalled — 患者档案…');
     expect(eventCardText(ev(2, 'tool_call', { tool: 'get_logs' }))).toContain('— get_logs');
     expect(eventCardText(ev(3, 'reasoning'))).toMatch(/^10:00:00 reasoning$/);
     expect(eventCardText(ev(4, 'intent_routed', { target: 'k8s-diag' }))).toContain('— k8s-diag');
     expect(eventCardText(ev(5, 'session_finished', { reason: 'token_budget_exhausted' }))).toContain('token_budget_exhausted');
+  });
+
+  it('一百五十五对拍：session_finished 真实两态键（正常 {status} / 失败 {error}）+ tool_result 摘要', () => {
+    // 215 实弹形状：正常收尾只有 status 键；失败收尾只有 error 键——reason 键在真机不存在
+    expect(eventCardText(ev(6, 'session_finished', { status: 'succeeded' }))).toContain('— succeeded');
+    expect(eventCardText(ev(7, 'session_finished', { error: '预算已耗尽' }))).toContain('— 预算已耗尽');
+    expect(eventCardText(ev(8, 'tool_result', { tool: 'get_logs', latency_ms: 120 }))).toContain('— get_logs');
+    expect(eventCardText(ev(9, 'llm_usage', { model: 'glm-4.6' }))).toContain('— glm-4.6');
   });
 });
 

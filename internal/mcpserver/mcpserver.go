@@ -80,12 +80,16 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// Start 阻塞监听（run.go 后台协程；端口占用=启动失败上抛）。
+// Start 阻塞监听（run.go 后台协程；端口占用=启动失败上抛）。超时/头部上限对齐主
+// 服务面（批次一百六十四）：慢速连接资源耗尽守卫；不设 WriteTimeout——Streamable
+// HTTP 是长响应流，按响应起点计的写超时会掐断正常流。
 func (s *Server) Start() error {
 	srv := &http.Server{
 		Addr:              s.addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	return srv.ListenAndServe()
 }

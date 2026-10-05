@@ -3,6 +3,23 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十四 · 攻击面收敛三轮
+
+### Added
+- **匿名端点预鉴权 per-IP 限流**：auth（login/register/oidc）/hooks/alerts webhook/
+  shares resolve 四族在鉴权之前就有 bcrypt/JWKS/DB 查源/验签等真实每请求成本，
+  此前可被无限打点放大为 CPU/DB 消耗。现挂 auth 之前的 per-IP 滑窗
+  （ekit KeyedLimiter 自动清膜；复用 clientIP 单源，反代部署配 trusted_proxies 按
+  真实客户端分桶）；`security.anon_ip_rate_per_min` 指针三态：nil=缺省 600 次/分，
+  显式 0=关。被拒请求 429，不落访问日志不做后端工作。
+- **mcpserver 超时面补齐**：IdleTimeout 120s + MaxHeaderBytes 1MB 对齐主服务面
+  （不设 WriteTimeout，同主面 SSE 长流语义）。
+
+### Changed
+- **API 响应 `Cache-Control: no-store`**：凭据面/运营数据不再进浏览器与共享缓存；
+  控制台页面补 `Cross-Origin-Opener-Policy: same-origin` 跨窗隔离。
+- hertz 全局请求体上限核实为缺省内建 4MB，不再另设。
+
 ## [Phase④] - 2026-10-06 · 批次一百六十三 · 前端高内聚低耦合治理（web 控制台结构债清偿）
 
 ### Changed

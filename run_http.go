@@ -20,6 +20,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"gorm.io/gorm"
 
+	bianque "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -58,8 +59,27 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 		c.Header("Content-Security-Policy",
 			"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "+
 				"img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:")
+		// 缓存/跨窗隔离分档（批次一百六十四）：API 响应一律 no-store——凭据面/运营数据
+		// 不进浏览器与共享缓存；控制台页面补 COOP 跨窗隔离（API 上无意义）。
+		p := string(c.Request.URI().Path())
+		if strings.HasPrefix(p, "/api/") {
+			c.Header("Cache-Control", "no-store")
+		} else if strings.HasPrefix(p, "/console") || strings.HasPrefix(p, "/assets") {
+			c.Header("Cross-Origin-Opener-Policy", "same-origin")
+		}
 		c.Next(ctx)
 	})
+	// 匿名端点预鉴权 per-IP 限流（批次一百六十四）：auth/hooks/alerts/shares 四族在
+	// 鉴权前就有 bcrypt/DB/验签等真实每请求成本，per-IP 滑窗防打点放大。缺省 600/min
+	//（security.anon_ip_rate_per_min：0=显式关）；挂 auth 之前，被拒请求不落访问日志
+	// 不做后端工作。反代部署须声明 trusted_proxies 才按真实客户端分桶（否则共享反代桶）。
+	anonPerMin := 600
+	if cfg.Security.AnonIPRatePerMin != nil {
+		anonPerMin = *cfg.Security.AnonIPRatePerMin
+	}
+	if guard := bianque.AnonIPRateGuard(anonPerMin); guard != nil {
+		h.Use(guard)
+	}
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
 	// /metrics 抓取令牌闸（批次一百六十二攻击面收敛）：security.metrics_token 设置后

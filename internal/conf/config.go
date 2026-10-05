@@ -490,6 +490,11 @@ type Config struct {
 		// 含模型名/调用量/成本/熔断态等运营情报，公网可达部署建议启用。
 		// env BQ_METRICS_TOKEN。
 		MetricsToken string `yaml:"metrics_token"`
+		// AnonIPRatePerMin 匿名端点预鉴权 per-IP 限流（批次一百六十四；指针三态：
+		// nil=缺省 600 次/分，显式 0=关）。覆盖 auth（login/register/oidc）/hooks/
+		// alerts webhook/shares resolve 四族——鉴权前就有 bcrypt/DB/验签成本的面。
+		// 未声明 trusted_proxies 的反代部署全站共享反代桶；正常机器流量远低于阈值。
+		AnonIPRatePerMin *int `yaml:"anon_ip_rate_per_min"`
 	} `yaml:"security"`
 }
 

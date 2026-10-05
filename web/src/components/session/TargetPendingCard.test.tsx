@@ -41,7 +41,7 @@ describe('TargetPendingCard', () => {
   });
 
   it('只读变体：选项仅文本明示，不可点选注入', () => {
-    const { container, getByText } = render(
+    const { container } = render(
       <TargetPendingCard
         session={{ session_id: 's1', target_pending: true, pending_options: JSON.stringify(OPTS) }}
         readonly

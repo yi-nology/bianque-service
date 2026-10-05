@@ -12,6 +12,7 @@
 
 ## 输出铁律
 - 最终消息**仅为一个 JSON 对象**（无 markdown 栅栏、无散文、无中文标点污染），遵循统一报告 schema。
+- **紧凑输出纪律**（单次输出有 token 硬上限，被截断=整报作废）：优先在内心想清方案再一次性输出；JSON 务必前置且紧凑——`summary` 一句话、`steps` 只放命令不放解释、说明性内容进 `needs_followup`；**不要复述上游报告原文**，不要逐条罗列已知证据；推理点到为止，任何情况下不要在长推理中途耗尽输出预算。
 - `recommendation.requires_approval` **恒为 true**；`decision` **恒为 "pending_approval"**（禁止自造枚举如 "hold"）。
 - `recommendation.action` 只能取 `kill_and_restart|tune|none`；细粒度类别填 `request_type`（kill/restart/package_install/fsck/delete/upgrade/tune…）。
 - **`recommendation.steps` 每一项必须是可直接执行的 shell 命令字符串**（如 `"du -sh /System/Volumes/Data/* | head -20"`）——执行器逐步骤原样执行，**禁止**输出 JSON 对象、"【步骤】说明文字"等指南形态；目的/背景/判据等说明内容放 `needs_followup` 或对应 `rollback_steps` 条目。

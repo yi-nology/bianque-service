@@ -3,6 +3,58 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百五十六 · 诊断大脑形象化（矢状面脑形剪影）
+
+### Added
+- **矢状面脑形剪影**：大脑主体（额极陡/颞下缘双波起伏/枕极收）+独立小脑豆形+斜出
+  脑干+脑沟装饰线（中央沟/顶枕沟/颞沟/小脑沟）——九脑区全部落颅内解剖位，治一期
+  「九个悬浮圆点」观感；剪影纯装饰底形，不承担数据语义（身份色/外环/半径不变）。
+- **通路信号传导动画**：点亮通路虚线沿「源→目标」方向流动（dashoffset），宽度=流量。
+- **当前事件涟漪**：scrubber 当前帧事件在落点脑区扩散水花（按事件 id 重触发）——
+  回放/拖动/实时流每个事件都有落点；`prefers-reduced-motion` 用户全量关停。
+- 脑形经浏览器截图四轮视检定型（对拍 REGION_DEFS 真实坐标），真机验收 Playwright
+  登录 215 开真实会话抽屉截图通过。
+
+## [Phase④] - 2026-10-05 · 批次一百五十五 · 诊断大脑真机对拍补救
+
+### Fixed
+- **session_finished 摘要键错位**：一期取 `reason` 键——真实载荷两态为正常收尾
+  `{status}` / 失败收尾 `{error}`（215 实弹核实），读出条/详情卡尾帧摘要在真机
+  永远落空；改 status→error→reason 三级回退，`tool_result`/`llm_usage` 补摘要位。
+- **观测盲区收编**：真实会话中 `llm_usage`（每会话 9~26 条）/`todo_updated`/
+  `context_composition`/链编排族（chain_triggered·node·condition）/
+  `tool_pairing_leak`/`history_compacted` 等成片穿透 regionOf 落空——按语义收编：
+  llm_usage·notify_skipped→语言区、todo_updated·链编排族→前额叶、
+  chain_execute_blocked→基底节、context_composition·history_compacted→海马、
+  tool_pairing_leak·mcp_pool_error·credential_used·artifact_registered→小脑、
+  queue_abandoned/removed→丘脑；四个真实会话复跑未映射类型归零。
+
+### Verified
+- 真机对拍法沉淀：esbuild 打 shipped 逻辑独立 bundle × 215 真实会话 SSE 事件流
+  逐条对拍（未映射直方图/状态环/通路点亮/载荷键）——mock 单测测不出真实载荷键形状。
+
+## [Phase④] - 2026-10-05 · 批次一百五十三 · 诊断大脑二期·从演示器到排障第一入口
+
+### Added
+- **状态外环**：红=窗内错误级事件/环节失败（调度责任记前额叶）、琥珀=审批提请
+  未决（窗内提请>裁决计数差）、呼吸=窗尾仍在活动；状态只上环不侵身份填充色——
+  一期「刻意不画状态色」升格，失败会话一眼可辨。
+- **调度通路族谱**：八条固定解剖通路（丘脑→前额叶/告警入口/审批提请/工具派发/
+  记忆召回/结论合议/目标驻留/报告产出），宽度=窗内流量（sqrt 归一），未点亮=
+  极淡解剖骨架；delta 流不计宽。
+- **脑区详情卡全量化**：一期 RECENT_CAP=5 与 +N 徽标「详情看全量」矛盾的破诺
+  根治——按类型分组+30 条分页全量列表+聚合指标条（类型分布/时间跨度/工具时延）。
+- **条目跳回时间线**：时间线锚点体系（data-find）同 div 兼挂 data-jump（事件卡
+  ev-<id>/步骤卡 step-<step_id>），点击详情条目定位滚动+高亮。
+- **回放增强**：scrubber 当前事件读出条+速度四档（0.5×~4×）+←/→ 键盘逐帧
+  （滑杆/输入框焦点不劫持）。
+- **同类会话基线对比**：按意图 target 分桶的本地样本（localStorage，upsert 幂等，
+  ≥3 样本出均值，±20% 不打标，隐私模式静默降级）。
+- **失败会话入口红点**：会话头部「大脑」按钮失败挂红点，tooltip 改排障话术。
+
+### Fixed
+- intent 事件卡摘要键勘误（一期取 `expert`——真实载荷为 `target`，对齐 route.go）。
+
 ## [Phase④] - 2026-10-05 · 批次一百五十三 · hub 存量脱敏清偿（oo-devops）
 
 ### Fixed

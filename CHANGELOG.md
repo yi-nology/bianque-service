@@ -3,6 +3,46 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十四 · 终报面收官·控制台侧（摘要开关+打印导出）
+
+### Added
+- **报告卡摘要开关**（一百四十三 `?view=summary` 的 UI 入口）：报告卡头部「完整/摘要」
+  Segmented 直连 store——切换按当前 succeeded 会话按档重拉（旧文原地保留到新档覆盖，
+  防占位闪现）；档位为跨会话偏好（selectSession 不重置）；仅当卡片展示的是 store 权威
+  报告时出现（live 增量流/回放拼接文本无档位语义）。无投影会话服务端诚实回退完整档，
+  前端零特判。
+- **报告打印导出**（P3 第一件，零后端零依赖）：报告卡「打印/PDF」按钮 + `@media print`
+  visibility 方案只出报告卡（extra 操作按钮随打隐藏）——浏览器「另存为 PDF」即
+  postmortem 存档路径。
+- sessionStore 测试补 setReportView 两用例（按档重拉参数/同档幂等与非 succeeded 不拉）；
+  web 全量 280/280。
+- **i18n 不做**（明确）：平台中文单语，RenderView 已是参数化渲染出口，现在引入语言表
+  =死配置；对外发布需求出现时再加。
+- e2e 全量 842/4——A72 四红=并发互踩假红（同树 8985 轮 A72 全绿实证销案，本批只动
+  web/、Go 面与其完全一致）。
+
+## [Phase④] - 2026-10-05 · 批次一百四十六 · IM 通道广度收官（企微智能机器人通道）
+
+### Added
+- **wecom_aibot 通道（`internal/im/wecom_aibot.go`，IM 矩阵第六 kind）**：企业微信
+  智能机器人 aibot WS 长连接收群/单聊文本 + markdown 回投（chat_type 1/2 双档）——
+  与 wecom 企业应用回调通道（一百零一）并存，两形态各管一摊。
+- **官方 SDK 评估后弃用（决策留痕）**：wecom-aibot-go-sdk v0.0.2 的 Disconnect 与
+  读协程对 m.ws 无锁竞争（`go test -race` 实证，上游病、调用方无解）+ 零 tag 单
+  维护者仓 + go.mod placeholder+replace 依赖异味——协议仅四帧（aibot_subscribe
+  认证 / ping 心跳 / aibot_msg_callback 推送 / aibot_send_msg 发送），按 QQ 通道
+  （一百四十五）同款工程形态手写，零第三方依赖。
+- **可靠性口径**：认证探活先行显形（真 WS 认证一次，假凭证秒级拒绝）；断链 1s→60s
+  退避重连；**连续认证失败 5 次终态返回错误**（区别于 SDK 的静默放弃——凭证被吊销
+  在通道状态面显形而非无声停摆）；读超时看门狗（2.5 拍无下行判僵死）；回投 req_id
+  应答匹配 + ack errcode 非零显形；写侧互斥 + ctx 砸连快速退出。
+- **可测性**：网关 URL 包级缝合，假 WS 网关全链单测（认证成败两路/CALLBACK 文本
+  入站归一/SEND_MSG 回投 ack 成败两路/ctx 优雅退出）——探活+全链三层齐备。
+- **治理面接线**：channelKindRegistry wecom_aibot 项 + 凭证 defs/wecom_aibot.yaml
+  （bot_id/bot_secret，collab 域）+ kind/凭证两张注册表守门测试 + e2e **A101 段**
+  （kind 校验单源文案/假凭证探活失败显形/测试端点分派，独立实例 8945）。
+- **控制台**：kind 选择器/KIND_LABEL/凭证过滤补 wecom_aibot（企微智能机器人）。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十五 · IM 通道广度对标（QQ 开放平台机器人通道）
 
 ### Added

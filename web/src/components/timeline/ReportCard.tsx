@@ -3,12 +3,16 @@
 // 同文本二次渲染（视图切换/重开会话）经 revealed 缓存秒出，不再重播。
 // 质量反馈（批次四十七，对标 ZCode feedback 现场预填）：卡片尾部「有帮助/有问题」
 // 一键提交，问题反馈可附备注；会话/案例/报告快照由服务端补齐，可溯源。
-import { App as AntApp, Button, Card, Space, Tag, Typography } from 'antd';
-import { CopyOutlined } from '@ant-design/icons';
+// 受众分档+打印导出（批次一百四十四，对标行业 deep-research 报告双档）：完整/摘要
+// Segmented 直连 store（仅当本卡展示的就是 store 权威报告时出现——live 流/回放拼接
+// 文本无档位语义）；打印走 visibility 方案只出报告卡，浏览器另存 PDF 即存档路径。
+import { App as AntApp, Button, Card, Segmented, Space, Tag, Typography } from 'antd';
+import { CopyOutlined, PrinterOutlined } from '@ant-design/icons';
 import { Suspense, lazy, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { registerArtifact } from '../../api/artifacts';
 import { errMsg } from '../../api/client';
+import { useSessionStore } from '../../store/sessionStore';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { copyText } from '../../utils/clipboard';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
@@ -33,6 +37,12 @@ export function ReportCard({
 }) {
   const { message } = AntApp.useApp();
   const { text, typing } = useTypewriter(markdown, animate !== false);
+  // 受众分档（批次一百四十四）：直连 store；仅当本卡展示的就是 store 权威报告时出开关
+  //（live 增量流/回放拼接文本没有档位语义，切了也不作用于本卡）。
+  const storeReport = useSessionStore((s) => s.report);
+  const reportView = useSessionStore((s) => s.reportView);
+  const setReportView = useSessionStore((s) => s.setReportView);
+  const showViewToggle = markdown !== null && markdown === storeReport;
 
   // 导出为会话产物（批次八十六）：报告 Markdown 版本化入库（同标题重复导出=新版本），
   // 时间线出产物卡、可下载、可被 IM/webhook 链路引用。
@@ -57,13 +67,28 @@ export function ReportCard({
     <Card
       size="small"
       title="处理报告"
+      className="report-print-area"
       extra={
         <Space size={6}>
+          {showViewToggle && (
+            <Segmented
+              size="small"
+              value={reportView}
+              options={[
+                { label: '完整', value: 'full' },
+                { label: '摘要', value: 'summary' },
+              ]}
+              onChange={(v) => setReportView(v as 'full' | 'summary')}
+            />
+          )}
           {sessionID && (
             <Button size="small" loading={exporting} onClick={exportArtifact}>
               导出为产物
             </Button>
           )}
+          <Button size="small" icon={<PrinterOutlined />} onClick={() => window.print()}>
+            打印/PDF
+          </Button>
           <Button
             size="small"
             icon={<CopyOutlined />}

@@ -1,6 +1,7 @@
 // sessionStore.applyEvent 直测：事件追加与去重 / llm_usage 账本增量累计 / 事件窗口上限 /
 // REST 详情与 SSE 回放的用量竞态（服务端汇总与事件账本分账，展示取 max 不相加）。
 import { describe, expect, it, vi } from 'vitest';
+import * as reportsApi from '../api/reports';
 import * as sessionsApi from '../api/sessions';
 import { liveReportText, useSessionStore } from './sessionStore';
 import { displayUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
@@ -10,6 +11,10 @@ import type { WireEvent } from '../types/domain';
 vi.mock('../api/sessions', () => ({
   getSession: vi.fn(),
   listSessions: vi.fn(),
+}));
+
+vi.mock('../api/reports', () => ({
+  getCaseReport: vi.fn(),
 }));
 
 function ev(init: Partial<WireEvent> & { id: number; type: string }): WireEvent {
@@ -42,6 +47,7 @@ function reset(): void {
     awaitingReply: false,
     usage: emptyUsage(),
     serverUsage: null,
+    reportView: 'full',
   });
 }
 
@@ -251,5 +257,39 @@ describe('sessionStore 报告增量流（SSE 真打字机）', () => {
     const st = useSessionStore.getState();
     expect(st.report).toBeNull();
     expect(st.reportDeltas).toBeNull();
+  });
+});
+
+describe('sessionStore.setReportView', () => {
+  it('档位切换按当前 succeeded 会话重拉（view 参数随档），新档到达才覆盖旧文', async () => {
+    reset();
+    vi.mocked(reportsApi.getCaseReport).mockResolvedValue('完整档文本');
+    useSessionStore.setState({
+      session: detail({ status: 'succeeded', case_id: 'c1' }).session,
+      report: '完整档文本',
+      reportView: 'full',
+    });
+    vi.mocked(reportsApi.getCaseReport).mockResolvedValue('摘要档文本');
+    useSessionStore.getState().setReportView('summary');
+    // 旧文原地保留：拉取在途时 report 不被清空（防「正在生成…」占位闪现）
+    expect(useSessionStore.getState().report).toBe('完整档文本');
+    await flushMicrotasks();
+    const st = useSessionStore.getState();
+    expect(st.reportView).toBe('summary');
+    expect(st.report).toBe('摘要档文本');
+    expect(vi.mocked(reportsApi.getCaseReport)).toHaveBeenLastCalledWith('c1', 'summary');
+  });
+
+  it('同档幂等不重拉；非 succeeded 会话不拉（无报告可分档）', async () => {
+    reset();
+    useSessionStore.setState({
+      session: detail({ status: 'running', case_id: 'c1' }).session,
+      reportView: 'full',
+    });
+    useSessionStore.getState().setReportView('full');
+    expect(vi.mocked(reportsApi.getCaseReport)).not.toHaveBeenCalled();
+    useSessionStore.getState().setReportView('summary');
+    await flushMicrotasks();
+    expect(vi.mocked(reportsApi.getCaseReport)).not.toHaveBeenCalled();
   });
 });

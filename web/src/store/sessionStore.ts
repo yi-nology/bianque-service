@@ -11,6 +11,7 @@ import type {
   SessionView,
   StepView,
 } from '../types/api';
+import type { ReportView } from '../api/reports';
 import type { UsageTally, WireEvent } from '../types/domain';
 import { accumulateUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
 
@@ -66,6 +67,7 @@ interface SessionState {
   liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
   reportLive: boolean; // 报告到达瞬间的实况快照：true 时报告卡启用打字机揭示（回放/刷新秒出）
   streamedLive: boolean; // 真流式实况已看过（本会话出现过 text_delta 分片）：权威报告直接秒出，不再打字机重播一遍刚看过的内容
+  reportView: ReportView; // 终报受众档位（批次一百四十四）：切换即按档重拉（旧文原地保留到新档到达，不清 null 防「正在生成…」占位闪现）
 
   refreshSessions(): void;
   selectSession(id: string | null): void;
@@ -73,6 +75,7 @@ interface SessionState {
   retryDetail(): void;
   beginAwaitReply(): void;
   setConnected(v: boolean): void;
+  setReportView(v: ReportView): void;
   upsertApproval(a: ApprovalView): void;
   applyEvent(ev: WireEvent): void;
 }
@@ -98,7 +101,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
 
   async function fetchReport(caseId: string, live: boolean): Promise<void> {
     try {
-      const md = await reportsApi.getCaseReport(caseId);
+      const md = await reportsApi.getCaseReport(caseId, get().reportView);
       // 权威报告到达即收增量桶：实况期间已按 delta 流式看过（同文，revealed 缓存秒出）
       if (get().session?.case_id === caseId) {
         // 真流式实况看过正文（streamedLive）→ 报告秒出，不打字机重播刚看过的内容
@@ -168,6 +171,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     liveWatch: false,
     reportLive: false,
     streamedLive: false,
+    reportView: 'full',
 
     refreshSessions: () => {
       sessionsApi
@@ -176,6 +180,17 @@ export const useSessionStore = create<SessionState>((set, get) => {
         .catch(() => {
           /* 401 由全局回调处理；轮询失败静默 */
         });
+    },
+
+    // 终报受众档位切换（批次一百四十四）：置档后按当前会话重拉报告——旧文原地保留到
+    // 新档覆盖（不清 report，防「正在生成处理报告…」占位闪现）；无投影会话服务端诚实
+    // 回退完整档，前端无需特判。档位是跨会话偏好：selectSession/clearSelected 不重置，
+    // 新会话首拉即按当前档。
+    setReportView: (v) => {
+      if (get().reportView === v) return;
+      set({ reportView: v });
+      const d = get().session;
+      if (d?.case_id && d.status === 'succeeded') void fetchReport(d.case_id, false);
     },
 
     // 切换会话：重置全部会话内切片，再拉详情（竞态防护：回包时校验选中态）。

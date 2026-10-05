@@ -1286,3 +1286,20 @@ body.sider-resizing .ant-layout-sider {
 @media (prefers-reduced-motion: reduce) {
   .topo-rail-dot.pulse { animation: none; }
 }
+
+/* ── 报告打印导出（批次一百四十四）：visibility 方案只出报告卡，浏览器「另存为 PDF」
+   即 postmortem 存档路径——零后端零依赖；操作按钮打印无意义，随 extra 一并隐藏。 ── */
+@media print {
+  body * { visibility: hidden; }
+  .report-print-area, .report-print-area * { visibility: visible; }
+  .report-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-height: none !important;
+    box-shadow: none !important;
+  }
+  .report-print-area .ant-card-extra { visibility: hidden; }
+  .report-print-area .report-md { overflow: visible !important; }
+}

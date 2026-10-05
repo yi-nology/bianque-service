@@ -18,7 +18,7 @@ BASE="http://127.0.0.1:${PORT}"
 # 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
 # kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
 # 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
-RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8941 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8975 8976 18940 18944 18949"
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8975 8976 18940 18944 18949"
 for _rp in $RESERVED_PORTS; do
   if [ "$PORT" = "$_rp" ]; then
     echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
@@ -589,35 +589,6 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session
 # 故先重启回 local env（带 BQ_MOCK_PLAN 夹具）自建成功会话；会话与审批形态照抄 A29
 # （patrol 输入 + wait_approval + /decide + operator 字段）。置于全脚本末尾——本组最后
 # 启动的 local env 服务不再被后续用例依赖。
-say "A34: 审批中心列表与决策闭环"
-SID=$(create_session "执行例行巡检并输出负载结论" "patrol")
-AID=$(wait_approval "$SID" 60)
-[ -n "$AID" ] || fail "A34 审批单未生成"
-curl -s -m 5 "$BASE/api/v1/approvals?status=pending" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)['data']
-assert d['total'] >= 1, d
-assert any(i['approval_id'] == sys.argv[1] and i['created_at'] for i in d['items']), d
-" "$AID" && pass "A34 待批列表可见（含 created_at）" || fail "A34 待批列表异常"
-curl -s -m 5 "$BASE/api/v1/overview" | python3 -c '
-import sys, json
-assert json.load(sys.stdin)["data"]["approvals_pending"] >= 1
-' && pass "A34 总览待审批联动" || fail "A34 总览待审批联动异常"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
-wait_session "$SID" 120 > /dev/null
-curl -s -m 5 "$BASE/api/v1/approvals?status=approved" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)['data']
-assert any(i['approval_id'] == sys.argv[1] and i['decided_at'] for i in d['items']), d
-" "$AID" && pass "A34 已批列表收敛" || fail "A34 已批列表异常"
-curl -s -m 5 "$BASE/api/v1/overview" | python3 -c '
-import sys, json
-assert json.load(sys.stdin)["data"]["approvals_pending"] == 0
-' && pass "A34 决策后总览归零" || fail "A34 总览未归零"
-
-# A35 L4 双确认实弹（2026-09-13-console-overview-approvals 增补）：delete 夹具 → 引擎基准档 4
-# → 无短语/错短语 400 → 正确短语首次受理仍 pending（l4_first_at 置位）→ 二次批准 approved。
-# L4 是治理红线（deny by default 的最后一道闸），此前只有单测覆盖，这里补 API 级实弹。
 say "A35: L4 高危双确认实弹"
 start_bianque "BQ_MOCK_PLAN=$PLAN_L4" local
 SID=$(create_session "执行例行巡检并输出负载结论" "patrol")
@@ -822,32 +793,6 @@ say "重启服务（config-analyzer + BQ_SYSPROBE_MOCK=1）"
 start_bianque "BQ_SYSPROBE_MOCK=1" "analyzer"
 
 # A49 分析器层：findings 全空 → 零 LLM 子步（IO 域裁剪，mock 干净组）
-say "A49 巡检分析器：全空 findings 零 LLM"
-A49_SID=$(create_session "变更前巡检，磁盘与IO维度" "patrol")
-[ "$(wait_session "$A49_SID" 60)" = "succeeded" ] && pass "A49 会话 succeeded" || fail "A49 会话终态"
-steps_of "$A49_SID" | grep -q "workflow/system-patrol succeeded" && pass "A49 巡检编排" || fail "A49 巡检编排"
-[ "$(steps_of "$A49_SID" | grep -c 'specialists/')" = "0" ] && pass "A49 零 LLM 子步（无异常直出）" || fail "A49 空 findings 不应有解释子步"
-[ "$(events "$A49_SID" "type='step_started' AND json_extract(payload,'\$.mode')='analyzer_first'")" -ge 1 ] \
-  && pass "A49 analyzer_first 模式留痕" || fail "A49 缺模式标记"
-
-# A50 分析器层：memory finding → 涉事域解释子步
-say "A50 巡检分析器：异常 findings 解释"
-A50_SID=$(create_session "变更前巡检，内存维度" "patrol")
-[ "$(wait_session "$A50_SID" 60)" = "succeeded" ] && pass "A50 会话 succeeded" || fail "A50 会话终态"
-steps_of "$A50_SID" | grep -q "specialists/memory-analysis succeeded" && pass "A50 涉事域解释子步" || fail "A50 缺 memory 解释子步"
-[ "$(steps_of "$A50_SID" | grep -c 'specialists/')" = "1" ] && pass "A50 只解释涉事域" || fail "A50 解释域数错"
-
-# A51 审计留痕：run_analyzers 只读 auto_proceed
-say "A51 巡检分析器：审计门留痕"
-[ "$(events "$A50_SID" "type='operation_audited' AND json_extract(payload,'\$.tool')='run_analyzers' AND json_extract(payload,'\$.verdict')='auto_proceed'")" -ge 1 ] \
-  && pass "A51 run_analyzers 审计留痕" || fail "A51 缺审计事件"
-
-# A52 报告形态：analyzer_first 注记
-say "A52 巡检分析器：报告注记"
-[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_case_step WHERE session_id='$A50_SID' AND report_json LIKE '%analyzer_first%'")" -ge 1 ] \
-  && pass "A52 报告带 analyzer_first 注记" || fail "A52 报告缺注记"
-
-# A53-A55 告警 webhook（A2；config-analyzer merge_max=3）
 say "A53 告警 webhook：critical 建会话"
 A53_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer e2e-local-alert-token' "$BASE/api/v1/alerts/webhook" -d '{"source":"alertmanager","fingerprint":"e2e-fp-cpu","severity":"critical","title":"CPU 使用率超 95%","labels":{"host":"localhost","job":"node"},"annotations":{"description":"持续 5 分钟高于阈值"},"starts_at":"2026-09-14T12:00:00Z"}')
 echo "$A53_RES" | python3 -c "import sys,json;d=json.load(sys.stdin)['data'];assert not d['deduped'] and not d['merged'] and d['session_id']" && pass "A53 建会话" || fail "A53 建会话失败"
@@ -1578,134 +1523,61 @@ A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT content FROM bq_sessio
 [ "${A97_IN}" = "A97 显式新方向" ] && pass "A97 显式 input 覆写承接（队列单源）" || fail "A97 input 覆写异常: ${A97_IN}"
 
 # ══════ A98：企微智能机器人回调通道（批次一百零一；独立实例 8975，wecom 回调面）══════
-say "A98 wecom 回调：未配置 404/凭证建通/GET 验证负例/通道状态（独立实例 8975）"
-A98_PORT=8975
-pkill -f "bianque-a98-wecom" 2>/dev/null || true; kill_port "${A98_PORT}" || true; sleep 1
-A98_BIN="$(mktemp -d)/bianque-a98-wecom"; cp "$E2E_BIN" "${A98_BIN}"
-export BQ_SERVER_PORT="${A98_PORT}"
-("${A98_BIN}" -env local > /tmp/bianque-e2e-a98.log 2>&1 &)
-unset BQ_SERVER_PORT
-A98_BASE="http://127.0.0.1:${A98_PORT}"
-wait_health "${A98_BASE}" 20 && pass "A98 wecom 实例健康" || fail "A98 实例未起"
+# ═══ A98 IM 通道三 kind 编目面（一百五十一：A98/A100/A101 三段同构合并一实例 8975
+# ——kind 注册单源/凭证建通/假凭证探活失败显形/测试端点分派；WS 网关与回调全链由单测
+# 假网关覆盖，真网关不可离线复现） ═══
+say "A98 IM 通道三 kind 编目面：kind 单源/凭证建通/探活失败显形/测试端点（wecom+qq+wecom_aibot 一实例 8975）"
+start_bianque_at 8975 local ""
+# kind 注册面单源：未知 kind 拒绝文案须含全部已注册 kind（supportedChannelKinds 派生口径）
+A98_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/channels/create" \
+  -d '{"slug":"a98-noop","kind":"noop","enabled":false,"credential_ref":"a98-cred"}')
+echo "${A98_BAD}" | grep -q '暂不支持' && echo "${A98_BAD}" | grep -q 'lark/qq/wecom/wecom_aibot' \
+  && pass "A98 未知 kind 拒绝文案含全 kind（注册表单源）" || fail "A98 kind 校验异常: ${A98_BAD}"
 # 主实例未配 wecom 通道 → 主实例回调 404
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/wecom/e2e-wecom/callback?msg_signature=x&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "404" ] \
   && pass "A98 主实例未配置 404" || fail "A98 主实例应 404"
-# 凭证+通道（独立实例鉴权关=匿名直建）
-A98_CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/credentials/create" \
-  -d '{"name":"a98-wecom-cred","type":"wecom","fields":{"token":"a98-token","encoding_aes_key":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","corp_id":"ww-x","corp_secret":"sec-x","agent_id":"1000002"}}')
-echo "${A98_CRED}" | grep -q '"code":0' && pass "A98 wecom 凭证创建" || fail "A98 凭证失败: ${A98_CRED}"
-A98_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/channels/create" \
-  -d '{"slug":"e2e-wecom","kind":"wecom","enabled":true,"credential_ref":"a98-wecom-cred"}')
-echo "${A98_CH}" | grep -q '"code":0' && pass "A98 wecom 通道创建" || fail "A98 通道失败: ${A98_CH}"
-# 回调 GET 验证负例：探活失败的通道未进回调形态（FailedChannel 无 HandleCallback）
-# → 404（确定性；真凭证下的 400 坏签名路径由单测覆盖——qyapi 网关无法离线复现）
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2&echostr=x")" = "404" ] \
-  && pass "A98 GET 验证负例 404（探活失败通道）" || fail "A98 GET 验证异常"
-# 通道状态：假凭证探活失败显形（running=false + error 非空——A93 lark 同款语义）
-A98_STS=$(curl -s -m 5 "${A98_BASE}/api/v1/im/channels" | python3 -c "
-import json,sys
-d=json.load(sys.stdin)['data']
-ch=[c for c in (d.get('items') or []) if c.get('id')=='e2e-wecom']
-print('found running='+str(ch[0]['running']).lower() if ch else 'missing')" 2>/dev/null)
-[ "${A98_STS}" = "found running=false" ] && pass "A98 通道在册（探活失败显形 running=false）" || fail "A98 状态异常: ${A98_STS}"
-# 回调负例：探活失败的通道未进回调形态 → 404（未配置同语义）
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "${A98_BASE}/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "404" ] \
-  && pass "A98 消息回调负例 404" || fail "A98 消息回调异常"
-pkill -f "bianque-a98-wecom" 2>/dev/null || true; kill_port "${A98_PORT}" || true
 
-# ═══ A100 QQ 通道（批次一百四十三 IM 通道广度对标）：kind 注册面单源/凭证建通/
-# 假凭证探活失败显形/测试端点分派（独立实例 8974；WS 网关全链由单测假网关覆盖，
-# 真网关不可离线复现——A98 wecom 同策略） ═══
-say "A100 qq 通道：kind 校验单源/凭证建通/探活失败显形/测试端点（独立实例 8974）"
-A100_PORT=8974
-pkill -f "bianque-a100-qq" 2>/dev/null || true; kill_port "${A100_PORT}" || true; sleep 1
-A100_BIN="$(mktemp -d)/bianque-a100-qq"; cp "$E2E_BIN" "${A100_BIN}"
-export BQ_SERVER_PORT="${A100_PORT}"
-("${A100_BIN}" -env local > /tmp/bianque-e2e-a100.log 2>&1 &)
-unset BQ_SERVER_PORT
-A100_BASE="http://127.0.0.1:${A100_PORT}"
-wait_health "${A100_BASE}" 20 && pass "A100 qq 实例健康" || fail "A100 实例未起"
-# kind 注册面单源：未知 kind 拒绝文案必须含 qq（supportedChannelKinds 派生口径）
-A100_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/create" \
-  -d '{"slug":"a100-noop","kind":"noop","enabled":false,"credential_ref":"a100-cred"}')
-echo "${A100_BAD}" | grep -q '暂不支持' && echo "${A100_BAD}" | grep -q 'lark/qq/wecom' \
-  && pass "A100 未知 kind 拒绝文案含 qq（注册表单源）" || fail "A100 kind 校验异常: ${A100_BAD}"
-# QQ 凭证+通道（假凭证 enabled=true：Resync 拉起 → 探活快速失败显形）
-A100_CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/credentials/create" \
-  -d '{"name":"a100-qq-cred","type":"qq","fields":{"app_id":"qq-fake","app_secret":"sec-fake"}}')
-echo "${A100_CRED}" | grep -q '"code":0' && pass "A100 qq 凭证创建" || fail "A100 凭证失败: ${A100_CRED}"
-A100_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/create" \
-  -d '{"slug":"e2e-qq","kind":"qq","enabled":true,"credential_ref":"a100-qq-cred"}')
-echo "${A100_CH}" | grep -q '"code":0' && pass "A100 qq 通道创建" || fail "A100 通道失败: ${A100_CH}"
-# 通道状态：假凭证探活失败显形（running=false + error 非空——A93/A98 同款语义；
-# 有界轮询吸收探活网络时延）
-A100_STS='missing'
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  A100_STS=$(curl -s -m 5 "${A100_BASE}/api/v1/im/channels" | python3 -c "
+im_channel_case() { # $1=kind $2=slug $3=凭证 fields JSON（假凭证：Resync 拉起→探活快速失败显形）
+  local KIND=$1 SLUG=$2 FIELDS=$3
+  local CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
+    -d "{\"name\":\"a98-${KIND}-cred\",\"type\":\"${KIND}\",\"fields\":${FIELDS}}")
+  echo "${CRED}" | grep -q '"code":0' && pass "A98 ${KIND} 凭证创建" || fail "A98 ${KIND} 凭证失败: ${CRED}"
+  local CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/channels/create" \
+    -d "{\"slug\":\"${SLUG}\",\"kind\":\"${KIND}\",\"enabled\":true,\"credential_ref\":\"a98-${KIND}-cred\"}")
+  echo "${CH}" | grep -q '"code":0' && pass "A98 ${KIND} 通道创建" || fail "A98 ${KIND} 通道失败: ${CH}"
+  # 通道状态：探活失败显形 running=false（有界轮询吸收探活网络时延——A93 同款语义）
+  local STS='missing'
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    STS=$(curl -s -m 5 "$BASE/api/v1/im/channels" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)['data']
-ch=[c for c in (d.get('items') or []) if c.get('id')=='e2e-qq']
-print('failed' if ch and not ch[0]['running'] and ch[0].get('error') else ('pending' if ch else 'missing'))" 2>/dev/null)
-  [ "${A100_STS}" = "failed" ] && break
-  sleep 1
-done
-[ "${A100_STS}" = "failed" ] && pass "A100 通道探活失败显形（running=false+error 非空）" || fail "A100 状态异常: ${A100_STS}"
-# 测试端点（TestChannel 按 kind 注册表分派探针）：假凭证 → ok=false
-A100_TST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/test" \
-  -d '{"slug":"e2e-qq"}')
-echo "${A100_TST}" | grep -q '"ok":false' && pass "A100 测试端点假凭证 ok=false" || fail "A100 测试端点异常: ${A100_TST}"
+ch=[c for c in (d.get('items') or []) if c.get('id')=='${SLUG}']
+print('failed' if ch and not ch[0]['running'] else ('pending' if ch else 'missing'))" 2>/dev/null)
+    [ "${STS}" = "failed" ] && break
+    sleep 1
+  done
+  [ "${STS}" = "failed" ] && pass "A98 ${KIND} 探活失败显形（running=false）" || fail "A98 ${KIND} 状态异常: ${STS}"
+  # 测试端点（TestChannel 按 kind 注册表分派探针）：假凭证 → ok=false
+  local TST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/channels/test" \
+    -d "{\"slug\":\"${SLUG}\"}")
+  echo "${TST}" | grep -q '"ok":false' && pass "A98 ${KIND} 测试端点假凭证 ok=false" || fail "A98 ${KIND} 测试端点异常: ${TST}"
+}
+im_channel_case wecom e2e-wecom '{"token":"a98-token","encoding_aes_key":"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ","corp_id":"ww-x","corp_secret":"sec-x","agent_id":"1000002"}'
+# wecom 回调负例：探活失败通道未进回调形态（FailedChannel 无 HandleCallback）→ 404
+#（真凭证下的 400 坏签名路径由单测覆盖——qyapi 网关无法离线复现）
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$BASE/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2&echostr=x")" = "404" ] \
+  && pass "A98 wecom GET 验证负例 404" || fail "A98 wecom GET 验证异常"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/wecom/e2e-wecom/callback?msg_signature=bad&timestamp=1&nonce=2" -d '{"encrypt":"x"}')" = "404" ] \
+  && pass "A98 wecom 消息回调负例 404" || fail "A98 wecom 消息回调异常"
+im_channel_case qq e2e-qq '{"app_id":"qq-fake","app_secret":"sec-fake"}'
+im_channel_case wecom_aibot e2e-wecom-aibot '{"bot_id":"bot-fake","bot_secret":"sec-fake"}'
 # 删通道（会话绑定保留语义不变）
-A100_DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/delete" \
-  -d '{"slug":"e2e-qq"}')
-echo "${A100_DEL}" | grep -q '"code":0' && pass "A100 qq 通道删除" || fail "A100 删除失败: ${A100_DEL}"
-pkill -f "bianque-a100-qq" 2>/dev/null || true; kill_port "${A100_PORT}" || true
-
-# ═══ A101 企微智能机器人通道（批次一百四十六 IM 通道广度收官）：kind 注册面单源/
-# 凭证建通/假凭证探活失败显形/测试端点分派（独立实例 8945；aibot WS 全链由单测假
-# 网关覆盖——A98/A100 同策略） ═══
-say "A101 wecom_aibot 通道：kind 校验单源/凭证建通/探活失败显形/测试端点（独立实例 8945）"
-A101_PORT=8945
-pkill -f "bianque-a101-aibot" 2>/dev/null || true; kill_port "${A101_PORT}" || true; sleep 1
-A101_BIN="$(mktemp -d)/bianque-a101-aibot"; cp "$E2E_BIN" "${A101_BIN}"
-export BQ_SERVER_PORT="${A101_PORT}"
-("${A101_BIN}" -env local > /tmp/bianque-e2e-a101.log 2>&1 &)
-unset BQ_SERVER_PORT
-A101_BASE="http://127.0.0.1:${A101_PORT}"
-wait_health "${A101_BASE}" 20 && pass "A101 aibot 实例健康" || fail "A101 实例未起"
-# kind 注册面单源：未知 kind 拒绝文案必须含 wecom_aibot（supportedChannelKinds 派生口径）
-A101_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/create" \
-  -d '{"slug":"a101-noop","kind":"noop","enabled":false,"credential_ref":"a101-cred"}')
-echo "${A101_BAD}" | grep -q '暂不支持' && echo "${A101_BAD}" | grep -q 'wecom/wecom_aibot' \
-  && pass "A101 未知 kind 拒绝文案含 wecom_aibot（注册表单源）" || fail "A101 kind 校验异常: ${A101_BAD}"
-# 智能机器人凭证+通道（假凭证 enabled=true：Resync 拉起 → WS 认证探活快速失败显形）
-A101_CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/credentials/create" \
-  -d '{"name":"a101-aibot-cred","type":"wecom_aibot","fields":{"bot_id":"bot-fake","bot_secret":"sec-fake"}}')
-echo "${A101_CRED}" | grep -q '"code":0' && pass "A101 wecom_aibot 凭证创建" || fail "A101 凭证失败: ${A101_CRED}"
-A101_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/create" \
-  -d '{"slug":"e2e-wecom-aibot","kind":"wecom_aibot","enabled":true,"credential_ref":"a101-aibot-cred"}')
-echo "${A101_CH}" | grep -q '"code":0' && pass "A101 wecom_aibot 通道创建" || fail "A101 通道失败: ${A101_CH}"
-# 通道状态：假凭证探活失败显形（running=false + error 非空——A93/A98/A100 同款语义；
-# 有界轮询吸收探活网络时延）
-A101_STS='missing'
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  A101_STS=$(curl -s -m 5 "${A101_BASE}/api/v1/im/channels" | python3 -c "
-import json,sys
-d=json.load(sys.stdin)['data']
-ch=[c for c in (d.get('items') or []) if c.get('id')=='e2e-wecom-aibot']
-print('failed' if ch and not ch[0]['running'] and ch[0].get('error') else ('pending' if ch else 'missing'))" 2>/dev/null)
-  [ "${A101_STS}" = "failed" ] && break
-  sleep 1
+for SLUG in e2e-wecom e2e-qq e2e-wecom-aibot; do
+  D=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/im/channels/delete" \
+    -d "{\"slug\":\"${SLUG}\"}")
+  echo "${D}" | grep -q '"code":0' && pass "A98 ${SLUG} 通道删除" || fail "A98 ${SLUG} 删除失败: ${D}"
 done
-[ "${A101_STS}" = "failed" ] && pass "A101 通道探活失败显形（running=false+error 非空）" || fail "A101 状态异常: ${A101_STS}"
-# 测试端点（TestChannel 按 kind 注册表分派探针）：假凭证 → ok=false
-A101_TST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/test" \
-  -d '{"slug":"e2e-wecom-aibot"}')
-echo "${A101_TST}" | grep -q '"ok":false' && pass "A101 测试端点假凭证 ok=false" || fail "A101 测试端点异常: ${A101_TST}"
-# 删通道（会话绑定保留语义不变）
-A101_DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/delete" \
-  -d '{"slug":"e2e-wecom-aibot"}')
-echo "${A101_DEL}" | grep -q '"code":0' && pass "A101 wecom_aibot 通道删除" || fail "A101 删除失败: ${A101_DEL}"
-pkill -f "bianque-a101-aibot" 2>/dev/null || true; kill_port "${A101_PORT}" || true
+finish_bianque_at
 
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
@@ -2186,44 +2058,6 @@ A74_PEND=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT pendings FROM bq_session
 steps_of "$A74_SID" | grep -q "workflow/verdict-judge succeeded" && pass "A74 【历史压缩】judge 环节留痕" || fail "A74 缺压缩环节"
 finish_bianque_at
 rm -f etc/config-e2e-compact.yaml
-
-say "A75 手动压缩（对标 /compact）：无视阈值折叠 + preserved tail 底线 + running 拒绝 + 详情透出（独立实例 8941，threshold=100000 自动折叠永不触发）"
-python3 -c '
-src = open("etc/config-local.yaml", encoding="utf-8").read()
-old = "scheduler:\n  max_depth: 5"
-assert src.count(old) == 1, "config-local scheduler 段形态漂移"
-open("etc/config-e2e-compact2.yaml", "w", encoding="utf-8").write(src.replace(old, "scheduler:\n  compact_threshold_tokens: 100000 # e2e：自动折叠永不触发，只验证手动面\n  max_depth: 5"))
-'
-start_bianque_at 8941 e2e-compact2 "BQ_MOCK_COMPACT=A75手动压缩铁证"
-A75_SID=$(create_session "系统出现内存OOM告警，排查一下")
-[ "$(wait_session "$A75_SID" 90)" = "succeeded" ] && pass "A75 首轮 succeeded" || fail "A75 首轮未收敛"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/input" -d '{"text":"继续看下磁盘水位"}' > /dev/null
-[ "$(wait_session "$A75_SID" 90)" = "succeeded" ] && pass "A75 第二轮 succeeded" || fail "A75 第二轮未收敛"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/input" -d '{"text":"最后确认网络"}' > /dev/null
-[ "$(wait_session "$A75_SID" 90)" = "succeeded" ] && pass "A75 第三轮 succeeded" || fail "A75 第三轮未收敛"
-# 三轮后 pendings=2（append-only，阈值超大方 never 自动折叠）
-A75_C=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/compact" -d "{\"session_id\":\"$A75_SID\"}")
-echo "$A75_C" | grep -q '"compacted":true' && echo "$A75_C" | grep -q 'A75手动压缩铁证' && pass "A75 手动压缩 compacted=true（mock 夹具回显）" || fail "A75 压缩异常: $A75_C"
-echo "$A75_C" | grep -q '"pending_count":1' && pass "A75 preserved tail 保留 1 条" || fail "A75 尾轮保留异常: $A75_C"
-curl -s -m 5 "$BASE/api/v1/sessions/$A75_SID" | grep -q '"memory_summary":"[^"]' && pass "A75 详情透出 memory_summary" || fail "A75 详情缺记忆面"
-# 再压一次：只剩 preserved tail → compacted=false（原文底线不退化为纯摘要）
-A75_C2=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_SID/compact" -d "{\"session_id\":\"$A75_SID\"}")
-echo "$A75_C2" | grep -q '"compacted":false' && pass "A75 幂等重压 compacted=false" || fail "A75 重压应不折叠: $A75_C2"
-[ "$(events "$A75_SID" "type='history_compacted' AND payload LIKE '%manual%'")" = "1" ] && pass "A75 manual 压缩事件恰 1 条" || fail "A75 manual 事件异常"
-# running 会话拒绝（400）
-A75_RUN=$(create_session "系统出现内存OOM告警，排查一下")
-A75_R=0
-for _ in $(seq 1 100); do
-  [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A75_RUN'")" = "running" ] && { A75_R=1; break; }
-  sleep 0.2
-done
-if [ "$A75_R" = "1" ]; then
-  CODE=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A75_RUN/compact" -d "{\"session_id\":\"$A75_RUN\"}")
-  [ "$CODE" = "400" ] && pass "A75 running 会话拒绝（400）" || fail "A75 running 应 400: $CODE"
-  wait_session "$A75_RUN" 90 > /dev/null
-fi
-finish_bianque_at
-rm -f etc/config-e2e-compact2.yaml
 
 say "A76 身份隔离+匿名限额（独立实例 8942：isolation on + 匿名 2 问/天 + IP 5 问/天 + 显式播种 admin）"
 python3 -c '

@@ -1,6 +1,6 @@
 // normalizeCharts 全分支：数组/对象/垃圾输入、type 归一与推断、键名回退、脏数据剔除。
 import { describe, expect, it } from 'vitest';
-import { fmtNum, normalizeCharts } from './charts';
+import { fmtNum, niceIntTicks, normalizeCharts } from './charts';
 import type { ChartSpecVM } from '../types/domain';
 
 const asBar = (s: ChartSpecVM) => s as Extract<ChartSpecVM, { kind: 'bar' }>;
@@ -204,5 +204,24 @@ describe('fmtNum', () => {
     expect(fmtNum(12.34)).toBe('12.3');
     expect(fmtNum(0.456)).toBe('0.46');
     expect(fmtNum(0)).toBe('0'); // 展示层批次：零值整写（坐标轴 0.00 刻度观感差）
+    expect(fmtNum(2)).toBe('2'); // 批次一百五十二：整数值整写（计数刻度 "2.0" 观感差）
+    expect(fmtNum(1500)).toBe('1500');
+  });
+});
+
+describe('niceIntTicks', () => {
+  it('计数型值域整数刻度：1-2-5 步进，末条覆盖 maxV*1.08', () => {
+    expect(niceIntTicks(1)).toEqual({ ticks: [0, 1, 2], top: 2 });
+    expect(niceIntTicks(3)).toEqual({ ticks: [0, 1, 2, 3, 4], top: 4 });
+    expect(niceIntTicks(8)).toEqual({ ticks: [0, 2, 4, 6, 8, 10], top: 10 });
+    expect(niceIntTicks(100)).toEqual({ ticks: [0, 50, 100, 150], top: 150 });
+  });
+  it('末刻度始终 ≥ 数据最大值的 1.08 倍域（不悬空中段）', () => {
+    for (const maxV of [1, 2, 5, 7, 13, 40, 120]) {
+      const { ticks, top } = niceIntTicks(maxV);
+      expect(top).toBeGreaterThanOrEqual(maxV * 1.08);
+      expect(ticks[ticks.length - 1]).toBe(top);
+      expect(ticks[0]).toBe(0);
+    }
   });
 });

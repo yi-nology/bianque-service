@@ -9,6 +9,21 @@ export function fmtDateTime(v?: string | null, fallback = '-'): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// 相对时间（紧凑行内用：总览最近会话行等）：刚刚/N 分前/N 小时前/N 天前，越过 7 天
+// 回退 MM-DD。未来时间（时钟漂移）按刚刚处理；now 参数供测试注入。
+export function fmtRelative(v?: string | null, now = Date.now(), fallback = ''): string {
+  if (!v) return fallback;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return fallback;
+  const diff = now - d.getTime();
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 // 时钟面（时:分:秒；时间线/思维流条目时间）。固定 24 小时制，理由同上。
 export function fmtClock(v?: string | null, fallback = ''): string {
   if (!v) return fallback;

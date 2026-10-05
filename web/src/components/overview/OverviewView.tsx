@@ -1,9 +1,10 @@
-// 总览 = 行动台（spec 2026-09-19-console-workbench-simplify）：快速发起报障/巡检 + 待办
-// （待审批/会话动态）+ 最近会话直达，趋势/分布/资产健康次之；纯状态项已裁撤（LLM 调用卡、
-// Token 趋势图），审计事件收进默认折叠。mock/资产降级收敛为一行紧凑系统状态：全正常不渲染。
-// 30s 轮询（页面隐藏时暂停）；资产卡点击跳对应资产页。
+// 总览 = 行动台（spec 2026-09-19-console-workbench-simplify；批次一百五十二深度优化）：
+// 快速发起（意图驱动——描述现象即自动分诊，无需选报障/巡检入口）+ 待办（待审批/会话动态）
+// + 最近会话直达（行内相对时间），趋势/分布/资产健康次之；纯状态项已裁撤（LLM 调用卡、
+// Token 趋势图），审计事件收进默认折叠。mock/资产降级收敛为一行紧凑系统状态：全正常不
+// 渲染。30s 轮询（页面隐藏时暂停）；资产卡点击跳对应资产页。
 import { Button, Card, Col, Collapse, List, Row, Space, Statistic, Tooltip, Typography } from 'antd';
-import { fmtDateTime } from '../../utils/datetime';
+import { fmtDateTime, fmtRelative } from '../../utils/datetime';
 import {
   AlertOutlined,
   CloudServerOutlined,
@@ -144,9 +145,7 @@ export function OverviewView() {
 
   const a = data.assets;
   const degradedSet = new Set(a.degraded ?? []);
-  // mock 诚实化：后端 /overview 透出 LLM 链路真实形态（types/api.ts 由 chains 批次在改，
-  // 此处以局部交叉类型接住新字段，避免撞文件）。
-  const llm = (data as OverviewView & { llm?: { mock: boolean; model?: string } }).llm;
+  const llm = data.llm;
 
   const gotoSession = (id: string) => {
     openSession(id);
@@ -174,7 +173,7 @@ export function OverviewView() {
             size="small"
             hoverable
             onClick={() => navigate('approvals')}
-            style={data.approvals_pending > 0 ? { borderColor: '#d48806' } : undefined}
+            style={{ height: '100%', ...(data.approvals_pending > 0 ? { borderColor: '#d48806' } : {}) }}
           >
             <Statistic
               title="待审批"
@@ -188,7 +187,7 @@ export function OverviewView() {
           </Card>
         </Col>
         <Col xs={12} md={6}>
-          <Card size="small" hoverable onClick={() => navigate('sessions')}>
+          <Card size="small" hoverable onClick={() => navigate('sessions')} style={{ height: '100%' }}>
             <Statistic
               title="会话动态"
               value={data.sessions.today}
@@ -200,10 +199,11 @@ export function OverviewView() {
           </Card>
         </Col>
         <Col xs={12} md={6}>
-          <Card size="small">
+          <Card size="small" style={{ height: '100%' }}>
             <Statistic title="7 日成本" value={fmtCost(data.usage.cost_usd)} />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {data.usage.sessions_7d} 会话 · {(data.usage.prompt_tokens + data.usage.completion_tokens).toLocaleString()} tokens
+              {data.usage.sessions_7d} 会话 · {data.usage.llm_calls} 次调用 ·{' '}
+              {(data.usage.prompt_tokens + data.usage.completion_tokens).toLocaleString()} tokens
             </Typography.Text>
           </Card>
         </Col>
@@ -219,7 +219,7 @@ export function OverviewView() {
             <List
               size="small"
               dataSource={sessions.slice(0, 8)}
-              locale={{ emptyText: '暂无会话：点上方「报障」发起第一次诊断' }}
+              locale={{ emptyText: '暂无会话：点上方「发起诊断」开始第一次诊断' }}
               renderItem={(s) => (
                 <List.Item style={{ padding: '6px 0', cursor: 'pointer' }} onClick={() => gotoSession(s.session_id)}>
                   <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -231,6 +231,9 @@ export function OverviewView() {
                         {s.host}
                       </span>
                     )}
+                    <span style={{ flexShrink: 0, fontSize: 11, color: 'var(--text-secondary)' }}>
+                      {fmtRelative(s.updated_at, Date.now(), '')}
+                    </span>
                     <span style={{ flexShrink: 0 }}>
                       <SessionStatusTag status={s.status} />
                     </span>

@@ -5,7 +5,7 @@
 // 密集采样（单系列 >40 点）收敛为纯曲线去数据点刷屏。
 import { useId, useMemo, useState } from 'react';
 import type { ChartSpecVM } from '../../types/domain';
-import { chartColor, fmtNum } from '../../utils/charts';
+import { chartColor, fmtNum, niceIntTicks } from '../../utils/charts';
 import {
   CHART_H as H, CHART_INNER_H as INNER_H, CHART_INNER_W as INNER_W, CHART_PAD as PAD, CHART_W as W,
   ChartLegend, ChartTip, YGrid, labelSrcOf, labelStepOf, seriesName, vxOf,
@@ -24,12 +24,22 @@ export function LineChart({ spec }: { spec: LineSpec }) {
   const { yMax, ticks, maxLen } = useMemo(() => {
     let maxV = 0;
     let len = 0;
+    let allInt = true;
     for (const s of spec.series) len = Math.max(len, s.points.length);
-    for (const { s } of visible) for (const p of s.points) maxV = Math.max(maxV, p.v);
-    const yTop = maxV <= 0 ? 1 : maxV * 1.08;
-    // 全零序列（计数类指标常态）用 0/1 两条整数网格线，避免 0.25 这类小数刻度
-    const ticksLocal = maxV <= 0 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1].map((r) => r * yTop);
-    return { yMax: yTop, ticks: ticksLocal, maxLen: len };
+    for (const { s } of visible)
+      for (const p of s.points) {
+        maxV = Math.max(maxV, p.v);
+        if (!Number.isInteger(p.v)) allInt = false;
+      }
+    // 全零序列（计数类指标常态）用 0/1 两条整数网格线；计数型（全整数）用 1-2-5 步进
+    // 整数刻度——比例刻度会把「1 个会话」铺成 0.27/0.54 小数轴（批次一百五十二）。
+    if (maxV <= 0) return { yMax: 1, ticks: [0, 1], maxLen: len };
+    if (allInt) {
+      const n = niceIntTicks(maxV);
+      return { yMax: n.top, ticks: n.ticks, maxLen: len };
+    }
+    const yTop = maxV * 1.08;
+    return { yMax: yTop, ticks: [0, 0.25, 0.5, 0.75, 1].map((r) => r * yTop), maxLen: len };
   }, [spec, visible]);
 
   // xy 各系列自身点数均分（系列间点数可能不同）；直接吃系列对象，显隐不影响坐标语义。

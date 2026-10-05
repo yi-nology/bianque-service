@@ -628,6 +628,13 @@ export interface KeyCountView {
   n: number;
 }
 
+// OverviewLlmView LLM 链路真实形态（mock 诚实化，IDL OverviewLlmView 同名投影）：
+// 不配 key 的静默 mock 在总览页常驻显形，杜绝把占位报告当真诊断。
+export interface OverviewLlmView {
+  mock: boolean;
+  model?: string; // 实际缺省链模型名（mock 模式=mock-model）
+}
+
 export interface OverviewView {
   sessions: OverviewSessionsView;
   usage: OverviewUsageView;
@@ -636,6 +643,7 @@ export interface OverviewView {
   approvals_pending: number;
   recent_audit: AuditItemView[];
   agent_dist: KeyCountView[]; // 近 7 天专家环节调用 TOP8（柱状图）
+  llm?: OverviewLlmView; // 缺省=旧服务端未下发（状态行不渲染模拟模式提示）
 }
 
 // ── 审批列表（跨会话审批中心，IDL ApprovalListView）──

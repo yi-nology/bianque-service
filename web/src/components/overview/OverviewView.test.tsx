@@ -16,6 +16,7 @@ vi.mock('../../store/sessionStore', async (orig) => ({
 
 import { getOverview } from '../../api/overview';
 import { useAuthStore } from '../../store/authStore';
+import { useSessionStore } from '../../store/sessionStore';
 
 const fixt1: OverviewData = {
   sessions: { total: 12, active: 2, waiting_approval: 1, succeeded: 8, failed: 1, cancelled: 0, today: 3 },
@@ -63,6 +64,20 @@ describe('OverviewView', () => {
     expect(screen.getByText('io-analysis')).toBeTruthy();
   });
 
+  it('最近会话行渲染相对时间（store 数据直落，批次一百五十二）', async () => {
+    useSessionStore.setState({
+      sessions: [
+        {
+          session_id: 's1', case_id: 'c1', status: 'succeeded', title: 'CPU 飙高排查', host: 'web-01',
+          prompt_tokens: 0, completion_tokens: 0, llm_calls: 0, cost_usd: 0, updated_at: new Date().toISOString(),
+        },
+      ],
+    });
+    render(<OverviewView />);
+    expect(await screen.findByText('CPU 飙高排查')).toBeTruthy();
+    expect(screen.getByText('刚刚')).toBeTruthy();
+  });
+
   it('非 admin 不渲染资产健康与审计面板（权限面收口）', async () => {
     useAuthStore.setState({ role: 'user' });
     render(<OverviewView />);
@@ -81,7 +96,7 @@ describe('OverviewView', () => {
   });
 
   it('mock 链路形态出现系统状态行（紧凑条替代横幅）', async () => {
-    const mocked = { ...fixt1, llm: { mock: true, model: 'mock-model' } } as OverviewData & { llm?: { mock: boolean; model?: string } };
+    const mocked: OverviewData = { ...fixt1, llm: { mock: true, model: 'mock-model' } };
     vi.mocked(getOverview).mockResolvedValueOnce(mocked);
     render(<OverviewView />);
     expect(await screen.findByText(/模拟模式/)).toBeTruthy();

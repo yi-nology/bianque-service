@@ -4,7 +4,7 @@
 // 展示层升级批次：图例点击显隐系列、入场自零线生长动画（styles.css bq-bar-grow）。
 import { useMemo, useState } from 'react';
 import type { ChartSpecVM } from '../../types/domain';
-import { chartColor, fmtNum } from '../../utils/charts';
+import { chartColor, fmtNum, niceIntTicks } from '../../utils/charts';
 import {
   CHART_H as H, CHART_INNER_H as INNER_H, CHART_INNER_W as INNER_W, CHART_PAD as PAD, CHART_W as W,
   ChartLegend, ChartTip, YGrid, labelSrcOf, labelStepOf, seriesName, vxOf,
@@ -23,22 +23,32 @@ export function BarChart({ spec }: { spec: BarSpec }) {
     let len = 0;
     let dMin = 0;
     let dMax = 0;
+    let allInt = true;
     for (const s of spec.series) len = Math.max(len, s.points.length);
     for (const { s } of visible) {
       for (const p of s.points) {
         dMin = Math.min(dMin, p.v);
         dMax = Math.max(dMax, p.v);
+        if (!Number.isInteger(p.v)) allInt = false;
       }
     }
-    const top = dMax <= 0 ? 1 : dMax * 1.08;
+    // 计数型（全整数非负）用 1-2-5 步进整数刻度；负值/小数保持比例刻度（批次一百五十二）。
+    if (dMax <= 0 && dMin >= 0) return { cats: len, yMin: 0, yTop: 1, ticks: [0, 1], maxLen: len };
+    if (allInt && dMin >= 0) {
+      const n = niceIntTicks(dMax);
+      return { cats: len, yMin: 0, yTop: n.top, ticks: n.ticks, maxLen: len };
+    }
+    const top = dMax * 1.08;
     const lo = dMin >= 0 ? 0 : dMin * 1.08;
-    const ticksLocal = dMax <= 0 && lo === 0 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1].map((r) => lo + (top - lo) * r);
+    const ticksLocal = [0, 0.25, 0.5, 0.75, 1].map((r) => lo + (top - lo) * r);
     return { cats: len, yMin: lo, yTop: top, ticks: ticksLocal, maxLen: len };
   }, [spec, visible]);
 
   const yOf = (v: number) => PAD.t + INNER_H * (1 - (v - yMin) / (yTop - yMin));
   const groupW = cats > 0 ? INNER_W / cats : INNER_W;
-  const barW = Math.max(2, (groupW * 0.62) / Math.max(1, visible.length));
+  // 柱宽上限：类目少（常态=TOP 分布只有两三类）时不允许柱吞满组宽——单类目曾横贯全图
+  // （批次一百五十二；上限取 viewBox 单位，超限柱在组内居中）。
+  const barW = Math.min(56, Math.max(2, (groupW * 0.62) / Math.max(1, visible.length)));
 
   const labelSrc = labelSrcOf(spec.series);
   const labelStep = labelStepOf(maxLen);

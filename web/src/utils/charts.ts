@@ -186,11 +186,32 @@ export function normalizeCharts(raw: unknown): ChartSpecVM[] {
   return out;
 }
 
-// fmtNum 坐标轴/图例数值格式：0 整写；≥100 取整，≥1 一位小数，否则两位。
+// fmtNum 坐标轴/图例数值格式：0 与整数值整写（计数型刻度 "2.0" 观感差，批次一百五十二
+// 收编）；其余 ≥100 取整，≥1 一位小数，否则两位。
 export function fmtNum(v: number): string {
-  if (v === 0) return '0';
+  if (v === 0 || Number.isInteger(v)) return String(v);
   const abs = Math.abs(v);
   if (abs >= 100) return v.toFixed(0);
   if (abs >= 1) return v.toFixed(1);
   return v.toFixed(2);
+}
+
+// niceIntTicks 计数型（全整数）值域的整数刻度族：1-2-5 步进向上取整，含 0 基线，
+// 末条覆盖 maxV*1.08——返回 top 供调用方作值域上限，让数据最大值落在网格线附近而非
+// 悬在刻度带中段（治「会话数 0/0.27/0.54」这类比例刻度刷小数，批次一百五十二）。
+export function niceIntTicks(maxV: number): { ticks: number[]; top: number } {
+  const raw = Math.max(maxV, 1) / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  let step = mag * 10;
+  for (const m of [1, 2, 5]) {
+    if (mag * m >= raw) {
+      step = mag * m;
+      break;
+    }
+  }
+  step = Math.max(1, step);
+  const top = Math.ceil((maxV * 1.08) / step) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= top + step / 2; v += step) ticks.push(v);
+  return { ticks, top };
 }

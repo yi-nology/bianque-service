@@ -1,5 +1,6 @@
-// IM 通道录入/编辑 Modal（批次九十三 DB 化）：lark 通道参数 + 凭证实例引用下拉。
-// 编辑态 slug 禁用（进会话绑定键，建后不可改）；凭证下拉列 type=lark 启用实例，
+// IM 通道录入/编辑 Modal（批次九十三 DB 化）：通道 kind + 凭证实例引用下拉。
+// 编辑态 slug 禁用（进会话绑定键，建后不可改）；凭证下拉按所选 kind 过滤启用实例
+//（批次一百四十三起支持 lark/dingtalk/wecom/qq 四 kind，切换 kind 即清凭证引用），
 // 无实例时空态引导去「凭证」页创建。批次一百零四团队作用域：admin 可留空=全局，
 // 成员须挂本队（产出会话随入口落团）。
 import { Alert, Form, Input, Modal, Select, Switch, Typography } from 'antd';
@@ -17,7 +18,7 @@ export interface TeamOption {
 interface Props {
   open: boolean;
   initial?: ImChannelStatus; // 有值 = 编辑态
-  credOptions: CredentialView[]; // type=lark 且启用的凭证实例
+  credOptions: CredentialView[]; // 四 kind 的启用凭证实例（按 kind 过滤在本组件内）
   teamOptions: TeamOption[]; // 可挂团队（admin=全量团队；成员=本队）
   isAdmin: boolean; // admin 可建全局通道（团队留空）
   submitting?: boolean;
@@ -30,15 +31,32 @@ const ROUTING_OPTIONS = [
   { value: 'member', label: '按成员（每成员各一会话）' },
 ];
 
+// kind 与凭证 type 同名同构（后端 channelKindRegistry 单源；此处为展示层镜像）。
+const KIND_OPTIONS = [
+  { value: 'lark', label: '飞书（自建应用）' },
+  { value: 'dingtalk', label: '钉钉（企业内部应用）' },
+  { value: 'wecom', label: '企业微信（自建应用）' },
+  { value: 'qq', label: 'QQ 开放平台机器人' },
+];
+
+const KIND_CRED_HINT: Record<string, string> = {
+  lark: '飞书自建应用（App ID + App Secret）',
+  dingtalk: '钉钉企业内部应用（Client ID + Client Secret）',
+  wecom: '企业微信自建应用（回调两件 + corp 三件）',
+  qq: 'QQ 开放平台机器人（AppID + AppSecret）',
+};
+
 export function ImChannelFormModal({ open, initial, credOptions, teamOptions, isAdmin, submitting, onOk, onCancel }: Props) {
   const [form] = Form.useForm();
   const editing = Boolean(initial);
+  const kind = Form.useWatch('kind', form) ?? 'lark';
+  const kindCreds = credOptions.filter((c) => c.type === kind && c.enabled);
 
   useEffect(() => {
     if (!open) return;
     form.setFieldsValue({
       slug: initial?.id ?? '',
-      kind: 'lark',
+      kind: initial?.kind && initial.kind !== 'loopback' ? initial.kind : 'lark',
       enabled: initial ? initial.enabled : true,
       expert: initial?.expert ?? '',
       entry: initial?.entry && initial.entry !== '' ? initial.entry : 'incident',
@@ -53,7 +71,7 @@ export function ImChannelFormModal({ open, initial, credOptions, teamOptions, is
     form.validateFields().then((values: ImChannelFormValues) => {
       onOk({
         slug: values.slug,
-        kind: 'lark',
+        kind: values.kind,
         enabled: values.enabled,
         expert: (values.expert ?? '').trim(),
         entry: (values.entry ?? '').trim() || 'incident',
@@ -87,14 +105,20 @@ export function ImChannelFormModal({ open, initial, credOptions, teamOptions, is
         >
           <Input disabled={editing} placeholder="lark-main" />
         </Form.Item>
+        <Form.Item name="kind" label="通道类型" extra={KIND_CRED_HINT[kind]}>
+          <Select
+            options={KIND_OPTIONS}
+            onChange={() => form.setFieldValue('credential_ref', undefined)}
+          />
+        </Form.Item>
         <Form.Item
           name="credential_ref"
-          label="飞书凭证"
-          rules={[{ required: true, message: '请选择飞书凭证实例' }]}
+          label="凭证实例"
+          rules={[{ required: true, message: '请选择凭证实例' }]}
           extra={
-            credOptions.length === 0 ? (
+            kindCreds.length === 0 ? (
               <Typography.Text type="warning">
-                暂无可用凭证：请先到「凭证」页创建 type=飞书自建应用 的实例（App ID + App Secret）
+                暂无该类型可用凭证：请先到「凭证」页创建 {KIND_CRED_HINT[kind] ?? kind} 类型的实例
               </Typography.Text>
             ) : (
               '密钥密封存储，本页只选引用'
@@ -102,8 +126,8 @@ export function ImChannelFormModal({ open, initial, credOptions, teamOptions, is
           }
         >
           <Select
-            placeholder="选择 type=lark 的凭证实例"
-            options={credOptions.map((c) => ({ value: c.name, label: c.name }))}
+            placeholder={`选择 type=${kind} 的凭证实例`}
+            options={kindCreds.map((c) => ({ value: c.name, label: c.name }))}
           />
         </Form.Item>
         <Form.Item

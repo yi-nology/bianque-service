@@ -2352,6 +2352,53 @@ print('found running='+str(ch[0]['running']).lower() if ch else 'missing')" 2>/d
   && pass "A98 消息回调负例 404" || fail "A98 消息回调异常"
 pkill -f "bianque-a98-wecom" 2>/dev/null || true; kill_port "${A98_PORT}" || true
 
+# ═══ A100 QQ 通道（批次一百四十三 IM 通道广度对标）：kind 注册面单源/凭证建通/
+# 假凭证探活失败显形/测试端点分派（独立实例 8974；WS 网关全链由单测假网关覆盖，
+# 真网关不可离线复现——A98 wecom 同策略） ═══
+say "A100 qq 通道：kind 校验单源/凭证建通/探活失败显形/测试端点（独立实例 8974）"
+A100_PORT=8974
+pkill -f "bianque-a100-qq" 2>/dev/null || true; kill_port "${A100_PORT}" || true; sleep 1
+A100_BIN="$(mktemp -d)/bianque-a100-qq"; cp "$E2E_BIN" "${A100_BIN}"
+export BQ_SERVER_PORT="${A100_PORT}"
+("${A100_BIN}" -env local > /tmp/bianque-e2e-a100.log 2>&1 &)
+unset BQ_SERVER_PORT
+A100_BASE="http://127.0.0.1:${A100_PORT}"
+wait_health "${A100_BASE}" 20 && pass "A100 qq 实例健康" || fail "A100 实例未起"
+# kind 注册面单源：未知 kind 拒绝文案必须含 qq（supportedChannelKinds 派生口径）
+A100_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/create" \
+  -d '{"slug":"a100-noop","kind":"noop","enabled":false,"credential_ref":"a100-cred"}')
+echo "${A100_BAD}" | grep -q '暂不支持' && echo "${A100_BAD}" | grep -q 'lark/qq/wecom' \
+  && pass "A100 未知 kind 拒绝文案含 qq（注册表单源）" || fail "A100 kind 校验异常: ${A100_BAD}"
+# QQ 凭证+通道（假凭证 enabled=true：Resync 拉起 → 探活快速失败显形）
+A100_CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a100-qq-cred","type":"qq","fields":{"app_id":"qq-fake","app_secret":"sec-fake"}}')
+echo "${A100_CRED}" | grep -q '"code":0' && pass "A100 qq 凭证创建" || fail "A100 凭证失败: ${A100_CRED}"
+A100_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/create" \
+  -d '{"slug":"e2e-qq","kind":"qq","enabled":true,"credential_ref":"a100-qq-cred"}')
+echo "${A100_CH}" | grep -q '"code":0' && pass "A100 qq 通道创建" || fail "A100 通道失败: ${A100_CH}"
+# 通道状态：假凭证探活失败显形（running=false + error 非空——A93/A98 同款语义；
+# 有界轮询吸收探活网络时延）
+A100_STS='missing'
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  A100_STS=$(curl -s -m 5 "${A100_BASE}/api/v1/im/channels" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['data']
+ch=[c for c in (d.get('items') or []) if c.get('id')=='e2e-qq']
+print('failed' if ch and not ch[0]['running'] and ch[0].get('error') else ('pending' if ch else 'missing'))" 2>/dev/null)
+  [ "${A100_STS}" = "failed" ] && break
+  sleep 1
+done
+[ "${A100_STS}" = "failed" ] && pass "A100 通道探活失败显形（running=false+error 非空）" || fail "A100 状态异常: ${A100_STS}"
+# 测试端点（TestChannel 按 kind 注册表分派探针）：假凭证 → ok=false
+A100_TST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/test" \
+  -d '{"slug":"e2e-qq"}')
+echo "${A100_TST}" | grep -q '"ok":false' && pass "A100 测试端点假凭证 ok=false" || fail "A100 测试端点异常: ${A100_TST}"
+# 删通道（会话绑定保留语义不变）
+A100_DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE}/api/v1/im/channels/delete" \
+  -d '{"slug":"e2e-qq"}')
+echo "${A100_DEL}" | grep -q '"code":0' && pass "A100 qq 通道删除" || fail "A100 删除失败: ${A100_DEL}"
+pkill -f "bianque-a100-qq" 2>/dev/null || true; kill_port "${A100_PORT}" || true
+
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
 # 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。

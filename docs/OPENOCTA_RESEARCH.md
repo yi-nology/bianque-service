@@ -1,6 +1,8 @@
 # OpenOcta（八爪鱼）调研与对标
 
 > 调研时间：2026-09-12～13。方法：GitHub 仓库浅克隆（openocta/openocta @ v1.0.x，Apache-2.0）+ 五个子系统源码级深读（调用编排/插件/Skill/MCP/数字员工，共约 300 次文件检索），并与扁鹊同期代码现状逐项对照。本文是调研结论与本批次落地的沉淀，供汇报与后续决策引用。
+>
+> **2026-10-05 二次复核**：重新浅克隆 master HEAD `0c7dac2`（2026-09-16，此后上游仅此一提交，changelog 最新 1.2.0@2026-07-08）。§2 十条源码结论逐条再核实**全部成立**，复核增量与扁鹊后端实现深度对比见 §7；§1–§6 保留 9-12 原文作历史记录。
 
 ## 1. 项目速览
 
@@ -131,3 +133,74 @@ e2e 增 A33（总览聚合字段完整+今日桶联动+degraded 必空）/A34（
 
 1. **IM 渠道入站**（唯一未启动的大项，原定独立 spec）：企微/钉钉/飞书回调接入 → 决策树路由进专家（复用扁鹊已有路由，不做 OpenOcta 式静态绑定）→ notifier 四通道回程。需独立安全设计（回调验签、防重放、租户边界）与产品拍板。
 2. 低价值留档项：含 `": "` 的多行描述会被复检 400 拒（可做转义友好化）；A28「8s 内 2 拍」计时断言在高载下偶发失配（复跑即绿，已拆其 fail 文案里的变量名字节炸弹 `$RUNS≠`——C locale 下高位字节并入 bash 变量名扫描，`set -u` 致命）。
+
+## 7. 2026-10-05 复核与后端实现深度对比
+
+> 复核方法：重新浅克隆 master（HEAD `0c7dac2`）+ 两路并行源码勘探（OpenOcta 全量再核对 / 扁鹊当前工作树 13 维盘点）。本节为增量记录，OpenOcta 路径均相对 `src/`。
+
+### 7.1 上游动态与复核基准
+
+- **上游基本停滞**：距 v1.0.x 调研后 master 仅一个提交（Add LICENSE，2026-09-16）；changelog 最新版本 1.2.0@2026-07-08（changelog 版本号与 git tag 序列不完全对应，以 master HEAD 为准）。扁鹊同期推进约 100 个批次，**双方后端深度差距进一步拉大**。
+- §2 十条源码结论逐条复核**全部仍成立**（判定表见 §7.2）；仓库卫生问题 `embedding_model.txt`（41KB 含真实用户对话的调试 dump）到 HEAD **仍在仓库根**。
+
+### 7.2 十条结论复核判定
+
+| # | 结论（§2） | HEAD 状态 | 关键证据（HEAD 重新核实） |
+|---|---|---|---|
+| 1 | 编排=eino ADK DeepAgent+TurnLoop，JSONL 每轮重水化 | 仍成立（有小补） | `agent/eino/engine.go:116`；`agent/runtime/runtime.go:136`（MaxIteration=50）；`session_turn_loop.go:241`（WithPreempt AfterToolCalls）。**新增：TurnLoop checkpoint 双写（file_checkpoint_store）+ preempt 发 `stop_reason:"preempted"` 事件（:402-408）** |
+| 2 | 插件系统不存在 | 仍成立 | plugin-sdk 全仓零 import；`config/schema.go:428` PluginsConfig 零消费；`channels/builtin/register.go:18` 硬编码五通道注册 |
+| 3 | Skill 渐进披露真、治理空壳 | 仍成立（机理确凿） | `skills/loader.go:373-380` parseMetadata 只读 skillKey → Metadata.OS/Requires 永空 → `skills/filter.go:50-72` 的 OS 检查是**永不触发的死代码**；skills.install stub（`handlers/skills.go:1239`）；市场安装请求无 version 字段（`site_install.go:26`） |
+| 4 | MCP 纯 client 且脆弱 | 仍成立 | `acp/mcp/client.go:167-180` 超时配置零消费；:80-99 URL 无鉴权 header；`manager.go:19-46` 连接失败仅 log 不重试；:162-175 schema 丢 enum/items；`engine.go:100` 审批只拦 execute；`handlers/chat.go:2290` 每 runtime 各起连接 |
+| 5 | 员工=manifest+静态路由 | 仍成立（一处细化） | `employees/store.go:14`；`inbound_sink.go:53-71`。**细化：OpenAPI 入口会话 key 带 `:run:<rec>:<conv>` 后缀（`open_api_chat.go:159`），与 Web/IM 非真同会话，仅共享员工指纹池——「四入口同一会话」修正为三入口+OpenAPI 同池** |
+| 6 | Swarm 无 planner；A2A 贴标签 | 仍成立 | `swarm/orchestrator.go:152-204` 成员产出只广播不聚合回传主会话；a2a 端点默认 404（`gateway/http/a2a.go:26`） |
+| 7 | 「L4 自进化」写路径零调用 | 仍成立 | `agent/evolution/store.go:147,180,216` Add/Replace/Remove 全仓零调用；唯一消费者 `runtime.go:168` 只读注入 |
+| 8 | cron 投递失败静默 | 仍成立 | `cron_delivery.go:167` invoke 三哑赋值；:195-197 webhook 失败无日志直接 return |
+| 9 | 审批只拦 execute | 仍成立+恶化 | `approval_middleware.go:25-46` 拦截集合仅 "execute"；**第二套 `pkg/security` ApprovalQueue 全仓无生产者（只有读侧），exec.approvals.* 全 stub（`handlers/exec_approvals.go`）；命令策略落盘 `DefaultMode:"bypassPermissions"`（runtime.go:409）**——详见 §7.3-⑥ |
+| 10 | Runtime 指纹池化 | 仍成立 | `chat_runtime_pool.go:12-48` sha256 十因子指纹；池内 MCP 连接随 runtime 重建不跨会话（chat.go:2358 onEvict） |
+
+### 7.3 复核增量八条（新发现）
+
+1. **本地推理是 1.2.0 唯一的真材料**：`pkg/embeddedmodels` 43 文件 5323 行——hybridgroup/yzma **进程内 llama.cpp（purego 绑定，非子进程）**+ 模型广场（内嵌 77 条目目录/下载/内存适配推荐）+ OpenAI 兼容代理（`/api/embedded-models/v1` chat/completions 含流式与 tool-calls 解析、`/v1/embeddings`）；三平台运行时坑全处理（macOS `macffi` 预置签名 libffi 绕 AMFI、Windows VC runtime/DLL path 特判），带 14 个测试文件。
+2. **应用自更新真代码**：`pkg/appupdate`——deb/rpm（systemd stop→dpkg→enable→start 自退进程）/dmg（hdiutil+ditto）/exe 全平台，桌面与服务端共用版本检查 API。
+3. **cozeloop trace 默认外发（事故级默认值）**：eino-ext callbacks/cozeloop 挂全局回调导出模型/工具 span，config schema **硬编码默认 workspace/token**，未配置时 enabled=true 即默认向外部端点上发调用链数据。
+4. **go-rod 浏览器自动化=唯一联网执行面**：有头 Chromium 单例多 tab CDP 管理+浏览器自动安装（`pkg/browser`）；web_search/web_fetch 普通网页工具被硬编码禁用（runtime.go:362-365）。
+5. **网关 HTTP 鉴权硬编码禁用**：`gateway/http/auth.go:16` `const gatewayHTTPAuthDisabled = true`——全部 `/api/*` 的 token 校验直通（注释自述「恢复校验时改为 false」）；WS 未配置 token 即匿名可用。
+6. **审批安全三实锤**（承接 §7.2-⑨）：拦截面仅 execute 一工具；ApprovalQueue 无生产者=第二套审批只有读侧空转；命令策略落盘 bypassPermissions。服务端形态部署即接近裸奔。
+7. 工程质量信号：75 个 _test.go 集中在 eino/embeddedmodels/a2ui，`src/test/` 仅 1 个端到端协议测试；非测试代码 68 处 TODO/stub；`_ =` 静默丢弃密集（webhook 失败无日志）；chat.go 3200+ 行巨石。
+8. token 统计进 transcript 但 **Go 侧无价格表不算钱**（usage.go 以 MissingCostEntries 计缺失）；成本口径依赖上游写入的 cost 字段。
+
+### 7.4 与扁鹊后端实现深度对比（2026-10-05 口径）
+
+**总评**：同一技术栈（Go + CloudWeGo eino）长出的两个物种——OpenOcta=桌面单进程+文件存储+会话内循环的个人数字员工；扁鹊=服务端多副本+PG 状态机+平台治理的编排平台。治理/可靠性/编排/安全四轴扁鹊全面领先；OpenOcta 独有优势收敛在三个**产品面**（本地 GGUF 推理/IM 通道广度/浏览器自动化），而非后端深度。
+
+基本盘：
+
+| | OpenOcta | 扁鹊（2026-10-05 工作树） |
+|---|---|---|
+| 宿主/并发 | 桌面 Wails/systemd 网关/CLI 三宿主单进程；每 sessionKey 池化 Runtime，无队列无调度器（唯一调度器=cron） | 服务端单二进制多副本；创建/执行分离——bq_session 入队→leader 租约 dispatcher 认领→在飞限幅（缺省 8） |
+| 存储 | 全文件（JSON/JSONL/Bleve），sessions.json 全量读写，无数据库无事务 | PostgreSQL 20+ 张 bq_* 表，输入队列/取消控制/恢复全表驱动 |
+| 多租户 | 无（渠道发信人白名单是唯一入站防线） | team_id 贯穿会话/凭证/链/工单/自动化，三档可见性 |
+| 工程规模 | 431 go 文件≈6.2 万行（不含测试）/75 测试文件/集成测试近空白 | 236 个 _test.go；e2e 3778 行≈839 断言；architecture-check 门禁+BATCHES.md 领号制 |
+| 巨石信号 | chat.go 3200+ 行；68 处 TODO/stub；`_ =` 静默丢弃密集 | runApp 484 行组合根为已知最厚点（后端重构批四轮拆分后） |
+
+**编排内核（同栈不同哲学）**：OpenOcta 直接消费 eino ADK 预制件（deep DeepAgent+TurnLoop+JSONL 每轮重水化），质量是全仓最高但天花板=单进程内存态；扁鹊自建 agentkit+自研调度平面——created→running 条件迁移认领（零行退出=双跑守卫）、共享墙钟 deadline、跨副本取消控制事件、实例心跳租约孤儿恢复（RecoverInterrupted）、panic 防线、链级 checkpoint 逐节点存报告+输入哈希防漂移。复杂度显著更高，换来的正是多副本水平扩展与崩溃可恢复——桌面工具与服务平台的一道分水岭。一个对偶：OpenOcta 的 Runtime 指纹池化（sha256 十因子）设计干净，但池内 MCP 连接随 runtime 重建、不跨会话；扁鹊是进程级 MCP Pool 跨会话长连接复用。
+
+九面对照：
+
+| 面 | OpenOcta | 扁鹊 | 定性 |
+|---|---|---|---|
+| 意图路由 | 渠道→员工静态配置一对一日绑定，无内容理解 | 七层决策链（硬规则→消歧→P0→概念守卫→LLM 0.6 门槛→关键词→症状兜底）+词表外置包 YAML+粘性/澄清四态+路由 golden 门禁 | 碾压 |
+| 多智能体编排 | DeepAgent 单体循环；Swarm 有房间配额但无 planner 无结果回传；A2A 仅类型引用 | 链 DAG 校验+并行 FanIn+条件边+结论合议层（多报告裁决+证据档位）+终报结构化（final_report_json 双写/severity 聚合/覆写尾迹） | 碾压 |
+| MCP | 纯 client：无超时/无鉴权 header/无重连/schema 丢 enum/审批不覆盖/连接不跨会话 | 池长连接复用+可配超时贯通真执行路径+policy 审计闸+凭证声明式注入+OAuth2 PKCE+outputSchema 注册表+包声明缺省硬关+反向 MCP server | 碾压 |
+| 插件/技能 | .so 死代码+配置化石+frontmatter 解析桩致 requires/os 死代码+install stub | 插件容器（缺省硬关/保留名/原子回滚）+pack-lint semver 门+血缘+hub 索引面+安装 provenance+zip 直传 | 领先一个世代 |
+| 审批/安全 | HTTP 鉴权硬编码禁用+审批只拦 execute+队列无生产者+bypassPermissions | 四模式权限+受审执行通道（HMAC approvaltoken）+JWT/OIDC+匿名配额+行为审计+netguard SSRF 守卫 | 碾压（其服务端部署≈裸奔） |
+| 记忆/知识 | Knowledge Vault 真实现（Bleve+向量 0.55/0.45 混检，无 key 退化关键词）；L4 写路径零调用 | bq_memory_atom 三级锚点+签名去重+RAG 双态（Milvus/TF-IDF 兜底）+K1 飞轮+Runbook 提炼+患者画像 | 领先（其 vault 检索实现本身干净） |
+| 可观测 | token 进 transcript 但无价格表不算钱；cozeloop 默认外发 | 事件面约 40 种+按模型计价+OTel GenAI span+决策树逐层 trace+watchdog 不变量+事件保留策略 | 领先 |
+| 自动化/可靠性 | cron 投递失败至今静默丢弃，无重试无死信 | 自动化链 anchor 认领防双跑+续约+扫期；告警路由 DB 化+告警直起诊断链；webhook HMAC 强制档 | 碾压 |
+| 会话/状态 | transcript JSONL 单一事实源（优雅但有全量读写天花板） | bq_session+bq_event 双核心，事件保留策略+历史压缩+SSE 先订阅再回放补窗口 | 领先 |
+
+### 7.5 行动含义
+
+1. 9-12 借鉴批次（MCP 治理+Runbook 提炼）之后，剩余可借面收敛为三个产品向：**①本地推理**（需先拍板要不要桌面/离线形态；扁鹊 embedding 走外置 TEI，无零依赖本地推理对应物）、**②IM 通道补广度**（勘误：钉钉 stream 扁鹊批次九十九已有，真缺口=QQ 开放平台机器人——已随批次一百四十三落地；余下 wecom-aibot 智能机器人形态挂账——扁鹊 wecom 企业应用已覆盖组织机器人场景，iLink 个人微信中继明确不借=第三方合规风险）、**③go-rod 浏览器自动化工具面**。均属产品面，非后端深度问题。
+2. §3 对照表无需改写：十条结论全部维持；OpenOcta 上游停滞期间本节随批低频复核即可——建议触发点为其 changelog 出现大于 1.2.0 的版本再全量复核。
+3. OpenOcta 安全三实锤（§7.3-⑤⑥）可作反向检查清单：扁鹊对照项均已有闸（authn 中间件/受审执行通道/策略模式缺省非 bypass），无对应缺口。

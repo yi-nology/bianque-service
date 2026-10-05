@@ -60,6 +60,13 @@ func waitCond(t *testing.T, d time.Duration, cond func() bool) {
 	t.Fatal("条件等待超时")
 }
 
+// genOf 代际锁读（Start 协程锁写 *gen——race 干净口径）。
+func genOf(mu *sync.Mutex, gen *int) int {
+	mu.Lock()
+	defer mu.Unlock()
+	return *gen
+}
+
 func statusOf(m *Manager, id string) *ChannelStatus {
 	for _, s := range m.Statuses() {
 		if s.ID == id {
@@ -77,7 +84,7 @@ func TestResyncAddStartAndRemove(t *testing.T) {
 	m.Resync(ctx, []ChannelSpec{{ID: "ch-a", Kind: "rsys", NewChannel: func() Channel {
 		return &rsysChannel{id: "ch-a", gen: gen, mu: mu}
 	}, Rev: 1}})
-	waitCond(t, 2*time.Second, func() bool { return *gen == 1 })
+	waitCond(t, 2*time.Second, func() bool { return genOf(mu, gen) == 1 })
 	if st := statusOf(m, "ch-a"); st == nil || !st.Running {
 		t.Fatalf("通道应在跑: %+v", st)
 	}
@@ -96,14 +103,14 @@ func TestResyncChangeRestartsInstance(t *testing.T) {
 		}, Rev: rev}}
 	}
 	m.Resync(ctx, mk(1))
-	waitCond(t, 2*time.Second, func() bool { return *gen == 1 })
+	waitCond(t, 2*time.Second, func() bool { return genOf(mu, gen) == 1 })
 	m.Resync(ctx, mk(2)) // Rev 变 → 重启（新实例代际 +1）
-	waitCond(t, 2*time.Second, func() bool { return *gen == 2 })
+	waitCond(t, 2*time.Second, func() bool { return genOf(mu, gen) == 2 })
 	// 同 spec 重复对账：不重启（幂等）
 	m.Resync(ctx, mk(2))
 	time.Sleep(100 * time.Millisecond)
-	if *gen != 2 {
-		t.Fatalf("同 spec 重复对账不应重启，实得 %d 代", *gen)
+	if g := genOf(mu, gen); g != 2 {
+		t.Fatalf("同 spec 重复对账不应重启，实得 %d 代", g)
 	}
 }
 

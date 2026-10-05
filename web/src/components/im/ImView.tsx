@@ -23,6 +23,9 @@ import { useAsyncResource } from '../../hooks/useListResource';
 const KIND_LABEL: Record<string, string> = {
   loopback: '回环（调试）',
   lark: '飞书',
+  dingtalk: '钉钉',
+  wecom: '企业微信',
+  qq: 'QQ 机器人',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -64,7 +67,8 @@ export function ImView() {
   const [chatType, setChatType] = useState<'p2p' | 'group'>('p2p');
   const [sender, setSender] = useState('');
   const [attNames, setAttNames] = useState('');
-  // 通道管理（批次九十三）：表单 Modal 态 + lark 凭证候选 + 行级 busy。
+  // 通道管理（批次九十三）：表单 Modal 态 + IM 通道凭证候选（批次一百四十三起
+  // 覆盖四 kind：lark/dingtalk/wecom/qq；按 kind 过滤在表单 Modal 内做）。行级 busy。
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ImChannelStatus | undefined>(undefined);
   const [credOptions, setCredOptions] = useState<CredentialView[]>([]);
@@ -83,7 +87,9 @@ export function ImView() {
     setFormOpen(true);
     try {
       const res = await listCredentials();
-      setCredOptions((res.credentials ?? []).filter((c) => c.type === 'lark' && c.enabled));
+      setCredOptions((res.credentials ?? []).filter(
+        (c) => ['lark', 'dingtalk', 'wecom', 'qq'].includes(c.type) && c.enabled,
+      ));
     } catch {
       setCredOptions([]); // 凭证面不可达：下拉空态引导文案兜底
     }

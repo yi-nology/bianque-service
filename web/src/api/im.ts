@@ -20,7 +20,7 @@ export interface ImChannelStatus {
 
 export interface ImChannelSaveInput {
   slug: string;
-  kind: string; // v1=lark
+  kind: string; // lark/dingtalk/wecom/qq（后端 channelKindRegistry 单源；loopback 为内置调试件不入库）
   enabled: boolean;
   expert?: string;
   entry?: string;

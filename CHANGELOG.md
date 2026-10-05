@@ -3,6 +3,38 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十五 · IM 通道广度对标（QQ 开放平台机器人通道）
+
+### Added
+- **QQ 通道（`internal/im/qq.go`，IM 矩阵第五 kind）**：官方 WS 网关长连接收群/单聊
+  AT 消息（出站连接型，与飞书/钉钉同形态免公网回调）——网关循环手写而非 botgo SDK
+  会话管理（其面向频道 intents，群/单聊 `C2C_GROUP_AT_MESSAGES=1<<25` 不在覆盖面，
+  OpenOcta qq 通道同款实证）；断链 1s→60s 退避重连 + 会话 RESUME 续约（INVALID_SESSION
+  弃约改 Identify）+ 读超时看门狗（2.5 拍无下行判僵死，QQ 无 ws 层 ping/pong）+
+  写侧互斥 + ctx 砸连快速退出；探活先行显形（`QQProbe` 拿 app access token）。
+- **被动回投语义**：QQ 群/单聊消息 API 无 webhook 形态、主动消息需平台额度——回投
+  带最近入站 `msg_id` 引用 + `msg_seq` 递增（同 id 上限 5 条/约 5 分钟时效，超窗
+  QQ 侧拒收错误显形）+ 1500 字 rune 安全截断；无引用记忆显形错误（重启后等新消息
+  刷新；多副本非连接副本恒显形——钉钉 sessionWebhook 记忆同款边界，包注释如实声明）。
+- **可测性超越存量通道**：token/网关/API 三端点包级变量缝合，单测假 WS 网关全链
+  （Identify 形态/READY/群·单聊事件归一/心跳 ACK/断链 RESUME 续约逐帧断言）——
+  飞书/钉钉受 SDK 黑盒限制只能测到探活+解析两层，QQ 全链进程内可测（5 用例）。
+- **治理面接线**：`channelKindRegistry` qq 项（build/probe 单源分派）+ 凭证
+  `defs/qq.yaml`（app_id/app_secret 双字段，collab 域）+ 两张注册表守门测试
+  （channelKind/credential 计数随批更新）+ e2e **A100 段**（kind 校验单源文案含
+  qq/假凭证探活失败显形 running=false+error/测试端点按 kind 分派探针，独立实例
+  8974）。
+- **控制台**：通道表单 kind 选择器（凭证下拉按所选 kind 过滤、切换即清引用、四
+  kind 人话提示）+ KIND_LABEL 补齐钉钉/企微（批九十九/一百零一遗留陈旧缺项）+
+  IM 凭证候选扩四类型。
+- **依赖**：gorilla/websocket v1.5.3 转直接依赖（钉版保 GO-2026-6278 清除；QQ 网关
+  直接消费，零新增第三方依赖）。
+
+### 明确不借
+- 个人微信 iLink 中继（第三方个人号协议，合规风险）；wecom-aibot 智能机器人形态
+  挂账（扁鹊 wecom 企业应用已覆盖组织机器人场景）；频道（guild）AT 消息不接
+  （chat 形态平面不扩第三种 chatType）。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十三 · 一百三十八 P2-2 挂账清偿·终报受众分档 API 侧
 
 ### Added

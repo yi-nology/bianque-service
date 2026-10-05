@@ -102,6 +102,17 @@ var channelKindRegistry = map[string]channelKindDef{
 				f["corp_id"], f["corp_secret"], f["agent_id"]).Probe()
 		},
 	},
+	// qq（批次一百四十三）：QQ 开放平台机器人 app_id/app_secret 双字段（WS 网关
+	// 群/单聊 AT 消息 + v2 被动回投）。
+	"qq": {
+		secretFields: []string{"app_id", "app_secret"},
+		build: func(slug string, f map[string]string) im.Channel {
+			return im.NewQQChannel(slug, f["app_id"], f["app_secret"])
+		},
+		probe: func(_ string, f map[string]string) error {
+			return im.QQProbe(f["app_id"], f["app_secret"])
+		},
+	},
 }
 
 // supportedChannelKinds 受支持 kind 清单（字典序；校验文案随注册表单源派生）。
@@ -124,7 +135,7 @@ func validateChannelInput(in *ChannelInput) error {
 			in.Kind, strings.Join(supportedChannelKinds(), "/")))
 	}
 	if in.CredentialRef == "" {
-		return ekiterrors.NewBadRequestError("credential_ref 必填（「凭证」页维护 type=lark 实例）")
+		return ekiterrors.NewBadRequestError("credential_ref 必填（「凭证」页维护对应类型凭证实例）")
 	}
 	switch in.GroupRouting {
 	case "", "shared", "member":
@@ -135,7 +146,8 @@ func validateChannelInput(in *ChannelInput) error {
 }
 
 // validateCredentialRefForKind 按通道 kind 的凭证类型期望校验（批次一百零一）：
-// lark/dingtalk/wecom 通道分别要求同名类型凭证；未知 kind 回落 lark（v1 兼容）。
+// 各通道要求同名类型凭证（lark/dingtalk/wecom/qq，注册表单源派生）；未知 kind 回落
+// lark（v1 兼容）。
 // 批次一百零四加作用域约束：非 admin 只能引用对自己可见的凭证（global/本队 team 档/
 // 本人 user 档）——与「凭证」页 List 过滤单源 credentialVisibleTo。
 func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref string, v Viewer, mine map[string]bool) error {

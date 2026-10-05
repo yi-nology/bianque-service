@@ -22,8 +22,8 @@ type teamFilterRow struct {
 
 func TestTeamRowsVisible(t *testing.T) {
 	rows := []teamFilterRow{
-		{TeamID: "", Name: "global"},    // 全局行恒可见
-		{TeamID: "ops", Name: "mine"},   // 本队行
+		{TeamID: "", Name: "global"},      // 全局行恒可见
+		{TeamID: "ops", Name: "mine"},     // 本队行
 		{TeamID: "other", Name: "theirs"}, // 他队行不可见
 	}
 	got := teamRowsVisible(rows, map[string]bool{"ops": true}, func(r teamFilterRow) string { return r.TeamID })
@@ -80,7 +80,7 @@ func TestFilterHitOps(t *testing.T) {
 		{WebhookFilter{Op: "contains", Value: "zz"}, "xabc", true, false},
 		{WebhookFilter{Op: "exists", Value: "true"}, nil, true, true},
 		{WebhookFilter{Op: "exists", Value: "true"}, nil, false, false},
-		{WebhookFilter{Op: "exists", Value: ""}, nil, true, true},   // 空 Value=期待存在
+		{WebhookFilter{Op: "exists", Value: ""}, nil, true, true},       // 空 Value=期待存在
 		{WebhookFilter{Op: "exists", Value: "false"}, nil, false, true}, // false=期待缺失
 		{WebhookFilter{Op: "regex", Value: "^a+$"}, "aaa", true, true},
 		{WebhookFilter{Op: "regex", Value: "^a+$"}, "aab", true, false},
@@ -106,7 +106,7 @@ func TestFilterHitOps(t *testing.T) {
 // ── IM 通道 kind 注册表（im_channel_svc.go）──
 
 func TestChannelKindRegistry(t *testing.T) {
-	wantKinds := []string{"dingtalk", "lark", "wecom"} // 字典序（校验文案派生口径）
+	wantKinds := []string{"dingtalk", "lark", "qq", "wecom"} // 字典序（校验文案派生口径）
 	if got := supportedChannelKinds(); !reflect.DeepEqual(got, wantKinds) {
 		t.Errorf("supportedChannelKinds = %v, want %v", got, wantKinds)
 	}
@@ -114,6 +114,7 @@ func TestChannelKindRegistry(t *testing.T) {
 		"lark":     {"app_id", "app_secret"},
 		"dingtalk": {"client_id", "client_secret"},
 		"wecom":    {"token", "encoding_aes_key", "corp_id", "corp_secret", "agent_id"},
+		"qq":       {"app_id", "app_secret"},
 	}
 	for kind, want := range wantSecrets {
 		def, ok := channelKindRegistry[kind]

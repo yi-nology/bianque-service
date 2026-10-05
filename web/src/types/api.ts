@@ -41,6 +41,14 @@ export interface SessionView {
   memory_pendings?: number; // 保留近轮结论原文条数
   conv_mode?: 'auto' | 'quick' | 'deep'; // 对话模式（批次三十九；空=auto 智能分诊）
   target_pending?: boolean; // 目标待确认（意图驱动创建反问轮中）
+  pending_question?: string; // 目标反问问题文本（批次一百三十八待确认卡）
+  pending_options?: PendingTargetOption[]; // 结构化选项（[{label,target}]，空=无卡）
+}
+
+// 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）
+export interface PendingTargetOption {
+  label: string;
+  target?: string;
 }
 
 // IDL L24-30 + L7-11 调用树字段 + report（protocol.Report JSON 串；空=未产出）
@@ -78,6 +86,8 @@ export interface SessionSummary {
   cost_usd: number;
   updated_at?: string; // RFC3339；侧栏会话历史时间分组锚点（缺省=旧服务端，落「更早」）
   target_pending?: boolean; // 目标待确认（意图驱动创建反问轮中）
+  pending_question?: string; // 目标反问问题文本（批次一百三十八）
+  pending_options?: PendingTargetOption[];
 }
 
 // IDL L44-46

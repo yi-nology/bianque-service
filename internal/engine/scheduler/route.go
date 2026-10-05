@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"context"
 	"strings"
 
@@ -59,6 +60,23 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
 		// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
 		s.updatePinned(ctx, db, sess, dec)
+		// 待确认卡数据落库（批次一百三十八）：反问轮持久化问题+结构化选项（前端渲染
+		// 可点选卡片），消解/逃逸/正常路由轮清除——卡片状态与路由决策单源同轮。
+		if dec.Action == "clarify" && dec.Question != "" {
+			optsJSON := ""
+			if len(dec.Options) > 0 {
+				if raw, err := json.Marshal(dec.Options); err == nil {
+					optsJSON = string(raw)
+				}
+			}
+			if err := repo.SetSessionPendingAsk(ctx, db, sess.SessionID, dec.Question, optsJSON); err != nil {
+				s.logf("session=%s 写待确认卡失败: %v", sess.SessionID, err)
+			}
+		} else if sess.TargetPending || sess.PendingQuestion != "" {
+			if err := repo.SetSessionPendingAsk(ctx, db, sess.SessionID, "", ""); err != nil {
+				s.logf("session=%s 清待确认卡失败: %v", sess.SessionID, err)
+			}
+		}
 		payload := map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 		}

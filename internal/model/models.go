@@ -42,6 +42,11 @@ type Session struct {
 	//（scheduler/target.go）。机器身份（告警/自动化/链）与 healthcheck/chain 入口不置位，
 	// 机器编排行为不变；host 仍按创建缺省落 localhost，下游零感知。
 	TargetPending bool   `gorm:"default:false" json:"target_pending,omitempty"`
+	// PendingQuestion/PendingOptions 目标反问待确认卡数据（批次一百三十八）：反问轮
+	// 落问题文本与结构化选项（[{label,target}]）供前端渲染可点选卡片；消解/逃逸轮清除
+	//（question 空=无待确认）。与 PendingClarify（消歧关键词挂起态）正交不复用。
+	PendingQuestion string `gorm:"size:256" json:"pending_question,omitempty"`
+	PendingOptions  string `gorm:"size:512" json:"pending_options,omitempty"`
 	Status        string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
 	CurrentStep   string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
 	Title         string `json:"title,omitempty"`

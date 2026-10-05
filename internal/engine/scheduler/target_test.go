@@ -3,6 +3,7 @@
 package scheduler
 
 import (
+	"encoding/json"
 	"context"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 func TestTargetCuesAndSignals(t *testing.T) {
@@ -539,5 +541,52 @@ func TestResolveTargetStep(t *testing.T) {
 	step = s.resolveTargetStep(ctx, db, sess10, "cluster", "第五个", "第五个", "workflow/fault-diagnosis", "0")
 	if step.resolved || step.ask {
 		t.Fatalf("集群序数越界应逃逸: %+v", step)
+	}
+}
+
+// 批次一百三十八：待确认卡数据随路由轮写入/清除——clarify 决策轮持久化问题+结构化
+// 选项，消解轮（TargetPending 清位后正常路由）清除；未挂过卡的会话零写放大。
+func TestSessionPendingAskRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	sess := &model.Session{SessionID: "pa1", Host: "localhost", TargetPending: true}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := &Scheduler{}
+	dec := Decision{Target: TargetFault}
+	if !s.maybeTargetClarify(ctx, db, &dec, sess, "帮我看看服务器", strings.ToLower("帮我看看服务器")) {
+		t.Fatal("无目标信号应反问")
+	}
+	if dec.Action != "clarify" || dec.Question == "" || len(dec.Options) == 0 {
+		t.Fatalf("clarify 决策应带问题与选项: %+v", dec)
+	}
+	// 模拟 HandleTask 的落库分支（与 route.go 同一 repo 调用形态）。
+	optsJSON, _ := json.Marshal(dec.Options)
+	if err := repo.SetSessionPendingAsk(ctx, db, sess.SessionID, dec.Question, string(optsJSON)); err != nil {
+		t.Fatal(err)
+	}
+	var mid model.Session
+	if err := db.Where("session_id = ?", "pa1").First(&mid).Error; err != nil {
+		t.Fatal(err)
+	}
+	if mid.PendingQuestion != dec.Question || !strings.Contains(mid.PendingOptions, dec.Options[0].Label) {
+		t.Fatalf("待确认卡未落库: q=%q opts=%q", mid.PendingQuestion, mid.PendingOptions)
+	}
+	// 消解轮：目标落定 → 清除。
+	s.applyTargetEndpoint(ctx, db, sess, &dec, "localhost", "", "测试消解")
+	if err := repo.SetSessionPendingAsk(ctx, db, sess.SessionID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var end model.Session
+	if err := db.Where("session_id = ?", "pa1").First(&end).Error; err != nil {
+		t.Fatal(err)
+	}
+	if end.PendingQuestion != "" || end.PendingOptions != "" {
+		t.Fatalf("消解后待确认卡应清除: q=%q opts=%q", end.PendingQuestion, end.PendingOptions)
+	}
+	// 清除幂等：空 question 且列本就为空 → 零行更新不报错。
+	if err := repo.SetSessionPendingAsk(ctx, db, sess.SessionID, "", ""); err != nil {
+		t.Fatalf("空清除应幂等: %v", err)
 	}
 }

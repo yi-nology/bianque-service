@@ -8,6 +8,7 @@ import { errMsg, setToken, token as currentToken } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useSessionEvents } from '../../hooks/useSessionEvents';
 import { SessionHeader } from './SessionHeader';
+import { TargetPendingCard } from './TargetPendingCard';
 import { EventTimeline } from '../timeline/EventTimeline';
 
 export function ShareView({ token }: { token: string }) {
@@ -49,6 +50,7 @@ export function ShareView({ token }: { token: string }) {
       ) : session ? (
         <>
           <SessionHeader session={session} readonly />
+          <TargetPendingCard session={session} readonly />
           <EventTimeline />
         </>
       ) : (

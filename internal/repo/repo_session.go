@@ -114,6 +114,20 @@ func updateFinalColumns(exec *gorm.DB, sessionID, report string, reportJSON *str
 		Updates(map[string]any{"final_report": report, "final_report_json": jsonValue}).Error
 }
 
+// SetSessionPendingAsk 目标/标准化反问待确认卡数据（批次一百三十八）：question 空=清除
+//（消解/逃逸轮调用；仅在有数据时才发 UPDATE，未挂过卡的会话零写放大）。
+func SetSessionPendingAsk(ctx context.Context, db *gorm.DB, sessionID, question, options string) error {
+	if question == "" {
+		res := db.WithContext(ctx).Model(&model.Session{}).
+			Where("session_id = ? AND pending_question <> ''", sessionID).
+			Updates(map[string]any{"pending_question": "", "pending_options": ""})
+		return res.Error
+	}
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{"pending_question": question, "pending_options": options}).Error
+}
+
 // SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。
 // 跨轮澄清衔接：上一轮路由反问的关键词存这里，下一轮输入先按它做确定性分支匹配。
 func SetSessionPendingClarify(ctx context.Context, db *gorm.DB, sessionID, keyword string) error {

@@ -11,6 +11,7 @@ import { CommandPalette } from './components/layout/CommandPalette';
 import { SideNav } from './components/layout/SideNav';
 import { TopBar } from './components/layout/TopBar';
 import { Composer } from './components/session/Composer';
+import { TargetPendingCard } from './components/session/TargetPendingCard';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
@@ -243,6 +244,7 @@ export default function App() {
           ) : (
             <>
               <SessionHeader session={session} />
+              <TargetPendingCard session={session} />
               <ErrorBoundary>
                 <EventTimeline />
               </ErrorBoundary>

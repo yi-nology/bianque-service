@@ -412,3 +412,61 @@ func TestApplyJudgeEndorsement(t *testing.T) {
 		t.Fatalf("无候选应原样返回: %q %+v", got2, agg2)
 	}
 }
+
+// 批次一百三十七：severity/impact_scopes 证据侧字段以 orig 为准——合议自报 severity 属
+// 越权输出，与 recommendation 同语义剥离。
+func TestMergeJudgeSeverityOwnership(t *testing.T) {
+	orig := &protocol.Report{
+		AgentName: "a", Confidence: protocol.ConfidenceHigh,
+		Severity:     protocol.SeverityHigh,
+		ImpactScopes: protocol.StringList{"svc-a"},
+	}
+	judge := &protocol.Report{
+		AgentName: "workflow/verdict-judge", Confidence: protocol.ConfidenceHigh,
+		Severity:     protocol.SeverityCritical,
+		ImpactScopes: protocol.StringList{"judge-fabricated"},
+	}
+	out := mergeJudge(judge, orig)
+	if out.Severity != protocol.SeverityHigh {
+		t.Fatalf("severity 应以 orig 为准: %q", out.Severity)
+	}
+	if len(out.ImpactScopes) != 1 || out.ImpactScopes[0] != "svc-a" {
+		t.Fatalf("impact_scopes 应以 orig 为准: %v", out.ImpactScopes)
+	}
+}
+
+// 批次一百三十七：dispute 钳制同收 severity（≤medium）；未评估/adopt 不动。
+func TestApplyDisputeCapSeverity(t *testing.T) {
+	judge := &protocol.Report{AgentName: "workflow/verdict-judge",
+		Verdicts: protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictDispute}}}
+	final := &protocol.Report{Confidence: protocol.ConfidenceHigh, Severity: protocol.SeverityCritical}
+	applyDisputeCap(final, judge, "a")
+	if final.Confidence != protocol.ConfidenceMedium || final.Severity != protocol.SeverityMedium {
+		t.Fatalf("dispute 应双钳 ≤medium: conf=%s sev=%s", final.Confidence, final.Severity)
+	}
+	untouched := &protocol.Report{Confidence: protocol.ConfidenceLow, Severity: ""}
+	applyDisputeCap(untouched, judge, "a")
+	if untouched.Severity != "" || untouched.Confidence != protocol.ConfidenceLow {
+		t.Fatalf("未评估/低值不得被拉: %+v", untouched)
+	}
+	adopt := &protocol.Report{AgentName: "workflow/verdict-judge",
+		Verdicts: protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}}}
+	kept := &protocol.Report{Confidence: protocol.ConfidenceHigh, Severity: protocol.SeverityHigh}
+	applyDisputeCap(kept, adopt, "a")
+	if kept.Severity != protocol.SeverityHigh {
+		t.Fatalf("adopt 不钳: %q", kept.Severity)
+	}
+}
+
+// 批次一百三十七：合议指令带证据引用契约；嗅探前缀【结论合议】不动。
+func TestJudgeInstructionCitesEvidenceIDs(t *testing.T) {
+	in := judgeInstruction("磁盘满了", nil, 0)
+	if !strings.HasPrefix(in, "【结论合议】") {
+		t.Fatalf("mock 嗅探前缀不得变动: %q", in[:20])
+	}
+	for _, want := range []string{"evidence_ids", "宁缺勿造"} {
+		if !strings.Contains(in, want) {
+			t.Fatalf("指令缺证据引用契约 %q", want)
+		}
+	}
+}

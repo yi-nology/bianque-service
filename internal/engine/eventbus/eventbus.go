@@ -39,6 +39,10 @@ const (
 	EventExecutionDegraded   = "execution_degraded"   // 执行面缺失（MCP 池未装配），已批准方案降级 DryRun 的显式留痕
 	EventRemediationExecuted = "remediation_executed" // 受审变更执行回执（批次九十四）：批准→执行完成后的汇总留痕（executor/change_ref/host/步骤数）
 	EventSessionFinished     = "session_finished"
+	// EventReportSuperseded 终报覆写版本尾迹（批次一百三十七）：成功收尾覆写 final_report
+	// 前旧报告非空且不同时发布——bq_event 持久化留痕，控制台回放可拼历史版本链（载荷只
+	// 带头尾摘录防大字段；旧报告全文仍以折叠进压缩面的路径为准）。
+	EventReportSuperseded = "report_superseded"
 
 	// 过程可观测事件（此前是调度器里的字符串字面量，收编进词表同源管理）：
 	// reasoning/text 为 agent 过程思考与中间答复；tool_call/tool_result 经 call_id 配对；

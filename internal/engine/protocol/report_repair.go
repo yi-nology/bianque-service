@@ -67,7 +67,7 @@ func ParseReport(raw string) (*Report, error) {
 		return r, true
 	}
 	if r, ok := tryParse(candidate); ok {
-		return &r, nil
+		return withEvidenceIDs(&r), nil
 	}
 	// 修复通道：模型常见语法损坏（无效转义 \|、尾逗号、未闭合括号、全角结构标点）——
 	// 修复后重试。修复产物整体降置信 low（markRepaired）：能救回结构但字段完整性已
@@ -75,19 +75,26 @@ func ParseReport(raw string) (*Report, error) {
 	// ——实弹审计 Critical）。
 	if repaired := jsonrepair.Repair(candidate); repaired != candidate {
 		if r, ok := tryParse(repaired); ok {
-			return markRepaired(&r), nil
+			return markRepaired(withEvidenceIDs(&r)), nil
 		}
 	}
 	// 提取通道：前缀散文/后缀散文包裹的 JSON 对象（"基于以上数据，输出统一报告：{...}供参考"）。
 	if extracted := jsonrepair.ExtractObject(candidate); extracted != "" {
 		if r, ok := tryParse(extracted); ok {
-			return &r, nil
+			return withEvidenceIDs(&r), nil
 		}
 		if r, ok := tryParse(jsonrepair.Repair(extracted)); ok {
-			return markRepaired(&r), nil
+			return markRepaired(withEvidenceIDs(&r)), nil
 		}
 	}
 	return nil, ErrNotReport
+}
+
+// withEvidenceIDs 解析出口统一挂号（批次一百三十七）：三条成功路径（直解/修复/提取）
+// 都过这里，证据编号自解析起即稳定，下游聚合/合并/合议引用不重排。
+func withEvidenceIDs(r *Report) *Report {
+	AssignEvidenceIDs(r)
+	return r
 }
 
 // markRepaired 修复通道产物降级：置信钳 low（下游 verify/needs_review 语义承接）。

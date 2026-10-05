@@ -278,11 +278,23 @@ func (s *Scheduler) concludeFlow(ctx context.Context, sess *model.Session, input
 			annotateJudgeVeto(readonly)
 		}
 		applyDisputeCap(readonly, judgeRep, recSource)
+		s.checkEvidenceCitations(sess, readonly)
 		return readonly, nil
 	}
 	plan, err := s.planAndApprove(ctx, sess, input, chain)
 	if err != nil {
 		return nil, err
 	}
-	return finalizeWithPlan(judgeRep, plan, planBase, recSource), nil
+	final := finalizeWithPlan(judgeRep, plan, planBase, recSource)
+	s.checkEvidenceCitations(sess, final)
+	return final, nil
+}
+
+// checkEvidenceCitations 合议证据引用完整性留痕（批次一百三十七）：verdicts[].evidence_ids
+// 引用了终报证据集里不存在的编号时只 logf 告警——引用是增强通道不是数据本体，缺引用
+// 不拦截不回改（LLM 造号/裁剪丢条目都会走到这里，留痕供合议质量观测）。
+func (s *Scheduler) checkEvidenceCitations(sess *model.Session, final *protocol.Report) {
+	if missing := protocol.CheckEvidenceRefs(final); len(missing) > 0 {
+		s.logf("session=%s 合议证据引用缺失（编号不在终报证据集，已忽略）: %v", sess.SessionID, missing)
+	}
 }

@@ -69,10 +69,14 @@ func (s StringList) Std() []string { return []string(s) }
 
 // Evidence 蒸馏后的单项证据：发现 + 关键行（snippet ≤200 且须含具体数据点）。
 // 模型常把工具名写在 type/item/name/source 键下——解码时回退到 tool。
+// ID 证据编号（批次一百三十七，结论可回溯面）：`<agent>#E<n>`，ParseReport 侧确定性
+// 挂号（已有值不覆盖）；verdicts[].evidence_ids 引用它，聚合/合并只追加不重排，编号
+// 全程稳定。
 type Evidence struct {
 	Tool           string `json:"tool"`
 	Snippet        string `json:"snippet"`
 	Interpretation string `json:"interpretation"`
+	ID             string `json:"id,omitempty"`
 }
 
 func (e *Evidence) UnmarshalJSON(data []byte) error {
@@ -84,6 +88,7 @@ func (e *Evidence) UnmarshalJSON(data []byte) error {
 		Source         *string `json:"source"`
 		Snippet        *string `json:"snippet"`
 		Interpretation *string `json:"interpretation"`
+		ID             *string `json:"id"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -99,6 +104,9 @@ func (e *Evidence) UnmarshalJSON(data []byte) error {
 	}
 	if raw.Interpretation != nil {
 		e.Interpretation = *raw.Interpretation
+	}
+	if raw.ID != nil {
+		e.ID = strings.TrimSpace(*raw.ID)
 	}
 	return nil
 }
@@ -403,6 +411,11 @@ type VerdictItem struct {
 	Agent  string `json:"agent"`
 	Stance string `json:"stance"` // adopt|dispute|reject
 	Reason string `json:"reason,omitempty"`
+	// EvidenceIDs 裁决依据的证据编号（批次一百三十七）：引用所依据报告的 evidence.id
+	//（形如 specialists/memory-analysis#E2）——「引用证据说理」从 prompt 软要求升级为
+	// 结构化引用通道；容忍单字符串/数组双形态（StringList 宽容解码），引用不存在的
+	// 编号由引擎侧合并后校验（CheckEvidenceRefs），只在留痕面告警不拦截。
+	EvidenceIDs StringList `json:"evidence_ids,omitempty"`
 }
 
 // Verdicts 宽容解码（仿 ChartSpec）：stance 非法或 agent 为空的条目丢弃，绝不影响整报解析。
@@ -453,14 +466,16 @@ type Report struct {
 	Evidence       []Evidence  `json:"evidence,omitempty"`
 	Charts         []ChartSpec `json:"charts,omitempty"` // 可视化附件（占比→pie、时序→line、对比→bar、部署/依赖→topo），畸形由 ChartSpec 容错
 	Impact         string      `json:"impact,omitempty"`
+	ImpactScopes   StringList  `json:"impact_scopes,omitempty"` // 受影响对象清单（批次一百三十七，结构化补缺：host/服务/pod 级；聚合去重合并）
+	Severity       string      `json:"severity,omitempty"`      // 严重度 info|low|medium|high|critical（批次一百三十七；聚合取最高、dispute 钳 ≤medium；空=未评估）
 	Recommendation *Rec        `json:"recommendation,omitempty"`
 	RequestType    string      `json:"request_type,omitempty"` // 细粒度动作类别（风险分级用）
 	Risk           string      `json:"risk,omitempty"`
 	Rollback       string      `json:"rollback,omitempty"`
 	RollbackSteps  StringList  `json:"rollback_steps,omitempty"`
 	NeedsFollowup  StringList  `json:"needs_followup,omitempty"`
-	Confidence     string      `json:"confidence"`         // high|medium|low
-	Verdicts       Verdicts    `json:"verdicts,omitempty"` // 合议裁决（workflow/verdict-judge 专属）
+	Confidence     string      `json:"confidence"`          // high|medium|low
+	Verdicts       Verdicts    `json:"verdicts,omitempty"`  // 合议裁决（workflow/verdict-judge 专属）
 	Followups      []Followup  `json:"followups,omitempty"` // 结构化接力指令（批次一百二十七；引擎侧填写，非 LLM 输出字段）
 	Meta           *StepMeta   `json:"meta,omitempty"`      // 环节执行元数据（批次一百二十七；引擎回填，非 LLM 输出字段）
 	Summary        string      `json:"summary"`

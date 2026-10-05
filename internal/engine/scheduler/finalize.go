@@ -4,11 +4,14 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -93,6 +96,15 @@ func (s *Scheduler) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *model.Session, final *protocol.Report) (string, error) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
+	// 终报双源一次成形（批次一百三十七）：Markdown 用户面 + 协议 JSON 机器面（final_report_json，
+	// 下游自动化/工单回写消费）同源落库；序列化失败降级纯 Markdown 不阻塞收尾。
+	finalMD := protocol.Render(final)
+	finalJSON := ""
+	if raw, merr := json.Marshal(final); merr == nil {
+		finalJSON = string(raw)
+	} else {
+		s.logf("session=%s 终报协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
+	}
 	// 接管收尾优先于排队续跑：ErrSteered 已命中且仍有 admitted 条目（接管行待消费）时
 	// 接管消息才是下一轮主语（环节摘要作本轮报告、事件 cancelled+steered+continued），
 	// 不得走下方排队续跑分支。队列已空 = 条目已被本轮消费（消息已处理），按常规成功
@@ -102,7 +114,10 @@ func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 		return s.finalizeSteered(dctx, db, sess)
 	}
 	s.foldHistoryOnOverwrite(db, sess) // 本轮报告覆写上一轮结论前折叠（批次三十六折叠主入口）
-	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, protocol.Render(final))
+	// 覆写版本尾迹（批次一百三十七）：与折叠同源读 sess.FinalReport（同快照语义），
+	// 旧报告非空且不同时发 report_superseded 事件留痕——全文折叠进压缩面，事件只做版本链锚点。
+	s.pubReportSuperseded(sess, sess.FinalReport, finalMD)
+	_ = repo.SetSessionFinalReportWithJSON(dctx, db, sess.SessionID, finalMD, finalJSON)
 	// 会话级超时先于排队续跑判定：降级路径（LLM/工具失败吃掉 ctx 错误产出降级占位报告）
 	// 会把超时伪装成「成功」，这里在续跑/终态写之前复查 Cause——超时不自动续跑、不落
 	// succeeded，统一走 timed_out 收敛（流程产物保留在报告中，结果存疑显性化）。
@@ -144,8 +159,7 @@ func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 		s.finalizeCancelled(db, sess, nil)
 		return model.SessionCancelled, nil
 	}
-	finalMD := protocol.Render(final)
-	_ = repo.SetSessionFinalReport(dctx, db, sess.SessionID, finalMD)
+	_ = repo.SetSessionFinalReportWithJSON(dctx, db, sess.SessionID, finalMD, finalJSON)
 	// SSE 真打字机：定稿报告分片节奏化下发（走编排 ctx，取消/停机即停发——余量由
 	// 上面的 FinalReport 落库与 REST 报告端点兜底，绝不阻塞收尾簿记）。
 	s.streamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
@@ -176,6 +190,21 @@ func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	finished := s.needsReviewOutcome(dctx, db, sess.SessionID, final)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return model.SessionSucceeded, nil
+}
+
+// pubReportSuperseded 终报覆写版本尾迹（批次一百三十七 P2-3）：旧报告非空且与本轮不同
+// 时发 report_superseded 事件（bq_event 持久化），控制台回放可拼终报历史版本链。载荷
+// 头部摘录各 160 字符防大字段；旧全文已由 foldHistoryOnOverwrite 折叠进压缩面，本事件
+// 只做版本链锚点。同文本幂静默（接管摘要/取消文案等覆写不经此路径，只有成功收尾调）。
+func (s *Scheduler) pubReportSuperseded(sess *model.Session, prevReport, nextMD string) {
+	prev := strings.TrimSpace(prevReport)
+	if prev == "" || prev == strings.TrimSpace(nextMD) {
+		return
+	}
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventReportSuperseded, "info", map[string]any{
+		"previous_head": textutil.TruncEllipsis(prev, 160),
+		"next_head":     textutil.TruncEllipsis(strings.TrimSpace(nextMD), 160),
+	})
 }
 
 // needsReviewOutcome 成功终态的复核判定（HandleTask 分段提取，批次二十九）：

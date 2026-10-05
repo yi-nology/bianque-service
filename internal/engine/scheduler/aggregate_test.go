@@ -120,3 +120,52 @@ func TestAggregateDroppedRecsPreserved(t *testing.T) {
 		t.Fatalf("无第三者建议不应写保全: %+v", agg3.Followups)
 	}
 }
+
+// 批次一百三十七：severity 聚合只升不降（取子报告最高；全空=未评估不臆造）。
+func TestAggregateSeverityMax(t *testing.T) {
+	reports := []protocol.Report{
+		{AgentName: "a", Confidence: protocol.ConfidenceHigh, Severity: protocol.SeverityLow},
+		{AgentName: "b", Confidence: protocol.ConfidenceHigh, Severity: protocol.SeverityCritical},
+		{AgentName: "c", Confidence: protocol.ConfidenceHigh},
+	}
+	agg, _ := Aggregate("workflow/fault-diagnosis", reports)
+	if agg.Severity != protocol.SeverityCritical {
+		t.Fatalf("severity 应取最高: %q", agg.Severity)
+	}
+	agg2, _ := Aggregate("workflow/fault-diagnosis", reports[:1])
+	_ = agg2
+	none, _ := Aggregate("workflow/fault-diagnosis", []protocol.Report{{AgentName: "a", Confidence: protocol.ConfidenceHigh}})
+	if none.Severity != "" {
+		t.Fatalf("全未评估应保持空: %q", none.Severity)
+	}
+}
+
+// 批次一百三十七：impact_scopes 保序去重合并。
+func TestAggregateImpactScopesDedup(t *testing.T) {
+	reports := []protocol.Report{
+		{AgentName: "a", Confidence: protocol.ConfidenceHigh, ImpactScopes: []string{"svc-a", "pod-b"}},
+		{AgentName: "b", Confidence: protocol.ConfidenceHigh, ImpactScopes: []string{"pod-b", "", "svc-c"}},
+	}
+	agg, _ := Aggregate("workflow/fault-diagnosis", reports)
+	got := strings.Join(agg.ImpactScopes, ",")
+	if got != "svc-a,pod-b,svc-c" {
+		t.Fatalf("清单合并错误: %q", got)
+	}
+}
+
+// 批次一百三十七：证据编号稳定性——子报告已挂号原样保留，合成缺号补挂。
+func TestAggregateEvidenceIDStability(t *testing.T) {
+	reports := []protocol.Report{
+		{AgentName: "a", Confidence: protocol.ConfidenceHigh,
+			Evidence: []protocol.Evidence{{Tool: "free", Interpretation: "i", ID: "a#E1"}}},
+		{AgentName: "b", Confidence: protocol.ConfidenceHigh,
+			Evidence: []protocol.Evidence{{Tool: "ps", Interpretation: "i2"}}},
+	}
+	agg, _ := Aggregate("workflow/fault-diagnosis", reports)
+	if agg.Evidence[0].ID != "a#E1" {
+		t.Fatalf("已挂号被改写: %q", agg.Evidence[0].ID)
+	}
+	if agg.Evidence[1].ID != "b#E1" {
+		t.Fatalf("缺号未补挂: %q", agg.Evidence[1].ID)
+	}
+}

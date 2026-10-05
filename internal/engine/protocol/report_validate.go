@@ -60,6 +60,12 @@ func (r *Report) Validate() ([]string, error) {
 		}
 	}
 
+	// —— severity 白名单（批次一百三十七；warn 级放行——severity 是增强面，未知值
+	// 渲染按未评估处理，不因它拦整份报告） ——
+	if r.Severity != "" && !severityAll[r.Severity] {
+		warns = append(warns, fmt.Sprintf("severity 不在白名单: %q（按未评估处理）", r.Severity))
+	}
+
 	// —— evidence 蒸馏（warn 级：放行，留痕） ——
 	// 长度按字符（rune）计——与 kyaiops-filter.js 的 JS length 同判据，AGENTS.md「snippet ≤200 字符」。
 	for i, ev := range r.Evidence {

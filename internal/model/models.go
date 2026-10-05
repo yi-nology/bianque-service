@@ -45,8 +45,13 @@ type Session struct {
 	Status        string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
 	CurrentStep   string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
 	Title         string `json:"title,omitempty"`
-	FinalReport   string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
-	TraceID       string `json:"trace_id,omitempty"`
+	FinalReport string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	// FinalReportJSON 终报协议 JSON（批次一百三十七）：finalizeWithPlan 拼合产物的机器可读
+	// 真身——下游自动化/工单回写/外部集成消费此列（对标 HolmesGPT 全 JSON first-class），
+	// Markdown（FinalReport）仍是唯一用户可见面。仅成功收尾写入；失败/取消/超时等文案
+	// 路径为空。两列同源落库（SetSessionFinalReportWithJSON），禁单写一列造成口径分叉。
+	FinalReportJSON string `gorm:"type:text" json:"final_report_json,omitempty"`
+	TraceID         string `json:"trace_id,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
 	// 空 = confirm。创建后不可变更（一期不做运行中切换，防悬空审批竞态）。

@@ -9,7 +9,8 @@ import (
 
 // Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：
 // evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；charts 同语义透传
-// （去重+上限）；confidence 取最低；executed_steps 汇总。
+// （去重+上限）；confidence 取最低；executed_steps 汇总；severity 取最高（只升不降，
+// 批次一百三十七）；impact_scopes 去重合并；证据编号缺省补挂（合成报告兜底）。
 // 第二返回值为执行建议来源 slug（第一个 action != none && requires_approval 的子报告 AgentName；无则空串）。
 func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, string) {
 	agg := protocol.Report{
@@ -26,6 +27,10 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 	rank := map[string]int{protocol.ConfidenceHigh: 3, protocol.ConfidenceMedium: 2, protocol.ConfidenceLow: 1}
 
 	for _, r := range reports {
+		// 证据编号逐子报告补挂（批次一百三十七）：LLM 报告已在 ParseReport 挂号原样
+		// 保留；合成报告（stub/降级占位）缺号时以子报告 slug 为前缀补挂——编号指回
+		// 来源专家，裁决引用才可回溯。r 是循环副本，改写不外溢。
+		protocol.AssignEvidenceIDs(&r)
 		// evidence 透传（不二次提炼）。
 		agg.Evidence = append(agg.Evidence, r.Evidence...)
 		// 结构化接力指令透传（批次一百二十七）：与 needs_followup 字符串同口径合并。
@@ -34,6 +39,10 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 		agg.Charts = mergeCharts(agg.Charts, r.Charts)
 		// executed_steps 汇总（含子 agent 自身 slug）。
 		agg.ExecutedSteps = append(agg.ExecutedSteps, r.ExecutedSteps...)
+		// 严重度只升不降（批次一百三十七）：子报告未评估（空）不拉低聚合面。
+		agg.Severity = protocol.MaxSeverity(agg.Severity, r.Severity)
+		// 受影响对象清单透传去重（批次一百三十七）。
+		agg.ImpactScopes = mergeStringListDedup(agg.ImpactScopes, r.ImpactScopes)
 		if r.Conclusion != "" {
 			conclusions = append(conclusions, fmt.Sprintf("[%s] %s", r.AgentName, r.Conclusion))
 		}
@@ -64,16 +73,39 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 		}
 	}
 	preserveDroppedRecs(&agg, reports, recSource, carriedKey)
+	// 证据编号兜底（批次一百三十七）：逐子报告补挂后理论无缺号，这里防未来旁路路径
+	//（直接塞 agg.Evidence 的新代码）——已挂号的条目原样保留，编号全程稳定。
+	protocol.AssignEvidenceIDs(&agg)
 	agg.Conclusion = strings.Join(conclusions, "；")
 	agg.Impact = strings.Join(impacts, "；")
 	agg.Summary = strings.Join(summaries, "；")
 	return agg, recSource
 }
 
+// mergeStringListDedup 清单字段保序去重合并（impact_scopes 聚合语义：透传不改写条目）。
+func mergeStringListDedup(base, extra protocol.StringList) protocol.StringList {
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, s := range base {
+		seen[s] = true
+	}
+	out := base
+	for _, s := range extra {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
 // preserveDroppedRecs 未入聚合载体的执行建议保全（批次一百三十二 Phase②）：聚合按
 // 单建议设计，此前未入选建议被静默丢弃——合议选边（批次一百二十八）缓解了「选错」
 // 的面，但被丢弃建议对方案环节/终报读者不可见仍是信息缺口。与被采纳建议步集异源
-//（recStepsKey 异）的执行建议逐份写 Followup+needs_followup 双写（批次一百二十七
+// （recStepsKey 异）的执行建议逐份写 Followup+needs_followup 双写（批次一百二十七
 // 双写纪律），注入视图/合议/方案环节/终报跟进栏均可见；步集同源=同标的共识，不写
 // （防噪音）。recSource 为空（无可执行建议被聚合采纳）不写。
 func preserveDroppedRecs(agg *protocol.Report, reports []protocol.Report, recSource, carriedKey string) {

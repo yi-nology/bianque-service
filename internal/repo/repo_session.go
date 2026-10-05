@@ -90,13 +90,23 @@ func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, repo
 	return ok, err
 }
 
-// SetSessionFinalReport 只写报告文本，不动 status（实弹修复 2026-09-08：
-// 原实现顺带硬写 status='succeeded'，导致所有"失败报告"路径把失败会话标成 succeeded，
-// 紧随的 running→failed 条件更新 0 行落空——终态语义由调用方 UpdateSessionStatus 显式迁移）。
+// SetSessionFinalReport 文案路径报告写（失败/取消/超时/接管说明）：写 Markdown 并同时
+// 清协议 JSON——两列必须同源（model.FinalReportJSON 口径契约），文案轮残留上一轮成功
+// 报告的 JSON 会造成「Markdown=已取消、JSON=旧成功报告」的分叉。status 语义不变
+//（实弹修复 2026-09-08：绝不顺带动终态，终态由调用方 UpdateSessionStatus 显式迁移）。
 func SetSessionFinalReport(ctx context.Context, db *gorm.DB, sessionID, report string) error {
 	return db.WithContext(ctx).Model(&model.Session{}).
 		Where("session_id = ?", sessionID).
-		Update("final_report", report).Error
+		Updates(map[string]any{"final_report": report, "final_report_json": ""}).Error
+}
+
+// SetSessionFinalReportWithJSON 终报双写（批次一百三十七）：Markdown 用户面 + 协议 JSON
+// 机器面同源落库。仅成功收尾调用（final 非 nil 才有协议产物）；文案路径走
+// SetSessionFinalReport（清 JSON）。status 语义同上：不动终态。
+func SetSessionFinalReportWithJSON(ctx context.Context, db *gorm.DB, sessionID, report, jsonRaw string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{"final_report": report, "final_report_json": jsonRaw}).Error
 }
 
 // SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。

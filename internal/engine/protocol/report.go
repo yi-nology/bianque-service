@@ -34,6 +34,39 @@ const (
 	ConfidenceLow    = "low"
 )
 
+// 严重度枚举（批次一百三十七，终报结构化补缺）：info|low|medium|high|critical。
+// 与 confidence 相互独立——confidence 说「结论可信到什么程度」，severity 说「问题本身
+// 有多重」。专家可不填（空=未评估，渲染与聚合按缺席处理）；聚合面取子报告最高值
+// （只升不降），dispute 钳制与 confidence 同钳 ≤medium。
+const (
+	SeverityInfo     = "info"
+	SeverityLow      = "low"
+	SeverityMedium   = "medium"
+	SeverityHigh     = "high"
+	SeverityCritical = "critical"
+)
+
+var severityAll = map[string]bool{
+	SeverityInfo: true, SeverityLow: true, SeverityMedium: true,
+	SeverityHigh: true, SeverityCritical: true,
+}
+
+// SeverityRank 严重度序（越大越重；空=0 未评估）。聚合取 max、dispute 钳制都用它。
+var SeverityRank = map[string]int{
+	SeverityInfo: 1, SeverityLow: 2, SeverityMedium: 3, SeverityHigh: 4, SeverityCritical: 5,
+}
+
+// IsSeverityValid 严重度白名单判定（空合法=未评估）。
+func IsSeverityValid(s string) bool { return s == "" || severityAll[s] }
+
+// MaxSeverity 取两者较重者（未知值视为未评估，不参与比较）。
+func MaxSeverity(a, b string) string {
+	if SeverityRank[b] > SeverityRank[a] {
+		return b
+	}
+	return a
+}
+
 var (
 	// ErrNotReport 输出不是统一报告 JSON（调用方降级读 markdown 主体，不阻塞）。
 	ErrNotReport = errors.New("protocol: 输出不是统一报告 JSON")

@@ -393,6 +393,22 @@ var (
 var conceptQTailExclude = []string{"原因", "问题", "情况", "流程", "步骤", "区别", "影响", "风险",
 	"如何", "怎么", "为什么", "哪些", "哪个", "方法", "方案", "建议", "排查", "诊断", "修复", "执行"}
 
+// repairCues 修复意图词族（批次一百五十，粘性逃逸接力判据）：诊断会话后续轮的高置信
+// 修复诉求动词——仅在「上轮已有诊断结论（final_report 非空）+ 非首轮」前置闸下生效，
+// 诊断中段/首轮的「修复」字样不触发（误伤面收窄到续轮明确动词）。
+var repairCues = []string{"修复", "修一下", "修好", "解决掉", "处理掉", "恢复它", "执行方案", "按方案处理", "整改"}
+
+// hasRepairCue 修复意图词族命中判定（contains 即可：词族本身高置信，宁可用 wording
+// 明确的短清单也不做模糊匹配）。
+func hasRepairCue(lower string) bool {
+	for _, cue := range repairCues {
+		if strings.Contains(lower, cue) {
+			return true
+		}
+	}
+	return false
+}
+
 // conceptQuestion 纯概念发问判定（概念题守卫，classifyAll 非粘性路径 P0 后调用）。
 // 构式 + 主体排除词双闸，误拦代价是概念题落自答而非专家，宁可放过不可错杀。
 func conceptQuestion(lower string) bool {

@@ -590,3 +590,27 @@ func TestSessionPendingAskRoundTrip(t *testing.T) {
 		t.Fatalf("空清除应幂等: %v", err)
 	}
 }
+
+// 批次一百五十：修复意图接力——续轮修复词族+上轮有结论 → 改派 heal-plan；首轮/无修复
+// 词不触发（诊断诉求的「修复」字样不抢）。
+func TestRepairHandoffEscape(t *testing.T) {
+	s := &Scheduler{}
+	sess := &model.Session{SessionID: "rh", PinnedExpert: "specialists/k8s-health",
+		Cluster: "106", FinalReport: "## 诊断报告\n\n**结论**：etcd 慢盘", TargetPending: false}
+	dec := s.classifyFor(context.Background(), sess, "你看看你能否帮我修复一些", "上一轮历史")
+	if dec.Target != "workflow/heal-plan" || !dec.WantPlan {
+		t.Fatalf("续轮修复词应改派 heal-plan: %+v", dec)
+	}
+	dec2 := s.classifyFor(context.Background(), sess, "帮我看看 CPU 情况", "上一轮历史")
+	if dec2.Target == "workflow/heal-plan" {
+		t.Fatalf("非修复诉求不得改派: %+v", dec2)
+	}
+	fresh := &model.Session{SessionID: "rh2", PinnedExpert: "specialists/k8s-health", Cluster: "106"}
+	dec3 := s.classifyFor(context.Background(), fresh, "帮我修复这个问题", "")
+	if dec3.Target == "workflow/heal-plan" {
+		t.Fatalf("首轮（上轮无结论）不得改派: %+v", dec3)
+	}
+	if !hasRepairCue("帮忙修一下这个告警") || hasRepairCue("帮我看看内存") {
+		t.Fatal("词族判定异常")
+	}
+}

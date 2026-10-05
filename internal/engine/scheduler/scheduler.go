@@ -430,6 +430,15 @@ func (s *Scheduler) IsChainInView(slug string) bool {
 // spec 2026-09-13-expert-pinned-session §2），其余（含锚点为空白格）走全量决策链。
 // clarify 挂起的确定性衔接在 HandleTask 中先于本方法处理——其直派优先于粘性。
 func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input string, history string) Decision {
+	// 修复意图接力（批次一百五十）：诊断会话（粘性/集群）续轮命中修复词族且上轮已出
+	// 诊断结论时，改派 heal-plan 修复方案面（approval_subject，方案仍走审批闸）——粘性
+	// 诊断专家 readonly 不出执行面，修复诉求此前只能拿到「建议文本」（215 实弹：106
+	// 会话「帮我修复一些」得到第二份诊断报告）。首轮不触发（诊断诉求的「修复」词不抢）；
+	// 上轮无结论不触发（无据可修）。
+	if history != "" && strings.TrimSpace(sess.FinalReport) != "" && hasRepairCue(strings.ToLower(input)) {
+		return Decision{Target: "workflow/heal-plan", WantPlan: true,
+			Reason: "修复意图接力：上轮诊断已出结论，改派修复方案面（方案仍走审批）", Source: "repair_handoff"}
+	}
 	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
 		// 诊断链直派（spec 2026-09-18-chain-v2-workflow §4/§8；2026-10-01 扩到包链）：
 		// 链不在路由表（可派发不可路由），ClassifyPinned 必然降级全量链——这里直接构造

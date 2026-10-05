@@ -19,6 +19,7 @@ import { ChainTopologyButton } from '../chains/ChainTopologyButton';
 import { SessionControls } from './SessionControls';
 import { ContextCompositionBar } from './ContextCompositionBar';
 import { BrainView } from './BrainView';
+import { HistoryReportsButton } from './HistoryReportsButton';
 import { errMsg } from '../../api/client';
 
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
@@ -227,6 +228,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           )}
           {!readonly && <ChainTopologyButton session={session} />}
           <BrainButton />
+          <HistoryReportsButton />
         </div>
         <div className="session-topbar-meta">
           {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}

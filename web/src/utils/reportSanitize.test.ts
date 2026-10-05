@@ -69,6 +69,17 @@ describe('sanitizeReportMd', () => {
     expect(out).toContain('## workflow/system-patrol'); // 正常短标题保留
     expect(out).toContain('**小结**：正常。');
   });
+
+  it('Setext 下划线中和：错误文案横线行不再把结论段吞成 H2（真机机制勘误）', () => {
+    const md = `**结论**：[ask-ops-qa] CPU 侧无瓶颈（判定为「不紧张」）。边界如实说明：exceeds max iterations\n------------------------\nnode path: [node_1, ChatModel]；[io-storage-analyst] 无 IO 瓶颈。\n\n---\n\n**小结**：正常。`;
+    const out = sanitizeReportMd(md);
+    // 横线行被转义→按字面渲染，结论段保持段落形态
+    expect(out).toContain('\\------------------------');
+    expect(out).toContain('**结论**：[ask-ops-qa] CPU 侧无瓶颈');
+    expect(out).toContain('node path: [node_1, ChatModel]');
+    // 空行后的合法水平线不碰
+    expect(out).toContain('\n---\n');
+  });
 });
 
 describe('splitEvidenceSection', () => {

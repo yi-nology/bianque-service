@@ -48,6 +48,21 @@ function demoteBloatedHeadings(md: string): string {
     .join('\n');
 }
 
+// Setext 下划线中和（批次一百五十九，真机机制勘误）：错误文案自带的长横线行
+// （agentrun 失败串 `…exceeds max iterations\n------------------------\nnode path:`）
+// 紧跟结论文段时，CommonMark Setext 规则把整段结论吞成 H2——sess-1005-afzbzq9q
+// 分享页「三千字标题」的真凶（此前误诊为模型写标题习惯）。转义行首字符使其失去
+// 下划线资格、按字面渲染；空行后的 `---`（合法水平线语义）不碰。
+function neutralizeSetextUnderlines(md: string): string {
+  const lines = md.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    if (/^([=-])\1*\s*$/.test(lines[i]) && lines[i - 1].trim() !== '') {
+      lines[i] = '\\' + lines[i];
+    }
+  }
+  return lines.join('\n');
+}
+
 export function sanitizeReportMd(md: string): string {
   if (!md) return md;
   let out = md.replace(REMINDER_RE, '');
@@ -65,8 +80,10 @@ export function sanitizeReportMd(md: string): string {
   // markdown 列表行——数千字单段墙变按专家分条。前瞻限定英文 slug 方括号，中文分号
   // 后接普通文本不受影响。
   out = out.replace(EXPERT_BOUNDARY_RE, '；\n- ');
-  // 膨胀标题降级（批次一百五十九）：整段结论塞进标题行的最终兜底。
+  // 膨胀标题降级（批次一百五十九）：ATX 长标题习惯的防御性兜底。
   out = demoteBloatedHeadings(out);
+  // Setext 下划线中和（批次一百五十九）：错误文案横线行吞结论段成 H2 的真机制修复。
+  out = neutralizeSetextUnderlines(out);
   // 净化产生的连续空行收敛（标签/整段剔除后的残留）。
   return out.replace(/\n{3,}/g, '\n\n');
 }

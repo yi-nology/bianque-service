@@ -1,14 +1,35 @@
-// 「诊断大脑」纯逻辑面测试（批次一百三十五）：事件→脑区映射、活跃度归一、回放截断、
-// 丘脑投射线判据、事件卡文本。
-import { describe, expect, it } from 'vitest';
-import { eventCardText, projectionActive, regionActivities, regionOf } from './brain';
+// 「诊断大脑」纯逻辑面测试（批次一百三十五一期；一百五十二二期扩）：事件→脑区映射、
+// 活跃度归一、回放截断、丘脑投射线、事件卡文本 + 二期的状态环判定、通路族谱流量、
+// 聚合统计、基线样本桶（localStorage→jsdom 环境）。
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  baselineDelta,
+  baselineMeanFor,
+  eventCardText,
+  pathwayStates,
+  projectionActive,
+  recordSample,
+  regionActivities,
+  regionDistribution,
+  regionEvents,
+  regionOf,
+  regionStates,
+  regionStats,
+  REGION_DEFS,
+} from './brain';
 import type { WireEvent } from '../types/domain';
 
-function ev(id: number, type: string, extra?: Record<string, unknown>): WireEvent {
+function ev(id: number, type: string, extra?: Record<string, unknown>, level = 'info'): WireEvent {
   return {
-    id, type, level: 'info', session_id: 's', payload: extra ?? {},
+    id, type, level, session_id: 's', payload: extra ?? {},
     occurred_at: '2026-10-05T10:00:00Z',
   } as unknown as WireEvent;
+}
+
+function filler(n: number, startId: number): WireEvent[] {
+  // 词表外类型占位事件（不落任何脑区，但占窗内下标）
+  return Array.from({ length: n }, (_, i) => ev(startId + i, 'chain_parallel'));
 }
 
 describe('brain 脑区映射与活跃度', () => {
@@ -18,6 +39,15 @@ describe('brain 脑区映射与活跃度', () => {
     expect(regionOf('memory_atom_created')?.key).toBe('hippocampus'); // memory_* 前缀
     expect(regionOf('tool_result')?.key).toBe('cerebellum');
     expect(regionOf('chain_parallel')).toBeNull();
+  });
+
+  it('二期补映射：clarify→丘脑 / 会话收尾→前额叶 / 报告质量门→眶额叶 / 受审执行→小脑', () => {
+    expect(regionOf('clarify_asked')?.key).toBe('thalamus');
+    expect(regionOf('session_finished')?.key).toBe('prefrontal');
+    expect(regionOf('report_violation')?.key).toBe('orbitofrontal');
+    expect(regionOf('report_superseded')?.key).toBe('orbitofrontal');
+    expect(regionOf('remediation_executed')?.key).toBe('cerebellum');
+    expect(regionOf('execution_degraded')?.key).toBe('cerebellum');
   });
 
   it('活跃度：计数与 sqrt 归一（最大区=1，零事件区=0 且仍在解剖位）', () => {
@@ -48,9 +78,123 @@ describe('brain 脑区映射与活跃度', () => {
     expect(full.find((a) => a.region.key === 'cerebellum')!.recent[0].id).toBe(3);
   });
 
-  it('事件卡文本：时间+类型+摘要位（preview 优先，tool_call 取 tool）', () => {
+  it('事件卡文本：时间+类型+摘要位（preview 优先，tool_call 取 tool；intent 取 target）', () => {
     expect(eventCardText(ev(1, 'memory_recalled', { preview: '患者档案…' }))).toContain('memory_recalled — 患者档案…');
     expect(eventCardText(ev(2, 'tool_call', { tool: 'get_logs' }))).toContain('— get_logs');
     expect(eventCardText(ev(3, 'reasoning'))).toMatch(/^10:00:00 reasoning$/);
+    expect(eventCardText(ev(4, 'intent_routed', { target: 'k8s-diag' }))).toContain('— k8s-diag');
+    expect(eventCardText(ev(5, 'session_finished', { reason: 'token_budget_exhausted' }))).toContain('token_budget_exhausted');
+  });
+});
+
+describe('brain 状态外环（批次一百五十二）', () => {
+  it('error 级事件染红所在脑区；环节失败记前额叶（调度责任）', () => {
+    const events = [
+      ev(1, 'tool_result', { tool: 'x' }, 'error'),
+      ev(2, 'step_finished', { status: 'failed' }),
+    ];
+    const st = regionStates(events, events.length);
+    expect(st.cerebellum.status).toBe('error');
+    expect(st.prefrontal.status).toBe('error');
+    expect(st.language.status).toBe('normal'); // 语言区只管产出，不替调度背锅
+  });
+
+  it('审批提请未决=琥珀；裁决后回正常', () => {
+    const pending = [ev(1, 'approval_requested', { approval_id: 'a1' })];
+    expect(regionStates(pending, 1).basal.status).toBe('waiting');
+    const settled = [...pending, ev(2, 'approval_decided', { approval_id: 'a1' })];
+    expect(regionStates(settled, 2).basal.status).toBe('normal');
+  });
+
+  it('呼吸判定：窗尾 3 条内有活动=true，久远活动=false', () => {
+    const stale = [ev(1, 'tool_call'), ...filler(9, 2)];
+    expect(regionStates(stale, stale.length).cerebellum.breathing).toBe(false);
+    const fresh = [...filler(8, 2), ev(99, 'tool_call')];
+    expect(regionStates(fresh, fresh.length).cerebellum.breathing).toBe(true);
+  });
+});
+
+describe('brain 通路族谱（批次一百五十二）', () => {
+  it('通路计数与 sqrt 归一（最忙通路=1）；delta 流不点亮通路', () => {
+    const events = [
+      ev(1, 'tool_call'), ev(2, 'tool_call'), ev(3, 'tool_call'),
+      ev(4, 'intent_routed'), ev(5, 'verdict_judged'), ev(6, 'report_delta'),
+    ];
+    const pws = pathwayStates(events, events.length);
+    const tools = pws.find((p) => p.pathway.key === 'tools')!;
+    const route = pws.find((p) => p.pathway.key === 'route')!;
+    expect(tools.count).toBe(3);
+    expect(tools.intensity).toBe(1);
+    expect(route.count).toBe(1);
+    expect(route.intensity).toBeCloseTo(Math.sqrt(1 / 3));
+    const lang = pws.find((p) => p.pathway.key === 'lang')!;
+    expect(lang.count).toBe(0); // report_delta 不是通路触发型事件
+    expect(lang.intensity).toBe(0);
+  });
+
+  it('空窗：全部通路计数 0 且不点亮', () => {
+    const pws = pathwayStates([], 0);
+    expect(pws).toHaveLength(8);
+    expect(pws.every((p) => p.count === 0 && p.intensity === 0)).toBe(true);
+  });
+});
+
+describe('brain 聚合统计（批次一百五十二）', () => {
+  it('按类型计数排序、错误计数、tool_result 时延合计', () => {
+    const list = [
+      ev(1, 'tool_call', { tool: 'a' }),
+      ev(2, 'tool_result', { latency_ms: 120 }),
+      ev(3, 'tool_result', { latency_ms: 80 }),
+      ev(4, 'dispatch_denied', {}, 'error'),
+    ];
+    const s = regionStats(list);
+    expect(s.count).toBe(4);
+    expect(s.errors).toBe(1);
+    expect(s.byType[0]).toEqual({ type: 'tool_result', count: 2 });
+    expect(s.latencySum).toBe(200);
+    expect(s.latencyCount).toBe(2);
+    expect(s.firstAt).toBe('2026-10-05T10:00:00Z');
+  });
+
+  it('regionEvents 按 cutoff 与脑区过滤', () => {
+    const list = [
+      ev(1, 'tool_call'), ev(2, 'intent_routed'), ev(3, 'tool_result'), ev(4, 'dispatch_denied'),
+    ];
+    expect(regionEvents(list, 2, 'cerebellum')).toHaveLength(1);
+    expect(regionEvents(list, 4, 'cerebellum')).toHaveLength(2);
+    expect(regionEvents(list, 4, 'amygdala')).toHaveLength(1);
+    expect(regionEvents(list, 4, 'thalamus')).toHaveLength(1);
+  });
+});
+
+describe('brain 基线对比（批次一百五十二，本地样本桶）', () => {
+  afterEach(() => localStorage.clear());
+
+  it('分布与 REGION_DEFS 对齐；未映射事件不计', () => {
+    const dist = regionDistribution([ev(1, 'tool_call'), ev(2, 'intent_routed'), ev(3, 'chain_parallel')]);
+    expect(dist[REGION_DEFS.findIndex((r) => r.key === 'cerebellum')]).toBe(1);
+    expect(dist[REGION_DEFS.findIndex((r) => r.key === 'thalamus')]).toBe(1);
+    expect(dist.reduce((a, b) => a + b, 0)).toBe(2);
+  });
+
+  it('样本按会话 id upsert；<3 不出均值；同会话重开不重复累积', () => {
+    const d = regionDistribution([ev(1, 'tool_call')]);
+    expect(recordSample('k8s', 's1', d).mean).toBeNull();
+    recordSample('k8s', 's2', d);
+    const third = recordSample('k8s', 's3', d);
+    expect(third.samples).toBe(3);
+    expect(third.mean).not.toBeNull();
+    expect(recordSample('k8s', 's3', d).samples).toBe(3); // upsert 幂等
+    expect(baselineMeanFor('k8s').samples).toBe(3);
+    expect(baselineMeanFor('nope').mean).toBeNull();
+  });
+
+  it('baselineDelta 占比偏差百分数；基线缺失/零占比回 null 不硬造', () => {
+    const mean = [3, 1, 1, 1, 1, 1, 1, 3, 1]; // 合计 13，小脑（idx7）基线占比 3/13
+    const idx = REGION_DEFS.findIndex((r) => r.key === 'cerebellum');
+    expect(baselineDelta(6, 13, mean, idx)).toBe(100); // 6/13 vs 3/13 → +100%
+    expect(baselineDelta(3, 13, mean, idx)).toBe(0);
+    expect(baselineDelta(6, 13, null, idx)).toBeNull();
+    expect(baselineDelta(6, 13, REGION_DEFS.map(() => 0), idx)).toBeNull();
   });
 });

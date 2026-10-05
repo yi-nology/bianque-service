@@ -1303,3 +1303,22 @@ body.sider-resizing .ant-layout-sider {
   .report-print-area .ant-card-extra { visibility: hidden; }
   .report-print-area .report-md { overflow: visible !important; }
 }
+
+/* ── 诊断大脑二期（批次一百五十二）：状态环呼吸 + 详情条目可点 ── */
+.brain-breath {
+  animation: brain-breath 2.2s ease-in-out infinite;
+}
+@keyframes brain-breath {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.3; }
+}
+.brain-item {
+  cursor: pointer;
+  border-radius: 4px;
+}
+.brain-item:hover {
+  background: rgba(22, 119, 255, 0.06);
+}
+@media (prefers-reduced-motion: reduce) {
+  .brain-breath { animation: none; }
+}

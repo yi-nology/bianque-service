@@ -42,6 +42,14 @@ function fadeUp(node: React.ReactNode): React.ReactNode {
   return <div className="fade-up">{node}</div>;
 }
 
+// 跳转锚点键（批次一百五十二「诊断大脑」详情条目跳回时间线）：带 ev 的事件卡按事件
+// id 定位，步骤卡按 step_id——大脑抽屉 onJump 经 data-jump 选择器定位滚动。
+function jumpKeyOf(it: TimelineItem): string | undefined {
+  if ('ev' in it && it.ev) return `ev-${it.ev.id}`;
+  if (it.kind === 'step') return `step-${it.node.step.id}`;
+  return undefined;
+}
+
 
 // 轮摘要行（折叠态触发器，对标 ZCode "Worked for Ns"）：耗时=轮首到收尾的墙钟差。
 function roundDurationLabel(seg: RoundSegment): string {
@@ -411,18 +419,19 @@ export function EventTimeline() {
     };
   }, [awaitingReply, session]);
 
-  // 扁平渲染列表（批次四十二）：每项挂 data-find 锚点 + 平行查找文本，供 ⌘F 会话内查找
+  // 扁平渲染列表（批次四十二）：每项挂 data-find 锚点 + 平行查找文本，供 ⌘F 会话内查找；
+  // 一百五十二起同 div 兼挂 data-jump 锚点（诊断大脑详情条目跳回定位）。
   const flat = useMemo(() => {
     const props: TimelineItemProps[] = [];
     const texts: string[] = [];
-    const push = (p: TimelineItemProps, text: string) => {
+    const push = (p: TimelineItemProps, text: string, jump?: string) => {
       const idx = props.length;
       texts.push(text);
-      props.push({ ...p, children: <div data-find={idx}>{p.children}</div> });
+      props.push({ ...p, children: <div data-find={idx} data-jump={jump}>{p.children}</div> });
     };
     for (const seg of rounds) {
       if (seg.kind === 'item' && seg.item) {
-        push(toTimelineItem(seg.item, verdicts, reportCharts), findTextOf(seg.item));
+        push(toTimelineItem(seg.item, verdicts, reportCharts), findTextOf(seg.item), jumpKeyOf(seg.item));
         continue;
       }
       const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
@@ -431,7 +440,7 @@ export function EventTimeline() {
         texts.push('');
         continue;
       }
-      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts, reportCharts), findTextOf(it));
+      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts, reportCharts), findTextOf(it), jumpKeyOf(it));
       if (seg.collapsible) {
         const collapseProps = roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false })));
         props.push(collapseProps);

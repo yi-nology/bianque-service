@@ -1,11 +1,12 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Button, Drawer, Popconfirm, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Drawer, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { ShareButton } from './ShareButton';
 import { useState } from 'react';
 import type { SessionView } from '../../types/api';
+import type { WireEvent } from '../../types/domain';
 import { useSessionStore } from '../../store/sessionStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
 import { policyModePlain } from '../../utils/vocab';
@@ -21,6 +22,9 @@ import { ContextCompositionBar } from './ContextCompositionBar';
 import { BrainView } from './BrainView';
 import { HistoryReportsButton } from './HistoryReportsButton';
 import { errMsg } from '../../api/client';
+
+// 大脑入口失败红点色（与 utils/brain STATUS_COLORS.error 同值——错误色单源在那边）
+const STATUS_RED = '#ff4d4f';
 
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
 // 文本位，prompt/completion/缓存/按模型/按环节/成本明细全部留在悬浮层。
@@ -248,14 +252,31 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
 
 // 诊断大脑入口（批次一百三十五）：会话级观测台抽屉——9 脑区活跃度+回放 scrubber，
 // 纯前端从事件窗派生（含历史会话回放）。分享只读页同享（只读面无操作项，观测本就只读）。
+// 一百五十二：失败会话入口挂红点（排障第一入口）；详情条目 onJump 先关抽屉再按
+// data-jump 锚点定位滚动高亮（事件卡缺位时回退 step 锚点；双缺=事件在折叠轮内，静默）。
 function BrainButton() {
   const [open, setOpen] = useState(false);
+  const failed = useSessionStore((s) => s.session?.status === 'failed');
+  const jumpToEvent = (ev: WireEvent) => {
+    setOpen(false);
+    window.setTimeout(() => {
+      const stepEl =
+        ev.step_id !== undefined ? document.querySelector(`[data-jump="step-${ev.step_id}"]`) : null;
+      const el = document.querySelector(`[data-jump="ev-${ev.id}"]`) ?? stepEl;
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.add('find-flash');
+      window.setTimeout(() => el.classList.remove('find-flash'), 1200);
+    }, 320); // 抽屉关闭动画（~300ms）结束后再定位，免容器收起吞掉滚动
+  };
   return (
     <>
-      <Tooltip title="诊断大脑：会话事件的脑区活跃度观测与回放">
-        <Button size="small" icon={<ThunderboltOutlined />} onClick={() => setOpen(true)}>
-          大脑
-        </Button>
+      <Tooltip title={failed ? '诊断大脑：本会话失败——点开看哪个脑区出的事' : '诊断大脑：会话事件的脑区活跃度观测与回放'}>
+        <Badge dot={failed} color={STATUS_RED} offset={[-4, 2]}>
+          <Button size="small" icon={<ThunderboltOutlined />} onClick={() => setOpen(true)}>
+            大脑
+          </Button>
+        </Badge>
       </Tooltip>
       <Drawer
         title="诊断大脑"
@@ -264,7 +285,7 @@ function BrainButton() {
         width="min(920px, 94vw)"
         destroyOnClose
       >
-        <BrainView />
+        <BrainView onJump={jumpToEvent} />
       </Drawer>
     </>
   );

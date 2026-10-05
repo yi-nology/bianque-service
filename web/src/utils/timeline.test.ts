@@ -664,3 +664,57 @@ describe('buildRounds 轮级折叠分段', () => {
     expect(segs[1].collapsible).toBe(true);
   });
 });
+
+// 批次一百五十一：重试折叠——同 agent 连续 failed+后继 succeeded → failed 项折叠进
+// 成功节点 retries（计数+原因），主时间线移除；跨 agent 失败史与尾部失败保留不折。
+describe('buildTimeline 重试折叠', () => {
+  // 事件 id（排序）与 step_id（节点归附键）分离：start/finish 对用同 step_id。
+  function stepStart(eventId: number, stepId: number, agent: string) {
+    return { id: eventId, type: 'step_started', step_id: stepId, payload: { agent, depth: 0 } } as unknown as WireEvent;
+  }
+  function stepEv(eventId: number, stepId: number, agent: string, status: 'succeeded' | 'failed') {
+    return {
+      id: eventId,
+      type: 'step_finished',
+      step_id: stepId,
+      payload: { agent, status },
+    } as unknown as WireEvent;
+  }
+  const mk = (events: WireEvent[]) => buildTimeline(session, [], events, {}, null);
+  const stepItems = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'step' }> => i.kind === 'step');
+
+  it('同 agent 两失败+一成功 → 失败折叠进成功节点 retries', () => {
+    const events = [
+      stepStart(1, 101, 'workflow/heal-plan'),
+      stepEv(2, 101, 'workflow/heal-plan', 'failed'),
+      stepStart(3, 102, 'workflow/heal-plan'),
+      stepEv(4, 102, 'workflow/heal-plan', 'failed'),
+      stepStart(5, 103, 'workflow/heal-plan'),
+      stepEv(6, 103, 'workflow/heal-plan', 'succeeded'),
+    ];
+    const items = stepItems(mk(events));
+    expect(items).toHaveLength(1); // 失败项折叠移除
+    expect(items[0].node.step.status).toBe('succeeded');
+    expect(items[0].node.retries?.count).toBe(2);
+    expect(items[0].node.retries?.errors.every((e) => e.length > 0)).toBe(true);
+  });
+
+  it('跨 agent 失败史不折叠；尾部失败（无后继成功）保留', () => {
+    const events = [
+      stepStart(1, 201, 'workflow/heal-plan'),
+      stepEv(2, 201, 'workflow/heal-plan', 'failed'),
+      stepStart(3, 202, 'specialists/other'),
+      stepEv(4, 202, 'specialists/other', 'failed'),
+      stepStart(5, 203, 'workflow/heal-plan'),
+      stepEv(6, 203, 'workflow/heal-plan', 'succeeded'),
+    ];
+    const items = stepItems(mk(events));
+    // other 失败是旁支不阻断：heal-fail 仍折叠进 heal-succ；other 自身无后继成功=保留
+    expect(items).toHaveLength(2);
+    expect(items[0].node.step.status).toBe('failed');
+    expect(items[0].node.retries).toBeUndefined();
+    expect(items[1].node.step.status).toBe('succeeded');
+    expect(items[1].node.retries?.count).toBe(1);
+  });
+});

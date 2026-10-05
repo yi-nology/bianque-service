@@ -201,6 +201,9 @@ export interface StepNodeVM {
   observations: ObservationVM[];
   usage?: UsageDigest; // 本环节 LLM 用量（llm_usage 按 step_id 归附）
   roundUsage?: Record<number, UsageDigest>; // 按 LLM 轮次的用量细目（轮次卡显示）
+  // 重试折叠（批次一百五十一）：同 agent 连续 failed 且后继 succeeded 时，failed 尝试
+  // 折叠进成功节点——count=折叠次数，errors=各次失败原因（tooltip 展开）。
+  retries?: { count: number; errors: string[] };
 }
 
 // 意图路由决策树节点（intent_routed payload.trace[] 元素，后端 scheduler.TraceNode 镜像）：

@@ -106,6 +106,11 @@ export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
             {displayName}
           </b>
           <StepStatusTag status={s.status} />
+          {node.retries && (
+            <Tag color="orange" style={{ marginRight: 0 }} title={node.retries.errors.join('\n')}>
+              重试 {node.retries.count} 次后成功
+            </Tag>
+          )}
           {node.confidence && (
             <Tag color="cyan" style={{ marginRight: 0 }}>
               置信度 {node.confidence}

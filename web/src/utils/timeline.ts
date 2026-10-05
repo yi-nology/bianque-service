@@ -649,7 +649,66 @@ export function buildTimeline(
   if (session.status === 'succeeded' && report) {
     items.push({ kind: 'report', markdown: report });
   }
-  return items;
+  return collapseRetriedSteps(items);
+}
+
+// collapseRetriedSteps 重试折叠（批次一百五十一）：同 agent 连续 failed 且紧随的后继
+// 同 agent 环节 succeeded 时，failed 尝试折叠为成功节点的 retries（计数+各次失败原因）
+// 并从主时间线移除——重试失败史不再刷屏（215 实弹：heal-plan 5 连失败把成功轮淹没）。
+// 仅折叠 top-level step 项（step-group 内的并行子环节不折叠）；尾部失败无后继成功=
+// 真实失败态，保留不折。
+function collapseRetriedSteps(items: TimelineItem[]): TimelineItem[] {
+  type Ref = { idx: number; agent: string; status: string };
+  const stepRefs: Ref[] = [];
+  items.forEach((it, idx) => {
+    if (it.kind === 'step') stepRefs.push({ idx, agent: it.node.step.agent_slug, status: it.node.step.status });
+  });
+  const remove = new Set<number>();
+  for (let i = 0; i < stepRefs.length; i++) {
+    const cur = stepRefs[i];
+    if (cur.status !== 'failed') continue;
+    // 后继扫描：同 agent failed=连续重试（一并折叠）；不同 agent failed=旁支失败不阻断
+    //（其自身按同规则处理）；不同 agent succeeded=本 agent 轮次已推进，停止（跨 agent 不折）
+    for (let j = i + 1; j < stepRefs.length; j++) {
+      const nxt = stepRefs[j];
+      if (nxt.agent !== cur.agent) {
+        if (nxt.status === 'failed') continue;
+        break;
+      }
+      if (nxt.status === 'failed') {
+        remove.add(stepRefs[j].idx); // 连续失败串：除最后一个外全部折叠（下面统一归并）
+        continue;
+      }
+      if (nxt.status === 'succeeded') {
+        remove.add(cur.idx);
+      }
+      break;
+    }
+  }
+  if (remove.size === 0) return items;
+  // 归并：按 agent 聚集被折叠项的失败原因，写入后继成功节点
+  const errorsByAgent = new Map<string, string[]>();
+  const out: TimelineItem[] = [];
+  for (let idx = 0; idx < items.length; idx++) {
+    const it = items[idx];
+    if (it.kind !== 'step' || !remove.has(idx)) {
+      out.push(it);
+      continue;
+    }
+    const agent = it.node.step.agent_slug;
+    const err = it.node.step.error || '运行失败（含重试）';
+    const list = errorsByAgent.get(agent) ?? [];
+    list.push(err);
+    errorsByAgent.set(agent, list);
+  }
+  for (const it of out) {
+    if (it.kind !== 'step') continue;
+    const errs = errorsByAgent.get(it.node.step.agent_slug);
+    if (errs?.length && it.node.step.status === 'succeeded') {
+      it.node.retries = { count: errs.length, errors: errs };
+    }
+  }
+  return out;
 }
 
 // ── 轮级折叠分段（批次四十一，对标 ZCode ConversationTurnGroup 的 "Worked for Ns"）──

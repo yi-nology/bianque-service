@@ -1227,6 +1227,7 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 
 // GetOverview 平台总览聚合（控制台仪表盘）：DB 面失败上抛；资产面单面降级（degraded 留痕）。
 // 非 admin 按属主过滤统计面，审计/资产健康运营面不返回（svc 层 creator 语义）。
+// days 聚合窗口（7/14/30 档位，非法值回落 7）；洞察面扩展字段见 overview_extra.go。
 // @router /api/v1/overview [GET]
 func GetOverview(ctx context.Context, c *app.RequestContext) {
 	viewer := viewerOf(c)
@@ -1234,32 +1235,50 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 	if viewer.LoggedIn() && !viewer.Admin() {
 		creator = viewer.Identity
 	}
-	ov, err := deps.Overview.Aggregate(ctx, creator)
+	days := 7
+	if v, err := strconv.ParseUint(string(c.QueryArgs().Peek("days")), 10, 32); err == nil && v > 0 {
+		days = int(v)
+	}
+	ov, err := deps.Overview.Aggregate(ctx, creator, days)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	resp := &overview.OverviewView{
-		Sessions: &overview.OverviewSessionsView{
-			Total: ov.Sessions.Total, Active: ov.Sessions.Active,
-			WaitingApproval: ov.Sessions.WaitingApproval, Succeeded: ov.Sessions.Succeeded,
-			Failed: ov.Sessions.Failed, Cancelled: ov.Sessions.Cancelled, Today: ov.Sessions.Today,
+	resp := &overviewExtResp{
+		OverviewView: &overview.OverviewView{
+			Sessions: &overview.OverviewSessionsView{
+				Total: ov.Sessions.Total, Active: ov.Sessions.Active,
+				WaitingApproval: ov.Sessions.WaitingApproval, Succeeded: ov.Sessions.Succeeded,
+				Failed: ov.Sessions.Failed, Cancelled: ov.Sessions.Cancelled, Today: ov.Sessions.Today,
+			},
+			Usage: &overview.OverviewUsageView{
+				PromptTokens: ov.Usage.PromptTokens, CompletionTokens: ov.Usage.CompletionTokens,
+				LlmCalls: ov.Usage.LLMCalls, CostUsd: ov.Usage.CostUSD,
+				Sessions7d: ov.Usage.Sessions7d, Since: ov.Usage.Since.Format(time.RFC3339),
+			},
+			Trend: make([]*overview.TrendPointView, 0, len(ov.Trend)),
+			Assets: &overview.OverviewAssetsView{
+				ExpertsEnabled: ov.Assets.ExpertsEnabled, ExpertsTotal: ov.Assets.ExpertsTotal,
+				Skills: ov.Assets.Skills, McpEnabled: ov.Assets.McpEnabled, McpTotal: ov.Assets.McpTotal,
+				Credentials: ov.Assets.Credentials, AutomationsActive: ov.Assets.AutomationsActive,
+				Degraded: ov.Assets.Degraded,
+			},
+			ApprovalsPending: ov.ApprovalsPending,
+			AgentDist:        make([]*overview.KeyCountView, 0, len(ov.AgentDist)),
+			Llm:              &overview.OverviewLlmView{Mock: ov.LLM.Mock, Model: ov.LLM.Model},
 		},
-		Usage: &overview.OverviewUsageView{
-			PromptTokens: ov.Usage.PromptTokens, CompletionTokens: ov.Usage.CompletionTokens,
-			LlmCalls: ov.Usage.LLMCalls, CostUsd: ov.Usage.CostUSD,
-			Sessions7d: ov.Usage.Sessions7d, Since: ov.Usage.Since.Format(time.RFC3339),
+		WindowDays: ov.WindowDays,
+		SessionsExt: &overviewSessionsExtResp{
+			Completed: ov.Sessions.Completed, SuccessRate: ov.Sessions.SuccessRate,
+			SuccessRatePrev: ov.Sessions.SuccessRatePrev,
 		},
-		Trend: make([]*overview.TrendPointView, 0, len(ov.Trend)),
-		Assets: &overview.OverviewAssetsView{
-			ExpertsEnabled: ov.Assets.ExpertsEnabled, ExpertsTotal: ov.Assets.ExpertsTotal,
-			Skills: ov.Assets.Skills, McpEnabled: ov.Assets.McpEnabled, McpTotal: ov.Assets.McpTotal,
-			Credentials: ov.Assets.Credentials, AutomationsActive: ov.Assets.AutomationsActive,
-			Degraded: ov.Assets.Degraded,
+		UsageExt: &overviewUsageExtResp{
+			SessionsPrev: ov.Usage.SessionsPrev, TokensPrev: ov.Usage.TokensPrev,
+			LLMCallsPrev: ov.Usage.LLMCallsPrev, CostUSDPrev: ov.Usage.CostUSDPrev,
+			DurationMin: ov.Usage.DurationMin,
 		},
-		ApprovalsPending: ov.ApprovalsPending,
-		AgentDist:        make([]*overview.KeyCountView, 0, len(ov.AgentDist)),
-		Llm:              &overview.OverviewLlmView{Mock: ov.LLM.Mock, Model: ov.LLM.Model},
+		Latency: ov.Latency, Quality: ov.Quality,
+		Failures: ov.Failures, Alerts: ov.Alerts,
 	}
 	resp.Assets.Degraded = nonNil(resp.Assets.Degraded)
 	for _, t := range ov.Trend {
@@ -3179,7 +3198,8 @@ func UpdateModelPolicies(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &settings.UpdateModelPoliciesView{Policies: policyViewOf(set)})
 }
 
-// GetUsageReport 用量/成本报表（admin：按日/按创建者/按模型）。
+// GetUsageReport 用量/成本报表（admin：按日/按创建者/按团队/按模型；扩展字段与行级
+// 加列走 usageReportResp 手写结构，见 overview_extra.go）。
 // @router /api/v1/overview/usage-report [GET]
 func GetUsageReport(ctx context.Context, c *app.RequestContext) {
 	if !requireAdmin(ctx, c) {
@@ -3194,31 +3214,7 @@ func GetUsageReport(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	daily := make([]*overview.UsageDailyRowView, 0, len(rep.Daily))
-	for _, d := range rep.Daily {
-		daily = append(daily, &overview.UsageDailyRowView{
-			Date: d.Date, Sessions: int32(d.Sessions), PromptTokens: d.PromptTokens,
-			CompletionTokens: d.CompletionTokens, CostUsd: d.CostUSD,
-		})
-	}
-	creators := make([]*overview.UsageCreatorRowView, 0, len(rep.ByCreator))
-	for _, cr := range rep.ByCreator {
-		creators = append(creators, &overview.UsageCreatorRowView{
-			Creator: cr.Creator, Sessions: int32(cr.Sessions), PromptTokens: cr.PromptTokens,
-			CompletionTokens: cr.CompletionTokens, CostUsd: cr.CostUSD,
-		})
-	}
-	models := make([]*overview.UsageModelRowView, 0, len(rep.ByModel))
-	for _, m := range rep.ByModel {
-		models = append(models, &overview.UsageModelRowView{
-			Model: m.Model, Calls: int32(m.Calls), PromptTokens: m.PromptTokens,
-			CompletionTokens: m.CompletionTokens,
-		})
-	}
-	mw.SuccessResp(c, &overview.UsageReportView{
-		Days: int32(rep.Days), GeneratedAt: rep.GeneratedAt,
-		Daily: daily, ByCreator: creators, ByModel: models,
-	})
+	mw.SuccessResp(c, usageReportRespOf(rep))
 }
 
 // OidcStatus OIDC SSO 状态（登录页渲染 SSO 入口的判据；未配置 enabled=false）。

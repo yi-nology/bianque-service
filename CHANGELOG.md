@@ -3,6 +3,46 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百五十八 · 总览页行业差距全量清偿（对标 Langfuse/AgentOps/n8n Insights/Keep/SigNoz）
+
+### Added
+- **窗口化聚合 + 时间范围切换**：`GET /api/v1/overview?days=`（7/14/30 档位钳制，
+  非法回落 7）；控制台窗口 Segmented + 手动刷新按钮（usePolling trigger 首次接线），
+  偏好 localStorage 持久化。原来 7 日写死只能看一周，现在 30 天趋势一屏可回看。
+- **可靠性面**：窗口成功率（终态分母 succeeded+failed，取消/在途不计）+ 同环比
+  （上一同长窗口的成功率/会话数/Tokens/调用数/成本五指标对照，↑绿↓红 Delta 徽标，
+  成本类降=好）——对标 n8n Insights success rate 与 Langfuse time-range compare。
+- **LLM 时延分位卡**：p50/p95（`llm_usage` 事件 `duration_ms` 样本近 2 万条近偏置，
+  最近秩分位）；此前延迟维度全站为零。
+- **失败归因卡**：`session_finished` error 载荷关键词启发式分桶（预算/超时/限流/
+  认证/工具 MCP/网络/LLM/其他，卡内明示口径）+ 逐日失败曲线入趋势指标切换
+  （会话/失败/Tokens/成本四档）。
+- **合议质量卡**：`verdict_judged` 事件聚合（次数/跳过/冲突率（dispute|reject
+  立场）/高置信占比）——合议层结论质量首次进总览。
+- **告警动态卡（admin）**：`bq_alert` 窗口严重度计数（critical/warning/info）+
+  最近 5 条（行点击直达关联会话）；告警路由后端早已 DB 化（一百一十二）而总览
+  零入口的欠账清偿。
+- **实时活动流**：新端点 `GET /api/v1/overview/activity`（SSE，2s bq_event 尾随 +
+  15s keepalive + after 游标续传，连接数与事件流共用 sseAcquire 上限；13 类高信号
+  事件白名单，流式噪声族不进流；非 admin 属主过滤与总览聚合同视角）+ 前端
+  `useOverviewActivity`（复用 useSessionEvents 连接纪律：fetch 流式/指数退避/401
+  终止走全局鉴权框）。手挂路由：hz regen 前需把端点补进 bianque.thrift。
+- **报表扩展（admin）**：四段 Segmented（+按团队，`bq_session.team_id`→`bq_team.name`
+  TOP10）+按日失败/诊断时长列（终态会话 UpdatedAt-CreatedAt 合计，对齐 n8n
+  Insights 投入产出叙事，非虚构「节省工时」）+模型段均耗时/成本列+**CSV 导出**
+  （当前段客户端直出，RFC 4180 转义+BOM，零后端零依赖）。
+- **布局偏好持久化**：窗口/趋势指标/审计面板展开态 localStorage（隐私模式静默降级）。
+
+### Changed
+- 总览 KPI 重排：快速发起/待审批/会话动态（+成功率同环比）/LLM 时延/成本
+  （+同环比+今日烧速+日均+诊断负荷）五卡；专家调用分布/趋势标题随窗口档位联动。
+- 新增 JSON 字段全部纯增量（存量键不变）；handler 层本地响应结构直出
+  （biz/model 生成视图不承载——并行批次在途禁 regen，批一百四十三 handler 层扩展
+  同先例）；`web-fetch-client-only` 架构规则白名单登记 useOverviewActivity
+  （SSE 同 useSessionEvents 例外，含拆除条件）。
+- e2e 新增 OV 段 15 断言（窗口钳制/趋势桶数/成功率先比/时延/归因/质量/告警/
+  活动流 SSE 帧可达/报表扩展列）。
+
 ## [Phase④] - 2026-10-05 · 批次一百五十六 · 诊断大脑形象化（矢状面脑形剪影）
 
 ### Added

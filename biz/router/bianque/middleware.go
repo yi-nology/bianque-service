@@ -831,6 +831,13 @@ func _getusagereportMw() []app.HandlerFunc {
 	return nil
 }
 
+// _overviewactivityMw 总览实时活动流（批次一百五十八手挂路由；鉴权由 /api/v1 全局
+// 中间件承载，此处留空与 _overviewMw 同口径）。
+func _overviewactivityMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
 func _oidcMw() []app.HandlerFunc {
 	// your code...
 	return nil

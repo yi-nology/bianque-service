@@ -2736,6 +2736,33 @@ curl -s -m 5 -X POST -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/ticket-so
 curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-jira"}' -o /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/credentials/delete" -d '{"name":"e2e-ssh-x"}' -o /dev/null
 
+# ── OV 总览洞察面（批次一百五十八，行业差距清偿）：窗口化/成功率同环比/时延分位/
+#    失败归因/合议质量/告警汇总/活动流 SSE/报表扩展列。前置段已产大量会话与事件，
+#    数据面为真实聚合；主实例鉴权关（匿名=全量视角，与既有 TS-9 同口径）。──
+say "OV 总览洞察面（批次一百五十八）：窗口/成功率/时延/归因/告警/活动流"
+OV=$(curl -s -m 10 "${BASE}/api/v1/overview")
+echo "${OV}" | jget "data.window_days" | grep -q "7" && pass "OV-1 缺省窗口 7 天" || fail "OV-1 窗口缺省异常: $(echo "${OV}" | head -c 120)"
+OV14=$(curl -s -m 10 "${BASE}/api/v1/overview?days=14")
+echo "${OV14}" | jget "data.window_days" | grep -q "14" && pass "OV-2 窗口参数 14 生效" || fail "OV-2 窗口参数异常"
+echo "${OV}" | jget "data.trend[6].date" | grep -qE "[0-9][0-9]-[0-9][0-9]" && pass "OV-3 缺省趋势 7 桶" || fail "OV-3 趋势桶数异常"
+echo "${OV14}" | jget "data.trend[13].date" | grep -qE "[0-9][0-9]-[0-9][0-9]" && pass "OV-4 14 天趋势 14 桶" || fail "OV-4 14 日趋势异常"
+OV99=$(curl -s -m 10 "${BASE}/api/v1/overview?days=99")
+echo "${OV99}" | jget "data.window_days" | grep -q "7" && pass "OV-5 非法天数回落 7" || fail "OV-5 钳制缺失"
+echo "${OV}" | grep -q '"success_rate"' && echo "${OV}" | grep -q '"sessions_ext"' && pass "OV-6 窗口成功率扩展键" || fail "OV-6 成功率字段缺失"
+echo "${OV}" | grep -q '"cost_usd_prev"' && echo "${OV}" | grep -q '"usage_ext"' && echo "${OV}" | grep -q '"duration_min"' && pass "OV-7 同环比/诊断负荷扩展键" || fail "OV-7 同环比字段缺失"
+echo "${OV}" | grep -q '"p95_ms"' && echo "${OV}" | grep -q '"samples"' && pass "OV-8 LLM 时延分位字段" || fail "OV-8 时延字段缺失"
+echo "${OV}" | grep -q '"buckets"' && echo "${OV}" | grep -q '"daily"' && pass "OV-9 失败归因结构（分桶+逐日）" || fail "OV-9 归因结构缺失"
+echo "${OV}" | grep -q '"high_confidence"' && echo "${OV}" | grep -q '"conflict_rate"' && pass "OV-10 合议质量字段" || fail "OV-10 质量字段缺失"
+echo "${OV}" | grep -q '"critical"' && echo "${OV}" | grep -q '"recent"' && pass "OV-11 告警汇总字段（admin 视角）" || fail "OV-11 告警字段缺失"
+# 活动流 SSE：3s 采样必见帧（活动帧或 keepalive；连接被 -m 掐断属预期）
+OV_SSE=$(curl -s -N -m 3 "${BASE}/api/v1/overview/activity" | head -c 400)
+echo "${OV_SSE}" | grep -q "activity\|keepalive" && pass "OV-12 活动流 SSE 帧可达" || fail "OV-12 活动流无帧: $(echo "${OV_SSE}" | head -c 120)"
+# 报表扩展（admin）：失败/时长列+模型均耗时+团队段
+OV_RPT=$(curl -s -m 10 -H "Authorization: Bearer ${P11_TOK}" "${BASE}/api/v1/overview/usage-report?days=7")
+echo "${OV_RPT}" | grep -q '"duration_min"' && echo "${OV_RPT}" | grep -q '"failed"' && pass "OV-13 报表失败/时长列" || fail "OV-13 报表列缺失"
+echo "${OV_RPT}" | grep -q '"avg_ms"' && pass "OV-14 模型均耗时列" || fail "OV-14 均耗时缺失"
+echo "${OV_RPT}" | grep -q '"by_team"' && pass "OV-15 团队段字段" || fail "OV-15 团队段缺失"
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

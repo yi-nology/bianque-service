@@ -14,7 +14,10 @@ import (
 type UsageSessionRow struct {
 	SessionID        string
 	Creator          string
+	TeamID           string // 挂团会话的团队 slug（空=个人会话；团队段聚合用，批次一百五十八）
+	Status           string // 终态判据（诊断时长只计 succeeded/failed/cancelled）
 	CreatedAt        time.Time
+	UpdatedAt        time.Time
 	PromptTokens     int64
 	CompletionTokens int64
 	LLMCalls         int64
@@ -26,7 +29,7 @@ type UsageSessionRow struct {
 func ListUsageSessionsSince(ctx context.Context, db *gorm.DB, since time.Time) ([]UsageSessionRow, error) {
 	var rows []UsageSessionRow
 	err := db.WithContext(ctx).Model(&model.Session{}).
-		Select("session_id, creator, created_at, prompt_tokens, completion_tokens, llm_calls, cost_usd").
+		Select("session_id, creator, team_id, status, created_at, updated_at, prompt_tokens, completion_tokens, llm_calls, cost_usd").
 		Where("created_at >= ?", since).
 		Order("created_at ASC").Find(&rows).Error
 	return rows, err

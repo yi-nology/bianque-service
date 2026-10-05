@@ -1,13 +1,24 @@
-// OverviewView 组件测试（jsdom）：mock API 层，验证行动台布局——快速发起/待办卡/
-// 资产栅格/系统状态紧凑条（mock+降级）渲染与跳转语义（spec 2026-09-19-console-workbench-simplify）。
+// OverviewView 组件测试（jsdom）：mock API 层与活动流 hook，验证行动台+洞察台布局——
+// 快速发起/待办卡/成功率/时延/成本/趋势指标切换/失败归因/合议质量/实时活动/告警（admin）/
+// 资产栅格/系统状态紧凑条渲染与跳转语义（批次一百五十二布局 + 一百五十八洞察面）。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { OverviewView as OverviewData } from '../../types/api';
 import { OverviewView } from './OverviewView';
 
 vi.mock('../../api/overview', () => ({
   getOverview: vi.fn(async () => fixt1),
+}));
+
+vi.mock('../../hooks/useOverviewActivity', () => ({
+  useOverviewActivity: vi.fn(() => ({
+    items: [
+      { id: 3, session_id: 's1', type: 'session_finished', level: 'error', title: '磁盘水位告警会话', creator: 'u', created_at: new Date().toISOString() },
+      { id: 2, session_id: 's2', type: 'approval_requested', level: 'info', title: '内存泄漏会话', creator: 'u', created_at: new Date().toISOString() },
+    ],
+    connected: true,
+  })),
 }));
 
 vi.mock('../../store/sessionStore', async (orig) => ({
@@ -20,7 +31,9 @@ import { useSessionStore } from '../../store/sessionStore';
 
 const fixt1: OverviewData = {
   sessions: { total: 12, active: 2, waiting_approval: 1, succeeded: 8, failed: 1, cancelled: 0, today: 3 },
+  sessions_ext: { completed: 9, success_rate: 88.9, success_rate_prev: 95 },
   usage: { prompt_tokens: 900, completion_tokens: 100, llm_calls: 42, cost_usd: 0.53, sessions_7d: 9, since: '2026-09-06T00:00:00+08:00' },
+  usage_ext: { sessions_prev: 7, tokens_prev: 800, llm_calls_prev: 30, cost_usd_prev: 0.4, duration_min: 126 },
   trend: Array.from({ length: 7 }, (_, i) => ({ date: `09-0${i + 7}`, sessions: i, tokens: i * 100, cost_usd: i * 0.1 })),
   assets: {
     experts_enabled: 20, experts_total: 20, skills: 6, mcp_enabled: 5, mcp_total: 5,
@@ -29,6 +42,18 @@ const fixt1: OverviewData = {
   approvals_pending: 2,
   recent_audit: [{ id: 1, type: 'approval_submitted', level: 'warn', payload: '{}', created_at: '2026-09-13T00:00:00+08:00' }],
   agent_dist: [{ key: 'specialists/io-analysis', n: 8 }, { key: 'compliance/change-control', n: 3 }],
+  window_days: 7,
+  latency: { p50_ms: 120, p95_ms: 480, samples: 42 },
+  quality: { total: 12, skipped: 1, conflicts: 2, conflict_rate: 16.7, high_confidence: 7 },
+  failures: {
+    total: 3,
+    buckets: [{ key: 'timeout', n: 2 }, { key: 'budget', n: 1 }],
+    daily: Array.from({ length: 7 }, (_, i) => ({ date: `09-0${i + 7}`, failed: i === 6 ? 3 : 0 })),
+  },
+  alerts: {
+    total: 5, critical: 1, warning: 3, info: 1,
+    recent: [{ severity: 'critical', host: 'web-01', title: 'CPU 持续 100%', status: 'session_created', session_id: 's1', starts_at: '', created_at: new Date().toISOString() }],
+  },
 };
 
 describe('OverviewView', () => {
@@ -40,16 +65,56 @@ describe('OverviewView', () => {
       dispatchEvent() { return false; },
     })) as unknown as typeof window.matchMedia;
   });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    try {
+      localStorage.clear();
+    } catch {
+      /* ignore */
+    }
+  });
 
-  it('行动台：快速发起按钮 + 待办卡联动语义 + 成本卡', async () => {
+  it('行动台：快速发起按钮 + 待办卡联动语义 + 成本卡（同环比徽标）', async () => {
     render(<OverviewView />);
     expect(await screen.findByText('发起诊断')).toBeTruthy();
     expect(screen.getByText('点击进入审批中心')).toBeTruthy();
     expect(screen.getByText('会话动态')).toBeTruthy();
     expect(screen.getByText('7 日成本')).toBeTruthy();
     expect(screen.getByText('$0.53')).toBeTruthy();
-    expect(getOverview).toHaveBeenCalled();
+    // 成本同环比：0.53 vs 0.40 = ↑32.5% → ≥10 取整 33%（降=好 → 红）
+    expect(screen.getByText('↑33%')).toBeTruthy();
+    expect(getOverview).toHaveBeenCalledWith(7);
+  });
+
+  it('洞察面：成功率/时延/失败归因/合议质量/实时活动/告警（admin）逐卡显形', async () => {
+    useAuthStore.setState({ role: 'admin' });
+    render(<OverviewView />);
+    expect(await screen.findByText(/88\.9%/)).toBeTruthy(); // 窗口成功率（文本与同环比徽标同节点，正则匹配）
+    expect(screen.getByText('p95 480 ms · 42 样本')).toBeTruthy();
+    expect(screen.getByText('失败归因')).toBeTruthy();
+    expect(screen.getByText('超时')).toBeTruthy();
+    expect(screen.getByText('预算/配额')).toBeTruthy();
+    expect(screen.getByText('合议质量')).toBeTruthy();
+    expect(screen.getByText('冲突 2（16.7%）· 跳过 1 · 高置信 7')).toBeTruthy();
+    expect(screen.getByText('实时活动')).toBeTruthy();
+    expect(screen.getByText('告警动态（7 日）')).toBeTruthy();
+    expect(screen.getByText('CPU 持续 100%')).toBeTruthy();
+  });
+
+  it('窗口切换器：切 14 天后以 days=14 重拉（布局偏好持久化）', async () => {
+    render(<OverviewView />);
+    await screen.findByText('发起诊断');
+    fireEvent.click(screen.getByText('14 天'));
+    await vi.waitFor(() => expect(getOverview).toHaveBeenCalledWith(14));
+    expect(localStorage.getItem('bq.overview.days')).toBe('14');
+  });
+
+  it('趋势指标切换：失败档渲染（逐日失败曲线源失败归因）', async () => {
+    render(<OverviewView />);
+    await screen.findByText('发起诊断');
+    fireEvent.click(screen.getByText('失败'));
+    // 切档后 localStorage 落痕即语义（曲线渲染由 LineChart 自身测试覆盖）
+    expect(localStorage.getItem('bq.overview.trendMetric')).toBe('failed');
   });
 
   it('渲染资产健康栅格与专家调用分布柱状卡', async () => {
@@ -75,17 +140,32 @@ describe('OverviewView', () => {
     });
     render(<OverviewView />);
     expect(await screen.findByText('CPU 飙高排查')).toBeTruthy();
-    expect(screen.getByText('刚刚')).toBeTruthy();
+    expect(screen.getAllByText('刚刚').length).toBeGreaterThan(0); // 最近会话行 + 实时活动行均显示相对时间
   });
 
-  it('非 admin 不渲染资产健康与审计面板（权限面收口）', async () => {
+  it('非 admin 不渲染资产健康/审计/告警（权限面收口）', async () => {
     useAuthStore.setState({ role: 'user' });
     render(<OverviewView />);
     expect(await screen.findByText('7 日成本')).toBeTruthy();
     expect(screen.queryByText('资产健康')).toBeNull();
     expect(screen.queryByText('系统活动（审计）')).toBeNull();
+    expect(screen.queryByText('告警动态（7 日）')).toBeNull();
     // 属主面数据照常渲染
     expect(screen.getByText('专家调用分布（7 日）')).toBeTruthy();
+  });
+
+  it('洞察面字段缺省（旧服务端/取数失败）卡隐藏不崩', async () => {
+    const bare: OverviewData = {
+      ...fixt1,
+      latency: undefined, quality: undefined, failures: undefined, alerts: undefined,
+    };
+    vi.mocked(getOverview).mockResolvedValueOnce(bare);
+    render(<OverviewView />);
+    expect(await screen.findByText('发起诊断')).toBeTruthy();
+    expect(screen.queryByText('失败归因')).toBeNull();
+    expect(screen.queryByText('合议质量')).toBeNull();
+    // 时延卡常驻（零样本空态）
+    expect(screen.getByText('窗口内无 LLM 调用')).toBeTruthy();
   });
 
   it('一切正常时不渲染系统状态行', async () => {

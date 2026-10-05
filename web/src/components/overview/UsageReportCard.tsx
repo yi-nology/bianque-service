@@ -1,18 +1,62 @@
-// 用量/成本报表卡（批次八十七，admin）：按日/按创建者/按模型三张紧凑表——批次一百五十二
-// 起改 Segmented 单表切换（原三表纵排把 admin 面压出两屏外），数据源不变：
-// /overview/usage-report（bq_session 聚合列 + llm_usage 事件）。
-import { Card, Segmented, Table, Typography } from 'antd';
+// 用量/成本报表卡（批次八十七，admin）：批次一百五十二起 Segmented 单表切换；
+// 批次一百五十八扩四段（+按团队）+按日失败/时长列+模型均耗时/成本列+CSV 导出
+// （当前段已加载数据客户端直出，零后端）。数据源 /overview/usage-report。
+import { DownloadOutlined } from '@ant-design/icons';
+import { Button, Card, Segmented, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
-import { getUsageReport, humanSize, type UsageCreatorRow, type UsageDailyRow, type UsageModelRow, type UsageReport } from '../../api/usage';
+import {
+  getUsageReport, humanSize,
+  type UsageCreatorRow, type UsageDailyRow, type UsageModelRow, type UsageReport, type UsageTeamRow,
+} from '../../api/usage';
+import { downloadCSV, fmtDurMin, toCSV } from '../../utils/overview';
 
-type ReportSeg = 'daily' | 'creator' | 'model';
+type ReportSeg = 'daily' | 'creator' | 'team' | 'model';
 
 const SEG_OPTIONS: { label: string; value: ReportSeg }[] = [
   { label: '按日', value: 'daily' },
   { label: '按创建者', value: 'creator' },
+  { label: '按团队', value: 'team' },
   { label: '按模型', value: 'model' },
 ];
+
+// 当前段导出为 CSV（列随段走；转义/下载单源 utils/overview.ts）。
+function exportCSV(seg: ReportSeg, report: UsageReport): void {
+  const stamp = new Date().toISOString().slice(0, 10);
+  if (seg === 'daily') {
+    downloadCSV(
+      `用量报表-按日-${stamp}.csv`,
+      toCSV(
+        ['日期', '会话', '失败', '诊断时长', 'Tokens', '成本USD'],
+        report.daily.map((d) => [d.date, d.sessions, d.failed ?? 0, Math.round(d.duration_min ?? 0), d.prompt_tokens + d.completion_tokens, d.cost_usd.toFixed(4)]),
+      ),
+    );
+  } else if (seg === 'creator') {
+    downloadCSV(
+      `用量报表-按创建者-${stamp}.csv`,
+      toCSV(
+        ['创建者', '会话', 'Tokens', '成本USD'],
+        report.by_creator.map((c) => [c.creator, c.sessions, c.prompt_tokens + c.completion_tokens, c.cost_usd.toFixed(4)]),
+      ),
+    );
+  } else if (seg === 'team') {
+    downloadCSV(
+      `用量报表-按团队-${stamp}.csv`,
+      toCSV(
+        ['团队', '会话', 'Tokens', '成本USD'],
+        (report.by_team ?? []).map((t) => [t.team, t.sessions, t.prompt_tokens + t.completion_tokens, t.cost_usd.toFixed(4)]),
+      ),
+    );
+  } else {
+    downloadCSV(
+      `用量报表-按模型-${stamp}.csv`,
+      toCSV(
+        ['模型', '调用', '平均耗时ms', 'Tokens', '成本USD'],
+        report.by_model.map((m) => [m.model, m.calls, m.avg_ms ?? 0, m.prompt_tokens + m.completion_tokens, (m.cost_usd ?? 0).toFixed(4)]),
+      ),
+    );
+  }
+}
 
 export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
   const [report, setReport] = useState<UsageReport | null>(null);
@@ -29,23 +73,38 @@ export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
   if (!isAdmin || failed) return null;
 
   const dayCols: ColumnsType<UsageDailyRow> = [
-    { title: '日期', dataIndex: 'date', width: 110 },
-    { title: '会话', dataIndex: 'sessions', width: 70 },
-    { title: 'Tokens', width: 110, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
-    { title: '成本', dataIndex: 'cost_usd', width: 90, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
+    { title: '日期', dataIndex: 'date', width: 100 },
+    { title: '会话', dataIndex: 'sessions', width: 60 },
+    { title: '失败', width: 56, render: (_, r) => (r.failed ? <Typography.Text type="danger">{r.failed}</Typography.Text> : 0) },
+    { title: '时长', width: 76, render: (_, r) => fmtDurMin(r.duration_min ?? 0) },
+    { title: 'Tokens', width: 96, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
+    { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
   ];
   const creatorCols: ColumnsType<UsageCreatorRow> = [
     { title: '创建者', dataIndex: 'creator', ellipsis: true },
     { title: '会话', dataIndex: 'sessions', width: 70 },
     { title: 'Tokens', width: 110, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
+    { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
+  ];
+  const teamCols: ColumnsType<UsageTeamRow> = [
+    { title: '团队', dataIndex: 'team', ellipsis: true },
+    { title: '会话', dataIndex: 'sessions', width: 70 },
+    { title: 'Tokens', width: 110, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
+    { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
   ];
   const modelCols: ColumnsType<UsageModelRow> = [
     { title: '模型', dataIndex: 'model', ellipsis: true },
-    { title: '调用', dataIndex: 'calls', width: 70 },
-    { title: 'Tokens', width: 110, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
+    { title: '调用', dataIndex: 'calls', width: 60 },
+    { title: '均耗时', width: 80, render: (_, r) => (r.avg_ms ? `${(r.avg_ms / 1000).toFixed(1)}s` : '—') },
+    { title: 'Tokens', width: 96, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
+    { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v) => (v && v > 0 ? `$${v.toFixed(4)}` : '—') },
   ];
-  // 无模型数据（llm_usage 事件缺位）时该段收起——与旧纵排的条件渲染同语义。
-  const options = SEG_OPTIONS.filter((o) => o.value !== 'model' || (report?.by_model.length ?? 0) > 0);
+  // 无团队/模型数据（挂团会话/llm_usage 事件缺位）时该段收起——与旧条件渲染同语义。
+  const options = SEG_OPTIONS.filter(
+    (o) =>
+      (o.value !== 'model' || (report?.by_model.length ?? 0) > 0) &&
+      (o.value !== 'team' || (report?.by_team?.length ?? 0) > 0),
+  );
   const active = options.some((o) => o.value === seg) ? seg : 'daily';
 
   const title = (
@@ -58,10 +117,21 @@ export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
   );
 
   return (
-    <Card size="small" title={title}>
+    <Card
+      size="small"
+      title={title}
+      extra={
+        report && (
+          <Button size="small" icon={<DownloadOutlined />} onClick={() => exportCSV(active, report)}>
+            导出 CSV
+          </Button>
+        )
+      }
+    >
       <Segmented size="small" block options={options} value={active} onChange={(v) => setSeg(v as ReportSeg)} style={{ marginBottom: 10 }} />
       {active === 'daily' && <Table size="small" rowKey="date" columns={dayCols} dataSource={report?.daily ?? []} pagination={false} />}
       {active === 'creator' && <Table size="small" rowKey="creator" columns={creatorCols} dataSource={report?.by_creator ?? []} pagination={false} />}
+      {active === 'team' && <Table size="small" rowKey="team" columns={teamCols} dataSource={report?.by_team ?? []} pagination={false} />}
       {active === 'model' && <Table size="small" rowKey="model" columns={modelCols} dataSource={report?.by_model ?? []} pagination={false} />}
     </Card>
   );

@@ -19,6 +19,8 @@ export function updateModelPolicies(policies: ModelPolicySet): Promise<{ policie
 export interface UsageDailyRow {
   date: string;
   sessions: number;
+  failed?: number; // 逐日失败数（批次一百五十八）
+  duration_min?: number; // 终态会话时长合计分钟（诊断负荷）
   prompt_tokens: number;
   completion_tokens: number;
   cost_usd: number;
@@ -32,11 +34,22 @@ export interface UsageCreatorRow {
   cost_usd: number;
 }
 
+// UsageTeamRow 按团队聚合行（挂团会话；批次一百五十八）。
+export interface UsageTeamRow {
+  team: string; // 团队名（无名字回落 slug）
+  sessions: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+}
+
 export interface UsageModelRow {
   model: string;
   calls: number;
+  avg_ms?: number; // 平均调用耗时（批次一百五十八）
   prompt_tokens: number;
   completion_tokens: number;
+  cost_usd?: number;
 }
 
 export interface UsageReport {
@@ -44,6 +57,7 @@ export interface UsageReport {
   generated_at: string;
   daily: UsageDailyRow[];
   by_creator: UsageCreatorRow[];
+  by_team?: UsageTeamRow[];
   by_model: UsageModelRow[];
 }
 

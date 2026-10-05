@@ -114,6 +114,7 @@ rules:
     allow_paths:
       - web/src/api/
       - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）
+      - web/src/hooks/useOverviewActivity.ts # 总览实时活动流 SSE（一百五十八，同 useSessionEvents 连接纪律；拆除条件=端点改经 api 客户端流式封装）
 
 # ── 全局阈值（ZCode 有 maxFileLines 400 等；扁鹊存量超限面大，标 managed:false
 #    渐进治理—— thresholds 现阶段仅报告不阻断，接管后再收紧）──

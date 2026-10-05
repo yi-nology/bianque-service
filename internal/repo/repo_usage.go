@@ -38,7 +38,7 @@ type UsageAgg struct {
 	CostUSD          float64 `json:"cost_usd"`
 }
 
-// SumSessionUsage 自 since 起会话用量合计（总览 7 日窗口）。creator 非空时仅该属主。
+// SumSessionUsage 自 since 起会话用量合计（总览窗口）。creator 非空时仅该属主。
 func SumSessionUsage(ctx context.Context, db *gorm.DB, since time.Time, creator string) (UsageAgg, error) {
 	var agg UsageAgg
 	q := db.WithContext(ctx).Model(&model.Session{}).
@@ -55,12 +55,47 @@ func SumSessionUsage(ctx context.Context, db *gorm.DB, since time.Time, creator 
 	return agg, err
 }
 
+// SumSessionUsageBetween [since, until) 半开窗口用量合计（总览同环比：当前窗与
+// 上一窗同构各查一次，批次一百五十八）。
+func SumSessionUsageBetween(ctx context.Context, db *gorm.DB, since, until time.Time, creator string) (UsageAgg, error) {
+	var agg UsageAgg
+	q := db.WithContext(ctx).Model(&model.Session{}).
+		Where("created_at >= ? AND created_at < ?", since, until)
+	if creator != "" {
+		q = q.Where("creator = ?", creator)
+	}
+	err := q.Select("COUNT(*) as sessions",
+		"COALESCE(SUM(prompt_tokens),0) as prompt_tokens",
+		"COALESCE(SUM(completion_tokens),0) as completion_tokens",
+		"COALESCE(SUM(llm_calls),0) as llm_calls",
+		"COALESCE(SUM(cost_usd),0) as cost_usd").
+		Scan(&agg).Error
+	return agg, err
+}
+
+// CountSessionsByStatusBetween [since, until) 窗口状态分布（窗口成功率同环比，
+// 批次一百五十八；全量版见 CountSessionsByStatus）。
+func CountSessionsByStatusBetween(ctx context.Context, db *gorm.DB, since, until time.Time, creator string) ([]StatusCount, error) {
+	var out []StatusCount
+	q := db.WithContext(ctx).Model(&model.Session{}).
+		Where("created_at >= ? AND created_at < ?", since, until)
+	if creator != "" {
+		q = q.Where("creator = ?", creator)
+	}
+	err := q.Select("status", "COUNT(*) as n").
+		Group("status").
+		Scan(&out).Error
+	return out, err
+}
+
 // SessionUsageRow 趋势分桶用的会话用量行（created_at 经 GORM 字段转换，双方言 time.Time 直扫）。
 type SessionUsageRow struct {
 	PromptTokens     int64     `json:"prompt_tokens"`
 	CompletionTokens int64     `json:"completion_tokens"`
 	CostUSD          float64   `json:"cost_usd"`
 	CreatedAt        time.Time `json:"created_at"`
+	Status           string    `json:"status"`     // 逐日失败曲线/诊断时长（终态）判据（批次一百五十八）
+	UpdatedAt        time.Time `json:"updated_at"` // 终态会话时长终点（诊断时长 = UpdatedAt-CreatedAt）
 }
 
 // AgentCount 专家环节执行分布行（总览「专家调用分布」柱状图数据源）。
@@ -95,7 +130,7 @@ func ListSessionsSince(ctx context.Context, db *gorm.DB, since time.Time, cap in
 	if creator != "" {
 		q = q.Where("creator = ?", creator)
 	}
-	err := q.Select("prompt_tokens", "completion_tokens", "cost_usd", "created_at").
+	err := q.Select("prompt_tokens", "completion_tokens", "cost_usd", "created_at", "status", "updated_at").
 		Order("id ASC").Limit(cap).
 		Find(&out).Error
 	return out, err

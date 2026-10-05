@@ -3,6 +3,16 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百五十三 · hub 存量脱敏清偿（oo-devops）
+
+### Fixed
+- **oo-devops 全包脱敏清偿**（一百五十二 validator 门禁暴露的存量，30 error 清零）：
+  示例 RFC1918 地址段（10/172.16-31/192.168）换 **TEST-NET-2 文档段 198.51.100.x**
+  （115 处/21 文件，保末八位可读；docker bridge 等语义以正文文字承载）；TLS 私钥
+  示例块整体占位（部署时经密钥管理注入）；六件 librarian 技能管家专家补
+  `route_priority: P5`（空值非法）。hub CI 转绿（0 error / 27 advisory warning——
+  pipe-to-shell 指引类 WARN 供复核不计退）。
+
 ## [Phase④] - 2026-10-05 · 批次一百五十二 · 浏览器自动化二期·消费面（hub web-ops 包）
 
 ### Added

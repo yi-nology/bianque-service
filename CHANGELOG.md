@@ -3,6 +3,22 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百五十二 · 浏览器自动化二期·消费面（hub web-ops 包）
+
+### Added
+- **hub 新增 `web-ops` 内容包 v0.1.0**（hub 8fa7a1a 上 GitHub main；OPENOCTA §7.5
+  行动项收官）：`specialists/web-inspector` 网页巡检取证专家——只读档
+  （open/content/screenshot/tabs/close）采集→判读→取证固化三段式，交互档
+  （click/type/eval）仅在用户明确要求时走受审通道并逐次留痕表达式；两技能：
+  **web-console-screenshot**（截图取证三件套=截图+正文摘录+最终 URL，缺一不算
+  取证）与 **spa-render-diagnosis**（白屏四分型：前端路由/资源失败/接口失败/
+  样式遮蔽，每型带判据+只读探查表达式+下一步动作，接口失败型明确移交边界）。
+- **mcp/browser-ops.yaml 契约清单随包**：八工具分档事实记录；装包≠开洞——
+  browser-ops server 仍需 conf 显式启用（缺省硬关纪律）。
+- 路由：P4/tooling 复合词六枚（网页巡检/页面取证/网页取证/网站截图诊断/spa白屏/
+  页面渲染异常）零碰撞；hub validator web-ops 零告警、index-gen 刷 10 包、
+  pack-lint 过（内嵌源口径隔离并行 _shared 漂移）。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十八 · 浏览器自动化工具面（browser-ops）
 
 ### Added

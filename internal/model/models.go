@@ -48,8 +48,9 @@ type Session struct {
 	FinalReport string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
 	// FinalReportJSON 终报协议 JSON（批次一百三十七）：finalizeWithPlan 拼合产物的机器可读
 	// 真身——下游自动化/工单回写/外部集成消费此列（对标 HolmesGPT 全 JSON first-class），
-	// Markdown（FinalReport）仍是唯一用户可见面。仅成功收尾写入；失败/取消/超时等文案
-	// 路径为空。两列同源落库（SetSessionFinalReportWithJSON），禁单写一列造成口径分叉。
+	// Markdown（FinalReport）仍是唯一用户可见面。写边界唯一（批次一百四十一坍缩）：
+	// repo.SetSessionFinal / FinalizeSession 的 reportJSON 非 nil=协议轮双写，nil=文案轮
+	//（失败/取消/超时/接管/预算收敛说明）清投影——两列同源由签名保证，禁直写本列。
 	FinalReportJSON string `gorm:"type:text" json:"final_report_json,omitempty"`
 	TraceID         string `json:"trace_id,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：

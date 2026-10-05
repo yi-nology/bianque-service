@@ -2,8 +2,8 @@
 package repo
 
 import (
-	"errors"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -69,14 +69,13 @@ func SetSessionConvMode(ctx context.Context, db *gorm.DB, sessionID, mode string
 		Update("conv_mode", mode).Error
 }
 
-// FinalizeSession 收敛会话终态：报告文本 + 状态迁移单事务落库（crash 落在两写之间不再产生
-// "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
-func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, report string) (bool, error) {
+// FinalizeSession 收敛会话终态：终报（含协议投影）+ 状态迁移单事务落库（crash 落在两写
+// 之间不再产生 "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
+// reportJSON 语义与 SetSessionFinal 同契约（nil=文案轮清投影/非 nil=协议轮双写）。
+func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, report string, reportJSON *string) (bool, error) {
 	var ok bool
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Session{}).
-			Where("session_id = ?", sessionID).
-			Update("final_report", report).Error; err != nil {
+		if err := updateFinalColumns(tx, sessionID, report, reportJSON); err != nil {
 			return err
 		}
 		q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
@@ -90,23 +89,29 @@ func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, repo
 	return ok, err
 }
 
-// SetSessionFinalReport 文案路径报告写（失败/取消/超时/接管说明）：写 Markdown 并同时
-// 清协议 JSON——两列必须同源（model.FinalReportJSON 口径契约），文案轮残留上一轮成功
-// 报告的 JSON 会造成「Markdown=已取消、JSON=旧成功报告」的分叉。status 语义不变
-//（实弹修复 2026-09-08：绝不顺带动终态，终态由调用方 UpdateSessionStatus 显式迁移）。
-func SetSessionFinalReport(ctx context.Context, db *gorm.DB, sessionID, report string) error {
-	return db.WithContext(ctx).Model(&model.Session{}).
-		Where("session_id = ?", sessionID).
-		Updates(map[string]any{"final_report": report, "final_report_json": ""}).Error
+// SetSessionFinal 终报唯一普通写边界（批次一百四十一，自 SetSessionFinalReport/
+// SetSessionFinalReportWithJSON 坍缩）：Markdown 用户面 + 协议 JSON 机器投影
+// （model.FinalReportJSON）恒双列单 UPDATE，不存在只写一列的代码路径。
+//
+//	reportJSON == nil  → 文案轮：失败/取消/超时/接管/预算收敛说明，清协议投影
+//	reportJSON != nil  → 协议轮：成功收尾，双写（内容含在本轮协议产物）
+//
+// status 恒不动（实弹修复 2026-09-08 语义延续：绝不顺带动终态，终态由调用方
+// UpdateSessionStatus / FinalizeSession 显式迁移）。
+func SetSessionFinal(ctx context.Context, db *gorm.DB, sessionID, report string, reportJSON *string) error {
+	return updateFinalColumns(db.WithContext(ctx), sessionID, report, reportJSON)
 }
 
-// SetSessionFinalReportWithJSON 终报双写（批次一百三十七）：Markdown 用户面 + 协议 JSON
-// 机器面同源落库。仅成功收尾调用（final 非 nil 才有协议产物）；文案路径走
-// SetSessionFinalReport（清 JSON）。status 语义同上：不动终态。
-func SetSessionFinalReportWithJSON(ctx context.Context, db *gorm.DB, sessionID, report, jsonRaw string) error {
-	return db.WithContext(ctx).Model(&model.Session{}).
+// updateFinalColumns 终报两列的唯一更新构造（写边界单源）：nil 投影清空、非 nil 双写。
+// 新写点一律经 SetSessionFinal / FinalizeSession，禁直写 final_report 列。
+func updateFinalColumns(exec *gorm.DB, sessionID, report string, reportJSON *string) error {
+	jsonValue := ""
+	if reportJSON != nil {
+		jsonValue = *reportJSON
+	}
+	return exec.Model(&model.Session{}).
 		Where("session_id = ?", sessionID).
-		Updates(map[string]any{"final_report": report, "final_report_json": jsonRaw}).Error
+		Updates(map[string]any{"final_report": report, "final_report_json": jsonValue}).Error
 }
 
 // SetSessionPendingClarify 设置/清除消歧澄清挂起态（keyword 空 = 清除；幂等写，无状态守卫）。

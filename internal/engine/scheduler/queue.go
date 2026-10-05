@@ -108,7 +108,19 @@ func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, se
 	if final != nil {
 		report += protocol.Render(final)
 	}
-	_ = repo.SetSessionFinalReport(ctx, db, sess.SessionID, report)
+	// 协议投影（批次一百四十一，巧合变契约）：final 在手时终态是 succeeded，机器面
+	// 应拿到本轮产物报告——文案头只属于 Markdown 用户面；final 为空（降级占位）按
+	// 文案轮清投影。
+	var finalJSON *string
+	if final != nil {
+		if raw, merr := json.Marshal(final); merr == nil {
+			s := string(raw)
+			finalJSON = &s
+		} else {
+			s.logf("session=%s 预算收敛协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
+		}
+	}
+	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, report, finalJSON)
 	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
 		s.logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)

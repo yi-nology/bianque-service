@@ -3,6 +3,29 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十一 · 终报写边界坍缩（一百三十八收尾批）
+
+### Changed
+- **写边界坍缩**：`SetSessionFinalReport`/`SetSessionFinalReportWithJSON` 两 setter 删除，
+  坍缩为 `SetSessionFinal`（`reportJSON *string`：nil=文案轮清投影、非 nil=协议轮双写）+
+  私有 `updateFinalColumns` 单一更新构造（恒双列单 UPDATE，不存在只写一列的代码路径）；
+  `FinalizeSession` 同签名收编（tx 内复用同一构造）——「文案轮必须清投影」从注释纪律
+  变成类型签名，`nil` 与 `""` 在签名上就是两种语义。
+- **一百三十八漏网写入口缺陷修正**（盘点发现，非纯重构）：
+  ① `recovery.go finishRecoveredSession`（恢复重入成功收敛）此前只写 Markdown 不写
+  JSON——恢复路径机器面丢失，补 `json.Marshal` 双写；② `recovery.go` 恢复判死两处经
+  `FinalizeSession` 只写 Markdown，旧成功轮 JSON 残留=「Markdown=会话失败、JSON=旧
+  报告」口径分叉，随新签名清投影；③ `queue.go finalizeBudgetExhausted` 预算收敛轮
+  （终态 succeeded）Markdown 带本轮产物而 JSON 不带/残留全凭巧合，现 `final != nil`
+  即双写（巧合变契约），降级占位（final=nil）按文案轮清投影。
+- 调用点 12 处全部过新契约（finalize.go×7 / recovery.go×4 / queue.go×1）；
+  `model.FinalReportJSON` 注释口径改指新写边界。
+
+### Tests
+- repo 三态语义表测试（nil 清投影/非 nil 双写/status 恒不动）+ `FinalizeSession`
+  事务内同契约 + 弱不变量守门（投影非空 ⇒ Markdown 非空，防未来新写点绕过）；
+  e2e 全量 839/0（A72/A73 目标驻留与恢复族实弹覆盖）。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十 · hub 分发面行业对标二（G1 按值传输+G4b 发布侧扫描）
 
 ### Added

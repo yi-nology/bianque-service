@@ -126,7 +126,7 @@ func TestFinalizeSessionSingleTx(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := repo.FinalizeSession(ctx, db, "sess-fin", "running", "succeeded", "## done")
+	ok, err := repo.FinalizeSession(ctx, db, "sess-fin", "running", "succeeded", "## done", nil)
 	if err != nil || !ok {
 		t.Fatalf("Finalize 失败: ok=%v err=%v", ok, err)
 	}
@@ -135,7 +135,7 @@ func TestFinalizeSessionSingleTx(t *testing.T) {
 		t.Fatalf("报告与状态应同时落库: %+v err=%v", s, err)
 	}
 	// 二次 finalize：from 不匹配，0 行
-	ok2, err := repo.FinalizeSession(ctx, db, "sess-fin", "running", "failed", "x")
+	ok2, err := repo.FinalizeSession(ctx, db, "sess-fin", "running", "failed", "x", nil)
 	if err != nil || ok2 {
 		t.Fatalf("重复 Finalize 应零行: ok=%v err=%v", ok2, err)
 	}

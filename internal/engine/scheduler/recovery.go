@@ -31,7 +31,7 @@ func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
 	// panic 点 ctx 可能已取消（如工具层 panic 于取消竞态中）——终态写入用脱离 ctx 保证落库。
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
-	_ = repo.SetSessionFinalReport(dctx, s.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error())
+	_ = repo.SetSessionFinal(dctx, s.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error(), nil)
 	_, _ = repo.UpdateSessionStatus(dctx, s.d().DB, sess.SessionID, "", model.SessionFailed)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
 }
@@ -208,7 +208,7 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		}
 		ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed,
 			"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
-				s.interruptedStepsNote(ctx, db, sess.SessionID, true))
+				s.interruptedStepsNote(ctx, db, sess.SessionID, true), nil)
 		if err != nil || !ok { // 他方已处理
 			continue
 		}
@@ -289,7 +289,16 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, final *protocol.Report) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
-	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded, protocol.Render(final)); ferr != nil {
+	// 协议投影同正常成功收尾契约（批次一百四十一缺陷修正）：恢复轮此前只写 Markdown，
+	// 机器面（final_report_json）在恢复路径丢失。
+	finalMD := protocol.Render(final)
+	finalJSON := ""
+	if raw, merr := json.Marshal(final); merr == nil {
+		finalJSON = string(raw)
+	} else {
+		s.logf("session=%s 恢复收尾协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
+	}
+	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded, finalMD, &finalJSON); ferr != nil {
 		s.logf("恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
@@ -299,7 +308,7 @@ func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, fin
 // 同步结算悬挂的 running 环节行——恢复收敛只落会话终态会让环节行永久滞留 running，
 // 时间线出现永不停止的「卡顿条」（215 真机「终态语义不一致」实相，2026-09-21 收口）。
 func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
-	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error())
+	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
 	s.settleOrphanRunningSteps(ctx, sess)
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }

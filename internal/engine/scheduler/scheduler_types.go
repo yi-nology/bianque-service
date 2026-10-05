@@ -124,6 +124,11 @@ type Deps struct {
 	// 编目强制门（批次九十四，conf approval.curated_only）：true=执行类方案必须引用
 	// 已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审。
 	CuratedOnly bool
+	// 自主压缩交互/记忆先读（批次一百六十一，对标 ZCode 自主运行范式；conf intent.memory_hint）：
+	// MemoryHint 记忆先读路由提示面总闸（缺省关，开启时启动 WARN——AGENTS.md 配置显性化纪律）；
+	// MemoryHintMinSessions 经验成立下限（同主机窗口内最少几次绑定，0=缺省 2）。
+	MemoryHint            bool
+	MemoryHintMinSessions int
 }
 
 // AttachmentInjector 附件按轮消费契约（scheduler 只认接口不认实现）。

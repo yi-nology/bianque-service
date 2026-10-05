@@ -46,15 +46,28 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		// 前缀确定性衔接）；已定目标会话走多轮迁移（文本显式点名另一目标随迁——静默
 		// 错目标比反问更糟）。均须在 updatePinned 之前——反问轮不动锚点。
 		lowerInput := strings.ToLower(input)
+		auto := autonomousTurn(sess, history)
 		if sess.TargetPending {
 			if !s.maybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
 				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
 				//（下一轮 @term: 前缀确定性衔接）。
-				s.maybeTermClarify(&dec, suppress, lowerInput)
+				s.maybeTermClarify(&dec, suppress, lowerInput, auto)
 			}
 		} else {
 			s.maybeTargetMigrate(ctx, db, &dec, sess, lowerInput, history)
-			s.maybeTermClarify(&dec, suppress, lowerInput)
+			s.maybeTermClarify(&dec, suppress, lowerInput, auto)
+		}
+		// 自主压缩交互（批次一百六十一）：机器身份首轮的消歧反问自动消解——按规则声明序
+		// 取首选插拔可用分支直派，压缩依据全量进 Reason/Trace（对标 ZCode「自主运行压缩
+		// 交互环节」：带假设继续跑，事后可审）。须在 updatePinned 之前——消解落点即锚点
+		// 回写依据（机器告警会话首轮自动粘到实际处理专家）。
+		if auto && dec.Action == "clarify" {
+			dec = s.autoResolveClarify(dec)
+		}
+		// 记忆先读（批次一百六十一）：机器首轮全链未命中（self/空）时沿用同主机经验
+		// 路由（显式开关缺省关）。同样先于 updatePinned——接管落点即锚点依据。
+		if s.d().MemoryHint && guardMemoryHintApplicable(sess, history, dec) {
+			dec = s.memoryHintFace(ctx, db, sess, dec)
 		}
 		// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
 		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
@@ -91,6 +104,11 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		}
 		if dec.Arbitrated {
 			payload["arbitrated"] = true
+		}
+		// 自主面调整标记（批次一百六十一）：clarify_auto 消歧自动消解 / term_skipped
+		// 标准化反问跳过 / memory_hint 记忆先读接管。控制台未识别键自动忽略（增量兼容）。
+		if dec.Autonomy != "" {
+			payload["autonomy"] = dec.Autonomy
 		}
 		// 意图槽位（plan/action，含来源与证据）：槽位化后随台账下发，决策复盘可见
 		// 「方案意图来自词表还是 LLM」。控制台未识别的 payload 键自动忽略（增量兼容）。

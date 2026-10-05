@@ -225,8 +225,15 @@ func annotateRefinedSlot(dec *Decision, e *agents.TermEntry, refined string) {
 // （故障诊断链或方案意图）、且无显式工作流指令（路由词在场说明模糊词是产出对象而非求助
 // 症状）。命中则把 dec 原地改写为 clarify 决策（下一轮 @term: 前缀确定性衔接），返回
 // true。巡检/查询/概念类不问——全量扫本身就是答案。挂起态由调用方写 pending_clarify。
-func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string) bool {
+// auto（批次一百六十一 自主压缩交互）：机器身份会话首轮跳过反问——模糊维度不做臆测
+// 细分（细分错了专家侧无从纠偏），以现有信息随链下发（standardNote 照常注入），专家侧
+// 全量排查兜底；Autonomy 标记留痕供复盘。
+func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto bool) bool {
 	if dec == nil || dec.Action != "" {
+		return false
+	}
+	if auto {
+		dec.Autonomy = AutonomyTermSkipped
 		return false
 	}
 	st, ok := dec.Slots[SlotStandard]

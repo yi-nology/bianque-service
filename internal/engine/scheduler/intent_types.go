@@ -67,6 +67,7 @@ type Decision struct {
 	Source     string          `json:"source"`               // keyword|keyword-hard|disambig|fallback|llm|clarify|pinned
 	Slots      Slots           `json:"slots,omitempty"`      // 意图槽位（plan/action，含来源与证据；空 = 无槽位填充）
 	Arbitrated bool            `json:"arbitrated,omitempty"` // LLM/词表分歧后高优先级词表仲裁胜出（观测计数用）
+	Autonomy   string          `json:"autonomy,omitempty"`   // 自主面调整标记（批次一百六十一）：clarify_auto 消歧自动消解|term_skipped 标准化反问跳过|memory_hint 记忆先读接管
 	Trace      []TraceNode     `json:"trace,omitempty"`
 }
 

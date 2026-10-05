@@ -93,6 +93,11 @@ var (
 		Help: "embedding 语义路由层计数（result=hit 过线接管|miss 不过线落 LLM 面|error 向量化失败旁路）",
 	}, []string{"result"})
 
+	intentMemoryHint = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_memory_hint_total",
+		Help: "记忆先读路由提示面计数（批次一百六十一；result=hit 经验接管|miss 无达限经验|error 查询失败；持续为零=总闸未开）",
+	}, []string{"result"})
+
 	termNormalized = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intent_normalized_total",
 		Help: "输入标准化归一计数（source=rule 词表命中|llm 语义面槽位；持续为零=词表覆盖不足）",
@@ -220,9 +225,16 @@ func ObserveIntentArbitration(from, to string) {
 }
 
 // ObserveIntentClarify 消歧澄清（asked=反问挂起，resolved=下一轮确定性衔接成功；
-// term_asked/term_resolved = 标准化反问的挂起与消解）。
+// term_asked/term_resolved = 标准化反问的挂起与消解；auto_resolved/term_autoskip =
+// 批次一百六十一 自主压缩交互——机器身份首轮反问自动消解/跳过）。
 func ObserveIntentClarify(result string) {
 	intentClarify.WithLabelValues(result).Inc()
+}
+
+// ObserveIntentMemoryHint 记忆先读路由提示面（批次一百六十一）：hit=经验接管路由，
+// miss=窗口内无达下限经验（旁路），error=查询失败旁路（持续性 error=库异常）。
+func ObserveIntentMemoryHint(result string) {
+	intentMemoryHint.WithLabelValues(result).Inc()
 }
 
 // ObserveIntentSemantic embedding 语义路由层（批次一百一十八）：hit=过线接管路由（省一次

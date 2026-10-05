@@ -171,6 +171,14 @@ type Config struct {
 			Enabled  *bool   `yaml:"enabled"`   // 总闸（缺省 true；embedding 未配=事实关闭）
 			MinScore float64 `yaml:"min_score"` // cosine 近邻下限（0-1；0=缺省 0.5）
 		} `yaml:"semantic"`
+		// MemoryHint 记忆先读路由提示面（批次一百六十一，对标 ZCode「先读记忆再动手」）：
+		// 机器身份会话首轮全链分类落 self（无任何一路命中）时，沿用同主机近期 succeeded
+		// 会话的专家绑定作为经验路由。增益件非正确性依赖件——显式开关缺省关，开启时启动
+		// WARN；命中必过插拔闸，查询失败静默旁路。
+		MemoryHint struct {
+			Enabled     bool `yaml:"enabled"`      // 总闸（缺省 false）
+			MinSessions int  `yaml:"min_sessions"` // 经验成立下限（0=缺省 2）
+		} `yaml:"memory_hint"`
 	} `yaml:"intent"`
 
 	// Experts 领域包根目录（平台化，spec §3）：专家定义外置唯一事实源；缺失或为空时

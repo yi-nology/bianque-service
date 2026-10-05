@@ -563,6 +563,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		instanceID, _ = os.Hostname()
 	}
 	warnInsecureSecrets(cfg, log)
+	warnMemoryHint(cfg, log)
 	pricing := buildPricing(cfg)       // 定价表：llm_usage 计价并累加会话 cost_usd（run_services.go）
 	judgeFlows := buildJudgeFlows(cfg) // 结论合议层按流开关集合门（run_services.go）
 	// 会话附件面（批次八十三；conf 翻译见 run_services.go newAttachmentSvc）。
@@ -573,7 +574,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
-		Search:      websearchSvc, Plug: snap.Plug,
+		// 记忆先读路由提示面（批次一百六十一，conf intent.memory_hint）：缺省关；开启
+		// 时上方 warnMemoryHint 已提示——经验接管属非标准分诊，上线后盯 intent_memory_hint 指标。
+		MemoryHint:            cfg.Intent.MemoryHint.Enabled,
+		MemoryHintMinSessions: cfg.Intent.MemoryHint.MinSessions,
+		Search:                websearchSvc, Plug: snap.Plug,
 		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
@@ -882,6 +887,15 @@ func budgetConf(p *int) int {
 		return -1
 	}
 	return *p
+}
+
+// warnMemoryHint 记忆先读面开启提示（批次一百六十一；AGENTS.md 配置显性化纪律——
+// 显式开关+激活 WARN 双保险）：经验接管属非标准分诊，建议上线后观察
+// bianque_intent_memory_hint_total 与 golden/eval 回归再决定是否常开。
+func warnMemoryHint(cfg *conf.Config, log logx.Logger) {
+	if cfg.Intent.MemoryHint.Enabled {
+		log.Warnf("intent.memory_hint.enabled 已开启：机器身份会话首轮无路由命中时将沿用同主机历史专家（经验接管，非标准分诊）")
+	}
 }
 
 // warnInsecureSecrets 示例密钥同源告警（2026-09-22 安全批：仓库里的 e2e 示例值被原样

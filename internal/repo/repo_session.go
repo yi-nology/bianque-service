@@ -413,3 +413,19 @@ func CountSessionsByTeamToday(ctx context.Context, db *gorm.DB, teamSlug string)
 		Count(&n).Error
 	return n, err
 }
+
+// ListRecentHostExperts 同主机近期终态会话的非空粘性专家（批次一百六十一 记忆先读
+// 路由提示面的数据面）：只取 succeeded 且 pinned_expert 非空，按 updated_at 降序取
+// 窗口 limit 条——调用侧按次数聚合（平票取最近）。主机为空/limit 非正返回空。
+func ListRecentHostExperts(ctx context.Context, db *gorm.DB, host, excludeSessionID string, limit int) ([]string, error) {
+	if host == "" || limit <= 0 {
+		return nil, nil
+	}
+	var out []string
+	err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("host = ? AND session_id <> ? AND pinned_expert <> '' AND status = ?",
+			host, excludeSessionID, model.SessionSucceeded).
+		Order("updated_at DESC").Limit(limit).
+		Pluck("pinned_expert", &out).Error
+	return out, err
+}

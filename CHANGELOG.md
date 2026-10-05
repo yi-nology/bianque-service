@@ -3,6 +3,18 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十七 · 一百四十挂账清偿·staging 残留治本
+
+### Fixed
+- **stagePack 单层包目录提升**（zip/目录 bundle 同语义）：内层包目录经 lift 中转 rename
+  提为 staged 本体（失败回滚还原）——此前返回嵌套路径，install 管线 rename 内层后空
+  `bundle-<ts>` 父目录永久残留 `_staging`（一百四十挂账）。顶层与包目录并存的杂散文件
+  随提升丢弃（包本体=单层目录语义）。
+- plugin_upload_test 宽松断言（只查 upload-*）收紧为 `_staging` **零残留**。
+- **同笔收编 137 收尾悬置件**：plugin_svc.go mirror 面删除落库（cb1c064 收割管线退役
+  时点遗漏未提交、树上悬置七个批次的孤儿 diff；NewPluginSvc 三参形态已在库、编译面
+  自洽，树上整树构建过）——孤儿清理随本批一并入库。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十四 · 终报面收官·控制台侧（摘要开关+打印导出）
 
 ### Added

@@ -64,21 +64,11 @@ type PluginDerivedFrom struct {
 	Expert  string `json:"expert"`
 }
 
-// MarketEntry 市场索引条目（mirror index.json 的浏览投影）。
-type MarketEntry struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Category    string `json:"category,omitempty"`
-	Description string `json:"description,omitempty"`
-	Installable bool   `json:"installable"` // bundle zip 在本地镜像中存在
-}
-
 // PluginSvc 插件市场运行时。
 type PluginSvc struct {
 	db         *gorm.DB
 	store      *agents.SnapshotStore
 	expertsDir string
-	mirrorDir  string // 可选：market/mirror 目录（浏览安装源；空=市场浏览返回空列表）
 
 	reload func(ctx context.Context) error // main 注入（= experts.Reload；失败=校验矩阵拒绝）
 }
@@ -90,9 +80,6 @@ func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *
 
 // SetReload 注入热替换钩子（= experts.Reload）。
 func (s *PluginSvc) SetReload(fn func(ctx context.Context) error) { s.reload = fn }
-
-// SetMirrorDir 注入市场镜像目录（浏览安装源；可选）。
-func (s *PluginSvc) SetMirrorDir(dir string) { s.mirrorDir = dir }
 
 // SeedCore boot 播种：快照装配里未登记的包按**快照声明的来源**登记（幂等；已有行
 // 不覆盖——market 升级写入的版本等不被 boot 重置）。此前硬编码 core：经 harvest/
@@ -142,7 +129,7 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 		if m, ok := metas[r.Name]; ok {
 			v.Experts = m.Experts
 			// 血缘装配：迷你包 provenance.json 的 derived_from + 源包版本漂移判定
-			//（源包=内置 core 时几乎恒在位，提示最有效；源包不在位=未知不提示）。
+			// （源包=内置 core 时几乎恒在位，提示最有效；源包不在位=未知不提示）。
 			if df := readDerivedFrom(filepath.Join(s.expertsDir, r.Name, "provenance.json")); df != nil {
 				v.DerivedFrom = df
 				if m2, ok2 := metas[df.Pack]; ok2 && m2.Version != "" && m2.Version != df.Version {
@@ -304,55 +291,6 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 	return nil
 }
 
-// MarketEntries 市场索引浏览（mirror index.json；installable=资源 zip 在本地镜像）。
-// mirror 未配置/文件缺失=空列表（215 类部署无 mirror 时优雅降级）。
-func (s *PluginSvc) MarketEntries(ctx context.Context) ([]MarketEntry, error) {
-	_ = ctx
-	if s.mirrorDir == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(filepath.Join(s.mirrorDir, "index.json"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var idx struct {
-		Skills []struct{ ID, Name, Category string } `json:"skills"`
-		MCPs   []struct{ ID, Name, Category string } `json:"mcps"`
-	}
-	if err := json.Unmarshal(raw, &idx); err != nil {
-		return nil, fmt.Errorf("market index.json 解析: %w", err)
-	}
-	out := make([]MarketEntry, 0, len(idx.Skills)+len(idx.MCPs))
-	for _, e := range idx.Skills {
-		out = append(out, MarketEntry{ID: e.ID, Name: e.Name, Category: e.Category,
-			Installable: s.zipExists(e.ID)})
-	}
-	for _, e := range idx.MCPs {
-		out = append(out, MarketEntry{ID: e.ID, Name: e.Name, Category: e.Category,
-			Installable: s.zipExists(e.ID)})
-	}
-	return out, nil
-}
-
-// zipExists mirror 内该 id 的 zip 是否在本地（zip 路径约定 = harvest 的 zips/<kind>/<id>.zip 族；
-// 尽力而为探测两种布局）。
-func (s *PluginSvc) zipExists(id string) bool {
-	for _, p := range []string{
-		filepath.Join(s.mirrorDir, "zips", id+".zip"),
-		filepath.Join(s.mirrorDir, "zips", "skills", id+".zip"),
-		filepath.Join(s.mirrorDir, "zips", "mcps", id+".zip"),
-		filepath.Join(s.mirrorDir, "zips", "employees", id+".zip"),
-	} {
-		if _, err := os.Stat(p); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
 // ── 内部 ──
 
 // stagePack 把 src（目录/zip）物化到 _staging 并返回（包名, staging 包目录）。
@@ -412,6 +350,21 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 			_ = os.RemoveAll(staged)
 			return "", "", fmt.Errorf("bundle 内未找到 pack.yaml")
 		}
+		// 单层包目录提升（批次一百四十七，清一百四十挂账）：内层包目录提为 staged 本体
+		// ——此前返回嵌套路径，install 管线 rename 内层后空 bundle-<ts> 父目录永久残留
+		// _staging。顶层与包目录并存的杂散文件随提升丢弃（包本体=单层目录语义）。
+		lift := staged + "-lift"
+		if err := os.Rename(staged, lift); err != nil {
+			_ = os.RemoveAll(staged)
+			return "", "", fmt.Errorf("提升包目录: %w", err)
+		}
+		inner := filepath.Join(lift, filepath.Base(packDir)) // packDir 随整体搬迁后在 lift 下
+		if err := os.Rename(inner, staged); err != nil {
+			_ = os.Rename(lift, staged) // 回滚还原，按错误收敛
+			return "", "", fmt.Errorf("提升包目录: %w", err)
+		}
+		_ = os.RemoveAll(lift)
+		packDir = staged
 	}
 	name, err := s.readPackName(packDir)
 	if err != nil {

@@ -39,15 +39,10 @@ func TestPluginInstallUpload(t *testing.T) {
 	if len(*calls) != 1 {
 		t.Fatalf("应触发一次 reload: %v", *calls)
 	}
-	// 本通道临时 zip 清扫（defer cleanup 生效）。注：嵌套 zip 走 stagePack 展开后
-	// rename 子目录、空 bundle-<ts> 父目录残留=存量行为（plugin_svc 在途面，挂账
-	// 待其收口后治），此处只断言 upload-* 不残留。
-	if entries, _ := os.ReadDir(filepath.Join(root, "_staging")); len(entries) > 0 {
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), "upload-") {
-				t.Fatalf("upload 临时 zip 残留: %v", entries)
-			}
-		}
+	// 本通道临时 zip 清扫（defer cleanup 生效）。嵌套 zip 的空 bundle-<ts> 父目录残留
+	// 已由批次一百四十七 stagePack 内层提升治掉（原挂账注释随治撤销）——_staging 应零残留。
+	if entries, _ := os.ReadDir(filepath.Join(root, "_staging")); len(entries) != 0 {
+		t.Fatalf("staging 残留: %v", entries)
 	}
 }
 

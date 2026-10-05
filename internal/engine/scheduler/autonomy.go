@@ -42,8 +42,14 @@ const (
 
 // autonomousTurn 自主压缩轮判定：机器身份会话的首轮（history 空=输入机器生成，
 // 尚无人类接入）。只压机器生成的输入轮——人类后续追答轮照常可被反问。
+// IM 通道豁免（批次一百六十一追加）：im: 前缀虽属机器身份（通道编目），但其会话
+// 首轮输入是**真人首问**（IM 入站平面=用户消息建会话，批次八十二/一百四十六），
+// 人在线等回复、反问有应答方——不属于「无人应答」的自主面，照常反问。
 func autonomousTurn(sess *model.Session, history string) bool {
-	return sess != nil && strings.TrimSpace(history) == "" && model.IsMachineCreator(sess.Creator)
+	if sess == nil || strings.TrimSpace(history) != "" || !model.IsMachineCreator(sess.Creator) {
+		return false
+	}
+	return !strings.HasPrefix(sess.Creator, model.CreatorIM)
 }
 
 // autoResolveClarify 消歧反问自动消解：按规则声明序取首个插拔可用分支直派（Options

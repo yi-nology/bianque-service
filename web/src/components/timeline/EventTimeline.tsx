@@ -211,6 +211,7 @@ function toTimelineItem(
               source={item.source}
               reason={item.reason}
               question={item.question}
+              autonomy={item.autonomy}
               slots={item.slots}
               options={item.options}
               onAnswer={(answer) => useComposerDraftStore.getState().setDraft(answer)}

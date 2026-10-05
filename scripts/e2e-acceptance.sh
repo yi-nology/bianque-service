@@ -886,6 +886,28 @@ say "A56 告警 webhook：错误 token 403"
 A56_CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer wrong-token' "$BASE/api/v1/alerts/webhook" -d '{"fingerprint":"fp-x"}')
 [ "$A56_CODE" = "403" ] && pass "A56 错误 token 403" || fail "A56 应 403，得 $A56_CODE"
 
+# ── A103 机器会话自主压缩（批次一百六十一）：无预绑 webhook 事件源+消歧词事件——
+# 机器身份首轮反问改自动首选分支直派，零澄清挂起零待确认卡。告警 webhook 不适用本段
+# （enrich 语义预绑 platform/monitoring 粘性直派不经路由）；IM 通道豁免（im: 首问是
+# 真人）对照在 scheduler 单测 autonomy_internal_test。
+say "A103 机器会话自主压缩：消歧词事件自动首选分支直派零反问"
+A103_SRC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" "$BASE/api/v1/webhook-sources" \
+  -d '{"name":"e2e-autonomy-src","entry":"incident","template":"事件：{{event_type}}","host":"e2e-wh-host"}')
+A103_SECRET=$(echo "$A103_SRC" | jget "data.secret")
+[ -n "$A103_SECRET" ] && pass "A103 事件源创建（无 expert 预绑）" || fail "A103 事件源创建失败: $A103_SRC"
+A103_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $A103_SECRET" "$BASE/api/v1/hooks/e2e-autonomy-src" \
+  -d '{"event_type":"账户审计作业连续失败"}')
+A103_SID=$(echo "$A103_RES" | jget "data.session_id")
+[ -n "$A103_SID" ] && pass "A103 事件建会话" || fail "A103 事件建会话失败: $A103_RES"
+[ "$(wait_session "$A103_SID" 60)" = "succeeded" ] && pass "A103 自主消解轮 succeeded" || fail "A103 会话终态"
+[ "$(events "$A103_SID" "type='intent_routed' AND payload LIKE '%clarify_auto%'")" = "1" ] \
+  && pass "A103 intent 事件带 autonomy=clarify_auto" || fail "A103 缺自主压缩标记"
+[ "$(events "$A103_SID" "type='intent_routed' AND payload LIKE '%specialists/security-assistant%'")" -ge 1 ] \
+  && pass "A103 首选分支 security-assistant 直派" || fail "A103 未直派首选分支"
+[ "$(events "$A103_SID" "type='clarify_asked'")" = "0" ] && pass "A103 零反问事件" || fail "A103 反问事件在场"
+[ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session WHERE session_id='$A103_SID' AND pending_clarify='' AND (pending_question='' OR pending_question IS NULL);")" = "1" ] \
+  && pass "A103 零澄清挂起/待确认卡" || fail "A103 残留澄清挂起"
+
 # A57-A58 健康检查入口（A6）：clean 档静默 / findings 档涉事域解释
 say "重启服务（BQ_SYSPROBE_MOCK=clean）"
 start_bianque "BQ_SYSPROBE_MOCK=clean" "analyzer"

@@ -253,6 +253,7 @@ export type TimelineItem =
       source: string;
       reason: string;
       question: string;
+      autonomy?: string; // 自主面调整标记（批次一百六十一：clarify_auto 消歧自动消解|term_skipped 标准化反问跳过|memory_hint 记忆先读接管）
       slots?: Record<string, IntentSlotView>; // 意图槽位（plan/action，来源可复盘）
       options?: ClarifyOption[]; // clarify 反问的可枚举选项（快捷应答）
       trace?: RouteTraceNode[]; // 决策树留痕（老事件/异常 payload 无树，卡面退化）

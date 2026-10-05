@@ -79,6 +79,25 @@ func TestAutonomyHumanDisambigStillAsks(t *testing.T) {
 	}
 }
 
+func TestAutonomyIMPlaneStillAsks(t *testing.T) {
+	// IM 通道豁免（追加批）：im: 前缀属机器身份，但 IM 会话首轮输入是真人首问
+	//（批次八十二/一百四十六入站平面=用户消息建会话），人在线等回复——照常反问。
+	f := newFixture(t, time.Minute)
+	status, row := runTurn(t, f,
+		autoSess(t, f, "im-audit-"+randHex(4), "im:wecom-app", "web-03"),
+		"服务器出现审计告警")
+	if status != model.SessionSucceeded {
+		t.Fatalf("反问轮应引导话术收口: %s", status)
+	}
+	if row.PendingClarify != "审计" || row.PendingQuestion == "" {
+		t.Fatalf("IM 会话首问应保留消歧反问: %q %q", row.PendingClarify, row.PendingQuestion)
+	}
+	p := lastIntentEvent(t, f.db, row.SessionID)
+	if strings.Contains(p, "autonomy") {
+		t.Fatalf("IM 会话不应带自主标记: %s", p)
+	}
+}
+
 func TestAutonomyMachineTermClarifySkipped(t *testing.T) {
 	// 「负载…执行修复」人类会话走标准化反问（TestTermClarifyRoundTrip 已证）；机器
 	// 会话首轮跳过反问——硬规则故障链照常直派，仅带 term_skipped 标记。

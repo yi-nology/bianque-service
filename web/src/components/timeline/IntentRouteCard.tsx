@@ -29,6 +29,7 @@ const LAYER_NAMES: Record<string, string> = {
   plug: '插拔闸门',
   pinned: '粘性直派',
   mode: '模式判定',
+  memory: '记忆先读',
 };
 
 // 路由依据人话化（与后端 IntentRoute.Source 词表同源：keyword|keyword-hard|disambig|fallback|llm|clarify|pinned）。
@@ -43,6 +44,15 @@ const SOURCE_PLAIN: Record<string, string> = {
   fallback: '未明确匹配，按通用流程处理',
   mode: '对话模式判定',
   entry: '健康检查入口',
+  memory_hint: '沿用同主机近期经验',
+};
+
+// 自主面调整徽标（批次一百六十一，与后端 Decision.Autonomy 词表同源）：反问被压缩/
+// 经验路由接管在卡面显形——「引擎替用户做了假设」必须可见可审。未知值原样展示。
+const AUTONOMY_TAGS: Record<string, { color: string; label: string }> = {
+  clarify_auto: { color: 'orange', label: '自主压缩 · 自动消解' },
+  term_skipped: { color: 'orange', label: '自主压缩 · 跳过反问' },
+  memory_hint: { color: 'geekblue', label: '记忆先读 · 同主机经验' },
 };
 
 // 槽位名中文化（与后端 slots.go 同源）。
@@ -113,17 +123,19 @@ export function IntentRouteCard(props: {
   source: string;
   reason: string;
   question: string;
+  autonomy?: string;
   slots?: Record<string, IntentSlotView>;
   options?: ClarifyOption[];
   onAnswer?: (answer: string) => void;
   trace?: RouteTraceNode[];
 }) {
-  const { target, priority, source, reason, question, slots, options, onAnswer, trace } = props;
+  const { target, priority, source, reason, question, autonomy, slots, options, onAnswer, trace } = props;
   const [open, setOpen] = useState(false);
   const hasTrace = !!trace && trace.length > 0;
   const hasDetail = hasTrace || !!target || !!priority || !!slots;
   const showOptions = !!question && !!options && options.length > 0 && !!onAnswer;
   const plainSource = SOURCE_PLAIN[source];
+  const autonomyTag = autonomy ? AUTONOMY_TAGS[autonomy] ?? { color: 'default', label: autonomy } : undefined;
   // self/websearch 不是专家：回落「意图分析」卡面，不渲染「已路由到 self 专家」误导句
   const isConcept = target === 'self' || target === 'platform/websearch';
   const shortTarget = target && !isConcept ? target.split('/').pop() : '';
@@ -144,6 +156,11 @@ export function IntentRouteCard(props: {
             </span>
           ) : (
             <b style={{ fontSize: 13 }}>意图分析{plainSource ? ` · ${plainSource}` : ''}</b>
+          )}
+          {autonomyTag && (
+            <Tag color={autonomyTag.color} style={{ marginRight: 0, fontSize: 11 }}>
+              {autonomyTag.label}
+            </Tag>
           )}
         </Space>
         {reason && (

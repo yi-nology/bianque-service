@@ -191,6 +191,7 @@ export function buildTimeline(
           source: str(ev.payload?.source),
           reason: str(ev.payload?.reason),
           question: str(ev.payload?.question),
+          autonomy: str(ev.payload?.autonomy) || undefined,
           slots: slotsFrom(ev.payload?.slots),
           options: clarifyOptionsFrom(ev.payload?.options),
           trace: routeTraceFrom(ev.payload?.trace),

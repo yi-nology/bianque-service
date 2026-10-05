@@ -30,10 +30,14 @@ func autoTestRouter(t *testing.T) (*Scheduler, *agents.Registry) {
 
 func TestAutonomousTurn(t *testing.T) {
 	mk := func(creator string) *model.Session { return &model.Session{Creator: creator} }
-	for _, c := range []string{"alerts:webhook", "automation:7", "im:wecom-app", "webhook:src", "ticket:helpdesk"} {
+	for _, c := range []string{"alerts:webhook", "automation:7", "webhook:src", "ticket:helpdesk"} {
 		if !autonomousTurn(mk(c), "") {
 			t.Fatalf("机器身份 %q 首轮应判自主轮", c)
 		}
+	}
+	// IM 通道豁免（追加批）：im: 会话首轮输入是真人首问，人在线等回复，不压缩。
+	if autonomousTurn(mk("im:wecom-app"), "") {
+		t.Fatal("IM 通道会话首问是真人输入，不应判自主轮")
 	}
 	if autonomousTurn(mk("zhangyi"), "") {
 		t.Fatal("人类会话不应判自主轮")

@@ -332,6 +332,27 @@ describe('buildTimeline intent_routed 决策树', () => {
     expect(item.trace!.filter((n) => n.winner)).toHaveLength(1);
   });
 
+  it('payload.autonomy 自主面标记透传（批次一百六十一）：有则带值、无则 undefined', () => {
+    const mk = (autonomy: unknown) =>
+      ev({
+        id: 1,
+        type: 'intent_routed',
+        payload: {
+          target: 'specialists/security-assistant',
+          source: 'disambig',
+          reason: '自主入口压缩反问：机器身份会话无人应答澄清，自动取首选分支「安全审计」',
+          ...(autonomy !== undefined ? { autonomy } : {}),
+        },
+      });
+
+    const [withTag] = intentItems(buildTimeline(session, [], [mk('clarify_auto')], {}, null));
+    expect(withTag.autonomy).toBe('clarify_auto');
+    const [memory] = intentItems(buildTimeline(session, [], [mk('memory_hint')], {}, null));
+    expect(memory.autonomy).toBe('memory_hint');
+    const [without] = intentItems(buildTimeline(session, [], [mk(undefined)], {}, null));
+    expect(without.autonomy).toBeUndefined();
+  });
+
   it('LLM 胜出且词表命中被抢跑 → 琥珀分歧节点原样保留（路由复盘取证）', () => {
     const routed = ev({
       id: 1,

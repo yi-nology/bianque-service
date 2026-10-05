@@ -288,3 +288,44 @@ func TestSessionFork(t *testing.T) {
 		t.Fatalf("显式 input 应覆写: %q", qtext)
 	}
 }
+
+// T-share-bind（批次一百六十攻击面收敛）：分享 token 主体（ShareSession claim 非空）
+// 只豁免 claim 绑定的那个会话——此前任意分享 token 可读任意有活跃分享的会话（跨会话
+// 越权）。普通登录用户/匿名锚点维持「会话有活跃分享即可见」原语义不收紧。
+func TestCanViewShareTokenBound(t *testing.T) {
+	svc := newIsoSvc(t, true, nil)
+	ctx := context.Background()
+	s1, err := svc.Create(ctx, "incident", "会话一", "h1", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话一: %v", err)
+	}
+	s2, err := svc.Create(ctx, "incident", "会话二", "h1", "", "", "", "bob", vBob)
+	if err != nil {
+		t.Fatalf("建会话二: %v", err)
+	}
+	if _, err := svc.Share(ctx, s1.SessionID, "alice"); err != nil {
+		t.Fatalf("分享一: %v", err)
+	}
+	if _, err := svc.Share(ctx, s2.SessionID, "bob"); err != nil {
+		t.Fatalf("分享二: %v", err)
+	}
+
+	vShare1 := Viewer{Identity: "share-reader", Role: bianqueauth.RoleAnonymous, ShareSession: s1.SessionID}
+	if ok, _ := svc.CanView(ctx, s1.SessionID, vShare1); !ok {
+		t.Fatal("分享 token 应可读其绑定的会话")
+	}
+	if ok, _ := svc.CanView(ctx, s2.SessionID, vShare1); ok {
+		t.Fatal("分享 token 不得跨会话读取（即便目标会话也有活跃分享）")
+	}
+	if err := svc.RevokeShare(ctx, s1.SessionID); err != nil {
+		t.Fatalf("撤销: %v", err)
+	}
+	if ok, _ := svc.CanView(ctx, s1.SessionID, vShare1); ok {
+		t.Fatal("撤销后分享 token 不可读")
+	}
+	// 无 claim 的普通身份维持原语义：活跃分享即可见（TestCanView 覆盖 user 角色，
+	// 此处补匿名锚点形态）。
+	if ok, _ := svc.CanView(ctx, s2.SessionID, vAnon); !ok {
+		t.Fatal("匿名锚点应维持活跃分享可见原语义")
+	}
+}

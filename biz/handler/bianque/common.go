@@ -137,7 +137,8 @@ func ipTrusted(remote string) bool {
 }
 
 // viewerOf 请求查看者（身份隔离面单源）：登录态取 JWT sub+role；匿名以 X-Client-ID
-// 锚定（缺头回落按 IP——非浏览器客户端仍受隔离与配额约束）。
+// 锚定（缺头回落按 IP——非浏览器客户端仍受隔离与配额约束）。分享 JWT 的
+// share_session claim 同路透传（canView 据此钉会话，批次一百六十）。
 func viewerOf(c *app.RequestContext) service.Viewer {
 	ip := clientIP(c)
 	identity := c.GetString(auth.OperatorContextKey)
@@ -148,7 +149,25 @@ func viewerOf(c *app.RequestContext) service.Viewer {
 	if role == "" {
 		role = auth.RoleAnonymous
 	}
-	return service.Viewer{Identity: identity, Role: role, IP: ip}
+	return service.Viewer{Identity: identity, Role: role, IP: ip, ShareSession: c.GetString(auth.ShareSessionContextKey)}
+}
+
+// blockedShareReader 分享 token 守卫（批次一百六十攻击面收敛）：经 Bearer 验签注入
+// 了身份但 role=anonymous 的主体=分享 JWT 一类（share-reader；历史无 role 的 mint
+// token 同类）——只配走会话只读面（canView 按 share_session claim 钉会话），不配
+// 触碰审批决策/链模板/总览统计/知识/技能/记忆名册等平台面。返回 true=已拒绝
+// （handler 须 return）。判据用 OperatorContextKey 而非 Authn.Enabled：authn 关闭
+// 且无 token 的受信网络形态（operator 空）不收紧——存量 e2e/内网部署零漂移；带
+// 分享 token 打平台面则两种总闸形态下一律拒。
+func blockedShareReader(ctx context.Context, c *app.RequestContext) bool {
+	if c.GetString(auth.OperatorContextKey) == "" {
+		return false
+	}
+	if viewerOf(c).Anonymous() {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("分享链接无权访问该资源"))
+		return true
+	}
+	return false
 }
 
 // sessGuard 会话归属守卫（身份隔离面）：不可见落 403 并返回 false；not found 等错误

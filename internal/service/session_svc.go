@@ -120,7 +120,13 @@ func (s *SessionSvc) canView(ctx context.Context, sess *model.Session, v Viewer)
 		return true
 	}
 	// 非属主兜底：活跃分享豁免（分享链接持有者与控制台同权读取，撤销即失效）；
-	// 系统/存量会话无分享时对普通身份一律不可见。
+	// 系统/存量会话无分享时对普通身份一律不可见。批次一百六十收紧：带 share_session
+	// claim 的分享 token 主体（role=anonymous JWT）只豁免 claim 绑定的那个会话——
+	// 此前任意分享 token 可读任意有活跃分享的会话（跨会话越权）。普通登录用户/匿名
+	// 锚点维持原语义（会话有活跃分享即可见，分享即对控制台可见）。
+	if v.ShareSession != "" && v.ShareSession != sess.SessionID {
+		return false
+	}
 	ok, err := repo.HasActiveSessionShare(ctx, s.db, sess.SessionID)
 	return err == nil && ok
 }

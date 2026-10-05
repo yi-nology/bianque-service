@@ -27,6 +27,11 @@ const OperatorContextKey = "bianque.operator"
 // RoleContextKey 中间件注入身份角色（JWT role claim）的上下文键。
 const RoleContextKey = "bianque.role"
 
+// ShareSessionContextKey 中间件注入分享 JWT 的 share_session claim 的上下文键
+// （批次一百六十攻击面收敛）：分享 token 主体据此被钉在其被授权的那个会话上
+// （service 层 canView 消费）；无 claim 或非分享 token 不注入，读侧空串即非分享主体。
+const ShareSessionContextKey = "bianque.share_session"
+
 // 角色词表（role claim 值域；身份面单源）。
 const (
 	RoleAdmin     = "admin"
@@ -46,9 +51,13 @@ const (
 // /api/v1/mcp/oauth/callback：IdP 302 回调落点是裸 GET 不带 Bearer（批次五十六 C）——
 // CSRF 防护由 state 对账承担（单次+5min TTL+服务端持有 PKCE verifier），token 交换
 // 需服务端凭据，匿名可见不构成风险。
+// /api/v1/im/wecom/：企微回调机器面（批次一百六十补豁免）——GET 验证 URL 校验与 POST
+// 消息都由企微服务器发起，凭据语义=SHA1 验签+AES 解密（handler 侧恒时比对），与
+// alerts/webhook 同款「自带凭据机器面」；豁免缺席使 authn 部署上企微回调整体 401
+// （同批次一百一十二 /hooks 缺口同型：豁免清单漏了后加的入站机器面）。
 var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics", "/favicon.ico",
 	"/api/v1/alerts/webhook", "/api/v1/hooks/", "/api/v1/auth/login", "/api/v1/auth/register",
-	"/api/v1/shares/", "/api/v1/mcp/oauth/callback", "/api/v1/auth/oidc/"}
+	"/api/v1/shares/", "/api/v1/mcp/oauth/callback", "/api/v1/auth/oidc/", "/api/v1/im/wecom/"}
 
 // Config 鉴权配置。
 type Config struct {
@@ -109,6 +118,7 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 					if sub != "" {
 						c.Set(OperatorContextKey, sub)
 						c.Set(RoleContextKey, roleOf(claims, a.user))
+						setShareSession(c, claims)
 					}
 				}
 			}
@@ -150,7 +160,16 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		}
 		c.Set(OperatorContextKey, sub)
 		c.Set(RoleContextKey, roleOf(claims, a.user))
+		setShareSession(c, claims)
 		c.Next(ctx)
+	}
+}
+
+// setShareSession 分享 JWT 的 share_session claim 注入（claim 缺省不注入，读侧空串
+// 即非分享主体）。两条中间件路径（enabled/tolerant）共用。
+func setShareSession(c *app.RequestContext, claims jwt.MapClaims) {
+	if ss, _ := claims["share_session"].(string); ss != "" {
+		c.Set(ShareSessionContextKey, ss)
 	}
 }
 

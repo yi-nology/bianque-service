@@ -286,3 +286,59 @@ func TestRoleOf(t *testing.T) {
 		}
 	}
 }
+
+// T-share-claim（批次一百六十攻击面收敛）：分享 JWT（role=anonymous+share_session）
+// 经中间件解析后须把 claim 注入 ShareSessionContextKey——service 层 canView 据此把
+// 分享 token 钉在被授权的那个会话上；普通用户 token 不注入。
+func TestShareSessionClaimInjected(t *testing.T) {
+	a := newAuth(t)
+	h := a.Middleware()
+	shareTok := sign(t, jwt.MapClaims{
+		"sub": "share-reader", "role": RoleAnonymous, "share_session": "sess-xyz",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}, testSecret)
+	c := &app.RequestContext{}
+	c.Request.Header.Set("Authorization", "Bearer "+shareTok)
+	c.Request.URI().SetPath("/api/v1/sessions/sess-xyz")
+	h(context.Background(), c)
+	if c.Response.StatusCode() != 200 {
+		t.Fatalf("分享 JWT 应通过鉴权, got %d", c.Response.StatusCode())
+	}
+	if got := c.GetString(ShareSessionContextKey); got != "sess-xyz" {
+		t.Fatalf("share_session claim 应注入, got %q", got)
+	}
+
+	userTok, err := a.MintWithRole("alice", RoleUser)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	c2 := &app.RequestContext{}
+	c2.Request.Header.Set("Authorization", "Bearer "+userTok)
+	c2.Request.URI().SetPath("/api/v1/sessions/sess-xyz")
+	h(context.Background(), c2)
+	if got := c2.GetString(ShareSessionContextKey); got != "" {
+		t.Fatalf("普通用户 token 不应注入 share_session, got %q", got)
+	}
+}
+
+// T-wecom-callback（批次一百六十）：企微回调机器面匿名豁免（自带 SHA1 验签+AES 解密
+// 凭据语义，同 alerts/webhook 口径）——豁免缺席使 authn 部署上回调整体 401（同批次
+// 一百一十二 /hooks 缺口同型）。IM 管理面（channels 等）不在豁免内仍强制鉴权。
+func TestWecomCallbackAnonymousAllow(t *testing.T) {
+	a := newAuth(t)
+	h := a.Middleware()
+	for _, path := range []string{"/api/v1/im/wecom/ch1/callback"} {
+		code, op := doReq(t, h, path, "")
+		if code != 200 {
+			t.Fatalf("企微回调 %s 应匿名放行, got %d", path, code)
+		}
+		if op != nil {
+			t.Fatalf("企微回调 %s 未走放行分支（注入了 operator）", path)
+		}
+	}
+	for _, path := range []string{"/api/v1/im/channels", "/api/v1/im/bindings", "/api/v1/im/wecomX/callback"} {
+		if code, _ := doReq(t, h, path, ""); code != 401 {
+			t.Fatalf("IM 管理面/碰撞路径 %s 应 401, got %d", path, code)
+		}
+	}
+}

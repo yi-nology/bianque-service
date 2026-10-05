@@ -17,6 +17,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -81,11 +82,13 @@ func (w *WecomChannel) Start(_ context.Context, handler func(InboundMessage)) er
 }
 
 // VerifySignature 回调验签：SHA1(字典序排序(token,timestamp,nonce,encrypt) 拼接)。
+// 恒时比对（批次一百六十，同 alert webhook/mcp server 面口径）——普通字符串比较在
+// 签名前缀命中时有逐字节时序差。
 func (w *WecomChannel) VerifySignature(timestamp, nonce, encrypt, msgSignature string) bool {
 	parts := []string{w.token, timestamp, nonce, encrypt}
 	sort.Strings(parts)
 	sum := sha1Sum(strings.Join(parts, ""))
-	return sum == msgSignature
+	return subtle.ConstantTimeCompare([]byte(sum), []byte(msgSignature)) == 1
 }
 
 // Decrypt 回调解密：返回 (消息 JSON, receiveid, error)。

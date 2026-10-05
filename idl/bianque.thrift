@@ -174,6 +174,10 @@ service BianqueAPI {
     // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）
     overview.OverviewView GetOverview() (api.get="/api/v1/overview")
 
+    // 总览实时活动流（SSE 直写；批次一百五十八手挂路由，一百六十补契约注解收口
+    // 契约测试漂移——返回流非 IDL 可表达，响应体类型仅占位）
+    overview.OverviewView GetOverviewActivity() (api.get="/api/v1/overview/activity")
+
     // 知识检索（K2：本机 rag.Local TF-IDF，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
     knowledge.KnowledgeSearchView SearchKnowledge(1: knowledge.KnowledgeSearchReq req) (api.get="/api/v1/knowledge/search")
 

@@ -25,10 +25,13 @@ import (
 // Viewer 请求查看者（身份隔离与配额的唯一依据）：identity 是会话归属键
 // （登录=用户名；匿名=`anon:<client_id>`，缺 client_id 回落 `anon:ip:<ip>`）。
 // 零值 Viewer = 机器路径（automation/alerts 创建会话），不参与配额与档位钳制。
+// ShareSession 是分享 JWT 的 share_session claim（批次一百六十攻击面收敛；空=非
+// 分享主体）——canView 据此把分享 token 主体钉在其被授权的那个会话上。
 type Viewer struct {
-	Identity string
-	Role     string
-	IP       string
+	Identity     string
+	Role         string
+	IP           string
+	ShareSession string
 }
 
 func (v Viewer) Anonymous() bool { return v.Role == bianqueauth.RoleAnonymous }

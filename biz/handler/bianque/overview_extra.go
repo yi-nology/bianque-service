@@ -139,6 +139,10 @@ func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
 // 同一上限约束）。after 游标断线续传；非 admin 仅收自己会话事件（与总览聚合同视角）。
 // 手挂路由：hz regen 前需把本端点补进 bianque.thrift（见文件头注）。
 func OverviewActivity(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配看活动流（批次一百六十）：anonymous 角色走 creator 空分支=全平台事件。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	viewer := viewerOf(c)
 	creator := ""
 	if viewer.LoggedIn() && !viewer.Admin() {

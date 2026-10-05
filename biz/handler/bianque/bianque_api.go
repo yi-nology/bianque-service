@@ -311,6 +311,11 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	// 分享 token 不配触碰审批面（批次一百六十）：分档检查只收紧「已登录非 admin」，
+	// role=anonymous 的分享 JWT 恰好全跳过——持任一分享链接可读任意审批单。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -332,6 +337,11 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 func Decide(ctx context.Context, c *app.RequestContext) {
 	var req approval.DecideReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	// 分享 token 不配决策审批（批次一百六十）：否则持任一分享链接可以 share-reader
+	// 身份批准/拒绝任意审批单（含 L4 高危）。
+	if blockedShareReader(ctx, c) {
 		return
 	}
 	operator := operatorOf(c)
@@ -569,6 +579,10 @@ func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
 // ListSkills .
 // @router /api/v1/skills [GET]
 func ListSkills(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配读平台资产名册（批次一百六十）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	rows, err := deps.Inventory.Skills(ctx)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -622,6 +636,10 @@ func SetSkillMode(ctx context.Context, c *app.RequestContext) {
 func GetSkillContent(ctx context.Context, c *app.RequestContext) {
 	var req skill.GetSkillContentReq
 	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	// 分享 token 不配读技能正文（批次一百六十）。
+	if blockedShareReader(ctx, c) {
 		return
 	}
 	meta, body, err := deps.Inventory.SkillParts(req.Name)
@@ -1204,6 +1222,10 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	// 分享 token 不配触碰审批面（批次一百六十）：creator 留空分支=全量审批单。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	limit := repo.ClampLimitCap(int(req.Limit))
 	offset := repo.ClampOffset(int(req.Offset))
 	// 权限面（2026-09-29）：已登录非 admin 仅见自己提审的审批单；admin 空 creator 看全量。
@@ -1230,6 +1252,10 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 // days 聚合窗口（7/14/30 档位，非法值回落 7）；洞察面扩展字段见 overview_extra.go。
 // @router /api/v1/overview [GET]
 func GetOverview(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配看总览（批次一百六十）：anonymous 角色走 creator 空分支=全平台统计。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	viewer := viewerOf(c)
 	creator := ""
 	if viewer.LoggedIn() && !viewer.Admin() {
@@ -1414,6 +1440,11 @@ func GetChain(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	// 分享 token 不配读链模板（批次一百六十）：spec 含命令/主机语义，与 ListChains
+	// 的 requireLogin 档位对齐。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	tpl, err := deps.Chains.Get(ctx, req.ChainID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1501,6 +1532,10 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 	var req knowledge.KnowledgeSearchReq
 	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	// 分享 token 不配检索知识库（批次一百六十）。
+	if blockedShareReader(ctx, c) {
 		return
 	}
 
@@ -1893,6 +1928,10 @@ func GetChainDef(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	// 分享 token 不配读链定义（批次一百六十）：同 GetChain 档位。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	specYAML, err := deps.Chains.PackDefYAML(req.Slug)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -2234,6 +2273,14 @@ func CreateFeedback(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	// 会话可见守卫（批次一百六十）：反馈此前对任意 JWT 任意 session_id 可写并触发
+	// 报告快照落库——收敛为「能读该会话才可反馈」；分享 token 保持只读面不配写。
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
 	// 现场快照（批次四十七）：会话案例与报告首段由服务端补齐——反馈与诊断结果可溯源。
 	fb, err := deps.Feedback.Create(ctx, req.SessionID, req.Kind, req.Comment, viewerOf(c).Identity)
 	if err != nil {
@@ -2494,6 +2541,10 @@ func McpOAuthCallback(ctx context.Context, c *app.RequestContext) {
 // GetChainAlertRoutes .
 // @router /api/v1/chains/routes [GET]
 func GetChainAlertRoutes(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配读告警路由映射（批次一百六十）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	routes, err := deps.Chains.AlertRoutes(ctx)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -2511,6 +2562,12 @@ func GetChainAlertRoutes(ctx context.Context, c *app.RequestContext) {
 // ProbeChainNode .
 // @router /api/v1/chains/node-probe [POST]
 func ProbeChainNode(ctx context.Context, c *app.RequestContext) {
+	// admin 闸（批次一百六十）：试调=对任意已注册 MCP 工具在任意 host 发起真实执行
+	// 并取回输出，与 hosts/probe 同保护水平——此前两层（handler/svc）均无角色校验，
+	// 任意 JWT（含分享 token）可驱动工具执行。
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	var req chain.ChainNodeProbeReq
 	if !bindReq(c, &req, "请求体非法") {
 		return
@@ -2618,6 +2675,10 @@ func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 // ListMemorySubjects .
 // @router /api/v1/memory/subjects [GET]
 func ListMemorySubjects(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配读记忆名册（批次一百六十）：事实卡含主机/根因等运维情报。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	var err error
 	rows, err := deps.Memory.Subjects(ctx)
 	if err != nil {
@@ -2678,6 +2739,10 @@ func ResolveMemoryAtom(ctx context.Context, c *app.RequestContext) {
 // GetMemorySubjectPage .
 // @router /api/v1/memory/subjects/:kind/:subject/page [GET]
 func GetMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配读记忆页（批次一百六十）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	var err error
 	var req memory.MemorySubjectPageReq
 	err = c.BindAndValidate(&req)

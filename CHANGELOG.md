@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十 · 攻击面收敛
+
+### Fixed
+- **链节点试调挂 admin 闸**：`POST /api/v1/chains/node-probe` 此前 handler/svc 两层
+  零角色校验——任意有效 JWT（含分享 token）可对任意已注册 MCP 工具（terminal-assistant/
+  script-assistant/ask-ops…）在任意 host 发起真实执行并取回输出。现与 hosts/probe
+  同水平 requireAdmin。
+- **审批面分享 token 越权修复**：审批三端点（详情/决策/列表）的分档检查只收紧
+  「已登录非 admin」，role=anonymous 的分享 JWT 恰好全跳过——持任一分享链接即可
+  全量读审批单、以 share-reader 身份批准/拒绝任意审批单（含 L4 高危单，双确认短语
+  是可推导常量）。审批/链读/总览统计+活动流/知识检索/技能名册+正文/记忆名册+页
+  统一挂 `blockedShareReader` 闸（判据=经 Bearer 验签注入身份但 role=anonymous；
+  authn 关闭无 token 的受信网络形态零漂移）；反馈端点补会话可见守卫。
+- **分享 token 会话绑定**：resolve 签发的 share JWT 自带 `share_session` claim 但
+  此前无人消费——任意分享 token 可读任意有活跃分享的会话。现 auth 中间件把 claim
+  注入上下文（`Viewer.ShareSession`），`canView` 分享豁免只在 claim 与目标会话一致
+  时生效；普通登录用户/匿名锚点「会话有活跃分享即可见」的产品语义不变。
+- **企微回调匿名豁免+恒时验签**：`/api/v1/im/wecom/:slug/callback` 不在鉴权豁免
+  清单，authn 部署上企微回调整体 401（与批次一百一十二 /hooks 缺口同型）——补入
+  anonymousPrefixes（自带 SHA1 验签+AES 解密凭据语义）；验签比较改
+  `subtle.ConstantTimeCompare`（同 alert webhook/mcp server 口径）。
+- **契约测试存量漂移收口**：批一百五十八手挂 `/overview/activity` 时注记的
+  「regen 前需补 bianque.thrift」兑现——IDL 补注解，契约一致性测试回绿。
+
+### Security
+- 全入站面勘探（HTTP 路由/鉴权豁免/旁路服务/IM webhook/凭据泄露/限流现状 11 项）
+  后按双 P0+中危清单收敛；挂账不收口项：分享 token TTL、HMAC 重放防护、读面通用
+  per-IP 限流、链读团队作用域（chain_svc 并行批次在途）、/metrics 匿名抓取语义。
+
 ## [Phase④] - 2026-10-05 · 批次一百五十八 · 总览页行业差距全量清偿（对标 Langfuse/AgentOps/n8n Insights/Keep/SigNoz）
 
 ### Added

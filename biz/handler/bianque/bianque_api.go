@@ -142,6 +142,10 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 	}
 	// 对话模式随详情下发（批次四十）：Composer 模式切换器与会话头模式标签渲染。
 	view.ConvMode = sess.ConvMode
+	// 目标反问待确认卡数据随详情下发（批次一百三十八）：前端渲染可点选选项卡；
+	// pending_options 为 JSON 数组串（[{label,target}]），前端解析；空=无待确认。
+	view.PendingQuestion = sess.PendingQuestion
+	view.PendingOptions = sess.PendingOptions
 	// 跨轮记忆面随详情下发（批次三十六）：摘要与保留近轮结论条数，前端头部「记忆」
 	// 标签渲染；无折叠行=零值（尚未折叠过）。
 	if row, merr := deps.Sessions.SessionMemory(ctx, req.SessionID); merr == nil && row != nil {

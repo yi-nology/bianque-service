@@ -49,6 +49,8 @@ type SessionView struct {
 	ConvMode string `thrift:"conv_mode,26" form:"conv_mode" json:"conv_mode" query:"conv_mode"`
 	// 目标待确认（意图驱动创建反问轮中；前端显示待确认徽标而非误导性 host）
 	TargetPending bool `thrift:"target_pending,27" form:"target_pending" json:"target_pending" query:"target_pending"`
+	PendingQuestion string `thrift:"pending_question,28" form:"pending_question" json:"pending_question" query:"pending_question"`
+	PendingOptions  string `thrift:"pending_options,29" form:"pending_options" json:"pending_options" query:"pending_options"`
 }
 
 func NewSessionView() *SessionView {

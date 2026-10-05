@@ -9,11 +9,23 @@ interface CardSession {
   session_id: string;
   target_pending?: boolean;
   pending_question?: string;
-  pending_options?: PendingTargetOption[];
+  pending_options?: string; // JSON 数组串（后端 thrift string 通道）
+}
+
+// parseOptions 选项 JSON 容错解析：非法/空一律视同无选项（不渲染卡）。
+function parseOptions(raw?: string): PendingTargetOption[] {
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((o) => o && typeof o.label === 'string' && o.label.trim() !== '');
+  } catch {
+    return [];
+  }
 }
 
 export function TargetPendingCard({ session, readonly = false }: { session: CardSession; readonly?: boolean }) {
-  const opts = Array.isArray(session.pending_options) ? session.pending_options : [];
+  const opts = parseOptions(session.pending_options);
   if (!session.target_pending || opts.length === 0) return null;
   return (
     <div

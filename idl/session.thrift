@@ -32,6 +32,8 @@ struct SessionView {
     25: i32 memory_pendings       (api.json="memory_pendings") // 保留近轮结论原文条数
     26: string conv_mode          (api.json="conv_mode")  // 对话模式 auto|quick|deep（空=auto，批次四十）
     27: bool target_pending       (api.json="target_pending") // 目标待确认（意图驱动创建反问轮中；前端显示待确认徽标而非误导性 host）
+    28: string pending_question   (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡；空=无待确认）
+    29: string pending_options    (api.json="pending_options") // 目标反问结构化选项 JSON（[{label,target}]；空=无）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──

@@ -31,7 +31,7 @@ describe('TargetPendingCard', () => {
   it('待确认态渲染问题与选项按钮，点击注入对应回复文本', () => {
     const { container, getByText } = render(
       <TargetPendingCard
-        session={{ session_id: 's1', target_pending: true, pending_question: '这次要诊断的目标是什么？', pending_options: OPTS }}
+        session={{ session_id: 's1', target_pending: true, pending_question: '这次要诊断的目标是什么？', pending_options: JSON.stringify(OPTS) }}
       />,
     );
     expect(container.querySelector('[aria-label="目标待确认"]')).toBeTruthy();
@@ -43,7 +43,7 @@ describe('TargetPendingCard', () => {
   it('只读变体：选项仅文本明示，不可点选注入', () => {
     const { container, getByText } = render(
       <TargetPendingCard
-        session={{ session_id: 's1', target_pending: true, pending_options: OPTS }}
+        session={{ session_id: 's1', target_pending: true, pending_options: JSON.stringify(OPTS) }}
         readonly
       />,
     );

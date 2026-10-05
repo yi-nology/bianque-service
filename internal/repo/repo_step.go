@@ -17,6 +17,18 @@ func CreateStep(ctx context.Context, db *gorm.DB, s *model.CaseStep) error {
 	return db.WithContext(ctx).Create(s).Error
 }
 
+// NextSessionSeq 会话内环节序号取号（批次一百四十九）：跨轮累加——多轮持续对话此前
+// 每轮从传入 seq 重来，同 seq 双行打穿时间线/环节树排序。非严格原子：并行扇出的极端
+// 并发窗口内可能同 seq（与既有基线持平不劣化，展示序非治理序）；轮间串行保证跨轮
+// 严格单调。runAgentStep 单一创建点调用，传入 seq 仍是轮内下界（取号更小则保传入）。
+func NextSessionSeq(ctx context.Context, db *gorm.DB, sessionID string) (int, error) {
+	var seq int
+	err := db.WithContext(ctx).Raw(
+		`SELECT COALESCE(MAX(seq),0)+1 FROM bq_case_step WHERE session_id = ?`, sessionID).
+		Scan(&seq).Error
+	return seq, err
+}
+
 // GetStep 按 ID 取环节。
 func GetStep(ctx context.Context, db *gorm.DB, id uint64) (*model.CaseStep, error) {
 	return getOr404[model.CaseStep](ctx, db, func(q *gorm.DB) *gorm.DB {

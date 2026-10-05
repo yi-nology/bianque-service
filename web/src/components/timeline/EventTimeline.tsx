@@ -13,7 +13,7 @@ import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
 import type { ChartSpecVM, ObservationVM, TimelineItem } from '../../types/domain';
-import { collectChartsFromSteps } from '../../utils/planReport';
+import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
@@ -294,8 +294,12 @@ export function EventTimeline() {
   // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
   const throttledEvents = useThrottledValue(events, 100);
   // 关键图表聚合（报告内图表体验）：终态报告卡是纯 Markdown，各环节 plan_report 的
-  // charts 只在本步结果里——汇总到报告卡免钻步骤。steps 变化（终态落齐）时重算。
-  const reportCharts = useMemo(() => collectChartsFromSteps(steps), [steps]);
+  // charts 只在本步结果里——汇总到报告卡免钻步骤。steps 变化（终态落齐）时重算；
+  // 图表按轮归属（批次一百五十七追加，多轮实测）：中间轮报告卡不再挂历史轮图表。
+  const reportCharts = useMemo(
+    () => collectChartsFromSteps(currentRoundSteps(steps, throttledEvents)),
+    [steps, throttledEvents],
+  );
   // 实况报告增量（SSE 真打字机）：delta 流进行中拼出实况 markdown；权威报告一旦
   // 到达（REST 拉取）即以权威为准（revealed 缓存保证同文秒出无重播）。
   const liveMarkdown = useMemo(

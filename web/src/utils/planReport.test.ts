@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectChartsFromSteps, riskLevelOf, stripStepOrdinal } from './planReport';
+import { collectChartsFromSteps, currentRoundSteps, riskLevelOf, stripStepOrdinal } from './planReport';
 import type { StepView } from '../types/api';
 
 // plan_report JSON 夹具（charts 经 normalizeCharts 归一后仍存活的最小形态：
@@ -50,6 +50,25 @@ describe('collectChartsFromSteps', () => {
     const out = collectChartsFromSteps(steps, 6);
     expect(out).toHaveLength(6);
     expect(collectChartsFromSteps(undefined)).toHaveLength(0);
+  });
+});
+
+describe('currentRoundSteps', () => {
+  const steps = [
+    { id: 1, started_at: '2026-10-05T16:42:43+08:00' },
+    { id: 2, started_at: '2026-10-05T16:44:58+08:00' },
+    { id: 3, started_at: null },
+  ] as unknown as StepView[];
+  const events = (inputs: string[]) => inputs.map((t) => ({ type: 'user_input', occurred_at: t }));
+
+  it('取最后一条用户输入之后开始的步骤（中间轮不挂历史轮图表）', () => {
+    const out = currentRoundSteps(steps, events(['2026-10-05T16:44:57+08:00']));
+    expect(out.map((s) => (s as { id: number }).id)).toEqual([2, 3]); // id=1 早于追问被切掉；无 started_at 保守保留
+  });
+  it('无用户输入取全量；更晚输入推进轮边界', () => {
+    expect(currentRoundSteps(steps, [])).toHaveLength(3);
+    expect(currentRoundSteps(steps, events(['2026-10-05T16:40:00+08:00']))).toHaveLength(3);
+    expect(currentRoundSteps(steps, events(['2026-10-05T16:45:30+08:00'])).map((s) => (s as { id: number }).id)).toEqual([3]);
   });
 });
 

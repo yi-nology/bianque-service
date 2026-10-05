@@ -137,6 +137,27 @@ export function collectChartsFromSteps(
   return out;
 }
 
+// currentRoundSteps 当前轮步骤切片（批次一百五十七追加，多轮实测发现）：图表聚合
+// 原为全会话口径——澄清/追问等中间轮的报告卡把上一轮图表整包挂上（回答一个澄清
+// 问题却弹出四张旧图）。图表按轮归属：只取最后一条用户输入之后开始的环节；无用户
+// 输入（回放首屏/首轮之前）取全量。started_at 缺失的步骤保守保留（宁多勿丢）。
+export function currentRoundSteps<T extends { started_at?: string | null }>(
+  steps: T[],
+  events: { type: string; occurred_at: string }[],
+): T[] {
+  let lastMs = NaN;
+  for (const e of events) {
+    if (e.type !== 'user_input') continue;
+    const t = Date.parse(e.occurred_at);
+    if (Number.isFinite(t) && (!Number.isFinite(lastMs) || t > lastMs)) lastMs = t;
+  }
+  if (!Number.isFinite(lastMs)) return steps;
+  return steps.filter((s) => {
+    const t = Date.parse(s.started_at || '');
+    return !Number.isFinite(t) || t >= lastMs;
+  });
+}
+
 // 解析失败时的原文兜底：字符串若是 JSON 先美化（风控报告等常为单行串），对象美化打印。
 export function rawText(raw: unknown): string {
   if (typeof raw === 'string') {

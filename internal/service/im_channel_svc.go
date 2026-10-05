@@ -113,6 +113,17 @@ var channelKindRegistry = map[string]channelKindDef{
 			return im.QQProbe(f["app_id"], f["app_secret"])
 		},
 	},
+	// wecom_aibot（批次一百四十六）：企业微信智能机器人 bot_id/bot_secret 双字段
+	//（aibot WS 长连接；与 wecom 企业应用回调通道并存，两形态各管一摊）。
+	"wecom_aibot": {
+		secretFields: []string{"bot_id", "bot_secret"},
+		build: func(slug string, f map[string]string) im.Channel {
+			return im.NewWecomAibotChannel(slug, f["bot_id"], f["bot_secret"])
+		},
+		probe: func(_ string, f map[string]string) error {
+			return im.WecomAibotProbe(f["bot_id"], f["bot_secret"])
+		},
+	},
 }
 
 // supportedChannelKinds 受支持 kind 清单（字典序；校验文案随注册表单源派生）。

@@ -106,15 +106,16 @@ func TestFilterHitOps(t *testing.T) {
 // ── IM 通道 kind 注册表（im_channel_svc.go）──
 
 func TestChannelKindRegistry(t *testing.T) {
-	wantKinds := []string{"dingtalk", "lark", "qq", "wecom"} // 字典序（校验文案派生口径）
+	wantKinds := []string{"dingtalk", "lark", "qq", "wecom", "wecom_aibot"} // 字典序（校验文案派生口径）
 	if got := supportedChannelKinds(); !reflect.DeepEqual(got, wantKinds) {
 		t.Errorf("supportedChannelKinds = %v, want %v", got, wantKinds)
 	}
 	wantSecrets := map[string][]string{
-		"lark":     {"app_id", "app_secret"},
-		"dingtalk": {"client_id", "client_secret"},
-		"wecom":    {"token", "encoding_aes_key", "corp_id", "corp_secret", "agent_id"},
-		"qq":       {"app_id", "app_secret"},
+		"lark":        {"app_id", "app_secret"},
+		"dingtalk":    {"client_id", "client_secret"},
+		"wecom":       {"token", "encoding_aes_key", "corp_id", "corp_secret", "agent_id"},
+		"qq":          {"app_id", "app_secret"},
+		"wecom_aibot": {"bot_id", "bot_secret"},
 	}
 	for kind, want := range wantSecrets {
 		def, ok := channelKindRegistry[kind]

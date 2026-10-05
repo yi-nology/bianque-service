@@ -2399,6 +2399,53 @@ A100_DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A100_BASE
 echo "${A100_DEL}" | grep -q '"code":0' && pass "A100 qq 通道删除" || fail "A100 删除失败: ${A100_DEL}"
 pkill -f "bianque-a100-qq" 2>/dev/null || true; kill_port "${A100_PORT}" || true
 
+# ═══ A101 企微智能机器人通道（批次一百四十六 IM 通道广度收官）：kind 注册面单源/
+# 凭证建通/假凭证探活失败显形/测试端点分派（独立实例 8945；aibot WS 全链由单测假
+# 网关覆盖——A98/A100 同策略） ═══
+say "A101 wecom_aibot 通道：kind 校验单源/凭证建通/探活失败显形/测试端点（独立实例 8945）"
+A101_PORT=8945
+pkill -f "bianque-a101-aibot" 2>/dev/null || true; kill_port "${A101_PORT}" || true; sleep 1
+A101_BIN="$(mktemp -d)/bianque-a101-aibot"; cp "$E2E_BIN" "${A101_BIN}"
+export BQ_SERVER_PORT="${A101_PORT}"
+("${A101_BIN}" -env local > /tmp/bianque-e2e-a101.log 2>&1 &)
+unset BQ_SERVER_PORT
+A101_BASE="http://127.0.0.1:${A101_PORT}"
+wait_health "${A101_BASE}" 20 && pass "A101 aibot 实例健康" || fail "A101 实例未起"
+# kind 注册面单源：未知 kind 拒绝文案必须含 wecom_aibot（supportedChannelKinds 派生口径）
+A101_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/create" \
+  -d '{"slug":"a101-noop","kind":"noop","enabled":false,"credential_ref":"a101-cred"}')
+echo "${A101_BAD}" | grep -q '暂不支持' && echo "${A101_BAD}" | grep -q 'wecom/wecom_aibot' \
+  && pass "A101 未知 kind 拒绝文案含 wecom_aibot（注册表单源）" || fail "A101 kind 校验异常: ${A101_BAD}"
+# 智能机器人凭证+通道（假凭证 enabled=true：Resync 拉起 → WS 认证探活快速失败显形）
+A101_CRED=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/credentials/create" \
+  -d '{"name":"a101-aibot-cred","type":"wecom_aibot","fields":{"bot_id":"bot-fake","bot_secret":"sec-fake"}}')
+echo "${A101_CRED}" | grep -q '"code":0' && pass "A101 wecom_aibot 凭证创建" || fail "A101 凭证失败: ${A101_CRED}"
+A101_CH=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/create" \
+  -d '{"slug":"e2e-wecom-aibot","kind":"wecom_aibot","enabled":true,"credential_ref":"a101-aibot-cred"}')
+echo "${A101_CH}" | grep -q '"code":0' && pass "A101 wecom_aibot 通道创建" || fail "A101 通道失败: ${A101_CH}"
+# 通道状态：假凭证探活失败显形（running=false + error 非空——A93/A98/A100 同款语义；
+# 有界轮询吸收探活网络时延）
+A101_STS='missing'
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  A101_STS=$(curl -s -m 5 "${A101_BASE}/api/v1/im/channels" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['data']
+ch=[c for c in (d.get('items') or []) if c.get('id')=='e2e-wecom-aibot']
+print('failed' if ch and not ch[0]['running'] and ch[0].get('error') else ('pending' if ch else 'missing'))" 2>/dev/null)
+  [ "${A101_STS}" = "failed" ] && break
+  sleep 1
+done
+[ "${A101_STS}" = "failed" ] && pass "A101 通道探活失败显形（running=false+error 非空）" || fail "A101 状态异常: ${A101_STS}"
+# 测试端点（TestChannel 按 kind 注册表分派探针）：假凭证 → ok=false
+A101_TST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/test" \
+  -d '{"slug":"e2e-wecom-aibot"}')
+echo "${A101_TST}" | grep -q '"ok":false' && pass "A101 测试端点假凭证 ok=false" || fail "A101 测试端点异常: ${A101_TST}"
+# 删通道（会话绑定保留语义不变）
+A101_DEL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A101_BASE}/api/v1/im/channels/delete" \
+  -d '{"slug":"e2e-wecom-aibot"}')
+echo "${A101_DEL}" | grep -q '"code":0' && pass "A101 wecom_aibot 通道删除" || fail "A101 删除失败: ${A101_DEL}"
+pkill -f "bianque-a101-aibot" 2>/dev/null || true; kill_port "${A101_PORT}" || true
+
 # ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
 # mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
 # 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。

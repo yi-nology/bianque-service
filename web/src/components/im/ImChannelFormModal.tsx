@@ -37,6 +37,7 @@ const KIND_OPTIONS = [
   { value: 'dingtalk', label: '钉钉（企业内部应用）' },
   { value: 'wecom', label: '企业微信（自建应用）' },
   { value: 'qq', label: 'QQ 开放平台机器人' },
+  { value: 'wecom_aibot', label: '企业微信智能机器人' },
 ];
 
 const KIND_CRED_HINT: Record<string, string> = {
@@ -44,6 +45,7 @@ const KIND_CRED_HINT: Record<string, string> = {
   dingtalk: '钉钉企业内部应用（Client ID + Client Secret）',
   wecom: '企业微信自建应用（回调两件 + corp 三件）',
   qq: 'QQ 开放平台机器人（AppID + AppSecret）',
+  wecom_aibot: '企业微信智能机器人（BotID + BotSecret）',
 };
 
 export function ImChannelFormModal({ open, initial, credOptions, teamOptions, isAdmin, submitting, onOk, onCancel }: Props) {

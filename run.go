@@ -731,7 +731,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SetSeed(cfg.Auth.AdminUser, cfg.Auth.AdminPassword).
 		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota()).
 		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget)).
-		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink)
+		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink).
+		SetRegisterDisabled(cfg.Auth.RegisterDisabled)
+	if cfg.Auth.RegisterDisabled {
+		log.Warnf("注册面已关闭（auth.register_disabled）：新账户只能由 admin 邀请码之外的管理路径开通")
+	}
 	// 团队域（批次九十四，G2b）：CRUD/成员/可见性判定单源；会话与凭证两面挂团队过滤
 	//（SetTeams 恒装配——无团队数据时过滤天然为空集，存量语义零漂移）。
 	evalsSvc := service.NewEvalSvc(db, sessions)

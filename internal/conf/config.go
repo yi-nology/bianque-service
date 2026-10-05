@@ -458,6 +458,11 @@ type Config struct {
 		// AnonForceFast 匿名会话强制快档（缺省开；显式 false=关——e2e 主实例关，
 		// reasoning/运行窗口类断言依赖深档节奏）。
 		AnonForceFast *bool `yaml:"anon_force_fast"`
+		// RegisterDisabled 注册面关闭闸（批次一百六十二攻击面收敛；缺省 false=现行
+		// 邀请码注册面在线）。邀请码+IP 日限是注册面的既有门槛，本闸是部署级 kill
+		// switch：收敛后注册端点一律 403，新成员走 admin 邀请码之外再无自助入口——
+		// 互联网可达的部署建议关闭。env BQ_AUTH_REGISTER_DISABLED=1。
+		RegisterDisabled bool `yaml:"register_disabled"`
 	} `yaml:"auth"`
 
 	// Teams 团队域配额（批次一百二十）：DailySessionQuota=每团队每日可挂团会话数上限
@@ -473,13 +478,18 @@ type Config struct {
 		RetentionDays int   `yaml:"retention_days"` // 默认 30
 	} `yaml:"access_log"`
 
-	// Security 边界安全面（2026-09-22 安全批）：当前只承载 XFF 可信代理声明。
+	// Security 边界安全面（2026-09-22 安全批）：XFF 可信代理声明 + metrics 抓取令牌。
 	Security struct {
 		// TrustedProxies 可信反代地址（CIDR 或单 IP）。仅当 TCP 对端落在清单内时才
 		// 采信 X-Forwarded-For（取最右一跳为真实客户端）；缺省空=一律不信任 XFF——
 		// 直连场景伪造 XFF 可重置匿名 IP 配额。反代部署（如 openresty 前置）须把
 		// 反代出口地址列入（并确保反代设置 X-Forwarded-For）。
 		TrustedProxies []string `yaml:"trusted_proxies"`
+		// MetricsToken /metrics 抓取令牌（批次一百六十二攻击面收敛；缺省空=匿名可抓
+		// 现行不变）。设置后 Prometheus 侧配 bearer_token，匿名抓取一律 401——指标面
+		// 含模型名/调用量/成本/熔断态等运营情报，公网可达部署建议启用。
+		// env BQ_METRICS_TOKEN。
+		MetricsToken string `yaml:"metrics_token"`
 	} `yaml:"security"`
 }
 

@@ -62,6 +62,14 @@ func applyEnvOverrides(c *Config) {
 		on := v != "0" && !strings.EqualFold(v, "false")
 		c.Auth.Isolation = &on
 	}
+	// 注册面关闭闸（批次一百六十二）：互联网可达部署的 kill switch。
+	if v := os.Getenv("BQ_AUTH_REGISTER_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
+		c.Auth.RegisterDisabled = true
+	}
+	// /metrics 抓取令牌（批次一百六十二）：设置后匿名抓取 401。
+	if v := os.Getenv("BQ_METRICS_TOKEN"); v != "" {
+		c.Security.MetricsToken = v
+	}
 	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			c.Auth.AnonQuota.DailyQuestions = &n

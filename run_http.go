@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"fmt"
 	"net"
@@ -61,6 +62,15 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 	})
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
+	// /metrics 抓取令牌闸（批次一百六十二攻击面收敛）：security.metrics_token 设置后
+	// 匿名抓取一律 401（恒时比对，同 webhook/mcp server 口径）——指标面含模型名/
+	// 调用量/成本/熔断态等运营情报。缺省空=匿名可抓现行不变；Prometheus 侧配
+	// bearer_token 即可平滑启用。挂在 auth 之后无碍：metrics 在 auth 的匿名前缀内，
+	// 本闸只在其上加严不放宽。
+	if guard := metricsTokenGuard(cfg.Security.MetricsToken); guard != nil {
+		h.Use(guard)
+		log.Infof("metrics 抓取令牌闸已启用（/metrics 匿名抓取将 401）")
+	}
 	var accessLogger *accesslog.Logger
 	if cfg.AccessLogOn() {
 		accessLogger = accesslog.New(db, trustedNets)
@@ -108,6 +118,28 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
 	return h, accessLogger
+}
+
+// metricsTokenGuard /metrics 抓取令牌闸（批次一百六十二攻击面收敛）：token 空=
+// nil（零行为，现行匿名抓取不变）；设置后仅 /metrics 路径要求 Bearer 恒时匹配，
+// 其余路径透传。独立函数便于单测（buildHTTPServer 装配成本高）。
+func metricsTokenGuard(token string) app.HandlerFunc {
+	if token == "" {
+		return nil
+	}
+	return func(ctx context.Context, c *app.RequestContext) {
+		if string(c.Request.URI().Path()) != "/metrics" {
+			c.Next(ctx)
+			return
+		}
+		bearer, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(bearer), []byte(token)) != 1 {
+			c.Header("WWW-Authenticate", `Bearer realm="bianque-metrics"`)
+			mw.ErrorResp(c, 401, "metrics 抓取需令牌（security.metrics_token）")
+			return
+		}
+		c.Next(ctx)
+	}
 }
 
 // startMCPServerForm MCP Server 形态（批次九十六，G6）：缺省硬关；enabled 而 token 空=

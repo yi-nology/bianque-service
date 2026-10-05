@@ -68,9 +68,11 @@ type UserSvc struct {
 	seedAdminPassword string
 	seedGenerated     bool // 口令为自动生成的随机值
 	seededNew         bool // SeedAdmin 实际新建了行
-	// loginFails 登录失败限频表（key=用户名\x00IP）。
+	// loginFails/ipFails 登录失败限频表（loginFails key=用户名\x00IP；ipFails key=IP
+	// ——批次一百六十二 IP 级撞库窗）。
 	mu          sync.Mutex
 	loginFails  map[string]*loginFailState
+	ipFails     map[string]*loginFailState
 	anonDaily   int // 匿名单身份每日提问限额（0=关）
 	anonIPDaily int // 匿名按 IP 每日提问限额（0=关）
 	userDaily   int // 登录用户每日提问限额（0=不限）
@@ -80,17 +82,24 @@ type UserSvc struct {
 	userTokenBudget int64
 	// oidcAutoLink OIDC 同名账号自动绑定（批次九十二；缺省 true——存量账号零迁移上 SSO）。
 	oidcAutoLink bool
+	// registerDisabled 注册面关闭闸（批次一百六十二攻击面收敛；缺省 false=现行）。
+	registerDisabled bool
 }
 
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
-	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{},
+	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{}, ipFails: map[string]*loginFailState{},
 		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
 }
 
 // SetOidc 注入 OIDC 账号解析策略（autoLink：同名本地账号自动绑定 sub；缺省开——
 // 企业 IdP 场景下存量本地账号零迁移上 SSO；显式关=冲突即拒，账号归口全靠管理员）。
 func (s *UserSvc) SetOidc(autoLink bool) *UserSvc { s.oidcAutoLink = autoLink; return s }
+
+// SetRegisterDisabled 注册面关闭闸（批次一百六十二攻击面收敛；conf auth.register_disabled
+// /env BQ_AUTH_REGISTER_DISABLED）。关闭后 Register 一律拒绝——部署级 kill switch，
+// 邀请码+IP 日限之外的第二个闸。
+func (s *UserSvc) SetRegisterDisabled(disabled bool) *UserSvc { s.registerDisabled = disabled; return s }
 
 // SetSeed 注入 admin 播种口令（password 空=随机生成 16 位口令，经 SeedPassword 取出
 // 打印；显式配置 admin 值时登录响应带 default_password 改密标记）。
@@ -159,11 +168,14 @@ func (s *UserSvc) SeedAdmin(ctx context.Context) error {
 // 枚举防御——不存在的用户名与存在但口令错的响应时间一致）。
 var dummyPwdHash, _ = bcrypt.GenerateFromPassword([]byte("bianque-timing-equalizer"), bcrypt.DefaultCost)
 
-// 登录失败闸门参数：同一 用户名+IP 15 分钟内失败 10 次即锁定（进程内计数——多副本
-// 下各副本独立计数，锁定强度按副本数线性稀释，可接受；DB 化留给 RBAC 批）。
+// 登录失败闸门参数：同一 用户名+IP 15 分钟内失败 10 次即锁定；同 IP 跨用户名轮换
+// （撞库形态）由 IP 级窗兜底（阈值高于单账号锁，避免 NAT 办公网误伤）（进程内
+// 计数——多副本下各副本独立计数，锁定强度按副本数线性稀释，可接受；DB 化留给
+// RBAC 批）。
 const (
 	loginFailMax        = 10
 	loginFailLockWindow = 15 * time.Minute
+	loginIPFailMax      = 30
 )
 
 type loginFailState struct {
@@ -181,11 +193,18 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		s.mu.Unlock()
 		return nil, quotaErrf("登录失败次数过多，请 15 分钟后再试")
 	}
+	// IP 级窗（批次一百六十二）：同 IP 轮换用户名的撞库在单账号锁之外的第二道闸。
+	ips := s.ipFails[ip]
+	if ips != nil && ips.lockedUntil.After(time.Now()) {
+		s.mu.Unlock()
+		return nil, quotaErrf("该地址登录失败次数过多，请 15 分钟后再试")
+	}
 	s.mu.Unlock()
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		_ = bcrypt.CompareHashAndPassword(dummyPwdHash, []byte(password)) // 空转抹平时序
 		s.recordLoginFail(key)
+		s.recordIPFail(ip)
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
 	if err != nil {
@@ -193,6 +212,7 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(password)) != nil {
 		s.recordLoginFail(key)
+		s.recordIPFail(ip)
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
 	// 禁用检查放在口令核验之后：停用态不再为无口令者泄露用户名存在性。
@@ -200,6 +220,7 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		return nil, ekiterrors.NewForbiddenError("账户已停用")
 	}
 	s.clearLoginFails(key)
+	s.clearIPFails(ip)
 	return s.finalizeLogin(ctx, u, clientID)
 }
 
@@ -300,6 +321,29 @@ func (s *UserSvc) clearLoginFails(key string) {
 	s.mu.Unlock()
 }
 
+// recordIPFail IP 级失败计数（批次一百六十二；形态与 recordLoginFail 同——达阈值
+// 锁定一窗口后清零重来）。
+func (s *UserSvc) recordIPFail(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.ipFails[ip]
+	if st == nil {
+		st = &loginFailState{}
+		s.ipFails[ip] = st
+	}
+	st.fails++
+	if st.fails >= loginIPFailMax {
+		st.lockedUntil = time.Now().Add(loginFailLockWindow)
+		st.fails = 0
+	}
+}
+
+func (s *UserSvc) clearIPFails(ip string) {
+	s.mu.Lock()
+	delete(s.ipFails, ip)
+	s.mu.Unlock()
+}
+
 // isDefaultPassword 该账户是否仍在用缺省口令 admin（提示改密；按生效值判定——无论
 // 缺省播种还是显式配了 admin 值，只要还是众所周知的那一个就提示）。
 func (s *UserSvc) isDefaultPassword(u *model.User) bool {
@@ -311,6 +355,10 @@ func (s *UserSvc) isDefaultPassword(u *model.User) bool {
 // Register 受控注册：邀请码 CAS 核销（并发注册仅一人胜）→ 建号 → 签发 → 收编。
 // 注册端点自身按 IP 限频（reg-ip:<ip> 键，防脚本批量注册）。
 func (s *UserSvc) Register(ctx context.Context, username, password, invite, clientID, ip string) (*LoginResult, error) {
+	// 部署级关闭闸（批次一百六十二）：先于一切校验，关闭即拒（不泄露邀请码语义细节）。
+	if s.registerDisabled {
+		return nil, ekiterrors.NewForbiddenError("注册已关闭（请联系管理员开通账户）")
+	}
 	if err := validateNewUser(username, password); err != nil {
 		return nil, err
 	}

@@ -96,6 +96,10 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
+	// 分享 token 不配建会话（批次一百六十一）：分享语义只读，写面烧 token 额度。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
 	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
 	viewer := viewerOf(c)
@@ -2919,6 +2923,10 @@ func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
 // （[]byte 字段只认表单值，required 校验会先报缺参）——multipart 由本 handler 手工取。
 // @router /api/v1/files [POST]
 func UploadFile(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配上传（批次一百六十一）：分享语义只读。
+	if blockedShareReader(ctx, c) {
+		return
+	}
 	fh, err := c.FormFile("file")
 	if err != nil {
 		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("multipart file 字段缺失"))
@@ -3774,7 +3782,12 @@ func CancelEvalRun(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/sessions/:session_id/fork [POST]
 func ForkSession(ctx context.Context, c *app.RequestContext) {
 	var req session.ForkSessionReq
-	if !bindReq(c, &req, "请求参数非法") {
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	// 分享 token 不配分叉（批次一百六十一）：读权过 sessGuard 但 fork 是写面
+	// （新会话烧额度），分享语义只读。
+	if blockedShareReader(ctx, c) {
 		return
 	}
 	if !sessGuard(ctx, c, req.SessionID) {

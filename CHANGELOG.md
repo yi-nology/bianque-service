@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十二 · 攻击面收敛二轮
+
+### Added
+- **`auth.register_disabled` 注册关闭闸**：部署级 kill switch（env
+  `BQ_AUTH_REGISTER_DISABLED=1`）——设置后注册端点一律 403（先于邀请码校验）。
+  邀请码+IP 日限之外的第二个闸；互联网可达的部署建议关闭，新成员走管理路径。
+- **`security.metrics_token` 抓取令牌**：设置后 `/metrics` 匿名抓取一律 401
+  （env `BQ_METRICS_TOKEN`，恒时比对）——指标面含模型名/调用量/成本/熔断态等
+  运营情报；Prometheus 侧配 `bearer_token` 即可平滑启用。缺省空=现行匿名抓取不变。
+- **登录 IP 级失败窗**：同 IP 15 分钟内失败 30 次即整体锁定（正确口令也拒，其他
+  IP 不连带；登录成功清零）——同 IP 轮换用户名的撞库在既有「用户名+IP 10 次」
+  单账号锁之外的第二道闸；阈值高于单账号锁避免 NAT 办公网误伤。
+
+### Fixed
+- **分享 token 只读面补齐**：建会话/分叉/上传附件三个写端点补
+  `blockedShareReader` 闸（分享语义只读；fork 有读权过 sessGuard 但属写面）。
+  一百六十轮已闸 15 处平台面，本笔把会话写面收完。
+
+
 ## [Phase④] - 2026-10-06 · 批次一百六十 · 攻击面收敛
 
 ### Fixed

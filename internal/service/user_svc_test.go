@@ -318,3 +318,42 @@ func TestLoginOidcLifecycle(t *testing.T) {
 		t.Fatal("缺 sub 应拒")
 	}
 }
+
+// T-reg-disabled（批次一百六十二攻击面收敛）：部署级注册关闭闸——先于一切校验，
+// 带邀请码也不放行；缺省 false=现行注册面（TestRegisterFlow 覆盖）零漂移。
+func TestRegisterDisabledGate(t *testing.T) {
+	svc, db := newUserSvc(t)
+	_ = db
+	svc.SetRegisterDisabled(true)
+	ctx := context.Background()
+	_, err := svc.Register(ctx, "eve", "pass123", "any-invite", "c1", "9.9.9.9")
+	if err == nil || httpStatus(t, err) != 403 {
+		t.Fatalf("注册关闭应 403, got %v", err)
+	}
+	if n := countUsers(t, db); n != 0 {
+		t.Fatalf("关闭态不应建号, got %d", n)
+	}
+}
+
+// T-login-ip-window（批次一百六十二）：同 IP 轮换用户名撞库在单账号锁之外的第二道
+// 闸——IP 级失败达阈后该 IP 整体锁定（正确口令也拒），其他 IP 不连带；登录成功清零。
+func TestLoginIPFailWindow(t *testing.T) {
+	svc, _ := newUserSvc(t)
+	ctx := context.Background()
+	if err := svc.SeedAdmin(ctx); err != nil {
+		t.Fatalf("播种: %v", err)
+	}
+	// 一次真实错口令走接线（recordIPFail 挂在口令失败路径）。
+	if _, err := svc.Login(ctx, "boss", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 401 {
+		t.Fatalf("错口令应 401, got %v", err)
+	}
+	for i := 1; i < loginIPFailMax; i++ {
+		svc.recordIPFail("7.7.7.7")
+	}
+	if _, err := svc.Login(ctx, "boss", "seedpass", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 429 {
+		t.Fatalf("IP 级窗达阈应 429（正确口令也拒）, got %v", err)
+	}
+	if _, err := svc.Login(ctx, "boss", "seedpass", "", "8.8.8.8"); err != nil {
+		t.Fatalf("其他 IP 不应连带锁定: %v", err)
+	}
+}

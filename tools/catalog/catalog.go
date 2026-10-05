@@ -22,6 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/a2ax"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/askops"
+	"git.enjoye.top/enjoydream/bianque/tools/servers/browserops"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/datasources"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/kbx"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/scriptx"
@@ -51,6 +52,12 @@ type Spec struct {
 // Description 源自各 server 的 pyproject.toml description，措辞已通用化（AIOps、
 // 多发行版），支持面以 platform/ 与各命令表的发行版集合为准。
 var all = []Spec{
+	{
+		Name:        "browser-ops",
+		APIVersion:  "0.1.0",
+		Description: "Browser automation MCP Server - headless Chromium rendering for SPA content extraction, screenshots and interaction (open/content/screenshot/tabs/close readonly; click/type/eval execute)",
+		Register:    browserops.Register,
+	},
 	{
 		Name:        "a2a",
 		APIVersion:  "0.1.0",

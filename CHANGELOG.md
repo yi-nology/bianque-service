@@ -3,6 +3,37 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十八 · 浏览器自动化工具面（browser-ops）
+
+### Added
+- **browser-ops server（`tools/servers/browserops/`，工具面九改十）**：chromedp
+  驱动无头 Chromium——SPA 渲染取证（正文/截图）补上纯 HTTP 采集（datasources/
+  a2ax）够不着的面。工具分档按 tools 契约：只读档 **browser_open / browser_content
+  / browser_screenshot / browser_tabs / browser_close**（serverkit.ReadOnly）+
+  执行档 **browser_click / browser_type / browser_eval**（JS 执行最高危，无注解=
+  平台审批/policy 闸覆盖）。
+- **依赖换道实录（决策留痕）**：原选型 go-rod **源仓在 GitHub 消失**（org 清空/
+  repo 404/ssh not found 三路实证，三家 Go 模块代理回源同步失败）——改 **chromedp
+  v0.19.1 精确锁版**（源仓存活+代理缓存可得）。上游消失风险=锁版文化的活教材。
+- **chromedp v0.19 语义坑实证+根治**：跑过 query（WaitVisible）的 WithTimeout 子
+  ctx 一旦 cancel 即卡死该 target 动作队列（后续动作永久排队超时，逐步插桩实弹）——
+  **runTab 竞速口径**：per-tab 只持一个长命 ctx（dropTab/GC 时唯一一次 cancel），
+  每调用超时改为竞速判定，超时 tab 一律回收重开。
+- **生命周期与口径**：浏览器惰性首启（tools/list/selfcheck 零浏览器依赖——e2e 编
+  目断言不拉浏览器）；Chromium 二进制=BQ_BROWSER_PATH 显式指定>系统探测，**不做
+  运行时下载**（部署机包管理器安装是运维常态，供应链面小于运行时拉取）；tab 空闲
+  5 分钟 GC；BQ_BROWSER_HEADLESS=0 供调试。
+- **守卫**：仅 http(s)（file://ftp://javascript: 拒，a2ax 同款先例）；每调用超时
+  预算钳制（open 45s/120s cap，操作 20s/60s cap）；content 50000 字截断。已知边界
+  =内网地址不拦（内网控制台恰是主诊断对象，闸在 conf 启用+审批层）。
+- **测试三层**：守卫/钳制单测+坏 BQ_BROWSER_PATH 拉起显形+**BQ_BROWSER_TEST=1
+  env 门控真浏览器全链**（open→content→eval→type/click 联动→screenshot→tabs→
+  close 逐环断言，本机实弹通过）；e2e **A102 段**（manifest 派生：browser-ops
+  在册/八工具计数/执行档 eval）。
+- **接线**：catalog 一条 Spec 登记+manifest 守门表随批；etc/config-analyzer.yaml
+  样例（**缺省 enabled:false**，注明 chromium 前置）；tools/README 十 server 台账
+  同步+kyaiops 时代 `../lacus/bianque-tools` 陈旧路径注释清理。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十七 · 一百四十挂账清偿·staging 残留治本
 
 ### Fixed

@@ -225,7 +225,9 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
 # 工具面二进制自愈：config 的 ${BQ_TOOLS_BIN} 指向 tools/dist/（lacus/bianque-tools 已随
 # 批次五十三归档退役）。缺失即现场构建——此前断链导致 /health 探活、巡检分析器、A64
 # datasources 同源失败（A24/A49/A51/A52/A57/A58/A63/A64 一串红）。
-[ -x "$ROOT/tools/dist/bianque-tools" ] || (cd "$ROOT/tools" && CGO_ENABLED=0 go build -o dist/bianque-tools ./cmd/bianque-tools)
+# 批次一百四十八起改为**每次必重建**：缺失才建的策略曾让陈旧 dist 混过编目断言
+# （A102 manifest 缺新 server——旧产物无新 server 的静默假红）。
+(cd "$ROOT/tools" && CGO_ENABLED=0 go build -o dist/bianque-tools ./cmd/bianque-tools) || fail "tools 二进制构建失败"
 
 say "启动 bianque（mock LLM，无方案夹具）"
 start_bianque ""
@@ -343,6 +345,12 @@ if [ -n "$A89_AID" ]; then
   [ -f "$E2E_EXPERTS/os-basics/changes/sysctl-kv-tune.yaml" ] && pass "A89 变更块随包落盘" || fail "A89 变更块未落盘"
   # 工具面：新二进制 manifest 含受审变更对（治理面可见性）
   "$BQ_TOOLS_BIN" manifest ask-ops 2>/dev/null | grep -q "run_approved_command" && pass "A89 工具清单含受审变更对" || fail "A89 manifest 缺 run_approved_command"
+  # ── A102 browser-ops 编目面（批次一百四十八）：manifest 派生断言；真浏览器全链
+  # 由单测 env 门控（BQ_BROWSER_TEST=1）覆盖，e2e 沙盘不拉浏览器（惰性首启纪律）──
+  say "A102 browser-ops 编目面：manifest 含 8 工具（含执行档 eval）"
+  A102_M="$("$BQ_TOOLS_BIN" manifest browser-ops 2>/dev/null)"
+  echo "${A102_M}" | grep -q 'browser_eval' && pass "A102 browser-ops 编目在册（含执行档 eval）" || fail "A102 manifest 缺 browser-ops"
+  [ "$(echo "${A102_M}" | grep -c 'name: browser_')" = "8" ] && pass "A102 八工具计数正确" || fail "A102 工具计数异常: $(echo "${A102_M}" | grep -c 'name: browser_')"
   # 不批准：取消会话 → 零执行（deny-by-default，无旁路）
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A89_SID/cancel" -o /dev/null
   sleep 2 # 取消收尾（编排协程退出/审批单联动）落库后再断言

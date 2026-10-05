@@ -1,6 +1,6 @@
 # bianque-tools
 
-扁鹊（bianque）工具面：9 个 MCP server（stdio）、56 个工具（45 只读注解）、单静态二进制
+扁鹊（bianque）工具面：10 个 MCP server（stdio）、64 个工具（50 只读注解）、单静态二进制
 `bianque-tools`（子命令选 server），外加治理辅助子命令 `manifest`/`selfcheck`/`version`。
 服务 bianque 等宿主的诊断/执行/安全/脚本/知识库工具调用；Python 时代的实现
 退场为独立基线仓，仅作行为真相源与对拍基准（定位见 `legacypath`）。
@@ -37,6 +37,9 @@ servers/                  领域 server（一个目录 = 一个 server = 一条 
     upgradeassessor/      OS 升级评估采集（4 工具：硬件/系统/网络/安全清单）
     sysprobe/             系统探针分析器（2 工具：findings 分析/分组元数据）
     a2ax/                 A2A 卡片抓取与任务投递（2 工具）
+    browserops/           浏览器自动化（8 工具：open/content/screenshot/tabs/close 只读 +
+                          click/type/eval 执行档；chromedp 无头 Chromium，惰性首启，
+                          BQ_BROWSER_PATH/HEADLESS 口径；SPA 正文/截图取证面，批次一百四十八）
 manifest/ selfcheck/      治理子命令：清单 YAML（对齐 agentkit pack.ToolManifest）/
                           启动快速自检 JSON——均从 catalog 派生，零手写表
 docs/contracts/           契约规范唯一权威源：工具信封 / 凭证 staging 布局 / manifest schema

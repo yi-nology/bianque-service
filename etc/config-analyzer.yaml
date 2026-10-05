@@ -33,6 +33,10 @@ mcp:
       enabled: true
       command: ["${BQ_TOOLS_BIN}", "terminal-assistant"]
       timeout: 2m
+    # browser-ops:             # 浏览器自动化（批次一百四十八：无头 Chromium 采集/交互——SPA 正文/截图取证）
+    #   enabled: false         # 缺省关：需部署机 chromium（包管理器安装）或 BQ_BROWSER_PATH 指定二进制
+    #   command: ["${BQ_TOOLS_BIN}", "browser-ops"]
+    #   timeout: 2m
     script-assistant:         # 脚本环境信息/只读文件读取（脚本本体由 LLM 生成+内置校验工具）
       enabled: true
       command: ["${BQ_TOOLS_BIN}", "script-assistant"]

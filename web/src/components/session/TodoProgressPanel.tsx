@@ -50,15 +50,19 @@ function staleRound(events: WireEvent[]): boolean {
 
 export function TodoProgressPanel() {
   const events = useSessionStore((s) => s.events);
-  const sessionID = useSessionStore((s) => s.session?.session_id);
+  const session = useSessionStore((s) => s.session);
+  const sessionID = session?.session_id;
   const todos = latestTodos(events);
   const stale = staleRound(events);
   const [collapsed, setCollapsed] = useState(false);
 
-  // 换会话复位展开态（组件不随会话重挂，折叠偏好不跨会话漂移）。
+  // 换会话复位折叠态（组件不随会话重挂，折叠偏好不跨会话漂移）；终态会话（回放/
+  // 分享页常态）默认收起——清单是历史进度，展开面板曾盖住右上的用户气泡
+  //（批次一百五十七），悬浮头部的 n/n 与进度条收起后仍可读。
+  const terminal = !!session && ['succeeded', 'failed', 'cancelled', 'timed_out'].includes(session.status);
   useEffect(() => {
-    setCollapsed(false);
-  }, [sessionID]);
+    setCollapsed(terminal);
+  }, [sessionID, terminal]);
 
   if (!todos || todos.length === 0) return null;
   const done = todos.filter((t) => t.status === 'done').length;

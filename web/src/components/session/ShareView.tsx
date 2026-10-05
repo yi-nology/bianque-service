@@ -38,13 +38,14 @@ export function ShareView({ token }: { token: string }) {
 
   return (
     <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* 单行紧凑横幅（批次一百五十七）：两行 description 版把对话首屏压掉 ~110px，
+          只读语义一句话说得清 */}
       <Alert
         type="info"
         showIcon
-        message="只读分享"
-        description="可查看该会话的时间线与报告；无法输入或操作。链接由会话创建者撤销后即失效。"
+        message="只读分享：可查看该会话的时间线与报告，无法输入或操作；链接由创建者撤销后失效。"
         style={{ flex: 'none', borderRadius: 0 }}
-      />
+ />
       {resolveError ? (
         <Typography.Text type="danger" style={{ padding: 16 }}>{resolveError}</Typography.Text>
       ) : session ? (

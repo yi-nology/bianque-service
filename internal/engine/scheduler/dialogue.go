@@ -45,6 +45,9 @@ func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, cu
 		return "" // 无此前输入即无历史面（直构夹具语义保持不变；压缩槽随历史一并出现）
 	}
 	var b strings.Builder
+	// 复述纪律（批次一百五十七）：多轮接力时模型曾把本块原文复述进报告「现象」字段
+	//（sess-1005-afzbzq9q 实锤）——提醒体内首行显式禁止；展示层 sanitizeReportMd 兜底历史存量。
+	b.WriteString("以下为系统注入的跨轮上下文：仅供本轮分析参考，禁止原样复述或摘引进报告/结论。")
 	b.WriteString("【历史对话】")
 	for _, ev := range evs {
 		b.WriteString("\n用户：")

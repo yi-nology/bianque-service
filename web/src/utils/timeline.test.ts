@@ -718,3 +718,48 @@ describe('buildTimeline 重试折叠', () => {
     expect(items[1].node.retries?.count).toBe(1);
   });
 });
+
+// ── 操作审计行聚合（批次一百五十七）：连续 auto_proceed 合并带工具计数汇总 ──
+describe('aggregateAuditNotices（经 buildTimeline）', () => {
+  const audit = (id: number, tool: string) => ({
+    id,
+    type: 'operation_audited',
+    level: 'info',
+    session_id: 's1',
+    occurred_at: '2026-01-01T00:00:00Z',
+    payload: { op_type: 'tool_call', tool, verdict: 'auto_proceed', rule_id: 'readonly_allowlist', reason: '白名单内只读采集工具' },
+  });
+
+  it('连续 5 条 auto_proceed 合并为一条计数汇总', () => {
+    const items = buildTimeline(session, [], [
+      ev(audit(1, 'get_performance_snapshot')),
+      ev(audit(2, 'get_system_inventory')),
+      ev(audit(3, 'get_performance_snapshot')),
+      ev(audit(4, 'get_hardware_inventory')),
+      ev(audit(5, 'get_performance_snapshot')),
+    ], {}, null);
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('notice');
+    if (items[0].kind !== 'notice') return;
+    expect(items[0].subtle).toBe(true);
+    expect(items[0].text).toContain('5 次工具调用全部自动放行（readonly_allowlist）');
+    expect(items[0].text).toContain('get_performance_snapshot×3');
+    expect(items[0].text).toContain('get_system_inventory');
+  });
+
+  it('deny 独立显形不并入；单条 auto 不合并保持原粒度', () => {
+    const deny = {
+      id: 2, type: 'operation_audited', level: 'warn', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z',
+      payload: { op_type: 'tool_call', tool: 'run_approved_command', verdict: 'need_human', rule_id: 'mutating_gate', reason: '变更类' },
+    };
+    const items = buildTimeline(session, [], [
+      ev(audit(1, 'get_processes')),
+      ev(deny as WireEvent),
+      ev(audit(3, 'get_logs')),
+    ], {}, null);
+    expect(items).toHaveLength(3); // deny 隔断两侧 auto 单条，各自原样
+    expect(items.every((i) => i.kind === 'notice')).toBe(true);
+    expect(items.some((i) => i.kind === 'notice' && i.text.includes('升级人审'))).toBe(true);
+    expect(items.some((i) => i.kind === 'notice' && i.text.includes('次工具调用'))).toBe(false);
+  });
+});

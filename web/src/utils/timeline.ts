@@ -649,7 +649,57 @@ export function buildTimeline(
   if (session.status === 'succeeded' && report) {
     items.push({ kind: 'report', markdown: report });
   }
-  return collapseRetriedSteps(items);
+  return aggregateAuditNotices(collapseRetriedSteps(items));
+}
+
+// aggregateAuditNotices 操作审计行聚合（批次一百五十七）：巡检链一次采集产出 20 条
+// 「工具调用 → 自动放行」同模板弱化行平铺刷屏（sess-1005-afzbzq9q 实弹）——连续
+// auto_proceed 审计段合并为一条带工具计数的汇总；deny/need_human 保持独立显形
+//（重要裁决不并入）。单条不合并（保持既有粒度），无法解析工具名的行不并入（防吞）。
+const AUDIT_AUTO_RE = /^操作审计：工具调用 (\S+) → 自动放行（([^）]*)）/;
+
+type NoticeItem = Extract<TimelineItem, { kind: 'notice' }>;
+
+function aggregateAuditNotices(items: TimelineItem[]): TimelineItem[] {
+  const out: TimelineItem[] = [];
+  let run: { tool: string; rule: string; first: NoticeItem }[] = [];
+  const flushRun = () => {
+    if (run.length > 1) {
+      const byTool = new Map<string, number>();
+      let rule = '';
+      for (const r of run) {
+        byTool.set(r.tool, (byTool.get(r.tool) ?? 0) + 1);
+        if (!rule) rule = r.rule;
+        else if (rule !== r.rule) rule = '混合规则';
+      }
+      const tools = [...byTool.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([t, n]) => (n > 1 ? `${t}×${n}` : t));
+      out.push({
+        kind: 'notice',
+        level: 'info',
+        subtle: true,
+        ev: run[0].first.ev,
+        text: `操作审计：${run.length} 次工具调用全部自动放行（${rule}）：${tools.join('、')}`,
+      });
+    } else if (run.length === 1) {
+      out.push(run[0].first);
+    }
+    run = [];
+  };
+  for (const it of items) {
+    if (it.kind === 'notice' && it.subtle && it.level === 'info') {
+      const m = AUDIT_AUTO_RE.exec(it.text);
+      if (m) {
+        run.push({ tool: m[1], rule: m[2], first: it });
+        continue;
+      }
+    }
+    flushRun();
+    out.push(it);
+  }
+  flushRun();
+  return out;
 }
 
 // collapseRetriedSteps 重试折叠（批次一百五十一）：同 agent 连续 failed 且紧随的后继

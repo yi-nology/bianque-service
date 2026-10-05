@@ -190,7 +190,10 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           {session.pinned_expert && (
               <Tooltip title="会话绑定该专家：你的追问直接交给它处理（不再每轮重新分诊）；话题超出其领域时自动改派更合适的专家">
                 <Tag color="geekblue" style={{ cursor: 'default' }} className="mono">
-                  {session.pinned_expert.split('/').pop()} 处理中
+                  {/* 状态化文案（批次一百五十七）：终态显示「已结束」——「已完成」会话旁
+                      常驻「处理中」曾造成进行中的误读 */}
+                  {session.pinned_expert.split('/').pop()}
+                  {['succeeded', 'failed', 'cancelled', 'timed_out'].includes(session.status) ? ' 已结束' : ' 处理中'}
                 </Tag>
               </Tooltip>
           )}

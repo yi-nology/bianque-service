@@ -194,7 +194,9 @@ func (s *Scheduler) failoverCandidates(from string, tried map[string]bool, sameD
 // 只活在台账里，下游专家看不到。追加式不替换原文；反问轮不注入（调用方闸）。
 func dispatchContextNote(sess *model.Session, dec Decision) string {
 	var b strings.Builder
-	b.WriteString("【调度上下文】（结构化补充，仅供分析参考，以用户原始表述为准）")
+	// 禁复述纪律（批次一百五十七）：模型曾把本段原文复述进报告（展示层 sanitizeReportMd
+	// 兜底存量，此处收敛源头行为）。
+	b.WriteString("【调度上下文】（结构化补充，仅供分析参考，以用户原始表述为准；禁止原样复述进报告）")
 	target := "本机"
 	if sess.Cluster != "" {
 		target = "K8s 集群 " + sess.Cluster

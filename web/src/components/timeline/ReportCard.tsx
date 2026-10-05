@@ -6,21 +6,33 @@
 // 受众分档+打印导出（批次一百四十四，对标行业 deep-research 报告双档）：完整/摘要
 // Segmented 直连 store（仅当本卡展示的就是 store 权威报告时出现——live 流/回放拼接
 // 文本无档位语义）；打印走 visibility 方案只出报告卡，浏览器另存 PDF 即存档路径。
-import { App as AntApp, Button, Card, Segmented, Space, Tag, Typography } from 'antd';
+// 报告净化（批次一百五十七）：多轮接力模型会把组装 prompt 脚手架（system-reminder
+// 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
+// 段折叠默认收起（技术噪声墙不顶在主流里）。
+import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
 import { CopyOutlined, PrinterOutlined } from '@ant-design/icons';
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { registerArtifact } from '../../api/artifacts';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { copyText } from '../../utils/clipboard';
+import { sanitizeReportMd, splitEvidenceSection } from '../../utils/reportSanitize';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
 import { ChartBlock } from '../charts/ChartBlock';
 import type { ChartSpecVM } from '../../types/domain';
 
 // react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
 const Markdown = lazy(() => import('./Markdown'));
+
+// 净化+证据切分一次算好：reveal 缓存键=净化后文本（同文二次渲染秒出不受净化影响）。
+function useSanitizedReport(markdown: string) {
+  const clean = useMemo(() => sanitizeReportMd(markdown), [markdown]);
+  const split = useMemo(() => splitEvidenceSection(clean), [clean]);
+  const main = split.evidence !== null ? `${split.pre}\n\n${split.post}`.trim() : clean;
+  return { clean, main, evidence: split.evidence, evidenceCount: split.evidenceCount };
+}
 
 export function ReportCard({
   sessionID,
@@ -36,7 +48,8 @@ export function ReportCard({
   charts?: ChartSpecVM[]; // 关键图表（执行过程 plan_report.charts 聚合；空=不出区块）
 }) {
   const { message } = AntApp.useApp();
-  const { text, typing } = useTypewriter(markdown, animate !== false);
+  const { clean, main, evidence, evidenceCount } = useSanitizedReport(markdown);
+  const { text, typing } = useTypewriter(main, animate !== false);
   // 受众分档（批次一百四十四）：直连 store；仅当本卡展示的就是 store 权威报告时出开关
   //（live 增量流/回放拼接文本没有档位语义，切了也不作用于本卡）。
   const storeReport = useSessionStore((s) => s.report);
@@ -54,7 +67,7 @@ export function ReportCard({
       sessionID,
       kind: 'report',
       title: '诊断报告',
-      content: markdown,
+      content: clean,
       mime_type: 'text/markdown',
       reason: 'export',
     })
@@ -93,7 +106,7 @@ export function ReportCard({
             size="small"
             icon={<CopyOutlined />}
             onClick={() => {
-              void copyText(markdown).then(() => message.success('报告 Markdown 已复制'));
+              void copyText(clean).then(() => message.success('报告 Markdown 已复制'));
             }}
           >
             复制
@@ -108,6 +121,31 @@ export function ReportCard({
           <Markdown text={text} />
         </Suspense>
       </div>
+      {/* 证据要点折叠（批次一百五十七）：证据编号是结论引用的锚（批一百三十八），保留
+          可查但默认收起——20 行「[工具]（关键行：…）（编号：…）」不顶在结论与影响范围之间。 */}
+      {evidence !== null && (
+        <Collapse
+          ghost
+          size="small"
+          items={[
+            {
+              key: 'evidence',
+              label: (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  证据要点（{evidenceCount} 条，点击展开）
+                </Typography.Text>
+              ),
+              children: (
+                <div className="report-md">
+                  <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{evidence}</div>}>
+                    <Markdown text={evidence} />
+                  </Suspense>
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
       {/* 关键图表（来自执行过程各环节 plan_report.charts 聚合）：终态报告是纯 Markdown，
           图表此前只能钻执行过程才看得到——汇总到答案面，读报告即见数据面。 */}
       {charts && charts.length > 0 && (

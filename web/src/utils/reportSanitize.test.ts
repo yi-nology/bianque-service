@@ -1,0 +1,82 @@
+// reportSanitize 单测（批次一百五十七）：夹具取自 215 真实会话 sess-1005-afzbzq9q
+// 的泄漏形态（多轮接力模型把组装 prompt 脚手架复述进「现象」字段）。
+import { describe, expect, it } from 'vitest';
+import { sanitizeReportMd, splitEvidenceSection } from './reportSanitize';
+
+const LEAKY = `## workflow/system-patrol
+
+**现象**：检测对象：localhost。<system-reminder source="conversation_history">
+【历史对话】
+用户：新版本验收冒烟：看下本机内存与磁盘
+【上一轮系统结论】## workflow/system-patrol
+
+**现象**：检测对象：localhost。（上一轮全文……）
+
+**结论**：[ask-ops-qa] 冒烟通过。；[memory-assistant] 分层结论：容器无异常。
+</system-reminder>
+
+【本轮用户输入】 你看看cpu 占用呢
+【症状标准化】（系统补充，仅供分析参考） 维度: performance
+【调度上下文】（结构化补充） 诊断目标: localhost
+
+**结论**：[ask-ops-qa] CPU 侧无瓶颈（load1 0.46，紧张线 18；余量充足）；[memory-assistant] 内存压力显著（swap 77.5%）；[io-storage-analyst] 无 IO 瓶颈（%util≤2.4%）。
+
+**影响范围**：只读判读，无业务影响。`;
+
+describe('sanitizeReportMd', () => {
+  it('剥 system-reminder 块与【】骨架段，保留正文与结论', () => {
+    const out = sanitizeReportMd(LEAKY);
+    expect(out).not.toContain('<system-reminder');
+    expect(out).not.toContain('【历史对话】');
+    expect(out).not.toContain('【本轮用户输入】');
+    expect(out).not.toContain('【症状标准化】');
+    expect(out).not.toContain('【调度上下文】');
+    expect(out).not.toContain('上一轮全文');
+    expect(out).toContain('**现象**：检测对象：localhost。');
+    expect(out).toContain('**结论**：[ask-ops-qa] CPU 侧无瓶颈');
+    expect(out).toContain('**影响范围**：只读判读，无业务影响。');
+  });
+
+  it('多专家结论按 ；[slug] 边界转列表', () => {
+    const out = sanitizeReportMd(LEAKY);
+    expect(out).toContain('；\n- [memory-assistant]');
+    expect(out).toContain('\n- [io-storage-analyst]');
+    // 无关的中文分号不受影响
+    expect(out).toContain('（load1 0.46，紧张线 18；余量充足）');
+  });
+
+  it('无泄漏的正常报告原样通过；未闭合 reminder 兜底剥到串尾', () => {
+    const clean = '# 报告\n\n**结论**：正常。';
+    expect(sanitizeReportMd(clean)).toBe(clean);
+    const unclosed = '**现象**：x。<system-reminder src="a">\n【历史对话】 junk';
+    expect(sanitizeReportMd(unclosed)).toBe('**现象**：x。');
+  });
+
+  it('行内混排骨架块截断（标记后接正文同段形态）', () => {
+    const inline = '**现象**：检测对象：x。【调度上下文】诊断目标: y\n\n**结论**：正常。';
+    const out = sanitizeReportMd(inline);
+    expect(out).toContain('**现象**：检测对象：x。');
+    expect(out).not.toContain('诊断目标: y');
+    expect(out).toContain('**结论**：正常。');
+  });
+});
+
+describe('splitEvidenceSection', () => {
+  const md = `**结论**：正常。
+
+**证据要点**：
+- [tool_a]（关键行：x=1）（编号：a#E1）
+- [tool_b]（关键行：y=2）（编号：a#E2）
+
+**影响范围**：无。`;
+  it('切出证据段并计数，前后段完整', () => {
+    const r = splitEvidenceSection(md);
+    expect(r.pre).toContain('**结论**：正常。');
+    expect(r.evidenceCount).toBe(2);
+    expect(r.evidence).toContain('[tool_a]');
+    expect(r.post).toContain('**影响范围**：无。');
+  });
+  it('无证据段返回 null', () => {
+    expect(splitEvidenceSection('# 报告\n\n正文').evidence).toBeNull();
+  });
+});

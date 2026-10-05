@@ -1322,3 +1322,27 @@ body.sider-resizing .ant-layout-sider {
 @media (prefers-reduced-motion: reduce) {
   .brain-breath { animation: none; }
 }
+
+/* ── 诊断大脑形象化（批次一百五十六）：通路信号流动 + 当前事件涟漪 ── */
+/* 虚线沿 from→to 方向流动=dashoffset 递减（信号传导）；dasharray 6 4 周期 10，两周/循环 */
+.brain-flow {
+  animation: brain-dash 0.9s linear infinite;
+}
+@keyframes brain-dash {
+  to { stroke-dashoffset: -20; }
+}
+/* 当前事件落点涟漪：key=事件 id 每帧重挂触发一次，scale 扩散+淡出（fill-box 让 SVG 圆可 transform） */
+.brain-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: brain-ripple 0.6s ease-out 1;
+  pointer-events: none;
+}
+@keyframes brain-ripple {
+  0% { transform: scale(0.4); opacity: 0.85; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brain-flow, .brain-ripple { animation: none; }
+  .brain-ripple { opacity: 0; }
+}

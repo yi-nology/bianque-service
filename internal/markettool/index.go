@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // index.go hub 索引与检索面（批次一百三十九，行业对标 G2 发现面/G5 更新面的客户端侧）：
 //
@@ -416,10 +416,10 @@ func cmdOutdated(args []string) error {
 	return nil
 }
 
-// outdatedFromAPI 登记面为本地面：整包按名字对；迷你包按血缘 derived_from.pack 对
-// 源包版本（迷你包远端无独立条目）。
-func outdatedFromAPI(base, token, user, pass string, remote map[string]hubIndexEntry) ([]outdatedRow, error) {
-	base = strings.TrimRight(base, "/")
+// apiAdminList 拉插件登记面（outdated/update 共用）：登录换 token 语义一致；
+// 401/403 给凭据提示而非裸状态码。
+func apiAdminList(apiBase, token, user, pass string) ([]adminPlugin, error) {
+	base := strings.TrimRight(apiBase, "/")
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
 	}
@@ -448,22 +448,24 @@ func outdatedFromAPI(base, token, user, pass string, remote map[string]hubIndexE
 	}
 	var out struct {
 		Data struct {
-			Plugins []struct {
-				Name        string `json:"name"`
-				Source      string `json:"source"`
-				Version     string `json:"version"`
-				DerivedFrom *struct {
-					Pack   string `json:"pack"`
-					Expert string `json:"expert"`
-				} `json:"derived_from"`
-			} `json:"plugins"`
+			Plugins []adminPlugin `json:"plugins"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("登记面响应解析: %w", err)
 	}
-	rows := make([]outdatedRow, 0, len(out.Data.Plugins))
-	for _, p := range out.Data.Plugins {
+	return out.Data.Plugins, nil
+}
+
+// outdatedFromAPI 登记面为本地面：整包按名字对；迷你包按血缘 derived_from.pack 对
+// 源包版本（迷你包远端无独立条目）。
+func outdatedFromAPI(base, token, user, pass string, remote map[string]hubIndexEntry) ([]outdatedRow, error) {
+	rows0, err := apiAdminList(base, token, user, pass)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]outdatedRow, 0, len(rows0))
+	for _, p := range rows0 {
 		row := outdatedRow{Plugin: p.Name, Source: p.Source, Local: p.Version}
 		remoteName := p.Name
 		if p.DerivedFrom != nil && p.DerivedFrom.Pack != "" {

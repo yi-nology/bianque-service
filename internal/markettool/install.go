@@ -15,7 +15,7 @@
 // 迷你包（<pack>.<expert>）走同一安装管线，独立升级/卸载/启停；与整包安装互斥。
 //
 // 鉴权（--api 模式，admin）：--token <JWT> 或 --user admin --pass <口令>（自动登录换 token）。
-package main
+package markettool
 
 import (
 	"bytes"

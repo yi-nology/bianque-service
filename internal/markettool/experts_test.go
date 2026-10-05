@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // experts/pack-expert/--expert-all/反向互斥预检 的纯函数与端到端（dest/httptest）测试。
 

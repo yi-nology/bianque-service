@@ -1,4 +1,4 @@
-package main
+package markettool
 
 import (
 	"crypto/sha256"

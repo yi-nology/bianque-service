@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // derive.go 专家级子集安装（bianque-hub docs/superpowers/specs/
 // 2026-10-05-per-expert-install-design.md §2）：从整包按闭包现场合成迷你包——

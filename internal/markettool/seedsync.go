@@ -11,7 +11,7 @@
 //   - 只同步 --packs 白名单（缺省 os-basics），不碰 seed 其余内容；
 //   - 缺省 dry-run 打印计划（ADD/MOD/DEL 逐文件），--apply 执行；apply 后提示
 //     跑 pack-lint（内嵌 seed 校验）与 go build（seed 是 go:embed，须重编译）。
-package main
+package markettool
 
 import (
 	"bytes"

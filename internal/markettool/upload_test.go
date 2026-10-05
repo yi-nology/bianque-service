@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // install --upload 按值通道测试（批次一百四十，G1）：multipart 体形态 + 对桩服务
 // 全链（cmdInstall --upload → multipart POST → 桩解 zip 断言包内件）。

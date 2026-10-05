@@ -296,6 +296,13 @@ tools:
   **复用同一原子管线**（结构校验+reload+失败回滚+登记+core 接管闸门；50MB 上限，
   Content-Length 伪造由落盘核数兜底）。远端/容器部署免同机拷文件；控制台插件页
   安装弹窗同步支持 zip 直传（postForm 同端点，与路径通道二选一）。
+- **工具随主二进制分发（2026-10-05，批次一百四十二）**：markettool 实现主体包化为
+  `internal/markettool`，主二进制原生子命令 **`bianque markettool <子命令>`**——215/
+  容器部署机无 Go 工具链即可装包/检索/升级（配合 `--upload` 免拷文件，G8 收尾）；
+  `cmd/bq-markettool` 保留为薄壳（存量 `go run ./cmd/bq-markettool` 用法不变，两入口
+  共用同一实现）。`update` 子命令=outdated 的行动面：把落后整包逐个探测升级（远端
+  事实源=pack.yaml 现扫；迷你包在位互斥跳过——重派生口径；`--dry-run` 预览；
+  `--upload` 透传；core 候选明示「升级=社区接管」；semver 不可比/本地超前不冒充升级）。
 - **单源纪律（seed-sync）**：上游仓（bianque-hub）是包内容唯一编辑点，本仓
   `internal/agents/seed/` 只是随二进制分发的新机引导快照——`bq-markettool
   seed-sync -hub <hub仓> --packs os-basics [--apply]` 单向同步（整目录替换防缝合、

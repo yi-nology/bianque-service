@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // experts.go 专家发现面（spec 2026-10-05-per-expert-install §4 的装机前视角）：
 // 列包内专家与各自闭包摘要（技能/工具面契约/变更块/analyzers 条目），并按派生

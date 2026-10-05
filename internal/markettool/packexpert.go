@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // packexpert.go 专家迷你包打包面（spec 2026-10-05-per-expert-install 的控制台
 // 路径补齐）：deriveExpertPack 闭包合成 → 出 zip，供扁鹊控制台「插件」页上传

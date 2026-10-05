@@ -3,6 +3,28 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十二 · hub 分发面行业对标三（G8 收尾+G5 行动面）
+
+### Added
+- **工具随主二进制分发（G8 清账，调研清单最后一件）**：markettool 实现主体包化为
+  `internal/markettool`（17 文件 git mv，包名随迁），主二进制原生子命令
+  **`bianque markettool <子命令>`**（argv[1] 严格子命令位，在 -flags/conf 语义之前
+  分发；与 -version/-mint 同族便利面）——215/容器部署机零工具链即可装包/检索/升级，
+  配合 `--upload` 通道（一百四十）实现「免 go run、免拷文件」闭环；`cmd/bq-markettool`
+  保留薄壳（存量 go run 用法不变，e2e 脚本零改直用）。
+- **`update` 子命令（G5 行动面，对标 npm update/brew upgrade）**：落后整包逐个
+  探测升级——远端事实源=pack.yaml 现扫（索引漂移不误升）；登记面一次拉取、迷你包
+  互斥本地判定（不逐包打登记面；整包+迷你包并存异常态同样拦下——升级会撞
+  reloadStrict 回滚，与其失败不如指路）；`--dry-run` 预览、`--upload` 透传、core
+  候选明示「升级=社区接管」；semver 不可比/本地超前不冒充升级。计划函数 updatePlan
+  纯化可测；apiAdminList 自 outdatedFromAPI 提炼共用。
+
+### Verification
+- markettool 套件全绿（新增 updatePlan 分档六态/dry-run 零安装/执行链落账三测，
+  连同包化随迁的 30+ 存量用例）；双入口构建绿（薄壳+主二进制）；e2e-expert-install
+  沙盘补 5d（server 本体跑 `bianque markettool search`）/5e（update dry-run 计划面）
+  ——**隔离 worktree 16/16 绿**（基于 c7d6e56=一百四十一收口后 HEAD）。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十一 · 终报写边界坍缩（一百三十八收尾批）
 
 ### Changed

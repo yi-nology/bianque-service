@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // conf-merge 子命令：把员工 MCP 关联片段幂等并入目标 conf 的 mcp.servers。
 // 基于 yaml.Node 操作（保留既有注释与键序）；已存在的 server 键一律不覆盖；

@@ -20,6 +20,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/markettool"
 )
 
 // version 由构建注入：-ldflags "-X main.version=$(VERSION)"。
@@ -35,6 +36,13 @@ var initExperts = flag.Bool("init-experts", false, "强制补缺 experts 种子�
 
 func main() {
 	log := logx.NewSlogLogger("bianque")
+
+	// markettool 子命令（批次一百四十二，G8 包化）：内容资产工具随扁鹊二进制分发——
+	// 215/容器部署机无 Go 工具链，`bianque markettool install --upload …` 免 go run
+	// 免拷文件。严格 argv[1] 子命令位，不与 -flags 语义混淆。
+	if len(os.Args) > 1 && os.Args[1] == "markettool" {
+		os.Exit(markettool.Main(os.Args[2:]))
+	}
 
 	// -version：打印构建注入版本后退出（ldflags -X main.version；部署溯源用——
 	// 此前版本号只存在于 ldflags 与 .bak 文件名考古，运行实例无从查证）。

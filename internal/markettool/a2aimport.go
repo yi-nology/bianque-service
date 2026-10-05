@@ -1,4 +1,4 @@
-package main
+package markettool
 
 // a2a-import 子命令（专家调度设计 2026-09-24 阶段三·A2A 出向适配器）：
 // 拉取远端 A2A agent card（.well-known/agent-card.json，v0.2 回落 agent.json），

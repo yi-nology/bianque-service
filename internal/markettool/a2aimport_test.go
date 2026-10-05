@@ -1,5 +1,5 @@
 // a2a-import 单测：假 card 端点 → 导入产物（pack.yaml/agent.yaml/prompt.md）契约。
-package main
+package markettool
 
 import (
 	"encoding/json"

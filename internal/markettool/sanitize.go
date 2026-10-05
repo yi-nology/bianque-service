@@ -2,7 +2,7 @@
 // a2aimport.sanitizeSlug）的单源骨架：逐 rune 白名单清洗。keep(r)=true 原样保留；
 // repl(r) 返回替换字节（返回 0 = 直接丢弃）；结果按 trimCut 裁边；空串回退 fallback。
 // 各调用方的保留集/替换符/裁剪/兜底差异全部参数化，行为与原实现逐字节一致。
-package main
+package markettool
 
 import "strings"
 

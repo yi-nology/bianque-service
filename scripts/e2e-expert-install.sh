@@ -122,6 +122,21 @@ else
   fail "控制台同端点 zip 直传失败"
 fi
 
+# 5d. 主二进制子命令（批次一百四十二 G8）：markettool 随扁鹊二进制分发——沙盘
+#     server 本体跑 `bianque markettool search`，部署机零工具链口径。
+if "$ROOT/$E2E_BIN" markettool search --url "$HUB_DIR" k8s 2>/dev/null | grep -q "k8s-ops"; then
+  pass "主二进制子命令：bianque markettool search"
+else
+  fail "主二进制子命令分发失败"
+fi
+
+# 5e. update 行动面（批次一百四十二 G5）：dry-run 出计划且不落安装。
+if "$ROOT/$E2E_BIN" markettool update --url "$HUB_DIR" --api "$BASE" --dry-run 2>/dev/null | grep -qE "dry-run|没有可升级"; then
+  pass "update dry-run 计划面"
+else
+  fail "update dry-run 失败"
+fi
+
 # 6. 卸载回净 + 整包放行
 curl -s -m 10 -X POST "$BASE/api/v1/plugins/$MINI/uninstall" -H 'Content-Type: application/json' -d "{\"name\":\"$MINI\"}" >/dev/null
 sleep 1

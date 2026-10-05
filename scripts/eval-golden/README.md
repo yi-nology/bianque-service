@@ -1,9 +1,9 @@
 # 金标准评测（诊断质量基线）
 
 > 治理规矩「让『诊断得对』第一次变得可验证」的落点：e2e 310+ 条全是工程断言，
-> 没有一条验证诊断质量——本目录用 20 条金标准工单 + 真实 LLM 跑分补上这一块。
+> 没有一条验证诊断质量——本目录用 23 条金标准工单 + 真实 LLM 跑分补上这一块。
 
-- `cases.tsv`：20 条工单（id/entry/host/input/期望域提示）。覆盖 os-basics 六域、
+- `cases.tsv`：23 条工单（批次一百三十二追加 3 条 consensus 合议用例后实数）（id/entry/host/input/期望域提示）。覆盖 os-basics 六域、
   巡检链、安全面、8 个 oo-devops 归化员工域、概念类降级路径。
 - `cmd/evalgolden`（Go）：起隔离实例（BQ_EVAL_PORT=8946、data-eval/ 独立库），逐条建会话等终态，
   抓最终报告落 `out/<ts>/<id>.md` + `summary.csv`。**真实 LLM，消耗额度**。

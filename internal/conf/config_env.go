@@ -66,6 +66,12 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_AUTH_REGISTER_DISABLED"); v == "1" || strings.EqualFold(v, "true") {
 		c.Auth.RegisterDisabled = true
 	}
+	// 记忆先读路由提示面总闸 env 侧闸（批次一百六十一追加；yaml intent.memory_hint.enabled
+	// 的环境变量形态——容器部署免挂载配置即可开闸/沙盘 e2e 免另造配置文件）：仅支持
+	// 显式开，不支持 env 关（yaml 显式 true+env 关的场景用配置文件表达）。
+	if v := os.Getenv("BQ_INTENT_MEMORY_HINT"); v == "1" || strings.EqualFold(v, "true") {
+		c.Intent.MemoryHint.Enabled = true
+	}
 	// /metrics 抓取令牌（批次一百六十二）：设置后匿名抓取 401。
 	if v := os.Getenv("BQ_METRICS_TOKEN"); v != "" {
 		c.Security.MetricsToken = v

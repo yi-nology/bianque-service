@@ -908,6 +908,36 @@ A103_SID=$(echo "$A103_RES" | jget "data.session_id")
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_session WHERE session_id='$A103_SID' AND pending_clarify='' AND (pending_question='' OR pending_question IS NULL);")" = "1" ] \
   && pass "A103 零澄清挂起/待确认卡" || fail "A103 残留澄清挂起"
 
+# ── A104 记忆先读端到端（批次一百六十一）：独立实例 8967 BQ_INTENT_MEMORY_HINT=1——
+# 配置线（env 闸→conf→Deps→行为）此前只有单测/集成测试，本段补端到端：启动 WARN
+# 显性化（AGENTS.md 配置纪律）+主机经验播种+机器概念问句七层全落 self 后经验接管。
+say "A104 记忆先读 e2e：env 闸开+启动 WARN+同主机经验接管（独立实例 8967）"
+start_bianque_at 8967 local "BQ_INTENT_MEMORY_HINT=1"
+grep -q 'intent.memory_hint.enabled 已开启' /tmp/bianque-e2e-8967.log \
+  && pass "A104 启动 WARN 显性化" || fail "A104 缺启动 WARN"
+A104_P1=$(create_session "内存泄漏" "incident" "e2e-mem-host")
+[ "$(wait_session "$A104_P1" 60)" = "succeeded" ] && pass "A104 经验播种 1 succeeded" || fail "A104 播种 1 终态"
+A104_P2=$(create_session "内存泄漏又出现了" "incident" "e2e-mem-host")
+[ "$(wait_session "$A104_P2" 60)" = "succeeded" ] && pass "A104 经验播种 2 succeeded" || fail "A104 播种 2 终态"
+A104_SRC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOK" "$BASE/api/v1/webhook-sources" \
+  -d '{"name":"e2e-mem-src","entry":"incident","template":"{{event_type}}","host":"e2e-mem-host"}')
+A104_SECRET=$(echo "$A104_SRC" | jget "data.secret")
+[ -n "$A104_SECRET" ] && pass "A104 事件源创建" || fail "A104 事件源创建失败: $A104_SRC"
+# 概念问句必须顶格（conceptQPrefixRe 锚定输入头部，golden「什么是Kubernetes」同形态）——
+# 模板带前缀会让守卫 miss 落 mock LLM 面，经验接管无从发生。
+A104_RES=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $A104_SECRET" "$BASE/api/v1/hooks/e2e-mem-src" \
+  -d '{"event_type":"什么是TCP协议"}')
+A104_SID=$(echo "$A104_RES" | jget "data.session_id")
+[ -n "$A104_SID" ] && pass "A104 概念事件建会话" || fail "A104 建会话失败: $A104_RES"
+[ "$(wait_session "$A104_SID" 60)" = "succeeded" ] && pass "A104 经验接管轮 succeeded" || fail "A104 会话终态"
+[ "$(events "$A104_SID" "type='intent_routed' AND payload LIKE '%memory_hint%'")" -ge 1 ] \
+  && pass "A104 intent 事件带 autonomy/source=memory_hint" || fail "A104 缺经验接管标记"
+[ "$(events "$A104_SID" "type='intent_routed' AND payload LIKE '%specialists/memory-analysis%'")" -ge 1 ] \
+  && pass "A104 落点=历史专家 memory-analysis" || fail "A104 未落历史专家"
+curl -s -m 5 "$BASE/metrics" | grep -q 'bianque_intent_memory_hint_total{result="hit"}' \
+  && pass "A104 指标面 hit 计数在场" || fail "A104 缺 memory_hint 指标"
+finish_bianque_at
+
 # A57-A58 健康检查入口（A6）：clean 档静默 / findings 档涉事域解释
 say "重启服务（BQ_SYSPROBE_MOCK=clean）"
 start_bianque "BQ_SYSPROBE_MOCK=clean" "analyzer"

@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
@@ -63,6 +64,7 @@ func cmdInstall(args []string) error {
 	user := fs.String("user", "", "API 模式登录用户名（admin）")
 	pass := fs.String("pass", "", "API 模式登录口令")
 	dest := fs.String("dest", "", "落盘模式：experts 目录路径")
+	upload := fs.Bool("upload", false, "API 模式下 zip 打包按值直传（multipart）——远端/容器部署免同机拷文件；--dest 不适用")
 	var experts expertFlags
 	fs.Var(&experts, "expert", "专家目录名（可重复/逗号分隔；须与 --pack 同用）——按闭包合成迷你包逐个独立安装")
 	expertAll := fs.Bool("expert-all", false, "包内全部专家各自安装为独立插件（与 --expert 互斥）")
@@ -73,6 +75,9 @@ func cmdInstall(args []string) error {
 	}
 	if (*api == "") == (*dest == "") {
 		return fmt.Errorf("--api 与 --dest 二选一")
+	}
+	if *upload && *dest != "" {
+		return fmt.Errorf("--upload 仅 --api 模式适用（落盘模式本机拷贝即可）")
 	}
 	if *expertAll && len(experts) > 0 {
 		return fmt.Errorf("--expert-all 与 --expert 互斥（全量与挑选二选一）")
@@ -166,7 +171,7 @@ func cmdInstall(args []string) error {
 			}
 			fmt.Printf("专家迷你包就绪：%s（自 %s 闭包派生）\n", dname, name)
 			if *api != "" {
-				if err := apiInstall(*api, *token, *user, *pass, dir, dname); err != nil {
+				if err := apiInstall(*api, *token, *user, *pass, dir, dname, *upload); err != nil {
 					dcleanup()
 					return fmt.Errorf("专家 %s 安装失败: %w", e, err)
 				}
@@ -181,7 +186,7 @@ func cmdInstall(args []string) error {
 		return nil
 	}
 	if *api != "" {
-		return apiInstall(*api, *token, *user, *pass, packDir, name)
+		return apiInstall(*api, *token, *user, *pass, packDir, name, *upload)
 	}
 	return destInstall(*dest, packDir, name, *srcURL)
 }
@@ -275,7 +280,9 @@ func readPackMeta(packDir string) (string, string, int, error) {
 // apiInstall 经插件市场 API 安装：**探测式决策**（读插件登记面按在位状态直接选
 // install/upgrade，不靠错误文案匹配——文案会变，登记面是契约）。core 包升级=
 // 带 provenance 的社区接管（服务端闸门）。reload 在服务端同步做，超时放宽。
-func apiInstall(base, token, user, pass, packDir, name string) error {
+// upload=true 走 multipart 按值通道（zipDir 打包直传，服务端同一原子管线）；
+// 缺省路径通道（POST 本地路径，须与服务器同机）。
+func apiInstall(base, token, user, pass, packDir, name string, upload bool) error {
 	base = strings.TrimRight(base, "/")
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
@@ -303,17 +310,27 @@ func apiInstall(base, token, user, pass, packDir, name string) error {
 		}
 	}
 
-	abs, err := filepath.Abs(packDir)
-	if err != nil {
-		return err
-	}
-	payload, _ := json.Marshal(map[string]string{"path": abs, "operator": "bq-markettool"})
 	url := base + "/api/v1/plugins/install"
 	if op == "upgrade" {
 		url = fmt.Sprintf("%s/api/v1/plugins/%s/upgrade", base, name)
 	}
-	req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
+	var req *http.Request
+	if upload {
+		body, ct, err := buildUploadBody(packDir, name)
+		if err != nil {
+			return err
+		}
+		req, _ = http.NewRequest(http.MethodPost, url, body)
+		req.Header.Set("Content-Type", ct)
+	} else {
+		abs, err := filepath.Abs(packDir)
+		if err != nil {
+			return err
+		}
+		payload, _ := json.Marshal(map[string]string{"path": abs, "operator": "bq-markettool"})
+		req, _ = http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -329,6 +346,45 @@ func apiInstall(base, token, user, pass, packDir, name string) error {
 	fmt.Printf("完成：%s\n", compactJSON(raw))
 	fmt.Println("插件页可见（市场来源）；后续更新重复执行本命令即可。")
 	return nil
+}
+
+// buildUploadBody 包目录现场打 zip（zipDir 单层包目录形态，root 名=插件名；目录
+// 名无意义——服务端 stagePack 按包内 pack.yaml 寻址定名）并组装 multipart 体。
+// 内存 buffer：领域包 zip 远小于服务端 50MB 上限，超限在此先拒。
+func buildUploadBody(packDir, name string) (*bytes.Buffer, string, error) {
+	tmp, err := os.CreateTemp("", "bq-upload-*.zip")
+	if err != nil {
+		return nil, "", err
+	}
+	tmpName := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(tmpName)
+	if err := zipDir(packDir, tmpName, name); err != nil {
+		return nil, "", fmt.Errorf("打包 zip: %w", err)
+	}
+	raw, err := os.ReadFile(tmpName)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(raw) > 50<<20 {
+		return nil, "", fmt.Errorf("包 zip %dMB 超服务端 50MB 上限", len(raw)>>20)
+	}
+	body := &bytes.Buffer{}
+	mw := multipart.NewWriter(body)
+	fw, err := mw.CreateFormFile("file", name+".zip")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := fw.Write(raw); err != nil {
+		return nil, "", err
+	}
+	if err := mw.WriteField("operator", "bq-markettool"); err != nil {
+		return nil, "", err
+	}
+	if err := mw.Close(); err != nil {
+		return nil, "", err
+	}
+	return body, mw.FormDataContentType(), nil
 }
 
 // apiProbePack 查插件登记面：返回 (source, 是否在位)。匿名可达（auth-off 部署）

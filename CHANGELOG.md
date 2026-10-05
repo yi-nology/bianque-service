@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十 · hub 分发面行业对标二（G1 按值传输+G4b 发布侧扫描）
+
+### Added
+- **按值上传通道（G1，P0 清账）**：插件 `install`/`upgrade` 端点收 multipart zip
+  直传（handler 按 Content-Type 分流，复用 UploadFile 前车之鉴的手工解析口径）；
+  service 侧 `InstallUpload`/`UpgradeUpload`（**独立文件 plugin_upload.go**——
+  plugin_svc 有并行批次悬置 diff，git add 文件级避让）落 `_staging` 临时 zip 后
+  复用同一原子管线（50MB 上限，size 预检+落盘核数双闸防伪造长度）。远端/容器部署
+  装包不再要求与服务器同机拷文件。
+- **markettool `install --upload`**：包目录现场 zipDir 打包（单层包目录形态，root=
+  插件名；目录名无关——服务端按包内 pack.yaml 定名）multipart POST；`--expert`
+  迷你包同链路可用；`--dest` 模式拒绝该旗标。
+- **控制台 zip 直传**：插件页安装弹窗双通道（上传 zip / 服务端路径二选一，安装与
+  「…」升级共用）；api 层复用批次八十三 postForm 助手。
+- **发布侧内容扫描（G4b，hub 仓）**：validator 新增 scanDangerous——pipe-to-shell
+  （curl|sh）、`rm -rf /`、中英注入短语、凭证文件直读五类启发式；**分档实弹校准**：
+  正文 .md 命中=WARN（oo-devops 现存 4 处合法安装指引零误伤），`changes/` 变更块
+  （受审执行通道实际执行面）任何命中升 ERROR。实弹 error 28 不变、warning 22→26。
+
+### Verification
+- service 上传三测（直传安装/升级+超限空体伪造长度拒绝）；markettool 套件绿（新增
+  --upload 拒 --dest/multipart 体形态/桩服务全链三测）；hub validator 套件绿（
+  scanDangerous 分档回归）；web tsc 绿+console-build 与 go build 成对；
+  e2e-expert-install.sh 沙盘补 5b（--upload 直传自动转升级）/5c（控制台同端点
+  curl -F 同形态）两断言——**隔离 worktree 实弹**（共享树被一百三十八在途暂态红
+  占用：scheduler 引用未落 repo.SetSessionFinalReport，按家法 worktree 验证）。
+
 ## [Phase④] - 2026-10-05 · 批次一百三十九 · hub 索引面与版本落账（分发面行业对标 P1）
 
 ### Added

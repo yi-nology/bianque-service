@@ -4,7 +4,7 @@ import type {
   PluginAdminView,
   PluginOpResult,
 } from '../types/api';
-import { BASE, get, post } from './client';
+import { BASE, get, post, postForm } from './client';
 
 export function listPlugins(): Promise<ListPluginsResult> {
   return get(`${BASE}/plugins`);
@@ -31,4 +31,19 @@ export function uninstallPlugin(name: string): Promise<PluginOpResult> {
 
 export function setPluginEnabled(name: string, enabled: boolean): Promise<PluginOpResult> {
   return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled });
+}
+
+// ── 按值上传通道（批次一百四十 G1）──
+// multipart zip 直传：远端/容器部署无同机文件系统时免拷文件；同端点按 Content-Type
+// 分流，服务端落 _staging 临时 zip 后复用同一原子安装/升级管线（50MB 上限）。
+export function installPluginUpload(file: File): Promise<PluginOpResult> {
+  const form = new FormData();
+  form.append('file', file);
+  return postForm(`${BASE}/plugins/install`, form);
+}
+
+export function upgradePluginUpload(name: string, file: File): Promise<PluginOpResult> {
+  const form = new FormData();
+  form.append('file', file);
+  return postForm(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, form);
 }

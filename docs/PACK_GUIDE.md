@@ -290,6 +290,12 @@ tools:
   `resolved_commit`/`pack_version` 并入 provenance.json（保留既有字段；空值删键
   防残账；verifyLockAt 之后=锁校验针对 hub 原件），派生迷你包承接同字段——装完
   可回答「装的是哪个 commit」。安装正确性不依赖索引（install 仍现扫目录）。
+- **按值上传通道（2026-10-05，批次一百四十）**：`install --upload`（仅 `--api` 模式）
+  把包目录现场打 zip（zipDir 单层包目录形态）multipart 直传 `/api/v1/plugins/install`
+  （升级走 `/:name/upgrade`，探测登记面选路不变）——服务端落 `_staging` 临时 zip 后
+  **复用同一原子管线**（结构校验+reload+失败回滚+登记+core 接管闸门；50MB 上限，
+  Content-Length 伪造由落盘核数兜底）。远端/容器部署免同机拷文件；控制台插件页
+  安装弹窗同步支持 zip 直传（postForm 同端点，与路径通道二选一）。
 - **单源纪律（seed-sync）**：上游仓（bianque-hub）是包内容唯一编辑点，本仓
   `internal/agents/seed/` 只是随二进制分发的新机引导快照——`bq-markettool
   seed-sync -hub <hub仓> --packs os-basics [--apply]` 单向同步（整目录替换防缝合、

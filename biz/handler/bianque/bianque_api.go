@@ -2269,10 +2269,33 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
-// InstallPlugin 安装 bundle（目录或 zip）。
+// InstallPlugin 安装 bundle（目录或 zip 路径；multipart 直传 zip——批次一百四十
+// G1 按值通道：远端/容器部署无同机文件系统时免拷文件，复用同一原子安装管线）。
 // @router /api/v1/plugins/install [POST]
 func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 	if !requireAdmin(ctx, c) {
+		return
+	}
+	// multipart 分支须在 bindReq 之前判（hz form 绑定对 multipart 文件字段不生效，
+	// 同 UploadFile 前车之鉴）。
+	if strings.HasPrefix(string(c.ContentType()), "multipart/form-data") {
+		fh, err := c.FormFile("file")
+		if err != nil {
+			mw.ErrorResp(c, 400, "multipart file 字段缺失: "+err.Error())
+			return
+		}
+		f, err := fh.Open()
+		if err != nil {
+			mw.ErrorResp(c, 400, "上传文件读取失败: "+err.Error())
+			return
+		}
+		defer f.Close()
+		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, operatorOf(c))
+		if err != nil {
+			mw.ErrorResp(c, 400, "安装失败: "+err.Error())
+			return
+		}
+		mw.SuccessResp(c, pluginOpView(v))
 		return
 	}
 	var req plugin.InstallPluginReq
@@ -2287,10 +2310,42 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, pluginOpView(v))
 }
 
-// UpgradePlugin 升级 market 包。
+// UpgradePlugin 升级 market 包（路径或 multipart zip 直传，同 install 双通道）。
 // @router /api/v1/plugins/:name/upgrade [POST]
 func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 	if !requireAdmin(ctx, c) {
+		return
+	}
+	if strings.HasPrefix(string(c.ContentType()), "multipart/form-data") {
+		name := strings.TrimSpace(c.Param("name"))
+		if name == "" {
+			name = strings.TrimSpace(c.PostForm("name"))
+		}
+		if name == "" {
+			mw.ErrorResp(c, 400, "缺少包名（路径 :name 或表单 name）")
+			return
+		}
+		fh, err := c.FormFile("file")
+		if err != nil {
+			mw.ErrorResp(c, 400, "multipart file 字段缺失: "+err.Error())
+			return
+		}
+		f, err := fh.Open()
+		if err != nil {
+			mw.ErrorResp(c, 400, "上传文件读取失败: "+err.Error())
+			return
+		}
+		defer f.Close()
+		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, operatorOf(c))
+		if err != nil {
+			if errors.Is(err, service.ErrCorePlugin) {
+				mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
+				return
+			}
+			mw.ErrorResp(c, 400, "升级失败: "+err.Error())
+			return
+		}
+		mw.SuccessResp(c, pluginOpView(v))
 		return
 	}
 	var req plugin.UpgradePluginReq

@@ -105,6 +105,23 @@ else
   fail "pack-expert 打包失败"
 fi
 
+# 5b. 按值上传通道（批次一百四十 G1）：--upload 现场 zip multipart 直传——远端/
+#     容器部署免同机拷文件；迷你包在位→探测登记面自动转升级，同走原子管线。
+if out=$($MT install --url "$HUB_DIR" --pack k8s-ops --expert k8s-workload-analyst --upload --api "$BASE" 2>&1); then
+  echo "$out" | grep -q "升级" && pass "upload 通道：multipart 直传自动转升级" || pass "upload 通道：multipart 直传成功"
+else
+  echo "$out" | head -3
+  fail "upload 通道直传失败"
+fi
+
+# 5c. 控制台同端点直传（curl -F 与控制台 postForm 同形态）：mini zip 升级走
+#     /plugins/:name/upgrade multipart 分支。
+if curl -s -m 60 -X POST "$BASE/api/v1/plugins/$MINI/upgrade" -F "file=@$ZOUT" | grep -q '"code":0'; then
+  pass "控制台同端点 zip 直传升级（multipart）"
+else
+  fail "控制台同端点 zip 直传失败"
+fi
+
 # 6. 卸载回净 + 整包放行
 curl -s -m 10 -X POST "$BASE/api/v1/plugins/$MINI/uninstall" -H 'Content-Type: application/json' -d "{\"name\":\"$MINI\"}" >/dev/null
 sleep 1

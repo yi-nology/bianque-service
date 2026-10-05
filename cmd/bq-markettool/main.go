@@ -56,7 +56,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `bq-markettool — 扁鹊内容资产工具集（hub 桥：导入/同步/检索）
 
 用法:
-  bq-markettool install     -url GIT或本地路径 [-pack NAME] [-ref TAG] [--expert DIR|--expert-all] (--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR)
+  bq-markettool install     -url GIT或本地路径 [-pack NAME] [-ref TAG] [--expert DIR|--expert-all] [--upload] (--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR)
   bq-markettool experts     -url GIT或本地路径 [-pack NAME] [-ref TAG]   （列包内专家+闭包摘要，装机前发现面）
   bq-markettool search      -url GIT或本地路径 [-ref TAG] [关键词...]     （检索 hub 包：有索引用索引，缺则现场扫描）
   bq-markettool info        -url GIT或本地路径 -pack NAME [-ref TAG]      （单包详情：构成/专家闭包/凭证前提）

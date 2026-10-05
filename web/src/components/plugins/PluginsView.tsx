@@ -1,13 +1,13 @@
 // 插件市场（批次九十二 UI 收敛）：大标题+搜索+已安装单列表卡片网格。管理动作（启停/
 // 升级/卸载/安装 bundle）收敛进卡片与「…」菜单；点图标/卡片标题开详情抽屉（装配图）。
 // 市场镜像收割线随 bianque-hub 上游化退役——hub 是包内容唯一来源，镜像浏览恒空已摘。
-import { App as AntApp, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Space, Spin, Switch, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Space, Spin, Switch, Tabs, Tag, Typography, Upload } from 'antd';
 import { EllipsisOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';
-import type { PluginAdminView, PluginView } from '../../types/api';
+import type { PluginAdminView, PluginOpResult, PluginView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
 import { Tile } from '../shared/Tile';
@@ -31,6 +31,7 @@ export function PluginsView() {
   );
   const [installOpen, setInstallOpen] = useState(false);
   const [installPath, setInstallPath] = useState('');
+  const [installFile, setInstallFile] = useState<File | null>(null);
   const [upgradeName, setUpgradeName] = useState<string | null>(null);
 
   const refetchAll = () => {
@@ -38,17 +39,33 @@ export function PluginsView() {
     fetchList();
   };
 
+  const closeInstall = () => {
+    setInstallOpen(false);
+    setInstallPath('');
+    setInstallFile(null);
+    setUpgradeName(null);
+  };
+
+  const afterInstall = (r: PluginOpResult, verb: string) => {
+    message.success(`${verb}成功：${r.name}（已热生效）`);
+    closeInstall();
+    refetchAll();
+  };
+
   const doInstall = (path: string, name: string | null) => {
     const op = name === null ? () => pluginsApi.installPlugin(path) : () => pluginsApi.upgradePlugin(name, path);
     return op()
-      .then((r) => {
-        message.success(`${name === null ? '安装' : '升级'}成功：${r.name}（已热生效）`);
-        setInstallOpen(false);
-        setInstallPath('');
-        setUpgradeName(null);
-        refetchAll();
-      })
-      .catch((e) => message.error(errMsg(e, `${name === null ? '安装' : '升级'}失败`)));
+      .then((r) => afterInstall(r, name === null ? '安装' : '升级'))
+      .catch((e) => message.error(errMsg(e, name === null ? '安装失败' : '升级失败')));
+  };
+
+  // zip 直传（批次一百四十 G1 按值通道）：远端/容器部署免同机拷文件。
+  const doInstallUpload = (file: File, name: string | null) => {
+    const op =
+      name === null ? () => pluginsApi.installPluginUpload(file) : () => pluginsApi.upgradePluginUpload(name, file);
+    return op()
+      .then((r) => afterInstall(r, name === null ? '安装' : '升级'))
+      .catch((e) => message.error(errMsg(e, name === null ? '安装失败' : '升级失败')));
   };
 
   const doReload = () => {
@@ -114,7 +131,7 @@ export function PluginsView() {
         </div>
         <Space size={8}>
           <Button icon={<ReloadOutlined />} onClick={doReload} title="重载全部领域包" />
-          <Button icon={<UploadOutlined />} onClick={() => { setInstallPath(''); setUpgradeName(null); setInstallOpen(true); }}>
+          <Button icon={<UploadOutlined />} onClick={() => { setInstallPath(''); setInstallFile(null); setUpgradeName(null); setInstallOpen(true); }}>
             安装 bundle
           </Button>
         </Space>
@@ -205,6 +222,7 @@ export function PluginsView() {
                               onClick: ({ key }) => {
                                 if (key === 'upgrade') {
                                   setInstallPath('');
+                                  setInstallFile(null);
                                   setUpgradeName(p.name);
                                   setInstallOpen(true);
                                 } else {
@@ -256,11 +274,15 @@ export function PluginsView() {
       <Modal
         title={upgradeName === null ? '安装插件 bundle' : `升级插件：${upgradeName}`}
         open={installOpen}
-        onCancel={() => { setInstallOpen(false); setUpgradeName(null); }}
+        onCancel={closeInstall}
         onOk={() => {
+          if (installFile) {
+            void doInstallUpload(installFile, upgradeName);
+            return;
+          }
           const p = installPath.trim();
           if (!p) {
-            message.warning('请填写 bundle 路径');
+            message.warning('请上传 zip 或填写 bundle 路径');
             return;
           }
           void doInstall(p, upgradeName);
@@ -271,11 +293,21 @@ export function PluginsView() {
       >
         <Space direction="vertical" size={8} style={{ width: '100%' }}>
           <Typography.Text type="secondary">
-            填写服务端可见的 bundle 路径（目录或 zip；zip 顶层为包内容或单层包目录）。
-            安装会先物化到 experts/_staging 预检，再原子激活并热重载——校验失败自动回滚，旧视图持续服务。
+            二选一：<b>上传 zip</b>（按值直传，远端/容器部署免拷文件，50MB 上限）或填写
+            <b>服务端可见路径</b>（须与扁鹊实例同机）。两种通道同走原子安装：物化到
+            experts/_staging 预检 → 激活+热重载，校验失败自动回滚，旧视图持续服务。
           </Typography.Text>
+          <Upload
+            accept=".zip"
+            maxCount={1}
+            beforeUpload={() => false}
+            onRemove={() => setInstallFile(null)}
+            onChange={(info) => setInstallFile(info.fileList.length > 0 ? (info.fileList[0].originFileObj ?? null) : null)}
+          >
+            <Button icon={<UploadOutlined />}>选择 zip 包</Button>
+          </Upload>
           <Input
-            placeholder="如 /opt/bundles/demo-pack 或 /opt/bundles/demo-pack.zip"
+            placeholder="或填服务端路径：/opt/bundles/demo-pack(.zip)"
             value={installPath}
             onChange={(e) => setInstallPath(e.target.value)}
           />

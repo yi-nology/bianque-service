@@ -17,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -52,8 +53,10 @@ func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug str
 	return repo.SetSessionTeamID(ctx, s.db, sessionID, teamSlug)
 }
 
-// ReportByCase 案例最终报告（Markdown）。
-func (s *SessionSvc) ReportByCase(ctx context.Context, caseID string) (string, error) {
+// ReportByCase 案例最终报告（Markdown；view=summary 时服务端重渲染受众摘要档，批次一百四十三）。
+// 摘要档只在协议投影（FinalReportJSON，批次一百三十七）在位时生效——文案轮/存量行无投影，
+// 诚实回退完整档（宁可给全文，不造一份缺证据细节的假摘要）；投影损坏同回退不炸面。
+func (s *SessionSvc) ReportByCase(ctx context.Context, caseID, view string) (string, error) {
 	var sess model.Session
 	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -64,6 +67,11 @@ func (s *SessionSvc) ReportByCase(ctx context.Context, caseID string) (string, e
 	}
 	if sess.FinalReport == "" {
 		return "", ekiterrors.NewConflictError(fmt.Sprintf("报告尚未生成（status=%s）", sess.Status))
+	}
+	if view == string(protocol.ViewSummary) && strings.TrimSpace(sess.FinalReportJSON) != "" {
+		if r, perr := protocol.ParseReport(sess.FinalReportJSON); perr == nil {
+			return protocol.RenderView(r, protocol.ViewSummary), nil
+		}
 	}
 	return sess.FinalReport, nil
 }

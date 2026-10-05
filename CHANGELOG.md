@@ -3,6 +3,21 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百四十三 · 一百三十八 P2-2 挂账清偿·终报受众分档 API 侧
+
+### Added
+- **`?view=summary` 终报受众分档上线**（两个消费端点）：
+  - `GET /api/v1/cases/:case_id/report?view=summary`：`ReportByCase` 加 view 参数——
+    协议投影（final_report_json）在位时服务端 `RenderView` 重渲染摘要档；文案轮/
+    存量行无投影、投影损坏一律诚实回退完整档（不造假摘要不炸面）。
+  - `GET /api/v1/sessions/:id?view=summary`：详情同参数（views.go `applyReportView`
+    助手），同字段同形态存量前端零感知。
+- **零 IDL 改动**：handler 层 `c.Query` 直读 + service 重渲染，不碰 thrift/regen
+  （此前挂账措辞「需 hz IDL 扩字段」经查不成立——query 参数不过 IDL 绑定）。
+- service/handler 两层单测（摘要档内容契约/无投影回退/损坏投影回退/未知 view 完整档）；
+  mock 实例三路实弹验证（完整档/报告摘要档/详情摘要档）。
+- 挂账余一项=控制台摘要开关（UI 入口随报告卡组件另批，避让打字机/流式状态机）。
+
 ## [Phase④] - 2026-10-05 · 批次一百四十二 · hub 分发面行业对标三（G8 收尾+G5 行动面）
 
 ### Added

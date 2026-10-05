@@ -2,6 +2,7 @@
 package bianque
 
 import (
+	"strings"
 	"time"
 
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
@@ -15,9 +16,22 @@ import (
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
+
+// applyReportView 终报受众分档（批次一百四十三）：view=summary 且会话带协议投影
+// （FinalReportJSON）时服务端重渲染摘要档——同字段同形态，存量前端零感知。文案轮/
+// 存量行无投影、投影损坏一律保持完整档（诚实降级，不造假摘要不炸详情面）。
+func applyReportView(view *session.SessionView, s *model.Session, viewParam string) {
+	if viewParam != string(protocol.ViewSummary) || strings.TrimSpace(s.FinalReportJSON) == "" {
+		return
+	}
+	if r, err := protocol.ParseReport(s.FinalReportJSON); err == nil {
+		view.FinalReport = protocol.RenderView(r, protocol.ViewSummary)
+	}
+}
 
 func toSessionView(s *model.Session) *session.SessionView {
 	return &session.SessionView{

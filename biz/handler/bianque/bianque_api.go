@@ -131,6 +131,9 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	view := toSessionView(sess)
+	// 终报受众分档（批次一百四十三）：view=summary 且带协议投影时服务端重渲染摘要档，
+	// 存量前端零感知（同字段同形态，内容按请求切换）。
+	applyReportView(view, sess, string(c.Query("view")))
 	if tgt, gerr := deps.Sessions.GetGoal(ctx, req.SessionID); gerr == nil && tgt != nil {
 		// 目标驻留状态随详情下发（P3-1；paused 也算有目标——前端显示「已暂停」）。
 		view.GoalStatus = tgt.Status
@@ -395,7 +398,7 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该案例报告"))
 		return
 	}
-	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID)
+	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID, string(c.Query("view")))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

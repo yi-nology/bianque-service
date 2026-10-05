@@ -86,6 +86,8 @@ func cmdInstall(args []string) error {
 		return err
 	}
 	defer cleanup()
+	// 版本落账事实源：HEAD commit（浅克隆/本地 git 仓均可；非 git 目录=空，落账跳过）。
+	bundleCommit := gitHead(bundle)
 
 	packDir, err := findPackDir(bundle, *pack)
 	if err != nil {
@@ -100,7 +102,13 @@ func cmdInstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	_ = packVer // 派生迷你包承源包版本（deriveExpertPack 自读）
+	// 版本落账（批次一百三十九，G3）：装前把 resolved ref/commit 与源包版本写进
+	// provenance.json——装完可回答「装的是哪个 commit」，outdated/血缘漂移提示消费
+	// 该账。须在 verifyLockAt 之后（锁校验针对 hub 原件，落账是其上的客户端增强）；
+	// 派生迷你包经 deriveExpertPack 承接同字段。
+	if err := enrichProvenance(packDir, *srcURL, *ref, bundleCommit, name, packVer); err != nil {
+		return err
+	}
 	if ver != packAPIVersion {
 		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
 	}
@@ -487,6 +495,38 @@ func destInstall(dest, packDir, name, srcURL string) error {
 	}
 	fmt.Printf("已落盘：%s\n重启服务或控制台「重载」生效；落盘模式不登记 bq_plugin（插件页不可见），长期使用建议 --api 模式。\n", target)
 	return nil
+}
+
+// enrichProvenance 版本落账：把 base_url/pack/pack_version/resolved_ref/commit 并入
+// provenance.json（保留既有字段如 source/derived_from——map 合并不清账）。ref 仅在
+// 显式 --ref 时落（缺省分支由 commit 说话）；非 git 来源 commit 为空自然跳过。
+func enrichProvenance(packDir, srcURL, ref, commit, packName, packVersion string) error {
+	prov := map[string]string{}
+	if raw, err := os.ReadFile(filepath.Join(packDir, "provenance.json")); err == nil {
+		_ = json.Unmarshal(raw, &prov) // 坏 JSON 不阻塞安装：字段重建覆盖
+	}
+	prov["base_url"] = srcURL
+	prov["pack"] = packName
+	if packVersion != "" {
+		prov["pack_version"] = packVersion
+	}
+	// 空 ref/commit 删键不留残值：换分支/换来源重装时旧账会失实。
+	if ref != "" {
+		prov["resolved_ref"] = ref
+	} else {
+		delete(prov, "resolved_ref")
+	}
+	if commit != "" {
+		prov["resolved_commit"] = commit
+	} else {
+		delete(prov, "resolved_commit")
+	}
+	prov["generated_at"] = time.Now().Format("2006-01-02")
+	out, err := json.MarshalIndent(prov, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(packDir, "provenance.json"), append(out, '\n'), 0o644)
 }
 
 func copyTree(src, dst string) error {

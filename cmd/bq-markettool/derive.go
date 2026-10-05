@@ -227,10 +227,14 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 		return boom(err)
 	}
 
-	// ⑧ provenance.json：base_url 承源包，derived_from 记血缘
+	// ⑧ provenance.json：base_url 承源包，derived_from 记血缘；版本落账字段
+	// （resolved_ref/commit，批次一百三十九）自源包 provenance 承接——迷你包同样
+	// 可回答「装的是哪个 commit」。
 	baseURL := srcURL
 	var srcProv struct {
-		BaseURL string `json:"base_url"`
+		BaseURL        string `json:"base_url"`
+		ResolvedRef    string `json:"resolved_ref"`
+		ResolvedCommit string `json:"resolved_commit"`
 	}
 	if raw, err := os.ReadFile(filepath.Join(packDir, "provenance.json")); err == nil &&
 		json.Unmarshal(raw, &srcProv) == nil && srcProv.BaseURL != "" {
@@ -243,6 +247,12 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 		"derived_from": map[string]string{
 			"pack": packName, "version": packVersion, "expert": expert,
 		},
+	}
+	if srcProv.ResolvedRef != "" {
+		prov["resolved_ref"] = srcProv.ResolvedRef
+	}
+	if srcProv.ResolvedCommit != "" {
+		prov["resolved_commit"] = srcProv.ResolvedCommit
 	}
 	pout, err := json.MarshalIndent(prov, "", "  ")
 	if err != nil {

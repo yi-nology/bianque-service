@@ -3,6 +3,63 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-05 · 批次一百三十九 · hub 索引面与版本落账（分发面行业对标 P1）
+
+### Added
+- **hub 索引面（G2 发现面）**：`bq-markettool index-gen -hub <hub仓>` 生成 hub 仓根
+  `index.json` 机器可读索引（name/version/api_version/description/experts/构成计数，
+  对标 Claude Code marketplace.json）；`search`（关键词 AND 检索，缺索引自动降级
+  现场扫描=旧 hub 兼容）与 `info`（单包详情：构成/专家闭包摘要+可安装性/凭证前提）
+  两个消费子命令。安装正确性不依赖索引（install 仍现扫目录），索引漂移只损检索。
+- **outdated 对照面（G5 更新面）**：`bq-markettool outdated -url <hub>
+  (--api HOST | --dest EXPERTS_DIR)`——已装包 vs hub 远端版本对照；整包按名对，
+  专家级迷你包按血缘 `derived_from` 对源包版本；semver 点分可解析才报方向
+  （可升级/本地超前），日期串等不可比版本只报「不同请人工比对」；core 行标注
+  「升级=社区接管」。升级路径不变：重跑 install（探测登记面自动转 upgrade）。
+- **版本落账（G3）**：install 装前把 `resolved_ref`/`resolved_commit`/`pack_version`
+  并入 provenance.json（map 合并保留既有字段如 source/derived_from；空 ref/commit
+  删键防换源残账；在 verifyLockAt 之后——锁校验针对 hub 原件）；派生迷你包经
+  deriveExpertPack 承接同字段——装完可回答「装的是哪个 commit」，outdated/血缘
+  漂移提示消费该账。
+
+### Changed
+- hub 仓配套（yi-nology/bianque-hub）：`index.json` 落仓（9 包）；validator 新增
+  `checkIndex` 对账门禁（漏包/多录/版本漂移=ERROR，缺索引=WARN 渐进采用；外部
+  PR 手改索引 version 一行可过门，全量刷新维护者收口）；README 索引与检索段+
+  CONTRIBUTING 索引维护口径。
+- markettool usage 头部修正（收割管线退役后仍残留「OpenOcta 三注册表镜像」措辞）。
+
+### Verification
+- markettool 全套单测绿（新增 9 个索引面用例：index-gen 产物/索引优先+降级/检索
+  过滤/semver 不可比口径/outdated 双模式+血缘/落账合并与删键/迷你包承接）；
+  hub validator 套件绿（新增对账门禁回归：缺 WARN/一致静默/漂移 ERROR/多录漏包
+  双 ERROR）；实弹：真实 hub index-gen 9 包、search k8s 命中 3 包、outdated 空面
+  口径；validator 实弹 stash 对比（改动前后 28 error/22 warning 一致——oo-devops
+  存量脱敏红在途归一百三十七，非本批引入）。
+
+## [Phase④] - 2026-10-05 · 批次一百三十八 · 终报生成面对标补救（证据引用/JSON 真身/严重度/受众双档/版本尾迹）
+
+### Added
+- **证据可回溯（P1-1）**：`evidence[].id` 确定性挂号（`<agent>#E<n>`，ParseReport 三通道
+  统一挂号；聚合逐子报告补挂+末尾兜底）；`verdicts[].evidence_ids` 结构化引用（合议指令
+  增引用契约，宁缺勿造）；合并后 `CheckEvidenceRefs` 引用完整性 logf 留痕；完整档渲染
+  证据带编号、裁决带证据引用——「引用证据说理」从 prompt 软要求升级为结构化通道。
+- **severity/impact_scopes 结构化（P2-1）**：报告新增严重度枚举（info|low|medium|high|
+  critical，空=未评估）与受影响对象清单；聚合取最高（只升不降）+清单去重；dispute 钳制
+  与 confidence 同钳 ≤medium；validate warn 级白名单；渲染新增严重度/受影响对象行。
+- **RenderView 受众双档（P2-2 协议面）**：full=历史行为零漂移；summary 省证据明细/步骤/
+  风险回退，保留结论/严重度/裁决 stance（管理层/通知面）。API `view` 参数需 hz IDL 扩
+  字段，随控制台摘要入口另批接线（挂账）。
+- **终报覆写版本尾迹（P2-3）**：成功收尾覆写非空且不同的旧报告时发 `report_superseded`
+  事件（bq_event 持久化，头/新头部摘录防大字段）——控制台回放可拼终报历史版本链。
+
+### Changed
+- **终报机器可读真身（P1-2）**：`bq_session.final_report_json` 新列（AutoMigrate 自迁移），
+  成功收尾与 Markdown 同源双写（`SetSessionFinalReportWithJSON`）；文案路径
+  （失败/取消/超时/接管）写 Markdown 同时清 JSON——禁「Markdown=已取消、JSON=旧成功
+  报告」口径分叉。对标 HolmesGPT 全 JSON first-class：下游自动化/工单回写不再扒
+  Markdown 或拼环节散件。
+
 ## [Phase④] - 2026-10-05 · 批次一百三十七 · oo-devops 迁 hub 落地+收割管线退役
 
 ### Changed

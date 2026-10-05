@@ -279,6 +279,17 @@ tools:
   沙盘实弹：`scripts/e2e-expert-install.sh`（12 断言绿，隔离端口+数据目录）。
   hub 侧配套校验：专家技能引用跨包=CI 拦、契约缺席 WARN
   （bianque-hub validator 硬规则 11）。
+- **hub 索引面与版本落账（2026-10-05，批次一百三十九）**：hub 仓根 `index.json`
+  机器可读索引（对标 Claude Code marketplace.json）——`bq-markettool index-gen
+  -hub <hub仓>` 生成，`search`（关键词检索，缺索引降级现场扫描）/`info`（单包
+  详情+专家闭包）/`outdated`（已装 vs hub 版本对照；`--api` 读登记面、`--dest`
+  扫落盘；迷你包按血缘 derived_from 对源包版本；semver 可解析才报方向，日期串
+  等不可比版本不冒充判断）三个子命令消费。hub validator 对账门禁：漏包/多录/
+  版本漂移=ERROR（外部 PR 手改索引 version 一行可过，全量刷新维护者收口），
+  缺索引=WARN（检索侧自动降级）。**版本落账**：install 装前把 `resolved_ref`/
+  `resolved_commit`/`pack_version` 并入 provenance.json（保留既有字段；空值删键
+  防残账；verifyLockAt 之后=锁校验针对 hub 原件），派生迷你包承接同字段——装完
+  可回答「装的是哪个 commit」。安装正确性不依赖索引（install 仍现扫目录）。
 - **单源纪律（seed-sync）**：上游仓（bianque-hub）是包内容唯一编辑点，本仓
   `internal/agents/seed/` 只是随二进制分发的新机引导快照——`bq-markettool
   seed-sync -hub <hub仓> --packs os-basics [--apply]` 单向同步（整目录替换防缝合、

@@ -3061,6 +3061,243 @@ func (p *OverviewQualityView) String() string {
 
 }
 
+// OverviewFollowupView 跟进率（批次一百八十九 R5 第一步）：窗口内成功会话中终报携带
+// followups 的占比——「本轮结论未闭环」端到端信号，链级条件回边（R5 二步）拍板数据源。
+type OverviewFollowupView struct {
+	// 窗口内成功会话数
+	Total int64 `thrift:"total,1" form:"total" json:"total" query:"total"`
+	// 终报携带 followups 的会话数
+	WithFollowup int64 `thrift:"with_followup,2" form:"with_followup" json:"with_followup" query:"with_followup"`
+	// 0-100
+	Rate float64 `thrift:"rate,3" form:"rate" json:"rate" query:"rate"`
+}
+
+func NewOverviewFollowupView() *OverviewFollowupView {
+	return &OverviewFollowupView{}
+}
+
+func (p *OverviewFollowupView) InitDefault() {
+}
+
+func (p *OverviewFollowupView) GetTotal() (v int64) {
+	return p.Total
+}
+
+func (p *OverviewFollowupView) GetWithFollowup() (v int64) {
+	return p.WithFollowup
+}
+
+func (p *OverviewFollowupView) GetRate() (v float64) {
+	return p.Rate
+}
+
+var fieldIDToName_OverviewFollowupView = map[int16]string{
+	1: "total",
+	2: "with_followup",
+	3: "rate",
+}
+
+func (p *OverviewFollowupView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.DOUBLE {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_OverviewFollowupView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *OverviewFollowupView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Total = _field
+	return nil
+}
+func (p *OverviewFollowupView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.WithFollowup = _field
+	return nil
+}
+func (p *OverviewFollowupView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field float64
+	if v, err := iprot.ReadDouble(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Rate = _field
+	return nil
+}
+
+func (p *OverviewFollowupView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("OverviewFollowupView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *OverviewFollowupView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("total", thrift.I64, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Total); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *OverviewFollowupView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("with_followup", thrift.I64, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.WithFollowup); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *OverviewFollowupView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("rate", thrift.DOUBLE, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteDouble(p.Rate); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *OverviewFollowupView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("OverviewFollowupView(%+v)", *p)
+
+}
+
 // OverviewFailureBucketView 失败归因分桶行（session_finished error 载荷关键词启发式）。
 type OverviewFailureBucketView struct {
 	// budget|timeout|rate_limit|auth|tool_mcp|network|llm|other
@@ -4500,6 +4737,8 @@ type OverviewView struct {
 	Failures *OverviewFailuresView `thrift:"failures,14,optional" form:"failures" json:"failures,omitempty" query:"failures"`
 	// 仅 admin 视角下发
 	Alerts *OverviewAlertsView `thrift:"alerts,15,optional" form:"alerts" json:"alerts,omitempty" query:"alerts"`
+	// 跟进率（批次一百八十九 R5 回边拍板数据源）
+	Followups *OverviewFollowupView `thrift:"followups,16,optional" form:"followups" json:"followups,omitempty" query:"followups"`
 }
 
 func NewOverviewView() *OverviewView {
@@ -4624,6 +4863,15 @@ func (p *OverviewView) GetAlerts() (v *OverviewAlertsView) {
 	return p.Alerts
 }
 
+var OverviewView_Followups_DEFAULT *OverviewFollowupView
+
+func (p *OverviewView) GetFollowups() (v *OverviewFollowupView) {
+	if !p.IsSetFollowups() {
+		return OverviewView_Followups_DEFAULT
+	}
+	return p.Followups
+}
+
 var fieldIDToName_OverviewView = map[int16]string{
 	1:  "sessions",
 	2:  "usage",
@@ -4640,6 +4888,7 @@ var fieldIDToName_OverviewView = map[int16]string{
 	13: "quality",
 	14: "failures",
 	15: "alerts",
+	16: "followups",
 }
 
 func (p *OverviewView) IsSetSessions() bool {
@@ -4684,6 +4933,10 @@ func (p *OverviewView) IsSetFailures() bool {
 
 func (p *OverviewView) IsSetAlerts() bool {
 	return p.Alerts != nil
+}
+
+func (p *OverviewView) IsSetFollowups() bool {
+	return p.Followups != nil
 }
 
 func (p *OverviewView) Read(iprot thrift.TProtocol) (err error) {
@@ -4820,6 +5073,14 @@ func (p *OverviewView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRUCT {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -5025,6 +5286,14 @@ func (p *OverviewView) ReadField15(iprot thrift.TProtocol) error {
 	p.Alerts = _field
 	return nil
 }
+func (p *OverviewView) ReadField16(iprot thrift.TProtocol) error {
+	_field := NewOverviewFollowupView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Followups = _field
+	return nil
+}
 
 func (p *OverviewView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -5090,6 +5359,10 @@ func (p *OverviewView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -5401,6 +5674,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *OverviewView) writeField16(oprot thrift.TProtocol) (err error) {
+	if p.IsSetFollowups() {
+		if err = oprot.WriteFieldBegin("followups", thrift.STRUCT, 16); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Followups.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *OverviewView) String() string {

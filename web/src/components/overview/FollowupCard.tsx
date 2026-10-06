@@ -1,0 +1,24 @@
+// 总览跟进率卡（洞察面，批次一百八十九 R5 第一步）：成功会话中终报携带 followups 的
+// 占比——「本轮结论未闭环」端到端信号，链级条件回边（路线图 R5 二步）拍板数据源。
+import { Card, Col, Statistic, Typography } from 'antd';
+import type { OverviewFollowupView } from '../../types/api';
+
+export function FollowupCard(props: { followups: OverviewFollowupView }) {
+  const { followups } = props;
+  return (
+    <Col xs={24} md={8}>
+      <Card size="small" title="跟进率">
+        {followups.total === 0 ? (
+          <Typography.Text type="secondary">窗口内无成功会话（有终报口径）</Typography.Text>
+        ) : (
+          <Statistic title="携带跟进项" value={followups.rate.toFixed(1)} suffix="%" />
+        )}
+        {followups.total > 0 && (
+          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
+            {followups.with_followup} / {followups.total} 个成功会话结论未闭环（needs_followup）
+          </Typography.Text>
+        )}
+      </Card>
+    </Col>
+  );
+}

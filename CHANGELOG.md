@@ -3,6 +3,15 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十九 · 总览跟进率卡（R5 回边拍板数据源）
+
+### Added
+- **跟进率观测**：成功会话终报携带 followups 的占比（引擎侧
+  `bianque_session_followup_total` 单点计数 + 总览洞察面「跟进率」卡
+  `followups{total,with_followup,rate}`）——「本轮结论未闭环」端到端信号，
+  链级条件回边（路线图 R5 二步）拍板前先积累数据。
+
+
 ## [Phase④] - 2026-10-06 · 批次一百八十八 · 观测出口三件（GenAI 指标 + Langfuse 通道 + 定期评测）
 
 ### Added

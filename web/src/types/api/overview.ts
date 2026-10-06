@@ -100,6 +100,17 @@ export interface OverviewQualityView {
   high_confidence: number;
 }
 
+// OverviewFollowupView 跟进率（批次一百八十九 R5 第一步）：窗口内成功会话中终报携带
+// followups 的占比——「本轮结论未闭环」端到端信号，链级条件回边（R5 二步）拍板数据源。
+export interface OverviewFollowupView {
+  // 窗口内成功会话数
+  total: number;
+  // 终报携带 followups 的会话数
+  with_followup: number;
+  // 0-100
+  rate: number;
+}
+
 // OverviewFailureBucketView 失败归因分桶行（session_finished error 载荷关键词启发式）。
 export interface OverviewFailureBucketView {
   // budget|timeout|rate_limit|auth|tool_mcp|network|llm|other
@@ -169,6 +180,8 @@ export interface OverviewView {
   failures?: OverviewFailuresView;
   // 仅 admin 视角下发
   alerts?: OverviewAlertsView;
+  // 跟进率（批次一百八十九 R5 回边拍板数据源）
+  followups?: OverviewFollowupView;
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──

@@ -84,6 +84,14 @@ struct OverviewQualityView {
     5: i64 high_confidence (api.json="high_confidence")  // confidence=high 次数
 }
 
+// OverviewFollowupView 跟进率（批次一百八十九 R5 第一步）：窗口内成功会话中终报携带
+// followups 的占比——「本轮结论未闭环」端到端信号，链级条件回边（R5 二步）拍板数据源。
+struct OverviewFollowupView {
+    1: i64 total         (api.json="total")          // 窗口内成功会话数
+    2: i64 with_followup (api.json="with_followup")  // 终报携带 followups 的会话数
+    3: double rate       (api.json="rate")           // 0-100
+}
+
 // OverviewFailureBucketView 失败归因分桶行（session_finished error 载荷关键词启发式）。
 struct OverviewFailureBucketView {
     1: string key (api.json="key")  // budget|timeout|rate_limit|auth|tool_mcp|network|llm|other
@@ -141,6 +149,7 @@ struct OverviewView {
     13: optional OverviewQualityView quality   (api.json="quality")     // 非 admin 为本人会话口径
     14: optional OverviewFailuresView failures (api.json="failures")
     15: optional OverviewAlertsView alerts     (api.json="alerts")      // 仅 admin 视角下发
+    16: optional OverviewFollowupView followups (api.json="followups")   // 跟进率（批次一百八十九 R5 回边拍板数据源）
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──

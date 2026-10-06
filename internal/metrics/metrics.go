@@ -339,6 +339,22 @@ var evalAutoTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus
 // ObserveEvalAuto 定期评测发起留痕。
 func ObserveEvalAuto(result string) { evalAutoTotal.WithLabelValues(result).Inc() }
 
+// sessionFollowupTotal 会话级跟进信号（批次一百八十九 R5 第一步）：成功收尾的会话终报
+// 是否携带 followups——「本轮结论未闭环」端到端率，链级条件回边（R5 二步）拍板数据源。
+var sessionFollowupTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+	Name: "bianque_session_followup_total",
+	Help: "成功会话终报跟进信号（followup=true|false；R5 回边拍板数据源）",
+}, []string{"followup"})
+
+// ObserveSessionFollowup 会话级跟进信号留痕。
+func ObserveSessionFollowup(followup bool) {
+	v := "false"
+	if followup {
+		v = "true"
+	}
+	sessionFollowupTotal.WithLabelValues(v).Inc()
+}
+
 // VerdictJudgeInc 结论合议触发计数（result ∈ run|skip_off|skip_gate|skip_error）。
 func VerdictJudgeInc(flow, result string) { verdictJudgeTotal.WithLabelValues(flow, result).Inc() }
 

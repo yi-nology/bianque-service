@@ -48,6 +48,7 @@ type overviewExtResp struct {
 	UsageExt    *overviewUsageExtResp     `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
 	Latency     *service.OverviewLatency  `json:"latency,omitempty"`      // nil=取数失败卡隐藏
 	Quality     *service.OverviewQuality  `json:"quality,omitempty"`      // 非 admin 为本人会话口径
+	Followups   *service.OverviewFollowup `json:"followups,omitempty"`    // 跟进率（批次一百八十九 R5 第一步）
 	Failures    *service.OverviewFailures `json:"failures,omitempty"`
 	Alerts      *service.OverviewAlerts   `json:"alerts,omitempty"` // 仅 admin 视角聚合
 }

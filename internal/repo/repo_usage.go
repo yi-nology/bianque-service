@@ -135,3 +135,24 @@ func ListSessionsSince(ctx context.Context, db *gorm.DB, since time.Time, cap in
 		Find(&out).Error
 	return out, err
 }
+
+// CountSessionsFollowupBetween 跟进率窗口计数（批次一百八十九 R5 第一步）：窗口内成功
+// 会话中终报 JSON 携带 needs_followup 键的占比。键存在即非空（协议 omitempty 序列化），
+// LIKE 判键跨 sqlite/postgres 一致；creator 语义与 CountSessionsByStatusBetween 同口径。
+func CountSessionsFollowupBetween(ctx context.Context, db *gorm.DB, since, until time.Time, creator string) (total, withFollowup int64, err error) {
+	base := func() *gorm.DB {
+		q := db.WithContext(ctx).Model(&model.Session{}).
+			Where("created_at >= ? AND created_at < ? AND status = ?", since, until, "succeeded")
+		if creator != "" {
+			q = q.Where("creator = ?", creator)
+		}
+		return q
+	}
+	if err = base().Count(&total).Error; err != nil {
+		return 0, 0, err
+	}
+	if err = base().Where("final_report_json LIKE ?", `%"needs_followup"%`).Count(&withFollowup).Error; err != nil {
+		return 0, 0, err
+	}
+	return total, withFollowup, nil
+}

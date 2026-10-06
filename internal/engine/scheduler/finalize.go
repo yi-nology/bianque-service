@@ -14,6 +14,7 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -105,6 +106,9 @@ func (s *Scheduler) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	} else {
 		s.logf("session=%s 终报协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
 	}
+	// 跟进信号观测（批次一百八十九 R5 第一步）：终报携带 followups=「本轮结论未闭环」
+	// 端到端率信号——链级条件回边（R5 二步）拍板的数据源；成功收尾路径单点计数。
+	metrics.ObserveSessionFollowup(len(final.Followups) > 0)
 	// 接管收尾优先于排队续跑：ErrSteered 已命中且仍有 admitted 条目（接管行待消费）时
 	// 接管消息才是下一轮主语（环节摘要作本轮报告、事件 cancelled+steered+continued），
 	// 不得走下方排队续跑分支。队列已空 = 条目已被本轮消费（消息已处理），按常规成功

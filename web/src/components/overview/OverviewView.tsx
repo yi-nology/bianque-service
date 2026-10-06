@@ -33,6 +33,7 @@ import { SystemStatusLine } from './SystemStatusLine';
 import { ActivityFeed } from './ActivityFeed';
 import { FailureAttributionCard } from './FailureAttributionCard';
 import { QualityCard } from './QualityCard';
+import { FollowupCard } from './FollowupCard';
 import { AlertsCard } from './AlertsCard';
 import { AssetHealthCard } from './AssetHealthCard';
 import { AuditCollapse } from './AuditCollapse';
@@ -101,6 +102,7 @@ export function OverviewView() {
   const uExt = data.usage_ext; // 同环比/诊断负荷扩展
   const latency = data.latency;
   const quality = data.quality;
+  const followups = data.followups;
   const failures = data.failures;
   const alerts = data.alerts;
 
@@ -293,6 +295,7 @@ export function OverviewView() {
         {failures && <FailureAttributionCard failures={failures} onOpenSessions={() => navigate('sessions')} />}
         <ActivityFeed items={activity} connected={activityConnected} onOpen={openSession} />
         {quality && <QualityCard quality={quality} />}
+        {followups && <FollowupCard followups={followups} />}
       </Row>
 
       {data.agent_dist && data.agent_dist.length > 0 && (

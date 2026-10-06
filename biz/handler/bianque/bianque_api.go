@@ -1350,7 +1350,7 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 			LLMCallsPrev: ov.Usage.LLMCallsPrev, CostUSDPrev: ov.Usage.CostUSDPrev,
 			DurationMin: ov.Usage.DurationMin,
 		},
-		Latency: ov.Latency, Quality: ov.Quality,
+		Latency: ov.Latency, Quality: ov.Quality, Followups: ov.Followups,
 		Failures: ov.Failures, Alerts: ov.Alerts,
 	}
 	resp.Assets.Degraded = nonNil(resp.Assets.Degraded)
@@ -4216,3 +4216,4 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &mcp.McpGovernanceView{Server: req.Server, Activated: req.Activated != nil && *req.Activated})
 }
+

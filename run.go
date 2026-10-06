@@ -414,8 +414,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 平台专家名册，缺名册必编 slug 且 ValidateSpec 必炸。
 	chainsSvc.SetNlLLM(models)
 	chainsSvc.SetNlRoster(func() []string {
+		// 只喂叶子领域专家（engine/workflow 前缀=引擎编排面禁入链步骤，ValidateSpec 同口径
+		// 会拒——215 实弹：LLM 见名册含 workflow/heal-plan 即选用，全量名册必产废稿）。
 		lines := make([]string, 0, 64)
 		for _, slug := range snapStore.Load().Reg.Slugs() {
+			if strings.HasPrefix(slug, "workflow/") || strings.HasPrefix(slug, "engine/") {
+				continue
+			}
 			if def, ok := snapStore.Load().Reg.Get(slug); ok {
 				lines = append(lines, slug+" — "+def.Name)
 			}

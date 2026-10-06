@@ -99,6 +99,17 @@ body {
 .obs-md h1, .obs-md h2, .obs-md h3, .obs-md h4 { font-size: 13px; margin: 6px 0 3px; }
 .obs-md pre { font-size: 11px; padding: 8px 10px; margin: 4px 0; }
 
+/* 流式输出实时卡（LiveOutputStream XMarkdown）：同元素挂 report-md 复用全套排版
+   （内置默认样式已禁用防双写），再收一层流式卡片尺度；XMarkdown 尾部光标自带 */
+.live-stream-md > :first-child { margin-top: 2px; }
+.live-stream-md p, .live-stream-md li { font-size: 12px; line-height: 1.65; }
+.live-stream-md h1, .live-stream-md h2, .live-stream-md h3, .live-stream-md h4 { font-size: 13px; margin: 6px 0 3px; }
+.live-stream-md pre { font-size: 11px; padding: 8px 10px; margin: 4px 0; }
+.live-stream-md table { font-size: 11px; }
+
+/* KPI 卡迷你趋势线（charts/Sparkline）：贴数字底部，弱化存在感不抢主数值 */
+.bq-spark { display: block; margin: 2px 0 4px; opacity: 0.9; }
+
 /* ── 图表入场动画（chart-enter 容器内，尊重 prefers-reduced-motion）──
    柱自零线生长（scaleY + fill-box 底边原点）；折线按 pathLength=1 描画；
    面积/数据点延迟淡入跟随描画节奏。 */
@@ -551,9 +562,10 @@ body {
   padding: 6px 20px 14px;
 }
 
-/* 输入台卡片化：圆角浮起，贴 ChatGPT 输入框气质 */
-.composer-dock .ant-x-sender,
-.welcome-box .ant-x-sender {
+/* 输入台卡片化：圆角浮起，贴 ChatGPT 输入框气质。
+   （勘误：X v2 组件类名走 antd getPrefixCls=ant-*，此前 .ant-x-sender 从未匹配过） */
+.composer-dock .ant-sender,
+.welcome-box .ant-sender {
   border-radius: 14px;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
 }
@@ -613,6 +625,22 @@ body {
   font-size: 13px;
   margin: 0 0 22px;
   text-align: center;
+}
+
+/* 欢迎台场景建议卡（@ant-design/x Prompts）：限宽两行网格，卡片底色跟面板变量，
+   悬停上浮 1px 提示可点（X 组件 token 走 XProvider 主题，此处只管布局与底色） */
+.welcome-prompts {
+  max-width: 680px;
+  margin-bottom: 18px;
+}
+.welcome-prompts .ant-prompts-item {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  transition: transform 0.15s, border-color 0.15s;
+}
+.welcome-prompts .ant-prompts-item:hover {
+  transform: translateY(-1px);
+  border-color: #5b8ff6;
 }
 
 .welcome-box {

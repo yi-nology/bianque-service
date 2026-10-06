@@ -13,6 +13,7 @@
   "dependencies": {
     "@ant-design/icons": "^5.5.1",
     "@ant-design/x": "^2.5.0",
+    "@ant-design/x-markdown": "^2.9.0",
     "antd": "^5.24.0",
     "js-yaml": "^5.4.2",
     "react": "^18.3.1",

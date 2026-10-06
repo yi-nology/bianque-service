@@ -20,6 +20,7 @@ import { UsageReportCard } from './UsageReportCard';
 import { useSessionStore } from '../../store/sessionStore';
 import { BarChart } from '../charts/BarChart';
 import { LineChart } from '../charts/LineChart';
+import { Sparkline } from '../charts/Sparkline';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { errMsg } from '../../api/client';
@@ -189,6 +190,7 @@ export function OverviewView() {
               value={ses.today}
               suffix={<Typography.Text type="secondary" style={{ fontSize: 12 }}>今日</Typography.Text>}
             />
+            <Sparkline points={data.trend.map((t) => t.sessions)} />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {days} 日成功率 {successRateLabel}
               {sesExt && sesExt.completed > 0 && <DeltaBadge cur={sesExt.success_rate} prev={sesExt.success_rate_prev} />}
@@ -217,6 +219,7 @@ export function OverviewView() {
               value={fmtCost(u.cost_usd)}
               suffix={uExt && <DeltaBadge cur={u.cost_usd} prev={uExt.cost_usd_prev} betterWhen="down" />}
             />
+            <Sparkline points={data.trend.map((t) => t.cost_usd)} color="#d48806" />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               今日 {fmtCost(todayCost)} · 日均 {fmtCost(u.cost_usd / days)} · {u.sessions_7d} 会话 ·{' '}
               {(u.prompt_tokens + u.completion_tokens).toLocaleString()} tokens

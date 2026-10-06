@@ -2,11 +2,21 @@
 // （模型正在作答/撰写报告），否则思考分片（正在推理）。流式视图挂时间线尾部、
 // 树形视图内嵌运行环节卡片（stepId 过滤）；权威整段事件到达时桶被 store 吸收，
 // 本组件随之让位给时间线常规节点，回放零渲染。
-import { useEffect, useMemo, useRef } from 'react';
+// 流式渲染升级（批次一百六十六）：思考分片接 @ant-design/x Think（可折叠思考块，
+// 流式增长默认收起）；正文分片接 @ant-design/x-markdown XMarkdown 流式渲染
+// （markdown 边生成边有格式+尾部光标，替代纯文本墙；chunk 走懒加载边界，
+// 加载完成前回退原文展示）。报告撰写态仍是 JSON 本体，保持纯文本窄视口降噪；
+// 终稿结构化渲染仍以终态报告卡为准（react-markdown 管线，净化器单源在 reportSanitize）。
+import { Suspense, lazy, useEffect, useMemo, useRef } from 'react';
+import { Think } from '@ant-design/x';
 import { BianquePulse } from '../shared/BianqueMark';
 import { useSessionStore } from '../../store/sessionStore';
 import { isReportShaped } from '../../utils/timeline';
 import type { DeltaBucket } from '../../store/sessionStore';
+
+// XMarkdown 懒加载边界：与终态报告 Markdown.tsx 同纪律——流式渲染器不进首屏 chunk，
+// 仅运行中会话首次出现正文流时拉取；加载完成前 Suspense 回退显示原文（无缝降级）。
+const XMarkdown = lazy(() => import('@ant-design/x-markdown'));
 
 // 取正在生成的桶：正文/思考各取最大 iteration（节流器按轮收口，通常至多各一），
 // 连同桶的 step 归属（树形内嵌按环节过滤用）。
@@ -104,12 +114,30 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
       <div
         ref={bodyRef}
         style={{
-          maxHeight: writing ? 120 : 240, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          fontSize: 12, lineHeight: '20px', color: 'var(--text-secondary)',
-          ...(writing ? { opacity: 0.72 } : {}),
+          maxHeight: writing ? 120 : 240, overflowY: 'auto', fontSize: 12, lineHeight: '20px',
+          color: 'var(--text-secondary)',
+          ...(writing ? { opacity: 0.72, whiteSpace: 'pre-wrap' as const, wordBreak: 'break-all' as const } : {}),
         }}
       >
-        {bucket.text}
+        {writing ? (
+          bucket.text
+        ) : isText ? (
+          <Suspense fallback={<span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{bucket.text}</span>}>
+            <XMarkdown
+              className="report-md live-stream-md"
+              content={bucket.text}
+              streaming={{ hasNextChunk: true, tail: true }}
+              escapeRawHtml
+              disableDefaultStyles
+            />
+          </Suspense>
+        ) : (
+          <Think title="思考过程" loading blink defaultExpanded={false}>
+            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, lineHeight: '20px' }}>
+              {bucket.text}
+            </div>
+          </Think>
+        )}
       </div>
     </div>
   );

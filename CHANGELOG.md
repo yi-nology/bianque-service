@@ -3,6 +3,32 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十六 · 控制台 Ant Design X 生态深度接入（视觉与易用性统一）
+
+### Added
+- **欢迎台场景建议卡**（`@ant-design/x` Prompts）：四类高频入口（排查故障/变更巡检/
+  安全审计/运维问答），点击即以样例描述直发建会话；明暗两套底色走 CSS 变量层。
+- **流式输出升级**：思考分片接 `@ant-design/x` Think 可折叠块（默认收起+流式 blink）；
+  正文分片接 `@ant-design/x-markdown` XMarkdown 流式渲染（hasNextChunk+尾部光标，
+  escapeRawHtml 对齐终态渲染器 HTML 转义语义，disableDefaultStyles 关内置样式防
+  双写、同元素挂 `.report-md` 复用全套排版）；报告撰写态（JSON 本体）保持纯文本。
+  新依赖 `@ant-design/x-markdown@2.9.0`。
+- **总览 KPI 卡迷你趋势**：`charts/Sparkline` 新组件（无轴形态线+渐变垫底+末点圆点，
+  空/等值序列占位平线），会话动态卡与成本卡接入。
+
+### Changed
+- `main.tsx` ConfigProvider→XProvider：同一份 theme token 同时喂 antd 与 X 组件族，
+  亮暗两套零分叉。
+- 顺修存量样式失效：输入台卡片化选择器 `.ant-x-sender` 从未匹配（X v2 组件类名走
+  antd `getPrefixCls`=ant-*），修为 `.ant-sender` 后圆角浮起首次真生效。
+
+### 验证
+vitest 344/344（+8）；tsc/eslint 干净；console-build/go build 成对；architecture-check
+过；8931 沙盘实例浏览器实弹目检（明暗欢迎台/点击直发全链/Think 流式块/总览
+sparkline）；e2e 不跑（纯前端展示面零触面）。教训：manualChunks 把 x-markdown
+分流 markdown-vendor 曾致 vendor⇄markdown-vendor 双向 chunk 环（白屏），已回退并
+在 vite.config 留注。
+
 ## [Phase④] - 2026-10-06 · 批次一百六十四 · 攻击面收敛三轮
 
 ### Added

@@ -29,6 +29,7 @@ type Overview struct {
 	WindowDays       int              // 聚合窗口天数（7/14/30，批次一百五十八）
 	Latency          *OverviewLatency // LLM 调用时延分位（nil=取数失败卡隐藏）
 	Quality          *OverviewQuality // 合议质量
+	Followups        *OverviewFollowup // 跟进率（批次一百八十九 R5 第一步；nil=取数失败卡隐藏）
 	Failures         *OverviewFailures // 失败归因
 	Alerts           *OverviewAlerts  // 告警汇总（仅 admin 视角聚合）
 }
@@ -207,6 +208,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context, creator string, days int) (
 	// ── 洞察面（单面失败 nil 卡隐藏；告警为平台面仅 admin 聚合）──
 	out.Latency = s.latencyStats(ctx, since, creator)
 	out.Quality = s.qualityStats(ctx, since, creator)
+	out.Followups = s.followupStats(ctx, since, now, creator)
 	out.Failures = s.failureStats(ctx, since, out.Trend, creator)
 	if creator == "" {
 		out.Alerts = s.alertSummary(ctx, since)
@@ -531,4 +533,25 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int) (*UsageReport, 
 		rep.ByModel = rep.ByModel[:10]
 	}
 	return rep, nil
+}
+
+// OverviewFollowup 跟进率（批次一百八十九 R5 第一步）：窗口内成功会话中终报携带
+// followups 的占比——「本轮结论未闭环」端到端信号，链级条件回边（R5 二步）拍板数据源。
+type OverviewFollowup struct {
+	Total        int64   `json:"total"`
+	WithFollowup int64   `json:"with_followup"`
+	Rate         float64 `json:"rate"` // 0-100
+}
+
+// followupStats 跟进率聚合（nil=取数失败卡隐藏，与 Latency/Quality 同韧性口径）。
+func (s *OverviewSvc) followupStats(ctx context.Context, since, until time.Time, creator string) *OverviewFollowup {
+	total, with, err := repo.CountSessionsFollowupBetween(ctx, s.db, since, until, creator)
+	if err != nil {
+		return nil
+	}
+	out := &OverviewFollowup{Total: total, WithFollowup: with}
+	if total > 0 {
+		out.Rate = float64(with) / float64(total) * 100
+	}
+	return out
 }

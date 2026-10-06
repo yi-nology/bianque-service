@@ -52,6 +52,19 @@ steps:
 可用专家名册（slug — 名称）：
 %s`
 
+// chainNlRepairUser 自修轮用户消息（批次一百八十二）：真模型偶发坏稿（编 slug/when 写串
+// 等批次一百七十九实弹两坑族）且非确定——首稿未过校验时把原稿+失败清单喂回修正一次；
+// 修正稿仍走同一套 ValidateSpec 全量校验，治理不弱化。
+const chainNlRepairUser = `你刚才生成的 ChainDef YAML 草稿未通过平台校验。请修正全部问题后输出完整修正版 YAML——只输出 YAML 文本，不要解释、不要 markdown 代码块；保持用户的编排意图不变；专家 slug 只能从名册里选。
+
+用户原话：%s
+
+未过校验的草稿：
+%s
+
+校验失败清单（逐条修正）：
+%s`
+
 // SetNlLLM 注入 LLM 路由（组合根；nil=NL 端点报未装配）。
 func (s *ChainSvc) SetNlLLM(r *llm.ModelRouter) { s.nlLLM = r }
 
@@ -75,39 +88,62 @@ func (s *ChainSvc) NlDraft(ctx context.Context, text string) (ChainNlDraft, erro
 		return ChainNlDraft{}, fmt.Errorf("专家名册为空，无法生成编排")
 	}
 	mdl := s.nlLLM.For(chainNlModelSlug)
+	sys := fmt.Sprintf(chainNlPrompt, strings.Join(roster, "\n"))
 	resp, err := mdl.Generate(ctx, []*einoschema.Message{
-		{Role: einoschema.System, Content: fmt.Sprintf(chainNlPrompt, strings.Join(roster, "\n"))},
+		{Role: einoschema.System, Content: sys},
 		{Role: einoschema.User, Content: text},
 	})
 	if err != nil {
 		return ChainNlDraft{}, fmt.Errorf("生成失败（LLM 调用）: %w", err)
 	}
 	specYAML := stripYAMLFence(resp.Content)
-	// 两段式校验：先解 YAML 拿 slug（ParseChainSpec 的 expectSlug 一致性语义要求参数非空），
-	// 再走 ValidateSpec 全量清单（slug 规则/专家注册/步骤语法/包链冲突——与手工创建同规）。
-	var head struct {
-		Slug string `yaml:"slug"`
-	}
-	if err := yaml.Unmarshal([]byte(specYAML), &head); err != nil {
-		return ChainNlDraft{Issues: []string{"YAML 解析失败: " + err.Error()}}, nil
-	}
-	_, issues := s.ValidateSpec(head.Slug, []byte(specYAML))
-	if head.Slug == "" {
-		issues = append([]string{"缺少 slug（必须 workflow/custom/<名字>）"}, issues...)
+	slug, issues := s.nlValidate(specYAML)
+	if len(issues) > 0 {
+		// 自修一轮（批次一百八十二）：坏稿非确定复现（215 实弹用户 5 连败在案，原话术
+		// 重放 7/7 成功）——失败清单喂回修正一次；修复轮 LLM 调用失败则保留首稿清单回显。
+		if repaired, rerr := mdl.Generate(ctx, []*einoschema.Message{
+			{Role: einoschema.System, Content: sys},
+			{Role: einoschema.User, Content: fmt.Sprintf(chainNlRepairUser, text, specYAML, strings.Join(issues, "\n"))},
+		}); rerr == nil {
+			yaml2 := stripYAMLFence(repaired.Content)
+			slug2, issues2 := s.nlValidate(yaml2)
+			if len(issues2) == 0 {
+				specYAML, slug, issues = yaml2, slug2, nil
+			} else {
+				issues = issues2 // 以修复轮清单为准（最接近终态，用户照它改话术最准）
+			}
+		}
 	}
 	if len(issues) > 0 {
-		return ChainNlDraft{Issues: issues, Message: "生成的草稿未过校验，可按问题清单修改描述后重试"}, nil
+		return ChainNlDraft{Issues: issues, Message: "生成的草稿未过校验（已自动重试一次仍未过），可按问题清单修改描述后重试"}, nil
 	}
 	// 同名查重前置（批次一百七十九深测补）：slug 撞已有模板时用户画布填完保存才 409——
 	// 草稿层显形，改个说法或直接编辑已有工作流。
 	var n int64
 	if err := s.db.WithContext(ctx).Model(&model.ChainTemplate{}).
-		Where("slug = ?", head.Slug).Count(&n).Error; err == nil && n > 0 {
+		Where("slug = ?", slug).Count(&n).Error; err == nil && n > 0 {
 		return ChainNlDraft{Issues: []string{
-			"同名工作流已存在（slug: " + head.Slug + "）——描述里换个名字重试，或直接在列表里编辑已有工作流",
+			"同名工作流已存在（slug: " + slug + "）——描述里换个名字重试，或直接在列表里编辑已有工作流",
 		}, Message: "生成的草稿与已有工作流重名"}, nil
 	}
 	return ChainNlDraft{OK: true, SpecYAML: specYAML}, nil
+}
+
+// nlValidate 草稿校验（首轮/自修轮共用）：解 YAML 头拿 slug（ParseChainSpec 的
+// expectSlug 一致性语义要求参数非空）→ ValidateSpec 全量清单（slug 规则/专家注册/
+// 步骤语法/包链冲突——与手工创建同规）。
+func (s *ChainSvc) nlValidate(specYAML string) (slug string, issues []string) {
+	var head struct {
+		Slug string `yaml:"slug"`
+	}
+	if err := yaml.Unmarshal([]byte(specYAML), &head); err != nil {
+		return "", []string{"YAML 解析失败: " + err.Error()}
+	}
+	_, issues = s.ValidateSpec(head.Slug, []byte(specYAML))
+	if head.Slug == "" {
+		issues = append([]string{"缺少 slug（必须 workflow/custom/<名字>）"}, issues...)
+	}
+	return head.Slug, issues
 }
 
 // stripYAMLFence 剥 markdown 围栏（```yaml ... ```）。

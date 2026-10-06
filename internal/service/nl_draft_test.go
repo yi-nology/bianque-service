@@ -33,6 +33,80 @@ func (m *nlStubModel) Stream(_ context.Context, _ []*einoschema.Message, _ ...ei
 	return sr, nil
 }
 
+// nlSeqModel 按调用次序换剧本的桩（自修轮测试：首轮坏稿、修复轮好稿；越界复用末句）。
+type nlSeqModel struct{ replies []string; calls int }
+
+func (m *nlSeqModel) Generate(_ context.Context, _ []*einoschema.Message, _ ...einomodel.Option) (*einoschema.Message, error) {
+	i := m.calls
+	m.calls++
+	if i >= len(m.replies) {
+		i = len(m.replies) - 1
+	}
+	return &einoschema.Message{Role: einoschema.Assistant, Content: m.replies[i]}, nil
+}
+
+func (m *nlSeqModel) Stream(_ context.Context, _ []*einoschema.Message, _ ...einomodel.Option) (*einoschema.StreamReader[*einoschema.Message], error) {
+	sr, sw := einoschema.Pipe[*einoschema.Message](1)
+	sw.Send(&einoschema.Message{Role: einoschema.Assistant, Content: m.replies[0]}, nil)
+	sw.Close()
+	return sr, nil
+}
+
+func newChainNlSvc(t *testing.T, mdl einomodel.BaseChatModel) *ChainSvc {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.ChainTemplate{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &ChainSvc{db: db}
+	svc.SetNlLLM(llm.NewStaticRouter(mdl))
+	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
+	svc.SetRegistered(func(slug string) bool { return slug == "specialists/memory-analysis" })
+	return svc
+}
+
+// 自修轮（批次一百八十二）：首稿编 slug 未过校验 → 失败清单喂回修正 → 修复稿过校验
+// → ok=true。两段式校验/查重对修复稿同规。
+func TestChainNlDraftSelfRepair(t *testing.T) {
+	mdl := &nlSeqModel{replies: []string{
+		"slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/ghost\n    instruction: x\n",
+		"slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\n",
+	}}
+	svc := newChainNlSvc(t, mdl)
+	d, err := svc.NlDraft(context.Background(), "先做内存分析")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mdl.calls != 2 {
+		t.Fatalf("首稿失败应触发自修轮（2 次 LLM 调用），实calls=%d", mdl.calls)
+	}
+	if !d.OK || !strings.Contains(d.SpecYAML, "specialists/memory-analysis") {
+		t.Fatalf("修复稿应 ok=true: %+v", d)
+	}
+}
+
+// 自修轮仍失败：以修复轮清单回显（ok=false），话术标注已自动重试。
+func TestChainNlDraftRepairStillBad(t *testing.T) {
+	mdl := &nlSeqModel{replies: []string{
+		"slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/ghost\n    instruction: x\n",
+		"slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/another-ghost\n    instruction: x\n",
+	}}
+	svc := newChainNlSvc(t, mdl)
+	d, err := svc.NlDraft(context.Background(), "编一个链")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mdl.calls != 2 || d.OK || len(d.Issues) == 0 || !strings.Contains(d.Issues[0], "another-ghost") {
+		t.Fatalf("修复稿仍坏应以修复轮清单回显: calls=%d %+v", mdl.calls, d)
+	}
+	if !strings.Contains(d.Message, "自动重试") {
+		t.Fatalf("话术应标注已自动重试: %q", d.Message)
+	}
+}
+
 func TestAutomationNlDraftExtraction(t *testing.T) {
 	svc := &AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "```json\n{\"title\":\"每天巡检\",\"trigger_type\":\"cron\",\"cron_expr\":\"0 9 * * *\",\"entry\":\"patrol\",\"input\":\"执行例行巡检\",\"host\":\"\"}\n```"}))

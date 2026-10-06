@@ -3,6 +3,21 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十一 · 全量 hz regen 落地+手挂路由收编
+
+### Changed
+- `make idl-gen` 全量跑通：聚合器 `biz/model/bianque.go` 与 handler/router/middleware
+  对齐生成基线（一百六十五 IDL 回填的最后一笔收偿——聚合器被陈旧并行 WIP 占用的
+  问题随权威 regen 吸收，ListMarket 移除与当前 IDL 一致）。
+- `/overview/activity` 手挂路由收编为生成路由：手挂 handler 更名 `GetOverviewActivity`
+  接管注册，hz 生成的空 stub 删除，mw 链合并（鉴权口径注释迁移），
+  `overview_extra.go`「regen 前需补 IDL」的预警状态解除。
+
+### 验证
+IDL↔运行时路由契约测试 + TS 契约测试双门绿 · go build/vet biz 面 ·
+TestOverviewActivityFeed 绿 · gofmt 干净 · e2e 全量 664/0（OV 段 SSE 活动流走
+新生成接线的黑盒等价实证）。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十 · 命令面板可用性深化+侧栏空态品牌化
 
 ### Changed

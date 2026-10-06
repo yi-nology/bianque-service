@@ -104,6 +104,28 @@ struct CredentialTestView {
     5: i64 latency_ms (api.json="latency_ms")
 }
 
+// OAuth2 动态授权（批次一百九十七 R8）：authorize 由 admin 发起换跳转 URL；
+// callback 为 IdP 302 落点（匿名+state 单次对账，handler 直写 HTML 不落信封——
+// mcp/oauth/callback 同款语义）。token 恒 secret 字段密封，不进任何响应体。
+struct CredOAuthAuthorizeReq {
+    1: required string name (api.json="name")
+}
+
+struct CredOAuthAuthorizeView {
+    1: string name     (api.json="name")
+    2: string auth_url (api.json="auth_url")
+}
+
+struct CredOAuthCallbackReq {
+    1: string code  (api.query="code")
+    2: string state (api.query="state")
+}
+
+struct CredOAuthCallbackView {
+    1: string instance (api.json="instance")
+    2: string message  (api.json="message")
+}
+
 struct CredentialNlDraftReq {
     1: required string text (api.json="text") // 自然语言描述（≤1000 字；LLM 产草稿不落库；secret 类字段服务端强制剥离）
 }

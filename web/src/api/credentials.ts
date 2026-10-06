@@ -65,3 +65,9 @@ export function nlDraftCredential(text: string): Promise<CredentialNlDraftView> 
 export function listAudit(typePrefix: string, limit = 50, offset = 0): Promise<AuditListView> {
   return get(`${BASE}/audit?type_prefix=${encodeURIComponent(typePrefix)}&limit=${limit}&offset=${offset}`);
 }
+
+// OAuth2 动态授权（批次一百九十七 R8）：发起授权换 IdP 跳转 URL（新窗完成授权码流，
+// 回调自动关闭页）。类型=oauth2 的实例才可授权。
+export function oauthAuthorize(name: string): Promise<{ name: string; auth_url: string }> {
+  return post(`${BASE}/credentials/oauth/authorize`, { name });
+}

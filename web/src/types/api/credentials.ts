@@ -123,6 +123,28 @@ export interface CredentialTestView {
   latency_ms: number;
 }
 
+// OAuth2 动态授权（批次一百九十七 R8）：authorize 由 admin 发起换跳转 URL；
+// callback 为 IdP 302 落点（匿名+state 单次对账，handler 直写 HTML 不落信封——
+// mcp/oauth/callback 同款语义）。token 恒 secret 字段密封，不进任何响应体。
+export interface CredOAuthAuthorizeReq {
+  name: string;
+}
+
+export interface CredOAuthAuthorizeView {
+  name: string;
+  auth_url: string;
+}
+
+export interface CredOAuthCallbackReq {
+  code: string;
+  state: string;
+}
+
+export interface CredOAuthCallbackView {
+  instance: string;
+  message: string;
+}
+
 export interface CredentialNlDraftReq {
   // 自然语言描述（≤1000 字；LLM 产草稿不落库；secret 类字段服务端强制剥离）
   text: string;

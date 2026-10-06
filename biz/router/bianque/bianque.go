@@ -72,6 +72,11 @@ func Register(r *server.Hertz) {
 			_credentials.POST("/resync", append(_resynccredentialsMw(), bianque.ResyncCredentials)...)
 			_credentials.POST("/test", append(_testcredentialMw(), bianque.TestCredential)...)
 			_credentials.POST("/update", append(_updatecredentialMw(), bianque.UpdateCredential)...)
+			{
+				_oauth := _credentials.Group("/oauth", _oauthMw()...)
+				_oauth.POST("/authorize", append(_credoauthauthorizeMw(), bianque.CredOAuthAuthorize)...)
+				_oauth.GET("/callback", append(_credoauthcallbackMw(), bianque.CredOAuthCallback)...)
+			}
 			_v1.GET("/experts", append(_listexpertsMw(), bianque.ListExperts)...)
 			_experts := _v1.Group("/experts", _expertsMw()...)
 			_experts.POST("/enabled", append(_setexpertenabledMw(), bianque.SetExpertEnabled)...)
@@ -91,8 +96,8 @@ func Register(r *server.Hertz) {
 			_mcp.POST("/enabled", append(_setmcpenabledMw(), bianque.SetMcpEnabled)...)
 			_mcp.POST("/governance", append(_setmcpgovernanceMw(), bianque.SetMcpGovernance)...)
 			{
-				_oauth := _mcp.Group("/oauth", _oauthMw()...)
-				_oauth.GET("/callback", append(_mcpoauthcallbackMw(), bianque.McpOAuthCallback)...)
+				_oauth0 := _mcp.Group("/oauth", _oauth0Mw()...)
+				_oauth0.GET("/callback", append(_mcpoauthcallbackMw(), bianque.McpOAuthCallback)...)
 			}
 			_v1.GET("/model-policies", append(_getmodelpoliciesMw(), bianque.GetModelPolicies)...)
 			_model_policies := _v1.Group("/model-policies", _model_policiesMw()...)

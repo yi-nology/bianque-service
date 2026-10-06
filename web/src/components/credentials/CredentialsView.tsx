@@ -177,6 +177,19 @@ export function CredentialsView() {
       .catch((e) => message.error(errMsg(e, '测试失败')));
   };
 
+  // OAuth2 动态授权（批次一百九十七 R8）：类型=oauth2 的实例发起授权码流（新窗跳 IdP，
+  // 回调自动关闭页）；token 密封落库，授权态=masked.access_token 有无（零 regen 形态）。
+  const authorize = (r: CredentialView) => {
+    void credApi
+      .oauthAuthorize(r.name)
+      .then((res) => {
+        message.info('已打开授权窗口；完成后回本页刷新查看 token 状态');
+        window.open(res.auth_url, '_blank', 'noopener');
+        fetchAudit();
+      })
+      .catch((e) => message.error(errMsg(e, '发起授权失败')));
+  };
+
   const remove = (r: CredentialView) => {
     const staged = r.staged_servers ?? [];
     modal.confirm({
@@ -348,6 +361,11 @@ export function CredentialsView() {
                               {t?.testable && (
                                 <Button size="small" type="link" onClick={() => runTest(r)}>
                                   测试
+                                </Button>
+                              )}
+                              {r.type === 'oauth2' && (
+                                <Button size="small" type="link" onClick={() => authorize(r)}>
+                                  {r.masked?.access_token ? '重新授权' : '去授权'}
                                 </Button>
                               )}
                               <Button size="small" type="link" onClick={() => openEdit(r)}>

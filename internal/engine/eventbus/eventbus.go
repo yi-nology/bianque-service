@@ -129,6 +129,7 @@ const (
 	EventCredentialDeleted = "credential_deleted"
 	EventCredentialToggled = "credential_toggled"
 	EventCredentialTested  = "credential_tested"
+	EventCredentialOAuth   = "credential_oauth" // OAuth2 授权流留痕（批次一百九十七 R8：authorized|failed|refreshed|refresh_failed）
 	EventCredentialsStaged = "credentials_staged"
 
 	// IM 通道审计事件（批次九十三 DB 化）：通道 CRUD/启停/测试留痕（bq_event，

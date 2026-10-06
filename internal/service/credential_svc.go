@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
@@ -83,6 +84,9 @@ type CredentialSvc struct {
 	warn func(format string, args ...any)
 	// teams 团队域（批次九十四；SetTeams 注入，可 nil=未启用——team 档过滤退化为不可见）。
 	teams *TeamSvc
+	// oauthFlow/oauthRedirect OAuth2 授权流（批次一百九十七 R8；组合根注入，nil=未装配）
+	oauthFlow     *credentials.Flow
+	oauthRedirect func() string
 	// packRequires 领域包 requires_credentials 快照读取（used_by 血缘；main 注入，可 nil）
 	packRequires func() []agents.PackMeta
 	// nlLLM 自然语言配置草稿路由（批次一百八十三；SetNlLLM 注入，nil=NL 端点报未装配）
@@ -627,4 +631,74 @@ func (s *CredentialSvc) UpdateScope(ctx context.Context, name, scope, teamID, op
 		"name": name, "scope": scope, "team_id": teamID, "operator": operator,
 	})
 	return s.toRow(ctx, row), nil
+}
+
+// ── OAuth2 动态授权（批次一百九十七 R8）──
+
+// SetOAuthFlow 注入授权流引擎（组合根单例；nil=未装配——authorize 端点 400）。
+func (s *CredentialSvc) SetOAuthFlow(f *credentials.Flow) { s.oauthFlow = f }
+
+// SetOAuthRedirect 注入回调 URI 产缝（cfg.Notify.BaseURL + 固定端点；组合根注入）。
+func (s *CredentialSvc) SetOAuthRedirect(fn func() string) { s.oauthRedirect = fn }
+
+// OAuthAuthorizeURL 构造授权跳转 URL（admin 发起；事件留痕 authorized_url 状态）。
+func (s *CredentialSvc) OAuthAuthorizeURL(ctx context.Context, name string) (string, error) {
+	if s.oauthFlow == nil || s.oauthRedirect == nil {
+		return "", ekiterrors.NewBadRequestError("OAuth2 授权流未装配")
+	}
+	u, err := s.oauthFlow.AuthorizeURL(ctx, s.store, name, s.oauthRedirect())
+	if err != nil {
+		return "", err
+	}
+	s.emit("credential_oauth", "info", map[string]any{"instance": name, "stage": "authorized_url"})
+	return u, nil
+}
+
+// OAuthHandleCallback 回调落点（匿名+state 单次对账；错误细节只进日志）。
+func (s *CredentialSvc) OAuthHandleCallback(ctx context.Context, code, state string) (string, error) {
+	if s.oauthFlow == nil || s.oauthRedirect == nil {
+		return "", ekiterrors.NewBadRequestError("OAuth2 授权流未装配")
+	}
+	inst, err := s.oauthFlow.CompleteExchange(ctx, s.store, code, state, s.oauthRedirect())
+	if err != nil {
+		s.emit("credential_oauth", "warn", map[string]any{"instance": inst, "stage": "failed"})
+		return inst, err
+	}
+	s.emit("credential_oauth", "info", map[string]any{"instance": inst, "stage": "authorized"})
+	return inst, nil
+}
+
+// oauthMu 刷新 sweep 串行（LLM/HTTP 秒级防并发重复刷）。
+var oauthMu sync.Mutex
+
+// SweepOAuthRefresh 到期续期 sweep（background 每 5min；临近 10min 窗内才刷——
+// RefreshDue 判据）。失败恒事件留痕不静默（到期审计），实例保留旧 token 待人工重授权。
+func (s *CredentialSvc) SweepOAuthRefresh(ctx context.Context) {
+	if s.oauthFlow == nil {
+		return
+	}
+	oauthMu.Lock()
+	defer oauthMu.Unlock()
+	rows, err := s.store.List(ctx)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, row := range rows {
+		if row.Type != credentials.OAuth2TypeName || !row.Enabled {
+			continue
+		}
+		fields, err := s.store.DecryptFields(ctx, &row)
+		if err != nil || !credentials.RefreshDue(fields, now) {
+			continue
+		}
+		if err := s.oauthFlow.Refresh(ctx, s.store, row.Name); err != nil {
+			s.emit("credential_oauth", "warn", map[string]any{"instance": row.Name, "stage": "refresh_failed", "error": err.Error()})
+			if s.warn != nil {
+				s.warn("OAuth2 续期失败 %s: %v", row.Name, err)
+			}
+			continue
+		}
+		s.emit("credential_oauth", "info", map[string]any{"instance": row.Name, "stage": "refreshed"})
+	}
 }

@@ -261,6 +261,11 @@ service BianqueAPI {
     // 注册表校验不落库——ok 回填凭证新建表单，secret 类在表单粘贴（服务端强制剥离）
     credential.CredentialNlDraftView NlCredentialDraft(1: credential.CredentialNlDraftReq req) (api.post="/api/v1/credentials/nl-draft")
 
+    // OAuth2 动态授权（批次一百九十七 R8）：admin 发起授权（换 IdP 跳转 URL）+ IdP
+    // 回调落点（匿名+state 单次对账；token 密封落库不进响应体）
+    credential.CredOAuthAuthorizeView CredOAuthAuthorize(1: credential.CredOAuthAuthorizeReq req) (api.post="/api/v1/credentials/oauth/authorize")
+    credential.CredOAuthCallbackView CredOAuthCallback(1: credential.CredOAuthCallbackReq req) (api.get="/api/v1/credentials/oauth/callback")
+
     // 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
     audit.AuditListView ListAudit(1: audit.ListAuditReq req) (api.get="/api/v1/audit")
 

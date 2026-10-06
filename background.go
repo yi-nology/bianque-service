@@ -47,8 +47,9 @@ type bgDeps struct {
 	nc           *nats.Conn           // nil = 未启用 NATS 外发
 	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
 	obsCtx       context.Context
-	memory       *service.MemorySvc // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
-	evalSvc      *service.EvalSvc   // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
+	memory       *service.MemorySvc     // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
+	evalSvc      *service.EvalSvc       // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
+	credSvc      *service.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
 }
 
 // startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
@@ -91,6 +92,13 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	app.GoBackground("alert-callback-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Minute, func(ctx context.Context) { d.alerts.SweepCallbacks(ctx) })
 	})
+	// OAuth2 凭证到期续期 sweep（批次一百九十七 R8）：5min 一扫，expires_at 落入
+	// 10min 临近窗的启用实例 refresh_token 续期；失败恒事件留痕（到期审计）不静默。
+	if d.credSvc != nil {
+		app.GoBackground("credential-oauth-sweep", func(ctx context.Context) {
+			loopTicker(ctx, 5*time.Minute, func(ctx context.Context) { d.credSvc.SweepOAuthRefresh(ctx) })
+		})
+	}
 	// 定期在线评测（批次一百八十八 R6c，golden 趋势自动化）：interval 到点对配置案例集
 	// 发起一轮真实 LLM 评测（逐案回放+路由自动判分，bq_eval_run 留痕带时间戳=趋势源）。
 	// 上轮未完跳过不重叠（ListRuns 预检 + StartRun 内 TryLock 双保险）；enabled 缺省关。

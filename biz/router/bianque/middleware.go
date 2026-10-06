@@ -1117,3 +1117,18 @@ func _setmcpgovernanceMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _credoauthauthorizeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _credoauthcallbackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _oauth0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

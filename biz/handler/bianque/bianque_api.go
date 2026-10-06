@@ -4217,3 +4217,58 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &mcp.McpGovernanceView{Server: req.Server, Activated: req.Activated != nil && *req.Activated})
 }
 
+
+// CredOAuthAuthorize OAuth2 动态授权发起（批次一百九十七 R8）：admin 换 IdP 跳转
+// URL（state/PKCE 服务端持有）；token 密封落库恒不进响应体。
+// @router /api/v1/credentials/oauth/authorize [POST]
+func CredOAuthAuthorize(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req credential.CredOAuthAuthorizeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		mw.ErrorResp(c, 400, "name 不能为空")
+		return
+	}
+	u, err := deps.Credentials.OAuthAuthorizeURL(ctx, req.Name)
+	if err != nil {
+		mw.ErrorResp(c, 400, err.Error())
+		return
+	}
+	mw.SuccessResp(c, &credential.CredOAuthAuthorizeView{Name: req.Name, AuthURL: u})
+}
+
+// CredOAuthCallback OAuth2 授权回调落点（IdP 302 目标；匿名+state 单次对账——
+// mcp/oauth/callback 同款语义：token/中间量不回浏览器，错误细节只进日志）。
+// 返回极简 HTML 自动关闭页，非 JSON 信封。
+// @router /api/v1/credentials/oauth/callback [GET]
+func CredOAuthCallback(ctx context.Context, c *app.RequestContext) {
+	var req credential.CredOAuthCallbackReq
+	if err := c.BindAndValidate(&req); err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	page := func(ok bool, msg string) {
+		icon, color := "✅", "#388e3c"
+		if !ok {
+			icon, color = "❌", "#c62828"
+		}
+		body := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>凭证授权</title>`+
+			`<body style="font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">`+
+			`<div style="text-align:center"><div style="font-size:42px">%s</div>`+
+			`<p style="color:%s">%s</p>`+
+			`<p style="color:#999;font-size:13px">完成后请回到控制台刷新凭证页面；此页可关闭。</p></div>`+
+			`<script>setTimeout(function(){window.close()},1500)</script>`, icon, color, msg)
+		c.Data(consts.StatusOK, "text/html; charset=utf-8", []byte(body))
+	}
+	inst, err := deps.Credentials.OAuthHandleCallback(ctx, req.Code, req.State)
+	if err != nil {
+		deps.warnf("credential oauth callback 失败 (instance=%s): %v", inst, err)
+		page(false, "授权失败：授权单不存在/已过期，或授权码交换被拒绝。请在凭证页面重新发起授权。")
+		return
+	}
+	page(true, "凭证 "+inst+" 授权成功，token 已密封落库。")
+}

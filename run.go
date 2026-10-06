@@ -558,6 +558,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
 	// 凭证连通性测试走活池（批次一百八十七：治理激活新 server 后测试立即可用，不用等重启）
 	credSvc.SetPoolProvider(mcpState.pool.Load)
+	// 凭证 OAuth2 授权流引擎（批次一百九十七 R8）：实例键（MCP 面授权 server，本面
+	// 授权凭证实例）；回调 URI=Notify.BaseURL 固定端点（MCP callback 同款匿名+state 对账）。
+	oauthFlow := credentials.NewFlow()
+	credSvc.SetOAuthFlow(oauthFlow)
+	credSvc.SetOAuthRedirect(func() string {
+		return strings.TrimSuffix(cfg.Notify.BaseURL, "/") + "/api/v1/credentials/oauth/callback"
+	})
 	credSvc.SetStager(credStager)
 	credSvc.SetWarn(func(format string, args ...any) { log.Errorf(format, args...) })
 	// 自然语言配置凭证（批次一百八十三）：名册即注册表 live 视图（credSvc 自持），
@@ -620,7 +627,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s（%s）未配置 base_url 字段，不能作 HTTP 查询源", instance, row.Type)
 			}
 			target := enginetools.HTTPQueryTarget{Label: instance, BaseURL: base}
-			if row.Type == "http_api" {
+			switch row.Type {
+			case "http_api":
 				switch fields["auth_type"] {
 				case "bearer":
 					target.Auth = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fields["token"]) }
@@ -638,6 +646,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 						return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 为 query 认证形态，http_query 暂不支持（请改用 header 形态录入）", instance)
 					}
 				}
+			case "oauth2":
+				// OAuth2 类型（批次一百九十七 R8）：bearer access_token（授权流回填字段；
+				// 过期由刷新 sweep 续期，401 语义由响应体如实回传提示重授权）。
+				target.Auth = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fields["access_token"]) }
 			}
 			// 非泛型类型（jira/rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
 			return target, nil
@@ -1108,7 +1120,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		cfg: cfg, db: db, bus: bus, hub: hub, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
-		memory: memorySvc, evalSvc: evalsSvc,
+		memory: memorySvc, evalSvc: evalsSvc, credSvc: credSvc,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",

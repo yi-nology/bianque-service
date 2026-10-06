@@ -207,6 +207,11 @@ type BianqueAPI interface {
 	// 自然语言配置凭证草稿（批次一百八十三）：LLM 产「类型+实例名+非敏感字段」草稿→
 	// 注册表校验不落库——ok 回填凭证新建表单，secret 类在表单粘贴（服务端强制剥离）
 	NlCredentialDraft(ctx context.Context, req *credential.CredentialNlDraftReq) (r *credential.CredentialNlDraftView, err error)
+	// OAuth2 动态授权（批次一百九十七 R8）：admin 发起授权（换 IdP 跳转 URL）+ IdP
+	// 回调落点（匿名+state 单次对账；token 密封落库不进响应体）
+	CredOAuthAuthorize(ctx context.Context, req *credential.CredOAuthAuthorizeReq) (r *credential.CredOAuthAuthorizeView, err error)
+
+	CredOAuthCallback(ctx context.Context, req *credential.CredOAuthCallbackReq) (r *credential.CredOAuthCallbackView, err error)
 	// 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
 	ListAudit(ctx context.Context, req *audit.ListAuditReq) (r *audit.AuditListView, err error)
 	// 凭证重物化（P2-④）：staging 即时重写（ssh 类消费端每次建连重读=即时生效；
@@ -1117,6 +1122,24 @@ func (p *BianqueAPIClient) NlCredentialDraft(ctx context.Context, req *credentia
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) CredOAuthAuthorize(ctx context.Context, req *credential.CredOAuthAuthorizeReq) (r *credential.CredOAuthAuthorizeView, err error) {
+	var _args BianqueAPICredOAuthAuthorizeArgs
+	_args.Req = req
+	var _result BianqueAPICredOAuthAuthorizeResult
+	if err = p.Client_().Call(ctx, "CredOAuthAuthorize", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) CredOAuthCallback(ctx context.Context, req *credential.CredOAuthCallbackReq) (r *credential.CredOAuthCallbackView, err error) {
+	var _args BianqueAPICredOAuthCallbackArgs
+	_args.Req = req
+	var _result BianqueAPICredOAuthCallbackResult
+	if err = p.Client_().Call(ctx, "CredOAuthCallback", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) ListAudit(ctx context.Context, req *audit.ListAuditReq) (r *audit.AuditListView, err error) {
 	var _args BianqueAPIListAuditArgs
 	_args.Req = req
@@ -1906,6 +1929,8 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("SetCredentialEnabled", &bianqueAPIProcessorSetCredentialEnabled{handler: handler})
 	self.AddToProcessorMap("TestCredential", &bianqueAPIProcessorTestCredential{handler: handler})
 	self.AddToProcessorMap("NlCredentialDraft", &bianqueAPIProcessorNlCredentialDraft{handler: handler})
+	self.AddToProcessorMap("CredOAuthAuthorize", &bianqueAPIProcessorCredOAuthAuthorize{handler: handler})
+	self.AddToProcessorMap("CredOAuthCallback", &bianqueAPIProcessorCredOAuthCallback{handler: handler})
 	self.AddToProcessorMap("ListAudit", &bianqueAPIProcessorListAudit{handler: handler})
 	self.AddToProcessorMap("ResyncCredentials", &bianqueAPIProcessorResyncCredentials{handler: handler})
 	self.AddToProcessorMap("ListPlugins", &bianqueAPIProcessorListPlugins{handler: handler})
@@ -5875,6 +5900,102 @@ func (p *bianqueAPIProcessorNlCredentialDraft) Process(ctx context.Context, seqI
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("NlCredentialDraft", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorCredOAuthAuthorize struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorCredOAuthAuthorize) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPICredOAuthAuthorizeArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("CredOAuthAuthorize", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPICredOAuthAuthorizeResult{}
+	var retval *credential.CredOAuthAuthorizeView
+	if retval, err2 = p.handler.CredOAuthAuthorize(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing CredOAuthAuthorize: "+err2.Error())
+		oprot.WriteMessageBegin("CredOAuthAuthorize", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("CredOAuthAuthorize", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorCredOAuthCallback struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorCredOAuthCallback) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPICredOAuthCallbackArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("CredOAuthCallback", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPICredOAuthCallbackResult{}
+	var retval *credential.CredOAuthCallbackView
+	if retval, err2 = p.handler.CredOAuthCallback(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing CredOAuthCallback: "+err2.Error())
+		oprot.WriteMessageBegin("CredOAuthCallback", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("CredOAuthCallback", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -32546,6 +32667,594 @@ func (p *BianqueAPINlCredentialDraftResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPINlCredentialDraftResult(%+v)", *p)
+
+}
+
+type BianqueAPICredOAuthAuthorizeArgs struct {
+	Req *credential.CredOAuthAuthorizeReq `thrift:"req,1"`
+}
+
+func NewBianqueAPICredOAuthAuthorizeArgs() *BianqueAPICredOAuthAuthorizeArgs {
+	return &BianqueAPICredOAuthAuthorizeArgs{}
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) InitDefault() {
+}
+
+var BianqueAPICredOAuthAuthorizeArgs_Req_DEFAULT *credential.CredOAuthAuthorizeReq
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) GetReq() (v *credential.CredOAuthAuthorizeReq) {
+	if !p.IsSetReq() {
+		return BianqueAPICredOAuthAuthorizeArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPICredOAuthAuthorizeArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPICredOAuthAuthorizeArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := credential.NewCredOAuthAuthorizeReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("CredOAuthAuthorize_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthAuthorizeArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPICredOAuthAuthorizeArgs(%+v)", *p)
+
+}
+
+type BianqueAPICredOAuthAuthorizeResult struct {
+	Success *credential.CredOAuthAuthorizeView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPICredOAuthAuthorizeResult() *BianqueAPICredOAuthAuthorizeResult {
+	return &BianqueAPICredOAuthAuthorizeResult{}
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) InitDefault() {
+}
+
+var BianqueAPICredOAuthAuthorizeResult_Success_DEFAULT *credential.CredOAuthAuthorizeView
+
+func (p *BianqueAPICredOAuthAuthorizeResult) GetSuccess() (v *credential.CredOAuthAuthorizeView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPICredOAuthAuthorizeResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPICredOAuthAuthorizeResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPICredOAuthAuthorizeResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := credential.NewCredOAuthAuthorizeView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("CredOAuthAuthorize_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthAuthorizeResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPICredOAuthAuthorizeResult(%+v)", *p)
+
+}
+
+type BianqueAPICredOAuthCallbackArgs struct {
+	Req *credential.CredOAuthCallbackReq `thrift:"req,1"`
+}
+
+func NewBianqueAPICredOAuthCallbackArgs() *BianqueAPICredOAuthCallbackArgs {
+	return &BianqueAPICredOAuthCallbackArgs{}
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) InitDefault() {
+}
+
+var BianqueAPICredOAuthCallbackArgs_Req_DEFAULT *credential.CredOAuthCallbackReq
+
+func (p *BianqueAPICredOAuthCallbackArgs) GetReq() (v *credential.CredOAuthCallbackReq) {
+	if !p.IsSetReq() {
+		return BianqueAPICredOAuthCallbackArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPICredOAuthCallbackArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPICredOAuthCallbackArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := credential.NewCredOAuthCallbackReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("CredOAuthCallback_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthCallbackArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPICredOAuthCallbackArgs(%+v)", *p)
+
+}
+
+type BianqueAPICredOAuthCallbackResult struct {
+	Success *credential.CredOAuthCallbackView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPICredOAuthCallbackResult() *BianqueAPICredOAuthCallbackResult {
+	return &BianqueAPICredOAuthCallbackResult{}
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) InitDefault() {
+}
+
+var BianqueAPICredOAuthCallbackResult_Success_DEFAULT *credential.CredOAuthCallbackView
+
+func (p *BianqueAPICredOAuthCallbackResult) GetSuccess() (v *credential.CredOAuthCallbackView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPICredOAuthCallbackResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPICredOAuthCallbackResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPICredOAuthCallbackResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := credential.NewCredOAuthCallbackView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("CredOAuthCallback_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPICredOAuthCallbackResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPICredOAuthCallbackResult(%+v)", *p)
 
 }
 

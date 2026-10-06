@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十六 · 修复：分享页审批卡不显形（一百六十安全修复误伤）
+
+### Fixed
+- 分享页会话等待审批时，时间线只剩占位卡（无方案正文、无审批界面）——根因是批次
+  一百六十的攻击面收敛把 `GET /approvals/:id` 对分享读者**无条件**封锁，而分享页
+  SSE 回放 `approval_requested` 时必须经该端点拉审批全量视图（含方案正文）。
+- **后端**：GetApproval 改为先取单后判归属——分享读者（anonymous+share_session
+  claim）可读**其钉住会话**的审批单（只读展示面），跨会话审批单保持封锁（原始
+  威胁面=持任一分享链接读全量审批单，不重开）；`decide` 决策面无任何豁免（分享
+  只读不可决策）。新增 `shareApprovalReadAllowed` 判据 + 4 例矩阵单测。
+- **前端**：ShareView→EventTimeline→ApprovalCard 贯穿 `readonly`——分享页 pending
+  审批卡隐藏备注/授权档/批准/驳回控件，显形「分享视图为只读：审批请在控制台的
+  会话内进行」。
+
+### 验证
+守卫/判据单测绿（存量矩阵不回归）· vitest 360/360 限流 · tsc/eslint 干净 ·
+make lint 0 issues · console-build/go build 成对 · e2e 全量 664/0（审批族与
+分享 resolve 段全数回归）。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十四 · 工作流统一面挂账清偿（全局运行 Tab+内置工作流卡）
 
 ### Added

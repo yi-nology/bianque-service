@@ -170,6 +170,15 @@ func blockedShareReader(ctx context.Context, c *app.RequestContext) bool {
 	return false
 }
 
+// shareApprovalReadAllowed 分享读者只读豁免判据（批次一百七十六修正一百六十误伤）：
+// 分享 JWT（anonymous + share_session claim）可读**其钉住会话**的审批单——分享页
+// 时间线渲染审批卡必需（approval_requested 回放会经 store 拉全量视图，一百六十的
+// 无条件封锁让分享页审批卡永远拉不到数据）。跨会话审批单与 decide 决策面保持一百六十
+// 封锁不变；非分享读者（登录用户/无 claim 匿名）不走此豁免，落各自原有可见性路径。
+func shareApprovalReadAllowed(v service.Viewer, approvalSessionID string) bool {
+	return v.Anonymous() && v.ShareSession != "" && v.ShareSession == approvalSessionID
+}
+
 // sessGuard 会话归属守卫（身份隔离面）：不可见落 403 并返回 false；not found 等错误
 // 照常 Fail。各会话端点在绑定参数后调一行 `if !sessGuard(...) { return }`。
 func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {

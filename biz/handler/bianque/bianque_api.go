@@ -315,11 +315,6 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	// 分享 token 不配触碰审批面（批次一百六十）：分档检查只收紧「已登录非 admin」，
-	// role=anonymous 的分享 JWT 恰好全跳过——持任一分享链接可读任意审批单。
-	if blockedShareReader(ctx, c) {
-		return
-	}
 	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -327,8 +322,15 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 	}
 	// 权限面（2026-09-29）：审批单详情仅提审人与 admin 可见。鉴权关闭形态（匿名）不收紧，
 	// 存量调用方（e2e/IM 回链）无身份，收紧即全灭；鉴权开启下匿名在 authz 层已被拒。
+	// 分享读者走只读豁免（批次一百七十六修正一百六十误伤）：仅钉住会话的审批单可读
+	// （分享页时间线渲染审批卡必需），跨会话审批单保持封锁；decide 面无此豁免。
 	viewer := viewerOf(c)
-	if viewer.LoggedIn() && !viewer.Admin() && a.CreatedBy != viewer.Identity {
+	switch {
+	case shareApprovalReadAllowed(viewer, a.SessionID):
+		// 分享读者只读豁免：钉住会话的审批单放行（只读展示面）。
+	case blockedShareReader(ctx, c):
+		return
+	case viewer.LoggedIn() && !viewer.Admin() && a.CreatedBy != viewer.Identity:
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该审批单"))
 		return
 	}

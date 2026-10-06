@@ -52,7 +52,7 @@ export function ShareView({ token }: { token: string }) {
         <>
           <SessionHeader session={session} readonly />
           <TargetPendingCard session={session} readonly />
-          <EventTimeline />
+          <EventTimeline readonly />
         </>
       ) : (
         <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>

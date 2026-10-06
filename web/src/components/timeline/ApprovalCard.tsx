@@ -22,7 +22,7 @@ function useCountdown(expiresAt: string, active: boolean): number | null {
   return Number.isFinite(remain) ? Math.max(0, Math.floor(remain)) : null;
 }
 
-export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalView; onDecided?: (fresh: ApprovalView) => void }) {
+export function ApprovalCard({ approval: a, onDecided, readonly = false }: { approval: ApprovalView; onDecided?: (fresh: ApprovalView) => void; readonly?: boolean }) {
   const { message } = AntApp.useApp();
   const upsertApproval = useSessionStore((s) => s.upsertApproval);
   const sessionHost = useSessionStore((s) => s.session?.host || '');
@@ -114,12 +114,17 @@ export function ApprovalCard({ approval: a, onDecided }: { approval: ApprovalVie
             )}
           </Typography.Text>
         </Space>
-        {pending && l4 && (
+        {pending && l4 && !readonly && (
           <Typography.Text type="warning" style={{ fontSize: 12 }}>
             高危操作需两步确认：先输入短语「确认执行 {a.request_type}」点批准，再点一次批准生效
           </Typography.Text>
         )}
-        {pending && (
+        {pending && readonly && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            分享视图为只读：审批请在控制台的会话内进行
+          </Typography.Text>
+        )}
+        {pending && !readonly && (
           <>
             <Input.TextArea
               placeholder="备注（可选，随决策记录）"

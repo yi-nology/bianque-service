@@ -186,6 +186,7 @@ function toTimelineItem(
   item: TimelineItem,
   verdicts?: { agent: string; stance: string; reason?: string }[],
   charts?: ChartSpecVM[],
+  readonly = false,
 ): TimelineItemProps {
   switch (item.kind) {
     case 'session-start':
@@ -239,7 +240,7 @@ function toTimelineItem(
         children: (
           <div data-pending-approval={item.approval.status === 'pending' || undefined}>
             <div className="fade-up">
-              <ApprovalCard approval={item.approval} />
+              <ApprovalCard approval={item.approval} readonly={readonly} />
             </div>
           </div>
         ),
@@ -281,7 +282,7 @@ function toTimelineItem(
   }
 }
 
-export function EventTimeline() {
+export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const session = useSessionStore((s) => s.session);
   const steps = useSessionStore((s) => s.steps);
   const events = useSessionStore((s) => s.events);
@@ -436,7 +437,7 @@ export function EventTimeline() {
     };
     for (const seg of rounds) {
       if (seg.kind === 'item' && seg.item) {
-        push(toTimelineItem(seg.item, verdicts, reportCharts), findTextOf(seg.item), jumpKeyOf(seg.item));
+        push(toTimelineItem(seg.item, verdicts, reportCharts, readonly), findTextOf(seg.item), jumpKeyOf(seg.item));
         continue;
       }
       const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
@@ -445,7 +446,7 @@ export function EventTimeline() {
         texts.push('');
         continue;
       }
-      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts, reportCharts), findTextOf(it), jumpKeyOf(it));
+      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts, reportCharts, readonly), findTextOf(it), jumpKeyOf(it));
       if (seg.collapsible) {
         const collapseProps = roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false })));
         props.push(collapseProps);
@@ -469,7 +470,7 @@ export function EventTimeline() {
     if (diagnosingNode) push(diagnosingNode, '');
     if (pendingReport && !liveMarkdown) push(pendingReport, report ?? '');
     return { props, texts };
-  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown, reportCharts, session?.session_id]);
+  }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown, reportCharts, session?.session_id, readonly]);
 
   // 查找匹配（多词 AND）+ 循环定位（对标 ZCode TaskFindDialog 的 1/N 计数与 Enter 循环）
   const findMatches = useMemo(() => {

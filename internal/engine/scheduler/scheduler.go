@@ -430,14 +430,22 @@ func (s *Scheduler) IsChainInView(slug string) bool {
 // spec 2026-09-13-expert-pinned-session §2），其余（含锚点为空白格）走全量决策链。
 // clarify 挂起的确定性衔接在 HandleTask 中先于本方法处理——其直派优先于粘性。
 func (s *Scheduler) classifyFor(ctx context.Context, sess *model.Session, input string, history string) Decision {
-	// 修复意图接力（批次一百五十）：诊断会话（粘性/集群）续轮命中修复词族且上轮已出
-	// 诊断结论时，改派 heal-plan 修复方案面（approval_subject，方案仍走审批闸）——粘性
-	// 诊断专家 readonly 不出执行面，修复诉求此前只能拿到「建议文本」（215 实弹：106
-	// 会话「帮我修复一些」得到第二份诊断报告）。首轮不触发（诊断诉求的「修复」词不抢）；
-	// 上轮无结论不触发（无据可修）。
+	// 修复意图接力（批次一百五十）：诊断会话（粘性/集群/链锚点）续轮命中修复词族且
+	// 上轮已出诊断结论时，改派 heal-plan 修复方案面（approval_subject，方案仍走审批闸）
+	// ——粘性诊断专家 readonly 不出执行面，修复诉求此前只能拿到「建议文本」（215 实弹：
+	// 106 会话「帮我修复一些」得到第二份诊断报告）。首轮不触发（诊断诉求的「修复」词
+	// 不抢）；上轮无结论不触发（无据可修）。
+	// 链出域口径成文（批次一百六十一追加四）：修复词=链出域第三形态（概念题/显式路由
+	// 词之外的显式动作）——heal-plan route_keywords 为空表（修复词不入路由词表），链
+	// 会话修复诉求若按既有出域口径只会滞留链重跑、再诊断一遍；接力改派优先于链重跑，
+	// 锚点不覆写（updatePinned 链锚早退），trace 留痕与另两种逃逸同台可审。
 	if history != "" && strings.TrimSpace(sess.FinalReport) != "" && hasRepairCue(strings.ToLower(input)) {
 		return Decision{Target: "workflow/heal-plan", WantPlan: true,
-			Reason: "修复意图接力：上轮诊断已出结论，改派修复方案面（方案仍走审批）", Source: "repair_handoff"}
+			Reason: "修复意图接力：上轮诊断已出结论，改派修复方案面（方案仍走审批）", Source: "repair_handoff",
+			Trace: []TraceNode{{Layer: "dispatch", Label: "修复意图接力 → workflow/heal-plan",
+				Hit: true, Winner: true, Target: "workflow/heal-plan",
+				Detail: "上轮结论在案，修复词接力改派；链锚点会话=出域第三形态，锚点不覆写"}},
+		}
 	}
 	if pinned := strings.TrimSpace(sess.PinnedExpert); pinned != "" {
 		// 诊断链直派（spec 2026-09-18-chain-v2-workflow §4/§8；2026-10-01 扩到包链）：

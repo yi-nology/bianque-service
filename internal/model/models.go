@@ -32,7 +32,9 @@ type Session struct {
 	// 与决策人，提审链路 Gate.Submit → Approval.CreatedBy 顺流而下。
 	Creator string `gorm:"size:64" json:"creator,omitempty"`
 	Entry   string `gorm:"size:16" json:"entry,omitempty"` // incident|patrol|query
-	Host    string `json:"host,omitempty"`
+	// Host 诊断目标主机：同主机经验路由提示面（批次一百六十一）/目标迁移等 host 维
+	// 查询的取数键（索引追加四补挂，AutoMigrate 幂等建）；集群目标时留空与 Cluster 互斥。
+	Host string `gorm:"index:idx_bq_session_host" json:"host,omitempty"`
 	// Cluster K8s 集群诊断目标(=kubeconfig 凭证名,如 "106"):诊断目标为集群而非
 	// 单机时填此列(Host 留空)——k8sgpt 面经 sidecar 凭证取数,与 SSH Host 语义互斥。
 	Cluster string `gorm:"size:64" json:"cluster,omitempty"`

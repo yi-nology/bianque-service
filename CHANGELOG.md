@@ -3,6 +3,32 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十三 · 双轨对话决策一期（task_nature 槽位 + 通用顾问三棱镜勘探流）
+
+### Added
+- **对标 ZCode「对话决策」形状的 bianque 确定性实现（借形状不借机制）**：评估/咨询类
+  开放问题（「能不能配置 X」「有没有办法」「怎么做」族）此前词面/golden/槽位三层零覆盖、
+  落点漂移到降级自答。①**任务性质槽位 `task_nature`（execute|assess|answer）进意图路由**
+  ——LLM 分类同调用顺带提取（agentkit router 槽位扩展，零额外调用）+ 词面构式确定性
+  治本（强构式=能不能/可行性/评估族，弱构式=怎么做族，KeywordHit 否定守门）；②**评估
+  改派**——强构式在 LLM 面无有效路由时、弱构式在词表全未命中时改派通用顾问；处置词
+  （硬规则在先）/显式域词（rune≥4）/方案意图（want_plan）恒优先不放行，既有确定性路由
+  零漂移；③**通用顾问三棱镜勘探流**：三路只读勘探（站内知识/外部实践/方案构思）并行
+  fanout → N→1 综合 → 评估报告（现状→可行性结论→改法建议→拍板点），综合失败确定性
+  聚合降级收口；扇出数/指令/只读工具面（search_knowledge/memory_search/web_search）
+  代码钉死——对标 ZCode 并行 Explore 的形状，机制走确定性编排（不开放 spawn 自由度）；
+  ④**运维轨轻形态**：task_nature=assess 落真实域专家时随链下发评估口径 SystemReminder
+  （不改派只调口径，对标 quick/deep 模式通道）。
+- **通用顾问专家 seed（platform/generalist）**：brainstorming 技能挂载（探针分级方法论）
+  + 只读工具白名单 + route_desc 进 LLM 候选面 + def 无出站派发边（权限即拓扑不松动）；
+  ops-scheduler dispatch_allow 加边（路由可达校验）。
+
+### 验证
+golden 路由回归 30/30（+5：gitlab 凭证灰区实弹句/可行性/办法征询/处置优先/域词既有例
+回归）· scheduler/agents/engine/service/biz/cmd 包全绿 · make lint 0 issues ·
+architecture-check 过 · 新增单测 5 组（词面扫描/槽位归一/改派判据/评估模式提醒域/
+HandleTask 级三棱镜流程 1+4 环节断言）。
+
 ## [Phase④] - 2026-10-06 · 批次一百八十二 · NL 工作流草稿自修轮（用户实弹 5 连败根治）
 
 ### Fixed

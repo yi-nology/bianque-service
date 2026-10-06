@@ -191,6 +191,15 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			llmSlots = withSlot(llmSlots, SlotTarget, s)
 		}
 	}
+	// 任务性质槽位·LLM 面（批次一百八十三 双轨）：词面构式命中时词面治本（assessScan
+	// 已在 kwSlots），LLM 只补词面抓不住的表述。
+	if raw, has := dec.Slots[SlotTask]; has {
+		if s, ok2 := llmTaskSlot(raw); ok2 {
+			if _, filled := llmSlots[SlotTask]; !filled {
+				llmSlots = withSlot(llmSlots, SlotTask, s)
+			}
+		}
+	}
 	// 统一走 closeLLMWin 收尾（仲裁+留痕+恰一 winner 渲染契约）：
 	// stay/链/专家三类目标同构；concept 走概念类仲裁分支。
 	switch dec.Route {
@@ -315,6 +324,23 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 	return routes, byPath
 }
 
+// generalistRoutable 通用顾问可承接判定（批次一百八十三 双轨）：注册表在册且插拔启用
+// ——缺一即回落既有降级自答路径（旧 experts 目录未重置/管理员停用时行为零漂移）。
+func (r *IntentRouter) generalistRoutable(en func(string) bool) bool {
+	if _, ok := r.table.BySlug(TargetGeneralist); !ok {
+		return false
+	}
+	return en == nil || en(TargetGeneralist)
+}
+
+// generalistPriority 通用顾问的路由优先级（表内声明；表外兜底 P4 展示位）。
+func (r *IntentRouter) generalistPriority() string {
+	if e, ok := r.table.BySlug(TargetGeneralist); ok {
+		return e.RoutePriority
+	}
+	return "P4"
+}
+
 // llmClassifyTimeout 单次意图分类的 LLM 调用上限（会话取消随之生效；挂起的分类不冻结编排）。
 const llmClassifyTimeout = 60 * time.Second
 
@@ -407,6 +433,12 @@ func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned str
 	var trace []TraceNode
 	en := r.enabled() // 插拔视图（nil=全启用）
 	wpKw, kwSlots := r.wantPlanScan(lower)
+	// 任务性质槽位·词面（批次一百八十三 双轨）：评估/咨询构式确定性判定，随 kwSlots
+	// 走全链（LLM 槽位不可推翻）；目标由所在层决定，槽位与目标正交——域词命中照旧归
+	// 域专家，仅无确定性承接时的兜底改派消费本槽（classifyTail）。
+	if s, ok := assessNatureSlot(lower); ok {
+		kwSlots = withSlot(kwSlots, SlotTask, s)
+	}
 	llmTried := false
 	if d, ok := r.classifyHard(lower, en, &trace); ok {
 		d.Trace = trace

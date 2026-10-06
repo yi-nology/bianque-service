@@ -213,6 +213,15 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 						llmSlots = withSlot(llmSlots, SlotTarget, s)
 					}
 				}
+				// 任务性质槽位·LLM 面（批次一百八十三 双轨）：词面构式命中时词面治本
+				//（assessNatureSlot 已在 kwSlots），LLM 只补词面抓不住的表述。
+				if raw, has := dec.Slots[SlotTask]; has {
+					if s, ok2 := llmTaskSlot(raw); ok2 {
+						if _, filled := llmSlots[SlotTask]; !filled {
+							llmSlots = withSlot(llmSlots, SlotTask, s)
+						}
+					}
+				}
 				// 分歧仲裁收尾：LLM 胜出但词表也命中了**更高优先级**的目标时，词表胜——
 				// 高优先级词（P1/P2 复合词、方案词）是更强的显式意图信号，LLM 偏向语义相近
 				// 的描述型专家（实弹：负载曲线被 LLM 判进巡检兜底）。同级冲突仍信 LLM
@@ -268,6 +277,21 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 				Reason: "显式领域词命中「" + kw + "」（" + e.RoutePriority + "，泛词让位）",
 				Source: "keyword", Trace: *trace}
 		}
+	}
+
+	// 评估/咨询诉求改派（批次一百八十三 双轨·通用轨）：强构式（能不能/可行性/评估族）
+	// 且 LLM 面未给出有效路由（能到这说明走了确定性路径或 LLM 失败/低置信）——无确定性
+	// 承接的开放评估问题改派通用顾问勘探，不再落降级自答。三个恒优先不放行：显式域词
+	//（上一块已返回，域评估归域专家）、方案意图（want_plan 在场归故障链）、处置意图
+	//（硬规则在更早层已返回）。weak 构式不在此接管——「怎么做」族交给词表与兜底。
+	if r.generalistRoutable(en) && assessStrong(kwSlots) {
+		cue := kwSlots[SlotTask].Evidence
+		winT("dispatch", "评估诉求 → "+TargetGeneralist, TargetGeneralist,
+			"强评估构式「"+cue+"」且无确定性承接，改派通用顾问勘探（双轨对话决策）")
+		return Decision{Priority: r.generalistPriority(), Target: TargetGeneralist,
+			WantPlan: false, Slots: kwSlots,
+			Reason: "评估/咨询构式「" + cue + "」命中且无确定性路由承接，改派通用顾问（只读勘探+评估报告）",
+			Source: "keyword", Trace: *trace}
 	}
 
 	// ③ 优先级路由 P1→P6（P0 已守门）：与既有语义一致，先全表扫 route_keywords
@@ -328,6 +352,18 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 		}
 	}
 	note("fallback", "P6 症状兜底", "未命中")
+
+	// 弱评估构式兜底改派（批次一百八十三 双轨·通用轨）：「怎么做」族方法咨询在词表
+	// 全未命中时不落引导话术自答——有通用顾问时给真勘探（三路只读勘探+评估报告）。
+	if r.generalistRoutable(en) && assessAny(kwSlots) {
+		cue := kwSlots[SlotTask].Evidence
+		winT("dispatch", "方法咨询 → "+TargetGeneralist, TargetGeneralist,
+			"评估构式「"+cue+"」命中且词表全未命中，改派通用顾问勘探")
+		return Decision{Priority: r.generalistPriority(), Target: TargetGeneralist,
+			WantPlan: false, Slots: kwSlots,
+			Reason: "方法咨询「" + cue + "」且无词表承接，改派通用顾问（只读勘探+评估报告）",
+			Source: "keyword", Trace: *trace}
+	}
 
 	// ⑤ 降级自答。
 	winT("self", "降级自答（P5 概念类）", TargetSelf, "无任何规则命中，按概念类引导")

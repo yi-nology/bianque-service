@@ -149,6 +149,11 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 			if note := dispatchContextNote(sess, dec); note != "" {
 				flowInput += "\n\n" + note
 			}
+			// 评估模式声明（批次一百八十三 双轨·运维轨轻形态）：task_nature=assess 且
+			// 落点为真实域专家时随链下发评估口径提醒（不改派只调口径，SystemReminder 单源）。
+			if note := s.assessModeNote(dec); note != "" {
+				flowInput += "\n\n" + note
+			}
 		}
 	}
 	return flowInput, dec

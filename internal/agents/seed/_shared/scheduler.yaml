@@ -20,6 +20,7 @@ dispatch_allow:
   - platform/script-assistant
   - platform/report-assistant
   - platform/websearch
+  - platform/generalist
   - compliance/change-control
   - specialists/security-assistant
   - specialists/memory-analysis

@@ -12,3 +12,4 @@ route_groups:
 - status_query
 - monitoring
 - kubernetes
+- consulting

@@ -28,8 +28,9 @@ const (
 	TargetScriptAssistant   = "platform/script-assistant"
 	TargetTerminalAssistant = "platform/terminal-assistant"
 	TargetKnowledgeBase     = "platform/knowledge-base"
-	TargetWebSearch         = "platform/websearch" // P5 概念类兜底（websearch 配置了才派发；调度器内部直达）
-	TargetSelf              = "self"               // 调度自答（P5 概念类）——未接检索时给引导话术
+	TargetWebSearch         = "platform/websearch"  // P5 概念类兜底（websearch 配置了才派发；调度器内部直达）
+	TargetSelf              = "self"                // 调度自答（P5 概念类）——未接检索时给引导话术
+	TargetGeneralist        = "platform/generalist" // 通用顾问（批次一百八十三 双轨·通用轨）：评估/咨询类开放问题三棱镜勘探
 )
 
 // TraceNode 决策树节点（intent_routed 事件 payload.trace[] 的元素）：本条输入依次经过的
@@ -80,6 +81,7 @@ type keywordRule = agents.HardRule
 var routerSlotSpecs = []agentkitrouter.SlotSpec{
 	{Name: SlotPlan, Description: "用户是否要求产出方案/处置/修复/执行变更动作（true/false）；纯咨询、查询现状、解释概念为 false"},
 	{Name: SlotTarget, Description: "用户输入指向的诊断目标类型：host=远程主机（含主机名/IP）| k8s=K8s 集群或 Pod | local=本机 | none=未提及目标；不确定时省略本槽"},
+	{Name: SlotTask, Description: "任务性质：execute=要求动手执行/变更操作 | assess=评估可行性/方案建议/做法咨询类开放问题（如「能不能做X」「X怎么做」「值不值得」） | answer=纯知识问答；不确定时省略本槽"},
 }
 
 // routerSlots 分类调用的实际槽位集：plan 槽恒在；standard_symptom 槽仅当词表声明了

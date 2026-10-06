@@ -6,7 +6,11 @@
 // 事件消费者零改动），Slots 随 intent_routed 事件携带完整来源与证据供复盘。
 package scheduler
 
-import "strings"
+import (
+	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+)
 
 // 槽位名（Slots map 的 key）。
 const (
@@ -14,7 +18,21 @@ const (
 	SlotAction   = "action"           // 交互动作（值 "clarify" = 消歧反问；槽位缺席 = 正常路由）
 	SlotStandard = "standard_symptom" // 输入标准化（值 "dimension[:refined]"，Evidence=命中词条；输入标准化层）
 	SlotTarget   = "target_kind"      // 诊断目标类型（值 host|k8s|local|none；目标确认层 target.go 消费）
+	SlotTask     = "task_nature"      // 任务性质（值 execute|assess|answer；双轨对话决策轨判定，批次一百八十三）
 )
+
+// 任务性质槽位取值（批次一百八十三，双轨对话决策）：execute=动手执行/变更（既有确定性
+// 路由承接）；assess=评估可行性/方案建议/做法咨询（无确定性承接时改派通用顾问勘探）；
+// answer=纯知识问答（concept 守卫与自答既有面承接）。槽位缺席 = 未判，一切照旧——
+// 行为零漂移是本槽位的硬约束。
+const (
+	TaskNatureExecute = "execute"
+	TaskNatureAssess  = "assess"
+	TaskNatureAnswer  = "answer"
+)
+
+// TaskNature 任务性质槽位值（缺席 = 空串）。
+func (s Slots) TaskNature() string { return s[SlotTask].Value }
 
 // withSlot 槽位写入（nil map 惰性初始化）。
 func withSlot(s Slots, name string, v Slot) Slots {
@@ -64,6 +82,86 @@ func llmTargetKindSlot(raw string) (Slot, bool) {
 		return Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
 	}
 	return Slot{}, false
+}
+
+// llmTaskSlot LLM 面任务性质槽位：枚举校验，越界值视为幻觉丢弃。词面构式（assessScan）
+// 命中时词面治本，LLM 不可推翻——与 plan/target_kind 槽同一纪律。
+func llmTaskSlot(raw string) (Slot, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case TaskNatureExecute, TaskNatureAssess, TaskNatureAnswer:
+		return Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
+	}
+	return Slot{}, false
+}
+
+// 评估/咨询构式词族（批次一百八十三，双轨轨判定词面）。
+//
+// 强构式=明确的可行性/评估诉求（「能不能/可行性/评估一下」族）——LLM 面未给出有效
+// 路由时在弱关键词层之前接管改派通用顾问：这类问句是评估不是处置，P1-P6 泛词命中
+// （「配置」「告警」）不是它想要的承接。显式域词（rune≥4 复合短语）恒优先——
+// 「k8s集群诊断:评估节点健康」归域专家；处置词/方案词恒优先——硬规则在先，
+// want_plan 在场不改派（「能不能给个修复方案」归故障链）。
+//
+// 弱构式=「怎么做」族方法咨询——只在降级自答前接管（词表全未命中时给真勘探，
+// 不给引导话术）：任何词表命中都不被它抢。
+//
+// 全部走 KeywordHit（自带否定守门，「不要评估」不误命中）。
+var (
+	strongAssessCues = []string{
+		"能不能", "能否", "可不可以", "可不可行", "是否可行", "可行性",
+		"有没有办法", "有没有方案", "有什么办法", "值不值得",
+		"评估一下", "评估下", "帮我评估", "帮我分析下值不值",
+	}
+	weakAssessCues = []string{
+		"怎么做", "怎么弄", "怎么搞", "怎么办", "怎么改",
+		"如何实现", "怎么实现", "怎么解决", "怎么处理",
+	}
+)
+
+// assessCue 评估构式扫描：返回首个命中的构式词（strong=强构式先行；均未命中 ok=false）。
+func assessCue(lower string) (cue string, strong bool, ok bool) {
+	for _, c := range strongAssessCues {
+		if agents.KeywordHit(lower, c) {
+			return c, true, true
+		}
+	}
+	for _, c := range weakAssessCues {
+		if agents.KeywordHit(lower, c) {
+			return c, false, true
+		}
+	}
+	return "", false, false
+}
+
+// assessNatureSlot 任务性质槽位·词面（确定性治本兜底，LLM 不可推翻）。
+func assessNatureSlot(lower string) (Slot, bool) {
+	cue, _, ok := assessCue(lower)
+	if !ok {
+		return Slot{}, false
+	}
+	return Slot{Value: TaskNatureAssess, Source: "keyword", Evidence: cue}, true
+}
+
+// strongCue 构式词是否属强构式族（改派档位判定用）。
+func strongCue(cue string) bool {
+	for _, c := range strongAssessCues {
+		if c == cue {
+			return true
+		}
+	}
+	return false
+}
+
+// assessStrong 强评估改派判据：任务性质=assess、构式属强族、且无方案意图（方案词在
+// 场归故障链——「能不能给个修复方案」是方案诉求不是咨询）。只消费词面来源的槽位：
+// LLM 面给出有效路由时决策即刻返回到不了这里，而仲裁翻案分支按纪律丢弃 LLM 槽。
+func assessStrong(s Slots) bool {
+	return assessAny(s) && strongCue(s[SlotTask].Evidence)
+}
+
+// assessAny 评估改派判据（强弱均含）：任务性质=assess 且无方案意图。
+func assessAny(s Slots) bool {
+	return !s.PlanTrue() && s[SlotTask].Value == TaskNatureAssess
 }
 
 // planSuffix 决策树留痕后缀：方案槽位已填充为 true 时在胜出节点上可见

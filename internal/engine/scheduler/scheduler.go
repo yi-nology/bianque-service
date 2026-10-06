@@ -400,6 +400,10 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 				"诊断链已停用"), nil
 		}
 		return s.runPackChain(ctx, sess, flowInput, input, s.d().Chains[dec.Target], dec.WantPlan)
+	case dec.Target == TargetGeneralist:
+		// 通用评估流（批次一百八十三 双轨·通用轨）：三棱镜只读勘探+综合，评估报告收口。
+		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
+		return s.generalistFlow(ctx, sess, input, flowInput)
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
 		if s.d().Search != nil {
 			return s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)

@@ -121,3 +121,23 @@ cases:
     input: 磁盘满了怎么清理
     want_target: specialists/io-analysis
     comment: A20 fixture；假 embedding 曾劫至 host-quick-audit
+
+  # ── 双轨对话决策一期（批次一百八十三）：无确定性承接的评估/咨询类开放问题改派通用
+  #    顾问（platform/generalist 三棱镜勘探）。恒优先不放行：处置词（硬规则在先）、
+  #    显式域词（rune≥4）、方案意图（want_plan）——既有确定性路由零漂移。──
+  - name: 评估构式·灰区咨询改派通用顾问
+    input: 能不能通过自然语言对话让系统帮我配置gitlab智能体的账号凭证
+    want_target: platform/generalist
+    comment: 2026-10-06 用户实弹句原型（ZCode 同款场景）；「能不能」强评估构式，无域词无确定性承接
+  - name: 评估构式·可行性评估
+    input: 评估一下把现有日志系统迁移到 ClickHouse 的可行性
+    want_target: platform/generalist
+  - name: 评估构式·办法征询
+    input: 服务器证书快过期了，有没有办法自动轮换
+    want_target: platform/generalist
+  - name: 处置意图优先于评估构式
+    input: 能不能帮我kill掉占用内存最高的进程
+    want_target: workflow/fault-diagnosis
+    want_plan: true
+    want_source: keyword-hard
+    comment: 硬规则在决策链最前，「能不能」构式不得劫持处置意图

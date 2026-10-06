@@ -6,6 +6,26 @@
 > 纪律：批次号以 `BATCHES.md` 领用为准，本路线只排阶段**不占号**；每件落地仍走
 > 「确定性优先 / LLM 增益件缺省关可旁路 / golden 必配 / 显性化开关」项目纪律。
 
+## 实施状态（2026-10-06 滚动更新）
+
+| # | 状态 | 批次/说明 |
+|---|---|---|
+| R1 记忆召回语义化 | ⏸ 阻塞 | memory_svc.go 并行 WIP，落树即开工 |
+| R2 MCP 治理面 conf→DB | ✅ | 一百八十七（452c450），沙盘四连实弹+重启持久化 |
+| R3 双校准+track | ⏸ 阻塞 | route.go/intent_types.go 并行 WIP |
+| R4 spawn 两期 | 排队 | 依赖 R7-B2；dispatch_explore 未动工 |
+| R5 链级回边 | ◐ 第一步✅ | 一百八十九（4301f41）跟进率卡+指标落地；二步等 needs_followup 率数据+chain_eval.go WIP 清 |
+| R6 观测出口三件 | ✅ | 一百八十八（142b7bc）：gen_ai 指标+OTLP http 通道（runbook docs/OBSERVABILITY_EXIT_20261006.md）+eval_auto 定期评测；真实 Langfuse 对接挂账 215 |
+| R7 通用轨 | ◐ | A/B1/C 已在 183/184 落地；余=B2 通用顾问+dispatch_explore+nl-draft 交接 |
+| R8 OAuth 动态凭证 | 排队 | 设计在案（授权码流+刷新+到期审计），多面大件 |
+| R9 消费端校验 | ✅ | 大半已被批 111 清偿；一百九十（2bc65f6）收 InvokeTool 最后一口 |
+| R10 RAG 混合检索 | 勘探✅ | 结论：检索在 agentkit 上游（local=TF-IDF 非裸包含/milvus 纯向量/无 rerank）；混合=跨仓批（agentkit 融合+bianque 接线+校准） |
+| R11 成本路由+缓存 | 审计✅ | 前缀序已缓存友好（soul→skills→memory→envnotes，无时间戳）+cached 指标已就绪（188）；成本路由需拍板（质量/成本权衡） |
+| R12 优先级调度 | ⏸ 阻塞 | dispatcher.go 并行 WIP |
+| R13 注入检测 | ✅ | 一百九十一（4539991）WARN 面：七构式词表双路径接线，不阻断 |
+| R14 hub 生态放量 | 持续 | gitlab-ops 0.1.1 起步；内容运营轴 |
+| R15 生成中快照 | 维持不做 | 批 133 判定不变 |
+
 ## 治理不变量（全线适用，spawn 尤其）
 
 1. 审批门不破：任何新执行面（回边重跑、spawn 派工、OAuth 刷新）携带变更动作必过审批+执行凭据。

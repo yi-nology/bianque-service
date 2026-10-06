@@ -160,7 +160,7 @@ func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessi
 	var b strings.Builder
 	n := 0
 	for _, st := range steps {
-		if st.Status != stepInterrupted && !(includeRunning && st.Status == stepRunning) {
+		if st.Status != stepInterrupted && (!includeRunning || st.Status != stepRunning) {
 			continue
 		}
 		if n == 0 {

@@ -120,16 +120,16 @@ var (
 // （jsonrepair 递归序），域内键的语义收敛在此裁决。
 func normalizeReportMap(m map[string]any) {
 	for k, v := range m {
-		switch {
-		case k == "decision":
+		switch k {
+		case "decision":
 			normalizeDecision(m, k, v)
-		case k == "scope":
+		case "scope":
 			normalizeScope(m, k, v)
-		case k == "charts":
+		case "charts":
 			normalizeCharts(m, k, v)
-		case k == "requires_execution" || k == "requires_approval":
+		case "requires_execution", "requires_approval":
 			normalizeBoolField(m, k, v)
-		case k == "evidence":
+		case "evidence":
 			normalizeEvidenceTools(m, k, v)
 		}
 	}

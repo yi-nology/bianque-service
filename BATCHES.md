@@ -92,5 +92,7 @@
 
 | 一百七十四 | 挂账清偿·工作流统一面二批：①全局「运行」Tab——/chains/runs 空 slug 语义扩展=全工作流 entry=chain 会话统一视图（零 IDL 变更，service 层空参跳过 pinned_expert 过滤）+/automations/runs 空 automation_id 全局簿记模式（团队作用域=可见规则集 IN 查询，定时触发 skipped/failed 在统一面显形）+前端 WorkflowsView 第三 Tab（工作流运行主表+定时触发簿记异常段）；②内置工作流模板只读卡（fault/patrol 等引擎代码流以卡态呈现，诚实标注非画布编排+关联定时任务数）——诊断链+定时任务统一面挂账全清 | ZCode 会话（本会话） | 领号 |
 
+| 一百七十五 | make lint 存量债清零（20 项：errcheck 2+staticcheck 18，biz/ 本就零发现）：①errcheck——acp/server.go SSE 写出器 `defer w.Flush()` 改显式忽略闭包、markettool/packexpert zipDir 改具名返回+Close 错误传播（zip 关闭失败=中央目录截断不能静默，调用方 cmdPackExpert 错误面既有）；②staticcheck——SA1012 acp waitTerminal 轮询 nil Context 改 context.TODO（补 context 导入）；SA1019 deprecated PendingInput 兼容读 6 处（scheduler_test 4/ repo_session_input 承接迁移/ session_svc carry）挂 `//nolint:staticcheck`+撤列批理由（deprecation 注释本就标注这些是合法 legacy 读）；QF1008 选择器穿透嵌入字段 5 处（fakeoidc/oidc_test rsa key 直取、tools_plane info.ToJSONSchema 提升方法、repo_session db.Name() 走 gorm 访问器）；QF1002 tagged switch 3 处（report_repair normalizeReportMap/ scheduler intent 追问轮选路/ askops readonly_parse 词法器）；QF1001 De Morgan 2 处（scheduler queue/ askops sqlscan）；③顺收编 3 文件提交态非 gofmt（acp/server 全文件对齐+eventbus/hub 注释空格+runner/artifacts_view 常量对齐——纯空白零语义） | ZCode 会话（本会话；一百七十四被工作流二批捷足顺延） | 已提交已推（make lint **0 issues**+触及包测试全绿 acp/markettool/protocol/runner/repo/askops/eventbus+gofmt 干净+scheduler 包 TestClassifyLLMPath 单红经 stash 定责法实证无我方改动同红=并行在途 normalize/autonomy 面非本批） |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

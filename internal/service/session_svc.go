@@ -495,7 +495,7 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer
 			}
 		}
 		if strings.TrimSpace(carry) == "" {
-			carry = src.PendingInput
+			carry = src.PendingInput //nolint:staticcheck // legacy 承接（fork/压缩在途承接兼容读，列撤除批再删）
 		}
 	}
 	policyMode, err := s.admitSessionPolicy(v, v.Identity, src.PolicyMode)

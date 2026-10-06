@@ -1012,8 +1012,8 @@ func TestCancelClearsPendingInput(t *testing.T) {
 	if row.Status != "cancelled" {
 		t.Fatalf("应落 cancelled 终态, got %s", row.Status)
 	}
-	if row.PendingInput != "" {
-		t.Fatalf("取消应清空排队列, got %q", row.PendingInput)
+	if row.PendingInput != "" { //nolint:staticcheck // legacy 列兼容读（fork 承接/迁移语义验证，列撤除批再删）
+		t.Fatalf("取消应清空排队列, got %q", row.PendingInput) //nolint:staticcheck
 	}
 }
 
@@ -1067,7 +1067,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 		t.Fatalf("降级路径第二轮应收敛 succeeded: %s %v", status2, err)
 	}
 	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
-	if row.PendingInput != "" {
-		t.Fatalf("第二轮认领应消费接管消息, got %q", row.PendingInput)
+	if row.PendingInput != "" { //nolint:staticcheck // legacy 列兼容读（fork 承接/迁移语义验证，列撤除批再删）
+		t.Fatalf("第二轮认领应消费接管消息, got %q", row.PendingInput) //nolint:staticcheck
 	}
 }

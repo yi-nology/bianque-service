@@ -260,7 +260,8 @@ func MigratePendingInputLegacy(ctx context.Context, db *gorm.DB) (int, error) {
 			}
 			if cnt == 0 {
 				if err := tx.Create(&model.SessionInput{
-					SessionID: rows[i].SessionID, Status: InputAdmitted, Content: rows[i].PendingInput,
+					SessionID: rows[i].SessionID, Status: InputAdmitted,
+					Content: rows[i].PendingInput, //nolint:staticcheck // legacy 承接迁移（行内队列→bq_session_input，列撤除批再删）
 				}).Error; err != nil {
 					return err
 				}

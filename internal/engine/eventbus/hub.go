@@ -50,7 +50,7 @@ func (h *Hub) Subscribe(sessionID string) (<-chan Event, func()) {
 }
 
 // Publish 向会话订阅者投递（非阻塞；满缓冲丢帧计数）。SessionID 为空的系统级事件
-//（expert_toggled 等）无会话受众，直接忽略——系统事件经 /audit 面，不走 SSE。
+// （expert_toggled 等）无会话受众，直接忽略——系统事件经 /audit 面，不走 SSE。
 func (h *Hub) Publish(ev Event) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

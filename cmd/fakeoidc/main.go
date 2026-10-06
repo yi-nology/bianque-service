@@ -65,8 +65,8 @@ func (p *idp) discovery(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (p *idp) jwks(w http.ResponseWriter, _ *http.Request) {
-	b := p.key.PublicKey.N.Bytes()
-	e := []byte{byte(p.key.PublicKey.E >> 16), byte(p.key.PublicKey.E >> 8), byte(p.key.PublicKey.E)}
+	b := p.key.N.Bytes()
+	e := []byte{byte(p.key.E >> 16), byte(p.key.E >> 8), byte(p.key.E)}
 	_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 		"kty": "RSA", "kid": "k1",
 		"n": base64.RawURLEncoding.EncodeToString(b),

@@ -111,18 +111,18 @@ func splitArgv(seg string) ([]string, error) {
 				b.WriteRune(r)
 			}
 		default:
-			switch {
-			case r == '\'':
+			switch r {
+			case '\'':
 				inSingle = true
-			case r == '"':
+			case '"':
 				inDouble = true
-			case r == '\\':
+			case '\\':
 				if i+1 >= len(runes) {
 					return nil, fmt.Errorf("trailing backslash in command")
 				}
 				b.WriteRune(runes[i+1])
 				i++
-			case r == ' ' || r == '\t':
+			case ' ', '\t':
 				flushTok()
 			default:
 				b.WriteRune(r)

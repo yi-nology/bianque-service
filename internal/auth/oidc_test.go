@@ -54,8 +54,8 @@ func newFakeIdP(t *testing.T, aud string) *fakeIdP {
 		})
 	})
 	mux.HandleFunc("/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
-		b := key.PublicKey.N.Bytes()
-		e := []byte{byte(key.PublicKey.E >> 16), byte(key.PublicKey.E >> 8), byte(key.PublicKey.E)}
+		b := key.N.Bytes()
+		e := []byte{byte(key.E >> 16), byte(key.E >> 8), byte(key.E)}
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 			"kty": "RSA", "kid": "k1",
 			"n": base64.RawURLEncoding.EncodeToString(b),

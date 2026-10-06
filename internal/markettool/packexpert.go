@@ -75,14 +75,19 @@ func cmdPackExpert(args []string) error {
 }
 
 // zipDir 目录打 zip：zip 根 = 目录名（单层包目录形态），条目名相对 src 的父目录。
-func zipDir(srcDir, outPath, rootName string) error {
+func zipDir(srcDir, outPath, rootName string) (err error) {
 	f, err := os.Create(outPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	w := zip.NewWriter(f)
-	defer w.Close()
+	defer func() {
+		// zip 关闭失败=中央目录未落盘（包截断），不能静默。
+		if cerr := w.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}()
 
 	return filepath.Walk(srcDir, func(p string, info os.FileInfo, err error) error {
 		if err != nil {

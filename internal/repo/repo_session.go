@@ -221,7 +221,7 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 // 「SELECT 后逐行 UPDATE」N+1）；SQLite（tests）保持先 SELECT 后逐行条件 UPDATE 的
 // 同语义路径。
 func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
-	if db.Dialector.Name() == "postgres" {
+	if db.Name() == "postgres" {
 		var claimed []model.Session
 		err := db.WithContext(ctx).Raw(`
 			UPDATE bq_session SET owner = ?
@@ -306,15 +306,17 @@ func SetSessionTeamID(ctx context.Context, db *gorm.DB, sessionID, teamSlug stri
 		Update("team_id", teamSlug).Error
 }
 
-// ListChainRunSummaries 链运行历史（entry=chain 且 pinned_expert=链 slug；新→旧）。
-// 链会话由 ChainSvc.Run 经 sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），
-// 该列即「这条会话属于哪条链」的查询键。
+// ListChainRunSummaries 链运行历史（entry=chain；新→旧）。链会话由 ChainSvc.Run 经
+// sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），该列即「这条会话属于
+// 哪条链」的查询键。批次一百七十四：空 slug=跳过该过滤（全工作流运行统一视图）。
 func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit int) ([]SessionSummary, error) {
 	var out []SessionSummary
-	err := db.WithContext(ctx).Model(&model.Session{}).
-		Where("entry = ? AND pinned_expert = ?", "chain", slug).
-		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at").
+	q := db.WithContext(ctx).Model(&model.Session{}).Where("entry = ?", "chain")
+	if slug != "" {
+		q = q.Where("pinned_expert = ?", slug)
+	}
+	err := q.Select("session_id", "case_id", "status", "title", "host",
+		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at").
 		Order("id DESC").Limit(limit).
 		Find(&out).Error
 	return out, err

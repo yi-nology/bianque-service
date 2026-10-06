@@ -193,8 +193,8 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 	}
 	// 统一走 closeLLMWin 收尾（仲裁+留痕+恰一 winner 渲染契约）：
 	// stay/链/专家三类目标同构；concept 走概念类仲裁分支。
-	switch {
-	case dec.Route == followupStayRouteName:
+	switch dec.Route {
+	case followupStayRouteName:
 		if d, arbitrated := r.closeLLMWin(lower, en, trace, "stay", pinned, r.pinnedPriority(pinned),
 			dec.Confidence, "保持当前绑定专家", llmSlots, kwSlots); arbitrated {
 			return d, true
@@ -203,7 +203,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Slots:  llmSlots,
 			Reason: fmt.Sprintf("追问轮编排器选路：stay（conf=%.2f），保持粘性", dec.Confidence),
 			Source: "llm", Trace: *trace}, true
-	case dec.Route == "concept":
+	case "concept":
 		if d, arbitrated := r.closeLLMWin(lower, en, trace, "concept", TargetSelf, "P5",
 			dec.Confidence, "概念类", nil, kwSlots); arbitrated {
 			return d, true

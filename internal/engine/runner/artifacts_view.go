@@ -26,7 +26,7 @@ const (
 	// 链中专家的唯一通道——链节点 instruction 是模板固定文本，历史只能随 artifacts 走，
 	// 此字段必须渲染（TestMultiTurnQueueAndAutoContinue 钉住该语义）；上限只防异常超长。
 	artifactsSymptomCap  = 4200
-	artifactsEvidenceN   = 2   // 完整块保留的证据条数（首 N 条；其余计数留痕）
+	artifactsEvidenceN   = 2 // 完整块保留的证据条数（首 N 条；其余计数留痕）
 	artifactsSnippetCap  = 160
 	artifactsFollowupCap = 120
 	artifactsLineCap     = 100 // 降级单行的结论截断

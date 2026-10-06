@@ -12,6 +12,7 @@ package acp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +49,7 @@ func Serve(in io.Reader, out io.Writer, opts Options) error {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024) // 长提示（粘贴日志）上限 4MB
 	w := bufio.NewWriter(out)
-	defer w.Flush()
+	defer func() { _ = w.Flush() }()
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -88,14 +89,14 @@ func writeLine(w io.Writer, v any) error {
 
 // bridge 会话状态与 API 桥接。
 type bridge struct {
-	opts    Options
-	client  *http.Client
+	opts     Options
+	client   *http.Client
 	sessions map[string]string // acp sessionId → 扁鹊 session_id
-	nextID  int
+	nextID   int
 }
 
 type rpcResponse struct {
-	JSONRPC string `json:"jsonrpc"`
+	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
@@ -118,7 +119,7 @@ func (b *bridge) dispatch(req *rpcRequest) (*rpcResponse, []any) {
 		return &rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]any{
-				"loadSession":       false,
+				"loadSession":        false,
 				"promptCapabilities": map[string]bool{},
 			},
 			"agentCard": map[string]any{
@@ -215,7 +216,7 @@ func (b *bridge) waitTerminal(sid string) (map[string]any, error) {
 	// 轮询骨架单源 ekit/pkg/retry.Poll（ekit v0.34.0 起收编）：cond 错误立即透传，
 	// 超时统一收敛为业务文案。
 	var session map[string]any
-	err := ekitretry.Poll(nil, time.Second, promptTimeout, func() (bool, error) {
+	err := ekitretry.Poll(context.TODO(), time.Second, promptTimeout, func() (bool, error) {
 		// 详情信封为 {data:{session:{...}}}（SessionDetailView；实弹：按 data.* 直读
 		// 状态恒空，轮询到超时——e2e A83 首跑在案）。
 		var out struct {

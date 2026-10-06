@@ -70,7 +70,7 @@ func sqlTokens(sql string) []sqlTok {
 			}
 		case r == '/' && i+1 < len(runes) && runes[i+1] == '*':
 			i += 2
-			for i+1 < len(runes) && !(runes[i] == '*' && runes[i+1] == '/') {
+			for i+1 < len(runes) && (runes[i] != '*' || runes[i+1] != '/') {
 				i++
 			}
 			i++

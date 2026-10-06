@@ -55,7 +55,7 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 		if err != nil || info == nil || info.ParamsOneOf == nil {
 			continue // 无参工具（ParamsOneOf nil）不占 schema 体积
 		}
-		js, err := info.ParamsOneOf.ToJSONSchema()
+		js, err := info.ToJSONSchema()
 		if err != nil || js == nil {
 			continue
 		}

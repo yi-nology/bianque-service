@@ -1,7 +1,7 @@
 // 自动化新建/编辑抽屉（共享组件）：AutomationsView（规则页）与时间线建议卡
 // （automationDraftStore 驱动）两个入口共用。editing 优先于 draft——编辑态整行回填，
 // 建议态按草稿预填（标题/入口/输入/目标机/cron 提示）。
-import { App as AntApp, Button, Collapse, DatePicker, Drawer, Form, Input, InputNumber, Radio, Segmented, Select, Space, Tag } from 'antd';
+import { App as AntApp, Alert, Button, Collapse, DatePicker, Drawer, Form, Input, InputNumber, Radio, Segmented, Select, Space, Tag, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
@@ -81,18 +81,22 @@ export function AutomationFormDrawer({
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
 
-  // NL 抽取回填（批次一百七十九）：ok→全字段回填（run_at 转 dayjs 供 DatePicker）+
-  // 刷新 cron 预览；!ok→话术 warning（服务端已归一失败原因）。
+  // NL 抽取回填（批次一百七十九；一百八十一追加与工作流画布侧统一同构）：
+  // ok→全字段回填（run_at 转 dayjs 供 DatePicker）+刷新 cron 预览；!ok→内联 Alert
+  // （与工作流侧同款，改话术原地重试），网络错误仍走 toast。
   const [nlLoading, setNlLoading] = useState(false);
+  const [nlText, setNlText] = useState('');
+  const [nlIssues, setNlIssues] = useState<string[] | null>(null);
   const nlFill = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
     setNlLoading(true);
+    setNlIssues(null);
     void autoApi
       .nlDraftAutomation(trimmed)
       .then((r) => {
         if (!r.ok) {
-          message.warning(r.message || '没能从这句话里解析出定时任务，请换个说法');
+          setNlIssues([r.message || '没能从这句话里解析出定时任务，请换个说法重试']);
           return;
         }
         const patch: Partial<FormValues> = {
@@ -110,9 +114,9 @@ export function AutomationFormDrawer({
         }
         form.setFieldsValue(patch);
         if (patch.cron_expr) fetchPreview(patch.cron_expr);
-        message.success('已解析回填，请确认后提交');
+        message.success('草稿已回填表单——确认修改后再提交');
       })
-      .catch((e) => message.error(errMsg(e, '解析失败')))
+      .catch((e) => message.error(errMsg(e, '生成失败')))
       .finally(() => setNlLoading(false));
   };
 
@@ -127,6 +131,8 @@ export function AutomationFormDrawer({
 
   useEffect(() => {
     if (!open) return;
+    setNlText('');
+    setNlIssues(null);
     form.setFieldsValue({
       title: editing?.title ?? draft?.title ?? '',
       trigger_type: (editing?.trigger_type as 'cron' | 'run_at') ?? 'cron',
@@ -208,17 +214,47 @@ export function AutomationFormDrawer({
       destroyOnClose
     >
       <Form<FormValues> form={form} layout="vertical" onFinish={submit}>
-        {/* 自然语言创建（批次一百七十九）：一句话→LLM 抽取草稿回填表单（不落库），
-            人工确认后照常提交——治理零弱化。仅新建态显形（编辑/建议预填态已有值）。 */}
+        {/* 自然语言创建（批次一百七十九；一百八十一追加与工作流画布侧统一同构：
+            标签行+受控输入+内联 Alert，生成草稿不落库人工确认后才提交——治理零弱化。
+            仅新建态显形（编辑/建议预填态已有值）。 */}
         {!editing && !draft && (
-          <Form.Item label="用一句话创建" extra="例：每天早上九点巡检核心机 / 10 分钟后查一次磁盘水位——解析后回填下方表单，可再修改">
+          <div>
+            <Space size={8} align="baseline" wrap>
+              <Typography.Text strong style={{ fontSize: 12 }}>
+                用一句话创建
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                可跳过——生成草稿回填后可修改，人工确认后才保存；不满意可改话术重新生成
+              </Typography.Text>
+            </Space>
             <Input.Search
-              enterButton={nlLoading ? '解析中…' : '解析预填'}
+              style={{ marginTop: 4 }}
+              enterButton={nlLoading ? '生成中…' : '生成草稿'}
               disabled={nlLoading}
-              placeholder="描述要创建的定时任务"
-              onSearch={(v) => void nlFill(v)}
+              value={nlText}
+              onChange={(e) => setNlText(e.target.value)}
+              onSearch={() => void nlFill(nlText)}
+              maxLength={1000}
+              placeholder="例：每天早上九点巡检核心机，或 10 分钟后查一次磁盘水位"
             />
-          </Form.Item>
+            {nlIssues && (
+              <Alert
+                type="error"
+                showIcon
+                closable
+                onClose={() => setNlIssues(null)}
+                style={{ marginTop: 6 }}
+                message="未能生成草稿"
+                description={
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {nlIssues.map((iss, k) => (
+                      <li key={k}>{iss}</li>
+                    ))}
+                  </ul>
+                }
+              />
+            )}
+          </div>
         )}
         {/* 两段式（spec 2026-09-20-workbench-round2）：基本段 5 项按「做什么/什么时候/在哪」
             心智排序；专家直派/执行策略/重叠/上限收进高级折叠。字段名不动，建议卡预填兼容。 */}

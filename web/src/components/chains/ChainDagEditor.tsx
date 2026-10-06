@@ -436,10 +436,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
           <div>
             <Space size={8} align="baseline" wrap>
               <Typography.Text strong style={{ fontSize: 12 }}>
-                用一句话生成草稿
+                用一句话创建
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                可跳过——生成后画布预填，审阅修改后才保存；不满意改话术重新生成
+                可跳过——生成草稿回填后可修改，人工确认后才保存；不满意可改话术重新生成
               </Typography.Text>
             </Space>
             <Input.Search

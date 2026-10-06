@@ -1,16 +1,21 @@
-// 链模板页（spec 2026-09-18-chain-v2-workflow §9）：自定义诊断链管理——列表（启停/运行/
-// 记录/编辑/删除）+ 画布编辑器（DAG 拓扑 + 属性面板 + YAML 直编 + 客户端预检/服务端校验）
-// + 触发弹窗（目标主机必填提示防 execute 静默落本机）。
-// 语义提醒：链可派发不可路由——触发只有手动 run / automation entry=chain / 告警 labels.chain。
-import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
-import { ApartmentOutlined, CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+// 工作流编排面（批次一百七十二由诊断链页原地演化，spec 2026-09-18-chain-v2-workflow §9）：
+// 自定义工作流列表（启停/触发徽标/运行/记录/编辑/删除）+ 画布编辑器（DAG 拓扑 + 属性面板 +
+// YAML 直编 + 客户端预检/服务端校验）+ 触发弹窗（目标主机必填提示防 execute 静默落本机）
+// + 触发器抽屉（定时触发/告警路由收拢）+ 运行记录（失败可重跑，admin 有评测回归入口）。
+// 语义提醒：工作流可派发不可路由——触发只有手动 run / 定时触发器(entry=chain) / 告警路由。
+import { App as AntApp, Button, Collapse, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { ApartmentOutlined, CaretRightOutlined, ClockCircleOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
-import type { ChainAlertRouteView, ChainRunView, ChainTemplateView } from '../../types/api';
+import * as autoApi from '../../api/automations';
+import type { AutomationView, ChainAlertRouteView, ChainRunView, ChainTemplateView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
+import { useAuthStore } from '../../store/authStore';
 import type { ChainSpecVM } from '../../utils/chainGraph';
+import { collectWorkflowTriggers } from '../../utils/workflowTriggers';
+import { CHAIN_ROUTE_STATUS } from '../../utils/vocab';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { errMsg } from '../../api/client';
@@ -19,53 +24,51 @@ import { formatTokens } from '../../utils/usage';
 import { useListResource } from '../../hooks/useListResource';
 import { ChainDagEditor } from './ChainDagEditor';
 import { ChainTopologyDrawer } from './ChainTopologyDrawer';
+import { ChainTriggersDrawer } from './ChainTriggersDrawer';
 
-// 告警→链路由规则状态 → 展示（管理面一期只读：规则在服务端 conf，修改重启生效）。
-const ROUTE_STATUS: Record<string, { color: string; label: string }> = {
-  enabled: { color: 'green', label: '启用模板' },
-  pack: { color: 'blue', label: '包链' },
-  disabled: { color: 'gold', label: '模板停用·回落' },
-  missing: { color: 'red', label: '链缺失·回落' },
-};
+// 包声明工作流只读标记：created_by="pack:<包名>"（服务端 List 合并包链时打上）。
+// 定义在包文件里——启停归包级插件启停，编辑/删除无意义；运行/记录照常。
+const isPackChain = (t: ChainTemplateView): boolean => (t.created_by ?? '').startsWith('pack:');
 
-function AlertRoutesPanel() {
-  const { rows } = useListResource<ChainAlertRouteView>(
-    async () => (await chainsApi.getChainAlertRoutes()).routes ?? [],
-    '告警路由规则加载失败',
-  );
-  if (rows.length === 0) return null;
+// 失败/中断的运行可重跑（同链新会话，非会话级 rewind——与 checkpoint 边界一致）。
+const RERUNNABLE = new Set(['failed', 'cancelled', 'timed_out']);
+
+function AlertRoutesOverview({ routes }: { routes: ChainAlertRouteView[] }) {
+  if (routes.length === 0) return null;
+  const troubled = routes.some((r) => r.status === 'missing' || r.status === 'disabled');
   return (
-    <Alert
-      type={rows.some((r) => r.status === 'missing' || r.status === 'disabled') ? 'warning' : 'info'}
-      showIcon
-      style={{ padding: '6px 12px' }}
-      message={
-        <Space direction="vertical" size={2} style={{ width: '100%' }}>
-          <Typography.Text style={{ fontSize: 12 }}>
-            告警 → 诊断链路由（<b>{rows.length}</b> 条，自上而下首条命中生效）——规则由服务端 conf 配置（alert.chain_routes），修改后重启生效
-          </Typography.Text>
-          {rows.map((r, i) => {
-            const st = ROUTE_STATUS[r.status] ?? { color: 'default', label: r.status };
+    <Collapse
+      size="small"
+      ghost
+      items={[
+        {
+          key: 'routes',
+          label: (
+            <Typography.Text style={{ fontSize: 12 }}>
+              {troubled && '⚠️ '}告警 → 工作流路由总览（<b>{routes.length}</b> 条，自上而下首条命中生效）
+              <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>
+                管理：设置 → 事件源；conf 种子规则启动时同步入库
+              </Typography.Text>
+            </Typography.Text>
+          ),
+          children: routes.map((r, i) => {
+            const st = CHAIN_ROUTE_STATUS[r.status] ?? { color: 'default', label: r.status };
             const cond = [
               r.severity && `档位 ${r.severity}`,
               r.source && `源 ${r.source}`,
               ...Object.entries(r.labels ?? {}).map(([k, v]) => `${k}=${v}`),
             ].filter(Boolean).join(' · ') || '任意告警';
             return (
-              <Typography.Text key={i} style={{ fontSize: 12 }} className="mono">
+              <Typography.Text key={i} style={{ fontSize: 12, display: 'block' }} className="mono">
                 {i + 1}. {cond} → {r.chain} <Tag color={st.color} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>{st.label}</Tag>
               </Typography.Text>
             );
-          })}
-        </Space>
-      }
+          }),
+        },
+      ]}
     />
   );
 }
-
-// 包声明链只读标记：created_by="pack:<包名>"（服务端 List 合并包链时打上）。
-// 定义在包文件里——启停归包级插件启停，编辑/删除无意义；运行/记录照常。
-const isPackChain = (t: ChainTemplateView): boolean => (t.created_by ?? '').startsWith('pack:');
 
 export function ChainsView() {
   const { message } = AntApp.useApp();
@@ -78,15 +81,29 @@ export function ChainsView() {
   const [runs, setRuns] = useState<ChainRunView[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
   // 运行历史「拓扑」直达：selectSession 让该会话事件流经 store（SSE+回放），抽屉实况渲染。
-  // 不切页——链页保持挂载，抽屉关掉可继续看记录或「打开」进时间线。
+  // 不切页——工作流页保持挂载，抽屉关掉可继续看记录或「打开」进时间线。
   const [topoFor, setTopoFor] = useState<{ slug: string; sessionId: string } | null>(null);
+  const [triggersFor, setTriggersFor] = useState<ChainTemplateView | null>(null);
   const selectSession = useSessionStore((s) => s.selectSession);
   const openSession = useAssetNav((s) => s.openSession);
+  const navigate = useAssetNav((s) => s.navigate);
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
 
   const { rows, loading, refetch: fetchList } = useListResource<ChainTemplateView>(
     async () => (await chainsApi.listChains()).chains ?? [],
-    '链模板清单加载失败',
+    '工作流清单加载失败',
   );
+
+  // 触发器徽标数据源：定时触发规则 + 告警路由（增强数据，拉取失败静默归空不当门禁）。
+  const [schedules, setSchedules] = useState<AutomationView[]>([]);
+  const [alertRoutes, setAlertRoutes] = useState<ChainAlertRouteView[]>([]);
+  const refetchTriggers = useCallback(() => {
+    void autoApi.listAutomations().then((r) => setSchedules(r.automations ?? [])).catch(() => {});
+    void chainsApi.getChainAlertRoutes().then((r) => setAlertRoutes(r.routes ?? [])).catch(() => {});
+  }, []);
+  useEffect(() => {
+    refetchTriggers();
+  }, [refetchTriggers]);
 
   // 专家页「生成操作流程链」草稿（P3）：视图条件渲染（切走即卸载），挂载时一次性
   // 取走——有草稿即开编辑器预填；无草稿零行为。编辑器关闭清 initial，防陈旧草稿
@@ -112,7 +129,7 @@ export function ChainsView() {
     setFormOpen(true);
   };
 
-  // 链运行历史（entry=chain 会话，slug=pinned_expert 查询键）。
+  // 运行记录（entry=chain 会话，slug=pinned_expert 查询键）。
   const openRuns = (t: ChainTemplateView) => {
     setRunsFor(t);
     setRunsLoading(true);
@@ -168,19 +185,18 @@ export function ChainsView() {
             刷新
           </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新建链模板
+            新建工作流
           </Button>
+          {isAdmin && (
+            <Button icon={<ExperimentOutlined />} onClick={() => navigate('evals')}>
+              评测回归
+            </Button>
+          )}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            自定义诊断链：可派发不可路由；触发 = 手动运行 / 定时任务 entry=chain / 告警 labels.chain
+            自定义工作流：可派发不可路由；触发 = 手动运行 / 定时触发器 / 告警路由
           </Typography.Text>
         </Space>
-        <Alert
-          type="info"
-          showIcon
-          message="节点七类：agent（专家）/ tool（只读 MCP 工具）/ condition（确定性分支）/ approval（人工闸门）/ notify（通知）/ execute（预置处置）/ parallel（并行）"
-          style={{ padding: '4px 12px' }}
-        />
-        <AlertRoutesPanel />
+        <AlertRoutesOverview routes={alertRoutes} />
         <Table<ChainTemplateView>
           rowKey="id"
           size="small"
@@ -202,7 +218,7 @@ export function ChainsView() {
                 ),
             },
             {
-              title: '链',
+              title: '工作流',
               render: (_, t) => (
                 <Space direction="vertical" size={0}>
                   <b>{t.name}</b>
@@ -218,6 +234,36 @@ export function ChainsView() {
               ),
             },
             { title: '节点', width: 70, render: (_, t) => <Tag>{t.node_count}</Tag> },
+            {
+              title: '触发',
+              width: 150,
+              render: (_, t) => {
+                const { schedules: sch, alertRoutes: rt } = collectWorkflowTriggers(t.slug, schedules, alertRoutes);
+                const activeSchedules = sch.filter((a) => a.enabled).length;
+                const activeRoutes = rt.filter((r) => r.status === 'enabled' || r.status === 'pack').length;
+                return (
+                  <Button
+                    size="small"
+                    type="text"
+                    style={{ padding: '0 4px', height: 22 }}
+                    onClick={() => setTriggersFor(t)}
+                  >
+                    <Space size={4}>
+                      <Tooltip title={`定时触发 ${activeSchedules}/${sch.length} 启用`}>
+                        <Tag icon={<ClockCircleOutlined />} color={activeSchedules > 0 ? 'blue' : 'default'} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>
+                          {sch.length}
+                        </Tag>
+                      </Tooltip>
+                      <Tooltip title={`告警路由 ${activeRoutes}/${rt.length} 启用`}>
+                        <Tag icon={<ThunderboltOutlined />} color={activeRoutes > 0 ? 'geekblue' : 'default'} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>
+                          {rt.length}
+                        </Tag>
+                      </Tooltip>
+                    </Space>
+                  </Button>
+                );
+              },
+            },
             {
               title: '来源',
               width: 110,
@@ -252,7 +298,7 @@ export function ChainsView() {
                       <Button size="small" onClick={() => openEdit(t)}>
                         编辑
                       </Button>
-                      <Popconfirm title="确认删除该链模板？" onConfirm={() => void remove(t)}>
+                      <Popconfirm title="确认删除该工作流？" onConfirm={() => void remove(t)}>
                         <Button size="small" danger>
                           删除
                         </Button>
@@ -278,6 +324,16 @@ export function ChainsView() {
         onSaved={fetchList}
       />
 
+      {triggersFor && (
+        <ChainTriggersDrawer
+          chain={triggersFor}
+          triggers={collectWorkflowTriggers(triggersFor.slug, schedules, alertRoutes)}
+          open
+          onClose={() => setTriggersFor(null)}
+          onChanged={refetchTriggers}
+        />
+      )}
+
       <Drawer
         title={`运行记录：${runsFor?.slug ?? ''}`}
         width={640}
@@ -289,7 +345,7 @@ export function ChainsView() {
           rowKey="session_id"
           size="small"
           loading={runsLoading}
-          locale={{ emptyText: '这条链还没有触发记录' }}
+          locale={{ emptyText: '这条工作流还没有触发记录' }}
           dataSource={runs}
           pagination={false}
           columns={[
@@ -326,7 +382,7 @@ export function ChainsView() {
             },
             {
               title: '',
-              width: 110,
+              width: 150,
               render: (_, r) => (
                 <Space size={4}>
                   <Button
@@ -352,6 +408,23 @@ export function ChainsView() {
                   >
                     打开
                   </Button>
+                  {RERUNNABLE.has(r.status) && runsFor && (
+                    <Tooltip title="以同链新建会话重跑（原会话保留可追溯）">
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0 }}
+                        icon={<RedoOutlined />}
+                        onClick={() => {
+                          setRunHost(r.host ?? '');
+                          setRunInput('');
+                          setRunFor(runsFor);
+                        }}
+                      >
+                        重跑
+                      </Button>
+                    </Tooltip>
+                  )}
                 </Space>
               ),
             },
@@ -367,7 +440,7 @@ export function ChainsView() {
       />
 
       <Drawer
-        title={`运行链：${runFor?.slug ?? ''}`}
+        title={`运行工作流：${runFor?.slug ?? ''}`}
         width={480}
         open={!!runFor}
         destroyOnClose
@@ -386,7 +459,7 @@ export function ChainsView() {
               style={{ marginTop: 4 }}
             />
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              含 execute/approval 处置节点的链必须指定目标主机（防命令静默落在服务本机）。
+              含 execute/approval 处置节点的工作流必须指定目标主机（防命令静默落在服务本机）。
             </Typography.Text>
           </div>
           <div>

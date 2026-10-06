@@ -1,4 +1,4 @@
-// 链模板画布编辑器（spec 2026-09-18-chain-v2-workflow §9 画布补课）：DAG 拓扑 +
+// 工作流画布编辑器（spec 2026-09-18-chain-v2-workflow §9 画布补课）：DAG 拓扑 +
 // 节点属性面板 + 结构编辑（增删/移位/分支管理）+ YAML 直编双 Tab 双向同步。
 // 序列化口径 spec_yaml 直取直存不变（后端保存期全量校验是唯一法律，画布校验只是预检）。
 // 语义提醒：链可派发不可路由——分支/并行只改变执行形状，治理闸门全程串行。
@@ -99,7 +99,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         setSlug('workflow/custom/');
         setName('');
         setDescription('');
-        const s = templateChainSpec('', '我的诊断链', '示例：内存分析 → 低置信转人工闸门');
+        const s = templateChainSpec('', '我的工作流', '示例：内存分析 → 低置信转人工闸门');
         setSpec(s);
         setYamlText('');
       }
@@ -330,10 +330,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
           return;
         }
         await chainsApi.createChain({ slug: slug.trim(), name: name.trim(), description: description.trim(), spec_yaml, team_id: teamId ?? '' });
-        message.success('链模板已创建（默认停用，启用后可触发）');
+        message.success('工作流已创建（默认停用，启用后可触发）');
       } else if (chain) {
         await chainsApi.updateChain(chain.id, { name: name.trim(), description: description.trim(), spec_yaml });
-        message.success('链模板已更新');
+        message.success('工作流已更新');
       }
       onClose();
       onSaved();
@@ -346,7 +346,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
 
   return (
     <Drawer
-      title={creating ? '新建链模板（画布）' : `编辑链模板：${chain?.slug ?? ''}`}
+      title={creating ? '新建工作流（画布）' : `编辑工作流：${chain?.slug ?? ''}`}
       width={Math.min(1180, window.innerWidth - 48)}
       open={open}
       destroyOnClose

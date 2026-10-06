@@ -20,8 +20,9 @@ import { BianqueEmpty } from './components/shared/BianqueEmpty';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
-import { AutomationsView } from './components/automation/AutomationsView';
-import { ChainsView } from './components/chains/ChainsView';
+import { SkillsView } from './components/skills/SkillsView';
+import { ExpertsView } from './components/experts/ExpertsView';
+import { WorkflowsView } from './components/workflows/WorkflowsView';
 import { MemoryView } from './components/memory/MemoryView';
 import { ImView } from './components/im/ImView';
 import { KnowledgeView } from './components/knowledge/KnowledgeView';
@@ -38,8 +39,6 @@ import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalsView } from './components/approvals/ApprovalsView';
 import { useAutomationDraftStore } from './store/automationDraftStore';
 import { useCreateSessionStore } from './store/createSessionStore';
-import { SkillsView } from './components/skills/SkillsView';
-import { ExpertsView } from './components/experts/ExpertsView';
 import { EventTimeline } from './components/timeline/EventTimeline';
 import { ShareView } from './components/session/ShareView';
 import { useSessionEvents } from './hooks/useSessionEvents';
@@ -64,8 +63,7 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   mcp: <McpView />,
   credentials: <CredentialsView />,
   plugins: <PluginsView />,
-  automation: <AutomationsView />,
-  chains: <ChainsView />,
+  workflows: <WorkflowsView />,
   memory: <MemoryView />,
   im: <ImView />,
   webhooks: <WebhooksView />,

@@ -181,13 +181,13 @@ function ExpertCardInner({
       )}
       {(expert.chain_refs?.length ?? 0) > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>链：</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>工作流：</Typography.Text>
           {expert.chain_refs!.map((slug) => (
-            <Tooltip key={slug} title="引用本专家的诊断链（点击跳链页）">
+            <Tooltip key={slug} title="引用本专家的工作流（点击跳工作流页）">
               <Tag
                 color="geekblue"
                 style={{ marginRight: 0, fontSize: 11, cursor: 'pointer' }}
-                onClick={() => navigate('chains', slug)}
+                onClick={() => navigate('workflows', slug)}
               >
                 {slug}
               </Tag>

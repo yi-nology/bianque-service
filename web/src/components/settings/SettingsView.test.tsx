@@ -111,7 +111,7 @@ describe('SettingsView', () => {
   it('治理卡：回填生效值 + 开关态文案', async () => {
     renderSettings('governance');
     expect(await screen.findByText('审批治理')).toBeTruthy();
-    expect(await screen.findByText('诊断链与结论合议')).toBeTruthy();
+    expect(await screen.findByText('工作流与结论合议')).toBeTruthy();
     // 开关态文案由生效值驱动（关闸=生产缺省）
     expect(await screen.findByText(/当前：关闸（链内 execute 降级留痕，生产缺省）/)).toBeTruthy();
     expect(await screen.findByDisplayValue(30)).toBeTruthy(); // 审批超时 30 分钟

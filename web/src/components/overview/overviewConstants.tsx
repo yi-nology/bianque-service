@@ -9,16 +9,18 @@ import {
 import type { OverviewAssetsView } from '../../types/api';
 import { TONE } from '../../theme';
 
-export type AssetNavView = 'experts' | 'skills' | 'mcp' | 'credentials' | 'automation';
+export type AssetNavView = 'experts' | 'skills' | 'mcp' | 'credentials' | 'workflows';
 export type TrendMetric = 'sessions' | 'failed' | 'tokens' | 'cost';
 export type WindowDays = 7 | 14 | 30;
 
-// 资产健康卡：face 对应后端 degraded 数组元素名；detail 给出副标题（启用数等）。
+// 资产健康卡：face 对应后端 degraded 数组元素名；detail 给出副标题（启用数等）；
+// tab=落地工作流统一页的子 Tab（批次一百七十二：定时任务卡直落 schedules）。
 export const ASSET_CARDS: {
   face: string;
   label: string;
   icon: React.ReactNode;
   view: AssetNavView;
+  tab?: string;
   total: (a: OverviewAssetsView) => number;
   detail: (a: OverviewAssetsView) => string;
 }[] = [
@@ -40,7 +42,7 @@ export const ASSET_CARDS: {
     detail: (a) => `启用 ${a.mcp_enabled} / ${a.mcp_total}`,
   },
   { face: 'credentials', label: '凭证', icon: <KeyOutlined />, view: 'credentials', total: (a) => a.credentials, detail: () => '加密落库实例' },
-  { face: 'automations', label: '自动化', icon: <PlayCircleOutlined />, view: 'automation', total: (a) => a.automations_active, detail: () => '启用中的规则' },
+  { face: 'automations', label: '定时任务', icon: <PlayCircleOutlined />, view: 'workflows', tab: 'schedules', total: (a) => a.automations_active, detail: () => '启用中的规则' },
 ];
 
 // 失败归因分桶中文标签（后端 classifyFailure 关键词启发式，口径在卡内明示）。

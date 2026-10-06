@@ -128,7 +128,7 @@ export function templateChainSpec(slug: string, name: string, description: strin
         then: [{ type: 'approval', prompt: '自动分析置信度不足，是否继续深度诊断？' }],
         else: [],
       },
-      { type: 'notify', message: '诊断链完成' },
+      { type: 'notify', message: '工作流完成' },
     ],
   };
 }

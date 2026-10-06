@@ -58,7 +58,7 @@ export function ExpertsView() {
     if (truncated) {
       message.warning(`技能数超出链节点预算，草稿已截取前 ${spec.steps.length - 1} 个技能（可在编辑器调整）`);
     }
-    navigate('chains');
+    navigate('workflows');
   };
 
   useEffect(() => {

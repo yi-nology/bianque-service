@@ -1,7 +1,8 @@
-// 自动化页（spec 2026-09-11-automation §7）：定时规则表（启停/立即执行/编辑/删除/运行历史）
-// + 新建/编辑走共享抽屉 AutomationFormDrawer（时间线建议卡复用同一抽屉）
-// + 运行历史抽屉（跳转会话时间线）。
+// 定时任务页（spec 2026-09-11-automation §7；批次一百七十二由「自动化页」正名）：定时规则表
+// （启停/立即执行/编辑/删除/运行历史）+ 新建/编辑走共享抽屉 AutomationFormDrawer
+// （时间线建议卡复用同一抽屉）+ 运行历史抽屉（跳转会话时间线）。
 // 语义提醒：到点动作=创建会话，编排/审批全链与手工会话一致；停用后已挂任务到点自愈丢弃。
+// 工作流统一面下本页是「定时任务」Tab——定时触发器既可指向工作流（entry=chain）也可直派专家。
 import { App as AntApp, Alert, Badge, Button, Drawer, Segmented, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -31,7 +32,7 @@ export function AutomationsView() {
 
   const { rows, loading, refetch: fetchList } = useListResource<AutomationView>(
     async () => (await autoApi.listAutomations()).automations ?? [],
-    '自动化清单加载失败',
+    '定时任务清单加载失败',
   );
 
   const openCreate = () => {
@@ -268,11 +269,11 @@ export function AutomationsView() {
         <Alert
           type="info"
           showIcon
-          message="自动化：按排期到点自动创建会话（报障/巡检/查询）。编排、风险守门与审批链与手动发起完全一致——高危变更仍需人工批准。cron 为服务器本地时区。"
+          message="定时任务：按排期到点自动创建会话（报障/巡检/查询/工作流）。编排、风险守门与审批链与手动发起完全一致——高危变更仍需人工批准。cron 为服务器本地时区。"
         />
         <Space>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新建自动化
+            新建定时任务
           </Button>
           <Button icon={<ReloadOutlined />} onClick={fetchList}>
             刷新
@@ -300,7 +301,7 @@ export function AutomationsView() {
               emptyText: (
                 <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}>
                   <BianqueEmpty />
-                  <Typography.Text type="secondary">还没有自动化——把每天要做的巡检交给扁鹊</Typography.Text>
+                  <Typography.Text type="secondary">还没有定时任务——把每天要做的巡检交给扁鹊</Typography.Text>
                 </div>
               ),
             }}

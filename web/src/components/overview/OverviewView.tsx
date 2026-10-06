@@ -323,7 +323,7 @@ export function OverviewView() {
 
       {isAdmin && alerts && <AlertsCard alerts={alerts} days={days} onOpenSession={openSession} />}
 
-      {isAdmin && <AssetHealthCard assets={a} degradedFaces={a.degraded ?? []} onOpenAsset={navigate} />}
+      {isAdmin && <AssetHealthCard assets={a} degradedFaces={a.degraded ?? []} onOpenAsset={(v, t) => navigate(v, undefined, t)} />}
 
       {isAdmin && (
         <AuditCollapse

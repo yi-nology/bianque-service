@@ -1,6 +1,6 @@
 // 工作台面术语人话化唯一映射（spec 2026-09-20-workbench-round2）。
 // 消费分级：工作台组页面**强制**走词表；共享组件**建议**走；平台管理组
-// （专家/技能/MCP/插件/诊断链/配置）不消费——包作者工具的词汇准确性优先，
+// （专家/技能/MCP/插件/工作流编排器/配置）不消费——包作者工具的词汇准确性优先，
 // 不为人话化让步（批次二十六裁定沿用）。
 import type { DefaultOptionType } from 'antd/es/select';
 
@@ -26,16 +26,27 @@ export const POLICY_MODE_OPTIONS: DefaultOptionType[] = [
 
 // 入口三型：报障/巡检/查询。此前查询一词三译（发起弹窗「查询」vs 自动化页「问询」），
 // 以发起弹窗口径统一；未知值回落原值（调用方自定空值兜底）。
+// chain（批次一百七十二）：entry=chain 会话在定时任务/时间线等处的展示名随产品词正名。
 export const ENTRY_PLAIN: Record<string, string> = {
   incident: '报障',
   patrol: '巡检',
   query: '查询',
+  chain: '工作流',
 };
 
 export function entryPlain(entry?: string | null, fallback = ''): string {
   if (!entry) return fallback;
   return ENTRY_PLAIN[entry] ?? entry;
 }
+
+// 告警→工作流路由规则状态（批次一百七十二收编单源：链面总览与触发器抽屉共用；
+// conf 种子规则与 DB 规则合并视图，status 由服务端 /chains/routes 校验得出）。
+export const CHAIN_ROUTE_STATUS: Record<string, { color: string; label: string }> = {
+  enabled: { color: 'green', label: '启用' },
+  pack: { color: 'blue', label: '包链' },
+  disabled: { color: 'gold', label: '停用·回落' },
+  missing: { color: 'red', label: '链缺失·回落' },
+};
 
 // 审批操作类型：request_type 是开放枚举（专家自由填，见 heal-plan.md），已知值映射、
 // 未知回落原值。**L4 双确认短语必须保持原值**（后端按原值校验，见 ApprovalCard）——

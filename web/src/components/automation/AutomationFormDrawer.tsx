@@ -70,7 +70,7 @@ export function AutomationFormDrawer({
   // 执行专家候选（专家粘性会话）：抽屉打开时拉一次名册，仅列启用中的专家。
   const { experts } = useExpertOptions();
   const [clusters, setClusters] = useState<{ label: string; value: string }[]>([]);
-  // 诊断链候选（entry=chain 派发面，spec 2026-09-18-chain-v2-workflow 三入口补 UI）：
+  // 工作流候选（entry=chain 派发面，spec 2026-09-18-chain-v2-workflow 三入口补 UI）：
   // 链 slug 走 expert_slug 字段（服务端 ValidateExpertSlug 对链 slug 有白名单例外）。
   const [chainOptions, setChainOptions] = useState<{ label: string; value: string }[]>([]);
   // 团队作用域（批次一百零六）：admin 可留空=全局；成员须挂本队（产出会话落团）。
@@ -118,7 +118,7 @@ export function AutomationFormDrawer({
         ),
       )
       .catch(() => setClusters([]));
-    // 诊断链候选 = 启用中的链模板（停用链到点触发会被 409 拦截，不进候选）
+    // 工作流候选 = 启用中的工作流定义（停用到点触发会被 409 拦截，不进候选）
     void listChains()
       .then((r) =>
         setChainOptions(
@@ -165,7 +165,7 @@ export function AutomationFormDrawer({
 
   return (
     <Drawer
-      title={editing ? `编辑自动化：${editing.title}` : draft ? '创建定时任务（已按建议预填）' : '新建自动化'}
+      title={editing ? `编辑定时任务：${editing.title}` : draft ? '创建定时任务（已按建议预填）' : '新建定时任务'}
       width={520}
       open={open}
       onClose={onClose}
@@ -174,7 +174,7 @@ export function AutomationFormDrawer({
       <Form<FormValues> form={form} layout="vertical" onFinish={submit}>
         {/* 两段式（spec 2026-09-20-workbench-round2）：基本段 5 项按「做什么/什么时候/在哪」
             心智排序；专家直派/执行策略/重叠/上限收进高级折叠。字段名不动，建议卡预填兼容。 */}
-        <Form.Item name="title" label="名称" rules={[{ required: true, message: '给自动化起个名字（建议保留排期原话）' }]}>
+        <Form.Item name="title" label="名称" rules={[{ required: true, message: '给定时任务起个名字（建议保留排期原话）' }]}>
           <Input placeholder="如：每天早上9点巡检核心机" maxLength={128} />
         </Form.Item>
         <Form.Item
@@ -242,7 +242,7 @@ export function AutomationFormDrawer({
               { label: '巡检', value: 'patrol' },
               { label: '报障', value: 'incident' },
               { label: '查询', value: 'query' },
-              { label: '诊断链', value: 'chain' },
+              { label: '工作流', value: 'chain' },
             ]}
             // 换入口清执行者：专家 slug 与链 slug 同字段不同族，跨族残留会被服务端拒绝
             onChange={() => form.setFieldValue('expert_slug', undefined)}
@@ -312,16 +312,16 @@ export function AutomationFormDrawer({
                       getFieldValue('entry') === 'chain' ? (
                         <Form.Item
                           name="expert_slug"
-                          label="诊断链"
-                          rules={[{ required: true, message: '选择要派发的诊断链' }]}
-                          extra="到点以 entry=chain 建会话、按链节点编排（与报障同一治理链）；链停用时触发被 409 拦截"
+                          label="工作流"
+                          rules={[{ required: true, message: '选择要派发的工作流' }]}
+                          extra="到点以 entry=chain 建会话、按工作流节点编排（与报障同一治理链）；工作流停用时触发被 409 拦截"
                         >
                           <Select
                             showSearch
                             optionFilterProp="label"
-                            placeholder="选择启用的诊断链（链模板页维护）"
+                            placeholder="选择启用的工作流（工作流页维护）"
                             options={chainOptions}
-                            notFoundContent="暂无启用的链模板：先到「诊断链」页新建并启用"
+                            notFoundContent="暂无启用的工作流：先到「工作流」页新建并启用"
                           />
                         </Form.Item>
                       ) : (

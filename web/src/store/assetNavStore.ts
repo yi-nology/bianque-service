@@ -5,7 +5,7 @@
 // hashchange 都经 settingsHashOf 翻译为 #/settings?tab=<key>，旧深链/回链不断。
 import { create } from 'zustand';
 import { useSessionStore } from './sessionStore';
-import { parseViewHash, settingsHashOf } from '../routes';
+import { LEGACY_VIEW_HASH, parseViewHash, settingsHashOf } from '../routes';
 import type { AssetView } from '../routes';
 
 export type { AssetView } from '../routes';
@@ -14,16 +14,22 @@ interface AssetNavState {
   view: AssetView;
   focus: string | null; // 目标页内高亮的 slug/技能名/server 名
   focusSeq: number;
-  navigate: (view: AssetView, focus?: string) => void;
+  navigate: (view: AssetView, focus?: string, tab?: string) => void;
   openSession: (id: string) => void;
   clearFocus: () => void;
 }
 
 // hash → store view 的统一翻译：仅资产键改写（回落设置页 tab）；其余键原样保留——
 // #/settings?tab=x 的 query 是 SettingsView 的 tab 事实源，规范化抹掉它会把页面打回外观。
+// 已撤并的旧页面键（automation/chains，批次一百七十二）经 LEGACY_VIEW_HASH 原地翻译到
+// 工作流页对应 Tab。
 function resolveHash(hash: string): { view: AssetView; hash: string } | null {
   const v = parseViewHash(hash);
-  if (!v) return null;
+  if (!v) {
+    const m = hash.match(/^#\/([a-z]+)(?:\?.*)?$/);
+    const legacy = m ? LEGACY_VIEW_HASH[m[1]] : undefined;
+    return legacy ? { view: 'workflows', hash: legacy } : null;
+  }
   const assetHash = settingsHashOf(v);
   if (assetHash) return { view: 'settings', hash: assetHash };
   return { view: v, hash };
@@ -33,8 +39,8 @@ export const useAssetNav = create<AssetNavState>((set, get) => ({
   view: resolveHash(window.location.hash)?.view ?? 'sessions',
   focus: null,
   focusSeq: 0,
-  navigate: (view, focus) => {
-    const resolved = resolveHash(`#/${view}`)!;
+  navigate: (view, focus, tab) => {
+    const resolved = resolveHash(tab ? `#/${view}?tab=${tab}` : `#/${view}`)!;
     if (window.location.hash !== resolved.hash) window.location.hash = resolved.hash;
     set((s) => ({ view: resolved.view, focus: focus ?? null, focusSeq: focus ? s.focusSeq + 1 : s.focusSeq }));
   },

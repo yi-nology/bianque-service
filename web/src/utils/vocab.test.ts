@@ -36,15 +36,16 @@ describe('policyModePlain', () => {
 });
 
 describe('entryPlain', () => {
-  it('三型全覆盖（查询为唯一译名，消除查询/问询漂移）', () => {
+  it('三型+工作流全覆盖（查询为唯一译名，消除查询/问询漂移）', () => {
     expect(entryPlain('incident')).toBe('报障');
     expect(entryPlain('patrol')).toBe('巡检');
     expect(entryPlain('query')).toBe('查询');
-    expect(Object.keys(ENTRY_PLAIN).sort()).toEqual(['incident', 'patrol', 'query']);
+    expect(entryPlain('chain')).toBe('工作流');
+    expect(Object.keys(ENTRY_PLAIN).sort()).toEqual(['chain', 'incident', 'patrol', 'query']);
   });
 
   it('未知值回落原值，空值回落 fallback', () => {
-    expect(entryPlain('chain')).toBe('chain');
+    expect(entryPlain('nope')).toBe('nope');
     expect(entryPlain('', '—')).toBe('—');
     expect(entryPlain(undefined, '—')).toBe('—');
     expect(entryPlain(null)).toBe('');

@@ -13,7 +13,7 @@ const ENTRY_OPTIONS = [
   { value: 'incident', label: 'incident · 故障诊断' },
   { value: 'query', label: 'query · 快速咨询' },
   { value: 'patrol', label: 'patrol · 巡检' },
-  { value: 'chain', label: 'chain · 诊断链（专家 slug 填链 slug）' },
+  { value: 'chain', label: 'chain · 工作流（专家 slug 填工作流 slug）' },
 ];
 
 const OP_OPTIONS = [
@@ -154,7 +154,7 @@ export function WebhookSourceDrawer({ open, editing, onClose, onSaved }: Webhook
         <Form.Item
           name="sink"
           label="后续动作"
-          extra="建会话=事件经模板走诊断链（缺省）；转记忆事实卡=事件落 needs_review 事实卡候选（批次九十一），不建会话，需记忆面已装配且源配锚点"
+          extra="建会话=事件经模板走工作流（缺省）；转记忆事实卡=事件落 needs_review 事实卡候选（批次九十一），不建会话，需记忆面已装配且源配锚点"
         >
           <Select
             options={[

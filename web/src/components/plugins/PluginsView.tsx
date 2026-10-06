@@ -343,9 +343,9 @@ export function PluginsView() {
               ))}
             </Section>
             {(detail.chains?.length ?? 0) > 0 && (
-              <Section title={`链（${detail.chains!.length}）`}>
+              <Section title={`工作流（${detail.chains!.length}）`}>
                 {detail.chains!.map((slug) => (
-                  <Tag key={slug} color="geekblue" style={{ cursor: 'pointer' }} onClick={() => navigate('chains', slug)}>
+                  <Tag key={slug} color="geekblue" style={{ cursor: 'pointer' }} onClick={() => navigate('workflows', slug)}>
                     {slug}
                   </Tag>
                 ))}

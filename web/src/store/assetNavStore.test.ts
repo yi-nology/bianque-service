@@ -44,6 +44,20 @@ describe('初始解析', () => {
     const { useAssetNav } = await load();
     expect(useAssetNav.getState().view).toBe('sessions');
   });
+
+  it('已撤并键 #/chains 原地翻译到工作流页 flows Tab（批次一百七十二）', async () => {
+    window.location.hash = '#/chains';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('workflows');
+    expect(window.location.hash).toBe('#/workflows?tab=flows');
+  });
+
+  it('已撤并键 #/automation 原地翻译到工作流页 schedules Tab（批次一百七十二）', async () => {
+    window.location.hash = '#/automation';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('workflows');
+    expect(window.location.hash).toBe('#/workflows?tab=schedules');
+  });
 });
 
 describe('navigate 与 hashchange', () => {
@@ -56,9 +70,16 @@ describe('navigate 与 hashchange', () => {
 
   it('navigate 资产键翻译为设置页 tab', async () => {
     const { useAssetNav } = await load();
-    useAssetNav.getState().navigate('chains');
-    expect(window.location.hash).toBe('#/settings?tab=chains');
+    useAssetNav.getState().navigate('experts');
+    expect(window.location.hash).toBe('#/settings?tab=experts');
     expect(useAssetNav.getState().view).toBe('settings');
+  });
+
+  it('navigate 工作台键带 tab 参写 query（批次一百七十二）', async () => {
+    const { useAssetNav } = await load();
+    useAssetNav.getState().navigate('workflows', undefined, 'schedules');
+    expect(window.location.hash).toBe('#/workflows?tab=schedules');
+    expect(useAssetNav.getState().view).toBe('workflows');
   });
 
   it('外部 hash 变更（前进/后退/手改）同步回 store', async () => {

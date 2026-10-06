@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十二 · 控制台工作流统一面（诊断链+定时任务 → 工作流）
+
+### Added
+- 侧栏「工作流」统一页（对标 ZCode 工作流/自动化 IA）：`WorkflowsView` 双 Tab
+  （工作流=编排定义 / 定时任务=调度触发），Tab 事实源=hash `?tab=`（深链可定位）；
+  routes.ts 撤 `automation`/`chains` 两键新增 `workflows` 工作台键。
+- 触发器显性化：工作流行「触发」列（⏰ 定时 / ⚡ 告警路由徽标，数量联动启用态）+
+  `ChainTriggersDrawer` 触发器抽屉（定时触发规则行+「添加定时触发」按 entry=chain 预填；
+  事件触发只读+admin 跳事件源页管理）——纯既有 automation+告警路由数据的视图收拢，
+  零后端/wire 变更。
+- 调优回路：运行记录失败/中断行「重跑」（同链新会话预填目标主机）+ admin「评测回归」入口。
+
+### Changed
+- 产品词正名（改名分层：产品词与 IA 动，内部 slug/组件名/表名/API 路径不动）：
+  诊断链→工作流（表单入口选项/专家卡链引用/插件装配图/治理卡/webhook sink/DAG 编辑器/
+  拓扑按钮全量）；自动化→定时任务（页头/按钮/空态/总览资产卡——总览定时任务卡点击
+  直落 schedules Tab）；`ENTRY_PLAIN` 补 `chain: 工作流`。
+- 旧链页只读横幅退役：告警→工作流路由总览收进折叠面板（缺省收起），过时的
+  「规则由服务端 conf 配置重启生效」文案勘误为 DB 化现状（管理在设置→事件源，
+  conf 种子启动同步入库）；`ROUTE_STATUS` 收编 `vocab.CHAIN_ROUTE_STATUS` 单源。
+
+### Fixed
+- 旧深链不断链：`#/chains`→`#/workflows?tab=flows`、`#/automation`→
+  `#/workflows?tab=schedules`（assetNavStore `LEGACY_VIEW_HASH` 原地翻译）；
+  `#/settings?tab=chains` 书签重定向到工作流面（读原始 hash 判定——activeTab 已被
+  useSettingsTab 钳制成外观，比较 activeTab 永远踩空，沙盘实弹抓到后改定）。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十一 · 全量 hz regen 落地+手挂路由收编
 
 ### Changed

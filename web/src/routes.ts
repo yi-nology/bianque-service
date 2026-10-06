@@ -10,13 +10,12 @@ export const ROUTES = [
   { key: 'overview', label: '总览', group: 'workbench' },
   { key: 'sessions', label: '会话', group: 'workbench' },
   { key: 'approvals', label: '审批', group: 'workbench' },
-  { key: 'automation', label: '自动化', group: 'workbench' },
+  { key: 'workflows', label: '工作流', group: 'workbench' },
   { key: 'knowledge', label: '知识', group: 'workbench' },
   { key: 'experts', label: '专家', group: 'settings', sub: '能力' },
   { key: 'skills', label: '技能', group: 'settings', sub: '能力' },
   { key: 'mcp', label: 'MCP', group: 'settings', sub: '能力' },
   { key: 'plugins', label: '插件市场', group: 'settings', sub: '能力' },
-  { key: 'chains', label: '诊断链', group: 'settings', sub: '能力' },
   { key: 'im', label: 'IM 通道', group: 'settings', sub: '集成', adminOnly: true },
   { key: 'webhooks', label: '事件源', group: 'settings', sub: '集成', adminOnly: true },
   { key: 'tickets', label: '工单源', group: 'settings', sub: '集成', adminOnly: true }, // 批次一百一十七补页（端点九十二起）
@@ -41,6 +40,13 @@ export const HIDDEN_NAV: readonly string[] = ['skills', 'mcp', 'settings'];
 export function routeLabel(key: AssetView): string {
   return ROUTES.find((r) => r.key === key)?.label ?? key;
 }
+
+// 旧页面键深链翻译（批次一百七十二工作流统一面）：automation/chains 两键已撤并进工作流页，
+// 旧 hash 原地翻译到对应 Tab——外链/书签/自动化回链不断。键不在 ROUTES，parseViewHash 不认领。
+export const LEGACY_VIEW_HASH: Record<string, string> = {
+  automation: '#/workflows?tab=schedules',
+  chains: '#/workflows?tab=flows',
+};
 
 // adminOnly 判定（in 收窄：as const 联合类型上部分成员才有该字段）。
 export function isAdminOnly(r: (typeof ROUTES)[number]): boolean {

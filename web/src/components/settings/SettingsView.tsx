@@ -14,7 +14,6 @@ import { routeLabel, ROUTES, subOf, visibleSettingsTabs } from '../../routes';
 import { NAV_ICONS } from '../layout/navIcons';
 import { ExpertsView } from '../experts/ExpertsView';
 import { PluginsView } from '../plugins/PluginsView';
-import { ChainsView } from '../chains/ChainsView';
 import { ImView } from '../im/ImView';
 import { WebhooksView } from '../admin/WebhooksView';
 import { TicketsView } from '../admin/TicketsView';
@@ -33,10 +32,10 @@ import { GovernancePane } from './panes/GovernancePane';
 import { NotifyPane } from './panes/NotifyPane';
 
 // 资产段视图映射：键集=SETTINGS_TAB_KEYS，与 routes 注册表一一对应（批次一百二十五）。
+// chains 已于批次一百七十二撤出设置页（并入侧栏「工作流」面），旧 ?tab=chains 深链重定向。
 const ASSET_PANES: Record<string, ComponentType> = {
   experts: ExpertsView,
   plugins: PluginsView,
-  chains: ChainsView,
   im: ImView,
   webhooks: WebhooksView,
   tickets: TicketsView,
@@ -74,6 +73,15 @@ export function SettingsView() {
   const { activeTab, switchTab } = useSettingsTab(role);
   // 资产段当前 Tab 对应的视图组件（基础五键为 undefined → 走 860px 表单列）。
   const AssetPane: ComponentType | undefined = ASSET_PANES[activeTab];
+
+  // 旧链页深链兜底（批次一百七十二）：#/settings?tab=chains 书签/外链重定向到工作流面。
+  // 读原始 hash 而非 activeTab——chains 已不在 SettingsTab 集合，useSettingsTab 会先钳制
+  // 成外观，比较 activeTab 永远踩空。
+  useEffect(() => {
+    if (/[?&]tab=chains(&|$)/.test(window.location.hash)) {
+      window.location.hash = '#/workflows?tab=flows';
+    }
+  }, [activeTab]);
 
   // 治理/通知两个 Tab 共用同一 form 实例（Form component={false} 无 DOM 包裹）：
   // 未挂载 Tab 的字段值仍在 form store，任一 Tab 保存都是整份治理载荷（语义与单页版一致）。

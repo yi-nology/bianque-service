@@ -1,4 +1,4 @@
-// 诊断链模板端点（spec 2026-09-18-chain-v2-workflow §7）：模板 CRUD/启停/手动触发。
+// 工作流（链模板）端点（spec 2026-09-18-chain-v2-workflow §7）：模板 CRUD/启停/手动触发。
 // 触发语义：run=entry "chain" 建会话，编排/审批全链与手工会话一致（治理零旁路）。
 // 类型单源：IDL 生成件（types/api，idl/chain.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {

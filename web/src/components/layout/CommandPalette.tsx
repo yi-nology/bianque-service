@@ -15,7 +15,6 @@ import {
   SearchOutlined,
   SettingOutlined,
   TeamOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -132,8 +131,7 @@ export function CommandPalette() {
       nav('approvals', '打开审批中心', <BellOutlined />, 'approvals 审批 批准'),
       nav('experts', '打开专家名册', <TeamOutlined />, 'experts 专家'),
       nav('skills', '打开技能库', <BookOutlined />, 'skills 技能'),
-      nav('chains', '打开诊断链', <ApartmentOutlined />, 'chains 链 workflow 编排'),
-      nav('automation', '打开自动化', <ThunderboltOutlined />, 'automation 定时 cron 排期'),
+      nav('workflows', '打开工作流', <ApartmentOutlined />, 'workflow 工作流 链 chain 编排 定时任务 automation cron 排期'),
       nav('plugins', '打开插件', <CloudServerOutlined />, 'plugins 插件 领域包'),
       nav('mcp', '打开 MCP 服务', <KeyOutlined />, 'mcp 工具'),
       nav('credentials', '打开凭证', <KeyOutlined />, 'credentials 凭证 密钥'),

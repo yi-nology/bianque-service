@@ -1,4 +1,4 @@
-// 设置页·平台段「治理」Tab：审批治理 + 诊断链/结论合议两卡表单。form 实例与保存
+// 设置页·平台段「治理」Tab：审批治理 + 工作流/结论合议两卡表单。form 实例与保存
 // （saveGov）在壳——治理/通知两 Tab 共用同一 form store（未挂载 Tab 的字段值仍在
 // store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，风险等级选项随行。
 import { Button, Card, Col, Form, InputNumber, Row, Select, Space, Switch, Tooltip, Typography } from 'antd';
@@ -117,7 +117,7 @@ export function GovernancePane({ gov, saving, onSave }: {
       </Card>
 
       <Card
-        title="诊断链与结论合议"
+        title="工作流与结论合议"
         extra={
           <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
             保存并生效
@@ -129,7 +129,7 @@ export function GovernancePane({ gov, saving, onSave }: {
           label={
             <Space size={8}>
               链内执行节点总闸（allow_execute）
-              <Tooltip title="诊断链 v2 的 execute 节点实际执行命令的总开关。关闭时节点降级为留痕（不执行不阻塞）；生产环境缺省关。">
+              <Tooltip title="工作流的 execute 节点实际执行命令的总开关。关闭时节点降级为留痕（不执行不阻塞）；生产环境缺省关。">
                 <QuestionCircleOutlined style={FIELD_TIP} />
               </Tooltip>
             </Space>

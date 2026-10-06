@@ -15,7 +15,7 @@ export function ChainTopologyButton({ session }: { session: { entry?: string | n
   if (!slug) return null;
   return (
     <>
-      <Tooltip title="本次会话由该诊断链编排：画布按真实执行路径高亮（实况跟随）">
+      <Tooltip title="本次会话由该工作流编排：画布按真实执行路径高亮（实况跟随）">
         <Button size="small" icon={<ApartmentOutlined />} onClick={() => setOpen(true)}>
           链拓扑
         </Button>

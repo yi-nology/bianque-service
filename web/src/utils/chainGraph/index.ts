@@ -1,4 +1,4 @@
-// 诊断链 spec 的图模型层（spec 2026-09-18-chain-v2-workflow）：YAML ↔ 步骤树 ↔ DAG
+// 工作流 spec 的图模型层（spec 2026-09-18-chain-v2-workflow）：YAML ↔ 步骤树 ↔ DAG
 // 拓扑三向转换 + 校验清单 + 树结构编辑。与后端 internal/agents/chain_v2.go 同语义——
 // 服务端是唯一法律，这里只是保存前的即时预检（问题文案逐条对齐 Go 版）。
 // 节点路径（path）寻址约定："2"=主链第 3 步；"2/then/0"=condition 命中分支第 1 步；

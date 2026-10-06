@@ -16,7 +16,10 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 
 	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
 )
@@ -340,7 +343,18 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		mcpclient.MetaSessionID: req.SessionID,
 		mcpclient.MetaCaller:    "chain", // 编排面确定性直调（链 tool 节点）
 	})
-	return wrapped.InvokableRun(ctx, argsJSON)
+	out, err := wrapped.InvokableRun(ctx, argsJSON)
+	// structuredContent 客户端 SHOULD 校验（批次一百九十 R9 收口）：服务骨架
+	//（invokeMCPTool，批一百一十一）已校验，本路径=编排面直调（链 tool 节点/试调）
+	// 的漏网口——同口径：注册表在册工具漂移只计数不阻断，文本镜像消费不受影响。
+	if err == nil {
+		if schema, ok := serverkit.OutputSchema(server, name); ok {
+			if verr := protocol.ValidateStructured(schema, out); verr != nil {
+				metrics.ObserveToolSchemaViolation(server, name)
+			}
+		}
+	}
+	return out, err
 }
 
 // ToolAvailable 工具在当前 MCP 面是否可用（池装配+页面未禁用+真名存在；不发起调用）。

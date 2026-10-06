@@ -3,7 +3,7 @@
 // YAML 直编 + 客户端预检/服务端校验）+ 触发弹窗（目标主机必填提示防 execute 静默落本机）
 // + 触发器抽屉（定时触发/告警路由收拢）+ 运行记录（失败可重跑，admin 有评测回归入口）。
 // 语义提醒：工作流可派发不可路由——触发只有手动 run / 定时触发器(entry=chain) / 告警路由。
-import { App as AntApp, Button, Collapse, Drawer, Input, Modal, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Collapse, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import { ApartmentOutlined, CaretRightOutlined, ClockCircleOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
@@ -15,7 +15,6 @@ import { useChainDraftStore } from '../../store/chainDraftStore';
 import { useAuthStore } from '../../store/authStore';
 import type { ChainSpecVM } from '../../utils/chainGraph';
 import { collectWorkflowTriggers } from '../../utils/workflowTriggers';
-import { parseChainSpec } from '../../utils/chainGraph';
 import { CHAIN_ROUTE_STATUS } from '../../utils/vocab';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
@@ -74,7 +73,7 @@ function AlertRoutesOverview({ routes }: { routes: ChainAlertRouteView[] }) {
 }
 
 export function ChainsView() {
-  const { message, modal } = AntApp.useApp();
+  const { message } = AntApp.useApp();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChainTemplateView | null>(null);
   const [runFor, setRunFor] = useState<ChainTemplateView | null>(null);
@@ -108,40 +107,8 @@ export function ChainsView() {
     refetchTriggers();
   }, [refetchTriggers]);
 
-  // 自然语言创建（批次一百七十九）：一句话→LLM 产 YAML→服务端 ValidateSpec→画布预填
-  // 人工审阅（解析失败/校验 issues 全回显）。草稿不落库，保存仍走 Create 全量清单。
-  const [nlOpen, setNlOpen] = useState(false);
-  const [nlText, setNlText] = useState('');
-  const [nlLoading, setNlLoading] = useState(false);
-  const nlCreate = () => {
-    const trimmed = nlText.trim();
-    if (!trimmed) {
-      message.warning('先描述要编排的工作流');
-      return;
-    }
-    setNlLoading(true);
-    void chainsApi
-      .nlDraftChain(trimmed)
-      .then((r) => {
-        if (!r.ok) {
-          modal.error({ title: r.message || '生成的草稿未过校验', content: (r.issues ?? []).join('\n') || undefined, width: 520 });
-          return;
-        }
-        try {
-          setInitialSpec(parseChainSpec(r.spec_yaml));
-        } catch {
-          message.error('草稿解析失败，请重试或改用画布新建');
-          return;
-        }
-        setEditing(null);
-        setFormOpen(true);
-        setNlOpen(false);
-        setNlText('');
-        message.success('已生成草稿，请在画布里审阅修改后保存');
-      })
-      .catch((e) => message.error(errMsg(e, '生成失败')))
-      .finally(() => setNlLoading(false));
-  };
+  // 自然语言创建（批次一百八十收敛进画布编辑器新建态）：入口唯一化——「新建工作流」
+  // 打开编辑器即见「用一句话生成草稿」，与定时任务侧「用一句话创建」同形态。
 
   // 专家页「生成操作流程链」草稿（P3）：视图条件渲染（切走即卸载），挂载时一次性
   // 取走——有草稿即开编辑器预填；无草稿零行为。编辑器关闭清 initial，防陈旧草稿
@@ -224,9 +191,6 @@ export function ChainsView() {
           </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             新建工作流
-          </Button>
-          <Button onClick={() => setNlOpen(true)}>
-            自然语言创建
           </Button>
           {isAdmin && (
             <Button icon={<ExperimentOutlined />} onClick={() => navigate('evals')}>
@@ -353,31 +317,6 @@ export function ChainsView() {
           ]}
         />
       </Space>
-
-      <Modal
-        title="自然语言创建工作流"
-        open={nlOpen}
-        onCancel={() => setNlOpen(false)}
-        footer={[
-          <Button key="cancel" onClick={() => setNlOpen(false)}>取消</Button>,
-          <Button key="gen" type="primary" loading={nlLoading} onClick={nlCreate}>生成草稿</Button>,
-        ]}
-        width={560}
-      >
-        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            例：先做内存分析，发现泄漏就通知我，最后生成一份处置建议——生成后进入画布预填，人工审阅修改后才保存。
-          </Typography.Text>
-          <Input.TextArea
-            rows={4}
-            value={nlText}
-            onChange={(e) => setNlText(e.target.value)}
-            maxLength={1000}
-            showCount
-            placeholder="描述这条工作流的编排步骤与顺序"
-          />
-        </Space>
-      </Modal>
 
       <ChainDagEditor
         open={formOpen}

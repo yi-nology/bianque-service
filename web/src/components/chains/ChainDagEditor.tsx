@@ -1,5 +1,7 @@
 // 工作流画布编辑器（spec 2026-09-18-chain-v2-workflow §9 画布补课）：DAG 拓扑 +
 // 节点属性面板 + 结构编辑（增删/移位/分支管理）+ YAML 直编双 Tab 双向同步。
+// 自然语言一句话生成草稿内嵌新建态（批次一百八十由独立入口收敛进来，对齐定时任务
+// 「用一句话创建」形态）：LLM 产 YAML→服务端 ValidateSpec→画布预填，人工审阅才保存。
 // 序列化口径 spec_yaml 直取直存不变（后端保存期全量校验是唯一法律，画布校验只是预检）。
 // 语义提醒：链可派发不可路由——分支/并行只改变执行形状，治理闸门全程串行。
 import { App as AntApp, Alert, Button, Drawer, Dropdown, Input, Popconfirm, Segmented, Select, Space, Tag, Tooltip, Typography } from 'antd';
@@ -18,7 +20,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import { listMcp } from '../../api/inventory';
 import { errMsg } from '../../api/client';
-import type { ChainTemplateView, ChainValidateView, McpServerView } from '../../types/api';
+import type { ChainNlDraftView, ChainTemplateView, ChainValidateView, McpServerView } from '../../types/api';
 import {
   CHAIN_NODE_MAX,
   chainTypeMeta,
@@ -61,7 +63,7 @@ export interface ChainDagEditorProps {
 }
 
 export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, onSaved }: ChainDagEditorProps) {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [mode, setMode] = useState<'canvas' | 'yaml'>('canvas');
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
@@ -79,6 +81,11 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
   const [serverCheck, setServerCheck] = useState<ChainValidateView | null>(null);
+  // 自然语言生成草稿（仅新建态显形）：一句话→LLM 产 YAML→服务端 ValidateSpec→
+  // 画布预填人工审阅。issues 内联回显（改话术原地重试），生成覆盖前有确认防手搭内容被冲。
+  const [nlText, setNlText] = useState('');
+  const [nlLoading, setNlLoading] = useState(false);
+  const [nlIssues, setNlIssues] = useState<string[] | null>(null);
   const canvasRef = useRef<ChainCanvasHandle | null>(null);
 
   // 打开时装载初始内容；YAML 脏数据兜底：解析失败留在 YAML 面修复。
@@ -88,6 +95,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     if (!open) return;
     setSelected(null);
     setMode('canvas');
+    setNlText('');
+    setNlIssues(null);
     if (creating) {
       if (initialSpec) {
         setSlug(initialSpec.slug || 'workflow/custom/');
@@ -306,6 +315,66 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     }
   };
 
+  // 自然语言生成草稿：LLM 产 YAML 已过服务端全量校验，这里解析后整卡预填（slug/名称/
+  // 描述/步骤），切回画布态供审阅。画布已有手搭内容（步骤偏离出厂模板或有命名）先确认，
+  // 防一句话生成静默冲掉人工成果。
+  const applyNlDraft = (r: ChainNlDraftView): void => {
+    let parsed: ChainSpecVM;
+    try {
+      parsed = parseChainSpec(r.spec_yaml);
+    } catch {
+      setNlIssues(['草稿解析失败，请调整描述重试，或直接在画布手动搭建']);
+      return;
+    }
+    const touched =
+      name.trim() !== '' ||
+      slug.trim() !== 'workflow/custom/' ||
+      JSON.stringify(spec.steps) !== JSON.stringify(templateChainSpec('', '', '').steps);
+    const fill = (): void => {
+      setSlug(parsed.slug || 'workflow/custom/');
+      setName(parsed.name ?? '');
+      setDescription(parsed.description ?? '');
+      setSpec(parsed);
+      setYamlText('');
+      setSelected(null);
+      setNlIssues(null);
+      setMode('canvas');
+      message.success('草稿已预填画布——审阅修改后再保存');
+    };
+    if (touched) {
+      modal.confirm({
+        title: '覆盖当前内容？',
+        content: '画布里已有手动编辑的内容，用生成的草稿替换会一并覆盖（含名称/slug/步骤）。',
+        okText: '覆盖',
+        cancelText: '取消',
+        onOk: fill,
+      });
+      return;
+    }
+    fill();
+  };
+
+  const generateDraft = (): void => {
+    const trimmed = nlText.trim();
+    if (!trimmed) {
+      message.warning('先用一句话描述要编排的工作流');
+      return;
+    }
+    setNlLoading(true);
+    setNlIssues(null);
+    void chainsApi
+      .nlDraftChain(trimmed)
+      .then((r) => {
+        if (!r.ok) {
+          setNlIssues(r.issues?.length ? r.issues : [r.message || '生成的草稿未过校验，请调整描述重试']);
+          return;
+        }
+        applyNlDraft(r);
+      })
+      .catch((e) => message.error(errMsg(e, '生成失败')))
+      .finally(() => setNlLoading(false));
+  };
+
   const save = async (): Promise<void> => {
     let final = spec;
     if (mode === 'yaml') {
@@ -363,6 +432,45 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%' }}>
+        {creating && (
+          <div>
+            <Space size={8} align="baseline" wrap>
+              <Typography.Text strong style={{ fontSize: 12 }}>
+                用一句话生成草稿
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                可跳过——生成后画布预填，审阅修改后才保存；不满意改话术重新生成
+              </Typography.Text>
+            </Space>
+            <Input.Search
+              style={{ marginTop: 4 }}
+              enterButton={nlLoading ? '生成中…' : '生成草稿'}
+              disabled={nlLoading}
+              value={nlText}
+              onChange={(e) => setNlText(e.target.value)}
+              onSearch={() => generateDraft()}
+              maxLength={1000}
+              placeholder="例：先做内存分析，发现泄漏就通知我，最后生成一份处置建议"
+            />
+            {nlIssues && (
+              <Alert
+                type="error"
+                showIcon
+                closable
+                onClose={() => setNlIssues(null)}
+                style={{ marginTop: 6 }}
+                message="生成的草稿未过校验"
+                description={
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {nlIssues.map((iss, k) => (
+                      <li key={k}>{iss}</li>
+                    ))}
+                  </ul>
+                }
+              />
+            )}
+          </div>
+        )}
         <Space wrap>
           <Input
             style={{ width: 230 }}

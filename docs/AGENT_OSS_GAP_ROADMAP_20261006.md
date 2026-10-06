@@ -19,11 +19,11 @@
 | R7 通用轨 | ◐ | A/B1/C 已在 183/184 落地；余=B2 通用顾问+dispatch_explore+nl-draft 交接 |
 | R8 OAuth 动态凭证 | ✅ | 一百九十七（f913e8f）引擎面全量+一百九十八（0f3137b）授权状态显形（零 regen 形态：masked 明文透出判 UL，IDL 扩展判不必要）；真 IdP 实弹随 215 发版 |
 | R9 消费端校验 | ✅ | 大半已被批 111 清偿；一百九十（2bc65f6）收 InvokeTool 最后一口 |
-| R10 RAG 混合检索 | 勘探✅ | 结论：检索在 agentkit 上游（local=TF-IDF 非裸包含/milvus 纯向量/无 rerank）；混合=跨仓批（agentkit 融合+bianque 接线+校准） |
+| R10 RAG 混合检索 | ✅ | 一百九十九（f972f5e）+**agentkit v0.14.0**（5c3ecf8 已推 origin）：Hybrid 双路 RRF（共识加权/确定性/单路降级）+milvus 分支接线+飞轮复合；质量对拍挂 215 真环境；rerank=TEI 部署挂运维 |
 | R11 成本路由+缓存 | 审计✅ | 前缀序已缓存友好（soul→skills→memory→envnotes，无时间戳）+cached 指标已就绪（188）；成本路由需拍板（质量/成本权衡） |
 | R12 优先级调度 | ✅ | 一百九十三（ff84980）认领排序（人工>通道>告警>webhook>自动化）；dispatcher.go 零触 |
 | R13 注入检测 | ✅ | 一百九十一（4539991）WARN 面：七构式词表双路径接线，不阻断 |
-| R14 hub 生态放量 | ◐ | gitlab-ops 0.2.0（hub 082c861 已推）：mcp/gitlab 桥声明吃一百八十七治理面=首链闭环；持续内容轴 |
+| R14 hub 生态放量 | ◐ | gitlab-ops 0.2.0（mcp/gitlab 治理面消费）+**nginx-ops 0.1.0**（hub e3d1226 已推，gitlab-ops 模板复刻第二例）；内容轴持续 |
 | R15 生成中快照 | 维持不做 | 批 133 判定不变 |
 
 ## 治理不变量（全线适用，spawn 尤其）

@@ -418,9 +418,12 @@ func TestClassifyLLMPath(t *testing.T) {
 	if !strings.Contains(prompt, "仅生成文字修复方案") {
 		t.Error("route_desc 覆盖未生效（heal-plan）")
 	}
-	// 缺省描述生成：domain（触发词：kws）。
-	if !strings.Contains(prompt, "内存（触发词：内存泄漏") {
-		t.Error("缺省描述生成断裂（memory-analysis 应为 domain（触发词：kws））")
+	// 描述同源覆盖：memory-analysis 的 route_desc 进 LLM 面。（批次一百七十 hub 收编
+	// os-basics 1.4.0 后全专家带显式 route_desc——intent.go 的缺省「domain（触发词：kws）」
+	// 生成分支在真实数据下不再可达，保留为防御路径；原「内存（触发词：内存泄漏」断言
+	// 钉的是 1.3.x 无 route_desc 旧事实，215 实弹定性后改钉新事实。）
+	if !strings.Contains(prompt, "主机内存分析专家") {
+		t.Error("route_desc 同源覆盖断裂（memory-analysis）")
 	}
 	// 用户输入透传给分类调用。
 	if stub.lastUserInput() != "感觉这台机器被人动了手脚" {

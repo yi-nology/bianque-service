@@ -64,8 +64,18 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 			log.Warnf("Milvus 连接失败（%s），回退 local TF-IDF: %v", cfg.RAG.Milvus.Address, err)
 		} else {
 			p.Milvus = ms
-			p.KB = ms
-			log.Infof("知识检索后端: milvus addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+			// 混合检索（批次一百九十九 R10，agentkit v0.14.0 Hybrid）：向量路+词料路
+			// RRF 融合——词料路=同目录 Local TF-IDF（纯内存随 Rescan 重建）；目录不可用
+			// 时降级纯向量（检索面永不因一路缺失禁用，双路哲学同源）。
+			if l, lerr := rag.NewLocal(cfg.Knowledge.Dir); lerr == nil {
+				l.Rescan() // 词料路首扫（重启即建，毫秒级）
+				p.Local = l
+				p.KB = rag.NewHybrid(ms, l)
+				log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+			} else {
+				p.KB = ms
+				log.Infof("知识检索后端: milvus（词料路不可用降级纯向量）addr=%s: %v", cfg.RAG.Milvus.Address, lerr)
+			}
 		}
 	}
 	if p.KB == nil {
@@ -86,7 +96,14 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 		p.Rescan = p.Local.Rescan
 	}
 	if p.Milvus != nil {
-		p.Rescan = func() { rescanMilvusIndex(p.Milvus, cfg.Knowledge.Dir, log) }
+		milvusRescan := func() { rescanMilvusIndex(p.Milvus, cfg.Knowledge.Dir, log) }
+		p.Rescan = milvusRescan
+		if p.Local != nil { // 混合模式（批次一百九十九 R10）：词料路随飞轮同步重建
+			p.Rescan = func() {
+				p.Local.Rescan()
+				milvusRescan()
+			}
+		}
 		p.IndexFiles = func(files []string) {
 			for _, f := range files {
 				content, err := os.ReadFile(filepath.Join(cfg.Knowledge.Dir, filepath.FromSlash(f)))
@@ -96,6 +113,9 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 				if ierr := p.Milvus.Index(context.Background(), f, string(content)); ierr != nil {
 					log.Warnf("milvus 增量索引失败: file=%s err=%v", f, ierr)
 				}
+			}
+			if p.Local != nil {
+				p.Local.Rescan() // 词料路增量后重建（全量重扫毫秒级）
 			}
 		}
 		go p.Rescan()

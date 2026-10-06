@@ -31,7 +31,27 @@ const (
 	TargetWebSearch         = "platform/websearch"  // P5 概念类兜底（websearch 配置了才派发；调度器内部直达）
 	TargetSelf              = "self"                // 调度自答（P5 概念类）——未接检索时给引导话术
 	TargetGeneralist        = "platform/generalist" // 通用顾问（批次一百八十三 双轨·通用轨）：评估/咨询类开放问题三棱镜勘探
+
 )
+
+// 轨道标记（批次一百九十六 R3 主件）：intent_routed payload.track——误路由率可观测
+// 的量化地基（双轨分界「有无确定性承接」的落点侧口径）。general=无确定性承接落点
+//（通用顾问/self 自答/websearch 调研——落点即通用轨最坏情况也只读安全）；其余=确定性轨。
+const (
+	TrackDeterministic = "deterministic"
+	TrackGeneral       = "general"
+)
+
+// DecisionTrack 落点 → 轨道（payload 单源；调度调整 self→websearch 的改派在 payload
+// 装配处已覆写 target，本函数按最终落点判）。
+func DecisionTrack(target string) string {
+	switch target {
+	case TargetGeneralist, TargetSelf, TargetWebSearch, "":
+		return TrackGeneral
+	default:
+		return TrackDeterministic
+	}
+}
 
 // TraceNode 决策树节点（intent_routed 事件 payload.trace[] 的元素）：本条输入依次经过的
 // 判定分支。miss 分支（hit=false）与被抢跑分支（hit=true 且 winner=false）都留痕——

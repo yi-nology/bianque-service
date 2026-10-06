@@ -104,6 +104,7 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		}
 		payload := map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
+			"track": DecisionTrack(dec.Target), // 轨道标记（批次一百九十六 R3 主件；误路由率观测地基）
 		}
 		if dec.Question != "" {
 			payload["question"] = dec.Question

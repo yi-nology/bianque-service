@@ -155,10 +155,13 @@ func (s *Scheduler) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model
 	return dec
 }
 
-// guardMemoryHintApplicable 记忆先读准入：机器身份首轮 + 全链未命中（self/空）。
-// 人类会话不适用——概念题（什么是 X）落 self 是有意的引导语义，经验接管会把概念问句
-// 劫持到历史专家；机器告警输入无概念题形态，self 即「告警没人管」。
+// guardMemoryHintApplicable 记忆先读准入：机器身份首轮 + 全链未命中（self/空）+ 非集群
+// 锚点会话。人类会话不适用——概念题（什么是 X）落 self 是有意的引导语义，经验接管会把
+// 概念问句劫持到历史专家；机器告警输入无概念题形态，self 即「告警没人管」。集群会话
+// 不适用——目标是集群面（k8s-health 域），同 host 标签的主机历史经验会把集群问题劫持
+// 到本机域专家（追加三深挖补防）。
 func guardMemoryHintApplicable(sess *model.Session, history string, dec Decision) bool {
 	return autonomousTurn(sess, history) && dec.Action == "" &&
-		(dec.Target == TargetSelf || dec.Target == "")
+		(dec.Target == TargetSelf || dec.Target == "") &&
+		strings.TrimSpace(sess.Cluster) == ""
 }

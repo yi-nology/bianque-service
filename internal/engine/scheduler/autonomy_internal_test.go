@@ -183,4 +183,8 @@ func TestMemoryHintFaceGates(t *testing.T) {
 	if guardMemoryHintApplicable(&model.Session{SessionID: "m2", Host: "web-01", Creator: "alerts:webhook"}, "", Decision{Target: "workflow/log-analysis"}) {
 		t.Fatal("已有真实路由不应准入记忆先读")
 	}
+	// 集群锚点会话（追加三深挖补防）：K8s 告警带 host 标签时不被主机历史经验劫持。
+	if guardMemoryHintApplicable(&model.Session{SessionID: "m3", Host: "web-01", Cluster: "prod-cls", Creator: "alerts:webhook"}, "", Decision{Target: TargetSelf}) {
+		t.Fatal("集群锚点会话不应准入记忆先读")
+	}
 }

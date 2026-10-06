@@ -232,10 +232,6 @@ func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto
 	if dec == nil || dec.Action != "" {
 		return false
 	}
-	if auto {
-		dec.Autonomy = AutonomyTermSkipped
-		return false
-	}
 	st, ok := dec.Slots[SlotStandard]
 	if !ok || st.Source != "rule" || standardRefined(st.Value) != "" {
 		return false
@@ -253,6 +249,13 @@ func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto
 		return false
 	}
 	if s.d().Intent != nil && s.d().Intent.HasExplicitRouteWord(lower) {
+		return false
+	}
+	// 自主压缩（批次一百六十一追加三 勘误）：反问资格全部成立才标记跳过——资格不成立
+	// 时本无反问可言，提前打标会让每台机器会话首轮都亮「跳过反问」徽标（标记膨胀=
+	// 观测面污染，深挖自审实锤；标记语义=「反事实反问存在且被压缩」）。
+	if auto {
+		dec.Autonomy = AutonomyTermSkipped
 		return false
 	}
 	opts := make([]ClarifyOption, 0, len(e.Clarify.Options)+1)

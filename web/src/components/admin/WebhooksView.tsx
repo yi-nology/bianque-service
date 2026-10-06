@@ -6,7 +6,7 @@ import { errMsg } from '../../api/client';
 import {
   deleteWebhookSource, listWebhookSources, resetWebhookSecret, updateWebhookSource,
   createAlertRoute, deleteAlertRoute, listAlertRoutes, setAlertRouteEnabled,
-  type AlertRoute, type WebhookFilter, type WebhookSource,
+  type AlertRouteSaveReq, type AlertRouteView, type WebhookFilter, type WebhookSourceView,
 } from '../../api/webhooks';
 import { fmtDateTime } from '../../utils/datetime';
 import { useAuthStore } from '../../store/authStore';
@@ -17,7 +17,7 @@ import { WebhookSourceDrawer } from './WebhookSourceDrawer';
 import { WebhookEventsDrawer } from './WebhookEventsDrawer';
 import { copyCurl, copyEndpoint, curlLive, endpointOf, secretModal } from './webhookHelpers';
 
-const filtersCountOf = (s: WebhookSource): number => {
+const filtersCountOf = (s: WebhookSourceView): number => {
   try {
     return s.filters ? (JSON.parse(s.filters) as WebhookFilter[]).length : 0;
   } catch {
@@ -28,7 +28,7 @@ const filtersCountOf = (s: WebhookSource): number => {
 export function WebhooksView() {
   const { message, modal } = AntApp.useApp();
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
-  const [routes, setRoutes] = useState<AlertRoute[]>([]);
+  const [routes, setRoutes] = useState<AlertRouteView[]>([]);
   const [routeTeamDraft, setRouteTeamDraft] = useState<string | undefined>(undefined);
 
   const loadRoutes = useCallback(async () => {
@@ -42,7 +42,16 @@ export function WebhooksView() {
 
   const addRoute = async () => {
     try {
-      await createAlertRoute({ team_id: routeTeamDraft || undefined });
+      // AlertRouteSaveReq 全键形状：空串=全匹配档（severity/source/labels/chain 后续行内补）。
+      const body: AlertRouteSaveReq = {
+        name: '',
+        severity: '',
+        source: '',
+        labels: '',
+        chain: '',
+        team_id: routeTeamDraft || '',
+      };
+      await createAlertRoute(body);
       message.success('路由已建（默认全匹配落团；编辑 labels/severity 后生效过滤）');
       await loadRoutes();
     } catch (e) {
@@ -50,7 +59,7 @@ export function WebhooksView() {
     }
   };
 
-  const toggleRoute = async (r: AlertRoute, next: boolean) => {
+  const toggleRoute = async (r: AlertRouteView, next: boolean) => {
     try {
       await setAlertRouteEnabled(r.id, next);
       await loadRoutes();
@@ -59,7 +68,7 @@ export function WebhooksView() {
     }
   };
 
-  const removeRoute = (r: AlertRoute) => {
+  const removeRoute = (r: AlertRouteView) => {
     modal.confirm({
       title: `删除路由 #${r.id}？`,
       content: '删除后对应告警回落 severity 缺省映射（产出全局会话）。',
@@ -78,11 +87,11 @@ export function WebhooksView() {
   };
   // 源列表装载走 useListResource 单源（告警路由 loadRoutes 仍独立：双面各自刷新）。
   // 2026-10-04 收敛。
-  const { rows: items, loading, refetch: load } = useListResource<WebhookSource>(
+  const { rows: items, loading, refetch: load } = useListResource<WebhookSourceView>(
     async () => (await listWebhookSources()).items ?? [],
     '事件源列表加载失败',
   );
-  const [editor, setEditor] = useState<{ open: boolean; editing: WebhookSource | null }>({ open: false, editing: null });
+  const [editor, setEditor] = useState<{ open: boolean; editing: WebhookSourceView | null }>({ open: false, editing: null });
   // 团队候选（路由挂团）：抽屉开着才拉（useTeamInfos 单源，消五处逐字拷贝）
   const teamOptions = toTeamOptions(useTeamInfos(editor.open));
   const [events, setEvents] = useState<{ open: boolean; source: string }>({ open: false, source: '' });
@@ -92,9 +101,9 @@ export function WebhooksView() {
   }, [loadRoutes]);
 
   const openCreate = () => setEditor({ open: true, editing: null });
-  const openEdit = (s: WebhookSource) => setEditor({ open: true, editing: s });
+  const openEdit = (s: WebhookSourceView) => setEditor({ open: true, editing: s });
 
-  const resetSecret = async (s: WebhookSource) => {
+  const resetSecret = async (s: WebhookSourceView) => {
     try {
       const r = await resetWebhookSecret(s.name);
       secretModal(modal, {
@@ -106,7 +115,7 @@ export function WebhooksView() {
     }
   };
 
-  const openEvents = (s: WebhookSource) => setEvents({ open: true, source: s.name });
+  const openEvents = (s: WebhookSourceView) => setEvents({ open: true, source: s.name });
 
   const del = async (name: string) => {
     try {
@@ -118,12 +127,13 @@ export function WebhooksView() {
     }
   };
 
-  const toggleEnabled = async (s: WebhookSource, next: boolean) => {
+  const toggleEnabled = async (s: WebhookSourceView, next: boolean) => {
     try {
       await updateWebhookSource(s.name, {
         entry: s.entry, expert_slug: s.expert_slug ?? '', host: s.host ?? '', cluster: s.cluster ?? '',
         filters: s.filters ?? '', template: s.template ?? '',
         signature_required: s.signature_required, rate_per_min: s.rate_per_min, enabled: next,
+        sink: s.sink, team_id: s.team_id, // IDL 全键形状：整对象语义，原值透传防意外清空
       });
       message.success(next ? `已启用 ${s.name}` : `已停用 ${s.name}（送达不动作）`);
       await load();
@@ -132,7 +142,7 @@ export function WebhooksView() {
     }
   };
 
-  const menuOf = (s: WebhookSource) => ({
+  const menuOf = (s: WebhookSourceView) => ({
     items: [
       { key: 'edit', label: '编辑' },
       { key: 'events', label: '触发记录' },

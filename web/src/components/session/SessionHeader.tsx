@@ -10,7 +10,7 @@ import type { WireEvent } from '../../types/domain';
 import { useSessionStore } from '../../store/sessionStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
 import { policyModePlain } from '../../utils/vocab';
-import { distillSession, type SkillDraftResult } from '../../api/inventory';
+import { distillSession, type SkillDraftView } from '../../api/inventory';
 import { compactSession } from '../../api/sessions';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
@@ -135,7 +135,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
   const connected = useSessionStore((s) => s.connected);
   const { message } = AntApp.useApp();
   const [distilling, setDistilling] = useState(false);
-  const [draft, setDraft] = useState<SkillDraftResult | null>(null);
+  const [draft, setDraft] = useState<SkillDraftView | null>(null);
   const canDistill = session.status === 'succeeded';
 
   // 提炼入口：仅 succeeded 会话可触发；草稿拉回后由 RunbookDrawer 展示确认入库。

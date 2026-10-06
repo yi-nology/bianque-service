@@ -5,7 +5,7 @@ import * as reportsApi from '../api/reports';
 import * as sessionsApi from '../api/sessions';
 import { liveReportText, useSessionStore } from './sessionStore';
 import { displayUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
-import type { SessionDetail, SessionView } from '../types/api';
+import type { SessionDetailView, SessionView } from '../types/api';
 import type { WireEvent } from '../types/domain';
 
 vi.mock('../api/sessions', () => ({
@@ -21,12 +21,16 @@ function ev(init: Partial<WireEvent> & { id: number; type: string }): WireEvent 
   return { level: 'info', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z', ...init };
 }
 
-function detail(over: Partial<SessionView>): SessionDetail {
+function detail(over: Partial<SessionView>): SessionDetailView {
   return {
     session: {
       session_id: 's1', case_id: 'c1', owner: '', entry: '', host: '', status: 'running',
       current_step: '', title: '', final_report: '', trace_id: '',
       prompt_tokens: 0, completion_tokens: 0, llm_calls: 0, cost_usd: 0,
+      pinned_expert: '', policy_mode: '', thinking: '', auto_continues: 0,
+      goal_status: '', goal_iteration: 0, cluster: '', goal_next_action: '',
+      memory_summary: '', memory_pendings: 0, conv_mode: '',
+      target_pending: false, pending_question: '', pending_options: '',
       ...over,
     },
     steps: [],

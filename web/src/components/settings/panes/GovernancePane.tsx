@@ -3,7 +3,7 @@
 // store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，风险等级选项随行。
 import { Button, Card, Col, Form, InputNumber, Row, Select, Space, Switch, Tooltip, Typography } from 'antd';
 import { QuestionCircleOutlined, SaveOutlined } from '@ant-design/icons';
-import type { GovernanceSettings } from '../../../types/api';
+import type { GovernanceSettingsView } from '../../../types/api';
 import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
 
 const RISK_OPTIONS = [
@@ -14,7 +14,7 @@ const RISK_OPTIONS = [
 ];
 
 export function GovernancePane({ gov, saving, onSave }: {
-  gov: GovernanceSettings | null;
+  gov: GovernanceSettingsView | null;
   saving: boolean;
   onSave: () => void;
 }) {

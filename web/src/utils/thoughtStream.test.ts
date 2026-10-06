@@ -7,7 +7,7 @@ import type { WireEvent } from '../types/domain';
 
 function step(id: number, agent: string): StepView {
   return {
-    id, agent_slug: agent, step_type: 'readonly', status: 'succeeded', error: '',
+    id, agent_slug: agent, step_type: 'readonly', status: 'succeeded', error: '', report: '',
     parent_step_id: 0, seq: id, depth: 1, started_at: '', finished_at: '',
   };
 }

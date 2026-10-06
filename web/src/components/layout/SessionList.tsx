@@ -23,7 +23,7 @@ import { deleteSession, renameSession } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
-import type { SessionSummary } from '../../types/api';
+import type { SessionSummaryView } from '../../types/api';
 import { formatTokens } from '../../utils/usage';
 import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
 import { SessionStatusTag } from '../shared/StatusTag';
@@ -70,7 +70,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<InputRef>(null);
   const { message } = AntApp.useApp();
-  const [renameFor, setRenameFor] = useState<SessionSummary | null>(null);
+  const [renameFor, setRenameFor] = useState<SessionSummaryView | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const clearSelected = useSessionStore((s) => s.clearSelected);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(loadCollapsedGroups);
@@ -130,7 +130,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out = new Map<GroupKey, SessionSummary[]>();
+    const out = new Map<GroupKey, SessionSummaryView[]>();
     for (const s of sessions) {
       if (
         q &&
@@ -169,7 +169,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       .catch((e) => message.error(errMsg(e, '重命名失败')));
   };
 
-  const doDelete = (row: SessionSummary) => {
+  const doDelete = (row: SessionSummaryView) => {
     void deleteSession(row.session_id)
       .then(() => {
         if (row.session_id === selectedId) clearSelected();

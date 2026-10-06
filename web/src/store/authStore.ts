@@ -25,10 +25,15 @@ interface AuthState {
   setDefaultPassword: (v: boolean) => void;
 }
 
-function applyResult(r: authApi.LoginResult) {
+function applyResult(r: authApi.LoginResultView) {
   setToken(r.token);
   lsSetString('bianque_role', r.role);
   lsSetString('bianque_username', r.username);
+}
+
+// IDL 生成件 role 字段是 string；store 用三态 union——运行时收窄单源（非 token 档回落匿名）。
+function roleOf(s: string): Role {
+  return s === 'admin' ? 'admin' : s === 'user' ? 'user' : 'anonymous';
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -63,7 +68,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   refresh: async () => {
     try {
       const info = await authApi.me();
-      set({ identity: info.identity, role: info.role, remaining: info.remaining });
+      set({ identity: info.identity, role: roleOf(info.role), remaining: info.remaining });
     } catch {
       // 静默：额度展示失败不影响主链路
     }
@@ -72,14 +77,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (username, password) => {
     const r = await authApi.login(username, password, clientId());
     applyResult(r);
-    set({ identity: r.username, role: r.role, defaultPassword: r.default_password, loginOpen: false, anonEscaped: false });
+    set({ identity: r.username, role: roleOf(r.role), defaultPassword: r.default_password, loginOpen: false, anonEscaped: false });
     await get().refresh();
   },
 
   register: async (username, password, inviteCode) => {
     const r = await authApi.register(username, password, inviteCode, clientId());
     applyResult(r);
-    set({ identity: r.username, role: r.role, loginOpen: false, anonEscaped: false });
+    set({ identity: r.username, role: roleOf(r.role), loginOpen: false, anonEscaped: false });
     await get().refresh();
   },
 

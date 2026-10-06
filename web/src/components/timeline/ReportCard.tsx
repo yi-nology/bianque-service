@@ -10,7 +10,8 @@
 // 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
 // 段折叠默认收起（技术噪声墙不顶在主流里）。
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
-import { PrinterOutlined } from '@ant-design/icons';
+import { FileSearchOutlined, PrinterOutlined } from '@ant-design/icons';
+import { Sources } from '@ant-design/x';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { registerArtifact } from '../../api/artifacts';
@@ -19,6 +20,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { CopyButton } from '../shared/CopyButton';
 import { sanitizeReportMd, splitEvidenceSection } from '../../utils/reportSanitize';
+import { parseEvidenceItems } from '../../utils/evidenceItems';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
 import { ChartBlock } from '../charts/ChartBlock';
 import type { ChartSpecVM } from '../../types/domain';
@@ -50,6 +52,9 @@ export function ReportCard({
   const { message } = AntApp.useApp();
   const { clean, main, evidence, evidenceCount } = useSanitizedReport(markdown);
   const { text, typing } = useTypewriter(main, animate !== false);
+  // 证据要点 X Sources 化（批次一百六十七）：契约行结构化为来源卡列表（工具图标+
+  // 编号+关键行），自由文本形态解析失败回落原 markdown 渲染不丢信息。
+  const evidenceItems = useMemo(() => parseEvidenceItems(evidence), [evidence]);
   // 受众分档（批次一百四十四）：直连 store；仅当本卡展示的就是 store 权威报告时出开关
   //（live 增量流/回放拼接文本没有档位语义，切了也不作用于本卡）。
   const storeReport = useSessionStore((s) => s.report);
@@ -64,7 +69,7 @@ export function ReportCard({
     if (!sessionID) return;
     setExporting(true);
     void registerArtifact({
-      sessionID,
+      session_id: sessionID,
       kind: 'report',
       title: '诊断报告',
       content: clean,
@@ -116,30 +121,64 @@ export function ReportCard({
         </Suspense>
       </div>
       {/* 证据要点折叠（批次一百五十七）：证据编号是结论引用的锚（批一百三十八），保留
-          可查但默认收起——20 行「[工具]（关键行：…）（编号：…）」不顶在结论与影响范围之间。 */}
-      {evidence !== null && (
-        <Collapse
-          ghost
-          size="small"
-          items={[
-            {
-              key: 'evidence',
-              label: (
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  证据要点（{evidenceCount} 条，点击展开）
-                </Typography.Text>
+          可查但默认收起——20 行「[工具]（关键行：…）（编号：…）」不顶在结论与影响范围之间。
+          批次一百六十七：契约行接 X Sources 来源卡（默认收起），非契约形态回落 markdown。 */}
+      {evidence !== null &&
+        (evidenceItems ? (
+          <Sources
+            className="report-evidence-sources"
+            defaultExpanded={false}
+            title={
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                证据要点（{evidenceCount} 条，点击展开）
+              </Typography.Text>
+            }
+            items={evidenceItems.map((it) => ({
+              key: it.ref ?? it.key,
+              icon: <FileSearchOutlined style={{ color: '#5b8ff6' }} />,
+              // Sources 列表形态只渲染 icon+title（description 仅 inline popover 用）——
+              // 关键行并进 title 双行节点，信息不落空。
+              title: (
+                <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 1, verticalAlign: 'top' }}>
+                  <span style={{ fontSize: 12 }}>
+                    {it.tool}
+                    <span className="mono" style={{ marginLeft: 8, color: 'var(--text-secondary)', fontSize: 11 }}>
+                      {it.ref}
+                    </span>
+                  </span>
+                  {it.detail && (
+                    <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                      {it.detail}
+                    </span>
+                  )}
+                </span>
               ),
-              children: (
-                <div className="report-md">
-                  <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{evidence}</div>}>
-                    <Markdown text={evidence} />
-                  </Suspense>
-                </div>
-              ),
-            },
-          ]}
-        />
-      )}
+              description: it.detail,
+            }))}
+          />
+        ) : (
+          <Collapse
+            ghost
+            size="small"
+            items={[
+              {
+                key: 'evidence',
+                label: (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    证据要点（{evidenceCount} 条，点击展开）
+                  </Typography.Text>
+                ),
+                children: (
+                  <div className="report-md">
+                    <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{evidence}</div>}>
+                      <Markdown text={evidence} />
+                    </Suspense>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        ))}
       {/* 关键图表（来自执行过程各环节 plan_report.charts 聚合）：终态报告是纯 Markdown，
           图表此前只能钻执行过程才看得到——汇总到答案面，读报告即见数据面。 */}
       {charts && charts.length > 0 && (

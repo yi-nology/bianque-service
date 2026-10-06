@@ -7,7 +7,7 @@ import { App as AntApp } from 'antd';
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react';
 import { SessionHistory } from './SessionList';
 import { useSessionStore } from '../../store/sessionStore';
-import type { SessionSummary } from '../../types/api';
+import type { SessionSummaryView } from '../../types/api';
 
 vi.mock('../../api/sessions', () => ({
   deleteSession: vi.fn(async () => ({})),
@@ -19,7 +19,7 @@ vi.mock('../../api/sessions', () => ({
 
 const COLLAPSED_KEY = 'bq.console.historyGroupsCollapsed';
 
-function fixture(over: Partial<SessionSummary>): SessionSummary {
+function fixture(over: Partial<SessionSummaryView>): SessionSummaryView {
   return {
     session_id: 's-x',
     case_id: 'case-x',
@@ -30,6 +30,9 @@ function fixture(over: Partial<SessionSummary>): SessionSummary {
     completion_tokens: 0,
     llm_calls: 0,
     cost_usd: 0,
+    updated_at: '',
+    cluster: '',
+    target_pending: false,
     ...over,
   };
 }
@@ -44,7 +47,7 @@ const yesterdayRow = fixture({
 const oldRow = fixture({ session_id: 's-old', case_id: 'c-old', title: '陈年会话', updated_at: new Date(Date.now() - 30 * 24 * 3600_000).toISOString() });
 const waitingRow = fixture({ session_id: 's-wait', case_id: 'c-wait', title: '待审批会话', status: 'waiting_approval', updated_at: new Date().toISOString() });
 
-function seedStore(sessions: SessionSummary[], selectedId: string | null = null) {
+function seedStore(sessions: SessionSummaryView[], selectedId: string | null = null) {
   useSessionStore.setState({ sessions, selectedId });
 }
 

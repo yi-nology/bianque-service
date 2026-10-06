@@ -1,67 +1,38 @@
 // 模型策略+用量报表端点（批次八十七，admin 面）。
+// 类型单源：IDL 生成件——模型策略在 settings 域（idl/settings.thrift），用量报表在
+// overview 域（idl/overview.thrift）；本模块只 re-export + 请求体锚 IDL Req。
+import type {
+  GetModelPoliciesView,
+  ModelPolicySetView,
+  UpdateModelPoliciesReq,
+  UpdateModelPoliciesView,
+  UsageReportView,
+} from '../types/api';
 import { BASE, get, post } from './client';
 
-// 角色→允许档案集（空数组=该角色不限）。
-export interface ModelPolicySet {
-  fast: string[];
-  deep: string[];
-  judge: string[];
-}
+export type {
+  GetModelPoliciesView,
+  ModelPolicySetView,
+  UpdateModelPoliciesReq,
+  UpdateModelPoliciesView,
+  UsageCreatorRowView,
+  UsageDailyRowView,
+  UsageModelRowView,
+  UsageReportView,
+  UsageTeamRowView,
+} from '../types/api';
 
-export function getModelPolicies(): Promise<{ policies: ModelPolicySet }> {
+export function getModelPolicies(): Promise<GetModelPoliciesView> {
   return get(`${BASE}/model-policies`);
 }
 
-export function updateModelPolicies(policies: ModelPolicySet): Promise<{ policies: ModelPolicySet }> {
-  return post(`${BASE}/model-policies/update`, { policies });
+export function updateModelPolicies(policies: ModelPolicySetView): Promise<UpdateModelPoliciesView> {
+  const body: UpdateModelPoliciesReq = { policies };
+  return post(`${BASE}/model-policies/update`, body);
 }
 
-export interface UsageDailyRow {
-  date: string;
-  sessions: number;
-  failed?: number; // 逐日失败数（批次一百五十八）
-  duration_min?: number; // 终态会话时长合计分钟（诊断负荷）
-  prompt_tokens: number;
-  completion_tokens: number;
-  cost_usd: number;
-}
-
-export interface UsageCreatorRow {
-  creator: string;
-  sessions: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  cost_usd: number;
-}
-
-// UsageTeamRow 按团队聚合行（挂团会话；批次一百五十八）。
-export interface UsageTeamRow {
-  team: string; // 团队名（无名字回落 slug）
-  sessions: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  cost_usd: number;
-}
-
-export interface UsageModelRow {
-  model: string;
-  calls: number;
-  avg_ms?: number; // 平均调用耗时（批次一百五十八）
-  prompt_tokens: number;
-  completion_tokens: number;
-  cost_usd?: number;
-}
-
-export interface UsageReport {
-  days: number;
-  generated_at: string;
-  daily: UsageDailyRow[];
-  by_creator: UsageCreatorRow[];
-  by_team?: UsageTeamRow[];
-  by_model: UsageModelRow[];
-}
-
-export function getUsageReport(days = 7): Promise<UsageReport> {
+// days 为查询参数（IDL GetUsageReportReq.days，缺省 7 钳 1~90），非请求体。
+export function getUsageReport(days = 7): Promise<UsageReportView> {
   return get(`${BASE}/overview/usage-report?days=${days}`);
 }
 

@@ -58,12 +58,23 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
   // 技能挂摘：本地立即更新有效技能（乐观），失败重拉对齐。
   setSkills: async (slug, skills, reset) => {
     const prev = get().experts;
+    // 乐观行优先取 allSkills 全量档（version/maturity/provides 齐全）；全库无此名
+    // （跨包自由组合的边界）才落占位骨架——成功/失败两条路径都立即回拉服务端真值。
+    const optimisticSkill = (n: string): ExpertSkillView => {
+      const found = get().allSkills.find((s) => s.name === n);
+      return (
+        found ?? {
+          name: n, description: '', version: '0.0.0', maturity: '', version_required: '',
+          optional: false, provides: [],
+        }
+      );
+    };
     set({
       experts: prev.map((e) =>
         e.slug === slug
           ? {
               ...e,
-              skills: skills.map((n) => ({ name: n, description: get().allSkills.find((s) => s.name === n)?.description ?? '' })),
+              skills: skills.map(optimisticSkill),
               overridden: !reset,
             }
           : e,
@@ -71,7 +82,7 @@ export const useExpertsStore = create<ExpertsState>((set, get) => ({
     });
     try {
       await expertsApi.setExpertSkills(slug, skills, reset);
-      // 乐观视图只有名字+描述（丢了 version/maturity/provides 与基座约束 chip）——
+      // 乐观视图可能只有占位骨架（丢了 version/maturity/provides 与基座约束 chip）——
       // 成功后回拉服务端全量真值对齐（审查 P1：否则降级芯片静默持续到下次 reload）。
       await get().loadExperts();
       return true;

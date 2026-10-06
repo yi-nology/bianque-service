@@ -7,7 +7,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import {
   getUsageReport, humanSize,
-  type UsageCreatorRow, type UsageDailyRow, type UsageModelRow, type UsageReport, type UsageTeamRow,
+  type UsageCreatorRowView, type UsageDailyRowView, type UsageModelRowView, type UsageReportView, type UsageTeamRowView,
 } from '../../api/usage';
 import { downloadCSV, fmtDurMin, toCSV } from '../../utils/overview';
 
@@ -21,7 +21,7 @@ const SEG_OPTIONS: { label: string; value: ReportSeg }[] = [
 ];
 
 // 当前段导出为 CSV（列随段走；转义/下载单源 utils/overview.ts）。
-function exportCSV(seg: ReportSeg, report: UsageReport): void {
+function exportCSV(seg: ReportSeg, report: UsageReportView): void {
   const stamp = new Date().toISOString().slice(0, 10);
   if (seg === 'daily') {
     downloadCSV(
@@ -59,7 +59,7 @@ function exportCSV(seg: ReportSeg, report: UsageReport): void {
 }
 
 export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
-  const [report, setReport] = useState<UsageReport | null>(null);
+  const [report, setReport] = useState<UsageReportView | null>(null);
   const [failed, setFailed] = useState(false);
   const [seg, setSeg] = useState<ReportSeg>('daily');
 
@@ -72,7 +72,7 @@ export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
 
   if (!isAdmin || failed) return null;
 
-  const dayCols: ColumnsType<UsageDailyRow> = [
+  const dayCols: ColumnsType<UsageDailyRowView> = [
     { title: '日期', dataIndex: 'date', width: 100 },
     { title: '会话', dataIndex: 'sessions', width: 60 },
     { title: '失败', width: 56, render: (_, r) => (r.failed ? <Typography.Text type="danger">{r.failed}</Typography.Text> : 0) },
@@ -80,19 +80,19 @@ export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
     { title: 'Tokens', width: 96, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
     { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
   ];
-  const creatorCols: ColumnsType<UsageCreatorRow> = [
+  const creatorCols: ColumnsType<UsageCreatorRowView> = [
     { title: '创建者', dataIndex: 'creator', ellipsis: true },
     { title: '会话', dataIndex: 'sessions', width: 70 },
     { title: 'Tokens', width: 110, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
     { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
   ];
-  const teamCols: ColumnsType<UsageTeamRow> = [
+  const teamCols: ColumnsType<UsageTeamRowView> = [
     { title: '团队', dataIndex: 'team', ellipsis: true },
     { title: '会话', dataIndex: 'sessions', width: 70 },
     { title: 'Tokens', width: 110, render: (_, r) => humanSize(r.prompt_tokens + r.completion_tokens) },
     { title: '成本', dataIndex: 'cost_usd', width: 84, render: (v: number) => (v > 0 ? `$${v.toFixed(4)}` : '—') },
   ];
-  const modelCols: ColumnsType<UsageModelRow> = [
+  const modelCols: ColumnsType<UsageModelRowView> = [
     { title: '模型', dataIndex: 'model', ellipsis: true },
     { title: '调用', dataIndex: 'calls', width: 60 },
     { title: '均耗时', width: 80, render: (_, r) => (r.avg_ms ? `${(r.avg_ms / 1000).toFixed(1)}s` : '—') },

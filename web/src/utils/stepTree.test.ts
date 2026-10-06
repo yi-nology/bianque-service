@@ -6,7 +6,7 @@ import type { WireEvent } from '../types/domain';
 
 function step(id: number, parent: number, seq: number, agent = 'specialists/diag'): StepView {
   return {
-    id, agent_slug: agent, step_type: 'diagnose', status: 'succeeded', error: '',
+    id, agent_slug: agent, step_type: 'diagnose', status: 'succeeded', error: '', report: '',
     parent_step_id: parent, seq, depth: parent > 0 ? 2 : 1, started_at: '', finished_at: '',
   };
 }

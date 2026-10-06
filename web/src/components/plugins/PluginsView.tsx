@@ -7,7 +7,7 @@ import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
 import { reloadExperts } from '../../api/experts';
 import { useAssetNav } from '../../store/assetNavStore';
-import type { PluginAdminView, PluginOpResult, PluginView } from '../../types/api';
+import type { PluginAdminView, PluginOpView, PluginView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
 import { Tile } from '../shared/Tile';
@@ -46,7 +46,7 @@ export function PluginsView() {
     setUpgradeName(null);
   };
 
-  const afterInstall = (r: PluginOpResult, verb: string) => {
+  const afterInstall = (r: PluginOpView, verb: string) => {
     message.success(`${verb}成功：${r.name}（已热生效）`);
     closeInstall();
     refetchAll();

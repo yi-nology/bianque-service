@@ -1,44 +1,26 @@
 // 会话产物端点（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5）：登记（版本追加）/
 // 聚合列表/下载（体直写，getBlob 同附件下载契约）。
+// 类型单源：IDL 生成件（types/api，idl/artifact.thrift）——本模块只 re-export + 请求体锚 IDL Req。
+import type {
+  ArtifactListView,
+  RegisterArtifactReq,
+  RegisterArtifactView,
+} from '../types/api';
 import { BASE, get, getBlob, post } from './client';
 
-export interface ArtifactVersionMeta {
-  seq: number;
-  mime_type?: string;
-  size: number;
-  reason?: string;
-  created_at?: string;
+export type {
+  ArtifactItemView,
+  ArtifactListView,
+  ArtifactVersionView,
+  RegisterArtifactReq,
+  RegisterArtifactView,
+} from '../types/api';
+
+export function registerArtifact(input: RegisterArtifactReq): Promise<RegisterArtifactView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(input.session_id)}/artifacts`, input);
 }
 
-export interface ArtifactItem {
-  artifact_id: string;
-  kind: 'script' | 'report' | 'data' | 'file';
-  title: string;
-  latest_seq: number;
-  created_by?: string;
-  created_at?: string;
-  versions: ArtifactVersionMeta[];
-}
-
-export function registerArtifact(input: {
-  sessionID: string;
-  kind: 'script' | 'report' | 'data' | 'file';
-  title: string;
-  content: string;
-  mime_type?: string;
-  reason?: string;
-}): Promise<{ artifact_id: string; seq: number; created: boolean }> {
-  return post(`${BASE}/sessions/${encodeURIComponent(input.sessionID)}/artifacts`, {
-    session_id: input.sessionID,
-    kind: input.kind,
-    title: input.title,
-    content: input.content,
-    mime_type: input.mime_type,
-    reason: input.reason,
-  });
-}
-
-export function listSessionArtifacts(sessionID: string): Promise<{ items: ArtifactItem[] }> {
+export function listSessionArtifacts(sessionID: string): Promise<ArtifactListView> {
   return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}/artifacts`);
 }
 

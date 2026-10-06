@@ -10,6 +10,7 @@ require (
 	github.com/chromedp/chromedp v0.19.1
 	github.com/cloudwego/eino v0.9.21
 	github.com/cloudwego/hertz v0.10.6
+	github.com/cloudwego/thriftgo v0.4.5
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
 	github.com/google/uuid v1.6.0

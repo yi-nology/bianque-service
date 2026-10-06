@@ -3,14 +3,14 @@ import { App as AntApp, Button, Popconfirm, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { errMsg } from '../../api/client';
 import { createInvite, listInvites, revokeInvite } from '../../api/auth';
-import type { InviteCode } from '../../api/auth';
+import type { InviteCodeView } from '../../api/auth';
 import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
 
 export function InvitesView() {
   const { message, modal } = AntApp.useApp();
   // 装载走 useListResource 单源（2026-10-04 收敛：401 静默口径随 hook 对齐）。
-  const { rows: items, loading, refetch: load } = useListResource<InviteCode>(
+  const { rows: items, loading, refetch: load } = useListResource<InviteCodeView>(
     async () => (await listInvites()).items ?? [],
     '邀请码列表加载失败',
   );
@@ -39,7 +39,7 @@ export function InvitesView() {
     }
   };
 
-  const columns: ColumnsType<InviteCode> = [
+  const columns: ColumnsType<InviteCodeView> = [
     {
       title: '邀请码',
       dataIndex: 'code',

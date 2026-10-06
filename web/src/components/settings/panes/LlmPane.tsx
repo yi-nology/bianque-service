@@ -8,9 +8,9 @@ import {
   getLLMSettings,
   testLLMSettings,
   updateLLMSettings,
-  type UpdateProfilePayload,
+  type LLMProfileReq,
 } from '../../../api/settings';
-import type { LLMProbe, LLMRoles, LLMSettings } from '../../../types/api';
+import type { TestLLMView, LLMRolesView, LLMSettingsView } from '../../../types/api';
 import { errMsg } from '../../../api/client';
 import { ModelPolicyCard } from '../ModelPolicyCard';
 import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
@@ -21,7 +21,7 @@ import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
 let nextRowSeq = 1;
 const nextRowId = () => nextRowSeq++;
 
-type ProfileRow = UpdateProfilePayload & { api_key_set: boolean; api_key_masked: string; isNew: boolean; _id: number };
+type ProfileRow = LLMProfileReq & { api_key_set: boolean; api_key_masked: string; isNew: boolean; _id: number };
 type PriceRow = { name: string; input_per_m: number; output_per_m: number; _id: number };
 
 function toProfileRow(p: {
@@ -29,18 +29,18 @@ function toProfileRow(p: {
   timeout_seconds: number; context_tokens: number; max_output_tokens: number;
   api_key_set: boolean; api_key_masked: string;
 }): ProfileRow {
-  return { ...p, api_key: '', isNew: false, _id: nextRowId() };
+  return { ...p, api_key: '', revoke_key: false, isNew: false, _id: nextRowId() };
 }
 
 function emptyProfile(): ProfileRow {
   return {
     name: '', base_url: '', api_key_env: 'OPENAI_API_KEY', model: '', fallback_model: '',
     timeout_seconds: 0, context_tokens: 0, max_output_tokens: 0,
-    api_key: '', api_key_set: false, api_key_masked: '', isNew: true, _id: nextRowId(),
+    api_key: '', revoke_key: false, api_key_set: false, api_key_masked: '', isNew: true, _id: nextRowId(),
   };
 }
 
-const ROLE_LABELS: { key: keyof LLMRoles; label: string; hint: string; extra: string }[] = [
+const ROLE_LABELS: { key: keyof LLMRolesView; label: string; hint: string; extra: string }[] = [
   { key: 'fast', label: '快速模型（切片）', hint: '意图分诊/日常问答/报告聚合——高频低延迟，走轻量快档', extra: '必选：引擎全部分诊与聚合走该档' },
   { key: 'deep', label: '深度思考模型', hint: '诊疗方案/安全审计等治理敏感链（强链前缀）', extra: '留空=与快速模型同档不分档' },
   { key: 'judge', label: '裁决模型（结论合议）', hint: '多专家结论逐份仲裁+校准置信度', extra: '留空=回落快速模型' },
@@ -48,13 +48,13 @@ const ROLE_LABELS: { key: keyof LLMRoles; label: string; hint: string; extra: st
 
 export function LlmPane() {
   const { message } = AntApp.useApp();
-  const [llm, setLlm] = useState<LLMSettings | null>(null);
+  const [llm, setLlm] = useState<LLMSettingsView | null>(null);
   const [rows, setRows] = useState<ProfileRow[]>([]);
-  const [roles, setRoles] = useState<LLMRoles>({ fast: '', deep: '', judge: '' });
+  const [roles, setRoles] = useState<LLMRolesView>({ fast: '', deep: '', judge: '' });
   const [priceRows, setPriceRows] = useState<PriceRow[]>([]);
   const [saveBusy, setSaveBusy] = useState(false);
   const [testBusy, setTestBusy] = useState<number | null>(null); // 正在探测的档案下标
-  const [probe, setProbe] = useState<{ idx: number; result: LLMProbe } | null>(null);
+  const [probe, setProbe] = useState<{ idx: number; result: TestLLMView } | null>(null);
 
   // 取数随本 pane：挂载即拉模型设置（本 pane 仅在 admin +「模型」Tab 挂载；bootstrap
   // 异步恢复 admin 身份后随挂载补拉）。
@@ -126,7 +126,7 @@ export function LlmPane() {
       base_url: r.base_url, model: r.model, api_key: r.api_key, timeout_seconds: r.timeout_seconds,
     })
       .then((result) => setProbe({ idx, result }))
-      .catch((e) => setProbe({ idx, result: { ok: false, latency_ms: 0, error: errMsg(e, '探测请求失败') } }))
+      .catch((e) => setProbe({ idx, result: { ok: false, latency_ms: 0, reply: '', error: errMsg(e, '探测请求失败') } }))
       .finally(() => setTestBusy(null));
   };
 

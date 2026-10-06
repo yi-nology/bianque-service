@@ -52,6 +52,10 @@ describe('sessionUsageTally / displayUsage', () => {
     session_id: 's1', case_id: 'c1', owner: '', entry: '', host: '', status: 'running',
     current_step: '', title: '', final_report: '', trace_id: '',
     prompt_tokens: 0, completion_tokens: 0, llm_calls: 0, cost_usd: 0,
+    pinned_expert: '', policy_mode: '', thinking: '', auto_continues: 0,
+    goal_status: '', goal_iteration: 0, cluster: '', goal_next_action: '',
+    memory_summary: '', memory_pendings: 0, conv_mode: '',
+    target_pending: false, pending_question: '', pending_options: '',
     ...over,
   });
   const serverOf = (prompt: number, completion: number, calls: number): UsageTally =>

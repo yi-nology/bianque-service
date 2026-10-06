@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import type { GovernanceSettings, LLMSettings } from '../../types/api';
+import type { GovernanceSettingsView, LLMSettingsView } from '../../types/api';
 import { useAuthStore } from '../../store/authStore';
 import { SettingsView } from './SettingsView';
 
@@ -30,7 +30,7 @@ vi.mock('../../api/usage', async (orig) => {
 
 import { getLLMSettings } from '../../api/settings';
 
-const fixt1: LLMSettings = {
+const fixt1: LLMSettingsView = {
   profiles: [
     {
       name: 'fast-main', base_url: 'https://token-plan-cn.xiaomimimo.com/v1', api_key_env: 'OPENAI_API_KEY',
@@ -49,7 +49,7 @@ const fixt1: LLMSettings = {
   overridden: true,
 };
 
-const fixtGov: GovernanceSettings = {
+const fixtGov: GovernanceSettingsView = {
   session_timeout_minutes: 240,
   step_timeout_seconds: 0,
   approval_timeout_minutes: 30,
@@ -123,7 +123,7 @@ describe('SettingsView', () => {
   });
 
   it('真实模式：运行中提示条', async () => {
-    const real: LLMSettings = { ...fixt1, mock: false };
+    const real: LLMSettingsView = { ...fixt1, mock: false };
     const { getLLMSettings: mockGet } = await import('../../api/settings');
     (mockGet as ReturnType<typeof vi.fn>).mockResolvedValueOnce(real);
     renderSettings('model');

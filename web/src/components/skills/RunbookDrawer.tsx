@@ -2,7 +2,7 @@
 // 技能页「新建技能」传 draft=null（空白表单）。确认后 POST /skills 落盘并热生效。
 import { App as AntApp, Alert, AutoComplete, Button, Drawer, Form, Input, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
-import { createSkill, type SkillDraftResult } from '../../api/inventory';
+import { createSkill, type SkillDraftView } from '../../api/inventory';
 import { errMsg } from '../../api/client';
 
 const { TextArea } = Input;
@@ -24,7 +24,7 @@ export function RunbookDrawer({
   onCreated,
 }: {
   open: boolean;
-  draft: SkillDraftResult | null;
+  draft: SkillDraftView | null;
   onClose: () => void;
   onCreated?: (name: string) => void;
 }) {

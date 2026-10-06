@@ -23,15 +23,24 @@ const baseRow: McpServerView = {
   enabled: true,
   tools: ['list_analyzers', 'run_analyzers'],
   granted_by: [],
+  overridden: false,
+  used_by_skills: [],
+  manifest_version: '',
+  declared_tools: [],
+  undeclared_tools: [],
   transport: 'stdio',
   conf_enabled: true,
   runtime_enabled: true,
   status: 'connected',
   tool_count: 2,
+  last_error: '',
+  failure_kind: '',
   tool_risks: [
     { name: 'list_analyzers', level: 'low' },
     { name: 'run_analyzers', level: 'low' },
   ],
+  auth_url: '',
+  has_auth: false,
 };
 
 const failedRow: McpServerView = {

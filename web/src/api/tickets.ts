@@ -1,49 +1,45 @@
 // 工单双向取单管理面（批次一百零二端点；批次一百一十七补控制台页）：取单源
 // CRUD/启停。写面守卫同入口平面（admin 全局/成员本队）。
+// 类型单源：IDL 生成件（types/api，idl/ticket.thrift）——本模块只 re-export + 请求体锚 IDL Req。
+import type {
+  TicketEnabledReq,
+  TicketSlugReq,
+  TicketSourceList,
+  TicketSourceSaveReq,
+  TicketSourceUpdateReq,
+  TicketSourceView,
+} from '../types/api';
 import { BASE, get, post } from './client';
 
-export interface TicketSource {
-  slug: string;
-  credential_ref: string;
-  jql?: string;
-  entry?: string;
-  project?: string;
-  poll_interval_sec: number;
-  enabled: boolean;
-  last_poll_at?: string;
-  created_by?: string;
-  created_at?: string;
-  updated_at?: string;
-  team_id?: string; // 团队作用域（批次一百一十一；空=全局）
-}
+export type {
+  TicketEnabledReq,
+  TicketSlugReq,
+  TicketSourceList,
+  TicketSourceSaveReq,
+  TicketSourceUpdateReq,
+  TicketSourceView,
+};
 
-export interface TicketSourceInput {
-  slug: string;
-  credential_ref: string;
-  jql?: string;
-  entry?: string;
-  project?: string;
-  poll_interval_sec?: number;
-  enabled?: boolean;
-  team_id?: string;
-}
-
-export function listTicketSources(): Promise<{ items: TicketSource[] }> {
+export function listTicketSources(): Promise<TicketSourceList> {
   return get(`${BASE}/ticket-sources`);
 }
 
-export function createTicketSource(input: TicketSourceInput): Promise<TicketSource> {
+export function createTicketSource(input: TicketSourceSaveReq): Promise<TicketSourceView> {
   return post(`${BASE}/ticket-sources`, input);
 }
 
-export function updateTicketSource(slug: string, input: Omit<TicketSourceInput, 'slug'>): Promise<TicketSource> {
-  return post(`${BASE}/ticket-sources/${encodeURIComponent(slug)}/update`, { slug, ...input });
+// IDL TicketSourceUpdateReq 含 slug；路径 :slug 后端绑定，body 沿用不含 slug 的余集（wire 不变）。
+export function updateTicketSource(slug: string, input: Omit<TicketSourceUpdateReq, 'slug'>): Promise<TicketSourceView> {
+  const body: TicketSourceUpdateReq = { slug, ...input };
+  return post(`${BASE}/ticket-sources/${encodeURIComponent(slug)}/update`, body);
 }
 
 export function setTicketSourceEnabled(slug: string, enabled: boolean): Promise<void> {
-  return post(`${BASE}/ticket-sources/${encodeURIComponent(slug)}/enabled`, { slug, enabled });
+  const body: TicketEnabledReq = { slug, enabled };
+  return post(`${BASE}/ticket-sources/${encodeURIComponent(slug)}/enabled`, body);
 }
 
 export function deleteTicketSource(slug: string): Promise<void> {
-  return post(`${BASE}/ticket-sources/${encodeURIComponent(slug)}/delete`, { slug });
+  const body: TicketSlugReq = { slug };
+  return post(`${BASE}/ticket-sources/${encodeURIComponent(slug)}/delete`, body);
 }

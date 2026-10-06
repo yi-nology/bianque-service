@@ -1,16 +1,29 @@
 // 团队域端点（批次九十四，G2b；admin 管理面 + mine 供资源过滤）。
+// 类型单源：IDL 生成件（types/api，idl/team.thrift）——本模块只 re-export + 请求体锚 IDL Req。
+import type {
+  CreateTeamReq,
+  MyTeamsView,
+  TeamList,
+  TeamMemberReq,
+  TeamSlugReq,
+  TeamView,
+  TransferOwnershipReq,
+  UpdateTeamReq,
+} from '../types/api';
 import { BASE, get, post } from './client';
 
-export interface TeamView {
-  slug: string;
-  name: string;
-  created_by: string;
-  created_at: string;
-  members: string[];
-  owners?: string[]; // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
-}
+export type {
+  CreateTeamReq,
+  MyTeamsView,
+  TeamList,
+  TeamMemberReq,
+  TeamSlugReq,
+  TeamView,
+  TransferOwnershipReq,
+  UpdateTeamReq,
+};
 
-export function listTeams(): Promise<{ items: TeamView[] }> {
+export function listTeams(): Promise<TeamList> {
   return get(`${BASE}/teams`);
 }
 
@@ -20,30 +33,36 @@ export function getTeam(slug: string): Promise<TeamView> {
 }
 
 export function createTeam(slug: string, name: string): Promise<TeamView> {
-  return post(`${BASE}/teams`, { slug, name });
+  const body: CreateTeamReq = { slug, name };
+  return post(`${BASE}/teams`, body);
 }
 
 export function updateTeam(slug: string, name: string): Promise<TeamView> {
-  return post(`${BASE}/teams/${slug}/update`, { slug, name });
+  const body: UpdateTeamReq = { slug, name };
+  return post(`${BASE}/teams/${slug}/update`, body);
 }
 
 export function deleteTeam(slug: string): Promise<void> {
-  return post(`${BASE}/teams/${slug}/delete`, { slug });
+  const body: TeamSlugReq = { slug };
+  return post(`${BASE}/teams/${slug}/delete`, body);
 }
 
 export function addTeamMember(slug: string, username: string): Promise<TeamView> {
-  return post(`${BASE}/teams/${slug}/members`, { slug, username });
+  const body: TeamMemberReq = { slug, username };
+  return post(`${BASE}/teams/${slug}/members`, body);
 }
 
 export function removeTeamMember(slug: string, username: string): Promise<void> {
-  return post(`${BASE}/teams/${slug}/members/remove`, { slug, username });
+  const body: TeamMemberReq = { slug, username };
+  return post(`${BASE}/teams/${slug}/members/remove`, body);
 }
 
-export function myTeams(): Promise<{ slugs: string[] }> {
+export function myTeams(): Promise<MyTeamsView> {
   return get(`${BASE}/teams/mine`);
 }
 
 // transferOwnership 所有权转让（批次一百一十九）：admin 或现任团队长；新主人须既有成员。
 export function transferOwnership(slug: string, username: string): Promise<void> {
-  return post(`${BASE}/teams/${encodeURIComponent(slug)}/transfer`, { slug, username });
+  const body: TransferOwnershipReq = { slug, username };
+  return post(`${BASE}/teams/${encodeURIComponent(slug)}/transfer`, body);
 }

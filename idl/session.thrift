@@ -81,6 +81,15 @@ struct SessionSummaryView {
     10: string updated_at         (api.json="updated_at")  // RFC3339；侧栏会话历史时间分组锚点
     11: string cluster            (api.json="cluster")     // K8s 诊断目标集群（空=非集群目标）
     12: bool target_pending       (api.json="target_pending") // 目标待确认（反问轮中；侧栏显示待确认而非误导性 host）
+    13: optional string pending_question (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡）
+    14: optional string pending_options   (api.json="pending_options")  // 结构化选项 JSON 串（[{label,target}]，空=无卡）
+}
+
+// PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。
+// 非独立 wire 字段：pending_options 是 JSON 串，本 struct 是其内层 schema（前端 JSON.parse 用）。
+struct PendingTargetOption {
+    1: string label           (api.json="label")
+    2: optional string target (api.json="target")
 }
 
 struct ListSessionsView {

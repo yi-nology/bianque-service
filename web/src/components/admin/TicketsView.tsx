@@ -9,7 +9,7 @@ import { errMsg } from '../../api/client';
 import {
   createTicketSource, deleteTicketSource, listTicketSources,
   setTicketSourceEnabled, updateTicketSource,
-  type TicketSource,
+  type TicketSourceView,
 } from '../../api/tickets';
 import { listCredentials } from '../../api/credentials';
 import { useAuthStore } from '../../store/authStore';
@@ -36,11 +36,11 @@ interface SourceForm {
 export function TicketsView() {
   const { message, modal } = AntApp.useApp();
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
-  const [items, setItems] = useState<TicketSource[]>([]);
+  const [items, setItems] = useState<TicketSourceView[]>([]);
   const [loading, setLoading] = useState(false);
   const [credOptions, setCredOptions] = useState<{ label: string; value: string }[]>([]);
   const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<TicketSource | null>(null);
+  const [editing, setEditing] = useState<TicketSourceView | null>(null);
   const [form] = Form.useForm<SourceForm>();
   // 团队候选按角色分源走 useTeamInfos 单源 hook（表单 Modal 开着才拉）。
   const teamOptions = toTeamOptions(useTeamInfos(formOpen));
@@ -61,7 +61,7 @@ export function TicketsView() {
     void load();
   }, [load]);
 
-  const openForm = (s?: TicketSource) => {
+  const openForm = (s?: TicketSourceView) => {
     setEditing(s ?? null);
     setFormOpen(true);
     form.setFieldsValue({
@@ -89,7 +89,7 @@ export function TicketsView() {
       project: v.project?.trim() || '',
       poll_interval_sec: v.poll_interval_sec ?? 300,
       enabled: v.enabled ?? true,
-      team_id: v.team_id || undefined,
+      team_id: v.team_id || '', // IDL 全键形状：空串=全局（admin）
     };
     try {
       if (editing) {
@@ -106,7 +106,7 @@ export function TicketsView() {
     }
   };
 
-  const toggle = async (s: TicketSource, next: boolean) => {
+  const toggle = async (s: TicketSourceView, next: boolean) => {
     try {
       await setTicketSourceEnabled(s.slug, next);
       message.success(next ? '已启用' : '已停用（退出取单轮询）');
@@ -116,7 +116,7 @@ export function TicketsView() {
     }
   };
 
-  const del = (s: TicketSource) => {
+  const del = (s: TicketSourceView) => {
     modal.confirm({
       title: `删除取单源 ${s.slug}？`,
       content: '链路行保留——工单↔会话历史可追溯。',
@@ -134,7 +134,7 @@ export function TicketsView() {
     });
   };
 
-  const columns: ColumnsType<TicketSource> = [
+  const columns: ColumnsType<TicketSourceView> = [
     {
       title: '源',
       dataIndex: 'slug',
@@ -183,7 +183,7 @@ export function TicketsView() {
         </Space>
       </div>
       <Card size="small">
-        <Table<TicketSource>
+        <Table<TicketSourceView>
           rowKey="slug"
           columns={columns}
           dataSource={items}

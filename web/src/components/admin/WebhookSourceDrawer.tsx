@@ -5,7 +5,7 @@ import { useLayoutEffect } from 'react';
 import { errMsg } from '../../api/client';
 import {
   createWebhookSource, updateWebhookSource,
-  type WebhookFilter, type WebhookSource,
+  type WebhookFilter, type WebhookSourceView,
 } from '../../api/webhooks';
 import { copyCurl, copyEndpoint, curlLive, endpointOf, secretModal } from './webhookHelpers';
 
@@ -26,7 +26,7 @@ const OP_OPTIONS = [
 
 interface SourceForm {
   name: string;
-  entry: WebhookSource['entry'];
+  entry: WebhookSourceView['entry'];
   expert_slug?: string;
   host?: string;
   cluster?: string;
@@ -40,7 +40,7 @@ interface SourceForm {
 
 interface WebhookSourceDrawerProps {
   open: boolean;
-  editing: WebhookSource | null;
+  editing: WebhookSourceView | null;
   onClose: () => void;
   /** 保存成功关抽屉后刷新主面列表（原 load） */
   onSaved: () => void | Promise<void>;
@@ -92,7 +92,8 @@ export function WebhookSourceDrawer({ open, editing, onClose, onSaved }: Webhook
       signature_required: v.signature_required ?? false,
       rate_per_min: v.rate_per_min ?? 0,
       enabled: v.enabled ?? true,
-      team_id: v.team_id || undefined,
+      sink: '', // IDL 全键形状：空=建会话（memory 事件→事实卡候选走后端 conf，表单不暴露）
+      team_id: v.team_id || '', // 空串=全局（admin）
     };
     try {
       if (editing) {

@@ -20,7 +20,17 @@ function expertOf(skills: Array<{ name: string; version_required?: string }>): E
     route_desc: '',
     enabled: true,
     locked: false,
-    skills: skills.map((s) => ({ name: s.name, description: '', version: '1.0.0', version_required: s.version_required })),
+    extras: {},
+    file_skills: [],
+    overridden: false,
+    grants: [],
+    runs: 0,
+    success_rate: 0,
+    chain_refs: [],
+    skills: skills.map((s) => ({
+      name: s.name, description: '', version: '1.0.0',
+      version_required: s.version_required ?? '', maturity: '', optional: false, provides: [],
+    })),
   };
 }
 

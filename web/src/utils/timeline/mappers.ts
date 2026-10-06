@@ -122,6 +122,7 @@ export function stubStep(ev: WireEvent): StepView {
     step_type: 'unknown',
     status: 'running',
     error: '',
+    report: '',
     parent_step_id: 0,
     seq: 0,
     depth: num(ev.payload?.depth) ?? 0,
@@ -142,9 +143,10 @@ export function placeholderApproval(ev: WireEvent, session: SessionView): Approv
     llm_risk_assessment: '',
     plan_report: '',
     expires_at: '',
-    l4_first_at: null,
+    l4_first_at: undefined,
     decided_by: '',
-    decided_at: null,
+    decided_at: undefined,
+    created_at: '', // 占位：全量视图（approvals 列表/详情）异步补齐真实创建时刻
   };
 }
 

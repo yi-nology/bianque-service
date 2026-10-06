@@ -11,7 +11,7 @@ import {
   createImChannel, deleteImChannel, listImBindings, listImChannels,
   listLoopbackOutbox, loopbackInject, setImChannelEnabled, testImChannel, updateImChannel,
 } from '../../api/im';
-import type { ImBindingItem, ImChannelStatus, ImChannelSaveInput } from '../../api/im';
+import type { ImBindingItemView, ImChannelStatusView, ImChannelSaveReq, LoopbackInjectReq } from '../../api/im';
 import type { CredentialView } from '../../types/api';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { ImChannelFormModal } from './ImChannelFormModal';
@@ -72,7 +72,7 @@ export function ImView() {
   // 覆盖五 kind：lark/dingtalk/wecom/qq/wecom_aibot；按 kind 过滤在表单 Modal 内
   // 做）。行级 busy。
   const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<ImChannelStatus | undefined>(undefined);
+  const [editing, setEditing] = useState<ImChannelStatusView | undefined>(undefined);
   const [credOptions, setCredOptions] = useState<CredentialView[]>([]);
   // 团队候选按角色分源走 useTeamInfos 单源 hook（TeamInfo={slug,name} 与
   // ImChannelFormModal 的 TeamOption 同构，标签格式在该组件内映射，原样不动）。
@@ -85,7 +85,7 @@ export function ImView() {
   const hasLoopback = channels.some((c) => c.kind === 'loopback');
 
   // 凭证候选只在打开表单时拉一次（低频操作，不值得常驻轮询）。
-  const openForm = async (ch?: ImChannelStatus) => {
+  const openForm = async (ch?: ImChannelStatusView) => {
     setEditing(ch);
     setFormOpen(true);
     try {
@@ -98,7 +98,7 @@ export function ImView() {
     }
   };
 
-  const submitForm = async (values: ImChannelSaveInput) => {
+  const submitForm = async (values: ImChannelSaveReq) => {
     setSubmitting(true);
     try {
       if (editing) {
@@ -117,7 +117,7 @@ export function ImView() {
     }
   };
 
-  const toggleChannel = async (ch: ImChannelStatus, next: boolean) => {
+  const toggleChannel = async (ch: ImChannelStatusView, next: boolean) => {
     const doToggle = async () => {
       try {
         await setImChannelEnabled(ch.id, next);
@@ -140,7 +140,7 @@ export function ImView() {
     });
   };
 
-  const removeChannel = (ch: ImChannelStatus) => {
+  const removeChannel = (ch: ImChannelStatusView) => {
     modal.confirm({
       title: `删除通道 ${ch.id}？`,
       content: '删除后长连接立即断开；既有 IM 会话绑定保留为历史留痕（不再命中）。同 ID 可重建。',
@@ -158,7 +158,7 @@ export function ImView() {
     });
   };
 
-  const testChannel = async (ch: ImChannelStatus) => {
+  const testChannel = async (ch: ImChannelStatusView) => {
     message.loading({ content: `正在探测 ${ch.id} …`, key: `im-test-${ch.id}`, duration: 0 });
     try {
       const r = await testImChannel(ch.id);
@@ -183,15 +183,18 @@ export function ImView() {
     }
     setBusy(true);
     try {
-      await loopbackInject({
+      // LoopbackInjectReq 全键形状：channel 空=缺省回环档（loopback-m=member 路由档）。
+      const req: LoopbackInjectReq = {
         subject: subject.trim(),
         text: text.trim(),
         chat_type: chatType,
-        sender: chatType === 'group' ? sender.trim() : undefined,
+        sender: chatType === 'group' ? sender.trim() : '',
         attachment_names: attNames.trim()
           ? attNames.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
-          : undefined,
-      });
+          : [],
+        channel: '',
+      };
+      await loopbackInject(req);
       message.success('已注入（诊断异步进行，回执稍后出现在下方）');
       setText('');
       setAttNames('');
@@ -203,7 +206,7 @@ export function ImView() {
     }
   };
 
-  const bindColumns: ColumnsType<ImBindingItem> = [
+  const bindColumns: ColumnsType<ImBindingItemView> = [
     {
       title: '会话锚点',
       dataIndex: 'bind_key',

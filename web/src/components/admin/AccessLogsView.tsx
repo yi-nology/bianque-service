@@ -5,7 +5,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { listAccessLogs } from '../../api/auth';
-import type { AccessLogItem } from '../../api/auth';
+import type { AccessLogItemView } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
 import { fmtDateTime } from '../../utils/datetime';
 
@@ -14,7 +14,7 @@ const STATUS_COLOR = (s: number) => (s < 400 ? 'green' : s < 500 ? 'orange' : 'r
 export function AccessLogsView() {
   const { message } = AntApp.useApp();
   const refresh = useAuthStore((s) => s.refresh);
-  const [items, setItems] = useState<AccessLogItem[]>([]);
+  const [items, setItems] = useState<AccessLogItemView[]>([]);
   const [loading, setLoading] = useState(false);
   const [identity, setIdentity] = useState('');
   const [ip, setIp] = useState('');
@@ -38,7 +38,7 @@ export function AccessLogsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const columns: ColumnsType<AccessLogItem> = [
+  const columns: ColumnsType<AccessLogItemView> = [
     { title: '时间', dataIndex: 'ts', width: 180, render: (v: string) => fmtDateTime(v) },
     { title: 'IP', dataIndex: 'ip', width: 130, render: (v: string, r) => (v === r.remote_ip ? v : `${v} (${r.remote_ip})`) },
     { title: '身份', dataIndex: 'identity', width: 180, ellipsis: true },

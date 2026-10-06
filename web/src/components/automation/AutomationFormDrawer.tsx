@@ -132,20 +132,21 @@ export function AutomationFormDrawer({
 
   const submit = (v: FormValues) => {
     setSubmitting(true);
-    const spec: autoApi.AutomationSpec = {
+    // AutomationSpecReq 全键形状：空串走服务端缺省档（cron/run_at 按 trigger_type 二选一）。
+    const spec: autoApi.AutomationSpecReq = {
       title: v.title,
       trigger_type: v.trigger_type,
-      cron_expr: v.trigger_type === 'cron' ? v.cron_expr : undefined,
-      run_at: v.trigger_type === 'run_at' ? (v.run_at_d ? localRFC3339(v.run_at_d.toDate()) : '') : undefined,
+      cron_expr: v.trigger_type === 'cron' ? v.cron_expr : '',
+      run_at: v.trigger_type === 'run_at' && v.run_at_d ? localRFC3339(v.run_at_d.toDate()) : '',
       entry: v.entry,
       input: v.input,
-      host: v.target_kind === 'host' ? v.host || undefined : undefined,
-      cluster: v.target_kind === 'k8s' ? v.cluster || undefined : undefined,
-      expert_slug: v.expert_slug || undefined,
+      host: v.target_kind === 'host' ? v.host || '' : '',
+      cluster: v.target_kind === 'k8s' ? v.cluster || '' : '',
+      expert_slug: v.expert_slug || '',
       overlap: v.overlap,
       max_runs: v.max_runs ?? 0,
       policy_mode: v.policy_mode || undefined,
-      team_id: v.team_id || undefined,
+      team_id: v.team_id || '',
     };
     const req = editing
       ? autoApi.updateAutomation(editing.id, spec).then(() => message.success('已更新'))

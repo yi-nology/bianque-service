@@ -14,14 +14,14 @@ vi.mock('../../api/im', () => ({
 }));
 
 import { listImChannels } from '../../api/im';
-import type { ImChannelStatus, ImBindingItem } from '../../api/im';
+import type { ImChannelStatusView, ImBindingItemView } from '../../api/im';
 
-const channelsFixture: ImChannelStatus[] = [
-  { id: 'loopback', kind: 'loopback', running: true, entry: 'incident', host: 'localhost', expert: '', enabled: true, fixed: true },
-  { id: 'lark-1', kind: 'lark', running: false, entry: 'incident', host: 'h1', expert: 'platform/ask-ops', enabled: true, fixed: false, credential_ref: 'lk1', source: 'user' },
+const channelsFixture: ImChannelStatusView[] = [
+  { id: 'loopback', kind: 'loopback', running: true, entry: 'incident', host: 'localhost', expert: '', enabled: true, fixed: true, group_routing: '', credential_ref: '', source: '', error: '', team_id: '' },
+  { id: 'lark-1', kind: 'lark', running: false, entry: 'incident', host: 'h1', expert: 'platform/ask-ops', enabled: true, fixed: false, credential_ref: 'lk1', source: 'user', group_routing: '', error: '', team_id: '' },
 ];
-const bindingsFixture: ImBindingItem[] = [
-  { id: 1, bind_key: 'loopback:im-user-1:p2p', session_id: 'sess-1', creator: 'im:loopback', updated_at: '2026-09-30T10:00:00+08:00' },
+const bindingsFixture: ImBindingItemView[] = [
+  { id: 1, bind_key: 'loopback:im-user-1:p2p', session_id: 'sess-1', creator: 'im:loopback', updated_at: '2026-09-30T10:00:00+08:00', chat_id: '', sender_id: '', routing_mode: '' },
 ];
 
 function renderView() {

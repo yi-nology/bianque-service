@@ -1,61 +1,68 @@
 // 自动化端点（spec 2026-09-11-automation）：规则 CRUD/启停/立即执行/运行历史/cron 预览。
+// 类型单源：IDL 生成件（types/api，idl/automation.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {
-  AutomationRunView,
+  AutomationIDReq,
+  AutomationSpecReq,
   AutomationView,
-  CronPreviewResult,
-  CreateAutomationResult,
-  ListAutomationRunsResult,
-  ListAutomationsResult,
-  TriggerAutomationResult,
+  CronPreviewView,
+  CreateAutomationView,
+  ListAutomationRunsView,
+  ListAutomationsView,
+  SetAutomationEnabledReq,
+  TriggerAutomationView,
+  UpdateAutomationReq,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
-export interface AutomationSpec {
-  title: string;
-  trigger_type: string;
-  cron_expr?: string;
-  run_at?: string;
-  entry?: string;
-  input: string;
-  host?: string;
-  cluster?: string; // K8s 集群目标（=kubeconfig 凭证名）；非空时 host 置空（二态互斥）
-  expert_slug?: string; // 绑定执行专家；空=自动路由
-  overlap?: string;
-  max_runs?: number;
-  policy_mode?: string; // 到点会话执行策略模式（confirm|auto|plan|full）；空=服务端缺省档
-  team_id?: string; // 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
-}
+export type {
+  AutomationIDReq,
+  AutomationRunView,
+  AutomationSpecReq,
+  AutomationView,
+  CronPreviewView,
+  CreateAutomationView,
+  ListAutomationRunsView,
+  ListAutomationsView,
+  SetAutomationEnabledReq,
+  TriggerAutomationView,
+  UpdateAutomationReq,
+} from '../types/api';
 
-export function listAutomations(): Promise<ListAutomationsResult> {
+export function listAutomations(): Promise<ListAutomationsView> {
   return get(`${BASE}/automations`);
 }
 
-export function createAutomation(spec: AutomationSpec): Promise<CreateAutomationResult> {
+export function createAutomation(spec: AutomationSpecReq): Promise<CreateAutomationView> {
   return post(`${BASE}/automations/create`, spec);
 }
 
-export function updateAutomation(automationId: string, spec: Partial<AutomationSpec>): Promise<AutomationView> {
+// 部分提交语义（字段空=不改）：UpdateAutomationReq 去 automation_id 后的 Partial 余集。
+export function updateAutomation(
+  automationId: string,
+  spec: Partial<Omit<UpdateAutomationReq, 'automation_id'>>,
+): Promise<AutomationView> {
   return post(`${BASE}/automations/update`, { automation_id: automationId, ...spec });
 }
 
 export function setAutomationEnabled(automationId: string, enabled: boolean): Promise<AutomationView> {
-  return post(`${BASE}/automations/enabled`, { automation_id: automationId, enabled });
+  const body: SetAutomationEnabledReq = { automation_id: automationId, enabled };
+  return post(`${BASE}/automations/enabled`, body);
 }
 
 export function deleteAutomation(automationId: string): Promise<void> {
-  return post(`${BASE}/automations/delete`, { automation_id: automationId });
+  const body: AutomationIDReq = { automation_id: automationId };
+  return post(`${BASE}/automations/delete`, body);
 }
 
-export function triggerAutomation(automationId: string): Promise<TriggerAutomationResult> {
-  return post(`${BASE}/automations/trigger`, { automation_id: automationId });
+export function triggerAutomation(automationId: string): Promise<TriggerAutomationView> {
+  const body: AutomationIDReq = { automation_id: automationId };
+  return post(`${BASE}/automations/trigger`, body);
 }
 
-export function listAutomationRuns(automationId: string, limit = 50, offset = 0): Promise<ListAutomationRunsResult> {
+export function listAutomationRuns(automationId: string, limit = 50, offset = 0): Promise<ListAutomationRunsView> {
   return get(`${BASE}/automations/runs?automation_id=${encodeURIComponent(automationId)}&limit=${limit}&offset=${offset}`);
 }
 
-export function previewCron(expr: string): Promise<CronPreviewResult> {
+export function previewCron(expr: string): Promise<CronPreviewView> {
   return get(`${BASE}/automations/preview?expr=${encodeURIComponent(expr)}`);
 }
-
-export type { AutomationRunView, AutomationView };

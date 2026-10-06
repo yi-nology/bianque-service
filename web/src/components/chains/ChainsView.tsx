@@ -6,7 +6,7 @@ import { App as AntApp, Alert, Button, Drawer, Input, Popconfirm, Space, Switch,
 import { ApartmentOutlined, CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
-import type { ChainAlertRoute, ChainRun, ChainTemplateView } from '../../types/api';
+import type { ChainAlertRouteView, ChainRunView, ChainTemplateView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
@@ -29,7 +29,7 @@ const ROUTE_STATUS: Record<string, { color: string; label: string }> = {
 };
 
 function AlertRoutesPanel() {
-  const { rows } = useListResource<ChainAlertRoute>(
+  const { rows } = useListResource<ChainAlertRouteView>(
     async () => (await chainsApi.getChainAlertRoutes()).routes ?? [],
     '告警路由规则加载失败',
   );
@@ -75,7 +75,7 @@ export function ChainsView() {
   const [runInput, setRunInput] = useState('');
   const [runHost, setRunHost] = useState('');
   const [runsFor, setRunsFor] = useState<ChainTemplateView | null>(null);
-  const [runs, setRuns] = useState<ChainRun[]>([]);
+  const [runs, setRuns] = useState<ChainRunView[]>([]);
   const [runsLoading, setRunsLoading] = useState(false);
   // 运行历史「拓扑」直达：selectSession 让该会话事件流经 store（SSE+回放），抽屉实况渲染。
   // 不切页——链页保持挂载，抽屉关掉可继续看记录或「打开」进时间线。
@@ -285,7 +285,7 @@ export function ChainsView() {
         destroyOnClose
         onClose={() => setRunsFor(null)}
       >
-        <Table<ChainRun>
+        <Table<ChainRunView>
           rowKey="session_id"
           size="small"
           loading={runsLoading}

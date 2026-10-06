@@ -3,7 +3,7 @@
 import { App as AntApp, Button, Input, Modal, Popconfirm, Space, Typography } from 'antd';
 import { ShareAltOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { createSessionShare, revokeSessionShare, type SessionShare } from '../../api/sessions';
+import { createSessionShare, revokeSessionShare, type ShareView } from '../../api/sessions';
 import type { SessionView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { copyText } from '../../utils/clipboard';
@@ -13,7 +13,7 @@ export function ShareButton({ session }: { session: SessionView }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revoking, setRevoking] = useState(false);
-  const [share, setShare] = useState<SessionShare | null>(null);
+  const [share, setShare] = useState<ShareView | null>(null);
   const [revoked, setRevoked] = useState(false);
 
   const ensureLink = () => {

@@ -19,27 +19,29 @@ vi.mock('../../api/memory', () => ({
 import { listMemoryAtoms } from '../../api/memory';
 
 const mockListAtoms = vi.mocked(listMemoryAtoms);
-import type { MemoryAtomItem, MemorySubjectItem } from '../../api/memory';
+import type { MemoryAtomView, MemorySubjectView } from '../../api/memory';
 
-const subjectsFixture: MemorySubjectItem[] = [
+const subjectsFixture: MemorySubjectView[] = [
   { subject_kind: 'host', subject: 'node-1', active: 2, needs_review: 1, total: 3, updated_at: '2026-09-30T00:00:00+08:00' },
   { subject_kind: 'cluster', subject: 'prod-k8s', active: 1, needs_review: 0, total: 1, updated_at: '2026-09-29T00:00:00+08:00' },
 ];
 
-const atomsFixture: MemoryAtomItem[] = [
+const atomsFixture: MemoryAtomView[] = [
   {
     id: 1, subject_kind: 'host', subject: 'node-1',
     assertion: '该主机 /dev/sdb 已于 2026-09-28 更换为 NVMe 盘',
     quote: '已更换 sdb', kind: 'decision', importance: 'high', status: 'active',
     source_case_id: 'C-1024', source_session_id: 's1', created_by: 'distill',
     hits: 3, created_at: '2026-09-28T10:00:00+08:00', updated_at: '2026-09-29T10:00:00+08:00',
+    superseded_by: 0, team_id: '',
   },
   {
     id: 2, subject_kind: 'host', subject: 'node-1',
     assertion: '该主机内核参数 vm.swappiness 已调回 60',
-    kind: 'fact', importance: 'high', status: 'needs_review',
+    quote: '', kind: 'fact', importance: 'high', status: 'needs_review',
     source_case_id: 'C-1025', source_session_id: 's2', created_by: 'distill',
     hits: 0, created_at: '2026-09-30T10:00:00+08:00', updated_at: '2026-09-30T10:00:00+08:00',
+    superseded_by: 0, team_id: '',
   },
 ];
 

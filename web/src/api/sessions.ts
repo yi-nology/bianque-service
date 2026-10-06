@@ -1,21 +1,23 @@
 // 会话端点：列表 / 创建 / 详情 / 注入输入 / 取消。
 import type {
-  CancelGoalResult,
-  CancelSessionResult,
-  SetSessionModeResult,
-  CompactSessionResult,
-  CreateSessionResult,
-  InjectInputResult,
-  ListSessionsResult,
-  PromoteQueueResult,
-  SessionDetail,
-  SessionQueueResult,
-  SetGoalResult,
-  SetThinkingResult,
+  CancelGoalView,
+  CancelSessionView,
+  SetSessionModeView,
+  CompactSessionView,
+  CreateSessionView,
+  InjectInputView,
+  ListSessionsView,
+  PromoteQueueItemView,
+  SessionDetailView,
+  SessionQueueView,
+  SetGoalView,
+  SetThinkingView,
+  ShareResolveView,
+  ShareView,
 } from '../types/api';
 import { BASE, del, get, post } from './client';
 
-export function listSessions(): Promise<ListSessionsResult> {
+export function listSessions(): Promise<ListSessionsView> {
   return get(`${BASE}/sessions`);
 }
 
@@ -27,7 +29,7 @@ export function createSession(
   policyMode?: string,
   cluster?: string,
   fileIds?: string[],
-): Promise<CreateSessionResult> {
+): Promise<CreateSessionView> {
   // 意图驱动创建（2026-09-23）：控制台不再传 entry/host/cluster——业务类型由意图路由
   // 从文本决定，目标（本机/远程主机/K8s 集群）由系统识别或会话内反问（@target: 状态机）。
   // 参数保留兼容：host/cluster 显式传入=跳过目标反问；entry 仅机器路径（healthcheck/chain）需要。
@@ -46,7 +48,7 @@ export function createSession(
   });
 }
 
-export function getSession(sessionID: string): Promise<SessionDetail> {
+export function getSession(sessionID: string): Promise<SessionDetailView> {
   return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}`);
 }
 
@@ -54,7 +56,7 @@ export function injectInput(
   sessionID: string,
   text: string,
   opts?: { takeover?: boolean; fileIds?: string[] },
-): Promise<InjectInputResult> {
+): Promise<InjectInputView> {
   // takeover=接管注入：中断当前轮，立即以本消息开新一轮（缺省=排队续跑）
   // fileIds=随附附件（批次八十三）：准入前绑定，下一轮编排消费注入
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/input`, {
@@ -64,48 +66,48 @@ export function injectInput(
   });
 }
 
-export function cancelSession(sessionID: string): Promise<CancelSessionResult> {
+export function cancelSession(sessionID: string): Promise<CancelSessionView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/cancel`, {});
 }
 
 // ── 排队输入管理面（P2-3 真队列）──
 
-export function listSessionQueue(sessionID: string): Promise<SessionQueueResult> {
+export function listSessionQueue(sessionID: string): Promise<SessionQueueView> {
   return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue`);
 }
 
-export function deleteQueueItem(sessionID: string, inputID: number): Promise<SessionQueueResult> {
+export function deleteQueueItem(sessionID: string, inputID: number): Promise<SessionQueueView> {
   return del(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue/${inputID}`);
 }
 
-export function promoteQueueItem(sessionID: string, inputID: number): Promise<PromoteQueueResult> {
+export function promoteQueueItem(sessionID: string, inputID: number): Promise<PromoteQueueItemView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue/${inputID}/promote`, {});
 }
 
 // ── 会话目标驻留（P3-1）──
 
-export function setSessionGoal(sessionID: string, objective: string): Promise<SetGoalResult> {
+export function setSessionGoal(sessionID: string, objective: string): Promise<SetGoalView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/goal`, { objective });
 }
 
-export function cancelSessionGoal(sessionID: string): Promise<CancelGoalResult> {
+export function cancelSessionGoal(sessionID: string): Promise<CancelGoalView> {
   return del(`${BASE}/sessions/${encodeURIComponent(sessionID)}/goal`);
 }
 
 // ── 会话级思考档位（P2-4）──
 
-export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off'): Promise<SetThinkingResult> {
+export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off'): Promise<SetThinkingView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/thinking`, { mode });
 }
 
 // 会话对话模式（批次三十九；auto=智能分诊 quick=快速咨询 deep=深度诊断；下一轮生效）
-export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep'): Promise<SetSessionModeResult> {
+export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep'): Promise<SetSessionModeView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/mode`, { mode });
 }
 
 // 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact）：无视压力阈值强制折叠一轮；
 // running/waiting_approval 会 400。
-export function compactSession(sessionID: string): Promise<CompactSessionResult> {
+export function compactSession(sessionID: string): Promise<CompactSessionView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/compact`, { session_id: sessionID });
 }
 
@@ -120,14 +122,11 @@ export function deleteSession(sessionId: string): Promise<void> {
 }
 
 // ── 只读分享（token 制，可撤销）──
-export interface SessionShare {
-  token: string;
-  session_id: string;
-  created_at?: string;
-}
+// 类型单源：IDL 生成件（types/api，idl/session.thrift ShareView/ShareResolveView）。
+export type { ShareResolveView, ShareView };
 
 // 取或建活跃分享（重复调用复用同 token，链接稳定）。
-export function createSessionShare(sessionId: string): Promise<SessionShare> {
+export function createSessionShare(sessionId: string): Promise<ShareView> {
   return post(`${BASE}/sessions/${sessionId}/share`, { session_id: sessionId });
 }
 
@@ -137,6 +136,6 @@ export function revokeSessionShare(sessionId: string): Promise<void> {
 }
 
 // 解析分享 → 会话 ID（撤销/不存在 404）。
-export function resolveSessionShare(token: string): Promise<{ token: string; session_id: string; share_token: string }> {
+export function resolveSessionShare(token: string): Promise<ShareResolveView> {
   return get(`${BASE}/shares/${encodeURIComponent(token)}`);
 }

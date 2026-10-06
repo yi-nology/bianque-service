@@ -4,7 +4,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
-import { listWebhookEvents, type WebhookEvent } from '../../api/webhooks';
+import { listWebhookEvents, type WebhookEventView } from '../../api/webhooks';
 import { fmtDateTime } from '../../utils/datetime';
 import { useAssetNav } from '../../store/assetNavStore';
 import { endpointOf } from './webhookHelpers';
@@ -20,7 +20,7 @@ interface WebhookEventsDrawerProps {
 export function WebhookEventsDrawer({ open, source, onClose, canReload }: WebhookEventsDrawerProps) {
   const { message } = AntApp.useApp();
   const openSession = useAssetNav((s) => s.openSession);
-  const [rows, setRows] = useState<WebhookEvent[]>([]);
+  const [rows, setRows] = useState<WebhookEventView[]>([]);
 
   const load = useCallback(async (name: string) => {
     try {
@@ -41,7 +41,7 @@ export function WebhookEventsDrawer({ open, source, onClose, canReload }: Webhoo
     }
   }, [open, source, load]);
 
-  const eventColumns: ColumnsType<WebhookEvent> = [
+  const eventColumns: ColumnsType<WebhookEventView> = [
     { title: '时间', dataIndex: 'created_at', width: 150, render: (v: string) => fmtDateTime(v, '—') },
     {
       title: '结果',

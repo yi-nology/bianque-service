@@ -20,6 +20,20 @@ const session: SessionView = {
   completion_tokens: 0,
   llm_calls: 0,
   cost_usd: 0,
+  pinned_expert: '',
+  policy_mode: '',
+  thinking: '',
+  auto_continues: 0,
+  goal_status: '',
+  goal_iteration: 0,
+  cluster: '',
+  goal_next_action: '',
+  memory_summary: '',
+  memory_pendings: 0,
+  conv_mode: '',
+  target_pending: false,
+  pending_question: '',
+  pending_options: '',
 };
 
 function step(id: number, status: StepView['status'] = 'succeeded', agent = 'specialists/diag'): StepView {
@@ -29,6 +43,7 @@ function step(id: number, status: StepView['status'] = 'succeeded', agent = 'spe
     step_type: 'diagnose',
     status,
     error: '',
+    report: '',
     parent_step_id: 0,
     seq: id,
     depth: 1,
@@ -70,6 +85,7 @@ describe('buildTimeline', () => {
       plan_report: '## 方案',
       expires_at: '2026-01-01T01:00:00Z',
       decided_by: '',
+      created_at: '2026-01-01T00:00:00Z',
     };
     const [withView] = buildTimeline(session, [], [req], { ap1: full }, null);
     expect(withView.kind === 'approval' && withView.approval.decision_note).toBe('已电话确认');

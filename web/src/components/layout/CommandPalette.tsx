@@ -22,7 +22,7 @@ import { useAssetNav } from '../../store/assetNavStore';
 import type { AssetView } from '../../store/assetNavStore';
 import { useCreateSessionStore } from '../../store/createSessionStore';
 import { useSessionStore } from '../../store/sessionStore';
-import type { SessionSummary } from '../../types/api';
+import type { SessionSummaryView } from '../../types/api';
 import { lsGetJSON, lsRemove, lsSetJSON } from '../../utils/localStorage';
 
 const HISTORY_KEY = 'bianque:cmdk-history';
@@ -177,7 +177,7 @@ export function CommandPalette() {
         return words.every((w) => hay.includes(w));
       })
     : [];
-  const hitSessions: SessionSummary[] =
+  const hitSessions: SessionSummaryView[] =
     scope === 'commands' || (!words.length && scope === 'all')
       ? []
       : sessions.filter((s) => {

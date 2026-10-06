@@ -7,12 +7,14 @@
 // 分诊 / quick 快答 / deep 深诊——会话级档位即时生效，下一轮编排走对应流程。
 // 附件上传（批次八十三，先传后绑）：选中即传（Upload beforeUpload 拦截自传），待发
 // 芯片可移除；随提交下发 file_ids，成功即清、失败保留（与文本同纪律）。
-import { CloseOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
-import { Sender } from '@ant-design/x';
-import { App as AntApp, Button, Popconfirm, Segmented, Space, Tag, Tooltip, Upload } from 'antd';
+// 输入台内聚（批次一百六十七）：待发附件收进 Sender header（X Attachments 文件卡，
+// 悬停遮罩删除）；模式簇与停止/接管收进 Sender footer（输入卡内左下，卡外不再露行）。
+import { DeleteOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
+import { Attachments, Sender } from '@ant-design/x';
+import { App as AntApp, Button, Popconfirm, Segmented, Space, Tooltip, Upload } from 'antd';
 import { useEffect, useState } from 'react';
 import { setSessionMode } from '../../api/sessions';
-import { humanSize, uploadFile, type UploadedFile } from '../../api/files';
+import { uploadFile, type UploadFileView } from '../../api/files';
 import { errMsg } from '../../api/client';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
@@ -34,7 +36,7 @@ export function Composer(props: {
   const retryDetail = useSessionStore((s) => s.retryDetail);
   const [value, setValue] = useState('');
   const [switching, setSwitching] = useState(false);
-  const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<UploadFileView[]>([]);
   const [uploading, setUploading] = useState(false);
   const draft = useComposerDraftStore((s) => s.draft);
   const seq = useComposerDraftStore((s) => s.seq);
@@ -90,7 +92,7 @@ export function Composer(props: {
       .then(() => {
         message.success(
           m === 'quick'
-            ? '已切快速咨询：跳过分诊直派问答'
+            ? '已切快速咨询：跳过分诊直派问答专家（秒级）'
             : m === 'deep'
               ? '已切深度诊断：强制完整深诊'
               : '已切回智能分诊',
@@ -103,23 +105,6 @@ export function Composer(props: {
 
   return (
     <div className="composer-dock">
-      {pendingFiles.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-          {pendingFiles.map((f) => (
-            <Tag
-              key={f.file_id}
-              closable
-              closeIcon={<CloseOutlined style={{ fontSize: 10 }} />}
-              onClose={() => setPendingFiles((prev) => prev.filter((p) => p.file_id !== f.file_id))}
-              style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-            >
-              <PaperClipOutlined style={{ fontSize: 11 }} />
-              {f.filename}
-              <span style={{ color: 'var(--text-tertiary, #999)', fontSize: 11 }}>{humanSize(f.size)}</span>
-            </Tag>
-          ))}
-        </div>
-      )}
       <Sender
         placeholder={
           targetPending
@@ -151,44 +136,68 @@ export function Composer(props: {
             </Tooltip>
           </Upload>
         }
-      />
-      <Space size={8} style={{ marginTop: 6 }} align="center">
-        <Tooltip
-          title="对话模式：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链。切换即时生效，下一轮编排走新流程。"
-        >
-          <Segmented
-            size="small"
-            value={convMode ?? 'auto'}
-            onChange={(v) => switchMode(v as ConvMode)}
-            disabled={switching}
-            options={[
-              { label: '智能分诊', value: 'auto' },
-              { label: '快答', value: 'quick' },
-              { label: '深诊', value: 'deep' },
-            ]}
-          />
-        </Tooltip>
-        {running && (
-          <>
-            <Popconfirm
-              title="停止当前编排？"
-              description="进行中的编排将被中断并落 cancelled 终态"
-              okText="停止"
-              cancelText="继续跑"
-              onConfirm={() => onStop?.()}
+        header={
+          pendingFiles.length > 0 && (
+            <Attachments
+              className="composer-attachments"
+              overflow="scrollX"
+              items={pendingFiles.map((f) => ({
+                uid: f.file_id,
+                name: f.filename,
+                size: f.size,
+                status: 'done' as const,
+                mask: (
+                  <Button
+                    size="small"
+                    shape="circle"
+                    icon={<DeleteOutlined />}
+                    onClick={() => setPendingFiles((prev) => prev.filter((p) => p.file_id !== f.file_id))}
+                  />
+                ),
+              }))}
+            />
+          )
+        }
+        footer={
+          <Space size={8} align="center" style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
+            <Tooltip
+              title="对话模式：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链。切换即时生效，下一轮编排走新流程。"
             >
-              <Button size="small" danger icon={<PauseCircleOutlined />}>
-                停止
-              </Button>
-            </Popconfirm>
-            <Tooltip title="中断当前编排，立即以这条消息开新一轮（已完成环节的摘要会带入下一轮）">
-              <Button size="small" type="primary" ghost disabled={!value.trim()} onClick={takeoverSend}>
-                接管并重启
-              </Button>
+              <Segmented
+                size="small"
+                value={convMode ?? 'auto'}
+                onChange={(v) => switchMode(v as ConvMode)}
+                disabled={switching}
+                options={[
+                  { label: '智能分诊', value: 'auto' },
+                  { label: '快答', value: 'quick' },
+                  { label: '深诊', value: 'deep' },
+                ]}
+              />
             </Tooltip>
-          </>
-        )}
-      </Space>
+            {running && (
+              <Space size={8} align="center">
+                <Popconfirm
+                  title="停止当前编排？"
+                  description="进行中的编排将被中断并落 cancelled 终态"
+                  okText="停止"
+                  cancelText="继续跑"
+                  onConfirm={() => onStop?.()}
+                >
+                  <Button size="small" danger icon={<PauseCircleOutlined />}>
+                    停止
+                  </Button>
+                </Popconfirm>
+                <Tooltip title="中断当前编排，立即以这条消息开新一轮（已完成环节的摘要会带入下一轮）">
+                  <Button size="small" type="primary" ghost disabled={!value.trim()} onClick={takeoverSend}>
+                    接管并重启
+                  </Button>
+                </Tooltip>
+              </Space>
+            )}
+          </Space>
+        }
+      />
     </div>
   );
 }

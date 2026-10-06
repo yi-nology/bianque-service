@@ -1,19 +1,15 @@
 // 会话附件端点（批次八十三，spec COMPETENCE_UPLIFT_SPEC §2）：multipart 上传与
 // 鉴权下载（<a> 直链带不了 Bearer——fetch→blob→objectURL 下载）。
+// 类型单源：IDL 生成件（types/api，idl/file.thrift）——本模块只 re-export。
+import type { UploadFileView } from '../types/api';
 import { BASE, getBlob, postForm } from './client';
 
-export interface UploadedFile {
-  file_id: string;
-  filename: string;
-  size: number;
-  mime_type: string;
-  kind: 'text' | 'image' | 'binary';
-}
+export type { DownloadFileReq, UploadFileReq, UploadFileView } from '../types/api';
 
-export function uploadFile(file: File): Promise<UploadedFile> {
+export function uploadFile(file: File): Promise<UploadFileView> {
   const form = new FormData();
   form.append('file', file, file.name);
-  return postForm<UploadedFile>(`${BASE}/files`, form);
+  return postForm<UploadFileView>(`${BASE}/files`, form);
 }
 
 // 下载：拉 blob 后经临时 objectURL 触发浏览器保存（文件名以 a.download 传入；

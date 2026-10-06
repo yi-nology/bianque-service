@@ -19,6 +19,14 @@ const base: ExpertView = {
   route_desc: '',
   enabled: true,
   locked: false,
+  extras: {},
+  skills: [],
+  file_skills: [],
+  overridden: false,
+  grants: [],
+  runs: 0,
+  success_rate: 0,
+  chain_refs: [],
 };
 
 describe('expertsStore', () => {
@@ -44,6 +52,7 @@ describe('expertsStore', () => {
     vi.spyOn(await import('../api/experts'), 'listExperts').mockResolvedValue({
       experts: [{ ...base, enabled: true }],
       groups: [],
+      all_skills: [],
     });
     const ok = await useExpertsStore.getState().toggle(base.slug, false);
     expect(ok).toBe(false);

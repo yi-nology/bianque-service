@@ -51,6 +51,78 @@ struct OverviewLlmView {
     2: string model (api.json="model")  // 实际缺省链模型名（mock 模式=mock-model）
 }
 
+// OverviewSessionsExtView 会话可靠性扩展（批次一百五十八，顶层平行键 sessions_ext 直出；
+// 批一百六十五回填 IDL——handler 仍走本地结构 overviewSessionsExtResp，Go regen 挂账）。
+struct OverviewSessionsExtView {
+    1: i64 completed         (api.json="completed")          // 窗口内终态（succeeded+failed）
+    2: double success_rate      (api.json="success_rate")       // 窗口成功率 0-100
+    3: double success_rate_prev (api.json="success_rate_prev")  // 上一同长窗口（同环比）
+}
+
+// OverviewUsageExtView 用量同环比/诊断负荷扩展（批次一百五十八，顶层平行键 usage_ext）。
+struct OverviewUsageExtView {
+    1: i64 sessions_prev   (api.json="sessions_prev")
+    2: i64 tokens_prev     (api.json="tokens_prev")     // prompt+completion 合计
+    3: i64 llm_calls_prev  (api.json="llm_calls_prev")
+    4: double cost_usd_prev   (api.json="cost_usd_prev")
+    5: i64 duration_min    (api.json="duration_min")    // 窗口内终态会话时长合计（分钟）
+}
+
+// OverviewLatencyView LLM 时延分位（llm_usage payload duration_ms 样本，近偏置取最近 2 万条）。
+struct OverviewLatencyView {
+    1: i64 p50_ms  (api.json="p50_ms")
+    2: i64 p95_ms  (api.json="p95_ms")
+    3: i64 samples (api.json="samples")
+}
+
+// OverviewQualityView 合议质量（verdict_judged 事件聚合）。
+struct OverviewQualityView {
+    1: i64 total           (api.json="total")            // 合议总次数（含跳过态）
+    2: i64 skipped         (api.json="skipped")          // judge_error 等跳过态次数
+    3: i64 conflicts       (api.json="conflicts")        // 含 dispute/reject 立场的合议次数
+    4: double conflict_rate   (api.json="conflict_rate")   // 0-100
+    5: i64 high_confidence (api.json="high_confidence")  // confidence=high 次数
+}
+
+// OverviewFailureBucketView 失败归因分桶行（session_finished error 载荷关键词启发式）。
+struct OverviewFailureBucketView {
+    1: string key (api.json="key")  // budget|timeout|rate_limit|auth|tool_mcp|network|llm|other
+    2: i64 n      (api.json="n")
+}
+
+// OverviewFailureDailyView 逐日失败数（失败曲线；与趋势同日期轴）。
+struct OverviewFailureDailyView {
+    1: string date   (api.json="date")
+    2: i64 failed (api.json="failed")
+}
+
+// OverviewFailuresView 失败归因卡聚合（UI 明示启发式口径）。
+struct OverviewFailuresView {
+    1: i64 total                          (api.json="total")
+    2: list<OverviewFailureBucketView> buckets (api.json="buckets")
+    3: list<OverviewFailureDailyView> daily    (api.json="daily")
+}
+
+// OverviewAlertItemView 告警行最小投影（行点击直达关联会话）。
+struct OverviewAlertItemView {
+    1: string severity   (api.json="severity")    // critical|warning|info
+    2: string host       (api.json="host")
+    3: string title      (api.json="title")
+    4: string status     (api.json="status")      // received|creating|session_created|merged|correlated
+    5: string session_id (api.json="session_id")
+    6: string starts_at  (api.json="starts_at")
+    7: string created_at (api.json="created_at")  // RFC3339
+}
+
+// OverviewAlertsView 告警汇总卡（平台面，仅 admin 视角聚合）。
+struct OverviewAlertsView {
+    1: i64 total    (api.json="total")
+    2: i64 critical (api.json="critical")
+    3: i64 warning  (api.json="warning")
+    4: i64 info     (api.json="info")
+    5: list<OverviewAlertItemView> recent (api.json="recent")
+}
+
 struct OverviewView {
     1: OverviewSessionsView sessions    (api.json="sessions")
     2: OverviewUsageView usage          (api.json="usage")
@@ -60,6 +132,15 @@ struct OverviewView {
     6: list<audit.AuditItemView> recent_audit (api.json="recent_audit")   // 最近 8 条
     7: list<KeyCountView> agent_dist    (api.json="agent_dist")           // 近 7 天专家环节调用 TOP8（柱状图）
     8: OverviewLlmView llm              (api.json="llm")
+    // ── 洞察面扩展（批次一百五十八 handler 直出，批一百六十五回填 IDL；缺省=旧服务端/
+    // 取数失败，对应卡隐藏）──
+    9:  optional i32 window_days             (api.json="window_days")
+    10: optional OverviewSessionsExtView sessions_ext (api.json="sessions_ext") // 可靠性+成功率同环比
+    11: optional OverviewUsageExtView usage_ext       (api.json="usage_ext")    // 同环比+诊断负荷
+    12: optional OverviewLatencyView latency   (api.json="latency")     // nil=取数失败卡隐藏
+    13: optional OverviewQualityView quality   (api.json="quality")     // 非 admin 为本人会话口径
+    14: optional OverviewFailuresView failures (api.json="failures")
+    15: optional OverviewAlertsView alerts     (api.json="alerts")      // 仅 admin 视角下发
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──
@@ -70,10 +151,21 @@ struct UsageDailyRowView {
     3: i64 prompt_tokens           (api.json="prompt_tokens")
     4: i64 completion_tokens       (api.json="completion_tokens")
     5: double cost_usd             (api.json="cost_usd")
+    6: i32 failed                  (api.json="failed")        // 逐日失败数（批次一百五十八）
+    7: i64 duration_min            (api.json="duration_min")  // 终态会话时长合计分钟（诊断负荷）
 }
 
 struct UsageCreatorRowView {
     1: string creator              (api.json="creator")
+    2: i32 sessions                (api.json="sessions")
+    3: i64 prompt_tokens           (api.json="prompt_tokens")
+    4: i64 completion_tokens       (api.json="completion_tokens")
+    5: double cost_usd             (api.json="cost_usd")
+}
+
+// UsageTeamRowView 按团队聚合行（挂团会话；个人会话不进此维度，批次一百五十八）。
+struct UsageTeamRowView {
+    1: string team                 (api.json="team")  // 团队名（无名字回落 slug）
     2: i32 sessions                (api.json="sessions")
     3: i64 prompt_tokens           (api.json="prompt_tokens")
     4: i64 completion_tokens       (api.json="completion_tokens")
@@ -85,6 +177,8 @@ struct UsageModelRowView {
     2: i32 calls                   (api.json="calls")
     3: i64 prompt_tokens           (api.json="prompt_tokens")
     4: i64 completion_tokens       (api.json="completion_tokens")
+    5: i64 avg_ms                  (api.json="avg_ms")    // 平均调用耗时（duration_ms 均值，批次一百五十八）
+    6: double cost_usd             (api.json="cost_usd")  // 批次一百五十八
 }
 
 struct UsageReportView {
@@ -93,6 +187,7 @@ struct UsageReportView {
     3: list<UsageDailyRowView> daily      (api.json="daily")
     4: list<UsageCreatorRowView> by_creator (api.json="by_creator")
     5: list<UsageModelRowView> by_model     (api.json="by_model")
+    6: list<UsageTeamRowView> by_team       (api.json="by_team")  // 批次一百五十八团队段
 }
 
 struct GetUsageReportReq {

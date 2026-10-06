@@ -3,11 +3,11 @@
 //（后端校验，幽灵名 400 带指引）。
 import { App as AntApp, Button, Card, Select, Space, Spin, Typography } from 'antd';
 import { useEffect, useState } from 'react';
-import { getModelPolicies, updateModelPolicies, type ModelPolicySet } from '../../api/usage';
+import { getModelPolicies, updateModelPolicies, type ModelPolicySetView } from '../../api/usage';
 import { getLLMSettings } from '../../api/settings';
 import { errMsg } from '../../api/client';
 
-const ROLE_ROWS: { key: keyof ModelPolicySet; label: string }[] = [
+const ROLE_ROWS: { key: keyof ModelPolicySetView; label: string }[] = [
   { key: 'fast', label: '快速模型（切片）' },
   { key: 'deep', label: '深度思考' },
   { key: 'judge', label: '裁决' },
@@ -16,7 +16,7 @@ const ROLE_ROWS: { key: keyof ModelPolicySet; label: string }[] = [
 export function ModelPolicyCard() {
   const { message } = AntApp.useApp();
   const [profiles, setProfiles] = useState<string[]>([]);
-  const [policy, setPolicy] = useState<ModelPolicySet>({ fast: [], deep: [], judge: [] });
+  const [policy, setPolicy] = useState<ModelPolicySetView>({ fast: [], deep: [], judge: [] });
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 

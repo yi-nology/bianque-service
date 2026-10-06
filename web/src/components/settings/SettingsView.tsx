@@ -6,8 +6,8 @@ import type { MenuProps } from 'antd';
 import { ApiOutlined, NotificationOutlined, SafetyCertificateOutlined, SkinOutlined, UserOutlined } from '@ant-design/icons';
 import type { ComponentType } from 'react';
 import { useEffect, useState } from 'react';
-import { getGovernanceSettings, updateGovernanceSettings, type UpdateGovernancePayload } from '../../api/settings';
-import type { GovernanceSettings } from '../../types/api';
+import { getGovernanceSettings, updateGovernanceSettings, type UpdateGovernanceSettingsReq } from '../../api/settings';
+import type { GovernanceSettingsView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
 import { routeLabel, ROUTES, subOf, visibleSettingsTabs } from '../../routes';
@@ -49,7 +49,7 @@ const ASSET_PANES: Record<string, ComponentType> = {
 };
 
 // 治理/通知提交载荷（数值 0/空串=回落文件基座）。
-function toGovPayload(v: Record<string, any>): UpdateGovernancePayload {
+function toGovPayload(v: Record<string, any>): UpdateGovernanceSettingsReq {
   return {
     session_timeout_minutes: v.session_timeout_minutes ?? 0,
     step_timeout_seconds: v.step_timeout_seconds ?? 0,
@@ -78,7 +78,7 @@ export function SettingsView() {
   // 治理/通知两个 Tab 共用同一 form 实例（Form component={false} 无 DOM 包裹）：
   // 未挂载 Tab 的字段值仍在 form store，任一 Tab 保存都是整份治理载荷（语义与单页版一致）。
   const [govForm] = Form.useForm();
-  const [gov, setGov] = useState<GovernanceSettings | null>(null);
+  const [gov, setGov] = useState<GovernanceSettingsView | null>(null);
   const [govSaving, setGovSaving] = useState(false);
 
   // 治理配置按角色门控拉取：非 admin 不发必然 403 的请求（bootstrap 异步恢复 admin 身份

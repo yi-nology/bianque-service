@@ -1,20 +1,20 @@
 // 凭证平面端点：类型名册 / 实例 CRUD / 启停 / 连通性测试 / 系统级审计。
 // 语义：凭证永不回传明文（masked 掩码视图）；修改在 MCP server 重启后生效（staging-at-boot）。
 import type {
-  CredentialDeleteResult,
-  CredentialTestResult,
+  CredentialDeleteView,
+  CredentialTestView,
   CredentialView,
-  ListAuditResult,
-  ListCredentialTypesResult,
-  ListCredentialsResult,
+  AuditListView,
+  ListCredentialTypesView,
+  ListCredentialsView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
-export function listCredentialTypes(): Promise<ListCredentialTypesResult> {
+export function listCredentialTypes(): Promise<ListCredentialTypesView> {
   return get(`${BASE}/credential-types`);
 }
 
-export function listCredentials(): Promise<ListCredentialsResult> {
+export function listCredentials(): Promise<ListCredentialsView> {
   return get(`${BASE}/credentials`);
 }
 
@@ -40,7 +40,7 @@ export function updateCredential(
   return post(`${BASE}/credentials/update`, { name, fields, labels, scope, team_id: teamId });
 }
 
-export function deleteCredential(name: string): Promise<CredentialDeleteResult> {
+export function deleteCredential(name: string): Promise<CredentialDeleteView> {
   return post(`${BASE}/credentials/delete`, { name });
 }
 
@@ -49,10 +49,10 @@ export function setCredentialEnabled(name: string, enabled: boolean): Promise<Cr
 }
 
 // 连通性测试：supported=false 表示类型未声明测试；设施不可用 ≠ 凭证坏。
-export function testCredential(name: string): Promise<CredentialTestResult> {
+export function testCredential(name: string): Promise<CredentialTestView> {
   return post(`${BASE}/credentials/test`, { name });
 }
 
-export function listAudit(typePrefix: string, limit = 50, offset = 0): Promise<ListAuditResult> {
+export function listAudit(typePrefix: string, limit = 50, offset = 0): Promise<AuditListView> {
   return get(`${BASE}/audit?type_prefix=${encodeURIComponent(typePrefix)}&limit=${limit}&offset=${offset}`);
 }

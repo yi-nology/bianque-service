@@ -42,6 +42,7 @@ const fixt1: OverviewData = {
   approvals_pending: 2,
   recent_audit: [{ id: 1, type: 'approval_submitted', level: 'warn', payload: '{}', created_at: '2026-09-13T00:00:00+08:00' }],
   agent_dist: [{ key: 'specialists/io-analysis', n: 8 }, { key: 'compliance/change-control', n: 3 }],
+  llm: { mock: false, model: '' },
   window_days: 7,
   latency: { p50_ms: 120, p95_ms: 480, samples: 42 },
   quality: { total: 12, skipped: 1, conflicts: 2, conflict_rate: 16.7, high_confidence: 7 },
@@ -135,6 +136,7 @@ describe('OverviewView', () => {
         {
           session_id: 's1', case_id: 'c1', status: 'succeeded', title: 'CPU 飙高排查', host: 'web-01',
           prompt_tokens: 0, completion_tokens: 0, llm_calls: 0, cost_usd: 0, updated_at: new Date().toISOString(),
+          cluster: '', target_pending: false,
         },
       ],
     });

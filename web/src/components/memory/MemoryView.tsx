@@ -14,7 +14,7 @@ import {
   resolveMemoryAtom,
   saveSubjectNotes,
 } from '../../api/memory';
-import type { MemoryAtomItem, MemorySubjectItem, MemorySubjectPageResult } from '../../api/memory';
+import type { CreateMemoryAtomReq, MemoryAtomView, MemorySubjectView, MemorySubjectPageView } from '../../api/memory';
 import Markdown from '../timeline/Markdown';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { fmtDateTime } from '../../utils/datetime';
@@ -40,8 +40,8 @@ interface AddFormValues {
 
 export function MemoryView() {
   const { message } = AntApp.useApp();
-  const [subjects, setSubjects] = useState<MemorySubjectItem[]>([]);
-  const [items, setItems] = useState<MemoryAtomItem[]>([]);
+  const [subjects, setSubjects] = useState<MemorySubjectView[]>([]);
+  const [items, setItems] = useState<MemoryAtomView[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [statusTab, setStatusTab] = useState('active');
@@ -50,13 +50,13 @@ export function MemoryView() {
   const [addOpen, setAddOpen] = useState(false);
   const [form] = Form.useForm<AddFormValues>();
   // 患者画像抽屉（批次八十一）：锚点卡「画像」入口打开；内容=画像 markdown+人工备注。
-  const [pageSubject, setPageSubject] = useState<MemorySubjectItem | null>(null);
-  const [profile, setProfile] = useState<MemorySubjectPageResult | null>(null);
+  const [pageSubject, setPageSubject] = useState<MemorySubjectView | null>(null);
+  const [profile, setProfile] = useState<MemorySubjectPageView | null>(null);
   const [pageLoading, setPageLoading] = useState(false);
   const [notesDraft, setNotesDraft] = useState('');
   const [pageBusy, setPageBusy] = useState(false);
 
-  const openPage = async (s2: MemorySubjectItem) => {
+  const openPage = async (s2: MemorySubjectView) => {
     setPageSubject(s2);
     setPageLoading(true);
     try {
@@ -150,7 +150,18 @@ export function MemoryView() {
   const submitAdd = async () => {
     const values = await form.validateFields();
     try {
-      const res = await createMemoryAtom(values);
+      // CreateMemoryAtomReq 全键形状：quote 空=无引用；kind/importance 空走服务端缺省档；
+      // team_id 空=全局（人工补录为 admin 面）。
+      const body: CreateMemoryAtomReq = {
+        subject_kind: values.subject_kind,
+        subject: values.subject,
+        assertion: values.assertion,
+        quote: values.quote ?? '',
+        kind: values.kind ?? 'fact',
+        importance: values.importance ?? 'medium',
+        team_id: '',
+      };
+      const res = await createMemoryAtom(body);
       message.success(res.created ? `已收录事实卡 #${res.id}` : `同签名已存在（#${res.id}），幂等命中`);
       setAddOpen(false);
       form.resetFields();
@@ -164,7 +175,7 @@ export function MemoryView() {
   // 待裁决全局积压（锚点聚合的总和）：常驻 Tab 标签，治理面一眼看到待办量。
   const pendingTotal = subjects.reduce((n, s) => n + (s.needs_review ?? 0), 0);
 
-  const columns: ColumnsType<MemoryAtomItem> = [
+  const columns: ColumnsType<MemoryAtomView> = [
     { title: '#', dataIndex: 'id', width: 60 },
     {
       title: '锚点',

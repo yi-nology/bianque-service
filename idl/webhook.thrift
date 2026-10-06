@@ -22,6 +22,14 @@ struct WebhookSourceView {
     15: string team_id            (api.json="team_id")      // 团队作用域（批次一百一十二；空=全局）
 }
 
+// WebhookFilter 过滤器行（WebhookSourceView.filters JSON 数串的内层 schema，
+// 前端 JSON.parse 用——非独立 wire 字段，与 session.PendingTargetOption 同例）。
+struct WebhookFilter {
+    1: string path           (api.json="path")                    // 事件体字段路径
+    2: string op             (api.json="op")                      // eq|ne|contains|exists|regex
+    3: optional string value (api.json="value")                   // exists 可缺省
+}
+
 struct WebhookSourceList {
     1: list<WebhookSourceView> items (api.json="items")
 }

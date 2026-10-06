@@ -3,12 +3,12 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { App as AntApp } from 'antd';
-import type { ApprovalListResult } from '../../types/api';
+import type { ApprovalListView } from '../../types/api';
 import { ApprovalsView } from './ApprovalsView';
 
 vi.mock('../../api/approvals', async (orig) => ({
   ...(await orig<typeof import('../../api/approvals')>()),
-  listApprovals: vi.fn(async (): Promise<ApprovalListResult> => pendingTwo),
+  listApprovals: vi.fn(async (): Promise<ApprovalListView> => pendingTwo),
 }));
 
 import { listApprovals } from '../../api/approvals';
@@ -29,7 +29,7 @@ const mkApproval = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const pendingTwo: ApprovalListResult = {
+const pendingTwo: ApprovalListView = {
   items: [mkApproval('appr-a'), mkApproval('appr-b', { risk_level: 4, l4_first_at: '2026-09-13T06:05:00+08:00' })],
   total: 2,
 };
@@ -53,7 +53,7 @@ describe('ApprovalsView', () => {
   });
 
   it('切换已驳回 Tab 拉取对应状态列表', async () => {
-    const rejected: ApprovalListResult = {
+    const rejected: ApprovalListView = {
       items: [mkApproval('appr-r', { status: 'rejected' as const })],
       total: 1,
     };

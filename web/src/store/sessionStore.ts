@@ -6,8 +6,8 @@ import * as reportsApi from '../api/reports';
 import * as sessionsApi from '../api/sessions';
 import type {
   ApprovalView,
-  SessionDetail,
-  SessionSummary,
+  SessionDetailView,
+  SessionSummaryView,
   SessionView,
   StepView,
 } from '../types/api';
@@ -49,7 +49,7 @@ export function deltaKey(kind: string, stepId: number | undefined, iteration: nu
 }
 
 interface SessionState {
-  sessions: SessionSummary[];
+  sessions: SessionSummaryView[];
   selectedId: string | null;
   session: SessionView | null;
   steps: StepView[];
@@ -85,7 +85,7 @@ let refetchTimer: ReturnType<typeof setTimeout> | null = null;
 export const useSessionStore = create<SessionState>((set, get) => {
   // 详情落库 + 报告联动：succeeded 且有 case_id 时拉渲染版 Markdown。
   // wasLive 在覆盖 liveWatch 前快照：终态回包本身会把它翻 false，报告联动要的是"翻之前在不在场"。
-  function applyDetail(d: SessionDetail): void {
+  function applyDetail(d: SessionDetailView): void {
     const wasLive = get().liveWatch;
     set(() => ({
       session: d.session,

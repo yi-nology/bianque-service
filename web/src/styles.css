@@ -110,6 +110,14 @@ body {
 /* KPI 卡迷你趋势线（charts/Sparkline）：贴数字底部，弱化存在感不抢主数值 */
 .bq-spark { display: block; margin: 2px 0 4px; opacity: 0.9; }
 
+/* 报告证据 X Sources 来源卡（批次一百六十七）：标题行紧凑、与卡内段落节奏一致 */
+.report-evidence-sources { margin-top: 6px; }
+.report-evidence-sources .ant-sources-title { font-size: 12px; }
+
+/* 输入台 Sender header 附件文件卡（X Attachments）：横向滚动不撑高输入卡 */
+.composer-attachments { padding: 2px 2px 6px; }
+.composer-attachments .ant-attachments-list { gap: 6px; }
+
 /* ── 图表入场动画（chart-enter 容器内，尊重 prefers-reduced-motion）──
    柱自零线生长（scaleY + fill-box 底边原点）；折线按 pathLength=1 描画；
    面积/数据点延迟淡入跟随描画节奏。 */

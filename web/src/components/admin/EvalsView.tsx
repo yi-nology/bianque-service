@@ -7,10 +7,10 @@ import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { errMsg } from '../../api/client';
 import { getEvalRun, importEvalSet, listEvalRuns, listEvalSets, startEvalRun } from '../../api/evals';
-import type { EvalRunDetail } from '../../api/evals';
+import type { CreateEvalSetReq, EvalRunDetail } from '../../api/evals';
 import { useListResource } from '../../hooks/useListResource';
 import { usePolling } from '../../hooks/usePolling';
-import type { EvalCase, EvalRun, EvalSet } from '../../types/api';
+import type { EvalCaseView, EvalRunView, EvalSetView } from '../../types/api';
 import { fmtDateTime } from '../../utils/datetime';
 
 const statusTag = (s: string) => (
@@ -19,8 +19,8 @@ const statusTag = (s: string) => (
 
 export function EvalsView() {
   const { message } = AntApp.useApp();
-  const setsRes = useListResource<EvalSet>(listEvalSets, '评测面加载失败');
-  const runsRes = useListResource<EvalRun>(listEvalRuns, '评测面加载失败');
+  const setsRes = useListResource<EvalSetView>(listEvalSets, '评测面加载失败');
+  const runsRes = useListResource<EvalRunView>(listEvalRuns, '评测面加载失败');
   const sets = setsRes.rows;
   const runs = runsRes.rows;
   const [importOpen, setImportOpen] = useState(false);
@@ -45,7 +45,14 @@ export function EvalsView() {
   const doImport = async () => {
     const v = await importForm.validateFields();
     try {
-      await importEvalSet({ name: v.name.trim(), tsv: v.tsv, team_id: v.team_id || undefined });
+      // CreateEvalSetReq 全键形状：cases_json 空=仅按 TSV 五列导入（wire 缺省等价）。
+      const body: CreateEvalSetReq = {
+        name: v.name.trim(),
+        tsv: v.tsv,
+        cases_json: '',
+        team_id: v.team_id || '',
+      };
+      await importEvalSet(body);
       message.success('案例集已导入');
       setImportOpen(false);
       importForm.resetFields();
@@ -55,7 +62,7 @@ export function EvalsView() {
     }
   };
 
-  const startRun = async (set: EvalSet) => {
+  const startRun = async (set: EvalSetView) => {
     try {
       await startEvalRun(set.id);
       message.success('运行已发起（真实 LLM 额度面，逐案回放）');
@@ -65,7 +72,7 @@ export function EvalsView() {
     }
   };
 
-  const openDetail = async (run: EvalRun) => {
+  const openDetail = async (run: EvalRunView) => {
     try {
       setDetail(await getEvalRun(run.id));
     } catch (e) {
@@ -76,7 +83,7 @@ export function EvalsView() {
   const compare = async (a: number, b: number) => {
     try {
       const [da, db_] = await Promise.all([getEvalRun(a), getEvalRun(b)]);
-      const sum = (cs: EvalCase[]) => ({
+      const sum = (cs: EvalCaseView[]) => ({
         cost: cs.reduce((s, c) => s + (c.cost_usd || 0), 0).toFixed(4),
         ptok: cs.reduce((s, c) => s + (c.prompt_tokens || 0), 0),
         ctok: cs.reduce((s, c) => s + (c.completion_tokens || 0), 0),
@@ -93,7 +100,7 @@ export function EvalsView() {
     }
   };
 
-  const runColumns: ColumnsType<EvalRun> = [
+  const runColumns: ColumnsType<EvalRunView> = [
     { title: '运行', dataIndex: 'id', width: 70 },
     { title: '案例集', dataIndex: 'set_name', width: 140 },
     { title: '状态', dataIndex: 'status', width: 100, render: statusTag },
@@ -124,7 +131,7 @@ export function EvalsView() {
     },
   ];
 
-  const caseColumns: ColumnsType<EvalCase> = [
+  const caseColumns: ColumnsType<EvalCaseView> = [
     { title: '案例', dataIndex: 'case_id', width: 130 },
     { title: 'entry', dataIndex: 'entry', width: 80 },
     { title: '会话状态', dataIndex: 'status', width: 100, render: statusTag },
@@ -145,7 +152,7 @@ export function EvalsView() {
         {cmp && <Tag closable onClose={() => setCmp(null)}>对比基准 #{cmp.a}</Tag>}
         {cmpBody && <Tag color="blue">{cmpBody}</Tag>}
       </Space>
-      <Table<EvalSet>
+      <Table<EvalSetView>
         rowKey="id"
         size="small"
         style={{ marginBottom: 20 }}
@@ -168,7 +175,7 @@ export function EvalsView() {
           },
         ]}
       />
-      <Table<EvalRun>
+      <Table<EvalRunView>
         rowKey="id"
         size="small"
         loading={runsRes.loading}
@@ -203,7 +210,7 @@ export function EvalsView() {
       </Modal>
       <Modal title={`运行 #${detail?.run.id ?? ''} 逐案`} open={detail != null} footer={null} onCancel={() => setDetail(null)} width={900}>
         {detail && (
-          <Table<EvalCase> rowKey="case_id" size="small" dataSource={detail.cases} pagination={false} columns={caseColumns} />
+          <Table<EvalCaseView> rowKey="case_id" size="small" dataSource={detail.cases} pagination={false} columns={caseColumns} />
         )}
       </Modal>
     </div>

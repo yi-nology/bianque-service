@@ -5,7 +5,13 @@ import { deprecationDaysLeft, groupImpacts, maturityStats, providesOwners } from
 import type { ReloadImpactView, SkillView } from '../types/api';
 
 function skill(partial: Partial<SkillView>): SkillView {
-  return { name: 'x', description: '', mode: 'static', source: 'p', used_by: [], ...partial };
+  return {
+    name: 'x', description: '', mode: 'static', source: 'p', used_by: [],
+    version: '', maturity: '', requires_mcp: [],
+    deprecated: { replaced_by: '', remove_after: '' },
+    provides: [],
+    ...partial,
+  };
 }
 
 describe('maturityStats', () => {
@@ -55,9 +61,9 @@ describe('deprecationDaysLeft', () => {
 describe('groupImpacts', () => {
   it('固定顺序分组，空组剔除', () => {
     const impact: ReloadImpactView[] = [
-      { type: 'refs_changed', expert: 'e1', tools_removed: ['s1'] },
-      { type: 'skill_version_changed', skill: 's1', from: '1.0.0', to: '1.1.0' },
-      { type: 'deprecation', skill: 's2', to: '2026-12-31' },
+      { type: 'refs_changed', skill: '', expert: 'e1', server: '', from: '', to: '', used_by: [], tools_added: [], tools_removed: ['s1'] },
+      { type: 'skill_version_changed', skill: 's1', expert: '', server: '', from: '1.0.0', to: '1.1.0', used_by: [], tools_added: [], tools_removed: [] },
+      { type: 'deprecation', skill: 's2', expert: '', server: '', from: '', to: '2026-12-31', used_by: [], tools_added: [], tools_removed: [] },
     ];
     expect(groupImpacts(impact).map((g) => g.type)).toEqual([
       'skill_version_changed',
@@ -67,7 +73,7 @@ describe('groupImpacts', () => {
     expect(groupImpacts(impact)[0].title).toBe('技能版本跃迁');
   });
   it('未知类型不出现在分组（类型受控于服务端枚举）', () => {
-    expect(groupImpacts([{ type: 'future_kind' }])).toEqual([]);
+    expect(groupImpacts([{ type: 'future_kind', skill: '', expert: '', server: '', from: '', to: '', used_by: [], tools_added: [], tools_removed: [] }])).toEqual([]);
   });
   it('空输入返回空', () => {
     expect(groupImpacts([])).toEqual([]);

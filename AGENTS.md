@@ -12,6 +12,10 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   新依赖方向先改 policy 再写代码；例外在 policy `exceptions` 显式登记+写拆除条件。
 - web 控制台 HTTP 只经 `web/src/api` 客户端（唯一例外：SSE 流式
   `hooks/useSessionEvents.ts` 原生 fetch）。
+- 前端 wire 类型是 IDL 生成件（批次一百六十五）：`web/src/types/api/`（除
+  envelope.ts）由 `make ts-gen` 从 `idl/*.thrift` 生成，**禁手编**；改 IDL 必须
+  `make idl-gen && make ts-gen` 成对跑，漂移由 biz/handler/bianque 的 TS 契约
+  测试拦截（改 IDL 忘跑 ts-gen 会在 go test 直接红）。
 - 插件容器（批次五十三，契约细节见 docs/PACK_GUIDE.md §4.2.x）：包声明 MCP
   definition 缺省硬关（激活=conf 覆盖，装包≠开洞）；`server: platform` 是内置
   工具保留授予名（非 MCP server）；平台治理/执行链 slug 单源在

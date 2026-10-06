@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone architecture-check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone architecture-check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -46,8 +46,11 @@ architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则
 
 verify: fmt-check vet lint architecture-check web-test ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 
-idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖）
+idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
+
+ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → web/src/types/api；与 idl-gen 成对跑，漂移由 ts 契约测试拦截）
+	go run ./cmd/bq-ts-gen --idl idl --out web/src/types/api
 
 fmt-check:
 	@test -z "$$(gofmt -l . | grep -v '^\.superpowers/')" || (echo "gofmt 未格式化文件:" && gofmt -l . | grep -v '^\.superpowers/' && exit 1)

@@ -6,9 +6,9 @@
 import { Alert, Form, Input, Modal, Select, Switch, Typography } from 'antd';
 import { useEffect } from 'react';
 import type { CredentialView } from '../../types/api';
-import type { ImChannelStatus, ImChannelSaveInput } from '../../api/im';
+import type { ImChannelStatusView, ImChannelSaveReq } from '../../api/im';
 
-export type ImChannelFormValues = ImChannelSaveInput;
+export type ImChannelFormValues = ImChannelSaveReq;
 
 export interface TeamOption {
   slug: string;
@@ -17,7 +17,7 @@ export interface TeamOption {
 
 interface Props {
   open: boolean;
-  initial?: ImChannelStatus; // 有值 = 编辑态
+  initial?: ImChannelStatusView; // 有值 = 编辑态
   credOptions: CredentialView[]; // 四 kind 的启用凭证实例（按 kind 过滤在本组件内）
   teamOptions: TeamOption[]; // 可挂团队（admin=全量团队；成员=本队）
   isAdmin: boolean; // admin 可建全局通道（团队留空）

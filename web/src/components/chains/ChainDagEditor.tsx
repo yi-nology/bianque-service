@@ -18,7 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import { listMcp } from '../../api/inventory';
 import { errMsg } from '../../api/client';
-import type { ChainTemplateView, ChainValidateResult, McpServerView } from '../../types/api';
+import type { ChainTemplateView, ChainValidateView, McpServerView } from '../../types/api';
 import {
   CHAIN_NODE_MAX,
   chainTypeMeta,
@@ -78,7 +78,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const [mcps, setMcps] = useState<McpServerView[]>([]);
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
-  const [serverCheck, setServerCheck] = useState<ChainValidateResult | null>(null);
+  const [serverCheck, setServerCheck] = useState<ChainValidateView | null>(null);
   const canvasRef = useRef<ChainCanvasHandle | null>(null);
 
   // 打开时装载初始内容；YAML 脏数据兜底：解析失败留在 YAML 面修复。
@@ -329,7 +329,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
           setSaving(false);
           return;
         }
-        await chainsApi.createChain({ slug: slug.trim(), name: name.trim(), description: description.trim(), spec_yaml, team_id: teamId });
+        await chainsApi.createChain({ slug: slug.trim(), name: name.trim(), description: description.trim(), spec_yaml, team_id: teamId ?? '' });
         message.success('链模板已创建（默认停用，启用后可触发）');
       } else if (chain) {
         await chainsApi.updateChain(chain.id, { name: name.trim(), description: description.trim(), spec_yaml });

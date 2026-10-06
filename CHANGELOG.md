@@ -29,6 +29,35 @@ sparkline）；e2e 不跑（纯前端展示面零触面）。教训：manualChun
 分流 markdown-vendor 曾致 vendor⇄markdown-vendor 双向 chunk 环（白屏），已回退并
 在 vite.config 留注。
 
+## [Phase④] - 2026-10-06 · 批次一百六十五 · thrift→TS 类型生成链（IDL 成为前后端唯一契约单源）
+
+### Added
+- **生成器与漂移门禁**：`internal/tscodegen` + `cmd/bq-ts-gen`（thriftgo parser+
+  semantic.ResolveSymbols 直读 `idl/*.thrift`，产出 `web/src/types/api/` 全部域文件
+  与 barrel，DO NOT EDIT）；`make ts-gen` 与 `idl-gen` 成对；TS 契约测试
+  （`biz/handler/bianque/ts_contract_test.go`）比对生成物与磁盘——改 IDL 忘跑
+  ts-gen 在 `go test` 直接红，与既有路由契约测试合称前后端双门。
+- **IDL 漂移回填**（一百五十八 handler 直出件的契约补声明，纯 IDL 零 regen）：
+  overview 域 9 个洞察面 struct + OverviewView 7 个 optional 扩展键 + 用量报表行
+  扩展（failed/duration_min/avg_ms/cost_usd/by_team + UsageTeamRowView）；
+  session 域 PendingTargetOption 与 SessionSummaryView 反问卡 2 字段；
+  webhook 域 WebhookFilter（均为 JSON 串内层 schema 的正名收编）。
+
+### Changed
+- **前端 wire 类型全量改到 IDL 名**（无兼容别名层）：约 75 个类型名一次性收口
+  系统性错位（`*Result`→`*View`、PromoteQueueResult→PromoteQueueItemView、
+  ModelPrice→PricingEntry、LLMProbe→TestLLMView、MeInfo→MeView 等）；
+  19 个 `web/src/api/*` 模块的内联 interface 全部改为 types/api 单源引用，
+  请求体签名锚 IDL Req 类型（创建/更新按 IDL 拆分）。
+- 可选性系统性收紧（thriftgo 语义：无 optional 键=wire 恒在）：测试夹具按零值
+  语义补齐，运行时断言零改动；`envelope.ts` 为唯一手写保留件（中间件层概念，
+  补 trace_id 对齐 wire）。
+
+### 验证
+生成器单测 + TS 契约门双绿；vitest 336/336；tsc/eslint 干净；console-build 与
+go build 成对；architecture-check 过；e2e 全量（见台账）。Go 侧 hz regen 挂账
+（biz/model 干净窗口跑，IDL 声明领先生成物为已知暂态）。
+
 ## [Phase④] - 2026-10-06 · 批次一百六十四 · 攻击面收敛三轮
 
 ### Added

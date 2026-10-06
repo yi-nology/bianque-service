@@ -95,8 +95,8 @@ func Register(r *server.Hertz) {
 			_model_policies.POST("/update", append(_updatemodelpoliciesMw(), bianque.UpdateModelPolicies)...)
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
+			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
-			_overview.GET("/activity", append(_overviewactivityMw(), bianque.OverviewActivity)...) // 手挂路由（批次一百五十八）：hz regen 前需补进 bianque.thrift
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
 			_plugins := _v1.Group("/plugins", _pluginsMw()...)
 			_plugins.GET("/admin", append(_listpluginadminMw(), bianque.ListPluginAdmin)...)

@@ -1,7 +1,8 @@
 // 总览面 handler 层扩展（批次一百五十八，行业差距清偿）：洞察面响应结构 + 实时活动流。
-// 新增 JSON 字段为纯增量，走 handler 本地结构直出（与批一百四十三 handler 层扩展同先例）：
-// biz/model 生成视图不承载新字段——并行批次在途禁 regen；若未来跑 make idl-gen，
-// 需同步把 /overview/activity 路由补进 bianque.thrift（手挂路由会被生成文件覆盖）。
+// 新增 JSON 字段为纯增量，走 handler 本地结构直出（与批一百四十三 handler 层扩展同先例）。
+// /overview/activity 已于批一百六十补进 bianque.thrift、一百七十全量 regen 收编为生成
+// 路由（handler 由手挂 OverviewActivity 更名 GetOverviewActivity 接管生成路由注册；
+// 洞察面/报表的扩展 JSON 键仍走本文件本地结构，生成视图不承载）。
 package bianque
 
 import (
@@ -10,10 +11,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cloudwego/hertz/pkg/app"
 	hertzsse "git.enjoye.top/enjoydream/ekit/hertz/sse"
 	mw "git.enjoye.top/enjoydream/ekit/middleware"
 	"git.enjoye.top/enjoydream/ekit/network/streamx"
+	"github.com/cloudwego/hertz/pkg/app"
 
 	"git.enjoye.top/enjoydream/bianque/biz/model/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -23,8 +24,8 @@ import (
 // overviewSessionsExtResp 会话可靠性扩展（生成 sessions 视图无这些字段——顶层平行
 // 键直出，批次一百五十八）。
 type overviewSessionsExtResp struct {
-	Completed       int64   `json:"completed"`        // 窗口内终态（succeeded+failed）
-	SuccessRate     float64 `json:"success_rate"`     // 窗口成功率 0-100
+	Completed       int64   `json:"completed"`         // 窗口内终态（succeeded+failed）
+	SuccessRate     float64 `json:"success_rate"`      // 窗口成功率 0-100
 	SuccessRatePrev float64 `json:"success_rate_prev"` // 上一同长窗口（同环比）
 }
 
@@ -42,13 +43,13 @@ type overviewUsageExtResp struct {
 // JSON 序列化时提升展开。
 type overviewExtResp struct {
 	*overview.OverviewView
-	WindowDays  int                      `json:"window_days"`
-	SessionsExt *overviewSessionsExtResp `json:"sessions_ext,omitempty"` // 可靠性+成功率同环比
-	UsageExt    *overviewUsageExtResp    `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
-	Latency     *service.OverviewLatency `json:"latency,omitempty"`      // nil=取数失败卡隐藏
-	Quality     *service.OverviewQuality `json:"quality,omitempty"`      // 非 admin 为本人会话口径
+	WindowDays  int                       `json:"window_days"`
+	SessionsExt *overviewSessionsExtResp  `json:"sessions_ext,omitempty"` // 可靠性+成功率同环比
+	UsageExt    *overviewUsageExtResp     `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
+	Latency     *service.OverviewLatency  `json:"latency,omitempty"`      // nil=取数失败卡隐藏
+	Quality     *service.OverviewQuality  `json:"quality,omitempty"`      // 非 admin 为本人会话口径
 	Failures    *service.OverviewFailures `json:"failures,omitempty"`
-	Alerts      *service.OverviewAlerts  `json:"alerts,omitempty"` // 仅 admin 视角聚合
+	Alerts      *service.OverviewAlerts   `json:"alerts,omitempty"` // 仅 admin 视角聚合
 }
 
 // ── 用量/成本报表扩展响应（全量手写结构：daily 行新增 failed/duration_min、模型行新增
@@ -101,10 +102,10 @@ type usageReportResp struct {
 func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
 	out := &usageReportResp{
 		Days: rep.Days, GeneratedAt: rep.GeneratedAt,
-		Daily:       make([]usageDailyRowResp, 0, len(rep.Daily)),
-		ByCreator:   make([]usageCreatorRowResp, 0, len(rep.ByCreator)),
-		ByTeam:      make([]usageTeamRowResp, 0, len(rep.ByTeam)),
-		ByModel:     make([]usageModelRowResp, 0, len(rep.ByModel)),
+		Daily:     make([]usageDailyRowResp, 0, len(rep.Daily)),
+		ByCreator: make([]usageCreatorRowResp, 0, len(rep.ByCreator)),
+		ByTeam:    make([]usageTeamRowResp, 0, len(rep.ByTeam)),
+		ByModel:   make([]usageModelRowResp, 0, len(rep.ByModel)),
 	}
 	for _, d := range rep.Daily {
 		out.Daily = append(out.Daily, usageDailyRowResp{
@@ -133,12 +134,11 @@ func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
 	return out
 }
 
-// OverviewActivity 总览实时活动流（批次一百五十八）：bq_event 高信号族（repo.ActivityTypes：
-// 生命周期/告警/审批/合议/违规/降级/追问/队列弃单/MCP 池）DB 尾随 SSE——Hub 按会话键控
-// 无全局总线，全局 feed 走 2s 尾随（与后台 event-tail 同成本形态，连接数受 sseAcquire
-// 同一上限约束）。after 游标断线续传；非 admin 仅收自己会话事件（与总览聚合同视角）。
-// 手挂路由：hz regen 前需把本端点补进 bianque.thrift（见文件头注）。
-func OverviewActivity(ctx context.Context, c *app.RequestContext) {
+// GetOverviewActivity 总览实时活动流（批次一百五十八手挂，一百七十 regen 收编为生成路由）：
+// bq_event 高信号族（repo.ActivityTypes：生命周期/告警/审批/合议/违规/降级/追问/队列弃单/MCP 池）
+// DB 尾随 SSE——Hub 按会话键控无全局总线，全局 feed 走 2s 尾随（与后台 event-tail 同成本形态，
+// 连接数受 sseAcquire 同一上限约束）。after 游标断线续传；非 admin 仅收自己会话事件（与总览聚合同视角）。
+func GetOverviewActivity(ctx context.Context, c *app.RequestContext) {
 	// 分享 token 不配看活动流（批次一百六十）：anonymous 角色走 creator 空分支=全平台事件。
 	if blockedShareReader(ctx, c) {
 		return

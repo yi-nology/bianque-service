@@ -17,7 +17,7 @@
 | R5 链级回边 | ◐ 第一步✅ | 一百八十九（4301f41）跟进率卡+指标落地；二步等 needs_followup 率数据+chain_eval.go WIP 清 |
 | R6 观测出口三件 | ✅ | 一百八十八（142b7bc）：gen_ai 指标+OTLP http 通道（runbook docs/OBSERVABILITY_EXIT_20261006.md）+eval_auto 定期评测；真实 Langfuse 对接挂账 215 |
 | R7 通用轨 | ◐ | A/B1/C 已在 183/184 落地；余=B2 通用顾问+dispatch_explore+nl-draft 交接 |
-| R8 OAuth 动态凭证 | ◐ 一期✅ | 一百九十七（f913e8f）引擎面全量：oauth2 泛型类型+授权码流 PKCE+刷新 sweep 到期审计+http_query bearer+web 去授权按钮，沙盘假 IdP 全链实弹；余=授权状态显形升级+真 IdP 实弹（一百九十八 挂账） |
+| R8 OAuth 动态凭证 | ✅ | 一百九十七（f913e8f）引擎面全量+一百九十八（0f3137b）授权状态显形（零 regen 形态：masked 明文透出判 UL，IDL 扩展判不必要）；真 IdP 实弹随 215 发版 |
 | R9 消费端校验 | ✅ | 大半已被批 111 清偿；一百九十（2bc65f6）收 InvokeTool 最后一口 |
 | R10 RAG 混合检索 | 勘探✅ | 结论：检索在 agentkit 上游（local=TF-IDF 非裸包含/milvus 纯向量/无 rerank）；混合=跨仓批（agentkit 融合+bianque 接线+校准） |
 | R11 成本路由+缓存 | 审计✅ | 前缀序已缓存友好（soul→skills→memory→envnotes，无时间戳）+cached 指标已就绪（188）；成本路由需拍板（质量/成本权衡） |

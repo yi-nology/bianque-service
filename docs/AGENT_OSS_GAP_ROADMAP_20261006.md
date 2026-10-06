@@ -10,9 +10,9 @@
 
 | # | 状态 | 批次/说明 |
 |---|---|---|
-| R1 记忆召回语义化 | ⏸ 阻塞 | memory_svc.go 并行 WIP，落树即开工 |
+| R1 记忆检索语义化 | ✅ | 一百九十五（d969975）：memory_search 双轨（语义余弦 0.45+词面兜底）+atom 向量随写随存+rag.embedding 三主注入；min_sim 校准等生产回灌 |
 | R2 MCP 治理面 conf→DB | ✅ | 一百八十七（452c450），沙盘四连实弹+重启持久化 |
-| R3 双校准+track | ◐ 开工件✅ | 一百九十四（78e1194）bq-golden-harvest 收割趟通；主件仍 route.go/intent_types.go WIP 阻塞 |
+| R3 双校准+track | ◐ 码面✅ | 一百九十四 收割管道+一百九十六（df336ac）track 轨道标记；校准动作=bq-routecheck 真 LLM 扫阈值（等 golden 案例量，数据动作） |
 | R4 spawn 两期 | ◐ 一期✅ | 一百九十二（ba9a392）dispatch_explore+platform/explore（四笼子代码钉死）；二期拓扑内通用化排队 |
 | R5 链级回边 | ◐ 第一步✅ | 一百八十九（4301f41）跟进率卡+指标落地；二步等 needs_followup 率数据+chain_eval.go WIP 清 |
 | R6 观测出口三件 | ✅ | 一百八十八（142b7bc）：gen_ai 指标+OTLP http 通道（runbook docs/OBSERVABILITY_EXIT_20261006.md）+eval_auto 定期评测；真实 Langfuse 对接挂账 215 |
@@ -21,7 +21,7 @@
 | R9 消费端校验 | ✅ | 大半已被批 111 清偿；一百九十（2bc65f6）收 InvokeTool 最后一口 |
 | R10 RAG 混合检索 | 勘探✅ | 结论：检索在 agentkit 上游（local=TF-IDF 非裸包含/milvus 纯向量/无 rerank）；混合=跨仓批（agentkit 融合+bianque 接线+校准） |
 | R11 成本路由+缓存 | 审计✅ | 前缀序已缓存友好（soul→skills→memory→envnotes，无时间戳）+cached 指标已就绪（188）；成本路由需拍板（质量/成本权衡） |
-| R12 优先级调度 | ✅ | 一百九十三（ff84980）repo 面认领排序（绕开 dispatcher.go WIP），语义拍板=人工>通道>告警>webhook>自动化 |
+| R12 优先级调度 | ✅ | 一百九十三（ff84980）认领排序（人工>通道>告警>webhook>自动化）；dispatcher.go 零触 |
 | R13 注入检测 | ✅ | 一百九十一（4539991）WARN 面：七构式词表双路径接线，不阻断 |
 | R14 hub 生态放量 | ◐ | gitlab-ops 0.2.0（hub 082c861 已推）：mcp/gitlab 桥声明吃一百八十七治理面=首链闭环；持续内容轴 |
 | R15 生成中快照 | 维持不做 | 批 133 判定不变 |

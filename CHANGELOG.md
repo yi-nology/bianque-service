@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十七 · 控制台对话面 X 化深度（输入台内聚+证据溯源卡）
+
+### Added
+- **Composer 输入台内聚**：待发附件收进 Sender header（X Attachments 文件卡横排+
+  占位上传卡，悬停遮罩删除）；模式簇（智能分诊/快答/深诊）与停止/接管钮收进
+  Sender footer——输入台从「卡+卡外一行」收敛为单卡三段式。
+- **报告证据要点 X Sources 化**：`utils/evidenceItems` 解析器按生成侧契约
+  （`- [工具] 解读（关键行：…）（编号：…）`，解读与注记均可缺席）把证据段渲染为
+  Sources 来源卡（工具图标+等宽编号+第二行解读·关键行）；非契约形态回落原
+  Collapse+markdown 渲染，信息不丢。
+- 新增 evidenceItems 单测 4 例（契约/缺省形态/回落/空段）。
+
+### 验证
+vitest 348/348；tsc/eslint 干净；console-build/go build 成对；architecture-check 过；
+8931 沙盘浏览器实弹目检（输入台三段式单卡+附件上传 FileCard+证据 Sources 展开全
+信息+回落形态无回归）。**提交归属注记**：本批代码改动（Composer/ReportCard/
+evidenceItems/styles）被并行一百六十五批 `git add web/src` 卷入其提交 4c7f9a3
+（该批台账行已注记归属按内容辨），本笔仅补台账与 CHANGELOG。
+
 ## [Phase④] - 2026-10-06 · 批次一百六十六 · 控制台 Ant Design X 生态深度接入（视觉与易用性统一）
 
 ### Added

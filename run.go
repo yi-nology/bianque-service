@@ -6,12 +6,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
@@ -235,15 +237,65 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 	return out, warns, nil
 }
 
+// mcpRuntime MCP 有效面持有者（批次一百八十七治理热生效）：包声明/池/有效配置三件
+// 随治理写面热换，消费方各按其机制读取——Runner/sched.Deps 经 SetRebuild 热替换回调
+// 重建时读取；inventory 探针/凭证测试/主机探测经 provider 每次调用读取。旧池不 Close：
+// 对齐运行时禁用先例（agentkit 无断连 API，进程不杀零流量闲置），闲置回收兜底，停机
+// 统一收口（app.AddResource("mcp-pool") 读持有者）。
+type mcpRuntime struct {
+	decls atomic.Value // map[string]agents.MCPDecl（boot 装配；包 reload 随快照刷新）
+	pool  atomic.Pointer[agentkitmcp.Pool]
+	eff   atomic.Value // map[string]conf.MCPServer（覆盖后有效配置视图）
+}
+
+var mcpState mcpRuntime
+
+// effView 当前有效配置视图（未装配=nil）。
+func (m *mcpRuntime) effView() map[string]conf.MCPServer {
+	v, _ := m.eff.Load().(map[string]conf.MCPServer)
+	return v
+}
+
+func (m *mcpRuntime) declsView() map[string]agents.MCPDecl {
+	v, _ := m.decls.Load().(map[string]agents.MCPDecl)
+	return v
+}
+
+// resolveEffectiveMCP 有效配置视图解析（批次一百八十七）：EffectiveMCPServers（conf ⊕
+// 包声明，声明源=mcpState.decls 持有者，随包 reload 刷新）⊕ bq_mcp_toggle 治理覆盖层
+// （激活位/绑定覆盖）。返回 soft 集=绑定覆盖来源 server（池装配对其未声明类型引用走
+// 温和降级而非 fail-fast——DB 行生命周期比 conf 宽，坏行不杀进程）。
+func resolveEffectiveMCP(ctx context.Context, cfg *conf.Config, db *gorm.DB) (map[string]conf.MCPServer, map[string]bool, error) {
+	base := agents.EffectiveMCPServers(cfg.MCP.Servers, mcpState.declsView())
+	rows, err := repo.ListMcpToggles(ctx, db)
+	if err != nil {
+		return nil, nil, fmt.Errorf("读 MCP 治理覆盖失败: %w", err)
+	}
+	overlay := map[string]agents.McpOverlay{}
+	soft := map[string]bool{}
+	for _, t := range rows {
+		o := agents.McpOverlay{PackActivated: t.PackActivated}
+		if t.CredsOverride != "" {
+			var refs []string
+			if json.Unmarshal([]byte(t.CredsOverride), &refs) == nil && len(refs) > 0 {
+				o.CredsOverride, soft[t.Server] = refs, true
+			}
+		}
+		overlay[t.Server] = o
+	}
+	return agents.ApplyMCPOverlay(base, overlay), soft, nil
+}
+
 // setupMCPPool MCP 池装配：boot 首扫凭证 pack 类型（必须先于 pool 组装——conf 绑定
 // pack 分发类型的 fail-fast 校验与 staging 都发生在 pool 组装，晚注册会把合法绑定误判
-// 为配置错误，自挖 bug ①）→ conf 凭证引用 fail-fast → url 传输校验 → staging（密钥文件
-// 落盘 + env 追加）→ ServerConfig 构建。servers=有效配置视图（批次五十三：conf ⊕ 包声明，
-// EffectiveMCPServers 产出）。返回补发 credentials_staged 事件所需的装载账。
+// 为配置错误，自挖 bug ①）→ conf 凭证引用 fail-fast（soft 集内的 DB 覆盖引用改温和
+// 降级，批次一百八十七）→ url 传输校验 → staging（密钥文件落盘 + env 追加）→
+// ServerConfig 构建。servers=有效配置视图（批次五十三：conf ⊕ 包声明 ⊕ DB 覆盖层，
+// EffectiveMCPServers+ApplyMCPOverlay 产出）。返回补发 credentials_staged 事件所需的装载账。
 func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
 	idleReap time.Duration, connectTimeout time.Duration, credReg *credentials.Registry,
 	credStager *credentials.Stager, log logx.Logger, oauth mcpclient.OAuthHooks,
-	approvalSecret string) (*agentkitmcp.Pool,
+	approvalSecret string, soft map[string]bool) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
 	for _, w := range credReg.ReloadPacks(expertsDir) {
 		log.Warnf("凭证类型加载告警: %v", w)
@@ -253,6 +305,16 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 	stagedOut := map[string]*credentials.Staged{} // server→装载结果
 	if len(servers) == 0 {
 		return pool, stagedRefs, stagedOut, nil
+	}
+	// DB 覆盖引用软化（批次一百八十七）：soft 集（绑定覆盖来源）内类型未声明的引用
+	// WARN+剔除不杀进程；conf 原生与包声明引用不在 soft 集，fail-fast 语义不变。
+	if len(soft) > 0 {
+		for _, note := range agents.StripUndeclaredRefs(servers, soft, func(typ string) bool {
+			_, ok := credReg.Get(typ)
+			return ok
+		}) {
+			log.Warnf("DB 覆盖引用软化: %s", note)
+		}
 	}
 	// conf 凭证引用 fail-fast：类型未声明属配置错误（spec §7.1），启动即败
 	for name, sc := range servers {
@@ -360,7 +422,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	skillLib := outcome.Skills
 	// 有效 MCP 配置视图（批次五十三）：conf ⊕ 包声明——定义随包（版本化/升级不丢），
 	// 激活归 conf（同名覆盖；未激活的包 server 硬关并在池装配日志中静默）。
-	effectiveMCP := agents.EffectiveMCPServers(cfg.MCP.Servers, outcome.MCPDecls)
+	// 有效 MCP 配置视图（批次五十三 conf ⊕ 包声明；批次一百八十七 ⊕ DB 治理覆盖层）：
+	// 定义随包（版本化/升级不丢），激活归 conf/治理面（同名覆盖；未激活的包 server 硬关
+	// 并在池装配日志中静默）。三视图进 mcpState 持有者——治理写面热换，消费方按机制读取。
+	mcpState.decls.Store(outcome.MCPDecls)
+	effectiveMCP, softRefs, err := resolveEffectiveMCP(rootCtx, cfg, db)
+	if err != nil {
+		return err
+	}
+	mcpState.eff.Store(effectiveMCP)
 	for _, w := range packWarns {
 		log.Warnf("领域包警告: %s", w)
 	}
@@ -451,10 +521,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
 		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks,
-		cfg.Approval.Secret)
+		cfg.Approval.Secret, softRefs)
 	if err != nil {
 		return err
 	}
+	mcpState.pool.Store(pool)
 
 	// bus 只做进程内实时扇出（SSE/NATS/指标）；事件持久化在发布点同步落库（scheduler.pub /
 	// service.publishEvent），SSE after 游标即 bq_event 自增 ID 单调空间——不再需要启动播种。
@@ -467,18 +538,26 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		service.EmitSystemEvent(rootCtx, db, bus, typ, "info", payload)
 	})
 
-	if pool != nil {
+	// 池 OnError 接线（boot 与治理热换面共用同一闭包——换面后新池必须重接，否则建连
+	// 失败重回池内静默）。wirePoolOnError
+	wirePoolOnError := func(p *agentkitmcp.Pool) {
+		if p == nil {
+			return
+		}
 		// OnError 接线（agentkit v0.9.3 起提供但一直未赋值）：建连失败/列举失败/白名单
 		// 全 miss 此前只进池内静默跳过，运维侧完全不可见——统一落 mcp_pool_error 审计。
-		pool.OnError = func(server string, err error) {
+		p.OnError = func(server string, err error) {
 			log.Warnf("MCP server %s 异常: %v", server, err)
 			service.EmitSystemEvent(rootCtx, db, bus, eventbus.EventMCPPoolError, "warn",
 				map[string]any{"server": server, "error": err.Error()})
 		}
 	}
+	wirePoolOnError(mcpState.pool.Load())
 
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
+	// 凭证连通性测试走活池（批次一百八十七：治理激活新 server 后测试立即可用，不用等重启）
+	credSvc.SetPoolProvider(mcpState.pool.Load)
 	credSvc.SetStager(credStager)
 	credSvc.SetWarn(func(format string, args ...any) { log.Errorf(format, args...) })
 	// 自然语言配置凭证（批次一百八十三）：名册即注册表 live 视图（credSvc 自持），
@@ -733,26 +812,78 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	credSvc.SetPackRequires(experts.PackRequiresCredentials)
 	// boot 首扫已由 setupMCPPool 完成（幂等原子换面；此前此处重复扫描致告警双份）。
 	experts.SetMCPConf(effectiveMCP)
+	// 包声明 MCP 汇缝（批次一百八十七）：reload 重扫的新 server 声明进持有者——
+	// 装包后治理面即刻可激活，无需重启。
+	experts.SetMCPDeclsSink(func(d map[string]agents.MCPDecl) { mcpState.decls.Store(d) })
 	experts.SetLineageHub(lineageHub)
+	// MCP 治理视图引用前向声明（批次一百八十七）：SetRebuild 装配早于 inventory——
+	// 闭包捕获变量本身，setupInventory 后回填，触发时非 nil。
+	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, pool, models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
+		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err
 		}
 		old := sched.Deps()
 		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.MCPDisabled = next.Reg, ngrd, nrnr, nintent, next.Plug, next.MCPDisabled
+		old.Pool = mcpState.pool.Load() // 治理热换面后 sched.Deps.Pool（k8sgpt 流直调）跟活
 		// 链视图合并（包链优先）：每次热替换都以「文件包链 + DB 启用模板」重建——
 		// 启用模板的启停/改版经 Resync 走同一条回调，无第二装配路径。
 		old.Chains = agents.MergeChainDefs(next.Chains, chainsSvc.EnabledChainDefs(rootCtx))
 		sched.Swap(old)
+		// 包声明 MCP 视图跟活（批次一百八十七）：reload 重扫的新声明即刻进治理清单
+		//（否则新包 server 无从激活——激活校验以该清单为门）。只刷视图不重建池：
+		// 未激活声明不进池，池换面是 governance→govApply 的专属动作。
+		if eff, _, err := resolveEffectiveMCP(rootCtx, cfg, db); err == nil {
+			mcpState.eff.Store(eff)
+			experts.SetMCPConf(eff)
+			if inventoryRef != nil {
+				inventoryRef.SetMCPConf(eff)
+			}
+		} else {
+			log.Warnf("reload 后 MCP 有效视图刷新失败（沿用旧视图）: %v", err)
+		}
 		log.Infof("引擎已热替换：experts=%d packs=%d", len(next.Reg.Slugs()), len(next.Metas))
 		return nil
 	})
 
 	// ── 资产盘点（技能/MCP 独立管理页；探针/预播种细节见 run_services.go setupInventory）──
-	inventory := setupInventory(rootCtx, cfg, db, bus, effectiveMCP, pool, oauthMgr, lineageHub, experts, credReg, credStore)
+	inventory := setupInventory(rootCtx, cfg, db, bus, effectiveMCP, mcpState.pool.Load, oauthMgr, lineageHub, experts, credReg, credStore)
+
+	// MCP 治理热生效闭包（批次一百八十七）：覆盖重放→池换面→视图回写→预播种→Resync
+	//（引擎热替换回调读持有者新池重建 Runner→sched.Swap）。inventory.SetGovApply 注入；
+	// SetMCPServerGovernance 在其 s.mu 锁内调用本闭包——不得再取 inventory 写锁
+	//（SetMCPConf 为无锁赋值，锁序注释两端呼应）。失败不回滚覆盖行：boot/reload 重放收敛。
+	govApply := func(ctx context.Context) error {
+		eff, soft, err := resolveEffectiveMCP(ctx, cfg, db)
+		if err != nil {
+			return err
+		}
+		hasType := func(typ string) bool { _, ok := credReg.Get(typ); return ok }
+		for _, note := range agents.StripUndeclaredRefs(eff, soft, hasType) {
+			log.Warnf("DB 覆盖引用软化: %s", note)
+		}
+		newPool, _, _, err := setupMCPPool(ctx, eff, cfg.Experts.Dir,
+			cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks,
+			cfg.Approval.Secret, soft)
+		if err != nil {
+			return err
+		}
+		if old := mcpState.pool.Swap(newPool); old != nil {
+			log.Infof("MCP 池已热换面（旧池不 Close，闲置回收兜底）")
+		}
+		wirePoolOnError(newPool)
+		mcpState.eff.Store(eff)
+		experts.SetMCPConf(eff)   // requires_mcp 警告数据源跟活
+		inventory.SetMCPConf(eff) // 无锁赋值：本闭包在 inventory s.mu 锁内被调
+		inventory.PreseedMCPToolMetrics()
+		return experts.Resync()
+	}
+	inventory.SetGovApply(govApply)
+	inventory.SetCredTypeOK(func(typ string) bool { _, ok := credReg.Get(typ); return ok })
+	inventoryRef = inventory // SetRebuild 视图刷新缝回填（前向声明见上）
 
 	// ── 插件市场运行时（批次五十三：安装/升级/卸载/包级启停 + 市场浏览）──
 	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
@@ -878,6 +1009,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
 	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
+	// 主机探测走活池（批次一百八十七：治理激活后 probe_host 立即可用）
+	hostsSvc := service.NewHostSvc(mcpState.pool.Load())
+	hostsSvc.SetPoolProvider(mcpState.pool.Load)
 	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
 	// 团队域注入（批次一百零四入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
 	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)
@@ -903,7 +1037,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
-		Hosts:   service.NewHostSvc(pool),
+		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
 		Memory:      memorySvc,
@@ -933,8 +1067,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		app.AddResource("accesslog", func(ctx context.Context) error { accessLogger.Stop(); return nil })
 	}
 	app.AddResource("mcp-pool", func(ctx context.Context) error {
-		if pool != nil {
-			pool.Close()
+		if p := mcpState.pool.Load(); p != nil { // 读持有者：治理热换后关的是现役池
+			p.Close()
 		}
 		return nil
 	})

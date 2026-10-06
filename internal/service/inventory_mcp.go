@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -44,6 +46,11 @@ type McpRow struct {
 	ToolRisks      []ToolRisk // 授予工具的注解风险级（无注解工具不进表）
 	HasAuth        bool       // conf 配置了 OAuth2 授权（批次五十六 C）
 	AuthURL        string     // authorization_required 时的在途授权 URL
+	// 治理面（批次一百八十七）：包声明溯源+激活位+凭证绑定（生效视图=定义或 DB 覆盖后）。
+	FromPack        string   // 声明来源包（空=conf 原生条目，激活归 conf）
+	PackActivated   bool     // 包声明 server 激活位（DB 覆盖层 bq_mcp_toggle.pack_activated）
+	Credentials     []string // 生效凭证绑定（定义内引用或 DB 覆盖后）
+	CredsOverridden bool     // 绑定被 DB 覆盖中（creds_override 非空）
 }
 
 // ToolRisk 工具风险级（server:tool → low|medium|high；注解 readOnly→low /
@@ -130,6 +137,86 @@ func (s *InventorySvc) emit(typ, level string, payload map[string]any) {
 	EmitSystemEvent(context.Background(), s.db, s.bus, typ, level, payload)
 }
 
+// McpGovernanceUpdate MCP 治理变更请求（批次一百八十七）：三轴可选——Activated 仅对
+// FromPack 条目有意义（conf 原生条目激活归 conf，拒绝）；Credentials 非 nil=整体替换
+// 绑定覆盖；ClearCredentials=true=撤覆盖回定义（与 Credentials 互斥，同传以 Clear 优先）。
+type McpGovernanceUpdate struct {
+	Activated        *bool
+	Credentials      *[]string
+	ClearCredentials bool
+}
+
+// SetGovApply 注入治理热生效闭包（main 组合根：重建有效视图→池换面→Resync；可 nil=测试形态）。
+func (s *InventorySvc) SetGovApply(fn func(ctx context.Context) error) { s.govApply = fn }
+
+// SetCredTypeOK 注入凭证类型存在性检查（激活校验用；可 nil=全放行——未装配凭证平面的部署）。
+func (s *InventorySvc) SetCredTypeOK(fn func(typ string) bool) { s.credTypeOK = fn }
+
+// SetMCPConf 更新有效 MCP 配置视图（无锁赋值——调用方须持 s.mu（govApply 在
+// SetMCPServerGovernance 锁内被调）或处于 boot 单线程期。共享锁裁定教训：本方法
+// 若自取锁，govApply 锁内调用即自锁死锁）。expert_svc.SetMCPConf 同法同步调用。
+func (s *InventorySvc) SetMCPConf(m map[string]conf.MCPServer) { s.mcpServers = m }
+
+// SetMCPServerGovernance MCP 治理写面（批次一百八十七）：校验→写 bq_mcp_toggle 覆盖行
+// →govApply 热生效（池重建+Resync）→审计事件。激活/绑定变更即热生效，无需重启。
+func (s *InventorySvc) SetMCPServerGovernance(ctx context.Context, server string, u McpGovernanceUpdate, operator string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, ok := s.mcpServers[server]
+	if !ok {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("未配置的 MCP server: %s", server))
+	}
+	if u.Activated != nil && cfg.FromPack == "" {
+		return fmt.Errorf("server %s 为 conf 原生条目，激活归配置层（改 etc 后重启）", server)
+	}
+	if u.Credentials != nil {
+		if cfg.URL != "" {
+			return fmt.Errorf("server %s: url 传输不支持凭证引用（密钥走 headers $ENV）", server)
+		}
+		for _, ref := range *u.Credentials {
+			typ, _, _ := strings.Cut(ref, ":")
+			if s.credTypeOK != nil && !s.credTypeOK(typ) {
+				return fmt.Errorf("凭证引用 %q 类型未声明", ref)
+			}
+		}
+	}
+	row, err := repo.GetMcpToggle(ctx, s.db, server)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		row = &model.McpToggle{Server: server}
+	}
+	if u.Activated != nil {
+		row.PackActivated = *u.Activated
+	}
+	if u.ClearCredentials {
+		row.CredsOverride = ""
+	} else if u.Credentials != nil {
+		b, err := json.Marshal(*u.Credentials)
+		if err != nil {
+			return err
+		}
+		row.CredsOverride = string(b)
+	}
+	row.UpdatedBy = operator
+	row.UpdatedAt = time.Now()
+	if err := repo.UpsertMcpToggle(ctx, s.db, row); err != nil {
+		return fmt.Errorf("写治理覆盖失败: %w", err)
+	}
+	// govApply 失败不回滚行：boot 与每次 reload 都重放覆盖层（最终一致），错误如实上抛
+	if s.govApply != nil {
+		if err := s.govApply(ctx); err != nil {
+			return fmt.Errorf("治理生效失败（覆盖行已落库，reload/重启会重放收敛）: %w", err)
+		}
+	}
+	s.emit("mcp_governance", "info", map[string]any{
+		"server": server, "activated": row.PackActivated,
+		"creds_overridden": row.CredsOverride != "", "operator": operator,
+	})
+	return nil
+}
+
 // McpToolUnlimited 授予关系里 allow 空的标记（该 server 全部工具对该专家可用）。
 const McpToolUnlimited = "(全部工具)"
 
@@ -174,10 +261,18 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	// 治理覆盖行一次读入（批次一百八十七；读失败降级零覆盖——视图只读面不因 DB 抖动挂掉）
+	toggBySrv := map[string]model.McpToggle{}
+	if toggles, err := repo.ListMcpToggles(ctx, s.db); err == nil {
+		for _, t := range toggles {
+			toggBySrv[t.Server] = t
+		}
+	}
 	var out []McpRow
 	for _, n := range names {
 		cfg := s.mcpServers[n]
 		runtimeOff := snap.MCPDisabled[n]
+		togg := toggBySrv[n]
 		row := McpRow{
 			Name: n, Command: strings.Join(cfg.Command, " "),
 			Enabled:         cfg.IsEnabled() && !runtimeOff, // 有效=配置启用 ∧ 运行时未禁用
@@ -190,6 +285,12 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 			ConfEnabled:    cfg.IsEnabled(),
 			RuntimeEnabled: !runtimeOff,
 			Transport:      "stdio",
+			// 治理面（批次一百八十七）：s.mcpServers 已是覆盖后有效视图（govApply 回写），
+			// FromPack/Credentials 直接取即生效值；覆盖位从 toggle 行辨。
+			FromPack:        cfg.FromPack,
+			PackActivated:   togg.PackActivated && cfg.FromPack != "",
+			Credentials:     cfg.Credentials,
+			CredsOverridden: togg.CredsOverride != "",
 		}
 		if cfg.URL != "" {
 			row.Transport = "http"

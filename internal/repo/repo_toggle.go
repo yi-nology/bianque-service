@@ -58,10 +58,12 @@ func GetMcpToggle(ctx context.Context, db *gorm.DB, server string) (*model.McpTo
 	})
 }
 
-// UpsertMcpToggle 双方言 upsert（server 冲突则更新状态/操作者/时间）。
+// UpsertMcpToggle 双方言 upsert（server 冲突则更新治理三轴：禁用/激活位/绑定覆盖+
+// 操作者/时间——AssignmentColumns 显式列清单，零值照写：PackActivated=false /
+// CredsOverride="" 是合法终态，禁改回 struct Updates 跳零值形态）。
 func UpsertMcpToggle(ctx context.Context, db *gorm.DB, t *model.McpToggle) error {
 	return db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "server"}},
-		DoUpdates: clause.AssignmentColumns([]string{"disabled", "updated_by", "updated_at"}),
+		Columns: []clause.Column{{Name: "server"}},
+		DoUpdates: clause.AssignmentColumns([]string{"disabled", "pack_activated", "creds_override", "updated_by", "updated_at"}),
 	}).Create(t).Error
 }

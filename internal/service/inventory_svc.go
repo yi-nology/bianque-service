@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"sync"
 
@@ -34,6 +35,11 @@ type InventorySvc struct {
 	credMissing   func(types []string) []string
 	// statusFn MCP 连接态探针（批次五十六 B；main 注入池侧实现，可 nil）
 	statusFn MCPStatusProvider
+	// govApply MCP 治理热生效（批次一百八十七；main 注入：重建有效视图→池换面→
+	// 更新 experts/inventory 视图→预播种→Resync；可 nil=未装配组合根的测试形态）
+	govApply func(ctx context.Context) error
+	// credTypeOK 凭证类型存在性（批次一百八十七；main 注入 credReg.Get 投影，可 nil=全放行）
+	credTypeOK func(typ string) bool
 }
 
 // NewInventorySvc 构造。

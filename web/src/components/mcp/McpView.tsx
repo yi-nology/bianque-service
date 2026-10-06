@@ -5,9 +5,13 @@
 // 血缘「跳转对侧」（授予专家 / 技能依赖可点跳页高亮）。
 // 批次五十六 B 状态面（对标 ZCode /mcp status）：连接态徽标（探活失败错误内联）+
 // 传输/目录工具数 + 工具标签按注解风险级着色（readOnly→low/destructive→high）。
-import { App as AntApp, Alert, Button, Card, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
+// 批次一百八十七治理面：包声明 server 激活位 + 凭证绑定覆盖——热生效（池重建+Resync），
+// 无需改 conf 重启；激活=开洞走 Popconfirm 确认（治理红线），不走 NL 草稿。
+import { useState } from 'react';
+import { App as AntApp, Alert, Button, Card, Modal, Popconfirm, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 
 import * as invApi from '../../api/inventory';
+import { listCredentials } from '../../api/credentials';
 import type { McpServerView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
@@ -39,6 +43,49 @@ export function McpView() {
     'MCP 清单加载失败',
   );
 
+  // 治理写面（批次一百八十七）：激活位/凭证绑定热生效。激活=开洞：Popconfirm 显式
+  // 确认后才调 governance 端点（文案写明影响面），不走 NL 草稿。
+  const govern = (
+    r: McpServerView,
+    patch: { activated?: boolean; credentials?: string[]; clear_credentials?: boolean },
+    okMsg: string,
+  ) => {
+    void invApi
+      .setMcpGovernance(r.name, patch)
+      .then(() => {
+        message.success(okMsg);
+        fetchList();
+      })
+      .catch((e) => message.error(errMsg(e, '操作失败')));
+  };
+
+  // 凭证绑定弹层：选项=类型通配（type:*）+ 各启用实例（type:name），来自凭证名册。
+  const [credRow, setCredRow] = useState<McpServerView | null>(null);
+  const [credSel, setCredSel] = useState<string[]>([]);
+  const [credOpts, setCredOpts] = useState<{ label: string; value: string }[]>([]);
+  const openCredModal = (r: McpServerView) => {
+    setCredRow(r);
+    setCredSel(r.credentials ?? []);
+    setCredOpts([]);
+    void listCredentials()
+      .then((v) => {
+        const byType = new Map<string, string[]>();
+        for (const c of v.credentials) {
+          if (!c.enabled) continue;
+          const list = byType.get(c.type) ?? [];
+          list.push(c.name);
+          byType.set(c.type, list);
+        }
+        setCredOpts(
+          [...byType.entries()].flatMap(([t, names]) => [
+            { label: `${t}:*（该类型全部启用实例）`, value: `${t}:*` },
+            ...names.map((n) => ({ label: `${t}:${n}`, value: `${t}:${n}` })),
+          ]),
+        );
+      })
+      .catch((e) => message.error(errMsg(e, '凭证名册加载失败')));
+  };
+
   // 运行时启停：disabled 由 conf 层禁用的卡片开关锁定（conf 是硬关）；运行时禁用走确认。
   const toggleServer = (r: McpServerView, enabled: boolean) => {
     const apply = () =>
@@ -62,7 +109,7 @@ export function McpView() {
         <Alert
           type="info"
           showIcon
-          message="MCP server 定义在 etc/config-*.yaml 的 mcp.servers（文件管定义）；启停修改配置后重启生效。专家经 agent.yaml 的 tools.server 授予使用。"
+          message="MCP server 定义在 etc/config-*.yaml 的 mcp.servers 与包声明（文件管定义）；运行时启停与包 server 激活/凭证绑定走治理面即时生效。专家经 agent.yaml 的 tools.server 授予使用。"
         />
         <Spin spinning={loading}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 8 }}>
@@ -87,17 +134,55 @@ export function McpView() {
                         <Tag style={{ marginLeft: 6, marginRight: 0, fontSize: 11 }}>无清单</Tag>
                       </Tooltip>
                     )}
+                    {/* 治理面（批次一百八十七）：包声明溯源 + 激活态 + 绑定覆盖标记 */}
+                    {!!r.from_pack && (
+                      <Tooltip title="包声明 server：定义随包（升级不丢），激活/凭证绑定走治理面热生效">
+                        <Tag color="purple" style={{ marginLeft: 6, marginRight: 0, fontSize: 11 }}>包 {r.from_pack}</Tag>
+                      </Tooltip>
+                    )}
+                    {!!r.from_pack && !r.pack_activated && (
+                      <Tooltip title="装包≠开洞：激活后才进入 MCP 池">
+                        <Tag style={{ marginLeft: 6, marginRight: 0, fontSize: 11 }}>未激活</Tag>
+                      </Tooltip>
+                    )}
+                    {r.creds_overridden && (
+                      <Tooltip title="凭证绑定被 DB 覆盖中（跟随定义可清除）">
+                        <Tag color="cyan" style={{ marginLeft: 6, marginRight: 0, fontSize: 11 }}>绑定已覆盖</Tag>
+                      </Tooltip>
+                    )}
                   </span>
                 }
                 extra={
-                  <Tooltip title={r.enabled ? '启用中（点击禁用）' : r.overridden ? '运行时已禁用（点击启用）' : '配置层禁用——请改 etc 配置后重启'}>
-                    <Switch
-                      size="small"
-                      checked={r.enabled}
-                      disabled={!r.enabled && !r.overridden}
-                      onChange={(v) => toggleServer(r, v)}
-                    />
-                  </Tooltip>
+                  <Space size={4}>
+                    {/* 治理面（批次一百八十七）：包声明 server 激活/停用——激活=开洞须确认 */}
+                    {!!r.from_pack && (r.pack_activated ? (
+                      <Popconfirm
+                        title={`停用激活「${r.name}」？`}
+                        description="停用后该 server 退出池装配，工具面即刻消失（定义保留，可再激活）。"
+                        okText="停用激活"
+                        onConfirm={() => govern(r, { activated: false }, `已停用激活 ${r.name}`)}
+                      >
+                        <Button size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>停用激活</Button>
+                      </Popconfirm>
+                    ) : (
+                      <Popconfirm
+                        title={`激活「${r.name}」？`}
+                        description="激活=开洞：该 server 将进入 MCP 池，工具面立即对已授权专家可见（热生效，无需重启）。"
+                        okText="确认激活"
+                        onConfirm={() => govern(r, { activated: true }, `已激活 ${r.name}（热生效）`)}
+                      >
+                        <Button type="primary" size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>激活</Button>
+                      </Popconfirm>
+                    ))}
+                    <Tooltip title={r.enabled ? '启用中（点击禁用）' : r.overridden ? '运行时已禁用（点击启用）' : '配置层禁用——请改 etc 配置后重启'}>
+                      <Switch
+                        size="small"
+                        checked={r.enabled}
+                        disabled={!r.enabled && !r.overridden}
+                        onChange={(v) => toggleServer(r, v)}
+                      />
+                    </Tooltip>
+                  </Space>
                 }
               >
                 <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
@@ -160,6 +245,24 @@ export function McpView() {
                   )}
                 </div>
                 <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+                  凭证绑定：
+                  {r.credentials?.length ? (
+                    <span>{r.credentials.join('、')}</span>
+                  ) : (
+                    <span>（未绑定——安全默认，装包不引凭证）</span>
+                  )}
+                  <Button type="link" size="small" style={{ padding: '0 0 0 6px', fontSize: 11, height: 'auto' }}
+                    onClick={() => openCredModal(r)}>
+                    绑定
+                  </Button>
+                  {r.creds_overridden && (
+                    <Button type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                      onClick={() => govern(r, { clear_credentials: true }, `已清除 ${r.name} 绑定覆盖（回定义）`)}>
+                      清除覆盖
+                    </Button>
+                  )}
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
                   授予专家：
                   {r.granted_by.length ? (
                     <Space size={4} wrap style={{ display: 'inline-flex' }}>
@@ -192,6 +295,34 @@ export function McpView() {
             )}
           </div>
         </Spin>
+        {/* 凭证绑定弹层（批次一百八十七）：整体替换覆盖；清除走卡片上的「清除覆盖」（回定义） */}
+        <Modal
+          title={credRow ? `绑定凭证 → ${credRow.name}` : '绑定凭证'}
+          open={!!credRow}
+          onCancel={() => setCredRow(null)}
+          onOk={() => {
+            if (!credRow) return;
+            const r = credRow;
+            setCredRow(null);
+            govern(r, { credentials: credSel }, `已更新 ${r.name} 凭证绑定（热生效）`);
+          }}
+          okText="保存绑定"
+          width={480}
+        >
+          <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+            引用形态 <code>type:*</code>=该类型全部启用实例，<code>type:name</code>=指定实例；
+            保存即重物化凭证并热换 MCP 池。仅 stdio 传输支持凭证引用（HTTP 走 headers $ENV）。
+          </Typography.Paragraph>
+          <Select
+            mode="multiple"
+            style={{ width: '100%' }}
+            placeholder="选择凭证类型通配或实例（可空=不注入任何凭证）"
+            value={credSel}
+            onChange={setCredSel}
+            options={credOpts}
+            optionFilterProp="label"
+          />
+        </Modal>
       </Space>
     </div>
   );

@@ -129,3 +129,64 @@ func EffectiveMCPServers(servers map[string]conf.MCPServer, decls map[string]MCP
 	}
 	return out
 }
+
+// ── 治理覆盖解析（批次一百八十七：激活位+凭证绑定 DB 覆盖层）──
+
+// McpOverlay DB 覆盖层行投影（service 从 bq_mcp_toggle 映射；agents 不依赖 model——
+// 平铺 struct 过依赖红线）。CredsOverride nil=不覆盖（跟随定义内 credentials）。
+type McpOverlay struct {
+	PackActivated bool
+	CredsOverride []string
+}
+
+// ApplyMCPOverlay 治理覆盖：在 EffectiveMCPServers 产物上应用 DB 覆盖层。语义边界：
+// ①仅 FromPack 条目受 PackActivated 影响（conf 原生条目激活归 conf，改 etc 重启的
+// 刻意摩擦不破）；②激活后 FromPack 溯源保留（清单页/日志可辨来源）；③CredsOverride
+// 非 nil 即整体替换定义内 credentials（绑定态单源=DB）；④未知 server 行无操作
+// （包卸载后的残留行自然失活，不复活任何东西）。
+func ApplyMCPOverlay(servers map[string]conf.MCPServer, overlay map[string]McpOverlay) map[string]conf.MCPServer {
+	out := make(map[string]conf.MCPServer, len(servers))
+	for name, s := range servers {
+		out[name] = s
+	}
+	for name, o := range overlay {
+		s, ok := out[name]
+		if !ok {
+			continue
+		}
+		if s.FromPack != "" {
+			on := o.PackActivated
+			s.Enabled = &on
+		}
+		if o.CredsOverride != nil {
+			s.Credentials = append([]string(nil), o.CredsOverride...)
+		}
+		out[name] = s
+	}
+	return out
+}
+
+// StripUndeclaredRefs DB 覆盖引用软化（boot fail-fast 的 DB 侧豁免）：soft 集内
+// server 的 credentials 引用类型未声明（包未装/类型下线）时剔除并返回明细——DB 行的
+// 生命周期比 conf 宽，坏行不得阻断启动/热换面（温和降级， WARN 由调用方留痕）。
+// 非 soft server 一概不动（conf 原生与包声明引用 fail-fast 语义不变）。
+func StripUndeclaredRefs(servers map[string]conf.MCPServer, soft map[string]bool, hasType func(string) bool) []string {
+	var stripped []string
+	for name, s := range servers {
+		if !soft[name] || len(s.Credentials) == 0 {
+			continue
+		}
+		kept := make([]string, 0, len(s.Credentials))
+		for _, ref := range s.Credentials {
+			typ, _, _ := strings.Cut(ref, ":")
+			if !hasType(typ) {
+				stripped = append(stripped, name+": "+ref+"（类型未声明，覆盖引用已剔除）")
+				continue
+			}
+			kept = append(kept, ref)
+		}
+		s.Credentials = kept
+		servers[name] = s
+	}
+	return stripped
+}

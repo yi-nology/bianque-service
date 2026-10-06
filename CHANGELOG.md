@@ -3,6 +3,27 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十七 · MCP server 治理面 conf→DB（包声明激活 + 凭证绑定热生效）
+
+### Added
+- **激活位热生效**：包声明 MCP server 此前「装包≠开洞，激活须 conf enabled:true + 重启」，
+  控制台只能停不能开（ErrConfDisabled「请改配置重启」无写通道）——GitLab 闭环最后一公里。
+  现在 `bq_mcp_toggle` 扩列承载激活位，`POST /api/v1/mcp/governance` 写覆盖行 → govApply
+  （覆盖重放→池重建→Swap→Resync）即热生效；boot/reload 重放覆盖层（重启持久化）。
+  MCP 页包声明行显「包 <名>」+「未激活」，激活走 Popconfirm（治理红线：激活=开洞）。
+- **凭证绑定覆盖**：per-server 凭证引用（`type:*`/`type:name`）从 conf 段迁 DB 覆盖，
+  MCP 页绑定弹层整体替换+「清除覆盖」回定义；绑定变更即重物化+池热换。DB 覆盖引用
+  类型未声明（包未装/类型下线）温和降级 WARN+剔除——DB 行生命周期比 conf 宽，坏行
+  不杀进程；conf 原生与包声明引用 fail-fast 语义不变。
+- **reload 声明面跟活**：包装/升级后新 MCP 声明即刻进治理清单（SetMCPDeclsSink→
+  SetRebuild 视图刷新）——此前新包 server 无从激活（清单不含则校验 404 的死锁）。
+
+### Changed
+- 组合根引入 `mcpRuntime` 持有者（decls/pool/eff），`SetRebuild` 热替换回调改读持有者
+  新池（此前闭包捕获 boot 池）；inventory 探针/凭证连通性测试/主机探测走池 provider，
+  激活新 server 后立即可用。旧池不 Close（对齐运行时禁用先例，闲置回收兜底）。
+
+
 ## [Phase④] - 2026-10-06 · 批次一百八十六 · NL 配置凭证·通用化后两轴（接入引导卡 + http_query 消费面 + hub gitlab 包）
 
 ### Added

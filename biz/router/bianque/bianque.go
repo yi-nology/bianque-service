@@ -89,6 +89,7 @@ func Register(r *server.Hertz) {
 			_v1.GET("/mcp", append(_listmcpMw(), bianque.ListMcp)...)
 			_mcp := _v1.Group("/mcp", _mcpMw()...)
 			_mcp.POST("/enabled", append(_setmcpenabledMw(), bianque.SetMcpEnabled)...)
+			_mcp.POST("/governance", append(_setmcpgovernanceMw(), bianque.SetMcpGovernance)...)
 			{
 				_oauth := _mcp.Group("/oauth", _oauthMw()...)
 				_oauth.GET("/callback", append(_mcpoauthcallbackMw(), bianque.McpOAuthCallback)...)

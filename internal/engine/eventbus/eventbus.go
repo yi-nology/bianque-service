@@ -116,6 +116,7 @@ const (
 	EventExpertToggled   = "expert_toggled"
 	EventExpertsReloaded = "experts_reloaded"
 	EventMcpToggled      = "mcp_toggled"    // MCP server 运行时启停（页面管理）
+	EventMcpGovernance   = "mcp_governance" // MCP 治理变更（批次一百八十七：包声明激活位/凭证绑定覆盖，热生效）
 	EventMCPPoolError    = "mcp_pool_error" // MCP 池建连/列举失败留痕（此前完全静默，agent 拿空工具表无从排查）
 
 	// 凭证平面审计事件（spec 2026-09-11 §9.1）：CRUD/启停/测试为操作留痕；

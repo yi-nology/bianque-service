@@ -6,6 +6,7 @@ import type {
   CreateSkillView,
   ListMcpView,
   ListSkillsView,
+  SetMcpGovernanceReq,
   SetSkillContentReq,
   SetSkillModeReq,
   SkillContentView,
@@ -49,6 +50,17 @@ export function getSkillContent(name: string): Promise<SkillContentView> {
 // MCP server 运行时启停：禁用=派发时工具不可见（Pool 进程不杀）；conf 层禁用不可运行时启用。
 export function setMcpEnabled(name: string, enabled: boolean): Promise<{ name: string; enabled: boolean }> {
   return post(`${BASE}/mcp/enabled`, { name, enabled });
+}
+
+// MCP 治理面（批次一百八十七）：包声明 server 激活位/凭证绑定 DB 覆盖——热生效
+//（池重建+Resync），无需改 conf 重启。undefined=不改动该轴；clear_credentials=撤绑定
+// 覆盖回定义。类型锚 IDL SetMcpGovernanceReq（optional 字段缺省不改动）。
+export function setMcpGovernance(
+  name: string,
+  patch: { activated?: boolean; credentials?: string[]; clear_credentials?: boolean },
+): Promise<{ server: string; activated: boolean }> {
+  const body: SetMcpGovernanceReq = { server: name, ...patch };
+  return post(`${BASE}/mcp/governance`, body);
 }
 
 // 保存技能正文：frontmatter 由平台保留，编辑器只提交正文；保存后自动 reload 热生效。

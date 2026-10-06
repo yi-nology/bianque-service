@@ -183,6 +183,9 @@ type BianqueAPI interface {
 	ListMcp(ctx context.Context) (r *mcp.ListMcpView, err error)
 	// MCP server 运行时启停（派发时工具不可见，Pool 进程不杀；conf 层禁用不可运行时启用）
 	SetMcpEnabled(ctx context.Context, req *mcp.SetMcpEnabledReq) (r *mcp.McpToggleView, err error)
+	// MCP 治理面（批次一百八十七）：包声明 server 激活位/凭证绑定 DB 覆盖——热生效
+	//（池重建+Resync），无需改 conf 重启；conf 原生条目激活归 conf（服务端拒）
+	SetMcpGovernance(ctx context.Context, req *mcp.SetMcpGovernanceReq) (r *mcp.McpGovernanceView, err error)
 	// OAuth 授权回调落点（IdP 302 目标；匿名+state 对账，见 mcp.thrift 注释）
 	McpOAuthCallback(ctx context.Context, req *mcp.OAuthCallbackReq) (r *mcp.OAuthCallbackView, err error)
 	// 血缘焦点查询（装配图邻接子图：谁依赖我 / 我依赖谁；未知焦点 404）
@@ -1013,6 +1016,15 @@ func (p *BianqueAPIClient) SetMcpEnabled(ctx context.Context, req *mcp.SetMcpEna
 	_args.Req = req
 	var _result BianqueAPISetMcpEnabledResult
 	if err = p.Client_().Call(ctx, "SetMcpEnabled", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) SetMcpGovernance(ctx context.Context, req *mcp.SetMcpGovernanceReq) (r *mcp.McpGovernanceView, err error) {
+	var _args BianqueAPISetMcpGovernanceArgs
+	_args.Req = req
+	var _result BianqueAPISetMcpGovernanceResult
+	if err = p.Client_().Call(ctx, "SetMcpGovernance", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -1883,6 +1895,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("CreateSkill", &bianqueAPIProcessorCreateSkill{handler: handler})
 	self.AddToProcessorMap("ListMcp", &bianqueAPIProcessorListMcp{handler: handler})
 	self.AddToProcessorMap("SetMcpEnabled", &bianqueAPIProcessorSetMcpEnabled{handler: handler})
+	self.AddToProcessorMap("SetMcpGovernance", &bianqueAPIProcessorSetMcpGovernance{handler: handler})
 	self.AddToProcessorMap("McpOAuthCallback", &bianqueAPIProcessorMcpOAuthCallback{handler: handler})
 	self.AddToProcessorMap("GetLineage", &bianqueAPIProcessorGetLineage{handler: handler})
 	self.AddToProcessorMap("ListCredentialTypes", &bianqueAPIProcessorListCredentialTypes{handler: handler})
@@ -5334,6 +5347,54 @@ func (p *bianqueAPIProcessorSetMcpEnabled) Process(ctx context.Context, seqId in
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("SetMcpEnabled", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorSetMcpGovernance struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorSetMcpGovernance) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPISetMcpGovernanceArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("SetMcpGovernance", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPISetMcpGovernanceResult{}
+	var retval *mcp.McpGovernanceView
+	if retval, err2 = p.handler.SetMcpGovernance(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing SetMcpGovernance: "+err2.Error())
+		oprot.WriteMessageBegin("SetMcpGovernance", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("SetMcpGovernance", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -29377,6 +29438,300 @@ func (p *BianqueAPISetMcpEnabledResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPISetMcpEnabledResult(%+v)", *p)
+
+}
+
+type BianqueAPISetMcpGovernanceArgs struct {
+	Req *mcp.SetMcpGovernanceReq `thrift:"req,1"`
+}
+
+func NewBianqueAPISetMcpGovernanceArgs() *BianqueAPISetMcpGovernanceArgs {
+	return &BianqueAPISetMcpGovernanceArgs{}
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) InitDefault() {
+}
+
+var BianqueAPISetMcpGovernanceArgs_Req_DEFAULT *mcp.SetMcpGovernanceReq
+
+func (p *BianqueAPISetMcpGovernanceArgs) GetReq() (v *mcp.SetMcpGovernanceReq) {
+	if !p.IsSetReq() {
+		return BianqueAPISetMcpGovernanceArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPISetMcpGovernanceArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetMcpGovernanceArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := mcp.NewSetMcpGovernanceReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetMcpGovernance_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPISetMcpGovernanceArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetMcpGovernanceArgs(%+v)", *p)
+
+}
+
+type BianqueAPISetMcpGovernanceResult struct {
+	Success *mcp.McpGovernanceView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPISetMcpGovernanceResult() *BianqueAPISetMcpGovernanceResult {
+	return &BianqueAPISetMcpGovernanceResult{}
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) InitDefault() {
+}
+
+var BianqueAPISetMcpGovernanceResult_Success_DEFAULT *mcp.McpGovernanceView
+
+func (p *BianqueAPISetMcpGovernanceResult) GetSuccess() (v *mcp.McpGovernanceView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPISetMcpGovernanceResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPISetMcpGovernanceResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetMcpGovernanceResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := mcp.NewMcpGovernanceView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetMcpGovernance_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPISetMcpGovernanceResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetMcpGovernanceResult(%+v)", *p)
 
 }
 

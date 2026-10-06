@@ -724,6 +724,9 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 			FailureKind: r.FailureKind, ToolRisks: risks,
 			// OAuth（批次五十六 C）：授权必需态挂 URL（控制台按钮跳转）。
 			AuthURL: r.AuthURL, HasAuth: r.HasAuth,
+			// 治理面（批次一百八十七）：包声明溯源+激活位+凭证绑定生效视图。
+			FromPack: r.FromPack, PackActivated: r.PackActivated,
+			Credentials: nonNil(r.Credentials), CredsOverridden: r.CredsOverridden,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -4181,4 +4184,35 @@ func NlCredentialDraft(ctx context.Context, c *app.RequestContext) {
 		Ok: d.OK, Type: d.Type, Name: d.Name, Fields: d.Fields, Labels: d.Labels,
 		Scope: d.Scope, Issues: d.Issues, Message: d.Message,
 	})
+}
+
+// SetMcpGovernance MCP 治理面（批次一百八十七）：包声明 server 激活位/凭证绑定 DB
+// 覆盖——热生效（池重建+Resync），无需改 conf 重启。治理红线：激活=开洞，前端
+// Popconfirm 确认后才到本端点；conf 原生条目激活归 conf（服务端拒，ErrConfDisabled 同族）。
+// @router /api/v1/mcp/governance [POST]
+func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req mcp.SetMcpGovernanceReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Server) == "" {
+		mw.ErrorResp(c, 400, "server 不能为空")
+		return
+	}
+	u := service.McpGovernanceUpdate{Activated: req.Activated}
+	if req.Credentials != nil {
+		u.Credentials = &req.Credentials
+	}
+	if req.ClearCredentials != nil {
+		u.ClearCredentials = *req.ClearCredentials
+	}
+	operator := operatorOf(c)
+	if err := deps.Inventory.SetMCPServerGovernance(ctx, req.Server, u, operator); err != nil {
+		mw.ErrorResp(c, 400, err.Error())
+		return
+	}
+	mw.SuccessResp(c, &mcp.McpGovernanceView{Server: req.Server, Activated: req.Activated != nil && *req.Activated})
 }

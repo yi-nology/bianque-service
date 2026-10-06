@@ -41,6 +41,14 @@ export interface McpServerView {
   auth_url: string;
   // conf 配置了 OAuth2 授权
   has_auth: boolean;
+  // 治理面（批次一百八十七）：包声明溯源+激活位+凭证绑定（生效视图=定义或 DB 覆盖后）。
+  from_pack: string;
+  // 包声明 server 激活位（DB 覆盖层）
+  pack_activated: boolean;
+  // 生效凭证绑定（定义内引用或 DB 覆盖后）
+  credentials: string[];
+  // 绑定被 DB 覆盖中
+  creds_overridden: boolean;
 }
 
 export interface ToolRisk {
@@ -71,6 +79,22 @@ export interface SetMcpEnabledReq {
 export interface McpToggleView {
   name: string;
   enabled: boolean;
+}
+
+// MCP 治理变更（批次一百八十七）：激活位/凭证绑定 DB 覆盖。三轴可选——optional 字段
+// 缺省=不改动该轴；activated 仅对包声明条目可改（conf 原生条目激活归 conf，服务端拒）。
+export interface SetMcpGovernanceReq {
+  server: string;
+  activated?: boolean;
+  // 绑定覆盖（整体替换）
+  credentials?: string[];
+  // 撤覆盖跟随定义
+  clear_credentials?: boolean;
+}
+
+export interface McpGovernanceView {
+  server: string;
+  activated: boolean;
 }
 
 export interface ListMcpView {

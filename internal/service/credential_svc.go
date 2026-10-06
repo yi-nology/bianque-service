@@ -77,6 +77,7 @@ type CredentialSvc struct {
 	store  *credentials.Store
 	key    *credentials.MasterKey
 	pool   *agentkitmcp.Pool
+	poolFn func() *agentkitmcp.Pool // 活池 provider（批次一百八十七；非 nil 时优先于 pool）
 	stager *credentials.Stager
 	// warn 告警日志缝（SetWarn 注入；restage 失败等异常留痕，nil=静默）
 	warn func(format string, args ...any)
@@ -99,6 +100,18 @@ func NewCredentialSvc(db *gorm.DB, bus *eventbus.Bus, reg *credentials.Registry,
 
 // SetStager 注入 staging 反查（删除提示 staged_servers；可省——单测场景）。
 func (s *CredentialSvc) SetStager(st *credentials.Stager) { s.stager = st }
+
+// SetPoolProvider 注入活池 provider（批次一百八十七治理热换面；非 nil 时连通性测试
+// 优先走活池——治理激活新 server 后测试立即可用，不用等重启）。
+func (s *CredentialSvc) SetPoolProvider(fn func() *agentkitmcp.Pool) { s.poolFn = fn }
+
+// activePool 当前可用池（provider 优先）。
+func (s *CredentialSvc) activePool() *agentkitmcp.Pool {
+	if s.poolFn != nil {
+		return s.poolFn()
+	}
+	return s.pool
+}
 
 // SetWarn 注入告警日志缝（restage 失败等需要留痕的异常；nil=静默——生产装配必须注入）。
 func (s *CredentialSvc) SetWarn(fn func(format string, args ...any)) { s.warn = fn }
@@ -386,7 +399,7 @@ func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *c
 	if ts.HTTP != nil {
 		return s.runHTTPTest(ctx, row, ts)
 	}
-	if s.pool == nil {
+	if s.activePool() == nil {
 		return TestResult{Supported: true, Reason: "测试工具不可用: MCP 未装配"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
@@ -403,7 +416,7 @@ func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *c
 	if err != nil {
 		return TestResult{Supported: true, Reason: err.Error()}
 	}
-	out, latencyMS, reason := invokeMCPTool(ctx, s.pool, "测试", ts.Server, ts.Tool, argsJSON)
+	out, latencyMS, reason := invokeMCPTool(ctx, s.activePool(), "测试", ts.Server, ts.Tool, argsJSON)
 	res := TestResult{Supported: true, LatencyMS: latencyMS}
 	if reason != "" {
 		res.Reason = reason

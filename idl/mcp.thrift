@@ -22,6 +22,11 @@ struct McpServerView {
     18: list<ToolRisk> tool_risks (api.json="tool_risks")  // 工具风险级（注解推导；批次五十六 A 注解消费）
     19: string auth_url      (api.json="auth_url")         // authorization_required 时的在途授权 URL（控制台按钮跳转）
     20: bool has_auth        (api.json="has_auth")         // conf 配置了 OAuth2 授权
+    // 治理面（批次一百八十七）：包声明溯源+激活位+凭证绑定（生效视图=定义或 DB 覆盖后）。
+    21: string from_pack        (api.json="from_pack")        // 声明来源包（空=conf 原生条目，激活归 conf）
+    22: bool pack_activated     (api.json="pack_activated")   // 包声明 server 激活位（DB 覆盖层）
+    23: list<string> credentials (api.json="credentials")    // 生效凭证绑定（定义内引用或 DB 覆盖后）
+    24: bool creds_overridden   (api.json="creds_overridden") // 绑定被 DB 覆盖中
 }
 
 struct ToolRisk {
@@ -51,6 +56,20 @@ struct SetMcpEnabledReq {
 struct McpToggleView {
     1: string name    (api.json="name")
     2: bool enabled   (api.json="enabled")
+}
+
+// MCP 治理变更（批次一百八十七）：激活位/凭证绑定 DB 覆盖。三轴可选——optional 字段
+// 缺省=不改动该轴；activated 仅对包声明条目可改（conf 原生条目激活归 conf，服务端拒）。
+struct SetMcpGovernanceReq {
+    1: string server                      (api.json="server")
+    2: optional bool activated            (api.json="activated")
+    3: optional list<string> credentials  (api.json="credentials")      // 绑定覆盖（整体替换）
+    4: optional bool clear_credentials    (api.json="clear_credentials") // 撤覆盖跟随定义
+}
+
+struct McpGovernanceView {
+    1: string server    (api.json="server")
+    2: bool activated   (api.json="activated")
 }
 
 struct ListMcpView {

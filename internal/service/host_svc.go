@@ -45,9 +45,22 @@ type probeToolResult struct {
 
 type HostSvc struct {
 	pool *agentkitmcp.Pool
+	// poolFn 活池 provider（批次一百八十七治理热换面；非 nil 时优先于 pool 字段）
+	poolFn func() *agentkitmcp.Pool
 }
 
 func NewHostSvc(pool *agentkitmcp.Pool) *HostSvc { return &HostSvc{pool: pool} }
+
+// SetPoolProvider 注入活池 provider（组合根 mcpState.pool.Load——治理激活/换面后探测立即用新池）。
+func (s *HostSvc) SetPoolProvider(fn func() *agentkitmcp.Pool) { s.poolFn = fn }
+
+// activePool 当前可用池（provider 优先）。
+func (s *HostSvc) activePool() *agentkitmcp.Pool {
+	if s.poolFn != nil {
+		return s.poolFn()
+	}
+	return s.pool
+}
 
 // ValidHost 主机名/IP 白名单判定（与会话入参 hostRe 同源）：host 会作为 MCP 工具的
 // 目标参数下发，拒绝空白符/shell 元字符；空串合法（语义=本机）。
@@ -102,14 +115,14 @@ func (s *HostSvc) Probe(ctx context.Context, host string) HostProbe {
 	if h := strings.TrimSpace(host); !ValidHost(h) {
 		return HostProbe{Reason: "主机名/IP 非法：仅允许字母数字与 . _ -（防注入字符下发到探测工具）"}
 	}
-	if s == nil || s.pool == nil {
+	if s == nil || s.activePool() == nil {
 		return HostProbe{Reason: "MCP 未启用，无法探测"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
 	args, _ := json.Marshal(map[string]string{"host": strings.TrimSpace(host)})
-	raw, latencyMS, reason := invokeMCPTool(ctx, s.pool, "探测", probeToolServer, probeToolName, string(args))
+	raw, latencyMS, reason := invokeMCPTool(ctx, s.activePool(), "探测", probeToolServer, probeToolName, string(args))
 	if reason != "" {
 		return HostProbe{Reason: reason}
 	}

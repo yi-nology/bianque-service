@@ -1112,3 +1112,8 @@ func _nlcredentialdraftMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _setmcpgovernanceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

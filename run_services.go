@@ -180,31 +180,36 @@ func buildJudgeFlows(cfg *conf.Config) map[string]bool {
 // 探活 401 → 授权单挂 URL，状态转 authorization_required——OAuth server 走真实建连探测
 // （授权必需态只有 Initialize 撞 401 才暴露）。
 func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus *eventbus.Bus,
-	effectiveMCP map[string]conf.MCPServer, pool *agentkitmcp.Pool, oauthMgr *mcpclient.OAuthManager,
+	effectiveMCP map[string]conf.MCPServer, poolFn func() *agentkitmcp.Pool, oauthMgr *mcpclient.OAuthManager,
 	lineageHub *service.LineageHub, experts *service.ExpertSvc, credReg *credentials.Registry,
 	credStore *credentials.Store) *service.InventorySvc {
 	inventory := service.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
 	inventory.SetLineageHub(lineageHub)
-	if pool != nil {
-		inventory.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
-			// OAuth server 走真实建连探测；其余 server 惰性 ping（未建连=unknown 不强拉建连）。
-			var st mcpclient.ServerStatus
-			if effectiveMCP[server].Auth != nil {
-				st = mcpclient.ProbeServerStatusDial(ctx, pool, server)
-			} else {
-				st = mcpclient.ProbeServerStatus(ctx, pool, server)
+	// 探针经池持有者 provider 每次读取（批次一百八十七：治理激活/热换面后新池即被探测；
+	// poolFn 返回 nil=未装配/无 enabled server，状态列全 unknown 不误报）。
+	inventory.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
+		p := poolFn()
+		if p == nil {
+			return mcpclient.ServerStatus{Status: "unknown"}
+		}
+		// OAuth server 走真实建连探测；其余 server 惰性 ping（未建连=unknown 不强拉建连）。
+		// Auth 判定用 boot 有效视图：Auth 来自定义（conf/decl），治理覆盖不改它。
+		var st mcpclient.ServerStatus
+		if effectiveMCP[server].Auth != nil {
+			st = mcpclient.ProbeServerStatusDial(ctx, p, server)
+		} else {
+			st = mcpclient.ProbeServerStatus(ctx, p, server)
+		}
+		if st.Status == "failed" && oauthMgr != nil {
+			if url, ok := oauthMgr.HandleAuthRequired(server, st.Err); ok {
+				st.Status = "authorization_required"
+				st.AuthURL = url
+				st.LastError = ""
+				st.FailureKind = ""
 			}
-			if st.Status == "failed" && oauthMgr != nil {
-				if url, ok := oauthMgr.HandleAuthRequired(server, st.Err); ok {
-					st.Status = "authorization_required"
-					st.AuthURL = url
-					st.LastError = ""
-					st.FailureKind = ""
-				}
-			}
-			return st
-		})
-	}
+		}
+		return st
+	})
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
 	// MCP 工具指标启动预播种（批次五十六 C 收尾）：带 label 的 Vec 指标首样本前
 	// 不出现在 /metrics（client_golang 语义）——按血缘授予面（确定部署清单）播 0 值

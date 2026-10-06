@@ -47,6 +47,14 @@ type McpServerView struct {
 	AuthURL string `thrift:"auth_url,19" form:"auth_url" json:"auth_url" query:"auth_url"`
 	// conf 配置了 OAuth2 授权
 	HasAuth bool `thrift:"has_auth,20" form:"has_auth" json:"has_auth" query:"has_auth"`
+	// 治理面（批次一百八十七）：包声明溯源+激活位+凭证绑定（生效视图=定义或 DB 覆盖后）。
+	FromPack string `thrift:"from_pack,21" form:"from_pack" json:"from_pack" query:"from_pack"`
+	// 包声明 server 激活位（DB 覆盖层）
+	PackActivated bool `thrift:"pack_activated,22" form:"pack_activated" json:"pack_activated" query:"pack_activated"`
+	// 生效凭证绑定（定义内引用或 DB 覆盖后）
+	Credentials []string `thrift:"credentials,23,default,list<string>" form:"credentials" json:"credentials" query:"credentials"`
+	// 绑定被 DB 覆盖中
+	CredsOverridden bool `thrift:"creds_overridden,24" form:"creds_overridden" json:"creds_overridden" query:"creds_overridden"`
 }
 
 func NewMcpServerView() *McpServerView {
@@ -136,6 +144,22 @@ func (p *McpServerView) GetHasAuth() (v bool) {
 	return p.HasAuth
 }
 
+func (p *McpServerView) GetFromPack() (v string) {
+	return p.FromPack
+}
+
+func (p *McpServerView) GetPackActivated() (v bool) {
+	return p.PackActivated
+}
+
+func (p *McpServerView) GetCredentials() (v []string) {
+	return p.Credentials
+}
+
+func (p *McpServerView) GetCredsOverridden() (v bool) {
+	return p.CredsOverridden
+}
+
 var fieldIDToName_McpServerView = map[int16]string{
 	1:  "name",
 	2:  "command",
@@ -157,6 +181,10 @@ var fieldIDToName_McpServerView = map[int16]string{
 	18: "tool_risks",
 	19: "auth_url",
 	20: "has_auth",
+	21: "from_pack",
+	22: "pack_activated",
+	23: "credentials",
+	24: "creds_overridden",
 }
 
 func (p *McpServerView) Read(iprot thrift.TProtocol) (err error) {
@@ -333,6 +361,38 @@ func (p *McpServerView) Read(iprot thrift.TProtocol) (err error) {
 		case 20:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField20(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 21:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField21(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 22:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField22(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 23:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField23(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 24:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField24(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -659,6 +719,62 @@ func (p *McpServerView) ReadField20(iprot thrift.TProtocol) error {
 	p.HasAuth = _field
 	return nil
 }
+func (p *McpServerView) ReadField21(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.FromPack = _field
+	return nil
+}
+func (p *McpServerView) ReadField22(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.PackActivated = _field
+	return nil
+}
+func (p *McpServerView) ReadField23(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Credentials = _field
+	return nil
+}
+func (p *McpServerView) ReadField24(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.CredsOverridden = _field
+	return nil
+}
 
 func (p *McpServerView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -744,6 +860,22 @@ func (p *McpServerView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField20(oprot); err != nil {
 			fieldId = 20
+			goto WriteFieldError
+		}
+		if err = p.writeField21(oprot); err != nil {
+			fieldId = 21
+			goto WriteFieldError
+		}
+		if err = p.writeField22(oprot); err != nil {
+			fieldId = 22
+			goto WriteFieldError
+		}
+		if err = p.writeField23(oprot); err != nil {
+			fieldId = 23
+			goto WriteFieldError
+		}
+		if err = p.writeField24(oprot); err != nil {
+			fieldId = 24
 			goto WriteFieldError
 		}
 	}
@@ -1150,6 +1282,82 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 20 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 20 end error: ", p), err)
+}
+
+func (p *McpServerView) writeField21(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("from_pack", thrift.STRING, 21); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.FromPack); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 21 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 21 end error: ", p), err)
+}
+
+func (p *McpServerView) writeField22(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("pack_activated", thrift.BOOL, 22); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.PackActivated); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 22 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 22 end error: ", p), err)
+}
+
+func (p *McpServerView) writeField23(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("credentials", thrift.LIST, 23); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Credentials)); err != nil {
+		return err
+	}
+	for _, v := range p.Credentials {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 23 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 23 end error: ", p), err)
+}
+
+func (p *McpServerView) writeField24(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("creds_overridden", thrift.BOOL, 24); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.CredsOverridden); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 24 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 24 end error: ", p), err)
 }
 
 func (p *McpServerView) String() string {
@@ -2092,6 +2300,527 @@ func (p *McpToggleView) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("McpToggleView(%+v)", *p)
+
+}
+
+// MCP 治理变更（批次一百八十七）：激活位/凭证绑定 DB 覆盖。三轴可选——optional 字段
+// 缺省=不改动该轴；activated 仅对包声明条目可改（conf 原生条目激活归 conf，服务端拒）。
+type SetMcpGovernanceReq struct {
+	Server    string `thrift:"server,1" form:"server" json:"server" query:"server"`
+	Activated *bool  `thrift:"activated,2,optional" form:"activated" json:"activated,omitempty" query:"activated"`
+	// 绑定覆盖（整体替换）
+	Credentials []string `thrift:"credentials,3,optional,list<string>" form:"credentials" json:"credentials,omitempty" query:"credentials"`
+	// 撤覆盖跟随定义
+	ClearCredentials *bool `thrift:"clear_credentials,4,optional" form:"clear_credentials" json:"clear_credentials,omitempty" query:"clear_credentials"`
+}
+
+func NewSetMcpGovernanceReq() *SetMcpGovernanceReq {
+	return &SetMcpGovernanceReq{}
+}
+
+func (p *SetMcpGovernanceReq) InitDefault() {
+}
+
+func (p *SetMcpGovernanceReq) GetServer() (v string) {
+	return p.Server
+}
+
+var SetMcpGovernanceReq_Activated_DEFAULT bool
+
+func (p *SetMcpGovernanceReq) GetActivated() (v bool) {
+	if !p.IsSetActivated() {
+		return SetMcpGovernanceReq_Activated_DEFAULT
+	}
+	return *p.Activated
+}
+
+var SetMcpGovernanceReq_Credentials_DEFAULT []string
+
+func (p *SetMcpGovernanceReq) GetCredentials() (v []string) {
+	if !p.IsSetCredentials() {
+		return SetMcpGovernanceReq_Credentials_DEFAULT
+	}
+	return p.Credentials
+}
+
+var SetMcpGovernanceReq_ClearCredentials_DEFAULT bool
+
+func (p *SetMcpGovernanceReq) GetClearCredentials() (v bool) {
+	if !p.IsSetClearCredentials() {
+		return SetMcpGovernanceReq_ClearCredentials_DEFAULT
+	}
+	return *p.ClearCredentials
+}
+
+var fieldIDToName_SetMcpGovernanceReq = map[int16]string{
+	1: "server",
+	2: "activated",
+	3: "credentials",
+	4: "clear_credentials",
+}
+
+func (p *SetMcpGovernanceReq) IsSetActivated() bool {
+	return p.Activated != nil
+}
+
+func (p *SetMcpGovernanceReq) IsSetCredentials() bool {
+	return p.Credentials != nil
+}
+
+func (p *SetMcpGovernanceReq) IsSetClearCredentials() bool {
+	return p.ClearCredentials != nil
+}
+
+func (p *SetMcpGovernanceReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetMcpGovernanceReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetMcpGovernanceReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Server = _field
+	return nil
+}
+func (p *SetMcpGovernanceReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Activated = _field
+	return nil
+}
+func (p *SetMcpGovernanceReq) ReadField3(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Credentials = _field
+	return nil
+}
+func (p *SetMcpGovernanceReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ClearCredentials = _field
+	return nil
+}
+
+func (p *SetMcpGovernanceReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetMcpGovernanceReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetMcpGovernanceReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("server", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Server); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetMcpGovernanceReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetActivated() {
+		if err = oprot.WriteFieldBegin("activated", thrift.BOOL, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.Activated); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetMcpGovernanceReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetCredentials() {
+		if err = oprot.WriteFieldBegin("credentials", thrift.LIST, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteListBegin(thrift.STRING, len(p.Credentials)); err != nil {
+			return err
+		}
+		for _, v := range p.Credentials {
+			if err := oprot.WriteString(v); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteListEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *SetMcpGovernanceReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if p.IsSetClearCredentials() {
+		if err = oprot.WriteFieldBegin("clear_credentials", thrift.BOOL, 4); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.ClearCredentials); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *SetMcpGovernanceReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetMcpGovernanceReq(%+v)", *p)
+
+}
+
+type McpGovernanceView struct {
+	Server    string `thrift:"server,1" form:"server" json:"server" query:"server"`
+	Activated bool   `thrift:"activated,2" form:"activated" json:"activated" query:"activated"`
+}
+
+func NewMcpGovernanceView() *McpGovernanceView {
+	return &McpGovernanceView{}
+}
+
+func (p *McpGovernanceView) InitDefault() {
+}
+
+func (p *McpGovernanceView) GetServer() (v string) {
+	return p.Server
+}
+
+func (p *McpGovernanceView) GetActivated() (v bool) {
+	return p.Activated
+}
+
+var fieldIDToName_McpGovernanceView = map[int16]string{
+	1: "server",
+	2: "activated",
+}
+
+func (p *McpGovernanceView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_McpGovernanceView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *McpGovernanceView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Server = _field
+	return nil
+}
+func (p *McpGovernanceView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Activated = _field
+	return nil
+}
+
+func (p *McpGovernanceView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("McpGovernanceView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *McpGovernanceView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("server", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Server); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *McpGovernanceView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("activated", thrift.BOOL, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Activated); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *McpGovernanceView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("McpGovernanceView(%+v)", *p)
 
 }
 

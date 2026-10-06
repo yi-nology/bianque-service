@@ -2,7 +2,7 @@
 // （failed 错误内联 / unknown 语义）/ 传输与目录工具数 / 两态启停标记。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { McpView } from './McpView';
 import type { McpServerView } from '../../types/api';
@@ -41,6 +41,10 @@ const baseRow: McpServerView = {
   ],
   auth_url: '',
   has_auth: false,
+  from_pack: '',
+  pack_activated: false,
+  credentials: [],
+  creds_overridden: false,
 };
 
 const failedRow: McpServerView = {
@@ -60,10 +64,22 @@ const rows = (extra: McpServerView[]) => Promise.resolve({ servers: [baseRow, fa
 vi.mock('../../api/inventory', () => ({
   listMcp: vi.fn(),
   setMcpEnabled: vi.fn(async () => ({})),
+  setMcpGovernance: vi.fn(async () => ({ server: '', activated: false })),
+}));
+
+vi.mock('../../api/credentials', () => ({
+  listCredentials: vi.fn(async () => ({
+    credentials: [
+      { name: 'prod', type: 'gitlab', enabled: true },
+      { name: 'bare', type: 'ssh', enabled: true },
+      { name: 'dead', type: 'ssh', enabled: false },
+    ],
+  })),
 }));
 
 import * as invApi from '../../api/inventory';
 const mocked = vi.mocked(invApi.listMcp);
+const mockedGov = vi.mocked(invApi.setMcpGovernance);
 
 afterEach(() => {
   cleanup();
@@ -95,5 +111,57 @@ describe('McpView 状态面（批次五十六 B）', () => {
     render(<AntApp><McpView /></AntApp>);
     await waitFor(() => expect(screen.getByText('配置关闭')).toBeTruthy());
     expect(screen.getByText('未连接')).toBeTruthy();
+  });
+});
+
+describe('McpView 治理面（批次一百八十七）', () => {
+  const packRow: McpServerView = {
+    ...baseRow,
+    name: 'gitlab-ops',
+    from_pack: 'gitlab-ops',
+    enabled: false,
+    status: 'off',
+  };
+
+  it('包声明行渲染来源/未激活标记，激活经确认后调 governance', async () => {
+    mocked.mockImplementation(() => rows([packRow]));
+    render(<AntApp><McpView /></AntApp>);
+    await waitFor(() => expect(screen.getByText('包 gitlab-ops')).toBeTruthy());
+    expect(screen.getByText('未激活')).toBeTruthy();
+    // Popconfirm：点「激活」→ 确认弹层「确认激活」。（antd primary 两字 CJK 按钮
+    // 自动插空格「激 活」——锚定正则只咬按钮 span，避开告警条与「未激活」Tag。）
+    fireEvent.click(screen.getByText(/^\s*激\s*活\s*$/, { selector: 'span' }));
+    await waitFor(() => expect(screen.getByText('确认激活')).toBeTruthy());
+    fireEvent.click(screen.getByText('确认激活'));
+    await waitFor(() =>
+      expect(mockedGov).toHaveBeenCalledWith('gitlab-ops', { activated: true }),
+    );
+  });
+
+  it('绑定弹层预载生效绑定，保存调 governance 整体替换', async () => {
+    mocked.mockImplementation(() => rows([{ ...packRow, credentials: ['gitlab:prod'], creds_overridden: true, pack_activated: true }]));
+    render(<AntApp><McpView /></AntApp>);
+    // 作用域钉到 gitlab-ops 卡片——首卡 sysprobe 同样有「绑定」按钮，全局查询会点错卡
+    const card = await waitFor(() => {
+      const el = screen.getByText('包 gitlab-ops').closest('.ant-card');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    fireEvent.click(within(card).getByText('绑定'));
+    await waitFor(() => expect(screen.getByText(/绑定凭证 → gitlab-ops/)).toBeTruthy());
+    fireEvent.click(screen.getByText('保存绑定'));
+    await waitFor(() =>
+      expect(mockedGov).toHaveBeenCalledWith('gitlab-ops', { credentials: ['gitlab:prod'] }),
+    );
+  });
+
+  it('清除覆盖直调 governance（回定义，无确认）', async () => {
+    mocked.mockImplementation(() => rows([{ ...packRow, creds_overridden: true, pack_activated: true }]));
+    render(<AntApp><McpView /></AntApp>);
+    await waitFor(() => expect(screen.getByText('清除覆盖')).toBeTruthy());
+    fireEvent.click(screen.getByText('清除覆盖'));
+    await waitFor(() =>
+      expect(mockedGov).toHaveBeenCalledWith('gitlab-ops', { clear_credentials: true }),
+    );
   });
 });

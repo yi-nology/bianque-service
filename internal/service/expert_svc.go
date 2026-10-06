@@ -69,6 +69,7 @@ type ExpertSvc struct {
 	// inventory 持锁调 reload/Resync 会与本锁自锁死锁；跨服务一致性由 DB 行级
 	// upsert + 快照原子换新保证，原「各自为政」口径经裁定维持）
 	rebuild func(*agents.Snapshot) error // main 注入：重建 Guard/Runner/Intent 并 Swap；nil=no-op（测试）
+	mcpDeclsSink func(map[string]agents.MCPDecl) // 包声明 MCP 汇缝（批次一百八十七；SetMCPDeclsSink 注入）
 }
 
 // NewExpertSvc 构造。expertsDir/maxDepth 供 Reload 重扫目录用。
@@ -99,6 +100,11 @@ func (s *ExpertSvc) SetCredentialReload(fn func() []string) { s.credReload = fn 
 
 // SetMCPConf 注入 mcp.servers 配置（reload 时做 requires_mcp 存在性警告）。
 func (s *ExpertSvc) SetMCPConf(m map[string]conf.MCPServer) { s.mcpServers = m }
+
+// SetMCPDeclsSink 注入包声明 MCP 汇缝（批次一百八十七）：reload 重扫出的声明面推给
+// 组合根持有者（mcpState.decls）——装包后新 server 声明即刻可被治理面激活，无需重启；
+// nil=不启用（单测/boot 路径 boot 直存）。
+func (s *ExpertSvc) SetMCPDeclsSink(fn func(map[string]agents.MCPDecl)) { s.mcpDeclsSink = fn }
 
 // mcpConf 未注入时返回空表（测试路径）。
 func (s *ExpertSvc) mcpConf() map[string]conf.MCPServer {
@@ -249,6 +255,9 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	out, err := agents.LoadExperts(dirFS, s.maxDepth, agents.WithDisabledPacks(disabled))
 	if err != nil {
 		return nil, nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
+	}
+	if s.mcpDeclsSink != nil {
+		s.mcpDeclsSink(out.MCPDecls) // 声明面跟活（磁盘已变即推——治理激活面不等后续装配步骤）
 	}
 	reg, tbl, metas, chains := out.Reg, out.Table, out.Metas, out.Chains
 	skillLib, manifests := out.Skills, out.Manifests

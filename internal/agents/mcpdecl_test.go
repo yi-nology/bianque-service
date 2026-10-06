@@ -3,6 +3,7 @@
 package agents
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -123,5 +124,68 @@ func TestLoadMCPDeclsInvalidDefinition(t *testing.T) {
 				t.Fatalf("错误应指向 definition: %v", err)
 			}
 		})
+	}
+}
+
+// ── 治理覆盖解析（批次一百八十七：激活位+凭证绑定 DB 覆盖层）──
+
+func TestApplyMCPOverlay(t *testing.T) {
+	on, off := true, false
+	base := map[string]conf.MCPServer{
+		// 包声明条目：EffectiveMCPServers 产出的形态（Enabled 强制 false + FromPack 溯源）
+		"gitlab-ops": {Command: []string{"tools"}, Enabled: &off, FromPack: "gitlab-ops", Credentials: []string{"gitlab:*"}},
+		// conf 原生条目：激活归 conf，覆盖位必须被忽略
+		"sysprobe": {Command: []string{"tools"}, Enabled: &on},
+	}
+	overlay := map[string]McpOverlay{
+		"gitlab-ops": {PackActivated: true, CredsOverride: []string{"gitlab:prod"}},
+		"sysprobe":   {PackActivated: true},  // conf 原生：不得翻转
+		"not-exist":  {PackActivated: true},  // 未知 server：无操作
+	}
+	got := ApplyMCPOverlay(base, overlay)
+	if !got["gitlab-ops"].IsEnabled() {
+		t.Fatal("包声明条目 PackActivated 应翻 Enabled")
+	}
+	if got["gitlab-ops"].FromPack != "gitlab-ops" {
+		t.Fatal("激活后 FromPack 溯源必须保留")
+	}
+	if !slices.Equal(got["gitlab-ops"].Credentials, []string{"gitlab:prod"}) {
+		t.Fatalf("绑定覆盖未生效: %v", got["gitlab-ops"].Credentials)
+	}
+	if !got["sysprobe"].IsEnabled() || got["sysprobe"].FromPack != "" {
+		t.Fatal("conf 原生条目不受覆盖位影响")
+	}
+	// 关激活：Enabled 回 false（硬关语义与装包缺省一致）
+	overlay["gitlab-ops"] = McpOverlay{PackActivated: false}
+	if ApplyMCPOverlay(base, overlay)["gitlab-ops"].IsEnabled() {
+		t.Fatal("关激活应回到硬关")
+	}
+	// CredsOverride nil=不覆盖：定义内引用原样保留
+	overlay["gitlab-ops"] = McpOverlay{PackActivated: true}
+	if !slices.Equal(ApplyMCPOverlay(base, overlay)["gitlab-ops"].Credentials, []string{"gitlab:*"}) {
+		t.Fatal("nil 覆盖应跟随定义")
+	}
+}
+
+func TestStripUndeclaredRefs(t *testing.T) {
+	servers := map[string]conf.MCPServer{
+		"a": {Credentials: []string{"gitlab:*", "ghost:x"}},
+		"b": {Credentials: []string{"ghost:*"}},
+	}
+	soft := map[string]bool{"a": true} // 仅 a 是 DB 覆盖来源（软化），b 保持 fail-fast 语义由调用方处理
+	stripped := StripUndeclaredRefs(servers, soft, func(typ string) bool { return typ == "gitlab" })
+	if !slices.Equal(servers["a"].Credentials, []string{"gitlab:*"}) {
+		t.Fatalf("未声明类型引用应被剔除: %v", servers["a"].Credentials)
+	}
+	if len(stripped) != 1 || !strings.Contains(stripped[0], "a") || !strings.Contains(stripped[0], "ghost:x") {
+		t.Fatalf("剔除明细缺失: %v", stripped)
+	}
+	if !slices.Equal(servers["b"].Credentials, []string{"ghost:*"}) {
+		t.Fatal("非 soft server 不得动")
+	}
+	// 零 soft 集：恒等操作
+	zero := StripUndeclaredRefs(servers, nil, func(string) bool { return false })
+	if len(zero) != 0 {
+		t.Fatalf("空 soft 集不应剔除任何引用: %v", zero)
 	}
 }

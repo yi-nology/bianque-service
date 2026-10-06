@@ -226,6 +226,10 @@ service BianqueAPI {
     // MCP server 运行时启停（派发时工具不可见，Pool 进程不杀；conf 层禁用不可运行时启用）
     mcp.McpToggleView SetMcpEnabled(1: mcp.SetMcpEnabledReq req) (api.post="/api/v1/mcp/enabled")
 
+    // MCP 治理面（批次一百八十七）：包声明 server 激活位/凭证绑定 DB 覆盖——热生效
+    //（池重建+Resync），无需改 conf 重启；conf 原生条目激活归 conf（服务端拒）
+    mcp.McpGovernanceView SetMcpGovernance(1: mcp.SetMcpGovernanceReq req) (api.post="/api/v1/mcp/governance")
+
     // OAuth 授权回调落点（IdP 302 目标；匿名+state 对账，见 mcp.thrift 注释）
     mcp.OAuthCallbackView McpOAuthCallback(1: mcp.OAuthCallbackReq req) (api.get="/api/v1/mcp/oauth/callback")
 

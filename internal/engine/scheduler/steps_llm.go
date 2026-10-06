@@ -53,18 +53,22 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 	// 经同一句柄整环中断（spec 2026-09-15-tool-identity-otel-guard-design P2）。
 	runCtx, abortCancel := context.WithCancel(ctx)
 	defer abortCancel()
-	if s.d().StepTimeout > 0 {
+	limit := s.d().StepTimeout
+	if v := stepTimeoutFromCtx(ctx); v > 0 {
+		limit = v // 派发作用域动态上限（批次一百八十：意图/目标驱动的覆盖优先于全局缺省）
+	}
+	if limit > 0 {
 		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(runCtx, s.d().StepTimeout)
+		runCtx, cancel = context.WithTimeout(runCtx, limit)
 		defer cancel()
 	}
 	var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
 	report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
-		ArtifactsView: artifactsView,  // 注入视图档位（批次一百二十八；空=standard）
-		PinnedSkills:  pinnedSkills,   // 链钉技能（空=自由委派，零行为漂移）
-		Thinking:      sess.Thinking,  // 会话级思考档位（P2-4；空=auto 前缀路由）
+		ArtifactsView: artifactsView,   // 注入视图档位（批次一百二十八；空=standard）
+		PinnedSkills:  pinnedSkills,    // 链钉技能（空=自由委派，零行为漂移）
+		Thinking:      sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
 		PolicyMode:    sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 		OnContext: func(segs map[string]int) {

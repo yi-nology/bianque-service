@@ -355,6 +355,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 // 反问、粘性链缺失引导、健康检查、故障链、巡检、包声明链（插拔闸门）、P5 概念类
 // （websearch 或引导降级）、其余已注册目标单 agent 直派（allow 边已在路由表启动校验期保证）。
 func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.Session, input, flowInput string, dec Decision) (*protocol.Report, error) {
+	// 单环节上限按派发目标动态解析（批次一百八十）：内置重链缺省 → conf 覆盖 →
+	// deep 档 ×2，经 ctx 线程到全部环节调用（runAgentStep/收敛文案同源读取）。
+	ctx = withStepTimeout(ctx, resolveStepTimeout(s.d(), sess, dec.Target))
 	switch {
 	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发；关键词挂起到会话供下一轮确定性衔接
 		metrics.ObserveIntentClarify("asked")

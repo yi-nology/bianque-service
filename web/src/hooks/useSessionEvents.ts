@@ -61,6 +61,27 @@ export function useSessionEvents(sessionID: string | null): void {
       timer = setTimeout(connect, delay);
     };
 
+    // 回填（批次一百八十）：REST 拉存量事件后再开 SSE——时间线渲染不再依赖 SSE
+    // 连接健康（容器重启/断线窗口不丢对话上下文）。回填失败不阻塞：cursor 保持 0，
+    // SSE after=0 全量重放兜底；回填成功则 cursor 推进，SSE 只发实时增量。
+    const backfill = async (): Promise<void> => {
+      try {
+        const resp = await fetch(`/api/v1/sessions/${sessionID}/events?format=json&limit=500`, {
+          headers: { Authorization: `Bearer ${token()}`, 'X-Client-ID': clientId() },
+        });
+        if (!resp.ok) return;
+        const body = (await resp.json()) as { data?: WireEvent[] };
+        for (const e of body.data ?? []) {
+          e.id = Number(e.id ?? 0);
+          if (!Number.isFinite(e.id)) continue;
+          cursor.current = Math.max(cursor.current, e.id);
+          applyEvent(e);
+        }
+      } catch {
+        /* 回填失败：SSE after=0 全量重放兜底 */
+      }
+    };
+
     const connect = async (): Promise<void> => {
       if (disposed) return;
       try {
@@ -106,7 +127,7 @@ export function useSessionEvents(sessionID: string | null): void {
       }
     };
 
-    void connect();
+    void backfill().then(connect);
 
     return () => {
       disposed = true;

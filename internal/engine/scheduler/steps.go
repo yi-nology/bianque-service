@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"github.com/cloudwego/eino/components/tool"
@@ -20,6 +21,48 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
+
+// ── 单环节动态上限（批次一百八十：意图/目标驱动的超时决策）──
+
+// stepTimeoutCtxKey 派发作用域的单环节上限载体：dispatchFlow 入口按 dec.Target 解析
+// （内置重链缺省 → conf step_timeout_overrides 覆盖 → conv_mode=deep ×2）绑入 ctx，
+// runAgentStep 与收敛文案统一从这里读，全局 StepTimeout 仍是缺省基线。
+type stepTimeoutCtxKey struct{}
+
+// builtinStepTimeoutOverrides 重链缺省放大（conf step_timeout_overrides 可覆盖）：
+// 全节点扇出 ×k8sgpt 采集，15m 常不够——用户实弹 sess-1006-zuwudzux k8s-health
+// 超时被强制收敛、整链失败。
+var builtinStepTimeoutOverrides = map[string]time.Duration{
+	"workflow/k8s-cluster-audit": 30 * time.Minute,
+}
+
+func resolveStepTimeout(d *Deps, sess *model.Session, target string) time.Duration {
+	limit := d.StepTimeout
+	if v, ok := builtinStepTimeoutOverrides[target]; ok {
+		limit = v
+	}
+	if v, ok := d.StepTimeoutOverrides[target]; ok && v > 0 {
+		limit = v // conf 显式覆盖 > 内置缺省
+	}
+	if sess.ConvMode == "deep" {
+		limit *= 2 // 深诊模式上限放大（会话档位意图决策）
+	}
+	return limit
+}
+
+func withStepTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, stepTimeoutCtxKey{}, d)
+}
+
+func stepTimeoutFromCtx(ctx context.Context) time.Duration {
+	if v, ok := ctx.Value(stepTimeoutCtxKey{}).(time.Duration); ok {
+		return v
+	}
+	return 0
+}
 
 // 环节执行原子：runAgentStep（建环节→Guard→派发→协议→落报告）与扇出子协程。
 // 另含 MCP 工具取用与目标机性能快照采集。
@@ -196,9 +239,16 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		// 拒绝，但 checksum 级错配不可自纠——整环降级待人工复核，审计可回放 violation 事件）。
 		if identityAborted.Load() {
 			runErr = fmt.Errorf("工具身份校验违规（checksum_mismatch），环节强制收敛待人工复核: %w", runErr)
-		} else if s.d().StepTimeout > 0 && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
+		} else if ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
-			runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", s.d().StepTimeout)
+			// 有效上限=派发作用域覆盖（stepTimeoutFromCtx）优先，全局 StepTimeout 兜底。
+			limit := s.d().StepTimeout
+			if v := stepTimeoutFromCtx(ctx); v > 0 {
+				limit = v
+			}
+			if limit > 0 {
+				runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", limit)
+			}
 		}
 		// 粘性失败改派（策略解析/候选排序见 dispatch.go stickyFailover）。
 		if sess.PinnedExpert == slug && def.Kind == agents.KindLLM && ctx.Err() == nil {

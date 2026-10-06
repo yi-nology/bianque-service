@@ -342,6 +342,10 @@ type Config struct {
 		// MaxIterations×(LLM 超时+工具超时)，事件持续产生时恢复循环永不判死——环节级
 		// 硬上限到点强制收敛为环节失败（降级占位），编排得以推进或收尾。
 		StepTimeout Duration `yaml:"step_timeout"`
+		// StepTimeoutOverrides 按派发目标覆盖单环节上限（批次一百八十）：键=专家/链
+		// slug（=意图决策的 dec.Target），未命中走 StepTimeout；conv_mode=deep 再 ×2。
+		// 内置缺省见 scheduler builtinStepTimeoutOverrides（k8s-cluster-audit=30m）。
+		StepTimeoutOverrides map[string]Duration `yaml:"step_timeout_overrides"`
 		// SessionTimeout 单次编排任务（HandleTask 一轮）的墙钟上限；0 = 关闭（缺省）。
 		// 各层超时（intent 60s/环节 15m/工具 120s）有界但不封顶，最坏 = 环节数×15m；
 		// 到点以 timed_out 终态强制收敛（FR-12 对自动化可见，deny-by-default 家族语义）。
@@ -486,7 +490,8 @@ type Config struct {
 		RetentionDays int   `yaml:"retention_days"` // 默认 30
 	} `yaml:"access_log"`
 
-	// Security 边界安全面（2026-09-22 安全批）：XFF 可信代理声明 + metrics 抓取令牌。
+	// Security 边界安全面（2026-09-22 安全批）：XFF 可信代理声明 + metrics 抓取令牌
+	// + 匿名端点限流。
 	Security struct {
 		// TrustedProxies 可信反代地址（CIDR 或单 IP）。仅当 TCP 对端落在清单内时才
 		// 采信 X-Forwarded-For（取最右一跳为真实客户端）；缺省空=一律不信任 XFF——

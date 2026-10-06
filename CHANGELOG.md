@@ -17,6 +17,28 @@
 ### 验证
 vitest 361/361（限流 maxWorkers=2）· tsc · console-build/go build 成对 · archcheck。
 
+## [Phase④] - 2026-10-06 · 批次一百八十 · 会话上下文丢失修复+单环节超时动态化
+
+### Fixed
+- **分享/会话页时间线只剩步骨架卡、对话上下文全灭**（快速切换会话或容器重启窗后
+  必现，「连接断开」徽标亮起）——根因：时间线事件只靠 SSE 回放，SSE 反复失败的
+  窗口期（容器重启/断线）事件全灭，REST 详情只供步骨架。修复：SSE 端点加
+  `format=json` 回填模式（同路由同鉴权，无连接数配额面），前端选会话先 REST 回填
+  存量事件再开 SSE 只收实时增量——时间线渲染不再依赖 SSE 连接健康；回填失败自动
+  退化为 SSE after=0 全量重放。
+
+### Added
+- **单环节超时动态化**（意图/目标驱动）：conf `scheduler.step_timeout_overrides`
+  按派发目标（专家/链 slug）覆盖单环节上限，内置重链缺省
+  （workflow/k8s-cluster-audit=30m，k8sgpt 采集 15m 常不够——实弹
+  sess-1006-zuwudzux 整链被 15m 看门狗强制收敛），conv_mode=deep 上限 ×2；
+  dispatchFlow 入口解析后经 ctx 线程到 runAgentStep 与收敛文案同源读取，
+  全局 `scheduler.step_timeout` 仍为基线。
+
+### 验证
+make lint 0 issues · vitest 361/361 限流 · tsc/eslint 干净 · go build/vet ·
+console-build/go build 成对 · e2e 全量（见台账）。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十九 · 自然语言创建定时任务+工作流
 
 ### Added

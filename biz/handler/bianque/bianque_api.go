@@ -224,6 +224,26 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	if !sessGuard(ctx, c, req.SessionID) {
 		return
 	}
+	// JSON 回填模式（批次一百八十）：选会话时 REST 拉存量事件，时间线渲染不再依赖
+	// SSE 连接健康（容器重启/断线窗口不丢对话上下文）；SSE 流式路径只管实时增量。
+	// 不走 sseAcquire（非长连接，无连接数配额面）。
+	if c.Query("format") == "json" {
+		limit := 500
+		if v, err := strconv.Atoi(c.Query("limit")); err == nil && v > 0 && v <= 2000 {
+			limit = v
+		}
+		var after uint64
+		if req.After != nil && *req.After > 0 {
+			after = uint64(*req.After)
+		}
+		evs, err := repo.ListEvents(ctx, deps.DB, req.SessionID, after, limit)
+		if err != nil {
+			mw.Fail(ctx, c, err)
+			return
+		}
+		mw.SuccessResp(c, evs)
+		return
+	}
 	if !sseAcquire(viewerOf(c).Identity) {
 		mw.ErrorResp(c, 429, "事件流连接数已达上限，请关闭空闲页面后重试")
 		return
@@ -4083,7 +4103,6 @@ func TransferOwnership(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
-
 
 // NlAutomationDraft .
 // @router /api/v1/automations/nl-draft [POST]

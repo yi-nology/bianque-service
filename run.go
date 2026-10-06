@@ -15,9 +15,9 @@ import (
 
 	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
 
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -601,6 +601,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
 		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:            time.Duration(cfg.Scheduler.StepTimeout),
+		StepTimeoutOverrides:   schedulerStepTimeoutOverrides(cfg.Scheduler.StepTimeoutOverrides),
 		RecoverStall:           time.Duration(cfg.Cluster.RecoverStall),
 		RecoverDeadOwner:       time.Duration(cfg.Cluster.RecoverDeadOwner),
 		LeaseTTL:               time.Duration(cfg.Cluster.LeaseTTL), // 批次一百三十三实例心跳租约（0=缺省 60s，负=关）
@@ -928,4 +929,13 @@ func warnInsecureSecrets(cfg *conf.Config, log logx.Logger) {
 	if cfg.Alert.WebhookToken == "e2e-local-alert-token" {
 		log.Warnf("alert.webhook_token 使用仓库 e2e 示例值：任何拿到仓库的人可伪造告警触发诊断链；生产必须注入真实 token")
 	}
+}
+
+// schedulerStepTimeoutOverrides conf 时长映射 → 引擎 Deps 时长（批次一百八十动态超时）。
+func schedulerStepTimeoutOverrides(m map[string]conf.Duration) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(m))
+	for k, v := range m {
+		out[k] = time.Duration(v)
+	}
+	return out
 }

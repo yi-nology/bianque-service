@@ -36,9 +36,17 @@ const chainNlPrompt = `你是运维平台的工作流（诊断链）编排助手
   - 通知节点：type: notify + message: 通知内容
   - 人工闸门：type: approval + title: 闸门名
   - 工具节点：type: tool + tool: <工具名> + args: 参数对象
-  - 条件分支：type: condition + when: 条件 + then: [子步骤] + else: [子步骤]
+  - 条件分支：type: condition + when: {field: <confidence|has_exec_advice|keyword>, op: <eq|ne|in|contains>, value: <字符串或数组>} + then: [命中分支步骤] + else: [未命中步骤]——when 是结构体不是字符串；field 只能取 confidence（置信度）/has_exec_advice（是否带执行建议）/keyword（关键词）
+- 用户描述里没有明确的「如果…就…」分支语义时，不要用 condition，直接线性顺序编排
 - 专家 slug 只能从下方名册里选，禁止编造；把最贴近用户描述的检查/分析任务交给对应专家
 - 每步 instruction 要具体可执行，不要空话
+
+最小示例（两步线性编排）：
+slug: workflow/custom/example
+name: 示例编排
+steps:
+  - agent: specialists/memory-analysis
+    instruction: 请分析 {{input}} 相关的内存状况并给出结论
 
 可用专家名册（slug — 名称）：
 %s`

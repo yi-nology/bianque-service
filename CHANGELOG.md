@@ -11,10 +11,16 @@
   **校验失败自动自修一轮**——首稿未过 ValidateSpec 时把「原稿+失败清单」喂回 LLM 修正，
   修复稿仍走同一套全量校验（slug 规则/专家注册/步骤语法/包链冲突，治理不弱化）；仍失败
   以修复轮清单回显、话术标注「已自动重试一次」。
+- **追加一（真凶第二层，用户 cv 来 DevTools 请求后定位）：前端全站 10s 请求超时弃单
+  慢响应**——NL 生成走真 LLM 实测 10~54s，`client.ts` 缺省 10s 到点 abort（openresty
+  499 三连全 +10s 整），服务端 200 被整份丢弃、UI 报「生成失败」，成功预填从未到达浏览器
+  （自修轮反而拉长请求放大此坑）。修=`post()` 加可选 `timeoutMs`（同 postForm/getBlob
+  先例），两个 NL 端点宽限 120s；其余端点 10s 保护不弱化（假时钟双例钉住）。
 
 ### 验证
 NL 单测 9/9（+2：自修轮成功路径/仍失败以修复轮清单回显，按调用次序换剧本的序列桩）·
-service+agents 包全绿 · make lint 0 issues · go build 成对。
+vitest 363/363 限流（+2：缺省 10s 仍断/放宽 120s 不断，原生 AbortSignal.timeout 钉掉
+逼进手写 setTimeout 路径的假时钟法）· tsc · eslint · console-build/go build 成对。
 
 ## [Phase④] - 2026-10-06 · 批次一百八十一 · 工作流创建入口唯一化（NL 收敛进画布）
 

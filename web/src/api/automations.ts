@@ -70,8 +70,9 @@ export function listAutomationRuns(automationId = '', limit = 50, offset = 0): P
 }
 
 // 自然语言创建草稿（批次一百七十九）：LLM 抽取不落库——回填新建抽屉人工确认。
+// LLM 实测可超 10s 全站缺省超时（批次一百八十二实弹 499 在案），宽限 120s 同 chains 侧。
 export function nlDraftAutomation(text: string): Promise<AutomationNlDraftView> {
-  return post(`${BASE}/automations/nl-draft`, { text });
+  return post(`${BASE}/automations/nl-draft`, { text }, 120_000);
 }
 
 export function previewCron(expr: string): Promise<CronPreviewView> {

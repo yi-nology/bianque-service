@@ -87,9 +87,11 @@ export function getChainAlertRoutes(): Promise<ChainAlertRoutesView> {
 }
 
 // 自然语言创建草稿（批次一百七十九）：LLM 产 YAML→服务端 ValidateSpec 全量校验，
-// 不落库——ok 走 DAG 编辑器预填人工审阅；issues 原样回显。
+// 不落库——ok 走 DAG 编辑器预填人工审阅；issues 原样回显。走真 LLM 实测 10~30s
+//（自修轮最坏 ~54s），10s 全站缺省必断（批次一百八十二实弹：openresty 499 三连=
+// 客户端到点弃单，服务端 200 被整份丢弃）——宽限 120s。
 export function nlDraftChain(text: string): Promise<ChainNlDraftView> {
-  return post(`${BASE}/chains/nl-draft`, { text });
+  return post(`${BASE}/chains/nl-draft`, { text }, 120_000);
 }
 
 // 工具节点试调（单节点 dry-run）：只读直调一次；变异工具被审计门拦成待批文案。

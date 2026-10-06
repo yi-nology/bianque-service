@@ -99,12 +99,12 @@ export function isAuthError(e: unknown): boolean {
   return e instanceof ApiError && e.status === 401;
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit, timeoutMs: number = TIMEOUT_MS): Promise<T> {
   const hadToken = token() !== ''; // 发出时是否已带凭据（401 登录竞态判别，见 throwIfUnauthorized）
   const r = await fetch(url, {
     ...init,
     headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
-    signal: timeoutSignal(TIMEOUT_MS),
+    signal: timeoutSignal(timeoutMs),
   });
   throwIfUnauthorized(r, url, hadToken);
   const body = (await r.json().catch(() => ({ code: r.status, message: r.statusText }))) as Partial<Envelope<T>>;
@@ -116,13 +116,19 @@ export function get<T>(url: string): Promise<T> {
   return request<T>(url);
 }
 
-// POST 必须带 JSON Content-Type（hz 绑定层依赖）。
-export function post<T>(url: string, body: unknown): Promise<T> {
-  return request<T>(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+// POST 必须带 JSON Content-Type（hz 绑定层依赖）。timeoutMs 供长耗时端点放宽
+//（NL 生成走真 LLM 实测 10~54s，10s 缺省必断——215 实弹 openresty 499 三连在案：
+// 客户端到点弃单，服务端 200 被整份丢弃，用户看到「生成失败」）。
+export function post<T>(url: string, body: unknown, timeoutMs: number = TIMEOUT_MS): Promise<T> {
+  return request<T>(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    timeoutMs,
+  );
 }
 
 // DELETE（无请求体；与 get/post 同一信封与超时口径）。

@@ -157,7 +157,7 @@ export function ChainTriggersDrawer({
           editing
             ? null
             : {
-                title: `${chain.name} 定时触发`,
+                title: `${chain.name || chain.slug} 定时触发`, // 空 name 兜底（215 生产实弹：部分存量链 name 为空串，预填变前导空格）
                 entry: 'chain',
                 input: '',
                 host: '',

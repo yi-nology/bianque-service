@@ -405,6 +405,13 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
 		return s.generalistFlow(ctx, sess, input, flowInput)
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
+		if dec.Guide != nil {
+			// 接入引导卡（批次一百八十六）：卡面已给候选深链与话术，正文收口一句话——
+			// 不另起 websearch 调研（配置动作的答案在凭证页，不在公开资料里）。
+			return guidanceReport("接入对象："+strings.Join(guideTitles(dec.Guide), "、"),
+				dec.Guide.Hint+"（对话里只指路；token 等密钥请在凭证页表单里粘贴，不要发进对话）",
+				"P5 自答：凭证配置接入引导卡"), nil
+		}
 		if s.d().Search != nil {
 			return s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
 		}

@@ -3,6 +3,7 @@
 import type { ApprovalView, SessionView, StepView } from '../../types/api';
 import type {
   ClarifyOption,
+  CredentialGuideCard,
   IntentSlotView,
   ObservationVM,
   RouteTraceNode,
@@ -196,4 +197,21 @@ export function clarifyOptionsFrom(raw: unknown): ClarifyOption[] | undefined {
     opts.push({ label: rec.label, target: str(rec.target) || undefined });
   }
   return opts.length > 0 ? opts : undefined;
+}
+
+// intent_routed payload.guide → 接入引导卡视图（后端 scheduler.GuideCard 镜像，批次一百八十六）。
+export function guideFrom(raw: unknown): CredentialGuideCard | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.hint !== 'string' || !rec.hint) return undefined;
+  const types: CredentialGuideCard['types'] = [];
+  if (Array.isArray(rec.types)) {
+    for (const t of rec.types) {
+      if (typeof t !== 'object' || t === null) continue;
+      const tr = t as Record<string, unknown>;
+      if (typeof tr.name !== 'string' || !tr.name) continue;
+      types.push({ name: tr.name, title: str(tr.title) || tr.name, category: str(tr.category) || undefined });
+    }
+  }
+  return { input: str(rec.input) || undefined, hint: rec.hint, types };
 }

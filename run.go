@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,6 +38,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -512,6 +514,58 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		builtinRegistry["memory_search"] = memTool
 		builtin["platform/memory"] = []tool.BaseTool{memTool}
 	}
+	// http_query 只读查询工具（批次一百八十六消费轴）：凭证平面配置完的 HTTP 服务立即可
+	// 被对话使用——专家拿实例名查 API，不再每系统一个专属 server（datasources 六源硬编码
+	// 的泛化面）。凭证解密/类型判定/鉴权装配闭包在组合根（engine 不依赖 credentials——
+	// policy 红线）；目标 URL 钉死实例 base_url（工具只能追加 path=变不成开放代理）；
+	// 出站守卫与凭证连通性测试同参（拒回环/云元数据，私网放行=内网自建是本能力目的）。
+	// 授予面：seed experts/_shared/generalist.yaml（server: platform allow: [http_query]）。
+	httpQueryTool, err := enginetools.NewHTTPQuery(
+		func(ctx context.Context, instance string) (enginetools.HTTPQueryTarget, error) {
+			row, err := credStore.Get(ctx, instance)
+			if err != nil || !row.Enabled {
+				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证实例 %q 不存在或未启用", instance)
+			}
+			if _, ok := credReg.Get(row.Type); !ok {
+				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 的类型 %q 未注册", instance, row.Type)
+			}
+			fields, err := credStore.DecryptFields(ctx, row)
+			if err != nil {
+				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 解密失败: %w", instance, err)
+			}
+			base := strings.TrimSpace(fields["base_url"])
+			if base == "" {
+				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s（%s）未配置 base_url 字段，不能作 HTTP 查询源", instance, row.Type)
+			}
+			target := enginetools.HTTPQueryTarget{Label: instance, BaseURL: base}
+			if row.Type == "http_api" {
+				switch fields["auth_type"] {
+				case "bearer":
+					target.Auth = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fields["token"]) }
+				case "basic":
+					target.Auth = func(r *http.Request) { r.SetBasicAuth(fields["username"], fields["token"]) }
+				case "header":
+					name := strings.TrimSpace(fields["header_name"])
+					if name == "" {
+						name = "PRIVATE-TOKEN"
+					}
+					target.Auth = func(r *http.Request) { r.Header.Set(name, fields["token"]) }
+				default:
+					// none=匿名即正确形态；query=参数名无约定，明拒（提示改 header 形态）。
+					if fields["auth_type"] == "query" {
+						return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 为 query 认证形态，http_query 暂不支持（请改用 header 形态录入）", instance)
+					}
+				}
+			}
+			// 非泛型类型（jira/rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
+			return target, nil
+		},
+		func(u string) error { return netguard.CheckURL(u, true, true) },
+	)
+	if err != nil {
+		return fmt.Errorf("http_query 装配失败: %w", err)
+	}
+	builtinRegistry["http_query"] = httpQueryTool
 	// 召回闭包：runner assemble 经此取档案正文（engine 不依赖 repo；组合根注入）。
 	// 批次一百一十五团队分层：按会话 team 召回 global+本队 两层（sessionID 泛型参数，
 	// engine 不感知团队语义；会话行查不到/未挂团=仅 global）。
@@ -599,6 +653,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		MemoryHint:            cfg.Intent.MemoryHint.Enabled,
 		MemoryHintMinSessions: cfg.Intent.MemoryHint.MinSessions,
 		Search:                websearchSvc, Plug: snap.Plug,
+		// 凭证类型名册缝（批次一百八十六接入引导卡）：注册表 live 投影，包分发热装自动进名册。
+		CredentialTypes: func() []scheduler.CredentialTypeMeta {
+			out := make([]scheduler.CredentialTypeMeta, 0, 16)
+			for _, t := range credReg.List() {
+				out = append(out, scheduler.CredentialTypeMeta{Name: t.Metadata.Name, Title: t.Metadata.Title, Category: t.Category()})
+			}
+			return out
+		},
 		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）

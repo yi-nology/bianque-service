@@ -236,6 +236,14 @@ export interface ClarifyOption {
   target?: string;
 }
 
+// 接入引导卡（intent_routed payload.guide，后端 scheduler.GuideCard 镜像，批次一百八十六）：
+// 凭证配置构式确定性出卡——候选类型深链凭证页「用一句话创建」（?nl= 预填话术）。
+export interface CredentialGuideCard {
+  input?: string; // 用户原话（凭证页 nl 参数预填）
+  hint: string; // 引导话术
+  types: { name: string; title: string; category?: string }[]; // 候选类型（空=泛引导已垫底 generic）
+}
+
 export type TimelineItem =
   | { kind: 'session-start'; entry: string; host: string; cluster?: string; ev: WireEvent }
   | {
@@ -259,6 +267,7 @@ export type TimelineItem =
       autonomy?: string; // 自主面调整标记（批次一百六十一：clarify_auto 消歧自动消解|term_skipped 标准化反问跳过|memory_hint 记忆先读接管）
       slots?: Record<string, IntentSlotView>; // 意图槽位（plan/action，来源可复盘）
       options?: ClarifyOption[]; // clarify 反问的可枚举选项（快捷应答）
+      guide?: CredentialGuideCard; // 接入引导卡（批次一百八十六：凭证配置构式出卡，payload.guide 镜像）
       trace?: RouteTraceNode[]; // 决策树留痕（老事件/异常 payload 无树，卡面退化）
       ev: WireEvent;
     }

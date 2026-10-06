@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十六 · NL 配置凭证·通用化后两轴（接入引导卡 + http_query 消费面 + hub gitlab 包）
+
+### Added
+- **对话轴·接入引导卡**：对话里说「配置 gitlab 凭证/token」此前落点漂移（词面零命中，
+  LLM 碰运气路到领域专家产指导报告）。凭证词×配置动词双锚定构式（单侧命中不拦；机器
+  会话与 clarify 衔接轮豁免）在 routeInput 确定性接引导：名册匹配候选类型（泛引导垫底
+  generic），`GuideCard` 随 intent_routed `payload.guide` 下发，意图卡渲染候选深链按钮
+  （`#/credentials?nl=<原话>&type=<名>` 预填一句话创建）；self 分支专设引导话术收口。
+  engine 依赖隔离：`Deps.CredentialTypes` 函数缝注入（不 import credentials）。
+- **消费轴·只读 `http_query` 平台工具**：凭证平面配置完的 HTTP 服务立即可被对话使用
+  （datasources 六源硬编码的泛化面）。安全面代码钉死：目标 URL 钉死凭证实例 base_url
+  （工具只能追加 path/query，变不成开放代理）、GET-only、不跟随重定向、响应 ≤64KB 截断、
+  出站守卫组合根注入（不 import netguard）。凭证解密/类型判定/鉴权装配（http_api 的
+  none/bearer/basic/header；非泛型类型含 base_url 字段匿名 GET）全在组合根闭包。
+  授予 platform/generalist——咨询场景配实证：勘探纪律补「凭实例说话优于凭资料推测」。
+- **hub gitlab-ops 0.1.1（81ce6d2）**：`credentials/gitlab.yaml` 包分发凭证类型——
+  PRIVATE-TOKEN 头 + `/api/v4/user` 鉴权探测（一百八十四 headers 能力首个真实消费方）
+  + GITLAB_URL/GITLAB_TOKEN env 供给技能正文既有约定；`requires_credentials: [gitlab]`
+  警告级。新系统=内容资产（hub YAML 包，免代码热装）的扩展主轴首次全链趟通。主仓
+  凭证页新增 devops 域「研发协作」分组。
+
+### 验证
+全量 go test 全绿 · make lint 0 issues · tsc/eslint 干净 · 触及面 vitest 21/21 ·
+console-build/go build 成对 · architecture-check 过 · hub validator 绿 · 新增单测 7
+（引导卡 4：构式双锚定/单侧不拦/泛引导垫底/未装配旁路；http_query 3：httptest 实弹
+鉴权头+形态守卫族+截断）· **沙盘装包实弹**：gitlab-ops 装 sandbox experts →
+ReloadPacks 零警告热装 gitlab 类型（鉴权探测声明完整）→ 名册投影 14 类型含 gitlab
+（nl-draft 名册与引导卡同源）。
+
 ## [Phase④] - 2026-10-06 · 批次一百八十五 · 时间线事件窗口截断根治（审批卡长会话不可见）
 
 ### Fixed

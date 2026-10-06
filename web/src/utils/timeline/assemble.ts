@@ -13,6 +13,7 @@ import { num, str } from '../coerce';
 import { auditNotice, alertNotice, identityViolationNotice, pairingLeakNotice, sessionFinishedNotice } from '../noticeText';
 import {
   clarifyOptionsFrom,
+  guideFrom,
   levelOf,
   obsFromEvent,
   placeholderApproval,
@@ -201,6 +202,7 @@ export function buildTimeline(
           autonomy: str(ev.payload?.autonomy) || undefined,
           slots: slotsFrom(ev.payload?.slots),
           options: clarifyOptionsFrom(ev.payload?.options),
+          guide: guideFrom(ev.payload?.guide),
           trace: routeTraceFrom(ev.payload?.trace),
           ev,
         });

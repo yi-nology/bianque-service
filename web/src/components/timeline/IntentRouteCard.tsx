@@ -10,9 +10,10 @@ import {
   DownOutlined,
   MinusCircleOutlined,
   RightOutlined,
+  ToolOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import type { ClarifyOption, IntentSlotView, RouteTraceNode } from '../../types/domain';
+import type { ClarifyOption, CredentialGuideCard, IntentSlotView, RouteTraceNode } from '../../types/domain';
 
 // 层名中文化（与后端 TraceNode.Layer 词表同源）；未知层原样展示。
 const LAYER_NAMES: Record<string, string> = {
@@ -132,10 +133,11 @@ export function IntentRouteCard(props: {
   autonomy?: string;
   slots?: Record<string, IntentSlotView>;
   options?: ClarifyOption[];
+  guide?: CredentialGuideCard;
   onAnswer?: (answer: string) => void;
   trace?: RouteTraceNode[];
 }) {
-  const { target, priority, source, reason, question, autonomy, slots, options, onAnswer, trace } = props;
+  const { target, priority, source, reason, question, autonomy, slots, options, guide, onAnswer, trace } = props;
   const [open, setOpen] = useState(false);
   const hasTrace = !!trace && trace.length > 0;
   const hasDetail = hasTrace || !!target || !!priority || !!slots;
@@ -190,6 +192,30 @@ export function IntentRouteCard(props: {
               </Button>
             ))}
           </Space>
+        )}
+        {/* 接入引导卡（批次一百八十六）：凭证配置构式出卡——候选类型深链凭证页「用一句话
+            创建」（?nl= 预填对话话术&type= 预选类型），配置动作收口在表单人工确认。 */}
+        {guide && (
+          <div style={{ marginTop: 4 }}>
+            <Space size={6} align="baseline" wrap>
+              <ToolOutlined style={{ color: '#5b8ff6' }} />
+              <Typography.Text style={{ fontSize: 13 }}>{guide.hint}</Typography.Text>
+            </Space>
+            <Space size={6} wrap style={{ marginTop: 6 }}>
+              {guide.types.map((t) => {
+                const params = new URLSearchParams();
+                if (guide.input) params.set('nl', guide.input);
+                params.set('type', t.name);
+                return (
+                  <a key={t.name} href={`#/credentials?${params.toString()}`}>
+                    <Button size="small" type="primary" ghost>
+                      配置「{t.title}」
+                    </Button>
+                  </a>
+                );
+              })}
+            </Space>
+          </div>
         )}
         {hasDetail && (
           <div style={{ marginTop: 4 }}>

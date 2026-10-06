@@ -215,6 +215,7 @@ function toTimelineItem(
               autonomy={item.autonomy}
               slots={item.slots}
               options={item.options}
+              guide={item.guide}
               onAnswer={(answer) => useComposerDraftStore.getState().setDraft(answer)}
               trace={item.trace}
             />

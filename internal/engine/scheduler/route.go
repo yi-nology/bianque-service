@@ -47,7 +47,19 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		// 错目标比反问更糟）。均须在 updatePinned 之前——反问轮不动锚点。
 		lowerInput := strings.ToLower(input)
 		auto := autonomousTurn(sess, history)
-		if sess.TargetPending {
+		// 接入引导卡（批次一百八十六）：凭证配置构式（凭证词×配置动词双锚定）确定性接
+		// 引导——名册匹配候选类型+深链凭证页「用一句话创建」预填。对话只指路，落库在
+		// 表单人工确认。反问衔接轮与机器身份会话不拦（前者用户在答上轮的问题，后者
+		// 告警/webhook 不会配凭证）。
+		if dec.Action != "clarify" && !auto {
+			if card := s.credentialGuideFace(input, lowerInput); card != nil {
+				dec = Decision{Target: TargetSelf, Priority: "P5", Source: "keyword",
+					Reason: "凭证配置意图（确定性识别），出接入引导卡", Guide: card,
+					Trace: []TraceNode{{Layer: "self", Label: "接入引导卡", Hit: true, Winner: true,
+						Detail: "凭证词×配置动词构式命中，免选路直接出卡（名册候选见卡面）"}}}
+			}
+		}
+		if sess.TargetPending && dec.Guide == nil {
 			if !s.maybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
 				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
 				//（下一轮 @term: 前缀确定性衔接）。
@@ -115,7 +127,10 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 		if len(dec.Slots) > 0 {
 			payload["slots"] = dec.Slots
 		}
-		if dec.Target == TargetSelf && s.d().Search != nil && dec.Action != "clarify" {
+		if dec.Guide != nil {
+			payload["guide"] = dec.Guide
+		}
+		if dec.Target == TargetSelf && dec.Guide == nil && s.d().Search != nil && dec.Action != "clarify" {
 			// 概念类且配了检索后端：实际派发 websearch 调研（下方 switch 同路径）。
 			// 路由事件如实报实际 target——路由台账与环节树/用量归因对得上账；
 			// 决策树同步补一个派发调整节点，落点与台账一致。clarify 例外：反问派发

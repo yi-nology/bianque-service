@@ -109,6 +109,9 @@ type Deps struct {
 	// 链模板 notify 节点推送缝（spec 2026-09-18-chain-v2-workflow §6；生产=Notifier.ChainNotify）：
 	// 返回 false=未配置/失败 → 节点降级留痕不阻塞链；nil=一律降级（观测有损原则）。
 	ChainNotify func(chainSlug, text string) bool
+	// 凭证类型名册 provider（批次一百八十六接入引导卡；组合根从凭证注册表 List() 投影；
+	// nil=引导层旁路——凭证配置构式按既有路由走）。engine 不依赖 credentials（policy 红线）。
+	CredentialTypes func() []CredentialTypeMeta
 	// 链内 execute 节点总闸（spec §14；conf chain.allow_execute，env BQ_CHAIN_ALLOW_EXECUTE）：
 	// false（缺省）= execute 节点一律降级留痕不执行——平台不开闸，模板写了也不跑。
 	ChainAllowExecute bool

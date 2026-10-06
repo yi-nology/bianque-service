@@ -18,10 +18,11 @@ const CATEGORY_LABEL: Record<string, string> = {
   itsm: '工单',
   storage: '对象存储',
   generic: '通用服务',
+  devops: '研发协作',
   other: '其他',
 };
 // 分组展示顺序（未列出的组按字母序缀在后面）。
-const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage', 'generic'];
+const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage', 'generic', 'devops'];
 const categoryRank = (c: string) => {
   const i = CATEGORY_ORDER.indexOf(c);
   return i === -1 ? CATEGORY_ORDER.length : i;
@@ -99,6 +100,22 @@ export function CredentialsView() {
   useEffect(() => {
     fetchList();
     fetchAudit();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 深链预填（批次一百八十六）：#/credentials?nl=<话术>&type=<类型名>——对话接入引导卡
+  // 直达本页。nl 只填「用一句话创建」输入框不自动生成（确认权在用户）；hash query 不清
+  // （刷新/分享回链同效）。
+  useEffect(() => {
+    const m = window.location.hash.match(/\?(.*)$/);
+    if (!m) return;
+    const params = new URLSearchParams(m[1]);
+    const nl = params.get('nl')?.trim();
+    if (!nl) return;
+    setNlText(nl);
+    const typ = params.get('type');
+    void Promise.resolve().then(() =>
+      message.info(typ ? `已带上对话里的话术（目标类型 ${typ}），点「生成草稿」继续` : '已带上对话里的话术，点「生成草稿」继续'),
+    );
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const typeOf = (name: string) => types.find((t) => t.name === name);

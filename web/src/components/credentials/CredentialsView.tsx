@@ -2,7 +2,7 @@
 // + 按类型 schema 动态表单 + 审计轨迹。
 // 语义提醒：凭证在 MCP server 进程启动时装载（staging-at-boot），修改需重启生效。
 import { App as AntApp, Alert, Button, Card, Empty, Input, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
-import { fmtDateTime } from '../../utils/datetime';
+import { fmtDateTime, fmtRelative } from '../../utils/datetime';
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import * as credApi from '../../api/credentials';
@@ -353,6 +353,11 @@ export function CredentialsView() {
                             <Space size={6}>
                               <b>{r.name}</b>
                               <Tag color="blue">{r.type}</Tag>
+                              {r.type === 'oauth2' && (
+                                r.masked?.access_token
+                                  ? <Tag color="green" style={{ marginRight: 0 }}>已授权</Tag>
+                                  : <Tag style={{ marginRight: 0 }}>未授权</Tag>
+                              )}
                             </Space>
                           }
                           extra={
@@ -378,6 +383,16 @@ export function CredentialsView() {
                           }
                         >
                           <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                            {r.type === 'oauth2' && r.masked?.expires_at && (
+                              <div style={{ fontSize: 11, marginBottom: 4 }}>
+                                <Typography.Text type="secondary">
+                                  Token 到期：{fmtRelative(r.masked.expires_at)}
+                                  {new Date(r.masked.expires_at).getTime() < Date.now() && (
+                                    <Typography.Text type="danger">（已过期，等待自动续期或重新授权）</Typography.Text>
+                                  )}
+                                </Typography.Text>
+                              </div>
+                            )}
                             {Object.entries(r.masked).map(([k, v]) => (
                               <Typography.Text key={k} style={{ fontSize: 12 }} type="secondary">
                                 {k}: <Typography.Text code>{v}</Typography.Text>

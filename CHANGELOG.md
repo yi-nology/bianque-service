@@ -3,6 +3,23 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十八 · 报告打字机流式渲染升级+登录框品牌头
+
+### Fixed
+- **打字机揭示期 markdown 脚手架闪现**：逐字揭示的中间态是未闭合 markdown
+  （`**结论` 半截强调符/半行表格），react-markdown 只能按字面显示待闭合才跳格式。
+  揭示期渲染器换 XMarkdown 流式（未闭合 token 优雅渲染，同挂 `.report-md` 排版）；
+  揭示完成切回 react-markdown 终态（净化+Setext 中和管线锚点不动）。32 帧轮询实证：
+  XMarkdown 全程挂载、`**` 字面闪现零帧。
+
+### Changed
+- 登录框品牌头：葫芦标+「登录扁鹊」+一句话定位居中压在 tabs 上，与欢迎台/空态
+  品牌同源。
+
+### 验证
+vitest 348/348；tsc/eslint 干净；console-build/go build 成对；architecture-check 过；
+8931 沙盘实弹目检（打字中态+完成态+登录框）；e2e 不跑（纯前端展示面零触面）。
+
 ## [Phase④] - 2026-10-06 · 批次一百六十七 · 控制台对话面 X 化深度（输入台内聚+证据溯源卡）
 
 ### Added

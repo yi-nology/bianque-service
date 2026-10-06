@@ -27,6 +27,11 @@ import type { ChartSpecVM } from '../../types/domain';
 
 // react-markdown 生态经懒加载边界隔离（见 Markdown.tsx）：首屏不下载，报告到达时按需拉取。
 const Markdown = lazy(() => import('./Markdown'));
+// XMarkdown（批次一百六十八）：打字机揭示期的流式渲染器——逐字揭示的中间态是
+// 「未闭合 markdown」（`**结论` / 半行表格），react-markdown 只能按字面闪现脚手架
+// 待闭合才跳格式；XMarkdown 流式缓存对未闭合 token 优雅渲染。终态仍走 react-markdown
+// （批一百五十七/一百五十九以生产报告实弹验证的净化+Setext 中和管线锚在该渲染器上）。
+const XMarkdown = lazy(() => import('@ant-design/x-markdown'));
 
 // 净化+证据切分一次算好：reveal 缓存键=净化后文本（同文二次渲染秒出不受净化影响）。
 function useSanitizedReport(markdown: string) {
@@ -113,12 +118,20 @@ export function ReportCard({
         </Space>
       }
     >
-      {/* 复制永远给全文；揭示未完成时容器挂 typing 类，行尾光标由 CSS ::after 接管（react-markdown 不渲染内联 HTML）。
-          chunk 加载窗口内的 fallback 用等宽明文占位，容器与类名不变——排版与光标动画无缝衔接。 */}
+      {/* 复制永远给全文；揭示中容器挂 typing 类，行尾光标由 CSS ::after 接管。
+          揭示期渲染器= XMarkdown 流式（未闭合 markdown 不闪字面脚手架，批次一百六十八）；
+          chunk 加载窗口内的 fallback 用等宽明文占位，容器与类名不变。揭示完成切回
+          react-markdown 终态渲染（净化管线锚点），两者同挂 .report-md 排版零跳变。 */}
       <div className={typing ? 'report-md report-md-typing' : 'report-md'}>
-        <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}>
-          <Markdown text={text} />
-        </Suspense>
+        {typing ? (
+          <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}>
+            <XMarkdown content={text} streaming={{ hasNextChunk: true }} escapeRawHtml disableDefaultStyles />
+          </Suspense>
+        ) : (
+          <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}>
+            <Markdown text={text} />
+          </Suspense>
+        )}
       </div>
       {/* 证据要点折叠（批次一百五十七）：证据编号是结论引用的锚（批一百三十八），保留
           可查但默认收起——20 行「[工具]（关键行：…）（编号：…）」不顶在结论与影响范围之间。

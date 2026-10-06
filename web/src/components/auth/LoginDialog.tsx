@@ -1,11 +1,13 @@
 // 登录/注册对话框（spec 2026-09-21-identity-isolation-accesslog）：登录态获取与
 // 受控注册（邀请码闸门）双 tab；OIDC 实例加挂 SSO 入口（批次九十二，enabled 才渲染
 // ——发起走全页 302 非 fetch，成功经 bootstrap ?token= 落库）。
-import { Button, Form, Input, Modal, Tabs, App as AntApp } from 'antd';
+// 品牌头（批次一百六十八）：葫芦标+一句话定位居中压在 tabs 上，首印象与欢迎台同源。
+import { Button, Form, Input, Modal, Tabs, App as AntApp, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { clientId, errMsg } from '../../api/client';
 import { oidcStatus } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
+import { BianqueMark } from '../shared/BianqueMark';
 
 export function LoginDialog() {
   const { message } = AntApp.useApp();
@@ -44,10 +46,26 @@ export function LoginDialog() {
   };
 
   return (
-    <Modal title="登录扁鹊" open={loginOpen} onCancel={() => {
-            setAnonEscaped(true);
-            setLoginOpen(false);
-          }} footer={null} width={400} destroyOnClose>
+    <Modal
+      open={loginOpen}
+      onCancel={() => {
+        setAnonEscaped(true);
+        setLoginOpen(false);
+      }}
+      footer={null}
+      width={400}
+      destroyOnClose
+      title={null}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, margin: '2px 0 10px' }}>
+        <BianqueMark size={40} />
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          登录扁鹊
+        </Typography.Title>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          智能运维诊断台 · 提问与管理功能需登录使用
+        </Typography.Text>
+      </div>
       <Tabs
         items={[
           {

@@ -125,12 +125,12 @@ func (s *CredentialSvc) NlDraft(ctx context.Context, text string) (CredentialNlD
 
 // nlDraftParsed 校验中间形态。raw 保留原稿供自修轮回喂。
 type nlDraftParsed struct {
-	raw           string
-	typ           string
-	name          string
-	fields        map[string]string
-	labels        []string
-	scope         string
+	raw            string
+	typ            string
+	name           string
+	fields         map[string]string
+	labels         []string
+	scope          string
 	strippedSecret bool
 }
 

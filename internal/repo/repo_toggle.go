@@ -63,7 +63,7 @@ func GetMcpToggle(ctx context.Context, db *gorm.DB, server string) (*model.McpTo
 // CredsOverride="" 是合法终态，禁改回 struct Updates 跳零值形态）。
 func UpsertMcpToggle(ctx context.Context, db *gorm.DB, t *model.McpToggle) error {
 	return db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "server"}},
+		Columns:   []clause.Column{{Name: "server"}},
 		DoUpdates: clause.AssignmentColumns([]string{"disabled", "pack_activated", "creds_override", "updated_by", "updated_at"}),
 	}).Create(t).Error
 }

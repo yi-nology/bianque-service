@@ -92,7 +92,7 @@ func chainStringList(v any) []string {
 }
 
 // chainRender 模板渲染：{{input}}/{{host}}/{{summary}}/{{followups}}
-//（summary=最近报告摘要；followups=最近报告的待跟进单行，结构化优先回退 needs_followup；
+// （summary=最近报告摘要；followups=最近报告的待跟进单行，结构化优先回退 needs_followup；
 // 无则空串）。
 func chainRender(tpl string, st *chainRunState, host string) string {
 	r := strings.NewReplacer(

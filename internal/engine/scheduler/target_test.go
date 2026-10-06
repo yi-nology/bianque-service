@@ -3,8 +3,8 @@
 package scheduler
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"testing/fstest"

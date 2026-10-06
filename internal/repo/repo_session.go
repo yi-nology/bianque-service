@@ -115,7 +115,7 @@ func updateFinalColumns(exec *gorm.DB, sessionID, report string, reportJSON *str
 }
 
 // SetSessionPendingAsk 目标/标准化反问待确认卡数据（批次一百三十八）：question 空=清除
-//（消解/逃逸轮调用；仅在有数据时才发 UPDATE，未挂过卡的会话零写放大）。
+// （消解/逃逸轮调用；仅在有数据时才发 UPDATE，未挂过卡的会话零写放大）。
 func SetSessionPendingAsk(ctx context.Context, db *gorm.DB, sessionID, question, options string) error {
 	if question == "" {
 		res := db.WithContext(ctx).Model(&model.Session{}).

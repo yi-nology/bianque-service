@@ -37,11 +37,11 @@ var wecomAPIBase = "https://qyapi.weixin.qq.com"
 // WecomChannel 企微回调通道。
 type WecomChannel struct {
 	id      string
-	token   string   // 回调验签 token
-	aesKey  []byte   // 32B（EncodingAESKey+"=" Base64 解码）
-	corpID  string   // 企业 ID（应用消息 access_token）
-	secret  string   // 应用消息 corpsecret
-	agentID int      // 应用 agentid
+	token   string // 回调验签 token
+	aesKey  []byte // 32B（EncodingAESKey+"=" Base64 解码）
+	corpID  string // 企业 ID（应用消息 access_token）
+	secret  string // 应用消息 corpsecret
+	agentID int    // 应用 agentid
 
 	tokMu    sync.Mutex
 	accToken string
@@ -158,11 +158,11 @@ func (w *WecomChannel) Encrypt(msg, receiveid, timestamp, nonce string) (encrypt
 
 // wecomInboundMsg 智能机器人回调载荷（字段按企微文档宽松解析——未知形态忽略）。
 type wecomInboundMsg struct {
-	MsgID           string `json:"msgid"`
-	MsgType         string `json:"msgtype"`
-	ChatType        string `json:"chattype"` // single | group
-	ConversationID  string `json:"conversationid"`
-	From            struct {
+	MsgID          string `json:"msgid"`
+	MsgType        string `json:"msgtype"`
+	ChatType       string `json:"chattype"` // single | group
+	ConversationID string `json:"conversationid"`
+	From           struct {
 		UserID string `json:"userid"`
 	} `json:"from"`
 	Text struct {
@@ -308,7 +308,6 @@ func (w *WecomChannel) VerifyURL(msgSignature, timestamp, nonce, echostr string)
 	plain, _, err := w.Decrypt(echostr)
 	return plain, err
 }
-
 
 // ── 协议小助手 ──
 

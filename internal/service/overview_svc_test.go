@@ -268,8 +268,8 @@ func TestOverviewAggregateWindowDeltas(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seed("wd-a", model.SessionSucceeded, todayMid, 1.0)            // 当前 14 日窗
-	seed("wd-b", model.SessionFailed, todayMid, 0.5)              // 当前窗失败
+	seed("wd-a", model.SessionSucceeded, todayMid, 1.0)                       // 当前 14 日窗
+	seed("wd-b", model.SessionFailed, todayMid, 0.5)                          // 当前窗失败
 	seed("wd-prev", model.SessionSucceeded, dayStart.AddDate(0, 0, -20), 2.0) // 上一 14 日窗 [D-28, D-14)
 	seed("wd-old", model.SessionSucceeded, dayStart.AddDate(0, 0, -40), 9.0)  // 两窗之外
 
@@ -319,7 +319,10 @@ func TestOverviewInsightFaces(t *testing.T) {
 		CreatedAt: todayMid, UpdatedAt: todayMid}).Error)
 
 	// llm_usage 时延样本（u1: 100/300，admin 会话: 200/400）→ 全量 p50=200/p95=400
-	for _, d := range []struct{ sid string; ms int64 }{
+	for _, d := range []struct {
+		sid string
+		ms  int64
+	}{
 		{"ins-u1", 100}, {"ins-u1", 300}, {"ins-adm", 200}, {"ins-adm", 400},
 	} {
 		must(db.Create(&model.Event{SessionID: d.sid, Type: "llm_usage", Level: "info",
@@ -431,7 +434,7 @@ func TestUsageReportTeamsDurationAndModel(t *testing.T) {
 
 	for _, ms := range []int64{100, 300} {
 		must(db.Create(&model.Event{SessionID: "ur-a1", Type: "llm_usage", Level: "info",
-			Payload: []byte(`{"model":"gpt-x","prompt_tokens":1,"completion_tokens":1,"duration_ms":` + fmtInt(ms) + `,"cost_usd":0.15}`),
+			Payload:   []byte(`{"model":"gpt-x","prompt_tokens":1,"completion_tokens":1,"duration_ms":` + fmtInt(ms) + `,"cost_usd":0.15}`),
 			CreatedAt: now}).Error)
 	}
 
@@ -492,7 +495,7 @@ func TestOverviewActivityFeed(t *testing.T) {
 			Payload: []byte(`{}`), CreatedAt: now}).Error)
 	}
 	seed("act-u", "session_created")
-	seed("act-u", "tool_call")       // 白名单外：不进活动流
+	seed("act-u", "tool_call") // 白名单外：不进活动流
 	seed("act-u", "session_finished")
 	seed("act-v", "session_created")
 	seed("act-v", "verdict_judged")
@@ -531,16 +534,16 @@ func TestOverviewActivityFeed(t *testing.T) {
 
 func TestClassifyFailure(t *testing.T) {
 	cases := map[string]string{
-		"session budget exhausted":            "budget",
-		"会话预算耗尽":                              "budget",
-		"LLM call timed out after 30s":        "timeout",
-		"context deadline exceeded":           "timeout",
-		"api request failed with 429":         "rate_limit",
-		"401 unauthorized: bad api key":       "auth",
-		"mcp server tool exec failed":         "tool_mcp",
+		"session budget exhausted":              "budget",
+		"会话预算耗尽":                                "budget",
+		"LLM call timed out after 30s":          "timeout",
+		"context deadline exceeded":             "timeout",
+		"api request failed with 429":           "rate_limit",
+		"401 unauthorized: bad api key":         "auth",
+		"mcp server tool exec failed":           "tool_mcp",
 		"dial tcp 10.0.0.1: connection refused": "network",
-		"openai model completion error":       "llm",
-		"某种未知错误":                              "other",
+		"openai model completion error":         "llm",
+		"某种未知错误":                                "other",
 	}
 	for in, want := range cases {
 		if got := classifyFailure(in); got != want {

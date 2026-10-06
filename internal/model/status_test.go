@@ -27,12 +27,12 @@ func TestCanTransitionSession(t *testing.T) {
 		}
 	}
 	illegal := [][2]string{
-		{SessionSucceeded, SessionFailed},   // 终态互转
-		{SessionSucceeded, SessionRunning},  // 终态必须经 created 重开
-		{SessionTimedOut, SessionCreated},   // 超时产出存疑，须人工显性复核（Cancel→续跑路径）
-		{SessionTimedOut, SessionRunning},   // 同上
-		{SessionFailed, SessionRunning},     // 同上
-		{SessionCreated, SessionSucceeded},  // 未编排不可落成功
+		{SessionSucceeded, SessionFailed},  // 终态互转
+		{SessionSucceeded, SessionRunning}, // 终态必须经 created 重开
+		{SessionTimedOut, SessionCreated},  // 超时产出存疑，须人工显性复核（Cancel→续跑路径）
+		{SessionTimedOut, SessionRunning},  // 同上
+		{SessionFailed, SessionRunning},    // 同上
+		{SessionCreated, SessionSucceeded}, // 未编排不可落成功
 		{SessionWaitingApproval, SessionCreated},
 		{SessionCancelled, SessionSucceeded},
 	}

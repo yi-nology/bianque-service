@@ -68,7 +68,7 @@ type ExpertSvc struct {
 	mu *sync.Mutex // 写操作串行（各服务独立锁——批次五十三曾试插件域共享受挫：
 	// inventory 持锁调 reload/Resync 会与本锁自锁死锁；跨服务一致性由 DB 行级
 	// upsert + 快照原子换新保证，原「各自为政」口径经裁定维持）
-	rebuild func(*agents.Snapshot) error // main 注入：重建 Guard/Runner/Intent 并 Swap；nil=no-op（测试）
+	rebuild      func(*agents.Snapshot) error    // main 注入：重建 Guard/Runner/Intent 并 Swap；nil=no-op（测试）
 	mcpDeclsSink func(map[string]agents.MCPDecl) // 包声明 MCP 汇缝（批次一百八十七；SetMCPDeclsSink 注入）
 }
 

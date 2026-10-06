@@ -242,4 +242,14 @@ func TestMaybeTermClarifyGate(t *testing.T) {
 	if dec.Autonomy != AutonomyTermSkipped || dec.Action != "" || dec.Target != TargetFault {
 		t.Fatalf("自主跳过应原决策直通+标记: %+v", dec)
 	}
+	// 追加三勘误：反问资格不成立时自主轮不得打标——标记语义=「反事实反问存在且被
+	// 压缩」，无槽位（本就无反问资格）打标=观测面膨胀（深挖自审实锤）。
+	dec = mk()
+	dec.Slots = Slots{}
+	if s.maybeTermClarify(dec, "", "", true) {
+		t.Fatal("无标准化槽位不问")
+	}
+	if dec.Autonomy != "" {
+		t.Fatalf("资格不成立不应打标: %+v", dec)
+	}
 }

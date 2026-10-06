@@ -99,7 +99,10 @@ func (s *UserSvc) SetOidc(autoLink bool) *UserSvc { s.oidcAutoLink = autoLink; r
 // SetRegisterDisabled 注册面关闭闸（批次一百六十二攻击面收敛；conf auth.register_disabled
 // /env BQ_AUTH_REGISTER_DISABLED）。关闭后 Register 一律拒绝——部署级 kill switch，
 // 邀请码+IP 日限之外的第二个闸。
-func (s *UserSvc) SetRegisterDisabled(disabled bool) *UserSvc { s.registerDisabled = disabled; return s }
+func (s *UserSvc) SetRegisterDisabled(disabled bool) *UserSvc {
+	s.registerDisabled = disabled
+	return s
+}
 
 // SetSeed 注入 admin 播种口令（password 空=随机生成 16 位口令，经 SeedPassword 取出
 // 打印；显式配置 admin 值时登录响应带 default_password 改密标记）。

@@ -1,7 +1,7 @@
 // ticket_svc.go — 工单回写适配器（批次九十九，PHASE4 G8；闭环另一向）：
 // 诊断结论回写工单系统（Jira REST 评论 / PagerDuty Events API v2 备注），补齐
 // 「告警→诊断→回写工单」的闭环末段。出站经 netguard 过闸（SSRF）+ 凭证平面直传
-//（密钥不进 LLM 上下文）；适配器无状态（HTTP 语义，重试由调用方 webhook 重投承担）。
+// （密钥不进 LLM 上下文）；适配器无状态（HTTP 语义，重试由调用方 webhook 重投承担）。
 //
 // 范围（v1 如实声明）：只做「结论回写」（Jira comment / PagerDuty note）——工单创建/
 // 状态流转/双向取单为 v2 面；URL 凭证字段支持 Jira Cloud（atlassian.net）与自建
@@ -9,14 +9,14 @@
 package service
 
 import (
-	"net/url"
-	"encoding/base64"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -35,15 +35,15 @@ var pdURL = "https://events.pagerduty.com/v2/en/note"
 
 // TicketAdapter 工单系统类型词表。
 const (
-	TicketJira     = "jira"      // Server/DC 与 Cloud 同构 REST（Basic = user:token）
+	TicketJira      = "jira"      // Server/DC 与 Cloud 同构 REST（Basic = user:token）
 	TicketPagerDuty = "pagerduty" // Events API v2（Routing Key）
 )
 
 // TicketTarget 工单回投目标（凭证平面录入；告警/链回写按名称引用）。
 type TicketTarget struct {
-	Adapter string // jira|pagerduty
-	BaseURL string // jira: https://host（netguard 过闸）；pagerduty: 恒 events.pagerduty.com
-	Cred    string // Basic user:token（jira）或 Routing Key（pagerduty）
+	Adapter  string // jira|pagerduty
+	BaseURL  string // jira: https://host（netguard 过闸）；pagerduty: 恒 events.pagerduty.com
+	Cred     string // Basic user:token（jira）或 Routing Key（pagerduty）
 	IssueKey string // jira 工单键（PROJ-123）；pagerduty 空即可（dedup_key 走告警指纹）
 	// AllowLoopback 测试缝（零值=false=生产语义：回环一律拒——工单回写是外部输入面）。
 	AllowLoopback bool
@@ -103,7 +103,7 @@ func (s *TicketSvc) postJira(ctx context.Context, t TicketTarget, p TicketPayloa
 		return "", ekiterrors.NewBadRequestError("jira 回写需 base_url/credential/issue_key 三项")
 	}
 	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
-		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: "+err.Error())
+		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	body, err := json.Marshal(map[string]string{"body": commentBody(p)})
 	if err != nil {
@@ -135,7 +135,7 @@ func (s *TicketSvc) postPagerDuty(ctx context.Context, t TicketTarget, p TicketP
 		return "", ekiterrors.NewBadRequestError("pagerduty 回写需 routing key")
 	}
 	body, err := json.Marshal(map[string]any{
-		"routing_key": t.Cred,
+		"routing_key":  t.Cred,
 		"event_action": "annotate",
 		"dedup_key":    p.SessionID, // 会话 id 作去重锚（同会话多备注不重复建事件）
 		"payload": map[string]any{
@@ -147,7 +147,7 @@ func (s *TicketSvc) postPagerDuty(ctx context.Context, t TicketTarget, p TicketP
 		return "", err
 	}
 	if err := netguard.CheckURL(pdURL, true, t.AllowLoopback); err != nil {
-		return "", ekiterrors.NewBadRequestError("pagerduty 端点被出站守卫拒绝: "+err.Error())
+		return "", ekiterrors.NewBadRequestError("pagerduty 端点被出站守卫拒绝: " + err.Error())
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pdURL, bytes.NewReader(body))
 	if err != nil {
@@ -193,14 +193,14 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 		return "", ekiterrors.NewBadRequestError("jira 创建需 base_url/credential/project/issuetype/summary")
 	}
 	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
-		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: "+err.Error())
+		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	desc := textutil.TruncEllipsis(logredact.Redact(description), 4000)
 	body, err := json.Marshal(map[string]any{
 		"fields": map[string]any{
-			"project":   map[string]string{"key": project},
-			"issuetype": map[string]string{"name": issuetype},
-			"summary":   logredact.Redact(summary),
+			"project":     map[string]string{"key": project},
+			"issuetype":   map[string]string{"name": issuetype},
+			"summary":     logredact.Redact(summary),
 			"description": desc,
 		},
 	})
@@ -239,7 +239,7 @@ func (s *TicketSvc) TransitionJiraIssue(ctx context.Context, t TicketTarget, iss
 		return ekiterrors.NewBadRequestError("jira 流转需 base_url/credential/issue_key/transition_id")
 	}
 	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
-		return ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: "+err.Error())
+		return ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	body, err := json.Marshal(map[string]any{"transition": map[string]string{"id": transitionID}})
 	if err != nil {
@@ -270,7 +270,7 @@ func (s *TicketSvc) SearchJiraIssues(ctx context.Context, t TicketTarget, jql st
 		return nil, ekiterrors.NewBadRequestError("jira 搜索需 base_url/credential/jql")
 	}
 	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
-		return nil, ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: "+err.Error())
+		return nil, ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	if maxResults <= 0 || maxResults > 100 {
 		maxResults = 20

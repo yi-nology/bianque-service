@@ -34,9 +34,9 @@ import (
 
 // 测试缝合点（qqTokenURL 同纪律）。
 var (
-	wecomAibotWSURL           = "wss://openws.work.weixin.qq.com" // 官方网关
-	wecomAibotProbeTimeout    = 8 * time.Second                   // 探活认证窗口
-	wecomAibotMaxAuthFail     = 5                                 // 连续认证失败放弃阈值（终态显形）
+	wecomAibotWSURL        = "wss://openws.work.weixin.qq.com" // 官方网关
+	wecomAibotProbeTimeout = 8 * time.Second                   // 探活认证窗口
+	wecomAibotMaxAuthFail  = 5                                 // 连续认证失败放弃阈值（终态显形）
 )
 
 // aibot 帧命令（官方协议字面量；与 SDK v0.0.2 WsCmd 常量一致）。
@@ -49,7 +49,7 @@ const (
 
 // aibotFrame 网关帧（官方协议 op 无、cmd/headers/body/errcode 形态）。
 type aibotFrame struct {
-	Cmd     string          `json:"cmd,omitempty"`
+	Cmd     string `json:"cmd,omitempty"`
 	Headers struct {
 		ReqID string `json:"req_id"`
 	} `json:"headers"`
@@ -324,7 +324,7 @@ func (w *WecomAibotChannel) dispatch(f aibotFrame, handler func(InboundMessage))
 }
 
 // Send markdown 回投：aibot_send_msg 帧 chat_type 1/2 双档 + reqID 应答匹配
-//（智能机器人支持直发，无 QQ 式被动窗口）；ack errcode 非零显形。
+// （智能机器人支持直发，无 QQ 式被动窗口）；ack errcode 非零显形。
 func (w *WecomAibotChannel) Send(subject, chatType, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil

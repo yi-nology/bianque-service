@@ -11,9 +11,9 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -121,7 +121,6 @@ func fatalf(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", a...)
 	os.Exit(1)
 }
-
 
 // verifySkillsLock skills-lock.json 一致性复核（批次九十八）：锁内每条重算 sha256，
 // 不一致即 fatal（fail 方向安全）；另报「目录里有而锁里没有」的清单文件计数为警告面。

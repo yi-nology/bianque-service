@@ -59,7 +59,7 @@ func TestAutoResolveClarify(t *testing.T) {
 			{Label: "安全审计", Target: "specialists/security-assistant"},
 			{Label: "日志审计", Target: "workflow/log-analysis"},
 		},
-		Slots: Slots{SlotAction: {Value: "clarify", Source: "disambig", Evidence: "审计"}},
+		Slots:  Slots{SlotAction: {Value: "clarify", Source: "disambig", Evidence: "审计"}},
 		Reason: "消歧「审计」无法判定：先澄清：您要做的是安全审计还是日志审计？",
 		Trace: []TraceNode{
 			{Layer: "disambig", Label: "消歧「审计」", Hit: true},

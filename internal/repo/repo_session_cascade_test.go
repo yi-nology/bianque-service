@@ -95,11 +95,17 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 		{func() error { return db.Create(&model.SessionGrant{SessionID: "s-del", GrantKey: "*"}).Error }, model.SessionGrant{}.TableName()},
 		{func() error { return db.Create(&model.ImBinding{SessionID: "s-del"}).Error }, model.ImBinding{}.TableName()},
 		{func() error { return db.Create(&model.TicketLink{SessionID: "s-del"}).Error }, model.TicketLink{}.TableName()},
-		{func() error { return db.Create(&model.Artifact{SessionID: "s-del", ArtifactID: "art-1", Kind: "script", Title: "t"}).Error }, model.Artifact{}.TableName()},
+		{func() error {
+			return db.Create(&model.Artifact{SessionID: "s-del", ArtifactID: "art-1", Kind: "script", Title: "t"}).Error
+		}, model.Artifact{}.TableName()},
 		{func() error { return db.Create(&model.CaseStep{SessionID: "s-del", CaseID: "c1"}).Error }, model.CaseStep{}.TableName()},
 		{func() error { return db.Create(&model.Approval{SessionID: "s-del"}).Error }, model.Approval{}.TableName()},
-		{func() error { return db.Create(&model.Event{SessionID: "s-del", Type: "x", Payload: MustPayload(nil)}).Error }, model.Event{}.TableName()},
-		{func() error { return db.Create(&model.SessionInput{SessionID: "s-del", Status: InputConsumed, Content: "x"}).Error }, model.SessionInput{}.TableName()},
+		{func() error {
+			return db.Create(&model.Event{SessionID: "s-del", Type: "x", Payload: MustPayload(nil)}).Error
+		}, model.Event{}.TableName()},
+		{func() error {
+			return db.Create(&model.SessionInput{SessionID: "s-del", Status: InputConsumed, Content: "x"}).Error
+		}, model.SessionInput{}.TableName()},
 	}
 	for i, sd := range seed {
 		if err := sd.exec(); err != nil {
@@ -123,7 +129,7 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 		}
 	}
 	var vn int64
-	if err := db.Raw("SELECT COUNT(*) FROM " + model.ArtifactVersion{}.TableName() + " WHERE artifact_id = ?", "art-1").Row().Scan(&vn); err != nil {
+	if err := db.Raw("SELECT COUNT(*) FROM "+model.ArtifactVersion{}.TableName()+" WHERE artifact_id = ?", "art-1").Row().Scan(&vn); err != nil {
 		t.Fatal(err)
 	}
 	if vn != 0 {

@@ -26,12 +26,12 @@ type Overview struct {
 	RecentAudit      []model.Event
 	AgentDist        []repo.AgentCount // 近窗口专家环节调用 TOP8（柱状图）
 	LLM              OverviewLLM
-	WindowDays       int              // 聚合窗口天数（7/14/30，批次一百五十八）
-	Latency          *OverviewLatency // LLM 调用时延分位（nil=取数失败卡隐藏）
-	Quality          *OverviewQuality // 合议质量
+	WindowDays       int               // 聚合窗口天数（7/14/30，批次一百五十八）
+	Latency          *OverviewLatency  // LLM 调用时延分位（nil=取数失败卡隐藏）
+	Quality          *OverviewQuality  // 合议质量
 	Followups        *OverviewFollowup // 跟进率（批次一百八十九 R5 第一步；nil=取数失败卡隐藏）
 	Failures         *OverviewFailures // 失败归因
-	Alerts           *OverviewAlerts  // 告警汇总（仅 admin 视角聚合）
+	Alerts           *OverviewAlerts   // 告警汇总（仅 admin 视角聚合）
 }
 
 // OverviewLLM LLM 链路真实形态（mock 诚实化）：不配 key 的静默 mock 在总览页显形——

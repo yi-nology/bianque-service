@@ -6,7 +6,6 @@ package im
 import (
 	"context"
 	"crypto/aes"
-	"sort"
 	"crypto/cipher"
 	"crypto/sha1"
 	"encoding/base64"
@@ -14,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 )

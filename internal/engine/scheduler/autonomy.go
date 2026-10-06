@@ -98,7 +98,7 @@ func clarifyCandidateSummary(opts []ClarifyOption) string {
 }
 
 // memoryHintFace 记忆先读路由提示面：同主机近期 succeeded 会话的粘性绑定按次数聚合
-//（平票取最近——order 保持 updated_at 降序，先见者胜），达 min_sessions 下限且插拔
+// （平票取最近——order 保持 updated_at 降序，先见者胜），达 min_sessions 下限且插拔
 // 可用才接管。接管语义是「沿用经验」不是「改判」：Priority 随表目、Reason 写明统计
 // 依据，原自答 winner 节点降级留痕。
 func (s *Scheduler) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision) Decision {

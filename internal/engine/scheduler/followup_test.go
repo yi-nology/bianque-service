@@ -79,7 +79,7 @@ func TestFollowupLLMErrorFallsBack(t *testing.T) {
 }
 
 // TestFirstRoundSkipsFollowupFace 首轮（无 history）不走追问轮面：粘性判定照旧
-//（stub 的 stay 回复若被首轮消费说明面误激活——首轮无 history 时 stay 不在候选）。
+// （stub 的 stay 回复若被首轮消费说明面误激活——首轮无 history 时 stay 不在候选）。
 func TestFirstRoundSkipsFollowupFace(t *testing.T) {
 	r := followupRouter(t, `{"route":"stay","confidence":0.9,"reason":"不应被消费"}`)
 	dec := r.ClassifyPinned(context.Background(), "内存泄漏再帮我看下", "specialists/memory-analysis")

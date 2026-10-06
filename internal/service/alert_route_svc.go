@@ -188,8 +188,8 @@ func (s *AlertRouteSvc) List(ctx context.Context, v Viewer) ([]model.AlertRoute,
 
 // SyncFromConf yaml alert.chain_routes 一次性幂等 seed（批次一百一十二兼容迁移）：
 // 按 origin=conf + 关键五元组签名判重（severity/source/labels/chain）；已有即跳过
-//（conf 后续修改不再生效，控制台为单源）。conf 行不含团队语义——seed 行 TeamID 空
-//（全局），挂团走管理面。
+// （conf 后续修改不再生效，控制台为单源）。conf 行不含团队语义——seed 行 TeamID 空
+// （全局），挂团走管理面。
 func (s *AlertRouteSvc) SyncFromConf(ctx context.Context, routes []conf.AlertChainRoute) {
 	for i, r := range routes {
 		if strings.TrimSpace(r.Chain) == "" {

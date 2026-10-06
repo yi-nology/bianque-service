@@ -240,7 +240,8 @@ func TestRecoverInterruptedConvergesStalledSession(t *testing.T) {
 }
 
 // 跨副本死主回收：owner=他副本 的 running 会话，静默 <30m 不碰、>30m 收敛（两档阈值）。
-func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {	f := newFixture(t, 30*time.Second)
+func TestRecoverInterruptedDeadOwnerThreshold(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
 	ctx := context.Background()
 	// 给本副本一个身份（owner 判定用）
 	deps := f.sched.Deps()

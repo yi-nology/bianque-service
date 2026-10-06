@@ -139,8 +139,8 @@ func TestApplyMCPOverlay(t *testing.T) {
 	}
 	overlay := map[string]McpOverlay{
 		"gitlab-ops": {PackActivated: true, CredsOverride: []string{"gitlab:prod"}},
-		"sysprobe":   {PackActivated: true},  // conf 原生：不得翻转
-		"not-exist":  {PackActivated: true},  // 未知 server：无操作
+		"sysprobe":   {PackActivated: true}, // conf 原生：不得翻转
+		"not-exist":  {PackActivated: true}, // 未知 server：无操作
 	}
 	got := ApplyMCPOverlay(base, overlay)
 	if !got["gitlab-ops"].IsEnabled() {

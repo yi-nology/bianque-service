@@ -1,5 +1,5 @@
 // 派发优先级测试（批次一百九十三 R12）：creator→优先级映射语义 + 认领按优先级排序
-//（低值先认领——告警风暴不挤人工交互）。
+// （低值先认领——告警风暴不挤人工交互）。
 package repo_test
 
 import (
@@ -12,14 +12,14 @@ import (
 
 func TestSessionPriorityFor(t *testing.T) {
 	cases := map[string]int{
-		"":                      model.SessionPriorityHuman,
-		"zhangyi":               model.SessionPriorityHuman,
-		"im:feishu-1":           model.SessionPriorityChannel,
-		"ticket:jira-main":      model.SessionPriorityChannel,
-		"alerts:webhook":        model.SessionPriorityAlert,
-		"webhook:evt-1":         model.SessionPriorityWebhook,
-		"automation:patrol-1":   model.SessionPriorityAutomation,
-		"eval:run:7":            model.SessionPriorityAutomation,
+		"":                    model.SessionPriorityHuman,
+		"zhangyi":             model.SessionPriorityHuman,
+		"im:feishu-1":         model.SessionPriorityChannel,
+		"ticket:jira-main":    model.SessionPriorityChannel,
+		"alerts:webhook":      model.SessionPriorityAlert,
+		"webhook:evt-1":       model.SessionPriorityWebhook,
+		"automation:patrol-1": model.SessionPriorityAutomation,
+		"eval:run:7":          model.SessionPriorityAutomation,
 	}
 	for creator, want := range cases {
 		if got := model.SessionPriorityFor(creator); got != want {
@@ -41,8 +41,8 @@ func TestClaimPendingSessionsPriorityOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mk("sess-low", model.SessionPriorityAlert)    // 先建但优先级低
-	mk("sess-mid", model.SessionPriorityHuman)    // 后建但优先级高
+	mk("sess-low", model.SessionPriorityAlert) // 先建但优先级低
+	mk("sess-mid", model.SessionPriorityHuman) // 后建但优先级高
 	mk("sess-high", model.SessionPriorityAutomation)
 
 	claimed, err := repo.ClaimPendingSessions(ctx, db, "worker-a", 2)

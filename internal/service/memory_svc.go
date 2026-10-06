@@ -44,7 +44,7 @@ const (
 type MemorySvc struct {
 	db     *gorm.DB
 	router *llm.ModelRouter
-	teams  *TeamSvc // 团队域（批次一百一十五记忆团队维度；可 nil=全量退化）
+	teams  *TeamSvc   // 团队域（批次一百一十五记忆团队维度；可 nil=全量退化）
 	mu     sync.Mutex // 蒸馏串行（LLM 调用秒级，防并发烧钱；runbook 同款）
 
 	mockOverride *bool // 仅测试注入：强制 mock/真实路径
@@ -130,7 +130,7 @@ type MemoryManualInput struct {
 	Quote       string
 	Kind        string
 	Importance  string
-	TeamID     string // 团队维度（批次一百一十五）：空=global；非空=本队经验（建卡人须为本队成员/admin）
+	TeamID      string // 团队维度（批次一百一十五）：空=global；非空=本队经验（建卡人须为本队成员/admin）
 }
 
 // validateMemoryInput 枚举与长度校验（人工入口与蒸馏晋升共用）。
@@ -208,8 +208,8 @@ func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, a
 	}
 	atom := &model.MemoryAtom{
 		SubjectKind: subjectKind, Subject: subject, Assertion: assertion,
-		TeamID:      strings.TrimSpace(teamID),
-		Kind: "fact", Importance: "low",
+		TeamID: strings.TrimSpace(teamID),
+		Kind:   "fact", Importance: "low",
 		Status: model.MemoryAtomNeedsReview, CreatedBy: "event",
 	}
 	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)

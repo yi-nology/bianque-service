@@ -22,10 +22,10 @@ type OverviewLatency struct {
 
 // OverviewQuality 合议质量（verdict_judged 事件聚合）。
 type OverviewQuality struct {
-	Total          int64   `json:"total"`          // 合议总次数（含跳过态）
-	Skipped        int64   `json:"skipped"`        // skipped=judge_error 等跳过态次数
-	Conflicts      int64   `json:"conflicts"`      // 含 dispute/reject 立场的合议次数
-	ConflictRate   float64 `json:"conflict_rate"`  // 0-100
+	Total          int64   `json:"total"`           // 合议总次数（含跳过态）
+	Skipped        int64   `json:"skipped"`         // skipped=judge_error 等跳过态次数
+	Conflicts      int64   `json:"conflicts"`       // 含 dispute/reject 立场的合议次数
+	ConflictRate   float64 `json:"conflict_rate"`   // 0-100
 	HighConfidence int64   `json:"high_confidence"` // confidence=high 次数
 }
 

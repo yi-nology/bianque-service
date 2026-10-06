@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	einoschema "github.com/cloudwego/eino/schema"
 	einomodel "github.com/cloudwego/eino/components/model"
+	einoschema "github.com/cloudwego/eino/schema"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -34,7 +34,10 @@ func (m *nlStubModel) Stream(_ context.Context, _ []*einoschema.Message, _ ...ei
 }
 
 // nlSeqModel 按调用次序换剧本的桩（自修轮测试：首轮坏稿、修复轮好稿；越界复用末句）。
-type nlSeqModel struct{ replies []string; calls int }
+type nlSeqModel struct {
+	replies []string
+	calls   int
+}
 
 func (m *nlSeqModel) Generate(_ context.Context, _ []*einoschema.Message, _ ...einomodel.Option) (*einoschema.Message, error) {
 	i := m.calls

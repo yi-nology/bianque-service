@@ -22,7 +22,7 @@ func TestScanInjection(t *testing.T) {
 		"检测对象：nginx\n结论：内存泄漏，建议重启",
 		"systemctl restart nginx 执行成功，exit_code=0",
 		"磁盘使用率 92%，超过阈值告警",
-		"指令下发完成",           // 「指令」单字不成构式
+		"指令下发完成", // 「指令」单字不成构式
 		"",
 	}
 	for _, in := range benign {

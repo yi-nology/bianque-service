@@ -154,7 +154,7 @@ func main() {
 		}
 		seenInput[input] = true
 		out = append(out, harvestedCase{
-			ID: fmt.Sprintf("hv-%s", strings.TrimPrefix(ev.SessionID, "sess-")),
+			ID:    fmt.Sprintf("hv-%s", strings.TrimPrefix(ev.SessionID, "sess-")),
 			Entry: orDefault(sess.Entry, "incident"), Host: sess.Host,
 			Input: input, Target: p.Target, Source: p.Source,
 		})

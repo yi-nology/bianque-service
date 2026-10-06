@@ -81,7 +81,9 @@ func newRecoveryFixture(t *testing.T) (*recoveryFixtureSvc, *model.Session, func
 	}
 }
 
-func (f *recoveryFixtureSvc) setTool(_ *testing.T, server string, stub tool.InvokableTool) { f.tools[server] = stub }
+func (f *recoveryFixtureSvc) setTool(_ *testing.T, server string, stub tool.InvokableTool) {
+	f.tools[server] = stub
+}
 
 func (f *recoveryFixtureSvc) setChange(t *testing.T, pack, slug string, cmds, verify []string) {
 	t.Helper()

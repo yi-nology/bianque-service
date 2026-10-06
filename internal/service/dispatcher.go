@@ -22,7 +22,7 @@ const DefaultInflight = 8
 // 条件迁移结果被检查（零行即退出）——认领与迁移构成两道互斥。
 // 并发闸（max_inflight）：在飞槽位信号量，认领量不超过空闲槽位——告警风暴/自动化
 // 批量触发不再无界并发烧 LLM/DB（2026-10-03 会话平面审计）。maxInflight 负数=不限
-//（旧行为，tests 直构）。
+// （旧行为，tests 直构）。
 type Dispatcher struct {
 	db         *gorm.DB
 	sched      *scheduler.Scheduler

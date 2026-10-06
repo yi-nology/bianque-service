@@ -325,7 +325,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		Cluster:       cluster,
 		TargetPending: targetPending,
 		PolicyMode:    policyMode,
-		Creator:       creator, // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
+		Creator:       creator,                           // 提审分离链路起点（空=鉴权关闭期无身份，分离不生效）
 		Priority:      model.SessionPriorityFor(creator), // 派发优先级（批次一百九十三 R12）
 		// 匿名会话强制快档（spec 决策 6，auth.anon_force_fast 可关）：控 token 消耗的
 		// 第二杠杆——匿名不允许烧深度档长链。

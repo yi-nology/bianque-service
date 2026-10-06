@@ -11,10 +11,10 @@ import (
 // Session 会话（一次运维交互，含多轮输入）。表 bq_session。
 // Phase① 一次会话对应一个案例：CaseID 由服务层生成（<MMDD>-<4rand>），环节/审批/事件共用。
 type Session struct {
-	ID           uint64 `json:"id,omitempty"`
-	SessionID    string `json:"session_id,omitempty"`
-	CaseID       string `gorm:"index" json:"case_id,omitempty"`
-	Owner        string `gorm:"size:64" json:"owner,omitempty"` // 认领副本（worker 拉起语义）
+	ID        uint64 `json:"id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	CaseID    string `gorm:"index" json:"case_id,omitempty"`
+	Owner     string `gorm:"size:64" json:"owner,omitempty"` // 认领副本（worker 拉起语义）
 	// Deprecated: 待编排输入已单源 bq_session_input（2026-10-03 输入单源化）——旧列只剩
 	// 启动迁移读取（repo.MigratePendingInputLegacy）与 fork 在途承接的兼容读，新写入路径
 	// 一律走队列准入；列本身待存量数据迁移完成后的清理批再撤。
@@ -43,16 +43,16 @@ type Session struct {
 	// 在派发前主动反问「本机/远程主机/K8s 集群」，消解后写回 host/cluster 并清位
 	//（scheduler/target.go）。机器身份（告警/自动化/链）与 healthcheck/chain 入口不置位，
 	// 机器编排行为不变；host 仍按创建缺省落 localhost，下游零感知。
-	TargetPending bool   `gorm:"default:false" json:"target_pending,omitempty"`
+	TargetPending bool `gorm:"default:false" json:"target_pending,omitempty"`
 	// PendingQuestion/PendingOptions 目标反问待确认卡数据（批次一百三十八）：反问轮
 	// 落问题文本与结构化选项（[{label,target}]）供前端渲染可点选卡片；消解/逃逸轮清除
 	//（question 空=无待确认）。与 PendingClarify（消歧关键词挂起态）正交不复用。
 	PendingQuestion string `gorm:"size:256" json:"pending_question,omitempty"`
 	PendingOptions  string `gorm:"size:512" json:"pending_options,omitempty"`
-	Status        string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
-	CurrentStep   string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
-	Title         string `json:"title,omitempty"`
-	FinalReport string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
+	Status          string `gorm:"size:24;index" json:"status,omitempty"` // created|running|waiting_approval|succeeded|failed|cancelled|timed_out（timed_out=会话级时限强制收敛）
+	CurrentStep     string `gorm:"size:64" json:"current_step,omitempty"` // 当前 agent_slug
+	Title           string `json:"title,omitempty"`
+	FinalReport     string `gorm:"type:text" json:"final_report,omitempty"` // 渲染后 Markdown（用户可见，禁 JSON dump）
 	// FinalReportJSON 终报协议 JSON（批次一百三十七）：finalizeWithPlan 拼合产物的机器可读
 	// 真身——下游自动化/工单回写/外部集成消费此列（对标 HolmesGPT 全 JSON first-class），
 	// Markdown（FinalReport）仍是唯一用户可见面。写边界唯一（批次一百四十一坍缩）：
@@ -265,10 +265,10 @@ const (
 // （[{id,entry,host,input,expect_routes[]}]，与 scripts/eval-golden/cases.tsv 同信息面）。
 // 表 bq_eval_set。
 type EvalSet struct {
-	ID        uint64    `json:"id"`
-	Name      string    `gorm:"size:64;uniqueIndex" json:"name"`
-	CasesJSON string    `gorm:"type:text" json:"-"`
-	CaseCount int       `json:"case_count"`
+	ID        uint64 `json:"id"`
+	Name      string `gorm:"size:64;uniqueIndex" json:"name"`
+	CasesJSON string `gorm:"type:text" json:"-"`
+	CaseCount int    `json:"case_count"`
 	// TeamID 团队作用域（批次一百一十六）：空=全局；非空=团队案例集（异队不可见）。
 	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
 	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
@@ -440,12 +440,12 @@ func (Alert) TableName() string { return "bq_alert" }
 // agents.ChainDef 的 JSON 形态；Enabled 即运行真值（启动装配与 reload 以 DB 为准，
 // 与专家 toggle 同纪律）。删除仅限停用态、有 automation 绑定拒绝（服务层裁决）。
 type ChainTemplate struct {
-	ID          string    `gorm:"size:32;primaryKey" json:"id"`
-	Slug        string    `gorm:"size:128;uniqueIndex" json:"slug"` // ^workflow/custom/[a-z0-9-]+$
-	Name        string    `gorm:"size:128" json:"name"`
-	Description string    `gorm:"size:512" json:"description"`
-	Spec        []byte    `gorm:"type:text" json:"spec"` // agents.ChainDef JSON
-	Enabled     bool      `json:"enabled"`
+	ID          string `gorm:"size:32;primaryKey" json:"id"`
+	Slug        string `gorm:"size:128;uniqueIndex" json:"slug"` // ^workflow/custom/[a-z0-9-]+$
+	Name        string `gorm:"size:128" json:"name"`
+	Description string `gorm:"size:512" json:"description"`
+	Spec        []byte `gorm:"type:text" json:"spec"` // agents.ChainDef JSON
+	Enabled     bool   `json:"enabled"`
 	// TeamID 团队作用域（批次一百一十六，拍板点落定「按资产」）：空=全局（admin 建，
 	// 全员可用）；非空=团队自有链（建团者/owner/成员建，异队不可见不可用）。包声明链
 	// （packChains）不落本表不受影响——团队化只覆盖用户创建的自定义链。
@@ -577,9 +577,9 @@ func (Team) TableName() string { return "bq_team" }
 // TeamMember 成员关系（username 引用 bq_user；删用户不级联——成员清理走管理面）。
 // 表 bq_team_member。
 type TeamMember struct {
-	ID        uint64    `json:"id"`
-	TeamSlug  string    `gorm:"size:32;uniqueIndex:uq_team_member,priority:1" json:"team_slug"`
-	Username  string    `gorm:"size:64;uniqueIndex:uq_team_member,priority:2" json:"username"`
+	ID       uint64 `json:"id"`
+	TeamSlug string `gorm:"size:32;uniqueIndex:uq_team_member,priority:1" json:"team_slug"`
+	Username string `gorm:"size:64;uniqueIndex:uq_team_member,priority:2" json:"username"`
 	// Role 团队长角色（批次一百一十四）：owner=团队长（管本队成员/资源）| member=普通
 	// 成员。建团即插 owner 行；存量团队 CreatedBy 兜底（IsOwner 双判）。
 	Role      string    `gorm:"size:8;default:member" json:"role,omitempty"`
@@ -658,7 +658,7 @@ func (ChainResume) TableName() string { return "bq_chain_resume" }
 // 事件静默期不再被他副本按死主静默阈值误收）；租约过期的副本名下会话不等静默阈值
 // 快速回收。行数=副本数，量级极小。表 bq_instance_heartbeat。
 type InstanceHeartbeat struct {
-	InstanceID string `gorm:"primaryKey;size:64" json:"instance_id"`
+	InstanceID string    `gorm:"primaryKey;size:64" json:"instance_id"`
 	LastBeat   time.Time `json:"last_beat"`
 }
 
@@ -728,15 +728,15 @@ type MemoryAtom struct {
 	Status       string  `gorm:"size:16;index" json:"status"` // active|needs_review|superseded|deprecated
 	SupersededBy *uint64 `json:"superseded_by,omitempty"`
 	// SourceCaseID/SourceSessionID 溯源（人工新建时留空/填 manual）。
-	SourceCaseID    string    `gorm:"size:64" json:"source_case_id,omitempty"`
-	SourceSessionID string    `gorm:"size:64" json:"source_session_id,omitempty"`
-	CreatedBy       string    `gorm:"size:32" json:"created_by"` // distill|user|event（批次九十一 webhook sink=memory）
+	SourceCaseID    string `gorm:"size:64" json:"source_case_id,omitempty"`
+	SourceSessionID string `gorm:"size:64" json:"source_session_id,omitempty"`
+	CreatedBy       string `gorm:"size:32" json:"created_by"` // distill|user|event（批次九十一 webhook sink=memory）
 	// TeamID 团队维度（批次一百一十五）：空=global（全员可召回）；非空=bq_team.slug
 	//（团队经验事实，成员召回 global+本队 两层；管理面成员可见本队行）。
-	TeamID string    `gorm:"size:32;index" json:"team_id,omitempty"`
-	Hits   int       `json:"hits"` // 召回命中计数（观测用）
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
+	Hits      int       `json:"hits"` // 召回命中计数（观测用）
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (MemoryAtom) TableName() string { return "bq_memory_atom" }
@@ -842,10 +842,10 @@ type WebhookSource struct {
 	Template   string `gorm:"type:text" json:"template,omitempty"`   // 会话输入模板 {{path}} 占位；空=载荷原文
 	// Sink 事件去向（批次九十一）：空=建会话（现状）；memory=事件→事实卡候选
 	//（needs_review 待裁决，机器身份 createdBy=event；锚点 host/cluster 必配一，不建会话）。
-	Sink              string    `gorm:"size:16" json:"sink,omitempty"`
-	SignatureRequired bool      `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
-	RatePerMin        int       `json:"rate_per_min,omitempty"`                  // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
-	Enabled           bool      `gorm:"default:true" json:"enabled"`
+	Sink              string `gorm:"size:16" json:"sink,omitempty"`
+	SignatureRequired bool   `gorm:"default:false" json:"signature_required"` // true=必须 HMAC-SHA256 签名头（不收裸 token）
+	RatePerMin        int    `json:"rate_per_min,omitempty"`                  // 每分钟触发上限（0=不限；内存令牌，cluster 按副本计）
+	Enabled           bool   `gorm:"default:true" json:"enabled"`
 	// TeamID 团队作用域（批次一百一十二，入口平面团队化收官）：空=全局仅 admin；
 	// 非空=成员可管本队源，事件产出会话随源落团（成员只读可见）。
 	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
@@ -861,12 +861,12 @@ func (WebhookSource) TableName() string { return "bq_webhook_source" }
 // Chain 空=纯挂团路由（不改动默认 severity 映射，仅落团）；命中路由的 TeamID 决定
 // 告警产出会话的团队归属（未命中路由=全局机器会话）。表 bq_alert_route。
 type AlertRoute struct {
-	ID        uint64    `json:"id"`
-	Name      string    `gorm:"size:128" json:"name,omitempty"`    // 人读名（管理面展示；可空）
-	Severity  string    `gorm:"size:16" json:"severity,omitempty"` // critical|warning|…（空=任意）
-	Source    string    `gorm:"size:64" json:"source,omitempty"`   // 告警源标识（空=任意）
-	Labels    string    `gorm:"type:text" json:"labels,omitempty"` // JSON map 全键值命中
-	Chain     string    `gorm:"size:128" json:"chain,omitempty"`   // 诊断链 slug（空=不绑链，纯落团路由）
+	ID       uint64 `json:"id"`
+	Name     string `gorm:"size:128" json:"name,omitempty"`    // 人读名（管理面展示；可空）
+	Severity string `gorm:"size:16" json:"severity,omitempty"` // critical|warning|…（空=任意）
+	Source   string `gorm:"size:64" json:"source,omitempty"`   // 告警源标识（空=任意）
+	Labels   string `gorm:"type:text" json:"labels,omitempty"` // JSON map 全键值命中
+	Chain    string `gorm:"size:128" json:"chain,omitempty"`   // 诊断链 slug（空=不绑链，纯落团路由）
 	// TeamID 团队作用域：命中路由的告警产出会话落该团队（入口挂团语义）。
 	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
 	Enabled   bool      `json:"enabled"`

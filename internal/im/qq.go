@@ -118,7 +118,7 @@ func (q *QQChannel) Connected() bool {
 }
 
 // Start 阻塞运行网关长连接（ctx 取消退出）：凭证探活先行显形 → 断链退避重连
-//（1s 倍增至 60s，会话存活则 RESUME 续约）。运行期异常内部消化（与飞书/钉钉 SDK
+// （1s 倍增至 60s，会话存活则 RESUME 续约）。运行期异常内部消化（与飞书/钉钉 SDK
 // 内置重连同语义——Start 返回错误即终态失败，条目不再拉起）。
 func (q *QQChannel) Start(ctx context.Context, handler func(InboundMessage)) error {
 	if err := QQProbe(q.appID, q.appSecret); err != nil {

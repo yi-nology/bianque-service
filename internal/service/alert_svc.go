@@ -67,9 +67,9 @@ type AlertSvc struct {
 	token          string
 	mergeWindow    time.Duration
 	mergeMax       int
-	corrWindow     time.Duration          // 关联降噪窗口（批次九十一；0=关）
-	changeSources  []string               // 变更关联 webhook 事件源名单（空=关）
-	callbackClient *http.Client           // 轻量回写回推客户端（C1）
+	corrWindow     time.Duration // 关联降噪窗口（批次九十一；0=关）
+	changeSources  []string      // 变更关联 webhook 事件源名单（空=关）
+	callbackClient *http.Client  // 轻量回写回推客户端（C1）
 	log            AlertLogger
 }
 

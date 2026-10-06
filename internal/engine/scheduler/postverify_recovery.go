@@ -97,14 +97,14 @@ func (s *Scheduler) alertStillFiring(ctx context.Context, sess *model.Session, o
 	firing := strings.Contains(body, payload.Fingerprint)
 	if firing {
 		out.evidence = append(out.evidence, protocol.Evidence{
-			Tool: "am_alerts",
-			Snippet: truncRunes("alert "+payload.Fingerprint+" 仍在 firing，指标未恢复", 200),
+			Tool:           "am_alerts",
+			Snippet:        truncRunes("alert "+payload.Fingerprint+" 仍在 firing，指标未恢复", 200),
 			Interpretation: "恢复确认未通过：告警未解除",
 		})
 	} else {
 		out.evidence = append(out.evidence, protocol.Evidence{
-			Tool: "am_alerts",
-			Snippet: truncRunes("alert "+payload.Fingerprint+" 不在当前活动告警列表", 200),
+			Tool:           "am_alerts",
+			Snippet:        truncRunes("alert "+payload.Fingerprint+" 不在当前活动告警列表", 200),
 			Interpretation: "恢复确认通过：告警已解除",
 		})
 	}
@@ -144,8 +144,8 @@ func (s *Scheduler) runCuratedVerify(ctx context.Context, sess *model.Session, p
 	// 形态：{"results":[{"exit_code":n,...}]}；错误形态 {"error":"..."} = 守卫拒绝（按未通过计）。
 	if strings.Contains(body, `"error"`) && !strings.Contains(body, `"results"`) {
 		out.evidence = append(out.evidence, protocol.Evidence{
-			Tool: "run_readonly_commands",
-			Snippet: truncRunes(body, 200),
+			Tool:           "run_readonly_commands",
+			Snippet:        truncRunes(body, 200),
 			Interpretation: "恢复确认未通过：编目只读验证被守卫拒绝",
 		})
 		return false
@@ -169,14 +169,14 @@ func (s *Scheduler) runCuratedVerify(ctx context.Context, sess *model.Session, p
 	}
 	if passed {
 		out.evidence = append(out.evidence, protocol.Evidence{
-			Tool: "run_readonly_commands",
-			Snippet: truncRunes(strings.Join(cmds, " ; "), 200),
+			Tool:           "run_readonly_commands",
+			Snippet:        truncRunes(strings.Join(cmds, " ; "), 200),
 			Interpretation: "恢复确认通过：编目变更后只读验证全部零退出",
 		})
 	} else {
 		out.evidence = append(out.evidence, protocol.Evidence{
-			Tool: "run_readonly_commands",
-			Snippet: truncRunes(body, 200),
+			Tool:           "run_readonly_commands",
+			Snippet:        truncRunes(body, 200),
 			Interpretation: "恢复确认未通过：编目变更后只读验证存在非零退出",
 		})
 	}

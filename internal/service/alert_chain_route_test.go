@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -43,7 +43,7 @@ func TestMatchRoute(t *testing.T) {
 		route(2, "workflow/custom/p2", `{"team":"db"}`),
 		route(3, "workflow/custom/p3", `{"host":"h1","env":"prod"}`),
 		route(4, "workflow/custom/catchall", ""),
-		{ID: 5, Enabled: true, Labels: `{"a":"b"` + "}"}, // chain 空：合法（纯挂团路由）不绑链
+		{ID: 5, Enabled: true, Labels: `{"a":"b"` + "}"},                            // chain 空：合法（纯挂团路由）不绑链
 		{ID: 6, Enabled: true, Chain: "workflow/custom/broken", Labels: `bad json`}, // 坏 labels 行不命中
 	}
 	rows[0].Severity = "critical"
@@ -89,7 +89,7 @@ func TestMatchRoute(t *testing.T) {
 }
 
 // TestAlertRouteTeamScope 团队作用域：成员建管本队/全局仅 admin/读过滤/纯挂团路由
-//（Chain 空=不绑链仅落团）。
+// （Chain 空=不绑链仅落团）。
 func TestAlertRouteTeamScope(t *testing.T) {
 	routeSvc, _, db := newAlertRouteSvc(t)
 	ctx := context.Background()

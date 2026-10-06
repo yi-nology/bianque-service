@@ -11,8 +11,12 @@ import (
 
 	einoschema "github.com/cloudwego/eino/schema"
 	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // nlStubModel 意图分类桩同款（Generate+Stream 双实现，回复固定脚本）。
@@ -82,7 +86,14 @@ func TestAutomationNlDraftGuardrails(t *testing.T) {
 }
 
 func TestChainNlDraftExtraction(t *testing.T) {
-	svc := &ChainSvc{}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.ChainTemplate{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &ChainSvc{db: db}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\n"}))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
 	// registered 缝放行（名册内专家）
@@ -91,6 +102,7 @@ func TestChainNlDraftExtraction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_ = err
 	if !d.OK || !strings.Contains(d.SpecYAML, "workflow/custom/nl-test") {
 		t.Fatalf("合法草稿应 ok=true: %+v", d)
 	}
@@ -121,5 +133,27 @@ func TestChainNlDraftIssues(t *testing.T) {
 	svc3 := &ChainSvc{}
 	if _, err := svc3.NlDraft(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "未装配") {
 		t.Fatalf("nil 缝应报未装配: %v", err)
+	}
+}
+
+func TestChainNlDraftDuplicateSlug(t *testing.T) {
+	// 同名查重前置（批次一百七十九深测补）：撞已有模板 → issues 显形不进画布。
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.ChainTemplate{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ChainTemplate{ID: "cht-x", Slug: "workflow/custom/nl-test", Name: "已有链", Enabled: false}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := &ChainSvc{db: db}
+	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: x\n"}))
+	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
+	svc.SetRegistered(func(slug string) bool { return slug == "specialists/memory-analysis" })
+	d, err := svc.NlDraft(context.Background(), "编一个链")
+	if err != nil || d.OK || len(d.Issues) == 0 || !strings.Contains(d.Issues[0], "同名工作流已存在") {
+		t.Fatalf("同名 slug 应前置显形: %+v err=%v", d, err)
 	}
 }

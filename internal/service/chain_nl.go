@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 const chainNlModelSlug = "platform/chain-nl"
@@ -96,6 +97,15 @@ func (s *ChainSvc) NlDraft(ctx context.Context, text string) (ChainNlDraft, erro
 	}
 	if len(issues) > 0 {
 		return ChainNlDraft{Issues: issues, Message: "生成的草稿未过校验，可按问题清单修改描述后重试"}, nil
+	}
+	// 同名查重前置（批次一百七十九深测补）：slug 撞已有模板时用户画布填完保存才 409——
+	// 草稿层显形，改个说法或直接编辑已有工作流。
+	var n int64
+	if err := s.db.WithContext(ctx).Model(&model.ChainTemplate{}).
+		Where("slug = ?", head.Slug).Count(&n).Error; err == nil && n > 0 {
+		return ChainNlDraft{Issues: []string{
+			"同名工作流已存在（slug: " + head.Slug + "）——描述里换个名字重试，或直接在列表里编辑已有工作流",
+		}, Message: "生成的草稿与已有工作流重名"}, nil
 	}
 	return ChainNlDraft{OK: true, SpecYAML: specYAML}, nil
 }

@@ -20,6 +20,11 @@ services:
       - ./experts:/app/experts:ro
       - ./knowledge:/app/knowledge
       - ./data:/app/data
+      # 时区（批次一百七十九深测定性）：TZ/ZONEINFO env 在 alpine 静态二进制上未生效
+      # （time.Local 恒 UTC，「每天 9 点」cron 实际北京 17 点触发）——挂宿主 zoneinfo 走
+      # Go 第一优先加载路径，cron/日志/报告时间全面归位本地时区。
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
+      - /etc/localtime:/etc/localtime:ro
     depends_on:
       postgres:
         condition: service_healthy

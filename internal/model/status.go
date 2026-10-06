@@ -144,6 +144,36 @@ func IsMachineCreator(creator string) bool {
 		strings.HasPrefix(creator, CreatorTicket)
 }
 
+// 会话派发优先级（批次一百九十三 R12）：数值小者先被 dispatcher 认领——告警风暴
+// 不挤掉人工交互、人工交互不排在巡检队列后面。映射按 creator 前缀（与
+// IsMachineCreator 同文件单源），人为语义拍板记录：
+// 人工交互(20) > IM/工单通道(40) > 告警(60) > 通用 webhook(80) > 自动化/评测(100)。
+const (
+	SessionPriorityHuman      = 20
+	SessionPriorityChannel    = 40
+	SessionPriorityAlert      = 60
+	SessionPriorityWebhook    = 80
+	SessionPriorityAutomation = 100
+)
+
+// SessionPriorityFor creator → 派发优先级（空/非机器前缀=人工交互档）。
+func SessionPriorityFor(creator string) int {
+	switch {
+	case strings.HasPrefix(creator, "eval:"): // 评测回放（IsMachineCreator 名单外，非真人交互）
+		return SessionPriorityAutomation
+	case creator == "" || !IsMachineCreator(creator):
+		return SessionPriorityHuman
+	case strings.HasPrefix(creator, CreatorIM), strings.HasPrefix(creator, CreatorTicket):
+		return SessionPriorityChannel
+	case strings.HasPrefix(creator, CreatorAlerts):
+		return SessionPriorityAlert
+	case strings.HasPrefix(creator, CreatorWebhook):
+		return SessionPriorityWebhook
+	default: // automation: 等其余机器身份
+		return SessionPriorityAutomation
+	}
+}
+
 // 记忆事实卡状态（bq_memory_atom.status，批次八十）：active 参与召回；needs_review
 // 疑似矛盾待人工裁决；superseded 已被更正（版本链中间态，保留溯源）；deprecated
 // 人工作废（含 needs_review 驳回）。

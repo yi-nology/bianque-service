@@ -233,7 +233,7 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 					WHERE bq_session_input.session_id = bq_session.session_id
 					  AND bq_session_input.status = ?
 				  )
-				ORDER BY id ASC LIMIT ?
+				ORDER BY priority ASC, id ASC LIMIT ?
 				FOR UPDATE SKIP LOCKED
 			) RETURNING *`,
 			owner, model.SessionCreated, owner, InputAdmitted, limit).
@@ -247,7 +247,7 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 			db.Model(&model.SessionInput{}).Select("1").
 				Where("bq_session_input.session_id = bq_session.session_id").
 				Where("bq_session_input.status = ?", InputAdmitted)).
-		Order("id ASC").Limit(limit).Find(&candidates).Error; err != nil {
+		Order("priority ASC, id ASC").Limit(limit).Find(&candidates).Error; err != nil {
 		return nil, err
 	}
 	var claimed []model.Session

@@ -69,6 +69,11 @@ type Session struct {
 	// 而非重算——事件层判据的验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
 	NeedsReview bool `gorm:"default:false;index" json:"needs_review,omitempty"`
 
+	// Priority 派发优先级（批次一百九十三 R12）：小者先被认领（人工 20 > 通道 40 >
+	// 告警 60 > webhook 80 > 自动化 100，语义映射 SessionPriorityFor 单源）；存量行
+	// AutoMigrate 补列取 default 100（自动化档，不抢新会话）。
+	Priority int `gorm:"not null;default:100;index" json:"priority,omitempty"`
+
 	// Thinking 会话级思考档位（spec 2026-09-21-conversation-uplift P2-4）：
 	// auto（缺省，按 strong_prefixes 前缀路由）| on（本会话环节恒走深度档）| off（恒走快档）。
 	// 空 = auto。注：当前 LLM 链无 per-request extra_body 钩子，档位实现为模型链切换

@@ -3,6 +3,31 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十九 · 自然语言创建定时任务+工作流
+
+### Added
+- **定时任务自然语言创建**：`POST /automations/nl-draft`（text≤500 字→LLM 一次抽取
+  title/trigger_type/cron|run_at/entry/input/host，服务端归一=trigger/entry 白名单回落
+  +`validateCronExpr` 预验+抽取失败 ok=false 带话术，不落库）；新建抽屉「用一句话创建」
+  解析回填既有表单（run_at 转 dayjs 供 DatePicker，dayjs 由 antd 传递依赖转直接声明），
+  人工确认后照常提交。
+- **工作流自然语言创建**：`POST /chains/nl-draft`（text≤1000 字→LLM 产 ChainDef YAML→
+  两段式校验=先解 slug 再 ValidateSpec 全量清单；ok 走 parseChainSpec→DAG 编辑器画布
+  预填人工审阅后才 Create，issues 模态回显）；专家名册缝 `SetNlRoster`（run.go 同
+  snapStore.Reg 源装配，**过滤到叶子领域专家**——engine/workflow 前缀禁入链步骤）。
+
+### Fixed
+- 215 真 LLM 实弹两轮抓漏即修：①condition 的 `when` 被模型写成字符串（ChainWhen 是
+  结构体）——prompt 补精确 schema（field 三值/op 四值枚举）+线性优先引导+最小示例；
+  ②全量名册含 workflow/heal-plan 被 LLM 选用撞「禁 engine/workflow 前缀」校验——
+  roster 与校验器同口径过滤。
+
+### Notes
+- 治理零弱化：NL 只产草稿不落库，创建仍走各自全量校验/审计/人工确认；LLM 走
+  ModelRouter `platform/automation-nl|chain-nl` slug（memory/runbook distill 同形态，
+  未命中回落缺省链）；215 真 LLM 实弹四连全过（工作日 cron/一次性 run_at 推算/
+  condition schema 修复/叶子名册过滤后 ok=true 合法编排）。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十八 · 直派审批提请落地（报告承诺与治理现实对齐）
 
 ### Added

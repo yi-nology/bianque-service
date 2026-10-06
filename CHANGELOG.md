@@ -3,6 +3,21 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十八 · 观测出口三件（GenAI 指标 + Langfuse 通道 + 定期评测）
+
+### Added
+- **GenAI 语义约定指标**：`gen_ai_client_token_usage_total`（input/output/cached）、
+  `gen_ai_client_operation_total`、`gen_ai_client_operation_duration_seconds`——OTel
+  gen_ai.* semconv 对齐，Grafana GenAI 看板直接抓；`scheduler.PublishUsage` 单源写入。
+  旧 `bianque_llm_*` 为死指标（usage sink 从未接线），保留不删。
+- **OTLP http 导出通道**：`otel.protocol: grpc|http`（缺省 grpc 存量语义）；http 形态
+  endpoint=完整 URL、headers 生效（`$VAR` 引用展开，空展开剔除+WARN——Langfuse
+  Basic Auth 密钥不落盘）。对接 runbook：docs/OBSERVABILITY_EXIT_20261006.md。
+- **定期在线评测**：`eval_auto` 段（enabled 缺省关/interval 缺省 24h/set_id 必填），
+  到点自动发起真实 LLM 评测（防重叠双保险），趋势=bq_eval_run 时间线+
+  `bianque_eval_auto_total`；boot WARN 显性化。
+
+
 ## [Phase④] - 2026-10-06 · 批次一百八十七 · MCP server 治理面 conf→DB（包声明激活 + 凭证绑定热生效）
 
 ### Added

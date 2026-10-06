@@ -717,6 +717,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	warnInsecureSecrets(cfg, log)
 	warnMemoryHint(cfg, log)
+	warnEvalAuto(cfg, log)
 	pricing := buildPricing(cfg)       // 定价表：llm_usage 计价并累加会话 cost_usd（run_services.go）
 	judgeFlows := buildJudgeFlows(cfg) // 结论合议层按流开关集合门（run_services.go）
 	// 会话附件面（批次八十三；conf 翻译见 run_services.go newAttachmentSvc）。
@@ -1086,7 +1087,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		cfg: cfg, db: db, bus: bus, hub: hub, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
-		memory: memorySvc,
+		memory: memorySvc, evalSvc: evalsSvc,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",
@@ -1113,6 +1114,15 @@ func budgetConf(p *int) int {
 func warnMemoryHint(cfg *conf.Config, log logx.Logger) {
 	if cfg.Intent.MemoryHint.Enabled {
 		log.Warnf("intent.memory_hint.enabled 已开启：机器身份会话首轮无路由命中时将沿用同主机历史专家（经验接管，非标准分诊）")
+	}
+}
+
+// warnEvalAuto 定期在线评测开启提示（批次一百八十八 R6c；配置显性化纪律）：interval
+// 到点自动发起真实 LLM 评测运行（逐案回放，单轮消耗=案例数×每案完整会话额度）。
+func warnEvalAuto(cfg *conf.Config, log logx.Logger) {
+	if cfg.EvalAuto.Enabled {
+		log.Warnf("eval_auto.enabled 已开启：每 %s 对案例集 %d 自动发起真实 LLM 评测（额度消耗面，盯 bianque_eval_auto_total 与 bq_eval_run 趋势）",
+			cfg.EvalAuto.Interval.Std(), cfg.EvalAuto.SetID)
 	}
 }
 

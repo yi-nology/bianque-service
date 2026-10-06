@@ -138,6 +138,14 @@ func applyDefaults(c *Config) {
 	if c.OTel.SampleRatio == 0 {
 		c.OTel.SampleRatio = 1.0
 	}
+	if c.OTel.Protocol == "" {
+		c.OTel.Protocol = "grpc" // 存量语义（OTLP gRPC）；http=Langfuse/SaaS 形态
+	}
+	// 定期评测缺省（批次一百八十八 R6c）：interval 缺省 24h（enabled 时才生效——
+	// Enabled 缺省关，validate 在 enabled 时校验 set_id）。
+	if c.EvalAuto.Interval == 0 {
+		c.EvalAuto.Interval = Duration(24 * time.Hour)
+	}
 	// OTel.Insecure 指针三态：nil 视为 true（内网明文缺省），显式 false 不再被强写回
 	//（此前无条件 c.OTel.Insecure = true，yaml 的 insecure 字段是死的）。
 }

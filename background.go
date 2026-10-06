@@ -48,6 +48,7 @@ type bgDeps struct {
 	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
 	obsCtx       context.Context
 	memory       *service.MemorySvc // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
+	evalSvc      *service.EvalSvc   // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
 }
 
 // startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
@@ -90,6 +91,36 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	app.GoBackground("alert-callback-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Minute, func(ctx context.Context) { d.alerts.SweepCallbacks(ctx) })
 	})
+	// 定期在线评测（批次一百八十八 R6c，golden 趋势自动化）：interval 到点对配置案例集
+	// 发起一轮真实 LLM 评测（逐案回放+路由自动判分，bq_eval_run 留痕带时间戳=趋势源）。
+	// 上轮未完跳过不重叠（ListRuns 预检 + StartRun 内 TryLock 双保险）；enabled 缺省关。
+	if d.cfg.EvalAuto.Enabled && d.evalSvc != nil {
+		app.GoBackground("eval-auto", func(ctx context.Context) {
+			loopTicker(ctx, d.cfg.EvalAuto.Interval.Std(), func(ctx context.Context) {
+				runs, err := d.evalSvc.ListRuns(ctx, 20)
+				if err != nil {
+					metrics.ObserveEvalAuto("error")
+					d.log.Warnf("定期评测预检失败: %v", err)
+					return
+				}
+				for _, r := range runs {
+					if r.SetID == uint64(d.cfg.EvalAuto.SetID) && r.Status == model.EvalRunRunning {
+						metrics.ObserveEvalAuto("skip_running")
+						d.log.Infof("定期评测跳过：上轮 run=%d 仍在跑", r.ID)
+						return
+					}
+				}
+				run, err := d.evalSvc.StartRun(ctx, uint64(d.cfg.EvalAuto.SetID), "auto", "eval:auto")
+				if err != nil {
+					metrics.ObserveEvalAuto("error")
+					d.log.Warnf("定期评测发起失败: %v", err)
+					return
+				}
+				metrics.ObserveEvalAuto("started")
+				d.log.Infof("定期评测已发起: run=%d set=%d（真实 LLM 消耗额度）", run.ID, run.SetID)
+			})
+		})
+	}
 	// 跨副本取消监视（P2-1）：轮询 bq_event 的取消控制事件命中本副本句柄——Cancel API
 	// 在执行副本信号未命中时发布（202 受理），秒级异步生效；回放对非运行会话 no-op。
 	app.GoBackground("cancel-watcher", func(ctx context.Context) {

@@ -1,6 +1,12 @@
 // 杂项配置区段类型（自 config.go 拆出）：IM 推送/OTel/结论合议/告警链路由/IM 通道。
 package conf
 
+import (
+	"log"
+	"os"
+	"strings"
+)
+
 // NotifyConfig IM webhook 推送配置（WP-N1；身份守卫告警与审批通知共用）。
 type NotifyConfig struct {
 	URL     string `yaml:"url"`
@@ -18,15 +24,32 @@ func (n NotifyConfig) SessionReportsOn() bool { return n.SessionReports == nil |
 // OTelConfig OpenTelemetry 被动观测面（spec 2026-09-15-tool-identity-otel-guard-design P3）。
 type OTelConfig struct {
 	Enable      bool    `yaml:"enable"`       // 默认关（无 collector 部署不空转）
-	Endpoint    string  `yaml:"endpoint"`     // OTLP gRPC，如 collector:4317
+	Endpoint    string  `yaml:"endpoint"`     // protocol=grpc（缺省）：host:port 如 collector:4317；protocol=http：完整 URL（Langfuse 形态 https://<lf>/api/public/otel/v1/traces）
 	SampleRatio float64 `yaml:"sample_ratio"` // 默认 1.0
 	// Insecure 指针三态：nil=缺省明文（内网 collector）；显式 false=collector 走 TLS。
 	// 曾是 bool 且 applyDefaults 无条件强写 true——用户配 insecure: false 被静默改回明文。
 	Insecure *bool `yaml:"insecure"`
+	// Protocol 导出协议（批次一百八十八 R6b 观测出口）：grpc（缺省，存量语义）| http
+	//（OTLP/HTTP protobuf——Langfuse/SaaS 类后端的通用入口）。http 形态 headers 才生效
+	//（Langfuse Basic Auth：Authorization: Basic ${BQ_LF_BASIC}）。
+	Protocol string `yaml:"protocol"`
+	// Headers http 形态的导出请求头；值支持 $VAR/${VAR} 环境引用（expandOTelHeaders
+	// 启动展开，空展开=剔除该头——密钥不落配置文件纪律，同 mcp headers）。
+	Headers map[string]string `yaml:"headers"`
 }
 
 // OTelInsecureOn 明文导出开关（nil=true）。
 func (o OTelConfig) OTelInsecureOn() bool { return o.Insecure == nil || *o.Insecure }
+
+// EvalAutoConfig 定期在线评测（批次一百八十八 R6c，golden 趋势自动化）：interval 到点
+// 对 set_id 案例集发起一轮真实 LLM 评测运行（逐案回放+路由自动判分，运行留痕 bq_eval_run
+// 带时间戳=趋势数据源；StartRun 内 TryLock 单飞，上轮未完自动跳过不重叠）。
+type EvalAutoConfig struct {
+	Enabled bool `yaml:"enabled"` // 缺省关；开启即消耗真实额度——boot WARN 显性化（warnEvalAuto）
+	// Interval 触发间隔；enabled 时缺省 24h，显式非正值在 validate 拒载。
+	Interval Duration `yaml:"interval"`
+	SetID    uint64   `yaml:"set_id"` // 目标案例集 id（admin 面 /api/v1/evals 创建；enabled 时必填）
+}
 
 // VerdictJudgeConfig 结论合议层配置（spec 2026-09-15-verdict-judge-design）：多专家结论由
 // 合议 Agent 逐份裁决 + 校准置信度 + 综合总结。flows 键 ∈
@@ -72,4 +95,23 @@ type IMChannel struct {
 	// GroupRouting 群聊路由二态（批次八十五）：shared（缺省）=群一个会话；
 	// member=按成员各一会话（绑定键追加 sender）。仅影响 group 消息。
 	GroupRouting string `yaml:"group_routing"`
+}
+
+// expandOTelHeaders OTel http 形态导出头引用展开（批次一百八十八 R6b）：值支持
+// $VAR/${VAR} 环境引用，空展开=剔除该头并告警（Langfuse Basic Auth 等密钥不落配置
+// 文件纪律，同 expandMCPRefs）。仅 http 形态语义有效，grpc 形态头不导出（展开仍执行，
+// 保持「配置即所见」一致性）。
+func expandOTelHeaders(c *Config) {
+	for k, v := range c.OTel.Headers {
+		if !strings.Contains(v, "$") {
+			continue
+		}
+		ex := os.ExpandEnv(v)
+		if ex == "" {
+			log.Printf("[WARN] otel.headers[%s] 环境变量展开为空（env 未设置？），该头已剔除", k)
+			delete(c.OTel.Headers, k)
+			continue
+		}
+		c.OTel.Headers[k] = ex
+	}
 }

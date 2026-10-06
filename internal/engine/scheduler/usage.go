@@ -7,6 +7,7 @@ import (
 	akllm "git.enjoye.top/enjoydream/agentkit/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -32,6 +33,10 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 	if rec.Iteration > 0 {
 		payload["iteration"] = rec.Iteration
 	}
+	// GenAI 语义约定指标（批次一百八十八 R6a）：gen_ai.* 标准名供外部生态抓取；
+	// cached 单列=缓存命中率观测基线（R11 prompt 缓存利用前置）。
+	metrics.ObserveGenAIUsage(rec.Model, rec.PromptTokens, rec.CachedTokens, rec.CompletionTokens,
+		float64(rec.DurationMS)/1000)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := repo.AddSessionUsage(ctx, s.d().DB, rec.SessionID,

@@ -291,6 +291,54 @@ func ObserveLLM(model, stage string, prompt, completion int) {
 	}
 }
 
+// ── GenAI 语义约定别名面（批次一百八十八 R6a，OTel gen_ai.* semconv 对齐）──
+// 外部生态（Grafana GenAI 看板/Langfuse 指标映射）按标准名抓取；房式 bianque_llm_*
+// 缺模型维度且 usage sink 未接线（死指标在案），本面为 LLM 用量指标的现役单源——
+// 由 scheduler.PublishUsage 写入（单源：llm_usage 事件唯一出口）。
+var (
+	genAITokens = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "gen_ai_client_token_usage_total",
+		Help: "GenAI token usage by model and type (OTel semconv; type=input|output|cached)",
+	}, []string{"gen_ai_request_model", "gen_ai_token_type"})
+	genAIOperations = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "gen_ai_client_operation_total",
+		Help: "GenAI chat operations by model (OTel semconv)",
+	}, []string{"gen_ai_request_model", "gen_ai_operation_name"})
+	genAIDuration = promauto.With(ekitmetrics.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "gen_ai_client_operation_duration_seconds",
+		Help:    "GenAI chat operation duration by model (OTel semconv)",
+		Buckets: []float64{.5, 1, 2.5, 5, 10, 30, 60, 120},
+	}, []string{"gen_ai_request_model"})
+)
+
+// ObserveGenAIUsage 单次 LLM 调用用量（gen_ai 语义约定维度；cached 单列便于缓存命中率
+// 观测——R11 prompt 缓存利用的前置基线）。
+func ObserveGenAIUsage(model string, prompt, cached, completion int, seconds float64) {
+	if model == "" {
+		model = "unknown"
+	}
+	if prompt > 0 {
+		genAITokens.WithLabelValues(model, "input").Add(float64(prompt))
+	}
+	if cached > 0 {
+		genAITokens.WithLabelValues(model, "cached").Add(float64(cached))
+	}
+	if completion > 0 {
+		genAITokens.WithLabelValues(model, "output").Add(float64(completion))
+	}
+	genAIOperations.WithLabelValues(model, "chat").Inc()
+	genAIDuration.WithLabelValues(model).Observe(seconds)
+}
+
+// evalAutoTotal 定期在线评测发起计数（批次一百八十八 R6c；result=started|skip_running|error）。
+var evalAutoTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+	Name: "bianque_eval_auto_total",
+	Help: "定期在线评测发起结果（result=started|skip_running|error）",
+}, []string{"result"})
+
+// ObserveEvalAuto 定期评测发起留痕。
+func ObserveEvalAuto(result string) { evalAutoTotal.WithLabelValues(result).Inc() }
+
 // VerdictJudgeInc 结论合议触发计数（result ∈ run|skip_off|skip_gate|skip_error）。
 func VerdictJudgeInc(flow, result string) { verdictJudgeTotal.WithLabelValues(flow, result).Inc() }
 

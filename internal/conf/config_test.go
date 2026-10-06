@@ -258,3 +258,24 @@ func TestIdentitySurfaceDefaults(t *testing.T) {
 		t.Fatal("BQ_AUTH_ISOLATION=false 应关闭隔离")
 	}
 }
+
+// expandOTelHeaders 环境引用展开（批次一百八十八 R6b）：空展开剔除+WARN、非 $ 值原样。
+func TestExpandOTelHeaders(t *testing.T) {
+	t.Setenv("BQ_TEST_LF_BASIC", "pk:sk-test")
+	c := &Config{}
+	c.OTel.Headers = map[string]string{
+		"Authorization": "Basic ${BQ_TEST_LF_BASIC}",
+		"X-Empty":       "$BQ_TEST_UNSET_VAR_XYZ",
+		"X-Literal":     "plain-value",
+	}
+	expandOTelHeaders(c)
+	if got := c.OTel.Headers["Authorization"]; got != "Basic pk:sk-test" {
+		t.Fatalf("引用未展开: %q", got)
+	}
+	if _, ok := c.OTel.Headers["X-Empty"]; ok {
+		t.Fatal("空展开头应被剔除")
+	}
+	if c.OTel.Headers["X-Literal"] != "plain-value" {
+		t.Fatal("字面值不应改动")
+	}
+}

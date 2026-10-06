@@ -413,6 +413,10 @@ type Config struct {
 	// 检测面与后端告警的契约（bq.call_id/bq.identity.verdict 等）。
 	OTel OTelConfig `yaml:"otel"`
 
+	// EvalAuto 定期在线评测（批次一百八十八 R6c）：golden 趋势自动化——对配置案例集
+	// 周期发起真实 LLM 评测运行。enabled 缺省关；开启即 boot WARN 显性化（额度消耗面）。
+	EvalAuto EvalAutoConfig `yaml:"eval_auto"`
+
 	Auth struct {
 		// Enabled 鉴权总闸（指针三态；nil=缺省 true——2026-09-22 安全批起 secure by
 		// default：无 auth 段的新部署强制登录。存量开发/e2e 配置须显式 enabled: false）。
@@ -596,6 +600,7 @@ func LoadFrom(env string) (*Config, error) {
 	}
 	applyEnvOverrides(cfg)
 	expandMCPRefs(cfg)
+	expandOTelHeaders(cfg)
 	applyDefaults(cfg)
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -650,6 +655,21 @@ func (c *Config) validate() error {
 		}
 	default:
 		return fmt.Errorf("storage.mode 非法: %q（sqlite|postgres）", c.Storage.Mode)
+	}
+	// 定期评测（批次一百八十八 R6c）：enabled 时目标案例集必填、间隔须为正（applyDefaults
+	// 已补 24h 缺省——显式配 0/负是书写错误，拒载不静默）。
+	if c.EvalAuto.Enabled {
+		if c.EvalAuto.SetID == 0 {
+			return fmt.Errorf("eval_auto.enabled=true 需要 eval_auto.set_id（目标案例集 id）")
+		}
+		if c.EvalAuto.Interval <= 0 {
+			return fmt.Errorf("eval_auto.interval 非法: %v（须为正时长）", c.EvalAuto.Interval)
+		}
+	}
+	switch c.OTel.Protocol {
+	case "", "grpc", "http":
+	default:
+		return fmt.Errorf("otel.protocol 非法: %q（grpc|http）", c.OTel.Protocol)
 	}
 	return nil
 }

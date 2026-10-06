@@ -406,7 +406,14 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 			"P5 自答：未接入检索，引导话术"), nil
 	default:
 		// 路由数据驱动：其余已注册目标一律单 agent 直派。
-		return s.simpleAgentFlow(ctx, sess, dec.Target, flowInput)
+		final, err := s.simpleAgentFlow(ctx, sess, dec.Target, flowInput)
+		if err != nil {
+			return nil, err
+		}
+		// 直派审批提请（批次一百七十七/一百七十八）：approval_subject 专家的
+		// requires_approval 方案提请真实审批——此前报告写「待审批确认后执行」但
+		// 审批单不存在（一百五十一挂账 (a) 案）。
+		return s.maybeSubmitDirectPlan(ctx, sess, dec.Target, final)
 	}
 }
 

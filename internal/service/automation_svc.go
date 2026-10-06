@@ -356,7 +356,24 @@ func (s *AutomationSvc) List(ctx context.Context, v Viewer) ([]model.Automation,
 // Runs 运行历史分页（规则删除后仍可查——历史独立保留，spec「删除=硬删规则、历史留追溯」）。
 // 批次一百零六：不可见规则的运行历史一并守卫（admin 全量；成员=全局+本队规则的
 // history）；规则已硬删时无团队可守卫——放行查历史（删除后留痕可溯契约）。
+// 批次一百七十四：空 automationID=全局簿记模式（统一运行视图）——可见规则集（admin
+// 全量；成员=全局+本队）的跨规则最近运行，定时触发 skipped/failed 在统一面显形。
 func (s *AutomationSvc) Runs(ctx context.Context, automationID string, limit, offset int, v Viewer) ([]model.AutomationRun, error) {
+	if automationID == "" {
+		rows, err := repo.ListAutomations(ctx, s.db)
+		if err != nil {
+			return nil, err
+		}
+		if !v.Admin() {
+			mine := mineTeamsOf(ctx, s.teams, v)
+			rows = teamRowsVisible(rows, mine, func(r model.Automation) string { return r.TeamID })
+		}
+		ids := make([]string, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		return repo.ListAutomationRunsGlobal(ctx, s.db, ids, limit, offset)
+	}
 	var row model.Automation
 	err := s.db.WithContext(ctx).Select("team_id").Where("id = ?", automationID).First(&row).Error
 	if err == gorm.ErrRecordNotFound {

@@ -1152,7 +1152,12 @@ func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
 	if req.Offset != nil {
 		offset = *req.Offset
 	}
-	runs, err := deps.Automations.Runs(ctx, req.AutomationID, int(limit), int(offset), viewerOf(c))
+	// automation_id 缺省（optional，批次一百七十四）=全局簿记模式（服务端按可见规则集裁定）。
+	automationID := ""
+	if req.AutomationID != nil {
+		automationID = *req.AutomationID
+	}
+	runs, err := deps.Automations.Runs(ctx, automationID, int(limit), int(offset), viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1769,7 +1774,12 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 	if req.Limit > 0 {
 		limit = int(req.Limit)
 	}
-	rows, err := deps.Chains.ChainRuns(ctx, req.Slug, limit)
+	// slug 缺省（optional，批次一百七十四）=全工作流运行统一视图（服务端跳过 pinned_expert 过滤）。
+	slug := ""
+	if req.Slug != nil {
+		slug = *req.Slug
+	}
+	rows, err := deps.Chains.ChainRuns(ctx, slug, limit)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -1780,7 +1790,7 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 		resp.Runs = append(resp.Runs, &chain.ChainRunView{
 			SessionID: r.SessionID, CaseID: r.CaseID, Status: r.Status, Title: r.Title, Host: r.Host,
 			PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, LlmCalls: r.LLMCalls,
-			CostUsd: r.CostUSD, UpdatedAt: r.UpdatedAt.Format(time.RFC3339),
+			CostUsd: r.CostUSD, UpdatedAt: r.UpdatedAt.Format(time.RFC3339), PinnedExpert: r.PinnedExpert,
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -4071,3 +4081,4 @@ func TransferOwnership(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
+

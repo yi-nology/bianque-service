@@ -63,7 +63,7 @@ struct RunChainView {
 }
 
 struct ChainRunsReq {
-    1: required string slug (api.json="slug") // 链 slug（链会话 pinned_expert 查询键）
+    1: optional string slug (api.json="slug") // 链 slug（链会话 pinned_expert 查询键；缺省/空串=全工作流运行统一视图，批次一百七十四）
     2: i32 limit            (api.json="limit") // 缺省 20，上限 50
 }
 
@@ -78,6 +78,7 @@ struct ChainRunView {
     8: i64 llm_calls        (api.json="llm_calls")
     9: double cost_usd      (api.json="cost_usd")
     10: string updated_at   (api.json="updated_at") // RFC3339
+    11: string pinned_expert (api.json="pinned_expert") // 所属工作流 slug（批次一百七十四全局运行视图列）
 }
 
 struct ChainRunsView {

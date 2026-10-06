@@ -279,6 +279,8 @@ type SessionSummary struct {
 	CostUSD          float64 `json:"cost_usd"`
 	// UpdatedAt 侧栏会话历史时间分组锚点（今天/昨天/7 天内/更早）。
 	UpdatedAt time.Time `json:"updated_at"`
+	// PinnedExpert 所属工作流 slug（批次一百七十四：链运行全局视图列；会话列表 API 不映射不透出）。
+	PinnedExpert string `json:"pinned_expert"`
 }
 
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧）。owner 非空时只取该归属的
@@ -316,7 +318,7 @@ func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit 
 		q = q.Where("pinned_expert = ?", slug)
 	}
 	err := q.Select("session_id", "case_id", "status", "title", "host",
-		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at").
+		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "pinned_expert").
 		Order("id DESC").Limit(limit).
 		Find(&out).Error
 	return out, err

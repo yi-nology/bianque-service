@@ -335,3 +335,47 @@ func TestChainSvcListMergesPackChains(t *testing.T) {
 		t.Fatalf("包链 spec 解析失败: %v", err)
 	}
 }
+
+// TestChainRunsGlobalAcrossSlugs 空 slug=全工作流运行统一视图（批次一百七十四）：
+// 跨链 entry=chain 会话全量返回，非 chain 不串；非空 slug 保持单链查询键语义。
+func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	rows := []model.Session{
+		{SessionID: "s1", CaseID: "c1", Entry: "chain", PinnedExpert: "workflow/custom/a", Status: "succeeded"},
+		{SessionID: "s2", CaseID: "c2", Entry: "chain", PinnedExpert: "workflow/custom/b", Status: "failed"},
+		{SessionID: "s3", CaseID: "c3", Entry: "incident", Status: "succeeded"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := NewChainSvc(db, nil, nil)
+	ctx := context.Background()
+
+	got, err := svc.ChainRuns(ctx, "", 20)
+	if err != nil {
+		t.Fatalf("全局链运行: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("空 slug 应返回全部 entry=chain 会话（2 条），got %d", len(got))
+	}
+	if got[0].SessionID != "s2" || got[1].SessionID != "s1" {
+		t.Fatalf("应按 id 倒序: %v, %v", got[0], got[1])
+	}
+	if got[0].PinnedExpert != "workflow/custom/b" {
+		t.Fatalf("全局视图应透出所属工作流 slug: %q", got[0].PinnedExpert)
+	}
+
+	single, err := svc.ChainRuns(ctx, "workflow/custom/a", 20)
+	if err != nil {
+		t.Fatalf("单链运行: %v", err)
+	}
+	if len(single) != 1 || single[0].SessionID != "s1" {
+		t.Fatalf("非空 slug 应保持 pinned_expert 过滤: %+v", single)
+	}
+}

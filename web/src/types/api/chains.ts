@@ -75,8 +75,8 @@ export interface RunChainView {
 }
 
 export interface ChainRunsReq {
-  // 链 slug（链会话 pinned_expert 查询键）
-  slug: string;
+  // 链 slug（链会话 pinned_expert 查询键；缺省/空串=全工作流运行统一视图，批次一百七十四）
+  slug?: string;
   // 缺省 20，上限 50
   limit: number;
 }
@@ -93,6 +93,8 @@ export interface ChainRunView {
   cost_usd: number;
   // RFC3339
   updated_at: string;
+  // 所属工作流 slug（批次一百七十四全局运行视图列）
+  pinned_expert: string;
 }
 
 export interface ChainRunsView {

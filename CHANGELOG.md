@@ -3,6 +3,28 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十四 · 工作流统一面挂账清偿（全局运行 Tab+内置工作流卡）
+
+### Added
+- 工作流页第三 Tab「运行」：跨工作流统一运行视图——主表=全工作流 entry=chain 会话
+  （含手动/定时/告警全部触发来源，带所属工作流 slug 列、失败筛选、拓扑/打开直达），
+  「定时触发簿记」段=跨规则最近异常拍（重叠跳过/触发失败——到点但没建成会话的
+  触发首次在统一面显形，团队作用域服务端裁定：admin 全量、成员=可见规则集）。
+- 「内置工作流」只读卡（flows Tab 顶）：报障诊断/例行巡检/快速查询/健康检查四张
+  引擎代码流卡（如实标注非画布编排防误导），带启用中定时任务计数与跳转。
+
+### Changed
+- `/chains/runs`：`slug` 改 optional（IDL required→optional）——缺省/空串=全工作流
+  运行统一视图（service 跳过 pinned_expert 过滤）；非空保持单链查询键语义。
+  `ChainRunView` 增补 `pinned_expert`（全局视图列，会话列表 API 不透出）。
+- `/automations/runs`：`automation_id` 改 optional——缺省/空串=全局簿记模式
+  （可见规则集 IN 过滤，团队作用域沿用批次一百零六口径）。
+
+### Fixed
+- 全量 idl-gen 必重追 `/overview/activity` 空 stub（与 overview_extra.go 手挂真实现
+  撞名不编译）——按批次一百七十一既定程序删除生成壳由手挂接管；实弹坑记录：
+  hz 对 thrift required 字段做存在性校验，空参全局语义必须 optional 化。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十二 · 控制台工作流统一面（诊断链+定时任务 → 工作流）
 
 ### Added

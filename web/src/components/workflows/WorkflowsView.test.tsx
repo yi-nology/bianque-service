@@ -1,4 +1,5 @@
-// 工作流统一页冒烟（批次一百七十二）：双 Tab 渲染 + tab 事实源=hash ?tab= + 切页写 hash。
+// 工作流统一页冒烟（批次一百七十二建，一百七十四扩运行 Tab）：三 Tab 渲染 + tab 事实源
+// =hash ?tab= + 切页写 hash。
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
@@ -51,6 +52,17 @@ describe('WorkflowsView', () => {
     expect(window.location.hash).toBe('#/workflows?tab=schedules');
     expect(await screen.findByText('新建定时任务')).toBeTruthy();
     expect(screen.queryByText('新建工作流')).toBeNull();
+  });
+
+  it('切「运行」写 hash ?tab=runs 并挂载统一运行视图（批次一百七十四）', async () => {
+    render(<WorkflowsView />);
+    await flush();
+    fireEvent.click(screen.getByText('运行'));
+    expect(window.location.hash).toBe('#/workflows?tab=runs');
+    await flush();
+    // 提示文案是长句且匹配器会连父元素命中——直接断言文档文本
+    expect(document.body.textContent).toContain('全部工作流的运行');
+    expect(document.body.textContent).not.toContain('新建工作流');
   });
 
   it('hash 带 ?tab=schedules 深链直达定时任务 Tab', async () => {

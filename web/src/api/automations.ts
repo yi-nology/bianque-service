@@ -59,8 +59,12 @@ export function triggerAutomation(automationId: string): Promise<TriggerAutomati
   return post(`${BASE}/automations/trigger`, body);
 }
 
-export function listAutomationRuns(automationId: string, limit = 50, offset = 0): Promise<ListAutomationRunsView> {
-  return get(`${BASE}/automations/runs?automation_id=${encodeURIComponent(automationId)}&limit=${limit}&offset=${offset}`);
+// 运行历史分页。批次一百七十四：automationId 空缺省=全局簿记模式（服务端按可见规则集
+// 过滤——团队作用域在服务端裁定），定时触发 skipped/failed 在统一运行面显形。
+export function listAutomationRuns(automationId = '', limit = 50, offset = 0): Promise<ListAutomationRunsView> {
+  const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (automationId) q.set('automation_id', automationId);
+  return get(`${BASE}/automations/runs?${q.toString()}`);
 }
 
 export function previewCron(expr: string): Promise<CronPreviewView> {

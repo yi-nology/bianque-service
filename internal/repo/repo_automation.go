@@ -177,6 +177,20 @@ func ListAutomationRuns(ctx context.Context, db *gorm.DB, automationID string, l
 	return out, err
 }
 
+// ListAutomationRunsGlobal 全局运行簿记（批次一百七十四统一运行视图）：跨规则最近 N 条。
+// ids=nil=不过滤（admin 全量）；非空=仅可见规则集（团队作用域在 service 层裁定后传入）。
+func ListAutomationRunsGlobal(ctx context.Context, db *gorm.DB, ids []string, limit, offset int) ([]model.AutomationRun, error) {
+	limit = ClampLimitFallback(limit)
+	offset = ClampOffset(offset)
+	var out []model.AutomationRun
+	q := db.WithContext(ctx)
+	if ids != nil {
+		q = q.Where("automation_id IN ?", ids)
+	}
+	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, err
+}
+
 // HasLiveRunForAutomation 重叠判据：该自动化仍有一拍关联会话处于未终态。
 func HasLiveRunForAutomation(ctx context.Context, db *gorm.DB, automationID string) (bool, error) {
 	var n int64

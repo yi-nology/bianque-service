@@ -63,7 +63,8 @@ export interface SetAutomationEnabledReq {
 }
 
 export interface AutomationRunsReq {
-  automation_id: string;
+  // 缺省/空串=全局簿记模式（可见规则集，批次一百七十四）
+  automation_id?: string;
   limit?: number;
   offset?: number;
 }

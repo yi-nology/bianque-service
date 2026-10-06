@@ -25,6 +25,8 @@ import { useListResource } from '../../hooks/useListResource';
 import { ChainDagEditor } from './ChainDagEditor';
 import { ChainTopologyDrawer } from './ChainTopologyDrawer';
 import { ChainTriggersDrawer } from './ChainTriggersDrawer';
+import { BuiltinFlowsStrip } from '../workflows/BuiltinFlowsStrip';
+import { switchWorkflowTab } from '../workflows/workflowTab';
 
 // 包声明工作流只读标记：created_by="pack:<包名>"（服务端 List 合并包链时打上）。
 // 定义在包文件里——启停归包级插件启停，编辑/删除无意义；运行/记录照常。
@@ -197,6 +199,7 @@ export function ChainsView() {
           </Typography.Text>
         </Space>
         <AlertRoutesOverview routes={alertRoutes} />
+        <BuiltinFlowsStrip automations={schedules} onOpenSchedules={() => switchWorkflowTab('schedules')} />
         <Table<ChainTemplateView>
           rowKey="id"
           size="small"

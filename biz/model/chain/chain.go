@@ -2421,8 +2421,8 @@ func (p *RunChainView) String() string {
 }
 
 type ChainRunsReq struct {
-	// 链 slug（链会话 pinned_expert 查询键）
-	Slug string `thrift:"slug,1,required" form:"slug,required" json:"slug,required" query:"slug,required"`
+	// 链 slug（链会话 pinned_expert 查询键；缺省/空串=全工作流运行统一视图，批次一百七十四）
+	Slug *string `thrift:"slug,1,optional" form:"slug" json:"slug,omitempty" query:"slug"`
 	// 缺省 20，上限 50
 	Limit int32 `thrift:"limit,2" form:"limit" json:"limit" query:"limit"`
 }
@@ -2434,8 +2434,13 @@ func NewChainRunsReq() *ChainRunsReq {
 func (p *ChainRunsReq) InitDefault() {
 }
 
+var ChainRunsReq_Slug_DEFAULT string
+
 func (p *ChainRunsReq) GetSlug() (v string) {
-	return p.Slug
+	if !p.IsSetSlug() {
+		return ChainRunsReq_Slug_DEFAULT
+	}
+	return *p.Slug
 }
 
 func (p *ChainRunsReq) GetLimit() (v int32) {
@@ -2447,11 +2452,14 @@ var fieldIDToName_ChainRunsReq = map[int16]string{
 	2: "limit",
 }
 
+func (p *ChainRunsReq) IsSetSlug() bool {
+	return p.Slug != nil
+}
+
 func (p *ChainRunsReq) Read(iprot thrift.TProtocol) (err error) {
 
 	var fieldTypeId thrift.TType
 	var fieldId int16
-	var issetSlug bool = false
 
 	if _, err = iprot.ReadStructBegin(); err != nil {
 		goto ReadStructBeginError
@@ -2472,7 +2480,6 @@ func (p *ChainRunsReq) Read(iprot thrift.TProtocol) (err error) {
 				if err = p.ReadField1(iprot); err != nil {
 					goto ReadFieldError
 				}
-				issetSlug = true
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -2497,10 +2504,6 @@ func (p *ChainRunsReq) Read(iprot thrift.TProtocol) (err error) {
 		goto ReadStructEndError
 	}
 
-	if !issetSlug {
-		fieldId = 1
-		goto RequiredFieldNotSetError
-	}
 	return nil
 ReadStructBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
@@ -2515,17 +2518,15 @@ ReadFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
 ReadStructEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
-RequiredFieldNotSetError:
-	return thrift.NewTProtocolExceptionWithType(thrift.INVALID_DATA, fmt.Errorf("required field %s is not set", fieldIDToName_ChainRunsReq[fieldId]))
 }
 
 func (p *ChainRunsReq) ReadField1(iprot thrift.TProtocol) error {
 
-	var _field string
+	var _field *string
 	if v, err := iprot.ReadString(); err != nil {
 		return err
 	} else {
-		_field = v
+		_field = &v
 	}
 	p.Slug = _field
 	return nil
@@ -2575,14 +2576,16 @@ WriteStructEndError:
 }
 
 func (p *ChainRunsReq) writeField1(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("slug", thrift.STRING, 1); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.Slug); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
+	if p.IsSetSlug() {
+		if err = oprot.WriteFieldBegin("slug", thrift.STRING, 1); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Slug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
 	}
 	return nil
 WriteFieldBeginError:
@@ -2628,6 +2631,8 @@ type ChainRunView struct {
 	CostUsd          float64 `thrift:"cost_usd,9" form:"cost_usd" json:"cost_usd" query:"cost_usd"`
 	// RFC3339
 	UpdatedAt string `thrift:"updated_at,10" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 所属工作流 slug（批次一百七十四全局运行视图列）
+	PinnedExpert string `thrift:"pinned_expert,11" form:"pinned_expert" json:"pinned_expert" query:"pinned_expert"`
 }
 
 func NewChainRunView() *ChainRunView {
@@ -2677,6 +2682,10 @@ func (p *ChainRunView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *ChainRunView) GetPinnedExpert() (v string) {
+	return p.PinnedExpert
+}
+
 var fieldIDToName_ChainRunView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -2688,6 +2697,7 @@ var fieldIDToName_ChainRunView = map[int16]string{
 	8:  "llm_calls",
 	9:  "cost_usd",
 	10: "updated_at",
+	11: "pinned_expert",
 }
 
 func (p *ChainRunView) Read(iprot thrift.TProtocol) (err error) {
@@ -2784,6 +2794,14 @@ func (p *ChainRunView) Read(iprot thrift.TProtocol) (err error) {
 		case 10:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField10(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 11:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField11(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2928,6 +2946,17 @@ func (p *ChainRunView) ReadField10(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *ChainRunView) ReadField11(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.PinnedExpert = _field
+	return nil
+}
 
 func (p *ChainRunView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2973,6 +3002,10 @@ func (p *ChainRunView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField10(oprot); err != nil {
 			fieldId = 10
+			goto WriteFieldError
+		}
+		if err = p.writeField11(oprot); err != nil {
+			fieldId = 11
 			goto WriteFieldError
 		}
 	}
@@ -3161,6 +3194,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
+}
+
+func (p *ChainRunView) writeField11(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("pinned_expert", thrift.STRING, 11); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.PinnedExpert); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
 }
 
 func (p *ChainRunView) String() string {

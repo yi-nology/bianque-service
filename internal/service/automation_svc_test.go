@@ -778,3 +778,51 @@ func TestAutomationTeamScope(t *testing.T) {
 		t.Fatalf("全局规则产出会话不挂团: %q", row2.TeamID)
 	}
 }
+
+// TestAutomationRunsGlobalTeamScope 空 automation_id=全局簿记模式（批次一百七十四）：
+// admin 跨规则全量；成员仅可见规则集（全局规则，无 TeamSvc 缝=本队为空）——
+// 定时触发 skipped/failed 簿记在统一运行面按作用域显形。
+func TestAutomationRunsGlobalTeamScope(t *testing.T) {
+	f := newAutoFixture(t)
+	aGlobal := f.create(t, &model.Automation{Title: "全局规则", TriggerType: "cron", CronExpr: "0 9 * * *", Entry: "patrol", Input: "x", OverlapPolicy: "skip"})
+	// 挂团规则直接落库（本测 Runs 作用域，不走 Create 的团队存在性校验——夹具无 TeamSvc 缝）。
+	aTeam := &model.Automation{ID: "auto-test-team", Title: "本队规则", TriggerType: "cron", CronExpr: "0 9 * * *", Entry: "chain", Input: "x", OverlapPolicy: "skip", TeamID: "team-a"}
+	if err := f.db.Create(aTeam).Error; err != nil {
+		t.Fatal(err)
+	}
+	runs := []model.AutomationRun{
+		{AutomationID: aGlobal.ID, FireTS: 100, Status: "created"},
+		{AutomationID: aTeam.ID, FireTS: 200, Status: "skipped_overlap"},
+	}
+	if err := f.db.Create(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	adminGot, err := f.svc.Runs(ctx, "", 50, 0, adminViewerOf())
+	if err != nil {
+		t.Fatalf("admin 全局簿记: %v", err)
+	}
+	if len(adminGot) != 2 {
+		t.Fatalf("admin 应见跨规则 2 条，got %d", len(adminGot))
+	}
+	if adminGot[0].AutomationID != aTeam.ID {
+		t.Fatalf("应按 id 倒序（新拍在前）: %+v", adminGot[0])
+	}
+
+	memberGot, err := f.svc.Runs(ctx, "", 50, 0, Viewer{Identity: "alice", Role: bianqueauth.RoleUser})
+	if err != nil {
+		t.Fatalf("成员全局簿记: %v", err)
+	}
+	if len(memberGot) != 1 || memberGot[0].AutomationID != aGlobal.ID {
+		t.Fatalf("成员（无本队缝）应仅见全局规则 1 条: %+v", memberGot)
+	}
+
+	single, err := f.svc.Runs(ctx, aTeam.ID, 50, 0, adminViewerOf())
+	if err != nil {
+		t.Fatalf("单规则历史: %v", err)
+	}
+	if len(single) != 1 {
+		t.Fatalf("非空 id 应保持单规则语义: %+v", single)
+	}
+}

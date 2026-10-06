@@ -1836,9 +1836,10 @@ func (p *SetAutomationEnabledReq) String() string {
 }
 
 type AutomationRunsReq struct {
-	AutomationID string `thrift:"automation_id,1,required" json:"automation_id,required" query:"automation_id,required"`
-	Limit        *int64 `thrift:"limit,2,optional" json:"limit,omitempty" query:"limit"`
-	Offset       *int64 `thrift:"offset,3,optional" json:"offset,omitempty" query:"offset"`
+	// 缺省/空串=全局簿记模式（可见规则集，批次一百七十四）
+	AutomationID *string `thrift:"automation_id,1,optional" json:"automation_id,omitempty" query:"automation_id"`
+	Limit        *int64  `thrift:"limit,2,optional" json:"limit,omitempty" query:"limit"`
+	Offset       *int64  `thrift:"offset,3,optional" json:"offset,omitempty" query:"offset"`
 }
 
 func NewAutomationRunsReq() *AutomationRunsReq {
@@ -1848,8 +1849,13 @@ func NewAutomationRunsReq() *AutomationRunsReq {
 func (p *AutomationRunsReq) InitDefault() {
 }
 
+var AutomationRunsReq_AutomationID_DEFAULT string
+
 func (p *AutomationRunsReq) GetAutomationID() (v string) {
-	return p.AutomationID
+	if !p.IsSetAutomationID() {
+		return AutomationRunsReq_AutomationID_DEFAULT
+	}
+	return *p.AutomationID
 }
 
 var AutomationRunsReq_Limit_DEFAULT int64
@@ -1876,6 +1882,10 @@ var fieldIDToName_AutomationRunsReq = map[int16]string{
 	3: "offset",
 }
 
+func (p *AutomationRunsReq) IsSetAutomationID() bool {
+	return p.AutomationID != nil
+}
+
 func (p *AutomationRunsReq) IsSetLimit() bool {
 	return p.Limit != nil
 }
@@ -1888,7 +1898,6 @@ func (p *AutomationRunsReq) Read(iprot thrift.TProtocol) (err error) {
 
 	var fieldTypeId thrift.TType
 	var fieldId int16
-	var issetAutomationID bool = false
 
 	if _, err = iprot.ReadStructBegin(); err != nil {
 		goto ReadStructBeginError
@@ -1909,7 +1918,6 @@ func (p *AutomationRunsReq) Read(iprot thrift.TProtocol) (err error) {
 				if err = p.ReadField1(iprot); err != nil {
 					goto ReadFieldError
 				}
-				issetAutomationID = true
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -1942,10 +1950,6 @@ func (p *AutomationRunsReq) Read(iprot thrift.TProtocol) (err error) {
 		goto ReadStructEndError
 	}
 
-	if !issetAutomationID {
-		fieldId = 1
-		goto RequiredFieldNotSetError
-	}
 	return nil
 ReadStructBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
@@ -1960,17 +1964,15 @@ ReadFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
 ReadStructEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
-RequiredFieldNotSetError:
-	return thrift.NewTProtocolExceptionWithType(thrift.INVALID_DATA, fmt.Errorf("required field %s is not set", fieldIDToName_AutomationRunsReq[fieldId]))
 }
 
 func (p *AutomationRunsReq) ReadField1(iprot thrift.TProtocol) error {
 
-	var _field string
+	var _field *string
 	if v, err := iprot.ReadString(); err != nil {
 		return err
 	} else {
-		_field = v
+		_field = &v
 	}
 	p.AutomationID = _field
 	return nil
@@ -2035,14 +2037,16 @@ WriteStructEndError:
 }
 
 func (p *AutomationRunsReq) writeField1(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("automation_id", thrift.STRING, 1); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.AutomationID); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
+	if p.IsSetAutomationID() {
+		if err = oprot.WriteFieldBegin("automation_id", thrift.STRING, 1); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.AutomationID); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
 	}
 	return nil
 WriteFieldBeginError:

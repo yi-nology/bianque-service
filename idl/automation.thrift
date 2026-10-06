@@ -44,7 +44,7 @@ struct SetAutomationEnabledReq {
 }
 
 struct AutomationRunsReq {
-    1: required string automation_id (api.query="automation_id")
+    1: optional string automation_id (api.query="automation_id") // 缺省/空串=全局簿记模式（可见规则集，批次一百七十四）
     2: optional i64 limit            (api.query="limit")
     3: optional i64 offset           (api.query="offset")
 }

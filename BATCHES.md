@@ -102,7 +102,7 @@
 
 | 第五十次发版注记（10-06，05d3609，无批次号的版本对齐轮） | 215 部署 05d3609：内容=一百七十七追加二（触发器抽屉预填空 name 兜底，6ba5a6f）+TestClassifyLLMPath 存量红修复（05d3609，测试适配一百七十 hub 收编 os-basics 1.4.0 的 route_desc 全覆盖新事实——原断言钉 1.3.x 缺省描述旧事实，215 深测定性非功能回归）+并行一百七十八（f0211b6 直派审批提请，49 版已上）。复验=触发器抽屉预填 slug 兜底无前导空格 ✓；scheduler 包全量转绿 | ZCode 会话（本会话） | 已提交已推已部署 |
 
-| 一百七十九 | 自然语言创建定时任务+工作流（NL 只产草稿、人工确认制不碰治理线）：①POST /automations/nl-draft（text→fast 档 LLM 抽 title/trigger_type/cron|run_at/entry 白名单/input/host 草稿不落库，前端新建抽屉「用一句话创建」回填既有表单——复用 AutomationSuggestDraft 通道）；②POST /chains/nl-draft（text→LLM 产 ChainDef YAML→服务端 ValidateSpec 校验不落库→ok 走 chainDraftStore 进 DAG 编辑器预填人工审阅、issues 回显；prompt 注入启用专家名册缝防 LLM 编 slug）；两处 LLM 走 ModelRouter platform/* slug（memory/runbook distill 同形态） | ZCode 会话（本会话） | 领号 |
+| 一百七十九 | 自然语言创建定时任务+工作流（NL 只产草稿、人工确认制不碰治理线）：①POST /automations/nl-draft（text→fast 档 LLM 抽 title/trigger_type/cron|run_at/entry 白名单/input/host 草稿不落库，前端新建抽屉「用一句话创建」回填既有表单——复用 AutomationSuggestDraft 通道）；②POST /chains/nl-draft（text→LLM 产 ChainDef YAML→服务端 ValidateSpec 校验不落库→ok 走 chainDraftStore 进 DAG 编辑器预填人工审阅、issues 回显；prompt 注入启用专家名册缝防 LLM 编 slug）；两处 LLM 走 ModelRouter platform/* slug（memory/runbook distill 同形态） | ZCode 会话（本会话） | 已提交已推+215 三轮部署实弹（cacb775→3c4aa2e→824b521，第 51/52/53 次发版；真 LLM 实弹四连：①NL 定时任务「每个工作日晚上六点半看核心机磁盘水位」→cron `30 18 * * 1-5` 一次全对；②「十分钟后查系统负载」→run_at 精确推算；③NL 工作流首两轮抓两缺陷即修即验=when 被写成字符串（prompt 补 ChainWhen 精确 schema+线性优先+最小示例）/名册含 workflow/heal-plan 被 LLM 选用撞校验（roster 过滤到叶子专家与 ValidateSpec 同口径）；④终态=「先内存分析再生成处置建议」→ok=true 两步合法编排；浏览器端到端=NL 弹窗真 LLM 生成三步画布链（磁盘→内存→汇总，校验零问题，取消不落库）|
 
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

@@ -88,5 +88,7 @@
 
 | 一百七十二 | 控制台 IA 统一「工作流」面（诊断链+定时任务 → 工作流，对标 ZCode 工作流/自动化模型）：routes 撤 automation/chains 两键新增 workflows 工作台键（旧深链 LEGACY_VIEW_HASH 原地翻译+SettingsView ?tab=chains 兜底重定向）+WorkflowsView 统一页（工作流/定时任务两 Tab，hash ?tab= 单源）+触发器显性化（链行定时/告警路由徽标+每工作流触发器抽屉=既有 automation(entry=chain)+alert route 数据视图收拢，过时 conf 只读横幅退役入折叠总览+文案勘误 DB 化现状）+产品词改名（诊断链→工作流/自动化→定时任务，CommandPalette/专家卡/插件页/治理卡/webhook sink/表单全量）+调优回路（失败重跑+评测回归入口）；**零后端/wire 变更**（执行底座本就同源=SessionSvc.Create+Dispatcher，改名分层=产品词与 IA 动、内部 slug/组件名/表名不动） | ZCode 会话（本会话） | 领号（一百七十一被 hz regen 批捷足顺延） |
 
+| 一百七十三 | 仓库卫生两一行项：①**.gitignore 补三条**——`/.zcode/`（代理会话状态目录）、`/*.png`（根锚定，视检截图落仓库根不入库）、`/etc/config-eval.yaml`（e2e A76 生成器自产件，AGENTS.md 已注勿手编但漏了 ignore，每次生成挂 ?? 噪音）；②**make web-test 限 worker**（`pnpm test -- --maxWorkers 4`）——vitest 全量并发有负载假红形态（批一百四十四定性+一百六十九复现，隔离单跑恒绿），限流后 348/348 稳绿，verify 聚合门从此不再吃抖动 | ZCode 会话（本会话；一百七十二被工作流统一批捷足顺延） | 已提交已推 |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

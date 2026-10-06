@@ -15,6 +15,7 @@ import {
   saveSubjectNotes,
 } from '../../api/memory';
 import type { CreateMemoryAtomReq, MemoryAtomView, MemorySubjectView, MemorySubjectPageView } from '../../api/memory';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import Markdown from '../timeline/Markdown';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { fmtDateTime } from '../../utils/datetime';
@@ -36,6 +37,7 @@ interface AddFormValues {
   quote?: string;
   kind: string;
   importance: string;
+  team_id?: string;
 }
 
 export function MemoryView() {
@@ -49,6 +51,8 @@ export function MemoryView() {
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
   const [form] = Form.useForm<AddFormValues>();
+  // 补录挂团（批次一百六十八）：admin=全量名册；空=全局经验（可见性 global∪本队）。
+  const teamOptions = toTeamOptions(useTeamInfos(true));
   // 患者画像抽屉（批次八十一）：锚点卡「画像」入口打开；内容=画像 markdown+人工备注。
   const [pageSubject, setPageSubject] = useState<MemorySubjectView | null>(null);
   const [profile, setProfile] = useState<MemorySubjectPageView | null>(null);
@@ -151,7 +155,7 @@ export function MemoryView() {
     const values = await form.validateFields();
     try {
       // CreateMemoryAtomReq 全键形状：quote 空=无引用；kind/importance 空走服务端缺省档；
-      // team_id 空=全局（人工补录为 admin 面）。
+      // team_id 空=全局（非空=本队经验，admin 或本队成员可写）。
       const body: CreateMemoryAtomReq = {
         subject_kind: values.subject_kind,
         subject: values.subject,
@@ -159,7 +163,7 @@ export function MemoryView() {
         quote: values.quote ?? '',
         kind: values.kind ?? 'fact',
         importance: values.importance ?? 'medium',
-        team_id: '',
+        team_id: values.team_id ?? '',
       };
       const res = await createMemoryAtom(body);
       message.success(res.created ? `已收录事实卡 #${res.id}` : `同签名已存在（#${res.id}），幂等命中`);
@@ -411,6 +415,9 @@ export function MemoryView() {
               </Form.Item>
             </Col>
           </Row>
+          <Form.Item name="team_id" label="所属团队" extra="留空=全局经验（读写不受队限）；选团队=本队经验（本队成员可召回，需为该队成员或管理员）">
+            <Select allowClear placeholder="全局（缺省）" options={teamOptions} />
+          </Form.Item>
         </Form>
       </Modal>
 

@@ -202,7 +202,7 @@ export function EvalsView() {
           <Form.Item
             name="tsv"
             rules={[{ required: true, message: '请粘贴 TSV' }]}
-            extra="五列表（tab 分隔）：id / entry / host / input / hint；金标准 id 自动回填期望路由"
+            extra="六列表（tab 分隔）：id / entry / host / input / hint / expect_routes；第 6 列可缺省=金标准 id 自动回填期望路由，显式声明用分号分隔路由 slug（如 specialists/memory-analysis）"
           >
             <Input.TextArea rows={10} placeholder={'id\tentry\thost\tinput\thint\ncpu-load\tincident\tlocalhost\t服务器负载…\tos-basics 负载'} />
           </Form.Item>

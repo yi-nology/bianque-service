@@ -145,7 +145,8 @@ func (s *EvalSvc) createSet(ctx context.Context, name string, cases []evalCase, 
 	return set, nil
 }
 
-// parseEvalTSV 解析五列表格（首行表头；tab 分隔；缺 host/hint 容忍）。
+// parseEvalTSV 解析五/六列表格（首行表头；tab 分隔；缺 host/hint 容忍；第 6 列
+// expect_routes 可缺省=分号分隔的路由 slug 列表，缺省走金标准回填——批次一百六十八）。
 func parseEvalTSV(tsv string) ([]evalCase, error) {
 	lines := strings.Split(strings.ReplaceAll(tsv, "\r\n", "\n"), "\n")
 	var out []evalCase
@@ -167,6 +168,16 @@ func parseEvalTSV(tsv string) ([]evalCase, error) {
 		}
 		c := evalCase{ID: strings.TrimSpace(cols[0]), Entry: strings.TrimSpace(cols[1]),
 			Host: strings.TrimSpace(cols[2]), Input: strings.TrimSpace(cols[3])}
+		// 第 6 列 expect_routes：分号分隔路由 slug（中英分号都收），空/缺列=金标准回填。
+		if len(cols) >= 6 {
+			if rs := strings.TrimSpace(cols[5]); rs != "" {
+				for _, r := range strings.Split(strings.ReplaceAll(rs, "；", ";"), ";") {
+					if r = strings.TrimSpace(r); r != "" {
+						c.ExpectRoutes = append(c.ExpectRoutes, r)
+					}
+				}
+			}
+		}
 		out = append(out, c)
 	}
 	return out, nil

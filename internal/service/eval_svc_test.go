@@ -59,6 +59,24 @@ func TestImportSetTSV(t *testing.T) {
 	if c := cases[1]; len(c.ExpectRoutes) != 0 {
 		t.Fatalf("非 golden id 不应回填: %+v", c)
 	}
+	// 第 6 列 expect_routes 显式声明（分号分隔，中英分号都收；缺列=金标准回填——批次一百六十八）
+	tsv6 := "id\tentry\thost\tinput\thint\texpect_routes\n" +
+		"case-a\tquery\t\t磁盘满了怎么查\t\t specialists/disk-analysis； workflow/system-patrol \n" +
+		"case-b\tincident\tlocalhost\tOOM 排查\n"
+	set6, err := svc.ImportSetTSV(context.Background(), "六列子集", tsv6, "boss", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases6, err := svc.GetSetCases(context.Background(), set6.ID)
+	if err != nil || len(cases6) != 2 {
+		t.Fatalf("六列导入失败: %v", err)
+	}
+	if c := cases6[0]; len(c.ExpectRoutes) != 2 || c.ExpectRoutes[0] != "specialists/disk-analysis" || c.ExpectRoutes[1] != "workflow/system-patrol" {
+		t.Fatalf("六列显式期望路由未解析: %+v", c)
+	}
+	if c := cases6[1]; len(c.ExpectRoutes) != 0 {
+		t.Fatalf("缺第 6 列应回填金标准或为空，不该报错: %+v", c)
+	}
 	// 重名拒
 	if _, err := svc.ImportSetTSV(context.Background(), "golden-子集", evalTSV, "boss", ""); err == nil {
 		t.Fatal("重名应拒")

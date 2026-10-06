@@ -3,6 +3,28 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百六十九 · 一百六十五挂账全清（四产品面+hz regen 外科落地）
+
+### Added
+- **webhook 事件源抽屉暴露「后续动作」**：建诊断会话（缺省）/转记忆事实卡候选
+  （memory，事件落 needs_review 不建会话）；编辑态预填防更新误清，表单明示
+  memory 档前置条件（记忆面已装配+源配锚点）。
+- **评测导入接 expect_routes**：TSV 第 6 列可缺省（分号分隔路由 slug，中英分号
+  都收），缺列保持金标准回填语义；`parseEvalTSV` 收编+六列单测。
+- **记忆补录挂团**：表单新增所属团队 Select（useTeamInfos 单源），空=全局经验；
+  后端守卫=admin 或本队成员（既有）。
+- **IM 回环调试面加通道选择**：缺省 loopback / loopback-m 成员档（需实例开启
+  IM.loopback_member，未开时后端 404 显形）。
+- **hz regen 外科式落地**：三个域模型生成件（overview/session/webhook）随一百
+  六十五 IDL 回填对齐（隔离 worktree 全链验证后收编；聚合器与 handler/router
+  不在本批 IDL 变更面——零新增 service 方法，全量 regen 待 biz/model 干净窗，
+  届时按 overview_extra.go 头注程序收编手挂路由）。
+
+### 验证
+vitest 348/348（限流跑）· tsc/eslint 干净 · TestImportSetTSV 六列用例 ·
+console-build/go build 成对 · architecture-check 过 · e2e 全量 664/0
+（四改动面默认值全走既有缺省档，零行为漂移）。
+
 ## [Phase④] - 2026-10-06 · 批次一百六十八 · 报告打字机流式渲染升级+登录框品牌头
 
 ### Fixed

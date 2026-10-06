@@ -68,6 +68,8 @@ export function ImView() {
   const [chatType, setChatType] = useState<'p2p' | 'group'>('p2p');
   const [sender, setSender] = useState('');
   const [attNames, setAttNames] = useState('');
+  // 回环通道：空=缺省 loopback 档；loopback-m=成员路由档（需实例开 IM.loopback_member/BQ_IM_LOOPBACK_MEMBER，未开时后端 404 显形）。
+  const [loopChannel, setLoopChannel] = useState('');
   // 通道管理（批次九十三）：表单 Modal 态 + IM 通道凭证候选（批次一百四十六起
   // 覆盖五 kind：lark/dingtalk/wecom/qq/wecom_aibot；按 kind 过滤在表单 Modal 内
   // 做）。行级 busy。
@@ -192,7 +194,7 @@ export function ImView() {
         attachment_names: attNames.trim()
           ? attNames.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
           : [],
-        channel: '',
+        channel: loopChannel,
       };
       await loopbackInject(req);
       message.success('已注入（诊断异步进行，回执稍后出现在下方）');
@@ -369,6 +371,15 @@ export function ImView() {
                 options={[
                   { value: 'p2p', label: '私聊' },
                   { value: 'group', label: '群聊' },
+                ]}
+              />
+              <Select
+                value={loopChannel}
+                onChange={(v) => setLoopChannel(v)}
+                style={{ width: 150 }}
+                options={[
+                  { value: '', label: '缺省（loopback）' },
+                  { value: 'loopback-m', label: 'loopback-m（成员档）' },
                 ]}
               />
               <Input

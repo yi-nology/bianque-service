@@ -36,6 +36,7 @@ interface SourceForm {
   rate_per_min?: number;
   enabled: boolean;
   team_id?: string;
+  sink?: string;
 }
 
 interface WebhookSourceDrawerProps {
@@ -64,11 +65,12 @@ export function WebhookSourceDrawer({ open, editing, onClose, onSaved }: Webhook
         name: editing.name, entry: editing.entry, expert_slug: editing.expert_slug, host: editing.host, cluster: editing.cluster,
         rows, template: editing.template, signature_required: editing.signature_required,
         rate_per_min: editing.rate_per_min, enabled: editing.enabled, team_id: editing.team_id ?? undefined,
+        sink: editing.sink ?? '',
       });
     } else {
       form.setFieldsValue({
         entry: 'incident', host: '', rows: [], template: '',
-        signature_required: false, rate_per_min: 0, enabled: true,
+        signature_required: false, rate_per_min: 0, enabled: true, sink: '',
       });
     }
   }, [open, editing, form]);
@@ -92,7 +94,7 @@ export function WebhookSourceDrawer({ open, editing, onClose, onSaved }: Webhook
       signature_required: v.signature_required ?? false,
       rate_per_min: v.rate_per_min ?? 0,
       enabled: v.enabled ?? true,
-      sink: '', // IDL 全键形状：空=建会话（memory 事件→事实卡候选走后端 conf，表单不暴露）
+      sink: v.sink || '', // 空=建会话（缺省）；memory=事件转事实卡候选（needs_review，不建会话）
       team_id: v.team_id || '', // 空串=全局（admin）
     };
     try {
@@ -149,6 +151,18 @@ export function WebhookSourceDrawer({ open, editing, onClose, onSaved }: Webhook
             <Input placeholder="如 106" />
           </Form.Item>
         </Space>
+        <Form.Item
+          name="sink"
+          label="后续动作"
+          extra="建会话=事件经模板走诊断链（缺省）；转记忆事实卡=事件落 needs_review 事实卡候选（批次九十一），不建会话，需记忆面已装配且源配锚点"
+        >
+          <Select
+            options={[
+              { value: '', label: '建诊断会话（缺省）' },
+              { value: 'memory', label: '转记忆事实卡候选' },
+            ]}
+          />
+        </Form.Item>
         <Form.Item name="expert_slug" label="绑定专家/链 slug（可空=自动路由）">
           <Input placeholder="如 specialists/k8s-health（chain 入口填链 slug）" />
         </Form.Item>

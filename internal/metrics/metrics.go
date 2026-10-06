@@ -355,6 +355,18 @@ func ObserveSessionFollowup(followup bool) {
 	sessionFollowupTotal.WithLabelValues(v).Inc()
 }
 
+// injectionSuspectTotal 注入嫌疑计数（批次一百九十一 R13；检测性防御 WARN 起步，
+// 只计数不阻断——误报率 golden 积累后再定拦截面）。
+var injectionSuspectTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+	Name: "bianque_injection_suspect_total",
+	Help: "工具产出注入特征嫌疑计数（检测性防御 WARN 面，不阻断）",
+}, []string{"server", "tool"})
+
+// ObserveInjectionSuspect 注入嫌疑留痕。
+func ObserveInjectionSuspect(server, tool string) {
+	injectionSuspectTotal.WithLabelValues(server, tool).Inc()
+}
+
 // VerdictJudgeInc 结论合议触发计数（result ∈ run|skip_off|skip_gate|skip_error）。
 func VerdictJudgeInc(flow, result string) { verdictJudgeTotal.WithLabelValues(flow, result).Inc() }
 

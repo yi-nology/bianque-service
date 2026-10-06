@@ -339,6 +339,9 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		masker.AddSecret(req.Host)
 		wrapped = WithRedactMask(masker, wrapped)
 	}
+	// 注入嫌疑观测（批次一百九十一 R13）：装饰链最外层——预算/掩码后的最终文本才
+	// 是进上下文的文本；命中只计数不阻断。
+	wrapped = WithInjectionScan(server, name, wrapped)
 	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{
 		mcpclient.MetaSessionID: req.SessionID,
 		mcpclient.MetaCaller:    "chain", // 编排面确定性直调（链 tool 节点）
@@ -348,6 +351,9 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	//（invokeMCPTool，批一百一十一）已校验，本路径=编排面直调（链 tool 节点/试调）
 	// 的漏网口——同口径：注册表在册工具漂移只计数不阻断，文本镜像消费不受影响。
 	if err == nil {
+		if ScanInjection(out) {
+			metrics.ObserveInjectionSuspect(server, name)
+		}
 		if schema, ok := serverkit.OutputSchema(server, name); ok {
 			if verr := protocol.ValidateStructured(schema, out); verr != nil {
 				metrics.ObserveToolSchemaViolation(server, name)

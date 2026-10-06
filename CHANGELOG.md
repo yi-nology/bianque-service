@@ -3,6 +3,22 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十五 · 时间线事件窗口截断根治（审批卡长会话不可见）
+
+### Fixed
+- **长会话时间线中段事件永不可见**（用户实弹：巡检链会话待审批时变更管控步只有
+  「待审批」标、审批卡不显形）：REST 回填固定 500 条 + SSE 历史回放单次 500 条，
+  时间线最多见前 ~1000 条事件——LLM delta 逐条落库的长会话（40 次调用≈数千事件）
+  中段的审批卡/报告卡/通告掉在窗口外，任何刷新都无法恢复，与「刷新后审批卡片可由
+  历史 approval_requested 恢复」的设计意图相悖。修复：SSE 回放分页循环放完整段
+  历史（短页止，20 页防御上限）；前端回填 `backfillEvents` 分页翻页（10 页上限、
+  单页失败即止 SSE 从游标续传兜底）——两端同补，任一单修都有另一侧的洞。
+
+### 验证
+backfillEvents 单测 3 例（整页翻页至短页/中途失败 cursor 停成功页/小会话单请求
+收尾）· handler/repo 包绿 · 全仓 go build · make lint 0 · vitest+tsc+eslint ·
+console-build/go build 成对。
+
 ## [Phase④] - 2026-10-06 · 批次一百八十四 · 自然语言配置凭证·通用化底座（泛型 http_api + nl-draft 名册驱动 + 鉴权探测）
 
 ### Added

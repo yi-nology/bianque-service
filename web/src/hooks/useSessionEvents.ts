@@ -10,6 +10,40 @@ import type { WireEvent } from '../types/domain';
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 8000;
 
+// 回填翻页参数：单页 500（服务端 JSON 模式上限 2000，保守取同 SSE 回放一致的页宽），
+// 硬上限 10 页=5000 条——长会话（LLM delta 逐条落库）事件动辄数千，单页只够头部，
+// 中段审批/报告事件在窗口外永不可见（一百八十三实弹：40 次调用会话审批事件 ~#2900，
+// 待审批时间线无审批卡）。
+export const EVENT_PAGE_SIZE = 500;
+export const EVENT_PAGE_CAP = 10;
+
+// 分页回填存量事件：按 after 游标翻页至短页（或上限），返回推进后的游标（=已拉到的
+// 最大事件 id）。单页失败即止：已拉到的部分生效，SSE 从该游标续传兜底。
+export async function backfillEvents(
+  sessionID: string,
+  apply: (e: WireEvent) => void,
+  startAfter = 0,
+): Promise<number> {
+  let cursor = startAfter;
+  for (let page = 0; page < EVENT_PAGE_CAP; page++) {
+    const resp = await fetch(
+      `/api/v1/sessions/${sessionID}/events?format=json&after=${cursor}&limit=${EVENT_PAGE_SIZE}`,
+      { headers: { Authorization: `Bearer ${token()}`, 'X-Client-ID': clientId() } },
+    );
+    if (!resp.ok) return cursor;
+    const body = (await resp.json()) as { data?: WireEvent[] };
+    const evs = body.data ?? [];
+    for (const e of evs) {
+      e.id = Number(e.id ?? 0);
+      if (!Number.isFinite(e.id)) continue; // NaN/Infinity 会污染游标，丢弃该帧
+      cursor = Math.max(cursor, e.id);
+      apply(e);
+    }
+    if (evs.length < EVENT_PAGE_SIZE) break; // 短页=已到尾
+  }
+  return cursor;
+}
+
 // 解析一个 SSE 帧（不含结尾空行）→ {type, data}；无 data 的帧（keepalive/注释）返回 null。
 export function parseSSEFrame(raw: string): { type: string; data: string } | null {
   let type = 'message';
@@ -61,24 +95,17 @@ export function useSessionEvents(sessionID: string | null): void {
       timer = setTimeout(connect, delay);
     };
 
-    // 回填（批次一百八十）：REST 拉存量事件后再开 SSE——时间线渲染不再依赖 SSE
-    // 连接健康（容器重启/断线窗口不丢对话上下文）。回填失败不阻塞：cursor 保持 0，
-    // SSE after=0 全量重放兜底；回填成功则 cursor 推进，SSE 只发实时增量。
+    // 回填（批次一百八十；一百八十三改分页翻页）：REST 拉存量事件后再开 SSE——时间线
+    // 渲染不再依赖 SSE 连接健康（容器重启/断线窗口不丢对话上下文）。回填失败不阻塞：
+    // cursor 停在已拉到的位置，SSE after=cursor 续放兜底（服务端回放同批改分页循环）。
     const backfill = async (): Promise<void> => {
       try {
-        const resp = await fetch(`/api/v1/sessions/${sessionID}/events?format=json&limit=500`, {
-          headers: { Authorization: `Bearer ${token()}`, 'X-Client-ID': clientId() },
-        });
-        if (!resp.ok) return;
-        const body = (await resp.json()) as { data?: WireEvent[] };
-        for (const e of body.data ?? []) {
-          e.id = Number(e.id ?? 0);
-          if (!Number.isFinite(e.id)) continue;
+        cursor.current = await backfillEvents(sessionID, (e) => {
           cursor.current = Math.max(cursor.current, e.id);
           applyEvent(e);
-        }
+        });
       } catch {
-        /* 回填失败：SSE after=0 全量重放兜底 */
+        /* 回填失败：SSE after=cursor（或 0）重放兜底 */
       }
     };
 

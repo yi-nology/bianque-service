@@ -269,14 +269,14 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		}
 		return true
 	}
-	// 回放历史事件（含 payload：刷新后审批卡片可由历史 approval_requested 恢复）。
-	// StepID 必须随帧回放：前端时间线靠 step_id 把 step_started/report_validated 关联到环节。
-	replay := func() bool {
+	replay := func(drained *bool) bool {
 		events, err := repo.ListEvents(ctx, deps.DB, sessionID, after, 500)
 		if err != nil {
 			deps.warnf("SSE 历史回放失败（流继续，仅实时/轮询）: session=%s err=%v", sessionID, err)
+			*drained = true // 查询失败按放尽处理，流继续
 			return true
 		}
+		*drained = len(events) < 500
 		for _, e := range events {
 			var payload map[string]any
 			_ = json.Unmarshal(e.Payload, &payload)
@@ -287,6 +287,11 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		}
 		return true
 	}
+	// 回放历史事件（含 payload：刷新后审批卡片可由历史 approval_requested 恢复）。
+	// StepID 必须随帧回放：前端时间线靠 step_id 把 step_started/report_validated 关联到环节。
+	// 分页循环放完整段历史（短页止，20 页防御上限）：单次 500 在长会话（LLM delta 逐条
+	// 落库，40 次调用≈数千事件）只够头部，中段审批/报告事件永远到不了时间线——一百八十
+	// 三实弹 sess-1006-xqkguhkr 审批事件在 #2900 段，待审批会话时间线无审批卡。
 
 	// 实时订阅（Hub 按会话键控，SSE 单路桥接）：连接只收本会话事件——旧形态每连接
 	// 订阅全实例总线自行过滤 + 每秒一次 PG 轮询兜底，成本 = 连接数 × 全局事件数 +
@@ -301,9 +306,17 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	keep := time.NewTicker(15 * time.Second)
 	defer keep.Stop()
 
-	if !replay() {
-		_ = sink.Close()
-		return
+	// 回放历史事件（含 payload：刷新后审批卡片可由历史 approval_requested 恢复）。
+	// StepID 必须随帧回放：前端时间线靠 step_id 把 step_started/report_validated 关联到环节。
+	// 分页循环放完整段历史（短页止，20 页防御上限）：单次 500 在长会话（LLM delta 逐条
+	// 落库，40 次调用≈数千事件）只够头部，中段审批/报告事件永远到不了时间线——一百八十
+	// 三实弹 sess-1006-xqkguhkr 审批事件在 #2900 段，待审批会话时间线无审批卡。
+	drained := false
+	for page := 0; page < 20 && !drained; page++ {
+		if !replay(&drained) {
+			_ = sink.Close()
+			return
+		}
 	}
 	for {
 		select {

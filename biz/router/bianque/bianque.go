@@ -68,6 +68,7 @@ func Register(r *server.Hertz) {
 			_credentials.POST("/create", append(_createcredentialMw(), bianque.CreateCredential)...)
 			_credentials.POST("/delete", append(_deletecredentialMw(), bianque.DeleteCredential)...)
 			_credentials.POST("/enabled", append(_setcredentialenabledMw(), bianque.SetCredentialEnabled)...)
+			_credentials.POST("/nl-draft", append(_nlcredentialdraftMw(), bianque.NlCredentialDraft)...)
 			_credentials.POST("/resync", append(_resynccredentialsMw(), bianque.ResyncCredentials)...)
 			_credentials.POST("/test", append(_testcredentialMw(), bianque.TestCredential)...)
 			_credentials.POST("/update", append(_updatecredentialMw(), bianque.UpdateCredential)...)

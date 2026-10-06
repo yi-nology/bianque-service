@@ -3,6 +3,41 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百八十四 · 自然语言配置凭证·通用化底座（泛型 http_api + nl-draft 名册驱动 + 鉴权探测）
+
+### Added
+- **泛型兜底凭证类型 `http_api`**：长尾外部系统零资产接入——纯 YAML def（base_url +
+  auth_type enum(none|bearer|basic|header|query) + username + token(secret) +
+  header_name + tls_skip_verify），inject.env 五件套（BQ_HTTP_URL/AUTH_TYPE/USERNAME/
+  TOKEN/HEADER_NAME），可达性探测（any 语义）；前端动态表单与新 generic 领域分组
+  （「通用服务」）零改动自适应。领域精修类型今后走 `<pack>/credentials/*.yaml` 包分发
+  热装——「接新系统=内容资产不是代码」的主轴。
+- **POST /credentials/nl-draft**：自然语言配置凭证草稿（IDL credential.thrift 双
+  struct + 服务声明，idl-gen/ts-gen 成对）——LLM 产「类型+实例名+非敏感字段」JSON →
+  注册表全量校验不落库；**名册驱动通用性**：prompt 注入 reg.List() live 视图，新增
+  类型（含包分发热装）NL 面零改动；自修轮（一百八十二同形态：坏稿清单喂回修正一次，
+  修复稿同套校验）；同名实例前置查重；default 回填与手工表单同口径。**secret 类字段
+  服务端强制剥离**（LLM 违令产出也拦在 nlValidate，Message 提示表单粘贴）——密钥不进
+  对话文本/草稿/自修轮上下文。handler requireLogin（草稿不落库但耗 LLM；落库仍走
+  Create 的 requireAdmin，治理不弱化）。
+- **凭证页「用一句话创建」块**：与工作流/定时任务侧 nl-draft 同构统一（标签行+
+  Input.Search+内联 Alert）→ ok 回填新建表单（CredentialFormModal 新增 prefill 参：
+  非敏感字段+labels+scope 预填，secret 留白）→ 人工确认后 Create 全量校验落库零旁路；
+  nl-draft 客户端宽限 120s（一百八十二追加一 10s 弃单坑先例）。
+
+### Fixed
+- **HTTP 探测 headers/method 补丁**（平台级缺口）：runHTTPTest 此前硬编码裸 GET，
+  带凭证的鉴权探测表达不了（401 也算「可达」的假阴性）。HTTPTestSpec 增 `method`
+  （GET|HEAD 白名单，加载期 Validate 同规拦截写方法）+ `headers`（${field} 插值）——
+  「200=好/401=凭证坏」的鉴权探测成一等能力，惠及全部未来类型 def。
+
+### 验证
+全量 go test 全绿 · make lint 0 issues · tsc/eslint 干净 · vitest 限流全量 9 红四文件
+串行复跑 15/15 绿（批一百四十四负载假红定性法）· console-build/go build 成对 ·
+architecture-check 过 · 新增单测 10（NL 七例：抽取归一/default 回填/secret 剥离/自修
+成功·仍失败/同名查重/守卫族；探测两例：httptest 实弹 headers 插值+method 白名单加载
+期拒绝；registry 计数 12→13）。
+
 ## [Phase④] - 2026-10-06 · 批次一百八十三 · 双轨对话决策一期（task_nature 槽位 + 通用顾问三棱镜勘探流）
 
 ### Added

@@ -17,10 +17,11 @@ const CATEGORY_LABEL: Record<string, string> = {
   collab: '协作与 IM',
   itsm: '工单',
   storage: '对象存储',
+  generic: '通用服务',
   other: '其他',
 };
 // 分组展示顺序（未列出的组按字母序缀在后面）。
-const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage'];
+const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage', 'generic'];
 const categoryRank = (c: string) => {
   const i = CATEGORY_ORDER.indexOf(c);
   return i === -1 ? CATEGORY_ORDER.length : i;
@@ -41,6 +42,12 @@ export function CredentialsView() {
   const [pickOpen, setPickOpen] = useState(false);
   const [formType, setFormType] = useState<CredentialTypeView | null>(null);
   const [editing, setEditing] = useState<CredentialView | undefined>(undefined);
+  // NL 草稿预填（批次一百八十三）：只含非敏感字段，secret 在表单粘贴
+  const [prefill, setPrefill] = useState<{ name?: string; fields?: Record<string, string>; labels?: string[]; scope?: string } | undefined>(undefined);
+  // 用一句话创建（批次一百八十三，同 chains/automations nl-draft 形态：草稿不落库，表单确认后才保存）
+  const [nlText, setNlText] = useState('');
+  const [nlLoading, setNlLoading] = useState(false);
+  const [nlIssues, setNlIssues] = useState<string[] | null>(null);
   // 配置中心分组筛选（领域分组；全部=不过滤）+ 名称搜索
   const [catFilter, setCatFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -103,6 +110,7 @@ export function CredentialsView() {
       setSubmitting(false);
       setFormType(null);
       setEditing(undefined);
+      setPrefill(undefined);
       fetchList();
       fetchAudit();
     };
@@ -183,6 +191,39 @@ export function CredentialsView() {
     }
     setFormType(t);
     setEditing(r);
+    setPrefill(undefined);
+  };
+
+  // 用一句话创建（批次一百八十三）：LLM 产草稿→类型名册命中后回填新建表单（人工确认，
+  // secret 类在表单粘贴）；issues 内联回显可改话术重试。
+  const nlFill = (text: string) => {
+    const t = text.trim();
+    if (!t || nlLoading) return;
+    setNlLoading(true);
+    setNlIssues(null);
+    void credApi
+      .nlDraftCredential(t)
+      .then((d) => {
+        setNlLoading(false);
+        if (!d.ok) {
+          setNlIssues(d.issues ?? ['未能生成草稿']);
+          return;
+        }
+        const ty = types.find((x) => x.name === d.type);
+        if (!ty) {
+          setNlIssues([`生成的类型 ${d.type} 不在当前类型名册，请刷新页面重试`]);
+          return;
+        }
+        if (d.message) message.info(d.message);
+        setPickOpen(false);
+        setEditing(undefined);
+        setPrefill({ name: d.name, fields: d.fields ?? {}, labels: d.labels ?? [], scope: d.scope || 'global' });
+        setFormType(ty);
+      })
+      .catch((e) => {
+        setNlLoading(false);
+        setNlIssues([errMsg(e, '生成失败')]);
+      });
   };
 
   const auditColumns = [
@@ -199,12 +240,52 @@ export function CredentialsView() {
           showIcon
           message="配置中心（集成平面）：凭据/连接/服务类集成配置，密文字段加密存储（AES-256-GCM）、任何接口不回传明文；装载发生在 MCP server 启动时（ssh 类可用「resync」免重启），修改后需重启生效。SSH 实例名须与目标机别名一致。"
         />
+        {/* 用一句话创建（批次一百八十三，与工作流/定时任务侧 nl-draft 同构统一：
+            草稿不落库，回填新建表单人工确认后才保存；token 类密钥永远在表单里粘贴，
+            不进对话文本。类型覆盖=注册表名册全量（含包分发热装），接新系统零改动。 */}
+        <div>
+          <Space size={8} align="baseline" wrap>
+            <Typography.Text strong style={{ fontSize: 12 }}>
+              用一句话创建
+            </Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              可跳过——生成草稿回填新建表单后可修改，人工确认后才保存；token 等密钥请在表单里粘贴，不要写进描述
+            </Typography.Text>
+          </Space>
+          <Input.Search
+            style={{ marginTop: 4, maxWidth: 640, display: 'block' }}
+            enterButton={nlLoading ? '生成中…' : '生成草稿'}
+            disabled={nlLoading}
+            value={nlText}
+            onChange={(e) => setNlText(e.target.value)}
+            onSearch={() => void nlFill(nlText)}
+            maxLength={1000}
+            placeholder="例：帮我配置生产 GitLab 的访问凭证，或者内网 Grafana 的 API Key"
+          />
+          {nlIssues && (
+            <Alert
+              type="error"
+              showIcon
+              closable
+              onClose={() => setNlIssues(null)}
+              style={{ marginTop: 6, maxWidth: 640 }}
+              message="未能生成草稿"
+              description={
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {nlIssues.map((iss, k) => (
+                    <li key={k}>{iss}</li>
+                  ))}
+                </ul>
+              }
+            />
+          )}
+        </div>
         <Space>
           <Button
             type="primary"
             icon={<PlusOutlined />}
             disabled={types.length === 0}
-            onClick={() => setPickOpen(true)}
+            onClick={() => { setPickOpen(true); setPrefill(undefined); }}
           >
             新建凭证
           </Button>
@@ -361,12 +442,14 @@ export function CredentialsView() {
           open
           type={formType}
           initial={editing}
+          prefill={prefill}
           refOptions={rows.filter((r) => r.enabled)}
           submitting={submitting}
           onOk={submitForm}
           onCancel={() => {
             setFormType(null);
             setEditing(undefined);
+            setPrefill(undefined);
           }}
         />
       )}

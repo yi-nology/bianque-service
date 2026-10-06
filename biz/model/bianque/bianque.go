@@ -201,6 +201,9 @@ type BianqueAPI interface {
 	SetCredentialEnabled(ctx context.Context, req *credential.SetCredentialEnabledReq) (r *credential.CredentialView, err error)
 	// 连通性测试（经 MCP 委托；设施不可用 ≠ 凭证坏；未声明测试 supported=false）
 	TestCredential(ctx context.Context, req *credential.TestCredentialReq) (r *credential.CredentialTestView, err error)
+	// 自然语言配置凭证草稿（批次一百八十三）：LLM 产「类型+实例名+非敏感字段」草稿→
+	// 注册表校验不落库——ok 回填凭证新建表单，secret 类在表单粘贴（服务端强制剥离）
+	NlCredentialDraft(ctx context.Context, req *credential.CredentialNlDraftReq) (r *credential.CredentialNlDraftView, err error)
 	// 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
 	ListAudit(ctx context.Context, req *audit.ListAuditReq) (r *audit.AuditListView, err error)
 	// 凭证重物化（P2-④）：staging 即时重写（ssh 类消费端每次建连重读=即时生效；
@@ -1093,6 +1096,15 @@ func (p *BianqueAPIClient) TestCredential(ctx context.Context, req *credential.T
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) NlCredentialDraft(ctx context.Context, req *credential.CredentialNlDraftReq) (r *credential.CredentialNlDraftView, err error) {
+	var _args BianqueAPINlCredentialDraftArgs
+	_args.Req = req
+	var _result BianqueAPINlCredentialDraftResult
+	if err = p.Client_().Call(ctx, "NlCredentialDraft", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) ListAudit(ctx context.Context, req *audit.ListAuditReq) (r *audit.AuditListView, err error) {
 	var _args BianqueAPIListAuditArgs
 	_args.Req = req
@@ -1880,6 +1892,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("DeleteCredential", &bianqueAPIProcessorDeleteCredential{handler: handler})
 	self.AddToProcessorMap("SetCredentialEnabled", &bianqueAPIProcessorSetCredentialEnabled{handler: handler})
 	self.AddToProcessorMap("TestCredential", &bianqueAPIProcessorTestCredential{handler: handler})
+	self.AddToProcessorMap("NlCredentialDraft", &bianqueAPIProcessorNlCredentialDraft{handler: handler})
 	self.AddToProcessorMap("ListAudit", &bianqueAPIProcessorListAudit{handler: handler})
 	self.AddToProcessorMap("ResyncCredentials", &bianqueAPIProcessorResyncCredentials{handler: handler})
 	self.AddToProcessorMap("ListPlugins", &bianqueAPIProcessorListPlugins{handler: handler})
@@ -5753,6 +5766,54 @@ func (p *bianqueAPIProcessorTestCredential) Process(ctx context.Context, seqId i
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("TestCredential", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorNlCredentialDraft struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorNlCredentialDraft) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPINlCredentialDraftArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("NlCredentialDraft", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPINlCredentialDraftResult{}
+	var retval *credential.CredentialNlDraftView
+	if retval, err2 = p.handler.NlCredentialDraft(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing NlCredentialDraft: "+err2.Error())
+		oprot.WriteMessageBegin("NlCredentialDraft", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("NlCredentialDraft", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -31836,6 +31897,300 @@ func (p *BianqueAPITestCredentialResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPITestCredentialResult(%+v)", *p)
+
+}
+
+type BianqueAPINlCredentialDraftArgs struct {
+	Req *credential.CredentialNlDraftReq `thrift:"req,1"`
+}
+
+func NewBianqueAPINlCredentialDraftArgs() *BianqueAPINlCredentialDraftArgs {
+	return &BianqueAPINlCredentialDraftArgs{}
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) InitDefault() {
+}
+
+var BianqueAPINlCredentialDraftArgs_Req_DEFAULT *credential.CredentialNlDraftReq
+
+func (p *BianqueAPINlCredentialDraftArgs) GetReq() (v *credential.CredentialNlDraftReq) {
+	if !p.IsSetReq() {
+		return BianqueAPINlCredentialDraftArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPINlCredentialDraftArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPINlCredentialDraftArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := credential.NewCredentialNlDraftReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("NlCredentialDraft_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPINlCredentialDraftArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPINlCredentialDraftArgs(%+v)", *p)
+
+}
+
+type BianqueAPINlCredentialDraftResult struct {
+	Success *credential.CredentialNlDraftView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPINlCredentialDraftResult() *BianqueAPINlCredentialDraftResult {
+	return &BianqueAPINlCredentialDraftResult{}
+}
+
+func (p *BianqueAPINlCredentialDraftResult) InitDefault() {
+}
+
+var BianqueAPINlCredentialDraftResult_Success_DEFAULT *credential.CredentialNlDraftView
+
+func (p *BianqueAPINlCredentialDraftResult) GetSuccess() (v *credential.CredentialNlDraftView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPINlCredentialDraftResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPINlCredentialDraftResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPINlCredentialDraftResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPINlCredentialDraftResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPINlCredentialDraftResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlCredentialDraftResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := credential.NewCredentialNlDraftView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPINlCredentialDraftResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("NlCredentialDraft_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlCredentialDraftResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPINlCredentialDraftResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPINlCredentialDraftResult(%+v)", *p)
 
 }
 

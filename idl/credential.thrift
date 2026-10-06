@@ -103,3 +103,18 @@ struct CredentialTestView {
     4: string reason  (api.json="reason")
     5: i64 latency_ms (api.json="latency_ms")
 }
+
+struct CredentialNlDraftReq {
+    1: required string text (api.json="text") // 自然语言描述（≤1000 字；LLM 产草稿不落库；secret 类字段服务端强制剥离）
+}
+
+struct CredentialNlDraftView {
+    1: bool ok     (api.json="ok")             // true=草稿已过服务端注册表校验（type/实例名/字段集）
+    2: string type (api.json="type")           // 凭证类型名（名册内）
+    3: string name (api.json="name")           // 实例名
+    4: map<string,string> fields (api.json="fields") // 仅非敏感字段；secret 类在确认表单粘贴（不进对话/草稿）
+    5: list<string> labels (api.json="labels")
+    6: string scope (api.json="scope")         // global|team|user；缺省 global
+    7: list<string> issues (api.json="issues") // ok=false：生成/校验问题清单
+    8: string message (api.json="message")    // 附注话术（如 secret 已剥离提示/自修轮标注）
+}

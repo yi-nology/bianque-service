@@ -39,8 +39,13 @@ func TestBuiltinTypes(t *testing.T) {
 		// 2026-09-21 起声明 HTTP 可达性测试（${kubeconfig_server} 自动提取）
 		t.Fatal("kubeconfig 类型 test/http 声明缺失")
 	}
-	if len(reg.List()) != 12 { // ssh/kubeconfig/rag/s3/jumpserver/datasources/lark（九十三）/dingtalk（九十九）/wecom（一百零一）/jira（一百零二）/qq（一百四十三）/wecom_aibot（一百四十六）内建
+	if len(reg.List()) != 13 { // ssh/kubeconfig/rag/s3/jumpserver/datasources/lark（九十三）/dingtalk（九十九）/wecom（一百零一）/jira（一百零二）/qq（一百四十三）/wecom_aibot（一百四十六）/http_api（一百八十三 泛型兜底）内建
 		t.Fatalf("类型数 = %d", len(reg.List()))
+	}
+	if ha, ok := reg.Get("http_api"); !ok {
+		t.Fatal("缺 http_api 类型（一百八十三 泛型兜底）")
+	} else if !ha.Testable() || ha.Category() != "generic" {
+		t.Fatalf("http_api 声明异常: testable=%v category=%q", ha.Testable(), ha.Category())
 	}
 	if ds, ok := reg.Get("datasources"); !ok {
 		t.Fatal("缺 datasources 类型（A5 监控数据源）")
@@ -112,7 +117,7 @@ func TestReloadPacks(t *testing.T) {
 			t.Fatalf("类型 %s 应已注册", want)
 		}
 	}
-	if len(reg.List()) != 14 { // 内建 12（含 datasources[A5]/lark[九十三]/dingtalk[九十九]/wecom[一百零一]/jira[一百零二]/qq[一百四十三]/wecom_aibot[一百四十六]）+ mysql+redis
+	if len(reg.List()) != 15 { // 内建 13（含 datasources[A5]/lark[九十三]/dingtalk[九十九]/wecom[一百零一]/jira[一百零二]/qq[一百四十三]/wecom_aibot[一百四十六]/http_api[一百八十三]）+ mysql+redis
 		t.Fatalf("类型数 = %d", len(reg.List()))
 	}
 	// 热替换-接管：删掉 pack-a 的 mysql → reload → pack-b 同名按字典序接管（仍存在）

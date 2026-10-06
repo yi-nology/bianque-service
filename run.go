@@ -479,6 +479,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
 	credSvc.SetStager(credStager)
 	credSvc.SetWarn(func(format string, args ...any) { log.Errorf(format, args...) })
+	// 自然语言配置凭证（批次一百八十三）：名册即注册表 live 视图（credSvc 自持），
+	// 只需 LLM 路由——包分发热装的新类型自动进名册，NL 面零改动。
+	credSvc.SetNlLLM(models)
 	for name, refs := range stagedRefs {
 		credSvc.EmitStaged(name, refs, stagedOut[name], "system", "boot")
 	}

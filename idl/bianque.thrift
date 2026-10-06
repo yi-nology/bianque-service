@@ -253,6 +253,10 @@ service BianqueAPI {
     // 连通性测试（经 MCP 委托；设施不可用 ≠ 凭证坏；未声明测试 supported=false）
     credential.CredentialTestView TestCredential(1: credential.TestCredentialReq req) (api.post="/api/v1/credentials/test")
 
+    // 自然语言配置凭证草稿（批次一百八十三）：LLM 产「类型+实例名+非敏感字段」草稿→
+    // 注册表校验不落库——ok 回填凭证新建表单，secret 类在表单粘贴（服务端强制剥离）
+    credential.CredentialNlDraftView NlCredentialDraft(1: credential.CredentialNlDraftReq req) (api.post="/api/v1/credentials/nl-draft")
+
     // 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
     audit.AuditListView ListAudit(1: audit.ListAuditReq req) (api.get="/api/v1/audit")
 

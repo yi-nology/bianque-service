@@ -57,10 +57,12 @@ type FieldDef struct {
 
 // HTTPTestSpec HTTP 探测型测试（集成平面 P2）：不依赖 MCP server，引擎直接探测。
 type HTTPTestSpec struct {
-	URL          string `yaml:"url"`                  // ${name}/${field}/${staging_dir} 插值
-	ExpectStatus string `yaml:"expect_status"`        // 缺省 any=收到任意 HTTP 响应即可达；或逗号分隔如 "200,301"
-	BodyContains string `yaml:"body_contains"`        // 可选：响应体子串
-	InsecureSkip bool   `yaml:"insecure_skip_verify"` // 自签证书场景
+	URL          string            `yaml:"url"`                  // ${name}/${field}/${staging_dir} 插值
+	Method       string            `yaml:"method"`               // 缺省 GET；白名单 GET|HEAD（探测语义，写方法不进测试面）
+	Headers      map[string]string `yaml:"headers"`              // ${name}/${field} 插值——鉴权探测（200=好/401=凭证坏）
+	ExpectStatus string            `yaml:"expect_status"`        // 缺省 any=收到任意 HTTP 响应即可达；或逗号分隔如 "200,301"
+	BodyContains string            `yaml:"body_contains"`        // 可选：响应体子串
+	InsecureSkip bool              `yaml:"insecure_skip_verify"` // 自签证书场景
 }
 
 // TestSpec 连通性测试声明：MCP 工具委托（tool）或 HTTP 探测（http）二选一；
@@ -201,6 +203,13 @@ func (t *CredentialType) Validate(allNames map[string]bool, renderers map[string
 		}
 		if toolForm && ts.SuccessPath == "" {
 			errf("tool 型 test 缺 success_path")
+		}
+		if ts.HTTP != nil {
+			switch strings.ToUpper(ts.HTTP.Method) {
+			case "", "GET", "HEAD":
+			default:
+				errf("test http.method %q 非白名单（仅 GET|HEAD，缺省 GET）", ts.HTTP.Method)
+			}
 		}
 		if ts.When != "" && !strings.Contains(ts.When, " != ") {
 			errf("test when 非法（仅支持 \"<field> != ''\"）")

@@ -16,13 +16,16 @@ interface Props {
   open: boolean;
   type: CredentialTypeView;
   initial?: CredentialView; // 有值 = 编辑态
+  // NL 草稿预填（批次一百八十三）：只含非敏感字段；secret 类留白由用户粘贴。
+  // 与 initial（编辑态掩码回填）互斥——prefill 仅新建态使用。
+  prefill?: { name?: string; fields?: Record<string, string>; labels?: string[]; scope?: string };
   refOptions: CredentialView[]; // credential_ref 候选（同类型且 enabled，排除自身）
   submitting?: boolean;
   onOk: (values: CredentialFormValues) => void;
   onCancel: () => void;
 }
 
-export function CredentialFormModal({ open, type, initial, refOptions, submitting, onOk, onCancel }: Props) {
+export function CredentialFormModal({ open, type, initial, prefill, refOptions, submitting, onOk, onCancel }: Props) {
   const [form] = Form.useForm();
   const [fieldErrors, setFieldErrors] = useState<string[]>([]);
   const scopeValue = Form.useWatch('scope', form) ?? 'global';
@@ -35,16 +38,17 @@ export function CredentialFormModal({ open, type, initial, refOptions, submittin
       const current = initial?.masked?.[f.name];
       // 编辑态 masked 是掩码不能回填；初始只回填非密文字段与 default
       if (!isSecret(f) && current && current !== '******') fields[f.name] = current;
+      else if (!isSecret(f) && prefill?.fields?.[f.name]) fields[f.name] = prefill.fields[f.name];
       else if (!isSecret(f) && f.default) fields[f.name] = f.default;
     }
     form.setFieldsValue({
-      name: initial?.name,
+      name: initial?.name ?? prefill?.name,
       fields,
-      labels: initial?.labels ?? [],
-      scope: initial?.scope || 'global',
+      labels: initial?.labels ?? prefill?.labels ?? [],
+      scope: initial?.scope || prefill?.scope || 'global',
       team_id: initial?.team_id ?? '',
     });
-  }, [open, initial, type, form]);
+  }, [open, initial, prefill, type, form]);
 
   const handleOk = () => {
     form

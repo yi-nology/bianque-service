@@ -2,6 +2,7 @@
 // 语义：凭证永不回传明文（masked 掩码视图）；修改在 MCP server 重启后生效（staging-at-boot）。
 import type {
   CredentialDeleteView,
+  CredentialNlDraftView,
   CredentialTestView,
   CredentialView,
   AuditListView,
@@ -51,6 +52,14 @@ export function setCredentialEnabled(name: string, enabled: boolean): Promise<Cr
 // 连通性测试：supported=false 表示类型未声明测试；设施不可用 ≠ 凭证坏。
 export function testCredential(name: string): Promise<CredentialTestView> {
   return post(`${BASE}/credentials/test`, { name });
+}
+
+// 自然语言配置草稿（批次一百八十三）：LLM 产「类型+实例名+非敏感字段」草稿→服务端
+// 注册表校验，不落库——ok 回填新建表单人工确认，secret 类永远在表单里粘贴（服务端
+// 强制剥离，不进对话/草稿）。真 LLM 实测 10~30s+（自修轮更久），10s 全站缺省必断
+//（批次一百八十二实弹形态）——宽限 120s，同 chains/automations nl-draft。
+export function nlDraftCredential(text: string): Promise<CredentialNlDraftView> {
+  return post(`${BASE}/credentials/nl-draft`, { text }, 120_000);
 }
 
 export function listAudit(typePrefix: string, limit = 50, offset = 0): Promise<AuditListView> {

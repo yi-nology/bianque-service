@@ -123,3 +123,26 @@ export interface CredentialTestView {
   latency_ms: number;
 }
 
+export interface CredentialNlDraftReq {
+  // 自然语言描述（≤1000 字；LLM 产草稿不落库；secret 类字段服务端强制剥离）
+  text: string;
+}
+
+export interface CredentialNlDraftView {
+  // true=草稿已过服务端注册表校验（type/实例名/字段集）
+  ok: boolean;
+  // 凭证类型名（名册内）
+  type: string;
+  // 实例名
+  name: string;
+  // 仅非敏感字段；secret 类在确认表单粘贴（不进对话/草稿）
+  fields: Record<string, string>;
+  labels: string[];
+  // global|team|user；缺省 global
+  scope: string;
+  // ok=false：生成/校验问题清单
+  issues: string[];
+  // 附注话术（如 secret 已剥离提示/自修轮标注）
+  message: string;
+}
+

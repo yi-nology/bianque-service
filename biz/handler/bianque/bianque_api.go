@@ -4145,3 +4145,27 @@ func NlChainDraft(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &chain.ChainNlDraftView{Ok: d.OK, SpecYaml: d.SpecYAML, Issues: d.Issues, Message: d.Message})
 }
+
+// NlCredentialDraft .
+// @router /api/v1/credentials/nl-draft [POST]
+func NlCredentialDraft(ctx context.Context, c *app.RequestContext) {
+	// 自然语言配置草稿（批次一百八十三）：与 chains/automations nl-draft 同权
+	// requireLogin——草稿不落库但消耗 LLM 调用，匿名面不开；落库仍走 Create 的
+	// requireAdmin，secret 类字段服务端强制剥离（确认表单里粘贴）。
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req credential.CredentialNlDraftReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	d, err := deps.Credentials.NlDraft(ctx, req.Text)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &credential.CredentialNlDraftView{
+		Ok: d.OK, Type: d.Type, Name: d.Name, Fields: d.Fields, Labels: d.Labels,
+		Scope: d.Scope, Issues: d.Issues, Message: d.Message,
+	})
+}

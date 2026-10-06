@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -83,6 +84,8 @@ type CredentialSvc struct {
 	teams *TeamSvc
 	// packRequires 领域包 requires_credentials 快照读取（used_by 血缘；main 注入，可 nil）
 	packRequires func() []agents.PackMeta
+	// nlLLM 自然语言配置草稿路由（批次一百八十三；SetNlLLM 注入，nil=NL 端点报未装配）
+	nlLLM *llm.ModelRouter
 }
 
 // SetTeams 注入团队域（批次九十四；可 nil=未启用）。
@@ -536,10 +539,20 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	// 方法白名单 GET|HEAD（缺省 GET；schema.Validate 同规——YAML 声明面已拦，此处兜底）。
+	method := strings.ToUpper(strings.TrimSpace(h.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		res.Reason = "探测 URL 非法: " + err.Error()
 		return res
+	}
+	// 鉴权头（批次一百八十三）：值按凭证字段插值——让「401≠健康」的鉴权探测可表达
+	//（此前只发裸 GET，带 token 的探测表达不了，401 也算可达）。
+	for k, v := range h.Headers {
+		req.Header.Set(k, credentials.Interpolate(v, row.Name, fields, ""))
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if h.InsecureSkip {

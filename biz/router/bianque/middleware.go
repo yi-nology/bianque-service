@@ -1107,3 +1107,8 @@ func _nlchaindraftMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _nlcredentialdraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

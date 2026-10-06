@@ -90,5 +90,7 @@
 
 | 一百七十三 | 仓库卫生两一行项：①**.gitignore 补三条**——`/.zcode/`（代理会话状态目录）、`/*.png`（根锚定，视检截图落仓库根不入库）、`/etc/config-eval.yaml`（e2e A76 生成器自产件，AGENTS.md 已注勿手编但漏了 ignore，每次生成挂 ?? 噪音）；②**make web-test 限 worker**（`pnpm test -- --maxWorkers 4`）——vitest 全量并发有负载假红形态（批一百四十四定性+一百六十九复现，隔离单跑恒绿），限流后 348/348 稳绿，verify 聚合门从此不再吃抖动 | ZCode 会话（本会话；一百七十二被工作流统一批捷足顺延） | 已提交已推 |
 
+| 一百七十四 | 挂账清偿·工作流统一面二批：①全局「运行」Tab——/chains/runs 空 slug 语义扩展=全工作流 entry=chain 会话统一视图（零 IDL 变更，service 层空参跳过 pinned_expert 过滤）+/automations/runs 空 automation_id 全局簿记模式（团队作用域=可见规则集 IN 查询，定时触发 skipped/failed 在统一面显形）+前端 WorkflowsView 第三 Tab（工作流运行主表+定时触发簿记异常段）；②内置工作流模板只读卡（fault/patrol 等引擎代码流以卡态呈现，诚实标注非画布编排+关联定时任务数）——诊断链+定时任务统一面挂账全清 | ZCode 会话（本会话） | 领号 |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

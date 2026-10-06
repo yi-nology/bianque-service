@@ -588,6 +588,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// memory_search 平台工具无条件注册（库空时返回未检索到，不构成噪音面），授予面
 	// 由 seed 声明控制哪些专家可见。
 	memorySvc := service.NewMemorySvc(db, models)
+	if kbp.Embedder != nil {
+		memorySvc.SetEmbedder(kbp.Embedder) // 记忆语义检索（批次一百九十五 R1；rag.embedding 第三主）
+	}
 	{
 		memTool := memorySvc.SearchTool()
 		builtinRegistry["memory_search"] = memTool

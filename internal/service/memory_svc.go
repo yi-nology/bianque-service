@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,9 @@ const (
 	// memory_search 检索面：拉取面/输出条数（Go 侧包含匹配，记忆库规模小无索引需求）。
 	memorySearchScan = 300
 	memorySearchTop  = 10
+	// memorySemanticMinSim 语义轨入榜阈（bge 系余弦；保守起步宁缺毋滥，golden/生产
+	// 命中样本回灌后再校准——与路由 min_score 同纪律）。
+	memorySemanticMinSim = 0.45
 )
 
 type MemorySvc struct {
@@ -48,6 +52,10 @@ type MemorySvc struct {
 	mu     sync.Mutex // 蒸馏串行（LLM 调用秒级，防并发烧钱；runbook 同款）
 
 	mockOverride *bool // 仅测试注入：强制 mock/真实路径
+
+	// embedder 断言向量缝（批次一百九十五 R1 语义检索；组合根注入 rag.embedding 实例，
+	// nil=语义轨旁路全走包含匹配——增益件纪律，缺配置/调用失败静默降级不阻塞建卡）。
+	embedder func(ctx context.Context, text string) ([]float32, error)
 }
 
 func NewMemorySvc(db *gorm.DB, router *llm.ModelRouter) *MemorySvc {
@@ -56,6 +64,12 @@ func NewMemorySvc(db *gorm.DB, router *llm.ModelRouter) *MemorySvc {
 
 // SetTeams 注入团队域（批次一百一十五；组合根装配）。
 func (s *MemorySvc) SetTeams(t *TeamSvc) { s.teams = t }
+
+// SetEmbedder 注入断言向量缝（批次一百九十五 R1；rag.embedding 实例的 Embed 适配，
+// nil=语义轨旁路）。
+func (s *MemorySvc) SetEmbedder(fn func(ctx context.Context, text string) ([]float32, error)) {
+	s.embedder = fn
+}
 
 // ── 锚点与渲染 ──
 
@@ -177,6 +191,7 @@ func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, crea
 		Kind: in.Kind, Importance: in.Importance,
 		Status: model.MemoryAtomActive, CreatedBy: "user", TeamID: strings.TrimSpace(in.TeamID),
 	}
+	s.embedAtom(ctx, atom)
 	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)
 	if err == nil && created {
 		repo.MarkSubjectPageDirty(ctx, s.db, out.SubjectKind, out.Subject)
@@ -212,6 +227,7 @@ func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, a
 		Kind:   "fact", Importance: "low",
 		Status: model.MemoryAtomNeedsReview, CreatedBy: "event",
 	}
+	s.embedAtom(ctx, atom)
 	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)
 	if err == nil && created {
 		repo.MarkSubjectPageDirty(ctx, s.db, out.SubjectKind, out.Subject)
@@ -430,6 +446,7 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 				}
 			}
 		}
+		s.embedAtom(ctx, atom)
 		if _, created, err := repo.CreateMemoryAtom(ctx, s.db, atom); err == nil && created {
 			repo.MarkSubjectPageDirty(ctx, s.db, atom.SubjectKind, atom.Subject)
 		}
@@ -463,6 +480,51 @@ func jaccardBigram(a, b string) float64 {
 	return float64(inter) / float64(len(ga)+len(gb)-inter)
 }
 
+// embedAtom 建卡随写随存断言向量（best-effort：embedder 缺席/失败静默留空=包含匹配
+// 兜底；向量=subject+assertion 拼接文本，与检索合并维度一致）。同步调用（TEI 毫秒级，
+// 建卡路径本就 LLM 秒级）；JSON 存列省基建成本——记忆库规模小，检索内存余弦足够。
+func (s *MemorySvc) embedAtom(ctx context.Context, atom *model.MemoryAtom) {
+	if s.embedder == nil {
+		return
+	}
+	vec, err := s.embedder(ctx, atom.Subject+" "+atom.Assertion)
+	if err != nil || len(vec) == 0 {
+		return
+	}
+	if b, merr := json.Marshal(vec); merr == nil {
+		atom.Embedding = string(b)
+	}
+}
+
+// parseVec JSON → 向量（空/坏数据=nil）。
+func parseVec(s string) []float32 {
+	if s == "" {
+		return nil
+	}
+	var v []float32
+	if json.Unmarshal([]byte(s), &v) != nil || len(v) == 0 {
+		return nil
+	}
+	return v
+}
+
+// cosine 余弦相似度（零向量/维度不齐=0）。
+func cosine(a, b []float32) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
 // ── memory_search 平台工具 ──
 
 type memorySearchIn struct {
@@ -493,16 +555,42 @@ func (s *MemorySvc) SearchTool() tool.BaseTool {
 			if err != nil {
 				return "", err
 			}
+			// 双轨检索（批次一百九十五 R1 语义化）：语义轨=query 向量 × atom 向量余弦
+			//（embedder 缺席/失败/无向量=旁路），词面轨=既有包含计数（兜底+精确词强项）；
+			// 两轨并集按 rank 归并（语义分放大到与词面计数同数量级），预算/防回声不变。
 			tokens := strings.Fields(strings.ToLower(in.Query))
 			type scored struct {
 				a    model.MemoryAtom
 				rank int
 			}
-			var hits []scored
-			for _, a := range atoms {
-				if len(hits) >= memorySearchTop*3 {
-					break
+			var queryVec []float32
+			if s.embedder != nil && in.Query != "" {
+				if vec, verr := s.embedder(ctx, in.Query); verr == nil {
+					queryVec = vec
 				}
+			}
+			byID := map[uint64]int{}
+			var hits []scored
+			addHit := func(a model.MemoryAtom, rank int) {
+				if i, ok := byID[a.ID]; ok {
+					if rank > hits[i].rank {
+						hits[i].rank = rank
+					}
+					return
+				}
+				byID[a.ID] = len(hits)
+				hits = append(hits, scored{a, rank})
+			}
+			if queryVec != nil {
+				for _, a := range atoms {
+					if v := parseVec(a.Embedding); v != nil {
+						if sim := cosine(queryVec, v); sim >= memorySemanticMinSim {
+							addHit(a, int(sim*1000) - memoryImportanceRank[a.Importance])
+						}
+					}
+				}
+			}
+			for _, a := range atoms {
 				hay := strings.ToLower(a.Subject + " " + a.Assertion + " " + a.Quote)
 				n := 0
 				for _, tk := range tokens {
@@ -511,7 +599,7 @@ func (s *MemorySvc) SearchTool() tool.BaseTool {
 					}
 				}
 				if n > 0 {
-					hits = append(hits, scored{a, n*10 - memoryImportanceRank[a.Importance]})
+					addHit(a, n*10-memoryImportanceRank[a.Importance])
 				}
 			}
 			sort.SliceStable(hits, func(i, j int) bool { return hits[i].rank > hits[j].rank })

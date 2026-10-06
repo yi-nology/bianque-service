@@ -152,6 +152,10 @@ type Config struct {
 			APIKeyEnv string `yaml:"api_key_env"` // key 的环境变量名
 			Model     string `yaml:"model"`
 			Dim       int    `yaml:"dim"` // 向量维度（需与模型输出一致）
+			// 双主人互指（AGENTS 纪律；批次一百九十五起实为三主）：本段同时供给 ①知识
+			// 索引（rag.backend=milvus）②意图语义路由层（intent.semantic，config.go
+			// intent 段注释单向指入的反向）③记忆语义检索（memory_svc embedder，R1）。
+			// 配置齐即激活语义面——曾对调试假服务乱接管 golden 路由（2026-10-04，409315d）。
 		} `yaml:"embedding"`
 	} `yaml:"rag"`
 

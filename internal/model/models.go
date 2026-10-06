@@ -731,6 +731,9 @@ type MemoryAtom struct {
 	SourceCaseID    string `gorm:"size:64" json:"source_case_id,omitempty"`
 	SourceSessionID string `gorm:"size:64" json:"source_session_id,omitempty"`
 	CreatedBy       string `gorm:"size:32" json:"created_by"` // distill|user|event（批次九十一 webhook sink=memory）
+	// Embedding 断言向量（批次一百九十五 R1 语义检索）：JSON []float32（rag.embedding
+	// 配置齐时建卡随写随存）；空=无向量（包含匹配兜底——增益件纪律，缺 embedder 不降级）。
+	Embedding string `gorm:"type:text" json:"-"`
 	// TeamID 团队维度（批次一百一十五）：空=global（全员可召回）；非空=bq_team.slug
 	//（团队经验事实，成员召回 global+本队 两层；管理面成员可见本队行）。
 	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`

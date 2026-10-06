@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -28,6 +29,9 @@ type kbPlane struct {
 	Local      *rag.Local
 	Rescan     func()
 	IndexFiles func(files []string)
+	// Embedder rag.embedding 实例（批次一百九十五 R1：记忆语义检索共用同一 embedding
+	// 面——rag.embedding 双主人段第三主；nil=配置不全，记忆检索走包含匹配旁路）。
+	Embedder func(ctx context.Context, text string) ([]float32, error)
 }
 
 // setupKnowledgeBackend 知识检索后端装配（rag.backend 选择：local=TF-IDF 零依赖 /
@@ -37,6 +41,19 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 	var p kbPlane
 	embedCfg := cfg.RAG.Embedding
 	embedReady := embedCfg.BaseURL != "" && embedCfg.APIKeyEnv != "" && embedCfg.Model != "" && embedCfg.Dim > 0
+	if embedReady { // 记忆语义检索共用面（批次一百九十五 R1；双主人段第三主——与意图语义/知识索引同源）
+		emb := rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim)
+		p.Embedder = func(ctx context.Context, text string) ([]float32, error) {
+			vecs, err := emb.Embed(ctx, []string{text})
+			if err != nil {
+				return nil, err
+			}
+			if len(vecs) == 0 {
+				return nil, fmt.Errorf("空向量")
+			}
+			return vecs[0], nil
+		}
+	}
 	if strings.EqualFold(cfg.RAG.Backend, "milvus") {
 		if !embedReady {
 			log.Warnf("rag.backend=milvus 但 rag.embedding 配置不全（base_url/api_key_env/model/dim），回退 local TF-IDF")

@@ -60,6 +60,12 @@ const SLOT_NAMES: Record<string, string> = {
   plan: '方案意图',
   action: '交互动作',
   standard_symptom: '症状标准化',
+  task_nature: '任务性质',
+};
+
+// 槽位值中文化（批次一百八十四；仅枚举槽需要，与后端 TaskNature 取值同源）。
+const SLOT_VALUE_LABELS: Record<string, Record<string, string>> = {
+  task_nature: { execute: '执行', assess: '评估咨询', answer: '问答' },
 };
 
 // 槽位来源中文化（与后端 Source 词表同源）。
@@ -106,7 +112,7 @@ function SlotTags({ slots }: { slots: Record<string, IntentSlotView> }) {
       {Object.entries(slots).map(([key, s]) => (
         <Tag key={key} style={{ marginRight: 0, fontSize: 11 }}>
           {SLOT_NAMES[key] ?? key}
-          <b style={{ marginLeft: 4 }}>{s.value}</b>
+          <b style={{ marginLeft: 4 }}>{SLOT_VALUE_LABELS[key]?.[s.value] ?? s.value}</b>
           <span style={{ color: 'var(--text-secondary)', marginLeft: 4 }}>
             （{SLOT_SOURCES[s.source] ?? s.source}
             {s.evidence ? `·${s.evidence}` : ''}）

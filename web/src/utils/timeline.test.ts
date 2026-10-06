@@ -134,6 +134,25 @@ describe('buildTimeline', () => {
     expect(items[0].kind === 'step' && items[0].node.step.id).toBe(9);
   });
 
+  it('通用顾问父环节的并行组标题为「通用评估勘探」，step_started label 进节点（批次一百八十四）', () => {
+    const parent = { ...step(1, 'running', 'platform/generalist') };
+    const lens = (id: number) => ({ ...step(id, 'running', 'platform/generalist'), parent_step_id: 1, depth: 2 });
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'platform/generalist', label: '评估流' } }),
+      ev({ id: 2, type: 'step_started', step_id: 2, payload: { depth: 2, agent: 'platform/generalist', label: '勘探·站内' } }),
+      ev({ id: 3, type: 'step_started', step_id: 3, payload: { depth: 2, agent: 'platform/generalist', label: '勘探·外部' } }),
+      ev({ id: 4, type: 'step_started', step_id: 4, payload: { depth: 2, agent: 'platform/generalist', label: '勘探·方案' } }),
+    ];
+    const items = buildTimeline(session, [parent, lens(2), lens(3), lens(4)], events, {}, null);
+    const grp = items.find((i) => i.kind === 'step-group');
+    expect(grp?.kind === 'step-group' && grp.title).toBe('通用评估勘探');
+    expect(grp?.kind === 'step-group' && grp.steps.map((n) => n.label)).toEqual([
+      '勘探·站内',
+      '勘探·外部',
+      '勘探·方案',
+    ]);
+  });
+
   it('观测事件按 step_id 归附详情步骤：无 step_started 也就地建卡', () => {
     const steps = [step(5)];
     const events = [

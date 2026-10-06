@@ -20,14 +20,16 @@ import (
 // 「LLM 想派几路就几路」的自由度，预算面（4 次 LLM 环节/轮）由本常量封顶。
 const assessFanout = 3
 
-// assessLensInstructions 三棱镜勘探指令（序即扇出序；同 slug 异指令——通用顾问自身
-// 就是勘探者，read-only 工具面在 def 白名单里物理钉死）。
-func assessLensInstructions(input string) []string {
-	return []string{
-		"【评估勘探·站内】在站内知识库与会话记忆中检索与该诉求相关的既有知识、历史案例与本平台已有能力（用 search_knowledge / memory_search，合计至多 4 次），产出「本系统内现状与已有能力」清单；检索为空就如实说明。诉求：" + input,
-		"【评估勘探·外部】用 web_search 检索公开资料中该诉求的主流做法与最佳实践（至多 3 次），产出「业界常见做法与前置条件」；单来源标注「单一来源参考」，不得编造来源。诉求：" + input,
-		"【评估勘探·方案】基于问题本身推理：把诉求拆成关键疑问与前置条件，给出 2-3 个候选改法与各自取舍（成本/风险/依赖），标注每个候选需要的权限与确认点；这是纯分析勘探，不执行任何动作。诉求：" + input,
-	}
+// assessFanoutLenses 三棱镜（序即扇出序；同 slug 异指令异标签——通用顾问自身就是勘探者，
+// read-only 工具面在 def 白名单里物理钉死）。label 随 step_started 下发，前端子任务卡
+// 副标题显形（对标 ZCode 子智能体卡的 description 位）。
+var assessFanoutLenses = []fanoutChild{
+	{slug: TargetGeneralist, label: "勘探·站内",
+		instruction: "【评估勘探·站内】在站内知识库与会话记忆中检索与该诉求相关的既有知识、历史案例与本平台已有能力（用 search_knowledge / memory_search，合计至多 4 次），产出「本系统内现状与已有能力」清单；检索为空就如实说明。诉求："},
+	{slug: TargetGeneralist, label: "勘探·外部",
+		instruction: "【评估勘探·外部】用 web_search 检索公开资料中该诉求的主流做法与最佳实践（至多 3 次），产出「业界常见做法与前置条件」；单来源标注「单一来源参考」，不得编造来源。诉求："},
+	{slug: TargetGeneralist, label: "勘探·方案",
+		instruction: "【评估勘探·方案】基于问题本身推理：把诉求拆成关键疑问与前置条件，给出 2-3 个候选改法与各自取舍（成本/风险/依赖），标注每个候选需要的权限与确认点；这是纯分析勘探，不执行任何动作。诉求："},
 }
 
 // assessSynthesisInstruction 综合环节指令：三路勘探报告作为 artifacts 接力（是数据不是
@@ -44,12 +46,11 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		return nil, err
 	}
 	s.pub(sess.SessionID, sess.CaseID, &evalID, eventbus.EventStepStarted, "info",
-		map[string]any{"agent": TargetGeneralist})
+		map[string]any{"agent": TargetGeneralist, "label": "评估流"})
 
-	instructions := assessLensInstructions(input)
-	enabled := make([]fanoutChild, 0, len(instructions))
-	for _, instr := range instructions {
-		enabled = append(enabled, fanoutChild{slug: TargetGeneralist, instruction: instr})
+	enabled := make([]fanoutChild, 0, len(assessFanoutLenses))
+	for _, lens := range assessFanoutLenses {
+		enabled = append(enabled, fanoutChild{slug: lens.slug, instruction: lens.instruction + input, label: lens.label})
 	}
 	enabled, disabled := s.filterDisabled(enabled)
 	var results []protocol.Report
@@ -63,7 +64,8 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 	// 综合环节：三路勘探报告接力；综合失败不空手——确定性聚合降级收口（与故障链
 	// Aggregate 同哲学：勘探产出是真实采集，不因综合失败丢弃）。
 	_, final, err := s.runAgentStep(ctx, sess, &evalID, len(enabled)+1, "ops-scheduler",
-		TargetGeneralist, "readonly", assessSynthesisInstruction(input, len(results)), 2, results)
+		TargetGeneralist, "readonly", assessSynthesisInstruction(input, len(results)), 2, results,
+		withStepLabel("综合评估"))
 	if err != nil || final == nil {
 		agg, _ := Aggregate(TargetGeneralist, results)
 		agg.Symptom = "检测对象：无（通用咨询/评估，不涉及主机）。" + input

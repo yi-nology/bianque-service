@@ -198,6 +198,9 @@ export interface StepNodeVM {
   running: boolean;
   confidence?: string;
   evidenceCount?: number;
+  // 环节语义标签（批次一百八十四）：step_started payload.label——三棱镜勘探「勘探·站内」
+  // 等子任务语义，对标 ZCode 子智能体卡的 description 位；空=不渲染。
+  label?: string;
   observations: ObservationVM[];
   usage?: UsageDigest; // 本环节 LLM 用量（llm_usage 按 step_id 归附）
   roundUsage?: Record<number, UsageDigest>; // 按 LLM 轮次的用量细目（轮次卡显示）

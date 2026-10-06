@@ -6,6 +6,7 @@ package scheduler_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +94,26 @@ func TestGeneralistFlowEndToEnd(t *testing.T) {
 	// 三棱镜勘探 + 综合 = 4 个子环节
 	if depth2 != 4 {
 		t.Fatalf("评估流应有 4 个子环节（3 勘探+1 综合）: %d", depth2)
+	}
+	// 环节语义标签（批次一百八十四）：step_started 随载荷下发，前端子任务卡副标题数据源
+	var evs []model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess.SessionID, "step_started").
+		Order("id ASC").Find(&evs).Error; err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]bool{}
+	for _, e := range evs {
+		var payload struct {
+			Label string `json:"label"`
+		}
+		if json.Unmarshal(e.Payload, &payload) == nil && payload.Label != "" {
+			labels[payload.Label] = true
+		}
+	}
+	for _, want := range []string{"评估流", "勘探·站内", "勘探·外部", "勘探·方案", "综合评估"} {
+		if !labels[want] {
+			t.Fatalf("step_started 缺标签 %q（实收 %v）", want, labels)
+		}
 	}
 	row, err := repo.GetSession(context.Background(), f.db, sess.SessionID)
 	if err != nil {

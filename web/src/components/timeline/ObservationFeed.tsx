@@ -5,7 +5,7 @@
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Typography } from 'antd';
-import { BulbOutlined, CodeOutlined, MessageOutlined, ToolOutlined } from '@ant-design/icons';
+import { BulbOutlined, CodeOutlined, MessageOutlined, ReadOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { ObservationVM, RoundVM } from '../../types/domain';
 import { buildRounds } from '../../utils/rounds';
@@ -185,6 +185,7 @@ function ReplyRow({ obs }: { obs: Extract<ObservationVM, { type: 'reply' }> }) {
 }
 
 function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
+  if (obs.tool === 'use_skill') return <SkillRow obs={obs} />;
   return (
     <div>
       <Typography.Text className="mono" style={{ fontSize: 12 }}>
@@ -194,6 +195,31 @@ function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' 
       </Typography.Text>
       {obs.args && <ArgsPre args={obs.args} />}
     </div>
+  );
+}
+
+// skillNameOf use_skill 调用参数 → 技能名（{"name":"x"} 形态；解析失败回退原文截断）。
+function skillNameOf(args?: string): string {
+  if (!args) return '';
+  try {
+    const parsed = JSON.parse(args) as { name?: unknown; skill?: unknown };
+    const name = parsed.name ?? parsed.skill;
+    return typeof name === 'string' ? name : '';
+  } catch {
+    return '';
+  }
+}
+
+// SkillRow 技能调用专用行（批次一百八十四，从通用工具行分家——对标 ZCode 技能卡：
+// 图标/措辞区分「加载方法论」与「调工具」，紫色系与工具蓝区分）。
+function SkillRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
+  const name = skillNameOf(obs.args);
+  return (
+    <Typography.Text className="mono" style={{ fontSize: 12 }}>
+      <ReadOutlined style={{ color: '#9254de', marginRight: 4 }} />
+      技能{name ? ` ${name}` : ''}
+      {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
+    </Typography.Text>
   );
 }
 

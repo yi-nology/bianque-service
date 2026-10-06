@@ -25,9 +25,11 @@ import { aggregateAuditNotices, collapseRetriedSteps } from './postprocess';
 
 // depth≥2 的连续 step_started 折叠为并行专家组（fault-chain 的 4 路子诊断 depth=2；
 // workflow 主链步骤 depth=1 保持独立节点）。组标题按父环节语义区分：
-// 巡检的并行子采集叫「巡检采集」，故障链子诊断才是「专家会诊」。
+// 巡检的并行子采集叫「巡检采集」，通用顾问的三棱镜勘探叫「通用评估勘探」，
+// 故障链子诊断才是「专家会诊」。
 const GROUP_MIN_DEPTH = 2;
 const PATROL_SLUG = 'workflow/system-patrol';
+const GENERALIST_SLUG = 'platform/generalist';
 
 // 归附失败的孤儿观测（缺 step_started 场景）降级为弱化单行。
 function obsText(o: ObservationVM): string {
@@ -64,7 +66,12 @@ export function buildTimeline(
     if (group.steps.length >= 2) {
       // 父环节取详情骨架（缺骨架时 parent_step_id=0 → 回退「专家会诊」）。
       const parent = stepById.get(group.steps[0].step.parent_step_id);
-      const title = parent?.agent_slug === PATROL_SLUG ? '巡检采集' : '专家会诊';
+      const title =
+        parent?.agent_slug === PATROL_SLUG
+          ? '巡检采集'
+          : parent?.agent_slug === GENERALIST_SLUG
+            ? '通用评估勘探'
+            : '专家会诊';
       items.push({ kind: 'step-group', title, depth: group.depth, steps: group.steps, observations: groupObs });
     } else {
       // 单成员组：观测并入该节点，按普通步骤渲染
@@ -206,6 +213,7 @@ export function buildTimeline(
         const node: StepNodeVM = {
           step: step ?? stubStep(ev),
           running: step ? step.status === 'running' || step.status === 'created' : true,
+          label: str(ev.payload?.label) || undefined,
           observations: [],
           usage: usageOf(sid),
           roundUsage: roundUsageByStep.get(sid),

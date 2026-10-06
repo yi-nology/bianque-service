@@ -49,10 +49,10 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
 	children, _ := s.filterDisabled([]fanoutChild{
-		{"specialists/memory-analysis", "【专项诊断】内存维度专项检查：" + input},
-		{"specialists/io-analysis", "【专项诊断】IO 与存储维度专项检查：" + input},
-		{"specialists/network-analysis", "【专项诊断】网络维度专项检查：" + input},
-		{agents.AskOpsSlug, "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
+		{slug: "specialists/memory-analysis", instruction: "【专项诊断】内存维度专项检查：" + input},
+		{slug: "specialists/io-analysis", instruction: "【专项诊断】IO 与存储维度专项检查：" + input},
+		{slug: "specialists/network-analysis", instruction: "【专项诊断】网络维度专项检查：" + input},
+		{slug: agents.AskOpsSlug, instruction: "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
 	})
 	results := s.fanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
 
@@ -117,7 +117,7 @@ func (s *Scheduler) patrolDomains() []fanoutChild {
 	domains := s.basePatrolDomains()
 	if s.d().Reg != nil && s.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" && s.k8sgptWired() {
 		domains = append(domains,
-			fanoutChild{"specialists/k8s-health", "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
+			fanoutChild{slug: "specialists/k8s-health", instruction: "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
 	}
 	return domains
 }
@@ -138,10 +138,10 @@ func (s *Scheduler) k8sgptWired() bool {
 // basePatrolDomains 平台基座 4 域（sysprobe 检查源；healthcheck/patrol 共用基座）。
 func (s *Scheduler) basePatrolDomains() []fanoutChild {
 	return []fanoutChild{
-		{"specialists/security-assistant", "【专项诊断】安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
-		{"specialists/memory-analysis", "【专项诊断】内存维度巡检"},
-		{"specialists/io-analysis", "【专项诊断】IO 与存储维度巡检"},
-		{"specialists/network-analysis", "【专项诊断】网络维度巡检"},
+		{slug: "specialists/security-assistant", instruction: "【专项诊断】安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
+		{slug: "specialists/memory-analysis", instruction: "【专项诊断】内存维度巡检"},
+		{slug: "specialists/io-analysis", instruction: "【专项诊断】IO 与存储维度巡检"},
+		{slug: "specialists/network-analysis", instruction: "【专项诊断】网络维度巡检"},
 	}
 }
 
@@ -165,7 +165,7 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 			return rep, nil
 		}
 	}
-	children := append([]fanoutChild{{agents.AskOpsSlug, "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
+	children := append([]fanoutChild{{slug: agents.AskOpsSlug, instruction: "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
 		trimmed...)
 	children, patrolSkipped := s.filterDisabled(children)
 	// 裁剪留痕：实际要跑的子域清单随 step_started 落台账——审计时看得出巡检为何只有 N 个子环节。

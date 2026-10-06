@@ -116,5 +116,7 @@
 
 | 一百八十五 | 时间线事件窗口截断根治（用户实弹 sess-1006-xqkguhkr「审批没弹出来」）：回填固定 500 条+SSE replay 单次 500 条=时间线最多见前 ~1000 条事件，长会话（LLM delta 逐条落库，40 次调用≈数千事件）的中段事件——审批卡/报告卡/通告——永不可见（任何刷新都一样），审批事件 ~#2900 正好掉洞里，变更管控步只剩待审批 tag 无卡；与设计注释「刷新后审批卡片可由历史 approval_requested 恢复」直接相悖=实现没兑现。修=SSE replay 分页循环放完整段历史（短页止+20 页防御上限）+前端回填 backfillEvents 抽出分页翻页（10 页上限、单页失败即止 SSE 续传兜底），两端同补任一单修都有另一侧的洞 | ZCode 会话（本会话） | 已提交已推（backfillEvents 3 例单测=整页翻页至短页/中途失败 cursor 停成功页/小会话单请求收尾+handler/repo 包绿+全仓 go build 过+make lint 0+vitest+tsc+eslint+console-build/go build 成对；Playwright 重开实弹会话审批卡显形随发版核） |
 
+| 一百八十四 | 双轨对话决策 UI 显形（批 C，一百八十三挂账清偿）：①**勘探子任务卡**——step_started 载荷加 label（stepOpt withStepLabel 线程：fanoutChild 加字段+fanoutReports/runFanoutChild variadic 透传，14 个存量调用点零改动；fault/patrol/healthcheck 位置字面量转字段名形态零语义），三棱镜四环节带标签（评估流/勘探·站内/勘探·外部/勘探·方案/综合评估），前端 StepNodeVM.label 捕获+步骤卡蓝 Tag 显形+并行组标题三分（巡检采集/通用评估勘探/专家会诊）；②**技能卡分家**——use_skill 从通用工具行分家专用技能行（紫 ReadOutlined+「技能 <名>」，解析 args.name 不显原始 JSON）；③意图卡 task_nature 槽位名/枚举值中文 Tag | ZCode 会话（本会话） | 已提交（vitest 369/369 限流（+3）+tsc/eslint 干净+console-build/go build 成对+make lint 0+go flow 测试补五标签断言+scheduler 包全绿） |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

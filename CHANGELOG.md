@@ -54,6 +54,24 @@ architecture-check 过 · 新增单测 10（NL 七例：抽取归一/default 回
 成功·仍失败/同名查重/守卫族；探测两例：httptest 实弹 headers 插值+method 白名单加载
 期拒绝；registry 计数 12→13）。
 
+## [Phase④] - 2026-10-06 · 批次一百八十四 · 双轨对话决策 UI 显形（批 C：子任务卡+技能卡+槽位中文化）
+
+### Added
+- **勘探子任务卡**（对标 ZCode 子智能体卡的 description 位）：`step_started` 载荷新增
+  `label`（stepOpt `withStepLabel` 线程：fanoutChild 加 label 字段经 fanoutReports/runFanoutChild
+  variadic 下发，存量调用点零改动）；三棱镜勘探四环节带语义标签（评估流/勘探·站内/勘探·外部/
+  勘探·方案/综合评估），前端时间线 step_started 捕获进 `StepNodeVM.label`、步骤卡代理名旁
+  蓝色 Tag 显形；并行组标题按父环节语义三分（巡检采集/通用评估勘探/专家会诊）。
+- **技能卡分家**（对标 ZCode 技能渲染器）：`use_skill` 调用从通用工具行分家为专用技能行
+  （紫色 ReadOutlined+「技能 <名>」措辞，解析 args.name，不再显示原始 JSON 参数）。
+- **意图卡任务性质中文化**：`task_nature` 槽位名/枚举值（评估咨询/执行/问答）中文 Tag，
+  与后端 slots.go 同源。
+
+### 验证
+vitest 369/369 限流（+3：通用评估勘探组标题+label 捕获/技能卡分家两态）· tsc · eslint ·
+console-build/go build 成对 · make lint 0 issues · go flow 测试补 step_started 五标签断言 ·
+scheduler 包全绿（fault/patrol/healthcheck 字面量转字段名形态零语义）。
+
 ## [Phase④] - 2026-10-06 · 批次一百八十三 · 双轨对话决策一期（task_nature 槽位 + 通用顾问三棱镜勘探流）
 
 ### Added

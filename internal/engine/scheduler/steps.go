@@ -72,7 +72,7 @@ func stepTimeoutFromCtx(ctx context.Context) time.Duration {
 // HandleTask 主协程，扇出协程里的 panic（SDK 回调/事件载荷）若不接住会杀死整个进程，
 // 所有在编会话（含 waiting_approval）同时搁浅。
 func (s *Scheduler) runFanoutChild(ctx context.Context, sess *model.Session, parent *uint64, seq int,
-	caller, slug, stepType, instruction string, depth int) (rep *protocol.Report) {
+	caller, slug, stepType, instruction string, depth int, opts ...stepOpt) (rep *protocol.Report) {
 	defer func() {
 		if r := recover(); r != nil {
 			s.logf("session=%s 子环节 %s panic 就地收敛: %v\n%s", sess.SessionID, slug, r, debug.Stack())
@@ -80,7 +80,7 @@ func (s *Scheduler) runFanoutChild(ctx context.Context, sess *model.Session, par
 			rep = &d
 		}
 	}()
-	_, r, err := s.runAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil)
+	_, r, err := s.runAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
 	if err != nil || r == nil {
 		d := degradedReport(slug, fmt.Errorf("子环节失败: %v", err))
 		return &d
@@ -109,6 +109,7 @@ type stepOpt func(*stepOpts)
 type stepOpts struct {
 	pinnedSkills  []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
 	artifactsView string   // 上游产物注入视图档位（批次一百二十八：合议步传 evidence 证据档）
+	label         string   // 环节语义标签（批次一百八十四：step_started 随载荷下发，前端子任务卡副标题）
 }
 
 // withPinnedSkills 本步钉扎技能（强制 static 注入，spec 2026-09-30-chain-skill-pin）。
@@ -119,6 +120,11 @@ func withPinnedSkills(names []string) stepOpt {
 // withArtifactsView 本步注入视图档位（runner.ArtifactsViewEvidence=合议证据增强档）。
 func withArtifactsView(view string) stepOpt {
 	return func(o *stepOpts) { o.artifactsView = view }
+}
+
+// withStepLabel 本步语义标签（step_started payload.label；空=不下发，存量消费者零感知）。
+func withStepLabel(label string) stepOpt {
+	return func(o *stepOpts) { o.label = label }
 }
 
 func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
@@ -186,7 +192,11 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	if _, err := repo.TransitionStep(ctx, db, stepID, stepCreated, stepRunning); err != nil {
 		return step, nil, fmt.Errorf("环节启动失败: %w", err)
 	}
-	s.pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", map[string]any{"agent": slug, "depth": depth})
+	startPayload := map[string]any{"agent": slug, "depth": depth}
+	if so.label != "" {
+		startPayload["label"] = so.label // 环节语义标签（批次一百八十四，前端子任务卡副标题）
+	}
+	s.pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", startPayload)
 
 	// host 硬约束（实弹复盘 2026-09-09）：会话主机非本机时写死进指令——仅靠 runner 的
 	// 「目标机」行约束不住真实模型，专家曾把 host 省成 localhost，在 bianque 所在机器
@@ -278,7 +288,12 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 }
 
 // fanoutChild 并行扇出子环节（巡检多域采集 / 故障链子诊断共用形态）。
-type fanoutChild struct{ slug, instruction string }
+// fanoutChild 并行扇出子环节描述（批次一百八十四加 label：step_started 语义标签，
+// 前端子任务卡副标题——三棱镜勘探「勘探·站内」等；空=不下发）。
+type fanoutChild struct {
+	slug, instruction string
+	label             string
+}
 
 // toolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
 func (s *Scheduler) toolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {

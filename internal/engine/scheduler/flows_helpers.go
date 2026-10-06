@@ -90,13 +90,17 @@ func (s *Scheduler) openFlowStep(ctx context.Context, sess *model.Session, slug,
 }
 
 // fanoutReports 并行扇出子环节（按 index 写结果免锁的骨架单源 syncx.FanIn），
-// 返回各子报告。
+// 返回各子报告。子环节 label（fanoutChild.label）经 stepOpt 下发 step_started。
 func (s *Scheduler) fanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
 	parentSlug string, children []fanoutChild) []protocol.Report {
 	return syncx.FanIn(len(children), func(i int) protocol.Report {
 		c := children[i]
+		var opts []stepOpt
+		if c.label != "" {
+			opts = append(opts, withStepLabel(c.label))
+		}
 		return *s.runFanoutChild(ctx, sess, stepID, i+1,
-			parentSlug, c.slug, "readonly", c.instruction, 2)
+			parentSlug, c.slug, "readonly", c.instruction, 2, opts...)
 	})
 }
 

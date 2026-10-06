@@ -58,6 +58,7 @@ function stepNodeEqual(a: { node: StepNodeVM }, b: { node: StepNodeVM }): boolea
     sx.report === sy.report &&
     x.confidence === y.confidence &&
     x.evidenceCount === y.evidenceCount &&
+    x.label === y.label &&
     usageEqual(x.usage, y.usage) &&
     roundUsageEqual(x.roundUsage, y.roundUsage) &&
     x.observations.length === y.observations.length &&
@@ -105,6 +106,11 @@ export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
           <b style={{ fontSize: 13 }} title={s.agent_slug || undefined}>
             {displayName}
           </b>
+          {node.label && (
+            <Tag color="blue" style={{ marginRight: 0 }}>
+              {node.label}
+            </Tag>
+          )}
           <StepStatusTag status={s.status} />
           {node.retries && (
             <Tag color="orange" style={{ marginRight: 0 }} title={node.retries.errors.join('\n')}>

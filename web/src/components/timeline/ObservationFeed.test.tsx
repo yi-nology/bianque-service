@@ -47,6 +47,30 @@ describe('观测输出视口', () => {
   });
 });
 
+describe('技能卡分家（批次一百八十四）', () => {
+  afterEach(() => cleanup());
+
+  it('use_skill 调用渲染为专用技能行（技能名+措辞），不显示原始 JSON 参数', () => {
+    const items: ObservationVM[] = [
+      { type: 'tool-call', agent: 'platform/generalist', tool: 'use_skill', callId: 'sk1', args: '{"name":"brainstorming"}' },
+    ];
+    render(<ObservationFeed items={items} />);
+    expect(screen.getByText(/技能 brainstorming/)).toBeTruthy();
+    expect(screen.queryByText(/brainstorming\{\}|\{"name"/)).toBeNull();
+    // 不走通用工具行形态（无 args JSON 展示）
+    expect(screen.queryByText('use_skill')).toBeNull();
+  });
+
+  it('非技能工具照旧走通用工具行', () => {
+    const items: ObservationVM[] = [
+      { type: 'tool-call', agent: 'a', tool: 'web_search', callId: 'w1', args: '{"query":"x"}' },
+    ];
+    render(<ObservationFeed items={items} />);
+    expect(screen.getByText('web_search')).toBeTruthy();
+    expect(screen.queryByText(/技能 /)).toBeNull();
+  });
+});
+
 describe('观测流同类聚组', () => {
   afterEach(() => cleanup());
 

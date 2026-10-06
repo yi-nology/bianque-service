@@ -189,8 +189,8 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
 	reg, tbl, metas := out.Reg, out.Table, out.Metas
-	if len(reg.Slugs()) != 28 {
-		t.Fatalf("seed slug 数应为 28（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5] + specialists/k8s-health[2026-09-24 k8s-pack 源归位] + workflow/host-quick-audit[2026-09-30 cc60fed hub 单源批 seed-sync 带入，断言漏更补账] + imports/starter-analyst 与 workflow/starter-chain 链顶[2026-10-04 批次一百二十七 chain-starter 0.1.1 seed-sync 带入] + platform/generalist[2026-10-06 批次一百八十三 双轨对话决策·通用顾问]）: %d", len(reg.Slugs()))
+	if len(reg.Slugs()) != 29 {
+		t.Fatalf("seed slug 数应为 29（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5] + specialists/k8s-health[2026-09-24 k8s-pack 源归位] + workflow/host-quick-audit[2026-09-30 cc60fed hub 单源批 seed-sync 带入，断言漏更补账] + imports/starter-analyst 与 workflow/starter-chain 链顶[2026-10-04 批次一百二十七 chain-starter 0.1.1 seed-sync 带入] + platform/generalist[2026-10-06 批次一百八十三 双轨对话决策·通用顾问] + platform/explore[2026-10-06 批次一百九十二 R4/B2 勘探子任务]）: %d", len(reg.Slugs()))
 	}
 	if _, ok := reg.Get("imports/starter-analyst"); !ok {
 		t.Fatal("imports/starter-analyst 未登记（chain-starter seed-sync）")

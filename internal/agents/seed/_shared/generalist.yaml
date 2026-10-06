@@ -12,11 +12,13 @@ skills:
 - brainstorming
 # 只读工具面（双轨·通用轨铁律：永不持有可变更工具——白名单物理限制，不靠模型自觉）：
 # 站内知识检索 + 会话记忆检索 + 公开资料检索 + 已配置服务只读查询（http_query，批次
-# 一百八十六：目标钉死凭证实例 base_url、GET-only、响应限长——消费轴泛化面，配完即可问）。
+# 一百八十六：目标钉死凭证实例 base_url、GET-only、响应限长——消费轴泛化面，配完即可问）
+# + dispatch_explore 受限并行勘探（批次一百九十二 R4/B2：≤3 路只读子任务，成员/深度/
+# 预算代码钉死——ZCode 式「多路 Explore」的治理化形态）。
 # 无任何采集/执行/变更类工具。
 tools:
 - server: platform
-  allow: [search_knowledge, memory_search, web_search, http_query]
+  allow: [search_knowledge, memory_search, web_search, http_query, dispatch_explore]
 # 无出站派发边：顾问面不能派生任何子任务/执行体（权限即拓扑——spawn 自由度不开放）。
 dispatch_allow: []
 route_priority: P4

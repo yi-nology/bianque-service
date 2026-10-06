@@ -1,0 +1,15 @@
+slug: platform/explore
+name: 勘探子任务Agent
+layer: flow
+kind: llm
+status: active
+temperature: 0.2
+max_iterations: 4          # 勘探子任务上限即只读采集轮次（R4 笼子：深度钉死，禁开放式挖掘）
+prompt_file: _shared/prompts/explore.md
+# 只读白名单（双轨·通用轨铁律物理限制）：与通用顾问同面——站内知识/会话记忆/公开资料/
+# 已配置服务只读查询。不含 dispatch_explore（R4 笼子：无孙辈 spawn，代码钉死非提示词约定）。
+tools:
+- server: platform
+  allow: [search_knowledge, memory_search, web_search, http_query]
+dispatch_allow: []          # 勘探子任务不派发任何 agent（权限即拓扑——最深层）
+pluggable: false

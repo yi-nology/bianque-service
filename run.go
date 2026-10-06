@@ -766,6 +766,24 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		JudgeFlows:             judgeFlows,
 		JudgeMaxArtifacts:      cfg.VerdictJudge.MaxArtifacts,
 	})
+	// dispatch_explore 受限并行勘探工具（批次一百九十二 R4/B2 一期）：授予
+	// platform/generalist（seed），执行缝取 sched 现役 Runner——Resync 热替换后
+	// 勘探永远走新 Runner（不捕获 boot 实例）。笼子（≤3 路/只读成员/深度 1/预算）
+	// 在 Runner.DispatchExplore 代码钉死；engine 不感知会话语义，session 由工具面
+	// 从请求 ctx 读取。
+	{
+		exploreTool, terr := enginetools.NewDispatchExplore(func(ctx context.Context, sessionID, host, cluster string, aspects []string) (string, error) {
+			rn := sched.Deps().Runner
+			if rn == nil {
+				return "", fmt.Errorf("引擎未就绪")
+			}
+			return rn.DispatchExplore(ctx, sessionID, host, cluster, aspects)
+		})
+		if terr != nil {
+			return fmt.Errorf("dispatch_explore 装配失败: %w", terr)
+		}
+		builtinRegistry["dispatch_explore"] = exploreTool
+	}
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
 	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时

@@ -27,6 +27,7 @@ import type { SessionSummaryView } from '../../types/api';
 import { formatTokens } from '../../utils/usage';
 import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
 import { SessionStatusTag } from '../shared/StatusTag';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
 
 type GroupKey = '待审批' | '今天' | '昨天' | '7 天内' | '更早';
 
@@ -204,7 +205,13 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       </div>
       <div className="side-history-list" ref={listRef}>
         {sessions.length === 0 ? (
-          <Empty description="暂无会话：点上方「新建诊断」发起第一次诊断" imageStyle={{ height: 48 }} />
+          // 品牌空态（批次一百六十九）：与欢迎台/审批中心同源葫芦标，撤 antd 默认插图
+          <div style={{ padding: '20px 12px', textAlign: 'center' }}>
+            <BianqueEmpty />
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              暂无会话：点上方「新建诊断」发起第一次诊断
+            </Typography.Text>
+          </div>
         ) : (
           <>
             {GROUP_ORDER.map((g) => {

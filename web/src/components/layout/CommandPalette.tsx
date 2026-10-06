@@ -169,14 +169,15 @@ export function CommandPalette() {
   const scope: Scope = prefixScope ?? 'all';
 
   const words = effectiveText.toLowerCase().split(/\s+/).filter(Boolean);
-  const hitCmds = words.length || scope === 'commands'
-    ? commands.filter((c) => {
-        if (scope === 'sessions') return false;
+  // 空查询（all/commands scope）直列全部命令——⌘K 惯例：打开即可浏览无需先输入；
+  // 会话仍需搜索词（侧栏已有常驻列表，空查询灌 40 条会话是噪声）。
+  const hitCmds = scope === 'sessions'
+    ? []
+    : commands.filter((c) => {
         if (!words.length) return true;
         const hay = `${c.title} ${c.keywords}`.toLowerCase();
         return words.every((w) => hay.includes(w));
-      })
-    : [];
+      });
   const hitSessions: SessionSummaryView[] =
     scope === 'commands' || (!words.length && scope === 'all')
       ? []
@@ -257,11 +258,7 @@ export function CommandPalette() {
       footer={null}
       width={560}
       styles={{ body: { padding: 12 } }}
-      title={
-        <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-          命令面板 · <code>{'>'}</code> 命令 <code>#</code> 会话
-        </span>
-      }
+      title={<span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>命令面板</span>}
       destroyOnClose
     >
       <input
@@ -269,7 +266,7 @@ export function CommandPalette() {
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={onInputKeyDown}
-        placeholder="搜索命令与会话…（↑↓ 选择，Enter 执行）"
+        placeholder="搜索命令与会话…"
         style={{
           width: '100%',
           boxSizing: 'border-box',
@@ -329,7 +326,7 @@ export function CommandPalette() {
       <div ref={listRef} style={{ maxHeight: 360, overflowY: 'auto' }}>
         {rows.length === 0 ? (
           <Typography.Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: 24 }}>
-            {words.length ? '没有匹配结果' : '输入以搜索命令与会话'}
+            {words.length ? '没有匹配结果' : '输入以搜索会话'}
           </Typography.Text>
         ) : (
           rows.map((row, i) => (
@@ -353,6 +350,23 @@ export function CommandPalette() {
             </div>
           ))
         )}
+      </div>
+      {/* 快捷键行（批次一百六十九）：scope 前缀语法从标题挪到页脚，新人可发现、老人不占首屏 */}
+      <div
+        style={{
+          marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border, #eee)',
+          display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11, color: 'var(--text-secondary, #999)',
+        }}
+      >
+        <span>↑↓ 选择</span>
+        <span>Enter 执行</span>
+        <span>Esc 关闭</span>
+        <span>
+          <code>{'>'}</code> 只搜命令
+        </span>
+        <span>
+          <code>#</code> 只搜会话
+        </span>
       </div>
     </Modal>
   );

@@ -45,7 +45,9 @@ export function BuiltinFlowsStrip({
   const launch = (f: BuiltinFlowDef) => {
     if (!f.launchInput) return;
     setLaunching(f.entry);
-    void createSession(f.launchInput, '', f.entry)
+    // host 显式传 localhost：空 host=无显式目标会进目标反问（target_pending），与
+    // 「立即发起（本机）」按钮语义不符——215 真机实弹抓到（批次一百七十七追加）。
+    void createSession(f.launchInput, 'localhost', f.entry)
       .then((r) => {
         message.success('已发起，正在分诊');
         openSession(r.session_id);

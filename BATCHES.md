@@ -86,5 +86,7 @@
 
 | 一百七十一 | 全量 hz regen 落地+手挂路由收编（一百六十五/一百六十九的最后一笔挂账清偿）：①**主树 make idl-gen 全量跑通**——聚合器 bianque.go 的 ListMarket 移除残差被权威 regen 吸收（该 WIP=一天前陈旧半成品，289 行纯删除与当前 IDL 完全一致——IDL 里 ListMarket 早已零命中，备份存 /tmp/listmarket-wip-backup.patch；并行会话 167 收口提交注记与本次收编互证）；biz/model 四文件+handler/router/middleware 对齐生成基线；②**手挂路由收编按既定程序**：hz 追加的 GetOverviewActivity 空 shell stub 删除→手挂 handler OverviewActivity 更名 GetOverviewActivity 接管生成路由注册→router 手挂行被生成行原位替代（`_getoverviewactivityMw` 接管，鉴权注释迁移，原 `_overviewactivityMw` 死函数撤除）→overview_extra.go 文件头注从「regen 前需补 IDL」改写为「已收编」；③IDL↔运行时路由契约测试与 TS 契约测试双门全程绿；**e2e 全量 664/0**（worktree HEAD=ae3917d+biz diff patch 法，OV 段 SSE 活动流帧走新生成接线全程无红——路由等价换接的黑盒实证） | ZCode 会话（本会话；一百七十被命令面板批捷足顺延） | 已提交已推（go build/vet biz 面+双契约门+TestImportSetTSV/TestOverviewActivityFeed 绿+gofmt 干净；make lint 20 项存量发现全在并行脏文件与历史面（biz/ 零发现，非本批）；旧 `_overviewactivityMw` 备份可从本 diff 前状态追溯） |
 
+| 一百七十二 | 控制台 IA 统一「工作流」面（诊断链+定时任务 → 工作流，对标 ZCode 工作流/自动化模型）：routes 撤 automation/chains 两键新增 workflows 工作台键（旧深链 LEGACY_VIEW_HASH 原地翻译+SettingsView ?tab=chains 兜底重定向）+WorkflowsView 统一页（工作流/定时任务两 Tab，hash ?tab= 单源）+触发器显性化（链行定时/告警路由徽标+每工作流触发器抽屉=既有 automation(entry=chain)+alert route 数据视图收拢，过时 conf 只读横幅退役入折叠总览+文案勘误 DB 化现状）+产品词改名（诊断链→工作流/自动化→定时任务，CommandPalette/专家卡/插件页/治理卡/webhook sink/表单全量）+调优回路（失败重跑+评测回归入口）；**零后端/wire 变更**（执行底座本就同源=SessionSvc.Create+Dispatcher，改名分层=产品词与 IA 动、内部 slug/组件名/表名不动） | ZCode 会话（本会话） | 领号（一百七十一被 hz regen 批捷足顺延） |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

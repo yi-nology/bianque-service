@@ -6,6 +6,7 @@ import { fmtDateTime } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listCredentials } from '../../api/credentials';
+import dayjs from 'dayjs';
 import { listChains } from '../../api/chains';
 import { useAuthStore } from '../../store/authStore';
 import type { AutomationSuggestDraft } from '../../types/domain';
@@ -79,6 +80,41 @@ export function AutomationFormDrawer({
   const teamOptions = toTeamOptions(useTeamInfos(open));
   const [form] = Form.useForm<FormValues>();
   const triggerType = Form.useWatch('trigger_type', form);
+
+  // NL 抽取回填（批次一百七十九）：ok→全字段回填（run_at 转 dayjs 供 DatePicker）+
+  // 刷新 cron 预览；!ok→话术 warning（服务端已归一失败原因）。
+  const [nlLoading, setNlLoading] = useState(false);
+  const nlFill = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setNlLoading(true);
+    void autoApi
+      .nlDraftAutomation(trimmed)
+      .then((r) => {
+        if (!r.ok) {
+          message.warning(r.message || '没能从这句话里解析出定时任务，请换个说法');
+          return;
+        }
+        const patch: Partial<FormValues> = {
+          title: r.title || trimmed.slice(0, 30),
+          trigger_type: (r.trigger_type as 'cron' | 'run_at') || 'cron',
+          entry: r.entry || 'patrol',
+          input: r.input || trimmed,
+          host: r.host || '',
+        };
+        if (r.trigger_type === 'run_at' && r.run_at) {
+          patch.run_at_d = dayjs(r.run_at);
+          patch.cron_expr = '';
+        } else {
+          patch.cron_expr = r.cron_expr || '0 9 * * *';
+        }
+        form.setFieldsValue(patch);
+        if (patch.cron_expr) fetchPreview(patch.cron_expr);
+        message.success('已解析回填，请确认后提交');
+      })
+      .catch((e) => message.error(errMsg(e, '解析失败')))
+      .finally(() => setNlLoading(false));
+  };
 
   const fetchPreview = (expr: string) => {
     setPreview([]);
@@ -172,6 +208,18 @@ export function AutomationFormDrawer({
       destroyOnClose
     >
       <Form<FormValues> form={form} layout="vertical" onFinish={submit}>
+        {/* 自然语言创建（批次一百七十九）：一句话→LLM 抽取草稿回填表单（不落库），
+            人工确认后照常提交——治理零弱化。仅新建态显形（编辑/建议预填态已有值）。 */}
+        {!editing && !draft && (
+          <Form.Item label="用一句话创建" extra="例：每天早上九点巡检核心机 / 10 分钟后查一次磁盘水位——解析后回填下方表单，可再修改">
+            <Input.Search
+              enterButton={nlLoading ? '解析中…' : '解析预填'}
+              disabled={nlLoading}
+              placeholder="描述要创建的定时任务"
+              onSearch={(v) => void nlFill(v)}
+            />
+          </Form.Item>
+        )}
         {/* 两段式（spec 2026-09-20-workbench-round2）：基本段 5 项按「做什么/什么时候/在哪」
             心智排序；专家直派/执行策略/重叠/上限收进高级折叠。字段名不动，建议卡预填兼容。 */}
         <Form.Item name="title" label="名称" rules={[{ required: true, message: '给定时任务起个名字（建议保留排期原话）' }]}>

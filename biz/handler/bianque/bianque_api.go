@@ -4084,3 +4084,45 @@ func TransferOwnership(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &common.EmptyResp{})
 }
 
+
+// NlAutomationDraft .
+// @router /api/v1/automations/nl-draft [POST]
+func NlAutomationDraft(ctx context.Context, c *app.RequestContext) {
+	// 自然语言草稿（批次一百七十九）：与 Create 同权 requireLogin——草稿不落库但消耗
+	// LLM 调用，匿名面不开。
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req automation.AutomationNlDraftReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	d, err := deps.Automations.NlDraft(ctx, req.Text)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &automation.AutomationNlDraftView{
+		Ok: d.OK, Title: d.Title, TriggerType: d.TriggerType, CronExpr: d.CronExpr,
+		RunAt: d.RunAt, Entry: d.Entry, Input: d.Input, Host: d.Host, Message: d.Message,
+	})
+}
+
+// NlChainDraft .
+// @router /api/v1/chains/nl-draft [POST]
+func NlChainDraft(ctx context.Context, c *app.RequestContext) {
+	// 与 CreateChain 同权 requireLogin（草稿不落库但消耗 LLM 调用）。
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req chain.ChainNlDraftReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	d, err := deps.Chains.NlDraft(ctx, req.Text)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &chain.ChainNlDraftView{Ok: d.OK, SpecYaml: d.SpecYAML, Issues: d.Issues, Message: d.Message})
+}

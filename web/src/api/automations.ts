@@ -4,6 +4,7 @@ import type {
   AutomationIDReq,
   AutomationSpecReq,
   AutomationView,
+  AutomationNlDraftView,
   CronPreviewView,
   CreateAutomationView,
   ListAutomationRunsView,
@@ -16,6 +17,7 @@ import { BASE, get, post } from './client';
 
 export type {
   AutomationIDReq,
+  AutomationNlDraftView,
   AutomationRunView,
   AutomationSpecReq,
   AutomationView,
@@ -65,6 +67,11 @@ export function listAutomationRuns(automationId = '', limit = 50, offset = 0): P
   const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (automationId) q.set('automation_id', automationId);
   return get(`${BASE}/automations/runs?${q.toString()}`);
+}
+
+// 自然语言创建草稿（批次一百七十九）：LLM 抽取不落库——回填新建抽屉人工确认。
+export function nlDraftAutomation(text: string): Promise<AutomationNlDraftView> {
+  return post(`${BASE}/automations/nl-draft`, { text });
 }
 
 export function previewCron(expr: string): Promise<CronPreviewView> {

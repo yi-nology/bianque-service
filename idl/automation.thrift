@@ -53,6 +53,22 @@ struct CronPreviewReq {
     1: required string expr (api.query="expr")
 }
 
+struct AutomationNlDraftReq {
+    1: required string text (api.json="text") // 自然语言描述（≤500 字；LLM 抽取草稿，不落库）
+}
+
+struct AutomationNlDraftView {
+    1: bool ok             (api.json="ok")             // false=解析失败（message 带话术）
+    2: string title        (api.json="title")
+    3: string trigger_type (api.json="trigger_type")   // cron | run_at
+    4: string cron_expr    (api.json="cron_expr")      // 5 字段或 @简语；trigger_type=cron 时有效
+    5: string run_at       (api.json="run_at")         // RFC3339；trigger_type=run_at 时有效
+    6: string entry        (api.json="entry")          // incident|patrol|query|chain（白名单外已回落 patrol）
+    7: string input        (api.json="input")          // 到点会话输入（用户原话风格）
+    8: string host         (api.json="host")           // 空=localhost
+    9: string message      (api.json="message")        // ok=false 失败话术；true 时可带抽取备注
+}
+
 struct AutomationView {
     1: string id              (api.json="id")
     2: string title           (api.json="title")

@@ -14,6 +14,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -35,6 +36,9 @@ type AutomationSvc struct {
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；测试注入假实现断言触发参数）。
 	// creator 参数：自动化触发会话的身份标识（"automation:<id>"，提审分离链路起点）。
 	sessionCreator func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error)
+
+	// nlLLM 自然语言创建 LLM 路由（批次一百七十九；SetNlLLM 注入，nil=NL 端点报未装配）。
+	nlLLM *llm.ModelRouter
 	// validateExpert 绑定执行专家校验缝（生产=SessionSvc.ValidateExpertSlug；测试注入假校验）。
 	validateExpert func(string) error
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。

@@ -11,7 +11,7 @@ import type {
   UpdateChainReq,
 } from '../types/api';
 import type {
-  ChainAlertRoutesView, ChainDefGetView, ChainNodeProbeView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
+  ChainAlertRoutesView, ChainDefGetView, ChainNlDraftView, ChainNodeProbeView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
@@ -84,6 +84,12 @@ export function getChainDef(slug: string): Promise<ChainDefGetView> {
 // 告警→链路由规则只读清单（含链可用性校验；规则由服务端 conf 配置，改后重启生效）。
 export function getChainAlertRoutes(): Promise<ChainAlertRoutesView> {
   return get(`${BASE}/chains/routes`);
+}
+
+// 自然语言创建草稿（批次一百七十九）：LLM 产 YAML→服务端 ValidateSpec 全量校验，
+// 不落库——ok 走 DAG 编辑器预填人工审阅；issues 原样回显。
+export function nlDraftChain(text: string): Promise<ChainNlDraftView> {
+  return post(`${BASE}/chains/nl-draft`, { text });
 }
 
 // 工具节点试调（单节点 dry-run）：只读直调一次；变异工具被审计门拦成待批文案。

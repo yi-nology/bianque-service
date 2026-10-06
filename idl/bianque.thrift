@@ -302,6 +302,9 @@ service BianqueAPI {
     // 运行历史分页（limit≤200 缺省 50，对齐 ListAudit）
     automation.ListAutomationRunsView ListAutomationRuns(1: automation.AutomationRunsReq req) (api.get="/api/v1/automations/runs")
 
+    // 自然语言草稿：定时任务抽取（LLM fast 档一次调用；只产草稿不落库——回填新建抽屉人工确认，治理零弱化）
+    automation.AutomationNlDraftView NlAutomationDraft(1: automation.AutomationNlDraftReq req) (api.post="/api/v1/automations/nl-draft")
+
     // cron 预览（未来至多 5 次触发时刻）
     automation.CronPreviewView PreviewAutomationCron(1: automation.CronPreviewReq req) (api.get="/api/v1/automations/preview")
 
@@ -342,6 +345,9 @@ service BianqueAPI {
 
     // 保存前校验+结构回显（不落库；复用 ValidateSpec 全量清单）
     chain.ChainValidateView ValidateChainSpec(1: chain.ChainValidateReq req) (api.post="/api/v1/chains/validate")
+
+    // 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
+    chain.ChainNlDraftView NlChainDraft(1: chain.ChainNlDraftReq req) (api.post="/api/v1/chains/nl-draft")
 
     // 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表，不入此端点）
     chain.ChainDefGetView GetChainDef(1: chain.ChainDefGetReq req) (api.get="/api/v1/chains/def")

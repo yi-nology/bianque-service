@@ -103,6 +103,20 @@ export interface ChainRunsView {
   runs: ChainRunView[];
 }
 
+export interface ChainNlDraftReq {
+  // 自然语言编排描述（≤1000 字；LLM 产草稿 YAML，不落库）
+  text: string;
+}
+
+export interface ChainNlDraftView {
+  // true=spec_yaml 已过服务端 ValidateSpec 全量校验
+  ok: boolean;
+  spec_yaml: string;
+  // ok=false：生成/校验问题清单
+  issues: string[];
+  message: string;
+}
+
 export interface ChainValidateReq {
   // 新建=表单 slug；编辑=模板行 slug
   slug: string;

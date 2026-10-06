@@ -73,6 +73,31 @@ export interface CronPreviewReq {
   expr: string;
 }
 
+export interface AutomationNlDraftReq {
+  // 自然语言描述（≤500 字；LLM 抽取草稿，不落库）
+  text: string;
+}
+
+export interface AutomationNlDraftView {
+  // false=解析失败（message 带话术）
+  ok: boolean;
+  title: string;
+  // cron | run_at
+  trigger_type: string;
+  // 5 字段或 @简语；trigger_type=cron 时有效
+  cron_expr: string;
+  // RFC3339；trigger_type=run_at 时有效
+  run_at: string;
+  // incident|patrol|query|chain（白名单外已回落 patrol）
+  entry: string;
+  // 到点会话输入（用户原话风格）
+  input: string;
+  // 空=localhost
+  host: string;
+  // ok=false 失败话术；true 时可带抽取备注
+  message: string;
+}
+
 export interface AutomationView {
   id: string;
   title: string;

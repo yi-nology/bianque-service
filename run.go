@@ -410,6 +410,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("模型链装配失败: %w", err)
 	}
 	settingsSvc.AttachRouter(models)
+	// 自然语言创建接线（批次一百七十九）：工作流 NL 草稿与名册同快照源——LLM 不知道
+	// 平台专家名册，缺名册必编 slug 且 ValidateSpec 必炸。
+	chainsSvc.SetNlLLM(models)
+	chainsSvc.SetNlRoster(func() []string {
+		lines := make([]string, 0, 64)
+		for _, slug := range snapStore.Load().Reg.Slugs() {
+			if def, ok := snapStore.Load().Reg.Get(slug); ok {
+				lines = append(lines, slug+" — "+def.Name)
+			}
+		}
+		return lines
+	})
 	if models.Mock() {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
 	}
@@ -698,6 +710,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ── 定时自动化 + 告警面（spec 2026-09-11-automation；双后端装配见 run_services.go
 	// setupAutomationAndAlerts）──
 	autoSvc, alertSvc, alertRouteSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)
+	autoSvc.SetNlLLM(models) // 自然语言创建（批次一百七十九）：定时任务抽取同 router
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)

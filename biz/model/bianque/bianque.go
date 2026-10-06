@@ -234,6 +234,8 @@ type BianqueAPI interface {
 	TriggerAutomation(ctx context.Context, req *automation.AutomationIDReq) (r *automation.TriggerAutomationView, err error)
 	// 运行历史分页（limit≤200 缺省 50，对齐 ListAudit）
 	ListAutomationRuns(ctx context.Context, req *automation.AutomationRunsReq) (r *automation.ListAutomationRunsView, err error)
+	// 自然语言草稿：定时任务抽取（LLM fast 档一次调用；只产草稿不落库——回填新建抽屉人工确认，治理零弱化）
+	NlAutomationDraft(ctx context.Context, req *automation.AutomationNlDraftReq) (r *automation.AutomationNlDraftView, err error)
 	// cron 预览（未来至多 5 次触发时刻）
 	PreviewAutomationCron(ctx context.Context, req *automation.CronPreviewReq) (r *automation.CronPreviewView, err error)
 	// ─── 诊断链模板（spec 2026-09-18-chain-v2-workflow）───
@@ -267,6 +269,8 @@ type BianqueAPI interface {
 	ListChainRuns(ctx context.Context, req *chain.ChainRunsReq) (r *chain.ChainRunsView, err error)
 	// 保存前校验+结构回显（不落库；复用 ValidateSpec 全量清单）
 	ValidateChainSpec(ctx context.Context, req *chain.ChainValidateReq) (r *chain.ChainValidateView, err error)
+	// 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
+	NlChainDraft(ctx context.Context, req *chain.ChainNlDraftReq) (r *chain.ChainNlDraftView, err error)
 	// 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表，不入此端点）
 	GetChainDef(ctx context.Context, req *chain.ChainDefGetReq) (r *chain.ChainDefGetView, err error)
 	// 告警→链路由规则只读清单（conf.Alert.ChainRoutes + 链可用性校验；管理面一期只读）
@@ -1220,6 +1224,15 @@ func (p *BianqueAPIClient) ListAutomationRuns(ctx context.Context, req *automati
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) NlAutomationDraft(ctx context.Context, req *automation.AutomationNlDraftReq) (r *automation.AutomationNlDraftView, err error) {
+	var _args BianqueAPINlAutomationDraftArgs
+	_args.Req = req
+	var _result BianqueAPINlAutomationDraftResult
+	if err = p.Client_().Call(ctx, "NlAutomationDraft", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) PreviewAutomationCron(ctx context.Context, req *automation.CronPreviewReq) (r *automation.CronPreviewView, err error) {
 	var _args BianqueAPIPreviewAutomationCronArgs
 	_args.Req = req
@@ -1358,6 +1371,15 @@ func (p *BianqueAPIClient) ValidateChainSpec(ctx context.Context, req *chain.Cha
 	_args.Req = req
 	var _result BianqueAPIValidateChainSpecResult
 	if err = p.Client_().Call(ctx, "ValidateChainSpec", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) NlChainDraft(ctx context.Context, req *chain.ChainNlDraftReq) (r *chain.ChainNlDraftView, err error) {
+	var _args BianqueAPINlChainDraftArgs
+	_args.Req = req
+	var _result BianqueAPINlChainDraftResult
+	if err = p.Client_().Call(ctx, "NlChainDraft", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -1873,6 +1895,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("DeleteAutomation", &bianqueAPIProcessorDeleteAutomation{handler: handler})
 	self.AddToProcessorMap("TriggerAutomation", &bianqueAPIProcessorTriggerAutomation{handler: handler})
 	self.AddToProcessorMap("ListAutomationRuns", &bianqueAPIProcessorListAutomationRuns{handler: handler})
+	self.AddToProcessorMap("NlAutomationDraft", &bianqueAPIProcessorNlAutomationDraft{handler: handler})
 	self.AddToProcessorMap("PreviewAutomationCron", &bianqueAPIProcessorPreviewAutomationCron{handler: handler})
 	self.AddToProcessorMap("ListChains", &bianqueAPIProcessorListChains{handler: handler})
 	self.AddToProcessorMap("CreateChain", &bianqueAPIProcessorCreateChain{handler: handler})
@@ -1889,6 +1912,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("DeleteAlertRoute", &bianqueAPIProcessorDeleteAlertRoute{handler: handler})
 	self.AddToProcessorMap("ListChainRuns", &bianqueAPIProcessorListChainRuns{handler: handler})
 	self.AddToProcessorMap("ValidateChainSpec", &bianqueAPIProcessorValidateChainSpec{handler: handler})
+	self.AddToProcessorMap("NlChainDraft", &bianqueAPIProcessorNlChainDraft{handler: handler})
 	self.AddToProcessorMap("GetChainDef", &bianqueAPIProcessorGetChainDef{handler: handler})
 	self.AddToProcessorMap("GetChainAlertRoutes", &bianqueAPIProcessorGetChainAlertRoutes{handler: handler})
 	self.AddToProcessorMap("ProbeChainNode", &bianqueAPIProcessorProbeChainNode{handler: handler})
@@ -6466,6 +6490,54 @@ func (p *bianqueAPIProcessorListAutomationRuns) Process(ctx context.Context, seq
 	return true, err
 }
 
+type bianqueAPIProcessorNlAutomationDraft struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorNlAutomationDraft) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPINlAutomationDraftArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("NlAutomationDraft", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPINlAutomationDraftResult{}
+	var retval *automation.AutomationNlDraftView
+	if retval, err2 = p.handler.NlAutomationDraft(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing NlAutomationDraft: "+err2.Error())
+		oprot.WriteMessageBegin("NlAutomationDraft", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("NlAutomationDraft", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
 type bianqueAPIProcessorPreviewAutomationCron struct {
 	handler BianqueAPI
 }
@@ -7217,6 +7289,54 @@ func (p *bianqueAPIProcessorValidateChainSpec) Process(ctx context.Context, seqI
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("ValidateChainSpec", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorNlChainDraft struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorNlChainDraft) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPINlChainDraftArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("NlChainDraft", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPINlChainDraftResult{}
+	var retval *chain.ChainNlDraftView
+	if retval, err2 = p.handler.NlChainDraft(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing NlChainDraft: "+err2.Error())
+		oprot.WriteMessageBegin("NlChainDraft", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("NlChainDraft", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -35877,6 +35997,300 @@ func (p *BianqueAPIListAutomationRunsResult) String() string {
 
 }
 
+type BianqueAPINlAutomationDraftArgs struct {
+	Req *automation.AutomationNlDraftReq `thrift:"req,1"`
+}
+
+func NewBianqueAPINlAutomationDraftArgs() *BianqueAPINlAutomationDraftArgs {
+	return &BianqueAPINlAutomationDraftArgs{}
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) InitDefault() {
+}
+
+var BianqueAPINlAutomationDraftArgs_Req_DEFAULT *automation.AutomationNlDraftReq
+
+func (p *BianqueAPINlAutomationDraftArgs) GetReq() (v *automation.AutomationNlDraftReq) {
+	if !p.IsSetReq() {
+		return BianqueAPINlAutomationDraftArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPINlAutomationDraftArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPINlAutomationDraftArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := automation.NewAutomationNlDraftReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("NlAutomationDraft_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPINlAutomationDraftArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPINlAutomationDraftArgs(%+v)", *p)
+
+}
+
+type BianqueAPINlAutomationDraftResult struct {
+	Success *automation.AutomationNlDraftView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPINlAutomationDraftResult() *BianqueAPINlAutomationDraftResult {
+	return &BianqueAPINlAutomationDraftResult{}
+}
+
+func (p *BianqueAPINlAutomationDraftResult) InitDefault() {
+}
+
+var BianqueAPINlAutomationDraftResult_Success_DEFAULT *automation.AutomationNlDraftView
+
+func (p *BianqueAPINlAutomationDraftResult) GetSuccess() (v *automation.AutomationNlDraftView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPINlAutomationDraftResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPINlAutomationDraftResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPINlAutomationDraftResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPINlAutomationDraftResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPINlAutomationDraftResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlAutomationDraftResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := automation.NewAutomationNlDraftView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPINlAutomationDraftResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("NlAutomationDraft_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlAutomationDraftResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPINlAutomationDraftResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPINlAutomationDraftResult(%+v)", *p)
+
+}
+
 type BianqueAPIPreviewAutomationCronArgs struct {
 	Req *automation.CronPreviewReq `thrift:"req,1"`
 }
@@ -40452,6 +40866,300 @@ func (p *BianqueAPIValidateChainSpecResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIValidateChainSpecResult(%+v)", *p)
+
+}
+
+type BianqueAPINlChainDraftArgs struct {
+	Req *chain.ChainNlDraftReq `thrift:"req,1"`
+}
+
+func NewBianqueAPINlChainDraftArgs() *BianqueAPINlChainDraftArgs {
+	return &BianqueAPINlChainDraftArgs{}
+}
+
+func (p *BianqueAPINlChainDraftArgs) InitDefault() {
+}
+
+var BianqueAPINlChainDraftArgs_Req_DEFAULT *chain.ChainNlDraftReq
+
+func (p *BianqueAPINlChainDraftArgs) GetReq() (v *chain.ChainNlDraftReq) {
+	if !p.IsSetReq() {
+		return BianqueAPINlChainDraftArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPINlChainDraftArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPINlChainDraftArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPINlChainDraftArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPINlChainDraftArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlChainDraftArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := chain.NewChainNlDraftReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPINlChainDraftArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("NlChainDraft_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlChainDraftArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPINlChainDraftArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPINlChainDraftArgs(%+v)", *p)
+
+}
+
+type BianqueAPINlChainDraftResult struct {
+	Success *chain.ChainNlDraftView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPINlChainDraftResult() *BianqueAPINlChainDraftResult {
+	return &BianqueAPINlChainDraftResult{}
+}
+
+func (p *BianqueAPINlChainDraftResult) InitDefault() {
+}
+
+var BianqueAPINlChainDraftResult_Success_DEFAULT *chain.ChainNlDraftView
+
+func (p *BianqueAPINlChainDraftResult) GetSuccess() (v *chain.ChainNlDraftView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPINlChainDraftResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPINlChainDraftResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPINlChainDraftResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPINlChainDraftResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPINlChainDraftResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlChainDraftResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := chain.NewChainNlDraftView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPINlChainDraftResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("NlChainDraft_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPINlChainDraftResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPINlChainDraftResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPINlChainDraftResult(%+v)", *p)
 
 }
 

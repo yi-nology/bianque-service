@@ -86,6 +86,17 @@ struct ChainRunsView {
     1: list<ChainRunView> runs (api.json="runs")
 }
 
+struct ChainNlDraftReq {
+    1: required string text (api.json="text") // 自然语言编排描述（≤1000 字；LLM 产草稿 YAML，不落库）
+}
+
+struct ChainNlDraftView {
+    1: bool ok            (api.json="ok")      // true=spec_yaml 已过服务端 ValidateSpec 全量校验
+    2: string spec_yaml   (api.json="spec_yaml")
+    3: list<string> issues (api.json="issues") // ok=false：生成/校验问题清单
+    4: string message     (api.json="message")
+}
+
 struct ChainValidateReq {
     1: required string slug      (api.json="slug")      // 新建=表单 slug；编辑=模板行 slug
     2: required string spec_yaml (api.json="spec_yaml")

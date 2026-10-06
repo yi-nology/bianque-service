@@ -1097,3 +1097,13 @@ func _getoverviewactivityMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _nlautomationdraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _nlchaindraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -20,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
@@ -43,6 +44,11 @@ type ChainSvc struct {
 	alertRoutes func() []conf.AlertChainRoute
 	// toolExists 工具存在性探测缝（生产=Runner.ToolAvailable；nil=跳过该警告）。
 	toolExists func(server, tool string) bool
+
+	// nlLLM/nlRoster 自然语言创建 LLM 路由与启用专家名册缝（批次一百七十九；
+	// SetNlLLM/SetNlRoster 注入，任一 nil=NL 端点报未装配——名册缺失 LLM 必编 slug）。
+	nlLLM    *llm.ModelRouter
+	nlRoster func() []string
 	// skillCheck 钉技能校验缝（spec 2026-09-30-chain-skill-pin：生产=快照技能库+专家
 	// 有效技能集（挂摘感知）；nil=跳过该两项校验，仅结构层把门）。返回文案 ⚠ 前缀=
 	// 建议级（blockingProbs 过滤），与 toolExists 同约定。
@@ -50,7 +56,7 @@ type ChainSvc struct {
 	// toolInvoker 工具试调缝（生产=Runner.InvokeTool 合成请求；nil=端点 400 收口）。
 	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
 	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
-	teams *TeamSvc // 团队域（批次一百一十六链资产团队化；可 nil=全量退化）
+	teams       *TeamSvc // 团队域（批次一百一十六链资产团队化；可 nil=全量退化）
 }
 
 // NewChainSvc 构造；sessions 为空则 Run 不可用（400 收口）。

@@ -3,6 +3,22 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十七 · 工作流统一面收尾（触发来源徽标+内置卡直达发起）
+
+### Added
+- 运行 Tab「来源」列：`ChainRunView` 增补 `source`（Creator 全链透出：IDL+repo
+  SessionSummary.Select+handler 映射），三族触发来源徽标——手动（user:\<id>，绿）/
+  定时（automation:\<id>，蓝+Tooltip 规则名 join automations）/告警（alerts:webhook，
+  橙），其余机器前缀兜底「机器」Tag 防裸串。
+- 内置工作流卡直达发起：机器语义卡（例行巡检/健康检查）「立即发起（本机）」——
+  以机器 entry+预置输入直建会话（与自动化立即执行同语义，entry 显式传=跳过意图
+  路由直派机器路径）；人工语义卡（报障诊断/快速查询）「发起新建」走现有新建诊断
+  弹窗（意图路由决定业务类型，不逆产品决策）。
+
+### Fixed
+- repo.SessionSummary 字段名须对齐列名：`Source` 字段扫不进 `creator` 列（gorm 按
+  列名↔字段名直扫），改名 `Creator` 后透出——实弹在案。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十六 · 修复：分享页审批卡不显形（一百六十安全修复误伤）
 
 ### Fixed

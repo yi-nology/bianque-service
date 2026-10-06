@@ -347,8 +347,8 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := []model.Session{
-		{SessionID: "s1", CaseID: "c1", Entry: "chain", PinnedExpert: "workflow/custom/a", Status: "succeeded"},
-		{SessionID: "s2", CaseID: "c2", Entry: "chain", PinnedExpert: "workflow/custom/b", Status: "failed"},
+		{SessionID: "s1", CaseID: "c1", Entry: "chain", PinnedExpert: "workflow/custom/a", Status: "succeeded", Creator: "user:tester"},
+		{SessionID: "s2", CaseID: "c2", Entry: "chain", PinnedExpert: "workflow/custom/b", Status: "failed", Creator: "automation:auto-1"},
 		{SessionID: "s3", CaseID: "c3", Entry: "incident", Status: "succeeded"},
 	}
 	if err := db.Create(&rows).Error; err != nil {
@@ -369,6 +369,9 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 	}
 	if got[0].PinnedExpert != "workflow/custom/b" {
 		t.Fatalf("全局视图应透出所属工作流 slug: %q", got[0].PinnedExpert)
+	}
+	if got[0].Creator != "automation:auto-1" {
+		t.Fatalf("全局视图应透出触发来源 Creator: %q", got[0].Creator)
 	}
 
 	single, err := svc.ChainRuns(ctx, "workflow/custom/a", 20)

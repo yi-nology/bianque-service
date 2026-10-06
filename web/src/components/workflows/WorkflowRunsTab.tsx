@@ -15,6 +15,7 @@ import { errMsg } from '../../api/client';
 import { fmtDateTime } from '../../utils/datetime';
 import { formatTokens } from '../../utils/usage';
 import { RUN_STATUS_TAG } from '../../utils/vocab';
+import { sourceTagOf } from '../../utils/workflowTriggers';
 import { ChainTopologyDrawer } from '../chains/ChainTopologyDrawer';
 
 // 簿记异常态（触发失败/重叠跳过——没建成会话的拍；run_pending 是进行中不算异常）。
@@ -95,6 +96,20 @@ export function WorkflowRunsTab() {
                     {r.pinned_expert || '-'}
                   </Typography.Text>
                 ),
+              },
+              {
+                title: '来源',
+                width: 80,
+                render: (_, r) => {
+                  const t = sourceTagOf(r.source);
+                  if (!t.label) return null;
+                  const tip = t.kind === 'automation' && t.ref ? `定时任务：${titleOf(t.ref)}` : t.ref ? `操作者：${t.ref}` : '';
+                  return (
+                    <Tooltip title={tip}>
+                      <Tag color={t.color} style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>{t.label}</Tag>
+                    </Tooltip>
+                  );
+                },
               },
               {
                 title: '会话',

@@ -95,6 +95,8 @@ export interface ChainRunView {
   updated_at: string;
   // 所属工作流 slug（批次一百七十四全局运行视图列）
   pinned_expert: string;
+  // 触发来源 Creator（user:<id>/automation:<id>/alerts:webhook，批次一百七十七）
+  source: string;
 }
 
 export interface ChainRunsView {

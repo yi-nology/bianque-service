@@ -1792,7 +1792,7 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 		resp.Runs = append(resp.Runs, &chain.ChainRunView{
 			SessionID: r.SessionID, CaseID: r.CaseID, Status: r.Status, Title: r.Title, Host: r.Host,
 			PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, LlmCalls: r.LLMCalls,
-			CostUsd: r.CostUSD, UpdatedAt: r.UpdatedAt.Format(time.RFC3339), PinnedExpert: r.PinnedExpert,
+			CostUsd: r.CostUSD, UpdatedAt: r.UpdatedAt.Format(time.RFC3339), PinnedExpert: r.PinnedExpert, Source: r.Creator,
 		})
 	}
 	mw.SuccessResp(c, resp)

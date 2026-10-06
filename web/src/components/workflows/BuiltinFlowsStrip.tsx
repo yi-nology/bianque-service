@@ -1,23 +1,33 @@
 // 内置工作流卡（批次一百七十四挂账清偿）：fault/patrol 等引擎代码流以只读卡态在工作流
 // 面显形——它们是会话入口自动路由的引擎编排（非画布链，不可编辑），如实标注防止
 // 「为什么列表里没有巡检链」的误导。定时任务计数与跳转复用 automation 清单视图。
-import { Button, Card, Col, Row, Space, Tag, Typography } from 'antd';
-import { ClockCircleOutlined } from '@ant-design/icons';
+import { App as AntApp, Button, Card, Col, Row, Space, Tag, Typography } from 'antd';
+import { ClockCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { useState } from 'react';
 import type { AutomationView } from '../../types/api';
+import { createSession } from '../../api/sessions';
+import { useAssetNav } from '../../store/assetNavStore';
+import { useCreateSessionStore } from '../../store/createSessionStore';
+import { errMsg } from '../../api/client';
 
 export interface BuiltinFlowDef {
   entry: string;
   name: string;
   desc: string;
+  // action=compose 人工语义卡：入口=现有「新建诊断」弹窗（意图路由决定业务类型）；
+  // action=launch 机器语义卡：以机器 entry 直建一次会话（预置输入+本机），与自动化
+  // 立即执行同语义。批次一百七十七。
+  action: 'compose' | 'launch';
+  launchInput?: string;
 }
 
 // 引擎内置流（三平面勘探在案：fault/patrol=代码流非链；编排定义在 scheduler，
 // 无画布不可编辑）。query=轻量单问快答；healthcheck=主机/K8s 只读体检。
 export const BUILT_IN_FLOWS: BuiltinFlowDef[] = [
-  { entry: 'incident', name: '报障诊断', desc: '故障链：症状定位 → 证据采集 → 结论合议 → 处置建议，审批闸门全程生效' },
-  { entry: 'patrol', name: '例行巡检', desc: '多域确定性检查 + 分析器结论；全域编排版见包链 workflow/system-patrol' },
-  { entry: 'query', name: '快速查询', desc: '轻量单问快答，不出全域诊断报告' },
-  { entry: 'healthcheck', name: '健康检查', desc: '主机 / K8s 集群只读体检' },
+  { entry: 'incident', name: '报障诊断', desc: '故障链：症状定位 → 证据采集 → 结论合议 → 处置建议，审批闸门全程生效', action: 'compose' },
+  { entry: 'patrol', name: '例行巡检', desc: '多域确定性检查 + 分析器结论；全域编排版见包链 workflow/system-patrol', action: 'launch', launchInput: '执行例行巡检：负载、磁盘、内存与安全日志' },
+  { entry: 'query', name: '快速查询', desc: '轻量单问快答，不出全域诊断报告', action: 'compose' },
+  { entry: 'healthcheck', name: '健康检查', desc: '主机 / K8s 集群只读体检', action: 'launch', launchInput: '执行本机健康检查' },
 ];
 
 export function BuiltinFlowsStrip({
@@ -27,6 +37,22 @@ export function BuiltinFlowsStrip({
   automations: AutomationView[];
   onOpenSchedules: () => void;
 }) {
+  const { message } = AntApp.useApp();
+  const openCreate = useCreateSessionStore((s) => s.openWith);
+  const openSession = useAssetNav((s) => s.openSession);
+  const [launching, setLaunching] = useState<string | null>(null);
+
+  const launch = (f: BuiltinFlowDef) => {
+    if (!f.launchInput) return;
+    setLaunching(f.entry);
+    void createSession(f.launchInput, '', f.entry)
+      .then((r) => {
+        message.success('已发起，正在分诊');
+        openSession(r.session_id);
+      })
+      .catch((e) => message.error(errMsg(e, '发起失败')))
+      .finally(() => setLaunching(null));
+  };
   return (
     <Card
       size="small"
@@ -51,15 +77,39 @@ export function BuiltinFlowsStrip({
                     <Tag color="default" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>内置 · 代码流</Tag>
                   </Space>
                   <Typography.Text type="secondary" style={{ fontSize: 11 }}>{f.desc}</Typography.Text>
-                  <Button
-                    size="small"
-                    type="link"
-                    style={{ padding: 0, height: 20 }}
-                    icon={<ClockCircleOutlined />}
-                    onClick={onOpenSchedules}
-                  >
-                    定时任务 {schedules} 个
-                  </Button>
+                  <Space size={8} wrap>
+                    <Button
+                      size="small"
+                      type="link"
+                      style={{ padding: 0, height: 20 }}
+                      icon={<ClockCircleOutlined />}
+                      onClick={onOpenSchedules}
+                    >
+                      定时任务 {schedules} 个
+                    </Button>
+                    {f.action === 'launch' ? (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, height: 20 }}
+                        icon={<ThunderboltOutlined />}
+                        loading={launching === f.entry}
+                        onClick={() => launch(f)}
+                      >
+                        立即发起（本机）
+                      </Button>
+                    ) : (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, height: 20 }}
+                        icon={<ThunderboltOutlined />}
+                        onClick={openCreate}
+                      >
+                        发起新建
+                      </Button>
+                    )}
+                  </Space>
                 </Space>
               </Card>
             </Col>

@@ -79,6 +79,7 @@ struct ChainRunView {
     9: double cost_usd      (api.json="cost_usd")
     10: string updated_at   (api.json="updated_at") // RFC3339
     11: string pinned_expert (api.json="pinned_expert") // 所属工作流 slug（批次一百七十四全局运行视图列）
+    12: string source        (api.json="source") // 触发来源 Creator（user:<id>/automation:<id>/alerts:webhook，批次一百七十七）
 }
 
 struct ChainRunsView {

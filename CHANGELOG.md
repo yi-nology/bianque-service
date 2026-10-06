@@ -3,6 +3,24 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百七十八 · 直派审批提请落地（报告承诺与治理现实对齐）
+
+### Added
+- **直派/粘性专家产出 requires_approval 方案时提请真实审批**：此前审批提请只在
+  fault-chain 的 Gate 路径，直派流从不发 `approval_requested`——报告写「⏸ 该方案
+  待审批确认后执行」但审批单根本不存在（用户实弹：分享页「让审批但没有审批弹窗」，
+  bq_approval 零记录）。现接 Gateline 同一治理管线：change-control 独立风险评估
+  （只升不降）→ 提审 → 策略代批/会话授权 → 决策。
+- **作用域=approval_subject 专家**（注册表判据）：只读诊断专家的 requires_approval
+  文案保持「报告=建议」语义（A103 实弹收窄首版宽门）。
+- **决策后续分型**：RequiresExecution 方案获批走 executeAndVerify（兑现「审批后
+  执行」）；只读建议方案获批按计划模式收尾（批准=认可方案，执行留人工）；驳回报
+  告保留决策留痕；取消/超时 deny by default。
+
+### 验证
+make lint 0 issues · 触及包测试绿（scheduler 唯一红为并行在途，stash 定责在案）·
+e2e 全量 664/0（首跑宽门版实弹抓误挂 security-assistant、收窄后全绿）。
+
 ## [Phase④] - 2026-10-06 · 批次一百七十七 · 工作流统一面收尾（触发来源徽标+内置卡直达发起）
 
 ### Added

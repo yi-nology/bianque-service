@@ -57,56 +57,56 @@ export function aggregateAuditNotices(items: TimelineItem[]): TimelineItem[] {
 // 并从主时间线移除——重试失败史不再刷屏（215 实弹：heal-plan 5 连失败把成功轮淹没）。
 // 仅折叠 top-level step 项（step-group 内的并行子环节不折叠）；尾部失败无后继成功=
 // 真实失败态，保留不折。
+// 轮界判定（批次二百追加二）：user-msg/intent 项断链——跨轮的同名失败不是重试
+// （实弹：5 轮会话跨部署中断的失败被全会话聚合，成功卡挂「重试 6 次后成功」误导）；
+// 折叠错误也只归属同轮后继成功卡，不再向该 agent 全部成功节点扩散。
 export function collapseRetriedSteps(items: TimelineItem[]): TimelineItem[] {
-  type Ref = { idx: number; agent: string; status: string };
+  type StepItem = Extract<TimelineItem, { kind: 'step' }>;
+  type Ref = { idx: number; agent: string; status: string; err: string; item: StepItem };
   const stepRefs: Ref[] = [];
+  const boundaryPrefix: number[] = [];
+  let boundaries = 0;
   items.forEach((it, idx) => {
-    if (it.kind === 'step') stepRefs.push({ idx, agent: it.node.step.agent_slug, status: it.node.step.status });
+    if (it.kind === 'step') {
+      stepRefs.push({
+        idx,
+        agent: it.node.step.agent_slug,
+        status: it.node.step.status,
+        err: it.node.step.error || '运行失败（含重试）',
+        item: it,
+      });
+    }
+    if (it.kind === 'user-msg' || it.kind === 'intent') boundaries += 1;
+    boundaryPrefix[idx] = boundaries;
   });
+  // 两步之间存在轮界项（新一轮的用户输入/意图卡）= 不在同一轮段
+  const crossedRound = (a: number, b: number): boolean => boundaryPrefix[b] - boundaryPrefix[a] > 0;
+
   const remove = new Set<number>();
   for (let i = 0; i < stepRefs.length; i++) {
     const cur = stepRefs[i];
     if (cur.status !== 'failed') continue;
-    // 后继扫描：同 agent failed=连续重试（一并折叠）；不同 agent failed=旁支失败不阻断
-    //（其自身按同规则处理）；不同 agent succeeded=本 agent 轮次已推进，停止（跨 agent 不折）
+    if (remove.has(cur.idx)) continue; // 已作为中间失败折入前链：不再自开链扫描（防覆写 retries 计数）
+    const errs: string[] = [cur.err];
     for (let j = i + 1; j < stepRefs.length; j++) {
       const nxt = stepRefs[j];
+      if (crossedRound(cur.idx, nxt.idx)) break;
       if (nxt.agent !== cur.agent) {
-        if (nxt.status === 'failed') continue;
-        break;
+        if (nxt.status === 'failed') continue; // 旁支失败不阻断（其自身按同规则处理）
+        break; // 不同 agent 已推进=本 agent 轮次结束，跨 agent 不折
       }
       if (nxt.status === 'failed') {
-        remove.add(stepRefs[j].idx); // 连续失败串：除最后一个外全部折叠（下面统一归并）
+        errs.push(nxt.err);
+        remove.add(nxt.idx);
         continue;
       }
       if (nxt.status === 'succeeded') {
         remove.add(cur.idx);
+        nxt.item.node.retries = { count: errs.length, errors: errs };
       }
       break;
     }
   }
   if (remove.size === 0) return items;
-  // 归并：按 agent 聚集被折叠项的失败原因，写入后继成功节点
-  const errorsByAgent = new Map<string, string[]>();
-  const out: TimelineItem[] = [];
-  for (let idx = 0; idx < items.length; idx++) {
-    const it = items[idx];
-    if (it.kind !== 'step' || !remove.has(idx)) {
-      out.push(it);
-      continue;
-    }
-    const agent = it.node.step.agent_slug;
-    const err = it.node.step.error || '运行失败（含重试）';
-    const list = errorsByAgent.get(agent) ?? [];
-    list.push(err);
-    errorsByAgent.set(agent, list);
-  }
-  for (const it of out) {
-    if (it.kind !== 'step') continue;
-    const errs = errorsByAgent.get(it.node.step.agent_slug);
-    if (errs?.length && it.node.step.status === 'succeeded') {
-      it.node.retries = { count: errs.length, errors: errs };
-    }
-  }
-  return out;
+  return items.filter((it, idx) => !(it.kind === 'step' && remove.has(idx)));
 }

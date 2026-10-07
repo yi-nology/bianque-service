@@ -35,7 +35,7 @@ function resolveHash(hash: string): { view: AssetView; hash: string } | null {
   return { view: v, hash };
 }
 
-export const useAssetNav = create<AssetNavState>((set, get) => ({
+export const useAssetNav = create<AssetNavState>((set) => ({
   view: resolveHash(window.location.hash)?.view ?? 'sessions',
   focus: null,
   focusSeq: 0,
@@ -45,9 +45,13 @@ export const useAssetNav = create<AssetNavState>((set, get) => ({
     set((s) => ({ view: resolved.view, focus: focus ?? null, focusSeq: focus ? s.focusSeq + 1 : s.focusSeq }));
   },
   // openSession 跳会话时间线（批次三十一收敛三处三写）：切会话页并选中目标会话。
-  // 两步同帧执行，顺序无观察面差异。
+  // 两步同帧执行，顺序无观察面差异。会话选择进 URL（批次二百追加二）：写
+  // #/sessions/<id> 路径形态（replaceState 不触发 hashchange，与 App 深链 handler
+  // 无回环）——刷新/分享/收藏带会话定位，此前 URL 恒 #/sessions 刷新即丢选中。
   openSession: (id) => {
-    get().navigate('sessions');
+    const target = `#/sessions/${id}`;
+    if (window.location.hash !== target) history.replaceState(null, '', target);
+    set({ view: 'sessions', focus: null });
     void useSessionStore.getState().selectSession(id);
   },
   clearFocus: () => set({ focus: null }),

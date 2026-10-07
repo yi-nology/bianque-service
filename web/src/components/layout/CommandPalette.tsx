@@ -93,7 +93,7 @@ export function CommandPalette() {
   const [history, setHistory] = useState<string[]>([]);
   const navigate = useAssetNav((s) => s.navigate);
   const sessions = useSessionStore((s) => s.sessions);
-  const selectSession = useSessionStore((s) => s.selectSession);
+  const openSession = useAssetNav((s) => s.openSession);
   const openCreate = useCreateSessionStore((s) => s.openWith);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -214,8 +214,7 @@ export function CommandPalette() {
         </>
       ),
       run: () => {
-        selectSession(s.session_id);
-        navigate('sessions');
+        openSession(s.session_id); // 会话选择进 URL（批次二百追加二）
         close();
       },
     })),

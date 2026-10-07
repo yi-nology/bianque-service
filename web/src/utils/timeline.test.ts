@@ -773,6 +773,43 @@ describe('buildTimeline 重试折叠', () => {
     expect(items[1].node.step.status).toBe('succeeded');
     expect(items[1].node.retries?.count).toBe(1);
   });
+
+  it('轮界断链（批次二百追加二）：跨轮的同名失败不折叠、错误不跨轮归属', () => {
+    // 轮 1：heal-plan 失败；轮 2（新用户输入+意图卡）：heal-plan 成功——不是重试
+    const userMsg = (id: number, text: string) =>
+      ({ id, type: 'user_input', payload: { text } }) as unknown as WireEvent;
+    const intent = (id: number) =>
+      ({ id, type: 'intent_routed', payload: { target: 'platform/generalist' } }) as unknown as WireEvent;
+    const events = [
+      stepStart(1, 301, 'workflow/heal-plan'),
+      stepEv(2, 301, 'workflow/heal-plan', 'failed'),
+      userMsg(3, '先不聊这个了'),
+      intent(4),
+      stepStart(5, 302, 'workflow/heal-plan'),
+      stepEv(6, 302, 'workflow/heal-plan', 'succeeded'),
+    ];
+    const items = stepItems(mk(events));
+    expect(items).toHaveLength(2); // 两轮各自成卡，失败不折叠
+    expect(items[0].node.step.status).toBe('failed');
+    expect(items[0].node.retries).toBeUndefined();
+    expect(items[1].node.step.status).toBe('succeeded');
+    expect(items[1].node.retries).toBeUndefined();
+  });
+
+  it('同轮折叠不受影响：失败+成功间无轮界项照常折叠', () => {
+    const userMsg = (id: number, text: string) =>
+      ({ id, type: 'user_input', payload: { text } }) as unknown as WireEvent;
+    const events = [
+      userMsg(0, '修一下'),
+      stepStart(1, 311, 'workflow/heal-plan'),
+      stepEv(2, 311, 'workflow/heal-plan', 'failed'),
+      stepStart(3, 312, 'workflow/heal-plan'),
+      stepEv(4, 312, 'workflow/heal-plan', 'succeeded'),
+    ];
+    const items = stepItems(mk(events));
+    expect(items).toHaveLength(1);
+    expect(items[0].node.retries?.count).toBe(1);
+  });
 });
 
 // ── 操作审计行聚合（批次一百五十七）：连续 auto_proceed 合并带工具计数汇总 ──

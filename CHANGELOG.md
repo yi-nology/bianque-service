@@ -312,6 +312,27 @@ backfillEvents 单测 3 例（整页翻页至短页/中途失败 cursor 停成�
 收尾）· handler/repo 包绿 · 全仓 go build · make lint 0 · vitest+tsc+eslint ·
 console-build/go build 成对。
 
+## [Phase④] - 2026-10-07 · 批次二百追加二 · 多轮时间线两项显示修复 + 会话深链（筛选出的问题清单落地）
+
+### Fixed
+- **重试徽标跨轮误聚合**：collapseRetriedSteps 按同 agent 全会话扫描，跨轮失败折成
+  「重试 6 次后成功」挂成功卡（5 轮会话跨部署中断实弹）。修=**轮界断链**——user-msg/
+  intent 项断开折叠链（前缀计数 O(1) 判两步间是否隔轮界），折叠错误只归属同轮后继
+  成功卡（旧实现向该 agent 全部成功节点扩散）；中间失败已折入前链时不再自开链扫描
+  （防覆写计数）。
+- **会话选择进 URL**：`#/sessions/<id>` 路径形态——openSession（侧栏/跨页跳转）以
+  replaceState 写地址，App 深链 handler 认领该形态（boot+hashchange），刷新/分享/
+  收藏带会话定位（此前 URL 恒 #/sessions，刷新即丢选中；浏览器实测两次踩空）。
+  命令面板选会话同步改走 openSession。
+
+### 验证
+timeline.test 44/44（+2 轮界断链/同轮不回归）· assetNavStore.test 19/19（+2 openSession
+写 URL/深链不当作页面键）· hooks 9/9 回归 · 触及面 tsc/eslint 干净（全树 tsc 红与
+vitest ReportCard 两红=并行 WIP 归属在案）。
+
+### 注记
+- 通用轨步骤指令丢跨轮历史（input→flowInput 三处）已由并行会话二百零七在途重写吸收
+  （其 gapLenses/迭代勘探代码即以 flowInput 为载体），本批不再重复提交避免同文件撞车。
 ## [Phase④] - 2026-10-07 · 批次二百 · 通用轨追问收敛单环节 + 跨域追问诚实转介（215 追问实弹两问题根治）
 
 ### Fixed

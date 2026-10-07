@@ -133,8 +133,16 @@ export default function App() {
   useEffect(() => {
     const handleDeepLink = () => {
       const raw = window.location.hash;
+      // 会话路径深链（批次二百追加二，#/sessions/<id>，openSession 写入）：保留在地址栏
+      // ——刷新/分享/收藏带会话定位；旧 #approval=/#session= 形态仍一次性回链后清 hash。
+      const pm = raw.match(/^#\/sessions\/([A-Za-z0-9_-]+)$/);
       const am = raw.match(/approval=([A-Za-z0-9_-]+)/);
       const sm = raw.match(/session=([A-Za-z0-9_-]+)/);
+      if (pm) {
+        selectSession(pm[1]);
+        if (useAssetNav.getState().view !== 'sessions') navigate('sessions');
+        return;
+      }
       if (!am && !sm) return;
       history.replaceState(null, '', window.location.pathname);
       const land = (sessionId?: string) => {

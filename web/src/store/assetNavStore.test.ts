@@ -142,3 +142,24 @@ describe('focus 语义', () => {
     expect(useAssetNav.getState().focus).toBe('os-basics/disk');
   });
 });
+
+describe('openSession 会话选择进 URL（批次二百追加二）', () => {
+  it('openSession 写 #/sessions/<id> 路径形态并选中会话（可刷新/分享）', async () => {
+    window.location.hash = '#/overview';
+    const { useAssetNav } = await load();
+    const { useSessionStore } = await import('./sessionStore');
+    const selectSpy = vi.spyOn(useSessionStore.getState(), 'selectSession').mockImplementation(() => {});
+    useAssetNav.getState().openSession('sess-1007-abc');
+    expect(window.location.hash).toBe('#/sessions/sess-1007-abc');
+    expect(useAssetNav.getState().view).toBe('sessions');
+    expect(selectSpy).toHaveBeenCalledWith('sess-1007-abc');
+    selectSpy.mockRestore();
+  });
+
+  it('深链 #/sessions/<id> 不被当作页面键（view 回落会话页，hash 保留给 App 深链 handler）', async () => {
+    window.location.hash = '#/sessions/sess-1007-abc';
+    const { useAssetNav } = await load();
+    expect(useAssetNav.getState().view).toBe('sessions');
+    expect(window.location.hash).toBe('#/sessions/sess-1007-abc');
+  });
+});

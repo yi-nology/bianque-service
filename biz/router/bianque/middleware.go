@@ -1132,3 +1132,8 @@ func _oauth0Mw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _promotechaindraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

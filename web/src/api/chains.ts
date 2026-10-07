@@ -11,7 +11,7 @@ import type {
   UpdateChainReq,
 } from '../types/api';
 import type {
-  ChainAlertRoutesView, ChainDefGetView, ChainNlDraftView, ChainNodeProbeView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
+  ChainAlertRoutesView, ChainDefGetView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
@@ -92,6 +92,13 @@ export function getChainAlertRoutes(): Promise<ChainAlertRoutesView> {
 // 客户端到点弃单，服务端 200 被整份丢弃）——宽限 120s。
 export function nlDraftChain(text: string): Promise<ChainNlDraftView> {
   return post(`${BASE}/chains/nl-draft`, { text }, 120_000);
+}
+
+// 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：
+// 环节序列确定性抽取（LLM 零参与，秒级返回），复用 nl-draft 草稿确认制——ok 走
+// DAG 编辑器预填，人工修剪确认才落库。
+export function promoteDraftChain(sessionId: string): Promise<ChainPromoteDraftView> {
+  return post(`${BASE}/chains/promote-draft`, { session_id: sessionId });
 }
 
 // 工具节点试调（单节点 dry-run）：只读直调一次；变异工具被审计门拦成待批文案。

@@ -97,6 +97,19 @@ struct ChainNlDraftView {
     4: string message     (api.json="message")
 }
 
+struct ChainPromoteDraftReq {
+    1: required string session_id (api.json="session_id") // 待沉淀会话（succeeded 且非模板来源 incident）
+}
+
+struct ChainPromoteDraftView {
+    1: bool ok             (api.json="ok")          // true=spec_yaml 已过服务端 ValidateSpec 全量校验
+    2: string spec_yaml    (api.json="spec_yaml")
+    3: string name         (api.json="name")        // 建议名（会话标题派生，画布可改）
+    4: string description  (api.json="description") // 建议描述（来源会话派生）
+    5: list<string> issues (api.json="issues")      // ok=false：不可沉淀原因清单
+    6: string message      (api.json="message")
+}
+
 struct ChainValidateReq {
     1: required string slug      (api.json="slug")      // 新建=表单 slug；编辑=模板行 slug
     2: required string spec_yaml (api.json="spec_yaml")

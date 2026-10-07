@@ -738,6 +738,19 @@ steps_of "$A41_SID" | grep -q "workflow/heal-execute succeeded" && pass "A41 真
 [ "$(events "$A41_SID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='execute_step'")" -ge 1 ] \
   && pass "A41 执行步骤审计留痕" || fail "A41 缺执行面审计"
 
+# ── PR 会话沉淀通道（批次二百零三，spec docs/superpowers/specs/2026-10-07-promotion-channel-generalexec-design.md §2）：
+# 诊断会话环节序列确定性抽取成链草稿（ValidateSpec 不落库，复用 nl-draft 确认制）。
+# 正例=A41 成功 incident 会话；负例=patrol 会话（entry 口径拒绝，收口与否都稳定拒）。
+PR_DRAFT=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' \
+  "$BASE/api/v1/chains/promote-draft" -d "{\"session_id\":\"$A41_SID\"}")
+echo "$PR_DRAFT" | jget "data.ok" | grep -q '^True$' && pass "PR 沉淀草稿 ok" || fail "PR 沉淀应 ok（${PR_DRAFT}）"
+echo "$PR_DRAFT" | jget "data.spec_yaml" | grep -q 'agent:' && pass "PR 草稿含 agent 节点" || fail "PR 草稿应含环节节点（${PR_DRAFT}）"
+echo "$PR_DRAFT" | jget "data.spec_yaml" | grep -q 'workflow/custom/promote-' && pass "PR slug 派生规范" || fail "PR slug 应为 workflow/custom/promote-*"
+PR_NEG_SID=$(create_session "PR 负例巡检探针" patrol localhost)
+PR_NEG=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' \
+  "$BASE/api/v1/chains/promote-draft" -d "{\"session_id\":\"$PR_NEG_SID\"}")
+echo "$PR_NEG" | jget "data.ok" | grep -q '^False$' && pass "PR 负例非 incident 会话拒" || fail "PR 负例应 ok=false（${PR_NEG}）"
+
 # A42 full 代批：L2 ≤ full_max_risk=3 → 同闭环，mode=full 留痕
 A42_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"full"}' | jget "data.session_id")
 [ "$(wait_session "$A42_SID" 90)" = "succeeded" ] && pass "A42 full 代批自动闭环" || fail "A42 full 应无人值守 succeeded"

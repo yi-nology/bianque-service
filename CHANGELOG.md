@@ -3,6 +3,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百零三 · 会话→工作流沉淀通道（定位 spec P0 主轴）
+
+### Added
+- **`POST /api/v1/chains/promote-draft`**（idl ChainPromoteDraftReq/View 成对 regen）：
+  诊断会话环节序列（bq_event step_started/tool_call）**确定性抽取**成 ChainDef 草稿——
+  LLM 零参与，结构性决策全部代码映射：编排壳（`workflow/`、`engine/` 前缀）只作分组
+  边界不落节点；同一壳下连续叶子 ≥2 折叠 parallel（fault/patrol 扇出形态）；use_skill
+  调用按 stepID 钉到环节（Skill 钉扎，裸串形态）。产物走 nl-draft 同一条草稿确认制：
+  ValidateSpec 全量校验**不落库**，DAG 编辑器预填，人工修剪确认才 Create。守卫=sessGuard
+  （会话可见性）+requireLogin；slug=workflow/custom/promote-<会话 ID>（重沉淀自然撞名
+  查重显形）。
+- **资格窄口径**（用户拍板）：succeeded 且非模板来源的 incident 会话——巡检/模板链会话
+  已有模板本体、机器身份会话（automation/alerts/eval）不显形；不可沉淀回显原因清单。
+- **报告卡「沉淀为工作流」入口**：EventTimeline 按「succeeded+incident+非只读」粗筛下发
+  （机器身份细筛在服务端，点了回显原因），草稿经 chainDraftStore 预填画布
+  （spec.description 随 VM 走，YAML 不含描述列）。
+
+### 验证
+抽取器单测 6 例（线性/扇出 parallel/技能钉扎/壳分隔/资格五规则/YAML 回解+slug 净化）
++ ReportCard vitest 2 例 + timeline 面 21/21 + 全量 go test 绿 + tsc/eslint 干净 +
+成对构建 + archcheck 过 + e2e 新增 PR 段（正例=A41 成功会话抽取、负例=patrol 拒）
+`CGO_ENABLED=0`。设计=docs/superpowers/specs/2026-10-07-promotion-channel-generalexec-design.md
+（定位拍板四点+GE 通用执行/入口模式/迭代勘探节奏）。
+
 ## [Phase④] - 2026-10-07 · 批次二百追加一 · 多轮时间线退化根治（401 停连自愈 + 陈年壳缓存一次清）
 
 ### Fixed

@@ -1,6 +1,6 @@
 // 时间线主视图：buildTimeline 产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
 // 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
-import { Button, Segmented, Space, Timeline, Tooltip } from 'antd';
+import { App as AntApp, Button, Segmented, Space, Timeline, Tooltip } from 'antd';
 import { fmtClock } from '../../utils/datetime';
 import type { TimelineItemProps } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, DownOutlined, SearchOutlined } from '@ant-design/icons';
@@ -10,8 +10,13 @@ import { stepTone } from '../../theme';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
+import { useChainDraftStore } from '../../store/chainDraftStore';
+import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
+import { promoteDraftChain } from '../../api/chains';
+import { errMsg } from '../../api/client';
+import { parseChainSpec } from '../../utils/chainGraph';
 import type { ChartSpecVM, ObservationVM, TimelineItem } from '../../types/domain';
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
@@ -284,6 +289,8 @@ function toTimelineItem(
 }
 
 export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
+  const { message } = AntApp.useApp();
+  const navigate = useAssetNav((s) => s.navigate);
   const session = useSessionStore((s) => s.session);
   const steps = useSessionStore((s) => s.steps);
   const events = useSessionStore((s) => s.events);
@@ -292,6 +299,30 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const reportDeltas = useSessionStore((s) => s.reportDeltas);
   const awaitingReply = useSessionStore((s) => s.awaitingReply);
   const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>('stream');
+
+  // 会话沉淀入口（批次二百零三）：终报卡上给「沉淀为工作流」。前端只做粗筛（成功收口
+  // 的 incident 会话+非只读视图），资格窄口径（机器身份/模板来源）服务端判定并回显原因。
+  const [promoting, setPromoting] = useState(false);
+  const promotable = !readonly && session?.status === 'succeeded' && session?.entry === 'incident';
+  const onPromote = useCallback(() => {
+    const sid = session?.session_id;
+    if (!sid) return;
+    setPromoting(true);
+    promoteDraftChain(sid)
+      .then((r) => {
+        if (!r.ok) {
+          message.warning(r.issues?.length ? r.issues.join('；') : r.message || '该会话暂不可沉淀为工作流');
+          return;
+        }
+        const spec = parseChainSpec(r.spec_yaml);
+        spec.description = r.description; // 建议描述不入 YAML（画布表单列），随 VM 预填
+        useChainDraftStore.getState().setDraft({ spec, sourceExpert: '会话沉淀' });
+        message.success(r.message || '草稿已生成，请在画布修剪后保存');
+        navigate('workflows');
+      })
+      .catch((e) => message.error(errMsg(e, '沉淀失败')))
+      .finally(() => setPromoting(false));
+  }, [session?.session_id, message, navigate]);
 
   // buildTimeline 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
   // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
@@ -587,7 +618,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             <>
               <StepTree roots={treeRoots} />
               {/* 活输出已内嵌运行环节卡片（StepTree 按 step 归属过滤），不再树尾重复挂载 */}
-              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} />}
+              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} />}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (
                 <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
               )}

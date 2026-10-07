@@ -10,7 +10,7 @@
 // 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
 // 段折叠默认收起（技术噪声墙不顶在主流里）。
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
-import { FileSearchOutlined, PrinterOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, FileSearchOutlined, PrinterOutlined } from '@ant-design/icons';
 import { Sources } from '@ant-design/x';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
@@ -47,12 +47,20 @@ export function ReportCard({
   animate,
   verdicts,
   charts,
+  promotable,
+  promoting,
+  onPromote,
 }: {
   sessionID?: string;
   markdown: string;
   animate?: boolean;
   verdicts?: { agent: string; stance: string; reason?: string }[]; // 合议裁决（verdict_judged 留痕，无则不出区块）
   charts?: ChartSpecVM[]; // 关键图表（执行过程 plan_report.charts 聚合；空=不出区块）
+  // 会话沉淀（批次二百零三）：入口由 EventTimeline 按「终报卡+非只读」下发，资格窄口径
+  // （succeeded/非模板来源/人工身份）在服务端判定——点了不可沉淀会回显原因清单。
+  promotable?: boolean;
+  promoting?: boolean;
+  onPromote?: () => void;
 }) {
   const { message } = AntApp.useApp();
   const { clean, main, evidence, evidenceCount } = useSanitizedReport(markdown);
@@ -107,6 +115,11 @@ export function ReportCard({
           {sessionID && (
             <Button size="small" loading={exporting} onClick={exportArtifact}>
               导出为产物
+            </Button>
+          )}
+          {promotable && onPromote && (
+            <Button size="small" icon={<ApartmentOutlined />} loading={promoting} onClick={onPromote}>
+              沉淀为工作流
             </Button>
           )}
           <Button size="small" icon={<PrinterOutlined />} onClick={() => window.print()}>

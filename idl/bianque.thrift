@@ -362,6 +362,9 @@ service BianqueAPI {
     // 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
     chain.ChainNlDraftView NlChainDraft(1: chain.ChainNlDraftReq req) (api.post="/api/v1/chains/nl-draft")
 
+    // 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：诊断会话环节序列确定性抽取成链草稿（LLM 零参与），复用 nl-draft 草稿确认制
+    chain.ChainPromoteDraftView PromoteChainDraft(1: chain.ChainPromoteDraftReq req) (api.post="/api/v1/chains/promote-draft")
+
     // 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表，不入此端点）
     chain.ChainDefGetView GetChainDef(1: chain.ChainDefGetReq req) (api.get="/api/v1/chains/def")
 

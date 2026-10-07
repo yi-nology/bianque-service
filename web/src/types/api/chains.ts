@@ -117,6 +117,24 @@ export interface ChainNlDraftView {
   message: string;
 }
 
+export interface ChainPromoteDraftReq {
+  // 待沉淀会话（succeeded 且非模板来源 incident）
+  session_id: string;
+}
+
+export interface ChainPromoteDraftView {
+  // true=spec_yaml 已过服务端 ValidateSpec 全量校验
+  ok: boolean;
+  spec_yaml: string;
+  // 建议名（会话标题派生，画布可改）
+  name: string;
+  // 建议描述（来源会话派生）
+  description: string;
+  // ok=false：不可沉淀原因清单
+  issues: string[];
+  message: string;
+}
+
 export interface ChainValidateReq {
   // 新建=表单 slug；编辑=模板行 slug
   slug: string;

@@ -1,0 +1,14 @@
+# CHANGELOG — zentao-mini
+
+## 0.1.0（2026-10-07）
+
+- 首版：禅道（ZenTao）项目数据对接包（经 zentao-mini 网关，bianque-hub-inner 第二域）。
+- 专家 `imports/zentao-pm-analyst`（禅道项目数据分析专家，P3/tooling）+ 两技能：
+  `zentao-pm-query`（八类查询方法论：层级导航/分域选工具/分页与工时语义）、
+  `zentao-bug-write`（Bug 处置写面：备注/状态流转参数契约+写前确认纪律）。
+- `mcp/zentao-mini.yaml`：zentao-mini-mcp stdio 桥十一工具事实编目（9 读 + 2 写）+
+  定义（credentials 引用 + env 直供禅道连接；缺省 enabled:false，装包≠开洞）。
+  ⚠ 协议前置：无握手 MCP 2026-07-28，扁鹊现行客户端握手即败，启用须先落适配（挂账）。
+- `credentials/zentao-mini.yaml`：禅道连接 server/account/password + MCP 写 token
+  （inject.env ZENTAO_SERVER/ZENTAO_ACCOUNT/ZENTAO_PASSWORD/ZENTAO_MINI_MCP_TOKEN
+  直供 stdio 子进程；无 HTTP 探测面——禅道鉴权无轻量探测，首查自证）。

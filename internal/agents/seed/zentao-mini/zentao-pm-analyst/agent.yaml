@@ -1,0 +1,20 @@
+slug: imports/zentao-pm-analyst
+name: 禅道项目数据分析专家
+layer: expert
+kind: llm
+temperature: 0.2
+max_iterations: 24
+prompt_file: prompt.md
+skills:
+  - zentao-pm-query
+  - zentao-bug-write
+tools:
+  - server: zentao-mini
+    allow: []
+dispatch_allow: []
+route_priority: P3
+route_group: tooling
+route_keywords: [禅道bug, 禅道缺陷, 禅道需求, 禅道任务, 禅道工时, 禅道产品, 禅道项目, 禅道迭代, zentao统计, 禅道查数, 工时统计报表, bug积压分析]
+symptoms: [禅道数据查不到, bug积压, 工时对不上]
+route_desc: 禅道项目数据消费专家：产品/项目/执行层级导航与 Bug/需求/任务/工时八类查询判读（分页与工时缓存语义）、Bug 处置（备注/状态流转，用户明示才动）；对象是禅道管理数据——禅道服务器本体故障归部署面
+pluggable: true

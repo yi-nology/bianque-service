@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百追加一 · 多轮时间线退化根治（401 停连自愈 + 陈年壳缓存一次清）
+
+### Fixed
+- **JWT 过期→重新登录后事件流永久死连**（用户实弹截图：多轮时间线只剩 REST 步骨架——
+  无用户气泡/意图卡/勘探标签，全部同名卡片堆）：`useSessionEvents` 的 401 分支此前
+  直接终止重连且 effect 不观察 token 变化。修=`setToken` 实际变更时派发
+  `bq-token-changed` 事件（登录/登出全走 authStore.setToken 单源），hook 401 后挂起
+  监听，重新登录即游标清零全量回放+重连（身份已切换，旧游标无意义）。
+- **陈年壳缓存钉死旧包**：`/console` 补 `Clear-Site-Data: "cache"`（cookie 闸一次清，
+  每浏览器只清一次，不损 immutable 资产缓存日常命中）——修复前被启发式缓存且无验证器
+  的古董壳永远不回来校验（2026-10-07 实弹：用户浏览器多轮会话渲染裸骨架，服务端
+  bundle 实为最新）。
+
+### 验证
+console 包全绿（+TestConsoleShellPurgeOnce：首访带头种 cookie/带 cookie 复访不带头）·
+vitest（+token 变更广播两态；ReportCard 两红=并行会话未提交 WIP，git status 归属在案）·
+tsc/eslint（触及面干净；全树 tsc 红同源并行 WIP）· console-build 走干净 worktree
+（主树被并行 WIP 阻塞，既定法规避）。
+
 ## [Phase④] - 2026-10-07 · 批次二百零一 · 语义路由/公开检索进设置页（治理覆盖层热生效）+reload 治理重放补齐
 
 ### Added

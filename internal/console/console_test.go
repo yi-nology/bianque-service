@@ -88,3 +88,38 @@ func TestConsolePageServed(t *testing.T) {
 		t.Fatalf("应伺服 dist index.html, got %q", body)
 	}
 }
+
+
+// T9 壳页面一次性清陈年缓存（批次二百追加一）：无 cookie 首访带 Clear-Site-Data:"cache"
+// 并种 bq_shell_purged；带 cookie 复访不再带头（每次都清会把 immutable 资产缓存打掉）。
+func TestConsoleShellPurgeOnce(t *testing.T) {
+	h := newTestEngine(t)
+	first := ut.PerformRequest(h, "GET", "/console", nil)
+	if got := string(first.Header().Get("Clear-Site-Data")); got != `"cache"` {
+		t.Fatalf("首访应带 Clear-Site-Data:%q, got %q", `"cache"`, got)
+	}
+	cookies := first.Header().Get("Set-Cookie")
+	if !contains(cookies, "bq_shell_purged=1") {
+		t.Fatalf("首访应种 bq_shell_purged cookie, got %q", cookies)
+	}
+	second := ut.PerformRequest(h, "GET", "/console", nil,
+		ut.Header{Key: "Cookie", Value: "bq_shell_purged=1"})
+	if got := string(second.Header().Get("Clear-Site-Data")); got != "" {
+		t.Fatalf("带 cookie 复访不应再带 Clear-Site-Data, got %q", got)
+	}
+}
+
+func contains(haystack, needle string) bool {
+	return len(haystack) >= len(needle) && (haystack == needle ||
+		len(needle) == 0 ||
+		indexOf(haystack, needle) >= 0)
+}
+
+func indexOf(haystack, needle string) int {
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		if haystack[i:i+len(needle)] == needle {
+			return i
+		}
+	}
+	return -1
+}

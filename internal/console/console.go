@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/protocol"
 )
 
 //go:embed index.html
@@ -29,6 +30,14 @@ func Register(h *server.Hertz, dist fs.FS) {
 		// 壳页面禁缓存：index.html 引用带 hash 的资产，旧壳会指向已不存在的构建产物
 		//（浏览器启发式缓存旧壳 → 白屏/旧版，实弹 2026-09-10）。
 		c.Header("Cache-Control", "no-cache")
+		// 一次性清陈年缓存（批次二百追加一）：no-cache 只管新响应，修复前被启发式缓存
+		// 且无验证器的旧壳浏览器永远不回来校验——钉死在回填/SSE-drain 等新能力缺失的
+		// 古董包上（2026-10-07 实弹：用户多轮时间线退化裸骨架态）。cookie 闸保证每
+		// 浏览器只清一次（每次访问都清会把 immutable 资产缓存也打掉，白耗带宽）。
+		if len(c.Cookie("bq_shell_purged")) == 0 {
+			c.Header("Clear-Site-Data", `"cache"`)
+			c.SetCookie("bq_shell_purged", "1", 365*24*3600, "/", "", protocol.CookieSameSiteLaxMode, false, true)
+		}
 		if dist != nil {
 			if data, err := fs.ReadFile(dist, "index.html"); err == nil {
 				c.Data(200, "text/html; charset=utf-8", data)

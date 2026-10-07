@@ -3,7 +3,7 @@
 // 设置请求头（曾致 auth 部署下事件流永远 401）；fetch 可带头，服务端安全面不变。
 // 帧格式标准 SSE：空行分帧，帧内 event:/data:/id: 行；服务端 keepalive 无 data，忽略。
 import { useEffect, useRef } from 'react';
-import { clientId, notifyUnauthorized, token } from '../api/client';
+import { clientId, notifyUnauthorized, token, TOKEN_CHANGED_EVENT } from '../api/client';
 import { useSessionStore } from '../store/sessionStore';
 import type { WireEvent } from '../types/domain';
 
@@ -72,6 +72,26 @@ export function useSessionEvents(sessionID: string | null): void {
     let attempts = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
+    const pendingListeners: Array<() => void> = [];
+
+    // waitForTokenChange 401 后挂起等待重新登录（批次二百追加一）：此前 401 直接终止
+    // 重连且 effect 不观察 token——JWT 过期→登录框重新登录后事件流死到手动刷新，
+    // 多轮时间线只剩 REST 步骨架（无用户气泡/意图卡，退化裸骨架态，实弹截图在案）。
+    // 登录成功经 setToken 派发 TOKEN_CHANGED_EVENT，此处监听后游标清零全量重放
+    //（身份已切换，旧游标无意义；服务端按新身份 sessGuard 鉴权）。
+    const waitForTokenChange = (onReady: () => void): void => {
+      const onChange = (): void => {
+        window.removeEventListener(TOKEN_CHANGED_EVENT, onChange);
+        const i = pendingListeners.indexOf(onChange);
+        if (i >= 0) pendingListeners.splice(i, 1);
+        if (disposed) return;
+        cursor.current = 0;
+        attempts = 0;
+        onReady();
+      };
+      pendingListeners.push(onChange);
+      window.addEventListener(TOKEN_CHANGED_EVENT, onChange);
+    };
 
     const onFrame = (type: string, data: string) => {
       try {
@@ -117,11 +137,12 @@ export function useSessionEvents(sessionID: string | null): void {
           signal: controller.signal,
         });
         if (!resp.ok || !resp.body) {
-          // 401：JWT 失效——走全局鉴权框并终止重连（重连只会继续 401，事件流此前会
-          // 静默断流数小时而鉴权框永不弹出）。404：会话已删除/越权——详情层已有
-          // detailError 错误态可见，事件流停止轮询死会话。两者都不再退避重试。
+          // 401：JWT 失效——走全局鉴权框并挂起等待重新登录（TOKEN_CHANGED_EVENT 触发
+          // 游标清零全量回放+重连；重试只会继续 401）。404：会话已删除/越权——详情层
+          // 已有 detailError 错误态可见，事件流停止轮询死会话。两者都不再退避重试。
           if (resp.status === 401) {
             notifyUnauthorized();
+            waitForTokenChange(() => void connect());
             return;
           }
           if (resp.status === 404) {
@@ -160,6 +181,9 @@ export function useSessionEvents(sessionID: string | null): void {
       disposed = true;
       controller.abort();
       if (timer) clearTimeout(timer);
+      for (const off of pendingListeners.splice(0)) {
+        window.removeEventListener(TOKEN_CHANGED_EVENT, off);
+      }
       setConnected(false);
     };
   }, [sessionID, applyEvent, setConnected]);

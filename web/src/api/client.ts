@@ -32,14 +32,23 @@ export function notifyUnauthorized(): void {
   unauthorizedHandler?.();
 }
 
+// TOKEN_CHANGED_EVENT token 变更广播事件名：setToken 实际变更时派发——长连接消费方
+// （useSessionEvents）监听它在重新登录后自动重连（此前 401 停连后 effect 不观察
+// token，JWT 过期→重新登录事件流死到手动刷新，多轮时间线退化裸骨架）。
+export const TOKEN_CHANGED_EVENT = 'bq-token-changed';
+
 export function token(): string {
   return lsGetString('bianque_token') ?? '';
 }
 
 export function setToken(v: string): void {
   const t = v.trim();
+  const prev = token();
   if (t) lsSetString('bianque_token', t);
   else lsRemove('bianque_token');
+  if (t !== prev && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(TOKEN_CHANGED_EVENT));
+  }
 }
 
 // clientId 匿名身份锚点（spec 2026-09-21-identity-isolation-accesslog）：首次访问

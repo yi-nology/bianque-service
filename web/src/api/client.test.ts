@@ -4,7 +4,7 @@
 // 2) /api/v1/auth/* 自身的 401 → 原样信封（用户名或密码错误），不触发全局回调
 //    ——登录框里输错密码必须看到表单内联的真实原因，而不是被劫持的 dev 话术。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, post, setUnauthorizedHandler } from './client';
+import { ApiError, post, setToken, TOKEN_CHANGED_EVENT, setUnauthorizedHandler } from './client';
 
 function mockFetchOnce(status: number, body: unknown) {
   const fn = vi.fn().mockResolvedValue(
@@ -82,6 +82,25 @@ describe('request 401 分流', () => {
 
 // post 自定义超时（批次一百八十二实弹）：NL 生成走真 LLM 实测 10~54s，10s 全站缺省
 // 到点弃单（openresty 499 三连：服务端 200 被整份丢弃）——长耗时端点放宽到 120s。
+describe('token 变更广播（批次二百追加一）', () => {
+  it('setToken 实际变更时派发 TOKEN_CHANGED_EVENT，等值/清空同值不派发', () => {
+    localStorage.removeItem('bianque_token');
+    let fired = 0;
+    const on = (): void => { fired += 1; };
+    window.addEventListener(TOKEN_CHANGED_EVENT, on);
+    try {
+      setToken('tok-a');           // '' → 'tok-a'：派发
+      setToken('tok-a');           // 等值：不派发
+      setToken('tok-b');           // 变更：派发
+      setToken('tok-b');           // 等值：不派发
+      expect(fired).toBe(2);
+    } finally {
+      window.removeEventListener(TOKEN_CHANGED_EVENT, on);
+      localStorage.removeItem('bianque_token');
+    }
+  });
+});
+
 describe('post 自定义超时', () => {
   // timeoutSignal 对 AbortSignal.timeout 走原生快路，假时钟管不住原生定时器——
   // 钉掉原生实现逼进手写 setTimeout 路径（两实现行为等价，测任一即可）。

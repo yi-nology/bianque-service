@@ -838,6 +838,127 @@ func want0() string {
 	return `{"success":false,"message":"file not found or not a regular file","error":"path: /f"}`
 }
 
+// ---- file 命令缺失降级（Alpine/BusyBox 最小镜像常态）----
+
+func TestReadFileDegradedNoFileCmd(t *testing.T) {
+	calls := withRun(t, []RunResult{
+		okResult(""),                             // test -f
+		rcResult(127, "", "sh: file: not found"), // file -b（远端缺失）
+		okResult("NAME=\"Alpine Linux\"\n"),      // head -c 8192 探头
+		okResult("20"),                           // stat -c %s
+		okResult("NAME=\"Alpine Linux\"\n"),      // sed -n
+	})
+	got := readFileJSON("h", "/etc/os-release", 0, 0, 200)
+	d := dataOf(t, got)
+	if d["exists"] != true || d["content"] != "NAME=\"Alpine Linux\"" {
+		t.Errorf("降级读取 data 错: %v", d)
+	}
+	if !reflect.DeepEqual((*calls)[2].argv, []string{"head", "-c", "8192", "/etc/os-release"}) {
+		t.Errorf("降级 head 探头 = %v", (*calls)[2].argv)
+	}
+	if !strings.Contains(got, `"message":"file content read"`) {
+		t.Errorf("message 错: %s", got)
+	}
+}
+
+func TestReadFileDegradedLocalENOENT(t *testing.T) {
+	// 本地 exec ENOENT：rc=None + "command not found" stderr 前缀 → 同样降级。
+	withRun(t, []RunResult{
+		okResult(""),
+		nilResult("", `command not found: exec: "file": executable file not found in $PATH`),
+		okResult("text"),
+		okResult("1"),
+		okResult("hello\n"),
+	})
+	got := readFileJSON("h", "/f", 0, 0, 200)
+	if !strings.Contains(got, `"message":"file content read"`) {
+		t.Errorf("本地 ENOENT 应降级读取: %s", got)
+	}
+}
+
+func TestReadFileDegradedBinaryRejected(t *testing.T) {
+	// 降级探头：文件头含 NUL → Binary 拒绝（信封形态新钉点）。
+	withRun(t, []RunResult{
+		okResult(""),
+		rcResult(127, "", "sh: file: not found"),
+		okResult("\x7fELF\x02\x01\x01\x00"),
+	})
+	want := `{"success":false,"message":"Binary file not supported","error":"path: /bin/ls, type: binary (NUL byte in first 8192 bytes; file command unavailable)"}`
+	if got := readFileJSON("h", "/bin/ls", 0, 0, 200); got != want {
+		t.Errorf("降级二进制逐字节:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestReadFileDegradedContentNULGuard(t *testing.T) {
+	// 探头头部干净、整读内容含 NUL → 读取后复扫兜底拒绝。
+	withRun(t, []RunResult{
+		okResult(""),
+		rcResult(127, "", ""),
+		okResult("clean head"),
+		okResult("100"),
+		okResult("text\x00more"),
+	})
+	want := `{"success":false,"message":"Binary file not supported","error":"path: /f, type: binary (NUL byte in content; file command unavailable)"}`
+	if got := readFileJSON("h", "/f", 0, 0, 200); got != want {
+		t.Errorf("内容 NUL 兜底逐字节:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestReadFileFileCmdOtherFailuresKept(t *testing.T) {
+	// file rc=1 / 探测类 rc=None（非缺命令）维持原 SError 契约，不得误降级。
+	withRun(t, []RunResult{okResult(""), rcResult(1, "", "x")})
+	want := `{"success":false,"message":"cannot determine file type","error":"path: /f, file command failed"}`
+	if got := readFileJSON("h", "/f", 0, 0, 200); got != want {
+		t.Errorf("rc=1 契约保持:\n got %s\nwant %s", got, want)
+	}
+	withRun(t, []RunResult{okResult(""), nilResult("", "host h 不可达: SSH 端口 22 连接失败 (refused)")})
+	if got := readFileJSON("h", "/f", 0, 0, 200); got != want {
+		t.Errorf("传输错误契约保持:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestTailFileDegradedNoFileCmd(t *testing.T) {
+	calls := withRun(t, []RunResult{
+		okResult(""),          // test -f
+		rcResult(127, "", ""), // file 缺失
+		okResult("a\nb\n"),    // head 探头
+		okResult("10"),        // stat
+		okResult("a\nb\n"),    // tail
+	})
+	got := tailFileJSON("h", "/f", 2)
+	d := dataOf(t, got)
+	if d["lines"] != float64(2) {
+		t.Errorf("降级 tail data 错: %v", d)
+	}
+	if !reflect.DeepEqual((*calls)[2].argv, []string{"head", "-c", "8192", "/f"}) {
+		t.Errorf("tail 降级探头 = %v", (*calls)[2].argv)
+	}
+	if !strings.Contains(got, `"message":"file tail read"`) {
+		t.Errorf("message 错: %s", got)
+	}
+}
+
+func TestGrepFileDegradedNoFileCmd(t *testing.T) {
+	calls := withRun(t, []RunResult{
+		okResult(""),          // test -f
+		rcResult(127, "", ""), // file 缺失
+		okResult("root:x:0"),  // head 探头
+		okResult("50"),        // stat
+		okResult("1:root:x:0:0:root:/root:/bin/ash"),
+	})
+	got := grepFileJSON("h", "/etc/passwd", "root", false, 0, 100)
+	d := dataOf(t, got)
+	if d["matched"] != true || d["match_count"] != float64(1) {
+		t.Errorf("降级 grep data 错: %v", d)
+	}
+	if !reflect.DeepEqual((*calls)[4].argv, []string{"grep", "-m", "100", "-n", "--", "root", "/etc/passwd"}) {
+		t.Errorf("grep 命令 = %v", (*calls)[4].argv)
+	}
+	if !strings.Contains(got, `"message":"grep completed"`) {
+		t.Errorf("message 错: %s", got)
+	}
+}
+
 func TestReadFilePathInvalid(t *testing.T) {
 	withRun(t, nil)
 	want := `{"success":false,"message":"path 参数非法","error":"path 必须为绝对路径，实际: 'rel/path'"}`

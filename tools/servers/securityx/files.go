@@ -1,10 +1,13 @@
 // 文件工具簇 payload 构建：
 // read_file / tail_file / grep_file / list_directory 与共享预检 _precheck_text_file。
 //
-// 预检三连（test -f → file -b → stat -c %s）失败即返回完整 SError 信封串
-// （"" = 通过），四种错误串逐字；tail_file 以 allow_large 豁免 100MB 限制。
-// grep 的 rc==1/空输出不是失败（matched=false 仍 SOK）；list_directory 递归
-// find 60s、非递归 ls 默认 20s；depth 非递归恒 1。
+// 预检（test -f → file -b → stat -c %s）失败即返回完整 SError 信封串
+// （"" = 通过），错误串逐字；tail_file 以 allow_large 豁免 100MB 限制。
+// file 命令缺失（本地 ENOENT、远端 rc 127——Alpine/BusyBox 最小镜像常态）
+// 时类型判定降级：head -c 8192 探头 NUL 扫描，读取命令面（sed/tail/grep）不变；
+// 其余 file 失败形态维持原 SError 契约。grep 的 rc==1/空输出不是失败
+// （matched=false 仍 SOK）；list_directory 递归 find 60s、非递归 ls 默认
+// 20s；depth 非递归恒 1。
 //
 // _MAX_READABLE_FILE_SIZE = 100*1024*1024。
 package securityx
@@ -23,20 +26,30 @@ const maxReadableFileSize = 100 * 1024 * 1024
 // precheckTextFile _precheck_text_file：存在性/类型/大小
 // 三连校验，失败返回完整错误信封（"" = 可安全读取）。allowLarge 供 tail_file
 // 跳过 100MB 限制（tail 只读末尾少量行）。
+//
+// file 命令缺失降级（见文件头注释）：head -c 探头只看文件头，read/tail 的
+// 整读内容另有 NUL 复扫兜底，grep 仅依赖本探头。head 在 BusyBox/GNU 均内建
+// 支持 -c（Alpine 3.19 实测），不引入新依赖。
 func precheckTextFile(host, path string, allowLarge bool) string {
 	// 1. 存在性 / 常规文件检查。
 	testRes := runFn(host, []string{"test", "-f", path}, defaultTimeout)
 	if !resOK(testRes) {
 		return SError("file not found or not a regular file", fmt.Sprintf("path: %s", path))
 	}
-	// 2. 文件类型检查（text vs binary）。
+	// 2. 文件类型检查（text vs binary）；file 缺失走降级探头。
 	fileRes := runFn(host, []string{"file", "-b", path}, defaultTimeout)
 	fileDesc := fileRes.Stdout // run 层已 strip
-	if !resOK(fileRes) || fileDesc == "" {
+	switch {
+	case resOK(fileRes) && fileDesc != "":
+		if !parsers.IsTextFileType(fileDesc) {
+			return SError("Binary file not supported", fmt.Sprintf("path: %s, type: %s", path, fileDesc))
+		}
+	case fileCmdMissing(fileRes):
+		if err := probeBinaryHead(host, path); err != "" {
+			return err
+		}
+	default:
 		return SError("cannot determine file type", fmt.Sprintf("path: %s, file command failed", path))
-	}
-	if !parsers.IsTextFileType(fileDesc) {
-		return SError("Binary file not supported", fmt.Sprintf("path: %s, type: %s", path, fileDesc))
 	}
 	// 3. 文件大小检查。
 	statRes := runFn(host, []string{"stat", "-c", "%s", path}, defaultTimeout)
@@ -52,6 +65,38 @@ func precheckTextFile(host, path string, allowLarge bool) string {
 	}
 	return ""
 }
+
+// headProbeBytes 降级类型探头的读取上限（字节）：只探文件头，不整读。
+const headProbeBytes = 8192
+
+// fileCmdMissing file 命令缺失判定（降级触发条件）：本地 exec ENOENT
+// （runtime.go 钉点 rc=None + stderr "command not found: ..." 前缀）与远端
+// shell rc 127。其余失败（rc 1、探测/传输错误）不视为缺失，维持原 SError。
+func fileCmdMissing(res RunResult) bool {
+	if res.ReturnCode == nil {
+		return strings.HasPrefix(res.Stderr, "command not found")
+	}
+	return *res.ReturnCode == 127
+}
+
+// probeBinaryHead file 缺失降级探头：head -c 截取文件头做 NUL 扫描——含 NUL
+// 判二进制；head 失败视为探头不可用，不静默放行。
+func probeBinaryHead(host, path string) string {
+	res := runFn(host, []string{"head", "-c", strconv.Itoa(headProbeBytes), path}, defaultTimeout)
+	if !resOK(res) {
+		return SError("cannot determine file type",
+			fmt.Sprintf("path: %s, head probe failed (file command unavailable)", path))
+	}
+	if looksBinary(res.Stdout) {
+		return SError("Binary file not supported",
+			fmt.Sprintf("path: %s, type: binary (NUL byte in first %d bytes; file command unavailable)",
+				path, headProbeBytes))
+	}
+	return ""
+}
+
+// looksBinary 内容二进制判定：NUL 字节即二进制（降级探头与读取后复扫共用）。
+func looksBinary(s string) bool { return strings.ContainsRune(s, 0) }
 
 // pathInvalidErr path 校验失败的统一信封（server.py 四处同款）。
 func pathInvalidErr(path string) string {
@@ -109,6 +154,12 @@ func readFileJSON(host, path string, startLine, endLine, maxLines int) string {
 	}
 
 	content := res.Stdout
+	// file 缺失降级路径的兜底：探头只看头部，整读内容复扫一次 NUL
+	// （file 可用路径下文本类描述不可能含 NUL，该守卫对既有契约无感）。
+	if looksBinary(content) {
+		return SError("Binary file not supported",
+			fmt.Sprintf("path: %s, type: binary (NUL byte in content; file command unavailable)", path))
+	}
 	totalReturned := len(splitList(content))
 	truncated := totalReturned >= ml
 
@@ -153,6 +204,11 @@ func tailFileJSON(host, path string, lines int) string {
 	}
 
 	content := res.Stdout
+	// 降级路径兜底 NUL 复扫（同 read_file）。
+	if looksBinary(content) {
+		return SError("Binary file not supported",
+			fmt.Sprintf("path: %s, type: binary (NUL byte in content; file command unavailable)", path))
+	}
 	totalReturned := len(splitList(content))
 	truncated := totalReturned >= n
 

@@ -53,8 +53,16 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		map[string]any{"agent": TargetGeneralist, "label": label})
 
 	if single {
+		// 通用轨→治理执行交接（批次二百零七，spec §3.3）：显式确认构式 + 评估底稿在场
+		// →进 planAndApprove 唯一治理管线；无底稿回落顾问追问（不炸会话）。
+		if isAdviceHandoffConfirm(input) {
+			if base := s.adviceHandoffBase(ctx, sess.SessionID); base != nil {
+				return s.generalistHandoff(ctx, sess, input, base)
+			}
+			s.logf("session=%s 交接确认无评估底稿，回落顾问追问", sess.SessionID)
+		}
 		_, final, err := s.runAgentStep(ctx, sess, &evalID, 1, "ops-scheduler",
-			TargetGeneralist, "readonly", input, 2, nil, withStepLabel("追问直答"))
+			TargetGeneralist, "readonly", flowInput, 2, nil, withStepLabel("追问直答"))
 		if err != nil || final == nil {
 			return nil, fmt.Errorf("通用顾问追问环节失败: %w", err)
 		}
@@ -65,7 +73,10 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 
 	enabled := make([]fanoutChild, 0, len(assessFanoutLenses))
 	for _, lens := range assessFanoutLenses {
-		enabled = append(enabled, fanoutChild{slug: lens.slug, instruction: lens.instruction + input, label: lens.label})
+		// 指令载体=flowInput（批次二百追加二）：跨轮历史/附件/标准化注入都在这里面，
+		// 与 faultChain 步骤同语义——裸 input 会丢上下文（实弹：追问靠 search_knowledge
+		// 捞回案例档案才答对，归档未就绪即真丢）。
+		enabled = append(enabled, fanoutChild{slug: lens.slug, instruction: lens.instruction + flowInput, label: lens.label})
 	}
 	enabled, disabled := s.filterDisabled(enabled)
 	var results []protocol.Report
@@ -79,7 +90,7 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 	// 综合环节：三路勘探报告接力；综合失败不空手——确定性聚合降级收口（与故障链
 	// Aggregate 同哲学：勘探产出是真实采集，不因综合失败丢弃）。
 	_, final, err := s.runAgentStep(ctx, sess, &evalID, len(enabled)+1, "ops-scheduler",
-		TargetGeneralist, "readonly", assessSynthesisInstruction(input, len(results)), 2, results,
+		TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results)), 2, results,
 		withStepLabel("综合评估"))
 	if err != nil || final == nil {
 		agg, _ := Aggregate(TargetGeneralist, results)

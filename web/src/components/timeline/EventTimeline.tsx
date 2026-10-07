@@ -15,6 +15,7 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
 import { promoteDraftChain } from '../../api/chains';
+import { injectInput } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { parseChainSpec } from '../../utils/chainGraph';
 import type { ChartSpecVM, ObservationVM, TimelineItem } from '../../types/domain';
@@ -324,6 +325,21 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       .finally(() => setPromoting(false));
   }, [session?.session_id, message, navigate]);
 
+  // 通用执行交接（批次二百零七）：通用顾问评估报告的「按建议发起审批」——注入确认话
+  // 术（与引擎构式同源），确定性进唯一治理管线（方案→审批→受审执行）。粗筛=最新终报
+  // 会话有通用顾问环节；底稿在场校验在引擎（无底稿回落顾问追问，不炸会话）。
+  const [handoffLoading, setHandoffLoading] = useState(false);
+  const adviceReady = !readonly && session?.status === 'succeeded' && steps.some((n) => n.agent_slug === 'platform/generalist');
+  const onAdviceHandoff = useCallback(() => {
+    const sid = session?.session_id;
+    if (!sid) return;
+    setHandoffLoading(true);
+    injectInput(sid, '按建议执行：请基于上述评估产出可执行方案并提交审批')
+      .then(() => message.success('已确认，进入治理审批管线（方案→风险评估→审批→执行），进展见时间线'))
+      .catch((e) => message.error(errMsg(e, '交接失败')))
+      .finally(() => setHandoffLoading(false));
+  }, [session?.session_id, message]);
+
   // buildTimeline 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
   // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
   const throttledEvents = useThrottledValue(events, 100);
@@ -618,7 +634,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             <>
               <StepTree roots={treeRoots} />
               {/* 活输出已内嵌运行环节卡片（StepTree 按 step 归属过滤），不再树尾重复挂载 */}
-              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} />}
+              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} adviceHandoff={adviceReady} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (
                 <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
               )}

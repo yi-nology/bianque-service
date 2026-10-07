@@ -768,6 +768,17 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/
 wait_session "$EM2_SID" 150 >/dev/null
 steps_of "$EM2_SID" | grep -q "workflow/system-patrol" && pass "EM explore 二轮走巡检编排" || fail "EM explore 二轮应走 patrol"
 
+# ── GE 通用执行交接（批次二百零七，spec 2026-10-07-promotion-channel-generalexec-design.md §3.3）：
+# 评估会话「按建议执行」→ 确定性进唯一治理管线（heal-plan 方案→审批）；policy_mode=auto
+# 代批闭环（同 A41 形态）。本段实例带 BQ_MOCK_PLAN 可执行方案夹具（A16 起），审批单必发。
+GE_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"评估一下引入本地缓存层的可行性 a207","host":"localhost","policy_mode":"auto"}' | jget "data.session_id")
+wait_session "$GE_SID" 120 >/dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$GE_SID/input" -d '{"text":"按建议执行：请基于上述评估产出可执行方案并提交审批"}' >/dev/null
+GE_ST=$(wait_session "$GE_SID" 150)
+[ "$GE_ST" = "succeeded" ] && pass "GE 交接轮 succeeded" || fail "GE 交接轮应 succeeded（got ${GE_ST}）"
+steps_of "$GE_SID" | grep -q "workflow/heal-plan" && pass "GE 交接进方案环节" || fail "GE 交接应进 heal-plan"
+[ "$(events "$GE_SID" "type='approval_requested'")" -ge 1 ] && pass "GE 交接审批单在案" || fail "GE 交接应有审批单"
+
 # A42 full 代批：L2 ≤ full_max_risk=3 → 同闭环，mode=full 留痕
 A42_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"full"}' | jget "data.session_id")
 [ "$(wait_session "$A42_SID" 90)" = "succeeded" ] && pass "A42 full 代批自动闭环" || fail "A42 full 应无人值守 succeeded"

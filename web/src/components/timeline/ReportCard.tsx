@@ -10,7 +10,7 @@
 // 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
 // 段折叠默认收起（技术噪声墙不顶在主流里）。
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
-import { ApartmentOutlined, FileSearchOutlined, PrinterOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, FileSearchOutlined, PrinterOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Sources } from '@ant-design/x';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
@@ -50,6 +50,9 @@ export function ReportCard({
   promotable,
   promoting,
   onPromote,
+  adviceHandoff,
+  handoffLoading,
+  onAdviceHandoff,
 }: {
   sessionID?: string;
   markdown: string;
@@ -61,6 +64,12 @@ export function ReportCard({
   promotable?: boolean;
   promoting?: boolean;
   onPromote?: () => void;
+  // 通用执行交接（批次二百零七）：通用顾问评估报告的「按建议发起审批」——点击注入
+  // 确认话术，引擎确定性进唯一治理管线（方案→审批→受审执行）；通用轨产物永远以待
+  // 确认件形态存在（spec §3.3）。
+  adviceHandoff?: boolean;
+  handoffLoading?: boolean;
+  onAdviceHandoff?: () => void;
 }) {
   const { message } = AntApp.useApp();
   const { clean, main, evidence, evidenceCount } = useSanitizedReport(markdown);
@@ -120,6 +129,11 @@ export function ReportCard({
           {promotable && onPromote && (
             <Button size="small" icon={<ApartmentOutlined />} loading={promoting} onClick={onPromote}>
               沉淀为工作流
+            </Button>
+          )}
+          {adviceHandoff && onAdviceHandoff && (
+            <Button size="small" icon={<ThunderboltOutlined />} loading={handoffLoading} onClick={onAdviceHandoff}>
+              按建议发起审批
             </Button>
           )}
           <Button size="small" icon={<PrinterOutlined />} onClick={() => window.print()}>

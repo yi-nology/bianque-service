@@ -71,15 +71,18 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 
 // toolsFor 按 def.Tools 白名单从 MCP 池取工具；池未装配或无授予时返回空。
 // 装配了操作审计门时，每个 MCP 工具调用外包审计装饰器（裁决留痕 + deny 拒绝）。
-// toolsFor 绑定专家工具面（MCP grants + 内置工具）。第二返回值 mcpMissing 是「声明了
-// grant 但一个工具都没绑上」的 server 名单（池未装配 / server 被剔除或禁用 / 建连失败 /
-// 白名单全 miss）——prompt-tools 一致性守卫消费（诚实性声明注入 + warns 留痕），防空
-// 工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，部分失败
-// 时可用工具照常返回（既有容忍语义不变）。
-func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, []string, error) {
+// toolsFor 绑定专家工具面（MCP grants + 内置工具）。第二返回值 readonlyTools 是
+// 注解显式只读（serverkit.ReadOnly → 目录 hints）的 MCP 工具名集合——重试守卫与
+// 审计门 Mutating 判定同口径消费（动词段启发式对 run_readonly_commands/run_analyzers
+// 类「run*」只读执行器误报，注解只降不升）。第三返回值 mcpMissing 是「声明了 grant
+// 但一个工具都没绑上」的 server 名单（池未装配 / server 被剔除或禁用 / 建连失败 /
+// 白名单全 miss）——prompt-tools 一致性守卫消费（诚实性声明注入 + warns 留痕），
+// 防空工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，
+// 部分失败时可用工具照常返回（既有容忍语义不变）。
+func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, map[string]bool, []string, error) {
 	var mcpMissing []string
 	if len(def.Tools) == 0 {
-		return r.applyGuard(req, nil), nil, nil
+		return r.applyGuard(req, nil), nil, nil, nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
@@ -122,15 +125,16 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				allMcp = append(allMcp, g.Server)
 			}
 		}
-		return r.applyGuard(req, builtins), slicex.Unique(append(mcpMissing, allMcp...)), nil
+		return r.applyGuard(req, builtins), nil, slicex.Unique(append(mcpMissing, allMcp...)), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
-		return r.applyGuard(req, builtins), append(mcpMissing, grantServers(mcpGrants)...), nil
+		return r.applyGuard(req, builtins), nil, append(mcpMissing, grantServers(mcpGrants)...), nil
 	}
 	var mcpTools []tool.BaseTool
+	readonlyTools := map[string]bool{}
 	missingSeen := map[string]bool{}
 	markMissing := func(server string) {
 		if !missingSeen[server] {
@@ -161,12 +165,15 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 			if it, ok := mt.(tool.InvokableTool); ok {
 				name := toolName(mt)
 				h := hints[name]
+				if h.ReadOnly {
+					readonlyTools[name] = true
+				}
 				st[i] = r.wrapMCPTool(req, t.Server, name, h.ConcurrentSafe(), h.ReadOnly, it)
 			}
 		}
 		mcpTools = append(mcpTools, st...)
 	}
-	return r.applyGuard(req, append(mcpTools, builtins...)), mcpMissing, nil
+	return r.applyGuard(req, append(mcpTools, builtins...)), readonlyTools, mcpMissing, nil
 }
 
 // wrapMCPTool 单个 MCP 工具的装饰链（toolsFor 主循环体拆出，次序即语义）：

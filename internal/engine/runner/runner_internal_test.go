@@ -44,7 +44,7 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	}
 	// 禁用其依赖的 server 再过滤。
 	r.WithMCPDisabled(map[string]bool{"ask-ops": true})
-	if _, _, err := r.toolsFor(context.Background(), def, RunRequest{}); err != nil {
+	if _, _, _, err := r.toolsFor(context.Background(), def, RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(def.Tools); got != before {
@@ -52,7 +52,7 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	}
 	// 解禁后再过滤：授予完整（过滤无叠加效应）。
 	r.WithMCPDisabled(nil)
-	if _, _, err := r.toolsFor(context.Background(), def, RunRequest{}); err != nil {
+	if _, _, _, err := r.toolsFor(context.Background(), def, RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(def.Tools); got != before {
@@ -65,7 +65,7 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 		go func() {
 			defer func() { done <- struct{}{} }()
 			for j := 0; j < 20; j++ {
-				_, _, _ = r.toolsFor(context.Background(), def, RunRequest{})
+				_, _, _, _ = r.toolsFor(context.Background(), def, RunRequest{})
 			}
 		}()
 	}
@@ -220,5 +220,39 @@ func TestRetryRoundCarriesOriginalQuery(t *testing.T) {
 	}
 	if !strings.Contains(retryIn, "统一报告 schema") {
 		t.Fatalf("重试轮输入缺重试提示语: %.120s", retryIn)
+	}
+}
+
+// 重试守卫只读豁免回归（2026-10-07 215 实弹）：run_readonly_commands 类「run*」只读
+// 执行器被动词段启发式判成变更类，首轮合法调用即挡死协议级重试（memory/network
+// 报告校验失败后用户拿错误串收场）。注解显式只读的工具不得置位 tracker。
+func TestSideEffectObserverReadonlyExempt(t *testing.T) {
+	var tracker agentrun.SideEffectTracker
+	readonly := map[string]bool{"run_readonly_commands": true, "run_analyzers": true}
+	var forwarded []string
+	onEvent := func(ev agentrun.Event) {
+		if ev.Type == agentrun.EventToolCall {
+			forwarded = append(forwarded, ev.Tool)
+		}
+	}
+	obs := sideEffectObserver(&tracker, onEvent, readonly)
+
+	// 只读工具：透传但不置位。
+	obs(agentrun.Event{Type: agentrun.EventToolCall, Tool: "run_readonly_commands"})
+	if tracker.Called() {
+		t.Fatal("run_readonly_commands 不应计为变更类")
+	}
+	obs(agentrun.Event{Type: agentrun.EventToolCall, Tool: "run_analyzers"})
+	if tracker.Called() {
+		t.Fatal("run_analyzers 不应计为变更类")
+	}
+	// 未豁免的变更类工具照常置位。
+	obs(agentrun.Event{Type: agentrun.EventToolCall, Tool: "execute_script"})
+	if !tracker.Called() {
+		t.Fatal("execute_script 应计为变更类")
+	}
+	// 事件全量透传（豁免不截断观测面）。
+	if len(forwarded) != 3 {
+		t.Fatalf("事件应全量透传 3 条，实际 %d: %v", len(forwarded), forwarded)
 	}
 }

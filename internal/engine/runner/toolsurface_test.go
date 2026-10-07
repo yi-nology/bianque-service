@@ -37,7 +37,7 @@ func testReg(t *testing.T, defs ...*agents.AgentDef) *agents.Registry {
 func TestToolsForMissingWhenPoolNil(t *testing.T) {
 	r := NewRunner(testReg(t, grantDef()), nil, nil)
 	def := grantDef()
-	tools, missing, err := r.toolsFor(context.Background(), def, RunRequest{})
+	tools, _, missing, err := r.toolsFor(context.Background(), def, RunRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestToolsForMissingWhenPoolNil(t *testing.T) {
 // 运行时禁用：缺失名单=全部声明 server（禁用也是「不可用」，守卫口径一致）。
 func TestToolsForMissingWhenDisabled(t *testing.T) {
 	r := NewRunner(testReg(t, grantDef()), nil, nil).WithMCPDisabled(map[string]bool{"ask-ops": true})
-	_, missing, err := r.toolsFor(context.Background(), grantDef(), RunRequest{})
+	_, _, missing, err := r.toolsFor(context.Background(), grantDef(), RunRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestToolsForPlatformGrant(t *testing.T) {
 		}}
 	reg := NewRunner(testReg(t, plat), nil, nil).
 		WithBuiltinRegistry(map[string]tool.BaseTool{"script_validate": namedTool{name: "script_validate"}})
-	tools, missing, err := reg.toolsFor(context.Background(), plat, RunRequest{})
+	tools, _, missing, err := reg.toolsFor(context.Background(), plat, RunRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestToolsForPlatformGrant(t *testing.T) {
 		Tools: []agents.ToolGrant{{Server: agents.BuiltinServerName, Allow: []string{"script_validate", "script_validate"}}}}
 	r2 := NewRunner(testReg(t, dup), nil, nil).
 		WithBuiltinRegistry(map[string]tool.BaseTool{"script_validate": namedTool{name: "script_validate"}})
-	tools2, _, err := r2.toolsFor(context.Background(), dup, RunRequest{})
+	tools2, _, _, err := r2.toolsFor(context.Background(), dup, RunRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestToolsForPlatformGrant(t *testing.T) {
 func TestToolsForNoGrantNoMissing(t *testing.T) {
 	def := &agents.AgentDef{Slug: "specialists/t2", Name: "T2", Layer: "expert", Kind: agents.KindLLM, PromptFile: "prompt.md", MaxIterations: 3}
 	r := NewRunner(testReg(t, def), nil, nil)
-	_, missing, err := r.toolsFor(context.Background(), def, RunRequest{})
+	_, _, missing, err := r.toolsFor(context.Background(), def, RunRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

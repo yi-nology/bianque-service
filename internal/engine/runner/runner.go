@@ -254,7 +254,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 会话级思考档位（P2-4）：调用与归因同链解析——off=快档 / on=深度档 / auto=前缀路由。
 	model, modelName := r.models.Resolve(def.Slug, req.Thinking)
 	ctx = llm.WithAttributionModel(ctx, modelName)
-	tools, mcpMissing, err := r.toolsFor(ctx, def, req)
+	tools, readonlyTools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
 	}
@@ -316,6 +316,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 
 	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。
+	// 注解显式只读的工具不计变更类（readonlyTools，与审计门 Mutating 判定同口径）：
+	// 动词段启发式对 run_readonly_commands/run_analyzers 类「run*」只读执行器误报，
+	// 首轮合法调用即挡死协议级重试（实弹 2026-10-07 215：memory/network 报告校验
+	// 失败后守卫拒重试，用户拿错误串收场）。
 	var tracker agentrun.SideEffectTracker
 	onEvent := req.OnEvent
 	if req.Thinking == "off" && req.OnEvent != nil {
@@ -329,13 +333,30 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			req.OnEvent(ev)
 		}
 	}
-	wrapEvent := tracker.Wrap(onEvent)
+	wrapEvent := sideEffectObserver(&tracker, onEvent, readonlyTools)
 
 	run := func(q string) (string, error) {
 		// agentkit v0.11 入口族收敛：Run + WithOnEvent/WithRetry 正交组合。
 		return agentrun.Run(ctx, cfg, q, agentrun.WithOnEvent(wrapEvent), agentrun.WithRetry(retryQuery(q)))
 	}
 	return r.runWithProtocolRetry(&tracker, def, run, query, req, masker)
+}
+
+// sideEffectObserver 重试守卫的变更类观测器：注解显式只读的工具（readonlyTools，
+// toolsFor 按目录 hints 收集）不计变更——tracker 跳过观测，事件照常透传给原回调。
+// 与审计门 Mutating 判定同口径（注解覆盖动词启发式，只降不升）。
+func sideEffectObserver(tracker *agentrun.SideEffectTracker, onEvent func(agentrun.Event),
+	readonlyTools map[string]bool) func(agentrun.Event) {
+	inner := tracker.Wrap(onEvent)
+	return func(ev agentrun.Event) {
+		if ev.Type == agentrun.EventToolCall && readonlyTools[ev.Tool] {
+			if onEvent != nil {
+				onEvent(ev)
+			}
+			return
+		}
+		inner(ev)
+	}
 }
 
 // buildAgentRunConfig agentrun 配置组装：用量回调（usageSink 装配时逐轮回捞归因记录，

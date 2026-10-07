@@ -23,6 +23,17 @@ cases:
     want_target: specialists/k8s-health
     comment: 消歧让位+词表尾段显式优先（rune≥4 复合短语）
 
+  # ── 集群健康构式不被巡检裸词劫持（2026-10-07 215 实弹 sess-1007-zea572dx：pin
+  #    k8s-health 被 P1 裸词「健康」劫去 system-patrol 重扫全域 40min，锚点被回写改道）──
+  - name: 集群健康构式归 k8s-health
+    input: 帮我检查K8s集群健康状态
+    want_target: specialists/k8s-health
+    comment: patrol 裸词健康拆复合词 + k8s-health 补 k8s集群健康/k8s集群状态
+  - name: 巡检健康构式仍归 system-patrol
+    input: 帮我做一次系统健康检查
+    want_target: workflow/system-patrol
+    comment: 裸词拆复合词后 patrol 本职构式不丢
+
   # ── 硬规则（处置/执行意图确定性命中，不咨询 LLM）──
   - name: kill 词边界命中硬规则
     input: 帮我 kill 掉占用内存最高的进程

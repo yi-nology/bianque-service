@@ -240,7 +240,7 @@ func (s *Scheduler) needsReviewOutcome(ctx context.Context, db *gorm.DB, session
 
 // keepOrAppendFinal 取消/超时说明的写策略（批次二百追加三）：会话此前轮已产出有效报告
 // 时，说明**追加**到既有报告尾部而非覆写——35 字取消 stub 曾把 3500 字评估报告冲掉
-//（215 实弹 sess-1007-gfmyq9fj：多轮第 5 轮取消后报告卡只剩「会话已取消」）。
+// （215 实弹 sess-1007-gfmyq9fj：多轮第 5 轮取消后报告卡只剩「会话已取消」）。
 // 首轮无报告=维持原 stub 语义。读库取最新（sess 结构体上的 FinalReport 可能是认领时快照）。
 func (s *Scheduler) keepOrAppendFinal(ctx context.Context, db *gorm.DB, sessionID, stub string) string {
 	if got, err := repo.GetSession(ctx, db, sessionID); err == nil && strings.TrimSpace(got.FinalReport) != "" {

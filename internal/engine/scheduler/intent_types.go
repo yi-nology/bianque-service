@@ -36,7 +36,7 @@ const (
 
 // 轨道标记（批次一百九十六 R3 主件）：intent_routed payload.track——误路由率可观测
 // 的量化地基（双轨分界「有无确定性承接」的落点侧口径）。general=无确定性承接落点
-//（通用顾问/self 自答/websearch 调研——落点即通用轨最坏情况也只读安全）；其余=确定性轨。
+// （通用顾问/self 自答/websearch 调研——落点即通用轨最坏情况也只读安全）；其余=确定性轨。
 const (
 	TrackDeterministic = "deterministic"
 	TrackGeneral       = "general"

@@ -585,7 +585,7 @@ func (s *MemorySvc) SearchTool() tool.BaseTool {
 				for _, a := range atoms {
 					if v := parseVec(a.Embedding); v != nil {
 						if sim := cosine(queryVec, v); sim >= memorySemanticMinSim {
-							addHit(a, int(sim*1000) - memoryImportanceRank[a.Importance])
+							addHit(a, int(sim*1000)-memoryImportanceRank[a.Importance])
 						}
 					}
 				}

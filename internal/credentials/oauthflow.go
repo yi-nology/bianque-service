@@ -2,7 +2,7 @@
 // （单次/5min TTL/CSRF 防护）+ PKCE S256 + code 交换 + refresh 续期。token 回写凭证实例
 // secret 字段（Store.Update 合并语义：留空保不变），落库即 AES-GCM 密封——secret 红线
 // （不进 LLM 上下文/事件/日志）由凭证平面整体继承。镜像 mcpclient OAuthManager 形态
-//（批五十六 C）但 instance 键：MCP 面授权的是 MCP server，本面授权的是凭证实例。
+// （批五十六 C）但 instance 键：MCP 面授权的是 MCP server，本面授权的是凭证实例。
 package credentials
 
 import (
@@ -111,7 +111,7 @@ func (f *Flow) AuthorizeURL(ctx context.Context, store *Store, instance, redirec
 }
 
 // CompleteExchange 回调落点：state 对账（单次）→ code 交换 → token 回写实例 secret 字段
-//（Store.Update 合并语义：留空保不变——IdP 不轮换 refresh_token 时旧值保持）。
+// （Store.Update 合并语义：留空保不变——IdP 不轮换 refresh_token 时旧值保持）。
 // 返回实例名（自动关闭页展示用）；错误细节只进日志由调用方承担。
 func (f *Flow) CompleteExchange(ctx context.Context, store *Store, code, state, redirectURI string) (string, error) {
 	if code == "" || state == "" {

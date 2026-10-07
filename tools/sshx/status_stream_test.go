@@ -95,7 +95,7 @@ func TestSyncBufZeroValueUncapped(t *testing.T) {
 }
 
 // TestCapBufferTruncationNotice 有界缓冲超界后 capString 流尾补截断提示行
-//（capBuffer 并入 syncBuf 后，提示契约由 capString 承载——execOne 输出口径钉点）。
+// （capBuffer 并入 syncBuf 后，提示契约由 capString 承载——execOne 输出口径钉点）。
 func TestCapBufferTruncationNotice(t *testing.T) {
 	b := newSyncBuf(0)
 	chunk := strings.Repeat("y", 512*1024)

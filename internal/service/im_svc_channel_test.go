@@ -243,4 +243,3 @@ func TestImChannelTeamScope(t *testing.T) {
 		t.Fatalf("期望集 TeamID 穿链异常: %+v", teamIDByID)
 	}
 }
-

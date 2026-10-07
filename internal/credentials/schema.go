@@ -137,9 +137,9 @@ type InjectSpec struct {
 
 // TypeSpec spec 节。
 type TypeSpec struct {
-	Fields    []FieldDef    `yaml:"fields"`
-	Test      *TestSpec     `yaml:"test"`
-	Inject    InjectSpec    `yaml:"inject"`
+	Fields    []FieldDef     `yaml:"fields"`
+	Test      *TestSpec      `yaml:"test"`
+	Inject    InjectSpec     `yaml:"inject"`
 	QueryAuth *QueryAuthSpec `yaml:"query_auth"` // http_query 消费面鉴权声明（批次二百零五；nil=匿名）
 }
 

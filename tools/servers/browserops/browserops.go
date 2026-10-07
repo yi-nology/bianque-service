@@ -136,14 +136,14 @@ type tabEntry struct {
 
 // manager 单进程单浏览器：惰性首启 + tab 注册表 + 空闲回收。
 type manager struct {
-	mu        sync.Mutex
-	allocCtx  context.Context
-	allocStop context.CancelFunc
-	browser   context.Context // 浏览器分配根（nil=未启动）
+	mu         sync.Mutex
+	allocCtx   context.Context
+	allocStop  context.CancelFunc
+	browser    context.Context // 浏览器分配根（nil=未启动）
 	browserErr error
-	tabs      map[string]*tabEntry
-	nextID    int
-	gcOnce    sync.Once
+	tabs       map[string]*tabEntry
+	nextID     int
+	gcOnce     sync.Once
 }
 
 var m = &manager{tabs: map[string]*tabEntry{}}
@@ -254,8 +254,8 @@ func (mm *manager) gcLoop() {
 }
 
 // runTab 单 tab 动作执行（外部超时竞速口径）。chromedp v0.19 实证：跑过 query
-//（WaitVisible）的 WithTimeout 子 ctx 一旦 cancel 会卡死该 target 的动作队列
-//（后续所有动作永久排队超时）——故 per-tab 只持一个长命 ctx（dropTab/GC 时唯一
+// （WaitVisible）的 WithTimeout 子 ctx 一旦 cancel 会卡死该 target 的动作队列
+// （后续所有动作永久排队超时）——故 per-tab 只持一个长命 ctx（dropTab/GC 时唯一
 // 一次 cancel），每调用超时改为竞速：超时即判定 tab 已不可靠，调用方回收重开。
 func runTab[T any](tab *tabEntry, deadline time.Time, a chromedp.Action[T]) (T, error) {
 	type outcome struct {

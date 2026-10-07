@@ -23,45 +23,45 @@ type ChainGovernanceApplier interface {
 
 // govOverrides 覆盖层字段：指针三态——nil=未覆盖（回落文件基座）。
 type govOverrides struct {
-	ApprovalTimeoutMinutes  *int    `json:"approval_timeout_minutes,omitempty"`
-	RequireSeparateApprover *bool   `json:"require_separate_approver,omitempty"`
-	FastTrackEnabled        *bool   `json:"fast_track_enabled,omitempty"`
-	FastTrackTimeoutMinutes *int    `json:"fast_track_timeout_minutes,omitempty"`
-	FastTrackMaxRisk        *int    `json:"fast_track_max_risk,omitempty"`
-	ChainAllowExecute       *bool   `json:"chain_allow_execute,omitempty"`
-	JudgeEnabled            *bool   `json:"judge_enabled,omitempty"`
-	NotifyURL               *string `json:"notify_url,omitempty"`
-	NotifyChannel           *string `json:"notify_channel,omitempty"`
-	NotifyBaseURL           *string `json:"notify_base_url,omitempty"`
-	SessionReports          *bool   `json:"session_reports,omitempty"`
-	SessionTimeoutMinutes   *int    `json:"session_timeout_minutes,omitempty"` // 编排墙钟上限（0=关闭）
-	StepTimeoutSeconds      *int    `json:"step_timeout_seconds,omitempty"`    // 单环节 LLM 上限（0=不限）
-	SemanticEnabled         *bool   `json:"semantic_enabled,omitempty"`        // 语义路由层总闸（批次二百）
-	SemanticMinScore        *float64 `json:"semantic_min_score,omitempty"`     // cosine 命中下限（0=缺省 0.5）
-	WebsearchBaseURL        *string `json:"websearch_base_url,omitempty"`      // SearXNG 实例地址（空=关闭）
-	WebsearchTopK           *int    `json:"websearch_top_k,omitempty"`         // 检索条数（0=缺省 5）
+	ApprovalTimeoutMinutes  *int     `json:"approval_timeout_minutes,omitempty"`
+	RequireSeparateApprover *bool    `json:"require_separate_approver,omitempty"`
+	FastTrackEnabled        *bool    `json:"fast_track_enabled,omitempty"`
+	FastTrackTimeoutMinutes *int     `json:"fast_track_timeout_minutes,omitempty"`
+	FastTrackMaxRisk        *int     `json:"fast_track_max_risk,omitempty"`
+	ChainAllowExecute       *bool    `json:"chain_allow_execute,omitempty"`
+	JudgeEnabled            *bool    `json:"judge_enabled,omitempty"`
+	NotifyURL               *string  `json:"notify_url,omitempty"`
+	NotifyChannel           *string  `json:"notify_channel,omitempty"`
+	NotifyBaseURL           *string  `json:"notify_base_url,omitempty"`
+	SessionReports          *bool    `json:"session_reports,omitempty"`
+	SessionTimeoutMinutes   *int     `json:"session_timeout_minutes,omitempty"` // 编排墙钟上限（0=关闭）
+	StepTimeoutSeconds      *int     `json:"step_timeout_seconds,omitempty"`    // 单环节 LLM 上限（0=不限）
+	SemanticEnabled         *bool    `json:"semantic_enabled,omitempty"`        // 语义路由层总闸（批次二百）
+	SemanticMinScore        *float64 `json:"semantic_min_score,omitempty"`      // cosine 命中下限（0=缺省 0.5）
+	WebsearchBaseURL        *string  `json:"websearch_base_url,omitempty"`      // SearXNG 实例地址（空=关闭）
+	WebsearchTopK           *int     `json:"websearch_top_k,omitempty"`         // 检索条数（0=缺省 5）
 }
 
 // GovSettings 治理与通知组的生效视图。
 type GovSettings struct {
-	ApprovalTimeoutMinutes  int    `json:"approval_timeout_minutes"`
-	RequireSeparateApprover bool   `json:"require_separate_approver"`
-	FastTrackEnabled        bool   `json:"fast_track_enabled"`
-	FastTrackTimeoutMinutes int    `json:"fast_track_timeout_minutes"`
-	FastTrackMaxRisk        int    `json:"fast_track_max_risk"`
-	ChainAllowExecute       bool   `json:"chain_allow_execute"`
-	JudgeEnabled            bool   `json:"judge_enabled"`
-	NotifyURL               string `json:"notify_url"`
-	NotifyChannel           string `json:"notify_channel"`
-	NotifyBaseURL           string `json:"notify_base_url"`
-	SessionReports          bool   `json:"session_reports"`
-	SessionTimeoutMinutes   int    `json:"session_timeout_minutes"` // 0=关闭会话墙钟
-	StepTimeoutSeconds      int    `json:"step_timeout_seconds"`    // 0=不限单环节
-	SemanticEnabled         bool   `json:"semantic_enabled"`        // 语义路由层（embedding 未配置时实际旁路）
-	SemanticMinScore        float64 `json:"semantic_min_score"`     // 0 视图=缺省 0.5
-	WebsearchBaseURL        string `json:"websearch_base_url"`      // 空=关闭
-	WebsearchTopK           int    `json:"websearch_top_k"`
-	Overridden              bool   `json:"overridden"`
+	ApprovalTimeoutMinutes  int     `json:"approval_timeout_minutes"`
+	RequireSeparateApprover bool    `json:"require_separate_approver"`
+	FastTrackEnabled        bool    `json:"fast_track_enabled"`
+	FastTrackTimeoutMinutes int     `json:"fast_track_timeout_minutes"`
+	FastTrackMaxRisk        int     `json:"fast_track_max_risk"`
+	ChainAllowExecute       bool    `json:"chain_allow_execute"`
+	JudgeEnabled            bool    `json:"judge_enabled"`
+	NotifyURL               string  `json:"notify_url"`
+	NotifyChannel           string  `json:"notify_channel"`
+	NotifyBaseURL           string  `json:"notify_base_url"`
+	SessionReports          bool    `json:"session_reports"`
+	SessionTimeoutMinutes   int     `json:"session_timeout_minutes"` // 0=关闭会话墙钟
+	StepTimeoutSeconds      int     `json:"step_timeout_seconds"`    // 0=不限单环节
+	SemanticEnabled         bool    `json:"semantic_enabled"`        // 语义路由层（embedding 未配置时实际旁路）
+	SemanticMinScore        float64 `json:"semantic_min_score"`      // 0 视图=缺省 0.5
+	WebsearchBaseURL        string  `json:"websearch_base_url"`      // 空=关闭
+	WebsearchTopK           int     `json:"websearch_top_k"`
+	Overridden              bool    `json:"overridden"`
 }
 
 // UpdateGovReq 全量表单（字符串清空=回落基座；数值 0=回落基座默认）。

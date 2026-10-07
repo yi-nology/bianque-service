@@ -89,7 +89,6 @@ func TestConsolePageServed(t *testing.T) {
 	}
 }
 
-
 // T9 壳页面一次性清陈年缓存（批次二百追加一）：无 cookie 首访带 Clear-Site-Data:"cache"
 // 并种 bq_shell_purged；带 cookie 复访不再带头（每次都清会把 immutable 资产缓存打掉）。
 func TestConsoleShellPurgeOnce(t *testing.T) {

@@ -76,6 +76,10 @@ type Deps struct {
 	StepTimeoutOverrides map[string]time.Duration    // 按派发目标覆盖单环节上限（批次一百八十：重链扇出 15m 不够；键=专家/链 slug，未命中走 StepTimeout）
 	SessionTimeout       time.Duration               // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
 	AnalyzerFirst        bool                        // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
+	// GE2 迭代勘探（批次二百零八，spec §7）：iterative_explore=true 时综合环节可自判
+	// 证据缺口发起受限续轮；max_explore_rounds ≤0 按缺省 2、代码钳上限 3（天花板钉死）。
+	GeneralistIterativeExplore bool
+	GeneralistMaxExploreRounds int
 	// 身份守卫策略（spec 2026-09-15-tool-identity-otel-guard-design；conf identity_guard 平铺）：
 	// 守卫开关本身在 runner 装配侧（WithGuardEnabled）；调度器只持分级策略——
 	// checksum 违规是否升级整环中断（true=abort_step，false=fail_call 只拒本次调用）。

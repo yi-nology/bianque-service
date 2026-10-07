@@ -457,6 +457,16 @@ type StepMeta struct {
 	Iterations int   `json:"iterations,omitempty"`
 }
 
+// ExploreGap 勘探缺口（批次二百零八 GE2 迭代勘探，spec
+// 2026-10-07-promotion-channel-generalexec-design.md §7）：综合环节自判证据不足时输出
+// 的续轮勘探缺口——aspect=方向名（进环节标签「勘探·<aspect>」），query=建议勘探问题。
+// 仅通用轨评估流在 generalist.iterative_explore 开（缺省关）时消费；其余报告携带本
+// 字段=无消费方零影响。
+type ExploreGap struct {
+	Aspect string `json:"aspect"`
+	Query  string `json:"query,omitempty"`
+}
+
 // Report 统一报告协议（所有专业/流程/治理层 agent 的最终消息）。
 type Report struct {
 	AgentName      string      `json:"agent_name"`
@@ -478,11 +488,15 @@ type Report struct {
 	Verdicts       Verdicts    `json:"verdicts,omitempty"`  // 合议裁决（workflow/verdict-judge 专属）
 	Followups      []Followup  `json:"followups,omitempty"` // 结构化接力指令（批次一百二十七；引擎侧填写，非 LLM 输出字段）
 	Meta           *StepMeta   `json:"meta,omitempty"`      // 环节执行元数据（批次一百二十七；引擎回填，非 LLM 输出字段）
-	Summary        string      `json:"summary"`
-	Scope          string      `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
-	Redirect       string      `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
-	Decision       string      `json:"decision,omitempty"` // pending_approval|approved|rejected
-	ExecutedSteps  StringList  `json:"executed_steps,omitempty"`
+	// ExploreGaps 勘探缺口（批次二百零八）：GE2 迭代勘探的综合环节输出通道——LLM 在
+	// iterative_explore 开时按提示词输出，引擎按缺口发起受限续轮扇出。与 Followups 同属
+	// 「特定流专属通道」，其余流出现即无消费方。
+	ExploreGaps   []ExploreGap `json:"explore_gaps,omitempty"`
+	Summary       string       `json:"summary"`
+	Scope         string       `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
+	Redirect      string       `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
+	Decision      string       `json:"decision,omitempty"` // pending_approval|approved|rejected
+	ExecutedSteps StringList   `json:"executed_steps,omitempty"`
 }
 
 var (

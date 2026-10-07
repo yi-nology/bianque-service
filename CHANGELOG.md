@@ -3,6 +3,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百零七/二百零八 · GE 通用轨提质双批（通用执行一期 + 迭代勘探）
+
+### Added
+- **二百零七 GE1 通用执行一期·评估报告递审批单**（spec §3.3，不变量修订的落地）：通用
+  轨→治理执行交接——评估会话上用户显式确认（「按建议执行」构式；报告卡「按建议发起
+  审批」按钮下发同源话术）→ `adviceHandoffDecision` 三条件（构式+最新环节 generalist+
+  FinalReportJSON 底稿在场）**前置路由层**接管（构式含处置词族，晚于硬规则即被劫去直
+  派执行面——判定次序即正确性）→ 评估底稿作 artifacts 喂 `planAndApprove` 唯一治理管
+  线（heal-plan 方案→change-control 只升不降→审批闸门→受审执行通道→验证）。审批/凭据
+  /审计与确定性轨同源（笼子2）；通用顾问本体保持只读（笼子1）；无底稿回落顾问追问不炸
+  会话。安全性从「能力为零」换「无旁路显形」：误路由最坏情况=动作卡审批等人批。
+- **二百零八 GE2 迭代勘探**（spec §7）：首轮三棱镜保底照跑；综合环节提示词增
+  `explore_gaps` 缺口自判通道（protocol.Report 增 ExploreGaps），引擎按缺口发起受限续
+  轮——成员仍限只读三棱镜同集、每轮缺口 ≤3、续轮上限 `generalist.max_explore_rounds`
+  （缺省 2，代码钳 ≤3=全程 3 轮 9 路）。**缺省关纪律**：`generalist.iterative_explore`
+  缺省关=一次性三棱镜零漂移，golden 增补续轮用例后再定缺省开；续轮卡面复用批 184 子
+  任务标签（「勘探·<aspect>」）零前端改动。
+
+### 验证
+交接/迭代单测 6 例（构式正负/空 deps 回落/天花板钳制/缺口钳制/镜头装配/提示词通道）+
+scheduler/protocol 包绿 + 全量 go test 绿 + tsc/eslint 干净（触及面）+ archcheck 过；
+成对构建与全量 e2e 在干净 worktree 验（共享树有并行 web WIP 炸 console-build，既定隔
+离法）。e2e GE 段=评估会话确认注入→heal-plan 环节+审批单+succeeded。
+
 ## [Phase④] - 2026-10-07 · 批次二百零五 · 入口对话模式扩档+正名（定位 spec §6）
 
 ### Added

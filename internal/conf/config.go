@@ -304,6 +304,16 @@ type Config struct {
 		AnalyzerFirst bool `yaml:"analyzer_first"`
 	} `yaml:"patrol"`
 
+	// Generalist 通用轨编排开关（批次二百零八 GE2 迭代勘探，spec
+	// 2026-10-07-promotion-channel-generalexec-design.md §7）：iterative_explore=true 时
+	// 综合环节可自判证据缺口（explore_gaps）发起受限续轮勘探——成员仍限只读三棱镜同集，
+	// 每轮缺口 ≤3、续轮上限 max_explore_rounds（缺省 2，代码钳 ≤3=全程最多 3 轮 9 路）；
+	// 缺省关=一次性三棱镜零漂移，golden 增补续轮用例后再定缺省开。
+	Generalist struct {
+		IterativeExplore bool `yaml:"iterative_explore"`
+		MaxExploreRounds int  `yaml:"max_explore_rounds"`
+	} `yaml:"generalist"`
+
 	// VerdictJudge 结论合议层（spec 2026-09-15-verdict-judge-design）：见 VerdictJudgeConfig。
 	VerdictJudge VerdictJudgeConfig `yaml:"verdict_judge"`
 

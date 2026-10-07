@@ -790,26 +790,28 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
 		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
 		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
-		StepTimeout:            time.Duration(cfg.Scheduler.StepTimeout),
-		StepTimeoutOverrides:   schedulerStepTimeoutOverrides(cfg.Scheduler.StepTimeoutOverrides),
-		RecoverStall:           time.Duration(cfg.Cluster.RecoverStall),
-		RecoverDeadOwner:       time.Duration(cfg.Cluster.RecoverDeadOwner),
-		LeaseTTL:               time.Duration(cfg.Cluster.LeaseTTL), // 批次一百三十三实例心跳租约（0=缺省 60s，负=关）
-		SessionTimeout:         time.Duration(cfg.Scheduler.SessionTimeout),
-		MaxAutoContinues:       budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
-		SessionTokenBudget:     cfg.Scheduler.SessionTokenBudget,           // P1-4 token 预算（0=不限）
-		FailoverSameDomain:     cfg.Scheduler.FailoverSameDomain,           // 改派策略全局旋钮（专家调度设计阶段一）
-		FailoverCrossDomain:    cfg.Scheduler.FailoverCrossDomain,
-		SupervisorEnabled:      cfg.Scheduler.SupervisorEnabled,                      // Supervisor-lite 总门（缺省关）
-		SupervisorModel:        intentModel(models),                                  // 调度员决策模型（复用意图面同款档）
-		SharedWallClock:        cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
-		RetryQueuedOnFailure:   cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
-		CompactThresholdTokens: cfg.Scheduler.CompactThresholdTokens,                 // 批次三十六跨轮压缩压力阈值（0=缺省 2200，负=关）
-		AnalyzerFirst:          cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
-		GuardChecksumAbort:     cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
-		JudgeEnabled:           cfg.VerdictJudge.JudgeOn(),
-		JudgeFlows:             judgeFlows,
-		JudgeMaxArtifacts:      cfg.VerdictJudge.MaxArtifacts,
+		StepTimeout:                time.Duration(cfg.Scheduler.StepTimeout),
+		StepTimeoutOverrides:       schedulerStepTimeoutOverrides(cfg.Scheduler.StepTimeoutOverrides),
+		RecoverStall:               time.Duration(cfg.Cluster.RecoverStall),
+		RecoverDeadOwner:           time.Duration(cfg.Cluster.RecoverDeadOwner),
+		LeaseTTL:                   time.Duration(cfg.Cluster.LeaseTTL), // 批次一百三十三实例心跳租约（0=缺省 60s，负=关）
+		SessionTimeout:             time.Duration(cfg.Scheduler.SessionTimeout),
+		MaxAutoContinues:           budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
+		SessionTokenBudget:         cfg.Scheduler.SessionTokenBudget,           // P1-4 token 预算（0=不限）
+		FailoverSameDomain:         cfg.Scheduler.FailoverSameDomain,           // 改派策略全局旋钮（专家调度设计阶段一）
+		FailoverCrossDomain:        cfg.Scheduler.FailoverCrossDomain,
+		SupervisorEnabled:          cfg.Scheduler.SupervisorEnabled,                      // Supervisor-lite 总门（缺省关）
+		SupervisorModel:            intentModel(models),                                  // 调度员决策模型（复用意图面同款档）
+		SharedWallClock:            cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
+		RetryQueuedOnFailure:       cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
+		CompactThresholdTokens:     cfg.Scheduler.CompactThresholdTokens,                 // 批次三十六跨轮压缩压力阈值（0=缺省 2200，负=关）
+		AnalyzerFirst:              cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
+		GeneralistIterativeExplore: cfg.Generalist.IterativeExplore,                      // GE2 迭代勘探开关（缺省关=一次性三棱镜）
+		GeneralistMaxExploreRounds: cfg.Generalist.MaxExploreRounds,                      // 续轮上限（≤0 缺省 2，钳 ≤3）
+		GuardChecksumAbort:         cfg.IdentityGuard.OnChecksumMismatch == "abort_step", // 身份守卫分级策略（checksum 违规整环收敛）
+		JudgeEnabled:               cfg.VerdictJudge.JudgeOn(),
+		JudgeFlows:                 judgeFlows,
+		JudgeMaxArtifacts:          cfg.VerdictJudge.MaxArtifacts,
 	})
 	// dispatch_explore 受限并行勘探工具（批次一百九十二 R4/B2 一期）：授予
 	// platform/generalist（seed），执行缝取 sched 现役 Runner——Resync 热替换后

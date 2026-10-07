@@ -3,6 +3,11 @@
 > 本文是全库调用链的走读文档：从启动装配到一条用户消息的完整生命周期，再到各子系统的调用思路、
 > 设计不变式与已知的张力点。所有引用为 `file:line`（行号为梳理时点，后续提交可能漂移，以函数名为准）。
 > 设计 spec 汇总见 `docs/superpowers/specs/`，系统介绍（对外口径）见 `docs/SYSTEM_INTRO.md`。
+>
+> **时效说明（2026-10-07）**：本文为 2026-09-15 时点走读，其后增量（IM 通道/工作流统一面/
+> 凭证 OAuth2/混合检索/记忆语义化/观测出口等）以 [`CHANGELOG.md`](../CHANGELOG.md) 逐批条目与
+> [`docs/AGENT_OSS_GAP_ROADMAP_20261006.md`](AGENT_OSS_GAP_ROADMAP_20261006.md) 实施状态表为准；
+> 未完成事项见 [`bianque-pending.md`](../bianque-pending.md)。
 
 ---
 
@@ -74,8 +79,8 @@ repo 层                  eventbus                      engine/
    - builtin 工具（:361-386：script_validate / rag.Local 知识库 / SearXNG websearch）；
    - `policy.LoadOverrides` + `policy.NewGate`（:391-399，操作审计门，阈值只降不升、解析失败
      fail-fast）；
-   - `runner.NewRunner` 链式装配（:403-406：WithSkills / WithBuiltinTools / WithBudgetConf /
-     WithOutputMasking / WithGuardEnabled）；
+   - `runner.NewRunner` 链式装配（WithSkills / WithBuiltinRegistry / WithBudgetConf /
+    WithOutputMasking / WithGuardEnabled）；
    - `scheduler.NewIntentRouter`（:408）。
 6. **事件外发与服务层**：NATS 可选连接（:417-430）→ `ApprovalSvc` + Notifier/FastTrack
    （:432-441）→ `scheduler.New(Deps{...})`（:460-471）→ `rnr.WithAudit`（:477，审计门挂接

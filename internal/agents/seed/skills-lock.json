@@ -13,6 +13,26 @@
       "sha256": "c7c698a8337b6d83f16259e7a1787f66058671d78662fc3295812d264c7e4a91",
       "size": 2867
     },
+    "argus-review/argus-review-analyst/agent.yaml": {
+      "sha256": "c8679c397fd739a125a4d134381e267293098749f1c73a3251134bdd3287b9bb",
+      "size": 993
+    },
+    "argus-review/pack.yaml": {
+      "sha256": "64a6512e1426cdcdf649725a438297ae4434b7ea23d1ebb75453609d2f521e34",
+      "size": 999
+    },
+    "argus-review/skills/argus-diff-prescreen/SKILL.md": {
+      "sha256": "8d44b745b4477a4abd186b3a7347ae1f597fb9eab7f6ec16da131d1af6fbbe39",
+      "size": 5478
+    },
+    "argus-review/skills/argus-finding-triage/SKILL.md": {
+      "sha256": "8c1e84cfbc40ec569144810463678968f86bba9c4d9fb32a4aaabc193c195fe0",
+      "size": 6626
+    },
+    "argus-review/skills/argus-review-drive/SKILL.md": {
+      "sha256": "c529e439de18ae92bbe34b8836d95c6003b1d7cda77405a0bc5be504689f4f64",
+      "size": 6643
+    },
     "chain-starter/pack.yaml": {
       "sha256": "9b578d68e2d2d8723e2f9074e17990dcbd319fda4adaf3a8bcbbc626324f8341",
       "size": 327

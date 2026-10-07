@@ -1,0 +1,28 @@
+# CHANGELOG — argus-review
+
+## 0.2.0（2026-10-07）
+
+- 对齐 argus v3.123.2（skill 文档三连更新后的基线）：工具面 10→**13**
+  （+`list_tasks` 防重与巡检入口、+`search_code` 工作副本受控正则检索、
+  +`review_diff_async` 异步预审落库面）。
+- `argus-review-drive`：建任务前 list_tasks 防重（接管在跑任务勿重复建）；
+  巡检形态输出口径。
+- `argus-finding-triage`：+search_code 核实线索（命中不等于结论）；fix_finding
+  分钟级耗时与超时纪律（被掐勿重复发起，改走 get_suggestion+人工）。
+- `argus-diff-prescreen`：双形态——同步 review_diff（120KB 阻塞，LLM 单轮
+  5-60s+ 超时对策）与异步 review_diff_async（48KB 落库面+get_report 轮询）。
+- token 密钥卫生（argus v3.123.2）：credentials help 与专家 prompt 入纪律——
+  旧单 token ARGUS_APITOKEN 等价 admin 勿复用进 agent 面；token 勿入库勿贴对话，
+  发现泄漏提示轮换。
+- 技能版本 0.1.0→0.2.0（内容变更同步升版）。
+
+## 0.1.0（2026-10-07）
+
+- 首版：Argus PR 审查平台对接包（内部 hub 首个 pack）。
+- 专家 `imports/argus-review-analyst`（PR 审查分析专家，P3/tooling）+ 三技能：
+  `argus-review-drive`（触发审查与结论判读）、`argus-finding-triage`（结构化意见处置）、
+  `argus-diff-prescreen`（提交前 diff 预审）。
+- `mcp/argus.yaml`：argus 原生 /mcp 十工具事实编目（v3.91.0）+ url 模式定义
+  （headers $ENV 注入 Bearer；缺省 enabled:false，装包≠开洞）。
+- `credentials/argus.yaml`：base_url + api_token（/reports/health 鉴权探测，
+  inject.env ARGUS_URL/ARGUS_API_TOKEN 供 ask-ops HTTP 采集面）。

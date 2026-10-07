@@ -1,0 +1,55 @@
+# Argus PR 审查平台 MCP 契约（argus-review 包声明）。
+# 服务形态：argus 原生 /mcp（streamable HTTP + Bearer），非 stdio 桥——凭证平面
+# 不覆盖 HTTP 传输（mcpdecl 红线：url 模式禁 credentials 引用），token 走 headers
+# $ENV 展开：站点在扁鹊进程 env 提供 ARGUS_API_TOKEN（ci 档；空展开=丢头并告警），
+# 或激活时 conf mcp.servers.argus 同名条目覆盖 url/headers 直接写值。
+# token 密钥卫生（argus v3.123.2）：仅配旧单 token ARGUS_APITOKEN 的部署其 token
+# 等价 admin——建议补发 ci 档最小权限；任何形态的 token 是明文，勿入库勿贴对话。
+# 激活：装包≠开洞——缺省 enabled:false；站点 conf mcp.servers 加同名条目（或控制台
+# MCP 页激活）热生效，无需改 conf 重启。
+# 对账提示（hub 契约模型）：本 tools 清单是工具面事实记录（基线 argus v3.123.2，
+# 十三工具常驻注册，源=argus 仓 skills/argus-mcp/references/tools.md 与 server 实现
+# 逐字段校准）；server 激活后须确认挂载专家 agent.yaml tools 已授权同名 server——
+# 包内专家（imports/argus-review-analyst）已带授权，站点自装专家须自补。
+# 平台词表（review_pr/requirement_compliance/ask_argus 描述为 gitea/github/gitlab，
+# fix_finding 另列 forgejo/gitee）以部署接入为准，可用 list_agents 或部署配置核对。
+# 超时注意：LLM 单轮实测 5-60s+（215 深度思考模型），review_diff/ask_argus/fix_finding
+# 为 LLM 面调用——平台 mcp.tool_timeout 须覆盖；fix_finding 分钟级（ARGUS_FIX_TIMEOUT
+# 缺省 10m），客户端侧超时不足时改走 get_suggestion+人工，勿重复发起。
+name: argus
+version: 0.2.0
+description: Argus PR 审查平台 MCP（多 agent 审查/需求复核/意见修复十三工具；streamable HTTP + Bearer）
+tools:
+  - name: review_pr
+    desc: 发起 PR 审查（platform/owner/repo/number；kind 缺省 requirement_compliance；wait 缺省 true，服务端等待上界 600s）
+  - name: requirement_compliance
+    desc: 需求复核固定形态（= review_pr kind=requirement_compliance）
+  - name: review_diff
+    desc: 本地 diff 同步快审（≤120KB 超限截断；不建任务不落库不回帖；LLM 单轮 5-60s+）
+  - name: review_diff_async
+    desc: 本地 diff 异步预审（≤48KB 落库面上限；秒回 task_id 后 get_report 轮询；不回帖无 PR 语义）
+  - name: list_agents
+    desc: 插件清单（platform/owner/repo 全可选；三参全传附带 .reviewagents.yaml 生效视图与信任边界告警）
+  - name: get_report
+    desc: 按 task_id 取状态/verdict/报告（轮询至终态 done/failed/stale）
+  - name: list_tasks
+    desc: 任务清单（status/limit 可选，created_at 倒序）——防重复建任务与巡检工作流入口
+  - name: get_task_stages
+    desc: R1→R5 阶段时间线（审查完整性可观测）
+  - name: list_findings
+    desc: 结构化意见直出（file/line/severity/by/fp/suggested_fix；替代解析 markdown 报告的唯一正道）
+  - name: get_suggestion
+    desc: 单条意见修复建议内容（fp 短码 6-64 位十六进制定位；只读取回不改代码）
+  - name: ask_argus
+    desc: 最新审查结论问答（question 可选；不带=返回最近结论 JSON）
+  - name: search_code
+    desc: PR 工作副本受控全文正则检索（围栏防注入+4000 字符截断；命中不等于结论，引用前读文件核实）
+  - name: fix_finding
+    desc: 单条意见沙箱修复（出 diff+验证结论，绝不 push；须服务端配 ARGUS_FIX_AGENT；分钟级耗时）
+definition:
+  url: http://127.0.0.1:8899/mcp
+  headers:
+    Authorization: "Bearer ${ARGUS_API_TOKEN}"
+  selfcheck: false
+  timeout: 10s
+enabled: false

@@ -1,0 +1,13 @@
+api_version: 1
+name: argus-review
+version: 0.2.0
+description: Argus PR 审查平台对接包：触发审查与结论判读（wait/轮询两形态+终态三分+list_tasks 防重）、结构化意见处置（fp 短码/修复建议/沙箱补丁待确认/追问/工作副本受控检索核实）、提交前 diff 预审（同步 review_diff 与异步 review_diff_async 双形态闭环）三技能 + PR 审查分析专家。经 argus 原生 /mcp（streamable HTTP + Bearer）驱动十三工具面（v3.123.2 基线：list_tasks/search_code/review_diff_async 已入编目）；凭证类型 argus（base_url + api_token，/reports/health 鉴权探测；token 密钥卫生纪律随文）；MCP 声明走 url 模式 headers $ENV（凭证平面不覆盖 HTTP 传输——mcpdecl 红线），装包≠开洞。
+requires_credentials: [argus]
+provides:
+  experts:
+    - imports/argus-review-analyst
+  skills:
+    - argus-review-drive
+    - argus-finding-triage
+    - argus-diff-prescreen
+changelog: CHANGELOG.md

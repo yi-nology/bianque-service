@@ -2,6 +2,7 @@ package credentials
 
 import (
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -65,6 +66,42 @@ type HTTPTestSpec struct {
 	InsecureSkip bool              `yaml:"insecure_skip_verify"` // 自签证书场景
 }
 
+// QueryAuthSpec http_query 消费面声明式鉴权（批次二百零五）：包分发类型（gitlab/jira…）
+// 在 def 里声明「查询时怎么带凭证」——此前 http_query 只对 http_api 泛型按 auth_type
+// 代填，其余类型一律匿名调用（215 实弹：gitlab 类型查 membership 空+401 混报的根因）。
+// Kind 词表 none|bearer|basic|header；Field/UserField 须为已声明字段（Validate 同
+// content_from 同律）。
+type QueryAuthSpec struct {
+	Kind      string `yaml:"kind"`       // none|bearer|basic|header
+	Name      string `yaml:"name"`       // header/bearer 头名（header 缺省 PRIVATE-TOKEN；bearer 缺省 Authorization）
+	Field     string `yaml:"field"`      // 密钥字段（bearer/header=凭据值；basic=密码位）
+	UserField string `yaml:"user_field"` // basic：用户名字段
+}
+
+// Compose 按声明组装请求鉴权器（值取自解密字段；kind=none/未识别返回 nil=匿名）。
+func (q *QueryAuthSpec) Compose(fields map[string]string) func(*http.Request) {
+	switch q.Kind {
+	case "bearer":
+		name := q.Name
+		if name == "" {
+			name = "Authorization"
+		}
+		tok := fields[q.Field]
+		return func(r *http.Request) { r.Header.Set(name, "Bearer "+tok) }
+	case "header":
+		name := q.Name
+		if name == "" {
+			name = "PRIVATE-TOKEN"
+		}
+		tok := fields[q.Field]
+		return func(r *http.Request) { r.Header.Set(name, tok) }
+	case "basic":
+		user, pass := fields[q.UserField], fields[q.Field]
+		return func(r *http.Request) { r.SetBasicAuth(user, pass) }
+	}
+	return nil
+}
+
 // TestSpec 连通性测试声明：MCP 工具委托（tool）或 HTTP 探测（http）二选一；
 // When 可选前置守卫（同 files 的 "<field> != ”" 形态，字段为空=该实例不适用测试）。
 type TestSpec struct {
@@ -100,9 +137,10 @@ type InjectSpec struct {
 
 // TypeSpec spec 节。
 type TypeSpec struct {
-	Fields []FieldDef `yaml:"fields"`
-	Test   *TestSpec  `yaml:"test"`
-	Inject InjectSpec `yaml:"inject"`
+	Fields    []FieldDef    `yaml:"fields"`
+	Test      *TestSpec     `yaml:"test"`
+	Inject    InjectSpec    `yaml:"inject"`
+	QueryAuth *QueryAuthSpec `yaml:"query_auth"` // http_query 消费面鉴权声明（批次二百零五；nil=匿名）
 }
 
 // CredentialType defs/*.yaml 的解析形态。
@@ -213,6 +251,23 @@ func (t *CredentialType) Validate(allNames map[string]bool, renderers map[string
 		}
 		if ts.When != "" && !strings.Contains(ts.When, " != ") {
 			errf("test when 非法（仅支持 \"<field> != ''\"）")
+		}
+	}
+	if qa := t.Spec.QueryAuth; qa != nil {
+		switch qa.Kind {
+		case "none", "bearer", "header":
+			if qa.Field == "" || !fields[qa.Field] {
+				errf("query_auth.field %q 须为已声明字段", qa.Field)
+			}
+		case "basic":
+			if qa.Field == "" || !fields[qa.Field] {
+				errf("query_auth.field %q 须为已声明字段", qa.Field)
+			}
+			if qa.UserField == "" || !fields[qa.UserField] {
+				errf("basic 型 query_auth.user_field %q 须为已声明字段", qa.UserField)
+			}
+		default:
+			errf("query_auth.kind %q 不在词表（none|bearer|basic|header）", qa.Kind)
 		}
 	}
 	return errs

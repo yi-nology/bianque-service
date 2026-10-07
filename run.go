@@ -637,7 +637,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			if err != nil || !row.Enabled {
 				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证实例 %q 不存在或未启用", instance)
 			}
-			if _, ok := credReg.Get(row.Type); !ok {
+			t, ok := credReg.Get(row.Type)
+			if !ok {
 				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 的类型 %q 未注册", instance, row.Type)
 			}
 			fields, err := credStore.DecryptFields(ctx, row)
@@ -672,8 +673,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				// OAuth2 类型（批次一百九十七 R8）：bearer access_token（授权流回填字段；
 				// 过期由刷新 sweep 续期，401 语义由响应体如实回传提示重授权）。
 				target.Auth = func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+fields["access_token"]) }
+			default:
+				// 包分发/领域类型声明式鉴权（批次二百零五）：def query_auth 声明怎么带
+				// 凭证（gitlab=PRIVATE-TOKEN 头、jira=basic…）——此前此类一律匿名，
+				// membership 空表+401 混报的实弹根因。
+				if qa := t.Spec.QueryAuth; qa != nil {
+					target.Auth = qa.Compose(fields)
+				}
 			}
-			// 非泛型类型（jira/rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
+			// 无 query_auth 且非泛型的类型（rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
 			return target, nil
 		},
 		func(u string) error { return netguard.CheckURL(u, true, true) },

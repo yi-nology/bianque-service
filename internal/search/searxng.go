@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -16,7 +17,10 @@ import (
 
 // Searxng SearXNG 自建实例客户端（GET /search?format=json——实例 settings.yml 须启用
 // formats: [html, json]）。零 API key、零调用成本；接口见 Service，商业后端后续按同接口接入。
+// BaseURL/DefaultTopK 运行期热更（批次二百治理面）走 UpdateEndpoint（锁内写读）；boot
+// 期直接字段赋值在工具注册发布前完成，无并发。
 type Searxng struct {
+	mu          sync.Mutex
 	BaseURL     string
 	DefaultTopK int // AsTool 用；≤0 兜底 5
 	HTTP        *http.Client
@@ -28,6 +32,24 @@ func NewSearxng(baseURL string, timeout time.Duration) *Searxng {
 		timeout = 10 * time.Second
 	}
 	return &Searxng{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{Timeout: timeout}}
+}
+
+// UpdateEndpoint 治理面热更（设置页保存即生效；锁内写——Search/AsTool 锁内读）。
+// baseURL 空=逻辑关闭（调用方 SettingsSvc 侧控制是否下发，本方法只存）。
+func (s *Searxng) UpdateEndpoint(baseURL string, topK int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.BaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if topK > 0 {
+		s.DefaultTopK = topK
+	}
+}
+
+// endpoint 读当前端点与缺省 topK（锁内）。
+func (s *Searxng) endpoint() (baseURL string, topK int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.BaseURL, s.DefaultTopK
 }
 
 // searxngResp SearXNG JSON API 响应（只取用到的字段）。
@@ -44,6 +66,10 @@ func (s *Searxng) Search(ctx context.Context, query string, topK int) ([]Result,
 	if strings.TrimSpace(query) == "" {
 		return nil, fmt.Errorf("searxng: 空 query")
 	}
+	baseURL, _ := s.endpoint()
+	if baseURL == "" {
+		return nil, fmt.Errorf("searxng: 未配置实例地址")
+	}
 	if topK <= 0 {
 		topK = 5
 	}
@@ -51,7 +77,7 @@ func (s *Searxng) Search(ctx context.Context, query string, topK int) ([]Result,
 	q.Set("q", query)
 	q.Set("format", "json")
 	q.Set("language", "zh-CN")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.BaseURL+"/search?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/search?"+q.Encode(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("searxng: 构造请求失败: %w", err)
 	}
@@ -90,7 +116,8 @@ func (s *Searxng) AsTool() tool.BaseTool {
 	t, err := utils.InferTool("web_search",
 		"检索公开资料（SearXNG）。返回按相关度排序的结果列表（标题/URL/摘要）。用于概念、方法论类问题的事实核查。",
 		func(ctx context.Context, in *searchIn) (string, error) {
-			results, err := s.Search(ctx, in.Query, s.DefaultTopK)
+			_, topK := s.endpoint()
+			results, err := s.Search(ctx, in.Query, topK)
 			if err != nil {
 				return "", err
 			}

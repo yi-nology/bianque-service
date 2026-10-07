@@ -152,11 +152,33 @@ func semanticEmbedder(cfg *conf.Config) rag.Embedder {
 	if cfg.Intent.Semantic.Enabled != nil && !*cfg.Intent.Semantic.Enabled {
 		return nil
 	}
+	return newSemanticEmbedder(cfg)
+}
+
+// newSemanticEmbedder 纯构造（不看总闸——治理热更走自己的 enabled 语义；批次二百）。
+func newSemanticEmbedder(cfg *conf.Config) rag.Embedder {
 	ec := cfg.RAG.Embedding
 	if ec.BaseURL == "" || ec.APIKeyEnv == "" || ec.Model == "" || ec.Dim <= 0 {
 		return nil
 	}
 	return rag.NewOpenAIEmbedder(ec.BaseURL, os.Getenv(ec.APIKeyEnv), ec.Model, ec.Dim)
+}
+
+// applySemanticGov 语义路由层治理热更（设置页保存/boot 重放/reload 重放三路共用）：
+// enabled=false 或 embedding 配置不全 → 卸载语义面（旁路）；否则以新阈值重建（含候选
+// 批量向量化，管理动作低频可接受）。经稳定的 *Scheduler 实例调用——reload 换 Deps 不换
+// 实例，落点恒为当前路由器。
+func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool, minScore float64, log logx.Logger) {
+	if sched == nil {
+		return
+	}
+	var emb rag.Embedder
+	if enabled {
+		emb = newSemanticEmbedder(cfg)
+	}
+	if err := sched.ApplySemanticFace(emb, minScore); err != nil {
+		log.Warnf("语义面治理热更失败（旁路兜底，不影响路由正确性）: %v", err)
+	}
 }
 
 // setupCredentialPlane 凭证平面装配（spec 2026-09-11-credential-plane-design §2）：
@@ -832,7 +854,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 治理/定价/超时/意图链热更接线（spec 2026-09-20-console-settings-page；见
 	// run_services.go attachSettingsRuntime）。
-	attachSettingsRuntime(rootCtx, settingsSvc, approvals, sched, notify, intent)
+	attachSettingsRuntime(rootCtx, settingsSvc, approvals, sched, notify, intent, cfg, websearchSvc, log)
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
@@ -879,6 +901,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		} else {
 			log.Warnf("reload 后 MCP 有效视图刷新失败（沿用旧视图）: %v", err)
 		}
+		// 治理覆盖层重放（批次二百）：reload 把 Deps 换成按 conf 重建的新执行侧——不重放
+		// 则 DB 覆盖（语义面/链开关/超时/通知端点等）整体回落文件基座。ApplyGovernance
+		// 幂等全量推送；语义面重建含批量向量化（低频管理动作，成本可接受）。
+		settingsSvc.ApplyGovernance(rootCtx)
 		log.Infof("引擎已热替换：experts=%d packs=%d", len(next.Reg.Slugs()), len(next.Metas))
 		return nil
 	})

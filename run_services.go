@@ -35,6 +35,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/search"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
@@ -313,9 +314,24 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 // 无覆盖时幂等重推文件值），此后设置页保存经各 setter 热生效；定价/超时热更执行侧
 // （保存即经闭包换 scheduler 类型并热生效）；意图链热跟随：模型换装时以新路由器重建
 // 意图 LLM 面（mock=确定性关键词模式），并同步调度器的意图模型名（llm_usage 归因/定价键）。
+// 语义路由/公开检索热更（批次二百）：AttachRoutingControls 须先于 ApplyGovernance——
+// boot 重放即把基座⊕DB 覆盖推到语义面与 SearXNG 端点（websearch boot 关闭=svc nil，
+// 热更不可达，仅改 conf 重启面）。
 func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.SettingsSvc,
 	approvals *service.ApprovalSvc, sched *scheduler.Scheduler, notify *service.Notifier,
-	intent *scheduler.IntentRouter) {
+	intent *scheduler.IntentRouter, cfg *conf.Config, websearchSvc search.Service, log logx.Logger) {
+	settingsSvc.AttachRoutingControls(
+		func(enabled bool, minScore float64) {
+			applySemanticGov(cfg, sched, enabled, minScore, log)
+		},
+		func(baseURL string, topK int) {
+			if hc, ok := websearchSvc.(interface {
+				UpdateEndpoint(baseURL string, topK int)
+			}); ok {
+				hc.UpdateEndpoint(baseURL, topK)
+			}
+		},
+	)
 	settingsSvc.AttachGovernance(approvals, sched, notify)
 	settingsSvc.ApplyGovernance(rootCtx)
 	settingsSvc.AttachRuntimeAppliers(

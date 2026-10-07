@@ -3,6 +3,31 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百零一 · 语义路由/公开检索进设置页（治理覆盖层热生效）+reload 治理重放补齐
+
+### Added
+- **设置页·治理 Tab 第三卡「语义路由与公开检索」**：`semantic_enabled`（语义快层总闸）、
+  `semantic_min_score`（cosine 命中下限，0=缺省 0.5）、`websearch_base_url`（SearXNG
+  实例地址，空=关闭）、`websearch_top_k`。governance.overrides 覆盖层四新键（指针三态
+  nil=回落文件基座），IDL settings.thrift 双 struct 同步（idl-gen/ts-gen 成对）。
+- **热生效链**：AttachRoutingControls 中立闭包（service 不 import engine/search）→
+  `applySemanticGov`（关闸/配置不全=SetSemanticFace(nil) 卸载旁路；开闸=含候选批量
+  向量化重建，经稳定的 *Scheduler `ApplySemanticFace` 缝——reload 换 Deps 不换实例，
+  落点恒当前路由器）+ `Searxng.UpdateEndpoint`（mu 锁内写读）。min_score [0,1) 与
+  websearch 端点 netguard 校验（同 notify 私网放行语义）。
+
+### Fixed
+- **reload 治理覆盖回落（通用潜伏缺口）**：SetRebuild 回调把 Deps 换成按 conf 重建的
+  新执行侧后未重放 DB 覆盖——语义面/链开关/超时/通知端点在 reload 后整体回落文件基座。
+  重建尾部补 `ApplyGovernance`（幂等全量推送）一并收口。
+
+### 验证
+治理单测 3（基座缺省/覆盖合并+热应用闭包推送+覆盖持久化/越界校验含 netguard 回环拒）·
+settings vitest 5/5 · tsc/eslint 干净 · 全量 go test 绿 · lint 0 · console-build/go
+build 成对 · architecture-check 过。边界注记：rag.embedding 端点不入热更有意为之——
+三主消费（知识索引/语义路由/记忆向量）+milvus 连接为 boot 期对象，改端点走 conf+重启
+的刻意摩擦保留；websearch boot 关闭（svc nil）时热更不可达，同样走 conf+重启。
+
 ## [Phase④] - 2026-10-06 · 批次一百九十九 · 知识检索混合化（R10，agentkit 跨仓批）
 
 ### Added

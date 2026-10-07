@@ -182,6 +182,16 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64) 
 	return nil
 }
 
+// ApplySemanticFace 治理覆盖热应用缝（批次二百；settings 侧经稳定的 *Scheduler 实例
+// 调用——reload 换 Deps 不换实例，d() 即当前路由器，换装后重放不会落到旧路由器）。
+// nil embedder=卸载语义面（旁路）。
+func (s *Scheduler) ApplySemanticFace(embedder rag.Embedder, minScore float64) error {
+	if r := s.d().Intent; r != nil {
+		return r.SetSemanticFace(embedder, minScore)
+	}
+	return nil
+}
+
 // cosine 向量夹角余弦（零向量/维度不齐返回 0——维度不齐说明模型输出异常，按不过线处理）。
 func cosine(a, b []float32) float64 {
 	if len(a) == 0 || len(a) != len(b) {

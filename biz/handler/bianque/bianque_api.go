@@ -1772,6 +1772,10 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 		SessionReports:          req.SessionReports,
 		SessionTimeoutMinutes:   int(req.SessionTimeoutMinutes),
 		StepTimeoutSeconds:      int(req.StepTimeoutSeconds),
+		SemanticEnabled:         req.SemanticEnabled,
+		SemanticMinScore:        req.SemanticMinScore,
+		WebsearchBaseURL:        req.WebsearchBaseURL,
+		WebsearchTopK:           int(req.WebsearchTopK),
 	})
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1796,6 +1800,10 @@ func toGovernanceView(v *service.GovSettings) *settings.GovernanceSettingsView {
 		SessionReports:          v.SessionReports,
 		SessionTimeoutMinutes:   int32(v.SessionTimeoutMinutes),
 		StepTimeoutSeconds:      int32(v.StepTimeoutSeconds),
+		SemanticEnabled:         v.SemanticEnabled,
+		SemanticMinScore:        v.SemanticMinScore,
+		WebsearchBaseURL:        v.WebsearchBaseURL,
+		WebsearchTopK:           int32(v.WebsearchTopK),
 		Overridden:              v.Overridden,
 	}
 }
@@ -4216,7 +4224,6 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &mcp.McpGovernanceView{Server: req.Server, Activated: req.Activated != nil && *req.Activated})
 }
-
 
 // CredOAuthAuthorize OAuth2 动态授权发起（批次一百九十七 R8）：admin 换 IdP 跳转
 // URL（state/PKCE 服务端持有）；token 密封落库恒不进响应体。

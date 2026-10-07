@@ -63,6 +63,10 @@ const fixtGov: GovernanceSettingsView = {
   notify_channel: 'wecom',
   notify_base_url: '',
   session_reports: true,
+  semantic_enabled: true,
+  semantic_min_score: 0.5,
+  websearch_base_url: '',
+  websearch_top_k: 5,
   overridden: false,
 };
 

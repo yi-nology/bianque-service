@@ -1,7 +1,7 @@
 // 设置页·平台段「治理」Tab：审批治理 + 工作流/结论合议两卡表单。form 实例与保存
 // （saveGov）在壳——治理/通知两 Tab 共用同一 form store（未挂载 Tab 的字段值仍在
 // store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，风险等级选项随行。
-import { Button, Card, Col, Form, InputNumber, Row, Select, Space, Switch, Tooltip, Typography } from 'antd';
+import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Space, Switch, Tooltip, Typography } from 'antd';
 import { QuestionCircleOutlined, SaveOutlined } from '@ant-design/icons';
 import type { GovernanceSettingsView } from '../../../types/api';
 import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
@@ -152,6 +152,62 @@ export function GovernancePane({ gov, saving, onSave }: {
           valuePropName="checked"
         >
           <Switch />
+        </Form.Item>
+      </Card>
+
+      <Card
+        title="语义路由与公开检索"
+        extra={
+          <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
+            保存并生效
+          </Button>
+        }
+      >
+        <Form.Item
+          name="semantic_enabled"
+          label={
+            <Space size={8}>
+              语义路由层
+              <Tooltip title="embedding 语义快层：路由描述向量化预计算，用户输入近邻匹配过线即路由（省一次 LLM 分类，同义改写不依赖词表）。端点复用 rag.embedding 配置；embedding 未配置时实际旁路。">
+                <QuestionCircleOutlined style={FIELD_TIP} />
+              </Tooltip>
+            </Space>
+          }
+          valuePropName="checked"
+          extra="保存即重建语义面热生效（含候选批量向量化，约数秒）；embedding 端点/模型/维度改 rag.embedding 配置需重启"
+        >
+          <Switch />
+        </Form.Item>
+        <Form.Item
+          name="semantic_min_score"
+          label={
+            <Space size={8}>
+              语义命中下限（cosine）
+              <Tooltip title="低于该分数不接管、落后续路由层。宁缺勿滥：误派进错专家烧一轮 LLM，漏派只多一次分类。阈值校准可用 bq-routecheck 扫 golden 路由集。">
+                <QuestionCircleOutlined style={FIELD_TIP} />
+              </Tooltip>
+            </Space>
+          }
+          extra="0=缺省 0.5；范围 [0,1)"
+        >
+          <InputNumber min={0} max={0.99} step={0.05} style={{ width: 160 }} />
+        </Form.Item>
+        <Form.Item
+          name="websearch_base_url"
+          label={
+            <Space size={8}>
+              SearXNG 实例地址
+              <Tooltip title="公开资料检索（概念类问题兜底调研）。需实例开启 format=json。空=关闭（概念类走引导话术；boot 期关闭时本字段热更不可达，需改 conf 重启）。">
+                <QuestionCircleOutlined style={FIELD_TIP} />
+              </Tooltip>
+            </Space>
+          }
+          extra="空=关闭；保存即热生效（boot 期已启用前提下）"
+        >
+          <Input placeholder="http://searxng.internal:8888" maxLength={200} />
+        </Form.Item>
+        <Form.Item name="websearch_top_k" label="检索条数" extra="0=缺省 5">
+          <InputNumber min={0} max={20} style={{ width: 160 }} />
         </Form.Item>
       </Card>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>

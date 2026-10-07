@@ -130,6 +130,14 @@ export interface GovernanceSettingsView {
   session_timeout_minutes: number;
   // 单环节 LLM 上限（0=不限）
   step_timeout_seconds: number;
+  // 语义路由与公开检索（批次二百；embedding 端点本身=rag.embedding conf 段，改端点须重启）
+  semantic_enabled: boolean;
+  // cosine 命中下限（0=缺省 0.5）
+  semantic_min_score: number;
+  // SearXNG 实例地址（空=关闭概念类调研）
+  websearch_base_url: string;
+  // 检索条数（0=缺省 5）
+  websearch_top_k: number;
 }
 
 export interface UpdateGovernanceSettingsReq {
@@ -147,6 +155,10 @@ export interface UpdateGovernanceSettingsReq {
   session_reports: boolean;
   session_timeout_minutes: number;
   step_timeout_seconds: number;
+  semantic_enabled: boolean;
+  semantic_min_score: number;
+  websearch_base_url: string;
+  websearch_top_k: number;
 }
 
 export interface UpdateGovernanceSettingsView {

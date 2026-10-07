@@ -3006,6 +3006,14 @@ type GovernanceSettingsView struct {
 	SessionTimeoutMinutes int32 `thrift:"session_timeout_minutes,13" form:"session_timeout_minutes" json:"session_timeout_minutes" query:"session_timeout_minutes"`
 	// 单环节 LLM 上限（0=不限）
 	StepTimeoutSeconds int32 `thrift:"step_timeout_seconds,14" form:"step_timeout_seconds" json:"step_timeout_seconds" query:"step_timeout_seconds"`
+	// 语义路由与公开检索（批次二百；embedding 端点本身=rag.embedding conf 段，改端点须重启）
+	SemanticEnabled bool `thrift:"semantic_enabled,15" form:"semantic_enabled" json:"semantic_enabled" query:"semantic_enabled"`
+	// cosine 命中下限（0=缺省 0.5）
+	SemanticMinScore float64 `thrift:"semantic_min_score,16" form:"semantic_min_score" json:"semantic_min_score" query:"semantic_min_score"`
+	// SearXNG 实例地址（空=关闭概念类调研）
+	WebsearchBaseURL string `thrift:"websearch_base_url,17" form:"websearch_base_url" json:"websearch_base_url" query:"websearch_base_url"`
+	// 检索条数（0=缺省 5）
+	WebsearchTopK int32 `thrift:"websearch_top_k,18" form:"websearch_top_k" json:"websearch_top_k" query:"websearch_top_k"`
 }
 
 func NewGovernanceSettingsView() *GovernanceSettingsView {
@@ -3071,6 +3079,22 @@ func (p *GovernanceSettingsView) GetStepTimeoutSeconds() (v int32) {
 	return p.StepTimeoutSeconds
 }
 
+func (p *GovernanceSettingsView) GetSemanticEnabled() (v bool) {
+	return p.SemanticEnabled
+}
+
+func (p *GovernanceSettingsView) GetSemanticMinScore() (v float64) {
+	return p.SemanticMinScore
+}
+
+func (p *GovernanceSettingsView) GetWebsearchBaseURL() (v string) {
+	return p.WebsearchBaseURL
+}
+
+func (p *GovernanceSettingsView) GetWebsearchTopK() (v int32) {
+	return p.WebsearchTopK
+}
+
 var fieldIDToName_GovernanceSettingsView = map[int16]string{
 	1:  "approval_timeout_minutes",
 	2:  "require_separate_approver",
@@ -3086,6 +3110,10 @@ var fieldIDToName_GovernanceSettingsView = map[int16]string{
 	12: "overridden",
 	13: "session_timeout_minutes",
 	14: "step_timeout_seconds",
+	15: "semantic_enabled",
+	16: "semantic_min_score",
+	17: "websearch_base_url",
+	18: "websearch_top_k",
 }
 
 func (p *GovernanceSettingsView) Read(iprot thrift.TProtocol) (err error) {
@@ -3214,6 +3242,38 @@ func (p *GovernanceSettingsView) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.I32 {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.DOUBLE {
+				if err = p.ReadField16(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 17:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField17(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 18:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField18(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3402,6 +3462,50 @@ func (p *GovernanceSettingsView) ReadField14(iprot thrift.TProtocol) error {
 	p.StepTimeoutSeconds = _field
 	return nil
 }
+func (p *GovernanceSettingsView) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SemanticEnabled = _field
+	return nil
+}
+func (p *GovernanceSettingsView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field float64
+	if v, err := iprot.ReadDouble(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SemanticMinScore = _field
+	return nil
+}
+func (p *GovernanceSettingsView) ReadField17(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.WebsearchBaseURL = _field
+	return nil
+}
+func (p *GovernanceSettingsView) ReadField18(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.WebsearchTopK = _field
+	return nil
+}
 
 func (p *GovernanceSettingsView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3463,6 +3567,22 @@ func (p *GovernanceSettingsView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
+			goto WriteFieldError
+		}
+		if err = p.writeField17(oprot); err != nil {
+			fieldId = 17
+			goto WriteFieldError
+		}
+		if err = p.writeField18(oprot); err != nil {
+			fieldId = 18
 			goto WriteFieldError
 		}
 	}
@@ -3721,6 +3841,74 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
 }
 
+func (p *GovernanceSettingsView) writeField15(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("semantic_enabled", thrift.BOOL, 15); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.SemanticEnabled); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *GovernanceSettingsView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("semantic_min_score", thrift.DOUBLE, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteDouble(p.SemanticMinScore); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
+}
+
+func (p *GovernanceSettingsView) writeField17(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("websearch_base_url", thrift.STRING, 17); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.WebsearchBaseURL); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 end error: ", p), err)
+}
+
+func (p *GovernanceSettingsView) writeField18(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("websearch_top_k", thrift.I32, 18); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.WebsearchTopK); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 18 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 18 end error: ", p), err)
+}
+
 func (p *GovernanceSettingsView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -3731,19 +3919,23 @@ func (p *GovernanceSettingsView) String() string {
 
 type UpdateGovernanceSettingsReq struct {
 	// 全量表单语义：数值 0 / 字符串空串 = 回落文件基座该字段。
-	ApprovalTimeoutMinutes  int32  `thrift:"approval_timeout_minutes,1" form:"approval_timeout_minutes" json:"approval_timeout_minutes" query:"approval_timeout_minutes"`
-	RequireSeparateApprover bool   `thrift:"require_separate_approver,2" form:"require_separate_approver" json:"require_separate_approver" query:"require_separate_approver"`
-	FastTrackEnabled        bool   `thrift:"fast_track_enabled,3" form:"fast_track_enabled" json:"fast_track_enabled" query:"fast_track_enabled"`
-	FastTrackTimeoutMinutes int32  `thrift:"fast_track_timeout_minutes,4" form:"fast_track_timeout_minutes" json:"fast_track_timeout_minutes" query:"fast_track_timeout_minutes"`
-	FastTrackMaxRisk        int32  `thrift:"fast_track_max_risk,5" form:"fast_track_max_risk" json:"fast_track_max_risk" query:"fast_track_max_risk"`
-	ChainAllowExecute       bool   `thrift:"chain_allow_execute,6" form:"chain_allow_execute" json:"chain_allow_execute" query:"chain_allow_execute"`
-	JudgeEnabled            bool   `thrift:"judge_enabled,7" form:"judge_enabled" json:"judge_enabled" query:"judge_enabled"`
-	NotifyURL               string `thrift:"notify_url,8" form:"notify_url" json:"notify_url" query:"notify_url"`
-	NotifyChannel           string `thrift:"notify_channel,9" form:"notify_channel" json:"notify_channel" query:"notify_channel"`
-	NotifyBaseURL           string `thrift:"notify_base_url,10" form:"notify_base_url" json:"notify_base_url" query:"notify_base_url"`
-	SessionReports          bool   `thrift:"session_reports,11" form:"session_reports" json:"session_reports" query:"session_reports"`
-	SessionTimeoutMinutes   int32  `thrift:"session_timeout_minutes,12" form:"session_timeout_minutes" json:"session_timeout_minutes" query:"session_timeout_minutes"`
-	StepTimeoutSeconds      int32  `thrift:"step_timeout_seconds,13" form:"step_timeout_seconds" json:"step_timeout_seconds" query:"step_timeout_seconds"`
+	ApprovalTimeoutMinutes  int32   `thrift:"approval_timeout_minutes,1" form:"approval_timeout_minutes" json:"approval_timeout_minutes" query:"approval_timeout_minutes"`
+	RequireSeparateApprover bool    `thrift:"require_separate_approver,2" form:"require_separate_approver" json:"require_separate_approver" query:"require_separate_approver"`
+	FastTrackEnabled        bool    `thrift:"fast_track_enabled,3" form:"fast_track_enabled" json:"fast_track_enabled" query:"fast_track_enabled"`
+	FastTrackTimeoutMinutes int32   `thrift:"fast_track_timeout_minutes,4" form:"fast_track_timeout_minutes" json:"fast_track_timeout_minutes" query:"fast_track_timeout_minutes"`
+	FastTrackMaxRisk        int32   `thrift:"fast_track_max_risk,5" form:"fast_track_max_risk" json:"fast_track_max_risk" query:"fast_track_max_risk"`
+	ChainAllowExecute       bool    `thrift:"chain_allow_execute,6" form:"chain_allow_execute" json:"chain_allow_execute" query:"chain_allow_execute"`
+	JudgeEnabled            bool    `thrift:"judge_enabled,7" form:"judge_enabled" json:"judge_enabled" query:"judge_enabled"`
+	NotifyURL               string  `thrift:"notify_url,8" form:"notify_url" json:"notify_url" query:"notify_url"`
+	NotifyChannel           string  `thrift:"notify_channel,9" form:"notify_channel" json:"notify_channel" query:"notify_channel"`
+	NotifyBaseURL           string  `thrift:"notify_base_url,10" form:"notify_base_url" json:"notify_base_url" query:"notify_base_url"`
+	SessionReports          bool    `thrift:"session_reports,11" form:"session_reports" json:"session_reports" query:"session_reports"`
+	SessionTimeoutMinutes   int32   `thrift:"session_timeout_minutes,12" form:"session_timeout_minutes" json:"session_timeout_minutes" query:"session_timeout_minutes"`
+	StepTimeoutSeconds      int32   `thrift:"step_timeout_seconds,13" form:"step_timeout_seconds" json:"step_timeout_seconds" query:"step_timeout_seconds"`
+	SemanticEnabled         bool    `thrift:"semantic_enabled,14" form:"semantic_enabled" json:"semantic_enabled" query:"semantic_enabled"`
+	SemanticMinScore        float64 `thrift:"semantic_min_score,15" form:"semantic_min_score" json:"semantic_min_score" query:"semantic_min_score"`
+	WebsearchBaseURL        string  `thrift:"websearch_base_url,16" form:"websearch_base_url" json:"websearch_base_url" query:"websearch_base_url"`
+	WebsearchTopK           int32   `thrift:"websearch_top_k,17" form:"websearch_top_k" json:"websearch_top_k" query:"websearch_top_k"`
 }
 
 func NewUpdateGovernanceSettingsReq() *UpdateGovernanceSettingsReq {
@@ -3805,6 +3997,22 @@ func (p *UpdateGovernanceSettingsReq) GetStepTimeoutSeconds() (v int32) {
 	return p.StepTimeoutSeconds
 }
 
+func (p *UpdateGovernanceSettingsReq) GetSemanticEnabled() (v bool) {
+	return p.SemanticEnabled
+}
+
+func (p *UpdateGovernanceSettingsReq) GetSemanticMinScore() (v float64) {
+	return p.SemanticMinScore
+}
+
+func (p *UpdateGovernanceSettingsReq) GetWebsearchBaseURL() (v string) {
+	return p.WebsearchBaseURL
+}
+
+func (p *UpdateGovernanceSettingsReq) GetWebsearchTopK() (v int32) {
+	return p.WebsearchTopK
+}
+
 var fieldIDToName_UpdateGovernanceSettingsReq = map[int16]string{
 	1:  "approval_timeout_minutes",
 	2:  "require_separate_approver",
@@ -3819,6 +4027,10 @@ var fieldIDToName_UpdateGovernanceSettingsReq = map[int16]string{
 	11: "session_reports",
 	12: "session_timeout_minutes",
 	13: "step_timeout_seconds",
+	14: "semantic_enabled",
+	15: "semantic_min_score",
+	16: "websearch_base_url",
+	17: "websearch_top_k",
 }
 
 func (p *UpdateGovernanceSettingsReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3939,6 +4151,38 @@ func (p *UpdateGovernanceSettingsReq) Read(iprot thrift.TProtocol) (err error) {
 		case 13:
 			if fieldTypeId == thrift.I32 {
 				if err = p.ReadField13(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 14:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.DOUBLE {
+				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField16(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 17:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField17(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4116,6 +4360,50 @@ func (p *UpdateGovernanceSettingsReq) ReadField13(iprot thrift.TProtocol) error 
 	p.StepTimeoutSeconds = _field
 	return nil
 }
+func (p *UpdateGovernanceSettingsReq) ReadField14(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SemanticEnabled = _field
+	return nil
+}
+func (p *UpdateGovernanceSettingsReq) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field float64
+	if v, err := iprot.ReadDouble(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SemanticMinScore = _field
+	return nil
+}
+func (p *UpdateGovernanceSettingsReq) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.WebsearchBaseURL = _field
+	return nil
+}
+func (p *UpdateGovernanceSettingsReq) ReadField17(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.WebsearchTopK = _field
+	return nil
+}
 
 func (p *UpdateGovernanceSettingsReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4173,6 +4461,22 @@ func (p *UpdateGovernanceSettingsReq) Write(oprot thrift.TProtocol) (err error) 
 		}
 		if err = p.writeField13(oprot); err != nil {
 			fieldId = 13
+			goto WriteFieldError
+		}
+		if err = p.writeField14(oprot); err != nil {
+			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
+			goto WriteFieldError
+		}
+		if err = p.writeField17(oprot); err != nil {
+			fieldId = 17
 			goto WriteFieldError
 		}
 	}
@@ -4412,6 +4716,74 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
+}
+
+func (p *UpdateGovernanceSettingsReq) writeField14(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("semantic_enabled", thrift.BOOL, 14); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.SemanticEnabled); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *UpdateGovernanceSettingsReq) writeField15(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("semantic_min_score", thrift.DOUBLE, 15); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteDouble(p.SemanticMinScore); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *UpdateGovernanceSettingsReq) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("websearch_base_url", thrift.STRING, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.WebsearchBaseURL); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
+}
+
+func (p *UpdateGovernanceSettingsReq) writeField17(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("websearch_top_k", thrift.I32, 17); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.WebsearchTopK); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 end error: ", p), err)
 }
 
 func (p *UpdateGovernanceSettingsReq) String() string {

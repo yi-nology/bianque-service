@@ -97,6 +97,7 @@ type SettingsSvc struct {
 
 	applyPricing  func(map[string]ModelPrice)       // 定价热更（run.go 闭包转 scheduler 类型）
 	applyTimeouts func(session, step time.Duration) // 编排超时热更（run.go 闭包）
+	applyRouting  func(GovSettings)                 // 语义路由/公开检索热更（AttachRoutingControls 注入；run.go 闭包转具体类型）
 }
 
 // ModelPrice 单模型定价（USD / 1M tokens，键=模型名精确匹配）。
@@ -112,6 +113,23 @@ func (s *SettingsSvc) AttachRuntimeAppliers(
 	timeouts func(session, step time.Duration),
 ) {
 	s.applyPricing, s.applyTimeouts = pricing, timeouts
+}
+
+// AttachRoutingControls 注入语义路由/公开检索的执行侧闭包（批次二百；run.go：service
+// 中立类型 → scheduler/search 具体类型，避免 service→engine 依赖）。applyGov 每次全量
+// 推送（含 boot 重放与 reload 重放）——语义面重建含批量向量化，成本可接受（低频管理动作）。
+func (s *SettingsSvc) AttachRoutingControls(
+	semantic func(enabled bool, minScore float64),
+	websearch func(baseURL string, topK int),
+) {
+	s.applyRouting = func(g GovSettings) {
+		if semantic != nil {
+			semantic(g.SemanticEnabled, g.SemanticMinScore)
+		}
+		if websearch != nil {
+			websearch(g.WebsearchBaseURL, g.WebsearchTopK)
+		}
+	}
 }
 
 // NewSettingsSvc 构造（run.go 启动期：db/cfg/credKey 就绪后、模型链装配前）。

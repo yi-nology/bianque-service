@@ -36,6 +36,10 @@ type govOverrides struct {
 	SessionReports          *bool   `json:"session_reports,omitempty"`
 	SessionTimeoutMinutes   *int    `json:"session_timeout_minutes,omitempty"` // 编排墙钟上限（0=关闭）
 	StepTimeoutSeconds      *int    `json:"step_timeout_seconds,omitempty"`    // 单环节 LLM 上限（0=不限）
+	SemanticEnabled         *bool   `json:"semantic_enabled,omitempty"`        // 语义路由层总闸（批次二百）
+	SemanticMinScore        *float64 `json:"semantic_min_score,omitempty"`     // cosine 命中下限（0=缺省 0.5）
+	WebsearchBaseURL        *string `json:"websearch_base_url,omitempty"`      // SearXNG 实例地址（空=关闭）
+	WebsearchTopK           *int    `json:"websearch_top_k,omitempty"`         // 检索条数（0=缺省 5）
 }
 
 // GovSettings 治理与通知组的生效视图。
@@ -53,6 +57,10 @@ type GovSettings struct {
 	SessionReports          bool   `json:"session_reports"`
 	SessionTimeoutMinutes   int    `json:"session_timeout_minutes"` // 0=关闭会话墙钟
 	StepTimeoutSeconds      int    `json:"step_timeout_seconds"`    // 0=不限单环节
+	SemanticEnabled         bool   `json:"semantic_enabled"`        // 语义路由层（embedding 未配置时实际旁路）
+	SemanticMinScore        float64 `json:"semantic_min_score"`     // 0 视图=缺省 0.5
+	WebsearchBaseURL        string `json:"websearch_base_url"`      // 空=关闭
+	WebsearchTopK           int    `json:"websearch_top_k"`
 	Overridden              bool   `json:"overridden"`
 }
 
@@ -71,6 +79,10 @@ type UpdateGovReq struct {
 	SessionReports          bool
 	SessionTimeoutMinutes   int
 	StepTimeoutSeconds      int
+	SemanticEnabled         bool
+	SemanticMinScore        float64
+	WebsearchBaseURL        string
+	WebsearchTopK           int
 }
 
 // AttachGovernance 注入治理开关的三个执行侧（run.go 装配完成后一次性）。
@@ -104,6 +116,18 @@ func (s *SettingsSvc) govBase() GovSettings {
 	}
 	out.SessionTimeoutMinutes = int(time.Duration(s.cfg.Scheduler.SessionTimeout) / time.Minute)
 	out.StepTimeoutSeconds = int(time.Duration(s.cfg.Scheduler.StepTimeout) / time.Second)
+	// 语义路由层基座：总闸缺省开（semanticEmbedder 同语义——配置不全时实际旁路）；
+	// min_score 缺省对齐 scheduler.DefaultSemanticMinScore。
+	out.SemanticEnabled = s.cfg.Intent.Semantic.Enabled == nil || *s.cfg.Intent.Semantic.Enabled
+	out.SemanticMinScore = s.cfg.Intent.Semantic.MinScore
+	if out.SemanticMinScore <= 0 {
+		out.SemanticMinScore = 0.5
+	}
+	out.WebsearchBaseURL = s.cfg.WebSearch.BaseURL
+	out.WebsearchTopK = s.cfg.WebSearch.TopK
+	if out.WebsearchTopK <= 0 {
+		out.WebsearchTopK = 5
+	}
 	return out
 }
 
@@ -170,6 +194,18 @@ func (s *SettingsSvc) resolveGov(ctx context.Context) (GovSettings, error) {
 	if o.StepTimeoutSeconds != nil {
 		g.StepTimeoutSeconds = *o.StepTimeoutSeconds
 	}
+	if o.SemanticEnabled != nil {
+		g.SemanticEnabled = *o.SemanticEnabled
+	}
+	if o.SemanticMinScore != nil {
+		g.SemanticMinScore = *o.SemanticMinScore
+	}
+	if o.WebsearchBaseURL != nil {
+		g.WebsearchBaseURL = *o.WebsearchBaseURL
+	}
+	if o.WebsearchTopK != nil {
+		g.WebsearchTopK = *o.WebsearchTopK
+	}
 	return g, nil
 }
 
@@ -192,6 +228,16 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 			return nil, fmt.Errorf("notify_url 被出站守卫拒绝: %w", err)
 		}
 	}
+	// 语义路由与检索（批次二百）：min_score 开区间校验（SetSemanticFace 同律）；
+	// websearch 端点同 notify 私网放行语义（自建 SearXNG 通常在内网）。
+	if req.SemanticMinScore < 0 || req.SemanticMinScore >= 1 {
+		return nil, fmt.Errorf("semantic_min_score 须在 [0,1) 开区间内（0=回落缺省 0.5）")
+	}
+	if req.WebsearchBaseURL != "" {
+		if err := netguard.CheckURL(req.WebsearchBaseURL, true, false); err != nil {
+			return nil, fmt.Errorf("websearch_base_url 被出站守卫拒绝: %w", err)
+		}
+	}
 	overrides := govOverrides{
 		ApprovalTimeoutMinutes:  &req.ApprovalTimeoutMinutes,
 		RequireSeparateApprover: &req.RequireSeparateApprover,
@@ -206,6 +252,10 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 		SessionReports:          &req.SessionReports,
 		SessionTimeoutMinutes:   &req.SessionTimeoutMinutes,
 		StepTimeoutSeconds:      &req.StepTimeoutSeconds,
+		SemanticEnabled:         &req.SemanticEnabled,
+		SemanticMinScore:        &req.SemanticMinScore,
+		WebsearchBaseURL:        &req.WebsearchBaseURL,
+		WebsearchTopK:           &req.WebsearchTopK,
 	}
 	buf, err := json.Marshal(overrides)
 	if err != nil {
@@ -253,6 +303,9 @@ func (s *SettingsSvc) applyGov(g GovSettings) {
 			time.Duration(g.SessionTimeoutMinutes)*time.Minute,
 			time.Duration(g.StepTimeoutSeconds)*time.Second,
 		)
+	}
+	if s.applyRouting != nil {
+		s.applyRouting(g)
 	}
 }
 

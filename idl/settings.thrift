@@ -95,6 +95,11 @@ struct GovernanceSettingsView {
     12: bool overridden               (api.json="overridden")                 // 存在 DB 覆盖层
     13: i32 session_timeout_minutes   (api.json="session_timeout_minutes")    // 编排墙钟上限（0=关闭）
     14: i32 step_timeout_seconds      (api.json="step_timeout_seconds")       // 单环节 LLM 上限（0=不限）
+    // 语义路由与公开检索（批次二百；embedding 端点本身=rag.embedding conf 段，改端点须重启）
+    15: bool semantic_enabled         (api.json="semantic_enabled")           // 语义路由层总闸（embedding 未配置时实际旁路）
+    16: double semantic_min_score     (api.json="semantic_min_score")         // cosine 命中下限（0=缺省 0.5）
+    17: string websearch_base_url     (api.json="websearch_base_url")         // SearXNG 实例地址（空=关闭概念类调研）
+    18: i32 websearch_top_k           (api.json="websearch_top_k")            // 检索条数（0=缺省 5）
 }
 
 struct UpdateGovernanceSettingsReq {
@@ -112,6 +117,10 @@ struct UpdateGovernanceSettingsReq {
     11: bool session_reports          (api.json="session_reports")
     12: i32 session_timeout_minutes   (api.json="session_timeout_minutes")
     13: i32 step_timeout_seconds      (api.json="step_timeout_seconds")
+    14: bool semantic_enabled         (api.json="semantic_enabled")
+    15: double semantic_min_score     (api.json="semantic_min_score")
+    16: string websearch_base_url     (api.json="websearch_base_url")
+    17: i32 websearch_top_k           (api.json="websearch_top_k")
 }
 
 struct UpdateGovernanceSettingsView {

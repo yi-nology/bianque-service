@@ -63,6 +63,10 @@ function toGovPayload(v: Record<string, any>): UpdateGovernanceSettingsReq {
     notify_channel: (v.notify_channel ?? '').trim(),
     notify_base_url: (v.notify_base_url ?? '').trim(),
     session_reports: !!v.session_reports,
+    semantic_enabled: !!v.semantic_enabled,
+    semantic_min_score: v.semantic_min_score ?? 0,
+    websearch_base_url: (v.websearch_base_url ?? '').trim(),
+    websearch_top_k: v.websearch_top_k ?? 0,
   };
 }
 

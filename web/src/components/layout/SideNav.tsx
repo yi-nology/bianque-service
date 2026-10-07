@@ -1,4 +1,6 @@
-// 左侧导航栏（ChatGPT/ZCode 式布局壳）：品牌 + 新建诊断 + 会话历史常驻块 + 工作台导航。
+// 左侧导航栏（ChatGPT/ZCode 式布局壳）：品牌 + 新会话 + 会话历史常驻块 + 工作台导航。
+// 「新会话」直回欢迎台空态直发（二百一十三，openWelcome），不再弹新建表单——
+// 发起类入口收敛为空态输入框一个面，表单弹窗只留给高级选项/专家粘性等显式绑定入口。
 // 批次一百二十五信息架构重排：平台/管理十二项整体收编进「设置」页三段菜单
 // （routes.ts group=settings 单源，旧深链经 assetNavStore 翻译），侧栏只留运维日常
 // 工作台五项。会话列表全视图单源 SessionHistory（批次一百二十三）。可折叠为图标栏
@@ -208,13 +210,13 @@ export function SideNav(props: {
 
       <div style={{ padding: collapsed ? '0 8px' : '0 8px 4px' }}>
         {collapsed ? (
-          <Tooltip title="新建诊断" placement="right">
+          <Tooltip title="新会话" placement="right">
             <Button
               type="primary"
               icon={<PlusOutlined />}
               onClick={onCreate}
               style={{ width: '100%' }}
-              aria-label="新建诊断"
+              aria-label="新会话"
             />
           </Tooltip>
         ) : (
@@ -224,7 +226,7 @@ export function SideNav(props: {
             onClick={onCreate}
             style={{ width: '100%', justifyContent: 'flex-start' }}
           >
-            新建诊断
+            新会话
           </Button>
         )}
       </div>

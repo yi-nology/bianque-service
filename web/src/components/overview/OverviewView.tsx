@@ -15,7 +15,6 @@ import type { OverviewView } from '../../types/api';
 import { useOverviewActivity } from '../../hooks/useOverviewActivity';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
-import { useCreateSessionStore } from '../../store/createSessionStore';
 import { UsageReportCard } from './UsageReportCard';
 import { useSessionStore } from '../../store/sessionStore';
 import { BarChart } from '../charts/BarChart';
@@ -43,7 +42,8 @@ const POLL_MS = 30_000;
 export function OverviewView() {
   const navigate = useAssetNav((s) => s.navigate);
   const openSession = useAssetNav((s) => s.openSession);
-  const openCreate = useCreateSessionStore((s) => s.openWith);
+  // 快速发起「对话」直回欢迎台空态（二百一十三），不再过新建表单弹窗
+  const openWelcome = useAssetNav((s) => s.openWelcome);
   const sessions = useSessionStore((s) => s.sessions);
   const [data, setData] = useState<OverviewView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,7 +159,7 @@ export function OverviewView() {
       <Row gutter={[12, 12]}>
         <Col xs={24} md={4}>
           <Card size="small" title="快速发起">
-            <Button type="primary" icon={<AlertOutlined />} onClick={() => openCreate()} block>
+            <Button type="primary" icon={<AlertOutlined />} onClick={() => openWelcome()} block>
               对话
             </Button>
             <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 6 }}>

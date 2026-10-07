@@ -14,7 +14,7 @@ export interface BuiltinFlowDef {
   entry: string;
   name: string;
   desc: string;
-  // action=compose 人工语义卡：入口=现有「新建诊断」弹窗（意图路由决定业务类型）；
+  // action=compose 人工语义卡：入口=「新会话」表单弹窗（意图路由决定业务类型）；
   // action=launch 机器语义卡：以机器 entry 直建一次会话（预置输入+本机），与自动化
   // 立即执行同语义。批次一百七十七。
   action: 'compose' | 'launch';

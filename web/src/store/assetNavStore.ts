@@ -16,6 +16,7 @@ interface AssetNavState {
   focusSeq: number;
   navigate: (view: AssetView, focus?: string, tab?: string) => void;
   openSession: (id: string) => void;
+  openWelcome: () => void;
   clearFocus: () => void;
 }
 
@@ -49,6 +50,16 @@ export const useAssetNav = create<AssetNavState>((set) => ({
     if (window.location.hash !== target) history.replaceState(null, '', target);
     set({ view: 'sessions', focus: null });
     void useSessionStore.getState().selectSession(id);
+  },
+  // openWelcome 回欢迎台空态直发（批次二百一十三，openSession 的清选对偶）：侧栏
+  // 「新会话」/命令面板/总览「对话」等发起入口统一落到空态输入框（意图路由决定业务
+  // 类型），不再弹「新会话」表单——弹窗只留给高级选项与专家粘性等显式绑定入口。
+  // URL 侧抹掉 #/sessions/<id> 会话深链（replaceState 不触发 hashchange 无回环），
+  // 否则空态下刷新又被深链拉回旧会话。
+  openWelcome: () => {
+    if (window.location.hash !== '#/sessions') history.replaceState(null, '', '#/sessions');
+    set({ view: 'sessions', focus: null });
+    useSessionStore.getState().selectSession(null);
   },
   clearFocus: () => set({ focus: null }),
 }));

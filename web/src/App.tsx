@@ -89,7 +89,9 @@ export default function App() {
   // 资产页视图全局化（血缘跳转对侧需跨组件切页：navigate(view, focus?)）
   const view = useAssetNav((s) => s.view);
   const navigate = useAssetNav((s) => s.navigate);
-  // 新建会话弹窗全局化（会话侧栏/空态/总览快捷入口三处共用）
+  const openWelcome = useAssetNav((s) => s.openWelcome);
+  // 新建会话弹窗全局化（二百一十三起只剩「显式绑定」入口复用：欢迎台「更多选项」
+  // 高级表单 + 工作台内置流 compose 卡；发起类入口走 assetNav.openWelcome 空态直发）
   const createOpen = useCreateSessionStore((s) => s.open);
   const openCreate = useCreateSessionStore((s) => s.openWith);
   const closeCreate = useCreateSessionStore((s) => s.close);
@@ -210,7 +212,7 @@ export default function App() {
       <SideNav
         view={view}
         onNavigate={(v) => navigate(v)}
-        onCreate={() => openCreate()}
+        onCreate={() => openWelcome()}
         onRefreshSessions={refresh}
       />
       <Layout>

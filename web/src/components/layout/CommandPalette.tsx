@@ -19,7 +19,6 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAssetNav } from '../../store/assetNavStore';
 import type { AssetView } from '../../store/assetNavStore';
-import { useCreateSessionStore } from '../../store/createSessionStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { SessionSummaryView } from '../../types/api';
 import { lsGetJSON, lsRemove, lsSetJSON } from '../../utils/localStorage';
@@ -94,7 +93,7 @@ export function CommandPalette() {
   const navigate = useAssetNav((s) => s.navigate);
   const sessions = useSessionStore((s) => s.sessions);
   const openSession = useAssetNav((s) => s.openSession);
-  const openCreate = useCreateSessionStore((s) => s.openWith);
+  const openWelcome = useAssetNav((s) => s.openWelcome);
   const listRef = useRef<HTMLDivElement>(null);
 
   // ⌘K / Ctrl+K 全局唤起（唯一绑定：侧栏内联搜索不再抢该键）
@@ -139,11 +138,11 @@ export function CommandPalette() {
       nav('settings', '打开设置', <SettingOutlined />, 'settings 设置 配置'),
       {
         id: 'action:create',
-        title: '新建诊断会话',
-        keywords: 'create new 新建 创建 诊断',
+        title: '新会话',
+        keywords: 'create new 新建 创建 会话 诊断 对话',
         icon: <PlusOutlined />,
         run: () => {
-          openCreate();
+          openWelcome(); // 回欢迎台空态直发（二百一十三，与侧栏「新会话」同语义）
           close();
         },
       },
@@ -158,7 +157,7 @@ export function CommandPalette() {
         },
       },
     ];
-  }, [navigate, openCreate]);
+  }, [navigate, openWelcome]);
 
   // scope 解析：> 强制命令、# 强制会话（前缀优先于 tab，tab 跟随显示）
   const raw = query.trimStart();

@@ -209,7 +209,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
           <div style={{ padding: '20px 12px', textAlign: 'center' }}>
             <BianqueEmpty />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              暂无会话：点上方「新建诊断」发起第一次诊断
+              暂无会话：点上方「新会话」发起第一次对话
             </Typography.Text>
           </div>
         ) : (

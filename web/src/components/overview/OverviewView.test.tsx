@@ -77,7 +77,7 @@ describe('OverviewView', () => {
 
   it('行动台：快速发起按钮 + 待办卡联动语义 + 成本卡（同环比徽标）', async () => {
     render(<OverviewView />);
-    expect(await screen.findByText('发起诊断')).toBeTruthy();
+    expect(await screen.findByText('对话')).toBeTruthy();
     expect(screen.getByText('点击进入审批中心')).toBeTruthy();
     expect(screen.getByText('会话动态')).toBeTruthy();
     expect(screen.getByText('7 日成本')).toBeTruthy();
@@ -104,7 +104,7 @@ describe('OverviewView', () => {
 
   it('窗口切换器：切 14 天后以 days=14 重拉（布局偏好持久化）', async () => {
     render(<OverviewView />);
-    await screen.findByText('发起诊断');
+    await screen.findByText('对话');
     fireEvent.click(screen.getByText('14 天'));
     await vi.waitFor(() => expect(getOverview).toHaveBeenCalledWith(14));
     expect(localStorage.getItem('bq.overview.days')).toBe('14');
@@ -112,7 +112,7 @@ describe('OverviewView', () => {
 
   it('趋势指标切换：失败档渲染（逐日失败曲线源失败归因）', async () => {
     render(<OverviewView />);
-    await screen.findByText('发起诊断');
+    await screen.findByText('对话');
     fireEvent.click(screen.getByText('失败'));
     // 切档后 localStorage 落痕即语义（曲线渲染由 LineChart 自身测试覆盖）
     expect(localStorage.getItem('bq.overview.trendMetric')).toBe('failed');
@@ -163,7 +163,7 @@ describe('OverviewView', () => {
     };
     vi.mocked(getOverview).mockResolvedValueOnce(bare);
     render(<OverviewView />);
-    expect(await screen.findByText('发起诊断')).toBeTruthy();
+    expect(await screen.findByText('对话')).toBeTruthy();
     expect(screen.queryByText('失败归因')).toBeNull();
     expect(screen.queryByText('合议质量')).toBeNull();
     // 时延卡常驻（零样本空态）
@@ -172,7 +172,7 @@ describe('OverviewView', () => {
 
   it('一切正常时不渲染系统状态行', async () => {
     render(<OverviewView />);
-    await screen.findByText('发起诊断');
+    await screen.findByText('对话');
     expect(screen.queryByText(/模拟模式/)).toBeNull();
     expect(screen.queryByText(/资产聚合降级/)).toBeNull();
   });

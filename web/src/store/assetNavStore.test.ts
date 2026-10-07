@@ -161,3 +161,28 @@ describe('openSession 会话选择进 URL（批次二百追加二）', () => {
     expect(window.location.hash).toBe('#/sessions/sess-1007-abc');
   });
 });
+
+describe('openWelcome 新会话空态直发（批次二百一十三）', () => {
+  it('清会话选中回会话页，URL 抹掉会话深链（空态刷新不被拉回旧会话）', async () => {
+    window.location.hash = '#/sessions/sess-1007-abc';
+    const { useAssetNav } = await load();
+    const { useSessionStore } = await import('./sessionStore');
+    const selectSpy = vi.spyOn(useSessionStore.getState(), 'selectSession').mockImplementation(() => {});
+    useAssetNav.getState().openWelcome();
+    expect(window.location.hash).toBe('#/sessions');
+    expect(useAssetNav.getState().view).toBe('sessions');
+    expect(selectSpy).toHaveBeenCalledWith(null);
+    selectSpy.mockRestore();
+  });
+
+  it('从资产页发起同样落会话页空态（发起类入口统一收敛）', async () => {
+    window.location.hash = '#/approvals';
+    const { useAssetNav } = await load();
+    const { useSessionStore } = await import('./sessionStore');
+    const selectSpy = vi.spyOn(useSessionStore.getState(), 'selectSession').mockImplementation(() => {});
+    useAssetNav.getState().openWelcome();
+    expect(window.location.hash).toBe('#/sessions');
+    expect(useAssetNav.getState().view).toBe('sessions');
+    selectSpy.mockRestore();
+  });
+});

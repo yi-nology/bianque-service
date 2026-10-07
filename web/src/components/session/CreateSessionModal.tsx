@@ -1,7 +1,9 @@
-// 新建会话（首公里表单，瘦身版）：一句话发起。业务类型（报障/巡检/问答）与诊断目标
-// （本机 / 远程主机 / K8s 集群或 Pod）都不再手选——由意图识别从描述里自动确认，
-// 识别不出时系统在会话里主动反问（scheduler/target.go，@target: 状态机）。
-// 这里只保留两个高级项：执行策略与专家粘性（ ExpertsView「与 TA 对话」入口复用本弹窗）。
+// 新会话表单（首公里高级档，瘦身版）：一句话发起。业务类型（报障/巡检/问答/通用任务）
+// 与诊断目标（本机 / 远程主机 / K8s 集群或 Pod）都不再手选——由意图识别从描述里自动
+// 确认，识别不出时系统在会话里主动反问（scheduler/target.go，@target: 状态机）。
+// 二百一十三起发起类入口（侧栏「新会话」/命令面板/总览「对话」）已直回欢迎台空态直发，
+// 本弹窗只承接显式绑定入口：欢迎台「更多选项」高级表单（执行策略）与专家粘性
+// （ExpertsView「与 TA 对话」，pinnedExpert 直派）。
 import { App as AntApp, Form, Input, Modal, Select, Typography } from 'antd';
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -61,7 +63,7 @@ export function CreateSessionModal(props: {
       )}
       <Form form={form} layout="vertical" initialValues={{ policy_mode: 'confirm' }}>
         <Typography.Text type="secondary" style={{ display: 'block', fontSize: 11, marginBottom: 12 }}>
-          诊断类型与目标（本机 / 远程主机 / K8s 集群或 Pod）会从描述里自动识别；
+          业务类型与目标（报障 / 巡检 / 问答 / 通用任务，本机 / 远程主机 / K8s 集群或 Pod）会从描述里自动识别；
           识别不出时系统会在会话里向你确认，描述里带上主机名、IP 或集群名可跳过提问。
         </Typography.Text>
         {/* 高级选项：CSS 隐藏保字段挂载（Collapse 懒挂载会让 policy_mode 缺值）。 */}
@@ -89,8 +91,8 @@ export function CreateSessionModal(props: {
         </div>
         <Form.Item
           name="input"
-          label="问题描述"
-          rules={[{ required: true, message: '请描述故障现象或巡检诉求' }]}
+          label="问题或任务描述"
+          rules={[{ required: true, message: '请描述你的问题或任务' }]}
         >
           <Input.TextArea rows={4} placeholder="例：web-3 机器 load 飙高，SSH 变慢，请排查" />
         </Form.Item>

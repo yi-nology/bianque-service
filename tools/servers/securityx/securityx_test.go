@@ -1281,3 +1281,139 @@ func TestRegisterAndManifest(t *testing.T) {
 	}
 	// manifest 单源互检已上移 manifest 包测试（catalog 组合根：server 测试不反向引用 manifest）。
 }
+
+// ---- BusyBox 最小镜像降级（2026-10-07 215 实弹：ps --sort/ss/ip -br 三处不支持，
+//      collect_process_info total_count 恒 0、collect_network_status 采集面全空）----
+
+func TestCollectProcessInfoBusyBoxFallback(t *testing.T) {
+	// 215 实态：-eo + --sort 主查询失败，无 sort 的 allPs 反而成功 → 只降级主查询。
+	calls := withRun(t, []RunResult{
+		rcResult(127, "", "ps: unrecognized option: sort=-pcpu"), // ps -eo --sort
+		okResult("0.52 0.58 0.59 2/500 1234"),                    // loadavg
+		okResult("  10     1 Ssl   nginx"),                       // allPs（成功，不重跑）
+		okResult("  PID  PPID USER     STAT COMMAND     ARGS\n" +
+			"   10     1 root     Ssl  nginx       nginx: master process nginx"),
+	})
+	got := collectProcessInfoJSON("h", "", 30)
+	d := dataOf(t, got)
+	if d["total_count"] != float64(1) {
+		t.Fatalf("降级后 total_count 应 1: %v", d)
+	}
+	if !reflect.DeepEqual((*calls)[3].argv, []string{"ps", "-o", "pid,ppid,user,stat,comm,args"}) {
+		t.Errorf("降级 ps -o = %v", (*calls)[3].argv)
+	}
+	if len((*calls)) != 4 {
+		t.Errorf("allPs 成功不应重跑（应 4 次调用）: %d", len(*calls))
+	}
+	top, _ := d["top_processes"].([]any)
+	if len(top) != 1 {
+		t.Fatalf("top 条数错: %v", d)
+	}
+	p0, _ := top[0].(map[string]any)
+	if p0["pid"] != "10" || p0["executable"] != "nginx:" {
+		t.Errorf("降级行解析错: %v", p0)
+	}
+}
+
+func TestCollectProcessInfoBusyBoxFullFallback(t *testing.T) {
+	// 全 -eo 面失败（连无 sort 的都挂）：allPs 同步降级，僵尸照常解析。
+	calls := withRun(t, []RunResult{
+		rcResult(127, "", "not found"),
+		okResult("0.10 0.20 0.30 1/100 999"),
+		rcResult(127, "", "not found"),
+		okResult("  PID  PPID USER     STAT COMMAND     ARGS\n   7     1 root     S    sh          sh\n   9     1 root     Zs   cat         [cat] <defunct>"),
+		okResult("  PID  PPID STAT  COMMAND\n    7     1 S     sh\n    9     1 Zs    cat"),
+	})
+	got := collectProcessInfoJSON("h", "", 30)
+	d := dataOf(t, got)
+	if d["total_count"] != float64(2) {
+		t.Fatalf("total_count 应 2: %v", d)
+	}
+	if d["zombie_count"] != float64(1) {
+		t.Fatalf("zombie_count 应 1: %v", d)
+	}
+	if !reflect.DeepEqual((*calls)[4].argv, []string{"ps", "-o", "pid,ppid,stat,comm"}) {
+		t.Errorf("allPs 降级 = %v", (*calls)[4].argv)
+	}
+	if !strings.Contains(got, `"message":"process information collected"`) {
+		t.Errorf("message 错: %s", got)
+	}
+}
+
+func netstatFallbackSteps() []RunResult {
+	return []RunResult{
+		rcResult(127, "", "sh: ss: not found"),      // ss -tulnp
+		rcResult(127, "", "sh: ss: not found"),      // ss -tnp
+		rcResult(127, "", "sh: ss: not found"),      // ss -unp
+		rcResult(1, "", "ip: invalid argument"),     // ip -br addr
+		okResult("default via 172.17.0.1 dev eth0"), // ip route
+		okResult("Tcp: 8 inuse"),                    // sockstat
+		okResult("Active Internet connections (only servers)\n" +
+			"Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n" +
+			"tcp        0      0 0.0.0.0:8900            0.0.0.0:*               LISTEN      7/bianque\n" +
+			"udp        0      0 0.0.0.0:68              0.0.0.0:*                           567/udhcpc"), // netstat -tulnp
+		okResult("Active Internet connections\n" +
+			"Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n" +
+			"tcp        0      0 172.17.0.2:8900         172.17.0.1:5000         ESTABLISHED 7/bianque"), // netstat -tnp
+		okResult(""), // netstat -unp
+		okResult("1: lo: <LOOPBACK,UP> mtu 65536 state UNKNOWN\n" +
+			"    inet 127.0.0.1/8 scope host lo\n" +
+			"2: eth0: <BROADCAST,UP> mtu 1500 state UP\n" +
+			"    inet 172.17.0.2/16 scope global eth0"), // ip addr
+	}
+}
+
+func TestCollectNetworkStatusBusyBoxFallback(t *testing.T) {
+	calls := withRun(t, netstatFallbackSteps())
+	got := collectNetworkStatusJSON("h", "", 0)
+	d := dataOf(t, got)
+	ports, _ := d["listening_ports"].([]any)
+	if len(ports) != 2 { // -tulnp 含 tcp+udp 两监听
+		t.Fatalf("listening_ports 应 2: %v", d)
+	}
+	p0, _ := ports[0].(map[string]any)
+	if p0["local_port"] != "8900" || p0["process"] != "7/bianque" {
+		t.Errorf("netstat 监听行解析错: %v", p0)
+	}
+	est, _ := d["established_connections"].([]any)
+	if len(est) != 1 {
+		t.Fatalf("established 应 1: %v", d)
+	}
+	ifaces, _ := d["interfaces"].([]any)
+	if len(ifaces) != 2 {
+		t.Fatalf("interfaces 应 2: %v", d)
+	}
+	i0, _ := ifaces[0].(map[string]any)
+	if i0["interface"] != "lo" || i0["state"] != "UNKNOWN" {
+		t.Errorf("ip addr 解析错: %v", i0)
+	}
+	// 前四条原命令失败后按序降级
+	if !reflect.DeepEqual((*calls)[6].argv, []string{"netstat", "-tulnp"}) ||
+		!reflect.DeepEqual((*calls)[7].argv, []string{"netstat", "-tnp"}) ||
+		!reflect.DeepEqual((*calls)[9].argv, []string{"ip", "addr"}) {
+		t.Errorf("降级命令序错: %v %v %v", (*calls)[6].argv, (*calls)[7].argv, (*calls)[9].argv)
+	}
+}
+
+func TestCollectNetworkStatusBusyBoxPortFallback(t *testing.T) {
+	steps := netstatFallbackSteps()
+	// 无 port 参数路径的 10 步之后：ss -tunp sport 失败 → netstat -tunp 过滤
+	steps = append(steps,
+		rcResult(127, "", "sh: ss: not found"),
+		okResult("Active Internet connections\n"+
+			"Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n"+
+			"tcp        0      0 172.17.0.2:8900         172.17.0.1:5000         ESTABLISHED 7/bianque\n"+
+			"tcp        0      0 172.17.0.2:22           172.17.0.1:6000         ESTABLISHED 9/sshd"),
+	)
+	withRun(t, steps)
+	got := collectNetworkStatusJSON("h", "", 8900)
+	d := dataOf(t, got)
+	pc, _ := d["port_connections"].([]any)
+	if len(pc) != 1 {
+		t.Fatalf("port_connections 应过滤到 1（:8900）: %v", d)
+	}
+	p0, _ := pc[0].(map[string]any)
+	if p0["local_port"] != "8900" {
+		t.Errorf("过滤行解析错: %v", p0)
+	}
+}

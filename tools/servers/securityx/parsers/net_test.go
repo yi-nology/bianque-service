@@ -108,3 +108,55 @@ func TestParseIPBrAddr(t *testing.T) {
 		}
 	})
 }
+
+// ---- BusyBox 降级解析（2026-10-07 215 实弹：ss 不存在、ip 无 -br，采集面曾全空）----
+
+func TestParseNetstat(t *testing.T) {
+	out := "Active Internet connections (only servers)\n" +
+		"Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name    \n" +
+		"tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      1234/sshd\n" +
+		"tcp6       0      0 :::80                   :::*                    LISTEN      -\n" +
+		"udp        0      0 0.0.0.0:68              0.0.0.0:*                           567/udhcpc\n" +
+		"tcp        0      0 10.0.0.1:22             10.0.0.2:5000           ESTABLISHED 999/sshd\n" +
+		"unix  2 [ ] DGRAM\n"
+	got := ParseNetstat(out)
+	if len(got) != 4 {
+		t.Fatalf("应 4 行（表头×2/unix 跳过）: %d", len(got))
+	}
+	if got[0].Netid != "tcp" || got[0].State != "LISTEN" || got[0].LocalAddress != "0.0.0.0" ||
+		got[0].LocalPort != "22" || got[0].Process != "1234/sshd" || got[0].RecvQ != 0 {
+		t.Errorf("tcp LISTEN 行错: %+v", got[0])
+	}
+	if got[1].Netid != "tcp6" || got[1].Process != "-" {
+		t.Errorf("tcp6 占位进程行错: %+v", got[1])
+	}
+	// udp 监听行无 State 列：剩余单列按 PID/Program 处理
+	if got[2].Netid != "udp" || got[2].State != "" || got[2].Process != "567/udhcpc" {
+		t.Errorf("udp 无 State 行错: %+v", got[2])
+	}
+	if got[3].State != "ESTABLISHED" || got[3].PeerPort != "5000" {
+		t.Errorf("established 行错: %+v", got[3])
+	}
+}
+
+func TestParseIPAddr(t *testing.T) {
+	out := "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000\n" +
+		"    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n" +
+		"    inet 127.0.0.1/8 scope host lo\n" +
+		"       valid_lft forever preferred_lft forever\n" +
+		"    inet6 ::1/128 scope host \n" +
+		"2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n" +
+		"    inet 172.17.0.2/16 brd 172.17.255.255 scope global eth0\n"
+	got := ParseIPAddr(out)
+	if len(got) != 2 {
+		t.Fatalf("应 2 接口: %d", len(got))
+	}
+	if got[0].Interface != "lo" || got[0].State != "UNKNOWN" || len(got[0].Addresses) != 2 ||
+		got[0].Addresses[0] != "127.0.0.1/8" || got[0].Addresses[1] != "::1/128" {
+		t.Errorf("lo 行错: %+v", got[0])
+	}
+	if got[1].Interface != "eth0" || got[1].State != "UP" || len(got[1].Addresses) != 1 ||
+		got[1].Addresses[0] != "172.17.0.2/16" {
+		t.Errorf("eth0 行错: %+v", got[1])
+	}
+}

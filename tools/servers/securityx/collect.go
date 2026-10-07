@@ -349,6 +349,10 @@ type netData struct {
 
 // collectNetworkStatusJSON collect_network_status 主体。
 // port 0 等价 Python None（未传/非法——ValidatePort 0 值语义）。
+//
+// BusyBox 最小镜像降级（Alpine 实弹：ss 不存在、ip 无 -br 短格式——采集面曾全空）：
+// ss 三连任一失败 → netstat 同语义降级（ParseNetstat）；ip -br addr 失败 →
+// ip addr 全格式（ParseIPAddr）。ip route / cat /proc/net/sockstat BusyBox 原生支持。
 func collectNetworkStatusJSON(host, iface string, port int) string {
 	iface = ValidateStr(iface, 64)
 	prt := ValidatePort(port)
@@ -360,10 +364,31 @@ func collectNetworkStatusJSON(host, iface string, port int) string {
 	routesRes := runFn(host, []string{"ip", "route"}, defaultTimeout)
 	sockstatRes := runFn(host, []string{"cat", "/proc/net/sockstat"}, defaultTimeout)
 
-	listening := parsedT(listeningRes, parsers.ParseSS, []parsers.SocketConn{})
-	established := parsedT(establishedRes, parsers.ParseSS, []parsers.SocketConn{})
+	listeningParser := parsers.ParseSS
+	establishedParser := parsers.ParseSS
+	udpParser := parsers.ParseSS
+	if !resOK(listeningRes) {
+		listeningRes = runFn(host, []string{"netstat", "-tulnp"}, defaultTimeout)
+		listeningParser = parsers.ParseNetstat
+	}
+	if !resOK(establishedRes) {
+		establishedRes = runBounded(host, []string{"netstat", "-tnp"}, 1000, false, defaultTimeout)
+		establishedParser = parsers.ParseNetstat
+	}
+	if !resOK(udpRes) {
+		udpRes = runFn(host, []string{"netstat", "-unp"}, defaultTimeout)
+		udpParser = parsers.ParseNetstat
+	}
+	ifaceParser := parsers.ParseIPBrAddr
+	if !resOK(interfacesRes) {
+		interfacesRes = runFn(host, []string{"ip", "addr"}, defaultTimeout)
+		ifaceParser = parsers.ParseIPAddr
+	}
+
+	listening := parsedT(listeningRes, listeningParser, []parsers.SocketConn{})
+	established := parsedT(establishedRes, establishedParser, []parsers.SocketConn{})
 	established = capSlice(established, 300)
-	udp := parsedT(udpRes, parsers.ParseSS, []parsers.SocketConn{})
+	udp := parsedT(udpRes, udpParser, []parsers.SocketConn{})
 
 	// 监听端口 -> 监听服务摘要
 	listeningSummary := make([]listenService, 0, len(listening))
@@ -377,7 +402,7 @@ func collectNetworkStatusJSON(host, iface string, port int) string {
 	}
 
 	data := netData{
-		Interfaces:             parsedT(interfacesRes, parsers.ParseIPBrAddr, []parsers.IPAddressRow{}),
+		Interfaces:             parsedT(interfacesRes, ifaceParser, []parsers.IPAddressRow{}),
 		ListeningPorts:         listening,
 		ListeningServices:      listeningSummary,
 		EstablishedConnections: established,
@@ -391,7 +416,18 @@ func collectNetworkStatusJSON(host, iface string, port int) string {
 	}
 	if prt != 0 {
 		portRes := runFn(host, []string{"ss", "-tunp", "sport", "=", fmt.Sprintf(":%d", prt)}, defaultTimeout)
-		data.PortConnections = parsers.ParseSS(portRes.Stdout)
+		portConns := parsers.ParseSS(portRes.Stdout)
+		if !resOK(portRes) {
+			portRes = runFn(host, []string{"netstat", "-tunp"}, defaultTimeout)
+			lines := make([]string, 0, 16)
+			for _, l := range splitList(portRes.Stdout) {
+				if strings.Contains(l, fmt.Sprintf(":%d", prt)) {
+					lines = append(lines, l)
+				}
+			}
+			portConns = parsers.ParseNetstat(strings.Join(lines, "\n"))
+		}
+		data.PortConnections = portConns
 	}
 	return SOK("network status collected", data)
 }
@@ -476,6 +512,10 @@ type procData struct {
 
 // collectProcessInfoJSON collect_process_info 主体。
 // executable = args.split()[0]（空回退 comm）；僵尸判定 parts[2] 以 Z 开头。
+//
+// BusyBox 最小镜像降级（Alpine 实弹：-eo + --sort 组合必失败——total_count 曾恒 0
+// 而无 sort 的 allPs 反而成功）：psRes 失败 → `ps -o` 字段表降级（无 pcpu/pmem、
+// 无排序，输出顺序即 ps 序）；allPsRes 同败才同降。
 func collectProcessInfoJSON(host, processName string, topN int) string {
 	name := ValidateStr(processName, 128)
 	n := ValidateInt(topN, 30, 1, 500)
@@ -483,7 +523,15 @@ func collectProcessInfoJSON(host, processName string, topN int) string {
 	fields := []string{"pid", "ppid", "user", "pcpu", "pmem", "stat", "comm", "args"}
 	psRes := runFn(host, []string{"ps", "-eo", strings.Join(fields, ","), "--sort=-pcpu"}, defaultTimeout)
 	loadavgRes := runFn(host, []string{"cat", "/proc/loadavg"}, defaultTimeout)
-	allPsRes := runFn(host, []string{"ps", "-eo", "pid,ppid,stat,comm"}, defaultTimeout)
+	allFields := []string{"pid", "ppid", "stat", "comm"}
+	allPsRes := runFn(host, []string{"ps", "-eo", strings.Join(allFields, ",")}, defaultTimeout)
+	if !resOK(psRes) {
+		fields = []string{"pid", "ppid", "user", "stat", "comm", "args"}
+		psRes = runFn(host, []string{"ps", "-o", strings.Join(fields, ",")}, defaultTimeout)
+		if !resOK(allPsRes) {
+			allPsRes = runFn(host, []string{"ps", "-o", strings.Join(allFields, ",")}, defaultTimeout)
+		}
+	}
 
 	processes := []*parsers.KV{}
 	if resOK(psRes) {

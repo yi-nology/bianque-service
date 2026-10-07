@@ -64,11 +64,13 @@ func (s *Scheduler) collectAnalyzerGroups(domains []fanoutChild, wantSource bool
 }
 
 // guidanceReport 调度引导话术报告（意图消歧/链不可用/P5 自答共用形态：调度 Agent、
-// 中置信、in-scope）。
+// 中置信、in-scope）。引导话术是回答不是诊断——统一落 answer 档（批次二百一十七
+// 追加一），直答大纲收口；构造器单点设档，全调用位（消歧/链停用/P5）同批生效。
 func guidanceReport(symptom, conclusion, summary string) *protocol.Report {
 	return &protocol.Report{
 		AgentName:  "运维任务调度Agent",
 		Domain:     "调度",
+		Profile:    protocol.ProfileAnswer,
 		Symptom:    symptom,
 		Conclusion: conclusion,
 		Confidence: protocol.ConfidenceMedium,

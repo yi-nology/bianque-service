@@ -417,7 +417,17 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 				"P5 自答：凭证配置接入引导卡"), nil
 		}
 		if s.d().Search != nil {
-			return s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
+			rep, err := s.simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
+			if err != nil {
+				return nil, err
+			}
+			// P5 调研也是回答不是诊断（批次二百一十七追加一）：websearch 产物落 answer
+			// 档。设档在调用位不在流内——simpleAgentFlow 是通用直派流（:427 服务运维
+			// 专家直派），ask-ops 等带真实采集的报告保持诊断大纲。
+			if rep != nil {
+				rep.Profile = protocol.ProfileAnswer
+			}
+			return rep, nil
 		}
 		return guidanceReport("检测对象：无（概念类问题，不涉及主机）",
 			"概念/操作方法类问题：未接入公开资料检索（可在 etc 配置 websearch.base_url 启用 SearXNG 调研），请描述具体主机问题（如「检查本机内存」「检查 SSH 暴力破解风险」「需要 kill 占内存进程的修复方案」）",

@@ -3,6 +3,21 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十七追加一 · answer 档二期收编（引导话术+P5 websearch）
+
+### Added
+- **guidanceReport 单点设 answer 档**（`flows_helpers.go` 构造器）：意图消歧/链不存在/
+  链已停用/P5 自答共用构造器，一处设档全调用位生效——引导话术是回答不是诊断，
+  直答大纲收口（symptom 元数据占位不再显形）。
+- **P5 websearch 调用位设档**（`scheduler.go` TargetSelf 分支）：检索调研产物落 answer
+  档；设档在调用位不在 `simpleAgentFlow` 流内——该流是通用直派面（ask-ops 等带真实
+  采集的运维专家共用，:427），其报告保持诊断大纲。
+
+### 验证
+guidanceReport 构造/渲染形态内测 + P5 概念题流级断言（「什么是TCP协议」→引导降级
+路径终报 answer 档落库）两新测；全量 go test 绿（CGO_ENABLED=0）+archcheck 过；
+e2e 8989 全量 675/0 大满贯。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十七 · 报告双形态档（通用轨直答大纲）
 
 ### Added

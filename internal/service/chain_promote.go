@@ -54,8 +54,16 @@ func (s *ChainSvc) PromoteDraft(ctx context.Context, sessionID string) (ChainPro
 	if err != nil {
 		return ChainPromoteDraft{}, err
 	}
-	if issues := promoteEligibility(sess, promoteRoutedTarget(ctx, s.db, sessionID)); len(issues) > 0 {
+	if issues := promoteEligibility(sess); len(issues) > 0 {
 		return ChainPromoteDraft{Issues: issues, Message: "该会话暂不可沉淀为工作流"}, nil
+	}
+	// 模板来源判定（实弹修正：workflow/ 前缀≠模板来源——fault-diagnosis 是平台内置
+	// 编排恰是主草稿源）：target 能解析到存储模板/包声明链才拒，内置编排放行。
+	target := promoteRoutedTarget(ctx, s.db, sessionID)
+	if strings.HasPrefix(target, "workflow/") && s.chainSourceExists(ctx, target) {
+		return ChainPromoteDraft{Issues: []string{
+			"该会话由工作流（" + target + "）承接，已有模板本体——请直接编辑该工作流"},
+			Message: "该会话暂不可沉淀为工作流"}, nil
 	}
 	events, err := promoteStepEvents(ctx, s.db, sessionID)
 	if err != nil {
@@ -85,7 +93,7 @@ func (s *ChainSvc) PromoteDraft(ctx context.Context, sessionID string) (ChainPro
 }
 
 // promoteEligibility 可沉淀判定（窄口径，用户拍板四点之二）。返回问题清单（空=可沉淀）。
-func promoteEligibility(sess *model.Session, routedTarget string) []string {
+func promoteEligibility(sess *model.Session) []string {
 	var issues []string
 	if sess.Status != model.SessionSucceeded {
 		issues = append(issues, "仅成功收口（succeeded）的会话可沉淀")
@@ -96,10 +104,23 @@ func promoteEligibility(sess *model.Session, routedTarget string) []string {
 	if model.IsMachineCreator(sess.Creator) {
 		issues = append(issues, "机器身份会话（告警/自动化/评测）不可沉淀")
 	}
-	if strings.HasPrefix(routedTarget, "workflow/") {
-		issues = append(issues, "该会话由工作流（"+routedTarget+"）承接，已有模板本体——请直接编辑该工作流")
-	}
 	return issues
+}
+
+// chainSourceExists 模板来源判定：slug 解析到存储模板（DB）或包声明链=已有模板本体，
+// 沉淀无增益；workflow/fault-diagnosis 等内置编排不在两集合，放行（沉淀主草稿源）。
+func (s *ChainSvc) chainSourceExists(ctx context.Context, slug string) bool {
+	if slug == "" {
+		return false
+	}
+	if s.db != nil {
+		var n int64
+		if err := s.db.WithContext(ctx).Model(&model.ChainTemplate{}).
+			Where("slug = ?", slug).Count(&n).Error; err == nil && n > 0 {
+			return true
+		}
+	}
+	return s.packChainTemplate(slug) != nil
 }
 
 // promoteRoutedTarget 首条 intent_routed 的 target（模板来源判定：workflow/ 前缀=链承接）。

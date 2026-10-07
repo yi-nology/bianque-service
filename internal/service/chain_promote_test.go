@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -85,24 +86,34 @@ func TestExtractDraftNodesShellOnlyAndMultiGroup(t *testing.T) {
 
 func TestPromoteEligibility(t *testing.T) {
 	ok := &model.Session{Status: model.SessionSucceeded, Entry: "incident", Creator: "user:1"}
-	if issues := promoteEligibility(ok, "specialists/memory-analysis"); len(issues) != 0 {
+	if issues := promoteEligibility(ok); len(issues) != 0 {
 		t.Fatalf("合格会话不应有 issues: %v", issues)
 	}
 	cases := []struct {
-		sess   model.Session
-		target string
-		want   string
+		sess model.Session
+		want string
 	}{
-		{model.Session{Status: model.SessionFailed, Entry: "incident", Creator: "user:1"}, "", "succeeded"},
-		{model.Session{Status: model.SessionSucceeded, Entry: "chain", Creator: "user:1"}, "", "incident"},
-		{model.Session{Status: model.SessionSucceeded, Entry: "incident", Creator: "automation:9"}, "", "机器身份"},
-		{model.Session{Status: model.SessionSucceeded, Entry: "incident", Creator: "user:1"}, "workflow/fault-diagnosis", "模板本体"},
+		{model.Session{Status: model.SessionFailed, Entry: "incident", Creator: "user:1"}, "succeeded"},
+		{model.Session{Status: model.SessionSucceeded, Entry: "chain", Creator: "user:1"}, "incident"},
+		{model.Session{Status: model.SessionSucceeded, Entry: "incident", Creator: "automation:9"}, "机器身份"},
 	}
 	for i, c := range cases {
-		issues := promoteEligibility(&c.sess, c.target)
+		issues := promoteEligibility(&c.sess)
 		if len(issues) == 0 || !strings.Contains(issues[0], c.want) {
 			t.Fatalf("用例 %d 应含 %q: %v", i, c.want, issues)
 		}
+	}
+}
+
+func TestChainSourceExists(t *testing.T) {
+	// 空 deps（无 DB/无包链缝）：内置编排 slug（fault-diagnosis）放行——沉淀主草稿源。
+	s := &ChainSvc{}
+	ctx := context.Background()
+	if s.chainSourceExists(ctx, "workflow/fault-diagnosis") {
+		t.Fatal("内置编排不应判为模板来源")
+	}
+	if s.chainSourceExists(ctx, "") {
+		t.Fatal("空 slug 应判不存在")
 	}
 }
 

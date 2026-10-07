@@ -560,7 +560,7 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automatio
 # 时巡检方案挂 waiting_approval 须先批准；无夹具时直通 succeeded）——FR-11 契约只
 # 关心「succeeded → 建议」，两种形态都被下面的 succeeded 等待与建议断言覆盖。
 SIDS=$(create_session "执行例行巡检并输出负载结论" "patrol")
-NAID=$(wait_approval "$SIDS" 40)
+NAID=$(wait_approval "$SIDS" 90)  # 40→90（批次二百零八实弹：方案夹具下 change-control 出方案可慢于 40s，免审分支误判即级联三红）
 if [ -n "$NAID" ]; then
   curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$NAID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null && pass "A29 巡检方案批准" || fail "A29 批准失败"
 else

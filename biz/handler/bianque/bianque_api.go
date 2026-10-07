@@ -216,6 +216,21 @@ func sseRelease(identity string) {
 	}
 }
 
+// toBusEventRows 库存事件 → 总线线格式（format=json 回填与 SSE 回放共用单源）。
+// model.Event 的 JSON 时间字段是 created_at，前端 WireEvent 契约是 occurred_at——
+// 直吐库存行曾致前端轮次折叠归并全废，待审批卡被折进「已完成本轮」组且自动定位
+// 静默失效（二百一十一 sess-1007-k5sfsw2x 实弹）。
+func toBusEventRows(evs []model.Event) []eventbus.Event {
+	out := make([]eventbus.Event, 0, len(evs))
+	for _, e := range evs {
+		var payload map[string]any
+		_ = json.Unmarshal(e.Payload, &payload)
+		out = append(out, eventbus.Event{ID: e.ID, SessionID: e.SessionID, CaseID: e.CaseID, StepID: e.StepID,
+			Type: e.Type, Level: e.Level, Payload: payload, OccurredAt: e.CreatedAt})
+	}
+	return out
+}
+
 func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	var req session.GetSessionEventsReq
 	if !bindReq(c, &req, "请求参数非法") {
@@ -241,7 +256,8 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 			mw.Fail(ctx, c, err)
 			return
 		}
-		mw.SuccessResp(c, evs)
+		// 必须经 toBusEventRows 转线格式：直吐 model.Event 缺 occurred_at（二百一十一）。
+		mw.SuccessResp(c, toBusEventRows(evs))
 		return
 	}
 	if !sseAcquire(viewerOf(c).Identity) {
@@ -277,11 +293,8 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 			return true
 		}
 		*drained = len(events) < 500
-		for _, e := range events {
-			var payload map[string]any
-			_ = json.Unmarshal(e.Payload, &payload)
-			if !emit(eventbus.Event{ID: e.ID, SessionID: e.SessionID, CaseID: e.CaseID, StepID: e.StepID,
-				Type: e.Type, Level: e.Level, Payload: payload, OccurredAt: e.CreatedAt}) {
+		for _, ev := range toBusEventRows(events) {
+			if !emit(ev) {
 				return false
 			}
 		}

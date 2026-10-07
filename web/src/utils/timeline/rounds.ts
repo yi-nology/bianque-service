@@ -37,6 +37,13 @@ function roundStatusOf(finished: WireEvent): RoundStatus {
   return 'succeeded';
 }
 
+// 含待审批卡的组永不默认折叠（二百一十一防御纵深）：轮次时间归并出任何偏差（如历史
+// 数据缺 occurred_at 致收尾事件错位关组）都不允许把审批卡藏进「已完成」摘要里——
+// sess-1007-k5sfsw2x 实弹：待审批卡被折进折叠组，用户误读会话已收尾。
+function groupHasPendingApproval(group: TimelineItem[]): boolean {
+  return group.some((it) => it.kind === 'approval' && it.approval.status === 'pending');
+}
+
 // buildRounds 轮分段：user-msg / session-start / 终态报告独立成段（关键节点外露）；
 // 其余工作项滚入当前轮组，session_finished 事件（按 occurred_at 与 items 归并）关闭轮组。
 // 异常轮（failed/interrupted）默认展开——错误上下文不该被折叠藏起来（对标 ZCode
@@ -65,7 +72,7 @@ export function buildRounds(items: TimelineItem[], finished: WireEvent[]): Round
     segs.push({
       kind: 'group', items: group, key: `g-${groupKey || `c${closer.id}`}`,
       status, count: group.length, startedAt, endedAt: closer.occurred_at,
-      collapsible: status === 'succeeded' || status === 'needs_review',
+      collapsible: (status === 'succeeded' || status === 'needs_review') && !groupHasPendingApproval(group),
     });
     group = [];
     groupKey = '';

@@ -5,6 +5,7 @@
 import { useEffect, useRef } from 'react';
 import { clientId, notifyUnauthorized, token, TOKEN_CHANGED_EVENT } from '../api/client';
 import { useSessionStore } from '../store/sessionStore';
+import { normalizeWireEvent } from '../utils/wireEvent';
 import type { WireEvent } from '../types/domain';
 
 const BASE_BACKOFF_MS = 1000;
@@ -37,7 +38,7 @@ export async function backfillEvents(
       e.id = Number(e.id ?? 0);
       if (!Number.isFinite(e.id)) continue; // NaN/Infinity 会污染游标，丢弃该帧
       cursor = Math.max(cursor, e.id);
-      apply(e);
+      apply(normalizeWireEvent(e));
     }
     if (evs.length < EVENT_PAGE_SIZE) break; // 短页=已到尾
   }
@@ -101,7 +102,8 @@ export function useSessionEvents(sessionID: string | null): void {
         // 防御：Number 解析出 NaN/Infinity 会永久污染游标（后续 after=NaN 全部失败），丢弃该帧
         if (!Number.isFinite(e.id)) return;
         cursor.current = Math.max(cursor.current, e.id);
-        applyEvent(e);
+        // normalizeWireEvent 兜底：服务端旧版本/代理改写致帧缺 occurred_at 时从 created_at 归一
+        applyEvent(normalizeWireEvent(e));
       } catch {
         /* 心跳等不可解析帧忽略 */
       }

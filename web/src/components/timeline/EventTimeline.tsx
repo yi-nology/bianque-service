@@ -488,7 +488,10 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
         push(toTimelineItem(seg.item, verdicts, reportCharts, readonly), findTextOf(seg.item), jumpKeyOf(seg.item));
         continue;
       }
-      const forceOpen = seg.status === 'live' || seg.status === 'failed' || seg.status === 'interrupted';
+      // live/failed/interrupted 恒展开；含待审批卡的组由 buildRounds 置 collapsible=false
+      //（二百一十一防御纵深）——此处必须同步认 !collapsible，否则摘要行仍会把审批卡
+      // 整组替换掉，待审批自动定位选择器落空。
+      const forceOpen = !seg.collapsible || seg.status === 'failed' || seg.status === 'interrupted';
       if (!forceOpen && !roundExpanded[seg.key]) {
         props.push(roundSummaryItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: true }))));
         texts.push('');

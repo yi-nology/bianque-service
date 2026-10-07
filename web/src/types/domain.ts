@@ -71,6 +71,8 @@ export const EVENT_TYPES = [
 export type EventType = (typeof EVENT_TYPES)[number] | (string & {});
 
 // SSE 帧即 eventbus.Event 的 JSON（internal/engine/eventbus/eventbus.go L14-23）。
+// created_at：REST format=json 回填形（model.Event 序列化）才有的字段——与 occurred_at
+// 同一时间戳的旧名，入口处经 normalizeWireEvent 归一到 occurred_at（二百一十一）。
 export interface WireEvent {
   id: number;
   type: EventType;
@@ -80,6 +82,7 @@ export interface WireEvent {
   step_id?: number;
   payload?: Record<string, unknown>;
   occurred_at: string;
+  created_at?: string;
 }
 
 // ── protocol.Report 的 TS 镜像（internal/engine/protocol/report.go L147-170）──

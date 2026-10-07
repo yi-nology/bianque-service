@@ -856,3 +856,100 @@ describe('aggregateAuditNotices（经 buildTimeline）', () => {
     expect(items.some((i) => i.kind === 'notice' && i.text.includes('次工具调用'))).toBe(false);
   });
 });
+
+// ── 二百一十一：REST 回填事件缺 occurred_at 根治回归 ──
+// 实弹 sess-1007-k5sfsw2x：format=json 下发 model.Event 序列化形（时间字段 created_at），
+// buildRounds 全靠 occurred_at 归并轮次 → 收尾事件堆到循环尾结算 → 尾轮（含待审批卡）
+// 被首轮旧 closer 按「已完成」折叠。三层修复各钉一测。
+import { normalizeWireEvent } from './wireEvent';
+
+// REST 回填形：只有 created_at，无 occurred_at（服务端修复前的真实线形态）。
+function restShape(
+  id: number,
+  type: string,
+  createdAt: string,
+  payload?: Record<string, unknown>,
+  stepId?: number,
+): WireEvent {
+  return {
+    id, type, level: 'info', session_id: session.session_id, payload,
+    ...(stepId !== undefined ? { step_id: stepId } : {}),
+    created_at: createdAt,
+  } as WireEvent;
+}
+
+describe('normalizeWireEvent（二百一十一）', () => {
+  it('REST 形（只有 created_at）补 occurred_at；SSE 形原样透传；双字段齐 occurred_at 优先', () => {
+    const backfilled = normalizeWireEvent(restShape(1, 'user_input', '2026-01-01T00:00:01Z', { text: '查' }));
+    expect(backfilled.occurred_at).toBe('2026-01-01T00:00:01Z');
+
+    const sse = normalizeWireEvent(ev({ id: 2, type: 'text', occurred_at: '2026-01-02T00:00:00Z' }));
+    expect(sse.occurred_at).toBe('2026-01-02T00:00:00Z');
+
+    const both = normalizeWireEvent({
+      ...restShape(3, 'text', '2026-01-03T00:00:00Z'),
+      occurred_at: '2026-01-03T01:00:00Z',
+    } as WireEvent);
+    expect(both.occurred_at).toBe('2026-01-03T01:00:00Z');
+  });
+});
+
+describe('buildRounds 待审批组折叠防御（二百一十一）', () => {
+  const approvalView: ApprovalView = {
+    approval_id: 'a1',
+    case_id: 'c1',
+    session_id: 's1',
+    status: 'pending',
+    request_type: 'upgrade',
+    risk_level: 4,
+    decision_note: '',
+    llm_risk_assessment: '',
+    plan_report: '## 方案',
+    expires_at: '2026-01-01T01:00:00Z',
+    decided_by: '',
+    created_at: '2026-01-01T00:08:00Z',
+  };
+  // 两轮会话：首轮收尾（succeeded，带一个工作步骤）+ 尾轮审批提请（waiting_approval
+  // 会话的真实形态）。
+  const roundEvents = (normalize: (e: WireEvent) => WireEvent): WireEvent[] =>
+    [
+      restShape(1, 'user_input', '2026-01-01T00:00:01Z', { text: '评估' }),
+      restShape(2, 'session_created', '2026-01-01T00:00:02Z', { entry: 'incident' }),
+      restShape(3, 'step_started', '2026-01-01T00:00:10Z', { depth: 1, agent: 'platform/generalist' }, 11),
+      restShape(4, 'session_finished', '2026-01-01T00:05:00Z', { status: 'succeeded' }),
+      restShape(5, 'user_input', '2026-01-01T00:06:00Z', { text: '按建议执行' }),
+      restShape(6, 'session_created', '2026-01-01T00:06:01Z', { entry: 'incident' }),
+      restShape(7, 'approval_requested', '2026-01-01T00:08:00Z', { approval_id: 'a1' }),
+    ].map(normalize);
+  const roundSteps = (): StepView[] => [{ ...step(11, 'succeeded', 'platform/generalist'), started_at: '2026-01-01T00:00:10Z' }];
+  const waiting = { ...session, status: 'waiting_approval' as const };
+
+  it('回归：回填形事件经归一化后轮次正确闭合，尾轮审批卡留在 live 组', () => {
+    const evs = roundEvents(normalizeWireEvent);
+    const items = buildTimeline(waiting, roundSteps(), evs, { a1: approvalView }, null);
+    const segs = buildRounds(items, evs.filter((e) => e.type === 'session_finished'));
+    const tail = segs[segs.length - 1];
+    expect(tail.kind).toBe('group');
+    expect(tail.collapsible).toBe(false);
+    expect((tail.items ?? []).some((it) => it.kind === 'approval')).toBe(true);
+    // 首轮组正常闭合可折叠（归并恢复后既有行为不回归）
+    const first = segs.find((s) => s.kind === 'group' && s.status === 'succeeded');
+    expect(first?.collapsible).toBe(true);
+  });
+
+  it('防御纵深：时间归并失效（无归一化）时，含待审批卡的组也不得默认折叠', () => {
+    const evs = roundEvents((e) => e);
+    const items = buildTimeline(waiting, [], evs, { a1: approvalView }, null);
+    const segs = buildRounds(items, evs.filter((e) => e.type === 'session_finished'));
+    for (const seg of segs) {
+      if (seg.kind !== 'group') continue;
+      const hasPending = (seg.items ?? []).some(
+        (it) => it.kind === 'approval' && it.approval.status === 'pending',
+      );
+      if (hasPending) expect(seg.collapsible).toBe(false);
+    }
+    // 尾轮组（含审批卡）必须可渲染展开态：不能落进 roundSummaryItem 摘要
+    const tail = segs[segs.length - 1];
+    expect((tail.items ?? []).some((it) => it.kind === 'approval')).toBe(true);
+  });
+});

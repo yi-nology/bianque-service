@@ -3,6 +3,23 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十一 · 待审批卡折叠根治（事件线格式契约归位）
+
+### Fixed
+- **REST 事件回填补 `occurred_at`**（sess-1007-k5sfsw2x 实弹诊断）：`format=json`
+  回填路径此前直吐 `model.Event` 序列化形（时间字段 `created_at`），而前端
+  `WireEvent` 契约是 `occurred_at`（SSE 路径由 `eventbus.Event` 补齐）——缺映射致
+  `buildRounds` 轮次归并拿 undefined 比较、收尾事件全堆循环尾结算，尾轮（含审批卡）
+  被首轮旧收尾事件按「已完成」默认折叠，待审批自动定位因元素未渲染静默失效。
+  修复=`toBusEventRows` 单源（JSON 回填与 SSE 回放双路复用，一并下发 occurred_at
+  且不再双写 created_at）。
+- **前端事件入口归一化兜底**：`normalizeWireEvent`（`utils/wireEvent.ts`）在回填与
+  SSE 帧入口单点归一 `occurred_at ??= created_at`，兼容旧服务端/分享页路径；同根因
+  连带恢复图表按轮归属、思维流与诊断大脑时间戳、轮耗时显示（均读 occurred_at）。
+- **防御纵深：含待审批卡的轮组永不默认折叠**：`buildRounds` 对组内含 pending 审批
+  项的组强制 `collapsible=false`，渲染层同步认 `!collapsible` 强制展开——时间归并
+  再出任何偏差，审批卡不允许被藏进「已完成本轮」摘要。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十 · 兼容逻辑全量清扫（老版本退役）
 
 ### Removed

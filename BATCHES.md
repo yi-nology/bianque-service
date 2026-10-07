@@ -186,3 +186,4 @@
 > memory bianque-batch118-119 条目）。
 
 | 二百一十二发版注记（10-07 晚） | 5c7d1f5 已上 215（第 63 次发版位，19:5x rsync 无 --experts；健康三绿/console 200/双侧 sha256 一致 10da872a/-version 核对——本轮零竞速干净落位）。**e2e 全量 8987=675/0 大满贯**：A16/A29 审批批准与 P11 装包以无 operator 新契约 body 实弹全过（旧客户端多发键=JSON 绑定天然忽略的滚动兼容语义一并实证）。至此二百一十扫尾挂账清零：仓内代码面+IDL wire 面旧版本兼容全数退役 | ZCode 会话（本会话） | 部署+e2e 实弹全过 |
+| 对齐部署注记（10-07 晚） | 053cec0（master HEAD）已上 215：c8af54f→HEAD 仅差一笔 docs 提交，按第 38 次「版本串对齐」先例重部署（不占批次号）。验证全过：双侧 sha256 一致 b6ed88e5/-version=053cec0/health 三绿+overall ok/console 200；**二百一十三前端 bundle 标记实弹**（index-DzbKcO0E.js 内「新会话」×3、「新建诊断」归零）；**真会话冒烟 sess-1007-cxy7mxxy succeeded**（query 入口→本机负载采集，120s 收敛，真模型全链）。同窗清尾：生产 pending_clarify 旧格式行 2 行清零（二一十收尾的数据面最后一环）/本地旧 worktree 7 个 ~9.7G/215 备份堆 240 件 8.2G→留 3+3 个回滚点 333M（剪枝惯例=主+tools 各留 3，入部署记忆）。产线六面（代码/IDL wire/前端路由/DDL/生产数据/服务器磁盘）旧版本痕迹清零 | ZCode 会话（本会话） | 部署+验证全过 |

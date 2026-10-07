@@ -70,9 +70,40 @@ type AgentDef struct {
 	DispatchAllow   []string    `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
 	ApprovalSubject bool        `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
 	// Pluggable 插拔开关（平台化新字段）：nil=true；false=基座锁定（页面不可禁用）。
-	Pluggable *bool             `yaml:"pluggable"`
-	Extras    map[string]string `yaml:"-"` // ui.yaml extra_fields（名册卡片增强，spec §6）
-	baseDir   string            `yaml:"-"` // 资产解析基目录（包内相对路径的根）
+	Pluggable *bool `yaml:"pluggable"`
+	// SpawnableBy spawn 白名单（批次二百零九 R4 二期/GE 二期，spec §3.4）：声明「谁可以
+	// spawn 本专家」——调用方 slug 列表。空=无人可派（缺省拒，权限即拓扑：spawn 自由度
+	// 只来自声明，不来自工具面持有）。未声明调用方一律 dispatch_agent 拒。
+	SpawnableBy []string          `yaml:"spawnable_by"`
+	Extras      map[string]string `yaml:"-"` // ui.yaml extra_fields（名册卡片增强，spec §6）
+	baseDir     string            `yaml:"-"` // 资产解析基目录（包内相对路径的根）
+}
+
+// SpawnableByCaller spawn 许可判定（笼子 1：可 spawn 名单=拓扑裁定）。
+func (d *AgentDef) SpawnableByCaller(caller string) bool {
+	for _, c := range d.SpawnableBy {
+		if c == caller {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSpawnTool spawn 原语持有判定（笼子 2：深度=1 层——spawn 目标工具面含任一 spawn
+// 原语即拒，杜绝孙辈；代码钉死不委托 seed 自律）。grant 形态：server:platform 单条
+// allow 列表（generalist 同款）。
+func (d *AgentDef) HasSpawnTool() bool {
+	for _, g := range d.Tools {
+		if g.Server != "platform" {
+			continue
+		}
+		for _, a := range g.Allow {
+			if a == "dispatch_agent" || a == "dispatch_explore" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // deriveSkills 从 SkillRefs 派生名字列表（裸串形态等价 {name}）。直接构造 def（测试/旧

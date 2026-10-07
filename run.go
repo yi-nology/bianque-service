@@ -831,6 +831,23 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		builtinRegistry["dispatch_explore"] = exploreTool
 	}
+	// dispatch_agent 拓扑内通用化 spawn（批次二百零九 R4 二期/GE 二期）：授予 platform/
+	// generalist（seed）；笼子（spawnable_by 声明制/深度 1/预算）在 Runner.DispatchAgent
+	// 代码钉死，caller 从请求 ctx 的 MetaCaller 读（引擎组装非 LLM 可控）。执行缝同款
+	// 现役 Runner 缝——Resync 热替换后派工永远走新 Runner。
+	{
+		agentTool, aerr := enginetools.NewDispatchAgent(func(ctx context.Context, sessionID, caller, host, cluster, target, instruction string) (string, error) {
+			rn := sched.Deps().Runner
+			if rn == nil {
+				return "", fmt.Errorf("引擎未就绪")
+			}
+			return rn.DispatchAgent(ctx, sessionID, caller, host, cluster, target, instruction)
+		})
+		if aerr != nil {
+			return fmt.Errorf("dispatch_agent 装配失败: %w", aerr)
+		}
+		builtinRegistry["dispatch_agent"] = agentTool
+	}
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
 	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时

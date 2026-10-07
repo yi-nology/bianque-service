@@ -14,12 +14,16 @@ skills:
 # 站内知识检索 + 会话记忆检索 + 公开资料检索 + 已配置服务只读查询（http_query，批次
 # 一百八十六：目标钉死凭证实例 base_url、GET-only、响应限长——消费轴泛化面，配完即可问）
 # + dispatch_explore 受限并行勘探（批次一百九十二 R4/B2：≤3 路只读子任务，成员/深度/
-# 预算代码钉死——ZCode 式「多路 Explore」的治理化形态）。
+# 预算代码钉死——ZCode 式「多路 Explore」的治理化形态）
+# + dispatch_agent 拓扑内通用化 spawn（批次二百零九 R4 二期/GE 二期：可派声明
+# spawnable_by 含本专家的任意专家；笼子（声明制/深度 1/预算）Runner 代码钉死，子面
+# 审批义务随子走不放大）。
 # 无任何采集/执行/变更类工具。
 tools:
 - server: platform
-  allow: [search_knowledge, memory_search, web_search, http_query, dispatch_explore]
-# 无出站派发边：顾问面不能派生任何子任务/执行体（权限即拓扑——spawn 自由度不开放）。
+  allow: [search_knowledge, memory_search, web_search, http_query, dispatch_explore, dispatch_agent]
+# 无路由派发边（dispatch_allow=意图路由派发面，与 spawn 工具面正交——spawn 自由度由
+# spawnable_by 声明制约束在 Runner 笼子里，权限即拓扑）。
 dispatch_allow: []
 route_priority: P4
 # route_desc 即 LLM 候选面描述（buildRoutes 同源）：无 route_keywords——通用轨只由

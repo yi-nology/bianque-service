@@ -10,12 +10,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/im"
@@ -443,50 +441,6 @@ func (s *ImSvc) decryptFields(ctx context.Context, ref string, keys []string) (m
 		fields[k] = all[k]
 	}
 	return fields, ""
-}
-
-// SyncFromConf yaml im.channels 一次性幂等 seed（批次九十三兼容迁移）：slug 不存在
-// 才插（source=conf）；env 凭证双非空 → 自动建 conf-<slug> 凭证实例（值密封）并挂
-// 引用（215 升级零操作无感迁移），env 空 → 落库 disabled 等补凭证。loopback 与
-// 未知 kind 不入库（前者 conf 旧路径装配，后者照旧告警跳过）。
-func (s *ImSvc) SyncFromConf(ctx context.Context, channels []conf.IMChannel) {
-	for _, ch := range channels {
-		if ch.Kind != "lark" {
-			continue
-		}
-		if _, err := repo.GetImChannelBySlug(ctx, s.db, ch.ID); err == nil {
-			continue // 已存在（二次启动/用户已接管）：幂等跳过——conf 后续修改不再生效
-		}
-		credRef := ""
-		enabled := ch.Enabled
-		appID, appSecret := os.Getenv(ch.AppIDEnv), os.Getenv(ch.AppSecretEnv)
-		if ch.AppIDEnv != "" && ch.AppSecretEnv != "" && appID != "" && appSecret != "" {
-			credName := "conf-" + ch.ID
-			if _, err := s.creds.Get(ctx, credName); err != nil {
-				if _, cerr := s.creds.Create(ctx, "lark", credName,
-					map[string]string{"app_id": appID, "app_secret": appSecret}, nil, "", "", ""); cerr != nil { // 批次九十四 Create 扩 scope/team/creator 三参（机器搬家=global）
-					fmt.Printf("[im] conf 通道 %s 凭证搬家失败: %v（落库为 disabled 待补）\n", ch.ID, cerr)
-					enabled = false
-				} else {
-					credRef = credName
-				}
-			} else {
-				credRef = credName // 同名实例已在（重复 seed）：直接挂引用
-			}
-		} else {
-			enabled = false // env 展不开：待补凭证（页面显形引导）
-		}
-		row := &model.ImChannel{
-			Slug: ch.ID, Kind: ch.Kind, Enabled: enabled,
-			Expert: ch.Expert, Entry: defaultStr(ch.Entry, "incident"), Host: defaultStr(ch.Host, "localhost"),
-			GroupRouting: ch.GroupRouting, CredentialRef: credRef, Source: "conf",
-		}
-		if err := repo.CreateImChannel(ctx, s.db, row); err != nil {
-			fmt.Printf("[im] conf 通道 %s seed 失败: %v\n", ch.ID, err)
-			continue
-		}
-		fmt.Printf("[im] conf 通道 %s 已 seed 入库（source=conf；后续配置改动以控制台为准）\n", ch.ID)
-	}
 }
 
 // defaultStr 空值兜底。

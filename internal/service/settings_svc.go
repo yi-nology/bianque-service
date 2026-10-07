@@ -20,8 +20,6 @@ import (
 
 // bq_setting 键名。
 const (
-	settingKeyOverrides  = "llm.overrides"        // 文件配置覆盖（JSON，旧单模型通道；作档案缺失时的种子）
-	settingKeyAPIKey     = "llm.api_key"          // API Key 密封密文（旧单模型通道）
 	settingKeyGovernance = "governance.overrides" // 治理/通知覆盖（JSON）
 	settingKeyProfiles   = "llm.profiles"         // 多模型档案+角色分配（JSON）
 	settingKeyPricing    = "llm.pricing"          // 定价覆盖（JSON map[模型名]单价）
@@ -30,48 +28,6 @@ const (
 	settingKeyModelPolicy = "llm.model_policy"
 	profileKeyPrefix      = "llm.profile_key." // 档案 API Key 密封行前缀（+档案名）
 )
-
-// llmOverrides 覆盖层字段：指针三态——nil=未覆盖（用文件基座）；0 值语义由字段注释定。
-type llmOverrides struct {
-	BaseURL         *string `json:"base_url,omitempty"`
-	APIKeyEnv       *string `json:"api_key_env,omitempty"`
-	Model           *string `json:"model,omitempty"`
-	StrongModel     *string `json:"strong_model,omitempty"`
-	FallbackModel   *string `json:"fallback_model,omitempty"`
-	TimeoutSeconds  *int    `json:"timeout_seconds,omitempty"`
-	ContextTokens   *int    `json:"context_tokens,omitempty"`
-	MaxOutputTokens *int    `json:"max_output_tokens,omitempty"`
-}
-
-// apply 把覆盖层合并到文件基座（nil 字段保持基座值；空串/0 覆盖=显式回落基座）。
-func (o *llmOverrides) apply(base conf.LLMConfig) conf.LLMConfig {
-	out := base
-	if o.BaseURL != nil {
-		out.BaseURL = *o.BaseURL
-	}
-	if o.APIKeyEnv != nil {
-		out.APIKeyEnv = *o.APIKeyEnv
-	}
-	if o.Model != nil {
-		out.Model = *o.Model
-	}
-	if o.StrongModel != nil {
-		out.StrongModel = *o.StrongModel
-	}
-	if o.FallbackModel != nil {
-		out.FallbackModel = *o.FallbackModel
-	}
-	if o.TimeoutSeconds != nil {
-		out.Timeout = conf.Duration(time.Duration(*o.TimeoutSeconds) * time.Second)
-	}
-	if o.ContextTokens != nil {
-		out.ContextTokens = *o.ContextTokens
-	}
-	if o.MaxOutputTokens != nil {
-		out.MaxOutputTokens = *o.MaxOutputTokens
-	}
-	return out
-}
 
 // LLMProbe 单次探测结论（不经 mock 桩，直打目标端点）。
 type LLMProbe struct {

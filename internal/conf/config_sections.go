@@ -65,37 +65,8 @@ type VerdictJudgeConfig struct {
 // JudgeOn 合议层总开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不再强写）。
 func (v VerdictJudgeConfig) JudgeOn() bool { return v.Enabled == nil || *v.Enabled }
 
-// AlertChainRoute 告警→诊断链路由规则（spec 2026-09-18-chain-v2-workflow §13.2）：
-// severity/source 空=任意档/任意源；labels 全部键值命中才算命中；首条命中的规则生效。
-type AlertChainRoute struct {
-	Severity string            `yaml:"severity"`
-	Source   string            `yaml:"source"`
-	Labels   map[string]string `yaml:"labels"`
-	Chain    string            `yaml:"chain"` // 诊断链 slug（不存在/停用 → 落回 severity 缺省映射）
-}
-
 // GuardOn 身份守卫开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不强写）。
 func (c Config) GuardOn() bool { return c.IdentityGuard.Enable == nil || *c.IdentityGuard.Enable }
-
-// IMChannel 入站通道配置（conf im.channels[]）——批次九十三起降级为**一次性幂等
-// seed 源**：首启把通道落库（bq_im_channel，source=conf），此后以控制台 IM 页为单
-// 源，conf 后续修改不再生效。凭证 env 引用（app_id_env/app_secret_env）在 seed 时
-// 就地展开并密封进凭证平面（conf-<slug> 实例）；env 展不开则落库 disabled 待补。
-// kind=lark 才入库；loopback 维持本配置直装配（调试件不入库）。Expert 钉住专家
-// （空=自动路由）。
-type IMChannel struct {
-	ID           string `yaml:"id"`
-	Kind         string `yaml:"kind"`
-	Enabled      bool   `yaml:"enabled"`
-	AppIDEnv     string `yaml:"app_id_env"`
-	AppSecretEnv string `yaml:"app_secret_env"`
-	Expert       string `yaml:"expert"`
-	Entry        string `yaml:"entry"` // 缺省 incident
-	Host         string `yaml:"host"`  // 缺省 localhost
-	// GroupRouting 群聊路由二态（批次八十五）：shared（缺省）=群一个会话；
-	// member=按成员各一会话（绑定键追加 sender）。仅影响 group 消息。
-	GroupRouting string `yaml:"group_routing"`
-}
 
 // expandOTelHeaders OTel http 形态导出头引用展开（批次一百八十八 R6b）：值支持
 // $VAR/${VAR} 环境引用，空展开=剔除该头并告警（Langfuse Basic Auth 等密钥不落配置

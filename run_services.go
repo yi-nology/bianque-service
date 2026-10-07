@@ -278,7 +278,6 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
 	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
 	alertRouteSvc := service.NewAlertRouteSvc(db, bus)
-	alertRouteSvc.SyncFromConf(context.Background(), cfg.Alert.ChainRoutes) // conf 路由一次性幂等 seed（批次一百一十二 DB 化：控制台此后单源）
 	alertSvc.SetCorrelation(time.Duration(cfg.Alert.CorrelateWindow), cfg.Alert.ChangeSources) // 关联降噪+变更关联
 	alertSvc.SetLog(log)
 	autoSvc.SetLog(log)

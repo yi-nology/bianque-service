@@ -28,7 +28,7 @@ func setupIMPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App,
 	var imMgr *im.Manager
 	imSvc := service.NewImSvc(db, nil, nil, credStore, bus)
 	imDBRows, _ := repo.ListImChannels(rootCtx, db)
-	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(cfg.IM.Channels) > 0 || len(imDBRows) > 0 {
+	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(imDBRows) > 0 {
 		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db, attSvc))
 		if cfg.IM.Loopback {
 			imLoop = im.NewLoopback("loopback")
@@ -42,22 +42,6 @@ func setupIMPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App,
 			log.Infof("IM 回环通道（member 档）已启用：通道 loopback-m")
 		}
 		imSvc = service.NewImSvc(db, imMgr, imLoop, credStore, bus)
-		for _, imch := range cfg.IM.Channels {
-			switch imch.Kind {
-			case "loopback":
-				if !imch.Enabled {
-					continue
-				}
-				imMgr.Register(im.NewLoopback(imch.ID), im.ChannelDefaults{
-					Entry: imch.Entry, Host: imch.Host, Expert: imch.Expert,
-					GroupRouting: imch.GroupRouting,
-				})
-				log.Infof("IM 回环通道（配置驱动）已装配: %s（群路由 %s）", imch.ID, imch.GroupRouting)
-			default:
-				// lark 等真实通道走 DB seed+Resync（下方）；其余 kind 由 DesiredSpecs
-				// 以占位失败通道显形，不再 conf 直装配（批次九十三）。
-			}
-		}
 		imSvc.SetResync(func() error {
 			specs, err := imSvc.DesiredSpecs(rootCtx)
 			if err != nil {
@@ -66,9 +50,6 @@ func setupIMPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App,
 			imMgr.Resync(rootCtx, specs)
 			return nil
 		})
-		if len(cfg.IM.Channels) > 0 {
-			imSvc.SyncFromConf(rootCtx, cfg.IM.Channels) // yaml 一次性 seed（幂等）
-		}
 		if err := imSvc.ResyncNow(); err != nil {
 			log.Errorf("IM 通道首拉对账失败: %v", err)
 		}

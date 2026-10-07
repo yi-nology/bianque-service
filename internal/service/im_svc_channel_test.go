@@ -12,7 +12,6 @@ import (
 	"time"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
@@ -245,43 +244,3 @@ func TestImChannelTeamScope(t *testing.T) {
 	}
 }
 
-func TestSyncFromConfIdempotentAndCredMigrate(t *testing.T) {
-	svc, db := newImChannelSvc(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	t.Setenv("BQ_T_LARK_ID", "cli-conf")
-	t.Setenv("BQ_T_LARK_SEC", "sec-conf")
-	channels := []conf.IMChannel{
-		{ID: "lark-a", Kind: "lark", Enabled: true, AppIDEnv: "BQ_T_LARK_ID", AppSecretEnv: "BQ_T_LARK_SEC"},
-		{ID: "lark-b", Kind: "lark", Enabled: true, AppIDEnv: "BQ_T_MISSING", AppSecretEnv: "BQ_T_MISSING2"},
-		{ID: "lb", Kind: "loopback", Enabled: true},
-	}
-	svc.SyncFromConf(ctx, channels)
-	svc.SyncFromConf(ctx, channels) // 二次 seed：幂等
-	rows, err := repo.ListImChannels(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("应 seed 两行（loopback 不入库）: %+v", rows)
-	}
-	bySlug := map[string]model.ImChannel{}
-	for _, r := range rows {
-		bySlug[r.Slug] = r
-	}
-	a := bySlug["lark-a"]
-	if !a.Enabled || a.Source != "conf" || a.CredentialRef != "conf-lark-a" {
-		t.Fatalf("lark-a 形态异常: %+v", a)
-	}
-	cred, err := svc.creds.Get(ctx, "conf-lark-a")
-	if err != nil || cred.Type != "lark" {
-		t.Fatalf("env 凭证未搬家: %+v %v", cred, err)
-	}
-	fields, err := svc.creds.DecryptFields(ctx, cred)
-	if err != nil || fields["app_id"] != "cli-conf" || fields["app_secret"] != "sec-conf" {
-		t.Fatalf("搬家值异常: %+v %v", fields, err)
-	}
-	if b := bySlug["lark-b"]; b.Enabled || b.CredentialRef != "" {
-		t.Fatalf("env 缺失应 disabled 待补: %+v", b)
-	}
-}

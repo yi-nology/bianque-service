@@ -78,36 +78,12 @@ type TestLLMReq struct {
 	TimeoutSeconds int
 }
 
-// EffectiveLLM 旧单模型通道生效值（llm.overrides ⊕ 文件基座；Key=环境变量→密封值回落）。
-// 档案存档缺失时的合成种子与旧装配路径仍走它。
-func (s *SettingsSvc) EffectiveLLM(ctx context.Context) (conf.LLMConfig, string, error) {
+// EffectiveLLM 单模型通道生效值（文件基座；Key=环境变量）。批次二百零三起仅文件基座
+// ——llm.overrides/llm.api_key 旧 bq_setting 兼容读已退役（215 实测零行存量）。档案
+// 存档缺失时的合成种子仍走它（新部署 conf llm 段引导语义保留，非遗留）。
+func (s *SettingsSvc) EffectiveLLM(_ context.Context) (conf.LLMConfig, string, error) {
 	merged := s.cfg.LLM
-	raw, err := repo.GetSetting(ctx, s.db, settingKeyOverrides)
-	if err != nil {
-		return merged, "", fmt.Errorf("读设置覆盖层失败: %w", err)
-	}
-	if raw != "" {
-		var o llmOverrides
-		if err := json.Unmarshal([]byte(raw), &o); err != nil {
-			return merged, "", fmt.Errorf("设置覆盖层损坏（%s）: %w", raw, err)
-		}
-		merged = o.apply(merged)
-	}
-	apiKey := os.Getenv(merged.APIKeyEnv)
-	if apiKey == "" {
-		sealed, err := repo.GetSetting(ctx, s.db, settingKeyAPIKey)
-		if err != nil {
-			return merged, "", fmt.Errorf("读 API Key 密封值失败: %w", err)
-		}
-		if sealed != "" && s.key != nil {
-			plain, err := s.key.Open("llm", "api_key", sealed)
-			if err != nil {
-				return merged, "", fmt.Errorf("解封 API Key 失败（主密钥轮换？）: %w", err)
-			}
-			apiKey = string(plain)
-		}
-	}
-	return merged, apiKey, nil
+	return merged, os.Getenv(merged.APIKeyEnv), nil
 }
 
 // loadStoredLLM 读档案存档；不存在返回 ok=false（调用方走旧单模型种子合成）。

@@ -979,8 +979,6 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 专家名册链反向血缘（spec 2026-09-30-chain-skill-pin §4.2）：包链（快照）+ 启用
 	// 自定义链（模板表）两源聚合 expert slug → 引用链清单；停用链自动出列。
 	experts.SetChainRefs(chainRefsFunc(rootCtx, chainsSvc))
-	// 告警→链路由只读面数据源（conf 快照；改规则重启生效——DB 化热更另批）。
-	chainsSvc.SetAlertRoutes(func() []conf.AlertChainRoute { return cfg.Alert.ChainRoutes })
 	// 工具存在性（⚠ 级警告）与试调（单节点 dry-run）：合成请求走 InvokeTool 单点出口
 	// ——禁用检查/超时/审计门全继承；confirm 策略下变异工具被拦成待批文案（不执行）。
 	chainsSvc.SetToolExists(rnr.ToolAvailable)

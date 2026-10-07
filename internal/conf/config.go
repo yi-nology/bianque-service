@@ -208,16 +208,15 @@ type Config struct {
 
 	// IM 入站通道（批次八十二，对标 Octop gateway「出站连接型」选型）：统一入站 →
 	// 会话绑定（同锚点续会话）→ 串行+连发合并 → 诊断 → 终态回投（缓冲合并档）。
-	// Loopback 回环通道供 e2e/本地演示（BQ_IM_LOOPBACK=1 强开）；Channels 批次
-	// 九十三起为一次性 seed 源（首启落库 bq_im_channel 后以控制台为单源），
-	// 缺省空+库空=不拉起——装包≠开洞（MCP 同哲学）。
+	// Loopback 回环通道供 e2e/本地演示（BQ_IM_LOOPBACK=1 强开）。业务通道的 conf
+	// seed 形态（im.channels，批次九十三）已于批次二百零三退役——控制台 IM 页为
+	// 唯一管理面（bq_im_channel 单源）。
 	IM struct {
 		Enabled  bool `yaml:"enabled"`  // 总闸（回环通道自证不依赖总闸）
 		Loopback bool `yaml:"loopback"` // 回环通道：HTTP 注入 + 出站回执
 		// LoopbackMember 第二回环实例（批次八十五，BQ_IM_LOOPBACK_MEMBER=1 强开）：
 		// 通道 loopback-m，群路由 member 档——e2e 同实例双态验证用。
-		LoopbackMember bool        `yaml:"loopback_member"`
-		Channels       []IMChannel `yaml:"channels"`
+		LoopbackMember bool `yaml:"loopback_member"`
 	} `yaml:"im"`
 
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
@@ -315,10 +314,9 @@ type Config struct {
 		// MergeWindow 风暴合并窗口：窗口内同源告警超过 MergeMax 条 → 注入最新告警会话而非新建。
 		MergeWindow Duration `yaml:"merge_window"` // 缺省 5m
 		MergeMax    int      `yaml:"merge_max"`    // 缺省 10
-		// ChainRoutes 告警→诊断链路由规则（spec 2026-09-18-chain-v2-workflow §13.2）：
-		// 有序表，首条命中生效；severity/source 空=任意档/任意源，labels 全部键值命中才算。
-		// 规则指向的链不存在/停用 → 落回 severity 缺省映射，绝不吞告警。重启生效。
-		ChainRoutes []AlertChainRoute `yaml:"chain_routes"`
+		// ChainRoutes 告警→诊断链路由规则（批次二百零三退役）：conf seed 形态与
+		// /chains/routes conf 只读视图一并撤除——bq_alert_route（事件源页管理）为
+		// 唯一规则源，链触发匹配与触发器视图均读 DB。
 		// CorrelateWindow 告警关联降噪窗口（批次九十一，G1b）：同拓扑键（host，回落
 		// labels.cluster）窗口内首条建会话、余者挂组注入既有会话（跨指纹跨档；critical
 		// 恒不关联）。0=关闭（缺省——关联语义改变会话拓扑，交由实例显式开启）。

@@ -15,7 +15,6 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -25,7 +24,7 @@ func chainSvcFixture(t *testing.T) (*ChainSvc, *[]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.ChainTemplate{}, &model.Automation{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.ChainTemplate{}, &model.Automation{}, &model.Event{}, &model.AlertRoute{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewChainSvc(db, nil, nil)
@@ -209,9 +208,9 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
 	if got, _ := svc.AlertRoutes(ctx); got != nil {
-		t.Fatalf("未注入缝应返回 nil")
+		t.Fatalf("无路由 DB 行应返回 nil")
 	}
-	// 建一条启用链 + 一条停用链，规则指向 启用/停用/包链/缺失 四态
+	// 建一条启用链 + 一条停用链；路由行指向 启用/停用/包链/缺失 四态（批次二百零三 DB 形态）
 	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -221,14 +220,19 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 	}
 	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1", "")
 	_ = off
-	svc.SetAlertRoutes(func() []conf.AlertChainRoute {
-		return []conf.AlertChainRoute{
-			{Severity: "critical", Labels: map[string]string{"host": "db-01"}, Chain: "workflow/custom/on"},
-			{Source: "prometheus", Chain: "workflow/custom/off"},
-			{Severity: "warning", Chain: "workflow/system-patrol"},
-			{Chain: "workflow/custom/ghost"},
+	rows := []model.AlertRoute{
+		{Name: "r1", Severity: "critical", Labels: `{"host":"db-01"}`, Chain: "workflow/custom/on", Enabled: true},
+		{Name: "r2", Source: "prometheus", Chain: "workflow/custom/off", Enabled: true},
+		{Name: "r3", Severity: "warning", Chain: "workflow/system-patrol", Enabled: true},
+		{Name: "r4", Chain: "workflow/custom/ghost", Enabled: true},
+		{Name: "r5", Severity: "info", Chain: "workflow/custom/on", Enabled: false},
+	}
+	for i := range rows {
+		rows[i].Origin = "user"
+		if err := svc.db.Create(&rows[i]).Error; err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
 	routes, err := svc.AlertRoutes(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -239,17 +243,28 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 		"workflow/system-patrol": "pack",
 		"workflow/custom/ghost":  "missing",
 	}
-	if len(routes) != 4 {
-		t.Fatalf("应 4 条规则，得 %d", len(routes))
+	if len(routes) != 5 {
+		t.Fatalf("应 5 条规则，得 %d", len(routes))
 	}
 	for _, r := range routes {
+		if r.Chain == "workflow/custom/on" && r.Severity == "info" {
+			if r.Status != "disabled" {
+				t.Fatalf("停用规则应 disabled: %+v", r)
+			}
+			continue
+		}
 		if want[r.Chain] != r.Status {
 			t.Fatalf("链 %s 状态应 %s，得 %s", r.Chain, want[r.Chain], r.Status)
 		}
 	}
-	// 匹配条件原样透出
-	if routes[0].Severity != "critical" || routes[0].Labels["host"] != "db-01" {
-		t.Fatalf("匹配条件透出失真: %+v", routes[0])
+	// 匹配条件原样透出（labels JSON 反序列化）
+	for _, r := range routes {
+		if r.Severity == "critical" {
+			if r.Labels["host"] != "db-01" {
+				t.Fatalf("匹配条件透出失真: %+v", r)
+			}
+			break
+		}
 	}
 }
 

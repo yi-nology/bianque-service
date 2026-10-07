@@ -40,7 +40,7 @@ export function entryPlain(entry?: string | null, fallback = ''): string {
 }
 
 // 告警→工作流路由规则状态（批次一百七十二收编单源：链面总览与触发器抽屉共用；
-// conf 种子规则与 DB 规则合并视图，status 由服务端 /chains/routes 校验得出）。
+// 批次二百零三起 /chains/routes 读 DB 规则（事件源页管理为唯一规则源），status 服务端校验）。
 export const CHAIN_ROUTE_STATUS: Record<string, { color: string; label: string }> = {
   enabled: { color: 'green', label: '启用' },
   pack: { color: 'blue', label: '包链' },

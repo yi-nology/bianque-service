@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
@@ -143,32 +142,6 @@ func TestAlertRouteTeamScope(t *testing.T) {
 		t.Fatalf("纯挂团路由应返回空链+sre: %s/%s", chain, team)
 	}
 	_ = teamRoute
-}
-
-// TestAlertRouteSyncFromConf conf seed 幂等保序（批次一百一十二 DB 化迁移）。
-func TestAlertRouteSyncFromConf(t *testing.T) {
-	routeSvc, _, db := newAlertRouteSvc(t)
-	ctx := context.Background()
-	routes := []conf.AlertChainRoute{
-		{Severity: "critical", Chain: "workflow/custom/p1"},
-		{Source: "zabbix", Labels: map[string]string{"team": "db"}, Chain: "workflow/custom/p2"},
-		{Chain: ""}, // 空 chain 跳过（conf 无纯挂团形态）
-	}
-	routeSvc.SyncFromConf(ctx, routes)
-	routeSvc.SyncFromConf(ctx, routes) // 二次幂等
-	rows, err := repo_ListAlertRoutes(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("应 seed 两行（空 chain 跳过）: %+v", rows)
-	}
-	if rows[0].Chain != "workflow/custom/p1" || rows[1].Chain != "workflow/custom/p2" || rows[0].Origin != "conf" {
-		t.Fatalf("seed 保序+origin 留痕异常: %+v", rows)
-	}
-	if rows[0].TeamID != "" {
-		t.Fatalf("conf seed 行不挂团: %s", rows[0].TeamID)
-	}
 }
 
 // repo_ListAlertRoutes 测试本地薄包装（避免测试文件直接依赖 repo 包名冲突）。

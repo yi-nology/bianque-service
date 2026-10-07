@@ -15,7 +15,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -184,60 +183,6 @@ func (s *AlertRouteSvc) List(ctx context.Context, v Viewer) ([]model.AlertRoute,
 		return rows, nil
 	}
 	return teamRowsVisible(rows, mineTeamsOf(ctx, s.teams, v), func(r model.AlertRoute) string { return r.TeamID }), nil
-}
-
-// SyncFromConf yaml alert.chain_routes 一次性幂等 seed（批次一百一十二兼容迁移）：
-// 按 origin=conf + 关键五元组签名判重（severity/source/labels/chain）；已有即跳过
-// （conf 后续修改不再生效，控制台为单源）。conf 行不含团队语义——seed 行 TeamID 空
-// （全局），挂团走管理面。
-func (s *AlertRouteSvc) SyncFromConf(ctx context.Context, routes []conf.AlertChainRoute) {
-	for i, r := range routes {
-		if strings.TrimSpace(r.Chain) == "" {
-			continue // 无链路由 conf 形态无意义（纯挂团路由管理面建）
-		}
-		labels := ""
-		if len(r.Labels) > 0 {
-			if b, err := json.Marshal(r.Labels); err == nil {
-				labels = string(b)
-			}
-		}
-		dup, err := repo.CountAlertRoutesByOrigin(ctx, s.db, "conf", strings.TrimSpace(r.Severity),
-			strings.TrimSpace(r.Source), labels, strings.TrimSpace(r.Chain))
-		if err != nil || dup > 0 {
-			continue
-		}
-		row := &model.AlertRoute{Name: confRouteName(i, r), Severity: strings.TrimSpace(r.Severity),
-			Source: strings.TrimSpace(r.Source), Labels: labels, Chain: strings.TrimSpace(r.Chain),
-			Enabled: true, Origin: "conf", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-		if err := repo.CreateAlertRoute(ctx, s.db, row); err != nil {
-			continue // seed 有损原则：单行失败不阻塞启动（下次启动重试）
-		}
-	}
-}
-
-// confRouteName seed 行人读名（可读性：severity/source/chain 概要）。
-func confRouteName(i int, r conf.AlertChainRoute) string {
-	parts := make([]string, 0, 3)
-	if r.Severity != "" {
-		parts = append(parts, "severity="+r.Severity)
-	}
-	if r.Source != "" {
-		parts = append(parts, "source="+r.Source)
-	}
-	parts = append(parts, "→"+r.Chain)
-	return "conf#" + itoa(i+1) + " " + strings.Join(parts, " ")
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	digits := ""
-	for n > 0 {
-		digits = string(rune('0'+n%10)) + digits
-		n /= 10
-	}
-	return digits
 }
 
 // emit 规则级审计留痕（bq_event + 总线；/audit?type=alert_route_ 前缀可见）。

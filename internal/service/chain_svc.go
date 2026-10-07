@@ -8,6 +8,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -40,8 +40,6 @@ type ChainSvc struct {
 	packChains func() map[string]*agents.ChainDef
 	// refresher 视图刷新缝（生产=experts.Resync：启停/删/改后重建引擎 Chains 视图）。
 	refresher func() error
-	// alertRoutes 告警→链路由规则缝（生产=conf.Alert.ChainRoutes 快照；只读管理面）。
-	alertRoutes func() []conf.AlertChainRoute
 	// toolExists 工具存在性探测缝（生产=Runner.ToolAvailable；nil=跳过该警告）。
 	toolExists func(server, tool string) bool
 
@@ -95,9 +93,6 @@ func (s *ChainSvc) SetPackChains(fn func() map[string]*agents.ChainDef) { s.pack
 
 // SetRefresher 注入视图刷新缝（启停/删除后重建引擎 Chains）。
 func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
-
-// SetAlertRoutes 注入告警→链路由规则缝（生产=conf.Alert.ChainRoutes；只读管理面数据源）。
-func (s *ChainSvc) SetAlertRoutes(fn func() []conf.AlertChainRoute) { s.alertRoutes = fn }
 
 // SetToolExists 注入工具存在性探测缝（ValidateSpec ⚠ 级警告用）。
 func (s *ChainSvc) SetToolExists(fn func(server, tool string) bool) { s.toolExists = fn }
@@ -159,14 +154,15 @@ type ChainRouteView struct {
 	Status   string // enabled=启用模板 / disabled=模板停用 / pack=包链 / missing=缺失（命中即回落缺省映射）
 }
 
-// AlertRoutes 告警→链路由规则只读清单（含链可用性校验）：此前规则只在服务端 conf yaml
-// 里、改规则要登服务器重启——这是链价值兑现的最后一公里，一期先「可视化+校验缺失」，
-// DB 化热更另批。规则语义见 conf.AlertChainRoute（首条命中生效；缺失/停用回落缺省映射）。
+// AlertRoutes 告警→链路由规则只读清单（含链可用性校验）：批次二百零三起读
+// bq_alert_route——事件源页管理为唯一规则源（conf seed 形态与 conf 只读视图已退役）。
+// 此前本视图只读 conf 规则，控制台建的 DB 路由上不了工作流触发器视图=真缺口，一并修正。
+// Status：disabled=规则停用 / enabled=启用模板 / pack=包链 / missing=缺失（命中回落缺省映射）。
 func (s *ChainSvc) AlertRoutes(ctx context.Context) ([]ChainRouteView, error) {
-	if s.alertRoutes == nil {
-		return nil, nil
+	routes, err := repo.ListAlertRoutes(ctx, s.db)
+	if err != nil {
+		return nil, err
 	}
-	routes := s.alertRoutes()
 	if len(routes) == 0 {
 		return nil, nil
 	}
@@ -190,6 +186,10 @@ func (s *ChainSvc) AlertRoutes(ctx context.Context) ([]ChainRouteView, error) {
 	}
 	out := make([]ChainRouteView, 0, len(routes))
 	for _, r := range routes {
+		var labels map[string]string
+		if r.Labels != "" {
+			_ = json.Unmarshal([]byte(r.Labels), &labels)
+		}
 		st, ok := tplState[r.Chain]
 		if !ok {
 			if pack[r.Chain] {
@@ -198,7 +198,10 @@ func (s *ChainSvc) AlertRoutes(ctx context.Context) ([]ChainRouteView, error) {
 				st = "missing"
 			}
 		}
-		out = append(out, ChainRouteView{Severity: r.Severity, Source: r.Source, Labels: r.Labels, Chain: r.Chain, Status: st})
+		if !r.Enabled {
+			st = "disabled"
+		}
+		out = append(out, ChainRouteView{Severity: r.Severity, Source: r.Source, Labels: labels, Chain: r.Chain, Status: st})
 	}
 	return out, nil
 }

@@ -323,8 +323,10 @@ export const useSessionStore = create<SessionState>((set, get) => {
           break;
         }
         case 'session_created':
-          // 新一轮编排开始（多轮续跑）：上一轮报告卡作废（否则终态后仍挂旧报告），
-          // 详情重拉把状态从终态切回 created/running；等待响应指示同步解除。
+          // 新一轮编排开始（多轮续跑）：report 是会话级单例（=最新轮尾卡），此处作废
+          // 防终态后仍挂旧报告；上一轮结论的常驻显形由 buildTimeline 的 round-report
+          // 节点承接（轮组内随 step 项），不清历史只清尾卡（二百一十八）。详情重拉把
+          // 状态从终态切回 created/running；等待响应指示同步解除。
           set({ report: null, reportDeltas: null, deltas: {}, streamedLive: false, awaitingReply: false, reportLive: false });
           refetchDetail();
           break;

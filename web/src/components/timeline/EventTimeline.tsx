@@ -29,6 +29,7 @@ import { BianquePulse } from '../shared/BianqueMark';
 import { IntentRouteCard } from './IntentRouteCard';
 import { LiveOutputStream } from './LiveOutputStream';
 import { NoticeNode } from './NoticeNode';
+import { PlanReportView } from './PlanReportView';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
 import { TodoProgressPanel } from '../session/TodoProgressPanel';
@@ -183,6 +184,8 @@ function findTextOf(it: TimelineItem): string {
       return `${it.draft.title} ${it.draft.input}`;
     case 'artifact':
       return `${it.title} v${it.seq}`;
+    case 'round-report':
+      return it.raw;
     case 'report':
       return it.markdown;
   }
@@ -287,6 +290,20 @@ function toTimelineItem(
       return { color: 'gold', children: fadeUp(<ArtifactCard item={item} />) };
     case 'report':
       return { color: 'green', children: fadeUp(<ReportCard markdown={item.markdown} verdicts={verdicts} charts={charts} />) };
+    case 'round-report':
+      // 历史轮结论卡（sess-1007-fqw8ks8r 实弹）：上一轮结论以环节报告形态常驻轮组内，
+      // 新一轮开始不再「一输入结论就没」；最新轮由尾部 report 项覆盖不重复出卡。
+      return {
+        color: 'green',
+        children: fadeUp(
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              本轮结论
+            </Typography.Text>
+            <PlanReportView raw={item.raw} />
+          </div>,
+        ),
+      };
   }
 }
 

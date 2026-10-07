@@ -3,6 +3,36 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十八 · 多轮结论驻留+处置词面+报告协议措辞
+
+### Fixed
+- **多轮会话「一输入上一轮结论就没」（sess-1007-fqw8ks8r 实弹两层归因）**：
+  - `HistoryReportsButton` 顶层判定死过滤修复——旧 `(depth??0)===0` 与引擎深度约定
+    （1=顶层/2=子步、全仓无人建 depth=0）错位恒假，历史报告抽屉自一批五十 B 落地起
+    从未对真实会话显形；改 `!parent_step_id` 判定。
+  - **round-report 节点**：`buildTimeline` 为每个有报告的顶层完结环节在其 step 项（含
+    子环节块）后插入本轮结论卡（PlanReportView 渲染 `steps[].report` 协议 JSON）——
+    `session_created` 作废尾卡后上一轮结论常驻轮组，不再「一输入结论就没」；终态会话
+    最新轮由尾部 report 项覆盖不重复出卡；插入点跳过直属子环节块，
+    `mergeGeneralistShells` 母子紧邻前提不破坏（二百一十五双同貌卡不回归）。
+  - `sessionStore` `session_created` 注释与新语义对齐（单例 report=尾卡，历史归节点）。
+
+### Changed
+- **处置词面补数据销毁族**（`_shared/hard_rules.yaml`，词面唯一维护点）：
+  「删除/卸载/下线/清空」确定性命中 fault-diagnosis 处置轨——实弹「你来删除harbor
+  相关的所有docker」hard 层 hit=false 走 LLM stay 粘在诊断专家；问句构式与完成态
+  叙述全量排除，停止/重启类高频诊断词从严不收。
+- **防线段报告协议措辞**（`runner/assemble.go` defensePrompt）：conclusion 单条字符串
+  单层编号（勿叠写「1. 1【…】」，sess-1007 实弹双编号是模型自叠加非渲染器）、
+  executed_steps 须为工具/环节 slug 不填命令原文（report_validated 非 slug 告警收敛）。
+
+### 验证
+vitest：timeline 55/55（+4 round-report 用例）+sessionStore 17/17+HistoryReportsButton
+3 新测；tsc 0 错+eslint 触及面净。Go：runner/agents/protocol/scheduler 四包绿
+（CGO_ENABLED=0）+vet/gofmt/archcheck 过+console-build/go build 成对。web 全量 8 红
+经同负载分批复跑全绿定性=负载假红非本批（隔离与同负载形态双证）。e2e 与 215 发版挂账
+随下窗；部署注记：hard_rules.yaml 属运行时词面，上 215 须同步 experts/_shared/ 同名件。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十七追加一 · answer 档二期收编（引导话术+P5 websearch）
 
 ### Added

@@ -289,6 +289,11 @@ export type TimelineItem =
       observations: ObservationVM[];
     }
   | { kind: 'step'; node: StepNodeVM }
+  | {
+      kind: 'round-report'; // 历史轮结论卡（sess-1007-fqw8ks8r 实弹：session_created 作废尾卡后上一轮结论在时间线不可见）
+      stepId: number; // 归属顶层环节 id（节点紧随其 step 项渲染）
+      raw: string; // protocol.Report JSON 串（steps[].report，PlanReportView 渲染）
+    }
   | { kind: 'approval'; approval: ApprovalView }
   | {
       kind: 'notice';

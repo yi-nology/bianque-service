@@ -486,6 +486,38 @@ export function buildTimeline(
     });
   }
 
+  // 历史轮结论回归轮组（sess-1007-fqw8ks8r 实弹：session_created 作废尾卡后，上一轮
+  // 结论在时间线彻底不可见，多轮对话丢对话语义）：有报告的顶层完结环节，在其 step 项
+  // （含子环节块）之后插入 round-report 节点；仅终态会话的最新报告轮不插——该轮结论由
+  // 尾部 report 项覆盖，防同文双卡。插入按 step id 降序（后插前面的索引不受影响）。
+  const reported = steps
+    .filter((s) => !s.parent_step_id && s.status === 'succeeded' && (s.report ?? '').trim() !== '')
+    .sort((a, b) => b.id - a.id);
+  const tailCovered = session.status === 'succeeded' ? (reported[0]?.id ?? 0) : 0;
+  const idxByStep = new Map<number, number>();
+  items.forEach((it, i) => {
+    if (it.kind === 'step') idxByStep.set(it.node.step.id, i);
+  });
+  for (const s of reported) {
+    if (s.id === tailCovered || !idxByStep.has(s.id)) continue;
+    // 跳过直属子环节块（含并行组）：通用轨流程壳的报告卡不得插进壳与子卡之间——
+    // mergeGeneralistShells 依赖母子紧邻，插中间会让二百一十五修的「双同貌卡」回归。
+    let at = (idxByStep.get(s.id) ?? -1) + 1;
+    while (at < items.length) {
+      const n = items[at];
+      if (n.kind === 'step' && n.node.step.parent_step_id === s.id) {
+        at++;
+        continue;
+      }
+      if (n.kind === 'step-group' && n.steps.some((g) => g.step.parent_step_id === s.id)) {
+        at++;
+        continue;
+      }
+      break;
+    }
+    items.splice(at, 0, { kind: 'round-report', stepId: s.id, raw: s.report });
+  }
+
   // 终态报告（succeeded 且拉取成功）
   if (session.status === 'succeeded' && report) {
     items.push({ kind: 'report', markdown: report });

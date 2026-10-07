@@ -14,8 +14,11 @@ export function HistoryReportsButton() {
   const [current, setCurrent] = useState(0);
 
   // 有报告的顶层环节（子环节报告随父轮上下文，不单列）；seq 升序=时间序。
+  // 顶层判定用 parent_step_id=0——引擎深度约定 1=顶层/2=子步、全仓无人建 depth=0，
+  // 旧写法 (depth??0)===0 恒假：本按钮自批次一百五十 B 落地起从未对真实会话显形
+  // （sess-1007-fqw8ks8r 实弹：两轮报告俱全却无入口）。
   const rounds = steps
-    .filter((st) => (st.report ?? '').trim() !== '' && (st.depth ?? 0) === 0)
+    .filter((st) => (st.report ?? '').trim() !== '' && !st.parent_step_id)
     .sort((a, b) => a.id - b.id);
   if (rounds.length < 2) return null;
 

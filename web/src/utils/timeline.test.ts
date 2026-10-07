@@ -1018,3 +1018,54 @@ describe('buildRounds 待审批组折叠防御（二百一十一）', () => {
     expect(violation?.subtle).toBe(false);
   });
 });
+
+describe('buildTimeline 历史轮结论（round-report，二百一十八）', () => {
+  const done: SessionView = { ...session, status: 'succeeded' };
+  const reported = (id: number, conclusion: string): StepView => ({
+    ...step(id),
+    report: JSON.stringify({ conclusion }),
+  });
+
+  it('多轮终态：非最新报告轮在其 step 项后插入 round-report，最新轮留给尾卡不重复', () => {
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'specialists/diag' } }),
+      ev({ id: 2, type: 'session_finished', payload: { status: 'succeeded' } }),
+      ev({ id: 3, type: 'step_started', step_id: 2, payload: { depth: 1, agent: 'specialists/diag' } }),
+    ];
+    const items = buildTimeline(done, [reported(1, '第一轮结论'), reported(2, '第二轮结论')], events, {}, '# 最新轮报告');
+    expect(items.map((i) => i.kind)).toEqual(['step', 'round-report', 'step', 'report']);
+    const rr = items[1];
+    expect(rr.kind === 'round-report' && rr.stepId).toBe(1);
+    expect(rr.kind === 'round-report' && rr.raw).toContain('第一轮结论');
+  });
+
+  it('运行中会话：上一报告轮出 round-report（尾卡已被 session_created 作废，无覆盖者）', () => {
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'specialists/diag' } }),
+      ev({ id: 2, type: 'session_finished', payload: { status: 'succeeded' } }),
+      ev({ id: 3, type: 'session_created', payload: {} }),
+      ev({ id: 4, type: 'step_started', step_id: 2, payload: { depth: 1, agent: 'specialists/diag' } }),
+    ];
+    const s2 = step(2, 'running'); // 当前轮尚无报告
+    const items = buildTimeline(session, [reported(1, '上一轮结论'), s2], events, {}, null);
+    expect(items.map((i) => i.kind)).toEqual(['step', 'round-report', 'session-start', 'step']);
+  });
+
+  it('通用壳+子卡：round-report 落在子环节块之后，母子仍紧邻（二百一十五壳合并不回归）', () => {
+    const shell: StepView = { ...reported(1, '直答结论'), agent_slug: 'platform/generalist' };
+    const child: StepView = { ...step(2, 'succeeded', 'platform/generalist'), parent_step_id: 1, depth: 2 };
+    const events = [
+      ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'platform/generalist' } }),
+      ev({ id: 2, type: 'step_started', step_id: 2, payload: { depth: 2, agent: 'platform/generalist' } }),
+    ];
+    const items = buildTimeline(session, [shell, child], events, {}, null);
+    // 壳被 mergeGeneralistShells 丢弃（母子紧邻未被插入破坏）→ 子卡 + 结论卡
+    expect(items.map((i) => i.kind)).toEqual(['step', 'round-report']);
+  });
+
+  it('单报告轮终态会话不出 round-report（尾卡已覆盖，防同文双卡）', () => {
+    const events = [ev({ id: 1, type: 'step_started', step_id: 1, payload: { depth: 1, agent: 'specialists/diag' } })];
+    const items = buildTimeline(done, [reported(1, '唯一轮结论')], events, {}, '# 报告');
+    expect(items.map((i) => i.kind)).toEqual(['step', 'report']);
+  });
+});

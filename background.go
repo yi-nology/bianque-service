@@ -85,6 +85,15 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Second, func(ctx context.Context) { d.approvals.SweepExpired(ctx) })
 	})
+	// 审批创建卡片扫描兜底+未决催办（批次二百一十四）：实时推送 fire-and-forget 有静默
+	// 丢失面（send 失败仅日志不重试），审批人漏看时直到超时 deny 才有下一张卡。2min 一扫，
+	// 创建满 10min 仍未决的补推一次——每单至多两卡（创建实时 + 此处补推），已决策单只落
+	// 标记；url 未配置时 Notifier.send 内部空操作（与 identity-watch 兜底同构）。
+	app.GoBackground("approval-notify-sweep", func(ctx context.Context) {
+		loopTicker(ctx, 2*time.Minute, func(ctx context.Context) {
+			d.approvals.SweepUnnotifiedRequests(ctx, time.Now())
+		})
+	})
 	// 告警回写扫描（C1）：带 callback_url 的告警在会话终态后回推结果 JSON（有损不阻塞）。
 	// 独立 goroutine（2026-10-03 A99 挖出死代码：原与 SweepExpired 同 fn 顺序双
 	// loopTicker——第一个无限循环永不返回，本 ticker 从未注册，回推 sweep 自上线

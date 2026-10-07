@@ -3,6 +3,27 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十四 · 审批 IM 推送扫描兜底+未决催办
+
+### Added
+- **审批创建卡片扫描兜底+未决催办二合一**（sess-1007-ac3vayks 十九分钟无卡实弹：审批
+  推送代码全链在产但 215 `notify.url` 空=静默不发，暴露实时 fire-and-forget 推送的
+  双重静默面——send 失败仅日志不重试，审批人漏看则直到超时 deny 才有下一张卡）：
+  `ApprovalSvc.SweepUnnotifiedRequests` 2min 一扫，对「创建事件未落 `notified_at`
+  标记且 pending 超 10min」的审批单补推一次（缺省 30min 超时的 1/3 位点，每单至多
+  两卡）；已决策/过期/取消单不推只落标记收敛扫描集；未过阈值不标记（留待下轮催办）。
+  幂等锚点=事件级 `notified_at`（同 identity-watch 兜底模式，repo 新增
+  `ListUnnotifiedApprovalRequests`——字面量类型过滤，repo 不上溯 engine）。
+- 幂等语义取抢先手（与 notifyOutcome 同一取舍）：标记在推送调用之后落库，崩溃窗口
+  宁可重推一次不可标记先行漏推。
+
+### 验证
+新增三测（过阈值补推一次即标记+重复扫描幂等/未过阈值不推不标记/已决策不推只收敛）
+全绿+race 干净；service/repo 全包回归过；CGO_ENABLED=0 全量 build+vet+archcheck 过。
+同批 215 生产卫生：`notify.base_url` 死链热修（http://bianque.me→
+https://bianque.kylin.me，settings API 热生效+文件基座备份修改）——该值兼 MCP/凭证
+OAuth 回调 RedirectURI 拼装基座，IdP 侧注册同步挂账。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十二 · IDL wire 字段兼容清偿（二百一十扫尾收官）
 
 ### Removed

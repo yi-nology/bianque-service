@@ -49,6 +49,19 @@ func ListUnnotifiedIdentityViolations(ctx context.Context, db *gorm.DB, since ti
 	return out, err
 }
 
+// ListUnnotifiedApprovalRequests 审批创建事件中未落推送标记的（审批通知扫描兜底数据源）：
+// notified_at IS NULL 即未处理——实时路径不落标记，pending 单由扫描恰好转一次
+// 「补推/催办」后落标记。since 界定扫描窗口。用列标记而非 payload LIKE（同身份违规扫：
+// payload 文本匹配在 SQLite/PG 侧不可移植）。
+func ListUnnotifiedApprovalRequests(ctx context.Context, db *gorm.DB, since time.Time, limit int) ([]model.Event, error) {
+	var out []model.Event
+	err := db.WithContext(ctx).
+		Where("type = ? AND notified_at IS NULL AND created_at >= ?",
+			"approval_requested", since).
+		Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
 // MarkEventNotified 事件级推送标记（identity-watch 兜底扫幂等锚点）。
 func MarkEventNotified(ctx context.Context, db *gorm.DB, eventID uint64, at time.Time) error {
 	return db.WithContext(ctx).Model(&model.Event{}).Where("id = ?", eventID).

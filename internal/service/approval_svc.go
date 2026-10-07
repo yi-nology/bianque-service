@@ -384,6 +384,50 @@ func (s *ApprovalSvc) SweepExpired(ctx context.Context) {
 	}
 }
 
+// approvalRemindAfter 审批单创建后仍未决策多久补推一次卡片：丢帧兜底与未决催办二合一
+// （实时 fire-and-forget 推送在进程崩溃/webhook 抖动窗口会静默丢失，send 失败仅日志
+// 不重试；审批人漏看则直到超时 deny 才有下一张卡）。缺省超时 30min 的 1/3 位点，每单
+// 至多两卡（创建实时卡 + 本补推卡）。
+const approvalRemindAfter = 10 * time.Minute
+
+// SweepUnnotifiedRequests 审批创建卡片的扫描兜底+未决催办（批次二百一十四）：对「创建
+// 事件未落推送标记」的审批单，pending 且已过 approvalRemindAfter 的补推一次；已决策/
+// 过期/取消的不推（结果卡由 settle 实时路径负责）只落标记收敛扫描集。标记在推送调用
+// 之后落库——宁可崩溃窗口重推一次，不可标记先行漏推（与 notifyOutcome 同一取舍）。
+func (s *ApprovalSvc) SweepUnnotifiedRequests(ctx context.Context, now time.Time) int {
+	if s.notifier == nil || s.db == nil {
+		return 0
+	}
+	evs, err := repo.ListUnnotifiedApprovalRequests(ctx, s.db, now.Add(-24*time.Hour), 20)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, ev := range evs {
+		var payload struct {
+			ApprovalID string `json:"approval_id"`
+		}
+		_ = json.Unmarshal(ev.Payload, &payload)
+		if payload.ApprovalID == "" {
+			_ = repo.MarkEventNotified(ctx, s.db, ev.ID, now) // 无法归属的帧：落标记防反复空转
+			continue
+		}
+		a, err := s.Get(ctx, payload.ApprovalID)
+		if err != nil {
+			continue // 读单瞬时失败：不标记，下轮重试
+		}
+		if a.Status == model.ApprovalPending {
+			if now.Sub(a.CreatedAt) < approvalRemindAfter {
+				continue // 未过阈值：不推不标记（留待下轮过阈值催办）
+			}
+			s.notifier.ApprovalRequested(a)
+			n++
+		}
+		_ = repo.MarkEventNotified(ctx, s.db, ev.ID, now)
+	}
+	return n
+}
+
 func (s *ApprovalSvc) expireOne(ctx context.Context, approvalID string) {
 	ok, err := repo.ExpireApproval(ctx, s.db, approvalID)
 	if err != nil || !ok {

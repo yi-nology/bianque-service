@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -227,5 +228,76 @@ func TestMemoryTeamScope(t *testing.T) {
 	}
 	if len(atoms) != 3 {
 		t.Fatalf("应三卡: %d", len(atoms))
+	}
+}
+
+// ── 患者画像（批次二百一十九素材增厚）──
+
+// TestSubjectPageFacts 素材组装：重要性分层（截断先截低价值）、行内日期/引用/案例
+// 元数据、超限尾注明示不静默缺斤。
+func TestSubjectPageFacts(t *testing.T) {
+	mk := func(id uint64, imp, kind, assertion, quote, caseID string) model.MemoryAtom {
+		return model.MemoryAtom{ID: id, Importance: imp, Kind: kind, Assertion: assertion,
+			Quote: quote, SourceCaseID: caseID,
+			UpdatedAt: time.Date(2026, 10, int(id), 0, 0, 0, 0, time.UTC)}
+	}
+	atoms := []model.MemoryAtom{
+		mk(1, "low", "fact", "低价值旧事实", "", ""),
+		mk(2, "high", "decision", "该主机 swap 已关闭", "swapoff 已生效", "C-9"),
+		mk(3, "medium", "fact", "中间事实", "", ""),
+	}
+	out := subjectPageFacts(atoms, 2)
+	if !strings.Contains(out, "#2 [高|决策|2026-10-02] 该主机 swap 已关闭（原文引用「swapoff 已生效」；案例 C-9）") {
+		t.Fatalf("高价值行应带完整元数据排首: %q", out)
+	}
+	if !strings.Contains(out, "仅收录重要性优先的前 2 条") {
+		t.Fatalf("截断应尾注明示: %q", out)
+	}
+	if strings.Contains(out, "#1") {
+		t.Fatalf("低价值应先被截: %q", out)
+	}
+	if out := subjectPageFacts(atoms, subjectPageFactsLimit); strings.Contains(out, "仅收录") {
+		t.Fatalf("未超限不应出截断注: %q", out)
+	}
+}
+
+// TestGenerateSubjectPageMock mock 链路：生成落库、UserNotes 保留、锚点校验拒绝。
+func TestGenerateSubjectPageMock(t *testing.T) {
+	db := newMemorySvcDB(t)
+	if err := db.AutoMigrate(&model.MemorySubjectPage{}); err != nil {
+		t.Fatalf("迁移画像表失败: %v", err)
+	}
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	yes := true
+	s.mockOverride = &yes
+	if _, _, err := repo.CreateMemoryAtom(ctx, db, &model.MemoryAtom{
+		SubjectKind: model.MemorySubjectHost, Subject: "h1", Kind: "decision", Importance: "high",
+		Assertion: "该机已扩容至 64G", Quote: "扩容单已归档", SourceCaseID: "C-1",
+		Status: model.MemoryAtomActive, CreatedBy: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSubjectNotes(ctx, "host", "h1", "联系人：张三"); err != nil {
+		t.Fatalf("预写备注失败: %v", err)
+	}
+	page, err := s.GenerateSubjectPage(ctx, "host", "h1")
+	if err != nil {
+		t.Fatalf("mock 生成失败: %v", err)
+	}
+	if !page.Mock || page.Dirty || page.Content == "" {
+		t.Fatalf("页面形态错: %+v", page)
+	}
+	if !strings.Contains(page.Content, "病史时间线") || !strings.Contains(page.Content, "该机已扩容至 64G") {
+		t.Fatalf("mock 画像应含时间线与素材断言: %q", page.Content)
+	}
+	if page.UserNotes != "联系人：张三" {
+		t.Fatalf("备注应保留不覆写: %q", page.UserNotes)
+	}
+	// 锚点校验与空素材拒绝。
+	if _, err := s.GenerateSubjectPage(ctx, "global", ""); err == nil {
+		t.Fatal("global 锚点应拒（画像限 host|cluster）")
+	}
+	if _, err := s.GenerateSubjectPage(ctx, "host", "no-such-host"); err == nil {
+		t.Fatal("无生效事实卡应拒")
 	}
 }

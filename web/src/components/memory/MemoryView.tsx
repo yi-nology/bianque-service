@@ -1,6 +1,6 @@
 // 记忆档案页（批次八十分层记忆平面，admin-only）：锚点聚合卡 + 事实卡表（状态过滤）
 // + needs_review 裁决/作废/人工补录。召回与 memory_search 工具在服务端，本页是治理面。
-import { App as AntApp, Button, Card, Col, Drawer, Flex, Form, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Col, Divider, Drawer, Flex, Form, Input, Modal, Popconfirm, Row, Select, Space, Table, Tabs, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errMsg } from '../../api/client';
@@ -41,7 +41,7 @@ interface AddFormValues {
 }
 
 export function MemoryView() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [subjects, setSubjects] = useState<MemorySubjectView[]>([]);
   const [items, setItems] = useState<MemoryAtomView[]>([]);
   const [total, setTotal] = useState(0);
@@ -81,7 +81,13 @@ export function MemoryView() {
       const res = await generateSubjectPage(pageSubject.subject_kind, pageSubject.subject);
       setProfile(res);
       message.success(res.mock ? '已生成（mock 占位画像）' : '画像已更新');
-      await loadSubjects();
+      // 同步锚点聚合卡与抽屉头部的生效卡数（生成不改变卡数，但 dirty 清零后描述同源）。
+      const list = await listMemorySubjects();
+      setSubjects(list.items ?? []);
+      const fresh = (list.items ?? []).find(
+        (x) => x.subject_kind === pageSubject.subject_kind && x.subject === pageSubject.subject,
+      );
+      if (fresh) setPageSubject(fresh);
     } catch (e) {
       message.error(errMsg(e, '画像生成失败（需该锚点存在生效事实卡）'));
     } finally {
@@ -101,6 +107,21 @@ export function MemoryView() {
     } finally {
       setPageBusy(false);
     }
+  };
+  // 备注未保存防丢（二百一十九）：有改动时关闭抽屉先确认，4000 字手滑全丢不再发生。
+  const closePage = () => {
+    const saved = profile?.user_notes ?? '';
+    if (notesDraft === saved) {
+      setPageSubject(null);
+      return;
+    }
+    modal.confirm({
+      title: '备注尚未保存',
+      content: '关闭后将丢失未保存的备注修改。',
+      okText: '丢弃并关闭',
+      cancelText: '返回编辑',
+      onOk: () => setPageSubject(null),
+    });
   };
 
   const loadSubjects = useCallback(async () => {
@@ -300,17 +321,21 @@ export function MemoryView() {
                   <span>
                     <Tag>{s.subject_kind === 'cluster' ? '集群' : s.subject_kind === 'global' ? '全局' : '主机'}</Tag>
                     {s.subject || '（全局）'}
-                    <Button
-                      size="small"
-                      type="link"
-                      style={{ padding: 0, marginLeft: 8, fontSize: 12 }}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void openPage(s);
-                      }}
-                    >
-                      画像
-                    </Button>
+                    {/* 画像入口只对 host|cluster 开放（后端同款约束；全局经验无主机病史语义，
+                      此前 global 卡点了必报「锚点限 host|cluster」）。 */}
+                    {s.subject_kind !== 'global' && (
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, marginLeft: 8, fontSize: 12 }}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void openPage(s);
+                        }}
+                      >
+                        画像
+                      </Button>
+                    )}
                   </span>
                 }
                 description={`生效 ${s.active} · 待裁决 ${s.needs_review} · 共 ${s.total}`}
@@ -434,38 +459,55 @@ export function MemoryView() {
         }
         width={520}
         open={!!pageSubject}
-        onClose={() => setPageSubject(null)}
+        onClose={closePage}
         destroyOnClose
       >
         {pageLoading ? (
           <Typography.Text type="secondary">加载中…</Typography.Text>
-        ) : profile && profile.content ? (
-          <div className="markdown-body" style={{ marginBottom: 16 }}>
-            <Markdown text={profile.content} />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              生成于 {profile.generated_at ? new Date(profile.generated_at).toLocaleString() : '—'}
-            </Typography.Text>
-          </div>
         ) : (
-          <Typography.Text type="secondary">尚未生成画像（需该锚点存在生效事实卡）。</Typography.Text>
+          <>
+            {profile && profile.content ? (
+              <div className="markdown-body" style={{ marginBottom: 16 }}>
+                <Markdown text={profile.content} />
+              </div>
+            ) : (
+              <Typography.Text type="secondary">尚未生成画像（需该锚点存在生效事实卡）。</Typography.Text>
+            )}
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+              {pageSubject?.active ?? 0} 条生效事实卡{profile?.generated_at ? ` · 生成于 ${fmtDateTime(profile.generated_at)}` : ''}
+            </Typography.Text>
+            <Space style={{ marginBottom: 8 }}>
+              <Button
+                size="small"
+                type={profile?.dirty ? 'primary' : 'default'}
+                ghost={!profile?.dirty}
+                loading={pageBusy}
+                onClick={() => void regenPage()}
+              >
+                {profile?.content ? (profile?.dirty ? '事实卡已变，重新生成' : '重新生成') : '生成画像'}
+              </Button>
+            </Space>
+            <Divider style={{ margin: '12px 0' }} />
+            <Typography.Text strong style={{ display: 'block', marginBottom: 4 }}>
+              我的备注（生成不覆写）
+            </Typography.Text>
+            <Input.TextArea
+              rows={4}
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              placeholder="人工补充的长期备注（如联系人、变更窗口约定）"
+            />
+            <Button
+              size="small"
+              style={{ marginTop: 8 }}
+              loading={pageBusy}
+              disabled={notesDraft === (profile?.user_notes ?? '')}
+              onClick={() => void saveNotes()}
+            >
+              保存备注
+            </Button>
+          </>
         )}
-        <Space style={{ marginBottom: 8 }}>
-          <Button size="small" type="primary" ghost loading={pageBusy} onClick={() => void regenPage()}>
-            {profile?.content ? '重新生成' : '生成画像'}
-          </Button>
-        </Space>
-        <Typography.Text strong style={{ display: 'block', marginBottom: 4 }}>
-          我的备注（生成不覆写）
-        </Typography.Text>
-        <Input.TextArea
-          rows={4}
-          value={notesDraft}
-          onChange={(e) => setNotesDraft(e.target.value)}
-          placeholder="人工补充的长期备注（如联系人、变更窗口约定）"
-        />
-        <Button size="small" style={{ marginTop: 8 }} loading={pageBusy} onClick={() => void saveNotes()}>
-          保存备注
-        </Button>
       </Drawer>
     </div>
   );

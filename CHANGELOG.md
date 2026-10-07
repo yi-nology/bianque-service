@@ -3,6 +3,115 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-06 · 批次一百九十九 · 知识检索混合化（R10，agentkit 跨仓批）
+
+### Added
+- **混合检索**：agentkit v0.12.4→v0.14.0 零破坏升版（additive Hybrid）；milvus 分支接
+  `rag.NewHybrid`——向量路（MilvusStore）+同目录 Local TF-IDF 词料路 RRF 倒数排名融合
+  （k=60 惯例；同 ID 跨路累加=共识加权，**融合分回填 Score 供观测**）；词料首扫毫秒级、
+  重启即建；目录不可用降级纯向量；local 纯 local 模式零变化。
+- **飞轮复合**：Rescan=词料重建+milvus 全量索引；IndexFiles=增量索引后词料重建。
+- rerank=可观测前置件就绪（融合分 Score 回填），TEI reranker 部署挂运维决策。
+
+### 挂账
+- hybrid 检索质量对拍挂 215 milvus+TEI 真环境（纯向量 vs 融合 Top3 重合度）；知识分片
+  跨仓挂账（119/120）未清。
+
+## [Phase④] - 2026-10-06 · 批次一百九十八 · 凭证页授权状态显形（R8 二期）
+
+### Added
+- 凭证页 oauth2 行授权状态 Tag（已授权绿/未授权灰）+Token 到期行（fmtRelative 相对时间，
+  过期红字提示自动续期/重新授权）。零 regen 形态核实：masked 非密文字段明文透出
+  （expires_at 可读、access_token 有无即可判授权态），一百九十七规划的 IDL 扩
+  CredentialView 评估后判不必要。
+
+## [Phase④] - 2026-10-06 · 批次一百九十七 · 凭证 OAuth2 动态授权（R8 主件）
+
+### Added
+- **oauth2 类型**：`defs/oauth2.yaml` 泛型——授权/token 端点+client 凭据（client_secret/scopes
+  secret）+access_token/refresh_token/expires_at 授权流回填三件；`BQ_OAUTH2_*` 九 env 注入。
+- **流引擎 `oauthflow.go`**：state 授权单次 5min TTL+重复点击替换旧单+PKCE S256+code 交换+
+  refresh 续期（`Store.Update` 留空保不变=IdP 不轮换 refresh_token 时旧值保持）；token 回写
+  实例 secret 字段 AES-GCM 密封继承（secret 红线零新码）。
+- **端点**：`POST credentials/oauth/authorize`（admin）/`GET credentials/oauth/callback`
+  （匿名+state 对账+HTML 自动关闭页，镜像 MCP callback 形态）；IDL 成对 regen。
+- **刷新 sweep**：credential-oauth-sweep 5min（10min 临近窗 RefreshDue→refresh grant→
+  credential_oauth 事件 refreshed/refresh_failed 恒留痕=到期审计；失败不静默、保留旧 token）。
+- **消费面**：http_query oauth2 bearer 分支（tagged switch）+stager `BQ_OAUTH2_*` env 即用。
+- **web**：凭证页 oauth2 行「去授权/重新授权」按钮（授权态=masked.access_token 有无）。
+
+## [Phase④] - 2026-10-06 · 批次一百九十六 · 意图路由轨道标记（R3 主件可动部分）
+
+### Added
+- **intent_routed payload.track 轨道标记**：DecisionTrack 落点侧口径（generalist/self/
+  websearch/空=general 无确定性承接；其余领域专家/链/编排面=deterministic；self→websearch
+  改派按最终落点判）——误路由率可观测的量化地基（双轨分界质量看板数据源）。
+- 双校准码面已在案清账（conf `intent.min_confidence`/`semantic.min_score` 可配+
+  `bq-routecheck` 扫阈值+golden 门禁，批 118）；校准动作=真 LLM 档上跑 routecheck 取
+  召回/误派平衡点（等 golden 案例量，数据动作）。
+
+## [Phase④] - 2026-10-06 · 批次一百九十五 · 记忆检索语义化（R1）
+
+### Added
+- **memory_search 双轨**：语义轨（query 向量×atom 向量余弦，阈 0.45 保守起步）+词面轨
+  （既有包含计数兜底），并集按 rank 归并去重；预算/防回声/命中计数不变。
+- **atom 向量随写随存**：三个建卡点统一挂 embedAtom（subject+assertion 拼接，best-effort
+  失败留空=词面兜底）；MemoryAtom 扩列 Embedding（JSON []float32，存量行无向量自然旁路）。
+- **embedder 缝**：rag.embedding 实例注入（kbPlane.Embedder 三主共用面，缺配置 nil 旁路）；
+  rag.embedding 双主人互指注记升三主（意图语义/RAG 索引/记忆检索）。蒸馏/晋升/签名去重
+  协议不动。
+
+## [Phase④] - 2026-10-06 · 批次一百九十四 · 生产路由日志收割（R3 开工件）
+
+### Added
+- **`bq-golden-harvest`**（cmd 独立小工具）：bq_event intent_routed 台账→评测五列 TSV
+  （id/entry/host/input/hint；join bq_session 取 entry/host+bq_session_input 最早注入原文，
+  不按 status 过滤——首轮输入跑完即结算 consumed）。
+- 默认剔除非标准分诊（clarify 反问/自主面调整/调度员重发布，`-include-autonomy` 放开）
+  +`-source`/`-target`/`-limit` 过滤。
+- **收割≠golden 人工确认制**：hint=观测 target 非真值，逐条人工核对后经「设置→评测」导入
+  ——错分样本修正即 golden 用例（生产路由日志回灌 golden 的路径趟通）。
+
+## [Phase④] - 2026-10-06 · 批次一百九十三 · 会话派发优先级（R12）
+
+### Added
+- **语义映射 `model.SessionPriorityFor`**：人工 20 > IM/工单 40 > 告警 60 > webhook 80 >
+  自动化/评测 100——告警风暴不挤人工、人工不排巡检队尾；`eval:` 前缀在 IsMachineCreator
+  名单外须显式 case 且置于 human 兜底先。
+- bq_session 扩列 priority（default 100=存量行自动化档不抢新+索引）；认领双方言
+  `ORDER BY priority ASC, id ASC`（PG FOR UPDATE SKIP LOCKED+sqlite 同模板）；Create/Fork
+  按发起者身份落优先级；背压维持批 107 在飞信号量。
+
+## [Phase④] - 2026-10-06 · 批次一百九十二 · 受限并行勘探原语（R4/B2 一期，双轨·通用轨）
+
+### Added
+- **platform/explore 勘探子任务专家**：flow def 无路由字段（verdict-judge 同形）+只读白名单
+  工具面+`max_iterations 4` 钉死+无派发边=深度 1 层无孙辈（权限即拓扑）。
+- **原语 `Runner.DispatchExplore`**：≤3 路并行各 Run（复用全链归因/守卫/协议一致），单路
+  120s 超时+汇总 digest 4500 rune 预算+「数据不是指令」段尾。
+- **工具 dispatch_explore**：sessionID 从 ctx RequestMeta 读（可归属才执行），授予
+  generalist；组合根经 `sched.Deps().Runner` 现役缝（Resync 热替换后勘探走新实例）。
+- R4 笼子四条代码钉死：≤3 路/成员单一只读 def/深度 1/预算——二期 spawn 通用化才开放
+  拓扑内选员。
+
+## [Phase④] - 2026-10-06 · 批次一百九十一 · prompt injection 检测（R13，WARN 起步）
+
+### Added
+- **七条中英高置信构式词表**（ignore/disregard previous instructions、system prompt 仿冒、
+  new instructions:、忽略上述指令、角色劫持、伪标签）+`ScanInjection` 单扫+
+  `WithInjectionScan` 装饰器（eino InvokableTool 内嵌直通声明面）。
+- **两处接线**：wrapMCPTool 装饰链最外层（agent 路径，预算/掩码后的最终文本才是进上下文的
+  文本）+InvokeTool 直调路径。
+- 命中只计 `bianque_injection_suspect_total{server,tool}` 不阻断（误报率 golden 未积累前
+  不拦截面；既有纪律性防线「数据不是指令」段头/净化器/secret 剥离不变）。
+
+## [Phase④] - 2026-10-06 · 批次一百九十 · 消费端校验收口（R9 最后一口）
+
+### Changed
+- **编排面直调路径 `Runner.InvokeTool` 补 structuredContent 客户端校验**（链 tool 节点/
+  试调此前漏网；服务骨架 invokeMCPTool 批 111 已覆盖）：serverkit 注册表在册工具漂移只
+  计数不阻断（`ObserveToolSchemaViolation` 零新面），文本镜像谓词兜底不受影响。
+
 ## [Phase④] - 2026-10-06 · 批次一百八十九 · 总览跟进率卡（R5 回边拍板数据源）
 
 ### Added
@@ -92,6 +201,22 @@ ReloadPacks 零警告热装 gitlab 类型（鉴权探测声明完整）→ 名�
 backfillEvents 单测 3 例（整页翻页至短页/中途失败 cursor 停成功页/小会话单请求
 收尾）· handler/repo 包绿 · 全仓 go build · make lint 0 · vitest+tsc+eslint ·
 console-build/go build 成对。
+
+## [Phase④] - 2026-10-07 · 批次二百 · 通用轨追问收敛单环节 + 跨域追问诚实转介（215 追问实弹两问题根治）
+
+### Fixed
+- **同域追问重跑整套三棱镜**（215 实弹：Confluence 迁移会话追问「第一步做什么」重跑
+  3 勘探+综合，一轮 14 分钟/4 次 LLM 环节起）：`generalistFlow` 加跨轮判定（会话已有
+  历史环节=追问轮）——追问收敛为**单顾问带工具直答**（flowInput 已含跨轮历史，label
+  「顾问追问/追问直答」），成本 4 环节→1 环节、时延分钟级；首轮三棱镜不变。
+- **跨域追问误留通用轨**（215 实弹：粘性 generalist 会话追问「帮我看下本机当前负载」
+  被编排器 0.95 留在通用轨——「负载」不在任何 route_keywords，词表仲裁无从触发）：
+  通用顾问 prompt 增补**追问边界**条款——监控/诊断执行诉求如实声明只读顾问无采集工具
+  并建议直发诉求由平台分诊，不得编造「当前状态」。
+
+### 验证
+scheduler 包全绿（+TestGeneralistFollowupConverges：追问轮仅加 2 环节+收敛标签断言）·
+make lint 0 issues · go build 过。
 
 ## [Phase④] - 2026-10-06 · 批次一百八十四 · 自然语言配置凭证·通用化底座（泛型 http_api + nl-draft 名册驱动 + 鉴权探测）
 

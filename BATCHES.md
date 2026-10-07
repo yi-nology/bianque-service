@@ -148,5 +148,7 @@
 
 | 一百八十三/一百八十四发版注记（10-07 上午） | 双轨对话决策双批上 215+真模型实弹三连：①部署竞速常态再现——本会话部署 264d06a（第 58 次发版位）5 分钟后被并行会话 dfa7816-dirty 顶掉（含 183/184 为祖先，功能全在产；并行会话同窗实现批 185/186 凭证∩配置接入引导卡=双轨设计里凭证域交接面，其卡面 track:"generalist" 标记与本轨分工衔接）；②**实弹三话术**：gitlab 凭证句→引导卡前置承接（域专用轨）；日志迁移评估句→task_nature=assess 词面命中+LLM conf 0.95 直选 generalist、显式域词「日志」P2 仲裁翻案进 log-analysis 链（域词恒优先纪律实弹验证）；Confluence→飞书迁移评估句→**通用轨全链打通**=LLM→generalist conf 0.97+1+4 环节全 succeeded（评估流/勘探·站内/勘探·外部/勘探·方案/综合评估五标签齐=批 C 卡面数据源在产显形）+终报 3504 字评估体（分级声明+结论先行+三路勘探汇合+前置条件+候选路线，诚实标注平台无 confluence 凭证不可证） | ZCode 会话（本会话） | 部署+实弹全过（health 三绿/console 200/42 专家含 generalist；教训两笔在案=容器实名 bianque-bianque-1+seed 增量须先同步 _shared 再跑部署脚本——先 up 后同步有 ~2min mergeRouteGroups 写 ro 盘崩溃窗口） |
 
+| 二百 | 通用轨追问收敛+跨域追问诚实转介（215 追问实弹两问题根治）：①同域追问重跑三棱镜根治——generalistFlow 加跨轮判定（hasPriorSteps=会话已有环节即追问轮），追问收敛单顾问带工具直答（「顾问追问/追问直答」标签，4 环节→1 环节，215 实弹追问一轮 14 分钟→分钟级）；②跨域追问误留（负载查询被 0.95 留通用轨，「负载」无 route_keywords 仲裁无从触发）——prompt 增追问边界条款（只读顾问如实声明+建议直发诉求分诊，不编造当前状态）；215 实弹证=追问路由/LLM task_nature 槽位（批 A 填充面追问轮生效）全过 | ZCode 会话（本会话） | 已提交（scheduler 全绿含 TestGeneralistFollowupConverges+lint 0+build 过） |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

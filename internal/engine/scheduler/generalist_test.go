@@ -123,3 +123,56 @@ func TestGeneralistFlowEndToEnd(t *testing.T) {
 		t.Fatal("评估流应产出终报")
 	}
 }
+
+// TestGeneralistFollowupConverges 追问收敛（批次二百）：跨轮追问不再重跑三棱镜——
+// 同会话第二轮只加 1 个顶层环节+1 个单环节（追问直答），成本面从 4 次 LLM 环节收敛
+// 到 1 次（215 实弹：追问重跑扇出一轮 10 分钟+，单环节分钟级）。
+func TestGeneralistFollowupConverges(t *testing.T) {
+	f := newFixture(t, time.Minute)
+	sess := newSession(t, f, "看看有没有办法把 gitlab 的访问凭证配置到平台里")
+	if _, err := f.sched.HandleTask(context.Background(), sess); err != nil {
+		t.Fatalf("首轮 HandleTask: %v", err)
+	}
+	mustAdmit(t, f.db, sess.SessionID, "那第一步应该做什么？给我一个分阶段的路径")
+	// 重开会话（service 层 InjectInput 的重开语义在直调测试里手动等价：succeeded→created，
+	// HandleTask 认领条件是 created 状态）。
+	if _, err := repo.UpdateSessionStatus(context.Background(), f.db, sess.SessionID, model.SessionSucceeded, model.SessionCreated); err != nil {
+		t.Fatal(err)
+	}
+	sess2, err := repo.GetSession(context.Background(), f.db, sess.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := f.sched.HandleTask(context.Background(), sess2)
+	if err != nil {
+		t.Fatalf("追问轮 HandleTask: %v", err)
+	}
+	if status != model.SessionSucceeded {
+		t.Fatalf("追问轮应 succeeded: %s", status)
+	}
+	steps, err := repo.ListStepsBySession(context.Background(), f.db, sess.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steps) != 1+4+2 {
+		t.Fatalf("追问轮应只加 2 个环节（顶层+追问直答），实有 %d", len(steps))
+	}
+	// 收敛标签显形（事件流跨轮混装，环节总数 7 已证未重跑扇出）
+	var evs []model.Event
+	if err := f.db.Where("session_id = ? AND type = ?", sess.SessionID, "step_started").
+		Order("id ASC").Find(&evs).Error; err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range evs {
+		var payload struct {
+			Label string `json:"label"`
+		}
+		if json.Unmarshal(e.Payload, &payload) == nil {
+			seen[payload.Label] = true
+		}
+	}
+	if !seen["顾问追问"] || !seen["追问直答"] {
+		t.Fatalf("追问轮缺收敛标签（实收 %v）", seen)
+	}
+}

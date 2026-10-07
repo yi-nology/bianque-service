@@ -1,9 +1,34 @@
+// @vitest-environment jsdom
 // parseSSEFrame 单测：标准帧 / 多行 data / keepalive 注释与空帧 / CRLF 兼容（归一在上层）。
 // backfillEvents 单测（批次一百八十三）：分页翻页至短页、游标推进、单页失败即止——
 // 长会话事件超单页 500 时中段审批/报告事件曾在窗口外永不可见。
+// hook 级测试（批次二百追加一）：坏 token SSE 401 → 挂起等 token 变更；重新登录
+// （setToken 派发事件）→ 游标清零全量回放+重连+事件回流——旧代码 401 永久死连。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { backfillEvents, parseSSEFrame } from '../hooks/useSessionEvents';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { backfillEvents, parseSSEFrame, useSessionEvents } from '../hooks/useSessionEvents';
+import { setToken, TOKEN_CHANGED_EVENT } from '../api/client';
 import type { WireEvent } from '../types/domain';
+
+const applyEvent = vi.fn();
+const setConnected = vi.fn();
+vi.mock('../store/sessionStore', () => ({
+  useSessionStore: (selector: (s: unknown) => unknown) =>
+    selector({ applyEvent, setConnected }),
+}));
+
+function sseResponse(frames: Array<{ type: string; id: number }>): Response {
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const f of frames) {
+        controller.enqueue(enc.encode(`event: ${f.type}\nid: ${f.id}\ndata: {"id":${f.id}}\n\n`));
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
 
 function seqEvents(from: number, count: number): WireEvent[] {
   return Array.from({ length: count }, (_, i) => ({ id: from + i, type: 'step_started' }) as WireEvent);
@@ -80,5 +105,73 @@ describe('parseSSEFrame', () => {
       type: 'llm_usage',
       data: '{"id":42}',
     });
+  });
+});
+
+describe('useSessionEvents 401 挂起→重新登录自愈（批次二百追加一）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    applyEvent.mockClear();
+    setConnected.mockClear();
+  });
+
+  it('坏 token：SSE 401 → 鉴权框弹出且挂起不重试；重新登录 → 游标清零回放+重连+事件回流', async () => {
+    localStorage.setItem('bianque_token', 'expired-token');
+    const calls: string[] = [];
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      calls.push(String(url));
+      if (String(url).includes('format=json')) {
+        return Promise.resolve(new Response(JSON.stringify({ code: 0, data: [] }), { status: 401 }));
+      }
+      const sseNo = calls.filter((c) => !c.includes('format=json')).length;
+      if (sseNo === 1) {
+        return Promise.resolve(new Response('denied', { status: 401 }));
+      }
+      return Promise.resolve(sseResponse([{ type: 'user_input', id: 7 }]));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderHook(() => useSessionEvents('sess-1'));
+
+    // 坏 token：回填 401（静默）+ SSE 401 → 挂起等待 token 变更，不盲目重试
+    await waitFor(() => expect(calls.filter((c) => !c.includes('format=json')).length).toBe(1));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(calls.filter((c) => !c.includes('format=json')).length).toBe(1);
+    expect(applyEvent).not.toHaveBeenCalled();
+
+    // 重新登录：setToken 派发变更事件 → 重连 200 + 事件回流
+    act(() => {
+      setToken('fresh-token');
+    });
+    await waitFor(() => expect(calls.filter((c) => !c.includes('format=json')).length).toBe(2));
+    await waitFor(() =>
+      expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 7, type: 'user_input' })),
+    );
+    expect(setConnected).toHaveBeenCalledWith(true);
+
+    // 重连请求：游标清零（after=0）+ 新 token
+    const reconnect = fetchMock.mock.calls.filter((c) => !String(c[0]).includes('format=json'))[1];
+    expect(String(reconnect[0])).toContain('after=0');
+    expect((reconnect[1] as RequestInit).headers).toMatchObject({
+      Authorization: 'Bearer fresh-token',
+    });
+  });
+
+  it('setToken 等值/同值写不派发变更事件（等值写不触发无谓重连）', () => {
+    localStorage.setItem('bianque_token', 'same');
+    let fired = 0;
+    const on = (): void => {
+      fired += 1;
+    };
+    window.addEventListener(TOKEN_CHANGED_EVENT, on);
+    try {
+      setToken('same');
+      expect(fired).toBe(0);
+      setToken('changed');
+      expect(fired).toBe(1);
+    } finally {
+      window.removeEventListener(TOKEN_CHANGED_EVENT, on);
+    }
   });
 });

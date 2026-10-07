@@ -1,4 +1,4 @@
-# argus-review —— Argus PR 审查平台对接包（v0.2.0）
+# argus-review —— Argus PR 审查平台对接包（v0.2.1）
 
 把 [Argus](../../../argus)（PR 自动审查 bot：多 agent 编队 R1 需求解析→R2 变更理解→
 R3 完成度判定→R3.5 反思→R4 专家委派→R5 确定性裁决，报告回帖 PR）的审查能力接进
@@ -18,6 +18,22 @@ packs/argus-review/
 │   └── argus-diff-prescreen/      # 提交前 diff 预审（review_diff 零副作用）
 └── argus-review-analyst/          # 专家：agent.yaml + prompt.md
 ```
+
+## 工具面（十三工具，能力组视图）
+
+分组口径对齐 argus CHANGELOG（v3.122 工具面 10→12 + v3.123 异步预审闭环，基线 v3.123.2）；
+参数级契约以 `mcp/argus.yaml` 编目与 argus 仓 `skills/argus-mcp/references/tools.md` 为准。
+
+| 能力组 | 工具 | 能干什么 |
+|---|---|---|
+| 触发审查 | `review_pr` / `requirement_compliance` | 对已接入平台的 PR 发起完整审查（R1-R5 编队+确定性裁决），可阻塞等终态也可异步轮询 |
+| 提交前预审 | `review_diff` / `review_diff_async` | 本地 diff 快审：同步阻塞拿意见（≤120KB），或异步任务秒回 task_id 再轮询（≤48KB） |
+| 消费结果 | `get_report` / `list_findings` / `get_suggestion` / `get_task_stages` | 拿报告与裁决、结构化意见清单（含 fp 短码）、单条修复建议、R1-R5 阶段时间线（审得全不全可观测） |
+| 巡检 | `list_tasks` | 枚举任务（状态过滤/条数限制）——「最近审了啥、哪些没处理」与防重复建任务的入口 |
+| 问答 | `ask_argus` | 取某 PR 最新审查结论，或带问题基于报告追问 |
+| 侦察 | `search_code` | 在 PR 工作副本内受控全文检索，修复意见前核实影响面（命中不等于结论） |
+| 修复 | `fix_finding` | 按 fp 沙箱自动修复（patch+确定性验证回 diff，绝不 push；分钟级耗时） |
+| 插件面 | `list_agents` | 查审查插件编队及仓库 `.reviewagents.yaml` 生效视图 |
 
 ## 激活面（装包≠开洞，三步显性化）
 

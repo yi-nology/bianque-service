@@ -122,6 +122,17 @@ func TestGeneralistFlowEndToEnd(t *testing.T) {
 	if strings.TrimSpace(row.FinalReport) == "" {
 		t.Fatal("评估流应产出终报")
 	}
+	// 直答大纲（批次二百一十七）：通用轨终报落 answer 档——结论先行，诊断空壳段
+	// （现象/未决项与置信度）不出现；profile 随 FinalReportJSON 落库，受众投影
+	// （view=summary 重渲染）据此自动按档分支。
+	if !strings.Contains(row.FinalReport, "**结论**：") ||
+		strings.Contains(row.FinalReport, "**现象**") ||
+		strings.Contains(row.FinalReport, "未决项与置信度") {
+		t.Fatalf("通用轨终报应走直答大纲: %q", row.FinalReport)
+	}
+	if !strings.Contains(row.FinalReportJSON, `"profile":"answer"`) {
+		t.Fatalf("FinalReportJSON 应落 answer 档: %q", row.FinalReportJSON)
+	}
 }
 
 // TestGeneralistFollowupConverges 追问收敛（批次二百）：跨轮追问不再重跑三棱镜——

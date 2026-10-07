@@ -73,6 +73,9 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		if err != nil || final == nil {
 			return nil, fmt.Errorf("通用顾问追问环节失败: %w", err)
 		}
+		// 直答大纲（批次二百一十七）：通用轨终报落 answer 档——交接分支在上面已提前
+		// 返回（heal-plan 产物保持诊断大纲，换轨即换格式）。
+		final.Profile = protocol.ProfileAnswer
 		s.finalizeStepReport(ctx, sess, evalID, TargetGeneralist, final,
 			map[string]any{"confidence": final.Confidence, "evidence": len(final.Evidence)})
 		return final, nil
@@ -103,6 +106,7 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		agg, _ := Aggregate(TargetGeneralist, results)
 		agg.Symptom = "检测对象：无（通用咨询/评估，不涉及主机）。" + input
 		agg.Summary = "综合环节失败，已按三路勘探结果聚合收口（低置信）"
+		agg.Profile = protocol.ProfileAnswer // 降级聚合产物仍是通用轨回答（批次二百一十七）
 		s.finalizeStepReport(ctx, sess, evalID, TargetGeneralist, &agg,
 			map[string]any{"confidence": agg.Confidence, "evidence": len(agg.Evidence)})
 		return &agg, nil
@@ -132,6 +136,9 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		final = next
 	}
 
+	// 直答大纲（批次二百一十七）：GE2 续轮覆盖后的最终版一并落 answer 档——设置点
+	// 收在返回前单处，不随续轮散布。
+	final.Profile = protocol.ProfileAnswer
 	s.finalizeStepReport(ctx, sess, evalID, TargetGeneralist, final,
 		map[string]any{"confidence": final.Confidence, "evidence": len(final.Evidence)})
 	return final, nil

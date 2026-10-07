@@ -467,6 +467,18 @@ type ExploreGap struct {
 	Query  string `json:"query,omitempty"`
 }
 
+// ReportProfile 报告形态档（批次二百一十七）：同底座分形态——protocol.Report 契约、
+// 落库双写、流式分片与受众投影全轨共用一份，仅渲染大纲按档切换（单点在
+// report_render.go）。diagnosis=诊断大纲（现役缺省；零值同义，存量报告零漂移）；
+// answer=通用轨直答大纲（结论先行，不硬撑诊断专属面）。确定性由 flow 侧设置——
+// LLM 输出协议不含本字段（防线段字段清单不收），与 Followups/Meta 同属引擎侧填写。
+type ReportProfile string
+
+const (
+	ProfileDiagnosis ReportProfile = "diagnosis"
+	ProfileAnswer    ReportProfile = "answer"
+)
+
 // Report 统一报告协议（所有专业/流程/治理层 agent 的最终消息）。
 type Report struct {
 	AgentName      string      `json:"agent_name"`
@@ -491,12 +503,16 @@ type Report struct {
 	// ExploreGaps 勘探缺口（批次二百零八）：GE2 迭代勘探的综合环节输出通道——LLM 在
 	// iterative_explore 开时按提示词输出，引擎按缺口发起受限续轮扇出。与 Followups 同属
 	// 「特定流专属通道」，其余流出现即无消费方。
-	ExploreGaps   []ExploreGap `json:"explore_gaps,omitempty"`
-	Summary       string       `json:"summary"`
-	Scope         string       `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
-	Redirect      string       `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
-	Decision      string       `json:"decision,omitempty"` // pending_approval|approved|rejected
-	ExecutedSteps StringList   `json:"executed_steps,omitempty"`
+	ExploreGaps []ExploreGap `json:"explore_gaps,omitempty"`
+	// Profile 报告形态档（批次二百一十七，引擎侧确定性填写，非 LLM 输出字段）：flow
+	// 按轨设置，空=diagnosis 存量兼容。随 FinalReportJSON 落库，handler 受众投影
+	// （view=summary 重渲染）因此自动按档分支，消费面零改动。
+	Profile       ReportProfile `json:"profile,omitempty"`
+	Summary       string        `json:"summary"`
+	Scope         string        `json:"scope,omitempty"`    // in|out（kyaiops 扩展字段）
+	Redirect      string        `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
+	Decision      string        `json:"decision,omitempty"` // pending_approval|approved|rejected
+	ExecutedSteps StringList    `json:"executed_steps,omitempty"`
 }
 
 var (

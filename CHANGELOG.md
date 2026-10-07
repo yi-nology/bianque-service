@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十七 · 报告双形态档（通用轨直答大纲）
+
+### Added
+- **protocol.Report 加 Profile 形态档**（同底座分形态，不分格式链路）：`diagnosis`=诊断
+  大纲（现役缺省，零值同义，存量 FinalReportJSON 零漂移）；`answer`=通用轨直答大纲。
+  引擎侧确定性填写（LLM 输出协议不含本字段，防线段不收），随 FinalReportJSON 落库——
+  handler 受众投影（`?view=summary` 服务端重渲染）自动按档分支；IM/工单/告警/runbook/
+  记忆蒸馏/反馈六消费面共用一份 FinalReport 原文，零分支零改动。
+- **renderAnswerView 直答大纲**（`report_render.go` 渲染分支单点）：结论先行→证据要点
+  （与诊断档共用 `writeEvidenceBlock`，标题字面一致=前端证据折叠 `splitEvidenceSection`
+  零改动）→建议与下一步（诊断档的 action 门在此不适用：有 steps 即渲染——通用顾问
+  prompt 钉死 `action=none`，评估建议的分步改法此前根本到不了建议段）→拍板点
+  （`needs_followup` 在评估口径承接的正是拍板点清单，正名渲染；summary 档全量保留，
+  管理层/通知面的决策核心）。不渲染诊断专属面：现象占位（「检测对象：无」）/影响范围/
+  风险回退/合议/「未决项与置信度」空壳段（该段此前连空 confidence 行都恒渲染）；
+  尾注置信度/小结只列非空。
+- **generalistFlow 三返回点确定性设 answer 档**：追问直答/三棱镜综合（GE2 迭代续轮
+  覆盖后的最终版一并落档）/聚合降级收口；通用→治理交接（generalistHandoff）显式除外
+  ——finalizeWithPlan 终报体取自 plan（新 LLM 产物，诊断大纲），底稿只并证据/足迹，
+  换轨即换格式。
+
+### 验证
+protocol 五新测（直答大纲 full/sparse/summary、零值与显式 diagnosis 逐字节一致、
+Profile JSON 往返保真）+generalist 流集成断言 answer 档落库；全量 go test 绿
+（CGO_ENABLED=0）+archcheck/vet/gofmt 干净；e2e 8988 全量 675/0 大满贯（EM/GE 段
+只断言环节与终态，零触碰）。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十五 · 会话时间线续跑语义三修+取消路径环节行防残留
 
 ### Fixed

@@ -34,8 +34,12 @@ func Render(r *Report) string { return RenderView(r, ViewFull) }
 
 // RenderView 按受众档位渲染（批次一百三十七）。full 档在历史大纲上增量补四类结构化
 // 面：证据编号（可回溯）、裁决证据引用、severity、impact_scopes——缺省字段不渲染，
-// 存量报告逐字节兼容。
+// 存量报告逐字节兼容。形态档分支（批次二百一十七）：answer=通用轨直答大纲，其余
+// （含零值）一律诊断大纲。
 func RenderView(r *Report, view ReportView) string {
+	if r.Profile == ProfileAnswer {
+		return renderAnswerView(r, view)
+	}
 	summary := view == ViewSummary
 	var b strings.Builder
 	title := r.AgentName
@@ -49,24 +53,7 @@ func RenderView(r *Report, view ReportView) string {
 
 	fmt.Fprintf(&b, "**结论**：%s\n\n", r.Conclusion)
 
-	if len(r.Evidence) > 0 {
-		if summary {
-			fmt.Fprintf(&b, "**证据要点**：%d 条（完整档含明细）\n\n", len(r.Evidence))
-		} else {
-			b.WriteString("**证据要点**：\n\n")
-			for _, ev := range r.Evidence {
-				fmt.Fprintf(&b, "- [%s] %s", ev.Tool, ev.Interpretation)
-				if ev.Snippet != "" {
-					fmt.Fprintf(&b, "（关键行：%s）", flattenSnippet(ev.Snippet))
-				}
-				if ev.ID != "" {
-					fmt.Fprintf(&b, "（编号：%s）", ev.ID)
-				}
-				b.WriteString("\n")
-			}
-			b.WriteString("\n")
-		}
-	}
+	writeEvidenceBlock(&b, r, summary)
 
 	if r.Impact != "" {
 		fmt.Fprintf(&b, "**影响范围**：%s\n\n", r.Impact)
@@ -134,6 +121,79 @@ func RenderView(r *Report, view ReportView) string {
 	}
 	if r.Summary != "" {
 		fmt.Fprintf(&b, "- 小结：%s\n", r.Summary)
+	}
+	return b.String()
+}
+
+// writeEvidenceBlock 证据要点段（诊断/直答两形态共用；summary 档只报条数）。标题字面
+// 两形态一致——前端证据折叠（splitEvidenceSection）按「证据要点」标题匹配，改字面
+// 即破坏折叠，勿单边改。
+func writeEvidenceBlock(b *strings.Builder, r *Report, summary bool) {
+	if len(r.Evidence) == 0 {
+		return
+	}
+	if summary {
+		fmt.Fprintf(b, "**证据要点**：%d 条（完整档含明细）\n\n", len(r.Evidence))
+		return
+	}
+	b.WriteString("**证据要点**：\n\n")
+	for _, ev := range r.Evidence {
+		fmt.Fprintf(b, "- [%s] %s", ev.Tool, ev.Interpretation)
+		if ev.Snippet != "" {
+			fmt.Fprintf(b, "（关键行：%s）", flattenSnippet(ev.Snippet))
+		}
+		if ev.ID != "" {
+			fmt.Fprintf(b, "（编号：%s）", ev.ID)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+}
+
+// renderAnswerView 直答大纲（批次二百一十七）：通用轨回答不是诊断——结论先行，不渲染
+// 诊断专属面（现象占位/影响范围/风险回退/合议/severity），尾注只列非空项（不硬撑
+// 「未决项与置信度」空壳段）。通用顾问 prompt 钉死 action=none，诊断档按动作门渲染
+// steps 的规矩在此不适用：有 steps 就按「建议与下一步」出。needs_followup 在评估口径
+// 里承接的是拍板点清单（assessSynthesisInstruction ④），正名「拍板点」。交接升格
+// （generalistHandoff）产物不带 answer 档、走诊断大纲——换轨即换格式，审批语义段
+// 由诊断档承接，故此处不渲染 decision 标记。
+func renderAnswerView(r *Report, view ReportView) string {
+	summary := view == ViewSummary
+	var b strings.Builder
+	title := r.AgentName
+	if title == "" {
+		title = "回答报告"
+	}
+	fmt.Fprintf(&b, "## %s\n\n", title)
+	fmt.Fprintf(&b, "**结论**：%s\n\n", r.Conclusion)
+
+	writeEvidenceBlock(&b, r, summary)
+
+	if rec := r.Recommendation; rec != nil && len(rec.Steps) > 0 {
+		if summary {
+			fmt.Fprintf(&b, "**建议与下一步**：%d 步（完整档含明细）\n\n", len(rec.Steps))
+		} else {
+			b.WriteString("**建议与下一步**：\n\n")
+			for i, step := range rec.Steps {
+				fmt.Fprintf(&b, "%d. %s\n", i+1, stripStepOrdinal(step))
+			}
+			b.WriteString("\n")
+		}
+	}
+
+	if len(r.NeedsFollowup) > 0 {
+		b.WriteString("**拍板点**：\n\n")
+		for _, f := range r.NeedsFollowup {
+			fmt.Fprintf(&b, "- %s\n", f)
+		}
+		b.WriteString("\n")
+	}
+
+	if r.Confidence != "" {
+		fmt.Fprintf(&b, "**置信度**：%s\n\n", r.Confidence)
+	}
+	if r.Summary != "" {
+		fmt.Fprintf(&b, "**小结**：%s\n", r.Summary)
 	}
 	return b.String()
 }

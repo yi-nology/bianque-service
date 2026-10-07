@@ -293,7 +293,7 @@ start_bianque "BQ_MOCK_PLAN=$PLAN_JSON"
 SID=$(create_session "执行健康自检两步命令")
 AID=$(wait_approval "$SID" 40)
 if [ -n "$AID" ]; then
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' | grep -q approved && pass "A16 审批批准" || fail "A16 审批批准"
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved" }' | grep -q approved && pass "A16 审批批准" || fail "A16 审批批准"
   [ "$(wait_session "$SID" 90)" = "succeeded" ] && pass "A16 会话终态" || fail "A16 会话终态"
   steps_of "$SID" | grep -q "workflow/heal-execute succeeded" && pass "A16 真执行环节成功" || fail "A16 真执行环节"
   steps_of "$SID" | grep -q "compliance/post-verify succeeded" && pass "A16 处置验证成功" || fail "A16 验证环节"
@@ -414,7 +414,7 @@ printf 'slug: specialists/demo-e2e-pod\nname: e2ePod\nlayer: expert\nkind: stub\
 [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/plugins/install" -d '{"path":"e2e-no-such-bundle"}')" = "400" ] \
   && pass "P11 install 不存在 bundle 400" || fail "P11 install 校验异常"
 
-P11_INSTALL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"'"$E2E_DATA"'/p11-bundle","operator":"e2e"}')
+P11_INSTALL=$(curl -s -m 20 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $P11_TOK" "$BASE/api/v1/plugins/install" -d '{"path":"'"$E2E_DATA"'/p11-bundle" }')
 echo "$P11_INSTALL" | jget "data.name" | grep -q "demo-e2e" && pass "P11 安装受理" || fail "P11 安装失败: $P11_INSTALL"
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q "specialists/demo-e2e-pod" && pass "P11 安装热生效（名册可见）" || fail "P11 名册缺新专家"
 [ -d "$E2E_EXPERTS"/demo-e2e ] && pass "P11 包目录激活" || fail "P11 包目录未激活"
@@ -562,7 +562,7 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automatio
 SIDS=$(create_session "执行例行巡检并输出负载结论" "patrol")
 NAID=$(wait_approval "$SIDS" 90)  # 40→90（批次二百零八实弹：方案夹具下 change-control 出方案可慢于 40s，免审分支误判即级联三红）
 if [ -n "$NAID" ]; then
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$NAID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null && pass "A29 巡检方案批准" || fail "A29 批准失败"
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$NAID/decide" -d '{"decision":"approved" }' > /dev/null && pass "A29 巡检方案批准" || fail "A29 批准失败"
 else
   pass "A29 巡检方案免审（无夹具实例形态）"
 fi
@@ -578,7 +578,7 @@ start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" nomcp
 SID=$(create_session "执行例行巡检并输出负载结论" "patrol")
 AID=$(wait_approval "$SID" 60)
 [ -n "$AID" ] || fail "A31 审批单未生成"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$AID/decide" -d '{"decision":"approved" }' > /dev/null
 wait_session "$SID" 120 > /dev/null
 [ "$(events "$SID" "type='execution_degraded'")" = "1" ] && pass "A31 降级事件落库" || fail "A31 降级事件未落库"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$SID' AND type='execution_degraded' LIMIT 1" | grep -q 'mcp_pool_unavailable' && pass "A31 降级原因标注" || fail "A31 降级原因缺失"
@@ -587,7 +587,7 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session
 # distill 出 mock 确定性草稿 → 入库沙盘 os-basics/skills/ → 名册/正文可见 → 重复创建
 # 409 → 删仓库目录收尾。A31 结束时服务是 nomcp env 且 start_bianque 每次 rm -rf ${E2E_DATA}，
 # 故先重启回 local env（带 BQ_MOCK_PLAN 夹具）自建成功会话；会话与审批形态照抄 A29
-# （patrol 输入 + wait_approval + /decide + operator 字段）。置于全脚本末尾——本组最后
+# （patrol 输入 + wait_approval + /decide）。置于全脚本末尾——本组最后
 # 启动的 local env 服务不再被后续用例依赖。
 say "A35: L4 高危双确认实弹"
 start_bianque "BQ_MOCK_PLAN=$PLAN_L4" local
@@ -719,7 +719,7 @@ if [ -n "$A40_AID" ]; then
     && pass "A40 提审裁决留痕 need_human" || fail "A40 缺提审审计事件"
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT decided_by FROM bq_approval WHERE approval_id='$A40_AID'")" = "" ] \
     && pass "A40 审批单无人代批" || fail "A40 审批单被代批"
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A40_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A40_AID/decide" -d '{"decision":"approved" }' > /dev/null
   [ "$(wait_session "$A40_SID" 90)" = "succeeded" ] && pass "A40 人工批准后 succeeded" || fail "A40 会话终态"
   A40_BY=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT decided_by FROM bq_approval WHERE approval_id='$A40_AID'")
   if [ -n "$A40_BY" ] && [ "$A40_BY" != "system_policy" ]; then pass "A40 人工决策者留痕（${A40_BY}）"; else fail "A40 决策者异常: ${A40_BY}"; fi
@@ -791,7 +791,7 @@ A42_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 A43_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"plan"}' | jget "data.session_id")
 A43_AID=$(wait_approval "$A43_SID" 40)
 if [ -n "$A43_AID" ]; then
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A43_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A43_AID/decide" -d '{"decision":"approved" }' > /dev/null
   [ "$(wait_session "$A43_SID" 90)" = "succeeded" ] && pass "A43 批准后 succeeded" || fail "A43 会话终态"
   steps_of "$A43_SID" | grep -q "workflow/heal-execute" && fail "A43 不应产生执行环节" || pass "A43 无执行环节（只审不执行）"
   curl -s -m 5 "$BASE/api/v1/sessions/$A43_SID" | grep -q "计划模式" && pass "A43 报告带未执行标注" || fail "A43 报告缺标注"
@@ -895,7 +895,7 @@ PYEOF
   A99_SID=$(create_session "执行健康自检两步命令")
   A99_AID=$(wait_approval "$A99_SID" 60)
   if [ -n "${A99_AID}" ]; then
-    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A99_AID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+    curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$A99_AID/decide" -d '{"decision":"approved" }' > /dev/null
     [ "$(wait_session "$A99_SID" 90)" = "succeeded" ] && pass "A99 受审执行收敛" || fail "A99 会话未终态"
     sqlite3 "$ROOT/$E2E_DATA/bianque.db" "UPDATE bq_alert SET session_id='${A99_SID}' WHERE fingerprint='e2e-fp-cb-3';"
     pass "A99 告警行回推目标改指执行会话（夹具直改）"
@@ -1763,7 +1763,7 @@ CH_XAID=$(wait_approval "$CH_XSID" 40)
 if [ -n "$CH_XAID" ]; then
   [ "$(events "$CH_XSID" "type='operation_audited' AND json_extract(payload,'\$.op_type')='plan_submit'")" -ge 1 ] \
     && pass "CH-4c 提审审计留痕（共用治理管线）" || fail "CH-4c 缺提审审计"
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$CH_XAID/decide" -d '{"decision":"approved","operator":"e2e"}' > /dev/null
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$CH_XAID/decide" -d '{"decision":"approved" }' > /dev/null
   [ "$(wait_session "$CH_XSID" 90)" = "succeeded" ] && pass "CH-4c 批准后 succeeded" || fail "CH-4c 会话终态"
   steps_of "$CH_XSID" | grep -q "workflow/heal-execute succeeded" && pass "CH-4c 真执行环节成功" || fail "CH-4c 真执行环节缺失: $(steps_of "$CH_XSID")"
 else
@@ -1909,7 +1909,7 @@ CH_G_AID=$(wait_approval "$CH_G_SID" 40)
 [ -n "$CH_G_AID" ] && pass "CH-8 闸门链提审审批单" || fail "CH-8 审批单未生成"
 [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT request_type FROM bq_approval WHERE approval_id='$CH_G_AID'")" = "chain_gate" ] \
   && pass "CH-8 审批键=chain_gate" || fail "CH-8 审批键应为 chain_gate"
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$CH_G_AID/decide" -d '{"decision":"approved","operator":"e2e","scope":"session_same"}' | grep -q approved \
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$CH_G_AID/decide" -d '{"decision":"approved" ,"scope":"session_same"}' | grep -q approved \
   && pass "CH-8 同类授权 scope 批准（空键 400 已修）" || fail "CH-8 带授权 scope 批准失败"
 [ "$(wait_session "$CH_G_SID" 90)" = "succeeded" ] && pass "CH-8 批准后链继续跑完" || fail "CH-8 闸门链未收敛"
 # 告警路由只读面：端点 200 + 规则原样透出（e2e conf 无 chain_routes → 空清单也是合法态）

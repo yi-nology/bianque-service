@@ -3,6 +3,24 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十二 · IDL wire 字段兼容清偿（二百一十扫尾收官）
+
+### Removed
+- **请求体 operator 死字段**（批二十二「字段仅为兼容保留」挂账兑现）：approval
+  `DecideReq.operator` + plugin `Install/Upgrade/PluginName/SetPluginEnabled` 四 Req
+  的 operator——服务端自批二十二起只认 JWT sub claim（D-2 审计身份不可自报），body
+  字段实弹确认死重、前端零消费。`make idl-gen && make ts-gen` 成对再生成（生成件
+  -245 行）。
+- **e2e 套件 4 处 body 惰性 `"operator":"e2e"`** 同步剥除（旧客户端多发键由 JSON
+  绑定天然忽略=滚动兼容）。
+
+### Fixed
+- regen 再追 `GetOverviewActivity` 空 stub 与 overview_extra.go 手挂真 handler 重名
+  （编译即炸）——按第 5/6 次「overview/activity 空 stub 程序删」程序处置。
+
+### 验证
+全量 go test 54 包绿 + tsc 干净 + 成对构建 + archcheck 过；e2e 全量随发版注记收口。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十一 · 待审批卡折叠根治（事件线格式契约归位）
 
 ### Fixed

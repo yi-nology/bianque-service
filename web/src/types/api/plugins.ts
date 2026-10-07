@@ -76,7 +76,6 @@ export interface ListPluginAdminView {
 export interface InstallPluginReq {
   // bundle（目录或 zip；zip 顶层为包内容或单层包目录）
   path: string;
-  operator: string;
 }
 
 export interface PluginOpView {
@@ -90,18 +89,15 @@ export interface UpgradePluginReq {
   name: string;
   // 新版 bundle
   path: string;
-  operator: string;
 }
 
 export interface PluginNameReq {
   name: string;
-  operator: string;
 }
 
 export interface SetPluginEnabledReq {
   name: string;
   enabled: boolean;
-  operator: string;
 }
 
 export interface MarketEntryView {

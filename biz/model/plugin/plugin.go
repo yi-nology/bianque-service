@@ -2662,8 +2662,7 @@ func (p *ListPluginAdminView) String() string {
 
 type InstallPluginReq struct {
 	// bundle（目录或 zip；zip 顶层为包内容或单层包目录）
-	Path     string `thrift:"path,1" form:"path" json:"path" query:"path"`
-	Operator string `thrift:"operator,2" form:"operator" json:"operator" query:"operator"`
+	Path string `thrift:"path,1" form:"path" json:"path" query:"path"`
 }
 
 func NewInstallPluginReq() *InstallPluginReq {
@@ -2677,13 +2676,8 @@ func (p *InstallPluginReq) GetPath() (v string) {
 	return p.Path
 }
 
-func (p *InstallPluginReq) GetOperator() (v string) {
-	return p.Operator
-}
-
 var fieldIDToName_InstallPluginReq = map[int16]string{
 	1: "path",
-	2: "operator",
 }
 
 func (p *InstallPluginReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2708,14 +2702,6 @@ func (p *InstallPluginReq) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField1(iprot); err != nil {
-					goto ReadFieldError
-				}
-			} else if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		case 2:
-			if fieldTypeId == thrift.STRING {
-				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2761,17 +2747,6 @@ func (p *InstallPluginReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Path = _field
 	return nil
 }
-func (p *InstallPluginReq) ReadField2(iprot thrift.TProtocol) error {
-
-	var _field string
-	if v, err := iprot.ReadString(); err != nil {
-		return err
-	} else {
-		_field = v
-	}
-	p.Operator = _field
-	return nil
-}
 
 func (p *InstallPluginReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2781,10 +2756,6 @@ func (p *InstallPluginReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
-			goto WriteFieldError
-		}
-		if err = p.writeField2(oprot); err != nil {
-			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -2820,23 +2791,6 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
-}
-
-func (p *InstallPluginReq) writeField2(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("operator", thrift.STRING, 2); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.Operator); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
-	}
-	return nil
-WriteFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
-WriteFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *InstallPluginReq) String() string {
@@ -3089,8 +3043,7 @@ func (p *PluginOpView) String() string {
 type UpgradePluginReq struct {
 	Name string `thrift:"name,1" json:"name" path:"name"`
 	// 新版 bundle
-	Path     string `thrift:"path,2" form:"path" json:"path" query:"path"`
-	Operator string `thrift:"operator,3" form:"operator" json:"operator" query:"operator"`
+	Path string `thrift:"path,2" form:"path" json:"path" query:"path"`
 }
 
 func NewUpgradePluginReq() *UpgradePluginReq {
@@ -3108,14 +3061,9 @@ func (p *UpgradePluginReq) GetPath() (v string) {
 	return p.Path
 }
 
-func (p *UpgradePluginReq) GetOperator() (v string) {
-	return p.Operator
-}
-
 var fieldIDToName_UpgradePluginReq = map[int16]string{
 	1: "name",
 	2: "path",
-	3: "operator",
 }
 
 func (p *UpgradePluginReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3148,14 +3096,6 @@ func (p *UpgradePluginReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
-					goto ReadFieldError
-				}
-			} else if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		case 3:
-			if fieldTypeId == thrift.STRING {
-				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3212,17 +3152,6 @@ func (p *UpgradePluginReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Path = _field
 	return nil
 }
-func (p *UpgradePluginReq) ReadField3(iprot thrift.TProtocol) error {
-
-	var _field string
-	if v, err := iprot.ReadString(); err != nil {
-		return err
-	} else {
-		_field = v
-	}
-	p.Operator = _field
-	return nil
-}
 
 func (p *UpgradePluginReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3236,10 +3165,6 @@ func (p *UpgradePluginReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
-			goto WriteFieldError
-		}
-		if err = p.writeField3(oprot); err != nil {
-			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -3294,23 +3219,6 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
-func (p *UpgradePluginReq) writeField3(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("operator", thrift.STRING, 3); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.Operator); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
-	}
-	return nil
-WriteFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
-WriteFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
-}
-
 func (p *UpgradePluginReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -3320,8 +3228,7 @@ func (p *UpgradePluginReq) String() string {
 }
 
 type PluginNameReq struct {
-	Name     string `thrift:"name,1" json:"name" path:"name"`
-	Operator string `thrift:"operator,2" form:"operator" json:"operator" query:"operator"`
+	Name string `thrift:"name,1" json:"name" path:"name"`
 }
 
 func NewPluginNameReq() *PluginNameReq {
@@ -3335,13 +3242,8 @@ func (p *PluginNameReq) GetName() (v string) {
 	return p.Name
 }
 
-func (p *PluginNameReq) GetOperator() (v string) {
-	return p.Operator
-}
-
 var fieldIDToName_PluginNameReq = map[int16]string{
 	1: "name",
-	2: "operator",
 }
 
 func (p *PluginNameReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3366,14 +3268,6 @@ func (p *PluginNameReq) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField1(iprot); err != nil {
-					goto ReadFieldError
-				}
-			} else if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		case 2:
-			if fieldTypeId == thrift.STRING {
-				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3419,17 +3313,6 @@ func (p *PluginNameReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Name = _field
 	return nil
 }
-func (p *PluginNameReq) ReadField2(iprot thrift.TProtocol) error {
-
-	var _field string
-	if v, err := iprot.ReadString(); err != nil {
-		return err
-	} else {
-		_field = v
-	}
-	p.Operator = _field
-	return nil
-}
 
 func (p *PluginNameReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3439,10 +3322,6 @@ func (p *PluginNameReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
-			goto WriteFieldError
-		}
-		if err = p.writeField2(oprot); err != nil {
-			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -3480,23 +3359,6 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
 }
 
-func (p *PluginNameReq) writeField2(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("operator", thrift.STRING, 2); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.Operator); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
-	}
-	return nil
-WriteFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
-WriteFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
-}
-
 func (p *PluginNameReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -3506,9 +3368,8 @@ func (p *PluginNameReq) String() string {
 }
 
 type SetPluginEnabledReq struct {
-	Name     string `thrift:"name,1" json:"name" path:"name"`
-	Enabled  bool   `thrift:"enabled,2" form:"enabled" json:"enabled" query:"enabled"`
-	Operator string `thrift:"operator,3" form:"operator" json:"operator" query:"operator"`
+	Name    string `thrift:"name,1" json:"name" path:"name"`
+	Enabled bool   `thrift:"enabled,2" form:"enabled" json:"enabled" query:"enabled"`
 }
 
 func NewSetPluginEnabledReq() *SetPluginEnabledReq {
@@ -3526,14 +3387,9 @@ func (p *SetPluginEnabledReq) GetEnabled() (v bool) {
 	return p.Enabled
 }
 
-func (p *SetPluginEnabledReq) GetOperator() (v string) {
-	return p.Operator
-}
-
 var fieldIDToName_SetPluginEnabledReq = map[int16]string{
 	1: "name",
 	2: "enabled",
-	3: "operator",
 }
 
 func (p *SetPluginEnabledReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3566,14 +3422,6 @@ func (p *SetPluginEnabledReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField2(iprot); err != nil {
-					goto ReadFieldError
-				}
-			} else if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		case 3:
-			if fieldTypeId == thrift.STRING {
-				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3630,17 +3478,6 @@ func (p *SetPluginEnabledReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Enabled = _field
 	return nil
 }
-func (p *SetPluginEnabledReq) ReadField3(iprot thrift.TProtocol) error {
-
-	var _field string
-	if v, err := iprot.ReadString(); err != nil {
-		return err
-	} else {
-		_field = v
-	}
-	p.Operator = _field
-	return nil
-}
 
 func (p *SetPluginEnabledReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3654,10 +3491,6 @@ func (p *SetPluginEnabledReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
-			goto WriteFieldError
-		}
-		if err = p.writeField3(oprot); err != nil {
-			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -3710,23 +3543,6 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
-}
-
-func (p *SetPluginEnabledReq) writeField3(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("operator", thrift.STRING, 3); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.Operator); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
-	}
-	return nil
-WriteFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
-WriteFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *SetPluginEnabledReq) String() string {

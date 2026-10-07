@@ -21,7 +21,6 @@ struct ApprovalView {
 struct DecideReq {
     1: string approval_id         (api.path="approval_id")
     2: required string decision   (api.json="decision")
-    3: string operator            (api.json="operator")  // 已废弃：operator 一律取自 JWT sub claim（D-2 审计身份不可自报）；字段仅为兼容保留
     4: string note                (api.json="note")
     5: string confirm_phrase      (api.json="confirm_phrase")
     6: string scope               (api.json="scope")  // 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予

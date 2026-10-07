@@ -238,6 +238,17 @@ func (s *Scheduler) needsReviewOutcome(ctx context.Context, db *gorm.DB, session
 	return finished
 }
 
+// keepOrAppendFinal 取消/超时说明的写策略（批次二百追加三）：会话此前轮已产出有效报告
+// 时，说明**追加**到既有报告尾部而非覆写——35 字取消 stub 曾把 3500 字评估报告冲掉
+//（215 实弹 sess-1007-gfmyq9fj：多轮第 5 轮取消后报告卡只剩「会话已取消」）。
+// 首轮无报告=维持原 stub 语义。读库取最新（sess 结构体上的 FinalReport 可能是认领时快照）。
+func (s *Scheduler) keepOrAppendFinal(ctx context.Context, db *gorm.DB, sessionID, stub string) string {
+	if got, err := repo.GetSession(ctx, db, sessionID); err == nil && strings.TrimSpace(got.FinalReport) != "" {
+		return strings.TrimSpace(got.FinalReport) + "\n\n---\n\n" + stub
+	}
+	return stub
+}
+
 // finalizeCancelled 用户取消收敛（HandleTask 错误路径/成功收尾复查/recovery 恢复段三处
 // 共用，批次二十七收敛）：detached ctx 条件迁移 running→cancelled + 取消报告 + cancelled
 // 事件。取消 API 已先行迁移时这里 0 行——尊重现终态，报告仍覆写为取消说明。extra 并入
@@ -246,8 +257,10 @@ func (s *Scheduler) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
 	_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCancelled)
+	// 取消说明追加不覆写（批次二百追加三）：多轮会话此前轮的有效报告保留在报告卡。
+	stub := "## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID,
-		"## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"+s.interruptedStepsNote(dctx, db, sess.SessionID, false), nil)
+		s.keepOrAppendFinal(dctx, db, sess.SessionID, stub)+s.interruptedStepsNote(dctx, db, sess.SessionID, false), nil)
 	// 取消即排队作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；逐条结算让
 	// 队列管理面/气泡状态可溯源（P1-1）。
 	_, _ = repo.SettleSessionInputs(dctx, db, sess.SessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
@@ -283,6 +296,9 @@ func (s *Scheduler) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	report := "## 会话已超时\n\n会话超过会话级时限（scheduler.session_timeout），引擎强制收敛为 timed_out。可注入新输入重新触发。"
 	if final != nil {
 		report = protocol.Render(final) + "\n\n---\n\n> 会话超过会话级时限被强制收敛：以上为超时前已完成的环节产物，结果存疑，请人工复核。"
+	} else {
+		// 无降级产物：超时说明追加不覆写（批次二百追加三，同取消说明语义）。
+		report = s.keepOrAppendFinal(ctx, db, sess.SessionID, report)
 	}
 	report += s.interruptedStepsNote(ctx, db, sess.SessionID, false)
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, report, nil)

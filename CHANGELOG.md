@@ -69,6 +69,22 @@ tsc/eslint 干净 + 成对构建 + archcheck 过 + e2e EM 段（general 二轮�
 `CGO_ENABLED=0`。设计=docs/superpowers/specs/2026-10-07-promotion-channel-generalexec-design.md
 （定位拍板四点+GE 通用执行/入口模式/迭代勘探节奏）。
 
+## [Phase④] - 2026-10-07 · 批次二百追加三 · 多轮终报覆写守卫（批一百五十挂账清偿）
+
+### Fixed
+- **取消/超时说明覆写此前轮有效报告**（215 实弹：5 轮会话第 5 轮取消后，报告卡从
+  3500 字评估报告变 35 字「会话已取消」stub）：`finalizeCancelled`/`finalizeTimedOut`
+  （无降级产物分支）写策略改为**追加不覆写**——`keepOrAppendFinal` 读库取最新报告，
+  非空则「既有报告 + --- + 取消/超时说明」，首轮无报告维持原 stub 语义（既有取消用例
+  零回归）。fold 折叠（批三十六）管跨轮上下文，本守卫管报告卡本体，两层互补。
+
+### 验证
+scheduler 包全绿（+3：取消追加/首轮 stub 不回归/超时追加）· make lint 0 · build 过。
+
+### 拍板入档
+- 「负载」类现状查询词**不入 route_keywords**（词太热，入表会劫持诊断问句）——跨域
+  误留由批二百的通用顾问追问边界条款承接（诚实转介），路由面不动。
+
 ## [Phase④] - 2026-10-07 · 批次二百追加一 · 多轮时间线退化根治（401 停连自愈 + 陈年壳缓存一次清）
 
 ### Fixed

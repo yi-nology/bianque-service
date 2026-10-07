@@ -170,5 +170,7 @@
 
 | 二百追加二 | 多轮时间线两项显示修复+会话深链（问题清单筛选落地）：①**重试徽标跨轮误聚合**——collapseRetriedSteps 轮界断链（user-msg/intent 前缀计数判隔轮），错误只归属同轮后继成功卡+中间失败防自开链覆写计数；②**会话选择进 URL**——#/sessions/<id> 路径形态（openSession replaceState 写入+App 深链 handler 认领 boot/hashchange+命令面板统一走 openSession），刷新/分享/收藏带会话定位；③通用轨丢历史（input→flowInput 三处）由并行二百零七在途重写吸收（其代码即以 flowInput 为载体），本批避让不重复提交 | ZCode 会话（本会话） | 已提交（timeline 44/44（+2 轮界）+assetNavStore 19/19（+2）+触及面 tsc/eslint 干净；ReportCard 两红=并行 WIP） |
 
+| 二百追加三 | 多轮终报覆写守卫（批一百五十挂账清偿）：finalizeCancelled/finalizeTimedOut（无降级产物分支）写策略改追加不覆写——keepOrAppendFinal 读库取最新报告，非空则「既有报告+---+取消/超时说明」，首轮无报告维持原 stub（既有取消用例零回归）；fold 折叠管跨轮上下文、本守卫管报告卡本体两层互补。**拍板入档**：「负载」类现状查询词不入 route_keywords（词太热防劫持），跨域误留由批二百追问边界条款承接 | ZCode 会话（本会话） | 已提交（scheduler 全绿 +3 用例+lint 0+build 过） |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

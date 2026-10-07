@@ -6,6 +6,11 @@
 #   zoneinfo.zip               Go 时区库（$(go env GOROOT)/lib/time/zoneinfo.zip；alpine 无 tzdata）
 FROM alpine:latest
 
+# curl：ask-ops 只读采集面（领域包技能 curl GET 健康端点/API，如 gitlab-ops）的运行时
+# 依赖——alpine 缺省只有 busybox wget，技能处方统一按 curl 形态（批次二百零六实弹：
+# om-gitlab 远程实例诊断撞 curl: not found）。
+RUN apk add --no-cache curl
+
 COPY bianque-linux-amd64 /app/bianque
 COPY bianque-tools-linux-amd64 /app/bin/bianque-tools
 COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

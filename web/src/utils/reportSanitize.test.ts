@@ -100,4 +100,39 @@ describe('splitEvidenceSection', () => {
   it('无证据段返回 null', () => {
     expect(splitEvidenceSection('# 报告\n\n正文').evidence).toBeNull();
   });
+
+  // answer 档直答大纲（批次二百一十七）：后端 renderAnswerView 的产物形态。契约锁——
+  // 证据段标题字面「证据要点」两形态一致，Go 侧 writeEvidenceBlock 注释与本测试互为
+  // 守门，改字面须两侧同批。
+  const ANSWER = `## 通用顾问Agent
+
+**结论**：可行，建议分三步走。
+
+**证据要点**：
+- [search_knowledge] 站内已有同类案例（关键行：2026-09 案例）（编号：EV-1）
+
+**建议与下一步**：
+1. 先备份
+2. 灰度切换
+
+**拍板点**：
+- 切换窗口需运维确认
+
+**置信度**：medium
+
+**小结**：整体可行。`;
+
+  it('直答大纲无骨架段，净化器原样通过', () => {
+    expect(sanitizeReportMd(ANSWER)).toBe(ANSWER);
+  });
+
+  it('证据折叠在直答大纲下正确切段：pre=结论，post=建议/拍板点', () => {
+    const r = splitEvidenceSection(ANSWER);
+    expect(r.pre).toContain('**结论**：可行');
+    expect(r.evidenceCount).toBe(1);
+    expect(r.evidence).toContain('[search_knowledge]');
+    expect(r.post).toContain('**建议与下一步**');
+    expect(r.post).toContain('**拍板点**');
+    expect(r.post).toContain('**置信度**：medium');
+  });
 });

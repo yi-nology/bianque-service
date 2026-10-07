@@ -20,12 +20,12 @@ export interface BrainRegion {
 export const REGION_DEFS: BrainRegion[] = [
   { key: 'thalamus', label: '丘脑·意图路由', group: '输入感知', x: 360, y: 200, types: ['intent_routed', 'user_input', 'clarify_asked', 'queue_abandoned', 'queue_removed'] },
   { key: 'amygdala', label: '杏仁核·告警守卫', group: '输入感知', x: 330, y: 320, types: ['alert_received', 'dispatch_denied', 'session_cancel_requested'] },
-  { key: 'prefrontal', label: '前额叶·调度', group: '决策中枢', x: 150, y: 80, types: ['step_started', 'session_created', 'session_finished', 'todo_updated', 'chain_triggered', 'chain_node', 'chain_condition'] },
+  { key: 'prefrontal', label: '前额叶·调度', group: '决策中枢', x: 150, y: 80, types: ['step_started', 'session_created', 'session_finished', 'todo_updated', 'chain_triggered', 'chain_node', 'chain_condition', 'chain_parallel'] },
   { key: 'basal', label: '基底节·审批门', group: '决策中枢', x: 390, y: 110, types: ['approval_requested', 'approval_decided', 'approval_expired', 'chain_gate_requested', 'operation_audited', 'chain_execute_blocked'] },
   { key: 'orbitofrontal', label: '眶额叶·结论合议', group: '决策中枢', x: 560, y: 120, types: ['verdict_judged', 'report_validated', 'report_violation', 'report_superseded'] },
   { key: 'prospective', label: '前瞻·目标驻留', group: '决策中枢', x: 480, y: 44, types: ['goal_set', 'goal_verified', 'goal_completed'] },
   { key: 'hippocampus', label: '海马·记忆召回', group: '记忆', x: 240, y: 292, types: ['memory_recalled', 'context_composition', 'history_compacted'], prefixes: ['memory_'] },
-  { key: 'cerebellum', label: '小脑·工具 MCP', group: '执行运动', x: 600, y: 300, types: ['tool_call', 'tool_result', 'remediation_executed', 'execution_dryrun', 'execution_degraded', 'tool_pairing_leak', 'mcp_pool_error', 'credential_used', 'artifact_registered'] },
+  { key: 'cerebellum', label: '小脑·工具 MCP', group: '执行运动', x: 600, y: 300, types: ['tool_call', 'tool_result', 'remediation_executed', 'execution_dryrun', 'execution_degraded', 'execution_result', 'execution_error', 'tool_pairing_leak', 'mcp_pool_error', 'credential_used', 'artifact_registered'] },
   { key: 'language', label: '语言区·思维与报告', group: '语言输出', x: 104, y: 196, types: ['reasoning', 'text', 'reasoning_delta', 'text_delta', 'report_delta', 'step_finished', 'llm_usage', 'notify_skipped'] },
 ];
 
@@ -180,6 +180,23 @@ export function regionStates(events: WireEvent[], cutoff: number): Record<string
   return states;
 }
 
+// ── 盲区显形（批次二百二十）：regionOf 不认识的窗内事件不再静默消失——
+// 后端事件词表由并行批次持续扩张（二百二十自身就补了 execution_*/chain_parallel
+// 三个漏网），未分区计数是映射完备性的在窗自检，点开逐条可跳时间线。
+export function unmappedEvents(events: WireEvent[], cutoff: number): WireEvent[] {
+  return events
+    .slice(0, Math.max(0, Math.min(cutoff, events.length)))
+    .filter((ev) => regionOf(ev.type) === null);
+}
+
+// ── 异常事件判定（批次二百二十，详情卡「只看异常」与异常行标红共用）：
+// error 级事件，或环节收口 step_finished 带 status==='failed'（与 regionStates 的
+// error 环判据同源——环亮在脑区，这里落到条目）。
+export function eventIsAnomaly(ev: WireEvent): boolean {
+  if (ev.level === 'error') return true;
+  return ev.type === 'step_finished' && ev.payload?.status === 'failed';
+}
+
 // ── 脑区聚合统计（批次一百五十二详情卡指标条）──────────────────────────────────
 export interface RegionStats {
   count: number;
@@ -308,6 +325,11 @@ export function eventCardText(ev: WireEvent): string {
     else if (typeof p.error === 'string') detail = p.error;
     else if (typeof p.reason === 'string') detail = p.reason;
   } else if (ev.type === 'llm_usage' && typeof p.model === 'string') detail = p.model;
+  else if ((ev.type === 'execution_error' || ev.type === 'execution_result') && typeof p.cmd === 'string') {
+    // 受审执行两态（realrun.go）：error 带 error 键，result 带 output 键——cmd 是共同主语
+    const tail = typeof p.error === 'string' ? p.error : typeof p.output === 'string' ? p.output : '';
+    detail = [p.cmd, tail].filter(Boolean).join(' — ');
+  }
   const time = ev.occurred_at?.slice(11, 19) ?? '';
   const body = [agent, detail].filter(Boolean).join(' · ');
   return `${time} ${ev.type}${body ? ' — ' + body.slice(0, 80) : ''}`;

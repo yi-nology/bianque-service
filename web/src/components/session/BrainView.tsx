@@ -3,16 +3,19 @@
 // 身份、半径+光晕=活跃度量级）；二期新增=状态外环（红=异常/琥珀=待决，失败会话
 // 一眼可辨）+调度通路族谱（宽度=流量）+脑区全量事件卡（点击跳回时间线）+聚合指标
 // 条+scrubber 当前事件读出条+回放速度档与键盘逐帧+同类会话基线对比（本地样本）。
+// 二百二十=盲区显形（未分区事件徽标+伪区详情卡，regionOf 漏网类型不再静默消失）
+// +排障直达（详情卡「只看异常」+异常条目红字）+大列表文本过滤+空格播放暂停。
 // 禁加缩放平移（滚轮抢页面滚动）。数据源=useSessionStore 事件窗（回放自水合，打开
 // 历史会话同样可看）。
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Segmented, Slider, Switch, Tooltip } from 'antd';
+import { Button, Empty, Input, Segmented, Slider, Switch, Tooltip } from 'antd';
 import { CaretRightFilled, ExportOutlined, PauseOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
 import {
   baselineDelta,
   baselineMeanFor,
   eventCardText,
+  eventIsAnomaly,
   GROUP_COLORS,
   type PathwayState,
   pathwayStates,
@@ -27,6 +30,7 @@ import {
   regionStats,
   recordSample,
   STATUS_COLORS,
+  unmappedEvents,
 } from '../../utils/brain';
 import type { WireEvent } from '../../types/domain';
 
@@ -73,6 +77,9 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   }));
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const [groupFull, setGroupFull] = useState<Record<string, boolean>>({});
+  const [filterQ, setFilterQ] = useState('');
+  const [anomalyOnly, setAnomalyOnly] = useState(false);
+  const [showUnmapped, setShowUnmapped] = useState(false);
 
   // 事件流增长时跟随到最新（回放中不抢位）；换会话由 store 替换事件数组，cutoff 重钳。
   useEffect(() => {
@@ -93,13 +100,20 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     return () => clearInterval(t);
   }, [playing, total, speedIdx]);
 
-  // ←/→ 键盘逐帧（焦点在滑杆/输入框内时不劫持——slider 自身吃方向键）
+  // ←/→ 键盘逐帧 + 空格播放/暂停（二百二十）。焦点在滑杆/输入框/按钮内时不劫持——
+  // slider 自身吃方向键；按钮聚焦时空格会触发 click，不拦会双重切换
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const isArrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+      const isSpace = e.key === ' ';
+      if (!isArrow && !isSpace) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.closest('.ant-slider') || t.closest('input,textarea,[contenteditable="true"]'))) return;
+      if (t && (t.closest('.ant-slider') || t.closest('input,textarea,[contenteditable="true"]') || t.closest('button'))) return;
       e.preventDefault();
+      if (isSpace) {
+        setPlaying((p) => !p);
+        return;
+      }
       setPlaying(false);
       setCutoff((c) => Math.max(1, Math.min(total, c + (e.key === 'ArrowRight' ? 1 : -1))));
     };
@@ -130,20 +144,39 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const states = useMemo(() => regionStates(events, cutoff), [events, cutoff]);
   const selectedAct = activities.find((a) => a.region.key === selected) ?? null;
 
-  // 选中区全量列表+聚合指标（详情卡「看全量」的兑现：一期只有 recent 5 条）
-  const selList = useMemo(() => (selected ? regionEvents(events, cutoff, selected) : []), [events, cutoff, selected]);
-  const selStats = useMemo(() => (selected ? regionStats(selList) : null), [selected, selList]);
-  const selGroups = useMemo(() => {
-    if (!selected) return [];
-    const order = selStats?.byType.map((t) => t.type) ?? [];
+  // 详情卡数据源（批次二百二十）：选中脑区=该区窗内全量；未分区面板=regionOf 盲区
+  // 事件（两者互斥——点徽标关选区、点选区关徽标）。过滤（文本+只看异常）作用于
+  // 条目列表与统计行，窗内总数保留在头行对照（过滤掉多少一目了然）。
+  const unmapped = useMemo(() => unmappedEvents(events, cutoff), [events, cutoff]);
+  const panelList = useMemo(() => {
+    if (showUnmapped) return unmapped;
+    return selected ? regionEvents(events, cutoff, selected) : [];
+  }, [showUnmapped, unmapped, selected, events, cutoff]);
+  const q = filterQ.trim().toLowerCase();
+  const filtering = anomalyOnly || q.length > 0;
+  const panelFiltered = useMemo(
+    () =>
+      panelList.filter((ev) => {
+        if (anomalyOnly && !eventIsAnomaly(ev)) return false;
+        if (q && !eventCardText(ev).toLowerCase().includes(q)) return false;
+        return true;
+      }),
+    [panelList, anomalyOnly, q],
+  );
+  const panelStats = useMemo(() => regionStats(panelFiltered), [panelFiltered]);
+  const panelGroups = useMemo(() => {
     const byType = new Map<string, WireEvent[]>();
-    for (const ev of selList) {
+    for (const ev of panelFiltered) {
       const arr = byType.get(ev.type) ?? [];
       arr.push(ev);
       byType.set(ev.type, arr);
     }
-    return order.map((type) => ({ type, items: byType.get(type) ?? [] }));
-  }, [selected, selList, selStats]);
+    return panelStats.byType.map((t) => ({ type: t.type, items: byType.get(t.type) ?? [] }));
+  }, [panelFiltered, panelStats]);
+  // 盲区清零（换会话/截断点回拖）自动收起未分区面板，不留空壳
+  useEffect(() => {
+    if (showUnmapped && unmapped.length === 0) setShowUnmapped(false);
+  }, [showUnmapped, unmapped.length]);
 
   // 回放读出条：当前事件（cutoff 处刚发生的一条）
   const current = cutoff > 0 ? events[cutoff - 1] : undefined;
@@ -171,6 +204,28 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             待决
           </span>
         </Tooltip>
+        {unmapped.length > 0 && (
+          <Tooltip title="盲区自检：窗内存在未映射到任何脑区的事件类型。点开逐条查看——新增事件类型在此显形，不再静默消失">
+            <span
+              onClick={() => {
+                setShowUnmapped((v) => !v);
+                setSelected(null);
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 12,
+                cursor: 'pointer',
+                color: showUnmapped ? '#1677ff' : 'var(--text-secondary)',
+                borderBottom: showUnmapped ? '1px solid #1677ff' : '1px dashed var(--border)',
+                paddingBottom: 1,
+              }}
+            >
+              未分区 {unmapped.length} 条
+            </span>
+          </Tooltip>
+        )}
         <span style={{ flex: 1 }} />
         <Tooltip title="与本地同类会话（按意图分桶）的脑区分布均值对比；≥3 个终态样本出基线，±20% 内不打标">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -237,7 +292,10 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             return (
               <g
                 key={region.key}
-                onClick={() => setSelected(isSelected ? null : region.key)}
+                onClick={() => {
+                  setSelected(isSelected ? null : region.key);
+                  setShowUnmapped(false); // 选区与未分区面板互斥
+                }}
                 style={{ cursor: 'pointer' }}
               >
                 {/* 光晕：活跃度量级的第二表达（半径同源），不承担状态语义 */}
@@ -281,20 +339,51 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           })}
         </svg>
 
-        {/* 选中脑区详情卡：聚合指标条+全量事件（按类型分组，条目可跳回时间线） */}
-        {selectedAct && selStats && (
+        {/* 详情卡：选中脑区全量事件 / 未分区盲区事件（二百二十）。头部控件=文本过滤
+            +只看异常；异常条目红字；条目可跳回时间线 */}
+        {(selectedAct || showUnmapped) && (
           <div style={{ width: 320, flex: 'none', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', background: 'var(--chart-bg)' }}>
             <div style={{ fontWeight: 600, marginBottom: 6 }}>
-              {selectedAct.region.label}
-              <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}> · 窗内 {selStats.count} 条</span>
-              {selStats.errors > 0 && <span style={{ color: STATUS_COLORS.error, fontWeight: 400 }}> · 错误 {selStats.errors}</span>}
+              {showUnmapped ? '未分区事件' : selectedAct?.region.label}
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>
+                {filtering ? ` · 过滤 ${panelStats.count} / 窗内 ${panelList.length} 条` : ` · 窗内 ${panelStats.count} 条`}
+              </span>
+              {panelStats.errors > 0 && <span style={{ color: STATUS_COLORS.error, fontWeight: 400 }}> · 错误 {panelStats.errors}</span>}
             </div>
-            <StatsLine stats={selStats} />
-            {selGroups.length === 0 ? (
-              <Empty description="截断点前该脑区无事件" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            <StatsLine stats={panelStats} />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+              <Input
+                size="small"
+                allowClear
+                placeholder="过滤：类型 / 摘要"
+                value={filterQ}
+                onChange={(e) => setFilterQ(e.target.value)}
+              />
+              <Tooltip title="只看异常：error 级事件与失败环节收口（step_finished failed）">
+                <span
+                  onClick={() => setAnomalyOnly((v) => !v)}
+                  style={{
+                    fontSize: 11,
+                    flexShrink: 0,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    userSelect: 'none',
+                    color: anomalyOnly ? STATUS_COLORS.error : 'var(--text-secondary)',
+                    fontWeight: anomalyOnly ? 600 : 400,
+                  }}
+                >
+                  {anomalyOnly ? '◉' : '○'} 只看异常
+                </span>
+              </Tooltip>
+            </div>
+            {panelGroups.length === 0 ? (
+              <Empty
+                description={filtering ? '无匹配条目——放宽过滤或关闭只看异常' : showUnmapped ? '截断点前无未分区事件' : '截断点前该脑区无事件'}
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+              />
             ) : (
-              selGroups.map(({ type, items }, gi) => {
-                const openKey = `${selectedAct.region.key}:${type}`;
+              panelGroups.map(({ type, items }, gi) => {
+                const openKey = `${showUnmapped ? '__unmapped__' : selectedAct?.region.key}:${type}`;
                 const open = groupOpen[openKey] ?? gi === 0; // 缺省展开最忙的一组
                 const full = groupFull[openKey] ?? false;
                 const shown = full ? items : items.slice(0, GROUP_PAGE);
@@ -312,7 +401,16 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                           <div
                             className="brain-item"
                             onClick={onJump ? () => onJump(ev) : undefined}
-                            style={{ fontSize: 12, padding: '4px 2px', borderBottom: '1px solid var(--border)', wordBreak: 'break-all', color: 'var(--text-secondary)', display: 'flex', gap: 4, alignItems: 'baseline' }}
+                            style={{
+                              fontSize: 12,
+                              padding: '4px 2px',
+                              borderBottom: '1px solid var(--border)',
+                              wordBreak: 'break-all',
+                              color: eventIsAnomaly(ev) ? STATUS_COLORS.error : 'var(--text-secondary)',
+                              display: 'flex',
+                              gap: 4,
+                              alignItems: 'baseline',
+                            }}
                           >
                             <span style={{ flex: 1 }}>{eventCardText(ev)}</span>
                             {onJump && <ExportOutlined style={{ fontSize: 10, opacity: 0.6, flexShrink: 0 }} />}
@@ -344,7 +442,13 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           max={total}
           value={cutoff}
           onChange={(v) => { setPlaying(false); setCutoff(v); }}
-          tooltip={{ formatter: (v) => `事件 ${v}/${total}` }}
+          tooltip={{
+            formatter: (v) => {
+              // 拖动预览：落点事件摘要直接进 tooltip（二百二十），不用松手才知道拖到哪
+              const ev = typeof v === 'number' ? events[v - 1] : undefined;
+              return ev ? `事件 ${v}/${total} · ${eventCardText(ev).slice(0, 48)}` : `事件 ${v}/${total}`;
+            },
+          }}
         />
         <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', flexShrink: 0 }}>
           {cutoff}/{total}
@@ -360,7 +464,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         </span>
       </div>
       <div style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', opacity: 0.7 }}>
-        ←/→ 逐帧 · 点脑区看全量 · 点条目跳回时间线 · 涟漪=当前事件落点 · 虚线流动=通路信号传导
+        ←/→ 逐帧 · 空格 播放/暂停 · 点脑区看全量 · 只看异常/过滤定位 · 点条目跳回时间线 · 涟漪=当前事件落点 · 虚线流动=通路信号传导
       </div>
     </div>
   );

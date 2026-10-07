@@ -1,12 +1,14 @@
-// 「诊断大脑」纯逻辑面测试（批次一百三十五一期；一百五十二二期扩）：事件→脑区映射、
-// 活跃度归一、回放截断、丘脑投射线、事件卡文本 + 二期的状态环判定、通路族谱流量、
-// 聚合统计、基线样本桶（localStorage→jsdom 环境）。
+// 「诊断大脑」纯逻辑面测试（批次一百三十五一期；一百五十二二期扩；二百二十盲区显形）：
+// 事件→脑区映射、活跃度归一、回放截断、丘脑投射线、事件卡文本 + 二期的状态环判定、
+// 通路族谱流量、聚合统计、基线样本桶（localStorage→jsdom 环境）+ 二百二十的
+// execution_*/chain_parallel 补映射、未分区事件、异常判定。
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   baselineDelta,
   baselineMeanFor,
   eventCardText,
+  eventIsAnomaly,
   pathwayStates,
   projectionActive,
   recordSample,
@@ -17,6 +19,7 @@ import {
   regionStates,
   regionStats,
   REGION_DEFS,
+  unmappedEvents,
 } from './brain';
 import type { WireEvent } from '../types/domain';
 
@@ -28,8 +31,9 @@ function ev(id: number, type: string, extra?: Record<string, unknown>, level = '
 }
 
 function filler(n: number, startId: number): WireEvent[] {
-  // 词表外类型占位事件（不落任何脑区，但占窗内下标）
-  return Array.from({ length: n }, (_, i) => ev(startId + i, 'chain_parallel'));
+  // 词表外类型占位事件（不落任何脑区，但占窗内下标）——二百二十起 chain_parallel 已
+  // 补映射进前额叶，占位改用真正词表外类型
+  return Array.from({ length: n }, (_, i) => ev(startId + i, 'future_unknown_event'));
 }
 
 describe('brain 脑区映射与活跃度', () => {
@@ -38,7 +42,16 @@ describe('brain 脑区映射与活跃度', () => {
     expect(regionOf('memory_recalled')?.key).toBe('hippocampus');
     expect(regionOf('memory_atom_created')?.key).toBe('hippocampus'); // memory_* 前缀
     expect(regionOf('tool_result')?.key).toBe('cerebellum');
-    expect(regionOf('chain_parallel')).toBeNull();
+    expect(regionOf('future_unknown_event')).toBeNull();
+  });
+
+  it('二百二十补三漏网类型：受审执行两态→小脑（error 级亮红环）/ 并行子图→前额叶', () => {
+    expect(regionOf('execution_result')?.key).toBe('cerebellum');
+    expect(regionOf('execution_error')?.key).toBe('cerebellum');
+    expect(regionOf('chain_parallel')?.key).toBe('prefrontal');
+    // execution_error 是 error 级：所在脑区状态环染红（realrun.go level="error"）
+    const st = regionStates([ev(1, 'execution_error', { cmd: 'x', error: 'boom' }, 'error')], 1);
+    expect(st.cerebellum.status).toBe('error');
   });
 
   it('二期补映射：clarify→丘脑 / 会话收尾→前额叶 / 报告质量门→眶额叶 / 受审执行→小脑', () => {
@@ -110,6 +123,34 @@ describe('brain 脑区映射与活跃度', () => {
     expect(eventCardText(ev(7, 'session_finished', { error: '预算已耗尽' }))).toContain('— 预算已耗尽');
     expect(eventCardText(ev(8, 'tool_result', { tool: 'get_logs', latency_ms: 120 }))).toContain('— get_logs');
     expect(eventCardText(ev(9, 'llm_usage', { model: 'glm-4.6' }))).toContain('— glm-4.6');
+  });
+
+  it('二百二十对拍：execution_error/result 真实载荷键（realrun.go {seq,cmd,host,error|output}）', () => {
+    expect(eventCardText(ev(10, 'execution_error', { seq: 1, cmd: 'rm -rf /tmp/x', error: '拒绝执行' }))).toContain('rm -rf /tmp/x — 拒绝执行');
+    expect(eventCardText(ev(11, 'execution_result', { seq: 2, cmd: 'uptime', output: 'load average: 0.1' }))).toContain('uptime — load average: 0.1');
+    expect(eventCardText(ev(12, 'execution_result', { seq: 3, cmd: 'df -h' }))).toContain('— df -h');
+  });
+});
+
+describe('brain 盲区显形与异常判定（批次二百二十）', () => {
+  it('unmappedEvents 只收 regionOf 不认识的窗内事件，cutoff 截断生效', () => {
+    const events = [
+      ev(1, 'tool_call'),
+      ev(2, 'future_unknown_event'),
+      ev(3, 'intent_routed'),
+      ev(4, 'another_unknown'),
+    ];
+    expect(unmappedEvents(events, 4).map((e) => e.id)).toEqual([2, 4]);
+    expect(unmappedEvents(events, 2).map((e) => e.id)).toEqual([2]); // 截断点前
+    expect(unmappedEvents([ev(5, 'chain_parallel')], 1)).toHaveLength(0); // 已映射不算盲区
+  });
+
+  it('eventIsAnomaly：error 级或环节失败=true；普通事件/普通收尾=false', () => {
+    expect(eventIsAnomaly(ev(1, 'execution_error', {}, 'error'))).toBe(true);
+    expect(eventIsAnomaly(ev(2, 'step_finished', { status: 'failed' }))).toBe(true);
+    expect(eventIsAnomaly(ev(3, 'tool_result', { tool: 'x' }))).toBe(false);
+    expect(eventIsAnomaly(ev(4, 'session_finished', { error: '预算耗尽' }))).toBe(false); // 会话收尾非条目异常（payload 无 level）
+    expect(eventIsAnomaly(ev(5, 'step_finished', { status: 'succeeded' }))).toBe(false);
   });
 });
 
@@ -197,7 +238,7 @@ describe('brain 基线对比（批次一百五十二，本地样本桶）', () =
   afterEach(() => localStorage.clear());
 
   it('分布与 REGION_DEFS 对齐；未映射事件不计', () => {
-    const dist = regionDistribution([ev(1, 'tool_call'), ev(2, 'intent_routed'), ev(3, 'chain_parallel')]);
+    const dist = regionDistribution([ev(1, 'tool_call'), ev(2, 'intent_routed'), ev(3, 'future_unknown_event')]);
     expect(dist[REGION_DEFS.findIndex((r) => r.key === 'cerebellum')]).toBe(1);
     expect(dist[REGION_DEFS.findIndex((r) => r.key === 'thalamus')]).toBe(1);
     expect(dist.reduce((a, b) => a + b, 0)).toBe(2);

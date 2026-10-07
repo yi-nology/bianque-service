@@ -9,19 +9,24 @@
 // 面板/审批等待量化/工具时延 top-N/环节章回）。
 // 禁加缩放平移（滚轮抢页面滚动）。数据源=useSessionStore 事件窗（回放自水合，打开
 // 历史会话同样可看）。
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input, Segmented, Slider, Switch, Tooltip } from 'antd';
-import { AimOutlined, CaretRightFilled, ExportOutlined, PauseOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AimOutlined, CaretRightFilled, DownloadOutlined, ExportOutlined, PauseOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
+import { compareSessions, getBaselines, saveBaseline } from '../../api/brain';
 import {
   approvalWaits,
   baselineDelta,
-  baselineMeanFor,
+  type BaselineSample,
+  distributionFromHistogram,
   eventCardText,
   eventIsAnomaly,
   failureChain,
   firstAnomalyIndex,
   GROUP_COLORS,
+  loadBaselines,
+  meanOfSamples,
+  mergeBaselineSamples,
   metabolismByAgent,
   type PathwayState,
   pathwayStates,
@@ -38,6 +43,7 @@ import {
   STATUS_COLORS,
   stepSegments,
   toolLatencyTop,
+  topRegionShare,
   unmappedEvents,
 } from '../../utils/brain';
 import { formatTokens } from '../../utils/usage';
@@ -75,8 +81,10 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const events = useSessionStore((s) => s.events);
   const session = useSessionStore((s) => s.session);
   const steps = useSessionStore((s) => s.steps);
+  const sessions = useSessionStore((s) => s.sessions);
   const dropped = useSessionStore((s) => s.eventsDropped);
   const total = events.length;
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [cutoff, setCutoff] = useState(total);
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
@@ -91,6 +99,10 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const [filterQ, setFilterQ] = useState('');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [showUnmapped, setShowUnmapped] = useState(false);
+  // 同类失败对比（二百二十三）：按钮点开才取数（listSessions 缓存 + compare 端点）
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [compareRows, setCompareRows] = useState<{ sid: string; title: string; label: string; share: number; sameFocus: boolean }[]>([]);
 
   // 事件流增长时跟随到最新（回放中不抢位）；换会话由 store 替换事件数组，cutoff 重钳。
   useEffect(() => {
@@ -132,8 +144,9 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [total]);
 
-  // 基线样本：终态会话整体分布按意图 target 分桶 upsert（本机 localStorage，≥3 出均值）。
-  // recordSample 按会话 id 去重，重开抽屉/事件重放不重复累积。
+  // 基线样本：终态会话整体分布按意图 target 分桶 upsert（本地 localStorage + 云桶
+  // 双写，二百二十三；同会话重开抽屉不重复累积）。云桶失败静默——本地桶仍可用，
+  // 服务端是增强不是依赖。
   const baselineLabel = useMemo(() => {
     const route = events.find((e) => e.type === 'intent_routed');
     const t = route?.payload?.target;
@@ -143,11 +156,27 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const terminal = !!session && ['succeeded', 'failed', 'cancelled'].includes(session.status);
   useEffect(() => {
     if (!terminal || total === 0) return;
-    setBaseline(recordSample(baselineLabel, sid, regionDistribution(events)));
+    const dist = regionDistribution(events);
+    setBaseline(recordSample(baselineLabel, sid, dist));
+    void saveBaseline({ target: baselineLabel, session_id: sid, dist }).catch(() => {});
   }, [terminal, total, baselineLabel, sid, events]);
-  // 已有历史样本直接带出（本会话首次打开也能对比到往期）
+  // 已有样本直接带出（本地桶 ∪ 服务端桶按 session_id 合并——换浏览器不再归零）；
+  // 未登录（分享页）getBaselines 空返回=本地桶行为不变。
   useEffect(() => {
-    setBaseline(baselineMeanFor(baselineLabel));
+    let alive = true;
+    const local = (loadBaselines()[baselineLabel] ?? []) as BaselineSample[];
+    getBaselines(baselineLabel)
+      .then((server) => {
+        if (!alive) return;
+        const merged = mergeBaselineSamples(local, server);
+        setBaseline({ samples: merged.length, mean: meanOfSamples(merged) });
+      })
+      .catch(() => {
+        if (alive) setBaseline({ samples: local.length, mean: meanOfSamples(local) });
+      });
+    return () => {
+      alive = false;
+    };
   }, [baselineLabel]);
 
   const activities = useMemo(() => regionActivities(events, cutoff), [events, cutoff]);
@@ -203,6 +232,51 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     [events, cutoff, steps],
   );
   const chainActive = !!chain && chain.regions.length >= 2; // 单点不成链（只有失败收尾时只出话术不出红线）
+
+  // 同类失败对比（二百二十三 P2 参照系）：近 5 个失败会话（除本会话）的事件直方图
+  // → 脑区分布 → top 病灶区；「同病灶」=与本会话病灶首区相同（流行病学的一步：
+  // 「这是第 3 次小脑超时」不再靠人脑翻会话）。
+  const focusKey = chain?.regions[0] ?? topRegionShare(regionDistribution(events))?.key ?? null;
+  const runCompare = () => {
+    if (comparing) return;
+    setCompareOpen(true);
+    setComparing(true);
+    const failed = sessions
+      .filter((s) => s.status === 'failed' && s.session_id !== sid)
+      .slice(0, 5);
+    const ids = [sid, ...failed.map((s) => s.session_id)];
+    compareSessions(ids)
+      .then((r) => {
+        const byId = new Map(r.sessions.map((h) => [h.session_id, h.counts ?? {}]));
+        setCompareRows(
+          failed.map((s) => {
+            const top = topRegionShare(distributionFromHistogram(byId.get(s.session_id) ?? {}));
+            return {
+              sid: s.session_id,
+              title: s.title || s.case_id,
+              label: top?.label ?? '—',
+              share: top?.share ?? 0,
+              sameFocus: !!focusKey && !!top && top.key === focusKey,
+            };
+          }),
+        );
+      })
+      .catch(() => setCompareRows([]))
+      .finally(() => setComparing(false));
+  };
+
+  // SVG 快照导出（二百二十三知识闭环）：纯序列化当前脑图（含脑形剪影/病灶链），复盘贴报告用
+  const exportSnapshot = () => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const blob = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `brain-${sid}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // 回放读出条：当前事件（cutoff 处刚发生的一条）
   const current = cutoff > 0 ? events[cutoff - 1] : undefined;
@@ -260,6 +334,14 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           </Tooltip>
         )}
         <span style={{ flex: 1 }} />
+        <Tooltip title="同类失败对比：近 5 个失败会话的脑区分布 top 病灶与本会话对照（部署内直方图取数，越权会话不显形）">
+          <Button size="small" onClick={runCompare} loading={comparing}>
+            同类失败
+          </Button>
+        </Tooltip>
+        <Tooltip title="导出当前脑图 SVG 快照（含病灶链红线）——复盘贴报告/归档用">
+          <Button size="small" icon={<DownloadOutlined />} onClick={exportSnapshot} />
+        </Tooltip>
         {anomalyIdx >= 0 && (
           <Tooltip title="跳到窗内第一处异常事件（回放轴定位到根因现场）">
             <Button
@@ -304,9 +386,28 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         </Button>
       </div>
 
+      {/* 同类失败对比面板（二百二十三）：与本会话病灶首区同区=「同病灶」红标——
+          跨会话流行病学的一步，「这是第 3 次小脑超时」不再靠人脑翻会话 */}
+      {compareOpen && (
+        <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', flex: 'none', background: 'var(--chart-bg)' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 3 }}>
+            近期失败会话 · 病灶 top 脑区对照{compareRows.length === 0 && '（无失败会话可比或取数失败）'}
+          </div>
+          {compareRows.map((r) => (
+            <div key={r.sid} className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 8, alignItems: 'baseline' }}>
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</span>
+              <span>
+                {r.label} {r.share}%
+              </span>
+              {r.sameFocus && <span style={{ color: STATUS_COLORS.error, fontWeight: 700 }}>同病灶</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 12, minHeight: 0, flex: 1 }}>
         {/* 矢状面脑图：布局常量固定，禁缩放平移 */}
-        <svg viewBox="0 0 720 400" style={{ flex: 1, minHeight: 0, background: 'var(--chart-bg)', borderRadius: 8 }} role="img" aria-label="诊断大脑脑图">
+        <svg ref={svgRef} viewBox="0 0 720 400" style={{ flex: 1, minHeight: 0, background: 'var(--chart-bg)', borderRadius: 8 }} role="img" aria-label="诊断大脑脑图">
           {/* 脑形剪影：大脑主体+独立小脑+斜出脑干+脑沟装饰线（批次一百五十六形象化——区在脑中） */}
           <path d={BRAIN_MAIN} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />
           <path d={BRAIN_CEREBELLUM} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />

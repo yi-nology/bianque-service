@@ -46,6 +46,7 @@ type Deps struct {
 	Oidc          *auth.OidcClient         // OIDC SSO 客户端（批次九十二；nil/未配置=端点 404、登录页无入口）
 	Feedback      *service.FeedbackSvc     // 诊断质量反馈（批次四十七，报告卡一键提交）
 	Memory        *service.MemorySvc       // 分层记忆平面（批次八十：事实卡管理/召回/memory_search）
+	Brain         *service.BrainSvc        // 诊断大脑横向参照面（批次二百二十三：基线上云/同类对比直方图）
 	IM            *service.ImSvc           // IM 入站通道平面（批次八十二：通道状态/绑定/回环）
 	TicketSources *service.TicketSourceSvc // 工单双向取单（批次一百零二：取单源 CRUD/启停）
 	AlertRoutes   *service.AlertRouteSvc   // 告警路由规则（批次一百一十二 DB 化：守卫/seed/匹配单源）

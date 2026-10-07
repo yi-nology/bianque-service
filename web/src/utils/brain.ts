@@ -574,17 +574,46 @@ export function stepSegments(events: WireEvent[], cutoff: number, steps: StepMet
   return order.map((id) => byId.get(id)!);
 }
 
-// ── 直方图→脑区分布（批次二百二十二 P2）：同类对比/系统级大脑共用——后端只回
-// {type: count}（GROUP BY type，脑区映射单源仍在本文件），前端映射成 REGION_DEFS 对齐分布。
+// ── 直方图→脑区分布（批次二百二十三 P2 参照系）：同类对比/总览科室脑区共用——
+// 后端只回 {type: count}（GROUP BY type，脑区映射单源仍在本文件），前端映射成
+// REGION_DEFS 对齐分布（未分区类型不计入=分布对比只比有区部分）。
 export function distributionFromHistogram(counts: Record<string, number>): number[] {
   const dist = REGION_DEFS.map(() => 0);
-  let unmapped = 0;
   for (const [type, n] of Object.entries(counts)) {
     const r = regionOf(type);
     if (r) dist[REGION_DEFS.indexOf(r)] += n;
-    else unmapped += n;
   }
-  // 未分区计数按无区处理（盲区徽标语义——分布对比只比有区部分）
-  void unmapped;
   return dist;
+}
+
+// ── 基线云同步（批次二百二十三，P2 参照系）：本地 localStorage 桶与服务端桶按
+// session_id 去重合并（服务端序为权威，本地独有样本殿后）——换浏览器不再归零。
+export function mergeBaselineSamples(
+  local: BaselineSample[],
+  server: { session_id: string; dist: number[] }[],
+  cap = BASELINE_CAP,
+): BaselineSample[] {
+  const serverSids = new Set(server.map((s) => s.session_id));
+  const localOnly = local.filter((s) => !serverSids.has(s.sid));
+  return [...server.map((s) => ({ sid: s.session_id, dist: s.dist })), ...localOnly].slice(-cap);
+}
+
+// topRegionShare 分布的 top 脑区（key+短名+占比百分数）——同类失败对比行「病灶 top」。
+export function topRegionShare(dist: number[]): { key: string; label: string; share: number } | null {
+  const total = dist.reduce((a, b) => a + b, 0);
+  if (total === 0) return null;
+  let best = 0;
+  for (let i = 1; i < dist.length; i++) if (dist[i] > dist[best]) best = i;
+  return {
+    key: REGION_DEFS[best].key,
+    label: regionShortLabel(REGION_DEFS[best].key),
+    share: Math.round((dist[best] / total) * 100),
+  };
+}
+
+// meanOfSamples 样本集均值（与 REGION_DEFS 对齐；<BASELINE_MIN 不出均值=null）——
+// 本地桶与服务端桶合并后的统一计算口（baselineMeanFor 的样本集参数化形态）。
+export function meanOfSamples(samples: BaselineSample[]): number[] | null {
+  if (samples.length < BASELINE_MIN) return null;
+  return REGION_DEFS.map((_, i) => samples.reduce((s, x) => s + (x.dist[i] ?? 0), 0) / samples.length);
 }

@@ -27,6 +27,7 @@ import (
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	auth "git.enjoye.top/enjoydream/bianque/biz/model/auth"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
+	brain "git.enjoye.top/enjoydream/bianque/biz/model/brain"
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
@@ -1365,6 +1366,9 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 		},
 		Latency: ov.Latency, Quality: ov.Quality, Followups: ov.Followups,
 		Failures: ov.Failures, Alerts: ov.Alerts,
+	}
+	if viewer.Admin() {
+		resp.Brain = brainExtRespOf(ctx, deps.Brain) // 仅 admin：科室脑区聚合原料（二百二十三）
 	}
 	resp.Assets.Degraded = nonNil(resp.Assets.Degraded)
 	for _, t := range ov.Trend {
@@ -4317,4 +4321,95 @@ func PromoteChainDraft(ctx context.Context, c *app.RequestContext) {
 		Ok: d.OK, SpecYaml: d.SpecYAML, Name: d.Name, Description: d.Description,
 		Issues: d.Issues, Message: d.Message,
 	})
+}
+
+// GetBrainBaselines 诊断大脑基线桶（批次二百二十三，P2 参照系）：按意图 target 读
+// 部署内同类会话的脑区分布样本（≤20 升序）——localStorage 基线换浏览器归零，服务端
+// 桶让「跟同类会话比正常吗」跨浏览器/跨人可比。登录态共享；样本只有分布计数无载荷内容。
+// @router /api/v1/brain/baselines [GET]
+func GetBrainBaselines(ctx context.Context, c *app.RequestContext) {
+	target := strings.TrimSpace(string(c.QueryArgs().Peek("target")))
+	if target == "" {
+		mw.ErrorResp(c, 400, "target 必填")
+		return
+	}
+	samples, err := deps.Brain.GetBaselines(ctx, target)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &brain.GetBrainBaselinesResp{Target: target, Samples: make([]*brain.BrainBaselineSample, 0, len(samples))}
+	for _, s := range samples {
+		dist := make([]int64, len(s.Dist))
+		_ = copy(dist, s.Dist)
+		resp.Samples = append(resp.Samples, &brain.BrainBaselineSample{
+			SessionID: s.SessionID, Dist: dist, UpdatedAt: s.UpdatedAt.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// SaveBrainBaseline 基线样本上报（批次二百二十三）：终态会话脑区分布按 target upsert
+// （session_id 幂等），桶内保留最近 20。校验在 service 层（长度/非负）。
+// @router /api/v1/brain/baselines [POST]
+func SaveBrainBaseline(ctx context.Context, c *app.RequestContext) {
+	var req brain.SaveBrainBaselineReq
+	if err := c.BindAndValidate(&req); err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	n, err := deps.Brain.SaveBaseline(ctx, req.Target, req.SessionID, req.Dist)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &brain.SaveBrainBaselineResp{Samples: n})
+}
+
+// CompareBrainSessions 会话事件直方图对比（批次二百二十三）：同类失败对比的取数端——
+// 后端只回 GROUP BY type 原始计数，脑区映射单源在前端 utils/brain.ts。逐会话
+// CanView 校验（越权会话静默跳过=空 counts，不报错不泄露存在性）；ids 逗号分隔 ≤8。
+// @router /api/v1/brain/compare [GET]
+func CompareBrainSessions(ctx context.Context, c *app.RequestContext) {
+	viewer := viewerOf(c)
+	var ids []string
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(string(c.QueryArgs().Peek("ids")), ",") {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] || len(ids) >= 8 {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		mw.ErrorResp(c, 400, "ids 必填（逗号分隔 session_id，≤8 个）")
+		return
+	}
+	viewable := make([]string, 0, len(ids))
+	for _, id := range ids {
+		ok, err := deps.Sessions.CanView(ctx, id, viewer)
+		if err == nil && ok {
+			viewable = append(viewable, id)
+		}
+	}
+	hists, err := deps.Brain.CompareSessions(ctx, viewable)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &brain.CompareBrainSessionsResp{Sessions: make([]*brain.EventTypeHistogram, 0, len(ids))}
+	byID := map[string]map[string]int64{}
+	for _, h := range hists {
+		byID[h.SessionID] = h.Counts
+	}
+	// 与请求 ids 等长：越权/无事件=空 counts（前端按位对齐）
+	for _, id := range ids {
+		counts, _ := byID[id]
+		if counts == nil {
+			counts = map[string]int64{}
+		}
+		resp.Sessions = append(resp.Sessions, &brain.EventTypeHistogram{SessionID: id, Counts: counts})
+	}
+	mw.SuccessResp(c, resp)
 }

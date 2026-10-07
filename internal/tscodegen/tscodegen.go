@@ -25,7 +25,7 @@ import (
 // 未登记文件生成时报错（防手滑把临时 IDL 冲进前端类型面）。
 var DomainOf = map[string]string{
 	"accesslog": "accesslog", "alert": "alert", "approval": "approvals", "artifact": "artifact",
-	"audit": "audit", "auth": "auth", "automation": "automation", "chain": "chains",
+	"audit": "audit", "auth": "auth", "automation": "automation", "brain": "brain", "chain": "chains",
 	"common": "common", "credential": "credentials", "eval": "evals", "expert": "experts",
 	"feedback": "feedback", "file": "file", "im": "im", "knowledge": "knowledge",
 	"lineage": "lineage", "mcp": "mcp", "memory": "memory", "overview": "overview",

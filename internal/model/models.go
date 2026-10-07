@@ -924,3 +924,19 @@ type ArtifactVersion struct {
 }
 
 func (ArtifactVersion) TableName() string { return "bq_artifact_version" }
+
+// BrainBaseline 诊断大脑脑区分布基线（批次二百二十三，P2 参照系）：终态会话的
+// 9 脑区事件分布按意图 target 分桶上云——localStorage 基线（每浏览器 ≤20 样本）
+// 换浏览器/换人就归零，服务端桶让「跟同类会话比正常吗」跨浏览器/跨人可比。
+// dist 与前端 utils/brain.ts REGION_DEFS 对齐（顺序敏感），JSON 数组落列；样本
+// 只有分布计数无任何载荷内容（部署内共享，登录态读写）。
+type BrainBaseline struct {
+	ID        uint64    `json:"id"`
+	Target    string    `gorm:"size:64;uniqueIndex:uq_brain_baseline,priority:1" json:"target"`     // 意图分桶键（intent_routed payload.target；'general' 兜底）
+	SessionID string    `gorm:"size:64;uniqueIndex:uq_brain_baseline,priority:2" json:"session_id"` // upsert 幂等键
+	Dist      string    `gorm:"type:text" json:"dist"`                                              // JSON 数组 [9]int64，与 REGION_DEFS 对齐
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"` // 桶内保留最近 20：超出按 updated_at 淘汰最旧
+}
+
+func (BrainBaseline) TableName() string { return "bq_brain_baseline" }

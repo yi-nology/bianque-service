@@ -182,6 +182,8 @@ export interface OverviewView {
   alerts?: OverviewAlertsView;
   // 跟进率（批次一百八十九 R5 回边拍板数据源）
   followups?: OverviewFollowupView;
+  // 仅 admin：24h 全局事件类型直方图（批次二百二十三「科室脑区」卡；脑区映射在前端）
+  brain?: OverviewBrainExtView;
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──
@@ -239,5 +241,12 @@ export interface UsageReportView {
 export interface GetUsageReportReq {
   // 缺省 7，钳 1~90
   days?: number;
+}
+
+// OverviewBrainExtView 全局事件类型直方图（批次二百二十三）：type→count 原始计数，
+// 脑区映射单源在前端 utils/brain.ts——后端不做解剖语义。取数失败/非 admin 键缺省（卡隐藏）。
+export interface OverviewBrainExtView {
+  window_hours: number;
+  counts: Record<string, number>;
 }
 

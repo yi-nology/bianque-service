@@ -38,6 +38,26 @@ type overviewUsageExtResp struct {
 	DurationMin  int64   `json:"duration_min"` // 终态会话时长合计分钟
 }
 
+// overviewBrainExtResp 全局事件类型直方图（批次二百二十三）：type→count 原始计数，
+// 脑区映射单源在前端 utils/brain.ts——后端不做解剖语义。取数失败/非 admin 键缺省
+// （前端卡隐藏）。
+type overviewBrainExtResp struct {
+	WindowHours int              `json:"window_hours"`
+	Counts      map[string]int64 `json:"counts"`
+}
+
+// brainExtRespOf 24h 全局直方图（错误降级为 nil=键缺省，总览主面不因附加卡失败而挂）。
+func brainExtRespOf(ctx context.Context, svc *service.BrainSvc) *overviewBrainExtResp {
+	if svc == nil {
+		return nil
+	}
+	counts, err := svc.GlobalHistogram(ctx, time.Now().Add(-24*time.Hour))
+	if err != nil {
+		return nil
+	}
+	return &overviewBrainExtResp{WindowHours: 24, Counts: counts}
+}
+
 // overviewExtResp 总览聚合响应：生成视图承载存量字段（JSON 键不变），扩展结构
 // 追加洞察面（窗口/时延/质量/失败归因/告警/可靠性/同环比）——嵌入指针字段在
 // JSON 序列化时提升展开。
@@ -51,6 +71,8 @@ type overviewExtResp struct {
 	Followups   *service.OverviewFollowup `json:"followups,omitempty"`    // 跟进率（批次一百八十九 R5 第一步）
 	Failures    *service.OverviewFailures `json:"failures,omitempty"`
 	Alerts      *service.OverviewAlerts   `json:"alerts,omitempty"` // 仅 admin 视角聚合
+
+	Brain *overviewBrainExtResp `json:"brain,omitempty"` // 仅 admin：24h 全局事件脑区聚合原料（批次二百二十三「科室脑区」卡；前端做映射）
 }
 
 // ── 用量/成本报表扩展响应（全量手写结构：daily 行新增 failed/duration_min、模型行新增

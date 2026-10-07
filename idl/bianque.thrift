@@ -35,6 +35,7 @@ include "ticket.thrift"
 include "artifact.thrift"
 include "team.thrift"
 include "eval.thrift"
+include "brain.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -487,4 +488,14 @@ service BianqueAPI {
     common.EmptyResp SetTicketSourceEnabled(1: ticket.TicketEnabledReq req) (api.post="/api/v1/ticket-sources/:slug/enabled")
 
     common.EmptyResp DeleteTicketSource(1: ticket.TicketSlugReq req) (api.post="/api/v1/ticket-sources/:slug/delete")
+
+    // ─── 诊断大脑横向参照面（批次二百二十三，P2 参照系）───
+    // 基线桶读取（按意图 target；登录态共享部署内同类会话分布）
+    brain.GetBrainBaselinesResp GetBrainBaselines(1: string target) (api.get="/api/v1/brain/baselines")
+
+    // 基线样本上报（终态会话脑区分布；session_id upsert 幂等，桶内保留最近 20）
+    brain.SaveBrainBaselineResp SaveBrainBaseline(1: brain.SaveBrainBaselineReq req) (api.post="/api/v1/brain/baselines")
+
+    // 会话事件直方图对比（同类失败对比：ids 逗号分隔 ≤8；逐会话 CanView 越权静默跳过）
+    brain.CompareBrainSessionsResp CompareBrainSessions(1: brain.GetBrainCompareReq req) (api.get="/api/v1/brain/compare")
 }

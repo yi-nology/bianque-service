@@ -13,6 +13,8 @@ import {
   eventIsAnomaly,
   failureChain,
   firstAnomalyIndex,
+  meanOfSamples,
+  mergeBaselineSamples,
   metabolismByAgent,
   pathwayStates,
   projectionActive,
@@ -27,6 +29,7 @@ import {
   REGION_DEFS,
   stepSegments,
   toolLatencyTop,
+  topRegionShare,
   unmappedEvents,
 } from './brain';
 import type { WireEvent } from '../types/domain';
@@ -299,6 +302,47 @@ describe('brain 直方图分布（批次二百二十二 P2）', () => {
     expect(dist[REGION_DEFS.findIndex((r) => r.key === 'cerebellum')]).toBe(10);
     expect(dist[REGION_DEFS.findIndex((r) => r.key === 'thalamus')]).toBe(5);
     expect(dist.reduce((a, b) => a + b, 0)).toBe(15);
+  });
+});
+
+describe('brain 基线云同步与参照（批次二百二十三 P2）', () => {
+  it('mergeBaselineSamples 服务端权威序+本地独有殿后+cap 截断', () => {
+    const local = [
+      { sid: 's1', dist: [1] },
+      { sid: 's-local', dist: [2] },
+    ];
+    const server = [
+      { session_id: 's2', dist: [3] },
+      { session_id: 's1', dist: [9] }, // 同 sid 服务端为准
+    ];
+    const merged = mergeBaselineSamples(local, server, 20);
+    expect(merged.map((s) => s.sid)).toEqual(['s2', 's1', 's-local']);
+    expect(merged[1].dist).toEqual([9]);
+    // cap 截断保最新
+    const many = Array.from({ length: 25 }, (_, i) => ({ session_id: `x${i}`, dist: [i] }));
+    expect(mergeBaselineSamples([], many, 20)).toHaveLength(20);
+    expect(mergeBaselineSamples([], many, 20)[0].sid).toBe('x5');
+  });
+
+  it('topRegionShare top 脑区短名+占比；空分布 null', () => {
+    const dist = regionDistribution([ev(1, 'tool_result'), ev(2, 'tool_call'), ev(3, 'intent_routed')]);
+    const top = topRegionShare(dist)!;
+    expect(top.key).toBe('cerebellum');
+    expect(top.label).toBe('小脑');
+    expect(top.share).toBe(67);
+    expect(topRegionShare(REGION_DEFS.map(() => 0))).toBeNull();
+  });
+
+  it('meanOfSamples 样本集均值（<3 null）——本地/云桶合并后的统一计算口', () => {
+    const samples = [
+      { sid: 'a', dist: [3, 0, 0, 0, 0, 0, 0, 0, 0] },
+      { sid: 'b', dist: [1, 0, 0, 0, 0, 0, 0, 3, 0] },
+      { sid: 'c', dist: [2, 0, 0, 0, 0, 0, 0, 0, 0] },
+    ];
+    const mean = meanOfSamples(samples)!;
+    expect(mean[0]).toBeCloseTo(2);
+    expect(mean[7]).toBeCloseTo(1);
+    expect(meanOfSamples(samples.slice(0, 2))).toBeNull();
   });
 });
 

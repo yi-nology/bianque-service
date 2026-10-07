@@ -1137,3 +1137,23 @@ func _promotechaindraftMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _brainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getbrainbaselinesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _savebrainbaselineMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _comparebrainsessionsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

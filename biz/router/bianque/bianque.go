@@ -207,6 +207,12 @@ func Register(r *server.Hertz) {
 				}
 			}
 			{
+				_brain := _v1.Group("/brain", _brainMw()...)
+				_brain.GET("/baselines", append(_getbrainbaselinesMw(), bianque.GetBrainBaselines)...)
+				_brain.POST("/baselines", append(_savebrainbaselineMw(), bianque.SaveBrainBaseline)...)
+				_brain.GET("/compare", append(_comparebrainsessionsMw(), bianque.CompareBrainSessions)...)
+			}
+			{
 				_cases := _v1.Group("/cases", _casesMw()...)
 				{
 					_case_id := _cases.Group("/:case_id", _case_idMw()...)

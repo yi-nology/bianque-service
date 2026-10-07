@@ -8,6 +8,7 @@ export * from './artifact';
 export * from './audit';
 export * from './auth';
 export * from './automation';
+export * from './brain';
 export * from './chains';
 export * from './common';
 export * from './credentials';

@@ -150,6 +150,7 @@ struct OverviewView {
     14: optional OverviewFailuresView failures (api.json="failures")
     15: optional OverviewAlertsView alerts     (api.json="alerts")      // 仅 admin 视角下发
     16: optional OverviewFollowupView followups (api.json="followups")   // 跟进率（批次一百八十九 R5 回边拍板数据源）
+    17: optional OverviewBrainExtView brain     (api.json="brain")       // 仅 admin：24h 全局事件类型直方图（批次二百二十三「科室脑区」卡；脑区映射在前端）
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──
@@ -201,4 +202,11 @@ struct UsageReportView {
 
 struct GetUsageReportReq {
     1: optional i32 days           (api.query="days")   // 缺省 7，钳 1~90
+}
+
+// OverviewBrainExtView 全局事件类型直方图（批次二百二十三）：type→count 原始计数，
+// 脑区映射单源在前端 utils/brain.ts——后端不做解剖语义。取数失败/非 admin 键缺省（卡隐藏）。
+struct OverviewBrainExtView {
+    1: i32 window_hours              (api.json="window_hours")
+    2: map<string, i64> counts       (api.json="counts")
 }

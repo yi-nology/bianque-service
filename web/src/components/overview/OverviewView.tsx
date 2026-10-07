@@ -34,6 +34,7 @@ import { FailureAttributionCard } from './FailureAttributionCard';
 import { QualityCard } from './QualityCard';
 import { FollowupCard } from './FollowupCard';
 import { AlertsCard } from './AlertsCard';
+import { RegionLoadCard } from './RegionLoadCard';
 import { AssetHealthCard } from './AssetHealthCard';
 import { AuditCollapse } from './AuditCollapse';
 
@@ -325,6 +326,8 @@ export function OverviewView() {
       )}
 
       {isAdmin && alerts && <AlertsCard alerts={alerts} days={days} onOpenSession={openSession} />}
+
+      {isAdmin && data.brain && <RegionLoadCard brain={data.brain} />}
 
       {isAdmin && <AssetHealthCard assets={a} degradedFaces={a.degraded ?? []} onOpenAsset={(v, t) => navigate(v, undefined, t)} />}
 

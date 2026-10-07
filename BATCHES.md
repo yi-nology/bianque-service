@@ -154,5 +154,7 @@
 
 | 二百零二 | 内部 hub 接线——bianque-hub-inner（lacus/，bianque-hub 内部姊妹仓 dd8f546）首域 argus-review 0.2.0 经 seed-sync --apply 进 seed（10 文件+skills-lock.json）：argus PR 审查平台对接包，基线 argus v3.123.2 /mcp 十三工具（v3.122 list_tasks/search_code + v3.123 review_diff_async 已入编目）——专家 imports/argus-review-analyst（P3/tooling，tools 授权 server: argus）+ 三技能（review-drive：list_tasks 防重+wait/轮询选型+终态三分；finding-triage：fp 短码+search_code 核实+fix_finding 分钟级超时纪律；diff-prescreen：同步 120KB/异步 48KB 双形态）+ mcp/argus（url 模式 headers $ENV 注 Bearer——mcpdecl 红线 url 禁 credentials；缺省 enabled:false 装包≠开洞）+ credentials/argus（/reports/health Bearer 探测；ARGUS_APITOKEN 旧单 token 等价 admin 勿复用纪律） | ZCode 会话 | 已提交（hub 侧 validator 0 error/0 warn+index-gen+search/info；主仓 pack-lint 3 包/30 专家/12 技能/1 契约清单过、9 警告全存量非本批+CGO_ENABLED=0 go build+archcheck 过；**215 实弹随发版**=conf mcp.servers.argus 激活（ARGUS_API_TOKEN ci 档进程 env）+凭证页 argus 类型实例+路由词 PR审查/需求复核/diff预审冒烟） |
 
+| 二百零三 | 会话→工作流沉淀通道（定位 spec=docs/superpowers/specs/2026-10-07-promotion-channel-generalexec-design.md §2，四拍板之 P0 主轴）：诊断会话环节序列确定性抽取成链草稿（LLM 零参与），复用 nl-draft 草稿确认制落 DAG 编辑器人工确认落库。范围窄口径=succeeded 且非模板来源 incident 会话 | ZCode 会话（本会话） | 进行中（领号即提交防撞号） |
+
 > 归属按内容辨不按作者辨（一百一十九/一百二十含会话 A 的未提交收编件——见
 > memory bianque-batch118-119 条目）。

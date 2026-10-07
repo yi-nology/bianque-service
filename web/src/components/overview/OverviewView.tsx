@@ -160,7 +160,7 @@ export function OverviewView() {
         <Col xs={24} md={4}>
           <Card size="small" title="快速发起">
             <Button type="primary" icon={<AlertOutlined />} onClick={() => openCreate()} block>
-              发起诊断
+              对话
             </Button>
             <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 6 }}>
               描述现象即可：分诊与目标识别自动完成
@@ -243,7 +243,7 @@ export function OverviewView() {
             <List
               size="small"
               dataSource={sessions.slice(0, 8)}
-              locale={{ emptyText: '暂无会话：点上方「发起诊断」开始第一次诊断' }}
+              locale={{ emptyText: '暂无会话：点上方「对话」开始第一次对话' }}
               renderItem={(s) => (
                 <List.Item style={{ padding: '6px 0', cursor: 'pointer' }} onClick={() => openSession(s.session_id)}>
                   <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>

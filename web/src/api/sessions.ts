@@ -101,7 +101,7 @@ export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off
 }
 
 // 会话对话模式（批次三十九；auto=智能分诊 quick=快速咨询 deep=深度诊断；下一轮生效）
-export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep'): Promise<SetSessionModeView> {
+export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep' | 'general' | 'explore'): Promise<SetSessionModeView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/mode`, { mode });
 }
 

@@ -180,10 +180,11 @@ func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
 
-// SetSessionMode 设置对话模式：auto|quick|deep（空=auto）。下一轮编排生效（进行中的
-// 轮按已读模式跑完）。模式只改流程选择，审批闸门/执行策略不受影响。
+// SetSessionMode 设置对话模式：auto|quick|deep|general|explore（空=auto；general/explore
+// 为批次二百零五双轨扩档，spec §6）。下一轮编排生效（进行中的轮按已读模式跑完）。
+// 模式只改流程选择，审批闸门/执行策略不受影响。
 func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
-	return s.setSessionEnum(ctx, sessionID, mode, "auto:quick:deep", func(c context.Context, sid, m string) error {
+	return s.setSessionEnum(ctx, sessionID, mode, "auto:quick:deep:general:explore", func(c context.Context, sid, m string) error {
 		return repo.SetSessionConvMode(c, s.db, sid, m)
 	})
 }

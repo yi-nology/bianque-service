@@ -12,12 +12,14 @@ import (
 
 func TestSessionConvMode(t *testing.T) {
 	cases := map[string]string{
-		"":      ConvModeAuto,
-		"auto":  ConvModeAuto,
-		"quick": ConvModeQuick,
-		"deep":  ConvModeDeep,
-		"turbo": ConvModeAuto, // 未知值回落 auto
-		"QUICK": ConvModeAuto, // 大写不认（写入侧已统一小写）
+		"":        ConvModeAuto,
+		"auto":    ConvModeAuto,
+		"quick":   ConvModeQuick,
+		"deep":    ConvModeDeep,
+		"general": ConvModeGeneral, // 双轨扩档（批次二百零五）
+		"explore": ConvModeExplore,
+		"turbo":   ConvModeAuto, // 未知值回落 auto
+		"QUICK":   ConvModeAuto, // 大写不认（写入侧已统一小写）
 	}
 	for in, want := range cases {
 		if got := sessionConvMode(&model.Session{ConvMode: in}); got != want {
@@ -51,13 +53,24 @@ func TestModeDecision(t *testing.T) {
 	if dec := s.modeDecision(&model.Session{}); dec.Target != "" {
 		t.Fatalf("auto 应回落 routeInput: %+v", dec)
 	}
+
+	// explore（批次二百零五）：patrol 编排无前置守卫，直锁
+	dec = s.modeDecision(&model.Session{ConvMode: ConvModeExplore})
+	if dec.Target != TargetPatrol || dec.Source != "mode" {
+		t.Fatalf("explore 应直锁巡检编排: %+v", dec)
+	}
+
+	// general（批次二百零五）：空 Deps 无注册表 → 显性化守卫回落 auto（零漂移路径）
+	if dec := s.modeDecision(&model.Session{ConvMode: ConvModeGeneral}); dec.Target != "" {
+		t.Fatalf("general 无通用顾问在册应回落 auto: %+v", dec)
+	}
 }
 
 func TestConversationModeReminder(t *testing.T) {
 	if conversationModeReminder(ConvModeAuto) != "" {
 		t.Fatal("auto 不应声明模式")
 	}
-	for _, m := range []string{ConvModeQuick, ConvModeDeep} {
+	for _, m := range []string{ConvModeQuick, ConvModeDeep, ConvModeGeneral, ConvModeExplore} {
 		got := conversationModeReminder(m)
 		if !strings.HasPrefix(got, `<system-reminder source="conversation_mode">`) {
 			t.Fatalf("%s 声明缺 source 包裹: %q", m, got)

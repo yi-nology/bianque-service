@@ -45,7 +45,7 @@ export function ActivityFeed(props: { items: ActivityItem[]; connected: boolean;
         <List
           size="small"
           dataSource={items}
-          locale={{ emptyText: '暂无活动——发起诊断后此处实时滚动生命周期/审批/告警/合议事件' }}
+          locale={{ emptyText: '暂无活动——发起对话后此处实时滚动生命周期/审批/告警/合议事件' }}
           renderItem={(e) => <ActivityRowView e={e} onOpen={onOpen} />}
         />
       </Card>

@@ -19,7 +19,7 @@ import { errMsg } from '../../api/client';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 
-type ConvMode = 'auto' | 'quick' | 'deep';
+type ConvMode = 'auto' | 'quick' | 'deep' | 'general' | 'explore';
 
 export function Composer(props: {
   sessionID?: string;
@@ -161,7 +161,7 @@ export function Composer(props: {
         footer={
           <Space size={8} align="center" style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
             <Tooltip
-              title="对话模式：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链。切换即时生效，下一轮编排走新流程。"
+              title="对话模式：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链；通用=锁通用轨只读顾问（配置/内容/评估类任务，域词不劫持）；探索=多域只读体检。切换即时生效，下一轮编排走新流程。"
             >
               <Segmented
                 size="small"
@@ -172,6 +172,8 @@ export function Composer(props: {
                   { label: '智能分诊', value: 'auto' },
                   { label: '快答', value: 'quick' },
                   { label: '深诊', value: 'deep' },
+                  { label: '通用', value: 'general' },
+                  { label: '探索', value: 'explore' },
                 ]}
               />
             </Tooltip>

@@ -204,16 +204,20 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
               </Tag>
             </Tooltip>
           )}
-          {(session.conv_mode === 'quick' || session.conv_mode === 'deep') && (
+          {(session.conv_mode === 'quick' || session.conv_mode === 'deep' || session.conv_mode === 'general' || session.conv_mode === 'explore') && (
             <Tooltip
               title={
                 session.conv_mode === 'quick'
                   ? '快速咨询模式：跳过分诊直派问答专家（可在输入框下方模式切换器改回）'
-                  : '深度诊断模式：绑定链>绑定专家>强制故障链（可在输入框下方模式切换器改回）'
+                  : session.conv_mode === 'deep'
+                    ? '深度诊断模式：绑定链>绑定专家>强制故障链（可在输入框下方模式切换器改回）'
+                    : session.conv_mode === 'general'
+                      ? '通用任务模式：锁通用轨只读顾问，跨域配置/内容/评估（可在输入框下方模式切换器改回）'
+                      : '探索巡检模式：多域只读体检（可在输入框下方模式切换器改回）'
               }
             >
-              <Tag color={session.conv_mode === 'quick' ? 'cyan' : 'purple'} style={{ cursor: 'default' }}>
-                {session.conv_mode === 'quick' ? '快答模式' : '深诊模式'}
+              <Tag color={session.conv_mode === 'quick' ? 'cyan' : session.conv_mode === 'deep' ? 'purple' : session.conv_mode === 'general' ? 'geekblue' : 'gold'} style={{ cursor: 'default' }}>
+                {session.conv_mode === 'quick' ? '快答模式' : session.conv_mode === 'deep' ? '深诊模式' : session.conv_mode === 'general' ? '通用模式' : '探索模式'}
               </Tag>
             </Tooltip>
           )}

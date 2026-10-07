@@ -3,6 +3,24 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百零五 · 入口对话模式扩档+正名（定位 spec §6）
+
+### Added
+- **conv_mode 轴扩两档**（机制复用批次四十 modeDecision 确定性 Decision，零新分诊）：
+  `general` 通用任务=锁通用轨只读顾问，**域词不劫持**（显式选择优先于词表仲裁，解
+  「日志迁移评估被仲裁进 log-analysis 链」实弹反例）；`explore` 探索巡检=多域只读体检
+  （patrol 编排），出口接沉淀建议（批二百零三）。general 显性化守卫=通用顾问未在册/
+  插拔停用回落 auto（与路由层同判据，零漂移）。
+- `conversationModeReminder` 两新档 SystemReminder 声明（LLM 面知情）。
+- **产品词正名**：「发起诊断」→「对话」五处（总览按钮/空态/活动流/欢迎语/建会话弹窗）
+  ——半通用定位下通用问题不再被入口名字劝退；Composer 模式切换器两新档+SessionHeader
+  四档 Tag（通用=geekblue/探索=gold）。
+
+### 验证
+conv_mode 单测扩档（归一/分诊/守卫回落/reminder 四档）+ scheduler/service 包绿 +
+tsc/eslint 干净 + 成对构建 + archcheck 过 + e2e EM 段（general 二轮锁通用轨/explore
+二轮走 patrol）`CGO_ENABLED=0`。
+
 ## [Phase④] - 2026-10-07 · 批次二百零三 · 会话→工作流沉淀通道（定位 spec P0 主轴）
 
 ### Added

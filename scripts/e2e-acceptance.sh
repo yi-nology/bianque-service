@@ -751,6 +751,23 @@ PR_NEG=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' \
   "$BASE/api/v1/chains/promote-draft" -d "{\"session_id\":\"$PR_NEG_SID\"}")
 echo "$PR_NEG" | jget "data.ok" | grep -q '^False$' && pass "PR 负例非 incident 会话拒" || fail "PR 负例应 ok=false（${PR_NEG}）"
 
+# ── EM 对话模式扩档（批次二百零五，spec 2026-10-07-promotion-channel-generalexec-design.md §6）：
+# general=锁通用轨只读顾问（首轮 auto 跑完→切档→注入二轮验证）；explore=多域巡检编排。
+EM_SID=$(create_session "EM general 模式探针：帮我评估一下 Confluence 迁移飞书的可行性 a205")
+wait_session "$EM_SID" 90 >/dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$EM_SID/mode" -d '{"mode":"general"}' | jget "data.mode" | grep -q '^general$' \
+  && pass "EM general 切档生效" || fail "EM general 切档应回显 general"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$EM_SID/input" -d '{"text":"再看看知识库里有没有迁移相关的案例"}' >/dev/null
+wait_session "$EM_SID" 120 >/dev/null
+steps_of "$EM_SID" | grep -q "platform/generalist" && pass "EM general 二轮锁通用轨" || fail "EM general 二轮应派通用顾问"
+EM2_SID=$(create_session "EM explore 模式探针：整体体检一下这台机器 a205")
+wait_session "$EM2_SID" 90 >/dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$EM2_SID/mode" -d '{"mode":"explore"}' | jget "data.mode" | grep -q '^explore$' \
+  && pass "EM explore 切档生效" || fail "EM explore 切档应回显 explore"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$EM2_SID/input" -d '{"text":"再做一轮全面巡检"}' >/dev/null
+wait_session "$EM2_SID" 150 >/dev/null
+steps_of "$EM2_SID" | grep -q "workflow/system-patrol" && pass "EM explore 二轮走巡检编排" || fail "EM explore 二轮应走 patrol"
+
 # A42 full 代批：L2 ≤ full_max_risk=3 → 同闭环，mode=full 留痕
 A42_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"entry":"incident","input":"执行健康自检两步命令","host":"localhost","policy_mode":"full"}' | jget "data.session_id")
 [ "$(wait_session "$A42_SID" 90)" = "succeeded" ] && pass "A42 full 代批自动闭环" || fail "A42 full 应无人值守 succeeded"

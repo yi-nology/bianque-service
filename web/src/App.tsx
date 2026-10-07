@@ -248,7 +248,7 @@ export default function App() {
               </ErrorBoundary>
               <Composer
                 sessionID={session.session_id}
-                convMode={(session.conv_mode ?? 'auto') as 'auto' | 'quick' | 'deep'}
+                convMode={(session.conv_mode ?? 'auto') as 'auto' | 'quick' | 'deep' | 'general' | 'explore'}
                 terminal={['succeeded', 'failed', 'timed_out', 'cancelled'].includes(session.status)}
                 running={session.status === 'running'}
                 targetPending={session.target_pending ?? false}

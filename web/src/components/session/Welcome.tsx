@@ -71,7 +71,7 @@ export function Welcome(props: {
     <div className="welcome">
       <BianqueEmpty />
       <h1 className="welcome-title">我能帮你做什么？</h1>
-      <p className="welcome-sub">报障描述、巡检请求或运维问题，直接输入回车即发起诊断</p>
+      <p className="welcome-sub">报障描述、巡检请求、运维问题或通用任务，直接输入回车即发起对话</p>
       <Prompts
         className="welcome-prompts"
         wrap

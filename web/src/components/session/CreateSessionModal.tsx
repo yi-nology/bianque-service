@@ -46,7 +46,7 @@ export function CreateSessionModal(props: {
 
   return (
     <Modal
-      title={pinnedExpert ? `与 ${pinnedExpert} 对话` : '发起诊断'}
+      title={pinnedExpert ? `与 ${pinnedExpert} 对话` : '对话'}
       open={open}
       onCancel={onClose}
       onOk={submit}

@@ -28,6 +28,7 @@ import {
   regionStats,
   REGION_DEFS,
   stepSegments,
+  regionTokenBurn,
   toolLatencyTop,
   topRegionShare,
   unmappedEvents,
@@ -455,5 +456,30 @@ describe('brain 基线对比（批次一百五十二，本地样本桶）', () =
     expect(baselineDelta(3, 13, mean, idx)).toBe(0);
     expect(baselineDelta(6, 13, null, idx)).toBeNull();
     expect(baselineDelta(6, 13, REGION_DEFS.map(() => 0), idx)).toBeNull();
+  });
+});
+
+describe('brain 量纲二：token 触面分摊（批次二百二十四）', () => {
+  it('llm_usage 按同 step 触面等分摊；无触面/无 step_id 回落语言区', () => {
+    const mk = (id: number, type: string, step: number | undefined, extra?: Record<string, unknown>): WireEvent =>
+      ({ id, type, level: 'info', session_id: 's', step_id: step, payload: extra ?? {}, occurred_at: '2026-10-08T10:00:00Z' } as unknown as WireEvent);
+    const events = [
+      mk(1, 'tool_call', 7),                       // 环节7 触面=小脑
+      mk(2, 'tool_result', 7),
+      mk(3, 'llm_usage', 7, { prompt_tokens: 900, completion_tokens: 100 }), // 等分到小脑
+      mk(4, 'reasoning', 8),                       // 环节8 触面=语言区
+      mk(5, 'llm_usage', 8, { prompt_tokens: 600, completion_tokens: 0 }),
+      mk(6, 'llm_usage', undefined, { prompt_tokens: 50, completion_tokens: 50 }), // 无 step→语言区
+      mk(7, 'llm_usage', 99, { prompt_tokens: 10, completion_tokens: 0 }),         // 未知环节（窗内无触面）→语言区
+    ];
+    const burn = regionTokenBurn(events, events.length);
+    const idx = (k: string) => REGION_DEFS.findIndex((r) => r.key === k);
+    expect(burn[idx('cerebellum')]).toBeCloseTo(1000);
+    expect(burn[idx('language')]).toBeCloseTo(600 + 100 + 10);
+    expect(burn[idx('thalamus')]).toBe(0);
+    // cutoff 截断生效
+    const half = regionTokenBurn(events, 2);
+    expect(half[idx('cerebellum')]).toBe(0);
+    expect(half[idx('language')]).toBe(0);
   });
 });

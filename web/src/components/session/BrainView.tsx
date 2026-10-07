@@ -7,13 +7,15 @@
 // +排障直达（详情卡「只看异常」+异常条目红字）+大列表文本过滤+空格播放暂停。
 // 二百二十二=病灶链（失败链红线+话术+跳第一处异常）+截断显形+量纲层（token 代谢
 // 面板/审批等待量化/工具时延 top-N/环节章回）。
-// 禁加缩放平移（滚轮抢页面滚动）。数据源=useSessionStore 事件窗（回放自水合，打开
-// 历史会话同样可看）。
+// 二百二十四=AI 解读（服务端链节+LLM 润色）+token 量纲切换（环节触面分摊）+缩放平移。
+// 缩放平移（二百二十四用户拍板翻案原「禁缩放」纪律）：ctrl/cmd+滚轮缩放+背景拖拽
+// 平移+双击复位——裸滚仍归页面滚动（原禁令的真实关切保持不放行）。
+// 数据源=useSessionStore 事件窗（回放自水合，打开历史会话同样可看）。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input, Segmented, Slider, Switch, Tooltip } from 'antd';
-import { AimOutlined, CaretRightFilled, DownloadOutlined, ExportOutlined, PauseOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AimOutlined, CaretRightFilled, DownloadOutlined, ExportOutlined, PauseOutlined, ReloadOutlined, RollbackOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
-import { compareSessions, getBaselines, saveBaseline } from '../../api/brain';
+import { compareSessions, getBaselines, getNarrative, saveBaseline } from '../../api/brain';
 import {
   approvalWaits,
   baselineDelta,
@@ -40,6 +42,7 @@ import {
   regionStates,
   regionStats,
   recordSample,
+  regionTokenBurn,
   STATUS_COLORS,
   stepSegments,
   toolLatencyTop,
@@ -99,6 +102,17 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const [filterQ, setFilterQ] = useState('');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
   const [showUnmapped, setShowUnmapped] = useState(false);
+  // 量纲切换（二百二十四）：事件数（记账事实）| token（环节触面归属模型，图例明示口径）
+  const [metric, setMetric] = useState<'events' | 'tokens'>('events');
+  // 脑图缩放平移（二百二十四翻案原「禁缩放」纪律）：ctrl/cmd+滚轮缩放、背景拖拽平移、
+  // 双击复位——滚轮裸滚仍让页面滚（原禁令的真实关切），不放行
+  const [view, setView] = useState({ x: 0, y: 0, w: 720, h: 400 });
+  const viewIdentity = view.x === 0 && view.y === 0 && view.w === 720 && view.h === 400;
+  const panRef = useRef<{ px: number; py: number; vx: number; vy: number } | null>(null);
+  // AI 解读（二百二十四）：链在才显按钮；组件态缓存（换会话由 destroyOnClose 重建）
+  const [narrText, setNarrText] = useState('');
+  const [narrLoading, setNarrLoading] = useState(false);
+  const [narrErr, setNarrErr] = useState('');
   // 同类失败对比（二百二十三）：按钮点开才取数（listSessions 缓存 + compare 端点）
   const [compareOpen, setCompareOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -232,6 +246,60 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     [events, cutoff, steps],
   );
   const chainActive = !!chain && chain.regions.length >= 2; // 单点不成链（只有失败收尾时只出话术不出红线）
+  const burn = useMemo(() => regionTokenBurn(events, cutoff), [events, cutoff]);
+  const maxBurn = Math.max(1, ...burn);
+  // AI 解读取数（链在才可点；服务端无链=空串给提示）
+  const loadNarrative = () => {
+    if (narrLoading || !chain) return;
+    setNarrLoading(true);
+    setNarrErr('');
+    getNarrative(sid)
+      .then((r) => {
+        if (!r || !r.narrative) setNarrErr('服务端未产出叙述（无链或未装配 LLM）');
+        else setNarrText(r.narrative);
+      })
+      .catch(() => setNarrErr('AI 解读失败——稍后重试'))
+      .finally(() => setNarrLoading(false));
+  };
+  // 缩放：ctrl/cmd+滚轮以光标为锚（非被动监听才能 preventDefault 拦浏览器缩放手势）
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return; // 裸滚让页面滚——原禁令的真实关切保持
+      e.preventDefault();
+      setView((v) => {
+        const rect = svg.getBoundingClientRect();
+        const px = v.x + ((e.clientX - rect.left) / rect.width) * v.w;
+        const py = v.y + ((e.clientY - rect.top) / rect.height) * v.h;
+        const factor = e.deltaY < 0 ? 0.88 : 1.14;
+        const w = Math.min(1440, Math.max(180, v.w * factor));
+        const scale = w / v.w;
+        return { x: px - (px - v.x) * scale, y: py - (py - v.y) * scale, w, h: v.h * scale };
+      });
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, []);
+  // 平移：背景按下拖动（落在脑区 g[data-region] 上不劫持点击）
+  const onPanStart = (e: React.PointerEvent<SVGSVGElement>) => {
+    if ((e.target as Element).closest('[data-region]')) return;
+    panRef.current = { px: e.clientX, py: e.clientY, vx: view.x, vy: view.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPanMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const p = panRef.current;
+    if (!p) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setView((v) => ({
+      ...v,
+      x: p.vx - (e.clientX - p.px) * (v.w / rect.width),
+      y: p.vy - (e.clientY - p.py) * (v.h / rect.height),
+    }));
+  };
+  const onPanEnd = () => {
+    panRef.current = null;
+  };
 
   // 同类失败对比（二百二十三 P2 参照系）：近 5 个失败会话（除本会话）的事件直方图
   // → 脑区分布 → top 病灶区；「同病灶」=与本会话病灶首区相同（流行病学的一步：
@@ -342,6 +410,11 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         <Tooltip title="导出当前脑图 SVG 快照（含病灶链红线）——复盘贴报告/归档用">
           <Button size="small" icon={<DownloadOutlined />} onClick={exportSnapshot} />
         </Tooltip>
+        {!viewIdentity && (
+          <Tooltip title="复位缩放平移（ctrl+滚轮缩放 · 背景拖拽平移 · 双击复位）">
+            <Button size="small" icon={<RollbackOutlined />} onClick={() => setView({ x: 0, y: 0, w: 720, h: 400 })} />
+          </Tooltip>
+        )}
         {anomalyIdx >= 0 && (
           <Tooltip title="跳到窗内第一处异常事件（回放轴定位到根因现场）">
             <Button
@@ -359,6 +432,17 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             </Button>
           </Tooltip>
         )}
+        <Tooltip title="脑区量纲：事件数=记账事实；token=归属模型（某次 LLM 调用烧的 token 等分到其环节触面落在的解剖位，无触面回落语言区）——切 token 看哪个解剖面在承载消耗，基线对比仍按事件分布">
+          <Segmented
+            size="small"
+            value={metric}
+            onChange={(v) => setMetric(v as 'events' | 'tokens')}
+            options={[
+              { label: '事件', value: 'events' },
+              { label: 'token', value: 'tokens' },
+            ]}
+          />
+        </Tooltip>
         <Tooltip title="与本地同类会话（按意图分桶）的脑区分布均值对比；≥3 个终态样本出基线，±20% 内不打标">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-secondary)' }}>
             <Switch size="small" checked={baselineOn} onChange={setBaselineOn} />
@@ -407,7 +491,18 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
 
       <div style={{ display: 'flex', gap: 12, minHeight: 0, flex: 1 }}>
         {/* 矢状面脑图：布局常量固定，禁缩放平移 */}
-        <svg ref={svgRef} viewBox="0 0 720 400" style={{ flex: 1, minHeight: 0, background: 'var(--chart-bg)', borderRadius: 8 }} role="img" aria-label="诊断大脑脑图">
+        <svg
+          ref={svgRef}
+          viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+          onPointerDown={onPanStart}
+          onPointerMove={onPanMove}
+          onPointerUp={onPanEnd}
+          onPointerLeave={onPanEnd}
+          onDoubleClick={() => setView({ x: 0, y: 0, w: 720, h: 400 })}
+          style={{ flex: 1, minHeight: 0, background: 'var(--chart-bg)', borderRadius: 8, cursor: panRef.current ? 'grabbing' : 'default' }}
+          role="img"
+          aria-label="诊断大脑脑图（ctrl+滚轮缩放，背景拖拽平移，双击复位）"
+        >
           {/* 脑形剪影：大脑主体+独立小脑+斜出脑干+脑沟装饰线（批次一百五十六形象化——区在脑中） */}
           <path d={BRAIN_MAIN} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />
           <path d={BRAIN_CEREBELLUM} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />
@@ -450,17 +545,20 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           )}
           {activities.map(({ region, count, magnitude, recent }) => {
             const color = GROUP_COLORS[region.group];
-            const r = 12 + 18 * magnitude;
+            const idx = REGION_DEFS.findIndex((x) => x.key === region.key);
+            const mag = metric === 'tokens' ? Math.sqrt((burn[idx] ?? 0) / maxBurn) : magnitude;
+            const r = 12 + 18 * mag;
             const active = count > 0;
             const hover = recent.map(eventCardText).join('\n');
+            const tip = metric === 'tokens' ? `token≈${formatTokens(burn[idx] ?? 0)}（环节触面分摊口径）\n${hover}` : hover;
             const isSelected = selected === region.key;
             const st = states[region.key];
-            const idx = REGION_DEFS.findIndex((x) => x.key === region.key);
             const delta = baselineOn ? baselineDelta(count, total, baseline.mean, idx) : null;
             const dimmed = chainActive && !chain!.regions.includes(region.key); // 非病灶区压暗
             return (
               <g
                 key={region.key}
+                data-region={region.key}
                 onClick={() => {
                   setSelected(isSelected ? null : region.key);
                   setShowUnmapped(false); // 选区与未分区面板互斥
@@ -492,7 +590,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                   strokeWidth={isSelected ? 3 : 1.6}
                   opacity={active ? 0.88 : 0.9}
                 />
-                <title>{`${region.label} · ${count} 条${hover ? '\n' + hover : ''}`}</title>
+                <title>{`${region.label} · ${count} 条${metric === 'tokens' ? ` · ${formatTokens(burn[idx] ?? 0)} tok` : ''}${tip ? '\n' + tip : ''}`}</title>
                 <text x={region.x} y={region.y + r + 14} textAnchor="middle" fontSize={11} fill="var(--text-secondary)">
                   {region.label}
                   {count > 0 ? ` · ${count}` : ''}
@@ -704,13 +802,30 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           </Tooltip>
         )}
       </div>
-      {/* 病灶链话术（批次二百二十二）：失败会话的一句话归因——模板生成不引 LLM */}
+      {/* 病灶链话术（批次二百二十二模板 + 二百二十四 AI 解读翻案项）：模板一行保底，
+          AI 解读按钮按需产 2~3 句白话归因（服务端提取链节+LLM 润色，终态缓存） */}
       {chain && (
-        <Tooltip title="病灶链：窗内 error 级事件与环节失败按时序串成传导路径（脑图红线）——点「第一处异常」直达根因现场">
-          <div style={{ fontSize: 12, color: STATUS_COLORS.error, flex: 'none', cursor: 'help', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            病灶链 {chain.narrative}
-          </div>
-        </Tooltip>
+        <div style={{ flex: 'none' }}>
+          <Tooltip title="病灶链：窗内 error 级事件与环节失败按时序串成传导路径（脑图红线）——点「第一处异常」直达根因现场；AI 解读=服务端提取链节、LLM 润色成白话归因（不编造链外事实）">
+            <div style={{ fontSize: 12, color: STATUS_COLORS.error, cursor: 'help', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>病灶链 {chain.narrative}</span>
+              <Button
+                size="small"
+                icon={<ThunderboltOutlined />}
+                loading={narrLoading}
+                onClick={loadNarrative}
+                style={{ flexShrink: 0 }}
+              >
+                AI 解读
+              </Button>
+            </div>
+          </Tooltip>
+          {(narrText || narrErr) && (
+            <div style={{ fontSize: 12, color: narrErr ? STATUS_COLORS.waiting : 'var(--text-secondary)', marginTop: 3, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+              {narrText || narrErr}
+            </div>
+          )}
+        </div>
       )}
       {/* 代谢行（批次二百二十二）：谁在烧 token——llm_usage 按 agent 聚合 top3 */}
       {metab.length > 0 && (
@@ -719,7 +834,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         </div>
       )}
       <div style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', opacity: 0.7 }}>
-        ←/→ 逐帧 · 空格 播放/暂停 · 点脑区看全量 · 只看异常/过滤定位 · 病灶区红线相连 · 点条目跳回时间线
+        ←/→ 逐帧 · 空格 播放/暂停 · ctrl+滚轮缩放 · 背景拖拽平移 · 双击复位 · 点脑区看全量 · 只看异常/过滤定位 · 病灶区红线相连
       </div>
     </div>
   );

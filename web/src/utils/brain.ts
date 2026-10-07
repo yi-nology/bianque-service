@@ -2,7 +2,8 @@
 // 观测台设计纪律）：编码纪律=填充色是解剖分组（身份），半径+光晕是活跃度量级；
 // 状态走外环通道（红环=异常、琥珀环=待决）不侵占身份色——一期「刻意不画状态色」
 // 升格为「状态只上环」：失败会话和成功会话的脑图必须一眼可辨（排障第一入口）。
-// 布局常量固定，禁缩放平移（滚轮抢页面滚动）。事件类型→脑区映射见 REGION_DEFS，
+// 布局坐标系 720x400 固定（缩放平移走 SVG viewBox，二百二十四翻案：ctrl+滚轮缩放/
+// 背景拖拽平移/双击复位，裸滚仍归页面滚动）。事件类型→脑区映射见 REGION_DEFS，
 // 调度通路→连线见 PATHWAYS（宽度=流量）；基线对比=本机同类会话分布的本地样本。
 import type { WireEvent } from '../types/domain';
 import { lsGetJSON, lsSetJSON } from './localStorage';
@@ -616,4 +617,40 @@ export function topRegionShare(dist: number[]): { key: string; label: string; sh
 export function meanOfSamples(samples: BaselineSample[]): number[] | null {
   if (samples.length < BASELINE_MIN) return null;
   return REGION_DEFS.map((_, i) => samples.reduce((s, x) => s + (x.dist[i] ?? 0), 0) / samples.length);
+}
+
+// ── regionTokenBurn 量纲二（批次二百二十四，用户拍板翻案「token 塞解剖位」）：
+// llm_usage 的 token 按「环节触面」分摊——同 step_id 的非 usage 事件落在哪些解剖位，
+// 该次调用烧的 token 就等分到那些位；环节无触面/无 step_id 回落语言区（usage 自身
+// 解剖位）。这是归属模型不是记账事实：记账总账在 TokenBar/代谢行，此函数只为
+// 「哪个解剖面在承载 token」的空间视图，切换量纲时图例明示口径。
+export function regionTokenBurn(events: WireEvent[], cutoff: number): number[] {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  const stepFaces = new Map<number, Set<number>>();
+  window.forEach((ev) => {
+    if (typeof ev.step_id !== 'number' || ev.type === 'llm_usage') return;
+    const r = regionOf(ev.type);
+    if (!r) return;
+    const idx = REGION_DEFS.indexOf(r);
+    const set = stepFaces.get(ev.step_id) ?? new Set<number>();
+    set.add(idx);
+    stepFaces.set(ev.step_id, set);
+  });
+  const burn = REGION_DEFS.map(() => 0);
+  const langIdx = REGION_DEFS.findIndex((r) => r.key === 'language');
+  window.forEach((ev) => {
+    if (ev.type !== 'llm_usage') return;
+    const p = ev.payload ?? {};
+    const tokens =
+      (typeof p.prompt_tokens === 'number' && p.prompt_tokens > 0 ? p.prompt_tokens : 0) +
+      (typeof p.completion_tokens === 'number' && p.completion_tokens > 0 ? p.completion_tokens : 0);
+    const faces = typeof ev.step_id === 'number' ? stepFaces.get(ev.step_id) : undefined;
+    if (!faces || faces.size === 0) {
+      burn[langIdx] += tokens;
+      return;
+    }
+    const each = tokens / faces.size;
+    for (const idx of faces) burn[idx] += each;
+  });
+  return burn;
 }

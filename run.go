@@ -1121,13 +1121,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	alertRouteSvc.SetTeams(teamsSvc)
 	webhookSvc.SetTeams(teamsSvc)
 
+	brainSvc := service.NewBrainSvc(db)
+	brainSvc.SetLLM(models) // 病灶链 AI 叙述（二百二十四；models=平台 LLM 路由单源）
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
 		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
 		Memory:      memorySvc,
-		Brain:       service.NewBrainSvc(db),
+		Brain:       brainSvc,
 		IM:          imSvc,
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,

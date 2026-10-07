@@ -8,17 +8,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	einoschema "github.com/cloudwego/eino/schema"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // BrainSvc 诊断大脑参照面（nil DB 场景只在直构测试出现，方法返回原始错误）。
 type BrainSvc struct {
-	db *gorm.DB
+	db    *gorm.DB
+	nlLLM *llm.ModelRouter // AI 叙述（SetLLM 组合根注入；nil=端点明示未装配）
 }
 
 func NewBrainSvc(db *gorm.DB) *BrainSvc { return &BrainSvc{db: db} }
@@ -104,4 +109,185 @@ func (s *BrainSvc) GlobalHistogram(ctx context.Context, since time.Time) (map[st
 		counts[r.Type] = r.Count
 	}
 	return counts, nil
+}
+
+// ── 病灶链 AI 叙述（批次二百二十四，用户拍板翻案「LLM 写病灶叙述」）：确定性链提取
+// 在服务端重实现（小函数，非前端单源镜像——叙述是文案生成不是契约），LLM 只做话术
+// 润色不做事实发明；终态会话缓存，运行中不缓存（链还在长）。
+
+// NarrativeModelSlug 病灶叙述模型路由 slug（组合根注入 llm.ModelRouter；nil=端点明示未装配）。
+const NarrativeModelSlug = "platform/brain-narrative"
+
+// SetLLM 注入 LLM 路由（组合根；nil=AI 叙述端点报未装配，其余参照面不受影响）。
+func (s *BrainSvc) SetLLM(r *llm.ModelRouter) { s.nlLLM = r }
+
+// brainRegionShort 解剖位短名映射（对齐 web/src/utils/brain.ts REGION_DEFS 的「·」前段；
+// 两端各自维护，漂移面=新增事件类型的归属，前端盲区徽标会自检显形）。
+var brainRegionShort = map[string]string{
+	"thalamus": "丘脑", "amygdala": "杏仁核", "prefrontal": "前额叶", "basal": "基底节",
+	"orbitofrontal": "眶额叶", "prospective": "前瞻区", "hippocampus": "海马",
+	"cerebellum": "小脑", "language": "语言区",
+}
+
+// brainRegionOf 事件类型→解剖位短名（与前端映射同口径；未收录=空，跳过不进链）。
+var brainRegionOf = map[string]string{
+	"tool_result": "cerebellum", "tool_call": "cerebellum", "remediation_executed": "cerebellum",
+	"execution_dryrun": "cerebellum", "execution_degraded": "cerebellum",
+	"execution_result": "cerebellum", "execution_error": "cerebellum",
+	"tool_pairing_leak": "cerebellum", "mcp_pool_error": "cerebellum",
+	"credential_used": "cerebellum", "artifact_registered": "cerebellum",
+	"intent_routed": "thalamus", "user_input": "thalamus", "clarify_asked": "thalamus",
+	"queue_abandoned": "thalamus", "queue_removed": "thalamus",
+	"alert_received": "amygdala", "dispatch_denied": "amygdala", "session_cancel_requested": "amygdala",
+	"step_started": "prefrontal", "session_created": "prefrontal", "session_finished": "prefrontal",
+	"todo_updated": "prefrontal", "chain_triggered": "prefrontal", "chain_node": "prefrontal",
+	"chain_condition": "prefrontal", "chain_parallel": "prefrontal",
+	"approval_requested": "basal", "approval_decided": "basal", "approval_expired": "basal",
+	"chain_gate_requested": "basal", "operation_audited": "basal", "chain_execute_blocked": "basal",
+	"verdict_judged": "orbitofrontal", "report_validated": "orbitofrontal",
+	"report_violation": "orbitofrontal", "report_superseded": "orbitofrontal",
+	"goal_set": "prospective", "goal_verified": "prospective", "goal_completed": "prospective",
+	"memory_recalled": "hippocampus", "context_composition": "hippocampus", "history_compacted": "hippocampus",
+	"reasoning": "language", "text": "language", "reasoning_delta": "language", "text_delta": "language",
+	"report_delta": "language", "step_finished": "language", "llm_usage": "language", "notify_skipped": "language",
+}
+
+// brainHopLabel 病灶话术（对齐前端 CHAIN_LABELS）。
+var brainHopLabel = map[string]string{
+	"execution_error": "受审执行失败", "tool_result": "工具报错", "mcp_pool_error": "MCP 池故障",
+	"tool_pairing_leak": "工具配对泄漏", "dispatch_denied": "派发被拒", "report_violation": "报告质量门拦截",
+	"report_superseded": "报告被取代", "chain_execute_blocked": "执行被拦降级",
+	"step_finished": "环节收口失败", "session_finished": "会话终止",
+}
+
+// BrainChainHop 叙述链节（时间/解剖位/话术/细节摘要）。
+type BrainChainHop struct {
+	Time   string `json:"time"`
+	Region string `json:"region"`
+	Label  string `json:"label"`
+	Detail string `json:"detail"`
+}
+
+// brainChainHops 从事件行提取病灶链（level=error ∪ step_finished failed ∪ 失败收尾），
+// 时序保序、封顶 40 节。纯函数无 IO。
+func brainChainHops(events []model.Event) []BrainChainHop {
+	hops := make([]BrainChainHop, 0, 8)
+	for i := range events {
+		ev := events[i]
+		isAnomaly := ev.Level == "error"
+		var detail string
+		var p map[string]any
+		_ = json.Unmarshal(ev.Payload, &p)
+		if ev.Type == "step_finished" {
+			if st, ok := p["status"].(string); ok && st == "failed" {
+				isAnomaly = true
+				if ag, _ := p["agent"].(string); ag != "" {
+					detail = ag
+				}
+			}
+		}
+		if ev.Type == "session_finished" {
+			if e, ok := p["error"].(string); ok && e != "" {
+				detail = truncateRunes(e, 80)
+				isAnomaly = true // 失败收尾是链终点（info 级但成链）
+			} else {
+				continue // 正常收尾不进链
+			}
+		}
+		if !isAnomaly {
+			continue
+		}
+		region := brainRegionOf[ev.Type]
+		if region == "" {
+			continue
+		}
+		if detail == "" {
+			switch ev.Type {
+			case "tool_result", "tool_call", "execution_error":
+				if t, _ := p["tool"].(string); t != "" {
+					detail = t
+				} else if c, _ := p["cmd"].(string); c != "" {
+					detail = truncateRunes(c, 80)
+				}
+			case "dispatch_denied":
+				if r, _ := p["reason"].(string); r != "" {
+					detail = truncateRunes(r, 80)
+				}
+			}
+		}
+		label := brainHopLabel[ev.Type]
+		if label == "" {
+			label = ev.Type
+		}
+		hops = append(hops, BrainChainHop{
+			Time: ev.CreatedAt.Format("15:04:05"), Region: brainRegionShort[region],
+			Label: label, Detail: detail,
+		})
+		if len(hops) >= 40 {
+			break
+		}
+	}
+	return hops
+}
+
+// brainNarrativeCache 终态会话叙述缓存（进程内；重启即失，重生成成本一次 LLM 调用可接受）。
+var brainNarrativeCache sync.Map // session_id -> string
+
+const brainNarrativePrompt = `你是运维诊断平台的复盘助手。下面是一次 AI 诊断会话中发生异常的事件链（按时间序）：把链节串成 2~3 句中文白话归因叙述，讲清「哪里先出的事、怎么传导、最后怎么收场」。只使用链节里给出的事实，不要推测、不要编造、不要建议，不要 markdown 格式，直接输出叙述正文。
+
+事件链：
+%s`
+
+// Narrative 病灶链 AI 叙述：无链=空串；LLM 未装配=明示错误。终态会话结果缓存。
+func (s *BrainSvc) Narrative(ctx context.Context, sessionID string) (string, error) {
+	if c, ok := brainNarrativeCache.Load(sessionID); ok {
+		return c.(string), nil
+	}
+	if s.nlLLM == nil {
+		return "", ekiterrors.NewBadRequestError("AI 叙述未装配（LLM 路由缺失）")
+	}
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return "", err
+	}
+	events, err := repo.ListEvents(ctx, s.db, sessionID, 0, 1000)
+	if err != nil {
+		return "", err
+	}
+	hops := brainChainHops(events)
+	if len(hops) == 0 {
+		return "", nil
+	}
+	lines := make([]string, 0, len(hops))
+	for _, h := range hops {
+		detail := ""
+		if h.Detail != "" {
+			detail = "（" + h.Detail + "）"
+		}
+		lines = append(lines, fmt.Sprintf("- %s %s·%s%s", h.Time, h.Region, h.Label, detail))
+	}
+	mdl := s.nlLLM.For(NarrativeModelSlug)
+	resp, err := mdl.Generate(ctx, []*einoschema.Message{
+		{Role: einoschema.System, Content: fmt.Sprintf(brainNarrativePrompt, strings.Join(lines, "\n"))},
+		{Role: einoschema.User, Content: "请给出归因叙述。"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("AI 叙述生成失败（LLM 调用）: %w", err)
+	}
+	out := strings.TrimSpace(resp.Content)
+	if out == "" {
+		return "", nil
+	}
+	if sess != nil && isTerminalSessionStatus(sess.Status) {
+		brainNarrativeCache.Store(sessionID, out)
+	}
+	return out, nil
+}
+
+func isTerminalSessionStatus(st string) bool {
+	switch st {
+	case "succeeded", "failed", "cancelled", "timed_out":
+		return true
+	}
+	return false
 }

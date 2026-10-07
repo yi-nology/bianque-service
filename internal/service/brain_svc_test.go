@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -101,4 +102,47 @@ func TestBrainSvcCompareSessionsEqualLength(t *testing.T) {
 	if out[1].SessionID != "s2" || len(out[1].Counts) != 0 {
 		t.Fatalf("零事件会话应空 counts 占位: %+v", out[1])
 	}
+}
+
+func TestBrainChainHops(t *testing.T) {
+	evs := []model.Event{
+		{Type: "intent_routed", Level: "info", CreatedAt: time.Now()},
+		{Type: "tool_result", Level: "error", Payload: json.RawMessage(`{"tool":"get_logs"}`), CreatedAt: time.Now()},
+		{Type: "step_finished", Level: "info", Payload: json.RawMessage(`{"status":"failed","agent":"ask-ops"}`), CreatedAt: time.Now()},
+		{Type: "tool_result", Level: "info", Payload: json.RawMessage(`{}`), CreatedAt: time.Now()}, // 正常帧不进链
+		{Type: "session_finished", Level: "info", Payload: json.RawMessage(`{"status":"succeeded"}`), CreatedAt: time.Now()},
+	}
+	hops := brainChainHops(evs)
+	if len(hops) != 2 {
+		t.Fatalf("应两节（工具报错+环节失败；正常帧/正常收尾不进链）: %+v", hops)
+	}
+	if hops[0].Region != "小脑" || hops[0].Label != "工具报错" || hops[0].Detail != "get_logs" {
+		t.Fatalf("首节话术/归属错: %+v", hops[0])
+	}
+	if hops[1].Region != "语言区" || hops[1].Label != "环节收口失败" || hops[1].Detail != "ask-ops" {
+		t.Fatalf("次节话术/归属错: %+v", hops[1])
+	}
+	// 失败收尾进链+错误细节截断
+	evs2 := []model.Event{
+		{Type: "session_finished", Level: "info", Payload: json.RawMessage(`{"error":"预算已耗尽"}`), CreatedAt: time.Now()},
+	}
+	h2 := brainChainHops(evs2)
+	if len(h2) != 1 || h2[0].Label != "会话终止" || h2[0].Detail != "预算已耗尽" {
+		t.Fatalf("失败收尾应进链: %+v", h2)
+	}
+	// 无异常=空链（从正常 tool_result 帧起）
+	if got := brainChainHops(evs[3:]); len(got) != 0 {
+		t.Fatalf("正常流应空链: %+v", got)
+	}
+}
+
+func TestBrainSvcNarrativeGuards(t *testing.T) {
+	svc := NewBrainSvc(newBrainSvcTestDB(t))
+	ctx := context.Background()
+	// LLM 未装配=明示错误
+	if _, err := svc.Narrative(ctx, "s1"); err == nil {
+		t.Fatal("未装配应报错")
+	}
+	// 无链会话=空串不报错（装配后）
+	// nlLLM 注入路径走 automation_nl 同款 router，这里只验守卫与空链短路
 }

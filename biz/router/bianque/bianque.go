@@ -123,6 +123,7 @@ func Register(r *server.Hertz) {
 			_session_id := _sessions.Group("/:session_id", _session_idMw()...)
 			_session_id.GET("/artifacts", append(_listsessionartifactsMw(), bianque.ListSessionArtifacts)...)
 			_session_id.POST("/artifacts", append(_registersessionartifactMw(), bianque.RegisterSessionArtifact)...)
+			_session_id.GET("/brain-narrative", append(_getbrainnarrativeMw(), bianque.GetBrainNarrative)...)
 			_session_id.POST("/cancel", append(_cancelsessionMw(), bianque.CancelSession)...)
 			_session_id.POST("/compact", append(_compactsessionMw(), bianque.CompactSession)...)
 			_session_id.POST("/delete", append(_deletesessionMw(), bianque.DeleteSession)...)

@@ -3,13 +3,14 @@
 import { get, post, token } from './client';
 import type {
   BrainBaselineSample,
+  BrainNarrativeView,
   CompareBrainSessionsResp,
   GetBrainBaselinesResp,
   SaveBrainBaselineReq,
   SaveBrainBaselineResp,
 } from '../types/api/brain';
 
-export type { BrainBaselineSample, CompareBrainSessionsResp };
+export type { BrainBaselineSample, BrainNarrativeView, CompareBrainSessionsResp };
 
 const BASE = '/api/v1/brain';
 
@@ -31,4 +32,10 @@ export async function saveBaseline(req: SaveBrainBaselineReq): Promise<number> {
 // compareSessions 会话事件直方图（≤8 ids；越权会话=空 counts 占位）。
 export async function compareSessions(ids: string[]): Promise<CompareBrainSessionsResp> {
   return get<CompareBrainSessionsResp>(`${BASE}/compare?ids=${ids.map(encodeURIComponent).join(',')}`);
+}
+
+// getNarrative 病灶链 AI 叙述（LLM 有成本：未登录不打；空串=无链不显形）。
+export async function getNarrative(sessionId: string): Promise<BrainNarrativeView | null> {
+  if (!token()) return null;
+  return get<BrainNarrativeView>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/brain-narrative`);
 }

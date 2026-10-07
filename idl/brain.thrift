@@ -39,3 +39,14 @@ struct CompareBrainSessionsResp {
 struct GetBrainCompareReq {
     1: string ids (api.query="ids") // 逗号分隔 session_id，≤8 个
 }
+
+// 病灶链 AI 叙述（批次二百二十四，用户拍板翻案）：服务端确定性提取事件链（与前端
+// 解剖位映射同口径各自维护），LLM 只做话术润色；无链=空 narrative；终态缓存。
+struct BrainNarrativeView {
+    1: string narrative (api.json="narrative") // 空串=无病灶链不显形
+    2: bool cached      (api.json="cached")   // 进程内终态缓存命中（观测面）
+}
+
+struct GetBrainNarrativeReq {
+    1: string session_id (api.path="session_id")
+}

@@ -4413,3 +4413,19 @@ func CompareBrainSessions(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, resp)
 }
+
+// GetBrainNarrative 病灶链 AI 叙述（批次二百二十四，用户拍板翻案「LLM 写病灶叙述」）：
+// 服务端确定性提取链节、LLM 只做话术润色；CanView 读语义；无链=空 narrative 前端不显形。
+// @router /api/v1/sessions/:session_id/brain-narrative [GET]
+func GetBrainNarrative(ctx context.Context, c *app.RequestContext) {
+	sessionID := c.Param("session_id")
+	if !sessGuard(ctx, c, sessionID) {
+		return
+	}
+	text, err := deps.Brain.Narrative(ctx, sessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &brain.BrainNarrativeView{Narrative: text})
+}

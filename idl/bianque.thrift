@@ -498,4 +498,7 @@ service BianqueAPI {
 
     // 会话事件直方图对比（同类失败对比：ids 逗号分隔 ≤8；逐会话 CanView 越权静默跳过）
     brain.CompareBrainSessionsResp CompareBrainSessions(1: brain.GetBrainCompareReq req) (api.get="/api/v1/brain/compare")
+
+    // 病灶链 AI 叙述（LLM 润色，服务端提取链节；CanView 读语义；无链=空 narrative）
+    brain.BrainNarrativeView GetBrainNarrative(1: brain.GetBrainNarrativeReq req) (api.get="/api/v1/sessions/:session_id/brain-narrative")
 }

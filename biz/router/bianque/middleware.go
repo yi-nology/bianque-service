@@ -1157,3 +1157,8 @@ func _comparebrainsessionsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getbrainnarrativeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -52,3 +52,16 @@ export interface GetBrainCompareReq {
   ids: string;
 }
 
+// 病灶链 AI 叙述（批次二百二十四，用户拍板翻案）：服务端确定性提取事件链（与前端
+// 解剖位映射同口径各自维护），LLM 只做话术润色；无链=空 narrative；终态缓存。
+export interface BrainNarrativeView {
+  // 空串=无病灶链不显形
+  narrative: string;
+  // 进程内终态缓存命中（观测面）
+  cached: boolean;
+}
+
+export interface GetBrainNarrativeReq {
+  session_id: string;
+}
+

@@ -230,10 +230,21 @@ func (s *Scheduler) explainInvolvedDomains(ctx context.Context, sess *model.Sess
 // 事件。validated 载荷由各流自带口径（evidence/anomalies 计数）。
 func (s *Scheduler) finalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
 	agentSlug string, report *protocol.Report, validated map[string]any) {
-	if raw, err := json.Marshal(report); err == nil {
-		_ = repo.SetStepReport(ctx, s.d().DB, stepID, raw)
+	// 收尾写与已发布事件不得矛盾（steps.go 环节终态 wctx 同款防御，批次二百一十五）：
+	// 中断路径（用户取消等）runAgentStep 返回占位报告 err=nil，流程照常走到这里——但
+	// 编排 ctx 已取消，TransitionStep/SetStepReport 用原 ctx 直接 GORM 0 行静默，而
+	// step_finished/validated 事件照发（sess-1007-xc3h88ps 实弹：母环节行永久 running，
+	// 与「已完成」事件矛盾）。ctx 已死换 detached ctx；存活保持原 ctx 不弃取消传播。
+	wctx := ctx
+	if ctx.Err() != nil {
+		dctx, dcancel := detachedCtx()
+		defer dcancel()
+		wctx = dctx
 	}
-	_, _ = repo.TransitionStep(ctx, s.d().DB, stepID, stepRunning, stepSucceeded)
+	if raw, err := json.Marshal(report); err == nil {
+		_ = repo.SetStepReport(wctx, s.d().DB, stepID, raw)
+	}
+	_, _ = repo.TransitionStep(wctx, s.d().DB, stepID, stepRunning, stepSucceeded)
 	s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, agentSlug, stepSucceeded)
 	s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventReportValidated, "info", validated)
 }

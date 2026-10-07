@@ -52,6 +52,36 @@ export function aggregateAuditNotices(items: TimelineItem[]): TimelineItem[] {
   return out;
 }
 
+// mergeGeneralistShells 通用轨流程壳合并（批次二百一十五）：generalistFlow 的母环节
+//（顾问追问/评估流）只承载流程报告，自身零观测零用量，与干活子环节（追问直答，depth≥2
+// 同 slug）平铺成两张同貌卡，读起来像派了两个顾问（sess-1007-xc3h88ps 实弹）。壳项删除，
+// 其上的置信度/证据数（report_validated 挂母环节 sid）搬运到子环节卡。仅合「紧邻的单张
+// 子环节卡」——三棱镜扇出（step-group）自带组标题说明，不动。
+const GENERALIST_SLUG = 'platform/generalist'; // 与 assemble.ts 同源（postprocess 不得反向依赖 assemble）
+
+export function mergeGeneralistShells(items: TimelineItem[]): TimelineItem[] {
+  const out: TimelineItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const cur = items[i];
+    const nxt = items[i + 1];
+    if (
+      cur.kind === 'step' &&
+      cur.node.step.agent_slug === GENERALIST_SLUG &&
+      cur.node.observations.length === 0 &&
+      !cur.node.usage &&
+      nxt?.kind === 'step' &&
+      nxt.node.step.agent_slug === GENERALIST_SLUG &&
+      nxt.node.step.parent_step_id === cur.node.step.id
+    ) {
+      if (nxt.node.confidence === undefined) nxt.node.confidence = cur.node.confidence;
+      if (nxt.node.evidenceCount === undefined) nxt.node.evidenceCount = cur.node.evidenceCount;
+      continue; // 丢壳保子：流程壳不单独成卡
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
 // collapseRetriedSteps 重试折叠（批次一百五十一）：同 agent 连续 failed 且紧随的后继
 // 同 agent 环节 succeeded 时，failed 尝试折叠为成功节点的 retries（计数+各次失败原因）
 // 并从主时间线移除——重试失败史不再刷屏（215 实弹：heal-plan 5 连失败把成功轮淹没）。

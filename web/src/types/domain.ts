@@ -248,7 +248,14 @@ export interface CredentialGuideCard {
 }
 
 export type TimelineItem =
-  | { kind: 'session-start'; entry: string; host: string; cluster?: string; ev: WireEvent }
+  | {
+      kind: 'session-start';
+      entry: string;
+      host: string;
+      cluster?: string;
+      continued?: boolean; // 非首个 session_created=续跑复活（取消后注入输入开新 case 同 session），渲染「续跑起点」
+      ev: WireEvent;
+    }
   | {
       kind: 'user-msg'; // 用户输入气泡（多轮对话用户侧显性回显）
       text: string;

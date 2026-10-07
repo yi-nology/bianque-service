@@ -952,4 +952,69 @@ describe('buildRounds 待审批组折叠防御（二百一十一）', () => {
     const tail = segs[segs.length - 1];
     expect((tail.items ?? []).some((it) => it.kind === 'approval')).toBe(true);
   });
+
+  // ── 批次二百一十五：续跑起点正名 + 通用轨流程壳合并 + 中断措辞软化 ──
+
+  it('续跑复活的 session_created 标 continued：首个=会话起点，其后=续跑起点', () => {
+    const events = [
+      ev({ id: 1, type: 'session_created', payload: { entry: 'incident', host: 'localhost' } }),
+      ev({ id: 2, type: 'step_started', step_id: 9, payload: { agent: 'platform/generalist' } }),
+      ev({ id: 3, type: 'user_input', payload: { text: '继续' } }),
+      ev({ id: 4, type: 'session_created', payload: { entry: 'incident', host: 'localhost' } }),
+    ];
+    const items = buildTimeline(session, [], events, {}, null);
+    const starts = items.filter((it) => it.kind === 'session-start');
+    expect(starts).toHaveLength(2);
+    expect(starts[0].continued).toBeFalsy();
+    expect(starts[1].continued).toBe(true);
+  });
+
+  it('通用轨流程壳合并：零观测母环节（顾问追问）并入紧邻同 slug 子环节（追问直答），置信度/证据搬运', () => {
+    const shell = step(10, 'succeeded', 'platform/generalist');
+    const child = { ...step(11, 'succeeded', 'platform/generalist'), parent_step_id: 10, depth: 2 };
+    const events = [
+      ev({ id: 1, type: 'session_created', payload: { host: 'localhost' } }),
+      ev({ id: 2, type: 'step_started', step_id: 10, payload: { agent: 'platform/generalist', label: '顾问追问' } }),
+      ev({ id: 3, type: 'step_started', step_id: 11, payload: { agent: 'platform/generalist', depth: 2, label: '追问直答' } }),
+      ev({ id: 4, type: 'step_finished', step_id: 11, payload: { status: 'succeeded' } }),
+      ev({ id: 5, type: 'report_validated', step_id: 10, payload: { confidence: 'low', evidence: 1 } }),
+    ];
+    const items = buildTimeline(session, [shell, child], events, {}, null);
+    const stepItems = items.filter((it) => it.kind === 'step');
+    // 壳不单独成卡：只剩子环节卡（不再两张同貌顾问并列）
+    expect(stepItems).toHaveLength(1);
+    expect(stepItems[0].node.step.id).toBe(11);
+    // report_validated 挂在母环节 sid 上的质量标记搬运到子卡
+    expect(stepItems[0].node.confidence).toBe('low');
+    expect(stepItems[0].node.evidenceCount).toBe(1);
+  });
+
+  it('壳合并守卫：parent_step_id 不匹配（不同流程的相邻卡）不合并', () => {
+    const shell = step(10, 'succeeded', 'platform/generalist');
+    const unrelated = { ...step(11, 'succeeded', 'platform/generalist'), parent_step_id: 999, depth: 2 };
+    const events = [
+      ev({ id: 1, type: 'session_created', payload: { host: 'localhost' } }),
+      ev({ id: 2, type: 'step_started', step_id: 10, payload: { agent: 'platform/generalist' } }),
+      ev({ id: 3, type: 'step_started', step_id: 11, payload: { agent: 'platform/generalist', depth: 2 } }),
+    ];
+    const items = buildTimeline(session, [shell, unrelated], events, {}, null);
+    const stepItems = items.filter((it) => it.kind === 'step');
+    expect(stepItems).toHaveLength(2);
+  });
+
+  it('编排中断占位收尾措辞软化：interrupted 载荷不称「报告违约」；协议违约保持原话术', () => {
+    const events = [
+      ev({ id: 1, type: 'session_created', payload: { host: 'localhost' } }),
+      ev({ id: 2, type: 'report_violation', payload: { error: '环节被中断（用户取消）', interrupted: true, reason: '用户取消' } }),
+      ev({ id: 3, type: 'report_violation', payload: { error: '输出不合协议' } }),
+    ];
+    const items = buildTimeline(session, [], events, {}, null);
+    const notices = items.filter((it) => it.kind === 'notice');
+    const interrupted = notices.find((it) => it.text.includes('用户取消'));
+    expect(interrupted?.text).toBe('环节中断（用户取消）：本轮以占位报告收尾，无实际产出');
+    expect(interrupted?.subtle).toBe(true);
+    const violation = notices.find((it) => it.text.startsWith('报告违约'));
+    expect(violation?.text).toContain('输出不合协议');
+    expect(violation?.subtle).toBe(false);
+  });
 });

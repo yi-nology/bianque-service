@@ -264,6 +264,10 @@ func (s *Scheduler) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	// 取消即排队作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；逐条结算让
 	// 队列管理面/气泡状态可溯源（P1-1）。
 	_, _ = repo.SettleSessionInputs(dctx, db, sess.SessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
+	// 环节行防残留兜底（批次二百一十五）：上游各终态写已带 wctx 防御，此处兜未知路径的
+	// 漏网——会话已终态 cancelled 后仍 running 的环节行只能是孤儿（恢复循环只收敛会话行
+	// 不回头修环节行），滞留会永久污染环节统计面。
+	_, _ = repo.FailRunningSteps(dctx, db, sess.SessionID, "用户取消：未竟环节随会话取消收 failed")
 	payload := map[string]any{"status": model.SessionCancelled}
 	for k, v := range extra {
 		payload[k] = v

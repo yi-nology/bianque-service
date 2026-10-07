@@ -22,7 +22,7 @@ import {
   stubStep,
   usageDigestFromEvent,
 } from './mappers';
-import { aggregateAuditNotices, collapseRetriedSteps } from './postprocess';
+import { aggregateAuditNotices, collapseRetriedSteps, mergeGeneralistShells } from './postprocess';
 
 // depth≥2 的连续 step_started 折叠为并行专家组（fault-chain 的 4 路子诊断 depth=2；
 // workflow 主链步骤 depth=1 保持独立节点）。组标题按父环节语义区分：
@@ -139,11 +139,15 @@ export function buildTimeline(
   const usageOf = (sid: number | undefined) =>
     sid !== undefined ? usageByStep.get(sid) : undefined;
 
+  let seenSessionStart = false; // 续跑复活（取消后注入输入开新 case 同 session）会再发 session_created
   for (const ev of sorted) {
     const sid = ev.step_id;
     switch (ev.type) {
       case 'session_created':
-        items.push({ kind: 'session-start', entry: str(ev.payload?.entry), host: str(ev.payload?.host), cluster: str(ev.payload?.cluster), ev });
+        // 首个=真会话起点；其后=续跑起点（sess-1007-xc3h88ps 实弹：一个时间线两个
+        // 「会话起点」自相矛盾，续跑分隔标须正名）。
+        items.push({ kind: 'session-start', entry: str(ev.payload?.entry), host: str(ev.payload?.host), cluster: str(ev.payload?.cluster), continued: seenSessionStart, ev });
+        seenSessionStart = true;
         break;
 
       case 'user_input': {
@@ -361,8 +365,21 @@ export function buildTimeline(
         });
         break;
 
-      case 'report_violation':
+      case 'report_violation': {
         flushGroup();
+        // 编排中断的占位收尾（interrupted 载荷）不是「违约」——用户自己取消却被横幅
+        // 「报告违约」指着（sess-1007-xc3h88ps 实弹），按中断说明软化渲染且降弱提示档。
+        if (ev.payload?.interrupted === true) {
+          const reason = str(ev.payload?.reason) || '用户取消';
+          items.push({
+            kind: 'notice',
+            level: 'warn',
+            text: `环节中断（${reason}）：本轮以占位报告收尾，无实际产出`,
+            subtle: true,
+            ev,
+          });
+          break;
+        }
         items.push({
           kind: 'notice',
           level: 'warn',
@@ -371,6 +388,7 @@ export function buildTimeline(
           ev,
         });
         break;
+      }
 
       case 'dispatch_denied':
         flushGroup();
@@ -472,5 +490,5 @@ export function buildTimeline(
   if (session.status === 'succeeded' && report) {
     items.push({ kind: 'report', markdown: report });
   }
-  return aggregateAuditNotices(collapseRetriedSteps(items));
+  return aggregateAuditNotices(collapseRetriedSteps(mergeGeneralistShells(items)));
 }

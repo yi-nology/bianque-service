@@ -3,6 +3,31 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十五 · 会话时间线续跑语义三修+取消路径环节行防残留
+
+### Fixed
+- **取消路径环节行滞留 running**（sess-1007-xc3h88ps 实弹：用户取消后母环节行永久
+  `running`，与已发布的 `step_finished=succeeded` 事件矛盾）：中断路径 `runAgentStep`
+  返回占位报告 `err=nil`，流程照常走 `finalizeStepReport` 收口——但编排 ctx 已取消，
+  `TransitionStep`/`SetStepReport` 用原 ctx 直接 GORM 0 行静默（steps.go:222 环节终态
+  wctx 同款防御的漏网点）。`finalizeStepReport` 补 wctx 防御（ctx 死换 detached，存活
+  保持原 ctx 不弃取消传播）；`finalizeCancelled` 兜底 `FailRunningSteps` 收敛未知路径
+  残留（已终态行不改写）。Go 两测守门（死 ctx 收口仍迁移/兜底只收 running 不碰终态）。
+- **续跑复活冒充会话起点**：取消后注入输入的续跑（伪 cancelled→created，新 case 同
+  session）会再发 `session_created`，时间线出现第二个「会话起点」自相矛盾——非首个
+  渲染「续跑起点」正名。
+- **通用轨流程壳平铺误导**：`generalistFlow` 母环节（顾问追问，零观测零用量的报告
+  载体）与干活子环节（追问直答，depth≥2 同 slug）平铺成两张同貌卡，读作派了两个
+  顾问——壳项合并进紧邻子卡（置信度/证据数随迁）；仅合单子环节，三棱镜扇出组自带
+  标题不动，parent_step_id 不匹配不合并。
+- **用户取消场景「报告违约」措辞软化**：`interrupted` 载荷渲染「环节中断（原因）：
+  本轮以占位报告收尾，无实际产出」并降弱提示档；协议违约保持原话术原档。
+
+### 验证
+vitest 51/51（+4）+web 全量 390/390+tsc/eslint 干净；Go 两测+scheduler 包全绿；全量
+go test 除 internal/agents seed 计数红外全绿（本批暂存后仍红=并行在途归属实证）；
+成对构建+archcheck 过。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十四 · 审批 IM 推送扫描兜底+未决催办
 
 ### Added

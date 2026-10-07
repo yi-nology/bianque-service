@@ -158,7 +158,7 @@ function findTextOf(it: TimelineItem): string {
     case 'user-msg':
       return it.text;
     case 'session-start':
-      return `${it.entry} ${it.host} ${it.cluster ?? ''}`;
+      return `${it.continued ? '续跑起点' : '会话起点'} ${it.entry} ${it.host} ${it.cluster ?? ''}`;
     case 'intent':
       return `${it.target} ${it.reason} ${it.question}`;
     case 'step':
@@ -201,8 +201,9 @@ function toTimelineItem(
         children: fadeUp(
           <span style={{ fontSize: 12 }}>
             {/* 意图驱动创建后 entry 多为缺省 incident（真实类型由意图路由决定），不再展示
-                「入口」标签——目标（集群优先）如实展示。 */}
-            会话起点 · {item.cluster ? `集群 ${item.cluster}` : `主机 ${item.host || '待确认'}`}
+                「入口」标签——目标（集群优先）如实展示。续跑复活（取消后注入输入开新 case）
+                的 session_created 正名「续跑起点」，不再冒充会话起点（二百一十五）。 */}
+            {item.continued ? '续跑起点' : '会话起点'} · {item.cluster ? `集群 ${item.cluster}` : `主机 ${item.host || '待确认'}`}
             <span className="mono" style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>{fmtClock(item.ev.occurred_at)}</span>
           </span>,
         ),

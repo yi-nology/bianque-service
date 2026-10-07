@@ -1,5 +1,15 @@
 # CHANGELOG — zentao-mini
 
+## 0.1.1（2026-10-07）
+
+- **协议兼容性结论反转（实测纠正）**：0.1.0 判「扁鹊现行客户端握手即败」系假阳性——
+  裸 JSON-RPC 手搓探测拿 2024-11-05 旧版本号打 initialize 才撞 -32022；真实客户端链
+  （agentkit v0.14.0 → mcp-go v1.1.1）Initialize 默认先走 stateless 现代协商
+  （server/discover 免握手），Pool 实测 tools/list 11 工具全装配、调用面 _meta 自动
+  注入——**零适配直连可用**。pack 描述/契约注释/README 全部改写，教训入 provenance：
+  协议兼容判定必须用真实客户端库实测。
+- 文案级 patch 升版（工具集零变化）。
+
 ## 0.1.0（2026-10-07）
 
 - 首版：禅道（ZenTao）项目数据对接包（经 zentao-mini 网关，bianque-hub-inner 第二域）。

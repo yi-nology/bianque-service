@@ -3,18 +3,17 @@
 # backend/cmd/mcp 编译，CGO_ENABLED=0 可编；未部署=启动展开为空自动剔除并 WARN，
 # 装包≠开洞零空转）。禅道连接（server/account/password）与写 token 经凭证平面
 # inject.env 直供子进程（credentials/zentao-mini.yaml）。
-# ⚠ 协议前置（2026-10-07 实测）：zentao-mini 仅支持**无握手 MCP 2026-07-28**——
-# initialize/ping 已移除（标准客户端握手=-32022），每个请求必须携带
-# params._meta["io.modelcontextprotocol/protocolVersion"]="2026-07-28"（缺失=-32022；
-# server/discover 唯一免检）。扁鹊现行客户端（agentkit initializeClient 握手失败即断连、
-# 无跳过缝）挂载即败——启用前置=agentkit 增无握手客户端模式（rawlist/_meta 双写基建
-# v0.12.5 已备）或 zentao-mini 侧恢复 initialize 兼容。selfcheck:false（无该子命令面）。
+# ✓ 协议实测兼容（2026-10-07）：zentao-mini 仅支持无握手 MCP 2026-07-28（initialize
+# 已移除、每请求强制 params._meta 协议版本）——但 mcp-go v1.1.1 的 Initialize 默认
+# 先走 stateless 现代协商（server/discover 免握手探测），agentkit v0.14.0 Pool 实测
+# tools/list 11 工具全装配；调用面 _meta 由 mcp-go 现代路径（applyRequestMeta）与
+# agentkit rawlist（按协商版本）自动注入，零适配。
 # 写面治理：两写工具（add_bug_comment/transition_bug）readOnlyHint:false，服务端分级
-# 鉴权（无 token 匿名只读、token 读写、mcp.read_only=true 服务级 403）——激活与
-# token 配发属站点决策，装包≠开洞。
+# 鉴权（stdio 进程持有 ZENTAO_MINI_MCP_TOKEN 即启用写；mcp.read_only=true 服务级 403）
+# ——激活与 token 配发属站点决策，装包≠开洞。
 name: zentao-mini
-version: 0.1.0
-description: 禅道项目数据网关 MCP（zentao-mini-mcp stdio 桥；八类查询 + Bug 处置两写；无握手 2026-07-28 协议——启用前须客户端适配）
+version: 0.1.1
+description: 禅道项目数据网关 MCP（zentao-mini-mcp stdio 桥；八类查询 + Bug 处置两写；无握手 2026-07-28 协议——agentkit v0.14.0 实测直连兼容）
 tools:
   # ── 只读查询（匿名可用）──
   - name: ping
@@ -35,7 +34,7 @@ tools:
     desc: 用户列表（{id,account,realname,role,email,status}）
   - name: get_timelog
     desc: 工时统计（productId/dateFrom/dateTo YYYY-MM-DD；大产品逐任务扇出 20-45s，服务端约 2 分钟缓存）
-  # ── Bug 写操作（须持 token；readOnlyHint:false）──
+  # ── Bug 写操作（进程持有 token 即启用；readOnlyHint:false）──
   - name: add_bug_comment
     desc: Bug 加备注/评论（bugId+comment 必填，支持禅道富文本 HTML；以禅道配置账号名义发表）
   - name: transition_bug

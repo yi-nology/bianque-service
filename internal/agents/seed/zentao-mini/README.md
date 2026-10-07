@@ -1,4 +1,4 @@
-# zentao-mini —— 禅道项目数据对接包（v0.1.0）
+# zentao-mini —— 禅道项目数据对接包（v0.1.1）
 
 把 [zentao-mini](../../../../zentao-mini)（禅道项目管理数据的轻量网关：MCP 工具 +
 REST API）接进扁鹊：一个领域专家经 zentao-mini-mcp stdio 桥做**八类项目数据查询**
@@ -18,26 +18,25 @@ packs/zentao-mini/
 └── zentao-pm-analyst/             # 专家：agent.yaml + prompt.md
 ```
 
-## ⚠ 启用前置（协议适配挂账）
+## ✓ 协议兼容性（2026-10-07 实测）
 
-zentao-mini 仅支持**无握手 MCP 2026-07-28**（initialize 已移除=-32022，每请求强制
-`params._meta` 协议版本）。**扁鹊现行客户端（agentkit）Initialize 握手即败，本包
-装上≠能用**。启用前置二选一：
+zentao-mini 只支持**无握手 MCP 2026-07-28**（initialize 已移除、每请求强制
+`params._meta` 协议版本）。曾判「扁鹊现行客户端握手即败」——**实测推翻**：mcp-go
+v1.1.1 的 Initialize 默认先走 stateless 现代协商（`server/discover` 免握手探测，
+失败才回落旧握手），agentkit v0.14.0 Pool 对 zentao-mini-mcp 直连 `tools/list`
+11 工具全装配，调用面 `_meta` 由 mcp-go 现代路径与 agentkit rawlist 按协商版本
+自动注入——**零适配**。教训：协议兼容性判定要用真实客户端库实测，裸 JSON-RPC
+手搓探测（拿旧版本号打 initialize）会造出假阳性。
 
-1. agentkit 增「无握手/stateless」客户端模式（rawlist + `_meta`/头双写基建
-   v0.12.5 已备，差临门一步）；
-2. zentao-mini 侧恢复 initialize 兼容（对旧客户端回退兼容响应）。
-
-适配落地前本包 `enabled:false` 保持硬关，装包≠开洞。
-
-## 激活面（适配落地后）
+## 激活面
 
 1. **装包**：`bq-markettool install --url <本仓> --pack zentao-mini --api <扁鹊>`。
 2. **二进制就位**：站点编译 `cd backend && CGO_ENABLED=0 go build -o zentao-mini-mcp ./cmd/mcp`
    并在扁鹊进程 env 钉 `BQ_ZENTAO_MINI_MCP_BIN=<路径>`（缺省展开为空自动剔除并 WARN）。
 3. **MCP 激活**：conf `mcp.servers` 加 `zentao-mini` 同名条目（或控制台 MCP 页激活）。
 4. **凭证绑定**：控制台凭证页建 `zentao-mini` 类型实例（禅道连接三件 + 写 token），
-   inject.env 直供 stdio 子进程；只读用法可不配 mcp_token（写被 403）。
+   inject.env 直供 stdio 子进程；只读用法可不配 mcp_token（写被 403；stdio 形态下
+   进程持有 token 即启用写，值配合扁鹊审批面治理）。
 
 ## 边界
 

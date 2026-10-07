@@ -5,10 +5,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  approvalWaits,
   baselineDelta,
   baselineMeanFor,
+  distributionFromHistogram,
   eventCardText,
   eventIsAnomaly,
+  failureChain,
+  firstAnomalyIndex,
+  metabolismByAgent,
   pathwayStates,
   projectionActive,
   recordSample,
@@ -16,17 +21,20 @@ import {
   regionDistribution,
   regionEvents,
   regionOf,
+  regionShortLabel,
   regionStates,
   regionStats,
   REGION_DEFS,
+  stepSegments,
+  toolLatencyTop,
   unmappedEvents,
 } from './brain';
 import type { WireEvent } from '../types/domain';
 
-function ev(id: number, type: string, extra?: Record<string, unknown>, level = 'info'): WireEvent {
+function ev(id: number, type: string, extra?: Record<string, unknown>, level = 'info', at = '2026-10-05T10:00:00Z'): WireEvent {
   return {
     id, type, level, session_id: 's', payload: extra ?? {},
-    occurred_at: '2026-10-05T10:00:00Z',
+    occurred_at: at,
   } as unknown as WireEvent;
 }
 
@@ -151,6 +159,146 @@ describe('brain 盲区显形与异常判定（批次二百二十）', () => {
     expect(eventIsAnomaly(ev(3, 'tool_result', { tool: 'x' }))).toBe(false);
     expect(eventIsAnomaly(ev(4, 'session_finished', { error: '预算耗尽' }))).toBe(false); // 会话收尾非条目异常（payload 无 level）
     expect(eventIsAnomaly(ev(5, 'step_finished', { status: 'succeeded' }))).toBe(false);
+  });
+});
+
+describe('brain 病灶链（批次二百二十二 P0）', () => {
+  it('失败链：工具报错→环节收口失败→会话终止，区域去重保序+相邻同型聚合 ×N', () => {
+    const events = [
+      ev(1, 'tool_call', { tool: 'get_logs' }),
+      ev(2, 'tool_result', { tool: 'get_logs' }, 'error', '2026-10-05T10:00:01Z'),
+      ev(3, 'tool_result', { tool: 'get_logs' }, 'error', '2026-10-05T10:00:02Z'),
+      ev(4, 'step_finished', { status: 'failed' }, 'info', '2026-10-05T10:00:03Z'),
+      ev(5, 'session_finished', { error: '预算耗尽' }, 'info', '2026-10-05T10:00:04Z'),
+    ];
+    const chain = failureChain(events, events.length)!;
+    expect(chain).not.toBeNull();
+    expect(chain.regions).toEqual(['cerebellum', 'language', 'prefrontal']); // 去重保序（step_finished 解剖位=语言区；红环亮前额叶是责任归属，话术跟解剖位）
+    expect(chain.hops.map((h) => h.type)).toEqual(['tool_result', 'tool_result', 'step_finished', 'session_finished']);
+    expect(chain.narrative).toBe('小脑·工具报错 ×2 → 语言区·环节收口失败 → 前额叶·会话终止');
+    expect(chain.lastIndex).toBe(4);
+  });
+
+  it('正常会话无链；正常收尾（{status}）不进链；cutoff 生效', () => {
+    const ok = [ev(1, 'tool_result', { tool: 'x' }), ev(2, 'session_finished', { status: 'succeeded' })];
+    expect(failureChain(ok, 2)).toBeNull();
+    const mixed = [
+      ev(1, 'tool_result', {}, 'error'),
+      ev(2, 'session_finished', { status: 'succeeded' }),
+      ev(3, 'step_finished', { status: 'failed' }),
+    ];
+    // cutoff=2 时窗内只有 tool_result 异常（无失败收尾）
+    expect(failureChain(mixed, 2)!.hops).toHaveLength(1);
+    expect(failureChain(mixed, 3)!.hops).toHaveLength(2);
+  });
+
+  it('链话术词表：execution_error→受审执行失败 / dispatch_denied→派发被拒；短名取「·」前段', () => {
+    const events = [
+      ev(1, 'execution_error', { cmd: 'x' }, 'error'),
+      ev(2, 'dispatch_denied', {}, 'error'),
+    ];
+    const chain = failureChain(events, 2)!;
+    expect(chain.narrative).toBe('小脑·受审执行失败 → 杏仁核·派发被拒');
+    expect(regionShortLabel('cerebellum')).toBe('小脑');
+    expect(regionShortLabel('nope')).toBe('nope');
+  });
+
+  it('firstAnomalyIndex：首个异常下标；无异常=-1', () => {
+    const events = [
+      ev(1, 'tool_call'),
+      ev(2, 'tool_result', {}, 'error'),
+      ev(3, 'step_finished', { status: 'failed' }),
+    ];
+    expect(firstAnomalyIndex(events, 3)).toBe(1);
+    expect(firstAnomalyIndex(events, 1)).toBe(-1);
+    expect(firstAnomalyIndex([ev(9, 'intent_routed')], 1)).toBe(-1);
+  });
+});
+
+describe('brain 代谢/审批等待/时延/章回（批次二百二十二 P1）', () => {
+  it('metabolismByAgent 按 agent 聚合 token（真实载荷键）并按总量降序', () => {
+    const events = [
+      ev(1, 'llm_usage', { agent: 'ask-ops', model: 'glm-4.6', prompt_tokens: 1000, completion_tokens: 100, cached_tokens: 200, reasoning_tokens: 50, duration_ms: 800, cost_usd: 0.01 }),
+      ev(2, 'llm_usage', { agent: 'ask-ops', model: 'glm-4.6', prompt_tokens: 500, completion_tokens: 50, duration_ms: 200 }),
+      ev(3, 'llm_usage', { agent: 'triage', model: 'glm-4.6-air', prompt_tokens: 100, completion_tokens: 10 }),
+      ev(4, 'tool_result', { tool: 'x' }), // 非 llm_usage 不计
+    ];
+    const rows = metabolismByAgent(events, 4);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].agent).toBe('ask-ops');
+    expect(rows[0].calls).toBe(2);
+    expect(rows[0].prompt).toBe(1500);
+    expect(rows[0].completion).toBe(150);
+    expect(rows[0].cached).toBe(200);
+    expect(rows[0].durationMs).toBe(1000);
+    expect(rows[0].costUsd).toBeCloseTo(0.01);
+    expect(rows[1].agent).toBe('triage');
+  });
+
+  it('approvalWaits：approval_id 精确配对出等待时长；未决单运行中按 now、终态按窗尾封顶', () => {
+    const t = (s: number) => `2026-10-05T10:00:${String(s).padStart(2, '0')}Z`;
+    const events = [
+      ev(1, 'approval_requested', { approval_id: 'a1', risk_level: 'high' }, 'info', t(0)),
+      ev(2, 'intent_routed', {}, 'info', t(10)),
+      ev(3, 'approval_decided', { approval_id: 'a1' }, 'info', t(30)),
+      ev(4, 'approval_requested', { approval_id: 'a2' }, 'info', t(40)),
+    ];
+    // 运行中：a2 未决，等待按 nowMs 计
+    const running = approvalWaits(events, 4, Date.parse('2026-10-05T10:01:00Z'));
+    expect(running.waits.find((w) => w.approvalId === 'a1')!.waitMs).toBe(30_000);
+    expect(running.pendingCount).toBe(1);
+    expect(running.pendingMaxMs).toBe(20_000);
+    expect(running.totalMs).toBe(50_000);
+    // 终态：窗尾是 session_finished，未决单封顶在窗尾
+    const terminal = approvalWaits(
+      [...events, ev(5, 'session_finished', { error: 'x' }, 'info', t(50))], 5, Date.parse(t(999)),
+    );
+    expect(terminal.pendingMaxMs).toBe(10_000);
+  });
+
+  it('toolLatencyTop 按 tool 分组合计降序+max；无时延/无工具名的帧不计', () => {
+    const events = [
+      ev(1, 'tool_result', { tool: 'get_logs', latency_ms: 500 }),
+      ev(2, 'tool_result', { tool: 'get_logs', latency_ms: 300 }),
+      ev(3, 'tool_result', { tool: 'k8s_analyze', latency_ms: 5000 }),
+      ev(4, 'tool_result', { tool: 'no_latency' }),
+      ev(5, 'tool_call', { tool: 'get_logs', latency_ms: 1 }), // tool_call 不计
+    ];
+    const rows = toolLatencyTop(events, 5, 2);
+    expect(rows[0].tool).toBe('k8s_analyze');
+    expect(rows[0].maxMs).toBe(5000);
+    expect(rows[1].tool).toBe('get_logs');
+    expect(rows[1].count).toBe(2);
+    expect(rows[1].totalMs).toBe(800);
+  });
+
+  it('stepSegments 按 step_id 切章，slug 从 steps 表查、缺表回落 #id', () => {
+    const events = [
+      ev(1, 'intent_routed'),
+      ev(2, 'step_started', {}, 'info'), // 无 step_id：跳过
+      ev(3, 'reasoning'),
+      ev(4, 'tool_result', { tool: 'x' }),
+      ev(5, 'step_finished', { status: 'succeeded' }),
+    ];
+    (events[1] as WireEvent).step_id = 7;
+    (events[2] as WireEvent).step_id = 7;
+    (events[3] as WireEvent).step_id = 9;
+    (events[4] as WireEvent).step_id = 7;
+    const segs = stepSegments(events, 5, [
+      { id: 7, agent_slug: 'ask-ops', status: 'succeeded' },
+    ]);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]).toMatchObject({ stepId: 7, slug: 'ask-ops', status: 'succeeded', startIndex: 1, endIndex: 4 });
+    expect(segs[1]).toMatchObject({ stepId: 9, slug: '#9', startIndex: 3, endIndex: 3 });
+  });
+});
+
+describe('brain 直方图分布（批次二百二十二 P2）', () => {
+  it('distributionFromHistogram 后端 {type:count} → REGION_DEFS 对齐分布；未分区不计', () => {
+    const dist = distributionFromHistogram({ tool_result: 10, intent_routed: 5, future_unknown: 3 });
+    expect(dist[REGION_DEFS.findIndex((r) => r.key === 'cerebellum')]).toBe(10);
+    expect(dist[REGION_DEFS.findIndex((r) => r.key === 'thalamus')]).toBe(5);
+    expect(dist.reduce((a, b) => a + b, 0)).toBe(15);
   });
 });
 

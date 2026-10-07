@@ -5,18 +5,24 @@
 // 条+scrubber 当前事件读出条+回放速度档与键盘逐帧+同类会话基线对比（本地样本）。
 // 二百二十=盲区显形（未分区事件徽标+伪区详情卡，regionOf 漏网类型不再静默消失）
 // +排障直达（详情卡「只看异常」+异常条目红字）+大列表文本过滤+空格播放暂停。
+// 二百二十二=病灶链（失败链红线+话术+跳第一处异常）+截断显形+量纲层（token 代谢
+// 面板/审批等待量化/工具时延 top-N/环节章回）。
 // 禁加缩放平移（滚轮抢页面滚动）。数据源=useSessionStore 事件窗（回放自水合，打开
 // 历史会话同样可看）。
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Input, Segmented, Slider, Switch, Tooltip } from 'antd';
-import { CaretRightFilled, ExportOutlined, PauseOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AimOutlined, CaretRightFilled, ExportOutlined, PauseOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
 import {
+  approvalWaits,
   baselineDelta,
   baselineMeanFor,
   eventCardText,
   eventIsAnomaly,
+  failureChain,
+  firstAnomalyIndex,
   GROUP_COLORS,
+  metabolismByAgent,
   type PathwayState,
   pathwayStates,
   type RegionActivity,
@@ -30,8 +36,11 @@ import {
   regionStats,
   recordSample,
   STATUS_COLORS,
+  stepSegments,
+  toolLatencyTop,
   unmappedEvents,
 } from '../../utils/brain';
+import { formatTokens } from '../../utils/usage';
 import type { WireEvent } from '../../types/domain';
 
 const PLAY_SPEEDS = [
@@ -65,6 +74,8 @@ const BRAIN_CEREB_GROOVES = 'M 600 262 C 612 286, 616 310, 610 342 M 636 256 C 6
 export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const events = useSessionStore((s) => s.events);
   const session = useSessionStore((s) => s.session);
+  const steps = useSessionStore((s) => s.steps);
+  const dropped = useSessionStore((s) => s.eventsDropped);
   const total = events.length;
   const [cutoff, setCutoff] = useState(total);
   const [playing, setPlaying] = useState(false);
@@ -178,6 +189,21 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     if (showUnmapped && unmapped.length === 0) setShowUnmapped(false);
   }, [showUnmapped, unmapped.length]);
 
+  // ── 二百二十二量纲面：病灶链/首异常/代谢/审批等待/工具时延/环节章回（全部窗内
+  // 确定性派生，纯函数在 utils/brain.ts，组件只渲染）──────────────────────────
+  const chain = useMemo(() => failureChain(events, cutoff), [events, cutoff]);
+  const anomalyIdx = useMemo(() => firstAnomalyIndex(events, cutoff), [events, cutoff]);
+  const metabAll = useMemo(() => metabolismByAgent(events, cutoff), [events, cutoff]);
+  const metab = metabAll.slice(0, 3);
+  const metabTotal = metabAll.reduce((s, r) => s + r.prompt + r.completion, 0);
+  const waits = useMemo(() => approvalWaits(events, cutoff, Date.now()), [events, cutoff]);
+  const latTop = useMemo(() => toolLatencyTop(events, cutoff, 5), [events, cutoff]);
+  const segments = useMemo(
+    () => stepSegments(events, cutoff, steps.map((s) => ({ id: s.id, agent_slug: s.agent_slug, status: s.status }))),
+    [events, cutoff, steps],
+  );
+  const chainActive = !!chain && chain.regions.length >= 2; // 单点不成链（只有失败收尾时只出话术不出红线）
+
   // 回放读出条：当前事件（cutoff 处刚发生的一条）
   const current = cutoff > 0 ? events[cutoff - 1] : undefined;
   const currentRegion = current ? regionOf(current.type) : null;
@@ -226,7 +252,31 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             </span>
           </Tooltip>
         )}
+        {dropped > 0 && (
+          <Tooltip title={`事件窗容量上限（1000 条）：本会话累计 ${dropped} 条早期事件已被裁出窗外——脑图与回放只覆盖窗内。观测台诚实显形，不假装看过全部历史`}>
+            <span style={{ fontSize: 12, color: STATUS_COLORS.waiting, cursor: 'help' }}>
+              窗截断 · 更早 {dropped} 条不在脑内
+            </span>
+          </Tooltip>
+        )}
         <span style={{ flex: 1 }} />
+        {anomalyIdx >= 0 && (
+          <Tooltip title="跳到窗内第一处异常事件（回放轴定位到根因现场）">
+            <Button
+              size="small"
+              danger
+              ghost={anomalyIdx + 1 !== cutoff}
+              type={anomalyIdx + 1 !== cutoff ? 'default' : 'primary'}
+              icon={<AimOutlined />}
+              onClick={() => {
+                setPlaying(false);
+                setCutoff(anomalyIdx + 1);
+              }}
+            >
+              第一处异常
+            </Button>
+          </Tooltip>
+        )}
         <Tooltip title="与本地同类会话（按意图分桶）的脑区分布均值对比；≥3 个终态样本出基线，±20% 内不打标">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-secondary)' }}>
             <Switch size="small" checked={baselineOn} onChange={setBaselineOn} />
@@ -267,6 +317,23 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           {pathways.map((pw) => (
             <PathwayLine key={pw.pathway.key} pw={pw} activities={activities} />
           ))}
+          {/* 病灶链红线（批次二百二十二）：失败传导路径按窗内时序连病灶区，非病灶区压暗——
+              「哪里出的事」从脑区红环升级为「怎么传到死的」 */}
+          {chainActive && (
+            <polyline
+              points={chain!.regions
+                .map((k) => activities.find((a) => a.region.key === k)?.region)
+                .filter(Boolean)
+                .map((r) => `${r!.x},${r!.y}`)
+                .join(' ')}
+              fill="none"
+              stroke={STATUS_COLORS.error}
+              strokeWidth={2.2}
+              strokeDasharray="7 5"
+              opacity={0.85}
+              className="brain-flow"
+            />
+          )}
           {/* 当前事件涟漪：回放/拖动/实时流每帧在落点脑区扩散一圈（key=事件 id 重触发） */}
           {currentRegion && current && (
             <circle
@@ -289,6 +356,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             const st = states[region.key];
             const idx = REGION_DEFS.findIndex((x) => x.key === region.key);
             const delta = baselineOn ? baselineDelta(count, total, baseline.mean, idx) : null;
+            const dimmed = chainActive && !chain!.regions.includes(region.key); // 非病灶区压暗
             return (
               <g
                 key={region.key}
@@ -297,6 +365,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                   setShowUnmapped(false); // 选区与未分区面板互斥
                 }}
                 style={{ cursor: 'pointer' }}
+                opacity={dimmed ? 0.32 : 1}
               >
                 {/* 光晕：活跃度量级的第二表达（半径同源），不承担状态语义 */}
                 {active && <circle cx={region.x} cy={region.y} r={r + 10 + 8 * magnitude} fill={color} opacity={0.1 + 0.16 * magnitude} />}
@@ -351,6 +420,28 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
               {panelStats.errors > 0 && <span style={{ color: STATUS_COLORS.error, fontWeight: 400 }}> · 错误 {panelStats.errors}</span>}
             </div>
             <StatsLine stats={panelStats} />
+            {selected === 'cerebellum' && latTop.length > 0 && (
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6, lineHeight: 1.7 }}>
+                <div style={{ fontWeight: 600 }}>慢工具 top{latTop.length}</div>
+                {latTop.map((t) => (
+                  <div key={t.tool} className="mono">
+                    {t.tool} · {t.totalMs >= 1000 ? `${(t.totalMs / 1000).toFixed(1)}s` : `${t.totalMs}ms`} / {t.count} 次 · max {t.maxMs}ms
+                  </div>
+                ))}
+              </div>
+            )}
+            {selected === 'basal' && waits.waits.length > 0 && (
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6, lineHeight: 1.7 }}>
+                <div style={{ fontWeight: 600 }}>审批等待（approval_id 窗内配对）</div>
+                {waits.waits.slice(0, 5).map((w, i) => (
+                  <div key={`${w.requestedAt}:${i}`} className="mono">
+                    {w.requestedAt.slice(11, 19)} {w.pending ? '未决' : '已裁'} · 等 {fmtDur(w.waitMs)}
+                    {w.riskLevel ? ` · ${w.riskLevel}` : ''}
+                  </div>
+                ))}
+                {waits.waits.length > 5 && <div>…共 {waits.waits.length} 单</div>}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
               <Input
                 size="small"
@@ -434,6 +525,48 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         )}
       </div>
 
+      {/* 环节章回条（批次二百二十二）：回放从「第 837 条事件」变成「第 3 环在思考」——
+          点击跳章，当前章高亮；≥2 章才显形（单环节会话没有章节语义） */}
+      {segments.length >= 2 && (
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' }}>
+          {segments.map((seg, i) => {
+            const current = cutoff - 1 >= seg.startIndex && cutoff - 1 <= seg.endIndex;
+            const color =
+              seg.status === 'failed'
+                ? STATUS_COLORS.error
+                : seg.status === 'running' || seg.status === 'waiting_approval'
+                  ? '#1677ff'
+                  : seg.status === 'succeeded'
+                    ? '#52c41a'
+                    : 'var(--text-secondary)';
+            return (
+              <Tooltip key={`${seg.stepId}:${i}`} title={`环节 ${seg.stepId} · ${seg.slug}${seg.status ? ` · ${seg.status}` : ''}——点击回放轴跳到本章开头`}>
+                <span
+                  onClick={() => {
+                    setPlaying(false);
+                    setCutoff(seg.startIndex + 1);
+                  }}
+                  style={{
+                    fontSize: 11,
+                    padding: '1px 7px',
+                    borderRadius: 9,
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    whiteSpace: 'nowrap',
+                    color: current ? '#fff' : color,
+                    background: current ? color : 'transparent',
+                    border: `1px solid ${color}`,
+                  }}
+                  className="mono"
+                >
+                  {i + 1}·{seg.slug.split('/').pop()}
+                </span>
+              </Tooltip>
+            );
+          })}
+        </div>
+      )}
+
       {/* 回放 scrubber：evolve 没有的杀器——历史会话按事件轴逐帧回放 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 'none' }}>
         <Slider
@@ -459,12 +592,33 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         {currentRegion && (
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: GROUP_COLORS[currentRegion.group], flexShrink: 0 }} />
         )}
-        <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
           {current ? eventCardText(current) : '—'}
         </span>
+        {waits.pendingCount > 0 && (
+          <Tooltip title={`审批提请未决 ${waits.pendingCount} 单，最长已等待 ${fmtDur(waits.pendingMaxMs)}（approval_id 窗内配对；运行中实时计）——批 214「十九分钟无人批」这类卡死在这里直接变数字`}>
+            <span style={{ fontSize: 11, color: STATUS_COLORS.waiting, whiteSpace: 'nowrap', flexShrink: 0, cursor: 'help' }}>
+              ◌ 审批未决 {waits.pendingCount} · 最长 {fmtDur(waits.pendingMaxMs)}
+            </span>
+          </Tooltip>
+        )}
       </div>
+      {/* 病灶链话术（批次二百二十二）：失败会话的一句话归因——模板生成不引 LLM */}
+      {chain && (
+        <Tooltip title="病灶链：窗内 error 级事件与环节失败按时序串成传导路径（脑图红线）——点「第一处异常」直达根因现场">
+          <div style={{ fontSize: 12, color: STATUS_COLORS.error, flex: 'none', cursor: 'help', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            病灶链 {chain.narrative}
+          </div>
+        </Tooltip>
+      )}
+      {/* 代谢行（批次二百二十二）：谁在烧 token——llm_usage 按 agent 聚合 top3 */}
+      {metab.length > 0 && (
+        <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          代谢 {formatTokens(metabTotal)} tok · {metab.map((r) => `${r.agent.split('/').pop()} ${formatTokens(r.prompt + r.completion)}×${r.calls}`).join(' · ')}
+        </div>
+      )}
       <div style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', opacity: 0.7 }}>
-        ←/→ 逐帧 · 空格 播放/暂停 · 点脑区看全量 · 只看异常/过滤定位 · 点条目跳回时间线 · 涟漪=当前事件落点 · 虚线流动=通路信号传导
+        ←/→ 逐帧 · 空格 播放/暂停 · 点脑区看全量 · 只看异常/过滤定位 · 病灶区红线相连 · 点条目跳回时间线
       </div>
     </div>
   );
@@ -495,9 +649,15 @@ function PathwayLine({ pw, activities }: { pw: PathwayState; activities: RegionA
   );
 }
 
+// fmtDur 等待时长人话（60000→「1min0s」，59000→「59s」）。
+function fmtDur(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s >= 60) return `${Math.floor(s / 60)}min${s % 60}s`;
+  return `${s}s`;
+}
+
 // StatsLine 聚合指标条：类型分布 top + 时间跨度 + 工具时延（小脑）
-function StatsLine({ stats }: { stats: RegionStats }) {
-  const span =
+function StatsLine({ stats }: { stats: RegionStats }) {  const span =
     stats.firstAt && stats.lastAt
       ? `${stats.firstAt.slice(11, 19)} → ${stats.lastAt.slice(11, 19)}`
       : null;

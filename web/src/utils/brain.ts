@@ -334,3 +334,257 @@ export function eventCardText(ev: WireEvent): string {
   const body = [agent, detail].filter(Boolean).join(' · ');
   return `${time} ${ev.type}${body ? ' — ' + body.slice(0, 80) : ''}`;
 }
+
+// ── 病灶链（批次二百二十二 P0，评估报告拍板项）：失败会话的确定性归因叙事——
+// error 级事件/环节失败按窗内时序串成传导链（模板话术，不引 LLM），脑图上病灶区
+// 描红连线、非病灶区压暗；「跳到第一处异常」直接落scrubber 到根因现场。
+export interface ChainHop {
+  regionKey: string;
+  type: string;
+  label: string; // 人话短语（词表见 CHAIN_LABELS）
+  time: string;
+}
+
+export interface FailureChain {
+  hops: ChainHop[]; // 窗内时序（未聚合）
+  regions: string[]; // 去重保序——红线连线顺序
+  narrative: string; // 「小脑·工具报错 ×2 → 前额叶·环节收口失败 → 会话终止」
+  lastIndex: number; // 窗内最后一个链事件下标
+}
+
+// 链话术词表：按事件类型的确定性短语；未收录类型回落事件类型字面。
+const CHAIN_LABELS: Record<string, string> = {
+  execution_error: '受审执行失败',
+  tool_result: '工具报错',
+  mcp_pool_error: 'MCP 池故障',
+  tool_pairing_leak: '工具配对泄漏',
+  dispatch_denied: '派发被拒',
+  report_violation: '报告质量门拦截',
+  report_superseded: '报告被取代',
+  chain_execute_blocked: '执行被拦降级',
+  step_finished: '环节收口失败',
+  session_finished: '会话终止',
+};
+
+// regionShortLabel 「小脑·工具 MCP」→「小脑」（话术/环节章用短名）。
+export function regionShortLabel(key: string): string {
+  const r = REGION_DEFS.find((x) => x.key === key);
+  return r ? r.label.split('·')[0] : key;
+}
+
+export function failureChain(events: WireEvent[], cutoff: number): FailureChain | null {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  const hops: ChainHop[] = [];
+  window.forEach((ev) => {
+    let hit = false;
+    if (eventIsAnomaly(ev)) hit = true;
+    // 终点：失败收尾（真实载荷 {error} 键；正常收尾不进链）
+    else if (ev.type === 'session_finished' && typeof ev.payload?.error === 'string' && ev.payload.error) hit = true;
+    if (!hit) return;
+    const region = regionOf(ev.type);
+    if (!region) return;
+    hops.push({
+      regionKey: region.key,
+      type: ev.type,
+      label: CHAIN_LABELS[ev.type] ?? ev.type,
+      time: ev.occurred_at?.slice(11, 19) ?? '',
+    });
+  });
+  if (hops.length === 0) return null;
+  const regions: string[] = [];
+  for (const h of hops) if (!regions.includes(h.regionKey)) regions.push(h.regionKey);
+  // 相邻同区同话术聚合 ×N（「工具报错 ×3」比逐条罗列可读）
+  const groups: { short: string; count: number }[] = [];
+  for (const h of hops) {
+    const short = `${regionShortLabel(h.regionKey)}·${h.label}`;
+    const last = groups[groups.length - 1];
+    if (last && last.short === short) last.count += 1;
+    else groups.push({ short, count: 1 });
+  }
+  const parts = groups.map((g) => (g.count > 1 ? `${g.short} ×${g.count}` : g.short));
+  return { hops, regions, narrative: parts.join(' → '), lastIndex: window.length - 1 };
+}
+
+// firstAnomalyIndex 窗内首个异常事件下标（无异常=-1）——「跳到第一处异常」落点。
+export function firstAnomalyIndex(events: WireEvent[], cutoff: number): number {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  for (let i = 0; i < window.length; i++) {
+    if (eventIsAnomaly(window[i])) return i;
+  }
+  return -1;
+}
+
+// ── 代谢面板（批次二百二十二 P1）：llm_usage 按 agent 聚合 token/时长——「谁在烧
+// token」。真实载荷键（usage.go 实证）：agent/model/prompt_tokens/completion_tokens/
+// cached_tokens/reasoning_tokens/duration_ms/[cost_usd]。不塞解剖位（llm_usage 全落
+// 语言区，按脑区归因会失真），独立面板呈现。
+export interface MetabolismRow {
+  agent: string;
+  model: string;
+  calls: number;
+  prompt: number;
+  completion: number;
+  cached: number;
+  reasoning: number;
+  durationMs: number;
+  costUsd: number;
+}
+
+export function metabolismByAgent(events: WireEvent[], cutoff: number): MetabolismRow[] {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  const byAgent = new Map<string, MetabolismRow>();
+  for (const ev of window) {
+    if (ev.type !== 'llm_usage') continue;
+    const p = ev.payload ?? {};
+    const name = typeof p.agent === 'string' && p.agent ? p.agent : '未知';
+    const num = (k: string): number => (typeof p[k] === 'number' && p[k] >= 0 ? p[k] : 0);
+    const row =
+      byAgent.get(name) ??
+      ({ agent: name, model: '', calls: 0, prompt: 0, completion: 0, cached: 0, reasoning: 0, durationMs: 0, costUsd: 0 } as MetabolismRow);
+    row.calls += 1;
+    row.prompt += num('prompt_tokens');
+    row.completion += num('completion_tokens');
+    row.cached += num('cached_tokens');
+    row.reasoning += num('reasoning_tokens');
+    row.durationMs += num('duration_ms');
+    row.costUsd += num('cost_usd');
+    if (typeof p.model === 'string' && p.model) row.model = p.model;
+    byAgent.set(name, row);
+  }
+  return [...byAgent.values()].sort((a, b) => b.prompt + b.completion - (a.prompt + a.completion));
+}
+
+// ── 审批等待量化（批次二百二十二 P1）：approval_requested/decided 载荷两端都带
+// approval_id（plan.go 实证）——窗内精确配对出每单等待时长；未决单按 nowMs（运行中）
+// 或窗尾时间（终态会话，等待被会话终局封顶）计。批 214「十九分钟无人批」这类痛在
+// 基底节环上直接变数字。
+export interface ApprovalWait {
+  approvalId: string;
+  requestedAt: string;
+  waitMs: number;
+  pending: boolean;
+  riskLevel: string;
+}
+
+export interface ApprovalWaitSummary {
+  waits: ApprovalWait[];
+  pendingCount: number;
+  pendingMaxMs: number;
+  totalMs: number;
+}
+
+export function approvalWaits(events: WireEvent[], cutoff: number, nowMs: number): ApprovalWaitSummary {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  const empty: ApprovalWaitSummary = { waits: [], pendingCount: 0, pendingMaxMs: 0, totalMs: 0 };
+  if (window.length === 0) return empty;
+  const at = (ev: WireEvent): number => Date.parse(ev.occurred_at) || 0;
+  // 终态会话：未决单的等待被窗尾封顶（会话已终局，等待不再增长）
+  const tail = window[window.length - 1];
+  const capMs = tail.type === 'session_finished' ? at(tail) : nowMs;
+  const open = new Map<string, { at: number; time: string; risk: string }>();
+  const waits: ApprovalWait[] = [];
+  for (const ev of window) {
+    const raw = ev.payload?.approval_id;
+    const id = typeof raw === 'string' && raw ? raw : '';
+    if (!id) continue;
+    if (ev.type === 'approval_requested') {
+      open.set(id, { at: at(ev), time: ev.occurred_at, risk: typeof ev.payload?.risk_level === 'string' ? ev.payload.risk_level : '' });
+    } else if ((ev.type === 'approval_decided' || ev.type === 'approval_expired') && open.has(id)) {
+      const t0 = open.get(id)!;
+      open.delete(id);
+      waits.push({ approvalId: id, requestedAt: t0.time, waitMs: Math.max(0, at(ev) - t0.at), pending: false, riskLevel: t0.risk });
+    }
+  }
+  for (const [, t0] of open) {
+    waits.push({ approvalId: '', requestedAt: t0.time, waitMs: Math.max(0, capMs - t0.at), pending: true, riskLevel: t0.risk });
+  }
+  const pending = waits.filter((w) => w.pending);
+  return {
+    waits,
+    pendingCount: pending.length,
+    pendingMaxMs: pending.reduce((m, w) => Math.max(m, w.waitMs), 0),
+    totalMs: waits.reduce((s, w) => s + w.waitMs, 0),
+  };
+}
+
+// ── 工具时延 top-N（批次二百二十二 P1）：小脑详情卡从「合计」升级「按工具」——
+// tool_result 载荷 tool+latency_ms（215 实弹全量在），按合计时延降序。
+export interface ToolLatency {
+  tool: string;
+  count: number;
+  totalMs: number;
+  maxMs: number;
+}
+
+export function toolLatencyTop(events: WireEvent[], cutoff: number, n = 5): ToolLatency[] {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  const byTool = new Map<string, ToolLatency>();
+  for (const ev of window) {
+    if (ev.type !== 'tool_result') continue;
+    const tool = ev.payload?.tool;
+    const lat = ev.payload?.latency_ms;
+    if (typeof tool !== 'string' || !tool || typeof lat !== 'number' || lat < 0) continue;
+    const row = byTool.get(tool) ?? { tool, count: 0, totalMs: 0, maxMs: 0 };
+    row.count += 1;
+    row.totalMs += lat;
+    row.maxMs = Math.max(row.maxMs, lat);
+    byTool.set(tool, row);
+  }
+  return [...byTool.values()].sort((a, b) => b.totalMs - a.totalMs).slice(0, n);
+}
+
+// ── 环节章回（批次二百二十二 P1）：事件带 step_id、StepView 有 slug/status——
+// scrubber 上方章节条把回放从「第 837 条事件」变成「第 3 环在思考」。
+export interface StepMeta {
+  id: number;
+  agent_slug: string;
+  status: string;
+}
+
+export interface StepSegment {
+  stepId: number;
+  slug: string;
+  status: string;
+  startIndex: number; // 窗内首事件下标（含）
+  endIndex: number; // 窗内末事件下标（含）
+}
+
+export function stepSegments(events: WireEvent[], cutoff: number, steps: StepMeta[]): StepSegment[] {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  const byId = new Map<number, StepSegment>();
+  const order: number[] = [];
+  window.forEach((ev, i) => {
+    const sid = ev.step_id;
+    if (typeof sid !== 'number' || !Number.isFinite(sid)) return;
+    const seg = byId.get(sid);
+    if (seg) {
+      seg.endIndex = i;
+    } else {
+      const meta = steps.find((s) => s.id === sid);
+      byId.set(sid, {
+        stepId: sid,
+        slug: meta?.agent_slug || `#${sid}`,
+        status: meta?.status ?? '',
+        startIndex: i,
+        endIndex: i,
+      });
+      order.push(sid);
+    }
+  });
+  return order.map((id) => byId.get(id)!);
+}
+
+// ── 直方图→脑区分布（批次二百二十二 P2）：同类对比/系统级大脑共用——后端只回
+// {type: count}（GROUP BY type，脑区映射单源仍在本文件），前端映射成 REGION_DEFS 对齐分布。
+export function distributionFromHistogram(counts: Record<string, number>): number[] {
+  const dist = REGION_DEFS.map(() => 0);
+  let unmapped = 0;
+  for (const [type, n] of Object.entries(counts)) {
+    const r = regionOf(type);
+    if (r) dist[REGION_DEFS.indexOf(r)] += n;
+    else unmapped += n;
+  }
+  // 未分区计数按无区处理（盲区徽标语义——分布对比只比有区部分）
+  void unmapped;
+  return dist;
+}

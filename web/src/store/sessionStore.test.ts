@@ -52,6 +52,7 @@ function reset(): void {
     usage: emptyUsage(),
     serverUsage: null,
     reportView: 'full',
+    eventsDropped: 0,
   });
 }
 
@@ -113,6 +114,31 @@ describe('sessionStore.applyEvent', () => {
     expect(anchors.map((e) => e.id)).toEqual([1, 2]); // 被裁段的锚点保序保留
     expect(st.events.some((e) => e.id === 3)).toBe(false); // 普通事件仍正常裁剪
     expect(st.events.length).toBeLessThanOrEqual(1000 + anchors.length);
+  });
+
+  it('截断计数透出（二百二十二诚实性）：eventsDropped 只计真实离窗帧，锚点重拼不多计；切会话清零', () => {
+    reset();
+    const s = useSessionStore.getState();
+    for (let i = 1; i <= 1200; i++) {
+      s.applyEvent(ev({ id: i, type: 'tool_result', payload: { result: 'x' } }));
+    }
+    const st = useSessionStore.getState();
+    // 无锚点豁免：窗长 1000，累计 1200 → 恰好 200 条真被裁
+    expect(st.eventsDropped).toBe(200);
+    expect(st.events.length).toBe(1000);
+    // 锚点被裁段反复重拼：重拼回窗≠丢弃，不重复累计
+    reset();
+    const s2 = useSessionStore.getState();
+    s2.applyEvent(ev({ id: 1, type: 'user_input', payload: { text: '锚点' } }));
+    for (let i = 2; i <= 1100; i++) {
+      s2.applyEvent(ev({ id: i, type: 'tool_result', payload: { result: 'x' } }));
+    }
+    const st2 = useSessionStore.getState();
+    expect(st2.events.some((e) => e.id === 1)).toBe(true); // 锚点在窗内（重拼保序）
+    expect(st2.eventsDropped).toBe(1100 - st2.events.length); // 累计收到-窗内现存
+    // 切会话清零（clearSelected：同款重置语义，selectSession 会触发未打桩的详情拉取）
+    s2.clearSelected();
+    expect(useSessionStore.getState().eventsDropped).toBe(0);
   });
 
   it('applyEvent 会话守卫：非当前选中会话的事件帧整帧丢弃（切会话瞬间旧帧晚到不串台）', () => {

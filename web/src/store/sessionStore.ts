@@ -62,6 +62,7 @@ interface SessionState {
   detailError: boolean; // 详情拉取失败（服务不可达/会话消失）——显式错误态替代永远转圈的加载态
   awaitingReply: boolean; // 终态追问已发出、新一轮尚未可见：send→session_created 空窗的等待指示
   needsReview: boolean; // 处置验证未通过（session_finished needs_review）——链路完成但结果待人工复核
+  eventsDropped: number; // 事件窗截断计数（二百二十二诚实性）：累计收到的帧数-窗内现存数——超 MAX_EVENTS 被裁且非锚点豁免的帧；观测台以此显形「更早 N 条不在窗内」
   usage: UsageTally; // 事件账本：llm_usage 事件纯增量累计（与事件窗口解耦，回放重建）
   serverUsage: UsageTally | null; // 服务端账本：详情回包的汇总列独立记账；展示层 displayUsage 取 max，两源相加会重复计费
   liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
@@ -152,6 +153,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         selectedId: null, session: null, steps: [], events: [], deltas: {}, approvals: {},
         report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false, streamedLive: false,
+        eventsDropped: 0,
       }),
     sessions: [],
     selectedId: null,
@@ -166,6 +168,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     detailError: false,
     awaitingReply: false,
     needsReview: false,
+    eventsDropped: 0,
     usage: emptyUsage(),
     serverUsage: null,
     liveWatch: false,
@@ -218,6 +221,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         liveWatch: false,
         reportLive: false,
         streamedLive: false,
+        eventsDropped: 0,
       });
       if (!id) return;
       fetchDetail(id);
@@ -284,11 +288,13 @@ export const useSessionStore = create<SessionState>((set, get) => {
       const last = prev[prev.length - 1];
       if (last && ev.id > last.id) {
         // 快路径：SSE 事件 id 单调递增，直接尾部追加，免去每帧线性去重 + 全量排序
-        set({ events: capEvents([...prev, ev]) });
+        const next = capEvents([...prev, ev]);
+        set({ events: next, eventsDropped: get().eventsDropped + (prev.length + 1 - next.length) });
       } else {
         // 慢路径兜底：重复帧/乱序回放才做线性去重 + 全量排序
         if (prev.some((x) => x.id === ev.id)) return;
-        set({ events: capEvents([...prev, ev].sort((a, b) => a.id - b.id)) });
+        const next = capEvents([...prev, ev].sort((a, b) => a.id - b.id));
+        set({ events: next, eventsDropped: get().eventsDropped + (prev.length + 1 - next.length) });
       }
 
       // 用量账本增量累计（在去重之后：重复帧不重复计费）

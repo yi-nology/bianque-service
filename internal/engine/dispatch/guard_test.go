@@ -11,11 +11,11 @@ const testMaxDepth = 5
 
 func testGuard(t *testing.T) *Guard {
 	t.Helper()
-	reg, err := agents.LoadFS(testMaxDepth)
+	out, err := agents.LoadExperts(agents.SeedFS(), testMaxDepth)
 	if err != nil {
 		t.Fatalf("加载内嵌注册表失败: %v", err)
 	}
-	return NewGuard(reg, testMaxDepth)
+	return NewGuard(out.Reg, testMaxDepth)
 }
 
 // 治理双断言（DONE_CHECKLIST 1.9）：矩阵配错 = 测试红 = 启动拓扑被破坏。
@@ -112,10 +112,11 @@ func TestStaticDepthRejected(t *testing.T) {
 
 // 内嵌注册表静态深度合规（真实拓扑 ≤5）。
 func TestEmbeddedRegistryLoads(t *testing.T) {
-	reg, err := agents.LoadFS(testMaxDepth)
+	out, err := agents.LoadExperts(agents.SeedFS(), testMaxDepth)
 	if err != nil {
 		t.Fatalf("内嵌注册表加载失败: %v", err)
 	}
+	reg := out.Reg
 	if len(reg.Slugs()) < 11 {
 		t.Fatalf("期望 ≥11 个 agent 定义, got %d", len(reg.Slugs()))
 	}

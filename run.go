@@ -55,20 +55,20 @@ import (
 // todoStore nil=进程内缺省实现（单副本）；cluster 模式传 DB 后端（跨副本认领共享）。
 func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter,
 	skillsLib *skills.Library, overrides map[string][]string, cfg *conf.Config,
-	builtin map[string][]tool.BaseTool, builtinRegistry map[string]tool.BaseTool,
+	builtinRegistry map[string]tool.BaseTool,
 	urlServers map[string]bool, policyGate *policy.Gate,
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
 	memoryRecall func(sessionID, host, cluster string) string) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
-		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinTools(builtin).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：slug 兼容路径 + platform 授予注册表
-		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                       // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
-		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).                                         // A3/A4 输出治理
-		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                                                    // 批次五十六 B：per-server 预算覆盖
-		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                        // 批次五十三：技能清单预算/全文上限
-		WithArtifactsBudget(cfg.Scheduler.ArtifactsBudget).                                                                                   // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
-		WithGuardEnabled(cfg.GuardOn()).                                                                                                      // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
-		WithTodoStore(todoStore).                                                                                                             // 批次四十九：跨副本任务清单（nil=缺省进程内）
-		WithMemoryRecall(memoryRecall).                                                                                                       // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：platform 授予注册表（legacy 按 slug 注入已删）
+		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).             // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
+		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).               // A3/A4 输出治理
+		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                          // 批次五十六 B：per-server 预算覆盖
+		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                              // 批次五十三：技能清单预算/全文上限
+		WithArtifactsBudget(cfg.Scheduler.ArtifactsBudget).                                                         // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
+		WithGuardEnabled(cfg.GuardOn()).                                                                            // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
+		WithTodoStore(todoStore).                                                                                   // 批次四十九：跨副本任务清单（nil=缺省进程内）
+		WithMemoryRecall(memoryRecall).                                                                             // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
 		WithAudit(policyGate, auditEmit)
 }
 
@@ -600,19 +600,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("script_validate 装配失败: %w", err)
 	}
 	// 平台内置工具注册表（批次五十三续：授予驱动——agent.yaml `tools: [{server: platform,
-	// allow: [...]}]` 按名解析；键=工具注册名）。builtin（按 slug）为存量包兼容路径，
-	// 两种来源在 Runner 侧按工具名去重，新种子双路径并存不双注入。
+	// allow: [...]}]` 按名解析；键=工具注册名）。按 slug 的 legacy 注入通道已删
+	//（2026-10-07 兼容清扫）：内置工具唯一来源=platform 授予，未声明的专家不可见。
 	builtinRegistry := map[string]tool.BaseTool{"script_validate": scriptValidate}
-	builtin := map[string][]tool.BaseTool{"platform/script-assistant": {scriptValidate}}
 
 	// 知识检索（rag.backend 选型/回退语义/重扫飞轮接线见 run_knowledge.go）。
 	kbp := setupKnowledgeBackend(cfg, log)
 	kb := kbp.KB
-	registerKnowledgeTool(kb, builtin, builtinRegistry)
+	registerKnowledgeTool(kb, builtinRegistry)
 	kbRescanFn := kbp.Rescan
 	kbIndexFilesFn := kbp.IndexFiles // nil=local（走 Rescan 全量重建）；注释契约见 background.go rescan 闭包
-	// P5 概念类兜底检索（SearXNG；装配见 run_knowledge.go，须在 WithBuiltinTools 之前）。
-	websearchSvc := setupWebSearch(cfg, log, builtin, builtinRegistry)
+	// P5 概念类兜底检索（SearXNG；装配见 run_knowledge.go，须在 buildRunner 之前）。
+	websearchSvc := setupWebSearch(cfg, log, builtinRegistry)
 	// 分层记忆平面（批次八十，对标 Octop octop-memory）：管理/召回/蒸馏同一服务；
 	// memory_search 平台工具无条件注册（库空时返回未检索到，不构成噪音面），授予面
 	// 由 seed 声明控制哪些专家可见。
@@ -620,11 +619,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if kbp.Embedder != nil {
 		memorySvc.SetEmbedder(kbp.Embedder) // 记忆语义检索（批次一百九十五 R1；rag.embedding 第三主）
 	}
-	{
-		memTool := memorySvc.SearchTool()
-		builtinRegistry["memory_search"] = memTool
-		builtin["platform/memory"] = []tool.BaseTool{memTool}
-	}
+	builtinRegistry["memory_search"] = memorySvc.SearchTool()
 	// http_query 只读查询工具（批次一百八十六消费轴）：凭证平面配置完的 HTTP 服务立即可
 	// 被对话使用——专家拿实例名查 API，不再每系统一个专属 server（datasources 六源硬编码
 	// 的泛化面）。凭证解密/类型判定/鉴权装配闭包在组合根（engine 不依赖 credentials——
@@ -739,7 +734,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		metrics.ObserveLLM(rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens) // E2: tokens 指标（单案例成本可核算）
 		sched.PublishUsage(rec)
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtin, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
 		WithUsageSink(usageSink) // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
@@ -904,7 +899,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtin, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
+		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

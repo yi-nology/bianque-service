@@ -169,8 +169,8 @@ func (s *SessionSvc) CanViewCase(ctx context.Context, caseID string, v Viewer) (
 	return s.canView(ctx, &sess, v), nil
 }
 
-// maxInputLen 会话输入上限（进 PendingInput 文本列并作为 LLM prompt 前缀——不设防会被
-// 超大请求体打爆存储与 token 成本）。
+// maxInputLen 会话输入上限（进 bq_session_input 队列并作为 LLM prompt 前缀——不设防
+// 会被超大请求体打爆存储与 token 成本）。
 const maxInputLen = 8000
 
 // validEntry 入口白名单（IDL 契约：报障/巡检/查询/健康检查/诊断链）。
@@ -483,8 +483,7 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer
 	}
 	carry := input
 	if strings.TrimSpace(carry) == "" {
-		// 承接上下文：收敛会话承接原结论；在途/未跑会话回落其队列输入（输入单源；
-		// PendingInput 为单源化前的遗留列，仅最后兜底兼容读）。
+		// 承接上下文：收敛会话承接原结论；在途/未跑会话回落其队列输入（输入单源）。
 		carry = src.FinalReport
 		if strings.TrimSpace(carry) == "" {
 			if rows, rerr := repo.ListAdmittedInputs(ctx, s.db, src.SessionID); rerr == nil && len(rows) > 0 {
@@ -494,9 +493,6 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v Viewer
 				}
 				carry = strings.Join(parts, "\n")
 			}
-		}
-		if strings.TrimSpace(carry) == "" {
-			carry = src.PendingInput //nolint:staticcheck // legacy 承接（fork/压缩在途承接兼容读，列撤除批再删）
 		}
 	}
 	policyMode, err := s.admitSessionPolicy(v, v.Identity, src.PolicyMode)

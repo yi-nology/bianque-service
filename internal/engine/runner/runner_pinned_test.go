@@ -16,7 +16,8 @@ import (
 // specialists/security-assistant 挂 security-ssh-attack，mode: on_demand）。
 func pinnedSeedRunner(t *testing.T) *Runner {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

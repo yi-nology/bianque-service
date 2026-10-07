@@ -78,9 +78,8 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 // 时可用工具照常返回（既有容忍语义不变）。
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, []string, error) {
 	var mcpMissing []string
-	builtins := r.builtin[def.Slug]
 	if len(def.Tools) == 0 {
-		return r.applyGuard(req, builtins), nil, nil
+		return r.applyGuard(req, nil), nil, nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
@@ -96,7 +95,8 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		active = filtered
 	}
 	// platform 保留 server 拆分（批次五十三续）：授予驱动的内置工具，不经 MCP 池。
-	// 与 legacy 按 slug 注入合并，按工具名去重（新种子两种来源并存时防双注入）。
+	// 按 slug 的 legacy 注入通道已删（2026-10-07 兼容清扫）——内置工具唯一来源=
+	// agent.yaml `tools: [{server: platform, allow:[...]}]` 授予。
 	var mcpGrants []agents.ToolGrant
 	var grantBuiltins []tool.BaseTool
 	for _, g := range active {
@@ -112,7 +112,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 			}
 		}
 	}
-	builtins = dedupTools(append(append([]tool.BaseTool{}, r.builtin[def.Slug]...), grantBuiltins...))
+	builtins := dedupTools(grantBuiltins)
 	if len(mcpGrants) == 0 {
 		// 缺失名单按未过滤的 MCP 授予报（被禁用的 server 也要如实告知——toolsurface 纪律）；
 		// platform 授予不是 MCP，不入名单。
@@ -251,8 +251,7 @@ func (r *Runner) applyGuard(req RunRequest, tools []tool.BaseTool) []tool.BaseTo
 	return out
 }
 
-// dedupTools 按工具注册名去重（保序）：legacy slug 注入与 platform 授予两种来源
-// 并存时防双注入（批次五十三续）。
+// dedupTools 按工具注册名去重（保序）：重复 allow 授予防双注入。
 func dedupTools(tools []tool.BaseTool) []tool.BaseTool {
 	seen := map[string]bool{}
 	out := make([]tool.BaseTool, 0, len(tools))

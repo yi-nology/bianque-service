@@ -15,7 +15,8 @@ import (
 
 func chainLoyalFixture(t *testing.T) (*Scheduler, string) {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}

@@ -35,7 +35,8 @@ func chainResumeFixture(t *testing.T) (*Scheduler, *gorm.DB, *atomic.Int64) {
 	if err := db.AutoMigrate(&model.Session{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}

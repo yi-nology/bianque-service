@@ -1,9 +1,11 @@
-// 受审变更执行（批次九十四）：executeAndVerify 的执行器分流与 ask-ops 适配。
+// 受审变更执行（批次九十四）：executeAndVerify 的执行器与 ask-ops 适配。
 //
-// 分流策略：ask-ops run_approved_command 优先（执行凭据逐字绑定命令原文——
-// approve-what-you-execute 在工具侧强制；catastrophic 黑名单二道），工具不可用
-// （旧版 bianque-tools / server 未配置）回退 terminal-assistant shell_execute
-// 既有路径（降级留痕事件）。RealRun 的逐步执行骨架对两条通道透明。
+// 唯一执行通道：ask-ops run_approved_command（执行凭据逐字绑定命令原文——
+// approve-what-you-execute 在工具侧强制；catastrophic 黑名单二道）。旧版
+// bianque-tools 时代的 terminal-assistant shell_execute 回退已删（2026-10-07
+// 兼容清扫）：受审执行不再有无凭据旁路，ask-ops 未装配即报错指引装包。
+// 超时防护：ask-ops 通道以工具自身 timeout_seconds 预算为主（变更动作缺省
+// 120s，远超只读探测），外层 WithTimeoutFor 取 max(execTimeout, 单步预算+30s)。
 package scheduler
 
 import (
@@ -158,44 +160,33 @@ func executorShortName(name string) string {
 	return name
 }
 
-// buildExecutor 执行器分流（批次九十四）：ask-ops run_approved_command 优先——
-// 每步一张执行凭据（cmd_hash 绑定该步命令原文），approve-what-you-execute 在
-// 工具侧强制；ask-ops 未装配该工具（旧版 bianque-tools / server 未配置）回退
-// terminal-assistant shell_execute 既有路径。超时防护：ask-ops 通道以工具自身
-// timeout_seconds 预算为主（变更动作缺省 120s，远超只读探测），外层
-// WithTimeoutFor 取 max(execTimeout, 单步预算+30s)；shell 通道维持 execTimeout。
+// buildExecutor 受审执行器（批次九十四）：每步一张执行凭据（cmd_hash 绑定该步命令
+// 原文），approve-what-you-execute 由工具侧强制。
 func (s *Scheduler) buildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
 	if plan == nil || plan.Recommendation == nil {
 		return nil, "", fmt.Errorf("方案为空或无执行建议")
 	}
 	steps := plan.Recommendation.Steps.Std()
-	if askTool, terr := s.toolsForServer(ctx, "ask-ops", []string{"run_approved_command"}); terr == nil {
-		if at, iok := askTool.(tool.InvokableTool); iok {
-			toks := make([]string, 0, len(steps))
-			for _, st := range steps {
-				tok, merr := s.d().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
-				if merr != nil {
-					return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)
-				}
-				toks = append(toks, tok)
-			}
-			sec := approvedTimeoutSeconds(s.execTimeout())
-			base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
-			return runner.WithTimeoutFor(max(s.execTimeout(), time.Duration(sec+30)*time.Second), base),
-				"ask-ops/run_approved_command", nil
-		}
-	}
-	// 回退：terminal-assistant shell_execute（既有路径；凭据不绑定命令原文，
-	// approve-what-you-execute 由 RealRun 逐步透传+工具侧安全门承担）。
-	shellTool, terr := s.toolsForServer(ctx, "terminal-assistant", []string{"shell_execute"})
+	askTool, terr := s.toolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
 	if terr != nil {
-		return nil, "", terr
+		return nil, "", fmt.Errorf("ask-ops run_approved_command 未装配（受审执行唯一通道，无凭据旁路；检查 ask-ops 包装与 server 配置）: %w", terr)
 	}
-	st, iok := shellTool.(tool.InvokableTool)
+	at, iok := askTool.(tool.InvokableTool)
 	if !iok {
-		return nil, "", fmt.Errorf("shell_execute 不是可调用工具")
+		return nil, "", fmt.Errorf("ask-ops run_approved_command 不是可调用工具")
 	}
-	return runner.WithTimeoutFor(s.execTimeout(), st), "terminal-assistant/shell_execute", nil
+	toks := make([]string, 0, len(steps))
+	for _, st := range steps {
+		tok, merr := s.d().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
+		if merr != nil {
+			return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)
+		}
+		toks = append(toks, tok)
+	}
+	sec := approvedTimeoutSeconds(s.execTimeout())
+	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
+	return runner.WithTimeoutFor(max(s.execTimeout(), time.Duration(sec+30)*time.Second), base),
+		"ask-ops/run_approved_command", nil
 }
 
 // applyCuratedChange 编目处方渲染（批次九十四）：报告 change_ref+params →

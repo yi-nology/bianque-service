@@ -74,21 +74,20 @@ func TestIndexGen(t *testing.T) {
 	}
 }
 
-func TestHubEntriesIndexPreferredAndFallback(t *testing.T) {
+func TestHubEntriesIndexRequired(t *testing.T) {
 	hub := t.TempDir()
 	writeExpertPack(t, filepath.Join(hub, "packs"), "demo")
-	// 无索引 → 降级现场扫描
-	entries, degraded, err := hubEntries(hub)
-	if err != nil || !degraded || len(entries) != 1 {
-		t.Fatalf("缺索引应降级扫描: entries=%d degraded=%v err=%v", len(entries), degraded, err)
+	// 无索引 → 报错（索引为唯一事实源，现场扫描降级已删）
+	if _, err := hubEntries(hub); err == nil {
+		t.Fatal("缺索引应报错")
 	}
 	// 有索引 → 走索引
 	if err := cmdIndexGen([]string{"--hub", hub}); err != nil {
 		t.Fatal(err)
 	}
-	entries, degraded, err = hubEntries(hub)
-	if err != nil || degraded || len(entries) != 1 || entries[0].Name != "demo" {
-		t.Fatalf("索引在位应走索引: entries=%d degraded=%v err=%v", len(entries), degraded, err)
+	entries, err := hubEntries(hub)
+	if err != nil || len(entries) != 1 || entries[0].Name != "demo" {
+		t.Fatalf("索引在位应走索引: entries=%d err=%v", len(entries), err)
 	}
 }
 

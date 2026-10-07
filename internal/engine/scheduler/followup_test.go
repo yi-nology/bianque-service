@@ -13,7 +13,8 @@ import (
 // followupRouter 装配带 stub 模型的路由器（追问轮面只在该模型非 nil 时激活）。
 func followupRouter(t *testing.T, reply string) *scheduler.IntentRouter {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

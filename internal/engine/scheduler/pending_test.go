@@ -1,29 +1,29 @@
-// 挂起态结构化单测（批次一百一十八 E 项）：三代格式一进一出——新 JSON 往返、
-// 前缀协议存量行懒解析、裸关键词既有语义；状态机四态词表一致性。
+// 挂起态结构化单测（批次一百一十八 E 项）：列内容唯一合法形态=PendingState JSON——
+// 四态解析与往返恒等；三代格式读路径（前缀协议/裸关键词）已随 2026-10-07 兼容清扫
+// 退役，非 JSON 值一律按无挂起处理。
 package scheduler
 
 import "testing"
 
-func TestParsePendingStateThreeGenerations(t *testing.T) {
+func TestParsePendingStateJSONOnly(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
 		want PendingState
 	}{
 		{"空值", "", PendingState{}},
-		{"新JSON·term", `{"k":"term","w":"负载","o":"workflow/fault-diagnosis","p":"1"}`,
+		{"JSON·term", `{"k":"term","w":"负载","o":"workflow/fault-diagnosis","p":"1"}`,
 			PendingState{Kind: "term", Word: "负载", Orig: "workflow/fault-diagnosis", Plan: "1"}},
-		{"新JSON·done", `{"k":"done","w":"负载"}`, PendingState{Kind: "done", Word: "负载"}},
-		{"新JSON·target", `{"k":"target","st":"cluster","o":"specialists/k8s-health","p":"0"}`,
+		{"JSON·done", `{"k":"done","w":"负载"}`, PendingState{Kind: "done", Word: "负载"}},
+		{"JSON·target", `{"k":"target","st":"cluster","o":"specialists/k8s-health","p":"0"}`,
 			PendingState{Kind: "target", Stage: "cluster", Orig: "specialists/k8s-health", Plan: "0"}},
-		{"新JSON·disambig", `{"k":"disambig","w":"审计"}`, PendingState{Kind: "disambig", Word: "审计"}},
-		{"存量·term前缀", "@term:负载|workflow/fault-diagnosis|0",
-			PendingState{Kind: "term", Word: "负载", Orig: "workflow/fault-diagnosis", Plan: "0"}},
-		{"存量·term前缀旧格式无管道", "@term:负载", PendingState{Kind: "term", Word: "负载"}},
-		{"存量·done前缀", "@done:负载", PendingState{Kind: "done", Word: "负载"}},
-		{"存量·target前缀", "@target:host|workflow/fault-diagnosis|1",
-			PendingState{Kind: "target", Stage: "host", Orig: "workflow/fault-diagnosis", Plan: "1"}},
-		{"存量·裸关键词", "审计", PendingState{Kind: "disambig", Word: "审计"}},
+		{"JSON·disambig", `{"k":"disambig","w":"审计"}`, PendingState{Kind: "disambig", Word: "审计"}},
+		// 退役格式（前缀协议/裸关键词/损坏 JSON）：一律按无挂起，不再懒解析。
+		{"退役·term前缀", "@term:负载|workflow/fault-diagnosis|0", PendingState{}},
+		{"退役·done前缀", "@done:负载", PendingState{}},
+		{"退役·target前缀", "@target:host|workflow/fault-diagnosis|1", PendingState{}},
+		{"退役·裸关键词", "审计", PendingState{}},
+		{"损坏JSON", `{"k":`, PendingState{}},
 	}
 	for _, c := range cases {
 		if got := ParsePendingState(c.in); got != c.want {

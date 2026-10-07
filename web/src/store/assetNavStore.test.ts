@@ -45,18 +45,16 @@ describe('初始解析', () => {
     expect(useAssetNav.getState().view).toBe('sessions');
   });
 
-  it('已撤并键 #/chains 原地翻译到工作流页 flows Tab（批次一百七十二）', async () => {
+  it('已撤并键 #/chains 不再翻译，回落会话页（2026-10-07 兼容清扫撤旧深链翻译）', async () => {
     window.location.hash = '#/chains';
     const { useAssetNav } = await load();
-    expect(useAssetNav.getState().view).toBe('workflows');
-    expect(window.location.hash).toBe('#/workflows?tab=flows');
+    expect(useAssetNav.getState().view).toBe('sessions');
   });
 
-  it('已撤并键 #/automation 原地翻译到工作流页 schedules Tab（批次一百七十二）', async () => {
+  it('已撤并键 #/automation 不再翻译，回落会话页（2026-10-07 兼容清扫撤旧深链翻译）', async () => {
     window.location.hash = '#/automation';
     const { useAssetNav } = await load();
-    expect(useAssetNav.getState().view).toBe('workflows');
-    expect(window.location.hash).toBe('#/workflows?tab=schedules');
+    expect(useAssetNav.getState().view).toBe('sessions');
   });
 });
 

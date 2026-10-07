@@ -64,9 +64,6 @@ func TestTargetCuesAndSignals(t *testing.T) {
 			t.Fatalf("%q 不应抽出主机名，得到 %q", in, got)
 		}
 	}
-	if state, orig, wp := parseTargetAsk("ask|workflow/fault-diagnosis|1"); state != "ask" || orig != "workflow/fault-diagnosis" || wp != "1" {
-		t.Fatalf("parseTargetAsk 解析错误: %q %q %q", state, orig, wp)
-	}
 }
 
 // TestLLMTargetKindSlot 目标类型槽位枚举校验。

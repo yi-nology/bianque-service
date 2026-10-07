@@ -1,8 +1,7 @@
 // 工作流统一页（批次一百七十二，对标 ZCode 工作流/自动化 IA）：诊断链（编排定义）与
 // 定时任务（调度触发）收敛为一个侧栏面。Tab 事实源 = hash ?tab=（flows 缺省 | schedules
-// | runs），深链可定位（#/chains、#/automation 旧键经 assetNavStore LEGACY_VIEW_HASH
-// 翻译进来）。两个 Tab 体是原 ChainsView/AutomationsView 原地演化（内部组件名不动=
-// 改名分层纪律）；运行 Tab=批次一百七十四挂账清偿的跨工作流统一运行视图。
+// | runs），深链可定位。两个 Tab 体是原 ChainsView/AutomationsView 原地演化（内部组件名
+// 不动=改名分层纪律）；运行 Tab=批次一百七十四挂账清偿的跨工作流统一运行视图。
 import { Segmented } from 'antd';
 import { ApartmentOutlined, ClockCircleOutlined, HistoryOutlined } from '@ant-design/icons';
 import { ChainsView } from '../chains/ChainsView';

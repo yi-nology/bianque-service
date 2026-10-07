@@ -25,7 +25,8 @@ func (s *stubSearch) Search(_ context.Context, _ string, _ int) ([]search.Result
 // newSchedWithSearch 以带检索服务的依赖重建调度器（websearch 分支测试用）。
 func (f fixture) newSchedWithSearch(t *testing.T, svc search.Service) *scheduler.Scheduler {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

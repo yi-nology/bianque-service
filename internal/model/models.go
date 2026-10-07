@@ -15,13 +15,9 @@ type Session struct {
 	SessionID string `json:"session_id,omitempty"`
 	CaseID    string `gorm:"index" json:"case_id,omitempty"`
 	Owner     string `gorm:"size:64" json:"owner,omitempty"` // 认领副本（worker 拉起语义）
-	// Deprecated: 待编排输入已单源 bq_session_input（2026-10-03 输入单源化）——旧列只剩
-	// 启动迁移读取（repo.MigratePendingInputLegacy）与 fork 在途承接的兼容读，新写入路径
-	// 一律走队列准入；列本身待存量数据迁移完成后的清理批再撤。
-	PendingInput string `gorm:"type:text" json:"pending_input,omitempty"` // 待编排输入（dispatcher 认领后消费）
-	// PendingClarify 消歧澄清挂起态（批次一百一十八 E 项结构化）：pendingState 的 JSON
-	// （k=disambig|term|done|target 四态 + 词条/阶段/原路由/方案位）。存量前缀协议字符串
-	// （@term:/@done:/@target:/裸关键词）读路径懒解析兼容，新写入恒 JSON。空 = 无挂起。
+	// PendingClarify 消歧澄清挂起态（批次一百一十八 E 项结构化）：PendingState 的 JSON
+	//（k=disambig|term|done|target 四态 + 词条/阶段/原路由/方案位），唯一合法形态
+	//（2026-10-07 兼容清扫起：三代格式读路径退役，非 JSON 挂起值按无挂起处理）。空 = 无挂起。
 	PendingClarify string `gorm:"size:256" json:"pending_clarify,omitempty"`
 	// PinnedExpert 粘性锚点（专家粘性会话）：非空时后续轮次先走粘性直派路径
 	//（硬规则→P0→粘性判定→出域才全量路由，spec 2026-09-13-expert-pinned-session §2）。

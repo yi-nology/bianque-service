@@ -155,8 +155,7 @@ func validateChannelInput(in *ChannelInput) error {
 }
 
 // validateCredentialRefForKind 按通道 kind 的凭证类型期望校验（批次一百零一）：
-// 各通道要求同名类型凭证（lark/dingtalk/wecom/qq，注册表单源派生）；未知 kind 回落
-// lark（v1 兼容）。
+// 各通道要求同名类型凭证（lark/dingtalk/wecom/qq，注册表单源派生）。
 // 批次一百零四加作用域约束：非 admin 只能引用对自己可见的凭证（global/本队 team 档/
 // 本人 user 档）——与「凭证」页 List 过滤单源 credentialVisibleTo。
 func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref string, v Viewer, mine map[string]bool) error {
@@ -167,29 +166,11 @@ func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref stri
 	if !v.Admin() && !credentialVisibleTo(row, v, mine) {
 		return ekiterrors.NewForbiddenError(fmt.Sprintf("凭证实例 %q 不在可见范围内（作用域 %s）", ref, row.Scope))
 	}
-	expect := kind
-	if row.Type != expect {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 类型为 %s，通道 %s 需 type=%s", ref, row.Type, kind, expect))
+	if row.Type != kind {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 类型为 %s，通道 %s 需 type=%s", ref, row.Type, kind, kind))
 	}
 	if !row.Enabled {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 已停用", ref))
-	}
-	return nil
-}
-
-// validateCredentialRef 凭证深校验：存在 + 类型与通道匹配 + enabled（automation 的
-// validateCluster 同款前移纪律——建通道时就明说，别等启动才炸）。批次一百零一起按
-// 通道 kind 分派期望类型：lark→lark / dingtalk→dingtalk / wecom→wecom。
-func (s *ImSvc) validateCredentialRef(ctx context.Context, ref string) error {
-	row, err := s.creds.Get(ctx, ref)
-	if err != nil {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 不存在（「凭证」页维护）", ref))
-	}
-	if row.Type != "lark" {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 类型为 %s，需 type=lark", ref, row.Type))
-	}
-	if !row.Enabled {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("凭证实例 %q 已停用，请先在「凭证」页启用", ref))
 	}
 	return nil
 }

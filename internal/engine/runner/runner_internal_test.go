@@ -23,7 +23,8 @@ import (
 
 func testRunnerForTools(t *testing.T) *Runner {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,8 @@ func TestLintAssetsSeed(t *testing.T) {
 // 评审处置）；② 过广词黑名单只告警不阻断，seed 存量在册风险（「日志」「健康」等）必须
 // 如实出现——断言 lint 通道本身有效，防黑名单被清空后静默失效。
 func TestLintRouteWordFaceSeed(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

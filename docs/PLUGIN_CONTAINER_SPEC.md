@@ -107,6 +107,7 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error)
   - oo- 市场 server 从 etc/config-*.yaml 片段迁入 `experts/oo-devops/mcp/*.yaml`
     （convert 管线同步改产出 definition 段）；conf 里的 oo- 条目删除。
   - `conf-merge` 子命令退役（保留 harvest/convert）；`gen/mcp-openocta.yaml` 停产。
+    （子命令本体已于 2026-10-07 兼容清扫批删除，零调用方在案。）
 - **MCP 声明进入 LoadOutcome**：`MCPDecls` 随快照流转，`mcpclient.BuildServerConfig`
   消费合并视图；`bq_mcp_toggle`、McpRow、/health 检查项自动覆盖包声明 server。
 
@@ -171,6 +172,7 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error)
   （`code: message` 前缀），前端按字符串继续渲染，无 breaking。
 - etc/config-*.yaml：oo- 市场条目删除（迁移进包）；平台 8 server 不动。
 - `bq-markettool conf-merge` 退役：`make market` 链路更新；harvest/convert 不变。
+  （2026-10-07 起子命令已删除。）
 
 ## 6. 沉淀清单（agentkit）——前两项已随 v0.10.18 完成（2026-09-22 同日）
 

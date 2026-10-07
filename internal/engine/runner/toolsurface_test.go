@@ -97,19 +97,19 @@ func TestToolsForPlatformGrant(t *testing.T) {
 		t.Fatalf("授予的内置工具应注入: %v", names)
 	}
 
-	// 双来源去重：legacy slug 注入同名工具只保留一份。
-	legacy := &agents.AgentDef{Slug: "specialists/plat2", Name: "P2", Layer: "expert", Kind: agents.KindLLM,
+	// 重复授予去重：def 重复 allow 同一工具只保留一份（legacy slug 注入通道已删，
+	// dedup 只服务授予面自身）。
+	dup := &agents.AgentDef{Slug: "specialists/plat2", Name: "P2", Layer: "expert", Kind: agents.KindLLM,
 		PromptFile: "prompt.md", MaxIterations: 3,
-		Tools: []agents.ToolGrant{{Server: agents.BuiltinServerName, Allow: []string{"script_validate"}}}}
-	r2 := NewRunner(testReg(t, legacy), nil, nil).
-		WithBuiltinRegistry(map[string]tool.BaseTool{"script_validate": namedTool{name: "script_validate"}}).
-		WithBuiltinTools(map[string][]tool.BaseTool{"specialists/plat2": {namedTool{name: "script_validate"}, namedTool{name: "other"}}})
-	tools2, _, err := r2.toolsFor(context.Background(), legacy, RunRequest{})
+		Tools: []agents.ToolGrant{{Server: agents.BuiltinServerName, Allow: []string{"script_validate", "script_validate"}}}}
+	r2 := NewRunner(testReg(t, dup), nil, nil).
+		WithBuiltinRegistry(map[string]tool.BaseTool{"script_validate": namedTool{name: "script_validate"}})
+	tools2, _, err := r2.toolsFor(context.Background(), dup, RunRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools2) != 2 { // script_validate 去重为 1 + fake 工具 "w"（不同名）
-		t.Fatalf("双来源应按名去重: %d", len(tools2))
+	if len(tools2) != 1 { // 重复 allow 去重为 1
+		t.Fatalf("重复授予应按名去重: %d", len(tools2))
 	}
 }
 

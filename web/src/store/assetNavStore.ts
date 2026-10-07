@@ -2,10 +2,10 @@
 // view 的唯一事实源是 URL hash（#/experts 形态）：navigate 写 hash，hashchange（前进/后退/
 // 手改 URL/外链）同步回 store；focus 带自增 seq 仅存内存（页内高亮是瞬态，不入 URL）。
 // 批次一百二十五：设置组资产键（experts/credentials/…）不再整页渲染——navigate 与
-// hashchange 都经 settingsHashOf 翻译为 #/settings?tab=<key>，旧深链/回链不断。
+// hashchange 都经 settingsHashOf 翻译为 #/settings?tab=<key>，外链/回链不断。
 import { create } from 'zustand';
 import { useSessionStore } from './sessionStore';
-import { LEGACY_VIEW_HASH, parseViewHash, settingsHashOf } from '../routes';
+import { parseViewHash, settingsHashOf } from '../routes';
 import type { AssetView } from '../routes';
 
 export type { AssetView } from '../routes';
@@ -21,15 +21,11 @@ interface AssetNavState {
 
 // hash → store view 的统一翻译：仅资产键改写（回落设置页 tab）；其余键原样保留——
 // #/settings?tab=x 的 query 是 SettingsView 的 tab 事实源，规范化抹掉它会把页面打回外观。
-// 已撤并的旧页面键（automation/chains，批次一百七十二）经 LEGACY_VIEW_HASH 原地翻译到
-// 工作流页对应 Tab。
+// 已撤并页面键（automation/chains 等）不再翻译（2026-10-07 兼容清扫撤 LEGACY_VIEW_HASH），
+// 解析为 null 回落会话页。
 function resolveHash(hash: string): { view: AssetView; hash: string } | null {
   const v = parseViewHash(hash);
-  if (!v) {
-    const m = hash.match(/^#\/([a-z]+)(?:\?.*)?$/);
-    const legacy = m ? LEGACY_VIEW_HASH[m[1]] : undefined;
-    return legacy ? { view: 'workflows', hash: legacy } : null;
-  }
+  if (!v) return null;
   const assetHash = settingsHashOf(v);
   if (assetHash) return { view: 'settings', hash: assetHash };
   return { view: v, hash };

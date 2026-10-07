@@ -23,7 +23,8 @@ import (
 func TestSessionDeadlineTimedOut(t *testing.T) {
 	t.Setenv("BQ_LLM_MOCK_DELAY_MS", "2000")
 	f := newFixture(t, 30*time.Second)
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,8 @@ func TestSessionDeadlineTimedOut(t *testing.T) {
 func TestSessionDeadlineBeatsQueuedInput(t *testing.T) {
 	t.Setenv("BQ_LLM_MOCK_DELAY_MS", "2000")
 	f := newFixture(t, 30*time.Second)
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

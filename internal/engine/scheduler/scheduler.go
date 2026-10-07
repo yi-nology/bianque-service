@@ -371,7 +371,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 			"keyword": dec.Clarify, "question": dec.Question, "target": dec.Target,
 		})
 		if dec.Clarify != "" {
-			if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, dec.Clarify); err != nil {
+			if err := repo.SetSessionPendingClarify(ctx, db, sess.SessionID, pendingColumnValue(dec.Clarify)); err != nil {
 				s.logf("session=%s 记录澄清挂起态失败: %v", sess.SessionID, err)
 			}
 		}

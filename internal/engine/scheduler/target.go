@@ -22,11 +22,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
-// targetAskPrefix 目标反问挂起前缀（复用 bq_session.pending_clarify 列）：值=
-// "state|origTarget|wantPlan"，state ∈ ask（初问）/ host（待主机标识）/ cluster（待选
-// 集群）——origTarget/wantPlan 携带被反问中断的原决策点，消解后恢复（与 parseTermAsk 同构）。
-const targetAskPrefix = "@target:"
-
 // k8sDefaultTargetExpert 集群目标缺省专家（与 session_svc.k8sDefaultExpert 同指；scheduler
 // 侧不能上溯 service，此处保留字面量并以路由表注册校验兜底——slug 不存在/被停用即不粘）。
 const k8sDefaultTargetExpert = "specialists/k8s-health"
@@ -512,18 +507,4 @@ func askTargetCluster(creds []string, orig, wp string) targetStep {
 	return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "cluster", Orig: orig, Plan: wp}),
 		question: "要诊断哪个集群？回复序号或集群名",
 		options:  opts, note: "目标=K8s 集群，待选集群"}
-}
-
-// parseTargetAsk 拆挂起标记 "state|origTarget|wantPlan"（旧格式/跨版本存量挂起态只有
-// state 段时按无决策点处理——消解衔接照常，无原路由可恢复则按回答自身分类）。
-func parseTargetAsk(v string) (state, origTarget, wantPlan string) {
-	parts := strings.SplitN(v, "|", 3)
-	state = parts[0]
-	if len(parts) > 1 {
-		origTarget = parts[1]
-	}
-	if len(parts) > 2 {
-		wantPlan = parts[2]
-	}
-	return
 }

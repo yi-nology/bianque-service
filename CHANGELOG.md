@@ -3,6 +3,39 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-07 · 批次二百一十 · 兼容逻辑全量清扫（老版本退役）
+
+### Removed
+- **pending_input 遗留列全链退役**（批 107 挂账「列撤除批再删」兑现）：模型字段、
+  `MigratePendingInputLegacy` 启动迁移、fork 在途承接兼容读一并删除；`repo.Migrate`
+  增 `dropLegacyColumns` 双方言（sqlite pragma / PG information_schema）显式
+  `DROP COLUMN`——AutoMigrate 只增不删，退役列须显式撤。
+- **pending_clarify 三代格式读路径**：@term:/@done:/@target: 前缀协议与裸关键词懒解析
+  退役，列内容唯一合法形态=PendingState JSON（写入端本就恒 JSON；disambig 落列同步
+  JSON 化，事件 payload 保持裸词零前端变化）；非 JSON 挂起值按无挂起处理。
+- **runner legacy 内置工具注入通道**：按 slug 的 `WithBuiltinTools` 双轨删除，内置工具
+  唯一来源=`server: platform` 授予（seed 三 def 已声明授予，去重逻辑保留防重复 allow）；
+  `platform/memory` 空转键清。
+- **LoadFS 兼容壳**（生产零调用点实证）：测试调用点机械替换为
+  `LoadExperts(SeedFS(), depth)`。
+- **受审执行 shell 回退**：terminal-assistant `shell_execute` 回退删除（旧版
+  bianque-tools 容忍）——ask-ops `run_approved_command` 是受审执行唯一通道，未装配
+  即报错指引，无凭据旁路。
+- **markettool 旧形态容忍**：hub 检索缺索引现场扫描降级删除（索引唯一事实源，hub CI
+  checkIndex 门禁对账）；API 登录顶层 token 非信封形态兼容删除；conf-merge 退役子命令
+  删除（零调用方）。锁缺失跳过经核实**保留**——hub 仓现行不带锁，属常态非旧版容忍。
+- **a2ax v0.2 card 路径回落**：`.well-known/agent.json` 兼容删除，只认 v0.3
+  `agent-card.json`。
+- **identity 容忍窗**：use_skill 无自证字段出参透传删除（自证自 agentkit v0.10.3 恒在），
+  无 name 出参按名字错配处置。
+- **lark 死函数**：`validateCredentialRef`（零调用方）删除；lark kind 本身是一等通道保留。
+- **前端旧深链翻译**：`LEGACY_VIEW_HASH`（#/chains、#/automation）与 SettingsView
+  `?tab=chains` 重定向删除；`settingsHashOf` 资产键翻译为现行导航机制保留。
+
+### 验证
+全量 go test 54 包绿（含迁移/挂起态/runner 授予面改写用例）+ 成对构建 + archcheck 过 +
+tsc/eslint/gofmt 干净；e2e 全量在干净 worktree 验后随发版注记收口。
+
 ## [Phase④] - 2026-10-07 · 批次二百零七/二百零八 · GE 通用轨提质双批（通用执行一期 + 迭代勘探）
 
 ### Added

@@ -15,13 +15,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// pending_clarify 前缀标记：标准化反问的挂起/已消解态（复用 bq_session.pending_clarify 列，
-// 无前缀 = 既有消歧关键词，向后兼容）。
-const (
-	termAskPrefix  = "@term:" // 值="词条|原路由|wantPlan"：已反问待消解（携带被中断的原决策点）
-	termDonePrefix = "@done:" // 值=词条 word：已反问已消解，输入仍命中同词条期间持续抑制（防隔轮追问循环），不再命中即解除
-)
-
 // refinedRe LLM 细分维度合法性（拉丁键）；中文细分走 clarify 消解路径不经此处。
 var refinedRe = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 
@@ -276,20 +269,6 @@ func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto
 	dec.Priority = "P5"
 	dec.Reason = "症状「" + e.Word + "」维度模糊，标准化反问补齐（原路由 " + orig + "）"
 	return true
-}
-
-// parseTermAsk 拆挂起标记 "word|origTarget|wantPlan"。旧格式（无管道，跨版本存量挂起态）
-// 只回词条：消解衔接照常，无决策点可恢复——平滑降级为既有行为。
-func parseTermAsk(ask string) (word, origTarget, wantPlan string) {
-	parts := strings.SplitN(ask, "|", 3)
-	word = parts[0]
-	if len(parts) > 1 {
-		origTarget = parts[1]
-	}
-	if len(parts) > 2 {
-		wantPlan = parts[2]
-	}
-	return
 }
 
 // restoreTermDecisionPoint 反问消解后恢复原决策点：反问因走向故障链/方案意图而触发，

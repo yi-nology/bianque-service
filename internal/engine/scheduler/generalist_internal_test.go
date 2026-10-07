@@ -13,7 +13,8 @@ import (
 // newInternalFixture 最小调度器（assessModeNote 只触及 Reg/Chains，无 DB/Runner 依赖）。
 func newInternalFixture(t *testing.T) *Scheduler {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

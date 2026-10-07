@@ -52,7 +52,8 @@ func (s *semStub) Dim() int { return 0 } // 桩维度随构建动态，路由面
 // 注意 stub 判空须在接口转换前——typed-nil 包进 rag.Embedder 后 != nil。
 func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*scheduler.IntentRouter, *agents.Registry) {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,8 @@ func TestSemanticPlugGate(t *testing.T) {
 // TestSemanticFaceBuildFailureCloses 端点故障时面构建失败=层关闭（后续 Classify 不再
 // 尝试，旁路路径零开销）。
 func TestSemanticFaceBuildFailureCloses(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

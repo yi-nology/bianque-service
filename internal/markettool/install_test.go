@@ -89,7 +89,7 @@ func TestDestInstall(t *testing.T) {
 	}
 }
 
-// 批次一百：skills-lock computedHash 校验——一致过/篡改拒/无锁跳过（旧 hub 兼容）。
+// 批次一百：skills-lock computedHash 校验——一致过/篡改拒/无锁跳过（hub 常态）。
 func TestVerifyLockAt(t *testing.T) {
 	root := t.TempDir()
 	packDir := writeMiniPack(t, root, "demo")
@@ -139,7 +139,7 @@ func TestVerifyLockAt(t *testing.T) {
 	if err := verifyLockAt(root, packDir); err == nil || !strings.Contains(err.Error(), "缺失") {
 		t.Fatalf("锁文件缺失应拒: %v", err)
 	}
-	// 无锁 → 跳过（旧 hub 兼容）
+	// 无锁 → 跳过（hub 常态）
 	root2 := t.TempDir()
 	packDir2 := writeMiniPack(t, root2, "demo")
 	if err := verifyLockAt(root2, packDir2); err != nil {

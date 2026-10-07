@@ -84,7 +84,8 @@ func TestFoldDisabledByConfig(t *testing.T) {
 
 func foldTestSched(t *testing.T, db *gorm.DB, m *llm.MockChatModel, threshold int) *Scheduler {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
@@ -122,7 +123,8 @@ func TestFoldPressureTriggersLLMSummary(t *testing.T) {
 func TestFoldBreakerAfterThreeFailures(t *testing.T) {
 	db := compactTestDB(t)
 	m := &errModel{} // Generate/Stream 一律报错：runner 的散文兜底也救不回，走环节失败降级
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}

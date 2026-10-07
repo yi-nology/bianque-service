@@ -5,7 +5,7 @@ package markettool
 //	index-gen  扫 hub packs/ 生成仓根 index.json 机器可读索引（对标 Claude Code
 //	           marketplace.json：name/version/experts/description 一次可查，不必翻仓）；
 //	           hub validator 对账门禁（checkIndex）保证索引与 packs/ 不漂移；
-//	search    关键词检索 hub 包（有索引用索引；缺索引现场扫描降级=旧 hub 兼容）；
+//	search    关键词检索 hub 包（索引为唯一事实源，hub CI checkIndex 对账保真）；
 //	info      单包详情（专家闭包摘要/技能/变更块/链/凭证前提——装机前发现面）；
 //	outdated  已装包 vs hub 远端版本对照（--api 读登记面 / --dest 扫落盘目录），
 //	           对标 npm outdated；install 侧版本落账（provenance resolved_ref/commit）
@@ -170,17 +170,18 @@ func loadHubIndex(bundle string) (hubIndex, error) {
 	return idx, nil
 }
 
-// hubEntries 取 bundle 包清单：索引优先（CI 对账保证可信），缺失/损坏降级现场扫描。
-// 返回是否走了降级，供提示。
-func hubEntries(bundle string) ([]hubIndexEntry, bool, error) {
-	if idx, err := loadHubIndex(bundle); err == nil && len(idx.Packs) > 0 {
-		return idx.Packs, false, nil
+// hubEntries 取 bundle 包清单（检索面）：索引为唯一事实源（hub CI checkIndex 对账
+// 保证可信）；缺失/损坏/空索引即报错——索引已随批次一百三十九成为 hub 仓常驻件，
+// 不再现场扫描降级。
+func hubEntries(bundle string) ([]hubIndexEntry, error) {
+	idx, err := loadHubIndex(bundle)
+	if err != nil {
+		return nil, fmt.Errorf("hub 索引不可用: %w（确认 hub 仓根有 index.json，缺失时 hub 侧 `bq-markettool index-gen` 生成后提交）", err)
 	}
-	entries, notes := scanHubPacks(bundle)
-	for _, n := range notes {
-		fmt.Println("注意:", n)
+	if len(idx.Packs) == 0 {
+		return nil, fmt.Errorf("hub 索引为空（hub 侧重跑 `bq-markettool index-gen` 后提交）")
 	}
-	return entries, true, nil
+	return idx.Packs, nil
 }
 
 func cmdIndexGen(args []string) error {
@@ -250,12 +251,9 @@ func cmdSearch(args []string) error {
 		return err
 	}
 	defer cleanup()
-	entries, degraded, err := hubEntries(bundle)
+	entries, err := hubEntries(bundle)
 	if err != nil {
 		return err
-	}
-	if degraded {
-		fmt.Println("（hub 无 index.json——现场扫描降级；建议 hub 侧 `bq-markettool index-gen` 后提交）")
 	}
 	matched := make([]hubIndexEntry, 0, len(entries))
 	for _, e := range entries {

@@ -70,20 +70,6 @@ func fetchCard(ctx context.Context, base string) (*agentCard, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		// v0.2 兼容：旧路径 agent.json
-		req2, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/.well-known/agent.json", nil)
-		if resp2, err2 := client.Do(req2); err2 == nil {
-			defer func() { _ = resp2.Body.Close() }()
-			if resp2.StatusCode == http.StatusOK {
-				var c agentCard
-				if err := json.NewDecoder(resp2.Body).Decode(&c); err == nil {
-					if c.URL == "" {
-						c.URL = base
-					}
-					return &c, nil
-				}
-			}
-		}
 		return nil, fmt.Errorf("agent card 拉取失败: HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

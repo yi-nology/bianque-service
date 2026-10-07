@@ -79,53 +79,6 @@ func TestReopenTerminalSession(t *testing.T) {
 	}
 }
 
-func TestMigratePendingInputLegacy(t *testing.T) {
-	db, ctx := transitionFixture(t)
-	// 三种存量形态：created 带列文（无队列行）→ 补准入；running 带列文但已有 admitted 行
-	//（接管双写残留）→ 只清列；timed_out 带列文 → 补准入（收尾/恢复路径自然结算）。
-	mkSession(t, db, "s1", model.SessionCreated)
-	mkSession(t, db, "s2", model.SessionRunning)
-	mkSession(t, db, "s3", model.SessionTimedOut)
-	for _, s := range []struct{ id, text string }{
-		{"s1", "存量首输入"}, {"s2", "被双写的旧列"}, {"s3", "超时会话遗留"},
-	} {
-		if err := db.Model(&model.Session{}).Where("session_id = ?", s.id).
-			Update("pending_input", s.text).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "s2", Content: "接管行已在队列"}); err != nil {
-		t.Fatal(err)
-	}
-	n, err := MigratePendingInputLegacy(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 3 {
-		t.Fatalf("应迁移 3 个会话, got %d", n)
-	}
-	// 幂等：二次运行为零。
-	if n2, _ := MigratePendingInputLegacy(ctx, db); n2 != 0 {
-		t.Fatalf("迁移应幂等, 二次迁移 %d", n2)
-	}
-	var rows []model.SessionInput
-	db.Where("session_id IN ?", []string{"s1", "s2", "s3"}).Order("id ASC").Find(&rows)
-	// s1/s3 补准入；s2 只清列（接管行不重复）。
-	if len(rows) != 3 {
-		t.Fatalf("应恰 3 行（s1/s2 原有/s3）, got %d", len(rows))
-	}
-	for _, r := range rows {
-		if r.SessionID == "s2" && r.Content != "接管行已在队列" {
-			t.Fatalf("s2 不应重复准入, got %q", r.Content)
-		}
-	}
-	var left []model.Session
-	db.Where("pending_input <> ''").Find(&left)
-	if len(left) != 0 {
-		t.Fatalf("迁移后列应全空, 残留 %d", len(left))
-	}
-}
-
 func TestClaimPendingSessionsRequiresAdmittedInput(t *testing.T) {
 	db, ctx := transitionFixture(t)
 	// 有工（created + admitted）认领；无工（created 无队列行）不认领——空轮不变式。

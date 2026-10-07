@@ -35,7 +35,8 @@ type IdentityViolation struct {
 }
 
 // useSkillShape use_skill 出参 shape（对齐 agentkit skill.useSkillOut；只解自证字段，
-// 非 import 复用——守卫必须容忍旧版本无自证字段的出参：版本兼容窗口内透传不拦）。
+// 非 import 复用——自证字段自 agentkit v0.10.3 起恒在，go.mod 单版本钉定无滚动窗口：
+// 旧契约容忍窗已随 2026-10-07 兼容清扫关闭，无自证字段的出参按名字错配处置）。
 type useSkillShape struct {
 	Name     string `json:"name"`
 	Checksum string `json:"checksum"`
@@ -97,9 +98,6 @@ func (g *identityGate) check(ctx context.Context, args, out string) (IdentityVio
 	}
 	if res.Error != "" {
 		return v, false // 业务失败路径（清单外/加载失败），身份无意义
-	}
-	if res.Name == "" {
-		return v, false // 旧契约出参（无自证字段）：版本兼容窗口内透传
 	}
 	v.Resolved = res.Name
 	v.Checksum = res.Checksum

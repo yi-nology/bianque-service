@@ -150,11 +150,6 @@ func TestIdentityGatePassthrough(t *testing.T) {
 	if res, err := build(bizErr).InvokableRun(context.Background(), `{"name":"x"}`); err != nil || res != bizErr {
 		t.Fatalf("业务错误应透传: %q %v", res, err)
 	}
-	// 旧契约出参（无自证字段）：版本兼容窗口内透传
-	legacy := `{"content":"旧版本全文"}`
-	if res, err := build(legacy).InvokableRun(context.Background(), `{"name":"skill-a"}`); err != nil || res != legacy {
-		t.Fatalf("旧契约应透传: %q %v", res, err)
-	}
 	// 不可解析参数：不越位
 	if res, err := build(`{"name":"skill-a","checksum":"x"}`).InvokableRun(context.Background(), `not-json`); err != nil {
 		t.Fatalf("参数不可解析应放行交工具自报: %q %v", res, err)

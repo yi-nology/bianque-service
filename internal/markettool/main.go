@@ -26,8 +26,6 @@ func Main(args []string) int {
 	}
 	var err error
 	switch args[0] {
-	case "conf-merge":
-		err = cmdConfMerge(args[1:])
 	case "a2a-import":
 		err = cmdA2AImport(args[1:])
 	case "install":
@@ -74,7 +72,6 @@ func usage() {
   bq-markettool pack-expert -url GIT或本地路径 -pack NAME -expert DIR --out ZIP（出迷你包 zip，控制台上传路径）
   bq-markettool seed-sync   -hub HUB_DIR [-repo .] [-packs os-basics] [--apply]
   bq-markettool a2a-import  [-url URL] [-out experts] [-pack a2a-federation]
-  bq-markettool conf-merge  -conf FILE -fragment FILE   （退役中，仅供存量站点）
 
 子命令:
   install     git 仓库/本地目录 → 安装或升级领域包（--api 走插件市场 API 原子安装，
@@ -84,6 +81,5 @@ func usage() {
   outdated    已装 vs hub 远端版本对照（整包按名对；迷你包按血缘对源包版本）
   seed-sync   bianque-hub → 内嵌 seed 单向同步（hub 是唯一编辑点；剥 provenance、
               整目录替换防缝合；缺省 dry-run，--apply 执行）
-  conf-merge  （退役中）把旧版 MCP conf 片段幂等并入目标 conf 的 mcp.servers
 `)
 }

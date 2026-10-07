@@ -124,8 +124,7 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 }
 
 // registerKnowledgeTool 知识检索工具注册（kb 为 nil 或 AsTool 无产出=不注册）。
-func registerKnowledgeTool(kb rag.KnowledgeService, builtin map[string][]tool.BaseTool,
-	builtinRegistry map[string]tool.BaseTool) {
+func registerKnowledgeTool(kb rag.KnowledgeService, builtinRegistry map[string]tool.BaseTool) {
 	if kb == nil {
 		return
 	}
@@ -134,12 +133,11 @@ func registerKnowledgeTool(kb rag.KnowledgeService, builtin map[string][]tool.Ba
 		return
 	}
 	builtinRegistry["search_knowledge"] = kbTool
-	builtin["platform/knowledge-base"] = []tool.BaseTool{kbTool}
 }
 
 // setupWebSearch P5 概念类兜底检索（SearXNG 自建实例；base_url 空=关闭，概念类走引导
-// 话术降级——不注入工具、不派发节点）。必须在 WithBuiltinTools 之前装配。
-func setupWebSearch(cfg *conf.Config, log logx.Logger, builtin map[string][]tool.BaseTool,
+// 话术降级——不注入工具、不派发节点）。必须在 buildRunner 之前装配。
+func setupWebSearch(cfg *conf.Config, log logx.Logger,
 	builtinRegistry map[string]tool.BaseTool) search.Service {
 	if cfg.WebSearch.BaseURL == "" {
 		return nil
@@ -148,7 +146,6 @@ func setupWebSearch(cfg *conf.Config, log logx.Logger, builtin map[string][]tool
 	ws.DefaultTopK = cfg.WebSearch.TopK
 	wsTool := ws.AsTool()
 	builtinRegistry["web_search"] = wsTool
-	builtin["platform/websearch"] = []tool.BaseTool{wsTool}
 	log.Infof("公开资料检索已启用: %s（top_k=%d）——P5 概念类走 websearch 调研", cfg.WebSearch.BaseURL, cfg.WebSearch.TopK)
 	return ws
 }

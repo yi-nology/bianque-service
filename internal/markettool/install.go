@@ -99,7 +99,8 @@ func cmdInstall(args []string) error {
 		return err
 	}
 	// computedHash 校验（批次一百，G11 收官）：远端 bundle 根带 skills-lock.json 时逐条
-	// 复核包内文件 sha256——防远端被篡改/部分提交的包静默上车。锁缺失=旧 hub 兼容跳过。
+	// 复核包内文件 sha256——防远端被篡改/部分提交的包静默上车。hub 仓不带锁=常态跳过
+	//（现行形态，非旧版容忍）。
 	if err := verifyLockAt(bundle, packDir); err != nil {
 		return err
 	}
@@ -520,13 +521,6 @@ func apiLogin(base, user, pass string) (string, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || out.Data.Token == "" {
-		// 兼容非信封形态（顶层 token）
-		var flat struct {
-			Token string `json:"token"`
-		}
-		if json.Unmarshal(raw, &flat) == nil && flat.Token != "" {
-			return flat.Token, nil
-		}
 		return "", fmt.Errorf("登录响应无 token: %s", strings.TrimSpace(string(raw)))
 	}
 	return out.Data.Token, nil
@@ -601,13 +595,14 @@ func compactJSON(raw []byte) string {
 
 // verifyLockAt 远端 bundle 的 skills-lock.json 一致性复核（批次一百，G11；CubePlex
 // computedHash 借鉴）：锁存在时，凡路径落在包目录内的条目重算 sha256 比对——缺失/
-// 不符即拒装（fail 方向安全）；锁缺失=旧 hub 兼容跳过。锁由 hub 侧 seed-sync --apply
-// 生成（批次九十八同格式：{algorithm,files:{rel:{sha256,size}}}）。
+// 不符即拒装（fail 方向安全）。锁由 seed-sync --apply 生成进主仓 seed（批次九十八同
+// 格式：{algorithm,files:{rel:{sha256,size}}}）；hub 仓缺省不带锁（bundle 快照形态
+// 由 hub 仓自定），无锁即跳过复核——现行 hub 的常态路径，非旧版容忍。
 func verifyLockAt(bundle, packDir string) error {
 	lockPath := filepath.Join(bundle, "skills-lock.json")
 	raw, err := os.ReadFile(lockPath)
 	if err != nil {
-		return nil // 无锁=旧 hub 兼容
+		return nil // hub 仓不带锁=常态；带锁则强制复核
 	}
 	var lock struct {
 		Files map[string]struct {

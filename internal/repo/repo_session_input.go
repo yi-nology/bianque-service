@@ -238,46 +238,6 @@ func DiscardSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inp
 	return row.Content, res.RowsAffected > 0, res.Error
 }
 
-// MigratePendingInputLegacy pending_input 列退役迁移（幂等，启动期一次，输入单源化）：
-// 列内仍有文本的会话——无 admitted 行则准入补一条（created 会话的遗留首输入、接管窗口
-// 的在途文本都会被既有收尾/恢复路径自然消费或结算，admitted 行落终态会话不悬挂），
-// 随后清列。列只在迁移与兼容读（fork 在途承接）里出现，新写入路径全部走 bq_session_input。
-func MigratePendingInputLegacy(ctx context.Context, db *gorm.DB) (int, error) {
-	var rows []model.Session
-	if err := db.WithContext(ctx).
-		Where("pending_input <> '' AND pending_input IS NOT NULL").
-		Find(&rows).Error; err != nil {
-		return 0, err
-	}
-	n := 0
-	for i := range rows {
-		err := busyRetry(ctx, db, func(tx *gorm.DB) error {
-			var cnt int64
-			if err := tx.Model(&model.SessionInput{}).
-				Where("session_id = ? AND status = ?", rows[i].SessionID, InputAdmitted).
-				Count(&cnt).Error; err != nil {
-				return err
-			}
-			if cnt == 0 {
-				if err := tx.Create(&model.SessionInput{
-					SessionID: rows[i].SessionID, Status: InputAdmitted,
-					Content: rows[i].PendingInput, //nolint:staticcheck // legacy 承接迁移（行内队列→bq_session_input，列撤除批再删）
-				}).Error; err != nil {
-					return err
-				}
-			}
-			return tx.Model(&model.Session{}).
-				Where("session_id = ?", rows[i].SessionID).
-				Update("pending_input", "").Error
-		})
-		if err != nil {
-			return n, err
-		}
-		n++
-	}
-	return n, nil
-}
-
 // ── 会话目标驻留（P3-1）──
 
 // 目标状态词表。

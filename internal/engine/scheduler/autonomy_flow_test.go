@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -67,7 +68,7 @@ func TestAutonomyHumanDisambigStillAsks(t *testing.T) {
 	if status != model.SessionSucceeded {
 		t.Fatalf("反问轮应引导话术收口: %s", status)
 	}
-	if row.PendingClarify != "审计" || row.PendingQuestion == "" {
+	if ps := scheduler.ParsePendingState(row.PendingClarify); ps.Kind != "disambig" || ps.Word != "审计" || row.PendingQuestion == "" {
 		t.Fatalf("人类会话应保留消歧反问: %q %q", row.PendingClarify, row.PendingQuestion)
 	}
 	p := lastIntentEvent(t, f.db, row.SessionID)
@@ -89,7 +90,7 @@ func TestAutonomyIMPlaneStillAsks(t *testing.T) {
 	if status != model.SessionSucceeded {
 		t.Fatalf("反问轮应引导话术收口: %s", status)
 	}
-	if row.PendingClarify != "审计" || row.PendingQuestion == "" {
+	if ps := scheduler.ParsePendingState(row.PendingClarify); ps.Kind != "disambig" || ps.Word != "审计" || row.PendingQuestion == "" {
 		t.Fatalf("IM 会话首问应保留消歧反问: %q %q", row.PendingClarify, row.PendingQuestion)
 	}
 	p := lastIntentEvent(t, f.db, row.SessionID)

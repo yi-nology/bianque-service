@@ -17,7 +17,8 @@ import (
 
 func testRouter(t *testing.T) *scheduler.IntentRouter {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,8 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 // TestClassifyLLMPlanSlot 槽位化·LLM 面：router 槽位扩展在同一次分类调用里顺带提取
 // plan 槽位——词表静默（无任何 want_plan 关键词）时方案意图来自语义判断，不再恒丢。
 func TestClassifyLLMPlanSlot(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +203,8 @@ func TestClassifyLLMPlanSlot(t *testing.T) {
 // 2026-09-12 仲裁语义：本例 LLM 把「给个修复方案」判给 P6 io-analysis，而方案词归属
 // P1 fault-diagnosis——严格更高优先级的词表翻案（Arbitrated=true），槽位随词表面携带。
 func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +291,8 @@ func TestClassifyWantPlanCoExist(t *testing.T) {
 // TestClassifyLLMWantPlanSlot 真实模式语义面胜出时方案意图同样由确定性槽位补带：
 // LLM 定目标、want_plan 词表定意图槽位（治本靠确定性兜底的既定拍板不变）。
 func TestClassifyLLMWantPlanSlot(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +375,8 @@ func TestClassifyCheckDomain(t *testing.T) {
 // stub 模型捕获分类提示词——除验证三条决策路径外，还锁死"LLM 看到的路由列表
 // 确实由 agents.yaml 生成"（生成逻辑回归时测试变红，mock 全局应答做不到这点）。
 func TestClassifyLLMPath(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +454,8 @@ func TestClassifyLLMPath(t *testing.T) {
 // TestClassifyP0Guard P0 红线确定性守门：红线词命中不咨询 LLM——LLM 把安全诉求判给
 // 低优先级专家或概念自答时红线失守，红线域不赌语义面。stub 未捕获任何调用即证。
 func TestClassifyP0Guard(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +527,8 @@ func TestClassifyTrace(t *testing.T) {
 // TestClassifySuppressedTrace LLM 胜出后的被抢跑词留痕：语义面与词表面分歧直接可见
 // （实弹复盘「负载曲线进巡检」一类问题的取证入口）。
 func TestClassifySuppressedTrace(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +672,8 @@ func TestClassifyPlugGate(t *testing.T) {
 
 func regSlugs(t *testing.T) []string {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -716,7 +724,8 @@ func TestKeywordHitBoundary(t *testing.T) {
 // TestLLMPlanSlotMalformed 畸形槽位值：llmPlanSlot 只认布尔字面量（大小写/空白归一），
 // 其余一律视为幻觉丢弃——「yes」「1」「空」不得入槽（2026-09-12 审查发现的零覆盖路径）。
 func TestLLMPlanSlotMalformed(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -802,7 +811,8 @@ func TestResolveClarifyOrdinal(t *testing.T) {
 // TestClassifyArbitrationStaysLLM 同级不翻案：LLM 分类落点与词表命中同目标/同级时
 // 仍信 LLM（严格更高优先级且目标不同才仲裁），分歧以 trace 留痕（hit=true/winner=false + target）。
 func TestClassifyArbitrationStaysLLM(t *testing.T) {
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,8 +27,8 @@ func (s *Scheduler) routeInput(ctx context.Context, db *gorm.DB, sess *model.Ses
 	// 澄清衔接（clarify 有状态化）：上一轮消歧反问后，用户回答先按挂起的关键词做
 	// 确定性分支匹配——「安全审计」「看看日志」这类回答直派对应专家，不再赌语义面
 	//（此前 mock/确定性模式下此类回答直接降级自答）。未命中（用户换了话题）清掉
-	// 挂起态走正常分类。@term:/@done: 前缀是标准化反问的挂起/抑制态（normalize.go，
-	// 复用本列；无前缀 = 既有消歧关键词，向后兼容）。
+	// 挂起态走正常分类。挂起态列恒 JSON（pending.go 单源；term/done/target/disambig
+	// 四态同构）。
 	// A6 健康检查入口（entry=healthcheck，spec 2026-09-14-aiops-uplift-design §6）：
 	// 发布后自动验证是确定性管道，不经意图路由（路由的 LLM/词表在此没有发言权）；
 	// 零 findings 静默 succeeded 是降噪核心（无事不扰，异常才建会话面）。

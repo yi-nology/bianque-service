@@ -47,7 +47,7 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 }
 
 func migrateAll(ctx context.Context, db *gorm.DB) error {
-	return db.WithContext(ctx).AutoMigrate(
+	if err := db.WithContext(ctx).AutoMigrate(
 		&model.Session{},
 		&model.CaseStep{},
 		&model.Approval{},
@@ -91,7 +91,36 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.ArtifactVersion{},
 		&model.TicketSource{},
 		&model.TicketLink{},
-	)
+	); err != nil {
+		return err
+	}
+	return dropLegacyColumns(ctx, db)
+}
+
+// dropLegacyColumns 启动期退役列清理（AutoMigrate 只增不删，退役列须显式 DROP）。
+// pending_input：待编排输入已单源 bq_session_input（2026-10-03）——行内数据搬移由
+// 原 MigratePendingInputLegacy 每启动执行、存量早已清空；2026-10-07 兼容清扫批撤除
+// 该列本身（模型字段/迁移/兼容读一并退役）。
+func dropLegacyColumns(ctx context.Context, db *gorm.DB) error {
+	var n int
+	switch db.Dialector.Name() {
+	case "sqlite":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM pragma_table_info('bq_session') WHERE name = 'pending_input'`).Scan(&n).Error; err != nil {
+			return err
+		}
+	case "postgres":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM information_schema.columns WHERE table_name = 'bq_session' AND column_name = 'pending_input'`).Scan(&n).Error; err != nil {
+			return err
+		}
+	default:
+		return nil // 未知方言不越位（AutoMigrate 已保证 schema 一致性）
+	}
+	if n == 0 {
+		return nil
+	}
+	return db.WithContext(ctx).Exec(`ALTER TABLE bq_session DROP COLUMN pending_input`).Error
 }
 
 // migrateRetryBackoff 重试前的退避（包级变量仅为测试可缩短）。

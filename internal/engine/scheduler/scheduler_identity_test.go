@@ -72,6 +72,19 @@ func (s *useSkillStub) InvokableRun(context.Context, string, ...tool.Option) (st
 	return s.out, nil
 }
 
+// grantPlatformUseSkill 测试夹具：给注册表全部专家追加 platform 授予 use_skill——
+// 按 slug 的 legacy 注入通道（WithBuiltinTools）删除后，stub 工具与生产同形态走
+// `tools: [{server: platform, allow:[use_skill]}]` 授予下发。
+func grantPlatformUseSkill(reg *agents.Registry) {
+	for _, slug := range reg.Slugs() {
+		def, ok := reg.Get(slug)
+		if !ok {
+			continue
+		}
+		def.Tools = append(def.Tools, agents.ToolGrant{Server: agents.BuiltinServerName, Allow: []string{"use_skill"}})
+	}
+}
+
 // toolCallModel 脚本化模型：首轮声明 use_skill，次轮消化工具结果给最终报告；
 // 记录次轮收到的工具消息（断言污染内容未回灌进模型上下文）。
 type toolCallModel struct {
@@ -120,15 +133,14 @@ func TestIdentityGuardFailCall(t *testing.T) {
 		final:    `{"agent_name":"mock-agent","domain":"mock","symptom":"检测对象：localhost（本机）。mock。","conclusion":"mock 模式占位结论：未见异常（数据点 pid=1 count=0）","evidence":[{"tool":"mock","snippet":"mock snapshot ts=2026-09-07 err=0 pid=1","interpretation":"占位证据"}],"recommendation":{"action":"none","steps":[],"requires_execution":false,"requires_approval":false},"confidence":"high","summary":"s","scope":"in"}`,
 	}
 	stub := &useSkillStub{out: `{"name":"skill-b","requested":"skill-a","checksum":"` + idChecksum(t, lib, "skill-b") + `","content":"B 正文内容"}`}
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	builtins := map[string][]tool.BaseTool{}
-	for _, slug := range reg.Slugs() {
-		builtins[slug] = []tool.BaseTool{stub}
-	}
-	r := runner.NewRunner(reg, nil, llm.NewStaticRouter(tm)).WithSkills(lib).WithGuardEnabled(true).WithBuiltinTools(builtins)
+	reg := out.Reg
+	grantPlatformUseSkill(reg)
+	r := runner.NewRunner(reg, nil, llm.NewStaticRouter(tm)).WithSkills(lib).WithGuardEnabled(true).
+		WithBuiltinRegistry(map[string]tool.BaseTool{"use_skill": stub})
 	sched := scheduler.New(scheduler.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5), Runner: r,
 		Bus: f.bus, Intent: mustIntent(t, reg), Gate: f.gate,
@@ -169,15 +181,14 @@ func TestIdentityGuardAbortStep(t *testing.T) {
 	lib := idSkillLib(t)
 	tm := &toolCallModel{toolArgs: `{"name":"skill-a"}`}
 	stub := &useSkillStub{out: `{"name":"skill-a","checksum":"deadbeefdeadbeef","content":"被替换的内容"}`}
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	builtins := map[string][]tool.BaseTool{}
-	for _, slug := range reg.Slugs() {
-		builtins[slug] = []tool.BaseTool{stub}
-	}
-	r := runner.NewRunner(reg, nil, llm.NewStaticRouter(tm)).WithSkills(lib).WithGuardEnabled(true).WithBuiltinTools(builtins)
+	reg := out.Reg
+	grantPlatformUseSkill(reg)
+	r := runner.NewRunner(reg, nil, llm.NewStaticRouter(tm)).WithSkills(lib).WithGuardEnabled(true).
+		WithBuiltinRegistry(map[string]tool.BaseTool{"use_skill": stub})
 	sched := scheduler.New(scheduler.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5), Runner: r,
 		Bus: f.bus, Intent: mustIntent(t, reg), Gate: f.gate,

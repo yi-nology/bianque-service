@@ -70,7 +70,6 @@ type Runner struct {
 	skills          *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides  map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
 	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
-	builtin         map[string][]tool.BaseTool                                 // 内置工具（按 slug；兼容路径，授予化前遗留）
 	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
 	urlServers      map[string]bool                                            // url 模式 server 集（批次五十三续）
 	urlConcurrency  map[string]string                                          // url server 并发档 serial|annotations|concurrent（批次五十六；nil=全 serial 兼容旧装配）
@@ -139,16 +138,10 @@ func (r *Runner) WithSkillOverrides(m map[string][]string) *Runner {
 	return r
 }
 
-// WithBuiltinTools 注入内置工具（key=agent slug，value=该 agent 可用的非 MCP 工具）。
-// ⚠ 批次五十三续起为兼容路径（seed 只补缺不覆盖，存量包无法自动获得 platform 授予）；
-// 新包一律用 agent.yaml `tools: [{server: platform, allow: [...]}]` 授予驱动。
-func (r *Runner) WithBuiltinTools(m map[string][]tool.BaseTool) *Runner {
-	r.builtin = m
-	return r
-}
-
 // WithBuiltinRegistry 注入平台内置工具注册表（名→工具；agent.yaml
-// `tools: [{server: platform, allow: [...]}]` 授予的解析源）。
+// `tools: [{server: platform, allow: [...]}]` 授予的解析源）。按 slug 的 legacy
+// 注入通道（WithBuiltinTools）已删（2026-10-07 兼容清扫）：内置工具一律授予驱动，
+// 未声明 platform 授予的专家不再拿到内置工具。
 func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
 	r.builtinRegistry = m
 	return r

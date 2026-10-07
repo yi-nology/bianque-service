@@ -41,13 +41,6 @@ export function routeLabel(key: AssetView): string {
   return ROUTES.find((r) => r.key === key)?.label ?? key;
 }
 
-// 旧页面键深链翻译（批次一百七十二工作流统一面）：automation/chains 两键已撤并进工作流页，
-// 旧 hash 原地翻译到对应 Tab——外链/书签/自动化回链不断。键不在 ROUTES，parseViewHash 不认领。
-export const LEGACY_VIEW_HASH: Record<string, string> = {
-  automation: '#/workflows?tab=schedules',
-  chains: '#/workflows?tab=flows',
-};
-
 // adminOnly 判定（in 收窄：as const 联合类型上部分成员才有该字段）。
 export function isAdminOnly(r: (typeof ROUTES)[number]): boolean {
   return 'adminOnly' in r && r.adminOnly === true;

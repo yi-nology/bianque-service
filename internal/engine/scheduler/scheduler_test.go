@@ -46,7 +46,8 @@ func (f fixture) newSchedWithMock(t *testing.T, mock *llm.MockChatModel) *schedu
 // newSchedWithModel 以任意 eino 模型桩重建调度器（取消时序等需自定义模型行为的测试用）。
 func (f fixture) newSchedWithModel(t *testing.T, m einomodel.BaseChatModel) *scheduler.Scheduler {
 	t.Helper()
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,8 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}, &model.InstanceHeartbeat{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
-	reg, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
@@ -655,8 +657,8 @@ func TestClarifyPendingRoundTrip(t *testing.T) {
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after1).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after1.PendingClarify != "审计" {
-		t.Fatalf("反问轮应挂起消歧关键词「审计」: %q", after1.PendingClarify)
+	if ps := scheduler.ParsePendingState(after1.PendingClarify); ps.Kind != "disambig" || ps.Word != "审计" {
+		t.Fatalf("反问轮应挂起消歧关键词（列恒 JSON）: %q", after1.PendingClarify)
 	}
 	// 轮 2：回答「安全审计」→ 确定性衔接直派安全专家，挂起态清除。
 	if err := f.db.Model(&model.Session{}).Where("session_id = ?", sess.SessionID).
@@ -688,7 +690,8 @@ func TestClarifyPendingRoundTrip(t *testing.T) {
 
 	// 场景二：无关回答 → 放弃衔接走正常分类（负载查询 → ask-ops），挂起态同样清除。
 	sess2 := &model.Session{SessionID: "sess-cla-" + randHex(4), CaseID: "0910-cla2",
-		Entry: "incident", Host: "localhost", Status: "created", PendingClarify: "审计"}
+		Entry: "incident", Host: "localhost", Status: "created",
+		PendingClarify: scheduler.EncodePending(scheduler.PendingState{Kind: "disambig", Word: "审计"})}
 	if err := f.db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -763,12 +766,13 @@ func TestClarifyPendingSurvivesRestart(t *testing.T) {
 	if err := f.db.Where("session_id = ?", sess.SessionID).First(&after1).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after1.PendingClarify != "审计" {
-		t.Fatalf("反问轮应挂起消歧关键词: %q", after1.PendingClarify)
+	if ps := scheduler.ParsePendingState(after1.PendingClarify); ps.Kind != "disambig" || ps.Word != "审计" {
+		t.Fatalf("反问轮应挂起消歧关键词（列恒 JSON）: %q", after1.PendingClarify)
 	}
 
 	// 「重启」：全新 Registry/Scheduler/Intent 实例，同一数据库。
-	reg2, err := agents.LoadFS(5)
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg2 := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1012,8 +1016,8 @@ func TestCancelClearsPendingInput(t *testing.T) {
 	if row.Status != "cancelled" {
 		t.Fatalf("应落 cancelled 终态, got %s", row.Status)
 	}
-	if row.PendingInput != "" { //nolint:staticcheck // legacy 列兼容读（fork 承接/迁移语义验证，列撤除批再删）
-		t.Fatalf("取消应清空排队列, got %q", row.PendingInput) //nolint:staticcheck
+	if inputs, ierr := repo.ListAdmittedInputs(context.Background(), f.db, sess.SessionID); ierr != nil || len(inputs) != 0 {
+		t.Fatalf("取消应清空排队列（输入单源队列）: inputs=%d err=%v", len(inputs), ierr)
 	}
 }
 
@@ -1067,7 +1071,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 		t.Fatalf("降级路径第二轮应收敛 succeeded: %s %v", status2, err)
 	}
 	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
-	if row.PendingInput != "" { //nolint:staticcheck // legacy 列兼容读（fork 承接/迁移语义验证，列撤除批再删）
-		t.Fatalf("第二轮认领应消费接管消息, got %q", row.PendingInput) //nolint:staticcheck
+	if inputs, ierr := repo.ListAdmittedInputs(context.Background(), f.db, sess.SessionID); ierr != nil || len(inputs) != 0 {
+		t.Fatalf("第二轮认领应消费接管消息（输入单源队列清空）: inputs=%d err=%v", len(inputs), ierr)
 	}
 }

@@ -2,7 +2,7 @@
 // registry 的启动校验承接被替代项目 check_consistency.py 的 A/C/D 断言：
 // 悬空 allow 引用、slug 唯一性、静态最深链 ≤ MaxDepth——配置错了启动即失败。
 // 平台化（spec 2026-09-10）：专家定义全外置于 experts/ 目录，本包只内嵌 seed 种子模板
-// （init 落盘用，运行时不读）；LoadFS 为兼容壳，生产装配走 LoadExperts(os.DirFS(experts.dir))。
+// （init 落盘用，运行时不读）；生产装配与测试统一走 LoadExperts（外置目录或 SeedFS）。
 package agents
 
 import (
@@ -34,9 +34,9 @@ const (
 
 // BuiltinServerName 内置工具保留 server 名（批次五十三续）：tools 授予
 // `server: platform` 时，Allow 按名解析平台内置工具注册表（script_validate/
-// search_knowledge/web_search 等），不经 MCP 池、不受 mcp 启停影响。与旧
-// 「按 slug 硬编码注入」路径并存兼容（seed 只补缺不覆盖，存量包无法自动获得
-// 授予，Runner 侧按工具名去重防双注入）。
+// search_knowledge/web_search 等），不经 MCP 池、不受 mcp 启停影响。按 slug 的
+// 旧注入通道已随 2026-10-07 兼容清扫删除——授予是唯一来源（重复 allow 由
+// Runner 侧按工具名去重）。
 const BuiltinServerName = "platform"
 
 // ToolGrant 一次 MCP server 的工具白名单授予；Allow 空 = 该 server 全部工具。

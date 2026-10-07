@@ -213,3 +213,15 @@ func MarkSubjectPageDirty(ctx context.Context, db *gorm.DB, subjectKind, subject
 		Where("subject_kind = ? AND subject = ?", subjectKind, subject).
 		Update("dirty", true).Error
 }
+
+// ListDirtySubjectPages 自动重生成扫描（批次二百二十）：置脏的画像行，limit 限
+// 每轮扫描预算。零值 generated_at（备注先行占位行）不在此过滤——gorm 落 sqlite
+// 的零值 time 不保证为 NULL，由调用方 IsZero 兜底。
+func ListDirtySubjectPages(ctx context.Context, db *gorm.DB, limit int) ([]model.MemorySubjectPage, error) {
+	limit = ClampLimitFallback(limit)
+	var out []model.MemorySubjectPage
+	err := db.WithContext(ctx).
+		Where("dirty = ?", true).
+		Order("generated_at ASC").Limit(limit).Find(&out).Error
+	return out, err
+}

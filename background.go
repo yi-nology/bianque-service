@@ -108,6 +108,27 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			loopTicker(ctx, 5*time.Minute, func(ctx context.Context) { d.credSvc.SweepOAuthRefresh(ctx) })
 		})
 	}
+	// 患者画像 dirty 自动重生成 sweep（批次二百二十）：conf 闸缺省关（烧 LLM 钱的面
+	// 显式开），开启时启动 WARN 与 memory_hint 同纪律；每轮限张数，逐行走真实生成链。
+	if d.cfg.Memory.SubjectPageAutoRefresh.Enabled && d.memory != nil {
+		spa := d.cfg.Memory.SubjectPageAutoRefresh
+		interval := spa.IntervalMinutes
+		if interval <= 0 {
+			interval = 30
+		}
+		maxPerRound := spa.MaxPerRound
+		if maxPerRound <= 0 {
+			maxPerRound = 3
+		}
+		d.log.Warnf("memory.subject_page_auto_refresh 已开启：每 %d 分钟扫置脏画像重生成（每轮至多 %d 张，真实 LLM 面）", interval, maxPerRound)
+		app.GoBackground("memory-page-sweep", func(ctx context.Context) {
+			loopTicker(ctx, time.Duration(interval)*time.Minute, func(ctx context.Context) {
+				if n := d.memory.SweepStalePages(ctx, maxPerRound); n > 0 {
+					d.log.Infof("画像自动重生成完成: %d 张", n)
+				}
+			})
+		})
+	}
 	// 定期在线评测（批次一百八十八 R6c，golden 趋势自动化）：interval 到点对配置案例集
 	// 发起一轮真实 LLM 评测（逐案回放+路由自动判分，bq_eval_run 留痕带时间戳=趋势源）。
 	// 上轮未完跳过不重叠（ListRuns 预检 + StartRun 内 TryLock 双保险）；enabled 缺省关。

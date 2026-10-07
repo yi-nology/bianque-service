@@ -40,6 +40,21 @@ interface AddFormValues {
   team_id?: string;
 }
 
+// 深链解析（批次二百二十）：#/memory?subject=<kind>:<subject> 打开画像抽屉——
+// 会话页 SessionHeader「画像」入口的落地形态。subject 值可含冒号（IPv6 地址），
+// 按首个冒号切分；kind 限 host|cluster（与后端画像锚点校验一致，global 无画像语义）。
+// 纯函数导出供测试。
+export function parseSubjectDeepLink(hash: string): { subject_kind: 'host' | 'cluster'; subject: string } | null {
+  const m = hash.match(/^#\/memory\?subject=([^&]+)$/);
+  if (!m) return null;
+  const idx = m[1].indexOf(':');
+  if (idx <= 0) return null;
+  const kind = decodeURIComponent(m[1].slice(0, idx));
+  const subject = decodeURIComponent(m[1].slice(idx + 1));
+  if ((kind !== 'host' && kind !== 'cluster') || !subject.trim()) return null;
+  return { subject_kind: kind, subject };
+}
+
 export function MemoryView() {
   const { message, modal } = AntApp.useApp();
   const [subjects, setSubjects] = useState<MemorySubjectView[]>([]);
@@ -67,6 +82,17 @@ export function MemoryView() {
       const res = await getSubjectPage(s2.subject_kind, s2.subject);
       setProfile(res);
       setNotesDraft(res.user_notes ?? '');
+      // 锚点聚合补拉：深链入口只有 kind+subject（无卡数），统一在此找回真实聚合
+      // 供抽屉头部「N 条生效事实卡」；聚合接口失败不打扰（卡数显示为 0 的瑕疵可忍）。
+      try {
+        const list = await listMemorySubjects();
+        const fresh = (list.items ?? []).find(
+          (x) => x.subject_kind === s2.subject_kind && x.subject === s2.subject,
+        );
+        if (fresh) setPageSubject(fresh);
+      } catch {
+        /* 聚合是元信息增益面 */
+      }
     } catch (e) {
       message.error(errMsg(e, '画像加载失败'));
       setProfile(null);
@@ -160,6 +186,23 @@ export function MemoryView() {
     void loadSubjects();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusTab, subjectFilter]);
+
+  // 深链消费（批次二百二十）：#/memory?subject=<kind>:<subject> 打开画像抽屉。
+  // 挂载处理一次 + hashchange 监听（SPA 同文档 hash 变化不重载，惯例与 App 深链段
+  // 同构）；打开后 replaceState 抹 query——抽屉是瞬态面，刷新/分享不应复开（与
+  // settings?tab 的持久事实源语义相反）。
+  useEffect(() => {
+    const open = () => {
+      const link = parseSubjectDeepLink(window.location.hash);
+      if (!link) return;
+      history.replaceState(null, '', `${window.location.pathname}#/memory`);
+      void openPage({ subject_kind: link.subject_kind, subject: link.subject, active: 0, needs_review: 0, total: 0, updated_at: '' });
+    };
+    open();
+    window.addEventListener('hashchange', open);
+    return () => window.removeEventListener('hashchange', open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try {

@@ -6,7 +6,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
-import { MemoryView } from './MemoryView';
+import { MemoryView, parseSubjectDeepLink } from './MemoryView';
 
 vi.mock('../../api/memory', () => ({
   listMemoryAtoms: vi.fn(async () => ({ items: atomsFixture, total: atomsFixture.length })),
@@ -14,9 +14,20 @@ vi.mock('../../api/memory', () => ({
   createMemoryAtom: vi.fn(),
   deprecateMemoryAtom: vi.fn(async () => undefined),
   resolveMemoryAtom: vi.fn(async () => undefined),
+  getSubjectPage: vi.fn(async (_kind: string, subject: string) => ({
+    subject_kind: 'host',
+    subject,
+    content: '## 概况\n\n（测试画像）该主机病史一切如常。',
+    user_notes: '',
+    mock: false,
+    dirty: false,
+    generated_at: '2026-10-08T10:00:00+08:00',
+  })),
+  generateSubjectPage: vi.fn(),
+  saveSubjectNotes: vi.fn(async () => undefined),
 }));
 
-import { listMemoryAtoms } from '../../api/memory';
+import { listMemoryAtoms, getSubjectPage } from '../../api/memory';
 
 const mockListAtoms = vi.mocked(listMemoryAtoms);
 import type { MemoryAtomView, MemorySubjectView } from '../../api/memory';
@@ -99,5 +110,64 @@ describe('MemoryView', () => {
       expect(last?.subject).toBeUndefined();
       expect(last?.subject_kind).toBeUndefined();
     });
+  });
+});
+
+// 深链解析纯函数（批次二百二十）：会话页 SessionHeader「画像」入口的落地形态。
+describe('parseSubjectDeepLink', () => {
+  it('host/cluster 与含冒号 subject（IPv6）', () => {
+    expect(parseSubjectDeepLink('#/memory?subject=host:node-1')).toEqual({ subject_kind: 'host', subject: 'node-1' });
+    expect(parseSubjectDeepLink('#/memory?subject=cluster:prod-k8s')).toEqual({ subject_kind: 'cluster', subject: 'prod-k8s' });
+    expect(parseSubjectDeepLink('#/memory?subject=host:fd00%3A%3A1')).toEqual({ subject_kind: 'host', subject: 'fd00::1' });
+  });
+  it('非法形态返回 null：非 memory 页/无参数/kind 非法/空 subject', () => {
+    expect(parseSubjectDeepLink('#/sessions')).toBeNull();
+    expect(parseSubjectDeepLink('#/memory')).toBeNull();
+    expect(parseSubjectDeepLink('#/memory?subject=global:x')).toBeNull(); // global 无画像语义（与后端校验一致）
+    expect(parseSubjectDeepLink('#/memory?subject=host:')).toBeNull();
+    expect(parseSubjectDeepLink('#/memory?other=1')).toBeNull();
+  });
+});
+
+// 深链消费（组件级）：挂载带深链 hash 直接开画像抽屉并抹 query。
+describe('MemoryView 深链', () => {
+  beforeAll(() => {
+    window.matchMedia = ((q: string) => ({
+      matches: false, media: q, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+      dispatchEvent() { return false; },
+    })) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    cleanup();
+    window.location.hash = '';
+  });
+
+  it('#/memory?subject=host:node-1 自动开抽屉、抹 query、补拉聚合卡数', async () => {
+    const mockGetPage = vi.mocked(getSubjectPage);
+    window.location.hash = '#/memory?subject=host:node-1';
+    render(
+      <AntApp>
+        <MemoryView />
+      </AntApp>,
+    );
+    expect(await screen.findByText('患者画像')).toBeTruthy(); // 抽屉标题
+    expect(mockGetPage).toHaveBeenCalledWith('host', 'node-1');
+    await waitFor(() => expect(window.location.hash).toBe('#/memory')); // 瞬态面抹 query
+    // 卡数补拉后头部元信息带真实生效数（subjectsFixture node-1 active=2）
+    await screen.findByText(/2 条生效事实卡/);
+    expect(window.location.hash).not.toContain('subject=');
+  });
+
+  it('非法深链不开抽屉', async () => {
+    window.location.hash = '#/memory?subject=global:x';
+    render(
+      <AntApp>
+        <MemoryView />
+      </AntApp>,
+    );
+    await screen.findByText('补录事实'); // 页面正常渲染
+    expect(screen.queryByText('患者画像')).toBeNull(); // 无抽屉
+    expect(window.location.hash).toBe('#/memory?subject=global:x'); // query 原样保留
   });
 });

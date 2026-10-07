@@ -688,12 +688,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 召回闭包：runner assemble 经此取档案正文（engine 不依赖 repo；组合根注入）。
 	// 批次一百一十五团队分层：按会话 team 召回 global+本队 两层（sessionID 泛型参数，
 	// engine 不感知团队语义；会话行查不到/未挂团=仅 global）。
+	// 批次二百二十：画像摘要随段注入——同段共享 memoryRecallHeader 防回声标记与
+	// memory_recalled 观测回调，runner/蒸馏器零触碰；无画像时零噪声。
 	memoryRecall := func(sessionID, host, cluster string) string {
 		teamID := ""
 		if sess, err := repo.GetSession(context.Background(), db, sessionID); err == nil {
 			teamID = sess.TeamID
 		}
-		return memorySvc.RecallForTeam(context.Background(), host, cluster, teamID)
+		block := memorySvc.RecallForTeam(context.Background(), host, cluster, teamID)
+		if digest := memorySvc.SubjectPageDigest(context.Background(), host, cluster); digest != "" {
+			block = strings.TrimSpace(block + "\n\n" + digest)
+		}
+		return block
 	}
 
 	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/

@@ -8,6 +8,7 @@ import { useState } from 'react';
 import type { SessionView } from '../../types/api';
 import type { WireEvent } from '../../types/domain';
 import { useSessionStore } from '../../store/sessionStore';
+import { useAuthStore } from '../../store/authStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
 import { policyModePlain } from '../../utils/vocab';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
@@ -133,10 +134,14 @@ function MemoryTag({ session, readonly = false }: { session: SessionView; readon
 export function SessionHeader({ session, readonly = false }: { session: SessionView; readonly?: boolean }) {
   const needsReview = useSessionStore((s) => s.needsReview);
   const connected = useSessionStore((s) => s.connected);
+  const role = useAuthStore((s) => s.role);
   const { message } = AntApp.useApp();
   const [distilling, setDistilling] = useState(false);
   const [draft, setDraft] = useState<SkillDraftView | null>(null);
   const canDistill = session.status === 'succeeded';
+  // 患者画像入口（批次二百二十）：记忆档案页是 adminOnly 面——入口仅 admin 且非分享
+  // 只读形态渲染（分享页访客点进登录墙是坏体验）；目标未确认（host/cluster 均空）不渲染。
+  const subjectProfileTarget = session.cluster ? `cluster:${session.cluster}` : session.host ? `host:${session.host}` : '';
 
   // 提炼入口：仅 succeeded 会话可触发；草稿拉回后由 RunbookDrawer 展示确认入库。
   const doDistill = () => {
@@ -186,6 +191,20 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
                 </Tag>
               </Tooltip>
             )
+          )}
+          {!readonly && role === 'admin' && subjectProfileTarget && (
+            <Tooltip title="查看该目标的患者画像：历史事实卡综合的病史档案（记忆档案页）">
+              <Button
+                size="small"
+                type="link"
+                style={{ padding: 0, fontSize: 12 }}
+                onClick={() => {
+                  window.location.hash = `#/memory?subject=${encodeURIComponent(subjectProfileTarget)}`;
+                }}
+              >
+                画像
+              </Button>
+            </Tooltip>
           )}
           {session.pinned_expert && (
               <Tooltip title="会话绑定该专家：你的追问直接交给它处理（不再每轮重新分诊）；话题超出其领域时自动改派更合适的专家">

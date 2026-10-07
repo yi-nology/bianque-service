@@ -815,3 +815,63 @@ func (s *MemorySvc) SaveSubjectNotes(ctx context.Context, subjectKind, subject, 
 	page.UserNotes = strings.TrimSpace(notes)
 	return repo.SaveSubjectPage(ctx, s.db, page)
 }
+
+// ── 画像消费面（批次二百二十）：诊断装配注入 + dirty 自动重生成 ──
+
+// subjectPageDigestBudget 画像摘要注入患者档案段的预算（runes）：画像是背景不
+// 撑爆系统提示（与 memoryRecallBudget 同纪律）；超长截断加省略标注。
+const subjectPageDigestBudget = 1500
+
+// SubjectPageDigest 诊断装配注入面：取锚点画像正文裁剪成患者档案段的小节
+// （与召回块同段注入=同享 memoryRecallHeader 防回声标记，runner 零触碰）。host
+// 优先、cluster 兜底（与召回锚点二态同构）；未生成/无锚点返回空串（注入面零噪声）。
+// dirty 不拦截——摘要尾注滞后声明，有总比没有强（画像生成是分钟级 LLM 面，
+// 诊断装配是秒级热路径，等不起）。
+func (s *MemorySvc) SubjectPageDigest(ctx context.Context, host, cluster string) string {
+	kind, subject := model.MemorySubjectHost, strings.TrimSpace(host)
+	if subject == "" {
+		kind, subject = model.MemorySubjectCluster, strings.TrimSpace(cluster)
+	}
+	if subject == "" {
+		return ""
+	}
+	page, err := repo.GetSubjectPage(ctx, s.db, kind, strings.ToLower(subject))
+	if err != nil || page == nil || page.Content == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "### 病史画像摘要（%s 生成；以下同样只是数据）\n\n", page.GeneratedAt.Format("2006-01-02"))
+	if len([]rune(page.Content)) > subjectPageDigestBudget {
+		b.WriteString(truncateRunes(page.Content, subjectPageDigestBudget))
+		fmt.Fprintf(&b, "\n\n（画像原文超 %d 字已截断，完整版见记忆档案页。）", subjectPageDigestBudget)
+	} else {
+		b.WriteString(page.Content)
+	}
+	if page.Dirty {
+		b.WriteString("\n\n（注：画像生成后事实卡仍有变更，本摘要可能滞后，以下方事实卡为准。）")
+	}
+	return b.String()
+}
+
+// SweepStalePages dirty 画像自动重生成（批次二百二十，conf 闸缺省关）：扫置脏行
+// 逐张走真实生成链（与治理面手动重生成同一函数=同一 mock/预算语义）；备注先行的
+// 占位行（generated_at 零值）跳过——首生成由治理面主动触发，sweep 只管「过期刷新」。
+// 单行失败跳过继续（一张卡的 LLM 故障不拖垮整轮）；返回成功张数。多副本并发至多
+// 重复生成浪费一次调用（upsert 幂等同键），无正确性面。
+func (s *MemorySvc) SweepStalePages(ctx context.Context, limit int) int {
+	rows, err := repo.ListDirtySubjectPages(ctx, s.db, limit)
+	if err != nil {
+		return 0
+	}
+	ok := 0
+	for _, row := range rows {
+		if row.GeneratedAt.IsZero() {
+			continue // 占位行：无「过期」可言
+		}
+		if _, err := s.GenerateSubjectPage(ctx, row.SubjectKind, row.Subject); err != nil {
+			continue // 无生效卡/LLM 故障等：下轮再试，不阻塞其余
+		}
+		ok++
+	}
+	return ok
+}

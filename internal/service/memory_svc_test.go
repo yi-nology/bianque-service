@@ -301,3 +301,95 @@ func TestGenerateSubjectPageMock(t *testing.T) {
 		t.Fatal("无生效事实卡应拒")
 	}
 }
+
+// TestSubjectPageDigest 诊断装配注入面（批次二百二十）：无画像零噪声、host 优先
+// cluster 兜底、超长截断标注、dirty 滞后声明。
+func TestSubjectPageDigest(t *testing.T) {
+	db := newMemorySvcDB(t)
+	if err := db.AutoMigrate(&model.MemorySubjectPage{}); err != nil {
+		t.Fatalf("迁移画像表失败: %v", err)
+	}
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	yes := true
+	s.mockOverride = &yes
+	if s.SubjectPageDigest(ctx, "h1", "") != "" {
+		t.Fatal("无画像应返回空串（注入面零噪声）")
+	}
+	if s.SubjectPageDigest(ctx, "", "") != "" {
+		t.Fatal("无锚点应返回空串")
+	}
+	for _, a := range []model.MemoryAtom{
+		{SubjectKind: model.MemorySubjectHost, Subject: "h1", Kind: "fact", Importance: "high", Assertion: "该机已扩容至 64G", Status: model.MemoryAtomActive, CreatedBy: "user"},
+		{SubjectKind: model.MemorySubjectCluster, Subject: "cl1", Kind: "fact", Importance: "medium", Assertion: "该集群已升级至 v2", Status: model.MemoryAtomActive, CreatedBy: "user"},
+	} {
+		if _, _, err := repo.CreateMemoryAtom(ctx, db, &a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.GenerateSubjectPage(ctx, "host", "h1"); err != nil {
+		t.Fatalf("host 画像生成失败: %v", err)
+	}
+	if _, err := s.GenerateSubjectPage(ctx, "cluster", "cl1"); err != nil {
+		t.Fatalf("cluster 画像生成失败: %v", err)
+	}
+	digest := s.SubjectPageDigest(ctx, "h1", "cl1")
+	if !strings.Contains(digest, "病史画像摘要") || !strings.Contains(digest, "该机已扩容至 64G") {
+		t.Fatalf("host 优先注入: %q", digest)
+	}
+	if s.SubjectPageDigest(ctx, "", "cl1") == "" {
+		t.Fatal("cluster 兜底应可注入")
+	}
+	// dirty 滞后声明。
+	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h1")
+	if d := s.SubjectPageDigest(ctx, "h1", ""); !strings.Contains(d, "可能滞后") {
+		t.Fatalf("dirty 应附滞后声明: %q", d)
+	}
+	// 超长截断：直写超预算正文。
+	big := &model.MemorySubjectPage{SubjectKind: model.MemorySubjectHost, Subject: "big",
+		Content: strings.Repeat("长", subjectPageDigestBudget+100), GeneratedAt: time.Now()}
+	if err := repo.SaveSubjectPage(ctx, db, big); err != nil {
+		t.Fatal(err)
+	}
+	if d := s.SubjectPageDigest(ctx, "big", ""); !strings.Contains(d, "已截断") || len([]rune(d)) > subjectPageDigestBudget+100 {
+		t.Fatalf("超长应截断并标注: len=%d", len([]rune(d)))
+	}
+}
+
+// TestSweepStalePages 自动重生成（批次二百二十）：占位行跳过、置脏已生成行走 mock
+// 重生成清脏、无生效卡行失败不阻塞。
+func TestSweepStalePages(t *testing.T) {
+	db := newMemorySvcDB(t)
+	if err := db.AutoMigrate(&model.MemorySubjectPage{}); err != nil {
+		t.Fatalf("迁移画像表失败: %v", err)
+	}
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	yes := true
+	s.mockOverride = &yes
+	if _, _, err := repo.CreateMemoryAtom(ctx, db, &model.MemoryAtom{
+		SubjectKind: model.MemorySubjectHost, Subject: "h1", Kind: "fact", Importance: "high",
+		Assertion: "基线事实", Status: model.MemoryAtomActive, CreatedBy: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GenerateSubjectPage(ctx, "host", "h1"); err != nil {
+		t.Fatalf("首生成失败: %v", err)
+	}
+	// 备注先行的占位行（零 generated_at）与无生效卡的空锚行。
+	if err := s.SaveSubjectNotes(ctx, "host", "h2", "备注先行"); err != nil {
+		t.Fatal(err)
+	}
+	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h3") // 无行 no-op
+	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h1")
+	if got := s.SweepStalePages(ctx, 10); got != 1 {
+		t.Fatalf("仅 h1 应重生成成功: %d", got)
+	}
+	page, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h1")
+	if page.Dirty {
+		t.Fatal("h1 重生成后应清脏")
+	}
+	page2, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h2")
+	if page2 == nil || !page2.Dirty || page2.Content != "" {
+		t.Fatalf("占位行应原样保留: %+v", page2)
+	}
+}

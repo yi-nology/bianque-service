@@ -185,6 +185,18 @@ type Config struct {
 		} `yaml:"memory_hint"`
 	} `yaml:"intent"`
 
+	// Memory 分层记忆平面配置。SubjectPageAutoRefresh 患者画像 dirty 自动重生成
+	//（批次二百二十）：缺省关（烧 LLM 钱的面显式开——配置齐即激活显性化纪律，
+	// 开启时启动 WARN）；开启后后台 sweep 周期扫置脏画像行走真实生成链刷新，
+	// 每轮限张数防 LLM 面风暴。
+	Memory struct {
+		SubjectPageAutoRefresh struct {
+			Enabled         bool `yaml:"enabled"`          // 总闸（缺省 false）
+			IntervalMinutes int  `yaml:"interval_minutes"` // 扫描周期（0=缺省 30）
+			MaxPerRound     int  `yaml:"max_per_round"`    // 每轮重生成上限（0=缺省 3）
+		} `yaml:"subject_page_auto_refresh"`
+	} `yaml:"memory"`
+
 	// Experts 领域包根目录（平台化，spec §3）：专家定义外置唯一事实源；缺失或为空时
 	// 首次启动从内嵌 seed 模板自动落盘（只补缺不覆盖）。默认 ./experts（相对工作目录）。
 	Experts struct {

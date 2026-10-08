@@ -2856,6 +2856,28 @@ echo "${OV_RPT}" | grep -q '"duration_min"' && echo "${OV_RPT}" | grep -q '"fail
 echo "${OV_RPT}" | grep -q '"avg_ms"' && pass "OV-14 模型均耗时列" || fail "OV-14 均耗时缺失"
 echo "${OV_RPT}" | grep -q '"by_team"' && pass "OV-15 团队段字段" || fail "OV-15 团队段缺失"
 
+# ══════ BR 诊断大脑端点面（批次二百二十八收编：基线云桶/对比直方图/AI 叙述守卫）══════
+say "BR 诊断大脑端点面：基线上云往返+幂等+对比直方图+无链叙述"
+BR_SAVE=$(curl -s -m 5 -X POST -H "Content-Type: application/json" "${BASE}/api/v1/brain/baselines" \
+  -d '{"target":"e2e-brain","session_id":"e2e-brain-s1","dist":[1,0,0,0,0,0,0,2,0]}')
+echo "${BR_SAVE}" | grep -q '"code":0' && pass "BR-1 基线上报（新表 upsert）" || fail "BR-1 基线上报失败: $(echo "${BR_SAVE}" | head -c 120)"
+echo "${BR_SAVE}" | grep -q '"samples":1' && pass "BR-2 桶内样本数回显" || fail "BR-2 样本数异常: $(echo "${BR_SAVE}" | head -c 120)"
+BR_GET=$(curl -s -m 5 "${BASE}/api/v1/brain/baselines?target=e2e-brain")
+echo "${BR_GET}" | grep -q 'e2e-brain-s1' && echo "${BR_GET}" | grep -q '"dist":\[1,0,0,0,0,0,0,2,0\]' && pass "BR-3 基线读取往返保真" || fail "BR-3 读取缺失: $(echo "${BR_GET}" | head -c 120)"
+BR_UPS=$(curl -s -m 5 -X POST -H "Content-Type: application/json" "${BASE}/api/v1/brain/baselines" \
+  -d '{"target":"e2e-brain","session_id":"e2e-brain-s1","dist":[9,9,9,9,9,9,9,9,9]}')
+echo "${BR_UPS}" | grep -q '"samples":1' && pass "BR-4 同会话重报幂等（upsert 不增行）" || fail "BR-4 幂等破坏: $(echo "${BR_UPS}" | head -c 120)"
+BR_CMP=$(curl -s -m 5 "${BASE}/api/v1/brain/compare?ids=e2e-brain-s1")
+echo "${BR_CMP}" | grep -q '"code":0' && echo "${BR_CMP}" | grep -q 'e2e-brain-s1' && pass "BR-5 对比直方图回包（零事件=空 counts 占位）" || fail "BR-5 对比失败: $(echo "${BR_CMP}" | head -c 120)"
+BR_SESS=$(create_session "BR 探针：本机负载一句话" query localhost)
+[ -n "${BR_SESS}" ] && pass "BR-6 叙述探针会话建立 (${BR_SESS})" || fail "BR-6 探针会话未建立"
+BR_NAR=$(curl -s -m 10 "${BASE}/api/v1/sessions/${BR_SESS}/brain-narrative")
+echo "${BR_NAR}" | grep -q '"code":0' && pass "BR-7 无链叙述=空串不炸（守卫语义）" || fail "BR-7 叙述端点异常: $(echo "${BR_NAR}" | head -c 120)"
+BR_404=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "${BASE}/api/v1/sessions/sess-nonexistent/brain-narrative")
+# 不存在会话=GetSession NotFound→404 直映（REST 正确语义；000=不可达才是路由缺失）
+[ "${BR_404}" = "404" ] && pass "BR-8 不存在会话=404 语义（路由在位）" || fail "BR-8 端点异常: http=${BR_404}"
+
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

@@ -24,11 +24,19 @@ interface AssetNavState {
 // #/settings?tab=x 的 query 是 SettingsView 的 tab 事实源，规范化抹掉它会把页面打回外观。
 // 已撤并页面键（automation/chains 等）不再翻译（2026-10-07 兼容清扫撤 LEGACY_VIEW_HASH），
 // 解析为 null 回落会话页。
+// 批次二百二十一：翻译时透传 tab 之外的 query 参数（如 #/memory?subject=host:x →
+// #/settings?tab=memory&subject=host:x）——资产页深链参数不再被翻译吞掉。
 function resolveHash(hash: string): { view: AssetView; hash: string } | null {
   const v = parseViewHash(hash);
   if (!v) return null;
   const assetHash = settingsHashOf(v);
-  if (assetHash) return { view: 'settings', hash: assetHash };
+  if (assetHash) {
+    const [, q = ''] = hash.split('?');
+    const params = new URLSearchParams(q);
+    params.delete('tab');
+    const extra = params.toString();
+    return { view: 'settings', hash: extra ? `${assetHash}&${extra}` : assetHash };
+  }
   return { view: v, hash };
 }
 

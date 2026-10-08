@@ -40,12 +40,14 @@ interface AddFormValues {
   team_id?: string;
 }
 
-// 深链解析（批次二百二十）：#/memory?subject=<kind>:<subject> 打开画像抽屉——
-// 会话页 SessionHeader「画像」入口的落地形态。subject 值可含冒号（IPv6 地址），
-// 按首个冒号切分；kind 限 host|cluster（与后端画像锚点校验一致，global 无画像语义）。
-// 纯函数导出供测试。
+// 深链解析（批次二百二十一）：两种形态——
+//   #/memory?subject=<kind>:<subject>            （直访形态；会话页画像入口写入）
+//   #/settings?tab=memory&subject=<kind>:<subject>（assetNav 翻译后落地形态：memory 属
+//    设置组，hash 会被翻译为 settings?tab，subject 经翻译层透传保留）
+// subject 值可含冒号（IPv6），按首个冒号切分；kind 限 host|cluster（与后端画像锚点
+// 校验一致，global 无画像语义）。纯函数导出供测试。
 export function parseSubjectDeepLink(hash: string): { subject_kind: 'host' | 'cluster'; subject: string } | null {
-  const m = hash.match(/^#\/memory\?subject=([^&]+)$/);
+  const m = hash.match(/^#\/(?:memory|settings\?tab=memory)[?&]subject=([^&]+)$/);
   if (!m) return null;
   const idx = m[1].indexOf(':');
   if (idx <= 0) return null;
@@ -187,15 +189,20 @@ export function MemoryView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusTab, subjectFilter]);
 
-  // 深链消费（批次二百二十）：#/memory?subject=<kind>:<subject> 打开画像抽屉。
-  // 挂载处理一次 + hashchange 监听（SPA 同文档 hash 变化不重载，惯例与 App 深链段
-  // 同构）；打开后 replaceState 抹 query——抽屉是瞬态面，刷新/分享不应复开（与
-  // settings?tab 的持久事实源语义相反）。
+  // 深链消费（批次二百二十一）：#/memory?subject=… 直访或 #/settings?tab=memory&subject=…
+  //（assetNav 翻译后形态）打开画像抽屉。挂载处理一次 + hashchange 监听（SPA 同文档
+  // hash 变化不重载，惯例与 App 深链段同构）；打开后 replaceState 抹 subject 参数——
+  // 抽屉是瞬态面，刷新/分享不应复开；抹法按参数级删（保留 tab 等其余 query，hash
+  // 基础形态不动，避免与设置页 tab 事实源打架）。
   useEffect(() => {
     const open = () => {
       const link = parseSubjectDeepLink(window.location.hash);
       if (!link) return;
-      history.replaceState(null, '', `${window.location.pathname}#/memory`);
+      const [base, q = ''] = window.location.hash.split('?');
+      const params = new URLSearchParams(q);
+      params.delete('subject');
+      const rest = params.toString();
+      history.replaceState(null, '', `${window.location.pathname}${base}${rest ? `?${rest}` : ''}`);
       void openPage({ subject_kind: link.subject_kind, subject: link.subject, active: 0, needs_review: 0, total: 0, updated_at: '' });
     };
     open();

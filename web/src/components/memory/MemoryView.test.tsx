@@ -113,16 +113,21 @@ describe('MemoryView', () => {
   });
 });
 
-// 深链解析纯函数（批次二百二十）：会话页 SessionHeader「画像」入口的落地形态。
+// 深链解析纯函数（批次二百二十一）：会话页 SessionHeader「画像」入口的落地形态。
 describe('parseSubjectDeepLink', () => {
-  it('host/cluster 与含冒号 subject（IPv6）', () => {
+  it('直访形态：host/cluster 与含冒号 subject（IPv6）', () => {
     expect(parseSubjectDeepLink('#/memory?subject=host:node-1')).toEqual({ subject_kind: 'host', subject: 'node-1' });
     expect(parseSubjectDeepLink('#/memory?subject=cluster:prod-k8s')).toEqual({ subject_kind: 'cluster', subject: 'prod-k8s' });
     expect(parseSubjectDeepLink('#/memory?subject=host:fd00%3A%3A1')).toEqual({ subject_kind: 'host', subject: 'fd00::1' });
   });
-  it('非法形态返回 null：非 memory 页/无参数/kind 非法/空 subject', () => {
+  it('翻译后落地形态（assetNav 把 memory 翻译为 settings?tab=memory，subject 透传）', () => {
+    expect(parseSubjectDeepLink('#/settings?tab=memory&subject=host:node-1')).toEqual({ subject_kind: 'host', subject: 'node-1' });
+    expect(parseSubjectDeepLink('#/settings?tab=memory&subject=cluster:c1')).toEqual({ subject_kind: 'cluster', subject: 'c1' });
+  });
+  it('非法形态返回 null：非画像页/无参数/kind 非法/空 subject', () => {
     expect(parseSubjectDeepLink('#/sessions')).toBeNull();
     expect(parseSubjectDeepLink('#/memory')).toBeNull();
+    expect(parseSubjectDeepLink('#/settings?tab=memory')).toBeNull(); // 无 subject 不开抽屉
     expect(parseSubjectDeepLink('#/memory?subject=global:x')).toBeNull(); // global 无画像语义（与后端校验一致）
     expect(parseSubjectDeepLink('#/memory?subject=host:')).toBeNull();
     expect(parseSubjectDeepLink('#/memory?other=1')).toBeNull();

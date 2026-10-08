@@ -265,7 +265,13 @@ func Register(r *server.Hertz) {
 			}
 			{
 				_knowledge := _v1.Group("/knowledge", _knowledgeMw()...)
+				_knowledge.GET("/doc", append(_getknowledgedocMw(), bianque.GetKnowledgeDoc)...)
+				_doc := _knowledge.Group("/doc", _docMw()...)
+				_doc.POST("/delete", append(_deleteknowledgedocMw(), bianque.DeleteKnowledgeDoc)...)
+				_knowledge.POST("/doc", append(_createknowledgedocMw(), bianque.CreateKnowledgeDoc)...)
+				_knowledge.GET("/docs", append(_listknowledgedocsMw(), bianque.ListKnowledgeDocs)...)
 				_knowledge.GET("/search", append(_searchknowledgeMw(), bianque.SearchKnowledge)...)
+				_knowledge.GET("/status", append(_knowledgestatusMw(), bianque.KnowledgeStatus)...)
 			}
 			{
 				_memory := _v1.Group("/memory", _memoryMw()...)

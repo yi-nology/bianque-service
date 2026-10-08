@@ -2033,6 +2033,53 @@ print('K2-hit')" 2>/dev/null | grep -q "K2-hit" && { K2_HIT=1; break; }
   sleep 2
 done
 [ "$K2_HIT" = "1" ] && pass "K2 飞轮归档可检索（探针命中）" || fail "K2 检索未命中: $K_RES"
+
+# ── K2b 知识文档管理面（批次二百三十四：status 显形/docs 清单/doc 切块预览/create/delete）──
+say "K2b 知识文档管理面（status/docs/doc/create/delete）"
+K_ST=$(curl -s -m 5 "$BASE/api/v1/knowledge/status")
+echo "$K_ST" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+assert d['enabled'] is True, 'status.enabled 应为 true'
+assert d['backend'] in ('local','hybrid','milvus'), 'backend 形态异常: '+str(d['backend'])
+assert d['total_docs'] >= 1 and d['cases_docs'] >= 1, '语料计数异常'
+print('K2b-status')" 2>/dev/null | grep -q "K2b-status" && pass "K2b status 显形（backend/语料构成）" || fail "K2b status 异常: $K_ST"
+
+K_DOCS=$(curl -s -m 5 "$BASE/api/v1/knowledge/docs")
+echo "$K_DOCS" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+probe=[x for x in d['docs'] if x['path']=='cases/e2e-kb-probe.md']
+assert probe, '探针文档不在清单'
+assert probe[0]['source']=='cases', '探针来源应为 cases'
+assert '知识探针' in probe[0]['title'], '标题提取失真: '+probe[0]['title']
+assert d['total']==len(d['docs']), 'total 与清单不一致'
+print('K2b-docs')" 2>/dev/null | grep -q "K2b-docs" && pass "K2b docs 清单（路径/来源/标题）" || fail "K2b docs 异常: $K_DOCS"
+
+K_DOC=$(curl -s -m 5 "$BASE/api/v1/knowledge/doc?path=cases%2Fe2e-kb-probe.md")
+echo "$K_DOC" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+assert d['chunk_count'] >= 1 and any('e2e 知识探针' in c for c in d['chunks']), '切块预览异常'
+print('K2b-doc')" 2>/dev/null | grep -q "K2b-doc" && pass "K2b doc 内容+切块预览（与索引同源）" || fail "K2b doc 异常: $K_DOC"
+
+K_CR=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/knowledge/doc" -d '{"name":"e2e-kb-create","content":"# e2e 创建探针\n\ncreate-probe-4f7a 标记词"}')
+echo "$K_CR" | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+assert d['name']=='e2e-kb-create.md', '文件名补后缀失真: '+d['name']
+assert d['chunk_count'] >= 1, 'create 返回缺切块'
+print('K2b-create')" 2>/dev/null | grep -q "K2b-create" && pass "K2b create（写盘+.md 补后缀+进索引）" || fail "K2b create 异常: $K_CR"
+
+# 寻址面穿越拒绝（create 文件名是消毒取 base 语义；path 寻址端点才是严格拒绝）
+K_BAD1=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$BASE/api/v1/knowledge/doc?path=..%2Fescape.md")
+K_BAD2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/knowledge/doc/delete" -d '{"path":"cases/../../escape.md"}')
+{ [ "${K_BAD1}" = "400" ] || [ "${K_BAD1}" = "403" ]; } && { [ "${K_BAD2}" = "400" ] || [ "${K_BAD2}" = "403" ]; } \
+  && pass "K2b 寻址穿越拒绝（doc=${K_BAD1} delete=${K_BAD2}）" || fail "K2b 穿越未拒: doc=${K_BAD1} delete=${K_BAD2}"
+
+K_DL=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/knowledge/doc/delete" -d '{"path":"e2e-kb-create.md"}')
+echo "$K_DL" | grep -q '"path":"e2e-kb-create.md"' && pass "K2b delete（删盘+向量面条件删除）" || fail "K2b delete 异常: $K_DL"
+
 rm -f "$BQ_KNOWLEDGE_DIR"/cases/e2e-kb-probe.md
 
 # ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，

@@ -3,6 +3,40 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-08 · 批次二百三十四 · 知识库控制台行业对标升级（文档管理面+状态显形+召回测试增强）
+
+### Added
+- **知识文档管理面**（对标 Dify/FastGPT/RAGFlow——行业知识库页第一公民是文档为中心
+  的管理面，此前本页只有检索一个功能）：`GET /api/v1/knowledge/docs` 全量清单
+  （路径/来源 cases|manual/组键单源 internal/kbgroup/大小/updated_at 降序）、
+  `GET /api/v1/knowledge/doc` 内容+切块只读预览（agentkit v0.14.2 ChunkPreview——
+  与索引侧 chunkMarkdown 同一状态机，预览与实际索引不分叉）、`POST /api/v1/knowledge/doc`
+  新建（文件名消毒取 base+.md 补后缀；milvus 形态 IndexFiles 单文件增量+词料路重建、
+  纯 local 全量 Rescan 毫秒级；同名 409）、`POST /api/v1/knowledge/doc/delete` 删除
+  （POST 带 body 对齐 credentials/delete 先例；milvus DeleteFile 定点+LocalRescan
+  单路重建——不走全量 Rescan，hybrid 全量重索引 22min 实测删除面不需要）。
+- **agentkit v0.14.4 Local 检索 Score 回填**：topKChunks 排序后丢分值，Chunk.Score
+  恒 0——控制台分值列/工具面展示全空（真机视检抓出）。
+- **状态显形面** `GET /api/v1/knowledge/status`：backend（local|hybrid|milvus|disabled）/
+  embedding 模型与维度/语料构成（总数/案例/手册）/知识组数/飞轮同组上限。控制台状态条
+  同步落地，替代硬编码「TF-IDF 检索」失实文案（生产 rag.backend=milvus hybrid 在案）。
+- **检索命中 heading 出处**：KnowledgeHitView 增 heading 字段（命中块所属章节标题），
+  控制台命中列表徽标注明出处；topK 前端可调（8/16/32）+分值口径提示（hybrid=RRF
+  融合分，跨后端不可横比）。
+
+### Security
+- 写面 requireAdmin（对齐 credentials 治理面）+ blockedShareReader；寻址端点防穿越：
+  `..` 段先于 path.Clean 判（Clean 会把 `../x.md` 折叠成根内 x.md——不逃逸但静默换位，
+  删除面拒绝静默换位）+markdown 后缀白名单+Join 后前缀双校验。
+
+### Tests
+- agentkit ChunkPreview 单测（块数/标题归属/空输入）；handler 四纯函数测试
+  （safeKnowledgeDocPath 穿越/后缀、sanitizeKnowledgeDocName、listKnowledgeDocs
+  来源与组键、切块预览标注）；KnowledgeView 组件测试 5/5（状态显形/heading 出处/
+  未启用降级/来源徽标+匿名无写面/admin 写面+切块抽屉；mockResolvedValue 渗漏教训在案
+  ——clearAllMocks 不还原覆写，文档管理用例显式重设）；e2e K2b 新段六断言
+  （status/docs/doc/create/穿越拒绝/delete）。
+
 ## [Phase④] - 2026-10-08 · 批次二百三十 · 语义路由层查询侧 instruction 前缀+独立 embedding 覆盖段
 
 ### Added

@@ -1162,3 +1162,33 @@ func _getbrainnarrativeMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _deleteknowledgedocMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getknowledgedocMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createknowledgedocMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listknowledgedocsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _knowledgestatusMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _docMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

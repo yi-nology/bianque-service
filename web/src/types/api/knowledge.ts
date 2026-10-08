@@ -2,16 +2,21 @@
 // 注释随 IDL 行内注释搬运；可选性语义：无 optional 键=wire 恒在（required）。
 
 // knowledge.thrift — 知识检索域契约（K2 知识检索 API + 控制台知识页，2026-09-19）。
-// 数据源=本机 rag.Local（TF-IDF，零外部依赖；与 platform/knowledge-base agent 工具同源），
-// knowledge/cases/ 知识飞轮归档自动进索引（rag.Rescan）。KB 未配置（knowledge.dir 空/不可用）
-// 时 enabled=false，前端展示降级说明而非报错。
+// 数据源=rag 后端（local=TF-IDF 零依赖 / hybrid=milvus 向量+TF-IDF RRF / milvus，rag.backend
+// 选择；与 platform/knowledge-base agent 工具同源），knowledge/cases/ 知识飞轮归档自动进
+// 索引（rag.Rescan）。KB 未配置（knowledge.dir 空/不可用）时 enabled=false，前端展示降级
+// 说明而非报错。
+// 批次二百三十四（行业对标 Dify/FastGPT/RAGFlow 文档管理面）：状态显形（KnowledgeStatus）
+// + 文档管理（docs/doc 列表/预览/新建/删除，文件级幂等索引）。
 export interface KnowledgeHitView {
   // 文档相对路径（knowledge/ 下）
   doc: string;
   // 命中片段（截断）
   snippet: string;
-  // TF-IDF 相关度
+  // 相关度（后端相关：TF-IDF 原始分 / hybrid RRF 融合分，跨后端不可横比）
   score: number;
+  // 命中块所属章节标题（空=文档无标题结构）
+  heading: string;
 }
 
 export interface KnowledgeSearchReq {
@@ -28,5 +33,89 @@ export interface KnowledgeSearchView {
   total_docs: number;
   // topK 命中（score 降序）
   hits: KnowledgeHitView[];
+}
+
+// 知识库运行形态与规模元信息（批次二百三十四状态显形面；行业对标 Dify 知识库设置+
+// FastGPT 训练状态的最小集——后端形态/向量面配置/语料构成/飞轮治理）
+export interface KnowledgeStatusView {
+  // 检索面是否可用（KB 非 nil）
+  enabled: boolean;
+  // local|hybrid|milvus|disabled
+  backend: string;
+  // 向量面 embedding 模型（local=空）
+  embedding_model: string;
+  // 向量维度（0=未配）
+  embedding_dim: number;
+  // 索引文档总数（.md/.markdown）
+  total_docs: number;
+  // 飞轮归档案例数（cases/ 下）
+  cases_docs: number;
+  // 手册类文档数（cases/ 外）
+  manual_docs: number;
+  // 知识组数（组键单源 internal/kbgroup，仅案例文档参与）
+  group_count: number;
+  // 飞轮同组饱和上限（0=关闭去重）
+  flywheel_cap: number;
+  // 知识目录（相对工作目录）
+  dir: string;
+}
+
+export interface KnowledgeDocView {
+  // 文件名（含相对子目录，如 0908-abcd.md）
+  name: string;
+  // 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
+  path: string;
+  // cases（飞轮归档）|manual（手册/人工）
+  source: string;
+  // 首个一级标题或首行（截 80 字）
+  title: string;
+  // 知识组键（internal/kbgroup；空=非案例格式）
+  group: string;
+  size_bytes: number;
+  // unix 秒
+  updated_at: number;
+}
+
+export interface KnowledgeDocListView {
+  // 全量文档数（docs 数组同值；量级 ~10^3 全量直返）
+  total: number;
+  // updated_at 降序
+  docs: KnowledgeDocView[];
+}
+
+export interface KnowledgeDocQueryReq {
+  // 相对 knowledge 根（穿越校验后端做）
+  path: string;
+}
+
+export interface KnowledgeDocContentView {
+  // 文件名
+  name: string;
+  path: string;
+  // 全文（超 256KB 截断标注）
+  content: string;
+  // 切块数（标题状态机只读预览，与索引侧同源）
+  chunk_count: number;
+  // 切块预览（每块截 300 字；heading 前缀【】标注）
+  chunks: string[];
+}
+
+export interface KnowledgeDocCreateReq {
+  // 文件名（.md 缺省自动补；禁止路径分隔符，落 knowledge 根）
+  name: string;
+  // markdown 全文（粘贴或前端读本地文件）
+  content: string;
+}
+
+export interface KnowledgeDocDeleteReq {
+  // 相对 knowledge 根（cases/xxx.md 可删）
+  path: string;
+}
+
+export interface KnowledgeDocDeleteView {
+  // 已删路径
+  path: string;
+  // 向量面定点删除是否执行（无向量面=false，词料路重扫兜底）
+  vector_removed: boolean;
 }
 

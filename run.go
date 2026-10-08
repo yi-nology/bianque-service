@@ -1128,6 +1128,33 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	brainSvc := service.NewBrainSvc(db)
 	brainSvc.SetLLM(models) // 病灶链 AI 叙述（二百二十四；models=平台 LLM 路由单源）
+	// 知识文档管理面元信息（批次二百三十四）：从 kbPlane 装配产物透传操作缝——
+	// 后端形态字符串按装配分支对齐 run_knowledge.go 的 boot 日志口径。
+	kbBackend := "local"
+	switch {
+	case kbp.KB == nil:
+		kbBackend = "disabled"
+	case kbp.Milvus != nil && kbp.Local != nil:
+		kbBackend = "hybrid"
+	case kbp.Milvus != nil:
+		kbBackend = "milvus"
+	}
+	kbPlane := &bianquehandlers.KBMeta{
+		Backend:    kbBackend,
+		Milvus:     kbp.Milvus,
+		Rescan:     kbp.Rescan,
+		IndexFiles: kbp.IndexFiles,
+		EmbedModel: cfg.RAG.Embedding.Model,
+		EmbedDim:   cfg.RAG.Embedding.Dim,
+	}
+	if kbp.Local != nil {
+		kbPlane.LocalRescan = kbp.Local.Rescan
+	}
+	if cfg.Knowledge.FlywheelGroupCap != nil {
+		kbPlane.FlywheelCap = *cfg.Knowledge.FlywheelGroupCap
+	} else {
+		kbPlane.FlywheelCap = 5 // 与 background.go 飞轮闸缺省一致（单源挂账=拆常量共享）
+	}
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals,
 		Hosts:   hostsSvc,
@@ -1138,7 +1165,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		IM:          imSvc,
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, Bus: bus, Hub: hub, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
 		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

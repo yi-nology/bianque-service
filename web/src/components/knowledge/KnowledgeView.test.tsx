@@ -1,9 +1,18 @@
-// KnowledgeView 组件测试（jsdom）：mock API 层，验证元信息展示/检索命中列表/未启用降级。
+// KnowledgeView 组件测试（jsdom）：mock API 层，验证状态显形面（后端形态/语料构成）/
+// 召回测试命中（heading 出处/topK）/未启用降级/文档管理表（来源徽标+admin 写面）。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { KnowledgeView } from './KnowledgeView';
-import { searchKnowledge, type KnowledgeSearchView } from '../../api/knowledge';
+import {
+  getKnowledgeDoc,
+  getKnowledgeStatus,
+  listKnowledgeDocs,
+  searchKnowledge,
+  type KnowledgeSearchView,
+  type KnowledgeStatusView,
+} from '../../api/knowledge';
+import { useAuthStore } from '../../store/authStore';
 
 beforeAll(() => {
   // antd 响应式栅格在 jsdom 无 matchMedia（同 OverviewView.test 约定）
@@ -17,34 +26,62 @@ beforeAll(() => {
 
 vi.mock('../../api/knowledge', () => ({
   searchKnowledge: vi.fn(async (): Promise<KnowledgeSearchView> => ({
-    enabled: true,
-    total_docs: 12,
-    hits: [],
+    enabled: true, total_docs: 12, hits: [],
   })),
+  getKnowledgeStatus: vi.fn(async (): Promise<KnowledgeStatusView> => ({
+    enabled: true, backend: 'hybrid', embedding_model: 'bge-small-zh', embedding_dim: 512,
+    total_docs: 136, cases_docs: 132, manual_docs: 4, group_count: 107, flywheel_cap: 5, dir: 'knowledge',
+  })),
+  listKnowledgeDocs: vi.fn(async () => ({
+    total: 2,
+    docs: [
+      { name: '0908-a.md', path: 'cases/0908-a.md', source: 'cases', title: '案例 0908-a：检查本机内存', group: '检查本机内存', size_bytes: 1200, updated_at: 1760000000 },
+      { name: 'oom-triage.md', path: 'oom-triage.md', source: 'manual', title: 'OOM 排查手册', group: 'oom 排查手册', size_bytes: 300, updated_at: 1750000000 },
+    ],
+  })),
+  getKnowledgeDoc: vi.fn(async (path: string) => ({
+    name: path, path, content: '# 手册\n\n内容', chunk_count: 2, chunks: ['【手册】内容', '【附录】更多'],
+  })),
+  createKnowledgeDoc: vi.fn(),
+  deleteKnowledgeDoc: vi.fn(),
 }));
 
 import { searchKnowledge as sk } from '../../api/knowledge';
-const mocked = vi.mocked(sk);
+const mockedSearch = vi.mocked(searchKnowledge);
+
+// 状态 fixture（clearAllMocks 不还原 mockResolvedValue——前一例的 disabled 覆写会渗漏，
+// 文档管理用例各自显式重设）
+const hybridStatus: KnowledgeStatusView = {
+  enabled: true, backend: 'hybrid', embedding_model: 'bge-small-zh', embedding_dim: 512,
+  total_docs: 136, cases_docs: 132, manual_docs: 4, group_count: 107, flywheel_cap: 5, dir: 'knowledge',
+};
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  useAuthStore.setState({ role: 'anonymous' });
 });
 
 describe('KnowledgeView', () => {
-  it('首屏拉元信息并展示文档计数', async () => {
+  it('状态显形面：hybrid 形态徽标+语料构成+飞轮治理（替代硬编码 TF-IDF 文案）', async () => {
     render(<KnowledgeView />);
-    await waitFor(() => expect(screen.getByText(/本地知识库 12 篇/)).toBeTruthy());
-    expect(searchKnowledge).toHaveBeenCalledWith('');
+    await waitFor(() => expect(screen.getByText(/hybrid 检索/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/文档 136 篇（案例 132 · 手册 4）/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/知识组 107/)).toBeTruthy());
+    expect(getKnowledgeStatus).toHaveBeenCalled();
+    expect(listKnowledgeDocs).toHaveBeenCalled();
   });
 
-  it('检索命中渲染 doc/snippet/score', async () => {
+  it('召回测试：命中渲染 doc/heading 出处/snippet/score', async () => {
     // 按参数分流：首屏 effect 消费 ''（元信息），检索词命中走 fixture——
     // mockResolvedValueOnce 会被首屏调用吃掉（实弹教训）。
-    mocked.mockImplementation(async (q: string) =>
+    mockedSearch.mockImplementation(async (q: string) =>
       q === ''
         ? { enabled: true, total_docs: 12, hits: [] }
-        : { enabled: true, total_docs: 12, hits: [{ doc: 'cases/0919.md', snippet: 'OOM 处理经验：先看 dmesg', score: 0.87 }] },
+        : {
+            enabled: true, total_docs: 12,
+            hits: [{ doc: 'cases/0919.md', snippet: 'OOM 处理经验：先看 dmesg', score: 0.87, heading: '内存排查' }],
+          },
     );
     render(<KnowledgeView />);
     const input = await screen.findByPlaceholderText(/检索运维知识/);
@@ -52,12 +89,38 @@ describe('KnowledgeView', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(screen.getByText('cases/0919.md')).toBeTruthy());
     expect(screen.getByText(/OOM 处理经验/)).toBeTruthy();
-    expect(screen.getByText('0.870')).toBeTruthy();
+    expect(screen.getByText('0.8700')).toBeTruthy(); // 4 位小数（RRF/TF-IDF 小数量级，3 位截 0.000）
+    expect(screen.getByText('内存排查')).toBeTruthy(); // heading 出处徽标
+    expect(sk).toHaveBeenCalledWith('OOM', 8); // topK 缺省 8 透传
   });
 
   it('未启用降级说明', async () => {
-    mocked.mockResolvedValue({ enabled: false, total_docs: 0, hits: [] });
+    vi.mocked(getKnowledgeStatus).mockResolvedValue({
+      enabled: false, backend: 'disabled', embedding_model: '', embedding_dim: 0,
+      total_docs: 0, cases_docs: 0, manual_docs: 0, group_count: 0, flywheel_cap: 0, dir: '',
+    });
     render(<KnowledgeView />);
     await waitFor(() => expect(screen.getByText('知识库未启用')).toBeTruthy());
+  });
+
+  it('文档管理表：来源徽标+匿名无写面', async () => {
+    vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
+    render(<KnowledgeView />);
+    fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
+    await waitFor(() => expect(screen.getByText('OOM 排查手册')).toBeTruthy());
+    expect(screen.getByText('飞轮案例')).toBeTruthy();
+    expect(screen.queryByText('新建')).toBeNull(); // 匿名不显写面（后端 requireAdmin 同源）
+  });
+
+  it('文档管理表：admin 显新建写面+详情抽屉拉切块预览', async () => {
+    vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
+    useAuthStore.setState({ role: 'admin' });
+    render(<KnowledgeView />);
+    fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
+    await waitFor(() => expect(screen.getByText('新建')).toBeTruthy());
+    fireEvent.click(await screen.findByText('OOM 排查手册'));
+    await waitFor(() => expect(getKnowledgeDoc).toHaveBeenCalledWith('oom-triage.md'));
+    await waitFor(() => expect(screen.getByText(/切块预览（2 块）/)).toBeTruthy());
+    expect(screen.getByText(/【手册】内容/)).toBeTruthy();
   });
 });

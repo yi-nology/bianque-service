@@ -179,8 +179,24 @@ service BianqueAPI {
     // 契约测试漂移——返回流非 IDL 可表达，响应体类型仅占位）
     overview.OverviewView GetOverviewActivity() (api.get="/api/v1/overview/activity")
 
-    // 知识检索（K2：本机 rag.Local TF-IDF，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
+    // 知识检索（K2：rag 后端 local/hybrid/milvus，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
     knowledge.KnowledgeSearchView SearchKnowledge(1: knowledge.KnowledgeSearchReq req) (api.get="/api/v1/knowledge/search")
+
+    // 知识库状态元信息（批次二百三十四状态显形面：后端形态/向量面/语料构成/飞轮治理）
+    knowledge.KnowledgeStatusView KnowledgeStatus() (api.get="/api/v1/knowledge/status")
+
+    // 知识文档清单（批次二百三十四文档管理面：路径/来源/组键/大小/更新时间，updated_at 降序）
+    knowledge.KnowledgeDocListView ListKnowledgeDocs() (api.get="/api/v1/knowledge/docs")
+
+    // 知识文档内容+切块只读预览（切块与索引侧同源状态机）
+    knowledge.KnowledgeDocContentView GetKnowledgeDoc(1: knowledge.KnowledgeDocQueryReq req) (api.get="/api/v1/knowledge/doc")
+
+    // 新建知识文档（粘贴文本/前端读本地文件直传文本；写盘+milvus 增量索引+词料路重建）
+    knowledge.KnowledgeDocContentView CreateKnowledgeDoc(1: knowledge.KnowledgeDocCreateReq req) (api.post="/api/v1/knowledge/doc")
+
+    // 删除知识文档（删盘+milvus 定点删除+词料路重建；防穿越校验；POST 带 body 形态
+    // 对齐 credentials/delete 先例——DELETE+body 有代理剥体风险且 client.del 不带 body）
+    knowledge.KnowledgeDocDeleteView DeleteKnowledgeDoc(1: knowledge.KnowledgeDocDeleteReq req) (api.post="/api/v1/knowledge/doc/delete")
 
     // 审批决策（L4 需 confirm_phrase 两次）
     approval.DecideView Decide(1: approval.DecideReq req) (api.post="/api/v1/approvals/:approval_id/decide")

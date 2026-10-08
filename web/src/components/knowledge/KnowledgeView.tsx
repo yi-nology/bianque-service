@@ -1,98 +1,436 @@
-// 知识页（K2）：本地知识库检索（rag.Local TF-IDF，与 platform/knowledge-base agent 工具
-// 同源；knowledge/cases/ 飞轮归档自动进索引）。KB 未配置时降级说明而非报错。
-import { Alert, Card, Input, List, Tag, Typography } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+// 知识页（K2→批次二百三十四行业对标升级）：行业主流（Dify/FastGPT/RAGFlow）知识库页
+// 的第一公民是「文档为中心的管理面」，此前本页只有检索一个功能。本版三面：
+// ①状态显形（后端形态/语料构成/飞轮治理——替代硬编码「TF-IDF 检索」文案，生产 hybrid
+//   形态下文案失实在案）；
+// ②召回测试（检索 playground，topK 可调+heading 出处+分值口径提示）；
+// ③文档管理（清单/详情+切块只读预览/新建/删除；切块与索引侧同源状态机 agentkit
+//   ChunkPreview，预览与实际索引不分叉）。写面 admin 限定（后端 requireAdmin 同源）。
+import { App as AntApp, Alert, Button, Card, Collapse, Drawer, Empty, Input, List, Modal, Segmented, Space, Table, Tag, Typography, Upload } from 'antd';
+import { CloudUploadOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
-import { searchKnowledge, type KnowledgeSearchView } from '../../api/knowledge';
-import { BianqueEmpty } from '../shared/BianqueEmpty';
+import {
+  createKnowledgeDoc,
+  deleteKnowledgeDoc,
+  getKnowledgeDoc,
+  getKnowledgeStatus,
+  listKnowledgeDocs,
+  searchKnowledge,
+  type KnowledgeDocContentView,
+  type KnowledgeDocView,
+  type KnowledgeSearchView,
+  type KnowledgeStatusView,
+} from '../../api/knowledge';
+import { useAuthStore } from '../../store/authStore';
 import { errMsg } from '../../api/client';
+import { fmtDateTime } from '../../utils/datetime';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
+import Markdown from '../timeline/Markdown';
+
+// 后端形态徽标（与 run_knowledge.go boot 日志口径同源；disabled 红）
+const BACKEND_META: Record<string, { label: string; color: string }> = {
+  hybrid: { label: 'hybrid 检索（milvus 向量 + TF-IDF 词料，RRF 融合）', color: 'geekblue' },
+  milvus: { label: '向量检索（milvus）', color: 'purple' },
+  local: { label: 'TF-IDF 检索（local，零依赖）', color: 'default' },
+  disabled: { label: '知识库未启用', color: 'red' },
+};
+
+const fmtSize = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
 export function KnowledgeView() {
+  const { message, modal } = AntApp.useApp();
+  const role = useAuthStore((s) => s.role);
+  const isAdmin = role === 'admin';
+
+  // 状态显形面
+  const [status, setStatus] = useState<KnowledgeStatusView | null>(null);
+  const [tab, setTab] = useState<'recall' | 'docs'>('recall');
+
+  // 召回测试面
   const [q, setQ] = useState('');
+  const [topK, setTopK] = useState(8);
   const [data, setData] = useState<KnowledgeSearchView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
 
+  // 文档管理面
+  const [docs, setDocs] = useState<KnowledgeDocView[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [filter, setFilter] = useState('');
+  const [detail, setDetail] = useState<KnowledgeDocContentView | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  // 新建弹窗
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newContent, setNewContent] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const refreshStatus = () => {
+    void getKnowledgeStatus().then(setStatus).catch(() => undefined);
+  };
+  const refreshDocs = () => {
+    setDocsLoading(true);
+    void listKnowledgeDocs()
+      .then((r) => setDocs(r.docs ?? []))
+      .catch(() => message.error('文档清单加载失败'))
+      .finally(() => setDocsLoading(false));
+  };
   useEffect(() => {
-    let alive = true;
-    // 首屏拉元信息（空 q=仅 enabled/total_docs），此后回车触发检索
-    searchKnowledge('')
-      .then((r) => alive && setData(r))
-      .catch((e) => alive && setError(errMsg(e, '知识库加载失败')));
-    return () => {
-      alive = false;
-    };
-  }, []);
+    refreshStatus();
+    refreshDocs();
+    // 首屏同时拉一次检索元信息（空 q=仅 enabled/total_docs）——与旧版同语义。
+    // role 进依赖：匿名 401 → 登录成功后本组件不重挂载，必须随身份变化重拉，
+    // 否则登录后仍显示「知识库未启用」（真机视检在案）。
+    void searchKnowledge('')
+      .then(setData)
+      .catch(() => undefined);
+  }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const runSearch = async (query: string) => {
-    setError(null);
+  const runSearch = (query: string, k: number) => {
+    if (!query.trim()) return;
+    setSearching(true);
+    void searchKnowledge(query, k)
+      .then(setData)
+      .catch((e) => message.error(errMsg(e, '检索失败')))
+      .finally(() => setSearching(false));
+  };
+
+  const openDetail = (path: string) => {
+    void getKnowledgeDoc(path)
+      .then((v) => {
+        setDetail(v);
+        setDetailOpen(true);
+      })
+      .catch((e) => message.error(errMsg(e, '文档加载失败')));
+  };
+
+  const doCreate = async () => {
+    if (!newName.trim() || !newContent.trim()) {
+      message.warning('名称与内容都要有');
+      return;
+    }
+    setSubmitting(true);
     try {
-      const r = await searchKnowledge(query);
-      setData(r);
+      await createKnowledgeDoc(newName.trim(), newContent);
+      message.success('已创建并进索引');
+      setCreateOpen(false);
+      setNewName('');
+      setNewContent('');
+      refreshStatus();
+      refreshDocs();
     } catch (e) {
-      setError(errMsg(e, '检索失败'));
+      message.error(errMsg(e, '创建失败'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
+  const doDelete = (d: KnowledgeDocView) => {
+    modal.confirm({
+      title: `删除文档「${d.name}」？`,
+      content: '将从知识目录删除并同步移除向量面索引；不可恢复。',
+      okButtonProps: { danger: true },
+      okText: '删除',
+      onOk: async () => {
+        try {
+          const r = await deleteKnowledgeDoc(d.path);
+          message.success(r.vector_removed ? '已删除（向量面同步移除）' : '已删除');
+          refreshStatus();
+          refreshDocs();
+        } catch (e) {
+          message.error(errMsg(e, '删除失败'));
+        }
+      },
+    });
+  };
+
+  const kw = filter.trim().toLowerCase();
+  const visibleDocs = docs.filter(
+    (d) => !kw || d.name.toLowerCase().includes(kw) || d.title.toLowerCase().includes(kw) || d.group.includes(kw),
+  );
+  const backend = BACKEND_META[status?.backend ?? ''] ?? BACKEND_META.local;
+
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+      {/* 状态显形面：后端形态/语料构成/飞轮治理（对标 Dify 知识库设置概要） */}
       <Card size="small">
-        <Input.Search
-          size="large"
-          placeholder="检索运维知识、历史案例处理经验…（回车检索）"
-          enterButton
-          prefix={<SearchOutlined />}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onSearch={(v) => void runSearch(v)}
-        />
-        <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-          {data?.enabled
-            ? `本地知识库 ${data.total_docs} 篇（TF-IDF 检索；会话成功后自动归档进索引）`
-            : '知识库未配置（etc knowledge.dir）'}
-        </Typography.Text>
-      </Card>
-
-      {error && (
-        <Alert type="error" showIcon style={{ marginTop: 12 }} message="检索失败" description={error} />
-      )}
-      {data && !data.enabled && (
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginTop: 12 }}
-          message="知识库未启用"
-          description="配置 etc/config-*.yaml 的 knowledge.dir 后重启即启用；会话成功后自动归档为知识案例。"
-        />
-      )}
-
-      <Card size="small" title={q ? `「${q}」命中 ${data?.hits.length ?? 0} 条` : '输入检索词开始'} style={{ marginTop: 12 }}>
-        {!q && !error ? (
-          <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-            <BianqueEmpty />
-          </div>
-        ) : (data?.hits.length ?? 0) === 0 ? (
-          <Typography.Text type="secondary">无命中——换个说法或检查知识库内容。</Typography.Text>
-        ) : (
-          <List
-            dataSource={data?.hits ?? []}
-            renderItem={(h) => (
-              <List.Item>
-                <div style={{ width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Typography.Text strong className="mono" style={{ fontSize: 13 }}>
-                      {h.doc}
-                    </Typography.Text>
-                    <Tag style={{ marginLeft: 'auto' }}>{h.score.toFixed(3)}</Tag>
-                  </div>
-                  <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 0, fontSize: 12 }}>
-                    {h.snippet}
-                  </Typography.Paragraph>
-                </div>
-              </List.Item>
-            )}
-          />
+        <Space wrap size={16} align="center">
+          <Tag color={backend.color}>{status?.enabled ? backend.label : '知识库未启用'}</Tag>
+          {status?.enabled && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              文档 {status.total_docs} 篇（案例 {status.cases_docs} · 手册 {status.manual_docs}）· 知识组 {status.group_count}
+              {status.flywheel_cap > 0 ? `（飞轮同组上限 ${status.flywheel_cap}）` : ''}
+              {status.embedding_model ? ` · ${status.embedding_model}${status.embedding_dim ? `/${status.embedding_dim}d` : ''}` : ''}
+            </Typography.Text>
+          )}
+        </Space>
+        {status && !status.enabled && (
+          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+            配置 etc/config-*.yaml 的 knowledge.dir 后重启即启用；会话成功后自动归档为知识案例。
+          </Typography.Text>
         )}
       </Card>
+
+      <div style={{ marginTop: 12, marginBottom: 12 }}>
+        <Segmented
+          value={tab}
+          onChange={(v) => setTab(v as 'recall' | 'docs')}
+          options={[
+            { label: '召回测试', value: 'recall' },
+            { label: `文档管理 ${docs.length > 0 ? `(${docs.length})` : ''}`, value: 'docs' },
+          ]}
+        />
+      </div>
+
+      {tab === 'recall' && (
+        <>
+          <Card size="small">
+            <Space.Compact style={{ width: '100%' }}>
+              <Input
+                size="large"
+                placeholder="检索运维知识、历史案例处理经验…（回车检索）"
+                prefix={<SearchOutlined />}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onPressEnter={() => runSearch(q, topK)}
+                allowClear
+              />
+              <Button size="large" type="primary" loading={searching} onClick={() => runSearch(q, topK)}>
+                检索
+              </Button>
+            </Space.Compact>
+            <Space style={{ marginTop: 8 }} align="center">
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                命中数
+              </Typography.Text>
+              <Segmented
+                size="small"
+                value={topK}
+                onChange={(v) => {
+                  setTopK(v as number);
+                  if (q.trim()) runSearch(q, v as number);
+                }}
+                options={[8, 16, 32].map((n) => ({ label: n, value: n }))}
+              />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                分值为后端内部口径（hybrid=RRF 融合分），跨后端不可横比
+              </Typography.Text>
+            </Space>
+          </Card>
+
+          {data && !data.enabled && (
+            <Alert type="info" showIcon style={{ marginTop: 12 }} message="知识库未启用" description="配置 etc/config-*.yaml 的 knowledge.dir 后重启即启用。" />
+          )}
+
+          <Card size="small" title={q ? `「${q}」命中 ${data?.hits.length ?? 0} 条` : '输入检索词开始'} style={{ marginTop: 12 }}>
+            {!q ? (
+              <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                <BianqueEmpty />
+              </div>
+            ) : (data?.hits.length ?? 0) === 0 ? (
+              <Typography.Text type="secondary">{searching ? '检索中…' : '无命中——换个说法或检查知识库内容。'}</Typography.Text>
+            ) : (
+              <List
+                dataSource={data?.hits ?? []}
+                renderItem={(h) => (
+                  <List.Item
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => openDetail(h.doc)}
+                  >
+                    <div style={{ width: '100%' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <Typography.Text strong className="mono" style={{ fontSize: 13 }}>
+                          {h.doc}
+                        </Typography.Text>
+                        {h.heading && <Tag color="blue">{h.heading}</Tag>}
+                        {/* 4 位小数：hybrid RRF 融合分与 TF-IDF 分都是小数量级，3 位会截成 0.000（视检在案） */}
+                        <Tag style={{ marginLeft: 'auto' }}>{h.score.toFixed(4)}</Tag>
+                      </div>
+                      <Typography.Paragraph type="secondary" style={{ marginTop: 4, marginBottom: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                        {h.snippet}
+                      </Typography.Paragraph>
+                    </div>
+                  </List.Item>
+                )}
+              />
+            )}
+          </Card>
+        </>
+      )}
+
+      {tab === 'docs' && (
+        <Card
+          size="small"
+          title={`文档清单（案例 ${status?.cases_docs ?? 0} · 手册 ${status?.manual_docs ?? 0}）`}
+          extra={
+            <Space>
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="过滤名称/标题/组"
+                style={{ width: 200 }}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+              <Button size="small" icon={<ReloadOutlined />} onClick={refreshDocs} />
+              {isAdmin && (
+                <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+                  新建
+                </Button>
+              )}
+            </Space>
+          }
+        >
+          {status && !status.enabled ? (
+            <Empty description="知识库未启用" />
+          ) : (
+            <Table<KnowledgeDocView>
+              size="small"
+              rowKey="path"
+              loading={docsLoading}
+              dataSource={visibleDocs}
+              pagination={{ pageSize: 20, showSizeChanger: false, showTotal: (n) => `共 ${n} 篇` }}
+              columns={[
+                {
+                  title: '标题',
+                  dataIndex: 'title',
+                  ellipsis: true,
+                  render: (v: string, d) => (
+                    <a onClick={() => openDetail(d.path)}>{v || d.name}</a>
+                  ),
+                },
+                { title: '文档', dataIndex: 'name', width: 220, ellipsis: true, className: 'mono' },
+                {
+                  title: '来源',
+                  dataIndex: 'source',
+                  width: 80,
+                  render: (v: string) => (v === 'cases' ? <Tag color="cyan">飞轮案例</Tag> : <Tag>手册</Tag>),
+                },
+                {
+                  title: '知识组',
+                  dataIndex: 'group',
+                  width: 160,
+                  ellipsis: true,
+                  render: (v: string) => (v ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{v}</Typography.Text> : '-'),
+                },
+                { title: '大小', dataIndex: 'size_bytes', width: 90, render: (v: number) => fmtSize(v) },
+                {
+                  title: '更新',
+                  dataIndex: 'updated_at',
+                  width: 150,
+                  render: (v: number) => <Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmtDateTime(new Date(v * 1000).toISOString())}</Typography.Text>,
+                },
+                isAdmin
+                  ? {
+                      title: '操作',
+                      key: 'ops',
+                      width: 130,
+                      render: (_, d) => (
+                        <Space>
+                          <Button size="small" type="link" onClick={() => openDetail(d.path)}>
+                            查看
+                          </Button>
+                          <Button size="small" type="link" danger onClick={() => doDelete(d)}>
+                            删除
+                          </Button>
+                        </Space>
+                      ),
+                    }
+                  : { title: '', key: 'ops-none', width: 0, render: () => null },
+              ]}
+            />
+          )}
+        </Card>
+      )}
+
+      {/* 文档详情：内容预览+切块只读预览（切块与索引侧同源，预览=实际检索单元） */}
+      <Drawer
+        title={detail ? `${detail.name}（${detail.chunk_count} 块）` : ''}
+        width="min(720px, 90vw)"
+        open={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        destroyOnClose
+      >
+        {detail && (
+          <>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              切块=markdown 标题状态机（与索引同源）；检索以块为单位召回。
+            </Typography.Text>
+            <Collapse
+              ghost
+              size="small"
+              style={{ marginTop: 8 }}
+              items={[
+                {
+                  key: 'chunks',
+                  label: `切块预览（${detail.chunk_count} 块）`,
+                  children: detail.chunks.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {detail.chunks.map((c, i) => (
+                        <Card key={i} size="small" type="inner" title={`块 ${i + 1}`} style={{ fontSize: 12 }}>
+                          <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0, fontSize: 12 }}>
+                            {c}
+                          </Typography.Paragraph>
+                        </Card>
+                      ))}
+                    </div>
+                  ) : (
+                    <Typography.Text type="secondary">空文档</Typography.Text>
+                  ),
+                },
+                {
+                  key: 'content',
+                  label: '全文',
+                  children: <Markdown text={detail.content} />,
+                },
+              ]}
+              defaultActiveKey={['chunks']}
+            />
+          </>
+        )}
+      </Drawer>
+
+      {/* 新建：粘贴文本或选本地 .md（前端读文本直传，同 JSON 端点） */}
+      <Modal
+        title="新建知识文档"
+        open={createOpen}
+        onCancel={() => setCreateOpen(false)}
+        onOk={() => void doCreate()}
+        confirmLoading={submitting}
+        okText="创建"
+        width={640}
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Input
+            placeholder="文档名（缺省补 .md；落 knowledge 根）"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+          />
+          <Upload
+            accept=".md,.markdown,text/markdown"
+            maxCount={1}
+            showUploadList={false}
+            beforeUpload={async (file) => {
+              try {
+                const text = await file.text();
+                setNewContent(text);
+                if (!newName.trim()) setNewName(file.name);
+                message.info(`已读入 ${file.name}（${fmtSize(file.size)}），确认后创建`);
+              } catch {
+                message.error('文件读取失败');
+              }
+              return false; // 阻断自动上传：内容走 JSON 端点
+            }}
+          >
+            <Button icon={<CloudUploadOutlined />}>选本地 .md 文件读入</Button>
+          </Upload>
+          <Input.TextArea
+            rows={12}
+            placeholder="粘贴 markdown 内容…"
+            value={newContent}
+            onChange={(e) => setNewContent(e.target.value)}
+          />
+        </Space>
+      </Modal>
     </div>
   );
 }

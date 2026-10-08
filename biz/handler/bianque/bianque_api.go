@@ -3,6 +3,7 @@
 package bianque
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,10 @@ import (
 	"io/fs"
 	"mime"
 	"net/url"
+	"os"
+	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +23,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
+	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	accesslog "git.enjoye.top/enjoydream/bianque/biz/model/accesslog"
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
@@ -57,6 +62,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -1637,6 +1643,7 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 				Doc:     doc,
 				Snippet: textutil.TruncEllipsis(strings.TrimSpace(ch.Content), 200),
 				Score:   ch.Score,
+				Heading: ch.Metadata["heading"],
 			})
 		}
 	}
@@ -4428,4 +4435,334 @@ func GetBrainNarrative(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &brain.BrainNarrativeView{Narrative: text, Cached: text != "" && deps.Brain.NarrativeIsCached(sessionID)})
+}
+
+// GetOverviewActivity 真身在 overview_extra.go（SSE 流式，手挂路由）；hz update 每次
+// 追壳（批次一百七十四在案），此处不留壳防重声明。
+
+// KnowledgeStatus 知识库状态元信息（批次二百三十四状态显形面）：后端形态/向量面配置/
+// 语料构成/飞轮治理一行 API——控制台替代硬编码「TF-IDF 检索」文案（生产 hybrid 形态下
+// 文案失实在案）。语料量级小（生产 ~10^2），计数现算即可。
+// @router /api/v1/knowledge/status [GET]
+func KnowledgeStatus(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	resp := knowledge.NewKnowledgeStatusView()
+	resp.Enabled = deps.KB != nil
+	resp.Backend = "disabled"
+	if deps.KB != nil {
+		resp.Backend = "local" // 旧形态缺省（deps 未透 KBPlane=历史装配）
+		if deps.KBPlane != nil && deps.KBPlane.Backend != "" {
+			resp.Backend = deps.KBPlane.Backend
+		}
+	}
+	if deps.KBPlane != nil {
+		resp.EmbeddingModel = deps.KBPlane.EmbedModel
+		resp.EmbeddingDim = int32(deps.KBPlane.EmbedDim)
+		resp.FlywheelCap = int32(deps.KBPlane.FlywheelCap)
+	}
+	resp.Dir = deps.KBDir
+	groups := map[string]bool{}
+	listing := listKnowledgeDocs(deps.KBDir)
+	resp.TotalDocs = int64(len(listing))
+	for _, d := range listing {
+		if d.Source == "cases" {
+			resp.CasesDocs++
+			if d.Group != "" {
+				groups[d.Group] = true
+			}
+		} else {
+			resp.ManualDocs++
+		}
+	}
+	resp.GroupCount = int64(len(groups))
+	mw.SuccessResp(c, resp)
+}
+
+// ListKnowledgeDocs 知识文档清单（批次二百三十四文档管理面）：路径/来源/组键/大小/
+// 更新时间，updated_at 降序。量级 ~10^3 全量直返（无分页——YAGNI，前端本地过滤）。
+// @router /api/v1/knowledge/docs [GET]
+func ListKnowledgeDocs(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	listing := listKnowledgeDocs(deps.KBDir)
+	resp := knowledge.NewKnowledgeDocListView()
+	resp.Total = int64(len(listing))
+	for _, d := range listing {
+		resp.Docs = append(resp.Docs, d)
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// GetKnowledgeDoc 知识文档内容+切块只读预览（批次二百三十四）：切块走 agentkit
+// ChunkPreview——与索引侧同一状态机，预览与实际索引不分叉。
+// @router /api/v1/knowledge/doc [GET]
+func GetKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeDocQueryReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view, err := knowledgeDocContentView(deps.KBDir, req.Path, full)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, view)
+}
+
+// CreateKnowledgeDoc 新建知识文档（批次二百三十四）：粘贴文本或前端读本地文件直传文本。
+// 写盘落 knowledge 根（manual 来源），milvus 形态增量索引（IndexFiles=单文件+词料路重建），
+// local 形态全量重扫（毫秒级）。同名存在=拒绝（管理面显式覆盖走删除重建）。
+// @router /api/v1/knowledge/doc [POST]
+func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !knowledgeWriteGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeDocCreateReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	name := sanitizeKnowledgeDocName(req.Name)
+	if name == "" {
+		mw.ErrorResp(c, 400, "文档名非法（禁止路径分隔符）")
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		mw.ErrorResp(c, 400, "内容为空")
+		return
+	}
+	full := filepath.Join(deps.KBDir, filepath.FromSlash(name))
+	if _, err := os.Stat(full); err == nil {
+		mw.ErrorResp(c, 409, "同名文档已存在: "+name)
+		return
+	}
+	if err := os.WriteFile(full, []byte(req.Content), 0o644); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	indexKnowledgeDoc(name)
+	view, err := knowledgeDocContentView(deps.KBDir, name, full)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, view)
+}
+
+// DeleteKnowledgeDoc 删除知识文档（批次二百三十四）：删盘+向量面定点删除（DeleteFile
+// 按 file 字段，同 bq-kbclean 语义）+词料路单路重建——不走全量 Rescan（hybrid 下会触发
+// 全目录重 embedding，生产实测 22 分钟，删除面不需要）。
+// @router /api/v1/knowledge/doc [DELETE]
+func DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !knowledgeWriteGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeDocDeleteReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	if err := os.Remove(full); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	vectorRemoved := false
+	if deps.KBPlane != nil && deps.KBPlane.Milvus != nil {
+		vectorRemoved = deps.KBPlane.Milvus.DeleteFile(ctx, req.Path) == nil
+	}
+	if deps.KBPlane != nil && deps.KBPlane.LocalRescan != nil {
+		deps.KBPlane.LocalRescan()
+	} else if deps.KBPlane != nil && deps.KBPlane.Rescan != nil && deps.KBPlane.Milvus == nil {
+		deps.KBPlane.Rescan() // 纯 local 形态：全量重扫=词料路重建（毫秒级）
+	}
+	mw.SuccessResp(c, &knowledge.KnowledgeDocDeleteView{Path: req.Path, VectorRemoved: vectorRemoved})
+}
+
+// knowledgeWriteGuard 文档写面装配守卫：KBPlane 未透（历史装配/测试直构）或 KBDir 空
+// 时 503 明示，不静默。
+func knowledgeWriteGuard(_ context.Context, c *app.RequestContext) bool {
+	if deps.KBDir == "" || deps.KBPlane == nil {
+		mw.ErrorResp(c, 503, "知识文档管理面未装配（knowledge.dir 未配置）")
+		return false
+	}
+	return true
+}
+
+// sanitizeKnowledgeDocName 文件名消毒：仅取 base、去路径分隔符与空白，缺省补 .md。
+// 返回空=非法（穿越/空名）。
+func sanitizeKnowledgeDocName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if name == "." || name == ".." || name == "/" || name == "" {
+		return ""
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".md") && !strings.HasSuffix(strings.ToLower(name), ".markdown") {
+		name += ".md"
+	}
+	return name
+}
+
+// safeKnowledgeDocPath 寻址键校验单源：slash 相对路径 → KBDir 内绝对路径；拒绝对
+// 路径与任何 .. 段（先于 Clean 判——Clean 会把 ../x.md 折叠成根内 x.md，不逃逸但
+// 静默换位，删除面拒绝静默换位）与非 markdown 后缀。返回错误带用户可读文案（mw.Fail 直出）。
+func safeKnowledgeDocPath(root, rel string) (string, error) {
+	rel = strings.TrimSpace(rel)
+	if root == "" {
+		return "", ekiterrors.NewForbiddenError("知识库未配置")
+	}
+	if rel == "" {
+		return "", ekiterrors.NewBadRequestError("path 为空")
+	}
+	norm := strings.ReplaceAll(rel, "\\", "/")
+	if strings.HasPrefix(norm, "/") {
+		return "", ekiterrors.NewForbiddenError("非法路径")
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return "", ekiterrors.NewForbiddenError("非法路径")
+		}
+	}
+	cleaned := path.Clean("/" + norm)
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if cleaned == "" {
+		return "", ekiterrors.NewForbiddenError("非法路径")
+	}
+	if ext := strings.ToLower(filepath.Ext(cleaned)); ext != ".md" && ext != ".markdown" {
+		return "", ekiterrors.NewBadRequestError("仅支持 markdown 文档（.md/.markdown）")
+	}
+	full := filepath.Join(root, filepath.FromSlash(cleaned))
+	if rootAbs, err := filepath.Abs(root); err == nil {
+		if fullAbs, ferr := filepath.Abs(full); ferr == nil && !strings.HasPrefix(fullAbs, rootAbs+string(filepath.Separator)) {
+			return "", ekiterrors.NewForbiddenError("非法路径")
+		}
+	}
+	return full, nil
+}
+
+// knowledgeDocContentView 文档视图构造（读盘+切块预览；256KB 截断标注；切块每块截 300 字）。
+func knowledgeDocContentView(root, rel, full string) (*knowledge.KnowledgeDocContentView, error) {
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return nil, err
+	}
+	content := string(data)
+	if len(data) > 256*1024 {
+		content = string(data[:256*1024]) + "\n\n> （文档超 256KB，预览已截断）"
+	}
+	view := knowledge.NewKnowledgeDocContentView()
+	view.Name = path.Base(rel)
+	view.Path = rel
+	view.Content = content
+	for _, ch := range rag.ChunkPreview(content) {
+		body := strings.TrimSpace(ch.Content)
+		if h := ch.Metadata["heading"]; h != "" {
+			body = "【" + h + "】\n" + body
+		}
+		view.Chunks = append(view.Chunks, textutil.TruncEllipsis(body, 300))
+	}
+	view.ChunkCount = int32(len(view.Chunks))
+	return view, nil
+}
+
+// indexKnowledgeDoc 新建后的索引面（milvus 形态=增量单文件+词料路重建；纯 local=全量重扫）。
+func indexKnowledgeDoc(rel string) {
+	if deps.KBPlane == nil {
+		return
+	}
+	switch {
+	case deps.KBPlane.IndexFiles != nil:
+		deps.KBPlane.IndexFiles([]string{rel})
+	case deps.KBPlane.Rescan != nil:
+		deps.KBPlane.Rescan()
+	}
+}
+
+// listKnowledgeDocs 文档清单（.md/.markdown，updated_at 降序；目录缺失=空）。来源判据：
+// cases/ 前缀=飞轮归档，其余=manual。组键单源 internal/kbgroup（仅案例格式有键）。
+func listKnowledgeDocs(dir string) []*knowledge.KnowledgeDocView {
+	var out []*knowledge.KnowledgeDocView
+	if dir == "" {
+		return out
+	}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil //nolint:nilerr // 单文件不可读跳过继续
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if ext != ".md" && ext != ".markdown" {
+			return nil
+		}
+		rel, rerr := filepath.Rel(dir, p)
+		if rerr != nil {
+			return nil //nolint:nilerr
+		}
+		rel = filepath.ToSlash(rel)
+		view := knowledge.NewKnowledgeDocView()
+		view.Name = path.Base(rel)
+		view.Path = rel
+		view.Source = "manual"
+		if strings.HasPrefix(rel, "cases/") {
+			view.Source = "cases"
+		}
+		view.Group = kbgroup.KeyFromDoc(p)
+		if info, ierr := d.Info(); ierr == nil {
+			view.SizeBytes = info.Size()
+			view.UpdatedAt = info.ModTime().Unix()
+		}
+		view.Title = knowledgeDocTitle(p)
+		out = append(out, view)
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	return out
+}
+
+// knowledgeDocTitle 首个一级标题或首个非空行（截 80 字；读不到=文件名）。
+func knowledgeDocTitle(full string) string {
+	f, err := os.Open(full)
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck
+	sc := bufio.NewScanner(f)
+	for i := 0; sc.Scan() && i < 50; i++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "# ") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "# "))
+		}
+		return textutil.TruncEllipsis(line, 80)
+	}
+	return ""
 }

@@ -12,8 +12,8 @@
 # 鉴权（stdio 进程持有 ZENTAO_MINI_MCP_TOKEN 即启用写；mcp.read_only=true 服务级 403）
 # ——激活与 token 配发属站点决策，装包≠开洞。
 name: zentao-mini
-version: 0.1.1
-description: 禅道项目数据网关 MCP（zentao-mini-mcp stdio 桥；八类查询 + Bug 处置两写；无握手 2026-07-28 协议——agentkit v0.14.0 实测直连兼容）
+version: 0.2.2
+description: 禅道项目数据网关 MCP（zentao-mini-mcp stdio 桥；八类查询+Bug 动作历史 + Bug 处置两写；无握手 2026-07-28 协议——agentkit v0.14.0 实测直连兼容）
 tools:
   # ── 只读查询（匿名可用）──
   - name: ping
@@ -25,7 +25,7 @@ tools:
   - name: get_executions
     desc: 执行/迭代列表（projectId/productId 可选）
   - name: get_bugs
-    desc: Bug 列表（productId/status(active|resolved|closed)/assignedTo 账号精确/severity 1-5 可选过滤；page/pageSize 分页缺省 100 上界 100，响应带 total 勿拿首页当全量；Lite 轻量形态 steps 剥标签截 300 字，完整重现步骤 get_bug 按 ID 取）
+    desc: Bug 列表（productId/status(active|resolved|closed)/assignedTo 账号精确/severity 1-5 可选过滤；日期窗 startDate/endDate/specificDate 按 openedDate（创建）+resolvedStartDate/resolvedEndDate 按 resolvedDate（解决），YYYY-MM-DD 可选可叠加——「今天新增/解决多少」承接面；page/pageSize 分页缺省 100 上界 100，响应带 total 勿拿首页当全量；Lite 轻量形态 steps 剥标签截 300 字）
   - name: get_stories
     desc: 需求列表（productId 可选；status(active|developing|testing|closed)）
   - name: get_tasks
@@ -34,6 +34,8 @@ tools:
     desc: 用户列表（{id,account,realname,role,email,status}）
   - name: get_timelog
     desc: 工时统计（productId/dateFrom/dateTo YYYY-MM-DD；大产品逐任务扇出 20-45s，服务端约 2 分钟缓存）
+  - name: get_bug_actions
+    desc: Bug 动作历史/流转记录（bugId 必填+dateFrom/dateTo 按动作日期过滤可选；响应带 total+按 action 分组计数 counts——「今天流转多少」与处置审计承接面；只读，Web 会话 api-getModel 通道）
   # ── Bug 写操作（进程持有 token 即启用；readOnlyHint:false）──
   - name: add_bug_comment
     desc: Bug 加备注/评论（bugId+comment 必填，支持禅道富文本 HTML；以禅道配置账号名义发表）

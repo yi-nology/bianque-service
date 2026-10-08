@@ -262,6 +262,26 @@ func (s *Scheduler) resolveClarifyPending(ctx context.Context, db *gorm.DB, sess
 			}
 			sess.TargetPending = false
 			dec = s.classifyFor(ctx, sess, input, history)
+			// 逃逸轮软衔接（批次二百三十七）：被打断的 none-scope 决策点（原路由是
+			// target_scope=none 的外部系统专家——其反问本不该发生，逃逸多因用户答非
+			// 所问续问同诉求，sess-1008-35amhsvk：查数请求被反问拦后，「给我个汇报」
+			// 字面被 LLM 泛化劫去无工具的 report-assistant）——重分类落点错域时恢复
+			// 原专家而非放任错派：新落点是 target 需目标专家（工作对象本就主机/集群
+			// 的故障链/巡检类，none-scope 诉求天然够不着）或胜者恰是被打断的原专家
+			// 之外的 P4+ 无工具组装面（report-assistant 泛化陷阱）。词面/LLM 强命中
+			// 的其他域专家（用户真换了话题）不拦——恢复条件只兜「错域」不抢「改派」。
+			if ps.Orig != "" && ps.Orig != TargetSelf && s.d().Plug.Enabled(ps.Orig) &&
+				s.noneScopeTarget(ps.Orig) && s.targetEscapeMistarget(dec.Target, ps.Orig) {
+				demoteClarifyWinners(&dec)
+				dec.Target = ps.Orig
+				dec.Priority = "P1"
+				dec.Source = "clarify"
+				dec.Reason = "目标反问逃逸轮错域收口：恢复原 none-scope 路由 " + ps.Orig
+				dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标逃逸收口 → 恢复 " + ps.Orig,
+					Hit: true, Winner: true, Detail: "被打断的 none-scope 决策点由挂起态恢复（逃逸轮落点错域）"})
+			} else {
+				demoteClarifyWinners(&dec)
+			}
 		}
 	case pendingDisambig:
 		if slug, prio, ok := s.d().Intent.ResolveClarify(ps.Word, input); ok {

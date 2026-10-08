@@ -114,16 +114,16 @@
       "size": 795
     },
     "zentao-mini/pack.yaml": {
-      "sha256": "0926d40639b31a27c9eaa393ac0ee41e377aeb7b0e10f3113f10d2e1bc74fbfc",
-      "size": 1072
+      "sha256": "94f8208fcfd3505b5144ab1fb119a223ef90a62e878d5b1b5830b0ffb6279f38",
+      "size": 1064
     },
     "zentao-mini/skills/zentao-bug-write/SKILL.md": {
       "sha256": "5a79915b750efacc60079320d64bcb830b63078baab84420141deb8510d2199b",
       "size": 4745
     },
     "zentao-mini/skills/zentao-pm-query/SKILL.md": {
-      "sha256": "3b165612d1a02bb657d2512b4b1e6f1457889da8a9d9f562e221f3f919d4afda",
-      "size": 4620
+      "sha256": "1259a7a4467b0ba14ee69890db1388e2f4983ebc1f2b9c8681b9f9f9cb2b7012",
+      "size": 6222
     },
     "zentao-mini/zentao-pm-analyst/agent.yaml": {
       "sha256": "ac93ddaabf18f37f636147b7aff5c176a38c79c2d78510b57d58b17d9a89006c",

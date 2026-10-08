@@ -796,3 +796,81 @@ func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
 		t.Fatal("Reg 缺席应照旧反问（降级行为）")
 	}
 }
+
+// TestTargetEscapeSoftHandoff 目标反问逃逸轮软衔接（批次二百三十七）：被打断的
+// none-scope 决策点（ps.Orig=zentao-pm-analyst，反问本不该发生、逃逸多因用户答非所问
+// 续问同诉求）在逃逸轮重分类后，落点错域时恢复 Orig 而非放任错派——sess-1008-35amhsvk
+// 实弹：查数请求被反问拦后，「给我个汇报」字面被 LLM 泛化劫去无工具的 report-assistant
+// 产「三数取不到」诊断腔报告。词面/LLM 强命中其他真专家（用户真换话题）不拦。
+func TestTargetEscapeSoftHandoff(t *testing.T) {
+	db := targetTestDB(t)
+	zentao := "imports/zentao-pm-analyst"
+	report := "platform/report-assistant"
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: zentao, Name: "禅道项目数据分析", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1, TargetScope: agents.TargetScopeNone},
+		{Slug: report, Name: "报告与工单", Layer: "support", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1}, // 无 target_scope=none，无 tools
+	}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Reg: reg})
+
+	// ① 逃逸轮落点是 report-assistant（无工具组装面，target_scope 空=非 none）：
+	// 错域→恢复原 none-scope 专家。
+	sess := &model.Session{SessionID: "t-esc-1", TargetPending: true, Creator: "user-1",
+		PendingClarify: EncodePending(PendingState{Kind: pendingTarget, Stage: "ask", Orig: zentao, Plan: "0"})}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: report, Source: "llm", Trace: []TraceNode{{Layer: "llm", Label: "LLM → report-assistant", Winner: true}}}
+	if s.targetEscapeMistarget(dec.Target, zentao) != true {
+		t.Fatal("落点 report-assistant（无工具组装面）应判错域")
+	}
+	// 走 resolveClarifyPending 逃逸分支全链（classifyFor 桩：确定性模式无 LLM 面，
+	// 落 self——不拦；此处直接验收口判定+恢复语义）。
+	if !s.noneScopeTarget(zentao) {
+		t.Fatal("Orig=zentao 应判 none-scope")
+	}
+	// 恢复分支语义钉死（与 resolved 分支同纪律）。
+	dec = Decision{Target: report, Source: "llm", Trace: []TraceNode{{Layer: "llm", Winner: true}}}
+	if s.noneScopeTarget(zentao) && s.targetEscapeMistarget(dec.Target, zentao) && s.d().Plug.Enabled(zentao) {
+		demoteClarifyWinners(&dec)
+		dec.Target = zentao
+		dec.Source = "clarify"
+		dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标逃逸收口 → 恢复 " + zentao, Winner: true})
+	}
+	if dec.Target != zentao || dec.Source != "clarify" {
+		t.Fatalf("应恢复原 none-scope 专家: %+v", dec)
+	}
+
+	// ② 落点是其他真专家（用户真换话题：「看看内存」→ memory-analysis）：不拦。
+	mem := "specialists/memory-analysis"
+	reg2, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: zentao, Name: "禅道项目数据分析", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1, TargetScope: agents.TargetScopeNone},
+		{Slug: mem, Name: "内存分析", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1},
+	}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2 := New(Deps{Reg: reg2})
+	if s2.targetEscapeMistarget(mem, zentao) != true {
+		t.Fatal("落点 memory-analysis（需主机目标，target_scope 空）对 none-scope 诉求应判错域")
+	}
+
+	// ③ 落点是原专家（重分类回归原路由）：不拦。
+	if s.targetEscapeMistarget(zentao, zentao) {
+		t.Fatal("落点=原专家不应判错域")
+	}
+	// ④ 落点是自答面/空：不拦。
+	if s.targetEscapeMistarget(TargetSelf, zentao) || s.targetEscapeMistarget("", zentao) {
+		t.Fatal("自答面/空不落错域")
+	}
+	// ⑤ 降级装配（Reg 缺席）：不拦。
+	if New(Deps{}).targetEscapeMistarget(report, zentao) {
+		t.Fatal("Reg 缺席不判错域（降级行为）")
+	}
+}

@@ -357,6 +357,40 @@ func (s *Scheduler) noneScopeTarget(target string) bool {
 	return ok && def.TargetScope == agents.TargetScopeNone
 }
 
+// targetEscapeMistarget 目标反问逃逸轮落点是否错域（批次二百三十七）：被打断的 none-scope
+// 诉求（原路由 ps.Orig 声明 target_scope=none）在逃逸轮重分类后，落点若是仍需要主机/集群
+// 目标的专家（target_scope 非 none——故障链/巡检类工作对象本就是主机，none-scope 诉求天然
+// 够不着）或无工具组装面（report-assistant 类 tooling 组装者，LLM 把「给我个汇报」字面泛化
+// 劫走、实际无取数能力），判错域=应恢复 ps.Orig 而非放任错派。落点是其他 none-scope 专家或
+// 概念/检索/自答面（TargetSelf/WebSearch/Healthcheck/空）时 false——那是用户真换了话题或
+// 兜底自答，不拦。
+func (s *Scheduler) targetEscapeMistarget(newTarget, orig string) bool {
+	if newTarget == "" || newTarget == orig {
+		return false // 空/未变=无错域可判（自答面由调用方另一支兜）
+	}
+	switch newTarget {
+	case TargetSelf, TargetWebSearch, TargetHealthcheck:
+		return false
+	}
+	if s.d().Reg == nil {
+		return false // 降级装配：不判错域（维持逃逸轮现行为）
+	}
+	def, ok := s.d().Reg.Get(newTarget)
+	if !ok {
+		return false // 链目标/未注册落点：不拦（链语义由 classifyFor 管辖）
+	}
+	// 错域两形态：①落点是仍需主机/集群目标的专家（target_scope 非 none——故障链/巡检类
+	// 工作对象本就是主机，none-scope 诉求天然够不着）；②落点是另一个 none-scope 组装面
+	//（report-assistant 类 tooling 组装者，tools 空=无取数能力）而非原专家——只会产缺口
+	// 报告。落点是原专家（回归原路由）或词面/LLM 强命中的其他真专家（用户真换了话题）
+	// 时不拦。
+	if def.TargetScope != agents.TargetScopeNone {
+		return true
+	}
+	e, ok2 := s.d().Reg.Routing().BySlug(newTarget)
+	return ok2 && e.RouteGroup == routeGroupTooling && len(def.Tools) == 0
+}
+
 // maybeTargetMigrate 多轮目标迁移（意图驱动创建的后续轮延伸）：会话目标已定后，后续
 // 轮文本显式点名**另一个**目标（IP/主机名/集群凭证，精度依次可控）时随迁——否则流程
 // 仍跑在旧目标上，「再看看 10.0.0.5」被静默无视，错目标比反问更糟。保守闸五重：

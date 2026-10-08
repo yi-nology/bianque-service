@@ -1,5 +1,17 @@
 # CHANGELOG — zentao-mini
 
+## 0.2.2（2026-10-08）
+
+- 对齐上游 zentao-mini 网关 **v1.6.0**（yi-nology/zentao-mini 1f8c443）按日统计与
+  流转审计扩面（扁鹊批次二百三十四挂账清偿，sess-1008-35amhsvk 实弹暴露）：
+  +`get_bugs` 日期窗参数——`startDate`/`endDate`/`specificDate` 按 openedDate（创建）
+  与 `resolvedStartDate`/`resolvedEndDate` 按 resolvedDate（解决），两窗可叠加；
+  +`get_bug_actions` 只读工具（工具面 11→12）：bugId 必填+dateFrom/dateTo 按动作
+  日期过滤，响应带 total+按 action 分组计数 counts——「今天流转多少」与处置审计
+  承接面（此前流转无任何查询通道）。mcp 编目与 zentao-pm-query 技能方法论同步；
+  网关二进制 v1.6.0 上产前 12 工具以 tools/list 实际面为准（未部署=启动剔除并
+  WARN，装包≠开洞零空转）。
+
 ## 0.2.1（2026-10-08）
 
 - 专家 agent.yaml 声明 `target_scope: none`（扁鹊批次二百二十五平台语义，对齐

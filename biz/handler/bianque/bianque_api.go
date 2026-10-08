@@ -4427,5 +4427,5 @@ func GetBrainNarrative(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &brain.BrainNarrativeView{Narrative: text})
+	mw.SuccessResp(c, &brain.BrainNarrativeView{Narrative: text, Cached: text != "" && deps.Brain.NarrativeIsCached(sessionID)})
 }

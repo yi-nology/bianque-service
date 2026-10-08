@@ -284,6 +284,13 @@ func (s *BrainSvc) Narrative(ctx context.Context, sessionID string) (string, err
 	return out, nil
 }
 
+// NarrativeIsCached 叙述缓存命中观测（handler 响应 cached 字段；与 Narrative 的进程内
+// sync.Map 对读——二百二十四实弹抓的漏字段：缓存工作但响应恒 false）。
+func (s *BrainSvc) NarrativeIsCached(sessionID string) bool {
+	_, ok := brainNarrativeCache.Load(sessionID)
+	return ok
+}
+
 func isTerminalSessionStatus(st string) bool {
 	switch st {
 	case "succeeded", "failed", "cancelled", "timed_out":

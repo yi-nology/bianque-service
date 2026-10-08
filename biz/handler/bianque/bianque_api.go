@@ -1628,6 +1628,17 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 			mw.Fail(ctx, c, rerr)
 			return
 		}
+		// 团队分片（批次二百三十九）：控制台 ctx 无会话身份，检索包装层直通——
+		// 本 handler 按操作者收口：admin 全量；非 admin=global∪本队（与工具侧
+		// 会话作用域同构）。
+		unfiltered := entryViewerOf(c).Admin()
+		var mine map[string]bool
+		if !unfiltered && deps.Teams != nil {
+			mine = map[string]bool{}
+			for _, s := range deps.Teams.SlugsOf(ctx, operatorOf(c)) {
+				mine[s] = true
+			}
+		}
 		for _, ch := range chunks {
 			// 出处键兼容：Local 填 path（相对 knowledge 根），MilvusStore 填 file——
 			// 后端可插拔后两形并存，依次取第一个非空（此前只认 path，milvus 命中出处全空）。
@@ -1638,6 +1649,9 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 						doc = v
 					}
 				}
+			}
+			if !unfiltered && kbgroup.TeamSlugOf(doc) != "" && !mine[kbgroup.TeamSlugOf(doc)] {
+				continue
 			}
 			resp.Hits = append(resp.Hits, &knowledge.KnowledgeHitView{
 				Doc:     doc,
@@ -4482,12 +4496,29 @@ func KnowledgeStatus(ctx context.Context, c *app.RequestContext) {
 
 // ListKnowledgeDocs 知识文档清单（批次二百三十四文档管理面）：路径/来源/组键/大小/
 // 更新时间，updated_at 降序。量级 ~10^3 全量直返（无分页——YAGNI，前端本地过滤）。
+// 团队分片（批次二百三十九）：非 admin 只见 global 语料+本队文档（与检索工具的
+// 会话作用域同构，admin 全量）。
 // @router /api/v1/knowledge/docs [GET]
 func ListKnowledgeDocs(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
 	}
 	listing := listKnowledgeDocs(deps.KBDir)
+	if !entryViewerOf(c).Admin() {
+		mine := map[string]bool{}
+		if deps.Teams != nil {
+			for _, s := range deps.Teams.SlugsOf(ctx, operatorOf(c)) {
+				mine[s] = true
+			}
+		}
+		visible := make([]*knowledge.KnowledgeDocView, 0, len(listing))
+		for _, d := range listing {
+			if d.TeamSlug == "" || mine[d.TeamSlug] {
+				visible = append(visible, d)
+			}
+		}
+		listing = visible
+	}
 	resp := knowledge.NewKnowledgeDocListView()
 	resp.Total = int64(len(listing))
 	for _, d := range listing {
@@ -4497,7 +4528,8 @@ func ListKnowledgeDocs(ctx context.Context, c *app.RequestContext) {
 }
 
 // GetKnowledgeDoc 知识文档内容+切块只读预览（批次二百三十四）：切块走 agentkit
-// ChunkPreview——与索引侧同一状态机，预览与实际索引不分叉。
+// ChunkPreview——与索引侧同一状态机，预览与实际索引不分叉。团队档文档非本队成员
+// 不可读（批次二百三十九；owner 非成员行场景由 IsOwner 兜底——建团者不入成员表）。
 // @router /api/v1/knowledge/doc [GET]
 func GetKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
@@ -4506,6 +4538,14 @@ func GetKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	var req knowledge.KnowledgeDocQueryReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
+	}
+	if slug := kbgroup.TeamSlugOf(req.Path); slug != "" && !entryViewerOf(c).Admin() {
+		ok := deps.Teams != nil &&
+			(deps.Teams.IsMember(ctx, slug, operatorOf(c)) || deps.Teams.IsOwner(ctx, slug, operatorOf(c)))
+		if !ok {
+			mw.ErrorResp(c, 403, "无权访问该团队知识文档")
+			return
+		}
 	}
 	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
 	if err != nil {
@@ -4523,12 +4563,11 @@ func GetKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 // CreateKnowledgeDoc 新建知识文档（批次二百三十四）：粘贴文本或前端读本地文件直传文本。
 // 写盘落 knowledge 根（manual 来源），milvus 形态增量索引（IndexFiles=单文件+词料路重建），
 // local 形态全量重扫（毫秒级）。同名存在=拒绝（管理面显式覆盖走删除重建）。
+// 团队档（批次二百三十九）：team_slug 非空落 teams/<slug>/<name>，admin 或本队 owner
+// 可写（「团队自己的知识库」管理权下放团队长）；全局档维持 admin 限定。
 // @router /api/v1/knowledge/doc [POST]
 func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
-		return
-	}
-	if !requireAdmin(ctx, c) {
 		return
 	}
 	if !knowledgeWriteGuard(ctx, c) {
@@ -4536,6 +4575,26 @@ func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	}
 	var req knowledge.KnowledgeDocCreateReq
 	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	teamSlug := strings.TrimSpace(req.TeamSlug)
+	if teamSlug != "" {
+		// slug 形态借 TeamSlugOf 单源自校验（含 "/" 等路径字符会被判非团队档拒掉）。
+		if kbgroup.TeamSlugOf("teams/"+teamSlug+"/x.md") != teamSlug {
+			mw.ErrorResp(c, 400, "team_slug 非法")
+			return
+		}
+		if deps.Teams == nil {
+			mw.ErrorResp(c, 503, "团队域未装配")
+			return
+		}
+		if _, err := deps.Teams.Get(ctx, teamSlug); err != nil {
+			mw.ErrorResp(c, 400, "团队不存在: "+teamSlug)
+			return
+		}
+	}
+	if !kbTeamWriteAllowed(ctx, c, teamSlug) {
+		mw.ErrorResp(c, 403, "无权写该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
 		return
 	}
 	name := sanitizeKnowledgeDocName(req.Name)
@@ -4547,17 +4606,25 @@ func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "内容为空")
 		return
 	}
-	full := filepath.Join(deps.KBDir, filepath.FromSlash(name))
+	rel := name
+	if teamSlug != "" {
+		rel = "teams/" + teamSlug + "/" + name
+	}
+	full := filepath.Join(deps.KBDir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
 	if _, err := os.Stat(full); err == nil {
-		mw.ErrorResp(c, 409, "同名文档已存在: "+name)
+		mw.ErrorResp(c, 409, "同名文档已存在: "+rel)
 		return
 	}
 	if err := os.WriteFile(full, []byte(req.Content), 0o644); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	indexKnowledgeDoc(name)
-	view, err := knowledgeDocContentView(deps.KBDir, name, full)
+	indexKnowledgeDoc(rel)
+	view, err := knowledgeDocContentView(deps.KBDir, rel, full)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -4567,13 +4634,11 @@ func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 
 // DeleteKnowledgeDoc 删除知识文档（批次二百三十四）：删盘+向量面定点删除（DeleteFile
 // 按 file 字段，同 bq-kbclean 语义）+词料路单路重建——不走全量 Rescan（hybrid 下会触发
-// 全目录重 embedding，生产实测 22 分钟，删除面不需要）。
+// 全目录重 embedding，生产实测 22 分钟，删除面不需要）。团队档文档（批次二百三十九）
+// admin 或本队 owner 可删，全局档 admin。
 // @router /api/v1/knowledge/doc [DELETE]
 func DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
-		return
-	}
-	if !requireAdmin(ctx, c) {
 		return
 	}
 	if !knowledgeWriteGuard(ctx, c) {
@@ -4581,6 +4646,10 @@ func DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	}
 	var req knowledge.KnowledgeDocDeleteReq
 	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !kbTeamWriteAllowed(ctx, c, kbgroup.TeamSlugOf(req.Path)) {
+		mw.ErrorResp(c, 403, "无权删除该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
 		return
 	}
 	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
@@ -4706,8 +4775,22 @@ func indexKnowledgeDoc(rel string) {
 	}
 }
 
+// kbTeamWriteAllowed 知识文档写面作用域判定（批次二百三十九）：全局档恒 admin；
+// 团队档 admin 或本队 owner（IsOwner 含建团者兜底——「团队自己的知识库」管理权
+// 下放团队长，成员读写走检索工具与读端点，写面留管理档）。
+func kbTeamWriteAllowed(ctx context.Context, c *app.RequestContext, teamSlug string) bool {
+	if entryViewerOf(c).Admin() {
+		return true
+	}
+	if teamSlug == "" || deps.Teams == nil {
+		return false
+	}
+	return deps.Teams.IsOwner(ctx, teamSlug, operatorOf(c))
+}
+
 // listKnowledgeDocs 文档清单（.md/.markdown，updated_at 降序；目录缺失=空）。来源判据：
-// cases/ 前缀=飞轮归档，其余=manual。组键单源 internal/kbgroup（仅案例格式有键）。
+// cases/ 前缀=飞轮归档（含 teams/<slug>/cases/ 团队归档），其余=manual。组键单源
+// internal/kbgroup（仅案例格式有键）；团队归属派生自 teams/<slug>/ 路径（批次二百三十九）。
 func listKnowledgeDocs(dir string) []*knowledge.KnowledgeDocView {
 	var out []*knowledge.KnowledgeDocView
 	if dir == "" {
@@ -4726,13 +4809,19 @@ func listKnowledgeDocs(dir string) []*knowledge.KnowledgeDocView {
 			return nil //nolint:nilerr
 		}
 		rel = filepath.ToSlash(rel)
+		teamSlug := kbgroup.TeamSlugOf(rel)
+		scoped := rel
+		if teamSlug != "" {
+			scoped = strings.TrimPrefix(rel, "teams/"+teamSlug+"/")
+		}
 		view := knowledge.NewKnowledgeDocView()
 		view.Name = path.Base(rel)
 		view.Path = rel
 		view.Source = "manual"
-		if strings.HasPrefix(rel, "cases/") {
+		if strings.HasPrefix(scoped, "cases/") {
 			view.Source = "cases"
 		}
+		view.TeamSlug = teamSlug
 		view.Group = kbgroup.KeyFromDoc(p)
 		if info, ierr := d.Info(); ierr == nil {
 			view.SizeBytes = info.Size()

@@ -338,13 +338,21 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 	// archive 只写盘返回是否新增；Rescan 由调用方批次收尾统一刷一次——全量重建索引
 	// 很贵（整目录重分块/重建 TF-IDF），此前逐条归档逐条 Rescan，sweep 补档 50 条 =
 	// 50 次全量重索引，启动兜底轮串行卡顿。
+	// 团队落点（批次二百三十九）：挂团会话归档进 teams/<team>/cases/——与检索侧
+	// teamScopeKB 的 global∪本队 两层分片闭环（团队诊断经验只回流本队）；未挂团
+	// 维持全局 cases/。
 	archive := func(sess *model.Session) bool {
+		relDir := "cases"
+		if sess.TeamID != "" {
+			relDir = "teams/" + sess.TeamID + "/cases"
+		}
 		// 饱和闸：组键取自 Title（写入侧标题=「# 案例 <id>：<Title>」，键语义单源
 		// internal/kbgroup）。check 与 take 分离——写盘失败不计数；无组键（空标题）
 		// 不设防。sweep 兜底轮会对饱和跳过的会话反复重试：闸内快速否决（缓存计数，
 		// 毫秒级）无写放大，可容忍。
 		key := kbgroup.KeyFromTitle(sess.Title)
-		if key != "" && !gate.check(key) {
+		dir := d.cfg.Knowledge.Dir + "/" + relDir
+		if key != "" && !gate.checkDir(dir, key) {
 			d.log.Infof("知识飞轮组饱和跳过归档: case=%s cap=%d title=%q", sess.CaseID, groupCap, sess.Title)
 			return false
 		}
@@ -354,7 +362,11 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		masked := archMasker.Mask(sess.FinalReport)
 		doc := fmt.Sprintf("# 案例 %s：%s\n\n- 会话：%s（入口 %s，主机 %s）\n- 状态：%s\n\n## 处理报告\n\n%s\n",
 			sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, masked)
-		casePath := d.cfg.Knowledge.Dir + "/cases/" + sess.CaseID + ".md"
+		casePath := dir + "/" + sess.CaseID + ".md"
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			d.log.Warnf("知识飞轮归档目录创建失败: dir=%s err=%v", dir, err)
+			return false
+		}
 		// 同目录 tmp+rename 原子写：写盘中断不留半截案例被 rag 索引。
 		werr := os.WriteFile(casePath+".tmp", []byte(doc), 0o644)
 		if werr == nil {
@@ -365,9 +377,9 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 			return false
 		}
 		if key != "" {
-			gate.take(key)
+			gate.takeDir(dir, key)
 		}
-		d.log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
+		d.log.Infof("知识飞轮归档: %s/%s.md", relDir, sess.CaseID)
 		return true
 	}
 	// 归档增量索引（2026-09-28 Milvus 解禁批）：新归档文件列表交给后端——
@@ -387,9 +399,8 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		}
 	}
 	// 周期兜底（同通知兜底模式）：总线丢帧/崩溃窗口内的 succeeded 会话永久漏归档、
-	// 无任何信号——扫 succeeded 且 cases 文件缺失的会话补归档。
+	// 无任何信号——扫 succeeded 且归档文件缺失的会话补归档（团队落点按会话 team 现算）。
 	sweep := func(ctx context.Context) {
-		dirs := d.cfg.Knowledge.Dir + "/cases"
 		var sessions []model.Session
 		if err := d.db.WithContext(ctx).
 			Where("status = 'succeeded' AND case_id != '' AND final_report != '' AND updated_at >= ?",
@@ -400,13 +411,17 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		n := 0
 		var files []string
 		for i := range sessions {
-			path := dirs + "/" + sessions[i].CaseID + ".md"
+			relDir := "cases"
+			if sessions[i].TeamID != "" {
+				relDir = "teams/" + sessions[i].TeamID + "/cases"
+			}
+			path := d.cfg.Knowledge.Dir + "/" + relDir + "/" + sessions[i].CaseID + ".md"
 			if _, err := os.Stat(path); err == nil {
 				continue
 			}
 			if archive(&sessions[i]) {
 				n++
-				files = append(files, "cases/"+sessions[i].CaseID+".md")
+				files = append(files, relDir+"/"+sessions[i].CaseID+".md")
 			}
 		}
 		rescan(n, files)
@@ -426,7 +441,11 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 					return
 				}
 				if archive(&sess) {
-					rescan(1, []string{"cases/" + sess.CaseID + ".md"})
+					relDir := "cases"
+					if sess.TeamID != "" {
+						relDir = "teams/" + sess.TeamID + "/cases"
+					}
+					rescan(1, []string{relDir + "/" + sess.CaseID + ".md"})
 				}
 			},
 			sweep)
@@ -434,56 +453,58 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 }
 
 // knowledgeGroupGate 知识组饱和闸（批次二百二十七）：cases/ 目录标题行组键计数。
-// 进程内缓存惰性一次性构建、随归档自增——手工删档只让计数虚高（多拦不漏档），
-// 重启重建；飞轮单 goroutine 消费（总线+sweep 同协程），锁仅防未来混用。
+// 批次二百三十九起按目录分桶计数（全局 cases/ 与 teams/<team>/cases/ 各自饱和，
+// 团队经验池不挤占全局闸），进程内缓存惰性逐目录构建、随归档自增——手工删档只让
+// 计数虚高（多拦不漏档），重启重建；飞轮单 goroutine 消费（总线+sweep 同协程），
+// 锁仅防未来混用。
 type knowledgeGroupGate struct {
-	dir    string
 	cap    int
 	mu     sync.Mutex
-	counts map[string]int
-	loaded bool
+	counts map[string]int  // key = dir + "\x00" + 组键
+	loaded map[string]bool // 已惰性建数的目录
 }
 
-func newKnowledgeGroupGate(dir string, cap int) *knowledgeGroupGate {
-	return &knowledgeGroupGate{dir: dir, cap: cap, counts: map[string]int{}}
+func newKnowledgeGroupGate(_ string, cap int) *knowledgeGroupGate {
+	return &knowledgeGroupGate{cap: cap, counts: map[string]int{}, loaded: map[string]bool{}}
 }
 
-// check 组是否未饱和（cap<=0 恒放行=去重关闭）。
-func (g *knowledgeGroupGate) check(key string) bool {
+// checkDir 组是否未饱和（cap<=0 恒放行=去重关闭）。
+func (g *knowledgeGroupGate) checkDir(dir, key string) bool {
 	if g.cap <= 0 {
 		return true
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.loadLocked()
-	return g.counts[key] < g.cap
+	g.loadDirLocked(dir)
+	return g.counts[dir+"\x00"+key] < g.cap
 }
 
-// take 归档成功后计数自增。
-func (g *knowledgeGroupGate) take(key string) {
+// takeDir 归档成功后计数自增。
+func (g *knowledgeGroupGate) takeDir(dir, key string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.loadLocked()
-	g.counts[key]++
+	g.loadDirLocked(dir)
+	g.counts[dir+"\x00"+key]++
 }
 
-// loadLocked 扫目录标题行建组计数（仅一次；读失败容忍——闸是增益防线不是正确性
-// 依赖，建不起来=全放行，行为退回去重前）。
-func (g *knowledgeGroupGate) loadLocked() {
-	if g.loaded {
+// loadDirLocked 扫目录标题行建组计数（每目录一次；读失败容忍——闸是增益防线不是
+// 正确性依赖，建不起来=全放行，行为退回去重前）。
+func (g *knowledgeGroupGate) loadDirLocked(dir string) {
+	if g.loaded[dir] {
 		return
 	}
-	g.loaded = true
-	entries, err := os.ReadDir(g.dir)
+	g.loaded[dir] = true
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
+	k := dir + "\x00"
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
-		if key := kbgroup.KeyFromDoc(g.dir + "/" + e.Name()); key != "" {
-			g.counts[key]++
+		if key := kbgroup.KeyFromDoc(dir + "/" + e.Name()); key != "" {
+			g.counts[k+key]++
 		}
 	}
 }

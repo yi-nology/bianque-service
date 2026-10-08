@@ -18,6 +18,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
 )
 
@@ -38,7 +39,9 @@ type kbPlane struct {
 // setupKnowledgeBackend 知识检索后端装配（rag.backend 选择：local=TF-IDF 零依赖 /
 // milvus=向量语义检索）。milvus 配置不全或连接失败 → 回退 local 并告警——检索面永不因
 // 向量面缺失而禁用（2026-09-28 Milvus 解禁批；此前 pending 关账由用户拍板解禁）。
-func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
+// sessionTeam 会话→团队闭包（批次二百三十九团队分片；组合根注入，nil=不启用团队过滤）。
+func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
+	sessionTeam func(ctx context.Context, sessionID string) string) kbPlane {
 	var p kbPlane
 	embedCfg := cfg.RAG.Embedding
 	embedReady := embedCfg.BaseURL != "" && embedCfg.APIKeyEnv != "" && embedCfg.Model != "" && embedCfg.Dim > 0
@@ -128,11 +131,55 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 	}
 	// 知识组去重包装（批次二百二十七）：包装在最终 KB 外——hybrid/纯向量/local
 	// 三形态统一生效。Rescan/IndexFiles 仍持裸 Local/Milvus，包装只影响读出与工具面。
+	// 团队作用域包装（批次二百三十九）叠在去重层内：先按会话团队过滤再组内去重，
+	// 防止被过滤掉位的团队语料挤占 topK（两层均超采样补偿）。
 	if p.KB != nil {
-		p.KB = &groupDedupKB{inner: p.KB, kbDir: cfg.Knowledge.Dir}
+		p.KB = &groupDedupKB{inner: &teamScopeKB{inner: p.KB, teamOf: sessionTeam}, kbDir: cfg.Knowledge.Dir}
 	}
 	return p
 }
+
+// teamScopeKB 团队作用域包装（批次二百三十九，global∪本队 两层语义与记忆
+// RecallForTeam 同构）：teams/<slug>/ 语料仅本队会话可见，其余（根目录手册与
+// cases/ 全局归档）恒可见。会话身份取自工具执行 ctx 的 RequestMeta（runner 注入，
+// 组合根闭包查 session.team——engine 不感知团队，本包装在 main 装配层同规）；
+// meta 缺席=控制台检索面（ctx 无会话身份，SearchKnowledge handler 按操作者身份
+// 自行过滤），直通不过滤。超采样 topK×4 补偿被过滤掉位的槽位。
+type teamScopeKB struct {
+	inner  rag.KnowledgeService
+	teamOf func(ctx context.Context, sessionID string) string // 组合根注入；nil=未装配直通
+}
+
+func (w *teamScopeKB) Retrieve(ctx context.Context, query string, topK int, filter rag.Filter) ([]rag.Chunk, error) {
+	if topK <= 0 {
+		topK = 5
+	}
+	team, scoped := "", false
+	if meta := mcpclient.RequestMetaFromCtx(ctx); meta != nil && w.teamOf != nil {
+		if sid, _ := meta[mcpclient.MetaSessionID].(string); sid != "" {
+			team = w.teamOf(ctx, sid)
+			scoped = true
+		}
+	}
+	chunks, err := w.inner.Retrieve(ctx, query, topK*4, filter)
+	if err != nil || !scoped {
+		return chunks, err
+	}
+	// 未挂团会话（team==""）：条件退化为仅 global。
+	out := make([]rag.Chunk, 0, topK)
+	for _, c := range chunks {
+		if slug := kbgroup.TeamSlugOf(c.Metadata["file"]); slug == "" || slug == team {
+			out = append(out, c)
+			if len(out) == topK {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// AsTool 重建工具面（同 groupDedupKB 语义：直透 inner.AsTool 会绕过包装检索语义）。
+func (w *teamScopeKB) AsTool() tool.BaseTool { return rag.NewSearchTool(w) }
 
 // groupDedupKB 知识组去重包装（批次二百二十七）：归档语料同输入多案例是常态
 // （215 实测 4441 份仅 259 组、>94% 索引行是重复副本，docs/RAG_ASSESSMENT_20261008.md），

@@ -42,11 +42,12 @@ struct KnowledgeStatusView {
 struct KnowledgeDocView {
     1: string name       (api.json="name")        // 文件名（含相对子目录，如 0908-abcd.md）
     2: string path       (api.json="path")        // 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
-    3: string source     (api.json="source")      // cases（飞轮归档）|manual（手册/人工）
+    3: string source     (api.json="source")      // cases（飞轮归档，含团队归档）|manual（手册/人工）
     4: string title      (api.json="title")       // 首个一级标题或首行（截 80 字）
     5: string group      (api.json="group")       // 知识组键（internal/kbgroup；空=非案例格式）
     6: i64 size_bytes    (api.json="size_bytes")
     7: i64 updated_at    (api.json="updated_at")  // unix 秒
+    8: string team_slug  (api.json="team_slug")   // 团队档归属（teams/<slug>/ 路径派生，批次二百三十九；空=global 语料）
 }
 
 struct KnowledgeDocListView {
@@ -67,8 +68,9 @@ struct KnowledgeDocContentView {
 }
 
 struct KnowledgeDocCreateReq {
-    1: string name    (api.json="name")     // 文件名（.md 缺省自动补；禁止路径分隔符，落 knowledge 根）
-    2: string content (api.json="content")  // markdown 全文（粘贴或前端读本地文件）
+    1: string name     (api.json="name")      // 文件名（.md 缺省自动补；禁止路径分隔符）
+    2: string content  (api.json="content")   // markdown 全文（粘贴或前端读本地文件）
+    3: string team_slug (api.json="team_slug") // 团队档目标目录（空=knowledge 根全局档；批次二百三十九：非 admin 须为本队 owner，全局档恒 admin）
 }
 
 struct KnowledgeDocDeleteReq {

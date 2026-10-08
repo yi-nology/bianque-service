@@ -617,7 +617,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	builtinRegistry := map[string]tool.BaseTool{"script_validate": scriptValidate}
 
 	// 知识检索（rag.backend 选型/回退语义/重扫飞轮接线见 run_knowledge.go）。
-	kbp := setupKnowledgeBackend(cfg, log)
+	// sessionTeam 闭包（批次二百三十九团队分片）：工具执行 ctx 只带会话身份，团队归属
+	// 由组合根查 bq_session.team_id（与 memoryRecall 同模式，engine 不感知团队）。
+	kbp := setupKnowledgeBackend(cfg, log, func(ctx context.Context, sessionID string) string {
+		if sess, err := repo.GetSession(ctx, db, sessionID); err == nil {
+			return sess.TeamID
+		}
+		return ""
+	})
 	kb := kbp.KB
 	registerKnowledgeTool(kb, builtinRegistry)
 	kbRescanFn := kbp.Rescan

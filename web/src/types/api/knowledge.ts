@@ -65,7 +65,7 @@ export interface KnowledgeDocView {
   name: string;
   // 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
   path: string;
-  // cases（飞轮归档）|manual（手册/人工）
+  // cases（飞轮归档，含团队归档）|manual（手册/人工）
   source: string;
   // 首个一级标题或首行（截 80 字）
   title: string;
@@ -74,6 +74,8 @@ export interface KnowledgeDocView {
   size_bytes: number;
   // unix 秒
   updated_at: number;
+  // 团队档归属（teams/<slug>/ 路径派生，批次二百三十九；空=global 语料）
+  team_slug: string;
 }
 
 export interface KnowledgeDocListView {
@@ -101,10 +103,12 @@ export interface KnowledgeDocContentView {
 }
 
 export interface KnowledgeDocCreateReq {
-  // 文件名（.md 缺省自动补；禁止路径分隔符，落 knowledge 根）
+  // 文件名（.md 缺省自动补；禁止路径分隔符）
   name: string;
   // markdown 全文（粘贴或前端读本地文件）
   content: string;
+  // 团队档目标目录（空=knowledge 根全局档；批次二百三十九：非 admin 须为本队 owner，全局档恒 admin）
+  team_slug: string;
 }
 
 export interface KnowledgeDocDeleteReq {

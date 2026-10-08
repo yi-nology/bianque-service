@@ -1310,7 +1310,7 @@ type KnowledgeDocView struct {
 	Name string `thrift:"name,1" form:"name" json:"name" query:"name"`
 	// 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
 	Path string `thrift:"path,2" form:"path" json:"path" query:"path"`
-	// cases（飞轮归档）|manual（手册/人工）
+	// cases（飞轮归档，含团队归档）|manual（手册/人工）
 	Source string `thrift:"source,3" form:"source" json:"source" query:"source"`
 	// 首个一级标题或首行（截 80 字）
 	Title string `thrift:"title,4" form:"title" json:"title" query:"title"`
@@ -1319,6 +1319,8 @@ type KnowledgeDocView struct {
 	SizeBytes int64  `thrift:"size_bytes,6" form:"size_bytes" json:"size_bytes" query:"size_bytes"`
 	// unix 秒
 	UpdatedAt int64 `thrift:"updated_at,7" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 团队档归属（teams/<slug>/ 路径派生，批次二百三十九；空=global 语料）
+	TeamSlug string `thrift:"team_slug,8" form:"team_slug" json:"team_slug" query:"team_slug"`
 }
 
 func NewKnowledgeDocView() *KnowledgeDocView {
@@ -1356,6 +1358,10 @@ func (p *KnowledgeDocView) GetUpdatedAt() (v int64) {
 	return p.UpdatedAt
 }
 
+func (p *KnowledgeDocView) GetTeamSlug() (v string) {
+	return p.TeamSlug
+}
+
 var fieldIDToName_KnowledgeDocView = map[int16]string{
 	1: "name",
 	2: "path",
@@ -1364,6 +1370,7 @@ var fieldIDToName_KnowledgeDocView = map[int16]string{
 	5: "group",
 	6: "size_bytes",
 	7: "updated_at",
+	8: "team_slug",
 }
 
 func (p *KnowledgeDocView) Read(iprot thrift.TProtocol) (err error) {
@@ -1436,6 +1443,14 @@ func (p *KnowledgeDocView) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.I64 {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1547,6 +1562,17 @@ func (p *KnowledgeDocView) ReadField7(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *KnowledgeDocView) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamSlug = _field
+	return nil
+}
 
 func (p *KnowledgeDocView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1580,6 +1606,10 @@ func (p *KnowledgeDocView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -1717,6 +1747,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *KnowledgeDocView) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamSlug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *KnowledgeDocView) String() string {
@@ -2425,10 +2472,12 @@ func (p *KnowledgeDocContentView) String() string {
 }
 
 type KnowledgeDocCreateReq struct {
-	// 文件名（.md 缺省自动补；禁止路径分隔符，落 knowledge 根）
+	// 文件名（.md 缺省自动补；禁止路径分隔符）
 	Name string `thrift:"name,1" form:"name" json:"name" query:"name"`
 	// markdown 全文（粘贴或前端读本地文件）
 	Content string `thrift:"content,2" form:"content" json:"content" query:"content"`
+	// 团队档目标目录（空=knowledge 根全局档；批次二百三十九：非 admin 须为本队 owner，全局档恒 admin）
+	TeamSlug string `thrift:"team_slug,3" form:"team_slug" json:"team_slug" query:"team_slug"`
 }
 
 func NewKnowledgeDocCreateReq() *KnowledgeDocCreateReq {
@@ -2446,9 +2495,14 @@ func (p *KnowledgeDocCreateReq) GetContent() (v string) {
 	return p.Content
 }
 
+func (p *KnowledgeDocCreateReq) GetTeamSlug() (v string) {
+	return p.TeamSlug
+}
+
 var fieldIDToName_KnowledgeDocCreateReq = map[int16]string{
 	1: "name",
 	2: "content",
+	3: "team_slug",
 }
 
 func (p *KnowledgeDocCreateReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2481,6 +2535,14 @@ func (p *KnowledgeDocCreateReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2537,6 +2599,17 @@ func (p *KnowledgeDocCreateReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Content = _field
 	return nil
 }
+func (p *KnowledgeDocCreateReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamSlug = _field
+	return nil
+}
 
 func (p *KnowledgeDocCreateReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2550,6 +2623,10 @@ func (p *KnowledgeDocCreateReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -2602,6 +2679,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *KnowledgeDocCreateReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamSlug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *KnowledgeDocCreateReq) String() string {

@@ -5,7 +5,7 @@
 // ②召回测试（检索 playground，topK 可调+heading 出处+分值口径提示）；
 // ③文档管理（清单/详情+切块只读预览/新建/删除；切块与索引侧同源状态机 agentkit
 //   ChunkPreview，预览与实际索引不分叉）。写面 admin 限定（后端 requireAdmin 同源）。
-import { App as AntApp, Alert, Button, Card, Collapse, Drawer, Empty, Input, List, Modal, Segmented, Space, Table, Tag, Typography, Upload } from 'antd';
+import { App as AntApp, Alert, Button, Card, Collapse, Drawer, Empty, Input, List, Modal, Segmented, Select, Space, Table, Tag, Typography, Upload } from 'antd';
 import { CloudUploadOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import {
@@ -24,6 +24,7 @@ import { useAuthStore } from '../../store/authStore';
 import { errMsg } from '../../api/client';
 import { fmtDateTime } from '../../utils/datetime';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import Markdown from '../timeline/Markdown';
 
 // 后端形态徽标（与 run_knowledge.go boot 日志口径同源；disabled 红）
@@ -40,6 +41,10 @@ export function KnowledgeView() {
   const { message, modal } = AntApp.useApp();
   const role = useAuthStore((s) => s.role);
   const isAdmin = role === 'admin';
+  // 团队档（批次二百三十九）：admin 可选任意团队或全局；非 admin 本队列表（写面
+  // 后端限本队团队长，普通成员创建团队档会被 403 明示）
+  const teams = useTeamInfos(true);
+  const canWrite = isAdmin || teams.length > 0;
 
   // 状态显形面
   const [status, setStatus] = useState<KnowledgeStatusView | null>(null);
@@ -61,6 +66,7 @@ export function KnowledgeView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newContent, setNewContent] = useState('');
+  const [newTeam, setNewTeam] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const refreshStatus = () => {
@@ -109,11 +115,12 @@ export function KnowledgeView() {
     }
     setSubmitting(true);
     try {
-      await createKnowledgeDoc(newName.trim(), newContent);
+      await createKnowledgeDoc(newName.trim(), newContent, isAdmin ? newTeam : (newTeam || teams[0]?.slug || ''));
       message.success('已创建并进索引');
       setCreateOpen(false);
       setNewName('');
       setNewContent('');
+      setNewTeam('');
       refreshStatus();
       refreshDocs();
     } catch (e) {
@@ -272,7 +279,7 @@ export function KnowledgeView() {
                 onChange={(e) => setFilter(e.target.value)}
               />
               <Button size="small" icon={<ReloadOutlined />} onClick={refreshDocs} />
-              {isAdmin && (
+              {canWrite && (
                 <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
                   新建
                 </Button>
@@ -300,6 +307,12 @@ export function KnowledgeView() {
                 },
                 { title: '文档', dataIndex: 'name', width: 220, ellipsis: true, className: 'mono' },
                 {
+                  title: '作用域',
+                  dataIndex: 'team_slug',
+                  width: 110,
+                  render: (v: string) => (v ? <Tag color="purple">团队 {v}</Tag> : <Tag>全局</Tag>),
+                },
+                {
                   title: '来源',
                   dataIndex: 'source',
                   width: 80,
@@ -319,23 +332,22 @@ export function KnowledgeView() {
                   width: 150,
                   render: (v: number) => <Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmtDateTime(new Date(v * 1000).toISOString())}</Typography.Text>,
                 },
-                isAdmin
-                  ? {
-                      title: '操作',
-                      key: 'ops',
-                      width: 130,
-                      render: (_, d) => (
-                        <Space>
-                          <Button size="small" type="link" onClick={() => openDetail(d.path)}>
-                            查看
-                          </Button>
-                          <Button size="small" type="link" danger onClick={() => doDelete(d)}>
-                            删除
-                          </Button>
-                        </Space>
-                      ),
-                    }
-                  : { title: '', key: 'ops-none', width: 0, render: () => null },
+                {
+                  title: '操作',
+                  key: 'ops',
+                  width: 130,
+                  render: (_, d) =>
+                    isAdmin || (d.team_slug && teams.some((t) => t.slug === d.team_slug)) ? (
+                      <Space>
+                        <Button size="small" type="link" onClick={() => openDetail(d.path)}>
+                          查看
+                        </Button>
+                        <Button size="small" type="link" danger onClick={() => doDelete(d)}>
+                          删除
+                        </Button>
+                      </Space>
+                    ) : null,
+                },
               ]}
             />
           )}
@@ -400,11 +412,23 @@ export function KnowledgeView() {
         width={640}
       >
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
-          <Input
-            placeholder="文档名（缺省补 .md；落 knowledge 根）"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-          />
+          <Space.Compact style={{ width: '100%' }}>
+            <Input
+              placeholder="文档名（缺省补 .md）"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <Select
+              style={{ minWidth: 180 }}
+              placeholder="作用域"
+              value={isAdmin ? newTeam : newTeam || teams[0]?.slug || ''}
+              onChange={(v) => setNewTeam(v)}
+              options={[
+                ...(isAdmin ? [{ label: '全局（knowledge 根）', value: '' }] : []),
+                ...toTeamOptions(teams).map((o) => ({ ...o, label: `团队 ${o.label}` })),
+              ]}
+            />
+          </Space.Compact>
           <Upload
             accept=".md,.markdown,text/markdown"
             maxCount={1}

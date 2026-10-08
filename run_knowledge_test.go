@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 )
 
 // TestGroupDedupKB 同输入多案例（标题行组键）挤占 topK 的去重：超采样后组内保首个，
@@ -59,5 +61,74 @@ func TestGroupDedupKB(t *testing.T) {
 	// AsTool 重建（非 nil 即可——eino 工具构造在 agentkit 侧已有覆盖）
 	if g.AsTool() == nil {
 		t.Fatal("AsTool 不应为 nil")
+	}
+}
+
+// TestTeamScopeKB 团队作用域包装（批次二百三十九）：有会话 meta 时按 global∪本队
+// 过滤（未挂团=仅 global）；meta 缺席=控制台面直通不过滤（handler 按操作者收口）；
+// teamOf 未装配直通。
+func TestTeamScopeKB(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("## t\n爆盘 排查 "+body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("g1.md", "全局手册 globaltoken")
+	write("teams/teama/a1.md", "A 队手册 atoken")
+	write("teams/teamb/b1.md", "B 队手册 btoken")
+	l, err := rag.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Rescan()
+	teamOf := map[string]string{"sess-a": "teama", "sess-none": ""}
+	w := &teamScopeKB{inner: l, teamOf: func(_ context.Context, sid string) string { return teamOf[sid] }}
+	meta := func(sid string) context.Context {
+		return mcpclient.WithRequestMeta(context.Background(), map[string]any{mcpclient.MetaSessionID: sid})
+	}
+	filesOf := func(chunks []rag.Chunk) map[string]bool {
+		out := map[string]bool{}
+		for _, c := range chunks {
+			out[c.Metadata["file"]] = true
+		}
+		return out
+	}
+
+	ch, err := w.Retrieve(meta("sess-a"), "爆盘 排查", 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := filesOf(ch)
+	if len(got) != 2 || !got["g1.md"] || !got["teams/teama/a1.md"] {
+		t.Fatalf("A 队会话应见 global∪本队（2 条），得 %v", got)
+	}
+
+	ch, err = w.Retrieve(meta("sess-none"), "爆盘 排查", 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got = filesOf(ch); len(got) != 1 || !got["g1.md"] {
+		t.Fatalf("未挂团会话应仅见 global，得 %v", got)
+	}
+
+	ch, err = w.Retrieve(context.Background(), "爆盘 排查", 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got = filesOf(ch); len(got) != 3 || !got["teams/teamb/b1.md"] {
+		t.Fatalf("无会话 meta（控制台面）应直通全量，得 %v", got)
+	}
+
+	passthrough := &teamScopeKB{inner: l}
+	if ch, err = passthrough.Retrieve(meta("sess-a"), "爆盘 排查", 3, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got = filesOf(ch); len(got) != 3 {
+		t.Fatalf("teamOf 未装配应直通，得 %v", got)
 	}
 }

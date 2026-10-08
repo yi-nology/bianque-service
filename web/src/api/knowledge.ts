@@ -36,8 +36,9 @@ export function getKnowledgeDoc(path: string): Promise<KnowledgeDocContentView> 
   return get(`${BASE}/knowledge/doc?path=${encodeURIComponent(path)}`);
 }
 
-export function createKnowledgeDoc(name: string, content: string): Promise<KnowledgeDocContentView> {
-  return post(`${BASE}/knowledge/doc`, { name, content });
+export function createKnowledgeDoc(name: string, content: string, teamSlug = ''): Promise<KnowledgeDocContentView> {
+  // team_slug 空=全局档（admin）；非空=团队档（admin 或本队团队长，批次二百三十九）
+  return post(`${BASE}/knowledge/doc`, { name, content, team_slug: teamSlug });
 }
 
 // POST 带 body 形态（credentials/delete 先例）：client.del 不带 body 且 DELETE body 有代理剥体风险。

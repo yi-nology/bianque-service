@@ -24,6 +24,21 @@ func KeyFromTitle(title string) string {
 	return b.String()
 }
 
+// TeamSlugOf 团队档路径判定（批次二百三十九）：teams/<slug>/… 前缀 → slug，其余
+// （knowledge 根手册与 cases/ 全局归档）返回空。检索包装层（按会话团队过滤）、
+// 飞轮归档落点与控制台文档清单共用——团队路径语义单源，漂移会让语料跨队泄漏。
+func TeamSlugOf(rel string) string {
+	rest, ok := strings.CutPrefix(rel, "teams/")
+	if !ok {
+		return ""
+	}
+	slug, _, ok := strings.Cut(rest, "/")
+	if !ok || slug == "" {
+		return ""
+	}
+	return slug
+}
+
 // KeyFromDoc 从案例文件标题行提取组键（首个非空行须为「# 」标题行；首个全角「：」
 // 之后为用户输入段，无全角冒号退化尝试半角——旧格式文件整行成组）。非案例格式/
 // 不可读返回 ""（调用方按无组处理，不参与饱和判定）。

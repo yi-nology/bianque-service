@@ -25,6 +25,9 @@ etc/config-local-*.yaml
 web/node_modules/
 web/dist/
 
+# 仓库根误生成的 node_modules（根目录无 JS 工程，防 git add 卷入）
+/node_modules/
+
 # 知识飞轮运行时归档（会话成功后自动写入，属运行时数据）
 knowledge/cases/
 
@@ -43,6 +46,10 @@ knowledge/cases/
 # 代理工作区状态与视检截图（ZCode 等代理的会话状态目录 / 沙盘目检截图落仓库根）
 /.zcode/
 /*.png
+
+# 视频/录制工作区（产品介绍素材与剪辑中间稿，本地资产不入库）
+/recordings/
+/video-intro/
 
 # e2e 生成器自产配置（A76 段产物，勿手编——AGENTS.md 金标准评测节）
 /etc/config-eval.yaml

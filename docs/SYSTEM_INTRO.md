@@ -7,6 +7,10 @@
 > 平台形态（2026-09 平台化）：**通用诊断平台**——专家=外置领域包（`experts/`，首个种子包 os-basics 覆盖 Linux 服务器），新领域=放包+挂 MCP 工具，平台代码零改动。四个可管控平面：**专家 / 技能 / MCP / 凭证**（控制台多视图）——前三者之间有版本契约与装配血缘（改一处能看见波及谁），凭证平面让密钥永不进 LLM 上下文、API 永不回明文。
 >
 > 技术底座：Go + CloudWeGo Hertz + GORM + Eino + 自研 agentkit/ekit；双模式（standalone 零依赖单文件 / cluster PG+Redis+选主）。
+>
+> **时效说明（2026-10-07）**：本文撰写于 2026-09 平台化时点；其后能力增量（工作流统一面/IM 六通道/
+> 凭证 OAuth2/混合检索/记忆语义化/观测出口/会话优先级等）见 [`README.md`](../README.md) Phase④ 表与
+> [`CHANGELOG.md`](../CHANGELOG.md) 逐批条目。
 
 ---
 

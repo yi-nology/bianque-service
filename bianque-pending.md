@@ -57,7 +57,28 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | A2A 流式/推送 | 出向适配器仅非流式最小闭环（card + message/send）；流式与推送通道按真实需求出现再立 | 设计文档远期段 |
 | 诊断码下沉 agentkit | 插件容器 LoadOutcome 诊断码协议在 bianque 侧，通用化后下沉 agentkit（复制判据再评） | 批次五十三挂账 |
 | curation skillIds 精细化 + os-basics 扩域 | e524dd5 两档兜底已缓解映射缺口；精细级 curation 与 os-basics 扩域量大另批 | 批次五十三挂账 |
-| 金标准 cert-expiry 改进线 | 安全域证书词面已补（32d5106），待下轮 eval 验证转绿 | 对照 r2 基线（19/20、路由 38/40） |
+| 金标准 cert-expiry 改进线 | 安全域证书词面已补（32d5106），待下轮 eval 验证转绿 | 对照 r2 基线（19/20、路由 38/40）；与 golden 打分复跑同轮 |
+
+### 新增挂账（2026-10-07 刷新，批次一百四十四~一百九十九/路线图 R 系列）
+
+> 路线图码面（docs/AGENT_OSS_GAP_ROADMAP_20261006.md 实施状态表）已全清或注记在案；
+> 本节收各批遗下的**数据动作/实弹验收**类挂账——多数压在「215 下一次发版」一件事上。
+
+| 项 | 现状 | 备注 |
+|---|---|---|
+| 215 发版欠账 | 现役 bc65d4e（10-05 批一百五十/一百五十一）；其后一百五十二~一百九十九已推未发版 | 发版后逐项清下述「随 215 实弹」件 |
+| R10 hybrid 检索质量对拍 | 代码落地（一百九十九，agentkit v0.14.0 Hybrid）；单测+零破坏编译过 | 215 milvus+TEI 真环境：纯向量 vs 融合 Top3 重合度；TEI reranker 部署挂运维决策；知识分片跨仓挂账（119/120）未清 |
+| R8 OAuth2 真 IdP 实弹 | 沙盘假 IdP 全链已过（一百九十七）；真 IdP 未验 | 依赖 Notify.BaseURL 回调可达性+真实 scope 语义 |
+| R1 memory_search 命中质量 | 代码落地（一百九十五）；min_sim 0.45 保守起步 | 215 真 TEI 下观测，生产回灌校准 |
+| R6 Langfuse 对接验证 | OTLP http 通道就绪（一百八十八），只验到惰性不炸 | 需真实 Langfuse 实例；runbook docs/OBSERVABILITY_EXIT_20261006.md |
+| R4/B2 勘探质量实弹 | dispatch_explore 沙盘实弹过（一百九十二） | 真 LLM 下 generalist 实际调用的多路勘探质量；二期 spawn 通用化排队 |
+| R3 路由校准数据动作 | 双校准码面全备（可配阈值+bq-routecheck+golden 门禁）+收割管道通（一百九十四） | 等 golden 案例量：收割→人工确认→导入 |
+| R5 二步 链级回边 | 第一步跟进率卡已落（一百八十九） | 等 needs_followup 率数据积累；chain_eval.go WIP 清 |
+| R12 PG 认领排序实弹 | sqlite 路径实测过（一百九十三）；PG 路径同模板未实弹 | 随 215 发版（PG 方言） |
+| R13 注入词表回灌 | WARN 面已落（一百九十一） | `bianque_injection_suspect_total` 首批真实命中样本回灌词表 |
+| R7 余项 | A/B1/C+dispatch_explore 已落 | 余=B2 通用顾问+nl-draft 草稿交接（双轨方案序） |
+| R11 成本路由 | 审计结：前缀序已缓存友好+cached 指标就绪（一百八十八） | 成本感知路由需拍板（质量/成本权衡） |
+| golden 打分复跑 | r2 基线在档；token-plan key 401 未续期（批 132/147 挂账） | 续 key 后 evalgolden 复跑，cert-expiry 转绿同轮验证 |
 
 ### 已明确不做/暂缓（避免重复评估）
 

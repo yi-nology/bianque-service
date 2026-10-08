@@ -115,7 +115,25 @@ curl :8900/metrics
 | 会话取消 | `POST /sessions/:id/cancel`：审批挂起即取消审批单；执行中协作式中止编排；取消后可注入续跑 |
 | 三平面契约与血缘 | 技能 frontmatter 版本/成熟度/依赖/弃用两段式、专家技能版本区间硬约束（挂摘豁免）、MCP 工具面契约清单对账（警告级）、pack `depends_on`；装配血缘单源 `Lineage` + reload 结构化 `impact` + `GET /lineage` 邻接查询；控制台血缘跨页跳转/影响面 Drawer/成熟度总览；`pack-lint` CLI 并入 `make check`（e2e P9–P11） |
 | 凭证平面 | 声明式类型（内建 ssh/kubeconfig + `<包>/credentials/*.yaml` 随包分发热替换）+ AES-256-GCM 信封加密存储（AAD 绑定 type+name；API 永不回明文）+ Stager 注入 MCP server（0600 文件/env，缺省不注入=安全默认；`resync` 免重启生效）+ SSH 密码认证 + 主密钥轮换 CLI + 六类审计事件 + 泄密复检；pack `requires_credentials` 前提警告与 `used_by_packs` 血缘（e2e P12–P23） |
-| 工程门禁 | `make check` = gofmt + vet + golangci-lint + race + 覆盖率阈值门禁 + `pack-lint`（领域包静态校验，与 reload 同一矩阵）；Gitea Actions CI（`.gitea/workflows/ci.yml`）；前端 vitest |
+| 工程门禁 | `make check` = gofmt + vet + golangci-lint + race + 覆盖率阈值门禁 + `pack-lint`（领域包静态校验，与 reload 同一矩阵）+ `architecture-check`（模块依赖方向，规则源 docs/architecture-policy.yaml）；Gitea Actions CI（`.gitea/workflows/ci.yml`）；前端 vitest |
+
+## Phase④ 已落地能力（2026-10-05~06 批次一百四十四~一百九十九；逐批明细见 [`CHANGELOG.md`](CHANGELOG.md)，规划与实施状态见 [`docs/AGENT_OSS_GAP_ROADMAP_20261006.md`](docs/AGENT_OSS_GAP_ROADMAP_20261006.md)）
+
+| 能力 | 说明 |
+|---|---|
+| 工作流统一面 | 诊断链+定时任务收敛「工作流」侧栏面（双 Tab+触发器徽标/抽屉+全局运行 Tab+失败重跑）；触发来源徽标（机器/人工/告警三族）+内置工作流卡直达发起；自然语言创建（nl-draft 草稿人工确认制+自修轮，工作流/定时任务/凭证三面通用） |
+| 对话决策双轨 | task_nature 槽位分流：运维域确定性轨（领域专家/链直派）+通用轨（通用顾问三棱镜勘探流）；`dispatch_explore` 受限并行勘探原语（≤3 路/只读成员/深度 1/预算四笼子代码钉死）+勘探子任务卡/技能卡 UI 显形 |
+| 凭证 OAuth2 动态授权 | `oauth2` 类型（授权码流+PKCE+refresh 自动续期+到期审计事件）+凭证页授权状态 Tag/去授权/重新授权；`http_query` 只读平台工具消费（目标 URL 钉死实例 base_url+GET-only+64KB 截断+出站守卫） |
+| 意图路由量化治理 | intent_routed `track` 轨道标记（确定性/通用落点可观测=误路由率地基）+`min_confidence`/`min_score` 可配+`bq-routecheck` 扫阈值+golden 门禁+`bq-golden-harvest` 生产路由日志收割管道（收割→人工确认→导入） |
+| 记忆检索语义化 | memory_search 双轨（语义余弦+词面兜底并集归并）+atom 向量随写随存（rag.embedding 实例三主共用注入：意图语义/RAG 索引/记忆检索，缺配置旁路） |
+| 知识检索混合化 | agentkit v0.14.0 Hybrid：向量路+Local TF-IDF 词料路 RRF 融合（融合分回填 Score 供观测）；milvus 分支接线+知识飞轮复合（Rescan=词料重建+milvus 全量）；local 模式零变化 |
+| MCP 治理面 DB 化 | 包声明 server 激活位+per-server 凭证绑定 conf→DB 覆盖层**热生效**（装包≠开洞，激活走治理面 Popconfirm）；MCP 页包来源/激活/绑定覆盖三态显形 |
+| 观测出口 | gen_ai.* semconv 指标（token/操作/时延）+OTLP http 通道（Langfuse 对接 runbook：docs/OBSERVABILITY_EXIT_20261006.md）+`eval_auto` 定期在线评测+总览跟进率卡；诊断大脑观测台（九脑区+scrubber+脑形剪影）；总览页行业差距清偿（成功率同环比/时延分位/失败归因/活动流 SSE/CSV 报表） |
+| 会话派发优先级 | 人工 > IM/工单 > 告警 > webhook > 自动化/评测——告警风暴不挤人工、人工不排巡检队尾；bq_session priority 列+认领排序双方言同模板 |
+| prompt injection 检测 | 七构式中英词表 WARN 面双路径接线（MCP 装饰链最外层+InvokeTool 直调），命中只计数不阻断；消费端 structuredContent 校验收口（InvokeTool 直调路径） |
+| IM 通道广度收官 | 企微/钉钉/飞书/QQ/企微智能机器人/raw 六 kind 全落地+IM 通道 DB 化生命周期管理（Resync 动态+凭证绑定+管理页+团队作用域挂接） |
+| 控制台体验 | Ant Design X 深度接入（Prompts 建议卡/流式 Think+XMarkdown/证据溯源卡/打字机流式）；thrift→TS 类型生成链（IDL=前后端唯一契约单源，`web/src/types/api/` 禁手编） |
+| 攻击面收敛 | 匿名四族预鉴权 per-IP 限流+API no-store+COOP+分享 token 钉会话/恒时验签+`register_disabled`/`metrics_token` 双配置闸+登录 IP 级窗 |
 
 ## 目录速览
 
@@ -139,7 +157,11 @@ experts/           # 运行时领域包目录（gitignore；首次启动自动�
                    #   oo-devops（归化数字员工+技能管家）为 market 管线构建产物，fresh clone 不存在，
                    #   需 `make market` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）
                    #   ——现役全量 pack-lint 口径：2 包/55 专家/197 技能
-cmd/               # pack-lint（领域包静态校验，make pack-lint）/ cred-rotate（凭证主密钥轮换）CLI
+cmd/               # CLI 族：pack-lint（领域包静态校验，make pack-lint）/ cred-rotate（凭证主密钥轮换）/
+                   #   bq-markettool（插件市场安装/索引/上传/seed-sync）/ bq-routecheck（路由阈值扫描）/
+                   #   bq-golden-harvest（生产路由日志收割）/ bq-kbclean（知识库残留清理）/
+                   #   evalgolden·evalgrade（金标准评测）/ archcheck（架构门禁）/ fakeidp·fakeoidc（沙盘 IdP）等
+tools/             # MCP 工具面（bianque-tools 整树并入主仓：terminalx/os-basics/serverkit 等 + aiops-tools 对拍基线）
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
 web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）
 ```

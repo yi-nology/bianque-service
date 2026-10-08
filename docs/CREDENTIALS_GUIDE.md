@@ -19,7 +19,8 @@
 | 页面管启停 | 控制台「凭证」页：CRUD / 启停 / 测试 / 审计轨迹 |
 | 注入靠声明 | MCP server conf 的 `credentials: [type:*|type:name]` 引用，boot 时物化 |
 
-首批内建类型：`ssh`（密钥认证 + ProxyJump 跳板）与 `kubeconfig`（experimental——k8s MCP server 落地后才有端到端消费方）。
+内建类型由首批 `ssh`（密钥认证 + ProxyJump 跳板）与 `kubeconfig`（experimental）起步，随批次持续扩编
+（http_api/gitlab 等集成类型 + `oauth2` 动态授权类型，见 §5）；类型亦可随 pack 分发（§4）。
 
 ## 2. 类型作者指南
 
@@ -92,8 +93,9 @@ YAML **不含模板引擎/脚本**，只有三种能力：
 
 ### 3.4 审计事件
 
-`credential_created/updated/deleted/toggled/tested`（操作留痕，payload 只含字段名不含值）与
-`credentials_staged`（MCP spawn 装载留痕：refs/staged/skipped/env 键名/文件清单）。查询端点：`GET /api/v1/audit?type_prefix=credential_`。
+`credential_created/updated/deleted/toggled/tested`（操作留痕，payload 只含字段名不含值）、
+`credentials_staged`（MCP spawn 装载留痕：refs/staged/skipped/env 键名/文件清单）与
+`credential_oauth`（OAuth 授权/回调/续期两阶段留痕=到期审计）。查询端点：`GET /api/v1/audit?type_prefix=credential_`。
 
 ### 3.5 ask-ops 接口约定（SSH 注入的消费端）
 
@@ -107,6 +109,24 @@ ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 
 - **used_by 血缘**：凭证卡展示引用该类型的领域包（requires_credentials 反查）。
 - 仍待办：per-use 审计、外部密钥后端（Vault）、kubeconfig 端到端消费（待 k8s MCP server/领域包）。
 
-## 5. 已知边界
+## 5. OAuth2 动态授权（`oauth2` 类型，批次一百九十七/一百九十八）
+
+长尾 SaaS 告别静态贴 token：类型声明 OAuth 授权流，实例的 token 由平台授权获取并自动续期。
+
+- **类型声明**：`defs/oauth2.yaml` 泛型——`base_url/authorize_url/token_url/client_id` 必填，
+  `client_secret/scopes` 为 secret；授权流回填 `access_token/refresh_token/expires_at` 三件；
+  `test` 以 access_token 非空判就绪。部署侧 `BQ_OAUTH2_*` 九 env 注入（stager 即用）。
+- **授权流**（控制台凭证页「去授权/重新授权」发起）：
+  `POST /api/v1/credentials/oauth/authorize`（admin）→ 跳 IdP 授权页（state 授权单次 5min TTL，
+  重复点击替换旧单；PKCE S256）→ `GET /api/v1/credentials/oauth/callback`（匿名+state 对账，
+  HTML 自动关闭页）→ code 交换 → **token 回写实例 secret 字段**（AES-GCM 密封继承，
+  secret 红线零新码）。IdP 不轮换 refresh_token 时旧值自动保持（Update 留空保不变语义）。
+- **自动续期**：credential-oauth-sweep 每 5min 扫描，expires_at 10min 临近窗内 refresh grant
+  续期；失败不静默、保留旧 token（`credential_oauth` 事件留痕见 §3.4）。
+- **消费面**：`http_query` 只读平台工具 oauth2 bearer 分支；MCP server conf env 即用。
+- **授权态显示**：凭证页授权态 Tag=masked 层 access_token 有无（非密文字段明文透出，
+  expires_at 相对时间+过期红字），零 IDL 扩展。
+
+## 6. 已知边界
 
 - ask-ops 密码认证仅作用于目标直连；ProxyJump 跳板自身仍走密钥（BatchMode ssh 语义）。

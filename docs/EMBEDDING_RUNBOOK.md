@@ -14,7 +14,11 @@
 - **模型文件**：`/opt/bianque/data/tei/model-small/`（config/tokenizer/special_tokens/
   **onnx/model.onnx**）。⚠️ 必须有 onnx/——**candle 后端在本宿主 GPF（dmesg traps:
   general protection），ORT 后端才稳**；缺 onnx 文件 TEI 会落到 candle 然后崩溃循环。
-- **消费方**：① 意图语义路由层（intent.semantic）；② RAG 向量化（rag.embedding 同段）。
+- **消费方**（`rag.embedding` 段=三主共用面，schema 注释互指；缺配置各自 nil 旁路降级）：
+  ① 意图语义路由层（intent.semantic）；② RAG 向量化（索引+检索）；③ 记忆语义检索
+  （memory_search 语义轨 atom 向量，批次一百九十五——缺配置回落词面兜底）。
+  该段存在即激活意图语义的语义层（假 embedding 事故教训：配置齐即激活须显性化，
+  boot WARN 在案）；第三主新增观测项=min_sim 0.45 命中质量（生产回灌校准）。
 
 ## 为什么是 bge-small（而不是 bge-m3）
 

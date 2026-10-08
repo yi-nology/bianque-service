@@ -256,3 +256,41 @@ func TestSideEffectObserverReadonlyExempt(t *testing.T) {
 		t.Fatalf("事件应全量透传 3 条，实际 %d: %v", len(forwarded), forwarded)
 	}
 }
+
+// agentkit 层重试守卫放行判定（2026-10-08 评测实弹）：agentrun 内部 tracker 是纯名字
+// 启发式、不经 sideEffectObserver 的只读过滤（91aa180 只覆盖了 bianque 侧一层）——
+// run_readonly_commands 首轮合法调用即被 agentrun 守卫判变更挡死重试。修法=纯只读
+// 工具集置 RetryAfterMutation；本 helper 是该判定的内核。
+func TestStepToolsetMutating(t *testing.T) {
+	ro := map[string]bool{"run_readonly_commands": true}
+	// 注解只读豁免：纯只读工具集 → 无变更类（放行 agentrun 重试）。
+	roSet := []tool.BaseTool{roFixedName{name: "run_readonly_commands"}, roFixedName{name: "get_system_inventory"}}
+	if stepToolsetMutating(roSet, ro) {
+		t.Fatal("注解只读工具集不应判含变更类")
+	}
+	// 编排面白名单豁免（无注解）：run_analyzers 不判变更。
+	wl := []tool.BaseTool{roFixedName{name: "run_analyzers"}}
+	if stepToolsetMutating(wl, nil) {
+		t.Fatal("编排面白名单工具不应判含变更类")
+	}
+	// 真变更类在列 → 守卫保持。
+	mix := []tool.BaseTool{roFixedName{name: "run_readonly_commands"}, roFixedName{name: "execute_script"}}
+	if !stepToolsetMutating(mix, ro) {
+		t.Fatal("含 execute_script 的工具集应判含变更类")
+	}
+	// 同名工具但无任何豁免 → 名字启发式照常判变更（守卫保持）。
+	bare := []tool.BaseTool{roFixedName{name: "run_readonly_commands"}}
+	if !stepToolsetMutating(bare, nil) {
+		t.Fatal("无豁免时名字启发式应照常判变更")
+	}
+}
+
+type roFixedName struct{ name string }
+
+func (f roFixedName) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: f.name}, nil
+}
+
+func (f roFixedName) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (string, error) {
+	return "", nil
+}

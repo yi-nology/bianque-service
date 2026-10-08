@@ -175,7 +175,7 @@ func startEvalServer(e evalEnv) *exec.Cmd {
 		fmt.Println("开 server.log:", err)
 		os.Exit(1)
 	}
-	srv := exec.Command("./" + e.bin)
+	srv := exec.Command("./"+e.bin, "-env", "eval") // 必带：否则二进制缺省读 config-local，anon_quota 注入形同虚设（实弹：第 6 例起全 429）
 	srv.Env = append(os.Environ(),
 		"BQ_SERVER_PORT="+strconv.Itoa(e.port),
 		"BQ_SQLITE_PATH="+e.dataDir+"/bianque.db")
@@ -247,11 +247,11 @@ func loadCases(e evalEnv) []caseRow {
 // 不评审批门，单工单最多批 3 次）→ 抓报告 markdown 落盘 → 追加 summary 行。
 func runCase(e evalEnv, summary *os.File, c caseRow) {
 	payload, _ := json.Marshal(map[string]string{"entry": c.entry, "input": c.input, "host": c.host})
-	resp, _ := httpJSON(http.MethodPost, e.base+"/api/v1/sessions", payload, e.evalTok)
+	resp, code := httpJSON(http.MethodPost, e.base+"/api/v1/sessions", payload, e.evalTok)
 	sid := str(resp, "data", "session_id")
 	if sid == "" {
 		fmt.Fprintln(summary, c.id+",create-failed,,,")
-		fmt.Println("✗", c.id, "建会话失败")
+		fmt.Println("✗", c.id, "建会话失败（http", code, "）")
 		return
 	}
 	status := ""

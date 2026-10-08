@@ -312,7 +312,16 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		mcpclient.MetaCaller:    def.Slug,
 	})
 
+	// agentkit 层重试守卫放行判定（cfg 组装必须在全部工具注入/装饰完成后——tools
+	// 切片在上方还会被 todo/use_skill 注入与掩码装饰改写，提前捕获=跑在旧工具表上，
+	// 实弹 2026-10-08：todo_plan 注入被吞）。本步骤工具集经注解校正（目录
+	// hints.ReadOnly + 编排面白名单）后不含任何变更类工具时，重跑不可能重复副作用
+	// ——置 RetryAfterMutation 让 agentrun 内部守卫（自带名字启发式 tracker，不经
+	// sideEffectObserver 的只读过滤，91aa180 只覆盖了 bianque 侧一层）放行协议级
+	// 重试。实弹 2026-10-08 评测：memory-analysis 首轮调用 run_readonly_commands
+	// 报告校验失败后守卫拒重试（「run」段误判变更），环节 failed。
 	cfg := r.buildAgentRunConfig(def, system, model, tools)
+	cfg.RetryAfterMutation = !stepToolsetMutating(tools, readonlyTools)
 
 	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。
@@ -393,6 +402,22 @@ func (r *Runner) buildAgentRunConfig(def *agents.AgentDef, system string,
 		}
 	}
 	return cfg
+}
+
+// stepToolsetMutating 本步骤工具集经注解校正后是否仍含变更类工具（目录 hints.ReadOnly
+// + 编排面白名单双豁免，与审计门 Mutating 判定同口径）。false=纯只读工具集——
+// agentrun 内部重试守卫放行（重跑不可能重复副作用）。
+func stepToolsetMutating(tools []tool.BaseTool, readonlyTools map[string]bool) bool {
+	for _, t := range tools {
+		name := toolName(t)
+		if name == "" {
+			continue
+		}
+		if agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name] && !readonlyTools[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // runWithProtocolRetry 协议级重试编排（Run 尾段拆出）：首跑 → ParseReport+Validate；

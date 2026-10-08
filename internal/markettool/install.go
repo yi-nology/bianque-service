@@ -59,7 +59,7 @@ func (f *expertFlags) Set(v string) error {
 }
 
 func cmdInstall(args []string) error {
-	lead, rest := splitPositionalPack(args)
+	names, rest := splitPositionalNames(args)
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	srcURL := fs.String("url", "", fmt.Sprintf("包来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可持久覆盖）", defaultHubURL, envHubURL))
 	pack := fs.String("pack", "", "包名（可等价位置参：install os-basics；仓内多包时才必填）")
@@ -76,13 +76,12 @@ func cmdInstall(args []string) error {
 	expertAll := fs.Bool("expert-all", false, "包内全部专家各自安装为独立插件（与 --expert 互斥）")
 	fs.Parse(rest)
 
-	if fs.NArg() > 1 {
-		return fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(fs.Args(), " "))
+	// 包名：前导位置参/尾随位置参二形态合一（install os-basics … / install --api <地址> os-basics）。
+	solo, err := singlePositional(names, fs.Args())
+	if err != nil {
+		return err
 	}
-	if lead == "" && fs.NArg() == 1 {
-		lead = fs.Arg(0) // 尾随位置参：install --api <地址> os-basics
-	}
-	packName, err := mergePackName(*pack, lead)
+	packName, err := mergePackName(*pack, solo)
 	if err != nil {
 		return err
 	}

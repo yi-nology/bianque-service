@@ -71,13 +71,29 @@ func resolveCreds(token, user, pass string) (string, string, string) {
 	return token, user, pass
 }
 
-// splitPositionalPack 取前导位置参（flag.Parse 遇非 flag 即停，前导包名必须先摘）；
+// splitPositionalNames 取前导位置参串（flag.Parse 遇非 flag 即停，前导名必须先摘）；
 // 尾随位置参由调用方在 Parse 后用 fs.Args() 兜住（`install --api X os-basics` 形态）。
-func splitPositionalPack(args []string) (lead string, rest []string) {
-	if len(args) > 0 && args[0] != "" && !strings.HasPrefix(args[0], "-") {
-		return args[0], args[1:]
+// 单名命令（install/info/experts）取 names[0] 并拒绝多值；uninstall/enable/disable 吃全串。
+func splitPositionalNames(args []string) (names []string, rest []string) {
+	i := 0
+	for i < len(args) && args[i] != "" && !strings.HasPrefix(args[i], "-") {
+		names = append(names, args[i])
+		i++
 	}
-	return "", args
+	return names, args[i:]
+}
+
+// singlePositional 单名命令的前导+尾随位置参合并收口：返回唯一名（无则空）；多值即错。
+func singlePositional(names []string, trailing []string) (string, error) {
+	all := append(append([]string{}, names...), trailing...)
+	switch len(all) {
+	case 0:
+		return "", nil
+	case 1:
+		return all[0], nil
+	default:
+		return "", fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(all, " "))
+	}
 }
 
 // mergePackName 位置参与 --pack 合并：只有一方用一方；两方冲突即错。

@@ -56,19 +56,38 @@ func TestResolveCreds(t *testing.T) {
 	}
 }
 
-func TestSplitPositionalPack(t *testing.T) {
-	if lead, rest := splitPositionalPack(nil); lead != "" || rest != nil {
-		t.Fatalf("空参: %q/%v", lead, rest)
+func TestSplitPositionalNames(t *testing.T) {
+	if names, rest := splitPositionalNames(nil); len(names) != 0 || rest != nil {
+		t.Fatalf("空参: %v/%v", names, rest)
 	}
-	if lead, rest := splitPositionalPack([]string{"--api", "x"}); lead != "" || len(rest) != 2 {
-		t.Fatalf("全 flag 不应吞参: %q/%v", lead, rest)
+	if names, rest := splitPositionalNames([]string{"--api", "x"}); len(names) != 0 || len(rest) != 2 {
+		t.Fatalf("全 flag 不应吞参: %v/%v", names, rest)
 	}
-	lead, rest := splitPositionalPack([]string{"os-basics", "--api", "x"})
-	if lead != "os-basics" || strings.Join(rest, ",") != "--api,x" {
-		t.Fatalf("前导位置参未摘出: %q/%v", lead, rest)
+	names, rest := splitPositionalNames([]string{"os-basics", "--api", "x"})
+	if strings.Join(names, ",") != "os-basics" || strings.Join(rest, ",") != "--api,x" {
+		t.Fatalf("前导位置参未摘出: %v/%v", names, rest)
 	}
-	if lead, _ := splitPositionalPack([]string{"", "--api", "x"}); lead != "" {
-		t.Fatalf("空串不是位置参: %q", lead)
+	if names, _ := splitPositionalNames([]string{"", "--api", "x"}); len(names) != 0 {
+		t.Fatalf("空串不是位置参: %v", names)
+	}
+}
+
+func TestSinglePositional(t *testing.T) {
+	if got, err := singlePositional(nil, nil); got != "" || err != nil {
+		t.Fatalf("空: %q/%v", got, err)
+	}
+	if got, err := singlePositional([]string{"a"}, nil); got != "a" || err != nil {
+		t.Fatalf("前导单值: %q/%v", got, err)
+	}
+	if got, err := singlePositional(nil, []string{"b"}); got != "b" || err != nil {
+		t.Fatalf("尾随单值: %q/%v", got, err)
+	}
+	// 前导+尾随并存=两值冲突，必须报错（flag.Parse 在首个非 flag 停，尾随值可能藏第二个名）。
+	if _, err := singlePositional([]string{"a"}, []string{"b"}); err == nil {
+		t.Fatal("前导+尾随两值应报错")
+	}
+	if _, err := singlePositional([]string{"a", "b"}, nil); err == nil {
+		t.Fatal("多前导值应报错")
 	}
 }
 

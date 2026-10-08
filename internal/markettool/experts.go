@@ -149,19 +149,18 @@ func packExperts(packDir string) ([]expertSummary, error) {
 }
 
 func cmdExperts(args []string) error {
-	lead, rest := splitPositionalPack(args)
+	names, rest := splitPositionalNames(args)
 	fs := flag.NewFlagSet("experts", flag.ExitOnError)
 	srcURL := fs.String("url", "", fmt.Sprintf("包来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可覆盖）", defaultHubURL, envHubURL))
 	pack := fs.String("pack", "", "包名（可等价位置参：experts k8s-ops；仓内多包时必填）")
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
 	fs.Parse(rest)
 
-	if lead == "" && fs.NArg() == 1 {
-		lead = fs.Arg(0)
-	} else if fs.NArg() > 1 {
-		return fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(fs.Args(), " "))
+	solo, err := singlePositional(names, fs.Args())
+	if err != nil {
+		return err
 	}
-	packName, err := mergePackName(*pack, lead)
+	packName, err := mergePackName(*pack, solo)
 	if err != nil {
 		return err
 	}

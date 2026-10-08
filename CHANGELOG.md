@@ -3,6 +3,50 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-08 · 批次二百二十八 · RAG 全面评估+知识组去重双面（对拍裁决）
+
+### Added
+- **cmd/bq-ragbench 对拍基准工具**：sparse（TF-IDF）/dense（Milvus IVF_FLAT）/hybrid
+  （RRF）三方法全走生产代码路径（agentkit NewLocal/NewMilvusStore/NewHybrid），双查询
+  族（标题探针=词面上界 + LLM 改写症状问句）+组级判定（同输入多案例归档是语料常态，
+  召回同组任一案例=等价命中）。215 实机 sample=400 裁决数据：索引 19.9s/文件（全量
+  外推 12h/次启动重索引）、TEI 413 超长拒绝实锤（540~1680 tokens，采样失败率 1.8%）、
+  标题族三方法 hit@5 打平（sparse 23.5% ≈ dense 24.5%）=向量路零增益。
+- **internal/kbgroup 组键单源包**（policy 入册叶子模块）：组键=案例标题行全角冒号后
+  用户输入段（去空白+小写规范化）——写入侧饱和闸与存量清理工具共用键语义。
+- **知识飞轮组饱和闸**（`knowledge.flywheel_group_cap`，*int：nil=缺省 5 / 显式 0=
+  关闭）：同用户输入归档超上限跳过写盘。check/take 分离（写盘失败不计数）；进程内
+  计数缓存惰性构建，手工删档只会多拦不会漏档；启动 INFO 亮明（缺省激活显性化纪律）。
+- **读出侧组内去重**（run_knowledge.go groupDedupKB）：包装三后端统一生效，topK×3
+  超采样后组内保首个恢复结果多样性；AsTool 经 agentkit v0.14.1 NewSearchTool 导出缝
+  重建工具面（直透内层会绕过包装检索语义）。
+- **cmd/bq-kbclean --dedupe**：知识组存量压缩（组内 mtime 降序留新，缺省 keep=3，
+  dry-run 缺省；复用 milvusPurge 定点删向量面）。
+- **docs/RAG_ASSESSMENT_20261008.md** 全面评估：现状架构/生产实态/行业对标（2025 末
+  -2026 检索管线收敛形态）/对拍结果与解读/建议路线（P0 清淤已落、P0-b 向量开闸前置、
+  P1 rerank+语义层 instruction 前缀、P2 chunk 富化）。
+
+### 评估结论（决策面）
+- **215 语料 4441 份中 4319 份（97%）是 mock 时代残留**（9 月共享目录时代测试落下的，
+  其中 2224 份带显式 mock 标记可由存量 bq-kbclean 直接识别），真实案例仅 125 份/105
+  组（10 月）——**P0 的真身是语料清淤，不是检索器升级**：对拍实证连「查询=文档原文」
+  的词面上界场景三方法都只有 ~24% hit@5（区分性信号被样板正文淹没），任何检索器升级
+  都在给垃圾做精排。
+- 向量路（Milvus）开闸当前不成立：零检索增益 + 12h/次索引成本 + TEI auto_truncate
+  前置修复 + 常驻内存。清淤后真实知识组增长到词面检索不够用时，按 P0-b 前置修复后
+  重新对拍裁决。
+- 存量清淤执行序挂运维拍板：bq-kbclean（mock 标记）→ --dedupe（组内重复）→ 09xx
+  日期启发清剩余 ~2000 份（dry-run 先行）。
+
+### Tests
+- kbgroup 键提取/规范化 6 例；组饱和闸 3 例（存量计数/cap=0 恒放行/目录缺失与非案例
+  格式容忍）；groupDedupKB 集成例（同组三份挤占 topK→去重后跨组，含裸 Local 对照防
+  永真）；全量 `go test ./...` 绿（CGO_ENABLED=0）+ vet/gofmt/archcheck 过。
+- 工具缺陷在册两枚（首跑实弹抓出、已修）：qcase 无 json tag 改写缓存序列化空壳
+  （复载后整族退化空查询——改写族首跑数据作废，标题族 n=200 内存查询有效）；
+  deepseek-v4.1-flash 推理模型 reasoning token 计入 max_tokens 致 1024 档 68/100
+  空产出（升 2048）。改写族复测挂账至清淤后干净语料。
+
 ## [Phase④] - 2026-10-08 · 批次二百二十五 · 目标确认闸域感知豁免（target_scope 声明制）
 
 ### Added

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
@@ -22,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/watchdog"
+	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -319,10 +322,32 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		d.log.Warnf("知识 cases 目录创建失败: %v", err)
 	}
 	archMasker := logredact.NewMasker()
+	// 知识组饱和去重闸（批次二百二十七）：同用户输入反复诊断各归档一份，215 实测
+	// 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（docs/RAG_ASSESSMENT_20261008.md）
+	// ——同组归档超上限即跳过写盘（增量止血，存量压缩走 bq-kbclean --dedupe）。
+	// 缺省激活属行为变更，启动 INFO 亮明（AGENTS 显性化纪律；flywheel_group_cap
+	// 显式 0 关闭）。
+	groupCap := 5
+	if d.cfg.Knowledge.FlywheelGroupCap != nil {
+		groupCap = *d.cfg.Knowledge.FlywheelGroupCap
+	}
+	gate := newKnowledgeGroupGate(d.cfg.Knowledge.Dir+"/cases", groupCap)
+	if groupCap > 0 {
+		d.log.Infof("知识飞轮组去重已启用: cap=%d（同输入归档超限跳过；flywheel_group_cap=0 可关）", groupCap)
+	}
 	// archive 只写盘返回是否新增；Rescan 由调用方批次收尾统一刷一次——全量重建索引
 	// 很贵（整目录重分块/重建 TF-IDF），此前逐条归档逐条 Rescan，sweep 补档 50 条 =
 	// 50 次全量重索引，启动兜底轮串行卡顿。
 	archive := func(sess *model.Session) bool {
+		// 饱和闸：组键取自 Title（写入侧标题=「# 案例 <id>：<Title>」，键语义单源
+		// internal/kbgroup）。check 与 take 分离——写盘失败不计数；无组键（空标题）
+		// 不设防。sweep 兜底轮会对饱和跳过的会话反复重试：闸内快速否决（缓存计数，
+		// 毫秒级）无写放大，可容忍。
+		key := kbgroup.KeyFromTitle(sess.Title)
+		if key != "" && !gate.check(key) {
+			d.log.Infof("知识飞轮组饱和跳过归档: case=%s cap=%d title=%q", sess.CaseID, groupCap, sess.Title)
+			return false
+		}
 		// 归档副本重新掩码（实弹审计）：FinalReport 是掩码令牌 Restore 后的人读
 		// 文本，原样落盘会被 rag 索引并经 search_knowledge 无掩码回灌后续会话——
 		// 跨会话回灌面必须维持 A3 掩码边界。
@@ -338,6 +363,9 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		if werr != nil {
 			d.log.Warnf("知识飞轮归档失败: case=%s err=%v", sess.CaseID, werr)
 			return false
+		}
+		if key != "" {
+			gate.take(key)
 		}
 		d.log.Infof("知识飞轮归档: knowledge/cases/%s.md", sess.CaseID)
 		return true
@@ -403,6 +431,61 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 			},
 			sweep)
 	})
+}
+
+// knowledgeGroupGate 知识组饱和闸（批次二百二十七）：cases/ 目录标题行组键计数。
+// 进程内缓存惰性一次性构建、随归档自增——手工删档只让计数虚高（多拦不漏档），
+// 重启重建；飞轮单 goroutine 消费（总线+sweep 同协程），锁仅防未来混用。
+type knowledgeGroupGate struct {
+	dir    string
+	cap    int
+	mu     sync.Mutex
+	counts map[string]int
+	loaded bool
+}
+
+func newKnowledgeGroupGate(dir string, cap int) *knowledgeGroupGate {
+	return &knowledgeGroupGate{dir: dir, cap: cap, counts: map[string]int{}}
+}
+
+// check 组是否未饱和（cap<=0 恒放行=去重关闭）。
+func (g *knowledgeGroupGate) check(key string) bool {
+	if g.cap <= 0 {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.loadLocked()
+	return g.counts[key] < g.cap
+}
+
+// take 归档成功后计数自增。
+func (g *knowledgeGroupGate) take(key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.loadLocked()
+	g.counts[key]++
+}
+
+// loadLocked 扫目录标题行建组计数（仅一次；读失败容忍——闸是增益防线不是正确性
+// 依赖，建不起来=全放行，行为退回去重前）。
+func (g *knowledgeGroupGate) loadLocked() {
+	if g.loaded {
+		return
+	}
+	g.loaded = true
+	entries, err := os.ReadDir(g.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		if key := kbgroup.KeyFromDoc(g.dir + "/" + e.Name()); key != "" {
+			g.counts[key]++
+		}
+	}
 }
 
 // startMemoryDistill 分层记忆蒸馏（批次八十）：succeeded 终稿 → LLM 提取候选 →

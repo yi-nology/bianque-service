@@ -28,6 +28,8 @@ import (
 	milvusClient "github.com/milvus-io/milvus-sdk-go/v2/client"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 )
 
 // mockMarkers 生成器固定话术（非泛词）——真实案例引用 mock 报告全文才会误中，
@@ -46,8 +48,22 @@ func main() {
 	milvusAddr := flag.String("milvus-addr", "", "Milvus 地址（空=只清盘不清向量库），如 127.0.0.1:19530")
 	collection := flag.String("collection", "agentkit_knowledge", "Milvus 集合名（缺省与平台一致）")
 	apply := flag.Bool("apply", false, "执行清理（缺省 dry-run 只出清点报告）")
+	dedupe := flag.Bool("dedupe", false, "知识组存量压缩模式：同用户输入（组键单源 internal/kbgroup）超 --keep 份删旧留新（缺省 dry-run）——215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占检索 topK（docs/RAG_ASSESSMENT_20261008.md）")
+	keep := flag.Int("keep", 3, "--dedupe 模式每组保留的最新份数（mtime 序）")
 	filesFrom := flag.String("files-from", "", "从清单文件恢复执行（每行一个 cases/ 相对路径；磁盘已删容忍，Milvus 照删）——清理中断续跑")
 	flag.Parse()
+
+	// 知识组存量压缩（批次二百二十七）：写入侧飞轮饱和闸只止血不回收，超限存量
+	// 在此按组清偿。与 e2e 清理模式互斥（判定轴不同：组键 vs 起源标记）。
+	if *dedupe {
+		if *filesFrom != "" {
+			fatal(fmt.Errorf("--dedupe 与 --files-from 互斥"))
+		}
+		if err := dedupeFlow(*kbDir, *keep, *apply, *milvusAddr, *collection); err != nil {
+			fatal(err)
+		}
+		return
+	}
 
 	// 断点续跑：磁盘阶段可能已在前次执行完成，仅剩 Milvus 欠账——按清单直接进入
 	// 清理阶段，不重扫知识库（重扫会把已删文件误判为「无可清理」）。
@@ -132,6 +148,82 @@ func main() {
 			fatal(err)
 		}
 	}
+}
+
+// dedupeFlow 知识组存量压缩：组内 mtime 降序保留最新 --keep 份，其余删盘 + Milvus
+// 定点删（复用 milvusPurge）。无组键（非案例格式）文件不参与。
+func dedupeFlow(kbDir string, keepN int, apply bool, milvusAddr, collection string) error {
+	casesDir := filepath.Join(kbDir, "cases")
+	entries, err := os.ReadDir(casesDir)
+	if err != nil {
+		return fmt.Errorf("读 %s: %w", casesDir, err)
+	}
+	type entry struct {
+		name string
+		mod  time.Time
+	}
+	groups := map[string][]entry{}
+	total := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		total++
+		key := kbgroup.KeyFromDoc(filepath.Join(casesDir, e.Name()))
+		if key == "" {
+			continue
+		}
+		mod := time.Time{}
+		if info, ierr := e.Info(); ierr == nil {
+			mod = info.ModTime()
+		}
+		groups[key] = append(groups[key], entry{e.Name(), mod})
+	}
+	var del []string
+	overGroups := 0
+	for _, es := range groups {
+		if len(es) <= keepN {
+			continue
+		}
+		overGroups++
+		sort.Slice(es, func(i, j int) bool { return es[i].mod.After(es[j].mod) })
+		for _, e := range es[keepN:] {
+			del = append(del, "cases/"+e.name)
+		}
+	}
+	sort.Strings(del)
+	fmt.Printf("知识库 %s/cases：%d 文件 / %d 组；超限组 %d（keep=%d），将清理 %d 份重复\n",
+		kbDir, total, len(groups), overGroups, keepN, len(del))
+	for _, n := range del {
+		fmt.Printf("  %-6s %s\n", "dup", n)
+	}
+	if len(del) == 0 {
+		fmt.Println("无超限重复。")
+		return nil
+	}
+	if !apply {
+		fmt.Printf("\ndry-run：加 --apply 执行（磁盘删除 %d 个文件", len(del))
+		if milvusAddr != "" {
+			fmt.Printf(" + Milvus %s 集合 %s 定点删除", milvusAddr, collection)
+		}
+		fmt.Println("）。")
+		return nil
+	}
+	deleted := 0
+	for _, name := range del {
+		if err := os.Remove(filepath.Join(kbDir, filepath.FromSlash(name))); err != nil && !os.IsNotExist(err) {
+			fmt.Printf("  磁盘删除失败 %s: %v\n", name, err)
+			continue
+		}
+		deleted++
+	}
+	fmt.Printf("磁盘删除完成：%d/%d\n", deleted, len(del))
+	if milvusAddr != "" {
+		if err := milvusPurge(milvusAddr, collection, del); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // collectE2ECaseIDs 扫 e2e 数据库的 bq_session，采集 session_id 与 case_id 两口径

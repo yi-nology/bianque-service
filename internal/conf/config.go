@@ -125,6 +125,12 @@ type Config struct {
 	Knowledge struct {
 		Dir      string `yaml:"dir"`      // 本地知识库目录（rag.Local TF-IDF 检索；空=禁用）
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
+		// FlywheelGroupCap 知识组饱和上限（批次二百二十七）：同用户输入（标题冒号后段，
+		// 规范化见 internal/kbgroup）归档超限即跳过写盘——同输入反复诊断各归档一份，
+		// 215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档
+		// docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩
+		// 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。
+		FlywheelGroupCap *int `yaml:"flywheel_group_cap"`
 	} `yaml:"knowledge"`
 
 	// Attachments 会话附件面（批次八十三，对标 CubePlex 聊天附件）：先传后绑，

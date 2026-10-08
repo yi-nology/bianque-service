@@ -17,6 +17,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
 )
 
@@ -120,8 +121,54 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 		}
 		go p.Rescan()
 	}
+	// 知识组去重包装（批次二百二十七）：包装在最终 KB 外——hybrid/纯向量/local
+	// 三形态统一生效。Rescan/IndexFiles 仍持裸 Local/Milvus，包装只影响读出与工具面。
+	if p.KB != nil {
+		p.KB = &groupDedupKB{inner: p.KB, kbDir: cfg.Knowledge.Dir}
+	}
 	return p
 }
+
+// groupDedupKB 知识组去重包装（批次二百二十七）：归档语料同输入多案例是常态
+// （215 实测 4441 份仅 259 组、>94% 索引行是重复副本，docs/RAG_ASSESSMENT_20261008.md），
+// topK 被同组重复挤位=有效结果数缩水。检索超采样 topK×3 后按组键（cases 标题行，
+// 键语义单源 internal/kbgroup）组内保首个，截回 topK。标题行读不到（非案例格式/
+// 静态手册）各自成组不去重——包装是纯增益，检索语义零变化。
+type groupDedupKB struct {
+	inner rag.KnowledgeService
+	kbDir string
+}
+
+func (g *groupDedupKB) Retrieve(ctx context.Context, query string, topK int, filter rag.Filter) ([]rag.Chunk, error) {
+	if topK <= 0 {
+		topK = 5
+	}
+	chunks, err := g.inner.Retrieve(ctx, query, topK*3, filter)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(chunks))
+	out := make([]rag.Chunk, 0, topK)
+	for _, c := range chunks {
+		key := c.Metadata["file"]
+		if k := kbgroup.KeyFromDoc(filepath.Join(g.kbDir, filepath.FromSlash(key))); k != "" {
+			key = k
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, c)
+		if len(out) == topK {
+			break
+		}
+	}
+	return out, nil
+}
+
+// AsTool 重建工具面（rag.NewSearchTool，agentkit v0.14.1 导出缝）——直透
+// inner.AsTool 会把工具调用绕过包装检索语义。
+func (g *groupDedupKB) AsTool() tool.BaseTool { return rag.NewSearchTool(g) }
 
 // registerKnowledgeTool 知识检索工具注册（kb 为 nil 或 AsTool 无产出=不注册）。
 func registerKnowledgeTool(kb rag.KnowledgeService, builtinRegistry map[string]tool.BaseTool) {

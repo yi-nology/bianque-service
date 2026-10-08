@@ -53,6 +53,11 @@ modules:
     requires: [] # 出站 URL 守卫（SSRF）：纯 stdlib 叶子层，service 出站发送面经它过闸
     owner: platform
     managed: true
+  - id: kbgroup
+    roots: [internal/kbgroup]
+    requires: [] # 知识组键单源（批次二百二十七）：纯 stdlib 叶子层，根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义
+    owner: platform
+    managed: true
   - id: mcpserver
     roots: [internal/mcpserver]
     requires: [model, service, conf] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，

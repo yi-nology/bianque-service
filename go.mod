@@ -3,7 +3,7 @@ module git.enjoye.top/enjoydream/bianque
 go 1.27
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.14.0
+	git.enjoye.top/enjoydream/agentkit v0.14.1
 	git.enjoye.top/enjoydream/ekit v0.34.0
 	github.com/alicebob/miniredis/v2 v2.39.0
 	github.com/apache/thrift v0.13.0

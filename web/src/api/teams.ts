@@ -1,6 +1,7 @@
 // 团队域端点（批次九十四，G2b；admin 管理面 + mine 供资源过滤）。
 // 类型单源：IDL 生成件（types/api，idl/team.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {
+  ChangeTeamMemberRoleView,
   CreateTeamReq,
   MyTeamsView,
   TeamList,
@@ -35,6 +36,11 @@ export function getTeam(slug: string): Promise<TeamView> {
 export function createTeam(slug: string, name: string): Promise<TeamView> {
   const body: CreateTeamReq = { slug, name };
   return post(`${BASE}/teams`, body);
+}
+
+// 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）
+export function setTeamMemberRole(slug: string, username: string, role: 'admin' | 'member'): Promise<ChangeTeamMemberRoleView> {
+  return post(`${BASE}/teams/${slug}/members/${encodeURIComponent(username)}/role`, { slug, username, role });
 }
 
 export function updateTeam(slug: string, name: string, instruction?: string): Promise<TeamView> {

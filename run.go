@@ -1171,7 +1171,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	teamsSvc.SyncConfigure(
 		cfg.Auth.Oidc.TeamSync.Enabled != nil && *cfg.Auth.Oidc.TeamSync.Enabled,
 		cfg.Auth.Oidc.TeamSync.GroupPrefix,
-		cfg.Auth.Oidc.TeamSync.AutoCreate != nil && *cfg.Auth.Oidc.TeamSync.AutoCreate)
+		cfg.Auth.Oidc.TeamSync.AutoCreate != nil && *cfg.Auth.Oidc.TeamSync.AutoCreate,
+		cfg.Auth.Oidc.TeamSync.Prune != nil && *cfg.Auth.Oidc.TeamSync.Prune)
 	// 入口平面团队化收官（批次一百一十二）：告警路由/webhook 源挂团+产出落团。
 	alertRouteSvc.SetTeams(teamsSvc)
 	webhookSvc.SetTeams(teamsSvc)

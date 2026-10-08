@@ -14,6 +14,14 @@ export interface TeamView {
   owners: string[];
   // 团队人设（批次二百四十三：注入本队会话每个 LLM 环节，会话级覆盖；空=未设置）
   instruction?: string;
+  // 逐人角色行（批次二百四十五角色透出；与 members 平铺同序）
+  member_rows: TeamMemberRowView[];
+}
+
+// TeamMemberRowView 逐人角色行（批次二百四十五 admin 档：owner|admin|member）。
+export interface TeamMemberRowView {
+  username: string;
+  role: string;
 }
 
 export interface TeamList {
@@ -52,6 +60,21 @@ export interface MyTeamsView {
 // admin 恒可。团队名册 List 仍 admin 专属）。
 export interface TeamSlugReq2 {
   slug: string;
+}
+
+// ChangeTeamMemberRoleReq 成员角色变更（批次二百四十五角色细化）：admin 档=团队
+// 管理员（可管本队成员）；owner 行拒改（所有权走转让通道）。守卫=全局 admin 或本队团队长。
+export interface ChangeTeamMemberRoleReq {
+  slug: string;
+  username: string;
+  // admin|member
+  role: string;
+}
+
+export interface ChangeTeamMemberRoleView {
+  username: string;
+  // 落库后回读值
+  role: string;
 }
 
 // TransferOwnershipReq 所有权转让（批次一百一十九）：新主人须既有成员。

@@ -30,6 +30,7 @@ type TeamSvc struct {
 	syncEnabled    bool
 	syncPrefix     string
 	syncAutoCreate bool
+	syncPrune      bool // 批次二百四十五：双向回收（oidc 来源成员按登录 groups 差集移除）
 }
 
 func NewTeamSvc(db *gorm.DB) *TeamSvc { return &TeamSvc{db: db} }
@@ -111,21 +112,29 @@ func (s *TeamSvc) List(ctx context.Context) ([]TeamWithMembers, error) {
 	}
 	out := make([]TeamWithMembers, 0, len(teams))
 	for i := range teams {
-		members, _ := repo.ListTeamMembers(ctx, s.db, teams[i].Slug)
-		names := make([]string, 0, len(members))
-		for _, m := range members {
-			names = append(names, m.Username)
-		}
-		out = append(out, TeamWithMembers{Team: teams[i], Members: names, Owners: s.Owners(ctx, teams[i].Slug)})
+		out = append(out, s.withMembers(ctx, teams[i]))
 	}
 	return out, nil
+}
+
+// withMembers 名册行装配（成员名平铺+逐人角色，批次二百四十五角色透出）。
+func (s *TeamSvc) withMembers(ctx context.Context, t model.Team) TeamWithMembers {
+	members, _ := repo.ListTeamMembers(ctx, s.db, t.Slug)
+	names := make([]string, 0, len(members))
+	roles := make(map[string]string, len(members))
+	for _, m := range members {
+		names = append(names, m.Username)
+		roles[m.Username] = m.Role
+	}
+	return TeamWithMembers{Team: t, Members: names, Owners: s.Owners(ctx, t.Slug), Roles: roles}
 }
 
 // TeamWithMembers 名册行（成员名平铺——管理面卡片直渲染）。
 type TeamWithMembers struct {
 	model.Team
-	Members []string `json:"members"`
-	Owners  []string `json:"owners"` // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
+	Members []string          `json:"members"`
+	Owners  []string          `json:"owners"` // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
+	Roles   map[string]string `json:"-"`      // 逐人角色（批次二百四十五 admin 档透出；缺 member）
 }
 
 // AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。
@@ -169,6 +178,38 @@ func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) e
 	return nil
 }
 
+// IsTeamAdmin 团队管理员判定（批次二百四十五角色细化）：admin 角色行。与 owner
+// 判定分开——成员管理面守卫=owner∪admin∪全局 admin，角色变更/转让/删队=owner∪全局 admin。
+func (s *TeamSvc) IsTeamAdmin(ctx context.Context, teamSlug, username string) bool {
+	if s == nil || username == "" {
+		return false
+	}
+	role, err := repo.MemberRole(ctx, s.db, teamSlug, username)
+	return err == nil && role == model.TeamRoleAdmin
+}
+
+// SetMemberRole 角色变更（批次二百四十五）：owner 行拒改（所有权走转让通道）；
+// 词表 admin|member。调用方守卫=全局 admin 或本队 owner（requireTeamManager 档）。
+func (s *TeamSvc) SetMemberRole(ctx context.Context, teamSlug, username, role string) error {
+	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
+	}
+	if role != model.TeamRoleAdmin && role != model.TeamRoleMember {
+		return ekiterrors.NewBadRequestError("role 非法（admin|member）: " + role)
+	}
+	cur, err := repo.MemberRole(ctx, s.db, teamSlug, username)
+	if err != nil {
+		return ekiterrors.NewNotFoundError(fmt.Sprintf("%s 不是 %s 的成员", username, teamSlug))
+	}
+	if cur == model.TeamRoleOwner {
+		return ekiterrors.NewForbiddenError("团队长角色不可在此变更（走所有权转让）")
+	}
+	if cur == role {
+		return nil
+	}
+	return repo.SetTeamMemberRole(ctx, s.db, teamSlug, username, role)
+}
+
 // IsMember 团队可见性热路径判定（CanView/凭证过滤共用）。
 func (s *TeamSvc) IsMember(ctx context.Context, teamSlug, username string) bool {
 	if s == nil {
@@ -189,6 +230,16 @@ func (s *TeamSvc) SlugsOf(ctx context.Context, username string) []string {
 // Get 取单团队（成员管理回显用；不存在 404）。
 func (s *TeamSvc) Get(ctx context.Context, slug string) (*model.Team, error) {
 	return repo.GetTeam(ctx, s.db, slug)
+}
+
+// GetWithMembers 单团队名册行（GetTeam 端点装配；含逐人角色，批次二百四十五）。
+func (s *TeamSvc) GetWithMembers(ctx context.Context, slug string) (*TeamWithMembers, error) {
+	t, err := s.Get(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	row := s.withMembers(ctx, *t)
+	return &row, nil
 }
 
 // Members 团队成员名清单（回显平铺）。
@@ -325,15 +376,41 @@ func (s *TeamSvc) SyncUserGroups(ctx context.Context, username string, groups []
 		if s.IsMember(ctx, slug, username) {
 			continue
 		}
-		_ = s.AddMember(ctx, slug, username) // 普通成员角色（owner 只来自建团者/手工授予）
+		_ = repo.AddTeamMemberRole(ctx, s.db, slug, username, model.TeamRoleMember, model.TeamMemberSourceOidc) // 普通成员角色（owner 只来自建团者/手工授予）
+	}
+	// 双向回收（批次二百四十五，prune 显式开启才生效）：oidc 来源且非 owner 角色的
+	// 成员关系，凡不在本次 groups 全集即移除——离队即回收。manual 来源（手加/存量行）
+	// 恒不回收；owner 行恒不回收（所有权锚点，RemoveMember 双保险）；回收失败静默
+	// （同步是有益副作用非闸门，与入队同容错取向）。
+	if !s.syncPrune {
+		return
+	}
+	kept := map[string]bool{}
+	for _, g := range groups {
+		g = strings.TrimSpace(g)
+		if g == "" || (s.syncPrefix != "" && !strings.HasPrefix(g, s.syncPrefix)) {
+			continue
+		}
+		kept[groupSlug(g)] = true
+	}
+	rows, err := repo.ListTeamMembersOfUser(ctx, s.db, username)
+	if err != nil {
+		return
+	}
+	for _, m := range rows {
+		if m.Source != model.TeamMemberSourceOidc || m.Role == model.TeamRoleOwner || kept[m.TeamSlug] {
+			continue
+		}
+		_ = s.RemoveMember(ctx, m.TeamSlug, username)
 	}
 }
 
 // SyncConfigure 注入同步配置（批次一百一十七；组合根按 conf auth.oidc.team_sync 装配）。
-func (s *TeamSvc) SyncConfigure(enabled bool, prefix string, autoCreate bool) {
+func (s *TeamSvc) SyncConfigure(enabled bool, prefix string, autoCreate bool, prune bool) {
 	s.syncEnabled = enabled
 	s.syncPrefix = prefix
 	s.syncAutoCreate = autoCreate
+	s.syncPrune = prune
 }
 
 // groupSlug group 名 → 合法 team slug（非法字符折叠连字符、小写化；超长截断；
@@ -409,7 +486,7 @@ func (s *TeamSvc) TransferOwnership(ctx context.Context, teamSlug, newOwner stri
 		return err
 	}
 	if oldOwner != "" && !s.IsMember(ctx, teamSlug, oldOwner) {
-		_ = repo.AddTeamMemberRole(ctx, s.db, teamSlug, oldOwner, "member")
+		_ = repo.AddTeamMemberRole(ctx, s.db, teamSlug, oldOwner, model.TeamRoleMember, model.TeamMemberSourceManual)
 	}
 	return nil
 }

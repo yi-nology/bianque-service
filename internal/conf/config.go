@@ -498,6 +498,7 @@ type Config struct {
 				Enabled     *bool  `yaml:"enabled"`
 				GroupPrefix string `yaml:"group_prefix"`
 				AutoCreate  *bool  `yaml:"auto_create"`
+				Prune       *bool  `yaml:"prune"` // 双向回收（批次二百四十五）：true=登录 groups 差集回收 oidc 来源成员（manual/owner 行恒豁免；缺省 false=只增不删）
 			} `yaml:"team_sync"`
 		} `yaml:"oidc"`
 		// AnonQuota 匿名提问限额（控 token 消耗；指针三态：nil=缺省，显式 0=该层关闭）：

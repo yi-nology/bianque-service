@@ -10,6 +10,13 @@ struct TeamView {
     5: list<string> members (api.json="members")
     6: list<string> owners  (api.json="owners")   // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
     7: optional string instruction (api.json="instruction") // 团队人设（批次二百四十三：注入本队会话每个 LLM 环节，会话级覆盖；空=未设置）
+    8: list<TeamMemberRowView> member_rows (api.json="member_rows") // 逐人角色行（批次二百四十五角色透出；与 members 平铺同序）
+}
+
+// TeamMemberRowView 逐人角色行（批次二百四十五 admin 档：owner|admin|member）。
+struct TeamMemberRowView {
+    1: string username (api.json="username")
+    2: string role     (api.json="role")
 }
 
 struct TeamList {
@@ -44,6 +51,19 @@ struct MyTeamsView {
 // admin 恒可。团队名册 List 仍 admin 专属）。
 struct TeamSlugReq2 {
     1: required string slug (api.path="slug")
+}
+
+// ChangeTeamMemberRoleReq 成员角色变更（批次二百四十五角色细化）：admin 档=团队
+// 管理员（可管本队成员）；owner 行拒改（所有权走转让通道）。守卫=全局 admin 或本队团队长。
+struct ChangeTeamMemberRoleReq {
+    1: required string slug     (api.path="slug")
+    2: required string username (api.path="username")
+    3: required string role     (api.json="role")  // admin|member
+}
+
+struct ChangeTeamMemberRoleView {
+    1: string username (api.json="username")
+    2: string role     (api.json="role")  // 落库后回读值
 }
 
 // TransferOwnershipReq 所有权转让（批次一百一十九）：新主人须既有成员。

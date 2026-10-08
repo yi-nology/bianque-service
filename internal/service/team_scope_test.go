@@ -225,7 +225,7 @@ func TestTeamOwnerRole(t *testing.T) {
 	if err := svc.AddMember(ctx, "team-o", "carol2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.AddTeamMemberRole(ctx, db, "team-o", "dave2", "owner"); err != nil {
+	if err := repo.AddTeamMemberRole(ctx, db, "team-o", "dave2", "owner", "manual"); err != nil {
 		t.Fatal(err)
 	}
 	if !svc.IsOwner(ctx, "team-o", "dave2") {
@@ -267,7 +267,7 @@ func TestSyncUserGroups(t *testing.T) {
 		t.Fatal("未配置同步不应入队")
 	}
 	// 配置开 + 自动建团 + 前缀过滤
-	svc.SyncConfigure(true, "team-", true)
+	svc.SyncConfigure(true, "team-", true, false)
 	svc.SyncUserGroups(ctx, "oidc-u1", []string{"team-sre", "misc", "team-dev ops"})
 	if !svc.IsMember(ctx, "team-sre", "oidc-u1") {
 		t.Fatal("team-sre 应自动建并入队")
@@ -289,7 +289,7 @@ func TestSyncUserGroups(t *testing.T) {
 		t.Fatal("手工成员不应被同步移除")
 	}
 	// auto_create 关：未知团队不入队
-	svc.SyncConfigure(true, "", false)
+	svc.SyncConfigure(true, "", false, false)
 	svc.SyncUserGroups(ctx, "oidc-u2", []string{"unknown-crew"})
 	if svc.IsMember(ctx, "unknown-crew", "oidc-u2") {
 		t.Fatal("auto_create 关不应自动建团")
@@ -511,5 +511,88 @@ func TestTeamInstructionUpdate(t *testing.T) {
 	}
 	if got, _ := teams.Get(ctx, "team-i"); got.Instruction != "" {
 		t.Fatalf("空串应清除人设: %+v", got)
+	}
+}
+
+// TestTeamMemberRoleAdmin 角色细化（批次二百四十五）：SetMemberRole 词表闸/owner 行
+// 保护/幂等；IsTeamAdmin 判定；AddTeamMemberRole source 落列。
+func TestTeamMemberRoleAdmin(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	if _, err := teams.Create(ctx, "team-r", "角色组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"alice", "bob"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+		if err := teams.AddMember(ctx, "team-r", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := teams.SetMemberRole(ctx, "team-r", "alice", model.TeamRoleAdmin); err != nil {
+		t.Fatalf("member→admin 应放行: %v", err)
+	}
+	if !teams.IsTeamAdmin(ctx, "team-r", "alice") {
+		t.Fatal("alice 应为团队管理员")
+	}
+	if err := teams.SetMemberRole(ctx, "team-r", "bob", "owner"); err == nil {
+		t.Fatal("owner 词表应拒（走转让通道）")
+	}
+	if err := teams.SetMemberRole(ctx, "team-r", "boss", model.TeamRoleMember); err == nil {
+		t.Fatal("owner 行拒改")
+	}
+	if err := teams.SetMemberRole(ctx, "team-r", "alice", model.TeamRoleAdmin); err != nil {
+		t.Fatalf("同角色幂等应静默: %v", err)
+	}
+	if err := teams.SetMemberRole(ctx, "team-r", "ghost", model.TeamRoleMember); err == nil {
+		t.Fatal("非成员应 404 语义拒")
+	}
+	if err := teams.SetMemberRole(ctx, "team-r", "alice", model.TeamRoleMember); err != nil {
+		t.Fatalf("admin→member 回退应放行: %v", err)
+	}
+	if role, err := repo.MemberRole(ctx, db, "team-r", "alice"); err != nil || role != model.TeamRoleMember {
+		t.Fatalf("回退应落库: %v %v", role, err)
+	}
+}
+
+// TestOIDCTeamSyncPrune 双向回收（批次二百四十五）：prune 开启时 oidc 来源成员按登录
+// groups 差集移除；manual 来源与 owner 行恒豁免；prune 缺省关=只增不删（存量语义）。
+func TestOIDCTeamSyncPrune(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"carol"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	teams.SyncConfigure(true, "", true, false)
+	teams.SyncUserGroups(ctx, "carol", []string{"ops-a", "ops-b"})
+	if !teams.IsMember(ctx, "ops-a", "carol") || !teams.IsMember(ctx, "ops-b", "carol") {
+		t.Fatal("同步入队应落两队")
+	}
+	// 手工行 + owner 行豁免样本
+	if err := teams.AddMember(ctx, "ops-a", "carol"); err == nil {
+		t.Fatal("重复入队应冲突拒")
+	}
+	teams.SyncUserGroups(ctx, "carol", []string{"ops-a"}) // prune 关：离队行保留
+	if !teams.IsMember(ctx, "ops-b", "carol") {
+		t.Fatal("prune 关（缺省）只增不删")
+	}
+	teams.SyncConfigure(true, "", true, true)
+	teams.SyncUserGroups(ctx, "carol", []string{"ops-a"}) // prune 开：ops-b 回收
+	if teams.IsMember(ctx, "ops-b", "carol") {
+		t.Fatal("prune 开应回收离队 oidc 行")
+	}
+	if !teams.IsMember(ctx, "ops-a", "carol") {
+		t.Fatal("在队行不应误删")
 	}
 }

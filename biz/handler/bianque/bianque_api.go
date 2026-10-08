@@ -3601,11 +3601,37 @@ func TestImChannel(ctx context.Context, c *app.RequestContext) {
 
 // teamViewOf 名册行 → 视图（成员名平铺）。
 func teamViewOf(t *service.TeamWithMembers) *team.TeamView {
-	return &team.TeamView{
+	v := &team.TeamView{
 		Slug: t.Slug, Name: t.Name, CreatedBy: t.CreatedBy,
 		CreatedAt: isoTime(t.CreatedAt), Members: t.Members,
 		Owners: t.Owners, Instruction: optStr(t.Instruction),
 	}
+	for _, m := range t.Members { // 逐人角色行（批次二百四十五；与 members 平铺同序）
+		role := t.Roles[m]
+		if role == "" {
+			role = model.TeamRoleMember
+		}
+		v.MemberRows = append(v.MemberRows, &team.TeamMemberRowView{Username: m, Role: role})
+	}
+	return v
+}
+
+// requireTeamAdmin 成员管理守卫（批次二百四十五角色细化）：全局 admin、本队团队长
+// 或本队团队管理员（admin 角色行）可管成员；authn 关闭放行（特权视图同款回退）。
+// 角色变更/转让/删队仍走 requireTeamManager（owner 档）。
+func requireTeamAdmin(ctx context.Context, c *app.RequestContext, teamSlug string) bool {
+	v := viewerOf(c)
+	if deps.Authn == nil || !deps.Authn.Enabled() {
+		return true
+	}
+	if v.Admin() {
+		return true
+	}
+	if v.LoggedIn() && (deps.Teams.IsOwner(ctx, teamSlug, v.Identity) || deps.Teams.IsTeamAdmin(ctx, teamSlug, v.Identity)) {
+		return true
+	}
+	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员、团队长或团队管理员可管理该团队成员"))
+	return false
 }
 
 // requireTeamManager 团队管理守卫（批次一百一十四）：admin 恒可；团队长（owner）可管
@@ -3672,13 +3698,16 @@ func UpdateTeam(ctx context.Context, c *app.RequestContext) {
 	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
-	t, err := deps.Teams.Update(ctx, req.Slug, req.GetName(), req.Instruction)
-	if err != nil {
+	if _, err := deps.Teams.Update(ctx, req.Slug, req.GetName(), req.Instruction); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	members, _ := deps.Teams.Members(ctx, req.Slug)
-	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
+	row, gerr := deps.Teams.GetWithMembers(ctx, req.Slug)
+	if gerr != nil {
+		mw.Fail(ctx, c, gerr)
+		return
+	}
+	mw.SuccessResp(c, teamViewOf(row))
 }
 
 // DeleteTeam 删团队（admin 或团队长；非空团队/有在用资源拒删——服务层裁决）。
@@ -3705,20 +3734,19 @@ func AddTeamMember(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !requireTeamManager(ctx, c, req.Slug) {
+	if !requireTeamAdmin(ctx, c, req.Slug) {
 		return
 	}
 	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	t, err := deps.Teams.Get(ctx, req.Slug)
-	if err != nil {
-		mw.Fail(ctx, c, err)
+	row, gerr := deps.Teams.GetWithMembers(ctx, req.Slug)
+	if gerr != nil {
+		mw.Fail(ctx, c, gerr)
 		return
 	}
-	members, _ := deps.Teams.Members(ctx, req.Slug)
-	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
+	mw.SuccessResp(c, teamViewOf(row))
 }
 
 // RemoveTeamMember 移除成员（admin 或团队长；团队长行不可移除）。
@@ -3728,7 +3756,7 @@ func RemoveTeamMember(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !requireTeamManager(ctx, c, req.Slug) {
+	if !requireTeamAdmin(ctx, c, req.Slug) {
 		return
 	}
 	if err := deps.Teams.RemoveMember(ctx, req.Slug, req.Username); err != nil {
@@ -4181,17 +4209,16 @@ func GetTeam(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	v := viewerOf(c)
-	t, err := deps.Teams.Get(ctx, req.Slug)
-	if err != nil {
-		mw.Fail(ctx, c, err)
-		return
-	}
 	if !v.Admin() && !deps.Teams.IsMember(ctx, req.Slug, v.Identity) && !deps.Teams.IsOwner(ctx, req.Slug, v.Identity) {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅团队成员可查看该团队"))
 		return
 	}
-	members, _ := deps.Teams.Members(ctx, req.Slug)
-	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: members, Owners: deps.Teams.Owners(ctx, req.Slug)}))
+	row, gerr := deps.Teams.GetWithMembers(ctx, req.Slug)
+	if gerr != nil {
+		mw.Fail(ctx, c, gerr)
+		return
+	}
+	mw.SuccessResp(c, teamViewOf(row))
 }
 
 // TransferOwnership .
@@ -4958,4 +4985,22 @@ func SetSessionTeam(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionTeamView{SessionID: req.SessionID, TeamSlug: req.TeamSlug})
+}
+
+// SetTeamMemberRole 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队
+// 成员；owner 行拒改走转让；守卫=requireTeamManager〔全局 admin 或本队团队长〕）。
+// @router /api/v1/teams/:slug/members/:username/role [POST]
+func SetTeamMemberRole(ctx context.Context, c *app.RequestContext) {
+	var req team.ChangeTeamMemberRoleReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !requireTeamManager(ctx, c, req.Slug) {
+		return
+	}
+	if err := deps.Teams.SetMemberRole(ctx, req.Slug, req.Username, req.Role); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &team.ChangeTeamMemberRoleView{Username: req.Username, Role: req.Role})
 }

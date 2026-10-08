@@ -585,13 +585,27 @@ type TeamMember struct {
 	ID       uint64 `json:"id"`
 	TeamSlug string `gorm:"size:32;uniqueIndex:uq_team_member,priority:1" json:"team_slug"`
 	Username string `gorm:"size:64;uniqueIndex:uq_team_member,priority:2" json:"username"`
-	// Role 团队长角色（批次一百一十四）：owner=团队长（管本队成员/资源）| member=普通
+	// Role 团队角色（批次一百一十四 owner/member + 批次二百四十五 admin 档）：
+	// owner=团队长（唯一可改角色/转让/删队）| admin=团队管理员（可管成员）| member=普通
 	// 成员。建团即插 owner 行；存量团队 CreatedBy 兜底（IsOwner 双判）。
-	Role      string    `gorm:"size:8;default:member" json:"role,omitempty"`
+	Role string `gorm:"size:8;default:member" json:"role,omitempty"`
+	// Source 成员来源（批次二百四十五 OIDC 双向回收安全阀）：manual=管理面手加（缺省，
+	// 存量行同值永不回收）| oidc=登录同步（prune 开启时按本次 groups 全集差集回收）。
+	Source    string    `gorm:"size:16;default:manual" json:"source,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func (TeamMember) TableName() string { return "bq_team_member" }
+
+// 团队角色与成员来源词表（批次一百一十四/二百四十五）。
+const (
+	TeamRoleOwner  = "owner"  // 团队长：唯一可改角色/转让/删队
+	TeamRoleAdmin  = "admin"  // 团队管理员：可管成员（批次二百四十五角色细化）
+	TeamRoleMember = "member" // 普通成员
+
+	TeamMemberSourceManual = "manual" // 管理面手加（缺省；存量行同值）
+	TeamMemberSourceOidc   = "oidc"   // OIDC 登录同步（prune 差集回收对象）
+)
 
 // InviteCode 注册邀请码（受控开放注册的闸门）：admin 生成、一次性消费、可作废。
 // 表 bq_invite_code。

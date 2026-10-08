@@ -163,6 +163,10 @@ func Register(r *server.Hertz) {
 			_slug.POST("/members", append(_addteammemberMw(), bianque.AddTeamMember)...)
 			_members := _slug.Group("/members", _membersMw()...)
 			_members.POST("/remove", append(_removeteammemberMw(), bianque.RemoveTeamMember)...)
+			{
+				_username := _members.Group("/:username", _usernameMw()...)
+				_username.POST("/role", append(_setteammemberroleMw(), bianque.SetTeamMemberRole)...)
+			}
 			_slug.POST("/transfer", append(_transferownershipMw(), bianque.TransferOwnership)...)
 			_slug.POST("/update", append(_updateteamMw(), bianque.UpdateTeam)...)
 			_v1.POST("/teams", append(_createteamMw(), bianque.CreateTeam)...)

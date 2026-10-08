@@ -54,19 +54,33 @@ func DeleteTeam(ctx context.Context, db *gorm.DB, slug string) (bool, error) {
 }
 
 func AddTeamMember(ctx context.Context, db *gorm.DB, teamSlug, username string) error {
-	return AddTeamMemberRole(ctx, db, teamSlug, username, "member")
+	return AddTeamMemberRole(ctx, db, teamSlug, username, model.TeamRoleMember, model.TeamMemberSourceManual)
 }
 
-// AddTeamMemberRole 带角色入队（批次一百一十四：owner=团队长 | member=普通成员）。
-func AddTeamMemberRole(ctx context.Context, db *gorm.DB, teamSlug, username, role string) error {
-	return db.WithContext(ctx).Create(&model.TeamMember{TeamSlug: teamSlug, Username: username, Role: role, CreatedAt: time.Now()}).Error
+// AddTeamMemberRole 带角色/来源入队（批次一百一十四 role；批次二百四十五 source——
+// OIDC 双向回收按来源差集，手工行缺省 manual 永不回收）。
+func AddTeamMemberRole(ctx context.Context, db *gorm.DB, teamSlug, username, role, source string) error {
+	return db.WithContext(ctx).Create(&model.TeamMember{TeamSlug: teamSlug, Username: username, Role: role, Source: source, CreatedAt: time.Now()}).Error
+}
+
+// SetTeamMemberRole 角色变更（owner 行保护在服务层——转让通道专用）。
+func SetTeamMemberRole(ctx context.Context, db *gorm.DB, teamSlug, username, role string) error {
+	return db.WithContext(ctx).Model(&model.TeamMember{}).
+		Where(&model.TeamMember{TeamSlug: teamSlug, Username: username}).Update("role", role).Error
+}
+
+// ListTeamMembersOfUser 用户全部成员关系（批次二百四十五 OIDC prune 差集源）。
+func ListTeamMembersOfUser(ctx context.Context, db *gorm.DB, username string) ([]model.TeamMember, error) {
+	var out []model.TeamMember
+	err := db.WithContext(ctx).Where(&model.TeamMember{Username: username}).Find(&out).Error
+	return out, err
 }
 
 // TeamOwners 团队长名清单（role=owner 行）。
 func TeamOwners(ctx context.Context, db *gorm.DB, teamSlug string) ([]string, error) {
 	var out []string
 	err := db.WithContext(ctx).Model(&model.TeamMember{}).
-		Where(&model.TeamMember{TeamSlug: teamSlug, Role: "owner"}).Pluck("username", &out).Error
+		Where(&model.TeamMember{TeamSlug: teamSlug, Role: model.TeamRoleOwner}).Pluck("username", &out).Error
 	return out, err
 }
 

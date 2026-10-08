@@ -1207,3 +1207,13 @@ func _setsessionteamMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _usernameMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setteammemberroleMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

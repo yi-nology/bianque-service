@@ -93,6 +93,9 @@ service BianqueAPI {
     team.TeamView UpdateTeam(1: team.UpdateTeamReq req) (api.post="/api/v1/teams/:slug/update")
     common.EmptyResp DeleteTeam(1: team.TeamSlugReq req) (api.post="/api/v1/teams/:slug/delete")
     team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")
+
+    // 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）
+    team.ChangeTeamMemberRoleView SetTeamMemberRole(1: team.ChangeTeamMemberRoleReq req) (api.post="/api/v1/teams/:slug/members/:username/role")
     common.EmptyResp RemoveTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members/remove")
     team.MyTeamsView MyTeams() (api.get="/api/v1/teams/mine")
 

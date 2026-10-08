@@ -2,11 +2,12 @@
 //（建团/改名/成员/删除）；非 admin=本队视图（myTeams→getTeam），团队长可改名/成员
 // 增删/删空队（后端 requireTeamManager 裁决，前端按钮随角色显隐）。资源（会话/凭证）
 // team 侧引用键=slug。
-import { App as AntApp, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Dropdown, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { DownOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { errMsg } from '../../api/client';
-import { addTeamMember, createTeam, deleteTeam, getTeam, listTeams, myTeams, removeTeamMember, transferOwnership, updateTeam } from '../../api/teams';
+import { addTeamMember, createTeam, deleteTeam, getTeam, listTeams, myTeams, removeTeamMember, setTeamMemberRole, transferOwnership, updateTeam } from '../../api/teams';
 import type { TeamView } from '../../api/teams';
 import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
@@ -121,15 +122,46 @@ export function TeamsView() {
       dataIndex: 'members',
       render: (members: string[], row) => {
         const owners = new Set(row.owners ?? [row.created_by]);
+        // 逐人角色（批次二百四十五角色细化）：member_rows 单源，缺省 member；
+        // ★=团队长（金）◆=团队管理员（蓝，可管本队成员）。角色变更入口=全局 admin
+        // 或本队团队长（后端 requireTeamManager 同档），owner 行不出现。
+        const roles = new Map((row.member_rows ?? []).map((r) => [r.username, r.role]));
+        const me = useAuthStore.getState().identity;
+        const canChangeRole = isAdmin || (me ? owners.has(me) : false);
+        const roleOf = (m: string) => (owners.has(m) ? 'owner' : roles.get(m) ?? 'member');
         return (
           <Space wrap size={4}>
-            {(members ?? []).map((m) => (
-              <Tag key={m} closable={owners.has(m)} onClose={() => void removeMember(row, m)}
-                color={owners.has(m) ? 'gold' : undefined}
-              >
-                {owners.has(m) ? `★ ${m}` : m}
-              </Tag>
-            ))}
+            {(members ?? []).map((m) => {
+              const role = roleOf(m);
+              const tag = (
+                <Tag key={m} closable={owners.has(m)} onClose={() => void removeMember(row, m)}
+                  color={role === 'owner' ? 'gold' : role === 'admin' ? 'blue' : undefined}
+                  style={role !== 'member' ? undefined : undefined}
+                >
+                  {role === 'owner' ? `★ ${m}` : role === 'admin' ? `◆ ${m}` : m}
+                </Tag>
+              );
+              if (!canChangeRole || role === 'owner') return tag;
+              return (
+                <Dropdown key={m} trigger={['click']} menu={{
+                  items: [
+                    role === 'admin'
+                      ? { key: 'member', icon: <UserOutlined />, label: '设为普通成员' }
+                      : { key: 'admin', icon: <SafetyCertificateOutlined />, label: '设为团队管理员' },
+                  ],
+                  onClick: ({ key }) => {
+                    void setTeamMemberRole(row.slug, m, key as 'admin' | 'member')
+                      .then(() => { message.success(`已更新 ${m} 的角色`); void load(); })
+                      .catch((e) => message.error(errMsg(e, '角色变更失败')));
+                  },
+                }}>
+                  <a onClick={(e) => e.preventDefault()} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                    {tag}
+                    <DownOutlined style={{ fontSize: 9, color: 'var(--text-secondary)' }} />
+                  </a>
+                </Dropdown>
+              );
+            })}
             <Button size="small" type="dashed" onClick={() => void addMember(row)}>
               + 成员
             </Button>

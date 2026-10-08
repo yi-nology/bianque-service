@@ -62,7 +62,7 @@ func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc) *ChainSvc
 	s := &ChainSvc{db: db, bus: bus}
 	if sessions != nil {
 		s.sessionCreator = func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
-			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator, Viewer{})
+			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, "", creator, Viewer{})
 		}
 	}
 	return s
@@ -84,7 +84,7 @@ func (s *ChainSvc) SetSessions(ss *SessionSvc) {
 		return
 	}
 	s.sessionCreator = func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
-		return ss.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, creator, Viewer{})
+		return ss.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, "", creator, Viewer{})
 	}
 }
 

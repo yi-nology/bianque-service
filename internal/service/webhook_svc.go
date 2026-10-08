@@ -200,7 +200,7 @@ func (s *WebhookSvc) Ingest(ctx context.Context, name, bearer, whToken, signatur
 		s.record(ctx, name, "", "", snap)
 		return &IngestResult{Accepted: true}, nil
 	}
-	sess, err := s.sessions.Create(ctx, src.Entry, input, src.Host, src.Cluster, src.ExpertSlug, "",
+	sess, err := s.sessions.Create(ctx, src.Entry, input, src.Host, src.Cluster, src.ExpertSlug, "", "",
 		model.CreatorWebhook+src.Name, Viewer{})
 	if err != nil {
 		s.record(ctx, name, whRejError, "", snap)

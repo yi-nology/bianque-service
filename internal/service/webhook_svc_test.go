@@ -353,7 +353,7 @@ func TestWebhookSourceTeamScope(t *testing.T) {
 		t.Fatal("成员删全局源应拒")
 	}
 	// Ingest 产出会话随源落团（stamp）：本队源走通鉴权与建会话，验会话行 team_id
-	sess, err := svc.sessions.Create(ctx, "query", "事件探针", "localhost", "", "", "",
+	sess, err := svc.sessions.Create(ctx, "query", "事件探针", "localhost", "", "", "", "",
 		model.CreatorWebhook+"seed", Viewer{}) // 伪装基线：确认 SessionSvc 可用
 	if err != nil {
 		t.Fatalf("会话面不可用: %v", err)

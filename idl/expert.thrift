@@ -80,3 +80,17 @@ struct ReloadExpertsView {
     2: list<string> warnings      (api.json="warnings")        // 跨层重复词等非致命警告
     3: list<ReloadImpactView> impact (api.json="impact")        // 结构化影响面（相对进程内上一份血缘）
 }
+
+// ── 灵魂只读透出（批次二百三十五「灵魂设定」：会话页答主卡展示「在跟谁说话」）──
+
+struct GetExpertSoulReq {
+    1: string slug                (api.query="slug")  // 两段式 slug（query 传递，避免路径参数段数冲突）
+}
+
+struct ExpertSoulView {
+    1: string slug                (api.json="slug")
+    2: string name                (api.json="name")
+    3: string soul                (api.json="soul")        // 平台灵魂段（引擎级全专家共享一段；包可覆盖）
+    4: string prompt              (api.json="prompt")      // 专家角色 prompt 全文（kind=llm 才有；engine/flow 类为空）
+    5: string route_desc          (api.json="route_desc")  // 路由描述一句话（未登记为空）
+}

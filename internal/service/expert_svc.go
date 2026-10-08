@@ -121,6 +121,38 @@ func (s *ExpertSvc) SetRebuild(fn func(*agents.Snapshot) error) { s.rebuild = fn
 // + chainsSvc 启用自定义链，run.go 装配——避免 service 互相直依；nil=名册不显示该行）。
 func (s *ExpertSvc) SetChainRefs(fn func() map[string][]string) { s.chainRefs = fn }
 
+// ExpertSoulRow 灵魂只读透出行（批次二百三十五「灵魂设定」，会话页答主卡消费）。
+type ExpertSoulRow struct {
+	Slug      string
+	Name      string
+	Soul      string // 平台灵魂段（引擎级全专家共享一段）
+	Prompt    string // 专家角色 prompt 全文（kind=llm 才有；engine/flow 类为空）
+	RouteDesc string // 路由描述一句话（未登记为空）
+}
+
+// Soul 灵魂+专家角色 prompt 只读透出：快照注册表一站式（Soul() 平台段 + Prompt(slug)
+// 角色 + Table.BySlug 路由描述）。未知 slug 404；非 llm kind 的 Prompt 读失败按空串
+// （engine/flow 节点无 prompt 资产是常态非错误）。
+func (s *ExpertSvc) Soul(_ context.Context, slug string) (*ExpertSoulRow, error) {
+	snap := s.store.Load()
+	if snap == nil {
+		return nil, fmt.Errorf("引擎快照未就绪")
+	}
+	def, ok := snap.Reg.Get(slug)
+	if !ok {
+		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("未注册的专家: %s", slug))
+	}
+	prompt, err := snap.Reg.Prompt(slug)
+	if err != nil {
+		prompt = "" // 非 llm kind 无 prompt 资产：空串而非错误
+	}
+	routeDesc := ""
+	if e, ok := snap.Table.BySlug(slug); ok {
+		routeDesc = e.RouteDesc
+	}
+	return &ExpertSoulRow{Slug: slug, Name: def.Name, Soul: snap.Reg.Soul(), Prompt: prompt, RouteDesc: routeDesc}, nil
+}
+
 // List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记 + 有效技能。排序（包名, slug）稳定。
 func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.SkillMeta, error) {
 	snap := s.store.Load()

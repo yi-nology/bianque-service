@@ -53,6 +53,8 @@ type SessionView struct {
 	PendingQuestion string `thrift:"pending_question,28" form:"pending_question" json:"pending_question" query:"pending_question"`
 	// 目标反问结构化选项 JSON（[{label,target}]；空=无）
 	PendingOptions string `thrift:"pending_options,29" form:"pending_options" json:"pending_options" query:"pending_options"`
+	// 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
+	CustomInstruction string `thrift:"custom_instruction,30" form:"custom_instruction" json:"custom_instruction" query:"custom_instruction"`
 }
 
 func NewSessionView() *SessionView {
@@ -174,6 +176,10 @@ func (p *SessionView) GetPendingOptions() (v string) {
 	return p.PendingOptions
 }
 
+func (p *SessionView) GetCustomInstruction() (v string) {
+	return p.CustomInstruction
+}
+
 var fieldIDToName_SessionView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -203,6 +209,7 @@ var fieldIDToName_SessionView = map[int16]string{
 	27: "target_pending",
 	28: "pending_question",
 	29: "pending_options",
+	30: "custom_instruction",
 }
 
 func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
@@ -443,6 +450,14 @@ func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
 		case 29:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField29(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 30:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField30(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -785,6 +800,17 @@ func (p *SessionView) ReadField29(iprot thrift.TProtocol) error {
 	p.PendingOptions = _field
 	return nil
 }
+func (p *SessionView) ReadField30(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.CustomInstruction = _field
+	return nil
+}
 
 func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -902,6 +928,10 @@ func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField29(oprot); err != nil {
 			fieldId = 29
+			goto WriteFieldError
+		}
+		if err = p.writeField30(oprot); err != nil {
+			fieldId = 30
 			goto WriteFieldError
 		}
 	}
@@ -1398,6 +1428,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 29 end error: ", p), err)
 }
 
+func (p *SessionView) writeField30(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("custom_instruction", thrift.STRING, 30); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.CustomInstruction); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 30 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 30 end error: ", p), err)
+}
+
 func (p *SessionView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1785,6 +1832,381 @@ func (p *SetSessionModeView) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("SetSessionModeView(%+v)", *p)
+
+}
+
+// ── 会话级自定义设定（批次二百三十五「灵魂设定」）──
+type SetSessionInstructionReq struct {
+	SessionID string `thrift:"session_id,1" json:"session_id" path:"session_id"`
+	// 自由文本（≤2000 字）；空串=清除
+	Instruction string `thrift:"instruction,2" form:"instruction" json:"instruction" query:"instruction"`
+}
+
+func NewSetSessionInstructionReq() *SetSessionInstructionReq {
+	return &SetSessionInstructionReq{}
+}
+
+func (p *SetSessionInstructionReq) InitDefault() {
+}
+
+func (p *SetSessionInstructionReq) GetSessionID() (v string) {
+	return p.SessionID
+}
+
+func (p *SetSessionInstructionReq) GetInstruction() (v string) {
+	return p.Instruction
+}
+
+var fieldIDToName_SetSessionInstructionReq = map[int16]string{
+	1: "session_id",
+	2: "instruction",
+}
+
+func (p *SetSessionInstructionReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetSessionInstructionReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetSessionInstructionReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SessionID = _field
+	return nil
+}
+func (p *SetSessionInstructionReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Instruction = _field
+	return nil
+}
+
+func (p *SetSessionInstructionReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionInstructionReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetSessionInstructionReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("session_id", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SessionID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetSessionInstructionReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("instruction", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Instruction); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetSessionInstructionReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetSessionInstructionReq(%+v)", *p)
+
+}
+
+type SetSessionInstructionView struct {
+	SessionID string `thrift:"session_id,1" form:"session_id" json:"session_id" query:"session_id"`
+	// 落库后回读值
+	CustomInstruction string `thrift:"custom_instruction,2" form:"custom_instruction" json:"custom_instruction" query:"custom_instruction"`
+}
+
+func NewSetSessionInstructionView() *SetSessionInstructionView {
+	return &SetSessionInstructionView{}
+}
+
+func (p *SetSessionInstructionView) InitDefault() {
+}
+
+func (p *SetSessionInstructionView) GetSessionID() (v string) {
+	return p.SessionID
+}
+
+func (p *SetSessionInstructionView) GetCustomInstruction() (v string) {
+	return p.CustomInstruction
+}
+
+var fieldIDToName_SetSessionInstructionView = map[int16]string{
+	1: "session_id",
+	2: "custom_instruction",
+}
+
+func (p *SetSessionInstructionView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetSessionInstructionView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetSessionInstructionView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SessionID = _field
+	return nil
+}
+func (p *SetSessionInstructionView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.CustomInstruction = _field
+	return nil
+}
+
+func (p *SetSessionInstructionView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionInstructionView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetSessionInstructionView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("session_id", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SessionID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetSessionInstructionView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("custom_instruction", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.CustomInstruction); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetSessionInstructionView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetSessionInstructionView(%+v)", *p)
 
 }
 
@@ -3743,6 +4165,8 @@ type CreateSessionReq struct {
 	FileIds []string `thrift:"file_ids,7,default,list<string>" form:"file_ids" json:"file_ids" query:"file_ids"`
 	// 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
 	TeamSlug string `thrift:"team_slug,8" form:"team_slug" json:"team_slug" query:"team_slug"`
+	// 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
+	CustomInstruction string `thrift:"custom_instruction,9" form:"custom_instruction" json:"custom_instruction" query:"custom_instruction"`
 }
 
 func NewCreateSessionReq() *CreateSessionReq {
@@ -3789,6 +4213,10 @@ func (p *CreateSessionReq) GetTeamSlug() (v string) {
 	return p.TeamSlug
 }
 
+func (p *CreateSessionReq) GetCustomInstruction() (v string) {
+	return p.CustomInstruction
+}
+
 var fieldIDToName_CreateSessionReq = map[int16]string{
 	1: "entry",
 	2: "input",
@@ -3798,6 +4226,7 @@ var fieldIDToName_CreateSessionReq = map[int16]string{
 	6: "cluster",
 	7: "file_ids",
 	8: "team_slug",
+	9: "custom_instruction",
 }
 
 func (p *CreateSessionReq) IsSetPolicyMode() bool {
@@ -3884,6 +4313,14 @@ func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
 		case 8:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField8(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 9:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField9(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4024,6 +4461,17 @@ func (p *CreateSessionReq) ReadField8(iprot thrift.TProtocol) error {
 	p.TeamSlug = _field
 	return nil
 }
+func (p *CreateSessionReq) ReadField9(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.CustomInstruction = _field
+	return nil
+}
 
 func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4061,6 +4509,10 @@ func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField8(oprot); err != nil {
 			fieldId = 8
+			goto WriteFieldError
+		}
+		if err = p.writeField9(oprot); err != nil {
+			fieldId = 9
 			goto WriteFieldError
 		}
 	}
@@ -4225,6 +4677,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
+func (p *CreateSessionReq) writeField9(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("custom_instruction", thrift.STRING, 9); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.CustomInstruction); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
 }
 
 func (p *CreateSessionReq) String() string {

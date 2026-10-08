@@ -69,6 +69,14 @@ func SetSessionConvMode(ctx context.Context, db *gorm.DB, sessionID, mode string
 		Update("conv_mode", mode).Error
 }
 
+// SetSessionCustomInstruction 会话级自定义设定（批次二百三十五「灵魂设定」）：单列直写，
+// 空串=清除。归一/限长在服务层（normalizeCustomInstruction），repo 不复读校验。
+func SetSessionCustomInstruction(ctx context.Context, db *gorm.DB, sessionID, instruction string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("custom_instruction", instruction).Error
+}
+
 // FinalizeSession 收敛会话终态：终报（含协议投影）+ 状态迁移单事务落库（crash 落在两写
 // 之间不再产生 "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
 // reportJSON 语义与 SetSessionFinal 同契约（nil=文案轮清投影/非 nil=协议轮双写）。

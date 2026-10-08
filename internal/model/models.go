@@ -82,6 +82,10 @@ type Session struct {
 	// quick=快速咨询（跳过分诊直派问答专家）、deep=深度诊断（绑定链>绑定专家>故障链）。
 	// 只改流程选择，审批闸门/执行策略不受影响。
 	ConvMode string `gorm:"size:8" json:"conv_mode,omitempty"`
+	// CustomInstruction 会话级自定义设定（批次二百三十五「灵魂设定」）：用户为本会话
+	// 写的偏好与要求（答复侧重/口吻/禁忌），assemble 在专家 prompt 后、防线段前注入
+	//（防线声明不得推翻平台纪律）。空=未设置；服务层限长（session_svc.MaxCustomInstruction）。
+	CustomInstruction string `gorm:"type:text" json:"custom_instruction,omitempty"`
 	// DeadlineAt 会话共享墙钟锚点（P1-4 continuation_wall_clock=shared 时使用）：首轮
 	// HandleTask 写 now+session_timeout，自动续跑轮沿用该锚点判定超时；per_turn 模式不写。
 	DeadlineAt *time.Time `json:"deadline_at,omitempty"`

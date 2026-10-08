@@ -24,7 +24,7 @@ func TestForkEnforcesQuotaGate(t *testing.T) {
 		return nil
 	})
 	ctx := context.Background()
-	src, err := svc.Create(ctx, "incident", "原始探针", "web-1", "", "", "", "alice", vAlice)
+	src, err := svc.Create(ctx, "incident", "原始探针", "web-1", "", "", "", "", "alice", vAlice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +54,7 @@ func TestForkClampsPolicyModeUnderSeparation(t *testing.T) {
 	ctx := context.Background()
 	// 源会话为机器身份（不受钳制）+ full 模式：人 fork 不得继承。
 	src, err := svc.Create(ctx, "incident", "自动处置", "web-1", "", "", string(policy.ModeFull),
+		"",
 		model.CreatorAutomation+"42", Viewer{})
 	if err != nil {
 		t.Fatal(err)

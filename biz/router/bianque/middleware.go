@@ -1192,3 +1192,13 @@ func _docMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getexpertsoulMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setsessioninstructionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

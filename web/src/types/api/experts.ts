@@ -107,3 +107,20 @@ export interface ReloadExpertsView {
   impact: ReloadImpactView[];
 }
 
+// ── 灵魂只读透出（批次二百三十五「灵魂设定」：会话页答主卡展示「在跟谁说话」）──
+export interface GetExpertSoulReq {
+  // 两段式 slug（query 传递，避免路径参数段数冲突）
+  slug: string;
+}
+
+export interface ExpertSoulView {
+  slug: string;
+  name: string;
+  // 平台灵魂段（引擎级全专家共享一段；包可覆盖）
+  soul: string;
+  // 专家角色 prompt 全文（kind=llm 才有；engine/flow 类为空）
+  prompt: string;
+  // 路由描述一句话（未登记为空）
+  route_desc: string;
+}
+

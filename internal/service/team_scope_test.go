@@ -85,7 +85,7 @@ func TestSessionTeamScope(t *testing.T) {
 	_ = teams.AddMember(ctx, "team-a", "bob")
 
 	// alice 建会话挂团队（属主+成员 ✓）
-	sess, err := sessions.Create(ctx, "incident", "排查", "h1", "", "", "", "alice", vAlice)
+	sess, err := sessions.Create(ctx, "incident", "排查", "h1", "", "", "", "", "alice", vAlice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestTeamSessionQuota(t *testing.T) {
 	admin := Viewer{Identity: "qb", Role: bianqueauth.RoleAdmin}
 	member := Viewer{Identity: "qm", Role: bianqueauth.RoleUser}
 	mk := func() string {
-		sess, err := svc.Create(ctx, "query", "配额探针", "", "", "", "", "qm", Viewer{})
+		sess, err := svc.Create(ctx, "query", "配额探针", "", "", "", "", "", "qm", Viewer{})
 		if err != nil {
 			t.Fatal(err)
 		}

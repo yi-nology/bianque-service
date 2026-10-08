@@ -299,7 +299,7 @@ func (s *EvalSvc) replayCase(ctx context.Context, runID uint64, c evalCase) mode
 	result := model.EvalCaseResult{RunID: runID, CaseID: c.ID, Entry: c.Entry, Host: c.Host,
 		Input:        c.Input[:min(len(c.Input), evalInputCap)],
 		ExpectRoutes: marshalJSON(c.ExpectRoutes), CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	sess, err := s.sessions.Create(ctx, c.Entry, c.Input, c.Host, "", "", "", fmt.Sprintf("%srun:%d", model.CreatorEval, runID), Viewer{})
+	sess, err := s.sessions.Create(ctx, c.Entry, c.Input, c.Host, "", "", "", "", fmt.Sprintf("%srun:%d", model.CreatorEval, runID), Viewer{})
 	if err != nil {
 		result.Error = err.Error()[:min(len(err.Error()), 255)]
 		result.Status = "create_failed"

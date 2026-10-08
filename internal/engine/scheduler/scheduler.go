@@ -337,13 +337,23 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// quick/deep 模式轮跳过分诊（模式本身就是用户给的分诊答案，直接构造确定性 dec）。
 	// 通用轨交接分诊（批次二百零七）更前置一档——确认构式含处置词族，不抢在硬规则前
 	// 就会被劫去直派执行面（判定次序即正确性）。
-	// GenAI span 包裹（批次一百一十八 G 项）：gen_ai.* 模型归属 + bq.intent.* 决策落点。
+	// 平台元问题短路（批次二百三十五）再前置 modeDecision 一档：explore/quick/deep 的
+	// 模式短路对输入零判定，「你是谁」进不了 classifyAll 就被派去巡检（实弹
+	// sess-1008-3gfvw7ed）——本面不接管则零值回落，模式/路由语义零漂移。命中时路由
+	// 事件自发（routeInput 不经过，控制台决策树该轮不能空白）。
 	var dec Decision
 	if handoffDec := s.adviceHandoffDecision(ctx, sess, input); handoffDec.Target != "" {
 		dec = handoffDec
+	} else if metaDec := s.metaQuestionDecision(input); metaDec.Target != "" {
+		dec = metaDec
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
+			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
+			"track": DecisionTrack(dec.Target), "meta": dec.Meta, "trace": dec.Trace,
+		})
 	} else if modeDec := s.modeDecision(sess); modeDec.Target != "" {
 		dec = modeDec
 	} else {
+		// GenAI span 包裹（批次一百一十八 G 项）：gen_ai.* 模型归属 + bq.intent.* 决策落点。
 		rctx, rsp := intentSpan(ctx, sess.SessionID, sess.CaseID, s.d().IntentModel)
 		flowInput, dec = s.routeInput(rctx, db, sess, input, history, flowInput)
 		intentSpanEnd(rsp, dec)
@@ -409,6 +419,12 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
 		return s.generalistFlow(ctx, sess, input, flowInput)
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
+		if dec.Meta != nil {
+			// 平台元问题直答（批次二百三十五）：身份/模型/配置类问句零环节收口——
+			// 不落 websearch（拿「你是谁」去公开资料调研是错域），答案卡即终报。
+			return guidanceReport("检测对象：无（平台自身元问题，不涉及主机）",
+				dec.Meta.Answer, "P5 自答：平台元问题直答"), nil
+		}
 		if dec.Guide != nil {
 			// 接入引导卡（批次一百八十六）：卡面已给候选深链与话术，正文收口一句话——
 			// 不另起 websearch 调研（配置动作的答案在凭证页，不在公开资料里）。

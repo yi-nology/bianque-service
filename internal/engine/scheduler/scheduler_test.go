@@ -520,7 +520,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	sched := f.newSchedWithModel(t, gm)
 
 	// 经 svc 创建（Create 发布 user_input 事件——首轮对话留痕）。
-	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 // 终态会话注入：重置 created 续跑新一轮（存量语义回归），user_input 事件留痕。
 func TestInjectTerminalRestartsRound(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -914,7 +914,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 	// svc 须绑定实际编排的 sched——取消注册表按实例隔离，f.sessions 持有的是夹具默认实例。
 	svc := service.NewSessionSvc(f.db, sched, f.gate)
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1029,7 +1029,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
 	runnerSched := f.newSchedWithModel(t, gm) // 实际编排者；f.sessions 内部持有 fixture 默认 sched（空取消注册表）
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", "", service.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}

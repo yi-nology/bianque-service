@@ -70,6 +70,9 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		PinnedSkills:  pinnedSkills,    // 链钉技能（空=自由委派，零行为漂移）
 		Thinking:      sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
 		PolicyMode:    sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+		// 会话级自定义设定（批次二百三十五「灵魂设定」）：LLM 环节统一注入（此处是全部
+		// LLM 环节 RunRequest 的唯一构造点；确定性管道不经 LLM 无注入面）。
+		CustomInstruction: sess.CustomInstruction,
 		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 		OnContext: func(segs map[string]int) {
 			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{

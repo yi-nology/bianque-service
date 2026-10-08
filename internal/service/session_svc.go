@@ -276,11 +276,29 @@ func (s *SessionSvc) admitSessionPolicy(v Viewer, creator, policyMode string) (s
 	return policyMode, nil
 }
 
-func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string, v Viewer, fileIDs ...string) (*model.Session, error) {
+// MaxCustomInstruction 会话级自定义设定限长（rune）：设定整轮注入每个 LLM 环节的系统
+// 提示，限长防上下文被单会话设定撑爆（assemble 侧另有同值防御截断，双层不互信）。
+const MaxCustomInstruction = 2000
+
+// normalizeCustomInstruction 会话设定归一：TrimSpace、空串放行（=清除）、限长校验。
+// Create 与 SetSessionInstruction 共用（同一口径两入口）。
+func normalizeCustomInstruction(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if len([]rune(s)) > MaxCustomInstruction {
+		return "", ekiterrors.NewBadRequestError(fmt.Sprintf("会话设定过长（≤%d 字）", MaxCustomInstruction))
+	}
+	return s, nil
+}
+
+func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, creator string, v Viewer, fileIDs ...string) (*model.Session, error) {
 	if err := validateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
-	policyMode, err := s.admitSessionPolicy(v, creator, policyMode)
+	customInstruction, err := normalizeCustomInstruction(customInstruction)
+	if err != nil {
+		return nil, err
+	}
+	policyMode, err = s.admitSessionPolicy(v, creator, policyMode)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +348,8 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		// 匿名会话强制快档（spec 决策 6，auth.anon_force_fast 可关）：控 token 消耗的
 		// 第二杠杆——匿名不允许烧深度档长链。
 		Thinking: thinkingFor(v, s.anonForceFast),
+		// 会话级自定义设定（批次二百三十五「灵魂设定」）：空串=未设置，assemble 零注入。
+		CustomInstruction: customInstruction,
 	}
 	// 会话附件绑定（批次八十三）：会话行落库前完成——失败即创建失败，不留半建会话。
 	var atts []scheduler.InputAttachment

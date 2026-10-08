@@ -47,6 +47,8 @@ export interface SessionView {
   pending_question: string;
   // 目标反问结构化选项 JSON（[{label,target}]；空=无）
   pending_options: string;
+  // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
+  custom_instruction: string;
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -59,6 +61,19 @@ export interface SetSessionModeReq {
 export interface SetSessionModeView {
   session_id: string;
   mode: string;
+}
+
+// ── 会话级自定义设定（批次二百三十五「灵魂设定」）──
+export interface SetSessionInstructionReq {
+  session_id: string;
+  // 自由文本（≤2000 字）；空串=清除
+  instruction: string;
+}
+
+export interface SetSessionInstructionView {
+  session_id: string;
+  // 落库后回读值
+  custom_instruction: string;
 }
 
 export interface StepView {
@@ -132,6 +147,8 @@ export interface CreateSessionReq {
   file_ids: string[];
   // 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
   team_slug: string;
+  // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
+  custom_instruction: string;
 }
 
 export interface ForkSessionReq {

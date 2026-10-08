@@ -189,6 +189,23 @@ func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string)
 	})
 }
 
+// SetSessionInstruction 会话级自定义设定（批次二百三十五「灵魂设定」）：自由文本非枚举，
+// 不走 setSessionEnum 骨架——归一（TrimSpace）+限长校验+存在性+单列写+回读。空串=清除。
+// 下一轮编排生效（进行中的环节按已组装提示跑完）。
+func (s *SessionSvc) SetSessionInstruction(ctx context.Context, sessionID, instruction string) (*model.Session, error) {
+	instruction, err := normalizeCustomInstruction(instruction)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+		return nil, err
+	}
+	if err := repo.SetSessionCustomInstruction(ctx, s.db, sessionID, instruction); err != nil {
+		return nil, err
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——
 // 先取消收敛到终态再删；列表清理语义，不做软删（会话非审计主体，审计事件在 audit 面）。
 func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {

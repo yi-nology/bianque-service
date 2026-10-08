@@ -31,6 +31,7 @@ const session: SessionView = {
   memory_summary: '',
   memory_pendings: 0,
   conv_mode: '',
+  custom_instruction: '',
   target_pending: false,
   pending_question: '',
   pending_options: '',

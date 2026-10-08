@@ -110,7 +110,7 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
 	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
 	viewer := viewerOf(c)
-	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), viewer.Identity, viewer, req.FileIds...)
+	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), req.CustomInstruction, viewer.Identity, viewer, req.FileIds...)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -4765,4 +4765,43 @@ func knowledgeDocTitle(full string) string {
 		return textutil.TruncEllipsis(line, 80)
 	}
 	return ""
+}
+
+// SetSessionInstruction .
+// @router /api/v1/sessions/:session_id/instruction [POST]
+func SetSessionInstruction(ctx context.Context, c *app.RequestContext) {
+	var req session.SetSessionInstructionReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	sess, err := deps.Sessions.SetSessionInstruction(ctx, req.SessionID, req.Instruction)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetSessionInstructionView{SessionID: sess.SessionID, CustomInstruction: sess.CustomInstruction})
+}
+
+// GetExpertSoul .
+// @router /api/v1/experts/soul [GET]
+func GetExpertSoul(ctx context.Context, c *app.RequestContext) {
+	var req expert.GetExpertSoulReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	// 系统提示词原文是敏感资产：分享 token 不配读（对齐 GetSkillContent 批次一百六十）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	row, err := deps.Experts.Soul(ctx, req.Slug)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &expert.ExpertSoulView{
+		Slug: row.Slug, Name: row.Name, Soul: row.Soul, Prompt: row.Prompt, RouteDesc: row.RouteDesc,
+	})
 }

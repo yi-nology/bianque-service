@@ -34,6 +34,7 @@ struct SessionView {
     27: bool target_pending       (api.json="target_pending") // 目标待确认（意图驱动创建反问轮中；前端显示待确认徽标而非误导性 host）
     28: string pending_question   (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡；空=无待确认）
     29: string pending_options    (api.json="pending_options") // 目标反问结构化选项 JSON（[{label,target}]；空=无）
+    30: string custom_instruction (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -46,6 +47,18 @@ struct SetSessionModeReq {
 struct SetSessionModeView {
     1: string session_id          (api.json="session_id")
     2: string mode                (api.json="mode")
+}
+
+// ── 会话级自定义设定（批次二百三十五「灵魂设定」）──
+
+struct SetSessionInstructionReq {
+    1: string session_id          (api.path="session_id")
+    2: string instruction         (api.json="instruction")  // 自由文本（≤2000 字）；空串=清除
+}
+
+struct SetSessionInstructionView {
+    1: string session_id          (api.json="session_id")
+    2: string custom_instruction  (api.json="custom_instruction")  // 落库后回读值
 }
 
 struct StepView {
@@ -108,6 +121,7 @@ struct CreateSessionReq {
     6: string cluster             (api.json="cluster")      // K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）
     7: list<string> file_ids      (api.json="file_ids")     // 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
     8: string team_slug           (api.json="team_slug")    // 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
+    9: string custom_instruction  (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
 }
 
 struct ForkSessionReq {

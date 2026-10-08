@@ -159,6 +159,9 @@ service BianqueAPI {
     // 设置会话对话模式（批次四十：auto|quick|deep；下一轮生效）
     session.SetSessionModeView SetSessionMode(1: session.SetSessionModeReq req) (api.post="/api/v1/sessions/:session_id/mode")
 
+    // 设置会话级自定义设定（批次二百三十五「灵魂设定」；自由文本，空串=清除；下一轮生效）
+    session.SetSessionInstructionView SetSessionInstruction(1: session.SetSessionInstructionReq req) (api.post="/api/v1/sessions/:session_id/instruction")
+
     // 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填；匿名可提交，creator
     // 取请求身份）
     feedback.CreateFeedbackView CreateFeedback(1: feedback.CreateFeedbackReq req) (api.post="/api/v1/sessions/:session_id/feedback")
@@ -209,6 +212,10 @@ service BianqueAPI {
 
     // 专家名册（平台化：领域包元数据+路由元数据+启停态+锁标记）
     expert.ListExpertsView ListExperts() (api.get="/api/v1/experts")
+
+    // 灵魂只读透出（批次二百三十五「灵魂设定」：平台灵魂段+专家角色 prompt+路由描述，
+    // 会话页答主卡「在跟谁说话」展示用；分享 token 守卫拒读）
+    expert.ExpertSoulView GetExpertSoul(1: expert.GetExpertSoulReq req) (api.get="/api/v1/experts/soul")
 
     // 专家启停（基座返回 403；落库+视图原子换+引擎热替换）
     expert.ExpertToggleView SetExpertEnabled(1: expert.SetExpertEnabledReq req) (api.post="/api/v1/experts/enabled")

@@ -3,6 +3,8 @@
 // 类型单源：IDL 生成件（types/api，idl/expert.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {
   ExpertSkillsView,
+  ExpertSoulView,
+  GetExpertSoulReq,
   ListExpertsView,
   ReloadExpertsView,
   SetExpertEnabledReq,
@@ -13,6 +15,7 @@ import { BASE, get, post } from './client';
 
 export type {
   ExpertSkillsView,
+  ExpertSoulView,
   ExpertToggleView,
   ExpertView,
   ListExpertsView,
@@ -23,6 +26,14 @@ export type {
 
 export function listExperts(): Promise<ListExpertsView> {
   return get(`${BASE}/experts`);
+}
+
+// 灵魂只读透出（批次二百三十五「灵魂设定」）：平台灵魂段+专家角色 prompt+路由描述。
+// slug 两段式走 query（同文件头注：路径参数会与路由段数冲突）。
+export function getExpertSoul(slug: string): Promise<ExpertSoulView> {
+  const req: GetExpertSoulReq = { slug };
+  const qs = new URLSearchParams({ slug: req.slug });
+  return get(`${BASE}/experts/soul?${qs.toString()}`);
 }
 
 export function setExpertEnabled(slug: string, enabled: boolean): Promise<ExpertToggleView> {

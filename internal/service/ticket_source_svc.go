@@ -260,7 +260,7 @@ func (s *TicketSourceSvc) pollSource(ctx context.Context, src *model.TicketSourc
 		}
 		input := fmt.Sprintf("工单 %s：%s\n%s", iss.Key, iss.Summary, iss.Status)
 		sess, err := s.sessions.Create(ctx, orDefault(src.Entry, "query"), input,
-			"", "", "", "", model.CreatorTicket+src.Slug, Viewer{})
+			"", "", "", "", "", model.CreatorTicket+src.Slug, Viewer{})
 		if err != nil {
 			_ = repo.CreateTicketLink(ctx, s.db, &model.TicketLink{SourceSlug: src.Slug,
 				IssueKey: iss.Key, Status: "failed",

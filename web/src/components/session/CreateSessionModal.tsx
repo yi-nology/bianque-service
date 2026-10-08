@@ -32,7 +32,7 @@ export function CreateSessionModal(props: {
       .then((v) => {
         setBusy(true);
         // entry/host/cluster 全部不传：entry 由意图路由决定，目标由系统识别或在会话里反问。
-        return createSession(v.input, '', '', pinnedExpert, v.policy_mode).then((r) => {
+        return createSession(v.input, '', '', pinnedExpert, v.policy_mode, undefined, undefined, v.custom_instruction).then((r) => {
           form.resetFields();
           onClose();
           onCreated(r.session_id);
@@ -86,6 +86,24 @@ export function CreateSessionModal(props: {
               }
             >
               <Select options={POLICY_MODE_OPTIONS} />
+            </Form.Item>
+            {/* 会话级自定义设定（批次二百三十五「灵魂设定」）：可选，注入本会话每个环节。 */}
+            <Form.Item
+              name="custom_instruction"
+              label="会话设定（可选）"
+              style={{ marginBottom: 8 }}
+              extra={
+                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                  答复口吻、侧重、禁忌等偏好，注入本会话每个环节；不改审批闸门与平台纪律。
+                </Typography.Text>
+              }
+            >
+              <Input.TextArea
+                rows={3}
+                maxLength={2000}
+                showCount
+                placeholder="例：结论先给一句话摘要；引用日志保留原文；不要建议重启生产服务。"
+              />
             </Form.Item>
           </div>
         </div>

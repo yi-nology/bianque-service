@@ -30,7 +30,7 @@ type sessionAPIAdapter struct {
 }
 
 func (a *sessionAPIAdapter) CreateSession(entry, input, host, expert, creator, teamSlug string) (string, error) {
-	sess, err := a.sessions.Create(context.Background(), entry, input, host, "", expert, "", creator, Viewer{})
+	sess, err := a.sessions.Create(context.Background(), entry, input, host, "", expert, "", "", creator, Viewer{})
 	if err != nil {
 		return "", err
 	}
@@ -91,7 +91,7 @@ func (a *sessionAPIAdapter) CreateSessionWithFiles(entry, input, host, expert, c
 	if err != nil {
 		return "", err
 	}
-	sess, err := a.sessions.Create(context.Background(), entry, input, host, "", expert, "", creator, Viewer{}, ids...)
+	sess, err := a.sessions.Create(context.Background(), entry, input, host, "", expert, "", "", creator, Viewer{}, ids...)
 	if err != nil {
 		return "", err
 	}

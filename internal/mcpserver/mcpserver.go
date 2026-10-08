@@ -210,7 +210,7 @@ func (s *Server) toolCreateSession(ctx context.Context, req mcp.CallToolRequest)
 		strings.TrimSpace(req.GetString("host", "")),
 		strings.TrimSpace(req.GetString("cluster", "")),
 		strings.TrimSpace(req.GetString("expert_slug", "")),
-		"", model.CreatorMcp+"server", machineViewer())
+		"", "", model.CreatorMcp+"server", machineViewer())
 	if err != nil {
 		return textErr(err), nil
 	}

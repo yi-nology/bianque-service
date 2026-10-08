@@ -57,11 +57,11 @@ var (
 func TestCanView(t *testing.T) {
 	svc := newIsoSvc(t, true, nil)
 	ctx := context.Background()
-	sess, err := svc.Create(ctx, "incident", "内存告警排查", "h1", "", "", "", "alice", vAlice)
+	sess, err := svc.Create(ctx, "incident", "内存告警排查", "h1", "", "", "", "", "alice", vAlice)
 	if err != nil {
 		t.Fatalf("建会话: %v", err)
 	}
-	sysSess, err := svc.Create(ctx, "incident", "告警", "h1", "", "", "", model.CreatorAlerts+"webhook", Viewer{})
+	sysSess, err := svc.Create(ctx, "incident", "告警", "h1", "", "", "", "", model.CreatorAlerts+"webhook", Viewer{})
 	if err != nil {
 		t.Fatalf("建系统会话: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestListSummariesFilter(t *testing.T) {
 	svc := newIsoSvc(t, true, nil)
 	ctx := context.Background()
 	for _, c := range []string{"alice", "bob", model.CreatorAutomation + "7"} {
-		if _, err := svc.Create(ctx, "incident", "输入"+c, "h1", "", "", "", c, Viewer{}); err != nil {
+		if _, err := svc.Create(ctx, "incident", "输入"+c, "h1", "", "", "", "", c, Viewer{}); err != nil {
 			t.Fatalf("建会话: %v", err)
 		}
 	}
@@ -139,7 +139,7 @@ func TestQuotaGateOnCreateAndInject(t *testing.T) {
 	svc := newIsoSvc(t, true, gate)
 	ctx := context.Background()
 
-	sess, err := svc.Create(ctx, "incident", "排查磁盘", "h1", "", "", "", "anon:c1", vAnon)
+	sess, err := svc.Create(ctx, "incident", "排查磁盘", "h1", "", "", "", "", "anon:c1", vAnon)
 	if err != nil {
 		t.Fatalf("创建: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestQuotaGateOnCreateAndInject(t *testing.T) {
 	}
 
 	denied = true
-	if _, err := svc.Create(ctx, "incident", "再建一个", "h1", "", "", "", "anon:c1", vAnon); err == nil {
+	if _, err := svc.Create(ctx, "incident", "再建一个", "h1", "", "", "", "", "anon:c1", vAnon); err == nil {
 		t.Fatal("触顶应拒绝")
 	} else if be, ok := err.(*ekiterrors.BizError); !ok || be.HTTPCode != 429 {
 		t.Fatalf("应 429, got %v", err)
@@ -163,7 +163,7 @@ func TestQuotaGateOnCreateAndInject(t *testing.T) {
 	// 机器路径（零值 Viewer）不过闸：role 空直接放行。
 	denied = false
 	calls = 0
-	if _, err := svc.Create(ctx, "incident", "告警输入", "h1", "", "", "", model.CreatorAlerts+"webhook", Viewer{}); err != nil || calls != 0 {
+	if _, err := svc.Create(ctx, "incident", "告警输入", "h1", "", "", "", "", model.CreatorAlerts+"webhook", Viewer{}); err != nil || calls != 0 {
 		t.Fatalf("机器路径不应过闸: calls=%d err=%v", calls, err)
 	}
 }
@@ -173,14 +173,14 @@ func TestAnonForcedFastThinking(t *testing.T) {
 	svc := newIsoSvc(t, true, nil)
 	svc.SetAnonForceFast(true)
 	ctx := context.Background()
-	anonSess, err := svc.Create(ctx, "incident", "帮我看下", "h1", "", "", "", "anon:c1", vAnon)
+	anonSess, err := svc.Create(ctx, "incident", "帮我看下", "h1", "", "", "", "", "anon:c1", vAnon)
 	if err != nil {
 		t.Fatalf("匿名创建: %v", err)
 	}
 	if anonSess.Thinking != "off" {
 		t.Fatalf("匿名会话应强制 off, got %q", anonSess.Thinking)
 	}
-	userSess, err := svc.Create(ctx, "incident", "帮我看下", "h1", "", "", "", "alice", vAlice)
+	userSess, err := svc.Create(ctx, "incident", "帮我看下", "h1", "", "", "", "", "alice", vAlice)
 	if err != nil {
 		t.Fatalf("用户创建: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestSessionFork(t *testing.T) {
 	}
 	svc := newIsoSvcOn(t, db, true, nil)
 	ctx := context.Background()
-	src, err := svc.Create(ctx, "incident", "原始探针", "web-1", "", "", "", "alice", vAlice)
+	src, err := svc.Create(ctx, "incident", "原始探针", "web-1", "", "", "", "", "alice", vAlice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,11 +295,11 @@ func TestSessionFork(t *testing.T) {
 func TestCanViewShareTokenBound(t *testing.T) {
 	svc := newIsoSvc(t, true, nil)
 	ctx := context.Background()
-	s1, err := svc.Create(ctx, "incident", "会话一", "h1", "", "", "", "alice", vAlice)
+	s1, err := svc.Create(ctx, "incident", "会话一", "h1", "", "", "", "", "alice", vAlice)
 	if err != nil {
 		t.Fatalf("建会话一: %v", err)
 	}
-	s2, err := svc.Create(ctx, "incident", "会话二", "h1", "", "", "", "bob", vBob)
+	s2, err := svc.Create(ctx, "incident", "会话二", "h1", "", "", "", "", "bob", vBob)
 	if err != nil {
 		t.Fatalf("建会话二: %v", err)
 	}

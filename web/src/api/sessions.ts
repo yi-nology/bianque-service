@@ -3,6 +3,7 @@ import type {
   CancelGoalView,
   CancelSessionView,
   SetSessionModeView,
+  SetSessionInstructionView,
   CompactSessionView,
   CreateSessionView,
   InjectInputView,
@@ -29,6 +30,7 @@ export function createSession(
   policyMode?: string,
   cluster?: string,
   fileIds?: string[],
+  customInstruction?: string,
 ): Promise<CreateSessionView> {
   // 意图驱动创建（2026-09-23）：控制台不再传 entry/host/cluster——业务类型由意图路由
   // 从文本决定，目标（本机/远程主机/K8s 集群）由系统识别或会话内反问（@target: 状态机）。
@@ -37,6 +39,7 @@ export function createSession(
   // policyMode=执行策略模式（confirm|auto|plan|full）；空省略 = 服务端缺省档。
   // cluster=K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）。
   // fileIds=随附附件（批次八十三先传后绑：先 api/files.uploadFile 拿 id）。
+  // customInstruction=会话级自定义设定（批次二百三十五「灵魂设定」；空省略=未设置）。
   return post(`${BASE}/sessions`, {
     entry: entry || undefined,
     input,
@@ -45,6 +48,7 @@ export function createSession(
     expert_slug: expertSlug || undefined,
     policy_mode: policyMode || undefined,
     file_ids: fileIds?.length ? fileIds : undefined,
+    custom_instruction: customInstruction || undefined,
   });
 }
 
@@ -103,6 +107,14 @@ export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off
 // 会话对话模式（批次三十九；auto=智能分诊 quick=快速咨询 deep=深度诊断；下一轮生效）
 export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep' | 'general' | 'explore'): Promise<SetSessionModeView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/mode`, { mode });
+}
+
+// 会话级自定义设定（批次二百三十五「灵魂设定」；自由文本 ≤2000 字，空串=清除；下一轮生效）
+export function setSessionInstruction(sessionID: string, instruction: string): Promise<SetSessionInstructionView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/instruction`, {
+    session_id: sessionID,
+    instruction,
+  });
 }
 
 // 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact）：无视压力阈值强制折叠一轮；

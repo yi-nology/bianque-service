@@ -48,6 +48,9 @@ type RunRequest struct {
 	OnWarn       func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
 	OnViolation  func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
 	Thinking     string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
+	// CustomInstruction 会话级自定义设定（批次二百三十五「灵魂设定」）：用户为本会话写的
+	// 偏好与要求，assembleSegs 在专家 prompt 后、防线段前注入「会话设定」段（空=零注入零漂移）。
+	CustomInstruction string
 	// OnContext 上下文构成测量回调（批次八十一，ContextRing 数据源）：assemble+工具面
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。

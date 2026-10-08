@@ -1,19 +1,22 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Badge, Button, Drawer, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { App as AntApp, Badge, Button, Drawer, Input, Modal, Popconfirm, Popover, Spin, Tag, Tooltip, Typography } from 'antd';
+import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { ShareButton } from './ShareButton';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SessionView } from '../../types/api';
 import type { WireEvent } from '../../types/domain';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAuthStore } from '../../store/authStore';
 import { useAssetNav } from '../../store/assetNavStore';
+import { useExpertsStore } from '../../store/expertsStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
 import { policyModePlain } from '../../utils/vocab';
+import { expertFallbackName, useExpertNames } from '../../hooks/useExpertNames';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
-import { compactSession } from '../../api/sessions';
+import { compactSession, setSessionInstruction } from '../../api/sessions';
+import { getExpertSoul, type ExpertSoulView } from '../../api/experts';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { ConnectionChip } from '../shared/ConnectionChip';
@@ -139,6 +142,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
   const { message } = AntApp.useApp();
   const [distilling, setDistilling] = useState(false);
   const [draft, setDraft] = useState<SkillDraftView | null>(null);
+  const [instrOpen, setInstrOpen] = useState(false);
   const canDistill = session.status === 'succeeded';
   // 患者画像入口（批次二百二十）：记忆档案页是 adminOnly 面——入口仅 admin 且非分享
   // 只读形态渲染（分享页访客点进登录墙是坏体验）；目标未确认（host/cluster 均空）不渲染。
@@ -211,16 +215,8 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
               </Button>
             </Tooltip>
           )}
-          {session.pinned_expert && (
-              <Tooltip title="会话绑定该专家：你的追问直接交给它处理（不再每轮重新分诊）；话题超出其领域时自动改派更合适的专家">
-                <Tag color="geekblue" style={{ cursor: 'default' }} className="mono">
-                  {/* 状态化文案（批次一百五十七）：终态显示「已结束」——「已完成」会话旁
-                      常驻「处理中」曾造成进行中的误读 */}
-                  {session.pinned_expert.split('/').pop()}
-                  {['succeeded', 'failed', 'cancelled', 'timed_out'].includes(session.status) ? ' 已结束' : ' 处理中'}
-                </Tag>
-              </Tooltip>
-          )}
+          <AnswererTag session={session} readonly={readonly} onEditInstruction={() => setInstrOpen(true)} />
+          <InstructionTag session={session} readonly={readonly} onEdit={() => setInstrOpen(true)} />
           {session.policy_mode && session.policy_mode !== 'confirm' && (
             <Tooltip title={`执行策略（创建时定死，运行中不可变更）：${policyModePlain(session.policy_mode)?.detail ?? ''}；灾难命令黑名单与 L4 双确认任何模式不豁免`}>
               <Tag color={session.policy_mode === 'auto' ? 'gold' : session.policy_mode === 'plan' ? 'purple' : 'red'} style={{ cursor: 'default' }}>
@@ -277,6 +273,11 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
         </div>
       </div>
       <RunbookDrawer open={!!draft} draft={draft} onClose={() => setDraft(null)} />
+      <InstructionModal
+        open={instrOpen}
+        session={session}
+        onClose={() => setInstrOpen(false)}
+      />
     </>
   );
 }
@@ -319,5 +320,198 @@ function BrainButton() {
         <BrainView onJump={jumpToEvent} />
       </Drawer>
     </>
+  );
+}
+
+// ── 答主可见化 + 会话级灵魂设定（批次二百三十五）──
+// 实弹 sess-1008-3gfvw7ed：用户问「你是谁」被 explore 巡检语义碾过回了体检报告——
+// 页面上找不到「我在跟谁说话」的答案。答主卡把「当前谁在答」（钉住专家或最近环节
+// 执行者）与平台灵魂/角色设定（懒拉只读端点）摆到头部；设定面是会话级自定义偏好。
+
+// 答主 slug：钉住专家优先（整轮都归它）；无钉取最近环节执行者（合议/巡检的末位收口者）。
+function useAnswererSlug(session: SessionView): string {
+  const steps = useSessionStore((s) => s.steps);
+  return session.pinned_expert || steps[steps.length - 1]?.agent_slug || '';
+}
+
+// AnswererPopover 卡内容：名册元信息（渐进增强）+ 灵魂/角色设定（懒拉，失败静默降级——
+// 分享 token 被服务端拒读是预期，只报名册不报错）。
+function AnswererPopover({ slug, readonly, onEditInstruction }: { slug: string; readonly?: boolean; onEditInstruction?: () => void }) {
+  const [soul, setSoul] = useState<ExpertSoulView | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const name = useExpertNames()(slug);
+  const routeDesc = useExpertsStore((s) => s.experts.find((e) => e.slug === slug)?.route_desc) || '';
+  useEffect(() => {
+    setSoul(null);
+    setLoaded(false);
+    if (!slug) return;
+    let alive = true;
+    void getExpertSoul(slug)
+      .then((r) => alive && setSoul(r))
+      // 名册是渐进增强、灵魂透出对分享 token 403 是预期：失败静默，卡只剩名册信息
+      .catch(() => undefined)
+      .finally(() => alive && setLoaded(true));
+    return () => {
+      alive = false;
+    };
+  }, [slug]);
+  return (
+    <div style={{ maxWidth: 420 }}>
+      <div>
+        <Typography.Text strong>{name}</Typography.Text>{' '}
+        <Typography.Text code className="mono" style={{ fontSize: 11 }}>{slug}</Typography.Text>
+      </div>
+      {routeDesc && (
+        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 4, marginBottom: 0 }}>
+          {routeDesc}
+        </Typography.Paragraph>
+      )}
+      {!loaded && <div style={{ marginTop: 8 }}><Spin size="small" /></div>}
+      {soul && (
+        <>
+          <Typography.Title level={5} style={{ marginTop: 10, marginBottom: 4 }}>平台灵魂（全专家共享纪律）</Typography.Title>
+          <div className="mono" style={{ fontSize: 11, whiteSpace: 'pre-wrap', maxHeight: 180, overflowY: 'auto' }}>
+            {soul.soul}
+          </div>
+          {soul.prompt && (
+            <>
+              <Typography.Title level={5} style={{ marginTop: 10, marginBottom: 4 }}>角色设定（该专家职责）</Typography.Title>
+              <div className="mono" style={{ fontSize: 11, whiteSpace: 'pre-wrap', maxHeight: 240, overflowY: 'auto' }}>
+                {soul.prompt}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {loaded && !soul && (
+        <Typography.Paragraph type="secondary" style={{ fontSize: 11, marginTop: 8, marginBottom: 0 }}>
+          灵魂与角色设定仅登录用户可见（分享视图不透出系统提示词）。
+        </Typography.Paragraph>
+      )}
+      {!readonly && onEditInstruction && (
+        <div style={{ marginTop: 10 }}>
+          <Typography.Link style={{ fontSize: 12 }} onClick={onEditInstruction}>
+            <SettingOutlined /> 为本会话写设定…
+          </Typography.Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// AnswererTag 头部答主卡：钉住专家=绑定语义（追问直派）；无钉=最近环节执行者（本轮答主）。
+// 都没有（刚建的空会话）不渲染。点开 popover 看「在跟谁说话」：名册+灵魂+角色设定。
+function AnswererTag({ session, readonly, onEditInstruction }: { session: SessionView; readonly?: boolean; onEditInstruction: () => void }) {
+  const slug = useAnswererSlug(session);
+  if (!slug) return null;
+  const pinned = session.pinned_expert === slug;
+  const label = pinned
+    ? `${expertFallbackName(slug)}${['succeeded', 'failed', 'cancelled', 'timed_out'].includes(session.status) ? ' 已结束' : ' 处理中'}`
+    : `答主 ${expertFallbackName(slug)}`;
+  return (
+    <Popover
+      trigger="click"
+      placement="bottomLeft"
+      content={<AnswererPopover slug={slug} readonly={readonly} onEditInstruction={onEditInstruction} />}
+    >
+      <Tooltip title={pinned
+        ? '会话绑定该专家：你的追问直接交给它处理（不再每轮重新分诊）；话题超出其领域时自动改派更合适的专家。点开看它的灵魂与角色设定'
+        : '最近一个环节的执行专家（本轮答主；无钉住绑定时每轮可不同）。点开看它的灵魂与角色设定'}>
+        <Tag icon={<RobotOutlined />} color="geekblue" style={{ cursor: 'pointer' }} className="mono">
+          {label}
+        </Tag>
+      </Tooltip>
+    </Popover>
+  );
+}
+
+// InstructionTag 会话设定标签：设定非空才显形（常态零噪音——顶栏瘦身纪律）；点开看
+// 原文，非只读可修改/清除。设定下一轮编排生效（进行中的轮按已读设定跑完）。
+function InstructionTag({ session, readonly, onEdit }: { session: SessionView; readonly?: boolean; onEdit: () => void }) {
+  const retryDetail = useSessionStore((s) => s.retryDetail);
+  const { message } = AntApp.useApp();
+  const text = session.custom_instruction || '';
+  if (!text) return null;
+  const clear = () => {
+    void setSessionInstruction(session.session_id, '')
+      .then(() => {
+        message.success('已清除会话设定');
+        retryDetail();
+      })
+      .catch((e) => message.error(errMsg(e, '清除失败')));
+  };
+  return (
+    <Popover
+      trigger="click"
+      placement="bottomLeft"
+      content={
+        <div style={{ maxWidth: 380 }}>
+          <div className="mono" style={{ fontSize: 11, whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto' }}>
+            {text}
+          </div>
+          {!readonly && (
+            <div style={{ marginTop: 8, display: 'flex', gap: 12 }}>
+              <Typography.Link style={{ fontSize: 12 }} onClick={onEdit}>修改</Typography.Link>
+              <Popconfirm title="清除本会话的设定？" okText="清除" cancelText="取消" onConfirm={clear}>
+                <Typography.Link type="danger" style={{ fontSize: 12 }}>清除</Typography.Link>
+              </Popconfirm>
+            </div>
+          )}
+        </div>
+      }
+    >
+      <Tooltip title="会话级自定义设定：你的偏好与要求会注入本会话每个环节（下一轮生效）">
+        <Tag icon={<SettingOutlined />} color="gold" style={{ cursor: 'pointer' }}>
+          设定
+        </Tag>
+      </Tooltip>
+    </Popover>
+  );
+}
+
+// InstructionModal 设定编辑（创建后运行中可改，对标对话模式切换器的「下一轮生效」语义）。
+function InstructionModal({ open, session, onClose }: { open: boolean; session: SessionView; onClose: () => void }) {
+  const retryDetail = useSessionStore((s) => s.retryDetail);
+  const { message } = AntApp.useApp();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  // 打开时回填当前值（ onClose 不回写，取消无副作用）。
+  useEffect(() => {
+    if (open) setText(session.custom_instruction || '');
+  }, [open, session.custom_instruction]);
+  const save = () => {
+    setBusy(true);
+    void setSessionInstruction(session.session_id, text)
+      .then(() => {
+        message.success('已保存，下一轮生效');
+        retryDetail();
+        onClose();
+      })
+      .catch((e) => message.error(errMsg(e, '保存失败')))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Modal
+      title="会话设定"
+      open={open}
+      onCancel={onClose}
+      onOk={save}
+      confirmLoading={busy}
+      okText="保存"
+      cancelText="取消"
+    >
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: -4 }}>
+        为本会话写自定义设定（答复口吻、侧重、禁忌等），会注入本会话每个环节的系统提示；
+        不改变审批闸门与平台纪律。留空=清除。下一轮编排生效。
+      </Typography.Paragraph>
+      <Input.TextArea
+        rows={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={2000}
+        showCount
+        placeholder="例：结论先给一句话摘要；不要建议重启生产服务；引用日志保留原文。"
+      />
+    </Modal>
   );
 }

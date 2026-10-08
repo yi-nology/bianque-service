@@ -32,8 +32,10 @@ export function updateModelPolicies(policies: ModelPolicySetView): Promise<Updat
 }
 
 // days 为查询参数（IDL GetUsageReportReq.days，缺省 7 钳 1~90），非请求体。
-export function getUsageReport(days = 7): Promise<UsageReportView> {
-  return get(`${BASE}/overview/usage-report?days=${days}`);
+export function getUsageReport(days: number, teamSlug = ''): Promise<UsageReportView> {
+  // teamSlug=团队切片（批次二百四十四：admin 空=全量；团队长传本队 slug）
+  const q = teamSlug ? `&team_slug=${encodeURIComponent(teamSlug)}` : '';
+  return get(`${BASE}/overview/usage-report?days=${days}${q}`);
 }
 
 // 人读体积（与附件/产物面同口径）。

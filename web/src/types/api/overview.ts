@@ -241,6 +241,8 @@ export interface UsageReportView {
 export interface GetUsageReportReq {
   // 缺省 7，钳 1~90
   days?: number;
+  // 团队切片（批次二百四十四：admin 任意/空=全量；非 admin 须本队团队长）
+  team_slug?: string;
 }
 
 // OverviewBrainExtView 全局事件类型直方图（批次二百二十三）：type→count 原始计数，

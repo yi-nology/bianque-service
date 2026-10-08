@@ -4901,6 +4901,7 @@ var fieldIDToName_OverviewView = map[int16]string{
 	15: "alerts",
 	16: "followups",
 	17: "brain",
+	18: "route",
 }
 
 func (p *OverviewView) IsSetSessions() bool {
@@ -5401,6 +5402,10 @@ func (p *OverviewView) Write(oprot thrift.TProtocol) (err error) {
 			fieldId = 17
 			goto WriteFieldError
 		}
+		if err = p.writeField18(oprot); err != nil {
+			fieldId = 18
+			goto WriteFieldError
+		}
 	}
 	if err = oprot.WriteFieldStop(); err != nil {
 		goto WriteFieldStopError
@@ -5886,6 +5891,14 @@ func (p *UsageDailyRowView) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.I64 {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 18:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField18(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -7653,6 +7666,8 @@ func (p *UsageReportView) String() string {
 type GetUsageReportReq struct {
 	// 缺省 7，钳 1~90
 	Days *int32 `thrift:"days,1,optional" json:"days,omitempty" query:"days"`
+	// 团队切片（批次二百四十四：admin 任意/空=全量；非 admin 须本队团队长）
+	TeamSlug *string `thrift:"team_slug,2,optional" json:"team_slug,omitempty" query:"team_slug"`
 }
 
 func NewGetUsageReportReq() *GetUsageReportReq {
@@ -7671,12 +7686,26 @@ func (p *GetUsageReportReq) GetDays() (v int32) {
 	return *p.Days
 }
 
+var GetUsageReportReq_TeamSlug_DEFAULT string
+
+func (p *GetUsageReportReq) GetTeamSlug() (v string) {
+	if !p.IsSetTeamSlug() {
+		return GetUsageReportReq_TeamSlug_DEFAULT
+	}
+	return *p.TeamSlug
+}
+
 var fieldIDToName_GetUsageReportReq = map[int16]string{
 	1: "days",
+	2: "team_slug",
 }
 
 func (p *GetUsageReportReq) IsSetDays() bool {
 	return p.Days != nil
+}
+
+func (p *GetUsageReportReq) IsSetTeamSlug() bool {
+	return p.TeamSlug != nil
 }
 
 func (p *GetUsageReportReq) Read(iprot thrift.TProtocol) (err error) {
@@ -7746,6 +7775,17 @@ func (p *GetUsageReportReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Days = _field
 	return nil
 }
+func (p *GetUsageReportReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.TeamSlug = _field
+	return nil
+}
 
 func (p *GetUsageReportReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -7755,6 +7795,10 @@ func (p *GetUsageReportReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -7792,6 +7836,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *GetUsageReportReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetTeamSlug() {
+		if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.TeamSlug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *GetUsageReportReq) String() string {
@@ -7858,6 +7921,14 @@ func (p *OverviewBrainExtView) Read(iprot thrift.TProtocol) (err error) {
 			}
 		case 2:
 			if fieldTypeId == thrift.MAP {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}

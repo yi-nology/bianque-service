@@ -395,7 +395,7 @@ type UsageReport struct {
 // UsageReport 聚合时间窗内的会话用量（按日/按 creator/按团队，源 bq_session 聚合列）与
 // 模型调用（按 model，源 bq_event llm_usage payload）。聚合在 Go 侧做——双方言
 // 零 SQL 分叉；窗口内有界（天数钳 1~90）。
-func (s *OverviewSvc) UsageReport(ctx context.Context, days int) (*UsageReport, error) {
+func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string) (*UsageReport, error) {
 	if days <= 0 || days > 90 {
 		days = 7
 	}
@@ -403,6 +403,17 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int) (*UsageReport, 
 	sessions, err := repo.ListUsageSessionsSince(ctx, s.db, since)
 	if err != nil {
 		return nil, err
+	}
+	// 团队切片（批次二百四十四）：过滤先行再聚合——四维（daily/creator/team/model）
+	// 全部收窄到该队会话；可见性闸在 handler（admin 任意/团队长本队）。
+	if teamSlug != "" {
+		filtered := sessions[:0:0]
+		for _, r := range sessions {
+			if r.TeamID == teamSlug {
+				filtered = append(filtered, r)
+			}
+		}
+		sessions = filtered
 	}
 	rep := &UsageReport{Days: days, GeneratedAt: time.Now().Format(time.RFC3339),
 		Daily: []UsageDailyRow{}, ByCreator: []UsageCreatorRow{}, ByTeam: []UsageTeamRow{}, ByModel: []UsageModelRow{}}

@@ -2,7 +2,7 @@
 // 批次一百五十八扩四段（+按团队）+按日失败/时长列+模型均耗时/成本列+CSV 导出
 // （当前段已加载数据客户端直出，零后端）。数据源 /overview/usage-report。
 import { DownloadOutlined } from '@ant-design/icons';
-import { Button, Card, Segmented, Table, Typography } from 'antd';
+import { Button, Card, Segmented, Select, Space, Table, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import {
@@ -10,6 +10,8 @@ import {
   type UsageCreatorRowView, type UsageDailyRowView, type UsageModelRowView, type UsageReportView, type UsageTeamRowView,
 } from '../../api/usage';
 import { downloadCSV, fmtDurMin, toCSV } from '../../utils/overview';
+import { useAuthStore } from '../../store/authStore';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 
 type ReportSeg = 'daily' | 'creator' | 'team' | 'model';
 
@@ -58,19 +60,26 @@ function exportCSV(seg: ReportSeg, report: UsageReportView): void {
   }
 }
 
-export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
+export function UsageReportCard({ isAdmin: adminProp }: { isAdmin: boolean }) {
+  // 团队用量切片（批次二百四十四）：admin 全量+按团队筛选；团队长看本队（后端分档
+  // 403 兜底）——卡可见面从 admin 放宽到「有团队身份者」，无权限拉取失败即静默隐藏。
+  const role = useAuthStore((s) => s.role);
+  const isAdmin = adminProp && role === 'admin';
+  const teams = useTeamInfos(true);
   const [report, setReport] = useState<UsageReportView | null>(null);
   const [failed, setFailed] = useState(false);
   const [seg, setSeg] = useState<ReportSeg>('daily');
+  const [teamSlug, setTeamSlug] = useState<string>('');
 
+  const canView = isAdmin || teams.length > 0;
   useEffect(() => {
-    if (!isAdmin) return;
-    void getUsageReport(7)
+    if (!canView) return;
+    void getUsageReport(7, isAdmin ? teamSlug : teamSlug || teams[0]?.slug || '')
       .then(setReport)
       .catch(() => setFailed(true)); // 非投影面失败静默（卡不出现即是语义）
-  }, [isAdmin]);
+  }, [canView, isAdmin, teamSlug, teams.length]);
 
-  if (!isAdmin || failed) return null;
+  if (!canView || failed) return null;
 
   const dayCols: ColumnsType<UsageDailyRowView> = [
     { title: '日期', dataIndex: 'date', width: 100 },
@@ -116,16 +125,35 @@ export function UsageReportCard({ isAdmin }: { isAdmin: boolean }) {
     </Typography.Text>
   );
 
+  const teamSelector = (
+    <Select
+      size="small"
+      style={{ minWidth: 150 }}
+      value={isAdmin ? teamSlug : teamSlug || teams[0]?.slug || ''}
+      onChange={(v) => setTeamSlug(v || '')}
+      placeholder="团队切片"
+      options={[
+        ...(isAdmin ? [{ value: '', label: '全部团队' }] : []),
+        ...toTeamOptions(teams).map((o) => ({ ...o, label: o.label })),
+      ]}
+      showSearch
+      optionFilterProp="label"
+    />
+  );
+
   return (
     <Card
       size="small"
       title={title}
       extra={
-        report && (
-          <Button size="small" icon={<DownloadOutlined />} onClick={() => exportCSV(active, report)}>
-            导出 CSV
-          </Button>
-        )
+        <Space size={8}>
+          {teams.length > 0 && teamSelector}
+          {report && (
+            <Button size="small" icon={<DownloadOutlined />} onClick={() => exportCSV(active, report)}>
+              导出 CSV
+            </Button>
+          )}
+        </Space>
       }
     >
       <Segmented size="small" block options={options} value={active} onChange={(v) => setSeg(v as ReportSeg)} style={{ marginBottom: 10 }} />

@@ -438,7 +438,7 @@ func TestUsageReportTeamsDurationAndModel(t *testing.T) {
 			CreatedAt: now}).Error)
 	}
 
-	rep, err := ov.UsageReport(ctx, 7)
+	rep, err := ov.UsageReport(ctx, 7, "")
 	if err != nil {
 		t.Fatal(err)
 	}

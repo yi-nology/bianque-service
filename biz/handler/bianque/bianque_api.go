@@ -3406,14 +3406,22 @@ func UpdateModelPolicies(ctx context.Context, c *app.RequestContext) {
 // 加列走 usageReportResp 手写结构，见 overview_extra.go）。
 // @router /api/v1/overview/usage-report [GET]
 func GetUsageReport(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
+	// 团队用量切片分档（批次二百四十四，行业 admin 面板聚合用量标配）：admin 任意
+	// 团队或空=全量；非 admin=本队团队长限传本队 slug（聚合用量非内容面，读档放宽
+	// 到 owner 与「团队长看本队用量」语义对齐）；其余 403。
+	v := entryViewerOf(c)
 	var req overview.GetUsageReportReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	rep, err := deps.Overview.UsageReport(ctx, int(req.GetDays()))
+	teamSlug := strings.TrimSpace(req.GetTeamSlug())
+	if !v.Admin() {
+		if teamSlug == "" || deps.Teams == nil || !v.LoggedIn() || !deps.Teams.IsOwner(ctx, teamSlug, v.Identity) {
+			mw.ErrorResp(c, 403, "用量报表限管理员全量或本队团队长按团队切片")
+			return
+		}
+	}
+	rep, err := deps.Overview.UsageReport(ctx, int(req.GetDays()), teamSlug)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

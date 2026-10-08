@@ -202,6 +202,7 @@ struct UsageReportView {
 
 struct GetUsageReportReq {
     1: optional i32 days           (api.query="days")   // 缺省 7，钳 1~90
+    2: optional string team_slug   (api.query="team_slug") // 团队切片（批次二百四十四：admin 任意/空=全量；非 admin 须本队团队长）
 }
 
 // OverviewBrainExtView 全局事件类型直方图（批次二百二十三）：type→count 原始计数，

@@ -40,6 +40,8 @@ func Main(args []string) int {
 		err = cmdInfo(args[1:])
 	case "outdated":
 		err = cmdOutdated(args[1:])
+	case "list":
+		err = cmdList(args[1:])
 	case "update":
 		err = cmdUpdate(args[1:])
 	case "pack-expert":
@@ -78,17 +80,20 @@ func usage() {
   bq-markettool search      [-ref TAG] [关键词...]                        （检索 hub 包：缺省官方 hub 索引面）
   bq-markettool info        PACK [-ref TAG]                               （单包详情：构成/专家闭包/凭证前提）
   bq-markettool outdated    [(-api HOST | -dest EXPERTS_DIR)] [-ref TAG]  （已装包 vs hub 版本对照；缺省自动探测本机实例）
+  bq-markettool list        [(-api HOST | -dest EXPERTS_DIR)]             （已装包速览：版本/启停/专家/血缘/漂移）
   bq-markettool update      [--api HOST] [--dry-run]                      （把落后整包逐个探测升级；缺省自动探测本机实例）
   bq-markettool index-gen   -hub HUB_DIR                                  （生成 hub/index.json 索引，hub 侧提交+validator 对账）
   bq-markettool pack-expert -pack NAME -expert DIR --out ZIP（出迷你包 zip，控制台上传路径；--url 缺省官方 hub）
   bq-markettool uninstall   NAME... [--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR]（卸载：目录入 _trash 可找回；core 拒）
   bq-markettool enable      NAME... [--api HOST …] / bq-markettool disable NAME... [--api HOST …]（包级启停，仅 API 模式）
-  bq-markettool seed-sync   -hub HUB_DIR [-repo .] [-packs os-basics] [--apply]
+  bq-markettool seed-sync   [-hub HUB_DIR] [-repo .] [-packs os-basics] [--apply]（--hub 缺省=当前目录/同级 bianque-hub 自动识别）
   bq-markettool a2a-import  [-url URL] [-out experts] [-pack a2a-federation]
   （-url 一律可选：缺省 https://github.com/yi-nology/bianque-hub，BQMT_HUB_URL 或本地路径可覆盖）
+  （检索/对照面 search|info|experts|outdated|list 支持 --json：脚本与智能体消费，root 带 schema 版本）
 
 环境变量兜底（仅对应 flag 未给出时生效）：
-  BQMT_HUB_URL 缺省包来源 | BQMT_API 缺省实例地址 | BQMT_TOKEN / BQMT_USER+BQMT_PASS API 凭据
+  BQMT_HUB_URL 缺省包来源 | BQMT_HUB_DIR 缺省 hub 目录（seed-sync 维护者面） | BQMT_API 缺省实例地址
+  BQMT_TOKEN / BQMT_USER+BQMT_PASS API 凭据
 
 子命令:
   install     安装或升级领域包：--api 走插件市场 API 原子安装（已存在自动转升级，
@@ -97,6 +102,7 @@ func usage() {
               --expert/--expert-all 逐专家独立安装，与整包安装互斥
   search/info hub 包检索与详情（索引面；hub 仓根 index.json 由 index-gen 维护）
   outdated    已装 vs hub 远端版本对照（整包按名对；迷你包按血缘对源包版本）
+  list        已装包速览（登记面：启停/目录漂移/血缘 staleness；落盘面：现读目录）
   update      落后整包批量升级（对标 npm update）
   uninstall   卸载包/迷你包（--api 走登记面可找回入 _trash；--dest 清落盘目录；
               core 包治理铁律拒卸）

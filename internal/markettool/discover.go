@@ -12,10 +12,12 @@ package markettool
 // 工具侧独立命名空间避免误继承宿主配置。
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -29,11 +31,16 @@ const defaultAPIBase = "http://127.0.0.1:8900"
 // 环境变量兜底面（仅当对应 flag 未显式给出时生效）。
 const (
 	envHubURL = "BQMT_HUB_URL"
+	envHubDir = "BQMT_HUB_DIR" // seed-sync 维护者面：hub 本地目录（与 URL 面区分——同步吃目录不吃克隆）
 	envAPI    = "BQMT_API"
 	envToken  = "BQMT_TOKEN"
 	envUser   = "BQMT_USER"
 	envPass   = "BQMT_PASS"
 )
+
+// jsonSchema --json 输出的契约版本：字段增补不改义、破坏性改动才升位——
+// agent/脚本消费方据此判形。
+const jsonSchema = 1
 
 // resolveHubURL 包来源三级决策：--url flag > BQMT_HUB_URL > 官方 hub 缺省。
 // 返回 usedDefault（供调用方打「用了缺省来源」提示，免得用户以为装了本地包）。
@@ -178,4 +185,48 @@ func (t target) announce() {
 	case t.API != "" && t.FromEnv:
 		fmt.Printf("目标实例（%s=%s）：%s\n", envAPI, os.Getenv(envAPI), t.API)
 	}
+}
+
+// resolveHubDir seed-sync 的 hub 目录定位：flag > BQMT_HUB_DIR > 当前目录（含 packs/）
+// > 同级 ../bianque-hub（扁鹊仓与 hub 仓并排的维护者布局）。--repo 缺省仍是当前目录
+// （= 扁鹊仓根），在 hub 仓里误跑时 seed 目录校验会硬拦，不会把内容同步进 hub。
+func resolveHubDir(flagVal string) (string, error) {
+	if flagVal != "" {
+		return flagVal, nil
+	}
+	if v := strings.TrimSpace(os.Getenv(envHubDir)); v != "" {
+		return v, nil
+	}
+	cwd, err := os.Getwd()
+	if err == nil {
+		if fileExists(filepath.Join(cwd, "packs")) {
+			fmt.Printf("未指定 --hub：按当前目录识别 hub=%s\n", cwd)
+			return ".", nil
+		}
+		sib := filepath.Join(cwd, "..", "bianque-hub")
+		if fileExists(filepath.Join(sib, "packs")) {
+			fmt.Printf("未指定 --hub：识别同级 hub=%s\n", sib)
+			return sib, nil
+		}
+	}
+	return "", fmt.Errorf("未指定 --hub 且无法自动识别 hub 目录（已试当前目录 packs/ 与同级 ../bianque-hub；给 --hub <目录> 或常设 %s）", envHubDir)
+}
+
+// emitJSON --json 机器可读面：缩进两格、键名 snake_case 稳定，root 带 schema 版本。
+// 消费方=脚本/智能体（扁鹊平台内知识装载/巡检处方同样吃这个面）。
+func emitJSON(v any) error {
+	out, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+// notNil nil 切片→空切片：--json 数组字段不该让消费方特判 null。
+func notNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }

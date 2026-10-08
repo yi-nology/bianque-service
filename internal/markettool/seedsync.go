@@ -46,15 +46,19 @@ func (o syncOp) String() string {
 
 func cmdSeedSync(args []string) error {
 	fs := flag.NewFlagSet("seed-sync", flag.ExitOnError)
-	hub := fs.String("hub", "", "bianque-hub 仓根目录（含 packs/ 与 knowledge/）")
+	hub := fs.String("hub", "", fmt.Sprintf("bianque-hub 仓根目录（含 packs/ 与 knowledge/）；缺省自动识别：当前目录→同级 ../bianque-hub（%s 可常设）", envHubDir))
 	repo := fs.String("repo", ".", "扁鹊仓根目录（seed 位于 internal/agents/seed）")
 	packs := fs.String("packs", "os-basics", "逗号分隔的同步包白名单")
 	apply := fs.Bool("apply", false, "执行同步（缺省 dry-run 只打印计划）")
 	fs.Parse(args)
 
-	if *hub == "" {
-		return fmt.Errorf("--hub 必填（bianque-hub 仓根目录）")
+	// hub 缺省自动识别（维护者惯例布局=两仓同级）；在 hub 仓里误跑时 --repo 缺省
+	// 仍指当前目录，下方 seed 目录校验会硬拦，不会把同步写进 hub 自身。
+	hubDir, err := resolveHubDir(*hub)
+	if err != nil {
+		return err
 	}
+	*hub = hubDir
 	seedRoot := filepath.Join(*repo, "internal", "agents", "seed")
 	if _, err := os.Stat(filepath.Join(seedRoot, "_shared")); err != nil {
 		return fmt.Errorf("seed 目录不存在：%s（--repo 指向扁鹊仓根）", seedRoot)

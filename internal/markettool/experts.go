@@ -17,16 +17,25 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// expertSummary 单专家闭包摘要（experts 子命令输出与 --expert-all 展开共用）。
+// expertSummary 单专家闭包摘要（experts 子命令输出、--expert-all 展开与 --json 面共用）。
 type expertSummary struct {
-	Dir        string   // 专家目录名（--expert 取值）
-	Slug       string   // agent.yaml slug
-	Kind       string   // engine|llm|stub
-	Skills     []string // 挂载技能（本包内可携带的）
-	ToolSpec   []string // tools server 清单，带来源标注（契约|宿主|缺契约）
-	Changes    []string // 闭包携带的变更块 slug
-	Analyzers  bool     // 包 analyzers.yaml 是否含本专家条目
-	InstallErr string   // 非空 = 派生会失败的原因（跨包引用等）；空 = 可独立安装
+	Dir        string   `json:"dir"`                   // 专家目录名（--expert 取值）
+	Slug       string   `json:"slug"`                  // agent.yaml slug
+	Kind       string   `json:"kind"`                  // engine|llm|stub
+	Skills     []string `json:"skills,omitempty"`      // 挂载技能（本包内可携带的）
+	ToolSpec   []string `json:"tool_spec,omitempty"`   // tools server 清单，带来源标注（契约|宿主|缺契约）
+	Changes    []string `json:"changes,omitempty"`     // 闭包携带的变更块 slug
+	Analyzers  bool     `json:"analyzers,omitempty"`   // 包 analyzers.yaml 是否含本专家条目
+	InstallErr string   `json:"install_err,omitempty"` // 非空 = 派生会失败的原因（跨包引用等）；空 = 可独立安装
+}
+
+// expertsPayload experts 子命令 --json 面。
+type expertsPayload struct {
+	Schema  int             `json:"schema"`
+	Hub     string          `json:"hub"`
+	Pack    string          `json:"pack"`
+	Version string          `json:"version"`
+	Experts []expertSummary `json:"experts"`
 }
 
 // reservedPackDirs 包内非专家目录（与平台 loadPack/hub validator 的保留面并集）。
@@ -154,6 +163,7 @@ func cmdExperts(args []string) error {
 	srcURL := fs.String("url", "", fmt.Sprintf("包来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可覆盖）", defaultHubURL, envHubURL))
 	pack := fs.String("pack", "", "包名（可等价位置参：experts k8s-ops；仓内多包时必填）")
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
+	jsonOut := fs.Bool("json", false, "机器可读输出（schema 版本化 JSON；人类提示全静默）")
 	fs.Parse(rest)
 
 	solo, err := singlePositional(names, fs.Args())
@@ -165,7 +175,7 @@ func cmdExperts(args []string) error {
 		return err
 	}
 	hubURL, usedDefault := resolveHubURL(*srcURL)
-	if usedDefault {
+	if usedDefault && !*jsonOut {
 		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
 	bundle, cleanup, err := resolveBundle(hubURL, *ref)
@@ -184,6 +194,9 @@ func cmdExperts(args []string) error {
 	sums, err := packExperts(packDir)
 	if err != nil {
 		return err
+	}
+	if *jsonOut {
+		return emitJSON(expertsPayload{Schema: jsonSchema, Hub: hubURL, Pack: name, Version: ver, Experts: sums})
 	}
 	fmt.Printf("包 %s v%s（%d 专家）\n", name, ver, len(sums))
 	for _, s := range sums {

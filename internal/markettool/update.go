@@ -26,15 +26,23 @@ type updateSkip struct {
 	Reason string
 }
 
-// adminPlugin 插件登记面行（outdated/update 共用）。
+// adminPlugin 插件登记面行（outdated/update/list 共用；字段对齐服务端
+// PluginAdminView 的 JSON 形制——outdated/update 只读各自子集）。
 type adminPlugin struct {
-	Name        string `json:"name"`
-	Source      string `json:"source"`
-	Version     string `json:"version"`
+	Name        string   `json:"name"`
+	Source      string   `json:"source"`
+	Origin      string   `json:"origin,omitempty"`
+	Version     string   `json:"version"`
+	Description string   `json:"description,omitempty"`
+	Disabled    bool     `json:"disabled"`
+	Experts     []string `json:"experts,omitempty"`
+	InstalledAt string   `json:"installed_at,omitempty"`
+	DirPresent  *bool    `json:"dir_present,omitempty"`
 	DerivedFrom *struct {
 		Pack   string `json:"pack"`
 		Expert string `json:"expert"`
 	} `json:"derived_from"`
+	DerivedStale *bool `json:"derived_stale,omitempty"`
 }
 
 // updatePlan 纯函数：登记面行 × hub 远端清单 → 升级候选与跳过清单。只动整包

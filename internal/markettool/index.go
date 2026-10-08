@@ -232,14 +232,40 @@ func cmdIndexGen(args []string) error {
 	return nil
 }
 
+// ── --json 面 payload 形态（schema 版本化；消费方=脚本/智能体）──
+
+type searchPayload struct {
+	Schema   int             `json:"schema"`
+	Hub      string          `json:"hub"`
+	Keywords []string        `json:"keywords,omitempty"`
+	Results  []hubIndexEntry `json:"results"`
+}
+
+type infoPayload struct {
+	Schema      int             `json:"schema"`
+	Hub         string          `json:"hub"`
+	Path        string          `json:"path"`
+	Pack        hubIndexEntry   `json:"pack"`
+	Credentials []string        `json:"requires_credentials,omitempty"`
+	Experts     []expertSummary `json:"experts"`
+}
+
+type outdatedPayload struct {
+	Schema int           `json:"schema"`
+	Hub    string        `json:"hub"`
+	Head   string        `json:"head,omitempty"`
+	Rows   []outdatedRow `json:"rows"`
+}
+
 func cmdSearch(args []string) error {
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
 	srcURL := fs.String("url", "", fmt.Sprintf("hub 来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可覆盖）", defaultHubURL, envHubURL))
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
+	jsonOut := fs.Bool("json", false, "机器可读输出（schema 版本化 JSON；人类提示全静默）")
 	// 关键词从尾随位置参取：search k8s——flag.Parse 在首个非 flag 处停，前导位置参天然落进 Args。
 	fs.Parse(args)
 	hubURL, usedDefault := resolveHubURL(*srcURL)
-	if usedDefault {
+	if usedDefault && !*jsonOut {
 		fmt.Printf("未指定 --url：检索官方 hub 缺省来源 %s\n", hubURL)
 	}
 	keywords := []string{}
@@ -262,6 +288,9 @@ func cmdSearch(args []string) error {
 		if matchEntry(e, keywords) {
 			matched = append(matched, e)
 		}
+	}
+	if *jsonOut {
+		return emitJSON(searchPayload{Schema: jsonSchema, Hub: hubURL, Keywords: keywords, Results: notNil(matched)})
 	}
 	if len(matched) == 0 {
 		fmt.Printf("无匹配包（共 %d 包，关键词 %v）。\n", len(entries), keywords)
@@ -291,6 +320,7 @@ func cmdInfo(args []string) error {
 	srcURL := fs.String("url", "", fmt.Sprintf("hub 来源：git URL 或本地路径；缺省=官方 hub（%s）", defaultHubURL))
 	pack := fs.String("pack", "", "包名（可等价位置参：info k8s-ops）")
 	ref := fs.String("ref", "", "git 分支/标签")
+	jsonOut := fs.Bool("json", false, "机器可读输出（schema 版本化 JSON；人类提示全静默）")
 	fs.Parse(rest)
 	solo, err := singlePositional(names, fs.Args())
 	if err != nil {
@@ -301,7 +331,7 @@ func cmdInfo(args []string) error {
 		return err
 	}
 	hubURL, usedDefault := resolveHubURL(*srcURL)
-	if usedDefault {
+	if usedDefault && !*jsonOut {
 		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
 	if packName == "" {
@@ -317,28 +347,36 @@ func cmdInfo(args []string) error {
 		return err
 	}
 	entry, notes := scanPackEntry(packDir, "")
-	for _, n := range notes {
-		fmt.Println("注意:", n)
-	}
 	if entry.Name == "" {
 		return fmt.Errorf("包 %s 清单读取失败", packName)
+	}
+	experts, err := packExperts(packDir)
+	if err != nil {
+		return fmt.Errorf("专家枚举: %w", err)
+	}
+	var creds []string
+	if raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml")); err == nil {
+		var m struct {
+			RequiresCredentials []string `yaml:"requires_credentials"`
+		}
+		if yaml.Unmarshal(raw, &m) == nil {
+			creds = m.RequiresCredentials
+		}
+	}
+	if *jsonOut {
+		return emitJSON(infoPayload{Schema: jsonSchema, Hub: hubURL, Path: packDir,
+			Pack: entry, Credentials: creds, Experts: notNil(experts)})
+	}
+	for _, n := range notes {
+		fmt.Println("注意:", n)
 	}
 	fmt.Printf("包 %s @ %s\n  版本 %s（api_version %d）\n", entry.Name, packDir, orDash(entry.Version), entry.APIVersion)
 	if entry.Description != "" {
 		fmt.Printf("  说明：%s\n", entry.Description)
 	}
 	fmt.Printf("  构成：%d 专家 / %d 技能 / %d 变更块 / 链=%v\n", len(entry.Experts), entry.Skills, entry.Changes, entry.Chain)
-	if raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml")); err == nil {
-		var m struct {
-			RequiresCredentials []string `yaml:"requires_credentials"`
-		}
-		if yaml.Unmarshal(raw, &m) == nil && len(m.RequiresCredentials) > 0 {
-			fmt.Printf("  凭证前提：%s（实例缺失=警告不阻塞）\n", strings.Join(m.RequiresCredentials, ", "))
-		}
-	}
-	experts, err := packExperts(packDir)
-	if err != nil {
-		return fmt.Errorf("专家枚举: %w", err)
+	if len(creds) > 0 {
+		fmt.Printf("  凭证前提：%s（实例缺失=警告不阻塞）\n", strings.Join(creds, ", "))
 	}
 	if len(experts) > 0 {
 		fmt.Println("  专家：")
@@ -356,13 +394,13 @@ func cmdInfo(args []string) error {
 
 // outdatedRow outdated 单行结果。
 type outdatedRow struct {
-	Plugin   string // 登记名（迷你包为 <包>.<专家>）
-	Source   string // core|market（--api 模式；--dest 为空）
-	Local    string
-	Remote   string
-	RefPack  string // 迷你包派生源包名（血缘；整包为空）
-	Note     string // 状态说明
-	UpToDate bool
+	Plugin   string `json:"plugin"`           // 登记名（迷你包为 <包>.<专家>）
+	Source   string `json:"source,omitempty"` // core|market（--api 模式；--dest 为空）
+	Local    string `json:"local"`
+	Remote   string `json:"remote"`
+	RefPack  string `json:"ref_pack,omitempty"` // 迷你包派生源包名（血缘；整包为空）
+	Note     string `json:"note"`               // 状态说明
+	UpToDate bool   `json:"up_to_date"`
 }
 
 func cmdOutdated(args []string) error {
@@ -374,16 +412,19 @@ func cmdOutdated(args []string) error {
 	user := fs.String("user", "", "API 登录用户名（缺省回落 "+envUser+"）")
 	pass := fs.String("pass", "", "API 登录口令（缺省回落 "+envPass+"）")
 	dest := fs.String("dest", "", "experts 目录路径（落盘模式为本地面）")
+	jsonOut := fs.Bool("json", false, "机器可读输出（schema 版本化 JSON；人类提示全静默）")
 	fs.Parse(args)
 	hubURL, usedDefault := resolveHubURL(*srcURL)
-	if usedDefault {
+	if usedDefault && !*jsonOut {
 		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
 	tgt, err := resolveTarget(*api, *dest, "本地对照面")
 	if err != nil {
 		return err
 	}
-	tgt.announce()
+	if !*jsonOut {
+		tgt.announce()
+	}
 	tok, usr, pwd := resolveCreds(*token, *user, *pass)
 	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
@@ -393,14 +434,16 @@ func cmdOutdated(args []string) error {
 	// 远端事实源=pack.yaml 现扫（索引可能滞后；落后度宁可现查）。
 	entries, notes := scanHubPacks(bundle)
 	for _, n := range notes {
-		fmt.Println("注意:", n)
+		if !*jsonOut {
+			fmt.Println("注意:", n)
+		}
 	}
 	remote := map[string]hubIndexEntry{}
 	for _, e := range entries {
 		remote[e.Name] = e
 	}
 	head := gitHead(bundle)
-	if head != "" {
+	if head != "" && !*jsonOut {
 		fmt.Printf("hub 远端 @ %s\n", head)
 	}
 
@@ -412,6 +455,9 @@ func cmdOutdated(args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if *jsonOut {
+		return emitJSON(outdatedPayload{Schema: jsonSchema, Hub: hubURL, Head: head, Rows: notNil(rows)})
 	}
 	if len(rows) == 0 {
 		fmt.Println("本地面为空：没有任何已装包可比对。")

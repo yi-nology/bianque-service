@@ -1,5 +1,12 @@
 # CHANGELOG — zentao-mini
 
+## 0.2.1（2026-10-08）
+
+- 专家 agent.yaml 声明 `target_scope: none`（扁鹊批次二百二十五平台语义，对齐
+  om-gitlab-ci 0.1.3 先例）：工作对象是禅道管理数据（网关 API 面），不需要主机/
+  集群诊断目标——人工钉本专家建会话免「本机/远程主机/K8s」目标反问。215 实弹
+  sess-1008-pb6u2574 再证非声明专家钉会话仍被反问闸拦。
+
 ## 0.2.0（2026-10-08）
 
 - 对齐上游 zentao-mini 网关 **v1.5.0**（yi-nology/zentao-mini baf3c19）get_bugs 扩面：

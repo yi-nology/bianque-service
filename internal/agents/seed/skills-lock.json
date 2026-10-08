@@ -114,7 +114,7 @@
       "size": 795
     },
     "zentao-mini/pack.yaml": {
-      "sha256": "ef6bf8b07c71aed68d8e6fe3f563325d7f685de66c728c98581fcfccd76e81f3",
+      "sha256": "0926d40639b31a27c9eaa393ac0ee41e377aeb7b0e10f3113f10d2e1bc74fbfc",
       "size": 1072
     },
     "zentao-mini/skills/zentao-bug-write/SKILL.md": {
@@ -126,8 +126,8 @@
       "size": 4620
     },
     "zentao-mini/zentao-pm-analyst/agent.yaml": {
-      "sha256": "26d354ae931785d93cb25e5944abc4d498f53b2baa7776b5dc91fba4c25279d3",
-      "size": 865
+      "sha256": "ac93ddaabf18f37f636147b7aff5c176a38c79c2d78510b57d58b17d9a89006c",
+      "size": 1177
     }
   }
 }

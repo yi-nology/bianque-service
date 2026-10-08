@@ -111,9 +111,14 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger) kbPlane {
 				if err != nil {
 					continue
 				}
-				if ierr := p.Milvus.Index(context.Background(), f, string(content)); ierr != nil {
+				// 批量写=IndexQuiet+批末一次 Flush（v0.14.3）：per-file Flush ~20s/文件，
+				// 逐条归档逐条 flush 把秒级增量拖成分钟级。
+				if ierr := p.Milvus.IndexQuiet(context.Background(), f, string(content)); ierr != nil {
 					log.Warnf("milvus 增量索引失败: file=%s err=%v", f, ierr)
 				}
+			}
+			if ferr := p.Milvus.Flush(context.Background()); ferr != nil {
+				log.Warnf("milvus 增量批末 flush 失败: %v", ferr)
 			}
 			if p.Local != nil {
 				p.Local.Rescan() // 词料路增量后重建（全量重扫毫秒级）
@@ -241,8 +246,9 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 			len(cands), milvusIndexMaxFiles)
 		cands = cands[:milvusIndexMaxFiles]
 	}
-	// 并发 2（实测 8 路触发 Milvus gRPC RateLimiter 拒绝 Flush）：摊总时长又不触限；
-	// 失败退避重试 3 次（限流是瞬时拒绝，retry 即成功）。
+	// 并发 2：摊总时长又不触 Upsert/Delete 限流（v0.14.3 起 Flush 移出逐文件路径
+	// =批末统一一次，per-file Flush ~20s/文件是全量重索引主导成本，实测 22min/135
+	// 文件→预期分钟级）；单文件失败退避重试 3 次（限流/embedding 抖动瞬时拒绝，retry 即成功）。
 	var mu sync.Mutex
 	n, fail := 0, 0
 	sem := make(chan struct{}, 2)
@@ -268,7 +274,7 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 				if attempt > 0 {
 					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond) // 1s/2s 退避
 				}
-				ierr = ms.Index(context.Background(), c.rel, string(content))
+				ierr = ms.IndexQuiet(context.Background(), c.rel, string(content))
 				if ierr == nil {
 					break
 				}
@@ -289,5 +295,8 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 		}(c)
 	}
 	wg.Wait()
+	if ferr := ms.Flush(context.Background()); ferr != nil {
+		log.Warnf("milvus 全量重索引批末 flush 失败（growing segments 已可检索，持久化待补）: %v", ferr)
+	}
 	log.Infof("milvus 全量重索引完成: dir=%s ok=%d fail=%d", dir, n, fail)
 }

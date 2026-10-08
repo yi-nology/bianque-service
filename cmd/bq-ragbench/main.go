@@ -258,9 +258,11 @@ type idxStats struct {
 	longLine   int // 含 >512 rune 行的文件数（超长风险上界：该行必使所在块超 512 rune≈token）
 	errSamples []string
 	perFileSum time.Duration
+	flushDur   time.Duration // 批末统一 Flush 单列（收益量化：原 per-file Flush 全进 perFileSum）
 }
 
-// runIndex 逐文件 Index（并发+限流退避照抄生产 rescanMilvusIndex 语义）。
+// runIndex 逐文件 IndexQuiet + 批末统一 Flush（v0.14.3 起照抄生产 rescanMilvusIndex：
+// per-file Flush ~20s/文件是主导成本，批量收尾后单列计时以量化收益）。
 func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]string, conc int, skip bool) *idxStats {
 	st := &idxStats{okFiles: map[string]bool{}}
 	if skip {
@@ -292,7 +294,7 @@ func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]s
 				if attempt > 0 {
 					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond)
 				}
-				err = store.Index(ctx, rel, contents[rel])
+				err = store.IndexQuiet(ctx, rel, contents[rel])
 				if err == nil || !strings.Contains(err.Error(), "rate limit") {
 					break
 				}
@@ -322,6 +324,11 @@ func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]s
 		}(rel)
 	}
 	wg.Wait()
+	ft0 := time.Now()
+	if ferr := store.Flush(ctx); ferr != nil {
+		log.Printf("批末 flush 失败（检索面仍可测 growing segments）: %v", ferr)
+	}
+	st.flushDur = time.Since(ft0)
 	st.dur = time.Since(t0)
 	return st
 }
@@ -549,7 +556,8 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 	fmt.Fprintf(&b, "| 项 | 值 |\n|---|---|\n")
 	fmt.Fprintf(&b, "| 语料 | %d 文档（沙盘 %d，向量路索引成功 %d / 失败 %d） |\n", corpusN, sandboxN, idx.ok, idx.fail)
 	fmt.Fprintf(&b, "| TEI 413 超长拒绝文件 | %d（占比 %.1f%%） |\n", idx.tooLong, pct(idx.tooLong, idx.ok+idx.fail))
-	fmt.Fprintf(&b, "| 向量路索引耗时 | %s（均值 %d ms/文件） |\n", idx.dur.Round(time.Second), idx.perFileSum.Milliseconds()/max64(1, int64(idx.ok+idx.fail)))
+	fmt.Fprintf(&b, "| 向量路索引耗时 | %s（逐文件写均值 %d ms/文件；批末统一 Flush %s）|\n",
+		idx.dur.Round(time.Millisecond), idx.perFileSum.Milliseconds()/max64(1, int64(idx.ok+idx.fail)), idx.flushDur.Round(time.Millisecond))
 	fmt.Fprintf(&b, "| 含 >512 rune 行的索引成功文件 | %d（超长块风险上界 %.1f%%） |\n", idx.longLine, pct(idx.longLine, idx.ok))
 	fmt.Fprintf(&b, "| TF-IDF 构建内存增量 | %.0f MB |\n", localMemMB)
 	groups := make(map[string]int, len(fileGroup))

@@ -200,12 +200,13 @@ func resolveHubDir(flagVal string) (string, error) {
 	cwd, err := os.Getwd()
 	if err == nil {
 		if fileExists(filepath.Join(cwd, "packs")) {
-			fmt.Printf("未指定 --hub：按当前目录识别 hub=%s\n", cwd)
+			// 识别提示走 stderr：seed-sync 将来若出 --json 面，stdout 不被人类提示污染。
+			fmt.Fprintf(os.Stderr, "未指定 --hub：按当前目录识别 hub=%s\n", cwd)
 			return ".", nil
 		}
 		sib := filepath.Join(cwd, "..", "bianque-hub")
 		if fileExists(filepath.Join(sib, "packs")) {
-			fmt.Printf("未指定 --hub：识别同级 hub=%s\n", sib)
+			fmt.Fprintf(os.Stderr, "未指定 --hub：识别同级 hub=%s\n", sib)
 			return sib, nil
 		}
 	}

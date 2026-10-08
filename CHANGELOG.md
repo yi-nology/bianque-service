@@ -3,6 +3,40 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-08 · 批次二百三十八 · markettool 机器可读面收尾修复+意图语义态仪表盘
+
+> 本节合并记同日两笔：易用性批三主体（list 子命令/五面 --json/seed-sync hub 自动识别，
+> 并行会话 66baba3 先行提交）与本批收尾修复（二百三十八）。
+
+### Added
+- **`bq-markettool list` 已装包速览**：一行一包（名称/来源/版本/启停/专家数/血缘/漂移），
+  「这台机器装了啥」不必跑 outdated 全量比对。两面与 outdated 同口径：--api 读插件登记面
+  （禁用态/dir_present 目录漂移/derived_stale 血缘 staleness 全在）、--dest 现读落盘目录
+  （pack.yaml 版本+provenance 血缘，不冒充登记态）；--api/--dest 皆缺省自动探测本机实例
+  （对齐 install 缺省链）。
+- **五个子命令 --json 机器可读面**（search/info/experts/outdated/list）：root 带 schema
+  版本（字段增补不改义、破坏性改动才升位）、--json 模式人类提示全静默、数组字段经 notNil
+  不吐 null——脚本与智能体消费面（平台内知识装载/巡检处方同吃此面）。
+- **seed-sync --hub 缺省自动识别**：flag > BQMT_HUB_DIR > 当前目录 packs/ > 同级
+  ../bianque-hub（两仓并排维护者布局）；识别提示走 stderr 不占 stdout。
+- **意图语义装配态 gauge** `bianque_intent_semantic_state`（state=ok|failed|uncalibrated|off
+  四态互斥恒一为 1）：215 实弹「新条目超 TEI 上限致 boot 装配与治理热更双失败、语义层静默
+  关闭数日仅 WARN 无告警」补 Prometheus 可告警面（state{failed}=1 直连值班）；off 态在
+  buildIntentRouter else 分支显式落态，与「无指标/旧二进制」可分辨。
+
+### Fixed
+- list --json 缺省主推路径（自动探测/BQMT_API 常设）目标提示混入 stdout 污染机器面
+  （对照 outdated 先例静默；原契约测试只压显式 --api/--dest 恰好静默的两态，FromEnv
+  纯度测试补钉）。
+- info --json 面丢扫描警告：notes 字段透出，机器消费方不丢信号。
+- listFromDest/outdatedFromDest 坏包目录（清单残缺/.bak 备份形态）硬失败拖垮整表 →
+  skip+note 行级降级。
+
+### Tests
+- markettool：list 两面 --json 契约（API/dest/位置参拒绝/空目录 plugins 非 null/坏包
+  skip+note/FromEnv announce 静默）、search/info/experts/outdated --json 契约、
+  resolveHubDir 四级识别、seed-sync 无 hub 指路拦下。
+
 ## [Phase④] - 2026-10-08 · 批次二百三十四 · 知识库控制台行业对标升级（文档管理面+状态显形+召回测试增强）
 
 ### Added

@@ -247,6 +247,7 @@ type infoPayload struct {
 	Path        string          `json:"path"`
 	Pack        hubIndexEntry   `json:"pack"`
 	Credentials []string        `json:"requires_credentials,omitempty"`
+	Notes       []string        `json:"notes,omitempty"` // 扫描警告（人类面「注意:」行；机器面不丢信号）
 	Experts     []expertSummary `json:"experts"`
 }
 
@@ -365,7 +366,7 @@ func cmdInfo(args []string) error {
 	}
 	if *jsonOut {
 		return emitJSON(infoPayload{Schema: jsonSchema, Hub: hubURL, Path: packDir,
-			Pack: entry, Credentials: creds, Experts: notNil(experts)})
+			Pack: entry, Credentials: creds, Notes: notes, Experts: notNil(experts)})
 	}
 	for _, n := range notes {
 		fmt.Println("注意:", n)
@@ -562,7 +563,9 @@ func outdatedFromDest(dest string, remote map[string]hubIndexEntry) ([]outdatedR
 		}
 		_, localVer, _, err := readPackMeta(packDir)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", d.Name(), err)
+			// 坏包目录 skip+note 不硬失败（与 listFromDest 同口径）：对照面一行坏不拖整表。
+			rows = append(rows, outdatedRow{Plugin: d.Name(), Note: fmt.Sprintf("清单读取失败（无法对照）：%v", err)})
+			continue
 		}
 		row := outdatedRow{Plugin: d.Name(), Local: localVer}
 		remoteName := d.Name()

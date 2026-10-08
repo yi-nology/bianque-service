@@ -104,6 +104,78 @@ func TestCmdListRejectsPositional(t *testing.T) {
 	}
 }
 
+// TestCmdListEnvJsonAnnounceSilent 缺省链 FromEnv 态（BQMT_API 常设）的 --json 纯度：
+// announce 恰在这条主推路径上有人类提示，不静默则 json 契约必坏（显式 --api/--dest
+// 两态 announce 本就静默，压不住这个洞）。
+func TestCmdListEnvJsonAnnounceSilent(t *testing.T) {
+	adminJSON := `{"code":0,"data":{"plugins":[{"name":"demo","source":"market","version":"1.0.0"}]}}`
+	srv := newAdminSrvStub(t, adminJSON)
+	t.Setenv(envAPI, srv.URL)
+	out, err := captureStdout(t, func() error {
+		return cmdList([]string{"--json"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p listPayload
+	if err := json.Unmarshal([]byte(out), &p); err != nil {
+		t.Fatalf("--json 输出必须是纯 JSON（FromEnv 态混入目标提示即坏契约）: %v\n%s", err, out)
+	}
+	if p.Surface != "api" || p.Target != srv.URL || len(p.Plugins) != 1 {
+		t.Fatalf("payload: %+v", p)
+	}
+}
+
+// TestCmdListDestBrokenPackSkipNote 坏包目录（.bak 备份/清单残缺形态）skip+note
+// 不硬失败：速览面一行坏不拖整表。
+func TestCmdListDestBrokenPackSkipNote(t *testing.T) {
+	dest := t.TempDir()
+	writeMiniPack(t, dest, "demo")
+	broken := filepath.Join(dest, "demo.bak")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "pack.yaml"), []byte("not-a-mapping"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error {
+		return cmdList([]string{"--dest", dest, "--json"})
+	})
+	if err != nil {
+		t.Fatalf("坏包目录不该让整表失败: %v", err)
+	}
+	var p listPayload
+	if err := json.Unmarshal([]byte(out), &p); err != nil {
+		t.Fatalf("JSON 解析: %v\n%s", err, out)
+	}
+	if len(p.Plugins) != 2 {
+		t.Fatalf("完好包与坏包都该在列: %+v", p.Plugins)
+	}
+	var brokenRow *listRow
+	for i := range p.Plugins {
+		if p.Plugins[i].Name == "demo.bak" {
+			brokenRow = &p.Plugins[i]
+		}
+	}
+	if brokenRow == nil || brokenRow.Note == "" {
+		t.Fatalf("坏包行须带 note 说明: %+v", p.Plugins)
+	}
+}
+
+// TestCmdListDestEmptyNotNull 空登记面 plugins 必须是 [] 不是 null（notNil 纪律，
+// 消费方 jq .plugins[] 不特判 null）。
+func TestCmdListDestEmptyNotNull(t *testing.T) {
+	out, err := captureStdout(t, func() error {
+		return cmdList([]string{"--dest", t.TempDir(), "--json"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains([]byte(out), []byte(`"plugins": []`)) {
+		t.Fatalf("空面应输出空数组而非 null: %s", out)
+	}
+}
+
 // hub 夹具：packs/demo + 仓根 index.json（search/info 走索引面）。
 // 注意 writeSecondPack 自带 packs/ 拼接（root→root/packs/name）。
 func writeHubFixture(t *testing.T) string {
@@ -158,6 +230,14 @@ func TestCmdOutdatedJson(t *testing.T) {
 	root := writeHubFixture(t)
 	installed := t.TempDir()
 	writeMiniPack(t, installed, "demo")
+	// 坏包目录同行在列（skip+note）：对照面一行坏不拖整表，与 listFromDest 同口径。
+	broken := filepath.Join(installed, "demo.bak")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "pack.yaml"), []byte("not-a-mapping"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	out, err := captureStdout(t, func() error {
 		return cmdOutdated([]string{"--url", root, "--dest", installed, "--json"})
 	})
@@ -168,8 +248,12 @@ func TestCmdOutdatedJson(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &op); err != nil {
 		t.Fatalf("outdated --json: %v\n%s", err, out)
 	}
-	if len(op.Rows) != 1 || !op.Rows[0].UpToDate {
+	// 排序后 demo < demo.bak：完好行 up_to_date，坏包行带 note 不误报落后。
+	if len(op.Rows) != 2 || op.Rows[0].Plugin != "demo" || !op.Rows[0].UpToDate {
 		t.Fatalf("rows: %+v", op.Rows)
+	}
+	if op.Rows[1].Note == "" || op.Rows[1].UpToDate {
+		t.Fatalf("坏包行: %+v", op.Rows[1])
 	}
 }
 

@@ -196,7 +196,7 @@ func cmdExperts(args []string) error {
 		return err
 	}
 	if *jsonOut {
-		return emitJSON(expertsPayload{Schema: jsonSchema, Hub: hubURL, Pack: name, Version: ver, Experts: sums})
+		return emitJSON(expertsPayload{Schema: jsonSchema, Hub: hubURL, Pack: name, Version: ver, Experts: notNil(sums)})
 	}
 	fmt.Printf("包 %s v%s（%d 专家）\n", name, ver, len(sums))
 	for _, s := range sums {

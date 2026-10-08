@@ -93,6 +93,15 @@ var (
 		Help: "embedding 语义路由层计数（result=hit 过线接管|miss 不过线落 LLM 面|error 向量化失败旁路）",
 	}, []string{"result"})
 
+	// intentSemanticState 语义面装配态仪表盘（批次二百三十八）：语义层是覆盖增益件，
+	// 装配失败/未校准只落 WARN 日志——215 实弹一次「新条目超 TEI 上限致 boot 装配与治理
+	// 热更双失败、层静默关闭数日仅 WARN 无告警」。四态互斥 gauge（当前值恒一为 1 其余 0），
+	// Prometheus 可告警面 state{failed}=1 直连值班。
+	intentSemanticState = promauto.With(ekitmetrics.Registry).NewGaugeVec(prometheus.GaugeOpts{
+		Name: "bianque_intent_semantic_state",
+		Help: "语义面装配态（state=ok 已装配可接管|failed 配置在但构建失败=静默降级|uncalibrated 已装配未设阈值|off 未配置/关闸；四态互斥恒一为 1）",
+	}, []string{"state"})
+
 	intentMemoryHint = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intent_memory_hint_total",
 		Help: "记忆先读路由提示面计数（批次一百六十一；result=hit 经验接管|miss 无达限经验|error 查询失败；持续为零=总闸未开）",
@@ -242,6 +251,14 @@ func ObserveIntentMemoryHint(result string) {
 // 端点异常，语义层事实失效）。
 func ObserveIntentSemantic(result string) {
 	intentSemantic.WithLabelValues(result).Inc()
+}
+
+// SetIntentSemanticState 语义面装配态四态互斥 gauge（批次二百三十八）。每次调用先清零
+// 全部 label 再置目标=1，避免状态迁移后旧态残留双 1（gauge 不随重启自动清，boot/gov
+// 热更两处都会重设）。state ∈ {ok,failed,uncalibrated,off}。
+func SetIntentSemanticState(state string) {
+	intentSemanticState.Reset()
+	intentSemanticState.WithLabelValues(state).Set(1)
 }
 
 // ObserveTermNormalized 输入标准化归一（attachStandard 出口驱动：rule=词表命中，llm=语义面）。

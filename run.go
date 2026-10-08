@@ -121,14 +121,17 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 		instr := cfg.Intent.Semantic.QueryInstruction
 		if err := intent.SetSemanticFace(emb, minScore, instr); err != nil {
 			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
+			metrics.SetIntentSemanticState("failed") // 配置在但构建失败=静默降级（215 实弹：514-token 条目 413 打死 boot，层关数日仅 WARN）
 		} else if minScore <= 0 {
 			// 未显式配置阈值=未走校准（SetSemanticFace 以缺省 0.5 兜底）。端点向量质量
 			// 未知时语义层会乱接管（2026-10-04 假 embedding 实弹：调试假服务致 e2e 23 红）。
 			log.Warnf("意图语义层已装配但 intent.semantic.min_score 未配置（缺省 %.2f 兜底）——"+
 				"请 go run ./cmd/bq-routecheck -semantic 校准后显式配置，或 intent.semantic.enabled=false 关闸",
 				scheduler.DefaultSemanticMinScore)
+			metrics.SetIntentSemanticState("uncalibrated")
 		} else {
 			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f query_instruction=%t", emb, minScore, instr != "")
+			metrics.SetIntentSemanticState("ok")
 			// 装配即自审：语义面里近邻过阈的条目对=查询在两专家间会摇摆的冲突对，
 			// 启动时显形（假 embedding 事故若有此告警当日即知）。
 			if conf := intent.SemanticConfusables(minScore); len(conf) > 0 {
@@ -140,6 +143,10 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 					len(conf), strings.Join(names, "；"))
 			}
 		}
+	} else {
+		// 未配置/关闸也显式落态：gauge 承诺四态互斥恒一为 1——不落 off 则与
+		// 「无指标/旧二进制」不可分辨，值班无法确认「层在但有意关掉」。
+		metrics.SetIntentSemanticState("off")
 	}
 	if mc := cfg.Intent.MinConfidence; mc > 0 && mc < 1 {
 		_ = intent.SetMinConfidence(mc) // 阈值已过范围闸，set 恒成功（错误无处置面）

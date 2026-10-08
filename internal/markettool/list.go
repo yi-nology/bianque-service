@@ -25,9 +25,10 @@ type listRow struct {
 	Version    string   `json:"version,omitempty"`
 	Disabled   bool     `json:"disabled,omitempty"`
 	Experts    []string `json:"experts,omitempty"`
-	Derived    string   `json:"derived,omitempty"` // 迷你包血缘 <pack>（@派生版本）
+	Derived    string   `json:"derived,omitempty"` // 迷你包血缘 <pack>.<expert>（wire 无派生版本；staleness 见 derived_stale）
 	Stale      *bool    `json:"derived_stale,omitempty"`
 	DirPresent *bool    `json:"dir_present,omitempty"` // 仅 API 面；落盘面恒在目录=nil
+	Note       string   `json:"note,omitempty"`        // 行级异常说明（坏包目录 skip+note，不硬失败拖垮整表）
 }
 
 type listPayload struct {
@@ -40,9 +41,9 @@ type listPayload struct {
 func cmdList(args []string) error {
 	fs := flag.NewFlagSet("list", flag.ExitOnError)
 	api := fs.String("api", "", fmt.Sprintf("扁鹊实例基址（读登记面）；--api/--dest 皆缺省时自动探测本机 %s", defaultAPIBase))
-	token := fs.String("token", "", "API Bearer token（缺省回落 "+envToken+"）")
-	user := fs.String("user", "", "API 登录用户名（缺省回落 "+envUser+"）")
-	pass := fs.String("pass", "", "API 登录口令（缺省回落 "+envPass+"）")
+	token := fs.String("token", "", "API Bearer token（缺省回落 "+envToken+"；仅 --api 面消费）")
+	user := fs.String("user", "", "API 登录用户名（缺省回落 "+envUser+"；仅 --api 面消费）")
+	pass := fs.String("pass", "", "API 登录口令（缺省回落 "+envPass+"；仅 --api 面消费）")
 	dest := fs.String("dest", "", "落盘面：experts 目录路径（扫目录不读登记面）")
 	jsonOut := fs.Bool("json", false, "机器可读输出（schema 版本化 JSON）")
 	fs.Parse(args)
@@ -53,7 +54,11 @@ func cmdList(args []string) error {
 	if err != nil {
 		return err
 	}
-	tgt.announce()
+	// announce 与 outdated 同纪律：--json 面人类提示全静默——自动发现/BQMT_API 常设恰是
+	// 缺省主推路径，不闸住则 json 契约在这两条路上必坏。
+	if !*jsonOut {
+		tgt.announce()
+	}
 	tok, usr, pwd := resolveCreds(*token, *user, *pass)
 
 	var (
@@ -85,7 +90,7 @@ func cmdList(args []string) error {
 
 	if *jsonOut {
 		return emitJSON(listPayload{Schema: jsonSchema, Surface: surf,
-			Target: orDash(firstNonEmpty(tgt.API, tgt.Dest)), Plugins: rows})
+			Target: orDash(firstNonEmpty(tgt.API, tgt.Dest)), Plugins: notNil(rows)})
 	}
 	if len(rows) == 0 {
 		fmt.Println("本地面为空：没有任何已装包。")
@@ -100,6 +105,9 @@ func cmdList(args []string) error {
 			status = "禁用"
 		}
 		var notes []string
+		if r.Note != "" {
+			notes = append(notes, r.Note)
+		}
 		if r.Derived != "" {
 			notes = append(notes, "派生自 "+r.Derived)
 		}
@@ -132,7 +140,10 @@ func listFromDest(dest string) ([]listRow, error) {
 		}
 		_, ver, _, err := readPackMeta(packDir)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", d.Name(), err)
+			// 坏包目录（清单残缺/.bak 备份等）skip+note 不硬失败：速览面一行坏不拖整表
+			// （experts 目录内建备份曾致启动崩，同款形态不在此再炸）。
+			rows = append(rows, listRow{Name: d.Name(), Note: fmt.Sprintf("清单读取失败：%v", err)})
+			continue
 		}
 		// 落盘面无登记信息：source/disabled 留空（表格打 "-"），不冒充登记态。
 		row := listRow{Name: d.Name(), Version: ver}

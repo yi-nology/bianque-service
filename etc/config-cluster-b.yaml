@@ -9,10 +9,10 @@ approval: {timeout: 30m, secret: "bianque-cluster-secret"}
 credentials: {master_key_env: BQ_CREDENTIAL_KEY} # 值经环境变量注入（export BQ_CREDENTIAL_KEY=32字节hex），全副本必须一致，缺失拒绝启动
 cluster: {instance_id: "replica-b"}
 llm:
-  base_url: https://token-plan-cn.xiaomimimo.com/v1
+  base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
   api_key_env: OPENAI_API_KEY
-  model: mimo-v2.5-pro
-  strong_model: mimo-v2.5-pro
+  model: deepseek-v4.1-flash
+  strong_model: deepseek-v4.1-flash
 knowledge: {dir: knowledge}
 mcp:
   servers:

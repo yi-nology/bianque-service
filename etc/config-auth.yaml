@@ -39,10 +39,10 @@ knowledge:
   dir: knowledge
 
 llm:
-  base_url: https://token-plan-cn.xiaomimimo.com/v1
+  base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
   api_key_env: OPENAI_API_KEY
-  model: mimo-v2.5-pro
-  strong_model: mimo-v2.5-pro
+  model: deepseek-v4.1-flash
+  strong_model: deepseek-v4.1-flash
 
 # 告警 webhook token（批次一百一十二 e2e：A94 团队实例验告警路由落团；无此配置端点 403 不裸奔）
 alert:

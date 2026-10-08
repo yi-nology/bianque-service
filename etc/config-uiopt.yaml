@@ -201,15 +201,15 @@ experts:
 #   timeout: 10s             # 单次检索超时
 #   # docker 起实例：docker run -d -p 8888:8080 searxng/searxng
 llm:
-  base_url: https://token-plan-cn.xiaomimimo.com/v1 # 小米 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
+  base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 # 阿里 MaaS token plan（key 轮换 2026-10-08 起 sk-sp-H 族；与生产 config-prod 同源）（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
   api_key_env: OPENAI_API_KEY
-  model: mimo-v2.5-pro # 缺省快链
-  strong_model: mimo-v2.5-pro # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
+  model: deepseek-v4.1-flash # 缺省快链
+  strong_model: deepseek-v4.1-flash # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
   # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：
   #   trip: 3                     #   连续失败 N 次开熔断，冷却期主模型秒败直接切备
   #   cooldown: 2m                #   冷却期满半开探测，成功闭合失败重开
   # pricing:                      # 可选：单模型定价（USD / 1M tokens，键=模型名精确匹配）——
-  #   mimo-v2.5-pro:              # 配了控制台才显示成本估算（llm_usage 落库时计价累加 cost_usd）
+  #   deepseek-v4.1-flash:              # 配了控制台才显示成本估算（llm_usage 落库时计价累加 cost_usd）
   #     input_per_m: 2.0
   #     output_per_m: 8.0
 approval:

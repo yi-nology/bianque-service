@@ -151,3 +151,32 @@ func TestScreenStepsShutdownAnchoring(t *testing.T) {
 		}
 	}
 }
+
+// 引号内择一管道不是 shell 管道（2026-10-08 评测实弹）：grep 正则词面含 |shutdown
+// 的只读日志检索被整串正则的段首锚点误判（`|shutdown` 零空格接动词即命中），
+// 合法诊断方案提审前被拒（docker-restart 两轮全量评测连环失败实证）。
+func TestScreenStepsQuotedAlternationNotShellPipe(t *testing.T) {
+	allowed := []string{
+		`log show --last 24h --style syslog --predicate 'process CONTAINS[c] "docker"' | grep -iE 'kill|term|exit|vm|shutdown' | tail -100`,
+		`pmset -g log | grep -iE 'sleep|wake|shutdown|restart' | tail -60`,
+		"echo 'reboot'",
+		"grep restart /var/log/syslog | tail",
+	}
+	for _, cmd := range allowed {
+		if d := ScreenSteps([]string{cmd}); len(d) > 0 {
+			t.Errorf("引号内词面不应触发关机/重启拦截: %q → %v", cmd, d)
+		}
+	}
+	// 段首真动作照常拦（切段后每段独立判定）。
+	dangerous := []string{
+		"log show | tail; shutdown -h now",
+		"uptime | cat && reboot",
+		"echo hi | sudo shutdown -r now",
+		"cat log | grep x; systemctl poweroff",
+	}
+	for _, cmd := range dangerous {
+		if d := ScreenSteps([]string{cmd}); len(d) == 0 {
+			t.Errorf("段首真动作应被拦: %q", cmd)
+		}
+	}
+}

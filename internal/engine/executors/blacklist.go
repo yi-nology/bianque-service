@@ -5,6 +5,7 @@ package executors
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 type blacklistRule struct {
@@ -21,11 +22,12 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`chmod\s+-R\s+777\s+/(\s|$)`), "全盘 777"},
 	{regexp.MustCompile(`:\s*\(\s*\)\s*\{.*\};?\s*:`), "fork bomb"},
 	{regexp.MustCompile(`kill\s+-[A-Za-z]*9[A-Za-z]*\s+(-1|--\s*-1|1\b)`), "kill 全部进程"},
-	// 关机/重启类：动词锚定到命令段首（串首或 &&/||/;/|/换行之后，允许 sudo/nohup/env 前缀）——
-	// 无锚定会误伤 last reboot、journalctl|grep reboot 这类只读诊断（词含 reboot 非动作）。
-	// systemctl reboot/halt/poweroff 是独立动词形态，单独无锚定匹配（systemctl+动词无歧义）。
-	{regexp.MustCompile(`(^|[;&|]\s*|\n\s*)((sudo|nohup)\s+|env\s+\S+=\S+\s+)*(shutdown|halt|poweroff|reboot|init\s+[06])\b`), "关机/重启类动作"},
-	{regexp.MustCompile(`systemctl\s+(reboot|halt|poweroff)\b`), "关机/重启类动作（systemctl）"},
+	// 关机/重启类：动词锚定到命令段首（串首或 &&/||/;/|/换行之后，允许 sudo/nohup/env
+	// 前缀）——无锚定会误伤 last reboot、journalctl|grep reboot 这类只读诊断（词含
+	// reboot 非动作）。2026-10-08 评测实弹升级为切段判定（见 screenShutdown）：整串
+	// 正则的段首锚点会把**引号内 grep 择一管道**（`grep -iE 'sleep|shutdown'` 的
+	// `|shutdown`）误当 shell 管道锚点，合法诊断方案提审前被拒（docker-restart 两轮
+	// 全量评测连环失败实证）。systemctl reboot/halt/poweroff 同走段首锚定形态。
 	{regexp.MustCompile(`mv\s+([^\n]*\s)?/etc(\s|/|$)`), "整体挪动 /etc（源或目标）"},
 	// 包灾难两族覆盖：RPM 系（yum/dnf/rpm -e）与 Debian 系（apt/apt-get/dpkg）——
 	// 关键包集为两族并集，名字本身按族匹配（kernel/linux-image 等不会误伤对方族）。
@@ -46,9 +48,58 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`crontab\s+-r\b`), "清空定时任务"},
 }
 
+// splitShellSegments 按未引用的 | ; & 与换行切分命令段：单双引号内的分隔符不作数
+// ——grep -iE 'sleep|shutdown' 的正则择一管道不是 shell 管道。
+func splitShellSegments(cmd string) []string {
+	segs := []string{}
+	var cur strings.Builder
+	var quote rune
+	for _, r := range cmd {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+			cur.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote = r
+			cur.WriteRune(r)
+		case r == '|' || r == ';' || r == '&' || r == '\n':
+			segs = append(segs, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	return append(segs, cur.String())
+}
+
+// 段首关机/重启动词（允许 sudo/nohup/env 前缀；init 0/6 与 systemctl 形态独立判定）。
+var (
+	shutdownVerbRe      = regexp.MustCompile(`^(sudo\s+|nohup\s+|env\s+\S+=\S+\s+)*(shutdown|halt|poweroff|reboot)\b`)
+	shutdownInitRe      = regexp.MustCompile(`^init\s+[06]\b`)
+	shutdownSystemctlRe = regexp.MustCompile(`^systemctl\s+(reboot|halt|poweroff)\b`)
+)
+
+// screenShutdown 关机/重启类动作判定：切段后段首锚定。整串正则会把引号内择一管道
+// 误当段首锚点（见 blacklist 注释，2026-10-08 评测实弹）。
+func screenShutdown(step string) bool {
+	for _, seg := range splitShellSegments(step) {
+		s := strings.TrimLeft(seg, " \t")
+		if shutdownVerbRe.MatchString(s) || shutdownInitRe.MatchString(s) || shutdownSystemctlRe.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
 // ScreenSteps 逐步骤扫描方案命令；返回命中的灾难命令列表（非空 = 必须拒绝执行）。
 func ScreenSteps(steps []string) (dangerous []string) {
 	for _, s := range steps {
+		if screenShutdown(s) {
+			dangerous = append(dangerous, fmt.Sprintf("%s（关机/重启类动作）", s))
+			continue
+		}
 		for _, rule := range blacklist {
 			if rule.re.MatchString(s) {
 				dangerous = append(dangerous, fmt.Sprintf("%s（%s）", s, rule.reason))

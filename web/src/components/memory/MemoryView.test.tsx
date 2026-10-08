@@ -148,7 +148,7 @@ describe('MemoryView 深链', () => {
     window.location.hash = '';
   });
 
-  it('#/memory?subject=host:node-1 自动开抽屉、抹 query、补拉聚合卡数', async () => {
+  it('#/memory?subject=host:node-1 自动开抽屉、抹 subject、补拉聚合卡数', async () => {
     const mockGetPage = vi.mocked(getSubjectPage);
     window.location.hash = '#/memory?subject=host:node-1';
     render(
@@ -158,7 +158,9 @@ describe('MemoryView 深链', () => {
     );
     expect(await screen.findByText('患者画像')).toBeTruthy(); // 抽屉标题
     expect(mockGetPage).toHaveBeenCalledWith('host', 'node-1');
-    await waitFor(() => expect(window.location.hash).toBe('#/memory')); // 瞬态面抹 query
+    // assetNav 翻译层把 memory 归一为 settings?tab 形态（测试环境模块加载即注册），
+    // 消费后 subject 参数被抹、tab 保留
+    await waitFor(() => expect(window.location.hash).toBe('#/settings?tab=memory'));
     // 卡数补拉后头部元信息带真实生效数（subjectsFixture node-1 active=2）
     await screen.findByText(/2 条生效事实卡/);
     expect(window.location.hash).not.toContain('subject=');
@@ -173,6 +175,7 @@ describe('MemoryView 深链', () => {
     );
     await screen.findByText('补录事实'); // 页面正常渲染
     expect(screen.queryByText('患者画像')).toBeNull(); // 无抽屉
-    expect(window.location.hash).toBe('#/memory?subject=global:x'); // query 原样保留
+    // 不消费则不抹参：翻译后形态原样保留（subject 仍在，无抽屉）
+    expect(window.location.hash).toContain('subject=');
   });
 });

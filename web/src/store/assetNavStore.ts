@@ -14,6 +14,13 @@ interface AssetNavState {
   view: AssetView;
   focus: string | null; // 目标页内高亮的 slug/技能名/server 名
   focusSeq: number;
+  // 画像深链的 SPA 显式通道（批次二百二十一追加二）：会话页「画像」按钮经此把锚点
+  // 递给 MemoryView——不走 hash 参数（assetNav 翻译/抹除与 React 挂载时序竞态，真机
+  // 实测 SPA 点击路径 mount effect 消费不稳定）；URL 深链形态保留给刷新/外链（冷启动
+  // mount 消费已实弹验证）。consume 即清（一次性）。
+  subjectPagePending: { subject_kind: 'host' | 'cluster'; subject: string } | null;
+  openSubjectPage: (kind: 'host' | 'cluster', subject: string) => void;
+  consumeSubjectPage: () => void;
   navigate: (view: AssetView, focus?: string, tab?: string) => void;
   openSession: (id: string) => void;
   openWelcome: () => void;
@@ -44,6 +51,9 @@ export const useAssetNav = create<AssetNavState>((set) => ({
   view: resolveHash(window.location.hash)?.view ?? 'sessions',
   focus: null,
   focusSeq: 0,
+  subjectPagePending: null,
+  openSubjectPage: (kind, subject) => set({ subjectPagePending: { subject_kind: kind, subject } }),
+  consumeSubjectPage: () => set({ subjectPagePending: null }),
   navigate: (view, focus, tab) => {
     const resolved = resolveHash(tab ? `#/${view}?tab=${tab}` : `#/${view}`)!;
     if (window.location.hash !== resolved.hash) window.location.hash = resolved.hash;

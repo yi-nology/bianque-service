@@ -9,6 +9,7 @@ import type { SessionView } from '../../types/api';
 import type { WireEvent } from '../../types/domain';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAuthStore } from '../../store/authStore';
+import { useAssetNav } from '../../store/assetNavStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
 import { policyModePlain } from '../../utils/vocab';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
@@ -199,7 +200,11 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
                 type="link"
                 style={{ padding: 0, fontSize: 12 }}
                 onClick={() => {
-                  window.location.hash = `#/memory?subject=${encodeURIComponent(subjectProfileTarget)}`;
+                  // SPA 显式通道（批次二百二十一追加二）：store 递锚点+切视图，与 hash
+                  // 翻译/挂载时序解耦；URL 只落干净的记忆页地址（不带 subject 参数）。
+                  const [kind, subject] = subjectProfileTarget.split(':') as ['host' | 'cluster', string];
+                  useAssetNav.getState().openSubjectPage(kind, subject);
+                  window.location.hash = '#/memory';
                 }}
               >
                 画像

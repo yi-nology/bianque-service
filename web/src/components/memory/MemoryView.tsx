@@ -16,6 +16,7 @@ import {
 } from '../../api/memory';
 import type { CreateMemoryAtomReq, MemoryAtomView, MemorySubjectView, MemorySubjectPageView } from '../../api/memory';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
+import { useAssetNav } from '../../store/assetNavStore';
 import Markdown from '../timeline/Markdown';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { fmtDateTime } from '../../utils/datetime';
@@ -189,11 +190,20 @@ export function MemoryView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusTab, subjectFilter]);
 
-  // 深链消费（批次二百二十一）：#/memory?subject=… 直访或 #/settings?tab=memory&subject=…
-  //（assetNav 翻译后形态）打开画像抽屉。挂载处理一次 + hashchange 监听（SPA 同文档
-  // hash 变化不重载，惯例与 App 深链段同构）；打开后 replaceState 抹 subject 参数——
-  // 抽屉是瞬态面，刷新/分享不应复开；抹法按参数级删（保留 tab 等其余 query，hash
-  // 基础形态不动，避免与设置页 tab 事实源打架）。
+  // 深链消费（批次二百二十一）：两条通道——
+  // ① SPA 显式通道（追加二）：会话页「画像」按钮经 assetNav.subjectPagePending 递锚点，
+  //    此处消费即清——与挂载时序/hash 翻译解耦（真机实测 hash 通道 SPA 点击竞态）。
+  // ② URL 通道：#/memory?subject=… 直访或 #/settings?tab=memory&subject=…（assetNav
+  //    翻译后形态），挂载+hashchange 双消费，服务刷新/外链（冷启动 mount 消费已实弹
+  //    验证）；消费后 replaceState 参数级抹 subject（保留 tab 等其余 query）。
+  const subjectPending = useAssetNav((s) => s.subjectPagePending);
+  useEffect(() => {
+    if (!subjectPending) return;
+    const { subject_kind, subject } = subjectPending;
+    useAssetNav.getState().consumeSubjectPage();
+    void openPage({ subject_kind, subject, active: 0, needs_review: 0, total: 0, updated_at: '' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subjectPending]);
   useEffect(() => {
     const open = () => {
       const link = parseSubjectDeepLink(window.location.hash);

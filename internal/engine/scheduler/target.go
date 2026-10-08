@@ -196,26 +196,35 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 	case TargetSelf, TargetWebSearch, TargetHealthcheck, "":
 		return false // 概念类/检索/确定性管道不需要诊断目标
 	}
-	// 钉专家免目标确认（批次二百二十五）：CI/外部系统域专家（agent.yaml
-	// target_scope: none）的工作对象是凭证实例/API 面，主机/集群锚点对其无意义——
-	// 显式钉是用户意图的最高表达，目标反问闸（本机/远程主机/K8s 三选一）对其是错域
-	// 打断（215 实弹 sess-1008-kedd4cnp：钉 om-gitlab-ci-analyst 被反问拦下；注入
-	// 恢复又落入 fault 链错域全套+真审批单）。豁免=清待确认位（host/cluster 保持
-	// 创建空值）+本轮直派钉的专家；repairCue 改派 heal-plan 的交接不覆写（修复诉求
-	// 本就出域，目标闸对 heal-plan 的既有行为维持）。webhook 机器身份会话不进本闸
-	// （创建面豁免），此判定只影响人工入口。
-	if s.pinnedNoneScope(sess) && dec.Target != "workflow/heal-plan" {
+	// 免目标确认豁免（批次二百二十五/二百三十三）：CI/外部系统域/网关取数型专家（agent.yaml
+	// target_scope: none）的工作对象是凭证实例/API 面，主机/集群锚点对其无意义——目标反问闸
+	// （本机/远程主机/K8s 三选一）对其是错域打断（215 实弹 sess-1008-kedd4cnp：钉
+	// om-gitlab-ci-analyst 被反问拦下；注入恢复又落入 fault 链错域全套+真审批单）。
+	// 二百三十三把豁免面从「会话钉专家」扩到「本轮路由选中的注册专家」：钉位在 updatePinned
+	// 之后才写（本闸的位置契约先于它），首轮未钉会话里 LLM 直选的 none-scope 专家不扩即照样
+	// 被拦——215 实弹 sess-1008-4wpn2j9u：路由选中 imports/argus-review-analyst 被问「本机/
+	// 远程主机/K8s」，三个选项对它全是无效答案，会话 6 秒以「结论=问句」的 succeeded 空转收场。
+	// 豁免=清待确认位（host/cluster 保持创建空值）+免反问直派（钉场景覆写为钉的专家，路由场景
+	// dec.Target 即落点不改写）；repairCue 改派 heal-plan 的交接不覆写（修复诉求本就出域，目标
+	// 闸对 heal-plan 的既有行为维持）。链目标不在 Reg（Chains 另表）天然不进豁免。webhook 机器
+	// 身份会话不进本闸（创建面豁免），此判定只影响人工入口。
+	pinExempt := s.pinnedNoneScope(sess)
+	if (pinExempt || s.noneScopeTarget(dec.Target)) && dec.Target != "workflow/heal-plan" {
 		if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, sess.Host, sess.Cluster, false); err != nil {
 			s.logf("session=%s 目标豁免写回失败: %v", sess.SessionID, err)
 		}
 		sess.TargetPending = false
-		if pin := strings.TrimSpace(sess.PinnedExpert); dec.Target != pin {
+		if pin := strings.TrimSpace(sess.PinnedExpert); pinExempt && pin != "" && dec.Target != pin {
 			dec.Target = pin
 			dec.Source = "pin"
 			dec.Reason = "钉专家 " + pin + " 免目标确认直派（target_scope=none）"
 		}
+		detail := "路由选中专家声明无需主机/集群目标（target_scope=none），免反问直派"
+		if pinExempt {
+			detail = "钉专家声明无需主机/集群目标（target_scope=none），免反问直派"
+		}
 		dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "目标确认豁免", Hit: true, Winner: true,
-			Detail: "钉专家声明无需主机/集群目标（target_scope=none），免反问直派"})
+			Detail: detail})
 		return false
 	}
 	if hitTargetCue(lower, targetLocalCues) {
@@ -333,6 +342,18 @@ func (s *Scheduler) pinnedNoneScope(sess *model.Session) bool {
 		return false
 	}
 	def, ok := s.d().Reg.Get(pin)
+	return ok && def.TargetScope == agents.TargetScopeNone
+}
+
+// noneScopeTarget 本轮路由目标是否声明免目标（target_scope: none，批次二百三十三）：与
+// pinnedNoneScope 同判定不同来源——钉位要等 updatePinned（本闸之后）才写，首轮 LLM 直选的
+// none-scope 专家只能按 dec.Target 现场查注册表。链目标不在 Reg（Chains 另表）天然 false；
+// Reg 为空（降级装配/单测）= false 维持现行为（照旧反问）。
+func (s *Scheduler) noneScopeTarget(target string) bool {
+	if target == "" || s.d().Reg == nil {
+		return false
+	}
+	def, ok := s.d().Reg.Get(target)
 	return ok && def.TargetScope == agents.TargetScopeNone
 }
 

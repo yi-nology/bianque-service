@@ -1,5 +1,15 @@
 # CHANGELOG — argus-review
 
+## 0.2.3（2026-10-08）
+
+- 专家 agent.yaml 声明 `target_scope: none`（扁鹊批次二百二十五平台语义，对齐
+  zentao-mini 0.2.1 / om-gitlab-ci 0.1.3 先例）：工作对象是 Argus PR 审查平台数据
+  （argus /mcp API 面），不需要主机/集群诊断目标。215 实弹 sess-1008-4wpn2j9u：
+  首轮未钉会话里路由选中本专家仍被「本机/远程主机/K8s」目标反问拦下，6 秒
+  succeeded 空转（三个选项对本专家全是无效答案）——配套扁鹊批次二百三十三把
+  豁免面从会话钉扩到路由直选（225 只认 sess.PinnedExpert，钉位 updatePinned
+  之后才写，包声明单独到位救不了首轮），包声明与平台判定双向收口。
+
 ## 0.2.2（2026-10-08）
 
 - 专家 prompt 增**呈现规范**节（人类可读性/结构化展示）：报告按统一报告 schema 的

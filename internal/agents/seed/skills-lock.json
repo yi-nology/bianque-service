@@ -14,11 +14,11 @@
       "size": 2867
     },
     "argus-review/argus-review-analyst/agent.yaml": {
-      "sha256": "c8679c397fd739a125a4d134381e267293098749f1c73a3251134bdd3287b9bb",
-      "size": 993
+      "sha256": "615d39d4b3c2cced82eff911c34b95efb4d928ce6afa685ecc40067fc30a21b5",
+      "size": 1367
     },
     "argus-review/pack.yaml": {
-      "sha256": "cff92779edb0085ecc6b123b0b534dc7bf622af4f57ab5e27d3f85ec22ef8036",
+      "sha256": "726a5fa5b6a02e37d0ab02d316dade2892e0af4cd126d3c2a012ea8fd9935b74",
       "size": 999
     },
     "argus-review/skills/argus-diff-prescreen/SKILL.md": {

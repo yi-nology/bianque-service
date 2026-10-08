@@ -705,3 +705,94 @@ func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
 		t.Fatalf("none-scope 钉会话不应迁移目标: host=%q", sess4.Host)
 	}
 }
+
+// TestMaybeTargetClarifyRoutedNoneScope 路由选中专家 target_scope=none 免目标确认（批次二百三十三）：
+// 豁免面从会话钉扩到本轮 dec.Target（215 实弹 sess-1008-4wpn2j9u——首轮未钉会话里 LLM 直选的
+// argus 取数专家被「本机/远程主机/K8s」反问拦下，6 秒 succeeded 空转）。四分支：免反问+落点不改写
+// +待确认位清零落库；链目标（不在 Reg）照旧反问；未注册 slug 照旧反问；Reg 缺席（降级装配）照旧反问。
+func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	argus := "imports/argus-review-analyst"
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: argus, Name: "Argus PR 审查分析专家", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1, TargetScope: agents.TargetScopeNone},
+	}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Reg: reg})
+
+	// ① 首轮未钉+路由选中 none-scope 专家：免反问、落点保持路由结果（不覆写）、待确认位清零（含落库）。
+	sess := &model.Session{SessionID: "t-routed-1", TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	in := "帮我看下今天argus 扫代码 有哪些是比较严重的问题"
+	dec := Decision{Target: argus, Reason: "路由选中 argus 专家"}
+	if s.maybeTargetClarify(ctx, db, &dec, sess, in, strings.ToLower(in)) {
+		t.Fatal("路由选中 none-scope 专家不应反问")
+	}
+	if dec.Action != "" || dec.Target != argus {
+		t.Fatalf("应免反问且不改写路由落点: %+v", dec)
+	}
+	if sess.TargetPending {
+		t.Fatal("待确认位应清零")
+	}
+	var got model.Session
+	if err := db.First(&got, "session_id = ?", "t-routed-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.TargetPending {
+		t.Fatal("待确认位应落库清零")
+	}
+	exempt := false
+	for _, n := range dec.Trace {
+		if n.Label == "目标确认豁免" {
+			exempt = true
+			if !strings.Contains(n.Detail, "路由选中") {
+				t.Fatalf("路由豁免留痕口径应为路由选中: %+v", n)
+			}
+		}
+	}
+	if !exempt {
+		t.Fatalf("应留豁免痕: %+v", dec.Trace)
+	}
+
+	// ② 链目标不在豁免面（dec.Target 查不到注册表）：无目标信号照旧笼统反问。
+	sess2 := &model.Session{SessionID: "t-routed-2", TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec2 := Decision{Target: "workflow/fault-diagnosis"}
+	in2 := "帮我排查一下这个故障"
+	if !s.maybeTargetClarify(ctx, db, &dec2, sess2, in2, strings.ToLower(in2)) {
+		t.Fatal("链目标应照旧反问")
+	}
+	if dec2.Action != "clarify" {
+		t.Fatalf("应改写为反问: %+v", dec2)
+	}
+
+	// ③ 路由落点未注册（slug 不在 Reg）：照旧反问。
+	sess3 := &model.Session{SessionID: "t-routed-3", TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess3).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec3 := Decision{Target: "unknown/ghost-analyst"}
+	in3 := "帮我排查一下这个故障"
+	if !s.maybeTargetClarify(ctx, db, &dec3, sess3, in3, strings.ToLower(in3)) {
+		t.Fatal("未注册路由落点应照旧反问")
+	}
+
+	// ④ 降级装配（Reg 缺席）：维持 225 前行为（反问照旧）。
+	sDeg := New(Deps{})
+	sess4 := &model.Session{SessionID: "t-routed-4", TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess4).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec4 := Decision{Target: argus}
+	in4 := "帮我看下今天argus 扫代码"
+	if !sDeg.maybeTargetClarify(ctx, db, &dec4, sess4, in4, strings.ToLower(in4)) {
+		t.Fatal("Reg 缺席应照旧反问（降级行为）")
+	}
+}

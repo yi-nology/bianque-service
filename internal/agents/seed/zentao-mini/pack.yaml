@@ -1,6 +1,6 @@
 api_version: 1
 name: zentao-mini
-version: 0.1.2
+version: 0.2.0
 description: 禅道（ZenTao）项目数据对接包（经 zentao-mini 网关）：产品/项目/执行/Bug/需求/任务/用户/工时八类查询与 Bug 处置（备注/状态流转）两技能 + 禅道项目数据分析专家。经 zentao-mini-mcp stdio 桥（站点自备二进制，env 直供禅道连接）驱动十一工具面（9 只读 + 2 Bug 写；匿名只读、token 读写、mcp.read_only 服务级闸、写工具 readOnlyHint:false）。✓ 协议实测兼容（2026-10-07）：agentkit v0.14.0（mcp-go v1.1.1）Initialize 默认先走 stateless 现代协商（server/discover 免握手），对 zentao-mini 的无握手 2026-07-28 协议直连可用（Pool 实测 tools/list 11 工具全装配）。凭证类型 zentao-mini（禅道连接 server/account/password + MCP 写 token，inject.env 直供 stdio 子进程）；装包≠开洞。
 requires_credentials: [zentao-mini]
 provides:

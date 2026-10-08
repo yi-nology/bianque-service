@@ -21,8 +21,11 @@ requires_mcp:
 - `get_products`：产品清单（status normal|closed）——查询的起点锚；
 - `get_projects(productId?)` / `get_executions(projectId?, productId?)`：项目/执行（迭代）
   层级导航；
-- `get_bugs(productId?, status?)`：Bug 清单，status ∈ active|resolved|closed（缺省=全部）；
-  字段含 severity(1-5)/pri/assignedTo/openedDate/steps；
+- `get_bugs(productId?, status?, assignedTo?, severity?, page?, pageSize?)`：Bug 清单，
+  status ∈ active|resolved|closed（缺省=全部）；assignedTo 按**账号**精确匹配（v1.5.0 起），
+  severity 1-5（1致命~5建议）；分页缺省 1/100、响应带 total——**勿拿首页当全量**，翻页取全
+  或在报告标注样本口径；Lite 轻量形态 steps 剥标签截 300 字（完整重现步骤用 get_bug 按
+  ID 取）；字段含 severity(1-5)/pri/assignedTo/openedDate/steps(截)；
 - `get_stories(productId?)`：需求（status ∈ active|developing|testing|closed）；
 - `get_tasks(productId?, executionId?)`：任务（status ∈ wait|doing|done|closed|pause|cancel，
   含 estimate/consumed/left 工时三件）；

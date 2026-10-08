@@ -25,7 +25,7 @@ tools:
   - name: get_executions
     desc: 执行/迭代列表（projectId/productId 可选）
   - name: get_bugs
-    desc: Bug 列表（productId/status(active|resolved|closed) 可选；severity 1-5）
+    desc: Bug 列表（productId/status(active|resolved|closed)/assignedTo 账号精确/severity 1-5 可选过滤；page/pageSize 分页缺省 100 上界 100，响应带 total 勿拿首页当全量；Lite 轻量形态 steps 剥标签截 300 字，完整重现步骤 get_bug 按 ID 取）
   - name: get_stories
     desc: 需求列表（productId 可选；status(active|developing|testing|closed)）
   - name: get_tasks

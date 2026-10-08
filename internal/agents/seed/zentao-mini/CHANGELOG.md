@@ -1,5 +1,16 @@
 # CHANGELOG — zentao-mini
 
+## 0.2.0（2026-10-08）
+
+- 对齐上游 zentao-mini 网关 **v1.5.0**（yi-nology/zentao-mini baf3c19）get_bugs 扩面：
+  +`assignedTo`（账号精确匹配）/`severity`(1-5)/`page`/`pageSize`（缺省 100 上界 100，
+  响应带 total）——扁鹊 215 实弹 sess-1008-p4z7xq6z 暴露的「无按人过滤、恒首页 100 条」
+  取数面缺陷根治；**Lite 轻量列表**（MCP 面缺省开）：steps 剥 HTML 标签截 300 字带
+  get_bug 指引——同实弹暴露的「单产品 76 条 steps 富文本 689KB 超上下文截断」根治，
+  Web API 缺省关零漂移。215 复测 sess-1008-cmjcsns8：assignedTo 阳性/空对照实验+
+  76 条单页取全不再截断+severity 分布双图落卡。工具数不变（11），schema 扩面故
+  minor 升版；mcp 编目与 zentao-pm-query 技能文档同步。
+
 ## 0.1.2（2026-10-08）
 
 - 专家 prompt 增**呈现规范**节（人类可读性/结构化展示）：报告按统一报告 schema 的

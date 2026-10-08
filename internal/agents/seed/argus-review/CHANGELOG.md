@@ -1,5 +1,13 @@
 # CHANGELOG — argus-review
 
+## 0.2.2（2026-10-08）
+
+- 专家 prompt 增**呈现规范**节（人类可读性/结构化展示）：报告按统一报告 schema 的
+  结构化字段出图出表——意见 severity 分布/需求判定四态→pie、意见数 top 文件→bar
+  （数据一律来自真实采集，缺数不硬凑，部分样本 title 注明口径）；阻断项置顶约定
+  不变，全量清单同时以短名进 impact_scopes、数字证据进 evidence[]，conclusion 只留
+  定性判断+关键计数不堆千字文；severity 报告级必评（阻断项即 high 起）。
+
 ## 0.2.1（2026-10-07）
 
 - 文案对齐 argus CHANGELOG 的**能力组视图**（触发审查/提交前预审/消费结果/巡检/

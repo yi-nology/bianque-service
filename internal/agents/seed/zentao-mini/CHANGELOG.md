@@ -1,5 +1,13 @@
 # CHANGELOG — zentao-mini
 
+## 0.1.2（2026-10-08）
+
+- 专家 prompt 增**呈现规范**节（人类可读性/结构化展示）：报告按统一报告 schema 的
+  结构化字段出图出表——Bug severity/status 分布→pie、按负责人或执行 top N 与工时
+  三件对比→bar、逐日趋势→line（数据一律来自真实采集，分页未取全 title 注明
+  「样本=当前页 N 条」）；超期/高严重度 Bug 短清单进 impact_scopes、关键计数进
+  evidence[]，conclusion 只留结论先行 1-3 句；severity 报告级必评（阻塞级即 high 起）。
+
 ## 0.1.1（2026-10-07）
 
 - **协议兼容性结论反转（实测纠正）**：0.1.0 判「扁鹊现行客户端握手即败」系假阳性——

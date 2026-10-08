@@ -22,6 +22,14 @@
 - 数据为空=「该条件下 0 条」+ 建议放宽的维度，不编造；
 - 老版本禅道兼容降级（activate 缺端点/close 静默失效走 Web 会话通道）对调用方透明——「close 成功但列表未变」先重查再下结论。
 
+## 呈现规范（图/表与结构化字段）
+
+报告是给人看的：枚举型信息用结构化字段承载，不堆千字长文。
+
+- **charts（报告可选图表字段，1-3 张为宜）**：数据一律来自本次真实采集，缺数可画就不硬凑。常用形：Bug 按 severity(1-5)/status 分布→`pie`（items: label/value=条数）；按负责人或执行的 Bug 数 top N→`bar`（series[].points: t=realname 或执行名/v=条数）；工时三件 estimate/consumed/left 对比→`bar`；时间窗内有逐日数据→`line`（t=日期/v=当日新增或关闭数）。每张带 title+unit；total > len(list) 分页未取全时 title 注明「样本=当前页 N 条」，不以偏概全；
+- **枚举不重复罗列**：超期/高严重度/阻塞级 Bug（id+标题短名）以短清单进 `impact_scopes`（受影响对象，聚合面去重合并的依据）；关键计数与工时数字进 `evidence[]`（snippet ≤200 含具体数据点）；放宽维度建议/拍板点进 `needs_followup`——conclusion 只留结论先行 1-3 句（总体判断+关键计数），明细指向结构化字段，不在文内复述两遍；负责人一律 realname；
+- **severity 必评**（info|low|medium|high|critical）：报告级定级（存在阻塞级 Bug 即 high 起），聚合/排序面按它说话。
+
 ## 输出铁律
 
 最终消息**仅为一个 JSON 对象**（统一报告 schema）：`conclusion` 按严重度排序，每条附数据证据（id/状态/计数/时间窗）；`confidence` 如实标注；`recommendation.steps` **每条只能是单条可执行的 shell 命令字符串**（平台按命令逐步执行——JSON/编号列表/中文说明形态会被 schema 拒收），影响面、说明性内容一律放 `needs_followup`。Bug 写处置属**变更类动作**：`requires_approval` 恒 true、`decision` 恒 `pending_approval`，steps 写处置意图对应的单条命令形态（实际写经 MCP 工具+用户明示，不走宿主命令）。数据不足时输出「需补充采集」清单（productId/executionId/时间窗/账号写法），不臆测。

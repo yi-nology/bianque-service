@@ -18,7 +18,7 @@
       "size": 993
     },
     "argus-review/pack.yaml": {
-      "sha256": "7cd00d6e0f82e9a2c66238447651a32c4349991e798a06a32c63a60c899baa42",
+      "sha256": "cff92779edb0085ecc6b123b0b534dc7bf622af4f57ab5e27d3f85ec22ef8036",
       "size": 999
     },
     "argus-review/skills/argus-diff-prescreen/SKILL.md": {
@@ -98,7 +98,7 @@
       "size": 795
     },
     "zentao-mini/pack.yaml": {
-      "sha256": "7021684c9136f2918a4264fb1185d2008a5d338068e3bcb63e9b944c996a0e6d",
+      "sha256": "322450569430c43749bcd0a8a0fd6d33a35326646bd06d56ba9e2552f9bbc096",
       "size": 1072
     },
     "zentao-mini/skills/zentao-bug-write/SKILL.md": {

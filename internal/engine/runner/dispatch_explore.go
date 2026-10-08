@@ -14,6 +14,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -68,6 +69,11 @@ func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster s
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, exploreTimeout)
 			defer cancel()
+			// 生命周期事件（批次二百四十一 笼子四补位）：每路勘探各一对 started/finished，
+			// 前端按 spawn_id 配对进行式卡（与 dispatch_agent 同契约，mode=explore）。
+			spawnID := newSpawnTraceID()
+			startedAt := time.Now()
+			r.spawnStarted(cctx, sessionID, "platform/explore", "explore", spawnID, aspect, host, cluster)
 			rep, err := r.Run(cctx, RunRequest{
 				SessionID:   sessionID,
 				AgentSlug:   "platform/explore",
@@ -76,10 +82,17 @@ func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster s
 				Cluster:     cluster,
 				Thinking:    "off", // 勘探快档：子任务不做深度思考（预算笼子）
 			})
+			latency := time.Since(startedAt).Milliseconds()
 			if err != nil {
+				status := "error"
+				if errors.Is(err, context.DeadlineExceeded) {
+					status = "timeout"
+				}
+				r.spawnFinished(cctx, sessionID, "platform/explore", "explore", spawnID, status, latency, err.Error())
 				findings[i] = exploreFinding{aspect: aspect, text: fmt.Sprintf("（勘探失败：%v）", err)}
 				return
 			}
+			r.spawnFinished(cctx, sessionID, "platform/explore", "explore", spawnID, "ok", latency, "")
 			findings[i] = exploreFinding{aspect: aspect, text: exploreDigest(rep)}
 		}(i, aspect)
 	}

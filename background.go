@@ -576,6 +576,9 @@ func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 		priority, _ := ev.Payload["priority"].(string)
 		target, _ := ev.Payload["target"].(string)
 		metrics.ObserveIntent(source, priority, target)
+		// 轨道分布面（批次二百四十一）：track 缺失=批 196 部署前存量事件，不计数。
+		track, _ := ev.Payload["track"].(string)
+		metrics.ObserveIntentTrack(track)
 		// 决策质量观测：LLM/词表分歧、词表仲裁、澄清衔接。
 		if _, asked := ev.Payload["clarify"]; asked {
 			metrics.ObserveIntentClarify("asked")

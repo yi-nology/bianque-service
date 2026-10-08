@@ -12,8 +12,8 @@
 |---|---|---|
 | R1 记忆检索语义化 | ✅ | 一百九十五（d969975）：memory_search 双轨（语义余弦 0.45+词面兜底）+atom 向量随写随存+rag.embedding 三主注入；min_sim 校准等生产回灌 |
 | R2 MCP 治理面 conf→DB | ✅ | 一百八十七（452c450），沙盘四连实弹+重启持久化 |
-| R3 双校准+track | ◐ 码面✅ | 一百九十四 收割管道+一百九十六（df336ac）track 轨道标记；校准动作=bq-routecheck 真 LLM 扫阈值（等 golden 案例量，数据动作） |
-| R4 spawn 两期 | ✅ | 一期=一百九十二（ba9a392）dispatch_explore+platform/explore（四笼子代码钉死）；二期=二百零九（770b81f）dispatch_agent 拓扑内通用化（spawnable_by 声明制/深度 1 代码钉死/子面不放大；seed 内容面暂只读集四专家） |
+| R3 双校准+track | ✅ 消费闭环 | 一百九十四 收割管道+一百九十六（df336ac）track 轨道标记+二百四十一 消费面（意图卡轨道徽标/总览「路由观察」卡/bianque_intent_track_total 指标，误路由纠偏原料显形）；校准动作=bq-routecheck 真 LLM 扫阈值（等 golden 案例量，数据动作） |
+| R4 spawn 两期 | ✅ | 一期=一百九十二（ba9a392）dispatch_explore+platform/explore（四笼子代码钉死）；二期=二百零九（770b81f）dispatch_agent 拓扑内通用化（spawnable_by 声明制/深度 1 代码钉死/子面不放大；seed 内容面暂只读集四专家）；笼子四事件留痕补账=二百四十一（spawn_started/spawn_finished 进 eventbus+前端进行式卡+子任务归因父环节） |
 | R5 链级回边 | ◐ 第一步✅ | 一百八十九（4301f41）跟进率卡+指标落地；二步等 needs_followup 率数据+chain_eval.go WIP 清 |
 | R6 观测出口三件 | ✅ | 一百八十八（142b7bc）：gen_ai 指标+OTLP http 通道（runbook docs/OBSERVABILITY_EXIT_20261006.md）+eval_auto 定期评测；真实 Langfuse 对接挂账 215 |
 | R7 通用轨 | ◐ | A/B1/C 已在 183/184 落地，dispatch_explore 已随 R4 一期（一百九十二）落地；余=B2 通用顾问+nl-draft 草稿交接 |

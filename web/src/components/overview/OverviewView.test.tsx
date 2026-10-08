@@ -46,6 +46,16 @@ const fixt1: OverviewData = {
   window_days: 7,
   latency: { p50_ms: 120, p95_ms: 480, samples: 42 },
   quality: { total: 12, skipped: 1, conflicts: 2, conflict_rate: 16.7, high_confidence: 7 },
+  route: {
+    total: 18, general: 6, deterministic: 12, general_rate: 33.3,
+    clarify: 2, arbitrated: 1, fallback: 3, no_track: 0,
+    sources: [
+      { source: 'llm', n: 8 },
+      { source: 'keyword', n: 6 },
+      { source: 'fallback', n: 3 },
+      { source: 'disambig', n: 1 },
+    ],
+  },
   failures: {
     total: 3,
     buckets: [{ key: 'timeout', n: 2 }, { key: 'budget', n: 1 }],
@@ -100,6 +110,12 @@ describe('OverviewView', () => {
     expect(screen.getByText('实时活动')).toBeTruthy();
     expect(screen.getByText('告警动态（7 日）')).toBeTruthy();
     expect(screen.getByText('CPU 持续 100%')).toBeTruthy();
+    // 路由观察卡（批次二百四十一 R3 看板）：轨道分布+纠偏信号+命中层显形
+    expect(screen.getByText('路由观察')).toBeTruthy();
+    expect(screen.getByText(/确定性轨 12/)).toBeTruthy();
+    expect(screen.getByText(/通用轨 6（33\.3%）/)).toBeTruthy();
+    expect(screen.getByText('纠偏信号：反问 2 · 仲裁翻案 1 · 词面兜底 3 / 共 18 轮')).toBeTruthy();
+    expect(screen.getByText('兜底 3')).toBeTruthy();
   });
 
   it('窗口切换器：切 14 天后以 days=14 重拉（布局偏好持久化）', async () => {
@@ -159,13 +175,14 @@ describe('OverviewView', () => {
   it('洞察面字段缺省（旧服务端/取数失败）卡隐藏不崩', async () => {
     const bare: OverviewData = {
       ...fixt1,
-      latency: undefined, quality: undefined, failures: undefined, alerts: undefined,
+      latency: undefined, quality: undefined, failures: undefined, alerts: undefined, route: undefined,
     };
     vi.mocked(getOverview).mockResolvedValueOnce(bare);
     render(<OverviewView />);
     expect(await screen.findByText('对话')).toBeTruthy();
     expect(screen.queryByText('失败归因')).toBeNull();
     expect(screen.queryByText('合议质量')).toBeNull();
+    expect(screen.queryByText('路由观察')).toBeNull(); // 批 241 观察卡随字段缺省隐藏
     // 时延卡常驻（零样本空态）
     expect(screen.getByText('窗口内无 LLM 调用')).toBeTruthy();
   });

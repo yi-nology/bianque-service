@@ -1070,3 +1070,102 @@ describe('buildTimeline 历史轮结论（round-report，二百一十八）', ()
     expect(items.map((i) => i.kind)).toEqual(['step', 'report']);
   });
 });
+
+// ── 批次二百四十一：intent track 透传 + spawn 生命周期配对 ──
+
+describe('buildTimeline intent track（批 196 字段批 241 消费）', () => {
+  const intent = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'intent' }> => i.kind === 'intent');
+
+  it('payload.track 有值透传、缺失/空串为 undefined', () => {
+    const [gen] = intent(
+      buildTimeline(session, [], [ev({ id: 1, type: 'intent_routed', payload: { target: 'platform/generalist', track: 'general' } })], {}, null),
+    );
+    expect(gen.track).toBe('general');
+    const [det] = intent(
+      buildTimeline(session, [], [ev({ id: 1, type: 'intent_routed', payload: { target: 'workflow/system-patrol', track: 'deterministic' } })], {}, null),
+    );
+    expect(det.track).toBe('deterministic');
+    const [none] = intent(
+      buildTimeline(session, [], [ev({ id: 1, type: 'intent_routed', payload: { target: 'specialists/diag', track: '' } })], {}, null),
+    );
+    expect(none.track).toBeUndefined();
+    const [legacy] = intent(
+      buildTimeline(session, [], [ev({ id: 1, type: 'intent_routed', payload: { target: 'specialists/diag' } })], {}, null),
+    );
+    expect(legacy.track).toBeUndefined();
+  });
+});
+
+describe('buildTimeline spawn 生命周期（批 241 R4 笼子四）', () => {
+  const spawns = (items: ReturnType<typeof buildTimeline>) =>
+    items.filter((i): i is Extract<TimelineItem, { kind: 'spawn' }> => i.kind === 'spawn');
+
+  const started = (id: number, spawnId: string, extra: Record<string, unknown> = {}) =>
+    ev({
+      id,
+      type: 'spawn_started',
+      step_id: 42,
+      payload: {
+        spawn_id: spawnId,
+        caller: 'platform/generalist',
+        target: 'specialists/memory-analysis',
+        mode: 'single',
+        detail: '查该主机内存水位',
+        host: 'localhost',
+        ...extra,
+      },
+    });
+  const finished = (id: number, spawnId: string, extra: Record<string, unknown> = {}) =>
+    ev({
+      id,
+      type: 'spawn_finished',
+      step_id: 42,
+      payload: { spawn_id: spawnId, caller: 'platform/generalist', target: 'specialists/memory-analysis', mode: 'single', status: 'ok', latency_ms: 12300, ...extra },
+    });
+
+  it('started 建进行卡，同 spawn_id finished 配对收口（状态/耗时回填，卡不重复）', () => {
+    const items = spawns(buildTimeline(session, [], [started(1, 'sp-a'), finished(2, 'sp-a')], {}, null));
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      spawnId: 'sp-a',
+      caller: 'platform/generalist',
+      target: 'specialists/memory-analysis',
+      mode: 'single',
+      detail: '查该主机内存水位',
+      host: 'localhost',
+      running: false,
+      status: 'ok',
+      latencyMs: 12300,
+    });
+  });
+
+  it('多路并行各自配对互不串卡；一路 error 终态带错误文本', () => {
+    const items = spawns(
+      buildTimeline(
+        session,
+        [],
+        [
+          started(1, 'sp-1', { mode: 'explore', target: 'platform/explore', detail: '站内可行性' }),
+          started(2, 'sp-2', { mode: 'explore', target: 'platform/explore', detail: '外部替代' }),
+          finished(3, 'sp-2', { mode: 'explore', target: 'platform/explore', status: 'error', error: '派工超时' }),
+          finished(4, 'sp-1', { mode: 'explore', target: 'platform/explore', status: 'ok' }),
+        ],
+        {},
+        null,
+      ),
+    );
+    expect(items.map((i) => i.spawnId)).toEqual(['sp-1', 'sp-2']);
+    expect(items[0]).toMatchObject({ running: false, status: 'ok' });
+    expect('error' in items[0] ? items[0].error : '').toBe(''); // ok 路不携带错误文本（缺键=未设置）
+    expect(items[1]).toMatchObject({ running: false, status: 'error', error: '派工超时' });
+  });
+
+  it('未收口保持 running；孤儿 finished 不静默吞卡（按终态显形）', () => {
+    const open = spawns(buildTimeline(session, [], [started(1, 'sp-x')], {}, null));
+    expect(open[0].running).toBe(true);
+    const orphan = spawns(buildTimeline(session, [], [finished(1, 'sp-y', { status: 'timeout' })], {}, null));
+    expect(orphan).toHaveLength(1);
+    expect(orphan[0]).toMatchObject({ running: false, status: 'timeout', detail: '' });
+  });
+});

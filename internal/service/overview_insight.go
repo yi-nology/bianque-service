@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -75,6 +76,9 @@ const (
 	verdictCap = 5000
 	// failureEventCap 失败事件上限。
 	failureEventCap = 2000
+	// intentEventCap 路由事件上限（会话首轮+多轮各一条 intent_routed，量级高于合议；
+	// 与 verdictCap 同档降级精度）。
+	intentEventCap = 5000
 )
 
 // latencyStats 窗口内 LLM 调用时延 p50/p95（样本非空才有意义，0 样本返回零值结构）。
@@ -218,6 +222,88 @@ func classifyFailure(errText string) string {
 	default:
 		return "other"
 	}
+}
+
+// OverviewRouteSource 命中层分布行（intent_routed payload.source）。
+type OverviewRouteSource struct {
+	Source string `json:"source"`
+	N      int64  `json:"n"`
+}
+
+// OverviewRouteStats 路由轨道观察（批次二百四十一，批 196 R3 track 落点侧口径的看板数据源）：
+// intent_routed 事件按轨道分布 + 纠偏信号计数。误路由无 ground truth，看板显形的是纠偏面
+// 原料——clarify（低置信反问挂起）/arbitrated（词面仲裁翻案 LLM）/fallback（词面兜底落点）
+// 三项是「分界线质量」的量化地基，track 分布是双轨分界（有无确定性承接）的落点侧口径。
+type OverviewRouteStats struct {
+	Total         int64                 `json:"total"`
+	General       int64                 `json:"general"`       // 通用轨落点（generalist/self/websearch/空）
+	Deterministic int64                 `json:"deterministic"` // 确定性轨落点
+	GeneralRate   float64               `json:"general_rate"`  // 0-100 通用轨占比
+	Clarify       int64                 `json:"clarify"`       // 反问挂起（payload.clarify 非空）
+	Arbitrated    int64                 `json:"arbitrated"`    // 词面仲裁翻案（payload.arbitrated=true）
+	Fallback      int64                 `json:"fallback"`      // 词面兜底落点（source=fallback）
+	NoTrack       int64                 `json:"no_track"`      // 轨道缺失（批 196 部署前存量事件）
+	Sources       []OverviewRouteSource `json:"sources"`       // 命中层分布（降序，TOP6）
+}
+
+// routeStats 路由观察（nil=取数失败卡隐藏，与 Latency/Quality/Followups 同韧性口径）。
+// track 值比对走 scheduler.Track* 常量单源（词表漂移即红不静默错分）。
+func (s *OverviewSvc) routeStats(ctx context.Context, since time.Time, creator string) *OverviewRouteStats {
+	events, err := repo.ListEventsByTypeSince(ctx, s.db, "intent_routed", since, intentEventCap, creator)
+	if err != nil {
+		return nil
+	}
+	out := &OverviewRouteStats{Total: int64(len(events)), Sources: []OverviewRouteSource{}}
+	bySource := map[string]int64{}
+	for _, ev := range events {
+		var p struct {
+			Track      string `json:"track"`
+			Source     string `json:"source"`
+			Clarify    string `json:"clarify"`
+			Arbitrated bool   `json:"arbitrated"`
+		}
+		if json.Unmarshal(ev.Payload, &p) != nil {
+			continue // 坏 payload 不进分子分母（展示面宽容，Total 仍如实）
+		}
+		switch p.Track {
+		case scheduler.TrackGeneral:
+			out.General++
+		case scheduler.TrackDeterministic:
+			out.Deterministic++
+		default:
+			out.NoTrack++
+		}
+		if p.Clarify != "" {
+			out.Clarify++
+		}
+		if p.Arbitrated {
+			out.Arbitrated++
+		}
+		key := p.Source
+		if key == "" {
+			key = "unknown"
+		}
+		bySource[key]++
+		if key == "fallback" {
+			out.Fallback++
+		}
+	}
+	for k, n := range bySource {
+		out.Sources = append(out.Sources, OverviewRouteSource{Source: k, N: n})
+	}
+	sort.Slice(out.Sources, func(i, j int) bool {
+		if out.Sources[i].N != out.Sources[j].N {
+			return out.Sources[i].N > out.Sources[j].N
+		}
+		return out.Sources[i].Source < out.Sources[j].Source // 同分键字典序（聚合确定性）
+	})
+	if len(out.Sources) > 6 {
+		out.Sources = out.Sources[:6]
+	}
+	if out.Total > 0 {
+		out.GeneralRate = float64(out.General) / float64(out.Total) * 100
+	}
+	return out
 }
 
 // alertSummary 告警汇总（平台面，仅 admin 视角聚合；单面失败 nil）。

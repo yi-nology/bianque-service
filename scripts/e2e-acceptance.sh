@@ -2905,6 +2905,13 @@ OV_RPT=$(curl -s -m 10 -H "Authorization: Bearer ${P11_TOK}" "${BASE}/api/v1/ove
 echo "${OV_RPT}" | grep -q '"duration_min"' && echo "${OV_RPT}" | grep -q '"failed"' && pass "OV-13 报表失败/时长列" || fail "OV-13 报表列缺失"
 echo "${OV_RPT}" | grep -q '"avg_ms"' && pass "OV-14 模型均耗时列" || fail "OV-14 均耗时缺失"
 echo "${OV_RPT}" | grep -q '"by_team"' && pass "OV-15 团队段字段" || fail "OV-15 团队段缺失"
+# 路由观察三面（批次二百四十一，批 196 track 落点侧口径的消费链）：总览 route 键、
+# intent_routed 事件 track 落位面（前置段大量真实路由）、Prometheus 轨道分布指标。
+echo "${OV}" | grep -q '"route"' && pass "OV-16 总览 route 观察键" || fail "OV-16 route 键缺失: $(echo "${OV}" | head -c 120)"
+echo "${OV}" | grep -q '"general_rate"' && echo "${OV}" | grep -q '"no_track"' && pass "OV-17 route 观察字段齐（轨道/纠偏/存量）" || fail "OV-17 route 字段缺失"
+BQ_TRACK_EVENTS=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE type='intent_routed' AND json_extract(payload,'\$.track') IN ('general','deterministic');")
+[ "${BQ_TRACK_EVENTS}" -ge 1 ] && pass "OV-18 intent_routed track 字段落位面" || fail "OV-18 track 未落事件"
+curl -s -m 5 "${BASE}/metrics" | grep -q 'bianque_intent_track_total{track=' && pass "OV-19 track 指标面计数在场" || fail "OV-19 缺 track 指标"
 
 # ══════ BR 诊断大脑端点面（批次二百二十八收编：基线云桶/对比直方图/AI 叙述守卫）══════
 say "BR 诊断大脑端点面：基线上云往返+幂等+对比直方图+无链叙述"

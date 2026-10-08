@@ -788,8 +788,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		metrics.ObserveLLM(rec.Model, rec.Agent, rec.PromptTokens, rec.CompletionTokens) // E2: tokens 指标（单案例成本可核算）
 		sched.PublishUsage(rec)
 	}
+	// spawn 生命周期事件出口（批次二百四十一 R4 笼子四）：dispatch_agent/dispatch_explore
+	// 子任务起止经调度器 Publish 单源（脱敏→落库拿自增 ID 作 SSE 游标→广播+Hub 直投）。
+	// sched 前置声明、闭包捕获——派发期才触发届时必已赋值（与 auditEmit/usageSink 同纪律）。
+	spawnSink := func(sessionID string, stepID *uint64, typ, level string, payload map[string]any) {
+		sched.Publish(sessionID, "", stepID, typ, level, payload)
+	}
 	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
-		WithUsageSink(usageSink) // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
+		WithUsageSink(usageSink). // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
+		WithSpawnSink(spawnSink)  // spawn 生命周期事件面（批次二百四十一）
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
@@ -953,7 +960,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink)
+		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink).WithSpawnSink(spawnSink)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

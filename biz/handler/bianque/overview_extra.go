@@ -63,14 +63,15 @@ func brainExtRespOf(ctx context.Context, svc *service.BrainSvc) *overviewBrainEx
 // JSON 序列化时提升展开。
 type overviewExtResp struct {
 	*overview.OverviewView
-	WindowDays  int                       `json:"window_days"`
-	SessionsExt *overviewSessionsExtResp  `json:"sessions_ext,omitempty"` // 可靠性+成功率同环比
-	UsageExt    *overviewUsageExtResp     `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
-	Latency     *service.OverviewLatency  `json:"latency,omitempty"`      // nil=取数失败卡隐藏
-	Quality     *service.OverviewQuality  `json:"quality,omitempty"`      // 非 admin 为本人会话口径
-	Followups   *service.OverviewFollowup `json:"followups,omitempty"`    // 跟进率（批次一百八十九 R5 第一步）
-	Failures    *service.OverviewFailures `json:"failures,omitempty"`
-	Alerts      *service.OverviewAlerts   `json:"alerts,omitempty"` // 仅 admin 视角聚合
+	WindowDays  int                         `json:"window_days"`
+	SessionsExt *overviewSessionsExtResp    `json:"sessions_ext,omitempty"` // 可靠性+成功率同环比
+	UsageExt    *overviewUsageExtResp       `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
+	Latency     *service.OverviewLatency    `json:"latency,omitempty"`      // nil=取数失败卡隐藏
+	Quality     *service.OverviewQuality    `json:"quality,omitempty"`      // 非 admin 为本人会话口径
+	Followups   *service.OverviewFollowup   `json:"followups,omitempty"`    // 跟进率（批次一百八十九 R5 第一步）
+	Route       *service.OverviewRouteStats `json:"route,omitempty"`        // 路由轨道观察（批次二百四十一 R3 看板；nil=取数失败卡隐藏）
+	Failures    *service.OverviewFailures   `json:"failures,omitempty"`
+	Alerts      *service.OverviewAlerts     `json:"alerts,omitempty"` // 仅 admin 视角聚合
 
 	Brain *overviewBrainExtResp `json:"brain,omitempty"` // 仅 admin：24h 全局事件脑区聚合原料（批次二百二十三「科室脑区」卡；前端做映射）
 }

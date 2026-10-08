@@ -111,6 +111,37 @@ export interface OverviewFollowupView {
   rate: number;
 }
 
+// OverviewRouteSourceView 命中层分布行（intent_routed payload.source；批次二百四十一）。
+export interface OverviewRouteSourceView {
+  // keyword|keyword-hard|disambig|fallback|llm|semantic…
+  source: string;
+  n: number;
+}
+
+// OverviewRouteStatsView 路由轨道观察（批次二百四十一，批 196 R3 track 落点侧口径的看板
+// 数据源）：intent_routed 事件按轨道分布 + 误路由纠偏信号（clarify 反问挂起/
+// arbitrated 词面仲裁翻案/fallback 词面兜底落点）。误路由无 ground truth——本卡显形
+// 纠偏面原料，非结论数字。
+export interface OverviewRouteStatsView {
+  total: number;
+  // 通用轨落点（generalist/self/websearch/空）
+  general: number;
+  // 确定性轨落点
+  deterministic: number;
+  // 0-100
+  general_rate: number;
+  // 反问挂起
+  clarify: number;
+  // 仲裁翻案
+  arbitrated: number;
+  // 词面兜底
+  fallback: number;
+  // 轨道缺失（批一百九十六部署前存量）
+  no_track: number;
+  // 命中层分布（降序 TOP6）
+  sources: OverviewRouteSourceView[];
+}
+
 // OverviewFailureBucketView 失败归因分桶行（session_finished error 载荷关键词启发式）。
 export interface OverviewFailureBucketView {
   // budget|timeout|rate_limit|auth|tool_mcp|network|llm|other
@@ -184,6 +215,8 @@ export interface OverviewView {
   followups?: OverviewFollowupView;
   // 仅 admin：24h 全局事件类型直方图（批次二百二十三「科室脑区」卡；脑区映射在前端）
   brain?: OverviewBrainExtView;
+  // 路由轨道观察（批次二百四十一 R3 看板；nil=取数失败卡隐藏；handler 本地结构直出，同 followups 先例）
+  route?: OverviewRouteStatsView;
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──

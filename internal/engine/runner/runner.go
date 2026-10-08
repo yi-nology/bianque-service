@@ -89,6 +89,7 @@ type Runner struct {
 	skillContentCap int                                                        // use_skill 全文上限（批次五十三；0=未配置用缺省，负=不限）
 	artifactsBudget int                                                        // 上游产物注入视图总预算字节（批次一百二十七；0=未配置用缺省 120KB，负=不限）
 	memoryRecall    func(sessionID, host, cluster string) string               // 分层记忆召回（批次八十；批次一百一十五加 sessionID 首参——组合根按会话团队上下文分层召回；nil=未装配）
+	spawnSink       SpawnEventSink                                             // spawn 生命周期事件出口（批次二百四十一 R4 笼子四；nil=静默，与 usageSink 同注法）
 }
 
 // NewRunner 构造。
@@ -157,6 +158,17 @@ func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
 func (r *Runner) WithUsageSink(fn func(llm.UsageRecord)) *Runner {
 	if fn != nil {
 		r.usageSink = fn
+	}
+	return r
+}
+
+// WithSpawnSink 注入 spawn 生命周期事件出口（批次二百四十一，R4 笼子四「spawned/completed
+// 进 eventbus」补位）：dispatch_agent/dispatch_explore 子任务起止经此发布 spawn_started/
+// spawn_finished（落库+SSE 广播单源=组合根接调度器 Publish）。engine 不依赖 service/scheduler，
+// 与 usageSink 同款注入；nil=静默（存量行为）。
+func (r *Runner) WithSpawnSink(fn SpawnEventSink) *Runner {
+	if fn != nil {
+		r.spawnSink = fn
 	}
 	return r
 }
@@ -314,6 +326,12 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		mcpclient.MetaSessionID: req.SessionID,
 		mcpclient.MetaCaller:    def.Slug,
 	})
+	// 父环节 id 进 ctx（批次二百四十一）：工具面 spawn 原语（dispatch_agent/dispatch_explore）
+	// 发生命周期事件时经此关联父环节——被派子任务无独立 bq_step 行，step_id 是时间线归位
+	// 与审计关联的唯一锚点（只读键，不影响 RequestMeta 外发面）。
+	if req.StepID > 0 {
+		ctx = context.WithValue(ctx, ctxParentStepKey{}, req.StepID)
+	}
 
 	// agentkit 层重试守卫放行判定（cfg 组装必须在全部工具注入/装饰完成后——tools
 	// 切片在上方还会被 todo/use_skill 注入与掩码装饰改写，提前捕获=跑在旧工具表上，

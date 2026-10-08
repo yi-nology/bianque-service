@@ -58,6 +58,8 @@ export function buildTimeline(
   const stepById = new Map(steps.map((s) => [s.id, s]));
   const items: TimelineItem[] = [];
   const nodesByStepId = new Map<number, StepNodeVM>();
+  // spawn 卡配对表（批次二百四十一）：started→卡引用，finished 按 spawn_id 收口。
+  const spawnById = new Map<string, Extract<TimelineItem, { kind: 'spawn' }>>();
   let group: { depth: number; steps: StepNodeVM[] } | null = null;
   let groupObs: ObservationVM[] = [];
   const openGroupIds = new Set<number>();
@@ -208,9 +210,62 @@ export function buildTimeline(
           options: clarifyOptionsFrom(ev.payload?.options),
           guide: guideFrom(ev.payload?.guide),
           trace: routeTraceFrom(ev.payload?.trace),
+          track: str(ev.payload?.track) || undefined, // 轨道徽标（批 196 R3 字段，批 241 消费）
           ev,
         });
         break;
+
+      case 'spawn_started': {
+        // 派工进行式卡（批次二百四十一 R4 笼子四）：started 建卡（running 态），
+        // finished 按 spawn_id 配对收口；无配对 started 的存量/丢帧轮按已收口卡显形。
+        flushGroup();
+        const spawnId = str(ev.payload?.spawn_id);
+        const node: Extract<TimelineItem, { kind: 'spawn' }> = {
+          kind: 'spawn',
+          spawnId,
+          caller: str(ev.payload?.caller),
+          target: str(ev.payload?.target),
+          mode: str(ev.payload?.mode) || 'single',
+          detail: str(ev.payload?.detail),
+          host: str(ev.payload?.host) || undefined,
+          cluster: str(ev.payload?.cluster) || undefined,
+          running: true,
+          ev,
+        };
+        items.push(node);
+        if (spawnId) spawnById.set(spawnId, node);
+        break;
+      }
+
+      case 'spawn_finished': {
+        const spawnId = str(ev.payload?.spawn_id);
+        const node = spawnId ? spawnById.get(spawnId) : undefined;
+        const status = str(ev.payload?.status);
+        if (node) {
+          node.running = false;
+          if (status) node.status = status;
+          const lat = num(ev.payload?.latency_ms);
+          if (lat !== undefined) node.latencyMs = lat;
+          const err = str(ev.payload?.error);
+          if (err) node.error = err;
+        } else {
+          // started 缺席（异常流/帧序缺）不静默吞卡——按终态卡显形，payload 自足
+          flushGroup();
+          const terminal: Extract<TimelineItem, { kind: 'spawn' }> = {
+            kind: 'spawn',
+            spawnId,
+            caller: str(ev.payload?.caller),
+            target: str(ev.payload?.target),
+            mode: str(ev.payload?.mode) || 'single',
+            detail: '',
+            running: false,
+            status: status || undefined,
+            ev,
+          };
+          items.push(terminal);
+        }
+        break;
+      }
 
       case 'step_started': {
         if (sid === undefined) break;

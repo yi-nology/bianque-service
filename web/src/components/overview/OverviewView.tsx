@@ -33,6 +33,7 @@ import { ActivityFeed } from './ActivityFeed';
 import { FailureAttributionCard } from './FailureAttributionCard';
 import { QualityCard } from './QualityCard';
 import { FollowupCard } from './FollowupCard';
+import { RouteObserveCard } from './RouteObserveCard';
 import { AlertsCard } from './AlertsCard';
 import { RegionLoadCard } from './RegionLoadCard';
 import { AssetHealthCard } from './AssetHealthCard';
@@ -104,6 +105,7 @@ export function OverviewView() {
   const latency = data.latency;
   const quality = data.quality;
   const followups = data.followups;
+  const route = data.route; // 路由轨道观察（批次二百四十一）
   const failures = data.failures;
   const alerts = data.alerts;
 
@@ -297,6 +299,7 @@ export function OverviewView() {
         <ActivityFeed items={activity} connected={activityConnected} onOpen={openSession} />
         {quality && <QualityCard quality={quality} />}
         {followups && <FollowupCard followups={followups} />}
+        {route && <RouteObserveCard route={route} />}
       </Row>
 
       {data.agent_dist && data.agent_dist.length > 0 && (

@@ -32,10 +32,11 @@ import { NoticeNode } from './NoticeNode';
 import { PlanReportView } from './PlanReportView';
 import { ReportCard } from './ReportCard';
 import { SpecialistGroup } from './SpecialistGroup';
+import { SpawnCard } from './SpawnCard';
 import { TodoProgressPanel } from '../session/TodoProgressPanel';
 
 // 实质节点词表（模块级：每次 render 重建 Set 曾是无谓分配）。
-const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report']);
+const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report', 'spawn']);
 import { StepNode } from './StepNode';
 import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
@@ -161,7 +162,9 @@ function findTextOf(it: TimelineItem): string {
     case 'session-start':
       return `${it.continued ? '续跑起点' : '会话起点'} ${it.entry} ${it.host} ${it.cluster ?? ''}`;
     case 'intent':
-      return `${it.target} ${it.reason} ${it.question}`;
+      return `${it.target} ${it.reason} ${it.question} ${it.track ?? ''}`;
+    case 'spawn':
+      return `${it.target} ${it.detail} ${it.status ?? ''}`;
     case 'step':
       return [
         it.node.step.agent_slug,
@@ -228,9 +231,33 @@ function toTimelineItem(
               guide={item.guide}
               onAnswer={(answer) => useComposerDraftStore.getState().setDraft(answer)}
               trace={item.trace}
+              track={item.track}
             />
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{fmtClock(item.ev.occurred_at)}</span>
           </>,
+        ),
+      };
+    case 'spawn':
+      // 派工进行式卡（批次二百四十一 R4 笼子四）：spawn_started→进行中，
+      // spawn_finished 按 spawn_id 收口成/败/超时+耗时。
+      return {
+        color: 'cyan',
+        children: fadeUp(
+          <>
+            <SpawnCard
+              caller={item.caller}
+              target={item.target}
+              mode={item.mode}
+              detail={item.detail}
+              host={item.host}
+              cluster={item.cluster}
+              running={item.running}
+              status={item.status}
+              latencyMs={item.latencyMs}
+              error={item.error}
+            />
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{fmtClock(item.ev.occurred_at)}</span>
+          </>
         ),
       };
     case 'step-group':

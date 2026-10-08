@@ -56,6 +56,14 @@ const AUTONOMY_TAGS: Record<string, { color: string; label: string }> = {
   memory_hint: { color: 'geekblue', label: '记忆先读 · 同主机经验' },
 };
 
+// 轨道徽标（字段批次一百九十六 R3，消费显形批次二百四十一，与后端 DecisionTrack
+// 词表同源）：双轨分界「有无确定性承接」的落点侧口径——deterministic=领域专家/链
+// 确定性承接，general=通用轨（顾问/自答/websearch 调研）。误路由复盘的第一眼锚点。
+const TRACK_TAGS: Record<string, { color: string; label: string }> = {
+  deterministic: { color: 'geekblue', label: '确定性轨' },
+  general: { color: 'purple', label: '通用轨' },
+};
+
 // 槽位名中文化（与后端 slots.go 同源）。
 const SLOT_NAMES: Record<string, string> = {
   plan: '方案意图',
@@ -136,14 +144,16 @@ export function IntentRouteCard(props: {
   guide?: CredentialGuideCard;
   onAnswer?: (answer: string) => void;
   trace?: RouteTraceNode[];
+  track?: string;
 }) {
-  const { target, priority, source, reason, question, autonomy, slots, options, guide, onAnswer, trace } = props;
+  const { target, priority, source, reason, question, autonomy, slots, options, guide, onAnswer, trace, track } = props;
   const [open, setOpen] = useState(false);
   const hasTrace = !!trace && trace.length > 0;
   const hasDetail = hasTrace || !!target || !!priority || !!slots;
   const showOptions = !!question && !!options && options.length > 0 && !!onAnswer;
   const plainSource = SOURCE_PLAIN[source];
   const autonomyTag = autonomy ? AUTONOMY_TAGS[autonomy] ?? { color: 'default', label: autonomy } : undefined;
+  const trackTag = track ? TRACK_TAGS[track] ?? { color: 'default', label: track } : undefined;
   // self/websearch 不是专家：回落「意图分析」卡面，不渲染「已路由到 self 专家」误导句
   const isConcept = target === 'self' || target === 'platform/websearch';
   const shortTarget = target && !isConcept ? target.split('/').pop() : '';
@@ -168,6 +178,11 @@ export function IntentRouteCard(props: {
           {autonomyTag && (
             <Tag color={autonomyTag.color} style={{ marginRight: 0, fontSize: 11 }}>
               {autonomyTag.label}
+            </Tag>
+          )}
+          {trackTag && (
+            <Tag color={trackTag.color} style={{ marginRight: 0, fontSize: 11 }}>
+              {trackTag.label}
             </Tag>
           )}
         </Space>

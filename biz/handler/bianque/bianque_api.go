@@ -1401,6 +1401,7 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 			DurationMin: ov.Usage.DurationMin,
 		},
 		Latency: ov.Latency, Quality: ov.Quality, Followups: ov.Followups,
+		Route:    ov.Route, // 路由轨道观察（批次二百四十一 R3 看板，nil=卡隐藏）
 		Failures: ov.Failures, Alerts: ov.Alerts,
 	}
 	if viewer.Admin() {

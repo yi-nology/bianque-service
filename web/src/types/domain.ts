@@ -36,6 +36,8 @@ export const EVENT_TYPES = [
   'session_created',
   'intent_routed',
   'dispatch_denied',
+  'spawn_started', // 派工生命周期起（批次二百四十一 R4 笼子四）：spawn_id/caller/target/mode/detail
+  'spawn_finished', // 派工收口：status=ok|error|timeout + latency_ms（spawn_id 配对）
   'step_started',
   'step_finished',
   'report_validated',
@@ -279,6 +281,23 @@ export type TimelineItem =
       options?: ClarifyOption[]; // clarify 反问的可枚举选项（快捷应答）
       guide?: CredentialGuideCard; // 接入引导卡（批次一百八十六：凭证配置构式出卡，payload.guide 镜像）
       trace?: RouteTraceNode[]; // 决策树留痕（老事件/异常 payload 无树，卡面退化）
+      track?: string; // 轨道标记（批次一百九十六 R3 落点侧口径；批次二百四十一消费显形——deterministic|general）
+      ev: WireEvent;
+    }
+  | {
+      kind: 'spawn'; // 派工进行式卡（批次二百四十一 R4 笼子四）：spawn_started 建卡、
+      // spawn_finished 按 spawn_id 配对收口（子任务无独立 bq_step，本卡是其唯一时间线显形）
+      spawnId: string;
+      caller: string;
+      target: string;
+      mode: string; // single=dispatch_agent 单派 | explore=dispatch_explore 勘探路
+      detail: string; // 派工指令/勘探命题摘要（后端 160 rune 截断）
+      host?: string;
+      cluster?: string;
+      running: boolean;
+      status?: string; // 终态 ok|error|timeout
+      latencyMs?: number;
+      error?: string;
       ev: WireEvent;
     }
   | {

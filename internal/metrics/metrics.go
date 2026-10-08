@@ -36,6 +36,14 @@ var (
 		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm；priority=P0-P6；target=agent slug 或 self）",
 	}, []string{"source", "priority", "target"})
 
+	// intentTrack 轨道分布计数（批次二百四十一，批 196 R3 track 字段的 Prometheus 面）：
+	// general 占比异常抬升/骤降=分界漂移的告警地基（看板面走 /overview intent_track 聚合，
+	// 两者同事件源不同出口）。track 缺失（批 196 部署前存量轮）不计数。
+	intentTrack = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_intent_track_total",
+		Help: "意图路由轨道计数（track=deterministic|general，intent_routed payload.track 驱动）",
+	}, []string{"track"})
+
 	busDropped = promauto.With(ekitmetrics.Registry).NewGauge(prometheus.GaugeOpts{
 		Name: "bianque_eventbus_dropped_total",
 		Help: "事件总线慢订阅丢弃累计（订阅缓冲满被丢的事件数；持续增长=订阅侧消费过慢）",
@@ -221,6 +229,15 @@ func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }
 // 哪层命中多（关键词/LLM/兜底）、哪些专家高频被路由。
 func ObserveIntent(source, priority, target string) {
 	intentTotal.WithLabelValues(source, priority, target).Inc()
+}
+
+// ObserveIntentTrack 路由轨道分布计数（批次二百四十一，R3 track 观测的告警面）：
+// 空 track（批 196 部署前存量事件）不计数，防「未知轨道」序列污染看板。
+func ObserveIntentTrack(track string) {
+	if track == "" {
+		return
+	}
+	intentTrack.WithLabelValues(track).Inc()
 }
 
 // ObserveIntentDisagreement LLM 与词表路由分歧（被抢跑词表命中落点 ≠ LLM 落点）。

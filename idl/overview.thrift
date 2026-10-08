@@ -92,6 +92,28 @@ struct OverviewFollowupView {
     3: double rate       (api.json="rate")           // 0-100
 }
 
+// OverviewRouteSourceView 命中层分布行（intent_routed payload.source；批次二百四十一）。
+struct OverviewRouteSourceView {
+    1: string source (api.json="source")  // keyword|keyword-hard|disambig|fallback|llm|semantic…
+    2: i64 n         (api.json="n")
+}
+
+// OverviewRouteStatsView 路由轨道观察（批次二百四十一，批 196 R3 track 落点侧口径的看板
+// 数据源）：intent_routed 事件按轨道分布 + 误路由纠偏信号（clarify 反问挂起/
+// arbitrated 词面仲裁翻案/fallback 词面兜底落点）。误路由无 ground truth——本卡显形
+// 纠偏面原料，非结论数字。
+struct OverviewRouteStatsView {
+    1: i64 total         (api.json="total")
+    2: i64 general       (api.json="general")        // 通用轨落点（generalist/self/websearch/空）
+    3: i64 deterministic (api.json="deterministic")  // 确定性轨落点
+    4: double general_rate (api.json="general_rate") // 0-100
+    5: i64 clarify       (api.json="clarify")        // 反问挂起
+    6: i64 arbitrated    (api.json="arbitrated")     // 仲裁翻案
+    7: i64 fallback      (api.json="fallback")       // 词面兜底
+    8: i64 no_track      (api.json="no_track")       // 轨道缺失（批一百九十六部署前存量）
+    9: list<OverviewRouteSourceView> sources (api.json="sources") // 命中层分布（降序 TOP6）
+}
+
 // OverviewFailureBucketView 失败归因分桶行（session_finished error 载荷关键词启发式）。
 struct OverviewFailureBucketView {
     1: string key (api.json="key")  // budget|timeout|rate_limit|auth|tool_mcp|network|llm|other
@@ -151,6 +173,7 @@ struct OverviewView {
     15: optional OverviewAlertsView alerts     (api.json="alerts")      // 仅 admin 视角下发
     16: optional OverviewFollowupView followups (api.json="followups")   // 跟进率（批次一百八十九 R5 回边拍板数据源）
     17: optional OverviewBrainExtView brain     (api.json="brain")       // 仅 admin：24h 全局事件类型直方图（批次二百二十三「科室脑区」卡；脑区映射在前端）
+    18: optional OverviewRouteStatsView route   (api.json="route")       // 路由轨道观察（批次二百四十一 R3 看板；nil=取数失败卡隐藏；handler 本地结构直出，同 followups 先例）
 }
 
 // ── 用量/成本报表（批次八十七；admin 视角）──

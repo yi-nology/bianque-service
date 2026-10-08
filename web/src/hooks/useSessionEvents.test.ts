@@ -119,7 +119,7 @@ describe('useSessionEvents 401 挂起→重新登录自愈（批次二百追加�
   it('坏 token：SSE 401 → 鉴权框弹出且挂起不重试；重新登录 → 游标清零回放+重连+事件回流', async () => {
     localStorage.setItem('bianque_token', 'expired-token');
     const calls: string[] = [];
-    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    const fetchMock = vi.fn().mockImplementation((url: string, _init?: RequestInit) => {
       calls.push(String(url));
       if (String(url).includes('format=json')) {
         return Promise.resolve(new Response(JSON.stringify({ code: 0, data: [] }), { status: 401 }));

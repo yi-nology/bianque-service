@@ -106,6 +106,14 @@ const (
 	// 无独立可观测事件——补一条显式留痕（keyword/question 随 payload）。
 	EventClarifyAsked = "clarify_asked"
 
+	// Spawn 原语生命周期事件（批次二百四十一 R4 笼子四补位）：dispatch_agent 单派与
+	// dispatch_explore 各路勘探子任务的起止结构化留痕——spawn_id 配对两事件，
+	// caller/target/mode/status/latency_ms 随 payload。此前 spawn 子任务只能靠父环节
+	// tool_call/tool_result 的文本痕迹观察，无结构化父子归因；本事件是前端「进行中
+	// spawn」进行式卡与审计面的数据源（StepID=父环节，落库/广播经调度器 pub 单源）。
+	EventSpawnStarted  = "spawn_started"
+	EventSpawnFinished = "spawn_finished"
+
 	// 会话产物登记（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5）：版本化交付物
 	// 落库即发布（artifact_id/kind/title/seq/mime/size 随 payload）——时间线产物卡
 	// 与 SSE 实时刷新同一事件源。

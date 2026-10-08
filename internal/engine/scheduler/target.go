@@ -196,6 +196,28 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 	case TargetSelf, TargetWebSearch, TargetHealthcheck, "":
 		return false // 概念类/检索/确定性管道不需要诊断目标
 	}
+	// 钉专家免目标确认（批次二百二十五）：CI/外部系统域专家（agent.yaml
+	// target_scope: none）的工作对象是凭证实例/API 面，主机/集群锚点对其无意义——
+	// 显式钉是用户意图的最高表达，目标反问闸（本机/远程主机/K8s 三选一）对其是错域
+	// 打断（215 实弹 sess-1008-kedd4cnp：钉 om-gitlab-ci-analyst 被反问拦下；注入
+	// 恢复又落入 fault 链错域全套+真审批单）。豁免=清待确认位（host/cluster 保持
+	// 创建空值）+本轮直派钉的专家；repairCue 改派 heal-plan 的交接不覆写（修复诉求
+	// 本就出域，目标闸对 heal-plan 的既有行为维持）。webhook 机器身份会话不进本闸
+	// （创建面豁免），此判定只影响人工入口。
+	if s.pinnedNoneScope(sess) && dec.Target != "workflow/heal-plan" {
+		if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, sess.Host, sess.Cluster, false); err != nil {
+			s.logf("session=%s 目标豁免写回失败: %v", sess.SessionID, err)
+		}
+		sess.TargetPending = false
+		if pin := strings.TrimSpace(sess.PinnedExpert); dec.Target != pin {
+			dec.Target = pin
+			dec.Source = "pin"
+			dec.Reason = "钉专家 " + pin + " 免目标确认直派（target_scope=none）"
+		}
+		dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "目标确认豁免", Hit: true, Winner: true,
+			Detail: "钉专家声明无需主机/集群目标（target_scope=none），免反问直派"})
+		return false
+	}
 	if hitTargetCue(lower, targetLocalCues) {
 		s.applyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "文本命中本机词面，目标=本机")
 		return false
@@ -302,6 +324,18 @@ func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decisio
 	}
 }
 
+// pinnedNoneScope 钉专家是否声明免目标（agent.yaml target_scope: none，批次二百二十五）。
+// 判定与豁免分离：反问闸内豁免会覆写决策（直派钉的专家），迁移守卫只读判定。
+// Reg 为空（降级装配/单测）= false 维持现行为。
+func (s *Scheduler) pinnedNoneScope(sess *model.Session) bool {
+	pin := strings.TrimSpace(sess.PinnedExpert)
+	if pin == "" || s.d().Reg == nil {
+		return false
+	}
+	def, ok := s.d().Reg.Get(pin)
+	return ok && def.TargetScope == agents.TargetScopeNone
+}
+
 // maybeTargetMigrate 多轮目标迁移（意图驱动创建的后续轮延伸）：会话目标已定后，后续
 // 轮文本显式点名**另一个**目标（IP/主机名/集群凭证，精度依次可控）时随迁——否则流程
 // 仍跑在旧目标上，「再看看 10.0.0.5」被静默无视，错目标比反问更糟。保守闸五重：
@@ -311,6 +345,12 @@ func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decisio
 // 反问轮不迁。集群迁移复用 applyTargetEndpoint（补粘/路由覆盖语义同消解）。
 func (s *Scheduler) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower, history string) {
 	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) || history == "" {
+		return
+	}
+	// none-scope 钉会话不迁目标（批次二百二十五）：CI/外部系统会话文本天然引用
+	// IP/主机名（流水线跑在哪台机器、job 在哪个 runner）——迁了反而给会话安上
+	// 假目标锚点，采集面被引去无关主机。
+	if s.pinnedNoneScope(sess) {
 		return
 	}
 	switch dec.Target {

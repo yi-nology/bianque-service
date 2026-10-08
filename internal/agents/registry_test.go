@@ -36,3 +36,25 @@ func TestPromptIncludesEngineKindRejected(t *testing.T) {
 		t.Fatalf("engine 声明 prompt_includes 应启动失败, got %v", err)
 	}
 }
+
+// TestTargetScopeValidation target_scope 声明校验（批次二百二十五）：none 合法、
+// 未知值启动失败、空=缺省 host 语义。
+func TestTargetScopeValidation(t *testing.T) {
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: "imports/ci-analyst", Name: "CI", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1, TargetScope: agents.TargetScopeNone},
+	}, 5)
+	if err != nil {
+		t.Fatalf("target_scope=none 应合法: %v", err)
+	}
+	def, ok := reg.Get("imports/ci-analyst")
+	if !ok || def.TargetScope != agents.TargetScopeNone {
+		t.Fatalf("声明应原样入册: %+v", def)
+	}
+	if _, err = agents.NewRegistry([]*agents.AgentDef{
+		{Slug: "x", Name: "x", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "p.md", MaxIterations: 1, TargetScope: "host"},
+	}, 5); err == nil || !strings.Contains(err.Error(), "target_scope 非法") {
+		t.Fatalf("未知 target_scope 应启动失败, got %v", err)
+	}
+}

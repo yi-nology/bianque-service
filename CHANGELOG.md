@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-08 · 批次二百二十五 · 目标确认闸域感知豁免（target_scope 声明制）
+
+### Added
+- **agent.yaml 新增可选声明 `target_scope: none`**（AgentDef.TargetScope，NewRegistry
+  校验唯一合法值）：声明「本专家不需要主机/集群诊断目标」（CI/外部系统域，工作对象是
+  凭证实例/API 面）。缺省空=现行为（需要目标锚点，悬空即反问），零存量影响。
+- **目标确认反问闸域感知豁免**（scheduler/maybeTargetClarify）：人工钉 none-scope
+  专家建会话 → 免「本机/远程主机/K8s」三选一反问，清待确认位（host/cluster 保持创建
+  空值）并本轮直派钉的专家（Source=pin，仿集群分支的直派覆盖语义）；repairCue 改派
+  workflow/heal-plan 的修复交接不覆写（出域语义维持）。webhook 机器身份会话创建面
+  本就豁免，此改动只影响人工入口。
+- **多轮目标迁移守卫**（maybeTargetMigrate）：none-scope 钉会话不迁目标——CI 会话
+  文本天然引用 IP/主机名（流水线跑在哪台机器），迁移会给会话安上假目标锚点。
+
+### Fixed
+- **215 实弹 sess-1008-kedd4cnp 两缺陷**：①人工钉 om-gitlab-ci-analyst（CI 失败深诊）
+  被目标反问闸拦下（三选一与 CI 场景语义错配，entry=query 也躲不开）——本批根修；
+  ②反问恢复注入后落 fault-diagnosis 主机链错域全套工作流+真审批单（54 LLM/72 万
+  tokens，已 cancel）——随①消失（此类会话不再进反问态，钉的专家首轮即接管）。
+- 消费侧：bianque-hub-inner om-gitlab-ci 0.1.3 专家 agent.yaml 声明
+  `target_scope: none`（0.1.2 已被并行会话 prompt 呈现规范 400dc1f 占用，顺延）。
+
+### Tests
+- registry：target_scope 校验三态（none 入册/未知值启动失败/空缺省）。
+- scheduler：TestMaybeTargetClarifyNoneScopePin 四面（免反问直派+落库清位/heal-plan
+  交接不覆写/非 none-scope 照旧反问/迁移守卫）。
+
 ## [Phase④] - 2026-10-07 · 批次二百一十八 · 多轮结论驻留+处置词面+报告协议措辞
 
 ### Fixed

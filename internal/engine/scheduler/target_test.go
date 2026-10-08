@@ -629,3 +629,79 @@ func TestRepairHandoffEscape(t *testing.T) {
 		t.Fatal("词族判定异常")
 	}
 }
+
+// TestMaybeTargetClarifyNoneScopePin 钉专家 target_scope=none 免目标确认（批次二百二十五）：
+// 免反问+本轮直派钉的专家+待确认位清零落库；heal-plan 修复交接不覆写；未钉专家不触发；
+// 迁移守卫（CI 文本里的 IP 不给会话安假目标）。
+func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	pin := "imports/om-gitlab-ci-analyst"
+	reg, err := agents.NewRegistry([]*agents.AgentDef{
+		{Slug: pin, Name: "GitLab CI 问题定位专家", Layer: "expert", Kind: agents.KindLLM,
+			PromptFile: "prompt.md", MaxIterations: 1, TargetScope: agents.TargetScopeNone},
+	}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Reg: reg})
+
+	// ① 免反问+直派钉的专家+待确认位清零（含落库——重启后不得复活反问）。
+	sess := &model.Session{SessionID: "t-none-1", PinnedExpert: pin, TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: "workflow/fault-diagnosis", Reason: "故障链"}
+	if s.maybeTargetClarify(ctx, db, &dec, sess, "流水线 #17395 失败了请定位", strings.ToLower("流水线 #17395 失败了请定位")) {
+		t.Fatal("none-scope 钉专家不应反问")
+	}
+	if dec.Target != pin || dec.Source != "pin" {
+		t.Fatalf("应直派钉的专家: %+v", dec)
+	}
+	if sess.TargetPending {
+		t.Fatal("待确认位应清零")
+	}
+	var got model.Session
+	if err := db.First(&got, "session_id = ?", "t-none-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.TargetPending {
+		t.Fatal("待确认位应落库清零")
+	}
+
+	// ② repairCue 改派 heal-plan 的交接不覆写（修复诉求本就出域）。
+	sess2 := &model.Session{SessionID: "t-none-2", PinnedExpert: pin, TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec2 := Decision{Target: "workflow/heal-plan"}
+	s.maybeTargetClarify(ctx, db, &dec2, sess2, "帮我修复", strings.ToLower("帮我修复"))
+	if dec2.Target == pin {
+		t.Fatal("heal-plan 交接不应被覆写回钉的专家")
+	}
+
+	// ③ 钉专家非 none-scope（普通专家）→ 反问闸照旧（无目标信号输入打笼统反问；
+	// 集群词面会走唯一凭证直绑的既有消解路径，不属本闸断言面）。
+	sess3 := &model.Session{SessionID: "t-none-3", PinnedExpert: "specialists/k8s-health", TargetPending: true, Creator: "user-1"}
+	if err := db.Create(sess3).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec3 := Decision{Target: "workflow/fault-diagnosis"}
+	if !s.maybeTargetClarify(ctx, db, &dec3, sess3, "帮我排查一下这个故障", strings.ToLower("帮我排查一下这个故障")) {
+		t.Fatal("非 none-scope 钉专家应照旧反问")
+	}
+	if dec3.Action != "clarify" {
+		t.Fatalf("应改写为反问: %+v", dec3)
+	}
+
+	// ④ 迁移守卫：CI 会话文本点名 IP 不迁（host 保持空，不安装假目标锚点）。
+	sess4 := &model.Session{SessionID: "t-none-4", PinnedExpert: pin, TargetPending: false, Creator: "user-1"}
+	if err := db.Create(sess4).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec4 := Decision{}
+	s.maybeTargetMigrate(ctx, db, &dec4, sess4, strings.ToLower("再看看 10.20.0.5 的负载"), "上一轮历史")
+	if sess4.Host != "" {
+		t.Fatalf("none-scope 钉会话不应迁移目标: host=%q", sess4.Host)
+	}
+}

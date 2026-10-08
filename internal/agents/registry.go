@@ -32,6 +32,10 @@ const (
 	KindStub   = "stub"   // 占位专家：固定低置信报告，验证协议往返
 )
 
+// TargetScopeNone agent.yaml target_scope 声明值：本专家不需要主机/集群诊断目标
+// （CI/外部系统域）——钉该专家的人工会话免目标确认反问（批次二百二十五）。
+const TargetScopeNone = "none"
+
 // BuiltinServerName 内置工具保留 server 名（批次五十三续）：tools 授予
 // `server: platform` 时，Allow 按名解析平台内置工具注册表（script_validate/
 // search_knowledge/web_search 等），不经 MCP 池、不受 mcp 启停影响。按 slug 的
@@ -74,7 +78,13 @@ type AgentDef struct {
 	// SpawnableBy spawn 白名单（批次二百零九 R4 二期/GE 二期，spec §3.4）：声明「谁可以
 	// spawn 本专家」——调用方 slug 列表。空=无人可派（缺省拒，权限即拓扑：spawn 自由度
 	// 只来自声明，不来自工具面持有）。未声明调用方一律 dispatch_agent 拒。
-	SpawnableBy []string          `yaml:"spawnable_by"`
+	SpawnableBy []string `yaml:"spawnable_by"`
+	// TargetScope 目标作用域声明（批次二百二十五）：none=本专家不需要主机/集群诊断目标
+	//（工作对象是凭证实例/API 面的 CI、外部系统域）——人工钉专家会话免目标确认反问、
+	// 本轮直派钉的专家（scheduler/maybeTargetClarify 消费；webhook 机器身份会话本就
+	// 不进反问闸，此声明只影响人工入口）。空=缺省 host 语义（需要目标锚点，目标悬空
+	// 即反问，现行为）。合法值仅 ""|none（NewRegistry 校验）。
+	TargetScope string            `yaml:"target_scope"`
 	Extras      map[string]string `yaml:"-"` // ui.yaml extra_fields（名册卡片增强，spec §6）
 	baseDir     string            `yaml:"-"` // 资产解析基目录（包内相对路径的根）
 }
@@ -166,6 +176,9 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 		}
 		if def.Kind == KindLLM && def.MaxIterations <= 0 {
 			return nil, fmt.Errorf("%s: kind=llm 必须声明正整数 max_iterations", def.Slug)
+		}
+		if def.TargetScope != "" && def.TargetScope != TargetScopeNone {
+			return nil, fmt.Errorf("%s: target_scope 非法 %q（当前仅 none=免主机/集群目标确认）", def.Slug, def.TargetScope)
 		}
 		if _, dup := reg.bySlug[def.Slug]; dup {
 			return nil, fmt.Errorf("slug 重复: %s", def.Slug)

@@ -354,7 +354,8 @@ export interface FailureChain {
 }
 
 // 链话术词表：按事件类型的确定性短语；未收录类型回落事件类型字面。
-const CHAIN_LABELS: Record<string, string> = {
+// 导出=批次二百三十一瀑布图旗标共用话术（「时间线上这点叫什么」与红线单源）。
+export const CHAIN_LABELS: Record<string, string> = {
   execution_error: '受审执行失败',
   tool_result: '工具报错',
   mcp_pool_error: 'MCP 池故障',
@@ -371,7 +372,24 @@ const CHAIN_LABELS: Record<string, string> = {
 // 只收 error 会让失败会话的链常只剩终止一节（真机 sess-1008-sfqyvpag 实证：眶额叶
 // report_violation 在场却没进链）。这四类按类型收录（不问 level）——有损/拦截/降级
 // 本身就是病灶语音。
-const CHAIN_WARN_TYPES = new Set(['report_violation', 'execution_degraded', 'chain_execute_blocked', 'notify_skipped']);
+export const CHAIN_WARN_TYPES = new Set(['report_violation', 'execution_degraded', 'chain_execute_blocked', 'notify_skipped']);
+
+// chainHit 单链节判据（error 级/失败收口 ∪ warn 高信号 ∪ 失败收尾）——failureChain
+// 与瀑布图异常旗标（二百三十一）共用，判据只此一处。
+export function chainHit(ev: WireEvent): boolean {
+  if (eventIsAnomaly(ev)) return true;
+  if (CHAIN_WARN_TYPES.has(ev.type)) return true;
+  return ev.type === 'session_finished' && typeof ev.payload?.error === 'string' && !!ev.payload.error;
+}
+
+// chainWindowStart 末轮锚点（二百二十七纪律）：链/旗标都只看最后一个轮次
+// （user_input/session_created 锚之后），跨轮串因果是假线。
+export function chainWindowStart(window: WireEvent[]): number {
+  for (let i = window.length - 1; i >= 0; i--) {
+    if (window[i].type === 'user_input' || window[i].type === 'session_created') return i;
+  }
+  return 0;
+}
 
 // regionShortLabel 「小脑·工具 MCP」→「小脑」（话术/环节章用短名）。
 export function regionShortLabel(key: string): string {
@@ -383,23 +401,12 @@ export function failureChain(events: WireEvent[], cutoff: number): FailureChain 
   const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
   // 末轮限制（二百二十七）：链只看最后一个轮次（user_input/session_created 锚之后）——
   // 跨轮串线会把第 1 轮的工具报错和第 3 轮的失败连成因果假线；排障问的是「这一轮为什么失败」。
-  let start = 0;
-  for (let i = window.length - 1; i >= 0; i--) {
-    if (window[i].type === 'user_input' || window[i].type === 'session_created') {
-      start = i;
-      break;
-    }
-  }
+  const start = chainWindowStart(window);
   const hops: ChainHop[] = [];
   window.forEach((ev, i) => {
     if (i < start) return;
-    let hit = false;
-    if (eventIsAnomaly(ev)) hit = true;
-    // warn 级高信号（二百二十七）：有损/拦截/降级按类型收录，不问 level
-    else if (CHAIN_WARN_TYPES.has(ev.type)) hit = true;
-    // 终点：失败收尾（真实载荷 {error} 键；正常收尾不进链）
-    else if (ev.type === 'session_finished' && typeof ev.payload?.error === 'string' && ev.payload.error) hit = true;
-    if (!hit) return;
+    // 判据单源化（二百三十一）：chainHit=error/失败收口 ∪ warn 高信号 ∪ 失败收尾
+    if (!chainHit(ev)) return;
     const region = regionOf(ev.type);
     if (!region) return;
     hops.push({

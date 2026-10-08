@@ -8,6 +8,10 @@
 // 二百二十二=病灶链（失败链红线+话术+跳第一处异常）+截断显形+量纲层（token 代谢
 // 面板/审批等待量化/工具时延 top-N/环节章回）。
 // 二百二十四=AI 解读（服务端链节+LLM 润色）+token 量纲切换（环节触面分摊）+缩放平移。
+// 二百三十一=故障时间线瀑布图（scrubber 上方墙钟轴：环节行/审批琥珀 span/链节红旗标
+// +事件密度带，点击任意位置回放轴定位；判据与红线单源，模型在 utils/waterfall.ts）
+// +连线治理（通路直线→贝塞尔+端点缩到圆缘+未点亮骨架默认隐藏；病灶链 polyline→平滑
+// 曲线段+方向箭头+hop 序号）+代谢行/慢工具列表升级比例条。
 // 缩放平移（二百二十四用户拍板翻案原「禁缩放」纪律）：ctrl/cmd+滚轮缩放+背景拖拽
 // 平移+双击复位——裸滚仍归页面滚动（原禁令的真实关切保持不放行）。
 // 数据源=useSessionStore 事件窗（回放自水合，打开历史会话同样可看）。
@@ -50,6 +54,15 @@ import {
   topRegionShare,
   unmappedEvents,
 } from '../../utils/brain';
+import {
+  buildWaterfall,
+  cutoffForTimeMs,
+  fmtDur,
+  timeTicks,
+  utcHMS,
+  WF_DENSITY_BUCKETS,
+  type WaterfallModel,
+} from '../../utils/waterfall';
 import { formatTokens } from '../../utils/usage';
 import type { WireEvent } from '../../types/domain';
 
@@ -249,6 +262,21 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const chainActive = !!chain && chain.regions.length >= 2; // 单点不成链（只有失败收尾时只出话术不出红线）
   const burn = useMemo(() => regionTokenBurn(events, cutoff), [events, cutoff]);
   const maxBurn = Math.max(1, ...burn);
+  // 脑区半径单源（二百三十一）：连线/病灶链/圆盘三处同公式（r=12+18*mag，量纲切换同步）
+  // ——连线端点要贴到圆缘，各处各自算会漂。
+  const radii = useMemo(() => {
+    const map = new Map<string, number>();
+    activities.forEach((a, i) => {
+      const mag = metric === 'tokens' ? Math.sqrt((burn[i] ?? 0) / maxBurn) : a.magnitude;
+      map.set(a.region.key, 12 + 18 * mag);
+    });
+    return map;
+  }, [activities, metric, burn, maxBurn]);
+  // 故障时间线模型（二百三十一）：cutoff 联动（截断点右移=窗尾推进=图跟着长）
+  const wf = useMemo(
+    () => buildWaterfall(events, cutoff, steps.map((s) => ({ id: s.id, agent_slug: s.agent_slug, status: s.status }))),
+    [events, cutoff, steps],
+  );
   // AI 解读取数（链在才可点；服务端无链=空串给提示）
   const loadNarrative = () => {
     if (narrLoading || !chain) return;
@@ -530,33 +558,25 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           role="img"
           aria-label="诊断大脑脑图（ctrl+滚轮缩放，背景拖拽平移，双击复位）"
         >
+          <defs>
+            {/* 病灶链方向箭头（二百三十一）：markerUnits=userSpaceOnUse 不随线宽缩放 */}
+            <marker id="bq-chain-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill={STATUS_COLORS.error} />
+            </marker>
+          </defs>
           {/* 脑形剪影：大脑主体+独立小脑+斜出脑干+脑沟装饰线（批次一百五十六形象化——区在脑中） */}
           <path d={BRAIN_MAIN} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />
           <path d={BRAIN_CEREBELLUM} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />
           <path d={BRAIN_STEM} fill="rgba(127,127,127,0.05)" stroke="var(--border)" strokeWidth={1.6} />
           <path d={BRAIN_GROOVES} fill="none" stroke="rgba(127,127,127,0.22)" strokeWidth={1.2} />
           <path d={BRAIN_CEREB_GROOVES} fill="none" stroke="rgba(127,127,127,0.22)" strokeWidth={1.2} />
-          {/* 调度通路族谱：未点亮画极淡解剖骨架（9 区不再孤悬），点亮宽度=流量+虚线流动=信号传导 */}
+          {/* 调度通路族谱（二百三十一治理后）：只画窗内有流量的通路，贝塞尔贴圆缘 */}
           {pathways.map((pw) => (
-            <PathwayLine key={pw.pathway.key} pw={pw} activities={activities} />
+            <PathwayLine key={pw.pathway.key} pw={pw} activities={activities} radii={radii} />
           ))}
-          {/* 病灶链红线（批次二百二十二）：失败传导路径按窗内时序连病灶区，非病灶区压暗——
-              「哪里出的事」从脑区红环升级为「怎么传到死的」 */}
-          {chainActive && (
-            <polyline
-              points={chain!.regions
-                .map((k) => activities.find((a) => a.region.key === k)?.region)
-                .filter(Boolean)
-                .map((r) => `${r!.x},${r!.y}`)
-                .join(' ')}
-              fill="none"
-              stroke={STATUS_COLORS.error}
-              strokeWidth={2.2}
-              strokeDasharray="7 5"
-              opacity={0.85}
-              className="brain-flow"
-            />
-          )}
+          {/* 病灶链红线（批次二百二十二；二百三十一逐跳有向曲线段+箭头+hop 序号）：
+              失败传导路径按窗内时序连病灶区，非病灶区压暗——「怎么传到死的」有向可读 */}
+          {chainActive && chain && <ChainLine chain={chain} activities={activities} radii={radii} />}
           {/* 当前事件涟漪：回放/拖动/实时流每帧在落点脑区扩散一圈（key=事件 id 重触发） */}
           {currentRegion && current && (
             <circle
@@ -573,8 +593,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           {activities.map(({ region, count, magnitude, recent }) => {
             const color = GROUP_COLORS[region.group];
             const idx = REGION_DEFS.findIndex((x) => x.key === region.key);
-            const mag = metric === 'tokens' ? Math.sqrt((burn[idx] ?? 0) / maxBurn) : magnitude;
-            const r = 12 + 18 * mag;
+            const r = radii.get(region.key) ?? 12;
             const active = count > 0;
             const hover = recent.map(eventCardText).join('\n');
             const tip = metric === 'tokens' ? `token≈${formatTokens(burn[idx] ?? 0)}（环节触面事件数加权口径）\n${hover}` : hover;
@@ -648,12 +667,23 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             <StatsLine stats={panelStats} />
             {selected === 'cerebellum' && latTop.length > 0 && (
               <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6, lineHeight: 1.7 }}>
-                <div style={{ fontWeight: 600 }}>慢工具 top{latTop.length}</div>
-                {latTop.map((t) => (
-                  <div key={t.tool} className="mono">
-                    {t.tool} · {t.totalMs >= 1000 ? `${(t.totalMs / 1000).toFixed(1)}s` : `${t.totalMs}ms`} / {t.count} 次 · max {t.maxMs}ms
-                  </div>
-                ))}
+                <div style={{ fontWeight: 600 }}>慢工具 top{latTop.length}（条长=合计占比）</div>
+                {latTop.map((t) => {
+                  const share = t.totalMs / Math.max(1, latTop[0].totalMs);
+                  return (
+                    <div key={t.tool} className="mono" title={`${t.tool} · 合计 ${t.totalMs}ms / ${t.count} 次 · max ${t.maxMs}ms`}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.tool}</span>
+                        <span style={{ flexShrink: 0 }}>
+                          {t.totalMs >= 1000 ? `${(t.totalMs / 1000).toFixed(1)}s` : `${t.totalMs}ms`} / {t.count} 次 · max {t.maxMs}ms
+                        </span>
+                      </div>
+                      <div style={{ height: 3, background: 'var(--border)', borderRadius: 2, overflow: 'hidden' }}>
+                        <div style={{ width: `${Math.round(share * 100)}%`, height: '100%', background: '#fa8c16' }} />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
             {selected === 'basal' && waits.waits.length > 0 && (
@@ -751,9 +781,11 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         )}
       </div>
 
-      {/* 环节章回条（批次二百二十二）：回放从「第 837 条事件」变成「第 3 环在思考」——
-          点击跳章，当前章高亮；≥2 章才显形（单环节会话没有章节语义） */}
-      {segments.length >= 2 && (
+      {/* 故障时间线（批次二百三十一）：墙钟瀑布轴——环节=行/审批=琥珀 span/链节=红旗标/
+          密度=背景带；取代并加厚章回条的「第 3 环在思考」（同一跳转语义，外加真实时长）。
+          模型 null（全窗无有效时戳/零事件）回退纯章回条 */}
+      {wf && wf.lanes.length >= 2 && <TimelineWaterfall model={wf} playMs={current ? Date.parse(current.occurred_at) : NaN} onSeekMs={(ms) => { setPlaying(false); setCutoff(cutoffForTimeMs(events, ms)); }} />}
+      {(!wf || wf.lanes.length < 2) && segments.length >= 2 && (
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' }}>
           {segments.length > 16 && (
             <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', padding: '1px 4px', alignSelf: 'center' }}>
@@ -762,14 +794,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           )}
           {segments.slice(0, 16).map((seg, i) => {
             const current = cutoff - 1 >= seg.startIndex && cutoff - 1 <= seg.endIndex;
-            const color =
-              seg.status === 'failed'
-                ? STATUS_COLORS.error
-                : seg.status === 'running' || seg.status === 'waiting_approval'
-                  ? '#1677ff'
-                  : seg.status === 'succeeded'
-                    ? '#52c41a'
-                    : 'var(--text-secondary)';
+            const color = statusColor(seg.status);
             return (
               <Tooltip key={`${seg.stepId}:${i}`} title={`环节 ${seg.stepId} · ${seg.slug}${seg.status ? ` · ${seg.status}` : ''}——点击回放轴跳到本章开头`}>
                 <span
@@ -859,10 +884,26 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           )}
         </div>
       )}
-      {/* 代谢行（批次二百二十二）：谁在烧 token——llm_usage 按 agent 聚合 top3 */}
+      {/* 代谢行（批次二百二十二；二百三十一升级比例条）：谁在烧 token——llm_usage
+          按 agent 聚合 top3，条长=占首位比（「谁烧得多」不用心算数字） */}
       {metab.length > 0 && (
-        <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          代谢 {formatTokens(metabTotal)} tok · {metab.map((r) => `${r.agent.split('/').pop()} ${formatTokens(r.prompt + r.completion)}×${r.calls}`).join(' · ')}
+        <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', lineHeight: 1.5 }}>
+          <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>代谢 {formatTokens(metabTotal)} tok</div>
+          {metab.map((r) => {
+            const v = r.prompt + r.completion;
+            const share = v / Math.max(1, metab[0].prompt + metab[0].completion);
+            return (
+              <div key={r.agent} style={{ display: 'flex', gap: 6, alignItems: 'center' }} title={`${r.agent} · ${r.model || '—'} · ${r.calls} 次`}>
+                <span style={{ width: 90, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.agent.split('/').pop()}</span>
+                <span style={{ flexShrink: 0 }}>
+                  {formatTokens(v)}×{r.calls}
+                </span>
+                <div style={{ flex: 1, minWidth: 0, height: 5, background: 'var(--border)', borderRadius: 3, overflow: 'hidden' }}>
+                  <div style={{ width: `${Math.round(share * 100)}%`, height: '100%', background: '#52c41a' }} />
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
       <div style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', opacity: 0.7 }}>
@@ -873,35 +914,275 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
 }
 
 // ── 渲染辅助（保持组件体清爽；纯展示判断不放 utils/brain.ts）───────────────────
-// PathwayLine 通路连线：几何由两端脑区解剖位决定；未点亮=极淡骨架，点亮宽度随流量。
-function PathwayLine({ pw, activities }: { pw: PathwayState; activities: RegionActivity[] }) {
+// PathwayLine 通路连线（二百三十一连线治理）：直线→贝塞尔，端点从圆心缩到**圆缘**
+//（不再穿圆糊标签）；未点亮=窗内零流量→不画（骨架虚线原为「区不孤悬」的二期装饰，
+// 实测 8 条常驻淡线加重「绕」且无信息量——亮线才有语义）。弓向按通路 key 定死
+//（from/to 互换同一条弧），宽度/透明度仍随流量。
+function bowSign(key: string): number {
+  let h = 0;
+  for (const c of key) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return (h & 1) === 0 ? 1 : -1;
+}
+
+function PathwayLine({ pw, activities, radii }: { pw: PathwayState; activities: RegionActivity[]; radii: Map<string, number> }) {
+  if (pw.count === 0) return null;
   const from = activities.find((a) => a.region.key === pw.pathway.from)?.region;
   const to = activities.find((a) => a.region.key === pw.pathway.to)?.region;
   if (!from || !to) return null;
-  const lit = pw.count > 0;
-  const color = GROUP_COLORS[to.group];
+  const rFrom = radii.get(from.key) ?? 12;
+  const rTo = radii.get(to.key) ?? 12;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const x1 = from.x + ux * (rFrom + 3);
+  const y1 = from.y + uy * (rFrom + 3);
+  const x2 = to.x - ux * (rTo + 6);
+  const y2 = to.y - uy * (rTo + 6);
+  const bow = Math.min(64, Math.max(14, len * 0.16)) * bowSign(pw.pathway.key);
+  const cx = (x1 + x2) / 2 - uy * bow;
+  const cy = (y1 + y2) / 2 + ux * bow;
   return (
-    <line
-      x1={from.x}
-      y1={from.y}
-      x2={to.x}
-      y2={to.y}
-      stroke={color}
-      strokeWidth={lit ? 1.4 + 2.6 * pw.intensity : 1}
+    <path
+      d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
+      fill="none"
+      stroke={GROUP_COLORS[to.group]}
+      strokeWidth={1.4 + 2.6 * pw.intensity}
       strokeDasharray="6 4"
-      opacity={lit ? 0.18 + 0.42 * pw.intensity : 0.07}
-      className={lit ? 'brain-flow' : undefined}
+      opacity={0.28 + 0.42 * pw.intensity}
+      className="brain-flow"
     >
       <title>{`${pw.pathway.label} · ${pw.count} 条`}</title>
-    </line>
+    </path>
   );
 }
 
-// fmtDur 等待时长人话（60000→「1min0s」，59000→「59s」）。
-function fmtDur(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s >= 60) return `${Math.floor(s / 60)}min${s % 60}s`;
-  return `${s}s`;
+// ChainLine 病灶链（二百三十一连线治理）：单条 polyline→逐 hop 曲线段——每段自带
+// 方向箭头（时序因果「怎么传到死的」有向可读），弓向按段奇偶交替成 S 形（相邻段
+// 不再叠直线）；端点贴圆缘+箭头顶缘不穿圆；hop 序号徽标钉在段起点圆缘上（数到几
+// 就是第几跳）。压暗非链区/红线仍走病灶链原语义不变。
+function ChainLine({ chain, activities, radii }: { chain: NonNullable<ReturnType<typeof failureChain>>; activities: RegionActivity[]; radii: Map<string, number> }) {
+  const pts = chain.regions
+    .map((k) => activities.find((a) => a.region.key === k)?.region)
+    .filter((r): r is NonNullable<typeof r> => !!r);
+  const segs: { d: string; x: number; y: number; idx: number }[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const from = pts[i];
+    const to = pts[i + 1];
+    const rFrom = radii.get(from.key) ?? 12;
+    const rTo = radii.get(to.key) ?? 12;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const x1 = from.x + ux * (rFrom + 4);
+    const y1 = from.y + uy * (rFrom + 4);
+    const x2 = to.x - ux * (rTo + 9); // 箭头顶到圆缘，线尾再让一档
+    const y2 = to.y - uy * (rTo + 9);
+    const bow = Math.min(34, len * 0.14) * (i % 2 === 0 ? 1 : -1);
+    segs.push({ d: `M ${x1} ${y1} Q ${(x1 + x2) / 2 - uy * bow} ${(y1 + y2) / 2 + ux * bow} ${x2} ${y2}`, x: x1, y: y1, idx: i });
+  }
+  return (
+    <g>
+      {segs.map((s) => (
+        <path
+          key={s.idx}
+          d={s.d}
+          fill="none"
+          stroke={STATUS_COLORS.error}
+          strokeWidth={2.2}
+          strokeDasharray="7 5"
+          opacity={0.85}
+          className="brain-flow"
+          markerEnd="url(#bq-chain-arrow)"
+        >
+          <title>{`病灶链第 ${s.idx + 1} 跳 → ${s.idx + 2} 跳`}</title>
+        </path>
+      ))}
+      {segs.map((s) => (
+        <g key={`b${s.idx}`} pointerEvents="none">
+          <circle cx={s.x} cy={s.y} r={7} fill={STATUS_COLORS.error} opacity={0.92} />
+          <text x={s.x} y={s.y + 3.5} textAnchor="middle" fontSize={9} fontWeight={700} fill="#fff">
+            {s.idx + 1}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
+}
+
+// statusColor 环节状态色（二百二十二章回条与二百三十一瀑布行同源语义：失败红/进行中
+// 蓝/成功绿/未知灰）。
+function statusColor(status: string): string {
+  return status === 'failed'
+    ? STATUS_COLORS.error
+    : status === 'running' || status === 'waiting_approval'
+      ? '#1677ff'
+      : status === 'succeeded'
+        ? '#52c41a'
+        : 'var(--text-secondary)';
+}
+
+// TimelineWaterfall 故障时间线（批次二百三十一）：scrubber 上方的墙钟瀑布轴。
+// 行=环节章回（长度=时长占比、色=状态）、琥珀横带=审批等待 span（「19min0s 无人批」
+// 从文字变一根条）、红竖线+顶部旗=链节时刻（判据与脑图红线单源 chainHit）、底部=事件
+// 密度带、游标=回放当前事件。点击/拖拽=时间→cutoff 反查联动回放轴。模型纯派生
+// utils/waterfall.ts，这里只画不算。
+const WF_W = 760;
+const WF_PADL = 108; // 行标签列
+const WF_PADR = 12;
+const WF_INNER = WF_W - WF_PADL - WF_PADR;
+const WF_AXIS_H = 14;
+const WF_LANE_H = 15;
+const WF_APPR_H = 14;
+const WF_DENS_H = 12;
+
+function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel; playMs: number; onSeekMs: (ms: number) => void }) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const span = Math.max(1, model.t1 - model.t0);
+  const xOf = (ms: number) => WF_PADL + ((ms - model.t0) / span) * WF_INNER;
+  const lanesH = model.lanes.length * WF_LANE_H;
+  const yAppr = WF_AXIS_H + lanesH + 3;
+  const yDens = yAppr + (model.approvals.length ? WF_APPR_H + 3 : 0);
+  const H = yDens + WF_DENS_H + 4;
+  const ticks = timeTicks(model.t0, model.t1);
+
+  // 点击/拖拽定位：px→viewBox→时刻→cutoff（与 scrubber 同一条回放轴，非第二套时钟）
+  const seekAt = (clientX: number) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const vx = ((clientX - rect.left) / rect.width) * WF_W;
+    onSeekMs(model.t0 + ((vx - WF_PADL) / WF_INNER) * span);
+  };
+  const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if ((e.target as Element).closest('[data-lane]')) return; // 行点击=跳章首，自有语义
+    seekAt(e.clientX);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.buttons & 1) seekAt(e.clientX);
+  };
+
+  return (
+    <div style={{ flex: 'none' }}>
+      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 2 }}>
+        故障时间线 · 全程 {fmtDur(model.t1 - model.t0)} · {model.lanesTotal} 章
+        {model.marks.length > 0 && <span style={{ color: STATUS_COLORS.error }}> · 链节 {model.marks.length}</span>}
+        {model.pendingApprovals > 0 && <span style={{ color: STATUS_COLORS.waiting }}> · 审批未决 {model.pendingApprovals}</span>}
+        <span style={{ opacity: 0.7 }}> · 点击定位回放</span>
+      </div>
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${WF_W} ${H}`}
+        width="100%"
+        style={{ display: 'block', cursor: 'crosshair', background: 'var(--chart-bg)', borderRadius: 6 }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        role="img"
+        aria-label="故障时间线：环节/审批/链节的墙钟瀑布轴，点击定位回放"
+      >
+        {/* 密度带（全窗事件在时间轴上的疏密——「卡住的空洞」与「刷屏的尖峰」一眼分开） */}
+        {model.density.map((d, i) => (
+          <rect
+            key={i}
+            x={WF_PADL + (i / WF_DENSITY_BUCKETS) * WF_INNER}
+            y={yDens}
+            width={Math.max(1.2, WF_INNER / WF_DENSITY_BUCKETS - 0.6)}
+            height={WF_DENS_H}
+            fill="var(--text-secondary)"
+            opacity={0.12 + 0.5 * d}
+          />
+        ))}
+        {/* 刻度竖线+时刻标 */}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={xOf(t)} x2={xOf(t)} y1={WF_AXIS_H - 2} y2={yDens} stroke="var(--grid-line, rgba(127,127,127,0.18))" strokeWidth={1} />
+            <text x={xOf(t)} y={9} textAnchor="middle" fontSize={9} fill="var(--text-secondary)" className="mono">
+              {utcHMS(t)}
+            </text>
+          </g>
+        ))}
+        {/* 审批等待带（琥珀 span） */}
+        {model.approvals.length > 0 && (
+          <>
+            <text x={WF_PADL - 6} y={yAppr + 10} textAnchor="end" fontSize={9} fill="var(--text-secondary)">
+              审批等待
+            </text>
+            {model.approvals.map((a, i) => (
+              <rect
+                key={i}
+                x={xOf(a.startMs)}
+                y={yAppr + 2}
+                width={Math.max(2, xOf(a.endMs) - xOf(a.startMs))}
+                height={WF_APPR_H - 4}
+                rx={2}
+                fill={STATUS_COLORS.waiting}
+                opacity={a.pending ? 0.95 : 0.55}
+              >
+                <title>
+                  {`审批 ${a.pending ? '未决' : '已裁'} · 等待 ${fmtDur(a.waitMs)}${a.riskLevel ? ` · ${a.riskLevel}` : ''}`}
+                </title>
+              </rect>
+            ))}
+          </>
+        )}
+        {/* 链节旗标（红竖线+顶部旗标；判据与脑图红线单源） */}
+        {model.marks.map((m, i) => (
+          <g key={i} pointerEvents="none">
+            <line x1={xOf(m.timeMs)} x2={xOf(m.timeMs)} y1={WF_AXIS_H} y2={yDens} stroke={STATUS_COLORS.error} strokeWidth={1.2} opacity={0.55} strokeDasharray="3 3" />
+            <path d={`M ${xOf(m.timeMs) - 4} ${WF_AXIS_H - 3} h 8 l -4 6 z`} fill={STATUS_COLORS.error}>
+              <title>{`${utcHMS(m.timeMs)} ${m.label}`}</title>
+            </path>
+          </g>
+        ))}
+        {/* 环节行（点击=跳该章首事件） */}
+        {model.lanes.map((l, i) => {
+          const y = WF_AXIS_H + i * WF_LANE_H;
+          const color = statusColor(l.status);
+          return (
+            <g
+              key={l.stepId}
+              data-lane={l.stepId}
+              style={{ cursor: 'pointer' }}
+              onClick={() => onSeekMs(l.startMs)}
+            >
+              <text x={WF_PADL - 6} y={y + 11} textAnchor="end" fontSize={9} fill="var(--text-secondary)">
+                {l.slug.split('/').pop()}
+              </text>
+              <rect
+                x={xOf(l.startMs)}
+                y={y + 3}
+                width={Math.max(2, xOf(l.endMs) - xOf(l.startMs))}
+                height={WF_LANE_H - 6}
+                rx={3}
+                fill={color}
+                opacity={0.82}
+              >
+                <title>{`${l.slug} · ${l.status || '—'} · ${fmtDur(l.endMs - l.startMs)} · ${l.count} 事件${l.anomaly ? ' · 含链节' : ''}`}</title>
+              </rect>
+              {l.anomaly && (
+                <circle cx={xOf(l.endMs)} cy={y + (WF_LANE_H - 6) / 2 + 3} r={2.6} fill={STATUS_COLORS.error} stroke="#fff" strokeWidth={0.8}>
+                  <title>链节落在此环节</title>
+                </circle>
+              )}
+            </g>
+          );
+        })}
+        {/* 回放游标：当前事件时刻（与 scrubber 双向联动——拖下面的滑杆这条会跟着走） */}
+        {Number.isFinite(playMs) && playMs >= model.t0 && playMs <= model.t1 && (
+          <line x1={xOf(playMs)} x2={xOf(playMs)} y1={2} y2={H - 2} stroke="#1677ff" strokeWidth={1.4} opacity={0.9} pointerEvents="none" />
+        )}
+        {model.lanesTotal > model.lanes.length && (
+          <text x={WF_W - WF_PADR} y={yDens + WF_DENS_H} textAnchor="end" fontSize={9} fill="var(--text-secondary)">
+            其余 {model.lanesTotal - model.lanes.length} 章未画
+          </text>
+        )}
+      </svg>
+    </div>
+  );
 }
 
 // StatsLine 聚合指标条：类型分布 top + 时间跨度 + 工具时延（小脑）

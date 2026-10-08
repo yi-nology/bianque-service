@@ -146,3 +146,34 @@ func TestBrainSvcNarrativeGuards(t *testing.T) {
 	// 无链会话=空串不报错（装配后）
 	// nlLLM 注入路径走 automation_nl 同款 router，这里只验守卫与空链短路
 }
+
+// TestBrainRegionMapParity 映射表锁（二百二十七）：Go 侧 brainRegionOf/brainHopLabel
+// 与前端 REGION_DEFS/CHAIN_LABELS 是两处人肉同步的镜像——本测锁关键锚点与总量，
+// 防意外删key/整簇丢失（新增事件类型的两处同改仍靠纪律，前端盲区徽标是 TS 侧运行时检测）。
+func TestBrainRegionMapParity(t *testing.T) {
+	critical := map[string]string{
+		"tool_result": "cerebellum", "tool_call": "cerebellum", "execution_error": "cerebellum",
+		"intent_routed": "thalamus", "dispatch_denied": "amygdala",
+		"step_started": "prefrontal", "session_finished": "prefrontal", "chain_parallel": "prefrontal",
+		"approval_requested": "basal", "approval_expired": "basal",
+		"verdict_judged": "orbitofrontal", "report_violation": "orbitofrontal",
+		"memory_recalled": "hippocampus", "reasoning": "language", "llm_usage": "language",
+		"step_finished": "language", "goal_set": "prospective",
+	}
+	for typ, want := range critical {
+		if got := brainRegionOf[typ]; got != want {
+			t.Fatalf("brainRegionOf[%s]=%s want %s（与前端 REGION_DEFS 漂移）", typ, got, want)
+		}
+	}
+	if len(brainRegionOf) < 45 {
+		t.Fatalf("映射表被意外削减: len=%d", len(brainRegionOf))
+	}
+	for _, typ := range []string{"session_finished", "step_finished", "report_violation", "chain_execute_blocked"} {
+		if brainHopLabel[typ] == "" {
+			t.Fatalf("brainHopLabel 缺 %s（病灶话术词表漂移）", typ)
+		}
+	}
+	if len(brainChainWarnTypes) != 4 {
+		t.Fatalf("warn 链节集合应为 4 类: %d", len(brainChainWarnTypes))
+	}
+}

@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   approvalWaits,
+  BASELINE_MIN,
   baselineDelta,
   baselineMeanFor,
   distributionFromHistogram,
@@ -183,6 +184,31 @@ describe('brain 病灶链（批次二百二十二 P0）', () => {
     expect(chain.lastIndex).toBe(4);
   });
 
+  it('二百二十七：warn 级高信号进链（report_violation）+ 末轮限制（跨轮不串线）', () => {
+    // warn 级 report_violation 进链（真机 sess-1008-sfqyvpag 实证缺口）
+    const warnOnly = [
+      ev(1, 'user_input', { text: '问' }),
+      ev(2, 'report_violation', {}),
+      ev(3, 'session_finished', { error: 'x' }),
+    ];
+    const c1 = failureChain(warnOnly, 3)!;
+    expect(c1.regions).toEqual(['orbitofrontal', 'prefrontal']);
+    expect(c1.narrative).toContain('报告质量门拦截');
+    // 末轮限制：第 1 轮的工具报错不与第 2 轮的失败串线
+    const multi = [
+      ev(1, 'user_input', { text: '第一轮' }),
+      ev(2, 'tool_result', {}, 'error'),
+      ev(3, 'session_finished', { status: 'succeeded' }),
+      ev(4, 'user_input', { text: '第二轮' }),
+      ev(5, 'session_finished', { error: '预算耗尽' }),
+    ];
+    const c2 = failureChain(multi, 5)!;
+    expect(c2.regions).toEqual(['prefrontal']); // 只剩末轮终止，不串第 1 轮小脑
+    // 单轮（无 user_input 锚）全窗可见
+    const c3 = failureChain([ev(1, 'tool_result', {}, 'error'), ev(2, 'session_finished', { error: 'x' })], 2)!;
+    expect(c3.regions).toEqual(['cerebellum', 'prefrontal']);
+  });
+
   it('正常会话无链；正常收尾（{status}）不进链；cutoff 生效', () => {
     const ok = [ev(1, 'tool_result', { tool: 'x' }), ev(2, 'session_finished', { status: 'succeeded' })];
     expect(failureChain(ok, 2)).toBeNull();
@@ -258,6 +284,13 @@ describe('brain 代谢/审批等待/时延/章回（批次二百二十二 P1）'
       [...events, ev(5, 'session_finished', { error: 'x' }, 'info', t(50))], 5, Date.parse(t(999)),
     );
     expect(terminal.pendingMaxMs).toBe(10_000);
+    // 中途回放（二百二十七时轴修正）：同数组 cutoff=4/5 对照——回放切点按窗尾计（a2 等 0s），
+    // 实时边按现实时钟计（等 20s）；修复前两者同为 20s=回放轴被现实时钟夸大
+    const liveArr = [...events, ev(5, 'tool_result', {}, 'info', t(50))];
+    const mid = approvalWaits(liveArr, 4, Date.parse('2026-10-05T10:01:00Z'));
+    expect(mid.pendingMaxMs).toBe(0);
+    const live = approvalWaits(liveArr, 5, Date.parse('2026-10-05T10:01:00Z'));
+    expect(live.pendingMaxMs).toBe(20_000);
   });
 
   it('toolLatencyTop 按 tool 分组合计降序+max；无时延/无工具名的帧不计', () => {
@@ -343,7 +376,7 @@ describe('brain 基线云同步与参照（批次二百二十三 P2）', () => {
     const mean = meanOfSamples(samples)!;
     expect(mean[0]).toBeCloseTo(2);
     expect(mean[7]).toBeCloseTo(1);
-    expect(meanOfSamples(samples.slice(0, 2))).toBeNull();
+    expect(meanOfSamples(samples.slice(0, BASELINE_MIN - 1))).toBeNull(); // 不足门槛不出均值
   });
 });
 
@@ -477,6 +510,15 @@ describe('brain 量纲二：token 触面分摊（批次二百二十四）', () =
     expect(burn[idx('cerebellum')]).toBeCloseTo(1000);
     expect(burn[idx('language')]).toBeCloseTo(600 + 100 + 10);
     expect(burn[idx('thalamus')]).toBe(0);
+    // 加权分摊（二百二十七）：环节内 3 工具事件+1 推理 → 75/25 而非五五开
+    const weighted = [
+      mk(10, 'tool_call', 20), mk(11, 'tool_result', 20), mk(12, 'tool_result', 20),
+      mk(13, 'reasoning', 20),
+      mk(14, 'llm_usage', 20, { prompt_tokens: 400, completion_tokens: 0 }),
+    ];
+    const wb = regionTokenBurn(weighted, 5);
+    expect(wb[idx('cerebellum')]).toBeCloseTo(300);
+    expect(wb[idx('language')]).toBeCloseTo(100);
     // cutoff 截断生效
     const half = regionTokenBurn(events, 2);
     expect(half[idx('cerebellum')]).toBe(0);

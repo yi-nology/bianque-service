@@ -152,6 +152,12 @@ var brainRegionOf = map[string]string{
 	"report_delta": "language", "step_finished": "language", "llm_usage": "language", "notify_skipped": "language",
 }
 
+// brainChainWarnTypes warn 级高信号链节（对齐前端 CHAIN_WARN_TYPES，二百二十七）：
+// 有损/拦截/降级按类型收录不问 level——失败链常只剩终止一节的缺口 Go 侧同病同修。
+var brainChainWarnTypes = map[string]bool{
+	"report_violation": true, "execution_degraded": true, "chain_execute_blocked": true, "notify_skipped": true,
+}
+
 // brainHopLabel 病灶话术（对齐前端 CHAIN_LABELS）。
 var brainHopLabel = map[string]string{
 	"execution_error": "受审执行失败", "tool_result": "工具报错", "mcp_pool_error": "MCP 池故障",
@@ -174,7 +180,7 @@ func brainChainHops(events []model.Event) []BrainChainHop {
 	hops := make([]BrainChainHop, 0, 8)
 	for i := range events {
 		ev := events[i]
-		isAnomaly := ev.Level == "error"
+		isAnomaly := ev.Level == "error" || brainChainWarnTypes[ev.Type]
 		var detail string
 		var p map[string]any
 		_ = json.Unmarshal(ev.Payload, &p)
@@ -241,7 +247,12 @@ const brainNarrativePrompt = `你是运维诊断平台的复盘助手。下面�
 // Narrative 病灶链 AI 叙述：无链=空串；LLM 未装配=明示错误。终态会话结果缓存。
 func (s *BrainSvc) Narrative(ctx context.Context, sessionID string) (string, error) {
 	if c, ok := brainNarrativeCache.Load(sessionID); ok {
-		return c.(string), nil
+		// 续跑失效（二百二十七）：终态缓存在会话复活后是旧账——命中时核状态，非终态即弃
+		if sess, err := repo.GetSession(ctx, s.db, sessionID); err == nil && sess != nil && !isTerminalSessionStatus(sess.Status) {
+			brainNarrativeCache.Delete(sessionID)
+		} else {
+			return c.(string), nil
+		}
 	}
 	if s.nlLLM == nil {
 		return "", ekiterrors.NewBadRequestError("AI 叙述未装配（LLM 路由缺失）")

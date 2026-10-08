@@ -250,7 +250,7 @@ export interface BaselineSample {
 
 const BASELINE_KEY = 'bq_brain_baseline_v1';
 const BASELINE_CAP = 20; // 每桶保留最近 20 个样本
-const BASELINE_MIN = 3; // 样本达到 3 才出均值
+export const BASELINE_MIN = 3; // 样本达到 3 才出均值（图例「基线(n/3样)」提示用）
 
 export function regionDistribution(events: WireEvent[]): number[] {
   const dist = REGION_DEFS.map(() => 0);
@@ -367,6 +367,12 @@ const CHAIN_LABELS: Record<string, string> = {
   session_finished: '会话终止',
 };
 
+// warn 级高信号链节（二百二十七）：155 批对拍实证「正常链路 error 级几乎不发布」，
+// 只收 error 会让失败会话的链常只剩终止一节（真机 sess-1008-sfqyvpag 实证：眶额叶
+// report_violation 在场却没进链）。这四类按类型收录（不问 level）——有损/拦截/降级
+// 本身就是病灶语音。
+const CHAIN_WARN_TYPES = new Set(['report_violation', 'execution_degraded', 'chain_execute_blocked', 'notify_skipped']);
+
 // regionShortLabel 「小脑·工具 MCP」→「小脑」（话术/环节章用短名）。
 export function regionShortLabel(key: string): string {
   const r = REGION_DEFS.find((x) => x.key === key);
@@ -375,10 +381,22 @@ export function regionShortLabel(key: string): string {
 
 export function failureChain(events: WireEvent[], cutoff: number): FailureChain | null {
   const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  // 末轮限制（二百二十七）：链只看最后一个轮次（user_input/session_created 锚之后）——
+  // 跨轮串线会把第 1 轮的工具报错和第 3 轮的失败连成因果假线；排障问的是「这一轮为什么失败」。
+  let start = 0;
+  for (let i = window.length - 1; i >= 0; i--) {
+    if (window[i].type === 'user_input' || window[i].type === 'session_created') {
+      start = i;
+      break;
+    }
+  }
   const hops: ChainHop[] = [];
-  window.forEach((ev) => {
+  window.forEach((ev, i) => {
+    if (i < start) return;
     let hit = false;
     if (eventIsAnomaly(ev)) hit = true;
+    // warn 级高信号（二百二十七）：有损/拦截/降级按类型收录，不问 level
+    else if (CHAIN_WARN_TYPES.has(ev.type)) hit = true;
     // 终点：失败收尾（真实载荷 {error} 键；正常收尾不进链）
     else if (ev.type === 'session_finished' && typeof ev.payload?.error === 'string' && ev.payload.error) hit = true;
     if (!hit) return;
@@ -479,9 +497,20 @@ export function approvalWaits(events: WireEvent[], cutoff: number, nowMs: number
   const empty: ApprovalWaitSummary = { waits: [], pendingCount: 0, pendingMaxMs: 0, totalMs: 0 };
   if (window.length === 0) return empty;
   const at = (ev: WireEvent): number => Date.parse(ev.occurred_at) || 0;
-  // 终态会话：未决单的等待被窗尾封顶（会话已终局，等待不再增长）
+  // 未决等待的封顶时钟（二百二十七回放时轴修正）：
+  // ①窗尾是收尾事件=终态会话，等待不再增长→收尾时刻；
+  // ②窗到达实时边（cutoff=全量）且未终局→现实时钟（实况观看，等待在增长）；
+  // ③中途回放（cutoff<全量）→回放切点时刻——三天前的会话拖到审批帧只显示当时等待，
+  //   不再用现实时钟夸大（此前②③不分=回放轴错位）。
   const tail = window[window.length - 1];
-  const capMs = tail.type === 'session_finished' ? at(tail) : nowMs;
+  let capMs: number;
+  if (tail.type === 'session_finished') {
+    capMs = at(tail);
+  } else if (cutoff >= events.length) {
+    capMs = Math.max(at(tail), nowMs);
+  } else {
+    capMs = at(tail);
+  }
   const open = new Map<string, { at: number; time: string; risk: string }>();
   const waits: ApprovalWait[] = [];
   for (const ev of window) {
@@ -621,20 +650,21 @@ export function meanOfSamples(samples: BaselineSample[]): number[] | null {
 
 // ── regionTokenBurn 量纲二（批次二百二十四，用户拍板翻案「token 塞解剖位」）：
 // llm_usage 的 token 按「环节触面」分摊——同 step_id 的非 usage 事件落在哪些解剖位，
-// 该次调用烧的 token 就等分到那些位；环节无触面/无 step_id 回落语言区（usage 自身
-// 解剖位）。这是归属模型不是记账事实：记账总账在 TokenBar/代谢行，此函数只为
+// 该次调用烧的 token 就按各触面**事件数加权**分到那些位（二百二十七由均分改加权：
+// 90% 工具事件 +1 条推理的环节不再五五开）；环节无触面/无 step_id 回落语言区（usage
+// 自身解剖位）。这是归属模型不是记账事实：记账总账在 TokenBar/代谢行，此函数只为
 // 「哪个解剖面在承载 token」的空间视图，切换量纲时图例明示口径。
 export function regionTokenBurn(events: WireEvent[], cutoff: number): number[] {
   const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  const stepFaces = new Map<number, Set<number>>();
+  const stepFaces = new Map<number, Map<number, number>>();
   window.forEach((ev) => {
     if (typeof ev.step_id !== 'number' || ev.type === 'llm_usage') return;
     const r = regionOf(ev.type);
     if (!r) return;
     const idx = REGION_DEFS.indexOf(r);
-    const set = stepFaces.get(ev.step_id) ?? new Set<number>();
-    set.add(idx);
-    stepFaces.set(ev.step_id, set);
+    const faces = stepFaces.get(ev.step_id) ?? new Map<number, number>();
+    faces.set(idx, (faces.get(idx) ?? 0) + 1);
+    stepFaces.set(ev.step_id, faces);
   });
   const burn = REGION_DEFS.map(() => 0);
   const langIdx = REGION_DEFS.findIndex((r) => r.key === 'language');
@@ -649,8 +679,8 @@ export function regionTokenBurn(events: WireEvent[], cutoff: number): number[] {
       burn[langIdx] += tokens;
       return;
     }
-    const each = tokens / faces.size;
-    for (const idx of faces) burn[idx] += each;
+    const total = [...faces.values()].reduce((s, w) => s + w, 0);
+    for (const [idx, w] of faces) burn[idx] += (tokens * w) / total;
   });
   return burn;
 }

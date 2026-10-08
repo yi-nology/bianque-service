@@ -18,6 +18,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { compareSessions, getBaselines, getNarrative, saveBaseline } from '../../api/brain';
 import {
   approvalWaits,
+  BASELINE_MIN,
   baselineDelta,
   type BaselineSample,
   distributionFromHistogram,
@@ -116,7 +117,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   // 同类失败对比（二百二十三）：按钮点开才取数（listSessions 缓存 + compare 端点）
   const [compareOpen, setCompareOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
-  const [compareRows, setCompareRows] = useState<{ sid: string; title: string; label: string; share: number; sameFocus: boolean }[]>([]);
+  const [compareRows, setCompareRows] = useState<{ sid: string; title: string; label: string; share: number; sameFocus: boolean; bucket: string }[]>([]);
 
   // 事件流增长时跟随到最新（回放中不抢位）；换会话由 store 替换事件数组，cutoff 重钳。
   useEffect(() => {
@@ -309,8 +310,14 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     if (comparing) return;
     setCompareOpen(true);
     setComparing(true);
+    // 同类分桶（二百二十七）：wire 无 intent target，用 cluster/host 做代理桶——
+    // 同集群 > 同主机 > 跨目标；「同类失败」不再把 K8s 诊断和 GitLab CI 失败混排
+    const bucketOf = (s: { cluster: string; host: string }): number =>
+      session?.cluster && s.cluster === session.cluster ? 0 : session?.host && s.host === session.host ? 1 : 2;
+    const BUCKET_LABEL = ['同集群', '同主机', '跨目标'];
     const failed = sessions
       .filter((s) => s.status === 'failed' && s.session_id !== sid)
+      .sort((a, b) => bucketOf(a) - bucketOf(b))
       .slice(0, 5);
     const ids = [sid, ...failed.map((s) => s.session_id)];
     compareSessions(ids)
@@ -325,6 +332,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
               label: top?.label ?? '—',
               share: top?.share ?? 0,
               sameFocus: !!focusKey && !!top && top.key === focusKey,
+              bucket: BUCKET_LABEL[bucketOf(s)],
             };
           }),
         );
@@ -333,11 +341,28 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
       .finally(() => setComparing(false));
   };
 
-  // SVG 快照导出（二百二十三知识闭环）：纯序列化当前脑图（含脑形剪影/病灶链），复盘贴报告用
+  // SVG 快照导出（二百二十三知识闭环；二百二十七修独立文件丢样式）：脑图元素用
+  // var(--border) 等 CSS 变量描色，脱离应用样式表 var() 不解析=快照黑块。导出前在
+  // 克隆上把 var() 属性解析为计算后的实际色值（克隆不渲染，取色须读原件）。
   const exportSnapshot = () => {
     const svg = svgRef.current;
     if (!svg) return;
-    const blob = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' });
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    const src = svg.querySelectorAll('*');
+    const dst = clone.querySelectorAll('*');
+    src.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      for (const attr of ['stroke', 'fill'] as const) {
+        const v = el.getAttribute(attr);
+        if (v && v.includes('var(')) {
+          const resolved = attr === 'stroke' ? cs.stroke : cs.fill;
+          if (resolved && resolved !== 'none') dst[i].setAttribute(attr, resolved);
+        }
+      }
+    });
+    clone.setAttribute('style', `background:${getComputedStyle(svg).backgroundColor}`);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -432,7 +457,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             </Button>
           </Tooltip>
         )}
-        <Tooltip title="脑区量纲：事件数=记账事实；token=归属模型（某次 LLM 调用烧的 token 等分到其环节触面落在的解剖位，无触面回落语言区）——切 token 看哪个解剖面在承载消耗，基线对比仍按事件分布">
+        <Tooltip title="脑区量纲：事件数=记账事实；token=归属模型（某次 LLM 调用烧的 token 按其环节触面的**事件数加权**分摊到解剖位，无触面回落语言区）——切 token 看哪个解剖面在承载消耗，基线对比仍按事件分布">
           <Segmented
             size="small"
             value={metric}
@@ -446,7 +471,8 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         <Tooltip title="与本地同类会话（按意图分桶）的脑区分布均值对比；≥3 个终态样本出基线，±20% 内不打标">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-secondary)' }}>
             <Switch size="small" checked={baselineOn} onChange={setBaselineOn} />
-            基线({baseline.samples}样)
+            基线({baseline.samples}
+            {baseline.mean ? '样' : `/${BASELINE_MIN}样`})
           </span>
         </Tooltip>
         <Segmented
@@ -479,6 +505,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           </div>
           {compareRows.map((r) => (
             <div key={r.sid} className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 8, alignItems: 'baseline' }}>
+              <span style={{ flexShrink: 0, opacity: 0.75 }}>[{r.bucket}]</span>
               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</span>
               <span>
                 {r.label} {r.share}%
@@ -550,7 +577,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             const r = 12 + 18 * mag;
             const active = count > 0;
             const hover = recent.map(eventCardText).join('\n');
-            const tip = metric === 'tokens' ? `token≈${formatTokens(burn[idx] ?? 0)}（环节触面分摊口径）\n${hover}` : hover;
+            const tip = metric === 'tokens' ? `token≈${formatTokens(burn[idx] ?? 0)}（环节触面事件数加权口径）\n${hover}` : hover;
             const isSelected = selected === region.key;
             const st = states[region.key];
             const delta = baselineOn ? baselineDelta(count, total, baseline.mean, idx) : null;
@@ -728,7 +755,12 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           点击跳章，当前章高亮；≥2 章才显形（单环节会话没有章节语义） */}
       {segments.length >= 2 && (
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', flex: 'none' }}>
-          {segments.map((seg, i) => {
+          {segments.length > 16 && (
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', padding: '1px 4px', alignSelf: 'center' }}>
+              共 {segments.length} 章，显示前 15：
+            </span>
+          )}
+          {segments.slice(0, 16).map((seg, i) => {
             const current = cutoff - 1 >= seg.startIndex && cutoff - 1 <= seg.endIndex;
             const color =
               seg.status === 'failed'

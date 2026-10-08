@@ -7,7 +7,12 @@ import { GROUP_COLORS, regionShortLabel, REGION_DEFS, distributionFromHistogram 
 import type { OverviewBrainExtView } from '../../types/api';
 
 export function RegionLoadCard({ brain }: { brain: OverviewBrainExtView }) {
-  const dist = distributionFromHistogram(brain.counts ?? {});
+  // 排除思维流快照（二百二十七）：每次 LLM 调用都会发 reasoning+text 快照各一条，
+  // 语言区被自产洪水淹没（真机 57053 事件里语言区 ~48k）——排除后语言区剩 llm_usage
+  // （每次调用一条=调用量的诚实信号），其余脑区相对量级才可读。
+  const MIND_STREAM = new Set(['reasoning', 'text']);
+  const counts = Object.fromEntries(Object.entries(brain.counts ?? {}).filter(([t]) => !MIND_STREAM.has(t)));
+  const dist = distributionFromHistogram(counts);
   const total = dist.reduce((a, b) => a + b, 0);
   // 按计数降序的类目（BarChart 类目轴=series 点序）
   const ranked = REGION_DEFS.map((r, i) => ({ key: r.key, label: regionShortLabel(r.key), v: dist[i], color: GROUP_COLORS[r.group] })).sort(
@@ -25,7 +30,7 @@ export function RegionLoadCard({ brain }: { brain: OverviewBrainExtView }) {
       title="科室脑区负载（24h）"
       style={{ marginTop: 12 }}
       extra={
-        <Tooltip title="全平台事件按诊断大脑九脑区聚合（事件数）：诊断大脑抽屉看单会话标本，本卡看全系统流行病学——哪个解剖面在承载流量一目了然">
+        <Tooltip title="全平台事件按诊断大脑九脑区聚合（事件数，不含 reasoning/text 思维流快照——每次 LLM 调用双发会淹没其他区）：诊断大脑抽屉看单会话标本，本卡看全系统流行病学">
           <Typography.Text type="secondary" style={{ fontSize: 12, cursor: 'help' }}>
             共 {total} 事件 · 脑区映射同诊断大脑
           </Typography.Text>

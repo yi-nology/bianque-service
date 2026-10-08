@@ -1,0 +1,12 @@
+api_version: 1
+name: om-gitlab-ci
+version: 0.1.4
+description: 内网 GitLab（om-gitlab）CI失败/流水线失败触发诊断与问题定位包：流水线失败问题定位（失败 job 圈定→trace 尾部取证→环境面/真失败/资源面归因三分→元凶提交关联）+ 触发接入与判读（webhook 事件源配方五件套：A 形态 GitLab 原生 pipeline webhook 零 CI 改动 / B 形态 when:on_failure 兜底 job 同源同形，鉴权三形态/过滤/模板/限频/留痕排障）两技能 + GitLab CI 问题定位专家。采集全只读走 ask-ops 只读命令面（大 trace curl+tail）与 http_query 声明式鉴权（query_auth 查询自动带 PRIVATE-TOKEN）；凭证类型 om-gitlab（base_url + PAT read_api，/api/v4/user 鉴权探测；与公共 gitlab-ops 包的 gitlab 类型命名隔离，inject env OM_GITLAB_* 防碰撞）；无 MCP 声明（REST 采集面不需要桥），装包≠开洞——开洞位=站点显式建 webhook 事件源。
+requires_credentials: [om-gitlab]
+provides:
+  experts:
+    - imports/om-gitlab-ci-analyst
+  skills:
+    - om-gitlab-ci-locate
+    - om-gitlab-ci-trigger
+changelog: CHANGELOG.md

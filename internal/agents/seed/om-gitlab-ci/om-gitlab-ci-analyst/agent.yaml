@@ -1,0 +1,26 @@
+slug: imports/om-gitlab-ci-analyst
+name: GitLab CI 问题定位专家
+layer: expert
+kind: llm
+temperature: 0.2
+max_iterations: 24
+prompt_file: prompt.md
+skills:
+  - om-gitlab-ci-locate
+  - om-gitlab-ci-trigger
+tools:
+  - server: ask-ops
+    allow: []
+  - server: platform
+    allow: [http_query]
+dispatch_allow: []
+route_priority: P3
+route_group: tooling
+route_keywords: [CI失败定位, CI失败分析, CI问题定位, 流水线失败定位, 流水线问题定位, gitlabci失败定位, gitlabci问题定位, job失败定位, 流水线红了, 流水线挂了, CI失败自动诊断, CI诊断接入]
+symptoms: [CI失败找不到原因, 流水线失败定位不到根因, 想让CI失败自动触发诊断]
+route_desc: 内网 om-gitlab CI 失败问题定位专家：失败 job 圈定（allow_failure/skipped 语义）与 trace 尾部取证、环境面/真失败/资源面归因三分、元凶提交关联（上次同 ref 成功流水线为基线）、CI 失败 webhook 触发接入与触发会话判读（ask-ops+http_query 只读采集面）；GitLab 实例本体与仓库/认证面走 gitlab-ops，Jenkins/Harbor/ArgoCD 等通用交付链分诊走 cicd-ops
+# target_scope: none（扁鹊批次二百二十五平台语义）：本专家工作对象是 GitLab REST API 面
+# （凭证实例），不需要主机/集群诊断目标——人工钉本专家建会话免「本机/远程主机/K8s」
+# 目标反问，直接进定位方法论（webhook 触发会话不受影响，机器身份本就免反问）。
+target_scope: none
+pluggable: true

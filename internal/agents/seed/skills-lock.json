@@ -45,6 +45,22 @@
       "sha256": "9189111fc8be7e115d7893a9abd572b1894fde4373e2017e50ddb909d30dd5f1",
       "size": 436
     },
+    "om-gitlab-ci/om-gitlab-ci-analyst/agent.yaml": {
+      "sha256": "0fce2adc28e1da63051f326d3b27d724ded3153fdaf47ffb849729bd38d2ff4f",
+      "size": 1540
+    },
+    "om-gitlab-ci/pack.yaml": {
+      "sha256": "e93fcebf990bc0ae6bddf8895a150ef035444795ffea8d913e98cdf15ef7fc4e",
+      "size": 1159
+    },
+    "om-gitlab-ci/skills/om-gitlab-ci-locate/SKILL.md": {
+      "sha256": "8fca01f510e0c19b83d25f45a02a0f977b9845e014957e4f3c0a317d2753afbf",
+      "size": 7847
+    },
+    "om-gitlab-ci/skills/om-gitlab-ci-trigger/SKILL.md": {
+      "sha256": "0d626bceaa8c32e0c32f8ec6debc24dfec956b9f10a0ae8b0b81bbb8207424c0",
+      "size": 7235
+    },
     "os-basics/io-analysis/agent.yaml": {
       "sha256": "9a797883519ea6ad38467b4b3af627d989697a8795fa98f89a2cb45fdf1bd721",
       "size": 874

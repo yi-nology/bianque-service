@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,11 +35,42 @@ type Lookup func(ctx context.Context, instance string) (HTTPQueryTarget, error)
 // URLGuard 出站守卫缝（组合根注入 netguard.CheckURL；nil=不设防——仅测试装配）。
 type URLGuard func(u string) error
 
+// HTTPQueryMap 容错查询参数表：LLM 常把 per_page/page 等写成 JSON 数字或布尔——
+// 标准 unmarshal 对 map[string]string 硬失败会炸掉整轮工具调用（实弹 2026-10-08
+// sess-1008-pz499je8：om-gitlab-ci 定位会话 per_page:20 → NodeRunError 整轮
+// degraded，含重试同路）。数值/布尔 coerce 为文本，字符串原样，null/数组/对象等
+// 非标量值丢键不炸（查询串里无合法语义）。
+type HTTPQueryMap map[string]string
+
+func (m *HTTPQueryMap) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || string(data) == "null" {
+		*m = nil
+		return nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := make(HTTPQueryMap, len(raw))
+	for k, v := range raw {
+		switch t := v.(type) {
+		case string:
+			out[k] = t
+		case float64:
+			out[k] = strconv.FormatFloat(t, 'f', -1, 64)
+		case bool:
+			out[k] = strconv.FormatBool(t)
+		}
+	}
+	*m = out
+	return nil
+}
+
 // HTTPQueryArgs 入参（schema 自动推导进 LLM 工具面）。
 type HTTPQueryArgs struct {
-	Credential string            `json:"credential" jsonschema:"required,description=凭证实例名（凭证页已录入且启用，如 gitlab-prod）"`
-	Path       string            `json:"path" jsonschema:"required,description=API 路径，必须以 / 开头（如 /api/v4/projects）"`
-	Query      map[string]string `json:"query,omitempty" jsonschema:"description=可选查询参数键值对"`
+	Credential string       `json:"credential" jsonschema:"required,description=凭证实例名（凭证页已录入且启用，如 gitlab-prod）"`
+	Path       string       `json:"path" jsonschema:"required,description=API 路径，必须以 / 开头（如 /api/v4/projects）"`
+	Query      HTTPQueryMap `json:"query,omitempty" jsonschema:"description=可选查询参数键值对"`
 }
 
 // httpQueryResult 出参（JSON 信封；ok=2xx。非 2xx 也回 body 供专家判读 401/404 语义）。

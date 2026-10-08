@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -127,5 +128,47 @@ func TestHTTPQueryTruncation(t *testing.T) {
 	res := runQuery(t, lookup, nil, HTTPQueryArgs{Credential: "big", Path: "/big"})
 	if res.OK && (!res.Truncated || len(res.Body) != httpQueryBodyLimit) {
 		t.Fatalf("应截断至 64KB: truncated=%v len=%d", res.Truncated, len(res.Body))
+	}
+}
+
+// 容错查询参数（批次二百二十六追加一，实弹 sess-1008-pz499je8）：LLM 把 per_page 写成
+// JSON number、simple 写成 bool——标准 map[string]string unmarshal 硬失败炸整轮
+// 工具调用；coerce 后应正常出请求，非标量值丢键不炸。原始 JSON 直灌 InvokableRun
+// （模拟 LLM 真实载荷形态，不过 Go 结构体字面量）。
+func TestHTTPQueryTolerantQueryArgs(t *testing.T) {
+	var gotQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	lookup := func(context.Context, string) (HTTPQueryTarget, error) {
+		return HTTPQueryTarget{Label: "om-gitlab", BaseURL: srv.URL}, nil
+	}
+	tl, err := NewHTTPQuery(lookup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"credential":"om-gitlab","path":"/api/v4/projects/1516/pipelines","query":{"per_page":20,"simple":true,"search":"demo","page":2,"weird":[1,2],"obj":{"a":1},"nothing":null}}`
+	out, rerr := tl.InvokableRun(context.Background(), raw)
+	if rerr != nil {
+		t.Fatalf("数值/布尔 query 不应炸工具调用: %v", rerr)
+	}
+	var res httpQueryResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("出参非 JSON: %v\n%s", err, out)
+	}
+	if !res.OK {
+		t.Fatalf("应成功: %+v", res)
+	}
+	for k, want := range map[string]string{"per_page": "20", "simple": "true", "search": "demo", "page": "2"} {
+		if got := gotQuery.Get(k); got != want {
+			t.Fatalf("query %s 应 coerce 为 %q，实得 %q", k, want, got)
+		}
+	}
+	for _, k := range []string{"weird", "obj", "nothing"} {
+		if got := gotQuery.Get(k); got != "" {
+			t.Fatalf("非标量值 %s 应丢键，实得 %q", k, got)
+		}
 	}
 }

@@ -912,18 +912,35 @@ func ListCredentials(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
-// CreateCredential .
+// CreateCredential 凭证录入（批次二百四十一写面下放，n8n 共享语义对齐）：global 档
+// 维持 admin；team 档放开本队成员（与入口资产「任意本队成员可管」同档）；user 档放开
+// 登录用户自建个人凭证（属主=操作者）。服务层 normalizeScope 有第二道成员防御。
 // @router /api/v1/credentials/create [POST]
 func CreateCredential(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
+	v := entryViewerOf(c)
 	var req credential.CreateCredentialReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	switch strings.TrimSpace(req.Scope) {
+	case "", model.CredentialScopeGlobal:
+		if !v.Admin() {
+			mw.ErrorResp(c, 403, "全局作用域凭证仅管理员可建")
+			return
+		}
+	case model.CredentialScopeTeam:
+		if !v.Admin() && (deps.Teams == nil || !v.LoggedIn() || !deps.Teams.IsMember(ctx, req.TeamID, v.Identity)) {
+			mw.ErrorResp(c, 403, "团队作用域凭证仅本队成员可建")
+			return
+		}
+	case model.CredentialScopeUser:
+		if !v.Admin() && !v.LoggedIn() {
+			mw.ErrorResp(c, 403, "个人作用域凭证须登录后创建")
+			return
+		}
+	}
 	operator := operatorOf(c)
-	row, err := deps.Credentials.Create(ctx, req.Type, req.Name, req.Fields, req.Labels, operator, req.Scope, req.TeamID)
+	row, err := deps.Credentials.Create(ctx, req.Type, req.Name, req.Fields, req.Labels, operator, req.Scope, req.TeamID, v)
 	if err != nil {
 		writeCredentialErr(ctx, c, err)
 		return
@@ -944,7 +961,8 @@ func UpdateCredential(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	row, err := deps.Credentials.Update(ctx, req.Name, req.Fields, req.Labels, operator)
 	if req.Scope != "" {
-		if row, err = deps.Credentials.UpdateScope(ctx, req.Name, req.Scope, req.TeamID, operator); err != nil {
+		// 作用域迁移维持 admin 面（requireAdmin 已过）：传升格 viewer，membership 断言零漂移
+		if row, err = deps.Credentials.UpdateScope(ctx, req.Name, req.Scope, req.TeamID, operator, entryViewerOf(c)); err != nil {
 			writeCredentialErr(ctx, c, err)
 			return
 		}
@@ -995,15 +1013,20 @@ func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, credentialViewOf(row))
 }
 
-// TestCredential .
+// TestCredential 连通性测试（批次二百四十一：team 档放开本队成员、user 档放开属主
+// ——「建得起就要测得了」的自助闭环；global 档维持 admin）。
 // @router /api/v1/credentials/test [POST]
 func TestCredential(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
-		return
-	}
+	v := entryViewerOf(c)
 	var req credential.TestCredentialReq
 	if !bindReq(c, &req, "请求参数非法") {
 		return
+	}
+	if !v.Admin() {
+		if err := deps.Credentials.TestAllowed(ctx, req.Name, v); err != nil {
+			writeCredentialErr(ctx, c, err)
+			return
+		}
 	}
 	operator := operatorOf(c)
 	res, err := deps.Credentials.Test(ctx, req.Name, operator)
@@ -1525,6 +1548,13 @@ func GetChain(ctx context.Context, c *app.RequestContext) {
 	tpl, err := deps.Chains.Get(ctx, req.ChainID)
 	if err != nil {
 		mw.Fail(ctx, c, err)
+		return
+	}
+	// 团队链读守卫（批次二百四十一）：全局链维持登录可读（ListChains 同档）；团队链
+	// admin 或本队成员——与派发闸同语义，异队不泄露 spec 原文（命令/主机语义敏感）。
+	v := entryViewerOf(c)
+	if tpl.TeamID != "" && !v.Admin() && (deps.Teams == nil || !deps.Teams.IsMember(ctx, tpl.TeamID, v.Identity)) {
+		mw.ErrorResp(c, 403, "团队工作流仅本队成员可读")
 		return
 	}
 	mw.SuccessResp(c, toChainView(tpl))

@@ -3,6 +3,8 @@
 import { Form, Input, InputNumber, Modal, Select, Switch, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import type { CredentialTypeView, CredentialView, FieldDefView } from '../../types/api';
+import { useAuthStore } from '../../store/authStore';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 
 export interface CredentialFormValues {
   name: string;
@@ -27,6 +29,8 @@ interface Props {
 
 export function CredentialFormModal({ open, type, initial, prefill, refOptions, submitting, onOk, onCancel }: Props) {
   const [form] = Form.useForm();
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
+  const teams = useTeamInfos(open);
   const [fieldErrors, setFieldErrors] = useState<string[]>([]);
   const scopeValue = Form.useWatch('scope', form) ?? 'global';
 
@@ -121,18 +125,26 @@ export function CredentialFormModal({ open, type, initial, prefill, refOptions, 
         <Form.Item name="labels" label="标签（可选）">
           <Select mode="tags" open={false} placeholder="如 lab / 生产（回车添加）" />
         </Form.Item>
-        <Form.Item name="scope" label="作用域" tooltip="global=全员可用（现状）；team=指定团队可见；user=仅自己可见">
+        <Form.Item
+          name="scope"
+          label="作用域"
+          tooltip="global=全员可用（仅管理员）；team=本队共享（批次二百四十二写面下放：本队成员可建）；user=仅自己可见"
+        >
           <Select
             options={[
-              { value: 'global', label: 'global（全员）' },
+              ...(isAdmin ? [{ value: 'global', label: 'global（全员）' }] : []),
               { value: 'team', label: 'team（指定团队）' },
               { value: 'user', label: 'user（仅自己）' },
             ]}
           />
         </Form.Item>
         {scopeValue === 'team' && (
-          <Form.Item name="team_id" label="团队 slug" rules={[{ required: true, message: 'scope=team 需填团队 slug' }]}>
-            <Input placeholder="团队 slug（团队页创建）" />
+          <Form.Item name="team_id" label="团队" rules={[{ required: true, message: 'scope=team 需选团队' }]}>
+            {teams.length > 0 ? (
+              <Select placeholder="选择本队" options={toTeamOptions(teams)} showSearch optionFilterProp="label" />
+            ) : (
+              <Input placeholder="团队 slug（团队页创建）" />
+            )}
           </Form.Item>
         )}
         {fieldErrors.length > 0 && (

@@ -31,6 +31,16 @@ func GetChainTemplate(ctx context.Context, db *gorm.DB, id string) (*model.Chain
 	}, fmt.Sprintf("链模板不存在: %s", id))
 }
 
+// GetChainTemplateBySlug 按 slug 取单条（批次二百四十一派发闸专用；notfound 返回
+// 原始错误——调用方按「包声明链不落本表」回落放行，勿当 404 直出）。
+func GetChainTemplateBySlug(ctx context.Context, db *gorm.DB, slug string) (*model.ChainTemplate, error) {
+	var out model.ChainTemplate
+	if err := db.WithContext(ctx).Where("slug = ?", slug).First(&out).Error; err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ListChainTemplates 全量模板（新建在前，同 ListAutomations 次序）。
 func ListChainTemplates(ctx context.Context, db *gorm.DB) ([]model.ChainTemplate, error) {
 	var out []model.ChainTemplate

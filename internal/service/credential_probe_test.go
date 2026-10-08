@@ -90,7 +90,7 @@ func TestCredentialHTTPProbeMethodHeaders(t *testing.T) {
 	svc := newProbeSvc(t, probeDefYAML)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := svc.Create(ctx, "probehd", "probe-1", map[string]string{"base_url": srv.URL, "token": "tok-1"}, nil, "t", "", ""); err != nil {
+	if _, err := svc.Create(ctx, "probehd", "probe-1", map[string]string{"base_url": srv.URL, "token": "tok-1"}, nil, "t", "", "", adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	res, err := svc.Test(ctx, "probe-1", "t")
@@ -101,7 +101,7 @@ func TestCredentialHTTPProbeMethodHeaders(t *testing.T) {
 		t.Fatalf("method/headers 插值异常: method=%s auth=%q probe=%q", gotMethod, gotAuth, gotProbe)
 	}
 	// 凭据错误 → 401 → OK=false（裸 GET 时代 401 也算「可达」的假阴性不再有）
-	if _, err := svc.Create(ctx, "probehd", "probe-2", map[string]string{"base_url": srv.URL, "token": "wrong"}, nil, "t", "", ""); err != nil {
+	if _, err := svc.Create(ctx, "probehd", "probe-2", map[string]string{"base_url": srv.URL, "token": "wrong"}, nil, "t", "", "", adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	res2, err := svc.Test(ctx, "probe-2", "t")

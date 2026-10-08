@@ -463,7 +463,8 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput, v Viewer
 		return nil, ekiterrors.NewConflictError("事件源已存在: " + in.Name)
 	}
 	if in.ExpertSlug != "" && s.sessions != nil {
-		if err := s.sessions.ValidateExpertSlug(in.ExpertSlug); err != nil {
+		// 团队派发闸（批次二百四十一）：配置保存是真人操作面，团队链归属照闸
+		if err := s.sessions.ValidateExpertSlugFor(in.ExpertSlug, v, ""); err != nil {
 			return nil, err
 		}
 	}
@@ -505,7 +506,8 @@ func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceIn
 		return nil, err
 	}
 	if in.ExpertSlug != "" && in.ExpertSlug != row.ExpertSlug && s.sessions != nil {
-		if err := s.sessions.ValidateExpertSlug(in.ExpertSlug); err != nil {
+		// 团队派发闸（批次二百四十一）：同上，真人配置面照闸
+		if err := s.sessions.ValidateExpertSlugFor(in.ExpertSlug, v, ""); err != nil {
 			return nil, err
 		}
 	}

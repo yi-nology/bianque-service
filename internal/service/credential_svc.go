@@ -172,8 +172,10 @@ func (s *CredentialSvc) Types(ctx context.Context) []TypeMeta {
 }
 
 // Create 录入并留痕（scope/teamID：作用域三档，批次九十四——空=global 现状形态）。
-func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, operator, scope, teamID string) (*CredentialRow, error) {
-	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator)
+// v 作用域写面闸（批次二百四十一写面下放）：team 档须本队成员（handler 已分档，
+// 此处服务层第二道防御），global 维持 admin 档由 handler 把关。
+func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, operator, scope, teamID string, v Viewer) (*CredentialRow, error) {
+	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator, v)
 	if err != nil {
 		return nil, err
 	}
@@ -189,8 +191,9 @@ func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map
 }
 
 // normalizeScope 作用域规整：空=global；词表 global|team|user；team 须团队存在且
-// teamID 必填；user 的属主=operator（管理面 admin 录入即属主）。返回规整后的二元组。
-func (s *CredentialSvc) normalizeScope(ctx context.Context, scope, teamID, operator string) (string, string, error) {
+// teamID 必填、操作者为本队成员或 admin（批次二百四十一写面下放的服务层第二道防御
+// ——handler 分档守卫漏改/内部路径直达时兜底）；user 的属主=operator。返回规整后的二元组。
+func (s *CredentialSvc) normalizeScope(ctx context.Context, scope, teamID, operator string, v Viewer) (string, string, error) {
 	if scope == "" {
 		return model.CredentialScopeGlobal, "", nil
 	}
@@ -205,12 +208,53 @@ func (s *CredentialSvc) normalizeScope(ctx context.Context, scope, teamID, opera
 		if _, err := repo.GetTeam(ctx, s.db, teamID); err != nil {
 			return "", "", ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamID))
 		}
+		if !v.Admin() && (s.teams == nil || !s.teams.IsMember(ctx, teamID, v.Identity)) {
+			return "", "", ekiterrors.NewForbiddenError(fmt.Sprintf("仅团队 %s 成员可建本队作用域凭证", teamID))
+		}
 		return model.CredentialScopeTeam, teamID, nil
 	case model.CredentialScopeUser:
 		return model.CredentialScopeUser, "", nil
 	default:
 		return "", "", ekiterrors.NewBadRequestError("scope 非法（global|team|user）: " + scope)
 	}
+}
+
+// CredentialUsageAllowed 执行面作用域闸判定单源（批次二百四十一，评估拍板 P1 使用面
+// 设闸）：global 恒可用（存量实例零感知）；team 档须会话挂同队（机器会话落团后按
+// 同一规则自然可用）；user 档须会话创建者本人。会话归属由调用方（组合根）查行透传，
+// 本函数零 DB 依赖可测。staging 进程级装配不设闸（无身份维度，models.go 契约注释同语义）。
+func CredentialUsageAllowed(scope, credTeam, credCreator, sessionTeam, sessionCreator string) bool {
+	switch scope {
+	case model.CredentialScopeTeam:
+		return sessionTeam != "" && sessionTeam == credTeam
+	case model.CredentialScopeUser:
+		return sessionCreator != "" && sessionCreator == credCreator
+	default:
+		return true
+	}
+}
+
+// TestAllowed 连通性测试授权（批次二百四十一）：admin 恒可；team 档本队成员可测
+// （成员自建本队凭证的闭环——建得起就要测得了）；user 档属主可测；global 维持 admin。
+func (s *CredentialSvc) TestAllowed(ctx context.Context, name string, v Viewer) error {
+	row, err := s.store.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	if v.Admin() {
+		return nil
+	}
+	switch row.Scope {
+	case model.CredentialScopeTeam:
+		if s.teams != nil && v.LoggedIn() && s.teams.IsMember(ctx, row.TeamID, v.Identity) {
+			return nil
+		}
+	case model.CredentialScopeUser:
+		if v.LoggedIn() && row.Creator == v.Identity {
+			return nil
+		}
+	}
+	return ekiterrors.NewForbiddenError("无权测试该凭证（团队档限本队成员，个人档限属主，全局档 admin）")
 }
 
 // Update 部分更新（secret 留空保留）并留痕。落库后同步重物化——轮换密钥若不同步
@@ -614,9 +658,10 @@ func marshalArgs(args map[string]string) (string, error) {
 	return string(b), nil
 }
 
-// UpdateScope 作用域迁移（批次九十四；Update 端点 scope 带值路径；admin 面）。
-func (s *CredentialSvc) UpdateScope(ctx context.Context, name, scope, teamID, operator string) (*CredentialRow, error) {
-	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator)
+// UpdateScope 作用域迁移（批次九十四；Update 端点 scope 带值路径；admin 面——
+// handler requireAdmin 后传 admin viewer，membership 断言零漂移）。
+func (s *CredentialSvc) UpdateScope(ctx context.Context, name, scope, teamID, operator string, v Viewer) (*CredentialRow, error) {
+	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator, v)
 	if err != nil {
 		return nil, err
 	}

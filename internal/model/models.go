@@ -239,8 +239,10 @@ type Credential struct {
 	Masked     string `gorm:"type:text" json:"masked"`         // 掩码视图 JSON（写入时随算随存）
 	Labels     string `gorm:"size:512" json:"labels"`          // JSON []string，v1 仅展示
 	// Scope 作用域三档（批次九十四，G2b；对齐 CubePlex）：global（缺省，现状全见）|
-	// team（TeamID 成员+admin 可见）| user（Creator 本人+admin 可见）。使用面（渲染/
-	// 装配）v1 不设闸——管理面可见性先行，使用面闸门待执行链身份透传后补。
+	// team（TeamID 成员+admin 可见）| user（Creator 本人+admin 可见）。使用面闸
+	// （批次二百四十一）：http_query 按会话归属校验（CredentialUsageAllowed 单源，
+	// global 恒放行=存量零感知）；staging 进程级装配无身份维度仍不设闸（静态引用面
+	// 由入口资产的团队守卫间接约束）。
 	Scope          string     `gorm:"size:8;default:global" json:"scope,omitempty"`
 	TeamID         string     `gorm:"size:32;index" json:"team_id,omitempty"`
 	Creator        string     `gorm:"size:64" json:"creator,omitempty"`

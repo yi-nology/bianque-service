@@ -233,6 +233,33 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 	return nil
 }
 
+// ValidateExpertSlugFor 人为绑定面的团队派发闸（批次二百四十一，评估拍板 P1 结构
+// 缺口收口）：链档模板 team 非空时须 admin 或本队成员——补「管理面过滤、派发面
+// 裸奔」（异队知道 slug 即可绑定团队链）。包声明链不落 bq_chain_template（按 slug
+// 查 notfound）恒平台内容放行；机器 creator（IsMachineCreator 单源：告警/自动化/
+// IM/webhook 运行时）豁免——入口资产自身已挂团队（104/106/112），运行面设闸会打
+// 断存量编排；专家 slug（平台单源治理面）不设团队闸。
+func (s *SessionSvc) ValidateExpertSlugFor(slug string, v Viewer, creator string) error {
+	if err := s.ValidateExpertSlug(slug); err != nil {
+		return err
+	}
+	if slug == "" || v.Admin() || s.teams == nil || model.IsMachineCreator(creator) {
+		return nil
+	}
+	dp := s.sched.Deps()
+	if dp.Chains == nil || dp.Chains[slug] == nil {
+		return nil // 非链 slug 不设团队闸
+	}
+	tpl, err := repo.GetChainTemplateBySlug(context.Background(), s.db, slug)
+	if err != nil || tpl == nil || tpl.TeamID == "" {
+		return nil // 包声明链/全局链放行
+	}
+	if s.teams.IsMember(context.Background(), tpl.TeamID, v.Identity) {
+		return nil
+	}
+	return ekiterrors.NewForbiddenError(fmt.Sprintf("工作流 %s 为团队 %s 专属，非本队成员不可绑定", slug, tpl.TeamID))
+}
+
 // Create 创建会话（HTTP 立即返回，进度走 SSE/轮询）。编排由 dispatcher 周期认领拉起——
 // 不在此处直起 goroutine：那会与 dispatcher 的 created 认领构成双跑竞态（同一会话
 // 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
@@ -310,7 +337,9 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 	if cluster != "" && expertSlug == "" && s.ValidateExpertSlug(k8sDefaultExpert) == nil {
 		expertSlug = k8sDefaultExpert
 	}
-	if err := s.ValidateExpertSlug(expertSlug); err != nil {
+	// 团队派发闸（批次二百四十一）：人为绑定面校验团队链归属；机器 creator
+	// （告警/自动化运行时）豁免防打断存量编排——资源自身已挂团队（104/106/112）。
+	if err := s.ValidateExpertSlugFor(expertSlug, v, creator); err != nil {
 		return nil, err
 	}
 	noExplicitTarget := host == "" && cluster == ""

@@ -66,7 +66,7 @@ func TestTeamLifecycle(t *testing.T) {
 
 func TestSessionTeamScope(t *testing.T) {
 	db := openIsoDB(t)
-	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.Credential{}, &model.User{}); err != nil {
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	teams := NewTeamSvc(db)
@@ -162,7 +162,7 @@ func TestCredentialScopeFilter(t *testing.T) {
 	} {
 		if _, err := svc.Create(ctx, "ssh", c.name,
 			map[string]string{"address": "10.0.0.9", "username": "ops"}, nil,
-			operator, c.scope, c.team); err != nil {
+			operator, c.scope, c.team, adminViewerOf()); err != nil {
 			t.Fatalf("%s 创建失败: %v", c.name, err)
 		}
 	}
@@ -185,11 +185,11 @@ func TestCredentialScopeFilter(t *testing.T) {
 		t.Fatalf("匿名应 1 条（global），得 %d", len(rows))
 	}
 	// team 档校验：不存在团队拒
-	if _, err := svc.Create(ctx, "ssh", "cred-bad", map[string]string{"address": "10.0.0.9", "username": "ops"}, nil, operator, "team", "nope"); err == nil {
+	if _, err := svc.Create(ctx, "ssh", "cred-bad", map[string]string{"address": "10.0.0.9", "username": "ops"}, nil, operator, "team", "nope", adminViewerOf()); err == nil {
 		t.Fatal("scope=team 指向不存在团队应拒")
 	}
 	// 作用域迁移：user → global（admin）
-	if _, err := svc.UpdateScope(ctx, "cred-user", "global", "", operator); err != nil {
+	if _, err := svc.UpdateScope(ctx, "cred-user", "global", "", operator, adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	if rows, _ := svc.List(ctx, vBob); len(rows) != 2 {
@@ -401,5 +401,81 @@ func TestTeamSessionQuota(t *testing.T) {
 	_ = mk()
 	if err := svc.SetSessionTeam(ctx, mk(), "team-q", member); err == nil {
 		t.Fatal("摘团不应返还额度")
+	}
+}
+
+// TestCredentialUsageAllowed 执行面作用域闸判定单源（批次二百四十一）：global 恒放行
+// （存量实例零感知）；team 档须会话挂同队（未挂团/异队/机器未落团均拒）；user 档须
+// 会话创建者本人（机器会话 creator 是机器身份，非属主拒）。
+func TestCredentialUsageAllowed(t *testing.T) {
+	cases := []struct {
+		name                                string
+		scope, credTeam, credCreator        string
+		sessionTeam, sessionCreator         string
+		want                                bool
+	}{
+		{"global 恒放行", "global", "", "", "", "", true},
+		{"存量空 scope 同 global", "", "", "", "", "", true},
+		{"team 同队会话放行", "team", "ops", "boss", "ops", "alice", true},
+		{"team 异队拒", "team", "ops", "boss", "net", "alice", false},
+		{"team 未挂团拒", "team", "ops", "boss", "", "alice", false},
+		{"user 属主会话放行", "user", "", "alice", "", "alice", true},
+		{"user 他人会话拒", "user", "", "alice", "ops", "bob", false},
+		{"user 机器会话拒", "user", "", "alice", "", "automation:3", false},
+	}
+	for _, c := range cases {
+		if got := CredentialUsageAllowed(c.scope, c.credTeam, c.credCreator, c.sessionTeam, c.sessionCreator); got != c.want {
+			t.Fatalf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestCredentialScopeTeamWriteGate 写面下放的服务层第二道防御（批次二百四十一）：
+// 本队成员可建 team 档；异队/无团队身份拒（handler 分档守卫漏改时兜底）；user 档
+// 登录用户自建属主=操作者。
+func TestCredentialScopeTeamWriteGate(t *testing.T) {
+	svc, db, _ := newCredSvc(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	svc.SetTeams(teams)
+	ctx := context.Background()
+	for _, u := range []string{"boss", "alice", "bob"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-a", "平台组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "team-a", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	member := Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
+	outsider := Viewer{Identity: "bob", Role: bianqueauth.RoleUser, IP: "1.1.1.2"}
+	fields := map[string]string{"address": "10.0.0.9", "username": "ops"}
+
+	if _, err := svc.Create(ctx, "ssh", "cred-m1", fields, nil, "alice", "team", "team-a", member); err != nil {
+		t.Fatalf("本队成员建 team 档应放行: %v", err)
+	}
+	if _, err := svc.Create(ctx, "ssh", "cred-m2", fields, nil, "bob", "team", "team-a", outsider); err == nil {
+		t.Fatal("异队身份建 team 档应拒")
+	}
+	if _, err := svc.Create(ctx, "ssh", "cred-m3", fields, nil, "alice", "user", "", member); err != nil {
+		t.Fatalf("登录用户建 user 档应放行: %v", err)
+	}
+	if row, err := svc.Create(ctx, "ssh", "cred-m4", fields, nil, "alice", "user", "", member); err != nil || row.Creator != "alice" {
+		t.Fatalf("user 档属主应为操作者: %v %v", row, err)
+	}
+	// 测试授权：成员可测本队档；bob 不可
+	if err := svc.TestAllowed(ctx, "cred-m1", member); err != nil {
+		t.Fatalf("本队成员测 team 档应放行: %v", err)
+	}
+	if err := svc.TestAllowed(ctx, "cred-m1", outsider); err == nil {
+		t.Fatal("异队身份测 team 档应拒")
+	}
+	if err := svc.TestAllowed(ctx, "cred-m3", member); err != nil {
+		t.Fatalf("属主测 user 档应放行: %v", err)
 	}
 }

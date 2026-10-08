@@ -112,7 +112,7 @@ func TestCredentialNlDraftRepairStillBad(t *testing.T) {
 func TestCredentialNlDraftDuplicate(t *testing.T) {
 	svc := newCredNlSvc(t, &nlStubModel{reply: credNlOkJSON})
 	ctx := context.Background()
-	if _, err := svc.Create(ctx, "http_api", "gitlab-prod", map[string]string{"base_url": "https://x", "auth_type": "none"}, nil, "t", "", ""); err != nil {
+	if _, err := svc.Create(ctx, "http_api", "gitlab-prod", map[string]string{"base_url": "https://x", "auth_type": "none"}, nil, "t", "", "", adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	d, err := svc.NlDraft(ctx, "配生产 gitlab")

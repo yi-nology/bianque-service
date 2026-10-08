@@ -40,7 +40,11 @@ type AutomationSvc struct {
 	// nlLLM 自然语言创建 LLM 路由（批次一百七十九；SetNlLLM 注入，nil=NL 端点报未装配）。
 	nlLLM *llm.ModelRouter
 	// validateExpert 绑定执行专家校验缝（生产=SessionSvc.ValidateExpertSlug；测试注入假校验）。
+	// 运行时 fire 降级判定专用——机器路径无团队语义（批次二百四十一豁免纪律）。
 	validateExpert func(string) error
+	// validateExpertFor 配置保存面校验缝（批次二百四十一团队派发闸：Create/Update
+	// 人工路径校验团队链归属；nil=回落 validateExpert 无闸——测试注入免改）。
+	validateExpertFor func(string, Viewer) error
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。
 	backend automationQueue
 	// maxTotal 规则总数配额（conf automation.max_total；缺省 200）。
@@ -76,11 +80,32 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *SessionSvc, noti
 			return sessions.ValidateExpertSlug(slug)
 		},
 	}
+	// 团队闸缝仅在会话服务在位时挂（nil=回落 validateExpert——测试直构免改）
+	if sessions != nil {
+		// creator 传空（配置保存是真人操作面，机器豁免交给运行时路径）
+		s.validateExpertFor = func(slug string, v Viewer) error {
+			return sessions.ValidateExpertSlugFor(slug, v, "")
+		}
+	}
 	return s
 }
 
 // SetValidateExpert 注入绑定专家校验缝（测试用）。
 func (s *AutomationSvc) SetValidateExpert(fn func(string) error) { s.validateExpert = fn }
+
+// SetValidateExpertFor 注入配置保存面校验缝（测试用；nil 恒回落 validateExpert）。
+func (s *AutomationSvc) SetValidateExpertFor(fn func(string, Viewer) error) { s.validateExpertFor = fn }
+
+// validateExpertSlugFor Create/Update 人工路径校验入口（批次二百四十一：优先团队闸缝）。
+func (s *AutomationSvc) validateExpertSlugFor(slug string, v Viewer) error {
+	if s.validateExpertFor != nil {
+		return s.validateExpertFor(slug, v)
+	}
+	if s.validateExpert == nil {
+		return errors.NewBadRequestError("会话服务未装配，不可绑定专家")
+	}
+	return s.validateExpert(slug)
+}
 
 // SetTeams 注入团队域（批次一百零六；组合根装配）。
 func (s *AutomationSvc) SetTeams(t *TeamSvc) { s.teams = t }
@@ -154,7 +179,7 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, v Viewe
 		return nil, errors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", a.PolicyMode))
 	}
 	if a.ExpertSlug = strings.TrimSpace(a.ExpertSlug); a.ExpertSlug != "" {
-		if err := s.validateExpert(a.ExpertSlug); err != nil {
+		if err := s.validateExpertSlugFor(a.ExpertSlug, v); err != nil {
 			return nil, err
 		}
 	}
@@ -229,7 +254,7 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	}
 	if in.ExpertSlug != "" {
 		// 绑定专家覆盖：只校验请求携带值——存量值不复查（专家后来停用不该卡死普通编辑）。
-		if err := s.validateExpert(strings.TrimSpace(in.ExpertSlug)); err != nil {
+		if err := s.validateExpertSlugFor(strings.TrimSpace(in.ExpertSlug), v); err != nil {
 			return nil, err
 		}
 		a.ExpertSlug = strings.TrimSpace(in.ExpertSlug) // MVP：同 host 只覆盖不清空（清空=删除重建）

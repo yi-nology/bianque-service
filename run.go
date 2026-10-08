@@ -40,6 +40,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -645,11 +646,39 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// policy 红线）；目标 URL 钉死实例 base_url（工具只能追加 path=变不成开放代理）；
 	// 出站守卫与凭证连通性测试同参（拒回环/云元数据，私网放行=内网自建是本能力目的）。
 	// 授予面：seed experts/_shared/generalist.yaml（server: platform allow: [http_query]）。
+	// 凭证使用面闸（批次二百四十一，评估拍板 P1）：http_query 是 LLM 可点名实例的
+	// 入口——team 档须会话挂同队、user 档须会话创建者本人（判定单源
+	// service.CredentialUsageAllowed）；global 恒放行=存量实例零感知。staging 进程级
+	// 装配无身份维度不设闸（models.go 契约注释同语义——静态引用面由入口资产团队守卫
+	// 间接约束）。会话身份取工具执行 ctx 的 RequestMeta（与 teamScopeKB 同通道）。
+	credUsageGate := func(ctx context.Context, row *model.Credential) error {
+		if row.Scope == "" || row.Scope == model.CredentialScopeGlobal {
+			return nil
+		}
+		sid := ""
+		if meta := mcpclient.RequestMetaFromCtx(ctx); meta != nil {
+			sid, _ = meta[mcpclient.MetaSessionID].(string)
+		}
+		if sid == "" {
+			return fmt.Errorf("凭证实例 %q 为 %s 作用域，仅限会话上下文使用", row.Name, row.Scope)
+		}
+		sess, err := repo.GetSession(ctx, db, sid)
+		if err != nil {
+			return fmt.Errorf("凭证实例 %q 作用域校验失败（会话不可读）", row.Name)
+		}
+		if !service.CredentialUsageAllowed(row.Scope, row.TeamID, row.Creator, sess.TeamID, sess.Creator) {
+			return fmt.Errorf("凭证实例 %q 为 %s 作用域，本会话无权使用（team 档限挂同队会话，user 档限属主会话）", row.Name, row.Scope)
+		}
+		return nil
+	}
 	httpQueryTool, err := enginetools.NewHTTPQuery(
 		func(ctx context.Context, instance string) (enginetools.HTTPQueryTarget, error) {
 			row, err := credStore.Get(ctx, instance)
 			if err != nil || !row.Enabled {
 				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证实例 %q 不存在或未启用", instance)
+			}
+			if gerr := credUsageGate(ctx, row); gerr != nil {
+				return enginetools.HTTPQueryTarget{}, gerr
 			}
 			t, ok := credReg.Get(row.Type)
 			if !ok {

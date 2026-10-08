@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 )
 
@@ -27,5 +28,37 @@ func TestGuidanceReportAnswerProfile(t *testing.T) {
 	// 引导话术的 symptom 是元数据占位（检测对象/接入对象），直答大纲不显形。
 	if strings.Contains(out, "**现象**") || strings.Contains(out, "未决项与置信度") {
 		t.Fatalf("answer 档不应渲染诊断段: %q", out)
+	}
+}
+
+// TestToolingDispatchAnswerProfile tooling 组直派落 answer 档（批次二百三十二）：数据
+// 消费型专家（route_group=tooling，工作对象是外部系统数据面而非主机/集群故障）终报
+// 走直答大纲；非 tooling 组（storage/system 等真实采集专家）保持诊断档零漂移；链目标
+// （不入路由表）与 Reg 缺席（降级装配）均 false 不误设档。真 seed 装配路由表
+// （LoadExperts 先例：routing 私有，跨包唯一注入缝）。
+func TestToolingDispatchAnswerProfile(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Reg: out.Reg})
+	if !s.toolingDispatch("imports/zentao-pm-analyst") {
+		t.Fatal("tooling 组专家（zentao-pm-analyst）应判 true")
+	}
+	if !s.toolingDispatch("platform/report-assistant") {
+		t.Fatal("tooling 组专家（report-assistant）应判 true")
+	}
+	if s.toolingDispatch("specialists/memory-analysis") {
+		t.Fatal("system 组专家应判 false（保持诊断档）")
+	}
+	if s.toolingDispatch("workflow/fault-diagnosis") {
+		t.Fatal("链目标不在路由表应判 false")
+	}
+	if s.toolingDispatch("") {
+		t.Fatal("空 slug 应判 false")
+	}
+	// Reg 缺席（降级装配）：不误设档。
+	if New(Deps{}).toolingDispatch("imports/zentao-pm-analyst") {
+		t.Fatal("Reg 缺席应判 false（降级行为）")
 	}
 }

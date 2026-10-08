@@ -567,11 +567,14 @@ func (User) TableName() string { return "bq_user" }
 // 资源（会话/凭证）team 侧引用键=slug（改名不改 slug）；team 非空资源仅成员+admin 可见，
 // 空=既有全局语义（向后兼容，匿名/存量形态零漂移）。表 bq_team。
 type Team struct {
-	ID        uint64    `json:"id"`
-	Slug      string    `gorm:"size:32;uniqueIndex" json:"slug"` // ^[a-z0-9][a-z0-9-]{1,31}$
-	Name      string    `gorm:"size:64" json:"name"`
-	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        uint64 `json:"id"`
+	Slug      string `gorm:"size:32;uniqueIndex" json:"slug"` // ^[a-z0-9][a-z0-9-]{1,31}$
+	Name      string `gorm:"size:64" json:"name"`
+	CreatedBy string `gorm:"size:64" json:"created_by,omitempty"`
+	// Instruction 团队人设（批次二百四十三）：团队级默认设定，注入该队会话每个 LLM
+	// 环节（会话级 custom_instruction 优先覆盖；同一通道无独立段）。AutoMigrate 幂等补列。
+	Instruction string    `gorm:"type:text" json:"instruction,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 func (Team) TableName() string { return "bq_team" }

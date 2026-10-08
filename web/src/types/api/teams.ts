@@ -12,6 +12,8 @@ export interface TeamView {
   members: string[];
   // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
   owners: string[];
+  // 团队人设（批次二百四十三：注入本队会话每个 LLM 环节，会话级覆盖；空=未设置）
+  instruction?: string;
 }
 
 export interface TeamList {
@@ -27,7 +29,10 @@ export interface CreateTeamReq {
 
 export interface UpdateTeamReq {
   slug: string;
-  name: string;
+  // 空=保留现名（批次二百四十三起支持人设单独更新）
+  name?: string;
+  // 团队人设（nil=不变更，空串=清除）
+  instruction?: string;
 }
 
 export interface TeamSlugReq {

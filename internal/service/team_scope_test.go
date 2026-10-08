@@ -409,10 +409,10 @@ func TestTeamSessionQuota(t *testing.T) {
 // 会话创建者本人（机器会话 creator 是机器身份，非属主拒）。
 func TestCredentialUsageAllowed(t *testing.T) {
 	cases := []struct {
-		name                                string
-		scope, credTeam, credCreator        string
-		sessionTeam, sessionCreator         string
-		want                                bool
+		name                         string
+		scope, credTeam, credCreator string
+		sessionTeam, sessionCreator  string
+		want                         bool
 	}{
 		{"global 恒放行", "global", "", "", "", "", true},
 		{"存量空 scope 同 global", "", "", "", "", "", true},
@@ -477,5 +477,39 @@ func TestCredentialScopeTeamWriteGate(t *testing.T) {
 	}
 	if err := svc.TestAllowed(ctx, "cred-m3", member); err != nil {
 		t.Fatalf("属主测 user 档应放行: %v", err)
+	}
+}
+
+// TestTeamInstructionUpdate 团队人设更新语义（批次二百四十三）：name 空保留现名
+// （支持人设单独更新）；instruction nil=不变更、空串=清除、非空=落库。
+func TestTeamInstructionUpdate(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	if _, err := teams.Create(ctx, "team-i", "人设组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	set := "面向 SRE 值班；产线操作先给回滚方案。"
+	if _, err := teams.Update(ctx, "team-i", "", &set); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := teams.Get(ctx, "team-i"); got.Instruction != set || got.Name != "人设组" {
+		t.Fatalf("人设应落库且名称保留: %+v", got)
+	}
+	if _, err := teams.Update(ctx, "team-i", "新名", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := teams.Get(ctx, "team-i"); got.Instruction != set || got.Name != "新名" {
+		t.Fatalf("instruction nil 不应变更: %+v", got)
+	}
+	if _, err := teams.Update(ctx, "team-i", "", &empty); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := teams.Get(ctx, "team-i"); got.Instruction != "" {
+		t.Fatalf("空串应清除人设: %+v", got)
 	}
 }

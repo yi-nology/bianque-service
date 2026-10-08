@@ -3595,7 +3595,7 @@ func teamViewOf(t *service.TeamWithMembers) *team.TeamView {
 	return &team.TeamView{
 		Slug: t.Slug, Name: t.Name, CreatedBy: t.CreatedBy,
 		CreatedAt: isoTime(t.CreatedAt), Members: t.Members,
-		Owners: t.Owners,
+		Owners: t.Owners, Instruction: optStr(t.Instruction),
 	}
 }
 
@@ -3663,7 +3663,7 @@ func UpdateTeam(ctx context.Context, c *app.RequestContext) {
 	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
-	t, err := deps.Teams.Update(ctx, req.Slug, req.Name)
+	t, err := deps.Teams.Update(ctx, req.Slug, req.GetName(), req.Instruction)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

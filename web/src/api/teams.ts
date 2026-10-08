@@ -37,8 +37,9 @@ export function createTeam(slug: string, name: string): Promise<TeamView> {
   return post(`${BASE}/teams`, body);
 }
 
-export function updateTeam(slug: string, name: string): Promise<TeamView> {
-  const body: UpdateTeamReq = { slug, name };
+export function updateTeam(slug: string, name: string, instruction?: string): Promise<TeamView> {
+  // instruction 传参即变更（空串=清除；undefined=不动）——批次二百四十三团队人设
+  const body: UpdateTeamReq = { slug, name, ...(instruction !== undefined ? { instruction } : {}) };
   return post(`${BASE}/teams/${slug}/update`, body);
 }
 

@@ -29,7 +29,7 @@ export function TeamsView() {
   );
   const [createOpen, setCreateOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<TeamView | null>(null);
-  const [renameForm] = Form.useForm<{ name: string }>();
+  const [renameForm] = Form.useForm<{ name: string; instruction?: string }>();
   const [createForm] = Form.useForm<{ slug: string; name: string }>();
   const [memberTarget, setMemberTarget] = useState<TeamView | null>(null);
   const [memberForm] = Form.useForm<{ username: string }>();
@@ -81,8 +81,8 @@ export function TeamsView() {
     if (!renameTarget) return;
     const v = await renameForm.validateFields();
     try {
-      await updateTeam(renameTarget.slug, v.name.trim());
-      message.success('已改名');
+      await updateTeam(renameTarget.slug, v.name.trim(), v.instruction ?? '');
+      message.success('已保存团队设置');
       setRenameTarget(null);
       await load();
     } catch (e) {
@@ -148,10 +148,10 @@ export function TeamsView() {
             size="small"
             onClick={() => {
               setRenameTarget(row);
-              renameForm.setFieldsValue({ name: row.name });
+              renameForm.setFieldsValue({ name: row.name, instruction: row.instruction ?? '' });
             }}
           >
-            改名
+            设置
           </Button>
           <Tooltip title="所有权转让：新主人须既有成员；原团队长降为成员">
             <Button size="small" onClick={() => {
@@ -234,15 +234,27 @@ export function TeamsView() {
         </Form>
       </Modal>
       <Modal
-        title={`改名（${renameTarget?.slug ?? ''}）`}
+        title={`团队设置（${renameTarget?.slug ?? ''}）`}
         open={renameTarget != null}
         onOk={() => void submitRename()}
         onCancel={() => setRenameTarget(null)}
         destroyOnClose
       >
         <Form form={renameForm} layout="vertical">
-          <Form.Item name="name" rules={[{ required: true, message: '请输入名称' }]}>
+          <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
             <Input placeholder="团队名称" />
+          </Form.Item>
+          <Form.Item
+            name="instruction"
+            label="团队人设"
+            tooltip="注入本队每个会话的每个 LLM 环节（会话级「灵魂设定」可覆盖）；改动全队即时生效"
+          >
+            <Input.TextArea
+              rows={4}
+              maxLength={2000}
+              showCount
+              placeholder="例：本队负责华东区 K8s 集群；答复面向 SRE 值班同学；产线操作必须先给回滚方案。"
+            />
           </Form.Item>
         </Form>
       </Modal>

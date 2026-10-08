@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // LLM 环节执行体（steps.go runAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量
@@ -72,7 +74,9 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		PolicyMode:    sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 		// 会话级自定义设定（批次二百三十五「灵魂设定」）：LLM 环节统一注入（此处是全部
 		// LLM 环节 RunRequest 的唯一构造点；确定性管道不经 LLM 无注入面）。
-		CustomInstruction: sess.CustomInstruction,
+		// 团队人设兜底（批次二百四十三）：会话级覆盖团队默认，同一 custom_instruction
+		// 通道无独立段；团队人设改动全队即时生效（每 LLM 环节小表点查）。
+		CustomInstruction: s.effectiveInstruction(ctx, sess),
 		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 		OnContext: func(segs map[string]int) {
 			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{
@@ -202,4 +206,16 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		}
 	}
 	return report, runErr
+}
+
+// effectiveInstruction 会话级设定优先，空则回落团队人设（批次二百四十三；TeamID 空/
+// 团队查不到=仅会话级语义）。长度防御在 runner assemble 既有 2000 rune 截断兜底。
+func (s *Scheduler) effectiveInstruction(ctx context.Context, sess *model.Session) string {
+	if strings.TrimSpace(sess.CustomInstruction) != "" || sess.TeamID == "" {
+		return sess.CustomInstruction
+	}
+	if t, err := repo.GetTeam(ctx, s.d().DB, sess.TeamID); err == nil {
+		return t.Instruction
+	}
+	return ""
 }

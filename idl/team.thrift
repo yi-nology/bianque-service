@@ -9,6 +9,7 @@ struct TeamView {
     4: string created_at    (api.json="created_at")
     5: list<string> members (api.json="members")
     6: list<string> owners  (api.json="owners")   // 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
+    7: optional string instruction (api.json="instruction") // 团队人设（批次二百四十三：注入本队会话每个 LLM 环节，会话级覆盖；空=未设置）
 }
 
 struct TeamList {
@@ -22,7 +23,8 @@ struct CreateTeamReq {
 
 struct UpdateTeamReq {
     1: required string slug (api.path="slug")
-    2: required string name (api.json="name")
+    2: optional string name        (api.json="name")         // 空=保留现名（批次二百四十三起支持人设单独更新）
+    3: optional string instruction (api.json="instruction")  // 团队人设（nil=不变更，空串=清除）
 }
 
 struct TeamSlugReq {

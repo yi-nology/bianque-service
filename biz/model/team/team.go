@@ -18,6 +18,8 @@ type TeamView struct {
 	Members   []string `thrift:"members,5,default,list<string>" form:"members" json:"members" query:"members"`
 	// 团队长（批次一百一十四：owner 角色行 ∪ 建团者）
 	Owners []string `thrift:"owners,6,default,list<string>" form:"owners" json:"owners" query:"owners"`
+	// 团队人设（批次二百四十三：注入本队会话每个 LLM 环节，会话级覆盖；空=未设置）
+	Instruction *string `thrift:"instruction,7,optional" form:"instruction" json:"instruction,omitempty" query:"instruction"`
 }
 
 func NewTeamView() *TeamView {
@@ -51,6 +53,15 @@ func (p *TeamView) GetOwners() (v []string) {
 	return p.Owners
 }
 
+var TeamView_Instruction_DEFAULT string
+
+func (p *TeamView) GetInstruction() (v string) {
+	if !p.IsSetInstruction() {
+		return TeamView_Instruction_DEFAULT
+	}
+	return *p.Instruction
+}
+
 var fieldIDToName_TeamView = map[int16]string{
 	1: "slug",
 	2: "name",
@@ -58,6 +69,11 @@ var fieldIDToName_TeamView = map[int16]string{
 	4: "created_at",
 	5: "members",
 	6: "owners",
+	7: "instruction",
+}
+
+func (p *TeamView) IsSetInstruction() bool {
+	return p.Instruction != nil
 }
 
 func (p *TeamView) Read(iprot thrift.TProtocol) (err error) {
@@ -122,6 +138,14 @@ func (p *TeamView) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -246,6 +270,17 @@ func (p *TeamView) ReadField6(iprot thrift.TProtocol) error {
 	p.Owners = _field
 	return nil
 }
+func (p *TeamView) ReadField7(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Instruction = _field
+	return nil
+}
 
 func (p *TeamView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -275,6 +310,10 @@ func (p *TeamView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -411,6 +450,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *TeamView) writeField7(oprot thrift.TProtocol) (err error) {
+	if p.IsSetInstruction() {
+		if err = oprot.WriteFieldBegin("instruction", thrift.STRING, 7); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Instruction); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
 func (p *TeamView) String() string {
@@ -779,7 +837,10 @@ func (p *CreateTeamReq) String() string {
 
 type UpdateTeamReq struct {
 	Slug string `thrift:"slug,1,required" json:"slug,required" path:"slug,required"`
-	Name string `thrift:"name,2,required" form:"name,required" json:"name,required" query:"name,required"`
+	// 空=保留现名（批次二百四十三起支持人设单独更新）
+	Name *string `thrift:"name,2,optional" form:"name" json:"name,omitempty" query:"name"`
+	// 团队人设（nil=不变更，空串=清除）
+	Instruction *string `thrift:"instruction,3,optional" form:"instruction" json:"instruction,omitempty" query:"instruction"`
 }
 
 func NewUpdateTeamReq() *UpdateTeamReq {
@@ -793,13 +854,36 @@ func (p *UpdateTeamReq) GetSlug() (v string) {
 	return p.Slug
 }
 
+var UpdateTeamReq_Name_DEFAULT string
+
 func (p *UpdateTeamReq) GetName() (v string) {
-	return p.Name
+	if !p.IsSetName() {
+		return UpdateTeamReq_Name_DEFAULT
+	}
+	return *p.Name
+}
+
+var UpdateTeamReq_Instruction_DEFAULT string
+
+func (p *UpdateTeamReq) GetInstruction() (v string) {
+	if !p.IsSetInstruction() {
+		return UpdateTeamReq_Instruction_DEFAULT
+	}
+	return *p.Instruction
 }
 
 var fieldIDToName_UpdateTeamReq = map[int16]string{
 	1: "slug",
 	2: "name",
+	3: "instruction",
+}
+
+func (p *UpdateTeamReq) IsSetName() bool {
+	return p.Name != nil
+}
+
+func (p *UpdateTeamReq) IsSetInstruction() bool {
+	return p.Instruction != nil
 }
 
 func (p *UpdateTeamReq) Read(iprot thrift.TProtocol) (err error) {
@@ -807,7 +891,6 @@ func (p *UpdateTeamReq) Read(iprot thrift.TProtocol) (err error) {
 	var fieldTypeId thrift.TType
 	var fieldId int16
 	var issetSlug bool = false
-	var issetName bool = false
 
 	if _, err = iprot.ReadStructBegin(); err != nil {
 		goto ReadStructBeginError
@@ -837,7 +920,14 @@ func (p *UpdateTeamReq) Read(iprot thrift.TProtocol) (err error) {
 				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
-				issetName = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -856,11 +946,6 @@ func (p *UpdateTeamReq) Read(iprot thrift.TProtocol) (err error) {
 
 	if !issetSlug {
 		fieldId = 1
-		goto RequiredFieldNotSetError
-	}
-
-	if !issetName {
-		fieldId = 2
 		goto RequiredFieldNotSetError
 	}
 	return nil
@@ -894,13 +979,24 @@ func (p *UpdateTeamReq) ReadField1(iprot thrift.TProtocol) error {
 }
 func (p *UpdateTeamReq) ReadField2(iprot thrift.TProtocol) error {
 
-	var _field string
+	var _field *string
 	if v, err := iprot.ReadString(); err != nil {
 		return err
 	} else {
-		_field = v
+		_field = &v
 	}
 	p.Name = _field
+	return nil
+}
+func (p *UpdateTeamReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Instruction = _field
 	return nil
 }
 
@@ -916,6 +1012,10 @@ func (p *UpdateTeamReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -954,20 +1054,41 @@ WriteFieldEndError:
 }
 
 func (p *UpdateTeamReq) writeField2(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("name", thrift.STRING, 2); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteString(p.Name); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
+	if p.IsSetName() {
+		if err = oprot.WriteFieldBegin("name", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Name); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
 	}
 	return nil
 WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *UpdateTeamReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetInstruction() {
+		if err = oprot.WriteFieldBegin("instruction", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Instruction); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *UpdateTeamReq) String() string {

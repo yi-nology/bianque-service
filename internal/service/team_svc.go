@@ -58,16 +58,20 @@ func (s *TeamSvc) Create(ctx context.Context, slug, name, creator string) (*mode
 }
 
 // Update 改名（slug 不可变——资源侧引用键）。
-func (s *TeamSvc) Update(ctx context.Context, slug, name string) (*model.Team, error) {
+// Update 团队设置（批次二百四十三扩人设）：name 空=保留现名（支持 instruction 单独
+// 更新）；instruction 非 nil 才变更（空串=清除）——团队人设改动全队即时生效（注入面
+// 每 LLM 环节现查）。
+func (s *TeamSvc) Update(ctx context.Context, slug, name string, instruction *string) (*model.Team, error) {
 	t, err := repo.GetTeam(ctx, s.db, slug)
 	if err != nil {
 		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", slug))
 	}
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, ekiterrors.NewBadRequestError("name 必填")
+	if name = strings.TrimSpace(name); name != "" {
+		t.Name = name
 	}
-	t.Name = name
+	if instruction != nil {
+		t.Instruction = strings.TrimSpace(*instruction)
+	}
 	if err := repo.SaveTeam(ctx, s.db, t); err != nil {
 		return nil, err
 	}

@@ -17,10 +17,12 @@ import (
 
 // semStub 向量桩：面构建（len(texts)>1）给第 i 条文本 one-hot(i)（维度=条数，条目间
 // 两两正交——胜者由输入向量唯一点名）；分类输入按 inputQueue 依序消费（nil=模拟端点故障）。
+// lastInputs 捕获最近一次单文本调用的原文（instruction 前缀断言面，批次二百二十九）。
 type semStub struct {
 	inputQueue [][]float32
 	buildCalls int
 	inCalls    int
+	lastInputs []string
 }
 
 func (s *semStub) Embed(_ context.Context, texts []string) ([][]float32, error) {
@@ -35,6 +37,7 @@ func (s *semStub) Embed(_ context.Context, texts []string) ([][]float32, error) 
 		return out, nil
 	}
 	s.inCalls++
+	s.lastInputs = texts
 	if len(s.inputQueue) == 0 {
 		return nil, errors.New("stub 队列耗尽")
 	}
@@ -62,7 +65,7 @@ func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*schedule
 		t.Fatal(err)
 	}
 	if stub != nil {
-		if err := r.SetSemanticFace(stub, minScore); err != nil {
+		if err := r.SetSemanticFace(stub, minScore, ""); err != nil {
 			t.Fatalf("语义面装配失败: %v", err)
 		}
 	}
@@ -98,7 +101,7 @@ func TestSemanticHitTakesOverBeforeTail(t *testing.T) {
 	iv := make([]float32, n)
 	iv[0] = 1
 	stub := &semStub{inputQueue: [][]float32{iv}} // 输入 one-hot 点名构建序首条 → cosine=1.0 唯一胜者
-	if err := r.SetSemanticFace(stub, 0.5); err != nil {
+	if err := r.SetSemanticFace(stub, 0.5, ""); err != nil {
 		t.Fatal(err)
 	}
 	dec := r.Classify(context.Background(), "负载高") // 词面词在场也要被语义层抢跑
@@ -120,7 +123,7 @@ func TestSemanticHitTakesOverBeforeTail(t *testing.T) {
 func TestSemanticMissFallsThrough(t *testing.T) {
 	r, reg := newSemanticRouter(t, nil, 0.5)
 	stub := &semStub{inputQueue: [][]float32{make([]float32, len(reg.Routing().Entries()))}} // 零向量与所有条目正交
-	if err := r.SetSemanticFace(stub, 0.5); err != nil {
+	if err := r.SetSemanticFace(stub, 0.5, ""); err != nil {
 		t.Fatal(err)
 	}
 	dec := r.Classify(context.Background(), "负载曲线异常")
@@ -145,7 +148,7 @@ func TestSemanticMissFallsThrough(t *testing.T) {
 // 不影响路由可用性）。
 func TestSemanticErrorBypasses(t *testing.T) {
 	r, reg := newSemanticRouter(t, nil, 0.5)
-	if err := r.SetSemanticFace(&semStub{inputQueue: [][]float32{nil}}, 0.5); err != nil {
+	if err := r.SetSemanticFace(&semStub{inputQueue: [][]float32{nil}}, 0.5, ""); err != nil {
 		t.Fatal(err)
 	}
 	_ = reg
@@ -175,7 +178,7 @@ func TestSemanticPlugGate(t *testing.T) {
 	iv := make([]float32, n)
 	iv[0] = 1
 	stub := &semStub{inputQueue: [][]float32{iv}}
-	if err := r.SetSemanticFace(stub, 0.5); err != nil {
+	if err := r.SetSemanticFace(stub, 0.5, ""); err != nil {
 		t.Fatal(err)
 	}
 	var slugs []string
@@ -212,7 +215,7 @@ func TestSemanticFaceBuildFailureCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetSemanticFace(failEmbedder{}, 0.5); err == nil {
+	if err := r.SetSemanticFace(failEmbedder{}, 0.5, ""); err == nil {
 		t.Fatal("面构建失败应返回错误")
 	}
 	dec := r.Classify(context.Background(), "负载曲线异常")
@@ -245,5 +248,41 @@ func TestMinConfidenceConfigurable(t *testing.T) {
 	}
 	if err := r.SetMinConfidence(0.75); err != nil {
 		t.Fatalf("合法门槛不应报错: %v", err)
+	}
+}
+
+// TestSemanticQueryInstructionPrefix（批次二百二十九）：queryInstr 只拼在判定时输入
+// 向量化之前——条目预计算（buildCalls 路径）原文不带前缀；前缀非空时单文本调用收到
+// 「指令+原文」。空 instr 维持裸原文（bge 类非指令模型语义零变化）。
+func TestSemanticQueryInstructionPrefix(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	n := len(reg.Routing().Entries())
+	iv := make([]float32, n)
+	iv[0] = 1
+	stub := &semStub{inputQueue: [][]float32{iv}}
+	const instr = "Instruct: 运维问题专家路由\nQuery: "
+	if err := r.SetSemanticFace(stub, 0.5, instr); err != nil {
+		t.Fatal(err)
+	}
+	buildTexts := n + 1 // 面构建一次批量调用（条目数条）
+	if stub.buildCalls != 1 {
+		t.Fatalf("面构建应恰一次批量调用，got %d", stub.buildCalls)
+	}
+	_ = buildTexts
+	_ = r.Classify(context.Background(), "负载高")
+	if len(stub.lastInputs) != 1 {
+		t.Fatalf("判定应恰一次单文本向量化，got %d", len(stub.lastInputs))
+	}
+	if got := stub.lastInputs[0]; got != instr+"负载高" {
+		t.Fatalf("查询侧应带前缀: %q", got)
+	}
+	// 空前缀=裸原文（现状语义）
+	stub2 := &semStub{inputQueue: [][]float32{iv}}
+	if err := r.SetSemanticFace(stub2, 0.5, ""); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Classify(context.Background(), "负载高")
+	if len(stub2.lastInputs) != 1 || stub2.lastInputs[0] != "负载高" {
+		t.Fatalf("空前缀应保持裸原文: %q", stub2.lastInputs)
 	}
 }

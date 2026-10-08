@@ -62,6 +62,7 @@ func main() {
 	semModel := flag.String("semantic-model", "", "覆盖 embedding 模型名")
 	semDim := flag.Int("semantic-dim", 0, "覆盖向量维度")
 	semKeyEnv := flag.String("semantic-key-env", "", "覆盖 API key 的环境变量名")
+	semInstr := flag.String("semantic-instruction", "", "覆盖查询侧 instruction 前缀（指令感知模型校准；缺省取 conf intent.semantic.query_instruction）")
 	flag.Parse()
 
 	raw, err := os.ReadFile(*golden)
@@ -105,7 +106,7 @@ func main() {
 	}
 
 	if *semantic {
-		runSemanticCalibration(outcome.Table, gf.Cases, cfg, *semURL, *semModel, *semDim, *semKeyEnv)
+		runSemanticCalibration(outcome.Table, gf.Cases, cfg, *semURL, *semModel, *semDim, *semKeyEnv, *semInstr)
 		return
 	}
 
@@ -155,10 +156,19 @@ type semScore struct {
 // 达线即误接管（期望语义层让位给词表守卫）。min_score 取「路由类正确不降 + 负类误接管=0」
 // 的最高档，再留 0.05 安全边。
 func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *conf.Config,
-	urlFlag, modelFlag string, dimFlag int, keyEnvFlag string) {
+	urlFlag, modelFlag string, dimFlag int, keyEnvFlag string, instrFlag string) {
 	baseURL, keyEnv, model, dim := semConf(cfg, urlFlag, modelFlag, dimFlag, keyEnvFlag)
 	if baseURL == "" || model == "" || dim <= 0 {
 		fatalf("embedding 配置不全（-env 的 rag.embedding 或 -semantic-* 旗标；key 走环境变量 %s）", keyEnv)
+	}
+	// 查询侧 instruction 前缀（批次二百二十九）：旗标覆盖 > conf（与生产判定同源——
+	// 前缀只拼在用例向量化之前，条目向量化不带，镜像 semanticRoute 语义）。
+	instr := ""
+	if cfg != nil {
+		instr = cfg.Intent.Semantic.QueryInstruction
+	}
+	if instrFlag != "" {
+		instr = instrFlag
 	}
 	emb := rag.NewOpenAIEmbedder(baseURL, os.Getenv(keyEnv), model, dim)
 	ctx := context.Background()
@@ -181,7 +191,11 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 	}
 	var inputs []string
 	for _, c := range cases {
-		inputs = append(inputs, strings.ToLower(c.Input))
+		in := strings.ToLower(c.Input)
+		if instr != "" {
+			in = instr + in
+		}
+		inputs = append(inputs, in)
 	}
 	evs, err := emb.Embed(ctx, texts)
 	if err != nil {
@@ -191,8 +205,8 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 	if err != nil {
 		fatalf("用例向量化失败: %v", err)
 	}
-	fmt.Printf("== 语义校准 [endpoint=%s model=%s dim=%d] ==\n条目向量 %d + 用例向量 %d（各一次批量调用）\n\n",
-		baseURL, model, dim, len(entries), len(inputs))
+	fmt.Printf("== 语义校准 [endpoint=%s model=%s dim=%d query_instruction=%q] ==\n条目向量 %d + 用例向量 %d（各一次批量调用）\n\n",
+		baseURL, model, dim, instr, len(entries), len(inputs))
 
 	// 相似度矩阵：每用例对全部条目排序取 top-1。
 	tops := make([]semScore, len(cases))
@@ -317,7 +331,12 @@ func isNegativeCase(c goldenCase) bool {
 // semConf 校准端点配置：-semantic-* 旗标逐项覆盖 -env 的 rag.embedding。
 func semConf(cfg *conf.Config, urlFlag, modelFlag string, dimFlag int, keyEnvFlag string) (baseURL, keyEnv, model string, dim int) {
 	if cfg != nil {
-		baseURL, keyEnv, model, dim = cfg.RAG.Embedding.BaseURL, cfg.RAG.Embedding.APIKeyEnv, cfg.RAG.Embedding.Model, cfg.RAG.Embedding.Dim
+		// 与生产 newSemanticEmbedder 同解析序：语义层覆盖段优先，配置不全回落 rag.embedding 三主
+		ec := cfg.Intent.Semantic.Embedding
+		if ec.BaseURL == "" || ec.APIKeyEnv == "" || ec.Model == "" || ec.Dim <= 0 {
+			ec = cfg.RAG.Embedding
+		}
+		baseURL, keyEnv, model, dim = ec.BaseURL, ec.APIKeyEnv, ec.Model, ec.Dim
 	}
 	if urlFlag != "" {
 		baseURL = urlFlag

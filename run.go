@@ -118,7 +118,8 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	}
 	if emb := semanticEmbedder(cfg); emb != nil {
 		minScore := cfg.Intent.Semantic.MinScore
-		if err := intent.SetSemanticFace(emb, minScore); err != nil {
+		instr := cfg.Intent.Semantic.QueryInstruction
+		if err := intent.SetSemanticFace(emb, minScore, instr); err != nil {
 			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
 		} else if minScore <= 0 {
 			// 未显式配置阈值=未走校准（SetSemanticFace 以缺省 0.5 兜底）。端点向量质量
@@ -127,7 +128,7 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 				"请 go run ./cmd/bq-routecheck -semantic 校准后显式配置，或 intent.semantic.enabled=false 关闸",
 				scheduler.DefaultSemanticMinScore)
 		} else {
-			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f", emb, minScore)
+			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f query_instruction=%t", emb, minScore, instr != "")
 			// 装配即自审：语义面里近邻过阈的条目对=查询在两专家间会摇摆的冲突对，
 			// 启动时显形（假 embedding 事故若有此告警当日即知）。
 			if conf := intent.SemanticConfusables(minScore); len(conf) > 0 {
@@ -146,8 +147,9 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	return intent, nil
 }
 
-// semanticEmbedder 意图语义层的 embedding 客户端（复用 rag.embedding 配置；总闸关闭或
-// 配置不全=返回 nil，语义层静默旁路）。
+// semanticEmbedder 意图语义层的 embedding 客户端（intent.semantic.embedding 覆盖段
+// 优先，配置不全回落 rag.embedding 三主共用——批次二百二十九解耦语义路由换模型侧车与
+// 知识索引；总闸关闭或配置不全=返回 nil，语义层静默旁路）。
 func semanticEmbedder(cfg *conf.Config) rag.Embedder {
 	if cfg.Intent.Semantic.Enabled != nil && !*cfg.Intent.Semantic.Enabled {
 		return nil
@@ -157,7 +159,10 @@ func semanticEmbedder(cfg *conf.Config) rag.Embedder {
 
 // newSemanticEmbedder 纯构造（不看总闸——治理热更走自己的 enabled 语义；批次二百）。
 func newSemanticEmbedder(cfg *conf.Config) rag.Embedder {
-	ec := cfg.RAG.Embedding
+	ec := cfg.Intent.Semantic.Embedding
+	if ec.BaseURL == "" || ec.APIKeyEnv == "" || ec.Model == "" || ec.Dim <= 0 {
+		ec = cfg.RAG.Embedding // 覆盖段缺省回落三主共用（现状语义）
+	}
 	if ec.BaseURL == "" || ec.APIKeyEnv == "" || ec.Model == "" || ec.Dim <= 0 {
 		return nil
 	}
@@ -176,7 +181,7 @@ func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool
 	if enabled {
 		emb = newSemanticEmbedder(cfg)
 	}
-	if err := sched.ApplySemanticFace(emb, minScore); err != nil {
+	if err := sched.ApplySemanticFace(emb, minScore, cfg.Intent.Semantic.QueryInstruction); err != nil {
 		log.Warnf("语义面治理热更失败（旁路兜底，不影响路由正确性）: %v", err)
 	}
 }

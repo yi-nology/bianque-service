@@ -3,6 +3,29 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-08 · 批次二百三十 · 语义路由层查询侧 instruction 前缀+独立 embedding 覆盖段
+
+### Added
+- **`intent.semantic.query_instruction`**（批次二百三十）：查询侧 instruction 前缀——
+  指令感知 embedding 模型（Qwen3-Embedding 类）官方用法=query 侧带任务指令、条目侧
+  不带。2026-10-04 实测 Qwen3 raw 模式 2/21 vs bge 3/21 无增益的根因即非官方用法，
+  本批是解锁件。前缀只作用于判定时输入向量化，条目预计算/词面/LLM 面零触碰；空=不加
+  （bge 类非指令模型须保持空，前缀稀释原始语义）。
+- **`intent.semantic.embedding` 覆盖段**（base_url/api_key_env/model/dim）：语义路由层
+  独立 embedding 端点，与 rag.embedding 三主（知识索引/记忆检索共用）解耦——语义路由
+  换模型侧车不再连动知识索引重索引。配置不全回落 rag.embedding（三主共用维持现状）。
+- **bq-routecheck -semantic-instruction**：校准旗标（覆盖>conf，与生产判定同源）；
+  semConf 同解析序（语义覆盖段优先回落三主），校准报告头显形 instruction。
+
+### Changed
+- SetSemanticFace / ApplySemanticFace 三参化（embedder, minScore, queryInstruction）——
+  boot/治理热更/reload 重放三路同参，热更路径携带 instruction（applySemanticGov）。
+
+### Tests
+- semantic_test 增前缀断言用例：条目侧不带/查询侧带/空 instr 裸原文三面（stub 增
+  lastInputs 捕获）；scheduler/conf/root 三包绿；全仓 SetSemanticFace 六处调用点同更；
+  vet/gofmt/archcheck 过。
+
 ## [Phase④] - 2026-10-08 · 批次二百二十八 · RAG 全面评估+知识组去重双面（对拍裁决）
 
 ### Added

@@ -38,10 +38,13 @@ type semanticEntry struct {
 }
 
 // semanticFace 语义面不可变快照（与 llmFace 同构：整体原子换新，读侧一次 Load 一致视图）。
+// queryInstr 查询侧 instruction 前缀（批次二百二十九）：指令感知模型 query 侧带任务
+// 指令、条目侧不带——只作用于 semanticRoute 的输入向量化，条目预计算零触碰。
 type semanticFace struct {
-	embedder rag.Embedder
-	entries  []semanticEntry
-	minScore float64
+	embedder   rag.Embedder
+	entries    []semanticEntry
+	minScore   float64
+	queryInstr string
 }
 
 // semScore 命中判定的数据载体（排序选优 + 留痕文案）。
@@ -62,7 +65,11 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 	}
 	lctx, cancel := context.WithTimeout(ctx, semanticTimeout)
 	defer cancel()
-	vecs, err := face.embedder.Embed(lctx, []string{lower})
+	qtext := lower
+	if face.queryInstr != "" {
+		qtext = face.queryInstr + lower // 指令感知模型 query 侧前缀（条目侧不带）
+	}
+	vecs, err := face.embedder.Embed(lctx, []string{qtext})
 	if err != nil || len(vecs) != 1 || len(vecs[0]) == 0 {
 		detail := "空向量"
 		if err != nil {
@@ -136,10 +143,12 @@ func (r *IntentRouter) SemanticConfusables(minScore float64) []SemanticConfusabl
 }
 
 // SetSemanticFace 装配/重建语义面（boot 与 reload-rebuild 经 buildIntentRouter 共用；
-// nil embedder=卸载）。向量化的候选文本 = route_desc（缺省按领域+触发词合成，与 LLM 面
-// buildRoutes 同源）+ 触发词行——给向量同时锚定语义与词面两路信号。构建失败=层关闭并
-// 返回错误（调用方告警不阻断启动——语义层缺位只影响覆盖不影响正确性）。
-func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64) error {
+// nil embedder=卸载）。queryInstr=查询侧 instruction 前缀（批次二百二十九；指令感知
+// 模型 query 侧带任务指令、条目侧不带——只作用于判定时输入向量化）。向量化的候选文本
+// = route_desc（缺省按领域+触发词合成，与 LLM 面 buildRoutes 同源）+ 触发词行——给向量
+// 同时锚定语义与词面两路信号。构建失败=层关闭并返回错误（调用方告警不阻断启动——语义层
+// 缺位只影响覆盖不影响正确性）。
+func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error {
 	if embedder == nil {
 		r.semFace.Store(nil)
 		return nil
@@ -178,16 +187,16 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64) 
 	for i := range entries {
 		entries[i].vec = vecs[i]
 	}
-	r.semFace.Store(&semanticFace{embedder: embedder, entries: entries, minScore: minScore})
+	r.semFace.Store(&semanticFace{embedder: embedder, entries: entries, minScore: minScore, queryInstr: queryInstr})
 	return nil
 }
 
 // ApplySemanticFace 治理覆盖热应用缝（批次二百；settings 侧经稳定的 *Scheduler 实例
 // 调用——reload 换 Deps 不换实例，d() 即当前路由器，换装后重放不会落到旧路由器）。
 // nil embedder=卸载语义面（旁路）。
-func (s *Scheduler) ApplySemanticFace(embedder rag.Embedder, minScore float64) error {
+func (s *Scheduler) ApplySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error {
 	if r := s.d().Intent; r != nil {
-		return r.SetSemanticFace(embedder, minScore)
+		return r.SetSemanticFace(embedder, minScore, queryInstr)
 	}
 	return nil
 }

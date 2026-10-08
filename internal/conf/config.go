@@ -180,6 +180,21 @@ type Config struct {
 		Semantic struct {
 			Enabled  *bool   `yaml:"enabled"`   // 总闸（缺省 true；embedding 未配=事实关闭）
 			MinScore float64 `yaml:"min_score"` // cosine 近邻下限（0-1；0=缺省 0.5）
+			// QueryInstruction 查询侧 instruction 前缀（批次二百二十九）：指令感知模型
+			// （Qwen3-Embedding 类）官方用法=query 侧带任务指令、条目侧不带——只拼在
+			// 用户输入向量化之前，条目向量化与词面/LLM 面零触碰。空=不加（bge 类非
+			// 指令模型须保持空，前缀会稀释原始语义）。校准：bq-routecheck -semantic
+			// -semantic-instruction。
+			QueryInstruction string `yaml:"query_instruction"`
+			// Embedding 语义层独立 embedding 端点（批次二百二十九）：与 rag.embedding
+			// 三主（知识索引/记忆检索共用）解耦——语义路由换指令感知模型侧车不必连动
+			// 知识索引重索引。段配置不全时回落 rag.embedding（三主共用维持现状）。
+			Embedding struct {
+				BaseURL   string `yaml:"base_url"`
+				APIKeyEnv string `yaml:"api_key_env"`
+				Model     string `yaml:"model"`
+				Dim       int    `yaml:"dim"`
+			} `yaml:"embedding"`
 		} `yaml:"semantic"`
 		// MemoryHint 记忆先读路由提示面（批次一百六十一，对标 ZCode「先读记忆再动手」）：
 		// 机器身份会话首轮全链分类落 self（无任何一路命中）时，沿用同主机近期 succeeded

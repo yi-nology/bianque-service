@@ -215,3 +215,30 @@ func TestStepsContractViolation(t *testing.T) {
 		t.Fatalf("命令形态步骤应放行: %v", err)
 	}
 }
+
+// TestParseReportChangeParamsNumericValues（http_query per_page:20 同型巡检补齐）：
+// LLM 把编目参数值写成数字/布尔形态——标准 map[string]string unmarshal 硬失败会
+// 判整份报告 ErrNotReport（降级读 markdown 主体）。StringMap 容错后应 coerce 收录，
+// 非标量丢键不炸。
+func TestParseReportChangeParamsNumericValues(t *testing.T) {
+	raw := `{"agent_name":"heal-plan","domain":"ops","symptom":"s","conclusion":"c","confidence":"high",` +
+		`"recommendation":{"action":"tune","change_ref":"restart-policy","` +
+		`change_params":{"service":"nginx","timeout":30,"dry_run":true,"tags":[1,2],"nested":{"a":1}}}}`
+	r, err := ParseReport(raw)
+	if err != nil {
+		t.Fatalf("数值形态 change_params 不应判非报告: %v", err)
+	}
+	if r.Recommendation == nil || r.Recommendation.ChangeParams == nil {
+		t.Fatal("change_params 应解码收录")
+	}
+	for k, want := range map[string]string{"service": "nginx", "timeout": "30", "dry_run": "true"} {
+		if got := r.Recommendation.ChangeParams[k]; got != want {
+			t.Fatalf("change_params[%s] 应 coerce 为 %q，实得 %q", k, want, got)
+		}
+	}
+	for _, k := range []string{"tags", "nested"} {
+		if _, ok := r.Recommendation.ChangeParams[k]; ok {
+			t.Fatalf("非标量值 %s 应丢键", k)
+		}
+	}
+}

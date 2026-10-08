@@ -111,18 +111,49 @@ func (e *Evidence) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// StringMap 容错字符串参数表（change_params 专用）：编目参数声明 string_list 值
+// 逗号分隔，但 LLM 偶发把数值/布尔形态写进值位——标准 unmarshal 对
+// map[string]string 硬失败会炸掉整份报告解析（ErrNotReport 降级读 markdown 主体，
+// 比单工具失败更疼；http_query per_page:20 同型实弹在案后对本协议面巡检补齐）。
+// 数值/布尔 coerce 为文本，null/数组/对象丢键不炸；Marshal 形态与普通 map 一致。
+type StringMap map[string]string
+
+func (m *StringMap) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || string(data) == "null" {
+		*m = nil
+		return nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := make(StringMap, len(raw))
+	for k, v := range raw {
+		switch t := v.(type) {
+		case string:
+			out[k] = t
+		case float64:
+			out[k] = strconv.FormatFloat(t, 'f', -1, 64)
+		case bool:
+			out[k] = strconv.FormatBool(t)
+		}
+	}
+	*m = out
+	return nil
+}
+
 // Rec recommendation 子结构（处方）。批次九十四起支持编目形态：change_ref+
 // change_params 引用已装包的变更块（<包>/changes/<slug>.yaml），平台渲染模板得
 // 最终 steps——LLM 只给参数不给命令本体；自由 steps（未编目）仍合法，审批卡
 // 标注「未编目」，站点可用 approval.curated_only 收紧为仅编目可执行。
 type Rec struct {
-	Action            string            `json:"action"` // kill_and_restart|tune|none
-	Steps             StringList        `json:"steps"`
-	RequiresExecution bool              `json:"requires_execution"`
-	RequiresApproval  bool              `json:"requires_approval"`
-	ChangeRef         string            `json:"change_ref,omitempty"`    // 编目变更块 slug（可选）
-	ChangeParams      map[string]string `json:"change_params,omitempty"` // 编目参数（string_list 值逗号分隔）
-	CuratedRisk       int               `json:"curated_risk,omitempty"`  // 编目声明风险档 1-4（引擎基线下限；LLM 评估只升不降）
+	Action            string     `json:"action"` // kill_and_restart|tune|none
+	Steps             StringList `json:"steps"`
+	RequiresExecution bool       `json:"requires_execution"`
+	RequiresApproval  bool       `json:"requires_approval"`
+	ChangeRef         string     `json:"change_ref,omitempty"`    // 编目变更块 slug（可选）
+	ChangeParams      StringMap  `json:"change_params,omitempty"` // 编目参数（string_list 值逗号分隔；容错解码见 StringMap）
+	CuratedRisk       int        `json:"curated_risk,omitempty"`  // 编目声明风险档 1-4（引擎基线下限；LLM 评估只升不降）
 }
 
 // ChartItem 饼图扇区；ChartPoint/ChartSeries 折线图数据点与系列。

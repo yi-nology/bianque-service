@@ -135,10 +135,12 @@ func TestCmdUpdateExecutesInstall(t *testing.T) {
 func TestCmdUpdateRequiresAPI(t *testing.T) {
 	hub := t.TempDir()
 	writeExpertPack(t, filepath.Join(hub, "packs"), "demo")
-	// 缺 --api 走显式校验分支（FlagSet 是 ExitOnError：未知旗标会 os.Exit 杀测试
-	// 进程，故不测未知旗标路径——CLI 行为一致，属薄壳语义）。
+	// 缺 --api 走自动探测：假探针报不可达 → 指路错误（开发机 8900 有真实例也不能
+	// 让单测对活实例发起真实升级）。FlagSet 是 ExitOnError：未知旗标会 os.Exit 杀
+	// 测试进程，故不测未知旗标路径——CLI 行为一致，属薄壳语义。
+	withProbe(t, false)
 	err := cmdUpdate([]string{"--url", hub})
-	if err == nil || !strings.Contains(err.Error(), "--api 必填") {
+	if err == nil || !strings.Contains(err.Error(), "update 只支持 API 模式") {
 		t.Fatalf("缺 --api 应报错: %v", err)
 	}
 }

@@ -234,11 +234,13 @@ func cmdIndexGen(args []string) error {
 
 func cmdSearch(args []string) error {
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
-	srcURL := fs.String("url", "", "hub 来源：git URL 或本地路径")
+	srcURL := fs.String("url", "", fmt.Sprintf("hub 来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可覆盖）", defaultHubURL, envHubURL))
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
+	// 关键词从尾随位置参取：search k8s——flag.Parse 在首个非 flag 处停，前导位置参天然落进 Args。
 	fs.Parse(args)
-	if *srcURL == "" {
-		return fmt.Errorf("--url 必填（git URL 或本地路径）")
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：检索官方 hub 缺省来源 %s\n", hubURL)
 	}
 	keywords := []string{}
 	for _, kw := range fs.Args() {
@@ -246,7 +248,7 @@ func cmdSearch(args []string) error {
 			keywords = append(keywords, strings.ToLower(kw))
 		}
 	}
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
@@ -284,20 +286,34 @@ func matchEntry(e hubIndexEntry, keywords []string) bool {
 }
 
 func cmdInfo(args []string) error {
+	lead, rest := splitPositionalPack(args)
 	fs := flag.NewFlagSet("info", flag.ExitOnError)
-	srcURL := fs.String("url", "", "hub 来源：git URL 或本地路径")
-	pack := fs.String("pack", "", "包名")
+	srcURL := fs.String("url", "", fmt.Sprintf("hub 来源：git URL 或本地路径；缺省=官方 hub（%s）", defaultHubURL))
+	pack := fs.String("pack", "", "包名（可等价位置参：info k8s-ops）")
 	ref := fs.String("ref", "", "git 分支/标签")
-	fs.Parse(args)
-	if *srcURL == "" || *pack == "" {
-		return fmt.Errorf("--url 与 --pack 必填")
+	fs.Parse(rest)
+	if lead == "" && fs.NArg() == 1 {
+		lead = fs.Arg(0)
+	} else if fs.NArg() > 1 {
+		return fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(fs.Args(), " "))
 	}
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	packName, err := mergePackName(*pack, lead)
+	if err != nil {
+		return err
+	}
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
+	}
+	if packName == "" {
+		return fmt.Errorf("包名必填（位置参或 --pack，如 info k8s-ops；--url 缺省走官方 hub 后可整仓检索 search）")
+	}
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	packDir, err := findPackDir(bundle, *pack)
+	packDir, err := findPackDir(bundle, packName)
 	if err != nil {
 		return err
 	}
@@ -306,7 +322,7 @@ func cmdInfo(args []string) error {
 		fmt.Println("注意:", n)
 	}
 	if entry.Name == "" {
-		return fmt.Errorf("包 %s 清单读取失败", *pack)
+		return fmt.Errorf("包 %s 清单读取失败", packName)
 	}
 	fmt.Printf("包 %s @ %s\n  版本 %s（api_version %d）\n", entry.Name, packDir, orDash(entry.Version), entry.APIVersion)
 	if entry.Description != "" {
@@ -352,21 +368,25 @@ type outdatedRow struct {
 
 func cmdOutdated(args []string) error {
 	fs := flag.NewFlagSet("outdated", flag.ExitOnError)
-	srcURL := fs.String("url", "", "hub 来源：git URL 或本地路径")
+	srcURL := fs.String("url", "", fmt.Sprintf("hub 来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可覆盖）", defaultHubURL, envHubURL))
 	ref := fs.String("ref", "", "git 分支/标签")
-	api := fs.String("api", "", "扁鹊实例基址（读插件登记面为本地面）")
-	token := fs.String("token", "", "API Bearer token（与 --user/--pass 二选一）")
-	user := fs.String("user", "", "API 登录用户名（admin）")
-	pass := fs.String("pass", "", "API 登录口令")
+	api := fs.String("api", "", fmt.Sprintf("扁鹊实例基址（读插件登记面为本地面）；--api/--dest 皆缺省时自动探测本机 %s", defaultAPIBase))
+	token := fs.String("token", "", "API Bearer token（缺省回落 "+envToken+"）")
+	user := fs.String("user", "", "API 登录用户名（缺省回落 "+envUser+"）")
+	pass := fs.String("pass", "", "API 登录口令（缺省回落 "+envPass+"）")
 	dest := fs.String("dest", "", "experts 目录路径（落盘模式为本地面）")
 	fs.Parse(args)
-	if *srcURL == "" {
-		return fmt.Errorf("--url 必填（git URL 或本地路径）")
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
-	if (*api == "") == (*dest == "") {
-		return fmt.Errorf("--api 与 --dest 二选一（本地面）")
+	tgt, err := resolveTarget(*api, *dest, "本地对照面")
+	if err != nil {
+		return err
 	}
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	tgt.announce()
+	tok, usr, pwd := resolveCreds(*token, *user, *pass)
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
@@ -386,10 +406,10 @@ func cmdOutdated(args []string) error {
 	}
 
 	var rows []outdatedRow
-	if *api != "" {
-		rows, err = outdatedFromAPI(*api, *token, *user, *pass, remote)
+	if tgt.API != "" {
+		rows, err = outdatedFromAPI(tgt.API, tok, usr, pwd, remote)
 	} else {
-		rows, err = outdatedFromDest(*dest, remote)
+		rows, err = outdatedFromDest(tgt.Dest, remote)
 	}
 	if err != nil {
 		return err
@@ -417,10 +437,7 @@ func cmdOutdated(args []string) error {
 // apiAdminList 拉插件登记面（outdated/update 共用）：登录换 token 语义一致；
 // 401/403 给凭据提示而非裸状态码。
 func apiAdminList(apiBase, token, user, pass string) ([]adminPlugin, error) {
-	base := strings.TrimRight(apiBase, "/")
-	if !strings.Contains(base, "://") {
-		base = "http://" + base
-	}
+	base := normalizeAPIBase(apiBase)
 	if token == "" && user != "" {
 		t, err := apiLogin(base, user, pass)
 		if err != nil {
@@ -434,12 +451,12 @@ func apiAdminList(apiBase, token, user, pass string) ([]adminPlugin, error) {
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, apiDialHint(base, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin）", resp.StatusCode)
+		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, &apiError{status: resp.StatusCode, body: raw}

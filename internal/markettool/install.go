@@ -1,7 +1,10 @@
 // install 从 git 仓库或本地路径安装/升级领域包（bianque-hub 社区仓约定：包目录
 // 在仓内 packs/<name>/；本地任意含 pack.yaml 的目录/仓库同样可装）。
 //
-// 两种模式（二选一）：
+// 零配置最简形态：`install os-basics`——来源缺省官方 hub，包名吃位置参，目标
+// 自动探测本机实例（见 discover.go）。
+//
+// 两种模式（--api/--dest 皆缺省时自动探测，探到=API 模式）：
 //
 //	--api http://127.0.0.1:8900  经扁鹊插件市场 API 安装（推荐）：原子校验+失败
 //	                             回滚+bq_plugin 登记+热重载；包已存在自动转 upgrade；
@@ -9,12 +12,13 @@
 //	                             bundle 即社区接管（原位替换，旧版入 _trash）
 //	--dest /path/to/experts     直接落盘（服务没起时用）：拷入 experts/<name>/，
 //	                             重启或控制台「重载」生效；不登记 bq_plugin（插件
-//	页不可见、无升级治理——长期用请走 --api）
+//	页不可见、无升级治理——长期用请走 --api）；已存在加 --force 覆盖（旧版入 _trash/）
 //
-// 专家级子集安装：--expert <目录名>（可重复，须与 --pack 同用）——按闭包合成
+// 专家级子集安装：--expert <目录名>（可重复，须指定包）——按闭包合成
 // 迷你包（<pack>.<expert>）走同一安装管线，独立升级/卸载/启停；与整包安装互斥。
 //
-// 鉴权（--api 模式，admin）：--token <JWT> 或 --user admin --pass <口令>（自动登录换 token）。
+// 鉴权（--api 模式，admin）：--token <JWT> 或 --user admin --pass <口令>（自动登录换
+// token）；flag 缺省回落 BQMT_TOKEN / BQMT_USER+BQMT_PASS。
 package markettool
 
 import (
@@ -55,38 +59,57 @@ func (f *expertFlags) Set(v string) error {
 }
 
 func cmdInstall(args []string) error {
+	lead, rest := splitPositionalPack(args)
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
-	srcURL := fs.String("url", "", "包来源：git URL（如 https://github.com/yi-nology/bianque-hub）或本地路径")
-	pack := fs.String("pack", "", "包名（仓内多包时必填；缺省=唯一包）")
+	srcURL := fs.String("url", "", fmt.Sprintf("包来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可持久覆盖）", defaultHubURL, envHubURL))
+	pack := fs.String("pack", "", "包名（可等价位置参：install os-basics；仓内多包时才必填）")
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
-	api := fs.String("api", "", "扁鹊实例基址（API 模式，推荐），如 http://127.0.0.1:8900")
-	token := fs.String("token", "", "API 模式 Bearer token（与 --user/--pass 二选一）")
-	user := fs.String("user", "", "API 模式登录用户名（admin）")
-	pass := fs.String("pass", "", "API 模式登录口令")
-	dest := fs.String("dest", "", "落盘模式：experts 目录路径")
+	api := fs.String("api", "", fmt.Sprintf("扁鹊实例基址（API 模式，推荐）；--api/--dest 皆缺省时自动探测本机 %s", defaultAPIBase))
+	token := fs.String("token", "", "API 模式 Bearer token（缺省回落 "+envToken+"）")
+	user := fs.String("user", "", "API 模式登录用户名（admin；缺省回落 "+envUser+"）")
+	pass := fs.String("pass", "", "API 模式登录口令（缺省回落 "+envPass+"）")
+	dest := fs.String("dest", "", "落盘模式：experts 目录路径（服务没起时用；长期用请走 --api）")
 	upload := fs.Bool("upload", false, "API 模式下 zip 打包按值直传（multipart）——远端/容器部署免同机拷文件；--dest 不适用")
+	force := fs.Bool("force", false, "落盘模式覆盖已存在的包（旧版移入 <dest>/_trash/ 后重装；仅 --dest 模式）")
 	var experts expertFlags
-	fs.Var(&experts, "expert", "专家目录名（可重复/逗号分隔；须与 --pack 同用）——按闭包合成迷你包逐个独立安装")
+	fs.Var(&experts, "expert", "专家目录名（可重复/逗号分隔；须与包名同用）——按闭包合成迷你包逐个独立安装")
 	expertAll := fs.Bool("expert-all", false, "包内全部专家各自安装为独立插件（与 --expert 互斥）")
-	fs.Parse(args)
+	fs.Parse(rest)
 
-	if *srcURL == "" {
-		return fmt.Errorf("--url 必填（git URL 或本地路径）")
+	if fs.NArg() > 1 {
+		return fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(fs.Args(), " "))
 	}
-	if (*api == "") == (*dest == "") {
-		return fmt.Errorf("--api 与 --dest 二选一")
+	if lead == "" && fs.NArg() == 1 {
+		lead = fs.Arg(0) // 尾随位置参：install --api <地址> os-basics
 	}
-	if *upload && *dest != "" {
+	packName, err := mergePackName(*pack, lead)
+	if err != nil {
+		return err
+	}
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s（%s 可覆盖）\n", hubURL, envHubURL)
+	}
+	tgt, err := resolveTarget(*api, *dest, "安装目标")
+	if err != nil {
+		return err
+	}
+	tgt.announce()
+	if *upload && tgt.Dest != "" {
 		return fmt.Errorf("--upload 仅 --api 模式适用（落盘模式本机拷贝即可）")
+	}
+	if *force && tgt.API != "" {
+		return fmt.Errorf("--force 仅 --dest 落盘模式适用（API 模式已存在自动转升级，无需 --force）")
 	}
 	if *expertAll && len(experts) > 0 {
 		return fmt.Errorf("--expert-all 与 --expert 互斥（全量与挑选二选一）")
 	}
-	if (len(experts) > 0 || *expertAll) && *pack == "" {
-		return fmt.Errorf("--expert/--expert-all 必须与 --pack 同用（专家在包内寻址）")
+	if (len(experts) > 0 || *expertAll) && packName == "" {
+		return fmt.Errorf("--expert/--expert-all 必须与包名同用（专家在包内寻址：install <包名> --expert <目录>）")
 	}
+	tok, usr, pwd := resolveCreds(*token, *user, *pass)
 
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
@@ -94,7 +117,7 @@ func cmdInstall(args []string) error {
 	// 版本落账事实源：HEAD commit（浅克隆/本地 git 仓均可；非 git 目录=空，落账跳过）。
 	bundleCommit := gitHead(bundle)
 
-	packDir, err := findPackDir(bundle, *pack)
+	packDir, err := findPackDir(bundle, packName)
 	if err != nil {
 		return err
 	}
@@ -112,7 +135,7 @@ func cmdInstall(args []string) error {
 	// provenance.json——装完可回答「装的是哪个 commit」，outdated/血缘漂移提示消费
 	// 该账。须在 verifyLockAt 之后（锁校验针对 hub 原件，落账是其上的客户端增强）；
 	// 派生迷你包经 deriveExpertPack 承接同字段。
-	if err := enrichProvenance(packDir, *srcURL, *ref, bundleCommit, name, packVer); err != nil {
+	if err := enrichProvenance(packDir, hubURL, *ref, bundleCommit, name, packVer); err != nil {
 		return err
 	}
 	if ver != packAPIVersion {
@@ -134,27 +157,27 @@ func cmdInstall(args []string) error {
 	// 整包与迷你包互斥（同 slug 撞车，reloadStrict 必败）——双向预检：
 	// 装迷你包 → 探整包在位；装整包 → 探同名迷你包在位。拒绝并给出替代路径
 	// （专家级启停 / 先卸对侧），不把原子回滚当正常流程用。
-	if len(experts) > 0 && *api != "" {
-		if _, exists, err := apiProbePackAt(*api, *token, *user, *pass, *pack); err != nil {
+	if len(experts) > 0 && tgt.API != "" {
+		if _, exists, err := apiProbePackAt(tgt.API, tok, usr, pwd, packName); err != nil {
 			return err
 		} else if exists {
-			return fmt.Errorf("整包 %s 已在位：与专家级安装互斥（slug 撞车）。只需某专家请先卸载整包再装，或对已装整包用专家级启停（插件页 toggle）", *pack)
+			return fmt.Errorf("整包 %s 已在位：与专家级安装互斥（slug 撞车）。只需某专家请先卸载整包再装，或对已装整包用专家级启停（插件页 toggle）", packName)
 		}
 	}
-	if len(experts) > 0 && *dest != "" {
-		if _, err := os.Stat(filepath.Join(*dest, *pack)); err == nil {
-			return fmt.Errorf("整包 %s 已在 %s：与专家级安装互斥（slug 撞车）。只需某专家请先移除整包目录再装", *pack, *dest)
+	if len(experts) > 0 && tgt.Dest != "" {
+		if _, err := os.Stat(filepath.Join(tgt.Dest, packName)); err == nil {
+			return fmt.Errorf("整包 %s 已在 %s：与专家级安装互斥（slug 撞车）。只需某专家请先移除整包目录再装", packName, tgt.Dest)
 		}
 	}
-	if len(experts) == 0 && *api != "" {
-		if minis, err := apiProbePackPrefixAt(*api, *token, *user, *pass, *pack+"."); err != nil {
+	if len(experts) == 0 && tgt.API != "" {
+		if minis, err := apiProbePackPrefixAt(tgt.API, tok, usr, pwd, packName+"."); err != nil {
 			return err
 		} else if len(minis) > 0 {
 			return fmt.Errorf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先卸载这些迷你包再装整包；若本意是逐专家安装，改用 --expert/--expert-all", strings.Join(minis, ", "))
 		}
 	}
-	if len(experts) == 0 && *dest != "" {
-		if hits, _ := filepath.Glob(filepath.Join(*dest, *pack+".*")); len(hits) > 0 {
+	if len(experts) == 0 && tgt.Dest != "" {
+		if hits, _ := filepath.Glob(filepath.Join(tgt.Dest, packName+".*")); len(hits) > 0 {
 			names := make([]string, 0, len(hits))
 			for _, h := range hits {
 				names = append(names, filepath.Base(h))
@@ -162,22 +185,22 @@ func cmdInstall(args []string) error {
 			return fmt.Errorf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先移除再装整包", strings.Join(names, ", "))
 		}
 	}
-	fmt.Printf("包就绪：%s（%s，来自 %s）\n", name, packDir, *srcURL)
+	fmt.Printf("包就绪：%s（%s，来自 %s）\n", name, packDir, hubURL)
 
 	if len(experts) > 0 {
 		for _, e := range experts {
-			dir, dname, dcleanup, err := deriveExpertPack(packDir, e, *srcURL)
+			dir, dname, dcleanup, err := deriveExpertPack(packDir, e, hubURL)
 			if err != nil {
 				return err
 			}
 			fmt.Printf("专家迷你包就绪：%s（自 %s 闭包派生）\n", dname, name)
-			if *api != "" {
-				if err := apiInstall(*api, *token, *user, *pass, dir, dname, *upload); err != nil {
+			if tgt.API != "" {
+				if err := apiInstall(tgt.API, tok, usr, pwd, dir, dname, *upload); err != nil {
 					dcleanup()
 					return fmt.Errorf("专家 %s 安装失败: %w", e, err)
 				}
 			} else {
-				if err := destInstall(*dest, dir, dname, *srcURL); err != nil {
+				if err := destInstall(tgt.Dest, dir, dname, hubURL, *force); err != nil {
 					dcleanup()
 					return fmt.Errorf("专家 %s 落盘失败: %w", e, err)
 				}
@@ -186,10 +209,10 @@ func cmdInstall(args []string) error {
 		}
 		return nil
 	}
-	if *api != "" {
-		return apiInstall(*api, *token, *user, *pass, packDir, name, *upload)
+	if tgt.API != "" {
+		return apiInstall(tgt.API, tok, usr, pwd, packDir, name, *upload)
 	}
-	return destInstall(*dest, packDir, name, *srcURL)
+	return destInstall(tgt.Dest, packDir, name, hubURL, *force)
 }
 
 // resolveBundle 本地路径直接用；URL 走 git 浅克隆到临时目录。
@@ -284,10 +307,7 @@ func readPackMeta(packDir string) (string, string, int, error) {
 // upload=true 走 multipart 按值通道（zipDir 打包直传，服务端同一原子管线）；
 // 缺省路径通道（POST 本地路径，须与服务器同机）。
 func apiInstall(base, token, user, pass, packDir, name string, upload bool) error {
-	base = strings.TrimRight(base, "/")
-	if !strings.Contains(base, "://") {
-		base = "http://" + base
-	}
+	base = normalizeAPIBase(base)
 	if token == "" && user != "" {
 		t, err := apiLogin(base, user, pass)
 		if err != nil {
@@ -397,12 +417,12 @@ func apiProbePack(client *http.Client, base, token, name string) (string, bool, 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", false, err
+		return "", false, apiDialHint(base, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return "", false, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin）", resp.StatusCode)
+		return "", false, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return "", false, &apiError{status: resp.StatusCode, body: raw}
@@ -429,10 +449,7 @@ func apiProbePack(client *http.Client, base, token, name string) (string, bool, 
 // apiProbePackAt 带 --api/--token/--user/--pass 上下文的单包在位探测
 // （登录换 token 语义与 apiInstall 一致；专家级预检用）。
 func apiProbePackAt(apiBase, token, user, pass, name string) (string, bool, error) {
-	base := strings.TrimRight(apiBase, "/")
-	if !strings.Contains(base, "://") {
-		base = "http://" + base
-	}
+	base := normalizeAPIBase(apiBase)
 	tok := token
 	if tok == "" && user != "" {
 		t, err := apiLogin(base, user, pass)
@@ -447,10 +464,7 @@ func apiProbePackAt(apiBase, token, user, pass, name string) (string, bool, erro
 // apiProbePackPrefixAt 登记面按前缀列插件名（整包安装的反向互斥预检：
 // 该包的 <pack>.<expert> 迷你包是否在位）。
 func apiProbePackPrefixAt(apiBase, token, user, pass, prefix string) ([]string, error) {
-	base := strings.TrimRight(apiBase, "/")
-	if !strings.Contains(base, "://") {
-		base = "http://" + base
-	}
+	base := normalizeAPIBase(apiBase)
 	tok := token
 	if tok == "" && user != "" {
 		t, err := apiLogin(base, user, pass)
@@ -466,12 +480,12 @@ func apiProbePackPrefixAt(apiBase, token, user, pass, prefix string) ([]string, 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, apiDialHint(base, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin）", resp.StatusCode)
+		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, &apiError{status: resp.StatusCode, body: raw}
@@ -508,12 +522,16 @@ func apiLogin(base, user, pass string) (string, error) {
 	payload, _ := json.Marshal(map[string]string{"username": user, "password": pass, "client_id": "bq-markettool"})
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Post(base+"/api/v1/auth/login", "application/json", bytes.NewReader(payload))
 	if err != nil {
-		return "", err
+		return "", apiDialHint(base, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("登录失败 %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		hint := ""
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			hint = fmt.Sprintf("（用户名或口令不符；核对 --user/--pass，或改用 --token/%s）", envToken)
+		}
+		return "", fmt.Errorf("登录失败 %d: %s%s", resp.StatusCode, strings.TrimSpace(string(raw)), hint)
 	}
 	var out struct {
 		Data struct {
@@ -527,10 +545,23 @@ func apiLogin(base, user, pass string) (string, error) {
 }
 
 // destInstall 落盘模式：拷入 experts/<name>/，缺 provenance.json 补来源标记。
-func destInstall(dest, packDir, name, srcURL string) error {
+// force=true 时目标已存在=先移旧版入 <dest>/_trash/ 再重装（落盘模式的升级通道，
+// 免手删；_trash 前缀与平台装载面的下划线跳过口径一致，不会被当成包加载）。
+func destInstall(dest, packDir, name, srcURL string, force bool) error {
 	target := filepath.Join(dest, name)
 	if _, err := os.Stat(target); err == nil {
-		return fmt.Errorf("%s 已存在（升级请走 --api 模式，或先移除目录）", target)
+		if !force {
+			return fmt.Errorf("%s 已存在（API 模式升级请走 --api；落盘覆盖请加 --force，旧版自动移入 %s）", target, filepath.Join(dest, "_trash"))
+		}
+		trash := filepath.Join(dest, "_trash")
+		if err := os.MkdirAll(trash, 0o755); err != nil {
+			return err
+		}
+		stashed := filepath.Join(trash, fmt.Sprintf("%s-%s", name, time.Now().Format("20060102-150405")))
+		if err := os.Rename(target, stashed); err != nil {
+			return fmt.Errorf("旧版移入 %s 失败: %w", stashed, err)
+		}
+		fmt.Printf("旧版已移入：%s\n", stashed)
 	}
 	if err := copyTree(packDir, target); err != nil {
 		return err

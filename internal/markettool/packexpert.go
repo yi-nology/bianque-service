@@ -17,7 +17,7 @@ import (
 
 func cmdPackExpert(args []string) error {
 	fs := flag.NewFlagSet("pack-expert", flag.ExitOnError)
-	srcURL := fs.String("url", "", "包来源：git URL 或本地路径")
+	srcURL := fs.String("url", "", "包来源：git URL 或本地路径；缺省=官方 hub")
 	pack := fs.String("pack", "", "包名（须与 --expert 同用）")
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
 	var experts expertFlags
@@ -25,8 +25,9 @@ func cmdPackExpert(args []string) error {
 	out := fs.String("out", "", "输出 zip 路径（单专家时必填；多专家时须为目录）")
 	fs.Parse(args)
 
-	if *srcURL == "" {
-		return fmt.Errorf("--url 必填（git URL 或本地路径）")
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
 	if len(experts) == 0 {
 		return fmt.Errorf("--expert 必填（专家级打包按专家寻址）")
@@ -45,7 +46,7 @@ func cmdPackExpert(args []string) error {
 		}
 	}
 
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
@@ -56,7 +57,7 @@ func cmdPackExpert(args []string) error {
 	}
 
 	for _, e := range experts {
-		dir, name, dcleanup, err := deriveExpertPack(packDir, e, *srcURL)
+		dir, name, dcleanup, err := deriveExpertPack(packDir, e, hubURL)
 		if err != nil {
 			return err
 		}

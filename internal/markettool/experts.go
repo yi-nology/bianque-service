@@ -149,21 +149,32 @@ func packExperts(packDir string) ([]expertSummary, error) {
 }
 
 func cmdExperts(args []string) error {
+	lead, rest := splitPositionalPack(args)
 	fs := flag.NewFlagSet("experts", flag.ExitOnError)
-	srcURL := fs.String("url", "", "包来源：git URL 或本地路径")
-	pack := fs.String("pack", "", "包名（仓内多包时必填；缺省=唯一包）")
+	srcURL := fs.String("url", "", fmt.Sprintf("包来源：git URL 或本地路径；缺省=官方 hub（%s，%s 可覆盖）", defaultHubURL, envHubURL))
+	pack := fs.String("pack", "", "包名（可等价位置参：experts k8s-ops；仓内多包时必填）")
 	ref := fs.String("ref", "", "git 分支/标签（缺省=远端默认分支）")
-	fs.Parse(args)
+	fs.Parse(rest)
 
-	if *srcURL == "" {
-		return fmt.Errorf("--url 必填（git URL 或本地路径）")
+	if lead == "" && fs.NArg() == 1 {
+		lead = fs.Arg(0)
+	} else if fs.NArg() > 1 {
+		return fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(fs.Args(), " "))
 	}
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	packName, err := mergePackName(*pack, lead)
+	if err != nil {
+		return err
+	}
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
+	}
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	packDir, err := findPackDir(bundle, *pack)
+	packDir, err := findPackDir(bundle, packName)
 	if err != nil {
 		return err
 	}
@@ -195,7 +206,8 @@ func cmdExperts(args []string) error {
 			fmt.Printf("    analyzers: 单条目随行\n")
 		}
 	}
-	fmt.Printf("\n安装单专家：bq-markettool install --url <本仓> --pack %s --expert <目录名> …\n", name)
-	fmt.Printf("安装全部专家（各自独立插件）：… install --pack %s --expert-all …\n", name)
+	fmt.Printf("\n安装单专家：bianque markettool install %s --expert <目录名>\n", name)
+	fmt.Printf("安装全部专家（各自独立插件）：bianque markettool install %s --expert-all\n", name)
+	fmt.Printf("（--url 缺省即本包来源；目标实例缺省自动探测本机）\n")
 	return nil
 }

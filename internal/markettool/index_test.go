@@ -146,7 +146,7 @@ func TestOutdatedFromDest(t *testing.T) {
 	}
 	dest := t.TempDir()
 	// 整包 1.2.3（与远端一致）
-	if err := destInstall(dest, filepath.Join(hub, "packs", "demo"), "demo", hub); err != nil {
+	if err := destInstall(dest, filepath.Join(hub, "packs", "demo"), "demo", hub, false); err != nil {
 		t.Fatal(err)
 	}
 	// 迷你包：同版本（源包 demo 1.2.3）
@@ -155,7 +155,7 @@ func TestOutdatedFromDest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dcleanup()
-	if err := destInstall(dest, dir, dname, hub); err != nil {
+	if err := destInstall(dest, dir, dname, hub, false); err != nil {
 		t.Fatal(err)
 	}
 	// 本地超前包
@@ -164,7 +164,7 @@ func TestOutdatedFromDest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(low, "pack.yaml"), []byte("api_version: 1\nname: aaa-min\nversion: 9.9.9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := destInstall(dest, low, "aaa-min", hub); err != nil {
+	if err := destInstall(dest, low, "aaa-min", hub, false); err != nil {
 		t.Fatal(err)
 	}
 	remote["aaa-min"] = hubIndexEntry{Name: "aaa-min", Version: "0.1.0"}

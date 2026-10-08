@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"sort"
-	"strings"
 )
 
 // updateAction 单包更新计划行。
@@ -88,19 +87,26 @@ func updatePlan(rows []adminPlugin, remote map[string]hubIndexEntry) ([]updateAc
 
 func cmdUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ExitOnError)
-	srcURL := fs.String("url", "", "hub 来源：git URL 或本地路径")
+	srcURL := fs.String("url", "", fmt.Sprintf("hub 来源：git URL 或本地路径；缺省=官方 hub（%s）", defaultHubURL))
 	ref := fs.String("ref", "", "git 分支/标签")
-	api := fs.String("api", "", "扁鹊实例基址（必填；落盘模式无升级通道）")
-	token := fs.String("token", "", "API Bearer token")
-	user := fs.String("user", "", "API 登录用户名（admin）")
-	pass := fs.String("pass", "", "API 登录口令")
+	api := fs.String("api", "", fmt.Sprintf("扁鹊实例基址（update 只支持 API 模式；缺省自动探测本机 %s）", defaultAPIBase))
+	token := fs.String("token", "", "API Bearer token（缺省回落 "+envToken+"）")
+	user := fs.String("user", "", "API 登录用户名（缺省回落 "+envUser+"）")
+	pass := fs.String("pass", "", "API 登录口令（缺省回落 "+envPass+"）")
 	upload := fs.Bool("upload", false, "按值通道直传（远端部署免同机拷文件，同 install --upload）")
 	dryRun := fs.Bool("dry-run", false, "只打印计划不执行")
 	fs.Parse(args)
-	if *srcURL == "" || *api == "" {
-		return fmt.Errorf("--url 与 --api 必填（update 只支持 API 模式；--dest 模式请重跑 install）")
+	hubURL, usedDefault := resolveHubURL(*srcURL)
+	if usedDefault {
+		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
-	bundle, cleanup, err := resolveBundle(*srcURL, *ref)
+	tgt, err := resolveTarget(*api, "", "升级目标实例")
+	if err != nil {
+		return fmt.Errorf("%w（update 只支持 API 模式；落盘模式请对单包重跑 install --dest --force）", err)
+	}
+	tgt.announce()
+	tok, usr, pwd := resolveCreds(*token, *user, *pass)
+	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
 		return err
 	}
@@ -113,7 +119,7 @@ func cmdUpdate(args []string) error {
 	for _, e := range entries {
 		remote[e.Name] = e
 	}
-	rows, err := apiAdminList(*api, *token, *user, *pass)
+	rows, err := apiAdminList(tgt.API, tok, usr, pwd)
 	if err != nil {
 		return err
 	}
@@ -145,10 +151,6 @@ func cmdUpdate(args []string) error {
 		fmt.Printf("共 %d 个候选（dry-run 未执行；去掉 --dry-run 实际升级）。\n", len(acts))
 		return nil
 	}
-	base := strings.TrimRight(*api, "/")
-	if !strings.Contains(base, "://") {
-		base = "http://" + base
-	}
 	failed := 0
 	for _, a := range acts {
 		packDir, err := findPackDir(bundle, a.Name)
@@ -162,12 +164,12 @@ func cmdUpdate(args []string) error {
 			failed++
 			continue
 		}
-		if err := enrichProvenance(packDir, *srcURL, *ref, head, a.Name, remote[a.Name].Version); err != nil {
+		if err := enrichProvenance(packDir, hubURL, *ref, head, a.Name, remote[a.Name].Version); err != nil {
 			fmt.Printf("失败 %s：%v\n", a.Name, err)
 			failed++
 			continue
 		}
-		if err := apiInstall(base, *token, *user, *pass, packDir, a.Name, *upload); err != nil {
+		if err := apiInstall(tgt.API, tok, usr, pwd, packDir, a.Name, *upload); err != nil {
 			fmt.Printf("失败 %s：%v\n", a.Name, err)
 			failed++
 		}

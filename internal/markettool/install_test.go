@@ -76,7 +76,7 @@ func TestDestInstall(t *testing.T) {
 	src := t.TempDir()
 	packDir := writeMiniPack(t, src, "demo")
 	dest := t.TempDir()
-	if err := destInstall(dest, packDir, "demo", "https://github.com/yi-nology/bianque-hub"); err != nil {
+	if err := destInstall(dest, packDir, "demo", "https://github.com/yi-nology/bianque-hub", false); err != nil {
 		t.Fatal(err)
 	}
 	// provenance.json 缺省补写（来源标记）。
@@ -84,7 +84,7 @@ func TestDestInstall(t *testing.T) {
 		t.Fatal("落盘模式应补 provenance.json")
 	}
 	// 重复落盘拒绝。
-	if err := destInstall(dest, packDir, "demo", ""); err == nil {
+	if err := destInstall(dest, packDir, "demo", "", false); err == nil {
 		t.Fatal("目标已存在应拒绝")
 	}
 }
@@ -147,14 +147,22 @@ func TestVerifyLockAt(t *testing.T) {
 	}
 }
 
-// 专家级安装（spec 2026-10-05-per-expert-install §4/§5）：--expert 须与 --pack
-// 同用；整包在位预检拒绝；dest 模式端到端落盘为 <pack>.<expert> 独立插件。
+// 专家级安装（spec 2026-10-05-per-expert-install §4/§5）：--expert 须与包名
+// 同用（位置参或 --pack）；整包在位预检拒绝；dest 模式端到端落盘为 <pack>.<expert> 独立插件。
 func TestCmdInstallExpertRequiresPack(t *testing.T) {
 	root := t.TempDir()
 	writeExpertPack(t, filepath.Join(root, "packs"), "demo")
 	err := cmdInstall([]string{"--url", root, "--expert", "e1", "--dest", t.TempDir()})
-	if err == nil || !strings.Contains(err.Error(), "--pack") {
-		t.Fatalf("--expert 缺 --pack 应报错: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "包名") {
+		t.Fatalf("--expert 缺包名应报错: %v", err)
+	}
+	// 位置参补齐包名即成功（短形态）。
+	dest := t.TempDir()
+	if err := cmdInstall([]string{"demo", "--url", root, "--expert", "e1", "--dest", dest}); err != nil {
+		t.Fatalf("--expert + 位置参包名应成功: %v", err)
+	}
+	if !fileExists(filepath.Join(dest, "demo.e1", "pack.yaml")) {
+		t.Fatal("迷你包应落位 demo.e1")
 	}
 }
 

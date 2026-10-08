@@ -41,6 +41,7 @@ knowledge:
 llm:
   base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
   api_key_env: OPENAI_API_KEY
+  call_concurrency: 3 # 二百二十九：真模型限流自护（阿里 token plan 突发 429 实证；0=不限）
   model: deepseek-v4.1-flash
   strong_model: deepseek-v4.1-flash
 

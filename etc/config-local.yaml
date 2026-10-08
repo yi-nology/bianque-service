@@ -118,6 +118,7 @@ experts:
 llm:
   base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 # 阿里百炼 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
   api_key_env: OPENAI_API_KEY
+  call_concurrency: 3 # 二百二十九：真模型限流自护（阿里 token plan 突发 429 实证；0=不限）
   model: deepseek-v4.1-flash # 缺省快链
   strong_model: deepseek-v4.1-flash # 与缺省同名（分档时在此换 strong 档模型，如加 fast-qwen 切片档）
   # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：

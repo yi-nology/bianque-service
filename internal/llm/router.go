@@ -152,6 +152,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 	if err != nil {
 		return nil, err
 	}
+	def = NewRetryModel(def, fast.Model) // 429 退避（二百二十九；最外层——退避不占并发令牌）
 	st := &routerState{def: def, defName: fast.Model, judgeSlug: JudgeSlug}
 
 	// 深度思考档：deep 缺 key/model（未配档）=不分档；否则前缀注册。
@@ -164,6 +165,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		if err != nil {
 			return nil, err
 		}
+		sm = NewRetryModel(sm, deep.Model)    // 429 退避（二百二十九）
 		st.deep, st.deepName = sm, deep.Model // 会话级 thinking=on 直取（P2-4）
 		// 前缀注册（治理敏感/生成类 agent；数据化到 etc llm.strong_prefixes，空=内置默认）。
 		prefixes := base.StrongPrefixes
@@ -188,6 +190,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		if err != nil {
 			return nil, err
 		}
+		jm = NewRetryModel(jm, judge.Model) // 429 退避（二百二十九）
 		st.judge = jm
 		st.judgeName = judge.Model
 	}

@@ -203,6 +203,7 @@ experts:
 llm:
   base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 # 阿里 MaaS token plan（key 轮换 2026-10-08 起 sk-sp-H 族；与生产 config-prod 同源）（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
   api_key_env: OPENAI_API_KEY
+  call_concurrency: 3 # 二百二十九：真模型限流自护（阿里 token plan 突发 429 实证；0=不限）
   model: deepseek-v4.1-flash # 缺省快链
   strong_model: deepseek-v4.1-flash # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
   # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：

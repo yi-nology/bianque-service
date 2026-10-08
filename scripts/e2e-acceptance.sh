@@ -84,6 +84,9 @@ wait_health() { # $1=base $2=超时秒
 
 wait_session() { # $1=sid $2=超时秒 → 终态
   local sid=$1 t=${2:-120}
+  # --real 真模型预算倍率（二百二十九）：deepseek 推理单调用 5~30s、并发闸 3 串行化，
+  # mock 调优的 90/120s 预算在真模型下成批假红（超时形态实证）——统一 ×4
+  [ "$REAL" = "1" ] && t=$((t * 4))
   for _ in $(seq 1 $((t/2))); do
     st=$(curl -s -m 5 "$BASE/api/v1/sessions/$sid" | jget "data.session.status")
     case "$st" in succeeded|failed|cancelled) echo "$st"; return;; esac

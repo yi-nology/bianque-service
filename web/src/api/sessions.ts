@@ -4,6 +4,7 @@ import type {
   CancelSessionView,
   SetSessionModeView,
   SetSessionInstructionView,
+  SetSessionTeamView,
   CompactSessionView,
   CreateSessionView,
   InjectInputView,
@@ -18,8 +19,10 @@ import type {
 } from '../types/api';
 import { BASE, del, get, post } from './client';
 
-export function listSessions(): Promise<ListSessionsView> {
-  return get(`${BASE}/sessions`);
+export function listSessions(team?: string): Promise<ListSessionsView> {
+  // team=团队切片过滤（批次二百四十前端面；可见性服务端已收口，非本队团队=空集）
+  const q = team ? `?team=${encodeURIComponent(team)}` : '';
+  return get(`${BASE}/sessions${q}`);
 }
 
 export function createSession(
@@ -114,6 +117,14 @@ export function setSessionInstruction(sessionID: string, instruction: string): P
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/instruction`, {
     session_id: sessionID,
     instruction,
+  });
+}
+
+// 挂/摘团队（批次二百四十前端面；属主或 admin，非 admin 须本队成员；teamSlug 空串=摘除）
+export function setSessionTeam(sessionID: string, teamSlug: string): Promise<SetSessionTeamView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/team`, {
+    session_id: sessionID,
+    team_slug: teamSlug,
   });
 }
 

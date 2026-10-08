@@ -140,6 +140,8 @@ type BianqueAPI interface {
 	SetSessionMode(ctx context.Context, req *session.SetSessionModeReq) (r *session.SetSessionModeView, err error)
 	// 设置会话级自定义设定（批次二百三十五「灵魂设定」；自由文本，空串=清除；下一轮生效）
 	SetSessionInstruction(ctx context.Context, req *session.SetSessionInstructionReq) (r *session.SetSessionInstructionView, err error)
+	// 挂/摘团队（批次二百四十前端面；属主或 admin，非 admin 须本队成员；团队日配额在服务层）
+	SetSessionTeam(ctx context.Context, req *session.SetSessionTeamReq) (r *session.SetSessionTeamView, err error)
 	// 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填；匿名可提交，creator
 	// 取请求身份）
 	CreateFeedback(ctx context.Context, req *feedback.CreateFeedbackReq) (r *feedback.CreateFeedbackView, err error)
@@ -866,6 +868,15 @@ func (p *BianqueAPIClient) SetSessionInstruction(ctx context.Context, req *sessi
 	_args.Req = req
 	var _result BianqueAPISetSessionInstructionResult
 	if err = p.Client_().Call(ctx, "SetSessionInstruction", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) SetSessionTeam(ctx context.Context, req *session.SetSessionTeamReq) (r *session.SetSessionTeamView, err error) {
+	var _args BianqueAPISetSessionTeamArgs
+	_args.Req = req
+	var _result BianqueAPISetSessionTeamResult
+	if err = p.Client_().Call(ctx, "SetSessionTeam", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2031,6 +2042,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("CompactSession", &bianqueAPIProcessorCompactSession{handler: handler})
 	self.AddToProcessorMap("SetSessionMode", &bianqueAPIProcessorSetSessionMode{handler: handler})
 	self.AddToProcessorMap("SetSessionInstruction", &bianqueAPIProcessorSetSessionInstruction{handler: handler})
+	self.AddToProcessorMap("SetSessionTeam", &bianqueAPIProcessorSetSessionTeam{handler: handler})
 	self.AddToProcessorMap("CreateFeedback", &bianqueAPIProcessorCreateFeedback{handler: handler})
 	self.AddToProcessorMap("ListFeedback", &bianqueAPIProcessorListFeedback{handler: handler})
 	self.AddToProcessorMap("GetApproval", &bianqueAPIProcessorGetApproval{handler: handler})
@@ -4510,6 +4522,54 @@ func (p *bianqueAPIProcessorSetSessionInstruction) Process(ctx context.Context, 
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("SetSessionInstruction", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorSetSessionTeam struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorSetSessionTeam) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPISetSessionTeamArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("SetSessionTeam", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPISetSessionTeamResult{}
+	var retval *session.SetSessionTeamView
+	if retval, err2 = p.handler.SetSessionTeam(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing SetSessionTeam: "+err2.Error())
+		oprot.WriteMessageBegin("SetSessionTeam", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("SetSessionTeam", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -24482,6 +24542,300 @@ func (p *BianqueAPISetSessionInstructionResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPISetSessionInstructionResult(%+v)", *p)
+
+}
+
+type BianqueAPISetSessionTeamArgs struct {
+	Req *session.SetSessionTeamReq `thrift:"req,1"`
+}
+
+func NewBianqueAPISetSessionTeamArgs() *BianqueAPISetSessionTeamArgs {
+	return &BianqueAPISetSessionTeamArgs{}
+}
+
+func (p *BianqueAPISetSessionTeamArgs) InitDefault() {
+}
+
+var BianqueAPISetSessionTeamArgs_Req_DEFAULT *session.SetSessionTeamReq
+
+func (p *BianqueAPISetSessionTeamArgs) GetReq() (v *session.SetSessionTeamReq) {
+	if !p.IsSetReq() {
+		return BianqueAPISetSessionTeamArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPISetSessionTeamArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPISetSessionTeamArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPISetSessionTeamArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetSessionTeamArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionTeamArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := session.NewSetSessionTeamReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPISetSessionTeamArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionTeam_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionTeamArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionTeamArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetSessionTeamArgs(%+v)", *p)
+
+}
+
+type BianqueAPISetSessionTeamResult struct {
+	Success *session.SetSessionTeamView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPISetSessionTeamResult() *BianqueAPISetSessionTeamResult {
+	return &BianqueAPISetSessionTeamResult{}
+}
+
+func (p *BianqueAPISetSessionTeamResult) InitDefault() {
+}
+
+var BianqueAPISetSessionTeamResult_Success_DEFAULT *session.SetSessionTeamView
+
+func (p *BianqueAPISetSessionTeamResult) GetSuccess() (v *session.SetSessionTeamView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPISetSessionTeamResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPISetSessionTeamResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPISetSessionTeamResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPISetSessionTeamResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetSessionTeamResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionTeamResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := session.NewSetSessionTeamView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPISetSessionTeamResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionTeam_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionTeamResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionTeamResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetSessionTeamResult(%+v)", *p)
 
 }
 

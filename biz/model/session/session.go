@@ -55,6 +55,8 @@ type SessionView struct {
 	PendingOptions string `thrift:"pending_options,29" form:"pending_options" json:"pending_options" query:"pending_options"`
 	// 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
 	CustomInstruction string `thrift:"custom_instruction,30" form:"custom_instruction" json:"custom_instruction" query:"custom_instruction"`
+	// 团队作用域（批次二百四十前端面透出；空=未挂团）
+	TeamSlug *string `thrift:"team_slug,31,optional" form:"team_slug" json:"team_slug,omitempty" query:"team_slug"`
 }
 
 func NewSessionView() *SessionView {
@@ -180,6 +182,15 @@ func (p *SessionView) GetCustomInstruction() (v string) {
 	return p.CustomInstruction
 }
 
+var SessionView_TeamSlug_DEFAULT string
+
+func (p *SessionView) GetTeamSlug() (v string) {
+	if !p.IsSetTeamSlug() {
+		return SessionView_TeamSlug_DEFAULT
+	}
+	return *p.TeamSlug
+}
+
 var fieldIDToName_SessionView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -210,6 +221,11 @@ var fieldIDToName_SessionView = map[int16]string{
 	28: "pending_question",
 	29: "pending_options",
 	30: "custom_instruction",
+	31: "team_slug",
+}
+
+func (p *SessionView) IsSetTeamSlug() bool {
+	return p.TeamSlug != nil
 }
 
 func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
@@ -458,6 +474,14 @@ func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
 		case 30:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField30(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 31:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField31(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -811,6 +835,17 @@ func (p *SessionView) ReadField30(iprot thrift.TProtocol) error {
 	p.CustomInstruction = _field
 	return nil
 }
+func (p *SessionView) ReadField31(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.TeamSlug = _field
+	return nil
+}
 
 func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -932,6 +967,10 @@ func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField30(oprot); err != nil {
 			fieldId = 30
+			goto WriteFieldError
+		}
+		if err = p.writeField31(oprot); err != nil {
+			fieldId = 31
 			goto WriteFieldError
 		}
 	}
@@ -1443,6 +1482,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 30 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 30 end error: ", p), err)
+}
+
+func (p *SessionView) writeField31(oprot thrift.TProtocol) (err error) {
+	if p.IsSetTeamSlug() {
+		if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 31); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.TeamSlug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 31 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 31 end error: ", p), err)
 }
 
 func (p *SessionView) String() string {
@@ -2207,6 +2265,381 @@ func (p *SetSessionInstructionView) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("SetSessionInstructionView(%+v)", *p)
+
+}
+
+// ── 会话挂/摘团队（批次二百四十前端面；守卫/成员校验/团队日配额在服务层既有实现）──
+type SetSessionTeamReq struct {
+	SessionID string `thrift:"session_id,1" json:"session_id" path:"session_id"`
+	// 目标团队（空串=摘除）
+	TeamSlug string `thrift:"team_slug,2" form:"team_slug" json:"team_slug" query:"team_slug"`
+}
+
+func NewSetSessionTeamReq() *SetSessionTeamReq {
+	return &SetSessionTeamReq{}
+}
+
+func (p *SetSessionTeamReq) InitDefault() {
+}
+
+func (p *SetSessionTeamReq) GetSessionID() (v string) {
+	return p.SessionID
+}
+
+func (p *SetSessionTeamReq) GetTeamSlug() (v string) {
+	return p.TeamSlug
+}
+
+var fieldIDToName_SetSessionTeamReq = map[int16]string{
+	1: "session_id",
+	2: "team_slug",
+}
+
+func (p *SetSessionTeamReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetSessionTeamReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetSessionTeamReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SessionID = _field
+	return nil
+}
+func (p *SetSessionTeamReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamSlug = _field
+	return nil
+}
+
+func (p *SetSessionTeamReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionTeamReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetSessionTeamReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("session_id", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SessionID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetSessionTeamReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamSlug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetSessionTeamReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetSessionTeamReq(%+v)", *p)
+
+}
+
+type SetSessionTeamView struct {
+	SessionID string `thrift:"session_id,1" form:"session_id" json:"session_id" query:"session_id"`
+	// 落库后回读值
+	TeamSlug string `thrift:"team_slug,2" form:"team_slug" json:"team_slug" query:"team_slug"`
+}
+
+func NewSetSessionTeamView() *SetSessionTeamView {
+	return &SetSessionTeamView{}
+}
+
+func (p *SetSessionTeamView) InitDefault() {
+}
+
+func (p *SetSessionTeamView) GetSessionID() (v string) {
+	return p.SessionID
+}
+
+func (p *SetSessionTeamView) GetTeamSlug() (v string) {
+	return p.TeamSlug
+}
+
+var fieldIDToName_SetSessionTeamView = map[int16]string{
+	1: "session_id",
+	2: "team_slug",
+}
+
+func (p *SetSessionTeamView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetSessionTeamView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetSessionTeamView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SessionID = _field
+	return nil
+}
+func (p *SetSessionTeamView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.TeamSlug = _field
+	return nil
+}
+
+func (p *SetSessionTeamView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionTeamView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetSessionTeamView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("session_id", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SessionID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetSessionTeamView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.TeamSlug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetSessionTeamView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetSessionTeamView(%+v)", *p)
 
 }
 
@@ -3046,6 +3479,8 @@ type SessionSummaryView struct {
 	PendingQuestion *string `thrift:"pending_question,13,optional" form:"pending_question" json:"pending_question,omitempty" query:"pending_question"`
 	// 结构化选项 JSON 串（[{label,target}]，空=无卡）
 	PendingOptions *string `thrift:"pending_options,14,optional" form:"pending_options" json:"pending_options,omitempty" query:"pending_options"`
+	// 团队作用域（批次二百四十前端面；空=未挂团）
+	TeamSlug *string `thrift:"team_slug,15,optional" form:"team_slug" json:"team_slug,omitempty" query:"team_slug"`
 }
 
 func NewSessionSummaryView() *SessionSummaryView {
@@ -3121,6 +3556,15 @@ func (p *SessionSummaryView) GetPendingOptions() (v string) {
 	return *p.PendingOptions
 }
 
+var SessionSummaryView_TeamSlug_DEFAULT string
+
+func (p *SessionSummaryView) GetTeamSlug() (v string) {
+	if !p.IsSetTeamSlug() {
+		return SessionSummaryView_TeamSlug_DEFAULT
+	}
+	return *p.TeamSlug
+}
+
 var fieldIDToName_SessionSummaryView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -3136,6 +3580,7 @@ var fieldIDToName_SessionSummaryView = map[int16]string{
 	12: "target_pending",
 	13: "pending_question",
 	14: "pending_options",
+	15: "team_slug",
 }
 
 func (p *SessionSummaryView) IsSetPendingQuestion() bool {
@@ -3144,6 +3589,10 @@ func (p *SessionSummaryView) IsSetPendingQuestion() bool {
 
 func (p *SessionSummaryView) IsSetPendingOptions() bool {
 	return p.PendingOptions != nil
+}
+
+func (p *SessionSummaryView) IsSetTeamSlug() bool {
+	return p.TeamSlug != nil
 }
 
 func (p *SessionSummaryView) Read(iprot thrift.TProtocol) (err error) {
@@ -3272,6 +3721,14 @@ func (p *SessionSummaryView) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField15(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3460,6 +3917,17 @@ func (p *SessionSummaryView) ReadField14(iprot thrift.TProtocol) error {
 	p.PendingOptions = _field
 	return nil
 }
+func (p *SessionSummaryView) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.TeamSlug = _field
+	return nil
+}
 
 func (p *SessionSummaryView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3521,6 +3989,10 @@ func (p *SessionSummaryView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
 			goto WriteFieldError
 		}
 	}
@@ -3781,6 +4253,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *SessionSummaryView) writeField15(oprot thrift.TProtocol) (err error) {
+	if p.IsSetTeamSlug() {
+		if err = oprot.WriteFieldBegin("team_slug", thrift.STRING, 15); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.TeamSlug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
 }
 
 func (p *SessionSummaryView) String() string {

@@ -49,6 +49,8 @@ export interface SessionView {
   pending_options: string;
   // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
   custom_instruction: string;
+  // 团队作用域（批次二百四十前端面透出；空=未挂团）
+  team_slug?: string;
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -74,6 +76,19 @@ export interface SetSessionInstructionView {
   session_id: string;
   // 落库后回读值
   custom_instruction: string;
+}
+
+// ── 会话挂/摘团队（批次二百四十前端面；守卫/成员校验/团队日配额在服务层既有实现）──
+export interface SetSessionTeamReq {
+  session_id: string;
+  // 目标团队（空串=摘除）
+  team_slug: string;
+}
+
+export interface SetSessionTeamView {
+  session_id: string;
+  // 落库后回读值
+  team_slug: string;
 }
 
 export interface StepView {
@@ -119,6 +134,8 @@ export interface SessionSummaryView {
   pending_question?: string;
   // 结构化选项 JSON 串（[{label,target}]，空=无卡）
   pending_options?: string;
+  // 团队作用域（批次二百四十前端面；空=未挂团）
+  team_slug?: string;
 }
 
 // PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。

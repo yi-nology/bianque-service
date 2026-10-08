@@ -57,7 +57,16 @@ func toSessionView(s *model.Session) *session.SessionView {
 		ConvMode:          s.ConvMode,
 		CustomInstruction: s.CustomInstruction,
 		TargetPending:     s.TargetPending,
+		TeamSlug:          optStr(s.TeamID),
 	}
+}
+
+// optStr 值 → optional wire 字段指针（空串=nil 不外发零值；批次二百四十 team_slug）。
+func optStr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func toStepViews(steps []model.CaseStep) []*session.StepView {

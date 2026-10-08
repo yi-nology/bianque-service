@@ -83,14 +83,21 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
+	// 团队过滤（批次二百四十前端面；零 IDL 变更走 query 参数，批次一百四十三先例）：
+	// 可见性已在服务层收口（creator OR 本队），此处只做团队切片——非本队团队过滤
+	// 结果为空集，无泄露面。
+	teamFilter := strings.TrimSpace(c.Query("team"))
 	resp := &session.ListSessionsView{Sessions: make([]*session.SessionSummaryView, 0, len(list))}
 	for i := range list {
 		s := &list[i]
+		if teamFilter != "" && s.TeamID != teamFilter {
+			continue
+		}
 		resp.Sessions = append(resp.Sessions, &session.SessionSummaryView{
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
 			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339), Cluster: s.Cluster,
-			TargetPending: s.TargetPending,
+			TargetPending: s.TargetPending, TeamSlug: optStr(s.TeamID),
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -4893,4 +4900,23 @@ func GetExpertSoul(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &expert.ExpertSoulView{
 		Slug: row.Slug, Name: row.Name, Soul: row.Soul, Prompt: row.Prompt, RouteDesc: row.RouteDesc,
 	})
+}
+
+// SetSessionTeam 会话挂/摘团队（批次二百四十前端面端点化；守卫/成员校验/团队日配额
+// 在服务层 SetSessionTeam 既有实现，批次九十四/一百二十）。
+// @router /api/v1/sessions/:session_id/team [POST]
+func SetSessionTeam(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配改会话归属（只读语义，同 CreateSession）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req session.SetSessionTeamReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Sessions.SetSessionTeam(ctx, req.SessionID, req.TeamSlug, viewerOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetSessionTeamView{SessionID: req.SessionID, TeamSlug: req.TeamSlug})
 }

@@ -15,8 +15,10 @@ import { displayUsage, formatTokens } from '../../utils/usage';
 import { policyModePlain } from '../../utils/vocab';
 import { expertFallbackName, useExpertNames } from '../../hooks/useExpertNames';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
-import { compactSession, setSessionInstruction } from '../../api/sessions';
+import { compactSession, setSessionInstruction, setSessionTeam } from '../../api/sessions';
 import { getExpertSoul, type ExpertSoulView } from '../../api/experts';
+import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
+import { Select } from 'antd';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { ConnectionChip } from '../shared/ConnectionChip';
@@ -135,6 +137,63 @@ function MemoryTag({ session, readonly = false }: { session: SessionView; readon
   );
 }
 
+// TeamTag 会话团队标签（批次二百四十前端面）：挂团会话显示归属（本队成员可只读查看
+// 的共享语义显形）；admin 点开可挂/摘/换团（属主守卫在服务层）。未挂团仅 admin 渲染
+//「+ 团队」弱入口（创建时未选团的补挂通道，常态零噪音）。
+function TeamTag({ session, readonly }: { session: SessionView; readonly?: boolean }) {
+  const retryDetail = useSessionStore((s) => s.retryDetail);
+  const role = useAuthStore((s) => s.role);
+  const isAdmin = role === 'admin';
+  const teams = useTeamInfos(true);
+  const { message } = AntApp.useApp();
+  const attached = session.team_slug || '';
+  const canManage = !readonly && isAdmin;
+  if (!attached && !canManage) return null;
+  const change = (slug: string) => {
+    void setSessionTeam(session.session_id, slug)
+      .then(() => {
+        message.success(slug ? `已挂团队 ${slug}` : '已摘除团队');
+        retryDetail();
+      })
+      .catch((e) => message.error(errMsg(e, '团队操作失败')));
+  };
+  return (
+    <Popover
+      trigger="click"
+      placement="bottomLeft"
+      content={
+        <div style={{ minWidth: 240 }}>
+          {canManage ? (
+            <>
+              <Select
+                style={{ width: '100%' }}
+                placeholder="选择团队（清空=摘除）"
+                allowClear
+                value={attached || undefined}
+                options={toTeamOptions(teams)}
+                onChange={(v) => change(v || '')}
+              />
+              <Typography.Paragraph type="secondary" style={{ fontSize: 11, marginTop: 6, marginBottom: 0 }}>
+                挂团后本队成员可只读查看本会话与诊断产出；摘除恢复私有。
+              </Typography.Paragraph>
+            </>
+          ) : (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              团队共享会话：本队成员只读可见。
+            </Typography.Text>
+          )}
+        </div>
+      }
+    >
+      <Tooltip title={attached ? `团队作用域：${attached}（本队成员共享只读）` : '挂到团队：本队成员可只读查看'}>
+        <Tag icon={<DeploymentUnitOutlined />} color="purple" style={{ cursor: 'pointer' }} className="mono">
+          {attached ? `团队·${attached}` : '+ 团队'}
+        </Tag>
+      </Tooltip>
+    </Popover>
+  );
+}
+
 export function SessionHeader({ session, readonly = false }: { session: SessionView; readonly?: boolean }) {
   const needsReview = useSessionStore((s) => s.needsReview);
   const connected = useSessionStore((s) => s.connected);
@@ -217,6 +276,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           )}
           <AnswererTag session={session} readonly={readonly} onEditInstruction={() => setInstrOpen(true)} />
           <InstructionTag session={session} readonly={readonly} onEdit={() => setInstrOpen(true)} />
+          <TeamTag session={session} readonly={readonly} />
           {session.policy_mode && session.policy_mode !== 'confirm' && (
             <Tooltip title={`执行策略（创建时定死，运行中不可变更）：${policyModePlain(session.policy_mode)?.detail ?? ''}；灾难命令黑名单与 L4 双确认任何模式不豁免`}>
               <Tag color={session.policy_mode === 'auto' ? 'gold' : session.policy_mode === 'plan' ? 'purple' : 'red'} style={{ cursor: 'default' }}>

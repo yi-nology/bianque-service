@@ -35,6 +35,7 @@ struct SessionView {
     28: string pending_question   (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡；空=无待确认）
     29: string pending_options    (api.json="pending_options") // 目标反问结构化选项 JSON（[{label,target}]；空=无）
     30: string custom_instruction (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
+    31: optional string team_slug  (api.json="team_slug")  // 团队作用域（批次二百四十前端面透出；空=未挂团）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -59,6 +60,18 @@ struct SetSessionInstructionReq {
 struct SetSessionInstructionView {
     1: string session_id          (api.json="session_id")
     2: string custom_instruction  (api.json="custom_instruction")  // 落库后回读值
+}
+
+// ── 会话挂/摘团队（批次二百四十前端面；守卫/成员校验/团队日配额在服务层既有实现）──
+
+struct SetSessionTeamReq {
+    1: string session_id          (api.path="session_id")
+    2: string team_slug           (api.json="team_slug")  // 目标团队（空串=摘除）
+}
+
+struct SetSessionTeamView {
+    1: string session_id          (api.json="session_id")
+    2: string team_slug           (api.json="team_slug")  // 落库后回读值
 }
 
 struct StepView {
@@ -96,6 +109,7 @@ struct SessionSummaryView {
     12: bool target_pending       (api.json="target_pending") // 目标待确认（反问轮中；侧栏显示待确认而非误导性 host）
     13: optional string pending_question (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡）
     14: optional string pending_options   (api.json="pending_options")  // 结构化选项 JSON 串（[{label,target}]，空=无卡）
+    15: optional string team_slug (api.json="team_slug")  // 团队作用域（批次二百四十前端面；空=未挂团）
 }
 
 // PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。

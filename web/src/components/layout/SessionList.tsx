@@ -8,7 +8,7 @@
 // 分组头可折叠（localStorage 持久化）；过滤中强制全展开（搜不到被折叠组里的匹配会误判「无结果」）。
 // 选中会话变化时 scrollIntoView 跟随（⌘K/深链/自动化回链打开的会话在列表里可见）；
 // 切页返回恢复上次滚动位置；`/` 全局聚焦过滤框，Esc 清空/交焦。
-import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Select, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import {
   DeleteOutlined,
@@ -17,6 +17,7 @@ import {
   ReloadOutlined,
   RightOutlined,
   SearchOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { deleteSession, renameSession } from '../../api/sessions';
@@ -84,6 +85,14 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       return next;
     });
   const listRef = useRef<HTMLDivElement>(null);
+  // 团队切片过滤（批次二百四十前端面）：客户端过滤当前可见列表——可见性服务端已收口
+  // （creator OR 本队），这里只做团队维度聚焦；'__none__'=只看未挂团（私有）会话。
+  const [teamFilter, setTeamFilter] = useState<string | null>(null);
+  const teamOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) if (s.team_slug) set.add(s.team_slug);
+    return [{ value: '__none__', label: '未挂团（私有）' }, ...[...set].map((t) => ({ value: t, label: `团队 ${t}` }))];
+  }, [sessions]);
   // 每个选中会话只滚一次：数据未到（⌘K/深链比 10s 轮询先到）时保持 pending，
   // sessions 到货后补滚；此后轮询刷新不再反复把用户拽回选中行。
   const scrolledForRef = useRef<string | null>(null);
@@ -133,6 +142,8 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
     const q = query.trim().toLowerCase();
     const out = new Map<GroupKey, SessionSummaryView[]>();
     for (const s of sessions) {
+      if (teamFilter === '__none__' && s.team_slug) continue;
+      if (teamFilter && teamFilter !== '__none__' && s.team_slug !== teamFilter) continue;
       if (
         q &&
         !(s.title || '').toLowerCase().includes(q) &&
@@ -151,7 +162,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       arr.sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0));
     }
     return out;
-  }, [sessions, query]);
+  }, [sessions, query, teamFilter]);
 
   const matched = [...groups.values()].reduce((n, arr) => n + arr.length, 0);
   // 过滤中强制全展开：折叠组里藏着匹配项会误判「没有匹配」
@@ -199,6 +210,18 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
             }
           }}
         />
+        <Tooltip title="按团队过滤（含「未挂团」=只看私有会话）">
+          <Select
+            size="small"
+            allowClear
+            style={{ width: 92 }}
+            placeholder="团队"
+            value={teamFilter}
+            onChange={(v) => setTeamFilter(v ?? null)}
+            options={teamOptions}
+            optionFilterProp="label"
+          />
+        </Tooltip>
         <Tooltip title="刷新会话列表">
           <Button type="text" size="small" icon={<ReloadOutlined />} onClick={refresh} aria-label="刷新会话列表" />
         </Tooltip>
@@ -312,6 +335,15 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <SessionStatusTag status={s.status} />
+                              {s.team_slug && (
+                                <Tag
+                                  icon={<TeamOutlined />}
+                                  color="purple"
+                                  style={{ marginRight: 0, fontSize: 11, lineHeight: '16px', padding: '0 6px' }}
+                                >
+                                  {s.team_slug}
+                                </Tag>
+                              )}
                               {s.cluster ? (
                                 <Tag
                                   icon={<DeploymentUnitOutlined />}

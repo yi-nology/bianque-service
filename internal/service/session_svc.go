@@ -32,6 +32,9 @@ type SessionSvc struct {
 	// enforceHumanConfirm 审批分离钳制：人为创建的会话强制 confirm（approval.require_
 	// separate_approver 开启时由 main 注入；机器身份会话不受钳制）。
 	enforceHumanConfirm bool
+	// modelProbe 选模档案存在性校验（批次二百五十二；组合根注入路由器快照 HasProfile，
+	// nil=校验放行——直构测试/未接路由器环境不炸）。
+	modelProbe func(name string) bool
 	// credAudit 凭证 per-use 归因回调（凭证平面 P2；SetCredentialAudit 注入，可 nil）
 	credAudit func(sessionID, caseID, host string)
 	// isolation 会话数据隔离（spec 2026-09-21-identity-isolation-accesslog；conf auth.

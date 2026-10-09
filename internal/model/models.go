@@ -76,6 +76,12 @@ type Session struct {
 	// 空 = auto。注：当前 LLM 链无 per-request extra_body 钩子，档位实现为模型链切换
 	//（deep/fast 角色档），非供应商 thinking 参数直传。
 	Thinking string `gorm:"size:8" json:"thinking,omitempty"`
+	// ModelProfile 会话级选模档案名（批次二百五十二，spec 2026-10-09-dialog-zcode-alignment §3）：
+	// 非空=本会话专家环节恒走该档案链（用户显式选择压过 thinking 档位；裁决 slug 治理件
+	// 除外）；悬空（档案删除/停用/密钥摘除）回落平台角色路由并以 model_fallback 事件显形。
+	// 空=平台角色路由（存量行为）。粒度=平台模型档案名而非任意模型名——端点/密钥归平台
+	// 治理，用户带端点凭证挂账独立批（spec §6）。
+	ModelProfile string `gorm:"size:64" json:"model_profile,omitempty"`
 	// AutoContinues 自动续跑已用轮数（P1-4 续跑预算）：排队续跑与目标续跑共用同一计数，
 	// 达 conf scheduler.max_auto_continues 上限后不再自动开轮，落 needs_review 收敛。
 	AutoContinues int `json:"auto_continues,omitempty"`

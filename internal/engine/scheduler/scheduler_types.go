@@ -75,6 +75,10 @@ type Deps struct {
 	MCPDisabled          map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
 	Pricing              map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
 	IntentModel          string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	// ModelProbe 会话选模悬空检查（批次二百五十二，spec dialog-zcode-alignment §3）：
+	// 入参档案名，返回（已装配, 回落后的缺省链模型名）。HandleTask 轮级判据：悬空=发
+	// model_fallback 事件显形不炸会话。nil=未接线（测试直构），检查静默。
+	ModelProbe func(profile string) (known bool, defaultModel string)
 	StepTimeout          time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
 	StepTimeoutOverrides map[string]time.Duration    // 按派发目标覆盖单环节上限（批次一百八十：重链扇出 15m 不够；键=专家/链 slug，未命中走 StepTimeout）
 	SessionTimeout       time.Duration               // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限

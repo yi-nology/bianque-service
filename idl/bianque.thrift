@@ -172,6 +172,12 @@ service BianqueAPI {
     // 设置会话级自定义设定（批次二百三十五「灵魂设定」；自由文本，空串=清除；下一轮生效）
     session.SetSessionInstructionView SetSessionInstruction(1: session.SetSessionInstructionReq req) (api.post="/api/v1/sessions/:session_id/instruction")
 
+    // 会话级选模（批次二百五十二，全量开放：档案名或空=平台缺省；下一轮生效；匿名强制缺省）
+    session.SetModelView SetSessionModel(1: session.SetModelReq req) (api.post="/api/v1/sessions/:session_id/model")
+
+    // 可选模型档案清单（批次二百五十二用户面：名称+模型名；匿名 403）
+    session.ModelsView ListModels(1: session.ListModelsReq req) (api.get="/api/v1/models")
+
     // 挂/摘团队（批次二百四十前端面；属主或 admin，非 admin 须本队成员；团队日配额在服务层）
     session.SetSessionTeamView SetSessionTeam(1: session.SetSessionTeamReq req) (api.post="/api/v1/sessions/:session_id/team")
 

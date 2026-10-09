@@ -87,6 +87,12 @@ const (
 	EventQueueAbandoned = "queue_abandoned"
 	EventQueueRemoved   = "queue_removed"
 
+	// 选模悬空回落事件（批次二百五十二，spec dialog-zcode-alignment §3）：会话设了
+	// model_profile 但档案链已不在已装配快照（档案被删/停用/密钥摘除/mock 形态）——
+	// 本轮按平台角色路由继续（回落是设计行为，悬空不得炸会话），事件显形「你选的模型
+	// 已不可用」防静默换脑。payload=profile/returned_model。每轮一条（轮级判据）。
+	EventModelFallback = "model_fallback"
+
 	// 目标驻留事件（P3-1/P3-2）：set=目标绑定；verified=judge 完成验证器裁决留痕
 	// （passed/next_action/iteration 随 payload）；completed=目标达成收敛。
 	EventGoalSet       = "goal_set"

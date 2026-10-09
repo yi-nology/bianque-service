@@ -886,6 +886,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
+		// 选模悬空探针（批次二百五十二）：档案在册性=路由器快照；回落的缺省链模型名
+		// 随 model_fallback 事件上报（空 slug=缺省链口径与 ModelName 单源一致）。
+		ModelProbe: func(p string) (bool, string) { return models.HasProfile(p), models.ModelName("") },
 		// 记忆先读路由提示面（批次一百六十一，conf intent.memory_hint）：缺省关；开启
 		// 时上方 warnMemoryHint 已提示——经验接管属非标准分诊，上线后盯 intent_memory_hint 指标。
 		MemoryHint:            cfg.Intent.MemoryHint.Enabled,

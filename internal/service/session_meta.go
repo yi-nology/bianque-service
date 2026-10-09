@@ -211,15 +211,16 @@ func (s *SessionSvc) SetSessionInstruction(ctx context.Context, sessionID, instr
 // spec 2026-10-09-dialog-zcode-alignment §1）。下一轮生效（进行中的轮按已读档位跑完，
 // thinking 同纪律）。切换恒为人的操作——审批分离开关开启（require_separate_approver）
 // 时切 auto|full 拒绝：admitSessionPolicy 把人为创建钳在 confirm，切换面开口等于把
-// 同一道闸从创建侧绕回（自提自批从决策面挪到切换面）；plan/confirm 为从严或中性档，
-// 不受钳。L4/灾难命令黑名单任何模式不豁免为既有法律，本方法不改裁决矩阵。
+// 同一道闸从创建侧绕回（自提自批从决策面挪到切换面）；plan/confirm 为从严或中性档
+// （plan 批准不执行，无自提自批放行动作）不受钳。L4/灾难命令黑名单任何模式不豁免为
+// 既有法律，本方法不改裁决矩阵。
 func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
 	mode = strings.TrimSpace(strings.ToLower(mode))
 	if !policy.ValidMode(mode) {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", mode))
 	}
 	if s.enforceHumanConfirm && (mode == string(policy.ModeAuto) || mode == string(policy.ModeFull)) {
-		return nil, ekiterrors.NewForbiddenError("审批分离开关已开启：拒绝切换 auto|full（创建面同法钳制；可切 plan/confirm 或请管理员关闭分离开关）")
+		return nil, ekiterrors.NewForbiddenError("审批分离开关已开启：拒绝切换 auto|full（创建面同法钳制；plan/confirm 不触放行可切，或请管理员关闭分离开关）")
 	}
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -239,6 +240,40 @@ func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) 
 		})
 	}
 	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// SetModel 会话级选模（批次二百五十二，spec dialog-zcode-alignment §3 全量开放）：
+// profile=档案名（已装配链单源校验）或空串=清除回落平台角色路由；下一轮生效（进行
+// 中的轮按已读档案跑完，thinking 同纪律）。校验经 modelProbe 注入缝——service 不
+// import llm 链实现（写面校验与路由器快照同源，handler 不复制判据）。档案悬空
+// （保存后被删/停用/摘密钥）在 SetModel 当场 400 拒写；存量会话悬空由调度侧
+// model_fallback 事件显形回落，不清列（保留意图痕迹供档案恢复）。
+func (s *SessionSvc) SetModel(ctx context.Context, sessionID, profile string) (*model.Session, error) {
+	profile = strings.TrimSpace(profile)
+	if profile != "" && s.modelProbe != nil && !s.modelProbe(profile) {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("模型档案 %q 不可用（不存在/已停用/密钥未配）；可选清单见 /api/v1/models，或置空回落平台缺省", profile))
+	}
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	from := sess.ModelProfile
+	if err := repo.SetSessionModelProfile(ctx, s.db, sessionID, profile); err != nil {
+		return nil, err
+	}
+	if s.sched != nil {
+		s.sched.Publish(sessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
+			"op_type": "model_profile_switch", "from": from, "to": profile,
+		})
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// WithModelProbe 注入选模档案存在性校验（批次二百五十二；组合根以路由器快照
+// HasProfile 装配——校验面与装配面单源，档案热删即时生效）。
+func (s *SessionSvc) WithModelProbe(fn func(name string) bool) *SessionSvc {
+	s.modelProbe = fn
+	return s
 }
 
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——

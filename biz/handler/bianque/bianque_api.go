@@ -5069,3 +5069,54 @@ func ListUsers(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, resp)
 }
+
+// SetSessionModel 会话级选模（批次二百五十二，spec dialog-zcode-alignment §3 全量开放）：
+// profile=档案名或空=清除回落平台角色路由；下一轮生效（进行中轮按已读档案跑完，
+// thinking 同纪律）。属主或 admin；匿名强制缺省拒绝切换（anon 控成本护栏）。
+// @router /api/v1/sessions/:session_id/model [POST]
+func SetSessionModel(ctx context.Context, c *app.RequestContext) {
+	var req session.SetModelReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	viewer := viewerOf(c)
+	if viewer.Anonymous() {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("匿名会话强制平台缺省模型（切档案请登录后操作）"))
+		return
+	}
+	sess, err := deps.Sessions.SetModel(ctx, req.SessionID, req.Profile)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetModelView{SessionID: sess.SessionID, Profile: sess.ModelProfile})
+}
+
+// ListModels 可选模型档案清单（批次二百五十二用户面精简形态：名称+模型名，
+// base_url/密钥/角色分配/定价策略零外露；单源=已装配档案链快照，选中即可用）。
+// 匿名返回空清单+locked 标记（不泄模型名，前端据此隐藏选择器）。分享只读不通告。
+// @router /api/v1/models [GET]
+func ListModels(ctx context.Context, c *app.RequestContext) {
+	var req session.ListModelsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	viewer := viewerOf(c)
+	resp := &session.ModelsView{Items: []*session.ModelOptionView{}}
+	if !viewer.LoggedIn() {
+		resp.AnonLocked = true
+		mw.SuccessResp(c, resp)
+		return
+	}
+	for _, o := range deps.Settings.PublicModelOptions() {
+		resp.Items = append(resp.Items, &session.ModelOptionView{Name: o.Name, Model: o.Model})
+	}
+	mw.SuccessResp(c, resp)
+}
+

@@ -286,6 +286,43 @@ func roleSpecs(profiles []ModelProfile, roles LLMRoles, keys map[string]string) 
 	return spec(roles.Fast), spec(roles.Deep), spec(roles.Judge)
 }
 
+// profileNamedSpecs 全档案 → 路由器档案档位（批次二百五十二 会话级选模）：键已随
+// resolve 侧解析，直接透传；缺 key/缺模型档案由路由器装配侧跳过——密钥被摘/档案
+// 停用=悬空，Resolve 回落角色路由并以 model_fallback 事件显形。
+func profileNamedSpecs(profiles []ModelProfile, keys map[string]string) []llm.NamedProfile {
+	out := make([]llm.NamedProfile, 0, len(profiles))
+	for _, p := range profiles {
+		out = append(out, llm.NamedProfile{Name: p.Name, Spec: llm.RoleSpec{
+			BaseURL: p.BaseURL, APIKey: keys[p.Name], Model: p.Model, FallbackModel: p.FallbackModel,
+			ContextTokens: p.ContextTokens, MaxOutputTokens: p.MaxOutputTokens,
+			Timeout: time.Duration(p.TimeoutSeconds) * time.Second,
+		}})
+	}
+	return out
+}
+
+// ModelOption 用户面选模条目（批次二百五十二）：只出档案名+实际模型名——base_url/
+// key/角色分配/定价策略不外露（ProfileView 是 admin 面，此为登录用户面精简形态）。
+type ModelOption struct {
+	Name  string `json:"name"`
+	Model string `json:"model"`
+}
+
+// PublicModelOptions 可选模型清单（全量开放面，批次二百五十二）：以已装配档案链为
+// 准（router 快照单源）——mock 形态/缺密钥档案天然不在列，选中即可用；空列表=本站
+// 未配多档案，前端隐藏选择器零噪音。
+func (s *SettingsSvc) PublicModelOptions() []ModelOption {
+	if s.router == nil {
+		return nil
+	}
+	names := s.router.ProfileNames()
+	out := make([]ModelOption, 0, len(names))
+	for _, n := range names {
+		out = append(out, ModelOption{Name: n, Model: s.router.ProfileModel(n)})
+	}
+	return out
+}
+
 // UpdateLLM 保存档案/角色并热换装。流程：校验 → 内存先重建（端点/模型非法不落库）→
 // 持久化档案+角色 → 密封新密钥/摘除删除档案的密钥行 → Replace。
 func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSettings, error) {
@@ -318,7 +355,7 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 
 	// 先重建后落库。
 	fast, deep, judge := roleSpecs(newProfiles, req.Roles, keys)
-	next, err := llm.BuildRoleModelRouter(ctx, s.cfg.LLM, fast, deep, judge)
+	next, err := llm.BuildRoleModelRouter(ctx, s.cfg.LLM, fast, deep, judge, profileNamedSpecs(newProfiles, keys))
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +536,7 @@ func (s *SettingsSvc) BuildRouter(ctx context.Context) (*llm.ModelRouter, error)
 			return nil, err
 		}
 		fast, deep, judge := roleSpecs(st.Profiles, st.Roles, keys)
-		return llm.BuildRoleModelRouter(ctx, s.cfg.LLM, fast, deep, judge)
+		return llm.BuildRoleModelRouter(ctx, s.cfg.LLM, fast, deep, judge, profileNamedSpecs(st.Profiles, keys))
 	}
 	merged, key, err := s.EffectiveLLM(ctx)
 	if err != nil {

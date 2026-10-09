@@ -229,6 +229,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
+	// 选模悬空检查（批次二百五十二）：会话档案不在已装配链快照=本轮回落缺省链并显形
+	// 事件，不静默换脑（配置变了运行面必须留痕）。
+	s.checkModelProfileFallback(sess)
+
 	// 会话级墙钟上限（0=关闭）：WithTimeoutCause 携带专属原因值，收尾段与用户取消/
 	// 进程停机三分——超时落 timed_out 终态（deny-by-default 家族：超时的产出不可信），
 	// 停机仍不落终态留给恢复循环。父 ctx 取消时子 ctx 的 Cause 传播父原因，协作取消

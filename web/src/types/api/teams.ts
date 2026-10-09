@@ -84,3 +84,4 @@ export interface TransferOwnershipReq {
   slug: string;
   username: string;
 }
+

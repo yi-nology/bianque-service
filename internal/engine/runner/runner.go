@@ -48,6 +48,10 @@ type RunRequest struct {
 	OnWarn       func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
 	OnViolation  func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
 	Thinking     string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
+	// ModelProfile 会话级选模档案名（批次二百五十二，spec dialog-zcode-alignment §3）：
+	// 非空且已装配=恒该档案链（压过 thinking；裁决 slug 治理件除外）；悬空=Resolve 按
+	// thinking 规则回落，调度侧 model_fallback 事件显形。空=平台角色路由（存量行为）。
+	ModelProfile string
 	// CustomInstruction 会话级自定义设定（批次二百三十五「灵魂设定」）：用户为本会话写的
 	// 偏好与要求，assembleSegs 在专家 prompt 后、防线段前注入「会话设定」段（空=零注入零漂移）。
 	CustomInstruction string
@@ -266,8 +270,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			ctxSegs["todo"] = len([]rune(listing))
 		}
 	}
-	// 会话级思考档位（P2-4）：调用与归因同链解析——off=快档 / on=深度档 / auto=前缀路由。
-	model, modelName := r.models.Resolve(def.Slug, req.Thinking)
+	// 会话级思考档位+选模档案（P2-4；批次二百五十二扩 profile）：调用与归因同链解析——
+	// 档案链优先 / off=快档 / on=深度档 / auto=前缀路由。
+	model, modelName := r.models.Resolve(def.Slug, req.Thinking, req.ModelProfile)
 	ctx = llm.WithAttributionModel(ctx, modelName)
 	tools, readonlyTools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {

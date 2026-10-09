@@ -85,6 +85,14 @@ func SetSessionPolicyMode(ctx context.Context, db *gorm.DB, sessionID, mode stri
 		Update("policy_mode", mode).Error
 }
 
+// SetSessionModelProfile 会话级选模档案（批次二百五十二）：单列直写，空串=清除回落
+// 平台角色路由。存在性校验在服务层（SetModel provider 单源），repo 不复读校验。
+func SetSessionModelProfile(ctx context.Context, db *gorm.DB, sessionID, profile string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("model_profile", profile).Error
+}
+
 // FinalizeSession 收敛会话终态：终报（含协议投影）+ 状态迁移单事务落库（crash 落在两写
 // 之间不再产生 "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
 // reportJSON 语义与 SetSessionFinal 同契约（nil=文案轮清投影/非 nil=协议轮双写）。

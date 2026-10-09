@@ -51,6 +51,8 @@ export interface SessionView {
   custom_instruction: string;
   // 团队作用域（批次二百四十前端面透出；空=未挂团）
   team_slug?: string;
+  // 会话级选模档案（批次二百五十二；空=平台角色路由）
+  model_profile?: string;
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -296,6 +298,37 @@ export interface SetPolicyModeView {
   session_id: string;
   // 落库后回读值
   mode: string;
+}
+
+// ── 会话级选模（批次二百五十二，spec 2026-10-09-dialog-zcode-alignment §3，全量开放拍板）──
+export interface SetModelReq {
+  session_id: string;
+  // 档案名（/models 清单内）；空串=清除回落平台角色路由
+  profile: string;
+}
+
+export interface SetModelView {
+  session_id: string;
+  // 落库后回读值
+  profile: string;
+}
+
+export interface ModelOptionView {
+  // 档案名（会话 model_profile 存的就是它）
+  name: string;
+  // 实际模型名（展示标注）
+  model: string;
+}
+
+export interface ModelsView {
+  // 已装配档案链清单（空=单档部署/未配多档案，前端隐藏选择器）
+  items: ModelOptionView[];
+  // 匿名强制平台缺省（选模面关闭）
+  anon_locked: boolean;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- IDL 空结构占位
+export interface ListModelsReq {
 }
 
 export interface GetCaseReportReq {

@@ -1227,3 +1227,13 @@ func _listusersMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _listmodelsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setsessionmodelMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

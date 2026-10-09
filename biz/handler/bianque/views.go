@@ -58,6 +58,7 @@ func toSessionView(s *model.Session) *session.SessionView {
 		CustomInstruction: s.CustomInstruction,
 		TargetPending:     s.TargetPending,
 		TeamSlug:          optStr(s.TeamID),
+		ModelProfile:      optStr(s.ModelProfile),
 	}
 }
 

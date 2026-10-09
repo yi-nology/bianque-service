@@ -90,10 +90,20 @@ func TestSetPolicyModeSeparationClamp(t *testing.T) {
 	if err != nil || fresh.PolicyMode != "plan" {
 		t.Fatalf("plan 档应放行: %+v err=%v", fresh, err)
 	}
-	// 被拒切换不留切档痕迹（服务层拒绝路径在写库之前，天然零副作用）。
-	var n int64
-	db.Model(&model.Event{}).Where("session_id = ? AND payload LIKE ?", "sp2", "%policy_mode_switch%").Count(&n)
-	if n != 0 {
-		t.Fatalf("被拒切换不应留 policy_mode_switch 事件: %d", n)
+	// 留痕精确计数：auto|full 两次被拒零事件 + plan 放行一条（to=plan）。
+	// （payload 列 BLOB 存储，SQL LIKE 不可靠——Go 侧 Contains 过滤。）
+	var evs []model.Event
+	db.Where("session_id = ?", "sp2").Find(&evs)
+	n := 0
+	for _, e := range evs {
+		if strings.Contains(string(e.Payload), "policy_mode_switch") {
+			n++
+			if !strings.Contains(string(e.Payload), `"to":"plan"`) {
+				t.Fatalf("被拒切换不应留 policy_mode_switch 事件: %s", e.Payload)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("分离钳制下应仅 plan 放行一条留痕: %d", n)
 	}
 }

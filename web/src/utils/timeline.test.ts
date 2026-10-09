@@ -58,6 +58,20 @@ function ev(init: Partial<WireEvent> & { id: number; type: string }): WireEvent 
 }
 
 describe('buildTimeline', () => {
+  it('model_fallback（批次二百五十二）：悬空档案落 warn notice，文本含档案名与回落链', () => {
+    const items = buildTimeline(session, [], [ev({
+      id: 1,
+      type: 'model_fallback',
+      level: 'warn',
+      payload: { profile: 'gold', returned_model: 'default-m' },
+    })], {}, null);
+    const notice = items.find((i) => i.kind === 'notice');
+    expect(notice).toBeTruthy();
+    expect(notice!.kind === 'notice' && notice!.level).toBe('warn');
+    expect(notice!.kind === 'notice' && notice!.text).toContain('gold');
+    expect(notice!.kind === 'notice' && notice!.text).toContain('default-m');
+  });
+
   it('approval_requested 建审批卡：无全量视图用 payload 占位，有视图用全量回填', () => {
     const req = ev({
       id: 1,

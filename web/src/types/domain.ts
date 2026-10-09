@@ -59,6 +59,7 @@ export const EVENT_TYPES = [
   'execution_result',
   'execution_error',
   'llm_usage',
+  'model_fallback', // 选模档案悬空回落留痕（批次二百五十二）：profile/returned_model——本轮按缺省链跑，显形不静默
   'operation_audited', // 操作审计门逐次裁决留痕（spec 2026-09-14）
   'alert_received', // 外部告警接入留痕（A2 告警驱动面，spec 2026-09-14）
   'verdict_judged', // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）

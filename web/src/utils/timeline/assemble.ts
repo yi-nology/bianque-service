@@ -373,6 +373,19 @@ export function buildTimeline(
         });
         break;
 
+      case 'model_fallback':
+        // 选模悬空回落（批次二百五十二）：会话档案链已不可用（删除/停用/摘密钥/mock
+        // 形态），本轮按缺省链跑——warn 非 subtle，静默换脑不可接受。
+        flushGroup();
+        items.push({
+          kind: 'notice',
+          level: 'warn',
+          text: `⚠️ 所选模型档案「${str(ev.payload?.profile) || '?'}」已不可用，本轮回落缺省链${str(ev.payload?.returned_model) ? `（${str(ev.payload?.returned_model)}）` : ''}——会话保持原选择，档案恢复即生效`,
+          subtle: false,
+          ev,
+        });
+        break;
+
       case 'goal_verified':
         flushGroup();
         items.push({

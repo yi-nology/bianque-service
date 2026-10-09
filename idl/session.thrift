@@ -36,6 +36,7 @@ struct SessionView {
     29: string pending_options    (api.json="pending_options") // 目标反问结构化选项 JSON（[{label,target}]；空=无）
     30: string custom_instruction (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
     31: optional string team_slug  (api.json="team_slug")  // 团队作用域（批次二百四十前端面透出；空=未挂团）
+    32: optional string model_profile (api.json="model_profile") // 会话级选模档案（批次二百五十二；空=平台角色路由）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -253,6 +254,31 @@ struct SetPolicyModeReq {
 struct SetPolicyModeView {
     1: string session_id          (api.json="session_id")
     2: string mode                (api.json="mode")        // 落库后回读值
+}
+
+// ── 会话级选模（批次二百五十二，spec 2026-10-09-dialog-zcode-alignment §3，全量开放拍板）──
+
+struct SetModelReq {
+    1: string session_id          (api.path="session_id")
+    2: string profile             (api.json="profile")  // 档案名（/models 清单内）；空串=清除回落平台角色路由
+}
+
+struct SetModelView {
+    1: string session_id          (api.json="session_id")
+    2: string profile             (api.json="profile")  // 落库后回读值
+}
+
+struct ModelOptionView {
+    1: string name                (api.json="name")   // 档案名（会话 model_profile 存的就是它）
+    2: string model               (api.json="model")  // 实际模型名（展示标注）
+}
+
+struct ModelsView {
+    1: list<ModelOptionView> items (api.json="items")  // 已装配档案链清单（空=单档部署/未配多档案，前端隐藏选择器）
+    2: bool anon_locked            (api.json="anon_locked") // 匿名强制平台缺省（选模面关闭）
+}
+
+struct ListModelsReq {
 }
 
 struct GetCaseReportReq {

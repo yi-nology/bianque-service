@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,19 @@ type routerState struct {
 	judgeName   string
 	judgeSlug   string
 	mock        bool
+	// profiles 全档案链（批次二百五十二 会话级选模）：档案名→完整装饰链（governor/
+	// breaker/failover/retry 同构装配）。此前档案→链映射在 roleSpecs 挑完三个角色后
+	// 即丢，用户选模无「按档案名取链」入口——本 map 补位，Resolve/HasProfile 同源。
+	profiles     map[string]einomodel.BaseChatModel
+	profileNames map[string]string // 档案名→实际模型名（llm_usage 归因与 For 同链）
+}
+
+// NamedProfile 用户可选档案档位（批次二百五十二）：Name=档案名（会话存的键），
+// Spec=该档案端点/模型/密钥全量。不可用档（缺 key/model）由装配侧跳过——会话选
+// 了悬空/停用档案时 Resolve 回落既有角色路由（用户侧 model_fallback 事件显形）。
+type NamedProfile struct {
+	Name string
+	Spec RoleSpec
 }
 
 // JudgeSlug 结论合议裁决 agent 的唯一 slug（多模型角色分配中「裁决链」的路由键）。
@@ -76,7 +90,7 @@ func BuildModelRouter(ctx context.Context, llmConf conf.LLMConfig, apiKey string
 		RoleSpec{BaseURL: llmConf.BaseURL, APIKey: apiKey, Model: llmConf.StrongModel,
 			FallbackModel: llmConf.FallbackModel, ContextTokens: llmConf.ContextTokens,
 			MaxOutputTokens: llmConf.MaxOutputTokens, Timeout: time.Duration(llmConf.Timeout)},
-		RoleSpec{})
+		RoleSpec{}, nil)
 }
 
 // BuildRoleModelRouter 多模型角色装配（settings 页多模型配置）：fast=缺省快链（切片：
@@ -84,7 +98,7 @@ func BuildModelRouter(ctx context.Context, llmConf conf.LLMConfig, apiKey string
 // judge=合议裁决链（workflow/verdict-judge 专用，未配=回落缺省链）。熔断/failover 全局
 // 参数取 base（文件基座）。全局 mock 条件不变：BQ_LLM_MOCK=1 或 fast 档 key/model 缺失；
 // deep/judge 档缺 key/model 时可预期降级回落 fast 链。
-func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, judge RoleSpec) (*ModelRouter, error) {
+func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, judge RoleSpec, named []NamedProfile) (*ModelRouter, error) {
 	if os.Getenv(MockEnv) == "1" || !fast.usable() {
 		// defName 给稳定标识（定价表/事件展示用；RunInfo.Type 拿到的是 "MockChatModel" 组件类型）
 		return atomicRouterState(&routerState{def: NewMockChatModel(), defName: "mock-model", judgeSlug: JudgeSlug, mock: true}), nil
@@ -194,6 +208,30 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		st.judge = jm
 		st.judgeName = judge.Model
 	}
+
+	// 全档案链（批次二百五十二 会话级选模）：每个可用档案按 fast 同款装饰装配
+	// （governor→breaker/failover→retry）；不可用档（缺 key/model）跳过——Resolve
+	// 命中不了即回落角色路由，悬空显形归调度侧 model_fallback 事件，装配面不报错
+	// （档案数量小且低频保存，重复端点链独立实例可接受）。
+	if len(named) > 0 {
+		st.profiles = make(map[string]einomodel.BaseChatModel, len(named))
+		st.profileNames = make(map[string]string, len(named))
+		for _, np := range named {
+			if np.Name == "" || !np.Spec.usable() {
+				continue
+			}
+			pRaw, err := build(np.Spec, np.Spec.Model)
+			if err != nil {
+				return nil, fmt.Errorf("装配档案链 %s: %w", np.Name, err)
+			}
+			p, err := wrapFailover(np.Spec, pRaw, np.Spec.Model)
+			if err != nil {
+				return nil, fmt.Errorf("装配档案链 %s 备档: %w", np.Name, err)
+			}
+			st.profiles[np.Name] = NewRetryModel(p, np.Spec.Model)
+			st.profileNames[np.Name] = np.Spec.Model
+		}
+	}
 	return atomicRouterState(st), nil
 }
 
@@ -266,13 +304,21 @@ func (r *ModelRouter) ModelName(slug string) string {
 	return st.defName
 }
 
-// Resolve 按会话级思考档位解析模型链（P2-4）：off=恒快档（关深度思考链）；on=恒深度档
-// （未配 deep 档回落快档）；auto/空=既有前缀路由。返回 (model, name)，runner 侧以返回值
-// 同时驱动调用与 llm_usage 归因，保证调用与账本同链。
+// Resolve 按会话级思考档位+选模档案解析模型链（P2-4；批次二百五十二扩 profile 参）：
+// profile 非空且已装配=恒该档案链（用户显式选择优先，压过 thinking；裁决 slug 除外——
+// judge 链是治理件，合议质量不随会话选模漂移）；off=恒快档（关深度思考链）；on=恒
+// 深度档（未配 deep 档回落快档）；auto/空=既有前缀路由。profile 悬空（档案被删/停用/
+// key 摘除）=静默按既有规则回落，调用侧以 HasProfile 判据发 model_fallback 事件显形。
+// 返回 (model, name)，runner 侧以返回值同时驱动调用与 llm_usage 归因，保证调用与账本同链。
 // 注：当前 agentkit LLM 链无 per-request extra_body 钩子，档位实现为模型链切换而非
 // 供应商 thinking 参数直传（GLM enable_thinking 等，待 agentkit 支持后接入）。
-func (r *ModelRouter) Resolve(slug, thinking string) (einomodel.BaseChatModel, string) {
+func (r *ModelRouter) Resolve(slug, thinking, profile string) (einomodel.BaseChatModel, string) {
 	st := r.state.Load()
+	if profile != "" && slug != st.judgeSlug {
+		if m, ok := st.profiles[profile]; ok {
+			return m, st.profileNames[profile]
+		}
+	}
 	switch thinking {
 	case "off":
 		return st.def, st.defName
@@ -283,6 +329,31 @@ func (r *ModelRouter) Resolve(slug, thinking string) (einomodel.BaseChatModel, s
 		return st.def, st.defName
 	}
 	return r.For(slug), r.ModelName(slug)
+}
+
+// HasProfile 档案名是否在已装配链中（批次二百五十二）：悬空判据单源——调度侧发
+// model_fallback 事件与 service 写面校验同用此谓词。
+func (r *ModelRouter) HasProfile(name string) bool {
+	st := r.state.Load()
+	_, ok := st.profiles[name]
+	return ok
+}
+
+// ProfileModel 档案名对应模型名（无=空串；用户面清单标注用）。
+func (r *ModelRouter) ProfileModel(name string) string {
+	st := r.state.Load()
+	return st.profileNames[name]
+}
+
+// ProfileNames 已装配档案名清单（升序；用户面选模列表单源，批次二百五十二）。
+func (r *ModelRouter) ProfileNames() []string {
+	st := r.state.Load()
+	out := make([]string, 0, len(st.profiles))
+	for k := range st.profiles {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Mock 返回是否处于 mock 模式。

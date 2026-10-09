@@ -3,6 +3,8 @@ import type {
   CancelGoalView,
   CancelSessionView,
   SetPolicyModeView,
+  SetModelView,
+  ModelsView,
   SetSessionModeView,
   SetSessionInstructionView,
   SetSessionTeamView,
@@ -117,6 +119,17 @@ export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep
 // 开启时切 auto|full 服务端 403，前端把原因透出）
 export function setSessionPolicyMode(sessionID: string, mode: 'confirm' | 'auto' | 'plan' | 'full'): Promise<SetPolicyModeView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/policy-mode`, { session_id: sessionID, mode });
+}
+
+// 会话级选模（批次二百五十二，全量开放）：profile=档案名（listModels 清单内）或空串
+// =清除回落平台缺省；下一轮生效。悬空档案服务端 400 拒写并给可选清单指引。
+export function setSessionModel(sessionID: string, profile: string): Promise<SetModelView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/model`, { session_id: sessionID, profile });
+}
+
+// 可选模型档案清单（批次二百五十二用户面）：items=已装配档案；anon_locked=匿名强制缺省。
+export function listModels(): Promise<ModelsView> {
+  return get(`${BASE}/models`);
 }
 
 // 会话级自定义设定（批次二百三十五「灵魂设定」；自由文本 ≤2000 字，空串=清除；下一轮生效）

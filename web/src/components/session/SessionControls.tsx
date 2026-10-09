@@ -2,15 +2,17 @@
 // 会话级思考档位（P2-4）/ 目标驻留标签与取消（P3-1）。
 // 排队气泡的时间线状态机在 utils/timeline.ts（已移除/已取消），这里管队列的管理操作。
 import { App as AntApp, Badge, Button, Dropdown, Drawer, Input, List, Popconfirm, Tag, Tooltip, Typography } from 'antd';
-import { AimOutlined, DeleteOutlined, FieldTimeOutlined, PlayCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { AimOutlined, ApartmentOutlined, DeleteOutlined, FieldTimeOutlined, PlayCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
-import type { QueueItemView, SessionView } from '../../types/api';
+import type { ModelOptionView, QueueItemView, SessionView } from '../../types/api';
 import {
   cancelSessionGoal,
   deleteQueueItem,
+  listModels,
   listSessionQueue,
   promoteQueueItem,
   setSessionGoal,
+  setSessionModel,
   setSessionThinking,
 } from '../../api/sessions';
 import { errMsg } from '../../api/client';
@@ -99,12 +101,67 @@ function QueueDrawer({ sessionID, open, onClose }: { sessionID: string; open: bo
   );
 }
 
+// 模型选择下拉（批次二百五十二，spec dialog-zcode-alignment §3 全量开放）：候选=已装配
+// 档案链清单（/models 单源，选中即可用；悬空由服务端写面 400 当场拒）。「平台缺省」=
+// 清除回落角色路由（thinking/前缀规则继续生效）。清单空=本站未配多档案（或匿名被锁）
+// →整体隐藏零噪音。与思考档位同族语义：下一轮生效，进行中轮不动。
+function ModelDropdown({ session, modelLocal, setModelLocal }: {
+  session: SessionView;
+  modelLocal: string | null;
+  setModelLocal: (p: string) => void;
+}) {
+  const { message } = AntApp.useApp();
+  const [options, setOptions] = useState<ModelOptionView[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    listModels()
+      .then((r) => { if (alive) setOptions(r.anon_locked ? [] : (r.items ?? [])); })
+      .catch(() => { if (alive) setOptions([]); });
+    return () => { alive = false; };
+  }, []);
+  if (!options || options.length === 0) return null;
+  const cur = modelLocal ?? (session.model_profile || '');
+  const pick = async (profile: string) => {
+    setBusy(true);
+    try {
+      await setSessionModel(session.session_id, profile);
+      setModelLocal(profile);
+      message.success(profile ? `已选模型档案「${profile}」（下一轮生效）` : '已回落平台缺省模型（下一轮生效）');
+    } catch (e) {
+      message.error(errMsg(e, '切换失败'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dropdown
+      menu={{
+        items: [
+          { key: '', label: '平台缺省（自动分档）' },
+          ...options.map((o) => ({ key: o.name, label: o.model ? `${o.name} · ${o.model}` : o.name })),
+        ],
+        selectable: true,
+        selectedKeys: [cur],
+        onClick: ({ key }) => void pick(String(key)),
+      }}
+    >
+      <Tooltip title={`模型：${cur ? `档案「${cur}」` : '平台缺省（按问题自动分档）'}——全量可选平台已装配的模型档案；下一轮生效`}>
+        <Button size="small" loading={busy} icon={<ApartmentOutlined />}>
+          {cur ? cur : '模型·自动'}
+        </Button>
+      </Tooltip>
+    </Dropdown>
+  );
+}
+
 export function SessionControls({ session }: { session: SessionView }) {
   const { message, modal } = AntApp.useApp();
   const [queueOpen, setQueueOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // thinking/goal 的乐观本地态：session prop 来自详情快照，变更后本地覆盖 + retryDetail 兜底。
   const [thinkingLocal, setThinkingLocal] = useState<string | null>(null);
+  const [modelLocal, setModelLocal] = useState<string | null>(null);
   const [goalLocal, setGoalLocal] = useState<{ status: string; iteration: number } | null>(null);
 
   const doSetThinking = async (mode: 'auto' | 'on' | 'off') => {
@@ -196,6 +253,7 @@ export function SessionControls({ session }: { session: SessionView }) {
           </Button>
         </Tooltip>
       </Dropdown>
+      <ModelDropdown session={session} modelLocal={modelLocal} setModelLocal={setModelLocal} />
       {hasGoal ? (
         <Popconfirm
           title="取消会话目标？"

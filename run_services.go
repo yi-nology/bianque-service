@@ -232,6 +232,7 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	log logx.Logger) (*service.SessionSvc, *service.WebhookSvc, *service.Dispatcher) {
 	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
 	sessions.SetAttachments(attSvc)
+	sessions.WithModelProbe(sched.ModelProfileKnown) // 选模写面校验（批次二百五十二；与运行期悬空回落同一探针单源）
 	// 未绑定附件清扫（先传后绑的孤儿面：上传后未随会话提交的行+盘上文件，超期即清）。
 	app.GoBackground("attachment-sweep", func(ctx context.Context) {
 		if n, err := attSvc.SweepUnbound(ctx, time.Duration(cfg.Attachments.UnboundRetentionHours)*time.Hour); err != nil {

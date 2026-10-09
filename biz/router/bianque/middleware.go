@@ -1217,3 +1217,8 @@ func _setteammemberroleMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _setsessionpolicymodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

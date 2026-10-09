@@ -373,17 +373,26 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   // 通用执行交接（批次二百零七）：通用顾问评估报告的「按建议发起审批」——注入确认话
   // 术（与引擎构式同源），确定性进唯一治理管线（方案→审批→受审执行）。粗筛=最新终报
   // 会话有通用顾问环节；底稿在场校验在引擎（无底稿回落顾问追问，不炸会话）。
+  // plan 档执行出口（批次二百五十）：plan 档获批=仅认可不执行收尾（finalizePlanOnly），
+  // 终报即方案底稿——发「按计划执行」构式，引擎先切回 confirm 再进治理管线（服务端原子
+  // 切换，客户端不双写：先切档后发话会令交接判据失效）。
   const [handoffLoading, setHandoffLoading] = useState(false);
   const adviceReady = !readonly && session?.status === 'succeeded' && steps.some((n) => n.agent_slug === 'platform/generalist');
+  const planHandoff = !readonly && session?.policy_mode === 'plan' && session?.status === 'succeeded' && !adviceReady;
+  const handoffReady = adviceReady || planHandoff;
   const onAdviceHandoff = useCallback(() => {
     const sid = session?.session_id;
     if (!sid) return;
     setHandoffLoading(true);
-    injectInput(sid, '按建议执行：请基于上述评估产出可执行方案并提交审批')
-      .then(() => message.success('已确认，进入治理审批管线（方案→风险评估→审批→执行），进展见时间线'))
+    injectInput(sid, planHandoff
+      ? '按计划执行：已认可该方案，请转入执行并提交审批'
+      : '按建议执行：请基于上述评估产出可执行方案并提交审批')
+      .then(() => message.success(planHandoff
+        ? '已确认，本会话切回执行档并进治理审批管线（方案→风险评估→审批→执行），进展见时间线'
+        : '已确认，进入治理审批管线（方案→风险评估→审批→执行），进展见时间线'))
       .catch((e) => message.error(errMsg(e, '交接失败')))
       .finally(() => setHandoffLoading(false));
-  }, [session?.session_id, message]);
+  }, [session?.session_id, planHandoff, message]);
 
   // buildTimeline 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
   // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
@@ -682,7 +691,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             <>
               <StepTree roots={treeRoots} />
               {/* 活输出已内嵌运行环节卡片（StepTree 按 step 归属过滤），不再树尾重复挂载 */}
-              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} adviceHandoff={adviceReady} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />}
+              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} adviceHandoff={handoffReady} handoffLabel={planHandoff ? '按计划执行' : undefined} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (
                 <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
               )}

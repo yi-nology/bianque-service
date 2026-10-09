@@ -11,19 +11,22 @@
 // 悬停遮罩删除）；模式簇与停止/接管收进 Sender footer（输入卡内左下，卡外不再露行）。
 import { DeleteOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Attachments, Sender } from '@ant-design/x';
-import { App as AntApp, Button, Popconfirm, Segmented, Space, Tooltip, Upload } from 'antd';
+import { App as AntApp, Button, Divider, Popconfirm, Segmented, Space, Tooltip, Upload } from 'antd';
 import { useEffect, useState } from 'react';
-import { setSessionMode } from '../../api/sessions';
+import { setSessionMode, setSessionPolicyMode } from '../../api/sessions';
 import { uploadFile, type UploadFileView } from '../../api/files';
 import { errMsg } from '../../api/client';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
+import { policyModePlain } from '../../utils/vocab';
 
 type ConvMode = 'auto' | 'quick' | 'deep' | 'general' | 'explore';
+type PolicyMode = 'confirm' | 'auto' | 'plan' | 'full';
 
 export function Composer(props: {
   sessionID?: string;
   convMode?: ConvMode;
+  policyMode?: string;
   terminal?: boolean;
   running?: boolean;
   targetPending?: boolean;
@@ -31,11 +34,12 @@ export function Composer(props: {
   onTakeover?: (text: string, fileIds: string[]) => Promise<boolean> | boolean | void;
   onStop?: () => void;
 }) {
-  const { sessionID, convMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
+  const { sessionID, convMode, policyMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
   const { message } = AntApp.useApp();
   const retryDetail = useSessionStore((s) => s.retryDetail);
   const [value, setValue] = useState('');
   const [switching, setSwitching] = useState(false);
+  const [policySwitching, setPolicySwitching] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<UploadFileView[]>([]);
   const [uploading, setUploading] = useState(false);
   const draft = useComposerDraftStore((s) => s.draft);
@@ -82,6 +86,21 @@ export function Composer(props: {
     } finally {
       setUploading(false);
     }
+  };
+
+  // 执行策略切换（批次二百五十，对标 ZCode 权限模式运行中可切）：下一轮生效（进行中的
+  // 轮按已读档位跑完，thinking 同纪律）。审批分离开启时切 auto|full 服务端 403——
+  // 原因经 errMsg 透出，不在前端复制钳制判据（单源在服务层）。
+  const switchPolicy = (m: PolicyMode) => {
+    if (!sessionID || m === ((policyMode || 'confirm') as PolicyMode)) return;
+    setPolicySwitching(true);
+    void setSessionPolicyMode(sessionID, m)
+      .then(() => {
+        message.success(`执行策略已切「${policyModePlain(m)?.label ?? m}」（下一轮生效）`);
+        retryDetail();
+      })
+      .catch((e) => message.error(errMsg(e, '切换失败')))
+      .finally(() => setPolicySwitching(false));
   };
 
   // 模式切换：会话级档位即时生效（进行中的轮按已读模式跑完，下一轮走新流程）
@@ -160,23 +179,42 @@ export function Composer(props: {
         }
         footer={
           <Space size={8} align="center" style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-            <Tooltip
-              title="对话模式：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链；通用=锁通用轨只读顾问（配置/内容/评估类任务，域词不劫持）；探索=多域只读体检。切换即时生效，下一轮编排走新流程。"
-            >
-              <Segmented
-                size="small"
-                value={convMode ?? 'auto'}
-                onChange={(v) => switchMode(v as ConvMode)}
-                disabled={switching}
-                options={[
-                  { label: '智能分诊', value: 'auto' },
-                  { label: '快答', value: 'quick' },
-                  { label: '深诊', value: 'deep' },
-                  { label: '通用', value: 'general' },
-                  { label: '探索', value: 'explore' },
-                ]}
-              />
-            </Tooltip>
+            <Space size={8} align="center">
+              <Tooltip
+                title="对话模式（谁来答）：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链；通用=锁通用轨只读顾问（配置/内容/评估类任务，域词不劫持）；探索=多域只读体检。切换即时生效，下一轮编排走新流程。"
+              >
+                <Segmented
+                  size="small"
+                  value={convMode ?? 'auto'}
+                  onChange={(v) => switchMode(v as ConvMode)}
+                  disabled={switching}
+                  options={[
+                    { label: '智能分诊', value: 'auto' },
+                    { label: '快答', value: 'quick' },
+                    { label: '深诊', value: 'deep' },
+                    { label: '通用', value: 'general' },
+                    { label: '探索', value: 'explore' },
+                  ]}
+                />
+              </Tooltip>
+              <Divider type="vertical" style={{ margin: 0 }} />
+              <Tooltip
+                title={`执行策略（多大胆做）：确认=执行类方案出审批单等你批；自动=低风险系统代批中高仍审批；计划=只出方案不执行（获批后点终报「按计划执行」转执行）；全放=仅高危需确认。灾难命令黑名单与 L4 双确认任何档不豁免；切换下一轮生效。${policyModePlain(policyMode)?.detail ?? ''}`}
+              >
+                <Segmented
+                  size="small"
+                  value={(policyMode || 'confirm') as PolicyMode}
+                  onChange={(v) => switchPolicy(v as PolicyMode)}
+                  disabled={policySwitching}
+                  options={[
+                    { label: '确认', value: 'confirm' },
+                    { label: '自动', value: 'auto' },
+                    { label: '计划', value: 'plan' },
+                    { label: '全放', value: 'full' },
+                  ]}
+                />
+              </Tooltip>
+            </Space>
             {running && (
               <Space size={8} align="center">
                 <Popconfirm

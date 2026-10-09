@@ -17,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -202,6 +203,40 @@ func (s *SessionSvc) SetSessionInstruction(ctx context.Context, sessionID, instr
 	}
 	if err := repo.SetSessionCustomInstruction(ctx, s.db, sessionID, instruction); err != nil {
 		return nil, err
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
+// SetPolicyMode 运行中切换执行策略模式：confirm|auto|plan|full（批次二百五十，
+// spec 2026-10-09-dialog-zcode-alignment §1）。下一轮生效（进行中的轮按已读档位跑完，
+// thinking 同纪律）。切换恒为人的操作——审批分离开关开启（require_separate_approver）
+// 时切 auto|full 拒绝：admitSessionPolicy 把人为创建钳在 confirm，切换面开口等于把
+// 同一道闸从创建侧绕回（自提自批从决策面挪到切换面）；plan/confirm 为从严或中性档，
+// 不受钳。L4/灾难命令黑名单任何模式不豁免为既有法律，本方法不改裁决矩阵。
+func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	mode = strings.TrimSpace(strings.ToLower(mode))
+	if !policy.ValidMode(mode) {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", mode))
+	}
+	if s.enforceHumanConfirm && (mode == string(policy.ModeAuto) || mode == string(policy.ModeFull)) {
+		return nil, ekiterrors.NewForbiddenError("审批分离开关已开启：拒绝切换 auto|full（创建面同法钳制；可切 plan/confirm 或请管理员关闭分离开关）")
+	}
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	from := sess.PolicyMode
+	if err := repo.SetSessionPolicyMode(ctx, s.db, sessionID, mode); err != nil {
+		return nil, err
+	}
+	if s.sched != nil {
+		level := "info"
+		if mode == string(policy.ModeFull) {
+			level = "warn" // 「配置齐即激活须显性化」纪律：全免档切换必须醒目留痕
+		}
+		s.sched.Publish(sessionID, sess.CaseID, nil, eventbus.EventOperationAudited, level, map[string]any{
+			"op_type": "policy_mode_switch", "from": from, "to": mode,
+		})
 	}
 	return repo.GetSession(ctx, s.db, sessionID)
 }

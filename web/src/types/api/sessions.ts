@@ -285,6 +285,19 @@ export interface SetThinkingView {
   mode: string;
 }
 
+// ── 执行策略模式运行中切换（批次二百五十，spec 2026-10-09-dialog-zcode-alignment §1）──
+export interface SetPolicyModeReq {
+  session_id: string;
+  // confirm|auto|plan|full
+  mode: string;
+}
+
+export interface SetPolicyModeView {
+  session_id: string;
+  // 落库后回读值
+  mode: string;
+}
+
 export interface GetCaseReportReq {
   case_id: string;
 }

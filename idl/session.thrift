@@ -243,6 +243,18 @@ struct SetThinkingView {
     2: string mode                (api.json="mode")
 }
 
+// ── 执行策略模式运行中切换（批次二百五十，spec 2026-10-09-dialog-zcode-alignment §1）──
+
+struct SetPolicyModeReq {
+    1: string session_id          (api.path="session_id")
+    2: required string mode       (api.json="mode")        // confirm|auto|plan|full
+}
+
+struct SetPolicyModeView {
+    1: string session_id          (api.json="session_id")
+    2: string mode                (api.json="mode")        // 落库后回读值
+}
+
 struct GetCaseReportReq {
     1: string case_id             (api.path="case_id")
 }

@@ -2,6 +2,7 @@
 import type {
   CancelGoalView,
   CancelSessionView,
+  SetPolicyModeView,
   SetSessionModeView,
   SetSessionInstructionView,
   SetSessionTeamView,
@@ -110,6 +111,12 @@ export function setSessionThinking(sessionID: string, mode: 'auto' | 'on' | 'off
 // 会话对话模式（批次三十九；auto=智能分诊 quick=快速咨询 deep=深度诊断；下一轮生效）
 export function setSessionMode(sessionID: string, mode: 'auto' | 'quick' | 'deep' | 'general' | 'explore'): Promise<SetSessionModeView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/mode`, { mode });
+}
+
+// 执行策略模式运行中切换（批次二百五十；confirm|auto|plan|full，下一轮生效。审批分离
+// 开启时切 auto|full 服务端 403，前端把原因透出）
+export function setSessionPolicyMode(sessionID: string, mode: 'confirm' | 'auto' | 'plan' | 'full'): Promise<SetPolicyModeView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/policy-mode`, { session_id: sessionID, mode });
 }
 
 // 会话级自定义设定（批次二百三十五「灵魂设定」；自由文本 ≤2000 字，空串=清除；下一轮生效）

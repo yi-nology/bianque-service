@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -25,8 +27,9 @@ import (
 
 // adviceHandoffPhrases 交接确认构式（代码钉死清单；写入侧幂——构式含「审批/执行」
 // 处置词族，但本判定先于路由层消费：命中即确定性走交接，不再过软分诊）。
+// 「按计划执行」=批次二百五十 plan 档执行出口构式。
 var adviceHandoffPhrases = []string{
-	"按建议执行", "执行建议", "按方案执行", "发起审批", "提交审批", "确认执行",
+	"按建议执行", "执行建议", "按方案执行", "按计划执行", "发起审批", "提交审批", "确认执行",
 }
 
 // isAdviceHandoffConfirm 交接确认判定（大小写不敏感的包含匹配——构式为受控短语，
@@ -65,6 +68,11 @@ func (s *Scheduler) generalistHandoff(ctx context.Context, sess *model.Session, 
 	if base == nil {
 		return nil, fmt.Errorf("交接缺少评估底稿")
 	}
+	// plan 档执行出口（批次二百五十，spec dialog-zcode-alignment §1）：确认构式进场=对
+	// plan 档已认可方案补兑现执行，先切回 confirm 再提审（详见 switchPlanToConfirm）。
+	if err := s.switchPlanToConfirm(ctx, sess); err != nil {
+		return nil, err
+	}
 	plan, err := s.planAndApprove(ctx, sess, input, []protocol.Report{*base})
 	if err != nil {
 		return nil, err
@@ -77,20 +85,50 @@ func (s *Scheduler) generalistHandoff(ctx context.Context, sess *model.Session, 
 	return final, nil
 }
 
-// adviceHandoffDecision 交接分诊（批次二百零七）：确认构式 + 最新环节是通用顾问 +
-// 评估底稿在场三条件全齐才接管。**必须前置路由层**——构式含「执行/审批」处置词族，
-// 软分诊的硬规则会把它劫去直派执行面，交接就永远到不了治理管线（判定次序即正确性）。
-// 未接管返回零值 Decision，调用方照常走 modeDecision/routeInput。
+// switchPlanToConfirm plan 档执行出口的切档（批次二百五十）：plan 档提审只认可不执行
+// （finalizePlanOnly 既有语义），若确认构式在同轮仍以 plan 档提审，afterSubmit 会再次
+// 落回「认可不执行」——因此交接进场先把会话切回 confirm 再进治理管线。服务端单点切换：
+// 客户端「先切档后发构式」会令交接判据（PolicyMode==plan）失效，双写时序风险同
+// 「判定次序即正确性」教训在案。只向 confirm 回落属安全方向，审批分离钳制不触；
+// L4/灾难命令黑名单任何档不豁免为既有法律。非 plan 档幂等直返。
+func (s *Scheduler) switchPlanToConfirm(ctx context.Context, sess *model.Session) error {
+	if policy.Normalize(sess.PolicyMode) != policy.ModePlan {
+		return nil
+	}
+	if err := repo.SetSessionPolicyMode(ctx, s.d().DB, sess.SessionID, string(policy.ModeConfirm)); err != nil {
+		return fmt.Errorf("plan 档切回 confirm 失败: %w", err)
+	}
+	sess.PolicyMode = string(policy.ModeConfirm)
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
+		"op_type": "policy_mode_switch", "from": "plan", "to": "confirm", "reason": "plan_handoff",
+	})
+	return nil
+}
+
+// adviceHandoffDecision 交接分诊（批次二百零七）：确认构式 + （最新环节是通用顾问 或
+// plan 档执行出口〔批次二百五十〕）+ 评估底稿在场才接管。**必须前置路由层**——构式含
+// 「执行/审批」处置词族，软分诊的硬规则会把它劫去直派执行面，交接就永远到不了治理管线
+// （判定次序即正确性）。plan 档判据=获批方案即底稿本体（finalizePlanOnly 收尾的终报），
+// 通用顾问会话维持原判据。未接管返回零值 Decision，调用方照常走 modeDecision/routeInput。
 func (s *Scheduler) adviceHandoffDecision(ctx context.Context, sess *model.Session, input string) Decision {
-	if !isAdviceHandoffConfirm(input) || !s.lastStepIsGeneralist(ctx, sess.SessionID) {
+	if !isAdviceHandoffConfirm(input) {
+		return Decision{}
+	}
+	generalist := s.lastStepIsGeneralist(ctx, sess.SessionID)
+	if !generalist && policy.Normalize(sess.PolicyMode) != policy.ModePlan {
 		return Decision{}
 	}
 	if s.adviceHandoffBase(ctx, sess.SessionID) == nil {
 		return Decision{}
 	}
+	label, detail := "建议交接", "通用轨显式确认，评估底稿在场，进唯一治理管线"
+	if !generalist {
+		label = "计划执行交接"
+		detail = "plan 档已认可方案底稿在场，切回执行档后进唯一治理管线（认可已发生，本轮补兑现执行）"
+	}
 	return Decision{Priority: "mode", Target: TargetGeneralist, Source: "handoff",
 		Reason: "评估建议交接：显式确认进入治理审批管线（方案→审批→受审执行）",
-		Trace:  []TraceNode{{Layer: "mode", Label: "建议交接", Detail: "通用轨显式确认，评估底稿在场，进唯一治理管线"}}}
+		Trace:  []TraceNode{{Layer: "mode", Label: label, Detail: detail}}}
 }
 
 // lastStepIsGeneralist 最新环节是否通用顾问（交接只发生在评估会话上——故障链/巡检

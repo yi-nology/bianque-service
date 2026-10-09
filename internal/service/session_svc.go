@@ -264,7 +264,8 @@ func (s *SessionSvc) ValidateExpertSlugFor(slug string, v Viewer, creator string
 // 不在此处直起 goroutine：那会与 dispatcher 的 created 认领构成双跑竞态（同一会话
 // 并发产出两套环节/审批单）。expertSlug 非空=显式绑定执行专家（专家粘性会话，
 // 首轮跳过选路直派；校验失败 400）。policyMode 执行策略模式（spec 2026-09-14）：
-// confirm|auto|plan|full，空=conf 缺省档；创建后不可变更（一期不做运行中切换）。
+// confirm|auto|plan|full，空=conf 缺省档；运行中可切换（SetPolicyMode，批次二百五十；
+// 与本处创建准入同一套分离钳制）。
 // fileIDs 可变参（批次八十三，先传后绑）：会话行落库前完成归属/条数校验与绑定——
 // 绑定失败即创建失败，不留半建会话；元数据随 user_input 事件下发（时间线芯片），
 // 文本内容由 HandleTask 每轮消费注入。机器路径（告警/自动化/链）不传附件，存量零感知。

@@ -136,6 +136,9 @@ type BianqueAPI interface {
 	CancelSessionGoal(ctx context.Context, req *session.GetSessionEventsReq) (r *session.CancelGoalView, err error)
 	// 设置会话思考档位（P2-4：auto|on|off；下一轮编排生效）
 	SetSessionThinking(ctx context.Context, req *session.SetThinkingReq) (r *session.SetThinkingView, err error)
+	// 运行中切换执行策略模式（批次二百五十：confirm|auto|plan|full；下一轮生效；
+	// 审批分离开启时切 auto|full 拒绝——与创建准入同法）
+	SetSessionPolicyMode(ctx context.Context, req *session.SetPolicyModeReq) (r *session.SetPolicyModeView, err error)
 	// 手动压缩跨轮记忆（批次三十六，对标 ZCode /compact；running/waiting_approval 拒绝）
 	CompactSession(ctx context.Context, req *session.CompactSessionReq) (r *session.CompactSessionView, err error)
 	// 设置会话对话模式（批次四十：auto|quick|deep；下一轮生效）
@@ -852,6 +855,15 @@ func (p *BianqueAPIClient) SetSessionThinking(ctx context.Context, req *session.
 	_args.Req = req
 	var _result BianqueAPISetSessionThinkingResult
 	if err = p.Client_().Call(ctx, "SetSessionThinking", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) SetSessionPolicyMode(ctx context.Context, req *session.SetPolicyModeReq) (r *session.SetPolicyModeView, err error) {
+	var _args BianqueAPISetSessionPolicyModeArgs
+	_args.Req = req
+	var _result BianqueAPISetSessionPolicyModeResult
+	if err = p.Client_().Call(ctx, "SetSessionPolicyMode", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2051,6 +2063,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("SetSessionGoal", &bianqueAPIProcessorSetSessionGoal{handler: handler})
 	self.AddToProcessorMap("CancelSessionGoal", &bianqueAPIProcessorCancelSessionGoal{handler: handler})
 	self.AddToProcessorMap("SetSessionThinking", &bianqueAPIProcessorSetSessionThinking{handler: handler})
+	self.AddToProcessorMap("SetSessionPolicyMode", &bianqueAPIProcessorSetSessionPolicyMode{handler: handler})
 	self.AddToProcessorMap("CompactSession", &bianqueAPIProcessorCompactSession{handler: handler})
 	self.AddToProcessorMap("SetSessionMode", &bianqueAPIProcessorSetSessionMode{handler: handler})
 	self.AddToProcessorMap("SetSessionInstruction", &bianqueAPIProcessorSetSessionInstruction{handler: handler})
@@ -4438,6 +4451,54 @@ func (p *bianqueAPIProcessorSetSessionThinking) Process(ctx context.Context, seq
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("SetSessionThinking", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorSetSessionPolicyMode struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorSetSessionPolicyMode) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPISetSessionPolicyModeArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("SetSessionPolicyMode", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPISetSessionPolicyModeResult{}
+	var retval *session.SetPolicyModeView
+	if retval, err2 = p.handler.SetSessionPolicyMode(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing SetSessionPolicyMode: "+err2.Error())
+		oprot.WriteMessageBegin("SetSessionPolicyMode", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("SetSessionPolicyMode", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -24014,6 +24075,300 @@ func (p *BianqueAPISetSessionThinkingResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPISetSessionThinkingResult(%+v)", *p)
+
+}
+
+type BianqueAPISetSessionPolicyModeArgs struct {
+	Req *session.SetPolicyModeReq `thrift:"req,1"`
+}
+
+func NewBianqueAPISetSessionPolicyModeArgs() *BianqueAPISetSessionPolicyModeArgs {
+	return &BianqueAPISetSessionPolicyModeArgs{}
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) InitDefault() {
+}
+
+var BianqueAPISetSessionPolicyModeArgs_Req_DEFAULT *session.SetPolicyModeReq
+
+func (p *BianqueAPISetSessionPolicyModeArgs) GetReq() (v *session.SetPolicyModeReq) {
+	if !p.IsSetReq() {
+		return BianqueAPISetSessionPolicyModeArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPISetSessionPolicyModeArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetSessionPolicyModeArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := session.NewSetPolicyModeReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionPolicyMode_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionPolicyModeArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetSessionPolicyModeArgs(%+v)", *p)
+
+}
+
+type BianqueAPISetSessionPolicyModeResult struct {
+	Success *session.SetPolicyModeView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPISetSessionPolicyModeResult() *BianqueAPISetSessionPolicyModeResult {
+	return &BianqueAPISetSessionPolicyModeResult{}
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) InitDefault() {
+}
+
+var BianqueAPISetSessionPolicyModeResult_Success_DEFAULT *session.SetPolicyModeView
+
+func (p *BianqueAPISetSessionPolicyModeResult) GetSuccess() (v *session.SetPolicyModeView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPISetSessionPolicyModeResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPISetSessionPolicyModeResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetSessionPolicyModeResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := session.NewSetPolicyModeView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetSessionPolicyMode_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPISetSessionPolicyModeResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetSessionPolicyModeResult(%+v)", *p)
 
 }
 

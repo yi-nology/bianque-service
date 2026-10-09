@@ -77,6 +77,14 @@ func SetSessionCustomInstruction(ctx context.Context, db *gorm.DB, sessionID, in
 		Update("custom_instruction", instruction).Error
 }
 
+// SetSessionPolicyMode 执行策略模式运行中切换（批次二百五十）：单列直写。归一/枚举
+// 校验/审批分离钳制在服务层（SetPolicyMode），repo 不复读校验。
+func SetSessionPolicyMode(ctx context.Context, db *gorm.DB, sessionID, mode string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Update("policy_mode", mode).Error
+}
+
 // FinalizeSession 收敛会话终态：终报（含协议投影）+ 状态迁移单事务落库（crash 落在两写
 // 之间不再产生 "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
 // reportJSON 语义与 SetSessionFinal 同契约（nil=文案轮清投影/非 nil=协议轮双写）。

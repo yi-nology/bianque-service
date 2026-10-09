@@ -280,7 +280,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           <InstructionTag session={session} readonly={readonly} onEdit={() => setInstrOpen(true)} />
           <TeamTag session={session} readonly={readonly} />
           {session.policy_mode && session.policy_mode !== 'confirm' && (
-            <Tooltip title={`执行策略（创建时定死，运行中不可变更）：${policyModePlain(session.policy_mode)?.detail ?? ''}；灾难命令黑名单与 L4 双确认任何模式不豁免`}>
+            <Tooltip title={`执行策略（批次二百五十起可切换：输入框下方策略切换器；plan 档获批终报上有「按计划执行」出口）：${policyModePlain(session.policy_mode)?.detail ?? ''}；灾难命令黑名单与 L4 双确认任何模式不豁免`}>
               <Tag color={session.policy_mode === 'auto' ? 'gold' : session.policy_mode === 'plan' ? 'purple' : 'red'} style={{ cursor: 'default' }}>
                 {policyModePlain(session.policy_mode)?.label ?? session.policy_mode}
               </Tag>

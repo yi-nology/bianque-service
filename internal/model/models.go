@@ -58,7 +58,8 @@ type Session struct {
 	TraceID         string `json:"trace_id,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
-	// 空 = confirm。创建后不可变更（一期不做运行中切换，防悬空审批竞态）。
+	// 空 = confirm。运行中可切换（批次二百五十 SetPolicyMode，下一轮生效；审批分离开启
+	// 时 auto|full 切换被服务层钳拒——进行中轮按已读档跑完，无悬空审批竞态）。
 	PolicyMode string `gorm:"size:16" json:"policy_mode,omitempty"`
 
 	// NeedsReview 会话成功但结果存疑（验证低置信 / 存在 failed 环节）：通知扫描兜底读列

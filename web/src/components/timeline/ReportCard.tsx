@@ -51,6 +51,7 @@ export function ReportCard({
   promoting,
   onPromote,
   adviceHandoff,
+  handoffLabel,
   handoffLoading,
   onAdviceHandoff,
 }: {
@@ -66,8 +67,10 @@ export function ReportCard({
   onPromote?: () => void;
   // 通用执行交接（批次二百零七）：通用顾问评估报告的「按建议发起审批」——点击注入
   // 确认话术，引擎确定性进唯一治理管线（方案→审批→受审执行）；通用轨产物永远以待
-  // 确认件形态存在（spec §3.3）。
+  // 确认件形态存在（spec §3.3）。plan 档执行出口（批次二百五十）复用同组 props，
+  // 标签换「按计划执行」（话术与构式清单由调用方按档形派发）。
   adviceHandoff?: boolean;
+  handoffLabel?: string;
   handoffLoading?: boolean;
   onAdviceHandoff?: () => void;
 }) {
@@ -133,7 +136,7 @@ export function ReportCard({
           )}
           {adviceHandoff && onAdviceHandoff && (
             <Button size="small" icon={<ThunderboltOutlined />} loading={handoffLoading} onClick={onAdviceHandoff}>
-              按建议发起审批
+              {handoffLabel ?? '按建议发起审批'}
             </Button>
           )}
           <Button size="small" icon={<PrinterOutlined />} onClick={() => window.print()}>

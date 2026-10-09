@@ -36,11 +36,11 @@
 - **计划执行出口**（交接判定扩一分支，不动裁决矩阵）：
   `adviceHandoffDecision` 现要求 `lastStepIsGeneralist`；扩为
   `lastStepIsGeneralist || policy.Normalize(sess.PolicyMode)==policy.ModePlan`，
-  底稿条件不变（FinalReportJSON 在场）。构式清单补「按计划执行」。效果：plan 档会话
-  获批方案（finalizePlanOnly 收尾）后，用户点「按计划执行」=先 SetPolicyMode
-  (confirm|auto) 再发构式 → 进唯一治理管线 planAndApprove 真执行。切换与构式两步由
-  前端按钮原子编排（先 PATCH 成功再提交输入；顺序不可反——confirm 前发构式会被软分诊
-  处置词族劫走直派面，判定次序即正确性纪律在批 207 已实证）。
+  底稿条件不变（FinalReportJSON 在场）。构式清单补「按计划执行」。**切档在引擎侧
+  原子完成**（switchPlanToConfirm）：交接进场先把会话从 plan 切回 confirm 再进
+  planAndApprove——原方案「前端先 PATCH 再发构式」有次序悖论（先切档则交接判据
+  PolicyMode==plan 随即失效，构式反被软分诊处置词族劫走直派面），服务端单点切换
+  兼治 IM 手打构式形态。只向 confirm 回落属安全方向，审批分离钳制不触。
 - 钳制一致性：`admitSessionPolicy`（session_svc.go:275 审批分离钳制）对切换同样生效
   ——切换走 service 层同一入口，禁止 handler 直写列。
 

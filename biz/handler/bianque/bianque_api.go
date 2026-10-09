@@ -5004,3 +5004,24 @@ func SetTeamMemberRole(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &team.ChangeTeamMemberRoleView{Username: req.Username, Role: req.Role})
 }
+
+// SetSessionPolicyMode 运行中切换执行策略模式（批次二百五十：confirm|auto|plan|full；
+// 下一轮生效）。属主或 admin（manageGuard 同思考档面）；审批分离开启时切 auto|full 由
+// 服务层拒绝（与创建准入同法）。
+// @router /api/v1/sessions/:session_id/policy-mode [POST]
+func SetSessionPolicyMode(ctx context.Context, c *app.RequestContext) {
+	var req session.SetPolicyModeReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+
+	sess, err := deps.Sessions.SetPolicyMode(ctx, req.SessionID, req.Mode)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetPolicyModeView{SessionID: sess.SessionID, Mode: sess.PolicyMode})
+}

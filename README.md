@@ -4,7 +4,7 @@
 > `docs/superpowers/specs/`（头部带状态行），待办与已知缺口在 [`bianque-pending.md`](bianque-pending.md)。
 
 基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
-面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台扩展中心（「专家/技能/MCP/凭证」页+插件市场）可启停/重载/编辑/装包；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入，见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md)）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
+面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台扩展中心（「专家/技能/MCP/凭证」页+插件市场）可启停/重载/编辑/装包；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入；`llm_api` 类型=用户自带 LLM 端点直连推理链（批次二百五十七），见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md) §6）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
 
 - 设计文档：[`docs/PHASE1_PLAN.md`](docs/PHASE1_PLAN.md)（v1.3，双模式设计）｜Phase③：[`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md)
@@ -117,7 +117,7 @@ curl :8900/metrics
 | 凭证平面 | 声明式类型（内建 ssh/kubeconfig + `<包>/credentials/*.yaml` 随包分发热替换）+ AES-256-GCM 信封加密存储（AAD 绑定 type+name；API 永不回明文）+ Stager 注入 MCP server（0600 文件/env，缺省不注入=安全默认；`resync` 免重启生效）+ SSH 密码认证 + 主密钥轮换 CLI + 六类审计事件 + 泄密复检；pack `requires_credentials` 前提警告与 `used_by_packs` 血缘（e2e P12–P23） |
 | 工程门禁 | `make check` = gofmt + vet + golangci-lint + race + 覆盖率阈值门禁 + `pack-lint`（领域包静态校验，与 reload 同一矩阵）+ `architecture-check`（模块依赖方向，规则源 docs/architecture-policy.yaml）；Gitea Actions CI（`.gitea/workflows/ci.yml`）；前端 vitest |
 
-## Phase④ 已落地能力（2026-10-05~06 批次一百四十四~一百九十九；逐批明细见 [`CHANGELOG.md`](CHANGELOG.md)，规划与实施状态见 [`docs/AGENT_OSS_GAP_ROADMAP_20261006.md`](docs/AGENT_OSS_GAP_ROADMAP_20261006.md)）
+## Phase④ 已落地能力（2026-10-05~09 批次一百四十四~二百五十九；逐批明细见 [`CHANGELOG.md`](CHANGELOG.md) 与 `BATCHES.md` 台账，规划与实施状态见 [`docs/AGENT_OSS_GAP_ROADMAP_20261006.md`](docs/AGENT_OSS_GAP_ROADMAP_20261006.md)）
 
 | 能力 | 说明 |
 |---|---|
@@ -134,6 +134,9 @@ curl :8900/metrics
 | IM 通道广度收官 | 企微/钉钉/飞书/QQ/企微智能机器人/raw 六 kind 全落地+IM 通道 DB 化生命周期管理（Resync 动态+凭证绑定+管理页+团队作用域挂接） |
 | 控制台体验 | Ant Design X 深度接入（Prompts 建议卡/流式 Think+XMarkdown/证据溯源卡/打字机流式）；thrift→TS 类型生成链（IDL=前后端唯一契约单源，`web/src/types/api/` 禁手编） |
 | 攻击面收敛 | 匿名四族预鉴权 per-IP 限流+API no-store+COOP+分享 token 钉会话/恒时验签+`register_disabled`/`metrics_token` 双配置闸+登录 IP 级窗 |
+| 对话模式体系（ZCode 对标） | 权限档运行中可切（`POST /sessions/:id/policy-mode` 四档+审计留痕；「按计划执行」出口=引擎侧先原子切回 confirm 再进审批进场，前端先切档后发构式有次序悖论已避）；`ask_user` 结构化提问卡（审批同管道 request_type 分族、超窗按声明假设续跑、IM 纯文本推送=告知形态回答仍走控制台）；斜杠命令面板（路由档/权限档白名单确定性本地动作，不进 LLM 不进路由）+会话级草稿+@专家运行中钉扎（`POST /sessions/:id/pinned` 空=解钉，校验复用创建面 `ValidateExpertSlugFor` 单源）；轮汇总行/气泡复制编辑重发呈现密度 |
+| 会话级选模与自带端点 | 粒度=平台模型档案名（`SetModel` 写面校验与路由器快照同源，悬空拒 400/存量回落 `model_fallback` 事件显形不炸轮次，匿名强制缺省）；`/api/v1/models`=平台档案+可见 `llm_api` 自带端点条目（`cred:<实例名>` 形态「（自带）」标注，密钥零外露）；执行期 `BYOCache` 现场装链（与平台档案同款装饰链+独立并发闸——自带慢端点不侵占平台在飞额度；轮换密钥→键变重装）；五闸=类型存在启用/使用作用域逐轮/字段齐/出站守卫/写面可见；judge 合议链不随选模漂移；凭证面零新端点，详见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md) §6 |
+| 诊断大脑体验演进 | 病灶链确定性归因（error∪失败收口∪warn 高信号，末轮窗防跨轮串线）+AI 病灶叙述（终态缓存/续跑失效）+token 量纲触面分摊+参照系基线云同步+失败时间线瀑布图（环节章回行/审批等待琥珀带/链节红旗标，与回放轴双向联动）；易用性轮（二百五十九）：过程读出当前帧处境句「第N环·专家·正在思考·工具×N」（确定性词表零 LLM，点处境句跳回章首）+详情卡思考全文展开+分组头名词化+病灶链话术节可点落回放+空链终态会话「这次会话干了什么」过程解读 |
 
 ## 目录速览
 

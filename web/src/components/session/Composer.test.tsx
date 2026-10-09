@@ -15,7 +15,14 @@ import { useComposerDraftStore } from '../../store/composerDraftStore';
 vi.mock('../../api/sessions', () => ({
   setSessionMode: vi.fn(() => Promise.resolve({ session_id: 's1', mode: 'quick' })),
   setSessionPolicyMode: vi.fn(() => Promise.resolve({ session_id: 's1', mode: 'plan' })),
+  setSessionPinned: vi.fn(() => Promise.resolve({ session_id: 's1', pinned_expert: '' })),
   getSession: vi.fn(() => Promise.resolve({})),
+}));
+
+vi.mock('../../api/experts', () => ({
+  listExperts: vi.fn(() => Promise.resolve({ experts: [
+    { slug: 'specialists/io-analysis', name: 'IO 分析', pack: '_shared', layer: '', kind: 'llm', enabled: true, route_priority: '', route_group: '', route_keywords: [] },
+  ], groups: [], all_skills: [] })),
 }));
 
 vi.mock('../../api/files', () => ({
@@ -80,6 +87,17 @@ describe('Composer 斜杠命令（批次二百五十四）', () => {
     fireEvent.change(box(r), { target: { value: '磁盘满了怎么办' } });
     clickSend(r);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('磁盘满了怎么办', []));
+  });
+});
+
+describe('Composer @专家提及（批次二百五十五）', () => {
+  it('@io 弹候选，点击钉扎=SetSessionPinned+剥 token', async () => {
+    const { r } = mount();
+    fireEvent.change(box(r), { target: { value: '@io' } });
+    const opt = await screen.findByRole('option', { name: /io-analysis/ });
+    fireEvent.click(opt);
+    expect(sessionsApi.setSessionPinned).toHaveBeenCalledWith('s1', 'specialists/io-analysis');
+    expect(box(r).value).toBe('');
   });
 });
 

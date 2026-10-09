@@ -313,6 +313,19 @@ export interface SetModelView {
   profile: string;
 }
 
+// ── 运行中钉/解钉专家（批次二百五十五，spec dialog-zcode-alignment §5 拆批；@提及通道）──
+export interface SetSessionPinnedReq {
+  session_id: string;
+  // 专家/链 slug；空串=解钉回落自动路由
+  slug: string;
+}
+
+export interface SetSessionPinnedView {
+  session_id: string;
+  // 落库后回读值
+  pinned_expert: string;
+}
+
 export interface ModelOptionView {
   // 档案名（会话 model_profile 存的就是它）
   name: string;

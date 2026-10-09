@@ -5120,3 +5120,21 @@ func ListModels(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
+// SetSessionPinned 运行中钉/解钉专家（批次二百五十五，@提及通道）：slug 空=解钉回落
+// 自动路由；存在性+团队派发闸复用创建面校验缝单源；属主或 admin。下一轮生效。
+// @router /api/v1/sessions/:session_id/pinned [POST]
+func SetSessionPinned(ctx context.Context, c *app.RequestContext) {
+	var req session.SetSessionPinnedReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	sess, err := deps.Sessions.SetSessionPinned(ctx, req.SessionID, req.Slug, viewerOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SetSessionPinnedView{SessionID: sess.SessionID, PinnedExpert: sess.PinnedExpert})
+}

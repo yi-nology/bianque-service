@@ -138,6 +138,7 @@ func Register(r *server.Hertz) {
 			_session_id.POST("/instruction", append(_setsessioninstructionMw(), bianque.SetSessionInstruction)...)
 			_session_id.POST("/mode", append(_setsessionmodeMw(), bianque.SetSessionMode)...)
 			_session_id.POST("/model", append(_setsessionmodelMw(), bianque.SetSessionModel)...)
+			_session_id.POST("/pinned", append(_setsessionpinnedMw(), bianque.SetSessionPinned)...)
 			_session_id.POST("/policy-mode", append(_setsessionpolicymodeMw(), bianque.SetSessionPolicyMode)...)
 			_session_id.GET("/queue", append(_listsessionqueueMw(), bianque.ListSessionQueue)...)
 			_queue := _session_id.Group("/queue", _queueMw()...)

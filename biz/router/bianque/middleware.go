@@ -1237,3 +1237,8 @@ func _setsessionmodelMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _setsessionpinnedMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

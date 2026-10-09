@@ -276,6 +276,35 @@ func (s *SessionSvc) WithModelProbe(fn func(name string) bool) *SessionSvc {
 	return s
 }
 
+// SetSessionPinned 运行中钉/解钉专家（批次二百五十五，spec dialog-zcode-alignment §5
+// 拆批——@提及通道）：slug 空=解钉回落自动路由；非空复用创建面两道校验缝单源
+// （ValidateExpertSlugFor=存在性+团队派发闸，机器豁免键=会话 creator 而非操作者——
+// 钉扎动作是人发起的，v 传操作者 Viewer，creator 传会话 Creator 保持与创建面同语义）。
+// 写列走既有 SetPinnedExpert 通道（粘性锚点），下一轮生效（进行中轮按已读锚点跑完）；
+// 审计留痕 operation_audited pinned_expert_switch。
+func (s *SessionSvc) SetSessionPinned(ctx context.Context, sessionID, slug string, v Viewer) (*model.Session, error) {
+	slug = strings.TrimSpace(slug)
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if slug != "" {
+		if err := s.ValidateExpertSlugFor(slug, v, sess.Creator); err != nil {
+			return nil, err
+		}
+	}
+	from := sess.PinnedExpert
+	if err := repo.SetSessionPinned(ctx, s.db, sessionID, slug); err != nil {
+		return nil, err
+	}
+	if s.sched != nil {
+		s.sched.Publish(sessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
+			"op_type": "pinned_expert_switch", "from": from, "to": slug,
+		})
+	}
+	return repo.GetSession(ctx, s.db, sessionID)
+}
+
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——
 // 先取消收敛到终态再删；列表清理语义，不做软删（会话非审计主体，审计事件在 audit 面）。
 func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {

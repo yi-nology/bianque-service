@@ -18,7 +18,8 @@ import { DeleteOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-des
 import { Attachments, Sender } from '@ant-design/x';
 import { App as AntApp, Button, Divider, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, Upload } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { setSessionMode, setSessionPolicyMode } from '../../api/sessions';
+import { setSessionMode, setSessionPinned, setSessionPolicyMode } from '../../api/sessions';
+import { listExperts, type ExpertView } from '../../api/experts';
 import { uploadFile, type UploadFileView } from '../../api/files';
 import { errMsg } from '../../api/client';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
@@ -34,7 +35,7 @@ interface SlashCmdDef {
   key: string;
   label: string;
   desc: string;
-  kind: 'mode' | 'policy' | 'help';
+  kind: 'mode' | 'policy' | 'unpin' | 'help';
   target?: ConvMode | PolicyMode;
 }
 const SLASH_CMDS: SlashCmdDef[] = [
@@ -47,6 +48,7 @@ const SLASH_CMDS: SlashCmdDef[] = [
   { key: '/自动', label: '执行·自动', desc: '策略=低风险系统代批中高仍审批', kind: 'policy', target: 'auto' },
   { key: '/计划', label: '执行·计划', desc: '策略=只出方案不执行（获批可转执行）', kind: 'policy', target: 'plan' },
   { key: '/全放', label: '执行·全放', desc: '策略=仅高危需确认（L4 不豁免）', kind: 'policy', target: 'full' },
+  { key: '/解钉', label: '解除钉扎', desc: '解绑专家回落自动路由（@提及可重钉）', kind: 'unpin' },
   { key: '/帮助', label: '命令一览', desc: '列出全部斜杠命令', kind: 'help' },
 ];
 
@@ -121,6 +123,50 @@ export function Composer(props: {
     writeDraft(sessionID, v);
   };
 
+  // @专家提及（批次二百五十五，spec dialog-zcode-alignment §5 拆批——ZCode @ 文件
+  // 隐喻换成专家隐喻）：词首 @ 触发候选弹层（名册过滤 ≤8），选中=运行中钉扎
+  // （SetSessionPinned 服务端复用创建面校验缝），并从输入剥掉 @token——钉扎是会话
+  // 属性不是消息内容；解钉走 /解钉 命令或再 @ 选他队专家。
+  const [experts, setExperts] = useState<ExpertView[] | null>(null);
+  const atMatch = /(?:^|\s)@([^\s@]*)$/.exec(value);
+  const atCandidates = useMemo(() => {
+    if (!atMatch || !experts) return [];
+    const q = atMatch[1].toLowerCase();
+    return experts
+      .filter((e) => e.enabled)
+      .filter((e) => !q || e.slug.toLowerCase().includes(q) || e.name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [atMatch, experts]);
+  const atOpen = !!atMatch && atCandidates.length > 0;
+  useEffect(() => {
+    if (atMatch && experts === null) {
+      listExperts()
+        .then((r) => setExperts(r.experts ?? []))
+        .catch(() => setExperts([])); // 名册不可得=功能静默降级（不炸输入台）
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!atMatch, experts === null]);
+  const pickExpert = async (slug: string) => {
+    if (!sessionID) return;
+    setValue((v) => v.replace(/@[^\s@]*$/, '').trimStart());
+    try {
+      await setSessionPinned(sessionID, slug);
+      message.success(`已钉扎 ${slug}（下一轮直派该专家；出域自动改派纪律不变）`);
+      retryDetail();
+    } catch (e) {
+      message.error(errMsg(e, '钉扎失败'));
+    }
+  };
+  const doUnpin = () => {
+    if (!sessionID) return;
+    void setSessionPinned(sessionID, '')
+      .then(() => {
+        message.success('已解除钉扎，回落自动路由');
+        retryDetail();
+      })
+      .catch((e) => message.error(errMsg(e, '解钉失败')));
+  };
+
   // 斜杠命令面板（批次二百五十四）：value 以 / 开头即弹白名单匹配——本地确定性动作
   // 映射既有 switchMode/switchPolicy 通道，不进 LLM 不进路由；Enter 精确匹配执行，
   // 未匹配按普通文本发送（slash 前缀对分诊无害）。
@@ -135,6 +181,7 @@ export function Composer(props: {
     writeDraft(sessionID, '');
     if (c.kind === 'mode' && c.target) switchMode(c.target as ConvMode);
     else if (c.kind === 'policy' && c.target) switchPolicy(c.target as PolicyMode);
+    else if (c.kind === 'unpin') doUnpin();
     else if (c.kind === 'help') {
       modal.info({
         title: '斜杠命令',
@@ -282,6 +329,30 @@ export function Composer(props: {
                   ),
                 }))}
               />
+            )}
+            {atOpen && (
+              <div
+                role="listbox"
+                aria-label="钉扎专家候选"
+                style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 2 }}
+              >
+                {atCandidates.map((e) => (
+                  <div
+                    key={e.slug}
+                    role="option"
+                    aria-selected={false}
+                    onMouseDown={(ev) => ev.preventDefault()}
+                    onClick={() => void pickExpert(e.slug)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                  >
+                    <Tag className="mono" color="geekblue" style={{ marginInlineEnd: 0 }}>{e.slug}</Tag>
+                    <span>{e.name}</span>
+                    {e.pack && e.pack !== '_shared' && (
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{e.pack}</Typography.Text>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
             {slashOpen && (
               <div

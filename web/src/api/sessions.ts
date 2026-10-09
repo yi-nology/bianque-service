@@ -5,6 +5,7 @@ import type {
   SetPolicyModeView,
   SetModelView,
   ModelsView,
+  SetSessionPinnedView,
   SetSessionModeView,
   SetSessionInstructionView,
   SetSessionTeamView,
@@ -125,6 +126,12 @@ export function setSessionPolicyMode(sessionID: string, mode: 'confirm' | 'auto'
 // =清除回落平台缺省；下一轮生效。悬空档案服务端 400 拒写并给可选清单指引。
 export function setSessionModel(sessionID: string, profile: string): Promise<SetModelView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/model`, { session_id: sessionID, profile });
+}
+
+// 运行中钉/解钉专家（批次二百五十五，@提及通道）：slug 空=解钉回落自动路由；
+// 存在性/团队派发闸服务端单源校验（与创建面同缝），非法 400 带原因。
+export function setSessionPinned(sessionID: string, slug: string): Promise<SetSessionPinnedView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/pinned`, { session_id: sessionID, slug });
 }
 
 // 可选模型档案清单（批次二百五十二用户面）：items=已装配档案；anon_locked=匿名强制缺省。

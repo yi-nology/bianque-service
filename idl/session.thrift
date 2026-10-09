@@ -268,6 +268,18 @@ struct SetModelView {
     2: string profile             (api.json="profile")  // 落库后回读值
 }
 
+// ── 运行中钉/解钉专家（批次二百五十五，spec dialog-zcode-alignment §5 拆批；@提及通道）──
+
+struct SetSessionPinnedReq {
+    1: string session_id          (api.path="session_id")
+    2: string slug                (api.json="slug")  // 专家/链 slug；空串=解钉回落自动路由
+}
+
+struct SetSessionPinnedView {
+    1: string session_id          (api.json="session_id")
+    2: string pinned_expert       (api.json="pinned_expert")  // 落库后回读值
+}
+
 struct ModelOptionView {
     1: string name                (api.json="name")   // 档案名（会话 model_profile 存的就是它）
     2: string model               (api.json="model")  // 实际模型名（展示标注）

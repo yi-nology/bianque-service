@@ -175,6 +175,10 @@ service BianqueAPI {
     // 会话级选模（批次二百五十二，全量开放：档案名或空=平台缺省；下一轮生效；匿名强制缺省）
     session.SetModelView SetSessionModel(1: session.SetModelReq req) (api.post="/api/v1/sessions/:session_id/model")
 
+    // 运行中钉/解钉专家（批次二百五十五，@提及通道：slug 空=解钉；存在性/团队派发闸
+    // 与创建面同一套校验缝；下一轮生效）
+    session.SetSessionPinnedView SetSessionPinned(1: session.SetSessionPinnedReq req) (api.post="/api/v1/sessions/:session_id/pinned")
+
     // 可选模型档案清单（批次二百五十二用户面：名称+模型名；匿名 403）
     session.ModelsView ListModels(1: session.ListModelsReq req) (api.get="/api/v1/models")
 

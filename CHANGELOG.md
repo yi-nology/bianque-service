@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-09 · 批次二百四十七 · oo-devops 条目加富（实验诚实收口：混淆降、接管率不动）
+
+### Added
+- **oo-devops 1.2.0**（hub 1a628ec 已推）：19 条 route_desc 差异化重写——librarian 六胞胎拆共用
+  模板各补本域话题词、kafka/rabbitmq·mysql-ops/mysql-dba·postgresql/mongodb/redis·docker/harbor·
+  es/nginx·prometheus/zabbix 补产品专属症状词与「走某某专家」边界句；route_keywords/symptoms/prompt
+  零触碰。validator 0 error、index-gen/README 版本行同步。
+
+### 实验结论（数据入档）
+- 215 热同步重启后 boot 实证：自混淆审计 **749→721 对**、语义面 gauge=ok。
+- **校准对拍前后逐档全等**（4/27@0.60、零误接管不变）：golden 未命中主体是「链/平台 vs 域专家」
+  之争与 bge-small-zh 判别天花板，与产品家族对无交——**裁决保留 1.2.0（混淆降+LLM 候选面
+  边界更清晰，零副作用），停止投机堆词**；真杠杆定档=症状样例句入 desc（few-shot 形态）或
+  更强嵌入模型（宿主内存约束在案）。
+
+### 坑注
+- seed-sync --apply 会把并行会话 hub 侧 os-basics 未同步漂移卷进 seed（越界 4 文件当场还原）——
+  seed-sync 后逐文件对账 diff 归属再提交。
+
 ## [Phase④] - 2026-10-08 · 批次二百三十八 · markettool 机器可读面收尾修复+意图语义态仪表盘
 
 > 本节合并记同日两笔：易用性批三主体（list 子命令/五面 --json/seed-sync hub 自动识别，

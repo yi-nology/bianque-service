@@ -961,6 +961,20 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		builtinRegistry["dispatch_agent"] = agentTool
 	}
+	// ask_user 通用提问卡（批次二百五十一，spec dialog-zcode-alignment §2）：授予对话型
+	// 入口（seed generalist/ask-ops 的 platform allow）；挂起=审批闸同管道（scheduler.
+	// AskUserBySession），窗口 conf approval.ask_user_timeout（缺省 5m），超窗/拒答按
+	// 声明假设继续——提问永不无限烧预算（与 ZCode 无限等待的关键差异）。内置工具不经
+	// 审计门装饰（applyGuard 只套身份守卫），confirm 档不会被拦成审批。
+	{
+		askTool, uerr := enginetools.NewAskUser(func(ctx context.Context, sessionID, question, assumption string, options []string) (string, string, error) {
+			return sched.AskUserBySession(ctx, sessionID, question, assumption, options)
+		})
+		if uerr != nil {
+			return fmt.Errorf("ask_user 装配失败: %w", uerr)
+		}
+		builtinRegistry["ask_user"] = askTool
+	}
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
 	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时

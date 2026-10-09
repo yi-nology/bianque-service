@@ -23,6 +23,7 @@ import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planRepor
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
 import { ApprovalCard } from './ApprovalCard';
+import { QuestionCard } from './QuestionCard';
 import { AutomationSuggestCard } from './AutomationSuggestCard';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { BianquePulse } from '../shared/BianqueMark';
@@ -278,7 +279,13 @@ function toTimelineItem(
         children: (
           <div data-pending-approval={item.approval.status === 'pending' || undefined}>
             <div className="fade-up">
-              <ApprovalCard approval={item.approval} readonly={readonly} />
+              {item.approval.request_type === 'ask_user' ? (
+                // ask_user 提问卡（批次二百五十一）：同审批管道、request_type 分族换卡
+                // 面——折叠保护/定位闪烁走 data-pending-approval 单源不受分族影响。
+                <QuestionCard approval={item.approval} readonly={readonly} />
+              ) : (
+                <ApprovalCard approval={item.approval} readonly={readonly} />
+              )}
             </div>
           </div>
         ),

@@ -24,7 +24,9 @@ tools:
   - get_listening_ports
   - get_dir_usage
 - server: platform
-  allow: [memory_search]
+  # ask_user=运行中向用户结构化提问（批次二百五十一，spec dialog-zcode-alignment §2）：
+  # 快答面关键歧义先问再答；挂起窗 5m，超窗按假设继续不烧预算。
+  allow: [memory_search, ask_user]
 dispatch_allow: []
 route_priority: P6
 route_group: status_query

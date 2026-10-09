@@ -87,6 +87,12 @@ const (
 	ApprovalCancelled = "cancelled"
 )
 
+// RequestTypeAskUser ask_user 提问卡（批次二百五十一，spec 2026-10-09-dialog-zcode-alignment §2）：
+// bq_approval 行与变更审批同管道（挂起/决策/sweep 复用），request_type 分族——决策
+// approved 的 note=答案文本而非放行信号；提审人恒空（引擎自提，无自提自批面），
+// 决策权=会话属主或 admin（handler ask_user 分支）。
+const RequestTypeAskUser = "ask_user"
+
 // 告警行状态（bq_alert.status）：received（占坑待接待）→ creating（认领在途，会话
 // 未建成）→ session_created（已接待）/ merged（风暴合并进既有会话）/ correlated
 // （批次九十一关联降噪：同拓扑键窗口内挂组进既有会话）。resolveLoser 的 CAS 认领以

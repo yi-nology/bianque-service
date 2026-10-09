@@ -48,6 +48,7 @@ func setupNotifyApprovals(cfg *conf.Config, db *gorm.DB, bus *eventbus.Bus,
 	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
 		WithNotifier(notify)
 	approvals.SetRequireSeparateApprover(cfg.Approval.RequireSeparateApprover)
+	approvals.SetAskTimeout(cfg.Approval.AskUserTimeout.Std()) // ask_user 提问窗（批次二百五十一，缺省 5m）
 	if cfg.Approval.FastTrack.Enabled {
 		approvals = approvals.WithFastTrack(cfg.Approval.FastTrack.Timeout.Std(), cfg.Approval.FastTrack.MaxRisk)
 		log.Infof("审批快速通道已启用: max_risk=%d timeout=%s",

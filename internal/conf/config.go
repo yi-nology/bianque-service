@@ -308,7 +308,11 @@ type Config struct {
 
 	Approval struct {
 		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
-		Secret  string   `yaml:"secret"`  // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
+		// AskUserTimeout ask_user 提问卡挂起窗口（批次二百五十一，缺省 5m）：轮内等待
+		// 受单轮预算钳制，超窗专家按声明假设继续——与审批窗分开配置（超时仍 deny by
+		// default 管道同一实现）。
+		AskUserTimeout Duration `yaml:"ask_user_timeout"`
+		Secret         string   `yaml:"secret"` // 执行凭据 HMAC 密钥；cluster 必填（跨副本共享），standalone 空=启动随机
 		// RequireSeparateApprover 审批人≠提审人强制分离（默认关）：开启后 approve 类决策的
 		// operator 不得等于提审人（会话创建者），防止同一身份自提自批高危变更；reject 恒允许。
 		// 提审人来自会话创建者（Creator 顺流 Approval.CreatedBy）；鉴权关闭期无身份不生效。

@@ -60,6 +60,7 @@ export const REQUEST_TYPE_PLAIN: Record<string, string> = {
   upgrade: '升级',
   delete: '删除文件',
   fsck: '磁盘修复',
+  ask_user: '向你提问', // 批次二百五十一：审批中心列表等非卡面人话化（QuestionCard 自带标签）
 };
 
 export function requestTypePlain(t?: string | null, fallback = ''): string {

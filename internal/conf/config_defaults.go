@@ -31,6 +31,9 @@ func applyDefaults(c *Config) {
 	if c.Approval.Timeout == 0 {
 		c.Approval.Timeout = Duration(30 * time.Minute)
 	}
+	if c.Approval.AskUserTimeout == 0 {
+		c.Approval.AskUserTimeout = Duration(5 * time.Minute) // ask_user 提问窗（批次二百五十一）
+	}
 	if c.Approval.FastTrack.Timeout == 0 {
 		c.Approval.FastTrack.Timeout = Duration(5 * time.Minute)
 	}

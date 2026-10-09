@@ -30,6 +30,9 @@ type Logger interface {
 type ApprovalGate interface {
 	// Submit 创建审批单并注册超时撤销任务（token 在 approve 时才签发，§5.2）。
 	Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (approvalID string, err error)
+	// AskUserSubmit 创建 ask_user 提问卡行（批次二百五十一）：与 Submit 同管道挂起，
+	// request_type=ask_user 分族；决策 approved 的 note=答案文本，窗口为实现内短档。
+	AskUserSubmit(ctx context.Context, sess *model.Session, stepID uint64, question string, options []string, assumption string) (approvalID string, err error)
 	// AwaitDecision 阻塞等待决策（含超时置 expired）；返回终态（approved|rejected|expired）、token 与决策备注。
 	AwaitDecision(ctx context.Context, approvalID string) (status, token, note string, err error)
 	// ConsumeToken 一次性核销执行凭据；false = 凭据不可信，调用方必须拒绝执行。

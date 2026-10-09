@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +41,11 @@ type ApprovalSvc struct {
 	// requireSeparate 审批人≠提审人强制分离（approval.require_separate_approver，默认关）：
 	// 开启后 approve 决策的 operator 不得等于提审人（会话创建者）；reject 恒允许。
 	requireSeparate bool
+
+	// askTimeout ask_user 提问卡挂起窗口（批次二百五十一，conf approval.ask_user_timeout；
+	// 缺省 5m）。比审批窗短是硬约束：轮内等待受单轮预算钳制，超窗专家按声明假设继续，
+	// 预算不挂。
+	askTimeout time.Duration
 }
 
 // fastTrack 快速通道（WP-N1）：风险 ≤ maxRisk 的审批单改走短超时档。
@@ -61,6 +67,22 @@ func (s *ApprovalSvc) SetTimeout(d time.Duration) {
 	if d > 0 {
 		s.timeout = d
 	}
+}
+
+// SetAskTimeout 配 ask_user 提问卡窗口（批次二百五十一；conf approval.ask_user_timeout；
+// ≤0 视为未配置，落缺省 5m——与 SetTimeout 同纪律，逐单创建时读）。
+func (s *ApprovalSvc) SetAskTimeout(d time.Duration) {
+	if d > 0 {
+		s.askTimeout = d
+	}
+}
+
+// askWindow 提问卡实际窗口（未配置回落 5m）。
+func (s *ApprovalSvc) askWindow() time.Duration {
+	if s.askTimeout > 0 {
+		return s.askTimeout
+	}
+	return 5 * time.Minute
 }
 
 // SetFastTrack 运行时改快速通道（settings 页热更新；enabled=false 摘除，逐单创建时读）。
@@ -167,6 +189,60 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 	s.mu.Unlock()
 	s.notifier.ApprovalRequested(a) // N-1：卡片推送（fire-and-forget）
 	return a.ApprovalID, nil
+}
+
+// AskUserSubmit 创建 ask_user 提问卡行（批次二百五十一，实现 scheduler.ApprovalGate
+// 扩法）：与 Submit 同管道——sweep/AwaitDecision/deny-by-default/决策事件全复用，
+// 三点分族差异：① RequestType=ask_user 且 CreatedBy 恒空（提审=引擎自身，无自提自批
+// 面，审批分离天然不触；回答≠高危变更批准，决策权=会话属主或 admin，handler 分支收口）；
+// ② 窗口用 askWindow（5m 量级，短于审批窗——轮内等待受单轮预算钳制）；③ 本期不推
+// IM 卡（选项形态无通道适配，payload.text_render 纯文本预留后续批次消费）。
+// PlanReport 存提问载荷 JSON（question/options/assumption/text_render），前端
+// ApprovalView.plan_report 字符串直读渲染 QuestionCard。
+func (s *ApprovalSvc) AskUserSubmit(ctx context.Context, sess *model.Session, stepID uint64, question string, options []string, assumption string) (string, error) {
+	now := time.Now()
+	window := s.askWindow()
+	payload := map[string]any{
+		"kind":        model.RequestTypeAskUser,
+		"question":    question,
+		"options":     options,
+		"assumption":  assumption,
+		"text_render": renderAskUserText(question, options),
+	}
+	planJSON := repo.MustPayload(payload)
+	a := &model.Approval{
+		ApprovalID:        fmt.Sprintf("ask-%s-%s", sess.CaseID, randHex(4)),
+		CaseID:            sess.CaseID,
+		SessionID:         sess.SessionID,
+		StepID:            stepID,
+		PlanReport:        planJSON,
+		PlanHash:          sha256Hex(string(planJSON)),
+		RequestType:       model.RequestTypeAskUser,
+		RiskLevel:         1, // 提问无变更风险；<4 恒不触 L4 双确认/代批红线
+		LLMRiskAssessment: json.RawMessage("{}"),
+		Status:            model.ApprovalPending,
+		ExpiresAt:         now.Add(window),
+		CreatedAt:         now,
+	}
+	if err := repo.CreateApproval(ctx, s.db, a); err != nil {
+		return "", err
+	}
+	timer := time.AfterFunc(window, func() { s.expireOne(context.Background(), a.ApprovalID) })
+	s.mu.Lock()
+	s.timers[a.ApprovalID] = timer
+	s.mu.Unlock()
+	return a.ApprovalID, nil
+}
+
+// renderAskUserText text_render IM 预留纯文本形态（批次二百五十一）：问题+编号选项，
+// 后续通道批消费时无需再解载荷结构。
+func renderAskUserText(question string, options []string) string {
+	var sb strings.Builder
+	sb.WriteString(question)
+	for i, o := range options {
+		sb.WriteString(fmt.Sprintf("\n%d. %s", i+1, o))
+	}
+	return sb.String()
 }
 
 // stopTimer 决策/过期后撤销超时任务。

@@ -317,7 +317,7 @@ func TestWebhookSourceTeamScope(t *testing.T) {
 	if err := createLocalUser(ctx, db, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if err := teams.AddMember(ctx, "sre", "alice"); err != nil {
+	if err := teams.AddMember(ctx, "sre", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	// 成员建全局：拒；挂他队：拒

@@ -2,6 +2,7 @@
 // 改密/邀请码管理/访问日志查询。token 落 localStorage 与手动 JWT 同通道（client.token）。
 // 类型单源：IDL 生成件（types/api，idl/auth.thrift + idl/accesslog.thrift）。
 import type {
+  ListUsersView,
   AccessLogListView,
   ChangePasswordReq,
   CreateInviteReq,
@@ -58,6 +59,11 @@ export function changePassword(oldPassword: string, newPassword: string): Promis
 export function createInvite(): Promise<InviteCodeView> {
   const body: CreateInviteReq = { placeholder: '' };
   return post(`${BASE}/invites`, body);
+}
+
+// 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用账号不回）
+export function listUsers(): Promise<ListUsersView> {
+  return get(`${BASE}/users`);
 }
 
 export function listInvites(): Promise<InviteListView> {

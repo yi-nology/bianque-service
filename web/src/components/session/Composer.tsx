@@ -9,10 +9,15 @@
 // 芯片可移除；随提交下发 file_ids，成功即清、失败保留（与文本同纪律）。
 // 输入台内聚（批次一百六十七）：待发附件收进 Sender header（X Attachments 文件卡，
 // 悬停遮罩删除）；模式簇与停止/接管收进 Sender footer（输入卡内左下，卡外不再露行）。
+// 斜杠命令面板（批次二百五十四，对标 ZCode 斜杠指令）：输入以 / 开头弹白名单命令——
+// 路由档五切+策略档四切+帮助，全部确定性本地动作（映射既有 switchMode/switchPolicy
+// 通道），不进 LLM 不进路由；Enter 精确匹配即执行，未匹配按普通文本发送（slash 前缀
+// 对分诊无害）。草稿持久化（同批）：会话级 localStorage——切会话不丢长故障描述，
+// 发送成功即清，外部预填（快捷应答）优先。
 import { DeleteOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Attachments, Sender } from '@ant-design/x';
-import { App as AntApp, Button, Divider, Popconfirm, Segmented, Space, Tooltip, Upload } from 'antd';
-import { useEffect, useState } from 'react';
+import { App as AntApp, Button, Divider, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, Upload } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { setSessionMode, setSessionPolicyMode } from '../../api/sessions';
 import { uploadFile, type UploadFileView } from '../../api/files';
 import { errMsg } from '../../api/client';
@@ -22,6 +27,46 @@ import { policyModePlain } from '../../utils/vocab';
 
 type ConvMode = 'auto' | 'quick' | 'deep' | 'general' | 'explore';
 type PolicyMode = 'confirm' | 'auto' | 'plan' | 'full';
+
+// SlashCmd 白名单命令表（批次二百五十四）：run 由组件内闭包提供（携带 sessionID/
+// 切换函数上下文）；这里只声明命令词与释义——增命令=加一行，无后端联动。
+interface SlashCmdDef {
+  key: string;
+  label: string;
+  desc: string;
+  kind: 'mode' | 'policy' | 'help';
+  target?: ConvMode | PolicyMode;
+}
+const SLASH_CMDS: SlashCmdDef[] = [
+  { key: '/分诊', label: '智能分诊', desc: '对话模式=自动（词表+意图分诊选流）', kind: 'mode', target: 'auto' },
+  { key: '/快答', label: '快速咨询', desc: '对话模式=跳过分诊直派问答专家', kind: 'mode', target: 'quick' },
+  { key: '/深诊', label: '深度诊断', desc: '对话模式=绑定链>绑定专家>故障链', kind: 'mode', target: 'deep' },
+  { key: '/通用', label: '通用任务', desc: '对话模式=锁只读通用顾问', kind: 'mode', target: 'general' },
+  { key: '/探索', label: '探索巡检', desc: '对话模式=多域只读体检', kind: 'mode', target: 'explore' },
+  { key: '/确认', label: '执行·确认', desc: '策略=执行类方案出审批单', kind: 'policy', target: 'confirm' },
+  { key: '/自动', label: '执行·自动', desc: '策略=低风险系统代批中高仍审批', kind: 'policy', target: 'auto' },
+  { key: '/计划', label: '执行·计划', desc: '策略=只出方案不执行（获批可转执行）', kind: 'policy', target: 'plan' },
+  { key: '/全放', label: '执行·全放', desc: '策略=仅高危需确认（L4 不豁免）', kind: 'policy', target: 'full' },
+  { key: '/帮助', label: '命令一览', desc: '列出全部斜杠命令', kind: 'help' },
+];
+
+const DRAFT_KEY = (sid: string) => `bq-composer-draft:${sid}`;
+
+function readDraft(sid?: string): string {
+  if (!sid) return '';
+  try {
+    return localStorage.getItem(DRAFT_KEY(sid)) ?? '';
+  } catch {
+    return ''; // 隐私模式等 localStorage 不可用：功能降级不炸输入台
+  }
+}
+function writeDraft(sid: string | undefined, text: string): void {
+  if (!sid) return;
+  try {
+    if (text) localStorage.setItem(DRAFT_KEY(sid), text);
+    else localStorage.removeItem(DRAFT_KEY(sid));
+  } catch { /* 同上，静默降级 */ }
+}
 
 export function Composer(props: {
   sessionID?: string;
@@ -35,9 +80,10 @@ export function Composer(props: {
   onStop?: () => void;
 }) {
   const { sessionID, convMode, policyMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const retryDetail = useSessionStore((s) => s.retryDetail);
-  const [value, setValue] = useState('');
+  // 初挂载即取回本会话草稿（批次二百五十四：刷新/再次进入不丢）；切会话走下方 effect。
+  const [value, setValue] = useState(() => readDraft(sessionID));
   const [switching, setSwitching] = useState(false);
   const [policySwitching, setPolicySwitching] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<UploadFileView[]>([]);
@@ -49,10 +95,61 @@ export function Composer(props: {
   useEffect(() => {
     if (seq > 0 && draft) {
       setValue(draft);
+      writeDraft(sessionID, draft); // 快捷应答预填同步落草稿（与敲入同持久化面）
       consume();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seq]);
+
+  // 草稿持久化（批次二百五十四）：会话切换=存旧会话输入+恢复新会话草稿（长故障
+  // 描述切去别的会话再回来不重打）；输入实时快照进 ref，卸载/切换时落盘。外部
+  // 预填（快捷应答）经 draft store 并入，优先级在其上（seq effect 后触发覆盖）。
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const sidRef = useRef(sessionID);
+  useEffect(() => {
+    if (sidRef.current === sessionID) return;
+    writeDraft(sidRef.current, valueRef.current);
+    sidRef.current = sessionID;
+    const restored = readDraft(sessionID);
+    if (restored) setValue(restored);
+  }, [sessionID]);
+  useEffect(() => () => writeDraft(sidRef.current, valueRef.current), []); // 卸载兜底
+  const onInputChange = (v: string) => {
+    setValue(v);
+    // 随敲落盘（批次二百五十四）：不只靠切换/卸载时机——浏览器崩溃/标签回收同样保内容。
+    writeDraft(sessionID, v);
+  };
+
+  // 斜杠命令面板（批次二百五十四）：value 以 / 开头即弹白名单匹配——本地确定性动作
+  // 映射既有 switchMode/switchPolicy 通道，不进 LLM 不进路由；Enter 精确匹配执行，
+  // 未匹配按普通文本发送（slash 前缀对分诊无害）。
+  const slashQuery = value.startsWith('/') ? value.trim() : '';
+  const slashMatches = useMemo(
+    () => (slashQuery ? SLASH_CMDS.filter((c) => c.key.startsWith(slashQuery) || c.label.includes(slashQuery.slice(1))) : []),
+    [slashQuery],
+  );
+  const slashOpen = slashQuery.length > 0 && slashMatches.length > 0;
+  const execSlash = (c: SlashCmdDef) => {
+    setValue('');
+    writeDraft(sessionID, '');
+    if (c.kind === 'mode' && c.target) switchMode(c.target as ConvMode);
+    else if (c.kind === 'policy' && c.target) switchPolicy(c.target as PolicyMode);
+    else if (c.kind === 'help') {
+      modal.info({
+        title: '斜杠命令',
+        content: (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {SLASH_CMDS.map((x) => (
+              <div key={x.key} style={{ fontSize: 12 }}>
+                <b className="mono">{x.key}</b> — {x.label}：{x.desc}
+              </div>
+            ))}
+          </div>
+        ),
+      });
+    }
+  };
 
   // 提交后清空（成功才清）；失败时文本与附件都保留重试。
   const send = (fn?: (t: string, fids: string[]) => Promise<boolean> | boolean | void) => {
@@ -60,9 +157,11 @@ export function Composer(props: {
     if (!text || !fn) return;
     const fids = pendingFiles.map((f) => f.file_id);
     setValue('');
+    writeDraft(sessionID, ''); // 发送即消费草稿（失败回退保留文本时下面重写）
     void Promise.resolve(fn(text, fids)).then((ok) => {
       if (ok === false) {
         setValue(text);
+        writeDraft(sessionID, text);
         return;
       }
       setPendingFiles([]);
@@ -133,8 +232,15 @@ export function Composer(props: {
               : '随时补充信息（可附日志/配置文件），本轮结束后自动接着查'
         }
         value={value}
-        onChange={setValue}
-        onSubmit={(_text) => send(onSubmit)}
+        onChange={onInputChange}
+        onSubmit={(_text) => {
+          const exact = SLASH_CMDS.find((c) => c.key === value.trim());
+          if (exact) {
+            execSlash(exact);
+            return;
+          }
+          send(onSubmit);
+        }}
         prefix={
           <Upload
             multiple
@@ -156,26 +262,56 @@ export function Composer(props: {
           </Upload>
         }
         header={
-          pendingFiles.length > 0 && (
-            <Attachments
-              className="composer-attachments"
-              overflow="scrollX"
-              items={pendingFiles.map((f) => ({
-                uid: f.file_id,
-                name: f.filename,
-                size: f.size,
-                status: 'done' as const,
-                mask: (
-                  <Button
-                    size="small"
-                    shape="circle"
-                    icon={<DeleteOutlined />}
-                    onClick={() => setPendingFiles((prev) => prev.filter((p) => p.file_id !== f.file_id))}
-                  />
-                ),
-              }))}
-            />
-          )
+          <>
+            {pendingFiles.length > 0 && (
+              <Attachments
+                className="composer-attachments"
+                overflow="scrollX"
+                items={pendingFiles.map((f) => ({
+                  uid: f.file_id,
+                  name: f.filename,
+                  size: f.size,
+                  status: 'done' as const,
+                  mask: (
+                    <Button
+                      size="small"
+                      shape="circle"
+                      icon={<DeleteOutlined />}
+                      onClick={() => setPendingFiles((prev) => prev.filter((p) => p.file_id !== f.file_id))}
+                    />
+                  ),
+                }))}
+              />
+            )}
+            {slashOpen && (
+              <div
+                role="listbox"
+                aria-label="斜杠命令"
+                style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 2 }}
+              >
+                {slashMatches.map((c) => (
+                  <div
+                    key={c.key}
+                    role="option"
+                    aria-selected={value.trim() === c.key}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execSlash(c)}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 8, padding: '3px 8px', borderRadius: 6,
+                      cursor: 'pointer', fontSize: 12,
+                      background: value.trim() === c.key ? 'rgba(22,119,255,0.10)' : undefined,
+                    }}
+                  >
+                    <Tag className="mono" style={{ marginInlineEnd: 0 }} color={c.kind === 'mode' ? 'blue' : c.kind === 'policy' ? 'purple' : 'default'}>
+                      {c.key}
+                    </Tag>
+                    <span>{c.label}</span>
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>{c.desc}</Typography.Text>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         }
         footer={
           <Space size={8} align="center" style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>

@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+// 输入台批次二百五十四单测：斜杠命令面板（/ 前缀弹白名单匹配项、点击执行模式切换、
+// 精确匹配发送=本地动作不发送文本）+会话草稿持久化（敲入即落盘、重挂载恢复）。
+// api 全 mock（retryDetail 走真 store 需 getSession——缺 mock 会崩 promise 并级联
+// 后续用例，串扰实证于逐例隔离全绿/全量连跑互踩）；DOM 查询一律 container 域内，
+// document 全局查会命中上一用例 message/modal 容器残留。
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { RenderResult } from '@testing-library/react';
+import { App as AntApp } from 'antd';
+import { Composer } from './Composer';
+import * as sessionsApi from '../../api/sessions';
+import { useComposerDraftStore } from '../../store/composerDraftStore';
+
+vi.mock('../../api/sessions', () => ({
+  setSessionMode: vi.fn(() => Promise.resolve({ session_id: 's1', mode: 'quick' })),
+  setSessionPolicyMode: vi.fn(() => Promise.resolve({ session_id: 's1', mode: 'plan' })),
+  getSession: vi.fn(() => Promise.resolve({})),
+}));
+
+vi.mock('../../api/files', () => ({
+  uploadFile: vi.fn(),
+  downloadFile: vi.fn(),
+  humanSize: (n: number) => String(n),
+}));
+
+function mount(props?: Partial<React.ComponentProps<typeof Composer>>): { r: RenderResult; onSubmit: ReturnType<typeof vi.fn> } {
+  const onSubmit = vi.fn(() => undefined);
+  const r = render(
+    <AntApp>
+      <Composer sessionID="s1" onSubmit={onSubmit} {...props} />
+    </AntApp>,
+  );
+  return { r, onSubmit };
+}
+
+function box(r: RenderResult): HTMLTextAreaElement {
+  const el = r.container.querySelector('textarea') as HTMLTextAreaElement | null;
+  if (!el) throw new Error('textarea 未挂载');
+  return el;
+}
+
+// Sender 发送钮（@ant-design/x actions 区主按钮）——jsdom 下 Enter 合成事件不经其
+// 内部键盘管线，点按钮走同一 onSubmit 回调链。
+function clickSend(r: RenderResult) {
+  const btn = r.container.querySelector('.ant-sender-actions-btn') as HTMLElement | null;
+  if (!btn) throw new Error('Sender 发送钮未挂载');
+  fireEvent.click(btn);
+}
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  useComposerDraftStore.setState({ draft: '', seq: 0 });
+  vi.clearAllMocks();
+});
+
+describe('Composer 斜杠命令（批次二百五十四）', () => {
+  it('/快 弹匹配命令；点击执行模式切换且清空输入', async () => {
+    const { r } = mount();
+    fireEvent.change(box(r), { target: { value: '/快' } });
+    const opt = await screen.findByRole('option', { name: /快答/ });
+    fireEvent.click(opt);
+    expect(sessionsApi.setSessionMode).toHaveBeenCalledWith('s1', 'quick');
+    expect(box(r).value).toBe('');
+  });
+
+  it('精确命令点发送=本地动作不发送文本', async () => {
+    const { r, onSubmit } = mount();
+    fireEvent.change(box(r), { target: { value: '/深诊' } });
+    clickSend(r);
+    await waitFor(() => {
+      expect(sessionsApi.setSessionMode).toHaveBeenCalledWith('s1', 'deep');
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('非命令文本发送照常规', async () => {
+    const { r, onSubmit } = mount();
+    fireEvent.change(box(r), { target: { value: '磁盘满了怎么办' } });
+    clickSend(r);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('磁盘满了怎么办', []));
+  });
+});
+
+describe('Composer 会话草稿（批次二百五十四）', () => {
+  it('敲入即落盘、重挂载恢复', async () => {
+    const { r } = mount();
+    fireEvent.change(box(r), { target: { value: '一半的故障描述' } });
+    expect(localStorage.getItem('bq-composer-draft:s1')).toBe('一半的故障描述');
+    cleanup();
+    const again = mount();
+    await waitFor(() => expect(box(again.r).value).toBe('一半的故障描述'));
+  });
+
+  it('发送成功清空草稿', async () => {
+    const { r } = mount();
+    fireEvent.change(box(r), { target: { value: '发掉我' } });
+    clickSend(r);
+    await waitFor(() => expect(localStorage.getItem('bq-composer-draft:s1')).toBeNull());
+  });
+});

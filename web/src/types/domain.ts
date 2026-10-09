@@ -138,11 +138,20 @@ export interface ChartEdgeVM {
   status?: ChartNodeStatus;
 }
 
+// 时间线事件（kind=timeline）：time 是展示字面（"14:02"/"12s"），协议不解析时刻语义。
+export interface ChartEventVM {
+  time?: string;
+  label: string;
+  status?: ChartNodeStatus;
+  desc?: string;
+}
+
 export type ChartSpecVM =
   | { kind: 'pie'; title: string; unit?: string; items: ChartItemVM[] }
   | { kind: 'line'; title: string; unit?: string; series: ChartSeriesVM[] }
   | { kind: 'bar'; title: string; unit?: string; series: ChartSeriesVM[] } // 柱状图：类目对比，多系列=分组柱
-  | { kind: 'topo'; title: string; nodes: ChartNodeVM[]; edges: ChartEdgeVM[] }; // 拓扑图：部署/依赖关系，节点按 group 分层列排
+  | { kind: 'topo'; title: string; nodes: ChartNodeVM[]; edges: ChartEdgeVM[] } // 拓扑图：部署/依赖关系，节点按 group 分层列排
+  | { kind: 'timeline'; title: string; events: ChartEventVM[] }; // 时间线：故障演进/执行时序，纵向事件列
 
 export interface PlanReport {
   agent_name: string;

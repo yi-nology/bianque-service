@@ -189,6 +189,16 @@ type ChartEdge struct {
 	Status string `json:"status,omitempty"` // ok|warn|down|空
 }
 
+// ChartEvent 时间线事件（type=timeline 用：故障演进/事件时序可视化）。
+// Time 是展示字面（"14:02"、"Day1"），协议不解析时刻语义——数据必须来自
+// 真实采集/日志时间戳，平台侧执行时间线另由前端从步骤簿记确定性派生。
+type ChartEvent struct {
+	Time   string `json:"time,omitempty"`
+	Label  string `json:"label"`
+	Status string `json:"status,omitempty"` // ok|warn|down|空（漂移词在解码期归一）
+	Desc   string `json:"desc,omitempty"`
+}
+
 // 状态词白名单（实弹模型词形：healthy/down/error/正常/宕机…）。
 var (
 	chartStatusOK   = map[string]bool{"ok": true, "healthy": true, "health": true, "normal": true, "up": true, "running": true, "online": true, "active": true, "green": true, "pass": true, "good": true, "正常": true, "健康": true, "在线": true}
@@ -237,6 +247,32 @@ func chartNodes(raw []map[string]any) []ChartNode {
 	return out
 }
 
+// chartEvents 事件容错解码：label/desc 互相回退（全缺丢弃）、time/status 键回退
+// （状态词同 chartStatus 归一）；上限 40 条防模型倾泻刷屏（宁缺毋滥同图表纪律）。
+func chartEvents(raw []map[string]any) []ChartEvent {
+	out := make([]ChartEvent, 0, len(raw))
+	for _, m := range raw {
+		label := chartText(chartField(m, "label", "name", "title", "event"))
+		desc := chartText(chartField(m, "desc", "description", "detail", "note", "message"))
+		if label == "" {
+			label, desc = desc, ""
+		}
+		if label == "" {
+			continue
+		}
+		out = append(out, ChartEvent{
+			Time:   chartText(chartField(m, "time", "t", "at", "when", "timestamp")),
+			Label:  label,
+			Status: chartStatus(chartText(chartField(m, "status", "state", "health"))),
+			Desc:   desc,
+		})
+		if len(out) >= 40 {
+			break
+		}
+	}
+	return out
+}
+
 // chartEdges 边容错解码：from/to 键回退（source/src、target/dst/dest）、端点缺失整条丢弃。
 func chartEdges(raw []map[string]any) []ChartEdge {
 	out := make([]ChartEdge, 0, len(raw))
@@ -260,13 +296,14 @@ func chartEdges(raw []map[string]any) []ChartEdge {
 // 数值写成 "62.4%"）在 UnmarshalJSON 内归一——畸形只损失该图表本身，
 // 绝不影响整份报告解析（宽容留给格式，拦截留给白名单）。
 type ChartSpec struct {
-	Type   string        `json:"type"` // pie|line|bar|topo（空=无效 spec，调用方跳过）
+	Type   string        `json:"type"` // pie|line|bar|topo|timeline（空=无效 spec，调用方跳过）
 	Title  string        `json:"title,omitempty"`
 	Unit   string        `json:"unit,omitempty"`
 	Items  []ChartItem   `json:"items,omitempty"`
 	Series []ChartSeries `json:"series,omitempty"`
-	Nodes  []ChartNode   `json:"nodes,omitempty"` // type=topo 用
-	Edges  []ChartEdge   `json:"edges,omitempty"` // type=topo 用
+	Nodes  []ChartNode   `json:"nodes,omitempty"`  // type=topo 用
+	Edges  []ChartEdge   `json:"edges,omitempty"`  // type=topo 用
+	Events []ChartEvent  `json:"events,omitempty"` // type=timeline 用
 }
 
 // UnmarshalJSON 容错解码：type 漂移归一、数值字符串化容忍、无效数据点丢弃。
@@ -281,6 +318,7 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 		Series []map[string]any `json:"series"`
 		Nodes  []map[string]any `json:"nodes"`
 		Edges  []map[string]any `json:"edges"`
+		Events []map[string]any `json:"events"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil
@@ -292,7 +330,7 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 		c.Unit = *raw.Unit
 	}
 	hasNodes, hasEdges := len(raw.Nodes) > 0, len(raw.Edges) > 0
-	c.Type = normalizeChartType(raw.Type, len(raw.Items) > 0, len(raw.Series) > 0, hasNodes, hasEdges)
+	c.Type = normalizeChartType(raw.Type, len(raw.Items) > 0, len(raw.Series) > 0, hasNodes, hasEdges, len(raw.Events) > 0)
 	switch c.Type {
 	case "pie":
 		for _, m := range raw.Items {
@@ -324,6 +362,8 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 	case "topo":
 		c.Nodes = chartNodes(raw.Nodes)
 		c.Edges = chartEdges(raw.Edges)
+	case "timeline":
+		c.Events = chartEvents(raw.Events)
 	}
 	// bar+items 漂移（bar_chart 配 items 是真实 LLM 常见形态）：类目数据转单系列，数据不丢。
 	if c.Type == "bar" && len(c.Series) == 0 {
@@ -343,16 +383,19 @@ func (c *ChartSpec) UnmarshalJSON(data []byte) error {
 }
 
 // normalizeChartType 类型归一：pie/donut→pie、line/trend/timeseries→line、
-// bar/bar_chart/column/histogram→bar、topology/architecture/deployment→topo；
-// 缺失或未知时按数据形态推断（nodes+edges→topo、有 items→pie、有 series→line、
-// 仅 nodes→topo），全无为空。
-func normalizeChartType(t *string, hasItems, hasSeries, hasNodes, hasEdges bool) string {
+// bar/bar_chart/column/histogram→bar、topology/architecture/deployment→topo、
+// timeline/时间线/演进→timeline；缺失或未知时按数据形态推断（nodes+edges→topo、
+// 有 events→timeline、有 items→pie、有 series→line、仅 nodes→topo），全无为空。
+// 判定次序即正确性："timeline" 含子串 "line"，timeline 分支必须先于 line。
+func normalizeChartType(t *string, hasItems, hasSeries, hasNodes, hasEdges, hasEvents bool) string {
 	s := strings.ToLower(strings.TrimSpace(pointerText(t)))
 	switch {
 	case strings.Contains(s, "pie") || strings.Contains(s, "donut"):
 		return "pie"
 	case strings.Contains(s, "bar") || strings.Contains(s, "column") || strings.Contains(s, "histogram"):
 		return "bar"
+	case chartTypeTimeline(s):
+		return "timeline"
 	case strings.Contains(s, "line") || strings.Contains(s, "trend") ||
 		strings.Contains(s, "timeseries") || strings.Contains(s, "time_series"):
 		return "line"
@@ -360,6 +403,8 @@ func normalizeChartType(t *string, hasItems, hasSeries, hasNodes, hasEdges bool)
 		return "topo"
 	case hasNodes && hasEdges:
 		return "topo"
+	case hasEvents:
+		return "timeline"
 	case hasItems:
 		return "pie"
 	case hasSeries:
@@ -368,6 +413,16 @@ func normalizeChartType(t *string, hasItems, hasSeries, hasNodes, hasEdges bool)
 		return "topo"
 	}
 	return ""
+}
+
+// chartTypeTimeline 时间线别名：整词集合 + 含 timeline/时间线/时间轴 的包含匹配
+// （chartTypeTopo 同构；"时序"不归此——timeseries 语义历史上归 line，勿抢）。
+func chartTypeTimeline(s string) bool {
+	switch s {
+	case "timeline", "时间线", "时间轴", "演进", "故障演进", "大事记", "chronology", "milestones":
+		return true
+	}
+	return strings.Contains(s, "timeline") || strings.Contains(s, "时间线") || strings.Contains(s, "时间轴")
 }
 
 // chartTypeTopo 拓扑类别名：整词别名集合 + 含 topo/拓扑 的包含匹配
@@ -517,7 +572,7 @@ type Report struct {
 	Symptom        string      `json:"symptom"` // 首句须含「检测对象：」标注
 	Conclusion     string      `json:"conclusion"`
 	Evidence       []Evidence  `json:"evidence,omitempty"`
-	Charts         []ChartSpec `json:"charts,omitempty"` // 可视化附件（占比→pie、时序→line、对比→bar、部署/依赖→topo），畸形由 ChartSpec 容错
+	Charts         []ChartSpec `json:"charts,omitempty"` // 可视化附件（占比→pie、时序→line、对比→bar、部署/依赖→topo、演进/时间线→timeline），畸形由 ChartSpec 容错
 	Impact         string      `json:"impact,omitempty"`
 	ImpactScopes   StringList  `json:"impact_scopes,omitempty"` // 受影响对象清单（批次一百三十七，结构化补缺：host/服务/pod 级；聚合去重合并）
 	Severity       string      `json:"severity,omitempty"`      // 严重度 info|low|medium|high|critical（批次一百三十七；聚合取最高、dispute 钳 ≤medium；空=未评估）

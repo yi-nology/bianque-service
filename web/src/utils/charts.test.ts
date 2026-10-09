@@ -225,3 +225,46 @@ describe('niceIntTicks', () => {
     }
   });
 });
+
+describe('normalizeCharts timeline', () => {
+  const asTimeline = (s: ChartSpecVM) => s as Extract<ChartSpecVM, { kind: 'timeline' }>;
+
+  it('timeline 先于 line 判定（子串陷阱）+ 事件键回退与状态归一', () => {
+    const specs = normalizeCharts([
+      {
+        type: 'timeline',
+        title: '故障演进',
+        events: [
+          { time: '14:02', label: '网关 5xx 突增', status: 'down', desc: '错误率 0.1%→7%' },
+          { at: '14:05', name: '上游超时', state: '警告' },
+          { t: '14:20', event: '恢复', health: 'healthy', detail: '滚动重启完成' },
+        ],
+      },
+    ]);
+    expect(specs).toHaveLength(1);
+    const tl = asTimeline(specs[0]);
+    expect(tl.kind).toBe('timeline');
+    expect(tl.events[0]).toEqual({ time: '14:02', label: '网关 5xx 突增', status: 'down', desc: '错误率 0.1%→7%' });
+    expect(tl.events[1]).toEqual({ time: '14:05', label: '上游超时', status: 'warn', desc: undefined });
+    expect(tl.events[2]).toEqual({ time: '14:20', label: '恢复', status: 'ok', desc: '滚动重启完成' });
+  });
+
+  it('中文别名/缺 type 按 events 推断/timeseries 仍归 line', () => {
+    expect(asTimeline(normalizeCharts([{ type: '时间线', events: [{ label: 'a' }] }])[0]).kind).toBe('timeline');
+    expect(asTimeline(normalizeCharts([{ events: [{ label: 'a' }] }])[0]).kind).toBe('timeline');
+    expect(normalizeCharts([{ type: 'timeseries', series: [{ points: [{ v: 1 }, { v: 2 }] }] }])[0].kind).toBe('line');
+  });
+
+  it('label/desc 互回退，全缺事件丢弃；空事件剔除整 spec', () => {
+    const specs = normalizeCharts([{ type: 'timeline', events: [{ desc: '仅 desc' }, { time: '9' }, 'garbage'] }]);
+    const tl = asTimeline(specs[0]);
+    expect(tl.events).toHaveLength(1);
+    expect(tl.events[0].label).toBe('仅 desc');
+    expect(normalizeCharts([{ type: 'timeline', events: [] }, { type: 'timeline' }])).toHaveLength(0);
+  });
+
+  it('事件上限 40 截断（与 Go 侧 chartEvents 同语义）', () => {
+    const many = Array.from({ length: 45 }, (_, i) => ({ label: `ev${i}` }));
+    expect(asTimeline(normalizeCharts([{ type: 'timeline', events: many }])[0]).events).toHaveLength(40);
+  });
+});

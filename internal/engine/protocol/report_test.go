@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -523,6 +524,69 @@ func TestChartsTopo(t *testing.T) {
 	inferred := r.Charts[2]
 	if inferred.Type != "topo" || len(inferred.Nodes) != 2 || len(inferred.Edges) != 1 {
 		t.Fatalf("缺 type 应按 nodes+edges 推断: %+v", inferred)
+	}
+}
+
+// T-charts-6 timeline 时间线：正常解析、别名归一（"timeline" 含子串 "line"，
+// 判定必须先于 line）、键名回退（name/at/state/detail）、状态词归一、
+// label+desc 全缺事件丢弃、缺 type 按 events 推断、"时序/timeseries" 仍归 line 不被抢、
+// 事件数上限截断。
+func TestChartsTimeline(t *testing.T) {
+	raw := `{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s",
+		"charts":[
+			{"type":"timeline","title":"故障演进","events":[
+				{"time":"14:02","label":"网关 5xx 突增","status":"down","desc":"错误率 0.1%→7%"},
+				{"at":"14:05","name":"上游超时","state":"警告"},
+				{"time":"14:20","label":"恢复","status":"healthy","detail":"滚动重启完成"}
+			]},
+			{"type":"时间线","events":[{"label":"a"}]},
+			{"events":[{"time":"1","desc":"仅 desc 回退成 label"},{"time":"2"}]},
+			{"type":"timeseries","series":[{"label":"x","points":[{"v":1}]}]}
+		]}`
+	r := mustParse(t, raw)
+	if len(r.Charts) != 4 {
+		t.Fatalf("应解析出 4 个图表: %+v", r.Charts)
+	}
+	tl := r.Charts[0]
+	if tl.Type != "timeline" || len(tl.Events) != 3 {
+		t.Fatalf("timeline 解析异常: %+v", tl)
+	}
+	if tl.Events[0].Time != "14:02" || tl.Events[0].Status != "down" || tl.Events[0].Desc != "错误率 0.1%→7%" {
+		t.Fatalf("事件字段解析异常: %+v", tl.Events[0])
+	}
+	if tl.Events[1].Label != "上游超时" || tl.Events[1].Time != "14:05" || tl.Events[1].Status != "warn" {
+		t.Fatalf("name/at/state 键回退与状态归一异常: %+v", tl.Events[1])
+	}
+	if tl.Events[2].Status != "ok" || tl.Events[2].Desc != "滚动重启完成" {
+		t.Fatalf("healthy 归一与 detail 回退异常: %+v", tl.Events[2])
+	}
+	// 中文别名归一。
+	if r.Charts[1].Type != "timeline" {
+		t.Fatalf("「时间线」应归一为 timeline: %q", r.Charts[1].Type)
+	}
+	// 缺 type 按 events 推断；label+desc 全缺事件丢弃，desc 回退成 label。
+	inferred := r.Charts[2]
+	if inferred.Type != "timeline" || len(inferred.Events) != 1 || inferred.Events[0].Label != "仅 desc 回退成 label" {
+		t.Fatalf("缺 type 推断与 label/desc 回退异常: %+v", inferred)
+	}
+	// timeseries 历史上归 line，timeline 分支不得抢。
+	if r.Charts[3].Type != "line" {
+		t.Fatalf("timeseries 应仍归 line: %q", r.Charts[3].Type)
+	}
+
+	// 事件数上限：45 条截到 40（宁缺毋滥防刷屏）。
+	var sb strings.Builder
+	sb.WriteString(`{"agent_name":"X","confidence":"high","conclusion":"c","summary":"s","charts":[{"type":"timeline","events":[`)
+	for i := 0; i < 45; i++ {
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		fmt.Fprintf(&sb, `{"label":"ev%d"}`, i)
+	}
+	sb.WriteString(`]}]}`)
+	rc := mustParse(t, sb.String())
+	if len(rc.Charts[0].Events) != 40 {
+		t.Fatalf("事件数应截断到 40: %d", len(rc.Charts[0].Events))
 	}
 }
 

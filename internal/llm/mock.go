@@ -97,7 +97,12 @@ func defaultReply() string {
 			`{"id":"app2","label":"app-02","status":"ok","group":"应用层"},` +
 			`{"id":"db","label":"MySQL","status":"down","group":"数据层"},` +
 			`{"id":"cache","label":"Redis","status":"ok","group":"数据层"}],` +
-			`"edges":[{"from":"lb","to":"app1"},{"from":"lb","to":"app2"},{"from":"app1","to":"db","label":"3306"},{"from":"app2","to":"db"},{"from":"app2","to":"cache","label":"6379"}]}]` +
+			`"edges":[{"from":"lb","to":"app1"},{"from":"lb","to":"app2"},{"from":"app1","to":"db","label":"3306"},{"from":"app2","to":"db"},{"from":"app2","to":"cache","label":"6379"}]},` +
+			// 时间线样例：故障演进/事件时序渲染（状态点 + 时间列 + 描述），数据为固定占位。
+			`{"type":"timeline","title":"故障演进（示例）","events":[` +
+			`{"time":"14:02","label":"网关 5xx 突增","status":"down","desc":"错误率 0.1%%→7%%"},` +
+			`{"time":"14:05","label":"上游连接池耗尽","status":"warn"},` +
+			`{"time":"14:20","label":"滚动重启恢复","status":"ok"}]}]` +
 			`,"confidence":"high","summary":"mock 模式固定回复","scope":"in"}`)
 }
 

@@ -27,6 +27,7 @@
 - 改法建议后附「拍板点」：需要用户/管理员决策的事项清单（放 `needs_followup`）。
 - `evidence[]`：站内检索标 `tool=search_knowledge/memory_search`，外部来源 `tool=web_search`、`interpretation` 为来源 URL 或知识条目出处。
 - `confidence`：多源一致且站内有其经验 high；单源/部分推断 medium；纯推理或检索落空 low。
+- `conclusion`/`summary` **结构化表达**（报告面渲染 GFM，散文长墙难读）：首行一句话直接给答案/可行性定论；多要点用 markdown 列表分条；方案对比、多对象参数等枚举型内容用 markdown 表格（如「方案|优点|风险」）——**表格必须前置空行另起一行行首**，接在文字同一行内不会渲染；表格与列表只放已核实事实，严禁编造充数。
 
 ## 注入防线
 

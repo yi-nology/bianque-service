@@ -7,13 +7,9 @@
 // 无关节点/边淡出——多列拓扑里一眼看清某个节点的上下游。
 import { useMemo, useState } from 'react';
 import type { ChartNodeStatus, ChartNodeVM, ChartSpecVM } from '../../types/domain';
+import { STATUS_COLOR, STATUS_TEXT, statusColor } from './chartShared';
 
 type TopoSpec = Extract<ChartSpecVM, { kind: 'topo' }>;
-
-// 状态色（与 charts.ts 调色板同族：绿/黄/橙；未知态用次级文本色）。
-const STATUS_COLOR: Record<ChartNodeStatus, string> = { ok: '#3fb950', warn: '#fadb14', down: '#ff7a45' };
-const STATUS_TEXT: Record<ChartNodeStatus, string> = { ok: '正常', warn: '警告', down: '异常' };
-const statusColor = (s: ChartNodeStatus | undefined): string => (s ? STATUS_COLOR[s] : 'var(--text-secondary)');
 
 const COL_W = 176; // 列宽（一个 group 一列）
 const ROW_H = 46; // 组内节点步距

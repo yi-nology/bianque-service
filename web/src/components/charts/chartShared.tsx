@@ -4,6 +4,13 @@
 import type React from 'react';
 import { Typography } from 'antd';
 import { chartColor, fmtNum } from '../../utils/charts';
+import type { ChartNodeStatus } from '../../types/domain';
+
+// 状态色与文案（拓扑/时间线共用单源；与 charts.ts 调色板同族绿/黄/橙，
+// 未知态用次级文本色不臆断）。
+export const STATUS_COLOR: Record<ChartNodeStatus, string> = { ok: '#3fb950', warn: '#fadb14', down: '#ff7a45' };
+export const STATUS_TEXT: Record<ChartNodeStatus, string> = { ok: '正常', warn: '警告', down: '异常' };
+export const statusColor = (s: ChartNodeStatus | undefined): string => (s ? STATUS_COLOR[s] : 'var(--text-secondary)');
 
 export const CHART_W = 560;
 export const CHART_H = 210;

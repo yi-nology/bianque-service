@@ -1,7 +1,7 @@
 // Report.charts 归一化：Go 侧 ChartSpec 容错解码之后的二次把关（宽容留给格式）。
 // 产出判别联合 ChartSpecVM——组件只画干净数据；无有效数据的 spec 剔除（宁缺毋滥）。
 // type 归一/键名回退/数值容错与 internal/engine/protocol/report.go 同语义。
-import type { ChartItemVM, ChartNodeStatus, ChartNodeVM, ChartPointVM, ChartSeriesVM, ChartSpecVM } from '../types/domain';
+import type { ChartEventVM, ChartItemVM, ChartNodeStatus, ChartNodeVM, ChartPointVM, ChartSeriesVM, ChartSpecVM } from '../types/domain';
 
 // 图表调色板（饼图扇区/折线系列共用，按序循环）：色值单源在 styles.css 的
 // --chart-c0..c7 变量层，暗/亮主题各一套——chartColor 只回传变量引用，图表自动跟随主题。
@@ -37,20 +37,30 @@ function asObject(v: unknown): Record<string, unknown> | null {
 }
 
 // 类型归一：pie/donut→pie、line/trend/timeseries→line、bar/column/histogram→bar、
-// topology/architecture/deployment→topo；缺失或未知按数据形态推断。
-function pickKind(o: Record<string, unknown>): 'pie' | 'line' | 'bar' | 'topo' | null {
+// topology/architecture/deployment→topo、timeline/时间线→timeline；缺失或未知按数据
+// 形态推断。判定次序即正确性："timeline" 含子串 "line"，必须先于 line 判（Go 侧
+// normalizeChartType 同纪律）。
+function pickKind(o: Record<string, unknown>): 'pie' | 'line' | 'bar' | 'topo' | 'timeline' | null {
   const t = txt(o.type).toLowerCase();
   if (t.includes('pie') || t.includes('donut')) return 'pie';
+  if (isTimelineType(t)) return 'timeline';
   if (t.includes('line') || t.includes('trend') || t.includes('timeseries') || t.includes('time_series')) return 'line';
   if (t.includes('bar') || t.includes('column') || t.includes('histogram')) return 'bar';
   if (isTopoType(t)) return 'topo';
   const nodes = Array.isArray(o.nodes) && o.nodes.length > 0;
   const edges = Array.isArray(o.edges) && o.edges.length > 0;
   if (nodes && edges) return 'topo';
+  if (Array.isArray(o.events) && o.events.length > 0) return 'timeline';
   if (Array.isArray(o.items) && o.items.length > 0) return 'pie';
   if (Array.isArray(o.series) && o.series.length > 0) return 'line';
   if (nodes) return 'topo';
   return null;
+}
+
+// isTimelineType 时间线别名：整词集合 + 含 timeline/时间线/时间轴 的包含匹配，
+// 与 Go 侧 chartTypeTimeline 同语义（"时序"不归此——timeseries 历史上归 line）。
+function isTimelineType(t: string): boolean {
+  return ['timeline', '时间线', '时间轴', '演进', '故障演进', '大事记', 'chronology', 'milestones'].includes(t) || t.includes('timeline') || t.includes('时间线') || t.includes('时间轴');
 }
 
 // isTopoType 拓扑类别名：整词集合（graph 等意外包含词不入）+ 含 topo 的包含匹配，与 Go 侧 chartTypeTopo 同语义。
@@ -158,6 +168,33 @@ function normalizeTopo(o: Record<string, unknown>): ChartSpecVM | null {
   return { kind: 'topo', title: txt(o.title), nodes, edges };
 }
 
+// normalizeTimeline 时间线：label/desc 互回退（全缺丢弃）、time/status 键回退
+// （状态词同 statusOf 归一），与 Go 侧 chartEvents 同语义；上限同 Go 40 条。
+const TIMELINE_EVENT_CAP = 40;
+
+function normalizeTimeline(o: Record<string, unknown>): ChartSpecVM | null {
+  const events: ChartEventVM[] = [];
+  for (const it of Array.isArray(o.events) ? o.events : []) {
+    const m = asObject(it);
+    if (!m || events.length >= TIMELINE_EVENT_CAP) continue;
+    let label = txt(field(m, ['label', 'name', 'title', 'event']));
+    let desc = txt(field(m, ['desc', 'description', 'detail', 'note', 'message']));
+    if (!label) {
+      label = desc;
+      desc = '';
+    }
+    if (!label) continue;
+    events.push({
+      time: txt(field(m, ['time', 't', 'at', 'when', 'timestamp'])) || undefined,
+      label,
+      status: statusOf(field(m, ['status', 'state', 'health'])),
+      desc: desc || undefined,
+    });
+  }
+  if (events.length === 0) return null;
+  return { kind: 'timeline', title: txt(o.title), events };
+}
+
 // normalizeCharts 解析报告 charts 字段：非数组形态兜底（对象包数组、其余丢弃），
 // 逐项归一剔除无有效数据的 spec。任何输入都不会抛错。
 export function normalizeCharts(raw: unknown): ChartSpecVM[] {
@@ -180,6 +217,9 @@ export function normalizeCharts(raw: unknown): ChartSpecVM[] {
       if (spec) out.push(spec);
     } else if (kind === 'topo') {
       const spec = normalizeTopo(o);
+      if (spec) out.push(spec);
+    } else if (kind === 'timeline') {
+      const spec = normalizeTimeline(o);
       if (spec) out.push(spec);
     }
   }

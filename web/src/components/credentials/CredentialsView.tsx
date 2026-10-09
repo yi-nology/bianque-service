@@ -19,10 +19,11 @@ const CATEGORY_LABEL: Record<string, string> = {
   storage: '对象存储',
   generic: '通用服务',
   devops: '研发协作',
+  ai: '模型端点', // 批次二百五十七：llm_api 自带端点凭证域
   other: '其他',
 };
 // 分组展示顺序（未列出的组按字母序缀在后面）。
-const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage', 'generic', 'devops'];
+const CATEGORY_ORDER = ['hosts', 'kubernetes', 'observability', 'knowledge', 'collab', 'itsm', 'storage', 'generic', 'devops', 'ai'];
 const categoryRank = (c: string) => {
   const i = CATEGORY_ORDER.indexOf(c);
   return i === -1 ? CATEGORY_ORDER.length : i;

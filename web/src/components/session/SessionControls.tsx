@@ -139,14 +139,20 @@ function ModelDropdown({ session, modelLocal, setModelLocal }: {
       menu={{
         items: [
           { key: '', label: '平台缺省（自动分档）' },
-          ...options.map((o) => ({ key: o.name, label: o.model ? `${o.name} · ${o.model}` : o.name })),
+          // cred: 前缀条目=自带端点凭证（批次二百五十七）：展示剥前缀补「自带」标注，
+          // 选中值仍传完整 "cred:<实例名>"（会话 model_profile 存的形态）。
+          ...options.map((o) => {
+            const byo = o.name.startsWith('cred:');
+            const label = byo ? `${o.name.slice(5)}（自带）` : o.name;
+            return { key: o.name, label: o.model ? `${label} · ${o.model}` : label };
+          }),
         ],
         selectable: true,
         selectedKeys: [cur],
         onClick: ({ key }) => void pick(String(key)),
       }}
     >
-      <Tooltip title={`模型：${cur ? `档案「${cur}」` : '平台缺省（按问题自动分档）'}——全量可选平台已装配的模型档案；下一轮生效`}>
+      <Tooltip title={`模型：${cur ? `档案「${cur}」` : '平台缺省（按问题自动分档）'}——全量可选平台档案与自带端点凭证（llm_api 凭证页维护）；下一轮生效`}>
         <Button size="small" loading={busy} icon={<ApartmentOutlined />}>
           {cur ? cur : '模型·自动'}
         </Button>

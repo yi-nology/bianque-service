@@ -57,32 +57,32 @@ type ModelPricing struct {
 
 // Deps 调度器依赖。
 type Deps struct {
-	DB                   *gorm.DB
-	Reg                  *agents.Registry
-	Guard                *dispatch.Guard
-	Runner               *runner.Runner
-	Bus                  *eventbus.Bus
-	Hub                  *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
-	Intent               *IntentRouter
-	Gate                 ApprovalGate
-	PolicyGate           *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
-	Pool                 *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
-	Search               search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
-	Log                  Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
-	InstanceID           string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
-	Plug                 *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
-	Chains               map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
-	MCPDisabled          map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
-	Pricing              map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
-	IntentModel          string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	DB          *gorm.DB
+	Reg         *agents.Registry
+	Guard       *dispatch.Guard
+	Runner      *runner.Runner
+	Bus         *eventbus.Bus
+	Hub         *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
+	Intent      *IntentRouter
+	Gate        ApprovalGate
+	PolicyGate  *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
+	Pool        *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Search      search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Log         Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID  string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
+	Plug        *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
+	Chains      map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
+	Pricing     map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
+	IntentModel string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
 	// ModelProbe 会话选模悬空检查（批次二百五十二，spec dialog-zcode-alignment §3）：
 	// 入参档案名，返回（已装配, 回落后的缺省链模型名）。HandleTask 轮级判据：悬空=发
 	// model_fallback 事件显形不炸会话。nil=未接线（测试直构），检查静默。
-	ModelProbe func(profile string) (known bool, defaultModel string)
-	StepTimeout          time.Duration               // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
-	StepTimeoutOverrides map[string]time.Duration    // 按派发目标覆盖单环节上限（批次一百八十：重链扇出 15m 不够；键=专家/链 slug，未命中走 StepTimeout）
-	SessionTimeout       time.Duration               // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
-	AnalyzerFirst        bool                        // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
+	ModelProbe           func(profile string) (known bool, defaultModel string)
+	StepTimeout          time.Duration            // 单环节 LLM 运行上限（0=不限）；到点强制收敛为环节失败，堵「事件不断就永不回收」的无限挂起
+	StepTimeoutOverrides map[string]time.Duration // 按派发目标覆盖单环节上限（批次一百八十：重链扇出 15m 不够；键=专家/链 slug，未命中走 StepTimeout）
+	SessionTimeout       time.Duration            // 单次编排任务的墙钟上限（0=关闭）；到点以 timed_out 终态强制收敛，把「各层有界但不封顶」的理论上限变成契约上限
+	AnalyzerFirst        bool                     // A1 巡检分析器灰度门（conf patrol.analyzer_first）；false=存量全量路径
 	// GE2 迭代勘探（批次二百零八，spec §7）：iterative_explore=true 时综合环节可自判
 	// 证据缺口发起受限续轮；max_explore_rounds ≤0 按缺省 2、代码钳上限 3（天花板钉死）。
 	GeneralistIterativeExplore bool

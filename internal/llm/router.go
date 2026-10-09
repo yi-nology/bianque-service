@@ -25,6 +25,12 @@ import (
 // MockEnv 开关：置 "1" 时全链走 mock 桩（测试/演示，不花钱）。
 const MockEnv = "BQ_LLM_MOCK"
 
+// CredProfilePrefix 会话选模值的自带端点凭证形态（批次二百五十七，
+// spec dialog-zcode-alignment §6「端点/凭证归属」挂账清偿）：model_profile 存
+// "cred:<凭证实例名>"——执行期按凭证解析端点+Key+模型现场装链（缓存+变更失效），
+// 不混进平台档案快照（BYO 端点不是平台配置面，可见性/热换装/悬空语义各自独立）。
+const CredProfilePrefix = "cred:"
+
 // OnModelFailover 模型 failover 观测钩子（main 装配到 metrics；nil=静默）。
 // 装饰器本体已沉淀 agentkit/llm.NewFailoverModel（v0.9.4）；钩子留在 bianque 包级，
 // main 启动时序（先建路由后注册）经闭包运行时读取保持无关。
@@ -258,6 +264,58 @@ var defaultStrongPrefixes = []string{"workflow/heal-plan", "specialists/security
 // NewStaticRouter 测试装配：单一模型充当全部链。
 func NewStaticRouter(m einomodel.BaseChatModel) *ModelRouter {
 	return atomicRouterState(&routerState{def: m, defName: "static"})
+}
+
+// BuildSpecChain 单档案链装配原语（批次二百五十七 用户自带端点）：RoleSpec →
+// governor→breaker/failover→retry 全装饰链，与 BuildRoleModelRouter 内部同款——
+// 凭证解析出的 spec 在执行期按需装链走此入口，不混进平台档案快照（BYO 端点不是
+// 平台配置面，热换装/悬空回落/可见性过滤语义各自独立）。base 取全局并发/熔断参数；
+// 并发闸门独立实例（自带端点与平台端点额度互不侵占——用户慢网关不该卡住平台快链）。
+func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (einomodel.BaseChatModel, string, error) {
+	if !spec.usable() {
+		return nil, "", fmt.Errorf("档案档位不可用（缺模型名或密钥）")
+	}
+	gate := NewKeyedGate(base.CallConcurrency)
+	build := func(modelName string) (einomodel.BaseChatModel, error) {
+		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
+			BaseURL: spec.BaseURL, APIKey: spec.APIKey, Model: modelName,
+			ContextTokens: spec.ContextTokens, MaxOutputTokens: spec.MaxOutputTokens, Timeout: spec.Timeout,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return NewGovernorModel(p.Model(), modelName, gate), nil
+	}
+	primary, err := build(spec.Model)
+	if err != nil {
+		return nil, "", fmt.Errorf("装配自带端点主链: %w", err)
+	}
+	if spec.FallbackModel != "" && spec.FallbackModel != spec.Model {
+		if base.Breaker.Enable == nil || *base.Breaker.Enable {
+			bm := NewBreakerModel(primary, spec.Model, base.Breaker.Trip, time.Duration(base.Breaker.Cooldown))
+			bm.OnOpen = func(modelName, lastErr string) {
+				if OnModelBreakerOpen != nil {
+					OnModelBreakerOpen(modelName, lastErr)
+				}
+			}
+			primary = bm
+		}
+		fb, err := build(spec.FallbackModel)
+		if err != nil {
+			return nil, "", fmt.Errorf("装配自带端点备链: %w", err)
+		}
+		fm := agentkitllm.NewFailoverModel(
+			agentkitllm.ChainLink{Model: primary, Name: spec.Model},
+			agentkitllm.ChainLink{Model: fb, Name: spec.FallbackModel},
+		)
+		fm.OnFailover = func(from, to, reason string) {
+			if OnModelFailover != nil {
+				OnModelFailover(from, to, reason)
+			}
+		}
+		primary = fm
+	}
+	return NewRetryModel(primary, spec.Model), spec.Model, nil
 }
 
 // bestPrefixKey 最长前缀键：For/ModelName 共用的选链内核（精确命中由调用方先查）。

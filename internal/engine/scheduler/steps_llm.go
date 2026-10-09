@@ -68,11 +68,11 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 	report, runErr = s.d().Runner.Run(runCtx, runner.RunRequest{
 		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
-		ArtifactsView: artifactsView,   // 注入视图档位（批次一百二十八；空=standard）
-		PinnedSkills:  pinnedSkills,    // 链钉技能（空=自由委派，零行为漂移）
-		Thinking:      sess.Thinking,   // 会话级思考档位（P2-4；空=auto 前缀路由）
+		ArtifactsView: artifactsView,     // 注入视图档位（批次一百二十八；空=standard）
+		PinnedSkills:  pinnedSkills,      // 链钉技能（空=自由委派，零行为漂移）
+		Thinking:      sess.Thinking,     // 会话级思考档位（P2-4；空=auto 前缀路由）
 		ModelProfile:  sess.ModelProfile, // 会话级选模档案（批次二百五十二；空=平台角色路由）
-		PolicyMode:    sess.PolicyMode, // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
+		PolicyMode:    sess.PolicyMode,   // 操作审计门裁决入参（spec 2026-09-14-policy-modes-audit-gate-design）
 		// 会话级自定义设定（批次二百三十五「灵魂设定」）：LLM 环节统一注入（此处是全部
 		// LLM 环节 RunRequest 的唯一构造点；确定性管道不经 LLM 无注入面）。
 		// 团队人设兜底（批次二百四十三）：会话级覆盖团队默认，同一 custom_instruction

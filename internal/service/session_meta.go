@@ -248,10 +248,12 @@ func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) 
 // import llm 链实现（写面校验与路由器快照同源，handler 不复制判据）。档案悬空
 // （保存后被删/停用/摘密钥）在 SetModel 当场 400 拒写；存量会话悬空由调度侧
 // model_fallback 事件显形回落，不清列（保留意图痕迹供档案恢复）。
-func (s *SessionSvc) SetModel(ctx context.Context, sessionID, profile string) (*model.Session, error) {
+// cred: 前缀（批次二百五十七 用户自带端点）：探针分支判 llm_api 凭证存在/启用/
+// 对操作者可见（credentialVisibleTo 单源）；执行期使用作用域另有逐轮闸（resolver）。
+func (s *SessionSvc) SetModel(ctx context.Context, sessionID, profile string, v Viewer) (*model.Session, error) {
 	profile = strings.TrimSpace(profile)
-	if profile != "" && s.modelProbe != nil && !s.modelProbe(profile) {
-		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("模型档案 %q 不可用（不存在/已停用/密钥未配）；可选清单见 /api/v1/models，或置空回落平台缺省", profile))
+	if profile != "" && s.modelProbe != nil && !s.modelProbe(ctx, profile, v) {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("模型档案 %q 不可用（不存在/已停用/密钥未配/无权可见）；可选清单见 /api/v1/models，或置空回落平台缺省", profile))
 	}
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -269,9 +271,10 @@ func (s *SessionSvc) SetModel(ctx context.Context, sessionID, profile string) (*
 	return repo.GetSession(ctx, s.db, sessionID)
 }
 
-// WithModelProbe 注入选模档案存在性校验（批次二百五十二；组合根以路由器快照
-// HasProfile 装配——校验面与装配面单源，档案热删即时生效）。
-func (s *SessionSvc) WithModelProbe(fn func(name string) bool) *SessionSvc {
+// WithModelProbe 注入选模档案存在性/可见性校验（批次二百五十二；组合根以路由器快照
+// HasProfile 装配，批次二百五十七扩 cred: 凭证分支——校验面与装配面单源，档案热删
+// 即时生效；签名带 ctx/viewer 供凭证可见性判定）。
+func (s *SessionSvc) WithModelProbe(fn func(ctx context.Context, name string, v Viewer) bool) *SessionSvc {
 	s.modelProbe = fn
 	return s
 }

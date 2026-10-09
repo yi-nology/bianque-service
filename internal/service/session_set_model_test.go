@@ -4,6 +4,7 @@ package service
 // 探针未接线（测试直构）从宽放行。
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -37,14 +38,14 @@ func TestSetModelProbeAndClear(t *testing.T) {
 	db.Create(&model.Session{SessionID: "sm1", CaseID: "c1", Status: "succeeded", ModelProfile: "gold"})
 
 	// 探针未接线：从宽放行（测试直构/未配路由器环境零炸）。
-	fresh, err := s.SetModel(t.Context(), "sm1", "any")
+	fresh, err := s.SetModel(t.Context(), "sm1", "any", Viewer{Identity: "u1", Role: "user"})
 	if err != nil || fresh.ModelProfile != "any" {
 		t.Fatalf("无探针应放行: %+v err=%v", fresh, err)
 	}
 
 	// 接探针后：未知档案 400 拒写且库不动。
-	s.WithModelProbe(func(name string) bool { return name == "gold" || name == "silver" })
-	if _, err := s.SetModel(t.Context(), "sm1", "ghost"); err == nil || !strings.Contains(err.Error(), "不可用") {
+	s.WithModelProbe(func(ctx context.Context, name string, v Viewer) bool { return name == "gold" || name == "silver" })
+	if _, err := s.SetModel(t.Context(), "sm1", "ghost", Viewer{Identity: "u1", Role: "user"}); err == nil || !strings.Contains(err.Error(), "不可用") {
 		t.Fatalf("悬空档案应拒写: %v", err)
 	}
 	fresh, _ = repo.GetSession(t.Context(), db, "sm1")
@@ -53,12 +54,12 @@ func TestSetModelProbeAndClear(t *testing.T) {
 	}
 
 	// 已知档案：写入+留痕（档案名非枚举，大小写保真——与设置页档案名一致为准）。
-	fresh, err = s.SetModel(t.Context(), "sm1", " silver ")
+	fresh, err = s.SetModel(t.Context(), "sm1", " silver ", Viewer{Identity: "u1", Role: "user"})
 	if err != nil || fresh.ModelProfile != "silver" {
 		t.Fatalf("已知档案应写入: %+v err=%v", fresh, err)
 	}
 	// 空串清除。
-	fresh, err = s.SetModel(t.Context(), "sm1", "  ")
+	fresh, err = s.SetModel(t.Context(), "sm1", "  ", Viewer{Identity: "u1", Role: "user"})
 	if err != nil || fresh.ModelProfile != "" {
 		t.Fatalf("空串应清除: %+v err=%v", fresh, err)
 	}

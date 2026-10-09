@@ -5087,7 +5087,7 @@ func SetSessionModel(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("匿名会话强制平台缺省模型（切档案请登录后操作）"))
 		return
 	}
-	sess, err := deps.Sessions.SetModel(ctx, req.SessionID, req.Profile)
+	sess, err := deps.Sessions.SetModel(ctx, req.SessionID, req.Profile, viewer)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -5095,8 +5095,10 @@ func SetSessionModel(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &session.SetModelView{SessionID: sess.SessionID, Profile: sess.ModelProfile})
 }
 
-// ListModels 可选模型档案清单（批次二百五十二用户面精简形态：名称+模型名，
+// ListModels 可选模型清单（批次二百五十二用户面精简形态：名称+模型名，
 // base_url/密钥/角色分配/定价策略零外露；单源=已装配档案链快照，选中即可用）。
+// 批次二百五十七合流自带端点凭证：启用 llm_api 实例按 viewer 可见性过滤追加
+// （名称=cred:<实例名> 前缀形态，执行期作用域另闸）。
 // 匿名返回空清单+locked 标记（不泄模型名，前端据此隐藏选择器）。分享只读不通告。
 // @router /api/v1/models [GET]
 func ListModels(ctx context.Context, c *app.RequestContext) {
@@ -5115,6 +5117,9 @@ func ListModels(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	for _, o := range deps.Settings.PublicModelOptions() {
+		resp.Items = append(resp.Items, &session.ModelOptionView{Name: o.Name, Model: o.Model})
+	}
+	for _, o := range deps.Credentials.LLMCredentialOptions(ctx, viewer) {
 		resp.Items = append(resp.Items, &session.ModelOptionView{Name: o.Name, Model: o.Model})
 	}
 	mw.SuccessResp(c, resp)

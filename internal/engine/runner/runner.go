@@ -47,8 +47,7 @@ type RunRequest struct {
 	OnEvent      func(agentrun.Event)
 	OnWarn       func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
 	OnViolation  func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
-	Thinking     string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链
-	// ModelProfile 会话级选模档案名（批次二百五十二，spec dialog-zcode-alignment §3）：
+	Thinking     string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链	// ModelProfile 会话级选模档案名（批次二百五十二，spec dialog-zcode-alignment §3）：
 	// 非空且已装配=恒该档案链（压过 thinking；裁决 slug 治理件除外）；悬空=Resolve 按
 	// thinking 规则回落，调度侧 model_fallback 事件显形。空=平台角色路由（存量行为）。
 	ModelProfile string
@@ -70,10 +69,16 @@ type RunRequest struct {
 
 // Runner agent 运行时。
 type Runner struct {
-	reg             *agents.Registry
-	pool            *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
-	todoStore       TodoStore         // 会话任务清单（批次四十八；缺省进程内，水平扩展经 WithTodoStore 换 PG 后端）
-	models          *llm.ModelRouter
+	reg       *agents.Registry
+	pool      *agentkitmcp.Pool // 可为 nil（无 MCP 场景/mock 模式）
+	todoStore TodoStore         // 会话任务清单（批次四十八；缺省进程内，水平扩展经 WithTodoStore 换 PG 后端）
+	models    *llm.ModelRouter
+	// byo 用户自带 LLM 端点（批次二百五十七，spec dialog-zcode-alignment §6 挂账清偿）：
+	// resolver=组合根注入的凭证解析缝（解密+存在/启用+使用作用域校验一体，engine 不
+	// 依赖 credentials——policy 红线同 http_query 打法）；cache=执行期链缓存；
+	// warn=装配失败留痕缝（组合根注日志；nil=静默）。resolver 未注入=站点未启用 BYO
+	// 面（cred: 档案选链点如实回落缺省链）。
+	byo             *byoState
 	skills          *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides  map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
 	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
@@ -270,9 +275,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			ctxSegs["todo"] = len([]rune(listing))
 		}
 	}
-	// 会话级思考档位+选模档案（P2-4；批次二百五十二扩 profile）：调用与归因同链解析——
-	// 档案链优先 / off=快档 / on=深度档 / auto=前缀路由。
-	model, modelName := r.models.Resolve(def.Slug, req.Thinking, req.ModelProfile)
+	// 会话级思考档位+选模档案+自带端点（P2-4；二百五十二扩 profile；二百五十七 cred:
+	// 凭证链）：选链单源 resolveModelChain，调用与归因同链。
+	model, modelName := r.resolveModelChain(ctx, def.Slug, req.Thinking, req.ModelProfile, req.SessionID)
 	ctx = llm.WithAttributionModel(ctx, modelName)
 	tools, readonlyTools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {

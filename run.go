@@ -648,6 +648,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
+	// 用户自带 LLM 端点（批次二百五十七，spec dialog-zcode-alignment §6 挂账清偿）：
+	// llm_api 凭证=一组自带端点，会话选模值 "cred:<实例名>" 执行期经解析缝现场装链
+	// （BYOCache 键含更新位点+字段摘要——轮换密钥重装；使用作用域 CredentialUsageAllowed
+	// 单源、出站守卫复核在缝内）。engine 不 import credentials——解析闭包在组合根。
+	byoCache := llm.NewBYOCache(cfg.LLM)
+	byoResolver := func(ctx context.Context, credName, sessionID string) (runner.BYOSpec, error) {
+		t, err := credSvc.ResolveLLMCredential(ctx, credName, sessionID)
+		if err != nil {
+			return runner.BYOSpec{}, err
+		}
+		return runner.BYOSpec{Key: t.Key, Spec: t.Spec}, nil
+	}
 	// 凭证连通性测试走活池（批次一百八十七：治理激活新 server 后测试立即可用，不用等重启）
 	credSvc.SetPoolProvider(mcpState.pool.Load)
 	// 凭证 OAuth2 授权流引擎（批次一百九十七 R8）：实例键（MCP 面授权 server，本面
@@ -852,8 +864,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		sched.Publish(sessionID, "", stepID, typ, level, payload)
 	}
 	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
-		WithUsageSink(usageSink). // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
-		WithSpawnSink(spawnSink)  // spawn 生命周期事件面（批次二百四十一）
+		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
+		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
+		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
 
 	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
@@ -888,7 +901,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
 		// 选模悬空探针（批次二百五十二）：档案在册性=路由器快照；回落的缺省链模型名
 		// 随 model_fallback 事件上报（空 slug=缺省链口径与 ModelName 单源一致）。
-		ModelProbe: func(p string) (bool, string) { return models.HasProfile(p), models.ModelName("") },
+		ModelProbe: func(p string) (bool, string) {
+			if strings.HasPrefix(p, llm.CredProfilePrefix) {
+				return credSvc.LLMCredentialExists(context.Background(), strings.TrimPrefix(p, llm.CredProfilePrefix)), models.ModelName("")
+			}
+			return models.HasProfile(p), models.ModelName("")
+		},
 		// 记忆先读路由提示面（批次一百六十一，conf intent.memory_hint）：缺省关；开启
 		// 时上方 warnMemoryHint 已提示——经验接管属非标准分诊，上线后盯 intent_memory_hint 指标。
 		MemoryHint:            cfg.Intent.MemoryHint.Enabled,
@@ -1034,7 +1052,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink).WithSpawnSink(spawnSink)
+		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
 		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

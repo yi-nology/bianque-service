@@ -1615,7 +1615,10 @@ A97_FK2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 A97_FK2SID=$(echo "${A97_FK2}" | jget "data.session_id")
 A97_CR=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT COUNT(*) FROM bq_chain_resume WHERE session_id='${A97_FK2SID}' AND chain_slug='workflow/custom/a97'")
 [ "${A97_CR}" = "1" ] && pass "A97 锚点随 fork 接管" || fail "A97 锚点未接管: ${A97_CR}"
-A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT content FROM bq_session_input WHERE session_id='${A97_FK2SID}' AND status='admitted' LIMIT 1")
+# 覆写断言承认 admitted/consumed 两态（批次二百四十六追加一）：断言钉死 admitted
+# 在 mock 短窗口下是负载敏感竞速——认领慢一拍查到 queued（空串假红，8977 全量窗
+# 实测）或已被消费即漏。覆写语义的验证点是「content=显式 input」而非瞬态状态。
+A97_IN=$(sqlite3 "${ROOT}/${E2E_DATA}/bianque.db" "SELECT content FROM bq_session_input WHERE session_id='${A97_FK2SID}' AND status IN ('admitted','consumed') LIMIT 1")
 [ "${A97_IN}" = "A97 显式新方向" ] && pass "A97 显式 input 覆写承接（队列单源）" || fail "A97 input 覆写异常: ${A97_IN}"
 
 # ══════ A98：企微智能机器人回调通道（批次一百零一；独立实例 8975，wecom 回调面）══════

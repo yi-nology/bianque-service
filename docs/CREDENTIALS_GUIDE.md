@@ -20,7 +20,8 @@
 | 注入靠声明 | MCP server conf 的 `credentials: [type:*|type:name]` 引用，boot 时物化 |
 
 内建类型由首批 `ssh`（密钥认证 + ProxyJump 跳板）与 `kubeconfig`（experimental）起步，随批次持续扩编
-（http_api/gitlab 等集成类型 + `oauth2` 动态授权类型，见 §5）；类型亦可随 pack 分发（§4）。
+（http_api/gitlab 等集成类型 + `oauth2` 动态授权类型，见 §5 + `llm_api` 自带推理端点，见 §6）；
+类型亦可随 pack 分发（§4）。
 
 ## 2. 类型作者指南
 
@@ -107,6 +108,7 @@ ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 
 - **即时生效（resync）**：`POST /api/v1/credentials/resync` 重物化 staging——ssh 类消费端每次建连重读，进程不重启即生效；env 绑定具体实例路径型（kubeconfig）新增实例仍需进程重启。
 - **pack 分发类型**：`<pack>/credentials/*.yaml` 随领域包分发，experts reload 热替换（内建同名拒绝覆盖；跨包同名字典序首个生效）；pack.yaml `requires_credentials: [类型]` 缺 enabled 实例 → reload 警告。
 - **used_by 血缘**：凭证卡展示引用该类型的领域包（requires_credentials 反查）。
+- **自带推理端点**：`llm_api` 类型直连平台模型链（非 MCP 注入物，见 §6，批次二百五十七）。
 - 仍待办：per-use 审计、外部密钥后端（Vault）、kubeconfig 端到端消费（待 k8s MCP server/领域包）。
 
 ## 5. OAuth2 动态授权（`oauth2` 类型，批次一百九十七/一百九十八）
@@ -127,6 +129,33 @@ ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 
 - **授权态显示**：凭证页授权态 Tag=masked 层 access_token 有无（非密文字段明文透出，
   expires_at 相对时间+过期红字），零 IDL 扩展。
 
-## 6. 已知边界
+## 6. LLM 自带端点（`llm_api` 类型，批次二百五十七）
+
+一组用户自带的 OpenAI 兼容端点（base_url/api_key/model）= 一个可引用凭证实例。本类型
+**不是 MCP server 注入物**（YAML 无 inject 段）——消费方=平台模型链装配代码解密直取，
+是首个直连推理链的类型。
+
+- **类型声明**：`defs/llm_api.yaml`——`base_url`（含 /v1 的完整根路径）/`api_key`（secret）/
+  `model`（端点下具体模型名）三字段必填；`test` 打 `${base_url}/models` 带 Bearer，
+  `expect_status: any`（任意响应即判可达，不因鉴权口径误报不可用）。
+- **消费形态**：会话选模值存 `cred:<实例名>` 前缀形态（与平台档案名区隔）——选模下拉与
+  `/api/v1/models` 清单追加可见的 llm_api 条目（掩码视图：模型名明文、密钥零外露；
+  前端展示剥前缀补「（自带）」标注，选中值仍传完整 `cred:` 形态）。
+- **执行期装链**：runner 见 `cred:` 前缀经组合根解析缝取凭证，`llm.BYOCache` 现场装链——
+  与平台档案同款装饰链（governor→breaker/failover→retry，`BuildSpecChain` 单源），
+  **并发闸门独立实例**（自带慢端点不侵占平台在飞额度）；缓存键=实例名@更新位点@生效字段摘要
+  （轮换密钥→键变→重装），TTL 30min 惰性回收删除条目，装配失败不粘滞不入缓存；
+  judge 合议治理链不受用户选模劫持（252 同纪律）。
+- **五道闸**：存在/启用/类型 → user/team 使用作用域（`CredentialUsageAllowed` 单源逐轮校，
+  同 http_query credUsageGate 语义）→ 字段齐 → 出站守卫复核（netguard——平台代发 LLM 请求的
+  目标，写面已校验、执行期再拦一道=双保险同 alert 回调纪律）→ 写面 viewer 可见
+  （`credentialVisibleTo` 单源：admin 全见/user 本人/team 本队/匿名仅 global）。
+- **回落纪律**：任一闸不过或装链报错=本轮保持平台缺省链+WARN 留痕，悬空不炸轮次
+  （批次二百五十二档案悬空同哲学）；BYO 端点不混入平台档案快照（routerState 热换装/悬空
+  回落/计价语义零改动）。
+- **零新端点**：实例 CRUD/启停/连通测试全复用凭证页既有面；作用域沿用凭证三档
+  （user 自建自属/team 本队/global 全局可见），团队凭证页维护面同批。
+
+## 7. 已知边界
 
 - ask-ops 密码认证仅作用于目标直连；ProxyJump 跳板自身仍走密钥（BatchMode ssh 语义）。

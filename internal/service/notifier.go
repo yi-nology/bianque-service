@@ -54,8 +54,13 @@ func (n *Notifier) SetSessionReports(v bool) { n.sessionReports = v }
 func (n *Notifier) SessionReportsEnabled() bool { return n.sessionReports }
 
 // ApprovalRequested 审批单创建推送（N-1：含风险等级/回退方案/决策链接）。
+// ask_user 提问卡分族（批次二百五十六，text_render 消费）：推问题+选项纯文本形态。
 func (n *Notifier) ApprovalRequested(a *model.Approval) {
 	if n == nil || a == nil {
+		return
+	}
+	if a.RequestType == model.RequestTypeAskUser {
+		n.askUserRequested(a)
 		return
 	}
 	md := fmt.Sprintf("**扁鹊审批单待决策**\n> %s（案例 %s）\n> 类型：%s ｜ 风险：%s\n> 处方：%s\n> 回退：%s\n> 截止：%s\n%s",
@@ -64,9 +69,57 @@ func (n *Notifier) ApprovalRequested(a *model.Approval) {
 	n.send(md, plain(md))
 }
 
+// askUserRequested 提问卡 IM 推送：载荷单源=AskUserSubmit 钉死的 text_render
+// （问题+编号选项纯文本）；深链落会话页（提问无独立决策页形态）。推送即告知、
+// IM 回复不闭环——回答仍走控制台（决策权=会话属主或 admin 在服务端收口，IM 通道
+// 无身份映射面，回复式闭环推后续批）。
+func (n *Notifier) askUserRequested(a *model.Approval) {
+	md := fmt.Sprintf("**扁鹊向你提问**\n>\n%s\n> 回答请在控制台会话内进行；超窗未答专家将按声明假设继续。\n%s",
+		askUserTextOf(a), n.sessionLink(a.SessionID))
+	n.send(md, plain(md))
+}
+
+// askUserDecided 提问结局推送（回答/跳过/超窗——专家继续工作的即时对账面）。
+func (n *Notifier) askUserDecided(a *model.Approval, status, by string) {
+	res := map[string]string{
+		model.ApprovalApproved:  "已回答",
+		model.ApprovalRejected:  "已跳过（专家按假设继续）",
+		model.ApprovalExpired:   "超窗未答（专家按假设继续）",
+		model.ApprovalCancelled: "已取消",
+	}[status]
+	if res == "" {
+		res = status
+	}
+	md := fmt.Sprintf("**扁鹊提问已收口**\n> 结果：%s（by %s）\n>\n%s\n%s",
+		res, by, askUserTextOf(a), n.sessionLink(a.SessionID))
+	n.send(md, plain(md))
+}
+
+// askUserTextOf 提问卡文本（text_render 单源优先，异常回落 question，再回落占位
+// ——推送尽力而为不阻断主语义；换行保 markdown 引用块缩进）。
+func askUserTextOf(a *model.Approval) string {
+	var p struct {
+		TextRender string `json:"text_render"`
+		Question   string `json:"question"`
+	}
+	_ = json.Unmarshal(a.PlanReport, &p)
+	if p.TextRender != "" {
+		return "> " + strings.ReplaceAll(p.TextRender, "\n", "\n> ")
+	}
+	if p.Question != "" {
+		return "> " + p.Question
+	}
+	return "> （提问内容读取失败，请到控制台查看）"
+}
+
 // ApprovalDecided 决策/超时推送（N-1：决策后卡片状态更新——以新消息在群内闭环）。
+// 分族：ask_user 提问结局走 askUserDecided。
 func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) {
 	if n == nil || a == nil {
+		return
+	}
+	if a.RequestType == model.RequestTypeAskUser {
+		n.askUserDecided(a, status, by)
 		return
 	}
 	md := fmt.Sprintf("**扁鹊审批单已决策**\n> %s（案例 %s）\n> 结果：%s（by %s）\n%s",

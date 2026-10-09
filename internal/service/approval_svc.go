@@ -231,6 +231,7 @@ func (s *ApprovalSvc) AskUserSubmit(ctx context.Context, sess *model.Session, st
 	s.mu.Lock()
 	s.timers[a.ApprovalID] = timer
 	s.mu.Unlock()
+	s.notifier.ApprovalRequested(a) // 提问卡推送（批次二百五十六，Notifier 分族 ask_user 形态；url 空=空操作）
 	return a.ApprovalID, nil
 }
 

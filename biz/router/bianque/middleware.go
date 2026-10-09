@@ -1222,3 +1222,8 @@ func _setsessionpolicymodeMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _listusersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

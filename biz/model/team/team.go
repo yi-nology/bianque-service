@@ -1523,9 +1523,23 @@ func (p *TeamMemberReq) GetUsername() (v string) {
 	return p.Username
 }
 
+var TeamMemberReq_Role_DEFAULT string
+
+func (p *TeamMemberReq) GetRole() (v string) {
+	if !p.IsSetRole() {
+		return TeamMemberReq_Role_DEFAULT
+	}
+	return *p.Role
+}
+
 var fieldIDToName_TeamMemberReq = map[int16]string{
 	1: "slug",
 	2: "username",
+	3: "role",
+}
+
+func (p *TeamMemberReq) IsSetRole() bool {
+	return p.Role != nil
 }
 
 func (p *TeamMemberReq) Read(iprot thrift.TProtocol) (err error) {
@@ -1564,6 +1578,14 @@ func (p *TeamMemberReq) Read(iprot thrift.TProtocol) (err error) {
 					goto ReadFieldError
 				}
 				issetUsername = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -1629,6 +1651,17 @@ func (p *TeamMemberReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Username = _field
 	return nil
 }
+func (p *TeamMemberReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Role = _field
+	return nil
+}
 
 func (p *TeamMemberReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1642,6 +1675,10 @@ func (p *TeamMemberReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -1694,6 +1731,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *TeamMemberReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetRole() {
+		if err = oprot.WriteFieldBegin("role", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Role); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *TeamMemberReq) String() string {

@@ -17,6 +17,7 @@ import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { BianqueEmpty } from './components/shared/BianqueEmpty';
+import { isTerminalStatus } from './utils/sessionStatus';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
@@ -260,7 +261,7 @@ export default function App() {
                 sessionID={session.session_id}
                 convMode={(session.conv_mode ?? 'auto') as 'auto' | 'quick' | 'deep' | 'general' | 'explore'}
                 policyMode={session.policy_mode}
-                terminal={['succeeded', 'failed', 'timed_out', 'cancelled'].includes(session.status)}
+                terminal={isTerminalStatus(session.status)}
                 running={session.status === 'running'}
                 targetPending={session.target_pending ?? false}
                 onSubmit={(t, fids) => void submitInput(t, false, fids)}

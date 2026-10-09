@@ -345,6 +345,8 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 模式短路对输入零判定，「你是谁」进不了 classifyAll 就被派去巡检（实弹
 	// sess-1008-3gfvw7ed）——本面不接管则零值回落，模式/路由语义零漂移。命中时路由
 	// 事件自发（routeInput 不经过，控制台决策树该轮不能空白）。
+	// 寒暄客套短路（批次二百六十一）同槽再一面：问候/感谢/道别不进编排也不落 P5 兜底
+	// 引导话术（实弹 sess-1010-akyekwwv：一句「你好啊」收配置键行话机械报告）。
 	var dec Decision
 	if handoffDec := s.adviceHandoffDecision(ctx, sess, input); handoffDec.Target != "" {
 		dec = handoffDec
@@ -353,6 +355,12 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 			"track": DecisionTrack(dec.Target), "meta": dec.Meta, "trace": dec.Trace,
+		})
+	} else if chitDec := s.chitchatDecision(input); chitDec.Target != "" {
+		dec = chitDec
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
+			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
+			"track": DecisionTrack(dec.Target), "chitchat": dec.Chitchat, "trace": dec.Trace,
 		})
 	} else if modeDec := s.modeDecision(sess); modeDec.Target != "" {
 		dec = modeDec
@@ -423,6 +431,12 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
 		return s.generalistFlow(ctx, sess, input, flowInput)
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
+		if dec.Chitchat != nil {
+			// 寒暄客套直答（批次二百六十一）：同元问题零环节收口——答案卡即终报，
+			// 不落 websearch（拿「你好」去公开资料调研是错域）。
+			return guidanceReport("检测对象：无（寒暄客套，不涉及主机）",
+				dec.Chitchat.Answer, "P5 自答：寒暄客套直答"), nil
+		}
 		if dec.Meta != nil {
 			// 平台元问题直答（批次二百三十五）：身份/模型/配置类问句零环节收口——
 			// 不落 websearch（拿「你是谁」去公开资料调研是错域），答案卡即终报。
@@ -449,8 +463,10 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 			}
 			return rep, nil
 		}
+		// 兜底话术用户视角（批次二百六十一）：配置键/SearXNG 等管理员行话不进用户面
+		//（接入面在设置页治理段），只给能力引导与示例问句。
 		return guidanceReport("检测对象：无（概念类问题，不涉及主机）",
-			"概念/操作方法类问题：未接入公开资料检索（可在 etc 配置 websearch.base_url 启用 SearXNG 调研），请描述具体主机问题（如「检查本机内存」「检查 SSH 暴力破解风险」「需要 kill 占内存进程的修复方案」）",
+			"概念/操作方法类问题。我能帮你做主机故障排查、巡检、安全审计与运维问答，请描述具体问题（如「检查本机内存」「检查 SSH 暴力破解风险」）；管理员接入公开资料检索后，我还可以帮你调研公开资料。",
 			"P5 自答：未接入检索，引导话术"), nil
 	default:
 		// 路由数据驱动：其余已注册目标一律单 agent 直派。

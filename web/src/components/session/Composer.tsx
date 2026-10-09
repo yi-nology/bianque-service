@@ -272,7 +272,10 @@ export function Composer(props: {
     <div className="composer-dock">
       <Sender
         placeholder={
-          targetPending
+          // 目标占位符只在系统真在等目标时出现（批次二百六十一显示契约）：终端态会话的
+          // target_pending 是后续轮路由的潜伏位（后端保留），不是向用户的索取——问候/
+          // 概念类直答轮报告已声明「不涉及主机」，再索主机自相矛盾（实弹 sess-1010-akyekwwv）。
+          targetPending && !terminal
             ? '回复选项序号，或直接输入目标（主机名 / IP / 集群名）'
             : terminal
               ? '这台机器有新问题？直接输入，重新发起一轮诊断'

@@ -12,6 +12,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useExpertsStore } from '../../store/expertsStore';
 import { displayUsage, formatTokens } from '../../utils/usage';
+import { isTerminalStatus } from '../../utils/sessionStatus';
 import { policyModePlain } from '../../utils/vocab';
 import { expertFallbackName, useExpertNames } from '../../hooks/useExpertNames';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
@@ -242,8 +243,11 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
                 K8s·{session.cluster}
               </Tag>
             </Tooltip>
-          ) : session.target_pending ? (
+          ) : session.target_pending && !isTerminalStatus(session.status) ? (
             // 目标待确认（意图驱动创建反问轮中）：如实显示待确认，不冒认缺省 localhost。
+            // 终端态隐徽标（批次二百六十一显示契约）：target_pending 是后续轮路由的潜伏
+            // 位（后端保留），终态会话没有正在向用户索取的目标——问候/概念类直答轮报告
+            // 已声明「不涉及主机」还挂待确认自相矛盾（实弹 sess-1010-akyekwwv）。
             <Tooltip title="诊断目标待确认：系统正在会话里向你确认目标（本机/远程主机/K8s 集群），回答后此处显示实际目标">
               <Tag icon={<QuestionCircleOutlined />} color="orange" style={{ cursor: 'default' }}>
                 目标待确认

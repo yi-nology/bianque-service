@@ -127,3 +127,33 @@ func TestProfileRoundTrip(t *testing.T) {
 		t.Fatalf("存量无 profile 键应读回零值: %q", r2.Profile)
 	}
 }
+
+// TestRenderGuidanceVoiceLight 引导声位轻装（批次二百六十一）：调度引导/元问题/寒暄直答
+// 是对话回复不是报告——markdown 不出 agent 标题/置信度/内部小结（实弹 sess-1010-akyekwwv：
+// 问候收到「运维任务调度Agent」H2+「置信度 medium」机械报告）；非引导声位 answer 档标题
+// 不受影响（TestRenderAnswerProfileFull 钉住）。
+func TestRenderGuidanceVoiceLight(t *testing.T) {
+	r := &Report{
+		AgentName:  AgentGuidance,
+		Domain:     "调度",
+		Profile:    ProfileAnswer,
+		Symptom:    "检测对象：无（寒暄客套，不涉及主机）",
+		Conclusion: "你好！我是扁鹊智能运维平台。",
+		Confidence: ConfidenceMedium,
+		Summary:    "P5 自答：寒暄客套直答",
+		Scope:      "in",
+	}
+	out := RenderView(r, ViewFull)
+	if !strings.HasPrefix(out, "**结论**：") {
+		t.Fatalf("引导声位首行即结论（无 agent H2）: %q", out)
+	}
+	for _, ban := range []string{"## ", "**置信度**", "**小结**", "P5 自答"} {
+		if strings.Contains(out, ban) {
+			t.Fatalf("引导声位不应含 %q: %q", ban, out)
+		}
+	}
+	// 摘要档同契约。
+	if s := RenderView(r, ViewSummary); !strings.HasPrefix(s, "**结论**：") || strings.Contains(s, "**置信度**") {
+		t.Fatalf("摘要档同轻装: %q", s)
+	}
+}

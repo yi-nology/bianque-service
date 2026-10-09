@@ -56,8 +56,13 @@ func TestP5ConceptDegraded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got.FinalReport, "未接入公开资料检索") {
-		t.Fatalf("降级报告应如实说明未接入检索: %s", got.FinalReport)
+	// 话术人话化（批次二百六十一）：如实降级语义保留（检索未接入的诚实声明），配置键
+	// 行话（websearch.base_url/SearXNG）不再进用户面。
+	if !strings.Contains(got.FinalReport, "公开资料检索") || !strings.Contains(got.FinalReport, "请描述具体问题") {
+		t.Fatalf("降级报告应如实说明检索面并给能力引导: %s", got.FinalReport)
+	}
+	if strings.Contains(got.FinalReport, "websearch.base_url") || strings.Contains(got.FinalReport, "SearXNG") {
+		t.Fatalf("配置键行话不应进用户面: %s", got.FinalReport)
 	}
 }
 

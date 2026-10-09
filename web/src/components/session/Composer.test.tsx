@@ -101,6 +101,19 @@ describe('Composer @专家提及（批次二百五十五）', () => {
   });
 });
 
+describe('Composer 目标占位符显示契约（批次二百六十一）', () => {
+  it('非终端态+目标待确认：占位符索取目标', () => {
+    const { r } = mount({ targetPending: true, terminal: false });
+    expect(box(r).placeholder).toContain('回复选项序号，或直接输入目标');
+  });
+
+  it('终端态 target_pending 是潜伏位：占位符不索目标（实弹 sess-1010-akyekwwv）', () => {
+    const { r } = mount({ targetPending: true, terminal: true });
+    expect(box(r).placeholder).toContain('这台机器有新问题？');
+    expect(box(r).placeholder).not.toContain('回复选项序号');
+  });
+});
+
 describe('Composer 会话草稿（批次二百五十四）', () => {
   it('敲入即落盘、重挂载恢复', async () => {
     const { r } = mount();

@@ -13,6 +13,7 @@ import type {
 } from '../types/api';
 import type { ReportView } from '../api/reports';
 import type { UsageTally, WireEvent } from '../types/domain';
+import { isTerminalStatus } from '../utils/sessionStatus';
 import { accumulateUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
 
 // 事件累积上限：超出后丢最老的（回放场景防御长会话内存膨胀）。
@@ -30,8 +31,6 @@ function capEvents(next: WireEvent[]): WireEvent[] {
   return anchors.length > 0 ? [...anchors, ...next.slice(overflow)] : next.slice(overflow);
 }
 
-// 终态词表：进入终态即告别实况观看（打字机只在实况追完一轮后到达的报告上启用，回放秒出）。
-const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
 // 详情重拉合并窗口：一批并发事件只触发一次 GET /sessions/:id。
 const REFETCH_DEBOUNCE_MS = 200;
 
@@ -91,7 +90,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
     set(() => ({
       session: d.session,
       steps: d.steps,
-      liveWatch: !TERMINAL_STATUSES.has(d.session.status),
+      // 进入终态即告别实况观看（打字机只在实况追完一轮后到达的报告上启用，回放秒出）。
+      liveWatch: !isTerminalStatus(d.session.status),
       // 服务端汇总独立记账（覆盖式：最新回包即权威），不并入事件账本——回放事件会在事件账本里再记一遍
       serverUsage: sessionUsageTally(d.session),
     }));

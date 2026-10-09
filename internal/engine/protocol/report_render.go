@@ -8,6 +8,11 @@ import (
 
 // 报告 → Markdown 渲染（控制台/最终报告同一出口）。
 
+// AgentGuidance 调度引导声位 agent 名（guidanceReport 构造器单源，批次二百六十一）：
+// 引导类直答（消歧/链停用/P5 自答/元问题/寒暄）是对话回复不是报告——renderAnswerView
+// 按该名轻装渲染（不出 agent 标题/置信度/内部小结）。
+const AgentGuidance = "运维任务调度Agent"
+
 // stepOrdinalRe 模型自带的步骤编号/列表前缀（"1. "、"2、"、"（3）"、"- "）——模型不总守
 // 协议，Render 侧统一补号，不剥离会叠加成 "1. 1. xxx" 双编号。条件剥离：无前缀的步骤
 // 原样保留，既有输出零漂移。
@@ -159,12 +164,18 @@ func writeEvidenceBlock(b *strings.Builder, r *Report, summary bool) {
 // 由诊断档承接，故此处不渲染 decision 标记。
 func renderAnswerView(r *Report, view ReportView) string {
 	summary := view == ViewSummary
+	// 引导声位轻装（批次二百六十一）：调度引导/元问题/寒暄直答是对话回复——markdown
+	// 不出 agent 标题、置信度与内部小结（小结在 JSON 留运维语义，markdown 只面向用户；
+	// 实弹 sess-1010-akyekwwv：问候收到「运维任务调度Agent」H2+「置信度 medium」机械报告）。
+	guidance := r.AgentName == AgentGuidance
 	var b strings.Builder
-	title := r.AgentName
-	if title == "" {
-		title = "回答报告"
+	if !guidance {
+		title := r.AgentName
+		if title == "" {
+			title = "回答报告"
+		}
+		fmt.Fprintf(&b, "## %s\n\n", title)
 	}
-	fmt.Fprintf(&b, "## %s\n\n", title)
 	fmt.Fprintf(&b, "**结论**：%s\n\n", r.Conclusion)
 
 	writeEvidenceBlock(&b, r, summary)
@@ -189,10 +200,10 @@ func renderAnswerView(r *Report, view ReportView) string {
 		b.WriteString("\n")
 	}
 
-	if r.Confidence != "" {
+	if r.Confidence != "" && !guidance {
 		fmt.Fprintf(&b, "**置信度**：%s\n\n", r.Confidence)
 	}
-	if r.Summary != "" {
+	if r.Summary != "" && !guidance {
 		fmt.Fprintf(&b, "**小结**：%s\n", r.Summary)
 	}
 	return b.String()

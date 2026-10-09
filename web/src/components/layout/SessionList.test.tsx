@@ -244,3 +244,28 @@ describe('SessionHistory 侧栏会话历史', () => {
     expect((third.container.querySelector('.side-history-list') as HTMLElement).scrollTop).toBe(123);
   });
 });
+
+describe('SessionHistory 目标待确认徽标显示契约（批次二百六十一）', () => {
+  beforeAll(() => {
+    window.matchMedia = ((q: string) => ({
+      matches: false, media: q, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, dispatchEvent() { return false; },
+    })) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    cleanup();
+    useSessionStore.setState({ sessions: [], selectedId: null });
+  });
+
+  it('终端态待确认位不挂徽标（实弹 sess-1010-akyekwwv：问候会话 succeeded 仍索主机）', () => {
+    seedStore([fixture({ session_id: 's-term', title: '你好', status: 'succeeded', target_pending: true, host: '', updated_at: new Date().toISOString() })]);
+    const r = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    expect(r.container.textContent).not.toContain('目标待确认');
+  });
+
+  it('非终端态待确认位照旧挂徽标（反问轮中如实显示）', () => {
+    seedStore([fixture({ session_id: 's-live', title: '诊断中', status: 'running', target_pending: true, host: '', updated_at: new Date().toISOString() })]);
+    const r = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    expect(r.container.textContent).toContain('目标待确认');
+  });
+});

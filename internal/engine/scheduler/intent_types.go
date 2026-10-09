@@ -85,12 +85,13 @@ type Decision struct {
 	Clarify    string          `json:"clarify,omitempty"`  // clarify 时的消歧关键词（挂起到会话，供下一轮确定性衔接）
 	Options    []ClarifyOption `json:"options,omitempty"`  // clarify 时的可枚举选项（快捷应答）
 	Reason     string          `json:"reason"`
-	Source     string          `json:"source"`               // keyword|keyword-hard|disambig|fallback|llm|clarify|pinned|mode|handoff|entry|semantic|meta|supervisor|repair_handoff
+	Source     string          `json:"source"`               // keyword|keyword-hard|disambig|fallback|llm|clarify|pinned|mode|handoff|entry|semantic|meta|chitchat|supervisor|repair_handoff
 	Slots      Slots           `json:"slots,omitempty"`      // 意图槽位（plan/action，含来源与证据；空 = 无槽位填充）
 	Arbitrated bool            `json:"arbitrated,omitempty"` // LLM/词表分歧后高优先级词表仲裁胜出（观测计数用）
 	Autonomy   string          `json:"autonomy,omitempty"`   // 自主面调整标记（批次一百六十一）：clarify_auto 消歧自动消解|term_skipped 标准化反问跳过|memory_hint 记忆先读接管
 	Guide      *GuideCard      `json:"guide,omitempty"`      // 接入引导卡（批次一百八十六）：凭证配置构式确定性接引导，卡面随 intent_routed payload 下发
 	Meta       *MetaAnswer     `json:"meta,omitempty"`       // 元问题直答卡（批次二百三十五）：问平台自身的问句确定性直答，卡面随 intent_routed payload 下发
+	Chitchat   *MetaAnswer     `json:"chitchat,omitempty"`   // 寒暄客套直答卡（批次二百六十一）：问候/感谢/道别确定性直答，卡面随 intent_routed payload 下发
 	Trace      []TraceNode     `json:"trace,omitempty"`
 }
 

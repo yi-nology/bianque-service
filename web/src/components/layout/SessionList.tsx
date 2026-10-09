@@ -27,6 +27,7 @@ import { useAssetNav } from '../../store/assetNavStore';
 import type { SessionSummaryView } from '../../types/api';
 import { formatTokens } from '../../utils/usage';
 import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
+import { isTerminalStatus } from '../../utils/sessionStatus';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 
@@ -352,7 +353,8 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                                 >
                                   K8s·{s.cluster}
                                 </Tag>
-                              ) : s.target_pending ? (
+                              ) : s.target_pending && !isTerminalStatus(s.status) ? (
+                                // 终端态隐徽标（批次二百六十一显示契约，同 SessionHeader 口径）。
                                 <Typography.Text style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}>
                                   目标待确认
                                 </Typography.Text>

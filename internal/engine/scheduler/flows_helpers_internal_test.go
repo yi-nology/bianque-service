@@ -22,8 +22,12 @@ func TestGuidanceReportAnswerProfile(t *testing.T) {
 	if !strings.Contains(out, "**结论**：概念/操作方法类问题") {
 		t.Fatalf("结论应直出: %q", out)
 	}
-	if !strings.Contains(out, "**置信度**：medium") || !strings.Contains(out, "**小结**：P5 自答：引导话术") {
-		t.Fatalf("尾注应齐（置信度/小结）: %q", out)
+	// 引导声位轻装（批次二百六十一）：guidance 声位 markdown 不出 agent 标题/置信度/
+	// 内部小结（对话回复不是报告；小结运维语义留 JSON）。
+	for _, ban := range []string{"## ", "**置信度**", "**小结**"} {
+		if strings.Contains(out, ban) {
+			t.Fatalf("引导声位不应含 %q: %q", ban, out)
+		}
 	}
 	// 引导话术的 symptom 是元数据占位（检测对象/接入对象），直答大纲不显形。
 	if strings.Contains(out, "**现象**") || strings.Contains(out, "未决项与置信度") {

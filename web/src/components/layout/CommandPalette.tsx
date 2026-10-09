@@ -22,6 +22,7 @@ import type { AssetView } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { SessionSummaryView } from '../../types/api';
 import { lsGetJSON, lsRemove, lsSetJSON } from '../../utils/localStorage';
+import { isTerminalStatus } from '../../utils/sessionStatus';
 
 const HISTORY_KEY = 'bianque:cmdk-history';
 const HISTORY_MAX = 12;
@@ -180,7 +181,9 @@ export function CommandPalette() {
       ? []
       : sessions.filter((s) => {
           if (!words.length) return true;
-          const hay = `${s.title || ''} ${s.case_id} ${s.host ?? ''} ${s.target_pending ? '目标待确认' : ''}`.toLowerCase();
+          // 检索 hay 与徽标显示同契约（批次二百六十一）：终端态不挂徽标也不可被该词检索。
+          const pending = s.target_pending && !isTerminalStatus(s.status);
+          const hay = `${s.title || ''} ${s.case_id} ${s.host ?? ''} ${pending ? '目标待确认' : ''}`.toLowerCase();
           return words.every((w) => hay.includes(w));
         });
 

@@ -43,11 +43,15 @@ export function TeamsView() {
   const onCreate = async () => {
     const v = await createForm.validateFields();
     try {
-      await createTeam(v.slug.trim(), v.name?.trim() ?? '');
+      const created = await createTeam(v.slug.trim(), v.name?.trim() ?? '');
       message.success('团队已创建');
       setCreateOpen(false);
       createForm.resetFields();
       await load();
+      // 建团即开详情引导（批次二百四十八追加三）：拉人/写人设/挂资产的下一步一眼可见
+      if (created) {
+        setDetailTarget(created);
+      }
     } catch (e) {
       message.error(errMsg(e, '创建失败'));
     }
@@ -119,7 +123,21 @@ export function TeamsView() {
 
   const columns: ColumnsType<TeamView> = [
     { title: 'slug', dataIndex: 'slug', width: 160, render: (s: string) => <code>{s}</code> },
-    { title: '名称', dataIndex: 'name', width: 160 },
+    {
+      title: '名称',
+      dataIndex: 'name',
+      width: 220,
+      render: (v: string, row) => (
+        <div>
+          <div>{v || row.slug}</div>
+          {row.instruction && (
+            <Typography.Text type="secondary" style={{ fontSize: 11 }} ellipsis={{ tooltip: row.instruction }}>
+              人设：{row.instruction}
+            </Typography.Text>
+          )}
+        </div>
+      ),
+    },
     {
       title: '成员',
       dataIndex: 'members',

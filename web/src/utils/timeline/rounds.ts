@@ -1,9 +1,44 @@
 // ── 轮级折叠分段（批次四十一，对标 ZCode ConversationTurnGroup 的 "Worked for Ns"）──
 // 把已收尾轮次的工作明细收成一行可展开的摘要，最终报告与用户气泡永远外露。
 // 收尾判定用原始 session_finished 事件（成功收尾不产 notice 项，items 里看不见）。
-import type { TimelineItem, WireEvent } from '../../types/domain';
+import type { ObservationVM, TimelineItem, WireEvent } from '../../types/domain';
 
 export type RoundStatus = 'succeeded' | 'needs_review' | 'failed' | 'interrupted' | 'live';
+
+// RoundStats 轮汇总计数（批次二百五十三，对标 ZCode "Worked for Ns · M tool uses"）：
+// 从轮内 items 前端派生零后端——工具数=观测流 tool-call 计数（step 与 step-group 两路
+// 归并）、审批数=approval 卡数、tokens=各环节 usage digest 求和（缺 usage 不计）。
+export interface RoundStats {
+  tools: number;
+  approvals: number;
+  tokens: number;
+}
+
+function statsOf(group: TimelineItem[]): RoundStats {
+  const s: RoundStats = { tools: 0, approvals: 0, tokens: 0 };
+  const countObs = (obs: ObservationVM[]) => {
+    for (const o of obs) if (o.type === 'tool-call') s.tools++;
+  };
+  for (const it of group) {
+    switch (it.kind) {
+      case 'step':
+        countObs(it.node.observations);
+        if (it.node.usage) s.tokens += (it.node.usage.prompt || 0) + (it.node.usage.completion || 0);
+        break;
+      case 'step-group':
+        countObs(it.observations);
+        for (const st of it.steps) {
+          countObs(st.observations);
+          if (st.usage) s.tokens += (st.usage.prompt || 0) + (st.usage.completion || 0);
+        }
+        break;
+      case 'approval':
+        s.approvals++;
+        break;
+    }
+  }
+  return s;
+}
 
 export interface RoundSegment {
   kind: 'item' | 'group';
@@ -12,6 +47,7 @@ export interface RoundSegment {
   key: string; // 稳定 React key + 展开态索引（首项事件 id 派生）
   status?: RoundStatus; // live=未收尾（进行中/回放尾段）
   count: number; // 工作明细项数
+  stats?: RoundStats; // 轮汇总计数（折叠头密度行，批次二百五十三）
   startedAt?: string;
   endedAt?: string;
   collapsible: boolean; // succeeded/needs_review 默认收合；failed/interrupted 默认展开；live 不可收合
@@ -60,7 +96,7 @@ export function buildRounds(items: TimelineItem[], finished: WireEvent[]): Round
     if (group.length === 0) return;
     segs.push({
       kind: 'group', items: group, key: `g-${groupKey || `x${segs.length}`}`,
-      status: 'live', count: group.length, startedAt, collapsible: false,
+      status: 'live', count: group.length, stats: statsOf(group), startedAt, collapsible: false,
     });
     group = [];
     groupKey = '';
@@ -71,7 +107,7 @@ export function buildRounds(items: TimelineItem[], finished: WireEvent[]): Round
     const status = roundStatusOf(closer);
     segs.push({
       kind: 'group', items: group, key: `g-${groupKey || `c${closer.id}`}`,
-      status, count: group.length, startedAt, endedAt: closer.occurred_at,
+      status, count: group.length, stats: statsOf(group), startedAt, endedAt: closer.occurred_at,
       collapsible: (status === 'succeeded' || status === 'needs_review') && !groupHasPendingApproval(group),
     });
     group = [];

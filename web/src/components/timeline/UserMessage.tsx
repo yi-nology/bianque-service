@@ -2,11 +2,16 @@
 // 运行中排队注入带状态标签（排队中/接管中 → 已续跑，取消后 → 已取消），
 // 让用户明确感知输入的接收与去向（含随取消作废的出口，治「排队中」永久卡死）。
 // 附件芯片（批次八十三）：payload.attachments 渲染 PaperClip 芯片，点即鉴权下载。
-import { Button, Tag, Typography } from 'antd';
+// 消息操作（批次二百五十三，对标 ZCode 用户消息 hover 动作）：复制 / 编辑重发
+// （重发=预填输入台 composerDraftStore 既有通道——新轮输入非改史，事件不可变纪律）；
+// 只读分享态与系统合成消息不出操作。
+import { Button, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
-import { AimOutlined, PaperClipOutlined, UserOutlined } from '@ant-design/icons';
+import { AimOutlined, EditOutlined, PaperClipOutlined, UserOutlined } from '@ant-design/icons';
 import { downloadFile, humanSize } from '../../api/files';
+import { CopyButton } from '../shared/CopyButton';
+import { useComposerDraftStore } from '../../store/composerDraftStore';
 import type { WireEvent } from '../../types/domain';
 
 const tagStyle = { fontSize: 11, lineHeight: '16px', marginInlineEnd: 0, borderRadius: 4 } as const;
@@ -68,6 +73,7 @@ export function UserMessage({
   dropped,
   removed,
   goalContinuation,
+  readonly = false,
   ev,
 }: {
   text: string;
@@ -77,6 +83,7 @@ export function UserMessage({
   dropped: boolean;
   removed: boolean;
   goalContinuation?: number;
+  readonly?: boolean;
   ev: WireEvent;
 }) {
   const time = fmtClock(ev.occurred_at);
@@ -139,6 +146,20 @@ export function UserMessage({
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
               {time}
             </Typography.Text>
+          )}
+          {!readonly && (
+            <span className="user-msg-actions" style={{ marginLeft: 2, display: 'inline-flex', gap: 2 }}>
+              <CopyButton text={text} tip="复制这条输入" />
+              <Tooltip title="编辑重发（预填输入台，发不发由你定；不改历史事件）">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<EditOutlined />}
+                  aria-label="编辑重发"
+                  onClick={() => useComposerDraftStore.getState().setDraft(text)}
+                />
+              </Tooltip>
+            </span>
           )}
         </div>
         <CollapsibleMessageBody text={text} />

@@ -61,11 +61,29 @@ function jumpKeyOf(it: TimelineItem): string | undefined {
 
 
 // 轮摘要行（折叠态触发器，对标 ZCode "Worked for Ns"）：耗时=轮首到收尾的墙钟差。
+// 批次二百五十三密度行：耗时之外补「N 工具 · N 审批 · Nk tokens」——轮内 items 前端
+// 派生（rounds.ts statsOf），折叠态一眼看清这轮干了什么量级，免展开清点。
 function roundDurationLabel(seg: RoundSegment): string {
   if (!seg.startedAt || !seg.endedAt) return '';
   const ms = Date.parse(seg.endedAt) - Date.parse(seg.startedAt);
   if (!Number.isFinite(ms) || ms <= 0) return '';
   return ` · 耗时 ${Math.max(1, Math.round(ms / 1000))}s`;
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+function roundStatsLabel(seg: RoundSegment): string {
+  const st = seg.stats;
+  if (!st) return '';
+  const parts: string[] = [];
+  if (st.tools > 0) parts.push(`${st.tools} 工具`);
+  if (st.approvals > 0) parts.push(`${st.approvals} 审批`);
+  if (st.tokens > 0) parts.push(`${fmtTokens(st.tokens)} tok`);
+  return parts.length ? ` · ${parts.join(' · ')}` : '';
 }
 
 function roundSummaryItem(seg: RoundSegment, onExpand: () => void): TimelineItemProps {
@@ -81,6 +99,7 @@ function roundSummaryItem(seg: RoundSegment, onExpand: () => void): TimelineItem
         <DownOutlined style={{ fontSize: 10, transform: 'rotate(-90deg)', marginRight: 8 }} />
         {label} · {seg.count} 项
         {roundDurationLabel(seg)}
+        {roundStatsLabel(seg)}
         <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>
           点击展开
         </Typography.Text>
@@ -302,6 +321,7 @@ function toTimelineItem(
             dropped={item.dropped}
             removed={item.removed}
             goalContinuation={item.goalContinuation}
+            readonly={readonly}
             ev={item.ev}
           />,
         ),

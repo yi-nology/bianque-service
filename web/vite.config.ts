@@ -1,9 +1,15 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 // dev 代理：/api → bianque 服务（standalone 默认 8900；cluster 指向 leader 副本或 LB）
 export default defineConfig({
   plugins: [react()],
+  test: {
+    // 全量并发负载假红治理（批一百四十四/一百六十九/二百四十八）：56 文件 jsdom 全开时
+    // 慢渲染超 5s 缺省超时——失败清单逐轮漂移、隔离单跑全绿=纯时序假红。只放宽渲染
+    // 等待窗口，断言失败语义不变（真实回归照样红）。
+    testTimeout: 15000,
+  },
   server: {
     port: 5173,
     proxy: {

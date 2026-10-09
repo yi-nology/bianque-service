@@ -711,7 +711,7 @@ func TestAutomationTeamScope(t *testing.T) {
 	if err := createLocalUser(ctx, db, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if err := teams.AddMember(ctx, "sre", "alice", model.TeamRoleMember); err != nil {
+	if err := teams.AddMember(ctx, "sre", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	sessions := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)

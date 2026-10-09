@@ -89,8 +89,6 @@ type BianqueAPI interface {
 	UpdateTeam(ctx context.Context, req *team.UpdateTeamReq) (r *team.TeamView, err error)
 
 	DeleteTeam(ctx context.Context, req *team.TeamSlugReq) (r *common.EmptyResp, err error)
-	// 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用不回）
-	ListUsers(ctx context.Context) (r *auth.ListUsersView, err error)
 
 	AddTeamMember(ctx context.Context, req *team.TeamMemberReq) (r *team.TeamView, err error)
 	// 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）
@@ -661,14 +659,6 @@ func (p *BianqueAPIClient) DeleteTeam(ctx context.Context, req *team.TeamSlugReq
 	_args.Req = req
 	var _result BianqueAPIDeleteTeamResult
 	if err = p.Client_().Call(ctx, "DeleteTeam", &_args, &_result); err != nil {
-		return
-	}
-	return _result.GetSuccess(), nil
-}
-func (p *BianqueAPIClient) ListUsers(ctx context.Context) (r *auth.ListUsersView, err error) {
-	var _args BianqueAPIListUsersArgs
-	var _result BianqueAPIListUsersResult
-	if err = p.Client_().Call(ctx, "ListUsers", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2051,7 +2041,6 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("TransferOwnership", &bianqueAPIProcessorTransferOwnership{handler: handler})
 	self.AddToProcessorMap("UpdateTeam", &bianqueAPIProcessorUpdateTeam{handler: handler})
 	self.AddToProcessorMap("DeleteTeam", &bianqueAPIProcessorDeleteTeam{handler: handler})
-	self.AddToProcessorMap("ListUsers", &bianqueAPIProcessorListUsers{handler: handler})
 	self.AddToProcessorMap("AddTeamMember", &bianqueAPIProcessorAddTeamMember{handler: handler})
 	self.AddToProcessorMap("SetTeamMemberRole", &bianqueAPIProcessorSetTeamMemberRole{handler: handler})
 	self.AddToProcessorMap("RemoveTeamMember", &bianqueAPIProcessorRemoveTeamMember{handler: handler})
@@ -3406,54 +3395,6 @@ func (p *bianqueAPIProcessorDeleteTeam) Process(ctx context.Context, seqId int32
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("DeleteTeam", thrift.REPLY, seqId); err2 != nil {
-		err = err2
-	}
-	if err2 = result.Write(oprot); err == nil && err2 != nil {
-		err = err2
-	}
-	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
-		err = err2
-	}
-	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
-		err = err2
-	}
-	if err != nil {
-		return
-	}
-	return true, err
-}
-
-type bianqueAPIProcessorListUsers struct {
-	handler BianqueAPI
-}
-
-func (p *bianqueAPIProcessorListUsers) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
-	args := BianqueAPIListUsersArgs{}
-	if err = args.Read(iprot); err != nil {
-		iprot.ReadMessageEnd()
-		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
-		oprot.WriteMessageBegin("ListUsers", thrift.EXCEPTION, seqId)
-		x.Write(oprot)
-		oprot.WriteMessageEnd()
-		oprot.Flush(ctx)
-		return false, err
-	}
-
-	iprot.ReadMessageEnd()
-	var err2 error
-	result := BianqueAPIListUsersResult{}
-	var retval *auth.ListUsersView
-	if retval, err2 = p.handler.ListUsers(ctx); err2 != nil {
-		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ListUsers: "+err2.Error())
-		oprot.WriteMessageBegin("ListUsers", thrift.EXCEPTION, seqId)
-		x.Write(oprot)
-		oprot.WriteMessageEnd()
-		oprot.Flush(ctx)
-		return true, err2
-	} else {
-		result.Success = retval
-	}
-	if err2 = oprot.WriteMessageBegin("ListUsers", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -17792,237 +17733,6 @@ func (p *BianqueAPIDeleteTeamResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIDeleteTeamResult(%+v)", *p)
-
-}
-
-type BianqueAPIListUsersArgs struct {
-}
-
-func NewBianqueAPIListUsersArgs() *BianqueAPIListUsersArgs {
-	return &BianqueAPIListUsersArgs{}
-}
-
-func (p *BianqueAPIListUsersArgs) InitDefault() {
-}
-
-var fieldIDToName_BianqueAPIListUsersArgs = map[int16]string{}
-
-func (p *BianqueAPIListUsersArgs) Read(iprot thrift.TProtocol) (err error) {
-
-	var fieldTypeId thrift.TType
-	var fieldId int16
-
-	if _, err = iprot.ReadStructBegin(); err != nil {
-		goto ReadStructBeginError
-	}
-
-	for {
-		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
-		if err != nil {
-			goto ReadFieldBeginError
-		}
-		if fieldTypeId == thrift.STOP {
-			break
-		}
-		if err = iprot.Skip(fieldTypeId); err != nil {
-			goto SkipFieldTypeError
-		}
-		if err = iprot.ReadFieldEnd(); err != nil {
-			goto ReadFieldEndError
-		}
-	}
-	if err = iprot.ReadStructEnd(); err != nil {
-		goto ReadStructEndError
-	}
-
-	return nil
-ReadStructBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
-ReadFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
-SkipFieldTypeError:
-	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
-
-ReadFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
-ReadStructEndError:
-	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
-}
-
-func (p *BianqueAPIListUsersArgs) Write(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteStructBegin("ListUsers_args"); err != nil {
-		goto WriteStructBeginError
-	}
-	if p != nil {
-	}
-	if err = oprot.WriteFieldStop(); err != nil {
-		goto WriteFieldStopError
-	}
-	if err = oprot.WriteStructEnd(); err != nil {
-		goto WriteStructEndError
-	}
-	return nil
-WriteStructBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
-WriteFieldStopError:
-	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
-WriteStructEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
-}
-
-func (p *BianqueAPIListUsersArgs) String() string {
-	if p == nil {
-		return "<nil>"
-	}
-	return fmt.Sprintf("BianqueAPIListUsersArgs(%+v)", *p)
-
-}
-
-type BianqueAPIListUsersResult struct {
-	Success *auth.ListUsersView `thrift:"success,0,optional"`
-}
-
-func NewBianqueAPIListUsersResult() *BianqueAPIListUsersResult {
-	return &BianqueAPIListUsersResult{}
-}
-
-func (p *BianqueAPIListUsersResult) InitDefault() {
-}
-
-var BianqueAPIListUsersResult_Success_DEFAULT *auth.ListUsersView
-
-func (p *BianqueAPIListUsersResult) GetSuccess() (v *auth.ListUsersView) {
-	if !p.IsSetSuccess() {
-		return BianqueAPIListUsersResult_Success_DEFAULT
-	}
-	return p.Success
-}
-
-var fieldIDToName_BianqueAPIListUsersResult = map[int16]string{
-	0: "success",
-}
-
-func (p *BianqueAPIListUsersResult) IsSetSuccess() bool {
-	return p.Success != nil
-}
-
-func (p *BianqueAPIListUsersResult) Read(iprot thrift.TProtocol) (err error) {
-
-	var fieldTypeId thrift.TType
-	var fieldId int16
-
-	if _, err = iprot.ReadStructBegin(); err != nil {
-		goto ReadStructBeginError
-	}
-
-	for {
-		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
-		if err != nil {
-			goto ReadFieldBeginError
-		}
-		if fieldTypeId == thrift.STOP {
-			break
-		}
-
-		switch fieldId {
-		case 0:
-			if fieldTypeId == thrift.STRUCT {
-				if err = p.ReadField0(iprot); err != nil {
-					goto ReadFieldError
-				}
-			} else if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		default:
-			if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		}
-		if err = iprot.ReadFieldEnd(); err != nil {
-			goto ReadFieldEndError
-		}
-	}
-	if err = iprot.ReadStructEnd(); err != nil {
-		goto ReadStructEndError
-	}
-
-	return nil
-ReadStructBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
-ReadFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
-ReadFieldError:
-	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIListUsersResult[fieldId]), err)
-SkipFieldError:
-	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
-
-ReadFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
-ReadStructEndError:
-	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
-}
-
-func (p *BianqueAPIListUsersResult) ReadField0(iprot thrift.TProtocol) error {
-	_field := auth.NewListUsersView()
-	if err := _field.Read(iprot); err != nil {
-		return err
-	}
-	p.Success = _field
-	return nil
-}
-
-func (p *BianqueAPIListUsersResult) Write(oprot thrift.TProtocol) (err error) {
-	var fieldId int16
-	if err = oprot.WriteStructBegin("ListUsers_result"); err != nil {
-		goto WriteStructBeginError
-	}
-	if p != nil {
-		if err = p.writeField0(oprot); err != nil {
-			fieldId = 0
-			goto WriteFieldError
-		}
-	}
-	if err = oprot.WriteFieldStop(); err != nil {
-		goto WriteFieldStopError
-	}
-	if err = oprot.WriteStructEnd(); err != nil {
-		goto WriteStructEndError
-	}
-	return nil
-WriteStructBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
-WriteFieldError:
-	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
-WriteFieldStopError:
-	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
-WriteStructEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
-}
-
-func (p *BianqueAPIListUsersResult) writeField0(oprot thrift.TProtocol) (err error) {
-	if p.IsSetSuccess() {
-		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
-			goto WriteFieldBeginError
-		}
-		if err := p.Success.Write(oprot); err != nil {
-			return err
-		}
-		if err = oprot.WriteFieldEnd(); err != nil {
-			goto WriteFieldEndError
-		}
-	}
-	return nil
-WriteFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
-WriteFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
-}
-
-func (p *BianqueAPIListUsersResult) String() string {
-	if p == nil {
-		return "<nil>"
-	}
-	return fmt.Sprintf("BianqueAPIListUsersResult(%+v)", *p)
 
 }
 

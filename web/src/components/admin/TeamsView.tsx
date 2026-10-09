@@ -2,13 +2,12 @@
 //（建团/改名/成员/删除）；非 admin=本队视图（myTeams→getTeam），团队长可改名/成员
 // 增删/删空队（后端 requireTeamManager 裁决，前端按钮随角色显隐）。资源（会话/凭证）
 // team 侧引用键=slug。
-import { App as AntApp, Button, Card, Dropdown, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Card, Dropdown, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { DownOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { errMsg } from '../../api/client';
 import { addTeamMember, createTeam, deleteTeam, getTeam, listTeams, myTeams, removeTeamMember, setTeamMemberRole, transferOwnership, updateTeam } from '../../api/teams';
-import { listUsers } from '../../api/auth';
 import type { TeamView } from '../../api/teams';
 import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
@@ -36,8 +35,7 @@ export function TeamsView() {
   const [renameForm] = Form.useForm<{ name: string; instruction?: string }>();
   const [createForm] = Form.useForm<{ slug: string; name: string }>();
   const [memberTarget, setMemberTarget] = useState<TeamView | null>(null);
-  const [memberForm] = Form.useForm<{ username: string; role: 'member' | 'admin' }>();
-  const [userOptions, setUserOptions] = useState<{ label: string; value: string }[]>([]);
+  const [memberForm] = Form.useForm<{ username: string }>();
   const [transferTarget, setTransferTarget] = useState<TeamView | null>(null);
   const [transferForm] = Form.useForm<{ username: string }>();
   const [detailTarget, setDetailTarget] = useState<TeamView | null>(null);
@@ -62,30 +60,14 @@ export function TeamsView() {
   const addMember = async (team: TeamView) => {
     setMemberTarget(team);
     memberForm.resetFields();
-    // 用户名册候选（批次二百四十九，admin 面）：过滤已在队/团队长/创建者——重复加
-    // 在选择器里就消失，不再靠提交后 409 学经验。非 admin 保守持用户名输入（不做
-    // 用户枚举，隐私边界）。
-    if (isAdmin) {
-      try {
-        const [u] = await Promise.all([listUsers()]);
-        const taken = new Set([...(team.members ?? []), ...(team.owners ?? []), team.created_by]);
-        setUserOptions(
-          (u.users ?? [])
-            .filter((x) => !taken.has(x.username))
-            .map((x) => ({ label: `${x.username}（${x.role === 'admin' ? '管理员' : '成员'}）`, value: x.username })),
-        );
-      } catch {
-        setUserOptions([]);
-      }
-    }
   };
 
   const submitMember = async () => {
     if (!memberTarget) return;
     const v = await memberForm.validateFields();
     try {
-      await addTeamMember(memberTarget.slug, v.username.trim(), v.role ?? 'member');
-      message.success(v.role === 'admin' ? `已添加 ${v.username.trim()}（团队管理员）` : '成员已添加');
+      await addTeamMember(memberTarget.slug, v.username.trim());
+      message.success('成员已添加');
       setMemberTarget(null);
       await load();
     } catch (e) {
@@ -370,36 +352,9 @@ export function TeamsView() {
         <Form form={memberForm} layout="vertical">
           <Form.Item
             name="username"
-            label="账号"
-            rules={[{ required: true, message: '请选择或输入账号名' }]}
-            extra={isAdmin ? '候选=全平台账号（已在本队的自动过滤）' : '须为既有账号；团队成员管理不可枚举用户，向管理员确认账号名'}
+            rules={[{ required: true, message: '请输入账号名' }]}
           >
-            {isAdmin ? (
-              <Select
-                showSearch
-                placeholder="搜索并选择账号"
-                options={userOptions}
-                optionFilterProp="label"
-                notFoundContent="无候选账号（都已在队或平台无其他账号）"
-              />
-            ) : (
-              <Input placeholder="账号名（须为既有账号）" />
-            )}
-          </Form.Item>
-          <Form.Item
-            name="role"
-            label="角色"
-            initialValue="member"
-            tooltip="团队管理员：可管理本队成员；角色后续可随时改。提拔管理员需团队长或平台管理员"
-          >
-            <Select
-              options={[
-                { value: 'member', label: '普通成员' },
-                ...(isAdmin || (memberTarget && (memberTarget.owners ?? []).includes(useAuthStore.getState().identity))
-                  ? [{ value: 'admin', label: '团队管理员' }]
-                  : []),
-              ]}
-            />
+            <Input placeholder="账号名（须为既有账号）" />
           </Form.Item>
         </Form>
       </Modal>

@@ -92,9 +92,6 @@ service BianqueAPI {
     common.EmptyResp TransferOwnership(1: team.TransferOwnershipReq req) (api.post="/api/v1/teams/:slug/transfer")
     team.TeamView UpdateTeam(1: team.UpdateTeamReq req) (api.post="/api/v1/teams/:slug/update")
     common.EmptyResp DeleteTeam(1: team.TeamSlugReq req) (api.post="/api/v1/teams/:slug/delete")
-    // 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用不回）
-    auth.ListUsersView ListUsers() (api.get="/api/v1/users")
-
     team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")
 
     // 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）

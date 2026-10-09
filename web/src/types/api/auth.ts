@@ -89,4 +89,3 @@ export interface UserSummaryView {
 export interface ListUsersView {
   users: UserSummaryView[];
 }
-

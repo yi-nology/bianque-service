@@ -69,14 +69,3 @@ struct CreateInviteReq {
 struct RevokeInviteReq {
     1: string code (api.body="code")
 }
-
-// UserSummaryView 用户名册行（批次二百四十九：团队加成员选择器数据源；admin 面，
-// 停用账号不回）。
-struct UserSummaryView {
-    1: string username (api.json="username")
-    2: string role     (api.json="role")
-}
-
-struct ListUsersView {
-    1: list<UserSummaryView> users (api.json="users")
-}

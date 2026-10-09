@@ -30,7 +30,8 @@ v1.1.1 的 Initialize 默认先走 stateless 现代协商（`server/discover` �
 
 ## 激活面
 
-1. **装包**：`bq-markettool install --url <本仓> --pack zentao-mini --api <扁鹊>`。
+1. **装包**：`bianque markettool install zentao-mini --url <本仓>`（实例在本机则 `--api`
+   可省，自动探测；站点常设 `BQMT_HUB_URL=<本仓>` 后 `--url` 亦省）。
 2. **二进制就位**：站点编译 `cd backend && CGO_ENABLED=0 go build -o zentao-mini-mcp ./cmd/mcp`
    并在扁鹊进程 env 钉 `BQ_ZENTAO_MINI_MCP_BIN=<路径>`（缺省展开为空自动剔除并 WARN）。
 3. **MCP 激活**：conf `mcp.servers` 加 `zentao-mini` 同名条目（或控制台 MCP 页激活）。

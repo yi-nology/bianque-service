@@ -1,5 +1,17 @@
 # CHANGELOG — zentao-mini
 
+## 0.2.3（2026-10-09）
+
+- 对齐上游网关 **v1.6.1**（yi-nology/zentao-mini 7210609，215 实弹 v1.6.0 首会话
+  sess-1009-zsyb6euc 双缺陷收口）：+`get_bugs` **closedStartDate/closedEndDate** 关闭
+  日期窗（第三日期域；closed 须搭配 status=closed 或含关闭数据——专家拍板点「736 条
+  已关闭 Bug 无 closedDate 过滤」根治）；`get_bug_actions` **deny 形态显式报错**——
+  pm.kylin.com 站点开启 ZenTao 安全开关后 api-getModel 返回 locate→user-deny-api-getmodel
+  （data 为 JSON 字符串），v1.6.0 解析器静默吞成空表致「0 次流转」误报；v1.6.1 显式
+  报错带修复路径（站点 config/my.php `$config->api->getModel='enable'`）。定向复测
+  sess-1009-ad4pys5e 实证：专家如实转告「该面不可用非数据为空」+改状态字段近似口径。
+  **拍板点**：站点放行 api-getModel 后流转查询即刻可用（零代码改动）。mcp 编目同步。
+
 ## 0.2.2（2026-10-08）
 
 - 对齐上游 zentao-mini 网关 **v1.6.0**（yi-nology/zentao-mini 1f8c443）按日统计与

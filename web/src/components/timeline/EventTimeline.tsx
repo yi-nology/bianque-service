@@ -22,6 +22,7 @@ import type { ChartSpecVM, ObservationVM, TimelineItem } from '../../types/domai
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
 import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
 import { buildStepTree } from '../../utils/stepTree';
+import { buildExecTimeline } from '../../utils/execTimeline';
 import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
 import { AutomationSuggestCard } from './AutomationSuggestCard';
@@ -427,10 +428,14 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   // 关键图表聚合（报告内图表体验）：终态报告卡是纯 Markdown，各环节 plan_report 的
   // charts 只在本步结果里——汇总到报告卡免钻步骤。steps 变化（终态落齐）时重算；
   // 图表按轮归属（批次一百五十七追加，多轮实测）：中间轮报告卡不再挂历史轮图表。
-  const reportCharts = useMemo(
-    () => collectChartsFromSteps(currentRoundSteps(steps, throttledEvents)),
-    [steps, throttledEvents],
-  );
+  // 执行时间线（批次二百六十）：本轮步骤簿记确定性派生，恒排首位——先看「怎么走的」
+  // 再看数据图；不足 2 步不生成（快问快答零噪声）。
+  const reportCharts = useMemo(() => {
+    const roundSteps = currentRoundSteps(steps, throttledEvents);
+    const collected = collectChartsFromSteps(roundSteps);
+    const exec = buildExecTimeline(roundSteps);
+    return exec ? [exec, ...collected] : collected;
+  }, [steps, throttledEvents]);
   // 实况报告增量（SSE 真打字机）：delta 流进行中拼出实况 markdown；权威报告一旦
   // 到达（REST 拉取）即以权威为准（revealed 缓存保证同文秒出无重播）。
   const liveMarkdown = useMemo(

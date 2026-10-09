@@ -596,3 +596,51 @@ func TestOIDCTeamSyncPrune(t *testing.T) {
 		t.Fatal("在队行不应误删")
 	}
 }
+
+// TestCreatorMemberRowLifecycle 创建者成员行收口（批次二百四十六，215 实弹边角）：
+// AddMember 对创建者前置拒绝（不再产生死行）；历史死行（fixture 直插）RemoveMember
+// 可移——团队从此可清空可删；owner 行仍不可移。
+func TestCreatorMemberRowLifecycle(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"boss", "alice"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-c", "收口组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	// 前置拒绝：创建者不可入队
+	if err := teams.AddMember(ctx, "team-c", "boss"); err == nil {
+		t.Fatal("创建者入队应前置拒绝")
+	}
+	// 历史死行（旧语义产物，fixture 直插模拟）：可移
+	if err := repo.AddTeamMemberRole(ctx, db, "team-c", "boss", model.TeamRoleMember, model.TeamMemberSourceManual); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.RemoveMember(ctx, "team-c", "boss"); err != nil {
+		t.Fatalf("创建者普通成员死行应可移: %v", err)
+	}
+	// owner 行仍不可移
+	if err := repo.AddTeamMemberRole(ctx, db, "team-c", "boss", model.TeamRoleOwner, model.TeamMemberSourceManual); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.RemoveMember(ctx, "team-c", "boss"); err == nil {
+		t.Fatal("创建者 owner 行不可移")
+	}
+	if err := teams.RemoveMember(ctx, "team-c", "boss"); err == nil {
+		t.Fatal("owner 行二次移除仍应拒")
+	}
+	// 清理链：删 owner 行走转让外的直删不允许——直插行用 repo 清，验证空队可删
+	if err := db.Where(&model.TeamMember{TeamSlug: "team-c"}).Delete(&model.TeamMember{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.Delete(ctx, "team-c"); err != nil {
+		t.Fatalf("空队应可删: %v", err)
+	}
+}

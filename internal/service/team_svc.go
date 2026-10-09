@@ -137,7 +137,10 @@ type TeamWithMembers struct {
 	Roles   map[string]string `json:"-"`      // 逐人角色（批次二百四十五 admin 档透出；缺 member）
 }
 
-// AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。
+// AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。创建者前置拒绝
+// （批次二百四十六，215 实弹边角收口）：建团者不入成员表（一百一十四设计，IsOwner
+// ∪ CreatedBy 已覆盖其身份）——此前把创建者加成成员行会产生「永不可移」的死行
+//（RemoveMember 的创建者保护会拦住它），团队因此永远清不空删不掉。
 func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) error {
 	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
@@ -145,6 +148,9 @@ func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) erro
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return ekiterrors.NewBadRequestError("username 必填")
+	}
+	if t, err := repo.GetTeam(ctx, s.db, teamSlug); err == nil && t.CreatedBy == username {
+		return ekiterrors.NewBadRequestError("创建者即为团队长（所有权锚点不入成员表），无需重复入队")
 	}
 	if _, err := repo.GetUserByUsername(ctx, s.db, username); err != nil {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("账号不存在: %s", username))
@@ -162,11 +168,20 @@ func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) erro
 // RemoveMember 从团队移除成员（批次一百一十四：owner 角色行与创建者不可移除——
 // 所有权锚点；转让所有权另批）。
 func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) error {
-	if t, err := repo.GetTeam(ctx, s.db, teamSlug); err == nil && t.CreatedBy == username {
-		return ekiterrors.NewForbiddenError("团队创建者不可移除（所有权锚点）")
-	}
-	if role, rerr := repo.MemberRole(ctx, s.db, teamSlug, username); rerr == nil && role == "owner" {
+	if role, rerr := repo.MemberRole(ctx, s.db, teamSlug, username); rerr == nil && role == model.TeamRoleOwner {
 		return ekiterrors.NewForbiddenError("团队长不可移除（先转让所有权）")
+	}
+	// 创建者保护收窄为 owner 行（批次二百四十六）：所有权锚点=Team.CreatedBy 列
+	//（IsOwner 双判第二源），普通成员档的创建者历史死行可移——否则团队永远清不空。
+	if t, err := repo.GetTeam(ctx, s.db, teamSlug); err == nil && t.CreatedBy == username {
+		ok, derr := repo.RemoveTeamMember(ctx, s.db, teamSlug, username)
+		if derr != nil {
+			return derr
+		}
+		if !ok {
+			return ekiterrors.NewNotFoundError(fmt.Sprintf("%s 不是 %s 的成员", username, teamSlug))
+		}
+		return nil
 	}
 	ok, err := repo.RemoveTeamMember(ctx, s.db, teamSlug, username)
 	if err != nil {

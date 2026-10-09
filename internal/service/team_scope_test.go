@@ -644,3 +644,65 @@ func TestCreatorMemberRowLifecycle(t *testing.T) {
 		t.Fatalf("空队应可删: %v", err)
 	}
 }
+
+// TestMySlugsUnion 我的团队候选并集（批次二百四十七）：建团者不入成员表——自建队
+// 须出现在 MySlugs（KB 建档/凭证团队选择/用量切片候选面单源）。
+func TestMySlugsUnion(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"founder", "alice"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-owned", "自建队", "founder"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "team-owned", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	owned := teams.MySlugs(ctx, "founder")
+	if len(owned) != 1 || owned[0] != "team-owned" {
+		t.Fatalf("建团者应见自建队: %v", owned)
+	}
+	member := teams.MySlugs(ctx, "alice")
+	if len(member) != 1 || member[0] != "team-owned" {
+		t.Fatalf("成员应见所在队: %v", member)
+	}
+	// 去重：建团者同时入成员行不双计
+	if err := teams.AddMember(ctx, "team-owned", "founder"); err == nil {
+		t.Fatal("创建者入队应前置拒绝（246）")
+	}
+}
+
+// TestCredentialTeamScopeOwnerWrite 凭证团队档写面 owner 口径（批次二百四十七）：
+// 建团者不入成员表但 IsOwner——与 KB 团队档写面同口径可建本队凭证。
+func TestCredentialTeamScopeOwnerWrite(t *testing.T) {
+	svc, db, _ := newCredSvc(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	svc.SetTeams(teams)
+	ctx := context.Background()
+	for _, u := range []string{"founder2"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-f2", "自建凭证队", "founder2"); err != nil {
+		t.Fatal(err)
+	}
+	founder := Viewer{Identity: "founder2", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
+	row, err := svc.Create(ctx, "ssh", "cred-f2", map[string]string{"address": "10.0.0.9", "username": "ops"}, nil, "founder2", "team", "team-f2", founder)
+	if err != nil {
+		t.Fatalf("建团者（非成员行）建本队凭证应放行: %v", err)
+	}
+	if row.TeamID != "team-f2" {
+		t.Fatalf("team 归属应落: %+v", row)
+	}
+}

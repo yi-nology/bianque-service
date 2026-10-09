@@ -140,7 +140,7 @@ type TeamWithMembers struct {
 // AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。创建者前置拒绝
 // （批次二百四十六，215 实弹边角收口）：建团者不入成员表（一百一十四设计，IsOwner
 // ∪ CreatedBy 已覆盖其身份）——此前把创建者加成成员行会产生「永不可移」的死行
-//（RemoveMember 的创建者保护会拦住它），团队因此永远清不空删不掉。
+// （RemoveMember 的创建者保护会拦住它），团队因此永远清不空删不掉。
 func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) error {
 	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
@@ -240,6 +240,28 @@ func (s *TeamSvc) SlugsOf(ctx context.Context, username string) []string {
 	}
 	slugs, _ := repo.TeamSlugsOf(ctx, s.db, username)
 	return slugs
+}
+
+// MySlugs 前端「我的团队」候选并集（批次二百四十七）：成员表行 ∪ 自建队——建团者
+// 不入成员表（一百一十四设计），此前自建队对 owner 本人在 KB 建档/凭证团队选择/
+// 用量切片等候选面不可见。去重保序（成员行在前）。
+func (s *TeamSvc) MySlugs(ctx context.Context, username string) []string {
+	if s == nil {
+		return nil
+	}
+	mine := s.SlugsOf(ctx, username)
+	owned, _ := repo.TeamSlugsOwnedBy(ctx, s.db, username)
+	seen := make(map[string]bool, len(mine)+len(owned))
+	for _, s2 := range mine {
+		seen[s2] = true
+	}
+	for _, s2 := range owned {
+		if !seen[s2] {
+			seen[s2] = true
+			mine = append(mine, s2)
+		}
+	}
+	return mine
 }
 
 // Get 取单团队（成员管理回显用；不存在 404）。

@@ -3770,7 +3770,7 @@ func RemoveTeamMember(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/teams/mine [GET]
 func MyTeams(ctx context.Context, c *app.RequestContext) {
 	v := viewerOf(c)
-	slugs := deps.Teams.SlugsOf(ctx, v.Identity)
+	slugs := deps.Teams.MySlugs(ctx, v.Identity) // 成员行 ∪ 自建队（批次二百四十七）
 	if slugs == nil {
 		slugs = []string{}
 	}

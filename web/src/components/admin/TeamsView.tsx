@@ -127,14 +127,18 @@ export function TeamsView() {
         // 或本队团队长（后端 requireTeamManager 同档），owner 行不出现。
         const roles = new Map((row.member_rows ?? []).map((r) => [r.username, r.role]));
         const me = useAuthStore.getState().identity;
-        const canChangeRole = isAdmin || (me ? owners.has(me) : false);
+        const myRole = me ? (owners.has(me) ? 'owner' : roles.get(me) ?? '') : '';
+        // 成员管理面（批次二百四十七对齐后端守卫）：owner/团队 admin/全局 admin；
+        // 角色变更仍 owner 档（requireTeamManager 同口径）。
+        const canManageMembers = isAdmin || myRole === 'owner' || myRole === 'admin';
+        const canChangeRole = isAdmin || myRole === 'owner';
         const roleOf = (m: string) => (owners.has(m) ? 'owner' : roles.get(m) ?? 'member');
         return (
           <Space wrap size={4}>
             {(members ?? []).map((m) => {
               const role = roleOf(m);
               const tag = (
-                <Tag key={m} closable={owners.has(m)} onClose={() => void removeMember(row, m)}
+                <Tag key={m} closable={canManageMembers && !owners.has(m)} onClose={() => void removeMember(row, m)}
                   color={role === 'owner' ? 'gold' : role === 'admin' ? 'blue' : undefined}
                   style={role !== 'member' ? undefined : undefined}
                 >
@@ -162,9 +166,11 @@ export function TeamsView() {
                 </Dropdown>
               );
             })}
-            <Button size="small" type="dashed" onClick={() => void addMember(row)}>
-              + 成员
-            </Button>
+            {canManageMembers && (
+              <Button size="small" type="dashed" onClick={() => void addMember(row)}>
+                + 成员
+              </Button>
+            )}
           </Space>
         );
       },

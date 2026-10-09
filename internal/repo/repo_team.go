@@ -117,6 +117,18 @@ func TeamSlugsOf(ctx context.Context, db *gorm.DB, username string) ([]string, e
 	return out, err
 }
 
+// TeamSlugsOwnedBy 用户自建团队 slug 集（建团者不入成员表——MyTeams 并集源，
+// 批次二百四十七前端团队候选补全）。
+func TeamSlugsOwnedBy(ctx context.Context, db *gorm.DB, username string) ([]string, error) {
+	if username == "" {
+		return nil, nil
+	}
+	var out []string
+	err := db.WithContext(ctx).Model(&model.Team{}).
+		Where(&model.Team{CreatedBy: username}).Pluck("slug", &out).Error
+	return out, err
+}
+
 // MemberRole 单成员角色（不在队=空串；批次一百一十四 owner 判定用）。
 func MemberRole(ctx context.Context, db *gorm.DB, teamSlug, username string) (string, error) {
 	var row model.TeamMember

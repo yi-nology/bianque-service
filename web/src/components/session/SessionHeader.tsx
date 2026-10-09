@@ -147,7 +147,9 @@ function TeamTag({ session, readonly }: { session: SessionView; readonly?: boole
   const teams = useTeamInfos(true);
   const { message } = AntApp.useApp();
   const attached = session.team_slug || '';
-  const canManage = !readonly && isAdmin;
+  // 属主亦可挂/摘（后端 CanManage=属主或 admin；非 admin 须本队成员——服务层守卫）
+  const me = useAuthStore.getState().identity;
+  const canManage = !readonly && (isAdmin || (me !== '' && me === session.owner));
   if (!attached && !canManage) return null;
   const change = (slug: string) => {
     void setSessionTeam(session.session_id, slug)

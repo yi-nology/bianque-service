@@ -70,6 +70,7 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithGuardEnabled(cfg.GuardOn()).                                                                            // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
 		WithTodoStore(todoStore).                                                                                   // 批次四十九：跨副本任务清单（nil=缺省进程内）
 		WithMemoryRecall(memoryRecall).                                                                             // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
+		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                            // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
 		WithAudit(policyGate, auditEmit)
 }
 

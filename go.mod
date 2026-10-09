@@ -3,12 +3,13 @@ module git.enjoye.top/enjoydream/bianque
 go 1.27
 
 require (
-	git.enjoye.top/enjoydream/agentkit v0.14.4
+	git.enjoye.top/enjoydream/agentkit v0.14.5
 	git.enjoye.top/enjoydream/ekit v0.34.0
 	github.com/alicebob/miniredis/v2 v2.39.0
 	github.com/apache/thrift v0.13.0
 	github.com/chromedp/chromedp v0.19.1
 	github.com/cloudwego/eino v0.9.21
+	github.com/cloudwego/eino-ext/components/model/openai v0.1.13
 	github.com/cloudwego/hertz v0.10.6
 	github.com/cloudwego/thriftgo v0.4.5
 	github.com/glebarez/sqlite v1.11.0
@@ -75,7 +76,6 @@ require (
 	github.com/chromedp/cdproto v0.157.4 // indirect
 	github.com/clbanning/mxj/v2 v2.5.5 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
-	github.com/cloudwego/eino-ext/components/model/openai v0.1.13 // indirect
 	github.com/cloudwego/eino-ext/libs/acl/openai v0.1.17 // indirect
 	github.com/cloudwego/gopkg v0.2.0 // indirect
 	github.com/cloudwego/netpoll v0.7.5 // indirect

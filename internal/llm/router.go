@@ -368,8 +368,10 @@ func (r *ModelRouter) ModelName(slug string) string {
 // 深度档（未配 deep 档回落快档）；auto/空=既有前缀路由。profile 悬空（档案被删/停用/
 // key 摘除）=静默按既有规则回落，调用侧以 HasProfile 判据发 model_fallback 事件显形。
 // 返回 (model, name)，runner 侧以返回值同时驱动调用与 llm_usage 归因，保证调用与账本同链。
-// 注：当前 agentkit LLM 链无 per-request extra_body 钩子，档位实现为模型链切换而非
-// 供应商 thinking 参数直传（GLM enable_thinking 等，待 agentkit 支持后接入）。
+// 档位实现为模型链切换（deep/fast 角色档）；供应商 thinking 参数直传（GLM
+// enable_thinking / DeepSeek thinking 等）经 agentkit v0.14.5 起的 per-request
+// extra_body 通道可选叠加——见 runner.modelOptionsFor 与 conf llm.*_extra_body，
+// 二者可并用，缺省关=只换链。
 func (r *ModelRouter) Resolve(slug, thinking, profile string) (einomodel.BaseChatModel, string) {
 	st := r.state.Load()
 	if profile != "" && slug != st.judgeSlug {

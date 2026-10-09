@@ -99,6 +99,10 @@ type Runner struct {
 	artifactsBudget int                                                        // 上游产物注入视图总预算字节（批次一百二十七；0=未配置用缺省 120KB，负=不限）
 	memoryRecall    func(sessionID, host, cluster string) string               // 分层记忆召回（批次八十；批次一百一十五加 sessionID 首参——组合根按会话团队上下文分层召回；nil=未装配）
 	spawnSink       SpawnEventSink                                             // spawn 生命周期事件出口（批次二百四十一 R4 笼子四；nil=静默，与 usageSink 同注法）
+	// thinkingExtra/fastExtra per-request 请求体扩展映射（批次二百五十八，conf
+	// llm.thinking_extra_body/fast_extra_body；nil/空=零注入，思考档维持换链实现）。
+	thinkingExtra map[string]any
+	fastExtra     map[string]any
 }
 
 // NewRunner 构造。
@@ -353,6 +357,9 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 报告校验失败后守卫拒重试（「run」段误判变更），环节 failed。
 	cfg := r.buildAgentRunConfig(def, system, model, tools)
 	cfg.RetryAfterMutation = !stepToolsetMutating(tools, readonlyTools)
+	// per-request extra_body（批次二百五十八）：thinking=on/off 档各按 conf 映射下发
+	// provider 扩展字段；judge 链/未配/自动档=零注入（既有换链语义不动）。
+	cfg.ModelOptions = r.modelOptionsFor(def.Slug, req.Thinking)
 
 	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。

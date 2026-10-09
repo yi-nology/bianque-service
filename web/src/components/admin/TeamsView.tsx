@@ -2,7 +2,7 @@
 //（建团/改名/成员/删除）；非 admin=本队视图（myTeams→getTeam），团队长可改名/成员
 // 增删/删空队（后端 requireTeamManager 裁决，前端按钮随角色显隐）。资源（会话/凭证）
 // team 侧引用键=slug。
-import { App as AntApp, Button, Dropdown, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Card, Dropdown, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { DownOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import type { TeamView } from '../../api/teams';
 import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
 import { useAuthStore } from '../../store/authStore';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
 
 export function TeamsView() {
   const { message } = AntApp.useApp();
@@ -216,26 +217,41 @@ export function TeamsView() {
   return (
     <div className="page">
       <Space style={{ marginBottom: 12 }}>
-        {isAdmin && (
-          <Button type="primary" onClick={() => setCreateOpen(true)}>
-            新建团队
-          </Button>
-        )}
+        {/* 建团登录即可（后端批次一百一十四 requireLogin）——按钮此前错挂 isAdmin 门，
+            非 admin 无队时整页空表无任何入口（用户实报「看不到团队」根因，批次二百四十八） */}
+        <Button type="primary" onClick={() => setCreateOpen(true)}>
+          新建团队
+        </Button>
         <Button onClick={() => void load()}>刷新</Button>
         {!isAdmin && (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            本队视图：★ 为团队长（可改名/管理成员/删空队）；建团队=控制台右上角账户菜单入口暂缺，可由管理员代建
+            本队视图：★ 团队长 · ◆ 团队管理员
           </Typography.Text>
         )}
       </Space>
-      <Table<TeamView>
-        rowKey="slug"
-        columns={columns}
-        dataSource={items}
-        loading={loading}
-        pagination={false}
-        size="small"
-      />
+      {!isAdmin && items.length === 0 && !loading ? (
+        <Card>
+          <div style={{ textAlign: 'center', padding: '28px 0' }}>
+            <BianqueEmpty />
+            <Typography.Paragraph type="secondary" style={{ maxWidth: 460, margin: '12px auto 16px' }}>
+              你还没有加入任何团队。创建一个，把会话（挂团共享只读）、凭证与知识库（团队档）、
+              自动化与告警入口（挂团产出落团）、用量报表（团队切片）挂进来，与队友联动。
+            </Typography.Paragraph>
+            <Button type="primary" onClick={() => setCreateOpen(true)}>
+              创建第一个团队
+            </Button>
+          </div>
+        </Card>
+      ) : (
+        <Table<TeamView>
+          rowKey="slug"
+          columns={columns}
+          dataSource={items}
+          loading={loading}
+          pagination={false}
+          size="small"
+        />
+      )}
       <Modal
         title="新建团队"
         open={createOpen}

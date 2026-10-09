@@ -13,6 +13,7 @@ import { useListResource } from '../../hooks/useListResource';
 import { fmtDateTime } from '../../utils/datetime';
 import { useAuthStore } from '../../store/authStore';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { TeamDetailDrawer } from './TeamDetailDrawer';
 
 export function TeamsView() {
   const { message } = AntApp.useApp();
@@ -37,6 +38,7 @@ export function TeamsView() {
   const [memberForm] = Form.useForm<{ username: string }>();
   const [transferTarget, setTransferTarget] = useState<TeamView | null>(null);
   const [transferForm] = Form.useForm<{ username: string }>();
+  const [detailTarget, setDetailTarget] = useState<TeamView | null>(null);
 
   const onCreate = async () => {
     const v = await createForm.validateFields();
@@ -134,9 +136,12 @@ export function TeamsView() {
         const canManageMembers = isAdmin || myRole === 'owner' || myRole === 'admin';
         const canChangeRole = isAdmin || myRole === 'owner';
         const roleOf = (m: string) => (owners.has(m) ? 'owner' : roles.get(m) ?? 'member');
+        // 展示面=owner ∪ 成员行并集（批次二百四十八）：建团者不入成员表，纯成员行渲染
+        // 让「我自己建的队连我都不在」被读成空洞页。
+        const visible = [...new Set([...owners, ...(members ?? [])])];
         return (
           <Space wrap size={4}>
-            {(members ?? []).map((m) => {
+            {visible.map((m) => {
               const role = roleOf(m);
               const tag = (
                 <Tag key={m} closable={canManageMembers && !owners.has(m)} onClose={() => void removeMember(row, m)}
@@ -183,6 +188,9 @@ export function TeamsView() {
       width: 140,
       render: (_, row) => (
         <Space size={4}>
+          <Button size="small" type="link" style={{ padding: 0 }} onClick={() => setDetailTarget(row)}>
+            详情
+          </Button>
           <Button
             size="small"
             onClick={() => {
@@ -252,6 +260,7 @@ export function TeamsView() {
           size="small"
         />
       )}
+      <TeamDetailDrawer team={detailTarget} open={detailTarget != null} onClose={() => setDetailTarget(null)} />
       <Modal
         title="新建团队"
         open={createOpen}
@@ -260,6 +269,9 @@ export function TeamsView() {
         destroyOnClose
       >
         <Form form={createForm} layout="vertical">
+          <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: -4 }}>
+            建团后你是团队长：在成员列拉人，会话/凭证/知识库/自动化均可挂到本队与队友共享（点列表「详情」看联动面）。
+          </Typography.Paragraph>
           <Form.Item
             name="slug"
             rules={[

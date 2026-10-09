@@ -9,7 +9,7 @@
 - **A97 显式 input 覆写断言假红根治**：二四六追加一仅放宽 admitted/consumed 两态，未覆盖
   「行未落库/仍 queued」窗口（8986 全量窗实弹：终态 consumed、content 正确的行在断言时刻
   查空）。改 content-first 重试轮询（状态优先级 admitted>consumed>其他，空则 2s×5），
-  验证点回归 content 语义本身、摘除瞬态状态依赖。
+  验证点回归 content 语义本身、摘除瞬态状态依赖。复跑 8986 **693/0 大满贯**（A97 段 ✅）。
 
 ## [Phase④] - 2026-10-09 · 批次二百四十七 · oo-devops 条目加富（实验诚实收口：混淆降、接管率不动）
 

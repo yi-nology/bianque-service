@@ -120,7 +120,7 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	if emb := semanticEmbedder(cfg); emb != nil {
 		minScore := cfg.Intent.Semantic.MinScore
 		instr := cfg.Intent.Semantic.QueryInstruction
-		if err := intent.SetSemanticFace(emb, minScore, instr); err != nil {
+		if err := setSemanticFaceRetry(func() error { return intent.SetSemanticFace(emb, minScore, instr) }, log); err != nil {
 			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
 			metrics.SetIntentSemanticState("failed") // 配置在但构建失败=静默降级（215 实弹：514-token 条目 413 打死 boot，层关数日仅 WARN）
 		} else if minScore <= 0 {
@@ -180,7 +180,9 @@ func newSemanticEmbedder(cfg *conf.Config) rag.Embedder {
 // applySemanticGov 语义路由层治理热更（设置页保存/boot 重放/reload 重放三路共用）：
 // enabled=false 或 embedding 配置不全 → 卸载语义面（旁路）；否则以新阈值重建（含候选
 // 批量向量化，管理动作低频可接受）。经稳定的 *Scheduler 实例调用——reload 换 Deps 不换
-// 实例，落点恒为当前路由器。
+// 实例，落点恒为当前路由器。装配带瞬态退避重试（setSemanticFaceRetry，批次二百四十九），
+// 终态落 gauge（与 boot 同口径四态——此前 gov 路径不写 state，gauge 只反映 boot 终值，
+// 热更失败静默）。
 func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool, minScore float64, log logx.Logger) {
 	if sched == nil {
 		return
@@ -189,9 +191,64 @@ func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool
 	if enabled {
 		emb = newSemanticEmbedder(cfg)
 	}
-	if err := sched.ApplySemanticFace(emb, minScore, cfg.Intent.Semantic.QueryInstruction); err != nil {
-		log.Warnf("语义面治理热更失败（旁路兜底，不影响路由正确性）: %v", err)
+	instr := cfg.Intent.Semantic.QueryInstruction
+	if emb == nil {
+		_ = sched.ApplySemanticFace(nil, 0, "") // 卸载语义面（旁路）——恒成功路径
+		metrics.SetIntentSemanticState("off")
+		return
 	}
+	if err := setSemanticFaceRetry(func() error { return sched.ApplySemanticFace(emb, minScore, instr) }, log); err != nil {
+		log.Warnf("语义面治理热更失败（旁路兜底，不影响路由正确性）: %v", err)
+		metrics.SetIntentSemanticState("failed")
+	} else if minScore <= 0 {
+		metrics.SetIntentSemanticState("uncalibrated")
+	} else {
+		metrics.SetIntentSemanticState("ok")
+	}
+}
+
+// setSemanticFaceRetry 语义面装配带退避重试（批次二百四十九）：候选批量向量化是单次
+// 网络调用，TEI 瞬断（EOF/连接被拒/超时）会整批打死装配致层静默关闭——215 两回实弹
+// （10-08 514-token 413 属永久错、10-09 TEI 重启撞 EOF 属瞬态错后者本可自愈但当时无重试）。
+// 瞬态错误退避 2s/4s 共 3 次尝试（与 milvus 重索引同款纪律）；永久错误（413 超长/维度
+// 条数不符）不重试直接上抛——重试只拖慢启动且结论不变。返回末次错误（nil=成功）。
+func setSemanticFaceRetry(set func() error, log logx.Logger) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(2*(1<<attempt)) * time.Second) // 2s/4s
+		}
+		err = set()
+		if err == nil {
+			if attempt > 0 {
+				log.Infof("意图语义层退避重试后装配成功（第 %d 次尝试）", attempt+1)
+			}
+			return nil
+		}
+		if !isTransientEmbedErr(err) {
+			return err
+		}
+		log.Warnf("语义面向量化瞬态失败（第 %d 次尝试，退避重试）: %v", attempt+1, err)
+	}
+	return err
+}
+
+// isTransientEmbedErr 装配失败的瞬态判定：网络抖态（EOF/拒连/超时/重置）可自愈重试；
+// 其余（413 超长校验、维度/条数不符=端点或配置故障的确定性形态）不属瞬态。
+func isTransientEmbedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "413") || strings.Contains(msg, "512 tokens") {
+		return false
+	}
+	for _, m := range []string{"EOF", "connection refused", "timeout", "i/o timeout", "connection reset", "Temporary"} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // setupCredentialPlane 凭证平面装配（spec 2026-09-11-credential-plane-design §2）：

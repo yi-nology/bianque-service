@@ -3,6 +3,18 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-09 · 批次二百四十九 · 语义面装配瞬态重试+治理路径 gauge 补齐
+
+### Added
+- **setSemanticFaceRetry**：boot 与治理热更两路共用的装配退避重试——TEI 瞬断（EOF/拒连/超时）
+  2s/4s×3 自愈（10-09 实弹：并行重启 TEI 撞 boot 致层静默关闭，本可自愈但当时无重试）；
+  永久错误（413 超长/条数/维度不符）单次即返不拖启动。
+- **gauge 口径补全**：applySemanticGov 此前不写 `bianque_intent_semantic_state`（gauge 只反映
+  boot 终值、热更失败静默）——现 off/failed/uncalibrated/ok 四态与 boot 同语义齐落。
+
+### Tests
+- 重试三态（瞬态→成功/永久单返/耗尽上抛含退避节奏断言）+ 瞬态判定器 7 例；root 包绿。
+
 ## [Phase④] - 2026-10-09 · 批次二百四十八 · e2e A97 覆写断言时序根治
 
 ### Fixed

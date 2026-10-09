@@ -41,6 +41,7 @@ struct TeamSlugReq {
 struct TeamMemberReq {
     1: required string slug     (api.path="slug")
     2: required string username (api.json="username")
+    3: optional string role     (api.json="role")  // 入队即定档（批次二百四十九）：member 缺省|admin=团队管理员（提拔守卫走 owner 档）；owner 词表拒（唯一通道=所有权转让）
 }
 
 struct MyTeamsView {

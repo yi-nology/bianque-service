@@ -1504,6 +1504,8 @@ func (p *TeamSlugReq) String() string {
 type TeamMemberReq struct {
 	Slug     string `thrift:"slug,1,required" json:"slug,required" path:"slug,required"`
 	Username string `thrift:"username,2,required" form:"username,required" json:"username,required" query:"username,required"`
+	// 入队即定档（批次二百四十九）：member 缺省|admin=团队管理员（提拔守卫走 owner 档）；owner 词表拒（唯一通道=所有权转让）
+	Role *string `thrift:"role,3,optional" form:"role" json:"role,omitempty" query:"role"`
 }
 
 func NewTeamMemberReq() *TeamMemberReq {

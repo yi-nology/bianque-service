@@ -3734,10 +3734,20 @@ func AddTeamMember(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !requireTeamAdmin(ctx, c, req.Slug) {
+	// 入队即定档的守卫分档（批次二百四十九）：提拔团队管理员（role=admin）=owner 档
+	//（requireTeamManager，与角色变更同口径）；团队管理员加人只能 member 档。
+	reqRole := req.GetRole()
+	if reqRole == "" {
+		reqRole = model.TeamRoleMember
+	}
+	if reqRole == model.TeamRoleAdmin {
+		if !requireTeamManager(ctx, c, req.Slug) {
+			return
+		}
+	} else if !requireTeamAdmin(ctx, c, req.Slug) {
 		return
 	}
-	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username); err != nil {
+	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username, reqRole); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -5024,4 +5034,26 @@ func SetSessionPolicyMode(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.SetPolicyModeView{SessionID: sess.SessionID, Mode: sess.PolicyMode})
+}
+
+// ListUsers 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用账号
+// 不回）。分享 token 不配枚举用户。
+// @router /api/v1/users [GET]
+func ListUsers(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	rows, err := deps.Users.List(ctx)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &auth.ListUsersView{Users: make([]*auth.UserSummaryView, 0, len(rows))}
+	for i := range rows {
+		resp.Users = append(resp.Users, &auth.UserSummaryView{Username: rows[i].Username, Role: rows[i].Role})
+	}
+	mw.SuccessResp(c, resp)
 }

@@ -50,6 +50,8 @@ export interface TeamSlugReq {
 export interface TeamMemberReq {
   slug: string;
   username: string;
+  // 入队即定档（批次二百四十九）：member 缺省|admin=团队管理员（提拔守卫走 owner 档）；owner 词表拒（唯一通道=所有权转让）
+  role?: string;
 }
 
 export interface MyTeamsView {

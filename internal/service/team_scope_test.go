@@ -37,13 +37,13 @@ func TestTeamLifecycle(t *testing.T) {
 	if _, err := svc.Create(ctx, "Bad_Slug", "", "boss"); err == nil {
 		t.Fatal("非法 slug 应拒")
 	}
-	if err := svc.AddMember(ctx, "team-a", "alice"); err != nil {
+	if err := svc.AddMember(ctx, "team-a", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.AddMember(ctx, "team-a", "ghost"); err == nil {
+	if err := svc.AddMember(ctx, "team-a", "ghost", model.TeamRoleMember); err == nil {
 		t.Fatal("不存在账号应拒")
 	}
-	if err := svc.AddMember(ctx, "team-a", "alice"); err == nil {
+	if err := svc.AddMember(ctx, "team-a", "alice", model.TeamRoleMember); err == nil {
 		t.Fatal("重复加应拒")
 	}
 	if !svc.IsMember(ctx, "team-a", "alice") || svc.IsMember(ctx, "team-a", "bob") {
@@ -81,8 +81,8 @@ func TestSessionTeamScope(t *testing.T) {
 	if _, err := teams.Create(ctx, "team-a", "平台组", "boss"); err != nil {
 		t.Fatal(err)
 	}
-	_ = teams.AddMember(ctx, "team-a", "alice")
-	_ = teams.AddMember(ctx, "team-a", "bob")
+	_ = teams.AddMember(ctx, "team-a", "alice", model.TeamRoleMember)
+	_ = teams.AddMember(ctx, "team-a", "bob", model.TeamRoleMember)
 
 	// alice 建会话挂团队（属主+成员 ✓）
 	sess, err := sessions.Create(ctx, "incident", "排查", "h1", "", "", "", "", "alice", vAlice)
@@ -152,7 +152,7 @@ func TestCredentialScopeFilter(t *testing.T) {
 	if _, err := teams.Create(ctx, "team-a", "平台组", "boss"); err != nil {
 		t.Fatal(err)
 	}
-	if err := teams.AddMember(ctx, "team-a", "alice"); err != nil {
+	if err := teams.AddMember(ctx, "team-a", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ name, scope, team string }{
@@ -222,7 +222,7 @@ func TestTeamOwnerRole(t *testing.T) {
 		t.Fatal("普通成员不应判 owner")
 	}
 	// 角色入队 + owner 判定
-	if err := svc.AddMember(ctx, "team-o", "carol2"); err != nil {
+	if err := svc.AddMember(ctx, "team-o", "carol2", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.AddTeamMemberRole(ctx, db, "team-o", "dave2", "owner", "manual"); err != nil {
@@ -281,7 +281,7 @@ func TestSyncUserGroups(t *testing.T) {
 	// 二次登录幂等（只增不删、不重复报错）
 	svc.SyncUserGroups(ctx, "oidc-u1", []string{"team-sre"})
 	// 手工加另一成员不受同步影响
-	if err := svc.AddMember(ctx, "team-sre", "oidc-u2"); err != nil {
+	if err := svc.AddMember(ctx, "team-sre", "oidc-u2", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	svc.SyncUserGroups(ctx, "oidc-u1", []string{"team-sre"})
@@ -315,7 +315,7 @@ func TestTransferOwnership(t *testing.T) {
 	if _, err := svc.Create(ctx, "team-tr", "转让组", "tboss"); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.AddMember(ctx, "team-tr", "tnew"); err != nil {
+	if err := svc.AddMember(ctx, "team-tr", "tnew", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	// 非 owner 非 admin 拒（tnew 以 user 角色发起）
@@ -370,7 +370,7 @@ func TestTeamSessionQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := teams.AddMember(ctx, "team-q", "qm"); err != nil {
+	if err := teams.AddMember(ctx, "team-q", "qm", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	admin := Viewer{Identity: "qb", Role: bianqueauth.RoleAdmin}
@@ -449,7 +449,7 @@ func TestCredentialScopeTeamWriteGate(t *testing.T) {
 	if _, err := teams.Create(ctx, "team-a", "平台组", "boss"); err != nil {
 		t.Fatal(err)
 	}
-	if err := teams.AddMember(ctx, "team-a", "alice"); err != nil {
+	if err := teams.AddMember(ctx, "team-a", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	member := Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
@@ -530,7 +530,7 @@ func TestTeamMemberRoleAdmin(t *testing.T) {
 		if err := createLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
-		if err := teams.AddMember(ctx, "team-r", u); err != nil {
+		if err := teams.AddMember(ctx, "team-r", u, model.TeamRoleMember); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -580,7 +580,7 @@ func TestOIDCTeamSyncPrune(t *testing.T) {
 		t.Fatal("同步入队应落两队")
 	}
 	// 手工行 + owner 行豁免样本
-	if err := teams.AddMember(ctx, "ops-a", "carol"); err == nil {
+	if err := teams.AddMember(ctx, "ops-a", "carol", model.TeamRoleMember); err == nil {
 		t.Fatal("重复入队应冲突拒")
 	}
 	teams.SyncUserGroups(ctx, "carol", []string{"ops-a"}) // prune 关：离队行保留
@@ -616,7 +616,7 @@ func TestCreatorMemberRowLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 前置拒绝：创建者不可入队
-	if err := teams.AddMember(ctx, "team-c", "boss"); err == nil {
+	if err := teams.AddMember(ctx, "team-c", "boss", model.TeamRoleMember); err == nil {
 		t.Fatal("创建者入队应前置拒绝")
 	}
 	// 历史死行（旧语义产物，fixture 直插模拟）：可移
@@ -662,7 +662,7 @@ func TestMySlugsUnion(t *testing.T) {
 	if _, err := teams.Create(ctx, "team-owned", "自建队", "founder"); err != nil {
 		t.Fatal(err)
 	}
-	if err := teams.AddMember(ctx, "team-owned", "alice"); err != nil {
+	if err := teams.AddMember(ctx, "team-owned", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
 	owned := teams.MySlugs(ctx, "founder")
@@ -674,7 +674,7 @@ func TestMySlugsUnion(t *testing.T) {
 		t.Fatalf("成员应见所在队: %v", member)
 	}
 	// 去重：建团者同时入成员行不双计
-	if err := teams.AddMember(ctx, "team-owned", "founder"); err == nil {
+	if err := teams.AddMember(ctx, "team-owned", "founder", model.TeamRoleMember); err == nil {
 		t.Fatal("创建者入队应前置拒绝（246）")
 	}
 }
@@ -704,5 +704,69 @@ func TestCredentialTeamScopeOwnerWrite(t *testing.T) {
 	}
 	if row.TeamID != "team-f2" {
 		t.Fatalf("team 归属应落: %+v", row)
+	}
+}
+
+// TestTeamAddMemberRole 入队即定档（批次二百四十九）：member 缺省/admin 直插/
+// owner 词表拒/非法词表拒。
+func TestTeamAddMemberRole(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	teams := NewTeamSvc(db)
+	ctx := context.Background()
+	for _, u := range []string{"boss", "alice", "bob"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-ar", "定档组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "team-ar", "alice", ""); err != nil {
+		t.Fatalf("空 role 应缺省 member: %v", err)
+	}
+	if role, _ := repo.MemberRole(ctx, db, "team-ar", "alice"); role != model.TeamRoleMember {
+		t.Fatalf("缺省应 member: %v", role)
+	}
+	if err := teams.AddMember(ctx, "team-ar", "bob", model.TeamRoleAdmin); err != nil {
+		t.Fatalf("admin 直插应放行: %v", err)
+	}
+	if role, _ := repo.MemberRole(ctx, db, "team-ar", "bob"); role != model.TeamRoleAdmin {
+		t.Fatalf("admin 应落库: %v", role)
+	}
+	if err := teams.AddMember(ctx, "team-ar", "boss", model.TeamRoleAdmin); err == nil {
+		t.Fatal("创建者入队仍应前置拒绝（246）")
+	}
+	if err := teams.AddMember(ctx, "team-ar", "carol", model.TeamRoleOwner); err == nil {
+		t.Fatal("owner 词表应拒（走转让）")
+	}
+}
+
+// TestUserListForPicker 用户名册（批次二百四十九）：停用账号不回、按用户名序。
+func TestUserListForPicker(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewUserSvc(db, 0)
+	ctx := context.Background()
+	disabled := time.Now()
+	for _, u := range []model.User{
+		{Username: "zoe", Role: "user"},
+		{Username: "alice", Role: "admin"},
+		{Username: "gone", Role: "user", DisabledAt: &disabled},
+	} {
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Username != "alice" || rows[1].Username != "zoe" {
+		t.Fatalf("应 2 条按序且停用不回: %+v", rows)
 	}
 }

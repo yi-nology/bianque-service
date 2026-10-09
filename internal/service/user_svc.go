@@ -517,6 +517,14 @@ func (s *UserSvc) checkTokenBudget(ctx context.Context, v Viewer) error {
 	return nil
 }
 
+// List 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面——handler 守卫，
+// 非特权身份不做用户枚举）。停用账号不回（不可入队）。
+func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
+	var out []model.User
+	err := s.db.WithContext(ctx).Where("disabled_at IS NULL").Order("username ASC").Find(&out).Error
+	return out, err
+}
+
 // ── 邀请码管理（admin 面）──
 
 // CreateInvite 生成邀请码（admin-only 由 handler 层守卫）。

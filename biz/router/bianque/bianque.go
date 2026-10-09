@@ -180,6 +180,7 @@ func Register(r *server.Hertz) {
 				_slug0.POST("/update", append(_updateticketsourceMw(), bianque.UpdateTicketSource)...)
 			}
 			_v1.POST("/ticket-sources", append(_createticketsourceMw(), bianque.CreateTicketSource)...)
+			_v1.GET("/users", append(_listusersMw(), bianque.ListUsers)...)
 			_v1.GET("/webhook-sources", append(_listwebhooksourcesMw(), bianque.ListWebhookSources)...)
 			_webhook_sources := _v1.Group("/webhook-sources", _webhook_sourcesMw()...)
 			{

@@ -79,3 +79,14 @@ export interface RevokeInviteReq {
   code: string;
 }
 
+// UserSummaryView 用户名册行（批次二百四十九：团队加成员选择器数据源；admin 面，
+// 停用账号不回）。
+export interface UserSummaryView {
+  username: string;
+  role: string;
+}
+
+export interface ListUsersView {
+  users: UserSummaryView[];
+}
+

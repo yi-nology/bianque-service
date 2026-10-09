@@ -141,7 +141,14 @@ type TeamWithMembers struct {
 // （批次二百四十六，215 实弹边角收口）：建团者不入成员表（一百一十四设计，IsOwner
 // ∪ CreatedBy 已覆盖其身份）——此前把创建者加成成员行会产生「永不可移」的死行
 // （RemoveMember 的创建者保护会拦住它），团队因此永远清不空删不掉。
-func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) error {
+// AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。role 入队即定档
+// （批次二百四十九：member 缺省 | admin=团队管理员；owner 词表拒——唯一通道是所有权
+// 转让）。admin 档提拔的守卫分档在 handler（role=admin 走 requireTeamManager owner 档，
+// 团队管理员加人只能 member）。创建者前置拒绝（批次二百四十六，215 实弹边角收口）：
+// 建团者不入成员表（一百一十四设计，IsOwner ∪ CreatedBy 已覆盖其身份）——此前把
+// 创建者加成成员行会产生「永不可移」的死行（RemoveMember 的创建者保护会拦住它），
+// 团队因此永远清不空删不掉。
+func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username, role string) error {
 	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
 	}
@@ -149,13 +156,19 @@ func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username string) erro
 	if username == "" {
 		return ekiterrors.NewBadRequestError("username 必填")
 	}
+	if role == "" {
+		role = model.TeamRoleMember
+	}
+	if role != model.TeamRoleAdmin && role != model.TeamRoleMember {
+		return ekiterrors.NewBadRequestError("role 非法（member|admin；owner 走所有权转让）: " + role)
+	}
 	if t, err := repo.GetTeam(ctx, s.db, teamSlug); err == nil && t.CreatedBy == username {
 		return ekiterrors.NewBadRequestError("创建者即为团队长（所有权锚点不入成员表），无需重复入队")
 	}
 	if _, err := repo.GetUserByUsername(ctx, s.db, username); err != nil {
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("账号不存在: %s", username))
 	}
-	if err := repo.AddTeamMember(ctx, s.db, teamSlug, username); err != nil {
+	if err := repo.AddTeamMemberRole(ctx, s.db, teamSlug, username, role, model.TeamMemberSourceManual); err != nil {
 		if isDuplicateErr(err) {
 			return ekiterrors.NewConflictError(fmt.Sprintf("%s 已是成员", username))
 		}

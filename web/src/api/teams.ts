@@ -54,8 +54,9 @@ export function deleteTeam(slug: string): Promise<void> {
   return post(`${BASE}/teams/${slug}/delete`, body);
 }
 
-export function addTeamMember(slug: string, username: string): Promise<TeamView> {
-  const body: TeamMemberReq = { slug, username };
+export function addTeamMember(slug: string, username: string, role: 'member' | 'admin' = 'member'): Promise<TeamView> {
+  // role 入队即定档（批次二百四十九）：admin=团队管理员（提拔守卫 owner 档）
+  const body: TeamMemberReq = { slug, username, role };
   return post(`${BASE}/teams/${slug}/members`, body);
 }
 

@@ -62,32 +62,32 @@
       "size": 7235
     },
     "os-basics/io-analysis/agent.yaml": {
-      "sha256": "d7a28974e9d5ecc803279fabd7f0c635ccb919593932d2363e3163fd7c95fe25",
-      "size": 1566
+      "sha256": "b7a8dd4787e60734085b16855dde001cab23a0d38f200f1ea208e6e67f5dd077",
+      "size": 1881
     },
     "os-basics/k8s-health/agent.yaml": {
-      "sha256": "75926f737f759cf696879321792e727b32d5560123adcb1dc3af203ebf2dbcd4",
-      "size": 1848
+      "sha256": "5b642ecfb24f0e95d05d25d40cf3add0b4888c17d76b50a7773a5a08cb36154c",
+      "size": 2046
     },
     "os-basics/memory-analysis/agent.yaml": {
-      "sha256": "32149e3847f137ff42c59ad555dc3b4c3202aa0fd071bbad8290e89b459c910e",
-      "size": 1542
+      "sha256": "326e2a3fdfd45ee9bcfdd1c0e89ab74a40fa222363ccfa9736933977158009b2",
+      "size": 1649
     },
     "os-basics/network-analysis/agent.yaml": {
-      "sha256": "b3cb424a2d6ff692a77326f9ca8618e09b77c8f38eeec4017d3ec802a1558697",
-      "size": 1622
+      "sha256": "00009b7e9029ddc509f0accec798c108259a7d05511890866ed19450701c155f",
+      "size": 2010
     },
     "os-basics/pack.yaml": {
-      "sha256": "f89a40ae37ac2cf0823cf7ad0b3f1c72c9a4bc7bf0f9d45fdf94fc9901bad787",
+      "sha256": "38bd3fe196c37bc9f403877009ec9a0f50726bd34a61a1cb307e3730809c1c63",
       "size": 839
     },
     "os-basics/perf-tuning/agent.yaml": {
-      "sha256": "da5d10ceac953b01a6cf6894b046853e5fb6fed37a639ea278ada9acc38e00fd",
-      "size": 667
+      "sha256": "19f8aa0efcaffcebbc121aa912086316c1bca030df6f493f9a77a1564e8ee914",
+      "size": 1026
     },
     "os-basics/security-assistant/agent.yaml": {
-      "sha256": "4616f1f897f395c586cc24cb46b7914c64c751f3b9e4aac93d7237467860564b",
-      "size": 1290
+      "sha256": "f50ad7c84e066b7c6753828e119719b99e408a3e084533cc6c667abfb8b037c6",
+      "size": 1809
     },
     "os-basics/skills/k8s-node-diagnosis/SKILL.md": {
       "sha256": "0455e2cde62a72c3492ef85ea0b48792a3c5c29166a5d47057401ed2341138f0",
@@ -110,8 +110,8 @@
       "size": 4933
     },
     "os-basics/system-patrol/agent.yaml": {
-      "sha256": "7fb3cf5921f54b71eae67a55c524c6df093c4e13aee02236fec42bf1165d328a",
-      "size": 795
+      "sha256": "ba45b4c663e9fbe46d9d9d18a861155dd8e70c10d6ebcff55ea22832996b9d34",
+      "size": 933
     },
     "zentao-mini/pack.yaml": {
       "sha256": "7e8d37b34b66f21fabda65b08ba5d965dc347708e36c817de3389462ceda8429",

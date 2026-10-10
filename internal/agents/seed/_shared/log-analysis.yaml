@@ -27,6 +27,12 @@ route_keywords:
 - journal
 - 时间线
 - 日志分析
+- syslog
+- rsyslog
+- journalctl
+- journald
+- logrotate
+- audit.log
 domain:
 - 日志
 - 事件时间线
@@ -35,3 +41,16 @@ symptoms:
 - dmesg
 - journal
 - 时间线
+- 日志丢失
+- 日志刷屏
+- 磁盘被日志占满
+- 日志太多
+- 日志查不到
+- 日志没轮转
+- 日志收集失败
+- 日志发不出去
+- 日志文件太大
+- 远程日志不通
+- 日志采集异常
+- 日志服务异常
+- 告警没收到

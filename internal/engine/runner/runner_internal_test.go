@@ -285,6 +285,28 @@ func TestStepToolsetMutating(t *testing.T) {
 	}
 }
 
+// agentrun 内部守卫的只读豁免集（agentkit v0.14.6 NonMutatingTools）：目录注解与
+// 编排面白名单双源合并——工具集含真变更类（RetryAfterMutation=false）时内部 tracker
+// 不再被 run_readonly_command 类「run*」命名误报挡死重试（2026-10-10 Docker 被测体
+// 实弹：memory-analysis 429 后拒重试环节 failed）。
+func TestNonMutatingExempt(t *testing.T) {
+	exempt := nonMutatingExempt(map[string]bool{"run_readonly_command": true})
+	if !exempt["run_readonly_command"] {
+		t.Fatal("目录注解只读工具应进豁免集")
+	}
+	for name := range schedulerReadonlyTools {
+		if !exempt[name] {
+			t.Fatalf("编排面白名单 %s 应进豁免集", name)
+		}
+	}
+	if exempt["run_approved_command"] {
+		t.Fatal("真变更类工具不应进豁免集")
+	}
+	if got := nonMutatingExempt(nil); len(got) != len(schedulerReadonlyTools) {
+		t.Fatalf("nil 注解面应只含白名单: %d", len(got))
+	}
+}
+
 type roFixedName struct{ name string }
 
 func (f roFixedName) Info(_ context.Context) (*schema.ToolInfo, error) {

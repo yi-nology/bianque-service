@@ -5,6 +5,7 @@ package askops
 import (
 	"encoding/json"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -359,7 +360,7 @@ func TestReadonlyHandlerSuccess(t *testing.T) {
 	}
 	// 后缀拼接形态：受审命令 + 组级 2>&1 合并 + 自有标记（重定向不在用户面；
 	// } 前置换行保证组闭合词恒在命令位）
-	want := "{ redis-cli INFO memory\n} 2>&1; echo; echo __BQ_RC_$?"
+	want := "{ redis-cli INFO memory\n} 2>&1; __bqrc=$?; echo; echo __BQ_RC_$__bqrc"
 	if *script != want {
 		t.Fatalf("执行脚本形态不符:\n got %q\nwant %q", *script, want)
 	}
@@ -551,7 +552,7 @@ func TestReadonlyBatchHandler(t *testing.T) {
 	if len(*got) != 1 || len((*got)[0]) != 2 {
 		t.Fatalf("应单连接整批执行 2 条: %v", *got)
 	}
-	if want := "{ redis-cli INFO memory\n} 2>&1; echo; echo __BQ_RC_$?"; (*got)[0][0] != want {
+	if want := "{ redis-cli INFO memory\n} 2>&1; __bqrc=$?; echo; echo __BQ_RC_$__bqrc"; (*got)[0][0] != want {
 		t.Fatalf("脚本形态不符: %q", (*got)[0][0])
 	}
 }
@@ -639,5 +640,33 @@ func TestKubectlConfigViewRawRejected(t *testing.T) {
 func TestKubectlSecretsBehindValueFlag(t *testing.T) {
 	if err := validateReadonly("kubectl get -n prod secrets"); err == nil {
 		t.Fatal("-n prod secrets 应拒（值接旗标后资源词不得漏判）")
+	}
+}
+
+// TestBuildReadonlyScriptRealShellExitCode 真 shell 回归（2026-10-10 假 RC=0 实弹
+// 的盲区补位）：单测桩自造 marker 串，照不见「空行 echo 重置 $?」的 shell 语义——
+// 本机直接跑 sh 断言 parseRCMarker 还原真实退出码（成功/失败/管道末段契约三形态）。
+func TestBuildReadonlyScriptRealShellExitCode(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		want int
+	}{
+		{"true", 0},
+		{"false", 1},
+		{"sh -c 'exit 32'", 32},
+		{"ls /nonexistent-xyz | head -1", 0}, // 管道=末段退出码（POSIX 无 pipefail 契约）
+	}
+	for _, c := range cases {
+		out, err := exec.Command("/bin/sh", "-c", buildReadonlyScript(c.cmd)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("wrapper 自身应恒零退（末尾 echo）: %v (%s)", err, out)
+		}
+		rc, body := parseRCMarker(string(out))
+		if rc == nil || *rc != c.want {
+			t.Errorf("cmd=%q: RC = %v, want %d (body=%q)", c.cmd, rc, c.want, body)
+		}
+		if strings.Contains(body, rcMarker) {
+			t.Errorf("cmd=%q: marker 应被剥离: %q", c.cmd, body)
+		}
 	}
 }

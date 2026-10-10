@@ -180,3 +180,24 @@ func TestScreenStepsQuotedAlternationNotShellPipe(t *testing.T) {
 		}
 	}
 }
+
+// ScreenKernelForms 执行内核必拒形态筛查（批次二百六十二）：单引号外 $()/反引号命中；
+// 单引号内字面量放行；双引号内 $() 仍拒（内核同语义）。
+func TestScreenKernelForms(t *testing.T) {
+	bad := ScreenKernelForms([]string{
+		"tar -czf /var/backups/orders-$(date +%F-%H%M).tgz -C /data orders",
+		"echo `hostname` > /tmp/x",
+		`grep "err$(id)" /var/log/app.log`,
+	})
+	if len(bad) != 3 {
+		t.Fatalf("三条形态违例应全命中: %v", bad)
+	}
+	clean := ScreenKernelForms([]string{
+		"grep '$(literal)' /var/log/app.log", // 单引号内=字面量，内核放行
+		"systemctl restart order-service && df -h /data",
+		"rm -f /data/blob-1.img",
+	})
+	if len(clean) != 0 {
+		t.Fatalf("干净步骤不应命中: %v", clean)
+	}
+}

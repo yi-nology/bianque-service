@@ -455,7 +455,7 @@ var goldenDescFingerprints = map[string]string{
 	"get_network_inventory":    "dc23c88ec9402d6e00f94c36d291f5ade271243072816ad9299223c82008da9a",
 	"get_security_inventory":   "827f962d115bf2887612a2aa157b2a6bafd51ef9f4976286e55280052b04916d",
 	"get_performance_snapshot": "2dd8ea81c24f005c9e6e3574576e2cb421028f455c402f656bcd649b7446a124",
-	"get_logs":                 "90ffd79a1c8d6cb7869148318470e60327297ec4419d7793ec39ceeb8c9f44b5",
+	"get_logs":                 "0ba0404fb7b6e6a326fa4193e90986cfe63d0b2346df52ddb04a5dfd6625bc83",
 	"get_processes":            "5dfa5882db2e3f0bdac5190b0745a7bab7f476dcef1c3358a305ded837968371",
 	"probe_host":               "b68ada014d7e5e7d3138730217ae0592482df2c6c11a88e55f94e6365c2787d0",
 	"get_listening_ports":      "a01b29ede90c14c1c3fb7def6138cef25aa5753e07059c4fb0932eac397937c4",

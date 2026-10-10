@@ -109,3 +109,38 @@ func ScreenSteps(steps []string) (dangerous []string) {
 	}
 	return dangerous
 }
+
+// ScreenKernelForms 执行内核**必拒形态**前置筛查：run_approved_command 的注入守卫
+// 拒绝单引号外的 $( 与反引号（命令替换）——方案带这类形态会过审批、领凭据、到执行
+// 才被打回，白费整轮审批且会话按失败收敛（实弹 2026-10-10 Docker 被测体：备份名
+// tar orders-$(date +%F-%H%M).tgz 在第 3/10 步炸链）。与 ScreenSteps 的灾难黑名单
+// 分工：黑名单=语义灾难永不放行；本筛=形态问题可由方案环节改写自愈（固定文件名/
+// 拆步），提审前拦下反馈重写。单引号内是字面量（守卫放行），双引号内 $() 仍拒。
+func ScreenKernelForms(steps []string) (bad []string) {
+	for _, s := range steps {
+		if reason := kernelFormViolation(s); reason != "" {
+			bad = append(bad, fmt.Sprintf("%s（%s）", s, reason))
+		}
+	}
+	return bad
+}
+
+// kernelFormViolation 单遍扫描：单引号态外命中 $( 或反引号即返回原因（空串=干净）。
+func kernelFormViolation(step string) string {
+	inSingle := false
+	for i := 0; i < len(step); i++ {
+		switch c := step[i]; c {
+		case '\'':
+			inSingle = !inSingle
+		case '`':
+			if !inSingle {
+				return "反引号命令替换——执行内核必拒，改固定字面量或拆步"
+			}
+		case '$':
+			if !inSingle && i+1 < len(step) && step[i+1] == '(' {
+				return "$() 命令替换——执行内核必拒，改固定字面量或拆步"
+			}
+		}
+	}
+	return ""
+}

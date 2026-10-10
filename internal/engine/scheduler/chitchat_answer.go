@@ -30,7 +30,30 @@ var (
 	// chitchatByeRe 道别族：再见/拜拜/晚安/先走了等收尾客套。
 	chitchatByeRe = regexp.MustCompile(
 		`^(再见|拜拜|bye|goodbye|告辞|回见|下次见|晚安|先走了|我先撤|撤了|回聊)`)
+	// chitchatBanterRe 玩笑族（批次二百六十二）：讲笑话/来段子类轻松请求。非首锚定
+	// ——前置语境常见（「工作干完了，给我讲个程序员笑话放松一下」实弹曾落 P5 概念
+	// 守卫冷拒）；动词+量词+笑话/段子构式收窄词面（「报告像笑话一样离谱」无讲述
+	// 动词不命中），≤20 字上限+诉求尾缀排除双保险照旧。
+	chitchatBanterRe = regexp.MustCompile(
+		`(讲|说|来|发)(个|一个|俩|两个)?(冷|程序[员猿])?(笑话|段子)`)
 )
+
+// chitchatJokes 玩笑族轮换段子（按输入 rune 和取模确定性轮换，免状态；平台自我
+// 表达单源在平台代码，同三族话术纪律）。
+var chitchatJokes = []string{
+	"程序员为什么总把万圣节和圣诞节搞混？因为 OCT 31 == DEC 25。",
+	"程序员的老婆让他「买一个面包，如果看到鸡蛋，买十个」——他抱着十个面包回来了：我看到了鸡蛋。",
+	"运维最动听的一句话是「已回滚」，最惊悚的一句是「我就改了个小配置」。",
+}
+
+// chitchatBanterReply 玩笑族直答：轮换段子+切回正题引导。
+func chitchatBanterReply(lower string) string {
+	sum := 0
+	for _, r := range lower {
+		sum += int(r)
+	}
+	return "来个应景的：" + chitchatJokes[sum%len(chitchatJokes)] + " 放松完毕——有主机或集群问题随时说，我马上切回正经模式。"
+}
 
 // chitchatReplies 三族直答话术（平台自我表达，同 meta 直答单源在平台代码，不走 hub 内容
 // 资产）：问候=回礼+自我介绍+能力引导+示例问句；感谢/道别=短客套+再来引导。
@@ -38,15 +61,17 @@ var chitchatReplies = map[string]string{
 	"greet":  "你好！我是扁鹊智能运维平台。可以帮你做：主机故障排查、变更前巡检、安全基线审计、运维问答与通用任务。直接描述问题即可，例如「web-01 负载飙到 8，接口大量超时，帮忙排查」。",
 	"thanks": "不客气！有其他主机或集群问题，随时在本会话继续，或发起新会话。",
 	"bye":    "再见！需要排查、巡检或审计时，随时发起新会话。",
+	// banter 族直答在 chitchatDecision 内经 chitchatBanterReply 轮换生成，不落静态表。
 }
 
 var chitchatFamilyLabel = map[string]string{
 	"greet":  "问候",
 	"thanks": "感谢",
 	"bye":    "道别",
+	"banter": "玩笑",
 }
 
-// chitchatFamily 寒暄族判定：返回族名（greet/thanks/bye），非寒暄返回空串。
+// chitchatFamily 寒暄族判定：返回族名（greet/thanks/bye/banter），非寒暄返回空串。
 func chitchatFamily(lower string) string {
 	switch {
 	case chitchatGreetRe.MatchString(lower):
@@ -55,6 +80,8 @@ func chitchatFamily(lower string) string {
 		return "thanks"
 	case chitchatByeRe.MatchString(lower):
 		return "bye"
+	case chitchatBanterRe.MatchString(lower):
+		return "banter"
 	default:
 		return ""
 	}
@@ -77,10 +104,14 @@ func (s *Scheduler) chitchatDecision(input string) Decision {
 			return Decision{}
 		}
 	}
+	answer := chitchatReplies[family]
+	if family == "banter" {
+		answer = chitchatBanterReply(lower)
+	}
 	return Decision{
 		Priority: "P5", Target: TargetSelf, Source: "chitchat",
 		Reason:   "寒暄客套直答：社交客套不进诊断与巡检编排",
-		Chitchat: &MetaAnswer{Question: input, Answer: chitchatReplies[family]},
+		Chitchat: &MetaAnswer{Question: input, Answer: answer},
 		Trace: []TraceNode{{Layer: "self", Label: "寒暄客套直答", Hit: true, Winner: true,
 			Detail: chitchatFamilyLabel[family] + "族构式命中，零环节零 LLM 直答"}}}
 }

@@ -3,7 +3,10 @@ package llm
 // RetryModel 429 退避重试装饰模型（批次二百二十九，e2e --real 限流毒跑在案）：
 // 配额型供应商（token plan）在突发下返回 429/Throttling——此前一次失败即硬错
 // （会话未收敛级联，552 次 429 实证）。本装饰对 429 形态错误做指数退避重试
-// （2s/4s/8s 共 3 次；ctx 取消即停），其余错误原样透传（breaker/failover 语义不变）。
+// （2s/4s/8s/16s/32s 共 5 次，±25% 抖动；ctx 取消即停），其余错误原样透传
+// （breaker/failover 语义不变）。抖动是并行扇出刚需：故障链多专家同拍撞
+// BurstRate 时，无抖动的等比退避会整队同步重撞（实弹 2026-10-10 Docker 被测体
+// 三轮 429 灭三专家，14s 退避窗不够阿里突发限流恢复）。
 // 包装位=并发治理（GovernorModel）之外：退避等待不占在飞令牌，重试重入时重新排队。
 // 429 判定=错误串含 "429"（agentkit 把 HTTP 状态包进错误串，无结构化码可用）——
 // 误伤面=错误消息恰好含 "429" 字串的非限流错误会多等几轮重试，语义无害。
@@ -11,6 +14,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -20,7 +24,7 @@ import (
 
 // 限流重试参数（全链通用常量；429 重试对生产同样是无害自愈，不做配置面）。
 const (
-	retryMaxRetries = 3
+	retryMaxRetries = 5
 	retryBaseDelay  = 2 * time.Second
 )
 
@@ -64,9 +68,13 @@ func (m *RetryModel) Stream(ctx context.Context, input []*schema.Message, opts .
 // Generate 限流退避透传。
 func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
 	var lastErr error
-	for attempt := 0; attempt <= retryMaxRetries; attempt++ {
+	for attempt := 0; attempt <= m.maxRetries; attempt++ {
 		if attempt > 0 {
-			delay := m.baseDelay << (attempt - 1) // 2s/4s/8s
+			delay := m.baseDelay << (attempt - 1) // 2s/4s/8s/16s/32s
+			// ±25% 抖动：并行扇出的多分支退避不同拍，重入不再整队同步重撞。
+			if jitter := delay / 4; jitter > 0 {
+				delay += time.Duration(rand.Int64N(int64(jitter)*2+1)) - jitter
+			}
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -79,5 +87,5 @@ func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("llm: %s 限流重试耗尽（%d 次）: %w", m.name, retryMaxRetries, lastErr)
+	return nil, fmt.Errorf("llm: %s 限流重试耗尽（%d 次）: %w", m.name, m.maxRetries, lastErr)
 }

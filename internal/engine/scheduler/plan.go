@@ -50,6 +50,15 @@ func (s *Scheduler) maybeSubmitDirectPlan(ctx context.Context, sess *model.Sessi
 	if dangerous := executors.ScreenSteps(final.Recommendation.Steps.Std()); len(dangerous) > 0 {
 		return nil, fmt.Errorf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
 	}
+	// 执行内核必拒形态（$()/反引号）同闸前置：直派路径无重写循环，如实拦截
+	// （放行=过审批后死在执行，白费审批且会话失败收敛，见 ScreenKernelForms 注）。
+	// 闸条件镜像本路径真实执行分支（下方 !RequiresExecution || ModePlan → 只收尾
+	// 不执行）——不会进执行内核的方案不受筛（人工执行 $() 无害）。
+	if final.Recommendation.RequiresExecution && policy.Normalize(sess.PolicyMode) != policy.ModePlan {
+		if bad := executors.ScreenKernelForms(final.Recommendation.Steps.Std()); len(bad) > 0 {
+			return nil, fmt.Errorf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
+		}
+	}
 	if final.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
 		return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
 	}
@@ -154,6 +163,23 @@ func (s *Scheduler) planAndApprove(ctx context.Context, sess *model.Session, inp
 		// 仍为执行侧第二层。
 		if dangerous := executors.ScreenSteps(plan.Recommendation.Steps.Std()); len(dangerous) > 0 {
 			return nil, fmt.Errorf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
+		}
+		// 执行内核必拒形态（$()/反引号命令替换）前置到提审前，但与灾难黑名单不同走
+		// **回喂重写**而非失败收敛——形态问题方案环节可自愈（固定文件名/拆步），
+		// 放行=过审批领凭据后死在执行第 N 步，白费整轮审批且会话 failed（实弹
+		// 2026-10-10 两连：tar 备份名 $(date +%F-%H%M) 在第 3 步炸链；且链路径获批
+		// 即执行——requires_execution=false 的方案照走 heal-execute，A4 实证——闸
+		// 条件镜像 submitForApproval 真实执行分支：仅 ModePlan 获批不执行不受筛）。
+		if policy.Normalize(sess.PolicyMode) != policy.ModePlan {
+			if bad := executors.ScreenKernelForms(plan.Recommendation.Steps.Std()); len(bad) > 0 {
+				if attempt < maxAttempts {
+					reviseNote = "方案含执行内核必拒的命令替换形态（$()/反引号）：" +
+						strings.Join(bad, "；") + "。修订要求：所有步骤不得出现命令替换——" +
+						"备份/输出文件名改固定字面量（不要带时间戳变量），确需时间戳语义的拆成独立 date 步骤"
+					continue
+				}
+				return nil, fmt.Errorf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
+			}
 		}
 		// 执行防线：要真实执行的方案必须有明确目标机——空 host 时 shell_execute 的 host
 		// 参数为空串，远端工具会按"本机"处理，处置动作静默落在 bianque 服务所在机器

@@ -171,8 +171,11 @@ var redisNestedReads = map[string]map[string]bool{
 // （段内未引号 `}` 只可能是参数——出现在 `|` 后命令位的形态已被分段白名单
 // 拒绝）。exit_code 语义 = 管道末段退出码（POSIX sh 无 pipefail，首段失败经
 // 合并后的 stderr 文本可见）。cmd 已过 validateReadonly（无换行/行接续）。
+// RC 必须先存 `__bqrc=$?` 再打空行——空行 echo 自身会重置 $?（实弹 2026-10-10
+// Docker 被测体：mount 权限失败报 __BQ_RC_0，受审执行 10 步 4 败全部假成功、
+// post-verify 10/10 假阳性；单测桩自造 marker 串照不见此 shell 语义坑）。
 func buildReadonlyScript(cmd string) string {
-	return "{ " + cmd + "\n} 2>&1; echo; echo " + rcMarker + "$?"
+	return "{ " + cmd + "\n} 2>&1; __bqrc=$?; echo; echo " + rcMarker + "$__bqrc"
 }
 
 // readTimeoutParam timeout_seconds 入参解析单源（readonly 缺省 30/钳 5-60 与

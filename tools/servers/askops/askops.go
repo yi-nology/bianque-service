@@ -111,7 +111,7 @@ func Register(r *serverkit.Registrar) {
 
 	r.Add(mcp.NewTool("get_logs",
 		serverkit.ReadOnly(),
-		mcp.WithDescription(`Collect filtered logs. Returns journalctl entries at the given priority level within a time window, plus dmesg error-level messages. If a service is given, also returns that unit's recent journal.`),
+		mcp.WithDescription(`Collect filtered logs. Returns journalctl entries at the given priority level within a time window (journal_errors), dmesg error-level messages (dmesg_errors), and a file-log fallback (var_log_recent: recently modified /var/log files with tails — the only evidence source on hosts without journald such as containers; empty journal does not mean no logs). If a service is given, also returns that unit's recent journal (unit_journal) and /var/log file hits for the service name (unit_file_hits).`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("service", mcp.DefaultString(""),
 			mcp.Description("optional systemd unit name (e.g. sshd.service); empty = system journal")),

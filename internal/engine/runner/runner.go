@@ -357,6 +357,14 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 报告校验失败后守卫拒重试（「run」段误判变更），环节 failed。
 	cfg := r.buildAgentRunConfig(def, system, model, tools)
 	cfg.RetryAfterMutation = !stepToolsetMutating(tools, readonlyTools)
+	// agentrun 内部守卫的只读豁免集（agentkit v0.14.6 NonMutatingTools，与
+	// stepToolsetMutating/sideEffectObserver 同口径）：工具集含真变更类工具时
+	// RetryAfterMutation=false 守卫必须留着，但内部 tracker 是纯名字启发式——
+	// run_readonly_command 的「run」段误报变更，首轮合法只读采集即挡死内部重试
+	// （实弹 2026-10-10 Docker 被测体：memory-analysis 429 后拒重试，环节 failed，
+	// 终报收一串限流错误）。豁免集修正判定输入，真变更调用（run_approved_command）
+	// 不在集内、守卫语义不变。
+	cfg.NonMutatingTools = nonMutatingExempt(readonlyTools)
 	// per-request extra_body（批次二百五十八）：thinking=on/off 档各按 conf 映射下发
 	// provider 扩展字段；judge 链/未配/自动档=零注入（既有换链语义不动）。
 	cfg.ModelOptions = r.modelOptionsFor(def.Slug, req.Thinking)
@@ -456,6 +464,19 @@ func stepToolsetMutating(tools []tool.BaseTool, readonlyTools map[string]bool) b
 		}
 	}
 	return false
+}
+
+// nonMutatingExempt 合并两路只读豁免（目录 hints.ReadOnly + 编排面白名单）为
+// agentrun Config.NonMutatingTools 集——内部守卫 tracker 的名字启发式校正输入。
+func nonMutatingExempt(readonlyTools map[string]bool) map[string]bool {
+	exempt := make(map[string]bool, len(readonlyTools)+len(schedulerReadonlyTools))
+	for name := range schedulerReadonlyTools {
+		exempt[name] = true
+	}
+	for name := range readonlyTools {
+		exempt[name] = true
+	}
+	return exempt
 }
 
 // runWithProtocolRetry 协议级重试编排（Run 尾段拆出）：首跑 → ParseReport+Validate；

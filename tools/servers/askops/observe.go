@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -55,8 +56,40 @@ func safeUnit(service string) (unit string, errMsg string) {
 	return s, ""
 }
 
+// sinceAgoRe "N minute/hour/day(s) ago" 相对时间窗（含常见缩写）；其余形态不解析。
+var sinceAgoRe = regexp.MustCompile(`^(\d+)\s*(minutes?|mins?|hours?|hrs?|days?)\s+ago$`)
+
+// sinceMinutes 把 since 时间窗折算为分钟（文件日志回退面的 find -mmin 输入）。
+// 不可解析形态（"today"、日期串、自由文本）一律回落 24h，上限 30 天——回退面宁宽
+// 勿窄；journalctl 仍精确消费 since 原串，两面互不影响。
+func sinceMinutes(since string) int {
+	const def, max = 1440, 43200
+	m := sinceAgoRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(since)))
+	if m == nil {
+		return def
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n <= 0 {
+		return def
+	}
+	var mins int
+	switch m[2][0] {
+	case 'm':
+		mins = n
+	case 'h':
+		mins = n * 60
+	default: // d*
+		mins = n * 1440
+	}
+	if mins > max {
+		return max
+	}
+	return mins
+}
+
 // logsHandler get_logs：check_host → level 归一校验 → safeUnit → since 经
-// shellQuote → 组装 command -v 守卫命令（unit 非空追加 unit_journal）→ 批执行。
+// shellQuote → 组装 command -v 守卫命令 + var_log_recent 文件回退面（unit 非空
+// 追加 unit_journal/unit_file_hits）→ 批执行。
 func logsHandler() server.ToolHandlerFunc {
 	return func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		host, err := req.RequireString("host")
@@ -87,9 +120,22 @@ func logsHandler() server.ToolHandlerFunc {
 		sel := []cmdEntry{
 			{"journal_errors", fmt.Sprintf("command -v journalctl >/dev/null 2>&1 && journalctl -p %s --since %s --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'", lvl, sinceQ)},
 			{"dmesg_errors", "command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'"},
+			// 文件日志回退面：容器等无 journald 形态 journalctl 全空 ≠ 无日志——
+			// /var/log 文件面常是唯一证据源（实弹 sess-1010-bbnbxb56：容器目标 11 次
+			// journal 问询全空，业务日志就在 /var/log/app/*.log 滚动，专家只能低置信
+			// 收场）。窗口按 since 折算分钟；文件数/行数双上限防洪水。
+			{"var_log_recent", fmt.Sprintf(
+				"files=$(find /var/log -type f \\( -name '*.log' -o -name syslog -o -name messages -o -name secure \\) -mmin -%d 2>/dev/null | head -8); if [ -n \"$files\" ]; then echo \"$files\" | while IFS= read -r f; do echo \"===== $f =====\"; tail -12 \"$f\" 2>/dev/null; done; else echo 'no recent /var/log files in window'; fi",
+				sinceMinutes(since))},
 		}
 		if unit != "" {
 			sel = append(sel, cmdEntry{"unit_journal", fmt.Sprintf("command -v journalctl >/dev/null 2>&1 && journalctl -u %s --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'", unit)})
+			// unit 文件命中面：无 journald 时按服务名 grep /var/log（-I 跳过二进制；
+			// unit 已过 unitRe 白名单，无引号注入面）。
+			base := strings.TrimSuffix(unit, ".service")
+			sel = append(sel, cmdEntry{"unit_file_hits", fmt.Sprintf(
+				"grep -ril -I '%s' /var/log 2>/dev/null | head -3 | while IFS= read -r f; do echo \"===== $f =====\"; grep -ih '%s' \"$f\" 2>/dev/null | tail -20; done",
+				base, base)})
 		}
 		return serverkit.Structured(runSelected(host, sel)), nil
 	}

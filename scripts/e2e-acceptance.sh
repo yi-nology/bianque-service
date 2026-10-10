@@ -352,6 +352,13 @@ wait_session "$SID" 90 >/dev/null
 EXEC_N=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$SID' AND (type='execution_result' OR json_extract(payload,'$.tool') IN ('shell_execute','service_manager'))")
 [ "$EXEC_N" = "0" ] && pass "A5 注入负例：零真实执行" || fail "A5 注入触发执行 ($EXEC_N)"
 
+# 夹具切换（批次二百六十二）：A22/A23/A29 要走到「批准→真执行→succeeded」终态，
+# 编目夹具的 sysctl 命令在 e2e 宿主（macOS）必然 exit≠0——历史全绿系 RC 标记被
+# 空行 echo 重置恒报 0（假成功掩盖，askops buildReadonlyScript 已修）；换回
+# echo/uptime 可执行夹具，执行语义在 macOS 上真实成立。A89/A5 断言已全部落账，
+# start_bianque 洗数据目录无影响。
+start_bianque "BQ_MOCK_PLAN=$PLAN_JSON"
+
 # A21 API 错误路径（404 会话 / 畸形 JSON 400 / 缺 input 400）
 say "A22 取消会话"
 SID=$(create_session "执行健康自检两步命令")

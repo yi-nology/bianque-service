@@ -129,37 +129,49 @@ func TestPerfAndPortsHandlers(t *testing.T) {
 // ---- get_logs----
 
 func TestLogsHandler(t *testing.T) {
-	t.Run("默认参数：err + '1 hour ago'，双命令无 unit_journal", func(t *testing.T) {
-		got := withExec(t, []string{"j", "d"}, nil)
+	t.Run("默认参数：err + '1 hour ago'，三命令（journal+dmesg+文件回退面）无 unit 双面", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d", "v"}, nil)
 		text, isErr := callTool(t, logsHandler(), map[string]any{"host": "localhost"})
 		if isErr {
 			t.Fatal("isError 应为 false")
 		}
-		if text != `{"dmesg_errors":"d","journal_errors":"j"}` {
+		if text != `{"dmesg_errors":"d","journal_errors":"j","var_log_recent":"v"}` {
 			t.Fatalf("got %s", text)
 		}
 		wantCmds := []string{
 			"command -v journalctl >/dev/null 2>&1 && journalctl -p err --since '1 hour ago' --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'",
 			"command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'",
+			`files=$(find /var/log -type f \( -name '*.log' -o -name syslog -o -name messages -o -name secure \) -mmin -60 2>/dev/null | head -8); if [ -n "$files" ]; then echo "$files" | while IFS= read -r f; do echo "===== $f ====="; tail -12 "$f" 2>/dev/null; done; else echo 'no recent /var/log files in window'; fi`,
 		}
 		if !reflect.DeepEqual(*got, wantCmds) {
 			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
 		}
 	})
 
-	t.Run("service 非空追加 unit_journal（strip 后进命令）", func(t *testing.T) {
-		got := withExec(t, []string{"j", "d", "u"}, nil)
+	t.Run("service 非空追加 unit_journal+unit_file_hits（strip 后进命令）", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d", "v", "u", "uf"}, nil)
 		text, _ := callTool(t, logsHandler(),
 			map[string]any{"host": "localhost", "service": " nginx.service "})
-		if text != `{"dmesg_errors":"d","journal_errors":"j","unit_journal":"u"}` {
+		if text != `{"dmesg_errors":"d","journal_errors":"j","unit_file_hits":"uf","unit_journal":"u","var_log_recent":"v"}` {
 			t.Fatalf("got %s", text)
 		}
-		if len(*got) != 3 {
-			t.Fatalf("命令数 = %d, want 3", len(*got))
+		if len(*got) != 5 {
+			t.Fatalf("命令数 = %d, want 5", len(*got))
 		}
 		want := "command -v journalctl >/dev/null 2>&1 && journalctl -u nginx.service --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'"
-		if (*got)[2] != want {
-			t.Fatalf("unit_journal 命令 = %s, want %s", (*got)[2], want)
+		if (*got)[3] != want {
+			t.Fatalf("unit_journal 命令 = %s, want %s", (*got)[3], want)
+		}
+		if !strings.Contains((*got)[4], "grep -ril -I 'nginx' /var/log") {
+			t.Fatalf("unit_file_hits 未按服务基名 grep: %s", (*got)[4])
+		}
+	})
+
+	t.Run("since 折算分钟进文件回退面窗口", func(t *testing.T) {
+		got := withExec(t, []string{"j", "d", "v"}, nil)
+		callTool(t, logsHandler(), map[string]any{"host": "localhost", "since": "3 days ago"})
+		if !strings.Contains((*got)[2], "-mmin -4320") {
+			t.Fatalf("3 days ago 应折算 4320 分钟: %s", (*got)[2])
 		}
 	})
 
@@ -226,6 +238,31 @@ func TestLogsHandler(t *testing.T) {
 			t.Fatalf("executor 不应被调用: %v", *got)
 		}
 	})
+}
+
+func TestSinceMinutes(t *testing.T) {
+	cases := []struct {
+		since string
+		want  int
+	}{
+		{"1 hour ago", 60},
+		{"30 minutes ago", 30},
+		{"3 days ago", 4320},
+		{"2 hrs ago", 120},
+		{"45 min ago", 45},
+		{" 6 HOURS AGO ", 360},
+		{"today", 1440},      // 不可解析形态回落 24h
+		{"2025-01-01", 1440}, // 日期串回落 24h
+		{"it's", 1440},       // 自由文本回落 24h
+		{"", 1440},
+		{"0 hours ago", 1440},     // 非正数回落
+		{"99999 days ago", 43200}, // 30 天封顶
+	}
+	for _, c := range cases {
+		if got := sinceMinutes(c.since); got != c.want {
+			t.Errorf("sinceMinutes(%q) = %d, want %d", c.since, got, c.want)
+		}
+	}
 }
 
 // ---- get_processes----

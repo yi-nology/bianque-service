@@ -28,7 +28,7 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.MemoryAtom{}, &model.Attachment{}, &model.QuotaUsage{}, &model.InviteCode{},
 		&model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
-		&model.ImBinding{},
+		&model.ImBinding{}, &model.Setting{},
 	); err != nil {
 		t.Fatal(err)
 	}

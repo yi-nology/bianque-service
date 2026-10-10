@@ -15,6 +15,7 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -222,6 +223,11 @@ func EraseUserData(ctx context.Context, db *gorm.DB, username string) (EraseRepo
 		return nil, "", fmt.Errorf("erase invite used_by: %w", err)
 	}
 
+	// erased 墓名墓碑先落（批272追加一）：改名后旧名查无此人，墓碑让 ResolveRole
+	// 精确收敛 anonymous（而非 fail-open）——旧 token 即刻失效闭环。
+	if err := AppendErasedUser(ctx, db, username); err != nil {
+		return nil, "", fmt.Errorf("erased tombstone: %w", err)
+	}
 	// user 行匿名化保留（审计/台账 actor 字符串可追溯但不指向真人；不可登录）。
 	anonymized := fmt.Sprintf("erased-%d", u.ID)
 	if err := db.WithContext(ctx).Model(&model.User{}).Where("id = ?", u.ID).Updates(map[string]any{
@@ -243,4 +249,44 @@ func AttachmentPathsByCreator(ctx context.Context, db *gorm.DB, username string)
 	err := db.WithContext(ctx).Model(&model.Attachment{}).
 		Where("creator = ?", username).Pluck("path", &paths).Error
 	return paths, err
+}
+
+// ── erased 墓名墓碑（批272追加一）：ResolveRole 的「查无此人」需精确区分
+// 「被删除改名（erased 匿名化）」与「从未有行（CLI -mint 签发的运维 token）」——
+// 前者旧 token 即刻收敛 anonymous（删除权闭环），后者按 claim fail-open（运维面
+// 不被误杀）。墓碑=bq_setting 单键 JSON 名册，ErasedUserData 落名，ResolveRole 查。
+
+// ErasedUsersSettingKey 墓碑名册的 bq_setting 键。
+const ErasedUsersSettingKey = "auth.erased_users"
+
+// AppendErasedUser 落墓碑名（EraseUserData 在改名前行调用；幂等追加）。
+func AppendErasedUser(ctx context.Context, db *gorm.DB, username string) error {
+	names, err := ErasedUsers(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if n == username {
+			return nil
+		}
+	}
+	names = append(names, username)
+	buf, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	return PutSetting(ctx, db, ErasedUsersSettingKey, string(buf))
+}
+
+// ErasedUsers 墓名名册（空=无；损坏容错为空册——墓碑是增强不是依赖）。
+func ErasedUsers(ctx context.Context, db *gorm.DB) ([]string, error) {
+	raw, err := GetSetting(ctx, db, ErasedUsersSettingKey)
+	if err != nil || raw == "" {
+		return nil, err
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(raw), &names); err != nil {
+		return nil, nil
+	}
+	return names, nil
 }

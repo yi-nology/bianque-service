@@ -31,8 +31,11 @@
   旧 token 持续吃旧角色=吊销延迟窗口。现 claim 经 `UserSvc.ResolveRole` 对账覆盖：
   **DB 行=真相源**（升/降档都即时），SetRole 成功即删缓存=本副本即刻生效、跨副本
   收敛 ≤30s（roleCacheTTL）。
-- 降级语义钉死：erased 匿名化改名后查无此人=收敛 anonymous（旧 token 不再携带身份，
-  删除权闭环）；**DB 故障 fail-open 按 claim**（对账不可得时不让 DB 抖动全员掉线）。
+- 降级语义钉死（追加一精确化）：查无此人**精确两档**——在 erased 墓名墓碑里
+  （repo.AppendErasedUser 落 bq_setting 名册，删除改名前先落）=收敛 anonymous
+  （删除权闭环，旧 token 即刻失效）；不在墓碑（CLI -mint 签发的运维 token 等从未有行
+  身份）=按 claim fail-open（运维面不被误杀——A24 形态实弹：首版「查无此人一律
+  anonymous」误杀合法 mint token）。DB 故障同 fail-open；全路径缓存含负结果。
 - 对账走 detached 2s 超时+TTL 缓存（请求热路径不得被 DB 挂死；缓存命中零 DB 跳）。
 
 ### Tests

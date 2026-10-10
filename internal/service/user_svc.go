@@ -636,11 +636,13 @@ func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) 
 	return u, nil
 }
 
-// ResolveRole 全局角色对账（批次二百七十二 即时吊销面）：authn 中间件注入点。
-// 语义：DB 行=真相源覆盖 JWT claim（claim 只是签发时刻快照，TTL 12h 内 SetRole 不
-// 生效的吊销延迟由此消除）；用户已删（erased 匿名化改名后查无此人）=收敛 anonymous
-//（旧 token 不再携带身份）；DB 故障 fail-open 按 claim（对账不可得时不让 DB 抖动
-// 全员掉线）。detached 2s 超时——对账是请求热路径，不得挂死。
+// ResolveRole 全局角色对账（批次二百七十二 即时吊销面；追加一精确化「查无此人」）：
+// authn 中间件注入点。语义：DB 行=真相源覆盖 JWT claim（claim 只是签发时刻快照，
+// TTL 12h 内 SetRole 不生效的吊销延迟由此消除）；**查无此人精确两档**——在 erased
+// 墓名墓碑里（被删除匿名化改名）=收敛 anonymous（删除权闭环，旧 token 即刻失效），
+// 不在墓碑（CLI -mint 签发的运维 token 等从未有行身份）=按 claim fail-open（运维面
+// 不被误杀——262 A24 形态实弹）；DB 故障同 fail-open。detached 2s 超时+全路径缓存
+//（含负结果，CLI token 高频命中零 DB 跳）。
 func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	if s == nil || username == "" {
 		return claimRole
@@ -653,17 +655,29 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	s.roleMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	role := claimRole
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return bianqueauth.RoleAnonymous
+	switch {
+	case err == nil:
+		role = u.Role
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		// 查无此人：墓碑（erased 匿名化）→ anonymous；否则 claim fail-open。
+		if names, nerr := repo.ErasedUsers(ctx, s.db); nerr == nil {
+			for _, n := range names {
+				if n == username {
+					role = bianqueauth.RoleAnonymous
+					break
+				}
+			}
 		}
+	default:
+		// DB 故障 fail-open（对账不可得不让抖动全员掉线）——不缓存，下轮重查。
 		return claimRole
 	}
 	s.roleMu.Lock()
-	s.roleCache[username] = roleCacheEntry{role: u.Role, at: time.Now()}
+	s.roleCache[username] = roleCacheEntry{role: role, at: time.Now()}
 	s.roleMu.Unlock()
-	return u.Role
+	return role
 }
 
 // ── 数据主体权利面（批次二百六十八，GDPR 导出/删除）──
@@ -735,6 +749,9 @@ func (s *UserSvc) EraseUserData(ctx context.Context, v Viewer, username string) 
 	if err != nil {
 		return nil, "", err
 	}
+	s.roleMu.Lock()
+	delete(s.roleCache, username) // 即时吊销（追加一）：旧 token 下轮请求即收敛 anonymous
+	s.roleMu.Unlock()
 	if s.eraseAttachmentFiles != nil && len(paths) > 0 {
 		s.eraseAttachmentFiles(paths)
 	}

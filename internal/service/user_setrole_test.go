@@ -90,7 +90,7 @@ func TestSetRoleGuards(t *testing.T) {
 // SetRole 即时失效/删号收敛 anonymous/DB 故障 fail-open/TTL 过期重查。
 func TestResolveRoleReconcile(t *testing.T) {
 	db := openIsoDB(t)
-	if err := db.AutoMigrate(&model.User{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Setting{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -120,7 +120,10 @@ func TestResolveRoleReconcile(t *testing.T) {
 		t.Fatalf("SetRole 后应即时覆盖 claim: %s", got)
 	}
 
-	// 删号（erased 匿名化改名后查无此人）：收敛 anonymous，旧 token 不再携带身份。
+	// 删号（墓碑+erased 匿名化改名）：收敛 anonymous，旧 token 即刻失效（删除权闭环）。
+	if err := repo.AppendErasedUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Model(&model.User{}).Where("username = ?", "alice").
 		Update("username", "erased-1").Error; err != nil {
 		t.Fatal(err)
@@ -129,7 +132,11 @@ func TestResolveRoleReconcile(t *testing.T) {
 	delete(svc.roleCache, "alice")
 	svc.roleMu.Unlock()
 	if got := svc.ResolveRole("alice", "user"); got != bianqueauth.RoleAnonymous {
-		t.Fatalf("查无此人应收敛 anonymous: %s", got)
+		t.Fatalf("墓碑命中应收敛 anonymous: %s", got)
+	}
+	// 从未有行（CLI -mint 签发的运维 token 形态，A24 实弹）：claim fail-open 不误杀。
+	if got := svc.ResolveRole("e2e-operator", "admin"); got != "admin" {
+		t.Fatalf("未存在身份应按 claim fail-open: %s", got)
 	}
 
 	// TTL 过期重查：调小 TTL 直接测缓存过期路径（包级变量仅测试缩放）。

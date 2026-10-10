@@ -184,3 +184,13 @@ cases:
     input: 磁盘权限不足无法写入
     want_target: specialists/io-analysis
     comment: 批次264 消歧 权限不足 上下文磁盘→io
+  - name: 追加一·k8s镜像拉取ErrImagePull归k8s-health
+    input: pod出现ErrImagePull状态
+    want_target: specialists/k8s-health
+    comment: 批次264追加一 ErrImagePull 入 k8s route_keywords（P2）——docker-ops/k8s-health
+      独立域，k8s 专属状态串不撞 docker 的 docker镜像拉取失败/裸词 symptom
+  - name: 追加一·pod镜像拉取失败归k8s-health
+    input: pod镜像拉取失败
+    want_target: specialists/k8s-health
+    comment: 批次264追加一 pod镜像拉取失败（pod复合）入 k8s route_keywords——与 docker-ops
+      裸词「镜像拉取失败」(P3 symptom) 各管各的，pod 语境确定性归 k8s 不被 docker 抢

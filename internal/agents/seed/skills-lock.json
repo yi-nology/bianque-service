@@ -66,8 +66,8 @@
       "size": 1881
     },
     "os-basics/k8s-health/agent.yaml": {
-      "sha256": "5b642ecfb24f0e95d05d25d40cf3add0b4888c17d76b50a7773a5a08cb36154c",
-      "size": 2046
+      "sha256": "dc4ff3a5c786d3c5d8405557d8aeb163901c7aa7ef9d770bcbb2911b9b2ba2f4",
+      "size": 2101
     },
     "os-basics/memory-analysis/agent.yaml": {
       "sha256": "326e2a3fdfd45ee9bcfdd1c0e89ab74a40fa222363ccfa9736933977158009b2",
@@ -78,7 +78,7 @@
       "size": 2010
     },
     "os-basics/pack.yaml": {
-      "sha256": "38bd3fe196c37bc9f403877009ec9a0f50726bd34a61a1cb307e3730809c1c63",
+      "sha256": "523f9eccf005536fae1e61ba920f3ba55bdec33374556add1b1c16db42975b26",
       "size": 839
     },
     "os-basics/perf-tuning/agent.yaml": {

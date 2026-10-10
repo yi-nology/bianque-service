@@ -257,7 +257,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		beat(ctx)
 		loopTicker(ctx, 15*time.Second, beat)
 	})
-	// 启动孤儿对账（批次二百七十八）：一次性收割「本副本名下+running+最后事件早于进程
+	// 启动孤儿对账（批次二百八十四）：一次性收割「本副本名下+running+最后事件早于进程
 	// 启动」的孤儿会话——上一具进程尸体的在途轮不再等 recover_stall 事件静默（缺省 10m）
 	// 才定性，发版重启后注入立即可续跑（sess-1010 排队死锁根治面）。失败只告警不阻断
 	// 启动：常规恢复循环仍按既有路径兜底。

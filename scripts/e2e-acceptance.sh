@@ -3032,7 +3032,7 @@ curl -s -m 5 -H "${EP_AH}" "$BASE/api/v1/audit-log?action_prefix=diagnostics.&li
 say "A105 轮次生命周期：turn 事件对 + kill -9 孤儿启动对账（独立实例 8974，delay=1500 拉长轮内窗口）"
 start_bianque_at 8974 local "BQ_LLM_MOCK_DELAY_MS=1500"
 A105_SID=$(create_session "系统出现内存OOM告警，排查一下")
-# ① turn_started 认领即落库（轮括号开场，批次二百七十八）
+# ① turn_started 认领即落库（轮括号开场，批次二百八十四）
 A105_GOT=0
 for _ in $(seq 1 150); do
   [ "$(events "$A105_SID" "type='turn_started'")" = "1" ] && { A105_GOT=1; break; }

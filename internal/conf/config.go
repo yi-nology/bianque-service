@@ -125,7 +125,7 @@ type Config struct {
 		// 纯事件静默）。打点间隔 15s——调小须同步评估丢拍余量。心跳存活的他副本名下
 		// running 会话免检（长步骤事件静默不再误收），租约过期名下会话快速回收。
 		LeaseTTL Duration `yaml:"lease_ttl"`
-		// RecoverBootGrace 启动孤儿对账宽限（批次二百七十八）：进程启动即收割「本副本
+		// RecoverBootGrace 启动孤儿对账宽限（批次二百八十四）：进程启动即收割「本副本
 		// 名下+running+最后事件早于进程启动」的孤儿——不等 recover_stall 事件静默，
 		// 消灭发版重启后「会话卡 running+输入排队死锁」窗口（sess-1010 在案）。0=判据
 		// last_event < boot；正值=额外宽限（双进程重叠部署保护垫）；负=关闭启动对账。

@@ -34,7 +34,7 @@ cd "${ROOT}"
 VER="$(git rev-parse --short HEAD)"
 echo "── 部署版本 ${VER}（模式: ${MODE}）"
 
-# ── 发版静默窗（批次二百七十八）──
+# ── 发版静默窗（批次二百八十四）──
 # 杀旧起新前等待在途轮收敛：running 会话清零（或超时）再动容器——硬杀在途轮次是
 # 「会话卡 running + 后继输入排队死锁」的事故面（sess-1010 在案）。探测走 psql 直查
 #（脚本已有该通道，免 JWT）。超时不阻断发版：启动孤儿对账（RecoverBootOrphans）

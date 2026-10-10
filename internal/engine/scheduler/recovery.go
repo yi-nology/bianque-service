@@ -33,7 +33,7 @@ func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
 	defer dcancel()
 	_ = repo.SetSessionFinal(dctx, s.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error(), nil)
 	_, _ = repo.UpdateSessionStatus(dctx, s.d().DB, sess.SessionID, "", model.SessionFailed)
-	// 轮括号收口（批次二百七十八）：panic 出口的 turn_ended 由本路径关闭（HandleTask 的
+	// 轮括号收口（批次二百八十四）：panic 出口的 turn_ended 由本路径关闭（HandleTask 的
 	// defer 对 ("", nil) 返回静默，避免与本处双写）。
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "panic", "error": perr.Error()})
@@ -215,7 +215,7 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 	return nil
 }
 
-// RecoverBootOrphans 启动孤儿对账（批次二百七十八，sess-1010 发版重启卡死在案的根治面）：
+// RecoverBootOrphans 启动孤儿对账（批次二百八十四，sess-1010 发版重启卡死在案的根治面）：
 // 进程启动即替代同 instanceID 的上一具尸体——此刻名下 running 会话定义性地是孤儿（上一
 // 进程已死，不会再产出任何事件），无须等 recoverStall 事件静默（缺省 10m）才定性。旧路径
 // 下这段窗口正是「后继输入排队死锁」的体验来源：会话卡 running、注入只进队列无人消费。
@@ -265,7 +265,7 @@ func (s *Scheduler) RecoverBootOrphans(ctx context.Context) error {
 
 // reclaimInterrupted 中断会话的统一收敛体（RecoverInterrupted 事件静默路径与
 // RecoverBootOrphans 启动对账路径共用）：failed 终态+恢复说明报告+排队明示结算+悬挂环节
-// 收敛+turn_ended 轮括号关闭+session_finished 事件（批次二百七十八收编）。by=恢复路径
+// 收敛+turn_ended 轮括号关闭+session_finished 事件（批次二百八十四收编）。by=恢复路径
 // 标识（recovery|recovery:dead-lease|recovery:dead-owner|boot-reconcile）。返回 false=
 // 他方已处理（条件迁移零行）。
 func (s *Scheduler) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
@@ -365,7 +365,7 @@ func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, fin
 	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded, finalMD, &finalJSON); ferr != nil {
 		s.logf("恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
-	// 轮括号收口（批次二百七十八）：恢复重入的成功收尾同样关闭原 HandleTask 认领的开放轮。
+	// 轮括号收口（批次二百八十四）：恢复重入的成功收尾同样关闭原 HandleTask 认领的开放轮。
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info",
 		map[string]any{"status": model.SessionSucceeded, "closed_by": "recovery"})
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
@@ -377,7 +377,7 @@ func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, fin
 func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
 	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
 	s.settleOrphanRunningSteps(ctx, sess)
-	// 轮括号收口（批次二百七十八）：审批恢复路径的失败收敛同样关闭开放轮。
+	// 轮括号收口（批次二百八十四）：审批恢复路径的失败收敛同样关闭开放轮。
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "recovery", "error": err.Error()})
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})

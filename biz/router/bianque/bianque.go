@@ -243,6 +243,10 @@ func Register(r *server.Hertz) {
 				}
 			}
 			{
+				_diagnostics := _v1.Group("/diagnostics", _diagnosticsMw()...)
+				_diagnostics.GET("/bundle", append(_getdiagnosticsbundleMw(), bianque.GetDiagnosticsBundle)...)
+			}
+			{
 				_evals := _v1.Group("/evals", _evalsMw()...)
 				_evals.GET("/runs", append(_listevalrunsMw(), bianque.ListEvalRuns)...)
 				_runs := _evals.Group("/runs", _runsMw()...)

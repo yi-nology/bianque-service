@@ -502,6 +502,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("acquire sql.DB: %w", err)
 	}
 
+	// 一键诊断包（批次二百七十五）：售后/支持取证单 JSON。配置摘要白名单手工收
+	//（脱敏红线：不整配置序列化——URL/密钥引用一律不进包）。
+	diagSvc := service.NewDiagSvc(db, version)
+	diagSvc.SetConfigSummary(map[string]any{
+		"mode": cfg.Mode, "storage_mode": cfg.Storage.Mode,
+		"auth_enabled": cfg.AuthEnabled(), "isolation_enabled": cfg.IsolationEnabled(),
+		"access_log_enabled": cfg.AccessLogOn(), "audit_enabled": cfg.AuditOn(),
+		"audit_forward_webhook": cfg.Audit.Forward.WebhookURL != "", "audit_forward_syslog": cfg.Audit.Forward.SyslogAddr != "",
+		"mcp_servers": len(cfg.MCP.Servers), "register_disabled": cfg.Auth.RegisterDisabled,
+		"events_retention_days": cfg.Events.RetentionDays, "audit_retention_days": cfg.Audit.RetentionDays,
+	})
+
 	// 管理操作审计面（批次二百六十六）：bq_audit_log 防篡改哈希链+SIEM 外发。
 	// audit.enable=false → nil（各 svc SetAudit 注入 nil-safe no-op，端点 403 明示）。
 	var auditSvc *service.AuditSvc
@@ -514,6 +526,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			SyslogNetwork: cfg.Audit.Forward.SyslogNetwork,
 		}).SetWarn(log.Warnf)
 	}
+	diagSvc.SetAudit(auditSvc)
 
 	credReg, credStore, credStager, credKey, err := setupCredentialPlane(cfg, app, db, log)
 	if err != nil {
@@ -1338,7 +1351,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		kbPlane.FlywheelCap = 5 // 与 background.go 飞轮闸缺省一致（单源挂账=拆常量共享）
 	}
 	bianquehandlers.Init(bianquehandlers.Deps{
-		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc,
+		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc, Diag: diagSvc,
 		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),

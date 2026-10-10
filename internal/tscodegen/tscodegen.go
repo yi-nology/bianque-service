@@ -26,7 +26,8 @@ import (
 var DomainOf = map[string]string{
 	"accesslog": "accesslog", "alert": "alert", "approval": "approvals", "artifact": "artifact",
 	"audit": "audit", "auth": "auth", "automation": "automation", "brain": "brain", "chain": "chains",
-	"common": "common", "credential": "credentials", "eval": "evals", "expert": "experts",
+	"common": "common", "credential": "credentials", "diagnostics": "diagnostics",
+	"eval": "evals", "expert": "experts",
 	"feedback": "feedback", "file": "file", "im": "im", "knowledge": "knowledge",
 	"lineage": "lineage", "mcp": "mcp", "memory": "memory", "overview": "overview",
 	"plugin": "plugins", "session": "sessions", "settings": "settings", "skill": "skills",

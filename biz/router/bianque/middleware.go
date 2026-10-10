@@ -1282,3 +1282,13 @@ func _exportuserdataMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _diagnosticsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getdiagnosticsbundleMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

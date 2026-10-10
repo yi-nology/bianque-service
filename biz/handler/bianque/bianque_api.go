@@ -36,6 +36,7 @@ import (
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	credential "git.enjoye.top/enjoydream/bianque/biz/model/credential"
+	diagnostics "git.enjoye.top/enjoydream/bianque/biz/model/diagnostics"
 	eval "git.enjoye.top/enjoydream/bianque/biz/model/eval"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	feedback "git.enjoye.top/enjoydream/bianque/biz/model/feedback"
@@ -5284,5 +5285,31 @@ func EraseUserData(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &auth.UserDataEraseView{
 		Username: req.Username, AnonymizedAs: anonymized,
 		TotalRows: total, Report: string(reportBuf),
+	})
+}
+
+// GetDiagnosticsBundle 一键诊断包（批次二百七十五；admin-only，售后/支持取证）。
+// bundle 为全量诊断 JSON 字符串（脱敏红线见 service/diag_svc.go）。
+// @router /api/v1/diagnostics/bundle [GET]
+func GetDiagnosticsBundle(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if deps.Diag == nil {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("诊断面未装配"))
+		return
+	}
+	bundle, err := deps.Diag.Bundle(ctx, operatorOf(c))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &diagnostics.DiagnosticsBundleView{
+		GeneratedAt: bundle["generated_at"].(string), Bundle: string(raw),
 	})
 }

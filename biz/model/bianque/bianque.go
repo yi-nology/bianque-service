@@ -16,6 +16,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	"git.enjoye.top/enjoydream/bianque/biz/model/common"
 	"git.enjoye.top/enjoydream/bianque/biz/model/credential"
+	"git.enjoye.top/enjoydream/bianque/biz/model/diagnostics"
 	"git.enjoye.top/enjoydream/bianque/biz/model/eval"
 	"git.enjoye.top/enjoydream/bianque/biz/model/expert"
 	"git.enjoye.top/enjoydream/bianque/biz/model/feedback"
@@ -97,6 +98,8 @@ type BianqueAPI interface {
 	ExportUserData(ctx context.Context, req *auth.UserDataEraseReq) (r *auth.UserDataExportView, err error)
 
 	EraseUserData(ctx context.Context, req *auth.UserDataEraseReq) (r *auth.UserDataEraseView, err error)
+	// 一键诊断包（批次二百七十五；admin-only，售后/支持取证）
+	GetDiagnosticsBundle(ctx context.Context) (r *diagnostics.DiagnosticsBundleView, err error)
 
 	AddTeamMember(ctx context.Context, req *team.TeamMemberReq) (r *team.TeamView, err error)
 	// 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）
@@ -713,6 +716,14 @@ func (p *BianqueAPIClient) EraseUserData(ctx context.Context, req *auth.UserData
 	_args.Req = req
 	var _result BianqueAPIEraseUserDataResult
 	if err = p.Client_().Call(ctx, "EraseUserData", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) GetDiagnosticsBundle(ctx context.Context) (r *diagnostics.DiagnosticsBundleView, err error) {
+	var _args BianqueAPIGetDiagnosticsBundleArgs
+	var _result BianqueAPIGetDiagnosticsBundleResult
+	if err = p.Client_().Call(ctx, "GetDiagnosticsBundle", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2144,6 +2155,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("SetUserRole", &bianqueAPIProcessorSetUserRole{handler: handler})
 	self.AddToProcessorMap("ExportUserData", &bianqueAPIProcessorExportUserData{handler: handler})
 	self.AddToProcessorMap("EraseUserData", &bianqueAPIProcessorEraseUserData{handler: handler})
+	self.AddToProcessorMap("GetDiagnosticsBundle", &bianqueAPIProcessorGetDiagnosticsBundle{handler: handler})
 	self.AddToProcessorMap("AddTeamMember", &bianqueAPIProcessorAddTeamMember{handler: handler})
 	self.AddToProcessorMap("SetTeamMemberRole", &bianqueAPIProcessorSetTeamMemberRole{handler: handler})
 	self.AddToProcessorMap("RemoveTeamMember", &bianqueAPIProcessorRemoveTeamMember{handler: handler})
@@ -3695,6 +3707,54 @@ func (p *bianqueAPIProcessorEraseUserData) Process(ctx context.Context, seqId in
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("EraseUserData", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorGetDiagnosticsBundle struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorGetDiagnosticsBundle) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIGetDiagnosticsBundleArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("GetDiagnosticsBundle", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIGetDiagnosticsBundleResult{}
+	var retval *diagnostics.DiagnosticsBundleView
+	if retval, err2 = p.handler.GetDiagnosticsBundle(ctx); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetDiagnosticsBundle: "+err2.Error())
+		oprot.WriteMessageBegin("GetDiagnosticsBundle", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("GetDiagnosticsBundle", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -19386,6 +19446,237 @@ func (p *BianqueAPIEraseUserDataResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIEraseUserDataResult(%+v)", *p)
+
+}
+
+type BianqueAPIGetDiagnosticsBundleArgs struct {
+}
+
+func NewBianqueAPIGetDiagnosticsBundleArgs() *BianqueAPIGetDiagnosticsBundleArgs {
+	return &BianqueAPIGetDiagnosticsBundleArgs{}
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleArgs) InitDefault() {
+}
+
+var fieldIDToName_BianqueAPIGetDiagnosticsBundleArgs = map[int16]string{}
+
+func (p *BianqueAPIGetDiagnosticsBundleArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+		if err = iprot.Skip(fieldTypeId); err != nil {
+			goto SkipFieldTypeError
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+SkipFieldTypeError:
+	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleArgs) Write(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteStructBegin("GetDiagnosticsBundle_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetDiagnosticsBundleArgs(%+v)", *p)
+
+}
+
+type BianqueAPIGetDiagnosticsBundleResult struct {
+	Success *diagnostics.DiagnosticsBundleView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIGetDiagnosticsBundleResult() *BianqueAPIGetDiagnosticsBundleResult {
+	return &BianqueAPIGetDiagnosticsBundleResult{}
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) InitDefault() {
+}
+
+var BianqueAPIGetDiagnosticsBundleResult_Success_DEFAULT *diagnostics.DiagnosticsBundleView
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) GetSuccess() (v *diagnostics.DiagnosticsBundleView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIGetDiagnosticsBundleResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIGetDiagnosticsBundleResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetDiagnosticsBundleResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := diagnostics.NewDiagnosticsBundleView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetDiagnosticsBundle_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetDiagnosticsBundleResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetDiagnosticsBundleResult(%+v)", *p)
 
 }
 

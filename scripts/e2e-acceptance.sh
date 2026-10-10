@@ -3024,6 +3024,11 @@ curl -s -m 15 -H "${EP_AH}" "$BASE/api/v1/audit-log/verify" | grep -q '"ok":true
 curl -s -m 5 "$BASE/healthz" | grep -q '"status":"ok"' && pass "EP-22 healthz 存活探针 200（零依赖）" || fail "EP-22 healthz 异常"
 curl -s -m 5 "$BASE/readyz" | grep -q '"status":"ready"' && pass "EP-23 readyz 就绪探针 ready（db ping）" || fail "EP-23 readyz 异常"
 
+# 一键诊断包（批275）：admin 取证单——版本/迁移账本/审计链分区在位；导出动作入审计链
+EP_DIAG=$(curl -s -m 10 -H "${EP_AH}" "$BASE/api/v1/diagnostics/bundle")
+echo "${EP_DIAG}" | grep -q '"bundle"' && echo "${EP_DIAG}" | grep -q 'drop_session_pending_input' && echo "${EP_DIAG}" | grep -q 'audit_chain' && pass "EP-24 诊断包分区齐全（版本/迁移账本/审计链）" || fail "EP-24 诊断包异常: $(echo "${EP_DIAG}" | head -c 120)"
+curl -s -m 5 -H "${EP_AH}" "$BASE/api/v1/audit-log?action_prefix=diagnostics.&limit=3" | grep -q 'diagnostics.export' && pass "EP-25 诊断包导出入审计链" || fail "EP-25 导出未留痕"
+
 
 
 pkill -f "$E2E_BIN" 2>/dev/null

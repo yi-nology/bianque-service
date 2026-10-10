@@ -18,6 +18,7 @@ include "mcp.thrift"
 include "lineage.thrift"
 include "credential.thrift"
 include "audit.thrift"
+include "diagnostics.thrift"
 include "overview.thrift"
 include "plugin.thrift"
 include "automation.thrift"
@@ -101,6 +102,9 @@ service BianqueAPI {
     // 数据主体权利面（批次二百六十八；export=admin 或本人，erase=admin-only）
     auth.UserDataExportView ExportUserData(1: auth.UserDataEraseReq req) (api.get="/api/v1/users/:username/export")
     auth.UserDataEraseView EraseUserData(1: auth.UserDataEraseReq req) (api.post="/api/v1/users/:username/erase")
+
+    // 一键诊断包（批次二百七十五；admin-only，售后/支持取证）
+    diagnostics.DiagnosticsBundleView GetDiagnosticsBundle() (api.get="/api/v1/diagnostics/bundle")
 
     team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")
 

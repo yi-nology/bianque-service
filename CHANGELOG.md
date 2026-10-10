@@ -3,6 +3,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百七十五 · 企业级 P1 运维支持面（诊断包+告警规则包）
+
+### Added
+- **一键诊断包**（GET /api/v1/diagnostics/bundle，admin-only）：售后/支持取证单 JSON
+  ——版本/hostname/go 版本/**配置摘要白名单**（脱敏红线：不整配置序列化，URL/密钥
+  引用一律不进包，webhook 端点记非空布尔，批266 同律）/存储方言+八表行计数/迁移账本
+  对账视图（含 orphan/不可逆态）/审计链校验分区（断链截断档直接进包一眼定性）/db 健康
+  /近期错误事件 20 条（payload 截 300 字防包体爆炸）/24h 会话终态统计。导出动作本身
+  入审计链（diagnostics.export——配置摘要离边界同敏感度于用户导出，批268 同律）。
+- **docs/ALERT_RULES.md**：可直接落 prometheus rules 的七组 YAML（可用性/数据面/LLM
+  熔断与切换风暴/意图层退化/自动化积压/审计外发停摆）+每条语义注释+抓取配置要点
+  （metrics_token 与 readyz 双 job）；与 SIEM_FORWARDING §5 互补分层（资源层 vs
+  语义层）；未暴露指标先落规则 no data=no fire，暴露即自动生效。
+- IDL diagnostics 域（bundle 字符串直传先例）+ts-gen DomainOf 登记（新域守卫实弹：
+  未登记生成器拒跑，防临时 IDL 冲进前端类型面）。
+
+### Tests
+- DiagSvc bundle 五面：分区十一件齐全/版本透传/payload 截断上限/审计链分区/导出留痕
+  归因。e2e EP-24/25（分区齐全含迁移账本与审计链/diagnostics.export 入链）。
+
 ## [Phase④] - 2026-10-10 · 批次二百七十三 · 企业级 P0 挂账清偿③供应链扫描+探针分离+SIEM 对接文档
 
 ### Added

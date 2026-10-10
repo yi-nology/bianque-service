@@ -12,6 +12,7 @@ export * from './brain';
 export * from './chains';
 export * from './common';
 export * from './credentials';
+export * from './diagnostics';
 export * from './evals';
 export * from './experts';
 export * from './feedback';

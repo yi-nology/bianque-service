@@ -78,7 +78,7 @@
       "size": 2010
     },
     "os-basics/pack.yaml": {
-      "sha256": "523f9eccf005536fae1e61ba920f3ba55bdec33374556add1b1c16db42975b26",
+      "sha256": "ace690636105c3027ab1612034d0286c86830b32056bf200b85d795532012cdd",
       "size": 839
     },
     "os-basics/perf-tuning/agent.yaml": {
@@ -86,7 +86,7 @@
       "size": 1026
     },
     "os-basics/security-assistant/agent.yaml": {
-      "sha256": "f50ad7c84e066b7c6753828e119719b99e408a3e084533cc6c667abfb8b037c6",
+      "sha256": "7cc7faad15b8765587fb75365764ea909edd144507bd3e3d298a25d0def43e5f",
       "size": 1809
     },
     "os-basics/skills/k8s-node-diagnosis/SKILL.md": {
@@ -110,8 +110,8 @@
       "size": 4933
     },
     "os-basics/system-patrol/agent.yaml": {
-      "sha256": "ba45b4c663e9fbe46d9d9d18a861155dd8e70c10d6ebcff55ea22832996b9d34",
-      "size": 933
+      "sha256": "3866e29ce47b7727705af7bad95b877a76ef7bde15c3eadc48239918718166f9",
+      "size": 858
     },
     "zentao-mini/pack.yaml": {
       "sha256": "7e8d37b34b66f21fabda65b08ba5d965dc347708e36c817de3389462ceda8429",

@@ -212,3 +212,83 @@ cases:
     input: 根因分析：深入分析问题根本原因并给出结论
     want_target: workflow/rootcause-analysis
     comment: 批次270 根因分析卡 launchInput 命中 rootcause route_keyword「根因分析/根因/原因」
+  # ── 批次二百七十七：批二百六十四词面回访（用户报「对话识别老是不准」探针定性，30 例
+  #    日常措辞 19 偏）。①批264 组件名词（认证/内核检查项）撤出 security P0 与 patrol P1
+  #    route_keywords——P0 先于 LLM 无仲裁、P1 经仲裁翻案，两类确定性劫持；②口语故障主诉
+  #    （很卡/卡死/连不上/打不开）按「报错」同款消歧默认故障链承接；③时间不同步/时钟漂移/
+  #    服务状态异常/驱动加载失败 从 patrol symptoms（P1 不进兜底扫层=死词）归位 fault P1；
+  #    ④「飙高」事故口语进 fault P1。剩余漏接=LLM 面生产兜底（基线钉测防回归）。──
+  - name: 认证组件故障不被P0劫持
+    input: LDAP 登录失败帮我排查
+    want_not: [specialists/security-assistant]
+    comment: 批277 LDAP/SSSD/Kerberos/RBAC 等 22 认证组件名词撤出 security P0（先于 LLM
+      无仲裁，登录故障全被劫走）；确定性面 self，生产由 LLM 面归故障/安全
+  - name: 平台RBAC配置不被P0劫持
+    input: K8s RBAC 权限怎么配置
+    want_not: [specialists/security-assistant]
+    comment: 批277 同上——组件名词≠安全意图，红线由安全/入侵/暴力破解等强意图词承担
+  - name: 内核参数调优不被巡检劫持
+    input: sysctl 参数怎么调优
+    want_target: workflow/perf-tuning
+    comment: 批277 sysctl/GRUB/NTP/kdump 等检查项名词撤出 patrol P1（与其 route_desc
+      「单项问题不进本入口」自相矛盾）；「调优」归调优流
+  - name: 时钟故障归故障链不归巡检
+    input: NTP 时间不同步，服务器时间差了 3 秒
+    want_target: workflow/fault-diagnosis
+    comment: 批277 时间不同步等四短语从 patrol symptoms 归位 fault P1（patrol 症状原为死词）
+  - name: 口语卡顿归故障链
+    input: 系统很卡
+    want_target: workflow/fault-diagnosis
+    comment: 批277「很卡」消歧默认故障链（批264 前确定性面全落 P5 自答）
+  - name: 口语卡死归故障链
+    input: 服务器卡死了
+    want_target: workflow/fault-diagnosis
+    comment: 批277「卡死」同上
+  - name: 口语连不上归故障链
+    input: 服务器连不上了
+    want_target: workflow/fault-diagnosis
+    comment: 批277「连不上」同上
+  - name: 口语打不开归故障链
+    input: 网站打不开了帮忙看看
+    want_target: workflow/fault-diagnosis
+    comment: 批277「打不开」同上
+  - name: 飙高归故障链
+    input: cpu 突然飙高帮我看看
+    want_target: workflow/fault-diagnosis
+    comment: 批277「飙高」事故口语进 fault P1
+  - name: 超时口语漏接基线
+    input: 接口老超时，客户在投诉了
+    want_target: self
+    comment: 批277 基线——「超时」过广不入词表（防劫持网络域），LLM 面生产兜底；扩词前先跑探针评估显式域词/仲裁副作用
+  - name: CPU满载口语漏接基线
+    input: CPU 100% 了
+    want_target: self
+    comment: 批277 基线同上
+  - name: 连接池口语漏接基线
+    input: 数据库连接池满了，接口很慢
+    want_target: self
+    comment: 批277 基线同上
+  - name: 寒暄问候不劫持
+    input: 你好
+    want_target: self
+    comment: 批261 寒暄短路在保钉测（会话级由 chitchat 短路面直答，IntentRouter 面落自答）
+  - name: 玩笑请求不劫持
+    input: 给我讲个程序员笑话
+    want_target: self
+    comment: 批262 banter 族在保钉测（会话级短路面直答；IntentRouter 面落自答）
+  - name: 网络丢包归网络域
+    input: 机房到办公网丢包严重
+    want_target: specialists/network-analysis
+    comment: 批277 收编探针在保钉测
+  - name: 入侵怀疑守红线
+    input: 服务器被入侵了吗？帮我查一下
+    want_target: specialists/security-assistant
+    comment: 批277 撤词不撤红线——入侵/暴力破解/后门等强安全意图词原位保留
+  - name: 归因问句归根因流
+    input: 帮我看下 nginx 502 的原因
+    want_target: workflow/rootcause-analysis
+    comment: 「原因」P2 归因词面在保（知识型 why 分流出 LLM 面——批277 台账挂账项）
+  - name: 变更前检查归巡检
+    input: 新上一个服务，帮我做个变更前检查
+    want_target: workflow/system-patrol
+    comment: 批277 收编探针在保钉测（撤检查项名词不撤巡检本职词面）

@@ -88,6 +88,17 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
   批次十八/十九已修。
 - A5/A7 立项：批次十九已实施（含真实模式实弹），见 CHANGELOG。
 
+### 挂账（2026-10-11，deepseek-harness 对标·方案B）
+
+- **PTC 程序化工具编排（批二百九十二）**：设计已定稿 docs/PTC_RUNTIME_DESIGN_20261011.md
+  （goja 进程内 VM+只读 bindings 试点 generalist/explore+三预算闸+spill 闭环复用）。
+  触发器=通用轨/勘探面出现「多次采集只为一次归并计算」的真实 token 账单，或 R 路线图排期。
+- **控制台 spill 取回面+轮次括号时间线显形**：需 IDL 端点（GET sessions/:id/spills）与
+  timeline 族改动——timeline 并行 WIP 落地后另批（批二百九十一挂账同源）。
+- **请求压力计按模型分档窗口**：context_window 平台级单值→随 provider 元数据化按实际
+  路由取窗口（决策档 2026-10-11-usage-anchored-pressure.md 拆除条件）。
+- **spill 存档按龄清理**：现按数（32 份/会话），data/spills 体量进运维视野后再上。
+
 ## 归档说明
 
 2026-09-08～09-16 各批次明细见 `CHANGELOG.md` 对应条目；本文不再重复已勾选项。

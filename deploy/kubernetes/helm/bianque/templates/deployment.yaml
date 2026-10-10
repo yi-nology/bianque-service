@@ -50,16 +50,19 @@ spec:
               mountPath: /app/experts
             - name: knowledge
               mountPath: /app/knowledge
+          # 探针分离（批次二百七十三）：liveness=/healthz 零依赖（DB 抖动不该重启进程
+          ——把依赖故障放大成平台故障）；readiness=/readyz db ping（依赖就绪才接流量）。
+          # /health 深检（含工具面自检）保留给诊断/运维面，不再做 k8s 探针。
           livenessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: http
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 5
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: http
             periodSeconds: 10
             timeoutSeconds: 5

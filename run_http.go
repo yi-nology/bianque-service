@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"gorm.io/gorm"
 
 	bianque "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
@@ -46,7 +47,7 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 	)
 	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
 		ServiceName: "bianque",
-		SkipPaths:   []string{"/metrics", "/ping", "/health", "/console"},
+		SkipPaths:   []string{"/metrics", "/ping", "/health", "/healthz", "/readyz", "/console"},
 	}) {
 		h.Use(m)
 	}
@@ -149,6 +150,20 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 			}))
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
+	// 存活/就绪探针分离（批次二百七十三，企业级 P0）：/healthz=liveness——进程活着即
+	// 200 零依赖（k8s liveness 不得挂 DB：DB 抖动重启进程是把依赖故障放大成平台故障）；
+	// /readyz=readiness——db ping 快探（依赖就绪才接流量）。/health 深检保持原语义
+	//（诊断面继续用工具面自检），k8s 探针自此可分开配。
+	h.GET("/healthz", func(_ context.Context, c *app.RequestContext) {
+		c.JSON(consts.StatusOK, map[string]any{"status": "ok"})
+	})
+	h.GET("/readyz", func(ctx context.Context, c *app.RequestContext) {
+		if err := sqlDB.PingContext(ctx); err != nil {
+			c.JSON(consts.StatusServiceUnavailable, map[string]any{"status": "not_ready", "db": err.Error()})
+			return
+		}
+		c.JSON(consts.StatusOK, map[string]any{"status": "ready"})
+	})
 	return h, accessLogger
 }
 

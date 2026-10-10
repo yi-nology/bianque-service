@@ -191,7 +191,9 @@ func TestAnonymousTrailingSlashPrefixAllow(t *testing.T) {
 func TestAnonymousPrefixCollisionReject(t *testing.T) {
 	a := newAuth(t)
 	h := a.Middleware()
-	for _, path := range []string{"/consolefoo", "/consoleEvil", "/healthz", "/pingpong", "/metricsfoo"} {
+	// /healthzz（双 z 同前缀非子路径）作碰撞样例：/healthz 自批273 起是显式豁免
+	// （liveness 探针），归一匹配（等值或 base+"/"）应拒本形态。
+	for _, path := range []string{"/consolefoo", "/consoleEvil", "/healthzz", "/pingpong", "/metricsfoo"} {
 		code, op := doReq(t, h, path, "")
 		if code != 401 {
 			t.Fatalf("碰撞路径 %s 应被拒绝 401, got %d", path, code)
@@ -200,9 +202,11 @@ func TestAnonymousPrefixCollisionReject(t *testing.T) {
 			t.Fatalf("碰撞路径 %s 不应注入 operator", path)
 		}
 	}
-	// 反证：同前缀真实匿名路径仍放行（修复未扩大拦截面）。
-	if code, _ := doReq(t, h, "/console/", ""); code != 200 {
-		t.Fatalf("/console/ 应仍放行, got %d", code)
+	// 反证：同前缀真实匿名路径仍放行（修复未扩大拦截面）；批273 双探针豁免在位。
+	for _, path := range []string{"/console/", "/healthz", "/readyz"} {
+		if code, _ := doReq(t, h, path, ""); code != 200 {
+			t.Fatalf("%s 应仍放行, got %d", path, code)
+		}
 	}
 }
 

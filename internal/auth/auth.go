@@ -56,7 +56,7 @@ const (
 // 消息都由企微服务器发起，凭据语义=SHA1 验签+AES 解密（handler 侧恒时比对），与
 // alerts/webhook 同款「自带凭据机器面」；豁免缺席使 authn 部署上企微回调整体 401
 // （同批次一百一十二 /hooks 缺口同型：豁免清单漏了后加的入站机器面）。
-var anonymousPrefixes = []string{"/console", "/assets", "/health", "/ping", "/metrics", "/favicon.ico",
+var anonymousPrefixes = []string{"/console", "/assets", "/health", "/healthz", "/readyz", "/ping", "/metrics", "/favicon.ico",
 	"/api/v1/alerts/webhook", "/api/v1/hooks/", "/api/v1/auth/login", "/api/v1/auth/register",
 	"/api/v1/shares/", "/api/v1/mcp/oauth/callback", "/api/v1/auth/oidc/", "/api/v1/im/wecom/"}
 

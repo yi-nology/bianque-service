@@ -3020,6 +3020,10 @@ EP_MIGN=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_schema_m
 [ "${EP_MIGN:-0}" = "1" ] && pass "EP-20 迁移账本 0001 落账" || fail "EP-20 账本缺 0001: ${EP_MIGN}"
 curl -s -m 15 -H "${EP_AH}" "$BASE/api/v1/audit-log/verify" | grep -q '"ok":true' && pass "EP-21 篡改复原后链终态 ok" || fail "EP-21 链终态异常（复原失败？）"
 
+# 探针分离（批273）：/healthz=liveness 零依赖、/readyz=db 快探（/health 深检语义不变）
+curl -s -m 5 "$BASE/healthz" | grep -q '"status":"ok"' && pass "EP-22 healthz 存活探针 200（零依赖）" || fail "EP-22 healthz 异常"
+curl -s -m 5 "$BASE/readyz" | grep -q '"status":"ready"' && pass "EP-23 readyz 就绪探针 ready（db ping）" || fail "EP-23 readyz 异常"
+
 
 
 pkill -f "$E2E_BIN" 2>/dev/null

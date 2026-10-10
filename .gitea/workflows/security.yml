@@ -1,0 +1,29 @@
+# 供应链安全扫描（批次二百七十三，企业级 P0）：govulncheck 依赖漏洞周扫描。
+# 独立于 ci.yml（push 门禁）：vuln DB 拉取依赖外网（vuln.go.dev），阻断 push 会把
+# 网络抖动放大成 CI 噪音——周扫描留痕+手动触发按需，企业安全评审要的是「定期有档」。
+# 人工复核流：跑出 finding → 评估可达性（govulncheck 默认只报可达面）→ 升版/缓解/挂账。
+name: security
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'   # 每周一 03:00 UTC（11:00 北京）
+  workflow_dispatch: {}
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - name: 私有模块凭据
+        run: |
+          if [ -n "${{ secrets.PRIVATE_MODULE_NETRC }}" ]; then
+            echo "${{ secrets.PRIVATE_MODULE_NETRC }}" > ~/.netrc
+            chmod 600 ~/.netrc
+          fi
+      - name: govulncheck（可达漏洞面）
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...

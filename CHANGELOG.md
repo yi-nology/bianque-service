@@ -3,6 +3,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百七十三 · 企业级 P0 挂账清偿③供应链扫描+探针分离+SIEM 对接文档
+
+### Added
+- **govulncheck 周扫描**（.gitea/workflows/security.yml，独立于 push 门禁 ci.yml）：
+  每周一 03:00 UTC+手动触发——vuln DB 拉取依赖外网，阻断 push 会把网络抖动放大成
+  CI 噪音；企业安全评审要的是「定期有档」。人工复核流成文（可达性评估→升版/缓解/挂账）。
+- **docs/SIEM_FORWARDING.md**：webhook JSON 载荷契约+HMAC 验签样例+syslog RFC5424
+  形态+CEF 映射表（act/suser/src/cs1-4/severity 建议档）+防篡改对账语义（平台 verify
+  与 SIEM 留存互证/头行截断靠游标连续性）+三条 SIEM 侧告警规则建议。
+
+### Changed
+- **存活/就绪探针分离**（企业级 P0 readiness）：新增 `/healthz`（liveness 零依赖——
+  DB 抖动不该重启进程，把依赖故障放大成平台故障）与 `/readyz`（readiness=db ping
+  快探，依赖就绪才接流量）；`/health` 深检（含 MCP 工具面自检）语义不变留给诊断面。
+  k8s helm 模板探针改指 /healthz//readyz；匿名前缀豁免+mw SkipPaths 同步补两键
+  （authn 部署探针不带 JWT 不 401）。
+
+### Tests
+- e2e EP-22/23 探针断言（healthz status:ok 零依赖/readyz status:ready）。
+
 ## [Phase④] - 2026-10-10 · 批次二百七十二 · 企业级 P0 挂账清偿②角色变更即时吊销面
 
 ### Changed

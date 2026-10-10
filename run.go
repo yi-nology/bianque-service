@@ -1028,6 +1028,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		builtinRegistry["ask_user"] = askTool
 	}
+	// read_spill 工具输出溢出取回（批次二百八十五，对标 deepseek-harness spill seam 检索
+	// 闭环）：budgetTool 超预算落盘的全文此前是模型够不着的本地路径死胡同——本工具按
+	// 会话隔离（ctx 归属+定位符单段净化+前缀守卫）分页取回。授予面=agent.yaml platform
+	// allow 显式声明（seed _shared generalist/explore + hub os-basics 各专家）；spill 根
+	// 目录与 budgetTool 落盘同源（mcp.spill_dir，归一化后恒非空）。只读无副作用不经审计门。
+	{
+		spillTool, serr := enginetools.NewReadSpill(cfg.MCP.SpillDir)
+		if serr != nil {
+			return fmt.Errorf("read_spill 装配失败: %w", serr)
+		}
+		builtinRegistry["read_spill"] = spillTool
+	}
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
 	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时

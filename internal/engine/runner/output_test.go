@@ -5,10 +5,12 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
@@ -27,7 +29,7 @@ func (f fakeTool) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (s
 
 func TestBudgetWithinPassThrough(t *testing.T) {
 	f := fakeTool{out: "hello 巡检"}
-	got, err := WithOutputBudget(1024, t.TempDir(), RunRequest{SessionID: "s1"}, f).InvokableRun(context.Background(), "")
+	got, err := WithOutputBudget(1024, t.TempDir(), RunRequest{SessionID: "s1"}, false, f).InvokableRun(context.Background(), "")
 	if err != nil || got != f.out {
 		t.Fatalf("预算内应逐字节一致: %q err=%v", got, err)
 	}
@@ -35,7 +37,7 @@ func TestBudgetWithinPassThrough(t *testing.T) {
 
 func TestBudgetDisabled(t *testing.T) {
 	f := fakeTool{out: strings.Repeat("x", 100)}
-	got, _ := WithOutputBudget(0, t.TempDir(), RunRequest{SessionID: "s1"}, f).InvokableRun(context.Background(), "")
+	got, _ := WithOutputBudget(0, t.TempDir(), RunRequest{SessionID: "s1"}, false, f).InvokableRun(context.Background(), "")
 	if got != f.out {
 		t.Fatal("budget=0 应原样")
 	}
@@ -46,7 +48,7 @@ func TestBudgetOverflowTruncatesAndSpills(t *testing.T) {
 	long := strings.Repeat("汉", 1000) // 3000 字节，全合法 UTF-8
 	f := fakeTool{out: long}
 	req := RunRequest{SessionID: "sess-budget"}
-	got, err := WithOutputBudget(1000, root, req, f).InvokableRun(context.Background(), "")
+	got, err := WithOutputBudget(1000, root, req, false, f).InvokableRun(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,61 @@ func TestBudgetOverflowTruncatesAndSpills(t *testing.T) {
 	raw, _ := os.ReadFile(matches[0])
 	if string(raw) != long {
 		t.Fatal("落盘应为原始全文")
+	}
+}
+
+// retrievable=true（agent 被授予 read_spill）：截断提示带 spill 定位符+取回指引，
+// 且不泄漏服务器本地路径（模型面只见文件名定位符，批次二百八十五）。
+func TestBudgetRetrievableNoteCarriesLocator(t *testing.T) {
+	root := t.TempDir()
+	f := fakeTool{out: strings.Repeat("y", 3000)}
+	got, err := WithOutputBudget(1000, root, RunRequest{SessionID: "sess-spill"}, true, f).InvokableRun(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "read_spill") || !strings.Contains(got, "spill:") {
+		t.Fatalf("retrievable 提示应引导 read_spill 取回: %q", got)
+	}
+	if strings.Contains(got, root) {
+		t.Fatalf("retrievable 提示不应泄漏服务器本地路径: %q", got)
+	}
+	matches, _ := filepath.Glob(filepath.Join(root, "sess-spill", "*-spill.txt"))
+	if len(matches) != 1 {
+		t.Fatalf("应落盘 1 份全文，得 %v", matches)
+	}
+	if !strings.Contains(got, filepath.Base(matches[0])) {
+		t.Fatalf("提示中的定位符应与落盘文件名一致: %q vs %v", got, matches)
+	}
+}
+
+// 存档数护栏：单会话目录超过 spillKeepNewest 份时删最旧（长会话不无界增长）。
+func TestBudgetSpillPruneGuard(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "sess-prune")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 预置 spillKeepNewest 份旧存档（mtime 递增，最旧=第 0 份）。
+	for i := 0; i < spillKeepNewest; i++ {
+		p := filepath.Join(dir, fmt.Sprintf("%02d-spill.txt", i))
+		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mt := time.Now().Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := fakeTool{out: strings.Repeat("z", 3000)}
+	if _, err := WithOutputBudget(1000, root, RunRequest{SessionID: "sess-prune"}, false, f).InvokableRun(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != spillKeepNewest {
+		t.Fatalf("存档数应被钳在 %d，得 %d", spillKeepNewest, len(ents))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "00-spill.txt")); !os.IsNotExist(err) {
+		t.Fatal("最旧存档应被清理")
 	}
 }
 

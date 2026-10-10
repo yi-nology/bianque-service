@@ -116,6 +116,16 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 	}
 	builtins := dedupTools(grantBuiltins)
+	// read_spill 授予探测（批次二百八十五）：budgetTool 的截断提示只在取回工具对本
+	// agent 真实可见时才引导分页取回——未授予的专家看到「read_spill」会去调不存在
+	// 的工具（提示与能力面同构纪律，同授权面与 prompt 承诺同构的既有原则）。
+	canReadSpill := false
+	for _, bt := range builtins {
+		if toolName(bt) == "read_spill" {
+			canReadSpill = true
+			break
+		}
+	}
 	if len(mcpGrants) == 0 {
 		// 缺失名单按未过滤的 MCP 授予报（被禁用的 server 也要如实告知——toolsurface 纪律）；
 		// platform 授予不是 MCP，不入名单。
@@ -168,7 +178,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				if h.ReadOnly {
 					readonlyTools[name] = true
 				}
-				st[i] = r.wrapMCPTool(req, t.Server, name, h.ConcurrentSafe(), h.ReadOnly, it)
+				st[i] = r.wrapMCPTool(req, t.Server, name, h.ConcurrentSafe(), h.ReadOnly, canReadSpill, it)
 			}
 		}
 		mcpTools = append(mcpTools, st...)
@@ -187,7 +197,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 //     「run_analyzers」类「run*」误报）；注解缺失/非只读回落动词启发——注解只降不升，
 //     第三方无注解工具不因缺注解升风险；
 //  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）。
-func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly bool,
+func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly, retrievable bool,
 	it tool.InvokableTool) tool.InvokableTool {
 	it = withMCPMetrics(server, name, it)
 	it = mcpclient.WithURLConcurrency(server, r.urlMode(server), safe, it).(tool.InvokableTool)
@@ -210,7 +220,7 @@ func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly
 		budget = b // per-server 覆盖（负=关；0=跟全局）
 	}
 	if budget > 0 {
-		wrapped = WithOutputBudget(budget, r.spillRoot, req, wrapped)
+		wrapped = WithOutputBudget(budget, r.spillRoot, req, retrievable, wrapped)
 	}
 	return wrapped
 }
@@ -338,7 +348,9 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		budget = b // per-server 覆盖（负=关；0=跟全局）
 	}
 	if budget > 0 {
-		wrapped = WithOutputBudget(budget, r.spillRoot, req, wrapped)
+		// 编排面直调（链 tool 节点/A1 确定性采集）：无 agent 授予语境，截断提示保持
+		// 存量落盘路径形态（retrievable=false）。
+		wrapped = WithOutputBudget(budget, r.spillRoot, req, false, wrapped)
 	}
 	if r.maskEnabled {
 		masker := logredact.NewMasker()

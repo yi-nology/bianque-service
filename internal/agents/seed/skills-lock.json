@@ -62,32 +62,32 @@
       "size": 7235
     },
     "os-basics/io-analysis/agent.yaml": {
-      "sha256": "b7a8dd4787e60734085b16855dde001cab23a0d38f200f1ea208e6e67f5dd077",
-      "size": 1881
+      "sha256": "504b290fe31b3da17ca7584182fc7a154178ac6611834e54e443fe7cc2e62da3",
+      "size": 2242
     },
     "os-basics/k8s-health/agent.yaml": {
-      "sha256": "dc4ff3a5c786d3c5d8405557d8aeb163901c7aa7ef9d770bcbb2911b9b2ba2f4",
-      "size": 2101
+      "sha256": "40ee30858fc2f9e40db9ec5dd9e28974b1b53257402d8be578a45ceb9c2b7aa0",
+      "size": 2380
     },
     "os-basics/memory-analysis/agent.yaml": {
-      "sha256": "326e2a3fdfd45ee9bcfdd1c0e89ab74a40fa222363ccfa9736933977158009b2",
-      "size": 1649
-    },
-    "os-basics/network-analysis/agent.yaml": {
-      "sha256": "00009b7e9029ddc509f0accec798c108259a7d05511890866ed19450701c155f",
+      "sha256": "112a1dad466e9b9b8dac1c1542a115b45710dd3175ab57e52b8eefa49aff1073",
       "size": 2010
     },
+    "os-basics/network-analysis/agent.yaml": {
+      "sha256": "dec20affa8bb3ac876549d2ec419a1bf7701a5694d0e47473961e5f2cf3d1bed",
+      "size": 2371
+    },
     "os-basics/pack.yaml": {
-      "sha256": "ace690636105c3027ab1612034d0286c86830b32056bf200b85d795532012cdd",
+      "sha256": "cbd47c4393905358f8862a0514553b6a8d507e1d0d3c4c53f9272c96b9422768",
       "size": 839
     },
     "os-basics/perf-tuning/agent.yaml": {
-      "sha256": "19f8aa0efcaffcebbc121aa912086316c1bca030df6f493f9a77a1564e8ee914",
-      "size": 1026
+      "sha256": "bf90e07955b36553ab69b1d71439363335205e01c2215b6629d352c1b42d1ede",
+      "size": 1387
     },
     "os-basics/security-assistant/agent.yaml": {
-      "sha256": "7cc7faad15b8765587fb75365764ea909edd144507bd3e3d298a25d0def43e5f",
-      "size": 1809
+      "sha256": "b552a3140e11388c7dee67f14a4cd4ad2d01ce4f0fec5d40f096ee1f64cb4764",
+      "size": 2170
     },
     "os-basics/skills/k8s-node-diagnosis/SKILL.md": {
       "sha256": "0455e2cde62a72c3492ef85ea0b48792a3c5c29166a5d47057401ed2341138f0",

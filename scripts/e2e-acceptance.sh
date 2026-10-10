@@ -3088,14 +3088,17 @@ ok = (len(ids) == n_db and mono and types.count("turn_started") >= 2
 print("OK" if ok else "BAD n=%d db=%d mono=%s ts=%d" % (len(ids), n_db, mono, types.count("turn_started")))')
 [ "$A106_CHK" = "OK" ] && pass "A106 全量回放一致（条数/单调/轮括号对/线格式）" || fail "A106 回放一致性: $A106_CHK"
 # ③ 断线重连游标续传：从中间 id 续传——全部 id>mid、两半并集=全集无交叠（不丢帧不重帧）
+# 互补基数用 SQL 实算「id≤mid 的会话内条数」：mid 是全局自增 id，跨会话/丢帧有空洞——
+# 拿 id 值当序号算 n_db-mid 是全量首跑实弹抓出的断言 bug（批二百八十九追加一）。
 A106_MID=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT id FROM bq_event WHERE session_id='$A106_SID' ORDER BY id LIMIT 1 OFFSET (SELECT COUNT(*)/2 FROM bq_event WHERE session_id='$A106_SID')")
-A106_RESUME=$(curl -s -m 10 "$BASE/api/v1/sessions/$A106_SID/events?format=json&after=$A106_MID&limit=2000" | A106_MID="$A106_MID" A106_DB_N="$A106_DB_N" python3 -c '
+A106_LE=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$A106_SID' AND id<=$A106_MID")
+A106_RESUME=$(curl -s -m 10 "$BASE/api/v1/sessions/$A106_SID/events?format=json&after=$A106_MID&limit=2000" | A106_MID="$A106_MID" A106_EXPECT="$((A106_DB_N - A106_LE))" python3 -c '
 import sys, json, os
 d = json.load(sys.stdin)["data"]
-mid = int(os.environ["A106_MID"]); n_db = int(os.environ["A106_DB_N"])
+mid = int(os.environ["A106_MID"]); expect = int(os.environ["A106_EXPECT"])
 ids = [e["id"] for e in d]
-ok = len(ids) > 0 and all(i > mid for i in ids) and len(ids) == n_db - mid
-print("OK" if ok else f"BAD n={len(ids)} mid={mid} db={n_db}")')
+ok = len(ids) > 0 and all(i > mid for i in ids) and len(ids) == expect
+print("OK" if ok else f"BAD n={len(ids)} mid={mid} expect={expect}")')
 [ "$A106_RESUME" = "OK" ] && pass "A106 游标续传不丢不重（after=mid 精确互补）" || fail "A106 游标续传: $A106_RESUME"
 # ④ SSE 实时流冒烟：运行中会话挂流收到帧、断开重连立即建立（dsh active-stream-reconnect 同意）
 A106_SID2=$(create_session "再排查一次内存OOM告警")

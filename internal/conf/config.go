@@ -73,6 +73,13 @@ type LLMConfig struct {
 	// -governor）：按模型名限并发——扇出（故障链 4 路并行/巡检多域/并行链分支）同时打
 	// 同一端点时的 429 风暴治理。0=不限（缺省，保守默认）；排队等待计入调用耗时。
 	CallConcurrency int `yaml:"call_concurrency"`
+	// AuxHourlyCalls 蒸馏族辅助 LLM 调用每小时上限（批次二百八十三，octop-harness
+	// 1.0.2 反面教训——推理档模型跑蒸馏辅助调用成本失控被迫紧急封顶）。按模型链
+	// slug 独立滑窗，覆盖 platform/memory-distill、platform/memory-page、
+	// platform/runbook-distill 三个辅助档案；打满即跳过本轮（fail-soft，蒸馏族
+	// 本就 best-effort）。三态指针：nil=缺省 60；显式 0=不限（关闭时启动 WARN
+	// 显性化）；>0 自定义。env BQ_LLM_AUX_HOURLY_CALLS。
+	AuxHourlyCalls *int `yaml:"aux_hourly_calls"`
 	// ThinkingExtraBody / FastExtraBody per-request 请求体扩展（批次二百五十八，经
 	// agentkit v0.14.5 agentrun.ModelOptions→eino WithExtraFields 透传）：会话思考档
 	// on/off 各自下发给供应商的 provider-specific 字段（如 DeepSeek 的
@@ -667,6 +674,15 @@ func (c *Config) AuditOn() bool { return c.Audit.Enable == nil || *c.Audit.Enabl
 // PIIValueMaskOn PII 价值面脱敏开关（nil=缺省开，secure by default）。
 func (c *Config) PIIValueMaskOn() bool {
 	return c.Security.PIIValueMask == nil || *c.Security.PIIValueMask
+}
+
+// LLMAuxHourlyCalls 蒸馏族辅助 LLM 调用每小时预算（nil=缺省 60；显式 0=不限，
+// llm.NewAuxBudget 对 <=0 返回 nil 预算闸）。
+func (c *Config) LLMAuxHourlyCalls() int {
+	if c.LLM.AuxHourlyCalls == nil {
+		return 60
+	}
+	return *c.LLM.AuxHourlyCalls
 }
 
 // AnonDailyQuota 匿名单身份每日提问限额（nil=5）。

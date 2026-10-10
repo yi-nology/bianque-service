@@ -3,6 +3,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-11 · 批次二百八十三 · 蒸馏族辅助 LLM 调用预算闸（octop-harness 1.0.2 反面教训）
+
+### Added
+- **internal/llm.AuxBudget**：蒸馏族辅助调用每 slug 独立滑动窗口（1h，ekit
+  ratelimit.KeyedLimiter+SlidingWindow 复用——勿手搓限频窗纪律在案）；覆盖
+  platform/memory-distill、platform/memory-page、platform/runbook-distill 三个
+  辅助档案。nil 预算=不限（免判空接收者）。此前蒸馏面只有串行锁+素材截断+单次
+  3 分钟超时——**串行锁只防并发不防总量**，会话风暴/恢复环重放会让 best-effort
+  的蒸馏面烧掉主对话配额（octop-harness 切推理档模型后成本失控紧急封顶的同款
+  风险面）。
+- **llm.aux_hourly_calls 三态**（env BQ_LLM_AUX_HOURLY_CALLS）：nil=缺省 60/时；
+  显式 0=不限（启动 WARN 显性化）；>0 自定义。打满即跳过本轮（fail-soft，蒸馏
+  失败本就只 WARN 不影响归档主链路；画像 failure-keeps-old 旧页保留下轮再试）。
+  诊断包配置摘要透出 llm_aux_hourly_calls。
+
+### Fixed
+- MemorySvc.Distill 对 nil router 的 `s.router.Mock()` 解引用（包头条注「晋升为
+  纯规则路径 router 可为 nil」语义只覆盖了 promote——预算闸测试实弹抓出）。
+
+### Tests
+- AuxBudget 三组（0/负=不限+nil 恒放行、每 slug 独立窗口打满拒、窗口滑出恢复）
+  +Distill 预算拒绝路径（不触 LLM、事实卡零新增、缺省无闸）。service/llm/conf/
+  scheduler 四包绿+archcheck+全仓构建。
+
 ## [Phase④] - 2026-10-11 · 批次二百七十八 · PII 价值模式脱敏（键名盲区收口，octop-harness 对标）
 
 ### Added

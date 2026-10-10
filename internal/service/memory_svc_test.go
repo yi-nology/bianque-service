@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/glebarez/sqlite"
@@ -391,5 +392,36 @@ func TestSweepStalePages(t *testing.T) {
 	page2, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h2")
 	if page2 == nil || !page2.Dirty || page2.Content != "" {
 		t.Fatalf("占位行应原样保留: %+v", page2)
+	}
+}
+
+// TestDistillAuxBudgetExhausted 辅助调用预算闸（批次二百八十三，octop-harness
+// 1.0.2 反面教训）：窗口打满即跳过蒸馏（fail-soft 返回错误由调用方 WARN），不触
+// LLM——预算检查在 llmExtract 最前，nil router 也不 panic；事实卡零新增。
+func TestDistillAuxBudgetExhausted(t *testing.T) {
+	db := newMemorySvcDB(t)
+	ctx := context.Background()
+	s := NewMemorySvc(db, nil)
+	no := false
+	s.mockOverride = &no // 强制真实路径（mock 路径不烧 LLM，无预算闸语义）
+	budget := llm.NewAuxBudget(1)
+	if !budget.Allow(memoryModelSlug) {
+		t.Fatal("新窗口首次应放行")
+	}
+	s.SetAuxBudget(budget)
+	sess := &model.Session{CaseID: "C-1", SessionID: "s1", Host: "h1",
+		Status: model.SessionSucceeded, FinalReport: "磁盘 sdb 已更换，raid 重建正常"}
+	err := s.Distill(ctx, sess)
+	if err == nil || !strings.Contains(err.Error(), "预算耗尽") {
+		t.Fatalf("预算打满应跳过并报预算错误: %v", err)
+	}
+	atoms, _ := repo.ListActiveMemoryAtoms(ctx, db, model.MemorySubjectHost, "h1", 10)
+	if len(atoms) != 0 {
+		t.Fatalf("预算拒绝路径不应建卡: %d", len(atoms))
+	}
+	// 缺省无闸（nil=不限）：闸门语义不改变无闸行为。
+	s2 := NewMemorySvc(db, nil)
+	if s2.auxBudget != nil {
+		t.Fatal("缺省应无闸（nil=不限）")
 	}
 }

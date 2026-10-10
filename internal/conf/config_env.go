@@ -103,6 +103,12 @@ func applyEnvOverrides(c *Config) {
 			c.Auth.AnonQuota.DailyQuestions = &n
 		}
 	}
+	// 蒸馏族辅助 LLM 调用每小时预算（批次二百八十三）：0=不限（kill-switch）。
+	if v := os.Getenv("BQ_LLM_AUX_HOURLY_CALLS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.LLM.AuxHourlyCalls = &n
+		}
+	}
 	if v := os.Getenv("BQ_ANON_IP_QUOTA"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			c.Auth.AnonQuota.IPDaily = &n

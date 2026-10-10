@@ -52,12 +52,18 @@ type RunbookSvc struct {
 	router *llm.ModelRouter
 	mu     sync.Mutex // 提炼串行（LLM 调用秒级，防同会话并发重复提炼）
 
+	// auxBudget 辅助调用预算闸（批次二百八十三；nil=不限，组合根注入）。
+	auxBudget *llm.AuxBudget
+
 	mockOverride *bool // 仅测试注入：强制 mock/真实路径
 }
 
 func NewRunbookSvc(db *gorm.DB, router *llm.ModelRouter) *RunbookSvc {
 	return &RunbookSvc{db: db, router: router}
 }
+
+// SetAuxBudget 注入辅助调用预算闸（批次二百八十三；nil=不限）。
+func (s *RunbookSvc) SetAuxBudget(b *llm.AuxBudget) { s.auxBudget = b }
 
 func (s *RunbookSvc) Distill(ctx context.Context, sessionID string) (*SkillDraft, error) {
 	s.mu.Lock()
@@ -161,6 +167,11 @@ func (s *RunbookSvc) llmDraft(ctx context.Context, mat *distillMaterial) (string
 		mat.FinalReport)
 	// 拼进模板前转义素材内的字面结束标记（escapeMaterial）：防素材内容提前闭合定界符。
 	tpl := distillPrompt + "<session_material>\n" + escapeMaterial(inner) + "\n</session_material>\n"
+	// 辅助调用预算闸（批次二百八十三）：提炼是 best-effort 增益件，打满即跳过
+	// （fail-soft，与 LLM 调用失败同语义上抛由调用方降级）。
+	if !s.auxBudget.Allow(runbookModelSlug) {
+		return "", fmt.Errorf("提炼辅助调用预算耗尽（每小时上限 %d 次），请稍后再试", s.auxBudget.Limit())
+	}
 	mdl := s.router.For(runbookModelSlug)
 	// 提炼限时（实弹审计）：客户端挂着就无超时，而 s.mu 是跨会话全局锁——一次挂起
 	// 会拖死全进程的提炼入口。5 分钟覆盖最大素材量的合理上限。

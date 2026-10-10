@@ -51,6 +51,10 @@ type MemorySvc struct {
 	teams  *TeamSvc   // 团队域（批次一百一十五记忆团队维度；可 nil=全量退化）
 	mu     sync.Mutex // 蒸馏串行（LLM 调用秒级，防并发烧钱；runbook 同款）
 
+	// auxBudget 辅助调用预算闸（批次二百八十三；nil=不限，组合根注入）——串行锁
+	// 只防并发不防总量，会话风暴/恢复环重放下蒸馏面仍会烧掉主对话配额。
+	auxBudget *llm.AuxBudget
+
 	mockOverride *bool // 仅测试注入：强制 mock/真实路径
 
 	// embedder 断言向量缝（批次一百九十五 R1 语义检索；组合根注入 rag.embedding 实例，
@@ -64,6 +68,9 @@ func NewMemorySvc(db *gorm.DB, router *llm.ModelRouter) *MemorySvc {
 
 // SetTeams 注入团队域（批次一百一十五；组合根装配）。
 func (s *MemorySvc) SetTeams(t *TeamSvc) { s.teams = t }
+
+// SetAuxBudget 注入辅助调用预算闸（批次二百八十三；nil=不限）。
+func (s *MemorySvc) SetAuxBudget(b *llm.AuxBudget) { s.auxBudget = b }
 
 // SetEmbedder 注入断言向量缝（批次一百九十五 R1；rag.embedding 实例的 Embed 适配，
 // nil=语义轨旁路）。
@@ -341,7 +348,9 @@ func (s *MemorySvc) Distill(ctx context.Context, sess *model.Session) error {
 	if subject == "" {
 		return nil
 	}
-	mock := s.router.Mock()
+	// router 缺省视为 mock（promote 纯规则路径同款 nil 容忍——包头注「router 可为
+	// nil」语义；批次二百八十三预算闸测试实弹抓出 nil 解引用）。
+	mock := s.router == nil || s.router.Mock()
 	if s.mockOverride != nil {
 		mock = *s.mockOverride
 	}
@@ -359,6 +368,11 @@ func (s *MemorySvc) Distill(ctx context.Context, sess *model.Session) error {
 
 // llmExtract 报告 + 既有事实卡 → 候选数组（超时 3 分钟；素材定界转义 runbook 同款）。
 func (s *MemorySvc) llmExtract(ctx context.Context, kind, subject string, sess *model.Session) ([]MemoryCandidate, error) {
+	// 辅助调用预算闸（批次二百八十三）：蒸馏是 best-effort 增益件，打满即跳过
+	// （Distill 失败只 WARN 不影响归档主链路，预算耗尽同语义）。
+	if !s.auxBudget.Allow(memoryModelSlug) {
+		return nil, fmt.Errorf("记忆蒸馏辅助调用预算耗尽（每小时上限 %d 次），本轮跳过", s.auxBudget.Limit())
+	}
 	existing, _ := repo.ListActiveMemoryAtoms(ctx, s.db, kind, subject, 20)
 	var eb strings.Builder
 	for _, a := range existing {
@@ -704,6 +718,11 @@ func (s *MemorySvc) GenerateSubjectPage(ctx context.Context, subjectKind, subjec
 
 // llmSubjectPage LLM 生成画像正文（3 分钟超时；素材定界转义 runbook/memory 同款）。
 func (s *MemorySvc) llmSubjectPage(ctx context.Context, atoms []model.MemoryAtom) (string, error) {
+	// 辅助调用预算闸（批次二百八十三）：sweep 与手动重生成共用画像 slug 窗口；
+	// 打满即失败返回（failure-keeps-old——旧画像保留，下轮 sweep 再试）。
+	if !s.auxBudget.Allow(memoryPageModelSlug) {
+		return "", fmt.Errorf("画像生成辅助调用预算耗尽（每小时上限 %d 次）", s.auxBudget.Limit())
+	}
 	tpl := memoryPagePrompt + "<facts>\n" + subjectPageFacts(atoms, subjectPageFactsLimit) + "\n</facts>\n"
 	mdl := s.router.For(memoryPageModelSlug)
 	gctx, cancel := context.WithTimeout(ctx, 3*time.Minute)

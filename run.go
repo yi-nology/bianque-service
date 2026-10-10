@@ -519,7 +519,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		"mode": cfg.Mode, "storage_mode": cfg.Storage.Mode,
 		"auth_enabled": cfg.AuthEnabled(), "isolation_enabled": cfg.IsolationEnabled(),
 		"access_log_enabled": cfg.AccessLogOn(), "audit_enabled": cfg.AuditOn(),
-		"pii_value_mask": cfg.PIIValueMaskOn(),
+		"pii_value_mask":        cfg.PIIValueMaskOn(),
+		"llm_aux_hourly_calls":  cfg.LLMAuxHourlyCalls(),
 		"audit_forward_webhook": cfg.Audit.Forward.WebhookURL != "", "audit_forward_syslog": cfg.Audit.Forward.SyslogAddr != "",
 		"mcp_servers": len(cfg.MCP.Servers), "register_disabled": cfg.Auth.RegisterDisabled,
 		"events_retention_days": cfg.Events.RetentionDays, "audit_retention_days": cfg.Audit.RetentionDays,
@@ -748,6 +749,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if kbp.Embedder != nil {
 		memorySvc.SetEmbedder(kbp.Embedder) // 记忆语义检索（批次一百九十五 R1；rag.embedding 第三主）
 	}
+	// 蒸馏族辅助 LLM 调用预算闸（批次二百八十三，octop-harness 1.0.2 反面教训）：
+	// 记忆蒸馏/画像重生成/runbook 提炼按 slug 独立每小时滑窗，打满即跳过（fail-
+	// soft）。串行锁只防并发不防总量——会话风暴/恢复环重放会烧掉主对话配额。
+	// 显式关闭（llm.aux_hourly_calls=0）启动 WARN 显性化。
+	auxBudget := llm.NewAuxBudget(cfg.LLMAuxHourlyCalls())
+	if auxBudget == nil {
+		log.Warnf("LLM 辅助调用预算闸已显式关闭（llm.aux_hourly_calls=0）：蒸馏族调用仅受串行锁与单次超时约束")
+	}
+	memorySvc.SetAuxBudget(auxBudget)
 	builtinRegistry["memory_search"] = memorySvc.SearchTool()
 	// http_query 只读查询工具（批次一百八十六消费轴）：凭证平面配置完的 HTTP 服务立即可
 	// 被对话使用——专家拿实例名查 API，不再每系统一个专属 server（datasources 六源硬编码
@@ -970,7 +980,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		RecoverStall:               time.Duration(cfg.Cluster.RecoverStall),
 		RecoverDeadOwner:           time.Duration(cfg.Cluster.RecoverDeadOwner),
 		RecoverBootGrace:           time.Duration(cfg.Cluster.RecoverBootGrace), // 批次二百八十四启动孤儿对账（负=关）
-		LeaseTTL:                   time.Duration(cfg.Cluster.LeaseTTL), // 批次一百三十三实例心跳租约（0=缺省 60s，负=关）
+		LeaseTTL:                   time.Duration(cfg.Cluster.LeaseTTL),         // 批次一百三十三实例心跳租约（0=缺省 60s，负=关）
 		SessionTimeout:             time.Duration(cfg.Scheduler.SessionTimeout),
 		MaxAutoContinues:           budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
 		SessionTokenBudget:         cfg.Scheduler.SessionTokenBudget,           // P1-4 token 预算（0=不限）
@@ -1380,7 +1390,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc, Diag: diagSvc,
 		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
-		Runbook:     service.NewRunbookSvc(db, models),
+		Runbook:     newRunbookSvcWithBudget(db, models, auxBudget),
 		Memory:      memorySvc,
 		Brain:       brainSvc,
 		IM:          imSvc,
@@ -1488,4 +1498,12 @@ func schedulerStepTimeoutOverrides(m map[string]conf.Duration) map[string]time.D
 		out[k] = time.Duration(v)
 	}
 	return out
+}
+
+// newRunbookSvcWithBudget runbook 提炼服务构造+辅助调用预算闸装配（批次二百八十三；
+// Deps 字面量内不便多行装配，抽薄构造）。
+func newRunbookSvcWithBudget(db *gorm.DB, models *llm.ModelRouter, b *llm.AuxBudget) *service.RunbookSvc {
+	svc := service.NewRunbookSvc(db, models)
+	svc.SetAuxBudget(b)
+	return svc
 }

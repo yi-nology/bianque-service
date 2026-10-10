@@ -4,7 +4,7 @@
 // 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Typography } from 'antd';
+import { Tag, Tooltip, Typography } from 'antd';
 import { BulbOutlined, CodeOutlined, MessageOutlined, ReadOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { ObservationVM, RoundVM } from '../../types/domain';
@@ -230,6 +230,21 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
       <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
         ↳ {obs.tool || 'result'}
       </Typography.Text>
+      {obs.spillTruncated && (
+        // 溢出徽标（批次二百九十一，dsh spill 面消费端）：解释输出中段省略号从何而来；
+        // 有定位符=read_spill 检索闭环在位（模型可自助取回），无定位符=存量落盘路径形态。
+        <Tooltip
+          title={
+            obs.spillLocator
+              ? `输出超预算被截断：全文已存档（spill:${obs.spillLocator}），模型可用 read_spill 分页取回原文`
+              : '输出超预算被截断：全文已落盘服务器存档（截断提示含路径），中段为省略形态'
+          }
+        >
+          <Tag color={obs.spillLocator ? 'blue' : 'default'} style={{ fontSize: 10, lineHeight: '14px', marginInlineStart: 6, padding: '0 4px' }}>
+            {obs.spillLocator ? '已存档' : '已截断'}
+          </Tag>
+        </Tooltip>
+      )}
       <OutputPre text={obs.output} />
     </div>
   );

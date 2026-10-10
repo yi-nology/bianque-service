@@ -300,5 +300,5 @@
 | 二百八十八 | 循环卫生守卫（deepseek-harness repeat-tool-reminder 对标·方案B批E）：同参重复调用 3/5/8 次 advisory 注入提醒（不阻断），engine 层独立文件 | ZCode 会话（dsh 对标·方案B） | 已提交（4 测试绿：档位节奏/规范化键/排除与错误路径/环节隔离；runner+scheduler 双包绿+archcheck） |
 | 二百八十九 | harness 级 e2e 健壮性段（deepseek-harness benchmarks 对标·方案B批F）：SSE 断线重连游标续传/长会话回放性能/孤儿对账扩展段 | ZCode 会话（dsh 对标·方案B） | 已提交（A106 段 bash -n+python 断言干跑绿；8974/8978 补进 RESERVED_PORTS；全量 e2e 随终验窗） |
 | 二百九十 | ADR 决策档制（deepseek-harness .agents/notes 对标·方案B批G）：docs/decisions/ 已实施决策档目录+模板+首批三档回写 | ZCode 会话（dsh 对标·方案B） | 已提交（docs/decisions/ 四件：README 制式+首批三档回写） |
-| 二百九十一 | 前端易用性对标 dsh web 客户端（用户追加令）：会话面/时间线/输入台易用性改进 | ZCode 会话（dsh 对标·方案B） | 领号 |
+| 二百九十一 | 前端易用性对标 dsh web 客户端（用户追加令）：①构成条压力读数——context_composition 新四字段（批二百八十七）消费面：「窗口 NN%」芯片三档色（≥85% 红=后端高水位同源/≥70% 橙/其余次级）+Popover 明细行（tokens/窗口/基线注解 usage=真值锚定｜estimated=启发式）；旧事件无字段零漂移。②tool_result 溢出徽标——ObservationFeed ToolResultRow「已存档」（蓝，tooltip 带 spill 定位符+read_spill 指引）/「已截断」（灰，存量落盘路径形态）双形态，mappers.spillHintOf 解析 budgetTool 提示文案契约（output.go 单源，文案变更须同步——契约注记双侧钉档）。避 WIP 纪律：只动 domain/mappers/ObservationFeed/ContextCompositionBar 四干净文件，timeline WIP 族（EventTimeline/StepTree/ThoughtStream/sessionStore/styles）零接触；控制台 spill 取回面（IDL 端点）挂账 |
 | 二百九十二 | PTC 程序化工具编排（deepseek-harness ptc-runtime 对标·方案B批H）：评估后实施或 spec 挂账 | ZCode 会话（dsh 对标·方案B） | 领号 |

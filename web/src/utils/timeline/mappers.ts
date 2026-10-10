@@ -40,6 +40,16 @@ export function unwrapToolResult(raw: string): string {
   }
 }
 
+// 溢出存档提示解析（批次二百九十一，budgetTool 截断提示的前端消费面）：
+// retrievable 形态「全文已存档 spill:<名>」→ 定位符（模型凭 read_spill 取回，徽标
+// tooltip 透出）；两种形态都含「输出超预算已截断」→ truncated 标记（「已截断」徽标，
+// 解释中段省略号从何而来）。解析的是提示文案契约（output.go 单源），文案变更须同步。
+export function spillHintOf(output: string): { locator?: string; truncated: boolean } {
+  if (!output.includes('输出超预算已截断')) return { truncated: false };
+  const m = /spill:([A-Za-z0-9._-]+)/.exec(output);
+  return { locator: m?.[1], truncated: true };
+}
+
 // 统一报告形态判定（与后端 protocol.reportKeyRe 快速判据同族）：agent 的最终答复就是
 // 报告 JSON 本身，引擎会把它作为 text 事件再发一遍——观测流里原样展示只是 JSON dump
 // 噪音（实弹 2026-09-10），报告卡/专家报告已结构化渲染，这里跳过。
@@ -72,15 +82,20 @@ export function obsFromEvent(ev: WireEvent): ObservationVM | null {
         iteration: num(ev.payload?.iteration),
         callId: str(ev.payload?.call_id) || undefined,
       };
-    case 'tool_result':
+    case 'tool_result': {
+      const output = unwrapToolResult(str(ev.payload?.result));
+      const spill = spillHintOf(output);
       return {
         type: 'tool-result',
         agent: str(ev.payload?.agent),
         tool: str(ev.payload?.tool),
-        output: unwrapToolResult(str(ev.payload?.result)),
+        output,
         callId: str(ev.payload?.call_id) || undefined,
         latencyMs: num(ev.payload?.latency_ms),
+        spillLocator: spill.locator,
+        spillTruncated: spill.truncated || undefined,
       };
+    }
     case 'execution_dryrun':
     case 'execution_result':
     case 'execution_error':

@@ -25,28 +25,69 @@ interface CompositionSegs {
   segs?: Record<string, unknown>;
 }
 
+// 请求压力读数（批次二百八十七后端字段，dsh token-meter 对标；批次二百九十一透出）：
+// usage 锚定与启发式双基线取大的估算值 + 窗口占比。旧事件/压力面关闭时无字段=null，
+// 构成条退回存量形态（零漂移）。
+export interface PressureReading {
+  tokens: number;
+  window: number;
+  pct: number;
+  baseline: string; // usage=provider 真值锚定主导 | estimated=启发式主导
+}
+
+interface CompositionPayload extends CompositionSegs {
+  pressure_tokens?: unknown;
+  window_tokens?: unknown;
+  window_pct?: unknown;
+  pressure_baseline?: unknown;
+}
+
+// readingOf 单个 context_composition 载荷 → 读数（segs 必选，pressure 可选；导出供单测）。
+export function readingOf(payload: unknown): { segs: Record<string, number>; pressure: PressureReading | null } | null {
+  const p = payload as CompositionPayload | undefined;
+  const segs = p?.segs;
+  if (!segs || typeof segs !== 'object') return null;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(segs)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = Math.floor(v);
+  }
+  let pressure: PressureReading | null = null;
+  const pt = p?.pressure_tokens;
+  const wt = p?.window_tokens;
+  const pc = p?.window_pct;
+  if (typeof pt === 'number' && typeof wt === 'number' && wt > 0 && typeof pc === 'number') {
+    pressure = {
+      tokens: pt,
+      window: wt,
+      pct: pc,
+      baseline: typeof p?.pressure_baseline === 'string' ? p.pressure_baseline : 'estimated',
+    };
+  }
+  return { segs: out, pressure };
+}
+
 // latestComposition 最新构成事件（倒扫事件窗；无则 null）。
-function latestComposition(events: WireEvent[]): Record<string, number> | null {
+function latestComposition(events: WireEvent[]): { segs: Record<string, number>; pressure: PressureReading | null } | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const ev = events[i];
     if (ev.type !== 'context_composition') continue;
-    const segs = (ev.payload as CompositionSegs | undefined)?.segs;
-    if (segs && typeof segs === 'object') {
-      const out: Record<string, number> = {};
-      for (const [k, v] of Object.entries(segs)) {
-        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = Math.floor(v);
-      }
-      return out;
-    }
-    return null;
+    return readingOf(ev.payload);
   }
   return null;
 }
 
+// pressureTone 窗口占比三档色：≥85%（后端高水位同源）红、≥70% 橙、其余次级文本色。
+function pressureTone(pct: number): string {
+  if (pct >= 0.85) return '#ff4d4f';
+  if (pct >= 0.7) return '#faad14';
+  return 'var(--text-secondary)';
+}
+
 export function ContextCompositionBar() {
   const events = useSessionStore((s) => s.events);
-  const segs = latestComposition(events);
-  if (!segs) return null;
+  const reading = latestComposition(events);
+  if (!reading) return null;
+  const { segs, pressure } = reading;
   const rows = SEGMENTS.filter((m) => (segs[m.key] ?? 0) > 0);
   const total = rows.reduce((acc, m) => acc + segs[m.key], 0);
   if (total <= 0 || rows.length === 0) return null;
@@ -69,17 +110,36 @@ export function ContextCompositionBar() {
       <div style={{ borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
         合计约 {total.toLocaleString()} 字符（最近一次环节装配）
       </div>
+      {pressure && (
+        <div style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 4, fontSize: 12 }}>
+          <span>请求压力 ≈{pressure.tokens.toLocaleString()} tokens / 窗口 {pressure.window.toLocaleString()}</span>
+          <span style={{ color: pressureTone(pressure.pct), marginLeft: 8 }}>
+            （{(pressure.pct * 100).toFixed(0)}%{pressure.pct >= 0.85 ? ' · 高水位' : ''}）
+          </span>
+          <div style={{ color: 'var(--text-secondary)', fontSize: 11, marginTop: 2 }}>
+            基线：{pressure.baseline === 'usage' ? 'provider 真值锚定（上次调用实际用量）' : '启发式估算（装配段字符折算）'}
+          </div>
+        </div>
+      )}
     </div>
   );
 
   return (
     <Popover content={content} title="上下文构成" trigger="click" placement="bottomLeft">
-      <Space size={0} style={{ cursor: 'pointer', borderRadius: 4, overflow: 'hidden', border: '1px solid #e5e5e5' }}>
-        {rows.map((m) => (
-          <Tooltip key={m.key} title={`${m.label} ${segs[m.key].toLocaleString()} 字`}>
-            <span style={{ display: 'inline-block', height: 10, width: Math.max(4, Math.round((segs[m.key] / total) * 160)) , background: m.color }} />
-          </Tooltip>
-        ))}
+      <Space size={4} style={{ cursor: 'pointer', borderRadius: 4 }}>
+        <Space size={0} style={{ borderRadius: 4, overflow: 'hidden', border: '1px solid #e5e5e5' }}>
+          {rows.map((m) => (
+            <Tooltip key={m.key} title={`${m.label} ${segs[m.key].toLocaleString()} 字`}>
+              <span style={{ display: 'inline-block', height: 10, width: Math.max(4, Math.round((segs[m.key] / total) * 160)) , background: m.color }} />
+            </Tooltip>
+          ))}
+        </Space>
+        {pressure && (
+          // 窗口占比芯片（点击同开 Popover）：压力有分母后「上下文还剩多少」一眼可读。
+          <span style={{ fontSize: 11, lineHeight: '16px', color: pressureTone(pressure.pct), whiteSpace: 'nowrap' }}>
+            窗口 {(pressure.pct * 100).toFixed(0)}%
+          </span>
+        )}
       </Space>
     </Popover>
   );

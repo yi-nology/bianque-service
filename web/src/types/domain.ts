@@ -176,13 +176,15 @@ export interface PlanReport {
 
 // ── 时间线视图模型（utils/timeline.ts 的产物）──
 
-// 步骤执行过程的观测记录（思考/中间答复/工具/执行命令），归附到所属步骤或专家组。
+// 步骤执行过程的观测记录（思考/中间答复/工具/执行命令），归附到所属步骤或环节组。
 // iteration = LLM 轮次（后端 reasoning/tool_call/text payload 携带）；call_id/latency_ms 配对工具调用。
+// spillLocator = 输出超预算被截断时的存档定位符（批次二百九十一，budgetTool retrievable
+// 提示「spill:<名>」解析产物）——时间线「已存档」徽标数据源；模型面凭 read_spill 取回。
 export type ObservationVM =
   | { type: 'thought'; agent: string; text: string; iteration?: number }
   | { type: 'reply'; agent: string; text: string; iteration?: number }
   | { type: 'tool-call'; agent: string; tool: string; args: string; iteration?: number; callId?: string }
-  | { type: 'tool-result'; agent: string; tool: string; output: string; callId?: string; latencyMs?: number }
+  | { type: 'tool-result'; agent: string; tool: string; output: string; callId?: string; latencyMs?: number; spillLocator?: string; spillTruncated?: boolean }
   | { type: 'execution'; seq: number; cmd: string; output: string; error: string; host?: string };
 
 // 单次 LLM 调用用量摘要（llm_usage 事件 payload 的类型化子集）。

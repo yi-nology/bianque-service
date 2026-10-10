@@ -3029,7 +3029,38 @@ EP_DIAG=$(curl -s -m 10 -H "${EP_AH}" "$BASE/api/v1/diagnostics/bundle")
 echo "${EP_DIAG}" | grep -q '"bundle"' && echo "${EP_DIAG}" | grep -q 'drop_session_pending_input' && echo "${EP_DIAG}" | grep -q 'audit_chain' && pass "EP-24 诊断包分区齐全（版本/迁移账本/审计链）" || fail "EP-24 诊断包异常: $(echo "${EP_DIAG}" | head -c 120)"
 curl -s -m 5 -H "${EP_AH}" "$BASE/api/v1/audit-log?action_prefix=diagnostics.&limit=3" | grep -q 'diagnostics.export' && pass "EP-25 诊断包导出入审计链" || fail "EP-25 导出未留痕"
 
-
+say "A105 轮次生命周期：turn 事件对 + kill -9 孤儿启动对账（独立实例 8974，delay=1500 拉长轮内窗口）"
+start_bianque_at 8974 local "BQ_LLM_MOCK_DELAY_MS=1500"
+A105_SID=$(create_session "系统出现内存OOM告警，排查一下")
+# ① turn_started 认领即落库（轮括号开场，批次二百七十八）
+A105_GOT=0
+for _ in $(seq 1 150); do
+  [ "$(events "$A105_SID" "type='turn_started'")" = "1" ] && { A105_GOT=1; break; }
+  sleep 0.2
+done
+[ "$A105_GOT" = "1" ] && pass "A105 turn_started 认领即落库" || fail "A105 turn_started 未捕捉"
+# ② 排队注入（复刻 sess-1010「后继输入排队」现场）后 kill -9 在途轮次
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A105_SID/input" -d '{"text":"排队补充：顺便看下磁盘"}' > /dev/null
+A105_PID=$(pgrep -f "$E2E_BIN" | head -1)
+if [ -n "$A105_PID" ]; then kill -9 "$A105_PID"; else fail "A105 未定位到 8974 实例进程"; fi
+sleep 1
+# ③ 原地重启（保留数据目录——启动对账的对账面就是上一具尸体的库；夹具 env 前缀重供）
+(env BQ_LLM_MOCK_DELAY_MS=1500 "./$E2E_BIN" -env local > "$E2E_LOG" 2>&1 &)
+wait_health "$BASE" 20 && pass "A105 重启健康" || fail "A105 重启健康"
+# ④ 启动对账收敛 failed（不等 10m 事件静默）+轮括号由 boot-reconcile 关闭+排队明示结算
+[ "$(wait_session "$A105_SID" 30)" = "failed" ] && pass "A105 启动对账收敛 failed" || fail "A105 启动对账未收敛"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A105_SID' AND type='turn_ended' ORDER BY id DESC LIMIT 1" | grep -q 'boot-reconcile' \
+  && pass "A105 turn_ended closed_by=boot-reconcile" || fail "A105 轮括号未由启动对账关闭"
+A105_Q=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session_input WHERE session_id='$A105_SID' AND content LIKE '排队补充%' LIMIT 1")
+[ "$A105_Q" = "discarded" ] && pass "A105 排队输入明示结算（不再排队死锁）" || fail "A105 排队输入悬挂: $A105_Q"
+# ⑤ 重启后正常轮 turn 对（closed_by=loop）
+A105_SID2=$(create_session "再排查一次内存OOM")
+[ "$(wait_session "$A105_SID2" 90)" = "succeeded" ] && pass "A105 重启后正常轮 succeeded" || fail "A105 重启后正常轮未收敛"
+[ "$(events "$A105_SID2" "type='turn_started'")" = "1" ] && [ "$(events "$A105_SID2" "type='turn_ended'")" = "1" ] \
+  && pass "A105 正常轮 turn 事件对恰一" || fail "A105 正常轮 turn 事件对缺失"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A105_SID2' AND type='turn_ended' LIMIT 1" | grep -q '"closed_by":"loop"' \
+  && pass "A105 正常轮 closed_by=loop" || fail "A105 正常轮 closed_by 异常"
+finish_bianque_at
 
 pkill -f "$E2E_BIN" 2>/dev/null
 echo

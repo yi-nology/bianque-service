@@ -257,6 +257,15 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		beat(ctx)
 		loopTicker(ctx, 15*time.Second, beat)
 	})
+	// 启动孤儿对账（批次二百七十八）：一次性收割「本副本名下+running+最后事件早于进程
+	// 启动」的孤儿会话——上一具进程尸体的在途轮不再等 recover_stall 事件静默（缺省 10m）
+	// 才定性，发版重启后注入立即可续跑（sess-1010 排队死锁根治面）。失败只告警不阻断
+	// 启动：常规恢复循环仍按既有路径兜底。
+	app.GoBackground("boot-reconcile", func(ctx context.Context) {
+		if err := d.sched.RecoverBootOrphans(ctx); err != nil {
+			d.log.Warnf("启动孤儿对账失败（回落常规恢复循环）: %v", err)
+		}
+	})
 	// 中断恢复（实弹缺口）：①approved 未核销的单据重入执行尾段；②running 搁浅（编排进程
 	// 死于执行中，重启后无人认领）按心跳租约/事件静默超阈收敛 failed——deny by default，
 	// 不自动重跑。条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。

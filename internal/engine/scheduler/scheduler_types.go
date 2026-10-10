@@ -94,6 +94,11 @@ type Deps struct {
 	// 恢复阈值（conf cluster.recover_stall / recover_dead_owner；0=包内缺省 10m/30m）。
 	RecoverStall     time.Duration
 	RecoverDeadOwner time.Duration
+	// 启动孤儿对账宽限（批次二百七十八，conf cluster.recover_boot_grace）：进程启动即
+	// 收割「本副本名下+running+最后事件早于进程启动」的孤儿会话（不等事件静默）——
+	// sess-1010 发版重启「后继输入排队死锁」的根治面。0=判据 last_event < boot；正值=
+	// 额外宽限（双进程重叠部署的保护垫）；负=关闭启动对账（回落纯静默路径）。
+	RecoverBootGrace time.Duration
 	// 实例心跳租约 TTL（批次一百三十三，conf cluster.lease_ttl；0=包内缺省 60s，负=关闭
 	// 心跳判定回落纯事件静默）。打点间隔 15s（background.go instance-heartbeat，与本处
 	// 耦合——调 TTL 至少留 3 拍余量）。owner=本副本/空的会话不走心跳判定，仍按事件静默

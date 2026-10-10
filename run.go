@@ -959,6 +959,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		StepTimeoutOverrides:       schedulerStepTimeoutOverrides(cfg.Scheduler.StepTimeoutOverrides),
 		RecoverStall:               time.Duration(cfg.Cluster.RecoverStall),
 		RecoverDeadOwner:           time.Duration(cfg.Cluster.RecoverDeadOwner),
+		RecoverBootGrace:           time.Duration(cfg.Cluster.RecoverBootGrace), // 批次二百七十八启动孤儿对账（负=关）
 		LeaseTTL:                   time.Duration(cfg.Cluster.LeaseTTL), // 批次一百三十三实例心跳租约（0=缺省 60s，负=关）
 		SessionTimeout:             time.Duration(cfg.Scheduler.SessionTimeout),
 		MaxAutoContinues:           budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）

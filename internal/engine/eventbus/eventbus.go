@@ -39,6 +39,14 @@ const (
 	EventExecutionDegraded   = "execution_degraded"   // 执行面缺失（MCP 池未装配），已批准方案降级 DryRun 的显式留痕
 	EventRemediationExecuted = "remediation_executed" // 受审变更执行回执（批次九十四）：批准→执行完成后的汇总留痕（executor/change_ref/host/步骤数）
 	EventSessionFinished     = "session_finished"
+	// 轮次生命周期事件对（批次二百七十八，对标 DeepSeek harness turn 括号语义+「锁最后
+	// 释放」纪律）：turn_started 在会话认领成功后立即落库，turn_ended 在收尾漏斗出口
+	// 落库——「有 start 无 end」的残留=中断轮的可检测孤儿态（发版重启/进程死亡不再依赖
+	// 事件静默启发式定性，时间线与诊断大脑可直接读出轮边界与中断点）。停机路径不落
+	// turn_ended（轮括号留给恢复循环/启动对账以 closed_by=recovery|boot-reconcile 关闭，
+	// 谎报「正常收尾」比留开放括号更伤审计）。
+	EventTurnStarted = "turn_started"
+	EventTurnEnded   = "turn_ended"
 	// EventReportSuperseded 终报覆写版本尾迹（批次一百三十七）：成功收尾覆写 final_report
 	// 前旧报告非空且不同时发布——bq_event 持久化留痕，控制台回放可拼历史版本链（载荷只
 	// 带头尾摘录防大字段；旧报告全文仍以折叠进压缩面的路径为准）。

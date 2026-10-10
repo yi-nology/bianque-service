@@ -32,6 +32,8 @@ type Scheduler struct {
 	capMu sync.Mutex           // 能力画像缓存锁（dispatch.go；TTL 30s）
 	cap   *capabilityCache
 
+	bootedAt time.Time // 进程启动锚点（RecoverBootOrphans 启动对账的判据零点；New 时定格）
+
 	mu      sync.Mutex
 	cancels map[string]context.CancelCauseFunc // 运行中会话的协作式取消句柄（Cancel API 用，带取消原因）
 
@@ -40,7 +42,7 @@ type Scheduler struct {
 
 // New 构造。
 func New(deps Deps) *Scheduler {
-	s := &Scheduler{cancels: map[string]context.CancelCauseFunc{}}
+	s := &Scheduler{cancels: map[string]context.CancelCauseFunc{}, bootedAt: time.Now()}
 	s.deps.Store(&deps)
 	return s
 }
@@ -269,6 +271,31 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 取消句柄在认领成功后才注册：此前注册在认领前——并发重入时败者（认领零行退出）
 	// 的无条件 delete 会把胜者的句柄删掉，运行中会话从此对 Cancel API 不可见。
 	defer s.trackCancel(sess.SessionID, cancel)()
+
+	// 轮次生命周期括号（批次二百七十八）：认领成功即落 turn_started，收尾出口落
+	// turn_ended（payload.status=本函数返回的会话终态）。停机路径不落 turn_ended——
+	// 轮括号保持开放，由恢复循环/启动对账以 closed_by=recovery|boot-reconcile 关闭；
+	// panic 路径由 recoverPanic 以 closed_by=panic 关闭（本 defer 在 ("", nil) 返回时
+	// 静默，避免与 recoverPanic 双写）。pub 内部自持独立 ctx，编排 ctx 已取消也能落库。
+	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnStarted, "info",
+		map[string]any{"entry": sess.Entry})
+	defer func() {
+		if finalStatus == "" && err == nil {
+			return // panic（recoverPanic 收口）或接管迁移零行竞态：括号由对应路径关闭
+		}
+		if finalStatus == "" && err != nil && ctx.Err() != nil {
+			return // 进程停机（收尾漏斗唯一 ("", ctx.Err()) 出口）：不落 turn_ended，括号留给恢复循环/启动对账（不谎报正常收尾）
+		}
+		payload := map[string]any{"status": finalStatus, "closed_by": "loop"}
+		if err != nil {
+			payload["error"] = err.Error()
+		}
+		if finalStatus == "" {
+			payload["status"] = model.SessionFailed // 异常出口（err 非空但无终态名）：按失败定性
+		}
+		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info", payload)
+	}()
+
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
 		map[string]any{"entry": sess.Entry, "host": sess.Host, "cluster": sess.Cluster, "case_id": sess.CaseID})
 

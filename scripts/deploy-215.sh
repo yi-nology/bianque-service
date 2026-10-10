@@ -34,6 +34,27 @@ cd "${ROOT}"
 VER="$(git rev-parse --short HEAD)"
 echo "── 部署版本 ${VER}（模式: ${MODE}）"
 
+# ── 发版静默窗（批次二百七十八）──
+# 杀旧起新前等待在途轮收敛：running 会话清零（或超时）再动容器——硬杀在途轮次是
+# 「会话卡 running + 后继输入排队死锁」的事故面（sess-1010 在案）。探测走 psql 直查
+#（脚本已有该通道，免 JWT）。超时不阻断发版：启动孤儿对账（RecoverBootOrphans）
+# 兜底定性；waiting_approval 不在排水面（等人决策，重启后 RecoverApproved 重入）。
+# BQ_DEPLOY_DRAIN_TIMEOUT=0 可关（秒；缺省 600）。
+drain_running() {
+  local tmo="${BQ_DEPLOY_DRAIN_TIMEOUT:-600}" waited=0 n
+  [ "${tmo}" -le 0 ] 2>/dev/null && { echo "  （排水窗已关闭 BQ_DEPLOY_DRAIN_TIMEOUT=0）"; return 0; }
+  while :; do
+    n="$($SSH "cd $DIR && docker compose exec -T postgres psql -U bianque -d bianque -tAc \"SELECT count(*) FROM bq_session WHERE status='running'\"" 2>/dev/null || echo "")"
+    case "${n}" in
+      ''|*[!0-9]*) echo "  WARN: 排水探测失败（psql 不可达），跳过等待直接发版"; return 0 ;;
+    esac
+    [ "${n}" -eq 0 ] && { echo "── 发版静默窗：在途 running 会话已清零"; return 0; }
+    [ "${waited}" -ge "${tmo}" ] && { echo "  WARN: 排水超时（${tmo}s 仍有 ${n} 个 running）——继续发版，启动对账兜底"; return 0; }
+    echo "  排水中：running=${n}（已等 ${waited}s/${tmo}s）"
+    sleep 10; waited=$((waited + 10))
+  done
+}
+
 # ── 本地构建 ──
 echo "── 交叉编译（内嵌控制台 + tools）"
 make release-standalone >/dev/null
@@ -71,11 +92,13 @@ if [ "${MODE}" = "image" ]; then
   rm -rf "${CTX}"
   echo "── 镜像传输（save | load）并 retag 现役名"
   docker save "bianque:${VER}" | $SSH "docker load"
+  drain_running
   $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"
 else
   echo "── rsync 二进制 + compose build"
   rsync bin/release/bianque-linux-amd64 "$REMOTE:${DIR}/bianque-linux-amd64"
   rsync tools/dist/bianque-tools-linux-amd64 "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  drain_running
   $SSH "cd $DIR && docker compose build bianque >/dev/null && docker compose up -d bianque"
 fi
 

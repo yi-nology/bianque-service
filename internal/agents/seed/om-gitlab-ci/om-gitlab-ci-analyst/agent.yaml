@@ -9,8 +9,18 @@ skills:
   - om-gitlab-ci-locate
   - om-gitlab-ci-trigger
 tools:
+  # 显式只读采集面（批次二百六十三 最小权限收敛，route_desc 自称「ask-ops+http_query
+  # 只读采集面」与授权同构）：curl 大 trace 管道走 run_readonly 白名单 CLI 对，
+  # runner 主机面走结构化采集器；run_approved_*（破坏性）不授予——CI 定位是只读
+  # 取证域，变更恒走方案审批面。
   - server: ask-ops
-    allow: []
+    allow:
+      - probe_host
+      - get_system_inventory
+      - get_logs
+      - get_processes
+      - run_readonly_command
+      - run_readonly_commands
   - server: platform
     allow: [http_query]
 dispatch_allow: []

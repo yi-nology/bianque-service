@@ -28,9 +28,12 @@ import (
 )
 
 // ToolMeta 单个工具的注册快照，供 manifest/selfcheck 子命令枚举（Task 5 消费）。
+// ReadOnly 取自注册时的 readOnlyHint 注解（serverkit.ReadOnly()）——治理清单
+// （manifest）据此显式标注只读/变更面，pack-lint 最小权限规则与人工审计同源消费。
 type ToolMeta struct {
-	Name string
-	Desc string
+	Name     string
+	Desc     string
+	ReadOnly bool `yaml:"readonly,omitempty"`
 }
 
 // Registrar 收集某个 server 的全部工具：包装 mcp-go 的 AddTool，
@@ -40,13 +43,14 @@ type Registrar struct {
 	server string
 }
 
-// Add 注册一个工具及其 handler。
 // Add 注册一个工具及其 handler：先按 outputSchema 注册表自动挂接声明（registry.go，
-// 声明单源；手设不一致=panic），再入 mcp-go server 并记入包内注册表快照。
+// 声明单源；手设不一致=panic），再入 mcp-go server 并记入包内注册表快照
+// （快照含 readOnlyHint 注解——manifest 治理面标注只读/变更的单源）。
 func (r *Registrar) Add(t mcp.Tool, h server.ToolHandlerFunc) {
 	attachOutputSchema(r.server, &t)
 	r.srv.AddTool(t, h)
-	recordTools(r.server, ToolMeta{Name: t.Name, Desc: t.Description})
+	ro := t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
+	recordTools(r.server, ToolMeta{Name: t.Name, Desc: t.Description, ReadOnly: ro})
 }
 
 // ReadOnly 声明「只读幂等、非破坏」注解（批次五十六，作为 mcp.NewTool 的

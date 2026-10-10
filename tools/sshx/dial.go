@@ -238,7 +238,12 @@ func hostKeyCallback() ssh.HostKeyCallback {
 			}
 			return autoAddHostKey(file, hostname, key)
 		}
-		return err // key mismatch（Want 非空）/ revoked / 其他 → 一律拒（防 MITM）
+		// key mismatch（Want 非空）/ revoked / 其他 → 一律拒（防 MITM）。错误带修复
+		// 指路：目标机重装/容器重建等合法主机密钥轮换会持续全链采集阻断，裸 knownhosts
+		// 错误串无处置引导（实弹 2026-10-11：被测体容器重建后六专家全灭，报告只有
+		// 「key mismatch」——运维不知道该清部署机 known_hosts 旧条目）。%w 包装保持
+		// errors.As(*knownhosts.KeyError) 可解（调用方/测试语义不变）。
+		return fmt.Errorf("%w（主机密钥与 known_hosts 不符，安全防护拒绝连接；若目标机重装/重建过属合法密钥轮换，在部署机执行 ssh-keygen -R '%s' 清除旧条目后重试）", err, hostname)
 	}
 }
 

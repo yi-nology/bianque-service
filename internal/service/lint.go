@@ -72,6 +72,7 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 	warns = append(warns, providesDupWarn(lib)...)
 	warns = append(warns, reconcileToolContracts(reg, lib, manifests, mcpConf, declared)...)
 	warns = append(warns, lintRouteWordFace(out.Table)...)
+	warns = append(warns, lintLeastPrivilege(reg)...)
 	return &LintResult{
 		Packs: len(metas), Experts: len(reg.Slugs()), Skills: len(lib.Names()),
 		Manifest: len(manifests), Warnings: warns,
@@ -162,6 +163,61 @@ func lintRouteWordFace(tbl *agents.RoutingTable) []string {
 			case !latinOnly && overBroadRouteWords[lower]:
 				warns = append(warns, fmt.Sprintf("疑似裸泛词路由：%s 的 route_keyword「%s」在过广词黑名单（跨域劫持实弹在案），建议复合限定或降为 symptoms",
 					e.Slug, kw))
+			}
+		}
+	}
+	return warns
+}
+
+// DestructiveTools server → 破坏性工具清单快照（与 tools 侧 serverkit.ReadOnly()
+// 注解同源对账：manifest 子命令的 readonly 标注是运行面事实源，本表是 lint 静态
+// 快照——lint 在无 live MCP server 的环境跑（CI/内嵌 seed），读不到在线注解。
+// 新增破坏性工具须两处同步；对账测试 TestDestructiveToolsMatchManifest 钉住）。
+var DestructiveTools = map[string]map[string]bool{
+	"ask-ops": {"run_approved_command": true, "run_approved_commands": true},
+	"terminal-assistant": {
+		"shell_execute": true, "ssh_execute": true, "terminal_session": true,
+		"service_manager": true, "file_manager": true, "config_manager": true,
+		"package_manager": true, "system_manager": true,
+	},
+	"browser-ops": {"browser_click": true, "browser_type": true, "browser_eval": true},
+}
+
+// lintLeastPrivilege 专家工具授权最小权限（warning 级——运行时策略门对变异类
+// OpToolCall 任何模式一律拒绝，超授不是安全洞；但授权面是能力/路由的事实源：
+// 超授污染工具清单、浪费 ReAct 迭代、诱使模型试探被拒调用，且使 agentrun 重试
+// 守卫对整步骤收紧——RetryAfterMutation=false 有 429 限流拒重试环节 failed 实弹，
+// 批次二百六十二）。规则：非处置主体（approval_subject=false）的 llm 专家不得
+// 持有破坏性工具——allow 空（=该 server 全量授予）或显式命中都告警。
+func lintLeastPrivilege(reg *agents.Registry) []string {
+	var warns []string
+	for _, slug := range reg.Slugs() {
+		def, ok := reg.Get(slug)
+		if !ok || def.ApprovalSubject || def.Kind != "llm" {
+			continue // 处置主体（产出恒进审批）与 engine/stub 环节豁免
+		}
+		for _, g := range def.Tools {
+			destr, known := DestructiveTools[g.Server]
+			if !known {
+				continue // 未知 server（k8sgpt/自定义 MCP）无破坏面快照，跳过
+			}
+			if len(g.Allow) == 0 {
+				names := make([]string, 0, len(destr))
+				for n := range destr {
+					names = append(names, n)
+				}
+				sort.Strings(names)
+				warns = append(warns, fmt.Sprintf(
+					"最小权限：%s 对 %s 用空 allow 全量授予工具（含破坏性 %s）——非处置主体专家应显式只读采集面白名单（变更恒走方案审批面，破坏性工具授予即能力面失真）",
+					slug, g.Server, strings.Join(names, "/")))
+				continue
+			}
+			for _, t := range g.Allow {
+				if destr[t] {
+					warns = append(warns, fmt.Sprintf(
+						"最小权限：%s 显式授予破坏性工具 %s.%s——运行时闸门拒绝自主调用，授予只污染能力面；建议移出 allow（变更恒走方案审批面）",
+						slug, g.Server, t))
+				}
 			}
 		}
 	}

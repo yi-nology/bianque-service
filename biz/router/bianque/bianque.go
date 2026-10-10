@@ -38,6 +38,9 @@ func Register(r *server.Hertz) {
 				_approval_id.POST("/decide", append(_decideMw(), bianque.Decide)...)
 			}
 			_v1.GET("/audit", append(_listauditMw(), bianque.ListAudit)...)
+			_v1.GET("/audit-log", append(_listauditlogMw(), bianque.ListAuditLog)...)
+			_audit_log := _v1.Group("/audit-log", _audit_logMw()...)
+			_audit_log.GET("/verify", append(_verifyauditlogMw(), bianque.VerifyAuditLog)...)
 			_v1.GET("/automations", append(_listautomationsMw(), bianque.ListAutomations)...)
 			_automations := _v1.Group("/automations", _automationsMw()...)
 			_automations.POST("/create", append(_createautomationMw(), bianque.CreateAutomation)...)

@@ -1,0 +1,230 @@
+// repo_auditlog 管理操作审计数据访问（批次二百六十六）：哈希链追加、分页查询、
+// 链校验扫描、保留期清扫与外发游标。链哈希的 canonical 单源在 AuditCanonical——
+// 写入方（AppendAuditLog）与校验方（VerifyAuditChain）必须用同一函数，任何一方
+// 私改字段序即全链假断。
+package repo
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+// AuditGenesisHash 创世链锚（首行 PrevHash）。
+const AuditGenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// auditChainLockKey PG 事务级咨询锁键（多副本并发追加串行化；sqlite 天然单写者不用）。
+// 取值任意固定 int64，仅本表使用——与其他咨询锁用户无键冲突即可。
+const auditChainLockKey int64 = 20261010
+
+// AuditCanonical 行哈希的规范化字节串（单源）：字段以 \x1f 分隔，顺序固定。
+// Ts 必须先归一（UTC+微秒截断，见 NormalizeAuditTs）再入链——PG timestamptz 精度
+// 上限微秒，纳秒入哈希则读回校验必假断。Detail 用落库原文字节（text 列保序）。
+func AuditCanonical(row *model.AuditLog) string {
+	return strings.Join([]string{
+		strconv.FormatUint(row.ID, 10),
+		strconv.FormatInt(row.Ts.UnixNano(), 10),
+		row.Actor, row.Role, row.Action,
+		row.ResourceType, row.ResourceID, row.IP,
+		string(row.Detail), row.PrevHash,
+	}, "\x1f")
+}
+
+// AuditHashOf canonical 串 → 链哈希（sha256 hex）。
+func AuditHashOf(canonical string) string {
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:])
+}
+
+// NormalizeAuditTs 入链时间归一：UTC + 微秒截断（双方言读回一致性的前提）。
+func NormalizeAuditTs(t time.Time) time.Time {
+	return t.UTC().Truncate(time.Microsecond)
+}
+
+// AppendAuditLog 哈希链追加（事务内：PG 咨询锁串行化 → 读链尾 → INSERT 拿自增 ID →
+// 算 Hash 回填）。canonical 含 ID，而自增 ID 只有 INSERT 后才可知——故 Create 先行、
+// 哈希同事务回填（外部读者永远看不到 hash 空的中间态；「append-only 无 UPDATE」
+// 纪律指提交后的行不可改，同事务内的补齐不违背）。row 需已填好业务字段与 Ts
+//（调用方经 NormalizeAuditTs）；返回后 row 含最终 ID 与哈希（外发/回读共用）。
+func AppendAuditLog(ctx context.Context, db *gorm.DB, row *model.AuditLog) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			// xact 级咨询锁：事务提交/回滚自动释放；并发副本在此排队，链不分叉。
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, auditChainLockKey).Error; err != nil {
+				return err
+			}
+		}
+		var last model.AuditLog
+		err := tx.Order("id DESC").First(&last).Error
+		switch {
+		case err == nil:
+			row.PrevHash = last.Hash
+		case err == gorm.ErrRecordNotFound:
+			row.PrevHash = AuditGenesisHash
+		default:
+			return err
+		}
+		if err := tx.Create(row).Error; err != nil {
+			return err
+		}
+		row.Hash = AuditHashOf(AuditCanonical(row))
+		return tx.Model(row).Update("hash", row.Hash).Error
+	})
+}
+
+// AuditLogFilter 查询过滤（actor/action 前缀、时间窗；均零值=不过滤）。
+type AuditLogFilter struct {
+	Actor        string
+	ActionPrefix string
+	From         time.Time
+	To           time.Time
+	Limit        int
+	Offset       int
+}
+
+// ListAuditLogs 审计分页查询（新→旧；admin 面）。
+func ListAuditLogs(ctx context.Context, db *gorm.DB, f AuditLogFilter) ([]model.AuditLog, error) {
+	q := db.WithContext(ctx).Model(&model.AuditLog{})
+	if f.Actor != "" {
+		q = q.Where("actor = ?", f.Actor)
+	}
+	if f.ActionPrefix != "" {
+		q = q.Where(`action LIKE ? ESCAPE '\'`, escapeLike(f.ActionPrefix)+"%")
+	}
+	if !f.From.IsZero() {
+		q = q.Where("ts >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		q = q.Where("ts <= ?", f.To)
+	}
+	if f.Offset > 0 {
+		q = q.Offset(f.Offset)
+	}
+	if f.Limit <= 0 {
+		f.Limit = 100
+	}
+	var out []model.AuditLog
+	err := q.Order("id DESC").Limit(f.Limit).Find(&out).Error
+	return out, err
+}
+
+// AuditVerifyResult 链校验结论（首个断点即停——后续行 PrevHash 全部对不上，多报无益）。
+type AuditVerifyResult struct {
+	OK            bool   `json:"ok"`
+	Checked       int64  `json:"checked"`
+	FirstBrokenID uint64 `json:"first_broken_id,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+// VerifyAuditChain 从链头（或 fromID 之后）逐行重算哈希并核对前后链接。
+// 锚定语义三档：
+//   - fromID==0 且 anchorGenesis：首行必须衔接创世锚（未开保留清扫的部署=完整证明）；
+//   - fromID==0 且 !anchorGenesis：首行只查自洽不查前链（保留清扫截断链头的部署，
+//     头行截断本身不可由本地链证明——防截断靠外发 SIEM 侧对账，注释见 DeleteAuditLogsBefore）；
+//   - fromID>0：锚行存在则首行衔接锚行哈希，锚行已删则首行只查自洽。
+//
+// 批量扫描防大表一次性载入；首个断点即停（后续行 PrevHash 全对不上，多报无益）。
+func VerifyAuditChain(ctx context.Context, db *gorm.DB, fromID uint64, anchorGenesis bool) (AuditVerifyResult, error) {
+	const batch = 500
+	res := AuditVerifyResult{OK: true}
+	prevHash := ""
+	checkLink := anchorGenesis && fromID == 0
+	if fromID > 0 {
+		var anchor model.AuditLog
+		err := db.WithContext(ctx).Where("id = ?", fromID).First(&anchor).Error
+		switch {
+		case err == nil:
+			prevHash = anchor.Hash
+			checkLink = true
+		case err == gorm.ErrRecordNotFound:
+			checkLink = false
+		default:
+			return res, err
+		}
+	}
+	cursor := fromID
+	for {
+		var rows []model.AuditLog
+		q := db.WithContext(ctx).Where("id > ?", cursor).Order("id ASC").Limit(batch)
+		if err := q.Find(&rows).Error; err != nil {
+			return res, err
+		}
+		if len(rows) == 0 {
+			return res, nil
+		}
+		for i := range rows {
+			row := &rows[i]
+			res.Checked++
+			if got := AuditHashOf(AuditCanonical(row)); got != row.Hash {
+				res.OK = false
+				res.FirstBrokenID = row.ID
+				res.Reason = "行哈希不匹配（内容被改或写入损坏）"
+				return res, nil
+			}
+			if checkLink {
+				expectPrev := prevHash
+				if expectPrev == "" {
+					expectPrev = AuditGenesisHash
+				}
+				if row.PrevHash != expectPrev {
+					res.OK = false
+					res.FirstBrokenID = row.ID
+					res.Reason = fmt.Sprintf("链衔接断裂（应指向前行 %s，实为 %s）",
+						shortHash(expectPrev), shortHash(row.PrevHash))
+					return res, nil
+				}
+			}
+			checkLink = true
+			prevHash = row.Hash
+			cursor = row.ID
+		}
+	}
+}
+
+func shortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+// ListAuditLogsAfter 外发取批（ID 升序，游标之后）。
+func ListAuditLogsAfter(ctx context.Context, db *gorm.DB, afterID uint64, limit int) ([]model.AuditLog, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	var out []model.AuditLog
+	err := db.WithContext(ctx).Where("id > ?", afterID).Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// MaxAuditID 链尾 ID（空表 0）。
+func MaxAuditID(ctx context.Context, db *gorm.DB) (uint64, error) {
+	var row model.AuditLog
+	err := db.WithContext(ctx).Order("id DESC").First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// DeleteAuditLogsBefore 保留期清扫（缺省永保留，仅显式配置 retention_days>0 时调用）。
+// 注意：清扫会截断链头——Verify 对余链仍自洽（首行 PrevHash 指向已删行，校验时
+// fromID=0 走创世锚会判断裂）。语义上长期审计不建议清扫；清扫部署应以外发 SIEM
+// 为长期留存面，本地链校验从最早存活行起（调用方传 fromID=最早行-1 的语义由
+// handler 侧文档说明）。
+func DeleteAuditLogsBefore(ctx context.Context, db *gorm.DB, t time.Time) (int64, error) {
+	res := db.WithContext(ctx).Where("ts < ?", t).Delete(&model.AuditLog{})
+	return res.RowsAffected, res.Error
+}

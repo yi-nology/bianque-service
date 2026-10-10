@@ -1759,6 +1759,7 @@ func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
 		Roles:      service.LLMRoles{Fast: req.Roles.Fast, Deep: req.Roles.Deep, Judge: req.Roles.Judge},
 		Pricing:    map[string]service.ModelPrice{},
 		PricingSet: req.PricingSet,
+		Operator:   operatorOf(c), OperatorIP: clientIP(c), // 审计归因（批次二百六十六）
 	}
 	for name, e := range req.Pricing {
 		in.Pricing[name] = service.ModelPrice{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
@@ -1864,6 +1865,7 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 		SemanticMinScore:        req.SemanticMinScore,
 		WebsearchBaseURL:        req.WebsearchBaseURL,
 		WebsearchTopK:           int(req.WebsearchTopK),
+		Operator:                operatorOf(c), OperatorIP: clientIP(c), // 审计归因（批次二百六十六）
 	})
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -2298,7 +2300,7 @@ func RevokeInvite(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.Users.RevokeInvite(ctx, req.Code); err != nil {
+	if err := deps.Users.RevokeInvite(ctx, req.Code, operatorOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -3407,7 +3409,7 @@ func UpdateModelPolicies(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	set, err := deps.Settings.UpdateModelPolicies(ctx, policySetOf(req.Policies))
+	set, err := deps.Settings.UpdateModelPolicies(ctx, policySetOf(req.Policies), operatorOf(c), clientIP(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -3710,7 +3712,7 @@ func UpdateTeam(ctx context.Context, c *app.RequestContext) {
 	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
-	if _, err := deps.Teams.Update(ctx, req.Slug, req.GetName(), req.Instruction); err != nil {
+	if _, err := deps.Teams.Update(ctx, req.Slug, req.GetName(), req.Instruction, operatorOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -3732,7 +3734,7 @@ func DeleteTeam(ctx context.Context, c *app.RequestContext) {
 	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
-	if err := deps.Teams.Delete(ctx, req.Slug); err != nil {
+	if err := deps.Teams.Delete(ctx, req.Slug, operatorOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -3759,7 +3761,7 @@ func AddTeamMember(ctx context.Context, c *app.RequestContext) {
 	} else if !requireTeamAdmin(ctx, c, req.Slug) {
 		return
 	}
-	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username, reqRole); err != nil {
+	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username, reqRole, operatorOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -3781,7 +3783,7 @@ func RemoveTeamMember(ctx context.Context, c *app.RequestContext) {
 	if !requireTeamAdmin(ctx, c, req.Slug) {
 		return
 	}
-	if err := deps.Teams.RemoveMember(ctx, req.Slug, req.Username); err != nil {
+	if err := deps.Teams.RemoveMember(ctx, req.Slug, req.Username, operatorOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -5020,7 +5022,7 @@ func SetTeamMemberRole(ctx context.Context, c *app.RequestContext) {
 	if !requireTeamManager(ctx, c, req.Slug) {
 		return
 	}
-	if err := deps.Teams.SetMemberRole(ctx, req.Slug, req.Username, req.Role); err != nil {
+	if err := deps.Teams.SetMemberRole(ctx, req.Slug, req.Username, req.Role, operatorOf(c)); err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
@@ -5142,4 +5144,82 @@ func SetSessionPinned(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionPinnedView{SessionID: sess.SessionID, PinnedExpert: sess.PinnedExpert})
+}
+
+// ListAuditLog 管理操作审计查询（批次二百六十六；admin-only，bq_audit_log 哈希链面）。
+// @router /api/v1/audit-log [GET]
+func ListAuditLog(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req audit.ListAuditLogReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if deps.Audit == nil {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("审计面未启用（audit.enable=false）"))
+		return
+	}
+	f := repo.AuditLogFilter{
+		Actor: req.Actor, ActionPrefix: req.ActionPrefix,
+		Limit: int(req.Limit), Offset: int(req.Offset),
+	}
+	if req.From != "" {
+		t, err := time.Parse(time.RFC3339, req.From)
+		if err != nil {
+			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("from 须为 RFC3339 时间"))
+			return
+		}
+		f.From = t
+	}
+	if req.To != "" {
+		t, err := time.Parse(time.RFC3339, req.To)
+		if err != nil {
+			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("to 须为 RFC3339 时间"))
+			return
+		}
+		f.To = t
+	}
+	rows, err := deps.Audit.List(ctx, f)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &audit.AuditLogListView{Items: make([]*audit.AuditLogItemView, 0, len(rows))}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, &audit.AuditLogItemView{
+			ID: int64(r.ID), Ts: r.Ts.Format(time.RFC3339Nano), Actor: r.Actor, Role: r.Role,
+			Action: r.Action, ResourceType: r.ResourceType, ResourceID: r.ResourceID, IP: r.IP,
+			Detail: string(r.Detail), PrevHash: r.PrevHash, Hash: r.Hash,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// VerifyAuditLog 审计链完整性校验（批次二百六十六；admin-only）。genesis_anchored
+// 透出锚定语义：true=含创世锚的完整证明；false=保留清扫截断链头，校验从最早存活行起。
+// @router /api/v1/audit-log/verify [GET]
+func VerifyAuditLog(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req audit.VerifyAuditLogReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if deps.Audit == nil {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("审计面未启用（audit.enable=false）"))
+		return
+	}
+	fromID := uint64(req.FromID)
+	anchored := deps.Audit.GenesisAnchored() && fromID == 0
+	res, err := deps.Audit.Verify(ctx, fromID, anchored)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &audit.VerifyAuditLogView{
+		Ok: res.OK, Checked: res.Checked, FirstBrokenID: int64(res.FirstBrokenID),
+		Reason: res.Reason, GenesisAnchored: anchored,
+	})
 }

@@ -555,6 +555,36 @@ type Config struct {
 		RetentionDays int   `yaml:"retention_days"` // 默认 30
 	} `yaml:"access_log"`
 
+	// Audit 管理操作审计面（批次二百六十六，企业级 P0；spec
+	// docs/superpowers/specs/2026-10-10-enterprise-p0-design.md §①）：bq_audit_log
+	// 防篡改哈希链（append-only）+ 长期保留 + SIEM 外发。与 access_log（HTTP 行为面，
+	// 30 天）和 events（运行过程面，会被保留清扫）互补：本面只收管理动作（设置变更/
+	// 审批决策/凭证操作/角色变更/插件与团队治理），是企业安全评审的审计单源。
+	Audit struct {
+		Enable *bool `yaml:"enable"` // 三态，nil=缺省开（AuditOn 取值）
+		// RetentionDays 本地链保留天数：0=永保留（缺省，长期审计语义）；>0 按 ts 清扫
+		// ——清扫会截断链头，链校验自动降级为「最早存活行起」（防截断对账靠外发面）。
+		// 负数非法（validate 拦截）。
+		RetentionDays int `yaml:"retention_days"`
+		// Forward SIEM 外发（缺省全空=不外发，仅本地链）。游标存 bq_setting
+		// （audit.forward.cursor），多副本共享、重启续传；发送失败不推进游标
+		// （at-least-once，SIEM 侧按 id 去重）。
+		Forward struct {
+			PollSeconds int `yaml:"poll_seconds"` // 游标轮询周期秒，默认 10
+			BatchSize   int `yaml:"batch_size"`   // 单轮取批上限，默认 200
+			// WebhookURL JSON POST 外发端点（过 netguard SSRF 守卫）；配了
+			// WebhookSecret 则带 HMAC-SHA256 签名头 X-Bianque-Signature: sha256=<hex>。
+			// env BQ_AUDIT_WEBHOOK_URL / BQ_AUDIT_WEBHOOK_SECRET。
+			WebhookURL    string `yaml:"webhook_url"`
+			WebhookSecret string `yaml:"webhook_secret"`
+			// SyslogAddr RFC5424 外发（host:port；msg=同构 JSON）。空=不发。
+			// env BQ_AUDIT_SYSLOG_ADDR。
+			SyslogAddr string `yaml:"syslog_addr"`
+			// SyslogNetwork udp（缺省）| tcp。
+			SyslogNetwork string `yaml:"syslog_network"`
+		} `yaml:"forward"`
+	} `yaml:"audit"`
+
 	// Security 边界安全面（2026-09-22 安全批）：XFF 可信代理声明 + metrics 抓取令牌
 	// + 匿名端点限流。
 	Security struct {
@@ -602,6 +632,10 @@ func (c *Config) IsolationEnabled() bool { return c.Auth.Isolation == nil || *c.
 
 // AccessLogOn 行为日志开关（nil=缺省开）。
 func (c *Config) AccessLogOn() bool { return c.AccessLog.Enable == nil || *c.AccessLog.Enable }
+
+// AuditOn 管理操作审计开关（nil=缺省开；关闭仅豁免本地落库与外发，埋点调用本身
+// nil-safe 零开销）。
+func (c *Config) AuditOn() bool { return c.Audit.Enable == nil || *c.Audit.Enable }
 
 // AnonDailyQuota 匿名单身份每日提问限额（nil=5）。
 func (c *Config) AnonDailyQuota() int {
@@ -685,6 +719,16 @@ func (c *Config) validate() error {
 	case "", "confirm", "auto", "plan", "full": // 空=confirm 缺省（applyDefaults 会补齐；手工构造配置直调 validate 也合法）
 	default:
 		return fmt.Errorf("approval.default_mode 非法: %q（confirm|auto|plan|full）", c.Approval.DefaultMode)
+	}
+	// 审计面（批次二百六十六）：负保留天数无意义（0=永保留是显式语义）；syslog
+	// 网络词表锁死，配错拒启动而非运行期静默不发。
+	if c.Audit.RetentionDays < 0 {
+		return fmt.Errorf("audit.retention_days 非法: %d（0=永保留，>0=按天清扫）", c.Audit.RetentionDays)
+	}
+	switch c.Audit.Forward.SyslogNetwork {
+	case "", "udp", "tcp":
+	default:
+		return fmt.Errorf("audit.forward.syslog_network 非法: %q（udp|tcp）", c.Audit.Forward.SyslogNetwork)
 	}
 	if c.Mode == "cluster" {
 		if c.Storage.Mode != "postgres" {

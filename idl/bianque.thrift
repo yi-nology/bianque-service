@@ -316,6 +316,10 @@ service BianqueAPI {
     // 系统级审计分页（type 前缀过滤；id 倒序；limit≤200 缺省 50）
     audit.AuditListView ListAudit(1: audit.ListAuditReq req) (api.get="/api/v1/audit")
 
+    // 管理操作审计（批次二百六十六，admin）：bq_audit_log 哈希链查询+链完整性校验
+    audit.AuditLogListView ListAuditLog(1: audit.ListAuditLogReq req) (api.get="/api/v1/audit-log")
+    audit.VerifyAuditLogView VerifyAuditLog(1: audit.VerifyAuditLogReq req) (api.get="/api/v1/audit-log/verify")
+
     // 凭证重物化（P2-④）：staging 即时重写（ssh 类消费端每次建连重读=即时生效；
     // env 路径绑定型如 kubeconfig 仍需进程重启）
     credential.CredentialResyncListView ResyncCredentials() (api.post="/api/v1/credentials/resync")

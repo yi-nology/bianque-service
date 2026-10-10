@@ -502,6 +502,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("acquire sql.DB: %w", err)
 	}
 
+	// 管理操作审计面（批次二百六十六）：bq_audit_log 防篡改哈希链+SIEM 外发。
+	// audit.enable=false → nil（各 svc SetAudit 注入 nil-safe no-op，端点 403 明示）。
+	var auditSvc *service.AuditSvc
+	if cfg.AuditOn() {
+		auditSvc = service.NewAuditSvc(db, cfg.Audit.RetentionDays, service.AuditForwardConfig{
+			BatchSize:     cfg.Audit.Forward.BatchSize,
+			WebhookURL:    cfg.Audit.Forward.WebhookURL,
+			WebhookSecret: cfg.Audit.Forward.WebhookSecret,
+			SyslogAddr:    cfg.Audit.Forward.SyslogAddr,
+			SyslogNetwork: cfg.Audit.Forward.SyslogNetwork,
+		}).SetWarn(log.Warnf)
+	}
+
 	credReg, credStore, credStager, credKey, err := setupCredentialPlane(cfg, app, db, log)
 	if err != nil {
 		return err
@@ -570,6 +583,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 设置页模型配置（多档案+角色）→ 模型链装配；无档案存档时回落文件基座单档
 	// （保留 strong/fallback 语义）。路由器随后注入回 settingsSvc，设置页保存即热换装。
 	settingsSvc := service.NewSettingsSvc(db, cfg, credKey)
+	settingsSvc.SetAudit(auditSvc)
 	models, err := settingsSvc.BuildRouter(rootCtx)
 	if err != nil {
 		return fmt.Errorf("模型链装配失败: %w", err)
@@ -649,6 +663,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
 	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
+	credSvc.SetAudit(auditSvc)
 	// 用户自带 LLM 端点（批次二百五十七，spec dialog-zcode-alignment §6 挂账清偿）：
 	// llm_api 凭证=一组自带端点，会话选模值 "cred:<实例名>" 执行期经解析缝现场装链
 	// （BYOCache 键含更新位点+字段摘要——轮换密钥重装；使用作用域 CredentialUsageAllowed
@@ -882,6 +897,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 通知器+审批（装配见 run_services.go setupNotifyApprovals）。
 	notify, approvals := setupNotifyApprovals(cfg, db, bus, log)
+	approvals.SetAudit(auditSvc)
 	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
 	instanceID := cfg.Cluster.InstanceID
 	if instanceID == "" {
@@ -1124,6 +1140,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ── 插件市场运行时（批次五十三：安装/升级/卸载/包级启停 + 市场浏览）──
 	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
 	plugins := service.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
+	plugins.SetAudit(auditSvc)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
 	if err := plugins.SeedCore(rootCtx); err != nil {
 		return fmt.Errorf("core 插件播种失败: %w", err)
@@ -1186,7 +1203,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota()).
 		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget)).
 		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink).
-		SetRegisterDisabled(cfg.Auth.RegisterDisabled)
+		SetRegisterDisabled(cfg.Auth.RegisterDisabled).
+		SetAudit(auditSvc)
 	if cfg.Auth.RegisterDisabled {
 		log.Warnf("注册面已关闭（auth.register_disabled）：新账户只能由 admin 邀请码之外的管理路径开通")
 	}
@@ -1194,6 +1212,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	//（SetTeams 恒装配——无团队数据时过滤天然为空集，存量语义零漂移）。
 	evalsSvc := service.NewEvalSvc(db, sessions)
 	teamsSvc := service.NewTeamSvc(db)
+	teamsSvc.SetAudit(auditSvc)
 	sessions.SetTeams(teamsSvc)
 	credSvc.SetTeams(teamsSvc)
 
@@ -1300,7 +1319,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		kbPlane.FlywheelCap = 5 // 与 background.go 飞轮闸缺省一致（单源挂账=拆常量共享）
 	}
 	bianquehandlers.Init(bianquehandlers.Deps{
-		DB: db, Sessions: sessions, Approvals: approvals,
+		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc,
 		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		Runbook:     service.NewRunbookSvc(db, models),
@@ -1351,7 +1370,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		cfg: cfg, db: db, bus: bus, hub: hub, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
-		memory: memorySvc, evalSvc: evalsSvc, credSvc: credSvc,
+		memory: memorySvc, evalSvc: evalsSvc, credSvc: credSvc, audit: auditSvc,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",

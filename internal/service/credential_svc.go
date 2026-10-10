@@ -91,7 +91,13 @@ type CredentialSvc struct {
 	packRequires func() []agents.PackMeta
 	// nlLLM 自然语言配置草稿路由（批次一百八十三；SetNlLLM 注入，nil=NL 端点报未装配）
 	nlLLM *llm.ModelRouter
+	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=no-op）。凭证面此前
+	// 留痕只进 bq_event（会被保留清扫）——长期审计面要求凭证操作不可清扫。
+	audit *AuditSvc
 }
+
+// SetAudit 注入审计面（run.go 装配）。
+func (s *CredentialSvc) SetAudit(a *AuditSvc) { s.audit = a }
 
 // SetTeams 注入团队域（批次九十四；可 nil=未启用）。
 func (s *CredentialSvc) SetTeams(t *TeamSvc) { s.teams = t }
@@ -140,6 +146,10 @@ func (s *CredentialSvc) EmitUsed(sessionID, caseID, host string) {
 	}
 	publishEvent(s.db, s.bus, sessionID, caseID, nil, eventbus.EventCredentialUsed, "info",
 		map[string]any{"name": row.Name, "type": row.Type, "host": host}, nil)
+	// 使用面留痕（批次二百六十六）：机器路径无操作者，归因键=会话/案例。
+	s.audit.Record(AuditEntry{Action: AuditCredentialUse,
+		ResourceType: "credential", ResourceID: row.Name,
+		Detail: map[string]any{"type": row.Type, "host": host, "session_id": sessionID, "case_id": caseID}})
 }
 
 // usedByPacks 哪些领域包 requires_credentials 引用了该凭证类型。
@@ -187,6 +197,9 @@ func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map
 	// 首扫已过，不 restage 则引用该类型的 server 直到重启都拿不到注入物（staging 缺文件）。
 	s.restageAll(ctx, operator, "create")
 	s.emit(eventbus.EventCredentialCreated, "info", map[string]any{"name": name, "type": typ, "operator": operator})
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditCredentialCreate,
+		ResourceType: "credential", ResourceID: name,
+		Detail: map[string]any{"type": typ, "scope": scope, "team_id": teamID}})
 	return s.toRow(ctx, row), nil
 }
 
@@ -273,6 +286,9 @@ func (s *CredentialSvc) Update(ctx context.Context, name string, fields map[stri
 	s.emit(eventbus.EventCredentialUpdated, "info", map[string]any{
 		"name": name, "type": row.Type, "fields": changed, "operator": operator,
 	})
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditCredentialUpdate,
+		ResourceType: "credential", ResourceID: name,
+		Detail: map[string]any{"type": row.Type, "fields": changed}}) // 只记字段名，值绝不入链
 	return s.toRow(ctx, row), nil
 }
 
@@ -291,6 +307,9 @@ func (s *CredentialSvc) Delete(ctx context.Context, name, operator string) ([]st
 	s.emit(eventbus.EventCredentialDeleted, "info", map[string]any{
 		"name": name, "type": row.Type, "staged_servers": staged, "operator": operator,
 	})
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditCredentialDelete,
+		ResourceType: "credential", ResourceID: name,
+		Detail: map[string]any{"type": row.Type, "staged_servers": staged}})
 	return staged, nil
 }
 
@@ -303,6 +322,9 @@ func (s *CredentialSvc) SetEnabled(ctx context.Context, name string, enabled boo
 	}
 	s.restageAll(ctx, operator, "toggle")
 	s.emit(eventbus.EventCredentialToggled, "info", map[string]any{"name": name, "enabled": enabled, "operator": operator})
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditCredentialEnable,
+		ResourceType: "credential", ResourceID: name,
+		Detail: map[string]any{"enabled": enabled}})
 	return s.toRow(ctx, row), nil
 }
 
@@ -676,6 +698,9 @@ func (s *CredentialSvc) UpdateScope(ctx context.Context, name, scope, teamID, op
 	s.emit(eventbus.EventCredentialUpdated, "info", map[string]any{
 		"name": name, "scope": scope, "team_id": teamID, "operator": operator,
 	})
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditCredentialScope,
+		ResourceType: "credential", ResourceID: name,
+		Detail: map[string]any{"scope": scope, "team_id": teamID}})
 	return s.toRow(ctx, row), nil
 }
 

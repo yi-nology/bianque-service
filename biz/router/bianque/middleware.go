@@ -1242,3 +1242,18 @@ func _setsessionpinnedMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _audit_logMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listauditlogMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _verifyauditlogMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

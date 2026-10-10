@@ -46,7 +46,14 @@ type ApprovalSvc struct {
 	// 缺省 5m）。比审批窗短是硬约束：轮内等待受单轮预算钳制，超窗专家按声明假设继续，
 	// 预算不挂。
 	askTimeout time.Duration
+
+	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=no-op）。审批决策留痕
+	// 此前只进 bq_event（会被保留清扫）——长期审计面要求决策记录不可清扫。
+	audit *AuditSvc
 }
+
+// SetAudit 注入审计面（run.go 装配）。
+func (s *ApprovalSvc) SetAudit(a *AuditSvc) { s.audit = a }
 
 // fastTrack 快速通道（WP-N1）：风险 ≤ maxRisk 的审批单改走短超时档。
 // 只改超时档，不改决策语义——超时仍 deny by default（红线不回退）。
@@ -287,6 +294,16 @@ func (s *ApprovalSvc) settle(approvalID, typ, level string, payload map[string]a
 	if a, err := repo.GetApproval(context.Background(), s.db, approvalID); err == nil {
 		s.emit(a, a.StepID, typ, level, payload)
 		s.notifier.ApprovalDecided(a, status, by)
+		// 审计留痕（批次二百六十六）：settle 是决策/超时/取消的唯一收口点，一处
+		// 埋点全覆盖。终态在 detail.status，决策人在 actor（超时=system/空）。
+		s.audit.Record(AuditEntry{
+			Actor: by, Action: AuditApprovalSettle,
+			ResourceType: "approval", ResourceID: approvalID,
+			Detail: map[string]any{
+				"status": status, "event": typ, "session_id": a.SessionID,
+				"case_id": a.CaseID, "risk_level": a.RiskLevel, "note": a.DecisionNote,
+			},
+		})
 	}
 	s.notify(approvalID)
 }

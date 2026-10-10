@@ -264,6 +264,9 @@ type UpdateLLMReq struct {
 	Roles      LLMRoles
 	Pricing    map[string]ModelPrice
 	PricingSet bool
+	// Operator/OperatorIP 审计归因（批次二百六十六；handler 从请求上下文填入）。
+	Operator   string
+	OperatorIP string
 }
 
 // roleSpecs 角色 → 路由器档位（空 name/缺档案=零值档，路由器侧回落）。
@@ -412,6 +415,24 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 	}
 	out.Profiles = profileViews(newProfiles, keys)
 	out.Mock = s.mockFlag(keys[req.Roles.Fast], fast.Model)
+	// 审计留痕（批次二百六十六）：只记档案名/模型名/角色分配等结构面——API Key
+	// 与端点 URL 一律不入链（密钥泄漏红线；模型端点归属可经档案名回查设置面）。
+	actor := req.Operator
+	if actor == "" {
+		actor = "system"
+	}
+	names := make([]string, 0, len(newProfiles))
+	for _, p := range newProfiles {
+		names = append(names, p.Name+"="+p.Model)
+	}
+	s.audit.Record(AuditEntry{
+		Actor: actor, Role: "admin", Action: AuditSettingsLLMUpdate,
+		ResourceType: "setting", ResourceID: settingKeyProfiles, IP: req.OperatorIP,
+		Detail: map[string]any{
+			"profiles": names, "role_fast": req.Roles.Fast, "role_deep": req.Roles.Deep,
+			"role_judge": req.Roles.Judge, "pricing_set": req.PricingSet,
+		},
+	})
 	return out, nil
 }
 

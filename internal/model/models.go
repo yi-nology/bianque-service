@@ -662,6 +662,30 @@ type AccessLog struct {
 
 func (AccessLog) TableName() string { return "bq_access_log" }
 
+// AuditLog 管理操作审计（批次二百六十六，企业级 P0）：与 bq_access_log（HTTP 行为面）
+// 和 bq_event（运行过程面，会被保留清扫）互补——本表只收「谁在何时对什么管理资源做了
+// 什么」，防篡改哈希链（Hash=sha256(PrevHash+canonical(row))，创世 prev=64 个"0"），
+// append-only 无任何 UPDATE 路径，缺省永保留，并支持外发 SIEM（webhook HMAC/syslog）。
+// Detail 用 text 列而非 jsonb：哈希链要求读回字节与写入字节逐位一致（PG jsonb 会
+// 规范化重排键序，链校验即假断链）。表 bq_audit_log。
+type AuditLog struct {
+	ID uint64 `json:"id"`
+	// Ts 写入前归一 UTC+微秒截断（PG timestamptz 精度上限）——链哈希对时间字节敏感。
+	Ts     time.Time `gorm:"index" json:"ts"`
+	Actor  string    `gorm:"size:80;index" json:"actor,omitempty"` // 操作者身份（用户名/机器身份）
+	Role   string    `gorm:"size:16" json:"role,omitempty"`
+	Action string    `gorm:"size:64;index" json:"action"` // 动作词表：域.资源.动作（service.Audit* 常量单源）
+	// ResourceType/ResourceID 被操作资源（setting 键/凭证名/审批 ID/团队 slug…）。
+	ResourceType string `gorm:"size:32;index" json:"resource_type,omitempty"`
+	ResourceID   string `gorm:"size:128" json:"resource_id,omitempty"`
+	IP           string `gorm:"size:64" json:"ip,omitempty"`
+	Detail       []byte `gorm:"type:text" json:"detail,omitempty"` // 已脱敏 JSON（logredact）
+	PrevHash     string `gorm:"size:64" json:"prev_hash"`
+	Hash         string `gorm:"size:64" json:"hash"`
+}
+
+func (AuditLog) TableName() string { return "bq_audit_log" }
+
 // ChainResume 诊断链断点续跑锚点（批次三十八，对标 ZCode dynamic-workflow 的 journal
 // 重放）：链运行中每完成一个只读节点（agent/tool）即增量落一行进度——进程崩溃后行保留，
 // 用户以「同链+同输入」显式重跑时按 path 复用已完成节点的报告，不重复烧 LLM。链跑完

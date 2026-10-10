@@ -60,7 +60,9 @@ type Deps struct {
 	// CRUD 的文件/向量双面操作缝。nil=旧形态（仅检索面），写端点 503 明示而非静默。
 	KBPlane *KBMeta
 	OAuth   *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
-	Bus     *eventbus.Bus
+	// Audit 管理操作审计面（批次二百六十六；nil=audit.enable=false，端点 403 明示）。
+	Audit *service.AuditSvc
+	Bus   *eventbus.Bus
 	Hub     *eventbus.Hub // 按会话键控分发（SSE 单路桥接）：连接只收本会话事件，不再全量订阅过滤；nil=未装配（直构测试，GetSessionEvents 走 503 明示）
 	Log     logx.Logger
 	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。

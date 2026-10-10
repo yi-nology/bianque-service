@@ -84,7 +84,12 @@ type UserSvc struct {
 	oidcAutoLink bool
 	// registerDisabled 注册面关闭闸（批次一百六十二攻击面收敛；缺省 false=现行）。
 	registerDisabled bool
+	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=留痕降级 no-op）。
+	audit *AuditSvc
 }
+
+// SetAudit 注入审计面（run.go 装配；身份面成败/注册/改密/邀请码此前零留痕）。
+func (s *UserSvc) SetAudit(a *AuditSvc) *UserSvc { s.audit = a; return s }
 
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
@@ -194,12 +199,14 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 	st := s.loginFails[key]
 	if st != nil && st.lockedUntil.After(time.Now()) {
 		s.mu.Unlock()
+		s.recordAuthFail(username, ip, "locked_account_window")
 		return nil, quotaErrf("登录失败次数过多，请 15 分钟后再试")
 	}
 	// IP 级窗（批次一百六十二）：同 IP 轮换用户名的撞库在单账号锁之外的第二道闸。
 	ips := s.ipFails[ip]
 	if ips != nil && ips.lockedUntil.After(time.Now()) {
 		s.mu.Unlock()
+		s.recordAuthFail(username, ip, "locked_ip_window")
 		return nil, quotaErrf("该地址登录失败次数过多，请 15 分钟后再试")
 	}
 	s.mu.Unlock()
@@ -208,6 +215,7 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		_ = bcrypt.CompareHashAndPassword(dummyPwdHash, []byte(password)) // 空转抹平时序
 		s.recordLoginFail(key)
 		s.recordIPFail(ip)
+		s.recordAuthFail(username, ip, "unknown_user")
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
 	if err != nil {
@@ -216,15 +224,30 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(password)) != nil {
 		s.recordLoginFail(key)
 		s.recordIPFail(ip)
+		s.recordAuthFail(username, ip, "bad_password")
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
 	// 禁用检查放在口令核验之后：停用态不再为无口令者泄露用户名存在性。
 	if u.DisabledAt != nil {
+		s.recordAuthFail(username, ip, "disabled")
 		return nil, ekiterrors.NewForbiddenError("账户已停用")
 	}
 	s.clearLoginFails(key)
 	s.clearIPFails(ip)
-	return s.finalizeLogin(ctx, u, clientID)
+	res, lerr := s.finalizeLogin(ctx, u, clientID)
+	if lerr == nil {
+		s.audit.Record(AuditEntry{Actor: u.Username, Role: u.Role, Action: AuditAuthLogin,
+			ResourceType: "user", ResourceID: u.Username, IP: ip})
+	}
+	return res, lerr
+}
+
+// recordAuthFail 登录失败留痕（批次二百六十六）：撞库/暴力破解的取证面——只记
+// 用户名与原因枚举，绝不记口令。
+func (s *UserSvc) recordAuthFail(username, ip, reason string) {
+	s.audit.Record(AuditEntry{Actor: username, Action: AuditAuthLoginFailed,
+		ResourceType: "user", ResourceID: username, IP: ip,
+		Detail: map[string]any{"reason": reason}})
 }
 
 // finalizeLogin 登录收编公共尾（批次九十二重构抽取：本地口令/OIDC/注册三态共用）——
@@ -299,7 +322,12 @@ func (s *UserSvc) LoginOidc(ctx context.Context, sub, username, clientID string)
 	if u.DisabledAt != nil {
 		return nil, ekiterrors.NewForbiddenError("账户已停用")
 	}
-	return s.finalizeLogin(ctx, u, clientID)
+	res, lerr := s.finalizeLogin(ctx, u, clientID)
+	if lerr == nil {
+		s.audit.Record(AuditEntry{Actor: u.Username, Role: u.Role, Action: AuditAuthOidcLogin,
+			ResourceType: "user", ResourceID: u.Username})
+	}
+	return res, lerr
 }
 
 // recordLoginFail 登录失败计数（达阈值即锁定一个窗口；持锁重取避免覆盖并发计数）。
@@ -403,7 +431,19 @@ func (s *UserSvc) Register(ctx context.Context, username, password, invite, clie
 	if ferr != nil {
 		return nil, ferr
 	}
+	s.audit.Record(AuditEntry{Actor: username, Role: u.Role, Action: AuditAuthRegister,
+		ResourceType: "user", ResourceID: username, IP: ip,
+		Detail: map[string]any{"invite_prefix": invitePrefix(invite)}})
 	return &LoginResult{Token: finalRes.Token, Username: finalRes.Username, Role: finalRes.Role}, nil
+}
+
+// invitePrefix 邀请码打码（审计只记前 6 位——完整码是持有即可注册的 bearer 凭据，
+// 原样入链等于在审计面复制一把钥匙）。
+func invitePrefix(code string) string {
+	if len(code) > 6 {
+		return code[:6] + "…"
+	}
+	return code
 }
 
 // ChangePassword 登录用户改密（旧口令核验；admin 改自己的也走此入口）。
@@ -422,7 +462,12 @@ func (s *UserSvc) ChangePassword(ctx context.Context, username, oldPass, newPass
 	if err != nil {
 		return err
 	}
-	return repo.UpdateUserPassword(ctx, s.db, u.ID, string(hash))
+	if err := repo.UpdateUserPassword(ctx, s.db, u.ID, string(hash)); err != nil {
+		return err
+	}
+	s.audit.Record(AuditEntry{Actor: username, Role: u.Role, Action: AuditAuthPasswordChange,
+		ResourceType: "user", ResourceID: username})
+	return nil
 }
 
 // Me 当前 viewer 概要（前端刷新恢复态；匿名附剩余额度）。
@@ -533,6 +578,8 @@ func (s *UserSvc) CreateInvite(ctx context.Context, createdBy string) (*model.In
 	if err := repo.CreateInvite(ctx, s.db, code, createdBy); err != nil {
 		return nil, err
 	}
+	s.audit.Record(AuditEntry{Actor: createdBy, Action: AuditUserInviteCreate,
+		ResourceType: "invite", ResourceID: invitePrefix(code)})
 	return &model.InviteCode{Code: code, CreatedBy: createdBy, CreatedAt: time.Now()}, nil
 }
 
@@ -544,10 +591,15 @@ func (s *UserSvc) ListInvites(ctx context.Context, limit int) ([]model.InviteCod
 	return repo.ListInvites(ctx, s.db, limit)
 }
 
-// RevokeInvite 作废邀请码（幂等）。
-func (s *UserSvc) RevokeInvite(ctx context.Context, code string) error {
+// RevokeInvite 作废邀请码（幂等；operator 审计归因，批次二百六十六）。
+func (s *UserSvc) RevokeInvite(ctx context.Context, code, operator string) error {
 	_, err := repo.RevokeInvite(ctx, s.db, code)
-	return err
+	if err != nil {
+		return err
+	}
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditUserInviteRevoke,
+		ResourceType: "invite", ResourceID: invitePrefix(code)})
+	return nil
 }
 
 // ── 内部件 ──

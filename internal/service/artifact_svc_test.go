@@ -166,14 +166,14 @@ func TestModelPolicyRoundtripAndGate(t *testing.T) {
 		t.Fatalf("无存档应零值: %+v %v", set, err)
 	}
 	// 幽灵档案拒绝
-	if _, err := svc.UpdateModelPolicies(ctx, ModelPolicySet{Fast: []string{"ghost"}}); err == nil {
+	if _, err := svc.UpdateModelPolicies(ctx, ModelPolicySet{Fast: []string{"ghost"}}, "tester", ""); err == nil {
 		t.Error("幽灵档案应 400")
 	}
 	// 存档案（llm.profiles 最小存档）+ 策略回环
 	if err := repo.PutSetting(ctx, db, "llm.profiles", `{"version":1,"profiles":[{"name":"cheap","base_url":"http://x","model":"m"}],"roles":{"fast":"cheap"}}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpdateModelPolicies(ctx, ModelPolicySet{Judge: []string{"cheap"}}); err != nil {
+	if _, err := svc.UpdateModelPolicies(ctx, ModelPolicySet{Judge: []string{"cheap"}}, "tester", ""); err != nil {
 		t.Fatalf("策略保存失败: %v", err)
 	}
 	got, _ := svc.GetModelPolicies(ctx)

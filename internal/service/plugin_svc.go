@@ -71,7 +71,13 @@ type PluginSvc struct {
 	expertsDir string
 
 	reload func(ctx context.Context) error // main 注入（= experts.Reload；失败=校验矩阵拒绝）
+
+	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=no-op）。
+	audit *AuditSvc
 }
+
+// SetAudit 注入审计面（run.go 装配；包装卸/启停是专家能力面变更，必须长期留痕）。
+func (s *PluginSvc) SetAudit(a *AuditSvc) { s.audit = a }
 
 // NewPluginSvc 构造。
 func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *PluginSvc {
@@ -168,6 +174,9 @@ func (s *PluginSvc) Install(ctx context.Context, src, operator string) (*PluginA
 	if _, err := s.register(ctx, name, agents.PackSourceMarket, target, operator); err != nil {
 		return nil, err
 	}
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditPluginInstall,
+		ResourceType: "plugin", ResourceID: name,
+		Detail: map[string]any{"source": src, "version": readPackVersion(target)}})
 	return s.viewOf(ctx, name)
 }
 
@@ -236,6 +245,9 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 		// 让「市场页版本没变」类报告有据可查。
 		log.Printf("[plugin] 包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
 	}
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditPluginUpgrade,
+		ResourceType: "plugin", ResourceID: name,
+		Detail: map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target)}})
 	return s.viewOf(ctx, name)
 }
 
@@ -264,8 +276,12 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 		_ = os.Rename(trash, target) // 回滚
 		return err
 	}
-	_ = operator
-	return repo.DeletePlugin(ctx, s.db, name)
+	if err := repo.DeletePlugin(ctx, s.db, name); err != nil {
+		return err
+	}
+	s.audit.Record(AuditEntry{Actor: operator, Action: AuditPluginUninstall,
+		ResourceType: "plugin", ResourceID: name})
+	return nil
 }
 
 // SetEnabled 包级启停：禁用=加载期整包跳过（专家/技能引用/链/声明 server 一并消失）。
@@ -288,6 +304,12 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 		_ = repo.SetPluginDisabled(ctx, s.db, name, row.Disabled, operator) // 回滚状态
 		return err
 	}
+	action := AuditPluginEnable
+	if !enabled {
+		action = AuditPluginDisable
+	}
+	s.audit.Record(AuditEntry{Actor: operator, Action: action,
+		ResourceType: "plugin", ResourceID: name})
 	return nil
 }
 

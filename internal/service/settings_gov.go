@@ -83,6 +83,10 @@ type UpdateGovReq struct {
 	SemanticMinScore        float64
 	WebsearchBaseURL        string
 	WebsearchTopK           int
+	// Operator/OperatorIP 审计归因（批次二百六十六；handler 从请求上下文填入，
+	// 服务层不感知 hertz）。空=非 HTTP 路径调用（装配重放等），审计 actor 记 system。
+	Operator   string
+	OperatorIP string
 }
 
 // AttachGovernance 注入治理开关的三个执行侧（run.go 装配完成后一次性）。
@@ -264,6 +268,28 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 	if err := repo.PutSetting(ctx, s.db, settingKeyGovernance, string(buf)); err != nil {
 		return nil, fmt.Errorf("写治理覆盖层失败: %w", err)
 	}
+	// 审计留痕（批次二百六十六）：治理覆盖层整体替换是高危管理动作。URL 三键
+	//（notify_url/notify_base_url/websearch_base_url）只记非空布尔——webhook URL
+	// 常带 key/token 查询参数，原样入审计链等于二次泄漏面。
+	actor := req.Operator
+	if actor == "" {
+		actor = "system"
+	}
+	s.audit.Record(AuditEntry{
+		Actor: actor, Role: "admin", Action: AuditSettingsGovUpdate,
+		ResourceType: "setting", ResourceID: settingKeyGovernance, IP: req.OperatorIP,
+		Detail: map[string]any{
+			"approval_timeout_minutes": req.ApprovalTimeoutMinutes, "require_separate_approver": req.RequireSeparateApprover,
+			"fast_track_enabled": req.FastTrackEnabled, "fast_track_timeout_minutes": req.FastTrackTimeoutMinutes,
+			"fast_track_max_risk": req.FastTrackMaxRisk, "chain_allow_execute": req.ChainAllowExecute,
+			"judge_enabled": req.JudgeEnabled, "notify_channel": req.NotifyChannel,
+			"notify_url_set": req.NotifyURL != "", "notify_base_url_set": req.NotifyBaseURL != "",
+			"websearch_base_url_set": req.WebsearchBaseURL != "", "websearch_top_k": req.WebsearchTopK,
+			"session_reports": req.SessionReports, "session_timeout_minutes": req.SessionTimeoutMinutes,
+			"step_timeout_seconds": req.StepTimeoutSeconds, "semantic_enabled": req.SemanticEnabled,
+			"semantic_min_score": req.SemanticMinScore,
+		},
+	})
 	g, err := s.resolveGov(ctx)
 	if err != nil {
 		return nil, err
@@ -364,8 +390,9 @@ func (s *SettingsSvc) GetModelPolicies(ctx context.Context) (ModelPolicySet, err
 }
 
 // UpdateModelPolicies 整对象替换策略；允许集里的档案名必须真实存在（当前存档
-// 档案名核对），防策略先行指向幽灵档案把换装锁死。
-func (s *SettingsSvc) UpdateModelPolicies(ctx context.Context, set ModelPolicySet) (ModelPolicySet, error) {
+// 档案名核对），防策略先行指向幽灵档案把换装锁死。operator/ip 审计归因
+//（批次二百六十六；handler 从请求上下文填入）。
+func (s *SettingsSvc) UpdateModelPolicies(ctx context.Context, set ModelPolicySet, operator, ip string) (ModelPolicySet, error) {
 	st, _, _, err := s.resolveLLMProfiles(ctx)
 	if err != nil {
 		return set, err
@@ -392,5 +419,14 @@ func (s *SettingsSvc) UpdateModelPolicies(ctx context.Context, set ModelPolicySe
 	if err := repo.PutSetting(ctx, s.db, settingKeyModelPolicy, string(buf)); err != nil {
 		return set, err
 	}
+	actor := operator
+	if actor == "" {
+		actor = "system"
+	}
+	s.audit.Record(AuditEntry{
+		Actor: actor, Role: "admin", Action: AuditSettingsModelPolicyUpdate,
+		ResourceType: "setting", ResourceID: settingKeyModelPolicy, IP: ip,
+		Detail: map[string]any{"fast": set.Fast, "deep": set.Deep, "judge": set.Judge},
+	})
 	return set, nil
 }

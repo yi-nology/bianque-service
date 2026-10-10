@@ -76,6 +76,16 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_METRICS_TOKEN"); v != "" {
 		c.Security.MetricsToken = v
 	}
+	// 审计 SIEM 外发三键（批次二百六十六）：容器部署免挂载配置即可接外发面。
+	if v := os.Getenv("BQ_AUDIT_WEBHOOK_URL"); v != "" {
+		c.Audit.Forward.WebhookURL = v
+	}
+	if v := os.Getenv("BQ_AUDIT_WEBHOOK_SECRET"); v != "" {
+		c.Audit.Forward.WebhookSecret = v
+	}
+	if v := os.Getenv("BQ_AUDIT_SYSLOG_ADDR"); v != "" {
+		c.Audit.Forward.SyslogAddr = v
+	}
 	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			c.Auth.AnonQuota.DailyQuestions = &n

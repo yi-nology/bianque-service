@@ -31,9 +31,25 @@ type TeamSvc struct {
 	syncPrefix     string
 	syncAutoCreate bool
 	syncPrune      bool // 批次二百四十五：双向回收（oidc 来源成员按登录 groups 差集移除）
+
+	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=no-op）。
+	audit *AuditSvc
 }
 
 func NewTeamSvc(db *gorm.DB) *TeamSvc { return &TeamSvc{db: db} }
+
+// SetAudit 注入审计面（run.go 装配）。
+func (s *TeamSvc) SetAudit(a *AuditSvc) { s.audit = a }
+
+// auditOp 变参 operator 取首（团队变更函数的 operator 用 `operator ...string` 变参
+// 形态——存量调用点（测试/OIDC 同步）零改动兼容，HTTP handler 显式传 operatorOf(c)；
+// 缺省 system=非 HTTP 路径）。
+func auditOp(operator []string) string {
+	if len(operator) > 0 && operator[0] != "" {
+		return operator[0]
+	}
+	return "system"
+}
 
 // Create 建团队（admin；slug 唯一）。
 func (s *TeamSvc) Create(ctx context.Context, slug, name, creator string) (*model.Team, error) {
@@ -55,6 +71,8 @@ func (s *TeamSvc) Create(ctx context.Context, slug, name, creator string) (*mode
 		}
 		return nil, err
 	}
+	s.audit.Record(AuditEntry{Actor: creator, Action: AuditTeamCreate,
+		ResourceType: "team", ResourceID: slug, Detail: map[string]any{"name": name}})
 	return t, nil
 }
 
@@ -62,7 +80,7 @@ func (s *TeamSvc) Create(ctx context.Context, slug, name, creator string) (*mode
 // Update 团队设置（批次二百四十三扩人设）：name 空=保留现名（支持 instruction 单独
 // 更新）；instruction 非 nil 才变更（空串=清除）——团队人设改动全队即时生效（注入面
 // 每 LLM 环节现查）。
-func (s *TeamSvc) Update(ctx context.Context, slug, name string, instruction *string) (*model.Team, error) {
+func (s *TeamSvc) Update(ctx context.Context, slug, name string, instruction *string, operator ...string) (*model.Team, error) {
 	t, err := repo.GetTeam(ctx, s.db, slug)
 	if err != nil {
 		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", slug))
@@ -76,12 +94,15 @@ func (s *TeamSvc) Update(ctx context.Context, slug, name string, instruction *st
 	if err := repo.SaveTeam(ctx, s.db, t); err != nil {
 		return nil, err
 	}
+	s.audit.Record(AuditEntry{Actor: auditOp(operator), Action: AuditTeamUpdate,
+		ResourceType: "team", ResourceID: slug,
+		Detail: map[string]any{"name": t.Name, "instruction_set": instruction != nil}})
 	return t, nil
 }
 
 // Delete 删团队：有成员先清（服务层拒删非空团队——防误删断联）；资源引用计数=会话/
 // 凭证 team 侧引用，非零即拒（显式迁走资源再删）。
-func (s *TeamSvc) Delete(ctx context.Context, slug string) error {
+func (s *TeamSvc) Delete(ctx context.Context, slug string, operator ...string) error {
 	if _, err := repo.GetTeam(ctx, s.db, slug); err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", slug))
 	}
@@ -101,6 +122,8 @@ func (s *TeamSvc) Delete(ctx context.Context, slug string) error {
 	if _, err := repo.DeleteTeam(ctx, s.db, slug); err != nil {
 		return err
 	}
+	s.audit.Record(AuditEntry{Actor: auditOp(operator), Action: AuditTeamDelete,
+		ResourceType: "team", ResourceID: slug})
 	return nil
 }
 
@@ -148,7 +171,7 @@ type TeamWithMembers struct {
 // 建团者不入成员表（一百一十四设计，IsOwner ∪ CreatedBy 已覆盖其身份）——此前把
 // 创建者加成成员行会产生「永不可移」的死行（RemoveMember 的创建者保护会拦住它），
 // 团队因此永远清不空删不掉。
-func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username, role string) error {
+func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username, role string, operator ...string) error {
 	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
 	}
@@ -174,13 +197,16 @@ func (s *TeamSvc) AddMember(ctx context.Context, teamSlug, username, role string
 		}
 		return err
 	}
+	s.audit.Record(AuditEntry{Actor: auditOp(operator), Action: AuditTeamMemberAdd,
+		ResourceType: "team", ResourceID: teamSlug,
+		Detail: map[string]any{"username": username, "role": role}})
 	return nil
 }
 
 // RemoveMember 移除成员。
 // RemoveMember 从团队移除成员（批次一百一十四：owner 角色行与创建者不可移除——
 // 所有权锚点；转让所有权另批）。
-func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) error {
+func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string, operator ...string) error {
 	if role, rerr := repo.MemberRole(ctx, s.db, teamSlug, username); rerr == nil && role == model.TeamRoleOwner {
 		return ekiterrors.NewForbiddenError("团队长不可移除（先转让所有权）")
 	}
@@ -194,6 +220,7 @@ func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) e
 		if !ok {
 			return ekiterrors.NewNotFoundError(fmt.Sprintf("%s 不是 %s 的成员", username, teamSlug))
 		}
+		s.recordMemberRemove(teamSlug, username, operator)
 		return nil
 	}
 	ok, err := repo.RemoveTeamMember(ctx, s.db, teamSlug, username)
@@ -203,7 +230,14 @@ func (s *TeamSvc) RemoveMember(ctx context.Context, teamSlug, username string) e
 	if !ok {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("%s 不是 %s 的成员", username, teamSlug))
 	}
+	s.recordMemberRemove(teamSlug, username, operator)
 	return nil
+}
+
+func (s *TeamSvc) recordMemberRemove(teamSlug, username string, operator []string) {
+	s.audit.Record(AuditEntry{Actor: auditOp(operator), Action: AuditTeamMemberDel,
+		ResourceType: "team", ResourceID: teamSlug,
+		Detail: map[string]any{"username": username}})
 }
 
 // IsTeamAdmin 团队管理员判定（批次二百四十五角色细化）：admin 角色行。与 owner
@@ -218,7 +252,7 @@ func (s *TeamSvc) IsTeamAdmin(ctx context.Context, teamSlug, username string) bo
 
 // SetMemberRole 角色变更（批次二百四十五）：owner 行拒改（所有权走转让通道）；
 // 词表 admin|member。调用方守卫=全局 admin 或本队 owner（requireTeamManager 档）。
-func (s *TeamSvc) SetMemberRole(ctx context.Context, teamSlug, username, role string) error {
+func (s *TeamSvc) SetMemberRole(ctx context.Context, teamSlug, username, role string, operator ...string) error {
 	if _, err := repo.GetTeam(ctx, s.db, teamSlug); err != nil {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("团队不存在: %s", teamSlug))
 	}
@@ -235,7 +269,13 @@ func (s *TeamSvc) SetMemberRole(ctx context.Context, teamSlug, username, role st
 	if cur == role {
 		return nil
 	}
-	return repo.SetTeamMemberRole(ctx, s.db, teamSlug, username, role)
+	if err := repo.SetTeamMemberRole(ctx, s.db, teamSlug, username, role); err != nil {
+		return err
+	}
+	s.audit.Record(AuditEntry{Actor: auditOp(operator), Action: AuditTeamMemberRole,
+		ResourceType: "team", ResourceID: teamSlug,
+		Detail: map[string]any{"username": username, "from": cur, "to": role}})
+	return nil
 }
 
 // IsMember 团队可见性热路径判定（CanView/凭证过滤共用）。
@@ -451,7 +491,7 @@ func (s *TeamSvc) SyncUserGroups(ctx context.Context, username string, groups []
 		if m.Source != model.TeamMemberSourceOidc || m.Role == model.TeamRoleOwner || kept[m.TeamSlug] {
 			continue
 		}
-		_ = s.RemoveMember(ctx, m.TeamSlug, username)
+		_ = s.RemoveMember(ctx, m.TeamSlug, username, "oidc-sync")
 	}
 }
 
@@ -538,5 +578,8 @@ func (s *TeamSvc) TransferOwnership(ctx context.Context, teamSlug, newOwner stri
 	if oldOwner != "" && !s.IsMember(ctx, teamSlug, oldOwner) {
 		_ = repo.AddTeamMemberRole(ctx, s.db, teamSlug, oldOwner, model.TeamRoleMember, model.TeamMemberSourceManual)
 	}
+	s.audit.Record(AuditEntry{Actor: v.Identity, Role: v.Role, Action: AuditTeamMemberRole,
+		ResourceType: "team", ResourceID: teamSlug,
+		Detail: map[string]any{"transfer_ownership": true, "from": oldOwner, "to": newOwner}})
 	return nil
 }

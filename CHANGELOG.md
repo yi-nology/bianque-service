@@ -3,6 +3,39 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百六十六 · 企业级 P0 ①审计面（防篡改哈希链+SIEM 外发）
+
+### Added
+- **bq_audit_log 管理操作审计面**：与 bq_access_log（HTTP 行为面 30 天）/bq_event（运行过程面
+  可清扫）互补的第三面——只收「谁在何时对什么管理资源做了什么」。防篡改哈希链
+  （Hash=sha256(PrevHash+canonical)，创世锚 64 零；PG 咨询锁串行化多副本追加，sqlite 事务
+  单写者），append-only，缺省永保留；retention_days>0 清扫截断链头时链校验自动降级锚定档。
+  canonical 单源 AuditCanonical（写读同源钉测）；Ts 归一 UTC+微秒截断保双方言复算一致；
+  Detail 用 text 列非 jsonb（PG jsonb 规范化会假断链）。
+- **AuditSvc 七域埋点**：设置三组（治理/LLM/模型策略——此前零留痕，URL 三键只记非空布尔防
+  webhook token 二次泄漏）、身份面（登录成败含原因枚举/OIDC/注册/改密/邀请码创建与作废，
+  邀请码只记前 6 位）、凭证（五写面+使用面，字段值绝不入链只记字段名）、审批 settle 单点
+  （决策/超时/取消全收口）、插件装卸/升级/启停（含 core→market 接管标记）、团队治理全链
+  （建/改/删/成员增删/角色变更/所有权转让/OIDC 同步归因 oidc-sync）。脱敏双层=logredact 值
+  模式+敏感键名递归打码（map 裸值 {"password":…} 形态 logredact 打不到，审计链永久留存须更严）。
+- **SIEM 外发通道**：webhook（JSON 批 {"events":[…]}+HMAC-SHA256 签名头 X-Bianque-Signature）
+  /syslog RFC5424（facility 10 security/authorization，PRI 86，msg=同构 JSON）；游标落
+  bq_setting（audit.forward.cursor）多副本共享重启续传；at-least-once 失败不推进（SIEM 按 id
+  去重，载荷带链哈希可自证同一事件）；出站过 netguard SSRF 守卫（notifier 同款）。
+- **端点**（admin-only，thrift+ts 生成成对）：GET /api/v1/audit-log（actor/action_prefix/时间窗
+  过滤分页）+ GET /api/v1/audit-log/verify（链校验；genesis_anchored 透出完整证明/截断降级语义）。
+- **audit 配置段**：enable 三态缺省开（AuditOn）/retention_days（0=永保留，负数 validate 拒启）
+  /forward{poll_seconds=10,batch_size=200,webhook_url,webhook_secret,syslog_addr,syslog_network}
+  + BQ_AUDIT_WEBHOOK_URL/SECRET、BQ_AUDIT_SYSLOG_ADDR env 覆盖；background 挂 audit-forward/
+  audit-prune 两 job。
+- 设计档 docs/superpowers/specs/2026-10-10-enterprise-p0-design.md（企业级 P0 四件套共享单源，
+  含勘探修正：bq_event 保留清扫已存在/团队角色已细化两笔与评估原文的出入）。
+
+### Tests
+- repo 链八面：追加衔接/创世锚/篡改显形/删行断裂定位后继/锚行已删降级自洽/游标取批/时间窗
+  清扫/过滤组合；service 四面：双层脱敏断言明文不入链/nil 接收者全方法 no-op/HMAC 签名可复验
+  +批序+游标落库不重发/sink 5xx 游标不推进。
+
 ## [Phase④] - 2026-10-09 · 批次二百四十九 · 语义面装配瞬态重试+治理路径 gauge 补齐
 
 ### Added

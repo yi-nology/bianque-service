@@ -54,7 +54,14 @@ type SettingsSvc struct {
 	applyPricing  func(map[string]ModelPrice)       // 定价热更（run.go 闭包转 scheduler 类型）
 	applyTimeouts func(session, step time.Duration) // 编排超时热更（run.go 闭包）
 	applyRouting  func(GovSettings)                 // 语义路由/公开检索热更（AttachRoutingControls 注入；run.go 闭包转具体类型）
+
+	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=留痕降级 no-op）。
+	audit *AuditSvc
 }
+
+// SetAudit 注入审计面（run.go 装配）。设置写面（治理/LLM/模型策略）此前零留痕，
+// 是审计埋点第一大户。
+func (s *SettingsSvc) SetAudit(a *AuditSvc) { s.audit = a }
 
 // ModelPrice 单模型定价（USD / 1M tokens，键=模型名精确匹配）。
 type ModelPrice struct {

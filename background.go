@@ -53,6 +53,7 @@ type bgDeps struct {
 	memory       *service.MemorySvc     // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
 	evalSvc      *service.EvalSvc       // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
 	credSvc      *service.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
+	audit        *service.AuditSvc      // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
 }
 
 // startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
@@ -184,6 +185,28 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 				}
 			})
 		})
+	}
+	// 管理操作审计面（批次二百六十六）：SIEM 外发游标轮询 + 保留期清扫（缺省永保留
+	// =不清扫）。外发失败游标不推进（at-least-once，下轮重发；SIEM 按 id 去重）。
+	if d.audit != nil {
+		if d.cfg.Audit.Forward.WebhookURL != "" || d.cfg.Audit.Forward.SyslogAddr != "" {
+			poll := time.Duration(d.cfg.Audit.Forward.PollSeconds) * time.Second
+			if poll <= 0 {
+				poll = 10 * time.Second
+			}
+			app.GoBackground("audit-forward", func(ctx context.Context) {
+				loopTicker(ctx, poll, func(ctx context.Context) {
+					if _, err := d.audit.ForwardOnce(ctx); err != nil {
+						d.log.Warnf("审计外发失败（游标不推进，下轮重试）: %v", err)
+					}
+				})
+			})
+		}
+		if ret := d.audit.RetentionDays(); ret > 0 {
+			app.GoBackground("audit-prune", func(ctx context.Context) {
+				loopTicker(ctx, 6*time.Hour, func(ctx context.Context) { d.audit.Prune(ctx, ret) })
+			})
+		}
 	}
 	// event-tail 全局尾随（SSE 单路桥接的跨副本半边）：每秒读 id>游标的新事件回灌
 	// 会话 Hub——他副本发布的事件、本副本 pub 直投前的窗口缺口都由此 ≤1s 补达；

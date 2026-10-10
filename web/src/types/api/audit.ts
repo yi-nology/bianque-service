@@ -22,3 +22,48 @@ export interface AuditListView {
   items: AuditItemView[];
 }
 
+// ── 管理操作审计面（批次二百六十六，企业级 P0）：bq_audit_log 防篡改哈希链，
+// 与上方 ListAudit（bq_event 运行过程面）互补——本面收管理动作、缺省永保留。
+export interface ListAuditLogReq {
+  actor: string;
+  action_prefix: string;
+  // RFC3339；空=不限
+  from: string;
+  to: string;
+  limit: number;
+  offset: number;
+}
+
+export interface AuditLogItemView {
+  id: number;
+  ts: string;
+  actor: string;
+  role: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  ip: string;
+  // JSON 字符串直传（信封内已脱敏）
+  detail: string;
+  prev_hash: string;
+  hash: string;
+}
+
+export interface AuditLogListView {
+  items: AuditLogItemView[];
+}
+
+export interface VerifyAuditLogReq {
+  // 0=从链头
+  from_id: number;
+}
+
+export interface VerifyAuditLogView {
+  ok: boolean;
+  checked: number;
+  first_broken_id: number;
+  reason: string;
+  // 本次校验含创世锚（未开保留清扫）
+  genesis_anchored: boolean;
+}
+

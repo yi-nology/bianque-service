@@ -46,6 +46,17 @@ func applyDefaults(c *Config) {
 	if c.AccessLog.RetentionDays == 0 {
 		c.AccessLog.RetentionDays = 30
 	}
+	// 审计外发缺省（批次二百六十六）：retention_days 不在此补——0=永保留是显式语义，
+	// 非未配置；Enable 三态由 AuditOn() 兜底不强写。
+	if c.Audit.Forward.PollSeconds == 0 {
+		c.Audit.Forward.PollSeconds = 10
+	}
+	if c.Audit.Forward.BatchSize == 0 {
+		c.Audit.Forward.BatchSize = 200
+	}
+	if c.Audit.Forward.SyslogNetwork == "" {
+		c.Audit.Forward.SyslogNetwork = "udp"
+	}
 	if c.MCP.OutputBudget == 0 {
 		c.MCP.OutputBudget = 64 * 1024
 	}

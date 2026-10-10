@@ -78,7 +78,14 @@ const (
 	// 上下文构成事件（批次八十一，对标 Octop ContextWindowRing）：每环节装配完成后
 	// 由 runner OnContext 回调发布，payload.segs=段名→字符数（soul/prompt/defense/
 	// skills/skills_list/memory/env_notes/todo/query/tools）——前端构成条的数据源。
+	// 批次二百八十七扩压力读数四字段（pressure_tokens/pressure_baseline/window_tokens/
+	// window_pct，dsh token-meter 对标：usage 锚定与启发式取大）。
 	EventContextComposition = "context_composition"
+
+	// 上下文压力高水位告警（批次二百八十七，pressureHighWater=0.85）：请求压力达窗口
+	// 高水位时 warn 级显形（压力是事实不是错误，不阻断）；同时是压缩面预折叠闸的
+	// 触发信号（compact.go pressureHot）。
+	EventContextPressure = "context_pressure"
 
 	// 任务清单事件（执行进程浮层，对标 ZCode 进程面板）：todo_plan 全量替换成功后由
 	// runner OnTodos 回调发布，payload.todos=完整清单（[{content,status}]）、done/total

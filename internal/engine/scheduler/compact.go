@@ -85,7 +85,15 @@ func (s *Scheduler) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 		threshold = DefaultCompactThresholdTokens
 	}
 	before := EstimateTokens(summary + strings.Join(pend, "\n"))
-	if before > threshold && row.FailCount < CompactFailLimit {
+	trigger := before > threshold
+	// 窗口高水位预折叠闸（批次二百八十七，dsh compaction「confirmed overflow 更激进」
+	// 同意）：usage 锚定证明上一请求已顶到窗口 85%——即使压缩面未过自身阈值，只要有
+	// 可折材料（≥pressureFoldFloor）也预折一轮，给下一轮历史槽瘦身。pressureHot 只信
+	// usage 真值锚（折叠时点无装配语境），读取失败恒 false（fail-open 不误折）。
+	if !trigger && before > pressureFoldFloor && s.pressureHot(ctx, db, sess.SessionID) {
+		trigger = true
+	}
+	if trigger && row.FailCount < CompactFailLimit {
 		// 本轮工具关键发现（批次二百八十六）：折叠材料从「旧结论」扩为「旧结论+本轮
 		// 工具产出异常精选」——中期工具级证据（报错栈/超时/拒绝行）不再只存在于
 		// bq_event 死档，随折叠进摘要槽供后续轮 LLM 面消费。仅折叠触发时选取

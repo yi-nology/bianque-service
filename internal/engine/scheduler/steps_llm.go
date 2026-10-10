@@ -79,10 +79,20 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		// 通道无独立段；团队人设改动全队即时生效（每 LLM 环节小表点查）。
 		CustomInstruction: s.effectiveInstruction(ctx, sess),
 		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
+		// 批次二百八十七扩压力读数（dsh token-meter 对标）：usage 锚定与启发式取大，
+		// 高水位（≥85%）追加 context_pressure 告警事件；窗口关闭（conf 负值）零字段零漂移。
 		OnContext: func(segs map[string]int) {
-			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", map[string]any{
-				"agent": slug, "segs": segs,
-			})
+			payload := map[string]any{"agent": slug, "segs": segs}
+			if p := s.measurePressure(s.d().DB, sid, segs); p.Window > 0 {
+				payload["pressure_tokens"] = p.Tokens
+				payload["pressure_baseline"] = p.Baseline
+				payload["window_tokens"] = p.Window
+				payload["window_pct"] = round2(p.Pct)
+				if p.Pct >= pressureHighWater {
+					s.pubContextPressure(sid, cid, &stepID, slug, p)
+				}
+			}
+			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", payload)
 		},
 		// 模型可见请求存档（批次二百八十六，conf scheduler.request_snapshot 缺省关）：
 		// system+query 全文精确落库（bq_request_snapshot），评测 replay 归因/诊断大脑

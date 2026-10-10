@@ -982,6 +982,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		RetryQueuedOnFailure:       cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
 		CompactThresholdTokens:     cfg.Scheduler.CompactThresholdTokens,                 // 批次三十六跨轮压缩压力阈值（0=缺省 2200，负=关）
 		RequestSnapshot:            cfg.Scheduler.RequestSnapshot,                        // 批次二百八十六模型可见请求存档（缺省关=显式开关）
+		ContextWindowTokens:        cfg.Scheduler.ContextWindowTokens,                    // 批次二百八十七请求压力计窗口口径（0=缺省 128K，负=压力面关）
 		AnalyzerFirst:              cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
 		GeneralistIterativeExplore: cfg.Generalist.IterativeExplore,                      // GE2 迭代勘探开关（缺省关=一次性三棱镜）
 		GeneralistMaxExploreRounds: cfg.Generalist.MaxExploreRounds,                      // 续轮上限（≤0 缺省 2，钳 ≤3）

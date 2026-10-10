@@ -134,6 +134,11 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_REQUEST_SNAPSHOT"); v == "1" || strings.EqualFold(v, "true") {
 		c.Scheduler.RequestSnapshot = true // 模型可见请求存档（批次二百八十六，缺省关；评测/取证部署与 e2e 沙盘用）
 	}
+	if v := os.Getenv("BQ_CONTEXT_WINDOW_TOKENS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.Scheduler.ContextWindowTokens = n // 请求压力计窗口口径（批次二百八十七；负=压力面关，e2e 沙盘调档用）
+		}
+	}
 	if v := os.Getenv("BQ_ALERT_CORRELATE_WINDOW"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
 			c.Alert.CorrelateWindow = Duration(d) // 关联降噪窗口（批次九十一；e2e A87 沙盘用）

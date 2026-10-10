@@ -444,6 +444,11 @@ type Config struct {
 		// 缺省关=显式开关纪律（评测 replay 归因/诊断取证/审计重建部署开启；存储面
 		// 单环节数十 KB 量级，常开须评估库容）。
 		RequestSnapshot bool `yaml:"request_snapshot"`
+		// ContextWindowTokens 上下文窗口口径（批次二百八十七，请求压力计基线，dsh
+		// token-meter 对标）：0=缺省 128000；负=压力面整体关闭（构成条不带压力字段、
+		// 高水位告警与压缩预折叠闸不触发，存量行为）。平台级单值口径——会话选模各
+		// 模型窗口不同，v1 不按模型分档，按在用模型的最小窗口设保守值。
+		ContextWindowTokens int `yaml:"context_window_tokens"`
 		// ArtifactsBudget 上游产物注入视图总预算（批次一百二十七，字节）：runner 组装把
 		// artifacts 按分级摘要渲染进下游 prompt，超限从最旧报告起降级为单行（近的保全量）。
 		// 0=缺省 120KB；负=不限（不做总量降级，保留字段级截断）。

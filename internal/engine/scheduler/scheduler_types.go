@@ -122,6 +122,12 @@ type Deps struct {
 	// bq_request_snapshot（会话保留修剪在写侧单点）——评测 replay 归因/诊断大脑取证/
 	// 审计重建的数据源（对标 deepseek-harness「model-visible means logged」）。
 	RequestSnapshot bool
+	// 上下文窗口口径（批次二百八十七，conf scheduler.context_window_tokens）：请求
+	// 压力计（pressure.go，dsh token-meter 对标）的窗口基线——0=缺省 128000，负=
+	// 压力面整体关闭（构成条不带压力字段、高水位闸不触发，存量行为）。平台级单值：
+	// 会话选模各模型窗口不同，v1 不分档（挂账随 provider 元数据化细化），按在用
+	// 模型最小窗口设保守值。
+	ContextWindowTokens int
 	// 结论合议层三开关（spec 2026-09-15-verdict-judge-design；conf verdict_judge 平铺）：
 	// 编排入口按 JudgeEnabled 总门 + JudgeFlows 按流门控；JudgeMaxArtifacts 0=调用侧兜底 8。
 	JudgeEnabled      bool

@@ -46,8 +46,8 @@
       "size": 436
     },
     "om-gitlab-ci/om-gitlab-ci-analyst/agent.yaml": {
-      "sha256": "0fce2adc28e1da63051f326d3b27d724ded3153fdaf47ffb849729bd38d2ff4f",
-      "size": 1540
+      "sha256": "6b55193511e59c569b259da9dfddea0acd2a6b15ebbc53337fb71f2e86c72bcb",
+      "size": 2049
     },
     "om-gitlab-ci/pack.yaml": {
       "sha256": "e93fcebf990bc0ae6bddf8895a150ef035444795ffea8d913e98cdf15ef7fc4e",

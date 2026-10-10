@@ -76,10 +76,12 @@ failed 实弹在案，批次二百六十二）。
 
 ## 四、遗留观察项（记录未修）
 
-- **O1 hub 其余 46 个 `allow: []` 专家文件**（mw/db/k8s/docker/nginx/web/obs/
-  cicd/gitlab/n8n/oo-devops 等非 Linux 主机域）：同款超授模式，pack-lint 新规则
-  已可一键显影（跑 `go run ./cmd/pack-lint` 看「最小权限」告警）；逐包收敛需要
-  按各自 prompt 实弹核对采集面，建议按包分批清扫。
+- **O1 hub 其余 `allow: []` 专家文件**：~~46 个待扫~~ → **批次二百六十五已清扫
+  除 oo-devops 外全部**（hub 0f5ca15：cicd/db/docker/gitlab/mw/n8n/nginx/obs/k8s/
+  web-ops 十包 12 专家显式白名单，十一分析专家=ask-ops 12 只读工具、web-inspector=
+  browser-ops 显式 8 工具含 prompt 纪律下的执行档三件；oo-devops 31 专家按用户指示
+  挂账，pack-lint 规则可一键显影）。补录：chain-starter starter-analyst 的
+  「allow: []」系 `dispatch_allow: []` 正则误报（该专家无 tools 段），不在清扫面。
 - **O2 schema 严校验的假阴性**：域报告内容正确但缺单字段（confidence）即整体
   拦截降级——片段保全证据但域名挂「失败/未确认」，合议按诚实失败采信零增益。
   可议：可修复缺失字段（confidence 类枚举）回喂重试的提示是否足够定向，或降级

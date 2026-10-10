@@ -297,7 +297,7 @@
 | 二百八十五 | 工具结果溢出 spill 面（deepseek-harness 对标·方案B批B）：SpillStore 接口+落库，工具输出超阈值→原文存档+模型面摘要/定位符/检索提示+read_spill 内建工具取回；前端「全文已存档」徽标；显式开关（配置齐即激活纪律） | ZCode 会话（dsh 对标·方案B） | 已提交（runner/tools/agents/scheduler 四包绿+pack-lint 内嵌源 0 error+hub validator 0 error；hub 55773b7 待推；e2e 随终验窗；前端徽标挪批二百九十一） |
 | 二百八十六 | 压缩面扩容+请求存档（deepseek-harness 对标·方案B批C）：折叠摘要输入从「旧结论」扩为「旧结论+工具产出确定性精选」（中期发现不再蒸发）；request_snapshot 每轮实际 prompt 存档（model-visible means logged，评测 replay/诊断大脑可精确重建） | ZCode 会话（dsh 对标·方案B） | 已提交（新增 6 测试绿：锚点精选/标记命中/条数钳制/prompt 携带实证/存档门控+修剪；scheduler/repo/runner 三包绿+archcheck；conf 面三 hunk 已被并行批278 提交顺带收编在案；e2e A105⑥ 随终验窗） |
 | 二百八十七 | usage 锚定 token 计量（deepseek-harness token-meter 对标·方案B批D）：压力判定改「llm_usage 真值锚定+启发式 delta」；provider context_window 配置，阈值语义从固定 token 变窗口占比；构成条透出真实 request pressure | ZCode 会话（dsh 对标·方案B） | 已提交（新增 4 测试绿：锚定/启发式双基线+关闭态+高水位闸+材料下限；scheduler/conf/eventbus 三包绿+archcheck；e2e 随终验窗） |
-| 二百八十八 | 循环卫生守卫（deepseek-harness repeat-tool-reminder 对标·方案B批E）：同参重复调用 3/5/8 次 advisory 注入提醒（不阻断），engine 层独立文件 | ZCode 会话（dsh 对标·方案B） | 领号 |
+| 二百八十八 | 循环卫生守卫（deepseek-harness repeat-tool-reminder 对标·方案B批E）：同参重复调用 3/5/8 次 advisory 注入提醒（不阻断），engine 层独立文件 | ZCode 会话（dsh 对标·方案B） | 已提交（4 测试绿：档位节奏/规范化键/排除与错误路径/环节隔离；runner+scheduler 双包绿+archcheck） |
 | 二百八十九 | harness 级 e2e 健壮性段（deepseek-harness benchmarks 对标·方案B批F）：SSE 断线重连游标续传/长会话回放性能/孤儿对账扩展段 | ZCode 会话（dsh 对标·方案B） | 领号 |
 | 二百九十 | ADR 决策档制（deepseek-harness .agents/notes 对标·方案B批G）：docs/decisions/ 已实施决策档目录+模板+首批三档回写 | ZCode 会话（dsh 对标·方案B） | 领号 |
 | 二百九十一 | 前端易用性对标 dsh web 客户端（用户追加令）：会话面/时间线/输入台易用性改进 | ZCode 会话（dsh 对标·方案B） | 领号 |

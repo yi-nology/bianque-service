@@ -358,6 +358,17 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		ctx = context.WithValue(ctx, ctxParentStepKey{}, req.StepID)
 	}
 
+	// 循环卫生守卫（批次二百八十八，对标 dsh repeat-tool-reminder）：环节级共享计数，
+	// 同参 3/5/8 次追加 advisory 提醒（不阻断）。装饰在全部注入/装饰完成之后=最外层
+	//（提醒文本不进身份校验、不进 spill 存档、不被掩码改写）；cfg 组装前完成（下方
+	// RetryAfterMutation 判定与 agentrun 拿到的都是最终工具表）。
+	repeatState := newRepeatState()
+	for i, t := range tools {
+		if it, ok := t.(tool.InvokableTool); ok {
+			tools[i] = WithRepeatGuard(repeatState, toolName(t), it)
+		}
+	}
+
 	// agentkit 层重试守卫放行判定（cfg 组装必须在全部工具注入/装饰完成后——tools
 	// 切片在上方还会被 todo/use_skill 注入与掩码装饰改写，提前捕获=跑在旧工具表上，
 	// 实弹 2026-10-08：todo_plan 注入被吞）。本步骤工具集经注解校正（目录

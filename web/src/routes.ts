@@ -22,6 +22,8 @@ export const ROUTES = [
   { key: 'memory', label: '记忆档案', group: 'settings', sub: '集成', adminOnly: true },
   { key: 'credentials', label: '凭证', group: 'settings', sub: '管理' },
   { key: 'accesslogs', label: '访问日志', group: 'settings', sub: '管理', adminOnly: true },
+  { key: 'auditlogs', label: '审计日志', group: 'settings', sub: '管理', adminOnly: true }, // 批次二百七十一：管理动作哈希链面（批266 端点消费）
+  { key: 'users', label: '用户', group: 'settings', sub: '管理', adminOnly: true }, // 批次二百七十一：全局角色变更+GDPR 导出/删除（批267/268 端点消费）
   { key: 'invites', label: '邀请码', group: 'settings', sub: '管理', adminOnly: true },
   { key: 'teams', label: '团队', group: 'settings', sub: '管理' }, // 批次一百一十四：非 admin 可见（团队长自治视图；名册仍 admin）
   { key: 'evals', label: '评测', group: 'settings', sub: '管理', adminOnly: true },

@@ -32,8 +32,10 @@ function applyResult(r: authApi.LoginResultView) {
 }
 
 // IDL 生成件 role 字段是 string；store 用三态 union——运行时收窄单源（非 token 档回落匿名）。
+// viewer（批次二百六十七只读档）UI 层收敛为 user：读面菜单与 user 同权（服务端写闸
+// 403 是能力单源，前端不重复建模第四态——批271 收敛，此前 viewer 折 anonymous 控制台全空）。
 function roleOf(s: string): Role {
-  return s === 'admin' ? 'admin' : s === 'user' ? 'user' : 'anonymous';
+  return s === 'admin' ? 'admin' : s === 'user' || s === 'viewer' ? 'user' : 'anonymous';
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({

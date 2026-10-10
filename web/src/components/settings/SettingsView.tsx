@@ -20,6 +20,8 @@ import { TicketsView } from '../admin/TicketsView';
 import { MemoryView } from '../memory/MemoryView';
 import { CredentialsView } from '../credentials/CredentialsView';
 import { AccessLogsView } from '../admin/AccessLogsView';
+import { AuditLogsView } from '../admin/AuditLogsView';
+import { UsersView } from '../admin/UsersView';
 import { InvitesView } from '../admin/InvitesView';
 import { TeamsView } from '../admin/TeamsView';
 import { EvalsView } from '../admin/EvalsView';
@@ -42,6 +44,8 @@ const ASSET_PANES: Record<string, ComponentType> = {
   memory: MemoryView,
   credentials: CredentialsView,
   accesslogs: AccessLogsView,
+  auditlogs: AuditLogsView,
+  users: UsersView,
   invites: InvitesView,
   teams: TeamsView,
   evals: EvalsView,

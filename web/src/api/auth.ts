@@ -15,6 +15,9 @@ import type {
   OidcStatusView,
   RegisterReq,
   RevokeInviteReq,
+  SetUserRoleView,
+  UserDataEraseView,
+  UserDataExportView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
@@ -87,4 +90,23 @@ export function listAccessLogs(params: Partial<ListAccessLogsReq>): Promise<Acce
 // OIDC SSO（批次九十二）：enabled 供登录页渲染入口判据；发起走全页 302（非 fetch）。
 export function oidcStatus(): Promise<OidcStatusView> {
   return get(`${BASE}/auth/oidc/status`);
+}
+
+// ── 全局角色变更 + 数据主体权利面（批次二百七十一，消费批267/268 端点）──
+
+// setUserRole 全局角色变更（admin-only；守卫链在服务层：词表/不可改自己/最后一个
+// admin 不可降级）。生效时点=目标用户下次签发 token（批267 语义）。
+export function setUserRole(username: string, role: string): Promise<SetUserRoleView> {
+  return post(`${BASE}/users/${encodeURIComponent(username)}/role`, { role });
+}
+
+// exportUserData 数据主体导出（admin 或本人）：bundle=全量个人数据 JSON 字符串。
+export function exportUserData(username: string): Promise<UserDataExportView> {
+  return get(`${BASE}/users/${encodeURIComponent(username)}/export`);
+}
+
+// eraseUserData 数据主体删除（admin-only）：级联硬删+user 行匿名化保留；
+// 豁免面（audit/approval）不删——语义单源 repo/repo_userdata.go 头注。
+export function eraseUserData(username: string): Promise<UserDataEraseView> {
+  return post(`${BASE}/users/${encodeURIComponent(username)}/erase`, { username });
 }

@@ -3,6 +3,36 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百七十一 · 企业级 P0 挂账清偿①控制台审计页+用户管理面
+
+### Added
+- **审计日志页**（设置页管理段新 tab `auditlogs`，admin-only，深链 #/settings?tab=auditlogs）：
+  消费批266 bq_audit_log 哈希链面——操作者/动作前缀筛选+服务端分页（limit/offset，
+  满页判有下一页——端点不回 total 不造假计数）；动作域七色 Tag（settings/auth/user/
+  credential/approval/plugin/team 词表前缀即色键）；行展开=detail 美化 JSON+prev_hash/
+  hash 全量（取证面）；**链校验按钮**=verify 端点直连，成功档 Alert 区分「含创世锚完整
+  证明/保留清扫截断降级」两语义，断链档报首个断点 ID+原因。
+- **用户管理页**（新 tab `users`，admin-only）：名册（listUsers，停用账号不回）+全局
+  角色三档 Tag（管理员/用户/只读）+变更角色 Dropdown（本人行禁用镜像服务层「不可改
+  自己」守卫；成功提示注明下次登录生效=批267 claim 语义）+**导出数据**（GDPR bundle
+  浏览器下载，JSON 无 BOM，文件名带日期）+**删除**（Popconfirm 文案明示级联硬删/
+  匿名化保留/审计豁免面不删，成功回执含行数与 anonymized_as）。
+- api 层：新 `api/audit.ts`（listAuditLogs Partial 收窄空值不进 query/verifyAuditLog）
+  + `api/auth.ts` 三函数（setUserRole/exportUserData/eraseUserData，wire 类型全 IDL
+  生成件）。
+- navIcons 两枚（FileProtectOutlined 审计链/SolutionOutlined 用户）；routes.ts 注册表
+  +SettingsView ASSET_PANES+App 页面映射三处登记（键纯小写字母守 useSettingsTab 正则）。
+
+### Fixed
+- **viewer 档 UI 收敛**（批267 前端遗留）：authStore.roleOf 把 role=viewer 折成
+  anonymous——只读账户登录后控制台全空。修为 UI 档收敛 user（读面菜单同权；写闸
+  403 在服务端单源，前端不重复建模第四态）。
+
+### Tests
+- AuditLogsView 两面（行渲染含资源 type:id 拼接/链校验按钮流→完整证明 Alert 文案）；
+  UsersView 两面（三档角色标签/本人行禁用+入口计数——antd 双字 CJK 按钮插空格坑
+  正则容差，批187 在案）。web 505/505+tsc 0+console-build/go build 成对。
+
 ## [Phase④] - 2026-10-10 · 批次二百六十九 · 企业级 P0 ④版本化迁移（账本+CLI+回滚剧本）
 
 ### Added

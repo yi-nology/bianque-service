@@ -26,7 +26,7 @@ for a in "$@"; do
   case "$a" in
     --image) MODE="image" ;;
     --experts) SYNC_EXPERTS=1 ;;
-    *) echo "未知参数: $a（支持 --image / --experts）"; exit 1 ;;
+    *) echo "未知参数: ${a}（支持 --image / --experts）"; exit 1 ;;
   esac
 done
 
@@ -84,6 +84,26 @@ if [ "${SYNC_EXPERTS}" = "1" ]; then
   echo "── 同步 experts（--delete，先备份）"
   $SSH "cp -a ${DIR}/experts ${DIR}/experts.bak-pre-${VER}"
   rsync -r --delete experts/ "$REMOTE:${DIR}/experts/"
+  # ── 插件注册表对齐（2026-10-10 实弹教训）──
+  # rsync 只改文件不动 bq_plugin 登记行（215 experts 挂 ro，产品 Upgrade API 写不了盘
+  # =EROFS 实证），不对齐则插件页（渲染登记行版本）显示旧版——14/15 行漂移实弹
+  # （os-basics 登记 1.4.2 vs 实际 1.8.1，用户报「插件根本没更新」）。
+  # 语义=Upgrade() 的登记更新输出：version/fingerprint/updated_at ← pack.yaml 实况，
+  # 保留 installed_at/disabled/source/origin；IS DISTINCT FROM 幂等守卫，重跑零噪声。
+  echo "── 插件注册表对齐（bq_plugin ← pack.yaml 实况）"
+  {
+    for d in experts/*/; do
+      n="${d#experts/}"
+      n="${n%/}"
+      case "${n}" in _trash|_shared|_staging) continue ;; esac
+      [ -f "${d}pack.yaml" ] || continue
+      v="$(awk '/^version:/ {print $2; exit}' "${d}pack.yaml")"
+      fp="$(shasum -a 256 "${d}pack.yaml" | awk '{print $1}')"
+      [ -n "${v}" ] || continue
+      printf "UPDATE bq_plugin SET version='%s', fingerprint='%s', updated_at=now() WHERE name='%s' AND (version IS DISTINCT FROM '%s' OR fingerprint IS DISTINCT FROM '%s');\n" "${v}" "${fp}" "${n}" "${v}" "${fp}"
+    done
+  } | $SSH "cd ${DIR} && docker compose exec -T postgres psql -U bianque -d bianque" \
+    || echo "  WARN: 注册表对齐失败（登记元数据漂移——以 215 磁盘 pack.yaml 为准重跑对齐 SQL）"
 fi
 
 # ── 健康验证 ──

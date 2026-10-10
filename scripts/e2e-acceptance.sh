@@ -2953,6 +2953,71 @@ BR_404=$(curl -s -m 5 -o /dev/null -w "%{http_code}" "${BASE}/api/v1/sessions/se
 [ "${BR_404}" = "404" ] && pass "BR-8 不存在会话=404 语义（路由在位）" || fail "BR-8 端点异常: http=${BR_404}"
 
 
+# ══════ EP 企业级 P0 四件套（批次二百六十六~二百六十九：审计哈希链/RBAC viewer 闸/GDPR 权利面/迁移账本）══════
+# 段目标：①管理动作入审计链+链校验+篡改显形（sqlite 直改一行 detail 键→verify 定位断点，
+# 复原后终态回 ok）；②viewer 只读档全链（邀请注册→SetRole→写闸 403/读面 200/身份流程豁免/
+# 管理面 403/自改拒）；③数据主体导出（admin/本人/他人三档）+删除（匿名化+豁免面 audit 行
+# 不随删）；④迁移账本落账（沙盘首启即跑 0001）。数据自洽：团队/账号/邀请码全段内自清或
+# 随 erase 收编；审计链篡改必复原（终态 verify=ok 是本段自己的收尾断言）。
+say "EP 企业级 P0：审计链+viewer 只读闸+SetRole+数据主体权利面+迁移账本"
+EP_TOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"admin","password":"admin"}' | jget "data.token")
+EP_AH="Authorization: Bearer ${EP_TOK}"
+[ -n "${EP_TOK}" ] && pass "EP-0 admin 登录" || fail "EP-0 admin 登录失败（后序段全跳过语义）"
+
+# ① 审计面：建团队即入链（管理动作探针选 team.create——状态可段内自清）
+curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/teams" -d '{"slug":"ep-audit-team","name":"EP审计探针"}' > /dev/null
+EP_AL=$(curl -s -m 5 -H "${EP_AH}" "$BASE/api/v1/audit-log?action_prefix=team.&limit=10")
+echo "${EP_AL}" | grep -q 'team.create' && pass "EP-1 管理动作入审计链（team.create）" || fail "EP-1 审计链缺 team.create: $(echo "${EP_AL}" | head -c 120)"
+echo "${EP_AL}" | grep -q 'ep-audit-team' && echo "${EP_AL}" | grep -q '"actor":"admin"' && pass "EP-2 资源/操作者归因齐" || fail "EP-2 归因缺失: $(echo "${EP_AL}" | head -c 120)"
+EP_VF=$(curl -s -m 15 -H "${EP_AH}" "$BASE/api/v1/audit-log/verify")
+echo "${EP_VF}" | grep -q '"ok":true' && pass "EP-3 哈希链校验 ok" || fail "EP-3 链校验失败: $(echo "${EP_VF}" | head -c 120)"
+echo "${EP_VF}" | grep -q '"genesis_anchored":true' && pass "EP-4 创世锚完整档（永保留语义）" || fail "EP-4 锚定语义异常: $(echo "${EP_VF}" | head -c 120)"
+# 篡改显形：直改一行资源键（哈希不含在改动内）→ verify 定位断点行；复原原值即复链
+EP_TID=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT id FROM bq_audit_log WHERE action='team.create' AND resource_id='ep-audit-team' ORDER BY id DESC LIMIT 1")
+if [ -n "${EP_TID}" ]; then
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "UPDATE bq_audit_log SET resource_id='ep-hacked' WHERE id=${EP_TID}"
+  EP_VT=$(curl -s -m 15 -H "${EP_AH}" "$BASE/api/v1/audit-log/verify")
+  echo "${EP_VT}" | grep -q '"ok":false' && echo "${EP_VT}" | grep -q '"first_broken_id":'"${EP_TID}" && pass "EP-5 篡改显形=断点定位被改行" || fail "EP-5 篡改未显形: $(echo "${EP_VT}" | head -c 120)"
+  sqlite3 "$ROOT/$E2E_DATA/bianque.db" "UPDATE bq_audit_log SET resource_id='ep-audit-team' WHERE id=${EP_TID}"
+else
+  fail "EP-5 篡改探针行未找到"
+fi
+curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/teams/ep-audit-team/delete" -d '{"slug":"ep-audit-team"}' > /dev/null
+
+# ② RBAC viewer 全链（A76 邀请注册同款路径）
+EP_INV=$(curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/invites" -d '{}' | jget "data.code")
+EP_REG=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/register" -d "{\"username\":\"ep-viewer\",\"password\":\"ep-pass-123\",\"invite_code\":\"${EP_INV}\",\"client_id\":\"ep-cid\"}")
+[ "$(echo "${EP_REG}" | jget "data.username")" = "ep-viewer" ] && pass "EP-6 viewer 探针账号注册" || fail "EP-6 注册失败: $(echo "${EP_REG}" | head -c 120)"
+EP_SR=$(curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/ep-viewer/role" -d '{"role":"viewer"}')
+echo "${EP_SR}" | grep -q '"role":"viewer"' && pass "EP-7 SetRole 降 viewer" || fail "EP-7 SetRole 失败: $(echo "${EP_SR}" | head -c 120)"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/admin/role" -d '{"role":"user"}')" = "400" ] && pass "EP-8 admin 自改角色拒（400）" || fail "EP-8 自改守卫失效"
+# 角色变更生效=下次签发（重登拿 viewer claim token）
+EP_VTOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"ep-viewer","password":"ep-pass-123"}' | jget "data.token")
+EP_VH="Authorization: Bearer ${EP_VTOK}"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"input":"EP写闸探针","entry":"query","host":"localhost"}')" = "403" ] && pass "EP-9 viewer 写闸 403（建会话拦）" || fail "EP-9 viewer 写闸失效"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "${EP_VH}" "$BASE/api/v1/sessions")" = "200" ] && pass "EP-10 viewer 读面放行" || fail "EP-10 viewer 读面被误拦"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/auth/password" -d '{"old_password":"ep-pass-123","new_password":"ep-pass-456"}')" = "200" ] && pass "EP-11 身份流程豁免（改密不被写闸拦）" || fail "EP-11 豁免面失效"
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/ep-viewer/role" -d '{"role":"user"}')" = "403" ] && pass "EP-12 viewer 触管理面 403" || fail "EP-12 viewer 越权"
+
+# ③ 数据主体权利面：导出三档+删除匿名化+豁免面
+EP_EX=$(curl -s -m 10 -H "${EP_AH}" "$BASE/api/v1/users/ep-viewer/export")
+echo "${EP_EX}" | grep -q '"code":0' && echo "${EP_EX}" | grep -q 'ep-viewer' && pass "EP-13 admin 导出 bundle" || fail "EP-13 导出失败: $(echo "${EP_EX}" | head -c 120)"
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "${EP_VH}" "$BASE/api/v1/users/ep-viewer/export")" = "200" ] && pass "EP-14 本人导出放行" || fail "EP-14 本人导出被拒"
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "${EP_VH}" "$BASE/api/v1/users/admin/export")" = "403" ] && pass "EP-15 他人导出 403" || fail "EP-15 他人导出越权"
+EP_ER=$(curl -s -m 15 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/ep-viewer/erase" -d '{}')
+echo "${EP_ER}" | grep -q 'erased-' && pass "EP-16 删除=user 行匿名化占位" || fail "EP-16 删除失败: $(echo "${EP_ER}" | head -c 120)"
+[ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "${EP_AH}" "$BASE/api/v1/users/ep-viewer/export")" = "404" ] && pass "EP-17 已删账号导出 404" || fail "EP-17 删后仍可导出"
+curl -s -m 5 -H "${EP_AH}" "$BASE/api/v1/audit-log?action_prefix=user.&limit=10" | grep -q 'user.erase' && pass "EP-18 删除动作先留痕后动手" || fail "EP-18 user.erase 未留痕"
+EP_AUDN=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_audit_log WHERE actor='ep-viewer'")
+[ "${EP_AUDN:-0}" -ge 1 ] && pass "EP-19 审计豁免面：被删者留痕行不随删（${EP_AUDN} 行）" || fail "EP-19 审计行被删（豁免面破坏）"
+
+# ④ 迁移账本（沙盘首启 AutoMigrate+0001 已跑）+链终态复验
+EP_MIGN=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_schema_migrations WHERE version=1")
+[ "${EP_MIGN:-0}" = "1" ] && pass "EP-20 迁移账本 0001 落账" || fail "EP-20 账本缺 0001: ${EP_MIGN}"
+curl -s -m 15 -H "${EP_AH}" "$BASE/api/v1/audit-log/verify" | grep -q '"ok":true' && pass "EP-21 篡改复原后链终态 ok" || fail "EP-21 链终态异常（复原失败？）"
+
+
+
 pkill -f "$E2E_BIN" 2>/dev/null
 echo
 echo "══ 验收结果：PASS=$PASS FAIL=$FAIL ══"

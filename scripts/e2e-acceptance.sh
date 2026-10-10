@@ -18,7 +18,7 @@ BASE="http://127.0.0.1:${PORT}"
 # 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
 # kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
 # 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
-RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8975 8976 18940 18944 18949"
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 18940 18944 18949"
 for _rp in $RESERVED_PORTS; do
   if [ "$PORT" = "$_rp" ]; then
     echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
@@ -3064,6 +3064,46 @@ sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session
 # ⑥ 请求存档（批次二百八十六，model-visible means logged）：成功轮的 system+query 全文落库
 A105_SNAP=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_request_snapshot WHERE session_id='$A105_SID2' AND length(system)>0 AND length(query)>0")
 [ "${A105_SNAP:-0}" -ge 1 ] && pass "A105 请求存档落库（${A105_SNAP} 份非空）" || fail "A105 请求存档缺失: ${A105_SNAP}"
+finish_bianque_at
+
+say "A106 harness 级健壮性：事件回放一致性 + 断线重连游标续传 + SSE 实时流冒烟（独立实例 8978，对标 dsh benchmarks active-stream-reconnect/session-open）"
+start_bianque_at 8978 local ""
+# ① 两轮会话制造事件量（多轮=回放/游标面的真实形态）
+A106_SID=$(create_session "系统出现内存OOM告警，排查一下")
+[ "$(wait_session "$A106_SID" 90)" = "succeeded" ] && pass "A106 首轮收敛" || fail "A106 首轮未收敛"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$A106_SID/input" -d '{"text":"第二轮：顺便看下磁盘占用"}' > /dev/null
+[ "$(wait_session "$A106_SID" 90)" = "succeeded" ] && pass "A106 次轮收敛（多轮会话）" || fail "A106 次轮未收敛"
+# ② 回放一致性（format=json 回填通道=前端重连真实路径）：全量条数与库一致、id 严格单调、关键事件族齐
+A106_DB_N=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$A106_SID'")
+A106_CHK=$(curl -s -m 10 "$BASE/api/v1/sessions/$A106_SID/events?format=json&after=0&limit=2000" | A106_DB_N="$A106_DB_N" python3 -c '
+import sys, json, os
+d = json.load(sys.stdin)["data"]
+ids = [e["id"] for e in d]
+types = [e["type"] for e in d]
+n_db = int(os.environ["A106_DB_N"])
+mono = all(b > a for a, b in zip(ids, ids[1:]))
+ok = (len(ids) == n_db and mono and types.count("turn_started") >= 2
+      and types.count("turn_ended") >= 2 and types.count("user_input") >= 2
+      and all("occurred_at" in e for e in d))
+print("OK" if ok else "BAD n=%d db=%d mono=%s ts=%d" % (len(ids), n_db, mono, types.count("turn_started")))')
+[ "$A106_CHK" = "OK" ] && pass "A106 全量回放一致（条数/单调/轮括号对/线格式）" || fail "A106 回放一致性: $A106_CHK"
+# ③ 断线重连游标续传：从中间 id 续传——全部 id>mid、两半并集=全集无交叠（不丢帧不重帧）
+A106_MID=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT id FROM bq_event WHERE session_id='$A106_SID' ORDER BY id LIMIT 1 OFFSET (SELECT COUNT(*)/2 FROM bq_event WHERE session_id='$A106_SID')")
+A106_RESUME=$(curl -s -m 10 "$BASE/api/v1/sessions/$A106_SID/events?format=json&after=$A106_MID&limit=2000" | A106_MID="$A106_MID" A106_DB_N="$A106_DB_N" python3 -c '
+import sys, json, os
+d = json.load(sys.stdin)["data"]
+mid = int(os.environ["A106_MID"]); n_db = int(os.environ["A106_DB_N"])
+ids = [e["id"] for e in d]
+ok = len(ids) > 0 and all(i > mid for i in ids) and len(ids) == n_db - mid
+print("OK" if ok else f"BAD n={len(ids)} mid={mid} db={n_db}")')
+[ "$A106_RESUME" = "OK" ] && pass "A106 游标续传不丢不重（after=mid 精确互补）" || fail "A106 游标续传: $A106_RESUME"
+# ④ SSE 实时流冒烟：运行中会话挂流收到帧、断开重连立即建立（dsh active-stream-reconnect 同意）
+A106_SID2=$(create_session "再排查一次内存OOM告警")
+sleep 1
+curl -sN -m 4 "$BASE/api/v1/sessions/$A106_SID2/events?after=0" > /tmp/bianque-e2e-8978-sse.txt 2>/dev/null || true
+[ -s /tmp/bianque-e2e-8978-sse.txt ] && pass "A106 SSE 运行中挂流收到帧（$(wc -c < /tmp/bianque-e2e-8978-sse.txt | tr -d ' ') 字节）" || fail "A106 SSE 挂流零字节"
+curl -sN -m 2 -o /dev/null -w '%{http_code}' "$BASE/api/v1/sessions/$A106_SID2/events?after=0" | grep -q "200" && pass "A106 断后重连立即建立（200）" || fail "A106 重连失败"
+[ "$(wait_session "$A106_SID2" 90)" = "succeeded" ] && pass "A106 流后会话照常收敛" || fail "A106 流后会话未收敛"
 finish_bianque_at
 
 pkill -f "$E2E_BIN" 2>/dev/null

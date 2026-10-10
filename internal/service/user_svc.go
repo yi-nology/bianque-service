@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -89,6 +90,9 @@ type UserSvc struct {
 	registerDisabled bool
 	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=留痕降级 no-op）。
 	audit *AuditSvc
+	// eraseAttachmentFiles 附件磁盘文件删除闭包（批次二百六十八 SetAttachmentEraser
+	// 注入；nil=只删行）。
+	eraseAttachmentFiles func(relPaths []string)
 }
 
 // SetAudit 注入审计面（run.go 装配；身份面成败/注册/改密/邀请码此前零留痕）。
@@ -611,6 +615,81 @@ func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) 
 		ResourceType: "user", ResourceID: username,
 		Detail: map[string]any{"to": role}})
 	return u, nil
+}
+
+// ── 数据主体权利面（批次二百六十八，GDPR 导出/删除）──
+
+// SetAttachmentEraser 注入附件磁盘文件删除闭包（run.go 从 attachments.dir 装配；
+// nil=只删行不删文件——行删除已断归属，文件残留由 unbound 清扫与备份策略兜底）。
+func (s *UserSvc) SetAttachmentEraser(fn func(relPaths []string)) *UserSvc {
+	s.eraseAttachmentFiles = fn
+	return s
+}
+
+// ExportUserData 数据主体导出（subject access）：admin 或本人。bundle 为全量个人
+// 数据 JSON（归属键与豁免面单源见 repo/repo_userdata.go 头注）。审计留痕 user.export
+//（导出本身是敏感操作——全量个人数据离开平台边界必须可追责）。
+func (s *UserSvc) ExportUserData(ctx context.Context, v Viewer, username string) ([]byte, error) {
+	if !v.Admin() && v.Identity != username {
+		return nil, ekiterrors.NewForbiddenError("仅管理员或本人可导出该用户数据")
+	}
+	bundle, err := repo.ExportUserData(ctx, s.db, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
+		}
+		return nil, err
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(AuditEntry{Actor: v.Identity, Role: v.Role, Action: AuditUserExport,
+		ResourceType: "user", ResourceID: username, IP: v.IP,
+		Detail: map[string]any{"bundle_bytes": len(raw)}})
+	return raw, nil
+}
+
+// EraseUserData 数据主体删除（right to erasure；admin-only 双防线：handler
+// requireAdmin + 本层 v.Admin()）。豁免面（audit_log/approval 决策记录不删）与
+// 匿名化保留语义见 repo/repo_userdata.go 头注。守卫：目标存在；最后一个未停用
+// admin 不可删（平台失管）；先审计留痕后动手（删除动作本身不可随数据一起消失）。
+func (s *UserSvc) EraseUserData(ctx context.Context, v Viewer, username string) (repo.EraseReport, string, error) {
+	if !v.Admin() {
+		return nil, "", ekiterrors.NewForbiddenError("仅管理员可执行用户数据删除")
+	}
+	target, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, "", ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
+		}
+		return nil, "", err
+	}
+	if target.Role == bianqueauth.RoleAdmin {
+		n, cerr := repo.CountAdmins(ctx, s.db)
+		if cerr != nil {
+			return nil, "", cerr
+		}
+		if n <= 1 {
+			return nil, "", ekiterrors.NewBadRequestError("最后一个管理员不可删除（平台须保留至少一名 admin）")
+		}
+	}
+	// 附件磁盘文件先取路径后删行（行删了路径就查不到了）；文件删除 best-effort。
+	paths, perr := repo.AttachmentPathsByCreator(ctx, s.db, username)
+	if perr != nil {
+		return nil, "", perr
+	}
+	s.audit.Record(AuditEntry{Actor: v.Identity, Role: v.Role, Action: AuditUserErase,
+		ResourceType: "user", ResourceID: username, IP: v.IP,
+		Detail: map[string]any{"attachment_files": len(paths)}})
+	rep, anonymized, err := repo.EraseUserData(ctx, s.db, username)
+	if err != nil {
+		return nil, "", err
+	}
+	if s.eraseAttachmentFiles != nil && len(paths) > 0 {
+		s.eraseAttachmentFiles(paths)
+	}
+	return rep, anonymized, nil
 }
 
 // ── 邀请码管理（admin 面）──

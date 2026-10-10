@@ -1272,3 +1272,13 @@ func _setuserroleMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _eraseuserdataMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _exportuserdataMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

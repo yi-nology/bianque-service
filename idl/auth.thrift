@@ -92,3 +92,21 @@ struct SetUserRoleView {
     1: string username (api.json="username")
     2: string role     (api.json="role")
 }
+
+// 数据主体权利面（批次二百六十八，GDPR 导出/删除）。bundle/report 为 JSON 字符串
+// 直传（audit payload 同款先例）——全量个人数据形态多样，thrift 不逐字段建模。
+struct UserDataExportView {
+    1: string username (api.json="username")
+    2: string bundle   (api.json="bundle")   // 全量个人数据 JSON（归属键/豁免面见 repo/repo_userdata.go）
+}
+
+struct UserDataEraseReq {
+    1: required string username (api.path="username")
+}
+
+struct UserDataEraseView {
+    1: string username       (api.json="username")
+    2: string anonymized_as  (api.json="anonymized_as")  // user 行匿名化后的占位名
+    3: i64 total_rows        (api.json="total_rows")
+    4: string report         (api.json="report")         // 表→行数 JSON
+}

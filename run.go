@@ -1205,6 +1205,21 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink).
 		SetRegisterDisabled(cfg.Auth.RegisterDisabled).
 		SetAudit(auditSvc)
+	// 数据主体删除的附件文件闭包（批次二百六十八）：行删除在 repo，磁盘文件
+	// best-effort（孤儿文件由 unbound 清扫与备份策略兜底，不阻塞删除主语义）。
+	{
+		attDir := cfg.Attachments.Dir
+		users.SetAttachmentEraser(func(relPaths []string) {
+			for _, rp := range relPaths {
+				if rp == "" {
+					continue
+				}
+				if err := os.Remove(filepath.Join(attDir, rp)); err != nil && !os.IsNotExist(err) {
+					log.Warnf("用户数据删除：附件文件移除失败（行已删）: path=%s err=%v", rp, err)
+				}
+			}
+		})
+	}
 	if cfg.Auth.RegisterDisabled {
 		log.Warnf("注册面已关闭（auth.register_disabled）：新账户只能由 admin 邀请码之外的管理路径开通")
 	}

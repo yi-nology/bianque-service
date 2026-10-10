@@ -103,3 +103,24 @@ export interface SetUserRoleView {
   role: string;
 }
 
+// 数据主体权利面（批次二百六十八，GDPR 导出/删除）。bundle/report 为 JSON 字符串
+// 直传（audit payload 同款先例）——全量个人数据形态多样，thrift 不逐字段建模。
+export interface UserDataExportView {
+  username: string;
+  // 全量个人数据 JSON（归属键/豁免面见 repo/repo_userdata.go）
+  bundle: string;
+}
+
+export interface UserDataEraseReq {
+  username: string;
+}
+
+export interface UserDataEraseView {
+  username: string;
+  // user 行匿名化后的占位名
+  anonymized_as: string;
+  total_rows: number;
+  // 表→行数 JSON
+  report: string;
+}
+

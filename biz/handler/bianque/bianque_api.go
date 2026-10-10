@@ -5241,3 +5241,48 @@ func SetUserRole(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &auth.SetUserRoleView{Username: u.Username, Role: u.Role})
 }
+
+// ExportUserData 数据主体导出（批次二百六十八；admin 或本人，服务层第二道守卫）。
+// @router /api/v1/users/:username/export [GET]
+func ExportUserData(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req auth.UserDataEraseReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	raw, err := deps.Users.ExportUserData(ctx, viewerOf(c), req.Username)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &auth.UserDataExportView{Username: req.Username, Bundle: string(raw)})
+}
+
+// EraseUserData 数据主体删除（批次二百六十八；admin-only 双防线：本守卫+服务层
+// v.Admin()。豁免面=user 行匿名化保留）。
+// @router /api/v1/users/:username/erase [POST]
+func EraseUserData(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req auth.UserDataEraseReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rep, anonymized, err := deps.Users.EraseUserData(ctx, viewerOf(c), req.Username)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	var total int64
+	for _, n := range rep {
+		total += n
+	}
+	reportBuf, _ := json.Marshal(rep)
+	mw.SuccessResp(c, &auth.UserDataEraseView{
+		Username: req.Username, AnonymizedAs: anonymized,
+		TotalRows: total, Report: string(reportBuf),
+	})
+}

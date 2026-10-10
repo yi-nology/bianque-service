@@ -3,6 +3,34 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百六十八 · 企业级 P0 ③数据生命周期（GDPR 权利面+备份 DR runbook）
+
+### Added
+- **数据主体导出**（GET /api/v1/users/:username/export，admin 或本人双档守卫）：
+  JSON bundle 全量个人数据面——user 概要（不含口令哈希）/sessions/events 级联/
+  feedback/im_bindings/attachments 元数据（磁盘路径 json:"-" 不外露）/access_log/
+  quota/team_memberships/user 档凭证（PayloadEnc 双保险清空）/会话衍生记忆原子。
+  导出动作本身入审计链（user.export——全量个人数据出平台边界必须可追责）。
+- **数据主体删除**（POST /api/v1/users/:username/erase，admin-only 双防线）：会话族
+  级联硬删（事件按会话 ID 400 分块，PruneOldEvents 同款防长事务纪律）+按人键面
+  八表清除+附件磁盘文件 best-effort（闭包 run.go 装配，先取路径后删行）；user 行
+  **匿名化保留**（erased-<id>+口令不可登录哨兵+清 OIDC+置停用——审计 actor 可追溯
+  不指向真人）；最后一个 admin 不可删（与 SetRole 降级守卫同律）。**豁免面**=
+  audit_log 不删（哈希链挖行=断链，删除权不得击穿防篡改面）+approval 决策不删
+  （安全追责）+team/global 凭证不随人走（共享资产）——Art.17(3)(b) 语义成文。
+- **docs/BACKUP_DR_RUNBOOK.md**：备份对象按丢失代价排序（credentials.key 最高优先
+  ——丢了凭证全废）；sqlite VACUUM INTO 热备/PG pg_dump+WAL 归档 PITR；多副本恢复
+  须停全部副本（单副本指旧库=写分裂真相源）；RPO/RTO 三档+季度恢复演练步骤；
+  保留策略总表五行单源（event 30d/access_log 30d/audit_log 永/webhook_event 7d/
+  unbound 附件 24h）；事故速查表（含 verify 断链先核 retention 降级语义）。
+- 归属键事实单源成文（repo_userdata.go 头注）：creator/identity/username/
+  source_session_id 四族键位+豁免面论证。
+
+### Tests
+- repo：导出分组齐全+口令哈希不出现+他人数据零波及；删除回执逐表计数+匿名化四要素
+  +audit 豁免行原样+二次删除报不存在。service：export 三档守卫（本人/admin/他人拒）
+  +erase 非 admin 拒+最后 admin 保护+附件闭包被调+双动作审计留痕。
+
 ## [Phase④] - 2026-10-10 · 批次二百六十七 · 企业级 P0 ②RBAC（权限矩阵单源+viewer 只读档+SetRole）
 
 ### Added

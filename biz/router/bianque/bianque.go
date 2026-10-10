@@ -190,6 +190,8 @@ func Register(r *server.Hertz) {
 			_users := _v1.Group("/users", _usersMw()...)
 			{
 				_username0 := _users.Group("/:username", _username0Mw()...)
+				_username0.POST("/erase", append(_eraseuserdataMw(), bianque.EraseUserData)...)
+				_username0.GET("/export", append(_exportuserdataMw(), bianque.ExportUserData)...)
 				_username0.POST("/role", append(_setuserroleMw(), bianque.SetUserRole)...)
 			}
 			_v1.GET("/webhook-sources", append(_listwebhooksourcesMw(), bianque.ListWebhookSources)...)

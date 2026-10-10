@@ -1,0 +1,101 @@
+// 数据主体权利面守卫单测（批次二百六十八）：export=admin 或本人；erase=admin-only
+// +最后一个 admin 保护；审计留痕先于删除；附件闭包被调。
+package service
+
+import (
+	"context"
+	"testing"
+
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+func TestUserDataRightsGuards(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Event{}, &model.AuditLog{},
+		&model.Setting{}, &model.Attachment{}, &model.CaseStep{}, &model.Feedback{},
+		&model.AccessLog{}, &model.TeamMember{}, &model.MemoryAtom{}, &model.QuotaUsage{},
+		&model.InviteCode{}, &model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
+		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
+		&model.ImBinding{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	audit := NewAuditSvc(db, 0, AuditForwardConfig{})
+	svc := NewUserSvc(db, 0).SetAudit(audit)
+	var erasedPaths []string
+	svc.SetAttachmentEraser(func(ps []string) { erasedPaths = append(erasedPaths, ps...) })
+
+	for _, u := range []string{"root", "alice"} {
+		if err := createLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(&model.User{}).Where("username = ?", "root").
+		Update("role", bianqueauth.RoleAdmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Session{SessionID: "s1", Creator: "alice", Status: "done"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Attachment{FileID: "f1", Creator: "alice", Filename: "a.txt",
+		Kind: "text", Path: "2026/10/f1.txt"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	adminV := Viewer{Identity: "root", Role: bianqueauth.RoleAdmin}
+	aliceV := Viewer{Identity: "alice", Role: bianqueauth.RoleUser}
+	bobV := Viewer{Identity: "bob", Role: bianqueauth.RoleUser}
+
+	// export：本人可、admin 可、他人拒。
+	if _, err := svc.ExportUserData(ctx, aliceV, "alice"); err != nil {
+		t.Fatalf("本人导出应放行: %v", err)
+	}
+	if _, err := svc.ExportUserData(ctx, adminV, "alice"); err != nil {
+		t.Fatalf("admin 导出应放行: %v", err)
+	}
+	if _, err := svc.ExportUserData(ctx, bobV, "alice"); err == nil {
+		t.Fatal("他人导出应拒")
+	}
+
+	// erase：非 admin 拒。
+	if _, _, err := svc.EraseUserData(ctx, aliceV, "alice"); err == nil {
+		t.Fatal("非 admin 删除应拒")
+	}
+	// 最后一个 admin 不可删。
+	if _, _, err := svc.EraseUserData(ctx, adminV, "root"); err == nil {
+		t.Fatal("最后一个 admin 删除应拒")
+	}
+	// admin 删 alice：成功+附件闭包被调+审计留痕。
+	rep, anonymized, err := svc.EraseUserData(ctx, adminV, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if anonymized == "" || rep["bq_session"] != 1 {
+		t.Fatalf("回执不符: %s %+v", anonymized, rep)
+	}
+	if len(erasedPaths) != 1 || erasedPaths[0] != "2026/10/f1.txt" {
+		t.Fatalf("附件闭包应被调: %v", erasedPaths)
+	}
+	rows, err := audit.List(ctx, repo.AuditLogFilter{ActionPrefix: "user."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawExport, sawErase bool
+	for _, r := range rows {
+		switch r.Action {
+		case AuditUserExport:
+			sawExport = true
+		case AuditUserErase:
+			sawErase = true
+		}
+	}
+	if !sawExport || !sawErase {
+		t.Fatalf("导出与删除都应留痕: %+v", rows)
+	}
+	// 删除后导出报账号不存在。
+	if _, err := svc.ExportUserData(ctx, adminV, "alice"); err == nil {
+		t.Fatal("已删账号导出应拒")
+	}
+}

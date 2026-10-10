@@ -98,6 +98,10 @@ service BianqueAPI {
     // 全局角色变更（批次二百六十七；admin-only，viewer 只读档指派入口）
     auth.SetUserRoleView SetUserRole(1: auth.SetUserRoleReq req) (api.post="/api/v1/users/:username/role")
 
+    // 数据主体权利面（批次二百六十八；export=admin 或本人，erase=admin-only）
+    auth.UserDataExportView ExportUserData(1: auth.UserDataEraseReq req) (api.get="/api/v1/users/:username/export")
+    auth.UserDataEraseView EraseUserData(1: auth.UserDataEraseReq req) (api.post="/api/v1/users/:username/erase")
+
     team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")
 
     // 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）

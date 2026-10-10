@@ -1,0 +1,162 @@
+// repo_userdata 单测（批次二百六十八）：导出分组齐全、删除级联干净、user 行匿名化、
+// 豁免面（audit_log）不删。
+package repo
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+func openUserDataDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(
+		&model.User{}, &model.Session{}, &model.Event{}, &model.CaseStep{},
+		&model.Feedback{}, &model.AccessLog{}, &model.AuditLog{}, &model.TeamMember{},
+		&model.MemoryAtom{}, &model.Attachment{}, &model.QuotaUsage{}, &model.InviteCode{},
+		&model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
+		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
+		&model.ImBinding{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func seedUserData(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now()
+	if err := CreateUser(ctx, db, &model.User{Username: "alice", PwdHash: "h", Role: "user", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Session{SessionID: "s1", Creator: "alice", Status: "done", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Session{SessionID: "s2", Creator: "bob", Status: "done", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := InsertEvent(ctx, db, &model.Event{SessionID: "s1", Type: "delta", Payload: MustPayload(map[string]any{"x": 1}), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := InsertEvent(ctx, db, &model.Event{SessionID: "s2", Type: "delta", Payload: MustPayload(map[string]any{"x": 2}), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Feedback{SessionID: "s1", Creator: "alice", Kind: "helpful", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := InsertAccessLogs(ctx, db, []model.AccessLog{{Ts: now, Identity: "alice", Path: "/api/v1/sessions"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.TeamMember{TeamSlug: "t1", Username: "alice", Role: "member", Source: "manual"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.MemoryAtom{SubjectKind: "host", Subject: "h1", Assertion: "a",
+		Kind: "fact", Signature: "sig-1", Status: "active", SourceSessionID: "s1", CreatedBy: "distill", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Attachment{FileID: "f1", SessionID: "s1", Creator: "alice",
+		Filename: "a.txt", Kind: "text", Size: 1, Path: "2026/10/f1.txt", CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 审计行（豁免面：删除不得触碰）。
+	if err := AppendAuditLog(ctx, db, &model.AuditLog{Ts: NormalizeAuditTs(now), Actor: "alice",
+		Action: "auth.login", Detail: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportUserData(t *testing.T) {
+	db := openUserDataDB(t)
+	seedUserData(t, db)
+	bundle, err := ExportUserData(context.Background(), db, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"user", "sessions", "events", "feedback", "im_bindings",
+		"attachments", "access_log_recent", "quota_usage", "team_memberships", "memory_atoms_derived"} {
+		if _, ok := bundle[key]; !ok {
+			t.Fatalf("导出缺分组 %s", key)
+		}
+	}
+	if ids, _ := bundle["session_ids"].([]string); len(ids) != 1 || ids[0] != "s1" {
+		t.Fatalf("会话应仅本人 s1: %v", bundle["session_ids"])
+	}
+	if evs, _ := bundle["events"].([]model.Event); len(evs) != 1 || evs[0].SessionID != "s1" {
+		t.Fatalf("事件应仅 s1 级联: %d", len(evs))
+	}
+	if u, _ := bundle["user"].(map[string]any); u == nil || u["username"] != "alice" {
+		t.Fatal("user 分组形态不符")
+	} else if _, has := u["pwd_hash"]; has {
+		t.Fatal("口令哈希不得导出")
+	}
+	if _, err := ExportUserData(context.Background(), db, "ghost"); err == nil {
+		t.Fatal("不存在账号应报错")
+	}
+}
+
+func TestEraseUserData(t *testing.T) {
+	db := openUserDataDB(t)
+	seedUserData(t, db)
+	ctx := context.Background()
+
+	paths, err := AttachmentPathsByCreator(ctx, db, "alice")
+	if err != nil || len(paths) != 1 || paths[0] != "2026/10/f1.txt" {
+		t.Fatalf("附件路径应先行可取: %v %v", paths, err)
+	}
+
+	rep, anonymized, err := EraseUserData(ctx, db, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if anonymized != "erased-1" {
+		t.Fatalf("匿名化名不符: %s", anonymized)
+	}
+	if rep["bq_session"] != 1 || rep["bq_event"] != 1 || rep["bq_feedback"] != 1 ||
+		rep["bq_access_log"] != 1 || rep["bq_team_member"] != 1 || rep["bq_memory_atom"] != 1 ||
+		rep["bq_attachment"] != 1 {
+		t.Fatalf("回执计数不符: %+v", rep)
+	}
+
+	// 他人数据零波及。
+	var bobSess int64
+	db.Model(&model.Session{}).Where("creator = ?", "bob").Count(&bobSess)
+	if bobSess != 1 {
+		t.Fatal("bob 会话被波及")
+	}
+	var bobEvents int64
+	db.Model(&model.Event{}).Where("session_id = ?", "s2").Count(&bobEvents)
+	if bobEvents != 1 {
+		t.Fatal("bob 事件被波及")
+	}
+	// 豁免面：审计行原样。
+	var auditN int64
+	db.Model(&model.AuditLog{}).Count(&auditN)
+	if auditN != 1 {
+		t.Fatal("audit_log 豁免面被删")
+	}
+	// user 行匿名化保留且不可登录。
+	var u model.User
+	if err := db.First(&u, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if u.Username != "erased-1" || u.PwdHash != "!" || u.DisabledAt == nil || u.OidcSub != nil {
+		t.Fatalf("匿名化不完整: %+v", u)
+	}
+	// 二次删除：账号不存在（用户名已改）。
+	if _, _, err := EraseUserData(ctx, db, "alice"); err == nil {
+		t.Fatal("二次删除应报账号不存在")
+	}
+}

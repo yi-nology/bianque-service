@@ -25,6 +25,12 @@ export interface BuiltinFlowDef {
 // 无画布不可编辑）。query=轻量单问快答；healthcheck=主机/K8s 只读体检。
 export const BUILT_IN_FLOWS: BuiltinFlowDef[] = [
   { entry: 'incident', name: '报障诊断', desc: '故障链：症状定位 → 证据采集 → 结论合议 → 处置建议，审批闸门全程生效', action: 'compose' },
+  // 场景卡（批次二百七十）：引擎既有场景流的直达入口，launchInput 命中目标流 route_keywords
+  // 确定性路由（golden 锁），与报障诊断同用 incident 入口（entry 不锁死目标，input 意图路由决定）。
+  { entry: 'incident', name: '根因分析', desc: '问题根因深挖与归因（为什么/原因分析），产出根因结论', action: 'launch', launchInput: '根因分析：深入分析问题根本原因并给出结论' },
+  { entry: 'incident', name: '日志分析', desc: '日志域分析：journal/dmesg/应用日志检索解读、时间线还原（全面排障走报障诊断）', action: 'launch', launchInput: '日志分析：检索并解读近期系统日志' },
+  { entry: 'incident', name: '性能调优', desc: '性能瓶颈定位与调优建议（CPU/内存/IO/负载）；执行需审批', action: 'launch', launchInput: '性能调优：分析系统性能瓶颈并给出调优建议' },
+  { entry: 'incident', name: '安全审计', desc: '安全基线与合规核查、入侵痕迹排查（SSH/提权/漏洞/等保）', action: 'launch', launchInput: '安全基线审计：核查主机安全合规与入侵痕迹' },
   { entry: 'patrol', name: '例行巡检', desc: '多域确定性检查 + 分析器结论；全域编排版见包链 workflow/system-patrol', action: 'launch', launchInput: '执行例行巡检：负载、磁盘、内存与安全日志' },
   { entry: 'query', name: '快速查询', desc: '轻量单问快答，不出全域诊断报告', action: 'compose' },
   { entry: 'healthcheck', name: '健康检查', desc: '主机 / K8s 集群只读体检', action: 'launch', launchInput: '执行本机健康检查' },

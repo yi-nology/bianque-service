@@ -194,3 +194,21 @@ cases:
     want_target: specialists/k8s-health
     comment: 批次264追加一 pod镜像拉取失败（pod复合）入 k8s route_keywords——与 docker-ops
       裸词「镜像拉取失败」(P3 symptom) 各管各的，pod 语境确定性归 k8s 不被 docker 抢
+  # ── 批次二百七十：预置工作流场景卡 launchInput 路由锁（内置卡新增日志分析/性能调优/
+  #    安全审计/根因分析四张，launchInput 命中目标流 route_keywords 确定性直达）──
+  - name: 卡·日志分析launchInput
+    input: 日志分析：检索并解读近期系统日志
+    want_target: workflow/log-analysis
+    comment: 批次270 日志分析卡 launchInput 命中 log-analysis route_keyword「日志分析」
+  - name: 卡·性能调优launchInput
+    input: 性能调优：分析系统性能瓶颈并给出调优建议
+    want_target: workflow/perf-tuning
+    comment: 批次270 性能调优卡 launchInput 命中 perf-tuning route_keyword「性能调优/瓶颈」
+  - name: 卡·安全审计launchInput
+    input: 安全基线审计：核查主机安全合规与入侵痕迹
+    want_target: specialists/security-assistant
+    comment: 批次270 安全审计卡 launchInput 命中 security「安全基线/合规/入侵」+审计消歧安全语境
+  - name: 卡·根因分析launchInput
+    input: 根因分析：深入分析问题根本原因并给出结论
+    want_target: workflow/rootcause-analysis
+    comment: 批次270 根因分析卡 launchInput 命中 rootcause route_keyword「根因分析/根因/原因」

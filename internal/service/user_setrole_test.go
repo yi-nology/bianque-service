@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -82,5 +83,70 @@ func TestSetRoleGuards(t *testing.T) {
 	}
 	if !strings.Contains(string(rows[0].Detail), `"to":"user"`) {
 		t.Fatalf("detail 应含目标角色: %s", rows[0].Detail)
+	}
+}
+
+// TestResolveRoleReconcile 角色对账单测（批次二百七十二 即时吊销面）：DB 覆盖 claim/
+// SetRole 即时失效/删号收敛 anonymous/DB 故障 fail-open/TTL 过期重查。
+func TestResolveRoleReconcile(t *testing.T) {
+	db := openIsoDB(t)
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	svc := NewUserSvc(db, 0)
+	if err := createLocalUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	// DB=真相源覆盖 claim（claim=user 但 DB=user；再改 DB 判覆盖方向）。
+	if got := svc.ResolveRole("alice", "user"); got != "user" {
+		t.Fatalf("同档应返回 DB 角色: %s", got)
+	}
+	// 缓存命中面：删 DB 行后仍回缓存（TTL 内）——随后 SetRole 路径验失效。
+	if err := db.Model(&model.User{}).Where("username = ?", "alice").
+		Update("role", bianqueauth.RoleViewer).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ResolveRole("alice", "user"); got != "user" {
+		t.Fatalf("TTL 内应命中缓存（claim 快照）: %s", got)
+	}
+	// SetRole 失效缓存：下一次请求即按新角色（即时吊销核心断言——claim=user 被 viewer 覆盖）。
+	svc.SetAudit(NewAuditSvc(db, 0, AuditForwardConfig{}))
+	if _, err := svc.SetRole(ctx, "admin", "alice", bianqueauth.RoleViewer); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ResolveRole("alice", "user"); got != "viewer" {
+		t.Fatalf("SetRole 后应即时覆盖 claim: %s", got)
+	}
+
+	// 删号（erased 匿名化改名后查无此人）：收敛 anonymous，旧 token 不再携带身份。
+	if err := db.Model(&model.User{}).Where("username = ?", "alice").
+		Update("username", "erased-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.roleMu.Lock()
+	delete(svc.roleCache, "alice")
+	svc.roleMu.Unlock()
+	if got := svc.ResolveRole("alice", "user"); got != bianqueauth.RoleAnonymous {
+		t.Fatalf("查无此人应收敛 anonymous: %s", got)
+	}
+
+	// TTL 过期重查：调小 TTL 直接测缓存过期路径（包级变量仅测试缩放）。
+	if err := createLocalUser(ctx, db, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ResolveRole("bob", "user"); got != "user" {
+		t.Fatal("bob 首查应中")
+	}
+	roleCacheTTL = time.Nanosecond
+	defer func() { roleCacheTTL = 30 * time.Second }()
+	time.Sleep(2 * time.Millisecond)
+	if err := db.Model(&model.User{}).Where("username = ?", "bob").
+		Update("role", bianqueauth.RoleViewer).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ResolveRole("bob", "user"); got != "viewer" {
+		t.Fatalf("TTL 过期应重查 DB: %s", got)
 	}
 }

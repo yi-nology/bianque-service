@@ -2987,9 +2987,13 @@ curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/ap
 # ② RBAC viewer 全链（A76 邀请注册同款路径）
 EP_INV=$(curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/invites" -d '{}' | jget "data.code")
 EP_REG=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/register" -d "{\"username\":\"ep-viewer\",\"password\":\"ep-pass-123\",\"invite_code\":\"${EP_INV}\",\"client_id\":\"ep-cid\"}")
+EP_OLDTOK=$(echo "${EP_REG}" | jget "data.token")
 [ "$(echo "${EP_REG}" | jget "data.username")" = "ep-viewer" ] && pass "EP-6 viewer 探针账号注册" || fail "EP-6 注册失败: $(echo "${EP_REG}" | head -c 120)"
 EP_SR=$(curl -s -m 5 -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/ep-viewer/role" -d '{"role":"viewer"}')
 echo "${EP_SR}" | grep -q '"role":"viewer"' && pass "EP-7 SetRole 降 viewer" || fail "EP-7 SetRole 失败: $(echo "${EP_SR}" | head -c 120)"
+# EP-9b 即时吊销（批272）：SetRole 后旧 token（role=user claim 未刷新）写闸即刻 403——
+# 角色真相源 DB 对账覆盖 claim，不再吃签发 TTL 窗口（单副本即刻，跨副本 ≤30s 缓存）。
+[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${EP_OLDTOK}" -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"input":"EP吊销探针","entry":"query","host":"localhost"}')" = "403" ] && pass "EP-9b SetRole 即时吊销（旧 claim token 写闸即刻生效）" || fail "EP-9b 旧 token 未被吊销（写闸未生效）"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_AH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/admin/role" -d '{"role":"user"}')" = "400" ] && pass "EP-8 admin 自改角色拒（400）" || fail "EP-8 自改守卫失效"
 # 角色变更生效=下次签发（重登拿 viewer claim token）
 EP_VTOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/login" -d '{"username":"ep-viewer","password":"ep-pass-123"}' | jget "data.token")

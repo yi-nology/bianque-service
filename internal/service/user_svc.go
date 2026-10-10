@@ -93,7 +93,22 @@ type UserSvc struct {
 	// eraseAttachmentFiles 附件磁盘文件删除闭包（批次二百六十八 SetAttachmentEraser
 	// 注入；nil=只删行）。
 	eraseAttachmentFiles func(relPaths []string)
+	// roleMu/roleCache 角色对账 TTL 缓存（批次二百七十二 即时吊销面）：authn 中间件
+	// 每请求对账 DB 角色覆盖 JWT claim，缓存吸收 DB 压力——SetRole 本副本即刻失效，
+	// 跨副本收敛 ≤ roleCacheTTL。
+	roleMu    sync.Mutex
+	roleCache map[string]roleCacheEntry
 }
+
+// roleCacheEntry 角色缓存行。
+type roleCacheEntry struct {
+	role string
+	at   time.Time
+}
+
+// roleCacheTTL 角色对账缓存 TTL（包级变量仅为测试可缩短）。30s=跨副本吊销延迟上限；
+// 单副本 SetRole 失效即时。
+var roleCacheTTL = 30 * time.Second
 
 // SetAudit 注入审计面（run.go 装配；身份面成败/注册/改密/邀请码此前零留痕）。
 func (s *UserSvc) SetAudit(a *AuditSvc) *UserSvc { s.audit = a; return s }
@@ -101,6 +116,7 @@ func (s *UserSvc) SetAudit(a *AuditSvc) *UserSvc { s.audit = a; return s }
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
 	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{}, ipFails: map[string]*loginFailState{},
+		roleCache: map[string]roleCacheEntry{},
 		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
 }
 
@@ -611,10 +627,43 @@ func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) 
 		}
 	}
 	u.Role = role
+	s.roleMu.Lock()
+	delete(s.roleCache, username) // 即时吊销（批272）：本副本下次请求即按新角色对账
+	s.roleMu.Unlock()
 	s.audit.Record(AuditEntry{Actor: operator, Role: bianqueauth.RoleAdmin, Action: AuditUserRoleSet,
 		ResourceType: "user", ResourceID: username,
 		Detail: map[string]any{"to": role}})
 	return u, nil
+}
+
+// ResolveRole 全局角色对账（批次二百七十二 即时吊销面）：authn 中间件注入点。
+// 语义：DB 行=真相源覆盖 JWT claim（claim 只是签发时刻快照，TTL 12h 内 SetRole 不
+// 生效的吊销延迟由此消除）；用户已删（erased 匿名化改名后查无此人）=收敛 anonymous
+//（旧 token 不再携带身份）；DB 故障 fail-open 按 claim（对账不可得时不让 DB 抖动
+// 全员掉线）。detached 2s 超时——对账是请求热路径，不得挂死。
+func (s *UserSvc) ResolveRole(username, claimRole string) string {
+	if s == nil || username == "" {
+		return claimRole
+	}
+	s.roleMu.Lock()
+	if e, ok := s.roleCache[username]; ok && time.Since(e.at) < roleCacheTTL {
+		s.roleMu.Unlock()
+		return e.role
+	}
+	s.roleMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return bianqueauth.RoleAnonymous
+		}
+		return claimRole
+	}
+	s.roleMu.Lock()
+	s.roleCache[username] = roleCacheEntry{role: u.Role, at: time.Now()}
+	s.roleMu.Unlock()
+	return u.Role
 }
 
 // ── 数据主体权利面（批次二百六十八，GDPR 导出/删除）──

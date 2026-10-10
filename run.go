@@ -1225,6 +1225,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	// 团队域（批次九十四，G2b）：CRUD/成员/可见性判定单源；会话与凭证两面挂团队过滤
 	//（SetTeams 恒装配——无团队数据时过滤天然为空集，存量语义零漂移）。
+	// 角色对账（批次二百七十二 即时吊销面）：authn 的 JWT claim 角色自此被 DB 真相源
+	// 覆盖——SetRole 后旧 token 不再吃 TTL 窗口（本副本即刻失效，跨副本 ≤ roleCacheTTL）。
+	authn.SetRoleOverride(users.ResolveRole)
+
 	evalsSvc := service.NewEvalSvc(db, sessions)
 	teamsSvc := service.NewTeamSvc(db)
 	teamsSvc.SetAudit(auditSvc)

@@ -77,3 +77,29 @@ func TestRoleOfAcceptsViewer(t *testing.T) {
 		t.Fatalf("词表外应收敛 anonymous: %s", got)
 	}
 }
+
+func TestResolveRoleOverride(t *testing.T) {
+	// nil 覆盖：claim 原语义（零开销）。
+	a := &Authenticator{}
+	if got := a.resolveRole("alice", RoleUser); got != RoleUser {
+		t.Fatalf("nil 覆盖应原样: %s", got)
+	}
+	// 覆盖钩子：claim=user 被 DB 视角 viewer 改写（批272 即时吊销核心链路）。
+	a.SetRoleOverride(func(username, claimRole string) string {
+		if username == "alice" {
+			return RoleViewer
+		}
+		return claimRole
+	})
+	if got := a.resolveRole("alice", RoleUser); got != RoleViewer {
+		t.Fatalf("覆盖应生效: %s", got)
+	}
+	if got := a.resolveRole("bob", RoleUser); got != RoleUser {
+		t.Fatalf("未命中应保持 claim: %s", got)
+	}
+	// 空 sub（匿名）不触发覆盖。
+	a.SetRoleOverride(func(string, string) string { return RoleAdmin })
+	if got := a.resolveRole("", RoleAnonymous); got != RoleAnonymous {
+		t.Fatalf("匿名不应触发覆盖: %s", got)
+	}
+}

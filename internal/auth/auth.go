@@ -73,6 +73,10 @@ type Authenticator struct {
 	enabled bool
 	user    string
 	secret  []byte
+	// roleOverride 角色对账覆盖（批次二百七十二 即时吊销面；SetRoleOverride 注入）：
+	// JWT role claim 只是签发时刻快照（TTL 12h），以 DB 行为真相源改写——SetRole 后
+	// 旧 token 不再吃 TTL 窗口。nil=原语义零开销。
+	roleOverride func(username, claimRole string) string
 }
 
 // New 构造并初始化 ekit 全局 JWT 状态（签发与中间件校验共用同一 secret）。
@@ -115,12 +119,12 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
 			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
 				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
-					sub, _ := claims["sub"].(string)
-					if sub != "" {
-						c.Set(OperatorContextKey, sub)
-						c.Set(RoleContextKey, roleOf(claims, a.user))
-						setShareSession(c, claims)
-					}
+				sub, _ := claims["sub"].(string)
+				if sub != "" {
+					c.Set(OperatorContextKey, sub)
+					c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
+					setShareSession(c, claims)
+				}
 				}
 			}
 			c.Next(ctx)
@@ -159,10 +163,10 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		if sub == "" {
 			sub = a.user
 		}
-		c.Set(OperatorContextKey, sub)
-		c.Set(RoleContextKey, roleOf(claims, a.user))
-		setShareSession(c, claims)
-		c.Next(ctx)
+	c.Set(OperatorContextKey, sub)
+	c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
+	setShareSession(c, claims)
+	c.Next(ctx)
 	}
 }
 
@@ -185,6 +189,21 @@ func roleOf(claims jwt.MapClaims, fallbackUser string) string {
 	default:
 		return RoleAnonymous
 	}
+}
+
+// SetRoleOverride 注入角色对账覆盖（批次二百七十二 即时吊销面；run.go 装配期一次）。
+func (a *Authenticator) SetRoleOverride(fn func(username, claimRole string) string) {
+	a.roleOverride = fn
+}
+
+// resolveRole 角色解析收口（两条中间件路径共用）：claim 词表校验后过覆盖对账。
+// 已删账号/DB 故障的降级语义在覆盖实现侧（service.UserSvc.ResolveRole：erased 匿名化
+// 改名后查无此人=收敛 anonymous；DB 抖动 fail-open 按 claim——对账不可得不让抖动全员掉线）。
+func (a *Authenticator) resolveRole(sub, claimRole string) string {
+	if a.roleOverride == nil || sub == "" {
+		return claimRole
+	}
+	return a.roleOverride(sub, claimRole)
 }
 
 // unauthorized 401 落地（与业务响应同一 ekit 信封）；不调 c.Next 即终止后续链路。

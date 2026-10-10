@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百七十二 · 企业级 P0 挂账清偿②角色变更即时吊销面
+
+### Changed
+- **角色真相源 DB 对账**（批267 的 claim 语义遗留收口）：authn 中间件注入的角色改为
+  `Authenticator.resolveRole`——JWT role claim 只是签发时刻快照（TTL 12h），SetRole 后
+  旧 token 持续吃旧角色=吊销延迟窗口。现 claim 经 `UserSvc.ResolveRole` 对账覆盖：
+  **DB 行=真相源**（升/降档都即时），SetRole 成功即删缓存=本副本即刻生效、跨副本
+  收敛 ≤30s（roleCacheTTL）。
+- 降级语义钉死：erased 匿名化改名后查无此人=收敛 anonymous（旧 token 不再携带身份，
+  删除权闭环）；**DB 故障 fail-open 按 claim**（对账不可得时不让 DB 抖动全员掉线）。
+- 对账走 detached 2s 超时+TTL 缓存（请求热路径不得被 DB 挂死；缓存命中零 DB 跳）。
+
+### Tests
+- ResolveRole 五面：同档/缓存命中（TTL 内改 DB 不生效）/SetRole 后即刻覆盖 claim
+  （核心断言：claim=user 被 viewer 改写）/查无此人收敛 anonymous/roleCacheTTL 缩放
+  测过期重查。auth resolveRole 四面：nil 覆盖零开销/覆盖生效/未命中保 claim/匿名不触发。
+- e2e EP-9b 即时吊销实弹：SetRole 后**旧 claim token**（注册期 user 档）写闸即刻 403
+  ——不再依赖重登。
+
 ## [Phase④] - 2026-10-10 · 批次二百七十一 · 企业级 P0 挂账清偿①控制台审计页+用户管理面
 
 ### Added

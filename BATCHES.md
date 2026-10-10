@@ -278,4 +278,4 @@
 | 二百六十六 | 企业级 P0 ①审计面：bq_audit_log 防篡改哈希链+管理操作全埋点（设置/审批/凭证/角色/包）+SIEM 外发通道（webhook HMAC/syslog）+校验端点 | ZCode 会话（企业级P0） | 已提交 |
 | 二百六十七 | 企业级 P0 ②RBAC：权限矩阵单源（auth/rbac）+viewer 只读档单点写闸+SetRole 端点（团队维度角色批245已细化不重复；即时吊销挂账） | ZCode 会话（企业级P0） | 已提交 |
 | 二百六十八 | 企业级 P0 ③数据生命周期：GDPR 导出/删除端点（豁免面 audit/approval 不删）+备份 DR runbook（勘探修正：bq_event 保留清扫批前已存在，本批补权利面+文档） | ZCode 会话（企业级P0） | 已提交 |
-| 二百六十九 | 企业级 P0 ④版本化迁移：迁移框架（bq_schema_migrations 版本账本+编号迁移）+升级回滚剧本+多副本升级验证文档 | ZCode 会话（企业级P0） | 进行中 |
+| 二百六十九 | 企业级 P0 ④版本化迁移：迁移框架（bq_schema_migrations 账本+checksum 防漂移+PG 咨询锁）+0001 收编 dropLegacyColumns+bianque migrate CLI+升级回滚剧本 | ZCode 会话（企业级P0） | 已提交 |

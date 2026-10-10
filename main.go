@@ -44,6 +44,13 @@ func main() {
 		os.Exit(markettool.Main(os.Args[2:]))
 	}
 
+	// migrate 子命令（批次二百六十九）：版本化迁移 status/up/down（账本
+	// bq_schema_migrations，框架见 internal/repo/migrate.go；升级/回滚剧本
+	// docs/UPGRADE_ROLLBACK_RUNBOOK.md）。严格 argv[1] 子命令位，markettool 同款。
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		os.Exit(migrateMain(os.Args[2:]))
+	}
+
 	// -version：打印构建注入版本后退出（ldflags -X main.version；部署溯源用——
 	// 此前版本号只存在于 ldflags 与 .bak 文件名考古，运行实例无从查证）。
 	if flagValue("version", "") != "" || hasFlag("version") {

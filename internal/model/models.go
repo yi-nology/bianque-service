@@ -686,6 +686,18 @@ type AuditLog struct {
 
 func (AuditLog) TableName() string { return "bq_audit_log" }
 
+// SchemaMigration 版本化迁移账本（批次二百六十九）：AutoMigrate 恒为基线 v0，
+// 编号迁移（internal/repo/migrate.go 注册表）逐笔落账——checksum 防注册表漂移，
+// Applied 幂等判据。表 bq_schema_migrations。
+type SchemaMigration struct {
+	Version   int       `gorm:"primaryKey" json:"version"`
+	Name      string    `gorm:"size:128" json:"name"`
+	Checksum  string    `gorm:"size:64" json:"checksum"` // sha256(version|name)
+	AppliedAt time.Time `json:"applied_at"`
+}
+
+func (SchemaMigration) TableName() string { return "bq_schema_migrations" }
+
 // ChainResume 诊断链断点续跑锚点（批次三十八，对标 ZCode dynamic-workflow 的 journal
 // 重放）：链运行中每完成一个只读节点（agent/tool）即增量落一行进度——进程崩溃后行保留，
 // 用户以「同链+同输入」显式重跑时按 path 复用已完成节点的报告，不重复烧 LLM。链跑完

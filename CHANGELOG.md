@@ -3,6 +3,36 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百六十九 · 企业级 P0 ④版本化迁移（账本+CLI+回滚剧本）
+
+### Added
+- **迁移框架**（internal/repo/migrate.go）：bq_schema_migrations 版本账本
+  （version 主键/name/checksum=sha256(version|name)/applied_at）+ 编号注册表
+  （Version 严格递增 init 自检钉死；Up 必须幂等可重入；Down nil=不可逆明示）。
+  与 AutoMigrate 分工纪律：AutoMigrate 恒为基线 v0（模型即 schema 单源不破），
+  框架只承载基线表达不了的 DDL/数据修订。每笔迁移单事务（Up+账本同落，半途失败
+  整体回滚无「跑了没记账」悬空态）；PG 会话级咨询锁串行化多副本并发首启（释放锁
+  用独立 ctx——调用方 ctx 已取消也必须放，否则持锁连接归还池后续全阻塞）。
+  checksum 漂移（注册表已应用条目被改名/换序）=启动 ERROR 拒猜拒静默重跑；
+  孤儿账本行（注册表被裁剪）status 标 orphan 显形。
+- **首笔迁移 0001**：收编原 dropLegacyColumns（pending_input 退役列探测式 DROP，
+  双方言分支原语义）——框架上线即有真实住户，存量库（列已删）重跑无害。
+- **`bianque migrate` CLI**（status|up|down [-to N]，argv[1] 子命令位 markettool
+  同款先例；部署机无 Go 工具链随主二进制分发）：status=账本×注册表对账视图
+  （pending/applied/irreversible/orphan）；up=全量 Migrate 幂等；down=逐笔回退
+  （不可逆条目报错指路备份还原）。CLI 对全新空库预建账本表——检修工具对空库
+  要能说话（冒烟实测抓出 no such table 后补）。
+- **docs/UPGRADE_ROLLBACK_RUNBOOK.md**：滚动升级序（备份→status 预检→逐副本换→
+  终验含 audit verify）；**向后兼容铁律**（迁移 N 兼容 N-1 二进制在跑——滚动窗
+  成立前提；破坏性 DDL 两阶段=停写双写→全量升级→下版删列）；回滚决策树三分支
+  （仅代码 bug 直接回退二进制/Down 非 nil 走 migrate down/不可逆只能备份还原；
+  半新半旧写花=停全副本统一还原禁止混跑续写）；故障速查五行+新增迁移清单四步。
+
+### Tests
+- 账本落账/重跑不重复/0001 真实删列+幂等/checksum 篡改拒启/down 可逆假条目
+  （Down 被调+账本行删）与不可逆明示/status 对账含孤儿。CLI 冒烟三连（空库
+  status=pending/up 落账/down 拒不可逆 exit 1）。
+
 ## [Phase④] - 2026-10-10 · 批次二百六十八 · 企业级 P0 ③数据生命周期（GDPR 权利面+备份 DR runbook）
 
 ### Added

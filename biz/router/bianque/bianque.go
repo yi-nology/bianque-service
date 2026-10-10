@@ -187,6 +187,11 @@ func Register(r *server.Hertz) {
 			}
 			_v1.POST("/ticket-sources", append(_createticketsourceMw(), bianque.CreateTicketSource)...)
 			_v1.GET("/users", append(_listusersMw(), bianque.ListUsers)...)
+			_users := _v1.Group("/users", _usersMw()...)
+			{
+				_username0 := _users.Group("/:username", _username0Mw()...)
+				_username0.POST("/role", append(_setuserroleMw(), bianque.SetUserRole)...)
+			}
 			_v1.GET("/webhook-sources", append(_listwebhooksourcesMw(), bianque.ListWebhookSources)...)
 			_webhook_sources := _v1.Group("/webhook-sources", _webhook_sourcesMw()...)
 			{

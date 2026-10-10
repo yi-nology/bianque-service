@@ -80,3 +80,15 @@ struct UserSummaryView {
 struct ListUsersView {
     1: list<UserSummaryView> users (api.json="users")
 }
+
+// SetUserRoleReq 全局角色变更（批次二百六十七；admin-only，守卫链见 service.SetRole：
+// 词表/不可改自己/最后一个 admin 不可降级）。生效时点=下次签发 token。
+struct SetUserRoleReq {
+    1: required string username (api.path="username")
+    2: required string role     (api.json="role")   // admin|user|viewer
+}
+
+struct SetUserRoleView {
+    1: string username (api.json="username")
+    2: string role     (api.json="role")
+}

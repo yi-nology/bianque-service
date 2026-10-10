@@ -142,3 +142,20 @@ func BindUserOidcSub(ctx context.Context, db *gorm.DB, id uint64, sub string) er
 	return db.WithContext(ctx).Model(&model.User{}).Where(&model.User{ID: id}).
 		Update("oidc_sub", sub).Error
 }
+
+// SetUserRole 全局角色变更（批次二百六十七；词表校验与守卫在 service.SetRole，
+// 本层只落库）。返回受影响行数（0=用户不存在）。
+func SetUserRole(ctx context.Context, db *gorm.DB, id uint64, role string) (int64, error) {
+	res := db.WithContext(ctx).Model(&model.User{}).Where(&model.User{ID: id}).
+		Update("role", role)
+	return res.RowsAffected, res.Error
+}
+
+// CountAdmins 未停用 admin 数（SetRole 降级守卫：最后一个 admin 不可降——
+// 平台失管比单点风险更大，恢复须走 DB/播种路径）。
+func CountAdmins(ctx context.Context, db *gorm.DB) (int64, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.User{}).
+		Where("role = ? AND disabled_at IS NULL", "admin").Count(&n).Error
+	return n, err
+}

@@ -3,6 +3,29 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百六十七 · 企业级 P0 ②RBAC（权限矩阵单源+viewer 只读档+SetRole）
+
+### Added
+- **internal/auth/rbac.go 全局角色权限矩阵单源**：四档 admin|user|viewer|anonymous ×
+  八能力（session.write/approval.decide/settings.write/credential.write/team.manage/
+  user.manage/plugin.manage/audit.read），缺省拒绝；与团队维度角色（owner|admin|member，
+  TeamSvc 单源）正交分层——全局 viewer 即使身为团队长也不可写。钉测锁死单调性
+  （admin ⊇ user ⊇ viewer）+viewer 空集+PermissionsOf 副本防污染。
+- **viewer 只读档**：roleOf 词表收编；LoggedIn() 含 viewer（读面与 user 同权：团队可见性/
+  凭证列表/配额语义不变）；写面单点闸=run_http 中间件 viewerWriteBlocked 纯谓词
+  （角色×方法×豁免表，GET/HEAD/OPTIONS 放行，豁免仅 login/password/oidc 身份流程——
+  否则 viewer token 过期即永久锁死；归一匹配防 login-device 类前缀碰撞，auth 中间件同款纪律）。
+  50+ 写端点不逐个埋点；anonymous 不经本闸（匿名提问=isolation 既有产品语义）。
+- **SetRole 全局角色变更端点**（POST /api/v1/users/:username/role，admin-only，
+  thrift+idl/ts-gen 成对）：守卫链=词表（anonymous 不可指派）→目标存在→不可改自己
+  （防自降/自锁）→最后一个未停用 admin 不可降级（平台失管恢复成本远高于单点风险）；
+  成功即审计留痕 user.role.set（批266 哈希链）。生效时点=下次签发 token（存量 JWT
+  role claim 随 TTL 过期——与平台既有 claim 语义一致，即时吊销面挂账）。
+
+### Tests
+- rbac 矩阵钉测四件（单调/缺省拒绝/词表/roleOf viewer）；SetRole 守卫链全程+双 admin
+  降级放行+审计三条留痕归因；viewerWriteBlocked 谓词 15 例（含前缀碰撞与角色旁路）。
+
 ## [Phase④] - 2026-10-10 · 批次二百六十六 · 企业级 P0 ①审计面（防篡改哈希链+SIEM 外发）
 
 ### Added

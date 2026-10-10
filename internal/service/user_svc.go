@@ -37,7 +37,10 @@ type Viewer struct {
 func (v Viewer) Anonymous() bool { return v.Role == bianqueauth.RoleAnonymous }
 func (v Viewer) Admin() bool     { return v.Role == bianqueauth.RoleAdmin }
 func (v Viewer) LoggedIn() bool {
-	return v.Role == bianqueauth.RoleAdmin || v.Role == bianqueauth.RoleUser
+	// viewer（批次二百六十七只读档）是登录身份：读面（团队可见性/凭证列表/配额）
+	// 与 user 同权，写面由全局写闸拦（run_http viewerWriteBlocked），不在此分叉。
+	return v.Role == bianqueauth.RoleAdmin || v.Role == bianqueauth.RoleUser ||
+		v.Role == bianqueauth.RoleViewer
 }
 
 // AnonIdentity 匿名身份合成：clientID 空（非浏览器客户端）回落按 IP 锚定——隔离与
@@ -568,6 +571,46 @@ func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
 	var out []model.User
 	err := s.db.WithContext(ctx).Where("disabled_at IS NULL").Order("username ASC").Find(&out).Error
 	return out, err
+}
+
+// SetRole 全局角色变更（批次二百六十七；admin-only 由 handler 守卫）。
+// 守卫链：词表（admin|user|viewer，anonymous 不可指派）→ 目标存在 → 不可改自己
+//（防自降/自锁，转让语义走另一 admin）→ 最后一个未停用 admin 不可降级（平台失管
+// 恢复成本远高于单点风险）。生效时点=下次签发 token（存量 JWT 的 role claim 随
+// TTL 自然过期——与平台既有 claim 语义一致，无即时吊销面）。审计留痕 user.role.set。
+func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) (*model.User, error) {
+	if !bianqueauth.ValidGlobalRole(role) {
+		return nil, ekiterrors.NewBadRequestError("role 非法（admin|user|viewer）: " + role)
+	}
+	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
+		}
+		return nil, err
+	}
+	if operator == username {
+		return nil, ekiterrors.NewBadRequestError("不可变更自己的角色（由另一管理员操作）")
+	}
+	if u.Role == bianqueauth.RoleAdmin && role != bianqueauth.RoleAdmin {
+		n, cerr := repo.CountAdmins(ctx, s.db)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if n <= 1 {
+			return nil, ekiterrors.NewBadRequestError("最后一个管理员不可降级（平台须保留至少一名 admin）")
+		}
+	}
+	if u.Role != role {
+		if _, err := repo.SetUserRole(ctx, s.db, u.ID, role); err != nil {
+			return nil, err
+		}
+	}
+	u.Role = role
+	s.audit.Record(AuditEntry{Actor: operator, Role: bianqueauth.RoleAdmin, Action: AuditUserRoleSet,
+		ResourceType: "user", ResourceID: username,
+		Detail: map[string]any{"to": role}})
+	return u, nil
 }
 
 // ── 邀请码管理（admin 面）──

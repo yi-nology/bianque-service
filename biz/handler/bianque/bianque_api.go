@@ -5223,3 +5223,21 @@ func VerifyAuditLog(ctx context.Context, c *app.RequestContext) {
 		Reason: res.Reason, GenesisAnchored: anchored,
 	})
 }
+
+// SetUserRole 全局角色变更（批次二百六十七；admin-only，守卫链在 service.SetRole）。
+// @router /api/v1/users/:username/role [POST]
+func SetUserRole(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req auth.SetUserRoleReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	u, err := deps.Users.SetRole(ctx, operatorOf(c), req.Username, req.Role)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &auth.SetUserRoleView{Username: u.Username, Role: u.Role})
+}

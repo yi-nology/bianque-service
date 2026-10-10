@@ -95,6 +95,9 @@ service BianqueAPI {
     // 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用不回）
     auth.ListUsersView ListUsers() (api.get="/api/v1/users")
 
+    // 全局角色变更（批次二百六十七；admin-only，viewer 只读档指派入口）
+    auth.SetUserRoleView SetUserRole(1: auth.SetUserRoleReq req) (api.post="/api/v1/users/:username/role")
+
     team.TeamView AddTeamMember(1: team.TeamMemberReq req) (api.post="/api/v1/teams/:slug/members")
 
     // 成员角色变更（批次二百四十五角色细化：admin=团队管理员可管本队成员；owner 行拒改）

@@ -90,3 +90,16 @@ export interface ListUsersView {
   users: UserSummaryView[];
 }
 
+// SetUserRoleReq 全局角色变更（批次二百六十七；admin-only，守卫链见 service.SetRole：
+// 词表/不可改自己/最后一个 admin 不可降级）。生效时点=下次签发 token。
+export interface SetUserRoleReq {
+  username: string;
+  // admin|user|viewer
+  role: string;
+}
+
+export interface SetUserRoleView {
+  username: string;
+  role: string;
+}
+

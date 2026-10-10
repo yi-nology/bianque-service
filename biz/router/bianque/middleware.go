@@ -1257,3 +1257,18 @@ func _verifyauditlogMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _usersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _username0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setuserroleMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

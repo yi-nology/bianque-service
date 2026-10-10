@@ -32,7 +32,8 @@ const RoleContextKey = "bianque.role"
 // （service 层 canView 消费）；无 claim 或非分享 token 不注入，读侧空串即非分享主体。
 const ShareSessionContextKey = "bianque.share_session"
 
-// 角色词表（role claim 值域；身份面单源）。
+// 角色词表（role claim 值域；身份面单源）。RoleViewer（只读档，批次二百六十七）
+// 定义在 rbac.go——权限矩阵同文件。
 const (
 	RoleAdmin     = "admin"
 	RoleUser      = "user"
@@ -179,7 +180,7 @@ func setShareSession(c *app.RequestContext, claims jwt.MapClaims) {
 func roleOf(claims jwt.MapClaims, fallbackUser string) string {
 	r, _ := claims["role"].(string)
 	switch r {
-	case RoleAdmin, RoleUser, RoleAnonymous:
+	case RoleAdmin, RoleUser, RoleViewer, RoleAnonymous:
 		return r
 	default:
 		return RoleAnonymous

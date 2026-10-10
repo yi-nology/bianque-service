@@ -82,6 +82,18 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 	}
 	// D2 鉴权：enabled 时 API 强制 Bearer JWT（console 页面/探活/metrics 匿名放行，见 auth 包）。
 	h.Use(authn.Middleware())
+	// viewer 只读闸（批次二百六十七 RBAC）：全局只读档的写面单点拦截——50+ 写端点
+	// 逐个埋必然漏，中间件按「角色×方法×豁免表」谓词一刀切。挂在 authn 之后
+	//（角色取自其上下文注入）；匿名档不拦（匿名提问=建会话是 isolation 既有产品
+	// 语义，走 anon 配额闸而非本闸）。权限矩阵单源见 internal/auth/rbac.go。
+	h.Use(func(ctx context.Context, c *app.RequestContext) {
+		if viewerWriteBlocked(c.GetString(bianqueauth.RoleContextKey),
+			string(c.Method()), string(c.Request.URI().Path())) {
+			mw.ErrorResp(c, 403, "只读账户不可执行写操作（role=viewer）")
+			return // 不调 c.Next 即终止后续链路（auth 中间件同款语义）
+		}
+		c.Next(ctx)
+	})
 	// /metrics 抓取令牌闸（批次一百六十二攻击面收敛）：security.metrics_token 设置后
 	// 匿名抓取一律 401（恒时比对，同 webhook/mcp server 口径）——指标面含模型名/
 	// 调用量/成本/熔断态等运营情报。缺省空=匿名可抓现行不变；Prometheus 侧配
@@ -160,6 +172,37 @@ func metricsTokenGuard(token string) app.HandlerFunc {
 		}
 		c.Next(ctx)
 	}
+}
+
+// viewerWriteExempt viewer 档写方法豁免前缀（只读账户仍须能走身份流程：重新登录/
+// 改自己口令/OIDC 流转——否则 viewer 一旦 token 过期即被永久锁死在系统外）。
+var viewerWriteExempt = []string{
+	"/api/v1/auth/login",
+	"/api/v1/auth/password",
+	"/api/v1/auth/oidc/",
+}
+
+// viewerWriteBlocked viewer 只读闸谓词（批次二百六十七；纯函数独立于装配便于钉测）：
+// 仅 role=viewer 且写方法（非 GET/HEAD/OPTIONS）且不在豁免表时拦截。anonymous 不拦
+//（匿名提问=建会话是 isolation 既有产品语义）；admin/user 不拦（写面分档由
+// requireAdmin/requireLogin/团队守卫既有语义承担，权限矩阵单源 internal/auth/rbac.go）。
+func viewerWriteBlocked(role, method, path string) bool {
+	if role != bianqueauth.RoleViewer {
+		return false
+	}
+	switch method {
+	case "GET", "HEAD", "OPTIONS":
+		return false
+	}
+	for _, pre := range viewerWriteExempt {
+		// 归一后匹配（auth 中间件同款纪律）：等值或 base+"/" 子路径才豁免，
+		// 防 /api/v1/auth/login-device 类同前缀碰撞路径被误放行。
+		base := strings.TrimSuffix(pre, "/")
+		if path == base || strings.HasPrefix(path, base+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 // startMCPServerForm MCP Server 形态（批次九十六，G6）：缺省硬关；enabled 而 token 空=

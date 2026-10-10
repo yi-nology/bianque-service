@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/pii"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -146,6 +147,9 @@ func detachedCtx() (context.Context, context.CancelFunc) {
 func (s *Scheduler) pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
 	// 载荷脱敏（落库与 SSE 同一出口）：工具参数/返回文本可能携带凭据。
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
+	// PII 价值面（批次二百七十八）：手机号/身份证按价值模式打码——bq_event 永久
+	// 留存+SSE 回放，值本身即敏感与键名无关（logredact 键名/凭据形态之外的面）。
+	payload, _ = pii.RedactValue(payload).(map[string]any)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row := model.Event{

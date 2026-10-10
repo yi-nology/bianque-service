@@ -76,6 +76,14 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_METRICS_TOKEN"); v != "" {
 		c.Security.MetricsToken = v
 	}
+	// PII 价值面脱敏三态覆盖（批次二百七十八）：缺省开；容器部署可用 env 显式关
+	//（0/false——关闭时启动 WARN 显性化）。与「仅支持显式开」的布尔族不同：本项
+	// 缺省即开，env 的净语义是 kill-switch，故双向解析。
+	if v := os.Getenv("BQ_PII_VALUE_MASK"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Security.PIIValueMask = &b
+		}
+	}
 	// 审计 SIEM 外发三键（批次二百六十六）：容器部署免挂载配置即可接外发面。
 	if v := os.Getenv("BQ_AUDIT_WEBHOOK_URL"); v != "" {
 		c.Audit.Forward.WebhookURL = v
@@ -122,6 +130,9 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("BQ_CHAIN_ALLOW_EXECUTE"); v == "1" || strings.EqualFold(v, "true") {
 		c.Chain.AllowExecute = true // 链内 execute 节点总闸（缺省关；e2e 正路径用）
+	}
+	if v := os.Getenv("BQ_REQUEST_SNAPSHOT"); v == "1" || strings.EqualFold(v, "true") {
+		c.Scheduler.RequestSnapshot = true // 模型可见请求存档（批次二百八十六，缺省关；评测/取证部署与 e2e 沙盘用）
 	}
 	if v := os.Getenv("BQ_ALERT_CORRELATE_WINDOW"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d >= 0 {

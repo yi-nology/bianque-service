@@ -438,6 +438,12 @@ type Config struct {
 		// token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。
 		// 估算口径为字符÷3、CJK×2（scheduler.EstimateTokens），非 provider 真值。
 		CompactThresholdTokens int `yaml:"compact_threshold_tokens"`
+		// RequestSnapshot 模型可见请求存档（批次二百八十六，对标 deepseek-harness
+		// 「model-visible means logged」）：true=每个 LLM 环节把实际发给模型的
+		// system+query 全文落 bq_request_snapshot（每会话保留最新 16 份，写侧修剪）。
+		// 缺省关=显式开关纪律（评测 replay 归因/诊断取证/审计重建部署开启；存储面
+		// 单环节数十 KB 量级，常开须评估库容）。
+		RequestSnapshot bool `yaml:"request_snapshot"`
 		// ArtifactsBudget 上游产物注入视图总预算（批次一百二十七，字节）：runner 组装把
 		// artifacts 按分级摘要渲染进下游 prompt，超限从最旧报告起降级为单行（近的保全量）。
 		// 0=缺省 120KB；负=不限（不做总量降级，保留字段级截断）。
@@ -612,6 +618,13 @@ type Config struct {
 		// alerts webhook/shares resolve 四族——鉴权前就有 bcrypt/DB/验签成本的面。
 		// 未声明 trusted_proxies 的反代部署全站共享反代桶；正常机器流量远低于阈值。
 		AnonIPRatePerMin *int `yaml:"anon_ip_rate_per_min"`
+		// PIIValueMask 个人信息价值面脱敏（批次二百七十八，对标 octop-harness
+		// PIIMiddleware）：logredact 凭据类值模式之外，补大陆手机号/18 位居民
+		// 身份证的价值检测（四重校验防误伤），覆盖审计链、事件面（bq_event/SSE）
+		// 与工单/告警外发文案。三态：nil=缺省开；显式 false=关（启动 WARN 显性化
+		// ——关闭仅豁免 PII 价值面，logredact 凭据模式与审计键名脱敏不受影响）。
+		// env BQ_PII_VALUE_MASK。
+		PIIValueMask *bool `yaml:"pii_value_mask"`
 	} `yaml:"security"`
 }
 
@@ -645,6 +658,11 @@ func (c *Config) AccessLogOn() bool { return c.AccessLog.Enable == nil || *c.Acc
 // AuditOn 管理操作审计开关（nil=缺省开；关闭仅豁免本地落库与外发，埋点调用本身
 // nil-safe 零开销）。
 func (c *Config) AuditOn() bool { return c.Audit.Enable == nil || *c.Audit.Enable }
+
+// PIIValueMaskOn PII 价值面脱敏开关（nil=缺省开，secure by default）。
+func (c *Config) PIIValueMaskOn() bool {
+	return c.Security.PIIValueMask == nil || *c.Security.PIIValueMask
+}
 
 // AnonDailyQuota 匿名单身份每日提问限额（nil=5）。
 func (c *Config) AnonDailyQuota() int {

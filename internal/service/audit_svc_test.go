@@ -60,6 +60,38 @@ func TestAuditRecordRedactAndChain(t *testing.T) {
 	}
 }
 
+// TestAuditRecordPIIMask PII 价值面入链打码（批次二百七十八）：手机号/身份证与
+// 键名无关（contact/id_no 均不在敏感键名表），靠价值模式命中；map[string]string
+// 嵌套（agentkit RedactValue 结构盲区）一并收口；无关长数字串不误伤。
+func TestAuditRecordPIIMask(t *testing.T) {
+	db := openAuditSvcDB(t)
+	svc := NewAuditSvc(db, 0, AuditForwardConfig{})
+	svc.Record(AuditEntry{Actor: "admin", Action: AuditSettingsGovUpdate,
+		ResourceType: "setting", ResourceID: "pii-1",
+		Detail: map[string]any{
+			"contact": "13812345678",
+			"id_no":   "11010519491231002X",
+			"order":   "123456789012345678",
+			"tags":    map[string]string{"owner": "13912345678"},
+		}})
+	rows, err := svc.List(context.Background(), repo.AuditLogFilter{})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("应落 1 条: %d %v", len(rows), err)
+	}
+	body := string(rows[0].Detail)
+	if strings.Contains(body, "13812345678") || strings.Contains(body, "11010519491231002X") ||
+		strings.Contains(body, "13912345678") {
+		t.Fatalf("PII 明文入链: %s", body)
+	}
+	if !strings.Contains(body, "138****5678") || !strings.Contains(body, "1101************2X") ||
+		!strings.Contains(body, "139****5678") {
+		t.Fatalf("应保打码形态: %s", body)
+	}
+	if !strings.Contains(body, "123456789012345678") {
+		t.Fatalf("无关长数字串被误伤: %s", body)
+	}
+}
+
 func TestAuditNilSafe(t *testing.T) {
 	var svc *AuditSvc
 	svc.Record(AuditEntry{Action: "x"}) // 不得 panic

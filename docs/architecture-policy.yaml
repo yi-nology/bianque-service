@@ -28,12 +28,12 @@ modules:
     managed: true
   - id: service
     roots: [internal/service]
-    requires: [model, repo, conf, agents, engine/scheduler, llm, credentials, auth, accesslog, netguard]
+    requires: [model, repo, conf, agents, engine/scheduler, llm, credentials, auth, accesslog, netguard, pii]
     owner: platform
     managed: true
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, eventbus(见 eventbus), protocol, dispatch]
+    requires: [model, agents, llm, eventbus(见 eventbus), protocol, dispatch, pii]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）
@@ -56,6 +56,11 @@ modules:
   - id: kbgroup
     roots: [internal/kbgroup]
     requires: [] # 知识组键单源（批次二百二十七）：纯 stdlib 叶子层，根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义
+    owner: platform
+    managed: true
+  - id: pii
+    roots: [internal/pii]
+    requires: [] # PII 价值模式脱敏（批次二百七十八）：纯 stdlib 叶子层（regexp/time），logredact 凭据面之外补个人信息价值面（手机号/身份证四重校验），审计链+事件双出口+外发文案共用
     owner: platform
     managed: true
   - id: mcpserver

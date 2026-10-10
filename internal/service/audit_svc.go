@@ -31,6 +31,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
+	"git.enjoye.top/enjoydream/bianque/internal/pii"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -201,6 +202,9 @@ func (s *AuditSvc) Record(e AuditEntry) {
 	}
 	// 第二层：键名脱敏（logredact 值模式打不到的 map 裸值形态）。
 	redacted, _ = redactAuditDetail(redacted).(map[string]any)
+	// 第三层：PII 价值面（批次二百七十八）——手机号/身份证与键名无关，价值模式
+	// 直接命中；审计链永久留存+SIEM 外发，个人信息必须比过程日志更严。
+	redacted, _ = pii.RedactValue(redacted).(map[string]any)
 	raw, err := json.Marshal(redacted)
 	if err != nil {
 		raw = []byte("{}")

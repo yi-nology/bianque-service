@@ -3,6 +3,38 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-11 · 批次二百七十八 · PII 价值模式脱敏（键名盲区收口，octop-harness 对标）
+
+### Added
+- **internal/pii 纯 stdlib 叶子层**（architecture policy 新模块登记，requires=[]）：
+  logredact（凭据类值模式）之外补个人信息**价值面**——大陆手机号（+86/0086 前缀
+  识别，两侧字母数字边界判定防误伤，13 位毫秒时间戳因尾邻数字不命中）与 18 位
+  居民身份证（**四重校验**=GB/T 2260 省码白名单+出生日期合法且拒未来+顺序码非
+  全零+MOD 11-2 校验码——订单号/银行卡号等长数字串几乎不可能同时通过）；打码
+  保长度（手机留前 3 尾 4、身份证留前 4 尾 2），span 重叠长者优先、输出确定性。
+  保守纪律对标 octop-harness PIIMiddleware：宁可漏打不可错打。
+- **结构盲区收口**：RedactValue 递归下探 map[string]any / **map[string]string**
+  （agentkit logredact.RedactValue 不下探的已知盲区，alert_svc redactMap 绕行
+  注释在案）/ []any / []string；入参不原地改写。
+- **五出口接入**：审计链 Record 第三层（永久留存+SIEM 外发面）、服务/引擎事件
+  双出口（bq_event 落库+SSE 回放）、工单回写 commentBody 与 Jira 建单、告警
+  回调 Summary——外发面与留存面同级收敛。
+- **security.pii_value_mask 三态开关**（env BQ_PII_VALUE_MASK 双向解析——缺省开
+  的项 env 净语义是 kill-switch）：nil=缺省开；显式关闭启动 WARN 显性化，
+  logredact 凭据模式与审计键名脱敏不受影响（纵深其余层仍在）。诊断包配置摘要
+  白名单同步透出 pii_value_mask 布尔。
+
+### Notes
+- 事件面打码的已知语义面：dialogueHistory 以 user_input 事件重建，历史轮重建
+  文本为打码后形态（当轮输入原文直达 LLM 不经出口）——留存面优先于展示面。
+- JSON number 形态手机号不在覆盖面（无边界可判、载荷惯例为字符串）。
+
+### Tests
+- pii 包表驱动五组（手机号 9 例/身份证 9 例含四重校验逐面反例/重叠与保长/结构
+  递归+开关透传）+审计链入链断言（非敏感键名 contact/id_no 靠价值模式命中、
+  map[string]string 嵌套、19 位随机串不误伤）+工单外发正文断言。service/
+  scheduler/conf/pii 四包绿+archcheck+全仓构建。
+
 ## [Phase④] - 2026-10-10 · 批次二百七十六 · 企业级 P1 密钥治理（KMS 接口+rekey 轮换+剧本）
 
 ### Added

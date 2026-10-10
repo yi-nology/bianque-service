@@ -25,6 +25,7 @@ import (
 	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
+	"git.enjoye.top/enjoydream/bianque/internal/pii"
 )
 
 // jiraBaseOf Jira base 归一（包级函数便于测试换 httptest 假端点）。
@@ -85,11 +86,12 @@ func (s *TicketSvc) PostComment(ctx context.Context, t TicketTarget, p TicketPay
 	}
 }
 
-// commentBody 组装回写正文（脱敏+截断 2000；标题/状态/回链/摘要四段）。
+// commentBody 组装回写正文（脱敏〔凭据+PII 价值面，批次二百七十八〕+截断；
+// 标题/状态/回链/摘要四段）。
 func commentBody(p TicketPayload) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[扁鹊诊断] %s（会话 %s，终态 %s）\n\n", p.Title, p.SessionID, p.Status)
-	b.WriteString(textutil.TruncEllipsis(logredact.Redact(p.Summary), 1600))
+	b.WriteString(textutil.TruncEllipsis(pii.Redact(logredact.Redact(p.Summary)), 1600))
 	if p.URL != "" {
 		b.WriteString("\n\n回链: " + p.URL)
 	}
@@ -195,12 +197,12 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
-	desc := textutil.TruncEllipsis(logredact.Redact(description), 4000)
+	desc := textutil.TruncEllipsis(pii.Redact(logredact.Redact(description)), 4000)
 	body, err := json.Marshal(map[string]any{
 		"fields": map[string]any{
 			"project":     map[string]string{"key": project},
 			"issuetype":   map[string]string{"name": issuetype},
-			"summary":     logredact.Redact(summary),
+			"summary":     pii.Redact(logredact.Redact(summary)),
 			"description": desc,
 		},
 	})

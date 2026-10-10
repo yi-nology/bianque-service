@@ -43,6 +43,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
+	"git.enjoye.top/enjoydream/bianque/internal/pii"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -503,6 +504,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("acquire sql.DB: %w", err)
 	}
 
+	// PII 价值面脱敏开关（批次二百七十八，internal/pii 单源）：缺省开；显式关闭
+	// 启动 WARN 显性化——审计链/事件面/外发文案的手机号与身份证不再打码，
+	// logredact 凭据模式与审计键名脱敏不受影响（纵深其余层仍在）。
+	pii.SetEnabled(cfg.PIIValueMaskOn())
+	if !cfg.PIIValueMaskOn() {
+		log.Warnf("PII 价值面脱敏已显式关闭（security.pii_value_mask=false）：审计链/事件面/外发文案中的手机号与身份证号将原文留存")
+	}
+
 	// 一键诊断包（批次二百七十五）：售后/支持取证单 JSON。配置摘要白名单手工收
 	//（脱敏红线：不整配置序列化——URL/密钥引用一律不进包）。
 	diagSvc := service.NewDiagSvc(db, version)
@@ -510,6 +519,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		"mode": cfg.Mode, "storage_mode": cfg.Storage.Mode,
 		"auth_enabled": cfg.AuthEnabled(), "isolation_enabled": cfg.IsolationEnabled(),
 		"access_log_enabled": cfg.AccessLogOn(), "audit_enabled": cfg.AuditOn(),
+		"pii_value_mask": cfg.PIIValueMaskOn(),
 		"audit_forward_webhook": cfg.Audit.Forward.WebhookURL != "", "audit_forward_syslog": cfg.Audit.Forward.SyslogAddr != "",
 		"mcp_servers": len(cfg.MCP.Servers), "register_disabled": cfg.Auth.RegisterDisabled,
 		"events_retention_days": cfg.Events.RetentionDays, "audit_retention_days": cfg.Audit.RetentionDays,
@@ -971,6 +981,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SharedWallClock:            cfg.Scheduler.ContinuationWallClock == "shared",      // P1-4 续跑墙钟模式
 		RetryQueuedOnFailure:       cfg.Scheduler.RetryQueuedOnFailure,                   // P1-2 失败路径排队自动重试（缺省关）
 		CompactThresholdTokens:     cfg.Scheduler.CompactThresholdTokens,                 // 批次三十六跨轮压缩压力阈值（0=缺省 2200，负=关）
+		RequestSnapshot:            cfg.Scheduler.RequestSnapshot,                        // 批次二百八十六模型可见请求存档（缺省关=显式开关）
 		AnalyzerFirst:              cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门
 		GeneralistIterativeExplore: cfg.Generalist.IterativeExplore,                      // GE2 迭代勘探开关（缺省关=一次性三棱镜）
 		GeneralistMaxExploreRounds: cfg.Generalist.MaxExploreRounds,                      // 续轮上限（≤0 缺省 2，钳 ≤3）

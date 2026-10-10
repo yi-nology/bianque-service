@@ -44,9 +44,10 @@ func TestPostJiraComment(t *testing.T) {
 	if !strings.Contains(gotBody, "扁鹊诊断") || !strings.Contains(gotBody, "sess-1") {
 		t.Fatalf("回写体缺正文: %s", gotBody)
 	}
-	// 脱敏语义注记：commentBody 走 logredact.Redact（无字段名上下文=直通形态）——
-	// 字段名感知脱敏在事件 payload 层（MustPayload/RedactValue）已由上游承担；
-	// 回写体断言只核「正文四段完整」。
+	// 脱敏语义注记：commentBody 走 pii.Redact(logredact.Redact(…))（批次二百七十八，
+	// 凭据形态+PII 价值面双层；无字段名上下文=直通形态）——字段名感知脱敏在事件
+	// payload 层（MustPayload/RedactValue）已由上游承担；回写体断言只核「正文四段
+	// 完整」，PII 打码单测见 TestCommentBodyPIIMask。
 	// 非法适配器
 	if _, err := svc.PostComment(ctx, TicketTarget{Adapter: "servicenow"}, TicketPayload{}); err == nil {
 		t.Fatal("非法适配器应拒")
@@ -104,5 +105,21 @@ func TestPostPagerDutyNote(t *testing.T) {
 	if _, err := svc.PostComment(context.Background(), TicketTarget{Adapter: TicketPagerDuty},
 		TicketPayload{}); err == nil {
 		t.Fatal("缺 routing key 应拒")
+	}
+}
+
+// TestCommentBodyPIIMask 外发正文 PII 价值面打码（批次二百七十八）：工单回写
+// 出平台边界（Jira/PagerDuty），手机号/身份证不得原文外送。
+func TestCommentBodyPIIMask(t *testing.T) {
+	body := commentBody(TicketPayload{Title: "工单", SessionID: "sess-1", Status: "succeeded",
+		Summary: "用户 13812345678 报障，登记号 11010519491231002X，订单 123456789012345678 无关"})
+	if strings.Contains(body, "13812345678") || strings.Contains(body, "11010519491231002X") {
+		t.Fatalf("外发正文 PII 未打码: %s", body)
+	}
+	if !strings.Contains(body, "138****5678") || !strings.Contains(body, "1101************2X") {
+		t.Fatalf("应保打码形态: %s", body)
+	}
+	if !strings.Contains(body, "123456789012345678") {
+		t.Fatalf("无关长数字串被误伤: %s", body)
 	}
 }

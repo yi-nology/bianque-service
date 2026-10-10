@@ -28,6 +28,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
+	"git.enjoye.top/enjoydream/bianque/internal/pii"
 )
 
 // alertHostRe 与 session_svc.hostRe 同字符集（超集校验失败回落 localhost——告警
@@ -603,7 +604,7 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 	payload := CallbackPayload{
 		Source: row.Source, Fingerprint: row.Fingerprint, SessionID: row.SessionID,
 		Status: sess.Status, Title: row.Title,
-		Summary: textutil.TruncEllipsis(logredact.Redact(sess.FinalReport), 400),
+		Summary: textutil.TruncEllipsis(pii.Redact(logredact.Redact(sess.FinalReport)), 400),
 	}
 	if rem := s.remediationOf(ctx, row.SessionID); rem != nil {
 		payload.Remediation = rem

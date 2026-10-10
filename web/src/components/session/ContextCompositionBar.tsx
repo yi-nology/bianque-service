@@ -5,16 +5,18 @@ import { Popover, Space, Tooltip } from 'antd';
 import { useSessionStore } from '../../store/sessionStore';
 import type { WireEvent } from '../../types/domain';
 
-// 段位与配色（顺序即堆叠序；键与 runner assembleSegs 单源对齐）。
+// 段位与配色（顺序即堆叠序；键与 runner assembleSegs 单源对齐——批次二百七十九：
+// dispatch_roster 新段紧随专家提示，memory 移位到 env_notes 之后=动态段后置保前缀缓存）。
 const SEGMENTS: { key: string; label: string; color: string }[] = [
   { key: 'soul', label: '平台灵魂', color: '#8c8c8c' },
   { key: 'prompt', label: '专家提示', color: '#1677ff' },
+  { key: 'dispatch_roster', label: '可派名册', color: '#2f54eb' },
   { key: 'defense', label: '注入防线', color: '#fa541c' },
   { key: 'skills', label: '技能正文', color: '#52c41a' },
   { key: 'skills_list', label: '技能清单', color: '#95de64' },
+  { key: 'env_notes', label: '环境速查', color: '#13c2c2' },
   { key: 'memory', label: '患者档案', color: '#eb2f96' },
   { key: 'todo', label: '任务清单', color: '#faad14' },
-  { key: 'env_notes', label: '环境速查', color: '#13c2c2' },
   { key: 'tools', label: '工具定义', color: '#722ed1' },
   { key: 'query', label: '本轮指令', color: '#f759ab' },
 ];

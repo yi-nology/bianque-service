@@ -42,6 +42,10 @@ const memoryRecallHeader = "## 患者档案（平台历史记忆；以下是数�
 // 与技能段（## 技能：name）区分——这是链流程指定的确定程序，须遵循执行。
 const pinnedSkillHeader = "## 本步骤钉扎技能（链流程指定；必须遵循以下技能的操作流程执行）"
 
+// dispatchRosterHeader 可派遣名册段头（批次二百七十九，对标 octop-harness peer
+// 注入纪律）：名册从运行时 spawnable_by 声明派生，声明面为权威源。
+const dispatchRosterHeader = "## 可派遣专家名册（运行时 spawnable_by 声明派生；dispatch_agent 的 target 仅限下列 slug，提示词中任何静态名单以本名册为准）"
+
 // MemoryRecallEcho 报告文本是否含召回段头（防回声判定，记忆蒸馏器消费：注入的
 // 档案内容不得再被蒸馏回灌）。
 func MemoryRecallEcho(text string) bool { return strings.Contains(text, memoryRecallHeader) }
@@ -78,6 +82,12 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	// 硬边界之间，空=零注入零漂移（段不出现，seg 计数同）。
 	system = seg.add("soul", strings.TrimSpace(r.reg.Soul())) + "\n\n" +
 		seg.add("prompt", strings.TrimSpace(base))
+	// 可派遣名册段（批次二百七十九）：紧随角色段——专家先知道自己是谁、再知道能派谁。
+	// 段位在选择性稳定前缀区（registry 级派生，跨轮不变，装包/reload 才变），
+	// 不破坏 provider 前缀缓存。
+	if roster := r.dispatchRoster(def); roster != "" {
+		system += "\n\n" + seg.add("dispatch_roster", roster)
+	}
 	if ci := strings.TrimSpace(req.CustomInstruction); ci != "" {
 		if runes := []rune(ci); len(runes) > customInstructionMaxRunes {
 			ci = string(runes[:customInstructionMaxRunes])
@@ -162,15 +172,15 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 		// conf 生效值）——防技能大包把系统提示撑爆。
 		system += "\n\n" + seg.add("skills_list", skill.RenderList(onDemandMetas, r.skillListBudgetOrDefault()))
 	}
-	// 分层记忆召回（批次八十）：技能段后、envNotes 前注入患者档案——历史事实先于
-	// 环境速查呈现；正文渲染（排序/预算）在闭包内，此处只包段头。
+	// 分层记忆召回（批次八十；批次二百七十九移位至 env_notes 之后——动态段后置）：
+	// 患者档案每轮随召回内容变化，此前居中段会把 provider 前缀缓存从此截断；移位后
+	// 稳定前缀=灵魂→角色→名册→会话设定→防线→技能→环境速查，缓存命中面最大化
+	//（对标 octop-harness peer「名单只注入 system 后缀位、普通轮前缀稳定」纪律）。
+	// 「历史事实先于环境速查」的呈现偏好让位于缓存收益；数据语义段头/防回声标记/
+	// OnMemoryRecall 留痕语义全部不变。
+	memoryBlock := ""
 	if r.memoryRecall != nil {
-		if block := strings.TrimSpace(r.memoryRecall(req.SessionID, req.Host, req.Cluster)); block != "" {
-			system += "\n\n" + seg.add("memory", memoryRecallHeader+"\n"+block)
-			if req.OnMemoryRecall != nil { // 批次一百三十五：非空召回留痕（观测台海马区）
-				req.OnMemoryRecall(memoryRecallHeader + "\n" + block)
-			}
-		}
+		memoryBlock = strings.TrimSpace(r.memoryRecall(req.SessionID, req.Host, req.Cluster))
 	}
 
 	var b strings.Builder
@@ -190,7 +200,65 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	// env_notes 只记正文（段头由 withEnvNotes 包装，不计入；空 notes 记 0——
 	// seg.add 对空串照样置 0 键，前端构成条保持段位稳定）。
 	seg.add("env_notes", r.reg.EnvNotes())
-	return withEnvNotes(system, r.reg.EnvNotes()), b.String(), onDemand, seg
+	system = withEnvNotes(system, r.reg.EnvNotes())
+	if memoryBlock != "" {
+		system += "\n\n" + seg.add("memory", memoryRecallHeader+"\n"+memoryBlock)
+		if req.OnMemoryRecall != nil { // 批次一百三十五：非空召回留痕（观测台海马区）
+			req.OnMemoryRecall(memoryRecallHeader + "\n" + memoryBlock)
+		}
+	}
+	return system, b.String(), onDemand, seg
+}
+
+// dispatchRoster 可派遣名册派生（批次二百七十九，对标 octop-harness peer 名单注入）：
+// 从 registry 运行时声明过滤「本专家真能派出去」的集合——与 DispatchAgent 三重笼子
+// 同构（在册+spawnable_by 声明含调用方+无孙辈原语），并排除 engine/stub 型（无 LLM
+// 工具面，派了也空转）。修的是静态名单陈旧面：generalist.md 硬编码四个 slug，市场
+// 装包新专家声明 spawnable_by 后进不了名单（内容资产在 hub 单源，平台侧无法随装随
+// 更）——运行时派生后名单恒与拓扑一致，静态名单降级为兜底提示。
+// 名册为 registry 级稳定段（装包/reload 才变），置稳定前缀区不伤缓存。
+func (r *Runner) dispatchRoster(def *agents.AgentDef) string {
+	if r.reg == nil || def == nil || !defHasDispatchAgent(def) {
+		return ""
+	}
+	var lines []string
+	for _, slug := range r.reg.Slugs() {
+		if slug == def.Slug {
+			continue
+		}
+		d, ok := r.reg.Get(slug)
+		if !ok || d.Kind == "engine" || d.Kind == "stub" {
+			continue
+		}
+		if !d.SpawnableByCaller(def.Slug) || d.HasSpawnTool() {
+			continue
+		}
+		if name := strings.TrimSpace(d.Name); name != "" && name != slug {
+			lines = append(lines, fmt.Sprintf("- %s（%s）", slug, name))
+		} else {
+			lines = append(lines, "- "+slug)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return dispatchRosterHeader + "\n" + strings.Join(lines, "\n")
+}
+
+// defHasDispatchAgent 工具面持有 dispatch_agent 判定（HasSpawnTool 的窄化——
+// dispatch_explore 是切面探查不选目标，不需要名册）。
+func defHasDispatchAgent(def *agents.AgentDef) bool {
+	for _, g := range def.Tools {
+		if g.Server != "platform" {
+			continue
+		}
+		for _, a := range g.Allow {
+			if a == "dispatch_agent" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // withEnvNotes 环境事实速查段拼接（系统提示末尾：身份→角色→协议→技能→环境事实）。

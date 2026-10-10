@@ -86,6 +86,10 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_AUDIT_SYSLOG_ADDR"); v != "" {
 		c.Audit.Forward.SyslogAddr = v
 	}
+	// 主密钥 KMS 命令（批次二百七十六）：容器部署免挂配置即可对接 Vault/云 KMS。
+	if v := os.Getenv("BQ_CREDENTIAL_KEY_COMMAND"); v != "" {
+		c.Credentials.KeyCommand = v
+	}
 	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			c.Auth.AnonQuota.DailyQuestions = &n

@@ -3,6 +3,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-10 · 批次二百七十六 · 企业级 P1 密钥治理（KMS 接口+rekey 轮换+剧本）
+
+### Added
+- **KMS command 型主密钥 provider**（credentials.key_command，env BQ_CREDENTIAL_KEY_COMMAND）：
+  执行配置命令取 stdout 的 32 字节 hex/base64 密钥（Vault/云 KMS CLI 直对接，不引
+  厂商 SDK）；argv 空白切分**直 exec 不过 sh -c**（防配置面变任意脚本入口，需管道
+  包脚本文件收权限——runbook 成文）；5s 超时+密钥不回显。加载链 env → command →
+  文件 → 生成（有配置而取不到=报错拒启，绝不静默生成新钥冒充旧钥——cred-rotate
+  头注在案教训钉进 chain）。
+- **`bianque credentials rekey` 子命令**（收编撤销 cmd/cred-rotate go-run 工具——
+  部署机无 Go 工具链 markettool/migrate 同律）：覆盖**双面**=bq_credential 密文行
+  （RotateMasterKey 内核既有）+ bq_setting 前缀密封行 llm.profile_key.*（新
+  ResealSettingPrefix——旧工具只转前者，换钥后设置页模型密钥全废即本次收口）；
+  逐行失败计数不回滚可重跑收敛；--write-key-file 顺手落新钥（0600）；空库预建
+  目标表（CLI 对空库要能说话——冒烟实弹抓出 no such table 后补）。
+- **docs/KEY_ROTATION_RUNBOOK.md**：来源链三型对照+KMS 示例（Vault/云 KMS）/轮换
+  时机（定期+泄露应急）/标准轮换序（备份先行→rekey→切钥→滚动重启→验证）/失败
+  语义（失败>0 勿切钥勿重启）/泄露应急（回查审计链+凭证本体重置）/五故障速查。
+
+### Tests
+- command provider 四面（printf 取钥一致/命令失败拒/空命令拒/非法输出拒）+加载链
+  优先级（env>command）+ResealSettingPrefix 三面（新钥可解/旧钥不可解/非前缀行未
+  动）。CLI 冒烟双跑（空库 0/0 收敛+0600 落钥+exit 0）。
+
 ## [Phase④] - 2026-10-10 · 批次二百七十五 · 企业级 P1 运维支持面（诊断包+告警规则包）
 
 ### Added

@@ -44,6 +44,13 @@ func main() {
 		os.Exit(markettool.Main(os.Args[2:]))
 	}
 
+	// credentials 子命令（批次二百七十六）：凭证主密钥轮换 rekey（收编原 cmd/cred-rotate
+	// go-run 工具——部署机无 Go 工具链；覆盖 bq_credential+llm 档案密封行双面；剧本
+	// docs/KEY_ROTATION_RUNBOOK.md）。严格 argv[1] 子命令位，markettool 同款。
+	if len(os.Args) > 1 && os.Args[1] == "credentials" {
+		os.Exit(credentialsMain(os.Args[2:]))
+	}
+
 	// migrate 子命令（批次二百六十九）：版本化迁移 status/up/down（账本
 	// bq_schema_migrations，框架见 internal/repo/migrate.go；升级/回滚剧本
 	// docs/UPGRADE_ROLLBACK_RUNBOOK.md）。严格 argv[1] 子命令位，markettool 同款。

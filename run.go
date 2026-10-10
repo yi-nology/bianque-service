@@ -263,11 +263,12 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 		log.Warnf("凭证类型加载告警: %v", w)
 	}
 	dataDir := filepath.Dir(cfg.Storage.SQLite.Path)
-	credKey, err := credentials.LoadMasterKey(os.Getenv(cfg.Credentials.MasterKeyEnv), dataDir)
+	credKey, err := credentials.LoadMasterKeyChain(context.Background(),
+		os.Getenv(cfg.Credentials.MasterKeyEnv), cfg.Credentials.KeyCommand, dataDir)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("凭证主密钥装配失败: %w", err)
 	}
-	if os.Getenv(cfg.Credentials.MasterKeyEnv) == "" {
+	if os.Getenv(cfg.Credentials.MasterKeyEnv) == "" && cfg.Credentials.KeyCommand == "" {
 		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
 	}
 	credStore := credentials.NewStore(db, credKey, credReg)

@@ -550,6 +550,32 @@ type SessionCompact struct {
 
 func (SessionCompact) TableName() string { return "bq_session_compact" }
 
+// RequestSnapshot 模型可见请求存档（批次二百八十六，对标 deepseek-harness
+// 「model-visible means logged」）：每个 LLM 环节装配完成、实际发给模型的
+// system+query 全文（初始请求形态；后续 ReAct 迭代的工具轮次由 bq_event 的
+// tool_call/tool_result/reasoning 留痕，两者合起来可精确重建本轮模型所见——
+// 评测 replay 归因/诊断大脑取证/审计重建的数据源）。
+// 显式开关 conf scheduler.request_snapshot（缺省关——评测/取证/审计部署开启；
+// 「配置齐即激活」纪律的显式开关形态）。会话保留上限由写侧修剪
+//（repo.SaveRequestSnapshot，无后台任务）；段全文入库前按 CapSnapshotSeg 截断。
+// 表 bq_request_snapshot。
+type RequestSnapshot struct {
+	ID uint64 `json:"id"`
+	// SessionID 索引：按会话取最近存档（保留修剪/回放页读路径）。
+	SessionID string `gorm:"size:64;index:idx_bq_request_snapshot_session" json:"session_id"`
+	CaseID    string `gorm:"size:64" json:"case_id,omitempty"`
+	StepID    uint64 `json:"step_id,omitempty"`
+	Agent     string `gorm:"size:128" json:"agent,omitempty"`
+	// System 系统提示全文（soul/prompt/防线/技能/记忆/todo/工具缺失声明等段的最终拼装）。
+	System string `gorm:"type:text" json:"system,omitempty"`
+	// Query 用户侧请求全文（本轮输入+跨轮历史槽+附件注入的最终形态）。
+	Query     string    `gorm:"type:text" json:"query,omitempty"`
+	Chars     int       `json:"chars"` // system+query 合计 rune 数（截断前口径）
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (RequestSnapshot) TableName() string { return "bq_request_snapshot" }
+
 // User 控制台账户（spec 2026-09-21-identity-isolation-accesslog）：简易登录面。
 // 仅 admin|user 两角色；匿名（anonymous）不是行——匿名身份锚在前端 client_id，
 // 不落账户表。表 bq_user。

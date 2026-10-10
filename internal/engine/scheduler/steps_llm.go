@@ -84,6 +84,10 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 				"agent": slug, "segs": segs,
 			})
 		},
+		// 模型可见请求存档（批次二百八十六，conf scheduler.request_snapshot 缺省关）：
+		// system+query 全文精确落库（bq_request_snapshot），评测 replay 归因/诊断大脑
+		// 取证/审计重建的数据源；未开启=nil 零开销（runner 侧判 nil 不回调）。
+		OnRequestSnapshot: s.requestSnapshotSink(sess, stepID, slug),
 		// 记忆召回留痕（批次一百三十五，「诊断大脑」海马区数据源）：召回装配非空时
 		// memory_recalled 事件（chars=召回块字符数、preview=首 240 字）。
 		OnMemoryRecall: func(block string) {
@@ -219,4 +223,29 @@ func (s *Scheduler) effectiveInstruction(ctx context.Context, sess *model.Sessio
 		return t.Instruction
 	}
 	return ""
+}
+
+// requestSnapshotSink 模型可见请求存档的落库缝（批次二百八十六）：conf
+// scheduler.request_snapshot 开启时返回持久化回调（system/query 各段截 CapSnapshotSeg
+// 防单行炸库；会话保留修剪在 repo.SaveRequestSnapshot 写侧单点），关闭时返回 nil——
+// runner 侧判 nil 不回调，零开销零漂移。落库失败只告警不阻断环节（存档是观测面，
+// fail-open 同 context_composition 纪律）。写入用脱离 ctx：环节收尾竞态窗内编排 ctx
+// 可能已取消，存档尽力落（与终态写 detached 同理）。
+func (s *Scheduler) requestSnapshotSink(sess *model.Session, stepID uint64, slug string) func(system, query string) {
+	if !s.d().RequestSnapshot {
+		return nil
+	}
+	return func(system, query string) {
+		dctx, dcancel := detachedCtx()
+		defer dcancel()
+		row := &model.RequestSnapshot{
+			SessionID: sess.SessionID, CaseID: sess.CaseID, StepID: stepID, Agent: slug,
+			System: textutil.TruncEllipsis(system, CapSnapshotSeg),
+			Query:  textutil.TruncEllipsis(query, CapSnapshotSeg),
+			Chars:  len([]rune(system)) + len([]rune(query)),
+		}
+		if err := repo.SaveRequestSnapshot(dctx, s.d().DB, row); err != nil {
+			s.logf("请求存档落库失败 session=%s step=%d: %v", sess.SessionID, stepID, err)
+		}
+	}
 }

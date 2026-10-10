@@ -33,4 +33,12 @@ const (
 	// 1200 字与接管报告同档；结论原文按对话历史结论槽口径截断。
 	CapCompactSummary = 1200
 	CapCompactPending = CapHistoryReport
+	// 压缩面工具发现槽（批次二百八十六，roundToolFindings）：折叠摘要输入里「本轮
+	// 工具关键发现」的单条截断与条数上限——异常片段确定性精选进摘要材料（全文仍
+	// 在 bq_event 时间线；这是精选不是搬运，条数×截断双向钳制摘要环节自身 token）。
+	CapToolFinding  = 300
+	MaxToolFindings = 8
+	// 请求存档单段截断（批次二百八十六，request_snapshot）：system/query 各段入库
+	// 上限——正常装配远低于此，钳的是病态膨胀（技能全文/超长历史）防单行炸库。
+	CapSnapshotSeg = 65536
 )

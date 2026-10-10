@@ -23,6 +23,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -85,7 +86,12 @@ func (s *Scheduler) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 	}
 	before := EstimateTokens(summary + strings.Join(pend, "\n"))
 	if before > threshold && row.FailCount < CompactFailLimit {
-		if folded, ferr := s.compactSummaryStep(ctx, sess, summary, pend); ferr != nil || strings.TrimSpace(folded) == "" {
+		// 本轮工具关键发现（批次二百八十六）：折叠材料从「旧结论」扩为「旧结论+本轮
+		// 工具产出异常精选」——中期工具级证据（报错栈/超时/拒绝行）不再只存在于
+		// bq_event 死档，随折叠进摘要槽供后续轮 LLM 面消费。仅折叠触发时选取
+		//（不触发=不查询，常规轮零额外读放大）。
+		findings := s.roundToolFindings(ctx, db, sess.SessionID)
+		if folded, ferr := s.compactSummaryStep(ctx, sess, summary, pend, findings); ferr != nil || strings.TrimSpace(folded) == "" {
 			row.FailCount++
 			s.logWarn("session=%s 历史压缩环节失败（fail_count=%d，连续 %d 次后停用折叠）: %v",
 				sess.SessionID, row.FailCount, CompactFailLimit, ferr)
@@ -108,9 +114,10 @@ func (s *Scheduler) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 }
 
 // compactSummaryStep 历史压缩环节（judge 只读，留痕可回放、用量照常归因）：把旧摘要与
-// 近轮结论折叠为结构化摘要，返回摘要正文。指令前缀 compactStepMarker 是 mock 分派嗅探
-// 标记（llm/mock.go），不得改动字面。
-func (s *Scheduler) compactSummaryStep(ctx context.Context, sess *model.Session, summary string, pend []string) (string, error) {
+// 近轮结论折叠为结构化摘要，返回摘要正文。findings=本轮工具关键发现精选（批次二百
+// 八十六，可空——CompactNow 手动路径无轮次语境传 nil）。指令前缀 compactStepMarker
+// 是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
+func (s *Scheduler) compactSummaryStep(ctx context.Context, sess *model.Session, summary string, pend, findings []string) (string, error) {
 	var b strings.Builder
 	b.WriteString(compactStepMarker + "把以下多轮诊断历史折叠为一份摘要，供下一轮诊断作为背景。要求：保留用户核心诉求、关键发现（具体指标/主机/证据）、已做过的检查与结论、未决问题；丢弃重复表述与过程性叙述。输出统一报告 JSON，摘要正文写在 summary 字段（不超过 1200 字）。\n")
 	if sm := strings.TrimSpace(summary); sm != "" {
@@ -119,6 +126,12 @@ func (s *Scheduler) compactSummaryStep(ctx context.Context, sess *model.Session,
 	b.WriteString("【待折叠结论】")
 	for _, p := range pend {
 		b.WriteString("\n- " + p)
+	}
+	if len(findings) > 0 {
+		b.WriteString("\n【本轮工具关键发现】（异常片段确定性精选，摘要中保留其证据细节：主机/指标/报错原文关键词）")
+		for _, f := range findings {
+			b.WriteString("\n- " + f)
+		}
 	}
 	step, rep, err := s.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", JudgeSlug, "readonly", b.String(), 1, nil)
 	_ = step // 环节留痕已落库；降级判定走报告结构标记（step.Status 不随 DB 迁移回写内存值）
@@ -160,7 +173,7 @@ func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID strin
 		// 是活结论槽，也不属于折叠面。
 		return false, row.Summary, len(pend), nil
 	}
-	folded, ferr := s.compactSummaryStep(ctx, sess, row.Summary, pend)
+	folded, ferr := s.compactSummaryStep(ctx, sess, row.Summary, pend, nil) // 手动路径无轮次语境：不带工具发现槽
 	if ferr != nil {
 		return false, "", 0, fmt.Errorf("压缩失败: %w", ferr)
 	}
@@ -177,4 +190,62 @@ func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID strin
 		"summary_chars": len([]rune(summary)), "pending_count": len(pend), "manual": true,
 	})
 	return true, summary, len(pend), nil
+}
+
+// toolFindingMarkers 工具发现槽的异常判据（批次二百八十六）：结果文本命中任一标记即
+// 进精选（大小写不敏感——英文标记按小写形态比对）。判据刻意偏宽（槽位自身有条数×
+// 截断双钳）：宁可摘要环节多看几行可疑输出，不可丢关键报错；全文权威留痕仍在
+// bq_event，精选只影响摘要材料。
+var toolFindingMarkers = []string{
+	"error", "failed", "failure", "fatal", "panic", "timeout", "timed out",
+	"refused", "denied", "unreachable", "exception", "critical",
+	"异常", "失败", "超时", "拒绝", "错误", "不可达", "无法",
+}
+
+// roundToolFindings 本轮工具产出确定性精选（批次二百八十六，压缩面扩容）：本轮
+// turn_started（批次二百八十四轮括号）之后的 tool_result 事件里挑异常片段作折叠摘要
+// 材料——「tool=片段」形态，单条截 CapToolFinding、至多 MaxToolFindings 条（取最新）。
+// 无轮次锚点（存量会话/事件缺失）返回空：宁可不折，不可错折上一轮发现。读取失败
+// 降级为空（fail-open，压缩面任何异常不阻断编排的既有纪律）。
+func (s *Scheduler) roundToolFindings(ctx context.Context, db *gorm.DB, sessionID string) []string {
+	starts, err := repo.ListEventsByType(ctx, db, sessionID, eventbus.EventTurnStarted, 1)
+	if err != nil || len(starts) == 0 {
+		return nil
+	}
+	sinceID := starts[0].ID // ListEventsByType limit=1 = 最新一条（本轮锚点）
+	evs, err := repo.ListEventsByType(ctx, db, sessionID, eventbus.EventToolResult, 400)
+	if err != nil {
+		return nil
+	}
+	type toolPayload struct {
+		Tool   string `json:"tool"`
+		Result string `json:"result"`
+	}
+	var findings []string
+	for i := range evs {
+		ev := &evs[i]
+		if ev.ID <= sinceID {
+			continue // 更早轮次的事件：其发现在各自轮的折叠窗口已有机会入槽
+		}
+		var p toolPayload
+		if json.Unmarshal(ev.Payload, &p) != nil || p.Result == "" {
+			continue
+		}
+		lower := strings.ToLower(p.Result)
+		hit := false
+		for _, m := range toolFindingMarkers {
+			if strings.Contains(lower, m) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		findings = append(findings, p.Tool+"="+textutil.TruncEllipsis(p.Result, CapToolFinding))
+	}
+	if len(findings) > MaxToolFindings {
+		findings = findings[len(findings)-MaxToolFindings:] // 取最新（evs 升序）
+	}
+	return findings
 }

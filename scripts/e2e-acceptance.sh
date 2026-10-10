@@ -3044,8 +3044,9 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/
 A105_PID=$(pgrep -f "$E2E_BIN" | head -1)
 if [ -n "$A105_PID" ]; then kill -9 "$A105_PID"; else fail "A105 未定位到 8974 实例进程"; fi
 sleep 1
-# ③ 原地重启（保留数据目录——启动对账的对账面就是上一具尸体的库；夹具 env 前缀重供）
-(env BQ_LLM_MOCK_DELAY_MS=1500 "./$E2E_BIN" -env local > "$E2E_LOG" 2>&1 &)
+# ③ 原地重启（保留数据目录——启动对账的对账面就是上一具尸体的库；夹具 env 前缀重供，
+#    追加 BQ_REQUEST_SNAPSHOT=1 沙盘开请求存档——env 前缀只进子进程不泄漏后续段）
+(env BQ_LLM_MOCK_DELAY_MS=1500 BQ_REQUEST_SNAPSHOT=1 "./$E2E_BIN" -env local > "$E2E_LOG" 2>&1 &)
 wait_health "$BASE" 20 && pass "A105 重启健康" || fail "A105 重启健康"
 # ④ 启动对账收敛 failed（不等 10m 事件静默）+轮括号由 boot-reconcile 关闭+排队明示结算
 [ "$(wait_session "$A105_SID" 30)" = "failed" ] && pass "A105 启动对账收敛 failed" || fail "A105 启动对账未收敛"
@@ -3060,6 +3061,9 @@ A105_SID2=$(create_session "再排查一次内存OOM")
   && pass "A105 正常轮 turn 事件对恰一" || fail "A105 正常轮 turn 事件对缺失"
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A105_SID2' AND type='turn_ended' LIMIT 1" | grep -q '"closed_by":"loop"' \
   && pass "A105 正常轮 closed_by=loop" || fail "A105 正常轮 closed_by 异常"
+# ⑥ 请求存档（批次二百八十六，model-visible means logged）：成功轮的 system+query 全文落库
+A105_SNAP=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_request_snapshot WHERE session_id='$A105_SID2' AND length(system)>0 AND length(query)>0")
+[ "${A105_SNAP:-0}" -ge 1 ] && pass "A105 请求存档落库（${A105_SNAP} 份非空）" || fail "A105 请求存档缺失: ${A105_SNAP}"
 finish_bianque_at
 
 pkill -f "$E2E_BIN" 2>/dev/null

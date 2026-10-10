@@ -58,6 +58,12 @@ type RunRequest struct {
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
 	OnContext func(segs map[string]int)
+	// OnRequestSnapshot 模型可见请求存档回调（批次二百八十六，对标 deepseek-harness
+	// 「model-visible means logged」）：装配完成后回调实际发给模型的 system+query 全文
+	//（含 todo 提醒/工具缺失声明等最终追加段；工具 schema 不入档——其体积已在
+	// context_composition 的 tools 段计量）。nil=未装配（存量行为）。落库与会话保留
+	// 修剪由回调方负责（scheduler.requestSnapshotSink → repo.SaveRequestSnapshot）。
+	OnRequestSnapshot func(system, query string)
 	// OnMemoryRecall 记忆召回回调（批次一百三十五，「诊断大脑」海马区数据源）：分层
 	// 记忆召回装配非空时回调一次，传召回块原文（含段头）——调度器侧发布 memory_recalled
 	// 事件（chars/preview）。nil=静默（存量行为）。
@@ -321,6 +327,11 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	if req.OnContext != nil {
 		ctxSegs["tools"] = toolsSchemaChars(ctx, tools)
 		req.OnContext(ctxSegs)
+	}
+	// 请求存档（批次二百八十六）：system 已完成全部追加段（todo 提醒/工具缺失声明），
+	// query 原样进 run——此处即模型可见的最终初始请求形态。nil=未装配零开销。
+	if req.OnRequestSnapshot != nil {
+		req.OnRequestSnapshot(system, query)
 	}
 
 	var masker *logredact.Masker

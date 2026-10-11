@@ -23,6 +23,7 @@ import { Button, Empty, Input, message, Segmented, Slider, Switch, Tooltip } fro
 import { AimOutlined, CaretRightFilled, CopyOutlined, DownloadOutlined, ExportOutlined, PauseOutlined, ReloadOutlined, RollbackOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
+import { useHotkeys } from '../../hooks/useHotkeys';
 import { compareSessions, getBaselines, getNarrative, saveBaseline } from '../../api/brain';
 import { copyText } from '../../utils/clipboard';
 import {
@@ -164,25 +165,30 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   }, [playing, total, speedIdx]);
 
   // ←/→ 键盘逐帧 + 空格播放/暂停（二百二十）。焦点在滑杆/输入框/按钮内时不劫持——
-  // slider 自身吃方向键；按钮聚焦时空格会触发 click，不拦会双重切换
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const isArrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
-      const isSpace = e.key === ' ';
-      if (!isArrow && !isSpace) return;
+  // slider 自身吃方向键；按钮聚焦时空格会触发 click，不拦会双重切换。
+  // 快捷键走 useHotkeys 注册中心（批二百九十九追一收编，WIP 清场后）：注册是 mount
+  // 一次性闭包，total 走 ref 镜像（ChainDagEditor hotkeyStateRef 范式）；输入类让位
+  // 由 skipInputs 单源，滑杆/按钮两类特有排除在 handler 内守住（不 preventDefault
+  // 原生行为照旧）。带修饰键的组合不触发（注册中心单源语义，此前散点会误吃 Ctrl+空格）。
+  const playbackTotalRef = useRef(total);
+  playbackTotalRef.current = total;
+  useHotkeys({
+    id: 'BrainView',
+    keys: ['ArrowLeft', 'ArrowRight', ' '],
+    desc: '回放逐帧（←/→）与播放暂停（空格）',
+    handler: (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.closest('.ant-slider') || t.closest('input,textarea,[contenteditable="true"]') || t.closest('button'))) return;
+      if (t && (t.closest('.ant-slider') || t.closest('button'))) return;
       e.preventDefault();
-      if (isSpace) {
+      if (e.key === ' ') {
         setPlaying((p) => !p);
         return;
       }
       setPlaying(false);
+      const total = playbackTotalRef.current;
       setCutoff((c) => Math.max(1, Math.min(total, c + (e.key === 'ArrowRight' ? 1 : -1))));
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [total]);
+    },
+  });
 
   // 基线样本：终态会话整体分布按意图 target 分桶 upsert（本地 localStorage + 云桶
   // 双写，二百二十三；同会话重开抽屉不重复累积）。云桶失败静默——本地桶仍可用，

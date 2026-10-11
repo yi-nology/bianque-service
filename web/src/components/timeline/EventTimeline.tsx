@@ -9,6 +9,7 @@ import { Empty, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { stepTone } from '../../theme';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
+import { useHotkeys } from '../../hooks/useHotkeys';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
@@ -427,20 +428,22 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const [roundExpanded, setRoundExpanded] = useState<Record<string, boolean>>({});
   // 会话内查找（批次四十二，对标 ZCode TaskFindDialog）：⌘F 唤起非模态查找条，
   // 对时间线全部条目文本做多词 AND 子串匹配，Enter/Shift+Enter 循环定位。
+  // 快捷键走 useHotkeys 注册中心（批二百九十九追一收编，WIP 清场后）；skipInputs=
+  // false——查找条在输入框聚焦时也应能唤起（CommandPalette ⌘K 同款）。
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findCursor, setFindCursor] = useState(0);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setFindOpen(true);
-        setFindCursor(0);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useHotkeys({
+    id: 'EventTimeline',
+    keys: ['Mod+f'],
+    desc: '会话内查找',
+    skipInputs: false,
+    handler: (e: KeyboardEvent) => {
+      e.preventDefault();
+      setFindOpen(true);
+      setFindCursor(0);
+    },
+  });
   // 报告卡裁决区块数据：最后一个带 stances 的合议卡（verdict_judged 留痕）→ 彩色徽章。
   const verdicts = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {

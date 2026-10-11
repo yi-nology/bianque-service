@@ -1,5 +1,5 @@
 // 键盘快捷键注册中心单测（批次二百九十九）：注册触发/skipInputs 让位/作用域闸/
-// 卸载注销/冲突告警后注册者胜/listHotkeys 发现性数据源。
+// 卸载注销/冲突告警后注册者胜/listHotkeys 发现性数据源/Mod 泛化组合/多键注册。
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -75,5 +75,24 @@ describe('useHotkeys', () => {
     const descs = list.map((h) => h.desc);
     expect(descs).toContain('聚焦过滤框');
     expect(descs).toContain('命令面板');
+  });
+
+  it('Mod+<key> 泛化组合（批二百九十九追一）：⌘/Ctrl 双适配，Alt 混入不触发', () => {
+    const hit = vi.fn();
+    renderHook(() => useHotkeys({ id: 'M1', keys: ['mod+f'], desc: 'd', handler: hit }));
+    keydown({ key: 'f', metaKey: true });
+    keydown({ key: 'F', ctrlKey: true });
+    expect(hit).toHaveBeenCalledTimes(2);
+    keydown({ key: 'f', metaKey: true, altKey: true });
+    expect(hit).toHaveBeenCalledTimes(2);
+  });
+
+  it('多键一注册任一命中即触发（回放 ←/→/空格形态）', () => {
+    const hit = vi.fn();
+    renderHook(() => useHotkeys({ id: 'M2', keys: ['ArrowLeft', 'ArrowRight', ' '], desc: 'd', handler: hit }));
+    keydown({ key: 'ArrowRight' });
+    keydown({ key: ' ' });
+    keydown({ key: 'ArrowDown' }); // 不在册不触发
+    expect(hit).toHaveBeenCalledTimes(2);
   });
 });

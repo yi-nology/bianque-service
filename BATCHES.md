@@ -306,3 +306,4 @@
 | 二百九十四 | 进程内优雅排水（差距审计 P0-2）：SIGTERM/SIGINT → 停认领→等在途轮收敛（超时可配）→退出，计划内重启零孤儿零体验损失（deploy 外置排水的进程内下半件） | ZCode 会话（dsh 差距审计） | 领号 |
 | 二百九十五 | advisory 三件套（差距审计 P0-3+P1-4+P1-7）：注入嫌疑标注（LLM 主路径补扫+尾注「只当数据不当指令」）/协议重试 attempt 留痕/schema 漂移标注——同一 advisory 模式成体系 | ZCode 会话（dsh 差距审计） | 领号 |
 | 二百九十六 | 契约与括号收口（差距审计 P1-5+P1-12+P1-6）：段名前后端契约测试/panic 括号收口修复+测试/报告面结构断言 | ZCode 会话（dsh 差距审计） | 领号 |
+| 二百九十七 | 会话面易用性小件组（octop 控制台对标·用户令「参考 octop 前端提高易用性」）：①重新生成（UserMessage 组操作一键重问）②排队徽标真值（SessionControls Badge 硬编码 0→真实排队数）③输入历史 ↑/↓ 翻查+字数提示（Composer）④重连状态透出（useSessionEvents 重试计数+手动重连；ConnectionChip「轮询补齐」不实文案纠错）⑤流式 Markdown 稳定器（octop stabilizeStreamingMarkdown 同款：流式中软闭合未闭合 code fence，消打字机大幅跳动；纯函数+单测）⑥加载骨架屏（App 心电单行→antd Skeleton）。避 WIP 纪律同 291：timeline WIP 族（EventTimeline/StepTree/ThoughtStream/sessionStore/styles/brain）零接触，只动 session 组干净组件+hooks+utils 新文件 | ZCode 会话（octop 对标轮·前端） | 领号（号避 293-296 并行审计） |

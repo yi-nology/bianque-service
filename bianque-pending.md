@@ -99,6 +99,20 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
   路由取窗口（决策档 2026-10-11-usage-anchored-pressure.md 拆除条件）。
 - **spill 存档按龄清理**：现按数（32 份/会话），data/spills 体量进运维视野后再上。
 
+### 挂账（2026-10-11 追加，dsh 差距审计余项）
+
+- **前端「加载更早」补拉**：store 千条窗分页+timeline 按钮——timeline 族并行 WIP
+  清场后合做（数据面 before= 已就位，批二百九十三）。
+- **web 性能基准**（dsh vitest.web.perf/stress 对标）：长会话时间线全量重建 VM 无基准
+  防退化。
+- **键盘快捷键统一注册中心**：现散点 keydown 五处（App/SessionList/EventTimeline/
+  ChainDagEditor/BrainView）。
+- **会话标题自动生成**（dsh session-title provider 对标）：终报产出后 judge 环节顺手
+  起 20 字标题，复用现有管线。
+- **fuzz/并发压测**：parseAndValidate/schema 校验/SSE 连接上限只被正例测过。
+- **agentkit 内部 LLM 调用级重试留痕**（attempt_retried 只覆盖协议级重试）：实现在
+  agentkit 侧，随 agentkit 版本节奏。
+
 ## 归档说明
 
 2026-09-08～09-16 各批次明细见 `CHANGELOG.md` 对应条目；本文不再重复已勾选项。

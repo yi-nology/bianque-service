@@ -163,3 +163,77 @@ func TestJsIdent(t *testing.T) {
 		}
 	}
 }
+
+// ── P2（批三百零七）─────────────────────────────────────────────────────────
+
+// 阻塞绑定被墙钟断掉：模拟变更类工具审批等待（<-ctx.Done() 永不返回的绑定）——
+// vm.Interrupt 打不断阻塞中的 Go 调用，runCtx 取消是唯一收刀（批三百零七核心修）。
+// 断言：墙钟 100ms 后 Run 在 2s 内返回（不拖穿）、ErrorKind=deadline、CallLog 留痕。
+func TestDeadlineCancelsBlockedBinding(t *testing.T) {
+	block := Binding{
+		Name: "run_approved_command",
+		Call: func(ctx context.Context, _ string) (string, error) {
+			<-ctx.Done() // 审批等待形态：只有 ctx 能打断
+			return "", ctx.Err()
+		},
+	}
+	start := time.Now()
+	res := Run(context.Background(), "return await host.run_approved_command('{}')",
+		[]Binding{block}, Options{Timeout: 100 * time.Millisecond})
+	elapsed := time.Since(start)
+	if elapsed > 2*time.Second {
+		t.Fatalf("阻塞绑定拖穿墙钟: %s", elapsed)
+	}
+	if res.OK {
+		t.Fatal("deadline 到点不应成功")
+	}
+	if res.ErrorKind != "deadline" && res.ErrorKind != "runtime" {
+		t.Fatalf("kind 应为 deadline/runtime，got %q（%s）", res.ErrorKind, res.Error)
+	}
+	if len(res.CallLog) != 1 || res.CallLog[0].Status != "error" {
+		t.Fatalf("已执行步骤应留痕: %+v", res.CallLog)
+	}
+}
+
+// 语法预检：syntax kind 带 goja 行号，不烧绑定预算（Calls 恒 0）。
+func TestSyntaxPreCheck(t *testing.T) {
+	res := Run(context.Background(), "return {{{", nil, Options{})
+	if res.ErrorKind != "syntax" {
+		t.Fatalf("kind 应为 syntax: %+v", res)
+	}
+	if !strings.Contains(res.Error, "程序语法错误") {
+		t.Fatalf("错误文案应含语法标识: %s", res.Error)
+	}
+	if res.Calls != 0 {
+		t.Fatal("语法预检不应烧绑定预算")
+	}
+}
+
+// 对拍回归门（spec §4 P1 golden 对拍的确定性代理）：10×2KB 采集在程序内归并成小结果，
+// 模型可见面=归并结果而非原始量——断言归并结果比逐调路径小两个数量级（值主张回归门：
+// 若哪天绑定输出不经归并直通回包，本测即红）。
+func TestMergeContextRegression(t *testing.T) {
+	var bindings []Binding
+	for i := 0; i < 10; i++ {
+		name := fmt.Sprintf("get_metrics_%d", i)
+		big := strings.Repeat("x", 2048)
+		bindings = append(bindings, Binding{
+			Name: name,
+			Call: func(_ context.Context, _ string) (string, error) { return big, nil },
+		})
+	}
+	prog := `var total = 0;
+for (var i = 0; i < 10; i++) { total += host["get_metrics_" + i]("{}").length; }
+return { merged: "ok", total: total };`
+	res := Run(context.Background(), prog, bindings, Options{MaxBytes: 1 << 20})
+	if !res.OK {
+		t.Fatalf("归并程序应成功: %+v", res)
+	}
+	if res.Calls != 10 {
+		t.Fatalf("应 10 次绑定调用: %d", res.Calls)
+	}
+	perCallVisible := 10 * 2048 // 逐调路径：全部原始量进上下文
+	if len(res.Value)*100 > perCallVisible {
+		t.Fatalf("归并结果应比逐调路径小两个数量级: merged=%d perCall=%d", len(res.Value), perCallVisible)
+	}
+}

@@ -53,10 +53,13 @@ dsh ptc-runtime 的关键契约（packages/ptc-runtime，docs/subsystems/ptc-run
 - **P0（本档）**：设计定稿+挂账。
 - **P1 试点**：goja 执行器+只读 bindings+generalist/explore 授予+三预算+事件面；
   golden 补「多指标归并」钉测（同题对比：PTC 路径 vs 逐调路径的 llm_usage token 账）。
-- **P2**：变更类工具进程序（逐笔审批闸语义验证：程序内审批挂起时 VM 暂停/终止的
-  取舍——**倾向终止+已执行步骤留痕，暂停恢复复杂度不值**）；script_validate 联动
-  （程序静态检查复用既有 validate.py 面）。
-- **P3**：控制台程序卡+运行明细。
+- **P2（批三百零七已实施）**：变更类工具语义定案——绑定面不滤变更类，逐笔经同一
+  装饰链过审批闸；审批等待超墙钟预算=终止+CallLog 留痕（runCtx 断阻塞调用是收刀
+  正解：vm.Interrupt 打不断阻塞中的 Go 调用）；语法预检 goja.Compile 先行
+  （syntax kind 带行号，不烧预算）；对拍回归门=确定性代理测试（归并结果比逐调
+  路径小两个数量级；真 LLM golden 对拍仍随 golden --real 人工面）。script_validate
+  联动改判不做：validate.py 面向 shell 脚本，JS 语法预检已内建（goja 即解析器）。
+- **P3（挂账）**：控制台程序卡+运行明细。
 
 ## 5. 风险与钉档
 

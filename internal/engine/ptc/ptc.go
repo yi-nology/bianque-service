@@ -71,7 +71,7 @@ type CallRecord struct {
 // Result 执行结果：失败是结果字段不是异常。ErrorKind：
 // ""=成功 / deadline / budget_calls / budget_bytes / runtime（JS 异常或拒绝）/
 // pending（await 永不落定——VM 无定时器，此类程序永不完成）/ bad_result（return 值
-// 不可 JSON 序列化）。
+// 不可 JSON 序列化）/ syntax（程序体语法错误，预检期即拒，带 goja 行号）。
 type Result struct {
 	OK        bool
 	Value     string // return 值的 JSON 文本（成功时恒合法 JSON，undefined→"null"）
@@ -85,6 +85,12 @@ type Result struct {
 // Run 执行一段 PTC 程序：program 作 async 函数体（顶层 await/return 可用）。
 // ctx 取消=中断（ErrorKind=runtime 包 ctx 错误语义）；deadline 到点=中断。
 // 恒返回 Result 不 panic——失控循环/内存风险由三闸治理（spec §5）。
+//
+// 绑定调用 deadline 语义（批三百零七，P2）：阻塞中的 Go 绑定调用（如变更类工具的
+// 审批等待）vm.Interrupt 打不断——中断驱动 goroutine 先 cancel 运行期 ctx 再
+// Interrupt，绑定调用带 runCtx 出去：墙钟到点阻塞调用被 ctx 断掉（CallRecord 留
+// error 痕），程序随后被 Interrupt 收口。审批挂起=终止+已执行步骤留痕（spec §4 P2
+// 取舍：暂停恢复复杂度不值）。
 func Run(ctx context.Context, program string, bindings []Binding, opts Options) Result {
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -100,18 +106,35 @@ func Run(ctx context.Context, program string, bindings []Binding, opts Options) 
 	}
 
 	res := Result{}
+
+	// 语法预检（批三百零七）：先编译后建 VM——语法错误带 goja 行号在 syntax kind 里
+	// 如实回包，不烧预算不进 VM（运行期 RunString 的同类错误混在 runtime kind 里
+	// 面目不清）。编译产物直接 RunProgram，不二次编译。
+	prog, cerr := goja.Compile("program", ";(async function(){\n"+program+"\n})()", false)
+	if cerr != nil {
+		res.Error, res.ErrorKind = fmt.Sprintf("程序语法错误: %v", cerr), "syntax"
+		return res
+	}
+
 	vm := goja.New()
 
-	// 中断驱动（goroutine 只管 Interrupt，不触碰 VM 状态）：deadline/ctx 取消到点即
-	// 打断运行中的代码；Run 返回即收工。
+	// 运行期 ctx：deadline/ctx 取消先断阻塞中的绑定调用（见头注），再 Interrupt 收口。
+	runCtx, cancelRun := context.WithCancelCause(ctx)
+	defer cancelRun(nil)
+
+	// 中断驱动（goroutine 只管 Interrupt 与 runCtx，不触碰 VM 状态）：deadline/ctx
+	// 取消到点即打断运行中的代码；Run 返回即收工。
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
 		select {
 		case <-time.After(timeout):
+			cancelRun(errDeadline)
 			vm.Interrupt(errDeadline)
 		case <-ctx.Done():
-			vm.Interrupt(fmt.Errorf("ptc aborted: %w", ctx.Err()))
+			werr := fmt.Errorf("ptc aborted: %w", ctx.Err())
+			cancelRun(werr)
+			vm.Interrupt(werr)
 		case <-done:
 		}
 	}()
@@ -130,7 +153,7 @@ func Run(ctx context.Context, program string, bindings []Binding, opts Options) 
 				panic(vm.NewTypeError("绑定参数须为 JSON 文本或可序列化对象: %v", aerr))
 			}
 			start := time.Now()
-			out, err := b.Call(ctx, args)
+			out, err := b.Call(runCtx, args) // runCtx：墙钟到点断阻塞调用（批三百零七）
 			rec := CallRecord{Name: b.Name, Bytes: len(out), MS: time.Since(start).Milliseconds()}
 			res.Calls++
 			res.Bytes += len(out)
@@ -157,9 +180,9 @@ func Run(ctx context.Context, program string, bindings []Binding, opts Options) 
 	}
 	_ = vm.Set("host", host)
 
-	// async IIFE：同步绑定的 await 全部在 RunString 的 job queue 自排内落定；
-	// return 值即程序结果（undefined→null）。
-	v, err := vm.RunString(";(async function(){\n" + program + "\n})()")
+	// async IIFE：同步绑定的 await 全部在 RunProgram 的 job queue 自排内落定；
+	// return 值即程序结果（undefined→null）。语法已预检，此处只跑编译产物。
+	v, err := vm.RunProgram(prog)
 	if err != nil {
 		return failFrom(res, err)
 	}

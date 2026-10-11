@@ -6,8 +6,10 @@
 //
 // 与 dispatch_explore 的边界：explore=并行**子任务**（各自带模型推理）；run_program=
 // 单环节内**确定性数据加工**（零额外 LLM 调用）——纯推理活不要写程序。
-// 只读试点：授予面=platform/generalist 与 explore（agent.yaml allow 显式声明，内置
-// 工具唯一来源纪律）；变更类工具进程序随 P2（逐笔过审批闸语义验证先行）。
+// 授予面=agent.yaml allow 显式声明（内置工具唯一来源纪律）。变更类语义（批三百零七
+// P2 定案）：绑定面=工具表快照不过滤变更类——逐笔经同一装饰链过审批闸（confirm 档
+// 逐笔提审）；审批等待超过墙钟预算=程序终止+CallLog 已执行步骤留痕（runCtx 断阻塞
+// 调用，ptc.Run 头注）——要变更执行时直接调用工具走正常审批流比写进程序更稳。
 //
 // 失败是结果字段不是异常（ptc 契约）：error/error_kind 进 JSON 回包，不中断轮次
 //（同 read_spill 纪律）；返回值超限由装饰链 budgetTool 输出预算+spill 自动治理（不

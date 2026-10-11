@@ -17,6 +17,7 @@ import {
   TeamOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useHotkeys } from '../../hooks/useHotkeys';
 import { useAssetNav } from '../../store/assetNavStore';
 import type { AssetView } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
@@ -97,20 +98,21 @@ export function CommandPalette() {
   const openWelcome = useAssetNav((s) => s.openWelcome);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // ⌘K / Ctrl+K 全局唤起（唯一绑定：侧栏内联搜索不再抢该键）
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setQuery('');
-        setActive(0);
-        setHistory(readHistory());
-        setOpen((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  // ⌘K / Ctrl+K 全局唤起（唯一绑定：侧栏内联搜索不再抢该键）——经统一注册中心
+  //（批次二百九十九）：skipInputs=false（输入框聚焦时也唤起——面板本身要能搜）。
+  useHotkeys({
+    id: 'CommandPalette',
+    keys: ['mod+k'],
+    desc: '打开命令面板',
+    skipInputs: false,
+    handler: (e: KeyboardEvent) => {
+      e.preventDefault();
+      setQuery('');
+      setActive(0);
+      setHistory(readHistory());
+      setOpen((v) => !v);
+    },
+  });
 
   const close = () => setOpen(false);
 

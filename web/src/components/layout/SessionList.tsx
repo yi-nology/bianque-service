@@ -20,6 +20,7 @@ import {
   TeamOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useHotkeys } from '../../hooks/useHotkeys';
 import { deleteSession, renameSession } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
@@ -126,18 +127,17 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
     return () => el.removeEventListener('scroll', onSave);
   }, []);
 
-  // `/` 全局聚焦过滤框（⌘K 归命令面板；输入类元素聚焦时不劫持字面 `/`）。
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  // `/` 全局聚焦过滤框（⌘K 归命令面板；输入类元素聚焦时不劫持字面 `/`）——经统一
+  // 注册中心（批次二百九十九），skipInputs 缺省让位。
+  useHotkeys({
+    id: 'SessionList',
+    keys: ['/'],
+    desc: '聚焦会话过滤框',
+    handler: (e: KeyboardEvent) => {
       e.preventDefault();
       inputRef.current?.focus();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    },
+  });
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();

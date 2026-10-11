@@ -45,6 +45,7 @@ import type { ChainNodeType, ChainSpecVM, ChainStepVM } from '../../utils/chainG
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
 import { useExpertOptions } from '../../hooks/useExpertNames';
+import { useHotkeys } from '../../hooks/useHotkeys';
 import { useAuthStore } from '../../store/authStore';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import { CUSTOM_SLUG_RE, TYPE_OPTIONS } from './editor/constants';
@@ -136,22 +137,30 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const nodeCount = useMemo(() => flattenCount(spec.steps), [spec.steps]);
   const selectedStep = selected ? getStep(spec.steps, selected) : null;
 
-  // Delete 删除选中节点 / Esc 取消选中（输入框聚焦时让位给文本编辑）
-  useEffect(() => {
-    if (!open || mode !== 'canvas') return;
-    const onKey = (e: KeyboardEvent): void => {
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-      if ((e.key === 'Delete' || e.key === 'Backspace') && keyRef.current.selected) {
+  // Delete 删除选中节点 / Esc 取消选中（输入框聚焦时让位给文本编辑）——经统一注册
+  // 中心（批次二百九十九）；open/mode 走 ref 镜像：注册一次的 handler 读现状，
+  // 不随渲染重建闭包。
+  const hotkeyStateRef = useRef({ open, mode });
+  hotkeyStateRef.current = { open, mode };
+  useHotkeys(
+    {
+      id: 'ChainDagEditor',
+      keys: ['delete', 'backspace'],
+      desc: '删除选中链节点',
+      when: () => hotkeyStateRef.current.open && hotkeyStateRef.current.mode === 'canvas',
+      handler: (e: KeyboardEvent) => {
         e.preventDefault();
-        keyRef.current.remove();
-      } else if (e.key === 'Escape') {
-        setSelected(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, mode]);
+        if (keyRef.current.selected) keyRef.current.remove();
+      },
+    },
+    {
+      id: 'ChainDagEditor',
+      keys: ['escape'],
+      desc: '取消链节点选中',
+      when: () => hotkeyStateRef.current.open && hotkeyStateRef.current.mode === 'canvas',
+      handler: () => setSelected(null),
+    },
+  );
 
   // ── 结构编辑（clone → mutate → set）──
   const mutate = (fn: (steps: ChainStepVM[]) => string | null): void => {

@@ -58,6 +58,15 @@ type callCounter struct{ n atomic.Int64 }
 type counterKey struct{}
 
 // WithCallCounter ctx 挂轮次计数器（每个 agent 运行作用域一个，iteration 由此而来）。
+// OnRetryAttempt LLM 调用级重试留痕钩子（批三百零七，挂账清偿轮；attempt_retried
+// 事件此前只覆盖协议级重试——429 退避在 RetryModel 内静默，排障把两段近似重复输出
+// 误读为模型重复劳动）：每次退避等待结束真要重试时回调（attempt=物理尝试序号 ≥2、
+// lastErr=上一次失败、归因从 ctx AttributionFrom 读，旁路无归因=零值交调用侧判）。
+// nil=不回调。**挂账定位勘误**：调用级重试实现在本包 RetryModel（挂账原记「实现在
+// agentkit 侧」——agentkit llm.Client.generateRetry 在 bianque 运行栈从未被构造，
+// 真实重试面是本包 429 退避装饰），随本仓发版不随 agentkit 节奏。
+var OnRetryAttempt func(a Attribution, attempt int, lastErr error)
+
 func WithCallCounter(ctx context.Context) context.Context {
 	return context.WithValue(ctx, counterKey{}, &callCounter{})
 }

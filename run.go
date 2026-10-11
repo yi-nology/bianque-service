@@ -919,6 +919,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	spawnSink := func(sessionID string, stepID *uint64, typ, level string, payload map[string]any) {
 		sched.Publish(sessionID, "", stepID, typ, level, payload)
 	}
+	// LLM 调用级重试留痕（批三百零七，挂账清偿轮）：429 退避重试此前在 RetryModel 内
+	// 静默——attempt_retried 只覆盖协议级，排障误读为模型重复劳动。归因从 ctx 读
+	//（Attribution），旁路调用无归因静默不发。
+	llm.OnRetryAttempt = func(a llm.Attribution, attempt int, lastErr error) {
+		if a.SessionID == "" {
+			return
+		}
+		sched.Publish(a.SessionID, a.CaseID, a.StepID, "attempt_retried", "warn", map[string]any{
+			"agent": a.Agent, "model": a.Model, "level": "model_call",
+			"attempt": attempt, "error": lastErr.Error(),
+		})
+	}
 	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
 		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）

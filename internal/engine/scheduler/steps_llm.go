@@ -117,7 +117,7 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		// 事件（warn）——时间线可解释「两段近似重复环节」。
 		OnRetryAttempt: func(reason string) {
 			s.pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
-				"agent": slug, "reason": reason,
+				"agent": slug, "reason": reason, "level": "protocol", // 与 model_call 级（批三百零七）同事件族可辨
 			})
 		},
 		// 记忆召回留痕（批次一百三十五，「诊断大脑」海马区数据源）：召回装配非空时

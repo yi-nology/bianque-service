@@ -86,3 +86,52 @@ func TestRetryModelCtxCancelDuringBackoff(t *testing.T) {
 		t.Fatalf("退避中取消应回 ctx.Err: %v", err)
 	}
 }
+
+// TestRetryModelOnRetryAttempt 批三百零七：调用级重试留痕——每次真重试（退避等待已
+// 结束）回调一次，attempt=物理尝试序号（≥2）；成功尝试不回调；ctx 归因透传；
+// 耗尽路径回调数=重试上限。
+func TestRetryModelOnRetryAttempt(t *testing.T) {
+	var attempts []int
+	var atts []Attribution
+	old := OnRetryAttempt
+	OnRetryAttempt = func(a Attribution, attempt int, lastErr error) {
+		if lastErr == nil {
+			t.Error("留痕必须带上次错误")
+		}
+		attempts = append(attempts, attempt)
+		atts = append(atts, a)
+	}
+	defer func() { OnRetryAttempt = old }()
+
+	inner := &fakeThrottleModel{failN: 2, scriptErr: errors.New("error, status code: 429, Throttling")}
+	m := newFastRetry(inner)
+	ctx := WithAttribution(context.Background(), Attribution{SessionID: "s1", CaseID: "c1", Agent: "a", Model: "m"})
+	if _, err := m.Generate(ctx, []*schema.Message{{Content: "hi"}}); err != nil {
+		t.Fatal(err)
+	}
+	// 2 败→2 次重试留痕（尝试序号 2、3），成功的第 4 次尝试不留
+	if len(attempts) != 2 || attempts[0] != 2 || attempts[1] != 3 {
+		t.Fatalf("留痕序号不符: %v", attempts)
+	}
+	if atts[0].SessionID != "s1" || atts[0].CaseID != "c1" || atts[0].Model != "m" {
+		t.Fatalf("归因透传不符: %+v", atts[0])
+	}
+
+	// 耗尽路径：重试上限次全留痕（失败是结果不吞留痕）
+	attempts = nil
+	inner = &fakeThrottleModel{failN: 99, scriptErr: errors.New("429")}
+	m = newFastRetry(inner)
+	_, _ = m.Generate(context.Background(), []*schema.Message{{Content: "hi"}})
+	if len(attempts) != retryMaxRetries {
+		t.Fatalf("耗尽应留 %d 次重试: %v", retryMaxRetries, attempts)
+	}
+
+	// 非 429 透传：零留痕
+	attempts = nil
+	inner = &fakeThrottleModel{failN: 99, scriptErr: errors.New("500")}
+	m = newFastRetry(inner)
+	_, _ = m.Generate(context.Background(), []*schema.Message{{Content: "hi"}})
+	if len(attempts) != 0 {
+		t.Fatalf("非限流不应留痕: %v", attempts)
+	}
+}

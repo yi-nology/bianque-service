@@ -80,6 +80,13 @@ func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts
 				return nil, ctx.Err()
 			case <-time.After(delay):
 			}
+			// 重试留痕（批三百零七）：退避等待已结束、重试调用即将发生——留痕「确实
+			// 重试了」而非「决定重试」（等待期 ctx 取消时不谎报）。归因零值=旁路调用，
+			// 交接线侧静默。
+			if OnRetryAttempt != nil {
+				a, _ := AttributionFrom(ctx)
+				OnRetryAttempt(a, attempt+1, lastErr)
+			}
 		}
 		msg, err := m.inner.Generate(ctx, input, opts...)
 		if !isThrottled(err) {

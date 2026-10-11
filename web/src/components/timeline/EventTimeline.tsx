@@ -473,6 +473,25 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     view === 'stream' ? items : treeRoots,
   );
 
+  // 「加载更早」（批二百九十三追一）：store 千条窗之前被裁的段按页补回，按钮只在
+  // 有缺段（eventsDropped>0）且未补到会话起点时露出。点击时视口锚定——上方补页内容
+  // 长高，按高度差回拨 scrollTop 保住阅读位置（吸底跟随由 useAutoScroll 自管：点击
+  // 时必已上翻，pinned=false 不会被拉底）。
+  const eventsDropped = useSessionStore((s) => s.eventsDropped);
+  const earlierLoading = useSessionStore((s) => s.earlierLoading);
+  const earlierExhausted = useSessionStore((s) => s.earlierExhausted);
+  const loadEarlier = useSessionStore((s) => s.loadEarlier);
+  const onLoadEarlier = () => {
+    const el = scrollRef.current;
+    const prevH = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    void loadEarlier().then(() => {
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = prevTop + (el.scrollHeight - prevH);
+      });
+    });
+  };
+
   // 会话状态经 ref 供落点判定（刻意不进 deps：状态翻转不该重算落点——succeeded 那刻
   // 若重算，正看尾部的用户会被拽回顶部）。
   const statusRef = useRef(session?.status);
@@ -804,6 +823,13 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             </Tooltip>
           </Space>
         </div>
+        {eventsDropped > 0 && !earlierExhausted && (
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0 6px' }}>
+            <Button size="small" type="text" loading={earlierLoading} onClick={onLoadEarlier}>
+              加载更早（约 {eventsDropped} 条不在窗内）
+            </Button>
+          </div>
+        )}
         {view === 'tree' ? (
           items.length === 0 && treeRoots.length === 0 && !diagnosing ? (
             <Empty description="暂无环节：等待编排推进或 SSE 回放" style={{ marginTop: 48 }} />

@@ -22,6 +22,8 @@ import type {
   ShareView,
 } from '../types/api';
 import { BASE, del, get, post } from './client';
+import type { WireEvent } from '../types/domain';
+import { normalizeWireEvent } from '../utils/wireEvent';
 
 export function listSessions(team?: string): Promise<ListSessionsView> {
   // team=团队切片过滤（批次二百四十前端面；可见性服务端已收口，非本队团队=空集）
@@ -61,6 +63,23 @@ export function createSession(
 
 export function getSession(sessionID: string): Promise<SessionDetailView> {
   return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}`);
+}
+
+// 事件窗「加载更早」向后翻页（批二百九十三 before= 数据面）：返回 id<before 的最近
+// limit 条（升序）。规范化与回填同口径（id 数值化、非法 id 丢帧——NaN/Infinity 会
+// 污染下游游标）；幂等去重与游标选择在 store 侧，这里只管取数。
+export function listEventsBefore(sessionID: string, before: number, limit = 500): Promise<WireEvent[]> {
+  return get<WireEvent[]>(
+    `${BASE}/sessions/${encodeURIComponent(sessionID)}/events?format=json&before=${before}&limit=${limit}`,
+  ).then((rows) => {
+    const out: WireEvent[] = [];
+    for (const e of rows ?? []) {
+      const id = Number(e.id ?? 0);
+      if (!Number.isFinite(id) || id <= 0) continue;
+      out.push(normalizeWireEvent({ ...e, id }));
+    }
+    return out;
+  });
 }
 
 export function injectInput(

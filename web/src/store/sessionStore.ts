@@ -24,12 +24,19 @@ const MAX_EVENTS = 1000;
 const ANCHOR_TYPES = new Set(['user_input', 'session_created']);
 
 // 头部裁剪：被裁掉段里的锚点事件保序保留（重新拼回头部，buildTimeline 会按 id 重排）。
-function capEvents(next: WireEvent[]): WireEvent[] {
+// protectedIds=「加载更早」补回帧的裁剪豁免（批二百九十三追一）——用户显式补的历史
+// 不在 live 新帧触发裁剪时被再裁掉；豁免量级=用户点击页数，不破坏内存上界语义。
+function capEvents(next: WireEvent[], protectedIds: ReadonlySet<number>): WireEvent[] {
   if (next.length <= MAX_EVENTS) return next;
   const overflow = next.length - MAX_EVENTS;
-  const anchors = next.slice(0, overflow).filter((e) => ANCHOR_TYPES.has(e.type));
-  return anchors.length > 0 ? [...anchors, ...next.slice(overflow)] : next.slice(overflow);
+  const kept = next
+    .slice(0, overflow)
+    .filter((e) => ANCHOR_TYPES.has(e.type) || protectedIds.has(e.id));
+  return kept.length > 0 ? [...kept, ...next.slice(overflow)] : next.slice(overflow);
 }
+
+// 「加载更早」补页宽（与回填页宽同口径：服务端 JSON 模式上限 2000，取 500 保守值）。
+const EARLIER_PAGE_SIZE = 500;
 
 // 详情重拉合并窗口：一批并发事件只触发一次 GET /sessions/:id。
 const REFETCH_DEBOUNCE_MS = 200;
@@ -73,7 +80,9 @@ interface SessionState {
   detailError: boolean; // 详情拉取失败（服务不可达/会话消失）——显式错误态替代永远转圈的加载态
   awaitingReply: boolean; // 终态追问已发出、新一轮尚未可见：send→session_created 空窗的等待指示
   needsReview: boolean; // 处置验证未通过（session_finished needs_review）——链路完成但结果待人工复核
-  eventsDropped: number; // 事件窗截断计数（二百二十二诚实性）：累计收到的帧数-窗内现存数——超 MAX_EVENTS 被裁且非锚点豁免的帧；观测台以此显形「更早 N 条不在窗内」
+  eventsDropped: number; // 事件窗截断计数（二百二十二诚实性）：累计收到的帧数-窗内现存数——超 MAX_EVENTS 被裁且非锚点豁免的帧；观测台以此显形「更早 N 条不在窗内」（补页回收后递减）
+  earlierLoading: boolean; // 「加载更早」补页请求进行中（批二百九十三追一）
+  earlierExhausted: boolean; // 已补到会话起点（短页/空页），「加载更早」隐藏
   usage: UsageTally; // 事件账本：llm_usage 事件纯增量累计（与事件窗口解耦，回放重建）
   serverUsage: UsageTally | null; // 服务端账本：详情回包的汇总列独立记账；展示层 displayUsage 取 max，两源相加会重复计费
   liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
@@ -90,9 +99,12 @@ interface SessionState {
   setReportView(v: ReportView): void;
   upsertApproval(a: ApprovalView): void;
   applyEvent(ev: WireEvent): void;
+  loadEarlier(): Promise<void>;
 }
 // 详情重拉去抖（模块级：不参与渲染）。
 let refetchTimer: ReturnType<typeof setTimeout> | null = null;
+// 「加载更早」补回帧 id 集（模块级不参与渲染）：capEvents 裁剪豁免名单。
+const earlierLoadedIds = new Set<number>();
 
 export const useSessionStore = create<SessionState>((set, get) => {
   // 详情落库 + 报告联动：succeeded 且有 case_id 时拉渲染版 Markdown。
@@ -160,13 +172,15 @@ export const useSessionStore = create<SessionState>((set, get) => {
   }
 
   return {
-    clearSelected: () =>
+    clearSelected: () => {
+      earlierLoadedIds.clear();
       set({
         selectedId: null, session: null, steps: [], events: [], deltas: {}, thinkSpans: {}, approvals: {},
         report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false, streamedLive: false,
-        eventsDropped: 0,
-      }),
+        eventsDropped: 0, earlierLoading: false, earlierExhausted: false,
+      });
+    },
     sessions: [],
     selectedId: null,
     session: null,
@@ -182,6 +196,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
     awaitingReply: false,
     needsReview: false,
     eventsDropped: 0,
+    earlierLoading: false,
+    earlierExhausted: false,
     usage: emptyUsage(),
     serverUsage: null,
     liveWatch: false,
@@ -216,6 +232,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         clearTimeout(refetchTimer);
         refetchTimer = null;
       }
+      earlierLoadedIds.clear();
       set({
         selectedId: id,
         session: null,
@@ -236,6 +253,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
         reportLive: false,
         streamedLive: false,
         eventsDropped: 0,
+        earlierLoading: false,
+        earlierExhausted: false,
       });
       if (!id) return;
       fetchDetail(id);
@@ -313,12 +332,12 @@ export const useSessionStore = create<SessionState>((set, get) => {
       const last = prev[prev.length - 1];
       if (last && ev.id > last.id) {
         // 快路径：SSE 事件 id 单调递增，直接尾部追加，免去每帧线性去重 + 全量排序
-        const next = capEvents([...prev, ev]);
+        const next = capEvents([...prev, ev], earlierLoadedIds);
         set({ events: next, eventsDropped: get().eventsDropped + (prev.length + 1 - next.length) });
       } else {
         // 慢路径兜底：重复帧/乱序回放才做线性去重 + 全量排序
         if (prev.some((x) => x.id === ev.id)) return;
-        const next = capEvents([...prev, ev].sort((a, b) => a.id - b.id));
+        const next = capEvents([...prev, ev].sort((a, b) => a.id - b.id), earlierLoadedIds);
         set({ events: next, eventsDropped: get().eventsDropped + (prev.length + 1 - next.length) });
       }
 
@@ -395,6 +414,47 @@ export const useSessionStore = create<SessionState>((set, get) => {
           break;
         default:
           break;
+      }
+    },
+
+    // 「加载更早」补页（批二百九十三追一）：向后翻页补 store 千条窗之前被裁的段。
+    // 游标=窗内最小非锚点事件 id——锚点豁免使窗头恒有会话起点锚点（拿它当游标永远
+    // 空页），被裁的非锚点段恒在最小非锚点之下，按此向下补页连贯无洞。补回帧记入
+    // 裁剪豁免集（live 会话新帧触发裁剪时不把用户刚补的历史再裁掉）。短页=已到会话
+    // 起点判尽；满页零新增（回放进行中的重叠页）不判尽——宁缓勿错，游标推进后再试。
+    loadEarlier: async () => {
+      const sid = get().selectedId;
+      if (!sid || get().earlierLoading || get().earlierExhausted) return;
+      let cursor = 0;
+      for (const e of get().events) {
+        if (!ANCHOR_TYPES.has(e.type)) {
+          cursor = e.id;
+          break;
+        }
+      }
+      if (cursor <= 0) {
+        // 全锚点=窗内无非锚点缺段（未溢出或缺段已补净），无更早可补
+        set({ earlierExhausted: true });
+        return;
+      }
+      set({ earlierLoading: true });
+      try {
+        const rows = await sessionsApi.listEventsBefore(sid, cursor, EARLIER_PAGE_SIZE);
+        if (get().selectedId !== sid) return; // 切会话守卫：回包迟到不串台
+        const cur = get().events;
+        const present = new Set(cur.map((e) => e.id));
+        const fresh = rows.filter((e) => !present.has(e.id));
+        for (const e of fresh) earlierLoadedIds.add(e.id);
+        if (fresh.length > 0) {
+          const next = [...cur, ...fresh].sort((a, b) => a.id - b.id);
+          // 补回帧此前多计在「不在窗内」里，回收即递减（地板 0）
+          set({ events: next, eventsDropped: Math.max(0, get().eventsDropped - fresh.length) });
+        }
+        if (rows.length < EARLIER_PAGE_SIZE) set({ earlierExhausted: true });
+      } catch {
+        // 失败保持可重试（按钮原地再点），不判尽
+      } finally {
+        if (get().selectedId === sid) set({ earlierLoading: false });
       }
     },
   };

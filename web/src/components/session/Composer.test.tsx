@@ -5,7 +5,7 @@
 // 后续用例，串扰实证于逐例隔离全绿/全量连跑互踩）；DOM 查询一律 container 域内，
 // document 全局查会命中上一用例 message/modal 容器残留。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RenderResult } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { Composer } from './Composer';
@@ -129,5 +129,45 @@ describe('Composer 会话草稿（批次二百五十四）', () => {
     fireEvent.change(box(r), { target: { value: '发掉我' } });
     clickSend(r);
     await waitFor(() => expect(localStorage.getItem('bq-composer-draft:s1')).toBeNull());
+  });
+});
+
+describe('Composer 输入历史与字数提示（批三百，octop 对标）', () => {
+  it('空输入 ↑/↓ 翻查历史：↑最近→更早，↓前翻，过最新一档退出回空', () => {
+    localStorage.setItem('bq-composer-hist:s1', JSON.stringify(['第一条排查', '第二条排查']));
+    const { r } = mount();
+    const ta = box(r);
+    fireEvent.keyDown(ta, { key: 'ArrowUp' });
+    expect(ta.value).toBe('第二条排查');
+    fireEvent.keyDown(ta, { key: 'ArrowUp' });
+    expect(ta.value).toBe('第一条排查');
+    fireEvent.keyDown(ta, { key: 'ArrowDown' });
+    expect(ta.value).toBe('第二条排查');
+    fireEvent.keyDown(ta, { key: 'ArrowDown' });
+    expect(ta.value).toBe(''); // 过最新一档=退出翻查回空
+  });
+
+  it('非空输入不启动翻查（编辑中草稿不被翻查顶掉）', () => {
+    localStorage.setItem('bq-composer-hist:s1', JSON.stringify(['旧输入']));
+    const { r } = mount();
+    fireEvent.change(box(r), { target: { value: '正在打的字' } });
+    fireEvent.keyDown(box(r), { key: 'ArrowUp' });
+    expect(box(r).value).toBe('正在打的字');
+  });
+
+  it('成功发送入史（相邻重复去重）；字数提示随输入非空显形', async () => {
+    const { r, onSubmit } = mount();
+    fireEvent.change(box(r), { target: { value: '内存排查' } });
+    expect(r.container.textContent).toContain('4 字');
+    clickSend(r);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('内存排查', []));
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem('bq-composer-hist:s1') ?? '[]')).toEqual(['内存排查']),
+    );
+    fireEvent.change(box(r), { target: { value: '内存排查' } });
+    clickSend(r);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(localStorage.getItem('bq-composer-hist:s1') ?? '[]')).toEqual(['内存排查']); // 相邻重复不入史
+    expect(within(r.container).queryByText(/\d+ 字$/)).toBeNull(); // 发送清空后计数隐去
   });
 });

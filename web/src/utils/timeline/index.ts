@@ -10,3 +10,5 @@ export {
 export { buildRounds } from './rounds';
 export type { RoundSegment, RoundStatus } from './rounds';
 export { findTextOf, obsFindText } from './findText';
+export { pendingQueueCount, queueStateOf } from './queueState';
+export type { UserMsgQueueState } from './queueState';

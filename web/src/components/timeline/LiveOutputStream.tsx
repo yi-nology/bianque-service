@@ -12,6 +12,7 @@ import { Think } from '@ant-design/x';
 import { BianquePulse } from '../shared/BianqueMark';
 import { useSessionStore } from '../../store/sessionStore';
 import { isReportShaped } from '../../utils/timeline';
+import { stabilizeStreamingMarkdown } from '../../utils/markdownStabilize';
 import type { DeltaBucket } from '../../store/sessionStore';
 
 // XMarkdown 懒加载边界：与终态报告 Markdown.tsx 同纪律——流式渲染器不进首屏 chunk，
@@ -125,7 +126,7 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
           <Suspense fallback={<span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{bucket.text}</span>}>
             <XMarkdown
               className="report-md live-stream-md"
-              content={bucket.text}
+              content={stabilizeStreamingMarkdown(bucket.text)}
               streaming={{ hasNextChunk: true, tail: true }}
               escapeRawHtml
               disableDefaultStyles

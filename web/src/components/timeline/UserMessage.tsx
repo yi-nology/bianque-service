@@ -4,14 +4,17 @@
 // 附件芯片（批次八十三）：payload.attachments 渲染 PaperClip 芯片，点即鉴权下载。
 // 消息操作（批次二百五十三，对标 ZCode 用户消息 hover 动作）：复制 / 编辑重发
 // （重发=预填输入台 composerDraftStore 既有通道——新轮输入非改史，事件不可变纪律）；
-// 只读分享态与系统合成消息不出操作。
+// 重新生成（批三百，octop 对标一键重问）：以这条输入（含附件）立即重新发起一轮——
+// 走 useInjectInput 统一通道（运行中自动排队、终态开新轮语义与 Composer 发送同源），
+// 历史事件照旧不改；只读分享态与系统合成消息不出操作。
 import { Button, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
-import { AimOutlined, EditOutlined, PaperClipOutlined, UserOutlined } from '@ant-design/icons';
+import { AimOutlined, EditOutlined, PaperClipOutlined, ReloadOutlined, UserOutlined } from '@ant-design/icons';
 import { downloadFile, humanSize } from '../../api/files';
 import { CopyButton } from '../shared/CopyButton';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
+import { useInjectInput } from '../../hooks/useInjectInput';
 import type { WireEvent } from '../../types/domain';
 
 const tagStyle = { fontSize: 11, lineHeight: '16px', marginInlineEnd: 0, borderRadius: 4 } as const;
@@ -88,6 +91,7 @@ export function UserMessage({
 }) {
   const time = fmtClock(ev.occurred_at);
   const attachments = evAttachments(ev);
+  const inject = useInjectInput();
   const stateTag = (() => {
     if (queued && consumed) return <Tag color="green" style={tagStyle}>已续跑</Tag>;
     if (queued && removed) return <Tag style={tagStyle}>已移除</Tag>;
@@ -157,6 +161,15 @@ export function UserMessage({
                   icon={<EditOutlined />}
                   aria-label="编辑重发"
                   onClick={() => useComposerDraftStore.getState().setDraft(text)}
+                />
+              </Tooltip>
+              <Tooltip title="重新生成：以这条输入（含附件）重新发起一轮；不改历史事件">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<ReloadOutlined />}
+                  aria-label="重新生成"
+                  onClick={() => void inject(ev.session_id, text, { fileIds: attachments.map((a) => a.file_id) })}
                 />
               </Tooltip>
             </span>

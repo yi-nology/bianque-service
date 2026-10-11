@@ -10,6 +10,7 @@ import type {
   WireEvent,
 } from '../../types/domain';
 import { num, str } from '../coerce';
+import { queueStateOf } from './queueState';
 import { auditNotice, alertNotice, identityViolationNotice, pairingLeakNotice, sessionFinishedNotice } from '../noticeText';
 import {
   clarifyOptionsFrom,
@@ -153,43 +154,20 @@ export function buildTimeline(
         break;
 
       case 'user_input': {
-        // 用户消息气泡（多轮对话用户侧显性回显）：queued=运行中注入排队。
-        // consumed：其后出现新一轮 session_created → 已续跑。
-        // takeover：接管注入（当前轮将以本消息重启，前端即时显示「接管中」）。
-        // dropped：其后出现取消终局（steered 除外——接管轮其后必开新一轮）且无新一轮
-        //   → 随取消作废（治停止后气泡永久卡「排队中」）。
+        // 用户消息气泡（多轮对话用户侧显性回显）：排队态判定抽单源 queueState.ts
+        //（批三百——SessionControls 排队徽标共用同一套判定，勿在此再写一份）。
         flushGroup();
-        const queued = ev.payload?.queued === true;
-        const takeover = ev.payload?.takeover === true;
+        const q = queueStateOf(ev, sorted);
         const text = str(ev.payload?.text);
-        const consumed = queued && sorted.some((e) => e.type === 'session_created' && e.id > ev.id);
-        // removed：用户从队列移除（queue_removed 载荷带前 80 字预览，前缀关联本气泡）。
-        const removed =
-          queued &&
-          sorted.some(
-            (e) => e.type === 'queue_removed' && e.id > ev.id && text.startsWith(str(e.payload?.text)),
-          );
-        const dropped =
-          queued &&
-          !consumed &&
-          !removed &&
-          sorted.some(
-            (e) =>
-              e.id > ev.id &&
-              ((e.type === 'session_finished' &&
-                e.payload?.status === 'cancelled' &&
-                e.payload?.steered !== true) ||
-                e.type === 'queue_abandoned'), // 失败/预算尽收尾明示结算（P1-2/P1-4）
-          );
         const goalIter = num(ev.payload?.iteration);
         items.push({
           kind: 'user-msg',
           text,
-          queued,
-          consumed,
-          takeover,
-          dropped,
-          removed,
+          queued: q.queued,
+          consumed: q.consumed,
+          takeover: q.takeover,
+          dropped: q.dropped,
+          removed: q.removed,
           goalContinuation: ev.payload?.goal_continuation === true && goalIter !== undefined ? goalIter : undefined,
           ev,
         });

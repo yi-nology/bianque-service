@@ -1,12 +1,13 @@
 // 扁鹊控制台布局壳（ChatGPT 式）：常驻可折叠左侧栏（导航+会话历史）/ 细顶栏 / 居中内容列。
 // 业务状态全部在 store，本文件只做组装与全局副作用（深链、401 回调）。
-import { App as AntApp, Button, Empty, Layout } from 'antd';
+import { App as AntApp, Button, Empty, Layout, Skeleton } from 'antd';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler, errMsg } from './api/client';
 import { handleUnauthorized } from './api/unauthorized';
-import { cancelSession, injectInput } from './api/sessions';
+import { cancelSession } from './api/sessions';
+import { useInjectInput } from './hooks/useInjectInput';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { SideNav } from './components/layout/SideNav';
 import { TopBar } from './components/layout/TopBar';
@@ -16,7 +17,6 @@ import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
-import { BianqueEmpty } from './components/shared/BianqueEmpty';
 import { isTerminalStatus } from './utils/sessionStatus';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
@@ -88,7 +88,6 @@ export default function App() {
   const connected = useSessionStore((s) => s.connected);
   const detailError = useSessionStore((s) => s.detailError);
   const retryDetail = useSessionStore((s) => s.retryDetail);
-  const beginAwaitReply = useSessionStore((s) => s.beginAwaitReply);
   const selectSession = useSessionStore((s) => s.selectSession);
   const refreshSessions = useSessionStore((s) => s.refreshSessions);
   // 资产页视图全局化（血缘跳转对侧需跨组件切页：navigate(view, focus?)）
@@ -170,30 +169,11 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleDeepLink);
   }, [selectSession, navigate]);
 
-  // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）
-  const submitInput = async (text: string, takeover = false, fileIds: string[] = []): Promise<boolean> => {
-    if (!selectedId || !text.trim()) return false;
-    try {
-      const r = await injectInput(selectedId, text.trim(), { takeover, fileIds });
-      // 回包 status 是注入后的会话状态：created=终态已重开一轮；running/waiting_approval=运行中排队
-      if (r.status === 'created') {
-        message.success('已注入，新一轮编排已排入');
-        beginAwaitReply(); // 空窗期等待指示（状态翻转后由诊断等待屏接管）
-      } else if (takeover && r.degraded) {
-        // degraded = 取消句柄未命中（编排恰在收尾/他副本）——接管降级为排队。这是
-        // 与用户「已打断」预期相反的语义，warning 长驻提示而非易淹没的 info。
-        message.warning('当前轮次无法立即打断：本轮跑完后将以你的新指令自动续跑', 8);
-      } else if (takeover) {
-        message.success('已接管，正在停止当前编排并以新指令重启');
-      } else {
-        message.success('已收到，本轮结束后自动续跑');
-      }
-      return true;
-    } catch (e) {
-      message.error(errMsg(e, '注入失败'));
-      return false;
-    }
-  };
+  // 返回 false = 注入失败（Composer 据此保留输入原文，长描述不丢）。注入+反馈
+  // 通道下沉 useInjectInput 单源（批三百：用户消息「重新生成」一键重问同用）。
+  const inject = useInjectInput();
+  const submitInput = (text: string, takeover = false, fileIds: string[] = []): Promise<boolean> =>
+    selectedId ? inject(selectedId, text, { takeover, fileIds }) : Promise.resolve(false);
 
   const stopSession = async (): Promise<void> => {
     if (!selectedId) return;
@@ -248,9 +228,19 @@ export default function App() {
                   </Button>
                 </Empty>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                  <BianqueEmpty />
-                  <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>加载会话详情…</div>
+                // 加载骨架屏（批三百，octop 对标）：会话形状的占位（头行+对话行+输入条）
+                // 替代心电插画+单行「加载会话详情…」——等待期给「将要出现什么」而非空态插画。
+                <div
+                  aria-label="加载会话详情"
+                  style={{ width: 'min(760px, 92%)', paddingTop: 28, display: 'flex', flexDirection: 'column', gap: 14 }}
+                >
+                  <Skeleton.Avatar active size="small" />
+                  <Skeleton active title={false} paragraph={{ rows: 1, width: '46%' }} />
+                  <Skeleton active title={false} paragraph={{ rows: 2, width: ['72%', '56%'] }} />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <Skeleton.Input active style={{ width: '42%' }} />
+                  </div>
+                  <Skeleton.Input active block style={{ height: 44, borderRadius: 10 }} />
                 </div>
               )}
             </div>

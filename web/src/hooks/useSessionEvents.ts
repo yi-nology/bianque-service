@@ -62,12 +62,20 @@ export function parseSSEFrame(raw: string): { type: string; data: string } | nul
 export function useSessionEvents(sessionID: string | null): void {
   const applyEvent = useSessionStore((s) => s.applyEvent);
   const setConnected = useSessionStore((s) => s.setConnected);
+  const setReconnectCount = useSessionStore((s) => s.setReconnectCount);
+  // 手动重连触发器（批三百）：tick 变化重跑本效应=断线处原地重连；游标跨重连续传
+  //（只有换会话才清零），不整窗重放。
+  const reconnectTick = useSessionStore((s) => s.reconnectTick);
   const cursor = useRef(0);
+  const lastSid = useRef<string | null>(null);
 
   useEffect(() => {
     setConnected(false);
     if (!sessionID) return;
-    cursor.current = 0;
+    if (lastSid.current !== sessionID) {
+      cursor.current = 0;
+      lastSid.current = sessionID;
+    }
 
     let disposed = false;
     let attempts = 0;
@@ -114,6 +122,7 @@ export function useSessionEvents(sessionID: string | null): void {
       if (disposed) return;
       const delay = Math.min(BASE_BACKOFF_MS * 2 ** attempts, MAX_BACKOFF_MS);
       attempts += 1;
+      setReconnectCount(attempts); // 重试计数透出（ConnectionChip「已重试 N 次」）
       timer = setTimeout(connect, delay);
     };
 
@@ -155,6 +164,7 @@ export function useSessionEvents(sessionID: string | null): void {
         }
         attempts = 0;
         setConnected(true);
+        setReconnectCount(0);
 
         const reader = resp.body.getReader();
         const decoder = new TextDecoder();
@@ -188,5 +198,5 @@ export function useSessionEvents(sessionID: string | null): void {
       }
       setConnected(false);
     };
-  }, [sessionID, applyEvent, setConnected]);
+  }, [sessionID, reconnectTick, applyEvent, setConnected, setReconnectCount]);
 }

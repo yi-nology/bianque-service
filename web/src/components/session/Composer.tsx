@@ -54,6 +54,34 @@ const SLASH_CMDS: SlashCmdDef[] = [
 
 const DRAFT_KEY = (sid: string) => `bq-composer-draft:${sid}`;
 
+// 输入历史（批三百，octop 对标 ↑/↓ 翻查）：会话级 localStorage——发出的输入按序入史
+//（相邻重复去重，封顶 50 条）；空输入 ↑ 回翻最近一条、继续 ↑ 更早、↓ 前翻，翻过
+// 最新一档即退出翻查回空。非空输入不动 ↑/↓（翻查不顶掉编辑中的草稿——宁窄勿吞）；
+// 斜杠/@ 候选弹层打开时让位（弹层内导航语义优先）。
+const HIST_KEY = (sid: string) => `bq-composer-hist:${sid}`;
+const HIST_CAP = 50;
+
+function readHistory(sid?: string): string[] {
+  if (!sid) return [];
+  try {
+    const raw = localStorage.getItem(HIST_KEY(sid));
+    const arr: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return []; // 隐私模式等不可用：历史降级不炸输入台
+  }
+}
+function pushHistory(sid: string | undefined, text: string): void {
+  if (!sid || !text) return;
+  try {
+    const hist = readHistory(sid);
+    if (hist[hist.length - 1] === text) return; // 相邻重复不入史
+    localStorage.setItem(HIST_KEY(sid), JSON.stringify([...hist, text].slice(-HIST_CAP)));
+  } catch {
+    /* 同上，静默降级 */
+  }
+}
+
 function readDraft(sid?: string): string {
   if (!sid) return '';
   try {
@@ -119,8 +147,21 @@ export function Composer(props: {
   useEffect(() => () => writeDraft(sidRef.current, valueRef.current), []); // 卸载兜底
   const onInputChange = (v: string) => {
     setValue(v);
+    setHistIdx(-1); // 真实编辑即退出翻查态
     // 随敲落盘（批次二百五十四）：不只靠切换/卸载时机——浏览器崩溃/标签回收同样保内容。
     writeDraft(sessionID, v);
+  };
+
+  // 输入历史翻查（批三百）：histRef 持本会话历史，切会话即重载并退出翻查态。
+  const histRef = useRef<string[]>([]);
+  const [histIdx, setHistIdx] = useState(-1); // -1=未在翻查（输入=当前编辑草稿）
+  useEffect(() => {
+    histRef.current = readHistory(sessionID);
+    setHistIdx(-1);
+  }, [sessionID]);
+  const setFromHistory = (text: string) => {
+    setValue(text);
+    writeDraft(sessionID, text);
   };
 
   // @专家提及（批次二百五十五，spec dialog-zcode-alignment §5 拆批——ZCode @ 文件
@@ -212,6 +253,9 @@ export function Composer(props: {
         return;
       }
       setPendingFiles([]);
+      pushHistory(sessionID, text); // 成功才入史（失败文本仍留在输入台，不算「发出过」）
+      histRef.current = readHistory(sessionID);
+      setHistIdx(-1);
     });
   };
 
@@ -283,6 +327,35 @@ export function Composer(props: {
         }
         value={value}
         onChange={onInputChange}
+        onKeyDown={(e) => {
+          // 输入历史 ↑/↓ 翻查（批三百）：候选弹层打开时让位；非空输入不启动翻查。
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+          if (slashOpen || atOpen) return;
+          const hist = histRef.current;
+          if (hist.length === 0) return;
+          if (histIdx === -1) {
+            if (e.key !== 'ArrowUp' || value !== '') return;
+            e.preventDefault();
+            setHistIdx(hist.length - 1);
+            setFromHistory(hist[hist.length - 1]);
+            return;
+          }
+          e.preventDefault();
+          if (e.key === 'ArrowUp') {
+            const ni = Math.max(0, histIdx - 1);
+            setHistIdx(ni);
+            setFromHistory(hist[ni]);
+          } else {
+            const ni = histIdx + 1;
+            if (ni >= hist.length) {
+              setHistIdx(-1);
+              setFromHistory('');
+            } else {
+              setHistIdx(ni);
+              setFromHistory(hist[ni]);
+            }
+          }
+        }}
         onSubmit={(_text) => {
           const exact = SLASH_CMDS.find((c) => c.key === value.trim());
           if (exact) {
@@ -425,26 +498,34 @@ export function Composer(props: {
                 />
               </Tooltip>
             </Space>
-            {running && (
-              <Space size={8} align="center">
-                <Popconfirm
-                  title="停止当前编排？"
-                  description="进行中的编排将被中断并落 cancelled 终态"
-                  okText="停止"
-                  cancelText="继续跑"
-                  onConfirm={() => onStop?.()}
-                >
-                  <Button size="small" danger icon={<PauseCircleOutlined />}>
-                    停止
-                  </Button>
-                </Popconfirm>
-                <Tooltip title="中断当前编排，立即以这条消息开新一轮（已完成环节的摘要会带入下一轮）">
-                  <Button size="small" type="primary" ghost disabled={!value.trim()} onClick={takeoverSend}>
-                    接管并重启
-                  </Button>
-                </Tooltip>
-              </Space>
-            )}
+            <Space size={8} align="center">
+              {/* 字数提示（批三百）：非空即显，长文临界不靠估 */}
+              {value.length > 0 && (
+                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                  {value.length} 字
+                </Typography.Text>
+              )}
+              {running && (
+                <>
+                  <Popconfirm
+                    title="停止当前编排？"
+                    description="进行中的编排将被中断并落 cancelled 终态"
+                    okText="停止"
+                    cancelText="继续跑"
+                    onConfirm={() => onStop?.()}
+                  >
+                    <Button size="small" danger icon={<PauseCircleOutlined />}>
+                      停止
+                    </Button>
+                  </Popconfirm>
+                  <Tooltip title="中断当前编排，立即以这条消息开新一轮（已完成环节的摘要会带入下一轮）">
+                    <Button size="small" type="primary" ghost disabled={!value.trim()} onClick={takeoverSend}>
+                      接管并重启
+                    </Button>
+                  </Tooltip>
+                </>
+              )}
+            </Space>
           </Space>
         }
       />

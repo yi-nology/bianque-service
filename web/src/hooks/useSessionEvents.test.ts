@@ -12,9 +12,19 @@ import type { WireEvent } from '../types/domain';
 
 const applyEvent = vi.fn();
 const setConnected = vi.fn();
+const setReconnectCount = vi.fn();
+// 手动重连触发器（批三百）：桩态可变——测试改 tick 后 rerender 驱动效应重跑。
+const tickState = { reconnectTick: 0 };
 vi.mock('../store/sessionStore', () => ({
   useSessionStore: (selector: (s: unknown) => unknown) =>
-    selector({ applyEvent, setConnected }),
+    selector({
+      applyEvent,
+      setConnected,
+      setReconnectCount,
+      get reconnectTick() {
+        return tickState.reconnectTick;
+      },
+    }),
 }));
 
 function sseResponse(frames: Array<{ type: string; id: number }>): Response {
@@ -114,6 +124,8 @@ describe('useSessionEvents 401 挂起→重新登录自愈（批次二百追加�
     localStorage.clear();
     applyEvent.mockClear();
     setConnected.mockClear();
+    setReconnectCount.mockClear();
+    tickState.reconnectTick = 0;
   });
 
   it('坏 token：SSE 401 → 鉴权框弹出且挂起不重试；重新登录 → 游标清零回放+重连+事件回流', async () => {
@@ -156,6 +168,36 @@ describe('useSessionEvents 401 挂起→重新登录自愈（批次二百追加�
     expect((reconnect[1] as RequestInit).headers).toMatchObject({
       Authorization: 'Bearer fresh-token',
     });
+  });
+
+  it('手动重连（批三百）：bump tick 重跑效应现游标续传不清窗 + 重试计数透出', async () => {
+    localStorage.setItem('bianque_token', 't');
+    const calls: string[] = [];
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      calls.push(String(url));
+      if (String(url).includes('format=json')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ code: 0, data: [{ id: 7, type: 'tool_call' }] }), { status: 200 }),
+        );
+      }
+      const sseNo = calls.filter((c) => !c.includes('format=json')).length;
+      if (sseNo === 1) return Promise.resolve(new Response('oops', { status: 500 })); // 首连失败→退避重试
+      return sseResponse([{ type: 'user_input', id: 9 }]); // 手动重连后成功回帧
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = renderHook(() => useSessionEvents('sess-2'));
+
+    // 首连失败：退避排下一跳 + 重试计数透出（ConnectionChip「已重试 N 次」）
+    await waitFor(() => expect(setReconnectCount).toHaveBeenCalledWith(1));
+
+    // 手动重连：tick+1 重跑效应——立即再连（不等 1s 退避），游标续传不清窗
+    tickState.reconnectTick = 1;
+    rerender();
+    await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 9 })));
+    const sseCalls = fetchMock.mock.calls.filter((c) => !String(c[0]).includes('format=json'));
+    expect(String(sseCalls[1][0])).toContain('after=7'); // 回填游标 7 跨手动重连续传
+    // 连上归零（桩流读完即断会再走一次重试计数——判「曾归零」不判末次）
+    expect(setReconnectCount).toHaveBeenCalledWith(0);
   });
 
   it('setToken 等值/同值写不派发变更事件（等值写不触发无谓重连）', () => {

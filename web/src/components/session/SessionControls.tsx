@@ -3,8 +3,10 @@
 // 排队气泡的时间线状态机在 utils/timeline.ts（已移除/已取消），这里管队列的管理操作。
 import { App as AntApp, Badge, Button, Dropdown, Drawer, Input, List, Popconfirm, Tag, Tooltip, Typography } from 'antd';
 import { AimOutlined, ApartmentOutlined, DeleteOutlined, FieldTimeOutlined, PlayCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ModelOptionView, QueueItemView, SessionView } from '../../types/api';
+import { useSessionStore } from '../../store/sessionStore';
+import { pendingQueueCount } from '../../utils/timeline';
 import {
   cancelSessionGoal,
   deleteQueueItem,
@@ -164,6 +166,10 @@ function ModelDropdown({ session, modelLocal, setModelLocal }: {
 export function SessionControls({ session }: { session: SessionView }) {
   const { message, modal } = AntApp.useApp();
   const [queueOpen, setQueueOpen] = useState(false);
+  // 排队徽标真值（批三百）：事件派生的在排数（queued 且未续跑/未移除/未作废）——
+  // 与时间线气泡状态同源 queueState.ts，SSE 实时性即徽标实时性；此前硬编码 0。
+  const events = useSessionStore((s) => s.events);
+  const queueCount = useMemo(() => pendingQueueCount(events), [events]);
   const [busy, setBusy] = useState(false);
   // thinking/goal 的乐观本地态：session prop 来自详情快照，变更后本地覆盖 + retryDetail 兜底。
   const [thinkingLocal, setThinkingLocal] = useState<string | null>(null);
@@ -238,8 +244,8 @@ export function SessionControls({ session }: { session: SessionView }) {
 
   return (
     <>
-      <Tooltip title="编排运行中发送的补充输入在此排队；可移除或立即执行">
-        <Badge count={0} size="small">
+      <Tooltip title={queueCount > 0 ? `${queueCount} 条输入排队中；编排运行中发送的补充输入在此排队，可移除或立即执行` : '编排运行中发送的补充输入在此排队；可移除或立即执行'}>
+        <Badge count={queueCount} size="small">
           <Button size="small" icon={<FieldTimeOutlined />} onClick={() => setQueueOpen(true)}>
             队列
           </Button>

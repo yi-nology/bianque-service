@@ -20,6 +20,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { VERDICT_STANCE_META } from '../../utils/vocab';
 import { CopyButton } from '../shared/CopyButton';
 import { sanitizeReportMd, splitEvidenceSection } from '../../utils/reportSanitize';
+import { stabilizeStreamingMarkdown } from '../../utils/markdownStabilize';
 import { parseEvidenceItems } from '../../utils/evidenceItems';
 import { FeedbackBlock } from '../shared/FeedbackBlock';
 import { ChartBlock } from '../charts/ChartBlock';
@@ -155,7 +156,7 @@ export function ReportCard({
       <div className={typing ? 'report-md report-md-typing' : 'report-md'}>
         {typing ? (
           <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}>
-            <XMarkdown content={text} streaming={{ hasNextChunk: true }} escapeRawHtml disableDefaultStyles />
+            <XMarkdown content={stabilizeStreamingMarkdown(text)} streaming={{ hasNextChunk: true }} escapeRawHtml disableDefaultStyles />
           </Suspense>
         ) : (
           <Suspense fallback={<div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>}>

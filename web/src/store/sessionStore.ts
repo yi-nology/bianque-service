@@ -77,6 +77,8 @@ interface SessionState {
   report: string | null; // null=未拉取/待重试（拉取失败也置回 null 以便下次重试）
   reportDeltas: Record<number, string> | null; // report_delta 增量流归并桶（seq→text）；null=无流/权威报告已到。展示层按 seq 升序拼接
   connected: boolean;
+  reconnectCount: number; // 断线后已自动重试次数（批三百重连状态透出；0=未断/已连上）
+  reconnectTick: number; // 手动重连触发器：bump 使 useSessionEvents 效应重跑（现游标续传不清窗）
   detailError: boolean; // 详情拉取失败（服务不可达/会话消失）——显式错误态替代永远转圈的加载态
   awaitingReply: boolean; // 终态追问已发出、新一轮尚未可见：send→session_created 空窗的等待指示
   needsReview: boolean; // 处置验证未通过（session_finished needs_review）——链路完成但结果待人工复核
@@ -96,6 +98,8 @@ interface SessionState {
   retryDetail(): void;
   beginAwaitReply(): void;
   setConnected(v: boolean): void;
+  setReconnectCount(n: number): void;
+  bumpReconnect(): void;
   setReportView(v: ReportView): void;
   upsertApproval(a: ApprovalView): void;
   applyEvent(ev: WireEvent): void;
@@ -178,7 +182,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         selectedId: null, session: null, steps: [], events: [], deltas: {}, thinkSpans: {}, approvals: {},
         report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false, streamedLive: false,
-        eventsDropped: 0, earlierLoading: false, earlierExhausted: false,
+        eventsDropped: 0, earlierLoading: false, earlierExhausted: false, reconnectCount: 0,
       });
     },
     sessions: [],
@@ -192,6 +196,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
     report: null,
     reportDeltas: null,
     connected: false,
+    reconnectCount: 0,
+    reconnectTick: 0,
     detailError: false,
     awaitingReply: false,
     needsReview: false,
@@ -244,6 +250,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         report: null,
         reportDeltas: null,
         connected: false,
+        reconnectCount: 0,
         detailError: false,
         awaitingReply: false,
         needsReview: false,
@@ -282,6 +289,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
     },
 
     setConnected: (connected) => set({ connected }),
+    setReconnectCount: (n) => set({ reconnectCount: n }),
+    bumpReconnect: () => set((s) => ({ reconnectTick: s.reconnectTick + 1 })),
 
     upsertApproval: (a) => set((s) => ({ approvals: { ...s.approvals, [a.approval_id]: a } })),
 

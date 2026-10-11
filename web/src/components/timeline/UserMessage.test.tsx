@@ -14,6 +14,13 @@ vi.mock('../../api/files', () => ({
   humanSize: (n: number) => `${n}B`,
 }));
 
+// 注入通道桩（批三百）：「重新生成」走 useInjectInput——桩掉只验接线（通道本身
+// 的回包语义由 useInjectInput/App 面覆盖）。
+const injectMock = vi.fn(() => Promise.resolve(true));
+vi.mock('../../hooks/useInjectInput', () => ({
+  useInjectInput: () => injectMock,
+}));
+
 let mockScrollHeight = 0;
 
 const ev = { occurred_at: '2026-09-26T10:00:00Z', session_id: 's-1' } as unknown as WireEvent;
@@ -86,5 +93,24 @@ describe('UserMessage 长消息折叠', () => {
     cleanup();
     const { container: c2 } = render(<UserMessage text="普通消息" {...base} />);
     expect(c2.querySelectorAll('.ant-tag').length).toBe(0);
+  });
+
+  it('重新生成（批三百）：一键重问=同文含附件 id 走注入通道；只读不出操作', async () => {
+    injectMock.mockClear();
+    const attEv = {
+      occurred_at: '2026-09-26T10:00:00Z',
+      session_id: 's-1',
+      payload: {
+        text: '带日志',
+        attachments: [{ file_id: 'fid-1', filename: 'app.log', size: 2048, kind: 'text' }],
+      },
+    } as unknown as WireEvent;
+    render(<UserMessage text="带日志" {...base} ev={attEv} />);
+    fireEvent.click(screen.getByLabelText('重新生成'));
+    await waitFor(() => expect(injectMock).toHaveBeenCalledWith('s-1', '带日志', { fileIds: ['fid-1'] }));
+
+    cleanup();
+    render(<UserMessage text="带日志" {...base} ev={attEv} readonly />);
+    expect(screen.queryByLabelText('重新生成')).toBeNull();
   });
 });
